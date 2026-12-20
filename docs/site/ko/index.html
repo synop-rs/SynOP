@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">API · 명령어 레퍼런스</div>
         <a href="reference/index.html">명령어 및 API 레퍼런스 디렉터리</a>
-<a href="reference/cli-commands.html">CLI · 빌드 · 패키징 명령어</a>
-<a href="reference/tensor-compute.html">텐서 · 연산 · 선형대수 (torch 대응)</a>
-<a href="reference/safety-dtype-hal.html">안전성 · DType · HAL · OpSchema</a>
-<a href="reference/nn-domains.html">신경망 레이어 · 비전 · 오디오 · 3D (torch.nn 대응)</a>
-<a href="reference/autograd-graph-dist-io.html">오토그래드 · 옵티마이저 · 그래프 · 분산 · I/O</a>
-<a href="reference/model-serve.html">모델 관리 및 저지연 추론 서빙</a>
-<a href="reference/rl-framework.html">범용 강화학습(20종) · 학습 프레임워크</a>
-<a href="reference/diagnostics-inspect.html">딥 진단 · JacobianLens · 그래디언트 검사</a>
-<a href="reference/translate-hub.html">중앙 허브 트랜스파일러 (synop-translate)</a>
+<a href="reference/cli-commands.html">01. CLI · 빌드 · 패키징 명령어</a>
+<a href="reference/hal-hardware.html">02. HAL · 하드웨어 추상화 (synop-hal)</a>
+<a href="reference/safety-types.html">03. 안전성 타입스테이트 · PanicFirewall</a>
+<a href="reference/dtype-opschema.html">04. DType(33) · 양자화(26) · OpSchema(63)</a>
+<a href="reference/tensor-compute.html">05. 텐서 · 연산 · 어텐션 · 선형대수 (torch)</a>
+<a href="reference/nn-layers.html">06. 신경망 · LLM · MoE · SSM 레이어 (torch.nn)</a>
+<a href="reference/domains-multimodal.html">07. 비전 · 오디오 DSP · 3DGS / NeRF</a>
+<a href="reference/autograd-optim.html">08. 자동미분 · 12종 옵티마이저 (torch.optim)</a>
+<a href="reference/graph-dist-io.html">09. 정적 SSA 그래프 · 분산 FSDP · 체크포인트 I/O</a>
+<a href="reference/model-serve.html">10. 모델 관리 · 페이징 KV 추론 서빙</a>
+<a href="reference/rl-framework.html">11. 범용 강화학습(20종) · 학습 프레임워크</a>
+<a href="reference/diagnostics-inspect.html">12. 딥 진단 · JacobianLens · 그래디언트 검사</a>
+<a href="reference/translate-hub.html">13. 중앙 허브 트랜스파일러 (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">개발자 매뉴얼</div>
@@ -76,6 +80,7 @@
 <a href="guides/06-deep-diagnostics-suite.html">06. 심층 진단 스위트</a>
 <a href="guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub 트랜스파일러</a>
 <a href="guides/08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진</a>
+<a href="guides/09-what-is-hal-and-hardware-abstraction.html">09. HAL이란 무엇인가? 하드웨어 추상화 계층</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">다운로드 및 레퍼런스</div>
@@ -175,7 +180,7 @@ String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
   </div>
 </div>
 
-<h2>개발자 매뉴얼 (8개 가이드)</h2>
+<h2>개발자 매뉴얼 (9개 가이드)</h2>
 <div class="card-grid"><a class="card" href="guides/01-getting-started.html"><h3>01. 시작하기 및 다중 언어 빌드 매트릭스</h3><p>6개 언어 및 게임·모바일 엔진별 툴체인, 빠른 시작 예제, 빌드·테스트·패키징 명령</p></a>
 <a class="card" href="guides/02-safety-and-numeric-integrity.html"><h3>02. 안전성 및 수치 무결성 아키텍처</h3><p>컴파일 타임 NULL/NaN/Inf 제거, TypedTensor&lt;S&gt;, DeviceNumericStatus, VerifiedGrads</p></a>
 <a class="card" href="guides/03-core-stack-compute-nn-domains.html"><h3>03. 코어 스택: HAL, 연산, NN 및 도메인</h3><p>13행 OS PAL, FlashAttention 1–4, 양자화, FSDP2, 자동미분, NN, SNN, GNN, 비전, 오디오, 3D</p></a>
@@ -183,7 +188,8 @@ String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
 <a class="card" href="guides/05-universal-rl-and-post-training.html"><h3>05. 범용 강화학습 및 사후 학습</h3><p>LLM, 증류, 디퓨전/플로, 비디오, 오디오-LM, 제어 및 월드 모델을 아우르는 20개 라이브 RL 트레이너</p></a>
 <a class="card" href="guides/06-deep-diagnostics-suite.html"><h3>06. 심층 진단 스위트</h3><p>JacobianLens SVD/Hutchinson, 4모드 GradientChecker, NormChecker, 인터랙티브 SVG-HTML DiagnosticsSuite</p></a>
 <a class="card" href="guides/07-synop-central-hub-transpiler.html"><h3>07. SynOP Central Hub 트랜스파일러</h3><p>허브 앤 스포크 N-&gt;SynOP-&gt;N 트랜스파일러, 11개 HF 패밀리, WeightTranslator 및 하이브리드 AST SourceRewriter</p></a>
-<a class="card" href="guides/08-polyglot-interop-and-engines.html"><h3>08. 다중 언어 상호운용 및 게임/모바일 엔진</h3><p>C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR 및 iOS</p></a></div>
+<a class="card" href="guides/08-polyglot-interop-and-engines.html"><h3>08. 다중 언어 상호운용 및 게임/모바일 엔진</h3><p>C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR 및 iOS</p></a>
+<a class="card" href="guides/09-what-is-hal-and-hardware-abstraction.html"><h3>09. HAL이란 무엇인가? 하드웨어 추상화 계층</h3><p>OS PAL dlopen 드라이버 로드, 제로-NULL DeviceBacking, CPU/CUDA/ROCm/Metal/Vulkan/TPU 및 OOT NPU</p></a></div>
 
 <h2>AI 및 기계판독 문서</h2>
 <div class="card-grid">

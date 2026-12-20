@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Universal RL Trainers (20) &amp; Framework — SynOP Docs</title>
+  <title>11. Universal RL Trainers (20) &amp; Framework — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">API &amp; Command Reference</div>
         <a href="../reference/index.html">Command &amp; API Reference Directory</a>
-<a href="../reference/cli-commands.html">CLI, Build &amp; Packaging Commands</a>
-<a href="../reference/tensor-compute.html">Tensors, Compute &amp; Linalg (torch)</a>
-<a href="../reference/safety-dtype-hal.html">Safety, DType, HAL &amp; OpSchema</a>
-<a href="../reference/nn-domains.html">NN Layers, Vision, Audio &amp; 3D (torch.nn)</a>
-<a href="../reference/autograd-graph-dist-io.html">Autograd, Optimizers, Graph, Dist &amp; I/O</a>
-<a href="../reference/model-serve.html">Models &amp; High-Throughput Serving</a>
-<a href="../reference/rl-framework.html" class="active">Universal RL Trainers (20) &amp; Framework</a>
-<a href="../reference/diagnostics-inspect.html">Deep Diagnostics &amp; JacobianLens</a>
-<a href="../reference/translate-hub.html">Central Hub Transpiler (synop-translate)</a>
+<a href="../reference/cli-commands.html">01. CLI, Build &amp; Packaging Commands</a>
+<a href="../reference/hal-hardware.html">02. HAL &amp; Hardware Abstraction (synop-hal)</a>
+<a href="../reference/safety-types.html">03. Safety Typestates &amp; PanicFirewall</a>
+<a href="../reference/dtype-opschema.html">04. DTypes (33), Quantization (26) &amp; OpSchema</a>
+<a href="../reference/tensor-compute.html">05. Tensors, Math, Attention &amp; Linalg (torch)</a>
+<a href="../reference/nn-layers.html">06. Neural Network &amp; LLM Layers (torch.nn)</a>
+<a href="../reference/domains-multimodal.html">07. Vision, Audio DSP &amp; 3D Rendering</a>
+<a href="../reference/autograd-optim.html">08. Autograd &amp; 12 Optimizers (torch.optim)</a>
+<a href="../reference/graph-dist-io.html">09. SSA Graph, Distributed &amp; Checkpoint I/O</a>
+<a href="../reference/model-serve.html">10. Frozen Models &amp; Paged KV Serving</a>
+<a href="../reference/rl-framework.html" class="active">11. Universal RL Trainers (20) &amp; Framework</a>
+<a href="../reference/diagnostics-inspect.html">12. Deep Diagnostics &amp; JacobianLens</a>
+<a href="../reference/translate-hub.html">13. Central Hub Transpiler (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Developer Manual</div>
@@ -76,6 +80,7 @@
 <a href="../guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
 <a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
 <a href="../guides/08-polyglot-interop-and-engines.html">08. Polyglot Interop &amp; Engines</a>
+<a href="../guides/09-what-is-hal-and-hardware-abstraction.html">09. What Is HAL? Hardware Abstraction Layer</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Downloads &amp; Reference</div>
@@ -91,9 +96,12 @@
     <main class="content">
       
       
-<div class="ref-breadcrumb"><a href="index.html">&larr; Command &amp; API Reference Directory</a></div>
-<h1>Universal RL Trainers (20) &amp; Framework</h1>
-<p>GRPO, Dr.GRPO, RLOO, PPO, DPO, SimPO, OPD, Diffusion/Video/Audio/VLA RL, SAC/TD3/DreamerV3, replay buffers &amp; callbacks.</p>
+<div class="ref-top-links">
+  <a href="index.html">&larr; Command &amp; API Reference Directory</a>
+  <a class="pill pill-accent" href="../guides/05-universal-rl-and-post-training.html">Read Concept &amp; Architecture Guide &rarr;</a>
+</div>
+<h1>11. Universal RL Trainers (20) &amp; Framework</h1>
+<p>GRPO, Dr.GRPO, RLOO, PPO, DPO, SimPO, OPD, Diffusion/Video/Audio/VLA RL, SAC/TD3/DreamerV3, advantage estimators &amp; replay buffers.</p>
 
 <h2>Import / Include by Language</h2>
 <div class="tabs-container" data-tab-group="lang">
@@ -107,21 +115,49 @@ import rs.synop.rltrainers.*;
 import rs.synop.framework.*;</code></pre></div></div>
 </div>
 
-<h2>Categorized Commands &amp; Cross-Language Mapping</h2>
-<h3>1. Online RLVR, Preference &amp; Distillation Trainers (20 Live)</h3><div class="table-wrap"><table><thead><tr><th>Operation / Command</th><th>PyTorch Equiv.</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>LLM RLVR Trainers</strong><div class="cell-sub">Group-relative &amp; critic-based verifiable reward RL</div></td><td><code>trl.GRPOTrainer / PPOTrainer</code></td><td><code>GrpoTrainer / DrGrpoTrainer / RlooTrainer / PpoTrainer</code></td><td><code>srl.GrpoTrainer / PpoTrainer</code></td><td><code>rlTrainers.GrpoTrainer / PpoTrainer</code></td><td><code>synop::rl::GrpoTrainer</code></td><td><code>GrpoTrainer</code></td><td><code>GrpoTrainer</code></td></tr><tr><td><strong>Offline Preference &amp; SFT</strong><div class="cell-sub">6 preference objectives + SFT cold-start</div></td><td><code>trl.DPOTrainer / SFTTrainer</code></td><td><code>DpoTrainer (DPO/SimPO/ORPO/KTO) / SftTrainer</code></td><td><code>srl.DpoTrainer / srl.SftTrainer</code></td><td><code>rlTrainers.DpoTrainer / SftTrainer</code></td><td><code>synop::rl::DpoTrainer</code></td><td><code>DpoTrainer</code></td><td><code>DpoTrainer</code></td></tr><tr><td><strong>On-Policy Distillation</strong><div class="cell-sub">Forward/reverse KL &amp; JSD teacher-student distillation</div></td><td><code>Custom KL / JSD trainer</code></td><td><code>OpdTrainer / HybridOpdRlvrTrainer</code></td><td><code>srl.OpdTrainer</code></td><td><code>rlTrainers.OpdTrainer</code></td><td><code>synop::rl::OpdTrainer</code></td><td><code>OpdTrainer</code></td><td><code>OpdTrainer</code></td></tr><tr><td><strong>Multimodal &amp; Control RL</strong><div class="cell-sub">Diffusion/Flow/Video/Audio/VLA + continuous control</div></td><td><code>CleanRL SAC/TD3 / Diffusion-DPO</code></td><td><code>DiffusionDpo / FlowGrpo / Sac / Td3 / DreamerV3</code></td><td><code>srl.SacTrainer / Td3Trainer / DreamerV3Trainer</code></td><td><code>rlTrainers.SacTrainer / DreamerV3Trainer</code></td><td><code>synop::rl::SacTrainer</code></td><td><code>SacTrainer</code></td><td><code>SacTrainer</code></td></tr></tbody></table></div><h3>2. Advantage, KL Loss &amp; Training Loop Utilities</h3><div class="table-wrap"><table><thead><tr><th>Operation / Command</th><th>PyTorch Equiv.</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Advantage Estimators</strong><div class="cell-sub">Zero-std-guarded group &amp; temporal advantage math</div></td><td><code>Custom GAE / GRPO norm</code></td><td><code>grpo_advantages / rloo_advantages / gae_advantages</code></td><td><code>srl.grpo_advantages / gae_advantages</code></td><td><code>rl.grpoAdvantages / gaeAdvantages</code></td><td><code>synop::rl::grpo_advantages</code></td><td><code>RlMath.GrpoAdvantages</code></td><td><code>RlMath.grpoAdvantages</code></td></tr><tr><td><strong>Replay Buffers &amp; Callbacks</strong><div class="cell-sub">Replay storage, grad accumulation &amp; checkpoint hooks</div></td><td><code>torchrl.ReplayBuffer</code></td><td><code>UniformReplayBuffer / PrioritizedReplayBuffer / TrainConfig</code></td><td><code>srl.UniformReplayBuffer / sfw.TrainConfig</code></td><td><code>rl.UniformReplayBuffer / framework.TrainConfig</code></td><td><code>synop::framework::TrainConfig</code></td><td><code>TrainConfig</code></td><td><code>TrainConfig</code></td></tr></tbody></table></div>
+<h2>Detailed Command &amp; API Reference (Per-Item Breakdown)</h2>
+<h3>1. Universal RL Trainers (20 Live) &amp; Advantage Math</h3>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>GrpoTrainer / DrGrpoTrainer / RlooTrainer / PpoTrainer</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: trl.GRPOTrainer / trl.PPOTrainer</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Signature</span> <code>GrpoTrainer::new(cfg).step(batch, reward_fn) -&gt; StepMetrics</code></div>
+  <p class="api-desc">Online RLVR post-training engines supporting 6-language custom reward callbacks, group-normalized advantages (with zero-std guard), clipped policy ratios, and KL penalty against a frozen reference policy.</p>
+  <div class="api-params"><strong>Parameters &amp; Contract:</strong> `group_size` (G &gt;= 2), `clip_eps` (`PositiveF32`), `kl_beta` (`&gt;= 0`).</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Exact Call Syntax by Language</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_framework::rl::GrpoTrainer::new(cfg)" type="button">Copy</button></div><code>synop_framework::rl::GrpoTrainer::new(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="srl.GrpoTrainer(cfg)" type="button">Copy</button></div><code>srl.GrpoTrainer(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="new rlTrainers.GrpoTrainer(cfg)" type="button">Copy</button></div><code>new rlTrainers.GrpoTrainer(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::rl::GrpoTrainer(cfg)" type="button">Copy</button></div><code>synop::rl::GrpoTrainer(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="new GrpoTrainer(cfg)" type="button">Copy</button></div><code>new GrpoTrainer(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="new GrpoTrainer(cfg)" type="button">Copy</button></div><code>new GrpoTrainer(cfg)</code></div></div>
+  <details class="api-ex-fold"><summary>Minimal Example</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code>from synop import rl as srl
+adv = srl.grpo_advantages([1.0, 0.0, 1.0, 0.0], group_size=4)</code></pre></div></details>
+</article>
 
-<h2>Live-Extracted Public Symbols by Language</h2>
-<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">All Languages (986)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (22)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (84)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (133)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (113)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (202)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (166)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (266)</button></div>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>DpoTrainer / OpdTrainer / SacTrainer / DreamerV3Trainer</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: trl.DPOTrainer / CleanRL SAC</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Signature</span> <code>DpoTrainer (DPO|SimPO|ORPO|KTO|IPO|CPO) / OpdTrainer (KL|JSD)</code></div>
+  <p class="api-desc">Unified non-RLVR trainers sharing the exact same numeric safety core: 6 offline preference objectives (`DpoTrainer`), on-policy teacher-student distillation (`OpdTrainer`), diffusion/video/audio/VLA RL, and continuous control (`SacTrainer`, `Td3Trainer`, `DreamerV3Trainer`).</p>
+  <div class="api-params"><strong>Parameters &amp; Contract:</strong> All 20 trainers share 6-language native FFI parity and emit structured `StepMetrics`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Exact Call Syntax by Language</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_framework::rl::DpoTrainer::new(cfg)" type="button">Copy</button></div><code>synop_framework::rl::DpoTrainer::new(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="srl.DpoTrainer(cfg) / srl.OpdTrainer(cfg)" type="button">Copy</button></div><code>srl.DpoTrainer(cfg) / srl.OpdTrainer(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="new rlTrainers.DpoTrainer(cfg)" type="button">Copy</button></div><code>new rlTrainers.DpoTrainer(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::rl::DpoTrainer(cfg)" type="button">Copy</button></div><code>synop::rl::DpoTrainer(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="new DpoTrainer(cfg)" type="button">Copy</button></div><code>new DpoTrainer(cfg)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="new DpoTrainer(cfg)" type="button">Copy</button></div><code>new DpoTrainer(cfg)</code></div></div>
+  <details class="api-ex-fold"><summary>Minimal Example</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code>from synop import rl as srl
+loss = srl.opd_divergence_loss(student_logp, teacher_logp, mode=&quot;reverse_kl&quot;)</code></pre></div></details>
+</article>
+
+
+<h2>Complete Live-Extracted Symbol Directory by Language</h2>
+<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">All Languages (991)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (22)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (84)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (133)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (113)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (205)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (168)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (266)</button></div>
 <div class="explorer-bar">
-  <input id="cat-query" type="search" placeholder="Filter symbols, commands, or modules in this category..." />
-  <span id="cat-count" class="pill pill-accent">986 items</span>
+  <input id="cat-query" type="search" placeholder="Filter symbols, signatures, descriptions, or modules..." />
+  <span id="cat-count" class="pill pill-accent">991 items</span>
 </div>
 <div class="table-wrap">
   <table>
     <thead>
       <tr>
         <th>Language</th>
-        <th>Command / Symbol</th>
+        <th>Command / Symbol &amp; Description</th>
         <th>Kind</th>
         <th>Module / Header</th>
       </tr>
@@ -130,7 +166,7 @@ import rs.synop.framework.*;</code></pre></div></div>
   </table>
 </div>
 
-<nav class="pager"><a href="model-serve.html">&larr; Models &amp; High-Throughput Serving</a><a href="diagnostics-inspect.html">Deep Diagnostics &amp; JacobianLens &rarr;</a></nav>
+<nav class="pager"><a href="model-serve.html">&larr; 10. Frozen Models &amp; Paged KV Serving</a><a href="diagnostics-inspect.html">12. Deep Diagnostics &amp; JacobianLens &rarr;</a></nav>
     </main>
     
   </div>
@@ -176,7 +212,7 @@ import rs.synop.framework.*;</code></pre></div></div>
     const filtered = items.filter((x) => {
       if (activeLang !== "all" && x.lang !== activeLang) return false;
       if (!q) return true;
-      return (x.name + " " + x.module + " " + x.kind + " " + x.usage).toLowerCase().includes(q);
+      return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.kind).toLowerCase().includes(q);
     });
     const limit = 300;
     countEl.textContent = filtered.length > limit
@@ -184,9 +220,13 @@ import rs.synop.framework.*;</code></pre></div></div>
       : `${filtered.length} items`;
     tbody.innerHTML = filtered.slice(0, limit).map((x) => {
       const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+      const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
       return `<tr>
         <td><span class="lang-badge ${cls}">${esc(lbl)}</span></td>
-        <td><code>${esc(x.name)}</code><div class="cell-sub">${esc(x.usage)}</div></td>
+        <td>
+          <div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">Copy</button></div>
+          <div class="cell-sub">${esc(x.desc || x.usage)}</div>
+        </td>
         <td><span class="pill">${esc(x.kind)}</span></td>
         <td><code>${esc(x.module)}</code></td>
       </tr>`;

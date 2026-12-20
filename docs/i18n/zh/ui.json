@@ -32,7 +32,7 @@
   "stat_dialects": "转译器目标方言",
   "stat_ops": "SSOT 核心算子",
   "sec_quickstart": "6 语言快速上手",
-  "sec_manual": "开发者手册（8 篇指南）",
+  "sec_manual": "开发者手册（9 篇指南）",
   "sec_ai": "面向 AI 与机器可读文档",
   "api_title": "交互式 API、FFI 与枢纽规则浏览器",
   "api_desc": "直接从 SynOP Rust 工作区、synop-opschema SSOT、C99 FFI 头文件、RL 训练器注册表与 synop-translate RewriteRegistry 实时提取的零漂移索引。",
@@ -81,6 +81,11 @@
       "slug": "08-polyglot-interop-and-engines",
       "title": "08. 多语言互操作与游戏/移动端引擎",
       "desc": "C99/C++20、Unreal Engine 5.3+、C#/Unity IL2CPP UPM、Java 23 Panama FFM、KMP、Android AAR 与 iOS"
+    },
+    {
+      "slug": "09-what-is-hal-and-hardware-abstraction",
+      "title": "09. 什么是 HAL？硬件抽象层架构",
+      "desc": "OS PAL dlopen 驱动加载、零 NULL DeviceBacking、CPU/CUDA/ROCm/Metal/Vulkan/TPU 与 OOT NPU"
     }
   ]
 }

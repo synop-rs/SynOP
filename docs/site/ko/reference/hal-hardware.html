@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>02. HAL · 하드웨어 추상화 (synop-hal) — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+</head>
+<body data-base="../" data-root="../../" data-page="reference/hal-hardware.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">홈</a>
+      <a href="../guides/01-getting-started.html">가이드</a>
+      <a href="../reference/index.html">API 레퍼런스</a>
+      <a href="../api-explorer.html">API 탐색기</a>
+      <a href="../architecture.html">아키텍처</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko" selected>KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="검색"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">검색</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="테마" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">테마</span></button>
+    </div>
+  </header>
+
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+  <div class="layout wide">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">개요</div>
+        <a href="../index.html">홈</a>
+        <a href="../api-explorer.html">API 탐색기</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">아키텍처</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">API · 명령어 레퍼런스</div>
+        <a href="../reference/index.html">명령어 및 API 레퍼런스 디렉터리</a>
+<a href="../reference/cli-commands.html">01. CLI · 빌드 · 패키징 명령어</a>
+<a href="../reference/hal-hardware.html" class="active">02. HAL · 하드웨어 추상화 (synop-hal)</a>
+<a href="../reference/safety-types.html">03. 안전성 타입스테이트 · PanicFirewall</a>
+<a href="../reference/dtype-opschema.html">04. DType(33) · 양자화(26) · OpSchema(63)</a>
+<a href="../reference/tensor-compute.html">05. 텐서 · 연산 · 어텐션 · 선형대수 (torch)</a>
+<a href="../reference/nn-layers.html">06. 신경망 · LLM · MoE · SSM 레이어 (torch.nn)</a>
+<a href="../reference/domains-multimodal.html">07. 비전 · 오디오 DSP · 3DGS / NeRF</a>
+<a href="../reference/autograd-optim.html">08. 자동미분 · 12종 옵티마이저 (torch.optim)</a>
+<a href="../reference/graph-dist-io.html">09. 정적 SSA 그래프 · 분산 FSDP · 체크포인트 I/O</a>
+<a href="../reference/model-serve.html">10. 모델 관리 · 페이징 KV 추론 서빙</a>
+<a href="../reference/rl-framework.html">11. 범용 강화학습(20종) · 학습 프레임워크</a>
+<a href="../reference/diagnostics-inspect.html">12. 딥 진단 · JacobianLens · 그래디언트 검사</a>
+<a href="../reference/translate-hub.html">13. 중앙 허브 트랜스파일러 (synop-translate)</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">개발자 매뉴얼</div>
+        <a href="../guides/01-getting-started.html">01. 시작하기 및 다중 언어 빌드 매트릭스</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 안전성 및 수치 무결성 아키텍처</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 코어 스택: HAL, 연산, NN 및 도메인</a>
+<a href="../guides/04-models-and-serving.html">04. 모델 및 고처리량 서빙</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 범용 강화학습 및 사후 학습</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 심층 진단 스위트</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub 트랜스파일러</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진</a>
+<a href="../guides/09-what-is-hal-and-hardware-abstraction.html">09. HAL이란 무엇인가? 하드웨어 추상화 계층</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">다운로드 및 레퍼런스</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">오프라인 단일 핸드북</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      
+      
+<div class="ref-top-links">
+  <a href="index.html">&larr; 명령어 및 API 레퍼런스 디렉터리</a>
+  <a class="pill pill-accent" href="../guides/09-what-is-hal-and-hardware-abstraction.html">개념 · 아키텍처 가이드 읽기 &rarr;</a>
+</div>
+<h1>02. HAL · 하드웨어 추상화 (synop-hal)</h1>
+<p>런타임 dlopen OS PAL, CPU ISA·GPU SM 프로브, DeviceAddr/DeviceBacking, LaunchGrid, DenormalGuard, BLIS GEMM 및 6대 하드웨어 백엔드 API.</p>
+
+<h2>언어별 임포트 / 헤더 선언</h2>
+<div class="tabs-container" data-tab-group="lang">
+  <div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / KMP</button></div>
+  <div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>use synop_hal::{enumerate_all_devices, DeviceAddr, DeviceBacking, GpuArchProfile, IsaCapabilityProbe, DenormalGuard};</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>from synop import hal as sh</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">typescript</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>import { hal } from &quot;@synop-rs/synop&quot;;</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>#include &quot;synop/hal.hpp&quot;</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>using SynOP.Hal;</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>import rs.synop.hal.*;</code></pre></div></div>
+</div>
+
+<h2>명령어 · API 개별 상세 레퍼런스</h2>
+<h3>1. 하드웨어 탐색 및 아키텍처 프로브</h3>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>enumerate_all_devices</code> <span class="pill">function</span></div>
+    <span class="pill pill-accent">PyTorch: torch.cuda.device_count()</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">시그니처</span> <code>enumerate_all_devices() -&gt; Vec&lt;DeviceCapabilitiesSummary&gt;</code></div>
+  <p class="api-desc">항상 로컬 CPU 디바이스를 먼저 등록한 뒤 `OsPal`(`dlopen`)으로 CUDA·ROCm·Metal·Vulkan·TPU/PJRT 및 OOT/NPU 플러그인을 동적 탐색합니다. GPU 드라이버가 없어도 프로세스가 크래시하지 않고 CPU로 안전 폴백합니다.</p>
+  <div class="api-params"><strong>파라미터 및 동작 계약:</strong> 반환값: 백엔드 종류, 메모리 용량, 연산 기능 플래그가 담긴 `DeviceInfo` 목록.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6개 언어별 정확한 호출 명령</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_hal::enumerate_all_devices()" type="button">복사</button></div><code>synop_hal::enumerate_all_devices()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sh.enumerate_devices()" type="button">복사</button></div><code>sh.enumerate_devices()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="hal.enumerateDevices()" type="button">복사</button></div><code>hal.enumerateDevices()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::hal::enumerate_devices()" type="button">복사</button></div><code>synop::hal::enumerate_devices()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="HalRuntime.EnumerateDevices()" type="button">복사</button></div><code>HalRuntime.EnumerateDevices()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="HalRuntime.enumerateDevices()" type="button">복사</button></div><code>HalRuntime.enumerateDevices()</code></div></div>
+  <details class="api-ex-fold"><summary>최소 실행 예제</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>from synop import hal as sh
+for dev in sh.enumerate_devices():
+    print(dev)</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>probe_cpu_isa</code> <span class="pill">function</span></div>
+    <span class="pill pill-accent">PyTorch: torch.__config__.show()</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">시그니처</span> <code>probe_cpu_isa() -&gt; CpuIsaInfo</code></div>
+  <p class="api-desc">실행 시점의 CPU 벡터 명령어 집합(AVX2, FMA, F16C, AVX-512, AMX, ARM NEON)을 조회합니다. 구형 CPU에서 불법 명령어 크래시 없이 최적의 SIMD 마이크로커널을 선택하는 기준이 됩니다.</p>
+  <div class="api-params"><strong>파라미터 및 동작 계약:</strong> 반환값: `has_avx2`, `has_fma`, `has_f16c`, `level` 필드를 포함한 `CpuIsaInfo`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6개 언어별 정확한 호출 명령</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="IsaCapabilityProbe::probe()" type="button">복사</button></div><code>IsaCapabilityProbe::probe()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sh.probe_cpu_isa()" type="button">복사</button></div><code>sh.probe_cpu_isa()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="hal.probeCpuIsa()" type="button">복사</button></div><code>hal.probeCpuIsa()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::hal::probe_cpu_isa()" type="button">복사</button></div><code>synop::hal::probe_cpu_isa()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="HalRuntime.ProbeCpuIsa()" type="button">복사</button></div><code>HalRuntime.ProbeCpuIsa()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="HalRuntime.probeCpuIsa()" type="button">복사</button></div><code>HalRuntime.probeCpuIsa()</code></div></div>
+  <details class="api-ex-fold"><summary>최소 실행 예제</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>from synop import hal as sh
+print(sh.probe_cpu_isa())</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>GpuArchProfile::from_sm</code> <span class="pill">type / method</span></div>
+    <span class="pill pill-accent">PyTorch: torch.cuda.get_device_capability()</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">시그니처</span> <code>GpuArchProfile::from_sm(major: u32, minor: u32) -&gt; GpuArchProfile</code></div>
+  <p class="api-desc">NVIDIA SM 버전 `(major, minor)`(예: Ada `(8, 9)`, Hopper `(9, 0)`, Blackwell `(10, 0)`)을 지원 FlashAttention 세대(`FA1`..`FA4`), FP8 Tensor Core 지원 여부, 공유 메모리 한도에 매핑합니다.</p>
+  <div class="api-params"><strong>파라미터 및 동작 계약:</strong> `major`: SM 메이저 버전, `minor`: SM 마이너 버전.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6개 언어별 정확한 호출 명령</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="GpuArchProfile::from_sm(8, 9)" type="button">복사</button></div><code>GpuArchProfile::from_sm(8, 9)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sh.GpuArchProfile.from_sm(8, 9)" type="button">복사</button></div><code>sh.GpuArchProfile.from_sm(8, 9)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="hal.gpuProfileFromSm(8, 9)" type="button">복사</button></div><code>hal.gpuProfileFromSm(8, 9)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::hal::gpu_profile_from_sm(8, 9)" type="button">복사</button></div><code>synop::hal::gpu_profile_from_sm(8, 9)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="HalRuntime.GpuProfileFromSm(8, 9)" type="button">복사</button></div><code>HalRuntime.GpuProfileFromSm(8, 9)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="HalRuntime.gpuProfileFromSm(8, 9)" type="button">복사</button></div><code>HalRuntime.gpuProfileFromSm(8, 9)</code></div></div>
+  <details class="api-ex-fold"><summary>최소 실행 예제</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>from synop import hal as sh
+ada = sh.GpuArchProfile.from_sm(8, 9)
+print(ada, sh.resolve_nvrtc_target(8, 9, 12, 8))</code></pre></div></details>
+</article>
+<h3>2. 논널 디바이스 메모리 · 포크 안전성 · CPU 커널</h3>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>DeviceBacking::from_raw</code> <span class="pill">type / method</span></div>
+    <span class="pill pill-accent">PyTorch: tensor.data_ptr() (raw u64)</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">시그니처</span> <code>DeviceBacking::from_raw(raw_ptr: u64, byte_len: usize, op: &amp;str) -&gt; HalResult&lt;DeviceBacking&gt;</code></div>
+  <p class="api-desc">레이어 0의 물리적 NULL 차단 관문입니다. `byte_len == 0`이면 주소 필드 자체가 없는 `Empty`, 둘 다 0이 아니면 `NonZeroU64` 기반 `Allocated`를 반환하며, `raw_ptr == 0 &amp;&amp; byte_len &gt; 0`이면 즉시 `Err(HalError::NullPointer)`를 반환합니다.</p>
+  <div class="api-params"><strong>파라미터 및 동작 계약:</strong> `raw_ptr`: 원시 디바이스 주소, `byte_len`: 바이트 길이, `op`: 오류 보고용 연산명.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6개 언어별 정확한 호출 명령</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="DeviceBacking::from_raw(ptr, len, &quot;op&quot;)?" type="button">복사</button></div><code>DeviceBacking::from_raw(ptr, len, &quot;op&quot;)?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="Managed internally by DenseTensor" type="button">복사</button></div><code>Managed internally by DenseTensor</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="Managed internally by DenseTensor" type="button">복사</button></div><code>Managed internally by DenseTensor</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::DeviceAddr::try_new(ptr)" type="button">복사</button></div><code>synop::DeviceAddr::try_new(ptr)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="DeviceAddr.TryNew(ptr)" type="button">복사</button></div><code>DeviceAddr.TryNew(ptr)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="DeviceAddr.tryNew(ptr)" type="button">복사</button></div><code>DeviceAddr.tryNew(ptr)</code></div></div>
+  <details class="api-ex-fold"><summary>최소 실행 예제</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>let backing = synop_hal::DeviceBacking::from_raw(0, 0, &quot;empty_view&quot;)?;
+assert!(synop_hal::DeviceBacking::from_raw(0, 4096, &quot;bad&quot;).is_err());</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>DenormalGuard / blis_gemm_f32</code> <span class="pill">function / guard</span></div>
+    <span class="pill pill-accent">PyTorch: torch.set_flush_denormal(True)</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">시그니처</span> <code>blis_gemm_f32(a: &amp;[f32], b: &amp;[f32], c: &amp;mut [f32], m, n, k)</code></div>
+  <p class="api-desc">`DenormalGuard`는 RAII로 MXCSR FTZ/DAZ 비트를 설정해 비정규 부동소수점 100배 감속을 차단하고 스코프 종료 시 원상 복구합니다. `blis_gemm_f32`는 캐시 블로킹 기반 6x16 AVX2+FMA 멀티코어 행렬 곱셈을 수행합니다.</p>
+  <div class="api-params"><strong>파라미터 및 동작 계약:</strong> 행 우선 FP32 입력 `a` `[m, k]`, `b` `[k, n]`, 출력 `c` `[m, n]`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6개 언어별 정확한 호출 명령</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_hal::blis_gemm_f32(...)" type="button">복사</button></div><code>synop_hal::blis_gemm_f32(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sh.blis_gemm_f32(...) / sh.verify_denormal_guard()" type="button">복사</button></div><code>sh.blis_gemm_f32(...) / sh.verify_denormal_guard()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="hal.blisGemmF32(...)" type="button">복사</button></div><code>hal.blisGemmF32(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::hal::blis_gemm_f32(...)" type="button">복사</button></div><code>synop::hal::blis_gemm_f32(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="HalRuntime.BlisGemmF32(...)" type="button">복사</button></div><code>HalRuntime.BlisGemmF32(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="HalRuntime.blisGemmF32(...)" type="button">복사</button></div><code>HalRuntime.blisGemmF32(...)</code></div></div>
+  <details class="api-ex-fold"><summary>최소 실행 예제</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>from synop import hal as sh
+assert sh.verify_denormal_guard() is True</code></pre></div></details>
+</article>
+
+
+<h2>언어별 실제 공개 심볼 전체 목록 (시그니처 · 주석 자동 추출)</h2>
+<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">전체 언어 (327)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (153)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (26)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (25)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (2)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (40)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (38)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (43)</button></div>
+<div class="explorer-bar">
+  <input id="cat-query" type="search" placeholder="심볼명, 시그니처, 설명, 모듈명으로 필터링..." />
+  <span id="cat-count" class="pill pill-accent">327 개</span>
+</div>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>사용 언어</th>
+        <th>명령어 / 심볼 및 설명</th>
+        <th>종류</th>
+        <th>모듈 / 헤더</th>
+      </tr>
+    </thead>
+    <tbody id="cat-tbody"></tbody>
+  </table>
+</div>
+
+<nav class="pager"><a href="cli-commands.html">&larr; 01. CLI · 빌드 · 패키징 명령어</a><a href="safety-types.html">03. 안전성 타입스테이트 · PanicFirewall &rarr;</a></nav>
+    </main>
+    
+  </div>
+
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
+  <script>
+(async function () {
+  const slug = "hal-hardware";
+  const pillsWrap = document.getElementById("cat-lang-pills");
+  const queryEl = document.getElementById("cat-query");
+  const countEl = document.getElementById("cat-count");
+  const tbody = document.getElementById("cat-tbody");
+  const resp = await fetch("../../synop-commands-index.json");
+  const all = await resp.json();
+  const items = all.filter((x) => x.category === slug);
+  const badgeMap = {
+    cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
+    ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
+    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"]
+  };
+  let activeLang = "all";
+
+  function esc(s) {
+    return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  }
+
+  function render() {
+    const q = queryEl.value.trim().toLowerCase();
+    const filtered = items.filter((x) => {
+      if (activeLang !== "all" && x.lang !== activeLang) return false;
+      if (!q) return true;
+      return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.kind).toLowerCase().includes(q);
+    });
+    const limit = 300;
+    countEl.textContent = filtered.length > limit
+      ? `표시 중 ${limit} / ${filtered.length} 개`
+      : `${filtered.length} 개`;
+    tbody.innerHTML = filtered.slice(0, limit).map((x) => {
+      const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+      const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
+      return `<tr>
+        <td><span class="lang-badge ${cls}">${esc(lbl)}</span></td>
+        <td>
+          <div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">복사</button></div>
+          <div class="cell-sub">${esc(x.desc || x.usage)}</div>
+        </td>
+        <td><span class="pill">${esc(x.kind)}</span></td>
+        <td><code>${esc(x.module)}</code></td>
+      </tr>`;
+    }).join("");
+  }
+
+  pillsWrap.querySelectorAll(".lang-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeLang = btn.getAttribute("data-lang-filter") || "all";
+      pillsWrap.querySelectorAll(".lang-pill").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    });
+  });
+  queryEl.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

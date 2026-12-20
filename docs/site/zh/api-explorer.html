@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">API 与命令参考</div>
         <a href="reference/index.html">命令与 API 参考总览</a>
-<a href="reference/cli-commands.html">CLI、构建与打包命令</a>
-<a href="reference/tensor-compute.html">张量、计算与线性代数 (对应 torch)</a>
-<a href="reference/safety-dtype-hal.html">数值安全、DType、HAL 与 OpSchema</a>
-<a href="reference/nn-domains.html">神经网络层、视觉、音频与 3D (对应 torch.nn)</a>
-<a href="reference/autograd-graph-dist-io.html">自动微分、优化器、静态图、分布式与 I/O</a>
-<a href="reference/model-serve.html">模型拓扑与高吞吐推理服务</a>
-<a href="reference/rl-framework.html">通用强化学习训练器 (20 种) 与训练框架</a>
-<a href="reference/diagnostics-inspect.html">深度诊断与 JacobianLens</a>
-<a href="reference/translate-hub.html">中心枢纽转译器 (synop-translate)</a>
+<a href="reference/cli-commands.html">01. CLI、构建与打包命令</a>
+<a href="reference/hal-hardware.html">02. HAL 与硬件抽象层 (synop-hal)</a>
+<a href="reference/safety-types.html">03. 数值安全类型状态与 PanicFirewall</a>
+<a href="reference/dtype-opschema.html">04. 数据类型 (33)、量化 (26) 与 OpSchema</a>
+<a href="reference/tensor-compute.html">05. 张量、数学、注意力与线代 (对应 torch)</a>
+<a href="reference/nn-layers.html">06. 神经网络与 LLM 层 (对应 torch.nn)</a>
+<a href="reference/domains-multimodal.html">07. 视觉、音频 DSP 与 3D 渲染</a>
+<a href="reference/autograd-optim.html">08. 自动微分与 12 种优化器 (对应 torch.optim)</a>
+<a href="reference/graph-dist-io.html">09. SSA 静态图、分布式与权重 I/O</a>
+<a href="reference/model-serve.html">10. 冻结模型与分页 KV 推理服务</a>
+<a href="reference/rl-framework.html">11. 通用强化学习训练器 (20 种) 与框架</a>
+<a href="reference/diagnostics-inspect.html">12. 深度诊断与 JacobianLens</a>
+<a href="reference/translate-hub.html">13. 中心枢纽转译器 (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">开发者手册</div>
@@ -76,6 +80,7 @@
 <a href="guides/06-deep-diagnostics-suite.html">06. 深度诊断套件</a>
 <a href="guides/07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器</a>
 <a href="guides/08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎</a>
+<a href="guides/09-what-is-hal-and-hardware-abstraction.html">09. 什么是 HAL？硬件抽象层架构</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">下载与参考资料</div>
@@ -94,18 +99,18 @@
 <h1>交互式命令与 API 矩阵浏览器</h1>
 <p>按目标语言、功能分类与类型实时筛选所有 CLI 命令、类、函数与 C99 FFI 符号。</p>
 
-<div class="lang-filter-bar" id="exp-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">全部语言 (8,535)</button><button class="lang-pill" data-lang-filter="cli" type="button">CLI (24)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (1,716)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (908)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (972)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (491)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (1,760)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (1,295)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (1,369)</button></div>
+<div class="lang-filter-bar" id="exp-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">全部语言 (8,606)</button><button class="lang-pill" data-lang-filter="cli" type="button">CLI (19)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (1,740)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (908)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (972)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (491)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (1,802)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (1,304)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (1,370)</button></div>
 
 <div class="explorer-bar">
   <select id="exp-view">
-    <option value="commands">API 与命令参考 (8,535)</option>
+    <option value="commands">API 与命令参考 (8,606)</option>
     <option value="ffi_pods">Fixed-Layout PODs (179)</option>
     <option value="crates">Workspace Crates (22)</option>
     <option value="core_ops">SSOT Core Ops (63)</option>
     <option value="rl_trainers">Live RL Trainers (20)</option>
     <option value="rewrite_ops">Hub Rewrite Ops (58)</option>
   </select>
-  <select id="exp-cat"><option value="all">全部分类</option><option value="cli-commands">CLI、构建与打包命令 (24)</option><option value="tensor-compute">张量、计算与线性代数 (对应 torch) (1,520)</option><option value="safety-dtype-hal">数值安全、DType、HAL 与 OpSchema (1,017)</option><option value="nn-domains">神经网络层、视觉、音频与 3D (对应 torch.nn) (2,044)</option><option value="autograd-graph-dist-io">自动微分、优化器、静态图、分布式与 I/O (1,219)</option><option value="model-serve">模型拓扑与高吞吐推理服务 (1,083)</option><option value="rl-framework">通用强化学习训练器 (20 种) 与训练框架 (986)</option><option value="diagnostics-inspect">深度诊断与 JacobianLens (422)</option><option value="translate-hub">中心枢纽转译器 (synop-translate) (220)</option></select>
+  <select id="exp-cat"><option value="all">全部分类</option><option value="cli-commands">01. CLI、构建与打包命令 (19)</option><option value="hal-hardware">02. HAL 与硬件抽象层 (synop-hal) (327)</option><option value="safety-types">03. 数值安全类型状态与 PanicFirewall (177)</option><option value="dtype-opschema">04. 数据类型 (33)、量化 (26) 与 OpSchema (560)</option><option value="tensor-compute">05. 张量、数学、注意力与线代 (对应 torch) (1,522)</option><option value="nn-layers">06. 神经网络与 LLM 层 (对应 torch.nn) (1,256)</option><option value="domains-multimodal">07. 视觉、音频 DSP 与 3D 渲染 (796)</option><option value="autograd-optim">08. 自动微分与 12 种优化器 (对应 torch.optim) (532)</option><option value="graph-dist-io">09. SSA 静态图、分布式与权重 I/O (694)</option><option value="model-serve">10. 冻结模型与分页 KV 推理服务 (1,087)</option><option value="rl-framework">11. 通用强化学习训练器 (20 种) 与框架 (991)</option><option value="diagnostics-inspect">12. 深度诊断与 JacobianLens (425)</option><option value="translate-hub">13. 中心枢纽转译器 (synop-translate) (220)</option></select>
   <select id="exp-kind">
     <option value="all">全部类型</option>
     <option value="command">command</option>
@@ -154,7 +159,7 @@
   const headEl = document.getElementById("exp-head");
   const bodyEl = document.getElementById("exp-body");
   const countEl = document.getElementById("exp-count");
-  const catLabels = {"cli-commands": "CLI、构建与打包命令", "tensor-compute": "张量、计算与线性代数 (对应 torch)", "safety-dtype-hal": "数值安全、DType、HAL 与 OpSchema", "nn-domains": "神经网络层、视觉、音频与 3D (对应 torch.nn)", "autograd-graph-dist-io": "自动微分、优化器、静态图、分布式与 I/O", "model-serve": "模型拓扑与高吞吐推理服务", "rl-framework": "通用强化学习训练器 (20 种) 与训练框架", "diagnostics-inspect": "深度诊断与 JacobianLens", "translate-hub": "中心枢纽转译器 (synop-translate)"};
+  const catLabels = {"cli-commands": "01. CLI、构建与打包命令", "hal-hardware": "02. HAL 与硬件抽象层 (synop-hal)", "safety-types": "03. 数值安全类型状态与 PanicFirewall", "dtype-opschema": "04. 数据类型 (33)、量化 (26) 与 OpSchema", "tensor-compute": "05. 张量、数学、注意力与线代 (对应 torch)", "nn-layers": "06. 神经网络与 LLM 层 (对应 torch.nn)", "domains-multimodal": "07. 视觉、音频 DSP 与 3D 渲染", "autograd-optim": "08. 自动微分与 12 种优化器 (对应 torch.optim)", "graph-dist-io": "09. SSA 静态图、分布式与权重 I/O", "model-serve": "10. 冻结模型与分页 KV 推理服务", "rl-framework": "11. 通用强化学习训练器 (20 种) 与框架", "diagnostics-inspect": "12. 深度诊断与 JacobianLens", "translate-hub": "13. 中心枢纽转译器 (synop-translate)"};
   const badgeMap = {
     cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
     ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
@@ -185,20 +190,20 @@
     if (isCmdView) {
       const cFilter = catEl.value;
       const kFilter = kindEl.value;
-      cols = ["适用语言", "命令 / 符号", "类型", "Category", "模块 / 头文件"];
+      cols = ["适用语言", "命令 / 符号与说明", "类型", "Category", "模块 / 头文件"];
       const filtered = cmds.filter((x) => {
         if (activeLang !== "all" && x.lang !== activeLang) return false;
         if (cFilter !== "all" && x.category !== cFilter) return false;
         if (kFilter !== "all" && x.kind !== kFilter) return false;
         if (!q) return true;
-        return (x.name + " " + x.module + " " + x.usage + " " + x.category + " " + x.lang).toLowerCase().includes(q);
+        return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.category + " " + x.lang).toLowerCase().includes(q);
       });
       rows = filtered.map((x) => {
         const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
-        const copyVal = x.lang === "cli" ? x.name : x.usage;
+        const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
         return [
           `<span class="lang-badge ${cls}">${esc(lbl)}</span>`,
-          `<div class="cmd-cell"><code>${esc(x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">复制</button></div><div class="cell-sub">${esc(x.usage)}</div>`,
+          `<div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">复制</button></div><div class="cell-sub">${esc(x.desc || x.usage)}</div>`,
           `<span class="pill">${esc(x.kind)}</span>`,
           `<a href="reference/${esc(x.category)}.html">${esc(catLabels[x.category] || x.category)}</a>`,
           `<code>${esc(x.module)}</code>`

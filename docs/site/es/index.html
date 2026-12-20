@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">Referencia API y Comandos</div>
         <a href="reference/index.html">Directorio de Comandos y API</a>
-<a href="reference/cli-commands.html">Comandos CLI, Build y Empaquetado</a>
-<a href="reference/tensor-compute.html">Tensores, Cómputo y Álgebra (torch)</a>
-<a href="reference/safety-dtype-hal.html">Seguridad, DType, HAL y OpSchema</a>
-<a href="reference/nn-domains.html">Capas NN, Visión, Audio y 3D (torch.nn)</a>
-<a href="reference/autograd-graph-dist-io.html">Autograd, Optimizadores, Grafo, Dist e I/O</a>
-<a href="reference/model-serve.html">Modelos y Serving de Alto Rendimiento</a>
-<a href="reference/rl-framework.html">Entrenadores RL Universales (20) y Framework</a>
-<a href="reference/diagnostics-inspect.html">Diagnóstico Profundo y JacobianLens</a>
-<a href="reference/translate-hub.html">Transpilador Hub Central (synop-translate)</a>
+<a href="reference/cli-commands.html">01. Comandos CLI, Build y Empaquetado</a>
+<a href="reference/hal-hardware.html">02. HAL y Abstracción de Hardware (synop-hal)</a>
+<a href="reference/safety-types.html">03. Typestates de Seguridad y PanicFirewall</a>
+<a href="reference/dtype-opschema.html">04. DTypes (33), Cuantización (26) y OpSchema</a>
+<a href="reference/tensor-compute.html">05. Tensores, Mates, Atención y Linalg (torch)</a>
+<a href="reference/nn-layers.html">06. Capas Neuronales y LLM (torch.nn)</a>
+<a href="reference/domains-multimodal.html">07. Visión, Audio DSP y Renderizado 3D</a>
+<a href="reference/autograd-optim.html">08. Autograd y 12 Optimizadores (torch.optim)</a>
+<a href="reference/graph-dist-io.html">09. Grafo SSA, Distribuido e I/O Checkpoints</a>
+<a href="reference/model-serve.html">10. Modelos y Serving KV Paginado</a>
+<a href="reference/rl-framework.html">11. Entrenadores RL Universales (20) y Framework</a>
+<a href="reference/diagnostics-inspect.html">12. Diagnóstico Profundo y JacobianLens</a>
+<a href="reference/translate-hub.html">13. Transpilador Hub Central (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Manual de desarrollo</div>
@@ -76,6 +80,7 @@
 <a href="guides/06-deep-diagnostics-suite.html">06. Suite de diagnóstico profundo</a>
 <a href="guides/07-synop-central-hub-transpiler.html">07. Transpilador central SynOP</a>
 <a href="guides/08-polyglot-interop-and-engines.html">08. Interoperabilidad políglota y motores</a>
+<a href="guides/09-what-is-hal-and-hardware-abstraction.html">09. ¿Qué es HAL? Capa de abstracción de hardware</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Descargas y referencia</div>
@@ -175,7 +180,7 @@ String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
   </div>
 </div>
 
-<h2>Manual de desarrollo (8 guías)</h2>
+<h2>Manual de desarrollo (9 guías)</h2>
 <div class="card-grid"><a class="card" href="guides/01-getting-started.html"><h3>01. Primeros pasos y matriz de compilación</h3><p>Cadenas de herramientas, inicios rápidos, comandos de compilación y pruebas en 6 lenguajes</p></a>
 <a class="card" href="guides/02-safety-and-numeric-integrity.html"><h3>02. Seguridad e integridad numérica</h3><p>Eliminación de NULL/NaN/Inf en tiempo de compilación, TypedTensor&lt;S&gt; y VerifiedGrads</p></a>
 <a class="card" href="guides/03-core-stack-compute-nn-domains.html"><h3>03. Pila central: HAL, cómputo y dominios</h3><p>PAL de SO de 13 filas, FlashAttn 1-4, cuantización, FSDP2, Autograd, NN, SNN, GNN, visión, audio y 3D</p></a>
@@ -183,7 +188,8 @@ String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
 <a class="card" href="guides/05-universal-rl-and-post-training.html"><h3>05. RL universal y postentrenamiento</h3><p>20 entrenadores activos de RL y destilación con callbacks para LLM, difusión, vídeo, Audio-LM y control</p></a>
 <a class="card" href="guides/06-deep-diagnostics-suite.html"><h3>06. Suite de diagnóstico profundo</h3><p>JacobianLens SVD/Hutchinson, GradientChecker en 4 modos, NormChecker y DiagnosticsSuite SVG-HTML</p></a>
 <a class="card" href="guides/07-synop-central-hub-transpiler.html"><h3>07. Transpilador central SynOP</h3><p>Transpilador hub-and-spoke N-&gt;SynOP-&gt;N, 11 familias HF, WeightTranslator y SourceRewriter AST híbrido</p></a>
-<a class="card" href="guides/08-polyglot-interop-and-engines.html"><h3>08. Interoperabilidad políglota y motores</h3><p>C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR e iOS</p></a></div>
+<a class="card" href="guides/08-polyglot-interop-and-engines.html"><h3>08. Interoperabilidad políglota y motores</h3><p>C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR e iOS</p></a>
+<a class="card" href="guides/09-what-is-hal-and-hardware-abstraction.html"><h3>09. ¿Qué es HAL? Capa de abstracción de hardware</h3><p>Carga de controladores dlopen OS PAL, DeviceBacking cero-NULL, CPU/CUDA/ROCm/Metal/Vulkan/TPU y OOT NPU</p></a></div>
 
 <h2>Documentos legibles por IA y máquinas</h2>
 <div class="card-grid">

@@ -737,6 +737,74 @@ tbody tr:hover { background: var(--accent-soft); }
 .badge-c99 { background: rgba(168, 132, 86, 0.16); color: #b98b54; border-color: rgba(168, 132, 86, 0.35); }
 .badge-csharp { background: rgba(68, 157, 102, 0.14); color: #3ea86b; border-color: rgba(68, 157, 102, 0.35); }
 .badge-java { background: rgba(217, 95, 67, 0.14); color: #df6a4f; border-color: rgba(217, 95, 67, 0.35); }
+
+/* Individual PyTorch-Style Command / API Specification Cards */
+.ref-top-links {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.6rem; margin-bottom: 0.85rem; font-size: 0.84rem; font-weight: 600;
+}
+.api-entry {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+  margin: 0.9rem 0 1.2rem;
+}
+.api-entry-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.5rem; margin-bottom: 0.55rem;
+}
+.api-entry-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.api-entry-title code { font-size: 0.96rem; font-weight: 700; color: var(--text); }
+.api-sig-bar {
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.48rem 0.72rem;
+  margin-bottom: 0.65rem;
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+  font-size: 0.84rem;
+}
+.api-sig-bar code { border: none; background: transparent; padding: 0; white-space: nowrap; }
+.api-meta-lbl {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  margin-right: 0.4rem;
+}
+.api-desc { margin: 0 0 0.5rem; font-size: 0.91rem; line-height: 1.62; color: var(--text); }
+.api-params { font-size: 0.84rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 0.35rem; }
+.api-lang-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 0.55rem;
+}
+.api-lang-cell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.52rem 0.68rem;
+  min-width: 0;
+}
+.api-lang-top {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 0.4rem; margin-bottom: 0.32rem;
+}
+.api-lang-cell code {
+  display: block; font-size: 0.78rem; border: none; background: transparent; padding: 0;
+  overflow-wrap: anywhere;
+}
+.api-ex-fold { margin-top: 0.7rem; }
+.api-ex-fold summary {
+  cursor: pointer; font-size: 0.81rem; font-weight: 700; color: var(--teal);
+  user-select: none;
+}
+.api-ex-fold .code-block { margin-top: 0.45rem; margin-bottom: 0; }
 .dg-edge-label rect {
   fill: var(--bg-surface);
   stroke: var(--border-strong);
@@ -946,7 +1014,7 @@ tbody tr:hover { background: var(--accent-soft); }
     <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; DEUTSCH</div>
     <h1>SynOP Entwickler- &amp; KI-Dokumentation</h1>
     <p>Rein in Rust entwickeltes Multi-Hardware-(CPU / GPU / TPU / NPU)-Framework für Deep Learning, Serving, universelles RL, Tiefendiagnostik und frameworkübergreifende Central-Hub-Transpilation — konstruiert für Compile-Time-NULL-/NaN-/Inf-Eliminierung und 100 % Parität über 6 Sprachen.</p>
-    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-20T02:15:27Z</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-20T02:44:15Z</p>
   </header>
 
   <h2>Table of Contents</h2>
@@ -957,7 +1025,8 @@ tbody tr:hover { background: var(--accent-soft); }
 <li><a href="#guide-05-universal-rl-and-post-training">05. Universelles RL &amp; Post-Training</a></li>
 <li><a href="#guide-06-deep-diagnostics-suite">06. Deep Diagnostics Suite</a></li>
 <li><a href="#guide-07-synop-central-hub-transpiler">07. SynOP Central Hub Transpiler</a></li>
-<li><a href="#guide-08-polyglot-interop-and-engines">08. Polyglotte Interop &amp; Engines</a></li><li><a href="#appendix-crates">Appendix A — 22 Workspace Crates</a></li><li><a href="#appendix-pods">Appendix B — 179 Fixed-Layout FFI PODs</a></li></ol>
+<li><a href="#guide-08-polyglot-interop-and-engines">08. Polyglotte Interop &amp; Engines</a></li>
+<li><a href="#guide-09-what-is-hal-and-hardware-abstraction">09. Was ist HAL? Hardware-Abstraktionsschicht</a></li><li><a href="#appendix-crates">Appendix A — 22 Workspace Crates</a></li><li><a href="#appendix-pods">Appendix B — 179 Fixed-Layout FFI PODs</a></li></ol>
 
   <section id="guide-01-getting-started" class="chapter"><h1 id="01-einstieg-multi-language-build-matrix">01 — Einstieg &amp; Multi-Language-Build-Matrix<a class="anchor" href="#01-einstieg-multi-language-build-matrix" aria-label="Link to section">#</a></h1>
 <div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">Ziel</div><div class="tldr-v">SynOP für Rust, Python, TypeScript, C99/C++20, UE5, C#/Unity sowie Java 23/KMP/Mobile bauen, prüfen und ausführen.</div></div><div class="tldr-cell"><div class="tldr-k">Reihenfolge</div><div class="tldr-v">Architektur &amp; SSOT-Pipeline -&gt; Klonen &amp; Host-Sprachen-Build -&gt; Erstes lauffähiges Programm -&gt; Referenztabellen.</div></div><div class="tldr-cell"><div class="tldr-k">Garantie</div><div class="tldr-v">Eine reine Rust-Engine aus 22 Crates, 63 SSOT-Kernoperatoren für 6 Sprachen und gemeinsame Compile-Time-Numeriksicherheit.</div></div></div>
@@ -3911,6 +3980,269 @@ CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln -c Release
 
 # 6. Java 23 Panama FFM + Kotlin Multiplatform (jvmMain + androidMain -Werror)
 (cd jvm &amp;&amp; ./gradlew :synop-java:test :synop-kmp:jvmTest :synop-kmp:compileDebugKotlinAndroid)</code></pre></div></div></details></section>
+<section id="guide-09-what-is-hal-and-hardware-abstraction" class="chapter"><h1 id="09-was-ist-hal-architektur-der-hardware-abstraktionsschicht">09 — Was ist HAL? Architektur der Hardware-Abstraktionsschicht<a class="anchor" href="#09-was-ist-hal-architektur-der-hardware-abstraktionsschicht" aria-label="Link to section">#</a></h1>
+<div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">Ziel</div><div class="tldr-v">Verstehen, was eine Hardware-Abstraktionsschicht (HAL) ist, warum Deep-Learning-Frameworks ohne sie scheitern und wie <code>synop-hal</code> ein einziges Binary auf CPU, CUDA, ROCm, Metal, Vulkan, TPU und benutzerdefinierten NPUs ausführt.</div></div><div class="tldr-cell"><div class="tldr-k">Reihenfolge</div><div class="tldr-v"><code>OS PAL (dlopen)</code> -&gt; <code>Probe ISA / GPU</code> -&gt; <code>DeviceBacking (non-null)</code> -&gt; <code>ExecutionStream</code> -&gt; <code>Kernel Launch</code></div></div><div class="tldr-cell"><div class="tldr-k">Garantie</div><div class="tldr-v">Null Compile-Time-Verknüpfung mit Hersteller-SDKs, physische <code>NULL</code>-Eliminierung (<code>DeviceAddr(NonZeroU64)</code>) und Fork-sichere Laufzeit-Treibererkennung.</div></div></div>
+<hr />
+<h2 id="1-was-ist-hal-hardware-abstraction-layer">1. Was ist HAL (Hardware Abstraction Layer)?<a class="anchor" href="#1-was-ist-hal-hardware-abstraction-layer" aria-label="Link to section">#</a></h2>
+<p>Eine <strong>Hardware-Abstraktionsschicht (HAL)</strong> ist die schlanke Schicht-0-Grenze zwischen Ihrem Machine-Learning-Code und physischem Silizium (CPUs, NVIDIA-GPUs, AMD-GPUs, Apple Silicon, Vulkan-GPUs, Google TPUs und benutzerdefinierten NPUs).</p>
+<p>Ohne HAL müsste jede Tensor-Operation (<code>matmul</code>, <code>softmax</code>, <code>rmsnorm</code>) herstellerspezifische C-Aufrufe hart verdrahten (<code>cuLaunchKernel</code>, <code>hipModuleLaunchKernel</code>, <code>MTLComputeCommandEncoder</code>). Mit <code>synop-hal</code> sprechen obere Schichten (<code>synop-compute</code>, <code>synop-nn</code>, <code>synop-serve</code>, <code>synop-framework</code>) gegen vier stabile Traits — <code>HardwareDevice</code>, <code>DeviceBuffer</code>, <code>ExecutionStream</code> und <code>CompiledKernel</code> — während die HAL darunter Treibererkennung, Speicheradressen und Dispatch übernimmt.</p>
+<div class="decision-grid"><div class="decision-card"><span class="decision-tag">LAYER 0A</span><div class="decision-title"><code>synop_hal::pal</code> (OS-Firewall)</div><div class="decision-body"><p>Lädt dynamische Bibliotheken (<code>libcuda.so.1</code>, <code>libamdhip64.so</code>, <code>libvulkan.so.1</code>, <code>libtpu.so</code>) zur Laufzeit per <code>dlopen</code>/<code>dlsym</code>. Erzwingt außerdem <code>ForkEpochStamp</code>, OS-CSPRNG und ZIP-Slip-sicheren <code>PathNormalizer</code>.</p></div></div><div class="decision-card"><span class="decision-tag">LAYER 0B</span><div class="decision-title"><code>synop_hal::core</code> (Zero-NULL-Vertrag)</div><div class="decision-body"><p>Definiert <code>DeviceAddr(NonZeroU64)</code>, <code>DeviceBacking::{Empty, Allocated}</code>, 24B <code>HalEventToken</code>, 36B <code>LaunchGrid</code>, <code>GpuArchProfile</code> sowie die 4 dyn-kompatiblen Device-Traits.</p></div></div><div class="decision-card"><span class="decision-tag">LAYER 0C</span><div class="decision-title"><code>synop_hal::cpu</code> (SIMD- &amp; BLIS-Engine)</div><div class="decision-body"><p>Erkennt die CPU-ISA zur Laufzeit (AVX2+FMA+F16C / NEON), setzt MXCSR <code>DenormalGuard</code>, verwaltet den Linux-THP-<code>NumaSlabAllocator</code> und führt Multi-Core-6x16-<code>blis_gemm_f32</code> sowie quantisiertes GEMV aus.</p></div></div><div class="decision-card"><span class="decision-tag">LAYER 0D</span><div class="decision-title"><code>synop_hal::accel</code> (6 Backends + OOT/NPU)</div><div class="decision-body"><p>Zur Laufzeit geladene CUDA-, ROCm/HIP-, Apple-Metal-, Vulkan-1.3-Compute- und Google-TPU/PJRT-Backends sowie <code>HalDeviceRegistry</code> für Out-of-Tree-(OOT)-NPU-Plugins.</p></div></div></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1455.6 484.0" width="1456" height="484" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <g class="dg-subgraph">
+    <rect x="533.8" y="10.0" width="388.0" height="93.0" rx="11" />
+    <text x="544.8" y="26.0">Oberer SynOP-Stack (Hardware-agnostisch)</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="533.8" y="129.0" width="388.0" height="212.0" rx="11" />
+    <text x="544.8" y="145.0">Schicht 0 — synop-hal Core &amp; OS PAL</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="22.0" y="367.0" width="1411.6" height="93.0" rx="11" />
+    <text x="33.0" y="383.0">Zur Laufzeit geladene Hardware-Backends (Null Compile-Time-SDK)</text>
+  </g>
+  <path d="M 727.8 91.0 C 727.8 121.7, 727.8 124.3, 727.8 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 210.0 C 727.8 240.7, 727.8 243.3, 727.8 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 146.2 362.3, 146.2 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 396.6 362.3, 396.6 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 624.8 362.3, 624.8 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 853.0 362.3, 853.0 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 1066.4 362.3, 1066.4 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 1294.6 362.3, 1294.6 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="547.8" y="36.0" width="360.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="548.8" y="37.0" width="358.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="727.8" y="58.2" text-anchor="middle" class="dg-title">synop-compute / synop-nn / synop-serve / synop-framework</text>
+    <text x="727.8" y="76.8" text-anchor="middle" class="dg-sub">Ruft HardwareDevice, DeviceBuffer, ExecutionStream auf</text>
+  </g>
+  <g class="dg-node">
+    <rect x="547.8" y="155.0" width="360.0" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="548.8" y="156.0" width="358.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="727.8" y="177.2" text-anchor="middle" class="dg-title">synop_hal::core</text>
+    <text x="727.8" y="195.8" text-anchor="middle" class="dg-sub">DeviceAddr(NonZeroU64) + DeviceBacking + 36B LaunchGrid</text>
+  </g>
+  <g class="dg-node">
+    <rect x="547.8" y="274.0" width="360.0" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="548.8" y="275.0" width="358.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="727.8" y="296.2" text-anchor="middle" class="dg-title">synop_hal::pal</text>
+    <text x="727.8" y="314.8" text-anchor="middle" class="dg-sub">dlopen / dlsym + ForkEpochStamp + PathNormalizer</text>
+  </g>
+  <g class="dg-node">
+    <rect x="36.0" y="393.0" width="220.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="37.0" y="394.0" width="218.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="146.2" y="415.2" text-anchor="middle" class="dg-title">CPU-Engine</text>
+    <text x="146.2" y="433.8" text-anchor="middle" class="dg-sub">AVX2+FMA / BLIS 6x16 / THP</text>
+  </g>
+  <g class="dg-node">
+    <rect x="286.4" y="393.0" width="220.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="287.4" y="394.0" width="218.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="396.6" y="415.2" text-anchor="middle" class="dg-title">NVIDIA CUDA</text>
+    <text x="396.6" y="433.8" text-anchor="middle" class="dg-sub">libcuda / NVRTC / cuBLASLt</text>
+  </g>
+  <g class="dg-node">
+    <rect x="536.8" y="393.0" width="176.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="537.8" y="394.0" width="174.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="624.8" y="415.2" text-anchor="middle" class="dg-title">AMD ROCm / HIP</text>
+    <text x="624.8" y="433.8" text-anchor="middle" class="dg-sub">libamdhip64 / hiprtc</text>
+  </g>
+  <g class="dg-node">
+    <rect x="742.8" y="393.0" width="220.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="743.8" y="394.0" width="218.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="853.0" y="415.2" text-anchor="middle" class="dg-title">Apple Metal</text>
+    <text x="853.0" y="433.8" text-anchor="middle" class="dg-sub">UMA / MSL / MTLSharedEvent</text>
+  </g>
+  <g class="dg-node">
+    <rect x="993.2" y="393.0" width="146.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="994.2" y="394.0" width="144.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1066.4" y="415.2" text-anchor="middle" class="dg-title">Vulkan 1.3</text>
+    <text x="1066.4" y="433.8" text-anchor="middle" class="dg-sub">SPIR-V / VkFence</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1169.6" y="393.0" width="250.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="1170.6" y="394.0" width="248.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1294.6" y="415.2" text-anchor="middle" class="dg-title">TPU &amp; OOT NPU</text>
+    <text x="1294.6" y="433.8" text-anchor="middle" class="dg-sub">PJRT C API / HalDeviceRegistry</text>
+  </g>
+</svg></figure>
+<hr />
+<h2 id="2-warum-laufzeit-dlopen-hal-das-compile-time-sdk-linking-schlägt">2. Warum Laufzeit-<code>dlopen</code>-HAL das Compile-Time-SDK-Linking schlägt<a class="anchor" href="#2-warum-laufzeit-dlopen-hal-das-compile-time-sdk-linking-schlägt" aria-label="Link to section">#</a></h2>
+<p>Traditionelle Frameworks linken <code>libcudart.so</code> oder <code>libamdhip64.so</code> bereits zur Kompilierzeit. Dadurch müssen Nutzer allein zum Bauen 4 GB große Hersteller-Toolkits herunterladen, und auf einem reinen CPU-Laptop oder CI-Knoten stürzt der dynamische Linker sofort ab (<code>libcuda.so not found</code>).</p>
+<div class="compare-grid"><div class="compare-col compare-bad"><div class="compare-head"><span class="compare-mark">✕</span><span>Traditionelles Compile-Time-SDK-Linking</span></div><div class="compare-body"><ul><li>Erfordert ein installiertes NVIDIA CUDA Toolkit oder ROCm SDK auf jeder Build-Maschine.</li><li>Getrennte Wheel-/Binary-Builds für CPU-only, CUDA 12.1, CUDA 12.8 und ROCm nötig.</li><li>Ein fehlender Treiber lässt den Prozessstart abstürzen, noch bevor <code>main()</code> läuft.</li><li>Rohe <code>uint64_t</code>-Device-Pointer ermöglichen <code>0x0</code>-NULL-Dereferenzierungen in GPU-Kerneln.</li></ul></div></div><div class="compare-col compare-good"><div class="compare-head"><span class="compare-mark">✓</span><span>SynOP Laufzeit-<code>dlopen</code>-PAL (<code>synop-hal</code>)</span></div><div class="compare-body"><ul><li>Ein reines Rust-Binary kompiliert auf jeder Maschine ohne installierte Hersteller-SDKs.</li><li><code>OsPal</code> prüft Treiber zur Laufzeit; fehlende GPUs fallen sauber auf AVX2/NEON-CPU zurück.</li><li><code>ForkEpochStamp</code> erkennt <code>fork()</code> in Worker-Prozessen und invalidiert veraltete GPU-Kontexte.</li><li><code>DeviceBacking::from_raw</code> lehnt <code>(ptr == 0, len &gt; 0)</code> mit <code>Err(HalError::NullPointer)</code> ab.</li></ul></div></div></div>
+<hr />
+<h2 id="3-hardware-erkennung-allokation-launch-sequenz">3. Hardware-Erkennung, Allokation &amp; Launch-Sequenz<a class="anchor" href="#3-hardware-erkennung-allokation-launch-sequenz" aria-label="Link to section">#</a></h2>
+<p>Jedes Backend folgt derselben fünfstufigen Ausführungssequenz von der Treibererkennung bis zum Abschluss des Kernels.</p>
+<figure class="diagram-card"><svg class="synop-diagram synop-seq" viewBox="0 0 998.6 506.0" width="999" height="506" role="img" aria-label="SynOP execution sequence diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-seq-end-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-seq-dash-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-teal" />
+  </marker>
+</defs>
+  <line x1="125.4" y1="60.0" x2="125.4" y2="446.0" class="dg-lifeline" />
+  <line x1="405.4" y1="60.0" x2="405.4" y2="446.0" class="dg-lifeline" />
+  <line x1="592.6" y1="60.0" x2="592.6" y2="446.0" class="dg-lifeline" />
+  <line x1="872.6" y1="60.0" x2="872.6" y2="446.0" class="dg-lifeline" />
+  <g class="dg-node">
+    <rect x="26.0" y="22.0" width="198.8" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="23.0" width="196.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="125.4" y="45.5" text-anchor="middle" class="dg-title">Aufrufer / synop-compute</text>
+  </g>
+  <g class="dg-node">
+    <rect x="313.2" y="22.0" width="184.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="314.2" y="23.0" width="182.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="405.4" y="45.5" text-anchor="middle" class="dg-title">synop_hal::pal (OsPal)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="525.6" y="22.0" width="134.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="526.6" y="23.0" width="132.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="592.6" y="45.5" text-anchor="middle" class="dg-title">synop_hal::core</text>
+  </g>
+  <g class="dg-node">
+    <rect x="772.6" y="22.0" width="200.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="773.6" y="23.0" width="198.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="872.6" y="45.5" text-anchor="middle" class="dg-title">Backend (CPU / CUDA / Metal / TPU)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="26.0" y="446.0" width="198.8" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="447.0" width="196.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="125.4" y="469.5" text-anchor="middle" class="dg-title">Aufrufer / synop-compute</text>
+  </g>
+  <g class="dg-node">
+    <rect x="313.2" y="446.0" width="184.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="314.2" y="447.0" width="182.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="405.4" y="469.5" text-anchor="middle" class="dg-title">synop_hal::pal (OsPal)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="525.6" y="446.0" width="134.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="526.6" y="447.0" width="132.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="592.6" y="469.5" text-anchor="middle" class="dg-title">synop_hal::core</text>
+  </g>
+  <g class="dg-node">
+    <rect x="772.6" y="446.0" width="200.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="773.6" y="447.0" width="198.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="872.6" y="469.5" text-anchor="middle" class="dg-title">Backend (CPU / CUDA / Metal / TPU)</text>
+  </g>
+  <line x1="125.4" y1="92.0" x2="401.4" y2="92.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="145.4" y="71.0" width="239.9" height="20" rx="10" />
+    <circle cx="156.4" cy="81.0" r="7.5" class="dg-step-dot" />
+    <text x="156.4" y="84.5" text-anchor="middle" class="dg-step-num">1</text>
+    <text x="168.4" y="84.7" text-anchor="start">DynamicLib::open(DriverProbeSpec)</text>
+  </g>
+  <line x1="405.4" y1="136.0" x2="129.4" y2="136.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="123.4" y="115.0" width="284.0" height="20" rx="10" />
+    <circle cx="134.4" cy="125.0" r="7.5" class="dg-step-dot" />
+    <text x="134.4" y="128.5" text-anchor="middle" class="dg-step-num">2</text>
+    <text x="146.4" y="128.7" text-anchor="start">SymbolResolver oder sauberer CpuFallback</text>
+  </g>
+  <line x1="125.4" y1="180.0" x2="868.6" y2="180.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="353.8" y="159.0" width="290.3" height="20" rx="10" />
+    <circle cx="364.8" cy="169.0" r="7.5" class="dg-step-dot" />
+    <text x="364.8" y="172.5" text-anchor="middle" class="dg-step-num">3</text>
+    <text x="376.8" y="172.7" text-anchor="start">enumerate_all_devices() / probe_cpu_isa()</text>
+  </g>
+  <line x1="872.6" y1="224.0" x2="129.4" y2="224.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="350.7" y="203.0" width="296.6" height="20" rx="10" />
+    <circle cx="361.7" cy="213.0" r="7.5" class="dg-step-dot" />
+    <text x="361.7" y="216.5" text-anchor="middle" class="dg-step-num">4</text>
+    <text x="373.7" y="216.7" text-anchor="start">DeviceCapabilitiesSummary + GpuArchProfile</text>
+  </g>
+  <line x1="125.4" y1="268.0" x2="588.6" y2="268.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="210.7" y="247.0" width="296.6" height="20" rx="10" />
+    <circle cx="221.7" cy="257.0" r="7.5" class="dg-step-dot" />
+    <text x="221.7" y="260.5" text-anchor="middle" class="dg-step-num">5</text>
+    <text x="233.7" y="260.7" text-anchor="start">DeviceBacking::from_raw(ptr, byte_len, op)</text>
+  </g>
+  <g class="dg-seq-note">
+    <rect x="556.6" y="294.0" width="352.0" height="26" rx="7" />
+    <text x="732.6" y="310.5" text-anchor="middle">Lehnt (ptr == 0 &amp;&amp; byte_len &gt; 0) vor dem Start ab</text>
+  </g>
+  <line x1="592.6" y1="354.0" x2="868.6" y2="354.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="549.6" y="333.0" width="365.9" height="20" rx="10" />
+    <circle cx="560.6" cy="343.0" r="7.5" class="dg-step-dot" />
+    <text x="560.6" y="346.5" text-anchor="middle" class="dg-step-num">6</text>
+    <text x="572.6" y="346.7" text-anchor="start">stream.launch(CompiledKernel, LaunchGrid, KernelArgs)</text>
+  </g>
+  <line x1="872.6" y1="398.0" x2="129.4" y2="398.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="338.1" y="377.0" width="321.8" height="20" rx="10" />
+    <circle cx="349.1" cy="387.0" r="7.5" class="dg-step-dot" />
+    <text x="349.1" y="390.5" text-anchor="middle" class="dg-step-num">7</text>
+    <text x="361.1" y="390.7" text-anchor="start">24B HalEventToken (asynchrone Abschluss-Fence)</text>
+  </g>
+</svg></figure>
+<div class="stepper"><div class="step-item"><div class="step-badge">01</div><div class="step-content"><div class="step-title">Hardware und Laufzeittreiber sondieren (<code>pal</code> + <code>accel</code>)</div><p><code>enumerate_all_devices()</code> registriert immer zuerst das CPU-Gerät und weist dann <code>OsPal</code> an, optionale Beschleunigerbibliotheken zu prüfen (<code>libcuda.so.1</code>, <code>libamdhip64.so</code>, <code>Metal.framework</code>, <code>libvulkan.so.1</code>, <code>libtpu.so</code> / <code>PJRT_PLUGIN_PATH</code>).</p></div></div><div class="step-item"><div class="step-badge">02</div><div class="step-content"><div class="step-title">ISA- und GPU-Architekturprofil abfragen</div><p>Verwenden Sie <code>IsaCapabilityProbe</code> auf der CPU (AVX2, FMA, F16C, AVX-512, NEON) und <code>GpuArchProfile::from_sm(major, minor)</code> auf NVIDIA-GPUs, um die FlashAttention-Version (<code>FA1</code>..<code>FA4</code>), FP8-Tensor-Core-Unterstützung und <code>NvrtcTargetResolver</code>-Kompilierziele auszuwählen.</p></div></div><div class="step-item"><div class="step-badge">03</div><div class="step-content"><div class="step-title">Jeden Puffer in <code>DeviceBacking</code> kapseln (Zero-NULL-Gate)</div><p>Null-Byte-Tensoren erzeugen <code>DeviceBacking::Empty</code> (völlig ohne Adressfeld). Nicht-leere Allokationen kapseln ein <code>NonZeroU64</code> innerhalb von <code>DeviceAddr</code>, gepaart mit einer <code>NonZeroUsize</code>-Bytelänge.</p></div></div><div class="step-item"><div class="step-badge">04</div><div class="step-content"><div class="step-title"><code>DenormalGuard</code> (CPU) oder <code>ExecutionStream</code> (GPU/TPU) konfigurieren</div><p>Auf der CPU setzt <code>DenormalGuard</code> per RAII die MXCSR-Bits FTZ/DAZ, um 100-fache Verlangsamungen durch subnormale Gleitkommazahlen zu eliminieren, und stellt das Hardwareregister beim Drop wieder her. Auf Beschleunigern werden Operationen in typisierte, mit <code>StreamGenId</code> versehene <code>ExecutionStream</code>-Handles eingereiht.</p></div></div><div class="step-item"><div class="step-badge">05</div><div class="step-content"><div class="step-title">Kernel starten und mit 24B <code>HalEventToken</code> synchronisieren</div><p>Jeder Kernel-Start übergibt ein 36-Byte-<code>LaunchGrid</code> mit festem Layout (<code>grid[3]</code>, <code>block[3]</code>, <code>shared_mem_bytes</code>, <code>flags</code>) und liefert oder zeichnet ein 24-Byte-<code>HalEventToken</code> ohne Padding für Stream-übergreifende Abhängigkeiten auf.</p></div></div></div>
+<hr />
+<h2 id="4-hal-abfrage-in-allen-6-sprachen">4. HAL-Abfrage in allen 6 Sprachen<a class="anchor" href="#4-hal-abfrage-in-allen-6-sprachen" aria-label="Link to section">#</a></h2>
+<p>Jede Host-Sprache stellt dieselben Laufzeit-Primitive für HAL-Erkennung, CPU-ISA-Abfrage, GPU-SM-Profil und <code>blis_gemm_f32</code> bereit.</p>
+<div class="tabs-container" data-tab-group="lang"><div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / KMP</button></div><div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-rust">use synop_hal::{
+    enumerate_all_devices, DeviceBacking, GpuArchProfile, IsaCapabilityProbe,
+    NvrtcTargetResolver,
+};
+
+let isa = IsaCapabilityProbe::probe();
+let devices = enumerate_all_devices();
+let sm89 = GpuArchProfile::from_sm(8, 9); // RTX 4090 / RTX 6000 Ada
+let nvrtc = NvrtcTargetResolver::resolve(8, 9, 12, 8);
+let empty = DeviceBacking::from_raw(0, 0, &quot;demo&quot;)?;
+assert!(DeviceBacking::from_raw(0, 4096, &quot;demo&quot;).is_err()); // HalError::NullPointer
+println!(&quot;ISA={:?} devices={} fa={:?} nvrtc={}&quot;, isa.level, devices.len(), sm89.max_fa, nvrtc.arch_flag);</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-python">from synop import hal as sh
+
+isa = sh.probe_cpu_isa()
+devices = sh.enumerate_devices()
+ada = sh.GpuArchProfile.from_sm(8, 9)
+nvrtc = sh.resolve_nvrtc_target(8, 9, 12, 8)
+print(&quot;CPU ISA:&quot;, isa, &quot;Devices:&quot;, len(devices), &quot;Ada FA:&quot;, ada, &quot;NVRTC:&quot;, nvrtc)
+print(&quot;DenormalGuard OK:&quot;, sh.verify_denormal_guard())</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-ts">import { hal } from &quot;@synop-rs/synop&quot;;
+
+const isa = hal.probeCpuIsa();
+const ada = hal.gpuProfileFromSm(8, 9);
+const fa2Ok = hal.gpuProfileSupportsFa(8, 9, &quot;fa2&quot;);
+const nvrtc = hal.resolveNvrtcTarget(8, 9, 12, 8);
+console.log({ isa, ada, fa2Ok, nvrtc, thpBytes: hal.THP_THRESHOLD_BYTES });</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-cpp">#include &lt;cstdio&gt;
+#include &quot;synop/hal.hpp&quot;
+
+int main() {
+    auto isa = synop::hal::probe_cpu_isa();
+    auto ada = synop::hal::gpu_profile_from_sm(8, 9);
+    auto page = synop::hal::os_page_size();
+    std::printf(&quot;page=%zu has_avx2=%d\n&quot;, page, isa.value().has_avx2 ? 1 : 0);
+    return 0;
+}</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-csharp">using SynOP.Hal;
+
+var isa = HalRuntime.ProbeCpuIsa();
+var ada = HalRuntime.GpuProfileFromSm(8, 9);
+ulong pageSize = HalRuntime.OsPageSize();
+Console.WriteLine($&quot;Page={pageSize}, AVX2={isa.HasAvx2}&quot;);</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-java">import rs.synop.hal.HalRuntime;
+
+var isa = HalRuntime.probeCpuIsa().unwrap();
+var ada = HalRuntime.gpuProfileFromSm(8, 9).unwrap();
+long page = HalRuntime.osPageSize();
+System.out.println(&quot;Page=&quot; + page + &quot; AVX2=&quot; + isa.hasAvx2());</code></pre></div></div></div>
+<hr />
+<h2 id="5-tiefenreferenz-backend-matrix">5. Tiefenreferenz &amp; Backend-Matrix<a class="anchor" href="#5-tiefenreferenz-backend-matrix" aria-label="Link to section">#</a></h2>
+<details class="ref-fold"><summary>Unterstützte Hardware-Backends &amp; Laufzeit-Treibermatrix</summary><div class="ref-fold-body"><div class="table-wrap"><table><thead><tr><th>Backend</th><th>Von <code>OsPal</code> geladene Laufzeitbibliothek</th><th>Ausführungs- &amp; Compiler-Stack</th><th>Hauptanwendungsfall</th></tr></thead><tbody><tr><td><strong>CPU</strong></td><td>Keine (immer verfügbar)</td><td>Explizites AVX2+FMA+F16C / NEON, 6x16 <code>blis_gemm_f32</code>, <code>CpuWorkStealingPool</code>, Linux-THP <code>NumaSlabAllocator</code>, MXCSR <code>DenormalGuard</code></td><td>Universeller Fallback, CI-Tests, Edge- &amp; Game-Engine-CPU-Inferenz</td></tr><tr><td><strong>NVIDIA CUDA</strong></td><td><code>libcuda.so.1</code>, <code>libnvrtc.so</code>, <code>libcublasLt.so</code>, <code>libcufft.so</code></td><td>Driver API, NVRTC JIT, cuBLASLt, VMM (<code>CudaVmmService</code>), CUDA Graphs (<code>CudaGraphService</code>), Green Contexts</td><td>Hochdurchsatz-LLM-Training, FP8/BF16-Serving, FlashAttention</td></tr><tr><td><strong>AMD ROCm / HIP</strong></td><td><code>libamdhip64.so</code>, <code>libhiprtc.so</code></td><td>HIP-Driver-Vtable + <code>HiprtcCompiler</code></td><td>Training &amp; Serving auf AMD Instinct MI250/MI300 GPUs</td></tr><tr><td><strong>Apple Metal</strong></td><td><code>Metal.framework</code> (macOS / iOS)</td><td>Unified Memory Architecture (UMA), MSL/metallib, <code>MTLSharedEvent</code></td><td>Apple-Silicon-Mac-Laptops &amp; iOS-On-Device-Inferenz</td></tr><tr><td><strong>Vulkan 1.3</strong></td><td><code>libvulkan.so.1</code> / <code>vulkan-1.dll</code></td><td>SPIR-V-Compute-Shader, Storage-Buffer, <code>VkFence</code></td><td>Herstellerübergreifendes Desktop-/Android-GPU-Compute ohne CUDA/Metal</td></tr><tr><td><strong>Google TPU / OpenXLA</strong></td><td><code>libtpu.so</code> oder <code>$PJRT_PLUGIN_PATH</code></td><td>Vollständige PJRT-C-API-Vtable (<code>PjrtApiVTable</code>, <code>TpuDevice</code>, <code>TpuCompiledExecutable</code>)</td><td>Cloud-TPU-Pods &amp; OpenXLA-PJRT-kompatible Beschleuniger</td></tr><tr><td><strong>Custom OOT / NPU</strong></td><td>Benutzer-Plugin über <code>HalDeviceRegistry</code></td><td>Implementiert <code>HardwareDevice</code>, <code>DeviceBuffer</code>, <code>ExecutionStream</code>, <code>CompiledKernel</code></td><td>Proprietäre NPUs, KI-ASICs, benutzerdefinierte Embedded-DSPs</td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>HAL-Core-Fixed-Layout-Typen &amp; Sicherheitswächter</summary><div class="ref-fold-body"><div class="table-wrap"><table><thead><tr><th>Symbol</th><th>Größe / Invariante</th><th>Zweck</th></tr></thead><tbody><tr><td><code>DeviceAddr</code></td><td><code>8 B</code> (<code>#[repr(transparent)] NonZeroU64</code>)</td><td>Physisch nicht-null Geräteadresse; <code>checked_add</code> lehnt <code>u64</code>-Überlauf ab</td></tr><tr><td><code>DeviceBacking</code></td><td>Enum (<code>Empty</code> / <code>Allocated { addr, len }</code>)</td><td>Trennt 0-Byte-Ansichten strukturell von nicht-null allokierten Puffern</td></tr><tr><td><code>HalEventToken</code></td><td><code>24 B</code> (Null-Padding)</td><td>Stream-übergreifendes Synchronisations-Token, sicher über C99-FFI</td></tr><tr><td><code>LaunchGrid</code></td><td><code>36 B</code> (festes Layout)</td><td>3D-Grid-/Block-Dimensionen, Shared-Memory-Bytes und Launch-Flags</td></tr><tr><td><code>ForkEpochStamp</code></td><td>Prozess-PID + Epochenzähler</td><td>Erkennt <code>fork()</code> in Python-/Unix-Workern, um korrupte GPU-Treiber-Handles zu verhindern</td></tr><tr><td><code>PathNormalizer</code></td><td>Strikte lexikalische Pfad-Jail</td><td>Blockiert <code>..</code>-Verzeichnis-Traversal und ZIP-Slip-Angriffe beim Laden von Plugins/Modellen</td></tr><tr><td><code>DenormalGuard</code></td><td>RAII-MXCSR-Registerwächter</td><td>Aktiviert FTZ/DAZ während der CPU-Kernel-Ausführung und stellt den Hardwarezustand beim Drop wieder her</td></tr><tr><td><code>THP_THRESHOLD_BYTES</code></td><td><code>2 MiB</code> (<code>2_097_152 B</code>)</td><td>Ausrichtungsschwelle für Linux Transparent Huge Pages im <code>NumaSlabAllocator</code></td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>HAL-Verifizierungs- &amp; Fehlerbehebungsbefehle</summary><div class="ref-fold-body"><div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash"># Alle synop-hal-Unit-Tests sicher ausführen, ohne aktive GPUs zu berühren
+CUDA_VISIBLE_DEVICES= cargo test -p synop-hal
+
+# C99/C++20-HAL-ABI- &amp; POD-Layout-Nachweise prüfen
+CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi hal</code></pre></div>
+<div class="table-wrap"><table><thead><tr><th>Symptom</th><th>Ursache</th><th>Lösung</th></tr></thead><tbody><tr><td><code>enumerate_all_devices()</code> liefert auf einer GPU-Maschine nur die CPU</td><td><code>CUDA_VISIBLE_DEVICES=</code> ist leer gesetzt oder <code>libcuda.so.1</code> liegt nicht im <code>LD_LIBRARY_PATH</code></td><td><code>CUDA_VISIBLE_DEVICES</code> für GPU-Läufe aufheben und `ldconfig -p \</td><td>grep libcuda` prüfen</td></tr><tr><td><code>HalError::NullPointer</code> beim Kernel-Start</td><td>Nicht-leeres <code>byte_len &gt; 0</code> kombiniert mit Rohzeiger <code>0</code></td><td>Leere Slices mit <code>byte_len == 0</code> konstruieren (<code>DeviceBacking::Empty</code>)</td></tr><tr><td>Fehler wegen veraltetem CUDA-Handle nach Python-<code>multiprocessing</code>-<code>fork</code></td><td>Kindprozess hat den primären CUDA-Kontext des Elternprozesses geerbt</td><td>Startmethode <code>spawn</code> verwenden oder vor der Neuinitialisierung <code>ForkEpochStamp::is_forked()</code> prüfen</td></tr></tbody></table></div></div></details></section>
 
   <section id="appendix-crates" class="chapter">
     <h1>Appendix A — 22 Workspace Crates</h1>

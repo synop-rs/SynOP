@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">API- &amp; Befehlsreferenz</div>
         <a href="reference/index.html">Befehls- &amp; API-Verzeichnis</a>
-<a href="reference/cli-commands.html">CLI-, Build- &amp; Packaging-Befehle</a>
-<a href="reference/tensor-compute.html">Tensoren, Compute &amp; Linalg (torch)</a>
-<a href="reference/safety-dtype-hal.html">Sicherheit, DType, HAL &amp; OpSchema</a>
-<a href="reference/nn-domains.html">NN-Layer, Vision, Audio &amp; 3D (torch.nn)</a>
-<a href="reference/autograd-graph-dist-io.html">Autograd, Optimizer, Graph, Dist &amp; I/O</a>
-<a href="reference/model-serve.html">Modelle &amp; Hochdurchsatz-Serving</a>
-<a href="reference/rl-framework.html">Universelle RL-Trainer (20) &amp; Framework</a>
-<a href="reference/diagnostics-inspect.html">Tiefe Diagnose &amp; JacobianLens</a>
-<a href="reference/translate-hub.html">Central-Hub-Transpiler (synop-translate)</a>
+<a href="reference/cli-commands.html">01. CLI-, Build- &amp; Packaging-Befehle</a>
+<a href="reference/hal-hardware.html">02. HAL &amp; Hardware-Abstraktion (synop-hal)</a>
+<a href="reference/safety-types.html">03. Sicherheits-Typestates &amp; PanicFirewall</a>
+<a href="reference/dtype-opschema.html">04. DTypes (33), Quantisierung (26) &amp; OpSchema</a>
+<a href="reference/tensor-compute.html">05. Tensoren, Mathe, Attention &amp; Linalg (torch)</a>
+<a href="reference/nn-layers.html">06. Neuronale Netze &amp; LLM-Layer (torch.nn)</a>
+<a href="reference/domains-multimodal.html">07. Vision, Audio-DSP &amp; 3D-Rendering</a>
+<a href="reference/autograd-optim.html">08. Autograd &amp; 12 Optimizer (torch.optim)</a>
+<a href="reference/graph-dist-io.html">09. SSA-Graph, Distributed &amp; Checkpoint-I/O</a>
+<a href="reference/model-serve.html">10. Modelle &amp; Paged-KV-Serving</a>
+<a href="reference/rl-framework.html">11. Universelle RL-Trainer (20) &amp; Framework</a>
+<a href="reference/diagnostics-inspect.html">12. Tiefe Diagnose &amp; JacobianLens</a>
+<a href="reference/translate-hub.html">13. Central-Hub-Transpiler (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Entwicklerhandbuch</div>
@@ -76,6 +80,7 @@
 <a href="guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
 <a href="guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
 <a href="guides/08-polyglot-interop-and-engines.html">08. Polyglotte Interop &amp; Engines</a>
+<a href="guides/09-what-is-hal-and-hardware-abstraction.html">09. Was ist HAL? Hardware-Abstraktionsschicht</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Downloads &amp; Referenz</div>
@@ -101,7 +106,7 @@
     <tr><td><code>llms.txt</code></td><td><a href="https://llmstxt.org" target="_blank" rel="noopener">llmstxt.org</a></td><td>Concise top-level index of SynOP architecture, metrics, and 6-locale guide URLs</td><td><a href="../llms.txt">llms.txt</a></td></tr>
     <tr><td><code>llms-full.txt</code></td><td>Markdown Context</td><td>Complete single-file context combining all 8 guides, 22 crates, 20 RL trainers &amp; 58 Hub rewrite rules</td><td><a href="../llms-full.txt">llms-full.txt</a></td></tr>
     <tr><td><code>synop-api-catalog.json</code></td><td>RFC 8259 JSON</td><td>Live source-extracted inventory: 1,759 C99 FFI symbols, 179 PODs, 63 core ops, 22 crates</td><td><a href="../synop-api-catalog.json">synop-api-catalog.json</a></td></tr>
-    <tr><td><code>synop-rag-chunks.jsonl</code></td><td>JSON Lines (RAG)</td><td>154 pre-chunked documentation sections with stable anchor URLs &amp; token counts</td><td><a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a></td></tr>
+    <tr><td><code>synop-rag-chunks.jsonl</code></td><td>JSON Lines (RAG)</td><td>164 pre-chunked documentation sections with stable anchor URLs &amp; token counts</td><td><a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a></td></tr>
     <tr><td><code>SynOP-Handbook.html</code></td><td>Offline HTML / PDF</td><td>Self-contained printable reference handbook (localized)</td><td><a href="SynOP-Handbook.html">SynOP-Handbook.html</a></td></tr>
   </tbody>
 </table>

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Diagnóstico Profundo y JacobianLens — SynOP Docs</title>
+  <title>12. Diagnóstico Profundo y JacobianLens — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">Referencia API y Comandos</div>
         <a href="../reference/index.html">Directorio de Comandos y API</a>
-<a href="../reference/cli-commands.html">Comandos CLI, Build y Empaquetado</a>
-<a href="../reference/tensor-compute.html">Tensores, Cómputo y Álgebra (torch)</a>
-<a href="../reference/safety-dtype-hal.html">Seguridad, DType, HAL y OpSchema</a>
-<a href="../reference/nn-domains.html">Capas NN, Visión, Audio y 3D (torch.nn)</a>
-<a href="../reference/autograd-graph-dist-io.html">Autograd, Optimizadores, Grafo, Dist e I/O</a>
-<a href="../reference/model-serve.html">Modelos y Serving de Alto Rendimiento</a>
-<a href="../reference/rl-framework.html">Entrenadores RL Universales (20) y Framework</a>
-<a href="../reference/diagnostics-inspect.html" class="active">Diagnóstico Profundo y JacobianLens</a>
-<a href="../reference/translate-hub.html">Transpilador Hub Central (synop-translate)</a>
+<a href="../reference/cli-commands.html">01. Comandos CLI, Build y Empaquetado</a>
+<a href="../reference/hal-hardware.html">02. HAL y Abstracción de Hardware (synop-hal)</a>
+<a href="../reference/safety-types.html">03. Typestates de Seguridad y PanicFirewall</a>
+<a href="../reference/dtype-opschema.html">04. DTypes (33), Cuantización (26) y OpSchema</a>
+<a href="../reference/tensor-compute.html">05. Tensores, Mates, Atención y Linalg (torch)</a>
+<a href="../reference/nn-layers.html">06. Capas Neuronales y LLM (torch.nn)</a>
+<a href="../reference/domains-multimodal.html">07. Visión, Audio DSP y Renderizado 3D</a>
+<a href="../reference/autograd-optim.html">08. Autograd y 12 Optimizadores (torch.optim)</a>
+<a href="../reference/graph-dist-io.html">09. Grafo SSA, Distribuido e I/O Checkpoints</a>
+<a href="../reference/model-serve.html">10. Modelos y Serving KV Paginado</a>
+<a href="../reference/rl-framework.html">11. Entrenadores RL Universales (20) y Framework</a>
+<a href="../reference/diagnostics-inspect.html" class="active">12. Diagnóstico Profundo y JacobianLens</a>
+<a href="../reference/translate-hub.html">13. Transpilador Hub Central (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Manual de desarrollo</div>
@@ -76,6 +80,7 @@
 <a href="../guides/06-deep-diagnostics-suite.html">06. Suite de diagnóstico profundo</a>
 <a href="../guides/07-synop-central-hub-transpiler.html">07. Transpilador central SynOP</a>
 <a href="../guides/08-polyglot-interop-and-engines.html">08. Interoperabilidad políglota y motores</a>
+<a href="../guides/09-what-is-hal-and-hardware-abstraction.html">09. ¿Qué es HAL? Capa de abstracción de hardware</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Descargas y referencia</div>
@@ -91,9 +96,12 @@
     <main class="content">
       
       
-<div class="ref-breadcrumb"><a href="index.html">&larr; Directorio de Comandos y API</a></div>
-<h1>Diagnóstico Profundo y JacobianLens</h1>
-<p>ActiveSessionRegistry, NormChecker, GradientChecker (Central + Richardson 4.º), JacobianLens, CKA y SQNR.</p>
+<div class="ref-top-links">
+  <a href="index.html">&larr; Directorio de Comandos y API</a>
+  <a class="pill pill-accent" href="../guides/06-deep-diagnostics-suite.html">Leer guía de arquitectura &rarr;</a>
+</div>
+<h1>12. Diagnóstico Profundo y JacobianLens</h1>
+<p>ActiveSessionRegistry, NormChecker, GradientChecker (Richardson 4.º), JacobianLens, CKA y SQNR.</p>
 
 <h2>Importación / Inclusión por lenguaje</h2>
 <div class="tabs-container" data-tab-group="lang">
@@ -102,21 +110,62 @@
 #include &quot;synop/diagnostics.hpp&quot;</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>using SynOP.Inspect;</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>import rs.synop.inspect.*;</code></pre></div></div>
 </div>
 
-<h2>Comandos clave y mapa multi-lenguaje</h2>
-<h3>1. Five Core Deep Diagnostic Tools</h3><div class="table-wrap"><table><thead><tr><th>Operación / Comando</th><th>Equiv. PyTorch</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Zero-Overhead Hook Registry</strong><div class="cell-sub">Single atomic bool check (0 ns when detached)</div></td><td><code>register_forward_hook</code></td><td><code>ActiveSessionRegistry::new</code></td><td><code>si.ActiveSessionRegistry</code></td><td><code>diagnostics.ActiveSessionRegistry</code></td><td><code>synop::diagnostics::ActiveSessionRegistry</code></td><td><code>ActiveSessionRegistry</code></td><td><code>ActiveSessionRegistry</code></td></tr><tr><td><strong>Norm &amp; Explosion Checker</strong><div class="cell-sub">L1/L2/Linf/RMS norms, dead ratios &amp; NaN/Inf scan</div></td><td><code>Manual grad_norm logging</code></td><td><code>NormChecker::check</code></td><td><code>si.NormChecker</code></td><td><code>diagnostics.NormChecker</code></td><td><code>synop::diagnostics::NormChecker</code></td><td><code>NormChecker</code></td><td><code>NormChecker</code></td></tr><tr><td><strong>4th-Order Gradient Checker</strong><div class="cell-sub">O(h^4) Richardson finite-diff &amp; VJP/JVP adjoint check</div></td><td><code>torch.autograd.gradcheck</code></td><td><code>GradientChecker (Central + Richardson 4th)</code></td><td><code>si.GradientChecker</code></td><td><code>diagnostics.GradientChecker</code></td><td><code>synop::diagnostics::GradientChecker</code></td><td><code>GradientChecker</code></td><td><code>GradientChecker</code></td></tr><tr><td><strong>Jacobian Spectral Lens</strong><div class="cell-sub">Exact SVD or Hutchinson/random-range spectral norms</div></td><td><code>torch.func.jacrev + svd</code></td><td><code>JacobianLens::analyze</code></td><td><code>si.JacobianLens</code></td><td><code>diagnostics.JacobianLens</code></td><td><code>synop::diagnostics::JacobianLens</code></td><td><code>JacobianLens</code></td><td><code>JacobianLens</code></td></tr><tr><td><strong>CKA &amp; Quant SQNR Forensics</strong><div class="cell-sub">Linear CKA, Orthogonal Procrustes &amp; 26-scheme SQNR</div></td><td><code>Manual CKA / SQNR scripts</code></td><td><code>RepresentationSimilarityProbe / QuantSensitivityForensics</code></td><td><code>si.QuantSensitivityForensics / linear_cka</code></td><td><code>inspect.linearCka / diagnostics.DiagnosticsSuite</code></td><td><code>synop::inspect::linear_cka</code></td><td><code>DiagnosticsSuite</code></td><td><code>DiagnosticsSuite</code></td></tr></tbody></table></div>
+<h2>Referencia detallada por comando y API</h2>
+<h3>1. Zero-Overhead Hooks, 4th-Order Gradient Check &amp; Jacobian Lens</h3>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>ActiveSessionRegistry / NormChecker</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: register_forward_hook + manual grad_norm</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Firma</span> <code>ActiveSessionRegistry::new().is_detached(); NormChecker::check(name, values)</code></div>
+  <p class="api-desc">`ActiveSessionRegistry` gates all instrumentation behind a single atomic bool (0 ns overhead when detached). `NormChecker` inspects L1, L2, Linf, RMS norms, dead-neuron ratios, and non-finite counts per layer.</p>
+  <div class="api-params"><strong>Parámetros y Contrato:</strong> Outputs `InspectReport` with `SeverityLevel::{Ok, Info, Warn, Critical}`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Llamada exacta por lenguaje</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="NormChecker::default().check(&quot;fc1&quot;, &amp;vals)" type="button">Copiar</button></div><code>NormChecker::default().check(&quot;fc1&quot;, &amp;vals)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="si.NormChecker().check(&quot;fc1&quot;, vals)" type="button">Copiar</button></div><code>si.NormChecker().check(&quot;fc1&quot;, vals)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="diagnostics.normCheck(&quot;fc1&quot;, vals)" type="button">Copiar</button></div><code>diagnostics.normCheck(&quot;fc1&quot;, vals)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::diagnostics::norm_check(&quot;fc1&quot;, vals)" type="button">Copiar</button></div><code>synop::diagnostics::norm_check(&quot;fc1&quot;, vals)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="NormChecker.Check(&quot;fc1&quot;, vals)" type="button">Copiar</button></div><code>NormChecker.Check(&quot;fc1&quot;, vals)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="NormChecker.check(&quot;fc1&quot;, vals)" type="button">Copiar</button></div><code>NormChecker.check(&quot;fc1&quot;, vals)</code></div></div>
+  <details class="api-ex-fold"><summary>Ejemplo mínimo</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>from synop import inspect as si
+print(si.scan_non_finite([1.0, float(&#x27;nan&#x27;)]))</code></pre></div></details>
+</article>
 
-<h2>Símbolos públicos extraídos por lenguaje</h2>
-<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">Todos los lenguajes (422)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (90)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (29)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (47)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (23)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (92)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (76)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (65)</button></div>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>GradientChecker (Central 2nd + Richardson 4th)</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: torch.autograd.gradcheck</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Firma</span> <code>GradientChecker::check_richardson_4th(f, analytical_grad, x, h)</code></div>
+  <p class="api-desc">Verifies custom backward/VJP kernels against `O(h^4)` Richardson-extrapolated finite differences `( -f(x+2h) + 8f(x+h) - 8f(x-h) + f(x-2h) ) / (12h)` plus directional VJP/JVP adjoint inner-product consistency.</p>
+  <div class="api-params"><strong>Parámetros y Contrato:</strong> `h`: finite-diff step (default `1e-3` for Richardson 4th); `rtol`/`atol`: pass tolerances.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Llamada exacta por lenguaje</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="GradientChecker::default().check_richardson_4th(...)" type="button">Copiar</button></div><code>GradientChecker::default().check_richardson_4th(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="si.GradientChecker().check(...)" type="button">Copiar</button></div><code>si.GradientChecker().check(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="diagnostics.gradientCheck(...)" type="button">Copiar</button></div><code>diagnostics.gradientCheck(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::diagnostics::gradient_check(...)" type="button">Copiar</button></div><code>synop::diagnostics::gradient_check(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="GradientChecker.Check(...)" type="button">Copiar</button></div><code>GradientChecker.Check(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="GradientChecker.check(...)" type="button">Copiar</button></div><code>GradientChecker.check(...)</code></div></div>
+  <details class="api-ex-fold"><summary>Ejemplo mínimo</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>CUDA_VISIBLE_DEVICES= cargo test -p synop-inspect gradient_checker</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>JacobianLens / RepresentationSimilarityProbe / QuantSensitivityForensics</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: torch.func.jacrev + SVD / manual CKA</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Firma</span> <code>JacobianLens::analyze(f, x) -&gt; JacobianReport (sigma_max, sigma_min, cond)</code></div>
+  <p class="api-desc">`JacobianLens` computes exact SVD or Hutchinson/randomized spectral norms and condition numbers to diagnose gradient explosion/vanishing. `RepresentationSimilarityProbe` computes Linear CKA/Procrustes; `QuantSensitivityForensics` benchmarks SQNR across all 26 `QuantScheme`s in O(1) passes.</p>
+  <div class="api-params"><strong>Parámetros y Contrato:</strong> Exports standalone interactive SVG+HTML dashboards via `DiagnosticsSuite::to_html()`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Llamada exacta por lenguaje</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="JacobianLens::default().analyze(...)" type="button">Copiar</button></div><code>JacobianLens::default().analyze(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="si.QuantSensitivityForensics().analyze(weights)" type="button">Copiar</button></div><code>si.QuantSensitivityForensics().analyze(weights)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="inspect.linearCka(x, y)" type="button">Copiar</button></div><code>inspect.linearCka(x, y)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::diagnostics::jacobian_lens(...)" type="button">Copiar</button></div><code>synop::diagnostics::jacobian_lens(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="JacobianLens.Analyze(...)" type="button">Copiar</button></div><code>JacobianLens.Analyze(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="JacobianLens.analyze(...)" type="button">Copiar</button></div><code>JacobianLens.analyze(...)</code></div></div>
+  <details class="api-ex-fold"><summary>Ejemplo mínimo</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>from synop import inspect as si
+forensics = si.QuantSensitivityForensics()</code></pre></div></details>
+</article>
+
+
+<h2>Directorio completo de símbolos extraídos por lenguaje</h2>
+<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">Todos los lenguajes (425)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (90)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (29)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (47)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (23)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (94)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (76)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (66)</button></div>
 <div class="explorer-bar">
-  <input id="cat-query" type="search" placeholder="Filtrar comandos, funciones, clases o módulos..." />
-  <span id="cat-count" class="pill pill-accent">422 elementos</span>
+  <input id="cat-query" type="search" placeholder="Filtrar símbolos, firmas, descripciones o módulos..." />
+  <span id="cat-count" class="pill pill-accent">425 elementos</span>
 </div>
 <div class="table-wrap">
   <table>
     <thead>
       <tr>
         <th>Lenguaje</th>
-        <th>Comando / Símbolo</th>
+        <th>Comando / Símbolo y Descripción</th>
         <th>Tipo</th>
         <th>Módulo / Cabecera</th>
       </tr>
@@ -125,7 +174,7 @@
   </table>
 </div>
 
-<nav class="pager"><a href="rl-framework.html">&larr; Entrenadores RL Universales (20) y Framework</a><a href="translate-hub.html">Transpilador Hub Central (synop-translate) &rarr;</a></nav>
+<nav class="pager"><a href="rl-framework.html">&larr; 11. Entrenadores RL Universales (20) y Framework</a><a href="translate-hub.html">13. Transpilador Hub Central (synop-translate) &rarr;</a></nav>
     </main>
     
   </div>
@@ -171,7 +220,7 @@
     const filtered = items.filter((x) => {
       if (activeLang !== "all" && x.lang !== activeLang) return false;
       if (!q) return true;
-      return (x.name + " " + x.module + " " + x.kind + " " + x.usage).toLowerCase().includes(q);
+      return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.kind).toLowerCase().includes(q);
     });
     const limit = 300;
     countEl.textContent = filtered.length > limit
@@ -179,9 +228,13 @@
       : `${filtered.length} elementos`;
     tbody.innerHTML = filtered.slice(0, limit).map((x) => {
       const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+      const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
       return `<tr>
         <td><span class="lang-badge ${cls}">${esc(lbl)}</span></td>
-        <td><code>${esc(x.name)}</code><div class="cell-sub">${esc(x.usage)}</div></td>
+        <td>
+          <div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">Copiar</button></div>
+          <div class="cell-sub">${esc(x.desc || x.usage)}</div>
+        </td>
         <td><span class="pill">${esc(x.kind)}</span></td>
         <td><code>${esc(x.module)}</code></td>
       </tr>`;

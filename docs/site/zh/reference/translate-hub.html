@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>中心枢纽转译器 (synop-translate) — SynOP Docs</title>
+  <title>13. 中心枢纽转译器 (synop-translate) — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">API 与命令参考</div>
         <a href="../reference/index.html">命令与 API 参考总览</a>
-<a href="../reference/cli-commands.html">CLI、构建与打包命令</a>
-<a href="../reference/tensor-compute.html">张量、计算与线性代数 (对应 torch)</a>
-<a href="../reference/safety-dtype-hal.html">数值安全、DType、HAL 与 OpSchema</a>
-<a href="../reference/nn-domains.html">神经网络层、视觉、音频与 3D (对应 torch.nn)</a>
-<a href="../reference/autograd-graph-dist-io.html">自动微分、优化器、静态图、分布式与 I/O</a>
-<a href="../reference/model-serve.html">模型拓扑与高吞吐推理服务</a>
-<a href="../reference/rl-framework.html">通用强化学习训练器 (20 种) 与训练框架</a>
-<a href="../reference/diagnostics-inspect.html">深度诊断与 JacobianLens</a>
-<a href="../reference/translate-hub.html" class="active">中心枢纽转译器 (synop-translate)</a>
+<a href="../reference/cli-commands.html">01. CLI、构建与打包命令</a>
+<a href="../reference/hal-hardware.html">02. HAL 与硬件抽象层 (synop-hal)</a>
+<a href="../reference/safety-types.html">03. 数值安全类型状态与 PanicFirewall</a>
+<a href="../reference/dtype-opschema.html">04. 数据类型 (33)、量化 (26) 与 OpSchema</a>
+<a href="../reference/tensor-compute.html">05. 张量、数学、注意力与线代 (对应 torch)</a>
+<a href="../reference/nn-layers.html">06. 神经网络与 LLM 层 (对应 torch.nn)</a>
+<a href="../reference/domains-multimodal.html">07. 视觉、音频 DSP 与 3D 渲染</a>
+<a href="../reference/autograd-optim.html">08. 自动微分与 12 种优化器 (对应 torch.optim)</a>
+<a href="../reference/graph-dist-io.html">09. SSA 静态图、分布式与权重 I/O</a>
+<a href="../reference/model-serve.html">10. 冻结模型与分页 KV 推理服务</a>
+<a href="../reference/rl-framework.html">11. 通用强化学习训练器 (20 种) 与框架</a>
+<a href="../reference/diagnostics-inspect.html">12. 深度诊断与 JacobianLens</a>
+<a href="../reference/translate-hub.html" class="active">13. 中心枢纽转译器 (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">开发者手册</div>
@@ -76,6 +80,7 @@
 <a href="../guides/06-deep-diagnostics-suite.html">06. 深度诊断套件</a>
 <a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器</a>
 <a href="../guides/08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎</a>
+<a href="../guides/09-what-is-hal-and-hardware-abstraction.html">09. 什么是 HAL？硬件抽象层架构</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">下载与参考资料</div>
@@ -91,9 +96,12 @@
     <main class="content">
       
       
-<div class="ref-breadcrumb"><a href="index.html">&larr; 命令与 API 参考总览</a></div>
-<h1>中心枢纽转译器 (synop-translate)</h1>
-<p>PyTorch/HF/JAX/SynOP 双向转译、DialectVerifier、WeightTranslator、HubOracle 与 58 种 AST 重写算子。</p>
+<div class="ref-top-links">
+  <a href="index.html">&larr; 命令与 API 参考总览</a>
+  <a class="pill pill-accent" href="../guides/07-synop-central-hub-transpiler.html">阅读架构与概念指南 &rarr;</a>
+</div>
+<h1>13. 中心枢纽转译器 (synop-translate)</h1>
+<p>7 方言双向转译、11 个 HF 架构家族、DialectVerifier、WeightTranslator、HubOracle 与 58 算子 AST 重写。</p>
 
 <h2>各语言导入 / 头文件声明</h2>
 <div class="tabs-container" data-tab-group="lang">
@@ -101,13 +109,57 @@
   <div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" data-copy type="button">复制</button></div><pre><code>use synop_translate::{SynopTranslationHub, FrameworkDialect, ingest_hf_config_json, RewriteRegistry};</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">复制</button></div><pre><code>from synop import translate as st</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">typescript</span><button class="copy-btn" data-copy type="button">复制</button></div><pre><code>import { SynopTranslateHub, translate } from &quot;@synop-rs/synop&quot;;</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" data-copy type="button">复制</button></div><pre><code>#include &quot;synop/translate.hpp&quot;</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" data-copy type="button">复制</button></div><pre><code>using SynOP.Translate;</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" data-copy type="button">复制</button></div><pre><code>import rs.synop.translate.SynopTranslate;</code></pre></div></div>
 </div>
 
-<h2>分类核心命令与跨语言对照表</h2>
-<h3>1. Dual-Mode Central Hub Commands (N -&gt; SynOP -&gt; N)</h3><div class="table-wrap"><table><thead><tr><th>操作 / 命令</th><th>PyTorch 对应</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Auto Transpile (Static + Dynamic)</strong><div class="cell-sub">Routes static models to IR Hub &amp; dynamic code to AST Rewriter</div></td><td><code>Manual PyTorch &lt;-&gt; JAX port</code></td><td><code>SynopTranslationHub::transpile_ir</code></td><td><code>st.transpile_code(src, target, mode=&quot;auto&quot;)</code></td><td><code>SynopTranslateHub.transpileIr</code></td><td><code>synop::translate::transpile_ir</code></td><td><code>SynopTranslationHub.TranspileIr</code></td><td><code>SynopTranslate.transpileIr</code></td></tr><tr><td><strong>Ingest HuggingFace config.json</strong><div class="cell-sub">Parses 11 HF families (20 model_types) into Canonical IR</div></td><td><code>AutoConfig.from_pretrained</code></td><td><code>ingest_hf_config_json</code></td><td><code>st.ingest_hf_config_json</code></td><td><code>SynopTranslateHub.ingestHfConfig</code></td><td><code>synop::translate::ingest_hf_config</code></td><td><code>SynopTranslationHub.IngestHfConfig</code></td><td><code>SynopTranslate.ingestHfConfig</code></td></tr><tr><td><strong>Weave All 7 Dialects</strong><div class="cell-sub">Verify once in Rust -&gt; emit all 7 framework targets</div></td><td><code>N/A (unique to SynOP)</code></td><td><code>SynopTranslationHub::weave_all</code></td><td><code>st.weave_all</code></td><td><code>SynopTranslateHub.weaveAll</code></td><td><code>synop::translate::weave_all</code></td><td><code>SynopTranslationHub.WeaveAll</code></td><td><code>SynopTranslate.weaveAll</code></td></tr><tr><td><strong>Verify &amp; Certify (HubOracle)</strong><div class="cell-sub">7-pass SSA/RNG/MaskSafe audit + f64 golden oracle</div></td><td><code>Manual numerical diff test</code></td><td><code>DialectVerifier / certify_model_hub</code></td><td><code>st.certify_model_hub_json</code></td><td><code>SynopTranslateHub.certifyModelHub</code></td><td><code>synop::translate::certify_model_hub</code></td><td><code>SynopTranslationHub.CertifyModelHub</code></td><td><code>SynopTranslate.certifyModelHub</code></td></tr><tr><td><strong>Weight Layout Remapper</strong><div class="cell-sub">OutIn&lt;-&gt;InOut, OIHW&lt;-&gt;HWIO, QKV split/fuse, RoPE permute</div></td><td><code>Manual state_dict transpose</code></td><td><code>WeightTranslator::build_plan / transpose_2d_f32</code></td><td><code>st.build_weight_remap_plan_json / apply_weight_remap_f32</code></td><td><code>SynopTranslateHub.buildWeightRemapPlan</code></td><td><code>synop::translate::build_weight_remap_plan</code></td><td><code>SynopTranslationHub.BuildWeightRemapPlan</code></td><td><code>SynopTranslate.buildWeightRemapPlan</code></td></tr><tr><td><strong>58-Op Rewrite Registry Query</strong><div class="cell-sub">Project op symbols &amp; kwargs (dim&lt;-&gt;axis, bias&lt;-&gt;use_bias)</div></td><td><code>N/A (unique to SynOP)</code></td><td><code>RewriteRegistry::lookup_by_alias</code></td><td><code>st.lookup_hub_rewrite_op</code></td><td><code>SynopTranslateHub.lookupRewriteOp</code></td><td><code>synop::translate::lookup_rewrite_op</code></td><td><code>SynopTranslationHub.LookupRewriteOp</code></td><td><code>SynopTranslate.lookupRewriteOp</code></td></tr></tbody></table></div>
+<h2>逐条命令与 API 详细参考</h2>
+<h3>1. Central Hub Transpilation, Certification &amp; 58-Op AST Rewriting</h3>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>transpile_code (mode=&#x27;auto&#x27; | &#x27;canonical&#x27; | &#x27;rewrite&#x27;)</code> <span class="pill">function</span></div>
+    <span class="pill pill-accent">PyTorch: Manual PyTorch &lt;-&gt; JAX rewrite</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">函数签名</span> <code>transpile_code(source, target, mode=&quot;auto&quot;) -&gt; MigrationReceipt | SourceRewriteReceipt</code></div>
+  <p class="api-desc">Unified entry point for `N -&gt; SynOP -&gt; N` cross-framework translation across 7 dialects (`synop_rust`, `synop_python`, `pytorch`, `huggingface`, `jax_flax_linen`, `jax_flax_nnx`, `jax_pure`). Auto-routes static models to Canonical IR + `HubOracle`, and dynamic `if`/`for`/KV-cache models to the 58-op surgical AST `SourceRewriter`.</p>
+  <div class="api-params"><strong>参数与安全契约:</strong> `source`: Python source string; `target`: one of 7 dialect keys; `mode`: `&quot;auto&quot;` (default), `&quot;canonical&quot;`, or `&quot;rewrite&quot;`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6 种语言精确调用语法</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="SynopTranslationHub::transpile_ir(&amp;ir, target)?" type="button">复制</button></div><code>SynopTranslationHub::transpile_ir(&amp;ir, target)?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="st.transpile_code(src, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)" type="button">复制</button></div><code>st.transpile_code(src, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="SynopTranslateHub.transpileIr(irJson, target)" type="button">复制</button></div><code>SynopTranslateHub.transpileIr(irJson, target)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::translate::transpile_ir(ir, target)" type="button">复制</button></div><code>synop::translate::transpile_ir(ir, target)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="SynopTranslationHub.TranspileIr(ir, target)" type="button">复制</button></div><code>SynopTranslationHub.TranspileIr(ir, target)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="SynopTranslate.transpileIr(ir, target)" type="button">复制</button></div><code>SynopTranslate.transpileIr(ir, target)</code></div></div>
+  <details class="api-ex-fold"><summary>最小示例</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">复制</button></div><pre><code>from synop import translate as st
+receipt = st.transpile_code(src, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
+print(receipt.code)</code></pre></div></details>
+</article>
 
-<h2>按语言自动提取的全部公开符号</h2>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>ingest_hf_config_json &amp; weave_all</code> <span class="pill">function</span></div>
+    <span class="pill pill-accent">PyTorch: AutoConfig.from_pretrained</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">函数签名</span> <code>ingest_hf_config_json(cfg_json, name=None) -&gt; SynopCanonicalModel; weave_all(model) -&gt; 7 Targets</code></div>
+  <p class="api-desc">Parses HuggingFace `config.json` across 11 architecture families (20 `model_type`s: Llama, Qwen2/3, Mistral, Gemma1-3, DeepSeek v2/v3, Mixtral, Mamba1/2, GPT, ViT/DINOv2/SigLIP, Whisper, DiT/Flux) in pure Rust, verifies once via 7-pass `DialectVerifier`, and weaves all 7 target codebases + safetensors weight remapping scripts.</p>
+  <div class="api-params"><strong>参数与安全契约:</strong> `cfg_json`: raw JSON text of `config.json`; `name`: optional model class name override.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6 种语言精确调用语法</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="SynopTranslationHub::weave_all(ingest_hf_config_json(cfg, None)?)?" type="button">复制</button></div><code>SynopTranslationHub::weave_all(ingest_hf_config_json(cfg, None)?)?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="st.weave_all(st.ingest_hf_config_json(cfg))" type="button">复制</button></div><code>st.weave_all(st.ingest_hf_config_json(cfg))</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="SynopTranslateHub.weaveAll(SynopTranslateHub.ingestHfConfig(cfg))" type="button">复制</button></div><code>SynopTranslateHub.weaveAll(SynopTranslateHub.ingestHfConfig(cfg))</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::translate::weave_all(ir)" type="button">复制</button></div><code>synop::translate::weave_all(ir)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="SynopTranslationHub.WeaveAll(ir)" type="button">复制</button></div><code>SynopTranslationHub.WeaveAll(ir)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="SynopTranslate.weaveAll(ir)" type="button">复制</button></div><code>SynopTranslate.weaveAll(ir)</code></div></div>
+  <details class="api-ex-fold"><summary>最小示例</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">复制</button></div><pre><code>from synop import translate as st
+ir = st.ingest_hf_config_json(llama_cfg_json, &quot;TinyLlama&quot;)
+woven = st.weave_all(ir)</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>WeightTranslator &amp; HubOracle</code> <span class="pill">type / function</span></div>
+    <span class="pill pill-accent">PyTorch: Manual state_dict transpose + diff test</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">函数签名</span> <code>build_weight_remap_plan_json(ir, src, dst) / certify_model_hub_json(ir)</code></div>
+  <p class="api-desc">`WeightTranslator` generates exact bidirectional layout permutations (`OutIn&lt;-&gt;InOut`, `OIHW&lt;-&gt;HWIO`, QKV split/fuse, Meta&lt;-&gt;HF RoPE row permutation) and standalone `_check_finite`-guarded safetensors remap scripts. `HubOracle` certifies f64 golden equivalence.</p>
+  <div class="api-params"><strong>参数与安全契约:</strong> Every `MigrationReceipt` bundles `weight_remap_script` ready to run with `numpy` + `safetensors`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6 种语言精确调用语法</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="WeightTranslator::build_plan(&amp;model, src, dst)" type="button">复制</button></div><code>WeightTranslator::build_plan(&amp;model, src, dst)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="st.build_weight_remap_plan_json(ir, src, dst)" type="button">复制</button></div><code>st.build_weight_remap_plan_json(ir, src, dst)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="SynopTranslateHub.buildWeightRemapPlan(ir, src, dst)" type="button">复制</button></div><code>SynopTranslateHub.buildWeightRemapPlan(ir, src, dst)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::translate::build_weight_remap_plan(ir, src, dst)" type="button">复制</button></div><code>synop::translate::build_weight_remap_plan(ir, src, dst)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="SynopTranslationHub.BuildWeightRemapPlan(ir, src, dst)" type="button">复制</button></div><code>SynopTranslationHub.BuildWeightRemapPlan(ir, src, dst)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="SynopTranslate.buildWeightRemapPlan(ir, src, dst)" type="button">复制</button></div><code>SynopTranslate.buildWeightRemapPlan(ir, src, dst)</code></div></div>
+  <details class="api-ex-fold"><summary>最小示例</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">复制</button></div><pre><code>from synop import translate as st
+report = st.certify_model_hub_json(ir)</code></pre></div></details>
+</article>
+
+
+<h2>按语言自动提取的全部公开符号（含签名与注释）</h2>
 <div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">全部语言 (220)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (66)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (39)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (40)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (4)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (21)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (25)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (25)</button></div>
 <div class="explorer-bar">
-  <input id="cat-query" type="search" placeholder="筛选本分类中的命令、函数、类或模块..." />
+  <input id="cat-query" type="search" placeholder="按符号名、签名、说明或模块筛选..." />
   <span id="cat-count" class="pill pill-accent">220 项</span>
 </div>
 <div class="table-wrap">
@@ -115,7 +167,7 @@
     <thead>
       <tr>
         <th>适用语言</th>
-        <th>命令 / 符号</th>
+        <th>命令 / 符号与说明</th>
         <th>类型</th>
         <th>模块 / 头文件</th>
       </tr>
@@ -124,7 +176,7 @@
   </table>
 </div>
 
-<nav class="pager"><a href="diagnostics-inspect.html">&larr; 深度诊断与 JacobianLens</a><a href="../api-explorer.html">API 浏览器 &rarr;</a></nav>
+<nav class="pager"><a href="diagnostics-inspect.html">&larr; 12. 深度诊断与 JacobianLens</a><a href="../api-explorer.html">API 浏览器 &rarr;</a></nav>
     </main>
     
   </div>
@@ -170,7 +222,7 @@
     const filtered = items.filter((x) => {
       if (activeLang !== "all" && x.lang !== activeLang) return false;
       if (!q) return true;
-      return (x.name + " " + x.module + " " + x.kind + " " + x.usage).toLowerCase().includes(q);
+      return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.kind).toLowerCase().includes(q);
     });
     const limit = 300;
     countEl.textContent = filtered.length > limit
@@ -178,9 +230,13 @@
       : `${filtered.length} 项`;
     tbody.innerHTML = filtered.slice(0, limit).map((x) => {
       const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+      const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
       return `<tr>
         <td><span class="lang-badge ${cls}">${esc(lbl)}</span></td>
-        <td><code>${esc(x.name)}</code><div class="cell-sub">${esc(x.usage)}</div></td>
+        <td>
+          <div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">复制</button></div>
+          <div class="cell-sub">${esc(x.desc || x.usage)}</div>
+        </td>
         <td><span class="pill">${esc(x.kind)}</span></td>
         <td><code>${esc(x.module)}</code></td>
       </tr>`;

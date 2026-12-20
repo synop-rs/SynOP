@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>모델 관리 및 저지연 추론 서빙 — SynOP Docs</title>
+  <title>10. 모델 관리 · 페이징 KV 추론 서빙 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">API · 명령어 레퍼런스</div>
         <a href="../reference/index.html">명령어 및 API 레퍼런스 디렉터리</a>
-<a href="../reference/cli-commands.html">CLI · 빌드 · 패키징 명령어</a>
-<a href="../reference/tensor-compute.html">텐서 · 연산 · 선형대수 (torch 대응)</a>
-<a href="../reference/safety-dtype-hal.html">안전성 · DType · HAL · OpSchema</a>
-<a href="../reference/nn-domains.html">신경망 레이어 · 비전 · 오디오 · 3D (torch.nn 대응)</a>
-<a href="../reference/autograd-graph-dist-io.html">오토그래드 · 옵티마이저 · 그래프 · 분산 · I/O</a>
-<a href="../reference/model-serve.html" class="active">모델 관리 및 저지연 추론 서빙</a>
-<a href="../reference/rl-framework.html">범용 강화학습(20종) · 학습 프레임워크</a>
-<a href="../reference/diagnostics-inspect.html">딥 진단 · JacobianLens · 그래디언트 검사</a>
-<a href="../reference/translate-hub.html">중앙 허브 트랜스파일러 (synop-translate)</a>
+<a href="../reference/cli-commands.html">01. CLI · 빌드 · 패키징 명령어</a>
+<a href="../reference/hal-hardware.html">02. HAL · 하드웨어 추상화 (synop-hal)</a>
+<a href="../reference/safety-types.html">03. 안전성 타입스테이트 · PanicFirewall</a>
+<a href="../reference/dtype-opschema.html">04. DType(33) · 양자화(26) · OpSchema(63)</a>
+<a href="../reference/tensor-compute.html">05. 텐서 · 연산 · 어텐션 · 선형대수 (torch)</a>
+<a href="../reference/nn-layers.html">06. 신경망 · LLM · MoE · SSM 레이어 (torch.nn)</a>
+<a href="../reference/domains-multimodal.html">07. 비전 · 오디오 DSP · 3DGS / NeRF</a>
+<a href="../reference/autograd-optim.html">08. 자동미분 · 12종 옵티마이저 (torch.optim)</a>
+<a href="../reference/graph-dist-io.html">09. 정적 SSA 그래프 · 분산 FSDP · 체크포인트 I/O</a>
+<a href="../reference/model-serve.html" class="active">10. 모델 관리 · 페이징 KV 추론 서빙</a>
+<a href="../reference/rl-framework.html">11. 범용 강화학습(20종) · 학습 프레임워크</a>
+<a href="../reference/diagnostics-inspect.html">12. 딥 진단 · JacobianLens · 그래디언트 검사</a>
+<a href="../reference/translate-hub.html">13. 중앙 허브 트랜스파일러 (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">개발자 매뉴얼</div>
@@ -76,6 +80,7 @@
 <a href="../guides/06-deep-diagnostics-suite.html">06. 심층 진단 스위트</a>
 <a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub 트랜스파일러</a>
 <a href="../guides/08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진</a>
+<a href="../guides/09-what-is-hal-and-hardware-abstraction.html">09. HAL이란 무엇인가? 하드웨어 추상화 계층</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">다운로드 및 레퍼런스</div>
@@ -91,35 +96,66 @@
     <main class="content">
       
       
-<div class="ref-breadcrumb"><a href="index.html">&larr; 명령어 및 API 레퍼런스 디렉터리</a></div>
-<h1>모델 관리 및 저지연 추론 서빙</h1>
-<p>WeightBank, CoW StateBank, PrecisionMap, AdapterBank, ServingEngine, PagedKvPool, RadixPrefixCache, 투기적 디코딩.</p>
+<div class="ref-top-links">
+  <a href="index.html">&larr; 명령어 및 API 레퍼런스 디렉터리</a>
+  <a class="pill pill-accent" href="../guides/04-models-and-serving.html">개념 · 아키텍처 가이드 읽기 &rarr;</a>
+</div>
+<h1>10. 모델 관리 · 페이징 KV 추론 서빙</h1>
+<p>WeightBank, CoW StateBank, PrecisionMap, 멀티 LoRA AdapterBank, 연속 배칭, PagedKvPool, RadixPrefixCache, 투기적 디코딩.</p>
 
 <h2>언어별 임포트 / 헤더 선언</h2>
 <div class="tabs-container" data-tab-group="lang">
   <div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / KMP</button></div>
-  <div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>use synop_model::{WeightBank, StateBank, AdapterBank, PrecisionMap};
+  <div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>use synop_model::{HfConfig, WeightBank, StateBank, AdapterBank};
 use synop_serve::{ServingEngine, PagedKvPool, SamplingParams};</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>from synop import model as sm, serve as ss</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">typescript</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>import { model, serve } from &quot;@synop-rs/synop&quot;;</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>#include &quot;synop/model.hpp&quot;
 #include &quot;synop/serve.hpp&quot;</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>using SynOP.Model;
 using SynOP.Serve;</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>import rs.synop.model.*;
 import rs.synop.serve.*;</code></pre></div></div>
 </div>
 
-<h2>기능별 핵심 명령어 및 언어별 대응표</h2>
-<h3>1. Frozen Model Topology (Layer 4)</h3><div class="table-wrap"><table><thead><tr><th>명령 / 연산</th><th>PyTorch 대응</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>HF Config &amp; Recipe Registry</strong><div class="cell-sub">31+ built-in LLM/VLM/DiT architecture recipes</div></td><td><code>AutoConfig.from_pretrained</code></td><td><code>HfConfig / ArchitectureRegistry</code></td><td><code>sm.HfConfig / sm.ArchitectureRegistry</code></td><td><code>model.HfConfig</code></td><td><code>synop::model::HfConfig</code></td><td><code>HfConfig</code></td><td><code>HfConfig</code></td></tr><tr><td><strong>WeightBank &amp; CoW StateBank</strong><div class="cell-sub">Zero-copy shared weights + per-request CoW state</div></td><td><code>model.state_dict()</code></td><td><code>WeightBank / StateBank / PrecisionMap</code></td><td><code>sm.WeightBank / sm.PrecisionMap</code></td><td><code>model.WeightBank / PrecisionMapManager</code></td><td><code>synop::model::WeightBank</code></td><td><code>WeightBank</code></td><td><code>WeightBank</code></td></tr><tr><td><strong>Multi-LoRA AdapterBank</strong><div class="cell-sub">Hot-swappable per-request LoRA adapters (SGMV)</div></td><td><code>peft.PeftModel</code></td><td><code>AdapterBank / ModalityRouter</code></td><td><code>sm.AdapterBank</code></td><td><code>model.AdapterBank</code></td><td><code>synop::model::AdapterBank</code></td><td><code>AdapterBank</code></td><td><code>AdapterBank</code></td></tr></tbody></table></div><h3>2. Pure Inference Serving Engine (Layer 5)</h3><div class="table-wrap"><table><thead><tr><th>명령 / 연산</th><th>PyTorch 대응</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Serving Engine &amp; Batching</strong><div class="cell-sub">Zero-autograd continuous batching inference server</div></td><td><code>vllm.LLMEngine</code></td><td><code>ServingEngine / ContinuousBatcher</code></td><td><code>ss.ServingEngine</code></td><td><code>serve.ServingEngine</code></td><td><code>synop::serve::ServingEngine</code></td><td><code>ServingEngine</code></td><td><code>ServingEngine</code></td></tr><tr><td><strong>Paged KV &amp; Prefix Radix</strong><div class="cell-sub">Block-paged KV pool with shared prompt prefix reuse</div></td><td><code>vLLM PagedAttention</code></td><td><code>PagedKvPool / RadixPrefixCache</code></td><td><code>ss.PagedKvPool / ss.RadixPrefixCache</code></td><td><code>serve.PagedKvPool / RadixPrefixCache</code></td><td><code>synop::serve::PagedKvPool</code></td><td><code>PagedKvPool</code></td><td><code>PagedKvPool</code></td></tr><tr><td><strong>Stateless Philox Sampler</strong><div class="cell-sub">Bit-reproducible top-k/top-p/min-p + speculative verify</div></td><td><code>model.generate(temperature=...)</code></td><td><code>SamplingParams / StatelessTokenSampler</code></td><td><code>ss.SamplingParams / StatelessTokenSampler</code></td><td><code>serve.SamplingParams / StatelessTokenSampler</code></td><td><code>synop::serve::SamplingParams</code></td><td><code>SamplingParams</code></td><td><code>SamplingParams</code></td></tr></tbody></table></div>
+<h2>명령어 · API 개별 상세 레퍼런스</h2>
+<h3>1. 동결 모델 토폴로지 및 페이징 KV 고처리량 서빙</h3>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>WeightBank / StateBank / AdapterBank / PrecisionMap</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: model.state_dict() + peft.PeftModel</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">시그니처</span> <code>WeightBank::from_safetensors(path); AdapterBank::register_lora(id, weights)</code></div>
+  <p class="api-desc">레이어 4(`synop-model`)의 책임 분리 구조입니다. 요청 간 제로 카피 공유 `WeightBank`, 요청별 CoW `StateBank`, 4도메인 `PrecisionMap`, 핫스왑 멀티 LoRA `AdapterBank`로 구성됩니다.</p>
+  <div class="api-params"><strong>파라미터 및 동작 계약:</strong> 베이스 가중치를 복제하지 않고 수백 개의 LoRA 어댑터를 동시 서빙할 수 있습니다.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6개 언어별 정확한 호출 명령</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_model::WeightBank::new()" type="button">복사</button></div><code>synop_model::WeightBank::new()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sm.WeightBank()" type="button">복사</button></div><code>sm.WeightBank()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="new model.WeightBank()" type="button">복사</button></div><code>new model.WeightBank()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::model::WeightBank()" type="button">복사</button></div><code>synop::model::WeightBank()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="new WeightBank()" type="button">복사</button></div><code>new WeightBank()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="new WeightBank()" type="button">복사</button></div><code>new WeightBank()</code></div></div>
+  <details class="api-ex-fold"><summary>최소 실행 예제</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>from synop import model as sm
+reg = sm.ArchitectureRegistry()</code></pre></div></details>
+</article>
 
-<h2>언어별 실제 공개 심볼 전체 목록 (소스 자동 추출)</h2>
-<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">전체 언어 (1,083)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (272)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (75)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (77)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (62)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (273)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (147)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (177)</button></div>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>ServingEngine / PagedKvPool / RadixPrefixCache / StatelessTokenSampler</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: vllm.LLMEngine</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">시그니처</span> <code>ServingEngine::new(cfg); StatelessTokenSampler::sample(logits, params, rng)</code></div>
+  <p class="api-desc">오토그래드 테이프 오버헤드가 0인 순수 추론 엔진(`synop-serve`)입니다. 연속 배칭, 블록 페이징 KV 풀, 라딕스 프리픽스 캐시, 멀티 LoRA SGMV, 투기적 디코딩, Philox 비트 재현 샘플링을 제공합니다.</p>
+  <div class="api-params"><strong>파라미터 및 동작 계약:</strong> `SamplingParams`: `temperature`(`&gt;= 0`), `top_k`, `top_p`, `min_p`, 반복 패널티, 시드.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">6개 언어별 정확한 호출 명령</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_serve::SamplingParams::greedy()" type="button">복사</button></div><code>synop_serve::SamplingParams::greedy()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="ss.SamplingParams(temperature=0.7, top_p=0.9)" type="button">복사</button></div><code>ss.SamplingParams(temperature=0.7, top_p=0.9)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="new serve.SamplingParams({ temperature: 0.7 })" type="button">복사</button></div><code>new serve.SamplingParams({ temperature: 0.7 })</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::serve::SamplingParams()" type="button">복사</button></div><code>synop::serve::SamplingParams()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="new SamplingParams()" type="button">복사</button></div><code>new SamplingParams()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="new SamplingParams()" type="button">복사</button></div><code>new SamplingParams()</code></div></div>
+  <details class="api-ex-fold"><summary>최소 실행 예제</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>from synop import serve as ss
+params = ss.SamplingParams(temperature=0.7, top_p=0.95)</code></pre></div></details>
+</article>
+
+
+<h2>언어별 실제 공개 심볼 전체 목록 (시그니처 · 주석 자동 추출)</h2>
+<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">전체 언어 (1,087)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (272)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (75)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (77)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (62)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (277)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (147)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (177)</button></div>
 <div class="explorer-bar">
-  <input id="cat-query" type="search" placeholder="이 카테고리의 명령어·함수·클래스·모듈 검색..." />
-  <span id="cat-count" class="pill pill-accent">1,083 개</span>
+  <input id="cat-query" type="search" placeholder="심볼명, 시그니처, 설명, 모듈명으로 필터링..." />
+  <span id="cat-count" class="pill pill-accent">1,087 개</span>
 </div>
 <div class="table-wrap">
   <table>
     <thead>
       <tr>
         <th>사용 언어</th>
-        <th>명령어 / 심볼</th>
+        <th>명령어 / 심볼 및 설명</th>
         <th>종류</th>
         <th>모듈 / 헤더</th>
       </tr>
@@ -128,7 +164,7 @@ import rs.synop.serve.*;</code></pre></div></div>
   </table>
 </div>
 
-<nav class="pager"><a href="autograd-graph-dist-io.html">&larr; 오토그래드 · 옵티마이저 · 그래프 · 분산 · I/O</a><a href="rl-framework.html">범용 강화학습(20종) · 학습 프레임워크 &rarr;</a></nav>
+<nav class="pager"><a href="graph-dist-io.html">&larr; 09. 정적 SSA 그래프 · 분산 FSDP · 체크포인트 I/O</a><a href="rl-framework.html">11. 범용 강화학습(20종) · 학습 프레임워크 &rarr;</a></nav>
     </main>
     
   </div>
@@ -174,7 +210,7 @@ import rs.synop.serve.*;</code></pre></div></div>
     const filtered = items.filter((x) => {
       if (activeLang !== "all" && x.lang !== activeLang) return false;
       if (!q) return true;
-      return (x.name + " " + x.module + " " + x.kind + " " + x.usage).toLowerCase().includes(q);
+      return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.kind).toLowerCase().includes(q);
     });
     const limit = 300;
     countEl.textContent = filtered.length > limit
@@ -182,9 +218,13 @@ import rs.synop.serve.*;</code></pre></div></div>
       : `${filtered.length} 개`;
     tbody.innerHTML = filtered.slice(0, limit).map((x) => {
       const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+      const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
       return `<tr>
         <td><span class="lang-badge ${cls}">${esc(lbl)}</span></td>
-        <td><code>${esc(x.name)}</code><div class="cell-sub">${esc(x.usage)}</div></td>
+        <td>
+          <div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">복사</button></div>
+          <div class="cell-sub">${esc(x.desc || x.usage)}</div>
+        </td>
         <td><span class="pill">${esc(x.kind)}</span></td>
         <td><code>${esc(x.module)}</code></td>
       </tr>`;

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>09. SSA-Graph, Distributed &amp; Checkpoint-I/O — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+</head>
+<body data-base="../" data-root="../../" data-page="reference/graph-dist-io.html" data-copied="Kopiert!" data-search-empty="Suchbegriff eingeben für Leitfäden, APIs, FFI-Symbole, RL-Trainer oder Transpiler-Regeln..." data-search-no-hits="Keine Treffer gefunden.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Startseite</a>
+      <a href="../guides/01-getting-started.html">Handbuch</a>
+      <a href="../reference/index.html">API-Referenz</a>
+      <a href="../api-explorer.html">API-Explorer</a>
+      <a href="../architecture.html">Architektur</a>
+      <a href="../ai-docs.html">KI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de" selected>DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Suche"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Suche</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Design" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Design</span></button>
+    </div>
+  </header>
+
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+  <div class="layout wide">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Übersicht</div>
+        <a href="../index.html">Startseite</a>
+        <a href="../api-explorer.html">API-Explorer</a>
+        <a href="../ai-docs.html">KI / llms.txt</a>
+        <a href="../architecture.html">Architektur</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">API- &amp; Befehlsreferenz</div>
+        <a href="../reference/index.html">Befehls- &amp; API-Verzeichnis</a>
+<a href="../reference/cli-commands.html">01. CLI-, Build- &amp; Packaging-Befehle</a>
+<a href="../reference/hal-hardware.html">02. HAL &amp; Hardware-Abstraktion (synop-hal)</a>
+<a href="../reference/safety-types.html">03. Sicherheits-Typestates &amp; PanicFirewall</a>
+<a href="../reference/dtype-opschema.html">04. DTypes (33), Quantisierung (26) &amp; OpSchema</a>
+<a href="../reference/tensor-compute.html">05. Tensoren, Mathe, Attention &amp; Linalg (torch)</a>
+<a href="../reference/nn-layers.html">06. Neuronale Netze &amp; LLM-Layer (torch.nn)</a>
+<a href="../reference/domains-multimodal.html">07. Vision, Audio-DSP &amp; 3D-Rendering</a>
+<a href="../reference/autograd-optim.html">08. Autograd &amp; 12 Optimizer (torch.optim)</a>
+<a href="../reference/graph-dist-io.html" class="active">09. SSA-Graph, Distributed &amp; Checkpoint-I/O</a>
+<a href="../reference/model-serve.html">10. Modelle &amp; Paged-KV-Serving</a>
+<a href="../reference/rl-framework.html">11. Universelle RL-Trainer (20) &amp; Framework</a>
+<a href="../reference/diagnostics-inspect.html">12. Tiefe Diagnose &amp; JacobianLens</a>
+<a href="../reference/translate-hub.html">13. Central-Hub-Transpiler (synop-translate)</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Entwicklerhandbuch</div>
+        <a href="../guides/01-getting-started.html">01. Erste Schritte &amp; Build-Matrix</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. Sicherheit &amp; numerische Integrität</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. Kern-Stack: HAL, Compute &amp; Domänen</a>
+<a href="../guides/04-models-and-serving.html">04. Modelle &amp; Hochdurchsatz-Serving</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. Universelles RL &amp; Post-Training</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Polyglotte Interop &amp; Engines</a>
+<a href="../guides/09-what-is-hal-and-hardware-abstraction.html">09. Was ist HAL? Hardware-Abstraktionsschicht</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Referenz</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Einzeldatei-Handbuch (PDF-bereit)</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      
+      
+<div class="ref-top-links">
+  <a href="index.html">&larr; Befehls- &amp; API-Verzeichnis</a>
+  <a class="pill pill-accent" href="../guides/03-core-stack-compute-nn-domains.html">Architektur-Guide lesen &rarr;</a>
+</div>
+<h1>09. SSA-Graph, Distributed &amp; Checkpoint-I/O</h1>
+<p>SSA IrGraph (DCE/CSE/Fusion), DeviceMesh/FSDP NCCL und Zero-Pickle Safetensors/GGUF I/O.</p>
+
+<h2>Import / Header nach Sprache</h2>
+<div class="tabs-container" data-tab-group="lang">
+  <div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / KMP</button></div>
+  <div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>use synop_graph::{IrGraph, GraphBuilder};
+use synop_dist::{DeviceMesh, DTensor};
+use synop_io::safetensors;</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>from synop import graph as sg, dist as sdist, io as sio</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">typescript</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>import { graph, dist, io } from &quot;@synop-rs/synop&quot;;</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>#include &quot;synop/graph.hpp&quot;
+#include &quot;synop/dist.hpp&quot;
+#include &quot;synop/io.hpp&quot;</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>using SynOP.Graph;
+using SynOP.Dist;
+using SynOP.Io;</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>import rs.synop.graph.*;
+import rs.synop.dist.*;
+import rs.synop.io.*;</code></pre></div></div>
+</div>
+
+<h2>Detaillierte Einzel-Referenz pro Befehl &amp; API</h2>
+<h3>1. Static SSA Graph, Distributed FSDP &amp; Zero-Pickle Checkpoint I/O</h3>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>IrGraph / GraphBuilder / PassManager</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: torch.compile / torch.fx.Graph</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Signatur</span> <code>GraphBuilder::new() -&gt; IrGraph; optimize(&amp;mut graph) -&gt; PassReport</code></div>
+  <p class="api-desc">Builds a static SSA execution graph and runs dead-code elimination (DCE), common subexpression elimination (CSE), operator fusion, static memory planning, and CUDA Graph capture/replay.</p>
+  <div class="api-params"><strong>Parameter &amp; Vertrag:</strong> Returns `PassReport` detailing eliminated ops, fused groups, and peak planned memory bytes.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Exakter Aufruf nach Sprache</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_graph::GraphBuilder::new()" type="button">Kopieren</button></div><code>synop_graph::GraphBuilder::new()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sg.GraphBuilder()" type="button">Kopieren</button></div><code>sg.GraphBuilder()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="new graph.GraphBuilder()" type="button">Kopieren</button></div><code>new graph.GraphBuilder()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::graph::GraphBuilder()" type="button">Kopieren</button></div><code>synop::graph::GraphBuilder()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="new GraphBuilder()" type="button">Kopieren</button></div><code>new GraphBuilder()</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="new GraphBuilder()" type="button">Kopieren</button></div><code>new GraphBuilder()</code></div></div>
+  <details class="api-ex-fold"><summary>Minimalbeispiel</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>from synop import graph as sg
+gb = sg.GraphBuilder()</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>DeviceMesh / DTensor / FSDP ZeRO-3</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: torch.distributed.device_mesh.init_device_mesh</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Signatur</span> <code>DeviceMesh::new(device_type, mesh_shape)</code></div>
+  <p class="api-desc">Multi-GPU collective communication backed by runtime-loaded `libnccl.so.2` (zero compile-time NCCL SDK). Supports 1D/2D/3D mesh topologies, `DTensor` placements (`Shard`, `Replicate`), DDP, FSDP ZeRO-3, and 1F1B pipeline schedules.</p>
+  <div class="api-params"><strong>Parameter &amp; Vertrag:</strong> `mesh_shape`: e.g. `[2, 4]` for 2-way DP x 4-way TP.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Exakter Aufruf nach Sprache</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_dist::DeviceMesh::new(...)" type="button">Kopieren</button></div><code>synop_dist::DeviceMesh::new(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sdist.DeviceMesh(...)" type="button">Kopieren</button></div><code>sdist.DeviceMesh(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="dist.initDeviceMesh(...)" type="button">Kopieren</button></div><code>dist.initDeviceMesh(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::dist::DeviceMesh(...)" type="button">Kopieren</button></div><code>synop::dist::DeviceMesh(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="new DeviceMesh(...)" type="button">Kopieren</button></div><code>new DeviceMesh(...)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="new DeviceMesh(...)" type="button">Kopieren</button></div><code>new DeviceMesh(...)</code></div></div>
+  <details class="api-ex-fold"><summary>Minimalbeispiel</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>from synop import dist as sdist
+mesh = sdist.DeviceMesh(&quot;cpu&quot;, [2, 2])</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>load_safetensors / save_safetensors / GgufReader</code> <span class="pill">function / type</span></div>
+    <span class="pill pill-accent">PyTorch: safetensors.torch.load_file</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Signatur</span> <code>load_safetensors(path) -&gt; HashMap&lt;String, DenseTensor&gt;</code></div>
+  <p class="api-desc">Zero-dependency, zero-pickle checkpoint serialization supporting HuggingFace Safetensors v1 (header bounds + alignment validated) and quantized GGUF v3 files (`Q4_0`..`Q8_0`, `Q4_K`..`Q6_K`).</p>
+  <div class="api-params"><strong>Parameter &amp; Vertrag:</strong> `path`: filesystem path checked against `PathNormalizer`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Exakter Aufruf nach Sprache</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_io::load_safetensors(path)?" type="button">Kopieren</button></div><code>synop_io::load_safetensors(path)?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sio.load_safetensors(path)" type="button">Kopieren</button></div><code>sio.load_safetensors(path)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="io.loadSafetensors(path)" type="button">Kopieren</button></div><code>io.loadSafetensors(path)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::io::load_safetensors(path)" type="button">Kopieren</button></div><code>synop::io::load_safetensors(path)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="IoStore.LoadSafetensors(path)" type="button">Kopieren</button></div><code>IoStore.LoadSafetensors(path)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="IoStore.loadSafetensors(path)" type="button">Kopieren</button></div><code>IoStore.loadSafetensors(path)</code></div></div>
+  <details class="api-ex-fold"><summary>Minimalbeispiel</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>from synop import io as sio
+tensors = sio.load_safetensors(&quot;model.safetensors&quot;)</code></pre></div></details>
+</article>
+
+
+<h2>Vollständiges Symbolverzeichnis nach Sprache (Live-Extraktion)</h2>
+<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">Alle Sprachen (694)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (163)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (75)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (84)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (28)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (172)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (78)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (94)</button></div>
+<div class="explorer-bar">
+  <input id="cat-query" type="search" placeholder="Symbole, Signaturen, Beschreibungen oder Module filtern..." />
+  <span id="cat-count" class="pill pill-accent">694 Einträge</span>
+</div>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Sprache</th>
+        <th>Befehl / Symbol &amp; Beschreibung</th>
+        <th>Art</th>
+        <th>Modul / Header</th>
+      </tr>
+    </thead>
+    <tbody id="cat-tbody"></tbody>
+  </table>
+</div>
+
+<nav class="pager"><a href="autograd-optim.html">&larr; 08. Autograd &amp; 12 Optimizer (torch.optim)</a><a href="model-serve.html">10. Modelle &amp; Paged-KV-Serving &rarr;</a></nav>
+    </main>
+    
+  </div>
+
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="SynOP-Leitfäden, APIs, FFI-Symbole, RL-Trainer durchsuchen..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
+  <script>
+(async function () {
+  const slug = "graph-dist-io";
+  const pillsWrap = document.getElementById("cat-lang-pills");
+  const queryEl = document.getElementById("cat-query");
+  const countEl = document.getElementById("cat-count");
+  const tbody = document.getElementById("cat-tbody");
+  const resp = await fetch("../../synop-commands-index.json");
+  const all = await resp.json();
+  const items = all.filter((x) => x.category === slug);
+  const badgeMap = {
+    cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
+    ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
+    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"]
+  };
+  let activeLang = "all";
+
+  function esc(s) {
+    return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  }
+
+  function render() {
+    const q = queryEl.value.trim().toLowerCase();
+    const filtered = items.filter((x) => {
+      if (activeLang !== "all" && x.lang !== activeLang) return false;
+      if (!q) return true;
+      return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.kind).toLowerCase().includes(q);
+    });
+    const limit = 300;
+    countEl.textContent = filtered.length > limit
+      ? `Angezeigt ${limit} / ${filtered.length} Einträge`
+      : `${filtered.length} Einträge`;
+    tbody.innerHTML = filtered.slice(0, limit).map((x) => {
+      const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+      const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
+      return `<tr>
+        <td><span class="lang-badge ${cls}">${esc(lbl)}</span></td>
+        <td>
+          <div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">Kopieren</button></div>
+          <div class="cell-sub">${esc(x.desc || x.usage)}</div>
+        </td>
+        <td><span class="pill">${esc(x.kind)}</span></td>
+        <td><code>${esc(x.module)}</code></td>
+      </tr>`;
+    }).join("");
+  }
+
+  pillsWrap.querySelectorAll(".lang-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeLang = btn.getAttribute("data-lang-filter") || "all";
+      pillsWrap.querySelectorAll(".lang-pill").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    });
+  });
+  queryEl.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

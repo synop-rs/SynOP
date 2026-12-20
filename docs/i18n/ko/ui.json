@@ -32,7 +32,7 @@
   "stat_dialects": "트랜스파일러 타깃 방언",
   "stat_ops": "SSOT 코어 연산",
   "sec_quickstart": "6개 언어 빠른 시작",
-  "sec_manual": "개발자 매뉴얼 (8개 가이드)",
+  "sec_manual": "개발자 매뉴얼 (9개 가이드)",
   "sec_ai": "AI 및 기계판독 문서",
   "api_title": "인터랙티브 API · FFI · Hub 탐색기",
   "api_desc": "소스 코드에서 드리프트 없이 직접 추출한 22개 워크스페이스 크레이트, 63개 SSOT 코어 연산, 1,759개 순수 C99 FFI 심볼, 179개 고정 레이아웃 POD, 20개 라이브 RL 트레이너, 58개 Hub 리라이트 연산을 실시간으로 검색하고 필터링합니다.",
@@ -81,6 +81,11 @@
       "slug": "08-polyglot-interop-and-engines",
       "title": "08. 다중 언어 상호운용 및 게임/모바일 엔진",
       "desc": "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR 및 iOS"
+    },
+    {
+      "slug": "09-what-is-hal-and-hardware-abstraction",
+      "title": "09. HAL이란 무엇인가? 하드웨어 추상화 계층",
+      "desc": "OS PAL dlopen 드라이버 로드, 제로-NULL DeviceBacking, CPU/CUDA/ROCm/Metal/Vulkan/TPU 및 OOT NPU"
     }
   ]
 }

@@ -93,7 +93,7 @@ EN_UI: dict[str, Any] = {
     "stat_dialects": "Transpiler Dialects",
     "stat_ops": "SSOT Core Ops",
     "sec_quickstart": "Quickstart Across 6 Languages",
-    "sec_manual": "Developer Manual (8 Guides)",
+    "sec_manual": "Developer Manual (9 Guides)",
     "sec_ai": "AI-Readable & Machine-Consumable Documents",
     "api_title": "Interactive API, FFI & Hub Explorer",
     "api_desc": (
@@ -151,6 +151,11 @@ EN_UI: dict[str, Any] = {
             "slug": "08-polyglot-interop-and-engines",
             "title": "08. Polyglot Interop & Engines",
             "desc": "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR & iOS",
+        },
+        {
+            "slug": "09-what-is-hal-and-hardware-abstraction",
+            "title": "09. What Is HAL? Hardware Abstraction Layer",
+            "desc": "Runtime dlopen OS PAL, zero-NULL DeviceBacking, CPU/CUDA/ROCm/Metal/Vulkan/TPU & OOT NPU",
         },
     ],
 }
@@ -2452,6 +2457,74 @@ tbody tr:hover { background: var(--accent-soft); }
 .badge-c99 { background: rgba(168, 132, 86, 0.16); color: #b98b54; border-color: rgba(168, 132, 86, 0.35); }
 .badge-csharp { background: rgba(68, 157, 102, 0.14); color: #3ea86b; border-color: rgba(68, 157, 102, 0.35); }
 .badge-java { background: rgba(217, 95, 67, 0.14); color: #df6a4f; border-color: rgba(217, 95, 67, 0.35); }
+
+/* Individual PyTorch-Style Command / API Specification Cards */
+.ref-top-links {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.6rem; margin-bottom: 0.85rem; font-size: 0.84rem; font-weight: 600;
+}
+.api-entry {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+  margin: 0.9rem 0 1.2rem;
+}
+.api-entry-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.5rem; margin-bottom: 0.55rem;
+}
+.api-entry-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.api-entry-title code { font-size: 0.96rem; font-weight: 700; color: var(--text); }
+.api-sig-bar {
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.48rem 0.72rem;
+  margin-bottom: 0.65rem;
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+  font-size: 0.84rem;
+}
+.api-sig-bar code { border: none; background: transparent; padding: 0; white-space: nowrap; }
+.api-meta-lbl {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  margin-right: 0.4rem;
+}
+.api-desc { margin: 0 0 0.5rem; font-size: 0.91rem; line-height: 1.62; color: var(--text); }
+.api-params { font-size: 0.84rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 0.35rem; }
+.api-lang-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 0.55rem;
+}
+.api-lang-cell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.52rem 0.68rem;
+  min-width: 0;
+}
+.api-lang-top {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 0.4rem; margin-bottom: 0.32rem;
+}
+.api-lang-cell code {
+  display: block; font-size: 0.78rem; border: none; background: transparent; padding: 0;
+  overflow-wrap: anywhere;
+}
+.api-ex-fold { margin-top: 0.7rem; }
+.api-ex-fold summary {
+  cursor: pointer; font-size: 0.81rem; font-weight: 700; color: var(--teal);
+  user-select: none;
+}
+.api-ex-fold .code-block { margin-top: 0.45rem; margin-bottom: 0; }
 .dg-edge-label rect {
   fill: var(--bg-surface);
   stroke: var(--border-strong);
@@ -3304,14 +3377,14 @@ def build_api_explorer_page(
         if (cFilter !== "all" && x.category !== cFilter) return false;
         if (kFilter !== "all" && x.kind !== kFilter) return false;
         if (!q) return true;
-        return (x.name + " " + x.module + " " + x.usage + " " + x.category + " " + x.lang).toLowerCase().includes(q);
+        return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.category + " " + x.lang).toLowerCase().includes(q);
       }});
       rows = filtered.map((x) => {{
         const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
-        const copyVal = x.lang === "cli" ? x.name : x.usage;
+        const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
         return [
           `<span class="lang-badge ${{cls}}">${{esc(lbl)}}</span>`,
-          `<div class="cmd-cell"><code>${{esc(x.name)}}</code><button class="copy-mini" data-copy-text="${{esc(copyVal)}}" type="button">{html.escape(rui['copy'])}</button></div><div class="cell-sub">${{esc(x.usage)}}</div>`,
+          `<div class="cmd-cell"><code>${{esc(x.sig || x.name)}}</code><button class="copy-mini" data-copy-text="${{esc(copyVal)}}" type="button">{html.escape(rui['copy'])}</button></div><div class="cell-sub">${{esc(x.desc || x.usage)}}</div>`,
           `<span class="pill">${{esc(x.kind)}}</span>`,
           `<a href="reference/${{esc(x.category)}}.html">${{esc(catLabels[x.category] || x.category)}}</a>`,
           `<code>${{esc(x.module)}}</code>`
@@ -3710,14 +3783,15 @@ def build_locale(
                 "excerpt": c_desc[:240],
             }
         )
-        for block in dr.CURATED_MATRICES.get(c_slug, []):
-            for op, pt, rs, py, ts, cpp, cs, jv, purpose in block["rows"]:
+        for block in dr.API_CARDS.get(c_slug, []):
+            for entry in block["entries"]:
+                edesc = entry["ko"] if lang == "ko" else entry["en"]
                 search_index.append(
                     {
-                        "title": f"{op} ({c_title})",
-                        "section": f"PyTorch: {pt}",
+                        "title": f"{entry['name']} ({c_title})",
+                        "section": f"PyTorch: {entry['pytorch']}",
                         "url": f"reference/{c_slug}.html",
-                        "excerpt": f"Rust: {rs} | Python: {py} | TS: {ts} | C++: {cpp} | C#: {cs} | Java: {jv} — {purpose}"[:240],
+                        "excerpt": f"{entry['sig']} — {edesc}"[:240],
                     }
                 )
 

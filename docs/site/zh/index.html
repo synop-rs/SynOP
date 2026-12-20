@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">API 与命令参考</div>
         <a href="reference/index.html">命令与 API 参考总览</a>
-<a href="reference/cli-commands.html">CLI、构建与打包命令</a>
-<a href="reference/tensor-compute.html">张量、计算与线性代数 (对应 torch)</a>
-<a href="reference/safety-dtype-hal.html">数值安全、DType、HAL 与 OpSchema</a>
-<a href="reference/nn-domains.html">神经网络层、视觉、音频与 3D (对应 torch.nn)</a>
-<a href="reference/autograd-graph-dist-io.html">自动微分、优化器、静态图、分布式与 I/O</a>
-<a href="reference/model-serve.html">模型拓扑与高吞吐推理服务</a>
-<a href="reference/rl-framework.html">通用强化学习训练器 (20 种) 与训练框架</a>
-<a href="reference/diagnostics-inspect.html">深度诊断与 JacobianLens</a>
-<a href="reference/translate-hub.html">中心枢纽转译器 (synop-translate)</a>
+<a href="reference/cli-commands.html">01. CLI、构建与打包命令</a>
+<a href="reference/hal-hardware.html">02. HAL 与硬件抽象层 (synop-hal)</a>
+<a href="reference/safety-types.html">03. 数值安全类型状态与 PanicFirewall</a>
+<a href="reference/dtype-opschema.html">04. 数据类型 (33)、量化 (26) 与 OpSchema</a>
+<a href="reference/tensor-compute.html">05. 张量、数学、注意力与线代 (对应 torch)</a>
+<a href="reference/nn-layers.html">06. 神经网络与 LLM 层 (对应 torch.nn)</a>
+<a href="reference/domains-multimodal.html">07. 视觉、音频 DSP 与 3D 渲染</a>
+<a href="reference/autograd-optim.html">08. 自动微分与 12 种优化器 (对应 torch.optim)</a>
+<a href="reference/graph-dist-io.html">09. SSA 静态图、分布式与权重 I/O</a>
+<a href="reference/model-serve.html">10. 冻结模型与分页 KV 推理服务</a>
+<a href="reference/rl-framework.html">11. 通用强化学习训练器 (20 种) 与框架</a>
+<a href="reference/diagnostics-inspect.html">12. 深度诊断与 JacobianLens</a>
+<a href="reference/translate-hub.html">13. 中心枢纽转译器 (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">开发者手册</div>
@@ -76,6 +80,7 @@
 <a href="guides/06-deep-diagnostics-suite.html">06. 深度诊断套件</a>
 <a href="guides/07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器</a>
 <a href="guides/08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎</a>
+<a href="guides/09-what-is-hal-and-hardware-abstraction.html">09. 什么是 HAL？硬件抽象层架构</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">下载与参考资料</div>
@@ -175,7 +180,7 @@ String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
   </div>
 </div>
 
-<h2>开发者手册（8 篇指南）</h2>
+<h2>开发者手册（9 篇指南）</h2>
 <div class="card-grid"><a class="card" href="guides/01-getting-started.html"><h3>01. 快速开始与构建矩阵</h3><p>覆盖全部 6 种语言与引擎的工具链前置条件、快速上手示例、构建测试与打包命令</p></a>
 <a class="card" href="guides/02-safety-and-numeric-integrity.html"><h3>02. 安全性与数值完整性</h3><p>编译期消除 NULL/NaN/Inf、零字节 TypedTensor&lt;S&gt;、数值锁存器与仿射 VerifiedGrads</p></a>
 <a class="card" href="guides/03-core-stack-compute-nn-domains.html"><h3>03. 核心技术栈：HAL、计算与多领域</h3><p>13 行 OS PAL、FlashAttention 1–4、量化、FSDP2、自动微分、NN、SNN、GNN、视觉、音频与 3D</p></a>
@@ -183,7 +188,8 @@ String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
 <a class="card" href="guides/05-universal-rl-and-post-training.html"><h3>05. 通用强化学习与后训练</h3><p>20 个实时回调桥接 RL 与蒸馏训练器，覆盖 LLM、扩散、视频、音频 LM 与经典控制</p></a>
 <a class="card" href="guides/06-deep-diagnostics-suite.html"><h3>06. 深度诊断套件</h3><p>JacobianLens SVD/Hutchinson、4 模式 GradientChecker、NormChecker 与交互式 SVG-HTML 报告</p></a>
 <a class="card" href="guides/07-synop-central-hub-transpiler.html"><h3>07. SynOP 中心枢纽转译器</h3><p>中心辐射 N-&gt;SynOP-&gt;N 转译器、11 大 HF 家族、WeightTranslator 与混合精准 AST 源码重写器</p></a>
-<a class="card" href="guides/08-polyglot-interop-and-engines.html"><h3>08. 多语言互操作与游戏/移动端引擎</h3><p>C99/C++20、Unreal Engine 5.3+、C#/Unity IL2CPP UPM、Java 23 Panama FFM、KMP、Android AAR 与 iOS</p></a></div>
+<a class="card" href="guides/08-polyglot-interop-and-engines.html"><h3>08. 多语言互操作与游戏/移动端引擎</h3><p>C99/C++20、Unreal Engine 5.3+、C#/Unity IL2CPP UPM、Java 23 Panama FFM、KMP、Android AAR 与 iOS</p></a>
+<a class="card" href="guides/09-what-is-hal-and-hardware-abstraction.html"><h3>09. 什么是 HAL？硬件抽象层架构</h3><p>OS PAL dlopen 驱动加载、零 NULL DeviceBacking、CPU/CUDA/ROCm/Metal/Vulkan/TPU 与 OOT NPU</p></a></div>
 
 <h2>面向 AI 与机器可读文档</h2>
 <div class="card-grid">

@@ -737,6 +737,74 @@ tbody tr:hover { background: var(--accent-soft); }
 .badge-c99 { background: rgba(168, 132, 86, 0.16); color: #b98b54; border-color: rgba(168, 132, 86, 0.35); }
 .badge-csharp { background: rgba(68, 157, 102, 0.14); color: #3ea86b; border-color: rgba(68, 157, 102, 0.35); }
 .badge-java { background: rgba(217, 95, 67, 0.14); color: #df6a4f; border-color: rgba(217, 95, 67, 0.35); }
+
+/* Individual PyTorch-Style Command / API Specification Cards */
+.ref-top-links {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.6rem; margin-bottom: 0.85rem; font-size: 0.84rem; font-weight: 600;
+}
+.api-entry {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+  margin: 0.9rem 0 1.2rem;
+}
+.api-entry-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.5rem; margin-bottom: 0.55rem;
+}
+.api-entry-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.api-entry-title code { font-size: 0.96rem; font-weight: 700; color: var(--text); }
+.api-sig-bar {
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.48rem 0.72rem;
+  margin-bottom: 0.65rem;
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+  font-size: 0.84rem;
+}
+.api-sig-bar code { border: none; background: transparent; padding: 0; white-space: nowrap; }
+.api-meta-lbl {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  margin-right: 0.4rem;
+}
+.api-desc { margin: 0 0 0.5rem; font-size: 0.91rem; line-height: 1.62; color: var(--text); }
+.api-params { font-size: 0.84rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 0.35rem; }
+.api-lang-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 0.55rem;
+}
+.api-lang-cell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.52rem 0.68rem;
+  min-width: 0;
+}
+.api-lang-top {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 0.4rem; margin-bottom: 0.32rem;
+}
+.api-lang-cell code {
+  display: block; font-size: 0.78rem; border: none; background: transparent; padding: 0;
+  overflow-wrap: anywhere;
+}
+.api-ex-fold { margin-top: 0.7rem; }
+.api-ex-fold summary {
+  cursor: pointer; font-size: 0.81rem; font-weight: 700; color: var(--teal);
+  user-select: none;
+}
+.api-ex-fold .code-block { margin-top: 0.45rem; margin-bottom: 0; }
 .dg-edge-label rect {
   fill: var(--bg-surface);
   stroke: var(--border-strong);
@@ -946,7 +1014,7 @@ tbody tr:hover { background: var(--accent-soft); }
     <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; 한국어</div>
     <h1>SynOP 개발자 및 AI 문서 포털</h1>
     <p>NULL·NaN·Inf를 컴파일 타임에 원천 차단하는 22개 크레이트 순수 Rust 딥러닝 프레임워크입니다. 1,759개 C99 FFI 심볼, 20개 라이브 RL 트레이너, 7개 방언 중앙 허브 트랜스파일러를 6개 언어와 게임·모바일 엔진에서 동일하게 제공합니다.</p>
-    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-20T02:15:27Z</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-20T02:44:15Z</p>
   </header>
 
   <h2>Table of Contents</h2>
@@ -957,7 +1025,8 @@ tbody tr:hover { background: var(--accent-soft); }
 <li><a href="#guide-05-universal-rl-and-post-training">05. 범용 강화학습 및 사후 학습</a></li>
 <li><a href="#guide-06-deep-diagnostics-suite">06. 심층 진단 스위트</a></li>
 <li><a href="#guide-07-synop-central-hub-transpiler">07. SynOP Central Hub 트랜스파일러</a></li>
-<li><a href="#guide-08-polyglot-interop-and-engines">08. 다중 언어 상호운용 및 게임/모바일 엔진</a></li><li><a href="#appendix-crates">Appendix A — 22 Workspace Crates</a></li><li><a href="#appendix-pods">Appendix B — 179 Fixed-Layout FFI PODs</a></li></ol>
+<li><a href="#guide-08-polyglot-interop-and-engines">08. 다중 언어 상호운용 및 게임/모바일 엔진</a></li>
+<li><a href="#guide-09-what-is-hal-and-hardware-abstraction">09. HAL이란 무엇인가? 하드웨어 추상화 계층</a></li><li><a href="#appendix-crates">Appendix A — 22 Workspace Crates</a></li><li><a href="#appendix-pods">Appendix B — 179 Fixed-Layout FFI PODs</a></li></ol>
 
   <section id="guide-01-getting-started" class="chapter"><h1 id="01-시작하기-및-다중-언어-빌드-매트릭스">01 — 시작하기 및 다중 언어 빌드 매트릭스<a class="anchor" href="#01-시작하기-및-다중-언어-빌드-매트릭스" aria-label="Link to section">#</a></h1>
 <div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">목표</div><div class="tldr-v">Rust, Python, TypeScript, C99/C++20, UE5, C#/Unity, Java 23/KMP/모바일 전반에서 SynOP을 빌드, 검증, 실행합니다.</div></div><div class="tldr-cell"><div class="tldr-k">순서</div><div class="tldr-v">아키텍처 및 SSOT 파이프라인 -&gt; 저장소 클론 및 호스트 언어 빌드 -&gt; 첫 실행 프로그램 -&gt; 상세 참조 표.</div></div><div class="tldr-cell"><div class="tldr-k">보장</div><div class="tldr-v">단일 순수 Rust 22크레이트 엔진, 6개 언어로 생성되는 63개 SSOT 핵심 연산, 공유 컴파일 타임 수치 안전성을 제공합니다.</div></div></div>
@@ -3911,6 +3980,269 @@ CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln -c Release
 
 # 6. Java 23 Panama FFM + Kotlin Multiplatform (jvmMain + androidMain -Werror)
 (cd jvm &amp;&amp; ./gradlew :synop-java:test :synop-kmp:jvmTest :synop-kmp:compileDebugKotlinAndroid)</code></pre></div></div></details></section>
+<section id="guide-09-what-is-hal-and-hardware-abstraction" class="chapter"><h1 id="09-hal이란-무엇인가-하드웨어-추상화-계층-아키텍처">09 — HAL이란 무엇인가? 하드웨어 추상화 계층 아키텍처<a class="anchor" href="#09-hal이란-무엇인가-하드웨어-추상화-계층-아키텍처" aria-label="Link to section">#</a></h1>
+<div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">목표</div><div class="tldr-v">HAL(Hardware Abstraction Layer)의 개념과 필요성, 그리고 <code>synop-hal</code>이 단일 바이너리로 CPU·CUDA·ROCm·Metal·Vulkan·TPU·커스텀 NPU를 구동하는 원리를 이해합니다.</div></div><div class="tldr-cell"><div class="tldr-k">순서</div><div class="tldr-v"><code>OS PAL (dlopen)</code> -&gt; <code>ISA / GPU 프로브</code> -&gt; <code>DeviceBacking (논널)</code> -&gt; <code>ExecutionStream</code> -&gt; <code>커널 런치</code></div></div><div class="tldr-cell"><div class="tldr-k">보장</div><div class="tldr-v">컴파일 타임 벤더 SDK 링크 제로, 물리적 <code>NULL</code> 배제(<code>DeviceAddr(NonZeroU64)</code>), 포크 안전 런타임 드라이버 탐지.</div></div></div>
+<hr />
+<h2 id="1-halhardware-abstraction-layer이란-무엇인가">1. HAL(Hardware Abstraction Layer)이란 무엇인가?<a class="anchor" href="#1-halhardware-abstraction-layer이란-무엇인가" aria-label="Link to section">#</a></h2>
+<p><strong>HAL(하드웨어 추상화 계층)</strong>은 딥러닝 연산 코드와 실제 물리 실리콘(CPU, NVIDIA GPU, AMD GPU, Apple Silicon, Vulkan GPU, Google TPU, 커스텀 NPU) 사이에 놓이는 <strong>레이어 0 경계</strong>입니다.</p>
+<p>HAL이 없으면 <code>matmul</code>, <code>softmax</code>, <code>rmsnorm</code> 같은 모든 연산이 벤더별 저수준 C 호출(<code>cuLaunchKernel</code>, <code>hipModuleLaunchKernel</code>, <code>MTLComputeCommandEncoder</code>)을 직접 하드코딩해야 합니다. <code>synop-hal</code>을 두면 상위 레이어(<code>synop-compute</code>, <code>synop-nn</code>, <code>synop-serve</code>, <code>synop-framework</code>)는 오직 4개의 안정적인 트레이트(<code>HardwareDevice</code>, <code>DeviceBuffer</code>, <code>ExecutionStream</code>, <code>CompiledKernel</code>)만 호출하고, 드라이버 탐색·메모리 주소·커널 디스패치는 모두 HAL이 전담합니다.</p>
+<div class="decision-grid"><div class="decision-card"><span class="decision-tag">레이어 0A</span><div class="decision-title"><code>synop_hal::pal</code> (OS 방화벽)</div><div class="decision-body"><p>런타임에 <code>dlopen</code>/<code>dlsym</code>으로 드라이버 라이브러리(<code>libcuda.so.1</code>, <code>libamdhip64.so</code>, <code>libvulkan.so.1</code>, <code>libtpu.so</code>)를 동적 로드합니다. <code>ForkEpochStamp</code>, OS CSPRNG, ZIP-slip 차단 <code>PathNormalizer</code>도 담당합니다.</p></div></div><div class="decision-card"><span class="decision-tag">레이어 0B</span><div class="decision-title"><code>synop_hal::core</code> (제로-NULL 계약)</div><div class="decision-body"><p><code>DeviceAddr(NonZeroU64)</code>, <code>DeviceBacking::{Empty, Allocated}</code>, 24B <code>HalEventToken</code>, 36B <code>LaunchGrid</code>, <code>GpuArchProfile</code>, 4개 디바이스 트레이트를 정의합니다.</p></div></div><div class="decision-card"><span class="decision-tag">레이어 0C</span><div class="decision-title"><code>synop_hal::cpu</code> (SIMD · BLIS 엔진)</div><div class="decision-body"><p>런타임 CPU ISA(AVX2+FMA+F16C / NEON)를 프로브하고, MXCSR <code>DenormalGuard</code>, Linux THP <code>NumaSlabAllocator</code>, 멀티코어 6x16 <code>blis_gemm_f32</code> 및 양자화 GEMV를 실행합니다.</p></div></div><div class="decision-card"><span class="decision-tag">레이어 0D</span><div class="decision-title"><code>synop_hal::accel</code> (6대 백엔드 + OOT/NPU)</div><div class="decision-body"><p>런타임 로드 CUDA, ROCm/HIP, Apple Metal, Vulkan 1.3 Compute, Google TPU/PJRT와 커스텀 NPU 등록용 <code>HalDeviceRegistry</code>를 제공합니다.</p></div></div></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1455.6 484.0" width="1456" height="484" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <g class="dg-subgraph">
+    <rect x="533.8" y="10.0" width="388.0" height="93.0" rx="11" />
+    <text x="544.8" y="26.0">상위 SynOP 스택 (하드웨어 비종속)</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="533.8" y="129.0" width="388.0" height="212.0" rx="11" />
+    <text x="544.8" y="145.0">레이어 0 — synop-hal 코어 및 OS PAL</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="22.0" y="367.0" width="1411.6" height="93.0" rx="11" />
+    <text x="33.0" y="383.0">런타임 동적 로드 백엔드 (컴파일 타임 SDK 제로)</text>
+  </g>
+  <path d="M 727.8 91.0 C 727.8 121.7, 727.8 124.3, 727.8 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 210.0 C 727.8 240.7, 727.8 243.3, 727.8 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 146.2 362.3, 146.2 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 396.6 362.3, 396.6 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 624.8 362.3, 624.8 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 853.0 362.3, 853.0 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 1066.4 362.3, 1066.4 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 727.8 329.0 C 727.8 359.7, 1294.6 362.3, 1294.6 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="547.8" y="36.0" width="360.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="548.8" y="37.0" width="358.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="727.8" y="58.2" text-anchor="middle" class="dg-title">synop-compute / synop-nn / synop-serve / synop-framework</text>
+    <text x="727.8" y="76.8" text-anchor="middle" class="dg-sub">HardwareDevice · DeviceBuffer · ExecutionStream 호출</text>
+  </g>
+  <g class="dg-node">
+    <rect x="547.8" y="155.0" width="360.0" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="548.8" y="156.0" width="358.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="727.8" y="177.2" text-anchor="middle" class="dg-title">synop_hal::core</text>
+    <text x="727.8" y="195.8" text-anchor="middle" class="dg-sub">DeviceAddr(NonZeroU64) + DeviceBacking + 36B LaunchGrid</text>
+  </g>
+  <g class="dg-node">
+    <rect x="547.8" y="274.0" width="360.0" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="548.8" y="275.0" width="358.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="727.8" y="296.2" text-anchor="middle" class="dg-title">synop_hal::pal</text>
+    <text x="727.8" y="314.8" text-anchor="middle" class="dg-sub">dlopen / dlsym + ForkEpochStamp + PathNormalizer</text>
+  </g>
+  <g class="dg-node">
+    <rect x="36.0" y="393.0" width="220.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="37.0" y="394.0" width="218.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="146.2" y="415.2" text-anchor="middle" class="dg-title">CPU 엔진</text>
+    <text x="146.2" y="433.8" text-anchor="middle" class="dg-sub">AVX2+FMA / BLIS 6x16 / THP</text>
+  </g>
+  <g class="dg-node">
+    <rect x="286.4" y="393.0" width="220.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="287.4" y="394.0" width="218.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="396.6" y="415.2" text-anchor="middle" class="dg-title">NVIDIA CUDA</text>
+    <text x="396.6" y="433.8" text-anchor="middle" class="dg-sub">libcuda / NVRTC / cuBLASLt</text>
+  </g>
+  <g class="dg-node">
+    <rect x="536.8" y="393.0" width="176.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="537.8" y="394.0" width="174.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="624.8" y="415.2" text-anchor="middle" class="dg-title">AMD ROCm / HIP</text>
+    <text x="624.8" y="433.8" text-anchor="middle" class="dg-sub">libamdhip64 / hiprtc</text>
+  </g>
+  <g class="dg-node">
+    <rect x="742.8" y="393.0" width="220.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="743.8" y="394.0" width="218.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="853.0" y="415.2" text-anchor="middle" class="dg-title">Apple Metal</text>
+    <text x="853.0" y="433.8" text-anchor="middle" class="dg-sub">UMA / MSL / MTLSharedEvent</text>
+  </g>
+  <g class="dg-node">
+    <rect x="993.2" y="393.0" width="146.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="994.2" y="394.0" width="144.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1066.4" y="415.2" text-anchor="middle" class="dg-title">Vulkan 1.3</text>
+    <text x="1066.4" y="433.8" text-anchor="middle" class="dg-sub">SPIR-V / VkFence</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1169.6" y="393.0" width="250.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="1170.6" y="394.0" width="248.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1294.6" y="415.2" text-anchor="middle" class="dg-title">TPU 및 OOT NPU</text>
+    <text x="1294.6" y="433.8" text-anchor="middle" class="dg-sub">PJRT C API / HalDeviceRegistry</text>
+  </g>
+</svg></figure>
+<hr />
+<h2 id="2-왜-런타임-dlopen-hal이-컴파일-타임-sdk-링크보다-우월한가">2. 왜 런타임 <code>dlopen</code> HAL이 컴파일 타임 SDK 링크보다 우월한가?<a class="anchor" href="#2-왜-런타임-dlopen-hal이-컴파일-타임-sdk-링크보다-우월한가" aria-label="Link to section">#</a></h2>
+<p>기존 프레임워크는 빌드 시점에 <code>libcudart.so</code>나 <code>libamdhip64.so</code>를 직접 링크합니다. 이로 인해 개발자는 단순 컴파일만 하려 해도 수 GB짜리 벤더 툴킷을 설치해야 하고, GPU가 없는 노트북이나 CI 서버에서는 <code>main()</code>에 진입하기도 전에 동적 링커 오류(<code>libcuda.so not found</code>)로 프로세스가 종료됩니다.</p>
+<div class="compare-grid"><div class="compare-col compare-bad"><div class="compare-head"><span class="compare-mark">✕</span><span>기존 방식 — 컴파일 타임 벤더 SDK 링크</span></div><div class="compare-body"><ul><li>모든 빌드 머신에 CUDA Toolkit 또는 ROCm SDK 설치가 강제됩니다.</li><li>CPU 전용, CUDA 12.1, CUDA 12.8, ROCm용 바이너리·휠을 제각각 따로 빌드해야 합니다.</li><li>드라이버가 없는 환경에서는 프로그램 시작 즉시 동적 링커 크래시가 발생합니다.</li><li>원시 <code>uint64_t</code> 디바이스 포인터가 커널 런치에 <code>0x0</code> NULL 역참조를 허용합니다.</li></ul></div></div><div class="compare-col compare-good"><div class="compare-head"><span class="compare-mark">✓</span><span>SynOP 방식 — 런타임 <code>dlopen</code> PAL (<code>synop-hal</code>)</span></div><div class="compare-body"><ul><li>벤더 SDK 없이 어떤 머신에서도 단일 순수 Rust 바이너리로 깔끔하게 빌드됩니다.</li><li><code>OsPal</code>이 실행 시점에 드라이버를 탐색하며, GPU가 없으면 AVX2/NEON CPU로 안전 폴백합니다.</li><li><code>ForkEpochStamp</code>가 워커 프로세스의 <code>fork()</code>를 감지해 오염된 GPU 컨텍스트 재사용을 차단합니다.</li><li><code>DeviceBacking::from_raw</code>가 <code>(ptr == 0, len &gt; 0)</code> 조합을 <code>Err(HalError::NullPointer)</code>로 즉시 거부합니다.</li></ul></div></div></div>
+<hr />
+<h2 id="3-하드웨어-탐색-할당-및-커널-실행-순서">3. 하드웨어 탐색, 할당 및 커널 실행 순서<a class="anchor" href="#3-하드웨어-탐색-할당-및-커널-실행-순서" aria-label="Link to section">#</a></h2>
+<p>모든 하드웨어 백엔드는 드라이버 탐색부터 커널 완료 펜스까지 동일한 5단계 절차를 따릅니다.</p>
+<figure class="diagram-card"><svg class="synop-diagram synop-seq" viewBox="0 0 969.5 506.0" width="970" height="506" role="img" aria-label="SynOP execution sequence diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-seq-end-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-seq-dash-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-teal" />
+  </marker>
+</defs>
+  <line x1="115.8" y1="60.0" x2="115.8" y2="446.0" class="dg-lifeline" />
+  <line x1="376.3" y1="60.0" x2="376.3" y2="446.0" class="dg-lifeline" />
+  <line x1="563.5" y1="60.0" x2="563.5" y2="446.0" class="dg-lifeline" />
+  <line x1="843.5" y1="60.0" x2="843.5" y2="446.0" class="dg-lifeline" />
+  <g class="dg-node">
+    <rect x="26.0" y="22.0" width="179.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="23.0" width="177.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="115.8" y="45.5" text-anchor="middle" class="dg-title">호출자 / synop-compute</text>
+  </g>
+  <g class="dg-node">
+    <rect x="284.1" y="22.0" width="184.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="285.1" y="23.0" width="182.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="376.3" y="45.5" text-anchor="middle" class="dg-title">synop_hal::pal (OsPal)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="496.5" y="22.0" width="134.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="497.5" y="23.0" width="132.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="563.5" y="45.5" text-anchor="middle" class="dg-title">synop_hal::core</text>
+  </g>
+  <g class="dg-node">
+    <rect x="743.5" y="22.0" width="200.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="744.5" y="23.0" width="198.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="843.5" y="45.5" text-anchor="middle" class="dg-title">백엔드 (CPU / CUDA / Metal / TPU)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="26.0" y="446.0" width="179.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="447.0" width="177.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="115.8" y="469.5" text-anchor="middle" class="dg-title">호출자 / synop-compute</text>
+  </g>
+  <g class="dg-node">
+    <rect x="284.1" y="446.0" width="184.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="285.1" y="447.0" width="182.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="376.3" y="469.5" text-anchor="middle" class="dg-title">synop_hal::pal (OsPal)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="496.5" y="446.0" width="134.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="497.5" y="447.0" width="132.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="563.5" y="469.5" text-anchor="middle" class="dg-title">synop_hal::core</text>
+  </g>
+  <g class="dg-node">
+    <rect x="743.5" y="446.0" width="200.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="744.5" y="447.0" width="198.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="843.5" y="469.5" text-anchor="middle" class="dg-title">백엔드 (CPU / CUDA / Metal / TPU)</text>
+  </g>
+  <line x1="115.8" y1="92.0" x2="372.3" y2="92.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="126.1" y="71.0" width="239.9" height="20" rx="10" />
+    <circle cx="137.1" cy="81.0" r="7.5" class="dg-step-dot" />
+    <text x="137.1" y="84.5" text-anchor="middle" class="dg-step-num">1</text>
+    <text x="149.1" y="84.7" text-anchor="start">DynamicLib::open(DriverProbeSpec)</text>
+  </g>
+  <line x1="376.3" y1="136.0" x2="119.8" y2="136.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="144.6" y="115.0" width="202.9" height="20" rx="10" />
+    <circle cx="155.6" cy="125.0" r="7.5" class="dg-step-dot" />
+    <text x="155.6" y="128.5" text-anchor="middle" class="dg-step-num">2</text>
+    <text x="167.6" y="128.7" text-anchor="start">SymbolResolver 또는 CPU 폴백</text>
+  </g>
+  <line x1="115.8" y1="180.0" x2="839.5" y2="180.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="334.5" y="159.0" width="290.3" height="20" rx="10" />
+    <circle cx="345.5" cy="169.0" r="7.5" class="dg-step-dot" />
+    <text x="345.5" y="172.5" text-anchor="middle" class="dg-step-num">3</text>
+    <text x="357.5" y="172.7" text-anchor="start">enumerate_all_devices() / probe_cpu_isa()</text>
+  </g>
+  <line x1="843.5" y1="224.0" x2="119.8" y2="224.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="331.4" y="203.0" width="296.6" height="20" rx="10" />
+    <circle cx="342.4" cy="213.0" r="7.5" class="dg-step-dot" />
+    <text x="342.4" y="216.5" text-anchor="middle" class="dg-step-num">4</text>
+    <text x="354.4" y="216.7" text-anchor="start">DeviceCapabilitiesSummary + GpuArchProfile</text>
+  </g>
+  <line x1="115.8" y1="268.0" x2="559.5" y2="268.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="191.4" y="247.0" width="296.6" height="20" rx="10" />
+    <circle cx="202.4" cy="257.0" r="7.5" class="dg-step-dot" />
+    <text x="202.4" y="260.5" text-anchor="middle" class="dg-step-num">5</text>
+    <text x="214.4" y="260.7" text-anchor="start">DeviceBacking::from_raw(ptr, byte_len, op)</text>
+  </g>
+  <g class="dg-seq-note">
+    <rect x="527.5" y="294.0" width="352.0" height="26" rx="7" />
+    <text x="703.5" y="310.5" text-anchor="middle">런치 전 (ptr == 0 &amp;&amp; byte_len &gt; 0) 차단</text>
+  </g>
+  <line x1="563.5" y1="354.0" x2="839.5" y2="354.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="520.6" y="333.0" width="365.9" height="20" rx="10" />
+    <circle cx="531.6" cy="343.0" r="7.5" class="dg-step-dot" />
+    <text x="531.6" y="346.5" text-anchor="middle" class="dg-step-num">6</text>
+    <text x="543.6" y="346.7" text-anchor="start">stream.launch(CompiledKernel, LaunchGrid, KernelArgs)</text>
+  </g>
+  <line x1="843.5" y1="398.0" x2="119.8" y2="398.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="355.1" y="377.0" width="249.1" height="20" rx="10" />
+    <circle cx="366.1" cy="387.0" r="7.5" class="dg-step-dot" />
+    <text x="366.1" y="390.5" text-anchor="middle" class="dg-step-num">7</text>
+    <text x="378.1" y="390.7" text-anchor="start">24B HalEventToken (비동기 완료 펜스)</text>
+  </g>
+</svg></figure>
+<div class="stepper"><div class="step-item"><div class="step-badge">01</div><div class="step-content"><div class="step-title">하드웨어 및 런타임 드라이버 프로브 (<code>pal</code> + <code>accel</code>)</div><p><code>enumerate_all_devices()</code>는 항상 CPU 디바이스를 먼저 등록한 뒤, <code>OsPal</code>을 통해 선택적 가속기 라이브러리(<code>libcuda.so.1</code>, <code>libamdhip64.so</code>, <code>Metal.framework</code>, <code>libvulkan.so.1</code>, <code>libtpu.so</code> / <code>PJRT_PLUGIN_PATH</code>)를 동적 탐색합니다.</p></div></div><div class="step-item"><div class="step-badge">02</div><div class="step-content"><div class="step-title">CPU ISA 및 GPU 아키텍처 프로파일 조회</div><p>CPU에서는 <code>IsaCapabilityProbe</code>(AVX2, FMA, F16C, AVX-512, NEON)를, NVIDIA GPU에서는 <code>GpuArchProfile::from_sm(major, minor)</code>를 조회해 FlashAttention 버전(<code>FA1</code>..<code>FA4</code>), FP8 Tensor Core 지원 여부, <code>NvrtcTargetResolver</code> 타깃을 결정합니다.</p></div></div><div class="step-item"><div class="step-badge">03</div><div class="step-content"><div class="step-title">모든 버퍼를 <code>DeviceBacking</code>으로 감싸기 (제로-NULL 관문)</div><p>0바이트 텐서는 주소 필드 자체가 없는 <code>DeviceBacking::Empty</code>로 생성됩니다. 비어 있지 않은 할당은 <code>NonZeroU64</code> 기반 <code>DeviceAddr</code>와 <code>NonZeroUsize</code> 바이트 길이를 한 쌍으로 보유합니다.</p></div></div><div class="step-item"><div class="step-badge">04</div><div class="step-content"><div class="step-title">CPU <code>DenormalGuard</code> 또는 가속기 <code>ExecutionStream</code> 설정</div><p>CPU에서는 <code>DenormalGuard</code>가 RAII 방식으로 MXCSR FTZ/DAZ 비트를 켜 비정규(subnormal) 부동소수점 100배 성능 저하를 차단하고 스코프 종료 시 레지스터를 복원합니다. 가속기에서는 <code>StreamGenId</code>가 태그된 <code>ExecutionStream</code>에 커널을 큐잉합니다.</p></div></div><div class="step-item"><div class="step-badge">05</div><div class="step-content"><div class="step-title">커널 런치 및 24B <code>HalEventToken</code> 동기화</div><p>모든 커널 런치는 36바이트 고정 레이아웃 <code>LaunchGrid</code>(<code>grid[3]</code>, <code>block[3]</code>, <code>shared_mem_bytes</code>, <code>flags</code>)를 전달하고, 크로스 스트림 동기화용 24바이트 제로 패딩 <code>HalEventToken</code>을 기록·반환합니다.</p></div></div></div>
+<hr />
+<h2 id="4-6개-언어에서-hal-프로브-호출하기">4. 6개 언어에서 HAL 프로브 호출하기<a class="anchor" href="#4-6개-언어에서-hal-프로브-호출하기" aria-label="Link to section">#</a></h2>
+<p>6개 호스트 언어 모두 동일한 런타임 HAL 탐색, CPU ISA 프로브, GPU SM 프로파일, <code>blis_gemm_f32</code> API를 제공합니다.</p>
+<div class="tabs-container" data-tab-group="lang"><div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / KMP</button></div><div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use synop_hal::{
+    enumerate_all_devices, DeviceBacking, GpuArchProfile, IsaCapabilityProbe,
+    NvrtcTargetResolver,
+};
+
+let isa = IsaCapabilityProbe::probe();
+let devices = enumerate_all_devices();
+let sm89 = GpuArchProfile::from_sm(8, 9); // RTX 4090 / RTX 6000 Ada
+let nvrtc = NvrtcTargetResolver::resolve(8, 9, 12, 8);
+let empty = DeviceBacking::from_raw(0, 0, &quot;demo&quot;)?;
+assert!(DeviceBacking::from_raw(0, 4096, &quot;demo&quot;).is_err()); // HalError::NullPointer
+println!(&quot;ISA={:?} devices={} fa={:?} nvrtc={}&quot;, isa.level, devices.len(), sm89.max_fa, nvrtc.arch_flag);</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-python">from synop import hal as sh
+
+isa = sh.probe_cpu_isa()
+devices = sh.enumerate_devices()
+ada = sh.GpuArchProfile.from_sm(8, 9)
+nvrtc = sh.resolve_nvrtc_target(8, 9, 12, 8)
+print(&quot;CPU ISA:&quot;, isa, &quot;Devices:&quot;, len(devices), &quot;Ada FA:&quot;, ada, &quot;NVRTC:&quot;, nvrtc)
+print(&quot;DenormalGuard OK:&quot;, sh.verify_denormal_guard())</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-ts">import { hal } from &quot;@synop-rs/synop&quot;;
+
+const isa = hal.probeCpuIsa();
+const ada = hal.gpuProfileFromSm(8, 9);
+const fa2Ok = hal.gpuProfileSupportsFa(8, 9, &quot;fa2&quot;);
+const nvrtc = hal.resolveNvrtcTarget(8, 9, 12, 8);
+console.log({ isa, ada, fa2Ok, nvrtc, thpBytes: hal.THP_THRESHOLD_BYTES });</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-cpp">#include &lt;cstdio&gt;
+#include &quot;synop/hal.hpp&quot;
+
+int main() {
+    auto isa = synop::hal::probe_cpu_isa();
+    auto ada = synop::hal::gpu_profile_from_sm(8, 9);
+    auto page = synop::hal::os_page_size();
+    std::printf(&quot;page=%zu has_avx2=%d\n&quot;, page, isa.value().has_avx2 ? 1 : 0);
+    return 0;
+}</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-csharp">using SynOP.Hal;
+
+var isa = HalRuntime.ProbeCpuIsa();
+var ada = HalRuntime.GpuProfileFromSm(8, 9);
+ulong pageSize = HalRuntime.OsPageSize();
+Console.WriteLine($&quot;Page={pageSize}, AVX2={isa.HasAvx2}&quot;);</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-java">import rs.synop.hal.HalRuntime;
+
+var isa = HalRuntime.probeCpuIsa().unwrap();
+var ada = HalRuntime.gpuProfileFromSm(8, 9).unwrap();
+long page = HalRuntime.osPageSize();
+System.out.println(&quot;Page=&quot; + page + &quot; AVX2=&quot; + isa.hasAvx2());</code></pre></div></div></div>
+<hr />
+<h2 id="5-상세-레퍼런스-및-백엔드-매트릭스">5. 상세 레퍼런스 및 백엔드 매트릭스<a class="anchor" href="#5-상세-레퍼런스-및-백엔드-매트릭스" aria-label="Link to section">#</a></h2>
+<details class="ref-fold"><summary>지원 하드웨어 백엔드 및 런타임 드라이버 매트릭스</summary><div class="ref-fold-body"><div class="table-wrap"><table><thead><tr><th>백엔드</th><th><code>OsPal</code>이 런타임 로드하는 라이브러리</th><th>실행 및 컴파일러 스택</th><th>주요 용도</th></tr></thead><tbody><tr><td><strong>CPU</strong></td><td>없음 (항상 활성화)</td><td>AVX2+FMA+F16C / NEON, 6x16 <code>blis_gemm_f32</code>, <code>CpuWorkStealingPool</code>, Linux THP <code>NumaSlabAllocator</code>, MXCSR <code>DenormalGuard</code></td><td>범용 폴백, CI 테스트, 엣지·게임 엔진 CPU 추론</td></tr><tr><td><strong>NVIDIA CUDA</strong></td><td><code>libcuda.so.1</code>, <code>libnvrtc.so</code>, <code>libcublasLt.so</code>, <code>libcufft.so</code></td><td>Driver API, NVRTC JIT, cuBLASLt, VMM(<code>CudaVmmService</code>), CUDA Graphs(<code>CudaGraphService</code>), Green Contexts</td><td>고처리량 LLM 학습, FP8/BF16 서빙, FlashAttention</td></tr><tr><td><strong>AMD ROCm / HIP</strong></td><td><code>libamdhip64.so</code>, <code>libhiprtc.so</code></td><td>HIP Driver vtable + <code>HiprtcCompiler</code></td><td>AMD Instinct MI250/MI300 GPU 학습 및 서빙</td></tr><tr><td><strong>Apple Metal</strong></td><td><code>Metal.framework</code> (macOS / iOS)</td><td>통합 메모리(UMA), MSL/metallib, <code>MTLSharedEvent</code></td><td>Apple Silicon 맥북 및 iOS 온디바이스 추론</td></tr><tr><td><strong>Vulkan 1.3</strong></td><td><code>libvulkan.so.1</code> / <code>vulkan-1.dll</code></td><td>SPIR-V 컴퓨트 셰이더, 스토리지 버퍼, <code>VkFence</code></td><td>CUDA/Metal 없는 데스크톱·Android GPU 범용 연산</td></tr><tr><td><strong>Google TPU / OpenXLA</strong></td><td><code>libtpu.so</code> 또는 <code>$PJRT_PLUGIN_PATH</code></td><td>PJRT C API vtable(<code>PjrtApiVTable</code>, <code>TpuDevice</code>, <code>TpuCompiledExecutable</code>)</td><td>Cloud TPU 포드 및 OpenXLA PJRT 호환 가속기</td></tr><tr><td><strong>커스텀 OOT / NPU</strong></td><td><code>HalDeviceRegistry</code>를 통한 사용자 플러그인</td><td><code>HardwareDevice</code>, <code>DeviceBuffer</code>, <code>ExecutionStream</code>, <code>CompiledKernel</code> 구현</td><td>사내 전용 NPU, AI ASIC, 커스텀 임베디드 DSP</td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>HAL 코어 고정 레이아웃 타입 및 보안 가드</summary><div class="ref-fold-body"><div class="table-wrap"><table><thead><tr><th>심볼</th><th>크기 / 불변식</th><th>역할</th></tr></thead><tbody><tr><td><code>DeviceAddr</code></td><td><code>8 B</code> (<code>#[repr(transparent)] NonZeroU64</code>)</td><td>물리적 논널 디바이스 주소; <code>checked_add</code>로 <code>u64</code> 오버플로 차단</td></tr><tr><td><code>DeviceBacking</code></td><td>열거형 (<code>Empty</code> / <code>Allocated { addr, len }</code>)</td><td>0바이트 뷰와 논널 할당 버퍼를 타입 차원에서 분리</td></tr><tr><td><code>HalEventToken</code></td><td><code>24 B</code> (제로 패딩)</td><td>C99 FFI 경계에서 안전한 크로스 스트림 동기화 토큰</td></tr><tr><td><code>LaunchGrid</code></td><td><code>36 B</code> (고정 레이아웃)</td><td>3D 그리드/블록 차원, 공유 메모리 바이트, 런치 플래그</td></tr><tr><td><code>ForkEpochStamp</code></td><td>프로세스 PID + 에포크 카운터</td><td>Python/Unix 워커 <code>fork()</code>를 감지해 오염된 GPU 핸들 재사용 방지</td></tr><tr><td><code>PathNormalizer</code></td><td>엄격한 어휘 경로 격리</td><td>플러그인·모델 로드 시 <code>..</code> 경로 탈출 및 ZIP-slip 공격 차단</td></tr><tr><td><code>DenormalGuard</code></td><td>RAII MXCSR 레지스터 가드</td><td>CPU 커널 실행 중 FTZ/DAZ 활성화 후 스코프 종료 시 자동 복원</td></tr><tr><td><code>THP_THRESHOLD_BYTES</code></td><td><code>2 MiB</code> (<code>2_097_152 B</code>)</td><td><code>NumaSlabAllocator</code>의 Linux Transparent Huge Pages 정렬 임계치</td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>HAL 검증 및 트러블슈팅 명령어</summary><div class="ref-fold-body"><div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-bash"># 실행 중인 GPU 워크로드에 영향 없이 synop-hal 단위 테스트 실행
+CUDA_VISIBLE_DEVICES= cargo test -p synop-hal
+
+# C99/C++20 HAL ABI 및 POD 레이아웃 검증
+CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi hal</code></pre></div>
+<div class="table-wrap"><table><thead><tr><th>증상</th><th>원인</th><th>해결 방법</th></tr></thead><tbody><tr><td>GPU 머신에서 <code>enumerate_all_devices()</code>가 CPU만 반환</td><td><code>CUDA_VISIBLE_DEVICES=</code>가 비어 있거나 <code>LD_LIBRARY_PATH</code>에 <code>libcuda.so.1</code>이 없음</td><td>GPU 실행 시 <code>CUDA_VISIBLE_DEVICES</code>를 해제하고 `ldconfig -p \</td><td>grep libcuda` 확인</td></tr><tr><td>커널 런치 시 <code>HalError::NullPointer</code> 반환</td><td><code>byte_len &gt; 0</code>인데 원시 포인터가 <code>0</code>으로 전달됨</td><td>빈 슬라이스는 <code>byte_len == 0</code>(<code>DeviceBacking::Empty</code>)으로 생성</td></tr><tr><td>Python <code>multiprocessing</code> <code>fork</code> 이후 CUDA 컨텍스트 오류</td><td>자식 프로세스가 부모의 CUDA 기본 컨텍스트를 그대로 상속함</td><td><code>spawn</code> 시작 방식을 사용하거나 재초기화 전 <code>ForkEpochStamp::is_forked()</code> 확인</td></tr></tbody></table></div></div></details></section>
 
   <section id="appendix-crates" class="chapter">
     <h1>Appendix A — 22 Workspace Crates</h1>

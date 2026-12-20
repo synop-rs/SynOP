@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">API · 명령어 레퍼런스</div>
         <a href="reference/index.html">명령어 및 API 레퍼런스 디렉터리</a>
-<a href="reference/cli-commands.html">CLI · 빌드 · 패키징 명령어</a>
-<a href="reference/tensor-compute.html">텐서 · 연산 · 선형대수 (torch 대응)</a>
-<a href="reference/safety-dtype-hal.html">안전성 · DType · HAL · OpSchema</a>
-<a href="reference/nn-domains.html">신경망 레이어 · 비전 · 오디오 · 3D (torch.nn 대응)</a>
-<a href="reference/autograd-graph-dist-io.html">오토그래드 · 옵티마이저 · 그래프 · 분산 · I/O</a>
-<a href="reference/model-serve.html">모델 관리 및 저지연 추론 서빙</a>
-<a href="reference/rl-framework.html">범용 강화학습(20종) · 학습 프레임워크</a>
-<a href="reference/diagnostics-inspect.html">딥 진단 · JacobianLens · 그래디언트 검사</a>
-<a href="reference/translate-hub.html">중앙 허브 트랜스파일러 (synop-translate)</a>
+<a href="reference/cli-commands.html">01. CLI · 빌드 · 패키징 명령어</a>
+<a href="reference/hal-hardware.html">02. HAL · 하드웨어 추상화 (synop-hal)</a>
+<a href="reference/safety-types.html">03. 안전성 타입스테이트 · PanicFirewall</a>
+<a href="reference/dtype-opschema.html">04. DType(33) · 양자화(26) · OpSchema(63)</a>
+<a href="reference/tensor-compute.html">05. 텐서 · 연산 · 어텐션 · 선형대수 (torch)</a>
+<a href="reference/nn-layers.html">06. 신경망 · LLM · MoE · SSM 레이어 (torch.nn)</a>
+<a href="reference/domains-multimodal.html">07. 비전 · 오디오 DSP · 3DGS / NeRF</a>
+<a href="reference/autograd-optim.html">08. 자동미분 · 12종 옵티마이저 (torch.optim)</a>
+<a href="reference/graph-dist-io.html">09. 정적 SSA 그래프 · 분산 FSDP · 체크포인트 I/O</a>
+<a href="reference/model-serve.html">10. 모델 관리 · 페이징 KV 추론 서빙</a>
+<a href="reference/rl-framework.html">11. 범용 강화학습(20종) · 학습 프레임워크</a>
+<a href="reference/diagnostics-inspect.html">12. 딥 진단 · JacobianLens · 그래디언트 검사</a>
+<a href="reference/translate-hub.html">13. 중앙 허브 트랜스파일러 (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">개발자 매뉴얼</div>
@@ -76,6 +80,7 @@
 <a href="guides/06-deep-diagnostics-suite.html">06. 심층 진단 스위트</a>
 <a href="guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub 트랜스파일러</a>
 <a href="guides/08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진</a>
+<a href="guides/09-what-is-hal-and-hardware-abstraction.html">09. HAL이란 무엇인가? 하드웨어 추상화 계층</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">다운로드 및 레퍼런스</div>
@@ -92,20 +97,20 @@
       
       
 <h1>인터랙티브 명령어 · API 매트릭스 탐색기</h1>
-<p>CLI 명령어부터 Rust·Python·TypeScript·C++20·C99·C#·Java 23의 모든 실제 공개 심볼을 언어·카테고리·종류별로 즉시 필터링합니다.</p>
+<p>CLI 명령어부터 Rust·Python·TypeScript·C++20·C99·C#·Java 23의 모든 실제 공개 심볼과 시그니처·설명을 언어·카테고리·종류별로 즉시 필터링합니다.</p>
 
-<div class="lang-filter-bar" id="exp-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">전체 언어 (8,535)</button><button class="lang-pill" data-lang-filter="cli" type="button">CLI (24)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (1,716)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (908)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (972)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (491)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (1,760)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (1,295)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (1,369)</button></div>
+<div class="lang-filter-bar" id="exp-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">전체 언어 (8,606)</button><button class="lang-pill" data-lang-filter="cli" type="button">CLI (19)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (1,740)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (908)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (972)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (491)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (1,802)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (1,304)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (1,370)</button></div>
 
 <div class="explorer-bar">
   <select id="exp-view">
-    <option value="commands">API · 명령어 레퍼런스 (8,535)</option>
+    <option value="commands">API · 명령어 레퍼런스 (8,606)</option>
     <option value="ffi_pods">Fixed-Layout PODs (179)</option>
     <option value="crates">Workspace Crates (22)</option>
     <option value="core_ops">SSOT Core Ops (63)</option>
     <option value="rl_trainers">Live RL Trainers (20)</option>
     <option value="rewrite_ops">Hub Rewrite Ops (58)</option>
   </select>
-  <select id="exp-cat"><option value="all">전체 카테고리</option><option value="cli-commands">CLI · 빌드 · 패키징 명령어 (24)</option><option value="tensor-compute">텐서 · 연산 · 선형대수 (torch 대응) (1,520)</option><option value="safety-dtype-hal">안전성 · DType · HAL · OpSchema (1,017)</option><option value="nn-domains">신경망 레이어 · 비전 · 오디오 · 3D (torch.nn 대응) (2,044)</option><option value="autograd-graph-dist-io">오토그래드 · 옵티마이저 · 그래프 · 분산 · I/O (1,219)</option><option value="model-serve">모델 관리 및 저지연 추론 서빙 (1,083)</option><option value="rl-framework">범용 강화학습(20종) · 학습 프레임워크 (986)</option><option value="diagnostics-inspect">딥 진단 · JacobianLens · 그래디언트 검사 (422)</option><option value="translate-hub">중앙 허브 트랜스파일러 (synop-translate) (220)</option></select>
+  <select id="exp-cat"><option value="all">전체 카테고리</option><option value="cli-commands">01. CLI · 빌드 · 패키징 명령어 (19)</option><option value="hal-hardware">02. HAL · 하드웨어 추상화 (synop-hal) (327)</option><option value="safety-types">03. 안전성 타입스테이트 · PanicFirewall (177)</option><option value="dtype-opschema">04. DType(33) · 양자화(26) · OpSchema(63) (560)</option><option value="tensor-compute">05. 텐서 · 연산 · 어텐션 · 선형대수 (torch) (1,522)</option><option value="nn-layers">06. 신경망 · LLM · MoE · SSM 레이어 (torch.nn) (1,256)</option><option value="domains-multimodal">07. 비전 · 오디오 DSP · 3DGS / NeRF (796)</option><option value="autograd-optim">08. 자동미분 · 12종 옵티마이저 (torch.optim) (532)</option><option value="graph-dist-io">09. 정적 SSA 그래프 · 분산 FSDP · 체크포인트 I/O (694)</option><option value="model-serve">10. 모델 관리 · 페이징 KV 추론 서빙 (1,087)</option><option value="rl-framework">11. 범용 강화학습(20종) · 학습 프레임워크 (991)</option><option value="diagnostics-inspect">12. 딥 진단 · JacobianLens · 그래디언트 검사 (425)</option><option value="translate-hub">13. 중앙 허브 트랜스파일러 (synop-translate) (220)</option></select>
   <select id="exp-kind">
     <option value="all">전체 종류</option>
     <option value="command">command</option>
@@ -154,7 +159,7 @@
   const headEl = document.getElementById("exp-head");
   const bodyEl = document.getElementById("exp-body");
   const countEl = document.getElementById("exp-count");
-  const catLabels = {"cli-commands": "CLI · 빌드 · 패키징 명령어", "tensor-compute": "텐서 · 연산 · 선형대수 (torch 대응)", "safety-dtype-hal": "안전성 · DType · HAL · OpSchema", "nn-domains": "신경망 레이어 · 비전 · 오디오 · 3D (torch.nn 대응)", "autograd-graph-dist-io": "오토그래드 · 옵티마이저 · 그래프 · 분산 · I/O", "model-serve": "모델 관리 및 저지연 추론 서빙", "rl-framework": "범용 강화학습(20종) · 학습 프레임워크", "diagnostics-inspect": "딥 진단 · JacobianLens · 그래디언트 검사", "translate-hub": "중앙 허브 트랜스파일러 (synop-translate)"};
+  const catLabels = {"cli-commands": "01. CLI · 빌드 · 패키징 명령어", "hal-hardware": "02. HAL · 하드웨어 추상화 (synop-hal)", "safety-types": "03. 안전성 타입스테이트 · PanicFirewall", "dtype-opschema": "04. DType(33) · 양자화(26) · OpSchema(63)", "tensor-compute": "05. 텐서 · 연산 · 어텐션 · 선형대수 (torch)", "nn-layers": "06. 신경망 · LLM · MoE · SSM 레이어 (torch.nn)", "domains-multimodal": "07. 비전 · 오디오 DSP · 3DGS / NeRF", "autograd-optim": "08. 자동미분 · 12종 옵티마이저 (torch.optim)", "graph-dist-io": "09. 정적 SSA 그래프 · 분산 FSDP · 체크포인트 I/O", "model-serve": "10. 모델 관리 · 페이징 KV 추론 서빙", "rl-framework": "11. 범용 강화학습(20종) · 학습 프레임워크", "diagnostics-inspect": "12. 딥 진단 · JacobianLens · 그래디언트 검사", "translate-hub": "13. 중앙 허브 트랜스파일러 (synop-translate)"};
   const badgeMap = {
     cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
     ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
@@ -185,20 +190,20 @@
     if (isCmdView) {
       const cFilter = catEl.value;
       const kFilter = kindEl.value;
-      cols = ["사용 언어", "명령어 / 심볼", "종류", "Category", "모듈 / 헤더"];
+      cols = ["사용 언어", "명령어 / 심볼 및 설명", "종류", "Category", "모듈 / 헤더"];
       const filtered = cmds.filter((x) => {
         if (activeLang !== "all" && x.lang !== activeLang) return false;
         if (cFilter !== "all" && x.category !== cFilter) return false;
         if (kFilter !== "all" && x.kind !== kFilter) return false;
         if (!q) return true;
-        return (x.name + " " + x.module + " " + x.usage + " " + x.category + " " + x.lang).toLowerCase().includes(q);
+        return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.category + " " + x.lang).toLowerCase().includes(q);
       });
       rows = filtered.map((x) => {
         const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
-        const copyVal = x.lang === "cli" ? x.name : x.usage;
+        const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
         return [
           `<span class="lang-badge ${cls}">${esc(lbl)}</span>`,
-          `<div class="cmd-cell"><code>${esc(x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">복사</button></div><div class="cell-sub">${esc(x.usage)}</div>`,
+          `<div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">복사</button></div><div class="cell-sub">${esc(x.desc || x.usage)}</div>`,
           `<span class="pill">${esc(x.kind)}</span>`,
           `<a href="reference/${esc(x.category)}.html">${esc(catLabels[x.category] || x.category)}</a>`,
           `<code>${esc(x.module)}</code>`

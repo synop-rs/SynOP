@@ -32,7 +32,7 @@
   "stat_dialects": "Transpiler-Zieldialekte",
   "stat_ops": "SSOT Core Ops",
   "sec_quickstart": "Schnellstart in 6 Sprachen",
-  "sec_manual": "Entwicklerhandbuch (8 Leitfäden)",
+  "sec_manual": "Entwicklerhandbuch (9 Leitfäden)",
   "sec_ai": "KI-lesbare & maschinenverarbeitbare Dokumente",
   "api_title": "Interaktiver API-, FFI- & Hub-Explorer",
   "api_desc": "Aktueller, driftfreier Index direkt aus dem Rust-Workspace von SynOP, dem synop-opschema-SSOT, den C99-FFI-Headern, dem RL-Trainer-Register und der synop-translate RewriteRegistry extrahiert.",
@@ -81,6 +81,11 @@
       "slug": "08-polyglot-interop-and-engines",
       "title": "08. Polyglotte Interop & Engines",
       "desc": "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR & iOS"
+    },
+    {
+      "slug": "09-what-is-hal-and-hardware-abstraction",
+      "title": "09. Was ist HAL? Hardware-Abstraktionsschicht",
+      "desc": "OS-PAL-dlopen-Treiberladung, Zero-NULL-DeviceBacking, CPU/CUDA/ROCm/Metal/Vulkan/TPU & OOT-NPU"
     }
   ]
 }

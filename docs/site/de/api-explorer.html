@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">API- &amp; Befehlsreferenz</div>
         <a href="reference/index.html">Befehls- &amp; API-Verzeichnis</a>
-<a href="reference/cli-commands.html">CLI-, Build- &amp; Packaging-Befehle</a>
-<a href="reference/tensor-compute.html">Tensoren, Compute &amp; Linalg (torch)</a>
-<a href="reference/safety-dtype-hal.html">Sicherheit, DType, HAL &amp; OpSchema</a>
-<a href="reference/nn-domains.html">NN-Layer, Vision, Audio &amp; 3D (torch.nn)</a>
-<a href="reference/autograd-graph-dist-io.html">Autograd, Optimizer, Graph, Dist &amp; I/O</a>
-<a href="reference/model-serve.html">Modelle &amp; Hochdurchsatz-Serving</a>
-<a href="reference/rl-framework.html">Universelle RL-Trainer (20) &amp; Framework</a>
-<a href="reference/diagnostics-inspect.html">Tiefe Diagnose &amp; JacobianLens</a>
-<a href="reference/translate-hub.html">Central-Hub-Transpiler (synop-translate)</a>
+<a href="reference/cli-commands.html">01. CLI-, Build- &amp; Packaging-Befehle</a>
+<a href="reference/hal-hardware.html">02. HAL &amp; Hardware-Abstraktion (synop-hal)</a>
+<a href="reference/safety-types.html">03. Sicherheits-Typestates &amp; PanicFirewall</a>
+<a href="reference/dtype-opschema.html">04. DTypes (33), Quantisierung (26) &amp; OpSchema</a>
+<a href="reference/tensor-compute.html">05. Tensoren, Mathe, Attention &amp; Linalg (torch)</a>
+<a href="reference/nn-layers.html">06. Neuronale Netze &amp; LLM-Layer (torch.nn)</a>
+<a href="reference/domains-multimodal.html">07. Vision, Audio-DSP &amp; 3D-Rendering</a>
+<a href="reference/autograd-optim.html">08. Autograd &amp; 12 Optimizer (torch.optim)</a>
+<a href="reference/graph-dist-io.html">09. SSA-Graph, Distributed &amp; Checkpoint-I/O</a>
+<a href="reference/model-serve.html">10. Modelle &amp; Paged-KV-Serving</a>
+<a href="reference/rl-framework.html">11. Universelle RL-Trainer (20) &amp; Framework</a>
+<a href="reference/diagnostics-inspect.html">12. Tiefe Diagnose &amp; JacobianLens</a>
+<a href="reference/translate-hub.html">13. Central-Hub-Transpiler (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Entwicklerhandbuch</div>
@@ -76,6 +80,7 @@
 <a href="guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
 <a href="guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
 <a href="guides/08-polyglot-interop-and-engines.html">08. Polyglotte Interop &amp; Engines</a>
+<a href="guides/09-what-is-hal-and-hardware-abstraction.html">09. Was ist HAL? Hardware-Abstraktionsschicht</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Downloads &amp; Referenz</div>
@@ -94,18 +99,18 @@
 <h1>Interaktiver Befehls- &amp; API-Explorer</h1>
 <p>Filtern Sie alle CLI-Befehle, Klassen, Funktionen und FFI-Symbole direkt nach Sprache, Kategorie und Art.</p>
 
-<div class="lang-filter-bar" id="exp-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">Alle Sprachen (8,535)</button><button class="lang-pill" data-lang-filter="cli" type="button">CLI (24)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (1,716)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (908)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (972)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (491)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (1,760)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (1,295)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (1,369)</button></div>
+<div class="lang-filter-bar" id="exp-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">Alle Sprachen (8,606)</button><button class="lang-pill" data-lang-filter="cli" type="button">CLI (19)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (1,740)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (908)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (972)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (491)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (1,802)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (1,304)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (1,370)</button></div>
 
 <div class="explorer-bar">
   <select id="exp-view">
-    <option value="commands">API- &amp; Befehlsreferenz (8,535)</option>
+    <option value="commands">API- &amp; Befehlsreferenz (8,606)</option>
     <option value="ffi_pods">Fixed-Layout PODs (179)</option>
     <option value="crates">Workspace Crates (22)</option>
     <option value="core_ops">SSOT Core Ops (63)</option>
     <option value="rl_trainers">Live RL Trainers (20)</option>
     <option value="rewrite_ops">Hub Rewrite Ops (58)</option>
   </select>
-  <select id="exp-cat"><option value="all">Alle Kategorien</option><option value="cli-commands">CLI-, Build- &amp; Packaging-Befehle (24)</option><option value="tensor-compute">Tensoren, Compute &amp; Linalg (torch) (1,520)</option><option value="safety-dtype-hal">Sicherheit, DType, HAL &amp; OpSchema (1,017)</option><option value="nn-domains">NN-Layer, Vision, Audio &amp; 3D (torch.nn) (2,044)</option><option value="autograd-graph-dist-io">Autograd, Optimizer, Graph, Dist &amp; I/O (1,219)</option><option value="model-serve">Modelle &amp; Hochdurchsatz-Serving (1,083)</option><option value="rl-framework">Universelle RL-Trainer (20) &amp; Framework (986)</option><option value="diagnostics-inspect">Tiefe Diagnose &amp; JacobianLens (422)</option><option value="translate-hub">Central-Hub-Transpiler (synop-translate) (220)</option></select>
+  <select id="exp-cat"><option value="all">Alle Kategorien</option><option value="cli-commands">01. CLI-, Build- &amp; Packaging-Befehle (19)</option><option value="hal-hardware">02. HAL &amp; Hardware-Abstraktion (synop-hal) (327)</option><option value="safety-types">03. Sicherheits-Typestates &amp; PanicFirewall (177)</option><option value="dtype-opschema">04. DTypes (33), Quantisierung (26) &amp; OpSchema (560)</option><option value="tensor-compute">05. Tensoren, Mathe, Attention &amp; Linalg (torch) (1,522)</option><option value="nn-layers">06. Neuronale Netze &amp; LLM-Layer (torch.nn) (1,256)</option><option value="domains-multimodal">07. Vision, Audio-DSP &amp; 3D-Rendering (796)</option><option value="autograd-optim">08. Autograd &amp; 12 Optimizer (torch.optim) (532)</option><option value="graph-dist-io">09. SSA-Graph, Distributed &amp; Checkpoint-I/O (694)</option><option value="model-serve">10. Modelle &amp; Paged-KV-Serving (1,087)</option><option value="rl-framework">11. Universelle RL-Trainer (20) &amp; Framework (991)</option><option value="diagnostics-inspect">12. Tiefe Diagnose &amp; JacobianLens (425)</option><option value="translate-hub">13. Central-Hub-Transpiler (synop-translate) (220)</option></select>
   <select id="exp-kind">
     <option value="all">Alle Arten</option>
     <option value="command">command</option>
@@ -154,7 +159,7 @@
   const headEl = document.getElementById("exp-head");
   const bodyEl = document.getElementById("exp-body");
   const countEl = document.getElementById("exp-count");
-  const catLabels = {"cli-commands": "CLI-, Build- & Packaging-Befehle", "tensor-compute": "Tensoren, Compute & Linalg (torch)", "safety-dtype-hal": "Sicherheit, DType, HAL & OpSchema", "nn-domains": "NN-Layer, Vision, Audio & 3D (torch.nn)", "autograd-graph-dist-io": "Autograd, Optimizer, Graph, Dist & I/O", "model-serve": "Modelle & Hochdurchsatz-Serving", "rl-framework": "Universelle RL-Trainer (20) & Framework", "diagnostics-inspect": "Tiefe Diagnose & JacobianLens", "translate-hub": "Central-Hub-Transpiler (synop-translate)"};
+  const catLabels = {"cli-commands": "01. CLI-, Build- & Packaging-Befehle", "hal-hardware": "02. HAL & Hardware-Abstraktion (synop-hal)", "safety-types": "03. Sicherheits-Typestates & PanicFirewall", "dtype-opschema": "04. DTypes (33), Quantisierung (26) & OpSchema", "tensor-compute": "05. Tensoren, Mathe, Attention & Linalg (torch)", "nn-layers": "06. Neuronale Netze & LLM-Layer (torch.nn)", "domains-multimodal": "07. Vision, Audio-DSP & 3D-Rendering", "autograd-optim": "08. Autograd & 12 Optimizer (torch.optim)", "graph-dist-io": "09. SSA-Graph, Distributed & Checkpoint-I/O", "model-serve": "10. Modelle & Paged-KV-Serving", "rl-framework": "11. Universelle RL-Trainer (20) & Framework", "diagnostics-inspect": "12. Tiefe Diagnose & JacobianLens", "translate-hub": "13. Central-Hub-Transpiler (synop-translate)"};
   const badgeMap = {
     cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
     ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
@@ -185,20 +190,20 @@
     if (isCmdView) {
       const cFilter = catEl.value;
       const kFilter = kindEl.value;
-      cols = ["Sprache", "Befehl / Symbol", "Art", "Category", "Modul / Header"];
+      cols = ["Sprache", "Befehl / Symbol &amp; Beschreibung", "Art", "Category", "Modul / Header"];
       const filtered = cmds.filter((x) => {
         if (activeLang !== "all" && x.lang !== activeLang) return false;
         if (cFilter !== "all" && x.category !== cFilter) return false;
         if (kFilter !== "all" && x.kind !== kFilter) return false;
         if (!q) return true;
-        return (x.name + " " + x.module + " " + x.usage + " " + x.category + " " + x.lang).toLowerCase().includes(q);
+        return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.category + " " + x.lang).toLowerCase().includes(q);
       });
       rows = filtered.map((x) => {
         const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
-        const copyVal = x.lang === "cli" ? x.name : x.usage;
+        const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
         return [
           `<span class="lang-badge ${cls}">${esc(lbl)}</span>`,
-          `<div class="cmd-cell"><code>${esc(x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">Kopieren</button></div><div class="cell-sub">${esc(x.usage)}</div>`,
+          `<div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">Kopieren</button></div><div class="cell-sub">${esc(x.desc || x.usage)}</div>`,
           `<span class="pill">${esc(x.kind)}</span>`,
           `<a href="reference/${esc(x.category)}.html">${esc(catLabels[x.category] || x.category)}</a>`,
           `<code>${esc(x.module)}</code>`

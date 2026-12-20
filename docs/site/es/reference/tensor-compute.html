@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Tensores, Cómputo y Álgebra (torch) — SynOP Docs</title>
+  <title>05. Tensores, Mates, Atención y Linalg (torch) — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -56,15 +56,19 @@
       <div class="nav-group">
         <div class="nav-group-title">Referencia API y Comandos</div>
         <a href="../reference/index.html">Directorio de Comandos y API</a>
-<a href="../reference/cli-commands.html">Comandos CLI, Build y Empaquetado</a>
-<a href="../reference/tensor-compute.html" class="active">Tensores, Cómputo y Álgebra (torch)</a>
-<a href="../reference/safety-dtype-hal.html">Seguridad, DType, HAL y OpSchema</a>
-<a href="../reference/nn-domains.html">Capas NN, Visión, Audio y 3D (torch.nn)</a>
-<a href="../reference/autograd-graph-dist-io.html">Autograd, Optimizadores, Grafo, Dist e I/O</a>
-<a href="../reference/model-serve.html">Modelos y Serving de Alto Rendimiento</a>
-<a href="../reference/rl-framework.html">Entrenadores RL Universales (20) y Framework</a>
-<a href="../reference/diagnostics-inspect.html">Diagnóstico Profundo y JacobianLens</a>
-<a href="../reference/translate-hub.html">Transpilador Hub Central (synop-translate)</a>
+<a href="../reference/cli-commands.html">01. Comandos CLI, Build y Empaquetado</a>
+<a href="../reference/hal-hardware.html">02. HAL y Abstracción de Hardware (synop-hal)</a>
+<a href="../reference/safety-types.html">03. Typestates de Seguridad y PanicFirewall</a>
+<a href="../reference/dtype-opschema.html">04. DTypes (33), Cuantización (26) y OpSchema</a>
+<a href="../reference/tensor-compute.html" class="active">05. Tensores, Mates, Atención y Linalg (torch)</a>
+<a href="../reference/nn-layers.html">06. Capas Neuronales y LLM (torch.nn)</a>
+<a href="../reference/domains-multimodal.html">07. Visión, Audio DSP y Renderizado 3D</a>
+<a href="../reference/autograd-optim.html">08. Autograd y 12 Optimizadores (torch.optim)</a>
+<a href="../reference/graph-dist-io.html">09. Grafo SSA, Distribuido e I/O Checkpoints</a>
+<a href="../reference/model-serve.html">10. Modelos y Serving KV Paginado</a>
+<a href="../reference/rl-framework.html">11. Entrenadores RL Universales (20) y Framework</a>
+<a href="../reference/diagnostics-inspect.html">12. Diagnóstico Profundo y JacobianLens</a>
+<a href="../reference/translate-hub.html">13. Transpilador Hub Central (synop-translate)</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Manual de desarrollo</div>
@@ -76,6 +80,7 @@
 <a href="../guides/06-deep-diagnostics-suite.html">06. Suite de diagnóstico profundo</a>
 <a href="../guides/07-synop-central-hub-transpiler.html">07. Transpilador central SynOP</a>
 <a href="../guides/08-polyglot-interop-and-engines.html">08. Interoperabilidad políglota y motores</a>
+<a href="../guides/09-what-is-hal-and-hardware-abstraction.html">09. ¿Qué es HAL? Capa de abstracción de hardware</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Descargas y referencia</div>
@@ -91,9 +96,12 @@
     <main class="content">
       
       
-<div class="ref-breadcrumb"><a href="index.html">&larr; Directorio de Comandos y API</a></div>
-<h1>Tensores, Cómputo y Álgebra (torch)</h1>
-<p>Creación DenseTensor, matemáticas, reducciones, FlashAttention/SDPA, RoPE, pérdidas, linalg y dispersas.</p>
+<div class="ref-top-links">
+  <a href="index.html">&larr; Directorio de Comandos y API</a>
+  <a class="pill pill-accent" href="../guides/03-core-stack-compute-nn-domains.html">Leer guía de arquitectura &rarr;</a>
+</div>
+<h1>05. Tensores, Mates, Atención y Linalg (torch)</h1>
+<p>DenseTensor, forma, matemáticas, normas, FlashAttention/SDPA, RoPE, pérdidas, linalg y dispersas.</p>
 
 <h2>Importación / Inclusión por lenguaje</h2>
 <div class="tabs-container" data-tab-group="lang">
@@ -106,21 +114,105 @@ using SynOP.Linalg;</code></pre></div></div><div class="tab-panel" data-panel="j
 import rs.synop.tensor.*;</code></pre></div></div>
 </div>
 
-<h2>Comandos clave y mapa multi-lenguaje</h2>
-<h3>1. Tensor Creation, Shape &amp; Selection</h3><div class="table-wrap"><table><thead><tr><th>Operación / Comando</th><th>Equiv. PyTorch</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Allocate / From Slice</strong><div class="cell-sub">Create native Rust-backed tensor</div></td><td><code>torch.tensor(data)</code></td><td><code>DenseTensor::from_slice_f32</code></td><td><code>sc.DenseTensor / st.Tensor</code></td><td><code>compute.DenseTensor</code></td><td><code>synop::DenseTensor::from_f32</code></td><td><code>DenseTensor.FromF32</code></td><td><code>DenseTensor.fromF32</code></td></tr><tr><td><strong>Concatenate / Stack</strong><div class="cell-sub">Join tensors along normalized dim (supports dim=-1)</div></td><td><code>torch.cat / torch.stack</code></td><td><code>ops::cat_dim / stack_dim</code></td><td><code>sc.cat_dim / sc.stack_dim</code></td><td><code>compute.catDim / stackDim</code></td><td><code>synop::compute::cat_dim</code></td><td><code>ComputeOps.CatDim</code></td><td><code>ComputeOps.catDim</code></td></tr><tr><td><strong>Slice / Permute</strong><div class="cell-sub">Strided view slicing &amp; N-D transpose</div></td><td><code>x[..., a:b] / x.permute</code></td><td><code>ops::slice_dim / permute_nd</code></td><td><code>sc.slice_dim / sc.permute_nd</code></td><td><code>compute.sliceDim / permuteNd</code></td><td><code>synop::compute::permute_nd</code></td><td><code>ComputeOps.PermuteNd</code></td><td><code>ComputeOps.permuteNd</code></td></tr><tr><td><strong>Conditional Select / Mask</strong><div class="cell-sub">Elementwise select and triangular masks</div></td><td><code>torch.where / torch.tril</code></td><td><code>ops::where_select / tril_triu</code></td><td><code>sc.where_select / sc.tril_triu</code></td><td><code>compute.whereSelect / trilTriu</code></td><td><code>synop::compute::where_select</code></td><td><code>ComputeOps.WhereSelect</code></td><td><code>ComputeOps.whereSelect</code></td></tr></tbody></table></div><h3>2. Elementwise Math, Activations &amp; Normalization</h3><div class="table-wrap"><table><thead><tr><th>Operación / Comando</th><th>Equiv. PyTorch</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Binary Arithmetic</strong><div class="cell-sub">Broadcasted fused elementwise arithmetic</div></td><td><code>torch.add / sub / mul</code></td><td><code>ops::add / sub / mul</code></td><td><code>sc.add / sc.sub / sc.mul</code></td><td><code>compute.add / sub / mul</code></td><td><code>synop::compute::add</code></td><td><code>ComputeOps.Add</code></td><td><code>ComputeOps.add</code></td></tr><tr><td><strong>Activations</strong><div class="cell-sub">Fused SiLU, GELU (tanh), ReLU, SwiGLU, GeGLU</div></td><td><code>F.silu / F.gelu / F.relu</code></td><td><code>ops::activation / swiglu / geglu</code></td><td><code>sc.activation / sc.swiglu / sc.geglu</code></td><td><code>compute.activation / swiglu</code></td><td><code>synop::compute::swiglu</code></td><td><code>ComputeOps.Swiglu</code></td><td><code>ComputeOps.swiglu</code></td></tr><tr><td><strong>Normalization</strong><div class="cell-sub">Fused RMSNorm, LayerNorm, GroupNorm, BatchNorm2d</div></td><td><code>F.rms_norm / F.layer_norm</code></td><td><code>ops::rmsnorm / layernorm / groupnorm</code></td><td><code>sc.rmsnorm / sc.layernorm / sc.groupnorm</code></td><td><code>compute.rmsnorm / layernorm</code></td><td><code>synop::compute::rmsnorm</code></td><td><code>ComputeOps.RmsNorm</code></td><td><code>ComputeOps.rmsNorm</code></td></tr><tr><td><strong>Softmax / LogSoftmax</strong><div class="cell-sub">Numerically stable max-shifted softmax</div></td><td><code>F.softmax / F.log_softmax</code></td><td><code>ops::softmax / log_softmax</code></td><td><code>sc.softmax / sc.log_softmax</code></td><td><code>compute.softmax / logSoftmax</code></td><td><code>synop::compute::softmax</code></td><td><code>ComputeOps.Softmax</code></td><td><code>ComputeOps.softmax</code></td></tr></tbody></table></div><h3>3. MatMul, Attention, Reductions &amp; Linear Algebra</h3><div class="table-wrap"><table><thead><tr><th>Operación / Comando</th><th>Equiv. PyTorch</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Matrix Multiplication</strong><div class="cell-sub">AVX2+FMA BLIS / cuBLASLt / quantized GEMM</div></td><td><code>torch.matmul / @</code></td><td><code>ops::matmul / quant_matmul</code></td><td><code>sc.matmul / sc.quant_matmul</code></td><td><code>compute.matmul / quantMatmul</code></td><td><code>synop::compute::matmul</code></td><td><code>ComputeOps.Matmul</code></td><td><code>ComputeOps.matmul</code></td></tr><tr><td><strong>Attention &amp; RoPE</strong><div class="cell-sub">FlashAttention-style SDPA &amp; rotary embeddings</div></td><td><code>F.scaled_dot_product_attention</code></td><td><code>ops::sdpa / rope</code></td><td><code>sc.sdpa / sc.rope</code></td><td><code>compute.sdpa / rope</code></td><td><code>synop::compute::sdpa</code></td><td><code>ComputeOps.Sdpa</code></td><td><code>ComputeOps.sdpa</code></td></tr><tr><td><strong>Reductions &amp; Top-K</strong><div class="cell-sub">NaN-safe total-ordered reductions &amp; top-k</div></td><td><code>torch.sum / mean / topk</code></td><td><code>ops::sum_dim / mean_dim / topk_dim</code></td><td><code>sc.sum_dim / sc.mean_dim / sc.topk_dim</code></td><td><code>compute.sumDim / topkDim</code></td><td><code>synop::compute::topk_dim</code></td><td><code>ComputeOps.TopkDim</code></td><td><code>ComputeOps.topkDim</code></td></tr><tr><td><strong>Linalg &amp; Sparse</strong><div class="cell-sub">LU/QR/SVD/Eigh, Einsum, CSR/COO/CSC/BSR sparse</div></td><td><code>torch.linalg.svd / einsum</code></td><td><code>synop_tensor::{einsum, CsrMatrix}</code></td><td><code>st.einsum / st.CsrMatrix</code></td><td><code>tensor.einsum / CsrMatrix</code></td><td><code>synop::linalg::svd</code></td><td><code>LinalgOps.Svd</code></td><td><code>LinalgOps.svd</code></td></tr></tbody></table></div>
+<h2>Referencia detallada por comando y API</h2>
+<h3>1. Tensor Creation, Shape &amp; Selection</h3>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>DenseTensor / Tensor</code> <span class="pill">type</span></div>
+    <span class="pill pill-accent">PyTorch: torch.tensor(data, dtype=...)</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Firma</span> <code>DenseTensor::from_slice_f32(&amp;ctx, data, shape) -&gt; ComputeResult&lt;DenseTensor&gt;</code></div>
+  <p class="api-desc">Allocates a contiguous native Rust tensor backed by `CachingAllocator` (power-of-two pool) and `DeviceBacking`. Supports zero-copy host/device views and deterministic cleanup.</p>
+  <div class="api-params"><strong>Parámetros y Contrato:</strong> `data`: flat float/int slice; `shape`: dimension sizes whose product equals `data.len()`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Llamada exacta por lenguaje</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="DenseTensor::from_slice_f32(&amp;ctx, &amp;vals, &amp;[2, 4])?" type="button">Copiar</button></div><code>DenseTensor::from_slice_f32(&amp;ctx, &amp;vals, &amp;[2, 4])?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="st.Tensor.from_list(vals, [2, 4])" type="button">Copiar</button></div><code>st.Tensor.from_list(vals, [2, 4])</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="compute.DenseTensor.fromF32(vals, [2, 4])" type="button">Copiar</button></div><code>compute.DenseTensor.fromF32(vals, [2, 4])</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::DenseTensor::from_f32(vals, {2, 4})" type="button">Copiar</button></div><code>synop::DenseTensor::from_f32(vals, {2, 4})</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="DenseTensor.FromF32(vals, new[]{2, 4})" type="button">Copiar</button></div><code>DenseTensor.FromF32(vals, new[]{2, 4})</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="DenseTensor.fromF32(vals, new long[]{2, 4})" type="button">Copiar</button></div><code>DenseTensor.fromF32(vals, new long[]{2, 4})</code></div></div>
+  <details class="api-ex-fold"><summary>Ejemplo mínimo</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>from synop import tensor as st
+x = st.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2])</code></pre></div></details>
+</article>
 
-<h2>Símbolos públicos extraídos por lenguaje</h2>
-<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">Todos los lenguajes (1,520)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (396)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (239)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (268)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (57)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (183)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (220)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (157)</button></div>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>cat_dim / stack_dim / slice_dim / permute_nd</code> <span class="pill">function</span></div>
+    <span class="pill pill-accent">PyTorch: torch.cat / torch.stack / x.permute</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Firma</span> <code>cat_dim(tensors, dim: isize) -&gt; DenseTensor</code></div>
+  <p class="api-desc">Concatenates, stacks, slices, or permutes N-dimensional tensors. Supports Python-style negative dimensions (`dim=-1` automatically resolves to `rank - 1` via `resolve_py_dim`).</p>
+  <div class="api-params"><strong>Parámetros y Contrato:</strong> `tensors`: sequence of tensors with matching non-concat dims; `dim`: axis in `[-rank, rank)`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Llamada exacta por lenguaje</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="ops::cat_dim(&amp;ctx, &amp;[&amp;a, &amp;b], -1)?" type="button">Copiar</button></div><code>ops::cat_dim(&amp;ctx, &amp;[&amp;a, &amp;b], -1)?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sc.cat_dim([a, b], dim=-1)" type="button">Copiar</button></div><code>sc.cat_dim([a, b], dim=-1)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="compute.catDim([a, b], -1)" type="button">Copiar</button></div><code>compute.catDim([a, b], -1)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::compute::cat_dim({a, b}, -1)" type="button">Copiar</button></div><code>synop::compute::cat_dim({a, b}, -1)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="ComputeOps.CatDim(arr, -1)" type="button">Copiar</button></div><code>ComputeOps.CatDim(arr, -1)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="ComputeOps.catDim(arr, -1)" type="button">Copiar</button></div><code>ComputeOps.catDim(arr, -1)</code></div></div>
+  <details class="api-ex-fold"><summary>Ejemplo mínimo</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>from synop import compute as sc
+y = sc.cat_dim([h, x], dim=-1)</code></pre></div></details>
+</article>
+<h3>2. Matrix Multiplication, Attention, Normalization &amp; Activations</h3>
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>matmul / quant_matmul</code> <span class="pill">function</span></div>
+    <span class="pill pill-accent">PyTorch: torch.matmul(a, b) / a @ b</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Firma</span> <code>matmul(a: &amp;DenseTensor, b: &amp;DenseTensor) -&gt; ComputeResult&lt;DenseTensor&gt;</code></div>
+  <p class="api-desc">Batched matrix multiplication dispatching to AVX2+FMA 6x16 BLIS GEMM on CPU or `cuBLASLt` on CUDA. `quant_matmul` fuses dequantization with GEMV/GEMM for 26 quantized formats (FP8, Q4_K, NF4, MXFP4).</p>
+  <div class="api-params"><strong>Parámetros y Contrato:</strong> `a`: `[..., M, K]`, `b`: `[..., K, N]`; returns `[..., M, N]`.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Llamada exacta por lenguaje</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="ops::matmul(&amp;ctx, &amp;a, &amp;b)?" type="button">Copiar</button></div><code>ops::matmul(&amp;ctx, &amp;a, &amp;b)?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sc.matmul(a, b)" type="button">Copiar</button></div><code>sc.matmul(a, b)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="compute.matmul(a, b)" type="button">Copiar</button></div><code>compute.matmul(a, b)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::compute::matmul(a, b)" type="button">Copiar</button></div><code>synop::compute::matmul(a, b)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="ComputeOps.Matmul(a, b)" type="button">Copiar</button></div><code>ComputeOps.Matmul(a, b)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="ComputeOps.matmul(a, b)" type="button">Copiar</button></div><code>ComputeOps.matmul(a, b)</code></div></div>
+  <details class="api-ex-fold"><summary>Ejemplo mínimo</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>from synop import compute as sc
+y = sc.matmul(x, w)</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>sdpa / rope</code> <span class="pill">function</span></div>
+    <span class="pill pill-accent">PyTorch: F.scaled_dot_product_attention</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Firma</span> <code>sdpa(q, k, v, mask=None, is_causal=False, scale=None) -&gt; DenseTensor</code></div>
+  <p class="api-desc">FlashAttention-style tiled scaled dot-product attention with GQA/MQA head broadcast and `MaskSafe` causal masking. Pair with `rope(q, k, cos, sin)` for rotary positional embeddings.</p>
+  <div class="api-params"><strong>Parámetros y Contrato:</strong> `q, k, v`: `[B, H, S, D]` tensors; `is_causal`: applies upper-triangular `-Inf` mask safely before softmax.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Llamada exacta por lenguaje</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="ops::sdpa(&amp;ctx, &amp;q, &amp;k, &amp;v, true)?" type="button">Copiar</button></div><code>ops::sdpa(&amp;ctx, &amp;q, &amp;k, &amp;v, true)?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sc.sdpa(q, k, v, is_causal=True)" type="button">Copiar</button></div><code>sc.sdpa(q, k, v, is_causal=True)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="compute.sdpa(q, k, v, true)" type="button">Copiar</button></div><code>compute.sdpa(q, k, v, true)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::compute::sdpa(q, k, v, true)" type="button">Copiar</button></div><code>synop::compute::sdpa(q, k, v, true)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="ComputeOps.Sdpa(q, k, v, true)" type="button">Copiar</button></div><code>ComputeOps.Sdpa(q, k, v, true)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="ComputeOps.sdpa(q, k, v, true)" type="button">Copiar</button></div><code>ComputeOps.sdpa(q, k, v, true)</code></div></div>
+  <details class="api-ex-fold"><summary>Ejemplo mínimo</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>from synop import compute as sc
+out = sc.sdpa(q, k, v, is_causal=True)</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>rmsnorm / layernorm / softmax / swiglu</code> <span class="pill">function</span></div>
+    <span class="pill pill-accent">PyTorch: F.rms_norm / F.softmax / F.silu</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Firma</span> <code>rmsnorm(x, weight, eps: f32) -&gt; DenseTensor; softmax(x, dim: isize) -&gt; DenseTensor</code></div>
+  <p class="api-desc">Fused normalization (`rmsnorm`, `layernorm`, `groupnorm`), max-shifted numerically stable `softmax`/`log_softmax`, and fused gated activations (`swiglu`, `geglu`, `activation`). All validate positive `eps &gt; 0`.</p>
+  <div class="api-params"><strong>Parámetros y Contrato:</strong> `eps`: strictly positive variance stabilizer (default `1e-5` or `1e-6`); `dim`: reduction axis.</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Llamada exacta por lenguaje</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="ops::rmsnorm(&amp;ctx, &amp;x, &amp;w, 1e-6)?" type="button">Copiar</button></div><code>ops::rmsnorm(&amp;ctx, &amp;x, &amp;w, 1e-6)?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="sc.rmsnorm(x, w, 1e-6)" type="button">Copiar</button></div><code>sc.rmsnorm(x, w, 1e-6)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="compute.rmsnorm(x, w, 1e-6)" type="button">Copiar</button></div><code>compute.rmsnorm(x, w, 1e-6)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::compute::rmsnorm(x, w, 1e-6f)" type="button">Copiar</button></div><code>synop::compute::rmsnorm(x, w, 1e-6f)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="ComputeOps.RmsNorm(x, w, 1e-6f)" type="button">Copiar</button></div><code>ComputeOps.RmsNorm(x, w, 1e-6f)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="ComputeOps.rmsNorm(x, w, 1e-6f)" type="button">Copiar</button></div><code>ComputeOps.rmsNorm(x, w, 1e-6f)</code></div></div>
+  <details class="api-ex-fold"><summary>Ejemplo mínimo</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>from synop import compute as sc
+h = sc.softmax(logits, dim=-1)</code></pre></div></details>
+</article>
+
+<article class="api-entry">
+  <div class="api-entry-head">
+    <div class="api-entry-title"><code>einsum / svd / CsrMatrix</code> <span class="pill">function / type</span></div>
+    <span class="pill pill-accent">PyTorch: torch.einsum / torch.linalg.svd</span>
+  </div>
+  <div class="api-sig-bar"><span class="api-meta-lbl">Firma</span> <code>einsum(subscripts: &amp;str, operands: &amp;[&amp;Tensor]) -&gt; Tensor</code></div>
+  <p class="api-desc">Standalone numerical linear algebra (`synop-tensor`) with zero neural-network overhead: Einstein summation, exact/randomized SVD, LU, QR, symmetric Eigh, matrix square root, and CSR/COO/CSC/BSR sparse matrices.</p>
+  <div class="api-params"><strong>Parámetros y Contrato:</strong> `subscripts`: standard Einstein notation string (e.g. `&quot;bij,bjk-&gt;bik&quot;`).</div>
+  <div class="api-meta-lbl" style="margin:0.7rem 0 0.35rem;">Llamada exacta por lenguaje</div>
+  <div class="api-lang-grid"><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-rust">Rust</span><button class="copy-mini" data-copy-text="synop_tensor::einsum(&quot;ij,jk-&gt;ik&quot;, &amp;[&amp;a, &amp;b])?" type="button">Copiar</button></div><code>synop_tensor::einsum(&quot;ij,jk-&gt;ik&quot;, &amp;[&amp;a, &amp;b])?</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-python">Python</span><button class="copy-mini" data-copy-text="st.einsum(&quot;ij,jk-&gt;ik&quot;, a, b)" type="button">Copiar</button></div><code>st.einsum(&quot;ij,jk-&gt;ik&quot;, a, b)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-ts">TypeScript</span><button class="copy-mini" data-copy-text="tensor.einsum(&quot;ij,jk-&gt;ik&quot;, [a, b])" type="button">Copiar</button></div><code>tensor.einsum(&quot;ij,jk-&gt;ik&quot;, [a, b])</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-cpp">C++20</span><button class="copy-mini" data-copy-text="synop::linalg::svd(a)" type="button">Copiar</button></div><code>synop::linalg::svd(a)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-csharp">C# / Unity</span><button class="copy-mini" data-copy-text="LinalgOps.Svd(a)" type="button">Copiar</button></div><code>LinalgOps.Svd(a)</code></div><div class="api-lang-cell"><div class="api-lang-top"><span class="lang-badge badge-java">Java 23</span><button class="copy-mini" data-copy-text="LinalgOps.svd(a)" type="button">Copiar</button></div><code>LinalgOps.svd(a)</code></div></div>
+  <details class="api-ex-fold"><summary>Ejemplo mínimo</summary><div class="code-block"><div class="code-bar"><span class="code-lang">example</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>from synop import tensor as st
+spec = st.EinsumSpec(&quot;ij,jk-&gt;ik&quot;)</code></pre></div></details>
+</article>
+
+
+<h2>Directorio completo de símbolos extraídos por lenguaje</h2>
+<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">Todos los lenguajes (1,522)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (396)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (239)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (268)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (57)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (185)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (220)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (157)</button></div>
 <div class="explorer-bar">
-  <input id="cat-query" type="search" placeholder="Filtrar comandos, funciones, clases o módulos..." />
-  <span id="cat-count" class="pill pill-accent">1,520 elementos</span>
+  <input id="cat-query" type="search" placeholder="Filtrar símbolos, firmas, descripciones o módulos..." />
+  <span id="cat-count" class="pill pill-accent">1,522 elementos</span>
 </div>
 <div class="table-wrap">
   <table>
     <thead>
       <tr>
         <th>Lenguaje</th>
-        <th>Comando / Símbolo</th>
+        <th>Comando / Símbolo y Descripción</th>
         <th>Tipo</th>
         <th>Módulo / Cabecera</th>
       </tr>
@@ -129,7 +221,7 @@ import rs.synop.tensor.*;</code></pre></div></div>
   </table>
 </div>
 
-<nav class="pager"><a href="cli-commands.html">&larr; Comandos CLI, Build y Empaquetado</a><a href="safety-dtype-hal.html">Seguridad, DType, HAL y OpSchema &rarr;</a></nav>
+<nav class="pager"><a href="dtype-opschema.html">&larr; 04. DTypes (33), Cuantización (26) y OpSchema</a><a href="nn-layers.html">06. Capas Neuronales y LLM (torch.nn) &rarr;</a></nav>
     </main>
     
   </div>
@@ -175,7 +267,7 @@ import rs.synop.tensor.*;</code></pre></div></div>
     const filtered = items.filter((x) => {
       if (activeLang !== "all" && x.lang !== activeLang) return false;
       if (!q) return true;
-      return (x.name + " " + x.module + " " + x.kind + " " + x.usage).toLowerCase().includes(q);
+      return (x.name + " " + (x.sig || "") + " " + (x.desc || "") + " " + x.module + " " + x.kind).toLowerCase().includes(q);
     });
     const limit = 300;
     countEl.textContent = filtered.length > limit
@@ -183,9 +275,13 @@ import rs.synop.tensor.*;</code></pre></div></div>
       : `${filtered.length} elementos`;
     tbody.innerHTML = filtered.slice(0, limit).map((x) => {
       const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+      const copyVal = x.lang === "cli" ? x.name : (x.usage || x.name);
       return `<tr>
         <td><span class="lang-badge ${cls}">${esc(lbl)}</span></td>
-        <td><code>${esc(x.name)}</code><div class="cell-sub">${esc(x.usage)}</div></td>
+        <td>
+          <div class="cmd-cell"><code>${esc(x.sig || x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">Copiar</button></div>
+          <div class="cell-sub">${esc(x.desc || x.usage)}</div>
+        </td>
         <td><span class="pill">${esc(x.kind)}</span></td>
         <td><code>${esc(x.module)}</code></td>
       </tr>`;

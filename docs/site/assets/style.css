@@ -730,6 +730,74 @@ tbody tr:hover { background: var(--accent-soft); }
 .badge-c99 { background: rgba(168, 132, 86, 0.16); color: #b98b54; border-color: rgba(168, 132, 86, 0.35); }
 .badge-csharp { background: rgba(68, 157, 102, 0.14); color: #3ea86b; border-color: rgba(68, 157, 102, 0.35); }
 .badge-java { background: rgba(217, 95, 67, 0.14); color: #df6a4f; border-color: rgba(217, 95, 67, 0.35); }
+
+/* Individual PyTorch-Style Command / API Specification Cards */
+.ref-top-links {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.6rem; margin-bottom: 0.85rem; font-size: 0.84rem; font-weight: 600;
+}
+.api-entry {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+  margin: 0.9rem 0 1.2rem;
+}
+.api-entry-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.5rem; margin-bottom: 0.55rem;
+}
+.api-entry-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.api-entry-title code { font-size: 0.96rem; font-weight: 700; color: var(--text); }
+.api-sig-bar {
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.48rem 0.72rem;
+  margin-bottom: 0.65rem;
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+  font-size: 0.84rem;
+}
+.api-sig-bar code { border: none; background: transparent; padding: 0; white-space: nowrap; }
+.api-meta-lbl {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  margin-right: 0.4rem;
+}
+.api-desc { margin: 0 0 0.5rem; font-size: 0.91rem; line-height: 1.62; color: var(--text); }
+.api-params { font-size: 0.84rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 0.35rem; }
+.api-lang-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 0.55rem;
+}
+.api-lang-cell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.52rem 0.68rem;
+  min-width: 0;
+}
+.api-lang-top {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 0.4rem; margin-bottom: 0.32rem;
+}
+.api-lang-cell code {
+  display: block; font-size: 0.78rem; border: none; background: transparent; padding: 0;
+  overflow-wrap: anywhere;
+}
+.api-ex-fold { margin-top: 0.7rem; }
+.api-ex-fold summary {
+  cursor: pointer; font-size: 0.81rem; font-weight: 700; color: var(--teal);
+  user-select: none;
+}
+.api-ex-fold .code-block { margin-top: 0.45rem; margin-bottom: 0; }
 .dg-edge-label rect {
   fill: var(--bg-surface);
   stroke: var(--border-strong);
