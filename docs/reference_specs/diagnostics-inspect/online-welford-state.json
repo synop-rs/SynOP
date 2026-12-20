@@ -1,0 +1,70 @@
+{
+  "slug": "online-welford-state",
+  "category": "diagnostics-inspect",
+  "order": 14,
+  "group_en": "3. Probes, Analyzers & C99 FFI Surface",
+  "group_ko": "3. 프로브 · 분석기 · C99 FFI 표면",
+  "name": "OnlineWelfordState",
+  "kind": "struct",
+  "module": "synop_inspect::session",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "custom streaming moments accumulator",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "O(1)-memory single-pass 4th-order Welford/Terriberry streaming accumulator tracking count, mean, variance/std, skewness, excess kurtosis, min, max, L1/L2 norms, and non-finite element counts with zero raw sample retention.",
+    "ko": "원본 샘플을 전혀 보관하지 않고 O(1) 메모리 단일 패스로 개수·평균·분산/표준편차·왜도·초과 첨도·최소/최대·L1/L2 노름·비유한 카운트를 누적하는 4차 Welford/Terriberry 통계기입니다."
+  },
+  "why": {
+    "en": "Computing skewness and kurtosis naively with `E[X^4]` suffers catastrophic cancellation for shifted distributions and requires two passes or full sample buffers. `OnlineWelfordState` maintains centered moments `(m2, m3, m4)` in `f64` across arbitrary `f32` slices in constant memory.",
+    "ko": "`E[X^4]` 기반 단순 공식으로 왜도와 첨도를 계산하면 평균 이동 시 수치 소거 오차가 심하고 2패스나 전체 버퍼가 필요합니다. `OnlineWelfordState`는 `f64` 중심 적률 `(m2, m3, m4)`를 상수 메모리로 안정적으로 누적합니다."
+  },
+  "signature": "pub const fn OnlineWelfordState::new() -> Self\npub fn update_slice(&mut self, values: &[f32])\npub fn variance(&self) -> f64\npub fn std(&self) -> f64\npub fn l2_norm(&self) -> f64\npub fn skewness(&self) -> f64\npub fn excess_kurtosis(&self) -> f64",
+  "params": [
+    {
+      "name": "values",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Input slice folded into the running `f64` central moments. Non-finite values increment `non_finite_count` and are skipped.",
+      "desc_ko": "누적 `f64` 중심 적률에 반영할 입력 슬라이스입니다. 비유한 값은 `non_finite_count`만 증가시키고 건너뜁니다."
+    }
+  ],
+  "returns": {
+    "type": "f64",
+    "desc_en": "Population `variance` (`m2 / count`), `std`, `l2_norm` (`sum_sq.sqrt()`), `skewness` (`0.0` if `count < 3` or `m2 <= 1e-24`), and `excess_kurtosis` (`0.0` if `count < 4` or `m2 <= 1e-24`).",
+    "desc_ko": "모분산(`m2 / count`), 표준편차, `l2_norm`, 왜도(`count < 3` 또는 `m2 <= 1e-24`이면 `0.0`), 초과 첨도(`count < 4` 또는 `m2 <= 1e-24`이면 `0.0`)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "Infallible",
+      "when_en": "Non-finite samples are accounted for via `non_finite_count` instead of poisoning moments or returning errors.",
+      "when_ko": "비유한 샘플은 적률을 오염시키거나 오류를 내는 대신 `non_finite_count`에 안전하게 기록됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses Terriberry's exact one-pass update with `delta = x - mean`, `delta_n = delta / n`, `term1 = delta * delta_n * (n - 1)`, updating `m4`, `m3`, `m2`, and `mean` in reverse moment order so higher moments read the previous step's lower moments. Reused across `NormChecker`, `ActivationDistributionProbe`, and `ParamDistributionAnalyzer`.",
+    "ko": "`delta = x - mean`, `delta_n = delta / n`, `term1 = delta * delta_n * (n - 1)`을 사용해 상위 적률이 이전 단계 하위 적률을 참조하도록 `m4 -> m3 -> m2 -> mean` 역순으로 갱신합니다. `NormChecker`, `ActivationDistributionProbe`, `ParamDistributionAnalyzer`가 공통으로 재사용합니다."
+  },
+  "formula": "\\begin{aligned} M_2 &\\leftarrow M_2 + t_1, \\\\ M_3 &\\leftarrow M_3 + t_1 \\delta_n (n-2) - 3\\delta_n M_2, \\\\ M_4 &\\leftarrow M_4 + t_1 \\delta_n^2 (n^2 - 3n + 3) + 6\\delta_n^2 M_2 - 4\\delta_n M_3, \\\\ \\gamma_1 &= \\frac{\\sqrt{n}\\, M_3}{M_2^{3/2}}, \\qquad \\kappa_{\\mathrm{ex}} = \\frac{n\\, M_4}{M_2^2} - 3 \\end{aligned}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut wf = OnlineWelfordState::new();\nwf.update_slice(&vals);\nlet (std, kurt) = (wf.std(), wf.excess_kurtosis());",
+    "py": "wf = synop.inspect.OnlineWelfordState()"
+  },
+  "examples": {
+    "rs": "use synop_inspect::OnlineWelfordState;\n\nlet mut wf = OnlineWelfordState::new();\nwf.update_slice(&[-2.0, -1.0, 0.0, 1.0, 2.0]);\nassert!((wf.mean - 0.0).abs() < 1e-12);\nassert!((wf.variance() - 2.0).abs() < 1e-12);\nassert!((wf.skewness() - 0.0).abs() < 1e-12);\nassert_eq!(wf.non_finite_count, 0);"
+  },
+  "compare": {
+    "bad_title_en": "Two-pass or naive sum-of-powers variance",
+    "bad_title_ko": "2패스 버퍼 또는 단순 거듭제곱 합 분산 계산",
+    "good_title_en": "O(1) 4th-order OnlineWelfordState",
+    "good_title_ko": "O(1) 4차 OnlineWelfordState",
+    "bad_code": "let var = sum_sq / n - (sum / n).powi(2); // negative/zero on large offset",
+    "good_code": "let mut wf = OnlineWelfordState::new();\nwf.update_slice(&chunk); // exact centered f64 moments, NaN-isolated"
+  },
+  "related": [
+    "norm-checker",
+    "activation-distribution-probe",
+    "grad-scale-snr-analyzer",
+    "active-session-registry"
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "slug": "quant-sensitivity-forensics",
+  "category": "diagnostics-inspect",
+  "order": 10,
+  "group_en": "2. 5 Core Deep Diagnostic Tools",
+  "group_ko": "2. 5대 심층 진단 도구",
+  "name": "QuantSensitivityForensics / QuantRecommendationReport",
+  "kind": "struct",
+  "module": "synop_inspect::ext",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "manual PTQ calibration SQNR sweep",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "O(1)-memory N-Shadow SQNR forensics evaluating all 26 built-in `synop-dtype::QuantBlockRegistry` codecs and open OOT `CustomQuantId` codecs on each observed tensor, discarding quantized shadows immediately, and recommending the most compact safe `StorageFormat` per path.",
+    "ko": "관측된 텐서마다 26종 내장 `QuantBlockRegistry` 코덱과 사용자 정의 `CustomQuantId` 코덱의 N-Shadow SQNR을 O(1) 메모리로 측정하고 그림자 버퍼를 즉시 폐기한 뒤, 경로별 최소 용량 안전 `StorageFormat`을 추천하는 양자화 민감도 진단기입니다."
+  },
+  "why": {
+    "en": "Running 26 separate quantization calibration passes multiplies runtime and retains gigabytes of shadowed tensors. `QuantSensitivityForensics` evaluates every candidate codec via the real `synop-dtype` encoder/decoder in one tap, accumulates only scalar `(signal_energy, noise_energy, max_abs_err, sample_count)`, and produces a `QuantRecommendationReport` consumed downward by `synop-model::PrecisionMapManager`.",
+    "ko": "26개 양자화 포맷을 각각 별도 캘리브레이션 패스로 돌리면 시간과 메모리가 급증합니다. `QuantSensitivityForensics`는 단일 탭에서 실제 `synop-dtype` 코덱으로 인코딩·디코딩한 뒤 스칼라 `(signal_energy, noise_energy, max_abs_err, sample_count)`만 누적해 그림자를 즉시 폐기하고 `PrecisionMapManager`용 `QuantRecommendationReport`를 생성합니다."
+  },
+  "signature": "pub fn QuantSensitivityForensics::new(candidate_schemes: Vec<QuantScheme>, fallback_dense_dtype: ScalarDType, min_safe_sqnr_db: f32) -> InspectResult<Self>\npub fn with_custom_quants(self, custom_ids: Vec<CustomQuantId>) -> Self\npub fn observe_n_shadow_tap(&self, ctx: &ComputeContext, path_id: u32, clean_tensor: &Tensor) -> InspectResult<()>\npub fn observe_n_shadow_dense_tap(&self, ctx: &ComputeContext, path_id: u32, clean_dense: &DenseTensor) -> InspectResult<()>\npub fn metrics_for(&self, path_id: u32, scheme: QuantScheme) -> Option<LayerQuantMetrics>\npub fn recommend_precision_map(&self, min_safe_sqnr_db: Option<f32>, report_epoch: u64) -> QuantRecommendationReport",
+  "params": [
+    {
+      "name": "candidate_schemes",
+      "type": "Vec<QuantScheme>",
+      "default": "required (non-empty)",
+      "desc_en": "Built-in block quantization schemes (subset or all 26 `QuantBlockRegistry` codecs) to shadow-evaluate.",
+      "desc_ko": "그림자 평가할 내장 블록 양자화 스킴 목록입니다(`QuantBlockRegistry` 26종 중 선택 또는 전체)."
+    },
+    {
+      "name": "fallback_dense_dtype",
+      "type": "ScalarDType",
+      "default": "required",
+      "desc_en": "Dense fallback dtype emitted when no quantized candidate reaches `min_safe_sqnr_db`.",
+      "desc_ko": "어느 양자화 후보도 `min_safe_sqnr_db`에 미달할 때 선택되는 밀집 폴백 dtype입니다."
+    },
+    {
+      "name": "min_safe_sqnr_db",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "Default minimum Signal-to-Quantization-Noise Ratio in dB required to accept a compressed format.",
+      "desc_ko": "압축 포맷을 안전하다고 채택하기 위한 최소 SQNR(dB) 임계값입니다."
+    },
+    {
+      "name": "custom_ids",
+      "type": "Vec<CustomQuantId>",
+      "default": "empty",
+      "desc_en": "Optional Layer 0 out-of-tree quantization codecs resolved via `CustomQuantRegistry::lookup`.",
+      "desc_ko": "`CustomQuantRegistry::lookup`으로 해석되는 선택적 Layer 0 외부 양자화 코덱 ID입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<()> / QuantRecommendationReport",
+    "desc_en": "`recommend_precision_map` returns a deterministic report containing `report_epoch`, `min_safe_sqnr_db`, an FNV-1a `fingerprint`, and per-path `QuantPathRecommendation` entries sorted by `path_id`.",
+    "desc_ko": "`recommend_precision_map`은 `report_epoch`, `min_safe_sqnr_db`, FNV-1a `fingerprint`, `path_id` 정렬된 `QuantPathRecommendation` 목록을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "`candidate_schemes` is empty during construction.",
+      "when_ko": "생성 시 `candidate_schemes`가 비어 있을 때 반환됩니다."
+    },
+    {
+      "code": "InspectError::InvalidArgumentDetail",
+      "when_en": "A `CustomQuantId` is unregistered in `CustomQuantRegistry`, or the codec returns an encode/decode error.",
+      "when_ko": "`CustomQuantId`가 `CustomQuantRegistry`에 미등록이거나 코덱 인코딩·디코딩이 실패할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Each call pads `src` up to a multiple of `codec.block_elements().max(1)`, encodes using `RoundingMode::NearestEven`, decodes back to `f32`, computes `sig_e = sum(x^2)` and `noise_e = sum((x - x_hat)^2)` in `f64` over the unpadded `n` elements, and immediately drops the shadow buffers. `recommend_precision_map` selects the candidate with minimal `block_bytes / block_elements` meeting `sqnr_db >= min_db` (tie-breaking by highest `sqnr_db`).",
+    "ko": "각 탭 호출은 `src`를 `codec.block_elements().max(1)` 배수로 패딩하고 `RoundingMode::NearestEven`으로 인코딩·디코딩한 뒤 원본 `n`개 원소 기준 `f64` 에너지 누적 후 임시 버퍼를 즉시 해제합니다. 추천 단계는 `sqnr_db >= min_db`를 만족하는 후보 중 `block_bytes / block_elements`가 가장 작은 포맷(동률 시 높은 SQNR)을 선택합니다."
+  },
+  "formula": "\\mathrm{SQNR}_{\\mathrm{dB}} = 10 \\log_{10}\\!\\left(\\frac{\\sum x_i^2 + \\epsilon}{\\sum (x_i - \\hat{x}_i)^2 + \\epsilon}\\right), \\qquad \\epsilon = 10^{-12}",
+  "diagram": "",
+  "calls": {
+    "rs": "let qf = QuantSensitivityForensics::new(schemes, ScalarDType::BF16, 25.0)?;\nqf.observe_n_shadow_tap(&ctx, path_id, &tensor)?;\nlet rec = qf.recommend_precision_map(None, 1);",
+    "py": "qf = synop.inspect.QuantSensitivityForensics(schemes, \"bf16\", 25.0)\nrec = synop.inspect.recommend_precision_map(qf)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{QuantScheme, ScalarDType};\nuse synop_inspect::QuantSensitivityForensics;\n\nlet schemes = vec![QuantScheme::Q8_0, QuantScheme::Q4_0, QuantScheme::Nf4];\nlet forensics = QuantSensitivityForensics::new(schemes, ScalarDType::BF16, 30.0)?;\nforensics.observe_n_shadow_tap(&ctx, 10, &weight_tensor)?;\nlet report = forensics.recommend_precision_map(Some(28.0), 1);\nassert_eq!(report.recommendations.len(), 1);"
+  },
+  "compare": {
+    "bad_title_en": "Keeping 26 quantized shadow models in memory",
+    "bad_title_ko": "26개 양자화 그림자 모델을 메모리에 상주",
+    "good_title_en": "Single-tap O(1) N-Shadow SQNR forensics",
+    "good_title_ko": "단일 탭 O(1) N-Shadow SQNR 진단",
+    "bad_code": "for s in all_26_schemes { shadows.push(quantize(model, s)); } // 26x memory",
+    "good_code": "forensics.observe_n_shadow_tap(&ctx, path_id, &w)?; // drops shadow immediately\nlet map = forensics.recommend_precision_map(Some(28.0), epoch);"
+  },
+  "related": [
+    "activation-distribution-probe",
+    "representation-similarity-probe",
+    "online-welford-state",
+    "norm-checker"
+  ]
+}

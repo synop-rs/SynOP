@@ -1,0 +1,100 @@
+{
+  "slug": "weight-translator",
+  "category": "translate-hub",
+  "order": 13,
+  "group_en": "2. Verification, HF Ingest & Weight Remapping",
+  "group_ko": "2. 검증 · HF 수집 · 가중치 리매핑",
+  "name": "WeightTranslator",
+  "kind": "struct",
+  "module": "synop_translate::weights",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "safetensors conversion scripts (verified algebra)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Bidirectional weight and tensor layout translator executing overflow-checked `Transpose2d`, 4D `OIHW <-> HWIO`, `SplitFusedQkv <-> FuseQkv`, RoPE row permutations, and `TiedAlias` resolution with strict non-finite checks.",
+    "ko": "오버플로가 검증된 `Transpose2d`, 4D `OIHW <-> HWIO`, `SplitFusedQkv <-> FuseQkv`, RoPE 행 치환, `TiedAlias` 복사를 비유한 값 차단과 함께 수행하는 양방향 가중치·레이아웃 변환기입니다."
+  },
+  "why": {
+    "en": "PyTorch/SynOP store Linear weights as `OutIn` (`[out, in]`) and Conv2d kernels as `Oihw` (`[O, I, kH, kW]`), whereas JAX/Flax store `InOut` (`[in, out]`) and `Hwio` (`[kH, kW, I, O]`) with renamed leaves (`kernel`, `scale`, `embedding`). Silent shape bugs corrupt inference without crashing; `WeightTranslator` enforces exact bijections.",
+    "ko": "PyTorch/SynOP은 Linear `[out, in]`·Conv2d `[O, I, kH, kW]`를, JAX/Flax는 `[in, out]`·`[kH, kW, I, O]`와 다른 키 이름(`kernel`, `scale`, `embedding`)을 사용합니다. `WeightTranslator`는 정확한 전단사 변환과 유한성 검사를 강제합니다."
+  },
+  "signature": "pub struct WeightTranslator; // build_remap_plan(&model, target), apply_remap_plan(&plan, &source_tensors)",
+  "params": [
+    {
+      "name": "src / w",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Contiguous row-major source weight slice checked for exact length and `is_finite()`.",
+      "desc_ko": "정확한 길이와 `is_finite()`가 검증되는 연속 행 우선 원본 가중치 슬라이스입니다."
+    },
+    {
+      "name": "rows, cols / o, i, kh, kw",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Dimensions combined via `checked_mul` to prevent `usize` overflow.",
+      "desc_ko": "`usize` 오버플로 방지를 위해 `checked_mul`로 곱해지는 차원 값입니다."
+    },
+    {
+      "name": "q_dim, k_dim, v_dim, in_dim",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Row partitions for `split_fused_qkv_f32` and `fuse_qkv_f32`.",
+      "desc_ko": "`split_fused_qkv_f32` 및 `fuse_qkv_f32`의 행 분할 크기입니다."
+    }
+  ],
+  "returns": {
+    "type": "TranslateResult<Vec<f32>> / WeightRemapPlan",
+    "desc_en": "Exact transformed buffer(s) or `BTreeMap<String, (Vec<i64>, Vec<f32>)>` when executing a full `WeightRemapPlan`.",
+    "desc_ko": "정확히 변환된 가중치 버퍼(들) 또는 전체 `WeightRemapPlan` 실행 결과 맵입니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::InvalidArgument",
+      "when_en": "Shape product overflows `usize`, negative shape dimension, or odd `head_dim` for RoPE.",
+      "when_ko": "형상 곱이 `usize`를 오버플로하거나 음수 차원 또는 홀수 `head_dim`이 전달된 경우입니다."
+    },
+    {
+      "code": "TranslateError::WeightMismatch",
+      "when_en": "Missing source key, buffer length/shape mismatch, or any `NaN`/`Inf` element in input or output.",
+      "when_ko": "원본 키 누락, 길이/형상 불일치, 또는 입출력 내 `NaN`/`Inf` 검출 시 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Key mapping rules for Flax Linen wrap paths as `params/<slash/path>/<leaf>`, while Flax NNX and Pure JAX keep dotted `<path>.<leaf>`. Normalization weights rename `weight -> scale`, embeddings rename `weight -> embedding`, and transposed 2D/4D weights rename `weight -> kernel`. HuggingFace prefixes non-`model.` keys (except `lm_head.weight`/`lm_head.bias`) with `model.`.",
+    "ko": "Flax Linen은 `params/<경로>/<리프>`, Flax NNX·Pure JAX는 `<경로>.<리프>` 형식을 씁니다. 정규화는 `scale`, 임베딩은 `embedding`, 전치된 2D/4D 가중치는 `kernel`로 리네이밍하며, HuggingFace는 `lm_head.*` 외에 `model.` 접두사를 보장합니다."
+  },
+  "formula": "W_{\\text{InOut}}[i, o] = W_{\\text{OutIn}}[o, i], \\quad K_{\\text{HWIO}}[h, w, i, o] = K_{\\text{OIHW}}[o, i, h, w], \\quad x W_{\\text{OutIn}}^\\top = x W_{\\text{InOut}}",
+  "diagram": "",
+  "calls": {
+    "rs": "let w_flax = transpose_2d_f32(&w_pt, out_features, in_features)?;",
+    "py": "w_flax = synop.translate.transpose_2d_f32(w_pt, out_features, in_features)",
+    "ts": "const wFlax = transpose2dF32(wPt, outFeatures, inFeatures);",
+    "cpp": "auto w_flax = synop::translate::transpose_2d_f32(w_pt, out_f, in_f);",
+    "c99": "synop_translate_transpose_2d_f32(src, rows, cols, dst, dst_len);",
+    "cs": "var wFlax = SynopTranslationHub.Transpose2dF32(wPt, rows, cols);",
+    "java": "var wFlax = SynopTranslate.transpose2dF32(wPt, rows, cols);"
+  },
+  "examples": {
+    "rs": "use synop_translate::{transpose_2d_f32, transpose_oihw_to_hwio_f32, transpose_hwio_to_oihw_f32};\nlet hwio = transpose_oihw_to_hwio_f32(&oihw, 4, 3, 5, 2)?;\nlet back = transpose_hwio_to_oihw_f32(&hwio, 5, 2, 3, 4)?;\nassert_eq!(oihw, back);",
+    "py": "import synop.translate as st\nfused = st.fuse_qkv_f32(q, k, v, q_dim=8, k_dim=4, v_dim=4, in_dim=6)\nq2, k2, v2 = st.split_fused_qkv_f32(fused, 8, 4, 4, 6)",
+    "ts": "import { transposeOihwToHwioF32, transposeHwioToOihwF32 } from \"synop\";\nconst hwio = transposeOihwToHwioF32(oihw, 4, 3, 5, 2);\nconst back = transposeHwioToOihwF32(hwio, 5, 2, 3, 4);",
+    "cpp": "#include \"synop/translate.hpp\"\nauto hwio = synop::translate::transpose_oihw_to_hwio_f32(oihw, 4, 3, 5, 2);",
+    "cs": "using SynOP.Translate;\nvar hwio = SynopTranslationHub.TransposeOihwToHwioF32(oihw, 4, 3, 5, 2);",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar hwio = SynopTranslate.transposeOihwToHwioF32(oihw, 4, 3, 5, 2);"
+  },
+  "compare": {
+    "bad_title_en": "Reshaping instead of transposing scrambles weights silently",
+    "bad_title_ko": "전치 대신 reshape을 수행하면 가중치가 조용히 손상됩니다",
+    "good_title_en": "Exact layout permutations preserve x @ W^T bit-for-bit",
+    "good_title_ko": "정확한 레이아웃 치환이 x @ W^T 연산 결과를 비트 단위로 보존합니다",
+    "bad_code": "w_flax = w_pt.reshape(in_features, out_features)  # WRONG!",
+    "good_code": "let w_flax = transpose_2d_f32(&w_pt, out_features, in_features)?;"
+  },
+  "related": [
+    "weight-remap-plan",
+    "rope-layout-permute",
+    "synop-translation-hub",
+    "synop-canonical-model",
+    "translate-ffi-6lang"
+  ]
+}

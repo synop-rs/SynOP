@@ -1,0 +1,91 @@
+{
+  "slug": "source-rewriter",
+  "category": "translate-hub",
+  "order": 19,
+  "group_en": "3. Emitter, Surgical AST Rewriter & 6-Lang FFI",
+  "group_ko": "3. 이미터 · 정밀 AST 재작성기 · 6언어 FFI",
+  "name": "rewrite_source (SourceRewriter)",
+  "kind": "function",
+  "module": "synop.translate.source_rewriter",
+  "safety": "Python facade backed by Rust synop._core.translate",
+  "pytorch_equiv": "libcst / AST refactor (Hub-backed)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Hub-backed surgical Python AST rewriter that preserves complex host control flow (`if`/`elif`/`else`, `for`, `while`, KV-cache branching, `ModuleList`, tuple/dict returns) while routing every layer, op, kwarg, in-place purification, and RNG lift through Rust's 58-op `RewriteRegistry`.",
+    "ko": "복잡한 제어 흐름(`if`/`elif`/`else`, `for`, `while`, KV-캐시 분기, `ModuleList`, 튜플/딕셔너리 반환)을 구조적으로 보존하면서 모든 레이어·연산·키워드 인자·제자리 정화·RNG 승격을 Rust 58종 `RewriteRegistry`로 재작성하는 AST 재작성기입니다."
+  },
+  "why": {
+    "en": "Real research models contain dynamic routing, early exits, and helper methods that static graph capture either flattens or rejects. Surgical AST rewriting translates idioms idiomatically and attaches a unified diff plus matching `WeightRemapPlan`.",
+    "ko": "실제 연구 코드는 정적 그래프 캡처가 거부하거나 평탄화해 버리는 동적 라우팅·조기 종료·보조 메서드를 포함합니다. 정밀 AST 재작성은 구조를 유지한 채 통합 diff와 가중치 `WeightRemapPlan`을 함께 생성합니다."
+  },
+  "signature": "def rewrite_source(source: str, target: str, *, source_dialect: str | None = None, model_name: str | None = None, verify_syntax: bool = True) -> SourceRewriteReceipt",
+  "params": [
+    {
+      "name": "source",
+      "type": "str",
+      "default": "required",
+      "desc_en": "Original Python module source code.",
+      "desc_ko": "원본 Python 모듈 소스 코드입니다."
+    },
+    {
+      "name": "target",
+      "type": "str",
+      "default": "required",
+      "desc_en": "Target dialect tag; `synop_rust` emits a structural Rust skeleton (`.rs`).",
+      "desc_ko": "대상 방언 태그이며 `synop_rust` 선택 시 구조적 Rust 스켈레톤(`.rs`)을 출력합니다."
+    },
+    {
+      "name": "source_dialect",
+      "type": "str | None",
+      "default": "None (auto-detect)",
+      "desc_en": "Optional explicit source dialect; auto-detected via `detect_source_dialect` when omitted.",
+      "desc_ko": "생략 시 `detect_source_dialect`로 자동 판별합니다."
+    },
+    {
+      "name": "verify_syntax",
+      "type": "bool",
+      "default": "True",
+      "desc_en": "Validates rewritten Python with `ast.parse` + `compile(..., \"exec\")`.",
+      "desc_ko": "재작성된 Python 코드를 `ast.parse` 및 `compile`로 검증합니다."
+    }
+  ],
+  "returns": {
+    "type": "SourceRewriteReceipt",
+    "desc_en": "Includes `code`, `diff` (unified diff), `dynamic_control_flow_detected`, `canonical_ops_used`, `rewrite_log`, `warnings`, `syntax_valid`, `weight_plan_json`, and `weight_remap_script`.",
+    "desc_ko": "`code`, 통합 `diff`, `dynamic_control_flow_detected`, `canonical_ops_used`, `rewrite_log`, `warnings`, `syntax_valid`, 가중치 플랜·스크립트를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "SyntaxError",
+      "when_en": "Input source or rewritten Python fails `ast.parse` / `compile`.",
+      "when_ko": "입력 또는 재작성된 Python 코드가 문법 검증에 실패한 경우입니다."
+    }
+  ],
+  "internals": {
+    "en": "Rewrites imports and base class using Rust `dialect_preamble_info(target)`, visits AST nodes via `_HubAstRewriter`, flags data-dependent conditions (e.g. `x.sum() > 0`) that break `jax.jit`, and extracts declared layers (including `ModuleList` comprehensions) so the Rust hub still emits a synchronized `WeightRemapPlan`.",
+    "ko": "Rust `dialect_preamble_info(target)`로 import/기반 클래스를 교체하고, `_HubAstRewriter`로 AST를 순회하며 `jax.jit`을 깨는 데이터 의존 조건(예: `x.sum() > 0`)을 경고합니다. 또한 `ModuleList` 컴프리헨션을 포함한 레이어를 추출해 동기화된 `WeightRemapPlan`을 함께 만듭니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "py": "rw = synop.translate.rewrite_source(src, target=\"jax_flax_nnx\", verify_syntax=True)"
+  },
+  "examples": {
+    "py": "import synop.translate as st\nrw = st.rewrite_source(dynamic_pt_src, \"jax_flax_nnx\")\nprint(rw.to_markdown())\nprint(rw.diff)"
+  },
+  "compare": {
+    "bad_title_en": "Regex find-and-replace breaks kwargs and misses nested tensor methods",
+    "bad_title_ko": "정규식 치환은 키워드 인자와 중첩 텐서 메서드를 놓칩니다",
+    "good_title_en": "AST rewriter queries Rust RewriteRegistry for every symbol & kwarg",
+    "good_title_ko": "AST 재작성기가 모든 심볼과 키워드 인자를 Rust RewriteRegistry에 질의합니다",
+    "bad_code": "src.replace(\"dim=\", \"axis=\").replace(\"nn.Linear\", \"nnx.Linear\")",
+    "good_code": "rw = rewrite_source(src, target=\"jax_flax_nnx\")  # 58-op hub rules + diff"
+  },
+  "related": [
+    "rewrite-registry",
+    "has-dynamic-control-flow",
+    "transpile-code",
+    "weight-remap-plan",
+    "migration-receipt"
+  ]
+}

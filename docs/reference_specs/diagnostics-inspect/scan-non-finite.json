@@ -1,0 +1,77 @@
+{
+  "slug": "scan-non-finite",
+  "category": "diagnostics-inspect",
+  "order": 15,
+  "group_en": "3. Probes, Analyzers & C99 FFI Surface",
+  "group_ko": "3. 프로브 · 분석기 · C99 FFI 표면",
+  "name": "scan_non_finite",
+  "kind": "function",
+  "module": "synop_inspect::param_grad",
+  "safety": "#![forbid(unsafe_code)] · INV-5 read-only",
+  "pytorch_equiv": "torch.isnan(x).sum(), torch.isinf(x).sum()",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "INV-5 strictly read-only non-finite scanner that counts `(nan_count, inf_count)` across any `Tensor` without mutating it.",
+    "ko": "텐서를 전혀 변경하지 않고 `(nan_count, inf_count)` 개수를 세는 INV-5 읽기 전용 비유한 값 스캐너입니다."
+  },
+  "why": {
+    "en": "Debugging divergence often needs exact separation of `NaN` (indeterminate/domain fault) versus `Inf` (overflow) without altering training state or triggering extra kernel graphs. `scan_non_finite` provides a single-call read-only check.",
+    "ko": "발산 원인을 파악하려면 학습 상태를 변경하지 않고 `NaN`(정의역/부정형 오류)과 `Inf`(오버플로)를 구분해 세어야 합니다. `scan_non_finite`는 단일 호출로 읽기 전용 검사를 제공합니다."
+  },
+  "signature": "pub fn scan_non_finite(ctx: &ComputeContext, tensor: &Tensor) -> InspectResult<(u64, u64)>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Compute context used to read the tensor values into `f32`.",
+      "desc_ko": "텐서 원소를 `f32`로 읽어 오는 데 사용하는 실행 컨텍스트입니다."
+    },
+    {
+      "name": "tensor",
+      "type": "&Tensor",
+      "default": "required",
+      "desc_en": "Immutable tensor reference inspected in read-only mode.",
+      "desc_ko": "읽기 전용으로 검사할 불변 텐서 참조입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<(u64, u64)>",
+    "desc_en": "Tuple `(nan_count, inf_count)` distinguishing NaN elements from positive/negative infinities.",
+    "desc_ko": "NaN 원소 수와 양/음 무한대 원소 수를 구분한 `(nan_count, inf_count)` 튜플입니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::Tensor / Compute",
+      "when_en": "`tensor.to_f32_vec(ctx)` fails.",
+      "when_ko": "`tensor.to_f32_vec(ctx)` 읽기에 실패할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Calls `tensor.to_f32_vec(ctx)?` and counts `v.is_nan()` and `v.is_infinite()` in a single linear loop. For split `pos_inf_count` / `neg_inf_count` plus norms and FP8 headroom, use `NormChecker::compute_tensor_norms`.",
+    "ko": "`tensor.to_f32_vec(ctx)?`를 한 번 순회하며 `v.is_nan()`과 `v.is_infinite()`를 분리 계수합니다. `+Inf`/`-Inf` 분리 계수와 노름·FP8 여유도가 함께 필요하면 `NormChecker::compute_tensor_norms`를 사용합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let (nans, infs) = scan_non_finite(&ctx, &tensor)?;",
+    "py": "nans, infs = synop.inspect.scan_non_finite(tensor)",
+    "cpp": "auto counts = synop::inspect::scan_non_finite(tensor);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::scan_non_finite;\n\nlet (nans, infs) = scan_non_finite(&ctx, &grads)?;\nif nans > 0 || infs > 0 {\n    eprintln!(\"non-finite grads detected: nan={nans}, inf={infs}\");\n}"
+  },
+  "compare": {
+    "bad_title_en": "In-place nan_to_num masking root cause",
+    "bad_title_ko": "nan_to_num으로 원인을 덮어 가림",
+    "good_title_en": "INV-5 read-only scan_non_finite",
+    "good_title_ko": "INV-5 읽기 전용 scan_non_finite",
+    "bad_code": "tensor.nan_to_num_(0.0); // hides divergence silently",
+    "good_code": "let (nans, infs) = scan_non_finite(&ctx, &tensor)?; // pure read-only"
+  },
+  "related": [
+    "norm-checker",
+    "inspect-report",
+    "severity-level"
+  ]
+}

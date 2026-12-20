@@ -1,0 +1,91 @@
+{
+  "slug": "analyze-param-spectral",
+  "category": "diagnostics-inspect",
+  "order": 16,
+  "group_en": "3. Probes, Analyzers & C99 FFI Surface",
+  "group_ko": "3. 프로브 · 분석기 · C99 FFI 표면",
+  "name": "analyze_param_spectral / ParamMatrixSpectralAnalyzer",
+  "kind": "function",
+  "module": "synop_inspect::param_grad",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "weightwatcher ESD / torch.linalg.svdvals",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "2D weight matrix spectral, Empirical Spectral Density (ESD), Marchenko-Pastur upper edge (`mp_lambda_plus`), Hill heavy-tail exponent (`heavy_tail_alpha`), orthogonality error, and stable/effective rank analyzer.",
+    "ko": "2D 가중치 행렬의 특이값 스펙트럼, 경험적 스펙트럼 밀도(ESD), Marchenko-Pastur 상한(`mp_lambda_plus`), Hill 꼬리 지수(`heavy_tail_alpha`), 직교성 오차, 안정/유효 랭크를 분석합니다."
+  },
+  "why": {
+    "en": "Scalar weight norms cannot tell whether a trained layer is collapsing in rank, losing orthogonality, or exhibiting heavy-tailed correlation structure. `ParamMatrixSpectralAnalyzer` combines Layer 2 exact SVD (for `max(m, n) <= exact_svd_max_dim`) with randomized SVD for large matrices in one unified call.",
+    "ko": "스칼라 가중치 노름만으로는 랭크 붕괴, 직교성 손실, 두꺼운 꼬리(heavy-tail) 상관 구조를 판별할 수 없습니다. `ParamMatrixSpectralAnalyzer`는 `max(m, n) <= exact_svd_max_dim`에서는 정확 SVD를, 대형 행렬에서는 확률적 SVD를 단일 호출로 수행합니다."
+  },
+  "signature": "pub fn ParamMatrixSpectralAnalyzer::new(config: ParamGeometryConfig) -> Self\npub fn analyze_param(&self, ctx: &ComputeContext, path_id: u32, weight: &Tensor) -> InspectResult<ParamSpectralMetrics>\npub fn fit_heavy_tail_and_mp(singular_values_desc: &[f64], rows: u32, cols: u32, min_tail_eigs: u16) -> (f64, f64, u32)",
+  "params": [
+    {
+      "name": "config",
+      "type": "ParamGeometryConfig (64B)",
+      "default": "ParamGeometryConfig::new(seed)",
+      "desc_en": "1 cache-line `#[repr(C)]` config with `exact_svd_max_dim = 128`, `rand_svd_rank = 32`, `rand_svd_oversampling = 8`, `rand_svd_power_iters = 2`, `mp_tail_min_eigs = 4`, and explicit dequant flags.",
+      "desc_ko": "`exact_svd_max_dim = 128`, `rand_svd_rank = 32`, `rand_svd_oversampling = 8`, `rand_svd_power_iters = 2`, `mp_tail_min_eigs = 4` 및 명시적 디양자화 플래그를 담은 64B `#[repr(C)]` 설정입니다."
+    },
+    {
+      "name": "path_id",
+      "type": "u32",
+      "default": "0 (C++/Py)",
+      "desc_en": "Numeric layer/parameter path identifier stored in `ParamSpectralMetrics`.",
+      "desc_ko": "`ParamSpectralMetrics`에 기록되는 레이어/파라미터 경로 ID입니다."
+    },
+    {
+      "name": "weight",
+      "type": "&Tensor",
+      "default": "required",
+      "desc_en": "2D weight matrix (dense by default, or quantized if `FLAG_ALLOW_EXPLICIT_DEQUANT` is set).",
+      "desc_ko": "2D 가중치 행렬입니다(기본 밀집 텐서, `FLAG_ALLOW_EXPLICIT_DEQUANT` 설정 시 명시적 디양자화 허용)."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<ParamSpectralMetrics>",
+    "desc_en": "Returns `sigma_max`, `sigma_min`, `condition_number`, `frobenius_norm`, `stable_rank`, `effective_rank`, `orthogonality_error`, `heavy_tail_alpha`, `mp_lambda_plus`, and `mp_outlier_count`.",
+    "desc_ko": "`sigma_max`, `sigma_min`, `condition_number`, `frobenius_norm`, `stable_rank`, `effective_rank`, `orthogonality_error`, `heavy_tail_alpha`, `mp_lambda_plus`, `mp_outlier_count`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::ExplicitDequantRequired { path_id }",
+      "when_en": "`weight` is non-dense and `FLAG_ALLOW_EXPLICIT_DEQUANT` is not set in `config.flags`.",
+      "when_ko": "`weight`가 밀집 텐서가 아닌데 `FLAG_ALLOW_EXPLICIT_DEQUANT` 플래그가 켜져 있지 않을 때 반환됩니다."
+    },
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "`weight` is not a 2D matrix.",
+      "when_ko": "`weight`가 2D 행렬이 아닐 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`orthogonality_error` (`||W^T W - I||_F` or `||W W^T - I||_F`) is computed directly from the singular values as `sqrt(sum_i (sigma_i^2 - 1)^2)` with zero extra matmul. Marchenko-Pastur edge uses the median ESD eigenvalue `lambda_i = sigma_i^2 / m` scaled by `(1 + sqrt(q))^2` where `q = min(m, n) / max(m, n)`. Hill tail exponent runs on the top half of eigenvalues (at least `mp_tail_min_eigs`).",
+    "ko": "`orthogonality_error`는 추가 행렬곱 없이 특이값만으로 `sqrt(sum_i (sigma_i^2 - 1)^2)`로 계산합니다. Marchenko-Pastur 상한은 `lambda_i = sigma_i^2 / m` 중앙값에 `(1 + sqrt(q))^2`(`q = min(m,n)/max(m,n)`)를 곱해 추정하며, Hill 꼬리 지수는 상위 절반(최소 `mp_tail_min_eigs`개) 고유값에 적용됩니다."
+  },
+  "formula": "\\lambda_+ = \\lambda_{\\mathrm{med}}\\left(1 + \\sqrt{\\frac{\\min(m,n)}{\\max(m,n)}}\\right)^2, \\qquad \\alpha_{\\mathrm{Hill}} = 1 + \\frac{k}{\\sum_{i=1}^{k} \\ln(\\lambda_i / \\lambda_k)}",
+  "diagram": "",
+  "calls": {
+    "rs": "let analyzer = ParamMatrixSpectralAnalyzer::new(ParamGeometryConfig::new(42));\nlet m = analyzer.analyze_param(&ctx, 0, &weight)?;",
+    "py": "info = synop.inspect.analyze_param_spectral(weight, path_id=0, seed=42)",
+    "cpp": "auto info = synop::inspect::analyze_param_spectral(weight, 0, 42);",
+    "c99": "synop_inspect_analyze_param_spectral(weight_handle, 0, 42, &out);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{ParamGeometryConfig, ParamMatrixSpectralAnalyzer};\n\nlet cfg = ParamGeometryConfig::new(42);\nlet analyzer = ParamMatrixSpectralAnalyzer::new(cfg);\nlet metrics = analyzer.analyze_param(&ctx, 1, &linear_w)?;\nprintln!(\"srank={:.2}, alpha={:.2}, mp_outliers={}\", metrics.stable_rank, metrics.heavy_tail_alpha, metrics.mp_outlier_count);"
+  },
+  "compare": {
+    "bad_title_en": "Explicitly forming W^T W - I to measure orthogonality",
+    "bad_title_ko": "직교성 측정만을 위해 W^T W - I를 명시 생성",
+    "good_title_en": "O(k) orthogonality error from SVD singular values",
+    "good_title_ko": "SVD 특이값 기반 O(k) 직교성 오차 계산",
+    "bad_code": "let err = (w.t().matmul(&w) - eye).norm(); // extra O(m*n^2) matmul",
+    "good_code": "let err = sv.iter().map(|s| (s * s - 1.0).powi(2)).sum::<f64>().sqrt();"
+  },
+  "related": [
+    "analyze-hessian-matrix",
+    "representation-similarity-probe",
+    "norm-checker",
+    "jacobian-lens"
+  ]
+}

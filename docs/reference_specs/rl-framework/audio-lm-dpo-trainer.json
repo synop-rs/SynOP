@@ -1,0 +1,106 @@
+{
+  "slug": "audio-lm-dpo-trainer",
+  "category": "rl-framework",
+  "order": 23,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "AudioLmDpoTrainer / AudioLmDpoConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::audio_lm",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "Audio-LM DPO / SimPO",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Offline paired preference optimization trainer for speech/audio LMs (`PreferencePair<AudioLmRollout>`) supporting `Sigmoid`, `Ipo`, `Cdpo`, and `SimPo` over weighted text and RVQ codebook streams.",
+    "ko": "가중 텍스트 및 RVQ 코드북 스트림에서 `Sigmoid`, `Ipo`, `Cdpo`, `SimPo`를 지원하는 음성/오디오 LM 오프라인 쌍별 선호 최적화 학습기입니다."
+  },
+  "why": {
+    "en": "Normalizes each stream independently by length by default (`length_normalize = true`) so long audio frames do not drown out short transcript tokens in the preference margin.",
+    "ko": "기본적으로 각 스트림을 길이로 정규화(`length_normalize = true`)해 긴 오디오 프레임이 짧은 전사 토큰의 선호 마진을 압도하지 않도록 합니다."
+  },
+  "signature": "pub struct AudioLmDpoConfig { pub train: TrainConfig, pub beta: f64, pub loss_kind: DpoLossKind, pub text_weight: f64, pub codebook_weights: Vec<f64>, pub length_normalize: bool }\npub fn AudioLmDpoTrainer::train_step(&mut self, pairs: &[PreferencePair<AudioLmRollout>]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "beta",
+      "type": "f64",
+      "default": "0.1",
+      "desc_en": "Preference inverse temperature (must be finite and `> 0.0`).",
+      "desc_ko": "선호 역온도 계수입니다(유한하며 `> 0.0`)."
+    },
+    {
+      "name": "loss_kind",
+      "type": "DpoLossKind",
+      "default": "Sigmoid",
+      "desc_en": "`Sigmoid`, `Ipo`, `Cdpo { label_smoothing }`, or `SimPo { gamma }`.",
+      "desc_ko": "`Sigmoid`, `Ipo`, `Cdpo { label_smoothing }`, `SimPo { gamma }` 중 하나입니다."
+    },
+    {
+      "name": "text_weight",
+      "type": "f64",
+      "default": "1.0",
+      "desc_en": "Weight on text channel log-prob average.",
+      "desc_ko": "텍스트 채널 로그확률 가중치입니다."
+    },
+    {
+      "name": "codebook_weights",
+      "type": "Vec<f64>",
+      "default": "[1.0, 0.5, 0.25, 0.25]",
+      "desc_en": "Per-RVQ-codebook channel weights.",
+      "desc_ko": "RVQ 코드북별 채널 가중치입니다."
+    },
+    {
+      "name": "length_normalize",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "Normalizes each stream by its own token/frame count.",
+      "desc_ko": "각 스트림을 자체 토큰/프레임 길이로 정규화합니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `audio_lm_dpo/loss`, `audio_lm_dpo/accuracy`, `audio_lm_dpo/margin`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `audio_lm_dpo/loss`, `audio_lm_dpo/accuracy`, `audio_lm_dpo/margin`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`beta <= 0.0` or non-finite `beta`.",
+      "when_ko": "`beta <= 0.0` 또는 비유한 `beta`일 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `pairs` slice.",
+      "when_ko": "`pairs`가 비어 있을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`weighted_scalar_and_factors` reduces text and each RVQ codebook stream separately, forms a weight-normalized scalar score per utterance, calls `dpo_loss`, and scatters exact chain-rule factors back into flattened audio log-prob gradients.",
+    "ko": "`weighted_scalar_and_factors`가 텍스트와 각 RVQ 코드북을 개별 축약해 가중 정규화 스칼라를 만들고, `dpo_loss` 호출 후 연쇄 법칙 계수를 평탄화 오디오 로그확률 그래디언트로 되돌립니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = AudioLmDpoTrainer::new(AudioLmDpoConfig::default(), policy, Some(ref_pol))?;",
+    "py": "trainer = synop.rl.AudioLmDpoTrainer(policy, loss_kind='ipo', beta=0.1, length_normalize=True)",
+    "ts": "using trainer = new AudioLmDpoTrainer(callbacks, { lossKind: 'ipo', beta: 0.1, lengthNormalize: true });",
+    "c99": "synop_rl_audio_lm_dpo_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{AudioLmDpoConfig, AudioLmDpoTrainer, DpoLossKind};\n\nlet cfg = AudioLmDpoConfig { beta: 0.1, loss_kind: DpoLossKind::Ipo, length_normalize: true, ..Default::default() };\nlet mut trainer = AudioLmDpoTrainer::new(cfg, policy, Some(ref_pol))?;\nlet summary = trainer.train_step(&pairs)?;",
+    "py": "from synop import rl\n\ntrainer = rl.AudioLmDpoTrainer(policy, loss_kind='simpo', beta=2.0, length_normalize=True)\nsummary = trainer.step(pairs)"
+  },
+  "compare": {
+    "bad_title_en": "Summing text + 4 RVQ streams without length normalization",
+    "bad_title_ko": "길이 정규화 없이 텍스트와 4개 RVQ 스트림 단순 합산",
+    "good_title_en": "Per-stream length normalization before weighted DPO",
+    "good_title_ko": "스트림별 길이 정규화 후 가중 DPO 적용",
+    "bad_code": "AudioLmDpoConfig { length_normalize: false, ..Default::default() }",
+    "good_code": "AudioLmDpoConfig { length_normalize: true, text_weight: 1.0, codebook_weights: vec![1.0, 0.5, 0.25, 0.25], ..Default::default() }"
+  },
+  "related": [
+    "audio-lm-grpo-trainer",
+    "audio-lm-opd-trainer",
+    "dpo-trainer",
+    "kl-divergence-losses"
+  ]
+}

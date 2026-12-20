@@ -1,0 +1,98 @@
+{
+  "slug": "translate-ffi-6lang",
+  "category": "translate-hub",
+  "order": 22,
+  "group_en": "3. Emitter, Surgical AST Rewriter & 6-Lang FFI",
+  "group_ko": "3. 이미터 · 정밀 AST 재작성기 · 6언어 FFI",
+  "name": "synop_c_translate.h (6-Language FFI)",
+  "kind": "header / ffi",
+  "module": "synop_ffi::translate",
+  "safety": "Pure ISO C99 ABI · 20 symbols · 2 POD structs",
+  "pytorch_equiv": "N/A (Rust/Python/TS/C++/C99/C#/Java parity)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Pure ISO C99 ABI (`synop_c_translate.h`) exposing 20 `extern \"C\"` symbols and 2 fixed-layout POD structs (`SynopEquivalenceReport` 48B, `SynopHubCertSummary` 32B) with synchronized wrappers across Rust, Python, TypeScript, C++20, C#, and Java 23.",
+    "ko": "순수 ISO C99 ABI(`synop_c_translate.h`)로 20개 `extern \"C\"` 심볼과 2개 고정 레이아웃 POD 구조체(`SynopEquivalenceReport` 48B, `SynopHubCertSummary` 32B)를 노출하며 Rust·Python·TS·C++20·C#·Java 23에서 동일한 기능을 제공합니다."
+  },
+  "why": {
+    "en": "Engine teams (Unity/C#, Unreal/C++20, JVM/Java & KMP, Node/TS) can validate IRs, remap weights, permute RoPE tensors, verify numerical equivalence, and query the 58-op `RewriteRegistry` directly through `libsynop_ffi` without embedding a Python runtime.",
+    "ko": "Unity(C#), Unreal(C++20), JVM(Java/KMP), Node(TS) 팀이 Python 런타임을 내장하지 않고도 `libsynop_ffi`를 통해 IR 검증, 가중치 리매핑, RoPE 치환, 동치성 검증, 58종 `RewriteRegistry` 조회를 직접 수행할 수 있습니다."
+  },
+  "signature": "SynopStatus synop_translate_*(...); // 20 C99 symbols, SYNOP_STATIC_ASSERT(48B / 32B)",
+  "params": [
+    {
+      "name": "SynopEquivalenceReport (48B, align 8)",
+      "type": "C99 POD struct",
+      "default": "out param",
+      "desc_en": "`passed: u32`, `_pad0: u32`, `num_elements: u64`, `non_finite_count: u64`, `max_abs_err: f64`, `max_rel_err: f64`, `cosine_similarity: f64`.",
+      "desc_ko": "`passed`, `num_elements`, `non_finite_count`, `max_abs_err`, `max_rel_err`, `cosine_similarity` 고정 48바이트 구조체입니다."
+    },
+    {
+      "name": "SynopHubCertSummary (32B, align 8)",
+      "type": "C99 POD struct",
+      "default": "out param",
+      "desc_en": "`certified: u32`, `all_finite: u32`, `grad_check_passed: u32`, `norm_has_critical: u32`, `dims_tested_count: u64`, `grad_max_rel_err: f64`.",
+      "desc_ko": "`certified`, `all_finite`, `grad_check_passed`, `norm_has_critical`, `dims_tested_count`, `grad_max_rel_err` 고정 32바이트 구조체입니다."
+    },
+    {
+      "name": "out_* strings",
+      "type": "char**",
+      "default": "Rust heap",
+      "desc_en": "Every UTF-8 JSON/script buffer returned via `char**` MUST be freed with `synop_string_free(char*)` (wrapped by RAII `OwnedCString` in C++20).",
+      "desc_ko": "`char**`로 반환되는 모든 UTF-8 JSON/스크립트 버퍼는 반드시 `synop_string_free`로 해제해야 합니다(C++20은 RAII `OwnedCString`이 자동 처리)."
+    }
+  ],
+  "returns": {
+    "type": "SynopStatus",
+    "desc_en": "`SYNOP_OK` (`0`) on success; typed status code on error with details available via `ErrorInfo::from_last_error(st)`.",
+    "desc_ko": "성공 시 `SYNOP_OK`(`0`)를 반환하며 오류 시 상태 코드와 마지막 오류 메시지를 제공합니다."
+  },
+  "errors": [
+    {
+      "code": "SynopStatus != SYNOP_OK",
+      "when_en": "Null pointers, undersized destination buffers, malformed JSON, non-finite weights, or `TranslateError` variants mapped through `ffi_guard`.",
+      "when_ko": "널 포인터, 작은 출력 버퍼, 잘못된 JSON, 비유한 가중치 또는 `TranslateError`가 `ffi_guard`를 통해 상태 코드로 변환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "The 20 C99 symbols group cleanly into: Discovery (2: `supported_dialects_json`, `supported_hf_families_json`), Hub & Ingest (6: `ingest_hf_config`, `purify_and_verify`, `transpile_ir`, `transpile_hf_config`, `weave_all`, `build_weight_plan`), Weight Algebra (7: `transpose_2d_f32`, `transpose_oihw_to_hwio_f32`, `transpose_hwio_to_oihw_f32`, `split_fused_qkv_f32`, `fuse_qkv_f32`, `rope_interleaved_to_half_f32`, `rope_half_to_interleaved_f32`), Oracle & Cert (2: `verify_equivalence_f32`, `certify_model_hub`), and RewriteRegistry (3: `list_rewrite_ops_json`, `symbol_through_hub_json`, `kwarg_through_hub_json`). Passes `gcc -std=c99 -Wall -Wextra -Werror -pedantic` and `g++ -std=c++20 -fno-exceptions -fno-rtti`.",
+    "ko": "20개 심볼은 탐색 2종, 허브·수집 6종, 가중치 대수 7종, 오라클·인증 2종, RewriteRegistry 3종으로 구성되며 `gcc -std=c99 -pedantic -Werror` 및 `g++ -std=c++20 -fno-exceptions -fno-rtti`를 통과합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "use synop_translate::{SynopTranslationHub, WeightTranslator, HubOracle, RewriteRegistry};",
+    "py": "from synop._core import translate as _core_translate",
+    "ts": "import { SynopTranslateHub } from \"synop\";",
+    "cpp": "#include \"synop/translate.hpp\" // synop::translate::*",
+    "c99": "#include \"synop_c_translate.h\" // synop_translate_*",
+    "cs": "using SynOP.Translate; // SynopTranslationHub.*",
+    "java": "import rs.synop.translate.SynopTranslate; // SynopTranslate.*"
+  },
+  "examples": {
+    "rs": "use synop_ffi::translate::{SynopEquivalenceReport, SynopHubCertSummary};\nassert_eq!(core::mem::size_of::<SynopEquivalenceReport>(), 48);\nassert_eq!(core::mem::size_of::<SynopHubCertSummary>(), 32);",
+    "py": "import synop.translate as st\nassert len(st.supported_dialects()) == 7\nassert len(st.list_canonical_rewrite_ops()) == 58",
+    "ts": "import { SynopTranslateHub } from \"synop\";\nconsole.log(SynopTranslateHub.supportedDialects().length, SynopTranslateHub.listCanonicalRewriteOps().length);",
+    "cpp": "#include \"synop/translate.hpp\"\nauto d = synop::translate::supported_dialects_json();\nauto ops = synop::translate::list_rewrite_ops_json();",
+    "cs": "using SynOP.Translate;\nvar d = SynopTranslationHub.SupportedDialectsJson();\nvar ops = SynopTranslationHub.ListRewriteOpsJson();",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar d = SynopTranslate.supportedDialectsJson();\nvar ops = SynopTranslate.listRewriteOpsJson();"
+  },
+  "compare": {
+    "bad_title_en": "Freeing Rust char* with libc free() causes undefined behavior",
+    "bad_title_ko": "Rust가 할당한 char*를 libc free()로 해제하면 UB가 발생합니다",
+    "good_title_en": "Release every out_* string via synop_string_free or OwnedCString",
+    "good_title_ko": "모든 out_* 문자열은 synop_string_free 또는 OwnedCString으로 해제합니다",
+    "bad_code": "char* s = NULL;\nsynop_translate_weave_all(ir, &s);\nfree(s); /* WRONG allocator! */",
+    "good_code": "char* s = NULL;\nsynop_translate_weave_all(ir, &s);\nsynop_string_free(s);"
+  },
+  "related": [
+    "synop-translation-hub",
+    "framework-dialect",
+    "hf-families-matrix",
+    "weight-translator",
+    "rope-layout-permute",
+    "hub-oracle",
+    "hub-certification-report",
+    "rewrite-registry"
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "slug": "advantage-estimators",
+  "category": "rl-framework",
+  "order": 7,
+  "group_en": "1. Training Framework & Replay Buffers",
+  "group_ko": "1. 학습 프레임워크 및 리플레이 버퍼",
+  "name": "grpo_advantages / rloo_advantages / gae_advantages",
+  "kind": "function",
+  "module": "synop_framework::rl::advantage",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "trl / stable_baselines3 advantage utils",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Group-relative and trajectory advantage/return estimators: `GrpoGroupNormalizer` (GRPO / Dr.GRPO), `RlooEstimator`, `GaeEstimator`, `monte_carlo_returns`, and `n_step_td_targets`.",
+    "ko": "그룹 상대 및 궤적 어드밴티지/리턴 추정기 모음: `GrpoGroupNormalizer`(GRPO/Dr.GRPO), `RlooEstimator`, `GaeEstimator`, `monte_carlo_returns`, `n_step_td_targets`입니다."
+  },
+  "why": {
+    "en": "Shared across LLM RLVR, Flow-GRPO, Video-GRPO, Audio-LM GRPO, and control PPO so every trainer uses identical `f64`-accumulated baselines and `NumericFirewall` checks.",
+    "ko": "LLM RLVR, Flow-GRPO, Video-GRPO, Audio-LM GRPO, 제어 PPO가 공통으로 사용하며 모든 학습기가 동일한 `f64` 누적 베이스라인과 `NumericFirewall` 검증을 공유합니다."
+  },
+  "signature": "pub fn GrpoGroupNormalizer::compute(&self, group_ids: &[u64], rewards: &[f32]) -> FrameworkResult<Vec<f32>>\npub fn RlooEstimator::compute(&self, group_ids: &[u64], rewards: &[f32]) -> FrameworkResult<Vec<f32>>\npub fn GaeEstimator::compute(&self, rewards: &[f32], values: &[f32], dones: &[bool], last_value: f32) -> FrameworkResult<GaeOutput>\npub fn monte_carlo_returns(rewards: &[f32], dones: &[bool], gamma: f64) -> FrameworkResult<Vec<f32>>\npub fn n_step_td_targets(rewards: &[f32], dones: &[bool], bootstrap_values: &[f32], gamma: f64, n_step: usize) -> FrameworkResult<Vec<f32>>",
+  "params": [
+    {
+      "name": "group_ids",
+      "type": "&[u64]",
+      "default": "required",
+      "desc_en": "Prompt group identifier per rollout sample (`BTreeMap` grouped deterministically).",
+      "desc_ko": "롤아웃 샘플별 프롬프트 그룹 ID입니다(`BTreeMap`으로 결정론적 그룹화)."
+    },
+    {
+      "name": "rewards",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Finite scalar rewards aligned with `group_ids` or trajectory steps.",
+      "desc_ko": "`group_ids` 또는 궤적 스텝에 정렬된 유한 스칼라 보상입니다."
+    },
+    {
+      "name": "scale_by_std",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "`true` = standard GRPO; `false` = Dr.GRPO (drops `1 / std` difficulty bias).",
+      "desc_ko": "`true`는 표준 GRPO, `false`는 `1 / std` 편향을 제거한 Dr.GRPO입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f64",
+      "default": "1e-6",
+      "desc_en": "Stability constant added to group standard deviation.",
+      "desc_ko": "그룹 표준편차 분모에 더하는 안정화 상수입니다."
+    },
+    {
+      "name": "gamma",
+      "type": "f64",
+      "default": "0.99",
+      "desc_en": "Discount factor for `GaeEstimator`, `monte_carlo_returns`, and `n_step_td_targets`.",
+      "desc_ko": "`GaeEstimator`, `monte_carlo_returns`, `n_step_td_targets`의 감쇠율입니다."
+    },
+    {
+      "name": "lambda",
+      "type": "f64",
+      "default": "0.95",
+      "desc_en": "GAE trace decay parameter (`gae_lambda` in Python).",
+      "desc_ko": "GAE 트레이스 감쇠 계수입니다(Python에서는 `gae_lambda`)."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<Vec<f32>> / FrameworkResult<GaeOutput>",
+    "desc_en": "`grpo_advantages` and `rloo_advantages` return per-sample advantages; `GaeEstimator::compute` returns `GaeOutput { advantages, returns }`.",
+    "desc_ko": "`grpo_advantages`, `rloo_advantages`는 샘플별 어드밴티지를, `GaeEstimator::compute`는 `GaeOutput { advantages, returns }`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `rewards` slice.",
+      "when_ko": "`rewards` 슬라이스가 비어 있을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "`group_ids`/`rewards` or `rewards`/`values`/`dones` length mismatch.",
+      "when_ko": "입력 슬라이스 길이가 불일치할 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::NumericalError",
+      "when_en": "Non-finite input or output scalar detected by `ensure_finite_*`.",
+      "when_ko": "입력/출력에 비유한 값이 감지되면 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "All reductions accumulate in `f64` before casting back to `f32`. Singleton groups (`K == 1`) return `0.0` in `RlooEstimator`. `GaeEstimator` normalizes advantages when `normalize == true && n > 1` using denominator `std + 1e-8`, while keeping `returns = gae + values[t]` unnormalized.",
+    "ko": "모든 리덕션은 `f64`로 누적한 뒤 `f32`로 변환합니다. 단일 샘플 그룹(`K == 1`)에서 `RlooEstimator`는 `0.0`을 반환합니다. `GaeEstimator`는 `normalize == true && n > 1`일 때 분모 `std + 1e-8`로 어드밴티지를 정규화하되 `returns = gae + values[t]`는 원본 스케일을 유지합니다."
+  },
+  "formula": "A_i^{\\text{GRPO}} = \\frac{r_i - \\mu_g}{\\sigma_g + \\epsilon}, \\quad A_i^{\\text{Dr.GRPO}} = r_i - \\mu_g, \\quad A_i^{\\text{RLOO}} = r_i - \\frac{1}{K-1}\\sum_{j \\ne i} r_j",
+  "diagram": "",
+  "calls": {
+    "rs": "let adv = GrpoGroupNormalizer::dr_grpo().compute(&gids, &rewards)?;\nlet gae = GaeEstimator::default().compute(&rews, &vals, &dones, 0.0)?;",
+    "py": "adv = synop.rl.grpo_advantages(gids, rewards, scale_by_std=False)\nadv, rets = synop.rl.gae_advantages(rews, vals, dones, last_value=0.0, gamma=0.99, gae_lambda=0.95)",
+    "c99": "synop_rl_grpo_advantages(gids, rewards, n, true, 1e-6, out_adv);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{GrpoGroupNormalizer, RlooEstimator};\n\nlet gids = vec![0, 0, 0, 0];\nlet rewards = vec![0.0f32, 1.0, 0.0, 1.0];\nlet grpo = GrpoGroupNormalizer::dr_grpo().compute(&gids, &rewards)?;\nlet rloo = RlooEstimator.compute(&gids, &rewards)?;",
+    "py": "from synop.rl import grpo_advantages, rloo_advantages, gae_advantages\n\ng = grpo_advantages([0, 0, 1, 1], [0.0, 1.0, 0.2, 0.8], scale_by_std=False)\nr = rloo_advantages([0, 0, 1, 1], [0.0, 1.0, 0.2, 0.8])\nadv, ret = gae_advantages([1.0, 0.0], [0.5, 0.2], [False, True])"
+  },
+  "compare": {
+    "bad_title_en": "Dividing zero-variance groups by tiny epsilon",
+    "bad_title_ko": "분산이 0인 그룹을 작은 엡실론으로 나눔",
+    "good_title_en": "Dr.GRPO and RLOO unbiased baselines",
+    "good_title_ko": "Dr.GRPO 및 RLOO 비편향 베이스라인",
+    "bad_code": "adv = (r - r.mean()) / (r.std() + 1e-12)  # amplifies noise 1e12x",
+    "good_code": "let adv = GrpoGroupNormalizer::dr_grpo().compute(&group_ids, &rewards)?;"
+  },
+  "related": [
+    "kl-divergence-losses",
+    "grpo-trainer",
+    "ppo-trainer",
+    "env-ppo-trainer"
+  ]
+}

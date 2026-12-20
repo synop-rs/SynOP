@@ -1,0 +1,105 @@
+{
+  "slug": "callback-chain",
+  "category": "rl-framework",
+  "order": 4,
+  "group_en": "1. Training Framework & Replay Buffers",
+  "group_ko": "1. 학습 프레임워크 및 리플레이 버퍼",
+  "name": "CallbackChain / DiagnosticsCallback",
+  "kind": "struct",
+  "module": "synop_framework::core",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "transformers.TrainerCallback",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Composable telemetry fan-out (`CallbackChain`), in-memory recorder (`HistoryCallback`), and Welford spike/non-finite guard (`DiagnosticsCallback`) emitting `TrainEvent` snapshots.",
+    "ko": "`TrainEvent`를 팬아웃하는 `CallbackChain`, 메모리 기록기 `HistoryCallback`, Welford 스파이크 및 비유한 값 감시 콜백 `DiagnosticsCallback`입니다."
+  },
+  "why": {
+    "en": "Connects every Layer 6 trainer directly to W&B, TensorBoard, OpenTelemetry, or `synop-inspect` HTML/Markdown/JSON forensic reports with clean early-stopping via `CallbackAction::StopTraining`.",
+    "ko": "모든 레이어 6 학습기를 W&B·TensorBoard·OpenTelemetry 및 `synop-inspect` HTML/Markdown/JSON 진단 리포트에 연결하고, `CallbackAction::StopTraining`으로 안전하게 조기 중단합니다."
+  },
+  "signature": "pub trait Callback: Send + Sync { fn on_event(&self, event: TrainEvent<'_>) -> FrameworkResult<CallbackAction>; }\npub fn CallbackChain::emit(&self, event: TrainEvent<'_>) -> FrameworkResult<CallbackAction>\npub fn DiagnosticsCallback::new(config: DiagnosticsCallbackConfig) -> Arc<Self>",
+  "params": [
+    {
+      "name": "model_name",
+      "type": "String",
+      "default": "\"synop_model\"",
+      "desc_en": "Label embedded into exported JSON/Markdown/HTML diagnostic snapshots.",
+      "desc_ko": "내보낸 JSON/Markdown/HTML 진단 스냅샷에 기록될 모델 이름입니다."
+    },
+    {
+      "name": "every_n_steps",
+      "type": "usize",
+      "default": "1",
+      "desc_en": "Inspection stride on `TrainEvent::StepEnd` (clamped to `>= 1`).",
+      "desc_ko": "`TrainEvent::StepEnd` 점검 주기입니다(`>= 1`로 클램프)."
+    },
+    {
+      "name": "max_history",
+      "type": "usize",
+      "default": "128",
+      "desc_en": "Bounded ring capacity of retained `DiagnosticsSnapshot` entries.",
+      "desc_ko": "보관할 `DiagnosticsSnapshot` 최대 개수입니다."
+    },
+    {
+      "name": "spike_z_threshold",
+      "type": "f64",
+      "default": "4.5",
+      "desc_en": "Welford z-score threshold triggering `Warn` findings on `loss` and `grad_norm`.",
+      "desc_ko": "`loss`, `grad_norm`의 `Warn` 스파이크를 발생시키는 Welford z-점수 임계값입니다."
+    },
+    {
+      "name": "stop_on_critical",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "Returns `CallbackAction::StopTraining` when any `Critical` finding occurs.",
+      "desc_ko": "`Critical` 진단 발생 시 `CallbackAction::StopTraining`을 반환할지 여부입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<CallbackAction>",
+    "desc_en": "Returns `Continue` or `StopTraining`. `DiagnosticsCallback` exposes `export_latest_json()`, `export_latest_markdown()`, and `export_latest_html()`.",
+    "desc_ko": "`Continue` 또는 `StopTraining`을 반환합니다. `DiagnosticsCallback`은 `export_latest_json()`, `export_latest_markdown()`, `export_latest_html()`을 제공합니다."
+  },
+  "errors": [
+    {
+      "code": "SeverityLevel::Critical",
+      "when_en": "Any scalar in `metrics` is `NaN` or `Inf` (`metric_non_finite` finding).",
+      "when_ko": "`metrics` 내 스칼라가 `NaN` 또는 `Inf`일 때 `metric_non_finite` 심각 진단을 기록합니다."
+    },
+    {
+      "code": "SeverityLevel::Warn",
+      "when_en": "After 5 warmup steps, `loss` or `grad_norm` z-score exceeds `spike_z_threshold`.",
+      "when_ko": "5스텝 워밍업 후 `loss` 또는 `grad_norm` z-점수가 `spike_z_threshold`를 넘으면 경고를 기록합니다."
+    }
+  ],
+  "internals": {
+    "en": "`CallbackChain::emit` invokes every registered callback even if an earlier one returns `StopTraining`, then returns `StopTraining` if any requested it. `DiagnosticsCallback` maintains separate `OnlineWelfordState` trackers for `loss` and `grad_norm` and optionally invokes a `DiagnosticsProbeFn` hook for Jacobian/Gradient/Norm lens probes.",
+    "ko": "`CallbackChain::emit`은 앞선 콜백이 `StopTraining`을 반환해도 등록된 모든 콜백을 호출한 뒤 하나라도 중단을 요청했으면 `StopTraining`을 반환합니다. `DiagnosticsCallback`은 `loss`와 `grad_norm`용 `OnlineWelfordState`를 분리 유지하며 선택적 `DiagnosticsProbeFn`으로 Jacobian/Gradient/Norm 렌즈를 부착할 수 있습니다."
+  },
+  "formula": "",
+  "diagram": "flowchart TD\n    E[\"TrainEvent::StepEnd(step, metrics)\"] --> C[\"CallbackChain::emit\"]\n    C --> H[\"HistoryCallback<br/>Record steps / rollouts / syncs\"]\n    C --> D[\"DiagnosticsCallback<br/>Stride check (every_n_steps)\"]\n    D --> F{\"Any non-finite metric?\"}\n    F -->|Yes| CR[\"Push Critical: metric_non_finite\"]\n    F -->|No| W[\"Update OnlineWelfordState<br/>loss &amp; grad_norm z-score\"]\n    W --> P[\"Optional DiagnosticsProbeFn<br/>Jacobian / Norm / Grad Lens\"]\n    CR --> S{\"stop_on_critical?\"}\n    P --> R[\"Push snapshot (bounded max_history)\"]\n    S -->|Yes| STOP[\"CallbackAction::StopTraining\"]\n    S -->|No| CONT[\"CallbackAction::Continue\"]\n    R --> CONT",
+  "calls": {
+    "rs": "let cb = DiagnosticsCallback::new(DiagnosticsCallbackConfig { stop_on_critical: true, ..Default::default() });\nlet mut chain = CallbackChain::new(); chain.push(cb);",
+    "py": "hist = synop.framework.HistoryCallback()\nchain = synop.framework.CallbackChain(); chain.push(hist)",
+    "c99": "synop_framework_history_callback_new(&hist);"
+  },
+  "examples": {
+    "rs": "use std::sync::Arc;\nuse synop_framework::{Callback, CallbackAction, CallbackChain, DiagnosticsCallback, DiagnosticsCallbackConfig, MetricMap, TrainEvent};\n\nlet cb = DiagnosticsCallback::new(DiagnosticsCallbackConfig { model_name: \"qwen_grpo\".into(), stop_on_critical: true, ..Default::default() });\nlet mut chain = CallbackChain::new();\nchain.push(Arc::clone(&cb) as Arc<dyn Callback>);\nlet mut m = MetricMap::new(); m.insert(\"loss\", 0.5);\nassert_eq!(chain.emit(TrainEvent::StepEnd { step: 1, metrics: &m })?, CallbackAction::Continue);",
+    "py": "from synop.framework import CallbackChain, HistoryCallback\n\nhist = HistoryCallback()\nchain = CallbackChain()\nchain.push(hist)\nprint(hist.step_history())"
+  },
+  "compare": {
+    "bad_title_en": "Ignoring NaN spikes until loss prints nan for hours",
+    "bad_title_ko": "수 시간 동안 NaN이 출력될 때까지 방치",
+    "good_title_en": "Automated Welford spike detection and clean stop",
+    "good_title_ko": "자동 Welford 스파이크 탐지 및 안전한 중단",
+    "bad_code": "print(f'step {step} loss={loss}')  # never halts training",
+    "good_code": "let cb = DiagnosticsCallback::new(DiagnosticsCallbackConfig { stop_on_critical: true, ..Default::default() });"
+  },
+  "related": [
+    "train-config",
+    "checkpoint-store",
+    "grpo-trainer",
+    "opd-trainer"
+  ]
+}

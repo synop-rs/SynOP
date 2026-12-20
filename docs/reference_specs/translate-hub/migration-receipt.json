@@ -1,0 +1,97 @@
+{
+  "slug": "migration-receipt",
+  "category": "translate-hub",
+  "order": 8,
+  "group_en": "1. Hub Entrypoints & Canonical IR",
+  "group_ko": "1. 중앙 허브 진입점 및 Canonical IR",
+  "name": "HubTranslationReceipt / MigrationReceipt",
+  "kind": "struct",
+  "module": "synop_translate / synop.translate.transpiler",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "N/A (auditable migration artifact bundle)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Auditable artifact bundle returned by hub transpilation: Rust `HubTranslationReceipt` carries `(canonical_model, verification, artifact, weight_plan)` with `to_markdown()`, while Python `MigrationReceipt` adds `weight_remap_script`, `syntax_valid`, `certification`, `live_equivalence`, `mode`, `diff`, and `rewrite_log`.",
+    "ko": "중앙 허브 변환이 반환하는 감사 가능한 산출물 번들입니다. Rust `HubTranslationReceipt`는 `canonical_model`, `verification`, `artifact`, `weight_plan` 및 `to_markdown()`을 담고, Python `MigrationReceipt`는 `weight_remap_script`, `syntax_valid`, `certification`, `live_equivalence`, `mode`, `diff`, `rewrite_log`까지 확장합니다."
+  },
+  "why": {
+    "en": "Emitting code alone leaves teams blind to weight transpositions, purified mutations, custom op gaps, and numerical drift. Returning every artifact and diagnostic in one typed receipt makes migrations reproducible and reviewable in CI.",
+    "ko": "코드만 출력하면 가중치 전치, 정화된 변형, 미지원 커스텀 연산, 수치 오차를 추적할 수 없습니다. 모든 산출물과 진단을 단일 영수증 객체로 반환해 CI에서 재현 및 코드 리뷰가 가능합니다."
+  },
+  "signature": "pub struct HubTranslationReceipt { pub canonical_model: SynopCanonicalModel, pub verification: VerificationReport, pub artifact: EmittedArtifact, pub weight_plan: WeightRemapPlan }",
+  "params": [
+    {
+      "name": "canonical_model",
+      "type": "SynopCanonicalModel",
+      "default": "field",
+      "desc_en": "Post-verification canonical IR snapshot including applied `rewrites`.",
+      "desc_ko": "정화 `rewrites`가 반영된 검증 이후의 Canonical IR 스냅샷입니다."
+    },
+    {
+      "name": "verification",
+      "type": "VerificationReport / dict",
+      "default": "field",
+      "desc_en": "Op coverage percentage, known/custom counts, rewrite counts, and `synop-inspect` findings.",
+      "desc_ko": "연산 커버리지 비율, 표준/커스텀 연산 수, 재작성 횟수, `synop-inspect` 진단 결과입니다."
+    },
+    {
+      "name": "artifact",
+      "type": "EmittedArtifact",
+      "default": "field",
+      "desc_en": "Generated source code, companion `extra_files` (e.g. `config.json`), and emitter `warnings`.",
+      "desc_ko": "생성된 소스 코드, 동반 `extra_files`(예: `config.json`), 이미터 경고 목록입니다."
+    },
+    {
+      "name": "weight_plan",
+      "type": "WeightRemapPlan",
+      "default": "field",
+      "desc_en": "Ordered key/shape/transform entries mapping canonical weights to the target dialect.",
+      "desc_ko": "표준 가중치를 대상 방언 키·형상·변환으로 매핑하는 리매핑 계획입니다."
+    }
+  ],
+  "returns": {
+    "type": "String / dict[str, Any]",
+    "desc_en": "`to_markdown()` renders a concise migration summary; Python `MigrationReceipt` also offers `to_dict()`, `to_json()`, `weight_plan()`, and `canonical_ir()`.",
+    "desc_ko": "`to_markdown()`은 요약 마크다운을 렌더링하며, Python `MigrationReceipt`는 `to_dict()`, `to_json()`, `weight_plan()`, `canonical_ir()`을 추가 제공합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "In TypeScript (`TranslationReceipt`), the FFI JSON payload additionally includes `file_extension` (`\"rs\"` or `\"py\"`), `weight_plan_json`, `weight_remap_script`, `weight_entry_count`, `receipt_markdown`, and `coverage_pct` so web/Node tooling can render diffs and export safetensors remap scripts without Python.",
+    "ko": "TypeScript `TranslationReceipt` 역시 FFI JSON을 통해 `file_extension`, `weight_plan_json`, `weight_remap_script`, `weight_entry_count`, `receipt_markdown`, `coverage_pct`를 직접 제공합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let md: String = receipt.to_markdown();",
+    "py": "print(receipt.to_markdown()); plan = receipt.weight_plan()",
+    "ts": "const receipt: TranslationReceipt = transpileIr(irJson, \"pytorch\");",
+    "cpp": "auto receipt_json = synop::translate::transpile_ir(ir_json, \"pytorch\");",
+    "c99": "synop_translate_transpile_ir(ir_json, \"pytorch\", &out_receipt_json);",
+    "cs": "var receiptJson = SynopTranslationHub.TranspileIr(irJson, \"pytorch\");",
+    "java": "var receiptJson = SynopTranslate.transpileIr(irJson, \"pytorch\");"
+  },
+  "examples": {
+    "rs": "let receipt = SynopTranslationHub::transpile(model, FrameworkDialect::PyTorch)?;\nprintln!(\"{}\", receipt.to_markdown());\nassert!(!receipt.artifact.code.is_empty());",
+    "py": "receipt = st.transpile_code(src, \"jax_flax_linen\", certify_hub=True)\nprint(receipt.to_json())\nprint(receipt.to_markdown())",
+    "ts": "const r = transpileHfConfig(cfgJson, \"huggingface\", \"MiniLlama\");\nconsole.log(r.receipt_markdown, Object.keys(r.extra_files));",
+    "cpp": "auto r = synop::translate::transpile_hf_config(cfg_json, \"huggingface\");",
+    "cs": "var r = SynopTranslationHub.TranspileHfConfig(cfgJson, \"huggingface\");",
+    "java": "var r = SynopTranslate.transpileHfConfig(cfgJson, \"huggingface\");"
+  },
+  "compare": {
+    "bad_title_en": "Returning raw code string loses weight maps and warnings",
+    "bad_title_ko": "단순 코드 문자열만 반환하면 가중치 매핑과 경고가 유실됩니다",
+    "good_title_en": "Receipt bundles code, IR, weight remap script, and audit report",
+    "good_title_ko": "영수증이 코드·IR·가중치 스크립트·감사 리포트를 하나로 묶습니다",
+    "bad_code": "return emitted_code  # caller must guess transposed keys & warnings",
+    "good_code": "return HubTranslationReceipt { canonical_model, verification, artifact, weight_plan }"
+  },
+  "related": [
+    "synop-translation-hub",
+    "verification-report",
+    "weight-remap-plan",
+    "code-emitter",
+    "transpile-code",
+    "weave-all"
+  ]
+}

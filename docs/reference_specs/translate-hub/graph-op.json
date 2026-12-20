@@ -1,0 +1,107 @@
+{
+  "slug": "graph-op",
+  "category": "translate-hub",
+  "order": 5,
+  "group_en": "1. Hub Entrypoints & Canonical IR",
+  "group_ko": "1. 중앙 허브 진입점 및 Canonical IR",
+  "name": "GraphOp",
+  "kind": "enum",
+  "module": "synop_translate::ir",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.fx Node target (20 SSA ops)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "20-variant pure SSA graph operation enum inside `IrNode`, covering layer calls, arithmetic, activations, shape transforms, `CausalMask`, `RandomNormal`, `InPlaceFlagged`, and `CustomOp`.",
+    "ko": "`IrNode`에 담기는 20종 순수 SSA 그래프 연산 열거형으로, 레이어 호출, 산술, 활성화, 형상 변환, `CausalMask`, `RandomNormal`, `InPlaceFlagged`, `CustomOp`을 포함합니다."
+  },
+  "why": {
+    "en": "Separating stateful or impure source idioms (`InPlaceFlagged`, empty-key `RandomNormal`, unpurified `CausalMask` taint) as first-class SSA variants lets `DialectVerifier` purify and audit every node deterministically before emission.",
+    "ko": "비순수 원본 관용구(`InPlaceFlagged`, 빈 키 `RandomNormal`, 미정화 `CausalMask` 오염)를 일급 SSA 변형으로 구분해 두기 때문에, 이미터 실행 전에 `DialectVerifier`가 결정론적으로 정화하고 감사할 수 있습니다."
+  },
+  "signature": "pub enum GraphOp { CallLayer, Add, Sub, Mul, MatMul, Scale, Silu, Gelu, Relu, Tanh, Sigmoid, Softmax, LogSoftmax, Reshape, Transpose, CausalMask, ResidualAdd, RandomNormal, InPlaceFlagged, CustomOp }",
+  "params": [
+    {
+      "name": "CallLayer / ResidualAdd",
+      "type": "variants",
+      "default": "required",
+      "desc_en": "`CallLayer { layer_name }` must resolve to a declared `LayerSpec`; `ResidualAdd` performs pure residual addition.",
+      "desc_ko": "`CallLayer { layer_name }`는 선언된 `LayerSpec`에 존재해야 하며 `ResidualAdd`는 순수 잔차 덧셈입니다."
+    },
+    {
+      "name": "Add / Sub / Mul / MatMul / Scale",
+      "type": "variants",
+      "default": "required",
+      "desc_en": "Arithmetic ops; `MatMul { transpose_b }` and `Scale { factor }` (requires finite `factor`).",
+      "desc_ko": "산술 연산이며 `Scale { factor }`는 유한한 `factor` 값을 요구합니다."
+    },
+    {
+      "name": "Silu / Gelu / Relu / Tanh / Sigmoid / Softmax / LogSoftmax",
+      "type": "variants",
+      "default": "required",
+      "desc_en": "Activations and normalizations; `Softmax { dim }` clears `MaskSafe` (`-inf`) taint back to finite probabilities.",
+      "desc_ko": "활성화/정규화 연산이며 `Softmax { dim }`는 `MaskSafe`(`-inf`) 오염을 유한 확률로 정화합니다."
+    },
+    {
+      "name": "Reshape / Transpose / CausalMask / RandomNormal / InPlaceFlagged / CustomOp",
+      "type": "variants",
+      "default": "required",
+      "desc_en": "Shape ops, `-inf` mask source, Philox/PRNGKey noise node, flagged in-place mutation (`add_`, `relu_`, `+=`), and custom fallback op.",
+      "desc_ko": "형상 변환, `-inf` 마스크 소스, Philox/PRNGKey 난수 노드, 정화 대상 제자리 연산, 사용자 정의 연산입니다."
+    }
+  ],
+  "returns": {
+    "type": "IrNode",
+    "desc_en": "Stored in `IrNode { id, op, inputs, output_shape, output_dtype, mask_safe }`.",
+    "desc_ko": "`IrNode { id, op, inputs, output_shape, output_dtype, mask_safe }` 내부에 저장됩니다."
+  },
+  "errors": [
+    {
+      "code": "inplace_unpurifiable (Critical)",
+      "when_en": "`InPlaceFlagged` carries an unrecognized mutation outside `{add_, +=, sub_, -=, mul_, *=, relu_, silu_, gelu_, tanh_, sigmoid_}`.",
+      "when_ko": "`InPlaceFlagged`의 `original_op`이 정화 가능 8종(`add_`/`+=`, `sub_`/`-=`, `mul_`/`*=`, `relu_`, `silu_`, `gelu_`, `tanh_`, `sigmoid_`) 외일 때 발생합니다."
+    },
+    {
+      "code": "mask_safe_mul_hazard (Warn)",
+      "when_en": "`Mul` or `MatMul` consumes an unpurified `MaskSafe` (`-inf`) tensor (`0 * -inf = NaN` risk).",
+      "when_ko": "정화되지 않은 `MaskSafe`(`-inf`) 텐서를 `Mul` 또는 `MatMul`이 소비할 때 경고합니다."
+    }
+  ],
+  "internals": {
+    "en": "`DialectVerifier` enforces strict def-before-use acyclic SSA ordering across `model.nodes`: every string in `node.inputs` must already appear in `defined_values` (populated from `model.inputs` and strictly earlier nodes), preventing dangling references and self-cycles.",
+    "ko": "`DialectVerifier`는 `model.nodes` 전반에서 정의-후-사용(def-before-use) 비순환 SSA 순서를 강제합니다. `node.inputs`의 모든 값은 `model.inputs` 또는 이전 노드 ID에 먼저 등록되어 있어야 합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "model.add_node(IrNode::new(\"probs\", GraphOp::Softmax { dim: -1 }, vec![\"masked_scores\".into()]));",
+    "py": "# Lowered automatically by synop.translate.ast_ingest or ingest_hf_config_json",
+    "ts": "const ir = JSON.parse(ingestHfConfigJson(cfgJson)); // ir.nodes[i].op",
+    "cpp": "// Serialized inside SynopCanonicalModel JSON `nodes` array",
+    "c99": "synop_translate_purify_and_verify(ir_json, &out_report);",
+    "cs": "SynopTranslationHub.PurifyAndVerify(irJson);",
+    "java": "SynopTranslate.purifyAndVerify(irJson);"
+  },
+  "examples": {
+    "rs": "use synop_translate::{GraphOp, IrNode};\nlet n1 = IrNode::new(\"h1\", GraphOp::InPlaceFlagged { original_op: \"relu_\".into() }, vec![\"x\".into()]);\nlet n2 = IrNode::new(\"eps\", GraphOp::RandomNormal { prng_key: String::new(), shape: vec![1, 16] }, vec![]);",
+    "py": "import json, synop.translate as st\nrep = st.purify_and_verify_json(ir_json)\nprint(rep[\"rewrites\"])",
+    "ts": "import { purifyAndVerify } from \"synop\";\nconst rep = purifyAndVerify(irJson);\nconsole.log(rep.rewrites_applied);",
+    "cpp": "#include \"synop/translate.hpp\"\nauto rep = synop::translate::purify_and_verify(ir_json);",
+    "cs": "using SynOP.Translate;\nvar rep = SynopTranslationHub.PurifyAndVerify(irJson);",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar rep = SynopTranslate.purifyAndVerify(irJson);"
+  },
+  "compare": {
+    "bad_title_en": "In-place mutation breaks JAX tracing and autograd versions",
+    "bad_title_ko": "제자리(in-place) 변경은 JAX 추적과 자동미분 버전을 깨뜨립니다",
+    "good_title_en": "InPlaceFlagged is rewritten to pure SSA node with audit record",
+    "good_title_ko": "InPlaceFlagged를 감사 로그가 남는 순수 SSA 노드로 변환합니다",
+    "bad_code": "x.relu_()  # mutates storage in place",
+    "good_code": "GraphOp::InPlaceFlagged { original_op: \"relu_\".into() } // -> GraphOp::Relu"
+  },
+  "related": [
+    "synop-canonical-model",
+    "layer-kind",
+    "dialect-verifier",
+    "verification-report",
+    "hub-oracle"
+  ]
+}

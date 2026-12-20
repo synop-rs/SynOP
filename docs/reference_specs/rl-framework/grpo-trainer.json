@@ -1,0 +1,126 @@
+{
+  "slug": "grpo-trainer",
+  "category": "rl-framework",
+  "order": 9,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "GrpoTrainer / GrpoConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::llm",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "trl.GRPOTrainer",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Online critic-free group-relative RLVR trainer supporting `StandardGrpo`, `DrGrpo`, and `Rloo`, asymmetric DAPO Clip-Higher (`clip_low`, `clip_high`), Schulman KL (`K1`/`K2`/`K3`), checkpointing, and `WeightSyncPort`.",
+    "ko": "크리틱 없이 그룹 상대 어드밴티지를 사용하는 온라인 RLVR 학습기입니다. `StandardGrpo`, `DrGrpo`, `Rloo`, 비대칭 DAPO Clip-Higher(`clip_low`, `clip_high`), Schulman KL(`K1`/`K2`/`K3`), 체크포인트, `WeightSyncPort`를 지원합니다."
+  },
+  "why": {
+    "en": "Primary post-training trainer for verifiable math, code, and tool-use rewards. Dropping the critic network halves VRAM while group-relative baselines stay stable across variable-length reasoning chains.",
+    "ko": "검증 가능한 수학·코드·툴 사용 보상 학습의 기본 사후학습기입니다. 크리틱 네트워크를 제거해 VRAM을 절반으로 줄이며 긴 추론 체인에서도 안정적입니다."
+  },
+  "signature": "pub struct GrpoConfig { pub train: TrainConfig, pub group_size: usize, pub ppo_epochs: usize, pub clip_low: f64, pub clip_high: f64, pub kl_beta: f64, pub kl_estimator: KlEstimator, pub advantage_kind: GrpoAdvantageKind }\npub fn GrpoTrainer::train_step(&mut self, prompts: &[RolloutPrompt]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "train",
+      "type": "TrainConfig",
+      "default": "TrainConfig::default()",
+      "desc_en": "Shared LR, `max_grad_norm`, `seed`, `checkpoint_every`, and `weight_sync_every`.",
+      "desc_ko": "공통 학습률·클리핑·시드·체크포인트·가중치 동기화 설정입니다."
+    },
+    {
+      "name": "group_size",
+      "type": "usize",
+      "default": "4",
+      "desc_en": "Completions sampled per prompt (`K`, typically `8..16` for RLVR).",
+      "desc_ko": "프롬프트당 샘플링할 응답 수 `K`입니다(RLVR 권장 `8..16`)."
+    },
+    {
+      "name": "ppo_epochs",
+      "type": "usize",
+      "default": "1",
+      "desc_en": "Clipped surrogate passes over the same rollout batch.",
+      "desc_ko": "동일 롤아웃 배치에 대한 클리핑 서러게이트 반복 횟수입니다."
+    },
+    {
+      "name": "clip_low / clip_high",
+      "type": "f64",
+      "default": "0.2 / 0.2",
+      "desc_en": "Asymmetric clipping bounds; set `clip_high = 0.28` for DAPO Clip-Higher.",
+      "desc_ko": "비대칭 클리핑 범위입니다(DAPO Clip-Higher는 `clip_high = 0.28`)."
+    },
+    {
+      "name": "kl_beta",
+      "type": "f64",
+      "default": "0.04",
+      "desc_en": "Reference KL penalty weight (`0.0..0.04`).",
+      "desc_ko": "기준 정책 KL 페널티 가중치입니다(`0.0..0.04`)."
+    },
+    {
+      "name": "kl_estimator",
+      "type": "KlEstimator",
+      "default": "K3",
+      "desc_en": "`K1`, `K2`, or non-negative `K3` estimator.",
+      "desc_ko": "`K1`, `K2` 또는 비음수 `K3` 추정기입니다."
+    },
+    {
+      "name": "advantage_kind",
+      "type": "GrpoAdvantageKind",
+      "default": "StandardGrpo",
+      "desc_en": "`StandardGrpo`, `DrGrpo`, or `Rloo`.",
+      "desc_ko": "`StandardGrpo`, `DrGrpo`, `Rloo` 중 하나입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `rollout/reward_mean`, `rollout/sample_count`, `grpo/loss`, `grpo/kl`, `grpo/clip_fraction`, `grpo/reward_mean`, `train/grad_norm`, and optional `train/stop_requested`.",
+    "desc_ko": "반환 지표: `rollout/reward_mean`, `rollout/sample_count`, `grpo/loss`, `grpo/kl`, `grpo/clip_fraction`, `grpo/reward_mean`, `train/grad_norm` 및 선택적 `train/stop_requested`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`group_size == 0`, `ppo_epochs == 0`, or invalid `TrainConfig`.",
+      "when_ko": "`group_size == 0`, `ppo_epochs == 0`, 또는 `TrainConfig` 오류 시 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `prompts` slice or rollout backend returned 0 samples.",
+      "when_ko": "`prompts`가 비었거나 롤아웃 백엔드가 0개 샘플을 반환할 때 발생합니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "Reward outcome count differs from sample count.",
+      "when_ko": "보상 개수와 샘플 개수가 불일치할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Runs `rollout.generate(prompts, group_size)` -> `reward_fn.score(&samples)` -> optional `ref_policy.ref_log_probs` -> group advantage computation -> `ppo_epochs` calls to `grpo_loss` and `policy.apply_step` -> emits `TrainEvent::RolloutEnd` and `StepEnd` -> optional `CheckpointPort::save` and `WeightSyncPort::sync_weights`. Also provides `train_prompt_batches` for multi-step loops.",
+    "ko": "`rollout.generate` -> `reward_fn.score` -> 선택적 `ref_policy.ref_log_probs` -> 그룹 어드밴티지 계산 -> `ppo_epochs`회 `grpo_loss` 및 `policy.apply_step` -> `RolloutEnd`/`StepEnd` 이벤트 발행 -> 선택적 체크포인트 및 가중치 동기화 순으로 실행됩니다. 다중 스텝용 `train_prompt_batches`도 제공합니다."
+  },
+  "formula": "\\mathcal{L}_{\\text{GRPO}}(\\theta) = -\\frac{1}{N}\\sum_{t=1}^{N} \\min\\!\\left(\\rho_t A_t,\\; \\mathrm{clip}(\\rho_t, 1-\\epsilon_{\\text{low}}, 1+\\epsilon_{\\text{high}}) A_t\\right) + \\beta_{\\text{KL}}\\, \\widehat{D}_{\\text{KL}}^{\\text{K3}}(\\pi_\\theta, \\pi_{\\text{ref}})",
+  "diagram": "sequenceDiagram\n    autonumber\n    participant P as PolicyBackend\n    participant R as RolloutBackend\n    participant RW as RewardFn\n    participant C as Advantage & KL Core\n    participant WS as WeightSyncPort\n    P->>R: generate(prompts, group_size=K)\n    R-->>C: RolloutSample[K] (old_log_probs)\n    R->>RW: score(samples)\n    RW-->>C: RewardOutcome[K]\n    P->>C: compute_log_probs + optional ref_log_probs\n    C->>P: apply_step(clipped surrogate + K3 KL grads)\n    P-->>WS: sync_weights(generation, snapshot_params)",
+  "calls": {
+    "rs": "let mut trainer = GrpoTrainer::new(cfg, policy, rollout, reward)?.with_ref_policy(ref_pol);\nlet s = trainer.train_step(&prompts)?;",
+    "py": "trainer = synop.rl.GrpoTrainer(policy, rollout, reward_fn, group_size=8, clip_low=0.2, clip_high=0.28, advantage_kind='dr_grpo')\ns = trainer.step(prompts)",
+    "ts": "using trainer = new GrpoTrainer(callbacks, { groupSize: 4, ppoEpochs: 2, klBeta: 0.04, klKind: 'k3' });\nconst s = trainer.step(prompts);",
+    "c99": "synop_rl_grpo_trainer_new(&cfg, ... , &h);\nsynop_rl_grpo_trainer_step(h, prompts, n, &summary);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{GrpoAdvantageKind, GrpoConfig, GrpoTrainer, KlEstimator};\n\nlet cfg = GrpoConfig { group_size: 8, clip_low: 0.2, clip_high: 0.28, kl_beta: 0.01, kl_estimator: KlEstimator::K3, advantage_kind: GrpoAdvantageKind::DrGrpo, ..Default::default() };\nlet mut trainer = GrpoTrainer::new(cfg, policy, rollout, reward)?.with_weight_sync(sync_port);\nlet summary = trainer.train_step(&prompts)?;",
+    "py": "from synop import rl\n\ntrainer = rl.GrpoTrainer(policy, rollout, reward_fn=verifier, use_cached_ref=True, group_size=4, clip_low=0.2, clip_high=0.28, kl_beta=0.01, advantage_kind='dr_grpo')\nsummary = trainer.step([{'prompt_id': 1, 'token_ids': [1, 2, 3]}])\nprint(summary['metrics']['grpo/reward_mean'])",
+    "ts": "import { GrpoTrainer } from '@synop/core';\n\nusing trainer = new GrpoTrainer(callbacks, { groupSize: 4, clipLow: 0.2, clipHigh: 0.28, advantageKind: 'dr_grpo' });\nconst summary = trainer.step([{ promptId: 1, tokenIds: [1, 2, 3] }]);"
+  },
+  "compare": {
+    "bad_title_en": "Symmetric clipping with 1/std bias on long CoT",
+    "bad_title_ko": "긴 추론에서 대칭 클리핑 및 1/std 편향 사용",
+    "good_title_en": "Dr.GRPO + DAPO Clip-Higher + non-negative K3 KL",
+    "good_title_ko": "Dr.GRPO + DAPO Clip-Higher + 비음수 K3 KL",
+    "bad_code": "GrpoConfig { clip_low: 0.2, clip_high: 0.2, advantage_kind: StandardGrpo, ..Default::default() }",
+    "good_code": "GrpoConfig { clip_low: 0.2, clip_high: 0.28, advantage_kind: DrGrpo, kl_estimator: K3, ..Default::default() }"
+  },
+  "related": [
+    "advantage-estimators",
+    "kl-divergence-losses",
+    "ppo-trainer",
+    "opd-trainer"
+  ]
+}

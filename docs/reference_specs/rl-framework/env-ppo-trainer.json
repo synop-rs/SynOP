@@ -1,0 +1,113 @@
+{
+  "slug": "env-ppo-trainer",
+  "category": "rl-framework",
+  "order": 25,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "EnvPpoTrainer / EnvPpoConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::control",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "stable_baselines3.PPO",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "On-policy vectorized environment PPO trainer binding `ControlActorCritic` and `VecEnv` (`SyncVecEnv`) with per-env `GaeEstimator` bootstrapping across discrete or continuous control.",
+    "ko": "`ControlActorCritic`과 `VecEnv`(`SyncVecEnv`)를 결합해 이산/연속 제어 환경에서 환경별 `GaeEstimator` 부트스트래핑을 수행하는 온폴리시 벡터 환경 PPO 학습기입니다."
+  },
+  "why": {
+    "en": "Drives Gymnasium, MuJoCo, IsaacLab, Unity ML-Agents, UE5, or Android JNI simulators through one Rust PPO core.",
+    "ko": "Gymnasium, MuJoCo, IsaacLab, Unity ML-Agents, UE5, Android JNI 시뮬레이터를 단일 Rust PPO 코어로 구동합니다."
+  },
+  "signature": "pub struct EnvPpoConfig { pub train: TrainConfig, pub rollout_steps: usize, pub ppo_epochs: usize, pub gamma: f64, pub gae_lambda: f64, pub clip_range: f64, pub vf_coef: f64, pub entropy_coef: f64 }\npub fn EnvPpoTrainer::train_step(&mut self) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "rollout_steps",
+      "type": "usize",
+      "default": "32",
+      "desc_en": "Horizon steps collected per environment before each update.",
+      "desc_ko": "갱신 전 각 환경에서 수집하는 롤아웃 스텝 수입니다."
+    },
+    {
+      "name": "ppo_epochs",
+      "type": "usize",
+      "default": "4",
+      "desc_en": "Clipped PPO update passes over `rollout_steps * num_envs` transitions.",
+      "desc_ko": "`rollout_steps * num_envs` 전이에 대한 PPO 갱신 에포크 수입니다."
+    },
+    {
+      "name": "gamma",
+      "type": "f64",
+      "default": "0.99",
+      "desc_en": "Discount factor for per-env GAE.",
+      "desc_ko": "환경별 GAE 감쇠율입니다."
+    },
+    {
+      "name": "gae_lambda",
+      "type": "f64",
+      "default": "0.95",
+      "desc_en": "GAE trace decay coefficient.",
+      "desc_ko": "GAE 트레이스 감쇠 계수입니다."
+    },
+    {
+      "name": "clip_range",
+      "type": "f64",
+      "default": "0.2",
+      "desc_en": "PPO ratio clipping bound.",
+      "desc_ko": "PPO 비율 클리핑 범위입니다."
+    },
+    {
+      "name": "vf_coef / entropy_coef",
+      "type": "f64",
+      "default": "0.5 / 0.01",
+      "desc_en": "Value MSE coefficient and entropy bonus weight.",
+      "desc_ko": "가치 MSE 계수와 엔트로피 보너스 가중치입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `env_ppo/loss`, `env_ppo/value_loss`, `env_ppo/clip_fraction`, `env_ppo/mean_step_reward`, `env_ppo/episodes_completed`, `env_ppo/env_steps_total`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `env_ppo/loss`, `env_ppo/value_loss`, `env_ppo/clip_fraction`, `env_ppo/mean_step_reward`, `env_ppo/episodes_completed`, `env_ppo/env_steps_total`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`rollout_steps == 0`, `ppo_epochs == 0`, or invalid `TrainConfig`.",
+      "when_ko": "`rollout_steps`/`ppo_epochs`가 0이거나 `TrainConfig` 오류 시 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::NumericalError",
+      "when_en": "Non-finite reward from `VecEnv::step_all`.",
+      "when_ko": "`VecEnv::step_all`이 비유한 보상을 반환할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Resets all environments with `config.train.seed` in `new()`. Each `train_step` rolls out `horizon * num_envs` transitions, computes per-env GAE with terminal bootstrapping, and runs `ppo_epochs` updates invoking `ppo_clip_loss` and `agent.update`.",
+    "ko": "`new()`에서 `config.train.seed`로 모든 환경을 초기화합니다. 각 `train_step`은 `horizon * num_envs` 전이를 수집하고 환경별 GAE 부트스트래핑을 계산한 뒤 `ppo_epochs`회 `ppo_clip_loss`와 `agent.update`를 호출합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = EnvPpoTrainer::new(EnvPpoConfig::default(), agent, vec_env)?;\nlet s = trainer.train_step()?;",
+    "py": "trainer = synop.rl.EnvPpoTrainer(agent, env_fn, num_envs=4, rollout_steps=32, ppo_epochs=4)",
+    "ts": "using trainer = new EnvPpoTrainer(callbacks, { numEnvs: 4, obsDim: 8, actionDim: 2, rolloutSteps: 32 });",
+    "c99": "synop_rl_env_ppo_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{EnvPpoConfig, EnvPpoTrainer, SyncVecEnv};\n\nlet env = SyncVecEnv::new(envs)?;\nlet mut trainer = EnvPpoTrainer::new(EnvPpoConfig { rollout_steps: 64, ppo_epochs: 4, ..Default::default() }, agent, env)?;\nlet summary = trainer.train_step()?;",
+    "cpp": "#include \"synop/rl_trainers.hpp\"\nauto cfg = synop::rl::default_env_ppo_config();\ncfg.num_envs = 4; cfg.obs_dim = 8; cfg.action_dim = 2; cfg.rollout_steps = 32;"
+  },
+  "compare": {
+    "bad_title_en": "Mixing multiple environments into one flat GAE pass",
+    "bad_title_ko": "여러 환경 궤적을 하나의 평면 GAE로 혼합",
+    "good_title_en": "Per-environment trajectory GAE with done masks",
+    "good_title_ko": "done 마스크를 적용한 환경별 독립 GAE",
+    "bad_code": "// Single GAE buffer leaks reward across env boundaries",
+    "good_code": "let mut trainer = EnvPpoTrainer::new(EnvPpoConfig::default(), agent, sync_vec_env)?;"
+  },
+  "related": [
+    "ppo-trainer",
+    "sac-trainer",
+    "dqn-trainer",
+    "advantage-estimators"
+  ]
+}

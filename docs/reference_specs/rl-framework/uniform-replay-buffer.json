@@ -1,0 +1,91 @@
+{
+  "slug": "uniform-replay-buffer",
+  "category": "rl-framework",
+  "order": 5,
+  "group_en": "1. Training Framework & Replay Buffers",
+  "group_ko": "1. 학습 프레임워크 및 리플레이 버퍼",
+  "name": "UniformReplayBuffer / ReplayBuffer",
+  "kind": "struct",
+  "module": "synop_framework::rl::spi",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "stable_baselines3.common.buffers.ReplayBuffer",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Fixed-capacity deterministic ring-buffer replay memory implementing the `ReplayBuffer` SPI with uniform `SplitMix64` sampling and unit importance weights.",
+    "ko": "`ReplayBuffer` SPI를 구현하는 고정 용량 결정론적 링 버퍼로, `SplitMix64` 균등 샘플링과 단위 중요도 가중치(`1.0`)를 제공합니다."
+  },
+  "why": {
+    "en": "Off-policy trainers (`SacTrainer`, `DqnTrainer`, `DreamerTrainer`) accept any `ReplayBuffer` implementation. `UniformReplayBuffer` provides reproducible zero-dependency baseline replay without external PRNG crates.",
+    "ko": "오프폴리시 학습기(`SacTrainer`, `DqnTrainer`, `DreamerTrainer`)는 어떤 `ReplayBuffer` 구현도 받을 수 있으며, `UniformReplayBuffer`는 외부 난수 크레이트 없이 재현 가능한 기본 리플레이를 제공합니다."
+  },
+  "signature": "pub fn UniformReplayBuffer::new(capacity: usize, seed: u64) -> FrameworkResult<Self>\npub trait ReplayBuffer: Send + Sync { fn capacity(&self) -> usize; fn len(&self) -> usize; fn push(&mut self, transition: EnvTransition); fn sample(&mut self, batch_size: usize) -> FrameworkResult<ReplayBatch>; fn update_priorities(&mut self, indices: &[usize], td_errors: &[f32]) -> FrameworkResult<()>; }",
+  "params": [
+    {
+      "name": "capacity",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Maximum number of retained `EnvTransition` records (must be `>= 1`).",
+      "desc_ko": "보관 가능한 최대 `EnvTransition` 개수입니다(`>= 1`)."
+    },
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Seed for the internal deterministic `SplitMix64` PRNG.",
+      "desc_ko": "내부 결정론적 `SplitMix64` PRNG 시드입니다."
+    },
+    {
+      "name": "batch_size",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of transitions sampled with replacement per `sample()` call.",
+      "desc_ko": "`sample()` 호출당 복원 추출할 전이 개수입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<ReplayBatch>",
+    "desc_en": "`ReplayBatch { indices, transitions, weights }` with `weights` filled with `1.0f32`.",
+    "desc_ko": "`weights`가 모두 `1.0f32`로 채워진 `ReplayBatch { indices, transitions, weights }`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "Returned by `new()` when `capacity == 0`.",
+      "when_ko": "`capacity == 0`으로 `new()` 호출 시 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Returned by `sample()` when buffer is empty or `batch_size == 0`.",
+      "when_ko": "버퍼가 비어 있거나 `batch_size == 0`일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Storage pre-allocates up to `capacity.min(1024)` and grows up to `capacity`, then overwrites oldest entries in FIFO ring order (`cursor = (cursor + 1) % capacity`). `update_priorities` is a no-op returning `Ok(())` so trainers can call it uniformly.",
+    "ko": "저장소는 `capacity.min(1024)`만 초기 예약한 뒤 `capacity`까지 확장하며, 가득 차면 FIFO 링 순서(`cursor = (cursor + 1) % capacity`)로 오래된 항목을 덮어씁니다. `update_priorities`는 `Ok(())`를 반환하는 no-op입니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut buf = UniformReplayBuffer::new(10_000, 42)?;\nlet batch = buf.sample(64)?;",
+    "py": "buf = synop.rl.UniformReplayBuffer(10_000, seed=42)\nbatch = buf.sample(64)",
+    "c99": "synop_rl_uniform_replay_new(10000, 42, &buf);\nsynop_rl_uniform_replay_sample(buf, 64, &batch);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{ReplayBuffer, UniformReplayBuffer};\n\nlet mut buf = UniformReplayBuffer::new(1024, 7)?;\nbuf.push(transition);\nlet batch = buf.sample(32)?;\nassert_eq!(batch.weights.len(), 32);",
+    "py": "from synop.rl import UniformReplayBuffer\n\nbuf = UniformReplayBuffer(1024, seed=7)\nbuf.push([0.0, 1.0], [0.5], 1.0, [0.1, 0.9], False, False)\nbatch = buf.sample(1)\nprint(batch['weights'])"
+  },
+  "compare": {
+    "bad_title_en": "Unbounded Python list growing until OOM",
+    "bad_title_ko": "무제한 리스트 누적으로 인한 OOM",
+    "good_title_en": "Fixed-capacity deterministic ring buffer",
+    "good_title_ko": "고정 용량 결정론적 링 버퍼",
+    "bad_code": "replay = []; replay.append(tr)  # unbounded RAM leak",
+    "good_code": "let mut replay = UniformReplayBuffer::new(50_000, 42)?;"
+  },
+  "related": [
+    "prioritized-replay-buffer",
+    "sac-trainer",
+    "dqn-trainer",
+    "dreamer-trainer"
+  ]
+}

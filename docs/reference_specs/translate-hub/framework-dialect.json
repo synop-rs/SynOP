@@ -1,0 +1,81 @@
+{
+  "slug": "framework-dialect",
+  "category": "translate-hub",
+  "order": 2,
+  "group_en": "1. Hub Entrypoints & Canonical IR",
+  "group_ko": "1. 중앙 허브 진입점 및 Canonical IR",
+  "name": "FrameworkDialect",
+  "kind": "enum",
+  "module": "synop_translate::ir",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "N/A (7-dialect hub taxonomy)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Closed enum naming the 7 ML framework dialects orbiting the SynOP Central Hub: `SynopRust`, `SynopPython`, `PyTorch`, `HuggingFace`, `JaxFlaxLinen`, `JaxFlaxNnx`, and `JaxPure`.",
+    "ko": "SynOP 중앙 허브 주위의 7개 ML 프레임워크 방언(`SynopRust`, `SynopPython`, `PyTorch`, `HuggingFace`, `JaxFlaxLinen`, `JaxFlaxNnx`, `JaxPure`)을 정의하는 열거형입니다."
+  },
+  "why": {
+    "en": "Every emitter branch, weight-layout rule, `RewriteRegistry` preamble, and FFI parser dispatches exhaustively over `FrameworkDialect`. String aliases such as `\"torch\"`, `\"hf\"`, `\"flax\"`, and `\"nnx\"` are normalized once via `FrameworkDialect::parse`.",
+    "ko": "모든 이미터 분기, 가중치 레이아웃 규칙, `RewriteRegistry` 프리앰블, FFI 파서가 `FrameworkDialect`에 대해 완전 매칭됩니다. `\"torch\"`, `\"hf\"`, `\"flax\"`, `\"nnx\"` 같은 별칭은 `FrameworkDialect::parse`에서 한 번만 정규화합니다."
+  },
+  "signature": "pub enum FrameworkDialect { SynopRust, SynopPython, PyTorch, HuggingFace, JaxFlaxLinen, JaxFlaxNnx, JaxPure }",
+  "params": [
+    {
+      "name": "raw",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Case-insensitive dialect string accepted by `parse`: `synop`/`synop_rust`/`rust`, `synop_python`/`synop_py`, `pytorch`/`torch`/`pt`, `huggingface`/`hf`/`transformers`, `jax`/`flax`/`flax_linen`/`jax_flax`/`jax_flax_linen`/`linen`, `flax_nnx`/`nnx`/`jax_flax_nnx`, `jax_pure`/`pure_jax`.",
+      "desc_ko": "`parse`가 허용하는 대소문자 무관 방언 문자열 및 별칭입니다."
+    }
+  ],
+  "returns": {
+    "type": "TranslateResult<FrameworkDialect> / &'static str",
+    "desc_en": "`parse` returns the canonical enum variant; `as_str` returns the canonical lowercase wire tag (`synop_rust`, `synop_python`, `pytorch`, `huggingface`, `jax_flax_linen`, `jax_flax_nnx`, `jax_pure`).",
+    "desc_ko": "`parse`는 정규 열거형 변형을 반환하며, `as_str`은 소문자 표준 식별자(`synop_rust`~`jax_pure`)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::UnsupportedDialect",
+      "when_en": "`raw` does not match any of the 7 dialects or their documented aliases.",
+      "when_ko": "`raw`가 7개 방언 및 등록된 별칭과 일치하지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Derives `Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord`, so dialects serve directly as keys in deterministic `BTreeMap` bundles returned by `CodeEmitter::emit_all` and `SynopTranslationHub::weave_all`. Discovery functions (`supported_dialects` / `ALL_TARGET_DIALECTS`) expose all 7 canonical tags in fixed order.",
+    "ko": "`Ord`와 `Hash`를 구현해 `CodeEmitter::emit_all`과 `SynopTranslationHub::weave_all`이 결정론적 `BTreeMap` 키로 직접 사용합니다. `supported_dialects` 및 `ALL_TARGET_DIALECTS`는 7개 표준 태그를 고정 순서로 반환합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let d = FrameworkDialect::parse(\"nnx\")?; // JaxFlaxNnx",
+    "py": "dialects = synop.translate.supported_dialects()",
+    "ts": "const dialects: string[] = supportedDialects();",
+    "cpp": "auto json = synop::translate::supported_dialects_json();",
+    "c99": "synop_translate_supported_dialects_json(&out_json);",
+    "cs": "var res = SynopTranslationHub.SupportedDialectsJson();",
+    "java": "var res = SynopTranslate.supportedDialectsJson();"
+  },
+  "examples": {
+    "rs": "use synop_translate::{ALL_TARGET_DIALECTS, FrameworkDialect};\nassert_eq!(ALL_TARGET_DIALECTS.len(), 7);\nassert_eq!(FrameworkDialect::parse(\"transformers\")?, FrameworkDialect::HuggingFace);",
+    "py": "import synop.translate as st\nassert len(st.supported_dialects()) == 7\nassert \"jax_flax_nnx\" in st.supported_dialects()",
+    "ts": "import { supportedDialects, type FrameworkDialectName } from \"synop\";\nconst target: FrameworkDialectName = \"jax_flax_linen\";\nconsole.log(supportedDialects().includes(target));",
+    "cpp": "#include \"synop/translate.hpp\"\nauto d = synop::translate::supported_dialects_json();",
+    "cs": "using SynOP.Translate;\nvar d = SynopTranslationHub.SupportedDialectsJson();",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar d = SynopTranslate.supportedDialectsJson();"
+  },
+  "compare": {
+    "bad_title_en": "Ad-hoc string comparisons drift across languages",
+    "bad_title_ko": "임의 문자열 비교는 언어 간 불일치를 유발합니다",
+    "good_title_en": "Single Rust parser normalizes aliases to 7 canonical tags",
+    "good_title_ko": "단일 Rust 파서가 별칭을 7개 표준 태그로 정규화합니다",
+    "bad_code": "if target in (\"jax\", \"flax\"): ...",
+    "good_code": "let target = FrameworkDialect::parse(raw)?;"
+  },
+  "related": [
+    "synop-translation-hub",
+    "code-emitter",
+    "rewrite-registry",
+    "weave-all",
+    "translate-ffi-6lang"
+  ]
+}

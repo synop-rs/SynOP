@@ -1,0 +1,88 @@
+{
+  "slug": "weave-all",
+  "category": "translate-hub",
+  "order": 7,
+  "group_en": "1. Hub Entrypoints & Canonical IR",
+  "group_ko": "1. 중앙 허브 진입점 및 Canonical IR",
+  "name": "weave_all",
+  "kind": "function",
+  "module": "synop_translate / synop.translate",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "N/A (single-verify 7-target fan-out)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Purifies and verifies a `SynopCanonicalModel` exactly once at the SynOP hub and simultaneously emits code plus `WeightRemapPlan` bundles for all 7 target dialects.",
+    "ko": "`SynopCanonicalModel`을 중앙 허브에서 정확히 1회 정화·검증한 뒤, 7개 모든 대상 방언의 코드와 `WeightRemapPlan`을 동시에 생성하는 팬아웃 연산입니다."
+  },
+  "why": {
+    "en": "When publishing a model card or SDK across Rust, SynOP Python, PyTorch, HuggingFace, Flax Linen, Flax NNX, and Pure JAX, `weave_all` guarantees every target comes from the exact same verified SSA snapshot with synchronized parameter plans.",
+    "ko": "Rust·SynOP Python·PyTorch·HuggingFace·Flax Linen·Flax NNX·Pure JAX로 동시에 배포할 때, 모든 산출물이 동일한 검증 스냅샷과 동기화된 가중치 플랜에서 나오도록 보장합니다."
+  },
+  "signature": "pub fn weave_all(mut model: SynopCanonicalModel) -> TranslateResult<(SynopCanonicalModel, VerificationReport, BTreeMap<FrameworkDialect, (EmittedArtifact, WeightRemapPlan)>)>",
+  "params": [
+    {
+      "name": "model / ir_json",
+      "type": "SynopCanonicalModel / &str",
+      "default": "required",
+      "desc_en": "Canonical model IR (or RFC 8259 JSON string in FFI/Python/TS).",
+      "desc_ko": "Canonical IR 모델(FFI·Python·TS에서는 RFC 8259 JSON 문자열)입니다."
+    },
+    {
+      "name": "is_hf_config",
+      "type": "bool (Python only)",
+      "default": "False",
+      "desc_en": "In `weave_all_targets`, treats input as HuggingFace `config.json` instead of Python source.",
+      "desc_ko": "Python `weave_all_targets`에서 입력을 Python 소스 대신 HuggingFace `config.json`으로 해석합니다."
+    }
+  ],
+  "returns": {
+    "type": "WeaveAllReport / dict[str, MigrationReceipt]",
+    "desc_en": "Deterministic map keyed by all 7 canonical dialect names (`synop_rust`..`jax_pure`), paired with the shared `VerificationReport` and verified canonical IR JSON.",
+    "desc_ko": "7개 표준 방언 이름(`synop_rust`~`jax_pure`)을 키로 하는 산출물 맵과 공통 `VerificationReport`, 검증된 Canonical IR JSON을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::VerificationFailed",
+      "when_en": "Any critical finding blocks the single shared verification gate before fan-out begins.",
+      "when_ko": "팬아웃 전 공통 검증 게이트에서 치명 오류가 발견되면 전체 생성이 중단됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Calls `DialectVerifier::purify_and_verify(&mut model)` once, then `CodeEmitter::emit_all(&model)` over `ALL_TARGET_DIALECTS`, then `build_remap_plan(&model, dialect)` per emitted target.",
+    "ko": "`DialectVerifier::purify_and_verify`를 1회 실행한 뒤, `ALL_TARGET_DIALECTS`에 대해 `CodeEmitter::emit_all`과 방언별 `build_remap_plan`을 수행합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let (verified, ver, all7) = SynopTranslationHub::weave_all(model)?;",
+    "py": "receipts = synop.translate.weave_all_targets(cfg_json, is_hf_config=True)",
+    "ts": "const bundle = weaveAll(irJson); // bundle.targets[dialect]",
+    "cpp": "auto json = synop::translate::weave_all(ir_json);",
+    "c99": "synop_translate_weave_all(ir_json, &out_woven_json);",
+    "cs": "var res = SynopTranslationHub.WeaveAll(irJson);",
+    "java": "var res = SynopTranslate.weaveAll(irJson);"
+  },
+  "examples": {
+    "rs": "use synop_translate::{ingest_hf_config_json, SynopTranslationHub};\nlet model = ingest_hf_config_json(cfg_json, Some(\"TinyLlama\"))?;\nlet (_m, ver, all) = SynopTranslationHub::weave_all(model)?;\nassert!(ver.passed && all.len() == 7);",
+    "py": "import synop.translate as st\nbundle = st.weave_all_targets(cfg_json, is_hf_config=True)\nassert len(bundle) == 7 and bundle[\"jax_flax_linen\"].syntax_valid",
+    "ts": "import { weaveAll } from \"synop\";\nconst woven = weaveAll(irJson);\nconsole.log(Object.keys(woven.targets));",
+    "cpp": "#include \"synop/translate.hpp\"\nauto woven = synop::translate::weave_all(ir_json);",
+    "cs": "using SynOP.Translate;\nvar woven = SynopTranslationHub.WeaveAll(irJson);",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar woven = SynopTranslate.weaveAll(irJson);"
+  },
+  "compare": {
+    "bad_title_en": "Looping separate unverified conversions risks divergent weights",
+    "bad_title_ko": "개별 변환을 반복하면 방언 간 가중치/IR 스냅샷이 어긋날 수 있습니다",
+    "good_title_en": "Single verification pass fans out to all 7 synchronized artifacts",
+    "good_title_ko": "단일 검증 패스에서 동기화된 7개 방언 산출물을 일괄 생성합니다",
+    "bad_code": "for d in dialects: results[d] = custom_convert(raw_src, d)",
+    "good_code": "let (_verified, ver, all) = SynopTranslationHub::weave_all(model)?;"
+  },
+  "related": [
+    "synop-translation-hub",
+    "framework-dialect",
+    "code-emitter",
+    "weight-remap-plan",
+    "migration-receipt"
+  ]
+}

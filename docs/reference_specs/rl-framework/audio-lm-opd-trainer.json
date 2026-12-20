@@ -1,0 +1,106 @@
+{
+  "slug": "audio-lm-opd-trainer",
+  "category": "rl-framework",
+  "order": 24,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "AudioLmOpdTrainer / AudioLmOpdConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::audio_lm",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "Cross-Modal Audio OPD",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Audio-LM on-policy distillation trainer supporting `SpeechToSpeech` (full text + RVQ teacher) and cross-modal `TextTeacherToAudioStudent` (text-only LLM teacher + acoustic `ReferencePolicy` anchor).",
+    "ko": "`SpeechToSpeech`(전체 텍스트+RVQ 교사)와 교차 모달 `TextTeacherToAudioStudent`(텍스트 LLM 교사 + 음향 `ReferencePolicy` 앵커) 모드를 지원하는 오디오 LM 온폴리시 증류 학습기입니다."
+  },
+  "why": {
+    "en": "Transfers reasoning/instruction ability from a strong text-only LLM teacher directly into a speech Codec-LM without destroying voice naturalness or speaker timbre.",
+    "ko": "음성 자연스러움이나 화자 음색을 손상시키지 않으면서 강력한 텍스트 전용 LLM 교사의 추론·지시 이행 능력을 음성 Codec-LM으로 직접 전이합니다."
+  },
+  "signature": "pub enum AudioLmOpdMode { SpeechToSpeech, TextTeacherToAudioStudent }\npub struct AudioLmOpdConfig { pub train: TrainConfig, pub group_size: usize, pub mode: AudioLmOpdMode, pub divergence: OpdDivergenceKind, pub text_weight: f64, pub codebook_weights: Vec<f64>, pub acoustic_anchor_weight: f64 }\npub fn AudioLmOpdTrainer::train_step(&mut self, prompts: &[RolloutPrompt]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "mode",
+      "type": "AudioLmOpdMode",
+      "default": "SpeechToSpeech",
+      "desc_en": "`SpeechToSpeech` or cross-modal `TextTeacherToAudioStudent`.",
+      "desc_ko": "`SpeechToSpeech` 또는 교차 모달 `TextTeacherToAudioStudent`입니다."
+    },
+    {
+      "name": "divergence",
+      "type": "OpdDivergenceKind",
+      "default": "ReverseKl",
+      "desc_en": "Distillation divergence applied to supervised streams.",
+      "desc_ko": "지도 대상 스트림에 적용할 발산 종류입니다."
+    },
+    {
+      "name": "text_weight",
+      "type": "f64",
+      "default": "1.0",
+      "desc_en": "Weight on text channel distillation loss.",
+      "desc_ko": "텍스트 채널 증류 손실 가중치입니다."
+    },
+    {
+      "name": "codebook_weights",
+      "type": "Vec<f64>",
+      "default": "[1.0, 0.5, 0.25, 0.25]",
+      "desc_en": "Per-RVQ-codebook weights.",
+      "desc_ko": "RVQ 코드북별 가중치입니다."
+    },
+    {
+      "name": "acoustic_anchor_weight",
+      "type": "f64",
+      "default": "0.2",
+      "desc_en": "Anchor KL weight keeping acoustic codebooks close to `acoustic_ref` in cross-modal mode.",
+      "desc_ko": "교차 모달 모드에서 음향 코드북을 `acoustic_ref` 근처로 유지하는 KL 가중치입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `audio_lm_opd/loss`, `audio_lm_opd/text_loss`, `audio_lm_opd/audio_loss`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `audio_lm_opd/loss`, `audio_lm_opd/text_loss`, `audio_lm_opd/audio_loss`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "Non-`AudioLm` payload or invalid `TrainConfig`.",
+      "when_ko": "`AudioLm` 페이로드가 아니거나 `TrainConfig`가 유효하지 않을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `prompts` slice.",
+      "when_ko": "`prompts`가 비어 있을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "In `SpeechToSpeech`, teacher log-probs are unflattened across text + codebooks. In `TextTeacherToAudioStudent`, the text teacher supervises only `text_ids` while `with_acoustic_ref` anchors acoustic RVQ layers against drift.",
+    "ko": "`SpeechToSpeech`에서는 교사 로그확률을 텍스트와 코드북 전체에 펼쳐 증류합니다. `TextTeacherToAudioStudent`에서는 텍스트 교사가 `text_ids`만 감독하고 `with_acoustic_ref`가 음향 RVQ 계층의 드리프트를 방지합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = AudioLmOpdTrainer::new(cfg, student, rollout, text_teacher)?.with_acoustic_ref(ac_ref);",
+    "py": "trainer = synop.rl.AudioLmOpdTrainer(student, rollout, teacher, mode='text_to_audio', acoustic_anchor_weight=0.2)",
+    "ts": "using trainer = new AudioLmOpdTrainer(callbacks, { mode: 'text_to_audio', acousticAnchorWeight: 0.2 });",
+    "c99": "synop_rl_audio_lm_opd_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{AudioLmOpdConfig, AudioLmOpdMode, AudioLmOpdTrainer};\n\nlet cfg = AudioLmOpdConfig { mode: AudioLmOpdMode::TextTeacherToAudioStudent, acoustic_anchor_weight: 0.2, ..Default::default() };\nlet mut trainer = AudioLmOpdTrainer::new(cfg, student, rollout, text_teacher)?.with_acoustic_ref(ac_ref);\nlet summary = trainer.train_step(&prompts)?;",
+    "py": "from synop import rl\n\ntrainer = rl.AudioLmOpdTrainer(student, rollout, text_teacher, mode='text_to_audio', acoustic_anchor_weight=0.2)\nsummary = trainer.step(prompts)"
+  },
+  "compare": {
+    "bad_title_en": "Distilling text LLM without acoustic KL anchor",
+    "bad_title_ko": "음향 KL 앵커 없이 텍스트 LLM만 증류",
+    "good_title_en": "TextTeacherToAudioStudent with frozen acoustic_ref",
+    "good_title_ko": "동결 acoustic_ref를 결합한 TextTeacherToAudioStudent",
+    "bad_code": "AudioLmOpdConfig { mode: TextTeacherToAudioStudent, acoustic_anchor_weight: 0.0, ..Default::default() }",
+    "good_code": "AudioLmOpdConfig { mode: TextTeacherToAudioStudent, acoustic_anchor_weight: 0.2, ..Default::default() }"
+  },
+  "related": [
+    "opd-trainer",
+    "audio-lm-grpo-trainer",
+    "audio-lm-dpo-trainer",
+    "kl-divergence-losses"
+  ]
+}

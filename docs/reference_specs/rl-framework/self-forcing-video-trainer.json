@@ -1,0 +1,106 @@
+{
+  "slug": "self-forcing-video-trainer",
+  "category": "rl-framework",
+  "order": 21,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "SelfForcingVideoTrainer / SelfForcingConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::video",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "CausVid / Self-Forcing",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Autoregressive causal video distillation trainer eliminating exposure bias by conditioning each chunk on the **student's own prior generated chunks** with causal DMD score matching, boundary continuity loss, and optional `grad_horizon_chunks` truncation.",
+    "ko": "각 청크를 **학생 자신이 이전에 생성한 청크**에 조건화해 노출 편향을 제거하며, 인과 DMD 스코어 매칭·경계 연속성 손실·선택적 `grad_horizon_chunks` 절단을 결합한 비디오 증류 학습기입니다."
+  },
+  "why": {
+    "en": "Long streaming video models drift rapidly under teacher forcing. Self-forcing rollouts expose the student to its own KV-cache/latent history during distillation.",
+    "ko": "긴 스트리밍 비디오 모델은 티처 포싱에서 빠르게 드리프트합니다. 셀프 포싱 롤아웃으로 증류 중 학생 자신의 잠재 히스토리를 직접 경험하게 합니다."
+  },
+  "signature": "pub struct SelfForcingConfig { pub train: TrainConfig, pub fake_score_lr: f64, pub fake_score_steps_per_gen_step: usize, pub normalize_dmd_grad: bool, pub boundary_continuity_weight: f64, pub grad_horizon_chunks: Option<usize> }\npub fn SelfForcingVideoTrainer::train_step(&mut self, batch: &[SelfForcingVideoItem]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "fake_score_lr",
+      "type": "f64",
+      "default": "1e-4",
+      "desc_en": "Online fake score critic learning rate.",
+      "desc_ko": "온라인 가짜 스코어 크리틱 학습률입니다."
+    },
+    {
+      "name": "fake_score_steps_per_gen_step",
+      "type": "usize",
+      "default": "2",
+      "desc_en": "Two-time-scale critic updates per generator update.",
+      "desc_ko": "생성기 갱신당 크리틱 갱신 횟수입니다."
+    },
+    {
+      "name": "normalize_dmd_grad",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "Normalizes DMD score gradient magnitude.",
+      "desc_ko": "DMD 스코어 그래디언트 크기를 정규화합니다."
+    },
+    {
+      "name": "boundary_continuity_weight",
+      "type": "f64",
+      "default": "0.1",
+      "desc_en": "Seam continuity penalty weight between chunk `k - 1` and `k`.",
+      "desc_ko": "청크 `k - 1`과 `k` 사이 경계 연속성 페널티 가중치입니다."
+    },
+    {
+      "name": "grad_horizon_chunks",
+      "type": "Option<usize>",
+      "default": "None",
+      "desc_en": "If `Some(h)`, only the trailing `h` chunks receive direct DMD gradients.",
+      "desc_ko": "`Some(h)`이면 마지막 `h`개 청크에만 직접 DMD 그래디언트를 적용합니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `self_forcing/loss`, `self_forcing/dmd_loss`, `self_forcing/fake_critic_loss`, `self_forcing/boundary_loss`, `self_forcing/total_chunks`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `self_forcing/loss`, `self_forcing/dmd_loss`, `self_forcing/fake_critic_loss`, `self_forcing/boundary_loss`, `self_forcing/total_chunks`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `batch` slice.",
+      "when_ko": "`batch`가 비어 있을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "`chunk_noises`, `chunk_diff_noises`, and `chunk_timesteps` lengths differ or equal 0.",
+      "when_ko": "`chunk_noises`, `chunk_diff_noises`, `chunk_timesteps` 길이가 다르거나 0일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Autoregressively calls `generator.generate(noise_k, concat(prompt_cond, prev_chunk), t_k)`, re-noises each chunk independently with its Diffusion Forcing timestep, updates the online `ScoreCriticBackend`, and backpropagates DMD plus cross-chunk boundary continuity gradients over the active gradient horizon.",
+    "ko": "`generator.generate(noise_k, concat(prompt_cond, prev_chunk), t_k)`를 자기회귀적으로 호출하고 청크별 Diffusion Forcing 타임스텝으로 리노이징한 뒤 온라인 `ScoreCriticBackend`를 갱신합니다. 이어서 활성 그래디언트 구간에 DMD 및 경계 연속성 그래디언트를 적용합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = SelfForcingVideoTrainer::new(SelfForcingConfig::default(), gen, critic)?;\nlet s = trainer.train_step(&items)?;",
+    "py": "trainer = synop.rl.SelfForcingVideoTrainer(gen, critic, boundary_continuity_weight=0.1, grad_horizon_chunks=4)",
+    "ts": "using trainer = new SelfForcingVideoTrainer(callbacks, { boundaryContinuityWeight: 0.1, gradHorizonChunks: 4 });",
+    "c99": "synop_rl_self_forcing_video_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{SelfForcingConfig, SelfForcingVideoTrainer};\n\nlet cfg = SelfForcingConfig { boundary_continuity_weight: 0.15, grad_horizon_chunks: Some(4), ..Default::default() };\nlet mut trainer = SelfForcingVideoTrainer::new(cfg, generator, score_critic)?;\nlet summary = trainer.train_step(&items)?;",
+    "py": "from synop import rl\n\ntrainer = rl.SelfForcingVideoTrainer(generator, score_critic, grad_horizon_chunks=4)\nsummary = trainer.step(items)"
+  },
+  "compare": {
+    "bad_title_en": "Teacher-forcing video chunks during distillation",
+    "bad_title_ko": "증류 중 정답 청크만 넣는 티처 포싱",
+    "good_title_en": "Student self-rollout + boundary continuity + horizon cap",
+    "good_title_ko": "학생 셀프 롤아웃 + 경계 연속성 + 지평선 절단",
+    "bad_code": "// Conditioning on ground-truth chunk_{k-1} hides compounding drift",
+    "good_code": "SelfForcingConfig { boundary_continuity_weight: 0.1, grad_horizon_chunks: Some(4), ..Default::default() }"
+  },
+  "related": [
+    "video-grpo-trainer",
+    "dmd-trainer",
+    "scm-trainer",
+    "flow-grpo-trainer"
+  ]
+}

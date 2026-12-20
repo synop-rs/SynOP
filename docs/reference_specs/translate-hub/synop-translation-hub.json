@@ -1,0 +1,114 @@
+{
+  "slug": "synop-translation-hub",
+  "category": "translate-hub",
+  "order": 1,
+  "group_en": "1. Hub Entrypoints & Canonical IR",
+  "group_ko": "1. 중앙 허브 진입점 및 Canonical IR",
+  "name": "SynopTranslationHub",
+  "kind": "struct",
+  "module": "synop_translate",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.export / torch.fx (cross-framework hub)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Central Hub-and-Spoke orchestrator routing every cross-framework translation (`N -> SynOP -> N`) through `SynopCanonicalModel`, `DialectVerifier`, `WeightTranslator`, and `CodeEmitter`.",
+    "ko": "모든 프레임워크 간 변환(`N -> SynOP -> N`)을 `SynopCanonicalModel`, `DialectVerifier`, `WeightTranslator`, `CodeEmitter`로 단일화하는 중앙 허브 오케스트레이터입니다."
+  },
+  "why": {
+    "en": "Maintaining direct pairwise translators across 7 dialects requires `7 * 6 = 42` brittle bridges. Routing every conversion through one canonical IR reduces maintenance to `14` spokes while guaranteeing purification, `MaskSafe` checks, and deterministic weight remapping on every path.",
+    "ko": "7개 방언을 쌍별로 직접 변환하면 `7 * 6 = 42`개의 취약한 브리지가 필요합니다. 단일 Canonical IR을 경유하면 `14`개 스포크로 줄어들며, 모든 경로에서 정화(purification), `MaskSafe` 검증, 결정론적 가중치 리매핑을 동일하게 보장합니다."
+  },
+  "signature": "pub struct SynopTranslationHub; // transpile, transpile_hf_config, weave_all",
+  "params": [
+    {
+      "name": "model",
+      "type": "SynopCanonicalModel",
+      "default": "required",
+      "desc_en": "Canonical model IR passed by value into `transpile` or `weave_all`; mutated in place during purification.",
+      "desc_ko": "`transpile` 또는 `weave_all`에 값으로 전달되는 Canonical IR 모델이며 정화 과정에서 내부가 갱신됩니다."
+    },
+    {
+      "name": "target",
+      "type": "FrameworkDialect",
+      "default": "required",
+      "desc_en": "Destination dialect (one of the 7 supported dialects) for `transpile` and `transpile_hf_config`.",
+      "desc_ko": "`transpile`과 `transpile_hf_config`의 출력 대상 방언(지원 7종 중 하나)입니다."
+    },
+    {
+      "name": "config_json",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Raw HuggingFace `config.json` string for `transpile_hf_config`.",
+      "desc_ko": "`transpile_hf_config`에 전달할 원본 HuggingFace `config.json` 문자열입니다."
+    },
+    {
+      "name": "model_name_override",
+      "type": "Option<&str>",
+      "default": "None",
+      "desc_en": "Optional class/struct name overriding the first entry of `architectures` or default family name.",
+      "desc_ko": "`architectures` 첫 항목이나 계열 기본 이름을 덮어쓸 선택적 모델 이름입니다."
+    }
+  ],
+  "returns": {
+    "type": "TranslateResult<HubTranslationReceipt>",
+    "desc_en": "`transpile` and `transpile_hf_config` return an auditable `HubTranslationReceipt`; `weave_all` returns `(SynopCanonicalModel, VerificationReport, BTreeMap<FrameworkDialect, (EmittedArtifact, WeightRemapPlan)>)`.",
+    "desc_ko": "`transpile`·`transpile_hf_config`는 감사 가능한 `HubTranslationReceipt`를 반환하고, `weave_all`은 검증된 모델·리포트·7개 방언 산출물 맵 튜플을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::VerificationFailed",
+      "when_en": "`DialectVerifier::purify_and_verify` reports one or more `SeverityLevel::Critical` findings.",
+      "when_ko": "`DialectVerifier::purify_and_verify`에서 `SeverityLevel::Critical` 항목이 1건 이상 발생한 경우입니다."
+    },
+    {
+      "code": "TranslateError::ParseError",
+      "when_en": "`config_json` or IR JSON is malformed or missing `model_type`/`architectures`.",
+      "when_ko": "`config_json` 또는 IR JSON 구문이 깨졌거나 `model_type`·`architectures`가 모두 누락된 경우입니다."
+    },
+    {
+      "code": "TranslateError::UnsupportedDialect",
+      "when_en": "Dialect string or HuggingFace architecture family is not registered.",
+      "when_ko": "지원하지 않는 방언 이름이나 미등록 HuggingFace 아키텍처 계열이 전달된 경우입니다."
+    }
+  ],
+  "internals": {
+    "en": "`SynopTranslationHub` is a zero-sized facade (`#![forbid(unsafe_code)]`, zero external crates). It always executes the fixed pipeline: `DialectVerifier::purify_and_verify` -> critical-gate check -> `build_remap_plan` -> `CodeEmitter::emit` (or `emit_all`). In `weave_all`, verification runs exactly once before projecting all 7 dialects.",
+    "ko": "`SynopTranslationHub`는 크기 0의 파사드(`#![forbid(unsafe_code)]`, 외부 크레이트 0개)입니다. 항상 `DialectVerifier::purify_and_verify` -> 치명 오류 게이트 -> `build_remap_plan` -> `CodeEmitter::emit`(또는 `emit_all`) 순서로 실행되며, `weave_all`은 검증을 1회만 수행한 뒤 7개 방언을 모두 생성합니다."
+  },
+  "formula": "",
+  "diagram": "sequenceDiagram\n    participant Src as Source Dialect / HF config.json\n    participant Hub as SynopTranslationHub\n    participant Ver as DialectVerifier\n    participant Wt as WeightTranslator\n    participant Emit as CodeEmitter\n    participant Tgt as Target Dialect(s)\n    Src->>Hub: SynopCanonicalModel\n    Hub->>Ver: purify_and_verify(&mut model)\n    Ver-->>Hub: VerificationReport (7 passes)\n    Hub->>Wt: build_remap_plan(&model, target)\n    Wt-->>Hub: WeightRemapPlan\n    Hub->>Emit: emit(&model, target)\n    Emit-->>Hub: EmittedArtifact\n    Hub-->>Tgt: HubTranslationReceipt",
+  "calls": {
+    "rs": "SynopTranslationHub::transpile(model, FrameworkDialect::JaxFlaxLinen)?",
+    "py": "synop.translate.transpile_hf_config(cfg_json, target=\"jax_flax_linen\")",
+    "ts": "transpileIr(irJson, \"jax_flax_linen\")",
+    "cpp": "synop::translate::transpile_ir(ir_json, \"jax_flax_linen\")",
+    "c99": "synop_translate_transpile_ir(ir_json, \"jax_flax_linen\", &out_json)",
+    "cs": "SynopTranslationHub.TranspileIr(irJson, \"jax_flax_linen\")",
+    "java": "SynopTranslate.transpileIr(irJson, \"jax_flax_linen\")"
+  },
+  "examples": {
+    "rs": "use synop_translate::{FrameworkDialect, SynopTranslationHub};\nlet receipt = SynopTranslationHub::transpile_hf_config(\n    cfg_json, FrameworkDialect::JaxFlaxLinen, Some(\"TinyLlamaHub\")\n)?;\nassert!(receipt.verification.passed);",
+    "py": "import synop.translate as st\nreceipt = st.transpile_hf_config(cfg_json, \"jax_flax_linen\", model_name=\"TinyLlamaHub\")\nassert receipt.verification[\"passed\"]",
+    "ts": "import { SynopTranslateHub } from \"synop\";\nconst receipt = SynopTranslateHub.transpileHfConfig(cfgJson, \"jax_flax_linen\", \"TinyLlamaHub\");\nconsole.log(receipt.weight_entry_count);",
+    "cpp": "#include \"synop/translate.hpp\"\nauto res = synop::translate::transpile_hf_config(cfg_json, \"jax_flax_linen\", \"TinyLlamaHub\");",
+    "cs": "using SynOP.Translate;\nvar res = SynopTranslationHub.TranspileHfConfig(cfgJson, \"jax_flax_linen\", \"TinyLlamaHub\");",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar res = SynopTranslate.transpileHfConfig(cfgJson, \"jax_flax_linen\", \"TinyLlamaHub\");"
+  },
+  "compare": {
+    "bad_title_en": "Pairwise regex scripts skip purification and layout checks",
+    "bad_title_ko": "쌍별 정규식 변환기는 정화 및 레이아웃 검증을 누락합니다",
+    "good_title_en": "Mandatory Hub route enforces 7-pass verification & remap planning",
+    "good_title_ko": "중앙 허브 경유로 7패스 검증과 가중치 리매핑을 강제합니다",
+    "bad_code": "code = src.replace(\"nn.Linear\", \"nn.Dense\").replace(\"dim=\", \"axis=\")",
+    "good_code": "let receipt = SynopTranslationHub::transpile(model, FrameworkDialect::JaxFlaxLinen)?;"
+  },
+  "related": [
+    "framework-dialect",
+    "synop-canonical-model",
+    "dialect-verifier",
+    "weight-translator",
+    "code-emitter",
+    "weave-all",
+    "migration-receipt"
+  ]
+}

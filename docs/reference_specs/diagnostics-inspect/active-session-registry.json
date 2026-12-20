@@ -1,0 +1,103 @@
+{
+  "slug": "active-session-registry",
+  "category": "diagnostics-inspect",
+  "order": 1,
+  "group_en": "1. Session Hooks & Core Suite",
+  "group_ko": "1. 세션 훅 및 코어 진단 스위트",
+  "name": "ActiveSessionRegistry / ProbeSession / ProbeSessionStream",
+  "kind": "struct",
+  "module": "synop_inspect::session",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.Module.register_forward_hook",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Global and thread-scoped probe hook registry with a single atomic-load zero-overhead bypass when detached, RAII `ProbeSession` handles, a bounded drop-on-full `ProbeSessionStream`, and a 0-unsafe 32B Seqlock for `StepBoundaryMarker`.",
+    "ko": "세션 미부착 시 단일 atomic load로 0.0% 우회하는 전역·스레드 한정 프로브 레지스트리, RAII `ProbeSession` 핸들, 드롭-온-풀 방식 `ProbeSessionStream`, 무-unsafe 32B Seqlock 기반 `StepBoundaryMarker`를 제공합니다."
+  },
+  "why": {
+    "en": "Leaving diagnostic hooks attached in training loops adds locks, allocations, and callback overhead. `ActiveSessionRegistry` reduces idle checks to one `Ordering::Acquire` load on `combined_active_sig`; when zero, hot paths return immediately with no locks and no TLS access.",
+    "ko": "학습 루프에 진단 훅을 상시 부착하면 락·할당·콜백 비용이 누적됩니다. `ActiveSessionRegistry`는 `combined_active_sig`에 대한 단일 `Ordering::Acquire` 로드로 유휴 여부를 판정하여 값이 `0`이면 락과 TLS 접근 없이 즉시 반환합니다."
+  },
+  "signature": "pub fn ActiveSessionRegistry::new() -> Arc<Self>\npub fn ActiveSessionRegistry::with_max_sessions(max_sessions: usize) -> InspectResult<Arc<Self>>\npub fn attach_global(self: &Arc<Self>, plan: ProbeWeavePlan, max_rec: usize, max_bytes: usize) -> InspectResult<ProbeSession>\npub fn attach_thread_scoped(self: &Arc<Self>, plan: ProbeWeavePlan, max_rec: usize, max_bytes: usize) -> InspectResult<ProbeSession>\npub fn emit_tap(&self, required_sig: ActiveProbeSignature, record: ProbeStreamRecord) -> usize\npub fn push_step_boundary(&self, marker: StepBoundaryMarker)\npub fn latest_step_boundary(&self) -> StepBoundaryMarker",
+  "params": [
+    {
+      "name": "max_sessions",
+      "type": "usize",
+      "default": "64 (DEFAULT_MAX_SESSIONS)",
+      "desc_en": "Maximum concurrent global plus thread-scoped sessions permitted by the registry.",
+      "desc_ko": "레지스트리가 동시에 허용하는 전역 및 스레드 한정 세션의 최대 개수입니다."
+    },
+    {
+      "name": "plan",
+      "type": "ProbeWeavePlan",
+      "default": "required",
+      "desc_en": "Immutable `ActiveProbeSignature` bitmask and list of 32B `ProbeWeaveDirective` entries.",
+      "desc_ko": "불변 `ActiveProbeSignature` 비트마스크와 32B `ProbeWeaveDirective` 목록입니다."
+    },
+    {
+      "name": "max_rec",
+      "type": "usize",
+      "default": "4096 (DEFAULT_MAX_RECORDS)",
+      "desc_en": "Ring buffer record capacity for `ProbeSessionStream`; clamped to `>= 1`.",
+      "desc_ko": "`ProbeSessionStream` 링 버퍼의 최대 레코드 수이며 `>= 1`로 보정됩니다."
+    },
+    {
+      "name": "max_bytes",
+      "type": "usize",
+      "default": "67108864 (DEFAULT_MAX_BYTES)",
+      "desc_en": "Ring buffer byte budget (64 MiB default); clamped to `>= 128` bytes.",
+      "desc_ko": "링 버퍼 바이트 상한(기본 64 MiB)이며 최소 `128`바이트로 보정됩니다."
+    },
+    {
+      "name": "required_sig",
+      "type": "ActiveProbeSignature",
+      "default": "required",
+      "desc_en": "8B bitmask flag (`FORWARD_TAP`, `GRAD_PRE_SYNC`, `GRAD_POST_SYNC`, `PARAM_GEOMETRY`, `QUANT_SHADOW`, `HIGHER_ORDER`, `HW_TELEMETRY`).",
+      "desc_ko": "8B 비트마스크 플래그(`FORWARD_TAP`, `GRAD_PRE_SYNC`, `GRAD_POST_SYNC`, `PARAM_GEOMETRY`, `QUANT_SHADOW`, `HIGHER_ORDER`, `HW_TELEMETRY`)입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<ProbeSession> / usize / StepBoundaryMarker",
+    "desc_en": "`attach_*` returns an RAII `ProbeSession` that closes the stream and detaches on `Drop`. `emit_tap` returns the number of streams that accepted the record without dropping.",
+    "desc_ko": "`attach_*`는 `Drop` 시 스트림을 닫고 자동 분리되는 RAII `ProbeSession`을 반환합니다. `emit_tap`은 드롭 없이 레코드를 수용한 스트림 수를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "`max_sessions == 0` in `with_max_sessions`, or `ProbeSessionId` counter overflow.",
+      "when_ko": "`with_max_sessions`에 `max_sessions == 0`을 넘기거나 `ProbeSessionId` 카운터가 오버플로될 때 반환됩니다."
+    },
+    {
+      "code": "InspectError::SessionLimitExceeded { limit }",
+      "when_en": "`active_session_count() >= max_sessions` during `attach_global` or `attach_thread_scoped`.",
+      "when_ko": "`attach_global` 또는 `attach_thread_scoped` 호출 시 활성 세션 수가 `max_sessions` 이상일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`StepBoundaryMarker` (`32B`, `align(8)`) holds four `u64` fields (`step_index`, `micro_batch_idx`, `epoch`, `flags`) published via a pure-safe 4-word Seqlock (`step_seq` odd while writing, even when stable, with `fence(Ordering::Acquire)` on reads). `ProbeSessionStream::publish_record` invokes matching `ProbeTapSink::on_record` callbacks and drops ring insertions (incrementing `dropped_records`) when `max_buffered_records` or `max_buffered_bytes` would be exceeded so hot paths never stall. `ProbeSessionId` (`NonZeroU64`, `8B` with niche optimization) and `ProbeWeaveDirective` (`32B`, `align(8)`) are size-asserted at compile time.",
+    "ko": "`StepBoundaryMarker`(`32B`, `align(8)`)는 `step_index`, `micro_batch_idx`, `epoch`, `flags` 네 필드를 순수 안전 4워드 Seqlock(쓰기 중 홀수, 안정 시 짝수, 읽기 시 `fence(Ordering::Acquire)`)으로 게시합니다. `ProbeSessionStream::publish_record`는 일치하는 `ProbeTapSink::on_record`를 호출한 뒤 버퍼 한도를 초과하면 블로킹하지 않고 드롭(`dropped_records` 증가)합니다. `ProbeSessionId`(`NonZeroU64`, 8B niche 최적화)와 `ProbeWeaveDirective`(`32B`, `align(8)`)는 컴파일 타임 크기 단언을 통과합니다."
+  },
+  "formula": "",
+  "diagram": "sequenceDiagram\n  participant Hot as Training/Inference Thread\n  participant Reg as ActiveSessionRegistry\n  participant Str as ProbeSessionStream\n  participant Sink as ProbeTapSink\n  Note over Hot,Reg: Idle Fast Path\n  Hot->>Reg: load combined_active_sig (Acquire)\n  Reg-->>Hot: EMPTY (0) - 0 locks, 0 TLS\n  Note over Hot,Sink: Attached Session Path\n  Hot->>Reg: attach_thread_scoped(plan, 4096, 64MB)\n  Reg-->>Hot: ProbeSession (RAII)\n  Hot->>Reg: push_step_boundary(marker)\n  Hot->>Reg: emit_tap(FORWARD_TAP, record)\n  Reg->>Str: publish_record(record)\n  Str->>Sink: on_record(&record)\n  Str-->>Reg: true (queued) / false (dropped)\n  Hot->>Reg: drop(session) -> detach & close",
+  "calls": {
+    "rs": "let reg = ActiveSessionRegistry::new();\nlet session = reg.attach_thread_scoped(plan, 4096, 64 * 1024 * 1024)?;",
+    "py": "reg = synop.inspect.ActiveSessionRegistry()\nsession = reg.attach_global(plan)"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{\n    ActiveProbeSignature, ActiveSessionRegistry, ProbePointKind, ProbeStreamRecord,\n    ProbeWeavePlan, StepBoundaryMarker,\n};\n\nlet reg = ActiveSessionRegistry::new();\nassert!(reg.is_detached());\n\nlet plan = ProbeWeavePlan::new(ActiveProbeSignature::FORWARD_TAP, Vec::new());\nlet session = reg.attach_thread_scoped(plan, 1024, 1024 * 1024)?;\nreg.push_step_boundary(StepBoundaryMarker { step_index: 7, micro_batch_idx: 0, epoch: 1, flags: 0 });\nlet rec = ProbeStreamRecord {\n    seq: 0, step_index: 7, path_id: 1, sink_tag: 0,\n    point_kind: ProbePointKind::Forward,\n    mean: 0.0, std: 1.0, l2_norm: 1.0, min_val: -1.0, max_val: 1.0,\n    non_finite_count: 0, payload_bytes: 0,\n};\nassert_eq!(reg.emit_tap(ActiveProbeSignature::FORWARD_TAP, rec), 1);\nlet records = session.stream().drain_records();\nassert_eq!(records.len(), 1);\ndrop(session);\nassert!(reg.is_detached());"
+  },
+  "compare": {
+    "bad_title_en": "Unbounded hook list blocking training hot path",
+    "bad_title_ko": "해제되지 않는 훅과 블로킹 큐로 학습 경로 지연",
+    "good_title_en": "1-load bypass + RAII ProbeSession + drop-on-full",
+    "good_title_ko": "단일 load 우회 + RAII ProbeSession + 드롭-온-풀",
+    "bad_code": "hooks.lock().unwrap().push(cb); // never removed, stalls on full queue\nfor h in hooks.lock().unwrap().iter() { h(&tensor); } // retains VRAM",
+    "good_code": "let session = reg.attach_thread_scoped(plan, 4096, 64 << 20)?;\nreg.emit_tap(ActiveProbeSignature::FORWARD_TAP, summary_rec); // 0 VRAM pin\n// auto-detaches when `session` drops, restoring combined_active_sig == 0"
+  },
+  "related": [
+    "telemetry-collector",
+    "online-welford-state",
+    "inspect-report",
+    "diagnostics-suite"
+  ]
+}

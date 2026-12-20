@@ -1,0 +1,88 @@
+{
+  "slug": "grad-scale-snr-analyzer",
+  "category": "diagnostics-inspect",
+  "order": 13,
+  "group_en": "3. Probes, Analyzers & C99 FFI Surface",
+  "group_ko": "3. 프로브 · 분석기 · C99 FFI 표면",
+  "name": "GradScaleAndSnrAnalyzer / GradSnrMetrics",
+  "kind": "struct",
+  "module": "synop_inspect::param_grad",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "custom gradient noise scale / SNR tracker",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Zero-residue streaming gradient signal-to-noise ratio (SNR) and update-to-weight ratio estimator across microbatches using per-coordinate online Welford mean and variance with zero `.grad_sample` retention.",
+    "ko": "`.grad_sample`을 전혀 보관하지 않고 마이크로배치별 좌표 단위 온라인 Welford 평균·분산을 누적해 그래디언트 SNR과 update/weight 비율을 산출하는 분석기입니다."
+  },
+  "why": {
+    "en": "Choosing batch size or diagnosing noisy RL/fine-tuning gradients requires separating the true gradient mean from microbatch variance. Storing all microbatch gradients scales memory with `K` microbatches; `GradScaleAndSnrAnalyzer` maintains only running `(count, mean, m2)` and frees them on `finalize_path`.",
+    "ko": "배치 크기 튜닝이나 노이즈가 큰 RL/파인튜닝 그래디언트를 진단하려면 평균 신호와 마이크로배치 분산을 분리해야 합니다. 모든 마이크로배치를 저장하면 메모리가 `K`배로 증가하지만, `GradScaleAndSnrAnalyzer`는 `(count, mean, m2)`만 유지하고 `finalize_path`에서 즉시 해제합니다."
+  },
+  "signature": "pub fn GradScaleAndSnrAnalyzer::new(eps: f64) -> Self\npub fn observe_microbatch_grad(&self, ctx: &ComputeContext, path_id: u32, grad: &Tensor) -> InspectResult<()>\npub fn finalize_path(&self, path_id: u32, param_l2_norm: f64, lr_hint: f64) -> InspectResult<GradSnrMetrics>",
+  "params": [
+    {
+      "name": "eps",
+      "type": "f64",
+      "default": "clamped >= 1e-15",
+      "desc_en": "Denominator floor guarding `snr` and `update_to_weight_ratio` against zero variance or zero parameter norm.",
+      "desc_ko": "분산 0 또는 파라미터 노름 0에서 `snr`과 `update_to_weight_ratio`를 보호하는 하한입니다."
+    },
+    {
+      "name": "path_id",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Parameter path identifier grouping microbatch observations.",
+      "desc_ko": "마이크로배치 관측값을 묶는 파라미터 경로 ID입니다."
+    },
+    {
+      "name": "param_l2_norm / lr_hint",
+      "type": "f64",
+      "default": "required",
+      "desc_en": "Current parameter L2 norm and learning rate used to estimate `(lr_hint * mean_grad_l2) / param_l2_norm`.",
+      "desc_ko": "`(lr_hint * mean_grad_l2) / param_l2_norm` 추정에 쓰이는 파라미터 L2 노름과 학습률 힌트입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<GradSnrMetrics>",
+    "desc_en": "Returns `sample_count`, `mean_grad_l2`, `noise_std_l2`, `snr`, and estimated `update_to_weight_ratio`, removing the path accumulator.",
+    "desc_ko": "경로 누적기를 해제하면서 `sample_count`, `mean_grad_l2`, `noise_std_l2`, `snr`, 추정 `update_to_weight_ratio`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "A subsequent microbatch gradient for the same `path_id` has a different flattened length.",
+      "when_ko": "동일 `path_id`의 후속 마이크로배치 그래디언트 길이가 달라질 때 반환됩니다."
+    },
+    {
+      "code": "InspectError::EmptyObservation",
+      "when_en": "`finalize_path` is called for a `path_id` with no recorded microbatch gradients.",
+      "when_ko": "관측 이력이 없는 `path_id`에 대해 `finalize_path`를 호출할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses Welford's online update per coordinate (`delta = g - mean`, `mean += delta / n`, `m2 += delta * (g - mean)`) in `f64`. Sample variance sum divides `m2` by `cnt - 1` when `cnt > 1` (else `0.0`), producing `noise_std = sqrt(sum_i var_i)` and `snr = mean_l2 / max(noise_std, eps)`.",
+    "ko": "좌표별 `f64` Welford 갱신(`delta = g - mean`, `mean += delta / n`, `m2 += delta * (g - mean)`)을 수행합니다. `cnt > 1`일 때 `m2 / (cnt - 1)`의 합에 제곱근을 취해 `noise_std`를 구하고 `snr = mean_l2 / max(noise_std, eps)`를 반환합니다."
+  },
+  "formula": "\\mathrm{SNR} = \\frac{\\|\\bar{g}\\|_2}{\\max\\!\\left(\\sqrt{\\sum_i \\frac{M_{2,i}}{n - 1}},\\; \\epsilon\\right)}",
+  "diagram": "",
+  "calls": {
+    "rs": "let snr = GradScaleAndSnrAnalyzer::new(1e-12);\nsnr.observe_microbatch_grad(&ctx, pid, &g_mb)?;\nlet m = snr.finalize_path(pid, w_l2, lr)?;",
+    "py": "snr = synop.inspect.GradScaleAndSnrAnalyzer(1e-12)"
+  },
+  "examples": {
+    "rs": "use synop_inspect::GradScaleAndSnrAnalyzer;\n\nlet snr = GradScaleAndSnrAnalyzer::new(1e-12);\nfor g_mb in microbatch_grads {\n    snr.observe_microbatch_grad(&ctx, 7, &g_mb)?;\n}\nlet metrics = snr.finalize_path(7, 12.5, 1e-4)?;\nprintln!(\"SNR={:.3}, update/weight={:.3e}\", metrics.snr, metrics.update_to_weight_ratio);"
+  },
+  "compare": {
+    "bad_title_en": "Stacking all microbatch gradients into a tensor",
+    "bad_title_ko": "모든 마이크로배치 그래디언트를 텐서로 누적",
+    "good_title_en": "Zero-residue online Welford SNR",
+    "good_title_ko": "잔류 버퍼 없는 온라인 Welford SNR",
+    "bad_code": "all_mb.push(grad.clone()); // O(K * |P|) RAM",
+    "good_code": "snr.observe_microbatch_grad(&ctx, pid, &grad)?; // O(|P|) streaming state\nlet res = snr.finalize_path(pid, param_l2, lr)?; // freed on return"
+  },
+  "related": [
+    "grad-conflict-analyzer",
+    "online-welford-state",
+    "norm-checker"
+  ]
+}

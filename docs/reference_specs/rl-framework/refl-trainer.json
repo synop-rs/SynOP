@@ -1,0 +1,97 @@
+{
+  "slug": "refl-trainer",
+  "category": "rl-framework",
+  "order": 19,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "ReflTrainer / ReflConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::diffusion",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "ReFL / DRaFT-K",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Direct differentiable reward fine-tuning trainer (`ReflTrainer`) backpropagating `d(reward) / d(prediction)` from a `DifferentiableReward` SPI with optional MSE anchor regularization.",
+    "ko": "`DifferentiableReward` SPI의 `d(reward) / d(prediction)`을 직접 역전파하고 선택적 MSE 앵커 정규화를 더하는 ReFL / DRaFT-K 학습기입니다."
+  },
+  "why": {
+    "en": "Higher sample efficiency than policy-gradient methods whenever the reward (e.g., ImageReward, HPSv2, PickScore, physics head) is differentiable.",
+    "ko": "ImageReward, HPSv2, PickScore, 물리 헤드처럼 보상이 미분 가능할 때 정책 경사법보다 훨씬 높은 샘플 효율을 제공합니다."
+  },
+  "signature": "pub trait DifferentiableReward: Send + Sync { fn score_and_grad(&self, traj: &DenoisingTrajectory, pred: &[f32]) -> FrameworkResult<(f32, Vec<f32>)>; }\npub struct ReflConfig { pub train: TrainConfig, pub reward_scale: f64, pub anchor_weight: f64, pub trunc_backprop_steps: usize }\npub fn ReflTrainer::train_step(&mut self, trajectories: &[DenoisingTrajectory]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "reward_scale",
+      "type": "f64",
+      "default": "1.0",
+      "desc_en": "Weight multiplying `-reward` and `-d(reward)/d(pred)`.",
+      "desc_ko": "`-reward`와 `-d(reward)/d(pred)`에 곱하는 가중치입니다."
+    },
+    {
+      "name": "anchor_weight",
+      "type": "f64",
+      "default": "0.1",
+      "desc_en": "MSE drift anchor weight against `ref_velocity_or_eps`.",
+      "desc_ko": "`ref_velocity_or_eps` 대비 드리프트 방지 MSE 앵커 가중치입니다."
+    },
+    {
+      "name": "trunc_backprop_steps",
+      "type": "usize",
+      "default": "1",
+      "desc_en": "DRaFT-K truncation horizon reported as `refl/trunc_steps`.",
+      "desc_ko": "`refl/trunc_steps`로 기록되는 DRaFT-K 절단 역전파 스텝 수입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `refl/loss`, `refl/reward_mean`, `refl/trunc_steps`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `refl/loss`, `refl/reward_mean`, `refl/trunc_steps`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `trajectories` slice.",
+      "when_ko": "`trajectories`가 비어 있을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "`d_rew_d_pred.len()` differs from prediction length.",
+      "when_ko": "`d_rew_d_pred` 길이가 예측 길이와 다를 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::NumericalError",
+      "when_en": "Non-finite reward gradient or combined gradient.",
+      "when_ko": "보상 그래디언트 또는 결합 그래디언트가 비유한일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Combines the anchor MSE gradient from `refl_direct_reward_loss` with `-reward_scale * d_rew_d_pred`, validates finiteness via `ensure_finite_f32`, averages by `1 / trajectories.len()`, and calls `policy.apply_step`.",
+    "ko": "`refl_direct_reward_loss`의 앵커 MSE 그래디언트에 `-reward_scale * d_rew_d_pred`를 결합한 뒤 `ensure_finite_f32`로 유한성을 검증하고 배치 평균해 `policy.apply_step`을 호출합니다."
+  },
+  "formula": "\\mathcal{L}_{\\text{ReFL}} = -w_r R(x_0(\\theta)) + w_a \\Vert v_\\theta - v_{\\text{ref}} \\Vert_2^2",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut refl = ReflTrainer::new(ReflConfig::default(), policy, diff_reward)?;\nlet s = refl.train_step(&trajs)?;",
+    "py": "refl = synop.rl.ReflTrainer(policy, reward_and_grad_fn, reward_scale=1.0, anchor_weight=0.1, trunc_backprop_steps=2)",
+    "ts": "using refl = new ReflTrainer(callbacks, { rewardScale: 1.0, anchorWeight: 0.1, truncBackpropSteps: 2 });",
+    "c99": "synop_rl_refl_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{ReflConfig, ReflTrainer};\n\nlet cfg = ReflConfig { reward_scale: 1.0, anchor_weight: 0.1, trunc_backprop_steps: 2, ..Default::default() };\nlet mut trainer = ReflTrainer::new(cfg, policy, pick_score_diff)?;\nlet summary = trainer.train_step(&trajectories)?;",
+    "py": "from synop import rl\n\ntrainer = rl.ReflTrainer(policy, pick_score_grad, reward_scale=1.0, anchor_weight=0.1)\nsummary = trainer.step(trajectories)"
+  },
+  "compare": {
+    "bad_title_en": "Optimizing -reward with zero anchor (over-saturation hacking)",
+    "bad_title_ko": "앵커 없이 -reward만 최적화해 과포화 해킹 발생",
+    "good_title_en": "Truncated backprop + reference MSE anchor",
+    "good_title_ko": "절단 역전파 + 기준 MSE 앵커 병행",
+    "bad_code": "ReflConfig { anchor_weight: 0.0, reward_scale: 10.0, ..Default::default() }",
+    "good_code": "ReflConfig { anchor_weight: 0.1, reward_scale: 1.0, trunc_backprop_steps: 2, ..Default::default() }"
+  },
+  "related": [
+    "flow-grpo-trainer",
+    "diffusion-dpo-trainer",
+    "scm-trainer",
+    "dmd-trainer"
+  ]
+}

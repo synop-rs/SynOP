@@ -1,0 +1,88 @@
+{
+  "slug": "verification-report",
+  "category": "translate-hub",
+  "order": 10,
+  "group_en": "2. Verification, HF Ingest & Weight Remapping",
+  "group_ko": "2. 검증 · HF 수집 · 가중치 리매핑",
+  "name": "VerificationReport",
+  "kind": "struct",
+  "module": "synop_translate::verifier",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "N/A (structured inspect verification report)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Structured report returned by `DialectVerifier::purify_and_verify`, combining `passed`, known/custom op counts, `coverage_pct`, `rewrites_applied`, and a `synop_inspect::InspectReport`.",
+    "ko": "`DialectVerifier::purify_and_verify`가 반환하는 구조화된 검증 리포트로, `passed`, 표준/커스텀 연산 수, `coverage_pct`, `rewrites_applied`, `synop_inspect::InspectReport`를 포함합니다."
+  },
+  "why": {
+    "en": "Gives CI gates and multi-language callers quantitative metrics on how much of a model is natively standardized versus custom-hooked, alongside severity-classified findings.",
+    "ko": "CI 게이트와 다국어 호출자에게 모델의 표준 연산 커버리지 비율과 심각도별(`Info`/`Warn`/`Critical`) 진단 목록을 정량적으로 제공합니다."
+  },
+  "signature": "pub struct VerificationReport { pub passed: bool, pub known_op_count: usize, pub custom_op_count: usize, pub coverage_pct: f64, pub rewrites_applied: usize, pub inspect_report: InspectReport }",
+  "params": [
+    {
+      "name": "passed",
+      "type": "bool",
+      "default": "field",
+      "desc_en": "`true` iff `inspect_report.has_critical()` is `false` (custom ops emit `Warn`, so they do not fail `passed`).",
+      "desc_ko": "`inspect_report.has_critical()`이 `false`일 때 `true`입니다(커스텀 연산은 `Warn`이므로 실패시키지 않습니다)."
+    },
+    {
+      "name": "coverage_pct",
+      "type": "f64",
+      "default": "field",
+      "desc_en": "`known_op_count * 100.0 / (known_op_count + custom_op_count)`, or `100.0` when total ops is 0.",
+      "desc_ko": "`known_op_count * 100.0 / (known_op_count + custom_op_count)`이며 총 연산이 0개면 `100.0`입니다."
+    },
+    {
+      "name": "rewrites_applied",
+      "type": "usize",
+      "default": "field",
+      "desc_en": "Count of automatic `inplace_to_ssa` and `stateful_rng_to_philox` purifications executed during this call.",
+      "desc_ko": "이번 호출에서 적용된 `inplace_to_ssa` 및 `stateful_rng_to_philox` 자동 정화 건수입니다."
+    }
+  ],
+  "returns": {
+    "type": "usize (helper methods)",
+    "desc_en": "`critical_count()`, `warn_count()`, and `info_count()` summarize `inspect_report` findings by `SeverityLevel`.",
+    "desc_ko": "`critical_count()`, `warn_count()`, `info_count()` 헬퍼 메서드로 심각도별 건수를 조회합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Finding categories emitted include `inplace_to_ssa`, `inplace_unpurifiable`, `stateful_rng_to_philox`, `invalid_op_attr`, `layer_invalid_name`, `layer_duplicate_name`, `layer_hyperparam`, `layer_unresolved`, `custom_layer`, `custom_op`, `ssa_invalid_input`, `ssa_duplicate_input`, `ssa_invalid_node_id`, `ssa_duplicate_node_id`, `ssa_dangling_ref`, `mask_safe_purified`, `mask_safe_mul_hazard`, `param_invalid_name`, `param_invalid_shape`, `param_duplicate_name`, `param_tied_self`, `param_tied_unresolved`, and `param_tied_shape_mismatch`.",
+    "ko": "방출되는 진단 카테고리에는 `inplace_to_ssa`, `stateful_rng_to_philox`, `layer_hyperparam`, `ssa_dangling_ref`, `mask_safe_purified`, `mask_safe_mul_hazard`, `param_tied_shape_mismatch`, `custom_layer`, `custom_op` 등이 포함됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "assert!(rep.passed && rep.critical_count() == 0 && rep.coverage_pct >= 99.0);",
+    "py": "assert rep[\"passed\"] and rep[\"warn_count\"] == 0",
+    "ts": "const rep: VerificationSummary = purifyAndVerify(irJson);",
+    "cpp": "auto rep_json = synop::translate::purify_and_verify(ir_json);",
+    "c99": "synop_translate_purify_and_verify(ir_json, &out_report_json);",
+    "cs": "var repJson = SynopTranslationHub.PurifyAndVerify(irJson);",
+    "java": "var repJson = SynopTranslate.purifyAndVerify(irJson);"
+  },
+  "examples": {
+    "rs": "let rep = DialectVerifier::purify_and_verify(&mut model)?;\nprintln!(\"passed={} cov={:.1}% crit={} warn={} info={}\", rep.passed, rep.coverage_pct, rep.critical_count(), rep.warn_count(), rep.info_count());",
+    "py": "rep = st.purify_and_verify_json(ir_json)\nprint(rep[\"coverage_pct\"], rep[\"rewrites_applied\"], rep[\"findings\"])",
+    "ts": "const rep = purifyAndVerify(irJson);\nconsole.log(rep.critical_count, rep.warn_count, rep.canonical_ir_json.length);",
+    "cpp": "auto rep = synop::translate::purify_and_verify(ir_json);",
+    "cs": "var rep = SynopTranslationHub.PurifyAndVerify(irJson);",
+    "java": "var rep = SynopTranslate.purifyAndVerify(irJson);"
+  },
+  "compare": {
+    "bad_title_en": "Boolean ok/err hides custom op regressions",
+    "bad_title_ko": "단순 bool 반환은 커스텀 연산 회귀를 숨깁니다",
+    "good_title_en": "Rich report exposes exact coverage_pct, counts, and findings",
+    "good_title_ko": "구조화된 리포트가 커버리지 비율·건수·상세 진단을 모두 노출합니다",
+    "bad_code": "if not ok: raise RuntimeError(\"bad model\")",
+    "good_code": "assert rep[\"passed\"] and rep[\"coverage_pct\"] == 100.0"
+  },
+  "related": [
+    "dialect-verifier",
+    "migration-receipt",
+    "synop-canonical-model",
+    "graph-op"
+  ]
+}

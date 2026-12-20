@@ -1,0 +1,88 @@
+{
+  "slug": "code-emitter",
+  "category": "translate-hub",
+  "order": 18,
+  "group_en": "3. Emitter, Surgical AST Rewriter & 6-Lang FFI",
+  "group_ko": "3. 이미터 · 정밀 AST 재작성기 · 6언어 FFI",
+  "name": "CodeEmitter",
+  "kind": "struct",
+  "module": "synop_translate::emitter",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "N/A (7-dialect code generator)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Multi-target code projector weaving a single `SynopCanonicalModel` into runnable, self-contained artifacts for all 7 dialects: `SynopRust`, `SynopPython`, `PyTorch`, `HuggingFace`, `JaxFlaxLinen`, `JaxFlaxNnx`, and `JaxPure`.",
+    "ko": "단일 `SynopCanonicalModel`을 7개 모든 대상 방언(`SynopRust`, `SynopPython`, `PyTorch`, `HuggingFace`, `JaxFlaxLinen`, `JaxFlaxNnx`, `JaxPure`)의 실행 가능한 코드 아티팩트로 생성하는 이미터입니다."
+  },
+  "why": {
+    "en": "Centralizes identifier sanitization, keyword escaping, helper synthesis (`UsedHelpers`), tied-weight wiring, and companion `config.json` generation so every dialect stays clean and free of unused boilerplate.",
+    "ko": "식별자 정제, 예약어 이스케이프, 필요한 헬퍼만 선택 출력(`UsedHelpers`), 타이잉 가중치 연결, HuggingFace `config.json` 동반 생성을 한 곳에 모아 불필요한 보일러플레이트 없는 코드를 생성합니다."
+  },
+  "signature": "pub struct CodeEmitter; // emit(&model, target), emit_all(&model)",
+  "params": [
+    {
+      "name": "model",
+      "type": "&SynopCanonicalModel",
+      "default": "required",
+      "desc_en": "Canonical model with non-empty `name`.",
+      "desc_ko": "비어 있지 않은 `name`을 가진 Canonical IR 모델입니다."
+    },
+    {
+      "name": "target",
+      "type": "FrameworkDialect",
+      "default": "required (for emit)",
+      "desc_en": "Target dialect; `emit_all` iterates `ALL_TARGET_DIALECTS` (7 entries).",
+      "desc_ko": "출력 대상 방언이며, `emit_all`은 `ALL_TARGET_DIALECTS`(7개) 전체를 순회합니다."
+    }
+  ],
+  "returns": {
+    "type": "TranslateResult<EmittedArtifact>",
+    "desc_en": "`EmittedArtifact { model_name, source_dialect, target_dialect, code, extra_files, warnings }`. HuggingFace populates `extra_files[\"config.json\"]`.",
+    "desc_ko": "`EmittedArtifact { model_name, source_dialect, target_dialect, code, extra_files, warnings }`를 반환하며 HuggingFace 대상은 `extra_files[\"config.json\"]`을 포함합니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::InvalidArgument",
+      "when_en": "`model.name.trim().is_empty()`.",
+      "when_ko": "`model.name`이 비어 있거나 공백뿐일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`EmitPlan::build` deduplicates layer field names and SSA local variables (`unique_ident`), sanitizes Rust/Python keywords, and scans `UsedHelpers` so only actually referenced blocks (`rmsnorm`, `mha`, `mla`, `moe`, `ssm`, `rope`, `causal_mask`, etc.) are emitted.",
+    "ko": "`EmitPlan::build`가 레이어 필드와 SSA 로컬 변수명을 중복 없이 정제하고 예약어를 피하며, `UsedHelpers` 스캔을 통해 실제 사용된 블록 헬퍼만 출력합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let art = CodeEmitter::emit(&model, FrameworkDialect::JaxFlaxNnx)?;",
+    "py": "# Invoked internally by synop.translate.transpile_ir_json / weave_all_json",
+    "ts": "const receipt = transpileIr(irJson, \"jax_flax_nnx\"); // receipt.code",
+    "cpp": "auto receipt = synop::translate::transpile_ir(ir_json, \"jax_flax_nnx\");",
+    "c99": "synop_translate_transpile_ir(ir_json, \"jax_flax_nnx\", &out_receipt_json);",
+    "cs": "var receipt = SynopTranslationHub.TranspileIr(irJson, \"jax_flax_nnx\");",
+    "java": "var receipt = SynopTranslate.transpileIr(irJson, \"jax_flax_nnx\");"
+  },
+  "examples": {
+    "rs": "use synop_translate::{CodeEmitter, ALL_TARGET_DIALECTS};\nlet all = CodeEmitter::emit_all(&model)?;\nassert_eq!(all.len(), ALL_TARGET_DIALECTS.len());\nassert!(all[&FrameworkDialect::HuggingFace].extra_files.contains_key(\"config.json\"));",
+    "py": "import synop.translate as st\nr = st.transpile_hf_config(cfg_json, \"huggingface\")\nassert \"config.json\" in r.extra_files",
+    "ts": "import { transpileHfConfig } from \"synop\";\nconst r = transpileHfConfig(cfgJson, \"huggingface\");\nconsole.log(r.extra_files[\"config.json\"]);",
+    "cpp": "auto r = synop::translate::transpile_hf_config(cfg_json, \"huggingface\");",
+    "cs": "var r = SynopTranslationHub.TranspileHfConfig(cfgJson, \"huggingface\");",
+    "java": "var r = SynopTranslate.transpileHfConfig(cfgJson, \"huggingface\");"
+  },
+  "compare": {
+    "bad_title_en": "String templates collide on dotted layer names and reserved keywords",
+    "bad_title_ko": "문자열 템플릿은 점(.) 포함 이름과 예약어에서 충돌합니다",
+    "good_title_en": "EmitPlan sanitizes identifiers and emits only UsedHelpers",
+    "good_title_ko": "EmitPlan이 식별자를 정제하고 사용된 헬퍼만 최소 출력합니다",
+    "bad_code": "f\"self.{layer.name} = nn.Linear(...)\"  # invalid Python if name has '.'",
+    "good_code": "let art = CodeEmitter::emit(&model, target)?; // EmitPlan::build sanitizes"
+  },
+  "related": [
+    "synop-translation-hub",
+    "framework-dialect",
+    "weave-all",
+    "layer-kind",
+    "migration-receipt"
+  ]
+}

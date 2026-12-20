@@ -1,0 +1,99 @@
+{
+  "slug": "dreamer-trainer",
+  "category": "rl-framework",
+  "order": 28,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "DreamerTrainer / DreamerConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::world",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "DreamerV3 / Dyna",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Model-based World Model RL trainer (`DreamerTrainer`) pairing `WorldModelBackend` (RSSM dynamics/reward/continue heads), `Env`, and `ReplayBuffer` with latent imagination `dreamer_lambda_returns`.",
+    "ko": "`WorldModelBackend`(RSSM 동역학·보상·지속 헤드), `Env`, `ReplayBuffer`를 결합해 잠재 상상 `dreamer_lambda_returns`로 액터-크리틱을 학습하는 모델 기반 월드 모델 RL 학습기입니다."
+  },
+  "why": {
+    "en": "Learns behavior purely inside short imagined latent rollouts (`imagination_horizon`) instead of hammering slow or fragile real-world simulators/robots.",
+    "ko": "느리거나 깨지기 쉬운 실제 시뮬레이터/로봇 호출을 줄이고, 짧은 잠재 상상 궤적(`imagination_horizon`) 내부에서만 정책과 가치 함수를 학습합니다."
+  },
+  "signature": "pub struct DreamerConfig { pub train: TrainConfig, pub world_model_lr: f64, pub batch_size: usize, pub learning_starts: usize, pub imagination_horizon: usize, pub gamma: f64, pub lambda: f64 }\npub fn DreamerTrainer::train_step(&mut self, collect_steps: usize) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "world_model_lr",
+      "type": "f64",
+      "default": "3e-4",
+      "desc_en": "Learning rate for RSSM dynamics, encoder, reward, and continue heads.",
+      "desc_ko": "RSSM 동역학·인코더·보상·지속 헤드 학습률입니다."
+    },
+    {
+      "name": "batch_size / learning_starts",
+      "type": "usize",
+      "default": "16 / 16",
+      "desc_en": "Replay batch size and warmup steps before world-model updates.",
+      "desc_ko": "리플레이 배치 크기와 월드 모델 갱신 시작 전 워밍업 스텝 수입니다."
+    },
+    {
+      "name": "imagination_horizon",
+      "type": "usize",
+      "default": "8",
+      "desc_en": "Latent imagination rollout length `H` (must be `>= 1`).",
+      "desc_ko": "잠재 상상 롤아웃 길이 `H`입니다(`>= 1`)."
+    },
+    {
+      "name": "gamma / lambda",
+      "type": "f64",
+      "default": "0.99 / 0.95",
+      "desc_en": "Discount and lambda-return mixing factors for `dreamer_lambda_returns`.",
+      "desc_ko": "`dreamer_lambda_returns`용 할인율 및 lambda 혼합 계수입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `dreamer/total_loss`, `dreamer/world_model_loss`, `dreamer/dynamics_kl`, `dreamer/actor_loss`, `dreamer/critic_loss`, `dreamer/real_step_reward`, `dreamer/env_steps`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `dreamer/total_loss`, `dreamer/world_model_loss`, `dreamer/dynamics_kl`, `dreamer/actor_loss`, `dreamer/critic_loss`, `dreamer/real_step_reward`, `dreamer/env_steps`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`imagination_horizon == 0`, `batch_size == 0`, or invalid `TrainConfig`.",
+      "when_ko": "`imagination_horizon == 0`, `batch_size == 0`, 또는 `TrainConfig` 오류 시 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::NumericalError",
+      "when_en": "Non-finite real reward, world-model stat, or imagined advantage.",
+      "when_ko": "실제 보상, 월드 모델 통계, 상상 어드밴티지가 비유한일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Acts in the real env via `world.act_real`, stores transitions in `replay`, updates the world model on replay batches, rolls out `imagine_rollouts(start_obs, imagination_horizon)`, computes `dreamer_lambda_returns` and `rets - values` advantages, and calls `update_actor_critic_imagined`. Pairs with `symlog` / `symexp` and `world_dynamics_kl_loss` free-bits kernels.",
+    "ko": "`world.act_real`로 실제 환경에서 행동해 `replay`에 저장하고, 배치로 월드 모델을 갱신한 뒤 `imagine_rollouts`로 잠재 상상을 전개합니다. 이어서 `dreamer_lambda_returns`와 `rets - values` 어드밴티지로 `update_actor_critic_imagined`를 실행합니다. `symlog`/`symexp` 및 `world_dynamics_kl_loss` 커널과 함께 사용합니다."
+  },
+  "formula": "R_t^{\\lambda} = r_t + \\gamma c_t \\big((1 - \\lambda) V_{t+1} + \\lambda R_{t+1}^{\\lambda}\\big), \\qquad \\mathrm{symlog}(x) = \\mathrm{sign}(x)\\ln(\\lvert x \\rvert + 1)",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = DreamerTrainer::new(DreamerConfig::default(), world, env, replay)?;\nlet s = trainer.train_step(1)?;",
+    "py": "trainer = synop.rl.DreamerTrainer(world, env, replay, imagination_horizon=8, world_model_lr=3e-4)",
+    "ts": "using trainer = new DreamerTrainer(callbacks, { obsDim: 8, actionDim: 2, imaginationHorizon: 8 });",
+    "c99": "synop_rl_dreamer_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{DreamerConfig, DreamerTrainer, UniformReplayBuffer};\n\nlet replay = UniformReplayBuffer::new(50_000, 42)?;\nlet cfg = DreamerConfig { imagination_horizon: 12, world_model_lr: 3e-4, ..Default::default() };\nlet mut trainer = DreamerTrainer::new(cfg, world_model, env, replay)?;\nlet summary = trainer.train_step(1)?;",
+    "py": "from synop import rl\n\ntrainer = rl.DreamerTrainer(world_model, env, rl.UniformReplayBuffer(50_000, seed=42), imagination_horizon=12)\nsummary = trainer.step(1)"
+  },
+  "compare": {
+    "bad_title_en": "Model-free updates on sparse, costly robot episodes",
+    "bad_title_ko": "희소하고 비싼 로봇 에피소드의 모델프리 학습",
+    "good_title_en": "Latent RSSM imagination + lambda returns + symlog",
+    "good_title_ko": "잠재 RSSM 상상 + lambda 리턴 + symlog 정규화",
+    "bad_code": "// 1M real-world environment steps required before convergence",
+    "good_code": "DreamerConfig { imagination_horizon: 12, gamma: 0.99, lambda: 0.95, ..Default::default() }"
+  },
+  "related": [
+    "uniform-replay-buffer",
+    "prioritized-replay-buffer",
+    "sac-trainer",
+    "dqn-trainer"
+  ]
+}

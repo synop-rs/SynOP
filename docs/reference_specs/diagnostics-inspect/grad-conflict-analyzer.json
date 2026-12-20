@@ -1,0 +1,83 @@
+{
+  "slug": "grad-conflict-analyzer",
+  "category": "diagnostics-inspect",
+  "order": 12,
+  "group_en": "3. Probes, Analyzers & C99 FFI Surface",
+  "group_ko": "3. 프로브 · 분석기 · C99 FFI 표면",
+  "name": "GradConflictAnalyzer / GradConflictMetrics",
+  "kind": "struct",
+  "module": "synop_inspect::param_grad",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "custom multi-task gradient cosine check",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Stage-filtered (`GradSyncStage::PreSync` or `PostSync`) multi-task/multi-layer gradient conflict barrier that computes all pairwise cosine similarities per `task_id` and immediately frees pending buffers on finalization.",
+    "ko": "`GradSyncStage::PreSync`/`PostSync` 단계 필터링을 적용해 `task_id`별 모든 그래디언트 쌍의 코사인 유사도를 계산하고 완료 즉시 임시 버퍼를 해제하는 그래디언트 충돌 분석기입니다."
+  },
+  "why": {
+    "en": "In multi-task learning or distributed gradient accumulation, negative cosine similarity between gradient paths causes destructive interference that slows convergence silently. `GradConflictAnalyzer` isolates pre-sync vs. post-sync interference without retaining gradient history across steps.",
+    "ko": "멀티태스크 학습이나 분산 누적에서 그래디언트 경로 간 음의 코사인 유사도는 파괴적 간섭을 일으켜 수렴을 저해합니다. `GradConflictAnalyzer`는 스텝 간 버퍼를 남기지 않고 동기화 전·후 간섭을 정확히 분리 진단합니다."
+  },
+  "signature": "pub fn GradConflictAnalyzer::new(stage_filter: GradSyncStage, eps: f64) -> Self\npub fn submit_grad(&self, ctx: &ComputeContext, task_id: u64, path_id: u32, stage: GradSyncStage, grad: &Tensor) -> InspectResult<()>\npub fn finalize_task(&self, task_id: u64) -> Vec<GradConflictMetrics>",
+  "params": [
+    {
+      "name": "stage_filter",
+      "type": "GradSyncStage",
+      "default": "required",
+      "desc_en": "Capture barrier stage (`PreSync = 0` or `PostSync = 1`); submissions from other stages are ignored.",
+      "desc_ko": "수집 단계 필터(`PreSync = 0` 또는 `PostSync = 1`)이며 다른 단계의 제출은 무시됩니다."
+    },
+    {
+      "name": "eps",
+      "type": "f64",
+      "default": "clamped >= 1e-15",
+      "desc_en": "Norm-product floor preventing division by zero on zero gradients.",
+      "desc_ko": "영 그래디언트에서 0 나눗셈을 막는 노름 곱 하한입니다."
+    },
+    {
+      "name": "task_id / path_id",
+      "type": "u64 / u32",
+      "default": "required",
+      "desc_en": "Grouping barrier key (`task_id`) and parameter/task path identifier (`path_id`).",
+      "desc_ko": "배리어 그룹 키(`task_id`)와 파라미터/태스크 경로 식별자(`path_id`)입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<()> / Vec<GradConflictMetrics>",
+    "desc_en": "`finalize_task` removes all pending gradients for `task_id`, sorts by `path_id`, and returns pairwise records with `cosine_similarity` and `is_conflicting` (`cos < 0.0`).",
+    "desc_ko": "`finalize_task`는 `task_id` 대기 버퍼를 모두 회수·정렬한 뒤 `cosine_similarity`와 `is_conflicting`(`cos < 0.0`)을 담은 쌍별 결과를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::Tensor / Compute",
+      "when_en": "Reading `grad` into `f64` fails via `grad.to_f64_vec(ctx)`.",
+      "when_ko": "`grad.to_f64_vec(ctx)` 변환에 실패할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses `RwLock<HashMap<(u64, u32), Vec<f64>>>` internally so concurrent worker threads can submit grads safely. Pairs with mismatched lengths are skipped silently without panicking. Calling `finalize_task` drains and drops the vectors immediately to prevent memory retention.",
+    "ko": "내부 `RwLock<HashMap<(u64, u32), Vec<f64>>>`로 병렬 워커의 동시 제출을 지원합니다. 길이가 다른 쌍은 패닉 없이 건너뛰며, `finalize_task` 호출 시 벡터를 즉시 제거·해제해 메모리 잔류를 방지합니다."
+  },
+  "formula": "\\cos(g_i, g_j) = \\frac{\\langle g_i, g_j \\rangle}{\\max(\\|g_i\\|_2 \\|g_j\\|_2,\\, \\epsilon)}, \\qquad \\mathrm{conflict} \\iff \\cos(g_i, g_j) < 0",
+  "diagram": "",
+  "calls": {
+    "rs": "let ca = GradConflictAnalyzer::new(GradSyncStage::PreSync, 1e-12);\nca.submit_grad(&ctx, step, 0, GradSyncStage::PreSync, &g0)?;\nlet pairs = ca.finalize_task(step);",
+    "py": "ca = synop.inspect.GradConflictAnalyzer(stage=0, eps=1e-12)"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{GradConflictAnalyzer, GradSyncStage};\n\nlet analyzer = GradConflictAnalyzer::new(GradSyncStage::PreSync, 1e-12);\nanalyzer.submit_grad(&ctx, 1, 10, GradSyncStage::PreSync, &g_task_a)?;\nanalyzer.submit_grad(&ctx, 1, 20, GradSyncStage::PreSync, &g_task_b)?;\nlet results = analyzer.finalize_task(1);\nfor m in results {\n    if m.is_conflicting { println!(\"{} vs {}: cos={:.3}\", m.lhs_path_id, m.rhs_path_id, m.cosine_similarity); }\n}"
+  },
+  "compare": {
+    "bad_title_en": "Retaining per-task grads in global list across steps",
+    "bad_title_ko": "태스크별 그래디언트를 전역 리스트에 누적 보관",
+    "good_title_en": "Stage-filtered barrier with immediate drain",
+    "good_title_ko": "단계 필터링 및 즉시 해제 배리어",
+    "bad_code": "saved_grads.push(g.clone()); // mixes pre/post-sync and leaks VRAM",
+    "good_code": "analyzer.submit_grad(&ctx, step, pid, GradSyncStage::PreSync, &g)?;\nlet conflicts = analyzer.finalize_task(step); // drains buffers immediately"
+  },
+  "related": [
+    "grad-scale-snr-analyzer",
+    "norm-checker",
+    "active-session-registry"
+  ]
+}

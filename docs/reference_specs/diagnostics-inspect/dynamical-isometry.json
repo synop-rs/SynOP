@@ -1,0 +1,70 @@
+{
+  "slug": "dynamical-isometry",
+  "category": "diagnostics-inspect",
+  "order": 18,
+  "group_en": "3. Probes, Analyzers & C99 FFI Surface",
+  "group_ko": "3. 프로브 · 분석기 · C99 FFI 표면",
+  "name": "DynamicalIsometryProfile / LayerIsometryRecord",
+  "kind": "struct",
+  "module": "synop_inspect::jacobian_lens",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "custom multi-layer Jacobian gain profiler",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "End-to-end multi-layer Jacobian gain profile returned by `JacobianLens::analyze_dynamical_isometry`, tracking per-layer `sigma_max`, `chi_1`, `log_sigma_max`, cumulative log gain, and worst vanishing, exploding, or rank-collapse layers.",
+    "ko": "`JacobianLens::analyze_dynamical_isometry`가 반환하는 다중 레이어 Jacobian 이득 프로파일로, 레이어별 `sigma_max`, `chi_1`, `log_sigma_max`, 누적 로그 이득 및 최악의 소실·발산·랭크 붕괴 레이어를 식별합니다."
+  },
+  "why": {
+    "en": "In deep networks, small per-layer gain mismatches compound exponentially across depth (`prod sigma_max`). Tracking `cumulative_log_gain = sum ln(sigma_max)` pinpoints the exact layer index where signals start vanishing, exploding, or collapsing in rank.",
+    "ko": "심층 신경망에서는 작은 레이어별 이득 오차가 깊이에 따라 지수적으로 누적됩니다(`prod sigma_max`). `cumulative_log_gain = sum ln(sigma_max)`를 추적하면 신호 소실·발산·랭크 붕괴가 시작되는 정확한 레이어 인덱스를 찾아낼 수 있습니다."
+  },
+  "signature": "pub type LayerJacobianSpec<'a> = (&'a str, usize, usize, LinearMapFn<'a>, LinearMapFn<'a>);\npub fn JacobianLens::analyze_dynamical_isometry(&self, layers: &[LayerJacobianSpec<'_>]) -> InspectResult<DynamicalIsometryProfile>",
+  "params": [
+    {
+      "name": "layers",
+      "type": "&[LayerJacobianSpec<'_>]",
+      "default": "required",
+      "desc_en": "Ordered slice of `(layer_name, in_dim, out_dim, jvp_fn, vjp_fn)` layer Jacobian callbacks.",
+      "desc_ko": "`(layer_name, in_dim, out_dim, jvp_fn, vjp_fn)` 튜플로 구성된 순서 있는 레이어 콜백 슬라이스입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<DynamicalIsometryProfile>",
+    "desc_en": "Contains `layers: Vec<LayerIsometryRecord>`, `total_log_gain: f64`, `worst_vanishing_layer: Option<usize>`, `worst_exploding_layer: Option<usize>`, and `worst_rank_collapse_layer: Option<usize>`.",
+    "desc_ko": "`layers: Vec<LayerIsometryRecord>`, `total_log_gain`, `worst_vanishing_layer`, `worst_exploding_layer`, `worst_rank_collapse_layer`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "Config validation fails or any layer reports `in_dim == 0` / `out_dim == 0`.",
+      "when_ko": "설정 검증 실패 또는 어느 레이어의 `in_dim`/`out_dim`이 0일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "For each layer, `analyze_dynamical_isometry` auto-selects exact Gram Jacobi SVD when `min(in_dim, out_dim) <= 32` (`EXACT_AUTO_MIN_DIM_THRESHOLD`), choosing forward JVP when `in_dim <= out_dim` and reverse VJP when `out_dim < in_dim`. Larger layers automatically use `analyze_matrix_free`. Rank collapse compares `stable_rank / min(in_dim, out_dim)` against `config.rank_collapse_ratio` (default `0.15`).",
+    "ko": "각 레이어마다 `min(in_dim, out_dim) <= 32`이면 정확 그람 Jacobi SVD를 자동 선택(`in_dim <= out_dim`이면 JVP, 아니면 VJP)하고, 그보다 큰 레이어는 `analyze_matrix_free`로 전환합니다. 랭크 붕괴는 `stable_rank / min(in_dim, out_dim)`을 `rank_collapse_ratio`(기본 `0.15`)와 비교합니다."
+  },
+  "formula": "\\mathrm{total\\_log\\_gain} = \\sum_{l=1}^{L} \\ln\\bigl(\\sigma_{\\max}(J_l)\\bigr)",
+  "diagram": "",
+  "calls": {
+    "rs": "let profile = lens.analyze_dynamical_isometry(&layers)?;",
+    "ts": "const profile = lens.analyzeDynamicalIsometry(layers);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{JacobianLens, LayerJacobianSpec};\n\nlet lens = JacobianLens::default();\nlet id_map = |v: &[f64]| Ok(v.to_vec());\nlet layers: Vec<LayerJacobianSpec<'_>> = vec![\n    (\"block0\", 16, 16, &id_map, &id_map),\n    (\"block1\", 16, 16, &id_map, &id_map),\n];\nlet profile = lens.analyze_dynamical_isometry(&layers)?;\nassert!(profile.total_log_gain.abs() < 1e-12);\nassert!(profile.worst_vanishing_layer.is_none());"
+  },
+  "compare": {
+    "bad_title_en": "Checking only end-to-end gradient norm",
+    "bad_title_ko": "종단 간 그래디언트 노름만 단일 확인",
+    "good_title_en": "Layer-by-layer DynamicalIsometryProfile",
+    "good_title_ko": "레이어별 DynamicalIsometryProfile",
+    "bad_code": "if final_grad_norm < 1e-6 { eprintln!(\"vanished somewhere\"); }",
+    "good_code": "let p = lens.analyze_dynamical_isometry(&layers)?;\nif let Some(idx) = p.worst_vanishing_layer { eprintln!(\"layer {idx} vanished\"); }"
+  },
+  "related": [
+    "jacobian-lens",
+    "diagnostics-suite",
+    "gradient-checker",
+    "svg-html-export"
+  ]
+}

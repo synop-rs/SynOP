@@ -1,0 +1,88 @@
+{
+  "slug": "weight-remap-plan",
+  "category": "translate-hub",
+  "order": 14,
+  "group_en": "2. Verification, HF Ingest & Weight Remapping",
+  "group_ko": "2. 검증 · HF 수집 · 가중치 리매핑",
+  "name": "WeightRemapPlan",
+  "kind": "struct",
+  "module": "synop_translate::weights",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "N/A (serializable remap plan + Python script)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Auditable list of `WeightRemapEntry` records mapping canonical SynOP parameter keys, shapes, and `WeightTransform` variants to a target dialect, with zero-dependency JSON export and standalone `safetensors.numpy` script emission.",
+    "ko": "표준 SynOP 파라미터 키·형상·`WeightTransform`을 대상 방언으로 매핑하는 `WeightRemapEntry` 계획으로, RFC 8259 JSON 직렬화와 독립 실행형 `safetensors.numpy` 변환 스크립트 생성을 제공합니다."
+  },
+  "why": {
+    "en": "Separates planning from execution so CI, dashboards, and users can inspect every key rename and layout transpose before touching multi-gigabyte checkpoints, and run the generated Python script offline with built-in `_check_finite` guards.",
+    "ko": "계획 수립과 실제 변환을 분리해, 수 GB 체크포인트를 건드리기 전에 키 변경과 전치를 검토할 수 있으며 `_check_finite` 검사가 포함된 오프라인 변환 스크립트를 바로 실행할 수 있습니다."
+  },
+  "signature": "pub struct WeightRemapPlan { pub model_name: String, pub source_dialect: FrameworkDialect, pub target_dialect: FrameworkDialect, pub entries: Vec<WeightRemapEntry> }",
+  "params": [
+    {
+      "name": "model",
+      "type": "&SynopCanonicalModel",
+      "default": "required",
+      "desc_en": "Source canonical model; synthesizes parameters automatically if `params` is empty.",
+      "desc_ko": "원본 Canonical 모델이며 `params`가 비어 있으면 자동 합성합니다."
+    },
+    {
+      "name": "target",
+      "type": "FrameworkDialect",
+      "default": "required",
+      "desc_en": "Target dialect governing key naming and `OutIn`/`Oihw` -> `InOut`/`Hwio` transpositions.",
+      "desc_ko": "키 명명 규칙과 전치 여부를 결정하는 대상 방언입니다."
+    }
+  ],
+  "returns": {
+    "type": "String (to_json / to_python_script)",
+    "desc_en": "`to_json()` outputs RFC 8259 JSON; `to_python_script()` emits a runnable CLI script using `numpy` and `safetensors.numpy` with `_check_finite`, `_rope_interleaved_to_half`, and `_rope_half_to_interleaved` helpers.",
+    "desc_ko": "`to_json()`은 RFC 8259 JSON을, `to_python_script()`는 `_check_finite` 및 RoPE 헬퍼가 포함된 실행 가능한 `safetensors.numpy` CLI 스크립트를 출력합니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::WeightMismatch",
+      "when_en": "Raised by `apply_remap_plan` if a source key is missing, shape mismatches, or any element is non-finite.",
+      "when_ko": "`apply_remap_plan` 실행 시 키 누락, 형상 불일치, 비유한 값 검출 시 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`WeightTransform` covers all 9 exact transform kinds: `Identity`, `Transpose2d`, `Transpose4dOihwToHwio`, `Transpose4dHwioToOihw`, `SplitFusedQkv`, `FuseQkv`, `RopeInterleavedToHalf`, `RopeHalfToInterleaved`, and `TiedAlias`. Comma-separated 3-key specs (e.g. `q,k,v`) drive `SplitFusedQkv` and `FuseQkv`.",
+    "ko": "`WeightTransform`은 9종(`Identity`, `Transpose2d`, `Transpose4dOihwToHwio`, `Transpose4dHwioToOihw`, `SplitFusedQkv`, `FuseQkv`, `RopeInterleavedToHalf`, `RopeHalfToInterleaved`, `TiedAlias`)을 모두 지원하며 쉼표 구분 3키 문자열로 QKV 분할/융합을 지정합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let plan = build_remap_plan(&model, FrameworkDialect::JaxFlaxLinen); let py = plan.to_python_script();",
+    "py": "bundle = synop.translate.build_weight_remap_plan_json(ir_json, \"jax_flax_linen\")",
+    "ts": "const bundle = buildWeightRemapPlan(irJson, \"jax_flax_linen\");",
+    "cpp": "auto wp = synop::translate::build_weight_plan(ir_json, \"jax_flax_linen\");",
+    "c99": "synop_translate_build_weight_plan(ir_json, \"jax_flax_linen\", &plan_json, &py_script);",
+    "cs": "var wp = SynopTranslationHub.BuildWeightPlan(irJson, \"jax_flax_linen\");",
+    "java": "var wp = SynopTranslate.buildWeightPlan(irJson, \"jax_flax_linen\");"
+  },
+  "examples": {
+    "rs": "use synop_translate::{apply_remap_plan, build_remap_plan, FrameworkDialect};\nlet plan = build_remap_plan(&model, FrameworkDialect::JaxFlaxNnx);\nlet json = plan.to_json();\nlet remapped = apply_remap_plan(&plan, &source_tensors)?;",
+    "py": "import synop.translate as st\nbundle = st.build_weight_remap_plan_json(ir_json, \"jax_flax_linen\")\nprint(bundle[\"entry_count\"], bundle[\"python_script\"][:80])",
+    "ts": "import { buildWeightRemapPlan } from \"synop\";\nconst b = buildWeightRemapPlan(irJson, \"jax_flax_linen\");\nconsole.log(b.entry_count, b.plan_json);",
+    "cpp": "#include \"synop/translate.hpp\"\nauto wp = synop::translate::build_weight_plan(ir_json, \"jax_flax_linen\");",
+    "cs": "using SynOP.Translate;\nvar wp = SynopTranslationHub.BuildWeightPlan(irJson, \"jax_flax_linen\");",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar wp = SynopTranslate.buildWeightPlan(irJson, \"jax_flax_linen\");"
+  },
+  "compare": {
+    "bad_title_en": "Ad-hoc weight conversion scripts omit finiteness checks",
+    "bad_title_ko": "일회성 가중치 변환 스크립트는 유한성 검증을 생략합니다",
+    "good_title_en": "Generated safetensors script checks np.isfinite on every entry",
+    "good_title_ko": "자동 생성 safetensors 스크립트는 모든 텐서에 np.isfinite를 검사합니다",
+    "bad_code": "dst[k.replace(\"weight\", \"kernel\")] = src[k].T  # unchecked NaN/shape",
+    "good_code": "python remap.py model.safetensors flax_model.safetensors  # _check_finite enforced"
+  },
+  "related": [
+    "weight-translator",
+    "rope-layout-permute",
+    "migration-receipt",
+    "weave-all",
+    "synop-canonical-model"
+  ]
+}

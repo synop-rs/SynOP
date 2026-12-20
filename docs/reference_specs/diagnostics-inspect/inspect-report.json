@@ -1,0 +1,92 @@
+{
+  "slug": "inspect-report",
+  "category": "diagnostics-inspect",
+  "order": 3,
+  "group_en": "1. Session Hooks & Core Suite",
+  "group_ko": "1. 세션 훅 및 코어 진단 스위트",
+  "name": "InspectReport / DiagnosticFinding",
+  "kind": "struct",
+  "module": "synop_inspect::telemetry_reports",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "custom logging dict / Warning list",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Aggregated per-step inspection report holding typed `DiagnosticFinding` entries (severity, category, `path_id`, message) alongside 48B `HwTelemetrySample` snapshots.",
+    "ko": "심각도·카테고리·`path_id`·메시지를 담은 `DiagnosticFinding` 목록과 48B `HwTelemetrySample` 스냅샷을 함께 묶는 스텝 단위 진단 보고서입니다."
+  },
+  "why": {
+    "en": "Returning unstructured strings from analyzers makes CI gating and dashboard filtering brittle. `InspectReport` standardizes anomaly records across `NormChecker`, `JacobianLens`, and `GradientChecker` so callers can query `has_critical()` or count findings by `SeverityLevel` in one pass.",
+    "ko": "분석기가 비정형 문자열을 반환하면 CI 게이팅과 대시보드 필터링이 취약해집니다. `InspectReport`는 `NormChecker`, `JacobianLens`, `GradientChecker`의 이상 징후 형식을 통일하여 `has_critical()` 및 심각도별 집계를 단순화합니다."
+  },
+  "signature": "pub struct InspectReport {\n    pub step_index: u64,\n    pub findings: Vec<DiagnosticFinding>,\n    pub telemetry_samples: Vec<HwTelemetrySample>,\n}\npub fn InspectReport::new(step_index: u64) -> Self\npub fn push_finding(&mut self, severity: SeverityLevel, category: &'static str, path_id: u32, message: impl Into<String>)\npub fn has_critical(&self) -> bool\npub fn count_by_severity(&self, sev: SeverityLevel) -> usize",
+  "params": [
+    {
+      "name": "step_index",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Monotonic training or evaluation step index associated with the report.",
+      "desc_ko": "보고서가 대응하는 단조 증가 학습 또는 평가 스텝 번호입니다."
+    },
+    {
+      "name": "severity",
+      "type": "SeverityLevel",
+      "default": "required",
+      "desc_en": "`Info`, `Warn`, or `Critical` classification for the finding.",
+      "desc_ko": "진단 항목의 `Info`, `Warn`, `Critical` 심각도 등급입니다."
+    },
+    {
+      "name": "category",
+      "type": "&'static str",
+      "default": "required",
+      "desc_en": "Static machine-readable category tag (e.g., `\"grad_norm_spike\"`, `\"jacobian_non_finite\"`, `\"fp8_overflow_risk\"`).",
+      "desc_ko": "정적 카테고리 태그입니다(예: `\"grad_norm_spike\"`, `\"jacobian_non_finite\"`, `\"fp8_overflow_risk\"`)."
+    },
+    {
+      "name": "path_id",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Numeric layer/parameter path identifier correlating the finding to a model node.",
+      "desc_ko": "진단 항목을 모델 노드에 연결하는 숫자형 레이어/파라미터 경로 ID입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectReport / bool / usize",
+    "desc_en": "`has_critical()` returns `true` if any finding has `SeverityLevel::Critical`. `count_by_severity(sev)` returns the exact count of matching findings.",
+    "desc_ko": "`has_critical()`은 `SeverityLevel::Critical` 항목이 하나라도 있으면 `true`를 반환하며, `count_by_severity(sev)`는 해당 등급 개수를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "Infallible",
+      "when_en": "All `InspectReport` constructors, mutators, and query methods are infallible.",
+      "when_ko": "`InspectReport`의 생성자·추가·조회 메서드는 모두 실패하지 않습니다."
+    }
+  ],
+  "internals": {
+    "en": "`DiagnosticFinding` uses `&'static str` for `category` to avoid per-finding heap allocation for category tags, while storing formatted diagnostic detail in `message: String`. `DiagnosticsSnapshot::all_findings()` merges `norm_report.inspect_report.findings` with top-level suite findings.",
+    "ko": "`DiagnosticFinding`은 카테고리 태그에 `&'static str`을 사용해 불필요한 힙 할당을 피하고, 상세 설명만 `message: String`에 담습니다. `DiagnosticsSnapshot::all_findings()`는 `norm_report.inspect_report.findings`와 상위 스위트 항목을 병합합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut rep = InspectReport::new(step);\nrep.push_finding(SeverityLevel::Warn, \"fp8_overflow_risk\", 3, \"headroom < 0 dB\");\nassert!(!rep.has_critical());",
+    "py": "rep = synop.inspect.InspectReport(step)"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{InspectReport, SeverityLevel};\n\nlet mut report = InspectReport::new(42);\nreport.push_finding(SeverityLevel::Info, \"healthy\", 0, \"layer norms nominal\");\nreport.push_finding(SeverityLevel::Critical, \"non_finite\", 5, \"2 NaNs in grads\");\nassert!(report.has_critical());\nassert_eq!(report.count_by_severity(SeverityLevel::Critical), 1);\nassert_eq!(report.count_by_severity(SeverityLevel::Warn), 0);"
+  },
+  "compare": {
+    "bad_title_en": "Parsing log strings with regex to fail CI",
+    "bad_title_ko": "정규식으로 로그 문자열을 파싱해 CI 판정",
+    "good_title_en": "Structured InspectReport & SeverityLevel query",
+    "good_title_ko": "구조화된 InspectReport 및 SeverityLevel 질의",
+    "bad_code": "if log_line.contains(\"ERROR\") || log_line.contains(\"NaN\") { std::process::exit(1); }",
+    "good_code": "if report.has_critical() {\n    return Err(anyhow::anyhow!(\"{} critical findings\", report.count_by_severity(SeverityLevel::Critical)));\n}"
+  },
+  "related": [
+    "severity-level",
+    "telemetry-collector",
+    "diagnostics-suite",
+    "norm-checker",
+    "jacobian-lens"
+  ]
+}

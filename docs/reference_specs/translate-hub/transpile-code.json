@@ -1,0 +1,108 @@
+{
+  "slug": "transpile-code",
+  "category": "translate-hub",
+  "order": 6,
+  "group_en": "1. Hub Entrypoints & Canonical IR",
+  "group_ko": "1. 중앙 허브 진입점 및 Canonical IR",
+  "name": "transpile_code",
+  "kind": "function",
+  "module": "synop.translate.transpiler",
+  "safety": "Python facade backed by Rust synop._core.translate",
+  "pytorch_equiv": "torch.export + manual port (auto-routed)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "High-level Python entrypoint that parses source code and routes `mode=\"auto\"` between static Canonical IR lowering (`mode=\"canonical\"`) and the 58-op surgical AST rewriter (`mode=\"rewrite\"`) using `has_dynamic_control_flow`.",
+    "ko": "Python 모델 소스를 받아 `mode=\"auto\"` 시 `has_dynamic_control_flow` 판별에 따라 정적 Canonical IR 변환(`mode=\"canonical\"`)과 58종 정밀 AST 재작성기(`mode=\"rewrite\"`)로 자동 분기하는 진입점입니다."
+  },
+  "why": {
+    "en": "Static feed-forward models benefit from full IR purification, `HubOracle` certification, and live PyTorch equivalence verification, whereas models with KV-cache branches, `if`/`for`/`while`, `ModuleList`, or tuple/dict returns must preserve host control flow structurally.",
+    "ko": "정적 순전파 모델은 IR 정화, `HubOracle` 인증, 라이브 PyTorch 동치 검증이 유리하지만, KV-캐시 분기·`if`/`for`/`while`·`ModuleList`·튜플/딕셔너리 반환이 있는 동적 모델은 제어 흐름 구조를 그대로 보존해야 합니다."
+  },
+  "signature": "def transpile_code(source: str, target: str, *, source_dialect: str | None = None, model_name: str | None = None, input_dim: int | None = None, mode: str = \"auto\", verify_syntax: bool = True, certify_hub: bool = False, verify_live_torch: bool = False, batch_dims: Sequence[int] = (1, 2, 4), seed: int = 42) -> MigrationReceipt",
+  "params": [
+    {
+      "name": "source",
+      "type": "str",
+      "default": "required",
+      "desc_en": "Python source code defining a PyTorch, HuggingFace, JAX/Flax, or SynOP module.",
+      "desc_ko": "PyTorch·HuggingFace·JAX/Flax·SynOP 모듈이 정의된 Python 소스 코드입니다."
+    },
+    {
+      "name": "target",
+      "type": "str",
+      "default": "required",
+      "desc_en": "Target dialect tag (one of 7 dialects parsed by Rust `FrameworkDialect::parse`).",
+      "desc_ko": "대상 방언 문자열(Rust `FrameworkDialect::parse`가 파싱하는 7종 중 하나)입니다."
+    },
+    {
+      "name": "mode",
+      "type": "\"auto\" | \"canonical\" | \"rewrite\"",
+      "default": "\"auto\"",
+      "desc_en": "`\"auto\"` picks `\"rewrite\"` when `has_dynamic_control_flow(source)` is `True`, otherwise `\"canonical\"`.",
+      "desc_ko": "`\"auto\"`는 `has_dynamic_control_flow(source)`가 `True`면 `\"rewrite\"`, 아니면 `\"canonical\"`을 선택합니다."
+    },
+    {
+      "name": "verify_syntax",
+      "type": "bool",
+      "default": "True",
+      "desc_en": "Parses and compiles emitted `.py` output with `ast.parse` + `compile(..., \"exec\")`.",
+      "desc_ko": "생성된 `.py` 코드를 `ast.parse` 및 `compile`로 구문 검증합니다."
+    },
+    {
+      "name": "certify_hub / verify_live_torch",
+      "type": "bool",
+      "default": "False",
+      "desc_en": "Canonical mode only: triggers Rust `HubOracle` certification and/or live PyTorch numerical comparison across `batch_dims`.",
+      "desc_ko": "Canonical 모드 전용 옵션으로, `batch_dims` 전체에 대해 Rust `HubOracle` 인증 및 라이브 PyTorch 동치 검증을 수행합니다."
+    }
+  ],
+  "returns": {
+    "type": "MigrationReceipt",
+    "desc_en": "Unified receipt containing `code`, `mode`, `diff` (in rewrite mode), `canonical_ir_json` (in canonical mode), `weight_plan_json`, `weight_remap_script`, `verification`, `certification`, and `live_equivalence`.",
+    "desc_ko": "`code`, `mode`, `diff`(rewrite 모드), `canonical_ir_json`(canonical 모드), 가중치 리맵 플랜/스크립트, 검증·인증·라이브 동치 결과를 담은 `MigrationReceipt`입니다."
+  },
+  "errors": [
+    {
+      "code": "ValueError",
+      "when_en": "`mode` is not one of `\"auto\"`, `\"canonical\"`, or `\"rewrite\"`.",
+      "when_ko": "`mode`가 `\"auto\"`, `\"canonical\"`, `\"rewrite\"` 중 하나가 아닐 때 발생합니다."
+    },
+    {
+      "code": "SyntaxError",
+      "when_en": "`source` fails `ast.parse`, or generated Python fails syntax verification when `verify_syntax=True`.",
+      "when_ko": "입력 `source` 또는 `verify_syntax=True`에서 생성된 Python 코드의 문법이 잘못된 경우입니다."
+    }
+  ],
+  "internals": {
+    "en": "Delegates to the default `AutonomousTranspiler` singleton. Notice that both branches still go through the Rust SynOP Central Hub: `canonical` calls `transpile_ir_json` (`DialectVerifier` + `WeightTranslator` + `CodeEmitter`), while `rewrite` calls `rewrite_source` (`RewriteRegistry` 58-op rules + `WeightRemapPlan`).",
+    "ko": "기본 `AutonomousTranspiler` 인스턴스로 위임합니다. 두 분기 모두 반드시 Rust 중앙 허브를 거치며, `canonical`은 `transpile_ir_json`, `rewrite`는 `RewriteRegistry` 58종 규칙 기반의 `rewrite_source`를 호출합니다."
+  },
+  "formula": "",
+  "diagram": "flowchart TD\n    A[\"transpile_code(source, target, mode)\"] --> B{mode == 'auto'?}\n    B -- Yes --> C{\"has_dynamic_control_flow(source)\"}\n    B -- \"No: canonical\" --> E[\"ingest_python_source_json\"]\n    B -- \"No: rewrite\" --> D[\"rewrite_source (58-op RewriteRegistry)\"]\n    C -- True --> D\n    C -- False --> E\n    E --> F[\"Rust Hub: DialectVerifier + WeightTranslator + CodeEmitter\"]\n    F --> G[\"Optional: HubOracle certify_hub & verify_pytorch_equivalence\"]\n    D --> H[\"AST Rewrite + Unified Diff + WeightRemapPlan\"]\n    G --> I[\"MigrationReceipt (mode='canonical')\"]\n    H --> J[\"MigrationReceipt (mode='rewrite')\"]",
+  "calls": {
+    "py": "receipt = synop.translate.transpile_code(src, target=\"jax_flax_nnx\", mode=\"auto\")",
+    "rs": "SynopTranslationHub::transpile(model, target)? // canonical IR route",
+    "ts": "transpileIr(irJson, \"jax_flax_nnx\") // canonical IR route"
+  },
+  "examples": {
+    "py": "import synop.translate as st\nreceipt = st.transpile_code(pytorch_src, \"jax_flax_nnx\", mode=\"auto\", verify_syntax=True)\nprint(receipt.mode, receipt.syntax_valid, receipt.weight_entry_count)",
+    "rs": "use synop_translate::{FrameworkDialect, SynopTranslationHub};\nlet receipt = SynopTranslationHub::transpile(model, FrameworkDialect::JaxFlaxNnx)?;",
+    "ts": "import { transpileIr } from \"synop\";\nconst receipt = transpileIr(irJson, \"jax_flax_nnx\");"
+  },
+  "compare": {
+    "bad_title_en": "Forcing static graph lowering flattens dynamic KV-cache branches",
+    "bad_title_ko": "정적 그래프 로워링을 강제하면 동적 KV-캐시 분기가 사라집니다",
+    "good_title_en": "mode='auto' dispatches static models to IR and dynamic ones to AST rewriter",
+    "good_title_ko": "mode='auto'가 정적 모델은 IR로, 동적 모델은 AST 재작성기로 분기합니다",
+    "bad_code": "receipt = transpile_code(kv_cache_model_src, \"jax_flax_nnx\", mode=\"canonical\")",
+    "good_code": "receipt = transpile_code(kv_cache_model_src, \"jax_flax_nnx\", mode=\"auto\")"
+  },
+  "related": [
+    "synop-translation-hub",
+    "has-dynamic-control-flow",
+    "source-rewriter",
+    "rewrite-registry",
+    "migration-receipt",
+    "hub-oracle"
+  ]
+}

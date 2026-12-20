@@ -1,0 +1,111 @@
+{
+  "slug": "dmd-trainer",
+  "category": "rl-framework",
+  "order": 15,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "DmdTrainer / DmdConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::distill",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "DMD / DMD2 distillation",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Two-time-scale Distribution Matching Distillation (`DmdTrainer`) compressing 50-step diffusion/flow generators into 1–4 steps using a frozen real score teacher, online fake score critic, optional GAN discriminator, and optional ODE anchor.",
+    "ko": "동결 실제 스코어 교사, 온라인 가짜 스코어 크리틱, 선택적 GAN 판별기 및 ODE 앵커를 사용해 50스텝 확산/플로우 생성기를 1–4스텝으로 압축하는 2-타임스케일 DMD/DMD2 학습기입니다."
+  },
+  "why": {
+    "en": "Matches the generator marginal distribution directly in noisy latent space (`s_fake - s_real`) without paired ODE trajectories when running in pure DMD2 mode.",
+    "ko": "순수 DMD2 모드에서 쌍별 ODE 궤적 없이도 노이즈 잠재 공간의 스코어 차이(`s_fake - s_real`)로 생성기 분포를 직접 일치시킵니다."
+  },
+  "signature": "pub struct DmdConfig { pub train: TrainConfig, pub fake_score_lr: f64, pub fake_score_steps_per_gen_step: usize, pub normalize_dmd_grad: bool, pub gan_weight: f64, pub regression_anchor_weight: f64 }\npub fn DmdTrainer::train_step(&mut self, batch: &[DmdBatchItem]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "fake_score_lr",
+      "type": "f64",
+      "default": "1e-4",
+      "desc_en": "Online fake score critic learning rate (must be finite and `> 0.0`).",
+      "desc_ko": "온라인 가짜 스코어 크리틱 학습률입니다(유한하며 `> 0.0`)."
+    },
+    {
+      "name": "fake_score_steps_per_gen_step",
+      "type": "usize",
+      "default": "2",
+      "desc_en": "Critic updates per generator update (DMD2 typically `3..5`).",
+      "desc_ko": "생성기 1회 갱신당 크리틱 갱신 횟수입니다(DMD2 권장 `3..5`)."
+    },
+    {
+      "name": "normalize_dmd_grad",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "Normalizes `(s_fake - s_real)` by `mean(|x_fake - s_real|)`.",
+      "desc_ko": "`(s_fake - s_real)`을 `mean(|x_fake - s_real|)`로 정규화합니다."
+    },
+    {
+      "name": "gan_weight",
+      "type": "f64",
+      "default": "0.0",
+      "desc_en": "Optional DMD2 GAN generator loss weight (`0.0` disables head).",
+      "desc_ko": "선택적 DMD2 GAN 생성기 손실 가중치입니다(`0.0`이면 비활성화)."
+    },
+    {
+      "name": "regression_anchor_weight",
+      "type": "f64",
+      "default": "0.0",
+      "desc_en": "Optional DMD paired ODE regression anchor weight.",
+      "desc_ko": "선택적 원본 DMD ODE 회귀 앵커 가중치입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `dmd/loss`, `dmd/score_matching_loss`, `dmd/fake_critic_loss`, `dmd/anchor_loss`, `dmd/gan_critic_loss`, `dmd/gan_gen_loss`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `dmd/loss`, `dmd/score_matching_loss`, `dmd/fake_critic_loss`, `dmd/anchor_loss`, `dmd/gan_critic_loss`, `dmd/gan_gen_loss`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`fake_score_lr <= 0.0` or invalid `TrainConfig`.",
+      "when_ko": "`fake_score_lr <= 0.0` 또는 `TrainConfig` 오류 시 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `batch` slice.",
+      "when_ko": "`batch`가 비어 있을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "`x0.len() != eps.len()` in rectified-flow re-noising.",
+      "when_ko": "리노이징에서 `x0`와 `eps` 길이가 다를 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Generates `x_fake = G_theta(z, c, 1.0)`, re-noises via rectified-flow `x_t = (1 - t) * x_fake + t * eps` (`t` clamped to `[1e-4, 1 - 1e-4]`), runs `fake_score_steps_per_gen_step` critic steps, optional GAN critic step, then calls `apply_generator_step`.",
+    "ko": "`x_fake = G_theta(z, c, 1.0)` 생성 후 rectified-flow `x_t = (1 - t) * x_fake + t * eps`(`t`는 `[1e-4, 1 - 1e-4]` 클램프)로 재노이즈합니다. 이어서 `fake_score_steps_per_gen_step`회 크리틱 갱신, 선택적 GAN 갱신, `apply_generator_step`을 실행합니다."
+  },
+  "formula": "\\nabla_\\theta \\mathcal{L}_{\\text{DMD}} = \\mathbb{E}_{z, t}\\!\\left[\\frac{s_{\\text{fake}}(x_t, t) - s_{\\text{real}}(x_t, t)}{\\mathrm{mean}(\\lvert x_{\\text{fake}} - s_{\\text{real}} \\rvert)}\\, \\frac{\\partial x_{\\text{fake}}}{\\partial \\theta}\\right]",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut dmd = DmdTrainer::new(DmdConfig::default(), generator, critic)?;\nlet s = dmd.train_step(&batch)?;",
+    "py": "dmd = synop.rl.DmdTrainer(generator, critic, fake_score_steps_per_gen_step=4, normalize_dmd_grad=True)",
+    "ts": "using dmd = new DmdTrainer(callbacks, { fakeScoreStepsPerGenStep: 4, normalizeDmdGrad: true });",
+    "c99": "synop_rl_dmd_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{DmdConfig, DmdTrainer};\n\nlet cfg = DmdConfig { fake_score_steps_per_gen_step: 4, normalize_dmd_grad: true, gan_weight: 0.1, ..Default::default() };\nlet mut trainer = DmdTrainer::new(cfg, generator, score_critic)?;\nlet summary = trainer.train_step(&batch)?;",
+    "py": "from synop import rl\n\ntrainer = rl.DmdTrainer(generator, score_critic, fake_score_lr=1e-4, fake_score_steps_per_gen_step=4)\nsummary = trainer.step(batch)"
+  },
+  "compare": {
+    "bad_title_en": "1:1 generator-to-critic updates causing mode collapse",
+    "bad_title_ko": "생성기:크리틱 1:1 갱신으로 인한 모드 붕괴",
+    "good_title_en": "Two-time-scale critic tracking with normalized gradient",
+    "good_title_ko": "정규화 그래디언트 기반 2-타임스케일 크리틱 추적",
+    "bad_code": "DmdConfig { fake_score_steps_per_gen_step: 1, normalize_dmd_grad: false, ..Default::default() }",
+    "good_code": "DmdConfig { fake_score_steps_per_gen_step: 4, normalize_dmd_grad: true, ..Default::default() }"
+  },
+  "related": [
+    "scm-trainer",
+    "self-forcing-video-trainer",
+    "flow-grpo-trainer",
+    "opd-trainer"
+  ]
+}

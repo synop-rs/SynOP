@@ -1,0 +1,143 @@
+{
+  "slug": "train-config",
+  "category": "rl-framework",
+  "order": 1,
+  "group_en": "1. Training Framework & Replay Buffers",
+  "group_ko": "1. 학습 프레임워크 및 리플레이 버퍼",
+  "name": "TrainConfig / FrameworkError",
+  "kind": "struct",
+  "module": "synop_framework::core",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "trl.TrainingArguments",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Minimal domain-agnostic loop configuration (`TrainConfig`), ordered scalar metric map (`MetricMap`), and unified `FrameworkError` enum shared by all 20 RL trainers.",
+    "ko": "20종 모든 RL 학습기가 공유하는 최소 도메인 중립 학습 설정(`TrainConfig`), 정렬 스칼라 지표 맵(`MetricMap`), 통합 오류 열거형(`FrameworkError`)입니다."
+  },
+  "why": {
+    "en": "External orchestrators stay in control of data loading, scheduling, and distributed topology while every trainer validates learning rate, gradient accumulation, and clipping thresholds consistently before stepping.",
+    "ko": "데이터 로딩과 스케줄링 제어권을 외부 오케스트레이터에 유지하면서, 모든 학습기가 스텝 실행 전 학습률·그래디언트 누적·클리핑 임계값을 일관되게 검증합니다."
+  },
+  "signature": "pub struct TrainConfig { pub max_steps: usize, pub grad_accum_steps: usize, pub learning_rate: f64, pub max_grad_norm: Option<f64>, pub seed: u64, pub log_every: usize, pub eval_every: Option<usize>, pub checkpoint_every: Option<usize>, pub weight_sync_every: Option<usize> }\npub fn TrainConfig::validate(&self) -> FrameworkResult<()>",
+  "params": [
+    {
+      "name": "max_steps",
+      "type": "usize",
+      "default": "100",
+      "desc_en": "Upper step budget for multi-step loops such as `train_prompt_batches`.",
+      "desc_ko": "다중 스텝 루프(`train_prompt_batches` 등)의 최대 스텝 수입니다."
+    },
+    {
+      "name": "grad_accum_steps",
+      "type": "usize",
+      "default": "1",
+      "desc_en": "Micro-batches accumulated before one optimizer step (must be `>= 1`).",
+      "desc_ko": "옵티마이저 스텝 전 누적할 마이크로배치 수입니다(`>= 1`)."
+    },
+    {
+      "name": "learning_rate",
+      "type": "f64",
+      "default": "1e-4",
+      "desc_en": "Base step size passed to backend `apply_step` (must be finite and `> 0.0`).",
+      "desc_ko": "백엔드 `apply_step`으로 전달되는 기본 학습률입니다(유한하며 `> 0.0`)."
+    },
+    {
+      "name": "max_grad_norm",
+      "type": "Option<f64>",
+      "default": "Some(1.0)",
+      "desc_en": "Optional global L2 clip threshold (must be finite and `> 0.0` when `Some`).",
+      "desc_ko": "선택적 전역 L2 클리핑 임계값입니다(`Some`이면 유한하며 `> 0.0`)."
+    },
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "42",
+      "desc_en": "Deterministic PRNG seed forwarded to environments and replay buffers.",
+      "desc_ko": "환경 및 리플레이 버퍼에 전달되는 결정론적 난수 시드입니다."
+    },
+    {
+      "name": "log_every",
+      "type": "usize",
+      "default": "1",
+      "desc_en": "Telemetry emission cadence in steps.",
+      "desc_ko": "텔레메트리 출력 주기(스텝 단위)입니다."
+    },
+    {
+      "name": "eval_every",
+      "type": "Option<usize>",
+      "default": "None",
+      "desc_en": "Optional periodic evaluation interval.",
+      "desc_ko": "선택적 주기 평가 간격입니다."
+    },
+    {
+      "name": "checkpoint_every",
+      "type": "Option<usize>",
+      "default": "None",
+      "desc_en": "Optional periodic `CheckpointPort::save` interval.",
+      "desc_ko": "선택적 주기 `CheckpointPort::save` 간격입니다."
+    },
+    {
+      "name": "weight_sync_every",
+      "type": "Option<usize>",
+      "default": "Some(1)",
+      "desc_en": "Optional interval to push updated weights to `WeightSyncPort`.",
+      "desc_ko": "갱신된 가중치를 `WeightSyncPort`에 반영하는 간격입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<()>",
+    "desc_en": "Returns `Ok(())` when all bounds are valid; `MetricMap` stores deterministic `BTreeMap<String, f64>` keys.",
+    "desc_ko": "모든 범위가 유효하면 `Ok(())`를 반환합니다. `MetricMap`은 결정론적 `BTreeMap<String, f64>` 키를 유지합니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`grad_accum_steps == 0`, non-finite or non-positive `learning_rate`, or invalid `max_grad_norm`.",
+      "when_ko": "`grad_accum_steps == 0`, 비유한/0 이하 `learning_rate`, 잘못된 `max_grad_norm`일 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "Vector lengths disagree across batches, rewards, masks, or log-probs.",
+      "when_ko": "배치·보상·마스크·로그확률 길이가 서로 맞지 않을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::NumericalError",
+      "when_en": "Non-finite metric or intermediate scalar caught by `NumericFirewall`.",
+      "when_ko": "`NumericFirewall`이 비유한 지표 또는 중간 스칼라를 감지할 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ExternalServiceError",
+      "when_en": "Cross-language SPI callback failure (PyErr, JS throw, JNI exception).",
+      "when_ko": "타 언어 SPI 콜백 실패(PyErr, JS 예외, JNI 예외 등) 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`FrameworkError` defines 11 structured variants (`InvalidConfig`, `ShapeMismatch`, `EmptyBatch`, `RolloutError`, `RewardError`, `PolicyError`, `EnvError`, `WeightSyncError`, `CheckpointError`, `NumericalError`, `ExternalServiceError`). Every trainer calls `config.train.validate()?` in `new()`. `MetricMap::extend_with_prefix` merges nested metrics without key collisions.",
+    "ko": "`FrameworkError`는 11개 구조화 배리언트(`InvalidConfig`, `ShapeMismatch`, `EmptyBatch`, `RolloutError`, `RewardError`, `PolicyError`, `EnvError`, `WeightSyncError`, `CheckpointError`, `NumericalError`, `ExternalServiceError`)를 정의합니다. 모든 학습기는 `new()`에서 `config.train.validate()?`를 호출합니다. `MetricMap::extend_with_prefix`는 키 충돌 없이 하위 지표를 병합합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let cfg = TrainConfig { learning_rate: 3e-4, max_grad_norm: Some(1.0), ..TrainConfig::default() };\ncfg.validate()?;",
+    "py": "cfg = synop.framework.TrainConfig(learning_rate=3e-4, max_grad_norm=1.0, seed=42)\ncfg.validate()",
+    "c99": "SynopTrainConfigHandle *cfg = NULL;\nsynop_framework_train_config_new(&spec, &cfg);"
+  },
+  "examples": {
+    "rs": "use synop_framework::{MetricMap, TrainConfig};\n\nlet cfg = TrainConfig { max_steps: 500, learning_rate: 5e-5, weight_sync_every: Some(1), ..Default::default() };\ncfg.validate()?;\nlet mut m = MetricMap::new();\nm.insert(\"loss\", 0.42);",
+    "py": "from synop.framework import TrainConfig\n\ncfg = TrainConfig(max_steps=500, learning_rate=5e-5, grad_accum_steps=4, max_grad_norm=1.0)\ncfg.validate()"
+  },
+  "compare": {
+    "bad_title_en": "Skipping config validation until step 100",
+    "bad_title_ko": "100번째 스텝까지 설정 오류를 방치",
+    "good_title_en": "Fail-fast validation at construction",
+    "good_title_ko": "생성 시점 즉시 검증",
+    "bad_code": "lr = float('nan')  # silently poisons step 1 weights",
+    "good_code": "cfg = TrainConfig(learning_rate=lr); cfg.validate()  # raises InvalidConfig before step 0"
+  },
+  "related": [
+    "grad-accum-controller",
+    "checkpoint-store",
+    "callback-chain",
+    "grpo-trainer"
+  ]
+}

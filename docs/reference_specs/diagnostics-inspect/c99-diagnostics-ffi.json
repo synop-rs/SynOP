@@ -1,0 +1,109 @@
+{
+  "slug": "c99-diagnostics-ffi",
+  "category": "diagnostics-inspect",
+  "order": 19,
+  "group_en": "3. Probes, Analyzers & C99 FFI Surface",
+  "group_ko": "3. 프로브 · 분석기 · C99 FFI 표면",
+  "name": "synop_diag_* C99 FFI (16 Functions & 5 PODs)",
+  "kind": "ffi",
+  "module": "synop_c_diagnostics.h / synop_ffi::diagnostics",
+  "safety": "ffi_guard panic firewall · NonNull / CStr validation",
+  "pytorch_equiv": "custom C API bindings",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Pure ISO C99 ABI exposing all 16 `synop_diag_*` diagnostic entry points, 5 static-asserted fixed-layout POD structs (`48B`–`112B`), 3 callback typedefs, 3 finite-difference macros, and the opaque 8B `SynopDiagnosticsSuiteHandle`.",
+    "ko": "16개 `synop_diag_*` 진단 함수, 컴파일 타임 크기가 단언된 5개 고정 레이아웃 POD 구조체(`48B`–`112B`), 3개 콜백 typedef, 3개 유한차분 매크로, 8B 불투명 `SynopDiagnosticsSuiteHandle`을 노출하는 순수 ISO C99 ABI입니다."
+  },
+  "why": {
+    "en": "C++, Unity/C#, Java, and embedded training loops need zero-exception diagnostics without linking Rust crates or parsing Python objects. `synop_c_diagnostics.h` passes `gcc -std=c99 -Wall -Wextra -Werror -pedantic` and `g++ -std=c++20 -fno-exceptions -fno-rtti` cleanly.",
+    "ko": "C++, Unity/C#, Java 및 임베디드 런타임은 Rust 크레이트 링크나 Python 객체 없이 예외 없는 진단 ABI가 필요합니다. `synop_c_diagnostics.h`는 `gcc -std=c99 -Wall -Wextra -Werror -pedantic` 및 `g++ -std=c++20 -fno-exceptions -fno-rtti`를 경고 없이 통과합니다."
+  },
+  "signature": "/* Stencil tags */\n#define SYNOP_FD_FORWARD_1ST 0u\n#define SYNOP_FD_CENTRAL_2ND 1u\n#define SYNOP_FD_RICHARDSON_4TH 2u\n\n/* 5 POD structs (SYNOP_STATIC_ASSERT) */\nSynopJacobianSpectrumInfo (80B), SynopGradCheckInfo (56B), SynopAdjointCheckInfo (48B), SynopTensorNormInfo (112B), SynopLayerHealthInfo (64B)\n\n/* 3 Callbacks */\nSynopDiagScalarFn, SynopDiagVecFn, SynopDiagDropFn\n\n/* 16 Functions */\n1. synop_diag_jacobian_exact_matrix(jac_row_major, out_dim, in_dim, out_info, out_svs, sv_cap, out_sv_len)\n2. synop_diag_jacobian_matrix_free(in_dim, out_dim, power_iters, top_k, hutchinson_probes, seed, jvp_fn, vjp_fn, user_data, out_info, out_svs, sv_cap, out_sv_len)\n3. synop_diag_jacobian_sensitivity(jac_row_major, out_dim, in_dim, out_in_sens, out_out_sens)\n4. synop_diag_grad_check_scalar(x, len, analytic_grad, method, eps, rtol, atol, f_fn, user_data, out_info, out_numeric_grad)\n5. synop_diag_grad_check_adjoint(in_dim, out_dim, num_probes, rtol, atol, seed, jvp_fn, vjp_fn, user_data, out_info)\n6. synop_diag_grad_check_hessian_symmetry(dim, num_probes, rtol, atol, seed, hvp_fn, user_data, out_info)\n7. synop_diag_tensor_norms(data, len, rows, cols, power_iters, out_info)\n8. synop_diag_suite_new(model_name, out_handle)\n9. synop_diag_suite_free(handle)\n10. synop_diag_suite_observe_layer(handle, step, path_id, layer_name, weights, w_len, rows, cols, grads, g_len, updates, u_len, clip_threshold, out_health)\n11. synop_diag_suite_record_jacobian(handle, path_id, layer_name, spec)\n12. synop_diag_suite_record_grad_check(handle, path_id, name, gc, rtol, atol)\n13. synop_diag_suite_export_json(handle, out_buf, buf_cap, out_len)\n14. synop_diag_suite_export_markdown(handle, out_buf, buf_cap, out_len)\n15. synop_diag_suite_export_html(handle, out_buf, buf_cap, out_len)\n16. synop_diag_suite_has_critical(handle, out_has_critical)",
+  "params": [
+    {
+      "name": "SynopJacobianSpectrumInfo",
+      "type": "struct (80B)",
+      "default": "POD",
+      "desc_en": "`in_dim`, `out_dim`, `sigma_max`, `sigma_min`, `condition_number`, `frobenius_norm_sq`, `frobenius_norm`, `mean_squared_gain_chi1`, `stable_rank`, `effective_rank`.",
+      "desc_ko": "`in_dim`, `out_dim`, `sigma_max`, `sigma_min`, `condition_number`, `frobenius_norm_sq`, `frobenius_norm`, `mean_squared_gain_chi1`, `stable_rank`, `effective_rank` 필드를 담습니다."
+    },
+    {
+      "name": "SynopGradCheckInfo",
+      "type": "struct (56B)",
+      "default": "POD",
+      "desc_en": "`num_elements`, `worst_index`, `non_finite_count`, `max_abs_err`, `max_rel_err`, `mean_abs_err`, `passed`, `method`, `_pad0[6]`.",
+      "desc_ko": "`num_elements`, `worst_index`, `non_finite_count`, `max_abs_err`, `max_rel_err`, `mean_abs_err`, `passed`, `method`, `_pad0[6]` 필드를 담습니다."
+    },
+    {
+      "name": "SynopAdjointCheckInfo",
+      "type": "struct (48B)",
+      "default": "POD",
+      "desc_en": "Shared POD for `synop_diag_grad_check_adjoint` and `synop_diag_grad_check_hessian_symmetry`: `num_probes`, `worst_probe`, `non_finite_count`, `max_abs_err`, `max_rel_err`, `passed`, `_pad0[7]`.",
+      "desc_ko": "수반성·Hessian 대칭성 검사 공용 POD: `num_probes`, `worst_probe`, `non_finite_count`, `max_abs_err`, `max_rel_err`, `passed`, `_pad0[7]`."
+    },
+    {
+      "name": "SynopTensorNormInfo",
+      "type": "struct (112B)",
+      "default": "POD",
+      "desc_en": "14 fields covering counts, L1/L2/Linf/RMS norms, crest factor, zero/subnormal fractions, `fp8_e4m3_headroom_db`, `spectral_norm`, and `stable_rank` (`-1.0` when 1D or not computed).",
+      "desc_ko": "카운트, L1/L2/Linf/RMS, 크레스트 팩터, 제로/비정규 비율, `fp8_e4m3_headroom_db`, `spectral_norm`, `stable_rank`(1D 또는 미계산 시 `-1.0`) 14개 필드를 담습니다."
+    },
+    {
+      "name": "SynopLayerHealthInfo",
+      "type": "struct (64B)",
+      "default": "POD",
+      "desc_en": "`weight_l2`, `grad_l2`, `update_l2`, `update_to_weight_ratio`, `grad_to_weight_ratio`, `grad_norm_z_score`, `clip_saturated`, `has_critical`, `finding_count`, `path_id`.",
+      "desc_ko": "`weight_l2`, `grad_l2`, `update_l2`, `update_to_weight_ratio`, `grad_to_weight_ratio`, `grad_norm_z_score`, `clip_saturated`, `has_critical`, `finding_count`, `path_id` 필드를 담습니다."
+    }
+  ],
+  "returns": {
+    "type": "SynopStatus (i32) / void (synop_diag_suite_free)",
+    "desc_en": "All functions except `synop_diag_suite_free` return `SYNOP_OK` on success or a typed negative status code on failure. Export functions support two-call buffer sizing via `out_len`.",
+    "desc_ko": "`synop_diag_suite_free`를 제외한 모든 함수는 성공 시 `SYNOP_OK`, 실패 시 음수 상태 코드를 반환하며 내보내기 함수는 `out_len`을 통한 2단계 버퍼 크기 조회를 지원합니다."
+  },
+  "errors": [
+    {
+      "code": "SYNOP_ERR_NULL_POINTER",
+      "when_en": "Required pointer, handle, callback (`jvp_fn`, `vjp_fn`, `f_fn`, `hvp_fn`), or C string argument is `NULL`.",
+      "when_ko": "필수 포인터, 핸들, 콜백(`jvp_fn`, `vjp_fn`, `f_fn`, `hvp_fn`), 또는 C 문자열 인자가 `NULL`일 때 반환됩니다."
+    },
+    {
+      "code": "SYNOP_ERR_INVALID_ARG",
+      "when_en": "Invalid UTF-8, invalid FD method tag, mismatched dimensions, or `InspectError::{InvalidArgument, EmptyObservation, ExplicitDequantRequired, SessionLimitExceeded}`.",
+      "when_ko": "잘못된 UTF-8, 잘못된 FD 메서드 태그, 차원 불일치, 또는 `InspectError` 인자 오류 시 반환됩니다."
+    },
+    {
+      "code": "SYNOP_ERR_COMPUTE",
+      "when_en": "Underlying `InspectError::Compute` or `InspectError::Tensor` failure.",
+      "when_ko": "하위 `InspectError::Compute` 또는 `InspectError::Tensor` 오류 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Every `extern \"C\"` symbol in `crates/synop-ffi/src/diagnostics.rs` executes inside `ffi_guard` so Rust panics can never unwind across the C ABI. In `SynopTensorNormInfo`, optional Rust `Option<f64>` fields (`spectral_norm`, `stable_rank`) encode absence as `-1.0`. The C++20 header `cpp/include/synop/diagnostics.hpp` wraps these 16 symbols in `noexcept` `Expected<T>` helpers and lambda trampolines.",
+    "ko": "`crates/synop-ffi/src/diagnostics.rs`의 모든 `extern \"C\"` 함수는 `ffi_guard` 안에서 실행되어 Rust 패닉이 C ABI 경계를 넘어 전파되지 않습니다. `SynopTensorNormInfo`의 선택 필드(`spectral_norm`, `stable_rank`)는 미계산 시 `-1.0`으로 인코딩됩니다. C++20 헤더 `cpp/include/synop/diagnostics.hpp`는 16개 심볼을 `Expected<T>` 및 람다 트램펄린으로 감쌉니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "c99": "SynopDiagnosticsSuiteHandle* h = NULL;\nSynopStatus st = synop_diag_suite_new(\"m\", &h);\nsynop_diag_suite_free(h);",
+    "cpp": "synop::diagnostics::DiagnosticsSuite suite(\"m\");"
+  },
+  "examples": {
+    "cpp": "#include \"synop/synop_c_diagnostics.h\"\n#include <cassert>\n\nint main() {\n    const float w[4] = {1.0f, 0.0f, 0.0f, 2.0f};\n    SynopTensorNormInfo info{};\n    assert(synop_diag_tensor_norms(w, 4, 2, 2, 20, &info) == SYNOP_OK);\n    assert(info.nan_count == 0);\n\n    SynopDiagnosticsSuiteHandle* suite = nullptr;\n    assert(synop_diag_suite_new(\"demo\", &suite) == SYNOP_OK);\n    uint8_t crit = 0;\n    assert(synop_diag_suite_has_critical(suite, &crit) == SYNOP_OK);\n    synop_diag_suite_free(suite);\n}"
+  },
+  "compare": {
+    "bad_title_en": "Ignoring SynopStatus or leaking suite handle",
+    "bad_title_ko": "SynopStatus 무시 및 스위트 핸들 누수",
+    "good_title_en": "Checking SynopStatus + freeing RAII handle",
+    "good_title_ko": "SynopStatus 검사 및 핸들 명시 해제",
+    "bad_code": "synop_diag_suite_new(\"m\", &h); // unchecked status, no synop_diag_suite_free",
+    "good_code": "if (synop_diag_suite_new(\"m\", &h) != SYNOP_OK) return -1;\n/* ... observe & export ... */\nsynop_diag_suite_free(h);"
+  },
+  "related": [
+    "diagnostics-suite",
+    "jacobian-lens",
+    "gradient-checker",
+    "norm-checker",
+    "svg-html-export"
+  ]
+}

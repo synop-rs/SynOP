@@ -1,0 +1,85 @@
+{
+  "slug": "diffusion-dpo-trainer",
+  "category": "rl-framework",
+  "order": 18,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "DiffusionDpoTrainer / DiffusionDpoConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::diffusion",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "Diffusion-DPO / Flow-DPO",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Offline preference optimization trainer for image (`T = 1`) and video (`T > 1`) generative pairs using denoising error margins against a frozen reference velocity/noise prediction.",
+    "ko": "동결 기준 속도/노이즈 예측 대비 디노이징 오차 마진을 사용하는 이미지(`T = 1`) 및 비디오(`T > 1`) 오프라인 선호 최적화 학습기입니다."
+  },
+  "why": {
+    "en": "Aligns diffusion or flow models directly from `(chosen, rejected)` visual preference datasets without needing an online reward model or SDE step log-probs.",
+    "ko": "온라인 보상 모델이나 SDE 스텝 로그확률 없이 `(chosen, rejected)` 시각 선호 데이터셋으로 확산/플로우 모델을 직접 정렬합니다."
+  },
+  "signature": "pub struct DiffusionDpoConfig { pub train: TrainConfig, pub beta: f64 }\npub fn DiffusionDpoTrainer::train_step(&mut self, pairs: &[PreferencePair<DenoisingTrajectory>]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "train",
+      "type": "TrainConfig",
+      "default": "TrainConfig::default()",
+      "desc_en": "Shared LR, gradient clipping, and seed.",
+      "desc_ko": "공통 학습률·클리핑·시드 설정입니다."
+    },
+    {
+      "name": "beta",
+      "type": "f64",
+      "default": "100.0",
+      "desc_en": "Inverse temperature (`500..5000` pixel/latent MSE; `1..10` normalized flow velocity).",
+      "desc_ko": "역온도 계수입니다(픽셀/잠재 MSE `500..5000`, 정규화 플로우 속도 `1..10`)."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `diffusion_dpo/loss`, `diffusion_dpo/margin`, `diffusion_dpo/accuracy`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `diffusion_dpo/loss`, `diffusion_dpo/margin`, `diffusion_dpo/accuracy`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`beta <= 0.0` or non-finite `beta`.",
+      "when_ko": "`beta <= 0.0` 또는 비유한 `beta`일 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `pairs` slice.",
+      "when_ko": "`pairs`가 비어 있을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Queries `policy.compute_log_probs(&samples)` for flattened current velocity/noise predictions (falling back to `pair.*.pred_velocity_or_eps` if empty), compares MSE error differences against `ref_velocity_or_eps` in `diffusion_dpo_loss`, and averages gradients over `pairs.len()`.",
+    "ko": "`policy.compute_log_probs(&samples)`에서 평탄화된 현재 속도/노이즈 예측을 얻어(비어 있으면 `pair.*.pred_velocity_or_eps` 폴백) `diffusion_dpo_loss`로 기준 모델 대비 MSE 차이를 계산한 뒤 배치 평균 그래디언트를 적용합니다."
+  },
+  "formula": "\\mathcal{L}_{\\text{Diff-DPO}} = -\\log\\sigma\\!\\Big(-\\beta \\big[(\\Vert e_\\theta^+ \\Vert_2^2 - \\Vert e_{\\text{ref}}^+ \\Vert_2^2) - (\\Vert e_\\theta^- \\Vert_2^2 - \\Vert e_{\\text{ref}}^- \\Vert_2^2)\\big]\\Big)",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = DiffusionDpoTrainer::new(DiffusionDpoConfig { beta: 500.0, ..Default::default() }, policy)?;",
+    "py": "trainer = synop.rl.DiffusionDpoTrainer(policy, beta=500.0, learning_rate=1e-5)",
+    "ts": "using trainer = new DiffusionDpoTrainer(callbacks, { beta: 500.0 });",
+    "c99": "synop_rl_diffusion_dpo_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{DiffusionDpoConfig, DiffusionDpoTrainer};\n\nlet mut trainer = DiffusionDpoTrainer::new(DiffusionDpoConfig { beta: 500.0, ..Default::default() }, policy)?;\nlet summary = trainer.train_step(&pairs)?;",
+    "py": "from synop import rl\n\ntrainer = rl.DiffusionDpoTrainer(policy, beta=10.0)  # normalized flow velocity\nsummary = trainer.step(pairs)"
+  },
+  "compare": {
+    "bad_title_en": "Using LLM beta=0.1 on raw diffusion MSE",
+    "bad_title_ko": "원시 확산 MSE에 LLM용 beta=0.1 적용",
+    "good_title_en": "Matching beta scale to target MSE magnitude",
+    "good_title_ko": "타깃 MSE 스케일에 맞는 beta 선택",
+    "bad_code": "DiffusionDpoConfig { beta: 0.1, ..Default::default() }  # zero margin signal",
+    "good_code": "DiffusionDpoConfig { beta: 500.0, ..Default::default() }  // pixel/latent MSE"
+  },
+  "related": [
+    "flow-grpo-trainer",
+    "refl-trainer",
+    "dpo-trainer",
+    "video-grpo-trainer"
+  ]
+}

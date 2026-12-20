@@ -1,0 +1,115 @@
+{
+  "slug": "norm-checker",
+  "category": "diagnostics-inspect",
+  "order": 6,
+  "group_en": "2. 5 Core Deep Diagnostic Tools",
+  "group_ko": "2. 5대 심층 진단 도구",
+  "name": "NormChecker / NormCheckerConfig / TensorNormMetrics",
+  "kind": "struct",
+  "module": "synop_inspect::norm_checker",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "manual torch.linalg.norm + weight/update monitoring",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Stateful multi-norm health monitor computing L1, L2, L_inf, RMS, crest factor, zero/subnormal/non-finite counts, FP8 E4M3 & BF16 dynamic-range headroom, 2D power-iteration spectral norm & stable rank, adjacent gradient flow ratios, and O(1) Welford z-score spike alerts.",
+    "ko": "L1·L2·L_inf·RMS·크레스트 팩터, 제로/비정규/비유한 원소 수, FP8 E4M3·BF16 동적 범위 여유도, 2D 거듭제곱 반복 스펙트럼 노름 및 안정 랭크, 인접 레이어 그래디언트 흐름 비율, O(1) Welford z-score 스파이크를 추적하는 상태 기반 노름 진단기입니다."
+  },
+  "why": {
+    "en": "Global L2 norm alone hides layer-local vanishing gradients, FP8 E4M3 overflow (`> 448.0`), BF16 subnormal underflow (`< 2^-126`), and outlier spikes. `NormChecker` captures all four signals in one pass per tensor and maintains per-layer `OnlineWelfordState` baselines across steps.",
+    "ko": "전역 L2 노름만으로는 레이어별 그래디언트 소실, FP8 E4M3 오버플로(`> 448.0`), BF16 비정규 언더플로(`2^-126` 미만), 이상치 스파이크를 놓칩니다. `NormChecker`는 텐서당 단일 패스로 이를 모두 수집하고 레이어별 `OnlineWelfordState` 기준선을 유지합니다."
+  },
+  "signature": "pub fn NormChecker::new(config: NormCheckerConfig) -> InspectResult<Self>\npub fn compute_tensor_norms(&self, data: &[f32], matrix_shape: Option<(usize, usize)>) -> TensorNormMetrics\npub fn observe_step(&mut self, step: u64, layers: &[LayerNormInput<'_>], grad_clip_threshold: Option<f64>) -> InspectResult<NormCheckReport>\npub fn global_clip_saturation_rate(&self) -> f64\npub fn reset(&mut self)",
+  "params": [
+    {
+      "name": "update_weight_ratio_min / max / critical",
+      "type": "f64",
+      "default": "1e-5 / 1e-2 / 1e-1",
+      "desc_en": "Healthy band and critical ceiling for `||dW||_2 / ||W||_2`.",
+      "desc_ko": "`||dW||_2 / ||W||_2` 비율의 정상 범위 및 치명적 상한입니다."
+    },
+    {
+      "name": "grad_weight_ratio_warn / critical",
+      "type": "f64",
+      "default": "1.0 / 10.0",
+      "desc_en": "Warning and critical bounds for `||grad||_2 / ||W||_2`.",
+      "desc_ko": "`||grad||_2 / ||W||_2` 비율의 경고 및 치명적 임계값입니다."
+    },
+    {
+      "name": "crest_factor_warn / critical",
+      "type": "f64",
+      "default": "15.0 / 50.0",
+      "desc_en": "Warning and critical bounds for peak-to-RMS ratio `L_inf / RMS`.",
+      "desc_ko": "첨두-RMS 비율 `L_inf / RMS`의 경고 및 치명적 임계값입니다."
+    },
+    {
+      "name": "layer_flow_ratio_min / max",
+      "type": "f64",
+      "default": "1e-2 / 1e2",
+      "desc_en": "Healthy bounds for adjacent gradient ratio `||g_from||_2 / ||g_to||_2` (`Critical` outside `0.1x` / `10x`).",
+      "desc_ko": "인접 레이어 그래디언트 비율 `||g_from||_2 / ||g_to||_2` 정상 범위(`0.1x`/`10x` 이탈 시 `Critical`)입니다."
+    },
+    {
+      "name": "dead_fraction_warn / z_score_spike_threshold",
+      "type": "f64",
+      "default": "0.5 / 4.0",
+      "desc_en": "Exact-zero fraction warning threshold and Welford gradient L2 spike z-score threshold.",
+      "desc_ko": "정확한 0 비율 경고 임계값과 Welford 그래디언트 L2 스파이크 z-score 임계값입니다."
+    },
+    {
+      "name": "spectral_power_iters / eps",
+      "type": "usize / f64",
+      "default": "20 / 1e-12",
+      "desc_en": "Deterministic power iterations for 2D `sigma_max` and zero-division floor.",
+      "desc_ko": "2D `sigma_max` 추정을 위한 결정론적 거듭제곱 반복 횟수와 0 나눗셈 방지 하한입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<NormCheckReport> / TensorNormMetrics",
+    "desc_en": "`observe_step` returns `NormCheckReport` containing per-layer `LayerNormHealth`, adjacent `LayerFlowRatio`, global L2 norms, `clip_saturation_rate`, and an `InspectReport` with synthesized findings.",
+    "desc_ko": "`observe_step`은 레이어별 `LayerNormHealth`, 인접 `LayerFlowRatio`, 전역 L2 노름, `clip_saturation_rate`, 합성된 `InspectReport`가 담긴 `NormCheckReport`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "Threshold ordering violated in `NormCheckerConfig::validate()` (e.g., `min > max`, `eps <= 0`, `spectral_power_iters == 0`) or invalid `grad_clip_threshold`.",
+      "when_ko": "`NormCheckerConfig::validate()`에서 임계값 순서가 깨지거나(`min > max`, `eps <= 0`, `spectral_power_iters == 0`) `grad_clip_threshold`가 유효하지 않을 때 반환됩니다."
+    },
+    {
+      "code": "InspectError::EmptyObservation",
+      "when_en": "`observe_step` is called with an empty `layers` slice.",
+      "when_ko": "`observe_step`에 빈 `layers` 슬라이스가 전달될 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses `FP8_E4M3_MAX_FINITE = 448.0` for `fp8_e4m3_headroom_db = 20 * log10(448.0 / max(L_inf, eps))` and `BF16_MIN_NORMAL = f32::MIN_POSITIVE as f64` (`2^-126`) for `bf16_min_normal_margin = log10(min_nonzero_abs / BF16_MIN_NORMAL)`. Online gradient z-score triggers once `state.count >= 3`. Power-iteration spectral norm and stable rank are skipped when `matrix_shape` is `None`, mismatches `numel`, or the tensor has non-finite values. Subnormal gradient warning triggers when `subnormal_fraction > 0.01`.",
+    "ko": "`fp8_e4m3_headroom_db`는 `FP8_E4M3_MAX_FINITE = 448.0` 기준 `20 * log10(448.0 / max(L_inf, eps))`로, `bf16_min_normal_margin`은 `BF16_MIN_NORMAL = f32::MIN_POSITIVE as f64`(`2^-126`) 기준으로 계산합니다. 온라인 그래디언트 z-score 판정은 `state.count >= 3`부터 활성화됩니다. `matrix_shape`가 없거나 비유한 원소가 있으면 스펙트럼 노름 계산을 생략하며, 비정규 그래디언트 비율이 `0.01`을 초과하면 경고를 발생시킵니다."
+  },
+  "formula": "\\mathrm{headroom}_{\\text{FP8}} = 20\\log_{10}\\!\\left(\\frac{448.0}{\\max(\\|x\\|_\\infty, \\epsilon)}\\right), \\qquad \\mathrm{srank}(W) = \\frac{\\|W\\|_F^2}{\\sigma_{\\max}(W)^2}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut checker = NormChecker::default();\nlet rep = checker.observe_step(step, &layers, Some(1.0))?;",
+    "py": "checker = synop.inspect.NormChecker()\nrep = checker.observe_step(step, layers, grad_clip_threshold=1.0)",
+    "ts": "using checker = new NormChecker();\nconst rep = checker.observeStep(step, layers, 1.0);",
+    "c99": "synop_diag_tensor_norms(data, len, rows, cols, 20, &out_info);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{LayerNormInput, NormChecker, NormCheckerConfig};\n\nlet mut checker = NormChecker::new(NormCheckerConfig::default())?;\nlet w = [0.2f32, -0.3, 0.1, 0.4];\nlet g = [0.02f32, -0.01, 0.03, -0.02];\nlet u = [0.001f32, -0.001, 0.0005, 0.001];\nlet layers = [LayerNormInput::new(0, \"proj\", &w).with_weight_shape(2, 2).with_grads(&g).with_updates(&u)];\nlet report = checker.observe_step(1, &layers, Some(1.0))?;\nassert!(!report.inspect_report.has_critical());\nassert!(report.layers[0].weight_norms.fp8_e4m3_headroom_db > 0.0);",
+    "ts": "import { NormChecker } from \"synop\";\n\nconst info = NormChecker.computeTensorNorms(new Float32Array([1, -2, 3, -4]), {\n  rows: 2,\n  cols: 2,\n  powerIters: 20,\n});\nconsole.log(info.l2Norm, info.fp8E4m3HeadroomDb, info.stableRank);"
+  },
+  "compare": {
+    "bad_title_en": "Checking only global grad_norm after clip",
+    "bad_title_ko": "클리핑 후 전역 grad_norm만 단일 확인",
+    "good_title_en": "Layer-wise NormChecker with FP8 headroom & Welford z-score",
+    "good_title_ko": "FP8 여유도와 Welford z-score 기반 레이어별 NormChecker",
+    "bad_code": "if global_grad_norm.is_nan() { panic!(\"diverged\"); } // misses dead/FP8/spike",
+    "good_code": "let rep = checker.observe_step(step, &layers, Some(1.0))?;\n// flags non-finite, crest factor, FP8 overflow, dead %, flow ratio, z-score spikes"
+  },
+  "related": [
+    "online-welford-state",
+    "diagnostics-suite",
+    "inspect-report",
+    "severity-level",
+    "scan-non-finite",
+    "c99-diagnostics-ffi"
+  ]
+}

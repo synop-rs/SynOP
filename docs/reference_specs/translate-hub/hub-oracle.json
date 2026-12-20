@@ -1,0 +1,99 @@
+{
+  "slug": "hub-oracle",
+  "category": "translate-hub",
+  "order": 16,
+  "group_en": "2. Verification, HF Ingest & Weight Remapping",
+  "group_ko": "2. 검증 · HF 수집 · 가중치 리매핑",
+  "name": "HubOracle / EquivalenceVerifier",
+  "kind": "struct",
+  "module": "synop_translate::oracle",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.testing.assert_close + golden CPU ref",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Pure-Rust golden CPU oracle (`f64`-accumulated forward execution with deterministic `PhiloxRng` weight initialization) paired with `EquivalenceVerifier` for elementwise `(rtol, atol)` and cosine-similarity checks.",
+    "ko": "결정론적 `PhiloxRng` 가중치 초기화와 `f64` 누적 순수 Rust CPU 기준 실행을 제공하는 `HubOracle`, 그리고 `(rtol, atol)`·코사인 유사도를 판정하는 `EquivalenceVerifier`입니다."
+  },
+  "why": {
+    "en": "Comparing two external frameworks directly lacks a neutral baseline. Executing the canonical IR inside Rust with `f64` accumulation gives every target dialect a reproducible golden reference with zero GPU or Python dependency.",
+    "ko": "두 외부 프레임워크를 직접 비교하면 중립 기준선이 없습니다. Rust에서 `f64` 누적으로 Canonical IR을 직접 실행해 GPU·Python 없이도 모든 방언이 공유할 골든 기준선을 제공합니다."
+  },
+  "signature": "pub struct HubOracle; // init_deterministic_params, execute_canonical_f32, certify_model_hub\npub struct EquivalenceVerifier; // verify_numerical_equivalence(src, tgt, rtol, atol)",
+  "params": [
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "42 (Python/TS)",
+      "desc_en": "Seeds `PhiloxRng::from_seed(seed, RngDomain::WEIGHT_INIT)` and forks per parameter using FNV-1a key hash.",
+      "desc_ko": "`PhiloxRng::from_seed(seed, RngDomain::WEIGHT_INIT)`를 초기화하고 파라미터 이름의 FNV-1a 해시로 포크합니다."
+    },
+    {
+      "name": "batch_size",
+      "type": "usize",
+      "default": "required (> 0)",
+      "desc_en": "Leading batch dimension for `execute_canonical_f32`.",
+      "desc_ko": "`execute_canonical_f32`의 선두 배치 차원입니다(`> 0`)."
+    },
+    {
+      "name": "rtol / atol",
+      "type": "f64",
+      "default": "1e-4 / 1e-5 (Python)",
+      "desc_en": "Relative and absolute tolerances in `|s - t| <= atol + rtol * max(|s|, |t|)` (must be finite and `>= 0.0`).",
+      "desc_ko": "`|s - t| <= atol + rtol * max(|s|, |t|)` 판정의 상대·절대 허용 오차(유한, `>= 0.0`)입니다."
+    }
+  ],
+  "returns": {
+    "type": "EquivalenceReport / HubCertificationReport / Vec<f32>",
+    "desc_en": "`EquivalenceReport` carries `passed`, `num_elements`, `max_abs_err`, `max_rel_err`, `cosine_similarity`, and `non_finite_count`.",
+    "desc_ko": "`EquivalenceReport`는 `passed`, `num_elements`, `max_abs_err`, `max_rel_err`, `cosine_similarity`, `non_finite_count`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::ExecutionError",
+      "when_en": "Any non-finite (`NaN`/`Inf`) value enters or leaves `execute_canonical_f32`.",
+      "when_ko": "`execute_canonical_f32` 입출력에 `NaN`/`Inf`가 포함되면 반환됩니다."
+    },
+    {
+      "code": "TranslateError::WeightMismatch",
+      "when_en": "`source_out.len() != target_out.len()` in `verify_numerical_equivalence`.",
+      "when_ko": "`verify_numerical_equivalence`의 두 슬라이스 길이가 다를 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`init_deterministic_params` sets norm weights to `1.0`, biases to `0.0`, Linear/Conv/Embedding weights to Box-Muller Xavier normal on open `(0, 1)`, and clones `TiedAlias` tensors from their source key. `execute_canonical_f32` evaluates `Linear`, `RmsNorm`, `LayerNorm`, `SwiGluMlp`, `GeluMlp`, `Dropout` (eval identity), and core SSA ops (`Add`, `Sub`, `Mul`, `Scale`, activations, `Softmax`, `LogSoftmax`, `ResidualAdd`, `MatMul`, `Reshape`, `Transpose`) in `f64` before narrowing back to finite `f32`.",
+    "ko": "`init_deterministic_params`는 정규화 가중치를 `1.0`, 바이어스를 `0.0`, 나머지 가중치를 개구간 `(0, 1)` Box-Muller Xavier 정규분포로 초기화합니다. `execute_canonical_f32`는 주요 레이어와 SSA 연산을 `f64`로 누적한 뒤 유한 `f32`로 변환합니다."
+  },
+  "formula": "|s_i - t_i| \\le \\text{atol} + \\text{rtol} \\cdot \\max(|s_i|, |t_i|), \\quad \\cos(s, t) = \\frac{s \\cdot t}{\\|s\\|_2 \\|t\\|_2}",
+  "diagram": "",
+  "calls": {
+    "rs": "let eq = EquivalenceVerifier::verify_numerical_equivalence(&oracle_out, &target_out, 1e-4, 1e-5)?;",
+    "py": "eq = synop.translate.verify_numerical_equivalence(oracle_out, target_out, rtol=1e-4, atol=1e-5)",
+    "ts": "const eq = verifyEquivalenceF32(oracleOut, targetOut, { rtol: 1e-4, atol: 1e-5 });",
+    "cpp": "auto eq = synop::translate::verify_equivalence_f32(src, tgt, 1e-4, 1e-5);",
+    "c99": "synop_translate_verify_equivalence_f32(src, tgt, len, 1e-4, 1e-5, &out_report);",
+    "cs": "var eq = SynopTranslationHub.VerifyEquivalenceF32(src, tgt, 1e-4, 1e-5);",
+    "java": "var eq = SynopTranslate.verifyEquivalenceF32(src, tgt, 1e-4, 1e-5);"
+  },
+  "examples": {
+    "rs": "use synop_translate::{EquivalenceVerifier, HubOracle};\nlet params = HubOracle::init_deterministic_params(&model, 42);\nlet y_ref = HubOracle::execute_canonical_f32(&model, &params, &x, 2)?;\nlet eq = EquivalenceVerifier::verify_numerical_equivalence(&y_ref, &y_pt, 1e-4, 1e-5)?;\nassert!(eq.passed);",
+    "py": "import synop.translate as st\nlive = st.verify_pytorch_equivalence(receipt.canonical_ir_json, receipt.code, batch_dims=(1, 2, 4), seed=42)\nassert live[\"all_passed\"]",
+    "ts": "import { verifyEquivalenceF32 } from \"synop\";\nconst eq = verifyEquivalenceF32([1, 2, 3], [1, 2, 3], { rtol: 1e-5, atol: 1e-6 });\nconsole.log(eq.passed, eq.cosine_similarity);",
+    "cpp": "#include \"synop/translate.hpp\"\nauto eq = synop::translate::verify_equivalence_f32(ref, got, 1e-4, 1e-5);",
+    "cs": "using SynOP.Translate;\nvar eq = SynopTranslationHub.VerifyEquivalenceF32(refArr, gotArr, 1e-4, 1e-5);",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar eq = SynopTranslate.verifyEquivalenceF32(refArr, gotArr, 1e-4, 1e-5);"
+  },
+  "compare": {
+    "bad_title_en": "Checking only cosine similarity hides huge scale drift",
+    "bad_title_ko": "코사인 유사도만 검사하면 스케일 붕괴(배수 오차)를 놓칩니다",
+    "good_title_en": "Combined (rtol, atol), non_finite_count, and cosine check catches both",
+    "good_title_ko": "(rtol, atol)·비유한 개수·코사인 유사도를 동시에 검사해 모두 탐지합니다",
+    "bad_code": "assert cosine(y_ref, y_got) > 0.999  # passes even if y_got = 100 * y_ref!",
+    "good_code": "EquivalenceVerifier::verify_numerical_equivalence(&y_ref, &y_got, 1e-4, 1e-5)?;"
+  },
+  "related": [
+    "hub-certification-report",
+    "synop-canonical-model",
+    "transpile-code",
+    "translate-ffi-6lang"
+  ]
+}

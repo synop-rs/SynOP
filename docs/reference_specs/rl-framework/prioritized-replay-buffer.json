@@ -1,0 +1,103 @@
+{
+  "slug": "prioritized-replay-buffer",
+  "category": "rl-framework",
+  "order": 6,
+  "group_en": "1. Training Framework & Replay Buffers",
+  "group_ko": "1. 학습 프레임워크 및 리플레이 버퍼",
+  "name": "PrioritizedReplayBuffer",
+  "kind": "struct",
+  "module": "synop_framework::rl::spi",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "torchrl.data.PrioritizedReplayBuffer",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Proportional Prioritized Experience Replay (PER) buffer with stratified segment sampling, TD-error priority updates, and max-normalized importance-sampling weights.",
+    "ko": "층화 구간 샘플링, TD 오차 우선순위 갱신, 최댓값 정규화 중요도 샘플링(IS) 가중치를 제공하는 비례 우선순위 경험 리플레이(PER) 버퍼입니다."
+  },
+  "why": {
+    "en": "Focuses off-policy gradient budget on high-surprise transitions (`|TD error| + eps`) while annealing `beta` toward `1.0` to remove sampling bias in `DqnTrainer` and `SacTrainer`.",
+    "ko": "높은 TD 오차(`|TD error| + eps`) 전이에 학습 예산을 집중하고 `beta`를 `1.0`으로 어닐링해 `DqnTrainer`, `SacTrainer`의 샘플링 편향을 제거합니다."
+  },
+  "signature": "pub fn PrioritizedReplayBuffer::new(capacity: usize, alpha: f64, beta: f64, seed: u64) -> FrameworkResult<Self>\npub fn set_beta(&mut self, beta: f64)",
+  "params": [
+    {
+      "name": "capacity",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Ring buffer capacity (must be `>= 1`).",
+      "desc_ko": "링 버퍼 최대 용량입니다(`>= 1`)."
+    },
+    {
+      "name": "alpha",
+      "type": "f64",
+      "default": "required",
+      "desc_en": "Prioritization exponent in `[0.0, 1.0]` (`0.0` = uniform).",
+      "desc_ko": "`[0.0, 1.0]` 범위의 우선순위 지수입니다(`0.0`은 균등 추출)."
+    },
+    {
+      "name": "beta",
+      "type": "f64",
+      "default": "required",
+      "desc_en": "Initial importance-sampling exponent in `[0.0, 1.0]`, updatable via `set_beta`.",
+      "desc_ko": "`[0.0, 1.0]` 범위의 초기 IS 보정 지수이며 `set_beta`로 갱신합니다."
+    },
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Deterministic `SplitMix64` PRNG seed.",
+      "desc_ko": "결정론적 `SplitMix64` PRNG 시드입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<ReplayBatch>",
+    "desc_en": "Returns `ReplayBatch` with `weights` normalized to `(0, 1]` by dividing by batch `max_w`.",
+    "desc_ko": "배치 최댓값 `max_w`로 정규화되어 `(0, 1]` 범위에 있는 `weights`를 포함한 `ReplayBatch`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`capacity == 0`, or `alpha` / `beta` outside `[0.0, 1.0]`.",
+      "when_ko": "`capacity == 0`이거나 `alpha`, `beta`가 `[0.0, 1.0]` 밖일 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Called `sample()` on an empty buffer or with `batch_size == 0`.",
+      "when_ko": "빈 버퍼 또는 `batch_size == 0`으로 `sample()` 호출 시 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "`indices.len() != td_errors.len()` in `update_priorities`.",
+      "when_ko": "`update_priorities`에서 `indices`와 `td_errors` 길이가 다를 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "New pushes receive `max_priority.powf(alpha).max(1e-5)` so unseen transitions are sampled at least once. Stratified sampling partitions `total_p` into `batch_size` equal segments, draws one uniform target per segment, and computes `w_i = (N * P(i))^(-beta) / max_j w_j`. `update_priorities` sets `p_i = (|td_error| + 1e-5)^alpha`.",
+    "ko": "새 전이는 `max_priority.powf(alpha).max(1e-5)`로 삽입되어 최소 한 번 이상 추출되도록 합니다. 층화 샘플링은 `total_p`를 `batch_size` 구간으로 나눠 구간당 하나씩 추출하며 `w_i = (N * P(i))^(-beta) / max_j w_j`를 계산합니다. `update_priorities`는 `p_i = (|td_error| + 1e-5)^alpha`를 적용합니다."
+  },
+  "formula": "P(i) = \\frac{p_i^{\\alpha}}{\\sum_k p_k^{\\alpha}}, \\qquad w_i = \\frac{(N \\cdot P(i))^{-\\beta}}{\\max_j w_j}, \\qquad p_i \\leftarrow \\lvert \\delta_i \\rvert + \\epsilon",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut per = PrioritizedReplayBuffer::new(10_000, 0.6, 0.4, 42)?;\nper.update_priorities(&batch.indices, &td_errors)?;",
+    "py": "per = synop.rl.PrioritizedReplayBuffer(10_000, alpha=0.6, beta=0.4, seed=42)\nper.update_priorities(batch['indices'], td_errors)",
+    "c99": "synop_rl_prioritized_replay_new(10000, 0.6, 0.4, 42, &per);\nsynop_rl_prioritized_replay_update_priorities(per, idx_ptr, err_ptr, n);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{PrioritizedReplayBuffer, ReplayBuffer};\n\nlet mut per = PrioritizedReplayBuffer::new(4096, 0.6, 0.4, 123)?;\nper.push(transition);\nlet batch = per.sample(16)?;\nper.update_priorities(&batch.indices, &vec![0.8f32; 16])?;\nper.set_beta(0.8);",
+    "py": "from synop.rl import PrioritizedReplayBuffer\n\nper = PrioritizedReplayBuffer(4096, alpha=0.6, beta=0.4, seed=123)\nper.set_beta(0.8)"
+  },
+  "compare": {
+    "bad_title_en": "Sampling high-TD items without IS bias correction",
+    "bad_title_ko": "IS 편향 보정 없이 고오차 전이만 과샘플링",
+    "good_title_en": "Max-normalized importance weights with beta annealing",
+    "good_title_ko": "beta 어닐링과 최댓값 정규화 IS 가중치 적용",
+    "bad_code": "loss = ((q - target) ** 2).mean()  # biased under PER",
+    "good_code": "loss = (batch.weights * (q - target).powi(2)).mean()  # unbiased PER update"
+  },
+  "related": [
+    "uniform-replay-buffer",
+    "dqn-trainer",
+    "sac-trainer",
+    "dreamer-trainer"
+  ]
+}

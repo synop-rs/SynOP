@@ -1,0 +1,92 @@
+{
+  "slug": "hub-certification-report",
+  "category": "translate-hub",
+  "order": 17,
+  "group_en": "2. Verification, HF Ingest & Weight Remapping",
+  "group_ko": "2. 검증 · HF 수집 · 가중치 리매핑",
+  "name": "HubCertificationReport",
+  "kind": "struct",
+  "module": "synop_translate::oracle",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "N/A (multi-batch norm + Richardson gradcheck)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Multi-batch certification report produced by `certify_model_hub`, combining forward finiteness across `batch_dims`, `synop_inspect::NormChecker` health, and Richardson 4th-order vs Central 2nd-order finite-difference gradient checks.",
+    "ko": "`certify_model_hub`가 반환하는 다중 배치 인증 리포트로, `batch_dims` 순전파 유한성, `synop_inspect::NormChecker` 건강성, Richardson 4차 vs Central 2차 유한차분 기울기 정합성을 종합합니다."
+  },
+  "why": {
+    "en": "Even a syntactically valid, statically verified model can suffer exploding norms or broken smoothness across varying batch sizes. `is_certified()` enforces all three gates together.",
+    "ko": "문법과 정적 검증을 통과한 모델이라도 배치 크기에 따라 노름 폭발이나 비매끄러운 기울기가 발생할 수 있습니다. `is_certified()`는 세 가지 게이트를 모두 통과했는지 판정합니다."
+  },
+  "signature": "pub struct HubCertificationReport { pub model_name: String, pub dims_tested: Vec<usize>, pub all_finite: bool, pub grad_check_passed: bool, pub grad_max_rel_err: f64, pub norm_has_critical: bool, pub output_l2_by_dim: Vec<(usize, f64)> }",
+  "params": [
+    {
+      "name": "batch_dims",
+      "type": "&[usize]",
+      "default": "[1, 2, 4] (Python/TS)",
+      "desc_en": "Non-empty slice of positive batch sizes probed with deterministic `PhiloxRng` inputs.",
+      "desc_ko": "결정론적 `PhiloxRng` 입력으로 검사할 양수 배치 크기 목록입니다."
+    },
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "42 (Python/TS)",
+      "desc_en": "Shared seed for parameter initialization and `ORACLE_INPUT_PROBE_TAG` input generation.",
+      "desc_ko": "파라미터 초기화와 프로브 입력 생성에 쓰이는 시드입니다."
+    }
+  ],
+  "returns": {
+    "type": "bool (is_certified) / String (to_json)",
+    "desc_en": "`is_certified()` returns `!dims_tested.is_empty() && all_finite && grad_check_passed && !norm_has_critical`.",
+    "desc_ko": "`is_certified()`는 `!dims_tested.is_empty() && all_finite && grad_check_passed && !norm_has_critical`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::InvalidArgument",
+      "when_en": "`batch_dims` is empty or contains `0`, or input size overflows `usize`.",
+      "when_ko": "`batch_dims`가 비어 있거나 `0`이 포함된 경우, 또는 입력 크기가 오버플로할 때 발생합니다."
+    },
+    {
+      "code": "TranslateError::VerificationFailed",
+      "when_en": "`NormChecker` or `GradientChecker` returns an internal `InspectError`.",
+      "when_ko": "`NormChecker` 또는 `GradientChecker` 실행 중 오류가 발생한 경우입니다."
+    }
+  ],
+  "internals": {
+    "en": "Evaluates scalar loss `L(x) = sum(y(x)^2)` over up to `MAX_GRAD_CHECK_COORDS = 64` coordinates of the first batch probe in `f64`, compares `FiniteDiffMethod::Central2nd` against `FiniteDiffMethod::Richardson4th`, and serializes compact C99 summary fields into the 32-byte POD `SynopHubCertSummary`.",
+    "ko": "첫 배치 프로브의 최대 64개 좌표(`MAX_GRAD_CHECK_COORDS = 64`)에 대해 `f64` 스칼라 손실 `L(x) = sum(y(x)^2)`를 계산하고 `Central2nd`와 `Richardson4th` 기울기를 대조합니다. C99 FFI에서는 32바이트 고정 레이아웃 `SynopHubCertSummary`로 반환됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let cert = HubOracle::certify_model_hub(&model, &[1, 2, 4], 42)?; assert!(cert.is_certified());",
+    "py": "cert = synop.translate.certify_model_hub_json(ir_json, [1, 2, 4], 42)",
+    "ts": "const cert = certifyModelHub(irJson, { batchDims: [1, 2, 4], seed: 42 });",
+    "cpp": "auto cert = synop::translate::certify_model_hub(ir_json, dims, 42);",
+    "c99": "synop_translate_certify_model_hub(ir_json, dims, len, 42, &summary, &out_json);",
+    "cs": "var cert = SynopTranslationHub.CertifyModelHub(irJson, dims, 42);",
+    "java": "var cert = SynopTranslate.certifyModelHub(irJson, dims, 42);"
+  },
+  "examples": {
+    "rs": "use synop_translate::certify_model_hub;\nlet cert = certify_model_hub(&model, &[1, 2, 4], 42)?;\nassert!(cert.is_certified());\nprintln!(\"{}\", cert.to_json());",
+    "py": "import synop.translate as st\ncert = st.certify_model_hub_json(ir_json, [1, 2, 4], 42)\nassert cert[\"certified\"] and cert[\"grad_check_passed\"]",
+    "ts": "import { certifyModelHub } from \"synop\";\nconst cert = certifyModelHub(irJson, { batchDims: [1, 2, 4], seed: 42 });\nconsole.log(cert.certified, cert.grad_max_rel_err);",
+    "cpp": "#include \"synop/translate.hpp\"\nstd::vector<size_t> dims{1, 2, 4};\nauto cert = synop::translate::certify_model_hub(ir_json, dims, 42);",
+    "cs": "using SynOP.Translate;\nvar cert = SynopTranslationHub.CertifyModelHub(irJson, new int[]{1, 2, 4}, 42UL);",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar cert = SynopTranslate.certifyModelHub(irJson, new long[]{1, 2, 4}, 42);"
+  },
+  "compare": {
+    "bad_title_en": "Testing a single batch=1 forward pass misses norm/gradient issues",
+    "bad_title_ko": "단일 batch=1 순전파 테스트는 노름·기울기 결함을 놓칩니다",
+    "good_title_en": "is_certified() gates finiteness, NormChecker, and Richardson4th gradcheck",
+    "good_title_ko": "is_certified()가 유한성·NormChecker·Richardson 4차 기울기를 동시에 검증합니다",
+    "bad_code": "assert torch.isfinite(model(x_b1)).all()",
+    "good_code": "let cert = HubOracle::certify_model_hub(&model, &[1, 2, 4], 42)?;\nassert!(cert.is_certified());"
+  },
+  "related": [
+    "hub-oracle",
+    "verification-report",
+    "synop-canonical-model",
+    "translate-ffi-6lang"
+  ]
+}

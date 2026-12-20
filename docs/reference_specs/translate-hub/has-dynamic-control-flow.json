@@ -1,0 +1,68 @@
+{
+  "slug": "has-dynamic-control-flow",
+  "category": "translate-hub",
+  "order": 21,
+  "group_en": "3. Emitter, Surgical AST Rewriter & 6-Lang FFI",
+  "group_ko": "3. 이미터 · 정밀 AST 재작성기 · 6언어 FFI",
+  "name": "has_dynamic_control_flow",
+  "kind": "function",
+  "module": "synop.translate.source_rewriter",
+  "safety": "Python facade backed by Rust synop._core.translate",
+  "pytorch_equiv": "torch.fx dynamic-control-flow guard",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "AST predicate returning `True` when Python source contains host control flow or complex container logic (`if`, `for`, `while`, `IfExp`, `Try`, comprehensions, `ModuleList`, `Sequential`, or tuple/dict/list returns).",
+    "ko": "Python 소스에 호스트 제어 흐름이나 복합 컨테이너 로직(`if`, `for`, `while`, `IfExp`, `Try`, 컴프리헨션, `ModuleList`, `Sequential`, 튜플/딕셔너리/리스트 반환)이 있으면 `True`를 반환하는 AST 판별 함수입니다."
+  },
+  "why": {
+    "en": "Drives the automatic router in `transpile_code(..., mode=\"auto\")` so straight-line static modules get full Canonical IR verification and live oracle equivalence while dynamic modules keep exact Python control flow.",
+    "ko": "`transpile_code(..., mode=\"auto\")`의 자동 라우팅 기준으로서, 정적 순차 모델은 Canonical IR 검증·오라클 동치 검사를 받고 동적 모델은 제어 흐름 구조를 그대로 보존하도록 합니다."
+  },
+  "signature": "def has_dynamic_control_flow(source: str) -> bool",
+  "params": [
+    {
+      "name": "source",
+      "type": "str",
+      "default": "required",
+      "desc_en": "Valid Python module source string parsed with `ast.parse`.",
+      "desc_ko": "`ast.parse`로 파싱 가능한 Python 모듈 소스 문자열입니다."
+    }
+  ],
+  "returns": {
+    "type": "bool",
+    "desc_en": "`True` if any dynamic AST construct or container call is found anywhere in `source`; `False` for static straight-line modules.",
+    "desc_ko": "동적 제어 흐름·컨테이너 구문이 하나라도 있으면 `True`, 직선형 정적 모듈이면 `False`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "SyntaxError",
+      "when_en": "`source` is not syntactically valid Python.",
+      "when_ko": "`source`가 유효한 Python 문법이 아닐 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Walks `ast.walk(tree)` and checks 10 node classes (`ast.If`, `ast.For`, `ast.While`, `ast.IfExp`, `ast.Try`, `ast.Break`, `ast.Continue`, `ast.ListComp`, `ast.DictComp`, `ast.GeneratorExp`), `ast.Call` ending in `ModuleList` or `Sequential`, and `ast.Return` whose value is `ast.Tuple`, `ast.Dict`, or `ast.List`.",
+    "ko": "`ast.walk(tree)`로 10개 AST 노드 클래스(`If`, `For`, `While`, `IfExp`, `Try`, `Break`, `Continue`, `ListComp`, `DictComp`, `GeneratorExp`), `ModuleList`/`Sequential` 호출, `Tuple`/`Dict`/`List` 반환을 탐지합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "py": "is_dyn = synop.translate.has_dynamic_control_flow(source)"
+  },
+  "examples": {
+    "py": "import synop.translate as st\nassert st.has_dynamic_control_flow(\"class M:\\n def forward(self, x):\\n  if x is not None: return x\\n  return x\")\nassert not st.has_dynamic_control_flow(\"class M:\\n def forward(self, x): return self.fc(x)\")"
+  },
+  "compare": {
+    "bad_title_en": "Substring search `'if ' in source` triggers false positives in comments/strings",
+    "bad_title_ko": "`'if ' in source` 문자열 검사는 주석·문서 문자열에서 오탐합니다",
+    "good_title_en": "AST inspection matches actual Python syntax nodes cleanly",
+    "good_title_ko": "AST 순회가 실제 Python 문법 노드만 정확히 판별합니다",
+    "bad_code": "if \"if \" in src or \"for \" in src: mode = \"rewrite\"",
+    "good_code": "mode = \"rewrite\" if has_dynamic_control_flow(src) else \"canonical\""
+  },
+  "related": [
+    "transpile-code",
+    "source-rewriter",
+    "rewrite-registry"
+  ]
+}

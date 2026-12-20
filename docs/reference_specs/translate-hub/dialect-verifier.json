@@ -1,0 +1,81 @@
+{
+  "slug": "dialect-verifier",
+  "category": "translate-hub",
+  "order": 9,
+  "group_en": "2. Verification, HF Ingest & Weight Remapping",
+  "group_ko": "2. 검증 · HF 수집 · 가중치 리매핑",
+  "name": "DialectVerifier",
+  "kind": "struct",
+  "module": "synop_translate::verifier",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.fx.passes + custom verifier",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "7-pass canonical IR purifier and invariant verifier enforcing functional SSA, deterministic Philox RNG keys, acyclic def-before-use, layer hyperparameters, `MaskSafe` taint propagation, parameter tying, and custom-op coverage.",
+    "ko": "순수 SSA 정화, 결정론적 Philox RNG 키 승격, 비순환 def-before-use, 레이어 하이퍼파라미터, `MaskSafe` 오염 전파, 파라미터 타이잉, 커스텀 연산 커버리지를 검증하는 7패스 정화·검증기입니다."
+  },
+  "why": {
+    "en": "Catches structural bugs before code emission or GPU execution—such as `0 * (-inf) = NaN` hazards after causal masking, unpurified PyTorch in-place ops that break JAX tracing, dangling SSA cycles, and mismatched tied embeddings.",
+    "ko": "코드 생성이나 GPU 실행 전에 인과 마스크 이후 `0 * (-inf) = NaN` 위험, JAX 추적을 깨뜨리는 제자리 연산, 댕글링/순환 SSA 참조, 타이잉 임베딩 형상 불일치 같은 구조적 결함을 선제 차단합니다."
+  },
+  "signature": "pub struct DialectVerifier; // purify_and_verify(&mut model), require_verified(&mut model)",
+  "params": [
+    {
+      "name": "model",
+      "type": "&mut SynopCanonicalModel",
+      "default": "required",
+      "desc_en": "Canonical model mutated in place by purification passes (Passes 1, 2, 5, and 6).",
+      "desc_ko": "패스 1·2·5·6에 의해 내부가 정화·갱신되는 Canonical IR 모델입니다."
+    }
+  ],
+  "returns": {
+    "type": "TranslateResult<VerificationReport>",
+    "desc_en": "`purify_and_verify` always returns `Ok(report)` with `passed = !inspect_report.has_critical()`; `require_verified` converts any critical finding into `Err(TranslateError::VerificationFailed)`.",
+    "desc_ko": "`purify_and_verify`는 치명 오류 유무를 `passed`에 담아 반환하고, `require_verified`는 치명 오류가 있으면 `Err(TranslateError::VerificationFailed)`로 승격합니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::VerificationFailed",
+      "when_en": "Returned by `require_verified` when any `SeverityLevel::Critical` finding is emitted.",
+      "when_ko": "`require_verified` 호출 시 `SeverityLevel::Critical` 진단이 1건 이상 있으면 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Runs 7 exact passes in sequence: (1) Auto-purify `InPlaceFlagged` (`add_`/`+=`, `sub_`/`-=`, `mul_`/`*=`, `relu_`, `silu_`, `gelu_`, `tanh_`, `sigmoid_`) to pure SSA (`inplace_to_ssa`); (2) Lift empty `RandomNormal::prng_key` to `synop_philox_key_{idx}` (`stateful_rng_to_philox`) and check finite `Scale::factor`; (3) Validate unique layer/node/input IDs, acyclic def-before-use SSA ordering, and `CallLayer` resolution; (4) Validate every `LayerKind` hyperparameter (`dim > 0`, finite `eps > 0`, GQA `num_heads % num_kv_heads == 0`, `1 <= top_k <= num_experts`, `0 <= p < 1`); (5) Propagate `MaskSafe` (`-inf`) taint (`Softmax` clears to `false`, `LogSoftmax` keeps `true`, `Mul`/`MatMul` emits `mask_safe_mul_hazard` warning); (6) Synthesize missing canonical params and validate `tied_to` existence and exact shape equality; (7) Record `Custom` layers/ops as `Warn` and compute `coverage_pct`. Calling `purify_and_verify` twice is idempotent (0 new rewrites on the second pass).",
+    "ko": "7개 패스를 순차 실행합니다: (1) `InPlaceFlagged` 8종을 순수 SSA로 정화(`inplace_to_ssa`), (2) 빈 `RandomNormal::prng_key`를 `synop_philox_key_{idx}`로 승격(`stateful_rng_to_philox`) 및 `Scale::factor` 유한성 검사, (3) ID 유일성·비순환 def-before-use SSA·`CallLayer` 해석, (4) 모든 `LayerKind` 하이퍼파라미터 검증, (5) `MaskSafe`(`-inf`) 오염 전파(`Softmax` 정화, `Mul`/`MatMul` 경고), (6) 누락 `ParamSpec` 합성 및 `tied_to` 존재·형상 일치 검증, (7) `Custom` 레이어/연산 `Warn` 기록 및 `coverage_pct` 계산. 두 번째 호출은 멱등(재작성 0건)입니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let rep = DialectVerifier::purify_and_verify(&mut model)?;",
+    "py": "rep = synop.translate.purify_and_verify_json(ir_json)",
+    "ts": "const rep = purifyAndVerify(irJson);",
+    "cpp": "auto rep = synop::translate::purify_and_verify(ir_json);",
+    "c99": "synop_translate_purify_and_verify(ir_json, &out_report_json);",
+    "cs": "var rep = SynopTranslationHub.PurifyAndVerify(irJson);",
+    "java": "var rep = SynopTranslate.purifyAndVerify(irJson);"
+  },
+  "examples": {
+    "rs": "use synop_translate::DialectVerifier;\nlet rep = DialectVerifier::purify_and_verify(&mut model)?;\nassert!(rep.passed);\nlet rep2 = DialectVerifier::purify_and_verify(&mut model)?;\nassert_eq!(rep2.rewrites_applied, 0); // idempotent",
+    "py": "import synop.translate as st\nrep = st.purify_and_verify_json(ir_json)\nassert rep[\"passed\"] and rep[\"critical_count\"] == 0",
+    "ts": "import { purifyAndVerify } from \"synop\";\nconst rep = purifyAndVerify(irJson);\nconsole.log(rep.passed, rep.coverage_pct, rep.findings);",
+    "cpp": "#include \"synop/translate.hpp\"\nauto rep = synop::translate::purify_and_verify(ir_json);",
+    "cs": "using SynOP.Translate;\nvar rep = SynopTranslationHub.PurifyAndVerify(irJson);",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar rep = SynopTranslate.purifyAndVerify(irJson);"
+  },
+  "compare": {
+    "bad_title_en": "Skipping static MaskSafe and SSA checks shifts failures to GPU runtime",
+    "bad_title_ko": "정적 MaskSafe·SSA 검증 생략 시 오류가 GPU 런타임으로 미뤄집니다",
+    "good_title_en": "7-pass DialectVerifier catches cycles, NaN hazards, and bad ties upfront",
+    "good_title_ko": "7패스 DialectVerifier가 순환·NaN 위험·타이잉 오류를 사전에 차단합니다",
+    "bad_code": "masked_out = (scores + causal_mask) * gate  # 0 * (-inf) = NaN",
+    "good_code": "DialectVerifier::require_verified(&mut model)?; // flags mask_safe_mul_hazard"
+  },
+  "related": [
+    "verification-report",
+    "synop-canonical-model",
+    "graph-op",
+    "layer-kind",
+    "synop-translation-hub"
+  ]
+}

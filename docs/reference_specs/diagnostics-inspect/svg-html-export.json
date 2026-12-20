@@ -1,0 +1,72 @@
+{
+  "slug": "svg-html-export",
+  "category": "diagnostics-inspect",
+  "order": 20,
+  "group_en": "3. Probes, Analyzers & C99 FFI Surface",
+  "group_ko": "3. 프로브 · 분석기 · C99 FFI 표면",
+  "name": "to_json / to_markdown / to_html (Inline SVG Dashboard)",
+  "kind": "method",
+  "module": "synop_inspect::diagnostics",
+  "safety": "#![forbid(unsafe_code)] · zero external crates / zero CDN",
+  "pytorch_equiv": "TensorBoard / W&B HTML export",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Zero-dependency snapshot exporters producing strict RFC 8259 JSON, GitHub-Flavored Markdown tables, and a self-contained HTML5 dashboard with 3 inline SVG bar charts and client-side severity filtering.",
+    "ko": "외부 크레이트나 CDN 없이 엄격한 RFC 8259 JSON, GitHub-Flavored Markdown 표, 3종의 인라인 SVG 차트와 클라이언트 심각도 필터를 포함한 단일 파일 HTML5 대시보드를 생성합니다."
+  },
+  "why": {
+    "en": "Air-gapped HPC clusters and CI artifacts cannot load external CDN scripts, fonts, or TensorBoard servers. `DiagnosticsSnapshot::to_html` embeds all CSS, JavaScript, and SVG charts directly inside a single HTML file so reports open offline in any browser.",
+    "ko": "폐쇄망 HPC 클러스터나 CI 아티팩트 환경에서는 외부 CDN 스크립트·폰트·TensorBoard 서버를 띄우기 어렵습니다. `DiagnosticsSnapshot::to_html`은 CSS·JS·SVG 차트를 단일 HTML에 모두 내장해 오프라인 브라우저에서 즉시 열람할 수 있습니다."
+  },
+  "signature": "pub fn DiagnosticsSnapshot::to_json(&self) -> String\npub fn DiagnosticsSnapshot::to_markdown(&self) -> String\npub fn DiagnosticsSnapshot::to_html(&self) -> String",
+  "params": [
+    {
+      "name": "self",
+      "type": "&DiagnosticsSnapshot",
+      "default": "required",
+      "desc_en": "Snapshot holding optional `norm_report`, `jacobian_layers`, `grad_checks`, and synthesized `findings`.",
+      "desc_ko": "선택적 `norm_report`, `jacobian_layers`, `grad_checks`, 합성된 `findings`를 담은 스냅샷입니다."
+    }
+  ],
+  "returns": {
+    "type": "String",
+    "desc_en": "Strict RFC 8259 JSON string, GFM Markdown report, or complete HTML5 document (`<!DOCTYPE html>...`) with zero external references.",
+    "desc_ko": "엄격한 RFC 8259 JSON, GFM Markdown 보고서, 또는 외부 참조가 전혀 없는 완전한 HTML5 문서 문자열입니다."
+  },
+  "errors": [
+    {
+      "code": "Infallible (on DiagnosticsSnapshot)",
+      "when_en": "Snapshot exporters never fail. `DiagnosticsSuite::export_latest_*` returns `InspectError::EmptyObservation` only when no step has been recorded yet.",
+      "when_ko": "`DiagnosticsSnapshot` 내보내기는 실패하지 않으며, `DiagnosticsSuite::export_latest_*`만 기록된 스냅샷이 없을 때 `InspectError::EmptyObservation`을 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "`to_html` renders 8 KPI cards (`Critical Findings`, `Warnings`, `Global Param L2`, `Global Grad L2`, `Clip Saturation`, `Max Jacobian sigma`, `GradCheck Passed`, `Info Findings`), 3 inline SVG charts (`render_jacobian_log_sigma_svg` diverging bars clamped to `[-20, 20]`, `render_update_weight_svg` with `[1e-5, 1e-2]` healthy band and `1e-1` critical line, `render_gradcheck_error_svg`), and a filterable findings table with HTML escaping (`escape_html`). `to_json` maps non-finite floats to `null`.",
+    "ko": "`to_html`은 8개 KPI 카드, 3개 인라인 SVG 차트(`[-20, 20]` 클램핑 Jacobian `log(sigma_max)` 발산 막대, `[1e-5, 1e-2]` 정상 구간 및 `1e-1` 위험선이 포함된 update/weight 차트, GradCheck 상대 오차 차트), HTML 이스케이프가 적용된 필터형 진단 표를 렌더링합니다. `to_json`은 비유한 실수를 `null`로 인코딩합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let json = snap.to_json();\nlet md = snap.to_markdown();\nlet html = snap.to_html();",
+    "py": "json_s = suite.to_json()\nmd_s = suite.to_markdown()\nhtml_s = suite.to_html()",
+    "ts": "const json = suite.toJson();\nconst md = suite.toMarkdown();\nconst html = suite.toHtml();",
+    "c99": "synop_diag_suite_export_html(handle, buf, cap, &out_len);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::DiagnosticsSuite;\n\nlet mut suite = DiagnosticsSuite::with_defaults(\"eval_model\");\nlet snap = suite.run_step(1, &layers, Some(1.0), vec![], vec![], vec![])?;\nlet html = snap.to_html();\nassert!(html.contains(\"<svg\"));\nassert!(!html.contains(\"https://\"));\nstd::fs::write(\"diagnostics.html\", html)?;"
+  },
+  "compare": {
+    "bad_title_en": "HTML report linking external CDN chart libraries",
+    "bad_title_ko": "외부 CDN 차트 라이브러리를 참조하는 HTML 보고서",
+    "good_title_en": "Self-contained inline SVG HTML5 dashboard",
+    "good_title_ko": "외부 의존성 없는 인라인 SVG HTML5 대시보드",
+    "bad_code": "<script src=\"https://cdn.example.com/charts.js\"></script> // fails offline",
+    "good_code": "let html = snap.to_html(); // inline CSS + JS + 3 SVG charts, 0 external refs"
+  },
+  "related": [
+    "diagnostics-suite",
+    "dynamical-isometry",
+    "c99-diagnostics-ffi",
+    "inspect-report"
+  ]
+}

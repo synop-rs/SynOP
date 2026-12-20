@@ -1,0 +1,85 @@
+{
+  "slug": "reward-trainer",
+  "category": "rl-framework",
+  "order": 13,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "RewardTrainer / RewardConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::llm",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "trl.RewardTrainer",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Bradley-Terry pairwise reward model trainer optimizing scalar chosen vs. rejected preference scores with optional margin `m`.",
+    "ko": "선택적 마진 `m`을 갖는 Bradley-Terry 쌍별 선호 손실로 스칼라 보상 모델을 학습하는 `RewardTrainer`입니다."
+  },
+  "why": {
+    "en": "Fits learned scalar reward models on human preference pairs to feed `PpoTrainer` or `CompositeReward` when programmatic verifiers are unavailable.",
+    "ko": "프로그램 검증기를 사용할 수 없을 때 인간 선호 쌍으로 스칼라 보상 모델을 학습해 `PpoTrainer`나 `CompositeReward`에 공급합니다."
+  },
+  "signature": "pub struct RewardConfig { pub train: TrainConfig, pub margin: f64 }\npub fn RewardTrainer::train_step(&mut self, pairs: &[PreferencePair<TokenRollout>]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "train",
+      "type": "TrainConfig",
+      "default": "TrainConfig::default()",
+      "desc_en": "Shared LR, gradient clipping, and seed.",
+      "desc_ko": "공통 학습률·클리핑·시드 설정입니다."
+    },
+    {
+      "name": "margin",
+      "type": "f64",
+      "default": "0.0",
+      "desc_en": "Optional preference margin `m >= 0` subtracted from `r_chosen - r_rejected`.",
+      "desc_ko": "`r_chosen - r_rejected`에서 차감하는 선택적 마진 `m >= 0`입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `rm/loss`, `rm/accuracy`, `rm/margin`, `rm/chosen_mean`, `rm/rejected_mean`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `rm/loss`, `rm/accuracy`, `rm/margin`, `rm/chosen_mean`, `rm/rejected_mean`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `pairs` slice.",
+      "when_ko": "`pairs`가 비어 있을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::NumericalError",
+      "when_en": "Non-finite score or gradient returned by `bradley_terry_reward_loss`.",
+      "when_ko": "`bradley_terry_reward_loss`에서 비유한 점수/그래디언트가 감지되면 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Prefers `model.compute_values(&samples)` (reading the final scalar token value) when non-empty; otherwise falls back to the mean of `model.compute_log_probs(&samples)`. Distributes scalar chosen/rejected gradients uniformly across response length.",
+    "ko": "`model.compute_values(&samples)`가 비어 있지 않으면 마지막 토큰 스칼라 값을 사용하며, 비어 있으면 `model.compute_log_probs(&samples)` 평균으로 폴백합니다. chosen/rejected 스칼라 그래디언트를 응답 길이에 균등 분배합니다."
+  },
+  "formula": "\\mathcal{L}_{\\text{RM}} = -\\frac{1}{B}\\sum_{i=1}^{B} \\log\\sigma\\!\\big(r_\\theta(x_i, y_i^+) - r_\\theta(x_i, y_i^-) - m\\big)",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut rm = RewardTrainer::new(RewardConfig { margin: 0.1, ..Default::default() }, model)?;\nlet s = rm.train_step(&pairs)?;",
+    "py": "rm = synop.rl.RewardTrainer(model, margin=0.1, learning_rate=1e-4)\ns = rm.step(pairs)",
+    "ts": "using rm = new RewardTrainer(callbacks, { margin: 0.1 });\nconst s = rm.step(pairs);",
+    "c99": "synop_rl_reward_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{RewardConfig, RewardTrainer};\n\nlet mut rm = RewardTrainer::new(RewardConfig { margin: 0.0, ..Default::default() }, model)?;\nlet summary = rm.train_step(&pairs)?;",
+    "py": "from synop import rl\n\nrm = rl.RewardTrainer(model, margin=0.2)\nsummary = rm.step(pairs)\nprint(summary['metrics']['rm/accuracy'])"
+  },
+  "compare": {
+    "bad_title_en": "Training RM on raw length-biased log-prob sums",
+    "bad_title_ko": "길이 편향이 있는 원시 로그확률 합으로 RM 학습",
+    "good_title_en": "Explicit value head + margin Bradley-Terry loss",
+    "good_title_ko": "명시적 가치 헤드 및 마진 Bradley-Terry 손실",
+    "bad_code": "loss = -(chosen_sum - rejected_sum)  # unbounded drift",
+    "good_code": "let out = bradley_terry_reward_loss(&chosen_scores, &rejected_scores, 0.1)?;"
+  },
+  "related": [
+    "dpo-trainer",
+    "ppo-trainer",
+    "sft-trainer",
+    "train-config"
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "slug": "ingest-hf-config-json",
+  "category": "translate-hub",
+  "order": 11,
+  "group_en": "2. Verification, HF Ingest & Weight Remapping",
+  "group_ko": "2. 검증 · HF 수집 · 가중치 리매핑",
+  "name": "ingest_hf_config_json",
+  "kind": "function",
+  "module": "synop_translate::hf_ingest",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "transformers.AutoConfig.from_pretrained",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Zero-dependency HuggingFace `config.json` parser mapping 11 architecture families (20 canonical `model_type` keys plus aliases) into a complete `SynopCanonicalModel` with inputs, outputs, layers, SSA nodes, metadata, and canonical parameters.",
+    "ko": "외부 크레이트 없이 HuggingFace `config.json`을 파싱해 11개 아키텍처 계열(20종 표준 `model_type` 및 별칭)을 완전한 `SynopCanonicalModel`로 변환합니다."
+  },
+  "why": {
+    "en": "Avoids importing `transformers`, Python, or `serde_json` to inspect and port frontier model architectures. Supports nested sub-configs such as Gemma 3 `text_config` and SigLIP `vision_config`, plus `rope_parameters.rope_theta`.",
+    "ko": "`transformers`, Python, `serde_json` 없이도 최신 모델 구조를 수집·이식할 수 있습니다. Gemma 3 `text_config`, SigLIP `vision_config` 같은 중첩 서브 설정과 `rope_parameters.rope_theta`도 지원합니다."
+  },
+  "signature": "pub fn ingest_hf_config_json(config_json: &str, model_name_override: Option<&str>) -> TranslateResult<SynopCanonicalModel>",
+  "params": [
+    {
+      "name": "config_json",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Strict RFC 8259 JSON object containing at least `model_type` or `architectures`.",
+      "desc_ko": "`model_type` 또는 `architectures` 중 최소 하나를 포함한 JSON 객체 문자열입니다."
+    },
+    {
+      "name": "model_name_override",
+      "type": "Option<&str>",
+      "default": "None",
+      "desc_en": "Optional name replacing `architectures[0]` or the family default.",
+      "desc_ko": "`architectures[0]` 또는 계열 기본 이름을 덮어쓸 선택적 이름입니다."
+    },
+    {
+      "name": "max_expanded_layers",
+      "type": "usize (with_max_layers variant)",
+      "default": "64 (DEFAULT_MAX_EXPANDED_LAYERS)",
+      "desc_en": "Caps repeated transformer/SSM block expansion cleanly for huge configs (`>= 1`).",
+      "desc_ko": "초대형 모델에서 반복 블록 확장 개수를 제한하는 상한(`>= 1`, 기본 `64`)입니다."
+    }
+  ],
+  "returns": {
+    "type": "TranslateResult<SynopCanonicalModel>",
+    "desc_en": "Complete canonical IR with `source_dialect = FrameworkDialect::HuggingFace` and synthesized `OutIn`/`Oihw` parameters.",
+    "desc_ko": "`source_dialect = HuggingFace`이며 표준 `OutIn`/`Oihw` 파라미터가 합성된 `SynopCanonicalModel`입니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::InvalidArgument",
+      "when_en": "`max_expanded_layers == 0`, zero dimension/layer counts, non-positive/non-finite `rms_norm_eps`, or invalid GQA ratio.",
+      "when_ko": "`max_expanded_layers == 0`, 0 이하 차원·레이어 수, 비유한/0 이하 `rms_norm_eps`, GQA 나눗셈 불일치 시 발생합니다."
+    },
+    {
+      "code": "TranslateError::ParseError",
+      "when_en": "Root is not a JSON object, or both `model_type` and `architectures` are absent.",
+      "when_ko": "루트가 JSON 객체가 아니거나 `model_type`과 `architectures`가 모두 없는 경우입니다."
+    },
+    {
+      "code": "TranslateError::UnsupportedDialect",
+      "when_en": "Neither `model_type` nor `architectures[0]` matches any supported family.",
+      "when_ko": "`model_type`과 `architectures[0]` 모두 지원 계열에 매칭되지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses the crate's built-in recursive-descent JSON parser (`crate::ir::parse_json`). When `attention_bias`, `mlp_bias` are false and `head_dim * num_heads == hidden_size` on Llama/Mistral, blocks emit as fused `LayerKind::TransformerBlock`; otherwise they expand into explicit `RmsNorm` + `MultiHeadAttention` + `SwiGluMlp` layers. `HfIngest` provides the stateless facade methods `supported_families()`, `ingest_config_json()`, and `ingest_config_json_with_max_layers()`.",
+    "ko": "내장 재귀 하강 JSON 파서(`crate::ir::parse_json`)를 사용합니다. Llama/Mistral에서 bias가 없고 `head_dim * num_heads == hidden_size`이면 융합 `LayerKind::TransformerBlock`으로, 아니면 개별 레이어로 확장합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let model = ingest_hf_config_json(cfg_json, Some(\"Llama3Tiny\"))?;",
+    "py": "ir_json = synop.translate.ingest_hf_config_json(cfg_json, \"Llama3Tiny\")",
+    "ts": "const irJson = ingestHfConfigJson(cfgJson, \"Llama3Tiny\");",
+    "cpp": "auto ir = synop::translate::ingest_hf_config(cfg_json, \"Llama3Tiny\");",
+    "c99": "synop_translate_ingest_hf_config(cfg_json, \"Llama3Tiny\", &out_ir);",
+    "cs": "var ir = SynopTranslationHub.IngestHfConfig(cfgJson, \"Llama3Tiny\");",
+    "java": "var ir = SynopTranslate.ingestHfConfig(cfgJson, \"Llama3Tiny\");"
+  },
+  "examples": {
+    "rs": "use synop_translate::ingest_hf_config_json_with_max_layers;\nlet model = ingest_hf_config_json_with_max_layers(cfg_json, Some(\"DeepSeekTiny\"), 8)?;\nassert_eq!(model.architecture_family, \"deepseek_v3\");",
+    "py": "import json, synop.translate as st\nir = json.loads(st.ingest_hf_config_json(cfg_json, \"MiniQwen\"))\nprint(ir[\"architecture_family\"], len(ir[\"params\"]))",
+    "ts": "import { ingestHfConfigJson } from \"synop\";\nconst irJson = ingestHfConfigJson({ model_type: \"qwen3\", hidden_size: 64, num_hidden_layers: 2, num_attention_heads: 4, num_key_value_heads: 2 });",
+    "cpp": "#include \"synop/translate.hpp\"\nauto ir = synop::translate::ingest_hf_config(cfg_json);",
+    "cs": "using SynOP.Translate;\nvar ir = SynopTranslationHub.IngestHfConfig(cfgJson);",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar ir = SynopTranslate.ingestHfConfig(cfgJson);"
+  },
+  "compare": {
+    "bad_title_en": "Hand-parsing config.json breaks on Gemma 3 text_config & rope_parameters",
+    "bad_title_ko": "수동 JSON 파싱은 Gemma 3 text_config 및 rope_parameters에서 깨집니다",
+    "good_title_en": "HfIngest handles nested sub-configs, aliases, and layer caps safely",
+    "good_title_ko": "HfIngest는 중첩 설정, 별칭, 레이어 상한을 안전하게 처리합니다",
+    "bad_code": "rope_theta = cfg[\"rope_theta\"]  # KeyError on nested rope_parameters",
+    "good_code": "let model = ingest_hf_config_json(cfg_json, None)?; // handles nested fallbacks"
+  },
+  "related": [
+    "hf-families-matrix",
+    "synop-canonical-model",
+    "synop-translation-hub",
+    "dialect-verifier"
+  ]
+}

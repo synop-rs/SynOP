@@ -1,0 +1,107 @@
+{
+  "slug": "layer-kind",
+  "category": "translate-hub",
+  "order": 4,
+  "group_en": "1. Hub Entrypoints & Canonical IR",
+  "group_ko": "1. 중앙 허브 진입점 및 Canonical IR",
+  "name": "LayerKind",
+  "kind": "enum",
+  "module": "synop_translate::ir",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.Module taxonomy (15 canonical kinds)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "15-variant canonical neural module vocabulary shared across all 7 dialects: `Linear`, `Embedding`, `RmsNorm`, `LayerNorm`, `GroupNorm`, `Conv2d`, `MultiHeadAttention`, `MlaAttention`, `SwiGluMlp`, `GeluMlp`, `MoeBlock`, `SsmMamba`, `TransformerBlock`, `Dropout`, and `Custom`.",
+    "ko": "7개 방언이 공유하는 15종 표준 신경망 모듈 어휘(`Linear`, `Embedding`, `RmsNorm`, `LayerNorm`, `GroupNorm`, `Conv2d`, `MultiHeadAttention`, `MlaAttention`, `SwiGluMlp`, `GeluMlp`, `MoeBlock`, `SsmMamba`, `TransformerBlock`, `Dropout`, `Custom`)입니다."
+  },
+  "why": {
+    "en": "Captures both atomic layers (`Linear`, `Conv2d`, norms) and modern macro blocks (`MlaAttention` for DeepSeek V2/V3, `MoeBlock` for Mixtral/Qwen-MoE, `SsmMamba` for Mamba/Mamba2, fused `TransformerBlock`) so emitted code remains idiomatic instead of exploding into low-level primitives.",
+    "ko": "원자 레이어(`Linear`, `Conv2d`, 정규화)뿐 아니라 현대적 매크로 블록(DeepSeek용 `MlaAttention`, Mixtral/Qwen-MoE용 `MoeBlock`, `SsmMamba`, 융합 `TransformerBlock`)까지 직접 표현하므로 생성 코드가 읽기 쉽고 관용적으로 유지됩니다."
+  },
+  "signature": "pub enum LayerKind { Linear { .. }, Embedding { .. }, RmsNorm { .. }, LayerNorm { .. }, GroupNorm { .. }, Conv2d { .. }, MultiHeadAttention { .. }, MlaAttention { .. }, SwiGluMlp { .. }, GeluMlp { .. }, MoeBlock { .. }, SsmMamba { .. }, TransformerBlock { .. }, Dropout { .. }, Custom { .. } }",
+  "params": [
+    {
+      "name": "Linear / Embedding",
+      "type": "struct variants",
+      "default": "required",
+      "desc_en": "`Linear { in_features, out_features, bias }` (`OutIn` weight), `Embedding { vocab_size, embed_dim }`.",
+      "desc_ko": "`Linear { in_features, out_features, bias }` (`OutIn` 가중치), `Embedding { vocab_size, embed_dim }`입니다."
+    },
+    {
+      "name": "RmsNorm / LayerNorm / GroupNorm",
+      "type": "struct variants",
+      "default": "required",
+      "desc_en": "Positive `dim`/`num_channels`, `num_channels % num_groups == 0`, and finite `eps > 0` enforced by `DialectVerifier`.",
+      "desc_ko": "양수 차원, `num_channels % num_groups == 0`, 유한한 `eps > 0` 불변식을 `DialectVerifier`가 강제합니다."
+    },
+    {
+      "name": "Attention / MLP / SSM / Block",
+      "type": "struct variants",
+      "default": "required",
+      "desc_en": "`Conv2d`, `MultiHeadAttention` (GQA + `rope_theta`), `MlaAttention`, `SwiGluMlp`, `GeluMlp`, `MoeBlock` (`1 <= top_k <= num_experts`), `SsmMamba`, `TransformerBlock`.",
+      "desc_ko": "`Conv2d`, `MultiHeadAttention`(GQA + `rope_theta`), `MlaAttention`, `SwiGluMlp`, `GeluMlp`, `MoeBlock`(`1 <= top_k <= num_experts`), `SsmMamba`, `TransformerBlock` 변형입니다."
+    },
+    {
+      "name": "Dropout / Custom",
+      "type": "struct variants",
+      "default": "required",
+      "desc_en": "`Dropout { p }` requires finite `0.0 <= p < 1.0`. `Custom { op_name, attrs }` lowers as a warning hook instead of silently failing.",
+      "desc_ko": "`Dropout { p }`는 `0.0 <= p < 1.0`을 요구합니다. `Custom { op_name, attrs }`는 조용히 누락하지 않고 `Warn`으로 표기해 주석 훅으로 출력합니다."
+    }
+  ],
+  "returns": {
+    "type": "LayerSpec",
+    "desc_en": "Wrapped inside `LayerSpec { name, kind }` in `SynopCanonicalModel::layers`.",
+    "desc_ko": "`SynopCanonicalModel::layers` 내부의 `LayerSpec { name, kind }`로 저장됩니다."
+  },
+  "errors": [
+    {
+      "code": "layer_hyperparam (Critical)",
+      "when_en": "Zero dimensions, non-finite/non-positive `eps`, invalid GQA divisibility, `top_k > num_experts`, or `p` outside `[0.0, 1.0)`.",
+      "when_ko": "0 이하 차원, 비유한/0 이하 `eps`, GQA 나눗셈 불일치, `top_k > num_experts`, 또는 `p` 범위 위반 시 `DialectVerifier`가 보고합니다."
+    },
+    {
+      "code": "custom_layer (Warn)",
+      "when_en": "`LayerKind::Custom` is present; coverage percentage drops accordingly.",
+      "when_ko": "`LayerKind::Custom`이 포함되면 경고(`Warn`)로 기록되고 연산 커버리지 백분율에 반영됩니다."
+    }
+  ],
+  "internals": {
+    "en": "JSON wire tags map 1-to-1: `linear`, `embedding`, `rmsnorm`, `layernorm`, `groupnorm`, `conv2d`, `mha`, `mla`, `swiglu_mlp`, `gelu_mlp`, `moe`, `ssm_mamba`, `transformer_block`, `dropout`, `custom`. `synthesize_canonical_params()` expands each variant into canonical `ParamSpec` rows (`Dropout` and `Custom` produce 0 params).",
+    "ko": "각 변형은 JSON `kind` 태그와 1:1로 매핑되며, `synthesize_canonical_params()`가 레이어별 표준 `ParamSpec` 행을 생성합니다(`Dropout`과 `Custom`은 0개 파라미터)."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "model.add_layer(\"attn\", LayerKind::MultiHeadAttention { hidden_size: 64, num_heads: 8, num_kv_heads: 2, head_dim: 8, rope_theta: 10000.0, causal: true, bias: false });",
+    "py": "# Populated inside Canonical IR JSON by ingest_python_source / ingest_hf_config_json",
+    "ts": "const ir = JSON.parse(ingestHfConfigJson(cfgJson)); // ir.layers[i].kind",
+    "cpp": "// Serialized inside SynopCanonicalModel JSON `layers` array",
+    "c99": "synop_translate_ingest_hf_config(cfg_json, NULL, &out_ir);",
+    "cs": "// Serialized inside SynopCanonicalModel JSON `layers` array",
+    "java": "// Serialized inside SynopCanonicalModel JSON `layers` array"
+  },
+  "examples": {
+    "rs": "use synop_translate::{LayerKind, LayerSpec};\nlet norm = LayerSpec::new(\"model.norm\", LayerKind::RmsNorm { dim: 128, eps: 1e-6 });\nlet moe = LayerSpec::new(\"block.moe\", LayerKind::MoeBlock { hidden_size: 128, intermediate_size: 256, num_experts: 8, top_k: 2 });",
+    "py": "import json, synop.translate as st\nir = json.loads(st.ingest_hf_config_json(cfg_json))\nprint([l[\"kind\"] for l in ir[\"layers\"]])",
+    "ts": "import { ingestHfConfigJson } from \"synop\";\nconst ir = JSON.parse(ingestHfConfigJson(cfgJson));\nconsole.log(ir.layers.map((l: { kind: string }) => l.kind));",
+    "cpp": "// Parse `layers[].kind` from synop::translate::ingest_hf_config() output",
+    "cs": "// Parse `layers[].kind` from SynopTranslationHub.IngestHfConfig() output",
+    "java": "// Parse `layers[].kind` from SynopTranslate.ingestHfConfig() output"
+  },
+  "compare": {
+    "bad_title_en": "Silently dropping unknown layers corrupts model topology",
+    "bad_title_ko": "미지원 레이어를 조용히 버리면 모델 구조가 깨집니다",
+    "good_title_en": "Explicit Custom variant surfaces Warn findings & exact coverage_pct",
+    "good_title_ko": "명시적 Custom 변형이 경고와 정확한 커버리지 비율을 보고합니다",
+    "bad_code": "None  # unknown layer silently skipped during export",
+    "good_code": "LayerKind::Custom { op_name: \"FusedWeirdOp\".into(), attrs }"
+  },
+  "related": [
+    "synop-canonical-model",
+    "graph-op",
+    "dialect-verifier",
+    "hf-families-matrix",
+    "code-emitter"
+  ]
+}

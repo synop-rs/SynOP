@@ -1,0 +1,84 @@
+{
+  "slug": "representation-similarity-probe",
+  "category": "diagnostics-inspect",
+  "order": 9,
+  "group_en": "2. 5 Core Deep Diagnostic Tools",
+  "group_ko": "2. 5대 심층 진단 도구",
+  "name": "RepresentationSimilarityProbe (Linear CKA & Orthogonal Procrustes)",
+  "kind": "struct",
+  "module": "synop_inspect::ext",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "custom CKA / scipy.linalg.orthogonal_procrustes",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Read-only representation geometry probe computing Linear Centered Kernel Alignment (CKA in `[0, 1]`) and Orthogonal Procrustes alignment distance via Layer 2 exact SVD.",
+    "ko": "Layer 2 정확 SVD를 이용해 Linear Centered Kernel Alignment(CKA, `[0, 1]`)와 Orthogonal Procrustes 정렬 거리를 계산하는 읽기 전용 표현 유사도 프로브입니다."
+  },
+  "why": {
+    "en": "Elementwise cosine similarity breaks under neuron permutations, rotations, or isotropic scaling across layers, checkpoints, or quantized models. Linear CKA is invariant to orthogonal transforms and isotropic scaling, while Orthogonal Procrustes quantifies residual error after optimal rotation without catastrophic FP32 cancellation.",
+    "ko": "원소별 코사인 유사도는 뉴런 순열·회전·등방 스케일링이 발생하면 깨집니다. Linear CKA는 직교 변환과 등방 스케일링에 불변이며, Orthogonal Procrustes는 FP32 소거 오차를 피해 최적 회전 후 잔차를 직접 측정합니다."
+  },
+  "signature": "pub fn RepresentationSimilarityProbe::new(eps_guard: f64) -> Self\npub fn linear_cka(&self, ctx: &ComputeContext, x: &Tensor, y: &Tensor) -> InspectResult<f64>\npub fn orthogonal_procrustes(&self, ctx: &ComputeContext, x: &Tensor, y: &Tensor) -> InspectResult<f64>",
+  "params": [
+    {
+      "name": "eps_guard",
+      "type": "f64",
+      "default": "clamped >= 1e-15",
+      "desc_en": "Denominator floor guarding `linear_cka` against zero-variance representations.",
+      "desc_ko": "분산이 0인 표현 입력 시 `linear_cka` 분모 0 나눗셈을 막는 하한입니다."
+    },
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Compute context used for tensor reads, matmul, and Layer 2 SVD.",
+      "desc_ko": "텐서 읽기·행렬곱·Layer 2 SVD 실행에 사용하는 컨텍스트입니다."
+    },
+    {
+      "name": "x, y",
+      "type": "&Tensor",
+      "default": "required",
+      "desc_en": "2D representation matrices `[N, d_x]` and `[N, d_y]` (`linear_cka` allows `d_x != d_y`; `orthogonal_procrustes` requires equal shapes).",
+      "desc_ko": "2D 표현 행렬 `[N, d_x]`, `[N, d_y]`입니다(`linear_cka`는 `d_x != d_y`를 허용하고, `orthogonal_procrustes`는 동일 형상이 필요합니다)."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<f64>",
+    "desc_en": "`linear_cka` returns a similarity score clamped to `[0.0, 1.0]`. `orthogonal_procrustes` returns the Frobenius residual `||X R - Y||_F >= 0.0`.",
+    "desc_ko": "`linear_cka`는 `[0.0, 1.0]`으로 클램핑된 유사도를, `orthogonal_procrustes`는 프로베니우스 잔차 `||X R - Y||_F >= 0.0`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "`linear_cka` receives non-2D tensors or mismatched sample count `N`; `orthogonal_procrustes` receives non-2D or unequal-shape tensors.",
+      "when_ko": "`linear_cka`에 비-2D 또는 샘플 수 `N` 불일치 텐서가, `orthogonal_procrustes`에 비-2D 또는 형상 불일치 텐서가 전달될 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`linear_cka` converts both matrices to `f64`, column-centers them into `X_c`, `Y_c`, and computes `||X_c^T Y_c||_F^2` without forming the `[N, N]` Gram matrix (`O(N * d_x * d_y)`). `orthogonal_procrustes` solves `R = U V^T` from `SVD(X^T Y) = U S V^T` and evaluates `||X R - Y||_F` directly in `f64` instead of `sqrt(||X||^2 + ||Y||^2 - 2 sum(S))` to eliminate cancellation error.",
+    "ko": "`linear_cka`는 두 행렬을 `f64`로 변환해 열 중심화(`X_c`, `Y_c`)한 뒤 `[N, N]` 그람 행렬을 만들지 않고 `O(N * d_x * d_y)`로 `||X_c^T Y_c||_F^2`를 계산합니다. `orthogonal_procrustes`는 `SVD(X^T Y) = U S V^T`로 `R = U V^T`를 구한 뒤 소거 오차가 있는 제곱근 공식을 피하고 `||X R - Y||_F`를 직접 `f64`로 합산합니다."
+  },
+  "formula": "\\mathrm{CKA}(X, Y) = \\frac{\\|Y_c^\\top X_c\\|_F^2}{\\|X_c^\\top X_c\\|_F \\cdot \\|Y_c^\\top Y_c\\|_F}, \\qquad d_{\\mathrm{Proc}}(X, Y) = \\min_{R^\\top R = I} \\|X R - Y\\|_F",
+  "diagram": "",
+  "calls": {
+    "rs": "let probe = RepresentationSimilarityProbe::new(1e-12);\nlet cka = probe.linear_cka(&ctx, &x, &y)?;\nlet dist = probe.orthogonal_procrustes(&ctx, &x, &y)?;",
+    "py": "cka = synop.inspect.linear_cka(x, y)\ndist = synop.inspect.orthogonal_procrustes(x, y)",
+    "cpp": "auto cka = synop::inspect::linear_cka(x, y, 1e-12);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::RepresentationSimilarityProbe;\n\nlet probe = RepresentationSimilarityProbe::new(1e-12);\nlet cka = probe.linear_cka(&ctx, &hidden_fp32, &hidden_q8)?;\nlet proc_dist = probe.orthogonal_procrustes(&ctx, &hidden_fp32, &hidden_q8)?;\nassert!((0.0..=1.0).contains(&cka));\nassert!(proc_dist >= 0.0);"
+  },
+  "compare": {
+    "bad_title_en": "Expanding N x N kernel matrix or using cancelled sqrt formula",
+    "bad_title_ko": "N x N 커널 행렬 전개 또는 소거 오차식 사용",
+    "good_title_en": "Feature-space CKA + direct residual Procrustes",
+    "good_title_ko": "특성 공간 CKA + 직접 잔차 Procrustes",
+    "bad_code": "let err = (x_sq + y_sq - 2.0 * sv_sum).sqrt(); // NaN on small FP32 drift",
+    "good_code": "let r_opt = svd.u.matmul(ctx, &svd.vt)?;\nlet err = direct_f64_fro_diff(&x.matmul(ctx, &r_opt)?, y);"
+  },
+  "related": [
+    "quant-sensitivity-forensics",
+    "activation-distribution-probe",
+    "analyze-param-spectral"
+  ]
+}

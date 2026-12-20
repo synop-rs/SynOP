@@ -1,0 +1,106 @@
+{
+  "slug": "opd-trainer",
+  "category": "rl-framework",
+  "order": 14,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "OpdTrainer / OpdConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::distill",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "GKD / MiniLLM / Hybrid OPD+RLVR",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "On-Policy Distillation / Generalized Knowledge Distillation trainer querying only scalar sampled teacher log-probs (`ReverseKl`, `ForwardKl`, `GeneralizedJsd`, `SkewKl`) with optional hybrid **OPD + RLVR** (`with_reward_fn`).",
+    "ko": "스칼라 샘플링 교사 로그확률만 조회하는 온폴리시 증류(OPD/GKD) 학습기입니다. `ReverseKl`, `ForwardKl`, `GeneralizedJsd`, `SkewKl` 및 선택적 하이브리드 **OPD + RLVR**(`with_reward_fn`)을 지원합니다."
+  },
+  "why": {
+    "en": "Eliminates offline exposure bias by rolling out from the student while avoiding full-vocabulary logits across RPC. Attaching a verifier reward mixes dense teacher token signals with sparse outcome rewards.",
+    "ko": "학생 롤아웃으로 오프라인 노출 편향을 없애고 RPC 간 전체 어휘 로짓 전송을 피합니다. 검증기 보상을 부착하면 밀집 교사 토큰 신호와 희소 최종 보상을 결합할 수 있습니다."
+  },
+  "signature": "pub struct OpdConfig { pub train: TrainConfig, pub group_size: usize, pub divergence: OpdDivergenceKind, pub distill_weight: f64, pub rl_weight: f64, pub clip_range: f64 }\npub fn OpdTrainer::train_step(&mut self, prompts: &[RolloutPrompt]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "group_size",
+      "type": "usize",
+      "default": "2",
+      "desc_en": "Student completions generated per prompt (`>= 1`).",
+      "desc_ko": "프롬프트당 생성할 학생 응답 수입니다(`>= 1`)."
+    },
+    {
+      "name": "divergence",
+      "type": "OpdDivergenceKind",
+      "default": "ReverseKl",
+      "desc_en": "`ReverseKl`, `ForwardKl`, `GeneralizedJsd { beta }`, or `SkewKl { alpha }`.",
+      "desc_ko": "`ReverseKl`, `ForwardKl`, `GeneralizedJsd { beta }`, `SkewKl { alpha }` 중 하나입니다."
+    },
+    {
+      "name": "distill_weight",
+      "type": "f64",
+      "default": "1.0",
+      "desc_en": "Scale on pure divergence gradient `d(D)/d(log pi_s)`.",
+      "desc_ko": "순수 발산 그래디언트 가중치입니다."
+    },
+    {
+      "name": "rl_weight",
+      "type": "f64",
+      "default": "0.0",
+      "desc_en": "Weight on hybrid OPD+RLVR clipped surrogate (`0.0` = pure OPD).",
+      "desc_ko": "하이브리드 OPD+RLVR 클리핑 서러게이트 가중치입니다(`0.0`이면 순수 OPD)."
+    },
+    {
+      "name": "clip_range",
+      "type": "f64",
+      "default": "0.2",
+      "desc_en": "PPO clip range used when `rl_weight > 0.0`.",
+      "desc_ko": "`rl_weight > 0.0`일 때 사용하는 PPO 클리핑 범위입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `opd/loss`, `opd/distill_loss`, `opd/rl_loss`, `opd/mean_log_ratio`, optional `opd/reward_mean`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `opd/loss`, `opd/distill_loss`, `opd/rl_loss`, `opd/mean_log_ratio`, 선택적 `opd/reward_mean`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`group_size == 0` or invalid `TrainConfig`.",
+      "when_ko": "`group_size == 0`이거나 `TrainConfig`가 유효하지 않을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "Teacher or student log-prob count disagrees with rollout count.",
+      "when_ko": "교사 또는 학생 로그확률 개수가 롤아웃 수와 다를 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Student samples trajectories, teacher scores only sampled token IDs via `TeacherPolicy::teacher_log_probs`. When `with_reward_fn` and `rl_weight > 0.0` are configured, `opd_hybrid_advantage` combines `rl_weight * A_rl` with `(log_t - log_s)` inside `grpo_loss`.",
+    "ko": "학생이 궤적을 생성하면 교사는 `TeacherPolicy::teacher_log_probs`로 샘플링된 토큰만 채점합니다. `with_reward_fn`과 `rl_weight > 0.0`이 설정되면 `opd_hybrid_advantage`가 `grpo_loss` 내부에서 `rl_weight * A_rl`과 `(log_t - log_s)`를 결합합니다."
+  },
+  "formula": "A_t = w_{\\text{rl}} A_{\\text{RL}} + w_{\\text{opd}}(\\ell_t - \\ell_s), \\qquad \\mathcal{L}_{\\text{OPD}}^{\\text{RKL}} = e^{\\ell_t - \\ell_s} - (\\ell_t - \\ell_s) - 1",
+  "diagram": "flowchart TD\n    P[\"RolloutPrompt batch\"] --> R[\"RolloutBackend::generate<br/>On-policy student samples\"]\n    R --> S[\"Student PolicyBackend<br/>compute_log_probs\"]\n    R --> T[\"Frozen TeacherPolicy<br/>scalar teacher_log_probs\"]\n    R --> RW{\"Optional RewardFn?\"}\n    S & T --> DIV[\"opd_divergence_loss<br/>ReverseKl / ForwardKl / JSD / SkewKl\"]\n    RW -->|Yes, rl_weight &gt; 0| HYB[\"opd_hybrid_advantage + grpo_loss\"]\n    DIV & HYB --> SUM[\"Combine weighted log_prob_grads\"]\n    SUM --> UP[\"Student apply_step + optional WeightSyncPort\"]",
+  "calls": {
+    "rs": "let mut opd = OpdTrainer::new(cfg, student, rollout, teacher)?.with_reward_fn(verifier);\nlet s = opd.train_step(&prompts)?;",
+    "py": "opd = synop.rl.OpdTrainer(student, rollout, teacher, divergence='reverse_kl', rl_weight=0.2, reward_fn=verifier)",
+    "ts": "using opd = new OpdTrainer(callbacks, { divergence: 'jsd', jsdBeta: 0.5, rlWeight: 0.2 });",
+    "c99": "synop_rl_opd_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{OpdConfig, OpdDivergenceKind, OpdTrainer};\n\nlet cfg = OpdConfig { group_size: 4, divergence: OpdDivergenceKind::ReverseKl, distill_weight: 1.0, rl_weight: 0.3, ..Default::default() };\nlet mut trainer = OpdTrainer::new(cfg, student, rollout, teacher)?.with_reward_fn(verifier);\nlet summary = trainer.train_step(&prompts)?;",
+    "py": "from synop import rl\n\ntrainer = rl.OpdTrainer(student, rollout, teacher, group_size=2, divergence='reverse_kl', distill_weight=1.0)\nsummary = trainer.step([{'prompt_id': 1, 'token_ids': [1, 2, 3]}])"
+  },
+  "compare": {
+    "bad_title_en": "Streaming full 128k teacher logits per token over RPC",
+    "bad_title_ko": "토큰마다 128k 전체 교사 로짓을 RPC로 전송",
+    "good_title_en": "Scalar sampled teacher log-probs + K3 Reverse-KL",
+    "good_title_ko": "스칼라 샘플링 교사 로그확률 + K3 Reverse-KL",
+    "bad_code": "kl = sum(p_t * (log_p_t - log_p_s) for v in range(128000))  # RPC bottleneck",
+    "good_code": "let out = opd_divergence_loss(&stu_lp, &tea_lp, None, OpdDivergenceKind::ReverseKl)?;"
+  },
+  "related": [
+    "kl-divergence-losses",
+    "grpo-trainer",
+    "audio-lm-opd-trainer",
+    "callback-chain"
+  ]
+}

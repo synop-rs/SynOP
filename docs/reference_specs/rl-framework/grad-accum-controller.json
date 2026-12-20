@@ -1,0 +1,86 @@
+{
+  "slug": "grad-accum-controller",
+  "category": "rl-framework",
+  "order": 2,
+  "group_en": "1. Training Framework & Replay Buffers",
+  "group_ko": "1. 학습 프레임워크 및 리플레이 버퍼",
+  "name": "GradAccumController / clip_grad_norm_l2",
+  "kind": "struct",
+  "module": "synop_framework::core",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.utils.clip_grad_norm_",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Stateful micro-batch accumulation counter (`GradAccumController`) paired with in-place global L2 gradient clipping (`clip_grad_norm_l2`).",
+    "ko": "마이크로배치 누적 경계를 추적하는 `GradAccumController`와 인플레이스 전역 L2 그래디언트 클리핑 함수 `clip_grad_norm_l2`입니다."
+  },
+  "why": {
+    "en": "Decouples effective batch size from device memory while keeping accumulation scaling (`1 / accum_steps`) and f64-accumulated L2 norm clipping uniform across Rust, Python, and C99 hosts.",
+    "ko": "디바이스 메모리 한계와 유효 배치 크기를 분리하면서, 누적 스케일링(`1 / accum_steps`)과 `f64` 누적 L2 노름 클리핑을 Rust·Python·C99 전반에서 동일하게 유지합니다."
+  },
+  "signature": "pub struct GradAccumController { /* private */ }\npub fn GradAccumController::new(accum_steps: usize) -> Self\npub fn record_micro_step(&mut self) -> bool\npub fn optimizer_step(&self) -> usize\npub fn accum_scale(&self) -> f32\npub fn clip_grad_norm_l2(grads: &mut [f32], max_norm: f64) -> f64",
+  "params": [
+    {
+      "name": "accum_steps",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Micro-batches per optimizer step; clamped to `>= 1` in `new()`.",
+      "desc_ko": "옵티마이저 스텝당 마이크로배치 수입니다(`new()`에서 `>= 1`로 클램프)."
+    },
+    {
+      "name": "grads",
+      "type": "&mut [f32]",
+      "default": "required",
+      "desc_en": "Flat mutable gradient buffer clipped in place by `clip_grad_norm_l2`.",
+      "desc_ko": "`clip_grad_norm_l2`가 제자리에서 클리핑할 평면 가변 그래디언트 버퍼입니다."
+    },
+    {
+      "name": "max_norm",
+      "type": "f64",
+      "default": "required",
+      "desc_en": "Maximum allowed global L2 norm threshold.",
+      "desc_ko": "허용되는 최대 전역 L2 노름 임계값입니다."
+    }
+  ],
+  "returns": {
+    "type": "bool / f64",
+    "desc_en": "`record_micro_step` returns `true` only on step boundary; `clip_grad_norm_l2` returns the pre-clip L2 norm in `f64`.",
+    "desc_ko": "`record_micro_step`은 옵티마이저 스텝 경계에서만 `true`를 반환합니다. `clip_grad_norm_l2`는 클리핑 전 L2 노름을 `f64`로 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "No panic / no overflow",
+      "when_en": "`clip_grad_norm_l2` accumulates squares in `f64` and guards `norm > 0.0` before scaling.",
+      "when_ko": "`clip_grad_norm_l2`는 제곱합을 `f64`로 누적하고 스케일링 전 `norm > 0.0`을 확인합니다."
+    }
+  ],
+  "internals": {
+    "en": "`GradAccumController` resets `micro_step` to `0` and increments `optimizer_step` whenever `micro_step >= accum_steps`. `accum_scale()` returns `1.0 / (accum_steps as f32)` so host loops divide micro-batch losses consistently. `clip_grad_norm_l2` leaves gradients untouched when `norm <= max_norm`.",
+    "ko": "`GradAccumController`는 `micro_step >= accum_steps`일 때 `micro_step`을 `0`으로 초기화하고 `optimizer_step`을 증가시킵니다. `accum_scale()`은 `1.0 / (accum_steps as f32)`를 반환해 호스트 루프의 손실 스케일링을 통일합니다. `norm <= max_norm`이면 그래디언트를 수정하지 않습니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut acc = GradAccumController::new(4);\nlet pre_norm = clip_grad_norm_l2(&mut grads, 1.0);",
+    "py": "acc = synop.framework.GradAccumController(4)\npre_norm = synop.framework.clip_grad_norm_l2(grads, 1.0)",
+    "c99": "synop_framework_grad_accum_new(4, &acc);\nsynop_framework_clip_grad_norm_l2(ptr, len, 1.0, &pre_norm);"
+  },
+  "examples": {
+    "rs": "use synop_framework::{clip_grad_norm_l2, GradAccumController};\n\nlet mut accum = GradAccumController::new(4);\nlet mut grads = vec![3.0f32, 4.0f32];\nlet norm = clip_grad_norm_l2(&mut grads, 2.5); // returns 5.0, scales to [1.5, 2.0]\nif accum.record_micro_step() {\n    // step optimizer\n}",
+    "py": "from synop.framework import GradAccumController, clip_grad_norm_l2\n\naccum = GradAccumController(4)\nscaled = [g * accum.accum_scale() for g in [3.0, 4.0]]\nif accum.record_micro_step():\n    print('optimizer step', accum.optimizer_step())"
+  },
+  "compare": {
+    "bad_title_en": "Accumulating squares in f32 (overflows past 1e19)",
+    "bad_title_ko": "f32 제곱합 누적(1e19 초과 시 오버플로우)",
+    "good_title_en": "f64 global norm reduction before rescaling",
+    "good_title_ko": "f64 전역 노름 계산 후 리스케일링",
+    "bad_code": "norm = math.sqrt(sum(g * g for g in f32_grads))  # Inf risk",
+    "good_code": "pre_norm = clip_grad_norm_l2(&mut grads, 1.0); // f64 accumulation"
+  },
+  "related": [
+    "train-config",
+    "checkpoint-store",
+    "callback-chain",
+    "sft-trainer"
+  ]
+}

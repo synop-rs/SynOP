@@ -1,0 +1,106 @@
+{
+  "slug": "dqn-trainer",
+  "category": "rl-framework",
+  "order": 27,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "DqnTrainer / DqnConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::control",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "stable_baselines3.DQN",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Off-policy Double-DQN trainer for discrete action spaces featuring linear epsilon-greedy decay, Huber loss, `ReplayBuffer`/PER priority updates, and hard or Polyak target sync.",
+    "ko": "이산 행동 공간을 위한 오프폴리시 Double-DQN 학습기입니다. 선형 epsilon-greedy 감쇠, Huber 손실, `ReplayBuffer`/PER 우선순위 갱신, 하드/Polyak 타깃 동기화를 지원합니다."
+  },
+  "why": {
+    "en": "Eliminates vanilla DQN overestimation bias by selecting `argmax` actions with the online Q-network and evaluating them with the target Q-network.",
+    "ko": "온라인 Q-네트워크로 `argmax` 행동을 선택하고 타깃 Q-네트워크로 평가해 기존 DQN의 과대추정 편향을 제거합니다."
+  },
+  "signature": "pub struct DqnConfig { pub train: TrainConfig, pub gamma: f64, pub batch_size: usize, pub learning_starts: usize, pub target_update_every: usize, pub target_tau: f64, pub huber_delta: f64, pub eps_start: f64, pub eps_end: f64, pub eps_decay_steps: usize }\npub fn DqnTrainer::train_step(&mut self, collect_steps: usize) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "gamma",
+      "type": "f64",
+      "default": "0.99",
+      "desc_en": "Discount factor.",
+      "desc_ko": "할인율입니다."
+    },
+    {
+      "name": "batch_size / learning_starts",
+      "type": "usize",
+      "default": "32 / 32",
+      "desc_en": "Batch size and warmup transitions before training.",
+      "desc_ko": "배치 크기와 학습 시작 전 워밍업 전이 수입니다."
+    },
+    {
+      "name": "target_update_every / target_tau",
+      "type": "usize / f64",
+      "default": "10 / 1.0",
+      "desc_en": "Target sync cadence and Polyak factor (`1.0` = hard copy).",
+      "desc_ko": "타깃 동기화 주기 및 Polyak 계수입니다(`1.0`이면 하드 복사)."
+    },
+    {
+      "name": "huber_delta",
+      "type": "f64",
+      "default": "1.0",
+      "desc_en": "Huber loss transition delta.",
+      "desc_ko": "Huber 손실 전이 임계값 delta입니다."
+    },
+    {
+      "name": "eps_start / eps_end / eps_decay_steps",
+      "type": "f64 / f64 / usize",
+      "default": "1.0 / 0.05 / 500",
+      "desc_en": "Linear epsilon-greedy exploration decay schedule.",
+      "desc_ko": "선형 epsilon-greedy 탐색 감쇠 스케줄입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `dqn/loss`, `dqn/epsilon`, `dqn/mean_step_reward`, `dqn/env_steps`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `dqn/loss`, `dqn/epsilon`, `dqn/mean_step_reward`, `dqn/env_steps`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "Environment does not expose `ActionSpace::Discrete(n)` with `n > 0`.",
+      "when_ko": "환경의 행동 공간이 `n > 0`인 `ActionSpace::Discrete(n)`이 아닐 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::NumericalError",
+      "when_en": "Non-finite environment reward.",
+      "when_ko": "환경 보상이 비유한일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Selects random action with probability `epsilon()` using a dedicated deterministic PRNG (`seed ^ 0xD00D_F00D`). Computes Double-DQN Huber loss and calls `replay.update_priorities` automatically when paired with `PrioritizedReplayBuffer`.",
+    "ko": "전용 결정론적 PRNG(`seed ^ 0xD00D_F00D`)로 `epsilon()` 확률에 따라 무작위 행동을 선택합니다. Double-DQN Huber 손실을 계산하고 `PrioritizedReplayBuffer` 결합 시 `replay.update_priorities`를 자동 호출합니다."
+  },
+  "formula": "y_t^{\\text{DDQN}} = r_t + \\gamma (1 - d_t)\\, Q_{\\bar{\\theta}}\\big(s_{t+1},\\, \\arg\\max_{a'} Q_\\theta(s_{t+1}, a')\\big)",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = DqnTrainer::new(DqnConfig::default(), agent, env, per)?;\nlet s = trainer.train_step(1)?;",
+    "py": "trainer = synop.rl.DqnTrainer(agent, env, per, target_update_every=10, huber_delta=1.0)",
+    "ts": "using trainer = new DqnTrainer(callbacks, { obsDim: 4, actionDim: 2, targetUpdateEvery: 10 });",
+    "c99": "synop_rl_dqn_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{DqnConfig, DqnTrainer, PrioritizedReplayBuffer};\n\nlet per = PrioritizedReplayBuffer::new(20_000, 0.6, 0.4, 42)?;\nlet mut trainer = DqnTrainer::new(DqnConfig::default(), agent, env, per)?;\nlet summary = trainer.train_step(4)?;",
+    "py": "from synop import rl\n\ntrainer = rl.DqnTrainer(agent, env, rl.PrioritizedReplayBuffer(20_000, 0.6, 0.4, seed=42))\nsummary = trainer.step(4)"
+  },
+  "compare": {
+    "bad_title_en": "Vanilla DQN max over target Q (overestimates Q)",
+    "bad_title_ko": "타깃 Q 최댓값을 쓰는 일반 DQN(과대추정)",
+    "good_title_en": "Double-DQN + Huber + PER priority feedback",
+    "good_title_ko": "Double-DQN + Huber + PER 우선순위 피드백",
+    "bad_code": "y = r + gamma * q_target.max()  # positive bias",
+    "good_code": "y = r + gamma * q_target[q_online.argmax()]  // inside double_dqn_huber_loss"
+  },
+  "related": [
+    "prioritized-replay-buffer",
+    "uniform-replay-buffer",
+    "sac-trainer",
+    "dreamer-trainer"
+  ]
+}

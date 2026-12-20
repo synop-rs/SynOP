@@ -1,0 +1,95 @@
+{
+  "slug": "hf-families-matrix",
+  "category": "translate-hub",
+  "order": 12,
+  "group_en": "2. Verification, HF Ingest & Weight Remapping",
+  "group_ko": "2. 검증 · HF 수집 · 가중치 리매핑",
+  "name": "SUPPORTED_HF_FAMILIES",
+  "kind": "const",
+  "module": "synop_translate::hf_ingest",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "transformers MODEL_MAPPING (11 families / 20 model_types)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Exact matrix of 11 HuggingFace architecture families and 20 canonical `model_type` identifiers (`SUPPORTED_HF_FAMILIES`) plus accepted alias strings lowered by `hf_ingest.rs`.",
+    "ko": "`hf_ingest.rs`가 수집하는 11개 HuggingFace 아키텍처 계열 및 20종 표준 `model_type` 식별자(`SUPPORTED_HF_FAMILIES`)와 허용 별칭 매트릭스입니다."
+  },
+  "why": {
+    "en": "Lets tooling programmatically query whether a checkpoint config can be ingested before downloading weights, without hardcoding family lists in Python, TypeScript, C++, C#, or Java.",
+    "ko": "가중치를 내려받기 전에 해당 `config.json`이 수집 가능한지 언어별 하드코딩 없이 프로그래밍 방식으로 조회할 수 있게 합니다."
+  },
+  "signature": "pub const SUPPORTED_HF_FAMILIES: &[&str] = &[\"llama\", \"qwen2\", \"qwen3\", \"mistral\", \"gemma\", \"gemma2\", \"gemma3\", \"deepseek_v2\", \"deepseek_v3\", \"mixtral\", \"mamba\", \"mamba2\", \"gpt2\", \"gpt_neox\", \"vit\", \"dinov2\", \"siglip\", \"whisper\", \"dit\", \"flux\"];",
+  "params": [
+    {
+      "name": "1. Llama & 3. Mistral",
+      "type": "llama, mistral",
+      "default": "aliases: llama2, llama3, codellama",
+      "desc_en": "`TransformerBlock` (or expanded `RmsNorm` + `MHA` + `SwiGluMlp`); Mistral records `sliding_window` metadata.",
+      "desc_ko": "`TransformerBlock`(또는 확장 블록)으로 매핑되며 Mistral은 `sliding_window` 메타데이터를 보존합니다."
+    },
+    {
+      "name": "2. Qwen & 4. Gemma",
+      "type": "qwen2, qwen3, gemma, gemma2, gemma3",
+      "default": "aliases: qwen2_5, qwen2_moe, qwen3_moe, gemma3_text",
+      "desc_en": "Qwen2 defaults `attention_bias=True`; Qwen3 defaults `False` with optional MoE; Gemma reads nested `text_config`.",
+      "desc_ko": "Qwen2는 `attention_bias=True`, Qwen3는 `False`(MoE 지원)를 기본값으로 쓰며 Gemma는 중첩 `text_config`를 탐색합니다."
+    },
+    {
+      "name": "5. DeepSeek & 6. Mixtral",
+      "type": "deepseek_v2, deepseek_v3, mixtral",
+      "default": "aliases: deepseek2, deepseek3",
+      "desc_en": "DeepSeek lowers to `MlaAttention` + `MoeBlock`; Mixtral lowers to `MultiHeadAttention` + `MoeBlock`.",
+      "desc_ko": "DeepSeek은 `MlaAttention` + `MoeBlock`으로, Mixtral은 `MultiHeadAttention` + `MoeBlock`으로 매핑됩니다."
+    },
+    {
+      "name": "7. Mamba & 8. GPT & 9. ViT & 10. Whisper & 11. DiT/Flux",
+      "type": "mamba, mamba2, gpt2, gpt_neox, vit, dinov2, siglip, whisper, dit, flux",
+      "default": "aliases: gpt_bigcode, gptj, vit_mae, deit, siglip_vision_model, dit_transformer_2d, pixart, flux_transformer, flux_transformer_2d",
+      "desc_en": "`SsmMamba`, `LayerNorm` + `GeluMlp`, `Conv2d` patch embed (nested `vision_config` supported), audio `Conv2d` stem, and diffusion transformer blocks.",
+      "desc_ko": "`SsmMamba`, `LayerNorm` + `GeluMlp`, `Conv2d` 패치 임베딩(`vision_config` 지원), 오디오 `Conv2d` 스템, 확산 트랜스포머 블록으로 매핑됩니다."
+    }
+  ],
+  "returns": {
+    "type": "&'static [&'static str] (len = 20)",
+    "desc_en": "Fixed slice of all 20 canonical `model_type` strings across the 11 architecture families.",
+    "desc_ko": "11개 아키텍처 계열을 아우르는 20개 표준 `model_type` 문자열 슬라이스입니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "When `model_type` is absent or unrecognized, `classify_family` falls back to substring matching on `architectures[0]` (lowercased), checking more specific tokens first (e.g. `deepseekv3` before `deepseekv2`, `mamba2` before `mamba`, `qwen3` before `qwen2`, `gemma3` before `gemma2` before `gemma`).",
+    "ko": "`model_type`이 없거나 미인식되면 `classify_family`가 `architectures[0]` 소문자 부분 문자열을 구체적 토큰 우선(`deepseekv3` -> `deepseekv2`, `mamba2` -> `mamba`, `gemma3` -> `gemma2` -> `gemma`)으로 판별합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "assert_eq!(SUPPORTED_HF_FAMILIES.len(), 20);",
+    "py": "fams = synop.translate.supported_hf_families()",
+    "ts": "const fams: string[] = supportedHfFamilies();",
+    "cpp": "auto json = synop::translate::supported_hf_families_json();",
+    "c99": "synop_translate_supported_hf_families_json(&out_json);",
+    "cs": "var res = SynopTranslationHub.SupportedHfFamiliesJson();",
+    "java": "var res = SynopTranslate.supportedHfFamiliesJson();"
+  },
+  "examples": {
+    "rs": "use synop_translate::HfIngest;\nassert_eq!(HfIngest::supported_families().len(), 20);\nassert!(HfIngest::supported_families().contains(&\"deepseek_v3\"));",
+    "py": "import synop.translate as st\nfams = st.supported_hf_families()\nassert len(fams) == 20 and \"flux\" in fams",
+    "ts": "import { supportedHfFamilies } from \"synop\";\nconsole.log(supportedHfFamilies().length); // 20",
+    "cpp": "#include \"synop/translate.hpp\"\nauto fams = synop::translate::supported_hf_families_json();",
+    "cs": "using SynOP.Translate;\nvar fams = SynopTranslationHub.SupportedHfFamiliesJson();",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar fams = SynopTranslate.supportedHfFamiliesJson();"
+  },
+  "compare": {
+    "bad_title_en": "Checking only llama/gpt2 rejects modern MoE, MLA, and SSM checkpoints",
+    "bad_title_ko": "llama/gpt2만 검사하면 최신 MoE·MLA·SSM 모델을 거부합니다",
+    "good_title_en": "Query SUPPORTED_HF_FAMILIES directly from the Rust hub SSOT",
+    "good_title_ko": "Rust 허브 SSOT의 SUPPORTED_HF_FAMILIES를 직접 조회합니다",
+    "bad_code": "SUPPORTED = [\"llama\", \"gpt2\"]  # drifts from backend",
+    "good_code": "fams = synop.translate.supported_hf_families()  # 20 model_types"
+  },
+  "related": [
+    "ingest-hf-config-json",
+    "layer-kind",
+    "synop-canonical-model",
+    "translate-ffi-6lang"
+  ]
+}

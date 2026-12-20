@@ -1,0 +1,83 @@
+{
+  "slug": "severity-level",
+  "category": "diagnostics-inspect",
+  "order": 4,
+  "group_en": "1. Session Hooks & Core Suite",
+  "group_ko": "1. 세션 훅 및 코어 진단 스위트",
+  "name": "SeverityLevel",
+  "kind": "enum",
+  "module": "synop_inspect::telemetry_reports",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "Python logging levels (INFO/WARNING/CRITICAL)",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "1-byte `#[repr(u8)]` ordered diagnostic severity enum (`Info = 0`, `Warn = 1`, `Critical = 2`) used across all `synop-inspect` findings and report exporters.",
+    "ko": "모든 `synop-inspect` 진단 항목과 보고서 내보내기에서 공통으로 사용하는 1바이트 `#[repr(u8)]` 정렬 심각도 열거형(`Info = 0`, `Warn = 1`, `Critical = 2`)입니다."
+  },
+  "why": {
+    "en": "Consistent ordering (`Info < Warn < Critical`) lets training monitors escalate cleanly, filter tables in the HTML dashboard, and map findings deterministically to JSON strings (`\"INFO\"`, `\"WARN\"`, `\"CRITICAL\"`).",
+    "ko": "일관된 순서(`Info < Warn < Critical`)를 통해 학습 모니터의 임계치 에스컬레이션, HTML 대시보드 필터링, JSON 문자열(`\"INFO\"`, `\"WARN\"`, `\"CRITICAL\"`) 매핑을 결정론적으로 처리합니다."
+  },
+  "signature": "#[repr(u8)]\n#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]\npub enum SeverityLevel {\n    Info = 0,\n    Warn = 1,\n    Critical = 2,\n}",
+  "params": [
+    {
+      "name": "Info",
+      "type": "u8 = 0",
+      "default": "variant",
+      "desc_en": "Informational baseline note that requires no intervention.",
+      "desc_ko": "조치가 필요 없는 정보성 기준선 기록입니다."
+    },
+    {
+      "name": "Warn",
+      "type": "u8 = 1",
+      "default": "variant",
+      "desc_en": "Degrading trend such as FP8 overflow risk, dead activation/grad ratio, clip saturation, z-score spike, or vanishing/exploding Jacobian.",
+      "desc_ko": "FP8 오버플로 위험, 비활성 뉴런/그래디언트 비율, 클리핑 포화, z-score 스파이크, Jacobian 발산·소실 등 주의가 필요한 징후입니다."
+    },
+    {
+      "name": "Critical",
+      "type": "u8 = 2",
+      "default": "variant",
+      "desc_en": "Severe fault such as NaN/Inf tensors, extreme update/weight ratio (`> 1e-1`), extreme grad/weight ratio (`> 10.0`), severe gradient flow break, or failing GradCheck.",
+      "desc_ko": "NaN/Inf 텐서, 극단적 update/weight 비율(`> 1e-1`), 극단적 grad/weight 비율(`> 10.0`), 심각한 그래디언트 흐름 단절, GradCheck 실패 등 치명적 오류입니다."
+    }
+  ],
+  "returns": {
+    "type": "SeverityLevel (1 byte, Ord)",
+    "desc_en": "Comparable enum value usable as a threshold gate (`finding.severity >= SeverityLevel::Warn`).",
+    "desc_ko": "임계값 비교 게이트(`finding.severity >= SeverityLevel::Warn`)에 바로 사용할 수 있는 비교 가능 열거형입니다."
+  },
+  "errors": [
+    {
+      "code": "Infallible",
+      "when_en": "Pure value type with fixed 1-byte discriminant.",
+      "when_ko": "고정 1바이트 판별자를 갖는 순수 값 타입입니다."
+    }
+  ],
+  "internals": {
+    "en": "In `DiagnosticsSnapshot::to_json` / `to_markdown` / `to_html`, overall run status is derived directly from severity counts: `CRITICAL` if `critical_count > 0`, `WARNING` if `warn_count > 0`, else `HEALTHY`.",
+    "ko": "`DiagnosticsSnapshot::to_json` / `to_markdown` / `to_html`에서 전체 상태 라벨은 심각도 개수로 즉시 결정됩니다(`critical_count > 0`이면 `CRITICAL`, `warn_count > 0`이면 `WARNING`, 그 외 `HEALTHY`)."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let severe = report.findings.iter().any(|f| f.severity >= SeverityLevel::Warn);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{InspectReport, SeverityLevel};\n\nlet mut rep = InspectReport::new(10);\nrep.push_finding(SeverityLevel::Warn, \"crest_factor\", 2, \"high peak-to-RMS\");\nlet actionable = rep.findings.iter().filter(|f| f.severity >= SeverityLevel::Warn).count();\nassert_eq!(actionable, 1);\nassert!(SeverityLevel::Critical > SeverityLevel::Warn);"
+  },
+  "compare": {
+    "bad_title_en": "Ad-hoc integer or string severity tags",
+    "bad_title_ko": "제각각인 문자열·정수 심각도 태그",
+    "good_title_en": "Ordered 1-byte SeverityLevel enum",
+    "good_title_ko": "정렬된 1바이트 SeverityLevel 열거형",
+    "bad_code": "let sev = \"warning\"; // typo \"warn\" silently bypasses filter",
+    "good_code": "let sev = SeverityLevel::Warn;\nif sev >= SeverityLevel::Warn { escalate(); }"
+  },
+  "related": [
+    "inspect-report",
+    "diagnostics-suite",
+    "norm-checker",
+    "jacobian-lens"
+  ]
+}

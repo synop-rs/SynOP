@@ -1,0 +1,92 @@
+{
+  "slug": "scm-trainer",
+  "category": "rl-framework",
+  "order": 16,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "ScmTrainer / ScmConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::distill",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "sCM / TrigFlow consistency model",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Continuous-time consistency model distillation trainer (`sCM`) over TrigFlow spherical interpolation with Pseudo-Huber loss and linear tangent warmup.",
+    "ko": "TrigFlow 구면 보간, Pseudo-Huber 손실, 선형 탄젠트 워밍업을 사용하는 연속시간 일관성 모델(`sCM`) 증류 학습기입니다."
+  },
+  "why": {
+    "en": "Enforces trajectory self-consistency `G_theta(x_t, c, t) == stop_grad(G_theta(x_{t-dt}, c, t-dt))` using only a single `GeneratorBackend` — no separate fake-score critic needed.",
+    "ko": "별도의 가짜 스코어 크리틱 없이 단일 `GeneratorBackend`만으로 궤적 자기일관성 `G_theta(x_t, c, t) == stop_grad(G_theta(x_{t-dt}, c, t-dt))`을 강제합니다."
+  },
+  "signature": "pub struct ScmConfig { pub train: TrainConfig, pub huber_c: f64, pub tangent_warmup_steps: usize }\npub fn ScmTrainer::train_step(&mut self, batch: &[ScmBatchItem]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "train",
+      "type": "TrainConfig",
+      "default": "TrainConfig::default()",
+      "desc_en": "Shared LR, gradient clipping, and seed.",
+      "desc_ko": "공통 학습률·클리핑·시드 설정입니다."
+    },
+    {
+      "name": "huber_c",
+      "type": "f64",
+      "default": "0.05",
+      "desc_en": "Pseudo-Huber transition constant `c`.",
+      "desc_ko": "Pseudo-Huber 전이 상수 `c`입니다."
+    },
+    {
+      "name": "tangent_warmup_steps",
+      "type": "usize",
+      "default": "10",
+      "desc_en": "Linear warmup steps ramping consistency scale from `0 -> 1`.",
+      "desc_ko": "일관성 스케일을 `0 -> 1`로 올리는 선형 워밍업 스텝 수입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `scm/loss`, `scm/warmup_scale`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `scm/loss`, `scm/warmup_scale`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `batch` slice.",
+      "when_ko": "`batch`가 비어 있을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "`clean_sample.len() != noise.len()` in `trigflow_state`.",
+      "when_ko": "`trigflow_state`에서 `clean_sample`과 `noise` 길이가 다를 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Interpolates `x_t = cos((pi/2) t) x_0 + sin((pi/2) t) eps`. When `t_low <= 1e-4`, uses exact clean sample `x_0` as boundary target; otherwise queries `generator.generate(x_lo, c, t_low)`. Computes `scm_consistency_loss` scaled by `warmup = min((step + 1) / tangent_warmup_steps, 1.0)`.",
+    "ko": "`x_t = cos((pi/2) t) x_0 + sin((pi/2) t) eps`로 보간합니다. `t_low <= 1e-4`이면 정확한 `x_0`를 경계 타깃으로 쓰고, 아니면 `generator.generate(x_lo, c, t_low)`를 사용합니다. `scm_consistency_loss`에 워밍업 스케일 `min((step + 1) / tangent_warmup_steps, 1.0)`을 곱합니다."
+  },
+  "formula": "x_t = \\cos\\!\\left(\\frac{\\pi}{2} t\\right) x_0 + \\sin\\!\\left(\\frac{\\pi}{2} t\\right) \\epsilon, \\qquad \\mathcal{L}_{\\text{PH}}(\\Delta) = \\sqrt{\\Vert \\Delta \\Vert_2^2 + c^2} - c",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut scm = ScmTrainer::new(ScmConfig::default(), generator)?;\nlet s = scm.train_step(&batch)?;",
+    "py": "scm = synop.rl.ScmTrainer(generator, huber_c=0.05, tangent_warmup_steps=10)",
+    "ts": "using scm = new ScmTrainer(callbacks, { huberC: 0.05, tangentWarmupSteps: 10 });",
+    "c99": "synop_rl_scm_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{ScmConfig, ScmTrainer};\n\nlet mut trainer = ScmTrainer::new(ScmConfig { huber_c: 0.05, tangent_warmup_steps: 20, ..Default::default() }, generator)?;\nlet summary = trainer.train_step(&batch)?;",
+    "py": "from synop import rl\n\ntrainer = rl.ScmTrainer(generator, huber_c=0.05, tangent_warmup_steps=20)\nsummary = trainer.step(batch)"
+  },
+  "compare": {
+    "bad_title_en": "Unwarmed L2 consistency loss diverging early",
+    "bad_title_ko": "워밍업 없는 L2 일관성 손실의 초기 발산",
+    "good_title_en": "Pseudo-Huber loss with linear tangent warmup",
+    "good_title_ko": "선형 탄젠트 워밍업을 결합한 Pseudo-Huber 손실",
+    "bad_code": "ScmConfig { huber_c: 0.0, tangent_warmup_steps: 0, ..Default::default() }",
+    "good_code": "ScmConfig { huber_c: 0.05, tangent_warmup_steps: 10, ..Default::default() }"
+  },
+  "related": [
+    "dmd-trainer",
+    "flow-grpo-trainer",
+    "refl-trainer",
+    "self-forcing-video-trainer"
+  ]
+}

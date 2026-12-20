@@ -1,0 +1,94 @@
+{
+  "slug": "rewrite-registry",
+  "category": "translate-hub",
+  "order": 20,
+  "group_en": "3. Emitter, Surgical AST Rewriter & 6-Lang FFI",
+  "group_ko": "3. 이미터 · 정밀 AST 재작성기 · 6언어 FFI",
+  "name": "RewriteRegistry (58 CanonicalOpKeys)",
+  "kind": "struct",
+  "module": "synop_translate::rewriter",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "N/A (SSOT 58-op hub-and-spoke rewrite table)",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Single Source of Truth mapping 58 `CanonicalOpKey` variants (`synop::<category>::<name>`) across all 7 dialects, including symbol resolution, kwarg projection, dialect preambles, in-place purification, and RNG key lifting.",
+    "ko": "58종 `CanonicalOpKey`(`synop::<category>::<name>`)를 7개 모든 방언에 걸쳐 매핑하는 단일 진실 공급원(SSOT)으로, 심볼 해석·키워드 인자 투영·방언 프리앰블·제자리 정화·RNG 승격을 제공합니다."
+  },
+  "why": {
+    "en": "Prevents Python AST rules, TypeScript docs/tooling, and C++/C#/Java integrations from drifting apart. Adding a dialect or kwarg mapping happens once in Rust.",
+    "ko": "Python AST 규칙, TypeScript 도구, C++/C#/Java 연동 간 규칙 불일치를 방지하며, 방언이나 키워드 매핑 변경을 Rust 한 곳에서 관리합니다."
+  },
+  "signature": "pub struct RewriteRegistry; // preamble, resolve_source_symbol, project_target_rule, translate_symbol, translate_kwarg",
+  "params": [
+    {
+      "name": "10 Layers / Containers",
+      "type": "CanonicalOpKey",
+      "default": "synop::layer::*",
+      "desc_en": "`linear`, `embedding`, `rmsnorm`, `layernorm`, `groupnorm`, `conv2d`, `dropout`, `mha`, `module_list`, `sequential`.",
+      "desc_ko": "`linear`, `embedding`, `rmsnorm`, `layernorm`, `groupnorm`, `conv2d`, `dropout`, `mha`, `module_list`, `sequential` (10종)."
+    },
+    {
+      "name": "37 Core Ops",
+      "type": "CanonicalOpKey",
+      "default": "synop::op::*",
+      "desc_en": "7 activations (`silu`..`log_softmax`), 11 arithmetic/math (`add`..`clip`), 4 reductions (`sum`, `mean`, `max`, `argmax`), 13 shape/construction (`concat`..`ones_like`), 2 attention/contraction (`sdpa`, `einsum`).",
+      "desc_ko": "활성화 7종, 산술/수학 11종, 축소 4종, 형상/생성 13종, 어텐션/아인슈타인 2종 (37종)."
+    },
+    {
+      "name": "3 RNG & 8 In-Place Keys",
+      "type": "CanonicalOpKey",
+      "default": "synop::rng::* / synop::inplace::*",
+      "desc_en": "RNG: `randn`, `randn_like`, `rand` (`CallStyle::RngSplit`). In-place: `add`, `sub`, `mul`, `relu`, `silu`, `gelu`, `tanh`, `sigmoid` (auto-purified via `.purified()`).",
+      "desc_ko": "RNG 3종(`randn`, `randn_like`, `rand`, `RngSplit`)과 제자리 정화 8종(`add`, `sub`, `mul`, `relu`, `silu`, `gelu`, `tanh`, `sigmoid`). 합계 `10 + 37 + 3 + 8 = 58`종."
+    }
+  ],
+  "returns": {
+    "type": "Option<TargetRewriteRule> / KwargProjection / DialectPreamble",
+    "desc_en": "`TargetRewriteRule` holds `canonical_op`, `purified_op`, `target_expr`, `call_style` (6 variants), `style_tag`, `extra_kwargs`, `purifies_inplace`, `requires_rng_key`, and `note`.",
+    "desc_ko": "`TargetRewriteRule`은 `canonical_op`, `purified_op`, `target_expr`, `call_style`(6종), `extra_kwargs`, `purifies_inplace`, `requires_rng_key`, `note`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "None / TranslateError::UnsupportedOp",
+      "when_en": "`symbol` or `canonical_op` is not among the 58 registered keys.",
+      "when_ko": "`symbol` 또는 `canonical_op`이 등록된 58종 키에 속하지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`translate_kwarg` normalizes source kwargs into canonical names (`dim`/`axis` -> `axis`, `keepdim`/`keepdims` -> `keepdims`, `bias`/`use_bias` -> `use_bias`, `eps`/`epsilon` -> `eps`, `p`/`rate` -> `dropout_p`, `is_causal`/`causal` -> `causal`) and drops incompatible target args (e.g. `in_features` dropped for Flax Linen `nn.Dense`; `rngs` dropped outside `JaxFlaxNnx`).",
+    "ko": "`translate_kwarg`는 원본 인자를 표준 이름(`axis`, `keepdims`, `use_bias`, `eps`, `dropout_p`, `causal` 등)으로 정규화한 뒤 대상 방언에 맞게 투영하며, 비호환 인자(Flax Linen의 `in_features`, `JaxFlaxNnx` 외의 `rngs`)는 `dropped: true`로 표시합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let rule = RewriteRegistry::translate_symbol(FrameworkDialect::PyTorch, \"torch.cat\", FrameworkDialect::JaxFlaxNnx);",
+    "py": "rule = synop.translate.translate_symbol_through_hub(\"pytorch\", \"torch.cat\", \"jax_flax_nnx\")",
+    "ts": "const rule = translateSymbolThroughHub(\"pytorch\", \"torch.cat\", \"jax_flax_nnx\");",
+    "cpp": "auto rule = synop::translate::symbol_through_hub_json(\"pytorch\", \"torch.cat\", \"jax_flax_nnx\");",
+    "c99": "synop_translate_symbol_through_hub_json(\"pytorch\", \"torch.cat\", \"jax_flax_nnx\", &out_json);",
+    "cs": "var rule = SynopTranslationHub.TranslateSymbolThroughHubJson(\"pytorch\", \"torch.cat\", \"jax_flax_nnx\");",
+    "java": "var rule = SynopTranslate.symbolThroughHubJson(\"pytorch\", \"torch.cat\", \"jax_flax_nnx\");"
+  },
+  "examples": {
+    "rs": "use synop_translate::{ALL_CANONICAL_REWRITE_OPS, CanonicalOpKey, FrameworkDialect, RewriteRegistry};\nassert_eq!(ALL_CANONICAL_REWRITE_OPS.len(), 58);\nlet kw = RewriteRegistry::translate_kwarg(FrameworkDialect::PyTorch, CanonicalOpKey::LayerLinear, \"bias\", FrameworkDialect::JaxFlaxLinen);\nassert_eq!(kw.target_kwarg.as_deref(), Some(\"use_bias\"));",
+    "py": "import synop.translate as st\nassert len(st.list_canonical_rewrite_ops()) == 58\nkw = st.translate_kwarg_through_hub(\"pytorch\", \"synop::layer::linear\", \"in_features\", \"jax_flax_linen\")\nassert kw[\"dropped\"] is True",
+    "ts": "import { listCanonicalRewriteOps, translateKwargThroughHub } from \"synop\";\nconsole.log(listCanonicalRewriteOps().length); // 58\nconst kw = translateKwargThroughHub(\"pytorch\", \"synop::op::concat\", \"dim\", \"jax_flax_nnx\");",
+    "cpp": "auto ops = synop::translate::list_rewrite_ops_json();",
+    "cs": "var ops = SynopTranslationHub.ListRewriteOpsJson();",
+    "java": "var ops = SynopTranslate.listRewriteOpsJson();"
+  },
+  "compare": {
+    "bad_title_en": "Keeping separate op lookup tables in Python and TS causes drift",
+    "bad_title_ko": "Python과 TS에 별도 연산 테이블을 두면 규칙이 어긋납니다",
+    "good_title_en": "One 58-op Rust RewriteRegistry serves AST rewriter & all 6 bindings",
+    "good_title_ko": "단일 58종 Rust RewriteRegistry가 AST 재작성기와 6언어 바인딩을 모두 지원합니다",
+    "bad_code": "PYTORCH_TO_JAX = {\"torch.cat\": \"jnp.concatenate\"}  # duplicated per language",
+    "good_code": "RewriteRegistry::translate_symbol(src, \"torch.cat\", tgt) // SSOT"
+  },
+  "related": [
+    "source-rewriter",
+    "framework-dialect",
+    "has-dynamic-control-flow",
+    "translate-ffi-6lang"
+  ]
+}

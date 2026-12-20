@@ -1,0 +1,106 @@
+{
+  "slug": "flow-grpo-trainer",
+  "category": "rl-framework",
+  "order": 17,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "FlowGrpoTrainer / FlowGrpoConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::diffusion",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "DDPO / Flow-GRPO / DanceGRPO",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Unified image and video diffusion/flow GRPO trainer over 5D `[B, T, C, H, W]` latent trajectories (`T == 1` image, `T > 1` video) with `video_early_step_boost` for global motion steps.",
+    "ko": "5D `[B, T, C, H, W]` 잠재 궤적(`T == 1` 이미지, `T > 1` 비디오)을 다루며 초기 모션 스텝에 `video_early_step_boost`를 적용하는 DDPO / Flow-GRPO / DanceGRPO 학습기입니다."
+  },
+  "why": {
+    "en": "Optimizes non-differentiable aesthetic, VQA, OCR, or physics rewards directly over SDE denoising step log-probabilities without backpropagating through the sampler.",
+    "ko": "샘플러 역전파 없이 SDE 디노이징 스텝 로그확률만으로 미분 불가능한 미적·VQA·OCR·물리 보상을 직접 최적화합니다."
+  },
+  "signature": "pub struct FlowGrpoConfig { pub train: TrainConfig, pub group_size: usize, pub ppo_epochs: usize, pub clip_low: f64, pub clip_high: f64, pub kl_beta: f64, pub kl_estimator: KlEstimator, pub advantage_kind: GrpoAdvantageKind, pub video_early_step_boost: f32 }\npub fn FlowGrpoTrainer::train_step(&mut self, prompts: &[RolloutPrompt]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "group_size",
+      "type": "usize",
+      "default": "4",
+      "desc_en": "Denoising trajectories sampled per prompt (`>= 1`).",
+      "desc_ko": "프롬프트당 샘플링할 디노이징 궤적 수입니다(`>= 1`)."
+    },
+    {
+      "name": "clip_low / clip_high",
+      "type": "f64",
+      "default": "0.1 / 0.1",
+      "desc_en": "Tighter SDE ratio clipping bounds for flow matching.",
+      "desc_ko": "플로우 매칭용 보수적 SDE 비율 클리핑 범위입니다."
+    },
+    {
+      "name": "kl_beta",
+      "type": "f64",
+      "default": "0.02",
+      "desc_en": "Reference KL regularization weight.",
+      "desc_ko": "기준 정책 KL 정규화 가중치입니다."
+    },
+    {
+      "name": "advantage_kind",
+      "type": "GrpoAdvantageKind",
+      "default": "StandardGrpo",
+      "desc_en": "`StandardGrpo`, `DrGrpo`, or `Rloo`.",
+      "desc_ko": "`StandardGrpo`, `DrGrpo`, `Rloo` 중 하나입니다."
+    },
+    {
+      "name": "video_early_step_boost",
+      "type": "f32",
+      "default": "1.0",
+      "desc_en": "Multiplicative weight boost on early denoising steps when `T > 1`.",
+      "desc_ko": "`T > 1` 비디오 궤적의 초기 디노이징 스텝에 곱하는 가중치입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `flow_grpo/loss`, `flow_grpo/kl`, `flow_grpo/clip_fraction`, `flow_grpo/reward_mean`, `flow_grpo/video_ratio`, `flow_grpo/mean_frames`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `flow_grpo/loss`, `flow_grpo/kl`, `flow_grpo/clip_fraction`, `flow_grpo/reward_mean`, `flow_grpo/video_ratio`, `flow_grpo/mean_frames`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`group_size == 0`, `ppo_epochs == 0`, or non-`DenoisingTrajectory` samples.",
+      "when_ko": "`group_size`/`ppo_epochs`가 0이거나 `DenoisingTrajectory`가 아닌 샘플일 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `prompts` or rollout returned 0 trajectories.",
+      "when_ko": "`prompts`가 비었거나 롤아웃 궤적이 0개일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Validates every sample is a `DenoisingTrajectory`, tracks video fraction (`traj.is_video()`), computes group advantages, and applies `ddpo_flow_grpo_loss` with optional `ref_policy` and `video_early_step_boost` weighting over denoising timesteps.",
+    "ko": "모든 샘플이 `DenoisingTrajectory`인지 검증하고 비디오 비율(`traj.is_video()`)을 기록한 뒤 그룹 어드밴티지를 계산해 `ddpo_flow_grpo_loss`를 적용합니다."
+  },
+  "formula": "\\mathcal{L}_{\\text{Flow-GRPO}} = -\\frac{1}{S}\\sum_{s=1}^{S} w_s \\min\\!\\big(\\rho_s A,\\; \\mathrm{clip}(\\rho_s, 1-\\epsilon_l, 1+\\epsilon_h) A\\big) + \\beta_{\\text{KL}} \\widehat{D}_{\\text{KL}}^{\\text{K3}}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = FlowGrpoTrainer::new(FlowGrpoConfig::default(), policy, rollout, reward)?;\nlet s = trainer.train_step(&prompts)?;",
+    "py": "trainer = synop.rl.FlowGrpoTrainer(policy, rollout, reward_fn, clip_low=0.1, clip_high=0.1, video_early_step_boost=1.3)",
+    "ts": "using trainer = new FlowGrpoTrainer(callbacks, { clipLow: 0.1, clipHigh: 0.1, videoEarlyStepBoost: 1.3 });",
+    "c99": "synop_rl_flow_grpo_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{FlowGrpoConfig, FlowGrpoTrainer};\n\nlet cfg = FlowGrpoConfig { group_size: 4, video_early_step_boost: 1.3, ..Default::default() };\nlet mut trainer = FlowGrpoTrainer::new(cfg, policy, rollout, reward)?.with_ref_policy(ref_pol);\nlet summary = trainer.train_step(&prompts)?;",
+    "py": "from synop import rl\n\ntrainer = rl.FlowGrpoTrainer(policy, rollout, reward_fn=pick_score, group_size=4, kl_beta=0.02)\nsummary = trainer.step(prompts)"
+  },
+  "compare": {
+    "bad_title_en": "Reusing wide LLM clip bounds (0.2) on sensitive flow SDEs",
+    "bad_title_ko": "민감한 플로우 SDE에 큰 LLM 클리핑(0.2) 적용",
+    "good_title_en": "Tight 0.1 SDE clipping + early-step boost for video",
+    "good_title_ko": "비디오용 0.1 타이트 클리핑 + 초기 스텝 가중치",
+    "bad_code": "FlowGrpoConfig { clip_low: 0.3, clip_high: 0.3, kl_beta: 0.0, ..Default::default() }",
+    "good_code": "FlowGrpoConfig { clip_low: 0.1, clip_high: 0.1, kl_beta: 0.02, video_early_step_boost: 1.3, ..Default::default() }"
+  },
+  "related": [
+    "video-grpo-trainer",
+    "diffusion-dpo-trainer",
+    "refl-trainer",
+    "grpo-trainer"
+  ]
+}

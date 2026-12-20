@@ -1,0 +1,93 @@
+{
+  "slug": "checkpoint-store",
+  "category": "rl-framework",
+  "order": 3,
+  "group_en": "1. Training Framework & Replay Buffers",
+  "group_ko": "1. 학습 프레임워크 및 리플레이 버퍼",
+  "name": "CheckpointPort / InMemoryCheckpointStore",
+  "kind": "trait",
+  "module": "synop_framework::core",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.save / safetensors",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Framework-neutral checkpoint SPI (`CheckpointPort`), snapshot DTOs (`CheckpointMeta`, `CheckpointSnapshot`), and zero-I/O default `InMemoryCheckpointStore`.",
+    "ko": "프레임워크 중립 체크포인트 SPI(`CheckpointPort`), 스냅샷 구조체(`CheckpointMeta`, `CheckpointSnapshot`), I/O 없는 기본 저장소 `InMemoryCheckpointStore`입니다."
+  },
+  "why": {
+    "en": "Keeps trainers decoupled from object storage SDKs (S3, GCS, NFS, safetensors registries). External services implement three narrow methods while tests run in memory with zero filesystem churn.",
+    "ko": "학습기를 오브젝트 스토리지 SDK(S3, GCS, NFS, safetensors 레지스트리)로부터 분리합니다. 외부 서비스는 3개 메서드만 구현하고, 테스트는 파일시스템 없이 메모리에서 실행됩니다."
+  },
+  "signature": "pub trait CheckpointPort: Send + Sync {\n    fn save(&self, snapshot: &CheckpointSnapshot) -> FrameworkResult<String>;\n    fn load(&self, tag: &str) -> FrameworkResult<CheckpointSnapshot>;\n    fn list_tags(&self) -> FrameworkResult<Vec<String>>;\n}\npub fn InMemoryCheckpointStore::new() -> Arc<Self>",
+  "params": [
+    {
+      "name": "meta",
+      "type": "CheckpointMeta",
+      "default": "required",
+      "desc_en": "`step`, `tag`, `weight_generation`, and scalar `metrics` snapshot.",
+      "desc_ko": "`step`, `tag`, `weight_generation`, 스칼라 `metrics` 메타데이터입니다."
+    },
+    {
+      "name": "params",
+      "type": "BTreeMap<String, Vec<f32>>",
+      "default": "required",
+      "desc_en": "Named parameter tensors flattened as little-endian `f32` slices.",
+      "desc_ko": "리틀엔디언 `f32` 슬라이스로 평탄화된 이름 기반 파라미터 텐서입니다."
+    },
+    {
+      "name": "extras",
+      "type": "BTreeMap<String, Vec<u8>>",
+      "default": "empty map",
+      "desc_en": "Opaque binary blobs for optimizer moments, replay metadata, or adapter tags.",
+      "desc_ko": "옵티마이저 모멘트·리플레이 메타데이터·어댑터 태그용 임의 바이트 맵입니다."
+    },
+    {
+      "name": "tag",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Logical checkpoint identifier passed to `load`.",
+      "desc_ko": "`load`에 전달하는 논리적 체크포인트 태그입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<String> / FrameworkResult<CheckpointSnapshot>",
+    "desc_en": "`save` returns the persisted tag/URI; `load` returns a cloned `CheckpointSnapshot`; `list_tags` returns sorted tag names.",
+    "desc_ko": "`save`는 저장된 태그/URI를 반환합니다. `load`는 복제된 `CheckpointSnapshot`을, `list_tags`는 정렬된 태그 목록을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::CheckpointError",
+      "when_en": "Requested `tag` does not exist in `InMemoryCheckpointStore` or backend storage fails.",
+      "when_ko": "`InMemoryCheckpointStore`에 요청한 `tag`가 없거나 백엔드 저장소가 실패할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`InMemoryCheckpointStore` guards a `BTreeMap<String, CheckpointSnapshot>` behind `std::sync::Mutex`, recovering cleanly from poisoned locks via `unwrap_or_else(|e| e.into_inner())`. Trainers like `GrpoTrainer` and `SftTrainer` invoke `save` automatically when `checkpoint_every` triggers and emit `TrainEvent::CheckpointSaved`.",
+    "ko": "`InMemoryCheckpointStore`는 `std::sync::Mutex`로 `BTreeMap<String, CheckpointSnapshot>`을 보호하며 락 포이즈닝 시 `unwrap_or_else(|e| e.into_inner())`로 복구합니다. `GrpoTrainer`, `SftTrainer` 등은 `checkpoint_every` 주기마다 자동으로 `save`를 호출하고 `TrainEvent::CheckpointSaved`를 발행합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let store = InMemoryCheckpointStore::new();\nlet tag = store.save(&snapshot)?;",
+    "py": "store = synop.framework.InMemoryCheckpointStore()\ntag = store.save('step_10', 10, 10, {'w': [0.1, 0.2]})",
+    "c99": "synop_framework_checkpoint_store_new(&store);\nsynop_framework_checkpoint_store_save(store, ...);"
+  },
+  "examples": {
+    "rs": "use synop_framework::{CheckpointMeta, CheckpointPort, CheckpointSnapshot, InMemoryCheckpointStore, MetricMap};\n\nlet store = InMemoryCheckpointStore::new();\nlet snap = CheckpointSnapshot {\n    meta: CheckpointMeta { step: 1, tag: \"s1\".into(), weight_generation: 1, metrics: MetricMap::new() },\n    params: Default::default(),\n    extras: Default::default(),\n};\nlet tag = store.save(&snap)?;\nlet restored = store.load(&tag)?;",
+    "py": "from synop.framework import InMemoryCheckpointStore\n\nstore = InMemoryCheckpointStore()\nstore.save('ckpt_1', 1, 1, {'bias': [-0.3]}, metrics={'loss': 0.5})\nprint(store.list_tags(), store.load('ckpt_1')['step'])"
+  },
+  "compare": {
+    "bad_title_en": "Hard-coding pickle checkpoint dumps inside trainer loops",
+    "bad_title_ko": "학습 루프 내부에 pickle 저장 로직을 하드코딩",
+    "good_title_en": "Flat zero-pickle CheckpointPort SPI",
+    "good_title_ko": "평면 제로 피클 CheckpointPort SPI",
+    "bad_code": "torch.save(trainer_obj, 'ckpt.pt')  # arbitrary code execution risk",
+    "good_code": "let trainer = GrpoTrainer::new(cfg, policy, rollout, reward)?.with_checkpoint_port(store);"
+  },
+  "related": [
+    "train-config",
+    "callback-chain",
+    "grpo-trainer",
+    "sft-trainer"
+  ]
+}

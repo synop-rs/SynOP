@@ -1,0 +1,112 @@
+{
+  "slug": "gradient-checker",
+  "category": "diagnostics-inspect",
+  "order": 7,
+  "group_en": "2. 5 Core Deep Diagnostic Tools",
+  "group_ko": "2. 5대 심층 진단 도구",
+  "name": "GradientChecker / FiniteDiffMethod / GradCheckConfig",
+  "kind": "struct",
+  "module": "synop_inspect::grad_checker",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.autograd.gradcheck / gradgradcheck",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Numerical gradient, Jacobian, HVP (`check_gradgrad`), matrix-free O(1) VJP/JVP adjoint, Hessian symmetry, and IEEE-754 bitwise determinism verifier with Forward 1st, Central 2nd, and default Richardson 4th-order stencils.",
+    "ko": "Forward 1차, Central 2차, 기본 Richardson 4차 유한차분 스텐실로 스칼라 그래디언트·Jacobian·HVP(`check_gradgrad`)를 검증하고, 행렬 없는 O(1) VJP/JVP 수반성, Hessian 대칭성, IEEE-754 비트 결정론을 검사하는 검증기입니다."
+  },
+  "why": {
+    "en": "Standard 2nd-order central differences suffer `O(h^2)` truncation error and conflict with cancellation noise in steep regions. Default `Richardson4th` cuts truncation error to `O(h^4)` using paired differences that cancel large constant offsets, while `check_adjoint_vjp_jvp` validates `<Jv, u> == <v, J^T u>` in O(1) memory regardless of dimension.",
+    "ko": "일반 2차 중앙 차분은 `O(h^2)` 절단 오차 때문에 급경사 구간에서 소거 오차와 충돌합니다. 기본 `Richardson4th`는 쌍 차분 결합으로 절단 오차를 `O(h^4)`까지 낮추며, `check_adjoint_vjp_jvp`는 차원과 무관하게 O(1) 메모리로 `<Jv, u> == <v, J^T u>` 수반성을 검증합니다."
+  },
+  "signature": "pub fn GradientChecker::new(config: GradCheckConfig) -> Self\npub fn check_scalar_grad(&self, x: &[f64], analytic_grad: &[f64], f: impl Fn(&[f64]) -> InspectResult<f64>) -> InspectResult<GradCheckReport>\npub fn check_jacobian(&self, x: &[f64], out_dim: usize, analytic_jac_row_major: &[f64], f_vec: impl Fn(&[f64]) -> InspectResult<Vec<f64>>) -> InspectResult<GradCheckReport>\npub fn check_adjoint_vjp_jvp(&self, in_dim: usize, out_dim: usize, jvp_fn: ..., vjp_fn: ...) -> InspectResult<AdjointCheckReport>\npub fn check_hessian_symmetry(&self, dim: usize, hvp_fn: ...) -> InspectResult<HessianSymmetryReport>\npub fn check_gradgrad(&self, x: &[f64], v: &[f64], analytic_hvp: &[f64], grad_fn: ...) -> InspectResult<GradCheckReport>\npub fn check_determinism_and_finiteness(&self, eval_fn: ...) -> InspectResult<DeterminismCheckReport>",
+  "params": [
+    {
+      "name": "method",
+      "type": "FiniteDiffMethod",
+      "default": "Richardson4th",
+      "desc_en": "Stencil order: `Forward1st` (`O(h)`, default `eps=1e-6`), `Central2nd` (`O(h^2)`, default `eps=1e-4`), or `Richardson4th` (`O(h^4)`, default `eps=1e-3`).",
+      "desc_ko": "유한차분 스텐실: `Forward1st`(`O(h)`, 기본 `eps=1e-6`), `Central2nd`(`O(h^2)`, 기본 `eps=1e-4`), `Richardson4th`(`O(h^4)`, 기본 `eps=1e-3`)."
+    },
+    {
+      "name": "eps",
+      "type": "f64",
+      "default": "method.default_eps()",
+      "desc_en": "Finite-difference step size `h`; must be strictly positive and finite.",
+      "desc_ko": "유한차분 스텝 크기 `h`이며 유한한 양수여야 합니다."
+    },
+    {
+      "name": "rtol / atol",
+      "type": "f64",
+      "default": "1e-4 / 1e-5",
+      "desc_en": "Pass criterion tolerances for `|a_i - n_i| <= atol + rtol * |n_i|`.",
+      "desc_ko": "`|a_i - n_i| <= atol + rtol * |n_i|` 통과 판정에 쓰이는 상대·절대 허용 오차입니다."
+    },
+    {
+      "name": "adjoint_probes",
+      "type": "usize",
+      "default": "16",
+      "desc_en": "Number of deterministic `PhiloxRng` Gaussian probe pairs for adjoint and Hessian symmetry checks.",
+      "desc_ko": "수반성 및 Hessian 대칭성 검증에 사용할 결정론적 `PhiloxRng` 가우시안 프로브 쌍 개수입니다."
+    },
+    {
+      "name": "determinism_trials / seed",
+      "type": "usize / u64",
+      "default": "4 / 0x6AAD_C4EC",
+      "desc_en": "Repeat count for bitwise `f64::to_bits()` equality checks and deterministic `PhiloxRng` root seed.",
+      "desc_ko": "비트 단위 `f64::to_bits()` 동일성 반복 횟수와 결정론적 `PhiloxRng` 시드입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<GradCheckReport | AdjointCheckReport | HessianSymmetryReport | DeterminismCheckReport>",
+    "desc_en": "Each report includes `passed`, `max_abs_err`, `max_rel_err`, worst index/probe diagnostics, and non-finite counts.",
+    "desc_ko": "각 보고서는 `passed`, `max_abs_err`, `max_rel_err`, 최악 오차 인덱스/프로브 및 비유한 카운트를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "`eps <= 0`, negative/non-finite `rtol`/`atol`, `adjoint_probes == 0`, `determinism_trials == 0`, or zero dimensions.",
+      "when_ko": "`eps <= 0`, 음수/비유한 `rtol`/`atol`, `adjoint_probes == 0`, `determinism_trials == 0`, 차원 0 입력 시 반환됩니다."
+    },
+    {
+      "code": "InspectError::InvalidArgumentDetail",
+      "when_en": "Slice length mismatch (e.g., `x.len() != analytic_grad.len()`, Jacobian length != `out_dim * in_dim`, or HVP direction length mismatch).",
+      "when_ko": "벡터·Jacobian·HVP 방향 길이가 일치하지 않을 때 반환됩니다."
+    },
+    {
+      "code": "InspectError::EmptyObservation",
+      "when_en": "Input vector `x` or determinism callback output vector is empty.",
+      "when_ko": "입력 벡터 `x` 또는 결정론 콜백의 출력 벡터가 비어 있을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Paired difference grouping `(8 * (f(x+h/2) - f(x-h/2)) - (f(x+h) - f(x-h))) / (6h)` cancels large constant offsets prior to subtraction. Adjoint and Hessian symmetry probes fork `PhiloxRng::from_seed(seed, RngDomain::TELEMETRY)` with distinct sub-tags (`ADJOINT_PROBE_TAG`, `HESSIAN_SYM_PROBE_TAG`) and use Kahan-compensated dot products (`kahan_dot`). Any NaN/Inf immediately fails verification (`passed = false`).",
+    "ko": "`(8 * (f(x+h/2) - f(x-h/2)) - (f(x+h) - f(x-h))) / (6h)` 쌍 차분 계산은 큰 상수 오프셋을 먼저 상쇄합니다. 수반성·Hessian 대칭성 프로브는 서로 다른 서브 태그로 분기된 `PhiloxRng`와 Kahan 보정 내적(`kahan_dot`)을 사용하며, NaN/Inf 발견 시 즉시 실패 처리됩니다."
+  },
+  "formula": "\\begin{aligned} D_{\\text{C2}} f_i &= \\frac{f(x+he_i)-f(x-he_i)}{2h} + O(h^2), \\\\ D_{\\text{R4}} f_i &= \\frac{8\\bigl(f(x+\\tfrac{h}{2}e_i)-f(x-\\tfrac{h}{2}e_i)\\bigr)-\\bigl(f(x+he_i)-f(x-he_i)\\bigr)}{6h} + O(h^4), \\\\ \\langle Jv,\\, u\\rangle &= \\langle v,\\, J^\\top u\\rangle \\end{aligned}",
+  "diagram": "",
+  "calls": {
+    "rs": "let gc = GradientChecker::default();\nlet rep = gc.check_scalar_grad(&x, &grad, |z| Ok(f(z)))?;\nlet adj = gc.check_adjoint_vjp_jvp(in_d, out_d, jvp, vjp)?;",
+    "py": "gc = synop.inspect.GradientChecker()\nrep = gc.check_scalar_grad(x, grad, f)\nadj = gc.check_adjoint_vjp_jvp(in_d, out_d, jvp, vjp)",
+    "ts": "const gc = new GradientChecker();\nconst rep = gc.checkScalarGrad(x, grad, f);\nconst adj = gc.checkAdjointVjpJvp(inD, outD, jvp, vjp);",
+    "c99": "synop_diag_grad_check_scalar(x, len, grad, SYNOP_FD_RICHARDSON_4TH, 1e-3, 1e-4, 1e-5, f_fn, ud, &out, num_grad);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{FiniteDiffMethod, GradCheckConfig, GradientChecker};\n\nlet checker = GradientChecker::new(GradCheckConfig::for_method(FiniteDiffMethod::Richardson4th));\nlet x = [1.2_f64, -0.7, 0.4];\nlet analytic = [2.0 * x[0], 2.0 * x[1], 2.0 * x[2]];\nlet rep = checker.check_scalar_grad(&x, &analytic, |v| {\n    Ok(v.iter().map(|t| t * t).sum())\n})?;\nassert!(rep.passed);\nassert!(rep.max_rel_err < 1e-9);",
+    "ts": "import { GradientChecker } from \"synop\";\n\nconst gc = new GradientChecker({ method: \"richardson4th\", eps: 1e-3, rtol: 1e-4, atol: 1e-5 });\nconst rep = gc.checkScalarGrad([1.2, -0.7], [2.4, -1.4], (v) => v[0] * v[0] + v[1] * v[1]);\nif (!rep.passed) throw new Error(`gradcheck failed: ${rep.maxRelErr}`);"
+  },
+  "compare": {
+    "bad_title_en": "Forward 1st-order diff with ad-hoc eps",
+    "bad_title_ko": "임의 eps를 쓴 1차 전진 차분 검증",
+    "good_title_en": "Richardson 4th + matrix-free adjoint check",
+    "good_title_ko": "Richardson 4차 + 행렬 없는 수반성 검증",
+    "bad_code": "let num = (f(x + 1e-4) - f(x)) / 1e-4; // O(h) error, misses transpose bugs",
+    "good_code": "let r = gc.check_scalar_grad(&x, &g, f)?; // O(h^4) Richardson\nlet a = gc.check_adjoint_vjp_jvp(m, n, jvp, vjp)?; // <Jv,u> == <v,J^T u>"
+  },
+  "related": [
+    "jacobian-lens",
+    "diagnostics-suite",
+    "dynamical-isometry",
+    "c99-diagnostics-ffi",
+    "analyze-hessian-matrix"
+  ]
+}

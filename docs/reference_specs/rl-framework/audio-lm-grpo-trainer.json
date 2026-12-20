@@ -1,0 +1,99 @@
+{
+  "slug": "audio-lm-grpo-trainer",
+  "category": "rl-framework",
+  "order": 22,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "AudioLmGrpoTrainer / AudioLmGrpoConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::audio_lm",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "RVQ Codec-LM GRPO",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Multi-codebook Audio Language Model GRPO trainer for speech/omni models (Moshi, Qwen2.5-Omni, CosyVoice style) combining weighted text + RVQ codebooks and duplex audio-text speech-rate alignment penalty.",
+    "ko": "가중 텍스트 + 다중 RVQ 코드북 손실과 듀플렉스 오디오-텍스트 발화 속도 정렬 페널티를 결합한 음성/옴니 모델용 GRPO 학습기입니다."
+  },
+  "why": {
+    "en": "Balances semantic accuracy (text tokens / coarse RVQ layer 0) against acoustic fidelity (fine RVQ layers `1..Q-1`) while penalizing runaway silence or rushed speech rates.",
+    "ko": "의미 정확도(텍스트 토큰·거친 RVQ 계층 0)와 음향 품질(세밀한 RVQ 계층 `1..Q-1`)의 균형을 맞추며 과도한 무음이나 빠른 발화 속도를 억제합니다."
+  },
+  "signature": "pub struct AudioLmGrpoConfig { pub train: TrainConfig, pub group_size: usize, pub ppo_epochs: usize, pub clip_low: f64, pub clip_high: f64, pub kl_beta: f64, pub kl_estimator: KlEstimator, pub advantage_kind: GrpoAdvantageKind, pub text_weight: f64, pub codebook_weights: Vec<f64>, pub alignment_penalty_weight: f64, pub min_frames_per_tok: f64, pub max_frames_per_tok: f64 }\npub fn AudioLmGrpoTrainer::train_step(&mut self, prompts: &[RolloutPrompt]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "text_weight",
+      "type": "f64",
+      "default": "1.0",
+      "desc_en": "Loss weight on the text/transcript token stream.",
+      "desc_ko": "텍스트/전사 토큰 채널 손실 가중치입니다."
+    },
+    {
+      "name": "codebook_weights",
+      "type": "Vec<f64>",
+      "default": "[1.0, 0.5, 0.25, 0.25]",
+      "desc_en": "Per-RVQ-layer weights from coarse semantic to fine acoustic codebooks.",
+      "desc_ko": "거친 의미 계층부터 세밀한 음향 계층까지의 RVQ 가중치 목록입니다."
+    },
+    {
+      "name": "alignment_penalty_weight",
+      "type": "f64",
+      "default": "0.05",
+      "desc_en": "Duplex audio-text alignment penalty weight (`0.0` disables).",
+      "desc_ko": "듀플렉스 오디오-텍스트 정렬 페널티 가중치입니다(`0.0`이면 비활성화)."
+    },
+    {
+      "name": "min_frames_per_tok / max_frames_per_tok",
+      "type": "f64",
+      "default": "1.0 / 8.0",
+      "desc_en": "Acceptable speech-rate band in codec frames per text token.",
+      "desc_ko": "텍스트 토큰당 허용 코덱 프레임 발화 속도 범위입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `audio_lm_grpo/loss`, `audio_lm_grpo/kl`, `audio_lm_grpo/clip_fraction`, `audio_lm_grpo/raw_reward_mean`, `audio_lm_grpo/alignment_penalty`, `audio_lm_grpo/mean_duration_sec`, `audio_lm_grpo/mean_codebooks`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `audio_lm_grpo/loss`, `audio_lm_grpo/kl`, `audio_lm_grpo/clip_fraction`, `audio_lm_grpo/raw_reward_mean`, `audio_lm_grpo/alignment_penalty`, `audio_lm_grpo/mean_duration_sec`, `audio_lm_grpo/mean_codebooks`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "Non-`AudioLm` payload, `group_size == 0`, or `ppo_epochs == 0`.",
+      "when_ko": "`AudioLm` 페이로드가 아니거나 `group_size`/`ppo_epochs`가 0일 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "Flattened log-prob length differs from `text + sum(codebooks)`.",
+      "when_ko": "평탄화 로그확률 길이가 `text + sum(codebooks)`와 다를 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Unflattens `[text..., cb0..., cb1..., ...]` via `unflatten_audio_log_probs`, applies `audio_text_alignment_loss` to shape rewards, computes group advantages, and calls `rvq_multi_codebook_grpo_loss`.",
+    "ko": "`unflatten_audio_log_probs`로 `[text..., cb0..., cb1..., ...]`를 복원하고 `audio_text_alignment_loss`로 보상을 셰이핑한 뒤 그룹 어드밴티지와 `rvq_multi_codebook_grpo_loss`를 계산합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = AudioLmGrpoTrainer::new(AudioLmGrpoConfig::default(), policy, rollout, reward)?;",
+    "py": "trainer = synop.rl.AudioLmGrpoTrainer(policy, rollout, reward_fn, codebook_weights=[1.0, 0.5, 0.25, 0.25])",
+    "ts": "using trainer = new AudioLmGrpoTrainer(callbacks, { textWeight: 1.0, codebookWeights: [1.0, 0.5, 0.25, 0.25] });",
+    "c99": "synop_rl_audio_lm_grpo_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{AudioLmGrpoConfig, AudioLmGrpoTrainer};\n\nlet cfg = AudioLmGrpoConfig { codebook_weights: vec![1.0, 0.5, 0.25, 0.25], alignment_penalty_weight: 0.05, ..Default::default() };\nlet mut trainer = AudioLmGrpoTrainer::new(cfg, policy, rollout, reward)?;\nlet summary = trainer.train_step(&prompts)?;",
+    "py": "from synop import rl\n\ntrainer = rl.AudioLmGrpoTrainer(policy, rollout, reward_fn=asr_utmos_reward, alignment_penalty_weight=0.05)\nsummary = trainer.step(prompts)"
+  },
+  "compare": {
+    "bad_title_en": "Weighting all 8 RVQ codebooks equally (degrades intelligibility)",
+    "bad_title_ko": "모든 RVQ 코드북에 동일 가중치 부여(명료도 저하)",
+    "good_title_en": "Hierarchical text/codebook decay + alignment band",
+    "good_title_ko": "계층적 텍스트/코드북 감쇠 + 발화 속도 정렬 밴드",
+    "bad_code": "AudioLmGrpoConfig { codebook_weights: vec![1.0; 8], alignment_penalty_weight: 0.0, ..Default::default() }",
+    "good_code": "AudioLmGrpoConfig { codebook_weights: vec![1.0, 0.5, 0.25, 0.25], alignment_penalty_weight: 0.05, ..Default::default() }"
+  },
+  "related": [
+    "audio-lm-dpo-trainer",
+    "audio-lm-opd-trainer",
+    "grpo-trainer",
+    "kl-divergence-losses"
+  ]
+}

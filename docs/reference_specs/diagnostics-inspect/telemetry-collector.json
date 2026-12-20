@@ -1,0 +1,90 @@
+{
+  "slug": "telemetry-collector",
+  "category": "diagnostics-inspect",
+  "order": 5,
+  "group_en": "1. Session Hooks & Core Suite",
+  "group_ko": "1. 세션 훅 및 코어 진단 스위트",
+  "name": "TelemetryCollector / HwTelemetrySample",
+  "kind": "struct",
+  "module": "synop_inspect::telemetry_reports",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.cuda.max_memory_allocated + Event timing",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Bounded mutex-guarded ring collector recording fixed-layout 48B `HwTelemetrySample` entries (monotonic timestamp, `DeviceHandle`, allocated/peak bytes, kernel launches, elapsed microseconds) with zero GPU sync.",
+    "ko": "GPU 동기화 없이 단조 타임스탬프, `DeviceHandle`, 할당·피크 바이트, 커널 런치 수, 경과 마이크로초를 담은 48B 고정 레이아웃 `HwTelemetrySample`을 수집하는 유한 링 버퍼 컬렉터입니다."
+  },
+  "why": {
+    "en": "Inserting device-wide barriers just to record memory watermarks distorts step latency. `TelemetryCollector` stamps host monotonic time via `Instant::now()` and evicts the oldest entry once `max_samples` is reached, guaranteeing bounded host memory.",
+    "ko": "메모리 워터마크를 기록하기 위해 디바이스 동기화를 호출하면 스텝 지연이 왜곡됩니다. `TelemetryCollector`는 `Instant::now()` 기반 단조 시각만 기록하고 `max_samples` 초과 시 가장 오래된 샘플을 밀어내 호스트 메모리를 유한하게 유지합니다."
+  },
+  "signature": "#[repr(C)]\npub struct HwTelemetrySample {\n    pub timestamp_ns: u64,\n    pub device: DeviceHandle,\n    pub allocated_bytes: u64,\n    pub peak_bytes: u64,\n    pub kernel_launches: u64,\n    pub elapsed_us: u64,\n}\npub fn TelemetryCollector::new(max_samples: usize) -> Self\npub fn record(&self, device: DeviceHandle, allocated_bytes: u64, peak_bytes: u64, kernel_launches: u64, elapsed_us: u64) -> HwTelemetrySample\npub fn snapshot(&self) -> Vec<HwTelemetrySample>\npub fn max_peak_bytes(&self) -> u64",
+  "params": [
+    {
+      "name": "max_samples",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Maximum number of `HwTelemetrySample` records held in the ring buffer (clamped to `>= 1`).",
+      "desc_ko": "링 버퍼에 유지할 최대 `HwTelemetrySample` 개수이며 최소 `1`로 보정됩니다."
+    },
+    {
+      "name": "device",
+      "type": "DeviceHandle",
+      "default": "required",
+      "desc_en": "HAL device handle identifying which accelerator or CPU context produced the sample.",
+      "desc_ko": "샘플을 생성한 가속기 또는 CPU 컨텍스트를 식별하는 HAL `DeviceHandle`입니다."
+    },
+    {
+      "name": "allocated_bytes / peak_bytes",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Current live allocation size and high-water mark in bytes.",
+      "desc_ko": "현재 할당 바이트와 최고 피크 바이트 워터마크입니다."
+    },
+    {
+      "name": "kernel_launches / elapsed_us",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Kernel launch count and elapsed step duration in microseconds.",
+      "desc_ko": "커널 실행 횟수와 마이크로초 단위 경과 시간입니다."
+    }
+  ],
+  "returns": {
+    "type": "HwTelemetrySample / Vec<HwTelemetrySample> / u64",
+    "desc_en": "`record` returns the stored 48B sample. `snapshot` clones the ring in chronological order. `max_peak_bytes` returns the maximum `peak_bytes` currently retained (`0` if empty).",
+    "desc_ko": "`record`는 저장된 48B 샘플을 반환하고, `snapshot`은 시간순 복사본 벡터를, `max_peak_bytes`는 현재 버퍼 내 최대 피크 바이트(비어 있으면 `0`)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "Infallible",
+      "when_en": "Mutex poisoning is recovered via `unwrap_or_else(|e| e.into_inner())` so telemetry never panics the runtime.",
+      "when_ko": "뮤텍스 포이즈닝 발생 시 `unwrap_or_else(|e| e.into_inner())`로 복구하므로 텔레메트리가 런타임을 패닉시키지 않습니다."
+    }
+  ],
+  "internals": {
+    "en": "`HwTelemetrySample` is compile-time asserted to `size_of == 48` and `align_of == 8` with zero padding bytes (`#[repr(C)]`), making it directly transferable across C99 FFI boundaries. Pre-allocation caps initial `VecDeque` capacity at `max_samples.min(1024)`.",
+    "ko": "`HwTelemetrySample`은 패딩이 없는 `#[repr(C)]` `48B`, `align(8)` 레이아웃으로 컴파일 타임 크기 단언을 통과해 C99 FFI 경계로 직접 전달할 수 있습니다. 초기 `VecDeque` 용량은 `max_samples.min(1024)`로 제한됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let tc = TelemetryCollector::new(1024);\nlet s = tc.record(dev, alloc, peak, launches, elapsed_us);",
+    "py": "tc = synop.inspect.TelemetryCollector(1024)"
+  },
+  "examples": {
+    "rs": "use synop_hal::DeviceHandle;\nuse synop_inspect::TelemetryCollector;\n\nlet collector = TelemetryCollector::new(256);\nlet dev = DeviceHandle::CPU;\ncollector.record(dev, 1024, 2048, 4, 150);\ncollector.record(dev, 1536, 4096, 6, 180);\nassert_eq!(collector.max_peak_bytes(), 4096);\nassert_eq!(collector.snapshot().len(), 2);"
+  },
+  "compare": {
+    "bad_title_en": "Unbounded Vec of timestamps with GPU sync per step",
+    "bad_title_ko": "무제한 Vec 적재 및 매 스텝 GPU 동기화",
+    "good_title_en": "Bounded 48B ring TelemetryCollector",
+    "good_title_ko": "유한 48B 링 버퍼 TelemetryCollector",
+    "bad_code": "ctx.synchronize(); // stalls pipeline\nsamples.push((SystemTime::now(), mem)); // unbounded growth",
+    "good_code": "collector.record(dev, alloc_bytes, peak_bytes, launches, elapsed_us); // O(1), bounded"
+  },
+  "related": [
+    "active-session-registry",
+    "inspect-report",
+    "diagnostics-suite"
+  ]
+}

@@ -159,6 +159,38 @@ CONCEPTS_META: list[dict[str, Any]] = [
         },
         "category": "graph-dist-io",
     },
+    {
+        "slug": "hub-and-spoke-ir-vs-ast-rewriter",
+        "titles": {
+            "en": "What Is Hub-and-Spoke IR vs Surgical AST Rewriting?",
+            "ko": "중앙 허브 IR (N→SynOP→N) vs 정밀 AST 재작성기란 무엇인가?",
+            "fr": "Qu'est-ce que l'IR Hub-and-Spoke vs réécriture AST ?",
+            "de": "Was ist Hub-and-Spoke-IR vs. chirurgisches AST-Rewriting?",
+            "es": "¿Qué es IR Hub-and-Spoke vs reescritura AST quirúrgica?",
+            "zh": "什么是中心枢纽 IR 与外科手术式 AST 重写？",
+        },
+        "descs": {
+            "en": "Why N->SynOP->N replaces 42 pairwise bridges with 14 spokes, and when mode='auto' chooses Canonical IR vs the 58-op AST rewriter.",
+            "ko": "42개 쌍별 변환기를 14개 스포크로 줄이는 이유와 정적 모델 IR·동적 제어 흐름 AST 재작성 자동 분기 원리",
+        },
+        "category": "translate-hub",
+    },
+    {
+        "slug": "richardson-4th-and-jacobian-lens",
+        "titles": {
+            "en": "What Are Richardson 4th-Order Finite Diff & JacobianLens?",
+            "ko": "Richardson 4차 유한차분과 JacobianLens란 무엇인가?",
+            "fr": "Différences finies Richardson 4e ordre & JacobianLens ?",
+            "de": "Was sind Richardson-4.-Ordnung & JacobianLens?",
+            "es": "¿Qué son diferencias finitas de Richardson 4.º orden y JacobianLens?",
+            "zh": "什么是 Richardson 4 阶有限差分与 JacobianLens？",
+        },
+        "descs": {
+            "en": "Why 4-point Richardson extrapolation cuts truncation error from O(h^2) to O(h^4) and how Jacobian singular values catch divergence early.",
+            "ko": "4점 Richardson 외삽이 오차를 O(h^2)에서 O(h^4)로 줄이는 원리와 Jacobian 특이값 기반 발산 조기 탐지",
+        },
+        "category": "diagnostics-inspect",
+    },
 ]
 
 SPEC_LABELS: dict[str, dict[str, str]] = {

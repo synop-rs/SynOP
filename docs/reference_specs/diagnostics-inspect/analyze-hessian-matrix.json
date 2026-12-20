@@ -1,0 +1,92 @@
+{
+  "slug": "analyze-hessian-matrix",
+  "category": "diagnostics-inspect",
+  "order": 17,
+  "group_en": "3. Probes, Analyzers & C99 FFI Surface",
+  "group_ko": "3. 프로브 · 분석기 · C99 FFI 표면",
+  "name": "analyze_hessian_matrix / HessianSpectrumProbe",
+  "kind": "function",
+  "module": "synop_inspect::ext",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "PyHessian top eigenvalues & Hutchinson trace",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Matrix-free curvature probe computing top-k Hessian eigenvalues, sharpness (`sharpness_lambda_max`), negative curvature count, and Hutchinson trace over any `LinearOperator` (including `HvpLinearOperator`).",
+    "ko": "임의의 행렬 없는 `LinearOperator`(`HvpLinearOperator` 포함)를 대상으로 상위 k개 Hessian 고유값, 샤프니스(`sharpness_lambda_max`), 음의 곡률 개수, Hutchinson 트레이스를 계산하는 곡률 프로브입니다."
+  },
+  "why": {
+    "en": "Loss landscape sharpness and saddle-point detection determine learning rate stability (`lr < 2 / lambda_max`). `HessianSpectrumProbe` reuses `RandomizedSpectralEngine` over matrix-free Hessian-vector products without materializing the `N x N` Hessian.",
+    "ko": "손실 지형의 샤프니스와 안장점 여부는 학습률 안정성(`lr < 2 / lambda_max`)을 결정합니다. `HessianSpectrumProbe`는 `N x N` Hessian을 전개하지 않고 `RandomizedSpectralEngine`을 행렬 없는 HVP 연산자 위에 그대로 적용합니다."
+  },
+  "signature": "pub struct HessianSpectrumProbe {\n    pub oversampling: usize, // default 4\n    pub power_iterations: usize, // default 2\n    pub trace_samples: usize, // default 64\n    pub seed: u64, // default 42\n}\npub fn analyze(&self, ctx: &ComputeContext, hessian_op: &dyn LinearOperator, top_k: usize) -> InspectResult<HessianSpectrumReport>",
+  "params": [
+    {
+      "name": "oversampling / power_iterations",
+      "type": "usize",
+      "default": "4 / 2",
+      "desc_en": "Subspace oversampling and power iteration steps forwarded to `RandomizedSpectralEngine`.",
+      "desc_ko": "`RandomizedSpectralEngine`에 전달하는 부분공간 오버샘플링 및 거듭제곱 반복 횟수입니다."
+    },
+    {
+      "name": "trace_samples / seed",
+      "type": "usize / u64",
+      "default": "64 / 42",
+      "desc_en": "Number of Hutchinson trace probes and deterministic RNG seed.",
+      "desc_ko": "Hutchinson 트레이스 추정 프로브 수와 결정론적 RNG 시드입니다."
+    },
+    {
+      "name": "hessian_op",
+      "type": "&dyn LinearOperator",
+      "default": "required",
+      "desc_en": "Symmetric matrix-free Hessian operator (e.g., `DenseLinearOperator` or `synop_autograd::HvpLinearOperator`).",
+      "desc_ko": "대칭 행렬 없는 Hessian 연산자입니다(예: `DenseLinearOperator` 또는 `synop_autograd::HvpLinearOperator`)."
+    },
+    {
+      "name": "top_k",
+      "type": "usize",
+      "default": "required (C++ default 2)",
+      "desc_en": "Number of leading eigenvalues requested from `randomized_eigh`.",
+      "desc_ko": "`randomized_eigh`로 추출할 상위 고유값 개수입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<HessianSpectrumReport>",
+    "desc_en": "Returns `top_eigenvalues: Vec<f64>`, `sharpness_lambda_max: f64`, `hutchinson_trace: f64`, and `negative_curvature_count: usize` (`lambda < -1e-6`).",
+    "desc_ko": "`top_eigenvalues`, `sharpness_lambda_max`, `hutchinson_trace`, `negative_curvature_count`(`lambda < -1e-6`)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::Tensor / Compute",
+      "when_en": "`randomized_eigh`, `to_f64_vec`, or `hutchinson_trace` returns a lower-layer compute or tensor error.",
+      "when_ko": "`randomized_eigh`, `to_f64_vec`, `hutchinson_trace`에서 하위 레이어 연산·텐서 오류가 발생할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`sharpness_lambda_max` takes the maximum over `top_eigenvalues`. Negative curvature count tallies eigenvalues strictly less than `-1e-6` to ignore floating-point roundoff around zero. The C99/C++20 `analyze_hessian_matrix` wrapper adapts a dense Hessian `Tensor` via `DenseLinearOperator`.",
+    "ko": "`sharpness_lambda_max`는 `top_eigenvalues`의 최댓값을 취하며, 음의 곡률 개수는 0 부근 부동소수점 오차를 배제하기 위해 `-1e-6` 미만 고유값만 셉니다. C99/C++20 `analyze_hessian_matrix` 래퍼는 밀집 Hessian `Tensor`를 `DenseLinearOperator`로 감싸 실행합니다."
+  },
+  "formula": "\\mathrm{tr}(H) \\approx \\frac{1}{M}\\sum_{m=1}^{M} z_m^\\top H z_m, \\qquad \\lambda_{\\max}(H) = \\max_i \\lambda_i",
+  "diagram": "",
+  "calls": {
+    "rs": "let probe = HessianSpectrumProbe::default();\nlet rep = probe.analyze(&ctx, &hvp_op, 4)?;",
+    "py": "rep = synop.inspect.analyze_hessian_matrix(hessian_mat, top_k=2, trace_samples=8, seed=42)",
+    "cpp": "auto res = synop::inspect::analyze_hessian_matrix(hessian_mat, 2, 8, 42);",
+    "c99": "synop_inspect_analyze_hessian_matrix(h_handle, 2, 8, 42, &info, eigs, cap);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::HessianSpectrumProbe;\nuse synop_tensor::DenseLinearOperator;\n\nlet op = DenseLinearOperator::new(hessian_tensor, false, false)?;\nlet probe = HessianSpectrumProbe { trace_samples: 32, ..Default::default() };\nlet rep = probe.analyze(&ctx, &op, 4)?;\nprintln!(\"lambda_max={:.4}, trace={:.4}, neg={}\", rep.sharpness_lambda_max, rep.hutchinson_trace, rep.negative_curvature_count);"
+  },
+  "compare": {
+    "bad_title_en": "Full dense eigendecomposition of parameter Hessian",
+    "bad_title_ko": "파라미터 Hessian 전체 밀집 고유분해",
+    "good_title_en": "Randomized matrix-free HessianSpectrumProbe",
+    "good_title_ko": "행렬 없는 확률적 HessianSpectrumProbe",
+    "bad_code": "let eigs = full_eigh(&materialize_hessian(model)); // O(N^3) time, O(N^2) RAM",
+    "good_code": "let rep = probe.analyze(&ctx, &hvp_op, top_k)?; // matrix-free HVP queries"
+  },
+  "related": [
+    "gradient-checker",
+    "analyze-param-spectral",
+    "c99-diagnostics-ffi"
+  ]
+}

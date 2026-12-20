@@ -1,0 +1,120 @@
+{
+  "slug": "sac-trainer",
+  "category": "rl-framework",
+  "order": 26,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "SacTrainer / SacConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::control",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "stable_baselines3.SAC",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Off-policy Soft Actor-Critic trainer with twin Q critics, automatic entropy temperature (`auto_alpha`), pluggable `ReplayBuffer`, and Polyak soft target updates (`tau`).",
+    "ko": "트윈 Q 크리틱, 자동 엔트로피 온도(`auto_alpha`) 튜닝, 교체 가능한 `ReplayBuffer`, Polyak 소프트 타깃 갱신(`tau`)을 지원하는 오프폴리시 Soft Actor-Critic 학습기입니다."
+  },
+  "why": {
+    "en": "High sample efficiency for expensive continuous robotics and real-world control tasks where every environment step matters.",
+    "ko": "환경 스텝 비용이 높은 연속 제어 및 로보틱스 작업에서 뛰어난 샘플 효율을 제공합니다."
+  },
+  "signature": "pub struct SacConfig { pub train: TrainConfig, pub gamma: f64, pub tau: f64, pub batch_size: usize, pub learning_starts: usize, pub initial_alpha: f64, pub auto_alpha: bool, pub target_entropy: f64, pub alpha_lr: f64 }\npub fn SacTrainer::train_step(&mut self, collect_steps: usize) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "gamma",
+      "type": "f64",
+      "default": "0.99",
+      "desc_en": "Soft Bellman discount factor.",
+      "desc_ko": "소프트 벨만 감쇠율입니다."
+    },
+    {
+      "name": "tau",
+      "type": "f64",
+      "default": "0.005",
+      "desc_en": "Polyak target update rate in `[0.0, 1.0]`.",
+      "desc_ko": "`[0.0, 1.0]` 범위의 Polyak 타깃 갱신율입니다."
+    },
+    {
+      "name": "batch_size / learning_starts",
+      "type": "usize",
+      "default": "32 / 32",
+      "desc_en": "Replay batch size and warmup steps before gradient updates start.",
+      "desc_ko": "리플레이 배치 크기와 학습 시작 전 워밍업 스텝 수입니다."
+    },
+    {
+      "name": "initial_alpha",
+      "type": "f64",
+      "default": "0.2",
+      "desc_en": "Initial entropy temperature `alpha`.",
+      "desc_ko": "초기 엔트로피 온도 `alpha`입니다."
+    },
+    {
+      "name": "auto_alpha",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "Enables dual gradient descent tuning of `log_alpha` toward `target_entropy`.",
+      "desc_ko": "`target_entropy`를 향한 `log_alpha` 자동 튜닝 여부입니다."
+    },
+    {
+      "name": "target_entropy",
+      "type": "f64",
+      "default": "-1.0",
+      "desc_en": "Target entropy (conventionally `-dim(A)`).",
+      "desc_ko": "목표 엔트로피(통상 `-dim(A)`)입니다."
+    },
+    {
+      "name": "alpha_lr",
+      "type": "f64",
+      "default": "3e-4",
+      "desc_en": "Step size for `log_alpha` updates.",
+      "desc_ko": "`log_alpha` 갱신 학습률입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `sac/critic_loss`, `sac/actor_loss`, `sac/alpha_loss`, `sac/alpha`, `sac/mean_step_reward`, `sac/env_steps`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `sac/critic_loss`, `sac/actor_loss`, `sac/alpha_loss`, `sac/alpha`, `sac/mean_step_reward`, `sac/env_steps`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`batch_size == 0` or `tau` outside `[0.0, 1.0]`.",
+      "when_ko": "`batch_size == 0`이거나 `tau`가 `[0.0, 1.0]` 밖일 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::NumericalError",
+      "when_en": "Non-finite environment reward.",
+      "when_ko": "환경 보상이 비유한일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Collects `collect_steps` continuous transitions into `replay`. Once `replay.len() >= learning_starts.max(batch_size)`, computes twin-Q soft Bellman targets, calls `update_critics`, `update_actor`, optional `sac_alpha_loss` step on `log_alpha`, and `soft_update_targets(tau)`.",
+    "ko": "`collect_steps`개의 연속 전이를 `replay`에 적재합니다. `replay.len() >= learning_starts.max(batch_size)`가 되면 트윈 Q 소프트 벨만 타깃을 계산해 `update_critics`, `update_actor`, 선택적 `log_alpha` 갱신, `soft_update_targets(tau)`를 순차 실행합니다."
+  },
+  "formula": "y = r + \\gamma (1 - d)\\!\\left(\\min_{i=1,2} Q_{\\bar{\\phi}_i}(s', a') - \\alpha \\log \\pi_\\theta(a' \\mid s')\\right), \\qquad \\mathcal{L}(\\alpha) = -\\alpha(\\log\\pi_\\theta + \\mathcal{H}_0)",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = SacTrainer::new(SacConfig::default(), agent, env, replay)?;\nlet s = trainer.train_step(1)?;",
+    "py": "trainer = synop.rl.SacTrainer(agent, env, replay, auto_alpha=True, target_entropy=-2.0)",
+    "ts": "using trainer = new SacTrainer(callbacks, { obsDim: 8, actionDim: 2, autoAlpha: true, targetEntropy: -2.0 });",
+    "c99": "synop_rl_sac_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{SacConfig, SacTrainer, UniformReplayBuffer};\n\nlet replay = UniformReplayBuffer::new(100_000, 42)?;\nlet cfg = SacConfig { target_entropy: -2.0, auto_alpha: true, batch_size: 64, ..Default::default() };\nlet mut trainer = SacTrainer::new(cfg, agent, env, replay)?;\nlet summary = trainer.train_step(1)?;",
+    "py": "from synop import rl\n\ntrainer = rl.SacTrainer(agent, env, rl.UniformReplayBuffer(100_000, seed=42), target_entropy=-2.0)\nsummary = trainer.step(1)"
+  },
+  "compare": {
+    "bad_title_en": "Single Q critic with fixed temperature",
+    "bad_title_ko": "고정 온도와 단일 Q 크리틱 사용",
+    "good_title_en": "Twin-Q min target + auto-tuned entropy alpha",
+    "good_title_ko": "트윈 Q 최솟값 타깃 + 자동 엔트로피 alpha 튜닝",
+    "bad_code": "SacConfig { auto_alpha: false, initial_alpha: 0.5, ..Default::default() }",
+    "good_code": "SacConfig { auto_alpha: true, target_entropy: -(action_dim as f64), tau: 0.005, ..Default::default() }"
+  },
+  "related": [
+    "uniform-replay-buffer",
+    "prioritized-replay-buffer",
+    "dqn-trainer",
+    "env-ppo-trainer"
+  ]
+}

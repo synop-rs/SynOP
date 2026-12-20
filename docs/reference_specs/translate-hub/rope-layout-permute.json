@@ -1,0 +1,105 @@
+{
+  "slug": "rope-layout-permute",
+  "category": "translate-hub",
+  "order": 15,
+  "group_en": "2. Verification, HF Ingest & Weight Remapping",
+  "group_ko": "2. 검증 · HF 수집 · 가중치 리매핑",
+  "name": "RopeInterleavedToHalf / RopeHalfToInterleaved",
+  "kind": "enum variant / fn",
+  "module": "synop_translate::weights",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "HuggingFace convert_llama_weights_to_hf permute()",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Exact inverse row permutations converting Q/K projection weights `[num_heads * head_dim, in_dim]` between Meta Llama interleaved RoPE `(re_0, im_0, ...)` and HuggingFace split-half RoPE `(re_0..re_{d/2-1}, im_0..im_{d/2-1})`.",
+    "ko": "Q/K 투영 가중치 `[num_heads * head_dim, in_dim]`를 Meta Llama 교차형 RoPE `(re_0, im_0, ...)`와 HuggingFace 분할형 RoPE `(re_0..re_{d/2-1}, im_0..im_{d/2-1})` 간에 정확히 상호 치환하는 역함수 쌍입니다."
+  },
+  "why": {
+    "en": "A mismatched RoPE layout between Q/K weights and the attention kernel produces syntactically valid, finite logits that are completely garbled semantically. These two functions guarantee exact round-trip inversion (`half_to_interleaved(interleaved_to_half(W)) == W`).",
+    "ko": "Q/K 가중치와 어텐션 커널 간 RoPE 레이아웃이 어긋나면 값은 유한하지만 의미적으로 완전히 망가진 로짓이 나옵니다. 두 함수는 정확한 왕복 역변환(`half_to_interleaved(interleaved_to_half(W)) == W`)을 보장합니다."
+  },
+  "signature": "pub fn rope_interleaved_to_half_f32(w: &[f32], num_heads: usize, head_dim: usize, in_dim: usize) -> TranslateResult<Vec<f32>>",
+  "params": [
+    {
+      "name": "w",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Contiguous Q or K weight tensor of shape `[num_heads * head_dim, in_dim]`.",
+      "desc_ko": "형상 `[num_heads * head_dim, in_dim]`의 연속 Q 또는 K 가중치 슬라이스입니다."
+    },
+    {
+      "name": "num_heads",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of query heads (for `q_proj`) or KV heads (for `k_proj`).",
+      "desc_ko": "`q_proj`의 쿼리 헤드 수 또는 `k_proj`의 KV 헤드 수입니다."
+    },
+    {
+      "name": "head_dim",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Per-head dimension; MUST be even (`head_dim % 2 == 0`).",
+      "desc_ko": "헤드당 차원이며 반드시 짝수(`head_dim % 2 == 0`)여야 합니다."
+    },
+    {
+      "name": "in_dim",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Input hidden dimension (number of columns per row).",
+      "desc_ko": "입력 은닉 차원(각 행의 열 수)입니다."
+    }
+  ],
+  "returns": {
+    "type": "TranslateResult<Vec<f32>>",
+    "desc_en": "Permuted weight buffer with identical shape `[num_heads * head_dim, in_dim]` and exact bit-level preservation of every copied element.",
+    "desc_ko": "동일 형상 `[num_heads * head_dim, in_dim]`으로 비트 단위 손실 없이 치환된 가중치 벡터입니다."
+  },
+  "errors": [
+    {
+      "code": "TranslateError::InvalidArgument",
+      "when_en": "`head_dim % 2 != 0` or `num_heads * head_dim * in_dim` overflows `usize`.",
+      "when_ko": "`head_dim`이 홀수이거나 총 원소 수 곱이 `usize`를 오버플로할 때 발생합니다."
+    },
+    {
+      "code": "TranslateError::WeightMismatch",
+      "when_en": "`w.len() != num_heads * head_dim * in_dim`.",
+      "when_ko": "`w.len()`이 `num_heads * head_dim * in_dim`과 일치하지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Copies entire `in_dim`-wide rows per head without altering floating-point bits. `WeightTransform::RopeInterleavedToHalf` and `WeightTransform::RopeHalfToInterleaved` emit matching NumPy reshapes/transposes in `WeightRemapPlan::to_python_script()`.",
+    "ko": "부동소수점 비트를 전혀 건드리지 않고 헤드별 `in_dim` 너비의 행 단위로 복사합니다. `WeightRemapPlan::to_python_script()`도 동일한 NumPy reshape/transpose 헬퍼를 출력합니다."
+  },
+  "formula": "\\begin{aligned} W_{\\text{half}}[h,\\, p,\\, :] &= W_{\\text{inter}}[h,\\, 2p,\\, :], \\quad W_{\\text{half}}[h,\\, \\tfrac{d}{2}+p,\\, :] = W_{\\text{inter}}[h,\\, 2p+1,\\, :] \\\\ W_{\\text{inter}}[h,\\, 2p,\\, :] &= W_{\\text{half}}[h,\\, p,\\, :], \\quad W_{\\text{inter}}[h,\\, 2p+1,\\, :] = W_{\\text{half}}[h,\\, \\tfrac{d}{2}+p,\\, :] \\quad (0 \\le p < \\tfrac{d}{2}) \\end{aligned}",
+  "diagram": "",
+  "calls": {
+    "rs": "let w_hf = rope_interleaved_to_half_f32(&w_meta, num_heads, head_dim, in_dim)?;",
+    "py": "w_hf = synop.translate.rope_interleaved_to_half_f32(w_meta, num_heads, head_dim, in_dim)",
+    "ts": "const wHf = ropeInterleavedToHalfF32(wMeta, numHeads, headDim, inDim);",
+    "cpp": "auto w_hf = synop::translate::rope_interleaved_to_half_f32(w_meta, num_heads, head_dim, in_dim);",
+    "c99": "synop_translate_rope_interleaved_to_half_f32(src, num_heads, head_dim, in_dim, dst, dst_len);",
+    "cs": "var wHf = SynopTranslationHub.RopeInterleavedToHalfF32(wMeta, numHeads, headDim, inDim);",
+    "java": "var wHf = SynopTranslate.ropeInterleavedToHalfF32(wMeta, numHeads, headDim, inDim);"
+  },
+  "examples": {
+    "rs": "use synop_translate::{rope_half_to_interleaved_f32, rope_interleaved_to_half_f32};\nlet half = rope_interleaved_to_half_f32(&w_inter, 3, 6, 4)?;\nlet back = rope_half_to_interleaved_f32(&half, 3, 6, 4)?;\nassert_eq!(w_inter, back);",
+    "py": "import synop.translate as st\nhalf = st.rope_interleaved_to_half_f32(w_inter, 3, 6, 4)\nback = st.rope_half_to_interleaved_f32(half, 3, 6, 4)",
+    "ts": "import { ropeInterleavedToHalfF32, ropeHalfToInterleavedF32 } from \"synop\";\nconst half = ropeInterleavedToHalfF32(wInter, 3, 6, 4);\nconst back = ropeHalfToInterleavedF32(half, 3, 6, 4);",
+    "cpp": "#include \"synop/translate.hpp\"\nauto half = synop::translate::rope_interleaved_to_half_f32(w_inter, 3, 6, 4);",
+    "cs": "using SynOP.Translate;\nvar half = SynopTranslationHub.RopeInterleavedToHalfF32(wInter, 3, 6, 4);",
+    "java": "import rs.synop.translate.SynopTranslate;\nvar half = SynopTranslate.ropeInterleavedToHalfF32(wInter, 3, 6, 4);"
+  },
+  "compare": {
+    "bad_title_en": "Skipping Q/K permutation breaks attention scores without NaN",
+    "bad_title_ko": "Q/K 치환을 생략하면 NaN 없이도 어텐션 점수가 붕괴합니다",
+    "good_title_en": "Checked inverse pair enforces even head_dim and bit-exact round-trip",
+    "good_title_ko": "짝수 head_dim 검사와 비트 단위 왕복 치환을 보장합니다",
+    "bad_code": "# Direct copy of Meta Llama q_proj into HuggingFace LlamaAttention",
+    "good_code": "let w_hf = rope_interleaved_to_half_f32(&w_meta, n_heads, head_dim, hidden)?;"
+  },
+  "related": [
+    "weight-translator",
+    "weight-remap-plan",
+    "translate-ffi-6lang"
+  ]
+}

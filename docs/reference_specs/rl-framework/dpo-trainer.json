@@ -1,0 +1,99 @@
+{
+  "slug": "dpo-trainer",
+  "category": "rl-framework",
+  "order": 11,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "DpoTrainer / DpoConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::llm",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "trl.DPOTrainer",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Unified offline preference trainer supporting 6 objectives via `PreferenceAlgorithm`: `Sigmoid` DPO, `Ipo`, `Cdpo`, `SimPo` (ref-free), `Orpo` (ref-free), and unpaired `Kto` (`train_kto_step`).",
+    "ko": "`PreferenceAlgorithm`으로 6종 목적함수(`Sigmoid` DPO, `Ipo`, `Cdpo`, 기준 모델 불필요 `SimPo`/`Orpo`, 비페어 `Kto` `train_kto_step`)를 통합 제공하는 오프라인 선호 최적화 학습기입니다."
+  },
+  "why": {
+    "en": "Trains directly on static `(chosen, rejected)` pairs or binary thumbs-up/down logs without spinning up an online rollout engine. `SimPo` and `Orpo` drop the frozen reference model to save VRAM.",
+    "ko": "온라인 롤아웃 엔진 없이 정적 `(chosen, rejected)` 쌍 또는 이진 피드백 로그만으로 직접 학습합니다. `SimPo`와 `Orpo`는 동결 기준 모델을 제거해 VRAM을 절감합니다."
+  },
+  "signature": "pub enum PreferenceAlgorithm { Dpo(DpoLossKind), Orpo { lambda: f64 }, Kto { desirable_weight: f64, undesirable_weight: f64 } }\npub fn DpoTrainer::train_step(&mut self, pairs: &[PreferencePair<TokenRollout>]) -> FrameworkResult<StepSummary>\npub fn DpoTrainer::train_kto_step(&mut self, batch: &[KtoSample<TokenRollout>]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "beta",
+      "type": "f64",
+      "default": "0.1",
+      "desc_en": "Inverse temperature scaling log-ratio margins (must be finite and `> 0.0`).",
+      "desc_ko": "로그비 마진 역온도 계수입니다(유한하며 `> 0.0`)."
+    },
+    {
+      "name": "algorithm",
+      "type": "PreferenceAlgorithm",
+      "default": "Dpo(Sigmoid)",
+      "desc_en": "`Dpo(Sigmoid|Ipo|Cdpo|SimPo)`, `Orpo { lambda }`, or `Kto { ... }`.",
+      "desc_ko": "`Dpo(Sigmoid|Ipo|Cdpo|SimPo)`, `Orpo { lambda }`, `Kto { ... }` 중 하나입니다."
+    },
+    {
+      "name": "length_normalize",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "Divides sequence log-prob by response length (auto-forced for `SimPo` and `Orpo`).",
+      "desc_ko": "시퀀스 로그확률을 응답 길이로 나눕니다(`SimPo`, `Orpo`는 자동 적용)."
+    },
+    {
+      "name": "ref_policy",
+      "type": "Option<Arc<dyn ReferencePolicy>>",
+      "default": "None",
+      "desc_en": "Frozen reference model (`None` allowed for `SimPo` and `Orpo`).",
+      "desc_ko": "동결 기준 모델입니다(`SimPo`, `Orpo`는 `None` 허용)."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Paired metrics: `dpo/loss`, `dpo/accuracy`, `dpo/margin`, `dpo/chosen_reward`, `dpo/rejected_reward`, `train/grad_norm`. KTO metrics: `kto/loss`, `train/grad_norm`.",
+    "desc_ko": "페어 지표: `dpo/loss`, `dpo/accuracy`, `dpo/margin`, `dpo/chosen_reward`, `dpo/rejected_reward`, `train/grad_norm`. KTO 지표: `kto/loss`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "`beta <= 0.0`, non-finite `beta`, or calling `train_step` when `algorithm` is `Kto`.",
+      "when_ko": "`beta <= 0.0`/비유한이거나 `Kto` 설정에서 `train_step` 호출 시 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `pairs` or `batch` slice.",
+      "when_ko": "`pairs` 또는 `batch`가 비어 있을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`reduce_seq_logp` averages token log-probs when `length_normalize || force_avg` (`SimPo`/`Orpo`). `dpo_loss` and `orpo_loss` compute exact scalar margins and distribute analytical gradients back over chosen and rejected tokens before invoking `policy.apply_step`.",
+    "ko": "`length_normalize`이거나 `SimPo`/`Orpo`이면 `reduce_seq_logp`가 토큰 로그확률을 평균냅니다. `dpo_loss`/`orpo_loss`가 정확한 마진과 해석적 그래디언트를 계산해 chosen·rejected 토큰으로 분배한 뒤 `policy.apply_step`을 호출합니다."
+  },
+  "formula": "\\mathcal{L}_{\\text{DPO}} = -\\log\\sigma\\!\\big(\\beta(\\Delta_\\theta - \\Delta_{\\text{ref}})\\big), \\qquad \\mathcal{L}_{\\text{SimPO}} = -\\log\\sigma\\!\\left(\\beta\\!\\left(\\frac{\\log\\pi_\\theta(y^+)}{\\lvert y^+ \\rvert} - \\frac{\\log\\pi_\\theta(y^-)}{\\lvert y^- \\rvert}\\right) - \\gamma\\right)",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = DpoTrainer::new(cfg, policy, Some(ref_pol))?;\nlet s = trainer.train_step(&pairs)?;",
+    "py": "trainer = synop.rl.DpoTrainer(policy, algorithm='simpo', beta=2.0, simpo_gamma=1.0, length_normalize=True)\ns = trainer.step(pairs)",
+    "ts": "using trainer = new DpoTrainer(callbacks, { algorithm: 'ipo', beta: 0.1 });\nconst s = trainer.step(pairs); // or trainer.stepKto(ktoBatch)",
+    "c99": "synop_rl_dpo_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{DpoConfig, DpoLossKind, DpoTrainer, PreferenceAlgorithm};\n\nlet cfg = DpoConfig { beta: 2.0, algorithm: PreferenceAlgorithm::Dpo(DpoLossKind::SimPo { gamma: 1.0 }), length_normalize: true, ..Default::default() };\nlet mut trainer = DpoTrainer::new(cfg, policy, None)?;\nlet summary = trainer.train_step(&pairs)?;",
+    "py": "from synop import rl\n\ntrainer = rl.DpoTrainer(policy, algorithm='kto', beta=0.1, kto_desirable_weight=1.0, kto_undesirable_weight=1.0)\nsummary = trainer.step_kto(kto_batch)"
+  },
+  "compare": {
+    "bad_title_en": "Using raw sum DPO on noisy, unequal-length pairs",
+    "bad_title_ko": "길이가 다른 노이즈 쌍에 길이 비정규화 DPO 적용",
+    "good_title_en": "Length-normalized SimPO (ref-free) or IPO",
+    "good_title_ko": "길이 정규화 SimPO(기준 모델 없음) 또는 IPO 사용",
+    "bad_code": "DpoConfig { algorithm: Dpo(Sigmoid), length_normalize: false, ..Default::default() }",
+    "good_code": "DpoConfig { algorithm: Dpo(SimPo { gamma: 1.0 }), beta: 2.0, length_normalize: true, ..Default::default() }"
+  },
+  "related": [
+    "sft-trainer",
+    "reward-trainer",
+    "diffusion-dpo-trainer",
+    "audio-lm-dpo-trainer"
+  ]
+}

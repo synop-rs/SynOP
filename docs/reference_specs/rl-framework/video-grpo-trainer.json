@@ -1,0 +1,106 @@
+{
+  "slug": "video-grpo-trainer",
+  "category": "rl-framework",
+  "order": 20,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "VideoGrpoTrainer / VideoGrpoConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::video",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "Video-GRPO / DanceGRPO",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Video-native GRPO trainer operating on `VideoTrajectory` payloads with Diffusion Forcing `per_frame_timesteps`, explicit 1st-order smoothness and 2nd-order anti-flicker penalties, and `early_chunk_weight`.",
+    "ko": "Diffusion Forcing `per_frame_timesteps`, 1차 시간 평활도 및 2차 깜빡임 방지 페널티, `early_chunk_weight`를 내장한 비디오 네이티브 `VideoTrajectory` 전용 GRPO 학습기입니다."
+  },
+  "why": {
+    "en": "Video rewards (aesthetics, motion, VQA) often reward sharp frames at the cost of temporal flicker. Subtracting latent jump and flicker penalties directly shapes advantages before group normalization.",
+    "ko": "미적·모션·VQA 보상은 종종 시간적 깜빡임을 희생해 프레임 선명도를 높입니다. 그룹 정규화 전에 잠재 점프 및 깜빡임 페널티를 차감해 일관된 비디오를 유도합니다."
+  },
+  "signature": "pub struct VideoGrpoConfig { pub train: TrainConfig, pub group_size: usize, pub ppo_epochs: usize, pub clip_low: f64, pub clip_high: f64, pub kl_beta: f64, pub kl_estimator: KlEstimator, pub advantage_kind: GrpoAdvantageKind, pub temporal_smoothness_penalty: f64, pub flicker_penalty: f64, pub early_chunk_weight: f32 }\npub fn VideoGrpoTrainer::train_step(&mut self, prompts: &[RolloutPrompt]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "group_size",
+      "type": "usize",
+      "default": "4",
+      "desc_en": "Video rollouts generated per prompt.",
+      "desc_ko": "프롬프트당 생성할 비디오 롤아웃 수입니다."
+    },
+    {
+      "name": "clip_low / clip_high",
+      "type": "f64",
+      "default": "0.1 / 0.1",
+      "desc_en": "Conservative SDE ratio clip bounds.",
+      "desc_ko": "보수적 SDE 비율 클리핑 범위입니다."
+    },
+    {
+      "name": "temporal_smoothness_penalty",
+      "type": "f64",
+      "default": "0.1",
+      "desc_en": "Penalty weight on 1st-order frame latent jumps.",
+      "desc_ko": "1차 프레임 잠재 점프 페널티 가중치입니다."
+    },
+    {
+      "name": "flicker_penalty",
+      "type": "f64",
+      "default": "0.2",
+      "desc_en": "Penalty weight on 2nd-order frame acceleration (flicker).",
+      "desc_ko": "2차 프레임 가속도(깜빡임) 페널티 가중치입니다."
+    },
+    {
+      "name": "early_chunk_weight",
+      "type": "f32",
+      "default": "1.25",
+      "desc_en": "Weight multiplier on early causal chunks setting global scene motion.",
+      "desc_ko": "전역 장면/모션을 결정하는 초기 인과 청크 가중치입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `video_grpo/loss`, `video_grpo/kl`, `video_grpo/clip_fraction`, `video_grpo/raw_reward_mean`, `video_grpo/temporal_penalty_mean`, `video_grpo/mean_frames`, `video_grpo/mean_chunks`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `video_grpo/loss`, `video_grpo/kl`, `video_grpo/clip_fraction`, `video_grpo/raw_reward_mean`, `video_grpo/temporal_penalty_mean`, `video_grpo/mean_frames`, `video_grpo/mean_chunks`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "Non-`Video` payload, `group_size == 0`, or `ppo_epochs == 0`.",
+      "when_ko": "`Video` 페이로드가 아니거나 `group_size`/`ppo_epochs`가 0일 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `prompts` or rollout.",
+      "when_ko": "`prompts` 또는 롤아웃이 비어 있을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Computes `temp_pen = video_temporal_consistency_loss(&vid.frame_latents, temporal_smoothness_penalty, flicker_penalty)` per video, shapes `r_shaped = raw_score - temp_pen`, normalizes advantages per group, and applies `ddpo_flow_grpo_loss` over chunk log-probs.",
+    "ko": "각 비디오에 대해 `video_temporal_consistency_loss`로 `temp_pen`을 계산하고 `r_shaped = raw_score - temp_pen`으로 보상을 보정한 뒤 그룹 어드밴티지를 구해 청크 로그확률에 `ddpo_flow_grpo_loss`를 적용합니다."
+  },
+  "formula": "r_{\\text{eff}} = r_{\\text{raw}} - w_s \\frac{1}{T-1}\\sum_t \\Vert f_{t+1} - f_t \\Vert_2^2 - w_f \\frac{1}{T-2}\\sum_t \\Vert f_{t+2} - 2 f_{t+1} + f_t \\Vert_2^2",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = VideoGrpoTrainer::new(VideoGrpoConfig::default(), policy, rollout, reward)?;\nlet s = trainer.train_step(&prompts)?;",
+    "py": "trainer = synop.rl.VideoGrpoTrainer(policy, rollout, reward_fn, temporal_smoothness_penalty=0.1, flicker_penalty=0.2)",
+    "ts": "using trainer = new VideoGrpoTrainer(callbacks, { temporalSmoothnessPenalty: 0.1, flickerPenalty: 0.2, earlyChunkWeight: 1.25 });",
+    "c99": "synop_rl_video_grpo_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{VideoGrpoConfig, VideoGrpoTrainer};\n\nlet cfg = VideoGrpoConfig { temporal_smoothness_penalty: 0.1, flicker_penalty: 0.2, early_chunk_weight: 1.25, ..Default::default() };\nlet mut trainer = VideoGrpoTrainer::new(cfg, policy, rollout, reward)?;\nlet summary = trainer.train_step(&prompts)?;",
+    "py": "from synop import rl\n\ntrainer = rl.VideoGrpoTrainer(policy, rollout, reward_fn=vqa_scorer, flicker_penalty=0.25)\nsummary = trainer.step(prompts)"
+  },
+  "compare": {
+    "bad_title_en": "Scoring video clips with frame-only image reward",
+    "bad_title_ko": "프레임 단위 이미지 보상만으로 비디오 채점",
+    "good_title_en": "Shaped reward with 1st-order + 2nd-order flicker penalties",
+    "good_title_ko": "1차 평활도 + 2차 깜빡임 페널티 보상 셰이핑",
+    "bad_code": "VideoGrpoConfig { temporal_smoothness_penalty: 0.0, flicker_penalty: 0.0, ..Default::default() }",
+    "good_code": "VideoGrpoConfig { temporal_smoothness_penalty: 0.1, flicker_penalty: 0.2, early_chunk_weight: 1.25, ..Default::default() }"
+  },
+  "related": [
+    "flow-grpo-trainer",
+    "self-forcing-video-trainer",
+    "grpo-trainer",
+    "diffusion-dpo-trainer"
+  ]
+}

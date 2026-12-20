@@ -1,0 +1,117 @@
+{
+  "slug": "kl-divergence-losses",
+  "category": "rl-framework",
+  "order": 8,
+  "group_en": "1. Training Framework & Replay Buffers",
+  "group_ko": "1. 학습 프레임워크 및 리플레이 버퍼",
+  "name": "kl_divergence / grpo_loss / opd_divergence_loss",
+  "kind": "function",
+  "module": "synop_framework::rl::losses",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "trl policy & KL losses",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Pure analytical loss and gradient kernels with `[-20, 20]` log-ratio clamping: `kl_divergence` (`K1`/`K2`/`K3`), `ppo_clip_loss`, `grpo_loss`, `opd_divergence_loss`, and `opd_hybrid_advantage`.",
+    "ko": "`[-20, 20]` 로그비 클램핑을 적용한 순수 해석적 손실·그래디언트 커널: `kl_divergence`(`K1`/`K2`/`K3`), `ppo_clip_loss`, `grpo_loss`, `opd_divergence_loss`, `opd_hybrid_advantage`입니다."
+  },
+  "why": {
+    "en": "Computes exact `dL / d(log_prob)` signals in Rust using scalar sampled log-probs, eliminating full-vocabulary logits across RPC while preventing `exp()` overflow and negative KL drift.",
+    "ko": "스칼라 샘플링 로그확률만으로 Rust 내부에서 정확한 `dL / d(log_prob)`를 계산해 RPC 구간의 전체 어휘 로짓 전송을 제거하고, `exp()` 오버플로우와 음수 KL 발산을 방지합니다."
+  },
+  "signature": "pub fn kl_divergence(log_pi: f64, log_ref: f64, kind: KlEstimator) -> f64\npub fn grpo_loss(new_log_probs: &[f32], old_log_probs: &[f32], ref_log_probs: Option<&[f32]>, advantages: &[f32], clip_low: f64, clip_high: f64, kl_beta: f64, kl_kind: KlEstimator) -> FrameworkResult<PolicyLossOutput>\npub fn opd_divergence_loss(student_log_probs: &[f32], teacher_log_probs: &[f32], weights: Option<&[f32]>, kind: OpdDivergenceKind) -> FrameworkResult<OpdLossOutput>\npub fn opd_hybrid_advantage(student_log_probs: &[f32], teacher_log_probs: &[f32], rl_advantage: f32, rl_weight: f64, opd_weight: f64) -> FrameworkResult<Vec<f32>>",
+  "params": [
+    {
+      "name": "new_log_probs",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Current policy per-token log-probs.",
+      "desc_ko": "현재 정책의 토큰별 로그확률입니다."
+    },
+    {
+      "name": "old_log_probs",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Behavior policy rollout log-probs.",
+      "desc_ko": "롤아웃 시점 행동 정책의 로그확률입니다."
+    },
+    {
+      "name": "ref_log_probs",
+      "type": "Option<&[f32]>",
+      "default": "None",
+      "desc_en": "Optional frozen reference policy log-probs for KL penalty.",
+      "desc_ko": "KL 페널티용 선택적 동결 기준 정책 로그확률입니다."
+    },
+    {
+      "name": "clip_low / clip_high",
+      "type": "f64",
+      "default": "0.2 / 0.2",
+      "desc_en": "Asymmetric PPO/DAPO clip bounds `[1 - clip_low, 1 + clip_high]`.",
+      "desc_ko": "비대칭 PPO/DAPO 클리핑 범위 `[1 - clip_low, 1 + clip_high]`입니다."
+    },
+    {
+      "name": "kl_kind",
+      "type": "KlEstimator",
+      "default": "K3",
+      "desc_en": "Schulman estimator: `K1`, `K2`, or non-negative low-variance `K3`.",
+      "desc_ko": "Schulman 추정기: `K1`, `K2`, 비음수 저분산 `K3`입니다."
+    },
+    {
+      "name": "kind (OPD)",
+      "type": "OpdDivergenceKind",
+      "default": "ReverseKl",
+      "desc_en": "`ReverseKl`, `ForwardKl`, `GeneralizedJsd { beta }`, or `SkewKl { alpha }`.",
+      "desc_ko": "`ReverseKl`, `ForwardKl`, `GeneralizedJsd { beta }`, `SkewKl { alpha }` 중 하나입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<PolicyLossOutput> / FrameworkResult<OpdLossOutput>",
+    "desc_en": "Returns loss scalars, `clip_fraction`, `approx_kl` / `mean_log_ratio`, and exact analytical `log_prob_grads` / `student_log_prob_grads`.",
+    "desc_ko": "손실 스칼라, `clip_fraction`, `approx_kl`/`mean_log_ratio` 및 정확한 해석적 그래디언트 `log_prob_grads`/`student_log_prob_grads`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `new_log_probs` or `student_log_probs`.",
+      "when_ko": "입력 로그확률 슬라이스가 비어 있을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "Mismatched lengths across policy, old, ref, teacher, or weight slices.",
+      "when_ko": "정책·이전·기준·교사·가중치 슬라이스 길이가 다를 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::NumericalError",
+      "when_en": "Non-finite inputs or validated outputs.",
+      "when_ko": "입력 또는 출력 검증에서 비유한 값이 감지되면 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`clamped_exp(x)` restricts exponents to `[-20.0, 20.0]` in `f64`. `grpo_loss` delegates to `ppo_clip_loss` with `entropy_coef = 0.0`. `opd_hybrid_advantage` clamps `log_t - log_s` to `[-10.0, 10.0]` before forming `rl_weight * A_rl + opd_weight * (log_t - log_s)`. In `GeneralizedJsd` and `SkewKl`, mixture log-probs use the log-sum-exp trick.",
+    "ko": "`clamped_exp(x)`는 `f64` 지수 입력을 `[-20.0, 20.0]`으로 제한합니다. `grpo_loss`는 `entropy_coef = 0.0`으로 `ppo_clip_loss`에 위임합니다. `opd_hybrid_advantage`는 `log_t - log_s`를 `[-10.0, 10.0]`으로 클램프한 뒤 결합 어드밴티지를 계산합니다. `GeneralizedJsd`와 `SkewKl`은 log-sum-exp 트릭을 사용합니다."
+  },
+  "formula": "\\widehat{D}_{\\text{KL}}^{\\text{K3}} = \\exp\\!\\big(\\mathrm{clamp}(\\ell_{\\text{ref}} - \\ell_{\\pi}, -20, 20)\\big) - (\\ell_{\\text{ref}} - \\ell_{\\pi}) - 1 \\ge 0",
+  "diagram": "",
+  "calls": {
+    "rs": "let kl = kl_divergence(-0.5, -0.8, KlEstimator::K3);\nlet out = grpo_loss(&new_lp, &old_lp, Some(&ref_lp), &adv, 0.2, 0.28, 0.01, KlEstimator::K3)?;",
+    "py": "kl = synop.rl.kl_divergence(-0.5, -0.8, kind='k3')\nout = synop.rl.opd_divergence_loss(s_lp, t_lp, kind='reverse_kl')",
+    "c99": "synop_rl_kl_divergence(-0.5, -0.8, 2, &kl);\nsynop_rl_grpo_loss_ex(...);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{grpo_loss, opd_divergence_loss, KlEstimator, OpdDivergenceKind};\n\nlet out = grpo_loss(&[-0.4, -0.6], &[-0.5, -0.5], Some(&[-0.45, -0.55]), &[1.0, 1.0], 0.2, 0.28, 0.01, KlEstimator::K3)?;\nlet opd = opd_divergence_loss(&[-0.8, -0.3], &[-0.5, -0.4], None, OpdDivergenceKind::ReverseKl)?;\nassert!(opd.loss >= 0.0);",
+    "py": "from synop.rl import grpo_loss, opd_divergence_loss\n\ng = grpo_loss([-0.4, -0.6], [-0.5, -0.5], [1.0, 1.0], ref_log_probs=[-0.45, -0.55], clip_low=0.2, clip_high=0.28, kl_beta=0.01)\no = opd_divergence_loss([-0.8, -0.3], [-0.5, -0.4], kind='jsd', beta=0.5)"
+  },
+  "compare": {
+    "bad_title_en": "Unclamped exp(log_ref - log_pi) overflowing to Inf",
+    "bad_title_ko": "클램핑 없는 exp(log_ref - log_pi) 오버플로우",
+    "good_title_en": "[-20, 20] clamped non-negative Schulman K3",
+    "good_title_ko": "[-20, 20] 클램핑 비음수 Schulman K3",
+    "bad_code": "kl = math.exp(log_ref - log_pi) - (log_ref - log_pi) - 1  # overflows",
+    "good_code": "kl = kl_divergence(log_pi, log_ref, KlEstimator::K3)  // clamped, >= 0"
+  },
+  "related": [
+    "advantage-estimators",
+    "grpo-trainer",
+    "ppo-trainer",
+    "opd-trainer"
+  ]
+}

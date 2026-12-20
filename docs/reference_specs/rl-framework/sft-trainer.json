@@ -1,0 +1,85 @@
+{
+  "slug": "sft-trainer",
+  "category": "rl-framework",
+  "order": 12,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "SftTrainer / SftConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::llm",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "trl.SFTTrainer",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Supervised Fine-Tuning trainer using completion-only masked cross-entropy (`sft_masked_ce_loss`), perplexity tracking, callbacks, and optional periodic `CheckpointPort` saves.",
+    "ko": "응답 영역 마스킹 교차 엔트로피(`sft_masked_ce_loss`), 퍼플렉서티 추적, 콜백, 선택적 주기 `CheckpointPort` 저장을 지원하는 지도 미세조정(SFT) 학습기입니다."
+  },
+  "why": {
+    "en": "Serves as the cold-start stage before RLVR or DPO, zeroing gradients on prompt tokens when `completion_only = true` so capacity focuses solely on assistant completions.",
+    "ko": "RLVR 또는 DPO 이전 콜드스타트 단계로 쓰이며, `completion_only = true`일 때 프롬프트 토큰 그래디언트를 0으로 만들어 응답 생성에 집중시킵니다."
+  },
+  "signature": "pub struct SftConfig { pub train: TrainConfig, pub completion_only: bool }\npub fn SftTrainer::train_step(&mut self, batch: &[SftSample]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "train",
+      "type": "TrainConfig",
+      "default": "TrainConfig::default()",
+      "desc_en": "Shared LR, gradient clipping, seed, and `checkpoint_every`.",
+      "desc_ko": "공통 학습률·클리핑·시드·체크포인트 주기 설정입니다."
+    },
+    {
+      "name": "completion_only",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "Applies `sample.loss_mask` to zero prompt token loss/gradients; `false` trains all tokens.",
+      "desc_ko": "`sample.loss_mask`로 프롬프트 손실/그래디언트를 마스킹합니다(`false`면 전체 토큰 학습)."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `sft/loss`, `sft/perplexity` (`exp(min(loss, 20))`), `sft/active_tokens`, `train/grad_norm`, and optional `train/stop_requested`.",
+    "desc_ko": "반환 지표: `sft/loss`, `sft/perplexity`(`exp(min(loss, 20))`), `sft/active_tokens`, `train/grad_norm` 및 선택적 `train/stop_requested`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `batch` or 0 `true` entries in `loss_mask`.",
+      "when_ko": "`batch`가 비었거나 `loss_mask`에 `true`가 0개일 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::ShapeMismatch",
+      "when_en": "`log_probs` count or mask length mismatch.",
+      "when_ko": "로그확률 개수 또는 마스크 길이가 다를 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Normalizes per-sample CE gradients by `1 / active_tokens`, then averages gradients across the batch (`1 / batch.len()`). Automatically saves checkpoint tags formatted as `sft_step_{step}` when `checkpoint_every` fires.",
+    "ko": "샘플별 CE 그래디언트를 `1 / active_tokens`로 정규화한 뒤 배치 크기(`1 / batch.len()`)로 평균합니다. `checkpoint_every` 도달 시 `sft_step_{step}` 태그로 체크포인트를 자동 저장합니다."
+  },
+  "formula": "\\mathcal{L}_{\\text{SFT}}(\\theta) = -\\frac{1}{\\sum_t m_t} \\sum_{t=1}^{T} m_t \\log \\pi_\\theta(y_t \\mid x, y_{<t})",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = SftTrainer::new(SftConfig::default(), policy)?;\nlet s = trainer.train_step(&batch)?;",
+    "py": "trainer = synop.rl.SftTrainer(policy, completion_only=True, learning_rate=1e-4)\ns = trainer.step(batch)",
+    "ts": "using trainer = new SftTrainer(callbacks, { completionOnly: true, learningRate: 1e-4 });\nconst s = trainer.step(batch);",
+    "c99": "synop_rl_sft_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{SftConfig, SftTrainer};\n\nlet mut trainer = SftTrainer::new(SftConfig { completion_only: true, ..Default::default() }, policy)?.with_checkpoint_port(store);\nlet summary = trainer.train_step(&sft_batch)?;",
+    "py": "from synop import rl\n\ntrainer = rl.SftTrainer(policy, completion_only=True)\nsummary = trainer.step([{'input_ids': [1, 2], 'target_ids': [2, 3], 'loss_mask': [False, True]}])"
+  },
+  "compare": {
+    "bad_title_en": "Computing CE loss on boilerplate system prompts",
+    "bad_title_ko": "고정 시스템 프롬프트까지 CE 손실에 포함",
+    "good_title_en": "Completion-only masking via loss_mask",
+    "good_title_ko": "loss_mask 기반 응답 전용 마스킹",
+    "bad_code": "SftConfig { completion_only: false, ..Default::default() }",
+    "good_code": "SftConfig { completion_only: true, ..Default::default() }"
+  },
+  "related": [
+    "train-config",
+    "checkpoint-store",
+    "dpo-trainer",
+    "grpo-trainer"
+  ]
+}

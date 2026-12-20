@@ -1,0 +1,120 @@
+{
+  "slug": "ppo-trainer",
+  "category": "rl-framework",
+  "order": 10,
+  "group_en": "2. All 20 Live Universal RL Trainers",
+  "group_ko": "2. 20종 라이브 범용 RL 학습기",
+  "name": "PpoTrainer / PpoConfig",
+  "kind": "struct",
+  "module": "synop_framework::rl::trainers::llm",
+  "safety": "#![forbid(unsafe_code)] · NumericFirewall",
+  "pytorch_equiv": "trl.PPOTrainer",
+  "guide_slug": "05-universal-rl-and-post-training",
+  "summary": {
+    "en": "Token-level PPO-RLHF actor-critic trainer combining per-token KL reward shaping, `GaeEstimator` (`gamma`, `gae_lambda`), clipped policy surrogate, value regression, and entropy bonus.",
+    "ko": "토큰별 KL 보상 셰이핑, `GaeEstimator`(`gamma`, `gae_lambda`), 클리핑 정책 서러게이트, 가치 회귀, 엔트로피 보너스를 결합한 PPO-RLHF 액터-크리틱 학습기입니다."
+  },
+  "why": {
+    "en": "Use when a learned neural reward model or dense credit assignment over tokens benefits from a separate value head `V(s_t)` instead of group-relative sequence baselines.",
+    "ko": "그룹 상대 시퀀스 베이스라인 대신 별도 가치 헤드 `V(s_t)`를 통한 밀집 신용 할당이 필요한 RLHF 학습에 적합합니다."
+  },
+  "signature": "pub struct PpoConfig { pub train: TrainConfig, pub ppo_epochs: usize, pub gamma: f64, pub gae_lambda: f64, pub clip_range: f64, pub vf_coef: f64, pub entropy_coef: f64, pub kl_coef: f64, pub kl_estimator: KlEstimator }\npub fn PpoTrainer::train_step(&mut self, prompts: &[RolloutPrompt]) -> FrameworkResult<StepSummary>",
+  "params": [
+    {
+      "name": "ppo_epochs",
+      "type": "usize",
+      "default": "2",
+      "desc_en": "Actor-critic update epochs per rollout batch.",
+      "desc_ko": "롤아웃 배치당 액터-크리틱 갱신 에포크 수입니다."
+    },
+    {
+      "name": "gamma",
+      "type": "f64",
+      "default": "1.0",
+      "desc_en": "Per-token discount factor.",
+      "desc_ko": "토큰별 감쇠율입니다."
+    },
+    {
+      "name": "gae_lambda",
+      "type": "f64",
+      "default": "0.95",
+      "desc_en": "GAE variance-bias trade-off parameter.",
+      "desc_ko": "GAE 분산-편향 조절 계수입니다."
+    },
+    {
+      "name": "clip_range",
+      "type": "f64",
+      "default": "0.2",
+      "desc_en": "Symmetric policy ratio clip `epsilon`.",
+      "desc_ko": "대칭 정책 비율 클리핑 `epsilon`입니다."
+    },
+    {
+      "name": "vf_coef",
+      "type": "f64",
+      "default": "0.5",
+      "desc_en": "MSE value loss weighting coefficient.",
+      "desc_ko": "가치 함수 MSE 손실 가중치입니다."
+    },
+    {
+      "name": "entropy_coef",
+      "type": "f64",
+      "default": "0.01",
+      "desc_en": "Sample Monte-Carlo entropy bonus weight.",
+      "desc_ko": "샘플 엔트로피 보너스 가중치입니다."
+    },
+    {
+      "name": "kl_coef",
+      "type": "f64",
+      "default": "0.05",
+      "desc_en": "Per-token KL penalty subtracted from token rewards before GAE.",
+      "desc_ko": "GAE 전 토큰 보상에서 차감하는 KL 페널티 계수입니다."
+    }
+  ],
+  "returns": {
+    "type": "FrameworkResult<StepSummary>",
+    "desc_en": "Emits metrics: `ppo/loss`, `ppo/value_loss`, `ppo/clip_fraction`, `ppo/reward_mean`, `train/grad_norm`.",
+    "desc_ko": "반환 지표: `ppo/loss`, `ppo/value_loss`, `ppo/clip_fraction`, `ppo/reward_mean`, `train/grad_norm`입니다."
+  },
+  "errors": [
+    {
+      "code": "FrameworkError::InvalidConfig",
+      "when_en": "Rollout returned non-`TokenRollout` samples or invalid `TrainConfig`.",
+      "when_ko": "롤아웃이 `TokenRollout`이 아니거나 `TrainConfig`가 유효하지 않을 때 반환됩니다."
+    },
+    {
+      "code": "FrameworkError::EmptyBatch",
+      "when_en": "Empty `prompts` slice.",
+      "when_ko": "`prompts`가 비어 있을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Generates 1 completion per prompt (`rollout.generate(prompts, 1)`), shapes `token_rewards[t] = -kl_coef * KL(old, ref)` with terminal reward added at `t_len - 1`, computes normalized `GaeOutput`, and runs `ppo_epochs` updates calling `ppo_clip_loss` plus MSE value loss on `policy.compute_values`.",
+    "ko": "프롬프트당 1개 응답을 생성(`rollout.generate(prompts, 1)`)하고 `token_rewards[t] = -kl_coef * KL(old, ref)`에 마지막 토큰 보상을 더한 뒤 정규화된 `GaeOutput`을 계산합니다. 이후 `ppo_epochs`회 `ppo_clip_loss`와 가치 MSE 손실로 갱신합니다."
+  },
+  "formula": "\\mathcal{L}_{\\text{PPO}} = \\mathcal{L}_{\\text{clip}} + c_v \\frac{1}{T}\\sum_t (V_\\theta(s_t) - R_t)^2 - c_e \\mathcal{H}(\\pi_\\theta), \\qquad r_t^{\\text{shaped}} = r_t - \\beta_{\\text{KL}} \\widehat{D}_{\\text{KL}}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut trainer = PpoTrainer::new(PpoConfig::default(), policy, rollout, reward)?;\nlet s = trainer.train_step(&prompts)?;",
+    "py": "trainer = synop.rl.PpoTrainer(policy, rollout, reward_fn, ppo_epochs=2, gamma=1.0, gae_lambda=0.95, kl_coef=0.05)",
+    "ts": "using trainer = new PpoTrainer(callbacks, { ppoEpochs: 2, gamma: 1.0, gaeLambda: 0.95, klCoef: 0.05 });",
+    "c99": "synop_rl_ppo_trainer_new(&cfg, ..., &h);"
+  },
+  "examples": {
+    "rs": "use synop_framework::rl::{PpoConfig, PpoTrainer};\n\nlet mut trainer = PpoTrainer::new(PpoConfig { vf_coef: 0.5, kl_coef: 0.05, ..Default::default() }, policy, rollout, reward)?.with_ref_policy(ref_pol);\nlet summary = trainer.train_step(&prompts)?;",
+    "py": "from synop import rl\n\ntrainer = rl.PpoTrainer(policy, rollout, reward_fn=rm, use_cached_ref=True, vf_coef=0.5, kl_coef=0.05)\nsummary = trainer.step([{'prompt_id': 1, 'token_ids': [1, 2, 3]}])"
+  },
+  "compare": {
+    "bad_title_en": "Skipping per-token KL shaping with a proxy RM",
+    "bad_title_ko": "프록시 RM 사용 시 토큰별 KL 셰이핑 생략",
+    "good_title_en": "Per-token KL penalty fed into GAE + critic loss",
+    "good_title_ko": "GAE 전 토큰별 KL 페널티와 크리틱 손실 결합",
+    "bad_code": "PpoConfig { kl_coef: 0.0, ppo_epochs: 8, ..Default::default() }",
+    "good_code": "PpoConfig { kl_coef: 0.05, ppo_epochs: 2, kl_estimator: KlEstimator::K3, ..Default::default() }"
+  },
+  "related": [
+    "grpo-trainer",
+    "advantage-estimators",
+    "kl-divergence-losses",
+    "env-ppo-trainer"
+  ]
+}

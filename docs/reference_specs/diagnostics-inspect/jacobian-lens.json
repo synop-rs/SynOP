@@ -1,0 +1,114 @@
+{
+  "slug": "jacobian-lens",
+  "category": "diagnostics-inspect",
+  "order": 8,
+  "group_en": "2. 5 Core Deep Diagnostic Tools",
+  "group_ko": "2. 5대 심층 진단 도구",
+  "name": "JacobianLens / JacobianLensConfig / JacobianSpectrumReport",
+  "kind": "struct",
+  "module": "synop_inspect::jacobian_lens",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.autograd.functional.jacobian + svdvals",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Exact cyclic-Jacobi Gram SVD and matrix-free randomized spectral analyzer (Hutchinson Rademacher Frobenius norm + MGS2 subspace iteration with Rayleigh-Ritz) for Jacobian conditioning, `chi_1` gain, stable/effective rank, and L2 sensitivity maps.",
+    "ko": "정확한 순환 Jacobi 그람 SVD와 행렬 없는 확률적 스펙트럼 분석(Rademacher Hutchinson 프로베니우스 노름 + MGS2 부분공간 반복 및 Rayleigh-Ritz)을 결합해 조건수·`chi_1` 이득·안정/유효 랭크·L2 민감도 맵을 산출합니다."
+  },
+  "why": {
+    "en": "Materializing a dense Jacobian for large layers requires `O(out_dim * in_dim)` memory and is impractical for diagnostics. `JacobianLens` uses exact Gram SVD when small (`in_dim.min(out_dim) <= 32` in auto mode) and switches cleanly to matrix-free JVP/VJP iteration in `O(k * (m + n))` memory for large layers.",
+    "ko": "대형 레이어의 Jacobian을 밀집 행렬로 펼치면 `O(out_dim * in_dim)` 메모리가 필요합니다. `JacobianLens`는 소형 레이어(`min(in_dim, out_dim) <= 32`)에서 정확한 그람 SVD를 사용하고, 대형 레이어에서는 `O(k * (m + n))` 메모리의 행렬 없는 JVP/VJP 반복으로 자동 전환합니다."
+  },
+  "signature": "pub fn JacobianLens::new(config: JacobianLensConfig) -> InspectResult<Self>\npub fn analyze_exact_matrix(jac_row_major: &[f64], out_dim: usize, in_dim: usize) -> InspectResult<JacobianSpectrumReport>\npub fn analyze_exact_from_jvp<F>(in_dim: usize, out_dim: usize, jvp_fn: F) -> InspectResult<JacobianSpectrumReport>\npub fn analyze_matrix_free<FJ, FV>(&self, in_dim: usize, out_dim: usize, jvp_fn: FJ, vjp_fn: FV) -> InspectResult<JacobianSpectrumReport>\npub fn analyze_dynamical_isometry(&self, layers: &[LayerJacobianSpec<'_>]) -> InspectResult<DynamicalIsometryProfile>\npub fn sensitivity_from_matrix(jac_row_major: &[f64], out_dim: usize, in_dim: usize, top_k: usize) -> InspectResult<SensitivityMap>",
+  "params": [
+    {
+      "name": "power_iters",
+      "type": "usize",
+      "default": "32",
+      "desc_en": "Subspace iteration steps on `J^T J` for matrix-free spectral estimation.",
+      "desc_ko": "행렬 없는 스펙트럼 추정을 위한 `J^T J` 부분공간 반복 횟수입니다."
+    },
+    {
+      "name": "top_k",
+      "type": "usize",
+      "default": "8",
+      "desc_en": "Number of leading singular values extracted (oversampled internally by `+2`).",
+      "desc_ko": "추출할 상위 특이값 개수입니다(내부적으로 `+2` 오버샘플링)."
+    },
+    {
+      "name": "hutchinson_probes",
+      "type": "usize",
+      "default": "32",
+      "desc_en": "Deterministic `PhiloxRng` Rademacher (`+/-1`) probes used to estimate `||J||_F^2`.",
+      "desc_ko": "`||J||_F^2` 추정에 사용할 결정론적 `PhiloxRng` Rademacher(`+/-1`) 프로브 개수입니다."
+    },
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "0x51A0_7AC0",
+      "desc_en": "Root seed for `PhiloxRng::from_seed(seed, RngDomain::SKETCH_LINALG)`.",
+      "desc_ko": "`PhiloxRng::from_seed(seed, RngDomain::SKETCH_LINALG)`에 전달하는 루트 시드입니다."
+    },
+    {
+      "name": "vanishing / exploding / ill_conditioned_threshold",
+      "type": "f64",
+      "default": "1e-3 / 1e2 / 1e4",
+      "desc_en": "Thresholds driving `append_findings` and `JacobianLayerSummary` anomaly flags.",
+      "desc_ko": "`append_findings` 및 `JacobianLayerSummary` 이상 플래그를 판정하는 임계값입니다."
+    },
+    {
+      "name": "rank_collapse_ratio",
+      "type": "f64",
+      "default": "0.15",
+      "desc_en": "Minimum healthy ratio of `stable_rank / min(in_dim, out_dim)` in `(0, 1]`.",
+      "desc_ko": "`stable_rank / min(in_dim, out_dim)` 비율의 정상 하한(`(0, 1]`)입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<JacobianSpectrumReport>",
+    "desc_en": "Includes descending `singular_values`, `sigma_max`, `sigma_min`, `condition_number`, `frobenius_norm_sq`, `frobenius_norm`, `mean_squared_gain_chi1`, `stable_rank`, `effective_rank`, and `is_exact`.",
+    "desc_ko": "내림차순 `singular_values`, `sigma_max`, `sigma_min`, `condition_number`, `frobenius_norm_sq`, `frobenius_norm`, `mean_squared_gain_chi1`, `stable_rank`, `effective_rank`, `is_exact`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "Zero dimensions, non-finite Jacobian entries, Frobenius overflow, or invalid config thresholds (`power_iters == 0`, `rank_collapse_ratio` outside `(0, 1]`).",
+      "when_ko": "0 차원, 비유한 Jacobian 원소, 프로베니우스 오버플로, 유효하지 않은 설정(`power_iters == 0`, `rank_collapse_ratio` 범위 이탈) 시 반환됩니다."
+    },
+    {
+      "code": "InspectError::InvalidArgumentDetail",
+      "when_en": "Slice length mismatch against `out_dim * in_dim`, or callback vector output length mismatch.",
+      "when_ko": "슬라이스 길이가 `out_dim * in_dim`과 다르거나 콜백 출력 길이가 일치하지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Exact SVD scales the matrix by `1 / max_abs` prior to forming the smaller Gram matrix (`J^T J` if `in_dim <= out_dim`, else `J J^T`) to prevent overflow/underflow, then runs up to `JACOBI_MAX_SWEEPS = 128` sweeps. Matrix-free mode forks `PhiloxRng` into independent Hutchinson and subspace streams, runs two-pass Modified Gram-Schmidt (`orthonormalize_mgs2`), and projects onto `H = Y^T Y` for Rayleigh-Ritz extraction.",
+    "ko": "정확 SVD는 오버플로·언더플로 방지를 위해 더 작은 그람 행렬(`in_dim <= out_dim`이면 `J^T J`, 아니면 `J J^T`) 형성 전 `1 / max_abs`로 정규화한 뒤 최대 `128`회 순환 Jacobi 스윕을 수행합니다. 행렬 없는 모드는 Hutchinson·부분공간 난수 스트림을 분기하고 2패스 MGS 직교화 및 Rayleigh-Ritz 투영을 수행합니다."
+  },
+  "formula": "\\begin{aligned} \\widehat{\\|J\\|_F^2} &= \\frac{1}{P}\\sum_{p=1}^{P} \\|J z_p\\|_2^2,\\; z_p \\in \\{\\pm 1\\}^n, \\\\ \\chi_1 &= \\frac{\\|J\\|_F^2}{n}, \\quad \\mathrm{srank} = \\frac{\\|J\\|_F^2}{\\sigma_{\\max}^2}, \\quad \\mathrm{erank} = \\exp\\!\\left(-\\sum_i p_i \\ln p_i\\right),\\; p_i = \\frac{\\sigma_i^2}{\\sum_j \\sigma_j^2} \\end{aligned}",
+  "diagram": "",
+  "calls": {
+    "rs": "let lens = JacobianLens::default();\nlet spec = lens.analyze_matrix_free(in_d, out_d, jvp, vjp)?;",
+    "py": "lens = synop.inspect.JacobianLens()\nspec = lens.analyze_exact_matrix(jac, out_d, in_d)",
+    "ts": "const lens = new JacobianLens();\nconst spec = lens.analyzeMatrixFree(inD, outD, jvp, vjp);",
+    "c99": "synop_diag_jacobian_exact_matrix(jac, out_d, in_d, &info, svs, cap, &sv_len);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{JacobianLens, JacobianLensConfig};\n\nlet lens = JacobianLens::new(JacobianLensConfig::default())?;\nlet jac = [3.0_f64, 0.0, 0.0, 0.5]; // 2x2 diagonal Jacobian\nlet spec = JacobianLens::analyze_exact_matrix(&jac, 2, 2)?;\nassert!((spec.sigma_max - 3.0).abs() < 1e-12);\nassert!((spec.condition_number - 6.0).abs() < 1e-12);\nlet sens = JacobianLens::sensitivity_from_matrix(&jac, 2, 2, 1)?;\nassert_eq!(sens.top_influential_inputs[0].0, 0);",
+    "ts": "import { JacobianLens } from \"synop\";\n\nconst spec = JacobianLens.analyzeExactMatrix([3, 0, 0, 0.5], 2, 2);\nconsole.log(spec.sigmaMax, spec.conditionNumber, spec.effectiveRank);"
+  },
+  "compare": {
+    "bad_title_en": "Materializing full Jacobian for wide layers",
+    "bad_title_ko": "고차원 레이어의 전체 Jacobian 밀집 행렬화",
+    "good_title_en": "Matrix-free JacobianLens via JVP/VJP",
+    "good_title_ko": "JVP/VJP 기반 행렬 없는 JacobianLens",
+    "bad_code": "let J = build_dense_jacobian(4096, 4096); // 128 MB per layer in f64",
+    "good_code": "let spec = lens.analyze_matrix_free(4096, 4096, jvp, vjp)?; // O(k*(m+n))"
+  },
+  "related": [
+    "dynamical-isometry",
+    "gradient-checker",
+    "diagnostics-suite",
+    "inspect-report",
+    "c99-diagnostics-ffi"
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "slug": "diagnostics-suite",
+  "category": "diagnostics-inspect",
+  "order": 2,
+  "group_en": "1. Session Hooks & Core Suite",
+  "group_ko": "1. 세션 훅 및 코어 진단 스위트",
+  "name": "DiagnosticsSuite / DiagnosticsSnapshot",
+  "kind": "struct",
+  "module": "synop_inspect::diagnostics",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.utils.tensorboard + custom hooks",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Stateful training diagnostics orchestrator combining `NormChecker`, `JacobianLayerSummary` records, `GradCheckSummary` results, and bounded snapshot history with zero-dependency RFC 8259 JSON, Markdown, and interactive SVG HTML5 export.",
+    "ko": "`NormChecker`, `JacobianLayerSummary`, `GradCheckSummary` 결과를 단일 스냅샷 이력으로 통합하고 외부 의존성 없이 RFC 8259 JSON, Markdown, 인터랙티브 SVG HTML5로 내보내는 상태 기반 진단 오케스트레이터입니다."
+  },
+  "why": {
+    "en": "Correlating weight/gradient norm spikes, exploding Jacobians, and failing gradchecks across separate scripts loses step alignment. `DiagnosticsSuite::run_step` aggregates all signals for a single step into an immutable `DiagnosticsSnapshot` and synthesizes findings automatically.",
+    "ko": "노름 스파이크, 발산하는 Jacobian, 실패한 GradCheck를 별도 스크립트로 흩어 수집하면 스텝 정합성이 깨집니다. `DiagnosticsSuite::run_step`은 한 스텝의 모든 지표를 불변 `DiagnosticsSnapshot`으로 묶고 진단 항목을 자동 합성합니다."
+  },
+  "signature": "pub fn DiagnosticsSuite::new(model_name: impl Into<String>, norm_config: NormCheckerConfig) -> InspectResult<Self>\npub fn DiagnosticsSuite::with_defaults(model_name: impl Into<String>) -> Self\npub fn run_step(&mut self, step: u64, layers: &[LayerNormInput<'_>], grad_clip_threshold: Option<f64>, jacobian_layers: Vec<JacobianLayerSummary>, grad_checks: Vec<GradCheckSummary>, extra_findings: Vec<DiagnosticFinding>) -> InspectResult<DiagnosticsSnapshot>\npub fn export_latest_json(&self) -> InspectResult<String>\npub fn export_latest_markdown(&self) -> InspectResult<String>\npub fn export_latest_html(&self) -> InspectResult<String>",
+  "params": [
+    {
+      "name": "model_name",
+      "type": "impl Into<String>",
+      "default": "required",
+      "desc_en": "Model identifier rendered in JSON, Markdown headings, and HTML dashboard titles.",
+      "desc_ko": "JSON, Markdown 제목, HTML 대시보드 헤더에 기록되는 모델 식별자입니다."
+    },
+    {
+      "name": "norm_config",
+      "type": "NormCheckerConfig",
+      "default": "NormCheckerConfig::default()",
+      "desc_en": "Validated configuration passed to the internal `NormChecker`.",
+      "desc_ko": "내부 `NormChecker`에 전달되는 검증된 임계값 설정입니다."
+    },
+    {
+      "name": "max_history",
+      "type": "usize",
+      "default": "256 (DEFAULT_MAX_HISTORY)",
+      "desc_en": "Maximum snapshots retained in memory (clamped to `>= 1`); oldest entries are evicted first.",
+      "desc_ko": "메모리에 유지할 최대 스냅샷 수(`>= 1` 보정)이며 한도 초과 시 가장 오래된 항목부터 제거합니다."
+    },
+    {
+      "name": "layers",
+      "type": "&[LayerNormInput<'_>]",
+      "default": "required",
+      "desc_en": "Per-layer borrowed weight, gradient, activation, and update buffers. May be empty to skip norm checking.",
+      "desc_ko": "레이어별 가중치·그래디언트·활성화·업데이트 참조 버퍼입니다. 비어 있으면 노름 검사를 생략합니다."
+    },
+    {
+      "name": "grad_clip_threshold",
+      "type": "Option<f64>",
+      "default": "None",
+      "desc_en": "Optional gradient clipping threshold used to flag `grad_clip_saturation`.",
+      "desc_ko": "`grad_clip_saturation` 판정에 사용하는 선택적 그래디언트 클리핑 임계값입니다."
+    }
+  ],
+  "returns": {
+    "type": "InspectResult<DiagnosticsSnapshot> / InspectResult<String>",
+    "desc_en": "`run_step` returns the newly recorded `DiagnosticsSnapshot`. The `export_latest_*` methods return serialized JSON, Markdown, or HTML strings.",
+    "desc_ko": "`run_step`은 방금 기록된 `DiagnosticsSnapshot`을 반환하고, `export_latest_*` 메서드는 직렬화된 JSON·Markdown·HTML 문자열을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "InspectError::InvalidArgument",
+      "when_en": "`norm_config.validate()` fails in `DiagnosticsSuite::new` or `grad_clip_threshold <= 0.0` / non-finite.",
+      "when_ko": "`DiagnosticsSuite::new`에서 `norm_config.validate()`가 실패하거나 `grad_clip_threshold`가 비유한·0 이하일 때 반환됩니다."
+    },
+    {
+      "code": "InspectError::EmptyObservation",
+      "when_en": "`export_latest_json`, `export_latest_markdown`, or `export_latest_html` is called before any `run_step` snapshot exists.",
+      "when_ko": "`run_step` 기록이 없는 상태에서 `export_latest_*` 내보내기를 호출할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`run_step` runs `self.norm_checker.observe_step` when `layers` is non-empty, appends `SeverityLevel::Warn` findings for `jacobian_exploding` / `jacobian_vanishing` entries, and appends `SeverityLevel::Critical` findings for any failing `GradCheckSummary` (`gradcheck_failed`). `DiagnosticsSnapshot::to_json` encodes non-finite floats (`NaN`, `+/-Infinity`) as `null` for strict RFC 8259 validity while preserving raw non-finite element counts.",
+    "ko": "`run_step`은 `layers`가 비어 있지 않으면 `self.norm_checker.observe_step`을 실행하고, 발산·소실 Jacobian에는 `SeverityLevel::Warn`(`jacobian_exploding`/`jacobian_vanishing`), 실패한 `GradCheckSummary`에는 `SeverityLevel::Critical`(`gradcheck_failed`)을 추가합니다. `to_json`은 RFC 8259 준수를 위해 비유한 실수를 `null`로 직렬화하되 원소 단위 비유한 카운트는 보존합니다."
+  },
+  "formula": "",
+  "diagram": "flowchart TD\n  A[LayerNormInput slices] --> B[NormChecker.observe_step]\n  C[JacobianLens reports] --> D[JacobianLayerSummary]\n  E[GradientChecker reports] --> F[GradCheckSummary]\n  B --> G[DiagnosticsSuite.run_step]\n  D --> G\n  F --> G\n  G --> H[DiagnosticsSnapshot]\n  H --> I[to_json RFC 8259]\n  H --> J[to_markdown GFM]\n  H --> K[to_html Inline SVG Dashboard]",
+  "calls": {
+    "rs": "let mut suite = DiagnosticsSuite::with_defaults(\"resnet\");\nlet snap = suite.run_step(1, &layers, Some(1.0), jac, gc, vec![])?;\nlet html = suite.export_latest_html()?;",
+    "py": "suite = synop.inspect.DiagnosticsSuite(\"resnet\")\nsuite.observe_layer(\"fc1\", weights, grads=grads)\nhtml = suite.to_html()",
+    "ts": "using suite = new DiagnosticsSuite(\"resnet\");\nsuite.observeLayer(\"fc1\", weights, { grads });\nconst html = suite.toHtml();",
+    "cpp": "synop::diagnostics::DiagnosticsSuite suite(\"resnet\");",
+    "c99": "synop_diag_suite_new(\"resnet\", &handle);"
+  },
+  "examples": {
+    "rs": "use synop_inspect::{DiagnosticsSuite, LayerNormInput};\n\nlet mut suite = DiagnosticsSuite::with_defaults(\"mlp_smoke\").with_max_history(64);\nlet w = [0.1f32, -0.2, 0.3, -0.4];\nlet g = [0.01f32, -0.02, 0.01, -0.01];\nlet layers = [LayerNormInput::new(0, \"fc1\", &w).with_weight_shape(2, 2).with_grads(&g)];\nlet snap = suite.run_step(0, &layers, Some(1.0), vec![], vec![], vec![])?;\nassert!(!snap.has_critical());\nlet json = suite.export_latest_json()?;\nassert!(json.contains(\"mlp_smoke\"));",
+    "ts": "import { DiagnosticsSuite } from \"synop\";\n\nusing suite = new DiagnosticsSuite(\"mlp_smoke\");\nsuite\n  .setStep(0)\n  .setGradClipThreshold(1.0)\n  .observeLayer(\"fc1\", new Float32Array([0.1, -0.2, 0.3, -0.4]), {\n    rows: 2,\n    cols: 2,\n    grads: new Float32Array([0.01, -0.02, 0.01, -0.01]),\n  });\nconst json = suite.toJson();\nconst critical = suite.hasCritical();"
+  },
+  "compare": {
+    "bad_title_en": "Separate ad-hoc scripts writing unaligned JSON",
+    "bad_title_ko": "제각각인 스크립트로 스텝 불일치 JSON 생성",
+    "good_title_en": "Single DiagnosticsSuite step snapshot",
+    "good_title_ko": "단일 DiagnosticsSuite 스텝 스냅샷",
+    "bad_code": "println!(\"{{ \\\"grad_norm\\\": {} }}\", norm); // breaks RFC 8259 on NaN",
+    "good_code": "let snap = suite.run_step(step, &layers, Some(1.0), jac, gc, vec![])?;\nlet json = snap.to_json(); // valid RFC 8259, NaN -> null + nan_count preserved"
+  },
+  "related": [
+    "norm-checker",
+    "jacobian-lens",
+    "gradient-checker",
+    "inspect-report",
+    "severity-level",
+    "svg-html-export",
+    "c99-diagnostics-ffi"
+  ]
+}
