@@ -28,6 +28,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "Why SynOP compiles with zero vendor SDKs, discovers GPU drivers dynamically, guards fork(), and jails file paths.",
             "ko": "벤더 SDK 없이 단일 바이너리로 빌드하고 실행 시 GPU 드라이버를 탐색하며 fork()·경로 탈출을 막는 레이어 0 방화벽",
+            "fr": "Pourquoi SynOP compile sans SDK constructeur, charge les pilotes GPU dynamiquement, protège fork() et confine les chemins de fichiers.",
+            "de": "Warum SynOP ohne Vendor-SDKs kompiliert, GPU-Treiber dynamisch lädt, fork() absichert und Dateipfade einsperrt.",
+            "es": "Por qué SynOP compila sin SDKs del fabricante, carga controladores GPU dinámicamente, protege fork() y confina rutas de archivo.",
+            "zh": "SynOP 为何无需厂商 SDK 编译、如何动态加载 GPU 驱动、防护 fork() 并限制文件路径。",
         },
         "category": "hal-hardware",
     },
@@ -44,6 +48,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "How zero-byte PhantomData markers, domain scalars, 4B DeviceNumericStatus, and affine VerifiedGrads prevent silent bugs.",
             "ko": "0바이트 팬텀 마커, 도메인 스칼라, 4B 래치, 아핀 VerifiedGrads가 조용한 수치 붕괴를 컴파일 타임에 막는 원리",
+            "fr": "Comment les marqueurs PhantomData de 0 octet, les scalaires de domaine, DeviceNumericStatus 4 o et VerifiedGrads affine empêchent les bogues silencieux.",
+            "de": "Wie 0-Byte-PhantomData-Marker, Domänenskalare, 4B DeviceNumericStatus und affine VerifiedGrads stille Fehler verhindern.",
+            "es": "Cómo los marcadores PhantomData de 0 bytes, escalares de dominio, DeviceNumericStatus de 4 B y VerifiedGrads afín evitan errores silenciosos.",
+            "zh": "0 字节 PhantomData 标记、域标量、4B DeviceNumericStatus 与仿射 VerifiedGrads 如何在编译期阻断静默数值崩溃。",
         },
         "category": "safety-types",
     },
@@ -60,6 +68,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "How 33 ScalarDTypes, 9 FP8 formats, 26 block-quant schemes, and counter-based Philox 4x32-10 ensure bit-exact runs.",
             "ko": "33종 ScalarDType, 9종 FP8, 26종 블록 양자화와 카운터 기반 Philox 4x32-10의 비트 단위 재현성 설계",
+            "fr": "Comment 33 ScalarDType, 9 formats FP8, 26 schémas de quantification par bloc et Philox 4x32-10 garantissent une reproductibilité bit à bit.",
+            "de": "Wie 33 ScalarDTypes, 9 FP8-Formate, 26 Block-Quant-Schemata und Philox 4x32-10 bitgenaue Läufe sichern.",
+            "es": "Cómo 33 ScalarDTypes, 9 formatos FP8, 26 esquemas de cuantización por bloque y Philox 4x32-10 garantizan ejecuciones exactas bit a bit.",
+            "zh": "33 种 ScalarDType、9 种 FP8 格式、26 种分块量化与基于计数器的 Philox 4x32-10 如何确保比特级可复现。",
         },
         "category": "dtype-opschema",
     },
@@ -76,6 +88,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "How power-of-two buffer pooling, RAII PooledBuffer, strides, broadcasting, and ComputeContext eliminate allocator thrashing.",
             "ko": "2의 거듭제곱 버퍼 풀링, RAII PooledBuffer, 스트라이드·브로드캐스팅, ComputeContext가 할당 오버헤드를 제거하는 원리",
+            "fr": "Comment le pooling de tampons en puissance de deux, RAII PooledBuffer, les strides, le broadcasting et ComputeContext éliminent la fragmentation.",
+            "de": "Wie Zweierpotenz-Buffer-Pooling, RAII PooledBuffer, Strides, Broadcasting und ComputeContext Allokator-Overhead eliminieren.",
+            "es": "Cómo el pooling de búferes en potencia de dos, RAII PooledBuffer, strides, broadcasting y ComputeContext eliminan la sobrecarga del asignador.",
+            "zh": "2 的幂次缓冲池、RAII PooledBuffer、步幅、广播与 ComputeContext 如何消除内存分配抖动。",
         },
         "category": "tensor-compute",
     },
@@ -92,6 +108,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "How tiled online-softmax attention, grouped-query KV sharing, and rotary positional embeddings cut memory from O(S^2) to O(S).",
             "ko": "타일링 온라인 소프트맥스, GQA KV 헤드 공유, 회전 위치 임베딩이 메모리와 대역폭 병목을 줄이는 원리",
+            "fr": "Comment l'attention softmax en ligne par tuiles, le partage KV GQA et les plongements rotatifs réduisent la mémoire de O(S^2) à O(S).",
+            "de": "Wie gekachelte Online-Softmax-Attention, GQA-KV-Sharing und rotierende Positions-Embeddings den Speicher von O(S^2) auf O(S) senken.",
+            "es": "Cómo la atención softmax en línea por mosaicos, la compartición KV GQA y los embeddings rotatorios reducen la memoria de O(S^2) a O(S).",
+            "zh": "分块在线 Softmax 注意力、GQA KV 共享与旋转位置编码如何将显存从 O(S^2) 降至 O(S)。",
         },
         "category": "nn-layers",
     },
@@ -108,6 +128,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "How EWA projection, tile-based differentiable rasterization, and multi-resolution HashGrid encoding run natively in Rust.",
             "ko": "EWA 투영, 타일 기반 미분 가능 래스터화, 다중 해상도 HashGrid 인코딩이 순수 Rust로 동작하는 구조",
+            "fr": "Comment la projection EWA, la rastérisation différentiable par tuiles et l'encodage HashGrid multi-résolution tournent nativement en Rust.",
+            "de": "Wie EWA-Projektion, kachelbasierte differenzierbare Rasterung und HashGrid-Kodierung nativ in Rust laufen.",
+            "es": "Cómo la proyección EWA, la rasterización diferenciable por mosaicos y la codificación HashGrid multirresolución corren nativamente en Rust.",
+            "zh": "EWA 投影、基于分块的可微光栅化与多分辨率 HashGrid 编码如何在纯 Rust 中原生运行。",
         },
         "category": "domains-multimodal",
     },
@@ -124,6 +148,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "When to use dynamic reverse-mode Tape/VJP vs compiled SSA IrGraph with DCE, CSE, fusion, static memory planning, and CUDA Graphs.",
             "ko": "동적 역방향 Tape/VJP와 DCE·CSE·융합·정적 메모리 플래닝·CUDA Graph 기반 SSA IrGraph의 차이와 선택 기준",
+            "fr": "Quand choisir Tape/VJP dynamique ou IrGraph SSA compilé avec DCE, CSE, fusion, planification mémoire statique et CUDA Graphs.",
+            "de": "Wann dynamisches Reverse-Mode Tape/VJP vs. kompiliertes SSA-IrGraph mit DCE, CSE, Fusion, statischer Speicherplanung und CUDA Graphs passt.",
+            "es": "Cuándo usar Tape/VJP dinámico en modo inverso frente a IrGraph SSA compilado con DCE, CSE, fusión, planificación estática y CUDA Graphs.",
+            "zh": "何时使用动态反向 Tape/VJP，以及何时选择带 DCE、CSE、融合、静态内存规划与 CUDA Graph 的编译式 SSA IrGraph。",
         },
         "category": "graph-dist-io",
     },
@@ -140,6 +168,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "How block-paged KV pools eliminate fragmentation and radix trees share system prompts across concurrent requests.",
             "ko": "블록 페이징 KV 풀이 메모리 단편화를 없애고 라딕스 트리가 공통 프롬프트를 요청 간 공유하는 원리",
+            "fr": "Comment les pools KV paginés par blocs éliminent la fragmentation et comment les arbres radix partagent les prompts système entre requêtes.",
+            "de": "Wie block-paginierte KV-Pools Fragmentierung vermeiden und Radix-Bäume System-Prompts über parallele Anfragen teilen.",
+            "es": "Cómo los pools KV paginados por bloques eliminan la fragmentación y los árboles radix comparten prompts de sistema entre solicitudes.",
+            "zh": "分块分页 KV 池如何消除显存碎片，以及基数树如何在并发请求间共享系统提示词。",
         },
         "category": "model-serve",
     },
@@ -156,6 +188,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "Why SynOP parses Safetensors v1 and GGUF v3 headers safely in pure Rust with strict bounds, alignment, and non-finite checks.",
             "ko": "임의 코드 실행(pickle) 없이 순수 Rust로 Safetensors v1·GGUF v3의 범위·정렬·유한성을 검증해 로드하는 구조",
+            "fr": "Pourquoi SynOP analyse les en-têtes Safetensors v1 et GGUF v3 en Rust pur avec bornes strictes, alignement et contrôle de finitude.",
+            "de": "Warum SynOP Safetensors-v1- und GGUF-v3-Header in reinem Rust mit strengen Grenzen, Ausrichtung und Finitheitsprüfungen lädt.",
+            "es": "Por qué SynOP analiza cabeceras Safetensors v1 y GGUF v3 en Rust puro con límites estrictos, alineación y comprobación de valores finitos.",
+            "zh": "SynOP 为何在纯 Rust 中安全解析 Safetensors v1 与 GGUF v3 文件头，并执行严格的边界、对齐与有限性校验。",
         },
         "category": "graph-dist-io",
     },
@@ -172,6 +208,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "Why N->SynOP->N replaces 42 pairwise bridges with 14 spokes, and when mode='auto' chooses Canonical IR vs the 58-op AST rewriter.",
             "ko": "42개 쌍별 변환기를 14개 스포크로 줄이는 이유와 정적 모델 IR·동적 제어 흐름 AST 재작성 자동 분기 원리",
+            "fr": "Pourquoi N->SynOP->N remplace 42 ponts par paires par 14 rayons et comment mode='auto' choisit entre l'IR canonique et la réécriture AST à 58 ops.",
+            "de": "Warum N->SynOP->N 42 Paarbrücken durch 14 Speichen ersetzt und wann mode='auto' kanonisches IR vs. 58-Op-AST-Rewriter wählt.",
+            "es": "Por qué N->SynOP->N reemplaza 42 puentes por pares con 14 radios y cuándo mode='auto' elige IR canónico o el reescritor AST de 58 ops.",
+            "zh": "N->SynOP->N 为何用 14 条辐条替代 42 个两两桥接器，以及 mode='auto' 如何在规范 IR 与 58 算子 AST 重写器之间切换。",
         },
         "category": "translate-hub",
     },
@@ -188,6 +228,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "Why 4-point Richardson extrapolation cuts truncation error from O(h^2) to O(h^4) and how Jacobian singular values catch divergence early.",
             "ko": "4점 Richardson 외삽이 오차를 O(h^2)에서 O(h^4)로 줄이는 원리와 Jacobian 특이값 기반 발산 조기 탐지",
+            "fr": "Pourquoi l'extrapolation de Richardson à 4 points réduit l'erreur de troncature de O(h^2) à O(h^4) et comment la SVD du jacobien détecte les divergences.",
+            "de": "Warum 4-Punkt-Richardson-Extrapolation den Abbruchfehler von O(h^2) auf O(h^4) senkt und wie Jacobi-Singulärwerte Divergenz früh erkennen.",
+            "es": "Por qué la extrapolación de Richardson de 4 puntos reduce el error de O(h^2) a O(h^4) y cómo los valores singulares jacobianos detectan divergencias.",
+            "zh": "4 点 Richardson 外推为何将截断误差从 O(h^2) 降至 O(h^4)，以及 Jacobian 奇异值如何早期捕获发散。",
         },
         "category": "diagnostics-inspect",
     },
@@ -204,6 +248,10 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "descs": {
             "en": "How PanicFirewall, 1032B dlclose-safe ErrorSlot, and compile-time size proofs lock 179 PODs across Rust, C99, C#, and Java 23.",
             "ko": "PanicFirewall, 1032B dlclose 안전 ErrorSlot 및 Rust·C99·C#·Java 23 4계층 POD 크기 단언 구조",
+            "fr": "Comment PanicFirewall, ErrorSlot de 1032 o sûr pour dlclose et les preuves statiques verrouillent 179 POD entre Rust, C99, C# et Java 23.",
+            "de": "Wie PanicFirewall, dlclose-sicherer 1032B-ErrorSlot und statische Größenbeweise 179 PODs über Rust, C99, C# und Java 23 sperren.",
+            "es": "Cómo PanicFirewall, ErrorSlot de 1032 B seguro ante dlclose y pruebas estáticas bloquean 179 PODs entre Rust, C99, C# y Java 23.",
+            "zh": "PanicFirewall、dlclose 安全的 1032B ErrorSlot 与编译期大小断言如何在 Rust、C99、C# 与 Java 23 间锁定 179 个 POD。",
         },
         "category": "safety-types",
     },
@@ -262,12 +310,36 @@ SPEC_LABELS: dict[str, dict[str, str]] = {
         "concepts_desc": "'그것이 무엇이고 왜 SynOP이 이렇게 설계했는가?'를 주제별로 명확히 설명하는 개념 문서입니다.",
         "locale_note": "",
     },
+    "fr": {
+        "concepts_title": "Concepts et guides fondamentaux",
+        "concepts_sidebar": "Concepts (Qu'est-ce que ?)",
+        "concepts_desc": "Explications ciblées d'architecture répondant à « qu'est-ce que c'est et pourquoi SynOP est-il conçu ainsi ? »",
+        "locale_note": "Le texte intégral de cette fiche de référence est actuellement rédigé en anglais et en coréen ; les libellés d'interface sont traduits.",
+    },
+    "de": {
+        "concepts_title": "Konzepte & Grundlagen",
+        "concepts_sidebar": "Konzepte (Was ist X?)",
+        "concepts_desc": "Kompakte Architekturerklärungen zu der Frage: „Was ist das und warum baut SynOP es so?“",
+        "locale_note": "Der vollständige Fließtext dieser Detailreferenz liegt derzeit auf Englisch und Koreanisch vor; die UI-Beschriftungen sind übersetzt.",
+    },
+    "es": {
+        "concepts_title": "Conceptos y guías fundamentales",
+        "concepts_sidebar": "Conceptos (¿Qué es X?)",
+        "concepts_desc": "Explicaciones arquitectónicas centradas en «¿qué es y por qué SynOP lo diseña así?»",
+        "locale_note": "El texto completo de esta ficha de referencia está actualmente en inglés y coreano; las etiquetas de interfaz están traducidas.",
+    },
+    "zh": {
+        "concepts_title": "核心概念入门",
+        "concepts_sidebar": "概念入门（什么是 X？）",
+        "concepts_desc": "聚焦架构原理，回答“它是什么，以及 SynOP 为何如此设计？”",
+        "locale_note": "该参考详情页的完整正文目前提供英文与韩文版本；界面标签已本地化。",
+    },
 }
 
 
 def _sl(lang: str) -> dict[str, str]:
     if lang in SPEC_LABELS:
-        return SPEC_LABELS[lang]
+        return {**SPEC_LABELS["en"], **SPEC_LABELS[lang]}
     return SPEC_LABELS["en"]
 
 
