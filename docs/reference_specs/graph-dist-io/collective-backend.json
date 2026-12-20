@@ -1,0 +1,84 @@
+{
+  "slug": "collective-backend",
+  "category": "graph-dist-io",
+  "order": 2,
+  "group_en": "2. Distributed Mesh, DTensor & FSDP (synop-dist)",
+  "group_ko": "2. 분산 메시 · DTensor · FSDP (synop-dist)",
+  "name": "CollectiveBackend",
+  "kind": "trait",
+  "module": "synop_dist::backend",
+  "safety": "Send + Sync + 'static SPI",
+  "pytorch_equiv": "c10d::ProcessGroup",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Pluggable multi-rank collective communication trait backing NcclCollectiveBackend (real GPU VRAM + CUstreams) and InProcessCollectiveBackend (CPU/single-GPU/OOT reference).",
+    "ko": "NcclCollectiveBackend(실제 GPU VRAM + CUstream)와 InProcessCollectiveBackend(CPU/단일 GPU/OOT 참조 구현)가 공통으로 구현하는 다중 랭크 집합 통신 트레이트입니다."
+  },
+  "why": {
+    "en": "Higher-level parallelism (DeviceMesh, DTensor, DDP, FSDP2, 1F1B) should not hardcode NCCL. CollectiveBackend isolates transport mechanics behind a uniform sync and async event-driven contract.",
+    "ko": "상위 병렬 계층(DeviceMesh, DTensor, DDP, FSDP2, 1F1B)이 NCCL에 종속되면 CPU 테스트나 타 벤더 백엔드 확장이 어려워집니다. CollectiveBackend는 동기/비동기 이벤트 기반 통신 계약을 추상화합니다."
+  },
+  "signature": "pub trait CollectiveBackend: Send + Sync + 'static { fn name(&self) -> &'static str; fn world_size(&self) -> usize; fn all_reduce(...); fn all_gather(...); fn reduce_scatter(...); fn broadcast(...); fn split_group(...); fn all_to_all(...); fn send_recv_ring(...); }",
+  "params": [
+    {
+      "name": "ctxs",
+      "type": "&[Arc<ComputeContext>]",
+      "default": "required",
+      "desc_en": "Per-rank ComputeContexts matching world_size().",
+      "desc_ko": "world_size()와 길이가 일치하는 랭크별 ComputeContext 슬라이스입니다."
+    },
+    {
+      "name": "op",
+      "type": "ReduceOp",
+      "default": "required (reduces)",
+      "desc_en": "Sum, Avg, Max, Min, or Prod reduction operator.",
+      "desc_ko": "Sum, Avg, Max, Min, Prod 중 하나의 리덕션 연산자입니다."
+    },
+    {
+      "name": "comm_streams",
+      "type": "&[Arc<dyn ExecutionStream>]",
+      "default": "async methods",
+      "desc_en": "Dedicated high-priority streams from CommStreamPool for compute-comm overlap.",
+      "desc_ko": "연산-통신 중첩을 위해 CommStreamPool에서 받은 전용 고우선순위 스트림입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<()> / ComputeResult<CommWorkHandle>",
+    "desc_en": "Async methods return CommWorkHandle tracking per-rank HalEventTokens and keeping staging buffers alive.",
+    "desc_ko": "비동기 메서드는 랭크별 HalEventToken과 스테이징 버퍼 수명을 유지하는 CommWorkHandle을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Rank count mismatch between ctxs, tensors, or comm_streams.",
+      "when_ko": "ctxs, 텐서, comm_streams 간 랭크 개수가 불일치할 때 반환됩니다."
+    },
+    {
+      "code": "ComputeError::Hal",
+      "when_en": "Stream event recording/waiting or underlying device copy fails.",
+      "when_ko": "스트림 이벤트 기록/대기 또는 디바이스 복사가 실패할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Default async methods (all_gather_async, reduce_scatter_async, all_reduce_async) fall back to sync + CommWorkHandle::completed_inline(ctxs). NcclCollectiveBackend launches onto dedicated CommStreamPool streams and records HalEventTokens so compute streams wait GPU-side without stalling the host.",
+    "ko": "기본 비동기 메서드(all_gather_async, reduce_scatter_async, all_reduce_async)는 동기 실행 후 CommWorkHandle::completed_inline(ctxs)로 폴백합니다. NcclCollectiveBackend는 전용 CommStreamPool 스트림에서 실행하고 HalEventToken을 기록해 호스트 블로킹 없이 GPU 측에서 대기합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "backend.all_reduce(&ctxs, &mut grads, ReduceOp::Avg)?;",
+    "py": "pool = synop.dist.CommStreamPool(world_size=4)",
+    "ts": "const pool = new CommStreamPool(4);"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\nuse synop_dist::{CollectiveBackend, CommStreamPool, InProcessCollectiveBackend};\n\nlet c0 = ComputeContext::cpu(2)?;\nlet c1 = ComputeContext::cpu(2)?;\nlet ctxs = vec![c0, c1];\nlet backend = InProcessCollectiveBackend::new(2);\nlet pool = CommStreamPool::new(&ctxs)?;\nassert_eq!(backend.world_size(), 2);\nassert_eq!(pool.all_gather_streams().len(), 2);",
+    "py": "import synop.dist as dist\n\npool = dist.CommStreamPool(2)\nprint(pool.world_size)"
+  },
+  "compare": {},
+  "related": [
+    "nccl-loader",
+    "device-mesh",
+    "ddp-wrapper",
+    "fsdp-zero3"
+  ]
+}

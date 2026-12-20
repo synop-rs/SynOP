@@ -1,0 +1,87 @@
+{
+  "slug": "token-rejection-verify",
+  "category": "model-serve",
+  "order": 26,
+  "group_en": "3. Sampling, Speculative Decoding & Tokenization",
+  "group_ko": "3. 샘플링 · 투기적 디코딩 · 토크나이저",
+  "name": "StatelessTokenSampler::verify_speculative_draft_batch",
+  "kind": "fn",
+  "module": "synop_serve::core::decode",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "Leviathan et al. speculative rejection sampling",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Lossless speculative rejection verifier accepting each draft token `x_i` with probability `min(1, p(x_i) / q(x_i))` using deterministic `Philox4x32` draws and resampling the residual/bonus token at the first rejection.",
+    "ko": "결정론적 `Philox4x32` 난수로 각 드래프트 토큰 `x_i`를 `min(1, p(x_i) / q(x_i))` 확률로 수락하고 첫 거절 위치에서 잔여/보너스 토큰을 재추출하는 무손실 투기적 검증 함수입니다."
+  },
+  "why": {
+    "en": "Naive draft acceptance biases the output distribution toward the smaller draft model. Exact rejection sampling guarantees the emitted token sequence matches the target distribution `p` identically while staying bit-reproducible across batch sizes.",
+    "ko": "단순 수락은 출력 분포를 작은 드래프트 모델 쪽으로 편향시킵니다. 정확한 거절 샘플링은 배치 크기와 무관하게 비트 재현성을 유지하면서 타겟 분포 `p`와 완전히 동일한 출력을 보장합니다."
+  },
+  "signature": "pub fn verify_speculative_draft_batch(&self, seq_id: SeqId, base_step_index: u64, base_generated_len: u32, cum_logprob: f32, draft_tokens: &[u32], draft_probs: &[f32], target_probs_per_pos: &[Vec<f32>], bonus_target_logits: &mut [f32], params: &SamplingParams, stop_eval: &StopCriteriaEvaluator) -> ServeResult<(Vec<SampledTokenOutcome>, u32)>",
+  "params": [
+    {
+      "name": "draft_tokens / draft_probs",
+      "type": "&[u32] / &[f32]",
+      "default": "required",
+      "desc_en": "Length-`k` draft token IDs and their proposal probabilities `q(x_i)`.",
+      "desc_ko": "길이 `k`의 드래프트 토큰 ID와 제안 확률 `q(x_i)` 배열입니다."
+    },
+    {
+      "name": "target_probs_per_pos",
+      "type": "&[Vec<f32>]",
+      "default": "required",
+      "desc_en": "Length-`k` target probability rows `p_i` corresponding to each draft position.",
+      "desc_ko": "각 드래프트 위치에 대응하는 길이 `k`의 타겟 확률 분포 `p_i`입니다."
+    },
+    {
+      "name": "bonus_target_logits",
+      "type": "&mut [f32]",
+      "default": "required",
+      "desc_en": "Row `k` logits used to sample the bonus token when all `k` draft tokens are accepted.",
+      "desc_ko": "`k`개 드래프트가 모두 수락되었을 때 보너스 토큰을 추출할 `k`번째 로짓 행입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<(Vec<SampledTokenOutcome>, u32)>",
+    "desc_en": "Accepted outcomes plus the resampled/bonus token, and `accepted_count` (`0..=k`).",
+    "desc_ko": "수락된 결과 및 재추출/보너스 토큰 벡터와 `accepted_count`(`0..=k`)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::SpeculativeFailed",
+      "when_en": "`draft_tokens`, `draft_probs`, and `target_probs_per_pos` have unequal lengths.",
+      "when_ko": "`draft_tokens`, `draft_probs`, `target_probs_per_pos` 길이가 서로 다를 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "For each position `i`, clamps `q_tok = draft_probs[i].max(1e-12)` and `p_tok >= 0.0`, computes `accept_prob = (p_tok / q_tok).min(1.0)` in `f64`, and draws `u = Philox4x32::sample_unit_f64(derive_step_key(seq_id, base_step_index + i, params.seed), 0)`. Stops early if `StopCriteriaEvaluator` triggers inside an accepted token; otherwise appends the residual/bonus outcome.",
+    "ko": "각 위치 `i`에서 `q_tok = draft_probs[i].max(1e-12)`와 `p_tok >= 0.0`으로 `f64` 정밀도의 `accept_prob = (p_tok / q_tok).min(1.0)`을 계산하고 `Philox4x32::sample_unit_f64`로 판정합니다. 수락된 토큰에서 중단 조건이 걸리면 조기 종료하며, 아니면 잔여/보너스 토큰을 추가합니다."
+  },
+  "formula": "\\alpha_i = \\min\\!\\left(1,\\; \\frac{p_i(x_i)}{\\max(q_i(x_i), 10^{-12})}\\right), \\qquad u_i \\sim \\mathrm{Philox4x32}(K_{\\text{seq}, t+i}) \\in [0, 1)",
+  "diagram": "",
+  "calls": {
+    "rs": "let (outcomes, accepted) = sampler.verify_speculative_draft_batch(seq_id, step, gen_len, 0.0, &draft_toks, &draft_probs, &target_probs, &mut bonus, &params, &stop_eval)?;",
+    "py": "# Exposed indirectly through synop.serve.SpeculativeDecodeCoordinator (telemetry.record_spec_verify)",
+    "ts": "// Exposed indirectly through SpeculativeDecodeCoordinator (telemetry.recordSpecVerify)"
+  },
+  "examples": {
+    "rs": "let (outcomes, accepted) = sampler.verify_speculative_draft_batch(\n    seq_id, 0, 0, 0.0,\n    &draft_tokens, &draft_probs, &target_probs,\n    &mut bonus_logits, &params, &stop_eval,\n)?;\nassert!(accepted as usize <= draft_tokens.len());",
+    "py": "import synop\ntel = synop.serve.LiveTelemetrySidecar()\ntel.record_spec_verify(3, 4)\nprint(tel.snapshot()[\"spec_acceptance_rate\"])",
+    "ts": "import { LiveTelemetrySidecar } from \"synop\";\nconst tel = new LiveTelemetrySidecar();\ntel.recordSpecVerify(3n, 4n);\nconsole.log(tel.snapshot().specAcceptanceRate);"
+  },
+  "compare": {
+    "bad_title_en": "Accepting drafts whenever argmax matches breaks stochastic target distributions",
+    "bad_title_ko": "argmax 일치만으로 수락하면 확률적 타겟 분포가 왜곡됩니다",
+    "good_title_en": "Exact min(1, p/q) Philox4x32 test preserves target distribution bit-accurately",
+    "good_title_ko": "정확한 min(1, p/q) Philox4x32 판정이 타겟 분포를 비트 단위로 보존합니다",
+    "bad_code": "accepted = (draft_tok == target_logits.argmax())  # biased when T > 0",
+    "good_code": "accept_prob = ((p_tok as f64) / (q_tok as f64)).min(1.0);"
+  },
+  "related": [
+    "speculative-decoding",
+    "stateless-token-sampler",
+    "stop-criteria-evaluator",
+    "serving-metrics"
+  ]
+}

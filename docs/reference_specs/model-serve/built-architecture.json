@@ -1,0 +1,81 @@
+{
+  "slug": "built-architecture",
+  "category": "model-serve",
+  "order": 3,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "BuiltArchitecture",
+  "kind": "struct",
+  "module": "synop_model::recipe",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "Initialized PreTrainedModel skeleton + state_dict key map",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Constructed output of `ArchitectureRegistry` pairing a frozen `ModelInstance` DAG with its HuggingFace `WeightKeyMapper`, family name, and factory helpers for banks and runtimes.",
+    "ko": "동결된 `ModelInstance` DAG와 HuggingFace `WeightKeyMapper`, 패밀리 이름, 뱅크 및 런타임 생성 팩토리를 묶은 `ArchitectureRegistry`의 빌드 결과물입니다."
+  },
+  "why": {
+    "en": "Separates topology construction from weight loading, precision policy assignment, adapter attachment, and mutable runtime state so a single verified topology can instantiate multiple independent serving or evaluation contexts.",
+    "ko": "토폴로지 구성을 가중치 로딩, 정밀도 정책, 어댑터 부착, 가변 런타임 상태와 분리해 검증된 단일 토폴로지로부터 여러 독립 실행 컨텍스트를 생성할 수 있게 합니다."
+  },
+  "signature": "pub struct BuiltArchitecture { pub instance: ModelInstance, pub key_mapper: WeightKeyMapper, pub family_name: &'static str, pub model_type: String }",
+  "params": [
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor for `forward` execution through the entry subnet role (Python/TS convenience wrapper).",
+      "desc_ko": "엔트리 서브넷 역할로 `forward`를 실행할 때 전달하는 입력 텐서입니다 (Python/TS 편의 래퍼)."
+    },
+    {
+      "name": "preset",
+      "type": "&str",
+      "default": "\"mixed_bf16\"",
+      "desc_en": "Preset name passed to `precisionManager(preset)` in Python/TS.",
+      "desc_ko": "Python/TS의 `precisionManager(preset)`에 전달하는 정밀도 프리셋 이름입니다."
+    }
+  ],
+  "returns": {
+    "type": "BuiltArchitecture",
+    "desc_en": "Immutable handle yielding `WeightBank`, `AdapterBank`, `BoundModelRuntime`, `PrecisionMapManager`, and `ModelStateContainer`.",
+    "desc_ko": "`WeightBank`, `AdapterBank`, `BoundModelRuntime`, `PrecisionMapManager`, `ModelStateContainer`를 생성할 수 있는 불변 핸들을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::UnknownNetRole",
+      "when_en": "Requested `entryRole` does not exist in the frozen `NetRegistry`.",
+      "when_ko": "요청한 `entryRole`이 동결된 `NetRegistry`에 존재하지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Its `instance: ModelInstance` holds `Arc<NetRegistry>`, `Arc<ModelCard>`, 64-byte `ModelConfig`, and `DeviceHandle`. Its `key_mapper: WeightKeyMapper` translates exact and prefix HuggingFace checkpoint keys bijectively into canonical SynOP parameter paths before zero-copy loading into `WeightBank`.",
+    "ko": "내부 `instance: ModelInstance`는 `Arc<NetRegistry>`, `Arc<ModelCard>`, 64바이트 `ModelConfig`, `DeviceHandle`을 보유합니다. `key_mapper: WeightKeyMapper`는 정확 일치·접두사 규칙으로 HuggingFace 체크포인트 키를 SynOP 정규 파라미터 경로로 양방향 변환합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let weights = WeightBank::new(arch.instance.registry().clone());",
+    "py": "wb = arch.create_weight_bank(); ab = arch.create_adapter_bank(wb); rt = arch.create_bound_runtime(ab)",
+    "ts": "const wb = arch.createWeightBank(); const ab = arch.createAdapterBank(wb); const rt = arch.createBoundRuntime(ab);"
+  },
+  "examples": {
+    "rs": "let arch = ArchitectureRegistry::with_builtin_recipes().build_from_json(config_json, 42)?;\nlet synop_key = arch.key_mapper.map_hf_to_synop(\"model.layers.0.self_attn.q_proj.weight\");\nprintln!(\"{} params={}\", arch.family_name, arch.instance.registry().path_registry().len());",
+    "py": "import synop\narch = synop.model.ArchitectureRegistry.with_builtins().build_from_json(config_json, seed=42)\nwb = arch.create_weight_bank()\nab = arch.create_adapter_bank(wb, max_resident=16)\nrt = arch.create_bound_runtime(ab)",
+    "ts": "import { ArchitectureRegistry } from \"synop\";\nconst arch = ArchitectureRegistry.withBuiltins().buildFromJson(configJson, 42n);\nconst wb = arch.createWeightBank();\nconst ab = arch.createAdapterBank(wb, 16);\nconst rt = arch.createBoundRuntime(ab);"
+  },
+  "compare": {
+    "bad_title_en": "Mutating model layers and state_dict keys ad hoc during loading",
+    "bad_title_ko": "로딩 중 모델 레이어와 state_dict 키를 임의로 변형하는 방식",
+    "good_title_en": "BuiltArchitecture locks DAG topology and key mapping before weights load",
+    "good_title_ko": "BuiltArchitecture가 가중치 로딩 전에 DAG 토폴로지와 키 매핑을 동결합니다",
+    "bad_code": "# Ad-hoc string replace on state_dict keys during forward setup\nkey = key.replace(\"layers.\", \"blocks.\")",
+    "good_code": "synop_key = arch.map_hf_key(\"model.layers.0.self_attn.q_proj.weight\")\nassert arch.create_weight_bank().verify_complete()"
+  },
+  "related": [
+    "architecture-registry",
+    "hf-config",
+    "weight-bank",
+    "adapter-bank",
+    "bound-model-runtime"
+  ]
+}

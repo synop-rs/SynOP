@@ -1,0 +1,81 @@
+{
+  "slug": "serving-metrics",
+  "category": "model-serve",
+  "order": 28,
+  "group_en": "3. Sampling, Speculative Decoding & Tokenization",
+  "group_ko": "3. 샘플링 · 투기적 디코딩 · 토크나이저",
+  "name": "LiveTelemetrySidecar",
+  "kind": "struct",
+  "module": "synop_serve::exec::telemetry",
+  "safety": "zero external crates · audited Vyukov MPSC ring",
+  "pytorch_equiv": "vLLM StatLogger / Prometheus metrics sidecar",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Low-overhead SLO telemetry sidecar combining 256-bucket `LockFreeHdrHistogram`s (TTFT, TPOT, queue wait, CQ latency), a Vyukov MPSC `BoundedTelemetryRing` of 32-byte `KvLayerTelemetryRec` events, and `ServingSloSnapshot` export with Philox sampling.",
+    "ko": "256버킷 `LockFreeHdrHistogram`(TTFT, TPOT, 대기, CQ 지연), 32바이트 `KvLayerTelemetryRec`용 Vyukov MPSC `BoundedTelemetryRing`, Philox 샘플링 기반 `ServingSloSnapshot`을 결합한 저오버헤드 SLO 텔레메트리 사이드카입니다."
+  },
+  "why": {
+    "en": "Acquiring a mutex or formatting Prometheus strings on the decode hot path introduces jitter and lock contention. Atomic HDR histograms and a bounded drop-counting ring record exact tail percentiles (`p50`, `p95`, `p99`) with zero allocations.",
+    "ko": "디코드 핫패스에서 뮤텍스를 잡거나 Prometheus 문자열을 포맷팅하면 지터와 락 경합이 발생합니다. 원자 HDR 히스토그램과 드롭 카운팅 유한 링 버퍼는 할당 없이 정확한 꼬리 백분위수(`p50`, `p95`, `p99`)를 기록합니다."
+  },
+  "signature": "pub struct LiveTelemetrySidecar { /* ttft_hist: LockFreeHdrHistogram, tpot_hist: LockFreeHdrHistogram, queue_wait_hist: LockFreeHdrHistogram, cq_latency_hist: LockFreeHdrHistogram, ring: Arc<BoundedTelemetryRing>, sampling_rate_ppm: AtomicU32 */ }",
+  "params": [
+    {
+      "name": "sampling_rate_ppm",
+      "type": "u32",
+      "default": "DEFAULT_SAMPLING_RATE_PPM",
+      "desc_en": "Parts-per-million request sampling rate governed deterministically by Philox.",
+      "desc_ko": "Philox로 결정론적으로 샘플링할 백만분율(ppm) 요청 비율입니다."
+    },
+    {
+      "name": "capacity_pow2",
+      "type": "usize",
+      "default": "DEFAULT_RING_CAPACITY",
+      "desc_en": "Power-of-two capacity for `BoundedTelemetryRing` (non-blocking drop on overflow).",
+      "desc_ko": "`BoundedTelemetryRing`의 2의 거듭제곱 용량입니다 (포화 시 비차단 드롭 후 카운트 기록)."
+    }
+  ],
+  "returns": {
+    "type": "ServingSloSnapshot",
+    "desc_en": "Point-in-time snapshot with TTFT/TPOT/queue-wait percentiles (`p50`, `p95`, `p99`), `kv_utilization_ratio`, `prefix_hit_rate`, `spec_acceptance_rate`, LoRA swap count, and disaggregated KV stats.",
+    "desc_ko": "TTFT·TPOT·대기 백분위수(`p50`, `p95`, `p99`), `kv_utilization_ratio`, `prefix_hit_rate`, `spec_acceptance_rate`, LoRA 스왑 수, 분리형 KV 통계를 담은 스냅샷을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::TelemetryFailed",
+      "when_en": "`TelemetryConfig::validate()` rejects non-power-of-two ring capacity or `sampling_rate_ppm > 1_000_000`.",
+      "when_ko": "링 용량이 2의 거듭제곱이 아니거나 `sampling_rate_ppm > 1_000_000`일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`KvLayerTelemetryRec` is 32 bytes (`#[repr(C)]`) stored inside `UnsafeCell<MaybeUninit<KvLayerTelemetryRec>>` slots in the Vyukov MPSC ring (the sole audited `unsafe` block in `telemetry.rs`). Overflow increments `dropped_records` and records `last_drop_iter` without stalling serving threads. `LockFreeHdrHistogram` keeps 256 atomic sub-bucket counters with `min_max_us`, `mean_us`, and `percentile_us`. Optional `attach_inspect_stream` forwards drained batches into `synop-inspect`.",
+    "ko": "`KvLayerTelemetryRec`는 32바이트(`#[repr(C)]`)이며 `telemetry.rs`의 검증된 Vyukov MPSC 링(`UnsafeCell<MaybeUninit<...>>`)에 저장됩니다. 포화 시 서빙 스레드를 막지 않고 `dropped_records`와 `last_drop_iter`만 증가시킵니다. `attach_inspect_stream`으로 `synop-inspect`에 드레인 배치를 연동할 수 있습니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let snap = telemetry.snapshot();",
+    "py": "tel = synop.serve.LiveTelemetrySidecar(seed=42, sampling_rate_ppm=100_000); snap = tel.snapshot()",
+    "ts": "const tel = new LiveTelemetrySidecar({ seed: 42n, samplingRatePpm: 100_000 }); const snap = tel.snapshot();",
+    "cpp": "auto tel = synop::serve::LiveTelemetrySidecar(42, 100000);"
+  },
+  "examples": {
+    "rs": "let tel = LiveTelemetrySidecar::new(TelemetryConfig::default_with_key(PhiloxKey::from_u64(42, 0)))?;\ntel.record_ttft_us(12_400);\ntel.record_tpot_us(8_100);\ntel.record_prefix_lookup(256, 512);\nlet snap = tel.snapshot();\nprintln!(\"ttft_p99={}us hit_rate={:.2}\", snap.ttft_p99_us, snap.prefix_hit_rate);",
+    "py": "import synop\ntel = synop.serve.LiveTelemetrySidecar(seed=42)\ntel.record_ttft_us(12400)\ntel.record_tpot_us(8100)\ntel.record_kv_pages(32, 128)\nprint(tel.snapshot())",
+    "ts": "import { LiveTelemetrySidecar } from \"synop\";\nconst tel = new LiveTelemetrySidecar({ seed: 42n });\ntel.recordTtftUs(12400n);\ntel.recordTpotUs(8100n);\ntel.recordKvPages(32, 128);\nconsole.log(tel.snapshot());"
+  },
+  "compare": {
+    "bad_title_en": "Mutex-protected Vec<f64> latency list stalls decode threads and leaks RAM",
+    "bad_title_ko": "뮤텍스로 보호된 Vec<f64> 지연 목록은 디코드 스레드를 멈추고 메모리를 누수합니다",
+    "good_title_en": "Lock-free 256-bucket HDR histogram + bounded drop-counting MPSC ring",
+    "good_title_ko": "락프리 256버킷 HDR 히스토그램 + 유한 드롭 카운팅 MPSC 링 버퍼",
+    "bad_code": "latencies.lock().append(dt_us)  # unbounded growth + lock jitter",
+    "good_code": "tel.record_tpot_us(dt_us)  # O(1) atomic fetch_add, fixed memory"
+  },
+  "related": [
+    "serving-engine",
+    "sla-scheduler",
+    "speculative-decoding",
+    "token-rejection-verify"
+  ]
+}

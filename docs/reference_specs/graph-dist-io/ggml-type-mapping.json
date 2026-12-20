@@ -1,0 +1,64 @@
+{
+  "slug": "ggml-type-mapping",
+  "category": "graph-dist-io",
+  "order": 6,
+  "group_en": "3. Zero-Pickle Checkpoint I/O (synop-io)",
+  "group_ko": "3. 제로 피클 체크포인트 I/O (synop-io)",
+  "name": "ggml_type_to_storage_format",
+  "kind": "fn",
+  "module": "synop_io::gguf",
+  "safety": "Total Option Mapping + Block-Size Formula",
+  "pytorch_equiv": "gguf.GGMLQuantizationType lookup",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Maps upstream llama.cpp GGML numeric type tags (F32, F16, BF16, Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, IQ2_XXS) to SynOP StorageFormat and computes exact quantized byte lengths.",
+    "ko": "llama.cpp GGML 숫자 타입 태그(F32, F16, BF16, Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, IQ2_XXS)를 SynOP StorageFormat으로 변환하고 정확한 양자화 바이트 길이를 계산합니다."
+  },
+  "why": {
+    "en": "Silent integer tags make invalid or misaligned GGUF payloads hard to catch. These two pure functions anchor GGUF parsing and export to SynOP's canonical dtype and block-quantization definitions.",
+    "ko": "단순 정수 태그만으로는 잘못되거나 정렬이 어긋난 GGUF 페이로드를 잡아내기 어렵습니다. 이 두 순수 함수는 GGUF 파싱/내보내기를 SynOP 표준 DType 및 블록 양자화 정의에 직접 연결합니다."
+  },
+  "signature": "pub fn ggml_type_to_storage_format(ggml_type: u32) -> Option<StorageFormat>;\npub fn ggml_tensor_byte_len(ggml_type: u32, numel: u64) -> Option<usize>;",
+  "params": [
+    {
+      "name": "ggml_type",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Upstream tag: 0 (F32), 1 (F16), 2 (Q4_0), 8 (Q8_0), 12 (Q4_K), 13 (Q5_K), 14 (Q6_K), 16 (IQ2_XXS), or 30 (BF16).",
+      "desc_ko": "업스트림 태그: 0(F32), 1(F16), 2(Q4_0), 8(Q8_0), 12(Q4_K), 13(Q5_K), 14(Q6_K), 16(IQ2_XXS), 30(BF16)."
+    },
+    {
+      "name": "numel",
+      "type": "u64",
+      "default": "required (byte_len)",
+      "desc_en": "Total logical element count of the tensor.",
+      "desc_ko": "텐서의 전체 논리 원소 개수입니다."
+    }
+  ],
+  "returns": {
+    "type": "Option<StorageFormat> / Option<usize>",
+    "desc_en": "Returns None for unrecognized GGML type tags instead of panicking or guessing.",
+    "desc_ko": "인식되지 않은 GGML 타입 태그에 대해서는 패닉이나 추측 대신 None을 반환합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Block sizes and byte footprints: Q4_0 = 18B/32, Q8_0 = 34B/32, Q4_K = 144B/256, Q5_K = 176B/256, Q6_K = 210B/256, IQ2_XXS = 66B/256, computed using ceiling block counts via div_ceil().",
+    "ko": "블록당 바이트 크기는 Q4_0 = 18B/32, Q8_0 = 34B/32, Q4_K = 144B/256, Q5_K = 176B/256, Q6_K = 210B/256, IQ2_XXS = 66B/256이며 div_ceil() 올림 나눗셈으로 계산합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let fmt = ggml_type_to_storage_format(GGML_TYPE_Q4_K);\nlet nbytes = ggml_tensor_byte_len(GGML_TYPE_Q4_K, 256);",
+    "py": "fmt = synop.io.ggml_type_to_storage_format(synop.io.GGML_TYPE_Q4_K)\nnbytes = synop.io.ggml_tensor_byte_len(synop.io.GGML_TYPE_Q4_K, 256)",
+    "ts": "const fmt = ggmlTypeToStorageFormat(GGML_TYPES.q4K);\nconst nbytes = ggmlTensorByteLen(GGML_TYPES.q4K, 256);"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{QuantScheme, StorageFormat};\nuse synop_io::gguf::{GGML_TYPE_Q4_K, ggml_tensor_byte_len, ggml_type_to_storage_format};\n\nassert_eq!(\n    ggml_type_to_storage_format(GGML_TYPE_Q4_K),\n    Some(StorageFormat::BlockQuantized(QuantScheme::GgufQ4_K)),\n);\nassert_eq!(ggml_tensor_byte_len(GGML_TYPE_Q4_K, 256), Some(144));",
+    "py": "import synop.io as io\n\nassert io.ggml_tensor_byte_len(io.GGML_TYPE_Q4_K, 256) == 144\nprint(io.ggml_type_to_storage_format(io.GGML_TYPE_Q4_K))"
+  },
+  "compare": {},
+  "related": [
+    "gguf-reader",
+    "gguf-writer"
+  ]
+}

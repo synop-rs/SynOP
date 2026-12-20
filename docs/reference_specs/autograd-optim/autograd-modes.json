@@ -1,0 +1,85 @@
+{
+  "slug": "autograd-modes",
+  "category": "autograd-optim",
+  "order": 8,
+  "group_en": "1. Autograd Engine & Tape Lifecycle",
+  "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
+  "name": "ExecMode / ForwardCtx / PrecisionPolicy",
+  "kind": "enum",
+  "module": "synop_nn::module · synop_autograd::tape",
+  "safety": "#![forbid(unsafe_code)] · zero TLS grad-mode races",
+  "pytorch_equiv": "torch.no_grad() / inference_mode() / model.eval() / autocast",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Explicit by-value execution and precision controls replacing PyTorch's thread-local `torch.no_grad()`, `inference_mode()`, and mutable `model.training` flags.",
+    "ko": "PyTorch의 스레드 로컬 `torch.no_grad()`, `inference_mode()`, 가변 `model.training` 플래그를 대체하는 명시적 값 전달 기반 실행·정밀도 제어 타입입니다."
+  },
+  "why": {
+    "en": "SynOP has NO global `no_grad()` or `set_grad_enabled()` toggle. Because plain `DenseTensor` ops never record to a tape, inference is zero-overhead by default (`UnaryModule::forward_infer`), while training explicitly passes `&mut Tape` and `ForwardCtx::train(seed)`.",
+    "ko": "SynOP에는 전역 `no_grad()`나 `set_grad_enabled()` 토글이 없습니다. 일반 `DenseTensor` 연산은 애초에 테이프에 기록되지 않으므로 `forward_infer`가 기본으로 제로 오버헤드 추론이며, 학습 시에만 `&mut Tape`와 `ForwardCtx::train(seed)`를 명시적으로 넘깁니다."
+  },
+  "signature": "pub enum ExecMode { Train, Eval }\npub struct ForwardCtx { pub mode: ExecMode, pub rng_seed: u64 }\npub fn Tape::with_precision(ctx: Arc<ComputeContext>, precision: PrecisionPolicy) -> Self",
+  "params": [
+    {
+      "name": "mode",
+      "type": "ExecMode",
+      "default": "required",
+      "desc_en": "Explicit `ExecMode::Train` or `ExecMode::Eval` passed by value.",
+      "desc_ko": "값으로 전달하는 명시적 `ExecMode::Train` 또는 `ExecMode::Eval`입니다."
+    },
+    {
+      "name": "rng_seed",
+      "type": "u64",
+      "default": "0 (eval)",
+      "desc_en": "Stateless Philox RNG seed for deterministic dropout during `ForwardCtx::train(seed)`.",
+      "desc_ko": "`ForwardCtx::train(seed)`에서 결정론적 드롭아웃에 쓰이는 무상태 Philox 시드입니다."
+    },
+    {
+      "name": "precision",
+      "type": "PrecisionPolicy",
+      "default": "PrecisionPolicy::Fp32Strict",
+      "desc_en": "Tape-scoped precision policy (`Fp32Strict` or `MixedBf16`).",
+      "desc_ko": "테이프 단위 정밀도 정책(`Fp32Strict` 또는 `MixedBf16`)입니다."
+    }
+  ],
+  "returns": {
+    "type": "ForwardCtx / Tape",
+    "desc_en": "`ForwardCtx` is `Copy` and carries no heap state; `Tape::with_precision` binds mixed precision to that single tape.",
+    "desc_ko": "`ForwardCtx`는 힙 상태 없는 `Copy` 타입이며, `Tape::with_precision`은 혼합 정밀도를 해당 테이프에만 바인딩합니다."
+  },
+  "errors": [
+    {
+      "code": "Compile-time enforcement",
+      "when_en": "Calling `forward_train` requires `&mut Tape` and `ForwardCtx`; calling `forward_infer` takes `&ComputeContext` and `&DenseTensor`, making accidental gradient tracking during eval a type error.",
+      "when_ko": "`forward_train`은 `&mut Tape`와 `ForwardCtx`를 요구하고 `forward_infer`는 `&ComputeContext`와 `&DenseTensor`만 받으므로, 평가 중 실수로 그래프가 기록되는 일이 컴파일 타임에 차단됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Note the honest distinction: `ForwardDualGuard` (forward-mode AD) is the only thread-local stack in `synop-autograd`. Reverse-mode tracking (`Tape`), train/eval behavior (`ExecMode` / `ForwardCtx`), and mixed precision (`PrecisionPolicy`) are all passed explicitly as values.",
+    "ko": "참고로 `synop-autograd`에서 스레드 로컬 스택을 사용하는 것은 순방향 AD용 `ForwardDualGuard`뿐입니다. 역방향 기록(`Tape`), 학습/평가 모드(`ExecMode`/`ForwardCtx`), 혼합 정밀도(`PrecisionPolicy`)는 모두 명시적 값으로 전달됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let fctx = ForwardCtx::train(42);\nlet eval_ctx = ForwardCtx::eval();\nlet tape = Tape::with_precision(ctx, PrecisionPolicy::MixedBf16);",
+    "py": "# No global torch.no_grad(): run forward_infer on DenseTensor, or build a Tape for training",
+    "ts": "// No global noGrad(): use Tensor ops for inference, Tape for training"
+  },
+  "examples": {
+    "rs": "use synop_autograd::Tape;\nuse synop_nn::{ForwardCtx, Linear, SplitMix64, UnaryModule};\nuse synop_opschema::PrecisionPolicy;\n\nlet mut rng = SplitMix64::new(7);\nlet mut layer = Linear::new(&ctx, 16, 16, &mut rng)?;\n// Inference: zero tape allocation\nlet _y_eval = layer.forward_infer(&ctx, &x)?;\n// Training: explicit Tape + ForwardCtx\nlet mut tape = Tape::with_precision(Arc::clone(&ctx), PrecisionPolicy::Fp32Strict);\nlet tx = tape.leaf(x, true);\nlet mut leaves = Vec::new();\nlet _y_train = layer.forward_train(&mut tape, &tx, ForwardCtx::train(42), &mut leaves)?;",
+    "ts": "import { Tape, Tensor } from \"synop\";\n// Inference: plain Tensor ops do not record on any tape\nconst yEval = x.add(b);\n// Training: construct a Tape explicitly\nconst tape = new Tape();\nconst yTrain = tape.add(tape.leaf(x, true), tape.leaf(b, true));"
+  },
+  "compare": {
+    "bad_title_en": "Relying on global TLS no_grad() and mutable model.eval()",
+    "bad_title_ko": "전역 TLS no_grad()와 가변 model.eval()에 의존",
+    "good_title_en": "Value-passed ForwardCtx and separate forward_infer / forward_train",
+    "good_title_ko": "값 전달 ForwardCtx와 forward_infer / forward_train 분리",
+    "bad_code": "model.eval()\nwith torch.no_grad(): # thread-local state\n    y = model(x)",
+    "good_code": "let y = model.forward_infer(&ctx, &x)?; // zero tape, &self borrow"
+  },
+  "related": [
+    "tape",
+    "forward-dual-guard",
+    "grad-scaler"
+  ]
+}

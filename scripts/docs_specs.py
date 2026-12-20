@@ -111,6 +111,54 @@ CONCEPTS_META: list[dict[str, Any]] = [
         },
         "category": "domains-multimodal",
     },
+    {
+        "slug": "eager-tape-vs-static-ssa-graph",
+        "titles": {
+            "en": "What Is Eager Tape Autograd vs Static SSA IrGraph?",
+            "ko": "Eager Tape 자동미분 vs 정적 SSA IrGraph란 무엇인가?",
+            "fr": "Autograd Eager Tape vs IrGraph SSA statique ?",
+            "de": "Was ist Eager-Tape-Autograd vs. statischer SSA-IrGraph?",
+            "es": "¿Qué es Autograd Eager Tape vs IrGraph SSA estático?",
+            "zh": "什么是 Eager Tape 自动微分与静态 SSA IrGraph？",
+        },
+        "descs": {
+            "en": "When to use dynamic reverse-mode Tape/VJP vs compiled SSA IrGraph with DCE, CSE, fusion, static memory planning, and CUDA Graphs.",
+            "ko": "동적 역방향 Tape/VJP와 DCE·CSE·융합·정적 메모리 플래닝·CUDA Graph 기반 SSA IrGraph의 차이와 선택 기준",
+        },
+        "category": "graph-dist-io",
+    },
+    {
+        "slug": "paged-kv-and-radix-prefix-cache",
+        "titles": {
+            "en": "What Are Paged KV Cache & Radix Prefix Reuse?",
+            "ko": "Paged KV 캐시와 Radix 프리픽스 재사용이란 무엇인가?",
+            "fr": "Qu'est-ce que le cache KV paginé et Radix Prefix ?",
+            "de": "Was sind Paged-KV-Cache & Radix-Prefix-Wiederverwendung?",
+            "es": "¿Qué son Paged KV Cache y reutilización Radix Prefix?",
+            "zh": "什么是分页 KV 缓存与 Radix 前缀复用？",
+        },
+        "descs": {
+            "en": "How block-paged KV pools eliminate fragmentation and radix trees share system prompts across concurrent requests.",
+            "ko": "블록 페이징 KV 풀이 메모리 단편화를 없애고 라딕스 트리가 공통 프롬프트를 요청 간 공유하는 원리",
+        },
+        "category": "model-serve",
+    },
+    {
+        "slug": "zero-pickle-safetensors-and-gguf",
+        "titles": {
+            "en": "What Are Zero-Pickle Safetensors & GGUF Formats?",
+            "ko": "제로 피클 Safetensors와 GGUF 포맷이란 무엇인가?",
+            "fr": "Qu'est-ce que Safetensors sans pickle et GGUF ?",
+            "de": "Was sind Zero-Pickle-Safetensors & GGUF-Formate?",
+            "es": "¿Qué son los formatos Safetensors sin pickle y GGUF?",
+            "zh": "什么是零 Pickle Safetensors 与 GGUF 格式？",
+        },
+        "descs": {
+            "en": "Why SynOP parses Safetensors v1 and GGUF v3 headers safely in pure Rust with strict bounds, alignment, and non-finite checks.",
+            "ko": "임의 코드 실행(pickle) 없이 순수 Rust로 Safetensors v1·GGUF v3의 범위·정렬·유한성을 검증해 로드하는 구조",
+        },
+        "category": "graph-dist-io",
+    },
 ]
 
 SPEC_LABELS: dict[str, dict[str, str]] = {

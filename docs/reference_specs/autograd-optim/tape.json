@@ -1,0 +1,92 @@
+{
+  "slug": "tape",
+  "category": "autograd-optim",
+  "order": 1,
+  "group_en": "1. Autograd Engine & Tape Lifecycle",
+  "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
+  "name": "Tape",
+  "kind": "struct",
+  "module": "synop_autograd::tape",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.autograd engine (define-by-run)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Dynamic reverse-mode autodiff tape bound to a `ComputeContext` with `PrecisionPolicy` selection, 100+ recorded op methods, and NumericFirewall-checked backward sweeps returning a `GradStore`.",
+    "ko": "`ComputeContext`에 바인딩되는 동적 역방향 자동미분 테이프입니다. `PrecisionPolicy` 선택, 100개 이상의 기록 연산 메서드, NumericFirewall 유한성 검증이 포함된 역전파(`GradStore` 반환)를 제공합니다."
+  },
+  "why": {
+    "en": "Unlike implicit global autograd graphs in Python, SynOP binds each forward pass to an explicit `Tape` value. This removes hidden global state, prevents cross-thread graph corruption, and makes lifetime and memory release deterministic when the `Tape` drops.",
+    "ko": "암묵적 전역 그래프 대신 순전파마다 명시적 `Tape` 값을 사용합니다. 숨겨진 전역 상태를 없애 스레드 간 그래프 충돌을 막고, `Tape`가 drop되는 시점에 중간 버퍼가 결정론적으로 해제됩니다."
+  },
+  "signature": "pub struct Tape { /* ctx: Arc<ComputeContext>, precision: PrecisionPolicy, nodes: Vec<TapeNode> */ }",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "Arc<ComputeContext>",
+      "default": "required",
+      "desc_en": "CPU or CUDA execution context used for forward ops and reverse VJP kernels.",
+      "desc_ko": "순전파 연산 및 역방향 VJP 커널 실행에 사용할 CPU 또는 CUDA 컨텍스트입니다."
+    },
+    {
+      "name": "precision",
+      "type": "PrecisionPolicy",
+      "default": "PrecisionPolicy::Fp32Strict",
+      "desc_en": "Optional policy passed to `Tape::with_precision` (e.g., `MixedBf16`).",
+      "desc_ko": "`Tape::with_precision`에 전달하는 선택적 정밀도 정책입니다(예: `MixedBf16`)."
+    },
+    {
+      "name": "loss_id / root",
+      "type": "NodeId / &TrackedTensor",
+      "default": "required",
+      "desc_en": "Scalar loss node for `backward_from_loss` or output node with explicit `grad_out` for `backward`.",
+      "desc_ko": "`backward_from_loss`용 스칼라 손실 노드 또는 `backward`용 출력 노드와 명시적 `grad_out`입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<GradStore>",
+    "desc_en": "`backward_from_loss` and `backward` return accumulated gradients indexed by `NodeId`.",
+    "desc_ko": "`backward_from_loss`와 `backward`는 `NodeId`로 인덱싱된 누적 그래디언트 저장소(`GradStore`)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`loss_id` or `root.id` is out of bounds, or a host-accessible root/seed gradient contains NaN or Inf.",
+      "when_ko": "`loss_id` 또는 `root.id`가 범위를 벗어나거나, 호스트 접근 가능한 루트 텐서/초기 그래디언트에 NaN·Inf가 포함된 경우 반환됩니다."
+    },
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "Underlying compute kernels detect non-finite intermediates under strict finite guard policy.",
+      "when_ko": "엄격 유한성 가드 정책 하에서 하위 연산 커널이 비유한 중간값을 감지한 경우 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Each op appends a `TapeNode { requires_grad, op: OpRecord }` and returns a `TrackedTensor` carrying its dense topological `NodeId(usize)`. `backward_from_loss` seeds `CrossEntropy`, `TripletLoss`, or `PairLoss` gradients after validating host-accessible F32 slices are finite, then runs `sweep_reverse` from `loss_id.0.saturating_sub(1)` down to `0`, including special multi-output handling for `OpRecord::LifSpikes`.",
+    "ko": "각 연산은 `TapeNode { requires_grad, op: OpRecord }`를 추가하고 위상 순서 인덱스 `NodeId(usize)`를 담은 `TrackedTensor`를 반환합니다. `backward_from_loss`는 호스트 접근 가능한 F32 초기 그래디언트의 유한성을 검증한 뒤 `CrossEntropy`, `TripletLoss`, `PairLoss` 시드를 주입하고 `loss_id.0.saturating_sub(1)`부터 `0`까지 `sweep_reverse`를 수행합니다."
+  },
+  "formula": "\\bar{v}_i = \\sum_{j \\in \\mathrm{children}(i)} \\left(\\frac{\\partial v_j}{\\partial v_i}\\right)^\\top \\bar{v}_j",
+  "diagram": "sequenceDiagram\n    participant Caller as Training Loop\n    participant Tape as Tape\n    participant Store as GradStore\n    participant Opt as Optimizer\n    Caller->>Tape: leaf(param, true) / leaf(x, false)\n    Tape-->>Caller: TrackedTensor (NodeId)\n    Caller->>Tape: matmul / rmsnorm / sdpa / cross_entropy_loss\n    Tape-->>Caller: loss TrackedTensor\n    Caller->>Tape: backward_from_loss(loss.id())\n    Tape->>Tape: Validate root grad finite (NumericFirewall)\n    Tape->>Store: sweep_reverse (accumulates fan-out grads)\n    Store-->>Caller: GradStore\n    Caller->>Opt: step(&mut params, &grads)",
+  "calls": {
+    "rs": "let mut tape = Tape::new(Arc::clone(&ctx));\nlet grads = tape.backward_from_loss(loss.id())?;",
+    "py": "tape = synop.autograd.Tape()\ngrads = tape.backward_from_loss(loss)",
+    "ts": "const tape = new Tape();\nconst grads = tape.backwardFromLoss(loss);",
+    "cpp": "auto tape = synop::autograd::Tape::create().value();"
+  },
+  "examples": {
+    "rs": "use std::sync::Arc;\nuse synop_autograd::Tape;\nuse synop_compute::{ComputeContext, DenseTensor};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet mut tape = Tape::new(Arc::clone(&ctx));\nlet w = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 0.0, 0.0, 1.0])?, true);\nlet x = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[1, 2], &[2.0, 3.0])?, false);\nlet y = tape.matmul(&x, &w, false)?;\nlet g_out = DenseTensor::from_f32_slice(&ctx, &[1, 2], &[1.0, 1.0])?;\nlet grads = tape.backward(&y, g_out)?;\nlet dw = grads.get(&w).unwrap();",
+    "ts": "import { Tape, Tensor } from \"synop\";\nconst tape = new Tape();\nconst w = tape.leaf(Tensor.fromList([1, 0, 0, 1], [2, 2]), true);\nconst x = tape.leaf(Tensor.fromList([2, 3], [1, 2]), false);\nconst y = tape.matmul(x, w, false);\nconst grads = tape.backward(y, Tensor.fromList([1, 1], [1, 2]));\nconst dw = grads.get(w);"
+  },
+  "compare": {
+    "bad_title_en": "Implicit global tape hides lifetimes across threads",
+    "bad_title_ko": "암묵적 전역 테이프는 스레드 간 수명과 상태를 숨김",
+    "good_title_en": "Explicit per-step Tape scoped to one ComputeContext",
+    "good_title_ko": "ComputeContext에 명시적으로 바인딩된 스텝별 Tape",
+    "bad_code": "# Implicit global graph retains activations if detach() is missed\ny = model(x)\nlosses.append(y)",
+    "good_code": "let mut tape = Tape::new(Arc::clone(&ctx));\nlet grads = tape.backward_from_loss(loss.id())?;\ndrop(tape); // releases all recorded activations immediately"
+  },
+  "related": [
+    "tracked-tensor",
+    "grad-store",
+    "autograd-modes",
+    "forward-dual-guard"
+  ]
+}

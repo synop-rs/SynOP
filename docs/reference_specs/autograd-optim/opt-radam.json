@@ -1,0 +1,99 @@
+{
+  "slug": "opt-radam",
+  "category": "autograd-optim",
+  "order": 17,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "RAdam / RAdamConfig",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim.RAdam",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Rectified Adam optimizer that stabilizes early-step adaptive learning rate variance by falling back to unscaled momentum when `rho_t <= 5.0`.",
+    "ko": "`rho_t <= 5.0`인 초기 스텝에서 비정규화 모멘텀으로 자동 전환해 적응형 학습률 분산을 안정화하는 Rectified Adam 옵티마이저입니다."
+  },
+  "why": {
+    "en": "Eliminates brittle warmup tuning when Adam's early second-moment estimates have high variance.",
+    "ko": "초기 2차 모멘트 분산이 큰 구간에서 민감한 워밍업 튜닝 부담을 줄여 줍니다."
+  },
+  "signature": "pub struct RAdamConfig { pub lr: f32, pub beta1: f32, pub beta2: f32, pub eps: f32, pub weight_decay: f32 }\npub fn RAdam::new(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: RAdamConfig) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "1e-3",
+      "desc_en": "Learning rate.",
+      "desc_ko": "학습률입니다."
+    },
+    {
+      "name": "beta1",
+      "type": "f32",
+      "default": "0.9",
+      "desc_en": "First-moment EMA decay.",
+      "desc_ko": "1차 모멘트 EMA 감쇠 계수입니다."
+    },
+    {
+      "name": "beta2",
+      "type": "f32",
+      "default": "0.999",
+      "desc_en": "Second-moment EMA decay.",
+      "desc_ko": "2차 모멘트 EMA 감쇠 계수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-8",
+      "desc_en": "Denominator stability constant.",
+      "desc_ko": "분모 안정화 상수입니다."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Coupled L2 penalty `g += wd * p`.",
+      "desc_ko": "결합 L2 감쇠 계수입니다(`g += wd * p`)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<RAdam> / ComputeResult<()>",
+    "desc_en": "Implements `Optimizer`.",
+    "desc_ko": "`Optimizer` 트레이트를 구현합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Length mismatch, host-accessible NaN/Inf gradient, or `HostBridged` device.",
+      "when_ko": "길이 불일치, NaN/Inf 그래디언트, 또는 `HostBridged` 디바이스일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Computes `rho_inf = 2 / (1 - beta2) - 1` and `rho_t = rho_inf - 2 * t * beta2^t / (1 - beta2^t)`. When `rho_t > 5.0`, applies rectification factor `r_t`; otherwise updates with `-lr * m_hat`. Current `state_dict()` persists only `optimizer_type` and `step_count`.",
+    "ko": "`rho_inf = 2 / (1 - beta2) - 1`, `rho_t = rho_inf - 2 * t * beta2^t / (1 - beta2^t)`를 계산합니다. `rho_t > 5.0`이면 보정 계수 `r_t`를 곱하고, 그렇지 않으면 `-lr * m_hat`으로 갱신합니다. 현재 `state_dict()`는 `optimizer_type`과 `step_count`만 저장합니다."
+  },
+  "formula": "r_t = \\sqrt{\\frac{(\\rho_t - 4)(\\rho_t - 2)\\rho_\\infty}{(\\rho_\\infty - 4)(\\rho_\\infty - 2)\\rho_t}}, \\qquad \\theta_t = \\begin{cases}\\theta_{t-1} - \\eta r_t \\frac{\\hat{m}_t}{\\sqrt{\\hat{v}_t}+\\epsilon} & \\rho_t > 5 \\\\ \\theta_{t-1} - \\eta \\hat{m}_t & \\rho_t \\le 5\\end{cases}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = RAdam::new(ctx, &[&w], RAdamConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "py": "opt = synop.autograd.RAdam([w], lr=1e-3, beta1=0.9, beta2=0.999)",
+    "ts": "const opt = new RAdam([w], { lr: 1e-3 });\n[w] = opt.step([w], [dw]);"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{Optimizer, RAdam, RAdamConfig};\nlet mut opt = RAdam::new(ctx, &[&w], RAdamConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "ts": "import { RAdam } from \"synop\";\nconst opt = new RAdam([w], { lr: 1e-3, beta1: 0.9, beta2: 0.999 });\n[w] = opt.step([w], [dw]);"
+  },
+  "compare": {
+    "bad_title_en": "Cold-starting Adam with high LR and no warmup",
+    "bad_title_ko": "워밍업 없이 높은 학습률로 Adam 시작",
+    "good_title_en": "RAdam automatically rectifies early-step variance",
+    "good_title_ko": "초기 스텝 분산을 자동 보정하는 RAdam",
+    "bad_code": "AdamConfig { lr: 3e-3, ..default() } // high variance in steps 1..10",
+    "good_code": "RAdamConfig { lr: 3e-3, ..default() } // unscaled momentum until rho_t > 5"
+  },
+  "related": [
+    "opt-adam",
+    "opt-adamw",
+    "opt-nadam"
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "slug": "opt-adamw",
+  "category": "autograd-optim",
+  "order": 13,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "AdamW / AdamWConfig",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim.AdamW",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Fused AdamW optimizer with decoupled weight decay, optional AMSGrad (`new_ex`), per-group `ParamGroup` LR/WD overrides (`set_group_lr`), and full `OptimizerStateDict` persistence including `v_max`.",
+    "ko": "분리형 weight decay, 선택적 AMSGrad(`new_ex`), `ParamGroup`별 LR/WD 제어(`set_group_lr`), `v_max`까지 포함한 완전한 `OptimizerStateDict` 저장을 제공하는 융합 AdamW 옵티마이저입니다."
+  },
+  "why": {
+    "en": "Decoupling weight decay from adaptive gradient scaling prevents L2 regularization from interacting unpredictably with per-parameter second moments. `AdamW` is the primary LLM training optimizer in SynOP.",
+    "ko": "weight decay를 적응형 그래디언트 스케일링에서 분리해 파라미터별 2차 모멘트와의 간섭을 없앱니다. SynOP LLM 학습의 기본 옵티마이저입니다."
+  },
+  "signature": "pub struct AdamWConfig { pub lr: f32, pub beta1: f32, pub beta2: f32, pub eps: f32, pub weight_decay: f32 }\npub fn AdamW::new_ex(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: AdamWConfig, amsgrad: bool, param_groups: Vec<ParamGroup>) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "1e-3",
+      "desc_en": "Base learning rate.",
+      "desc_ko": "기본 학습률입니다."
+    },
+    {
+      "name": "beta1",
+      "type": "f32",
+      "default": "0.9",
+      "desc_en": "First-moment EMA decay.",
+      "desc_ko": "1차 모멘트 EMA 감쇠 계수입니다."
+    },
+    {
+      "name": "beta2",
+      "type": "f32",
+      "default": "0.999",
+      "desc_en": "Second-moment EMA decay.",
+      "desc_ko": "2차 모멘트 EMA 감쇠 계수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-8",
+      "desc_en": "Denominator stability epsilon.",
+      "desc_ko": "분모 수치 안정화 epsilon입니다."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "0.01",
+      "desc_en": "Decoupled shrinkage coefficient applied as `p *= 1 - lr * wd`.",
+      "desc_ko": "분리형 감쇠 계수입니다(`p *= 1 - lr * wd`)."
+    },
+    {
+      "name": "amsgrad",
+      "type": "bool",
+      "default": "false (via new_ex)",
+      "desc_en": "Maintains elementwise maximum of `v` in `v_max`.",
+      "desc_ko": "`v`의 요소별 최댓값 `v_max` 유지 여부입니다."
+    },
+    {
+      "name": "param_groups",
+      "type": "Vec<ParamGroup>",
+      "default": "Vec::new() (via new_ex)",
+      "desc_en": "Optional per-group `(lr, weight_decay)` overrides.",
+      "desc_ko": "그룹별 `(lr, weight_decay)` 오버라이드 목록입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<AdamW> / ComputeResult<()>",
+    "desc_en": "Exposes `step_count()`, `lr()`, `set_lr()`, `set_group_lr()`, `step()`, `step_verified()`, `state_dict()`, and `load_state_dict()`.",
+    "desc_ko": "`step_count()`, `lr()`, `set_lr()`, `set_group_lr()`, `step()`, `step_verified()`, `state_dict()`, `load_state_dict()`를 제공합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`params`/`grads`/`states` length mismatch or host-accessible NaN/Inf gradient.",
+      "when_ko": "`params`/`grads`/`states` 길이 불일치 또는 호스트 접근 가능한 NaN/Inf 그래디언트일 때 반환됩니다."
+    },
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "Detected by `VerifiedGrads` before calling `step_verified` or by strict finite guard in `adam_fused_step`.",
+      "when_ko": "`step_verified` 전 `VerifiedGrads` 검사나 `adam_fused_step` 엄격 가드에서 비유한 값이 감지되면 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Applies `p *= 1.0 - lr * weight_decay` directly to the parameter BEFORE the Adam moment step (`decoupled_wd = true` in `adam_fused_step`). `state_dict()` stores `p{i}.m`, `p{i}.v`, and (when `amsgrad = true`) `p{i}.v_max`. Supports `NativeCpu`, `NativeCuda`, and `HostBridged`.",
+    "ko": "`adam_fused_step`에 `decoupled_wd = true`를 전달해 모멘트 갱신 전에 파라미터에 `p *= 1.0 - lr * weight_decay`를 직접 적용합니다. `state_dict()`는 `p{i}.m`, `p{i}.v` 및 `amsgrad = true`일 때 `p{i}.v_max`까지 저장합니다. `NativeCpu`, `NativeCuda`, `HostBridged`를 지원합니다."
+  },
+  "formula": "\\theta_t \\leftarrow (1 - \\eta \\lambda)\\theta_{t-1}, \\quad m_t = \\beta_1 m_{t-1} + (1-\\beta_1)g_t, \\quad v_t = \\beta_2 v_{t-1} + (1-\\beta_2)g_t^2, \\quad \\hat{v}_t = \\begin{cases}\\max(\\hat{v}_{t-1}, v_t) & \\text{AMSGrad}\\\\ v_t & \\text{std}\\end{cases}, \\quad \\theta_t \\leftarrow \\theta_t - \\eta \\frac{m_t / (1-\\beta_1^t)}{\\sqrt{\\hat{v}_t / (1-\\beta_2^t)} + \\epsilon}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = AdamW::new(ctx, &[&w], AdamWConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "py": "opt = synop.autograd.AdamW([w], lr=1e-3, beta1=0.9, beta2=0.999, weight_decay=0.01)",
+    "ts": "const opt = new AdamW([w], { lr: 1e-3, weightDecay: 0.01 });\n[w] = opt.step([w], [dw]);",
+    "cpp": "auto opt = synop::autograd::Optimizer::adamw(params, 1e-3f).value();"
+  },
+  "examples": {
+    "rs": "use std::sync::Arc;\nuse synop_autograd::{AdamW, AdamWConfig, Optimizer, VerifiedGrads};\nuse synop_dtype::PositiveF32;\n\nlet mut opt = AdamW::new(Arc::clone(&ctx), &[&w], AdamWConfig { lr: 3e-4, weight_decay: 0.01, ..Default::default() })?;\nlet vg = VerifiedGrads::clip_and_verify(&ctx, &mut grads, PositiveF32::try_new(1.0)?)?;\nopt.step_verified(&mut [&mut w], vg)?;",
+    "ts": "import { AdamW, GradScaler } from \"synop\";\nconst opt = new AdamW([w], { lr: 3e-4, beta1: 0.9, beta2: 0.999, weightDecay: 0.01 });\n[w] = opt.step([w], [dw]);\nconsole.log(opt.stepCount, opt.lr);"
+  },
+  "compare": {
+    "bad_title_en": "Skipping finite validation before updating weights",
+    "bad_title_ko": "유한성 검증 없이 가중치 갱신",
+    "good_title_en": "NumericFirewall + VerifiedGrads + decoupled AdamW",
+    "good_title_ko": "NumericFirewall + VerifiedGrads + 분리형 AdamW",
+    "bad_code": "# One NaN gradient permanently poisons m, v, and weights\nparam.add_(step_with_nan)",
+    "good_code": "opt.step_verified(&mut [&mut w], verified)?; // rejects NaN before mutating state"
+  },
+  "related": [
+    "param-group",
+    "optimizer-state-dict",
+    "grad-scaler",
+    "opt-lion"
+  ]
+}

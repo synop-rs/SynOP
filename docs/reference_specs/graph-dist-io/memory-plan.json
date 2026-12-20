@@ -1,0 +1,60 @@
+{
+  "slug": "memory-plan",
+  "category": "graph-dist-io",
+  "order": 9,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "MemoryPlan / MemoryPlanner",
+  "kind": "struct",
+  "module": "synop_graph::passes",
+  "safety": "#![forbid(unsafe_code)] + Linear-Scan Best-Fit",
+  "pytorch_equiv": "TorchInductor static memory planner",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Linear-scan best-fit static buffer planner assigning every SSA ValueId to StorageLoc::{Input, Param, Output, Slot, Unused} so non-overlapping intermediates share pre-allocated SlotSpecs.",
+    "ko": "선형 스캔 best-fit 알고리즘으로 모든 SSA ValueId를 StorageLoc::{Input, Param, Output, Slot, Unused}에 배정하여 수명이 겹치지 않는 중간 버퍼들이 사전 할당된 SlotSpec을 재사용하게 합니다."
+  },
+  "why": {
+    "en": "CUDA Graph capture forbids dynamic allocation during recorded execution, and unshared buffers inflate peak activation VRAM. MemoryPlanner computes exact slot reuse once at compile time.",
+    "ko": "CUDA Graph 캡처 중에는 동적 메모리 할당이 금지되며, 버퍼를 공유하지 않으면 피크 활성화 VRAM이 급증합니다. MemoryPlanner는 컴파일 시점에 정확한 슬롯 재사용 계획을 계산합니다."
+  },
+  "signature": "pub struct MemoryPlan { pub locations: Vec<StorageLoc>, pub slots: Vec<SlotSpec>, pub naive_intermediate_bytes: usize, pub planned_intermediate_bytes: usize }\npub fn plan(graph: &IrGraph) -> MemoryPlan;",
+  "params": [
+    {
+      "name": "graph",
+      "type": "&IrGraph",
+      "default": "required",
+      "desc_en": "Optimized SSA graph whose live compute nodes define [def_step, last_use] intervals.",
+      "desc_ko": "활성 연산 노드들의 [def_step, last_use] 수명 구간을 제공하는 최적화된 SSA 그래프입니다."
+    }
+  ],
+  "returns": {
+    "type": "MemoryPlan",
+    "desc_en": "Static assignment table comparing naive_intermediate_bytes against planned_intermediate_bytes.",
+    "desc_ko": "naive_intermediate_bytes와 planned_intermediate_bytes를 비교할 수 있는 정적 배정 테이블입니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Inputs, Params, and Outputs are pinned first. For each remaining live intermediate value, best-fit scans existing slots with matching ScalarDType, slot_free_after[s_idx] < my_def (strictly non-overlapping), and smallest sufficient capacity >= meta.numel. GraphExecutor subsequently verifies the plan via PointsToAliasDb::verify_hazard_free().",
+    "ko": "먼저 Input, Param, Output을 고정한 뒤 나머지 활성 중간 값에 대해 동일 ScalarDType, slot_free_after[s_idx] < my_def(엄격한 비중첩 조건), 최소 충분 용량(>= meta.numel)을 만족하는 기존 슬롯을 재사용합니다. 이후 GraphExecutor가 PointsToAliasDb::verify_hazard_free()로 해저드 부재를 검증합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let plan = MemoryPlanner::plan(&ir);",
+    "py": "plan = ir.plan_memory()",
+    "ts": "const plan = MemoryPlan.fromGraph(ir);"
+  },
+  "examples": {
+    "rs": "use synop_dtype::ScalarDType;\nuse synop_graph::{GraphBuilder, MemoryPlanner};\n\nlet mut gb = GraphBuilder::new();\nlet x = gb.input(&[4, 16], ScalarDType::F32)?;\nlet a = gb.scale(x, 2.0)?;\nlet b = gb.scale(a, 3.0)?;\nlet c = gb.scale(b, 4.0)?;\nlet d = gb.scale(c, 5.0)?;\ngb.set_outputs(&[d]);\nlet ir = gb.build()?;\nlet plan = MemoryPlanner::plan(&ir);\nassert!(plan.planned_intermediate_bytes < plan.naive_intermediate_bytes);",
+    "py": "import synop.graph as g\n\ngb = g.GraphBuilder()\nx = gb.input([4, 16])\na = gb.scale(x, 2.0)\nb = gb.scale(a, 3.0)\nc = gb.scale(b, 4.0)\ngb.set_outputs([c])\nplan = gb.build().plan_memory()\nprint(plan.planned_intermediate_bytes, plan.naive_intermediate_bytes)",
+    "ts": "import { GraphBuilder, MemoryPlan } from \"synop\";\n\nconst gb = new GraphBuilder();\nconst x = gb.input([4, 16]);\nconst a = gb.scale(x, 2.0);\nconst b = gb.scale(a, 3.0);\ngb.setOutputs([gb.scale(b, 4.0)]);\nconst plan = MemoryPlan.fromGraph(gb.build());\nconsole.log(plan.slotCount, plan.plannedIntermediateBytes);"
+  },
+  "compare": {},
+  "related": [
+    "ir-graph",
+    "value-id",
+    "pass-dce-cse",
+    "cuda-graph-capture"
+  ]
+}

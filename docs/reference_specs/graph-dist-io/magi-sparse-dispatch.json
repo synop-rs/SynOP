@@ -1,0 +1,86 @@
+{
+  "slug": "magi-sparse-dispatch",
+  "category": "graph-dist-io",
+  "order": 9,
+  "group_en": "2. Distributed Mesh, DTensor & FSDP (synop-dist)",
+  "group_ko": "2. 분산 메시 · DTensor · FSDP (synop-dist)",
+  "name": "MagiSparseDispatcher",
+  "kind": "struct",
+  "module": "synop_dist::magisparse",
+  "safety": "Zero-Padding + Eq. 27 Causal Bounds",
+  "pytorch_equiv": "Custom variable-length CP dispatcher",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Zero-padding variable-length document chunk dispatcher for sparse/causal Context Parallelism with Min-Heap FLOP balancing, Topology-Aware node packing, Eq. 27 fragment_indices, and Mask-Aware KV clipping.",
+    "ko": "희소/인과 컨텍스트 병렬(CP)을 위한 제로 패딩 가변 길이 문서 청크 디스패처입니다. Min-Heap FLOP 균형, 토폴로지 인지 노드 패킹, Eq. 27 fragment_indices, 마스크 인지 KV 클리핑을 제공합니다."
+  },
+  "why": {
+    "en": "Fixed-length sequence padding wastes attention FLOPs and P2P KV bandwidth on packed variable-length documents. MagiSparseDispatcher balances causal FLOP weight len * (doc_offset + ceil(len/2)) across CP ranks with padding_tokens == 0.",
+    "ko": "가변 길이 문서를 고정 길이로 패딩하면 어텐션 FLOP과 P2P KV 대역폭이 낭비됩니다. MagiSparseDispatcher는 padding_tokens == 0을 유지하며 인과 FLOP 가중치 len * (doc_offset + ceil(len/2)) 기준으로 CP 랭크 간 부하를 맞춥니다."
+  },
+  "signature": "pub fn plan(doc_lengths: &[usize], chunk_size: usize, cp_size: usize, policy: MagiSparseBalancePolicy) -> ComputeResult<MagiSparseDispatchPlan>;",
+  "params": [
+    {
+      "name": "doc_lengths",
+      "type": "&[usize]",
+      "default": "required",
+      "desc_en": "Token lengths of packed documents.",
+      "desc_ko": "패킹된 개별 문서의 토큰 길이 목록입니다."
+    },
+    {
+      "name": "chunk_size",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Maximum token count per zero-padding chunk (>= 1).",
+      "desc_ko": "제로 패딩 청크당 최대 토큰 수(>= 1)입니다."
+    },
+    {
+      "name": "cp_size",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Context-parallel rank count (>= 1).",
+      "desc_ko": "컨텍스트 병렬 랭크 수(>= 1)입니다."
+    },
+    {
+      "name": "policy",
+      "type": "MagiSparseBalancePolicy",
+      "default": "MinHeap",
+      "desc_en": "MinHeap (LPT greedy) or TopologyAware { ranks_per_node }.",
+      "desc_ko": "MinHeap(LPT 탐욕 균형) 또는 TopologyAware { ranks_per_node } 정책입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<MagiSparseDispatchPlan>",
+    "desc_en": "Plan containing rank_chunks, rank_flops, rank_tokens, flop_imbalance_ratio(), and fragment_indices(q_rank, k_rank).",
+    "desc_ko": "rank_chunks, rank_flops, rank_tokens, flop_imbalance_ratio(), fragment_indices(q_rank, k_rank)를 담은 계획입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "cp_size == 0 or chunk_size == 0.",
+      "when_ko": "cp_size == 0 또는 chunk_size == 0일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Pair with MaskAwareKvClipper::analyze_plan() to skip causally unreachable peer KV tokens and HierarchicalKvExchange::analyze_exchange() to model FlatAllToAll, TwoStageNodeCoalesced, or ThreeStageNicStriped inter-node traffic.",
+    "ko": "MaskAwareKvClipper::analyze_plan()과 결합해 인과적으로 도달 불가능한 원격 KV 토큰 전송을 건너뛰며, HierarchicalKvExchange::analyze_exchange()로 FlatAllToAll, TwoStageNodeCoalesced, ThreeStageNicStriped 노드 간 트래픽을 분석합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let plan = MagiSparseDispatcher::plan(&[128, 256], 64, 4, MagiSparseBalancePolicy::MinHeap)?;",
+    "py": "plan = synop.dist.plan_magisparse_cp([128, 256], chunk_size=64, cp_size=4)",
+    "ts": "const plan = planMagisparseCp([128, 256], 64, 4, { policy: \"min_heap\" });"
+  },
+  "examples": {
+    "rs": "use synop_dist::{MagiSparseBalancePolicy, MagiSparseDispatcher, MaskAwareKvClipper};\n\nlet plan = MagiSparseDispatcher::plan(&[128, 256, 64], 64, 4, MagiSparseBalancePolicy::MinHeap)?;\nassert_eq!(plan.padding_tokens, 0);\nlet clip = MaskAwareKvClipper::analyze_plan(&plan);\nprintln!(\"imbalance={:.2}, kv_saved={:.2}\", plan.flop_imbalance_ratio(), clip.saved_ratio);",
+    "py": "import synop.dist as dist\n\nplan = dist.plan_magisparse_cp([128, 256, 64], chunk_size=64, cp_size=4)\nprint(plan.padding_tokens, plan.flop_imbalance_ratio(), plan.analyze_kv_clip())",
+    "ts": "import { planMagisparseCp } from \"synop\";\n\nconst plan = planMagisparseCp([128, 256, 64], 64, 4);\nconsole.log(plan.paddingTokens, plan.flopImbalanceRatio());"
+  },
+  "compare": {},
+  "related": [
+    "device-mesh",
+    "collective-backend",
+    "pipeline-1f1b"
+  ]
+}

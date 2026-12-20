@@ -1,0 +1,94 @@
+{
+  "slug": "stateless-token-sampler",
+  "category": "model-serve",
+  "order": 22,
+  "group_en": "3. Sampling, Speculative Decoding & Tokenization",
+  "group_ko": "3. 샘플링 · 투기적 디코딩 · 토크나이저",
+  "name": "StatelessTokenSampler",
+  "kind": "struct",
+  "module": "synop_serve::core::decode",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "torch.multinomial / HF LogitsProcessorList + sample",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Bit-exact, counter-based `Philox4x32` token sampler executing penalties, 1-bit `GrammarBitmaskFsm` masking, `LogitProcessorChain` (e.g., `NoRepeatNGramLogitsProcessor`), temperature scaling, warpers (`Typical`, `Eta`, `Epsilon`), and top-k/top-p/min-p sampling.",
+    "ko": "페널티, 1비트 `GrammarBitmaskFsm` 마스킹, `LogitProcessorChain`, temperature 스케일링, 워퍼(`Typical`, `Eta`, `Epsilon`), top-k/top-p/min-p를 카운터 기반 `Philox4x32`로 실행하는 비트 정확 무상태 샘플러입니다."
+  },
+  "why": {
+    "en": "Stateful global RNG streams make sampled outputs depend on batch ordering and request arrival timing. Deriving a unique `PhiloxKey` per `(root_seed, request_seed, seq_id, step_index)` guarantees identical outputs whether a request runs solo or inside a dynamic continuous batch.",
+    "ko": "전역 가변 RNG는 배치 순서와 도착 타이밍에 따라 샘플링 결과를 바꿉니다. `(root_seed, request_seed, seq_id, step_index)`마다 고유 `PhiloxKey`를 파생하면 단독 실행이든 연속 배치든 비트 단위로 동일한 결과를 얻습니다."
+  },
+  "signature": "pub struct StatelessTokenSampler { /* root_key: PhiloxKey, logit_chain: LogitProcessorChain */ }",
+  "params": [
+    {
+      "name": "root_seed",
+      "type": "PhiloxKey / u64",
+      "default": "42",
+      "desc_en": "Engine root seed folded with `DOMAIN_SAMPLING = 5`.",
+      "desc_ko": "`DOMAIN_SAMPLING = 5`와 폴딩되는 엔진 루트 시드입니다."
+    },
+    {
+      "name": "logits",
+      "type": "&mut [f32]",
+      "default": "required",
+      "desc_en": "Single-step vocabulary logit vector `[V]` processed in deterministic FP32 order.",
+      "desc_ko": "결정론적 FP32 순서로 처리되는 단일 스텝 어휘 로짓 벡터 `[V]`입니다."
+    },
+    {
+      "name": "params",
+      "type": "&SamplingParams",
+      "default": "required",
+      "desc_en": "Validated 48-byte sampling configuration for the current request.",
+      "desc_ko": "현재 요청의 검증된 48바이트 샘플링 설정입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<SampledTokenOutcome>",
+    "desc_en": "40-byte `#[repr(C)]` outcome with `token_id`, `logprob`, `cumulative_logprob`, `next_grammar_state`, `generated_len`, and `stop_reason_tag`.",
+    "desc_ko": "`token_id`, `logprob`, `cumulative_logprob`, `next_grammar_state`, `generated_len`, `stop_reason_tag`가 담긴 40바이트 `#[repr(C)]` 결과를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::EmptyVocabAfterMask",
+      "when_en": "`GrammarBitmaskFsm` or custom logit processors mask every token in `[V]` to `-inf`.",
+      "when_ko": "`GrammarBitmaskFsm` 또는 커스텀 로짓 프로세서가 모든 토큰을 `-inf`로 마스킹했을 때 발생합니다."
+    },
+    {
+      "code": "ServeError::InvalidSamplingParams",
+      "when_en": "`params.validate()` fails before processing logits.",
+      "when_ko": "로짓 처리 전 `params.validate()`가 실패할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`derive_step_key` folds `root_key` → `request_seed` → `seq_id.raw()` → `step_index`. `LogitProcessorChain` runs in HuggingFace `transformers` order: (1) repetition/presence/frequency penalties, (2) 1-bit `GrammarBitmaskFsm` mask before softmax, (3) custom pre-temp processors (`NoRepeatNGramLogitsProcessor`), (4) temperature scaling, (5) post-temp warpers (`TypicalLogitsWarper`, `EtaLogitsWarper`, `EpsilonLogitsWarper`), (6) top-k / top-p / min-p, (7) Philox draw. Also hosts `verify_speculative_draft_batch`.",
+    "ko": "`derive_step_key`는 `root_key` → `request_seed` → `seq_id.raw()` → `step_index` 순으로 키를 파생합니다. `LogitProcessorChain`은 (1) 페널티 → (2) 1비트 문법 마스크 → (3) `NoRepeatNGramLogitsProcessor` 등 사전 프로세서 → (4) temperature → (5) `Typical`/`Eta`/`Epsilon` 워퍼 → (6) top-k/top-p/min-p → (7) Philox 추출 순서를 따릅니다."
+  },
+  "formula": "K = \\mathrm{fold}(\\mathrm{fold}(\\mathrm{fold}(K_{\\text{root}} \\oplus \\text{DOM}_5,\\; s_{\\text{req}}),\\; \\text{seq\\_id}),\\; t)",
+  "diagram": "",
+  "calls": {
+    "rs": "let out = sampler.sample_step_host(seq_id, step, logits, &params, ...)?;",
+    "py": "sampler = synop.serve.StatelessTokenSampler(seed=42); info = sampler.sample_step(logits, params, seq_id=1, step_index=0)",
+    "ts": "const sampler = new StatelessTokenSampler(42n); const info = sampler.sampleStep(logits, params, { seqId: 1n, stepIndex: 0n });",
+    "cpp": "auto sampler = synop::serve::StatelessTokenSampler(42);"
+  },
+  "examples": {
+    "rs": "let key = sampler.derive_step_key(seq_id, 0, params.seed);\nlet u = Philox4x32::sample_unit_f64(key, 0);\nassert!((0.0..1.0).contains(&u));",
+    "py": "import synop\nparams = synop.serve.SamplingParams.stochastic(seed=7, temperature=0.8, top_p=0.9, max_new_tokens=16)\nsampler = synop.serve.StatelessTokenSampler(seed=42)\na = sampler.sample_step([0.1, 1.5, 2.0, -0.5], params, seq_id=1, step_index=0)\nb = sampler.sample_step([0.1, 1.5, 2.0, -0.5], params, seq_id=1, step_index=0)\nassert a[\"token_id\"] == b[\"token_id\"]",
+    "ts": "import { SamplingParams, StatelessTokenSampler } from \"synop\";\nconst params = SamplingParams.stochastic({ seed: 7n, temperature: 0.8, topP: 0.9, maxNewTokens: 16 });\nconst sampler = new StatelessTokenSampler(42n);\nconsole.log(sampler.sampleStep([0.1, 1.5, 2.0, -0.5], params, { seqId: 1n, stepIndex: 0n }));"
+  },
+  "compare": {
+    "bad_title_en": "Global mutable RNG makes continuous-batch outputs unreproducible",
+    "bad_title_ko": "전역 가변 RNG는 연속 배치 순서에 따라 출력이 달라져 재현이 불가능합니다",
+    "good_title_en": "Keyed Philox4x32 reproduces identical tokens regardless of batch neighbors",
+    "good_title_ko": "키 기반 Philox4x32는 동시 배치 구성과 무관하게 동일한 토큰을 재현합니다",
+    "bad_code": "tok = torch.multinomial(probs, 1)  # depends on global PRNG cursor",
+    "good_code": "tok = sampler.sample_step(logits, params, seq_id=req_seq, step_index=step)"
+  },
+  "related": [
+    "sampling-params",
+    "no-repeat-ngram",
+    "stop-criteria-evaluator",
+    "token-rejection-verify",
+    "serving-engine"
+  ]
+}

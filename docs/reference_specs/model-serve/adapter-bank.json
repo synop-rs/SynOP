@@ -1,0 +1,92 @@
+{
+  "slug": "adapter-bank",
+  "category": "model-serve",
+  "order": 9,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "AdapterBank",
+  "kind": "struct",
+  "module": "synop_model::adapter",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "PEFT LoraModel / Multi-adapter registry",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Lock-free snapshot bank managing resident `LoRA`, `DoRA`, `QLoRA`, and `Steering` adapters plus orthogonal `ParamTransform` overlays (`WeightNorm`, `SpectralNorm`, `SemiStructured2To4`, `ScaleShift`) with zero base-weight duplication.",
+    "ko": "기본 가중치 복사 없이 상주 `LoRA`, `DoRA`, `QLoRA`, `Steering` 어댑터와 직교 `ParamTransform` 오버레이(`WeightNorm`, `SpectralNorm`, `SemiStructured2To4`, `ScaleShift`)를 락프리 스냅샷으로 관리하는 뱅크입니다."
+  },
+  "why": {
+    "en": "Cloning a 70B base model per tenant LoRA is impossible. `AdapterBank` pins immutable `AdapterOverlayBinding` snapshots behind an `RwLock<Arc<...>>` so serving threads read active adapters without blocking while registration or hot-swapping occurs atomically.",
+    "ko": "테넌트 LoRA마다 거대 기본 모델을 복제할 수 없습니다. `AdapterBank`는 불변 `AdapterOverlayBinding` 스냅샷을 `RwLock<Arc<...>>`로 노출해 서빙 스레드가 블로킹 없이 읽는 동안 원자적 등록·스왑을 수행합니다."
+  },
+  "signature": "pub struct AdapterBank { /* overlay: RwLock<Arc<AdapterOverlayBinding>>, write_lock: Mutex<()>, max_resident_adapters: usize */ }",
+  "params": [
+    {
+      "name": "adapter_id",
+      "type": "AdapterId",
+      "default": "required",
+      "desc_en": "Unique tenant/task adapter identifier.",
+      "desc_ko": "고유 테넌트/태스크 어댑터 식별자입니다."
+    },
+    {
+      "name": "kind",
+      "type": "AdapterKind",
+      "default": "LoRa",
+      "desc_en": "One of `LoRa`, `DoRa`, `QLoRa`, or `Steering` (`#[repr(u8)]`).",
+      "desc_ko": "`LoRa`, `DoRa`, `QLoRa`, `Steering` 중 하나입니다 (`#[repr(u8)]`)."
+    },
+    {
+      "name": "max_resident_adapters",
+      "type": "usize",
+      "default": "64",
+      "desc_en": "Upper bound on simultaneously resident adapter slots (`DEFAULT_MAX_RESIDENT_ADAPTERS`).",
+      "desc_ko": "동시 상주 가능한 최대 어댑터 슬롯 수입니다 (`DEFAULT_MAX_RESIDENT_ADAPTERS`)."
+    }
+  ],
+  "returns": {
+    "type": "ModelResult<u64>",
+    "desc_en": "New snapshot epoch returned by `register_adapter`, `swap_active_adapter`, or `unload_adapter`.",
+    "desc_ko": "`register_adapter`, `swap_active_adapter`, `unload_adapter` 호출 시 새 스냅샷 에폭을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::AdapterLimitExceeded",
+      "when_en": "Registering a new adapter would exceed `max_resident_adapters`.",
+      "when_ko": "새 어댑터 등록 시 `max_resident_adapters` 한도를 초과할 때 발생합니다."
+    },
+    {
+      "code": "ModelError::UnknownAdapter",
+      "when_en": "`swap_active_adapter` or `unload_adapter` references an unregistered `AdapterId`.",
+      "when_ko": "등록되지 않은 `AdapterId`를 스왑·해제하려 할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Readers call `load_snapshot()` to grab an `Arc<AdapterOverlayBinding>` containing both the frozen `WeightBank` base and registered `AdapterSlot` map. `collect_sgmv_layer_slices` feeds `MultiLoraBatchDispatcher` directly for fused heterogeneous multi-LoRA GEMMs with 0-byte base copy (INV-5). `ScopedAdapterOverlay` provides RAII temporary adapter scoping.",
+    "ko": "리더는 `load_snapshot()`으로 동결 `WeightBank`와 등록된 `AdapterSlot` 맵을 담은 `Arc<AdapterOverlayBinding>`을 획득합니다. `collect_sgmv_layer_slices`는 기본 가중치 0바이트 복사(INV-5)로 `MultiLoraBatchDispatcher`에 SGMV 슬라이스를 직접 공급합니다. `ScopedAdapterOverlay`는 RAII 임시 스코핑을 제공합니다."
+  },
+  "formula": "W_{\\text{eff}} = W_{\\text{base}} + \\frac{\\alpha}{r}\\, B A",
+  "diagram": "",
+  "calls": {
+    "rs": "let snap = adapter_bank.load_snapshot();",
+    "py": "ep = ab.register_adapter(1, \"sql\", \"backbone\", [layer], kind=\"lora\")",
+    "ts": "const ep = ab.registerAdapter(1, \"sql\", \"backbone\", [layer], \"lora\");"
+  },
+  "examples": {
+    "rs": "let epoch = adapter_bank.register_adapter(slot)?;\nadapter_bank.swap_active_adapter(Some(slot.id))?;\nlet snap = adapter_bank.load_snapshot();",
+    "py": "import synop\nlayer = synop.model.AdapterLayerWeights.lora(0, lora_a, lora_b, rank=8, alpha=16.0)\nab = arch.create_adapter_bank(wb, max_resident=32)\nab.register_adapter(7, \"domain_a\", \"backbone\", [layer], kind=\"lora\")\nab.swap_active_adapter(7)",
+    "ts": "import { AdapterLayerWeights } from \"synop\";\nconst layer = AdapterLayerWeights.lora(0, loraA, loraB, 8, 16.0);\nconst ab = arch.createAdapterBank(wb, 32);\nab.registerAdapter(7, \"domain_a\", \"backbone\", [layer], \"lora\");\nab.swapActiveAdapter(7);"
+  },
+  "compare": {
+    "bad_title_en": "Merging LoRA deltas directly into base weights destroys multi-tenant isolation",
+    "bad_title_ko": "LoRA 델타를 기본 가중치에 직접 병합하면 멀티테넌트 격리가 깨집니다",
+    "good_title_en": "Lock-free AdapterBank snapshots keep base weights frozen and shared",
+    "good_title_ko": "락프리 AdapterBank 스냅샷이 기본 가중치를 동결·공유 상태로 유지합니다",
+    "bad_code": "base_w.add_(alpha / rank * (lora_b @ lora_a))  # mutates shared weights",
+    "good_code": "ab.register_adapter(7, \"tenant_a\", \"backbone\", [layer], kind=\"lora\")"
+  },
+  "related": [
+    "weight-bank",
+    "bound-model-runtime",
+    "sgmv-multi-lora",
+    "radix-prefix-cache"
+  ]
+}

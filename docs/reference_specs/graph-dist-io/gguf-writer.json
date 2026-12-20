@@ -1,0 +1,71 @@
+{
+  "slug": "gguf-writer",
+  "category": "graph-dist-io",
+  "order": 5,
+  "group_en": "3. Zero-Pickle Checkpoint I/O (synop-io)",
+  "group_ko": "3. 제로 피클 체크포인트 I/O (synop-io)",
+  "name": "GgufWriter",
+  "kind": "struct",
+  "module": "synop_io::gguf",
+  "safety": "32-Byte Aligned GGUF v3 Export",
+  "pytorch_equiv": "gguf.GGUFWriter",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Zero-dependency GGUF v3 binary writer exporting string/u32/f32/bool metadata plus 32-byte-aligned dense (F32, F16, BF16) and block-quantized (Q4_0, Q4_K, Q6_K, Q8_0) tensors.",
+    "ko": "문자열/u32/f32/bool 메타데이터와 32바이트 정렬된 밀집(F32, F16, BF16) 및 블록 양자화(Q4_0, Q4_K, Q6_K, Q8_0) 텐서를 내보내는 무의존성 GGUF v3 라이터입니다."
+  },
+  "why": {
+    "en": "Exporting SynOP quantized weights directly to GGUF v3 enables seamless interoperability with llama.cpp and edge inference runtimes without invoking Python scripts.",
+    "ko": "SynOP의 양자화 가중치를 GGUF v3로 직접 내보내면 Python 스크립트 없이 llama.cpp 및 엣지 추론 런타임과 즉시 연동할 수 있습니다."
+  },
+  "signature": "pub struct GgufWriter { kvs: Vec<(String, GgufMetaValue)>, tensors: Vec<(String, Vec<u64>, u32, Vec<u8>)> }",
+  "params": [
+    {
+      "name": "key / val",
+      "type": "String / String|u32|f32|bool",
+      "default": "required",
+      "desc_en": "Metadata entries registered via add_meta_str, add_meta_u32, add_meta_f32, or add_meta_bool.",
+      "desc_ko": "add_meta_str, add_meta_u32, add_meta_f32, add_meta_bool로 등록하는 메타데이터 항목입니다."
+    },
+    {
+      "name": "name, dims, ggml_type, data",
+      "type": "String, Vec<u64>, u32, Vec<u8>",
+      "default": "required (add_tensor)",
+      "desc_en": "Raw tensor payload and GGML numeric type tag.",
+      "desc_ko": "원시 텐서 바이트 페이로드와 GGML 숫자 타입 태그입니다."
+    }
+  ],
+  "returns": {
+    "type": "Vec<u8> / IoResult<()>",
+    "desc_en": "finish_bytes() returns complete GGUF v3 bytes; save(path) writes them to disk.",
+    "desc_ko": "finish_bytes()는 완성된 GGUF v3 바이트를, save(path)는 디스크 저장 결과를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "IoError::Io",
+      "when_en": "save(path) fails during std::fs::write.",
+      "when_ko": "save(path) 실행 중 std::fs::write가 실패할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Always writes GGUF_MAGIC (\"GGUF\") and GGUF_VERSION_3 (3). Pads both the start of the data section and every individual tensor relative offset to 32-byte boundaries (GGUF_DEFAULT_ALIGNMENT).",
+    "ko": "항상 GGUF_MAGIC(\"GGUF\")과 GGUF_VERSION_3(3)을 기록하며 데이터 섹션 시작점과 각 텐서의 상대 오프셋을 모두 32바이트 경계(GGUF_DEFAULT_ALIGNMENT)로 패딩합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut w = GgufWriter::new();\nw.save(\"out.gguf\")?;",
+    "py": "w = synop.io.GgufWriter()\nw.save(\"out.gguf\")",
+    "ts": "const w = new GgufWriter();\nw.save(\"out.gguf\");"
+  },
+  "examples": {
+    "rs": "use synop_io::{GGML_TYPE_F32, GgufWriter};\n\nlet mut w = GgufWriter::new();\nw.add_meta_str(\"general.architecture\", \"synop-llama\");\nw.add_meta_u32(\"llama.block_count\", 12);\nw.add_meta_f32(\"llama.rope.freq_base\", 500000.0);\nw.add_meta_bool(\"synop.verified\", true);\nw.add_tensor(\"emb\", vec![2, 2], GGML_TYPE_F32, vec![0; 16]);\nlet raw = w.finish_bytes();\nassert!(raw.starts_with(b\"GGUF\"));",
+    "py": "import synop\nimport synop.io as io\n\nw = io.GgufWriter()\nw.add_meta_str(\"general.architecture\", \"synop-llama\")\nw.add_dense_tensor(\"emb\", synop.Tensor.ones([2, 2]))\nw.save(\"/tmp/out.gguf\")"
+  },
+  "compare": {},
+  "related": [
+    "gguf-reader",
+    "ggml-type-mapping",
+    "save-safetensors"
+  ]
+}

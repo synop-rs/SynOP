@@ -1,0 +1,92 @@
+{
+  "slug": "opt-lion",
+  "category": "autograd-optim",
+  "order": 14,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "Lion / LionConfig",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "Lion (Chen et al., 2023; third-party in PyTorch)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Memory-efficient sign-momentum optimizer storing only one state tensor (`m`) per parameter instead of AdamW's two (`m`, `v`).",
+    "ko": "파라미터당 `m`과 `v` 두 개를 두는 AdamW와 달리 단일 모멘텀 텐서 `m`만 유지하는 메모리 절약형 부호-모멘텀 옵티마이저입니다."
+  },
+  "why": {
+    "en": "Cuts optimizer state memory in half versus AdamW while providing uniform step magnitude via `sign(beta1 * m + (1 - beta1) * g)` and decoupled weight decay.",
+    "ko": "AdamW 대비 옵티마이저 상태 메모리를 절반으로 줄이며, `sign(beta1 * m + (1 - beta1) * g)`로 균일한 갱신 크기와 분리형 weight decay를 제공합니다."
+  },
+  "signature": "pub struct LionConfig { pub lr: f32, pub beta1: f32, pub beta2: f32, pub weight_decay: f32 }\npub fn Lion::new(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: LionConfig) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "1e-4",
+      "desc_en": "Typically 3x–10x smaller than AdamW's LR.",
+      "desc_ko": "일반적으로 AdamW보다 3배~10배 작게 설정하는 학습률입니다."
+    },
+    {
+      "name": "beta1",
+      "type": "f32",
+      "default": "0.9",
+      "desc_en": "Interpolation weight for update direction `c`.",
+      "desc_ko": "업데이트 방향 `c` 계산에 쓰이는 보간 계수입니다."
+    },
+    {
+      "name": "beta2",
+      "type": "f32",
+      "default": "0.99",
+      "desc_en": "EMA decay for the stored momentum tensor `m`.",
+      "desc_ko": "저장 모멘텀 텐서 `m`의 EMA 감쇠 계수입니다."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Decoupled weight decay applied before sign step.",
+      "desc_ko": "부호 스텝 전에 적용되는 분리형 weight decay 계수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Lion> / ComputeResult<()>",
+    "desc_en": "Implements `Optimizer`.",
+    "desc_ko": "`Optimizer` 트레이트를 구현합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Length mismatch, host-accessible NaN/Inf gradient, or `HostBridged` device (supports `NativeCpu` and `NativeCuda`).",
+      "when_ko": "길이 불일치, NaN/Inf 그래디언트, 또는 `HostBridged` 디바이스(`NativeCpu`/`NativeCuda` 지원)일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Updates `p` first using `c = beta1 * m + (1 - beta1) * g` and `sign(c)` (`-1`, `0`, or `+1`), then updates `m = beta2 * m + (1 - beta2) * g`. Current `state_dict()` records only `optimizer_type` and `step_count` (empty `tensors` map).",
+    "ko": "먼저 `c = beta1 * m + (1 - beta1) * g`의 부호(`-1`, `0`, `+1`)로 `p`를 갱신한 뒤 `m = beta2 * m + (1 - beta2) * g`를 갱신합니다. 현재 `state_dict()`는 `optimizer_type`과 `step_count`만 저장합니다."
+  },
+  "formula": "\\theta_t = (1 - \\eta \\lambda)\\theta_{t-1} - \\eta\\,\\mathrm{sign}(\\beta_1 m_{t-1} + (1 - \\beta_1) g_t), \\qquad m_t = \\beta_2 m_{t-1} + (1 - \\beta_2) g_t",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = Lion::new(ctx, &[&w], LionConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "py": "opt = synop.autograd.Lion([w], lr=1e-4, beta1=0.9, beta2=0.99, weight_decay=0.0)",
+    "ts": "const opt = new Lion([w], { lr: 1e-4, beta1: 0.9, beta2: 0.99 });\n[w] = opt.step([w], [dw]);"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{Lion, LionConfig, Optimizer};\nlet mut opt = Lion::new(ctx, &[&w], LionConfig { lr: 1e-4, weight_decay: 0.05, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "ts": "import { Lion } from \"synop\";\nconst opt = new Lion([w], { lr: 1e-4, weightDecay: 0.05 });\n[w] = opt.step([w], [dw]);"
+  },
+  "compare": {
+    "bad_title_en": "Reusing AdamW's LR directly with Lion",
+    "bad_title_ko": "AdamW 학습률을 Lion에 그대로 적용",
+    "good_title_en": "Scaling LR down 3x–10x and adjusting decoupled WD",
+    "good_title_ko": "학습률을 3~10배 낮추고 분리형 WD 조정",
+    "bad_code": "LionConfig { lr: 3e-4, weight_decay: 0.01, ..default() } // overly aggressive sign step",
+    "good_code": "LionConfig { lr: 1e-4, weight_decay: 0.03, ..default() }"
+  },
+  "related": [
+    "opt-adamw",
+    "opt-adafactor",
+    "opt-muon"
+  ]
+}

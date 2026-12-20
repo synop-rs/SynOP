@@ -1,0 +1,81 @@
+{
+  "slug": "sla-scheduler",
+  "category": "model-serve",
+  "order": 20,
+  "group_en": "2. Serving Engine, Batching & KV Cache (synop-serve)",
+  "group_ko": "2. 서빙 엔진 · 배칭 · KV 캐시 (synop-serve)",
+  "name": "AdmissionGovernanceController",
+  "kind": "struct",
+  "module": "synop_serve::exec::gov_and_transport",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "None (SynOP multi-tenant WFQ admission & drain controller)",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Multi-tenant admission controller enforcing 48-byte `TenantSlaPolicy` quotas, KV utilization backpressure, weighted fair queueing (`fairness_priority_score`), and atomic graceful drain state machine.",
+    "ko": "48바이트 `TenantSlaPolicy` 할당량, KV 사용률 배압, 가중 공정 큐잉(`fairness_priority_score`), 원자적 우아한 드레인 상태 머신을 강제하는 멀티테넌트 입학 제어기입니다."
+  },
+  "why": {
+    "en": "Without admission governance, a single noisy tenant saturates KV memory and degrades TTFT/TPOT for every other tenant. `AdmissionGovernanceController` rejects overload early before queuing work that would miss its SLO and supports zero-drop rolling restarts.",
+    "ko": "입학 제어가 없으면 한 테넌트의 폭주가 전체 KV 메모리를 점유해 다른 테넌트의 TTFT/TPOT을 무너뜨립니다. 임계치 초과 시 조기 거부해 SLO 붕괴를 막고 무손실 롤링 재시작을 지원합니다."
+  },
+  "signature": "pub struct AdmissionGovernanceController { /* default_policy: TenantSlaPolicy, tenant_policies: RwLock<HashMap<u64, TenantSlaPolicy>>, tenant_usage: Mutex<HashMap<u64, (u32, u32, u64)>>, drain_state: AtomicU8 */ }",
+  "params": [
+    {
+      "name": "tenant_id",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Tenant identifier mapped to its `TenantSlaPolicy` and live `(in_flight, kv_pages, gen_tokens)` counters.",
+      "desc_ko": "`TenantSlaPolicy`와 실시간 `(in_flight, kv_pages, gen_tokens)` 카운터에 연결되는 테넌트 식별자입니다."
+    },
+    {
+      "name": "est_kv_pages / cur_kv_util",
+      "type": "u32 / f32",
+      "default": "required",
+      "desc_en": "Estimated KV pages for the incoming request and current pool utilization ratio.",
+      "desc_ko": "유입 요청의 예상 KV 페이지 수와 현재 풀 사용률 비율입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<u64>",
+    "desc_en": "Assigned tenant priority score on reservation, or `fairness_priority_score(tenant_id, wait_us)`.",
+    "desc_ko": "예약 성공 시 부여된 우선순위 점수 또는 `fairness_priority_score(tenant_id, wait_us)` 값을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::OverloadRejected",
+      "when_en": "Engine is draining/stopped, queue exceeds `max_queued_requests`, KV utilization exceeds `max_kv_util_reject_ppm`, or tenant exceeds `max_in_flight_reqs`.",
+      "when_ko": "드레인/정지 상태, 대기 큐 상한 초과, KV 사용률 상한 초과, 테넌트 동시 요청 한도 초과 시 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`TenantSlaPolicy` is 48 bytes (`#[repr(C)]`) with `ttft_slo_us`, `tpot_slo_us`, `max_in_flight_reqs`, `max_tokens_per_sec`, `max_kv_pages`, `fair_share_weight`, `priority_tier`, `admission_flags` (`FLAG_ALLOW_PREEMPT`, `FLAG_ALLOW_SPECULATIVE`, `FLAG_REJECT_ON_SLO_BREACH`), and `default_adapter_raw`. `drain_state` transitions atomically across `STATE_RUNNING`, `STATE_DRAINING`, and `STATE_STOPPED`.",
+    "ko": "`TenantSlaPolicy`는 48바이트(`#[repr(C)]`)이며 `ttft_slo_us`, `tpot_slo_us`, `max_in_flight_reqs`, `max_tokens_per_sec`, `max_kv_pages`, `fair_share_weight`, `priority_tier`, `admission_flags`, `default_adapter_raw`를 보유합니다. `drain_state`는 `STATE_RUNNING` → `STATE_DRAINING` → `STATE_STOPPED`로 원자 전이합니다."
+  },
+  "formula": "\\text{score} = \\text{priority\\_tier} \\cdot 10^6 + \\left\\lfloor \\frac{\\text{fair\\_share\\_weight} \\cdot 10^4}{\\text{active\\_tokens} + 1} \\right\\rfloor + \\text{wait\\_us}",
+  "diagram": "",
+  "calls": {
+    "rs": "let score = gov.fairness_priority_score(tenant_id, wait_us);",
+    "py": "gov = synop.serve.AdmissionGovernanceController(max_concurrent=128, max_queued=512, max_kv_util_reject=0.95)",
+    "ts": "const gov = new AdmissionGovernanceController({ maxConcurrent: 128, maxQueued: 512, maxKvUtilReject: 0.95 });",
+    "cpp": "auto gov = synop::serve::AdmissionGovernanceController(128, 512, 0.95f);"
+  },
+  "examples": {
+    "rs": "let gov = AdmissionGovernanceController::new(default_pol, 128, 512, 0.95);\ngov.check_and_reserve_admission(tenant_id, 4, 0.40, 2)?;\ngov.release_admission(tenant_id, 4, 64);",
+    "py": "import synop\ngov = synop.serve.AdmissionGovernanceController(max_concurrent=64, max_queued=256, max_kv_util_reject=0.95)\ngov.set_tenant_policy(1, max_in_flight_reqs=16, fair_share_weight=4, priority_tier=2)\nscore = gov.check_and_reserve(1, 4, 0.25, 0)\ngov.release(1, 4, 32)",
+    "ts": "import { AdmissionGovernanceController } from \"synop\";\nconst gov = new AdmissionGovernanceController({ maxConcurrent: 64, maxQueued: 256, maxKvUtilReject: 0.95 });\ngov.setTenantPolicy(1n, { maxInFlightReqs: 16, fairShareWeight: 4, priorityTier: 2 });\nconst score = gov.checkAndReserve(1n, 4, 0.25, 0);\ngov.release(1n, 4, 32n);"
+  },
+  "compare": {
+    "bad_title_en": "Unbounded FIFO queue causes noisy-neighbor starvation and cascading timeouts",
+    "bad_title_ko": "상한 없는 FIFO 큐는 특정 테넌트 폭주와 연쇄 타임아웃을 유발합니다",
+    "good_title_en": "WFQ AdmissionGovernanceController enforces per-tenant SLA caps and early backpressure",
+    "good_title_ko": "WFQ AdmissionGovernanceController가 테넌트별 SLA 상한과 조기 배압을 강제합니다",
+    "bad_code": "# Accept every request blindly regardless of KV utilization or tenant share",
+    "good_code": "gov.check_and_reserve(tenant_id, est_kv_pages, cur_kv_util, cur_queued)"
+  },
+  "related": [
+    "serving-engine",
+    "continuous-batcher",
+    "chunked-prefill",
+    "serving-metrics"
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "slug": "nccl-loader",
+  "category": "graph-dist-io",
+  "order": 1,
+  "group_en": "2. Distributed Mesh, DTensor & FSDP (synop-dist)",
+  "group_ko": "2. 분산 메시 · DTensor · FSDP (synop-dist)",
+  "name": "NcclApiVTable",
+  "kind": "struct",
+  "module": "synop_dist::nccl_sys",
+  "safety": "Zero Compile-Time -lnccl + RFC 1857 Drop Order",
+  "pytorch_equiv": "torch.distributed NCCL dynamic binding",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Pure-Rust runtime dlopen loader resolving official NVIDIA NCCL 2.x C ABI symbols from libnccl.so.2 (with SYNOP_NCCL_PATH override) and zero compile-time vendor linking.",
+    "ko": "컴파일 시점 -lnccl 링크 없이 런타임 dlopen으로 libnccl.so.2(SYNOP_NCCL_PATH 우선)에서 NVIDIA NCCL 2.x C ABI 심볼을 해석하는 순수 Rust 로더입니다."
+  },
+  "why": {
+    "en": "Hard-linking libnccl.so breaks single-binary portability on CPU-only or non-NVIDIA hosts and pins a single NCCL version at build time. NcclApiVTable loads NCCL lazily and detects optional NCCL 2.7+ P2P and 2.18+ ncclCommSplit symbols.",
+    "ko": "libnccl.so를 정적/컴파일 타임 링크하면 CPU 전용이나 비-NVIDIA 환경에서 단일 바이너리 실행이 깨집니다. NcclApiVTable은 런타임에 지연 로드하며 NCCL 2.7+ P2P와 2.18+ ncclCommSplit 지원 여부를 자동 판별합니다."
+  },
+  "signature": "pub struct NcclApiVTable { pub version: i32, /* core + optional nccl_comm_split, nccl_send, nccl_recv */, _lib: Arc<DynamicLib> }",
+  "params": [
+    {
+      "name": "SYNOP_NCCL_PATH",
+      "type": "env var",
+      "default": "unset",
+      "desc_en": "Optional explicit absolute path probed first before system libnccl.so.2 candidates.",
+      "desc_ko": "시스템 libnccl.so.2 후보보다 먼저 탐색할 선택적 절대 경로 환경 변수입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<Arc<NcclApiVTable>, String>",
+    "desc_en": "probe_and_load() returns a Send + Sync vtable holding _lib strictly as the last struct field.",
+    "desc_ko": "probe_and_load()는 _lib를 구조체 마지막 필드로 유지하는 Send + Sync vtable을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "Err(String)",
+      "when_en": "libnccl.so.2 is absent on the host, a required symbol fails to resolve, or ncclGetVersion returns non-zero.",
+      "when_ko": "호스트에 libnccl.so.2가 없거나 필수 심볼 해석 실패 또는 ncclGetVersion이 0이 아닌 값을 반환할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Declares _lib: Arc<DynamicLib> strictly last (RFC 1857 drop order) so communicators tear down before dlclose(). NcclDataType::for_raw_transfer maps F8E4M3FN and F8E5M2 to 1-byte Uint8 for AllGather/Broadcast/AllToAll/P2P on SM80/SM89 Ada as well as SM90+.",
+    "ko": "RFC 1857 드롭 순서에 따라 _lib: Arc<DynamicLib>를 마지막 필드에 두어 모든 통신기가 dlclose() 이전에 해제되도록 보장합니다. NcclDataType::for_raw_transfer는 AllGather/Broadcast/AllToAll/P2P 시 FP8을 Uint8로 매핑해 SM80/SM89 Ada에서도 FP8 전송이 동작합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let nccl = NcclApiVTable::probe_and_load()?;",
+    "py": "ok = synop.dist.nccl_available()\ninfo = synop.dist.nccl_abi_info()",
+    "ts": "const ok = ncclAvailable();\nconst info = ncclAbiInfo();"
+  },
+  "examples": {
+    "rs": "use synop_dist::NcclApiVTable;\n\nif let Ok(nccl) = NcclApiVTable::probe_and_load() {\n    let (maj, min, pat) = nccl.version_tuple();\n    println!(\"NCCL {maj}.{min}.{pat}, split={}, p2p={}\", nccl.supports_comm_split(), nccl.supports_p2p());\n}",
+    "py": "import synop.dist as dist\n\nprint(dist.nccl_available())\nprint(dist.nccl_abi_info())"
+  },
+  "compare": {},
+  "related": [
+    "collective-backend",
+    "device-mesh",
+    "fsdp-zero3"
+  ]
+}

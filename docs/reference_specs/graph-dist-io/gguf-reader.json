@@ -1,0 +1,72 @@
+{
+  "slug": "gguf-reader",
+  "category": "graph-dist-io",
+  "order": 4,
+  "group_en": "3. Zero-Pickle Checkpoint I/O (synop-io)",
+  "group_ko": "3. 제로 피클 체크포인트 I/O (synop-io)",
+  "name": "GgufFile",
+  "kind": "struct",
+  "module": "synop_io::gguf",
+  "safety": "Zero-Copy Borrowed View + Bounds Check",
+  "pytorch_equiv": "gguf.GGUFReader",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Zero-copy llama.cpp GGUF v2/v3 binary parser exposing metadata key-values, GgufTensorInfo descriptors, StorageFormat mappings, and aligned tensor byte slices.",
+    "ko": "메타데이터 키-값, GgufTensorInfo 기술자, StorageFormat 매핑, 정렬된 텐서 바이트 슬라이스를 제공하는 무복사 llama.cpp GGUF v2/v3 바이너리 파서입니다."
+  },
+  "why": {
+    "en": "Quantized llama.cpp models (Q4_0, Q4_K, Q5_K, Q6_K, Q8_0, IQ2_XXS) ship as GGUF files. GgufFile parses headers directly over a &[u8] slice (or MmapFile) without copying quantized weight payloads.",
+    "ko": "양자화된 llama.cpp 모델(Q4_0, Q4_K, Q5_K, Q6_K, Q8_0, IQ2_XXS)은 GGUF 파일로 배포됩니다. GgufFile은 &[u8] 슬라이스(또는 MmapFile) 위에서 페이로드 복사 없이 헤더를 직접 파싱합니다."
+  },
+  "signature": "pub struct GgufFile<'a> { pub version: u32, pub metadata: HashMap<String, GgufMetaValue>, pub tensors: Vec<GgufTensorInfo>, pub data_section_offset: usize, raw: &'a [u8] }",
+  "params": [
+    {
+      "name": "raw",
+      "type": "&'a [u8]",
+      "default": "required (parse)",
+      "desc_en": "Contiguous GGUF v2/v3 byte buffer (commonly from MmapFile::as_bytes()).",
+      "desc_ko": "연속된 GGUF v2/v3 바이트 버퍼입니다(보통 MmapFile::as_bytes() 사용)."
+    },
+    {
+      "name": "name",
+      "type": "&str",
+      "default": "required (tensor_bytes)",
+      "desc_en": "Tensor name to slice from the aligned data section.",
+      "desc_ko": "정렬된 데이터 섹션에서 슬라이스할 텐서 이름입니다."
+    }
+  ],
+  "returns": {
+    "type": "IoResult<GgufFile<'a>>",
+    "desc_en": "Parsed zero-copy view; tensor_bytes(name) returns Option<&'a [u8]> checked via raw.get(start..end).",
+    "desc_ko": "무복사 파싱 뷰를 반환하며, tensor_bytes(name)는 raw.get(start..end)로 경계를 검사한 Option<&'a [u8]>를 돌려줍니다."
+  },
+  "errors": [
+    {
+      "code": "IoError::InvalidFormat",
+      "when_en": "Bad \"GGUF\" magic, version outside 2..=3, unexpected EOF, invalid UTF-8 string, unknown metadata type, or data_section_offset > raw.len().",
+      "when_ko": "\"GGUF\" 매직 불일치, 지원 버전(2~3) 초과, 예기치 않은 EOF, 비유효 UTF-8 문자열, 알 수 없는 메타데이터 타입 또는 data_section_offset 초과 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Honors \"general.alignment\" metadata when present and positive, defaulting to GGUF_DEFAULT_ALIGNMENT (32 bytes). Computes data_section_offset with div_ceil(alignment) * alignment and maps each tensor's ggml_type via ggml_type_to_storage_format().",
+    "ko": "\"general.alignment\" 메타데이터가 양수로 지정되면 해당 정렬값을, 없으면 GGUF_DEFAULT_ALIGNMENT(32바이트)를 사용합니다. div_ceil(alignment) * alignment로 data_section_offset을 계산하고 ggml_type_to_storage_format()으로 각 텐서의 포맷을 매핑합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let gguf = GgufFile::parse(raw)?;\nlet slice = gguf.tensor_bytes(\"tok_emb.weight\");",
+    "py": "gguf = synop.io.GgufFile.parse(raw)\ninfo = gguf.tensor_info(\"tok_emb.weight\")",
+    "ts": "const gguf = GgufFile.parse(raw);\nconst info = gguf.tensorInfo(\"tok_emb.weight\");"
+  },
+  "examples": {
+    "rs": "use synop_io::{GGML_TYPE_F32, GgufFile, GgufWriter};\n\nlet mut w = GgufWriter::new();\nw.add_meta_str(\"general.architecture\", \"llama\");\nw.add_tensor(\"w\", vec![2], GGML_TYPE_F32, vec![0; 8]);\nlet bytes = w.finish_bytes();\nlet parsed = GgufFile::parse(&bytes)?;\nassert_eq!(parsed.version, 3);\nassert_eq!(parsed.tensor_bytes(\"w\").unwrap().len(), 8);",
+    "py": "import synop\nimport synop.io as io\n\nw = io.GgufWriter()\nw.add_meta_str(\"general.architecture\", \"llama\")\nw.add_dense_tensor(\"w\", synop.Tensor.ones([2, 2]))\nparsed = io.GgufFile.parse(w.finish_bytes())\nprint(parsed.version, parsed.tensor_names())",
+    "ts": "import { GgufFile, GgufWriter, Tensor } from \"synop\";\n\nconst w = new GgufWriter();\nw.addMetaStr(\"general.architecture\", \"llama\");\nw.addDenseTensor(\"w\", Tensor.ones([2, 2]));\nconst parsed = GgufFile.parse(w.finishBytes());\nconsole.log(parsed.version, parsed.tensorNames());"
+  },
+  "compare": {},
+  "related": [
+    "gguf-writer",
+    "ggml-type-mapping",
+    "load-safetensors"
+  ]
+}

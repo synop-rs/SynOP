@@ -1,0 +1,92 @@
+{
+  "slug": "paged-kv-pool",
+  "category": "model-serve",
+  "order": 15,
+  "group_en": "2. Serving Engine, Batching & KV Cache (synop-serve)",
+  "group_ko": "2. 서빙 엔진 · 배칭 · KV 캐시 (synop-serve)",
+  "name": "PagedKvPool",
+  "kind": "struct",
+  "module": "synop_serve::core::kv",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "vLLM BlockSpaceManager / PagedAttention pool",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Device-resident `DenseTensor`-backed block pool with lock-free packed atomic state `[ref:24 | dma_pin:24 | gen:12 | flags:4]`, RAII `PageLeaseGuard`, 48-byte `KvBlockQuantDesc`, and pinned host-swap staging.",
+    "ko": "락프리 패킹 원자 상태(`[ref:24 | dma_pin:24 | gen:12 | flags:4]`), RAII `PageLeaseGuard`, 48바이트 `KvBlockQuantDesc`, 호스트 스왑 스테이징을 갖춘 `DenseTensor` 기반 페이징 KV 블록 풀입니다."
+  },
+  "why": {
+    "en": "Pre-allocating contiguous KV buffers for `max_seq_len` wastes up to 60–80% of VRAM on fragmentation. Paged blocks allocate on demand, allow zero-copy prefix sharing across concurrent sequences, and protect in-flight DMA/RDMA transfers from premature eviction via `dma_pin`.",
+    "ko": "`max_seq_len`만큼 연속 KV 버퍼를 선할당하면 단편화로 VRAM을 크게 낭비합니다. 페이징 블록은 필요 시점에만 할당하고 동시 시퀀스 간 제로카피 공유를 허용하며 `dma_pin`으로 전송 중 조기 퇴거를 차단합니다."
+  },
+  "signature": "pub struct PagedKvPool { /* device: DeviceHandle, quant_desc: KvBlockQuantDesc, total_blocks: u32, states: Box<[AtomicU64]>, free_list: Mutex<Vec<u32>>, k_pages: RwLock<Vec<Option<DenseTensor>>>, v_pages: RwLock<Vec<Option<DenseTensor>>>, host_swap: Mutex<HashMap<u32, (Vec<f32>, Vec<f32>)>> */ }",
+  "params": [
+    {
+      "name": "quant_desc",
+      "type": "KvBlockQuantDesc",
+      "default": "required",
+      "desc_en": "48-byte descriptor fixing `page_size_tokens`, `num_kv_heads`, `head_dim`, `num_layers`, and `quant_kind`.",
+      "desc_ko": "`page_size_tokens`, `num_kv_heads`, `head_dim`, `num_layers`, `quant_kind`를 정의하는 48바이트 디스크립터입니다."
+    },
+    {
+      "name": "total_blocks",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Fixed number of physical KV pages managed by the pool.",
+      "desc_ko": "풀이 관리할 물리 KV 페이지의 총 개수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<Arc<PagedKvPool>>",
+    "desc_en": "Shared pool wrapped by `KvCacheManager` (per-sequence page tables, rewind receipts) and `PrefixRadixCache`.",
+    "desc_ko": "`KvCacheManager`(시퀀스별 페이지 테이블, 되감기 영수증)와 `PrefixRadixCache`가 공유하는 풀을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::KvPoolExhausted",
+      "when_en": "Allocation requests more blocks than currently exist on `free_list`.",
+      "when_ko": "할당 요청이 `free_list`의 여유 블록 수를 초과할 때 발생합니다."
+    },
+    {
+      "code": "ServeError::PagePinnedByDma",
+      "when_en": "Swap or eviction attempts to reclaim a page while `dma_pin > 0`.",
+      "when_ko": "`dma_pin > 0`인 페이지를 스왑 또는 퇴거하려 할 때 발생합니다."
+    },
+    {
+      "code": "ServeError::InvalidKvQuantSpec",
+      "when_en": "`KvBlockQuantDesc` validation fails (zero page size, heads, or invalid block bytes).",
+      "when_ko": "`KvBlockQuantDesc` 검증이 실패했을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Every physical block stores one `AtomicU64` packing 24-bit refcount, 24-bit DMA pin count, 12-bit ABA generation counter, and 4 status flag bits. Exact `#[repr(C)]` sizes: `KvPageEntry` = 16 B, `KvRewindReceipt` = 32 B, `KvBlockQuantDesc` = 48 B, `SeqLayerReady` = 64 B. `KvCacheManager` wraps pool pages per sequence and exposes `rewind_sequence_pages` for speculative rollback.",
+    "ko": "각 물리 블록은 24비트 참조 카운트, 24비트 DMA 핀, 12비트 ABA 세대 카운터, 4비트 플래그를 단일 `AtomicU64`에 패킹합니다. 검증 크기: `KvPageEntry` = 16 B, `KvRewindReceipt` = 32 B, `KvBlockQuantDesc` = 48 B, `SeqLayerReady` = 64 B."
+  },
+  "formula": "\\text{state}(b) = (\\text{ref}_{24} \\ll 40) \\mid (\\text{dma\\_pin}_{24} \\ll 16) \\mid (\\text{gen}_{12} \\ll 4) \\mid \\text{flags}_{4}",
+  "diagram": "flowchart TD\n    A[\"Request needs N KV pages\"] --> B{\"PrefixRadixCache match?\"}\n    B -- \"Hit (shared)\" --> C[\"Acquire RadixEvictionGuard + bump ref_24\"]\n    B -- \"Miss\" --> D{\"free_list has pages?\"}\n    C --> D\n    D -- \"Yes\" --> E[\"Pop PagedBlockId, set gen_12, ref=1\"]\n    D -- \"No\" --> F[\"OOM prio-8: evict unpinned radix leaves\"]\n    F --> G{\"dma_pin == 0?\"}\n    G -- \"Yes\" --> H[\"Reclaim leaf page into free_list\"]\n    G -- \"No\" --> I[\"Skip (PagePinnedByDma)\"]\n    H --> E\n    E --> J[\"Write K/V DenseTensor slabs\"]\n    J --> K[\"On finish/rewind: KvRewindReceipt, dec ref_24\"]",
+  "calls": {
+    "rs": "let pool = PagedKvPool::new(device, quant_desc, 1024)?;",
+    "py": "desc = synop.serve.KvBlockQuantDesc.dense_f32(16, 4, 64, 12); pool = synop.serve.PagedKvPool(desc, 256)",
+    "ts": "const desc = KvBlockQuantDesc.denseF32(16, 4, 64, 12); const pool = new PagedKvPool(desc, 256);",
+    "cpp": "auto pool = synop::serve::PagedKvPool(desc, 256);"
+  },
+  "examples": {
+    "rs": "let desc = KvBlockQuantDesc::dense_f32(16, 4, 64, 2)?;\nlet pool = PagedKvPool::new(ctx.device(), desc, 128)?;\nlet mgr = KvCacheManager::new(ctx.device(), desc, pool)?;\nmgr.allocate_sequence(req_id, seq_id, 2)?;",
+    "py": "import synop\ndesc = synop.serve.KvBlockQuantDesc.dense_f32(16, 4, 64, 2)\npool = synop.serve.PagedKvPool(desc, 128)\nmgr = synop.serve.KvCacheManager(pool, desc)\nmgr.allocate_sequence(1, 1, 2)\nprint(pool.free_blocks, mgr.used_pages)",
+    "ts": "import { KvBlockQuantDesc, PagedKvPool, KvCacheManager } from \"synop\";\nconst desc = KvBlockQuantDesc.denseF32(16, 4, 64, 2);\nconst pool = new PagedKvPool(desc, 128);\nconst mgr = new KvCacheManager(pool, desc);\nmgr.allocateSequence(1n, 1n, 2);\nconsole.log(pool.freeBlocks, mgr.usedPages);"
+  },
+  "compare": {
+    "bad_title_en": "Contiguous [B, max_seq, H, D] allocation wastes VRAM and blocks sharing",
+    "bad_title_ko": "연속 [B, max_seq, H, D] 선할당은 VRAM 낭비와 프리픽스 공유 불가를 유발합니다",
+    "good_title_en": "PagedKvPool packs refcount + DMA pin + ABA gen in one atomic per page",
+    "good_title_ko": "PagedKvPool이 페이지당 단일 원자 정수로 참조·DMA 핀·ABA 세대를 관리합니다",
+    "bad_code": "k_cache = torch.empty(B, max_seq, H, D)  # internal fragmentation",
+    "good_code": "pool = synop.serve.PagedKvPool(desc, total_blocks=128)  # demand-paged"
+  },
+  "related": [
+    "radix-prefix-cache",
+    "kv-cache-precision-spec",
+    "kv-offload-msa2",
+    "continuous-batcher",
+    "token-rejection-verify"
+  ]
+}

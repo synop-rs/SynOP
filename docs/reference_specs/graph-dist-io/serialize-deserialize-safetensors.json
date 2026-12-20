@@ -1,0 +1,78 @@
+{
+  "slug": "serialize-deserialize-safetensors",
+  "category": "graph-dist-io",
+  "order": 3,
+  "group_en": "3. Zero-Pickle Checkpoint I/O (synop-io)",
+  "group_ko": "3. 제로 피클 체크포인트 I/O (synop-io)",
+  "name": "serialize_safetensors / deserialize_safetensors",
+  "kind": "fn",
+  "module": "synop_io::safetensors",
+  "safety": "Zero-Dep Pure Rust Wire Format",
+  "pytorch_equiv": "safetensors.torch.save / load",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "In-memory Safetensors v1 binary serializer (with optional __metadata__) and parser for RPC transport, checkpoint caching, or embedded test fixtures.",
+    "ko": "RPC 전송, 인메모리 체크포인트 캐싱, 테스트 픽스처를 위한 Safetensors v1 인메모리 직렬화(선택적 __metadata__ 포함) 및 역직렬화 함수입니다."
+  },
+  "why": {
+    "en": "Distributed checkpoint sharding and IPC transfers often operate on byte buffers rather than disk paths. These functions expose the exact Safetensors v1 framing without filesystem I/O.",
+    "ko": "분산 체크포인트 샤딩이나 IPC 전송은 디스크 경로 대신 바이트 버퍼를 직접 다룹니다. 이 함수들은 파일시스템 I/O 없이 동일한 Safetensors v1 프레이밍을 제공합니다."
+  },
+  "signature": "pub fn serialize_safetensors(tensors: &[(&str, &DenseTensor)], ctx: &ComputeContext) -> IoResult<Vec<u8>>;\npub fn serialize_safetensors_with_metadata(tensors: &[(&str, &DenseTensor)], metadata: &[(&str, &str)], ctx: &ComputeContext) -> IoResult<Vec<u8>>;\npub fn deserialize_safetensors(bytes: &[u8], ctx: &ComputeContext) -> IoResult<HashMap<String, DenseTensor>>;",
+  "params": [
+    {
+      "name": "tensors / bytes",
+      "type": "&[(&str, &DenseTensor)] / &[u8]",
+      "default": "required",
+      "desc_en": "Named tensors to serialize or raw Safetensors v1 bytes to parse.",
+      "desc_ko": "직렬화할 이름 있는 텐서 목록 또는 파싱할 원시 Safetensors v1 바이트 슬라이스입니다."
+    },
+    {
+      "name": "metadata",
+      "type": "&[(&str, &str)]",
+      "default": "&[]",
+      "desc_en": "Optional HuggingFace \"__metadata__\" string key-value pairs.",
+      "desc_ko": "선택적 HuggingFace \"__metadata__\" 문자열 키-값 쌍입니다."
+    },
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required (Rust)",
+      "desc_en": "Source or destination ComputeContext (CPU or GPU).",
+      "desc_ko": "원본 또는 대상 ComputeContext(CPU 또는 GPU)입니다."
+    }
+  ],
+  "returns": {
+    "type": "IoResult<Vec<u8>> / IoResult<HashMap<String, DenseTensor>>",
+    "desc_en": "Exact little-endian Safetensors v1 byte buffer or parsed tensor dictionary.",
+    "desc_ko": "리틀엔디언 Safetensors v1 바이트 버퍼 또는 파싱된 텐서 딕셔너리를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "IoError::InvalidFormat",
+      "when_en": "Unsupported dtype, truncated header, invalid UTF-8/JSON, out-of-bounds data_offsets, or misaligned byte length.",
+      "when_ko": "미지원 DType, 잘린 헤더, 비유효 UTF-8/JSON, 범위 초과 data_offsets 또는 바이트 정렬 오류 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Wire format: [header_len: u64 LE][UTF-8 JSON header][little-endian payload]. Serialization supports F32 and BF16; deserialization decodes F32, BF16, and F16 (converting F16 to F32 on load) while skipping \"__metadata__\".",
+    "ko": "와이어 포맷은 [header_len: u64 LE][UTF-8 JSON 헤더][리틀엔디언 페이로드] 구조입니다. 직렬화는 F32와 BF16을 지원하며, 역직렬화는 \"__metadata__\"를 건너뛰고 F32, BF16, F16(로드 시 F32 변환)을 디코딩합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let raw = serialize_safetensors_with_metadata(&[(\"w\", &w)], &[(\"framework\", \"synop\")], &ctx)?;\nlet map = deserialize_safetensors(&raw, &ctx)?;",
+    "py": "raw = synop.io.serialize_safetensors({\"w\": w}, metadata={\"framework\": \"synop\"})\nmap_ = synop.io.deserialize_safetensors(raw)",
+    "ts": "const raw = serializeSafetensors({ w }, { framework: \"synop\" });\nconst map = deserializeSafetensors(raw);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor};\nuse synop_io::{deserialize_safetensors, serialize_safetensors_with_metadata};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet w = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.25, -2.5, 3.75, 4.0])?;\nlet raw = serialize_safetensors_with_metadata(&[(\"w\", &w)], &[(\"framework\", \"synop\")], &ctx)?;\nlet loaded = deserialize_safetensors(&raw, &ctx)?;\nassert_eq!(loaded[\"w\"].to_f32_vec(&ctx)?, vec![1.25, -2.5, 3.75, 4.0]);",
+    "py": "import synop\nimport synop.io as io\n\nw = synop.Tensor.from_list([1.25, -2.5, 3.75, 4.0], [2, 2])\nraw = io.serialize_safetensors({\"w\": w}, metadata={\"framework\": \"synop\"})\nloaded = io.deserialize_safetensors(raw)\nprint(loaded[\"w\"].tolist())"
+  },
+  "compare": {},
+  "related": [
+    "load-safetensors",
+    "save-safetensors",
+    "safetensors-header-guard"
+  ]
+}

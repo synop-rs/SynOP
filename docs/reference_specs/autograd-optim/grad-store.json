@@ -1,0 +1,79 @@
+{
+  "slug": "grad-store",
+  "category": "autograd-optim",
+  "order": 3,
+  "group_en": "1. Autograd Engine & Tape Lifecycle",
+  "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
+  "name": "GradStore",
+  "kind": "struct",
+  "module": "synop_autograd::tape",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "param.grad (returned map instead of in-place field)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Immutable reverse-mode gradient container returned by `Tape::backward` / `backward_from_loss`, storing `Option<DenseTensor>` indexed directly by `NodeId`.",
+    "ko": "`Tape::backward` 및 `backward_from_loss`가 반환하는 역방향 그래디언트 저장소입니다. `NodeId`로 직접 인덱싱되는 `Option<DenseTensor>` 벡터로 구성됩니다."
+  },
+  "why": {
+    "en": "Returning gradients as a separate `GradStore` removes `optimizer.zero_grad()` forgetfulness bugs and avoids mutating parameter tensors during backward passes.",
+    "ko": "그래디언트를 별도의 `GradStore`로 반환하므로 `zero_grad()` 누락 버그가 구조적으로 사라지며, 역전파 도중 파라미터 텐서를 변경하지 않습니다."
+  },
+  "signature": "pub struct GradStore { /* grads: Vec<Option<DenseTensor>> */ }",
+  "params": [
+    {
+      "name": "t",
+      "type": "&TrackedTensor",
+      "default": "required",
+      "desc_en": "Tracked handle whose accumulated gradient is queried via `GradStore::get`.",
+      "desc_ko": "`GradStore::get`으로 누적 그래디언트를 조회할 `TrackedTensor` 핸들입니다."
+    },
+    {
+      "name": "id",
+      "type": "NodeId",
+      "default": "required",
+      "desc_en": "Raw topological node index queried via `GradStore::get_by_id`.",
+      "desc_ko": "`GradStore::get_by_id`로 조회할 위상 노드 인덱스입니다."
+    }
+  ],
+  "returns": {
+    "type": "Option<&DenseTensor>",
+    "desc_en": "`Some(&grad)` when the node received gradient contributions during backward, otherwise `None`.",
+    "desc_ko": "역전파 중 그래디언트가 누적된 노드는 `Some(&grad)`, 도달하지 않은 노드는 `None`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "None (infallible lookup)",
+      "when_en": "Returned when `NodeId` is out of bounds or had no upstream gradient path.",
+      "when_ko": "`NodeId`가 범위를 벗어나거나 역전파 경로가 도달하지 않았을 때 `None`을 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Internal `accumulate(ctx, target, grad)` handles fan-out (e.g., residual skip paths and tied weights) by replacing `None` with `Some(grad)` or adding onto the existing tensor via `synop_compute::add` directly on device.",
+    "ko": "내부 `accumulate(ctx, target, grad)`는 잔차 스킵 연결이나 가중치 공유 같은 팬아웃 경로에서 기존 그래디언트가 `None`이면 저장하고, 이미 있으면 `synop_compute::add`로 디바이스 상에서 직접 합산합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let dw: Option<&DenseTensor> = grads.get(&w);\nlet d0 = grads.get_by_id(NodeId(0));",
+    "py": "dw = grads.get(w)",
+    "ts": "const dw = grads.get(w);\nconst d0 = grads.getById(0);",
+    "cpp": "auto dw = grads.get(w).value();"
+  },
+  "examples": {
+    "rs": "let grads = tape.backward_from_loss(loss.id())?;\nlet dw = grads.get(&w).expect(\"w receives gradient\");\nlet dx = grads.get_by_id(x.id());",
+    "ts": "const grads = tape.backwardFromLoss(loss);\nconst dw = grads.get(w);\nconst d0 = grads.getById(w.id);"
+  },
+  "compare": {
+    "bad_title_en": "Forgetting zero_grad() silently doubles gradients",
+    "bad_title_ko": "zero_grad() 누락으로 그래디언트가 조용히 누적됨",
+    "good_title_en": "Fresh GradStore returned per backward call",
+    "good_title_ko": "역전파 호출마다 새 GradStore 반환",
+    "bad_code": "for batch in loader:\n    loss.backward() # forgot optimizer.zero_grad()!\n    opt.step()",
+    "good_code": "let grads = tape.backward_from_loss(loss.id())?;\n// Fresh GradStore every step; explicit GradAccumulator for micro-batching."
+  },
+  "related": [
+    "tape",
+    "tracked-tensor",
+    "clip-grad-norm"
+  ]
+}

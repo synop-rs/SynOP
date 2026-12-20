@@ -1,0 +1,91 @@
+{
+  "slug": "hf-config",
+  "category": "model-serve",
+  "order": 1,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "HfConfig",
+  "kind": "struct",
+  "module": "synop_model::recipe",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "transformers.AutoConfig / PretrainedConfig",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Pure-Rust HuggingFace `config.json` parser extracting architecture dimensions, GQA head counts, RoPE theta, RMSNorm epsilon, and raw JSON fields into SynOP's 64-byte `ModelConfig`.",
+    "ko": "HuggingFace `config.json`을 순수 Rust로 파싱해 은닉 차원, GQA 헤드 수, RoPE theta, RMSNorm epsilon 및 원본 JSON 필드를 SynOP 64바이트 `ModelConfig`로 변환하는 구조체입니다."
+  },
+  "why": {
+    "en": "Loading model metadata without Python or `serde_json` removes external supply-chain risk and lets `ArchitectureRegistry` dispatch 31 built-in recipes from raw JSON bytes in Rust, Python, TypeScript, and C99.",
+    "ko": "Python이나 `serde_json` 없이 메타데이터를 파싱해 외부 의존성을 제거하며, Rust·Python·TypeScript·C99 어디서나 원본 JSON 바이트만으로 31개 내장 레시피를 선택할 수 있게 합니다."
+  },
+  "signature": "pub struct HfConfig { pub model_type: String, pub architectures: Vec<String>, pub vocab_size: usize, pub hidden_size: usize, pub intermediate_size: usize, pub num_hidden_layers: usize, pub num_attention_heads: usize, pub num_key_value_heads: usize, pub rope_theta: f32, pub rms_norm_eps: f32, pub raw: JsonValue }",
+  "params": [
+    {
+      "name": "json",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "UTF-8 contents of a HuggingFace `config.json` file.",
+      "desc_ko": "HuggingFace `config.json` 파일의 UTF-8 문자열입니다."
+    },
+    {
+      "name": "arch_family",
+      "type": "ModelArchFamily",
+      "default": "required",
+      "desc_en": "Target family tag when calling `to_synop_model_config`.",
+      "desc_ko": "`to_synop_model_config` 호출 시 부여할 아키텍처 패밀리 열거값입니다."
+    },
+    {
+      "name": "capabilities",
+      "type": "ModelRoleCapabilities",
+      "default": "required",
+      "desc_en": "Role capability bitmask when projecting into the 64-byte `ModelConfig`.",
+      "desc_ko": "64바이트 `ModelConfig`로 투영할 때 설정할 역할 역량 비트마스크입니다."
+    }
+  ],
+  "returns": {
+    "type": "ModelResult<HfConfig> / ModelConfig",
+    "desc_en": "Validated `HfConfig` retaining `raw: JsonValue`, or a 64-byte `#[repr(C)]` `ModelConfig`.",
+    "desc_ko": "`raw: JsonValue`를 보존한 `HfConfig` 또는 64바이트 `#[repr(C)]` `ModelConfig`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::InvalidArgumentDetail",
+      "when_en": "Malformed JSON syntax or invalid field types in `config.json`.",
+      "when_ko": "`config.json`의 JSON 문법이 손상되었거나 필드 타입이 잘못되었을 때 발생합니다."
+    },
+    {
+      "code": "ModelError::InvalidArgument",
+      "when_en": "Non-object root JSON payload.",
+      "when_ko": "루트 JSON 값이 객체가 아닐 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses `synop_model::json::JsonValue::parse` with zero external crates. Preserves `raw` so frontier recipes (DeepSeek-V4, Qwen4, Kimi-K3, MiniMax-M4, Nemotron, DiT, VLA, SNN) can read architecture-specific keys beyond the standard dense fields. `to_synop_model_config` packs `rope_theta` as `f64::to_bits` and `rms_norm_eps` as `f32::to_bits` so `ModelConfig` stays `Eq + Hash` at exactly 64 bytes.",
+    "ko": "외부 크레이트 없이 `synop_model::json::JsonValue::parse`로 파싱합니다. `raw`를 유지하므로 프론티어 레시피(DeepSeek-V4, Qwen4, Kimi-K3, MiniMax-M4, Nemotron, DiT, VLA, SNN)가 표준 외 키까지 읽을 수 있습니다. `to_synop_model_config`는 `rope_theta`와 `rms_norm_eps`를 비트 정수로 패킹해 `ModelConfig`가 정확히 64바이트 `Eq + Hash`로 유지되도록 합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let cfg = HfConfig::from_json_str(config_json)?;",
+    "py": "cfg = synop.model.HfConfig.from_json_str(config_json)",
+    "ts": "const cfg = HfConfig.fromJsonStr(configJson);"
+  },
+  "examples": {
+    "rs": "use synop_model::{HfConfig, ArchitectureRegistry};\nlet cfg = HfConfig::from_json_str(r#\"{\"model_type\":\"llama\",\"hidden_size\":128,\"num_attention_heads\":4,\"num_key_value_heads\":2,\"num_hidden_layers\":2,\"vocab_size\":1024}\"#,)?;\nlet arch = ArchitectureRegistry::with_builtin_recipes().build_from_config(&cfg, 42)?;",
+    "py": "import synop\ncfg = synop.model.HfConfig.from_json_str('{\"model_type\":\"llama\",\"hidden_size\":128,\"num_attention_heads\":4,\"num_key_value_heads\":2,\"num_hidden_layers\":2,\"vocab_size\":1024}')\nassert cfg.num_key_value_heads == 2",
+    "ts": "import { HfConfig } from \"synop\";\nconst cfg = HfConfig.fromJsonStr('{\"model_type\":\"llama\",\"hidden_size\":128,\"num_attention_heads\":4,\"num_key_value_heads\":2,\"num_hidden_layers\":2,\"vocab_size\":1024}');\nconsole.log(cfg.modelType, cfg.numKeyValueHeads);"
+  },
+  "compare": {
+    "bad_title_en": "Ad-hoc dict lookups drop GQA/RoPE metadata and break hashing",
+    "bad_title_ko": "임의 딕셔너리 조회는 GQA/RoPE 메타데이터 누락과 해시 불일치를 유발합니다",
+    "good_title_en": "Typed HfConfig projects deterministically into 64-byte ModelConfig",
+    "good_title_ko": "타입 안전한 HfConfig가 64바이트 ModelConfig로 결정론적 변환을 보장합니다",
+    "bad_code": "# Untyped JSON dict: silently defaults missing rope_theta or wrong dtype\ncfg = json.loads(raw_text)\nhidden = cfg.get(\"hidden_size\", 4096)",
+    "good_code": "cfg = synop.model.HfConfig.from_json_str(raw_text)\narch = synop.model.ArchitectureRegistry.with_builtins().build_from_config(cfg, seed=42)"
+  },
+  "related": [
+    "architecture-registry",
+    "built-architecture",
+    "model-graph-builder"
+  ]
+}

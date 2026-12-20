@@ -1,0 +1,84 @@
+{
+  "slug": "save-safetensors",
+  "category": "graph-dist-io",
+  "order": 2,
+  "group_en": "3. Zero-Pickle Checkpoint I/O (synop-io)",
+  "group_ko": "3. 제로 피클 체크포인트 I/O (synop-io)",
+  "name": "save_safetensors",
+  "kind": "fn",
+  "module": "synop_io::safetensors",
+  "safety": "Deterministic Key-Sorted Writer",
+  "pytorch_equiv": "safetensors.torch.save_file",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Serializes named DenseTensors (CPU or GPU) into deterministic key-sorted Safetensors v1 binary format and writes them to disk.",
+    "ko": "이름이 부여된 DenseTensor(CPU 또는 GPU)를 키 정렬 기반의 결정적 Safetensors v1 바이너리 포맷으로 직렬화해 디스크에 저장합니다."
+  },
+  "why": {
+    "en": "Checkpoints need reproducible byte layout for hashing, diffing, and safe cross-framework loading by HuggingFace Transformers, PyTorch, or SynOP without pickle.",
+    "ko": "체크포인트 해싱, 비교 및 HuggingFace Transformers, PyTorch, SynOP 간 안전한 교차 로드를 위해 pickle 없는 결정적 바이트 레이아웃이 필요합니다."
+  },
+  "signature": "pub fn save_safetensors(path: impl AsRef<Path>, tensors: &[(&str, &DenseTensor)], ctx: &ComputeContext) -> IoResult<()>;",
+  "params": [
+    {
+      "name": "path",
+      "type": "impl AsRef<Path>",
+      "default": "required",
+      "desc_en": "Destination file path.",
+      "desc_ko": "저장할 대상 파일 경로입니다."
+    },
+    {
+      "name": "tensors",
+      "type": "&[(&str, &DenseTensor)]",
+      "default": "required",
+      "desc_en": "Named tensor references (F32 or BF16 on CPU or GPU).",
+      "desc_ko": "이름이 지정된 텐서 참조 목록(CPU/GPU의 F32 또는 BF16)입니다."
+    },
+    {
+      "name": "metadata",
+      "type": "Option<dict[str, str]>",
+      "default": "None (py/ts)",
+      "desc_en": "Optional \"__metadata__\" key-value pairs (in Rust use serialize_safetensors_with_metadata).",
+      "desc_ko": "선택적 \"__metadata__\" 키-값 쌍입니다(Rust에서는 serialize_safetensors_with_metadata 사용)."
+    }
+  ],
+  "returns": {
+    "type": "IoResult<()>",
+    "desc_en": "Writes the 8-byte little-endian header length, UTF-8 JSON header, and contiguous little-endian tensor payload.",
+    "desc_ko": "8바이트 리틀엔디언 헤더 길이, UTF-8 JSON 헤더, 연속 리틀엔디언 텐서 페이로드를 기록합니다."
+  },
+  "errors": [
+    {
+      "code": "IoError::InvalidFormat",
+      "when_en": "An input tensor uses an unsupported dtype for serialization (only F32 and BF16 are currently serialized).",
+      "when_ko": "직렬화 미지원 DType 텐서가 포함된 경우 반환됩니다(현재 F32, BF16 지원)."
+    },
+    {
+      "code": "IoError::Io",
+      "when_en": "std::fs::write fails due to permissions or missing directory.",
+      "when_ko": "권한 부족 또는 상위 디렉터리 부재로 std::fs::write가 실패할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Calls serialize_safetensors(tensors, ctx)?, which sorts entries lexicographically by tensor name before computing data_offsets so identical state dicts produce byte-identical files.",
+    "ko": "serialize_safetensors(tensors, ctx)?를 호출하며 data_offsets 계산 전에 텐서 이름을 사전순 정렬하므로 동일한 가중치 집합은 항상 바이트 단위 동일한 파일을 생성합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "save_safetensors(\"ckpt.safetensors\", &[(\"w\", &w)], &ctx)?;",
+    "py": "synop.io.save_safetensors(\"ckpt.safetensors\", {\"w\": w}, metadata={\"step\": \"42\"})",
+    "ts": "saveSafetensors(\"ckpt.safetensors\", { w }, { step: \"42\" });"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor};\nuse synop_io::save_safetensors;\n\nlet ctx = ComputeContext::cpu(2)?;\nlet w = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0])?;\nsave_safetensors(\"/tmp/model.safetensors\", &[(\"layer.w\", &w)], &ctx)?;",
+    "py": "import synop\nimport synop.io as io\n\nw = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2])\nio.save_safetensors(\"/tmp/model.safetensors\", {\"layer.w\": w}, metadata={\"step\": \"42\"})"
+  },
+  "compare": {},
+  "related": [
+    "load-safetensors",
+    "serialize-deserialize-safetensors",
+    "safetensors-header-guard",
+    "gguf-writer"
+  ]
+}

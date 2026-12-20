@@ -1,0 +1,73 @@
+{
+  "slug": "placement",
+  "category": "graph-dist-io",
+  "order": 4,
+  "group_en": "2. Distributed Mesh, DTensor & FSDP (synop-dist)",
+  "group_ko": "2. 분산 메시 · DTensor · FSDP (synop-dist)",
+  "name": "Placement",
+  "kind": "enum",
+  "module": "synop_dist::dtensor",
+  "safety": "Copy + Eq + Hash Spec",
+  "pytorch_equiv": "torch.distributed.tensor.Placement",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Describes how a DTensor is distributed along one DeviceMesh axis: Shard(dim), Replicate, or Partial(ReduceOp).",
+    "ko": "단일 DeviceMesh 축을 따라 DTensor가 배치되는 방식(Shard(dim), Replicate, Partial(ReduceOp))을 기술하는 열거형입니다."
+  },
+  "why": {
+    "en": "Separating logical tensor distribution from raw collective calls allows DTensor::redistribute() to derive the minimum-communication collective sequence between any two placement tuples.",
+    "ko": "논리적 텐서 배치 규격을 개별 집합 통신 호출과 분리하면 DTensor::redistribute()가 임의의 두 배치 튜플 사이에서 최소 통신 집합 연산을 자동으로 결정할 수 있습니다."
+  },
+  "signature": "pub enum Placement { Shard(usize), Replicate, Partial(ReduceOp) }",
+  "params": [
+    {
+      "name": "dim (Shard)",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Tensor dimension axis split evenly (with automatic zero-padding if uneven) across the mesh axis.",
+      "desc_ko": "메시 축을 따라 분할할 텐서 차원입니다(나누어떨어지지 않으면 자동 제로 패딩)."
+    },
+    {
+      "name": "reduce_op (Partial)",
+      "type": "ReduceOp",
+      "default": "Sum (py/ts optional)",
+      "desc_en": "Pending reduction operator lowered lazily on Partial -> Replicate (AllReduce) or Partial -> Shard (ReduceScatter).",
+      "desc_ko": "Partial -> Replicate(AllReduce) 또는 Partial -> Shard(ReduceScatter) 전환 시 지연 적용할 리덕션 연산자입니다."
+    }
+  ],
+  "returns": {
+    "type": "Placement",
+    "desc_en": "Copy + Eq + Hash enum element used in DTensorSpec::placements.",
+    "desc_ko": "DTensorSpec::placements에 저장되는 Copy + Eq + Hash 열거형 값입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Shard(tdim) exceeds global_shape.len() or placements.len() differs from mesh.ndim().",
+      "when_ko": "Shard(tdim)이 global_shape 차원을 초과하거나 placements 길이가 mesh.ndim()과 다를 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "DTensorSpec::local_padded_shape() computes ceil(global_dim / mesh_dim_size) for every Shard axis so NCCL AllGather, ReduceScatter, and AllToAll always receive uniform per-rank chunk counts.",
+    "ko": "DTensorSpec::local_padded_shape()가 모든 Shard 축에 대해 ceil(global_dim / mesh_dim_size)를 계산하여 NCCL AllGather, ReduceScatter, AllToAll이 항상 균일한 청크 크기를 받도록 보장합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let p = [Placement::Replicate, Placement::Shard(0)];",
+    "py": "p = synop.dist.Placement.shard(0)",
+    "ts": "const p = Placement.partial(\"sum\");"
+  },
+  "examples": {
+    "rs": "use synop_dist::{Placement, ReduceOp};\n\nlet ps = vec![\n    Placement::Replicate,\n    Placement::Shard(0),\n    Placement::Partial(ReduceOp::Sum),\n];\nassert_eq!(ps.len(), 3);",
+    "py": "import synop.dist as dist\n\np_shard = dist.Placement.shard(0)\np_rep = dist.Placement.replicate()\np_part = dist.Placement.partial(\"sum\")\nprint(p_shard.kind, p_shard.shard_dim, p_rep.kind, p_part.kind)",
+    "ts": "import { Placement } from \"synop\";\n\nconst s = Placement.shard(0);\nconst r = Placement.replicate();\nconsole.log(s.kind, s.shardDim, r.kind);"
+  },
+  "compare": {},
+  "related": [
+    "dtensor",
+    "device-mesh",
+    "collective-backend",
+    "fsdp-zero3"
+  ]
+}

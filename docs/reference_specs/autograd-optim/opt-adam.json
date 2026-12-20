@@ -1,0 +1,108 @@
+{
+  "slug": "opt-adam",
+  "category": "autograd-optim",
+  "order": 12,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "Adam / AdamConfig",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim.Adam",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Fused Adam optimizer with coupled L2 weight decay, optional AMSGrad max-variance tracking, `ParamGroup`, and `OptimizerStateDict` (`p{i}.m`, `p{i}.v`).",
+    "ko": "결합 L2 weight decay, 선택적 AMSGrad, `ParamGroup`, `OptimizerStateDict`(`p{i}.m`, `p{i}.v`)를 지원하는 융합 Adam 옵티마이저입니다."
+  },
+  "why": {
+    "en": "Dispatches the exact same fused `adam_fused_step` kernel as `AdamW` with `decoupled_wd = false` for compatibility with classic coupled L2 regularization.",
+    "ko": "기존 결합 L2 정규화 호환을 위해 `decoupled_wd = false`로 `AdamW`와 동일한 융합 `adam_fused_step` 커널을 호출합니다."
+  },
+  "signature": "pub struct AdamConfig { pub lr: f32, pub beta1: f32, pub beta2: f32, pub eps: f32, pub weight_decay: f32, pub amsgrad: bool }\npub fn Adam::new(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: AdamConfig) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "1e-3",
+      "desc_en": "Learning rate.",
+      "desc_ko": "학습률입니다."
+    },
+    {
+      "name": "beta1",
+      "type": "f32",
+      "default": "0.9",
+      "desc_en": "First-moment EMA decay rate.",
+      "desc_ko": "1차 모멘트 EMA 감쇠 계수입니다."
+    },
+    {
+      "name": "beta2",
+      "type": "f32",
+      "default": "0.999",
+      "desc_en": "Second-moment EMA decay rate.",
+      "desc_ko": "2차 모멘트 EMA 감쇠 계수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-8",
+      "desc_en": "Numerical stability term added to denominator.",
+      "desc_ko": "분모 수치 안정화 항입니다."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Coupled L2 penalty added to gradient `g += wd * p`.",
+      "desc_ko": "그래디언트에 더해지는 결합 L2 감쇠 계수입니다(`g += wd * p`)."
+    },
+    {
+      "name": "amsgrad",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "Tracks elementwise max of second moment (`v_max`).",
+      "desc_ko": "2차 모멘트의 요소별 최댓값(`v_max`) 추적 여부입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Adam> / ComputeResult<()>",
+    "desc_en": "Implements `Optimizer` and `with_param_groups`.",
+    "desc_ko": "`Optimizer` 및 `with_param_groups`를 구현합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Length mismatch or host-accessible NaN/Inf gradient rejected by NumericFirewall.",
+      "when_ko": "길이 불일치 또는 NumericFirewall이 감지한 NaN/Inf 그래디언트일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Note that `Adam::state_dict()` / `load_state_dict()` persists `p{i}.m` and `p{i}.v` (it does NOT currently serialize `v_max` even when `amsgrad = true`; use `AdamW` if `v_max` checkpointing is required). Supports `NativeCpu`, `NativeCuda`, and `HostBridged`.",
+    "ko": "현재 `Adam::state_dict()` / `load_state_dict()`는 `p{i}.m`과 `p{i}.v`만 저장·복원합니다(`amsgrad = true`여도 `v_max`는 저장하지 않으므로 `v_max` 체크포인팅이 필요하면 `AdamW`를 사용하십시오). `NativeCpu`, `NativeCuda`, `HostBridged`를 지원합니다."
+  },
+  "formula": "g_t \\leftarrow g_t + \\lambda \\theta_{t-1}, \\quad m_t = \\beta_1 m_{t-1} + (1-\\beta_1)g_t, \\quad v_t = \\beta_2 v_{t-1} + (1-\\beta_2)g_t^2, \\quad \\theta_t = \\theta_{t-1} - \\eta \\frac{m_t / (1-\\beta_1^t)}{\\sqrt{\\hat{v}_t / (1-\\beta_2^t)} + \\epsilon}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = Adam::new(ctx, &[&w], AdamConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "py": "opt = synop.autograd.Adam([w], lr=1e-3, beta1=0.9, beta2=0.999, eps=1e-8)",
+    "ts": "const opt = new Adam([w], { lr: 1e-3, amsgrad: false });\n[w] = opt.step([w], [dw]);",
+    "cpp": "auto opt = synop::autograd::Optimizer::adam(params, 1e-3f).value();"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{Adam, AdamConfig, Optimizer};\nlet mut opt = Adam::new(ctx, &[&w], AdamConfig { lr: 1e-3, amsgrad: false, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "ts": "import { Adam } from \"synop\";\nconst opt = new Adam([w], { lr: 1e-3, weightDecay: 0.0, amsgrad: false });\n[w] = opt.step([w], [dw]);"
+  },
+  "compare": {
+    "bad_title_en": "Using coupled Adam weight decay for Transformers",
+    "bad_title_ko": "트랜스포머에 결합 L2 Adam weight decay 사용",
+    "good_title_en": "Use AdamW for decoupled weight decay on modern models",
+    "good_title_ko": "최신 모델의 분리형 weight decay에는 AdamW 사용",
+    "bad_code": "Adam::new(ctx, &params, AdamConfig { weight_decay: 0.01, ..default() }) // coupled with variance",
+    "good_code": "AdamW::new(ctx, &params, AdamWConfig { weight_decay: 0.01, ..default() }) // decoupled"
+  },
+  "related": [
+    "opt-adamw",
+    "opt-radam",
+    "opt-nadam",
+    "optimizer-state-dict"
+  ]
+}

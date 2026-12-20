@@ -1,0 +1,87 @@
+{
+  "slug": "chunked-prefill",
+  "category": "model-serve",
+  "order": 17,
+  "group_en": "2. Serving Engine, Batching & KV Cache (synop-serve)",
+  "group_ko": "2. 서빙 엔진 · 배칭 · KV 캐시 (synop-serve)",
+  "name": "TokenBudgetPlanner / PrefillChunkItem",
+  "kind": "struct",
+  "module": "synop_serve::core::sched",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "vLLM enable_chunked_prefill / Sarathi-Serve",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "48-byte `#[repr(C)]` `TokenBudgetPlanner` slicing long prompts into bounded `PrefillChunkItem` spans so heavy prefills never stall concurrent decode TPOT.",
+    "ko": "긴 프롬프트를 상한이 지정된 `PrefillChunkItem` 구간으로 분할해 무거운 프리필이 동시 디코드 TPOT을 지연시키지 않도록 막는 48바이트 `#[repr(C)]` `TokenBudgetPlanner`입니다."
+  },
+  "why": {
+    "en": "A single 32k-token prefill monopolizes compute for hundreds of milliseconds, causing visible pauses for every active streaming user. Chunked prefill caps each step's prefill slice to `max_prefill_chunk_tokens` and packs it beside running decode tokens up to `step_token_budget`.",
+    "ko": "32k 토큰짜리 단일 프리필은 수백 ms 동안 연산을 독점해 모든 스트리밍 사용자의 출력이 멈추게 합니다. 청크 프리필은 스텝당 프리필 크기를 `max_prefill_chunk_tokens`로 제한하고 `step_token_budget` 안에서 디코드 토큰과 함께 패킹합니다."
+  },
+  "signature": "pub struct TokenBudgetPlanner { pub default_request_timeout_ns: u64, pub step_token_budget: u32, pub max_prefill_chunk_tokens: u32, pub max_running_seqs: u32, pub max_waiting_queue_depth: u32, pub kv_page_size: u32, pub max_num_batched_prefills: u32, pub swap_recompute_token_threshold: u32, pub preemption_watermark_pages: u32, pub max_tenant_inflight_reqs: u32, pub preemption_policy_tag: u8, pub peer_abort_retry_limit: u8, pub flags: u8, pub _pad: u8 }",
+  "params": [
+    {
+      "name": "step_token_budget",
+      "type": "u32",
+      "default": "planner default",
+      "desc_en": "Maximum combined prefill + decode tokens scheduled in a single iteration.",
+      "desc_ko": "단일 반복에서 스케줄할 프리필 + 디코드 합산 최대 토큰 수입니다."
+    },
+    {
+      "name": "max_prefill_chunk_tokens",
+      "type": "u32",
+      "default": "planner default",
+      "desc_en": "Hard cap on each `PrefillChunkItem.chunk_len` slice per iteration.",
+      "desc_ko": "반복당 각 `PrefillChunkItem.chunk_len` 슬라이스의 최대 길이입니다."
+    },
+    {
+      "name": "max_num_batched_prefills",
+      "type": "u32",
+      "default": "planner default",
+      "desc_en": "Maximum distinct prefill sequences batched inside one step plan.",
+      "desc_ko": "한 스텝 계획에 함께 묶을 수 있는 최대 프리필 시퀀스 수입니다."
+    }
+  ],
+  "returns": {
+    "type": "Vec<PrefillChunkItem>",
+    "desc_en": "Copyable `{ seq_id: SeqId, start_pos: u32, chunk_len: u32 }` work items embedded inside `StepSchedulePlan`.",
+    "desc_ko": "`StepSchedulePlan`에 포함되는 `{ seq_id: SeqId, start_pos: u32, chunk_len: u32 }` 작업 항목 목록을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::InvalidConfig",
+      "when_en": "`TokenBudgetPlanner::validate()` rejects zero budget, zero chunk size, zero `kv_page_size`, or `max_prefill_chunk_tokens > step_token_budget`.",
+      "when_ko": "예산·청크 크기·`kv_page_size`가 0이거나 `max_prefill_chunk_tokens > step_token_budget`일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Exact size is 48 bytes (`#[repr(C)]`). Every `PrefillChunkItem` advances `prompt_tokens_advanced` via `commit_step_progress` until the sequence transitions from prefill phase into decode phase, preserving causal ordering and paged KV growth incrementally.",
+    "ko": "정확한 크기는 48바이트(`#[repr(C)]`)입니다. 각 `PrefillChunkItem`은 `commit_step_progress`로 `prompt_tokens_advanced`를 누적 갱신하며 프롬프트 전체가 처리되면 디코드 단계로 전환합니다."
+  },
+  "formula": "T_{\\text{prefill}} \\le \\min(\\text{remaining},\\; \\text{max\\_prefill\\_chunk\\_tokens},\\; \\text{step\\_token\\_budget} - T_{\\text{decode}})",
+  "diagram": "",
+  "calls": {
+    "rs": "let planner = TokenBudgetPlanner::default(); planner.validate()?;",
+    "py": "planner = synop.serve.TokenBudgetPlanner.default_planner()",
+    "ts": "const planner = TokenBudgetPlanner.defaultPlanner();"
+  },
+  "examples": {
+    "rs": "let planner = TokenBudgetPlanner { step_token_budget: 2048, max_prefill_chunk_tokens: 512, ..Default::default() };\nlet sched = ContinuousBatchScheduler::new(planner, queue)?;\nlet plan = sched.plan_next_step(256, 0, 64)?;\nfor c in plan.prefill_chunks { println!(\"seq={} [{}..+{})\", c.seq_id.raw(), c.start_pos, c.chunk_len); }",
+    "py": "import synop\nplanner = synop.serve.TokenBudgetPlanner.default_planner()\nprint(planner.step_token_budget, planner.max_prefill_chunk_tokens, planner.kv_page_size)\nsched = synop.serve.ContinuousBatchScheduler.with_planner(planner)",
+    "ts": "import { TokenBudgetPlanner, ContinuousBatchScheduler } from \"synop\";\nconst planner = TokenBudgetPlanner.defaultPlanner();\nconsole.log(planner.stepTokenBudget, planner.maxPrefillChunkTokens);\nconst sched = ContinuousBatchScheduler.withPlanner(planner);"
+  },
+  "compare": {
+    "bad_title_en": "Unbounded full-prompt prefill stalls active streaming decode latency",
+    "bad_title_ko": "상한 없는 전체 프롬프트 프리필은 활성 스트리밍의 TPOT을 급증시킵니다",
+    "good_title_en": "Chunked prefill caps each slice inside a 48-byte TokenBudgetPlanner",
+    "good_title_ko": "청크 프리필이 48바이트 TokenBudgetPlanner 예산 안에서 각 슬라이스를 제한합니다",
+    "bad_code": "# 32k prefill blocks all concurrent decodes for ~400 ms",
+    "good_code": "planner = TokenBudgetPlanner.default_planner()  # caps prefill_chunks per step"
+  },
+  "related": [
+    "continuous-batcher",
+    "serving-engine",
+    "paged-kv-pool",
+    "sla-scheduler"
+  ]
+}

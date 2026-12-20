@@ -1,0 +1,95 @@
+{
+  "slug": "sampling-params",
+  "category": "model-serve",
+  "order": 21,
+  "group_en": "3. Sampling, Speculative Decoding & Tokenization",
+  "group_ko": "3. 샘플링 · 투기적 디코딩 · 토크나이저",
+  "name": "SamplingParams",
+  "kind": "struct",
+  "module": "synop_serve::core::decode",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "vLLM SamplingParams / transformers GenerationConfig",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "48-byte `#[repr(C)]` `Copy` descriptor holding Philox seed, temperature, top-p, min-p, top-k, repetition/presence/frequency penalties, and min/max token length bounds.",
+    "ko": "Philox 시드, temperature, top-p, min-p, top-k, repetition/presence/frequency 페널티, 최소·최대 생성 토큰 수 범위를 담는 48바이트 `#[repr(C)]` `Copy` 디스크립터입니다."
+  },
+  "why": {
+    "en": "Passing loose keyword arguments risks silent invalid ranges (negative temperature, `top_p > 1`, `min_new_tokens > max_new_tokens`). A validated 48-byte `Copy` struct keeps per-request sampling reproducible across threads, C99 FFI, and speculative verification.",
+    "ko": "느슨한 키워드 인자는 음수 temperature, `top_p > 1`, `min_new_tokens > max_new_tokens` 같은 잘못된 범위를 놓치기 쉽습니다. 검증된 48바이트 `Copy` 구조체로 스레드·C99 FFI·투기적 검증 간 재현성을 보장합니다."
+  },
+  "signature": "pub struct SamplingParams { pub seed: u64, pub temperature: f32, pub top_p: f32, pub min_p: f32, pub repetition_penalty: f32, pub presence_penalty: f32, pub frequency_penalty: f32, pub top_k: u32, pub max_new_tokens: u32, pub min_new_tokens: u32, pub flags: u32 }",
+  "params": [
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "42",
+      "desc_en": "Per-request seed folded into the stateless `Philox4x32` step key.",
+      "desc_ko": "무상태 `Philox4x32` 스텝 키에 접어 넣는 요청별 시드입니다."
+    },
+    {
+      "name": "temperature",
+      "type": "f32",
+      "default": "0.0 (greedy)",
+      "desc_en": "Softmax scaling temperature; `0.0` triggers deterministic argmax decoding (`is_greedy() == true`).",
+      "desc_ko": "소프트맥스 스케일링 온도입니다. `0.0`이면 결정론적 argmax 디코딩(`is_greedy() == true`)이 됩니다."
+    },
+    {
+      "name": "top_k / top_p / min_p",
+      "type": "u32 / f32 / f32",
+      "default": "0 / 1.0 / 0.0",
+      "desc_en": "Truncation filters applied after penalties, grammar mask, and temperature.",
+      "desc_ko": "페널티·문법 마스크·temperature 이후 적용되는 후보 절단 필터입니다."
+    },
+    {
+      "name": "max_new_tokens",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Maximum number of generated tokens allowed for the request.",
+      "desc_ko": "요청에 허용되는 최대 생성 토큰 수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<()>",
+    "desc_en": "`validate()` verifies finite scalars and legal bounds for all penalties, probabilities, and lengths.",
+    "desc_ko": "`validate()`가 모든 페널티·확률·길이 값의 유한성과 유효 범위를 검증합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::InvalidSamplingParams",
+      "when_en": "NaN/Inf values, negative temperature, `top_p` outside `(0, 1]`, invalid `min_p`, or `min_new_tokens > max_new_tokens`.",
+      "when_ko": "NaN/Inf 값, 음수 temperature, `(0, 1]` 범위 밖의 `top_p`, 잘못된 `min_p`, 또는 `min_new_tokens > max_new_tokens`일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Exact size is 48 bytes (`#[repr(C)]`, `Copy`). `is_greedy()` returns `true` when `temperature == 0.0` (or greedy flag set), letting `StatelessTokenSampler` bypass probability normalization and select deterministic argmax directly.",
+    "ko": "정확한 크기는 48바이트(`#[repr(C)]`, `Copy`)입니다. `temperature == 0.0`(또는 greedy 플래그 설정)일 때 `is_greedy()`가 `true`를 반환해 확률 정규화를 건너뛰고 즉시 argmax를 선택합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let params = SamplingParams { seed: 42, temperature: 0.7, top_p: 0.9, ..SamplingParams::greedy(64) };",
+    "py": "p = synop.serve.SamplingParams.stochastic(seed=42, temperature=0.7, top_k=40, top_p=0.9, max_new_tokens=64)",
+    "ts": "const p = SamplingParams.stochastic({ seed: 42n, temperature: 0.7, topK: 40, topP: 0.9, maxNewTokens: 64 });",
+    "cpp": "auto p = synop::serve::SamplingParams::stochastic(42, 0.7f, 40, 0.9f, 64);"
+  },
+  "examples": {
+    "rs": "let p = SamplingParams { seed: 7, temperature: 0.0, top_p: 1.0, min_p: 0.0, repetition_penalty: 1.0, presence_penalty: 0.0, frequency_penalty: 0.0, top_k: 0, max_new_tokens: 32, min_new_tokens: 0, flags: 0 };\np.validate()?;\nassert!(p.is_greedy());",
+    "py": "import synop\ng = synop.serve.SamplingParams.greedy(32)\ns = synop.serve.SamplingParams.stochastic(seed=7, temperature=0.8, top_p=0.95, min_p=0.05, max_new_tokens=64)\nassert g.is_greedy and not s.is_greedy",
+    "ts": "import { SamplingParams } from \"synop\";\nconst g = SamplingParams.greedy(32);\nconst s = SamplingParams.stochastic({ seed: 7n, temperature: 0.8, topP: 0.95, minP: 0.05, maxNewTokens: 64 });\nconsole.log(g.isGreedy, s.isGreedy);"
+  },
+  "compare": {
+    "bad_title_en": "Unvalidated float kwargs silently allow NaN temperature or top_p=0.0",
+    "bad_title_ko": "검증 없는 실수 인자는 NaN temperature나 top_p=0.0을 조용히 통과시킵니다",
+    "good_title_en": "48-byte SamplingParams rejects invalid values before inference starts",
+    "good_title_ko": "48바이트 SamplingParams가 추론 시작 전에 잘못된 파라미터를 거부합니다",
+    "bad_code": "params = {\"temperature\": float(\"nan\"), \"top_p\": 1.5}  # silent failure later",
+    "good_code": "p = synop.serve.SamplingParams.stochastic(temperature=0.7, top_p=0.9, max_new_tokens=64)"
+  },
+  "related": [
+    "stateless-token-sampler",
+    "stop-criteria-evaluator",
+    "no-repeat-ngram",
+    "token-rejection-verify"
+  ]
+}

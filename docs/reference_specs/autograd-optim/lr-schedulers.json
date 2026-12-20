@@ -1,0 +1,79 @@
+{
+  "slug": "lr-schedulers",
+  "category": "autograd-optim",
+  "order": 10,
+  "group_en": "1. Autograd Engine & Tape Lifecycle",
+  "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
+  "name": "LrScheduler (9 Built-In Schedulers)",
+  "kind": "trait",
+  "module": "synop_autograd::scheduler",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim.lr_scheduler.*",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Pure-functional step-indexed `LrScheduler` trait covering 8 stateless schedules plus metric-driven `ReduceLROnPlateau` (9 schedulers total).",
+    "ko": "8종의 무상태 스텝 인덱스 스케줄러와 메트릭 기반 `ReduceLROnPlateau`를 포함한 총 9종 학습률 스케줄러 및 `LrScheduler` 트레이트입니다."
+  },
+  "why": {
+    "en": "Computing `lr_at(step)` functionally avoids hidden step-counter desynchronization when resuming from checkpoints or using gradient accumulation.",
+    "ko": "`lr_at(step)`을 순수 함수로 계산하므로 체크포인트 재개나 그래디언트 누적 시 숨겨진 내부 스텝 카운터가 어긋나는 문제를 방지합니다."
+  },
+  "signature": "pub trait LrScheduler { fn lr_at(&self, step: usize) -> f32; }\n// ReduceLROnPlateau::step_metric(&mut self, metric: f32) -> f32",
+  "params": [
+    {
+      "name": "step",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Zero-based training step passed to `lr_at(step)`.",
+      "desc_ko": "`lr_at(step)`에 전달할 0-기반 학습 스텝입니다."
+    },
+    {
+      "name": "metric",
+      "type": "f32",
+      "default": "required (ReduceLROnPlateau)",
+      "desc_en": "Validation metric (lower is better) passed to `ReduceLROnPlateau::step_metric`.",
+      "desc_ko": "`ReduceLROnPlateau::step_metric`에 전달할 검증 메트릭(낮을수록 우수)입니다."
+    }
+  ],
+  "returns": {
+    "type": "f32",
+    "desc_en": "Scheduled learning rate for the given step or validation metric.",
+    "desc_ko": "주어진 스텝 또는 검증 메트릭에 대한 학습률을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "Infallible clamping",
+      "when_en": "`step_size`, `total_iters`, `t_0`, and `t_mult` are internally clamped with `.max(1)` to avoid division-by-zero panics.",
+      "when_ko": "0으로 나누는 패닉을 막기 위해 `step_size`, `total_iters`, `t_0`, `t_mult`는 내부적으로 `.max(1)`로 클램프됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Included types: `CosineWarmupScheduler` (`base_lr`, `min_lr`, `warmup_steps`, `total_steps`), `StepLR` (`base_lr`, `step_size`, `gamma`), `MultiStepLR` (`base_lr`, `milestones`, `gamma`), `ExponentialLR` (`base_lr`, `gamma`), `LinearLR` (`base_lr`, `start_factor`, `end_factor`, `total_iters`), `PolynomialLR` (`base_lr`, `end_lr`, `total_iters`, `power`), `OneCycleLR` (`max_lr`, `total_steps`, `pct_start`, `div_factor`, `final_div_factor`), `CosineAnnealingWarmRestarts` (`base_lr`, `eta_min`, `t_0`, `t_mult`), and stateful `ReduceLROnPlateau` (`lr`, `factor`, `patience`, `min_lr`, `threshold=1e-4`, `best=inf`, `num_bad_epochs=0`).",
+    "ko": "제공되는 9종은 `CosineWarmupScheduler`, `StepLR`, `MultiStepLR`, `ExponentialLR`, `LinearLR`, `PolynomialLR`, `OneCycleLR`, `CosineAnnealingWarmRestarts`(모두 `LrScheduler` 구현)와 상태 기반 `ReduceLROnPlateau`(`threshold=1e-4`, `best=inf`, `num_bad_epochs=0`)입니다."
+  },
+  "formula": "\\eta_t = \\eta_{\\min} + \\frac{1}{2}(\\eta_{\\max} - \\eta_{\\min})\\left(1 + \\cos\\!\\left(\\pi \\cdot \\frac{t - T_w}{T - T_w}\\right)\\right)",
+  "diagram": "",
+  "calls": {
+    "rs": "let sched = CosineWarmupScheduler { base_lr: 3e-4, min_lr: 3e-5, warmup_steps: 100, total_steps: 1000 };\nopt.set_lr(sched.lr_at(step));",
+    "py": "sched = synop.autograd.CosineWarmupScheduler(3e-4, 3e-5, 100, 1000)\nlr = sched.lr_at(step)",
+    "ts": "const sched = new CosineWarmupScheduler(3e-4, 3e-5, 100, 1000);\nopt.setLr(sched.lrAt(step));",
+    "cpp": "auto lr = synop::autograd::cosine_warmup_lr(3e-4f, 3e-5f, 100, 1000, step);"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{CosineWarmupScheduler, LrScheduler, ReduceLROnPlateau};\n\nlet cosine = CosineWarmupScheduler { base_lr: 3e-4, min_lr: 3e-5, warmup_steps: 10, total_steps: 100 };\nassert!(cosine.lr_at(0) < cosine.lr_at(9));\nlet mut plateau = ReduceLROnPlateau::new(1e-3, 0.5, 3, 1e-6);\nlet _lr = plateau.step_metric(0.42);",
+    "ts": "import { CosineWarmupScheduler, ReduceLROnPlateau, OneCycleLR } from \"synop\";\nconst cos = new CosineWarmupScheduler(3e-4, 3e-5, 10, 100);\nconst one = new OneCycleLR(1e-3, 100, { pctStart: 0.3 });\nconst plateau = new ReduceLROnPlateau(1e-3, { factor: 0.5, patience: 3, minLr: 1e-6 });\nconsole.log(cos.lrAt(50), one.lrAt(50), plateau.stepMetric(0.42));"
+  },
+  "compare": {
+    "bad_title_en": "Desynced internal scheduler step counter after resume",
+    "bad_title_ko": "체크포인트 재개 후 어긋나는 내부 스케줄러 스텝 카운터",
+    "good_title_en": "Pure step-indexed lr_at(step) applied via opt.set_lr",
+    "good_title_ko": "opt.set_lr과 결합하는 순수 함수형 lr_at(step)",
+    "bad_code": "scheduler.step() # depends on hidden call count matching optimizer steps",
+    "good_code": "opt.set_lr(sched.lr_at(opt.step_count() as usize));"
+  },
+  "related": [
+    "opt-adamw",
+    "opt-sgd",
+    "param-group"
+  ]
+}

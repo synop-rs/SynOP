@@ -1,0 +1,73 @@
+{
+  "slug": "graph-tracer",
+  "category": "graph-dist-io",
+  "order": 5,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "GraphTracer",
+  "kind": "struct",
+  "module": "synop_graph::tracer",
+  "safety": "#![forbid(unsafe_code)] + Zero-Compute Trace",
+  "pytorch_equiv": "torch.fx.symbolic_trace / make_fx",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Dynamic tracing frontend that records model forward closures and gradient-checkpointing scopes into a static SSA IrGraph with zero runtime compute.",
+    "ko": "런타임 연산을 전혀 수행하지 않고 모델 순전파 클로저와 그래디언트 체크포인팅 구간을 정적 SSA IrGraph로 기록하는 동적 트레이서입니다."
+  },
+  "why": {
+    "en": "Building large multi-layer graphs with raw ValueIds is verbose and error-prone. GraphTracer provides a tensor-shaped API (including linear() and checkpoint()) that lowers cleanly to IrGraph.",
+    "ko": "원시 ValueId만으로 다층 그래프를 작성하면 장황하고 실수하기 쉽습니다. GraphTracer는 linear(), checkpoint() 등을 포함한 텐서 중심 API로 깔끔하게 IrGraph를 생성합니다."
+  },
+  "signature": "pub struct GraphTracer { gb: GraphBuilder, param_handles: Vec<(String, TracedTensor)> }",
+  "params": [
+    {
+      "name": "f (checkpoint)",
+      "type": "impl FnOnce(&mut Self) -> ComputeResult<T>",
+      "default": "required",
+      "desc_en": "Closure whose interior activations are tagged for rematerialization.",
+      "desc_ko": "내부 활성화를 재계산 대상으로 태깅할 클로저입니다."
+    },
+    {
+      "name": "outputs (finish)",
+      "type": "&[&TracedTensor]",
+      "default": "required",
+      "desc_en": "Final output proxy tensors bound as graph outputs.",
+      "desc_ko": "그래프 출력으로 고정할 최종 프록시 텐서 목록입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<IrGraph>",
+    "desc_en": "finish() consumes the tracer and returns the finalized static IrGraph.",
+    "desc_ko": "finish()는 트레이서를 소비하고 완성된 정적 IrGraph를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Invalid shape, dtype, or matmul dimensions inside a traced operation.",
+      "when_ko": "추적된 연산에서 형상, DType, 행렬 곱 차원이 맞지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Wraps GraphBuilder internally and tracks named parameters in traced_params(). Calling checkpoint(|t| ...) brackets the closure with begin_checkpoint() and end_checkpoint(), assigning a checkpoint_group ID so backward autodiff discards interior activations and rematerializes them under a distinct remat_epoch.",
+    "ko": "내부적으로 GraphBuilder를 감싸며 traced_params()로 이름 있는 파라미터를 추적합니다. checkpoint(|t| ...)는 클로저 전후에 begin_checkpoint()와 end_checkpoint()를 호출해 checkpoint_group ID를 부여하며, 역전파 자동미분 시 내부 활성화를 버리고 별도 remat_epoch로 재계산합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut tr = GraphTracer::new();\nlet ir = tr.finish(&[&out])?;",
+    "py": "tr = synop.graph.GraphTracer()\nir = tr.finish([out])",
+    "ts": "const tr = new GraphTracer();\nconst ir = tr.finish([out]);"
+  },
+  "examples": {
+    "rs": "use synop_dtype::ScalarDType;\nuse synop_graph::GraphTracer;\n\nlet mut tr = GraphTracer::new();\nlet x = tr.input(&[2, 4], ScalarDType::F32)?;\nlet w = tr.input(&[4, 4], ScalarDType::F32)?;\nlet y = tr.checkpoint(|t| {\n    let h = t.matmul(&x, &w, false)?;\n    t.gelu(&h)\n})?;\nlet ir = tr.finish(&[&y])?;\nassert!(ir.live_compute_ops() >= 2);",
+    "py": "import synop.graph as g\n\ntr = g.GraphTracer()\nx = tr.input([2, 4])\nw = tr.input([4, 4])\ny = tr.gelu(tr.matmul(x, w))\nir = tr.finish([y])",
+    "ts": "import { GraphTracer } from \"synop\";\n\nconst tr = new GraphTracer();\nconst x = tr.input([2, 4]);\nconst w = tr.input([4, 4]);\nconst y = tr.gelu(tr.matmul(x, w));\nconst ir = tr.finish([y]);"
+  },
+  "compare": {},
+  "related": [
+    "traced-tensor",
+    "graph-builder",
+    "ir-graph",
+    "pass-dce-cse"
+  ]
+}

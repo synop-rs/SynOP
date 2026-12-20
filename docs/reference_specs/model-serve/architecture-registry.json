@@ -1,0 +1,85 @@
+{
+  "slug": "architecture-registry",
+  "category": "model-serve",
+  "order": 2,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "ArchitectureRegistry",
+  "kind": "struct",
+  "module": "synop_model::recipe",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "transformers.AutoModelForCausalLM / AutoModel",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Extensible registry of 31 built-in `ModelArchitectureRecipe` builders dispatching HuggingFace `model_type` strings into frozen `BuiltArchitecture` DAGs and `WeightKeyMapper` rules.",
+    "ko": "HuggingFace `model_type` 문자열을 동결된 `BuiltArchitecture` DAG와 `WeightKeyMapper` 규칙으로 변환하는 31개 내장 `ModelArchitectureRecipe` 레지스트리입니다."
+  },
+  "why": {
+    "en": "Adding a new model family (e.g., MLA, hybrid SSM, diffusion LLM, VLA, 3DGS, NeRF, or SNN) should not require editing core engine code. `ArchitectureRegistry` decouples recipe discovery from weight binding, precision policies, and serving.",
+    "ko": "MLA, 하이브리드 SSM, 확산 LLM, VLA, 3DGS, NeRF, SNN 등 새 모델 패밀리를 추가할 때 코어 엔진을 수정하지 않도록 레시피 탐색을 가중치 바인딩·정밀도 정책·서빙과 분리합니다."
+  },
+  "signature": "pub struct ArchitectureRegistry { /* recipes: Vec<Arc<dyn ModelArchitectureRecipe>> */ }",
+  "params": [
+    {
+      "name": "cfg",
+      "type": "&HfConfig",
+      "default": "required",
+      "desc_en": "Parsed HuggingFace configuration matched against registered recipes via `find_for`.",
+      "desc_ko": "`find_for`로 등록된 레시피를 탐색할 파싱 완료 HuggingFace 설정입니다."
+    },
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Deterministic initialization seed for constructed subnet weights.",
+      "desc_ko": "생성되는 서브넷 가중치의 결정론적 초기화 시드입니다."
+    }
+  ],
+  "returns": {
+    "type": "ModelResult<BuiltArchitecture>",
+    "desc_en": "Frozen `BuiltArchitecture` pairing `ModelInstance` with `WeightKeyMapper`, `family_name`, and `model_type`.",
+    "desc_ko": "`ModelInstance`, `WeightKeyMapper`, `family_name`, `model_type`을 묶은 동결 `BuiltArchitecture`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::InvalidArgumentDetail",
+      "when_en": "No registered recipe matches `cfg.model_type` or `config.json` fails recipe validation.",
+      "when_ko": "`cfg.model_type`과 일치하는 레시피가 없거나 레시피 검증에 실패했을 때 발생합니다."
+    },
+    {
+      "code": "ModelError::TopologyCycle",
+      "when_en": "A custom recipe registers cyclic edges between `NetRole` subnets.",
+      "when_ko": "커스텀 레시피가 `NetRole` 서브넷 간 순환 간선을 등록했을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`with_builtin_recipes()` registers 31 recipes covering causal GQA decoders, DeepSeek MLA/V4, LinearAttentionHybrid, LoopedTransformer, HNet, MultilingualEncoder/EncDec, MultimodalVlm, DiffusionFlowDiT, WorldModel, PhysicalVla, HybridSsm, MiniMaxM4Msa2, Qwen4Frontier, KimiK3, RaonHelmertMhc, NemotronLatentMoe, LLaDA, TiDAR, DiffusionGemma, Spikformer, GraphTransformerGps, Fno2dPde, ConformerAudio, TttTitans, ConvNeXtVision, RnntConformerAsr, GaussianSplatting3d, InstantNgpNerf, and AelifNeuromorphic. Custom recipes can be appended with `register(Arc<dyn ModelArchitectureRecipe>)`.",
+    "ko": "`with_builtin_recipes()`는 CausalGQA, DeepSeek MLA/V4, LinearAttentionHybrid, LoopedTransformer, HNet, MultilingualEncoder/EncDec, MultimodalVlm, DiffusionFlowDiT, WorldModel, PhysicalVla, HybridSsm, MiniMaxM4Msa2, Qwen4Frontier, KimiK3, RaonHelmertMhc, NemotronLatentMoe, LLaDA, TiDAR, DiffusionGemma, Spikformer, GraphTransformerGps, Fno2dPde, ConformerAudio, TttTitans, ConvNeXtVision, RnntConformerAsr, GaussianSplatting3d, InstantNgpNerf, AelifNeuromorphic 등 31개 레시피를 등록합니다. `register`로 커스텀 레시피를 추가할 수 있습니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let arch = ArchitectureRegistry::with_builtin_recipes().build_from_json(json, 42)?;",
+    "py": "arch = synop.model.ArchitectureRegistry.with_builtins().build_from_json(json_str, seed=42)",
+    "ts": "const arch = ArchitectureRegistry.withBuiltins().buildFromJson(jsonStr, 42n);"
+  },
+  "examples": {
+    "rs": "use synop_model::ArchitectureRegistry;\nlet reg = ArchitectureRegistry::with_builtin_recipes();\nassert_eq!(reg.recipe_count(), 31);\nlet arch = reg.build_from_json(config_json, 42)?;",
+    "py": "import synop\nreg = synop.model.ArchitectureRegistry.with_builtins()\nassert reg.supports_model_type(\"llama\")\narch = reg.build_from_json(config_json, seed=42)",
+    "ts": "import { ArchitectureRegistry } from \"synop\";\nconst reg = ArchitectureRegistry.withBuiltins();\nconst arch = reg.buildFromJson(configJson, 42n);\nconsole.log(arch.familyName, arch.paramCount);"
+  },
+  "compare": {
+    "bad_title_en": "Hardcoding if/else model_type branches in the serving loop",
+    "bad_title_ko": "서빙 루프에 model_type 분기문을 하드코딩하는 패턴",
+    "good_title_en": "Open recipe registry dispatches 31 families into one frozen DAG contract",
+    "good_title_ko": "개방형 레시피 레지스트리가 31개 패밀리를 단일 동결 DAG 계약으로 통합합니다",
+    "bad_code": "match model_type {\n    \"llama\" => build_llama(cfg),\n    // Requires modifying core serving crate for every new model\n    _ => panic!(\"unsupported\"),\n}",
+    "good_code": "let reg = ArchitectureRegistry::with_builtin_recipes();\nlet arch = reg.build_from_json(config_json, 42)?;"
+  },
+  "related": [
+    "hf-config",
+    "built-architecture",
+    "model-graph-builder",
+    "bound-model-runtime"
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "slug": "kv-cache-precision-spec",
+  "category": "model-serve",
+  "order": 8,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "KvCachePrecisionSpec",
+  "kind": "struct",
+  "module": "synop_model::precision",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "vLLM kv_cache_dtype / FlashAttention FP8 KV config",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "12-byte `#[repr(C)]` specification governing Key/Value storage dtypes, scale dtype, descale granularity, K/V scaling modes, FP8 QK GEMM allowance, and mandatory FP32 softmax LSE accumulation.",
+    "ko": "Key/Value 저장 dtype, 스케일 dtype, 디스케일 입도, K/V 스케일링 방식, FP8 QK GEMM 허용 여부, FP32 소프트맥스 LSE 누산을 정의하는 12바이트 `#[repr(C)]` 명세입니다."
+  },
+  "why": {
+    "en": "Long-context serving is bound by KV-cache bandwidth, yet naive FP8 or INT4 KV quantization breaks attention precision or mixes incompatible cached pages in `PrefixRadixCache`. Encoding the exact spec deterministically prevents cross-precision page aliasing.",
+    "ko": "긴 컨텍스트 서빙은 KV 캐시 대역폭이 병목이지만, 무분별한 FP8/INT4 양자화는 어텐션 정밀도를 깨고 `PrefixRadixCache`에서 이기종 페이지가 섞이는 위험이 있습니다. 정확한 명세를 고정해 이를 방지합니다."
+  },
+  "signature": "pub struct KvCachePrecisionSpec { pub k_dtype: ScalarDType, pub v_dtype: ScalarDType, pub scale_dtype: ScalarDType, pub descale_granularity: AttnDescaleGranularity, pub k_scaling: ScalingType, pub v_scaling: ScalingType, pub allow_fp8_qk_gemm: bool, pub force_fp32_softmax_lse: bool, pub quant_group_size: u16, pub _pad: [u8; 2] }",
+  "params": [
+    {
+      "name": "k_dtype / v_dtype",
+      "type": "ScalarDType",
+      "default": "required",
+      "desc_en": "Separate storage scalar dtypes for Key and Value cache tensors.",
+      "desc_ko": "Key 및 Value 캐시 텐서에 사용할 개별 저장 스칼라 dtype입니다."
+    },
+    {
+      "name": "descale_granularity",
+      "type": "AttnDescaleGranularity",
+      "default": "PerHead",
+      "desc_en": "One of `None`, `PerTensor`, `PerLayer`, `PerHead`, `PerToken`, `PerPage`, `PerHeadAndPage`.",
+      "desc_ko": "`None`, `PerTensor`, `PerLayer`, `PerHead`, `PerToken`, `PerPage`, `PerHeadAndPage` 중 하나입니다."
+    },
+    {
+      "name": "force_fp32_softmax_lse",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "Pins online softmax log-sum-exp accumulation to FP32 even when K/V use FP8.",
+      "desc_ko": "K/V가 FP8이어도 온라인 소프트맥스 LSE 누산을 FP32로 고정합니다."
+    }
+  ],
+  "returns": {
+    "type": "ModelResult<()>",
+    "desc_en": "`validate()` confirms compatible scaling modes, group size, and scale dtype.",
+    "desc_ko": "`validate()`는 스케일링 모드, 그룹 크기, 스케일 dtype의 호환성을 확인합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::InvalidArgument",
+      "when_en": "Incompatible `k_dtype`/`v_dtype`, invalid `quant_group_size`, or missing scale dtype for quantized KV.",
+      "when_ko": "호환되지 않는 `k_dtype`/`v_dtype`, 잘못된 `quant_group_size`, 양자화 KV의 스케일 dtype 누락 시 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Exact size is 12 bytes (`#[repr(C)]`). Built-in constants include `KvCachePrecisionSpec::BF16_DENSE` and `KvCachePrecisionSpec::FP8_E4M3_PER_HEAD`. `ScalingType` covers `None`, `PerTensor`, `PerChannel`, `Block1x128`, `OcpMicroscaling32`, `Nvfp4TwoLevel16`, and `DelayedAmax`.",
+    "ko": "정확한 크기는 12바이트(`#[repr(C)]`)입니다. `KvCachePrecisionSpec::BF16_DENSE`와 `KvCachePrecisionSpec::FP8_E4M3_PER_HEAD` 상수를 제공합니다. `ScalingType`은 `None`, `PerTensor`, `PerChannel`, `Block1x128`, `OcpMicroscaling32`, `Nvfp4TwoLevel16`, `DelayedAmax`를 포함합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "KvCachePrecisionSpec::FP8_E4M3_PER_HEAD.validate()?;",
+    "py": "spec = synop.model.KvCachePrecisionSpec(\"f8_e4m3\", \"f8_e4m3\", scale_dtype=\"f32\", descale_granularity=\"per_head\")",
+    "ts": "const spec = new KvCachePrecisionSpec(\"f8_e4m3\", \"f8_e4m3\", { scaleDtype: \"f32\", descaleGranularity: \"per_head\" });"
+  },
+  "examples": {
+    "rs": "use synop_model::KvCachePrecisionSpec;\nlet spec = KvCachePrecisionSpec::FP8_E4M3_PER_HEAD;\nspec.validate()?;\nassert!(spec.force_fp32_softmax_lse);",
+    "py": "import synop\nspec = synop.model.KvCachePrecisionSpec(\"f8_e4m3\", \"f8_e4m3\", descale_granularity=\"per_head\", force_fp32_softmax_lse=True)\nassert spec.validate()",
+    "ts": "import { KvCachePrecisionSpec } from \"synop\";\nconst spec = new KvCachePrecisionSpec(\"f8_e4m3\", \"f8_e4m3\", { descaleGranularity: \"per_head\", forceFp32SoftmaxLse: true });\nconsole.log(spec.validate(), spec.kDtype, spec.quantGroupSize);"
+  },
+  "compare": {
+    "bad_title_en": "Stringly typed kv_cache_dtype=\"fp8\" loses scale granularity and LSE guarantees",
+    "bad_title_ko": "문자열 기반 kv_cache_dtype=\"fp8\"은 스케일 입도와 LSE 보장을 잃습니다",
+    "good_title_en": "12-byte KvCachePrecisionSpec validates K/V dtype, scaling, and FP32 LSE together",
+    "good_title_ko": "12바이트 KvCachePrecisionSpec이 K/V dtype, 스케일링, FP32 LSE를 함께 검증합니다",
+    "bad_code": "# Unspecified descale granularity or scale dtype\nengine_args = {\"kv_cache_dtype\": \"fp8\"}",
+    "good_code": "spec = KvCachePrecisionSpec(\"f8_e4m3\", \"f8_e4m3\", scale_dtype=\"f32\", descale_granularity=\"per_head\")\nassert spec.validate()"
+  },
+  "related": [
+    "precision-map",
+    "paged-kv-pool",
+    "radix-prefix-cache",
+    "kv-offload-msa2"
+  ]
+}

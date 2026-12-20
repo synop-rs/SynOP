@@ -1,0 +1,92 @@
+{
+  "slug": "opt-adadelta",
+  "category": "autograd-optim",
+  "order": 21,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "Adadelta / AdadeltaConfig",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim.Adadelta",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Fused Adadelta optimizer normalizing updates by the ratio of running parameter-delta RMS to running gradient RMS (`sq_avg`, `acc_delta`).",
+    "ko": "파라미터 갱신 RMS와 그래디언트 RMS의 비율(`sq_avg`, `acc_delta`)로 스텝 크기를 자동 조정하는 융합 Adadelta 옵티마이저입니다."
+  },
+  "why": {
+    "en": "Removes Adagrad's monotonically shrinking learning rate while preserving unit-consistent updates without aggressive manual LR tuning (default `lr = 1.0`).",
+    "ko": "Adagrad의 단조 감소 학습률 문제를 해결하고 단위 일관성을 유지해 수동 학습률 튜닝 부담을 줄입니다(기본 `lr = 1.0`)."
+  },
+  "signature": "pub struct AdadeltaConfig { pub lr: f32, pub rho: f32, pub eps: f32, pub weight_decay: f32 }\npub fn Adadelta::new(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: AdadeltaConfig) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "1.0",
+      "desc_en": "Global scaling factor on computed delta.",
+      "desc_ko": "계산된 델타에 곱하는 전역 스케일 계수입니다."
+    },
+    {
+      "name": "rho",
+      "type": "f32",
+      "default": "0.9",
+      "desc_en": "EMA decay for both `sq_avg` and `acc_delta`.",
+      "desc_ko": "`sq_avg`와 `acc_delta` 공통 EMA 감쇠 계수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-6",
+      "desc_en": "Stabilizer added inside both numerator and denominator square roots.",
+      "desc_ko": "분자·분모 제곱근 내부 안정화 상수입니다."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Coupled L2 penalty `g += wd * p`.",
+      "desc_ko": "결합 L2 감쇠 계수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Adadelta> / ComputeResult<()>",
+    "desc_en": "Implements `Optimizer`.",
+    "desc_ko": "`Optimizer` 트레이트를 구현합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Length mismatch, host-accessible NaN/Inf gradient, or `HostBridged` device.",
+      "when_ko": "길이 불일치, NaN/Inf 그래디언트, 또는 `HostBridged` 디바이스일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Updates `sq_avg = rho * sq_avg + (1 - rho) * g^2`, `delta = g * sqrt(acc_delta + eps) / sqrt(sq_avg + eps)`, `acc_delta = rho * acc_delta + (1 - rho) * delta^2`, `p -= lr * delta`. Current `state_dict()` persists only `optimizer_type` and `step_count` (not `sq_avg`/`acc_delta`).",
+    "ko": "`sq_avg`, `delta`, `acc_delta`, `p`를 단일 패스로 갱신합니다. 현재 `state_dict()`는 `optimizer_type`과 `step_count`만 저장합니다(`sq_avg`/`acc_delta` 미저장)."
+  },
+  "formula": "E[g^2]_t = \\rho E[g^2]_{t-1} + (1-\\rho)g_t^2, \\quad \\Delta\\theta_t = \\frac{\\sqrt{E[\\Delta\\theta^2]_{t-1} + \\epsilon}}{\\sqrt{E[g^2]_t + \\epsilon}} g_t, \\quad \\theta_t = \\theta_{t-1} - \\eta \\Delta\\theta_t",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = Adadelta::new(ctx, &[&w], AdadeltaConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "py": "opt = synop.autograd.Adadelta([w], lr=1.0, rho=0.9, eps=1e-6)",
+    "ts": "const opt = new Adadelta([w], { lr: 1.0, rho: 0.9, eps: 1e-6 });\n[w] = opt.step([w], [dw]);"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{Adadelta, AdadeltaConfig, Optimizer};\nlet mut opt = Adadelta::new(ctx, &[&w], AdadeltaConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "ts": "import { Adadelta } from \"synop\";\nconst opt = new Adadelta([w], { lr: 1.0, rho: 0.9, eps: 1e-6 });\n[w] = opt.step([w], [dw]);"
+  },
+  "compare": {
+    "bad_title_en": "Setting Adadelta lr=1e-3 by habit from Adam",
+    "bad_title_ko": "Adam 습관으로 Adadelta에 lr=1e-3 설정",
+    "good_title_en": "Keep default lr=1.0 so RMS ratio drives step size",
+    "good_title_ko": "RMS 비율이 스텝 크기를 결정하도록 기본값 lr=1.0 유지",
+    "bad_code": "AdadeltaConfig { lr: 1e-3, ..default() } // stalls learning",
+    "good_code": "AdadeltaConfig::default() // lr: 1.0, rho: 0.9, eps: 1e-6"
+  },
+  "related": [
+    "opt-adagrad",
+    "opt-rmsprop",
+    "opt-adamw"
+  ]
+}

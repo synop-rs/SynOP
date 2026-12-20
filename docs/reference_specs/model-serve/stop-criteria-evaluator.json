@@ -1,0 +1,82 @@
+{
+  "slug": "stop-criteria-evaluator",
+  "category": "model-serve",
+  "order": 23,
+  "group_en": "3. Sampling, Speculative Decoding & Tokenization",
+  "group_ko": "3. 샘플링 · 투기적 디코딩 · 토크나이저",
+  "name": "StopCriteriaEvaluator",
+  "kind": "struct",
+  "module": "synop_serve::core::decode",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "transformers StoppingCriteriaList",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Deterministic stopping evaluator checking `min_new_tokens`, EOS token IDs, multi-token stop sequences, `GrammarBitmaskFsm` accept states, and `max_new_tokens`, returning a 1-byte `StopReason`.",
+    "ko": "`min_new_tokens`, EOS 토큰 ID, 다중 토큰 중단 시퀀스, `GrammarBitmaskFsm` 수락 상태, `max_new_tokens`를 순서대로 판정해 1바이트 `StopReason`을 반환하는 중단 판정기입니다."
+  },
+  "why": {
+    "en": "Divergent stop logic between normal decoding and speculative verification causes off-by-one generations or missed stop sequences. Sharing `StopCriteriaEvaluator` ensures both paths terminate on the exact same token.",
+    "ko": "일반 디코딩과 투기적 검증의 중단 로직이 다르면 1토큰 오차나 중단 시퀀스 누락이 발생합니다. `StopCriteriaEvaluator`를 공유하면 두 경로가 정확히 같은 토큰에서 종료됩니다."
+  },
+  "signature": "pub struct StopCriteriaEvaluator { pub eos_token_ids: Vec<u32>, pub stop_token_sequences: Vec<Vec<u32>>, pub max_new_tokens: u32, pub min_new_tokens: u32, pub stop_on_grammar_accept: bool }",
+  "params": [
+    {
+      "name": "eos_token_ids",
+      "type": "&[u32]",
+      "default": "required",
+      "desc_en": "EOS token IDs honored once `new_generated_len >= min_new_tokens`.",
+      "desc_ko": "`new_generated_len >= min_new_tokens` 이후 적용되는 EOS 토큰 ID 목록입니다."
+    },
+    {
+      "name": "max_new_tokens",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Hard token budget limit triggering `StopReason::MaxNewTokensReached`.",
+      "desc_ko": "`StopReason::MaxNewTokensReached`를 발동시키는 최대 생성 토큰 수입니다."
+    },
+    {
+      "name": "min_new_tokens",
+      "type": "u32",
+      "default": "0",
+      "desc_en": "Suppresses EOS, stop sequences, and grammar-accept termination before reaching this length.",
+      "desc_ko": "이 길이에 도달하기 전까지 EOS·중단 시퀀스·문법 수락 종료를 유예합니다."
+    }
+  ],
+  "returns": {
+    "type": "StopReason",
+    "desc_en": "1-byte `#[repr(u8)]` tag: `NotStopped`, `EosToken`, `StopSequenceMatched`, `MaxNewTokensReached`, `GrammarAcceptedAndClosed`, `Cancelled`, or `PeerAborted`.",
+    "desc_ko": "1바이트 `#[repr(u8)]` 열거값(`NotStopped`, `EosToken`, `StopSequenceMatched`, `MaxNewTokensReached`, `GrammarAcceptedAndClosed`, `Cancelled`, `PeerAborted`)을 반환합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Exact size of `StopReason` is 1 byte (`#[repr(u8)]`). Evaluation checks `new_generated_len >= min_new_tokens` before testing `eos_token_ids`, multi-token `stop_token_sequences`, and `grammar_accept_state` (when `stop_on_grammar_accept` is set), then checks `new_generated_len >= max_new_tokens`.",
+    "ko": "`StopReason`의 정확한 크기는 1바이트(`#[repr(u8)]`)입니다. `new_generated_len >= min_new_tokens` 충족 시 EOS, 다중 토큰 중단 시퀀스, `grammar_accept_state`를 확인한 뒤 `new_generated_len >= max_new_tokens`를 판정합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let reason = stop_eval.evaluate(prev_gen, new_tok, new_len, grammar_accept);",
+    "py": "ev = synop.serve.StopCriteriaEvaluator([2], max_new_tokens=32, min_new_tokens=1, stop_sequences=[[13, 10]])",
+    "ts": "const ev = new StopCriteriaEvaluator([2], 32, { minNewTokens: 1, stopSequences: [[13, 10]] });",
+    "cpp": "auto ev = synop::serve::StopCriteriaEvaluator({2}, 32, 1);"
+  },
+  "examples": {
+    "rs": "let ev = StopCriteriaEvaluator::new(&[2], 32, 1);\nassert_eq!(ev.evaluate(&[], 2, 1, false), StopReason::EosToken);",
+    "py": "import synop\nev = synop.serve.StopCriteriaEvaluator([2], max_new_tokens=32, min_new_tokens=2)\nassert ev.evaluate([], 2, 1) == \"not_stopped\"\nassert ev.evaluate([10], 2, 2) == \"eos_token\"",
+    "ts": "import { StopCriteriaEvaluator } from \"synop\";\nconst ev = new StopCriteriaEvaluator([2], 32, { minNewTokens: 2 });\nconsole.log(ev.evaluate([], 2, 1), ev.evaluate([10], 2, 2));"
+  },
+  "compare": {
+    "bad_title_en": "Checking only token == eos_id misses stop sequences and min_new_tokens",
+    "bad_title_ko": "단순 token == eos_id 검사는 중단 시퀀스와 min_new_tokens를 놓칩니다",
+    "good_title_en": "Single StopCriteriaEvaluator drives both normal decode and speculative verify",
+    "good_title_ko": "단일 StopCriteriaEvaluator가 일반 디코딩과 투기적 검증을 동일 규칙으로 종료합니다",
+    "bad_code": "if tok == eos_id or step >= max_tokens: break",
+    "good_code": "reason = ev.evaluate(prev_generated, tok, new_len, grammar_accept)"
+  },
+  "related": [
+    "sampling-params",
+    "stateless-token-sampler",
+    "token-rejection-verify",
+    "serving-engine"
+  ]
+}

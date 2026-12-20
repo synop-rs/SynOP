@@ -1,0 +1,78 @@
+{
+  "slug": "cuda-graph-capture",
+  "category": "graph-dist-io",
+  "order": 10,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "GraphExecutor::capture_cuda_graph",
+  "kind": "method",
+  "module": "synop_graph::executor",
+  "safety": "#![forbid(unsafe_code)] + Pre-Allocated Static Slots",
+  "pytorch_equiv": "torch.cuda.CUDAGraph / replay()",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Warms up kernels and captures an entire compiled GraphExecutor (including optional in-graph AdamW weight updates) into a reusable CudaGraphExec launched via a single replay_cuda_graph() call.",
+    "ko": "커널을 워밍업한 뒤 컴파일된 GraphExecutor 전체(선택적 인그래프 AdamW 가중치 갱신 포함)를 단일 replay_cuda_graph() 호출로 재생 가능한 CudaGraphExec으로 캡처합니다."
+  },
+  "why": {
+    "en": "Launching dozens of small kernels per token or training step is CPU launch-bound. Capturing the static slot-based executor collapses the full forward, rematerialization, backward, and optimizer step into one cuGraphLaunch.",
+    "ko": "토큰 또는 학습 스텝마다 수십 개의 작은 커널을 호출하면 CPU 런치 오버헤드가 병목이 됩니다. 정적 슬롯 기반 실행기를 캡처하면 순전파, 재계산, 역전파, 옵티마이저 단계가 단일 cuGraphLaunch로 축소됩니다."
+  },
+  "signature": "pub fn capture_cuda_graph(&mut self) -> ComputeResult<()>;\npub fn replay_cuda_graph(&self) -> ComputeResult<()>;",
+  "params": [
+    {
+      "name": "self",
+      "type": "&mut GraphExecutor / &GraphExecutor",
+      "default": "required",
+      "desc_en": "Executor compiled with static input, slot, and output buffers on a CUDA ComputeContext.",
+      "desc_ko": "CUDA ComputeContext 위에서 정적 입력, 슬롯, 출력 버퍼로 컴파일된 실행기입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<()>",
+    "desc_en": "Stores the captured CudaGraphExec inside self.cuda_graph (capture) or enqueues it on ctx.stream() (replay).",
+    "desc_ko": "캡처된 CudaGraphExec을 self.cuda_graph에 저장(capture)하거나 ctx.stream()에 제출(replay)합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Backend does not support graph capture, CudaDevice service is absent, or replay_cuda_graph() is called before capture.",
+      "when_ko": "백엔드가 그래프 캡처를 지원하지 않거나 CudaDevice 서비스가 없거나 캡처 전에 replay_cuda_graph()를 호출할 때 반환됩니다."
+    },
+    {
+      "code": "ComputeError::Hal",
+      "when_en": "Underlying CUDA stream capture or cuGraphLaunch fails.",
+      "when_ko": "하위 CUDA 스트림 캡처 또는 cuGraphLaunch가 실패할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Performs a non-mutating warmup run (execute_inner(false)), pre-compiles in-graph AdamW NVRTC kernels on zero-effect dummy buffers if enabled, synchronizes the context, caches CudaGraphService in Layer 1's ServiceMap, and invokes svc.capture(ctx.stream(), ...). Replay count is queried with cuda_graph_replays().",
+    "ko": "가중치를 변경하지 않는 워밍업 실행(execute_inner(false))을 수행하고, 인그래프 AdamW 활성화 시 더미 버퍼로 NVRTC 커널을 미리 컴파일한 뒤 동기화합니다. Layer 1 ServiceMap에 CudaGraphService를 캐싱해 svc.capture(ctx.stream(), ...)를 호출하며, 재생 횟수는 cuda_graph_replays()로 확인합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "exec.capture_cuda_graph()?;\nexec.replay_cuda_graph()?;",
+    "py": "exec_opt = synop.graph.GraphExecutor.compile(ir, optimize=True, jit=False)\nexec_opt.execute()",
+    "ts": "const execOpt = GraphExecutor.compile(ir, { optimize: true, jit: false });\nexecOpt.execute();"
+  },
+  "examples": {
+    "rs": "use std::sync::Arc;\nuse synop_compute::ComputeContext;\nuse synop_graph::{GraphExecutor, IrGraph};\n\nfn run_captured(ctx: Arc<ComputeContext>, ir: IrGraph, x: &[f32]) -> synop_compute::ComputeResult<Vec<f32>> {\n    let mut exec = GraphExecutor::compile(ctx, ir, true)?;\n    exec.set_input_f32(0, x)?;\n    exec.capture_cuda_graph()?;\n    exec.replay_cuda_graph()?;\n    exec.read_output_f32(0)\n}",
+    "py": "import synop.graph as g\n\ngb = g.GraphBuilder()\nx = gb.input([2, 4])\ngb.set_outputs([gb.activation(x, \"silu\")])\nexec_opt = g.GraphExecutor.compile(gb.build(), optimize=True, jit=False)\nexec_opt.set_input_f32(0, [1.0] * 8)\nexec_opt.execute()\nprint(exec_opt.read_output_f32(0))",
+    "ts": "import { GraphBuilder, GraphExecutor } from \"synop\";\n\nconst gb = new GraphBuilder();\nconst x = gb.input([2, 4]);\ngb.setOutputs([gb.activation(x, \"silu\")]);\nconst execOpt = GraphExecutor.compile(gb.build(), { optimize: true });\nexecOpt.setInputF32(0, new Float32Array(8).fill(1));\nexecOpt.execute();\nconsole.log(execOpt.readOutputF32(0));"
+  },
+  "compare": {
+    "bad_title_en": "Per-step allocations inside stream capture",
+    "bad_title_ko": "스트림 캡처 내부의 동적 할당",
+    "bad_code": "// Fails CUDA capture if malloc/compile happens inside loop\nfor step in 0..1000 { run_eager(&x)?; }",
+    "good_title_en": "Warmup + static slots + single cuGraphLaunch",
+    "good_title_ko": "워밍업 + 정적 슬롯 + 단일 cuGraphLaunch",
+    "good_code": "exec.capture_cuda_graph()?;\nfor _ in 0..1000 {\n    exec.set_input_f32(0, &x)?;\n    exec.replay_cuda_graph()?;\n}"
+  },
+  "related": [
+    "ir-graph",
+    "memory-plan",
+    "pass-fusion",
+    "pass-report"
+  ]
+}

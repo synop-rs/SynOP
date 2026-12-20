@@ -1,0 +1,85 @@
+{
+  "slug": "precision-map",
+  "category": "model-serve",
+  "order": 7,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "PrecisionMapManager",
+  "kind": "struct",
+  "module": "synop_model::precision",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torchao QuantizationConfig / TransformerEngine Recipe",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Unified 4-domain precision policy SSOT resolving each `ParamPathId` into a 64-byte `PathPrecisionEntry` (weight, activation, KV cache, QAT STE) across 14 `QuantRecipePreset`s with R6 grad-disconnect and GATE-07 FP32 coordinate pin enforcement.",
+    "ko": "각 `ParamPathId`를 14종 `QuantRecipePreset` 기반으로 64바이트 `PathPrecisionEntry`(가중치·활성화·KV 캐시·QAT STE)로 해석하는 4도메인 정밀도 SSOT 관리자입니다. R6 기울기 단절과 GATE-07 FP32 좌표 핀을 강제합니다."
+  },
+  "why": {
+    "en": "Scattering dtype flags across loader, attention, and optimizer configs causes silent FP8/INT4 mismatches. Centralizing all four domains per parameter path lets inspection feedback (`QuantFeedbackReport` / SQNR) adjust precision safely at runtime via `guard_epoch`.",
+    "ko": "dtype 플래그가 로더·어텐션·옵티마이저에 흩어지면 FP8/INT4 불일치가 조용히 발생합니다. 파라미터 경로별 4도메인 정책을 단일화해 점검 피드백(`QuantFeedbackReport` / SQNR)도 `guard_epoch` 기반으로 안전하게 반영합니다."
+  },
+  "signature": "pub struct PrecisionMapManager { /* registry: Arc<NetRegistry>, resolved: RwLock<Arc<Box<[PathPrecisionEntry]>>>, role_defaults: RwLock<BTreeMap<NetRole, PathPrecisionEntry>>, rules: RwLock<Vec<PrecisionRule>> */ }",
+  "params": [
+    {
+      "name": "path_id",
+      "type": "ParamPathId",
+      "default": "required",
+      "desc_en": "4-byte parameter path identifier resolved via `resolve_4domain`.",
+      "desc_ko": "`resolve_4domain`으로 해석할 4바이트 파라미터 경로 식별자입니다."
+    },
+    {
+      "name": "role",
+      "type": "NetRole",
+      "default": "backbone",
+      "desc_en": "Fallback subnet role when no per-path rule matches.",
+      "desc_ko": "개별 경로 규칙이 없을 때 적용할 서브넷 역할 기본값입니다."
+    }
+  ],
+  "returns": {
+    "type": "PathPrecisionEntry",
+    "desc_en": "64-byte `#[repr(C)]` entry containing `weight_format`, `activation_scope`, `kv_cache_spec`, `qat_ste`, and `fp32_coord_pinned`.",
+    "desc_ko": "`weight_format`, `activation_scope`, `kv_cache_spec`, `qat_ste`, `fp32_coord_pinned`를 담은 64바이트 `#[repr(C)]` 엔트리를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::Fp32CoordPinViolation",
+      "when_en": "A GATE-07 coordinate-pinned path (e.g., 3DGS xyz, point clouds, PDE grid) is assigned a quantized format.",
+      "when_ko": "GATE-07 좌표 핀 경로(3DGS xyz, 포인트 클라우드, PDE 격자 등)에 양자화 포맷이 지정될 때 발생합니다."
+    },
+    {
+      "code": "ModelError::GradContractViolation",
+      "when_en": "R6 check detects an unguarded discrete quantization op without a valid `QatStePolicy`.",
+      "when_ko": "R6 검증에서 유효한 `QatStePolicy` 없는 비미분 양자화 연산이 감지될 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Exact `#[repr(C)]` layouts: `PathPrecisionEntry` = 64 B, `PrecisionUpdateReceipt` = 32 B, `PrecisionScope` = 20 B, `KvCachePrecisionSpec` = 12 B, `QatStePolicy` = 8 B. All 14 `QuantRecipePreset` variants span `Fp32Strict`, `MixedBf16`, `MixedFp16`, `Fp8DelayedE4M3`, `Fp8Blockwise1x128`, `OcpMxfp8E4M3`, `OcpMxfp4E2M1`, `Nvfp4TwoLevel`, `GgufQ4KWeightOnly`, `GgufQ8_0WeightOnly`, `AwqInt4Group128`, `GptqInt4Group128`, `Nf4DoubleQuant`, and `BitNet158Ternary`.",
+    "ko": "컴파일 타임 검증 크기: `PathPrecisionEntry` = 64 B, `PrecisionUpdateReceipt` = 32 B, `PrecisionScope` = 20 B, `KvCachePrecisionSpec` = 12 B, `QatStePolicy` = 8 B. 14종 `QuantRecipePreset`은 `Fp32Strict`, `MixedBf16`, `MixedFp16`, `Fp8DelayedE4M3`, `Fp8Blockwise1x128`, `OcpMxfp8E4M3`, `OcpMxfp4E2M1`, `Nvfp4TwoLevel`, `GgufQ4KWeightOnly`, `GgufQ8_0WeightOnly`, `AwqInt4Group128`, `GptqInt4Group128`, `Nf4DoubleQuant`, `BitNet158Ternary`를 포괄합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let entry = pm.resolve_4domain(path_id, role);",
+    "py": "pm = arch.precision_manager(\"fp8_delayed_e4m3\"); info = pm.resolve_path(0, \"backbone\")",
+    "ts": "const pm = arch.precisionManager(\"fp8_delayed_e4m3\"); const info = pm.resolvePath(0, \"backbone\");"
+  },
+  "examples": {
+    "rs": "use synop_model::{PrecisionMapManager, QuantRecipePreset};\nlet pm = PrecisionMapManager::new(arch.instance.registry().clone(), role_defaults, vec![])?;\nprintln!(\"guard_epoch={} rules={}\", pm.guard_epoch(), pm.rule_count());",
+    "py": "import synop\npresets = synop.model.all_quant_recipe_presets()\npm = arch.precision_manager(\"mixed_bf16\")\nprint(pm.guard_epoch, pm.resolve_path(0, \"backbone\"))",
+    "ts": "import { allQuantRecipePresets } from \"synop\";\nconsole.log(allQuantRecipePresets().length); // 14\nconst pm = arch.precisionManager(\"mixed_bf16\");\nconsole.log(pm.guardEpoch, pm.resolvePath(0, \"backbone\"));"
+  },
+  "compare": {
+    "bad_title_en": "Blanket global FP8 cast silently destroys 3D coordinates and softmax stability",
+    "bad_title_ko": "일괄 전역 FP8 캐스팅은 3D 좌표와 소프트맥스 안정성을 조용히 손상시킵니다",
+    "good_title_en": "Per-path PrecisionMapManager enforces GATE-07 FP32 pins and R6 STE gates",
+    "good_title_ko": "경로별 PrecisionMapManager가 GATE-07 FP32 핀과 R6 STE 게이트를 강제합니다",
+    "bad_code": "model.to(torch.float8_e4m3fn)  # corrupts xyz coords & LSE stats",
+    "good_code": "pm = arch.precision_manager(\"fp8_blockwise_1x128\")  # rejects FP32-pinned coord paths"
+  },
+  "related": [
+    "kv-cache-precision-spec",
+    "model-graph-builder",
+    "weight-bank",
+    "bound-model-runtime"
+  ]
+}

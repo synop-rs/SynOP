@@ -1,0 +1,87 @@
+{
+  "slug": "param-group",
+  "category": "autograd-optim",
+  "order": 4,
+  "group_en": "1. Autograd Engine & Tape Lifecycle",
+  "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
+  "name": "ParamGroup",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim param_groups dict",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Per-parameter-group override pairing parameter slice indices (`param_indices`) with dedicated `lr` and `weight_decay` values.",
+    "ko": "파라미터 슬라이스 인덱스 목록(`param_indices`)에 개별 `lr` 및 `weight_decay`를 매핑하는 파라미터 그룹 설정 구조체입니다."
+  },
+  "why": {
+    "en": "Transformer training typically applies weight decay to 2D linear matrices while keeping `weight_decay = 0.0` on norms and biases. `ParamGroup` expresses this cleanly without splitting optimizer instances.",
+    "ko": "트랜스포머 학습에서는 2D 행렬 가중치에는 weight decay를 적용하고 정규화·편향 파라미터에는 `0.0`을 쓰는 것이 표준입니다. `ParamGroup`은 옵티마이저를 쪼개지 않고 이를 표현합니다."
+  },
+  "signature": "pub struct ParamGroup { pub param_indices: Vec<usize>, pub lr: f32, pub weight_decay: f32 }",
+  "params": [
+    {
+      "name": "param_indices",
+      "type": "Vec<usize>",
+      "default": "required",
+      "desc_en": "Zero-based indices into the `params` slice passed to the optimizer.",
+      "desc_ko": "옵티마이저에 전달된 `params` 슬라이스의 0-기반 인덱스 목록입니다."
+    },
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "Learning rate override for parameters in this group.",
+      "desc_ko": "이 그룹 파라미터에 적용할 학습률입니다."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "Weight decay override for parameters in this group.",
+      "desc_ko": "이 그룹 파라미터에 적용할 가중치 감쇠 계수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ParamGroup",
+    "desc_en": "Passed to `AdamW::new_ex`, `Adam::with_param_groups`, or `Sgd::with_param_groups`.",
+    "desc_ko": "`AdamW::new_ex`, `Adam::with_param_groups`, `Sgd::with_param_groups`에 전달됩니다."
+  },
+  "errors": [
+    {
+      "code": "Fallback to defaults",
+      "when_en": "Any parameter index not listed in any `ParamGroup` falls back to the optimizer config's default `(lr, weight_decay)`. If an index appears in multiple groups, the first matching group wins.",
+      "when_ko": "어떤 `ParamGroup`에도 포함되지 않은 인덱스는 옵티마이저 기본 `(lr, weight_decay)`를 사용하며, 중복 등록된 경우 먼저 매칭된 그룹이 적용됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Helper `resolve_param_lr_wd` scans `groups` linearly on each parameter index. `AdamW::set_group_lr(group_idx, lr)` updates a specific group's LR in place for cosine/warmup schedules. Note that only `AdamW`, `Adam`, and `Sgd` currently store `param_groups` in `synop_autograd::optim`.",
+    "ko": "내부 `resolve_param_lr_wd`가 파라미터 인덱스마다 `groups`를 순회해 `(lr, wd)`를 결정합니다. `AdamW::set_group_lr(group_idx, lr)`로 특정 그룹의 학습률을 갱신할 수 있습니다. 현재 `synop_autograd::optim`에서 `param_groups`를 지원하는 옵티마이저는 `AdamW`, `Adam`, `Sgd`입니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let groups = vec![ParamGroup { param_indices: vec![0, 2], lr: 3e-4, weight_decay: 0.01 }];\nlet opt = AdamW::new_ex(ctx, &params, cfg, false, groups)?;",
+    "py": "g = synop.autograd.ParamGroup([0, 2], lr=3e-4, weight_decay=0.01)",
+    "ts": "const g = new ParamGroup([0, 2], 3e-4, 0.01);\nconst opt = AdamW.withParamGroups(params, [g]);",
+    "cpp": "auto g = synop::autograd::ParamGroup::create(indices, 3e-4f, 0.01f).value();"
+  },
+  "examples": {
+    "rs": "use std::sync::Arc;\nuse synop_autograd::{AdamW, AdamWConfig, ParamGroup};\n\nlet groups = vec![\n    ParamGroup { param_indices: vec![0], lr: 3e-4, weight_decay: 0.01 },\n    ParamGroup { param_indices: vec![1], lr: 3e-4, weight_decay: 0.0 },\n];\nlet mut opt = AdamW::new_ex(Arc::clone(&ctx), &[&w, &norm_w], AdamWConfig::default(), false, groups)?;\nopt.set_group_lr(0, 1.5e-4);",
+    "ts": "import { AdamW, ParamGroup } from \"synop\";\nconst decay = new ParamGroup([0], 3e-4, 0.01);\nconst noDecay = new ParamGroup([1], 3e-4, 0.0);\nconst opt = AdamW.withParamGroups([w, normW], [decay, noDecay]);\nopt.setGroupLr(0, 1.5e-4);"
+  },
+  "compare": {
+    "bad_title_en": "Decaying norm weights and biases globally",
+    "bad_title_ko": "정규화 가중치와 편향까지 일괄 weight decay 적용",
+    "good_title_en": "Explicit ParamGroup split between matrices and norms/biases",
+    "good_title_ko": "행렬 가중치와 정규화/편향을 ParamGroup으로 분리",
+    "bad_code": "AdamW::new(ctx, &[&w, &norm_w], AdamWConfig { weight_decay: 0.01, ..default() })",
+    "good_code": "ParamGroup { param_indices: vec![1], lr: 3e-4, weight_decay: 0.0 } // norm/bias"
+  },
+  "related": [
+    "opt-adamw",
+    "opt-adam",
+    "opt-sgd",
+    "lr-schedulers"
+  ]
+}

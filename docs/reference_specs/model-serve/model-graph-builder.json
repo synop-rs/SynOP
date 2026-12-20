@@ -1,0 +1,97 @@
+{
+  "slug": "model-graph-builder",
+  "category": "model-serve",
+  "order": 4,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "ModelGraphBuilder",
+  "kind": "struct",
+  "module": "synop_model::topology",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "nn.ModuleDict / custom DAG container",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Builder that registers typed `NetRole` subnets, directed port edges, weight-tying alias groups, and FP32 coordinate pins, then freezes them into an acyclic `NetRegistry` and `ModelInstance`.",
+    "ko": "타입화된 `NetRole` 서브넷, 방향성 포트 간선, 가중치 공유 에일리어스 그룹, FP32 좌표 핀을 등록해 비순환 `NetRegistry` 및 `ModelInstance`로 동결하는 빌더입니다."
+  },
+  "why": {
+    "en": "Multi-network models (VLM, MoE, VLA, actor-critic, draft+target speculative pairs) need verified DAG execution order and canonical `ParamPathId` indexing. Freezing topology up front eliminates cycle bugs and string-key lookups on the hot path.",
+    "ko": "VLM·MoE·VLA·드래프트+타겟 등 다중 네트워크 모델은 검증된 DAG 실행 순서와 정규 `ParamPathId` 인덱싱이 필요합니다. 토폴로지를 사전에 동결해 순환 오류와 핫패스 문자열 조회를 제거합니다."
+  },
+  "signature": "pub struct ModelGraphBuilder { /* config: ModelConfig, subnets: BTreeMap<NetRole, ...>, edges: Vec<TopologyEdge>, port_bindings: Vec<PortEdgeBinding>, fp32_coord_paths: BTreeSet<String> */ }",
+  "params": [
+    {
+      "name": "role",
+      "type": "NetRole",
+      "default": "required",
+      "desc_en": "Unique 2-byte subnet role identifier (e.g., `backbone`, `vision_encoder`, `projector`, `draft`).",
+      "desc_ko": "고유한 2바이트 서브넷 역할 식별자입니다(예: `backbone`, `vision_encoder`, `projector`, `draft`)."
+    },
+    {
+      "name": "src_port / dst_port",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Named port endpoints connected by `connect_ports` across subnets.",
+      "desc_ko": "`connect_ports`로 서브넷 간 연결할 입출력 포트 이름입니다."
+    },
+    {
+      "name": "canonical_path",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Parameter path pinned to FP32 via `pin_fp32_coord_path` (GATE-07).",
+      "desc_ko": "`pin_fp32_coord_path`로 FP32에 고정할 파라미터 경로입니다 (GATE-07)."
+    }
+  ],
+  "returns": {
+    "type": "ModelResult<ModelInstance>",
+    "desc_en": "Frozen `ModelInstance` carrying a topologically sorted `NetRegistry` and deterministic `topology_fingerprint: u64`.",
+    "desc_ko": "위상 정렬된 `NetRegistry`와 결정론적 `topology_fingerprint: u64`를 담은 동결 `ModelInstance`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::DuplicateNetRole",
+      "when_en": "The same `NetRole` is registered twice on one builder.",
+      "when_ko": "동일한 `NetRole`을 한 빌더에 두 번 등록했을 때 발생합니다."
+    },
+    {
+      "code": "ModelError::TopologyCycle",
+      "when_en": "Kahn topological sort detects a cycle among registered subnet edges.",
+      "when_ko": "Kahn 위상 정렬이 서브넷 간선에서 순환을 감지했을 때 발생합니다."
+    },
+    {
+      "code": "ModelError::AliasGroupMismatch",
+      "when_en": "Tied parameter paths have mismatched shapes or dtypes.",
+      "when_ko": "공유(tie) 지정된 파라미터 경로들의 형상 또는 dtype이 불일치할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Runs Kahn topological sorting on `edges` to lock `topo_order: Box<[NetRole]>`, assigns dense 4-byte `ParamPathId` values in `PathRegistry`, and hashes the complete graph into `topology_fingerprint`. `ModelConfig` is compile-time asserted to 64 bytes, `NetRole` to 2 bytes, `ParamPathId` and `AliasGroupId` to 4 bytes.",
+    "ko": "Kahn 위상 정렬로 `topo_order: Box<[NetRole]>`를 확정하고 `PathRegistry`에 밀집 4바이트 `ParamPathId`를 배정하며 전체 그래프를 `topology_fingerprint`로 해시합니다. `ModelConfig`는 64바이트, `NetRole`은 2바이트, `ParamPathId`·`AliasGroupId`는 4바이트로 컴파일 타임 검증됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let instance = builder.build()?;",
+    "py": "b = synop.model.ModelGraphBuilder(model_id=\"demo\", hidden_size=64); b.add_linear_subnet(\"backbone\", 64, 64, seed=1); info = b.build_summary()",
+    "ts": "const b = new ModelGraphBuilder({ modelId: \"demo\", hiddenSize: 64 }); b.addLinearSubnet(\"backbone\", 64, 64, 1n); const info = b.buildSummary();"
+  },
+  "examples": {
+    "rs": "use synop_model::{ModelGraphBuilder, ModelConfig, NetRole};\n// Register subnets, edges, ties, and FP32 coord pins\nlet mut b = ModelGraphBuilder::new(cfg, device);\nb.pin_fp32_coord_path(\"splat.xyz\")?;\nlet instance = b.build()?;",
+    "py": "import synop\nb = synop.model.ModelGraphBuilder(model_id=\"m1\", hidden_size=32)\nb.add_linear_subnet(\"backbone\", 32, 32, seed=42)\nb.pin_fp32_coord_path(\"geometry.xyz\")\nprint(b.build_summary())",
+    "ts": "import { ModelGraphBuilder } from \"synop\";\nconst b = new ModelGraphBuilder({ modelId: \"m1\", hiddenSize: 32 });\nb.addLinearSubnet(\"backbone\", 32, 32, 42n);\nb.pinFp32CoordPath(\"geometry.xyz\");\nconsole.log(b.buildSummary());"
+  },
+  "compare": {
+    "bad_title_en": "Implicit Python forward() control flow hides cycles and dangling ties",
+    "bad_title_ko": "암묵적 Python forward() 제어 흐름은 순환과 잘못된 가중치 공유를 숨깁니다",
+    "good_title_en": "Build-time Kahn topological sort and alias verification freeze a safe DAG",
+    "good_title_ko": "빌드 시점 Kahn 위상 정렬과 에일리어스 검증이 안전한 DAG를 동결합니다",
+    "bad_code": "# Cycle or shape mismatch only fails at runtime on a specific branch\nclass BadNet(nn.Module): ...",
+    "good_code": "b = synop.model.ModelGraphBuilder(model_id=\"m1\", hidden_size=32)\nb.add_linear_subnet(\"backbone\", 32, 32, seed=42)\nsummary = b.build_summary()"
+  },
+  "related": [
+    "architecture-registry",
+    "built-architecture",
+    "precision-map",
+    "weight-bank"
+  ]
+}

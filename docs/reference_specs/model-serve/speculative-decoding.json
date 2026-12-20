@@ -1,0 +1,87 @@
+{
+  "slug": "speculative-decoding",
+  "category": "model-serve",
+  "order": 25,
+  "group_en": "3. Sampling, Speculative Decoding & Tokenization",
+  "group_ko": "3. 샘플링 · 투기적 디코딩 · 토크나이저",
+  "name": "SpeculativeDecodeCoordinator",
+  "kind": "struct",
+  "module": "synop_serve::exec::spec_and_lora",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "vLLM speculative_model / EAGLE / MTP decoding",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Coordinates draft generation (`SpecDraftStrategy`), single batched target verification (`[k + 1, vocab]`), `Philox4x32` rejection sampling, atomic KV page rewind (`KvRewindReceipt`), and dual SSM/SNN CoW state rollback.",
+    "ko": "드래프트 생성(`SpecDraftStrategy`), 단일 배치 타겟 검증(`[k + 1, vocab]`), `Philox4x32` 거절 샘플링, 원자적 KV 페이지 되감기(`KvRewindReceipt`), SSM/SNN CoW 상태 롤백을 조율하는 코디네이터입니다."
+  },
+  "why": {
+    "en": "Autoregressive decode is memory-bandwidth bound at 1 token per forward pass. Proposing `k` draft tokens and verifying all `k + 1` positions in one target forward multiplies effective decode throughput while maintaining the exact target token distribution.",
+    "ko": "자기회귀 디코딩은 순전파당 1토큰으로 메모리 대역폭에 묶여 있습니다. `k`개 드래프트 토큰을 제안하고 1회 타겟 순전파로 `k + 1` 위치를 검증하면 목표 분포를 정확히 보존하면서 처리량을 크게 높일 수 있습니다."
+  },
+  "signature": "pub struct SpeculativeDecodeCoordinator { /* strategy: SpecDraftStrategy, target_role: NetRole, model: Arc<dyn ModelExecutor>, kv_manager: Arc<KvCacheManager>, state_pool: Option<Arc<PagedStatePool>>, sampler: Arc<StatelessTokenSampler>, max_batch_candidates: usize */ }",
+  "params": [
+    {
+      "name": "candidate",
+      "type": "&SpecTreeCandidate",
+      "default": "required",
+      "desc_en": "Draft chain/tree with `token_ids`, `draft_probs`, `parent_indices`, `kv_len_before_draft`, and optional `StateSnapshotToken`.",
+      "desc_ko": "`token_ids`, `draft_probs`, `parent_indices`, `kv_len_before_draft`, 선택적 `StateSnapshotToken`을 담은 드래프트 후보입니다."
+    },
+    {
+      "name": "target_inputs",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Batched input tensor `[k + 1, d_in]` producing target logits `[k + 1, vocab]`.",
+      "desc_ko": "타겟 로짓 `[k + 1, vocab]`을 산출할 배치 입력 텐서 `[k + 1, d_in]`입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<SpecVerifyOutcome>",
+    "desc_en": "Contains `accepted_tokens`, optional `bonus_token`, `proposed_count`, `accepted_count`, `rejected_count`, `kv_rewind_receipt`, and `state_rolled_back`.",
+    "desc_ko": "`accepted_tokens`, 선택적 `bonus_token`, `proposed_count`, `accepted_count`, `rejected_count`, `kv_rewind_receipt`, `state_rolled_back`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::SpeculativeFailed",
+      "when_en": "`target_logits` has fewer than `k + 1` rows or draft candidate arrays have mismatched lengths.",
+      "when_ko": "`target_logits` 행 수가 `k + 1` 미만이나 드래프트 배열 길이가 불일치할 때 발생합니다."
+    },
+    {
+      "code": "ServeError::PagePinnedByDma",
+      "when_en": "KV rewind cannot release tail pages that are still pinned by an active DMA transfer.",
+      "when_ko": "활성 DMA 전송으로 핀 고정된 테일 페이지를 되감을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "On any rejection (`rejected_count > 0`), the coordinator executes two atomic rollbacks: (1) `kv_manager.rewind_sequence_pages(seq_id, rewind_target)` yielding a 32-byte `KvRewindReceipt`, and (2) `state_pool.rollback_to_snapshot(snap)` for hybrid SSM/SNN models. `FrontierSpeculativeBridge` plugs external MTP/EAGLE drafters and adaptive verification-length schedulers straight into this coordinator.",
+    "ko": "하나라도 거절되면(`rejected_count > 0`) (1) `kv_manager.rewind_sequence_pages`로 32바이트 `KvRewindReceipt` 기반 KV 되감기와 (2) 하이브리드 SSM/SNN용 `state_pool.rollback_to_snapshot`을 원자적으로 수행합니다. `FrontierSpeculativeBridge`로 MTP/EAGLE 드래프터도 연결할 수 있습니다."
+  },
+  "formula": "\\text{new\\_kv\\_len} = \\text{kv\\_len\\_before\\_draft} + |\\text{accepted}| + \\mathbf{1}_{\\text{bonus}}",
+  "diagram": "",
+  "calls": {
+    "rs": "let outcome = spec_coord.verify_and_commit_candidate(&ctx, &cand, &target_in, step, gen_len, &params, &stop_eval, None)?;",
+    "py": "spec = synop.serve.SpeculativeDecodeCoordinator(rt, kv_mgr, sampler, max_draft_tokens=4)",
+    "ts": "const spec = new SpeculativeDecodeCoordinator(rt, kvMgr, sampler, { maxDraftTokens: 4 });",
+    "cpp": "auto spec = synop::serve::SpeculativeDecodeCoordinator(bundle, 4);"
+  },
+  "examples": {
+    "rs": "let cand = spec.propose_draft_chain(&ctx, req_id, seq_id, &h0, kv_len, 4, &params)?;\nlet out = spec.verify_and_commit_candidate(&ctx, &cand, &target_in, 0, 0, &params, &stop_eval, None)?;\nprintln!(\"committed={} ratio={:.2}\", out.total_committed_tokens(), out.acceptance_ratio());",
+    "py": "import synop\nspec = synop.serve.SpeculativeDecodeCoordinator(rt, kv_mgr, sampler, max_draft_tokens=4, state_pool=state_pool, telemetry=tel)\nmtp = synop.serve.FrontierSpeculativeBridge.new_mtp(128, 1024, num_depths=2, verify_len=4)\nprint(spec.ready, mtp.strategy_descriptor)",
+    "ts": "import { SpeculativeDecodeCoordinator, FrontierSpeculativeBridge } from \"synop\";\nconst spec = new SpeculativeDecodeCoordinator(rt, kvMgr, sampler, { maxDraftTokens: 4 });\nconst mtp = FrontierSpeculativeBridge.newMtp(128, 1024, { numDepths: 2, verifyLen: 4 });\nconsole.log(spec.ready, mtp.strategyDescriptor);"
+  },
+  "compare": {
+    "bad_title_en": "Rewinding only KV pages corrupts recurrent SSM/SNN state after rejection",
+    "bad_title_ko": "KV 페이지만 되감으면 거절 이후 SSM/SNN 순환 상태가 오염됩니다",
+    "good_title_en": "SpeculativeDecodeCoordinator commits dual KV + CoW state rollback atomically",
+    "good_title_ko": "SpeculativeDecodeCoordinator가 KV와 CoW 상태를 함께 원자적으로 롤백합니다",
+    "bad_code": "# KV truncated, but Mamba/SNN hidden state kept rejected draft updates",
+    "good_code": "outcome = spec.verify_and_commit_candidate(...) // KvRewindReceipt + rollback_to_snapshot"
+  },
+  "related": [
+    "token-rejection-verify",
+    "paged-kv-pool",
+    "state-bank",
+    "stateless-token-sampler",
+    "serving-metrics"
+  ]
+}

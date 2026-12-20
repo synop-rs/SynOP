@@ -1,0 +1,71 @@
+{
+  "slug": "ddp-wrapper",
+  "category": "graph-dist-io",
+  "order": 6,
+  "group_en": "2. Distributed Mesh, DTensor & FSDP (synop-dist)",
+  "group_ko": "2. 분산 메시 · DTensor · FSDP (synop-dist)",
+  "name": "DdpGroup",
+  "kind": "struct",
+  "module": "synop_dist::ddp",
+  "safety": "Replicated Weights + AllReduce(Avg)",
+  "pytorch_equiv": "torch.nn.parallel.DistributedDataParallel",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Legacy 1D Distributed Data Parallel coordinator wrapping a CollectiveBackend to broadcast initial parameters and average per-rank gradients in place.",
+    "ko": "CollectiveBackend 위에서 초기 파라미터 브로드캐스트와 랭크 간 그래디언트 평균화(AllReduce(Avg))를 수행하는 1D 분산 데이터 병렬(DDP) 래퍼입니다."
+  },
+  "why": {
+    "en": "When full model weights fit comfortably inside a single GPU's VRAM, DDP gives minimal communication overhead (one AllReduce per gradient) with exact replica consistency from step 0.",
+    "ko": "전체 모델 가중치가 단일 GPU VRAM에 여유롭게 들어갈 때 DDP는 스텝 0부터 모든 복제본을 일치시키고 그래디언트당 단일 AllReduce만으로 최소 통신 오버헤드를 달성합니다."
+  },
+  "signature": "pub struct DdpGroup { ctxs: Vec<Arc<ComputeContext>>, backend: Arc<dyn CollectiveBackend> }",
+  "params": [
+    {
+      "name": "ctxs",
+      "type": "Vec<Arc<ComputeContext>>",
+      "default": "required",
+      "desc_en": "One ComputeContext per replica rank.",
+      "desc_ko": "복제 랭크당 하나의 ComputeContext입니다."
+    },
+    {
+      "name": "backend",
+      "type": "Arc<dyn CollectiveBackend>",
+      "default": "required",
+      "desc_en": "Collective backend whose world_size() must equal ctxs.len().",
+      "desc_ko": "world_size()가 ctxs.len()과 일치해야 하는 집합 통신 백엔드입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DdpGroup>",
+    "desc_en": "Group handle exposing broadcast_parameters(replicas, root) and sync_gradients(grad_replicas).",
+    "desc_ko": "broadcast_parameters(replicas, root)와 sync_gradients(grad_replicas)를 제공하는 그룹 핸들입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "ctxs.len() != backend.world_size(), or replicas/grad_replicas length differs from world_size().",
+      "when_ko": "ctxs 길이와 backend.world_size()가 다르거나 replicas/grad_replicas 길이가 world_size()와 다를 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "broadcast_parameters iterates over parameter index p and invokes backend.broadcast(&self.ctxs, &mut per_rank, root). sync_gradients invokes backend.all_reduce(&self.ctxs, &mut per_rank, ReduceOp::Avg) in place for each parameter.",
+    "ko": "broadcast_parameters는 파라미터 인덱스 p마다 backend.broadcast(&self.ctxs, &mut per_rank, root)를 호출합니다. sync_gradients는 각 파라미터에 대해 backend.all_reduce(&self.ctxs, &mut per_rank, ReduceOp::Avg)를 제자리 실행합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "ddp.broadcast_parameters(&mut replicas, 0)?;\nddp.sync_gradients(&mut grads)?;",
+    "py": "ddp = synop.dist.DdpGroup(world_size=2)",
+    "ts": "const ddp = new DdpGroup(2);"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\nuse synop_dist::{DdpGroup, InProcessCollectiveBackend};\n\nlet ctxs = vec![ComputeContext::cpu(2)?, ComputeContext::cpu(2)?];\nlet backend = InProcessCollectiveBackend::new(2);\nlet ddp = DdpGroup::new(ctxs, backend)?;\nassert_eq!(ddp.world_size(), 2);",
+    "py": "import synop\nimport synop.dist as dist\n\nddp = dist.DdpGroup(2)\navg = ddp.sync_gradients([synop.Tensor.ones([2]), synop.Tensor.full([2], 3.0)])\nprint(avg[0].tolist())"
+  },
+  "compare": {},
+  "related": [
+    "collective-backend",
+    "fsdp-zero3",
+    "device-mesh"
+  ]
+}

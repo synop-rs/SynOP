@@ -1,0 +1,87 @@
+{
+  "slug": "optimizer-state-dict",
+  "category": "autograd-optim",
+  "order": 5,
+  "group_en": "1. Autograd Engine & Tape Lifecycle",
+  "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
+  "name": "OptimizerStateDict",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim.Optimizer.state_dict / load_state_dict",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Host-resident snapshot struct (`optimizer_type`, `step_count`, `tensors`) used for checkpointing and restoring optimizer moments via the `Optimizer` trait.",
+    "ko": "`Optimizer` 트레이트의 `state_dict` / `load_state_dict`로 체크포인팅·복원을 수행하는 호스트 상주 스냅샷 구조체(`optimizer_type`, `step_count`, `tensors`)입니다."
+  },
+  "why": {
+    "en": "Resuming adaptive training without restoring step counts and moment buffers causes loss spikes. `OptimizerStateDict` copies device moment tensors to host `Vec<f32>` entries keyed by `p{i}.<name>` for portable serialization.",
+    "ko": "스텝 카운터와 모멘트 버퍼를 복원하지 않고 재개하면 학습 손실이 급등합니다. `OptimizerStateDict`는 디바이스 모멘트 텐서를 `p{i}.<name>` 키의 호스트 `Vec<f32>`로 스냅샷합니다."
+  },
+  "signature": "pub struct OptimizerStateDict {\n    pub optimizer_type: String,\n    pub step_count: u32,\n    pub tensors: HashMap<String, (Vec<i64>, Vec<f32>)>,\n}",
+  "params": [
+    {
+      "name": "optimizer_type",
+      "type": "String",
+      "default": "required",
+      "desc_en": "Optimizer tag name (e.g., `\"AdamW\"`, `\"Adam\"`, `\"Sgd\"`).",
+      "desc_ko": "옵티마이저 식별 문자열입니다(예: `\"AdamW\"`, `\"Adam\"`, `\"Sgd\"`)."
+    },
+    {
+      "name": "step_count",
+      "type": "u32",
+      "default": "0",
+      "desc_en": "Completed optimizer step counter used for bias correction.",
+      "desc_ko": "편향 보정에 사용되는 완료 스텝 수입니다."
+    },
+    {
+      "name": "tensors",
+      "type": "HashMap<String, (Vec<i64>, Vec<f32>)>",
+      "default": "HashMap::new()",
+      "desc_en": "Mapping from state key (e.g., `p0.m`, `p0.v`, `p0.vel`) to `(shape, f32_values)`.",
+      "desc_ko": "상태 키(예: `p0.m`, `p0.v`, `p0.vel`)에서 `(shape, f32_values)`로의 매핑입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<OptimizerStateDict> / ComputeResult<()>",
+    "desc_en": "`state_dict()` returns the snapshot; `load_state_dict(&state)` restores matching keys onto the optimizer's device context.",
+    "desc_ko": "`state_dict()`는 스냅샷을 반환하며 `load_state_dict(&state)`는 일치하는 키를 옵티마이저 디바이스로 복원합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Stored tensor length does not match its shape when calling `DenseTensor::from_f32_slice` during `load_state_dict`.",
+      "when_ko": "`load_state_dict` 복원 중 저장된 텐서의 데이터 길이와 형상이 맞지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Current persistence coverage in `crates/synop-autograd/src/optim.rs`: `AdamW` saves `p{i}.m`, `p{i}.v`, and `p{i}.v_max` (when `amsgrad = true`). `Adam` saves `p{i}.m` and `p{i}.v` (not `v_max`). `Sgd` saves `p{i}.vel`. `Rmsprop` saves `p{i}.v` (not `buf`/`g_avg`). `Adagrad` saves `p{i}.ss`. `Adadelta`, `NAdam`, `RAdam`, `Lion`, and `Adafactor` currently persist only `optimizer_type` and `step_count` with an empty `tensors` map. `Muon` and `Lbfgs` do not implement `Optimizer`.",
+    "ko": "`crates/synop-autograd/src/optim.rs`의 현재 저장 범위는 다음과 같습니다. `AdamW`는 `p{i}.m`, `p{i}.v`, 및 AMSGrad 활성 시 `p{i}.v_max`를 저장합니다. `Adam`은 `p{i}.m`/`p{i}.v`(`v_max` 제외), `Sgd`는 `p{i}.vel`, `Rmsprop`은 `p{i}.v`(`buf`/`g_avg` 제외), `Adagrad`는 `p{i}.ss`를 저장합니다. `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`는 현재 `optimizer_type`과 `step_count`만 저장하고 `tensors`는 비워 둡니다. `Muon`과 `Lbfgs`는 `Optimizer` 트레이트를 구현하지 않습니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let sd = opt.state_dict()?;\nopt.load_state_dict(&sd)?;",
+    "py": "sd = opt.state_dict()\nopt.load_state_dict(sd)",
+    "ts": "const sd = opt.stateDict();\nopt.loadStateDict(sd);",
+    "cpp": "auto sd = synop::autograd::OptimizerStateDict::create(\"AdamW\", 0).value();"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{AdamW, AdamWConfig, Optimizer};\n\nlet sd = opt.state_dict()?;\nassert_eq!(sd.optimizer_type, \"AdamW\");\nlet mut opt2 = AdamW::new(ctx, &[&w], AdamWConfig::default())?;\nopt2.load_state_dict(&sd)?;",
+    "ts": "const sd = opt.stateDict();\nconsole.log(sd.optimizerType, sd.stepCount, sd.tensorKeys());\nopt2.loadStateDict(sd);"
+  },
+  "compare": {
+    "bad_title_en": "Assuming every optimizer persists all auxiliary buffers",
+    "bad_title_ko": "모든 옵티마이저가 모든 보조 버퍼를 저장한다고 가정",
+    "good_title_en": "Checking optimizer_type and tensor keys explicitly",
+    "good_title_ko": "optimizer_type과 저장된 텐서 키를 명시적으로 확인",
+    "bad_code": "// Wrongly assumes Lion or Rmsprop(centered=true) saves all moments\nlet sd = opt.state_dict()?;",
+    "good_code": "let sd = opt.state_dict()?;\n// Verify keys (e.g. AdamW includes p0.m, p0.v, optional p0.v_max)\nassert!(sd.tensors.contains_key(\"p0.m\"));"
+  },
+  "related": [
+    "opt-adamw",
+    "opt-adam",
+    "opt-sgd",
+    "param-group"
+  ]
+}

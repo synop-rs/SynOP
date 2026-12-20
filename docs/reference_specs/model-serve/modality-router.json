@@ -1,0 +1,92 @@
+{
+  "slug": "modality-router",
+  "category": "model-serve",
+  "order": 10,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "ModalityRouter",
+  "kind": "struct",
+  "module": "synop_model::modality",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "Multimodal processor + encoder-projector dispatcher",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Dispatches heterogeneous inputs across 13 built-in `ModalityKind` variants (plus open `Custom(u16)`) through `ModalityCodecRegistry` and `EncoderProjectorBridge` subnets into a unified `EncodedModalityBatch`.",
+    "ko": "13종 내장 `ModalityKind`(및 개방형 `Custom(u16)`) 입력을 `ModalityCodecRegistry`와 `EncoderProjectorBridge` 서브넷으로 라우팅해 통합 `EncodedModalityBatch`로 변환하는 라우터입니다."
+  },
+  "why": {
+    "en": "Multimodal VLMs, audio LLMs, 3D models, PDE solvers, and physical VLA policies combine tensors with distinct codecs and precision constraints. `ModalityRouter` validates codecs, bridges, and GATE-07 FP32 coordinate requirements before hitting the backbone.",
+    "ko": "VLM·오디오 LLM·3D·PDE·물리 VLA 모델은 서로 다른 코덱과 정밀도 제약을 갖는 텐서를 결합합니다. `ModalityRouter`는 백본 진입 전 코덱, 브리지, GATE-07 FP32 좌표 제약을 한곳에서 검증합니다."
+  },
+  "signature": "pub struct ModalityRouter { /* instance: Arc<ModelInstance>, codecs: Arc<ModalityCodecRegistry>, bridges: Box<[EncoderProjectorBridge]>, default_backbone_role: NetRole */ }",
+  "params": [
+    {
+      "name": "instance",
+      "type": "Arc<ModelInstance>",
+      "default": "required",
+      "desc_en": "Frozen topology instance owning the encoder, projector, and backbone `NetRole`s.",
+      "desc_ko": "인코더·프로젝터·백본 `NetRole`을 소유한 동결 토폴로지 인스턴스입니다."
+    },
+    {
+      "name": "codecs",
+      "type": "Arc<ModalityCodecRegistry>",
+      "default": "required",
+      "desc_en": "Registry mapping `ModalityKind` / `ModalityId` to `ModalityInputCodec` and `ModalityOutputCodec`.",
+      "desc_ko": "`ModalityKind`/`ModalityId`를 입출력 코덱에 매핑하는 레지스트리입니다."
+    },
+    {
+      "name": "bridges",
+      "type": "Vec<EncoderProjectorBridge>",
+      "default": "required",
+      "desc_en": "Validated bridges specifying `encoder_role`, optional `projector_role`, `target_role`, and `requires_fp32_coords`.",
+      "desc_ko": "`encoder_role`, 선택적 `projector_role`, `target_role`, `requires_fp32_coords`를 정의한 검증 완료 브리지 목록입니다."
+    }
+  ],
+  "returns": {
+    "type": "ModelResult<EncodedModalityBatch>",
+    "desc_en": "Projected embeddings accompanied by 48-byte `ModalitySpanHeader` records with RFC 7693 BLAKE2b-256 `ModalityHash` digests.",
+    "desc_ko": "RFC 7693 BLAKE2b-256 `ModalityHash`가 포함된 48바이트 `ModalitySpanHeader`와 투영된 임베딩 배치를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::MissingModalityCodec",
+      "when_en": "No codec is registered for the payload's `ModalityKind` byte.",
+      "when_ko": "페이로드의 `ModalityKind`에 등록된 코덱이 없을 때 발생합니다."
+    },
+    {
+      "code": "ModelError::MissingModalityBridge",
+      "when_en": "No `EncoderProjectorBridge` routes the requested modality.",
+      "when_ko": "요청 모달리티를 처리할 `EncoderProjectorBridge`가 없을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`ModalityKind` covers `TextToken`, `VisionPatchVideo`, `AudioSpectral`, `PointCloudVoxel3d`, `MolecularGraphE3`, `SpikeAerStream`, `Proprioception`, `ActionChunk`, `TactileForce`, `DepthRgbd`, `CameraPoseSe3`, `GaussianSplat3d`, `SpatialFieldPde`, and `Custom = 255`. `ActionSafetyBounds` clamps physical robot action chunks with optional delta limits. `encode_and_project_with_overlay` applies active LoRA overlays cleanly to encoder/projector subnets.",
+    "ko": "`ModalityKind`는 `TextToken`, `VisionPatchVideo`, `AudioSpectral`, `PointCloudVoxel3d`, `MolecularGraphE3`, `SpikeAerStream`, `Proprioception`, `ActionChunk`, `TactileForce`, `DepthRgbd`, `CameraPoseSe3`, `GaussianSplat3d`, `SpatialFieldPde`, `Custom = 255`를 포괄합니다. `ActionSafetyBounds`는 물리 제어 액션 청크의 범위 및 변화량을 제한합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let batch = router.encode_and_project(&ctx, &payloads)?;",
+    "py": "reg = synop.model.ModalityCodecRegistry(); reg.register_dense_f32_input(1, \"vision_patch_video\", 128)",
+    "ts": "const reg = new ModalityCodecRegistry(); reg.registerDenseF32Input(1, \"vision_patch_video\", 128);"
+  },
+  "examples": {
+    "rs": "let router = ModalityRouter::new(instance.clone(), codecs, bridges, backbone_role)?;\nlet batch = router.encode_and_project(&ctx, &payloads)?;\nassert!(batch.has_non_text_modality());",
+    "py": "import synop\nreg = synop.model.ModalityCodecRegistry()\nreg.register_dense_f32_input(1, \"vision_patch_video\", 64)\nassert synop.model.modality_requires_fp32_coords(\"point_cloud_voxel_3d\")",
+    "ts": "import { ModalityCodecRegistry, modalityRequiresFp32Coords } from \"synop\";\nconst reg = new ModalityCodecRegistry();\nreg.registerDenseF32Input(1, \"vision_patch_video\", 64);\nconsole.log(modalityRequiresFp32Coords(\"point_cloud_voxel_3d\"));"
+  },
+  "compare": {
+    "bad_title_en": "Ad-hoc image/point-cloud concatenation skips coordinate precision & hashing",
+    "bad_title_ko": "임의의 이미지·포인트클라우드 연결은 좌표 정밀도와 해시 검증을 건너뜁니다",
+    "good_title_en": "ModalityRouter emits validated FP32-safe projections and BLAKE2b spans",
+    "good_title_ko": "ModalityRouter가 검증된 FP32 안전 투영과 BLAKE2b 스팬 헤더를 생성합니다",
+    "bad_code": "# Raw concat with no mm_hash causes wrong radix prefix cache hits\nx = torch.cat([text_emb, img_emb.half()], dim=1)",
+    "good_code": "batch = router.encode_and_project(&ctx, &payloads)? // attaches ModalityHash"
+  },
+  "related": [
+    "modality-span-header",
+    "bound-model-runtime",
+    "radix-prefix-cache",
+    "precision-map"
+  ]
+}

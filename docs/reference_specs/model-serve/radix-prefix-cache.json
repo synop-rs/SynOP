@@ -1,0 +1,94 @@
+{
+  "slug": "radix-prefix-cache",
+  "category": "model-serve",
+  "order": 16,
+  "group_en": "2. Serving Engine, Batching & KV Cache (synop-serve)",
+  "group_ko": "2. 서빙 엔진 · 배칭 · KV 캐시 (synop-serve)",
+  "name": "PrefixRadixCache",
+  "kind": "struct",
+  "module": "synop_serve::core::prefix_radix",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "SGLang RadixAttention prefix cache",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Collision-proof prefix KV reuse tree indexed by a 4-tuple `RadixEdgeKey` (`page_tokens`, `adapter_slot_id`, 32-byte `ModalityHash`, `quant_fingerprint`), with OOM priority-8 eviction first and DMA-pin-safe `RadixEvictionGuard`.",
+    "ko": "4튜플 `RadixEdgeKey`(`page_tokens`, `adapter_slot_id`, 32바이트 `ModalityHash`, `quant_fingerprint`)로 격리된 충돌 방지 프리픽스 KV 재사용 트리입니다. OOM 우선순위 8 최우선 퇴거와 `RadixEvictionGuard`를 지원합니다."
+  },
+  "why": {
+    "en": "Shared system prompts, few-shot templates, and multi-turn histories dominate prefill FLOPs. Reusing KV pages across requests cuts TTFT drastically—but matching tokens alone would leak KV across different LoRA adapters, images, or KV quantization formats.",
+    "ko": "공통 시스템 프롬프트, 퓨샷 템플릿, 멀티턴 이력은 프리필 연산의 대부분을 차지합니다. KV 재사용은 TTFT를 크게 낮추지만, 토큰 ID만으로 매칭하면 다른 LoRA 어댑터·이미지·KV 양자화 포맷 간 데이터가 섞이는 치명적 오류가 생깁니다."
+  },
+  "signature": "pub struct PrefixRadixCache { /* pool: Arc<PagedKvPool>, page_size_tokens: u32, quant_fingerprint: u32, max_cached_pages: u32, tree: RwLock<RadixTreeInner> */ }",
+  "params": [
+    {
+      "name": "prompt_tokens",
+      "type": "&[u32]",
+      "default": "required",
+      "desc_en": "Prompt token IDs split into `page_size_tokens`-aligned pages.",
+      "desc_ko": "`page_size_tokens` 단위로 분할되는 프롬프트 토큰 ID 배열입니다."
+    },
+    {
+      "name": "adapter_slot_id",
+      "type": "u64",
+      "default": "0",
+      "desc_en": "Isolates cached KV entries per LoRA/DoRA/Steering adapter (`0` = base model).",
+      "desc_ko": "어댑터별 KV 캐시를 격리하는 슬롯 ID입니다 (`0` = 기본 모델)."
+    },
+    {
+      "name": "mm_hash",
+      "type": "ModalityHash",
+      "default": "ModalityHash::NONE",
+      "desc_en": "32-byte BLAKE2b-256 multimodal content digest preventing image/audio collisions.",
+      "desc_ko": "이미지·오디오 충돌을 방지하는 32바이트 BLAKE2b-256 모달리티 해시입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<PrefixMatchResult>",
+    "desc_en": "Returns `matched_node_id`, `matched_tokens`, `matched_pages`, `shared_leases`, `remaining_token_offset`, `recompute_saved_tokens`, and optional `RadixEvictionGuard`.",
+    "desc_ko": "`matched_node_id`, `matched_tokens`, `matched_pages`, `shared_leases`, `remaining_token_offset`, `recompute_saved_tokens`, 선택적 `RadixEvictionGuard`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::PrefixIsolationMismatch",
+      "when_en": "Empty `page_tokens` or isolation domain mismatch on edge lookup/insertion.",
+      "when_ko": "빈 `page_tokens` 또는 엣지 조회·삽입 시 격리 도메인 불일치에서 발생합니다."
+    },
+    {
+      "code": "ServeError::RadixNodeSealedByLease",
+      "when_en": "Attempted mutation/eviction targets a node sealed by an active `RadixEvictionGuard`.",
+      "when_ko": "활성 `RadixEvictionGuard`로 보호 중인 노드를 변경·퇴거하려 할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`RadixEdgeKey` computes an FNV-1a 64-bit precomputed hash over all 4 fields (`page_tokens`, `adapter_slot_id`, 32-byte `mm_hash`, `quant_fingerprint`) and verifies full field equality on hit. `PrefixCacheMetrics` is 64 bytes (`#[repr(C)]`) tracking lookups, hit/miss tokens, evictions, DMA-blocked evictions, and OOM reclaimed bytes. During memory pressure, `try_reclaim_oom_bytes` runs at OOM priority 8 before spilling or dropping active sequences.",
+    "ko": "`RadixEdgeKey`는 4개 필드 전체에 대해 64비트 FNV-1a 해시를 미리 계산하고 히트 시 전체 필드 일치를 검증합니다. `PrefixCacheMetrics`는 64바이트(`#[repr(C)]`)로 조회수, 히트/미스 토큰, 퇴거, DMA 차단 퇴거, OOM 회수 바이트를 추적합니다. 메모리 압박 시 OOM 우선순위 8로 가장 먼저 회수됩니다."
+  },
+  "formula": "k_{\\text{edge}} = (\\text{page\\_tokens},\\; \\text{adapter\\_slot\\_id},\\; H_{\\text{mm}}^{(32\\text{B})},\\; \\text{quant\\_fp}_{32})",
+  "diagram": "flowchart TD\n    A[\"Prompt tokens + adapter_slot_id + mm_hash + quant_fp\"] --> B[\"Slice into page_size_tokens chunks\"]\n    B --> C[\"Lookup 4-tuple RadixEdgeKey from root\"]\n    C --> D{\"Exact 4-tuple edge match?\"}\n    D -- \"Yes\" --> E[\"Append shared PagedBlockLease & advance cursor\"]\n    E --> F{\"More pages?\"}\n    F -- \"Yes\" --> C\n    F -- \"No\" --> G[\"Return PrefixMatchResult + RadixEvictionGuard\"]\n    D -- \"No\" --> H[\"Stop at matched_tokens; schedule prefill for suffix\"]\n    H --> G",
+  "calls": {
+    "rs": "let hit = prefix_cache.match_prefix_and_fork(tokens, adapter_slot, mm_hash, true)?;",
+    "py": "hit = prefix.match_prefix(tokens, adapter_slot_id=0, mm_hash=None)",
+    "ts": "const hit = prefix.matchPrefix(tokens, { adapterSlotId: 0 });",
+    "cpp": "auto hit = prefix.match_prefix(tokens, adapter_slot_id, mm_hash);"
+  },
+  "examples": {
+    "rs": "let hit = prefix_cache.match_prefix_and_fork(&prompt, 0, ModalityHash::NONE, true)?;\nprintln!(\"saved={} tokens hit_rate={:.2}\", hit.recompute_saved_tokens, prefix_cache.metrics_snapshot().token_hit_ratio());",
+    "py": "import synop\nprefix = synop.serve.PrefixRadixCache(pool, desc, max_cached_pages=64)\nprefix.insert_prompt_pages([10, 20, 30, 40] * 4, adapter_slot_id=0)\nprint(prefix.match_prefix([10, 20, 30, 40] * 4, adapter_slot_id=0), prefix.metrics())",
+    "ts": "import { PrefixRadixCache } from \"synop\";\nconst prefix = new PrefixRadixCache(pool, desc, 64);\nprefix.insertPromptPages(Array(16).fill(42), { adapterSlotId: 0 });\nconsole.log(prefix.matchPrefix(Array(16).fill(42), { adapterSlotId: 0 }));"
+  },
+  "compare": {
+    "bad_title_en": "Caching by raw token prefix leaks KV across LoRA tenants and images",
+    "bad_title_ko": "원시 토큰 접두사 캐싱은 LoRA 테넌트와 이미지 간 KV 오염을 일으킵니다",
+    "good_title_en": "4-tuple RadixEdgeKey isolates tokens, adapter slot, BLAKE2b media, and quant",
+    "good_title_ko": "4튜플 RadixEdgeKey가 토큰·어댑터·BLAKE2b 미디어·양자화 포맷을 완벽히 격리합니다",
+    "bad_code": "prefix_tree.lookup(prompt_tokens)  # collides on LoRA/image/FP8 mismatch",
+    "good_code": "prefix.match_prefix(prompt_tokens, adapter_slot_id=7, mm_hash=media_digest)"
+  },
+  "related": [
+    "paged-kv-pool",
+    "modality-span-header",
+    "adapter-bank",
+    "kv-cache-precision-spec",
+    "serving-engine"
+  ]
+}

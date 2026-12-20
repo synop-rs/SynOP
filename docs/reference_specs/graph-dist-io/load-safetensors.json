@@ -1,0 +1,90 @@
+{
+  "slug": "load-safetensors",
+  "category": "graph-dist-io",
+  "order": 1,
+  "group_en": "3. Zero-Pickle Checkpoint I/O (synop-io)",
+  "group_ko": "3. 제로 피클 체크포인트 I/O (synop-io)",
+  "name": "load_safetensors",
+  "kind": "fn",
+  "module": "synop_io::safetensors",
+  "safety": "Zero-Pickle + OS mmap Read-Only",
+  "pytorch_equiv": "safetensors.torch.load_file",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Opens a HuggingFace Safetensors v1 checkpoint via read-only OS mmap (MAP_PRIVATE | PROT_READ) and loads validated tensors directly onto ctx (CPU or CUDA GPU).",
+    "ko": "읽기 전용 OS mmap(MAP_PRIVATE | PROT_READ)으로 HuggingFace Safetensors v1 체크포인트를 열고 검증된 텐서를 ctx(CPU 또는 CUDA GPU)에 직접 적재합니다."
+  },
+  "why": {
+    "en": "Reading multi-gigabyte checkpoints into a temporary Vec<u8> doubles peak host RAM, while Python pickle deserialization permits arbitrary code execution. load_safetensors maps directly from the OS page cache with pure-Rust JSON header parsing.",
+    "ko": "수 GB 체크포인트를 임시 Vec<u8>로 읽으면 호스트 RAM 피크가 두 배로 뛰고, Python pickle 역직렬화는 임의 코드 실행 위험을 안고 있습니다. load_safetensors는 순수 Rust JSON 파서와 OS 페이지 캐시 매핑으로 이를 해결합니다."
+  },
+  "signature": "pub fn load_safetensors(path: impl AsRef<Path>, ctx: &ComputeContext) -> IoResult<HashMap<String, DenseTensor>>;",
+  "params": [
+    {
+      "name": "path",
+      "type": "impl AsRef<Path>",
+      "default": "required",
+      "desc_en": "Path to a Safetensors v1 file.",
+      "desc_ko": "Safetensors v1 파일 경로입니다."
+    },
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required (Rust)",
+      "desc_en": "Target CPU or CUDA ComputeContext where tensors are materialized.",
+      "desc_ko": "텐서를 적재할 대상 CPU 또는 CUDA ComputeContext입니다."
+    }
+  ],
+  "returns": {
+    "type": "IoResult<HashMap<String, DenseTensor>>",
+    "desc_en": "Map of tensor names to device-resident DenseTensors.",
+    "desc_ko": "텐서 이름을 키로 하는 디바이스 상주 DenseTensor 맵입니다."
+  },
+  "errors": [
+    {
+      "code": "IoError::Io",
+      "when_en": "File cannot be opened or mmap fails.",
+      "when_ko": "파일을 열 수 없거나 mmap 호출이 실패할 때 반환됩니다."
+    },
+    {
+      "code": "IoError::InvalidFormat",
+      "when_en": "Header bounds, UTF-8, JSON syntax, data_offsets, or dtype byte alignment validation fails.",
+      "when_ko": "헤더 경계, UTF-8, JSON 문법, data_offsets 또는 DType 바이트 정렬 검증 실패 시 반환됩니다."
+    },
+    {
+      "code": "IoError::Compute",
+      "when_en": "Device buffer allocation or upload fails on ctx.",
+      "when_ko": "ctx에서의 디바이스 버퍼 할당 또는 업로드가 실패할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Delegates file mapping to MmapFile::open(path) and passes mmap.as_bytes() directly into deserialize_safetensors(). On non-Unix targets, MmapFile falls back to Read::read_to_end().",
+    "ko": "MmapFile::open(path)로 파일을 매핑한 뒤 mmap.as_bytes()를 deserialize_safetensors()에 그대로 전달합니다. 비-Unix 플랫폼에서는 MmapFile이 Read::read_to_end()로 폴백합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let weights = load_safetensors(\"model.safetensors\", &ctx)?;",
+    "py": "weights = synop.io.load_safetensors(\"model.safetensors\")",
+    "ts": "const weights = loadSafetensors(\"model.safetensors\");"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor};\nuse synop_io::{load_safetensors, save_safetensors};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet w = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0])?;\nsave_safetensors(\"/tmp/demo.safetensors\", &[(\"w\", &w)], &ctx)?;\nlet loaded = load_safetensors(\"/tmp/demo.safetensors\", &ctx)?;\nassert_eq!(loaded[\"w\"].dims(), &[2, 2]);",
+    "py": "import synop\nimport synop.io as io\n\nw = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2])\nio.save_safetensors(\"/tmp/demo.safetensors\", {\"w\": w})\nloaded = io.load_safetensors(\"/tmp/demo.safetensors\")\nprint(loaded[\"w\"].shape)",
+    "ts": "import { loadSafetensors, saveSafetensors, Tensor } from \"synop\";\n\nsaveSafetensors(\"/tmp/demo.safetensors\", { w: Tensor.ones([2, 2]) });\nconst loaded = loadSafetensors(\"/tmp/demo.safetensors\");\nconsole.log(loaded.w?.shape);"
+  },
+  "compare": {
+    "bad_title_en": "Python pickle torch.load()",
+    "bad_title_ko": "Python pickle 기반 torch.load()",
+    "bad_code": "# Arbitrary code execution risk on untrusted weights\nstate = torch.load(\"model.pt\", weights_only=False)",
+    "good_title_en": "Zero-pickle mmap load_safetensors()",
+    "good_title_ko": "제로 피클 mmap load_safetensors()",
+    "good_code": "let state = load_safetensors(\"model.safetensors\", &ctx)?;"
+  },
+  "related": [
+    "save-safetensors",
+    "serialize-deserialize-safetensors",
+    "safetensors-header-guard",
+    "gguf-reader"
+  ]
+}

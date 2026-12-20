@@ -1,0 +1,114 @@
+{
+  "slug": "opt-muon",
+  "category": "autograd-optim",
+  "order": 16,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "Muon / MuonConfig / muon_newton_schulz_5",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "Muon (Jordan / Kimi 2025; no built-in torch.optim.Muon)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Momentum orthogonalized optimizer applying quintic Newton-Schulz iteration (`muon_newton_schulz_5`) to 2D+ weight matrices and RMS-normalized Nesterov momentum to 1D vectors.",
+    "ko": "2D 이상 가중치 행렬에 5차 Newton-Schulz 직교화(`muon_newton_schulz_5`)를, 1D 벡터에는 RMS 정규화 네스테로프 모멘텀을 적용하는 Muon 옵티마이저입니다."
+  },
+  "why": {
+    "en": "Orthogonalizing the momentum matrix maps it toward its polar factor `U V^T`, equalizing singular-value update magnitudes across directions. Optional `match_rms_scale` scales updates by `sqrt(max(1, rows / cols))` (Moonshot/Kimi scaling).",
+    "ko": "모멘텀 행렬을 극인자 `U V^T` 근사치로 직교화해 모든 특이값 방향의 갱신 크기를 균일화합니다. `match_rms_scale` 옵션은 종횡비 RMS 보정 `sqrt(max(1, rows / cols))`을 적용합니다."
+  },
+  "signature": "pub struct MuonConfig {\n    pub lr: f32, pub momentum: f32, pub nesterov: bool,\n    pub ns_steps: usize, pub weight_decay: f32, pub eps: f32, pub match_rms_scale: bool,\n}\npub fn muon_newton_schulz_5(g: &[f32], rows: usize, cols: usize, steps: usize, eps: f32) -> Vec<f32>\npub fn Muon::step_params(&mut self, ctx: &ComputeContext, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "2e-2",
+      "desc_en": "Step size learning rate.",
+      "desc_ko": "학습률입니다."
+    },
+    {
+      "name": "momentum",
+      "type": "f32",
+      "default": "0.95",
+      "desc_en": "Momentum accumulation coefficient.",
+      "desc_ko": "모멘텀 누적 계수입니다."
+    },
+    {
+      "name": "nesterov",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "Uses Nesterov lookahead `g + mu * buf` prior to orthogonalization.",
+      "desc_ko": "직교화 전 네스테로프 룩어헤드 `g + mu * buf` 사용 여부입니다."
+    },
+    {
+      "name": "ns_steps",
+      "type": "usize",
+      "default": "5",
+      "desc_en": "Number of quintic Newton-Schulz iterations (at least 1).",
+      "desc_ko": "5차 Newton-Schulz 반복 횟수입니다(최소 1)."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "1e-2",
+      "desc_en": "Decoupled weight decay applied as `p *= 1 - lr * wd`.",
+      "desc_ko": "분리형 weight decay 계수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-7",
+      "desc_en": "Frobenius norm / RMS stability constant.",
+      "desc_ko": "프로베니우스 노름 및 RMS 안정화 상수입니다."
+    },
+    {
+      "name": "match_rms_scale",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "Multiplies orthogonalized output by `sqrt(max(1, rows / cols))`.",
+      "desc_ko": "직교화 결과에 `sqrt(max(1, rows / cols))` 스케일을 곱할지 지정합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<()> / Vec<f32>",
+    "desc_en": "`step_params` mutates `params` in place and increments `step_count: u64`. `muon_newton_schulz_5` returns the orthogonalized row-major `Vec<f32>`.",
+    "desc_ko": "`step_params`는 `params`를 인플레이스로 갱신하고 `step_count: u64`를 증가시킵니다. `muon_newton_schulz_5`는 직교화된 행 우선 `Vec<f32>`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`params`/`grads` length mismatch or any non-finite gradient element (validated in FP32 on host before mutating weights or momentum).",
+      "when_ko": "`params`/`grads` 길이 불일치 또는 비유한 그래디언트가 감지되면 가중치·모멘텀 변경 전에 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`Muon` does NOT implement the `Optimizer` trait; call `Muon::step_params(&ctx, &mut params, &grads)`. `muon_newton_schulz_5` runs in FP64 with constants `a = 3.4445, b = -4.7750, c = 2.0315`, automatically transposing tall matrices (`rows > cols`) so the inner Gram matrix is always `min(rows, cols) x min(rows, cols)`.",
+    "ko": "`Muon`은 `Optimizer` 트레이트를 구현하지 않으며 `Muon::step_params(&ctx, &mut params, &grads)`로 호출합니다. `muon_newton_schulz_5`는 `a = 3.4445, b = -4.7750, c = 2.0315` 상수로 FP64 연산을 수행하며, 세로로 긴 행렬(`rows > cols`)은 자동 전치해 작은 Gram 행렬을 유지합니다."
+  },
+  "formula": "X_0 = \\frac{G}{\\|G\\|_F + \\epsilon}, \\quad A_k = X_k X_k^\\top, \\quad X_{k+1} = a X_k + (b A_k + c A_k^2) X_k \\quad (a=3.4445,\\; b=-4.7750,\\; c=2.0315)",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = Muon::new(MuonConfig::default());\nopt.step_params(&ctx, &mut [&mut w], &[&dw])?;",
+    "py": "opt = synop.autograd.Muon(lr=2e-2, momentum=0.95, ns_steps=5)\north = synop.autograd.muon_newton_schulz_5(g, rows, cols, 5, 1e-7)",
+    "ts": "const opt = new Muon({ lr: 2e-2, momentum: 0.95, nsSteps: 5 });\n[w] = opt.step([w], [dw]);\nconst orth = muonNewtonSchulz5(g, rows, cols, 5, 1e-7);",
+    "cpp": "auto opt = synop::autograd::Muon::create(2e-2f, 0.95f, true, 5).value();"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{Muon, MuonConfig, muon_newton_schulz_5};\n\nlet orth = muon_newton_schulz_5(&g_vec, 16, 8, 5, 1e-7);\nlet mut opt = Muon::new(MuonConfig::default());\nopt.step_params(&ctx, &mut [&mut w], &[&dw])?;\nassert_eq!(opt.step_count(), 1);",
+    "ts": "import { Muon, muonNewtonSchulz5 } from \"synop\";\nconst opt = new Muon({ lr: 0.02, momentum: 0.95, nesterov: true, nsSteps: 5, matchRmsScale: true });\n[w] = opt.step([w], [dw]);\nconst polar = muonNewtonSchulz5([1, 2, 3, 4], 2, 2, 5, 1e-7);"
+  },
+  "compare": {
+    "bad_title_en": "Calling Optimizer::step on Muon",
+    "bad_title_ko": "Muon에 Optimizer::step 트레이트 호출 시도",
+    "good_title_en": "Use Muon::step_params(&ctx, &mut params, &grads)",
+    "good_title_ko": "Muon::step_params(&ctx, &mut params, &grads) 사용",
+    "bad_code": "opt.step(&mut [&mut w], &[&dw])?; // compile error: Muon does not impl Optimizer",
+    "good_code": "opt.step_params(&ctx, &mut [&mut w], &[&dw])?; // validates finite grads first"
+  },
+  "related": [
+    "opt-adamw",
+    "opt-lion",
+    "opt-sgd"
+  ]
+}

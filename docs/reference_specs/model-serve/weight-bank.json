@@ -1,0 +1,88 @@
+{
+  "slug": "weight-bank",
+  "category": "model-serve",
+  "order": 5,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "WeightBank",
+  "kind": "struct",
+  "module": "synop_model::weights",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "model.state_dict() / safetensors mmap backing",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Zero-copy, epoch-versioned parameter storage keyed by dense 4-byte `ParamPathId`, supporting mmap pinning (`SafetensorsWeightSource`, `GgufWeightSource`), ZIP-Slip guarded `ShardedWeightManifest`, and `AliasGroupVerifier`.",
+    "ko": "밀집 4바이트 `ParamPathId`로 인덱싱되는 제로카피·에폭 버전 관리 파라미터 저장소입니다. mmap 고정(`SafetensorsWeightSource`, `GgufWeightSource`), ZIP-Slip 방어 `ShardedWeightManifest`, 0바이트 `AliasGroupVerifier`를 통합합니다."
+  },
+  "why": {
+    "en": "Separating immutable base weights from mutable state and transient adapters ensures zero unintended weight mutation during inference and enables lock-free atomic hot-swap (`WeightHotSwapCoordinator`) by bumping `epoch`.",
+    "ko": "불변 기본 가중치를 가변 상태·일시적 어댑터와 분리해 추론 중 의도치 않은 가중치 변형을 차단하고, `epoch` 갱신만으로 락프리 원자적 핫스왑(`WeightHotSwapCoordinator`)을 가능하게 합니다."
+  },
+  "signature": "pub struct WeightBank { /* registry: Arc<NetRegistry>, slots: Arc<[Option<DenseTensor>]>, pinned_mmaps: Arc<[Arc<MmapFile>]>, epoch: u64, bound_count: usize, is_frozen_readonly: bool */ }",
+  "params": [
+    {
+      "name": "registry",
+      "type": "Arc<NetRegistry>",
+      "default": "required",
+      "desc_en": "Frozen topology registry defining expected `ParamPathId` slots and alias groups.",
+      "desc_ko": "예상 `ParamPathId` 슬롯과 에일리어스 그룹을 정의하는 동결 토폴로지 레지스트리입니다."
+    }
+  ],
+  "returns": {
+    "type": "WeightBank",
+    "desc_en": "Read-only or bindable weight bank exposing `epoch`, `total_physical_bytes`, and `verify_complete()`.",
+    "desc_ko": "`epoch`, `total_physical_bytes`, `verify_complete()`를 제공하는 가중치 뱅크를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::IncompleteWeightBinding",
+      "when_en": "`verify_complete()` detects unbound `ParamPathId` slots.",
+      "when_ko": "`verify_complete()` 호출 시 바인딩되지 않은 `ParamPathId` 슬롯이 있을 때 발생합니다."
+    },
+    {
+      "code": "ModelError::ReadOnlyWeightBank",
+      "when_en": "Mutation is attempted after the bank is frozen read-only.",
+      "when_ko": "읽기 전용으로 동결된 뱅크에 쓰기를 시도할 때 발생합니다."
+    },
+    {
+      "code": "ModelError::AliasGroupMismatch",
+      "when_en": "0-byte `AliasGroupVerifier` finds diverged buffers or shapes inside a tied alias group.",
+      "when_ko": "0바이트 `AliasGroupVerifier`가 공유 그룹 내 버퍼 또는 형상 불일치를 감지했을 때 발생합니다."
+    },
+    {
+      "code": "ModelError::ManifestValidationFailed",
+      "when_en": "`ShardedWeightManifest` rejects path traversal (`../`) or digest mismatch.",
+      "when_ko": "`ShardedWeightManifest`가 경로 탈출(`../`) 또는 다이제스트 불일치를 거부했을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses `Arc<[Option<DenseTensor>]>` and `Arc<[Arc<MmapFile>]>` so cloning a snapshot for serving is O(1) refcount work. `WeightShardEntry` is compile-time verified at 48 bytes (`#[repr(C)]`), and `AliasGroupVerifier` is a 0-byte ZST. `ParamOverlayResolver` applies active adapters or `ParamTransform` without copying base weights.",
+    "ko": "`Arc<[Option<DenseTensor>]>`와 `Arc<[Arc<MmapFile>]>`를 사용해 서빙 스냅샷 복제가 O(1) 참조 카운트 증가로 끝납니다. `WeightShardEntry`는 48바이트 `#[repr(C)]`, `AliasGroupVerifier`는 0바이트 ZST로 검증됩니다. `ParamOverlayResolver`는 기본 가중치 복사 없이 어댑터·변환을 합성합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "bank.verify_complete()?; let bytes = bank.total_physical_bytes();",
+    "py": "wb = arch.create_weight_bank(); assert wb.verify_complete()",
+    "ts": "const wb = arch.createWeightBank(); wb.verifyComplete();"
+  },
+  "examples": {
+    "rs": "let arch = ArchitectureRegistry::with_builtin_recipes().build_from_json(cfg_json, 42)?;\nlet bank = WeightBank::new(arch.instance.registry().clone());\nbank.verify_complete()?;\nprintln!(\"epoch={} bytes={}\", bank.epoch(), bank.total_physical_bytes());",
+    "py": "import synop\narch = synop.model.ArchitectureRegistry.with_builtins().build_from_json(cfg_json, seed=42)\nwb = arch.create_weight_bank()\nassert wb.verify_complete()\nprint(wb.epoch, wb.total_physical_bytes)",
+    "ts": "import { ArchitectureRegistry } from \"synop\";\nconst arch = ArchitectureRegistry.withBuiltins().buildFromJson(cfgJson, 42n);\nconst wb = arch.createWeightBank();\nconsole.log(wb.verifyComplete(), wb.epoch, wb.totalPhysicalBytes);"
+  },
+  "compare": {
+    "bad_title_en": "Pickle-loaded dict allows arbitrary code execution and silent missing keys",
+    "bad_title_ko": "pickle 로더는 임의 코드 실행 위험과 누락 키의 조용한 통과를 허용합니다",
+    "good_title_en": "Zero-pickle mmap bank verifies complete slot binding and shard digests",
+    "good_title_ko": "제로 피클 mmap 뱅크가 전체 슬롯 바인딩과 샤드 다이제스트를 검증합니다",
+    "bad_code": "sd = torch.load(\"model.pt\", weights_only=False)  # arbitrary pickle exec\nmodel.load_state_dict(sd, strict=False)  # hides missing layers",
+    "good_code": "wb = arch.create_weight_bank()\nassert wb.verify_complete()  # fails immediately on any unbound slot"
+  },
+  "related": [
+    "built-architecture",
+    "adapter-bank",
+    "bound-model-runtime",
+    "precision-map"
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "slug": "traced-tensor",
+  "category": "graph-dist-io",
+  "order": 4,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "TracedTensor",
+  "kind": "struct",
+  "module": "synop_graph::tracer",
+  "safety": "#![forbid(unsafe_code)] + Symbolic Proxy",
+  "pytorch_equiv": "torch.fx.Proxy",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Lightweight symbolic proxy tensor holding a ValueId, shape dims, and ScalarDType emitted during GraphTracer recording with zero backing memory allocation.",
+    "ko": "GraphTracer 기록 과정에서 생성되는 경량 심볼릭 프록시 텐서입니다. 실제 버퍼를 할당하지 않고 ValueId, 형상(dims), ScalarDType만 보관합니다."
+  },
+  "why": {
+    "en": "Model forward functions need shape and dtype metadata to validate downstream operations without allocating real activations or running kernels. TracedTensor carries just enough metadata to build the static IR.",
+    "ko": "모델 순전파 함수를 추적할 때 실제 활성화 버퍼를 할당하거나 커널을 실행하지 않고도 후속 연산의 형상과 DType을 검증해야 합니다. TracedTensor는 정적 IR 구성에 필요한 최소 메타데이터만 전달합니다."
+  },
+  "signature": "pub struct TracedTensor { id: ValueId, dims: Vec<i64>, dtype: ScalarDType }",
+  "params": [
+    {
+      "name": "id",
+      "type": "ValueId",
+      "default": "internal",
+      "desc_en": "Underlying SSA ValueId registered in GraphTracer's internal GraphBuilder.",
+      "desc_ko": "GraphTracer 내부 GraphBuilder에 등록된 SSA ValueId입니다."
+    },
+    {
+      "name": "dims",
+      "type": "Vec<i64>",
+      "default": "internal",
+      "desc_en": "Concrete tensor dimensions inferred during tracing.",
+      "desc_ko": "추적 시점에 추론된 구체적 텐서 형상입니다."
+    },
+    {
+      "name": "dtype",
+      "type": "ScalarDType",
+      "default": "internal",
+      "desc_en": "Element dtype of the symbolic tensor.",
+      "desc_ko": "심볼릭 텐서의 원소 DType입니다."
+    }
+  ],
+  "returns": {
+    "type": "TracedTensor",
+    "desc_en": "Cloneable handle exposing id(), dims(), and dtype() accessors.",
+    "desc_ko": "id(), dims(), dtype() 접근자를 제공하는 복제 가능 핸들입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Raised by GraphTracer operations when two TracedTensors have incompatible shapes or dtypes.",
+      "when_ko": "두 TracedTensor의 형상 또는 DType이 호환되지 않을 때 GraphTracer 연산이 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Always constructed internally by GraphTracer::wrap(id), which queries gb.value_meta(id). Because it owns no DeviceBuffer or PooledBuffer, tracing a deep network allocates only small Rust Vec<i64> headers.",
+    "ko": "GraphTracer::wrap(id)가 gb.value_meta(id)를 조회하여 내부적으로만 생성합니다. DeviceBuffer나 PooledBuffer를 소유하지 않으므로 깊은 신경망을 추적해도 작은 Vec<i64> 헤더만 할당됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let vid: ValueId = t.id();\nlet dims: &[i64] = t.dims();",
+    "py": "vid = t.value_id\ndims = t.dims",
+    "ts": "const vid = t.valueId;\nconst dims = t.dims;"
+  },
+  "examples": {
+    "rs": "use synop_dtype::ScalarDType;\nuse synop_graph::GraphTracer;\n\nlet mut tr = GraphTracer::new();\nlet x = tr.input(&[4, 8], ScalarDType::F32)?;\nlet y = tr.silu(&x)?;\nassert_eq!(y.dims(), &[4, 8]);\nassert_eq!(y.dtype(), ScalarDType::F32);",
+    "py": "import synop.graph as g\n\ntr = g.GraphTracer()\nx = tr.input([4, 8])\ny = tr.silu(x)\nprint(y.value_id, y.dims, y.dtype)",
+    "ts": "import { GraphTracer } from \"synop\";\n\nconst tr = new GraphTracer();\nconst x = tr.input([4, 8]);\nconst y = tr.silu(x);\nconsole.log(y.valueId, y.dims, y.dtype);"
+  },
+  "compare": {},
+  "related": [
+    "graph-tracer",
+    "value-id",
+    "graph-builder",
+    "ir-graph"
+  ]
+}

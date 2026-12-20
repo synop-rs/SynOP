@@ -1,0 +1,81 @@
+{
+  "slug": "device-mesh",
+  "category": "graph-dist-io",
+  "order": 3,
+  "group_en": "2. Distributed Mesh, DTensor & FSDP (synop-dist)",
+  "group_ko": "2. 분산 메시 · DTensor · FSDP (synop-dist)",
+  "name": "DeviceMesh",
+  "kind": "struct",
+  "module": "synop_dist::mesh",
+  "safety": "Pre-Split Subgroups + CommStreamPool",
+  "pytorch_equiv": "torch.distributed.device_mesh.DeviceMesh",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Logical N-dimensional rank grid (e.g., `[2, 4]` named `[\"replicate\", \"shard\"]`) that pre-splits orthogonal per-axis CollectiveBackend subgroups and owns a dedicated CommStreamPool.",
+    "ko": "직교 축별 CollectiveBackend 서브 커뮤니케이터를 사전 분할하고 전용 CommStreamPool을 소유하는 논리적 N차원 랭크 격자입니다(예: `[\"replicate\", \"shard\"]` 이름의 `[2, 4]` 메시)."
+  },
+  "why": {
+    "en": "2D HSDP and 4D parallelism (DP, CP, TP, PP) require disjoint rank subgroups per axis without recreating communicators every step. DeviceMesh splits each axis once via split_group() and resolves coordinates deterministically.",
+    "ko": "2D HSDP나 4D 병렬화(DP, CP, TP, PP)에서는 매 스텝 커뮤니케이터를 재생성하지 않고 축별 분리 그룹이 필요합니다. DeviceMesh는 split_group()으로 축별 그룹을 한 번만 분할하고 좌표를 결정적으로 계산합니다."
+  },
+  "signature": "pub fn init(ctxs: &[Arc<ComputeContext>], mesh_shape: &[usize], mesh_dim_names: &[&str], root_backend: Arc<dyn CollectiveBackend>) -> ComputeResult<Arc<DeviceMesh>>;",
+  "params": [
+    {
+      "name": "mesh_shape",
+      "type": "&[usize]",
+      "default": "required",
+      "desc_en": "Positive sizes for each logical axis; product must equal world_size.",
+      "desc_ko": "각 논리 축의 양수 크기입니다. 곱은 world_size와 같아야 합니다."
+    },
+    {
+      "name": "mesh_dim_names",
+      "type": "&[&str]",
+      "default": "required",
+      "desc_en": "Unique non-empty names matching mesh_shape.len().",
+      "desc_ko": "mesh_shape 길이와 일치하는 고유하고 비어 있지 않은 축 이름 목록입니다."
+    },
+    {
+      "name": "root_backend",
+      "type": "Arc<dyn CollectiveBackend>",
+      "default": "required",
+      "desc_en": "Root communicator spanning all ranks in the mesh.",
+      "desc_ko": "메시 내 전체 랭크를 포괄하는 루트 커뮤니케이터입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Arc<DeviceMesh>>",
+    "desc_en": "Shared topology handle providing coord_of, global_rank_at, axis_groups_named, submesh, and flatten.",
+    "desc_ko": "coord_of, global_rank_at, axis_groups_named, submesh, flatten을 제공하는 공유 토폴로지 핸들입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Empty shape, zero axis size, duplicate/empty dim name, length mismatch, or world_size mismatch.",
+      "when_ko": "빈 형상, 0 크기 축, 중복/빈 축 이름, 길이 불일치, world_size 불일치 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses row-major global rank strides to build disjoint MeshAxisGroup vectors per dimension, assigning color = ((dim as i32) << 16) | (g_idx as i32) when calling root_backend.split_group(). Owns an Arc<CommStreamPool> indexed by global rank.",
+    "ko": "행 우선(row-major) 스트라이드로 각 차원의 분리된 MeshAxisGroup 목록을 생성하며 root_backend.split_group() 호출 시 color = ((dim as i32) << 16) | (g_idx as i32)를 배정합니다. 글로벌 랭크 기준 Arc<CommStreamPool>을 내장합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mesh = DeviceMesh::init(&ctxs, &[2, 2], &[\"replicate\", \"shard\"], backend)?;",
+    "py": "mesh = synop.dist.DeviceMesh.in_process([2, 2], [\"replicate\", \"shard\"])",
+    "ts": "const mesh = DeviceMesh.inProcess([2, 2], [\"replicate\", \"shard\"]);"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\nuse synop_dist::{DeviceMesh, InProcessCollectiveBackend};\n\nlet ctxs: Vec<_> = (0..4).map(|_| ComputeContext::cpu(2).unwrap()).collect();\nlet backend = InProcessCollectiveBackend::new(4);\nlet mesh = DeviceMesh::init(&ctxs, &[2, 2], &[\"replicate\", \"shard\"], backend)?;\nassert_eq!(mesh.coord_of(3)?, vec![1, 1]);\nassert_eq!(mesh.global_rank_at(&[1, 0])?, 2);",
+    "py": "import synop.dist as dist\n\nmesh = dist.DeviceMesh.in_process([2, 2], [\"replicate\", \"shard\"])\nprint(mesh.axis_group_ranks(\"shard\"))  # [[0, 1], [2, 3]]\nflat = mesh.flatten([\"replicate\", \"shard\"], \"dp\")\nprint(flat.mesh_shape, flat.dim_names)",
+    "ts": "import { DeviceMesh } from \"synop\";\n\nconst mesh = DeviceMesh.inProcess([2, 2], [\"replicate\", \"shard\"]);\nconsole.log(mesh.axisGroupRanks(\"shard\")); // [[0, 1], [2, 3]]"
+  },
+  "compare": {},
+  "related": [
+    "collective-backend",
+    "placement",
+    "dtensor",
+    "fsdp-zero3",
+    "pipeline-1f1b"
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "slug": "pass-fusion",
+  "category": "graph-dist-io",
+  "order": 8,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "fusion_pass / optimize_graph",
+  "kind": "fn",
+  "module": "synop_graph::passes",
+  "safety": "#![forbid(unsafe_code)] + Topological Soundness",
+  "pytorch_equiv": "torch.compile / TorchInductor fusion",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Pattern-rewriting fusion pass merging Add + RmsNorm into multi-output FusedAddRmsNorm and single-use AddBias + Activation into FusedBiasAct; optimize_graph chains DCE -> CSE -> Fusion -> DCE.",
+    "ko": "Add + RmsNorm을 다중 출력 FusedAddRmsNorm으로, 단일 사용 AddBias + Activation을 FusedBiasAct로 융합하는 패스입니다. optimize_graph는 DCE -> CSE -> Fusion -> DCE 순서로 파이프라인을 실행합니다."
+  },
+  "why": {
+    "en": "Transformer residual blocks are memory-bandwidth bound when residual addition and RMSNorm launch as separate kernels. FusedAddRmsNorm reads (a, b, w) once and emits both the residual skip tensor and normed output in a single pass.",
+    "ko": "잔차 덧셈과 RMSNorm을 별도 커널로 실행하면 메모리 대역폭 병목이 발생합니다. FusedAddRmsNorm은 (a, b, w)를 한 번만 읽고 잔차 텐서와 정규화 출력을 단일 패스로 동시에 기록합니다."
+  },
+  "signature": "pub fn fusion_pass(graph: &mut IrGraph) -> (usize, usize);\npub fn optimize_graph(graph: &mut IrGraph) -> PassReport;",
+  "params": [
+    {
+      "name": "graph",
+      "type": "&mut IrGraph",
+      "default": "required",
+      "desc_en": "SSA graph mutated in place when fusion patterns match within the same remat_epoch.",
+      "desc_ko": "동일한 remat_epoch 내에서 융합 패턴이 일치할 때 제자리 변환되는 SSA 그래프입니다."
+    }
+  ],
+  "returns": {
+    "type": "(usize, usize) / PassReport",
+    "desc_en": "fusion_pass returns (fused_add_rmsnorm, fused_bias_act); optimize_graph returns a full PassReport.",
+    "desc_ko": "fusion_pass는 (fused_add_rmsnorm, fused_bias_act) 튜플을, optimize_graph는 전체 PassReport를 반환합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Before rewriting Add -> RmsNorm, fusion_pass verifies topological soundness: either w is produced before the Add node (fuse in-place at add_idx) or all consumers of add_val occur at >= rms_idx (fuse in-place at rms_idx). FusedBiasAct fires only when bias_val is not a graph output and has use_count == 1.",
+    "ko": "Add -> RmsNorm 치환 전 위상 건전성을 검증합니다. w가 Add 이전에 생성되면 add_idx에서, add_val의 모든 소비자가 rms_idx 이후이면 rms_idx에서 제자리 융합합니다. FusedBiasAct는 bias_val이 그래프 출력이 아니고 use_count == 1일 때만 적용됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let (f_rms, f_act) = fusion_pass(&mut ir);\nlet rep = optimize_graph(&mut ir);",
+    "py": "ir, f_rms, f_act = synop.graph.fusion_pass(ir)\nir, rep = synop.graph.optimize_graph(ir)",
+    "ts": "const { graph, fusedAddRmsnorm, fusedBiasAct } = fusionPass(ir);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor};\nuse synop_dtype::ScalarDType;\nuse synop_graph::{GraphBuilder, fusion_pass};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet mut gb = GraphBuilder::new();\nlet x = gb.input(&[2, 4], ScalarDType::F32)?;\nlet r = gb.input(&[2, 4], ScalarDType::F32)?;\nlet w = gb.param(\"w\", DenseTensor::ones_f32(&ctx, &[4])?)?;\nlet s = gb.add(x, r)?;\nlet n = gb.rmsnorm(s, w, 1e-6)?;\ngb.set_outputs(&[s, n]); // residual skip preserved!\nlet mut ir = gb.build()?;\nlet (f_rms, _f_act) = fusion_pass(&mut ir);\nassert_eq!(f_rms, 1);",
+    "py": "import synop\nimport synop.graph as g\n\ngb = g.GraphBuilder()\nx = gb.input([2, 4])\nr = gb.input([2, 4])\nw = gb.param(\"w\", synop.Tensor.ones([4]))\ns = gb.add(x, r)\nn = gb.rmsnorm(s, w, eps=1e-6)\ngb.set_outputs([s, n])\n_, f_rms, f_act = g.fusion_pass(gb.build())\nassert f_rms == 1",
+    "ts": "import { GraphBuilder, Tensor, fusionPass } from \"synop\";\n\nconst gb = new GraphBuilder();\nconst x = gb.input([2, 4]);\nconst r = gb.input([2, 4]);\nconst w = gb.param(\"w\", Tensor.ones([4]));\nconst s = gb.add(x, r);\nconst n = gb.rmsnorm(s, w, 1e-6);\ngb.setOutputs([s, n]);\nconsole.log(fusionPass(gb.build()).fusedAddRmsnorm);"
+  },
+  "compare": {},
+  "related": [
+    "ir-graph",
+    "pass-dce-cse",
+    "pass-report",
+    "memory-plan",
+    "cuda-graph-capture"
+  ]
+}

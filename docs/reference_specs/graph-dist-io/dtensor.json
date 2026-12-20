@@ -1,0 +1,79 @@
+{
+  "slug": "dtensor",
+  "category": "graph-dist-io",
+  "order": 5,
+  "group_en": "2. Distributed Mesh, DTensor & FSDP (synop-dist)",
+  "group_ko": "2. 분산 메시 · DTensor · FSDP (synop-dist)",
+  "name": "DTensor",
+  "kind": "struct",
+  "module": "synop_dist::dtensor",
+  "safety": "Uniform Padding + Min-Comm Redistribute",
+  "pytorch_equiv": "torch.distributed.tensor.DTensor",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "N-D distributed tensor pairing a global DTensorSpec and DeviceMesh with per-rank local DenseTensor shards, automatic uneven-dim padding, and minimum-communication redistribute().",
+    "ko": "글로벌 DTensorSpec 및 DeviceMesh를 랭크별 로컬 DenseTensor 샤드와 결합하는 N차원 분산 텐서입니다. 비균등 차원 자동 패딩과 최소 통신 redistribute()를 지원합니다."
+  },
+  "why": {
+    "en": "Manual slicing, padding, and collective routing across 2D/3D meshes easily introduce off-by-one bugs or redundant AllGathers. DTensor tracks logical unpadded limits and transitions placements per mesh axis automatically.",
+    "ko": "2D/3D 메시에서 수동 슬라이싱, 패딩, 집합 통신 라우팅을 작성하면 인덱스 오류나 불필요한 AllGather가 발생하기 쉽습니다. DTensor는 논리적 비패딩 경계를 추적하며 축별 배치 전환을 자동화합니다."
+  },
+  "signature": "pub struct DTensor { mesh: Arc<DeviceMesh>, spec: DTensorSpec, local_shards: Vec<DenseTensor> }",
+  "params": [
+    {
+      "name": "mesh",
+      "type": "Arc<DeviceMesh>",
+      "default": "required",
+      "desc_en": "Target N-D device mesh.",
+      "desc_ko": "대상 N차원 디바이스 메시입니다."
+    },
+    {
+      "name": "global_tensor",
+      "type": "&DenseTensor",
+      "default": "required (distribute_tensor)",
+      "desc_en": "Full logical tensor to partition across the mesh.",
+      "desc_ko": "메시에 걸쳐 분할할 전체 논리 텐서입니다."
+    },
+    {
+      "name": "placements",
+      "type": "&[Placement]",
+      "default": "required",
+      "desc_en": "Per-axis Placement rules matching mesh.ndim().",
+      "desc_ko": "mesh.ndim()과 길이가 같은 축별 Placement 규칙입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DTensor>",
+    "desc_en": "DTensor exposing global_shape(), placements(), local_shards(), local_bytes_per_rank(), and redistribute().",
+    "desc_ko": "global_shape(), placements(), local_shards(), local_bytes_per_rank(), redistribute()를 제공하는 DTensor입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Shard count differs from mesh.world_size(), local shard shape/dtype mismatches DTensorSpec, or target placements length mismatches mesh.ndim().",
+      "when_ko": "샤드 개수가 mesh.world_size()와 다르거나 로컬 샤드 형상/DType 또는 target placements 길이가 불일치할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "redistribute() lowers Replicate -> Shard as a zero-comm local slice, Shard -> Replicate as an AllGather plus unpadding stitch, Partial -> Replicate as AllReduce, and Partial -> Shard as ReduceScatter. local_bytes_per_rank() verifies exact 1 / prod(shard_dims) memory reduction.",
+    "ko": "redistribute()는 Replicate -> Shard를 무통신 로컬 슬라이스로, Shard -> Replicate를 AllGather 후 비패딩 스티칭으로, Partial -> Replicate를 AllReduce로, Partial -> Shard를 ReduceScatter로 낮춥니다. local_bytes_per_rank()로 1 / prod(shard_dims) 메모리 절감을 확인합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let dt = distribute_tensor(mesh, &ctxs, &full, &[Placement::Shard(0)])?;\nlet rep = dt.redistribute(&ctxs, &[Placement::Replicate])?;",
+    "py": "dt = synop.dist.distribute_tensor(mesh, x, [synop.dist.Placement.shard(0)])\nrep = dt.redistribute([synop.dist.Placement.replicate()])",
+    "ts": "const dt = distributeDTensor(mesh, x, [Placement.shard(0)]);\nconst rep = dt.redistribute([Placement.replicate()]);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor};\nuse synop_dist::{DeviceMesh, InProcessCollectiveBackend, Placement, distribute_tensor};\n\nlet ctxs: Vec<_> = (0..2).map(|_| ComputeContext::cpu(2).unwrap()).collect();\nlet backend = InProcessCollectiveBackend::new(2);\nlet mesh = DeviceMesh::init(&ctxs, &[2], &[\"dp\"], backend)?;\nlet full = DenseTensor::from_f32_slice(&ctxs[0], &[4, 2], &[1.0; 8])?;\nlet dt = distribute_tensor(mesh, &ctxs, &full, &[Placement::Shard(0)])?;\nassert_eq!(dt.local_bytes_per_rank(), 16);",
+    "py": "import synop\nimport synop.dist as dist\n\nmesh = dist.DeviceMesh.in_process([2], [\"dp\"])\nx = synop.Tensor.ones([4, 2])\ndt = dist.distribute_tensor(mesh, x, [dist.Placement.shard(0)])\nprint(dt.local_bytes_per_rank)"
+  },
+  "compare": {},
+  "related": [
+    "placement",
+    "device-mesh",
+    "collective-backend",
+    "fsdp-zero3"
+  ]
+}

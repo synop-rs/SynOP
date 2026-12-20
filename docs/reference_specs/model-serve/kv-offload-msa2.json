@@ -1,0 +1,87 @@
+{
+  "slug": "kv-offload-msa2",
+  "category": "model-serve",
+  "order": 18,
+  "group_en": "2. Serving Engine, Batching & KV Cache (synop-serve)",
+  "group_ko": "2. 서빙 엔진 · 배칭 · KV 캐시 (synop-serve)",
+  "name": "OffloadedSparseKvPrefetcher",
+  "kind": "struct",
+  "module": "synop_serve::offload_kv",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "None (SynOP 4 KB FP8 E4M3 MSA2 sparse KV offload)",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Host-RAM sparse KV offloader packing FP8 E4M3 pages (`MSA2_OFFLOAD_BLOCK_TOKENS = 16`, `MSA2_OFFLOAD_HEAD_DIM = 256`, `MSA2_OFFLOAD_PAGE_BYTES = 4096`) with LRU HBM cache and layer-ahead `LookaheadPrefetchTicket` scheduling.",
+    "ko": "FP8 E4M3 페이지(`16 × 256 = 4,096 B`)를 호스트 RAM으로 오프로드하고 LRU HBM 캐시와 `LookaheadPrefetchTicket` 사전 페치로 희소 KV 블록을 적재하는 프리페처입니다."
+  },
+  "why": {
+    "en": "Million-token sparse attention contexts (e.g., MiniMax-M4 MSA2) exceed HBM capacity. Storing cold blocks in 4 KB FP8 host pages and overlapping PCIe H2D transfers for selected blocks via lookahead tickets keeps long-context inference within tight GPU memory.",
+    "ko": "수백만 토큰 희소 어텐션 컨텍스트(MiniMax-M4 MSA2 등)는 HBM 용량을 초과합니다. 콜드 블록을 4 KB FP8 호스트 페이지로 저장하고 선행 페치 티켓으로 PCIe H2D 전송을 중첩시켜 GPU 메모리 한도 내에서 긴 컨텍스트를 추론합니다."
+  },
+  "signature": "pub struct OffloadedSparseKvPrefetcher { pub block_tokens: usize, pub head_dim: usize, pub hbm_cache_capacity_pages: usize }",
+  "params": [
+    {
+      "name": "block_tokens",
+      "type": "usize",
+      "default": "16",
+      "desc_en": "Tokens per offloaded sparse KV page (`MSA2_OFFLOAD_BLOCK_TOKENS`).",
+      "desc_ko": "오프로드되는 희소 KV 페이지당 토큰 수입니다 (`MSA2_OFFLOAD_BLOCK_TOKENS`)."
+    },
+    {
+      "name": "head_dim",
+      "type": "usize",
+      "default": "256",
+      "desc_en": "Head dimension per page (`MSA2_OFFLOAD_HEAD_DIM`).",
+      "desc_ko": "페이지당 헤드 차원입니다 (`MSA2_OFFLOAD_HEAD_DIM`)."
+    },
+    {
+      "name": "hbm_cache_capacity_pages",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Maximum hot pages retained inside the device LRU cache.",
+      "desc_ko": "디바이스 LRU 캐시에 유지할 최대 핫 페이지 수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<usize>",
+    "desc_en": "Stored payload bytes from `offload_block_from_f32`, queued ticket count from `schedule_lookahead_prefetch`, and `OffloadPrefetchStats` snapshot.",
+    "desc_ko": "저장 바이트 수, 등록된 선행 페치 티켓 수, `OffloadPrefetchStats` 통계를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::InvalidPageRange",
+      "when_en": "`values.len() != block_tokens * head_dim` when quantizing an `OffloadedKvPage`.",
+      "when_ko": "`OffloadedKvPage` 양자화 시 입력 길이가 `block_tokens * head_dim`과 다를 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`OffloadedKvPage::quantize_from_f32` computes `scale = max(|v|).max(1e-6) / 240.0` (conservative FP8 E4M3 finite ceiling) and packs each scalar into 1 byte (`fp8_bytes`). Standard MSA2 pages are exactly 4,096 B (aligned to OS page size). `consume_prefetched_blocks` tracks `hbm_cache_hits`, `hbm_cache_misses`, and `pcie_h2d_bytes`.",
+    "ko": "`OffloadedKvPage::quantize_from_f32`는 `scale = max(|v|).max(1e-6) / 240.0`(FP8 E4M3 유한 범위 상한)을 계산해 각 값을 1바이트(`fp8_bytes`)로 패킹합니다. 표준 MSA2 페이지는 OS 페이지 크기와 동일한 4,096 B이며, HBM 히트·미스·PCIe H2D 바이트를 집계합니다."
+  },
+  "formula": "s = \\frac{\\max(\\max_i |v_i|,\\; 10^{-6})}{240}, \\qquad q_i = \\mathrm{F8E4M3}(v_i / s), \\qquad \\text{bytes} = 16 \\times 256 = 4096\\text{ B}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut pf = OffloadedSparseKvPrefetcher::msa2_4kb(64);",
+    "py": "pf = synop.serve.OffloadedSparseKvPrefetcher(block_tokens=16, head_dim=256, hbm_cache_capacity_pages=64)",
+    "ts": "const pf = new OffloadedSparseKvPrefetcher({ blockTokens: 16, headDim: 256, hbmCacheCapacityPages: 64 });",
+    "cpp": "auto pf = synop::serve::OffloadedSparseKvPrefetcher(16, 256, 64);"
+  },
+  "examples": {
+    "rs": "let mut pf = OffloadedSparseKvPrefetcher::msa2_4kb(32);\nlet page_bytes = pf.offload_block_from_f32(0, 7, &vec![0.1f32; MSA2_OFFLOAD_PAGE_BYTES])?;\nassert_eq!(page_bytes, 4096);\npf.schedule_lookahead_prefetch(1, vec![7]);",
+    "py": "import synop\npf = synop.serve.OffloadedSparseKvPrefetcher(hbm_cache_capacity_pages=32)\npf.offload_block(0, 7, [0.1] * synop.serve.MSA2_OFFLOAD_PAGE_BYTES)\npf.schedule_lookahead_prefetch(1, [7])\nprint(pf.stats())",
+    "ts": "import { OffloadedSparseKvPrefetcher, MSA2_OFFLOAD_PAGE_BYTES } from \"synop\";\nconst pf = new OffloadedSparseKvPrefetcher({ hbmCacheCapacityPages: 32 });\npf.offloadBlock(0, 7, new Float32Array(MSA2_OFFLOAD_PAGE_BYTES));\npf.scheduleLookaheadPrefetch(1, [7]);\nconsole.log(pf.stats());"
+  },
+  "compare": {
+    "bad_title_en": "Synchronous FP32 host-to-device copy stalls every sparse attention layer",
+    "bad_title_ko": "동기식 FP32 H2D 복사는 매 희소 어텐션 레이어마다 지연 스파이크를 만듭니다",
+    "good_title_en": "4 KB FP8 E4M3 MSA2 pages with LRU cache and lookahead prefetch tickets",
+    "good_title_ko": "LRU 캐시와 선행 페치 티켓이 결합된 4 KB FP8 E4M3 MSA2 오프로드",
+    "bad_code": "# 4x bandwidth (16 KB FP32) fetched synchronously on demand",
+    "good_code": "pf.offload_block(layer, block_id, vals)  # 4 KB FP8 E4M3 + lookahead queue"
+  },
+  "related": [
+    "paged-kv-pool",
+    "kv-cache-precision-spec",
+    "serving-engine"
+  ]
+}

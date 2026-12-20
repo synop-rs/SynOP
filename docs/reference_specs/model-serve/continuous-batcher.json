@@ -1,0 +1,98 @@
+{
+  "slug": "continuous-batcher",
+  "category": "model-serve",
+  "order": 14,
+  "group_en": "2. Serving Engine, Batching & KV Cache (synop-serve)",
+  "group_ko": "2. 서빙 엔진 · 배칭 · KV 캐시 (synop-serve)",
+  "name": "ContinuousBatchScheduler",
+  "kind": "struct",
+  "module": "synop_serve::core::sched",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "vLLM Scheduler (iteration-level batching)",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Iteration-level batch scheduler pairing `EngineCoreQueue`, 48-byte `TokenBudgetPlanner`, and `PreemptionCoordinator` to mix prefill chunks and decode steps every iteration with strict fork-epoch and tenant-quota checks.",
+    "ko": "`EngineCoreQueue`, 48바이트 `TokenBudgetPlanner`, `PreemptionCoordinator`를 결합해 매 반복마다 프리필 청크와 디코드 스텝을 혼합 스케줄링하는 연속 배칭 스케줄러입니다."
+  },
+  "why": {
+    "en": "Static batching pads short requests until the longest finishes, wasting GPU compute and spiking tail latency. Iteration-level continuous batching admits new requests immediately as slots free and preempts under KV pressure using `Recompute`, `SwapToHostPinned`, or `Adaptive` policies.",
+    "ko": "정적 배칭은 가장 긴 요청이 끝날 때까지 짧은 요청을 대기시켜 연산과 지연 시간을 낭비합니다. 연속 배칭은 빈 슬롯이 생기는 즉시 새 요청을 수용하고 KV 압박 시 `Recompute`/`Swap`/`Adaptive` 선점을 수행합니다."
+  },
+  "signature": "pub struct ContinuousBatchScheduler { /* planner: TokenBudgetPlanner, preemption: PreemptionCoordinator, queue: Arc<EngineCoreQueue>, seqs: Mutex<HashMap<SeqId, SeqSchedState>>, fork_epoch: ForkEpochStamp */ }",
+  "params": [
+    {
+      "name": "available_kv_pages",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Currently unallocated KV pages reported to `plan_next_step`.",
+      "desc_ko": "`plan_next_step`에 전달할 현재 가용 KV 페이지 수입니다."
+    },
+    {
+      "name": "available_host_swap_pages",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Pinned host swap page capacity for `SwapToHostPinned` preemption.",
+      "desc_ko": "`SwapToHostPinned` 선점에 사용할 호스트 스왑 페이지 여유분입니다."
+    },
+    {
+      "name": "available_state_slots",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Free recurrent slots in `PagedStatePool` for hybrid SSM/SNN models.",
+      "desc_ko": "하이브리드 SSM/SNN 모델을 위한 `PagedStatePool` 여유 슬롯 수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<StepSchedulePlan>",
+    "desc_en": "Structured plan containing `prefill_chunks`, `decode_seqs`, `admitted_from_remote_kv`, `preemptions`, `total_scheduled_tokens`, and `budget_utilization_ppm`.",
+    "desc_ko": "`prefill_chunks`, `decode_seqs`, `admitted_from_remote_kv`, `preemptions`, `total_scheduled_tokens`, `budget_utilization_ppm`을 담은 실행 계획을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::QueueFull",
+      "when_en": "Waiting queue reaches `max_waiting_queue_depth`.",
+      "when_ko": "대기 큐가 `max_waiting_queue_depth`에 도달할 때 발생합니다."
+    },
+    {
+      "code": "ServeError::TenantQuotaExceeded",
+      "when_en": "A tenant exceeds `max_tenant_inflight_reqs`.",
+      "when_ko": "테넌트가 `max_tenant_inflight_reqs` 할당량을 초과할 때 발생합니다."
+    },
+    {
+      "code": "ServeError::ForkedChildInvalid",
+      "when_en": "Detected post-`fork()` reuse across OS process boundary (`ForkEpochStamp` mismatch).",
+      "when_ko": "OS `fork()` 이후 자식 프로세스에서 재사용이 감지될 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`TokenBudgetPlanner` is compile-time verified at 48 bytes (`#[repr(C)]`), `RequestId` / `SeqId` at 8 bytes, and `PreemptionPolicy` / `SeqExecPhase` at 1 byte. Each `plan_next_step` first prunes cancelled requests, admits waiting requests up to `max_running_seqs`, schedules decode tokens, fills remaining budget with chunked prefills, and triggers `PreemptionCoordinator` if KV pages fall short.",
+    "ko": "`TokenBudgetPlanner`는 48바이트(`#[repr(C)]`), `RequestId`·`SeqId`는 8바이트, `PreemptionPolicy`·`SeqExecPhase`는 1바이트로 검증됩니다. `plan_next_step`은 취소 정리 → 대기 요청 수용 → 디코드 스케줄 → 잔여 예산 청크 프리필 → 부족 시 선점 순서로 계획을 산출합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let plan = scheduler.plan_next_step(free_kv, swap_avail, state_slots)?;",
+    "py": "sched = synop.serve.ContinuousBatchScheduler.with_planner(planner); plan = sched.plan_next_step(available_kv_pages=64)",
+    "ts": "const sched = ContinuousBatchScheduler.withPlanner(planner); const plan = sched.planNextStep({ availableKvPages: 64 });",
+    "cpp": "auto sched = synop::serve::ContinuousBatchScheduler(planner);"
+  },
+  "examples": {
+    "rs": "let plan = scheduler.plan_next_step(128, 32, 64)?;\nfor item in &plan.decode_seqs {\n    scheduler.commit_step_progress(item.seq_id, 0, item.num_new_tokens, 0, false)?;\n}",
+    "py": "import synop\nplanner = synop.serve.TokenBudgetPlanner.default_planner()\nsched = synop.serve.ContinuousBatchScheduler.with_planner(planner)\nids = sched.submit_request([1, 2, 3, 4], max_new_tokens=16, tenant_id=1)\nplan = sched.plan_next_step(available_kv_pages=64)\nprint(plan)",
+    "ts": "import { ContinuousBatchScheduler, TokenBudgetPlanner } from \"synop\";\nconst sched = ContinuousBatchScheduler.withPlanner(TokenBudgetPlanner.defaultPlanner());\nconst ids = sched.submitRequest([1, 2, 3, 4], { maxNewTokens: 16, tenantId: 1 });\nconsole.log(ids, sched.planNextStep({ availableKvPages: 64 }));"
+  },
+  "compare": {
+    "bad_title_en": "Static request-level batching holds fast completions hostage to long tail prompts",
+    "bad_title_ko": "정적 요청 단위 배칭은 긴 프롬프트가 끝날 때까지 완료된 요청을 묶어 둡니다",
+    "good_title_en": "Iteration-level StepSchedulePlan mixes prefill chunks and decodes within budget",
+    "good_title_ko": "반복 단위 StepSchedulePlan이 토큰 예산 안에서 프리필 청크와 디코드를 혼합합니다",
+    "bad_code": "# Wait for entire batch of 32 requests to hit EOS before admitting #33",
+    "good_code": "plan = sched.plan_next_step(available_kv_pages=64)  # continuous slot recycling"
+  },
+  "related": [
+    "serving-engine",
+    "chunked-prefill",
+    "paged-kv-pool",
+    "sla-scheduler"
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "slug": "opt-adagrad",
+  "category": "autograd-optim",
+  "order": 20,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "Adagrad / AdagradConfig",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim.Adagrad",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Fused Adagrad optimizer accumulating squared gradients (`sum_sq`) with optional inverse-time `lr_decay`, persisting `p{i}.ss` in `OptimizerStateDict`.",
+    "ko": "제곱 그래디언트 누적합(`sum_sq`)과 선택적 역시간 `lr_decay`를 지원하며 `OptimizerStateDict`에 `p{i}.ss`를 저장하는 융합 Adagrad 옵티마이저입니다."
+  },
+  "why": {
+    "en": "Automatically takes larger steps on infrequent/sparse features and smaller steps on dense features with a single state buffer per parameter.",
+    "ko": "파라미터당 단일 상태 버퍼만으로 희소 특성에는 큰 스텝, 빈번한 특성에는 작은 스텝을 자동 적용합니다."
+  },
+  "signature": "pub struct AdagradConfig { pub lr: f32, pub lr_decay: f32, pub weight_decay: f32, pub eps: f32 }\npub fn Adagrad::new(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: AdagradConfig) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "1e-2",
+      "desc_en": "Initial learning rate.",
+      "desc_ko": "초기 학습률입니다."
+    },
+    {
+      "name": "lr_decay",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Inverse-time decay applied as `lr / (1 + (t - 1) * lr_decay)`.",
+      "desc_ko": "`lr / (1 + (t - 1) * lr_decay)`에 사용되는 학습률 감쇠 계수입니다."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Coupled L2 penalty `g += wd * p`.",
+      "desc_ko": "결합 L2 감쇠 계수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-10",
+      "desc_en": "Denominator stability constant.",
+      "desc_ko": "분모 안정화 상수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Adagrad> / ComputeResult<()>",
+    "desc_en": "Implements `Optimizer`.",
+    "desc_ko": "`Optimizer` 트레이트를 구현합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Length mismatch, host-accessible NaN/Inf gradient, or `HostBridged` device.",
+      "when_ko": "길이 불일치, NaN/Inf 그래디언트, 또는 `HostBridged` 디바이스일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses `clr = lr / (1.0 + (step.saturating_sub(1) as f32) * lr_decay)`. Persists `p{i}.ss` in `state_dict()` and restores it in `load_state_dict()`.",
+    "ko": "`clr = lr / (1.0 + (step.saturating_sub(1) as f32) * lr_decay)`를 사용하며 `state_dict()`에서 `p{i}.ss`를 저장·복원합니다."
+  },
+  "formula": "\\eta_t = \\frac{\\eta}{1 + (t - 1)\\delta}, \\qquad s_t = s_{t-1} + g_t^2, \\qquad \\theta_t = \\theta_{t-1} - \\eta_t \\frac{g_t}{\\sqrt{s_t} + \\epsilon}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = Adagrad::new(ctx, &[&w], AdagradConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "py": "opt = synop.autograd.Adagrad([w], lr=1e-2, lr_decay=0.0, eps=1e-10)",
+    "ts": "const opt = new Adagrad([w], { lr: 1e-2, lrDecay: 0.0 });\n[w] = opt.step([w], [dw]);"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{Adagrad, AdagradConfig, Optimizer};\nlet mut opt = Adagrad::new(ctx, &[&w], AdagradConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "ts": "import { Adagrad } from \"synop\";\nconst opt = new Adagrad([w], { lr: 1e-2, lrDecay: 0.0, eps: 1e-10 });\n[w] = opt.step([w], [dw]);"
+  },
+  "compare": {
+    "bad_title_en": "Using Adagrad for very long dense training runs",
+    "bad_title_ko": "장기 밀집 학습에 Adagrad 사용",
+    "good_title_en": "Use RMSprop / Adadelta / AdamW when effective LR must not decay to zero",
+    "good_title_ko": "유효 학습률이 0으로 수렴하지 않아야 할 때 RMSprop / Adadelta / AdamW 사용",
+    "bad_code": "// Monotonically growing sum_sq shrinks step sizes indefinitely",
+    "good_code": "RmspropConfig::default() // exponential moving window instead of unbounded sum"
+  },
+  "related": [
+    "opt-rmsprop",
+    "opt-adadelta",
+    "optimizer-state-dict"
+  ]
+}

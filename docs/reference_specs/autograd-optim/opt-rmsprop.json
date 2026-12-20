@@ -1,0 +1,106 @@
+{
+  "slug": "opt-rmsprop",
+  "category": "autograd-optim",
+  "order": 19,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "Rmsprop / RmspropConfig",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim.RMSprop",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Fused RMSprop optimizer with optional variance centering (`centered`) and velocity momentum (`momentum`), persisting `p{i}.v` in `OptimizerStateDict`.",
+    "ko": "선택적 분산 중심화(`centered`)와 모멘텀(`momentum`)을 지원하며 `OptimizerStateDict`에 `p{i}.v`를 저장하는 융합 RMSprop 옵티마이저입니다."
+  },
+  "why": {
+    "en": "Scales updates by an exponentially decaying average of squared gradients rather than an unbounded cumulative sum, making it well suited for non-stationary and RL workloads.",
+    "ko": "무한 누적합 대신 지수이동평균 제곱 그래디언트로 업데이트를 스케일링하므로 비정상(non-stationary) 환경 및 강화학습에 적합합니다."
+  },
+  "signature": "pub struct RmspropConfig { pub lr: f32, pub alpha: f32, pub eps: f32, pub weight_decay: f32, pub momentum: f32, pub centered: bool }\npub fn Rmsprop::new(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: RmspropConfig) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "1e-2",
+      "desc_en": "Learning rate.",
+      "desc_ko": "학습률입니다."
+    },
+    {
+      "name": "alpha",
+      "type": "f32",
+      "default": "0.99",
+      "desc_en": "Smoothing constant for squared-gradient EMA.",
+      "desc_ko": "제곱 그래디언트 EMA 평활 계수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-8",
+      "desc_en": "Denominator stability constant.",
+      "desc_ko": "분모 안정화 상수입니다."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Coupled L2 penalty `g += wd * p`.",
+      "desc_ko": "결합 L2 감쇠 계수입니다."
+    },
+    {
+      "name": "momentum",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Momentum coefficient applied to scaled gradient.",
+      "desc_ko": "스케일링된 그래디언트에 적용되는 모멘텀 계수입니다."
+    },
+    {
+      "name": "centered",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "Normalizes by estimated variance `v - g_avg^2` instead of `v`.",
+      "desc_ko": "`v` 대신 추정 분산 `v - g_avg^2`로 정규화할지 지정합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Rmsprop> / ComputeResult<()>",
+    "desc_en": "Implements `Optimizer`.",
+    "desc_ko": "`Optimizer` 트레이트를 구현합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Length mismatch, host-accessible NaN/Inf gradient, or `HostBridged` device.",
+      "when_ko": "길이 불일치, NaN/Inf 그래디언트, 또는 `HostBridged` 디바이스일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Allocates `v`, `buf`, and `g_avg` tensors per parameter. `state_dict()` persists `p{i}.v` (note: `buf` and `g_avg` are NOT currently serialized in `state_dict()`).",
+    "ko": "파라미터마다 `v`, `buf`, `g_avg` 버퍼를 할당합니다. `state_dict()`는 `p{i}.v`만 저장합니다(`buf`와 `g_avg`는 현재 저장되지 않습니다)."
+  },
+  "formula": "v_t = \\alpha v_{t-1} + (1-\\alpha) g_t^2, \\quad \\tilde{v}_t = \\begin{cases}v_t - \\bar{g}_t^2 & \\text{centered}\\\\ v_t & \\text{std}\\end{cases}, \\quad \\theta_t = \\theta_{t-1} - \\eta \\frac{g_t}{\\sqrt{\\max(\\tilde{v}_t, 0)} + \\epsilon}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = Rmsprop::new(ctx, &[&w], RmspropConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "py": "opt = synop.autograd.Rmsprop([w], lr=1e-2, alpha=0.99, centered=False)",
+    "ts": "const opt = new Rmsprop([w], { lr: 1e-2, alpha: 0.99, centered: false });\n[w] = opt.step([w], [dw]);"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{Optimizer, Rmsprop, RmspropConfig};\nlet mut opt = Rmsprop::new(ctx, &[&w], RmspropConfig { centered: true, momentum: 0.9, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "ts": "import { Rmsprop } from \"synop\";\nconst opt = new Rmsprop([w], { lr: 1e-2, alpha: 0.99, momentum: 0.9, centered: true });\n[w] = opt.step([w], [dw]);"
+  },
+  "compare": {
+    "bad_title_en": "Assuming centered variance can go negative and NaN sqrt",
+    "bad_title_ko": "centered 분산이 음수가 되어 sqrt NaN이 발생할 수 있음",
+    "good_title_en": "Kernel clamps (v - g_avg^2).max(0.0) before sqrt",
+    "good_title_ko": "커널이 sqrt 전에 (v - g_avg^2).max(0.0)으로 클램프",
+    "bad_code": "denom = (v - g_avg * g_avg).sqrt() + eps // FP rounding -> NaN",
+    "good_code": "denom = (vi - ga * ga).max(0.0).sqrt() + eps // inside rmsprop_fused_step"
+  },
+  "related": [
+    "opt-adagrad",
+    "opt-adadelta",
+    "opt-adam"
+  ]
+}

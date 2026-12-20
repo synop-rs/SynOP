@@ -1,0 +1,86 @@
+{
+  "slug": "safetensors-header-guard",
+  "category": "graph-dist-io",
+  "order": 7,
+  "group_en": "3. Zero-Pickle Checkpoint I/O (synop-io)",
+  "group_ko": "3. 제로 피클 체크포인트 I/O (synop-io)",
+  "name": "Safetensors Header & Bounds Guard",
+  "kind": "pattern",
+  "module": "synop_io::safetensors",
+  "safety": "Zero-Pickle + Strict Bounds & Alignment",
+  "pytorch_equiv": "safetensors header validation",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Pure-Rust recursive-descent JSON header parser (JsonCursor) and binary bounds validator enforced on every deserialize_safetensors() and load_safetensors() call.",
+    "ko": "모든 deserialize_safetensors() 및 load_safetensors() 호출에서 강제되는 순수 Rust 재귀 하강 JSON 헤더 파서(JsonCursor) 및 바이너리 경계 검증기입니다."
+  },
+  "why": {
+    "en": "Untrusted checkpoint headers can declare huge lengths, truncated payloads, reversed data_offsets, or misaligned byte slices. Validating header length, UTF-8, offsets, dtype allowlist, and element alignment before allocation prevents crashes and out-of-bounds reads.",
+    "ko": "신뢰할 수 없는 체크포인트 헤더는 거대한 헤더 길이, 잘린 페이로드, 역전된 data_offsets, 정렬되지 않은 바이트 슬라이스를 포함할 수 있습니다. 할당 전에 헤더 길이, UTF-8, 오프셋, DType 허용 목록, 원소 정렬을 검증해 크래시와 범위 초과 읽기를 차단합니다."
+  },
+  "signature": "// Enforced inside deserialize_safetensors(bytes: &[u8], ctx: &ComputeContext) -> IoResult<HashMap<String, DenseTensor>>",
+  "params": [
+    {
+      "name": "bytes",
+      "type": "&[u8]",
+      "default": "required",
+      "desc_en": "Input buffer validated in order: len >= 8, 8 + header_len <= len, valid UTF-8, strict JsonCursor parse, data_offsets bounds, and dtype alignment.",
+      "desc_ko": "len >= 8, 8 + header_len <= len, 유효 UTF-8, 엄격한 JsonCursor 파싱, data_offsets 경계, DType 정렬 순으로 검증하는 입력 버퍼입니다."
+    }
+  ],
+  "returns": {
+    "type": "IoResult<HashMap<String, DenseTensor>>",
+    "desc_en": "Only proceeds to tensor buffer allocation after every header invariant passes.",
+    "desc_ko": "모든 헤더 불변식을 통과한 뒤에만 텐서 버퍼 할당으로 진행합니다."
+  },
+  "errors": [
+    {
+      "code": "IoError::InvalidFormat(\"safetensors file < 8 bytes\")",
+      "when_en": "Input buffer is shorter than the 8-byte little-endian header length prefix.",
+      "when_ko": "입력이 8바이트 리틀엔디언 헤더 길이 접두사보다 짧을 때 반환됩니다."
+    },
+    {
+      "code": "IoError::InvalidFormat(\"safetensors header_len exceeds file size\")",
+      "when_en": "8 + header_len exceeds bytes.len().",
+      "when_ko": "8 + header_len이 bytes.len()을 초과할 때 반환됩니다."
+    },
+    {
+      "code": "IoError::InvalidFormat(\"invalid data_offsets\" / \"exceed payload length\")",
+      "when_en": "data_offsets does not have length 2, has start > end, or end > payload.len().",
+      "when_ko": "data_offsets 길이가 2가 아니거나 start > end이거나 end > payload.len()일 때 반환됩니다."
+    },
+    {
+      "code": "IoError::InvalidFormat(\"byte len not multiple of 4 / 2\")",
+      "when_en": "F32 slice length is not divisible by 4, or BF16/F16 slice length is not divisible by 2.",
+      "when_ko": "F32 슬라이스 길이가 4의 배수가 아니거나 BF16/F16 슬라이스 길이가 2의 배수가 아닐 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "JsonCursor implements minimal recursive-descent JSON scanning with zero external crates (no serde, no pickle). st_str_to_dtype accepts only \"F32\", \"BF16\", \"F16\", \"I32\", and \"U32\"; deserialize_safetensors currently decodes F32, BF16, and F16 payloads and returns IoError::InvalidFormat for other tags.",
+    "ko": "JsonCursor는 외부 크레이트(serde, pickle 없음) 없이 최소 재귀 하강 JSON 파싱을 수행합니다. st_str_to_dtype는 \"F32\", \"BF16\", \"F16\", \"I32\", \"U32\"만 허용하며 deserialize_safetensors는 현재 F32, BF16, F16 페이로드를 디코딩하고 그 외 태그는 IoError::InvalidFormat으로 거부합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let err = deserialize_safetensors(&[0u8; 4], &ctx).unwrap_err();",
+    "py": "synop.io.deserialize_safetensors(raw)  # raises ValueError on corrupt header",
+    "ts": "deserializeSafetensors(raw); // throws on corrupt header"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\nuse synop_io::deserialize_safetensors;\n\nlet ctx = ComputeContext::cpu(2)?;\n// Truncated header (< 8 bytes) is rejected cleanly\nassert!(deserialize_safetensors(&[1, 2, 3], &ctx).is_err());\n// Declared header_len exceeding file size is rejected cleanly\nlet mut bad = 999u64.to_le_bytes().to_vec();\nbad.extend_from_slice(b\"{}\");\nassert!(deserialize_safetensors(&bad, &ctx).is_err());",
+    "py": "import struct\nimport synop.io as io\n\nbad = struct.pack(\"<Q\", 999) + b\"{}\"\ntry:\n    io.deserialize_safetensors(bad)\nexcept Exception as exc:\n    print(\"rejected:\", exc)"
+  },
+  "compare": {
+    "bad_title_en": "Unchecked slice indexing & pickle execution",
+    "bad_title_ko": "미검증 슬라이스 인덱싱 및 pickle 실행",
+    "bad_code": "let hdr = &bytes[8..8 + header_len]; // panics or OOB!",
+    "good_title_en": "Strict bounds + dtype + alignment guard",
+    "good_title_ko": "엄격한 경계 + DType + 정렬 가드",
+    "good_code": "if bytes.len() < 8 { return Err(IoError::InvalidFormat(...)); }\nif 8 + header_len > bytes.len() { return Err(IoError::InvalidFormat(...)); }"
+  },
+  "related": [
+    "load-safetensors",
+    "save-safetensors",
+    "serialize-deserialize-safetensors"
+  ]
+}

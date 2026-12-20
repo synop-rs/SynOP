@@ -1,0 +1,79 @@
+{
+  "slug": "tracked-tensor",
+  "category": "autograd-optim",
+  "order": 2,
+  "group_en": "1. Autograd Engine & Tape Lifecycle",
+  "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
+  "name": "TrackedTensor / NodeId",
+  "kind": "struct",
+  "module": "synop_autograd::tape",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.Tensor (requires_grad=True)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Lightweight handle wrapping a device-resident `DenseTensor`, its topological `NodeId(usize)` inside a `Tape`, and a `requires_grad` flag.",
+    "ko": "디바이스 상주 `DenseTensor`, `Tape` 내 위상 인덱스 `NodeId(usize)`, `requires_grad` 플래그를 묶는 경량 핸들입니다."
+  },
+  "why": {
+    "en": "Separating `TrackedTensor` from plain `DenseTensor` keeps inference tensors free of autograd metadata overhead. `Clone` shares the underlying tensor handle without mutating the tape.",
+    "ko": "`TrackedTensor`를 일반 `DenseTensor`와 분리해 추론 텐서에서 자동미분 메타데이터 비용을 제거합니다. `Clone`은 테이프를 변경하지 않고 내부 텐서 핸들만 복사합니다."
+  },
+  "signature": "pub struct NodeId(pub usize);\npub struct TrackedTensor { /* id: NodeId, data: DenseTensor, requires_grad: bool */ }",
+  "params": [
+    {
+      "name": "data",
+      "type": "DenseTensor",
+      "default": "required",
+      "desc_en": "Backing tensor passed to `Tape::leaf`.",
+      "desc_ko": "`Tape::leaf`에 등록할 원본 텐서입니다."
+    },
+    {
+      "name": "requires_grad",
+      "type": "bool",
+      "default": "required",
+      "desc_en": "Marks whether backward sweep should accumulate gradients for this leaf.",
+      "desc_ko": "역전파 시 이 리프 노드의 그래디언트를 누적할지 지정합니다."
+    }
+  ],
+  "returns": {
+    "type": "NodeId / &DenseTensor / bool",
+    "desc_en": "Accessors `id()`, `data()`, and `requires_grad()` expose immutable metadata.",
+    "desc_ko": "`id()`, `data()`, `requires_grad()` 접근자로 불변 메타데이터를 조회합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Passing a `TrackedTensor` whose `NodeId` does not exist in the target `Tape` during backward.",
+      "when_ko": "역전파 시 대상 `Tape` 범위를 벗어난 `NodeId`를 가진 `TrackedTensor`를 전달하면 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`NodeId` is a plain `#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]` tuple wrapper over `usize`, indexing directly into `Tape::nodes` and `GradStore::grads` in O(1) with zero hashing.",
+    "ko": "`NodeId`는 `usize`를 감싼 `Copy` 튜플 구조체로, 해시 테이블 조회 없이 `Tape::nodes`와 `GradStore::grads`를 O(1) 배열 인덱싱으로 접근합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let leaf = tape.leaf(w, true);\nlet id: NodeId = leaf.id();\nlet raw: &DenseTensor = leaf.data();",
+    "py": "leaf = tape.leaf(w, True)",
+    "ts": "const leaf = tape.leaf(w, true);\nconst id = leaf.id;\nconst raw = leaf.tensor();",
+    "cpp": "auto id = leaf.id().value();\nauto raw = leaf.tensor().value();"
+  },
+  "examples": {
+    "rs": "use std::sync::Arc;\nuse synop_autograd::Tape;\nuse synop_compute::{ComputeContext, DenseTensor};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet mut tape = Tape::new(Arc::clone(&ctx));\nlet x = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 2.0])?;\nlet tx = tape.leaf(x, true);\nassert!(tx.requires_grad());\nassert_eq!(tx.id().0, 0);",
+    "ts": "import { Tape, Tensor } from \"synop\";\nconst tape = new Tape();\nconst tx = tape.leaf(Tensor.fromList([1, 2], [2]), true);\nconsole.log(tx.id, tx.requiresGrad, tx.shape);"
+  },
+  "compare": {
+    "bad_title_en": "Mutating tensors in-place breaks saved backward activations",
+    "bad_title_ko": "텐서 인플레이스 변이는 저장된 역전파 활성값을 손상시킴",
+    "good_title_en": "Read-only data() accessor on TrackedTensor",
+    "good_title_ko": "TrackedTensor의 읽기 전용 data() 접근자",
+    "bad_code": "tensor.data_ptr_mut()[0] = 0.0; // silently corrupts VJP input",
+    "good_code": "let raw: &DenseTensor = tracked.data(); // immutable borrow only"
+  },
+  "related": [
+    "tape",
+    "grad-store",
+    "autograd-modes"
+  ]
+}

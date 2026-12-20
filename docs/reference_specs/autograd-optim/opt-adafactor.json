@@ -1,0 +1,99 @@
+{
+  "slug": "opt-adafactor",
+  "category": "autograd-optim",
+  "order": 15,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "Adafactor / AdafactorConfig",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "Adafactor (Shazeer & Stern, 2018)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Sublinear-memory adaptive optimizer factorizing second moments of 2D `[M, N]` weight matrices into row `[M]` and column `[N]` vectors with RMS update clipping.",
+    "ko": "2D `[M, N]` 가중치 행렬의 2차 모멘트를 행 `[M]`·열 `[N]` 벡터로 인수분해하고 RMS 클리핑을 적용하는 준선형 메모리 옵티마이저입니다."
+  },
+  "why": {
+    "en": "For large matrices `[M, N]`, storing `O(M + N)` state instead of `O(M * N)` slashes optimizer memory dramatically. `state_numel()` exposes the exact allocated state element count.",
+    "ko": "대형 행렬 `[M, N]`에서 `O(M * N)` 대신 `O(M + N)` 상태만 저장해 메모리를 크게 절약합니다. `state_numel()`로 실제 할당된 상태 원소 수를 바로 확인할 수 있습니다."
+  },
+  "signature": "pub struct AdafactorConfig { pub lr: f32, pub decay_rate: f32, pub eps1: f32, pub clip_threshold: f32, pub weight_decay: f32 }\npub fn Adafactor::new(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: AdafactorConfig) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "1e-2",
+      "desc_en": "Step size learning rate.",
+      "desc_ko": "학습률입니다."
+    },
+    {
+      "name": "decay_rate",
+      "type": "f32",
+      "default": "-0.8",
+      "desc_en": "Exponent used in `beta2_t = 1 - t^decay_rate`.",
+      "desc_ko": "`beta2_t = 1 - t^decay_rate` 계산 지수입니다."
+    },
+    {
+      "name": "eps1",
+      "type": "f32",
+      "default": "1e-30",
+      "desc_en": "Regularization constant added to squared gradients.",
+      "desc_ko": "제곱 그래디언트에 더하는 안정화 상수입니다."
+    },
+    {
+      "name": "clip_threshold",
+      "type": "f32",
+      "default": "1.0",
+      "desc_en": "RMS update clipping threshold (`denom = max(rms / clip_threshold, 1.0)`).",
+      "desc_ko": "RMS 업데이트 클리핑 임계값입니다."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Decoupled weight decay coefficient.",
+      "desc_ko": "분리형 weight decay 계수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Adafactor> / usize",
+    "desc_en": "Implements `Optimizer` plus `state_numel(&self) -> usize`.",
+    "desc_ko": "`Optimizer` 트레이트와 `state_numel(&self) -> usize`를 제공합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Length mismatch or host-accessible NaN/Inf gradient.",
+      "when_ko": "길이 불일치 또는 NaN/Inf 그래디언트일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "For rank-2 tensors `[M, N]`, allocates `v_row` (`[M]`) and `v_col` (`[N]`) and accumulates row/column means in FP64 to avoid precision loss. Non-2D tensors fall back to a flat `v_row` (`[numel]`) with `v_col = None`. On CUDA, `adafactor_step` currently runs the FP64-accumulated update on host and writes updated tensors back to device. Current `state_dict()` persists only `optimizer_type` and `step_count`.",
+    "ko": "랭크-2 텐서 `[M, N]`에는 `v_row`(`M`)와 `v_col`(`N`)을 할당하고 정밀도 손실을 막기 위해 FP64로 행/열 평균을 누적합니다. 비-2D 텐서는 `v_row`(`numel`), `v_col = None`으로 폴백합니다. CUDA 경로에서는 현재 호스트에서 FP64 누적 갱신 후 디바이스로 다시 복사합니다. 현재 `state_dict()`는 `optimizer_type`과 `step_count`만 저장합니다."
+  },
+  "formula": "\\beta_{2,t} = 1 - t^{\\rho}, \\quad \\hat{v}_{rc} = \\frac{v^{\\mathrm{row}}_r\\, v^{\\mathrm{col}}_c}{\\mathrm{mean}(v^{\\mathrm{row}})}, \\quad u = \\frac{g}{\\sqrt{\\max(\\hat{v}, 10^{-30})}}, \\quad \\theta_t = (1 - \\eta \\lambda)\\theta_{t-1} - \\eta \\frac{u}{\\max(\\mathrm{RMS}(u)/d, 1)}",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = Adafactor::new(ctx, &[&w], AdafactorConfig::default())?;\nlet n = opt.state_numel();",
+    "py": "opt = synop.autograd.Adafactor([w], lr=1e-2, decay_rate=-0.8, clip_threshold=1.0)",
+    "ts": "const opt = new Adafactor([w], { lr: 1e-2, decayRate: -0.8 });\nconsole.log(opt.stateNumel);"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{Adafactor, AdafactorConfig, Optimizer};\n// For [512, 1024] matrix, state_numel() == 1536 instead of 1048576 (AdamW)\nlet mut opt = Adafactor::new(ctx, &[&w], AdafactorConfig::default())?;\nassert_eq!(opt.state_numel(), 512 + 1024);\nopt.step(&mut [&mut w], &[&dw])?;",
+    "ts": "import { Adafactor } from \"synop\";\nconst opt = new Adafactor([w], { lr: 1e-2, decayRate: -0.8, clipThreshold: 1.0 });\n[w] = opt.step([w], [dw]);"
+  },
+  "compare": {
+    "bad_title_en": "Allocating full 2D m + v buffers on tight VRAM budgets",
+    "bad_title_ko": "제한된 VRAM에서 대형 행렬에 m + v 전체 버퍼 할당",
+    "good_title_en": "Factored v_row + v_col Adafactor state (O(M + N))",
+    "good_title_ko": "인수분해된 v_row + v_col Adafactor 상태(O(M + N))",
+    "bad_code": "// [4096, 4096] AdamW state: 33.5M floats (~134 MiB)",
+    "good_code": "// [4096, 4096] Adafactor state: 8,192 floats (~32 KiB)"
+  },
+  "related": [
+    "opt-lion",
+    "opt-adamw",
+    "opt-muon"
+  ]
+}

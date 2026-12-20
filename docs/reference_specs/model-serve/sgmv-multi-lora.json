@@ -1,0 +1,81 @@
+{
+  "slug": "sgmv-multi-lora",
+  "category": "model-serve",
+  "order": 19,
+  "group_en": "2. Serving Engine, Batching & KV Cache (synop-serve)",
+  "group_ko": "2. 서빙 엔진 · 배칭 · KV 캐시 (synop-serve)",
+  "name": "MultiLoraBatchDispatcher",
+  "kind": "struct",
+  "module": "synop_serve::exec::spec_and_lora",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "Punica / S-LoRA SGMV batched adapter dispatch",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Dispatches one frozen base GEMM followed by heterogeneous per-token-segment `LoRA`, `DoRA`, and `Steering` overlays described by 48-byte `SgmvSegmentEntry` descriptors with zero padding waste.",
+    "ko": "48바이트 `SgmvSegmentEntry` 디스크립터를 사용해 1회의 동결 기본 GEMM 뒤에 이기종 `LoRA`, `DoRA`, `Steering` 세그먼트를 패딩 낭비 없이 합성하는 멀티 어댑터 디스패처입니다."
+  },
+  "why": {
+    "en": "Splitting a mixed-tenant batch into separate forward passes per LoRA destroys GEMM arithmetic intensity. SGMV executes the shared base projection once across all tokens, then adds only the active adapter segments per token slice.",
+    "ko": "테넌트별로 배치를 쪼개 순전파를 반복하면 GEMM 연산 밀도가 무너집니다. SGMV는 공유 기본 투영을 전체 토큰에 한 번만 수행한 뒤 토큰 구간별로 활성 어댑터 델타만 가산합니다."
+  },
+  "signature": "pub struct MultiLoraBatchDispatcher { /* adapter_bank: Arc<AdapterBank>, device: DeviceHandle, max_active_adapters_per_batch: u32, telemetry: Option<Arc<LiveTelemetrySidecar>> */ }",
+  "params": [
+    {
+      "name": "adapter_bank",
+      "type": "Arc<AdapterBank>",
+      "default": "required",
+      "desc_en": "Lock-free snapshot bank supplying frozen base weights and resident adapter slices.",
+      "desc_ko": "동결 기본 가중치와 상주 어댑터 슬라이스를 제공하는 락프리 스냅샷 뱅크입니다."
+    },
+    {
+      "name": "max_active_adapters_per_batch",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Limit on distinct adapter slots active inside a single fused batch.",
+      "desc_ko": "단일 융합 배치 내 동시에 활성화할 수 있는 최대 고유 어댑터 수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<SgmvBatchDescriptor>",
+    "desc_en": "Validated batch descriptor holding `segments_meta: Box<[SgmvSegmentEntry]>`, `pinned_adapter_snapshot`, `max_rank`, and `zero_padding_verified`.",
+    "desc_ko": "`segments_meta`, `pinned_adapter_snapshot`, `max_rank`, `zero_padding_verified`를 담은 검증된 배치 디스크립터를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::AdapterDispatchFailed",
+      "when_en": "Active adapters exceed `max_active_adapters_per_batch`, segment ranges overlap, or an adapter ID is missing.",
+      "when_ko": "활성 어댑터 수 초과, 세그먼트 구간 중첩, 미등록 어댑터 ID 참조 시 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`SgmvSegmentEntry` is compile-time verified at 48 bytes (`#[repr(C)]`), storing `a_dev_ptr`, `b_dev_ptr`, `aux_mag_dev_ptr` (DoRA), `adapter_slot_id`, `[token_start, token_end)`, `scale_bits`, `rank`, `flags` (`FLAG_BASE_ONLY_SKIP`, `FLAG_DORA_MAGNITUDE`, `FLAG_STEERING_VECTOR`, `FLAG_ALIGNED_16B`), and `adapter_dtype_tag`. Base-only tokens set `FLAG_BASE_ONLY_SKIP` to skip adapter work completely.",
+    "ko": "`SgmvSegmentEntry`는 48바이트(`#[repr(C)]`)로 검증되며 `a_dev_ptr`, `b_dev_ptr`, `aux_mag_dev_ptr`(DoRA), `adapter_slot_id`, `[token_start, token_end)`, `scale_bits`, `rank`, `flags`, `adapter_dtype_tag`를 저장합니다. 기본 모델 토큰은 `FLAG_BASE_ONLY_SKIP`으로 어댑터 연산을 생략합니다."
+  },
+  "formula": "y_{t} = x_t W_{\\text{base}}^\\top + \\mathbf{1}_{a(t) \\neq 0}\\, s_{a(t)}\\, (x_t A_{a(t)}^\\top) B_{a(t)}^\\top",
+  "diagram": "",
+  "calls": {
+    "rs": "let desc = dispatcher.build_batch_descriptor(target_param, &token_segments)?;",
+    "py": "disp = synop.serve.MultiLoraBatchDispatcher(adapter_bank, max_active_adapters_per_batch=16)",
+    "ts": "const disp = new MultiLoraBatchDispatcher(adapterBank, { maxActiveAdaptersPerBatch: 16 });",
+    "cpp": "auto disp = synop::serve::MultiLoraBatchDispatcher(adapter_bank, 16);"
+  },
+  "examples": {
+    "rs": "let dispatcher = MultiLoraBatchDispatcher::new(adapter_bank, device, 16, Some(telemetry))?;\nlet batch_desc = dispatcher.build_batch_descriptor(param_id, &segments)?;\nlet out = dispatcher.dispatch_fused_base_and_sgmv(&ctx, &batch_desc, &x)?;",
+    "py": "import synop\ndisp = synop.serve.MultiLoraBatchDispatcher(ab, max_active_adapters_per_batch=16, telemetry=tel)\nprint(disp.adapter_count)",
+    "ts": "import { MultiLoraBatchDispatcher } from \"synop\";\nconst disp = new MultiLoraBatchDispatcher(ab, { maxActiveAdaptersPerBatch: 16, telemetry: tel });\nconsole.log(disp.adapterCount);"
+  },
+  "compare": {
+    "bad_title_en": "Splitting mixed-tenant requests into N tiny GEMMs starves GPU SMs",
+    "bad_title_ko": "테넌트별로 배치를 N개의 작은 GEMM으로 쪼개면 GPU SM 활용률이 급감합니다",
+    "good_title_en": "One fused base GEMM + 48-byte SGMV segment dispatch handles mixed ranks",
+    "good_title_ko": "1회 기본 GEMM + 48바이트 SGMV 세그먼트 디스패치가 이기종 랭크를 처리합니다",
+    "bad_code": "for adapter_id, sub_x in group_by_adapter(batch):\n    ys.append(run_separate_forward(adapter_id, sub_x))",
+    "good_code": "let out = dispatcher.dispatch_fused_base_and_sgmv(&ctx, &desc, &x)?;"
+  },
+  "related": [
+    "adapter-bank",
+    "weight-bank",
+    "serving-engine",
+    "radix-prefix-cache"
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "slug": "pass-dce-cse",
+  "category": "graph-dist-io",
+  "order": 7,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "dce_pass / cse_pass",
+  "kind": "fn",
+  "module": "synop_graph::passes",
+  "safety": "#![forbid(unsafe_code)] + remat_epoch Guard",
+  "pytorch_equiv": "torch.fx DCE / CSE passes",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Dead Code Elimination (reverse DFS reachability from outputs) and epoch-scoped Common Subexpression Elimination with commutative canonicalization on Add, Mul, MulAdd, and FusedAddRmsNorm.",
+    "ko": "출력에서 역방향 DFS 도달성을 검사하는 죽은 코드 제거(DCE)와 remat_epoch로 범위가 제한된 공통 부분식 제거(CSE) 패스입니다. Add, Mul, MulAdd, FusedAddRmsNorm에 교환법칙 정규화를 적용합니다."
+  },
+  "why": {
+    "en": "Redundant ops waste memory bandwidth and intermediate buffer slots. Scoping CSE strictly by remat_epoch guarantees checkpoint rematerialization nodes are never collapsed back into original forward nodes, preserving VRAM savings.",
+    "ko": "불필요한 연산은 메모리 대역폭과 중간 버퍼 슬롯을 낭비합니다. CSE 키를 remat_epoch로 엄격히 분리하면 체크포인트 재계산 노드가 원본 순전파 노드로 다시 병합되지 않아 VRAM 절감 효과가 유지됩니다."
+  },
+  "signature": "pub fn dce_pass(graph: &mut IrGraph) -> usize;\npub fn cse_pass(graph: &mut IrGraph) -> usize;",
+  "params": [
+    {
+      "name": "graph",
+      "type": "&mut IrGraph",
+      "default": "required",
+      "desc_en": "Static SSA graph mutated in place by flipping node.alive and remapping inputs.",
+      "desc_ko": "node.alive 플래그 갱신 및 입력 재매핑이 제자리에서 적용되는 SSA 그래프입니다."
+    }
+  ],
+  "returns": {
+    "type": "usize",
+    "desc_en": "Number of compute nodes removed (dce_pass) or deduplicated (cse_pass).",
+    "desc_ko": "제거된 연산 노드 수(dce_pass) 또는 중복 통합된 노드 수(cse_pass)를 반환합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "dce_pass keeps Input/Param source nodes intact and marks unreachable compute nodes alive = false. cse_pass hashes (node.remat_epoch, CseKey) using IEEE-754 bit patterns (to_bits()) for scalar constants so NaN/signed-zero distinctions stay exact, and skips Input, Param, and FusedRegion.",
+    "ko": "dce_pass는 Input/Param 소스를 보존하고 도달 불가능한 연산 노드를 alive = false로 표시합니다. cse_pass는 스칼라 상수를 IEEE-754 비트 패턴(to_bits())으로 해싱해 (node.remat_epoch, CseKey) 키를 구성하며, Input, Param, FusedRegion은 건너뜁니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let removed = dce_pass(&mut ir);\nlet deduped = cse_pass(&mut ir);",
+    "py": "ir, removed = synop.graph.dce_pass(ir)\nir, deduped = synop.graph.cse_pass(ir)",
+    "ts": "const dce = dcePass(ir);\nconst cse = csePass(ir);"
+  },
+  "examples": {
+    "rs": "use synop_dtype::ScalarDType;\nuse synop_graph::{GraphBuilder, cse_pass, dce_pass};\n\nlet mut gb = GraphBuilder::new();\nlet a = gb.input(&[2, 2], ScalarDType::F32)?;\nlet b = gb.input(&[2, 2], ScalarDType::F32)?;\nlet s1 = gb.add(a, b)?;\nlet s2 = gb.add(b, a)?; // commutative duplicate\nlet out = gb.add(s1, s2)?;\ngb.set_outputs(&[out]);\nlet mut ir = gb.build()?;\nassert_eq!(cse_pass(&mut ir), 1);\nassert_eq!(dce_pass(&mut ir), 0);",
+    "py": "import synop.graph as g\n\ngb = g.GraphBuilder()\na = gb.input([2, 2])\nb = gb.input([2, 2])\ns1 = gb.add(a, b)\ns2 = gb.add(b, a)\ngb.set_outputs([gb.add(s1, s2)])\nir, deduped = g.cse_pass(gb.build())\nassert deduped == 1",
+    "ts": "import { GraphBuilder, csePass } from \"synop\";\n\nconst gb = new GraphBuilder();\nconst a = gb.input([2, 2]);\nconst b = gb.input([2, 2]);\ngb.setOutputs([gb.add(gb.add(a, b), gb.add(b, a))]);\nconst { count } = csePass(gb.build());\nconsole.log(count); // 1"
+  },
+  "compare": {
+    "bad_title_en": "Global CSE ignoring checkpoint epoch",
+    "bad_title_ko": "체크포인트 에포크를 무시하는 전역 CSE",
+    "bad_code": "seen.insert(op_key, node.outputs); // collapses remat!",
+    "good_title_en": "remat_epoch-scoped CSE key",
+    "good_title_ko": "remat_epoch 범위 분리 CSE 키",
+    "good_code": "let scoped_key = (node.remat_epoch, key);\nseen.insert(scoped_key, node.outputs.clone());"
+  },
+  "related": [
+    "ir-graph",
+    "pass-report",
+    "pass-fusion",
+    "memory-plan"
+  ]
+}

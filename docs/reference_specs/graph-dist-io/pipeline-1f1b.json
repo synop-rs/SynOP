@@ -1,0 +1,79 @@
+{
+  "slug": "pipeline-1f1b",
+  "category": "graph-dist-io",
+  "order": 8,
+  "group_en": "2. Distributed Mesh, DTensor & FSDP (synop-dist)",
+  "group_ko": "2. 분산 메시 · DTensor · FSDP (synop-dist)",
+  "name": "PipelineSchedule1F1B",
+  "kind": "struct",
+  "module": "synop_dist::parallel",
+  "safety": "Bounded Activation Memory (S - s)",
+  "pytorch_equiv": "torch.distributed.pipelining.Schedule1F1B",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Standard 1F1B (One-Forward-One-Backward) pipeline-parallel schedule (Warmup -> Steady 1F1B -> Cooldown) bounding peak in-flight activations on stage s to num_stages - s.",
+    "ko": "Warmup -> Steady 1F1B -> Cooldown 3단계로 스테이지 s의 최대 동시 활성화 수를 num_stages - s로 제한하는 표준 1F1B 파이프라인 병렬 스케줄러입니다."
+  },
+  "why": {
+    "en": "Naive GPipe executes all micro-batch forwards before any backward, requiring O(num_microbatches) activation memory. 1F1B alternates one backward and one forward during steady state to release activation memory promptly.",
+    "ko": "단순 GPipe는 모든 마이크로배치 순전파를 끝낸 뒤 역전파를 수행하므로 O(num_microbatches) 활성화 메모리가 필요합니다. 1F1B는 정상 구간에서 역전파와 순전파를 1:1로 교차해 활성화를 즉시 해제합니다."
+  },
+  "signature": "pub fn new(num_stages: usize, num_microbatches: usize) -> ComputeResult<Self>;\npub fn stage_schedule(&self, stage_idx: usize) -> ComputeResult<(Vec<PipelineAction>, usize)>;",
+  "params": [
+    {
+      "name": "num_stages",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of pipeline stages (>= 1), matching mesh pp axis size in execute_1f1b().",
+      "desc_ko": "파이프라인 스테이지 수(>= 1)입니다. execute_1f1b()에서는 메시 pp 축 크기와 일치해야 합니다."
+    },
+    {
+      "name": "num_microbatches",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Total micro-batches (>= 1) pipelined in one step.",
+      "desc_ko": "한 스텝에 파이프라이닝할 총 마이크로배치 수(>= 1)입니다."
+    },
+    {
+      "name": "stage_idx",
+      "type": "usize",
+      "default": "required (stage_schedule)",
+      "desc_en": "Zero-based stage index in 0..num_stages.",
+      "desc_ko": "0..num_stages 범위의 스테이지 인덱스입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(Vec<PipelineAction>, usize)>",
+    "desc_en": "Ordered Forward/Backward micro-batch actions plus peak_in_flight_activations for that stage.",
+    "desc_ko": "정렬된 Forward/Backward 마이크로배치 액션 시퀀스와 해당 스테이지의 peak_in_flight_activations를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Zero stages/microbatches, stage_idx >= num_stages, or pp axis/stage/input mismatch in execute_1f1b().",
+      "when_ko": "스테이지/마이크로배치 수가 0이거나 stage_idx >= num_stages, 또는 execute_1f1b() 인자 길이가 불일치할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Computes warmup = (num_stages - stage_idx).min(num_microbatches) and steady = num_microbatches - warmup, emits warmup Forwards, alternates steady (Backward, Forward) pairs, and drains remaining Backwards in cooldown. Total actions always equal 2 * num_microbatches.",
+    "ko": "warmup = (num_stages - stage_idx).min(num_microbatches), steady = num_microbatches - warmup으로 계산한 뒤 워밍업 Forward, 정상 구간 (Backward, Forward) 교차, 쿨다운 Backward 순으로 방출합니다. 총 액션 수는 항상 2 * num_microbatches입니다."
+  },
+  "formula": "\\text{peak\\_in\\_flight}(s) = \\min(P - s, M)",
+  "diagram": "sequenceDiagram\n    participant S0 as Stage 0 (warmup=4)\n    participant S1 as Stage 1 (warmup=3)\n    participant S2 as Stage 2 (warmup=2)\n    participant S3 as Stage 3 (warmup=1)\n    S0->>S1: F(mb0)\n    S1->>S2: F(mb0)\n    S2->>S3: F(mb0)\n    S3->>S3: F(mb0) then B(mb0)\n    S3->>S2: B(mb0)\n    Note over S0,S3: Steady 1F1B keeps peak in-flight <= P - s\n    S2->>S1: B(mb0)\n    S1->>S0: B(mb0)",
+  "calls": {
+    "rs": "let sched = PipelineSchedule1F1B::new(4, 8)?;\nlet (actions, peak) = sched.stage_schedule(0)?;",
+    "py": "sched = synop.dist.PipelineSchedule1F1B(num_stages=4, num_microbatches=8)\nactions, peak = sched.stage_schedule(0)",
+    "ts": "const sched = new PipelineSchedule1F1B(4, 8);\nconst res = sched.stageSchedule(0);"
+  },
+  "examples": {
+    "rs": "use synop_dist::PipelineSchedule1F1B;\n\nlet sched = PipelineSchedule1F1B::new(4, 8)?;\nlet (actions_s0, peak_s0) = sched.stage_schedule(0)?;\nlet (_actions_s3, peak_s3) = sched.stage_schedule(3)?;\nassert_eq!(actions_s0.len(), 16);\nassert_eq!(peak_s0, 4);\nassert_eq!(peak_s3, 1);",
+    "py": "import synop.dist as dist\n\nsched = dist.PipelineSchedule1F1B(num_stages=4, num_microbatches=8)\nactions, peak = sched.stage_schedule(0)\nassert len(actions) == 16 and peak == 4",
+    "ts": "import { PipelineSchedule1F1B } from \"synop\";\n\nconst sched = new PipelineSchedule1F1B(4, 8);\nconsole.log(sched.stageSchedule(0).peakInFlight); // 4"
+  },
+  "compare": {},
+  "related": [
+    "device-mesh",
+    "collective-backend",
+    "fsdp-zero3"
+  ]
+}

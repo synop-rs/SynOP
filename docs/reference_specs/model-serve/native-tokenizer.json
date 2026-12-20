@@ -1,0 +1,79 @@
+{
+  "slug": "native-tokenizer",
+  "category": "model-serve",
+  "order": 27,
+  "group_en": "3. Sampling, Speculative Decoding & Tokenization",
+  "group_ko": "3. 샘플링 · 투기적 디코딩 · 토크나이저",
+  "name": "TokenizerBackend / TokenizerLoader",
+  "kind": "trait",
+  "module": "synop_model::tokenizer",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "tokenizers.Tokenizer / transformers.AutoTokenizer",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Pure-Rust `tokenizer.json` engine implementing `ByteLevelBpeTokenizer`, `WordPieceTokenizer`, and `UnigramTokenizer` behind `TokenizerBackend` and an extensible `TokenizerRegistry`, paired with `ByteVocabDetokenizer` for streaming UTF-8 output.",
+    "ko": "`TokenizerBackend` 트레이트와 확장형 `TokenizerRegistry` 아래 `ByteLevelBpeTokenizer`, `WordPieceTokenizer`, `UnigramTokenizer`를 구현한 순수 Rust `tokenizer.json` 토크나이저입니다. 스트리밍 UTF-8 출력은 `ByteVocabDetokenizer`와 짝을 이룹니다."
+  },
+  "why": {
+    "en": "Removing Python/C++ `tokenizers` dependencies lets edge binaries, WASM/Node hosts, and Rust serving engines tokenize identically from a single `tokenizer.json` artifact with zero regex engine bloat.",
+    "ko": "Python/C++ `tokenizers` 의존성을 제거하면 엣지 바이너리, Node 호스트, Rust 서빙 엔진 모두 단일 `tokenizer.json`으로 동일한 토큰화를 수행할 수 있습니다."
+  },
+  "signature": "pub trait TokenizerBackend: Send + Sync { fn algorithm_name(&self) -> &'static str; fn vocab_size(&self) -> usize; fn special_ids(&self) -> SpecialTokenIds; fn token_to_id(&self, token: &str) -> Option<u32>; fn id_to_token(&self, id: u32) -> Option<&str>; fn is_special_token(&self, id: u32) -> bool; fn encode(&self, text: &str, add_special_tokens: bool) -> ModelResult<Vec<u32>>; fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> ModelResult<String>; }",
+  "params": [
+    {
+      "name": "json_str",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "HuggingFace `tokenizer.json` content parsed via `synop_model::json::JsonValue`.",
+      "desc_ko": "`synop_model::json::JsonValue`로 파싱할 HuggingFace `tokenizer.json` 문자열입니다."
+    },
+    {
+      "name": "add_special_tokens / skip_special_tokens",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "Controls BOS/EOS insertion during `encode` and special-token stripping during `decode`.",
+      "desc_ko": "`encode` 시 BOS/EOS 삽입과 `decode` 시 특수 토큰 제외 여부를 제어합니다."
+    }
+  ],
+  "returns": {
+    "type": "ModelResult<Vec<u32>> / ModelResult<String>",
+    "desc_en": "Token IDs from `encode`, UTF-8 text from `decode`, or a `Send + Sync` `Arc<dyn TokenizerBackend>` from `TokenizerLoader` / `TokenizerRegistry`.",
+    "desc_ko": "`encode`는 토큰 ID 목록, `decode`는 UTF-8 문자열, `TokenizerLoader`/`TokenizerRegistry`는 `Arc<dyn TokenizerBackend>`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::InvalidArgumentDetail",
+      "when_en": "Unsupported tokenizer model type or malformed `tokenizer.json` structure.",
+      "when_ko": "지원하지 않는 토크나이저 모델 타입이거나 `tokenizer.json` 구조가 손상되었을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Includes GPT-2 reversible byte-to-unicode lookup (`gpt2_byte_to_unicode() -> [char; 256]`) for `ByteLevelBpeTokenizer`, continuing prefix handling (`##`) for `WordPieceTokenizer`, and Viterbi/score pieces with `add_dummy_prefix` for `UnigramTokenizer`. For live token-by-token streaming across multi-byte UTF-8 characters, `synop_serve::core::decode::ByteVocabDetokenizer` buffers incomplete byte sequences until valid code points complete.",
+    "ko": "`ByteLevelBpeTokenizer`용 `gpt2_byte_to_unicode()`, `WordPieceTokenizer`용 접두사(`##`) 처리, `UnigramTokenizer`용 점수 기반 조각과 `add_dummy_prefix`를 내장합니다. 멀티바이트 UTF-8 스트리밍 출력 시에는 `ByteVocabDetokenizer`가 불완전 바이트 시퀀스를 버퍼링해 깨짐 없이 플러시합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let tok = TokenizerLoader::from_hf_tokenizer_json(json_str)?;",
+    "py": "tok = synop.model.Tokenizer.from_hf_tokenizer_json(json_str); ids = tok.encode(\"hello\", True)",
+    "ts": "const tok = Tokenizer.fromHfTokenizerJson(jsonStr); const ids = tok.encode(\"hello\", true);"
+  },
+  "examples": {
+    "rs": "use synop_model::{TokenizerLoader, TokenizerBackend};\nlet tok = TokenizerLoader::from_hf_tokenizer_json(tok_json)?;\nlet ids = tok.encode(\"hello world\", true)?;\nlet text = tok.decode(&ids, true)?;",
+    "py": "import synop\ntok = synop.model.Tokenizer.from_hf_tokenizer_json(tok_json)\nids = tok.encode(\"hello world\", add_special_tokens=True)\nassert tok.decode(ids, skip_special_tokens=True) == \"hello world\"",
+    "ts": "import { Tokenizer, ByteLevelBpeTokenizer } from \"synop\";\nconst tok = Tokenizer.fromHfTokenizerJson(tokJson);\nconst ids = tok.encode(\"hello world\", true);\nconsole.log(tok.algorithmName, tok.decode(ids, true));"
+  },
+  "compare": {
+    "bad_title_en": "Splitting UTF-8 bytes per streamed token emits U+FFFD replacement chars",
+    "bad_title_ko": "스트리밍 토큰마다 UTF-8 바이트를 강제 디코딩하면 U+FFFD 깨짐이 발생합니다",
+    "good_title_en": "Pure-Rust TokenizerBackend + ByteVocabDetokenizer handle multi-byte UTF-8 cleanly",
+    "good_title_ko": "순수 Rust TokenizerBackend + ByteVocabDetokenizer가 멀티바이트 UTF-8을 안전하게 처리합니다",
+    "bad_code": "chunk = tok_bytes.decode(\"utf-8\", errors=\"replace\")  # splits Korean/emoji!",
+    "good_code": "detok = synop.serve.ByteVocabDetokenizer(vocab_bytes)\nchunk = detok.push_token(tok_id)  # waits for complete UTF-8 scalar"
+  },
+  "related": [
+    "serving-engine",
+    "stop-criteria-evaluator",
+    "sampling-params"
+  ]
+}

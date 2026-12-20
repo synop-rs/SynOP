@@ -1,0 +1,93 @@
+{
+  "slug": "grad-scaler",
+  "category": "autograd-optim",
+  "order": 6,
+  "group_en": "1. Autograd Engine & Tape Lifecycle",
+  "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
+  "name": "GradScaler",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.amp.GradScaler",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Dynamic FP16 loss scaler that unscales gradients on device, verifies finiteness and `DeviceNumericStatus`, skips overflowing steps, and adapts the scale factor.",
+    "ko": "디바이스에서 그래디언트 역스케일링과 유한성·`DeviceNumericStatus` 검사를 수행하고, 오버플로 스텝을 건너뛰며 스케일 팩터를 자동 조절하는 동적 손실 스케일러입니다."
+  },
+  "why": {
+    "en": "FP16 gradients underflow below `6e-5` without loss scaling, yet scaling too high triggers `Inf`/`NaN`. `GradScaler` keeps updates transactional so corrupt gradients never reach weights or optimizer moments.",
+    "ko": "FP16 학습에서 손실 스케일링이 없으면 작은 그래디언트가 언더플로되고, 과도한 스케일은 `Inf`/`NaN`을 유발합니다. `GradScaler`는 비정상 그래디언트가 가중치와 모멘트에 닿지 않도록 트랜잭션 방식으로 스텝을 건너뜁니다."
+  },
+  "signature": "pub struct GradScaler {\n    pub scale: f32,\n    pub growth_factor: f32,\n    pub backoff_factor: f32,\n    pub growth_interval: usize,\n    pub growth_tracker: usize,\n    pub skipped_steps: usize,\n}",
+  "params": [
+    {
+      "name": "init_scale",
+      "type": "f32",
+      "default": "65536.0",
+      "desc_en": "Initial positive finite loss scale factor.",
+      "desc_ko": "초기 양수 유한 손실 스케일 팩터입니다."
+    },
+    {
+      "name": "growth_factor",
+      "type": "f32",
+      "default": "2.0",
+      "desc_en": "Multiplier applied after `growth_interval` consecutive clean steps.",
+      "desc_ko": "`growth_interval`회 연속 정상 스텝 후 곱하는 증가 계수입니다."
+    },
+    {
+      "name": "backoff_factor",
+      "type": "f32",
+      "default": "0.5",
+      "desc_en": "Multiplier applied when overflow/NaN is detected (clamped to `>= 1.0`).",
+      "desc_ko": "오버플로/NaN 감지 시 곱하는 축소 계수입니다(최소 `1.0`으로 클램프)."
+    },
+    {
+      "name": "growth_interval",
+      "type": "usize",
+      "default": "2000",
+      "desc_en": "Consecutive clean steps required before growing `scale` (clamped to `>= 1`).",
+      "desc_ko": "`scale`을 키우기 전 필요한 연속 정상 스텝 수입니다(최소 `1`)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<bool> / ComputeResult<Option<VerifiedGrads<'a>>>",
+    "desc_en": "`step_and_update` returns `Ok(true)` if applied or `Ok(false)` if skipped. `try_unscale_and_verify` returns `Ok(Some(token))` only when finite.",
+    "desc_ko": "`step_and_update`는 적용 시 `Ok(true)`, 건너뛰기 시 `Ok(false)`를 반환합니다. `try_unscale_and_verify`는 모든 그래디언트가 유한할 때만 `Ok(Some(token))`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`self.scale` is non-positive or non-finite before unscaling.",
+      "when_ko": "역스케일링 전 `self.scale`이 0 이하이거나 비유한 값인 경우 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Calls `unscale_and_check_finite(ctx, g, 1.0 / scale)` per gradient. `try_unscale_and_verify` additionally checks `ctx.numeric_status().is_clean()` and issues an affine `VerifiedGrads` token so the caller never even borrows `&mut params` on overflow. On any fault, `scale = (scale * backoff_factor).max(1.0)`, `growth_tracker = 0`, and `skipped_steps += 1`.",
+    "ko": "각 그래디언트에 `unscale_and_check_finite(ctx, g, 1.0 / scale)`를 수행합니다. `try_unscale_and_verify`는 추가로 `ctx.numeric_status().is_clean()`을 확인해 정상일 때만 `VerifiedGrads` 아핀 토큰을 발급하므로 오버플로 시 `&mut params`를 빌리지도 않습니다."
+  },
+  "formula": "",
+  "diagram": "flowchart TD\n    A[\"scale_grads_inplace(ctx, grads)\"] --> B[\"Backward pass\"]\n    B --> C[\"unscale_and_check_finite(1 / scale)\"]\n    C --> D{\"All finite & numeric_status clean?\"}\n    D -- Yes --> E[\"Issue VerifiedGrads / opt.step()\"]\n    E --> F[\"growth_tracker += 1\"]\n    F --> G{\"growth_tracker >= growth_interval?\"}\n    G -- Yes --> H[\"scale *= growth_factor; tracker = 0\"]\n    G -- No --> I[\"Return Ok(true) / Some(token)\"]\n    H --> I\n    D -- No --> J[\"Clear numeric_status latch\"]\n    J --> K[\"scale = max(scale * backoff_factor, 1.0)\"]\n    K --> L[\"tracker = 0; skipped_steps += 1\"]\n    L --> M[\"Return Ok(false) / None\"]",
+  "calls": {
+    "rs": "let applied = scaler.step_and_update(&ctx, &mut opt, &mut [&mut w], &mut grads)?;",
+    "py": "scaler = synop.autograd.GradScaler(init_scale=65536.0)",
+    "ts": "const scaler = new GradScaler({ initScale: 65536 });\nconst { applied, params: next } = scaler.stepAdamw(opt, params, grads);",
+    "cpp": "auto scaler = synop::autograd::GradScaler::create(65536.0f).value();"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{GradScaler, Optimizer};\n\nlet mut scaler = GradScaler::default();\nscaler.scale_grads_inplace(&ctx, &mut grads)?;\nif let Some(verified) = scaler.try_unscale_and_verify(&ctx, &mut grads)? {\n    opt.step_verified(&mut [&mut w], verified)?;\n}",
+    "ts": "import { AdamW, GradScaler } from \"synop\";\nconst scaler = new GradScaler({ initScale: 65536, growthInterval: 2000 });\nconst res = scaler.stepAdamw(opt, [w], [dw]);\nif (res.applied) { w = res.params[0]; }"
+  },
+  "compare": {
+    "bad_title_en": "Stepping optimizer before checking FP16 overflow",
+    "bad_title_ko": "FP16 오버플로 확인 전 옵티마이저 스텝 호출",
+    "good_title_en": "Transactional try_unscale_and_verify issuing VerifiedGrads",
+    "good_title_ko": "VerifiedGrads를 발급하는 트랜잭션 try_unscale_and_verify",
+    "bad_code": "scale_inplace_f32(&ctx, &mut g, 1.0 / scale)?;\nopt.step(&mut [&mut w], &[&g])?; // may corrupt weights if Inf",
+    "good_code": "if let Some(vg) = scaler.try_unscale_and_verify(&ctx, &mut grads)? {\n    opt.step_verified(&mut [&mut w], vg)?;\n}"
+  },
+  "related": [
+    "clip-grad-norm",
+    "autograd-modes",
+    "opt-adamw"
+  ]
+}

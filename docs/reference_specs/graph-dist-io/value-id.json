@@ -1,0 +1,73 @@
+{
+  "slug": "value-id",
+  "category": "graph-dist-io",
+  "order": 1,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "ValueId",
+  "kind": "struct",
+  "module": "synop_graph::ir",
+  "safety": "#![forbid(unsafe_code)] + Copy/Eq/Hash",
+  "pytorch_equiv": "torch.fx.Node (SSA edge ID)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Dense 32-bit SSA value index inside an IrGraph arena, uniquely identifying each immutable tensor edge produced by an Input, Param, or compute IrNode.",
+    "ko": "IrGraph 아레나 내부의 불변 SSA 텐서 엣지를 가리키는 32비트 밀집 인덱스입니다. Input, Param 또는 연산 IrNode의 출력을 고유하게 식별합니다."
+  },
+  "why": {
+    "en": "Pointer-linked IR nodes scatter heap allocations and complicate value remapping during compiler passes. A compact ValueId(u32) indexes flat Vec<ValueMeta> and Vec<StorageLoc> arrays in O(1) with zero pointer chasing.",
+    "ko": "포인터로 연결된 IR 노드는 힙 할당을 분산시키고 컴파일 패스 중 값 재매핑을 어렵게 만듭니다. ValueId(u32)는 평탄한 Vec<ValueMeta>와 Vec<StorageLoc> 배열을 포인터 추적 없이 O(1)로 인덱싱합니다."
+  },
+  "signature": "pub struct ValueId(pub u32);",
+  "params": [
+    {
+      "name": "0",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Zero-based dense slot index into IrGraph::values.",
+      "desc_ko": "IrGraph::values 배열을 가리키는 0 기반 밀집 인덱스입니다."
+    }
+  ],
+  "returns": {
+    "type": "ValueId",
+    "desc_en": "4-byte Copy, Eq, Ord, and Hash identifier valid within its owning IrGraph.",
+    "desc_ko": "소유 IrGraph 내부에서 유효한 4바이트 Copy, Eq, Ord, Hash 식별자입니다."
+  },
+  "errors": [
+    {
+      "code": "Index out of bounds (caller contract)",
+      "when_en": "Passing a ValueId from a different IrGraph or beyond graph.values.len() into builder/pass helpers.",
+      "when_ko": "다른 IrGraph의 ValueId 또는 graph.values.len() 범위를 벗어난 ID를 빌더/패스 헬퍼에 전달할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Derives Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, and Ord. Commutative CSE canonicalization uses Ord directly to sort operands via (*a).min(*b) and (*a).max(*b), ensuring Add(a, b) and Add(b, a) map to identical keys.",
+    "ko": "Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord를 구현합니다. 교환법칙이 성립하는 CSE 정규화에서 (*a).min(*b)와 (*a).max(*b)로 피연산자를 직접 정렬하여 Add(a, b)와 Add(b, a)가 동일한 키로 매핑되도록 보장합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let x: ValueId = gb.input(&[2, 4], ScalarDType::F32)?;",
+    "py": "vid = gb.input([2, 4])  # returns ValueId",
+    "ts": "const vid = new ValueId(0);"
+  },
+  "examples": {
+    "rs": "use synop_dtype::ScalarDType;\nuse synop_graph::{GraphBuilder, ValueId};\n\nlet mut gb = GraphBuilder::new();\nlet x: ValueId = gb.input(&[2, 4], ScalarDType::F32)?;\nlet y: ValueId = gb.scale(x, 2.0)?;\ngb.set_outputs(&[y]);\nlet graph = gb.build()?;\nassert_eq!(graph.values[y.0 as usize].numel, 8);",
+    "py": "import synop.graph as g\n\ngb = g.GraphBuilder()\nx = gb.input([2, 4])\ny = gb.scale(x, 2.0)\ngb.set_outputs([y])\nprint(x.id, y.id)",
+    "ts": "import { GraphBuilder, ValueId } from \"synop\";\n\nconst gb = new GraphBuilder();\nconst x = gb.input([2, 4]);\nconst vid = new ValueId(x);\nconsole.log(vid.id);"
+  },
+  "compare": {
+    "bad_title_en": "Heap-allocated Rc<RefCell<Node>> edges",
+    "bad_title_ko": "힙 할당 Rc<RefCell<Node>> 엣지",
+    "bad_code": "struct Node { inputs: Vec<Rc<RefCell<Node>>> }",
+    "good_title_en": "Dense arena ValueId(u32) indexing",
+    "good_title_ko": "밀집 아레나 ValueId(u32) 인덱싱",
+    "good_code": "pub struct ValueId(pub u32);\n// remap: map[v.0 as usize]"
+  },
+  "related": [
+    "ir-graph",
+    "graph-builder",
+    "traced-tensor",
+    "memory-plan"
+  ]
+}

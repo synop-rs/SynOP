@@ -1,0 +1,87 @@
+{
+  "slug": "bound-model-runtime",
+  "category": "model-serve",
+  "order": 12,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "BoundModelRuntime",
+  "kind": "struct",
+  "module": "synop_model::runtime",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "Compiled/bound nn.Module ready for inference",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Live inference executor binding a frozen `ModelInstance`, lock-free `AdapterBank`, optional `PrecisionMapManager`, `ModalityRouter`, and `synop-inspect` probe registry behind the `ModelExecutor` trait.",
+    "ko": "동결된 `ModelInstance`, 락프리 `AdapterBank`, 선택적 `PrecisionMapManager`, `ModalityRouter`, `synop-inspect` 프로브 레지스트리를 `ModelExecutor` 트레이트로 결합한 실행 런타임입니다."
+  },
+  "why": {
+    "en": "`synop-serve` depends only on `BoundModelRuntime` / `ModelExecutor`, keeping Layer 5 completely decoupled from model recipe internals, training graphs, and weight storage formats.",
+    "ko": "`synop-serve`가 `BoundModelRuntime` / `ModelExecutor`에만 의존하도록 만들어 레이어 5를 레시피 내부, 학습 그래프, 가중치 저장 포맷에서 완전히 분리합니다."
+  },
+  "signature": "pub struct BoundModelRuntime { /* instance: Arc<ModelInstance>, adapter_bank: Arc<AdapterBank>, precision: Option<Arc<PrecisionMapManager>>, modality_router: Option<Arc<ModalityRouter>>, inspect_registry: Option<Arc<ActiveSessionRegistry>> */ }",
+  "params": [
+    {
+      "name": "instance",
+      "type": "Arc<ModelInstance>",
+      "default": "required",
+      "desc_en": "Frozen DAG topology and `ModelConfig`.",
+      "desc_ko": "동결 DAG 토폴로지 및 `ModelConfig`입니다."
+    },
+    {
+      "name": "adapter_bank",
+      "type": "Arc<AdapterBank>",
+      "default": "required",
+      "desc_en": "Snapshot bank holding both base `WeightBank` and resident adapters.",
+      "desc_ko": "기본 `WeightBank`와 상주 어댑터를 함께 보유한 스냅샷 뱅크입니다."
+    }
+  ],
+  "returns": {
+    "type": "BoundModelRuntime",
+    "desc_en": "Cloneable `Send + Sync` executor implementing `ModelExecutor` (`forward_role`, `forward_dag`, `forward_role_for_adapter`, `forward_dag_for_adapter`).",
+    "desc_ko": "`ModelExecutor`(`forward_role`, `forward_dag`, `forward_role_for_adapter`, `forward_dag_for_adapter`)를 구현한 복제 가능 `Send + Sync` 실행기를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::UnknownNetRole",
+      "when_en": "Requested subnet role does not exist in `instance.registry()`.",
+      "when_ko": "요청한 서브넷 역할이 `instance.registry()`에 존재하지 않을 때 발생합니다."
+    },
+    {
+      "code": "ModelError::Compute",
+      "when_en": "Underlying forward execution fails on CPU or GPU `ComputeContext`.",
+      "when_ko": "CPU 또는 GPU `ComputeContext`에서 순전파 실행이 실패할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Fluent builders (`with_precision`, `with_modality_router`, `with_inspect_registry`) attach cross-cutting policies without mutating `ModelInstance`. `swap_base_weights(new_bank)` atomically replaces the base `WeightBank` inside `AdapterBank` so active requests finish on their captured snapshot epoch. `attach_probe_session` enables zero-overhead observation via `synop-inspect`.",
+    "ko": "`with_precision`, `with_modality_router`, `with_inspect_registry` 체이닝으로 `ModelInstance`를 변형하지 않고 정책을 부착합니다. `swap_base_weights`는 `AdapterBank` 내 기본 `WeightBank`를 원자적으로 교체해 진행 중 요청이 캡처된 스냅샷 에폭으로 완료되도록 합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let rt = BoundModelRuntime::new(instance, adapter_bank).with_precision(pm);",
+    "py": "rt = arch.create_bound_runtime(ab)",
+    "ts": "const rt = arch.createBoundRuntime(ab);"
+  },
+  "examples": {
+    "rs": "let rt = BoundModelRuntime::new(arch.instance.clone(), adapter_bank)\n    .with_precision(precision_mgr)\n    .with_modality_router(router);\nlet out = rt.forward_dag(&ctx, entry_role, &input)?;",
+    "py": "import synop\nwb = arch.create_weight_bank()\nab = arch.create_adapter_bank(wb)\nrt = arch.create_bound_runtime(ab)\nprint(rt.model_id, rt.adapter_count)",
+    "ts": "import { ArchitectureRegistry } from \"synop\";\nconst wb = arch.createWeightBank();\nconst ab = arch.createAdapterBank(wb);\nconst rt = arch.createBoundRuntime(ab);\nconsole.log(rt.modelId, rt.adapterCount);"
+  },
+  "compare": {
+    "bad_title_en": "Passing raw nn.Module objects directly into the HTTP/batching server",
+    "bad_title_ko": "원시 nn.Module 객체를 배치 서빙 루프에 직접 넘기는 결합 구조",
+    "good_title_en": "BoundModelRuntime exposes one Send+Sync ModelExecutor contract to synop-serve",
+    "good_title_ko": "BoundModelRuntime이 synop-serve에 단일 Send+Sync ModelExecutor 계약을 제공합니다",
+    "bad_code": "# Server imports training framework & manipulates module weights directly\nserver.model = training_module.eval()",
+    "good_code": "let rt = BoundModelRuntime::new(instance, adapter_bank);\n// Safe for ServingEngine, SpeculativeDecodeCoordinator, and PipelineRegistry"
+  },
+  "related": [
+    "built-architecture",
+    "weight-bank",
+    "adapter-bank",
+    "precision-map",
+    "modality-router",
+    "serving-engine"
+  ]
+}

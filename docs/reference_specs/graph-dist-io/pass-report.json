@@ -1,0 +1,52 @@
+{
+  "slug": "pass-report",
+  "category": "graph-dist-io",
+  "order": 6,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "PassReport",
+  "kind": "struct",
+  "module": "synop_graph::passes",
+  "safety": "#![forbid(unsafe_code)] + Telemetry POD",
+  "pytorch_equiv": "torch.fx pass stats / Inductor counters",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Structured optimization summary returned by optimize_graph, optimize_graph_general, and GraphExecutor::compile, counting live ops before/after, DCE removals, CSE deduplications, and fusions.",
+    "ko": "optimize_graph, optimize_graph_general, GraphExecutor::compile이 반환하는 최적화 요약 구조체입니다. 최적화 전후 활성 연산 수, DCE 제거, CSE 중복 제거, 융합 건수를 집계합니다."
+  },
+  "why": {
+    "en": "Silent compiler passes hide regressions when a pattern stops matching. PassReport lets tests and runtime telemetry assert exact pass effectiveness on every compiled graph.",
+    "ko": "컴파일 패스가 조용히 실행되면 패턴 매칭이 깨져도 회귀를 알아차리기 어렵습니다. PassReport를 통해 테스트와 런타임 텔레메트리가 패스 적용 건수를 정확히 검증할 수 있습니다."
+  },
+  "signature": "pub struct PassReport { pub orig_live_ops: usize, pub dce_removed: usize, pub cse_deduped: usize, pub fused_add_rmsnorm: usize, pub fused_bias_act: usize, pub general_fusion: GeneralFusionReport, pub opt_live_ops: usize }",
+  "params": [],
+  "returns": {
+    "type": "PassReport",
+    "desc_en": "Clone + Default summary struct populated by optimize_graph() or optimize_graph_general().",
+    "desc_ko": "optimize_graph() 또는 optimize_graph_general()이 채우는 Clone + Default 요약 구조체입니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "orig_live_ops and opt_live_ops both call IrGraph::live_compute_ops() (excluding Input and Param sources). dce_removed sums both pre-fusion and post-fusion DCE passes executed inside optimize_graph().",
+    "ko": "orig_live_ops와 opt_live_ops는 모두 IrGraph::live_compute_ops() (Input 및 Param 소스 제외) 결과입니다. dce_removed는 optimize_graph() 내부에서 실행되는 융합 전후 두 번의 DCE 제거 수를 합산합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let rep: PassReport = optimize_graph(&mut ir);",
+    "py": "rep = exec_opt.pass_report",
+    "ts": "const rep = execOpt.passReport;"
+  },
+  "examples": {
+    "rs": "use synop_dtype::ScalarDType;\nuse synop_graph::{GraphBuilder, optimize_graph};\n\nlet mut gb = GraphBuilder::new();\nlet x = gb.input(&[2, 4], ScalarDType::F32)?;\nlet y = gb.add(x, x)?;\nlet _unused = gb.scale(x, 3.0)?;\ngb.set_outputs(&[y]);\nlet mut ir = gb.build()?;\nlet rep = optimize_graph(&mut ir);\nassert_eq!(rep.orig_live_ops, 2);\nassert_eq!(rep.dce_removed, 1);\nassert_eq!(rep.opt_live_ops, 1);",
+    "py": "import synop.graph as g\n\ngb = g.GraphBuilder()\nx = gb.input([2, 4])\ny = gb.add(x, x)\n_ = gb.scale(x, 3.0)\ngb.set_outputs([y])\nopt_ir, rep = g.optimize_graph(gb.build())\nprint(rep.orig_live_ops, rep.dce_removed, rep.opt_live_ops)",
+    "ts": "import { GraphBuilder, optimizeGraph } from \"synop\";\n\nconst gb = new GraphBuilder();\nconst x = gb.input([2, 4]);\nconst y = gb.add(x, x);\ngb.scale(x, 3.0);\ngb.setOutputs([y]);\nconst { report } = optimizeGraph(gb.build());\nconsole.log(report.dceRemoved, report.optLiveOps);"
+  },
+  "compare": {},
+  "related": [
+    "ir-graph",
+    "pass-dce-cse",
+    "pass-fusion",
+    "memory-plan"
+  ]
+}

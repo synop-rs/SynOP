@@ -1,0 +1,85 @@
+{
+  "slug": "graph-builder",
+  "category": "graph-dist-io",
+  "order": 3,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "GraphBuilder",
+  "kind": "struct",
+  "module": "synop_graph::ir",
+  "safety": "#![forbid(unsafe_code)] + Shape/DType Check",
+  "pytorch_equiv": "torch.fx.Graph",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Imperative builder that constructs an IrGraph with eager shape/dtype validation, checkpoint scopes (begin_checkpoint / end_checkpoint), and explicit output binding.",
+    "ko": "형상과 DType 검증, 체크포인트 구간 지정(begin_checkpoint / end_checkpoint), 명시적 출력 바인딩을 수행하며 IrGraph를 조립하는 빌더입니다."
+  },
+  "why": {
+    "en": "Direct arena manipulation risks mismatched ranks, dangling producer indices, or invalid matmul contractions. GraphBuilder validates every op at insertion time before handing off a well-formed IrGraph.",
+    "ko": "아레나를 직접 조작하면 랭크 불일치, 잘못된 producer 인덱스, 유효하지 않은 행렬 곱 축약이 발생할 수 있습니다. GraphBuilder는 노드 삽입 시점에 모든 연산을 검증한 뒤 완성된 IrGraph를 반환합니다."
+  },
+  "signature": "pub struct GraphBuilder { /* values, nodes, inputs, outputs, params, active_checkpoint */ }",
+  "params": [
+    {
+      "name": "dims",
+      "type": "&[i64]",
+      "default": "required",
+      "desc_en": "Concrete tensor dimensions passed to input().",
+      "desc_ko": "input()에 전달하는 구체적인 텐서 형상입니다."
+    },
+    {
+      "name": "dtype",
+      "type": "ScalarDType",
+      "default": "F32 (py/ts)",
+      "desc_en": "Element dtype for input values.",
+      "desc_ko": "입력 값의 원소 DType입니다."
+    },
+    {
+      "name": "outputs",
+      "type": "&[ValueId]",
+      "default": "required",
+      "desc_en": "Root output ValueIds registered via set_outputs() before build().",
+      "desc_ko": "build() 이전에 set_outputs()로 등록하는 출력 루트 ValueId 목록입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<IrGraph>",
+    "desc_en": "build() consumes the builder and returns the validated static IrGraph.",
+    "desc_ko": "build()는 빌더를 소비하여 검증된 정적 IrGraph를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Shape mismatch on binary ops, matmul contraction mismatch, or invalid axis.",
+      "when_ko": "이항 연산 형상 불일치, matmul 축약 차원 불일치, 잘못된 axis 지정 시 반환됩니다."
+    },
+    {
+      "code": "PyRuntimeError (Python)",
+      "when_en": "Calling methods on a Python GraphBuilder already consumed by build().",
+      "when_ko": "Python에서 이미 build()로 소비된 GraphBuilder의 메서드를 다시 호출할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Exposes elementwise ops (add, sub, mul, div, scale, add_const, mul_add, neg, abs, sqrt, rsqrt, exp, softcap, clamp, activation), transformer ops (rmsnorm, matmul, matmul_ex, add_bias, swiglu, embedding, rope, causal_sdpa, gated_residual_mix), and checkpoint delimiters.",
+    "ko": "원소별 연산(add, sub, mul, div, scale, add_const, mul_add, neg, abs, sqrt, rsqrt, exp, softcap, clamp, activation), 트랜스포머 연산(rmsnorm, matmul, matmul_ex, add_bias, swiglu, embedding, rope, causal_sdpa, gated_residual_mix), 체크포인트 경계 API를 제공합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut gb = GraphBuilder::new();\nlet x = gb.input(&[2, 4], ScalarDType::F32)?;\nlet ir = gb.build()?;",
+    "py": "gb = synop.graph.GraphBuilder()\nx = gb.input([2, 4])\nir = gb.build()",
+    "ts": "const gb = new GraphBuilder();\nconst x = gb.input([2, 4]);\nconst ir = gb.build();"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ActivationOp, ComputeContext, DenseTensor};\nuse synop_dtype::ScalarDType;\nuse synop_graph::GraphBuilder;\n\nlet ctx = ComputeContext::cpu(2)?;\nlet mut gb = GraphBuilder::new();\nlet x = gb.input(&[2, 4], ScalarDType::F32)?;\nlet w = gb.param(\"norm.w\", DenseTensor::ones_f32(&ctx, &[4])?)?;\nlet n = gb.rmsnorm(x, w, 1e-6)?;\nlet y = gb.activation(n, ActivationOp::Silu)?;\ngb.set_outputs(&[y]);\nlet ir = gb.build()?;",
+    "py": "import synop\nimport synop.graph as g\n\ngb = g.GraphBuilder()\nx = gb.input([2, 4])\nw = gb.param(\"norm.w\", synop.Tensor.ones([4]))\ny = gb.activation(gb.rmsnorm(x, w, eps=1e-6), \"silu\")\ngb.set_outputs([y])\nir = gb.build()",
+    "ts": "import { GraphBuilder, Tensor } from \"synop\";\n\nconst gb = new GraphBuilder();\nconst x = gb.input([2, 4]);\nconst w = gb.param(\"norm.w\", Tensor.ones([4]));\nconst y = gb.activation(gb.rmsnorm(x, w, 1e-6), \"silu\");\ngb.setOutputs([y]);\nconst ir = gb.build();"
+  },
+  "compare": {},
+  "related": [
+    "ir-graph",
+    "value-id",
+    "graph-tracer",
+    "pass-fusion"
+  ]
+}

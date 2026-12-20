@@ -1,0 +1,94 @@
+{
+  "slug": "opt-sgd",
+  "category": "autograd-optim",
+  "order": 11,
+  "group_en": "2. 12 Built-In Fused Optimizers",
+  "group_ko": "2. 12종 내장 융합 옵티마이저",
+  "name": "Sgd / SgdConfig",
+  "kind": "struct",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.optim.SGD",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Single-pass fused SGD optimizer supporting coupled L2 weight decay, classical momentum, Nesterov lookahead, `ParamGroup`, and `OptimizerStateDict` (`p{i}.vel`).",
+    "ko": "결합 L2 weight decay, 모멘텀, 네스테로프 가속, `ParamGroup`, `OptimizerStateDict`(`p{i}.vel`)를 지원하는 단일 패스 융합 SGD 옵티마이저입니다."
+  },
+  "why": {
+    "en": "Fuses weight decay, velocity update, Nesterov lookahead, and parameter update into one device pass (`sgd_fused_step`) with zero temporary tensor allocations.",
+    "ko": "weight decay, 속도 버퍼 갱신, 네스테로프 룩어헤드, 파라미터 갱신을 임시 버퍼 없이 단일 디바이스 패스(`sgd_fused_step`)로 융합합니다."
+  },
+  "signature": "pub struct SgdConfig { pub lr: f32, pub momentum: f32, pub weight_decay: f32, pub nesterov: bool }\npub fn Sgd::new(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: SgdConfig) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "lr",
+      "type": "f32",
+      "default": "1e-2",
+      "desc_en": "Step size learning rate.",
+      "desc_ko": "학습률입니다."
+    },
+    {
+      "name": "momentum",
+      "type": "f32",
+      "default": "0.9",
+      "desc_en": "Momentum factor (0 disables velocity buffer update).",
+      "desc_ko": "모멘텀 계수입니다(0이면 속도 버퍼를 사용하지 않음)."
+    },
+    {
+      "name": "weight_decay",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Coupled L2 penalty added to gradient before momentum.",
+      "desc_ko": "모멘텀 적용 전 그래디언트에 더하는 결합 L2 감쇠 계수입니다."
+    },
+    {
+      "name": "nesterov",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "Enables Nesterov momentum lookahead `g + mu * v`.",
+      "desc_ko": "네스테로프 룩어헤드 `g + mu * v` 활성화 여부입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Sgd> / ComputeResult<()>",
+    "desc_en": "`Sgd` implements `Optimizer` and `with_param_groups`. `step` updates `params` in place.",
+    "desc_ko": "`Sgd`는 `Optimizer`와 `with_param_groups`를 구현하며 `step`은 `params`를 인플레이스로 갱신합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`params`/`grads`/`velocities` length mismatch or host-accessible NaN/Inf gradient.",
+      "when_ko": "`params`/`grads`/`velocities` 길이 불일치 또는 호스트 접근 가능한 NaN/Inf 그래디언트가 감지되면 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses internal `dampening: f32 = 0.0`. On `step == 1`, initializes velocity directly to the L2-adjusted gradient `v = g` (matching PyTorch's first-step rule). `state_dict()` persists `p{i}.vel`. Supports `NativeCpu`, `NativeCuda`, and `HostBridged`.",
+    "ko": "내부적으로 `dampening = 0.0`을 사용합니다. `step == 1`에서는 PyTorch 규칙에 맞춰 속도를 `v = g`로 직접 초기화합니다. `state_dict()`는 `p{i}.vel`을 저장하며 `NativeCpu`, `NativeCuda`, `HostBridged`를 모두 지원합니다."
+  },
+  "formula": "g_t \\leftarrow g_t + \\lambda \\theta_{t-1}, \\quad v_t = \\mu v_{t-1} + g_t, \\quad d_t = \\begin{cases} g_t + \\mu v_t & \\text{Nesterov} \\\\ v_t & \\text{classic} \\end{cases}, \\quad \\theta_t = \\theta_{t-1} - \\eta d_t",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut opt = Sgd::new(ctx, &[&w], SgdConfig { lr: 1e-2, momentum: 0.9, nesterov: true, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "py": "opt = synop.autograd.Sgd([w], lr=1e-2, momentum=0.9, nesterov=True)",
+    "ts": "const opt = new Sgd([w], { lr: 1e-2, momentum: 0.9, nesterov: true });\n[w] = opt.step([w], [dw]);",
+    "cpp": "auto opt = synop::autograd::Optimizer::sgd(params, 1e-2f, 0.9f, 0.0f, true).value();"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{Optimizer, Sgd, SgdConfig};\nlet mut opt = Sgd::new(ctx, &[&w], SgdConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "ts": "import { Sgd } from \"synop\";\nconst opt = new Sgd([w], { lr: 0.01, momentum: 0.9, weightDecay: 0.0, nesterov: false });\n[w] = opt.step([w], [dw]);"
+  },
+  "compare": {
+    "bad_title_en": "Separate tensor ops allocate temporaries every step",
+    "bad_title_ko": "개별 텐서 연산 체인은 매 스텝 임시 버퍼를 할당함",
+    "good_title_en": "Single-pass fused sgd_fused_step kernel",
+    "good_title_ko": "단일 패스 융합 sgd_fused_step 커널",
+    "bad_code": "vel = vel * mu + g; w = w - lr * vel; // 4 allocations + launches",
+    "good_code": "opt.step(&mut [&mut w], &[&dw])?; // 1 fused pass, 0 temp buffers"
+  },
+  "related": [
+    "param-group",
+    "optimizer-state-dict",
+    "lr-schedulers",
+    "opt-adamw"
+  ]
+}

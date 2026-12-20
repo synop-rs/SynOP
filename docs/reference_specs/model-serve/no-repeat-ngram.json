@@ -1,0 +1,80 @@
+{
+  "slug": "no-repeat-ngram",
+  "category": "model-serve",
+  "order": 24,
+  "group_en": "3. Sampling, Speculative Decoding & Tokenization",
+  "group_ko": "3. 샘플링 · 투기적 디코딩 · 토크나이저",
+  "name": "NoRepeatNGramLogitsProcessor",
+  "kind": "struct",
+  "module": "synop_serve::core::decode",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "transformers.NoRepeatNGramLogitsProcessor",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Pre-temperature `LogitProcessor` masking any candidate token that would reproduce a previously seen `n`-gram in `history_tokens` by setting its logit to `-inf`.",
+    "ko": "`history_tokens`에서 이미 등장한 `n`-그램을 다시 생성하게 만드는 후보 토큰 로짓을 `-inf`로 마스킹하는 사전 temperature `LogitProcessor`입니다."
+  },
+  "why": {
+    "en": "Greedy and low-temperature decoding often fall into verbatim phrase loops. Suppressing repeated `n`-grams before temperature scaling and softmax prevents degeneration while keeping probability mass normalized over legal continuations.",
+    "ko": "그리디 또는 낮은 temperature 디코딩은 동일한 구절을 무한 반복하기 쉽습니다. temperature 스케일링과 소프트맥스 이전에 반복 `n`-그램을 억제하면 유효 후보의 확률 합 정규화를 유지하면서 루프를 차단합니다."
+  },
+  "signature": "pub struct NoRepeatNGramLogitsProcessor { pub ngram_size: usize }",
+  "params": [
+    {
+      "name": "ngram_size",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Length `n` of forbidden repeated token windows (`0` is a no-op; `1` bans all previously emitted tokens).",
+      "desc_ko": "반복을 금지할 토큰 윈도우 길이 `n`입니다 (`0`은 무시, `1`은 기발생 모든 토큰 금지)."
+    },
+    {
+      "name": "history_tokens",
+      "type": "&[u32]",
+      "default": "required",
+      "desc_en": "Generated/prompt token history scanned for matching `(n - 1)`-token prefixes.",
+      "desc_ko": "`(n - 1)` 길이 접두사 일치를 탐색할 토큰 이력 배열입니다."
+    },
+    {
+      "name": "logits",
+      "type": "&mut [f32]",
+      "default": "required",
+      "desc_en": "Vocabulary logits vector `[V]` mutated in place (or returned as a new buffer in Python/TS).",
+      "desc_ko": "어휘 로짓 벡터 `[V]`입니다 (Rust는 제자리 수정, Python/TS는 새 배열 반환)."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<()> / Vec<f32>",
+    "desc_en": "Logits with every forbidden continuation token set to `f32::NEG_INFINITY`.",
+    "desc_ko": "금지된 후속 토큰 로짓이 `f32::NEG_INFINITY`로 마스킹된 벡터를 반환합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Runs as a pre-temperature stage inside `LogitProcessorChain` (same order as HuggingFace `transformers`). When `n == 0` or `history_tokens.len() + 1 < n`, it exits early without allocating. For `n == 1`, it directly masks every token seen in `history_tokens`. For `n >= 2`, it extracts the trailing `(n - 1)` prefix and masks the token following every prior occurrence.",
+    "ko": "`LogitProcessorChain`의 사전 temperature 단계에서 실행됩니다. `n == 0`이거나 `history_tokens.len() + 1 < n`이면 할당 없이 즉시 종료하고, `n == 1`은 모든 기발생 토큰을, `n >= 2`는 직전 `(n - 1)` 접두사와 일치하는 과거 위치의 다음 토큰을 마스킹합니다."
+  },
+  "formula": "\\forall\\, j \\le |H| - n:\\quad H[j..j+n-1] = H[|H|-n+1..|H|] \\implies z_{H[j+n-1]} \\leftarrow -\\infty",
+  "diagram": "",
+  "calls": {
+    "rs": "chain.push_stage(Box::new(NoRepeatNGramLogitsProcessor { ngram_size: 3 }));",
+    "py": "masked = synop.serve.apply_no_repeat_ngram(logits, history, 3)",
+    "ts": "const masked = applyNoRepeatNgram(logits, history, 3);"
+  },
+  "examples": {
+    "rs": "let mut chain = LogitProcessorChain::new();\nchain.push_stage(Box::new(NoRepeatNGramLogitsProcessor { ngram_size: 2 }));\nlet sampler = StatelessTokenSampler::new(PhiloxKey::from_u64(42, 0), chain);",
+    "py": "import synop\nmasked = synop.serve.apply_no_repeat_ngram([1.0, 2.0, 3.0, 4.0], [1, 2, 1], 2)\n# Prefix [1] previously preceded token 2 -> masked[2] == -inf\nassert masked[2] == float(\"-inf\")",
+    "ts": "import { applyNoRepeatNgram } from \"synop\";\nconst masked = applyNoRepeatNgram([1, 2, 3, 4], [1, 2, 1], 2);\nconsole.log(masked[2]); // -Infinity"
+  },
+  "compare": {
+    "bad_title_en": "Applying n-gram bans after softmax leaves probability sum < 1",
+    "bad_title_ko": "소프트맥스 이후에 n-그램을 금지하면 확률 합이 1 미만으로 깨집니다",
+    "good_title_en": "Pre-temperature logit masking preserves exact softmax normalization",
+    "good_title_ko": "사전 temperature 로짓 마스킹이 정확한 소프트맥스 정규화를 유지합니다",
+    "bad_code": "probs[banned_ids] = 0.0  # unnormalized distribution",
+    "good_code": "masked = synop.serve.apply_no_repeat_ngram(logits, history, 3)"
+  },
+  "related": [
+    "stateless-token-sampler",
+    "sampling-params",
+    "stop-criteria-evaluator"
+  ]
+}

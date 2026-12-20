@@ -1,0 +1,91 @@
+{
+  "slug": "clip-grad-norm",
+  "category": "autograd-optim",
+  "order": 9,
+  "group_en": "1. Autograd Engine & Tape Lifecycle",
+  "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
+  "name": "clip_grad_norm_ / VerifiedGrads / GradAccumulator",
+  "kind": "function",
+  "module": "synop_autograd::optim",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.utils.clip_grad_norm_",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Global L2 gradient clipping (`clip_grad_norm_`), single-pass fused norm+finiteness affine token (`VerifiedGrads`), and micro-batch gradient averaging (`GradAccumulator`).",
+    "ko": "전역 L2 그래디언트 클리핑(`clip_grad_norm_`), 단일 패스 노름+유한성 검증 아핀 토큰(`VerifiedGrads`), 마이크로배치 평균 누적기(`GradAccumulator`)입니다."
+  },
+  "why": {
+    "en": "Standard clipping reads gradients twice (once for norm, once for scaling) and does not block NaN from reaching optimizer steps. `VerifiedGrads::clip_and_verify` fuses finite validation and norm computation into a single pass and returns a token consumed by `Optimizer::step_verified`.",
+    "ko": "일반 클리핑은 노름 계산과 스케일링으로 메모리를 여러 번 읽으며 NaN의 옵티마이저 유입을 타입 수준에서 막지 못합니다. `VerifiedGrads::clip_and_verify`는 유한성 검증과 L2 노름 계산을 단일 패스로 융합하고 `Optimizer::step_verified`용 토큰을 발급합니다."
+  },
+  "signature": "pub fn clip_grad_norm_(ctx: &ComputeContext, grads: &mut [DenseTensor], max_norm: f32) -> ComputeResult<f32>\npub fn VerifiedGrads::clip_and_verify<'a>(ctx: &ComputeContext, grads: &'a mut [DenseTensor], max_norm: PositiveF32) -> ComputeResult<VerifiedGrads<'a>>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Compute context (`VerifiedGrads` also checks and clears `ctx.numeric_status()`).",
+      "desc_ko": "실행 컨텍스트입니다(`VerifiedGrads`는 `ctx.numeric_status()` 래치도 검사·해제합니다)."
+    },
+    {
+      "name": "grads",
+      "type": "&mut [DenseTensor]",
+      "default": "required",
+      "desc_en": "Gradient tensors to measure and optionally scale in place.",
+      "desc_ko": "노름 측정 및 인플레이스 스케일링할 그래디언트 텐서 슬라이스입니다."
+    },
+    {
+      "name": "max_norm",
+      "type": "f32 / PositiveF32",
+      "default": "required",
+      "desc_en": "Upper bound on global L2 norm (`PositiveF32` enforces `> 0` finite at type level).",
+      "desc_ko": "전역 L2 노름 상한입니다(`PositiveF32`는 타입 수준에서 양수 유한성을 보장합니다)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<f32> / ComputeResult<VerifiedGrads<'a>>",
+    "desc_en": "`clip_grad_norm_` returns the pre-clip global L2 norm. `VerifiedGrads::clip_and_verify` returns the post-clip finite norm token (`total_norm()`).",
+    "desc_ko": "`clip_grad_norm_`은 클리핑 전 전역 L2 노름을 반환하고, `VerifiedGrads::clip_and_verify`는 클리핑 후 유한 노름을 담은 토큰(`total_norm()`)을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "`VerifiedGrads` detects any NaN/±Inf gradient element or a latched `DeviceNumericStatus` fault before clipping or mutating weights.",
+      "when_ko": "`VerifiedGrads`가 클리핑·가중치 갱신 전에 NaN/±Inf 원소 또는 래치된 `DeviceNumericStatus` 오류를 감지하면 반환됩니다."
+    },
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`GradAccumulator::add_micro_grads` receives a slice length differing from earlier micro-batches.",
+      "when_ko": "`GradAccumulator::add_micro_grads`에 이전 마이크로배치와 길이가 다른 슬라이스가 전달될 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`clip_grad_norm_` uses `clip_coef = max_norm / (total_norm + 1e-6)` when `total_norm.is_finite() && total_norm > max_norm && max_norm > 0.0`. `VerifiedGrads::clip_and_verify` uses exact `max_norm / raw_norm` because both operands are proven strictly positive finite. `GradAccumulator::finish_mean` scales accumulated tensors by `1.0 / count` when `count > 1` and resets `count = 0`.",
+    "ko": "`clip_grad_norm_`은 `total_norm > max_norm`일 때 `max_norm / (total_norm + 1e-6)` 계수를 적용합니다. `VerifiedGrads::clip_and_verify`는 두 값 모두 양수 유한함이 보장되므로 `max_norm / raw_norm`을 사용합니다. `GradAccumulator::finish_mean`은 `count > 1`일 때 `1.0 / count`로 스케일링하고 카운터를 `0`으로 초기화합니다."
+  },
+  "formula": "\\|g\\|_2 = \\sqrt{\\sum_i \\|g_i\\|_2^2}, \\qquad g_i \\leftarrow g_i \\cdot \\frac{\\mathrm{max\\_norm}}{\\|g\\|_2 + \\epsilon}\\;\\;(\\text{when } \\|g\\|_2 > \\mathrm{max\\_norm})",
+  "diagram": "",
+  "calls": {
+    "rs": "let norm = clip_grad_norm_(&ctx, &mut grads, 1.0)?;\nlet vg = VerifiedGrads::clip_and_verify(&ctx, &mut grads, PositiveF32::try_new(1.0)?)?;",
+    "py": "total_norm = synop.autograd.clip_grad_norm(grads, 1.0)",
+    "ts": "const { totalNorm, grads: clipped } = clipGradNorm(grads, 1.0);",
+    "cpp": "auto norm = synop::autograd::clip_grad_norm(grads, 1.0f);"
+  },
+  "examples": {
+    "rs": "use synop_autograd::{GradAccumulator, Optimizer, VerifiedGrads, clip_grad_norm_};\nuse synop_dtype::PositiveF32;\n\nlet mut acc = GradAccumulator::new();\nacc.add_micro_grads(&ctx, micro1)?;\nacc.add_micro_grads(&ctx, micro2)?;\nlet mut grads = acc.finish_mean(&ctx)?;\nlet max_norm = PositiveF32::try_new(1.0)?;\nlet verified = VerifiedGrads::clip_and_verify(&ctx, &mut grads, max_norm)?;\nopt.step_verified(&mut [&mut w], verified)?;",
+    "ts": "import { GradAccumulator, clipAndVerifyGrads, clipGradNorm } from \"synop\";\nconst acc = new GradAccumulator();\nacc.addMicroGrads([g1]);\nacc.addMicroGrads([g2]);\nconst mean = acc.finishMean();\nconst { totalNorm, grads } = clipGradNorm(mean, 1.0);\nconst verifiedNorm = clipAndVerifyGrads(grads, 1.0);"
+  },
+  "compare": {
+    "bad_title_en": "Clipping without checking for NaN gradients",
+    "bad_title_ko": "NaN 그래디언트 검증 없이 클리핑 및 스텝 실행",
+    "good_title_en": "Fused VerifiedGrads::clip_and_verify + step_verified",
+    "good_title_ko": "단일 패스 VerifiedGrads::clip_and_verify + step_verified",
+    "bad_code": "let norm = clip_grad_norm_(&ctx, &mut grads, 1.0)?; // skips scaling if NaN\nopt.step(&mut params, &grefs)?; // fails only later or pollutes state",
+    "good_code": "let vg = VerifiedGrads::clip_and_verify(&ctx, &mut grads, max_norm)?;\nopt.step_verified(&mut params, vg)?; // affine proof of finiteness"
+  },
+  "related": [
+    "grad-scaler",
+    "grad-store",
+    "opt-adamw"
+  ]
+}

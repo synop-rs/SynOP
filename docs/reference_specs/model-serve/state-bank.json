@@ -1,0 +1,91 @@
+{
+  "slug": "state-bank",
+  "category": "model-serve",
+  "order": 6,
+  "group_en": "1. Frozen Model Topology & Banks (synop-model)",
+  "group_ko": "1. 동결 모델 토폴로지 및 뱅크 (synop-model)",
+  "name": "ModelStateContainer (StateBank)",
+  "kind": "struct",
+  "module": "synop_model::state",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "DynamicCache / HybridCache (CoW variant)",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Pure functional copy-on-write container (`pub type StateBank = ModelStateContainer`) holding typed non-training runtime state slots (`KvCache`, `SsmRecurrent`, `Spiking`, `CalibrationAndStats`, `WorldLatent`, `ControlWindow`, `DenoisingTrajectory`, `DiscreteDiffusion`) with O(1) `fork_branch`.",
+    "ko": "비학습 런타임 상태 슬롯(`KvCache`, `SsmRecurrent`, `Spiking`, `CalibrationAndStats`, `WorldLatent`, `ControlWindow`, `DenoisingTrajectory`, `DiscreteDiffusion`)을 O(1) `fork_branch`로 관리하는 순수 함수형 CoW 컨테이너(`StateBank`)입니다."
+  },
+  "why": {
+    "en": "Beam search, speculative decoding rollback, and world-model rollouts need cheap state snapshots without mutating shared KV or SSM tensors in place. `ModelStateContainer` tracks a 32-byte `StateEpochStamp` so stale forks cannot commit into a newer epoch.",
+    "ko": "빔 서치, 투기적 디코딩 롤백, 월드 모델 롤아웃은 공유 KV/SSM 텐서를 제자리에서 덮어쓰지 않는 저비용 스냅샷이 필요합니다. 32바이트 `StateEpochStamp`로 구버전 포크가 새 에폭에 잘못 커밋되는 문제를 방지합니다."
+  },
+  "signature": "pub struct ModelStateContainer { /* registry: Arc<NetRegistry>, slots: Arc<BTreeMap<StateSlotKey, ModelStateSlot>>, stamp: StateEpochStamp, max_fork_branches: usize */ }",
+  "params": [
+    {
+      "name": "expected_epoch",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Optimistic concurrency guard checked by `advance_epoch`.",
+      "desc_ko": "`advance_epoch`에서 검사하는 낙관적 동시성 에폭 값입니다."
+    },
+    {
+      "name": "deep",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "When `false`, `fork_branch` shares `Arc` slots in O(1); when `true`, detaches writable buffers.",
+      "desc_ko": "`false`이면 O(1)로 `Arc` 슬롯을 공유하고, `true`이면 버퍼를 깊은 복사로 분리합니다."
+    }
+  ],
+  "returns": {
+    "type": "ModelStateContainer",
+    "desc_en": "New CoW state snapshot with incremented `branch_id` and linked `parent_branch_id` in its 32-byte `StateEpochStamp`.",
+    "desc_ko": "32바이트 `StateEpochStamp`에 증가된 `branch_id`와 `parent_branch_id`가 기록된 새 CoW 상태 스냅샷을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ModelError::EpochMismatch",
+      "when_en": "`advance_epoch(expected_epoch)` sees a different current epoch.",
+      "when_ko": "`advance_epoch(expected_epoch)` 호출 시 현재 에폭이 일치하지 않을 때 발생합니다."
+    },
+    {
+      "code": "ModelError::ForkBranchLimitExceeded",
+      "when_en": "Active branch forks exceed `max_fork_branches` (`DEFAULT_MAX_FORK_BRANCHES`).",
+      "when_ko": "활성 포크 브랜치 수가 `max_fork_branches` 한도를 초과할 때 발생합니다."
+    },
+    {
+      "code": "ModelError::StateSlotMismatch",
+      "when_en": "A slot lookup or insert uses an incompatible `ModelStateSlotKind`.",
+      "when_ko": "슬롯 조회·삽입 시 `ModelStateSlotKind`가 일치하지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`StateSlotKey` is 8 bytes, `StateEpochStamp` is 32 bytes (`generation`, `epoch`, `branch_id_raw`, `parent_branch_id_raw`), and `ModelStateSlotKind` / `StateForkPolicy` are 1 byte each (`#[repr(u8)]`). `StateForkPolicy` supports `ZeroCopyCowAll`, `CowSequenceShareStats`, `ResetSequenceKeepStats`, and `DeepDetachSequence`.",
+    "ko": "`StateSlotKey`는 8바이트, `StateEpochStamp`는 32바이트(`generation`, `epoch`, `branch_id_raw`, `parent_branch_id_raw`), `ModelStateSlotKind`와 `StateForkPolicy`는 각각 1바이트(`#[repr(u8)]`)입니다. `StateForkPolicy`는 `ZeroCopyCowAll`, `CowSequenceShareStats`, `ResetSequenceKeepStats`, `DeepDetachSequence` 네 가지를 지원합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let child = state.fork_branch(StateForkPolicy::ZeroCopyCowAll, None)?;",
+    "py": "child = state.fork_branch(deep=False)",
+    "ts": "const child = state.forkBranch(false);"
+  },
+  "examples": {
+    "rs": "use synop_model::{ModelStateContainer, StateForkPolicy};\nlet root = ModelStateContainer::empty(arch.instance.registry().clone());\nlet branch = root.fork_branch(StateForkPolicy::CowSequenceShareStats, None)?;\nassert_eq!(branch.stamp().parent_branch_id_raw, root.stamp().branch_id_raw);",
+    "py": "import synop\nstate = arch.state_container()\nfork = state.fork_branch(deep=False)\nnext_ep = state.advance_epoch(state.epoch)\nassert next_ep == state.epoch",
+    "ts": "import { ArchitectureRegistry } from \"synop\";\nconst state = arch.stateContainer();\nconst fork = state.forkBranch(false);\nconsole.log(state.slotCount, fork.epoch, state.generation);"
+  },
+  "compare": {
+    "bad_title_en": "In-place mutation of KV/SSM tensors corrupts speculative rollback branches",
+    "bad_title_ko": "KV/SSM 텐서의 제자리 변경은 투기적 롤백 브랜치를 오염시킵니다",
+    "good_title_en": "Epoch-stamped CoW ModelStateContainer forks safely in O(1)",
+    "good_title_ko": "에폭 스탬프가 부여된 CoW ModelStateContainer가 O(1)로 안전하게 분기합니다",
+    "bad_code": "# Shared cache modified in place; rejecting draft tokens loses prior SSM state\nssm_state = model_step(ssm_state, draft_tokens)",
+    "good_code": "snap = state.fork_branch(deep=False)\n# Rollback simply restores snap if draft verification rejects"
+  },
+  "related": [
+    "built-architecture",
+    "bound-model-runtime",
+    "serving-engine",
+    "paged-kv-pool",
+    "speculative-decoding"
+  ]
+}

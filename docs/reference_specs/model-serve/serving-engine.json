@@ -1,0 +1,108 @@
+{
+  "slug": "serving-engine",
+  "category": "model-serve",
+  "order": 13,
+  "group_en": "2. Serving Engine, Batching & KV Cache (synop-serve)",
+  "group_ko": "2. 서빙 엔진 · 배칭 · KV 캐시 (synop-serve)",
+  "name": "ServingEngine",
+  "kind": "struct",
+  "module": "synop_serve::exec::gov_and_transport",
+  "safety": "zero external crates · pure inference (INV-5)",
+  "pytorch_equiv": "vLLM AsyncLLMEngine / SGLang Engine",
+  "guide_slug": "04-models-and-serving",
+  "summary": {
+    "en": "Top-level pure-inference facade coordinating `AdmissionGovernanceController`, `ContinuousBatchScheduler`, `KvCacheManager`, `PrefixRadixCache`, `StatelessTokenSampler`, `WeightHotSwapCoordinator`, and `LiveTelemetrySidecar`.",
+    "ko": "`AdmissionGovernanceController`, `ContinuousBatchScheduler`, `KvCacheManager`, `PrefixRadixCache`, `StatelessTokenSampler`, `WeightHotSwapCoordinator`, `LiveTelemetrySidecar`를 총괄하는 최상위 순수 추론 퍼사드입니다."
+  },
+  "why": {
+    "en": "Production inference mixes admission control, prefix reuse, chunked prefill, paged KV allocation, optional speculative decoding, multi-LoRA dispatch, disaggregated KV transfer, and graceful drain. `ServingEngine` wires every subsystem behind one deterministic `step_once()` loop.",
+    "ko": "프로덕션 추론은 입학 제어, 프리픽스 재사용, 청크 프리필, 페이징 KV 할당, 투기적 디코딩, 멀티 LoRA, 분리형 KV 전송, 우아한 드레인을 동시에 다룹니다. `ServingEngine`은 이 모든 서브시스템을 단일 `step_once()` 루프로 통합합니다."
+  },
+  "signature": "pub struct ServingEngine { /* runtime: Arc<BoundModelRuntime>, scheduler: Arc<ContinuousBatchScheduler>, kv_manager: Arc<KvCacheManager>, prefix_cache: Arc<PrefixRadixCache>, sampler: Arc<StatelessTokenSampler>, telemetry: Arc<LiveTelemetrySidecar>, governance: Arc<AdmissionGovernanceController> */ }",
+  "params": [
+    {
+      "name": "model_id",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Logical identifier exposed in telemetry and serving responses.",
+      "desc_ko": "텔레메트리와 응답에 노출되는 논리 모델 식별자입니다."
+    },
+    {
+      "name": "runtime",
+      "type": "Arc<BoundModelRuntime>",
+      "default": "required",
+      "desc_en": "Bound pure-inference executor (zero training imports, INV-5).",
+      "desc_ko": "학습 의존성이 없는 순수 추론 실행기입니다 (INV-5)."
+    },
+    {
+      "name": "kv_manager / prefix_cache",
+      "type": "Arc<KvCacheManager> / Arc<PrefixRadixCache>",
+      "default": "required",
+      "desc_en": "Paged KV allocator and 4-tuple collision-proof prefix cache.",
+      "desc_ko": "페이징 KV 할당기와 4튜플 충돌 방지 프리픽스 캐시입니다."
+    },
+    {
+      "name": "telemetry / governance",
+      "type": "Arc<LiveTelemetrySidecar> / Arc<AdmissionGovernanceController>",
+      "default": "required",
+      "desc_en": "Lock-free SLO histogram sidecar and WFQ admission controller.",
+      "desc_ko": "락프리 SLO 히스토그램 사이드카와 WFQ 입학 제어기입니다."
+    }
+  ],
+  "returns": {
+    "type": "ServeResult<ServingEngine>",
+    "desc_en": "Ready serving facade supporting `submit_request`, `cancel_request`, `step_once`, `generate_rollout_batch`, `handle_disagg_peer_abort`, `graceful_drain_and_shutdown`, and `slo_snapshot`.",
+    "desc_ko": "`submit_request`, `cancel_request`, `step_once`, `generate_rollout_batch`, `handle_disagg_peer_abort`, `graceful_drain_and_shutdown`, `slo_snapshot`을 지원하는 서빙 퍼사드를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ServeError::OverloadRejected",
+      "when_en": "`AdmissionGovernanceController` rejects a request due to queue, KV utilization, or draining state.",
+      "when_ko": "큐 포화, KV 사용률 임계치 초과, 드레인 진행 중일 때 입학 제어기가 요청을 거부합니다."
+    },
+    {
+      "code": "ServeError::KvPoolExhausted",
+      "when_en": "No free KV blocks remain even after priority-8 radix eviction.",
+      "when_ko": "우선순위 8 라딕스 퇴거 이후에도 여유 KV 블록이 부족할 때 발생합니다."
+    },
+    {
+      "code": "ServeError::WeightSwapFailed",
+      "when_en": "Atomic `WeightHotSwapCoordinator` cutover detects an epoch mismatch.",
+      "when_ko": "`WeightHotSwapCoordinator` 원자적 교체에서 에폭 불일치가 감지될 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Optional components attach via `with_optional_components` (`PagedStatePool`, `DisaggregatedKvTransferPort`, `SpeculativeDecodeCoordinator`, `MultiLoraBatchDispatcher`). `ServingEngine` also integrates `WeightHotSwapCoordinator` (48-byte `WeightSwapReceipt`) and 32-byte `TokenStreamFrame` transports (`InMemoryFrameTransport`). No CUDA branches are hardcoded; it runs identically on CPU, RTX 6000 Ada GPU, and OOT devices.",
+    "ko": "`with_optional_components`로 `PagedStatePool`, `DisaggregatedKvTransferPort`, `SpeculativeDecodeCoordinator`, `MultiLoraBatchDispatcher`를 선택 부착합니다. 48바이트 `WeightSwapReceipt` 기반 핫스왑과 32바이트 `TokenStreamFrame` 전송을 통합하며 하드코딩된 CUDA 분기 없이 CPU·GPU·OOT 장치에서 동일하게 동작합니다."
+  },
+  "formula": "",
+  "diagram": "sequenceDiagram\n    autonumber\n    participant Client\n    participant Gov as AdmissionGovernance\n    participant Radix as PrefixRadixCache\n    participant Sched as ContinuousBatchScheduler\n    participant KV as PagedKvPool\n    participant Exec as BoundModelRuntime\n    participant Samp as StatelessTokenSampler\n    participant Tel as LiveTelemetrySidecar\n    Client->>Gov: submit_request(prompt, tenant_id)\n    Gov-->>Client: OverloadRejected (if draining/full)\n    Gov->>Radix: match_prefix_and_fork(tokens, adapter, mm_hash)\n    Radix-->>KV: pin shared leases (RadixEvictionGuard)\n    Gov->>Sched: enqueue(AdmissionRequest)\n    loop step_once()\n        Sched->>KV: reserve pages for prefill chunks + decode\n        Sched->>Exec: forward_dag(batched tokens)\n        Exec-->>Samp: logits [B_step, V]\n        Samp->>Samp: Philox4x32 + grammar + stop eval\n        Samp-->>Client: TokenStreamFrame (32B)\n        Samp->>Tel: record TTFT / TPOT / KV util\n    end\n    Client->>Gov: release_admission & unpin leases",
+  "calls": {
+    "rs": "let engine = ServingEngine::new(id, DisaggRole::Hybrid, runtime, entry_role, state_bank, queue, sched, kv_mgr, prefix, sampler, tel, gov, sampling, stop_eval)?;",
+    "py": "eng = synop.serve.ServingEngine(id, rt, state, kv_mgr, prefix, sampler, tel, gov, max_queue_depth=256)",
+    "ts": "const eng = new ServingEngine(id, rt, state, kvMgr, prefix, sampler, tel, gov, { maxQueueDepth: 256 });",
+    "cpp": "// Compose ServingRuntimeBundle via synop/serve.hpp"
+  },
+  "examples": {
+    "rs": "let engine = ServingEngine::new(\n    \"demo-llm\", DisaggRole::Hybrid, runtime, entry_role, state_bank, queue,\n    scheduler, kv_mgr, prefix_cache, sampler, telemetry, governance,\n    default_sampling, stop_eval,\n)?;\nlet snap = engine.slo_snapshot();\nlet drained = engine.graceful_drain_and_shutdown(Duration::from_secs(5))?;",
+    "py": "import synop\neng = synop.serve.ServingEngine(\"demo-llm\", rt, state, kv_mgr, prefix, sampler, tel, gov, max_queue_depth=128)\nprint(eng.active_weight_generation, eng.slo_snapshot())\nassert eng.graceful_drain(5000)",
+    "ts": "import { ServingEngine } from \"synop\";\nconst eng = new ServingEngine(\"demo-llm\", rt, state, kvMgr, prefix, sampler, tel, gov, { maxQueueDepth: 128 });\nconsole.log(eng.modelId, eng.activeWeightGeneration, eng.sloSnapshot());\nconsole.log(eng.gracefulDrain(5000));"
+  },
+  "compare": {
+    "bad_title_en": "Separate ad-hoc scripts for admission, KV cache, sampling, and shutdown",
+    "bad_title_ko": "입학 제어·KV 캐시·샘플링·종료를 개별 스크립트로 흩어 놓는 구조",
+    "good_title_en": "Unified ServingEngine enforces atomic lifecycle, leases, and graceful drain",
+    "good_title_ko": "통합 ServingEngine이 수명주기, 리스, 우아한 드레인을 원자적으로 보장합니다",
+    "bad_code": "# Dropping requests mid-step leaks KV blocks and skips tenant quota release\nstop_flag = True",
+    "good_code": "drained = eng.graceful_drain(5000)  # stops admission, drains in-flight cleanly"
+  },
+  "related": [
+    "bound-model-runtime",
+    "continuous-batcher",
+    "paged-kv-pool",
+    "radix-prefix-cache",
+    "sla-scheduler",
+    "stateless-token-sampler",
+    "serving-metrics"
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "slug": "ir-graph",
+  "category": "graph-dist-io",
+  "order": 2,
+  "group_en": "1. Static SSA Graph Compiler (synop-graph)",
+  "group_ko": "1. 정적 SSA 그래프 컴파일러 (synop-graph)",
+  "name": "IrGraph",
+  "kind": "struct",
+  "module": "synop_graph::ir",
+  "safety": "#![forbid(unsafe_code)] + Dense Arena SSA",
+  "pytorch_equiv": "torch.fx.GraphModule",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Dense contiguous arena storing a static SSA computation graph: tensor metadata (values), topologically ordered nodes (IrNode), graph input/output IDs, and device-resident parameters.",
+    "ko": "정적 SSA 연산 그래프를 밀집 연속 아레나로 보관하는 구조체입니다. 텐서 메타데이터(values), 위상 정렬된 노드(IrNode), 입출력 ID 목록, 디바이스 상주 파라미터를 담습니다."
+  },
+  "why": {
+    "en": "Eager execution incurs per-op dispatch overhead and dynamic allocator churn. IrGraph freezes shapes, dtypes, and dependencies so optimization passes, static memory planning, and CUDA Graph capture operate on a single immutable snapshot.",
+    "ko": "즉시 실행(Eager) 모드는 연산마다 디스패치 비용과 동적 메모리 할당을 유발합니다. IrGraph는 형상, DType, 의존성을 고정하여 최적화 패스, 정적 메모리 플래닝, CUDA Graph 캡처가 단일 스냅샷 위에서 동작하도록 합니다."
+  },
+  "signature": "pub struct IrGraph { pub values: Vec<ValueMeta>, pub nodes: Vec<IrNode>, pub inputs: Vec<ValueId>, pub outputs: Vec<ValueId>, pub params: Vec<DenseTensor> }",
+  "params": [
+    {
+      "name": "values",
+      "type": "Vec<ValueMeta>",
+      "default": "required",
+      "desc_en": "Arena of SSA value metadata (dims, dtype, numel, producer).",
+      "desc_ko": "SSA 값 메타데이터(dims, dtype, numel, producer) 아레나입니다."
+    },
+    {
+      "name": "nodes",
+      "type": "Vec<IrNode>",
+      "default": "required",
+      "desc_en": "Topologically ordered nodes with alive flag, checkpoint_group, and remat_epoch.",
+      "desc_ko": "alive 플래그, checkpoint_group, remat_epoch를 포함하는 위상 정렬 노드 목록입니다."
+    },
+    {
+      "name": "inputs / outputs",
+      "type": "Vec<ValueId>",
+      "default": "required",
+      "desc_en": "Ordered graph input slots and live root output edges.",
+      "desc_ko": "순서가 고정된 그래프 입력 슬롯 및 출력 루트 엣지 목록입니다."
+    },
+    {
+      "name": "params",
+      "type": "Vec<DenseTensor>",
+      "default": "required",
+      "desc_en": "Device-resident trainable weights referenced by IrOp::Param.",
+      "desc_ko": "IrOp::Param 노드가 참조하는 디바이스 상주 학습 가능 가중치입니다."
+    }
+  ],
+  "returns": {
+    "type": "IrGraph",
+    "desc_en": "Cloneable static SSA graph ready for optimize_graph, MemoryPlanner::plan, or GraphExecutor::compile.",
+    "desc_ko": "optimize_graph, MemoryPlanner::plan, GraphExecutor::compile에 바로 전달할 수 있는 정적 SSA 그래프입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "push_value detects checked concrete numel overflow for an invalid shape.",
+      "when_ko": "push_value가 비정상 형상으로 인해 concrete numel 오버플로를 감지할 때 반환됩니다."
+    },
+    {
+      "code": "ComputeError::Schema",
+      "when_en": "TensorShapeSpec::from_concrete rejects invalid dimensions.",
+      "when_ko": "TensorShapeSpec::from_concrete가 유효하지 않은 차원을 거부할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Nodes carry checkpoint_group: Option<u32> and remat_epoch: u32 (0 for original forward/backward, >0 for rematerialized segments). live_compute_ops() counts nodes where alive && !op.is_source(). AOT serialization saves and restores graphs via save_aot_container / load_aot_container.",
+    "ko": "각 노드는 checkpoint_group: Option<u32>와 remat_epoch: u32(원본 순전파/역전파 0, 재계산 구간 >0)를 보관합니다. live_compute_ops()는 alive && !op.is_source() 조건을 만족하는 연산 노드만 집계합니다. AOT 직렬화는 save_aot_container / load_aot_container로 수행합니다."
+  },
+  "formula": "",
+  "diagram": "flowchart TD\n    A[\"GraphBuilder / GraphTracer\"] --> B[\"IrGraph (Static SSA)\"]\n    B --> C[\"dce_pass (pre-clean)\"]\n    C --> D[\"cse_pass (remat_epoch scoped)\"]\n    D --> E[\"fusion_pass (Add+RmsNorm / Bias+Act)\"]\n    E --> F[\"dce_pass (post-clean)\"]\n    F --> G[\"MemoryPlanner::plan\"]\n    G --> H[\"GraphExecutor::compile\"]\n    H --> I[\"capture_cuda_graph / replay_cuda_graph\"]",
+  "calls": {
+    "rs": "let live: usize = graph.live_compute_ops();",
+    "py": "plan = ir.plan_memory()\nrep = ir.optimize()",
+    "ts": "const plan = ir.planMemory();\nconst rep = ir.optimize();"
+  },
+  "examples": {
+    "rs": "use synop_dtype::ScalarDType;\nuse synop_graph::{GraphBuilder, optimize_graph};\n\nlet mut gb = GraphBuilder::new();\nlet x = gb.input(&[2, 4], ScalarDType::F32)?;\nlet y = gb.add(x, x)?;\nlet _dead = gb.scale(x, 10.0)?;\ngb.set_outputs(&[y]);\nlet mut ir = gb.build()?;\nlet rep = optimize_graph(&mut ir);\nassert_eq!(rep.dce_removed, 1);\nassert_eq!(ir.live_compute_ops(), 1);",
+    "py": "import synop.graph as g\n\ngb = g.GraphBuilder()\nx = gb.input([2, 4])\ny = gb.add(x, x)\ngb.set_outputs([y])\nir = gb.build()\nprint(ir.num_nodes, ir.live_compute_ops)",
+    "ts": "import { GraphBuilder } from \"synop\";\n\nconst gb = new GraphBuilder();\nconst x = gb.input([2, 4]);\ngb.setOutputs([gb.add(x, x)]);\nconst ir = gb.build();\nconsole.log(ir.liveComputeOps, ir.verifyAliasHazardFree());"
+  },
+  "compare": {
+    "bad_title_en": "Re-dispatching dynamic ops every step",
+    "bad_title_ko": "스텝마다 동적 연산 재디스패치",
+    "bad_code": "// No dead-code pruning or slot reuse across ops\nlet tmp1 = add(&x, &r)?;\nlet tmp2 = rmsnorm(&tmp1, &w, 1e-6)?;",
+    "good_title_en": "Frozen SSA IrGraph + pass pipeline",
+    "good_title_ko": "고정 SSA IrGraph + 최적화 패스 파이프라인",
+    "good_code": "let mut ir = gb.build()?;\nlet rep = optimize_graph(&mut ir);\nlet plan = MemoryPlanner::plan(&ir);"
+  },
+  "related": [
+    "value-id",
+    "graph-builder",
+    "pass-dce-cse",
+    "pass-fusion",
+    "memory-plan",
+    "cuda-graph-capture"
+  ]
+}

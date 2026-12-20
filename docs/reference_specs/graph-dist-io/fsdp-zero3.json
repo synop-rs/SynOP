@@ -1,0 +1,88 @@
+{
+  "slug": "fsdp-zero3",
+  "category": "graph-dist-io",
+  "order": 7,
+  "group_en": "2. Distributed Mesh, DTensor & FSDP (synop-dist)",
+  "group_ko": "2. 분산 메시 · DTensor · FSDP (synop-dist)",
+  "name": "FullyShardedModel / FsdpShardedParam",
+  "kind": "struct",
+  "module": "synop_dist::fsdp2 / synop_dist::fsdp",
+  "safety": "1/N VRAM + Async Prefetch Overlap",
+  "pytorch_equiv": "torch.distributed.fsdp.fully_shard (FSDP2)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "PyTorch 2.x FSDP2 / 2D HSDP engine (fully_shard, FullyShardedModel) and legacy 1D ZeRO-3 parameter shard (FsdpShardedParam) keeping only 1/world_size weights and AdamW states per rank.",
+    "ko": "랭크당 가중치와 AdamW 상태를 1/world_size만 영구 보관하는 PyTorch 2.x 호환 FSDP2 / 2D HSDP 엔진(fully_shard, FullyShardedModel) 및 레거시 1D ZeRO-3 샤드(FsdpShardedParam)입니다."
+  },
+  "why": {
+    "en": "DDP replicates full weights and AdamW (m, v) moments on every GPU. FSDP2 shards both across the shard mesh axis, overlaps AllGather prefetch with compute on high-priority streams, and optionally adds replicate-axis AllReduce for 2D HSDP.",
+    "ko": "DDP는 모든 GPU에 전체 가중치와 AdamW(m, v) 상태를 중복 저장합니다. FSDP2는 이를 shard 축에 분할하고 고우선순위 스트림에서 AllGather 프리페치를 연산과 중첩하며, 2D HSDP 시 replicate 축 AllReduce를 결합합니다."
+  },
+  "signature": "pub fn fully_shard<U: ShardableUnit>(model: &mut FullyShardedModel, ctxs: &[Arc<ComputeContext>], unit: U, cfg: FullyShardConfig) -> ComputeResult<()>;",
+  "params": [
+    {
+      "name": "model",
+      "type": "&mut FullyShardedModel",
+      "default": "required",
+      "desc_en": "Root FSDP2/HSDP model bound to a 1D or 2D DeviceMesh.",
+      "desc_ko": "1D 또는 2D DeviceMesh에 바인딩된 루트 FSDP2/HSDP 모델입니다."
+    },
+    {
+      "name": "unit",
+      "type": "U: ShardableUnit",
+      "default": "required",
+      "desc_en": "Module block (e.g., MlpBlockUnit) supplying param_specs(), forward_with_params(), and backward_with_params().",
+      "desc_ko": "param_specs(), forward_with_params(), backward_with_params()를 구현하는 모듈 블록(예: MlpBlockUnit)입니다."
+    },
+    {
+      "name": "cfg",
+      "type": "FullyShardConfig",
+      "default": "Default",
+      "desc_en": "Controls MixedPrecisionPolicy, ReshardAfterForwardPolicy (Always/Never), CpuOffloadPolicy, coalescing, and prefetch_depth.",
+      "desc_ko": "MixedPrecisionPolicy, ReshardAfterForwardPolicy(Always/Never), CpuOffloadPolicy, 코얼레싱, prefetch_depth를 제어합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<()>",
+    "desc_en": "Registers the sharded unit on model. Telemetry is retrieved via model.last_telemetry() (Fsdp2StepTelemetry).",
+    "desc_ko": "분할된 유닛을 모델에 등록합니다. 단계별 텔레메트리는 model.last_telemetry()(Fsdp2StepTelemetry)로 조회합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "FsdpShardedParam numel is not divisible by world_size, or DeviceMesh / ctx count mismatches.",
+      "when_ko": "FsdpShardedParam 원소 수가 world_size로 나누어떨어지지 않거나 DeviceMesh / ctx 수가 불일치할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Supports ReshardAfterForwardPolicy::Always (ZeRO-3 minimum peak VRAM) and Never (ZeRO-2 skipping backward AllGather), MixedPrecisionPolicy (BF16/F8E4M3FN AllGather with FP32 master weights and ReduceScatter), CpuOffloadPolicy::CpuPinned, coalesced bucketing, and no_sync gradient accumulation.",
+    "ko": "ReshardAfterForwardPolicy::Always(ZeRO-3 최소 피크 VRAM)와 Never(역전파 AllGather를 생략하는 ZeRO-2), MixedPrecisionPolicy(FP32 마스터 가중치 + BF16/F8E4M3FN AllGather), CpuOffloadPolicy::CpuPinned, 코얼레싱 버킷팅, no_sync 그래디언트 누적을 지원합니다."
+  },
+  "formula": "",
+  "diagram": "sequenceDiagram\n    participant C as Compute Stream\n    participant A as AllGather Stream\n    participant R as ReduceScatter Stream\n    A->>C: Prefetch unit i+1 weights (AllGather)\n    C->>C: Forward unit i with materialized params\n    Note over C: ReshardAfterForward::Always frees unit i full weights\n    C->>R: Backward unit i emits full grads\n    R->>R: ReduceScatter(Avg) + sharded AdamW on 1/N shard",
+  "calls": {
+    "rs": "fully_shard(&mut model, &ctxs, unit, FullyShardConfig::default())?;",
+    "py": "cfg = synop.dist.FullyShardConfig(reshard_after_forward=True, prefetch_depth=1)\nmodel = synop.dist.FullyShardedModel(mesh, cfg)",
+    "ts": "const cfg = new FullyShardConfig({ reshardAfterForward: true, prefetchDepth: 1 });\nconst model = new FullyShardedModel(mesh, cfg);"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\nuse synop_dist::{FsdpShardedParam, InProcessCollectiveBackend};\n\nlet ctxs = vec![ComputeContext::cpu(2)?, ComputeContext::cpu(2)?];\nlet backend = InProcessCollectiveBackend::new(2);\nlet p = FsdpShardedParam::from_f32_slice(&ctxs, &[4, 2], &[1.0; 8])?;\n// param + m + v = 3 * 4 * 4 = 48 bytes per rank (half of DDP!)\nassert_eq!(p.per_rank_permanent_bytes(), 48);\nlet _full = p.all_gather_full(&ctxs, backend.as_ref())?;",
+    "py": "import synop.dist as dist\n\nmesh = dist.DeviceMesh.in_process([2, 2], [\"replicate\", \"shard\"])\ncfg = dist.FullyShardConfig(reshard_after_forward=True, coalesce_all_gather=True)\nmodel = dist.FullyShardedModel(mesh, cfg)\nprint(model.is_hsdp_2d)",
+    "ts": "import { DeviceMesh, FullyShardConfig, FullyShardedModel } from \"synop\";\n\nconst mesh = DeviceMesh.inProcess([2, 2], [\"replicate\", \"shard\"]);\nconst model = new FullyShardedModel(mesh, new FullyShardConfig({ reshardAfterForward: true }));\nconsole.log(model.isHsdp2D);"
+  },
+  "compare": {
+    "bad_title_en": "DDP: 100% weights + optimizer states per GPU",
+    "bad_title_ko": "DDP: GPU마다 전체 가중치와 옵티마이저 상태 복제",
+    "bad_code": "// Each rank stores full P, m, v permanently\nlet permanent = full_numel * 3 * 4;",
+    "good_title_en": "FSDP2 / ZeRO-3: 1/N shard + async prefetch",
+    "good_title_ko": "FSDP2 / ZeRO-3: 1/N 샤드 + 비동기 프리페치",
+    "good_code": "fully_shard(&mut model, &ctxs, unit, FullyShardConfig::default())?;\n// permanent = (full_numel / shard_size) * 3 * 4"
+  },
+  "related": [
+    "device-mesh",
+    "collective-backend",
+    "ddp-wrapper",
+    "dtensor",
+    "nccl-loader"
+  ]
+}
