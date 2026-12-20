@@ -1,0 +1,60 @@
+{
+  "slug": "pooled-buffer",
+  "category": "tensor-compute",
+  "order": 3,
+  "group_en": "1. Core Context, Allocator & DenseTensor",
+  "group_ko": "1. 코어 컨텍스트 · 할당기 · DenseTensor",
+  "name": "PooledBuffer",
+  "kind": "struct",
+  "module": "synop_compute::allocator",
+  "safety": "RAII Drop + DeviceBuffer trait",
+  "pytorch_equiv": "Cached TensorImpl Storage",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "RAII wrapper implementing DeviceBuffer that tracks logical_len vs power-of-two bucket_len and returns memory to CachingAllocator automatically on Drop.",
+    "ko": "logical_len과 2의 거듭제곱 bucket_len을 추적하며 Drop 시 CachingAllocator로 메모리를 자동 반환하는 RAII DeviceBuffer 래퍼입니다."
+  },
+  "why": {
+    "en": "Separating logical_len from bucket_len ensures host slices expose only the requested bytes while the pool recycles the full power-of-two allocation without leaking size metadata or relying on manual free calls.",
+    "ko": "logical_len과 bucket_len을 분리하면 호스트 슬라이스는 요청된 바이트 범위만 노출하면서도 풀은 크기 메타데이터를 잃거나 수동 해제에 의존하지 않고 2의 거듭제곱 블록 전체를 안전하게 재사용할 수 있습니다."
+  },
+  "signature": "pub struct PooledBuffer { /* inner: Option<Box<dyn DeviceBuffer>>, logical_len, bucket_len, allocator */ }",
+  "params": [
+    {
+      "name": "self",
+      "type": "&PooledBuffer",
+      "default": "required",
+      "desc_en": "Provides device(), byte_len(), align(), raw_ptr(), bucket_len(), inner_buf(), and as_host_slice().",
+      "desc_ko": "device(), byte_len(), align(), raw_ptr(), bucket_len(), inner_buf(), as_host_slice() 메서드를 제공합니다."
+    }
+  ],
+  "returns": {
+    "type": "usize / Option<&[u8]> / &dyn DeviceBuffer",
+    "desc_en": "byte_len() returns logical_len, bucket_len() returns the rounded pool block size, and as_host_slice() truncates to logical_len.",
+    "desc_ko": "byte_len()은 logical_len, bucket_len()은 올림된 풀 블록 크기를 반환하며 as_host_slice()는 logical_len까지 슬라이싱합니다."
+  },
+  "errors": [
+    {
+      "code": "panic (expect)",
+      "when_en": "inner_buf() / as_host_slice_mut() panics only if called after internal Drop took inner (unreachable in normal safe Rust).",
+      "when_ko": "정상적인 안전한 Rust 코드에서는 도달하지 않으나, Drop 이후 inner가 비어 있을 경우에만 panic합니다."
+    }
+  ],
+  "internals": {
+    "en": "Implements synop_hal::DeviceBuffer so DenseTensor storage passes uniformly into CPU slices, CUDA device pointers, and custom OOT kernels. When the last Arc<PooledBuffer> reference drops, Drop::drop moves the Box<dyn DeviceBuffer> back into CachingAllocator::recycle.",
+    "ko": "synop_hal::DeviceBuffer를 구현하므로 DenseTensor 저장소는 CPU 슬라이스, CUDA 디바이스 포인터, 커스텀 OOT 커널에 동일하게 전달됩니다. 마지막 Arc<PooledBuffer> 참조가 해제될 때 Drop::drop이 Box<dyn DeviceBuffer>를 CachingAllocator::recycle로 돌려줍니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let len = tensor.buffer().byte_len();"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\nuse synop_hal::DeviceBuffer;\n\nlet ctx = ComputeContext::cpu(2)?;\nlet buf = ctx.allocator().allocate(300, 256)?;\nassert_eq!(buf.byte_len(), 300);\nassert_eq!(buf.bucket_len(), 512);"
+  },
+  "related": [
+    "caching-allocator",
+    "compute-context",
+    "dense-tensor"
+  ]
+}

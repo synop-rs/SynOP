@@ -1,0 +1,90 @@
+{
+  "slug": "pointnet2-set-abstraction",
+  "category": "domains-multimodal",
+  "order": 8,
+  "group_en": "3. 3D Neural Rendering & Geometry (synop-3d)",
+  "group_ko": "3. 3D 뉴럴 렌더링 및 기하 (synop-3d)",
+  "name": "PointNet2SetAbstraction",
+  "kind": "struct",
+  "module": "synop_3d::pointnet",
+  "safety": "#![forbid(unsafe_code)] · deterministic FPS + BallQuery",
+  "pytorch_equiv": "PointNet++ SetAbstraction (SSG)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "PointNet++ Set Abstraction layer (Qi et al., NeurIPS 2017) combining deterministic L2 `farthest_point_sampling`, `ball_query` neighbor grouping, a shared 2-layer ReLU MLP on `[p_j - p_c || f_j]`, and symmetric max-pooling.",
+    "ko": "결정론적 L2 `farthest_point_sampling`, `ball_query` 반경 이웃 그룹화, `[p_j - p_c || f_j]` 공유 2계층 ReLU MLP, 대칭 최대 풀링을 결합한 PointNet++ Set Abstraction 계층(Qi et al., NeurIPS 2017)입니다."
+  },
+  "why": {
+    "en": "Irregular 3D point clouds from LiDAR or depth cameras lack a regular pixel grid. Hierarchical set abstraction reduces `N` points to `S` representative centroids while encoding translation-invariant local geometry (`p_j - p_c`) and permutation-invariant neighborhood features via max pooling.",
+    "ko": "LiDAR·깊이 카메라의 비정형 3D 점군은 정규 픽셀 격자가 없습니다. 계층적 Set Abstraction은 `N`개 점을 `S`개 대표 중심점으로 축소하면서 상대 좌표(`p_j - p_c`)의 평행 이동 불변성과 최대 풀링의 순서 불변성을 동시에 확보합니다."
+  },
+  "signature": "pub struct PointNet2SetAbstraction { pub num_centroids: usize, pub radius: f32, pub max_samples: usize, pub coord_dim: usize, pub in_feat_dim: usize, pub out_dim: usize, pub mlp_1: Linear, pub mlp_2: Linear }",
+  "params": [
+    {
+      "name": "num_centroids",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of centroids `S` selected via deterministic `farthest_point_sampling` (seeded from index `0`).",
+      "desc_ko": "인덱스 `0`에서 시작하는 결정론적 `farthest_point_sampling`으로 선택할 중심점 수 `S`입니다."
+    },
+    {
+      "name": "radius, max_samples",
+      "type": "f32, usize",
+      "default": "required",
+      "desc_en": "Euclidean ball query search radius and maximum neighbors `K` per centroid (missing slots pad with the centroid index).",
+      "desc_ko": "유클리드 반경 검색 크기와 중심점당 최대 이웃 수 `K`입니다(빈 슬롯은 중심점 자신으로 채움)."
+    },
+    {
+      "name": "coord_dim, in_feat_dim",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Spatial coordinate dimension (typically `3`) and optional per-point input feature width (`0` if geometry-only).",
+      "desc_ko": "공간 좌표 차원(보통 `3`)과 선택적 점별 입력 특징 차원입니다(기하 전용은 `0`)."
+    },
+    {
+      "name": "hidden_dim, out_dim",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Shared MLP hidden width and pooled output feature dimension per centroid.",
+      "desc_ko": "공유 MLP 은닉 차원과 중심점별 풀링 출력 특징 차원입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, DenseTensor, Vec<usize>)>",
+    "desc_en": "`forward_infer` returns `(centroid_coords [S, coord_dim], pooled_features [S, out_dim], centroid_indices)`.",
+    "desc_ko": "`forward_infer`는 `(centroid_coords [S, coord_dim], pooled_features [S, out_dim], centroid_indices)`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Returned if `farthest_point_sampling`, query tensor conversion, or `ball_query` fails.",
+      "when_ko": "`farthest_point_sampling`, 쿼리 텐서 생성, 또는 `ball_query` 실패 시 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Centers each neighbor's coordinates on its centroid (`p_j - p_c`), concatenates optional point features, flattens `[S * max_samples, coord_dim + in_feat_dim]` through `mlp_1 -> ReLU -> mlp_2`, and reduces each group with elementwise max-pooling initialized from `f32::NEG_INFINITY`.",
+    "ko": "각 이웃 좌표를 중심점 기준으로 상대화(`p_j - p_c`)하고 선택적 특징을 이어 붙여 `[S * max_samples, coord_dim + in_feat_dim]`을 `mlp_1 -> ReLU -> mlp_2`에 통과시킨 뒤, `f32::NEG_INFINITY`로 초기화된 원소별 최대 풀링을 수행합니다."
+  },
+  "calls": {
+    "rs": "let (cent, feat, idx) = sa.forward_infer(&ctx, &coords, Some(&feats))?;",
+    "py": "sa = synop.three_d.PointNet2SetAbstraction(32, 0.5, 16, 3, 0, 64, 128, seed)",
+    "c99": "synop_3d_pointnet2_forward(ctx, sa, coords, feats, &cent, &out_feats, idx_buf, cap, &out_len)"
+  },
+  "examples": {
+    "rs": "use synop_3d::PointNet2SetAbstraction;\nuse synop_compute::{ComputeContext, DenseTensor};\nuse synop_nn::layers::SplitMix64;\n\nlet ctx = ComputeContext::cpu_default()?;\nlet mut rng = SplitMix64::new(3);\nlet sa = PointNet2SetAbstraction::new(&ctx, 8, 1.0, 4, 3, 0, 16, 32, &mut rng)?;\nlet pts = DenseTensor::zeros_f32(&ctx, &[32, 3])?;\nlet (cent, pooled, idx) = sa.forward_infer(&ctx, &pts, None)?;\nassert_eq!(cent.dims(), &[8, 3]);\nassert_eq!(pooled.dims(), &[8, 32]);\nassert_eq!(idx.len(), 8);",
+    "py": "import synop\n\nsa = synop.three_d.PointNet2SetAbstraction(8, 1.0, 4, 3, 0, 16, 32, 3)"
+  },
+  "compare": {
+    "bad_title_en": "Feeding raw world coordinates breaks local translation invariance",
+    "bad_title_ko": "절대 월드 좌표를 그대로 넣으면 지역 평행 이동 불변성이 깨집니다",
+    "good_title_en": "Centroid-relative grouping [p_j - p_c || f_j] + symmetric max-pool",
+    "good_title_ko": "중심점 상대 좌표 [p_j - p_c || f_j] 및 대칭 최대 풀링",
+    "bad_code": "// Shifted object produces completely different MLP activations",
+    "good_code": "let (cent, pooled, _idx) = sa.forward_infer(&ctx, &pts, feats.as_ref())?;\n// Identical pooled descriptors up to rigid translation"
+  },
+  "related": [
+    "camera-intrinsics",
+    "hash-grid-config",
+    "gaussian-splat-3d-scene"
+  ]
+}

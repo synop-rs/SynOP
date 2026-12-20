@@ -1,0 +1,92 @@
+{
+  "slug": "mfcc",
+  "category": "domains-multimodal",
+  "order": 4,
+  "group_en": "2. Audio DSP & Speech (synop-audio)",
+  "group_ko": "2. 오디오 DSP 및 음성 (synop-audio)",
+  "name": "mfcc / MfccFrontend",
+  "kind": "function",
+  "module": "synop_audio::dsp / synop_audio::frontend",
+  "safety": "#![forbid(unsafe_code)] · DCT-II ortho + Δ/ΔΔ",
+  "pytorch_equiv": "torchaudio.transforms.MFCC",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Computes orthonormal DCT-II Mel-Frequency Cepstral Coefficients (`[n_frames, n_mfcc]`) from raw audio, with `MfccFrontend::speech_16k()` adding preemphasis (`0.97`), `top_db = 80`, and Δ+ΔΔ stacking (`39` dims).",
+    "ko": "원시 오디오에서 정규 직교 DCT-II 기반 MFCC(`[n_frames, n_mfcc]`)를 계산합니다. `MfccFrontend::speech_16k()`는 프리엠퍼시스(`0.97`), `top_db = 80`, Δ+ΔΔ 결합(`39`차원)을 자동 수행합니다."
+  },
+  "why": {
+    "en": "Keyword spotting, speaker verification, and compact edge ASR models rely on decorrelated cepstral features plus first- and second-order temporal derivatives (`compute_deltas`). Bundling the full STFT → Mel → dB → DCT-II → Δ/ΔΔ pipeline guarantees consistent normalization across languages.",
+    "ko": "키워드 스포팅, 화자 인식, 경량 엣지 ASR 모델은 비상관 켑스트럼 특징과 1·2차 시간 미분(`compute_deltas`)을 활용합니다. STFT → Mel → dB → DCT-II → Δ/ΔΔ 전체 파이프라인을 묶어 언어 간 일관된 정규화를 보장합니다."
+  },
+  "signature": "pub fn mfcc(signal: &[f32], sample_rate: f32, n_fft: usize, hop_length: usize, n_mels: usize, n_mfcc: usize, f_min: f32, f_max: f32, scale: MelScaleKind, top_db: Option<f32>) -> ComputeResult<(Vec<f32>, usize)>\npub fn compute_deltas(feats: &[f32], n_frames: usize, feat_dim: usize, win_length: usize) -> Vec<f32>",
+  "params": [
+    {
+      "name": "signal",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Input mono waveform (optionally passed through `preemphasis(waveform, 0.97)` via `MfccFrontend`).",
+      "desc_ko": "입력 모노 파형입니다(`MfccFrontend`는 `preemphasis(waveform, 0.97)`를 선적용합니다)."
+    },
+    {
+      "name": "n_mels, n_mfcc",
+      "type": "usize",
+      "default": "40, 13 (speech_16k)",
+      "desc_en": "Mel band count and output cepstral coefficients; must satisfy `1 <= n_mfcc <= n_mels`.",
+      "desc_ko": "Mel 밴드 수와 출력 MFCC 개수입니다. `1 <= n_mfcc <= n_mels`를 만족해야 합니다."
+    },
+    {
+      "name": "scale",
+      "type": "MelScaleKind",
+      "default": "Slaney (speech_16k)",
+      "desc_en": "Mel frequency scale used for the internal `mel_filterbank_ex(..., true)` projection.",
+      "desc_ko": "내부 `mel_filterbank_ex(..., true)` 투영에 사용할 Mel 스케일입니다."
+    },
+    {
+      "name": "top_db",
+      "type": "Option<f32>",
+      "default": "Some(80.0)",
+      "desc_en": "Optional dynamic-range floor below the peak dB value in `amplitude_to_db`.",
+      "desc_ko": "`amplitude_to_db`에서 최대 dB 대비 동적 범위를 제한하는 선택적 임계값입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(Vec<f32>, usize)> / ComputeResult<DenseTensor>",
+    "desc_en": "`mfcc` returns `(flat_feats, n_frames)` representing `[n_frames, n_mfcc]`; `MfccFrontend::extract` returns `[n_frames, out_dim]` (`n_mfcc * 3` when `include_deltas = true`).",
+    "desc_ko": "`mfcc`는 `[n_frames, n_mfcc]` 의미의 `(flat_feats, n_frames)`를, `MfccFrontend::extract`는 `[n_frames, out_dim]`(`include_deltas = true` 시 `n_mfcc * 3`) 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`n_mfcc == 0` or `n_mfcc > n_mels`, or invalid STFT parameters (`signal.len() < n_fft`).",
+      "when_ko": "`n_mfcc == 0` 또는 `n_mfcc > n_mels`이거나 STFT 파라미터가 유효하지 않을 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Pipeline: Hann `stft` → Slaney-normalized `mel_filterbank_ex` → `amplitude_to_db(Power, 1e-10, top_db)` → orthonormal `dct_ii_matrix` projection. Mel projection and DCT matrix multiplication run in parallel across frame chunks via `parallel_chunks_mut_scoped`.",
+    "ko": "처리 순서: Hann `stft` → Slaney 정규화 `mel_filterbank_ex` → `amplitude_to_db(Power, 1e-10, top_db)` → 정규 직교 `dct_ii_matrix` 투영. Mel 투영과 DCT 행렬 곱은 `parallel_chunks_mut_scoped`로 프레임 단위 병렬 실행됩니다."
+  },
+  "formula": "c_k(t) = \\alpha_k \\sum_{m=0}^{M-1} \\mathrm{dB}(E_m(t)) \\cos\\!\\left(\\frac{\\pi k (m + 0.5)}{M}\\right), \\quad \\alpha_0 = \\sqrt{\\tfrac{1}{M}}, \\; \\alpha_{k>0} = \\sqrt{\\tfrac{2}{M}}",
+  "calls": {
+    "rs": "let feats = MfccFrontend::speech_16k().extract(&ctx, &waveform)?;",
+    "py": "feats, n_frames = synop.audio.mfcc(wav, 16000.0, 256, 128, 40, 13, 0.0, 8000.0, 1, 80.0)",
+    "c99": "synop_audio_mfcc_frontend_speech_16k(&fe)"
+  },
+  "examples": {
+    "rs": "use synop_audio::MfccFrontend;\nuse synop_compute::ComputeContext;\n\nlet ctx = ComputeContext::cpu_default()?;\nlet wav = vec![0.1_f32; 4096];\nlet fe = MfccFrontend::speech_16k();\nlet feats = fe.extract(&ctx, &wav)?;\nassert_eq!(feats.dims()[1], 39); // 13 MFCC + 13 delta + 13 delta-delta",
+    "py": "import synop\n\nfeats, nf = synop.audio.mfcc(wav, 16000.0, 256, 128, 40, 13, 0.0, 8000.0, 1, 80.0)"
+  },
+  "compare": {
+    "bad_title_en": "Skipping preemphasis and dB floor amplifies low-frequency DC bias",
+    "bad_title_ko": "프리엠퍼시스와 dB 하한 생략 시 저주파 DC 편향이 증폭됩니다",
+    "good_title_en": "Standard speech_16k preset with ortho DCT-II and Δ/ΔΔ",
+    "good_title_ko": "정규 직교 DCT-II 및 Δ/ΔΔ가 포함된 speech_16k 프리셋",
+    "bad_code": "// Manual linear-power DCT without top_db clamp yields huge spikes on transients",
+    "good_code": "let feats = MfccFrontend::speech_16k().extract(&ctx, &wav)?;\n// Applies preemphasis(0.97), top_db=80, ortho DCT-II, and 5-frame delta regression"
+  },
+  "related": [
+    "mel-filterbank",
+    "log-mel-spectrogram",
+    "stft-istft",
+    "conformer-rnnt-rvq"
+  ]
+}

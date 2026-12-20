@@ -1,0 +1,83 @@
+{
+  "slug": "instant-ngp-nerf-model",
+  "category": "domains-multimodal",
+  "order": 6,
+  "group_en": "3. 3D Neural Rendering & Geometry (synop-3d)",
+  "group_ko": "3. 3D 뉴럴 렌더링 및 기하 (synop-3d)",
+  "name": "InstantNgpNerfModel",
+  "kind": "struct",
+  "module": "synop_3d::nerf",
+  "safety": "#![forbid(unsafe_code)] · Module + PortModule + ParamOverlay",
+  "pytorch_equiv": "nerfstudio / instant-ngp NeRF field",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Neural Radiance Field pairing a learnable `[L, T, F]` Multi-Resolution HashGrid table with a compact 2-layer ReLU MLP (`mlp_fc1`, `mlp_out`), volumetric ray rendering (`render_rays`), and analytical backward helpers.",
+    "ko": "학습 가능한 `[L, T, F]` 다중 해상도 해시 그리드 테이블과 2계층 ReLU MLP(`mlp_fc1`, `mlp_out`), 볼륨 광선 렌더링(`render_rays`), 해석적 역전파 도우미를 결합한 Instant-NGP NeRF 모델입니다."
+  },
+  "why": {
+    "en": "Combining `hash_grid_encode_fwd`, a tiny MLP with softplus density / sigmoid RGB heads, and `nerf_volume_render_fwd_tensor` yields a complete trainable radiance field with zero external dependencies. Implementing `Module` and `PortModule` exposes `hash_table`, `mlp_fc1`, and `mlp_out` seamlessly to optimizers and `ParamOverlay` adapters.",
+    "ko": "`hash_grid_encode_fwd`, softplus 밀도·sigmoid RGB 출력의 경량 MLP, `nerf_volume_render_fwd_tensor`를 결합해 외부 의존성 없는 완전한 복사 휘도장을 구성합니다. `Module` 및 `PortModule` 구현으로 `hash_table`, `mlp_fc1`, `mlp_out`을 옵티마이저와 오버레이 어댑터에 그대로 노출합니다."
+  },
+  "signature": "pub struct InstantNgpNerfModel { pub cfg: HashGridConfig, pub hash_table: DenseTensor, pub mlp_fc1: Linear, pub mlp_out: Linear }",
+  "params": [
+    {
+      "name": "new(ctx, cfg, hidden_dim, rng)",
+      "type": "(&ComputeContext, HashGridConfig, usize, &mut SplitMix64)",
+      "default": "required",
+      "desc_en": "Initializes `hash_table [L, T, F]` with `N(0, 1e-3)` and builds `Linear(cfg.out_dim(), hidden_dim)` -> `Linear(hidden_dim, 4)`.",
+      "desc_ko": "`hash_table [L, T, F]`를 `N(0, 1e-3)`으로 초기화하고 `Linear(cfg.out_dim(), hidden_dim)` -> `Linear(hidden_dim, 4)`를 생성합니다."
+    },
+    {
+      "name": "query_points(ctx, coords)",
+      "type": "(&ComputeContext, &DenseTensor)",
+      "default": "required",
+      "desc_en": "Evaluates `[N, 3]` points in `[0, 1]^3`, returning `(sigmas [N], rgbs [N*3])`.",
+      "desc_ko": "`[0, 1]^3` 범위의 `[N, 3]` 좌표를 평가해 `(sigmas [N], rgbs [N*3])`를 반환합니다."
+    },
+    {
+      "name": "render_rays(ctx, coords, deltas, z_vals, n_rays, n_samples, bg_rgb)",
+      "type": "(&ComputeContext, &DenseTensor, &[f32], &[f32], usize, usize, [f32; 3])",
+      "default": "required",
+      "desc_en": "Queries `n_rays * n_samples` points and performs emission-absorption volume rendering into `(rgb, depth, opacity)`.",
+      "desc_ko": "`n_rays * n_samples` 좌표를 평가하고 방출-흡수 볼륨 렌더링으로 `(rgb, depth, opacity)`를 반환합니다."
+    }
+  ],
+  "returns": {
+    "type": "render_rays -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)>",
+    "desc_en": "Returns `(rgb [n_rays, 3], depth [n_rays], opacity [n_rays])`; `backward_hash_grid` and `backward_volume_render` return table and density/color gradients.",
+    "desc_ko": "`(rgb [n_rays, 3], depth [n_rays], opacity [n_rays])`를 반환하며, `backward_hash_grid`·`backward_volume_render`로 역전파 기울기를 제공합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`render_rays` returns this error if `coords.dims()[0] != n_rays * n_samples`.",
+      "when_ko": "`render_rays`에서 `coords.dims()[0] != n_rays * n_samples`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "`query_points_with_overlay` resolves `hash_table`, `mlp_fc1`, and `mlp_out` through `ParamOverlay`, activates `mlp_fc1` with ReLU, applies overflow-safe softplus (`if s_raw > 20.0 { s_raw } else { ln(1 + exp(s_raw)) }`) for non-negative density `sigma`, and applies sigmoid for RGB in `(0, 1)`.",
+    "ko": "`query_points_with_overlay`는 `ParamOverlay`로 `hash_table`, `mlp_fc1`, `mlp_out`을 해석한 뒤 ReLU, 오버플로 안전 softplus(`s_raw > 20.0`일 때 선형 통과) 밀도 `sigma`, 시그모이드 RGB를 계산합니다."
+  },
+  "calls": {
+    "rs": "let (rgb, depth, acc) = model.render_rays(&ctx, &coords, &deltas, &z_vals, r, s, [0.0; 3])?;",
+    "py": "nerf = synop.three_d.InstantNgpNerfModel(cfg, 64, seed)",
+    "c99": "synop_3d_nerf_model_render_rays(ctx, nerf, coords, deltas, z_vals, r, s, bg, &rgb, &depth, &acc)"
+  },
+  "examples": {
+    "rs": "use synop_3d::{HashGridConfig, InstantNgpNerfModel};\nuse synop_compute::{ComputeContext, DenseTensor};\nuse synop_nn::layers::SplitMix64;\n\nlet ctx = ComputeContext::cpu_default()?;\nlet mut rng = SplitMix64::new(9);\nlet model = InstantNgpNerfModel::new(&ctx, HashGridConfig::default(), 32, &mut rng)?;\nlet coords = DenseTensor::from_f32_slice(&ctx, &[8, 3], &vec![0.5_f32; 24])?;\nlet deltas = vec![0.1_f32; 8];\nlet z_vals = vec![0.1, 0.2, 0.3, 0.4, 0.1, 0.2, 0.3, 0.4];\nlet (rgb, depth, acc) = model.render_rays(&ctx, &coords, &deltas, &z_vals, 2, 4, [0.0; 3])?;\nassert_eq!(rgb.dims(), &[2, 3]);\nassert_eq!((depth.dims(), acc.dims()), (&[2][..], &[2][..]));",
+    "py": "import synop\n\nmodel = synop.three_d.InstantNgpNerfModel(cfg, 32, 9)"
+  },
+  "compare": {
+    "bad_title_en": "Naive softplus overflows to Inf for large density logits",
+    "bad_title_ko": "단순 softplus는 큰 밀도 로짓에서 Inf로 오버플로합니다",
+    "good_title_en": "Overflow-safe thresholded softplus and overlay support",
+    "good_title_ko": "오버플로 방지 임계 softplus 및 ParamOverlay 지원",
+    "bad_code": "let sigma = (1.0 + s_raw.exp()).ln(); // Inf when s_raw > 88.7",
+    "good_code": "let sigma = if s_raw > 20.0 { s_raw } else { (1.0 + s_raw.exp()).ln() };"
+  },
+  "related": [
+    "hash-grid-config",
+    "nerf-volume-render",
+    "gaussian-splat-3d-scene"
+  ]
+}

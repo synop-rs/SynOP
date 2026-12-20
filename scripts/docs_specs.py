@@ -63,6 +63,54 @@ CONCEPTS_META: list[dict[str, Any]] = [
         },
         "category": "dtype-opschema",
     },
+    {
+        "slug": "dense-tensor-and-caching-allocator",
+        "titles": {
+            "en": "What Is DenseTensor & CachingAllocator?",
+            "ko": "DenseTensor와 CachingAllocator란 무엇인가?",
+            "fr": "Qu'est-ce que DenseTensor et CachingAllocator ?",
+            "de": "Was sind DenseTensor & CachingAllocator?",
+            "es": "¿Qué son DenseTensor y CachingAllocator?",
+            "zh": "什么是 DenseTensor 与 CachingAllocator？",
+        },
+        "descs": {
+            "en": "How power-of-two buffer pooling, RAII PooledBuffer, strides, broadcasting, and ComputeContext eliminate allocator thrashing.",
+            "ko": "2의 거듭제곱 버퍼 풀링, RAII PooledBuffer, 스트라이드·브로드캐스팅, ComputeContext가 할당 오버헤드를 제거하는 원리",
+        },
+        "category": "tensor-compute",
+    },
+    {
+        "slug": "flash-attention-gqa-and-rope",
+        "titles": {
+            "en": "What Are FlashAttention, GQA & RoPE?",
+            "ko": "FlashAttention · GQA · RoPE란 무엇인가?",
+            "fr": "Qu'est-ce que FlashAttention, GQA et RoPE ?",
+            "de": "Was sind FlashAttention, GQA & RoPE?",
+            "es": "¿Qué son FlashAttention, GQA y RoPE?",
+            "zh": "什么是 FlashAttention、GQA 与 RoPE？",
+        },
+        "descs": {
+            "en": "How tiled online-softmax attention, grouped-query KV sharing, and rotary positional embeddings cut memory from O(S^2) to O(S).",
+            "ko": "타일링 온라인 소프트맥스, GQA KV 헤드 공유, 회전 위치 임베딩이 메모리와 대역폭 병목을 줄이는 원리",
+        },
+        "category": "nn-layers",
+    },
+    {
+        "slug": "gaussian-splatting-and-hashgrid-nerf",
+        "titles": {
+            "en": "What Are 3D Gaussian Splatting & HashGrid NeRF?",
+            "ko": "3D Gaussian Splatting과 HashGrid NeRF란 무엇인가?",
+            "fr": "Qu'est-ce que 3D Gaussian Splatting et HashGrid NeRF ?",
+            "de": "Was sind 3D Gaussian Splatting & HashGrid NeRF?",
+            "es": "¿Qué son 3D Gaussian Splatting y HashGrid NeRF?",
+            "zh": "什么是 3D Gaussian Splatting 与 HashGrid NeRF？",
+        },
+        "descs": {
+            "en": "How EWA projection, tile-based differentiable rasterization, and multi-resolution HashGrid encoding run natively in Rust.",
+            "ko": "EWA 투영, 타일 기반 미분 가능 래스터화, 다중 해상도 HashGrid 인코딩이 순수 Rust로 동작하는 구조",
+        },
+        "category": "domains-multimodal",
+    },
 ]
 
 SPEC_LABELS: dict[str, dict[str, str]] = {

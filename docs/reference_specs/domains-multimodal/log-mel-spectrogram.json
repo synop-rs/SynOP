@@ -1,0 +1,105 @@
+{
+  "slug": "log-mel-spectrogram",
+  "category": "domains-multimodal",
+  "order": 3,
+  "group_en": "2. Audio DSP & Speech (synop-audio)",
+  "group_ko": "2. 오디오 DSP 및 음성 (synop-audio)",
+  "name": "log_mel_spectrogram / LogMelFrontend",
+  "kind": "function",
+  "module": "synop_audio::dsp / synop_audio::frontend",
+  "safety": "#![forbid(unsafe_code)] · eps log floor",
+  "pytorch_equiv": "torchaudio.transforms.MelSpectrogram + log",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Extracts a `[num_frames, n_mels]` Log-Mel spectrogram tensor directly from raw mono PCM, packaged with `LogMelFrontend::whisper_default()` (`16 kHz, n_fft=400, hop=160, n_mels=80, eps=1e-6`).",
+    "ko": "원시 모노 PCM에서 `[num_frames, n_mels]` 로그-Mel 스펙트로그램 텐서를 직접 추출합니다. `LogMelFrontend::whisper_default()`(`16 kHz, n_fft=400, hop=160, n_mels=80, eps=1e-6`) 프리셋을 함께 제공합니다."
+  },
+  "why": {
+    "en": "Speech encoders such as Whisper and Conformer consume log-compressed Mel filterbank frames rather than raw PCM or linear bins. Combining STFT, Mel projection, and floored logarithm into one entry point removes manual alignment and `log(0) = -inf` hazards.",
+    "ko": "Whisper와 Conformer 같은 음성 인코더는 원시 PCM이나 선형 빈 대신 로그 압축된 Mel 필터뱅크 프레임을 입력받습니다. STFT, Mel 투영, 하한 보호 로그를 단일 진입점으로 통합해 차원 정렬 실수와 `log(0) = -inf` 위험을 제거합니다."
+  },
+  "signature": "pub fn log_mel_spectrogram(ctx: &ComputeContext, signal: &[f32], sample_rate: f64, n_fft: usize, hop_length: usize, n_mels: usize, eps: f32) -> ComputeResult<DenseTensor>\npub struct LogMelFrontend { pub sample_rate: f64, pub n_fft: usize, pub hop_length: usize, pub n_mels: usize, pub eps: f32 }",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context used to allocate the output `[num_frames, n_mels]` `DenseTensor`.",
+      "desc_ko": "출력 `[num_frames, n_mels]` `DenseTensor`를 할당할 실행 컨텍스트입니다."
+    },
+    {
+      "name": "signal",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Mono floating-point PCM waveform of length `>= n_fft`.",
+      "desc_ko": "길이 `>= n_fft`인 모노 부동소수점 PCM 파형입니다."
+    },
+    {
+      "name": "sample_rate",
+      "type": "f64",
+      "default": "16000.0 (Whisper)",
+      "desc_en": "Input waveform sample rate in Hz.",
+      "desc_ko": "입력 파형의 샘플링 레이트(Hz)입니다."
+    },
+    {
+      "name": "n_fft, hop_length",
+      "type": "usize",
+      "default": "400, 160 (Whisper)",
+      "desc_en": "Hann-windowed STFT frame size and hop stride in samples.",
+      "desc_ko": "Hann 윈도우 STFT 프레임 크기와 홉 간격(샘플 단위)입니다."
+    },
+    {
+      "name": "n_mels",
+      "type": "usize",
+      "default": "80 (Whisper)",
+      "desc_en": "Number of output Mel frequency bins.",
+      "desc_ko": "출력 Mel 주파수 밴드 수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-6 (Whisper)",
+      "desc_en": "Additive or lower floor preventing `-inf` on silent frames before taking the logarithm.",
+      "desc_ko": "무음 프레임에서 로그 `-inf`를 방지하는 하한 값입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "FP32 tensor of shape `[num_frames, n_mels]` ready for `SpecAugmentTransform`, `CmvnTransform`, or `ConformerBlock`.",
+    "desc_ko": "`SpecAugmentTransform`, `CmvnTransform`, 또는 `ConformerBlock`에 바로 전달 가능한 `[num_frames, n_mels]` FP32 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Propagated from `stft` or `mel_filterbank_matrix` if `n_fft == 0`, `hop_length == 0`, `n_mels == 0`, `sample_rate <= 0.0`, or `signal.len() < n_fft`.",
+      "when_ko": "`n_fft == 0`, `hop_length == 0`, `n_mels == 0`, `sample_rate <= 0.0`, 또는 `signal.len() < n_fft`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Runs Hann-windowed `stft`, constructs `mel_filterbank_matrix(sample_rate, n_fft, n_mels, 0.0, sample_rate * 0.5)`, projects frame power spectra onto Mel bins, and applies log compression with `eps` protection.",
+    "ko": "Hann 윈도우 `stft`를 실행하고 `mel_filterbank_matrix(sample_rate, n_fft, n_mels, 0.0, sample_rate * 0.5)`를 생성한 뒤, 프레임 파워 스펙트럼을 Mel 밴드로 투영하고 `eps` 보호 로그 압축을 적용합니다."
+  },
+  "calls": {
+    "rs": "let mel = LogMelFrontend::whisper_default().extract(&ctx, &pcm)?;",
+    "py": "mel = synop.audio.log_mel_spectrogram(pcm, 16000.0, 400, 160, 80, 1e-6)",
+    "c99": "synop_audio_log_mel_frontend_whisper_default(&fe)"
+  },
+  "examples": {
+    "rs": "use synop_audio::LogMelFrontend;\nuse synop_compute::ComputeContext;\n\nlet ctx = ComputeContext::cpu_default()?;\nlet pcm = vec![0.0_f32; 16_000]; // 1 second @ 16 kHz\nlet fe = LogMelFrontend::whisper_default();\nlet mel = fe.extract(&ctx, &pcm)?;\nassert_eq!(mel.dims()[1], 80);",
+    "py": "import synop\n\nmel = synop.audio.log_mel_spectrogram(pcm, 16000.0, 400, 160, 80, 1e-6)"
+  },
+  "compare": {
+    "bad_title_en": "Unfloored log on silent frames injects -inf into ASR encoder",
+    "bad_title_ko": "무음 프레임에서 하한 없는 로그는 인코더에 -inf를 주입합니다",
+    "good_title_en": "Whisper-ready LogMelFrontend with eps floor",
+    "good_title_ko": "eps 하한 보호가 내장된 LogMelFrontend",
+    "bad_code": "let log_mel = mel_power.iter().map(|v| v.ln()).collect::<Vec<_>>(); // -inf on silence",
+    "good_code": "let log_mel = LogMelFrontend::whisper_default().extract(&ctx, &pcm)?;\n// Guaranteed finite [T, 80] DenseTensor"
+  },
+  "related": [
+    "stft-istft",
+    "mel-filterbank",
+    "spec-augment",
+    "conformer-rnnt-rvq"
+  ]
+}

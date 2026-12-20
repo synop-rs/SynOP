@@ -1,0 +1,101 @@
+{
+  "slug": "conv-transpose2d",
+  "category": "tensor-compute",
+  "order": 25,
+  "group_en": "3. GEMM, Attention, RoPE & Convolutions",
+  "group_ko": "3. GEMM · 어텐션 · RoPE · 합성곱",
+  "name": "conv_transpose2d",
+  "kind": "function",
+  "module": "synop_compute::specialized_ops",
+  "safety": "NCHW upsampling + optional bias",
+  "pytorch_equiv": "torch.nn.functional.conv_transpose2d",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "2D transposed (fractionally-strided) convolution on NCHW tensors for learned spatial upsampling.",
+    "ko": "학습 가능한 공간 업샘플링을 위한 NCHW 2D 전치 합성곱 연산입니다."
+  },
+  "why": {
+    "en": "Used in VAE decoders, GAN generators, U-Net skip decoders, and dense segmentation heads.",
+    "ko": "VAE 디코더, GAN 생성기, U-Net 디코더, 밀집 분할 헤드에서 사용됩니다."
+  },
+  "signature": "pub fn conv_transpose2d(ctx: &ComputeContext, x: &DenseTensor, w: &DenseTensor, bias: Option<&DenseTensor>, stride: [usize; 2], padding: [usize; 2]) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor [N, C_in, H_in, W_in].",
+      "desc_ko": "입력 텐서 [N, C_in, H_in, W_in]입니다."
+    },
+    {
+      "name": "w",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Weight tensor [C_in, C_out, K_h, K_w].",
+      "desc_ko": "가중치 텐서 [C_in, C_out, K_h, K_w]입니다."
+    },
+    {
+      "name": "bias",
+      "type": "Option<&DenseTensor>",
+      "default": "None",
+      "desc_en": "Optional bias tensor [C_out].",
+      "desc_ko": "선택적 편향 텐서 [C_out]입니다."
+    },
+    {
+      "name": "stride",
+      "type": "[usize; 2]",
+      "default": "[1, 1]",
+      "desc_en": "Upsampling stride [s_h, s_w].",
+      "desc_ko": "업샘플링 스트라이드 [s_h, s_w]입니다."
+    },
+    {
+      "name": "padding",
+      "type": "[usize; 2]",
+      "default": "[0, 0]",
+      "desc_en": "Output trimming padding [p_h, p_w].",
+      "desc_ko": "출력 트리밍 패딩 [p_h, p_w]입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Upsampled output tensor [N, C_out, H_out, W_out].",
+    "desc_ko": "업샘플링된 출력 텐서 [N, C_out, H_out, W_out]입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Invalid input/weight ranks or channel mismatch.",
+      "when_ko": "유효하지 않은 입력/가중치 랭크 또는 채널 불일치 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward pass is provided by conv_transpose2d_bwd().",
+    "ko": "역전파는 conv_transpose2d_bwd()가 제공합니다."
+  },
+  "formula": "H_{\\mathrm{out}} = (H_{\\mathrm{in}} - 1) s_h + k_h - 2 p_h",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = conv_transpose2d(&ctx, &x, &w, None, [2, 2], [0, 0])?;",
+    "py": "y = synop.compute.conv_transpose2d(x, w, None, [2, 2], [0, 0])",
+    "ts": "const y = convTranspose2d(x, w, { stride: [2, 2], padding: [0, 0] });",
+    "cpp": "auto y = synop::compute::conv_transpose2d(x, w, nullptr, {2, 2}, {0, 0});",
+    "c99": "synop_compute_conv_transpose2d(x, w, bias, 2, 2, 0, 0, &out)",
+    "cs": "var y = Compute.ConvTranspose2d(x, w, null, 2, 2, 0, 0);",
+    "java": "var y = Compute.convTranspose2d(x, w, null, 2, 2, 0, 0);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, conv_transpose2d};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::zeros_f32(&ctx, &[1, 4, 4, 4])?;\nlet w = DenseTensor::zeros_f32(&ctx, &[4, 2, 2, 2])?;\nlet y = conv_transpose2d(&ctx, &x, &w, None, [2, 2], [0, 0])?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([0.1] * 64, [1, 4, 4, 4])\nw = synop.Tensor.from_list([0.1] * 32, [4, 2, 2, 2])\ny = C.conv_transpose2d(x, w, None, [2, 2], [0, 0])"
+  },
+  "related": [
+    "conv2d",
+    "max-avg-pool2d"
+  ]
+}

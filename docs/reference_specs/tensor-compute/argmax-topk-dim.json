@@ -1,0 +1,95 @@
+{
+  "slug": "argmax-topk-dim",
+  "category": "tensor-compute",
+  "order": 28,
+  "group_en": "4. Reductions, Shape Ops & Selection",
+  "group_ko": "4. 축소 · 형상 변환 · 조건 선택",
+  "name": "argmax_dim / topk_dim",
+  "kind": "function",
+  "module": "synop_compute::tensor_core_ops",
+  "safety": "bounds-checked dim & k <= dim_size",
+  "pytorch_equiv": "torch.{argmax,topk}",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Axis selection returning argmax indices or top-k (values, indices) along any dimension.",
+    "ko": "임의의 차원을 따라 argmax 인덱스 또는 top-k (values, indices)를 반환하는 선택 연산군입니다."
+  },
+  "why": {
+    "en": "Essential for greedy decoding, MoE router top-k gating, beam search, and retrieval scoring.",
+    "ko": "그리디 디코딩, MoE 라우터 top-k 게이팅, 빔 서치, 검색 점수 산출에 필수적입니다."
+  },
+  "signature": "pub fn argmax_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize) -> ComputeResult<DenseTensor>\npub fn topk_dim(ctx: &ComputeContext, x: &DenseTensor, k: usize, dim: usize, largest: bool) -> ComputeResult<(DenseTensor, DenseTensor)>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor.",
+      "desc_ko": "입력 텐서입니다."
+    },
+    {
+      "name": "k",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of extreme elements to return (topk_dim only; 1 <= k <= dim_size).",
+      "desc_ko": "반환할 극값 개수입니다(topk_dim 전용, 1 <= k <= dim_size)."
+    },
+    {
+      "name": "dim",
+      "type": "usize (isize in Py argmax_dim)",
+      "default": "required",
+      "desc_en": "Target axis.",
+      "desc_ko": "대상 축입니다."
+    },
+    {
+      "name": "largest",
+      "type": "bool",
+      "default": "true",
+      "desc_en": "true selects largest k; false selects smallest k.",
+      "desc_ko": "true면 상위 k개, false면 하위 k개를 선택합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor> / ComputeResult<(DenseTensor, DenseTensor)>",
+    "desc_en": "argmax_dim returns the index tensor; topk_dim returns (values, indices) with length k along dim.",
+    "desc_ko": "argmax_dim은 인덱스 텐서를, topk_dim은 dim 길이가 k인 (values, indices) 튜플을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "dim >= rank, k == 0, or k > dim_size.",
+      "when_ko": "dim >= rank이거나 k == 0 또는 k > dim_size일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "argmax_dim delegates to max_min_dim(ctx, x, dim, true, false) and discards values. Backward for max/min indices lives in max_min_dim_bwd().",
+    "ko": "argmax_dim은 max_min_dim(ctx, x, dim, true, false)에 위임해 값 텐서를 버리고 인덱스만 반환합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let (vals, idx) = topk_dim(&ctx, &x, 2, 1, true)?;",
+    "py": "vals, idx = synop.compute.topk_dim(x, 2, 1, True)",
+    "ts": "const out = topkDim(x, 2, 1, true);",
+    "cpp": "auto out = synop::compute::topk_dim(x, 2, 1, true);",
+    "c99": "synop_compute_topk_dim(x, 2, 1, true, &vals, &idx)",
+    "cs": "var out = Compute.TopkDim(x, 2, 1, true);",
+    "java": "var out = Compute.topkDim(x, 2L, 1L, true);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, argmax_dim, topk_dim};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[0.1, 0.9, 0.3, 0.7, 0.8, 0.2, 0.4, 0.6])?;\nlet best = argmax_dim(&ctx, &x, 1)?;\nlet (vals, idx) = topk_dim(&ctx, &x, 2, 1, true)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([0.1, 0.9, 0.3, 0.7, 0.8, 0.2, 0.4, 0.6], [2, 4])\nbest = C.argmax_dim(x, -1)\nvals, idx = C.topk_dim(x, 2, 1, True)"
+  },
+  "related": [
+    "sum-mean-var-dim",
+    "softmax",
+    "where-tril-triu"
+  ]
+}

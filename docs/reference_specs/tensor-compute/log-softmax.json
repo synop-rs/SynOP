@@ -1,0 +1,74 @@
+{
+  "slug": "log-softmax",
+  "category": "tensor-compute",
+  "order": 19,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "log_softmax",
+  "kind": "function",
+  "module": "synop_compute::optim_ops",
+  "safety": "log-sum-exp stable + mask-safe variant",
+  "pytorch_equiv": "torch.nn.functional.log_softmax(x, dim=-1)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Numerically stable log(softmax(x)) over the last dimension without materializing intermediate probabilities.",
+    "ko": "중간 확률 텐서를 실체화하지 않고 마지막 차원에 대해 수치적으로 안정적인 log(softmax(x))를 계산합니다."
+  },
+  "why": {
+    "en": "Computing log(softmax(x)) separately risks underflow to log(0) = -Inf for small probabilities. Fusing the max-shift and log-sum-exp preserves full dynamic range for KL divergence and NLL loss.",
+    "ko": "softmax(x) 뒤 log()를 따로 취하면 작은 확률이 0으로 언더플로되어 -Inf가 발생합니다. 최댓값 차감과 log-sum-exp를 융합해 KL 발산과 NLL 손실에서 전체 동적 범위를 보존합니다."
+  },
+  "signature": "pub fn log_softmax(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input logits tensor normalized along its last dimension.",
+      "desc_ko": "마지막 차원을 따라 정규화되는 입력 로짓 텐서입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Log-probability tensor with the same shape and dtype as x.",
+    "desc_ko": "입력 x와 동일한 형상 및 DType의 로그 확률 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Invalid rank or unsupported device backend.",
+      "when_ko": "유효하지 않은 랭크이거나 미지원 디바이스 백엔드일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward pass is provided by log_softmax_bwd(). For typestated MaskSafe tensors, use log_softmax_mask_safe().",
+    "ko": "역전파는 log_softmax_bwd()가 제공합니다. 타입스테이트 MaskSafe 텐서에는 log_softmax_mask_safe()를 사용합니다."
+  },
+  "formula": "\\log\\operatorname{softmax}(x)_i = (x_i - m) - \\log\\sum_j e^{x_j - m}, \\quad m = \\max_j x_j",
+  "diagram": "",
+  "calls": {
+    "rs": "let lp = log_softmax(&ctx, &logits)?;",
+    "py": "lp = synop.compute.log_softmax(logits)",
+    "ts": "const lp = logSoftmax(logits);",
+    "cpp": "auto lp = synop::compute::log_softmax(logits);",
+    "c99": "synop_compute_log_softmax(logits, &out)",
+    "cs": "var lp = Compute.LogSoftmax(logits);",
+    "java": "var lp = Compute.logSoftmax(logits);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, log_softmax};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet logits = DenseTensor::from_f32_slice(&ctx, &[1, 3], &[1.0, 2.0, 3.0])?;\nlet lp = log_softmax(&ctx, &logits)?;",
+    "py": "import synop\nimport synop.compute as C\n\nlogits = synop.Tensor.from_list([1.0, 2.0, 3.0], [1, 3])\nlp = C.log_softmax(logits)"
+  },
+  "related": [
+    "softmax",
+    "sum-mean-var-dim",
+    "unary-math"
+  ]
+}

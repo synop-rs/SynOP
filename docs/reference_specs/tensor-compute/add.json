@@ -1,0 +1,87 @@
+{
+  "slug": "add",
+  "category": "tensor-compute",
+  "order": 7,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "add",
+  "kind": "function",
+  "module": "synop_compute::ops",
+  "safety": "synop-opschema + 33-DType BackendRegistry",
+  "pytorch_equiv": "torch.add",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Elementwise residual addition (a + b) validated against core::binary (0x0002), supporting all 33 ScalarDTypes, broadcasting, and OOT backends.",
+    "ko": "core::binary (0x0002)로 검증되는 요소별 덧셈(a + b)입니다. 33종 ScalarDType, 브로드캐스팅, OOT 백엔드를 모두 지원합니다."
+  },
+  "why": {
+    "en": "Fast same-shape F32 tensors take the direct native CPU/CUDA kernel path, while mixed dtypes, non-F32 tensors, broadcast shapes, and HostBridged devices automatically dispatch through BackendRegistry::binary_broadcast_typed.",
+    "ko": "동일 형상의 F32 텐서는 직접 네이티브 CPU/CUDA 커널 경로로 실행되며, 혼합 DType·비 F32 텐서·브로드캐스팅·HostBridged 디바이스는 BackendRegistry::binary_broadcast_typed로 자동 디스패치됩니다."
+  },
+  "signature": "pub fn add(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "a",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Left-hand operand tensor.",
+      "desc_ko": "좌항 텐서입니다."
+    },
+    {
+      "name": "b",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Right-hand operand tensor (broadcast-compatible with a).",
+      "desc_ko": "a와 브로드캐스팅 호환되는 우항 텐서입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Sum tensor with promoted ScalarDType and broadcasted shape.",
+    "desc_ko": "승격된 ScalarDType과 브로드캐스팅된 형상을 가진 합 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::Schema(OpSchemaError)",
+      "when_en": "Incompatible shapes or metadata rejected by core::binary (0x0002).",
+      "when_ko": "core::binary (0x0002) 검증에서 호환되지 않는 형상이나 메타데이터일 때 반환됩니다."
+    },
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Broadcast rank > 8 or unsupported dtype promotion pair.",
+      "when_ko": "브로드캐스트 랭크가 8을 초과하거나 지원되지 않는 DType 승격 쌍일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "For exact finite-checked addition on typestated tensors, synop_compute::add_finite enforces Finite state invariants; C99 exposes both synop_tensor_add and synop_tensor_add_finite.",
+    "ko": "타입스테이트 텐서에서 유한성이 보장된 덧셈이 필요하면 synop_compute::add_finite를 사용합니다. C99 FFI는 synop_tensor_add와 synop_tensor_add_finite를 모두 제공합니다."
+  },
+  "formula": "y_i = a_i + b_i",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = add(&ctx, &a, &b)?;",
+    "py": "y = synop.compute.add(a, b)",
+    "ts": "const y = add(a, b);",
+    "cpp": "auto y = a.add(b);",
+    "c99": "synop_tensor_add(a, b, &out)",
+    "cs": "var y = a.Add(b);",
+    "java": "var y = a.add(b);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, add};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet a = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0])?;\nlet b = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[10.0, 20.0, 30.0, 40.0])?;\nlet c = add(&ctx, &a, &b)?;",
+    "py": "import synop\nimport synop.compute as C\n\ny = C.add(synop.Tensor.from_list([1.0, 2.0], [2]), synop.Tensor.from_list([3.0, 4.0], [2]))"
+  },
+  "related": [
+    "sub",
+    "mul",
+    "promote-dtypes",
+    "dense-tensor"
+  ]
+}

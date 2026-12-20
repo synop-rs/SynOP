@@ -1,0 +1,101 @@
+{
+  "slug": "kv-cache",
+  "order": 13,
+  "group_en": "2. Attention, KV Cache & Rotary Pos",
+  "group_ko": "2. 어텐션 · KV 캐시 · RoPE",
+  "name": "KvCache",
+  "kind": "struct",
+  "module": "synop_nn::kv_cache",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "transformers.DynamicCache / StaticCache",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Device-resident pre-allocated multi-layer KV cache (`[B, H_kv, MaxSeq, D_head]`) with zero-reallocation `reset()` and zero-copy `append_zero_copy()`.",
+    "ko": "디바이스 상주 사전 할당 멀티레이어 KV 캐시(`[B, H_kv, MaxSeq, D_head]`)입니다. 재할당 없는 `reset()`과 제로카피 `append_zero_copy()`를 제공합니다."
+  },
+  "why": {
+    "en": "Dynamic concatenation per decode step causes O(S²) memory copies and allocator fragmentation. Pre-allocating `[B, H_kv, max_seq_len, head_dim]` per layer lets `sdpa_cached` read directly from the live buffer in O(1) allocation cost.",
+    "ko": "디코드 스텝마다 K/V를 동적 연결하면 O(S²) 복사와 할당자 단편화가 발생합니다. 레이어별 `[B, H_kv, max_seq_len, head_dim]`을 사전 할당하면 `sdpa_cached`가 할당 비용 없이 제로카피로 참조할 수 있습니다."
+  },
+  "signature": "pub struct KvCache { layers: Vec<LayerKvCache>, max_seq_len: usize }",
+  "params": [
+    {
+      "name": "n_layers",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of Transformer layers.",
+      "desc_ko": "Transformer 레이어 수입니다."
+    },
+    {
+      "name": "batch_size",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Static batch size `B`.",
+      "desc_ko": "배치 크기 `B`입니다."
+    },
+    {
+      "name": "n_kv_heads",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of KV heads `H_kv`.",
+      "desc_ko": "KV 헤드 수 `H_kv`입니다."
+    },
+    {
+      "name": "max_seq_len",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Maximum cached sequence capacity.",
+      "desc_ko": "최대 캐시 시퀀스 길이입니다."
+    },
+    {
+      "name": "head_dim",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Per-head dimension `D_head`.",
+      "desc_ko": "헤드당 차원 `D_head`입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(&DenseTensor, &DenseTensor, usize)>",
+    "desc_en": "`append_zero_copy` returns `(&K_cache, &V_cache, valid_len)`; `append_and_view` returns sliced prefix copies `(K_all, V_all)`.",
+    "desc_ko": "`append_zero_copy`는 `(&K_cache, &V_cache, valid_len)`을, `append_and_view`는 슬라이스된 `(K_all, V_all)`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`layer_idx >= n_layers` or `pos_offset + s_new > max_seq_len`.",
+      "when_ko": "`layer_idx`가 범위를 벗어나거나 `pos_offset + s_new > max_seq_len`일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Delegates in-place writes to L1 `kv_cache_update` and optional contiguous views to `kv_cache_slice`. `reset()` sets each `LayerKvCache::seq_len = 0` without freeing device buffers.",
+    "ko": "제자리 쓰기는 L1 `kv_cache_update`에, 연속 뷰 슬라이싱은 `kv_cache_slice`에 위임합니다. `reset()`은 디바이스 메모리를 해제하지 않고 각 레이어의 `seq_len`만 0으로 되돌립니다."
+  },
+  "calls": {
+    "rs": "KvCache::new(&ctx, n_layers, batch, n_kv_heads, max_seq, head_dim)?",
+    "py": "synop.nn.KvCache(n_layers=2, batch_size=1, n_kv_heads=2, max_seq_len=128, head_dim=64)",
+    "ts": "new KvCache(2, 1, 2, 128, 64)",
+    "cpp": "synop::nn::KvCache::create(2, 1, 2, 128, 64)"
+  },
+  "examples": {
+    "rs": "use synop_nn::KvCache;\nlet mut cache = KvCache::new(&ctx, 2, 1, 4, 128, 64)?;\nlet (k_ref, v_ref, valid_len) = cache.append_zero_copy(&ctx, 0, &k_new, &v_new)?;\ncache.reset(); // zero-deallocation reuse",
+    "py": "import synop\ncache = synop.nn.KvCache(2, 1, 4, 128, 64)\n# Pass cache into model.decode_step(next_tokens, cache)",
+    "ts": "import { KvCache } from \"synop\";\nconst cache = new KvCache(2, 1, 4, 128, 64);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto cache = synop::nn::KvCache::create(2, 1, 4, 128, 64);"
+  },
+  "compare": {
+    "bad_title_en": "Concatenating K/V on every autoregressive token",
+    "bad_title_ko": "매 디코드 토큰마다 K/V 텐서를 재할당·연결",
+    "good_title_en": "append_zero_copy updates pre-allocated device buffers in place",
+    "good_title_ko": "append_zero_copy가 사전 할당된 디바이스 버퍼를 제자리 갱신",
+    "bad_code": "k_cache = torch.cat([k_cache, k_new], dim=2) // O(S^2) copies",
+    "good_code": "let (k_ref, v_ref, valid_len) = cache.append_zero_copy(&ctx, i, &k, &v)?;"
+  },
+  "related": [
+    "grouped-query-attention",
+    "llama-for-causal-lm",
+    "transformer-block",
+    "speculative-drafter"
+  ],
+  "category": "nn-layers"
+}

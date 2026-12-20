@@ -1,0 +1,97 @@
+{
+  "slug": "griffin-lim",
+  "category": "domains-multimodal",
+  "order": 5,
+  "group_en": "2. Audio DSP & Speech (synop-audio)",
+  "group_ko": "2. 오디오 DSP 및 음성 (synop-audio)",
+  "name": "griffin_lim / GriffinLimVocoder",
+  "kind": "function",
+  "module": "synop_audio::dsp / synop_audio::frontend",
+  "safety": "#![forbid(unsafe_code)] · deterministic Philox phase init",
+  "pytorch_equiv": "torchaudio.transforms.GriffinLim",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Reconstructs a time-domain mono waveform from a magnitude spectrogram `[n_frames, n_fft/2 + 1]` via iterative fast momentum Griffin-Lim phase estimation initialized deterministically by Philox.",
+    "ko": "Philox 결정론적 초기 위상과 고속 모멘텀 Griffin-Lim 반복 추정을 사용하여 크기 스펙트로그램 `[n_frames, n_fft/2 + 1]`로부터 시간 영역 모노 파형을 복원합니다."
+  },
+  "why": {
+    "en": "When a neural vocoder is unavailable (e.g., debugging TTS/audio autoencoders or lightweight CPU synthesis), Griffin-Lim converts predicted magnitude spectrograms back to playable PCM. Seeding the initial random phase with Philox ensures repeatable audio output across test runs.",
+    "ko": "신경망 보코더가 없는 환경(TTS/오디오 오토인코더 디버깅, 경량 CPU 합성)에서 예측된 크기 스펙트로그램을 재생 가능한 PCM으로 되돌려야 합니다. 초기 위상을 Philox 시드로 고정해 실행마다 동일한 파형을 재현합니다."
+  },
+  "signature": "pub fn griffin_lim(magnitude: &[f32], n_frames: usize, n_fft: usize, hop_length: usize, n_iter: usize, momentum: f32, seed: u64) -> ComputeResult<Vec<f32>>\npub struct GriffinLimVocoder { pub n_fft: usize, pub hop_length: usize, pub n_iter: usize, pub momentum: f32 }",
+  "params": [
+    {
+      "name": "magnitude",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Non-negative magnitude spectrogram flattened as `[n_frames, n_fft / 2 + 1]`.",
+      "desc_ko": "`[n_frames, n_fft / 2 + 1]` 형상으로 평탄화된 크기 스펙트로그램입니다."
+    },
+    {
+      "name": "n_frames, n_fft, hop_length",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Frame count, FFT size, and hop length matching the forward STFT.",
+      "desc_ko": "순방향 STFT와 동일한 프레임 수, FFT 크기, 홉 간격입니다."
+    },
+    {
+      "name": "n_iter",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of alternating `istft -> stft` projection iterations (minimum 1).",
+      "desc_ko": "`istft -> stft` 교대 투영 반복 횟수입니다(최소 1회)."
+    },
+    {
+      "name": "momentum",
+      "type": "f32",
+      "default": "0.99 typical",
+      "desc_en": "Fast Griffin-Lim acceleration factor clamped to `[0.0, 0.99]`.",
+      "desc_ko": "`[0.0, 0.99]` 범위로 클램프되는 고속 Griffin-Lim 모멘텀 계수입니다."
+    },
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Philox seed (`RngDomain::DIFFUSION_INIT`) for reproducible initial phases in `[0, 2π)`.",
+      "desc_ko": "`[0, 2π)` 초기 위상을 재현 가능하게 생성하는 Philox 시드입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Vec<f32>>",
+    "desc_en": "Synthesized mono PCM waveform of length `(n_frames - 1) * hop_length + n_fft`.",
+    "desc_ko": "길이 `(n_frames - 1) * hop_length + n_fft`인 합성 모노 PCM 파형을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`magnitude.len() != n_frames * (n_fft / 2 + 1)` or invalid STFT dimensions.",
+      "when_ko": "`magnitude.len() != n_frames * (n_fft / 2 + 1)`이거나 STFT 차원이 유효하지 않을 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Applies Perraudin et al. fast Griffin-Lim extrapolation `r - mom * prev / (1 + mom)`, normalizes complex magnitude with a `1e-12` floor, scales by the target `magnitude`, and loops `istft` / `stft` with `WindowKind::Hann`.",
+    "ko": "Perraudin 등의 고속 Griffin-Lim 외삽식 `r - mom * prev / (1 + mom)`을 적용하고, `1e-12` 하한으로 복소 크기를 정규화한 뒤 목표 `magnitude`를 곱해 `WindowKind::Hann` 기반 `istft`/`stft`를 반복합니다."
+  },
+  "calls": {
+    "rs": "synop_audio::griffin_lim(&mag, n_frames, 512, 128, 32, 0.99, 42)?",
+    "py": "wav = synop.audio.griffin_lim(mag, n_frames, 512, 128, 32, 0.99, 42)",
+    "c99": "synop_audio_griffin_lim(mag, n_frames, 512, 128, 32, 0.99f, 42, out, cap, &out_len)"
+  },
+  "examples": {
+    "rs": "use synop_audio::{griffin_lim, stft};\nuse synop_compute::WindowKind;\n\nlet wav: Vec<f32> = (0..1024).map(|i| (i as f32 * 0.1).sin()).collect();\nlet (nf, _nb, spec) = stft(&wav, 256, 64, WindowKind::Hann)?;\nlet mag: Vec<f32> = spec.iter().map(|c| (c.re * c.re + c.im * c.im).sqrt() as f32).collect();\nlet rebuilt = griffin_lim(&mag, nf, 256, 64, 16, 0.99, 7)?;\nassert!(!rebuilt.is_empty());",
+    "py": "import synop\n\nwav = synop.audio.griffin_lim(mag, nf, 256, 64, 16, 0.99, 7)"
+  },
+  "compare": {
+    "bad_title_en": "Zero-phase iSTFT creates metallic phasiness artifacts",
+    "bad_title_ko": "영위상 iSTFT는 금속성 위상 왜곡을 유발합니다",
+    "good_title_en": "Momentum Griffin-Lim converges rapidly and deterministically",
+    "good_title_ko": "모멘텀 Griffin-Lim의 빠른 결정론적 위상 수렴",
+    "bad_code": "let spec: Vec<C64> = mag.iter().map(|&m| C64::new(m as f64, 0.0)).collect();\nlet wav = istft(&spec, nf, n_fft, hop, WindowKind::Hann)?; // inconsistent phase",
+    "good_code": "let wav = griffin_lim(&mag, nf, n_fft, hop, 32, 0.99, 42)?;\n// Iterative consistent phase estimation with Philox determinism"
+  },
+  "related": [
+    "stft-istft",
+    "sinc-resample",
+    "log-mel-spectrogram"
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "slug": "activation",
+  "category": "tensor-compute",
+  "order": 10,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "activation",
+  "kind": "function",
+  "module": "synop_compute::universal_ops",
+  "safety": "forbid(unsafe_code) CPU kernel + fused CUDA",
+  "pytorch_equiv": "torch.nn.functional.{relu,gelu,silu,...}",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Unified elementwise activation dispatcher supporting 18 PyTorch-compatible ActivationOp variants across CPU, CUDA, and synop-graph.",
+    "ko": "CPU, CUDA, synop-graph에서 18종의 PyTorch 호환 ActivationOp 변형을 공통으로 지원하는 통합 요소별 활성화 함수입니다."
+  },
+  "why": {
+    "en": "Parameterizing all 18 activations through one enum (ActivationOp) eliminates duplicate boilerplate kernels and ensures forward/backward tag parity (opcode 0..=17) across languages.",
+    "ko": "18종 활성화 함수를 단일 열거형(ActivationOp)으로 통합해 중복 커널을 제거하고 모든 언어에서 순전파/역전파 opcode(0..=17) 일관성을 보장합니다."
+  },
+  "signature": "pub fn activation(ctx: &ComputeContext, x: &DenseTensor, op: ActivationOp) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor.",
+      "desc_ko": "입력 텐서입니다."
+    },
+    {
+      "name": "op",
+      "type": "ActivationOp",
+      "default": "required",
+      "desc_en": "Variant: Relu(0), Gelu(1), Silu(2), Sigmoid(3), Tanh(4), GeluExact(5), LeakyRelu(6), Elu(7), Selu(8), Celu(9), Relu6(10), Hardswish(11), Hardsigmoid(12), Hardtanh(13), Mish(14), Softplus(15), Softsign(16), LogSigmoid(17).",
+      "desc_ko": "18종 변형: Relu(0), Gelu(1), Silu(2), Sigmoid(3), Tanh(4), GeluExact(5), LeakyRelu(6), Elu(7), Selu(8), Celu(9), Relu6(10), Hardswish(11), Hardsigmoid(12), Hardtanh(13), Mish(14), Softplus(15), Softsign(16), LogSigmoid(17)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Activated tensor with identical shape and dtype to x.",
+    "desc_ko": "입력 x와 동일한 형상 및 DType을 가진 활성화 결과 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Unsupported activation kind string or invalid parameters in FFI/bindings.",
+      "when_ko": "FFI/바인딩에서 지원되지 않는 활성화 이름이나 잘못된 파라미터가 전달될 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "ActivationOp::tag_and_params() encodes (opcode, param1, param2) directly for CUDA/C99/C#/Java dispatch. Backward gradients live in activation_bwd().",
+    "ko": "ActivationOp::tag_and_params()가 (opcode, param1, param2)를 인코딩해 CUDA·C99·C#·Java 디스패치에 그대로 전달합니다. 역전파는 activation_bwd()가 제공합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = activation(&ctx, &x, ActivationOp::Silu)?;",
+    "py": "y = synop.compute.activation(x, \"silu\", 0.0)",
+    "ts": "const y = activation(x, \"silu\");",
+    "cpp": "auto y = synop::compute::activation(x, ActivationOp::Silu);",
+    "c99": "synop_compute_activation(x, op_code, p1, p2, &out)",
+    "cs": "var y = Compute.Activation(x, opCode, p1, p2);",
+    "java": "var y = Compute.activation(x, ActivationOp.SILU);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ActivationOp, ComputeContext, DenseTensor, activation};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::from_f32_slice(&ctx, &[4], &[-2.0, -0.5, 0.5, 2.0])?;\nlet y = activation(&ctx, &x, ActivationOp::Gelu)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([-1.0, 0.0, 1.0, 2.0], [4])\ny = C.activation(x, \"gelu\", 0.0)"
+  },
+  "related": [
+    "unary-math",
+    "swiglu",
+    "geglu"
+  ]
+}

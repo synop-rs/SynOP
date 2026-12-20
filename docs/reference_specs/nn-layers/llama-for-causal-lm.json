@@ -1,0 +1,81 @@
+{
+  "slug": "llama-for-causal-lm",
+  "order": 18,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "LlamaForCausalLM",
+  "kind": "struct",
+  "module": "synop_nn::llama",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "transformers.LlamaForCausalLM",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Complete autoregressive language model (`Embedding -> N × LlamaBlock -> RmsNorm -> lm_head`) with FP32/`MixedBf16` training, weight tying, `Safetensors` I/O, GGUF Q4_0 export, and chunked prefill/decode.",
+    "ko": "`Embedding -> N × LlamaBlock -> RmsNorm -> lm_head` 전체 파이프라인을 제공하는 인과 언어 모델입니다. FP32/`MixedBf16` 학습, 가중치 타이잉, Safetensors 입출력, GGUF Q4_0 내보내기, 청크 프리필/디코드를 지원합니다."
+  },
+  "why": {
+    "en": "Demonstrates an end-to-end zero-external-dependency LLM stack in pure Rust: deterministic initialization bit-identical across CPU and CUDA, differentiable training with or without tied embeddings, and direct deployment export.",
+    "ko": "외부 크레이트 없이 순수 Rust만으로 결정론적 초기화(CPU/CUDA 비트 동일), 가중치 타이잉 포함 미분 가능 학습, 배포용 Safetensors/GGUF 내보내기까지 일괄 수행하는 엔드투엔드 LLM 스택입니다."
+  },
+  "signature": "pub struct LlamaForCausalLM { pub cfg: LlamaConfig, pub tok_emb: Embedding, pub layers: Vec<LlamaBlock>, pub norm_f: RmsNorm, pub lm_head: Linear }",
+  "params": [
+    {
+      "name": "cfg",
+      "type": "LlamaConfig",
+      "default": "required",
+      "desc_en": "Validated model configuration struct.",
+      "desc_ko": "검증된 `LlamaConfig` 구조체입니다."
+    },
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "42 (bindings)",
+      "desc_en": "Deterministic `SplitMix64` seed.",
+      "desc_ko": "결정론적 `SplitMix64` 시드입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<LlamaForCausalLM> / DenseTensor",
+    "desc_en": "`forward_infer` / `decode_step` return logits `[B, S, vocab_size]`; `forward_backward` returns `(mean_loss, Vec<DenseTensor>)`.",
+    "desc_ko": "`forward_infer`/`decode_step`은 로짓 `[B, S, vocab_size]`를, `forward_backward`는 `(평균 손실, 기울기 목록)`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`cfg.validate()` fails or KV cache overflows `max_seq_len`.",
+      "when_ko": "`cfg.validate()` 실패 또는 KV 캐시 `max_seq_len` 초과 시 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Provides `prefill`, `prefill_chunk`, and `decode_step` over `&mut KvCache`, `save_safetensors`/`load_safetensors`, `export_gguf_q4_0`, and `forward_backward_tied` sharing `tok_emb.weight` with `lm_head`. Quantized mmap inference uses `QuantizedLlamaForCausalLM`.",
+    "ko": "`&mut KvCache` 기반 `prefill`·`prefill_chunk`·`decode_step`, `save_safetensors`/`load_safetensors`, `export_gguf_q4_0`, 가중치 타이잉 `forward_backward_tied`를 제공하며, 양자화 mmap 추론은 `QuantizedLlamaForCausalLM`으로 수행합니다."
+  },
+  "calls": {
+    "rs": "LlamaForCausalLM::init_deterministic(&ctx, cfg, 42)?",
+    "py": "synop.nn.LlamaForCausalLM(cfg, seed=42).forward(token_ids)",
+    "ts": "LlamaForCausalLM.fromConfig(cfg, 42).forward(ids, batch, seqLen)",
+    "cpp": "synop::nn::LlamaForCausalLM::create(cfg, 42)->forward(ids, batch, seq_len)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{KvCache, LlamaConfig, LlamaForCausalLM};\nlet cfg = LlamaConfig { vocab_size: 1024, d_model: 128, n_layers: 2, n_heads: 4, n_kv_heads: 2, d_ff: 384, rope_theta: 10_000.0, rms_eps: 1e-5 };\nlet model = LlamaForCausalLM::init_deterministic(&ctx, cfg, 42)?;\nlet mut cache = KvCache::new(&ctx, 2, 1, 2, 128, 32)?;\nlet logits = model.prefill(&ctx, &prompt_ids, &mut cache)?;",
+    "py": "import synop\ncfg = synop.nn.LlamaConfig(vocab_size=1024, d_model=128, n_layers=2, n_heads=4, n_kv_heads=2, d_ff=384)\nmodel = synop.nn.LlamaForCausalLM(cfg, seed=42)\nlogits = model.forward(token_ids)",
+    "ts": "import { LlamaConfig, LlamaForCausalLM } from \"synop\";\nconst cfg = new LlamaConfig({ vocabSize: 1024, dModel: 128, nLayers: 2, nHeads: 4 });\nconst model = LlamaForCausalLM.fromConfig(cfg, 42);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto model = synop::nn::LlamaForCausalLM::create(cfg, 42);\nauto logits = model->forward(ids, 1, 8);"
+  },
+  "compare": {
+    "bad_title_en": "Re-running full prompt forward pass for every new token",
+    "bad_title_ko": "새 토큰마다 전체 프롬프트를 처음부터 재연산",
+    "good_title_en": "prefill + decode_step reuse pre-allocated KvCache",
+    "good_title_ko": "prefill + decode_step으로 사전 할당 KvCache 재사용",
+    "bad_code": "// O(S^2) full forward recompute on every generated token",
+    "good_code": "let _ = model.prefill(&ctx, &prompt, &mut cache)?;\nlet logits = model.decode_step(&ctx, &last_tok, &mut cache)?;"
+  },
+  "related": [
+    "transformer-block",
+    "embedding",
+    "kv-cache",
+    "weight-tying-and-init",
+    "speculative-drafter"
+  ],
+  "category": "nn-layers"
+}

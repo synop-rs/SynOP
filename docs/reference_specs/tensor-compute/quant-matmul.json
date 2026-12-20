@@ -1,0 +1,76 @@
+{
+  "slug": "quant-matmul",
+  "category": "tensor-compute",
+  "order": 21,
+  "group_en": "3. GEMM, Attention, RoPE & Convolutions",
+  "group_ko": "3. GEMM · 어텐션 · RoPE · 합성곱",
+  "name": "quant_matmul",
+  "kind": "function",
+  "module": "synop_compute::backend",
+  "safety": "BackendRegistry dispatch (26 QuantSchemes + FP4_E2M1_X2)",
+  "pytorch_equiv": "bitsandbytes / FP4 / GGUF quantized linear",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Polymorphic quantized linear matmul Y[M, N] = X[M, K] @ W_q[N, K]^T across all 26 block-quantized schemes and FP4_E2M1_X2.",
+    "ko": "26종 블록 양자화 스킴과 FP4_E2M1_X2 전체에 대해 Y[M, N] = X[M, K] @ W_q[N, K]^T를 수행하는 다형성 양자화 행렬 곱셈입니다."
+  },
+  "why": {
+    "en": "Weight-only quantized inference reduces VRAM footprint by 4x-8x while preserving accuracy via block scales. Routing quant_matmul through BackendRegistry lets CUDA run native TensorCore/dequant kernels while CPU runs universal codec dequantization.",
+    "ko": "가중치 전용 양자화 추론은 블록 스케일로 정확도를 보존하면서 VRAM 사용량을 4~8배 줄입니다. BackendRegistry를 통해 CUDA는 네이티브 TensorCore/역양자화 커널을, CPU는 공통 코덱 역양자화를 실행합니다."
+  },
+  "signature": "pub fn quant_matmul(ctx: &ComputeContext, x: &DenseTensor, w_quant: &DenseTensor) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "2D activation matrix [M, K].",
+      "desc_ko": "2D 활성화 행렬 [M, K]입니다."
+    },
+    {
+      "name": "w_quant",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "2D quantized weight matrix [N, K] (BlockQuantized or FP4_E2M1_X2).",
+      "desc_ko": "2D 양자화 가중치 행렬 `[N, K]` (`BlockQuantized` 또는 `FP4_E2M1_X2`)입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Output matrix Y[M, N] computed from X @ dequant(W_q)^T.",
+    "desc_ko": "X @ dequant(W_q)^T로 계산된 출력 행렬 Y[M, N]입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Non-2D inputs, K mismatch, or K not aligned to the scheme's block_elements.",
+      "when_ko": "2D가 아닌 입력, K 차원 불일치, 또는 K가 스킴의 block_elements 배수가 아닐 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Supports NVFP4, MXFP4, MXFP6, MXFP8, NF4, BnbFp4, HqqInt4, HqqInt2, AWQ, GPTQ, BitNet158, all 13 GGUF schemes, and PyTorch 2.6+ FP4_E2M1_X2. NVFP4 applies both per-block local scales and the global tensor scale stored at the tail of quant_scales.",
+    "ko": "NVFP4, MXFP4, MXFP6, MXFP8, NF4, BnbFp4, HqqInt4, HqqInt2, AWQ, GPTQ, BitNet158, GGUF 13종 스킴 전체, PyTorch 2.6+ FP4_E2M1_X2를 지원합니다. NVFP4는 블록별 로컬 스케일과 quant_scales 끝단에 저장된 전역 텐서 스케일을 모두 적용합니다."
+  },
+  "formula": "",
+  "diagram": "flowchart TD\n  A[\"quant_matmul(ctx, x, w_quant)\"] --> B[\"BackendRegistry::global().get(device_kind)\"]\n  B --> C{\"StorageFormat\"}\n  C -->|\"BlockQuantized (26 schemes)\"| D[\"QuantBlockRegistry codec + split scales\"]\n  C -->|\"FP4_E2M1_X2\"| E[\"decode_fp4_e2m1_x2\"]\n  D --> F[\"Y[M, N] = X @ W_q^T\"]\n  E --> F",
+  "calls": {
+    "rs": "let y = quant_matmul(&ctx, &x, &w_quant)?;",
+    "py": "y = synop.compute.quant_matmul(x, w_quant)",
+    "ts": "const y = quantMatmul(x, wQuant);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, quant_matmul};\nuse synop_dtype::QuantScheme;\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::from_f32_slice(&ctx, &[2, 32], &[1.0; 64])?;\nlet w = DenseTensor::from_f32_slice(&ctx, &[4, 32], &[0.25; 128])?;\nlet wq = w.quantize(&ctx, QuantScheme::Nf4)?;\nlet y = quant_matmul(&ctx, &x, &wq)?;",
+    "py": "import synop\nimport synop.compute as C\nimport synop.dtype as dt\n\nx = synop.Tensor.from_list([1.0] * 64, [2, 32])\nw = synop.Tensor.from_list([0.25] * 128, [4, 32])\ny = C.quant_matmul(x, w)"
+  },
+  "related": [
+    "matmul",
+    "dense-tensor"
+  ]
+}

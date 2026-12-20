@@ -1,0 +1,81 @@
+{
+  "slug": "dit-block",
+  "order": 21,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "ConditionedDiTBlock",
+  "kind": "struct",
+  "module": "synop_nn::diffusion_flow",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "DiTBlock (AdaLN-Zero)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "AdaLN-Zero Diffusion Transformer block modulating self-attention and SwiGLU/GELU MLP via zero-initialized `[shift, scale, gate]` conditioning, with optional cross-attention and `PortModule` SPI.",
+    "ko": "0으로 초기화된 `[shift, scale, gate]` 조건 투영(AdaLN-Zero)으로 셀프 어텐션과 SwiGLU/GELU MLP를 조절하는 Diffusion Transformer 블록입니다. 선택적 크로스 어텐션과 `PortModule` SPI를 지원합니다."
+  },
+  "why": {
+    "en": "Zero-initializing `ada_ln_proj` ensures every newly initialized DiT block begins as an exact identity map (`y == x`), stabilizing training for SD3, Flux, Wan, Sora, and Pi0 VLA flow-matching backbones paired with `NoiseFlowScheduler`.",
+    "ko": "`ada_ln_proj`를 0으로 초기화하면 초기 블록이 정확한 항등 함수(`y == x`)로 시작해 SD3·Flux·Wan·Sora·Pi0 VLA 등 플로우 매칭 및 확산 모델의 학습 초기 안정성을 보장합니다."
+  },
+  "signature": "pub struct ConditionedDiTBlock { pub d_model: usize, pub d_cond: usize, pub norm_eps: f32, pub ada_ln_proj: Linear, pub self_attn: UniversalAttention, pub cross_attn: Option<UniversalAttention>, pub mlp_gate: Option<Linear>, pub mlp_up: Linear, pub mlp_down: Linear }",
+  "params": [
+    {
+      "name": "cfg",
+      "type": "&ConditionedDiTConfig",
+      "default": "required",
+      "desc_en": "Config specifying `d_model`, `d_cond`, `n_heads`, `n_kv_heads`, `d_ff`, `cross_attn_kv_dim`, `qk_norm`, `use_swiglu`.",
+      "desc_ko": "`d_model`, `d_cond`, `n_heads`, `n_kv_heads`, `d_ff`, 크로스 어텐션, `qk_norm`, `use_swiglu` 설정입니다."
+    },
+    {
+      "name": "cond",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Timestep / class / text conditioning tensor `[B, d_cond]`.",
+      "desc_ko": "타임스텝·클래스·텍스트 조건 텐서 `[B, d_cond]`입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<ConditionedDiTBlock> / DenseTensor",
+    "desc_en": "Modulated hidden state tensor `[B, S, d_model]`.",
+    "desc_ko": "조건 조절된 은닉 텐서 `[B, S, d_model]`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Zero dimensions in config or missing condition port in `PortModule`.",
+      "when_ko": "설정 차원이 0이거나 `PortModule` 조건 포트가 누락되었을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses affine-free unit LayerNorm buffers (`gamma=1, beta=0`) modulated by `SiLU(cond) -> ada_ln_proj` producing `6 * d_model` vectors. Propagates `ParamOverlay` across AdaLN, attention, and MLP weights.",
+    "ko": "아핀 없는 단위 LayerNorm 버퍼를 `SiLU(cond) -> ada_ln_proj`의 `6 * d_model` 출력으로 조절합니다. AdaLN·어텐션·MLP 전체에 `ParamOverlay`가 전파됩니다."
+  },
+  "calls": {
+    "rs": "ConditionedDiTBlock::new(&ctx, &ConditionedDiTConfig::standard(256, 128, 8, 1024), &mut rng)?",
+    "py": "synop.nn.ConditionedDiTBlock(256, 128, 8, d_ff=1024, seed=42).forward(hidden, cond)",
+    "ts": "new ConditionedDiTBlock(256, 128, 8, { dFf: 1024, seed: 42 }).forward(hidden, cond)",
+    "cpp": "synop::nn::ConditionedDiTBlock::create(256, 128, 8, 1024, 42)->forward(hidden, cond)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{ConditionedDiTBlock, ConditionedDiTConfig, SplitMix64};\nlet cfg = ConditionedDiTConfig::standard(256, 128, 8, 1024);\nlet mut rng = SplitMix64::new(42);\nlet dit = ConditionedDiTBlock::new(&ctx, &cfg, &mut rng)?;\n// Call forward_ports with hidden + cond ports",
+    "py": "import synop\ndit = synop.nn.ConditionedDiTBlock(256, 128, 8, d_ff=1024)\ny = dit.forward(hidden, cond)",
+    "ts": "import { ConditionedDiTBlock } from \"synop\";\nconst dit = new ConditionedDiTBlock(256, 128, 8, { dFf: 1024 });\nconst y = dit.forward(hidden, cond);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto dit = synop::nn::ConditionedDiTBlock::create(256, 128, 8, 1024);\nauto y = dit->forward(hidden, cond);"
+  },
+  "compare": {
+    "bad_title_en": "Randomly initialized AdaLN residual gates hurt early stability",
+    "bad_title_ko": "무작위 초기화된 AdaLN 게이트로 학습 초기가 불안정해짐",
+    "good_title_en": "ada_ln_proj starts strictly zeroed for exact identity init",
+    "good_title_ko": "ada_ln_proj를 0으로 초기화해 정확한 항등 사상으로 시작",
+    "bad_code": "// Non-zero gate_msa / gate_mlp inject noise at step 0",
+    "good_code": "let dit = ConditionedDiTBlock::new(&ctx, &cfg, &mut rng)?; // gate == 0"
+  },
+  "related": [
+    "layer-norm",
+    "grouped-query-attention",
+    "swiglu-mlp",
+    "dlm-block",
+    "module-trait"
+  ],
+  "category": "nn-layers"
+}

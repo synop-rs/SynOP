@@ -1,0 +1,91 @@
+{
+  "slug": "nerf-volume-render",
+  "category": "domains-multimodal",
+  "order": 7,
+  "group_en": "3. 3D Neural Rendering & Geometry (synop-3d)",
+  "group_ko": "3. 3D 뉴럴 렌더링 및 기하 (synop-3d)",
+  "name": "nerf_volume_render_fwd / nerf_volume_render_bwd",
+  "kind": "function",
+  "module": "synop_3d::ops",
+  "safety": "#![forbid(unsafe_code)] · CUDA NVRTC (`_tensor`) / CPU parallel",
+  "pytorch_equiv": "nerfacc / classic NeRF volume rendering",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Discrete emission-absorption volumetric ray quadrature forward and exact analytical backward pass (`d_sigmas`, `d_rgbs`), exposed in both multi-threaded CPU slice and CUDA/CPU tensor forms.",
+    "ko": "이산 방출-흡수 볼륨 광선 적분의 순방향 및 정확한 해석적 역전파(`d_sigmas`, `d_rgbs`)를 멀티스레드 CPU 슬라이스 API와 CUDA/CPU 텐서 API로 제공합니다."
+  },
+  "why": {
+    "en": "All volumetric neural rendering pipelines integrate sample density `sigma` and radiance `c` along camera rays into pixel color, expected depth, and accumulated opacity. Fusing the ray march and its reverse-suffix backward pass eliminates storing massive intermediate per-sample autograd graphs.",
+    "ko": "모든 볼륨 뉴럴 렌더링은 카메라 광선을 따라 샘플 밀도 `sigma`와 복사 휘도 `c`를 적분해 픽셀 색상, 기대 깊이, 누적 불투명도를 계산합니다. 광선 적분과 역순 접미사 역전파를 융합하면 샘플별 거대 오토그래드 그래프를 저장하지 않아도 됩니다."
+  },
+  "signature": "pub fn nerf_volume_render_fwd(sigmas: &[f32], rgbs: &[f32], deltas: &[f32], z_vals: &[f32], n_rays: usize, n_samples: usize, bg_rgb: [f32; 3]) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)\npub fn nerf_volume_render_bwd(d_rgb: &[f32], sigmas: &[f32], rgbs: &[f32], deltas: &[f32], n_rays: usize, n_samples: usize, bg_rgb: [f32; 3]) -> (Vec<f32>, Vec<f32>)",
+  "params": [
+    {
+      "name": "sigmas, deltas, z_vals",
+      "type": "&[f32] / &DenseTensor",
+      "default": "required",
+      "desc_en": "Per-sample volume densities, step intervals, and depths flattened as `[n_rays, n_samples]` (negative `sigmas`/`deltas` clamped to `0.0`).",
+      "desc_ko": "`[n_rays, n_samples]` 형상의 샘플별 밀도, 구간 간격, 깊이입니다(음수 `sigma`/`delta`는 `0.0`으로 클램프)."
+    },
+    {
+      "name": "rgbs",
+      "type": "&[f32] / &DenseTensor",
+      "default": "required",
+      "desc_en": "Per-sample emitted colors `[n_rays, n_samples, 3]`.",
+      "desc_ko": "샘플별 발광 색상 `[n_rays, n_samples, 3]`입니다."
+    },
+    {
+      "name": "n_rays, n_samples, bg_rgb",
+      "type": "usize, usize, [f32; 3]",
+      "default": "required",
+      "desc_en": "Batch ray count, sample count per ray, and background color weighted by final transmittance.",
+      "desc_ko": "광선 수, 광선당 샘플 수, 잔여 투과율에 곱해지는 배경 색상입니다."
+    },
+    {
+      "name": "d_rgb",
+      "type": "&[f32] / &DenseTensor",
+      "default": "required (bwd only)",
+      "desc_en": "Upstream loss gradient `[n_rays, 3]` with respect to rendered ray colors.",
+      "desc_ko": "렌더링된 광선 색상에 대한 상위 손실 기울기 `[n_rays, 3]`입니다."
+    }
+  ],
+  "returns": {
+    "type": "fwd: (rgb, depth, acc, weights) · bwd: (d_sigmas, d_rgbs)",
+    "desc_en": "Forward returns `rgb [n_rays, 3]`, `depth [n_rays]`, `acc [n_rays]`, `weights [n_rays, n_samples]`. Backward returns `(d_sigmas [n_rays, n_samples], d_rgbs [n_rays, n_samples, 3])`.",
+    "desc_ko": "순방향은 `rgb`, `depth`, `acc`, `weights`를 반환하며, 역방향은 `(d_sigmas, d_rgbs)`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "empty n_samples -> bg_rgb",
+      "when_en": "When `n_samples == 0`, forward fills `rgb_out` with `bg_rgb` and zeros `depth`/`acc`; backward returns zero vectors.",
+      "when_ko": "`n_samples == 0`이면 순방향은 `bg_rgb`와 0 깊이/불투명도를, 역방향은 0 벡터를 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses parallel disjoint ray bands (`parallel_4_chunks_mut_scoped` fwd, `parallel_2_bands_mut_scoped` bwd) on CPU and `synop_nerf_volume_render_{fwd,bwd}_f32` NVRTC kernels via `*_tensor` wrappers on CUDA. Backward maintains suffix-composited color `c_suffix` initialized to `bg_rgb` for exact `O(S)` reverse-mode differentiation per ray.",
+    "ko": "CPU에서는 광선 밴드 단위 병렬 처리(`parallel_4_chunks_mut_scoped` / `parallel_2_bands_mut_scoped`), CUDA에서는 `*_tensor` 래퍼로 `synop_nerf_volume_render_{fwd,bwd}_f32` 커널을 실행합니다. 역전파는 `bg_rgb`로 초기화된 `c_suffix`를 역방향 누적해 광선당 `O(S)` 시간으로 정확한 기울기를 구합니다."
+  },
+  "formula": "\\alpha_i = 1 - \\exp(-\\sigma_i \\delta_i), \\quad T_i = \\prod_{j=1}^{i-1} (1 - \\alpha_j), \\quad w_i = T_i \\alpha_i, \\quad \\hat{C}(\\mathbf{r}) = \\sum_{i=1}^{S} w_i \\mathbf{c}_i + T_{S+1} \\mathbf{c}_{\\mathrm{bg}}",
+  "calls": {
+    "rs": "let (rgb, depth, acc, w) = synop_3d::nerf_volume_render_fwd(&sig, &col, &del, &z, r, s, [0.0; 3]);",
+    "py": "rgb, depth, acc, w = synop.three_d.nerf_volume_render_fwd(sig, col, del_, z, r, s, [0.0, 0.0, 0.0])",
+    "c99": "synop_3d_nerf_volume_render_fwd_tensor(ctx, sig, col, del_, z, r, s, bg, &rgb, &depth, &acc, &w)"
+  },
+  "examples": {
+    "rs": "use synop_3d::{nerf_volume_render_bwd, nerf_volume_render_fwd};\n\nlet sig = [0.5_f32, 1.0];\nlet col = [1.0_f32, 0.0, 0.0, 0.0, 1.0, 0.0];\nlet del = [0.5_f32, 0.5];\nlet z   = [0.5_f32, 1.0];\nlet (rgb, depth, acc, _w) = nerf_volume_render_fwd(&sig, &col, &del, &z, 1, 2, [0.0; 3]);\nlet (d_sig, d_col) = nerf_volume_render_bwd(&[1.0; 3], &sig, &col, &del, 1, 2, [0.0; 3]);\nassert_eq!((rgb.len(), depth.len(), acc.len()), (3, 1, 1));\nassert_eq!((d_sig.len(), d_col.len()), (2, 6));",
+    "py": "import synop\n\nrgb, depth, acc, w = synop.three_d.nerf_volume_render_fwd(sig, col, del_, z, 1, 2, [0.0, 0.0, 0.0])"
+  },
+  "compare": {
+    "bad_title_en": "O(S^2) nested backward loop recomputes transmittance suffixes",
+    "bad_title_ko": "O(S^2) 중첩 역전파 루프는 투과율 접미사를 중복 계산합니다",
+    "good_title_en": "Linear-time O(S) suffix-accumulator backward pass",
+    "good_title_ko": "광선당 선형 시간 O(S) 접미사 누적 역전파",
+    "bad_code": "// Re-summing tail products for every sample s turns backward quadratic in n_samples",
+    "good_code": "let (d_sig, d_col) = nerf_volume_render_bwd(&d_rgb, &sig, &col, &del, n_rays, n_samples, bg);\n// Single reverse scan with c_suffix achieves exact O(S) analytical gradients"
+  },
+  "related": [
+    "instant-ngp-nerf-model",
+    "hash-grid-config",
+    "gaussian-splat-rasterize"
+  ]
+}

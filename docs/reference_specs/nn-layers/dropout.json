@@ -1,0 +1,73 @@
+{
+  "slug": "dropout",
+  "order": 8,
+  "group_en": "1. Core Layers & Embeddings",
+  "group_ko": "1. 코어 레이어 및 임베딩",
+  "name": "Dropout",
+  "kind": "struct",
+  "module": "synop_nn::module",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.Dropout",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Stateless `Philox4x32`-backed inverted dropout (`ExecMode::Train` masks with probability `p`; `ExecMode::Eval` and `forward_infer` act as exact identity).",
+    "ko": "무상태 `Philox4x32` PRNG 기반의 역 드롭아웃 레이어입니다. `ExecMode::Train`에서는 확률 `p`로 마스킹하고 `Eval`/`forward_infer`에서는 항등 함수로 동작합니다."
+  },
+  "why": {
+    "en": "Guarantees bit-identical dropout masks across CPU, CUDA, and distributed workers because randomness flows deterministically from `ForwardCtx.rng_seed` instead of hidden mutable global RNG state.",
+    "ko": "숨겨진 가변 전역 RNG 상태 대신 `ForwardCtx.rng_seed`에서 결정론적으로 난수를 생성하므로 CPU·CUDA·분산 워커 간에 비트 단위로 동일한 드롭아웃 마스크를 보장합니다."
+  },
+  "signature": "pub struct Dropout { pub p: f32 }",
+  "params": [
+    {
+      "name": "p",
+      "type": "f32",
+      "default": "0.5 (bindings)",
+      "desc_en": "Probability of zeroing each element during training (`0.0 <= p < 1.0`).",
+      "desc_ko": "학습 중 각 원소를 0으로 마스킹할 확률입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<TrackedTensor> / DenseTensor",
+    "desc_en": "Masked and `1 / (1 - p)` scaled tensor in `Train` mode; untouched clone in `Eval` / `forward_infer`.",
+    "desc_ko": "학습 모드에서는 `1 / (1 - p)`로 스케일링된 마스킹 텐서를, 추론 모드에서는 입력을 그대로 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`p` is outside `[0.0, 1.0)`.",
+      "when_ko": "`p`가 `[0.0, 1.0)` 범위를 벗어날 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Stores zero learnable parameters (`param_refs` returns empty `Vec`). Companion spatial/stochastic regularizers `Dropout2d` and `DropPath` live in `synop_nn::vision_ext`.",
+    "ko": "학습 파라미터가 전혀 없습니다(`param_refs`는 빈 벡터 반환). 공간 채널용 `Dropout2d`와 잔차 경로용 `DropPath`는 `synop_nn::vision_ext`에 제공됩니다."
+  },
+  "calls": {
+    "rs": "Dropout::new(0.1).forward_train(&mut tape, &x, fctx, &mut leaves)?",
+    "py": "synop.nn.Dropout(p=0.1).forward(x)",
+    "ts": "new Dropout(0.1).forward(x)",
+    "cpp": "synop::nn::UnaryModule::dropout(0.1f)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{Dropout, ExecMode, ForwardCtx, UnaryModule};\nlet drop = Dropout::new(0.1);\nlet y_eval = drop.forward_infer(&ctx, &x)?; // exact identity",
+    "py": "import synop\ndrop = synop.nn.Dropout(0.1)\ny = drop.forward(x)",
+    "ts": "import { Dropout } from \"synop\";\nconst drop = new Dropout(0.1);\nconst y = drop.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto drop = synop::nn::UnaryModule::dropout(0.1f);\nauto y = drop->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Stateful global RNG breaks recomputation & checkpointing",
+    "bad_title_ko": "전역 가변 RNG 사용 시 재계산 및 분산 재현성이 깨짐",
+    "good_title_en": "ForwardCtx.rng_seed + Philox4x32 makes dropout pure & deterministic",
+    "good_title_ko": "ForwardCtx.rng_seed + Philox4x32로 순수·결정론적 드롭아웃",
+    "bad_code": "torch.manual_seed(...) // global mutable state mutated by any op",
+    "good_code": "drop.forward_train(&mut tape, &x, ForwardCtx { mode: ExecMode::Train, rng_seed: 7 }, &mut leaves)?;"
+  },
+  "related": [
+    "module-trait",
+    "conv-layers",
+    "batch-norm",
+    "linear"
+  ],
+  "category": "nn-layers"
+}

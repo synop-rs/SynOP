@@ -1,0 +1,77 @@
+{
+  "slug": "giou-loss-boxes",
+  "category": "domains-multimodal",
+  "order": 5,
+  "group_en": "1. Computer Vision (synop-vision)",
+  "group_ko": "1. 컴퓨터 비전 (synop-vision)",
+  "name": "giou_loss_boxes",
+  "kind": "function",
+  "module": "synop_vision::ops",
+  "safety": "#![forbid(unsafe_code)] · zero-area guarded",
+  "pytorch_equiv": "torchvision.ops.generalized_box_iou_loss",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Computes mean Generalized Intersection-over-Union (GIoU) regression loss `1 - GIoU` over paired `[x1, y1, x2, y2]` bounding boxes, remaining informative even when boxes do not overlap.",
+    "ko": "쌍을 이룬 `[x1, y1, x2, y2]` 바운딩 박스에 대해 평균 GIoU 손실(`1 - GIoU`)을 계산합니다. 두 박스가 전혀 겹치지 않아도 유효한 기울기 신호를 유지합니다."
+  },
+  "why": {
+    "en": "Standard IoU loss saturates at `1.0` with zero gradient whenever predicted and target boxes are disjoint. GIoU subtracts the unoccupied fraction of the smallest enclosing box, providing a smooth distance-aware penalty across `[0.0, 2.0]`.",
+    "ko": "일반 IoU 손실은 예측 박스와 정답 박스가 겹치지 않으면 `1.0`에서 포화되어 기울기가 0이 됩니다. GIoU는 최소 외접 박스에서 합집합이 차지하지 않는 비율을 빼 주어 `[0.0, 2.0]` 범위에서 거리 정보를 반영하는 연속적인 페널티를 제공합니다."
+  },
+  "signature": "pub fn giou_loss_boxes(pred: &[[f32; 4]], target: &[[f32; 4]]) -> f32",
+  "params": [
+    {
+      "name": "pred",
+      "type": "&[[f32; 4]]",
+      "default": "required",
+      "desc_en": "Predicted bounding boxes in `[x1, y1, x2, y2]` format.",
+      "desc_ko": "`[x1, y1, x2, y2]` 형식의 예측 바운딩 박스 목록입니다."
+    },
+    {
+      "name": "target",
+      "type": "&[[f32; 4]]",
+      "default": "required",
+      "desc_en": "Ground-truth bounding boxes paired elementwise with `pred`.",
+      "desc_ko": "`pred`와 원소별로 대응하는 정답 바운딩 박스 목록입니다."
+    }
+  ],
+  "returns": {
+    "type": "f32",
+    "desc_en": "Mean GIoU loss in `[0.0, 2.0]` (`0.0` for identical boxes, or if inputs are empty / length-mismatched).",
+    "desc_ko": "`[0.0, 2.0]` 범위의 평균 GIoU 손실을 반환합니다(동일 박스 또는 빈/길이 불일치 입력 시 `0.0`)."
+  },
+  "errors": [
+    {
+      "code": "empty / length mismatch -> 0.0",
+      "when_en": "Returns `0.0` when `pred.is_empty()` or `pred.len() != target.len()` instead of panicking on index bounds.",
+      "when_ko": "`pred`가 비어 있거나 `pred.len() != target.len()`일 때 패닉 대신 `0.0`을 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "For each pair `(p, t)`, computes intersection and union clamped to `max(0.0)` / `max(1e-9)`, finds the axis-aligned enclosing hull `[min(x1), min(y1), max(x2), max(y2)]`, and averages `1.0 - (iou - (enc_area - union) / enc_area)` over `pred.len()`.",
+    "ko": "각 쌍 `(p, t)`에 대해 교집합·합집합 면적을 `max(0.0)` / `max(1e-9)`로 보호하여 계산하고, 최소 외접 직사각형 `[min(x1), min(y1), max(x2), max(y2)]` 면적을 구한 뒤 `1.0 - (iou - (enc_area - union) / enc_area)`의 평균을 반환합니다."
+  },
+  "formula": "\\mathrm{GIoU}(B_p, B_t) = \\mathrm{IoU}(B_p, B_t) - \\frac{|C \\setminus (B_p \\cup B_t)|}{|C|}, \\qquad \\mathcal{L}_{\\mathrm{GIoU}} = \\frac{1}{N} \\sum_{i=1}^{N} \\bigl(1 - \\mathrm{GIoU}(B_{p,i}, B_{t,i})\\bigr)",
+  "calls": {
+    "rs": "synop_vision::giou_loss_boxes(&pred, &target)",
+    "py": "synop.vision.giou_loss_boxes(pred, target)",
+    "c99": "synop_vision_giou_loss_boxes(pred, target, n, &out_loss)"
+  },
+  "examples": {
+    "rs": "use synop_vision::giou_loss_boxes;\n\nlet pred = [[0.0_f32, 0.0, 2.0, 2.0]];\nlet same = [[0.0_f32, 0.0, 2.0, 2.0]];\nlet far  = [[4.0_f32, 0.0, 6.0, 2.0]];\nassert!(giou_loss_boxes(&pred, &same).abs() < 1e-6);\nassert!(giou_loss_boxes(&pred, &far) > 1.0); // distinguishes non-overlapping distance",
+    "py": "import synop\n\nloss = synop.vision.giou_loss_boxes([[0.0, 0.0, 2.0, 2.0]], [[4.0, 0.0, 6.0, 2.0]])"
+  },
+  "compare": {
+    "bad_title_en": "Plain IoU loss stalls at 1.0 for non-overlapping boxes",
+    "bad_title_ko": "일반 IoU 손실은 겹치지 않는 박스에서 1.0에 멈춥니다",
+    "good_title_en": "GIoU penalizes enclosing hull gap smoothly",
+    "good_title_ko": "GIoU는 외접 박스 빈 영역을 연속적으로 반영합니다",
+    "bad_code": "let iou_loss = 1.0 - box_iou_matrix(&pred, &far)[0][0]; // always 1.0 regardless of distance",
+    "good_code": "let giou_loss = giou_loss_boxes(&pred, &far); // > 1.0 and increases as boxes move apart"
+  },
+  "related": [
+    "box-iou-matrix",
+    "nms-2d",
+    "roi-align-2d"
+  ]
+}

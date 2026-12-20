@@ -1,0 +1,80 @@
+{
+  "slug": "ssm-mamba",
+  "order": 20,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "SsmBlock",
+  "kind": "struct",
+  "module": "synop_nn::specialized",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "mamba_ssm.Mamba2 (simplified selective scan)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Mamba2-style selective state-space block over `[B, T, D]` combining learned input-dependent `A` gate, `B`, `C` projections, residual add, and the `ssm_scan` operator.",
+    "ko": "입력 의존적 `A` 게이트, `B`, `C` 투영과 `ssm_scan` 연산자 및 잔차 연결을 결합한 `[B, T, D]`용 Mamba2 스타일 선택적 상태공간(SSM) 블록입니다."
+  },
+  "why": {
+    "en": "Offers O(T) sequence mixing without quadratic attention memory. Composes directly inside `Sequential` or alongside `LinearAttention` (`mamba2_ssd`, `retnet`, `gla`, `deltanet`, `gdn`, `kda`) in `HybridSequenceBlock`.",
+    "ko": "이차 시간 어텐션 메모리 없이 O(T) 시퀀스 믹싱을 수행합니다. `Sequential`에 바로 넣거나 `HybridSequenceBlock`에서 `LinearAttention` 변형들과 함께 조합할 수 있습니다."
+  },
+  "signature": "pub struct SsmBlock { pub w_a: Linear, pub w_b: Linear, pub w_c: Linear, pub w_out: Linear }",
+  "params": [
+    {
+      "name": "d_model",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Model hidden dimension `D`.",
+      "desc_ko": "모델 은닉 차원 `D`입니다."
+    },
+    {
+      "name": "d_state",
+      "type": "usize",
+      "default": "16 (bindings)",
+      "desc_en": "Recurrent state dimension.",
+      "desc_ko": "순환 상태 차원입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<SsmBlock> / DenseTensor",
+    "desc_en": "Residual-added output tensor `[B, T, D]`.",
+    "desc_ko": "잔차 연결이 적용된 `[B, T, D]` 출력 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Input rank is not 3 or trailing dim mismatches `d_model`.",
+      "when_ko": "입력 랭크가 3이 아니거나 마지막 차원이 `d_model`과 다를 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Computes `a_gate = sigmoid(w_a(x))`, `b_in = w_b(x)`, `c_out = w_c(x)`, invokes `tape.ssm_scan` / `ssm_scan`, projects with `w_out`, and adds `x`. Implements `Module` and `UnaryModule` including `forward_infer_with_overlay`.",
+    "ko": "`a_gate = sigmoid(w_a(x))`, `b_in = w_b(x)`, `c_out = w_c(x)`를 계산해 `ssm_scan`을 호출하고 `w_out` 투영 뒤 입력 `x`를 더합니다. 오버레이 추론을 지원합니다."
+  },
+  "calls": {
+    "rs": "SsmBlock::new(&ctx, d_model, d_state, &mut rng)?.forward_infer(&ctx, &x)?",
+    "py": "synop.nn.SsmBlock(d_model=64, d_state=16, seed=42).forward(x)",
+    "ts": "new SsmBlock(64, 16, 42).forward(x)",
+    "cpp": "synop::nn::UnaryModule::ssm_block(64, 16, 42)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{SplitMix64, SsmBlock, UnaryModule};\nlet mut rng = SplitMix64::new(42);\nlet ssm = SsmBlock::new(&ctx, 64, 16, &mut rng)?;\nlet y = ssm.forward_infer(&ctx, &x)?;",
+    "py": "import synop\nssm = synop.nn.SsmBlock(64, d_state=16, seed=42)\ny = ssm.forward(x)",
+    "ts": "import { SsmBlock } from \"synop\";\nconst ssm = new SsmBlock(64, 16, 42);\nconst y = ssm.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto ssm = synop::nn::UnaryModule::ssm_block(64, 16, 42);\nauto y = ssm->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Explicit Python loop over timesteps for recurrence",
+    "bad_title_ko": "타임스텝을 호스트 루프로 순회해 오버헤드가 커짐",
+    "good_title_en": "SsmBlock executes fused ssm_scan across [B, T, D]",
+    "good_title_ko": "SsmBlock이 [B, T, D] 전체를 융합 ssm_scan으로 처리",
+    "bad_code": "for t in range(T): h = a[:, t] * h + b[:, t] * x[:, t]",
+    "good_code": "let y = SsmBlock::new(&ctx, 64, 16, &mut rng)?.forward_infer(&ctx, &x)?;"
+  },
+  "related": [
+    "transformer-block",
+    "linear",
+    "module-trait",
+    "grouped-query-attention"
+  ],
+  "category": "nn-layers"
+}

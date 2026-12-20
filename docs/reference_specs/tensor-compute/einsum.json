@@ -1,0 +1,81 @@
+{
+  "slug": "einsum",
+  "category": "tensor-compute",
+  "order": 32,
+  "group_en": "5. Linear Algebra & Sparse Matrices (synop-tensor)",
+  "group_ko": "5. 선형대수 및 희소 행렬 (synop-tensor)",
+  "name": "einsum",
+  "kind": "function",
+  "module": "synop_tensor::blas_einsum",
+  "safety": "EinsumSpec parsed & validated before contraction",
+  "pytorch_equiv": "torch.einsum",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "General Einstein summation contraction engine over synop_tensor::Tensor operands with validated EinsumSpec parsing.",
+    "ko": "검증된 EinsumSpec 파서를 통해 synop_tensor::Tensor 피연산자들에 대한 일반 아인슈타인 합 축약을 수행하는 엔진입니다."
+  },
+  "why": {
+    "en": "Complex multi-head contractions, bilinear forms, traces, and batched transposes stay readable and bug-free when expressed declaratively via index equations instead of ad-hoc reshapes and permutes.",
+    "ko": "복잡한 멀티헤드 축약, 쌍선형 형식, 트레이스, 배치 전치를 임시 reshape/permute 조합 대신 선언적 인덱스 방정식으로 표현해 가독성과 정확성을 높입니다."
+  },
+  "signature": "pub fn einsum(ctx: &ComputeContext, equation: &str, operands: &[&Tensor]) -> TensorResult<Tensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "equation",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Einstein equation string (e.g., \"ij,jk->ik\" or \"bhid,bhjd->bhij\").",
+      "desc_ko": "아인슈타인 표기 방정식 문자열입니다(예: \"ij,jk->ik\", \"bhid,bhjd->bhij\")."
+    },
+    {
+      "name": "operands",
+      "type": "&[&Tensor]",
+      "default": "required",
+      "desc_en": "Slice of Layer-2 Tensor operands matching the equation's input subscripts.",
+      "desc_ko": "방정식 입력 첨자와 일치하는 Layer-2 Tensor 피연산자 슬라이스입니다."
+    }
+  ],
+  "returns": {
+    "type": "TensorResult<Tensor>",
+    "desc_en": "Contracted output Tensor matching the equation's output subscript.",
+    "desc_ko": "방정식 출력 첨자에 대응하는 축약 결과 Tensor입니다."
+  },
+  "errors": [
+    {
+      "code": "TensorError",
+      "when_en": "Malformed equation, operand rank mismatch, or conflicting dimension extents across shared indices.",
+      "when_ko": "잘못된 방정식 문법, 피연산자 랭크 불일치, 공유 인덱스의 차원 크기 충돌 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "EinsumSpec::parse(equation, operand_ranks) validates index labels before contraction executes. Companion Layer-2 BLAS ops in blas_einsum.rs include scaled_mm() and grouped_mm().",
+    "ko": "EinsumSpec::parse(equation, operand_ranks)가 축약 실행 전에 인덱스 레이블을 검증합니다. blas_einsum.rs의 동반 연산으로 scaled_mm()과 grouped_mm()이 있습니다."
+  },
+  "formula": "C_{i,k} = \\sum_{j} A_{i,j} B_{j,k}",
+  "diagram": "",
+  "calls": {
+    "rs": "let c = einsum(&ctx, \"ij,jk->ik\", &[&a, &b])?;",
+    "py": "c = synop.tensor.einsum(\"ij,jk->ik\", [a, b])",
+    "ts": "const c = einsum(\"ij,jk->ik\", [a, b]);",
+    "cpp": "auto c = synop::linalg::einsum(\"ij,jk->ik\", {a, b});",
+    "c99": "synop_tensor_einsum(\"ij,jk->ik\", ptrs, 2, &out)",
+    "cs": "var c = Linalg.Einsum(\"ij,jk->ik\", new[] { a, b });",
+    "java": "var c = Linalg.einsum(\"ij,jk->ik\", a, b);"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\nuse synop_tensor::{Tensor, einsum};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet a = Tensor::from_f32(&ctx, &[2, 3], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?;\nlet b = Tensor::from_f32(&ctx, &[3, 2], &[1.0, 0.0, 0.0, 1.0, 1.0, 1.0])?;\nlet c = einsum(&ctx, \"ij,jk->ik\", &[&a, &b])?;",
+    "py": "import synop\nimport synop.tensor as T\n\na = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [2, 3])\nb = synop.Tensor.from_list([1.0, 0.0, 0.0, 1.0, 1.0, 1.0], [3, 2])\nc = T.einsum(\"ij,jk->ik\", [a, b])"
+  },
+  "related": [
+    "matmul",
+    "linalg-decompositions",
+    "sparse-matrices"
+  ]
+}

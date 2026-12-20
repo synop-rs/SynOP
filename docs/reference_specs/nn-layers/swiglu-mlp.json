@@ -1,0 +1,88 @@
+{
+  "slug": "swiglu-mlp",
+  "order": 16,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "SwiGluExpert / synop_compute::swiglu",
+  "kind": "struct",
+  "module": "synop_nn::moe / synop_compute::ops",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "F.silu(gate_proj(x)) * up_proj(x) -> down_proj",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Gated SwiGLU feed-forward network (`w_gate`, `w_up`, `w_down`) backed by the fused L1 `synop_compute::swiglu` operator, plus batched `SwiGluExpertBank` for MoE layers.",
+    "ko": "융합 L1 `synop_compute::swiglu` 커널을 사용하는 게이티드 SwiGLU 피드포워드 모듈(`w_gate`, `w_up`, `w_down`)이며, MoE용 `SwiGluExpertBank`의 기본 단위입니다."
+  },
+  "why": {
+    "en": "SwiGLU improves LLM perplexity over standard GELU/ReLU MLPs at matched parameter counts (typically `d_ffn ≈ 8/3 * d_model`). Fusing `silu(gate) * up` halves intermediate memory traffic compared to separate activation and multiply kernels.",
+    "ko": "동일 파라미터 예산에서 표준 GELU/ReLU MLP 대비 언어 모델 성능을 향상시키며, `silu(gate) * up`을 단일 융합 커널로 실행해 중간 텐서 메모리 트래픽을 절반으로 줄입니다."
+  },
+  "signature": "pub struct SwiGluExpert { pub w_gate: Linear, pub w_up: Linear, pub w_down: Linear }",
+  "params": [
+    {
+      "name": "d_io",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Input and output hidden dimension.",
+      "desc_ko": "입출력 은닉 차원입니다."
+    },
+    {
+      "name": "d_ffn",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Intermediate gated FFN expansion dimension.",
+      "desc_ko": "중간 게이팅 FFN 확장 차원입니다."
+    },
+    {
+      "name": "rng / seed",
+      "type": "&mut SplitMix64 / u64",
+      "default": "42 (bindings)",
+      "desc_en": "Deterministic initializer for the three bias-free `Linear` projections.",
+      "desc_ko": "3개의 편향 없는 `Linear` 투영 가중치를 초기화하는 PRNG입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<SwiGluExpert> / DenseTensor",
+    "desc_en": "Projected FFN output with the same `[B, S, d_io]` or `[N, d_io]` shape as `x`.",
+    "desc_ko": "입력과 동일한 `[B, S, d_io]` 또는 `[N, d_io]` 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Input trailing dim does not equal `d_io`.",
+      "when_ko": "입력의 마지막 차원이 `d_io`와 일치하지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Supports `forward_with_overlay` for LoRA/adapter targeting (`w_gate`, `w_up`, `w_down`) and is reused inside `UniversalMoeBlock`, `SharedExpertBranch`, and `LlamaBlock` (inlined fields `w_gate`, `w_up`, `w_down`).",
+    "ko": "`w_gate`/`w_up`/`w_down` 경로별 `ParamOverlay` 주입을 지원하며, `UniversalMoeBlock`·`SharedExpertBranch`에서 재사용됩니다."
+  },
+  "formula": "\\mathrm{SwiGLU}(x) = \\left( \\mathrm{SiLU}(x W_{\\text{gate}}^\\top) \\odot (x W_{\\text{up}}^\\top) \\right) W_{\\text{down}}^\\top",
+  "calls": {
+    "rs": "SwiGluExpert::new(&ctx, d_io, d_ffn, &mut rng)?.forward(&ctx, &x)?",
+    "py": "synop.nn.SwiGluExpert(d_io=64, d_ffn=172, seed=42).forward(x)",
+    "ts": "new SwiGluExpert(64, 172, 42).forward(x)",
+    "cpp": "synop::nn::SwiGluExpert::create(64, 172, 42)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{SplitMix64, SwiGluExpert};\nlet mut rng = SplitMix64::new(42);\nlet ffn = SwiGluExpert::new(&ctx, 128, 384, &mut rng)?;\nlet y = ffn.forward(&ctx, &x)?;",
+    "py": "import synop\nffn = synop.nn.SwiGluExpert(128, 384, seed=42)\ny = ffn.forward(x)",
+    "ts": "import { SwiGluExpert } from \"synop\";\nconst ffn = new SwiGluExpert(128, 384, 42);\nconst y = ffn.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto ffn = synop::nn::SwiGluExpert::create(128, 384, 42);\nauto y = ffn->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Unfused SiLU followed by separate elementwise multiply",
+    "bad_title_ko": "SiLU와 원소별 곱셈을 별도 커널로 분리 실행",
+    "good_title_en": "Fused synop_compute::swiglu inside SwiGluExpert",
+    "good_title_ko": "SwiGluExpert 내부에서 융합 synop_compute::swiglu 호출",
+    "bad_code": "let g = silu(&ctx, &gate)?;\nlet act = mul(&ctx, &g, &up)?; // extra round-trip",
+    "good_code": "let act = synop_compute::swiglu(&ctx, &gate, &up)?;"
+  },
+  "related": [
+    "linear",
+    "moe-block",
+    "transformer-block",
+    "llama-for-causal-lm"
+  ],
+  "category": "nn-layers"
+}

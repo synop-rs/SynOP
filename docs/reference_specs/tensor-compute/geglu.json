@@ -1,0 +1,81 @@
+{
+  "slug": "geglu",
+  "category": "tensor-compute",
+  "order": 13,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "geglu",
+  "kind": "function",
+  "module": "synop_compute::optim_ops",
+  "safety": "fused CPU/CUDA kernel",
+  "pytorch_equiv": "F.gelu(gate) * up",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Fused GeGLU gated linear unit computing gelu(gate) * up in one pass.",
+    "ko": "단일 패스로 gelu(gate) * up을 계산하는 융합 GeGLU 게이트 선형 유닛입니다."
+  },
+  "why": {
+    "en": "Used in Gemma, T5 v1.1, and Flan-style transformer FFNs; fusing GELU with the elementwise multiply avoids writing an intermediate activation tensor.",
+    "ko": "Gemma, T5 v1.1 등 트랜스포머 FFN에 사용되며, GELU와 요소별 곱셈을 융합해 중간 활성화 텐서 기록을 생략합니다."
+  },
+  "signature": "pub fn geglu(ctx: &ComputeContext, gate: &DenseTensor, up: &DenseTensor) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "gate",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Gate projection tensor.",
+      "desc_ko": "게이트 투영 텐서입니다."
+    },
+    {
+      "name": "up",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Up projection tensor (same shape as gate).",
+      "desc_ko": "gate와 동일한 형상의 업 투영 텐서입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Fused GeGLU output tensor.",
+    "desc_ko": "융합 GeGLU 출력 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Shape or dtype mismatch between gate and up.",
+      "when_ko": "gate와 up의 형상 또는 DType이 불일치할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward pass is provided by geglu_bwd(). Uses tanh-approximate GELU matching ActivationOp::Gelu.",
+    "ko": "역전파는 geglu_bwd()가 제공합니다. ActivationOp::Gelu와 동일한 tanh 근사 GELU를 사용합니다."
+  },
+  "formula": "\\operatorname{GeGLU}(g, u) = \\operatorname{GELU}(g) \\odot u",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = geglu(&ctx, &gate, &up)?;",
+    "py": "y = synop.compute.geglu(gate, up)",
+    "ts": "const y = geglu(gate, up);",
+    "cpp": "auto y = synop::compute::geglu(gate, up);",
+    "c99": "synop_compute_geglu(gate, up, &out)",
+    "cs": "var y = Compute.Geglu(gate, up);",
+    "java": "var y = Compute.geglu(gate, up);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, geglu};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet g = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[0.5; 8])?;\nlet u = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[1.0; 8])?;\nlet y = geglu(&ctx, &g, &u)?;",
+    "py": "import synop\nimport synop.compute as C\n\ng = synop.Tensor.from_list([0.5] * 8, [2, 4])\nu = synop.Tensor.from_list([1.0] * 8, [2, 4])\ny = C.geglu(g, u)"
+  },
+  "related": [
+    "swiglu",
+    "activation",
+    "mul"
+  ]
+}

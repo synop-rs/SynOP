@@ -1,0 +1,95 @@
+{
+  "slug": "slice-permute-nd",
+  "category": "tensor-compute",
+  "order": 30,
+  "group_en": "4. Reductions, Shape Ops & Selection",
+  "group_ko": "4. 축소 · 형상 변환 · 조건 선택",
+  "name": "slice_dim / permute_nd",
+  "kind": "function",
+  "module": "synop_compute::tensor_core_ops",
+  "safety": "rank <= 8 + [start, end) bounds check",
+  "pytorch_equiv": "torch.{narrow,slice,permute}",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Contiguous slicing along a single axis (slice_dim) and arbitrary N-D axis permutation up to rank 8 (permute_nd).",
+    "ko": "단일 축 구간 슬라이싱(slice_dim)과 최대 8차원 임의 축 순열 재배치(permute_nd) 연산입니다."
+  },
+  "why": {
+    "en": "Explicit contiguous copies guarantee predictable coalesced memory layouts for downstream GEMM, Flash SDPA, and convolution kernels without hidden strided slow paths.",
+    "ko": "명시적 연속 복사를 통해 후속 GEMM, Flash SDPA, 합성곱 커널이 숨겨진 스트라이드 저속 경로 없이 예측 가능한 병합 메모리 레이아웃으로 실행되도록 보장합니다."
+  },
+  "signature": "pub fn slice_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize, start: usize, end: usize) -> ComputeResult<DenseTensor>\npub fn permute_nd(ctx: &ComputeContext, x: &DenseTensor, perm: &[usize]) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor (rank <= 8 for permute_nd).",
+      "desc_ko": "입력 텐서입니다(permute_nd는 랭크 8 이하)."
+    },
+    {
+      "name": "dim",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Axis to slice (slice_dim only).",
+      "desc_ko": "슬라이싱할 축입니다(slice_dim 전용)."
+    },
+    {
+      "name": "start / end",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Half-open slice range [start, end) satisfying start < end <= dim_size.",
+      "desc_ko": "start < end <= dim_size를 만족하는 반열린 구간 [start, end)입니다."
+    },
+    {
+      "name": "perm",
+      "type": "&[usize]",
+      "default": "required",
+      "desc_en": "Permutation of 0..rank of exact length x.rank() (permute_nd only).",
+      "desc_ko": "길이가 x.rank()인 0..rank 순열입니다(permute_nd 전용)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Sliced or permuted contiguous output tensor.",
+    "desc_ko": "슬라이싱 또는 축 재배치된 연속 출력 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "start >= end, end > in_dim, perm.len() != rank, or perm.len() > 8.",
+      "when_ko": "start >= end, end > in_dim, perm.len() != rank 또는 perm.len() > 8일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "slice_dim backward lives in slice_dim_bwd(). For the fast 4D attention layout swap [B, D1, D2, D3] -> [B, D2, D1, D3], transpose_12() is also available.",
+    "ko": "slice_dim 역전파는 slice_dim_bwd()가 제공합니다. 4D 어텐션 레이아웃 교환 [B, D1, D2, D3] -> [B, D2, D1, D3] 전용으로 transpose_12()도 제공됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let s = slice_dim(&ctx, &x, 1, 0, 2)?;",
+    "py": "p = synop.compute.permute_nd(x, [0, 2, 1, 3])",
+    "ts": "const p = permuteNd(x, [0, 2, 1, 3]);",
+    "cpp": "auto p = synop::compute::permute_nd(x, {0, 2, 1, 3});",
+    "c99": "synop_compute_permute_nd(x, perm, 4, &out)",
+    "cs": "var p = Compute.PermuteNd(x, new nuint[] { 0, 2, 1, 3 });",
+    "java": "var p = Compute.permuteNd(x, new long[] { 0, 2, 1, 3 });"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, permute_nd, slice_dim};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::zeros_f32(&ctx, &[2, 4, 8])?;\nlet s = slice_dim(&ctx, &x, 1, 0, 2)?;\nlet p = permute_nd(&ctx, &s, &[0, 2, 1])?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([0.0] * 64, [2, 4, 8])\ns = C.slice_dim(x, 1, 0, 2)\np = C.permute_nd(s, [0, 2, 1])"
+  },
+  "related": [
+    "cat-stack-dim",
+    "dense-tensor",
+    "sdpa"
+  ]
+}

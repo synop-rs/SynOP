@@ -1,0 +1,81 @@
+{
+  "slug": "rms-norm",
+  "order": 3,
+  "group_en": "1. Core Layers & Embeddings",
+  "group_ko": "1. 코어 레이어 및 임베딩",
+  "name": "RmsNorm",
+  "kind": "struct",
+  "module": "synop_nn::layers",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.RMSNorm",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Root Mean Square Layer Normalization (`weight: [d_model]`, `eps`) without mean-centering or bias, used for Pre-Norm and QK-Norm in modern LLMs.",
+    "ko": "평균 차감과 편향 없이 제곱평균제곱근(RMS)만으로 정규화하는 레이어(`weight: [d_model]`, `eps`)입니다. 최신 LLM의 Pre-Norm과 QK-Norm에 사용됩니다."
+  },
+  "why": {
+    "en": "Eliminates the mean-reduction pass and bias tensor of `LayerNorm`, cutting memory traffic and kernel latency while preserving scale invariance in `LlamaBlock` and `UniversalAttention` (`qk_norm`).",
+    "ko": "`LayerNorm`의 평균 계산 패스와 편향 파라미터를 제거해 메모리 대역폭과 커널 지연을 줄이면서, `LlamaBlock` 및 `UniversalAttention`(`qk_norm`)에서 스케일 불변성을 유지합니다."
+  },
+  "signature": "pub struct RmsNorm { pub weight: DenseTensor, pub eps: f32 }",
+  "params": [
+    {
+      "name": "d_model",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Trailing normalized feature dimension.",
+      "desc_ko": "정규화할 마지막 특징 차원입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-5 (bindings)",
+      "desc_en": "Small positive stability constant added inside the square root.",
+      "desc_ko": "제곱근 내부에 더해지는 수치 안정성 상수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<RmsNorm> / DenseTensor",
+    "desc_en": "`forward_infer` returns normalized tensor of identical shape to `x` (dropping cached `rstd`).",
+    "desc_ko": "`forward_infer`는 입력 `x`와 동일한 모양의 정규화된 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Last dimension of `x` does not match `weight.dims()[0]`.",
+      "when_ko": "입력 `x`의 마지막 차원이 `weight` 크기와 다를 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Initializes `weight` to all ones (`[d_model]`). `forward_train` calls `tape.rmsnorm(x, &w, self.eps)`, saving reciprocal RMS (`rstd`) for backward. `forward_infer` dispatches directly to `synop_compute::rmsnorm`.",
+    "ko": "`weight`를 `[d_model]` 크기의 1 벡터로 초기화합니다. `forward_train`은 `tape.rmsnorm`을 호출해 역전파용 역RMS(`rstd`)를 보존하며, `forward_infer`는 `synop_compute::rmsnorm` 커널로 직접 실행합니다."
+  },
+  "formula": "\\mathrm{RMSNorm}(x) = \\frac{x}{\\sqrt{\\frac{1}{d}\\sum_{i=1}^{d} x_i^2 + \\varepsilon}} \\odot \\gamma",
+  "calls": {
+    "rs": "RmsNorm::new(&ctx, d_model, 1e-5)?.forward_infer(&ctx, &x)?",
+    "py": "synop.nn.RmsNorm(d_model=512, eps=1e-5).forward(x)",
+    "ts": "new RmsNorm(512, 1e-5).forward(x)",
+    "cpp": "synop::nn::RmsNorm::create(512, 1e-5f)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::RmsNorm;\nlet norm = RmsNorm::new(&ctx, 512, 1e-5)?;\nlet y = norm.forward_infer(&ctx, &x)?;",
+    "py": "import synop\nnorm = synop.nn.RmsNorm(512, eps=1e-5)\ny = norm.forward(x)",
+    "ts": "import { RmsNorm } from \"synop\";\nconst norm = new RmsNorm(512, 1e-5);\nconst y = norm.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto norm = synop::nn::RmsNorm::create(512, 1e-5f);\nauto y = norm->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Using mean+var LayerNorm where LLM checkpoint expects RMSNorm",
+    "bad_title_ko": "RMSNorm 기반 LLM 체크포인트에 LayerNorm을 오용",
+    "good_title_en": "Fused RmsNorm matches LLaMA/Qwen numerics directly",
+    "good_title_ko": "융합 RmsNorm으로 LLaMA/Qwen 수치를 정확히 일치",
+    "bad_code": "let y = layernorm(&ctx, &x, &w, &zero_bias, 1e-5)?; // wrong shift",
+    "good_code": "let y = RmsNorm::new(&ctx, d_model, 1e-5)?.forward_infer(&ctx, &x)?;"
+  },
+  "related": [
+    "layer-norm",
+    "transformer-block",
+    "llama-for-causal-lm",
+    "grouped-query-attention"
+  ],
+  "category": "nn-layers"
+}

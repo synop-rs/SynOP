@@ -1,0 +1,120 @@
+{
+  "slug": "roi-align-2d",
+  "category": "domains-multimodal",
+  "order": 1,
+  "group_en": "1. Computer Vision (synop-vision)",
+  "group_ko": "1. 컴퓨터 비전 (synop-vision)",
+  "name": "roi_align_2d",
+  "kind": "function",
+  "module": "synop_vision::ops",
+  "safety": "#![forbid(unsafe_code)] · CUDA NVRTC / CPU parallel",
+  "pytorch_equiv": "torchvision.ops.roi_align",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Extracts fixed-size `(pooled_h, pooled_w)` feature maps for `[R, 5]` regions of interest from a 4D `[N, C, H, W]` tensor using bilinear interpolation without spatial quantization.",
+    "ko": "공간 양자화 오차 없이 쌍선형 보간을 사용하여 `[N, C, H, W]` 특징 맵에서 `[R, 5]` 관심 영역(RoI)을 고정 크기 `(pooled_h, pooled_w)` 특징으로 추출합니다."
+  },
+  "why": {
+    "en": "Two-stage detectors and instance segmenters (Faster R-CNN, Mask R-CNN) require sub-pixel alignment between candidate boxes and FPN feature maps. RoIAlign removes the integer rounding of RoIPool via regular grid sampling inside each bin and optional `-0.5` pixel centering (`aligned = true`).",
+    "ko": "Faster R-CNN, Mask R-CNN 같은 2단계 검출·분할 모델은 후보 박스와 FPN 특징 맵 사이의 서브픽셀 정렬이 필요합니다. RoIAlign은 RoIPool의 정수 반올림을 제거하고 각 빈 내부의 격자점 쌍선형 보간과 선택적 `-0.5` 픽셀 보정(`aligned = true`)을 수행합니다."
+  },
+  "signature": "pub fn roi_align_2d(ctx: &ComputeContext, feat: &DenseTensor, rois: &DenseTensor, pooled_h: usize, pooled_w: usize, spatial_scale: f32, sampling_ratio: i32, aligned: bool) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Compute execution context selecting either the native CUDA NVRTC kernel (`synop_roi_align_2d_f32`) or CPU work-stealing pool.",
+      "desc_ko": "네이티브 CUDA NVRTC 커널(`synop_roi_align_2d_f32`) 또는 CPU 작업 훔치기 풀을 선택하는 실행 컨텍스트입니다."
+    },
+    {
+      "name": "feat",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input 4D NCHW feature map tensor of shape `[N, C, H, W]`.",
+      "desc_ko": "`[N, C, H, W]` 형상의 입력 4D NCHW 특징 맵 텐서입니다."
+    },
+    {
+      "name": "rois",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "2D region tensor of shape `[R, 5]` storing `[batch_idx, x1, y1, x2, y2]` per row.",
+      "desc_ko": "각 행이 `[batch_idx, x1, y1, x2, y2]`를 담는 `[R, 5]` 형상의 RoI 텐서입니다."
+    },
+    {
+      "name": "pooled_h",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Output spatial height of each pooled RoI.",
+      "desc_ko": "풀링된 각 RoI 출력의 높이입니다."
+    },
+    {
+      "name": "pooled_w",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Output spatial width of each pooled RoI.",
+      "desc_ko": "풀링된 각 RoI 출력의 너비입니다."
+    },
+    {
+      "name": "spatial_scale",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "Multiplicative scale mapping RoI input coordinates to feature-map coordinates (e.g. `1.0 / stride`).",
+      "desc_ko": "RoI 입력 좌표를 특징 맵 좌표계로 변환하는 배율(예: `1.0 / stride`)입니다."
+    },
+    {
+      "name": "sampling_ratio",
+      "type": "i32",
+      "default": "required",
+      "desc_en": "Grid samples per bin axis; values `<= 0` adaptively pick `ceil(roi_size / pooled_size)`.",
+      "desc_ko": "빈 축당 샘플링 격자 수입니다. `<= 0`이면 `ceil(roi_size / pooled_size)`를 자동으로 사용합니다."
+    },
+    {
+      "name": "aligned",
+      "type": "bool",
+      "default": "required",
+      "desc_en": "When `true`, shifts scaled box coordinates by `-0.5` for continuous center alignment and allows sub-pixel box widths without clamping to `1.0`.",
+      "desc_ko": "`true`일 때 좌표에 `-0.5` 오프셋을 적용해 픽셀 중심을 맞추며 너비/높이의 `1.0` 하한 클램프를 적용하지 않습니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "FP32 tensor of shape `[R, C, pooled_h, pooled_w]` containing average-pooled bilinear samples per RoI.",
+    "desc_ko": "각 RoI의 쌍선형 보간 평균값을 담은 `[R, C, pooled_h, pooled_w]` 형상의 FP32 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`feat.rank() != 4`, `rois.rank() != 2`, or `rois.dims()[1] != 5`.",
+      "when_ko": "`feat.rank() != 4`, `rois.rank() != 2`, 또는 `rois.dims()[1] != 5`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "On CUDA contexts, dispatches `synop_roi_align_2d_f32` via NVRTC with a 1D grid of 256-thread blocks over `R * C * pooled_h * pooled_w` elements. On CPU, parallelizes disjoint `[pooled_h * pooled_w]` output planes via `parallel_chunks_mut_ctx`. Out-of-bounds samples with `y < -1.0`, `y > H`, `x < -1.0`, or `x > W` contribute `0.0` while border samples inside `[-1, H]` clamp to edge pixels.",
+    "ko": "CUDA 컨텍스트에서는 `R * C * pooled_h * pooled_w` 전체 원소를 대상으로 블록당 256스레드 1D 그리드로 NVRTC 커널 `synop_roi_align_2d_f32`를 실행합니다. CPU에서는 `parallel_chunks_mut_ctx`로 서로 겹치지 않는 `[pooled_h * pooled_w]` 평면을 병렬 계산합니다. `y < -1.0`, `y > H`, `x < -1.0`, `x > W` 범위 밖 샘플은 `0.0`으로 처리되고 경계 영역은 가장자리 픽셀로 클램프됩니다."
+  },
+  "calls": {
+    "rs": "synop_vision::roi_align_2d(&ctx, &feat, &rois, 7, 7, 0.25, 2, true)?",
+    "py": "synop.vision.roi_align_2d(feat, rois, 7, 7, 0.25, 2, True)",
+    "c99": "synop_vision_roi_align_2d(ctx, feat, rois, 7, 7, 0.25f, 2, true, &out)"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor};\nuse synop_vision::roi_align_2d;\n\nlet ctx = ComputeContext::cpu_default()?;\nlet feat = DenseTensor::zeros_f32(&ctx, &[1, 64, 32, 32])?;\nlet rois = DenseTensor::from_f32_slice(&ctx, &[2, 5], &[\n    0.0, 0.0, 0.0, 64.0, 64.0,\n    0.0, 16.0, 16.0, 96.0, 96.0,\n])?;\nlet pooled = roi_align_2d(&ctx, &feat, &rois, 7, 7, 0.25, 2, true)?;\nassert_eq!(pooled.dims(), &[2, 64, 7, 7]);",
+    "py": "import synop\n\n# pooled shape: [R, C, 7, 7]\npooled = synop.vision.roi_align_2d(feat, rois, 7, 7, 0.25, 2, True)"
+  },
+  "compare": {
+    "bad_title_en": "Unaligned integer truncation shifts small object features",
+    "bad_title_ko": "정렬되지 않은 정수 절삭은 작은 객체 특징을 어긋나게 만듭니다",
+    "good_title_en": "Continuous bilinear sampling with aligned = true",
+    "good_title_ko": "aligned = true 기반의 연속 쌍선형 샘플링",
+    "bad_code": "let x1 = (roi_x1 * scale).floor() as usize;\nlet y1 = (roi_y1 * scale).floor() as usize; // loses sub-pixel offset",
+    "good_code": "let pooled = roi_align_2d(&ctx, &feat, &rois, 7, 7, scale, 2, true)?;\n// Shifts coordinates by -0.5 and bilinearly interpolates 2x2 grid points per bin"
+  },
+  "related": [
+    "grid-sample-2d",
+    "box-iou-matrix",
+    "nms-2d",
+    "giou-loss-boxes",
+    "vision-backbones"
+  ]
+}

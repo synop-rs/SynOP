@@ -1,0 +1,88 @@
+{
+  "slug": "rope-module",
+  "order": 14,
+  "group_en": "2. Attention, KV Cache & Rotary Pos",
+  "group_ko": "2. 어텐션 · KV 캐시 · RoPE",
+  "name": "synop_compute::rope / PositionEncodingKind::Rope",
+  "kind": "fn",
+  "module": "synop_compute::ops / synop_nn::universal_attn",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "RotaryEmbedding (NeoX half-split)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "NeoX half-split Rotary Positional Embedding operator on `[B, H, S, D]` with `pos_offset` for KV-cache decode, plus `PositionEncodingKind::MultiAxisRope` and `partial_rope_fwd`.",
+    "ko": "`[B, H, S, D]` 텐서에 적용하는 NeoX 절반 분할 회전 위치 임베딩(RoPE) 연산자입니다. KV 캐시 디코드용 `pos_offset`과 `MultiAxisRope`, `partial_rope_fwd`를 함께 지원합니다."
+  },
+  "why": {
+    "en": "Injects relative token position directly into Q and K via orthogonal 2D plane rotations without extra sequence-length embedding tables. `synop_compute::rope` avoids allocating cached sin/cos tables inside every layer struct.",
+    "ko": "별도의 위치 임베딩 테이블 없이 Q·K의 2D 평면 회전으로 상대적 위치 정보를 직접 인코딩합니다. `synop_compute::rope` 함수형 커널을 사용해 레이어마다 sin/cos 테이블을 중복 저장하지 않습니다."
+  },
+  "signature": "pub fn rope(ctx: &ComputeContext, x: &DenseTensor, theta: f32, pos_offset: usize) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "4D `[B, H, S, D]` query or key tensor with even `D`.",
+      "desc_ko": "짝수 `D`를 가진 4D `[B, H, S, D]` 쿼리 또는 키 텐서입니다."
+    },
+    {
+      "name": "theta",
+      "type": "f32",
+      "default": "10000.0 (typical)",
+      "desc_en": "Base frequency scaling constant (`rope_theta`).",
+      "desc_ko": "회전 기본 주파수 상수(`rope_theta`)입니다."
+    },
+    {
+      "name": "pos_offset",
+      "type": "usize",
+      "default": "0",
+      "desc_en": "Starting token position offset for incremental KV-cache decoding.",
+      "desc_ko": "증분 KV 캐시 디코드 시 시작 위치 오프셋입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Rotated tensor with the same shape and dtype as `x`.",
+    "desc_ko": "입력 `x`와 동일한 형상 및 dtype의 회전 적용 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`x.rank() != 4` or odd head dimension.",
+      "when_ko": "`x` 랭크가 4가 아니거나 헤드 차원이 홀수일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Dispatches to `cpu::cpu_rope_f32` / `cuda::cuda_rope_f32` with matching `rope_bwd` gradient kernel. Used by `LlamaBlock`, `QuantizedLlamaBlock`, and `UniversalAttention`. Partial rotary dims (e.g. MLA/DeepSeek) call `partial_rope_fwd`.",
+    "ko": "`cpu::cpu_rope_f32` 및 `cuda::cuda_rope_f32`와 대응 역전파 `rope_bwd`로 디스패치합니다. `LlamaBlock`·`UniversalAttention`이 사용하며, 부분 회전 차원(MLA 등)에는 `partial_rope_fwd`를 사용합니다."
+  },
+  "formula": "\\begin{pmatrix} x_{i}' \\\\ x_{i+d/2}' \\end{pmatrix} = \\begin{pmatrix} \\cos(m\\theta_i) & -\\sin(m\\theta_i) \\\\ \\sin(m\\theta_i) & \\cos(m\\theta_i) \\end{pmatrix} \\begin{pmatrix} x_i \\\\ x_{i+d/2} \\end{pmatrix}, \\quad \\theta_i = \\theta^{-2i/d}",
+  "calls": {
+    "rs": "synop_compute::rope(&ctx, &qt, rope_theta, pos_offset)?",
+    "py": "synop.nn.UniversalAttention.causal_gqa(512, 8, n_kv_heads=2, rope_theta=10000.0)",
+    "ts": "UniversalAttention.causalGqa(512, 8, { nKvHeads: 2, ropeTheta: 10000 })",
+    "cpp": "synop::nn::UniversalAttention::causal_gqa(512, 8, 2, 10000.0f)"
+  },
+  "examples": {
+    "rs": "use synop_compute::{rope, rope_bwd};\nlet q_rot = rope(&ctx, &qt, 10_000.0, 0)?;\nlet dq = rope_bwd(&ctx, &dy, 10_000.0, 0)?;",
+    "py": "import synop\ncfg = synop.nn.LlamaConfig(vocab_size=1024, d_model=128, n_layers=2, n_heads=4, rope_theta=10000.0)",
+    "ts": "import { LlamaConfig } from \"synop\";\nconst cfg = new LlamaConfig({ vocabSize: 1024, dModel: 128, nLayers: 2, nHeads: 4, ropeTheta: 10000 });",
+    "cpp": "#include \"synop/nn.hpp\"\nauto attn = synop::nn::UniversalAttention::causal_gqa(128, 4, 2, 10000.0f);"
+  },
+  "compare": {
+    "bad_title_en": "Forgetting pos_offset during incremental decode",
+    "bad_title_ko": "증분 디코드 시 pos_offset을 항상 0으로 고정",
+    "good_title_en": "Pass cache.seq_len() so decoded tokens rotate to true positions",
+    "good_title_ko": "cache.seq_len()을 전달해 정확한 위치 각도로 회전",
+    "bad_code": "let qr = rope(&ctx, &qt, theta, 0)?; // breaks past prompt!",
+    "good_code": "let qr = rope(&ctx, &qt, theta, pos_offset)?;"
+  },
+  "related": [
+    "grouped-query-attention",
+    "mla-attention",
+    "transformer-block",
+    "kv-cache"
+  ],
+  "category": "nn-layers"
+}

@@ -1,0 +1,94 @@
+{
+  "slug": "grouped-query-attention",
+  "order": 11,
+  "group_en": "2. Attention, KV Cache & Rotary Pos",
+  "group_ko": "2. 어텐션 · KV 캐시 · RoPE",
+  "name": "UniversalAttention (new_gqa)",
+  "kind": "struct",
+  "module": "synop_nn::universal_attn",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "F.scaled_dot_product_attention(enable_gqa=True)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Unified MHA/GQA/MQA attention module configured via `UniversalAttentionConfig::causal_gqa` with optional RoPE/MultiAxisRope/ALiBi, QK-Norm, logit softcapping, and `ParamOverlay` support.",
+    "ko": "`UniversalAttentionConfig::causal_gqa`로 구성하는 통합 MHA/GQA/MQA 어텐션 모듈입니다. RoPE/MultiAxisRope/ALiBi, QK-Norm, 로짓 소프트캐핑, `ParamOverlay`를 지원합니다."
+  },
+  "why": {
+    "en": "Sharing fewer KV heads (`n_kv_heads < n_heads`) reduces KV cache memory and decode bandwidth proportionally (`n_heads / n_kv_heads`×) across LLaMA 3, Qwen, Mistral, and Gemma architectures while exposing one composable `PortModule` interface.",
+    "ko": "KV 헤드 수를 쿼리 헤드보다 줄여(`n_kv_heads < n_heads`) LLaMA 3·Qwen·Mistral·Gemma 모델의 KV 캐시 메모리와 디코드 대역폭을 `n_heads / n_kv_heads`배 절감하면서 단일 `PortModule` 인터페이스로 제공합니다."
+  },
+  "signature": "pub fn UniversalAttention::new_gqa(ctx: &ComputeContext, cfg: &UniversalAttentionConfig, rng: &mut SplitMix64) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "d_model",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Model hidden size.",
+      "desc_ko": "모델 은닉 차원입니다."
+    },
+    {
+      "name": "n_heads",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Query head count.",
+      "desc_ko": "쿼리 헤드 수입니다."
+    },
+    {
+      "name": "n_kv_heads",
+      "type": "usize",
+      "default": "n_heads (bindings)",
+      "desc_en": "Key/Value head count dividing `n_heads` (`1` = MQA, `< n_heads` = GQA).",
+      "desc_ko": "`n_heads`를 나누는 KV 헤드 수입니다(`1`이면 MQA, 미만이면 GQA)."
+    },
+    {
+      "name": "rope_theta",
+      "type": "f32",
+      "default": "10000.0 (bindings)",
+      "desc_en": "RoPE base frequency theta.",
+      "desc_ko": "RoPE 기본 주파수 세타 값입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<UniversalAttention> / DenseTensor",
+    "desc_en": "Attention output `[B, S, d_model]` on `TensorPacket::PORT_OUTPUT`.",
+    "desc_ko": "`TensorPacket::PORT_OUTPUT` 포트를 통해 `[B, S, d_model]` 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`n_heads % n_kv_heads != 0`, zero dims, or odd `head_dim` when RoPE is enabled.",
+      "when_ko": "`n_heads % n_kv_heads != 0`, 0 차원, 또는 RoPE 사용 시 `head_dim`이 홀수일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Stores `AttentionProjectionKind::StandardGqa { wq, wk, wv, n_heads, n_kv_heads, head_dim }`, optional `q_norm`/`k_norm` (`RmsNorm`), `mask_mode` (`Causal`, `Bidirectional`, `CrossAttention`, etc.), and `pos_encoding` (`None`, `Rope`, `MultiAxisRope`, `Alibi`).",
+    "ko": "내부에 `AttentionProjectionKind::StandardGqa`, 선택적 `q_norm`/`k_norm`(`RmsNorm`), `mask_mode`, `pos_encoding`(`None`, `Rope`, `MultiAxisRope`, `Alibi`)을 보유합니다."
+  },
+  "calls": {
+    "rs": "UniversalAttention::new_gqa(&ctx, &UniversalAttentionConfig::causal_gqa(512, 8, 2, 10000.0), &mut rng)?",
+    "py": "synop.nn.UniversalAttention.causal_gqa(512, 8, n_kv_heads=2, rope_theta=10000.0).forward(x)",
+    "ts": "UniversalAttention.causalGqa(512, 8, { nKvHeads: 2, ropeTheta: 10000 }).forward(x)",
+    "cpp": "synop::nn::UniversalAttention::causal_gqa(512, 8, 2, 10000.0f)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{SplitMix64, UnaryModule, UniversalAttention, UniversalAttentionConfig};\nlet cfg = UniversalAttentionConfig::causal_gqa(512, 8, 2, 10_000.0);\nlet mut rng = SplitMix64::new(42);\nlet attn = UniversalAttention::new_gqa(&ctx, &cfg, &mut rng)?;\nlet y = attn.forward_infer(&ctx, &x)?;",
+    "py": "import synop\nattn = synop.nn.UniversalAttention.causal_gqa(512, 8, n_kv_heads=2)\ny = attn.forward(x)",
+    "ts": "import { UniversalAttention } from \"synop\";\nconst attn = UniversalAttention.causalGqa(512, 8, { nKvHeads: 2 });\nconst y = attn.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto attn = synop::nn::UniversalAttention::causal_gqa(512, 8, 2, 10000.0f);\nauto y = attn->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Repeating K/V heads in memory before attention",
+    "bad_title_ko": "어텐션 전 K/V 헤드를 메모리에 물리적으로 복제",
+    "good_title_en": "Native GQA config passes n_kv_heads directly to kernels",
+    "good_title_ko": "GQA 설정으로 n_kv_heads를 커널에 직접 전달",
+    "bad_code": "let k_rep = k.repeat_interleave(n_heads / n_kv_heads, dim=1);",
+    "good_code": "let cfg = UniversalAttentionConfig::causal_gqa(512, 8, 2, 10_000.0);"
+  },
+  "related": [
+    "multi-head-attention",
+    "mla-attention",
+    "kv-cache",
+    "rope-module"
+  ],
+  "category": "nn-layers"
+}

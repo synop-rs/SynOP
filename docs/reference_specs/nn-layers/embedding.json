@@ -1,0 +1,87 @@
+{
+  "slug": "embedding",
+  "order": 2,
+  "group_en": "1. Core Layers & Embeddings",
+  "group_ko": "1. 코어 레이어 및 임베딩",
+  "name": "Embedding",
+  "kind": "struct",
+  "module": "synop_nn::layers",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.Embedding",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Token lookup table storing `weight: [vocab_size, d_model]` with deterministic `SplitMix64` initialization and autograd scatter-add backward support.",
+    "ko": "`weight: [vocab_size, d_model]` 테이블을 보유하고 결정론적 `SplitMix64` 초기화와 오토그래드 scatter-add 역전파를 지원하는 토큰 임베딩 레이어입니다."
+  },
+  "why": {
+    "en": "Maps discrete token IDs directly to dense hidden states in `LlamaForCausalLM` and sequence encoders while exposing `weight` publicly so `forward_backward_tied` can share the exact same leaf node with `lm_head`.",
+    "ko": "`LlamaForCausalLM` 및 시퀀스 인코더에서 이산 토큰 ID를 밀집 은닉 벡터로 매핑합니다. `weight` 필드가 공개되어 있어 `forward_backward_tied`에서 `lm_head`와 동일한 테이프 리프를 직접 공유(가중치 타이잉)할 수 있습니다."
+  },
+  "signature": "pub struct Embedding { pub weight: DenseTensor }",
+  "params": [
+    {
+      "name": "vocab_size",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of vocabulary entries.",
+      "desc_ko": "어휘 사전 크기입니다."
+    },
+    {
+      "name": "d_model",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Embedding vector dimension.",
+      "desc_ko": "임베딩 벡터 차원입니다."
+    },
+    {
+      "name": "rng / seed",
+      "type": "&mut SplitMix64 / u64",
+      "default": "42 (bindings)",
+      "desc_en": "Initializes table with `N(0, 1 / sqrt(d_model))`.",
+      "desc_ko": "표준편차 `1 / sqrt(d_model)` 정규분포로 테이블을 초기화합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Embedding> / DenseTensor",
+    "desc_en": "Lookup output of shape `[..., d_model]` matching the token ID layout.",
+    "desc_ko": "입력 토큰 ID 배열 모양에 대응하는 `[..., d_model]` 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Token ID exceeds `vocab_size - 1` or allocation fails.",
+      "when_ko": "토큰 ID가 `vocab_size - 1` 범위를 벗어나거나 할당에 실패할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Implements `Module` and `UnaryModule`; `forward_train` pushes `self.weight` into `param_leaves` and records `tape.embedding(&w, ids)` so fan-out weight tying accumulates both lookup and LM-head gradients into one tensor.",
+    "ko": "`Module`과 `UnaryModule`을 구현하며, `forward_train`은 `self.weight`를 `param_leaves`에 등록하고 `tape.embedding(&w, ids)`를 기록합니다. 덕분에 가중치 타이잉 시 임베딩 역전파와 LM 헤드 역전파 기울기가 단일 텐서에 누적됩니다."
+  },
+  "calls": {
+    "rs": "Embedding::new(&ctx, vocab_size, d_model, &mut rng)?.forward_infer(&ctx, &ids)?",
+    "py": "synop.nn.Embedding(vocab_size=32000, d_model=512, seed=42).forward([1, 2, 3])",
+    "ts": "new Embedding(32000, 512, 42).forward([1, 2, 3])",
+    "cpp": "synop::nn::Embedding::create(32000, 512, 42)->forward(ids)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{Embedding, SplitMix64};\nlet mut rng = SplitMix64::new(42);\nlet emb = Embedding::new(&ctx, 1024, 128, &mut rng)?;\nlet h = emb.forward_infer(&ctx, &token_ids)?;",
+    "py": "import synop\nemb = synop.nn.Embedding(1024, 128, seed=42)\nh = emb.forward([10, 20, 30])",
+    "ts": "import { Embedding } from \"synop\";\nconst emb = new Embedding(1024, 128, 42);\nconst h = emb.forward([10, 20, 30]);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto emb = synop::nn::Embedding::create(1024, 128, 42);\nstd::vector<uint32_t> ids = {10, 20, 30};\nauto h = emb->forward(ids);"
+  },
+  "compare": {
+    "bad_title_en": "Duplicating input and output vocab weights manually",
+    "bad_title_ko": "입력 임베딩과 출력 헤드 가중치를 수동으로 복제",
+    "good_title_en": "Single weight leaf shared via forward_backward_tied",
+    "good_title_ko": "단일 weight 리프를 forward_backward_tied로 공유",
+    "bad_code": "// Separate copies diverge after first optimizer step\nlet lm_head_w = emb.weight.clone();",
+    "good_code": "let (loss, grads) = model.forward_backward_tied(ctx, prec, &ids, &targets)?;"
+  },
+  "related": [
+    "linear",
+    "llama-for-causal-lm",
+    "weight-tying-and-init",
+    "module-trait"
+  ],
+  "category": "nn-layers"
+}

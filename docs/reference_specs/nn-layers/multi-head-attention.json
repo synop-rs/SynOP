@@ -1,0 +1,87 @@
+{
+  "slug": "multi-head-attention",
+  "order": 10,
+  "group_en": "2. Attention, KV Cache & Rotary Pos",
+  "group_ko": "2. 어텐션 · KV 캐시 · RoPE",
+  "name": "MultiHeadAttention",
+  "kind": "struct",
+  "module": "synop_nn::domains",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.MultiheadAttention",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "General biased Multi-Head Self/Cross Attention (`wq`, `wk`, `wv`, `wo`) supporting causal or bidirectional scaled dot-product attention (`sdpa`).",
+    "ko": "편향을 포함한 범용 멀티헤드 셀프/크로스 어텐션(`wq`, `wk`, `wv`, `wo`) 레이어입니다. 인과적(causal) 또는 양방향 스케일드 닷-프로덕트 어텐션(`sdpa`)을 지원합니다."
+  },
+  "why": {
+    "en": "Provides a clean, PyTorch-familiar building block for encoder-decoder cross-attention and classic Transformer blocks where query and key/value sequences may come from separate tensors (`q_in`, `kv_in`).",
+    "ko": "쿼리(`q_in`)와 키/값(`kv_in`) 시퀀스가 서로 다른 텐서일 수 있는 인코더-디코더 크로스 어텐션 및 클래식 Transformer 블록을 간단히 구성할 수 있습니다."
+  },
+  "signature": "pub struct MultiHeadAttention { pub wq: Linear, pub wk: Linear, pub wv: Linear, pub wo: Linear, pub n_heads: usize, pub head_dim: usize }",
+  "params": [
+    {
+      "name": "d_model",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Model hidden dimension (must be divisible by `n_heads`).",
+      "desc_ko": "모델 은닉 차원(`n_heads`로 나누어떨어져야 함)입니다."
+    },
+    {
+      "name": "n_heads",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of attention heads.",
+      "desc_ko": "어텐션 헤드 수입니다."
+    },
+    {
+      "name": "is_causal",
+      "type": "bool",
+      "default": "false (bindings)",
+      "desc_en": "Applies upper-triangular causal mask when `true`.",
+      "desc_ko": "`true`일 때 상삼각 인과적 마스크를 적용합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<MultiHeadAttention> / DenseTensor",
+    "desc_en": "Projected output tensor `[B, S_q, d_model]`.",
+    "desc_ko": "출력 투영된 `[B, S_q, d_model]` 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Input rank is not 3 or `d_model` mismatches projection dims.",
+      "when_ko": "입력 랭크가 3이 아니거나 `d_model`이 투영 차원과 맞지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Projects `q_in` and `kv_in` via biased `Linear` layers, reshapes to `[B, S, H, D]`, transposes dims 1/2 to `[B, H, S, D]`, executes `sdpa`, transposes back, and applies `wo`. For GQA, MLA, RoPE, ALiBi, or QK-Norm, prefer `UniversalAttention`.",
+    "ko": "편향 있는 `Linear`로 투영 후 `[B, H, S, D]`로 변환해 `sdpa`를 수행하고 `wo`로 출력 투영합니다. GQA·MLA·RoPE·ALiBi·QK-Norm이 필요하면 `UniversalAttention`을 사용합니다."
+  },
+  "calls": {
+    "rs": "MultiHeadAttention::new(&ctx, d_model, n_heads, &mut rng)?.forward_infer(&ctx, &q, &kv, false)?",
+    "py": "synop.nn.MultiHeadAttention(d_model=256, n_heads=8, seed=42).forward(q, kv, is_causal=False)",
+    "ts": "new MultiHeadAttention(256, 8, 42).forward(q, kv, false)",
+    "cpp": "synop::nn::MultiHeadAttention::create(256, 8, 42)->forward(q, kv, false)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{MultiHeadAttention, SplitMix64};\nlet mut rng = SplitMix64::new(42);\nlet mha = MultiHeadAttention::new(&ctx, 256, 8, &mut rng)?;\nlet y = mha.forward_infer(&ctx, &x, &x, true)?;",
+    "py": "import synop\nmha = synop.nn.MultiHeadAttention(256, 8, seed=42)\ny = mha.forward(x, x, is_causal=True)",
+    "ts": "import { MultiHeadAttention } from \"synop\";\nconst mha = new MultiHeadAttention(256, 8, 42);\nconst y = mha.forward(x, x, true);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto mha = synop::nn::MultiHeadAttention::create(256, 8, 42);\nauto y = mha->forward(x, x, true);"
+  },
+  "compare": {
+    "bad_title_en": "Manually writing q@k^T/sqrt(d) + softmax in user code",
+    "bad_title_ko": "사용자 코드에서 q@k^T/sqrt(d)와 softmax를 수동 구현",
+    "good_title_en": "MultiHeadAttention delegates to backend-dispatched sdpa",
+    "good_title_ko": "MultiHeadAttention이 백엔드 최적화 sdpa에 위임",
+    "bad_code": "// Materializes full [B, H, S, S] attention matrix every step",
+    "good_code": "let y = mha.forward_infer(&ctx, &q, &kv, true)?; // dispatches sdpa"
+  },
+  "related": [
+    "grouped-query-attention",
+    "mla-attention",
+    "flash-attn-layer",
+    "linear"
+  ],
+  "category": "nn-layers"
+}

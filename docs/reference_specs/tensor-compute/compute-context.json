@@ -1,0 +1,108 @@
+{
+  "slug": "compute-context",
+  "category": "tensor-compute",
+  "order": 1,
+  "group_en": "1. Core Context, Allocator & DenseTensor",
+  "group_ko": "1. 코어 컨텍스트 · 할당기 · DenseTensor",
+  "name": "ComputeContext",
+  "kind": "struct",
+  "module": "synop_compute::tensor",
+  "safety": "Arc<dyn HardwareDevice> + AtomicU8 + DeviceNumericStatus",
+  "pytorch_equiv": "torch.device + CUDA Stream/Handle context",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Per-device execution context owning the stream, CachingAllocator, open TypeId-keyed ServiceMap, compiled kernel cache, FiniteGuardPolicy, and lock-free DeviceNumericStatus latch.",
+    "ko": "스트림, CachingAllocator, TypeId 기반 개방형 ServiceMap, 컴파일된 커널 캐시, FiniteGuardPolicy, 락프리 DeviceNumericStatus 래치를 소유하는 디바이스별 실행 컨텍스트입니다."
+  },
+  "why": {
+    "en": "Hard-coding vendor handles (cuBLAS, cuFFT, cuSOLVER) inside a core struct couples Layer 1 to one SDK. ComputeContext isolates vendor services behind a TypeId-keyed ServiceMap (zero-lock O(1) lookup for init services and RwLock lazy registration for dynamic services) so CPU, CUDA, ROCm, Metal, Vulkan, TPU, and OOT plugins share one execution model.",
+    "ko": "핵심 구조체에 벤더 핸들(cuBLAS, cuFFT, cuSOLVER)을 직접 넣으면 레이어 1이 특정 SDK에 결합됩니다. ComputeContext는 TypeId 기반 ServiceMap(초기화 시 등록된 서비스는 락프리 O(1) 조회, 동적 서비스는 RwLock 지연 등록) 뒤에 벤더 서비스를 격리해 CPU·CUDA·ROCm·Metal·Vulkan·TPU·OOT 플러그인이 동일한 실행 모델을 공유합니다."
+  },
+  "signature": "pub struct ComputeContext { /* device, init_services, dynamic_services, stream, allocator, exec, kernel_cache, finite_guard, numeric_status */ }",
+  "params": [
+    {
+      "name": "dev",
+      "type": "Arc<dyn HardwareDevice>",
+      "default": "required",
+      "desc_en": "Target hardware device passed to from_device / from_device_with_services.",
+      "desc_ko": "from_device / from_device_with_services에 전달하는 대상 하드웨어 디바이스입니다."
+    },
+    {
+      "name": "num_threads",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Worker thread count for ComputeContext::cpu(num_threads).",
+      "desc_ko": "ComputeContext::cpu(num_threads)에서 사용하는 작업 스레드 수입니다."
+    },
+    {
+      "name": "cuda_dev",
+      "type": "Arc<CudaDevice>",
+      "default": "required",
+      "desc_en": "CUDA device handle for ComputeContext::cuda(cuda_dev, blas_workspace_bytes).",
+      "desc_ko": "ComputeContext::cuda(cuda_dev, blas_workspace_bytes)의 CUDA 디바이스 핸들입니다."
+    },
+    {
+      "name": "blas_workspace_bytes",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Workspace size in bytes for the cached CudaBlasService (default 2 MiB in callers).",
+      "desc_ko": "캐시된 CudaBlasService에 할당할 워크스페이스 바이트 크기입니다(호출부 기본값 2 MiB)."
+    },
+    {
+      "name": "priority",
+      "type": "StreamPriority",
+      "default": "StreamPriority::Normal",
+      "desc_en": "Stream priority passed to from_device_with_services (CUDA uses StreamPriority::High).",
+      "desc_ko": "from_device_with_services에 전달하는 스트림 우선순위입니다(CUDA는 High 사용)."
+    },
+    {
+      "name": "services",
+      "type": "ServiceInitMap",
+      "default": "ServiceInitMap::new()",
+      "desc_en": "Immutable construction-time services stored for lock-free O(1) service_ref::<T>() lookup.",
+      "desc_ko": "락프리 O(1) service_ref::<T>() 조회를 위해 생성 시점에 등록하는 불변 서비스 맵입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Arc<ComputeContext>>",
+    "desc_en": "Thread-safe reference-counted execution context ready to allocate DenseTensor buffers and dispatch kernels.",
+    "desc_ko": "DenseTensor 버퍼 할당과 커널 디스패치를 수행할 수 있는 스레드 안전 참조 카운트 실행 컨텍스트입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::Hal(HalError)",
+      "when_en": "Stream creation or CudaBlasService initialization fails on the underlying device.",
+      "when_ko": "하위 디바이스에서 스트림 생성 또는 CudaBlasService 초기화가 실패할 때 반환됩니다."
+    },
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "Raised by assert_finite_f32_if_strict or numeric_status().check_and_clear() when NaN/Inf is detected.",
+      "when_ko": "StrictFinite 정책 하에서 NaN/Inf가 감지되거나 check_and_clear()에서 래치가 설정되어 있을 때 반환됩니다."
+    },
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "require_cpu_device() or require_cuda_device() is called on a mismatched backend.",
+      "when_ko": "일치하지 않는 백엔드에서 require_cpu_device() 또는 require_cuda_device()를 호출할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "FiniteGuardPolicy defaults to StrictFinite (AtomicU8 = 0); callers can opt into AllowNonFinite (1) via set_finite_guard_policy() or with_finite_guard(). DeviceNumericStatus packs FLAG_NAN (bit 31), FLAG_POS_INF (bit 30), FLAG_NEG_INF (bit 29), and the first offending op_tag (bits 0..=28) into a single 4-byte AtomicU32. Kernel caches are keyed by (&'static str, format_tag) across NVRTC, HIPRTC, MSL, SPIR-V, and OOT IRs.",
+    "ko": "FiniteGuardPolicy의 기본값은 StrictFinite(AtomicU8 = 0)이며, set_finite_guard_policy() 또는 with_finite_guard()로 AllowNonFinite(1)로 전환할 수 있습니다. DeviceNumericStatus는 FLAG_NAN(비트 31), FLAG_POS_INF(비트 30), FLAG_NEG_INF(비트 29), 최초 오류 op_tag(비트 0..=28)를 단일 4바이트 AtomicU32에 저장합니다. 커널 캐시는 NVRTC·HIPRTC·MSL·SPIR-V·OOT IR 공통으로 (&'static str, format_tag) 키를 사용합니다."
+  },
+  "formula": "",
+  "diagram": "flowchart TD\n  A[\"ComputeContext\"] --> B[\"Arc dyn HardwareDevice\"]\n  A --> C[\"ExecutionStream\"]\n  A --> D[\"CachingAllocator\"]\n  A --> E[\"init_services (O(1) lock-free)\"]\n  A --> F[\"dynamic_services (RwLock lazy)\"]\n  A --> G[\"kernel_cache (name, format_tag)\"]\n  A --> H[\"DeviceNumericStatus (4B AtomicU32)\"]\n  D --> I[\"PooledBuffer (RAII recycle)\"]",
+  "calls": {
+    "rs": "let ctx = ComputeContext::cpu(4)?;",
+    "ts": "const info = resolveComputeDispatch();"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, FiniteGuardPolicy};\n\nlet ctx = ComputeContext::cpu(4)?;\nassert_eq!(ctx.finite_guard_policy(), FiniteGuardPolicy::StrictFinite);\nlet x = DenseTensor::zeros_f32(&ctx, &[2, 4])?;\nctx.synchronize()?;\nctx.numeric_status().check_and_clear()?;",
+    "py": "import synop.compute as C\n\ninfo = C.resolve_compute_dispatch()\nprint(info)"
+  },
+  "related": [
+    "caching-allocator",
+    "pooled-buffer",
+    "dense-tensor",
+    "matmul"
+  ]
+}

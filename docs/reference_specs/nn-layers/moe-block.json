@@ -1,0 +1,102 @@
+{
+  "slug": "moe-block",
+  "order": 19,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "UniversalMoeBlock",
+  "kind": "struct",
+  "module": "synop_nn::moe",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "DeepSeek-V3 / Mixtral MoE (custom)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Composable Mixture-of-Experts block unifying token projection (`IdentityProjector` / `LatentBottleneckProjector`), routing (`UniversalMoeRouter` with `AuxLossFreeBiasState`), grouped `SwiGluExpertBank`, and optional `SharedExpertBranch`.",
+    "ko": "토큰 투영기(`IdentityProjector`/`LatentBottleneckProjector`), 라우터(`UniversalMoeRouter` + `AuxLossFreeBiasState`), 그룹형 `SwiGluExpertBank`, 선택적 `SharedExpertBranch`를 통합한 MoE 블록입니다."
+  },
+  "why": {
+    "en": "Decouples router affinity (softmax/sigmoid), load-balancing policy (aux-loss or DeepSeek-V3 aux-loss-free bias updates), dispatch policy, and latent compression so Mixtral, DeepSeek-V3, and latent MoE variants share one verified module.",
+    "ko": "라우터 친화도(softmax/sigmoid), 부하 분산 정책(보조 손실 또는 DeepSeek-V3 무손실 바이어스 갱신), 디스패치 정책, 잠재 압축을 분리해 Mixtral·DeepSeek-V3·잠재 MoE를 단일 모듈로 통합합니다."
+  },
+  "signature": "pub struct UniversalMoeBlock { /* router, experts: SwiGluExpertBank, shared_branch, projector */ }",
+  "params": [
+    {
+      "name": "d_model",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Model hidden dimension.",
+      "desc_ko": "모델 은닉 차원입니다."
+    },
+    {
+      "name": "num_routed_experts",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Total number of routed SwiGLU experts.",
+      "desc_ko": "라우팅 대상 SwiGLU 전문가 수입니다."
+    },
+    {
+      "name": "top_k",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of experts activated per token.",
+      "desc_ko": "토큰당 활성화할 전문가 수입니다."
+    },
+    {
+      "name": "d_ffn_routed",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Intermediate FFN dim of each routed expert.",
+      "desc_ko": "각 라우팅 전문가의 중간 FFN 차원입니다."
+    },
+    {
+      "name": "num_shared_experts / latent_dim",
+      "type": "usize / Option<usize>",
+      "default": "0 / None",
+      "desc_en": "Optional always-on shared expert branch and latent bottleneck rank.",
+      "desc_ko": "항상 활성화되는 공유 전문가 수 및 선택적 잠재 병목 차원입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, MoeRoutingTelemetry)>",
+    "desc_en": "`forward_moe` returns `(output, telemetry)` including per-expert loads and aux balance metrics.",
+    "desc_ko": "`forward_moe`는 전문가별 부하와 균형 지표를 담은 `(output, MoeRoutingTelemetry)`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`top_k == 0`, `top_k > num_routed_experts`, or shape mismatch.",
+      "when_ko": "`top_k == 0`, `top_k > num_routed_experts`, 또는 형상 불일치 시 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Executes `router.route` to produce a `MoeRoutingPlan`, compresses tokens via `MoeTokenProjector` if `latent_dim` is set, dispatches grouped `SwiGluExpertBank::forward_grouped`, adds `SharedExpertBranch` if enabled, and updates `AuxLossFreeBiasState` via `update_load_balance_bias`.",
+    "ko": "`router.route`로 `MoeRoutingPlan`을 생성하고, 필요 시 잠재 압축 후 `SwiGluExpertBank::forward_grouped`를 실행하며 공유 전문가 결과를 합산합니다. 부하 균형 바이어스는 `update_load_balance_bias`로 갱신합니다."
+  },
+  "diagram": "flowchart TD\n    X[\"Input tokens [B, S, D]\"] --> R[\"UniversalMoeRouter (Top-K + Bias)\"]\n    X --> P[\"MoeTokenProjector (Identity / Latent)\"]\n    X --> SH[\"Optional SharedExpertBranch\"]\n    R --> PLAN[\"MoeRoutingPlan + Telemetry\"]\n    PLAN --> EXP[\"SwiGluExpertBank (forward_grouped)\"]\n    P --> EXP\n    EXP --> ADD((\"+\"))\n    SH --> ADD\n    ADD --> Y[\"Output [B, S, D]\"]\n    PLAN -.-> UPD[\"update_load_balance_bias\"]",
+  "calls": {
+    "rs": "UniversalMoeBlock::new(&ctx, moe_cfg, 42)?.forward_moe(&ctx, &x)?",
+    "py": "synop.nn.UniversalMoeBlock(64, 8, 2, 128, num_shared_experts=1, d_ffn_shared=64).forward(x)",
+    "ts": "new UniversalMoeBlock(64, 8, 2, 128, { numSharedExperts: 1, dFfnShared: 64 }).forward(x)",
+    "cpp": "synop::nn::UniversalMoeBlock::create(64, 8, 2, 128, 1, 64)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{UniversalMoeBlock, UniversalMoeConfig};\nlet mut moe = UniversalMoeBlock::new(&ctx, moe_cfg, 42)?;\nlet (y, telem) = moe.forward_moe(&ctx, &x)?;\nmoe.update_load_balance_bias(&telem);",
+    "py": "import synop\nmoe = synop.nn.UniversalMoeBlock(64, 8, 2, 128, num_shared_experts=1, d_ffn_shared=64)\ny, telemetry = moe.forward(x)",
+    "ts": "import { UniversalMoeBlock } from \"synop\";\nconst moe = new UniversalMoeBlock(64, 8, 2, 128, { numSharedExperts: 1, dFfnShared: 64 });\nconst res = moe.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto moe = synop::nn::UniversalMoeBlock::create(64, 8, 2, 128, 1, 64);\nauto res = moe->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Hardcoding softmax router with no load balancing",
+    "bad_title_ko": "부하 분산 없는 단순 softmax 라우터를 하드코딩",
+    "good_title_en": "UniversalMoeBlock tracks telemetry & supports aux-loss-free bias",
+    "good_title_ko": "UniversalMoeBlock이 텔레메트리와 무손실 바이어스 균형을 지원",
+    "bad_code": "// Expert collapse: 100% of tokens hit expert 0",
+    "good_code": "let (y, telem) = moe.forward_moe(&ctx, &x)?;\nmoe.update_load_balance_bias(&telem);"
+  },
+  "related": [
+    "swiglu-mlp",
+    "transformer-block",
+    "linear",
+    "module-trait"
+  ],
+  "category": "nn-layers"
+}

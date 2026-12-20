@@ -1,0 +1,88 @@
+{
+  "slug": "dlm-block",
+  "order": 22,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "DiscreteDiffusionScheduler",
+  "kind": "struct",
+  "module": "synop_nn::discrete_diffusion",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "LLaDA / Dream / TiDAR / DiffusionGemma Scheduler (custom)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Unified Discrete Diffusion Language Model (DLM) scheduler supporting LLaDA/Dream masked diffusion ELBO loss, DiffusionGemma/BD3-LM block diffusion, and TiDAR joint AR+diffusion drafting/verification.",
+    "ko": "LLaDA/Dream 마스크드 확산 ELBO 손실, DiffusionGemma/BD3-LM 블록 확산, TiDAR 결합 AR+확산 드래프팅/검증을 통합 지원하는 이산 확산 언어 모델(DLM) 스케줄러입니다."
+  },
+  "why": {
+    "en": "Replaces fragile ad-hoc masking scripts with stateless `Philox4x32` forward corruption, exact importance-weighted ELBO loss, GPU confidence scoring (`dlm_token_confidence_fwd`), and configurable remasking (`LowConfidence`, `TopKMargin`, `EntropyThreshold`).",
+    "ko": "임시 마스킹 스크립트 대신 무상태 `Philox4x32` 순방향 손상, 정확한 중요도 가중 ELBO 손실, GPU 신뢰도 계산(`dlm_token_confidence_fwd`), 그리고 다양한 리마스킹 정책(`LowConfidence`, `TopKMargin`, `EntropyThreshold`)을 제공합니다."
+  },
+  "signature": "pub struct DiscreteDiffusionScheduler { /* vocab_size, mask_token_id, schedule, remask_policy, block_size */ }",
+  "params": [
+    {
+      "name": "vocab_size",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Model vocabulary size.",
+      "desc_ko": "모델 어휘 크기입니다."
+    },
+    {
+      "name": "mask_token_id",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Absorbing `[MASK]` token identifier.",
+      "desc_ko": "흡수 상태 `[MASK]` 토큰 ID입니다."
+    },
+    {
+      "name": "block_size",
+      "type": "usize",
+      "default": "model default",
+      "desc_en": "Semi-AR block length for `diffusion_gemma_default`.",
+      "desc_ko": "`diffusion_gemma_default`에서 사용하는 블록 길이입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<UnmaskStepOutcome> / ELBO report",
+    "desc_en": "Returns corrupted IDs/mask flags, weighted ELBO loss, or `UnmaskStepOutcome` / `TiDarDualStepOutcome`.",
+    "desc_ko": "손상된 토큰 ID 및 마스크 플래그, 가중 ELBO 손실, 또는 `UnmaskStepOutcome`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Invalid timestep `t`, mismatched sequence lengths, or out-of-range logits.",
+      "when_ko": "유효하지 않은 타임스텝 `t`, 시퀀스 길이 불일치, 또는 범위 밖 로짓일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Supports `DiscreteNoiseSchedule::{LinearMask, CosineMask, LogLinear}` with exact `elbo_weight(t)`. LLaDA's `get_num_transfer_tokens` computes uniform quotient+remainder unmasking budgets per step.",
+    "ko": "`DiscreteNoiseSchedule::{LinearMask, CosineMask, LogLinear}` 및 정확한 `elbo_weight(t)`를 지원하며, LLaDA의 균등 몫+나머지 언마스킹 예산 계산(`get_num_transfer_tokens`)을 내장합니다."
+  },
+  "formula": "\\mathcal{L}_{\\text{ELBO}} = -\\frac{w(t)}{|\\mathcal{M}_t|} \\sum_{i \\in \\mathcal{M}_t} \\log p_\\theta(x_0^i \\mid x_t)",
+  "calls": {
+    "rs": "DiscreteDiffusionScheduler::llada_default(vocab_size, mask_id)",
+    "py": "synop.nn.DiscreteDiffusionScheduler.llada_default(vocab_size=32000, mask_token_id=126336)",
+    "ts": "DiscreteDiffusionScheduler.lladaDefault(32000, 126336)",
+    "cpp": "synop::nn::DiscreteDiffusionScheduler::llada_default(32000, 126336)"
+  },
+  "examples": {
+    "rs": "use synop_nn::DiscreteDiffusionScheduler;\nlet sched = DiscreteDiffusionScheduler::llada_default(32000, 126336);\nlet (corrupted, mask_flags) = sched.forward_corrupt_tokens(&clean_ids, 4, 0.5, 42)?;",
+    "py": "import synop\nsched = synop.nn.DiscreteDiffusionScheduler.llada_default(32000, 126336)\ncorrupted, mask_flags = sched.forward_corrupt_tokens([1, 2, 3, 4, 5, 6], 2, 0.5, seed=42)",
+    "ts": "import { DiscreteDiffusionScheduler } from \"synop\";\nconst sched = DiscreteDiffusionScheduler.lladaDefault(32000, 126336);\nconst res = sched.forwardCorruptTokens([1, 2, 3, 4, 5, 6], 2, 0.5, 42);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto sched = synop::nn::DiscreteDiffusionScheduler::llada_default(32000, 126336);"
+  },
+  "compare": {
+    "bad_title_en": "Unweighted cross-entropy biases DLM gradients across t",
+    "bad_title_ko": "가중치 없는 교차 엔트로피로 타임스텝 t별 기울기가 편향됨",
+    "good_title_en": "compute_masked_diffusion_elbo_loss applies exact w(t)",
+    "good_title_ko": "compute_masked_diffusion_elbo_loss가 정확한 w(t)를 적용",
+    "bad_code": "// Missing 1/t importance weight over masked positions",
+    "good_code": "let elbo = sched.compute_masked_diffusion_elbo_loss(&ctx, &logits, &clean, &masks, t)?;"
+  },
+  "related": [
+    "dit-block",
+    "speculative-drafter",
+    "grouped-query-attention",
+    "llama-for-causal-lm"
+  ],
+  "category": "nn-layers"
+}

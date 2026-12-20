@@ -1,0 +1,81 @@
+{
+  "slug": "layer-norm",
+  "order": 4,
+  "group_en": "1. Core Layers & Embeddings",
+  "group_ko": "1. 코어 레이어 및 임베딩",
+  "name": "LayerNorm",
+  "kind": "struct",
+  "module": "synop_nn::vision_norm",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.LayerNorm",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Affine Layer Normalization over the trailing `d` dimension with learnable `weight` (gamma), `bias` (beta), and `eps`.",
+    "ko": "학습 가능한 `weight`(감마), `bias`(베타), `eps`를 갖추고 마지막 차원 `d`에 대해 평균과 분산을 정규화하는 표준 레이어입니다."
+  },
+  "why": {
+    "en": "Required by BERT, ViT, DiT (AdaLN-Zero base normalization), and encoder-decoder Transformers that center activations around zero mean and unit variance before affine scaling.",
+    "ko": "BERT, ViT, DiT(AdaLN-Zero 기본 정규화), 인코더-디코더 Transformer처럼 평균 0·분산 1 정규화 후 아핀 스케일링이 필요한 아키텍처에 필수적입니다."
+  },
+  "signature": "pub struct LayerNorm { pub weight: DenseTensor, pub bias: DenseTensor, pub eps: f32 }",
+  "params": [
+    {
+      "name": "d / normalized_shape",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Trailing feature dimension to normalize.",
+      "desc_ko": "정규화할 마지막 특징 차원 크기입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-5 (bindings)",
+      "desc_en": "Numerical stability epsilon added to variance.",
+      "desc_ko": "분산에 더해지는 수치 안정성 상수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<LayerNorm> / DenseTensor",
+    "desc_en": "Normalized tensor with the same shape and dtype as input `x`.",
+    "desc_ko": "입력 `x`와 동일한 형상의 정규화된 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Trailing input dimension does not equal `weight.dims()[0]`.",
+      "when_ko": "입력의 마지막 차원이 `weight` 크기와 일치하지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Implements `Module` and `UnaryModule` including `forward_infer_with_overlay` for LoRA/adapter parameter overrides. `weight` initializes to `1.0` and `bias` to `0.0`.",
+    "ko": "`Module`과 `UnaryModule` 및 `forward_infer_with_overlay`를 구현합니다. `weight`는 `1.0`, `bias`는 `0.0`으로 초기화됩니다."
+  },
+  "formula": "\\mathrm{LayerNorm}(x) = \\frac{x - \\mu}{\\sqrt{\\sigma^2 + \\varepsilon}} \\odot \\gamma + \\beta",
+  "calls": {
+    "rs": "LayerNorm::new(&ctx, d_model, 1e-5)?.forward_infer(&ctx, &x)?",
+    "py": "synop.nn.LayerNorm(normalized_shape=512, eps=1e-5).forward(x)",
+    "ts": "new LayerNorm(512, 1e-5).forward(x)",
+    "cpp": "synop::nn::UnaryModule::layernorm(512, 1e-5f)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{LayerNorm, UnaryModule};\nlet ln = LayerNorm::new(&ctx, 256, 1e-5)?;\nlet y = ln.forward_infer(&ctx, &x)?;",
+    "py": "import synop\nln = synop.nn.LayerNorm(256, eps=1e-5)\ny = ln.forward(x)",
+    "ts": "import { LayerNorm } from \"synop\";\nconst ln = new LayerNorm(256, 1e-5);\nconst y = ln.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto ln = synop::nn::UnaryModule::layernorm(256, 1e-5f);\nauto y = ln->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Manual mean/std ops outside autograd tape",
+    "bad_title_ko": "오토그래드 테이프 밖에서 평균·표준편차를 수동 계산",
+    "good_title_en": "Fused LayerNorm registers weight/bias leaves automatically",
+    "good_title_ko": "융합 LayerNorm이 weight/bias 리프를 자동 등록",
+    "bad_code": "let y = (x - mean) / (var + eps).sqrt(); // unfused, no affine grads",
+    "good_code": "let ln = LayerNorm::new(&ctx, 256, 1e-5)?;\nlet y = ln.forward_train(&mut tape, &x, fctx, &mut leaves)?;"
+  },
+  "related": [
+    "rms-norm",
+    "group-norm",
+    "dit-block",
+    "module-trait"
+  ],
+  "category": "nn-layers"
+}

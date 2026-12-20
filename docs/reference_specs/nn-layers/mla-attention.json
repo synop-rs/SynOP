@@ -1,0 +1,95 @@
+{
+  "slug": "mla-attention",
+  "order": 12,
+  "group_en": "2. Attention, KV Cache & Rotary Pos",
+  "group_ko": "2. 어텐션 · KV 캐시 · RoPE",
+  "name": "UniversalAttention (new_mla)",
+  "kind": "struct",
+  "module": "synop_nn::universal_attn",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "DeepSeek-V2/V3 Multi-Head Latent Attention (custom)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "DeepSeek-V2/V3/R1 Multi-Head Latent Attention (MLA) compressing K/V into a low-rank latent vector (`kv_lora_rank`) and Q into `q_lora_rank`.",
+    "ko": "DeepSeek-V2/V3/R1 스타일의 멀티헤드 잠재 어텐션(MLA)입니다. K/V를 저랭크 잠재 벡터(`kv_lora_rank`)로, Q를 `q_lora_rank`로 압축해 KV 메모리 사용량을 대폭 줄입니다."
+  },
+  "why": {
+    "en": "Compressing KV projections through `wkv_a` -> `c_kv` before expanding via `wk_b`/`wv_b` drastically lowers KV-cache footprint on long-context LLMs. Sparse MLA variants are also available via `SparseAttentionBlock::gated_mla`.",
+    "ko": "`wkv_a`로 저랭크 잠재 `c_kv`를 생성하고 필요 시 `wk_b`/`wv_b`로 확장하므로 긴 문맥 LLM의 KV 캐시 메모리를 크게 절감할 수 있습니다. 희소 MLA 변형은 `SparseAttentionBlock`으로도 제공됩니다."
+  },
+  "signature": "pub fn UniversalAttention::new_mla(ctx: &ComputeContext, d_model: usize, n_heads: usize, q_lora_rank: usize, kv_lora_rank: usize, qk_head_dim: usize, v_head_dim: usize, mask_mode: AttentionMaskMode, pos_encoding: PositionEncodingKind, rng: &mut SplitMix64) -> ComputeResult<Self>",
+  "params": [
+    {
+      "name": "d_model / n_heads",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Model dimension and query/key/value head count.",
+      "desc_ko": "모델 은닉 차원과 헤드 수입니다."
+    },
+    {
+      "name": "q_lora_rank",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Low-rank bottleneck dimension for queries (`wq_a -> wq_b`).",
+      "desc_ko": "쿼리 압축용 저랭크 차원(`wq_a -> wq_b`)입니다."
+    },
+    {
+      "name": "kv_lora_rank",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Shared low-rank latent dimension for keys and values (`wkv_a -> wk_b, wv_b`).",
+      "desc_ko": "키·값 공유 저랭크 잠재 차원(`wkv_a -> wk_b, wv_b`)입니다."
+    },
+    {
+      "name": "qk_head_dim / v_head_dim",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Per-head Q/K and Value dimensions (`qk_head_dim` must be even for RoPE).",
+      "desc_ko": "헤드당 Q/K 및 V 차원입니다(RoPE 사용 시 `qk_head_dim`은 짝수여야 함)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<UniversalAttention> / DenseTensor",
+    "desc_en": "Output hidden tensor `[B, S, d_model]`.",
+    "desc_ko": "출력 은닉 텐서 `[B, S, d_model]`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Any dimension or LoRA rank is 0, or `qk_head_dim` is odd with RoPE.",
+      "when_ko": "차원·LoRA 랭크가 0이거나 RoPE 사용 시 `qk_head_dim`이 홀수일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses `AttentionProjectionKind::MultiHeadLatent { wq_a, wq_b, wkv_a, wk_b, wv_b, ... }`. Computes `c_q = x W_{q,a}`, `q = c_q W_{q,b}`, `c_{kv} = x W_{kv,a}`, `k = c_{kv} W_{k,b}`, `v = c_{kv} W_{v,b}`, and supports `absorbed_mla_paged_attention` at serving time in `synop-compute`.",
+    "ko": "내부에 `AttentionProjectionKind::MultiHeadLatent { wq_a, wq_b, wkv_a, wk_b, wv_b, ... }`를 사용하며, 서빙 시 `synop_compute::absorbed_mla_paged_attention`과 연계할 수 있습니다."
+  },
+  "formula": "c_t^{KV} = W^{DKV} h_t, \\quad k_t = W^{UK} c_t^{KV}, \\quad v_t = W^{UV} c_t^{KV}",
+  "calls": {
+    "rs": "UniversalAttention::new_mla(&ctx, 512, 8, 64, 32, 64, 64, AttentionMaskMode::Causal, PositionEncodingKind::Rope { theta: 10000.0, pos_offset: 0 }, &mut rng)?",
+    "py": "synop.nn.UniversalAttention.causal_mla(512, 8, 64, 32, 64, 64).forward(x)",
+    "ts": "UniversalAttention.causalMla(512, 8, 64, 32, 64, 64).forward(x)",
+    "cpp": "synop::nn::UniversalAttention::causal_mla(512, 8, 64, 32, 64, 64)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{AttentionMaskMode, PositionEncodingKind, SplitMix64, UnaryModule, UniversalAttention};\nlet mut rng = SplitMix64::new(42);\nlet mla = UniversalAttention::new_mla(&ctx, 512, 8, 64, 32, 64, 64, AttentionMaskMode::Causal, PositionEncodingKind::Rope { theta: 10000.0, pos_offset: 0 }, &mut rng)?;\nlet y = mla.forward_infer(&ctx, &x)?;",
+    "py": "import synop\nmla = synop.nn.UniversalAttention.causal_mla(512, 8, 64, 32, 64, 64)\ny = mla.forward(x)",
+    "ts": "import { UniversalAttention } from \"synop\";\nconst mla = UniversalAttention.causalMla(512, 8, 64, 32, 64, 64);\nconst y = mla.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto mla = synop::nn::UniversalAttention::causal_mla(512, 8, 64, 32, 64, 64);\nauto y = mla->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Caching full expanded K and V tensors for every head",
+    "bad_title_ko": "모든 헤드의 확장된 K/V 텐서를 전부 캐시",
+    "good_title_en": "Low-rank latent KV projection compresses memory footprint",
+    "good_title_ko": "저랭크 잠재 KV 투영으로 캐시 메모리 절감",
+    "bad_code": "// Standard MHA stores 2 * n_heads * head_dim per token",
+    "good_code": "let mla = UniversalAttention::new_mla(&ctx, 512, 8, 64, 32, 64, 64, mask, pos, &mut rng)?;"
+  },
+  "related": [
+    "grouped-query-attention",
+    "multi-head-attention",
+    "rope-module",
+    "kv-cache"
+  ],
+  "category": "nn-layers"
+}

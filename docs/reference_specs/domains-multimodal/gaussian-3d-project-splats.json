@@ -1,0 +1,98 @@
+{
+  "slug": "gaussian-3d-project-splats",
+  "category": "domains-multimodal",
+  "order": 3,
+  "group_en": "3. 3D Neural Rendering & Geometry (synop-3d)",
+  "group_ko": "3. 3D 뉴럴 렌더링 및 기하 (synop-3d)",
+  "name": "gaussian_3d_project_splats",
+  "kind": "function",
+  "module": "synop_3d::ops",
+  "safety": "#![forbid(unsafe_code)] · NaN-safe f32::total_cmp depth sort",
+  "pytorch_equiv": "gsplat.project_gaussians",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Projects 3D Gaussians `(means3d, log_scales, quats_wxyz, sh_dc, opacity_logits)` into a depth-sorted `ProjectedSplatSet` using EWA perspective covariance projection (`+ 0.3 I` low-pass filter) and SH-0 RGB decoding.",
+    "ko": "EWA 원근 공분산 투영(`+ 0.3 I` 저역통과 필터)과 SH-0 색상 디코딩을 사용하여 3D 가우시안 파라미터를 깊이 정렬된 `ProjectedSplatSet`으로 변환합니다."
+  },
+  "why": {
+    "en": "Rasterizing 3D ellipsoids in screen space requires transforming each 3D covariance `R S S^T R^T` via the Jacobian of perspective division and inverting the resulting 2x2 matrix into a conic quadratic form. Sorting visible splats front-to-back with `f32::total_cmp` guarantees deterministic alpha compositing without NaN panics.",
+    "ko": "3D 타원체를 화면 공간에서 래스터화하려면 3D 공분산 `R S S^T R^T`를 원근 투영 야코비안으로 변환하고 2x2 행렬을 역행렬(conic)로 바꿔야 합니다. `f32::total_cmp` 기반 전방 정렬로 NaN 패닉 없는 결정론적 알파 합성을 보장합니다."
+  },
+  "signature": "pub fn gaussian_3d_project_splats(means3d: &[f32], log_scales: &[f32], quats_wxyz: &[f32], sh_dc: &[f32], opacity_logits: &[f32], cam: &CameraIntrinsics) -> ProjectedSplatSet\npub fn try_gaussian_3d_project_splats(...) -> ComputeResult<ProjectedSplatSet>",
+  "params": [
+    {
+      "name": "means3d",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "World-space 3D centers `[N, 3]`.",
+      "desc_ko": "월드 공간 3D 중심 좌표 `[N, 3]`입니다."
+    },
+    {
+      "name": "log_scales",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Log-scale radii `[N, 3]`, clamped to `[-10.0, 5.0]` before `.exp()`.",
+      "desc_ko": "`.exp()` 전에 `[-10.0, 5.0]`으로 클램프되는 로그 스케일 `[N, 3]`입니다."
+    },
+    {
+      "name": "quats_wxyz",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Orientation quaternions `[N, 4]` in `(w, x, y, z)` order (normalized with `1e-9` floor).",
+      "desc_ko": "`(w, x, y, z)` 순서의 회전 쿼터니언 `[N, 4]`입니다(`1e-9` 하한으로 정규화)."
+    },
+    {
+      "name": "sh_dc",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Degree-0 spherical harmonics coefficients `[N, 3]` converted via `clamp(sh_dc * 0.2820948 + 0.5, 0, 1)`.",
+      "desc_ko": "`clamp(sh_dc * 0.2820948 + 0.5, 0, 1)`로 RGB 변환되는 0차 구면조화 계수 `[N, 3]`입니다."
+    },
+    {
+      "name": "opacity_logits, cam",
+      "type": "&[f32], &CameraIntrinsics",
+      "default": "required",
+      "desc_en": "Pre-sigmoid opacities `[N]` and target pinhole camera.",
+      "desc_ko": "시그모이드 전 불투명도 로짓 `[N]`과 대상 핀홀 카메라입니다."
+    }
+  ],
+  "returns": {
+    "type": "ProjectedSplatSet / ComputeResult<ProjectedSplatSet>",
+    "desc_en": "Depth-sorted struct holding `indices`, `means2d [K, 2]`, `conics [K, 3]`, `colors [K, 3]`, `opacities [K]`, and `depths [K]`.",
+    "desc_ko": "깊이 정렬된 `indices`, `means2d [K, 2]`, `conics [K, 3]`, `colors [K, 3]`, `opacities [K]`, `depths [K]`를 담은 `ProjectedSplatSet`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`try_gaussian_3d_project_splats` returns this error on slice length mismatch or non-finite depth, determinant, screen coordinate, or opacity. The infallible variant skips degenerate/behind-camera (`tz <= 0.1`, `det <= 1e-8`) splats.",
+      "when_ko": "`try_gaussian_3d_project_splats`는 슬라이스 길이 불일치 또는 비유한 깊이/행렬식/화면 좌표/불투명도 시 오류를 반환합니다. 일반 버전은 `tz <= 0.1`, `det <= 1e-8`, 비유한 스플랫을 건너뜁니다."
+    }
+  ],
+  "internals": {
+    "en": "Builds `Sigma_3D = (R * diag(s)) (R * diag(s))^T`, evaluates perspective Jacobian `J`, adds `0.3` isotropic anti-aliasing variance to `cov_a` and `cov_c`, inverts to symmetric conic `[cov_c/det, -cov_b/det, cov_a/det]`, and sorts ascending by camera depth `tz` via `f32::total_cmp`.",
+    "ko": "`Sigma_3D = (R * diag(s)) (R * diag(s))^T`를 구성하고 원근 야코비안 `J`로 투영한 뒤, 앨리어싱 방지용 `0.3`을 대각 성분에 더해 역행렬 conic을 구합니다. 이후 카메라 깊이 `tz` 기준 `f32::total_cmp` 오름차순으로 정렬합니다."
+  },
+  "formula": "\\Sigma_{\\mathrm{2D}} = J W \\Sigma_{\\mathrm{3D}} W^\\top J^\\top + 0.3 I_2, \\qquad C_{\\mathrm{conic}} = \\Sigma_{\\mathrm{2D}}^{-1} = \\frac{1}{ac - b^2}\\begin{bmatrix} c & -b \\\\ -b & a \\end{bmatrix}",
+  "calls": {
+    "rs": "let proj = synop_3d::gaussian_3d_project_splats(&m, &ls, &q, &sh, &op, &cam);",
+    "py": "proj = synop.three_d.gaussian_3d_project_splats(m, ls, q, sh, op, cam)",
+    "c99": "synop_3d_gaussian_project_splats(m, ls, q, sh, op, n, &cam, &proj)"
+  },
+  "examples": {
+    "rs": "use synop_3d::{gaussian_3d_project_splats, CameraIntrinsics};\n\nlet cam = CameraIntrinsics::identity(32, 32, 32.0);\nlet proj = gaussian_3d_project_splats(\n    &[0.0, 0.0, 2.0],\n    &[-1.0, -1.0, -1.0],\n    &[1.0, 0.0, 0.0, 0.0],\n    &[0.5, -0.5, 0.0],\n    &[1.0],\n    &cam,\n);\nassert_eq!(proj.indices, vec![0]);",
+    "py": "import synop\n\nproj = synop.three_d.gaussian_3d_project_splats(means, log_scales, quats, sh_dc, opacity_logits, cam)"
+  },
+  "compare": {
+    "bad_title_en": "Unregularized 2D covariance yields singular matrices at grazing depth",
+    "bad_title_ko": "정규화 없는 2D 공분산은 특이 행렬로 역행렬이 폭발합니다",
+    "good_title_en": "EWA +0.3 I dilation, det <= 1e-8 culling, and total_cmp sort",
+    "good_title_ko": "EWA +0.3 I 필터, det <= 1e-8 컬링, total_cmp 깊이 정렬",
+    "bad_code": "items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap()); // NaN depth panics",
+    "good_code": "let proj = synop_compute::domains::rendering::try_gaussian_3d_project_splats(&m, &ls, &q, &sh, &op, &cam)?;"
+  },
+  "related": [
+    "camera-intrinsics",
+    "gaussian-splat-rasterize",
+    "gaussian-splat-3d-scene"
+  ]
+}

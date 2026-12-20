@@ -1,0 +1,105 @@
+{
+  "slug": "mel-filterbank",
+  "category": "domains-multimodal",
+  "order": 2,
+  "group_en": "2. Audio DSP & Speech (synop-audio)",
+  "group_ko": "2. 오디오 DSP 및 음성 (synop-audio)",
+  "name": "mel_filterbank_ex / mel_filterbank_matrix",
+  "kind": "function",
+  "module": "synop_audio::dsp",
+  "safety": "#![forbid(unsafe_code)] · Slaney & HTK scales",
+  "pytorch_equiv": "torchaudio.functional.melscale_fbanks",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Constructs a triangular `[n_mels, n_fft / 2 + 1]` Mel filterbank matrix in either `MelScaleKind::Htk` or `MelScaleKind::Slaney` scale with optional Slaney area normalization (`2 / (f_right - f_left)`).",
+    "ko": "`MelScaleKind::Htk` 또는 `MelScaleKind::Slaney` 스케일과 선택적 Slaney 면적 정규화(`2 / (f_right - f_left)`)를 적용해 `[n_mels, n_fft / 2 + 1]` 삼각 Mel 필터뱅크 행렬을 생성합니다."
+  },
+  "why": {
+    "en": "Human pitch perception is approximately linear below 1 kHz and logarithmic above. Matching Whisper/librosa (`Slaney` with area normalization) or classic HTK pipelines requires exact scale conversion formulas and boundary placement.",
+    "ko": "인간의 음높이 인지는 1 kHz 이하에서 선형에 가깝고 그 이상에서는 로그 스케일에 가깝습니다. Whisper/librosa(`Slaney` + 면적 정규화)나 기존 HTK 파이프라인과 호환되려면 정확한 스케일 변환식과 삼각 필터 경계가 필요합니다."
+  },
+  "signature": "pub fn mel_filterbank_ex(sample_rate: f32, n_fft: usize, n_mels: usize, f_min: f32, f_max: f32, scale: MelScaleKind, slaney_norm: bool) -> Vec<f32>\npub fn mel_filterbank_matrix(sample_rate: f64, n_fft: usize, n_mels: usize, f_min: f64, f_max: f64) -> ComputeResult<Vec<f32>>",
+  "params": [
+    {
+      "name": "sample_rate",
+      "type": "f32 / f64",
+      "default": "required",
+      "desc_en": "Audio sampling rate in Hz (e.g. `16000.0`).",
+      "desc_ko": "오디오 샘플링 레이트(Hz, 예: `16000.0`)입니다."
+    },
+    {
+      "name": "n_fft",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "FFT size producing `n_freqs = n_fft / 2 + 1` frequency bins.",
+      "desc_ko": "`n_freqs = n_fft / 2 + 1`개 주파수 빈을 생성하는 FFT 크기입니다."
+    },
+    {
+      "name": "n_mels",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of triangular Mel filter bands (e.g. `80` for Whisper, `40` for speech MFCC).",
+      "desc_ko": "삼각 Mel 필터 밴드 수입니다(예: Whisper `80`, 음성 MFCC `40`)."
+    },
+    {
+      "name": "f_min, f_max",
+      "type": "f32 / f64",
+      "default": "required",
+      "desc_en": "Frequency range in Hz. In `mel_filterbank_ex`, `f_max <= 0.0` defaults to Nyquist (`sample_rate * 0.5`).",
+      "desc_ko": "필터링 주파수 범위(Hz)입니다. `mel_filterbank_ex`에서 `f_max <= 0.0`은 나이퀴스트(`sample_rate * 0.5`)로 설정됩니다."
+    },
+    {
+      "name": "scale",
+      "type": "MelScaleKind",
+      "default": "required",
+      "desc_en": "`MelScaleKind::Htk` (`2595 * log10(1 + f/700)`) or `MelScaleKind::Slaney` (piecewise linear/log at 1 kHz).",
+      "desc_ko": "`MelScaleKind::Htk`(`2595 * log10(1 + f/700)`) 또는 1 kHz 분기 `MelScaleKind::Slaney` 중 선택합니다."
+    },
+    {
+      "name": "slaney_norm",
+      "type": "bool",
+      "default": "required",
+      "desc_en": "Multiplies each triangular band by `2.0 / (f_right - f_left)` to keep approximately constant energy per channel.",
+      "desc_ko": "각 삼각 밴드에 `2.0 / (f_right - f_left)`를 곱해 채널별 면적 에너지를 일정하게 유지합니다."
+    }
+  ],
+  "returns": {
+    "type": "Vec<f32> / ComputeResult<Vec<f32>>",
+    "desc_en": "Row-major flat filterbank matrix of shape `[n_mels, n_fft / 2 + 1]`.",
+    "desc_ko": "행 우선 `[n_mels, n_fft / 2 + 1]` 형상의 필터뱅크 행렬을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`mel_filterbank_matrix` returns an error if `n_fft == 0`, `n_mels == 0`, `sample_rate <= 0.0`, or `f_max <= f_min`.",
+      "when_ko": "`mel_filterbank_matrix`에서 `n_fft == 0`, `n_mels == 0`, `sample_rate <= 0.0`, 또는 `f_max <= f_min`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Computes `n_mels + 2` equally spaced points in Mel space in `f64`, maps them back to Hz (`f_left`, `f_center`, `f_right`), and evaluates the piecewise-linear triangle over FFT bin frequencies `k * sample_rate / n_fft`. Denominators are floored with `1e-9` (`mel_filterbank_ex`) or `1e-12` (`mel_filterbank_matrix`).",
+    "ko": "`f64` 정밀도로 Mel 공간에 균일 간격 `n_mels + 2`점을 생성한 뒤 Hz(`f_left`, `f_center`, `f_right`)로 역변환하고 FFT 빈 주파수 `k * sample_rate / n_fft`에서 삼각 가중치를 계산합니다. 분모는 `1e-9` 또는 `1e-12` 하한으로 보호됩니다."
+  },
+  "formula": "m_{\\mathrm{HTK}}(f) = 2595 \\log_{10}\\!\\left(1 + \\frac{f}{700}\\right), \\qquad H_m(k) = \\frac{2}{f_{m+2} - f_m} \\max\\!\\left(0, \\min\\!\\left(\\frac{f_k - f_m}{f_{m+1} - f_m}, \\frac{f_{m+2} - f_k}{f_{m+2} - f_{m+1}}\\right)\\right)",
+  "calls": {
+    "rs": "synop_audio::mel_filterbank_ex(16000.0, 400, 80, 0.0, 8000.0, MelScaleKind::Slaney, true)",
+    "py": "synop.audio.mel_filterbank(16000.0, 400, 80, 0.0, 8000.0)",
+    "c99": "synop_audio_mel_filterbank_ex(16000.0f, 400, 80, 0.0f, 8000.0f, 1, true, out, cap, &out_len)"
+  },
+  "examples": {
+    "rs": "use synop_audio::{mel_filterbank_ex, MelScaleKind};\n\nlet fb = mel_filterbank_ex(16_000.0, 400, 80, 0.0, 8_000.0, MelScaleKind::Slaney, true);\nassert_eq!(fb.len(), 80 * 201);",
+    "py": "import synop\n\nfb = synop.audio.mel_filterbank(16000.0, 400, 80, 0.0, 8000.0)"
+  },
+  "compare": {
+    "bad_title_en": "Mixing HTK scale into Slaney-normalized Whisper weights",
+    "bad_title_ko": "Slaney 정규화 Whisper 가중치에 HTK 스케일 혼용",
+    "good_title_en": "Explicit MelScaleKind and slaney_norm flags",
+    "good_title_ko": "MelScaleKind와 slaney_norm 플래그의 명시적 지정",
+    "bad_code": "// Unnormalized HTK banks inflate high-frequency band energy by >10x",
+    "good_code": "let fb = mel_filterbank_ex(16_000.0, 400, 80, 0.0, 8_000.0, MelScaleKind::Slaney, true);"
+  },
+  "related": [
+    "stft-istft",
+    "log-mel-spectrogram",
+    "mfcc"
+  ]
+}

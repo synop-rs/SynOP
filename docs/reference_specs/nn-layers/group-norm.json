@@ -1,0 +1,87 @@
+{
+  "slug": "group-norm",
+  "order": 5,
+  "group_en": "1. Core Layers & Embeddings",
+  "group_ko": "1. 코어 레이어 및 임베딩",
+  "name": "GroupNorm",
+  "kind": "struct",
+  "module": "synop_nn::vision_norm",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.GroupNorm",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Channel-grouped normalization over `[N, C, ...]` (`C % num_groups == 0`), batch-size independent for Diffusion UNets and CNNs.",
+    "ko": "`[N, C, ...]` 텐서에서 채널을 `num_groups`개로 나누어 정규화(`C % num_groups == 0`)합니다. 배치 크기에 무관하여 Diffusion UNet과 CNN에 적합합니다."
+  },
+  "why": {
+    "en": "Unlike `BatchNorm2d`, `GroupNorm` never degrades at small batch sizes (e.g., batch=1 high-resolution image synthesis or diffusion training) and requires no running statistics buffers.",
+    "ko": "`BatchNorm2d`와 달리 배치 크기가 작을 때(예: 고해상도 이미지 생성 또는 배치=1 추론) 성능이 저하되지 않으며, 이동 평균/분산 버퍼가 필요 없습니다."
+  },
+  "signature": "pub struct GroupNorm { pub num_groups: usize, pub weight: DenseTensor, pub bias: DenseTensor, pub eps: f32 }",
+  "params": [
+    {
+      "name": "num_groups",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of channel groups dividing `num_channels`.",
+      "desc_ko": "`num_channels`를 나누는 그룹 수입니다."
+    },
+    {
+      "name": "num_channels",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Total number of channels `C`.",
+      "desc_ko": "전체 채널 수 `C`입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-5 (bindings)",
+      "desc_en": "Variance stability epsilon.",
+      "desc_ko": "분산 수치 안정성 상수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<GroupNorm> / DenseTensor",
+    "desc_en": "Normalized `[N, C, ...]` tensor with learnable per-channel affine parameters.",
+    "desc_ko": "채널별 아핀 파라미터가 적용된 `[N, C, ...]` 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`num_channels` is not divisible by `num_groups` or input rank < 2.",
+      "when_ko": "`num_channels`가 `num_groups`로 나누어떨어지지 않거나 입력 랭크가 2 미만일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Implements `Module` and `UnaryModule` with `forward_infer_with_overlay`. Setting `num_groups = 1` recovers channel-wise LayerNorm, while `num_groups = num_channels` recovers InstanceNorm.",
+    "ko": "`Module`·`UnaryModule` 및 오버레이 추론을 구현합니다. `num_groups = 1`이면 채널 LayerNorm, `num_groups = num_channels`이면 InstanceNorm과 동치입니다."
+  },
+  "calls": {
+    "rs": "GroupNorm::new(&ctx, 8, 64, 1e-5)?.forward_infer(&ctx, &x)?",
+    "py": "synop.nn.GroupNorm(num_groups=8, num_channels=64, eps=1e-5).forward(x)",
+    "ts": "new GroupNorm(8, 64, 1e-5).forward(x)",
+    "cpp": "synop::nn::UnaryModule::groupnorm(8, 64, 1e-5f)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{GroupNorm, UnaryModule};\nlet gn = GroupNorm::new(&ctx, 8, 64, 1e-5)?;\nlet y = gn.forward_infer(&ctx, &x)?;",
+    "py": "import synop\ngn = synop.nn.GroupNorm(8, 64, eps=1e-5)\ny = gn.forward(x)",
+    "ts": "import { GroupNorm } from \"synop\";\nconst gn = new GroupNorm(8, 64, 1e-5);\nconst y = gn.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto gn = synop::nn::UnaryModule::groupnorm(8, 64, 1e-5f);\nauto y = gn->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "BatchNorm at batch_size=1 collapses variance",
+    "bad_title_ko": "배치 크기 1에서 BatchNorm을 사용해 분산이 불안정해짐",
+    "good_title_en": "GroupNorm normalizes per sample independently of batch size",
+    "good_title_ko": "GroupNorm은 배치 크기와 무관하게 샘플별 그룹 정규화",
+    "bad_code": "let bn = BatchNorm2d::new(&ctx, 64, 0.1, 1e-5)?; // unstable for B=1",
+    "good_code": "let gn = GroupNorm::new(&ctx, 8, 64, 1e-5)?; // stable for any B"
+  },
+  "related": [
+    "layer-norm",
+    "batch-norm",
+    "conv-layers",
+    "module-trait"
+  ],
+  "category": "nn-layers"
+}

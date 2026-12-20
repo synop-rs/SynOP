@@ -1,0 +1,80 @@
+{
+  "slug": "flash-attn-layer",
+  "order": 15,
+  "group_en": "2. Attention, KV Cache & Rotary Pos",
+  "group_ko": "2. 어텐션 · KV 캐시 · RoPE",
+  "name": "synop_compute::flash_attn_dispatch",
+  "kind": "fn",
+  "module": "synop_compute::flash_attn_port",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "flash_attn_func / F.scaled_dot_product_attention",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Hardware-aware tiled FlashAttention dispatcher resolving SM-tuned native CUDA kernels (`FA1`/`FA2`/`FA2-SM120`/`FA3`/`FA4`) or external `ExternalFlashAttnPort` plugins, returning `(out, lse, FlashAttnExecReceipt)`.",
+    "ko": "GPU 아키텍처 프로파일을 분석해 SM별 최적 네이티브 CUDA 타일 커널(`FA1`/`FA2`/`FA2-SM120`/`FA3`/`FA4`) 또는 외부 `ExternalFlashAttnPort` 플러그인으로 디스패치하고 `(out, lse, FlashAttnExecReceipt)`를 반환합니다."
+  },
+  "why": {
+    "en": "Prevents O(S²) attention matrix materialization and catches incompatible tensor-core ISAs (such as blocking FA3 WGMMA on SM100/SM120 or FA4 tcgen05 on SM120) before launch, while letting serving workloads call `flash_attn_varlen` for zero-padding ragged batches.",
+    "ko": "O(S²) 어텐션 행렬 실체화를 방지하고, 실행 전 하드웨어 호환성(예: SM100/SM120에서 FA3 차단, SM120에서 FA4 차단)을 검증합니다. 서빙용 래그드 무패딩 배치는 `flash_attn_varlen`으로 실행할 수 있습니다."
+  },
+  "signature": "pub fn flash_attn_dispatch(ctx: &ComputeContext, desc: &FlashAttnCallDesc<'_>) -> ComputeResult<(DenseTensor, DenseTensor, FlashAttnExecReceipt)>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Active CPU or CUDA compute context carrying `GpuArchProfile`.",
+      "desc_ko": "`GpuArchProfile` 정보를 포함한 활성 CPU/CUDA 컨텍스트입니다."
+    },
+    {
+      "name": "desc",
+      "type": "&FlashAttnCallDesc<'_>",
+      "default": "required",
+      "desc_en": "Descriptor containing `q`, `k`, `v`, causal flag, scale, and `requested_version`.",
+      "desc_ko": "`q`, `k`, `v`, 인과 마스크, 스케일, `requested_version`을 담은 기술자입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, DenseTensor, FlashAttnExecReceipt)>",
+    "desc_en": "Returns attention output `[B, H_q, S_q, D]`, log-sum-exp `[B, H_q, S_q]`, and execution receipt detailing backend/SM/version.",
+    "desc_ko": "어텐션 출력 `[B, H_q, S_q, D]`, log-sum-exp `[B, H_q, S_q]`, 실행 백엔드·SM·버전 영수증(`FlashAttnExecReceipt`)을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Requested FlashAttention version is incompatible with device SM arch or unsupported dtype/head_dim.",
+      "when_ko": "요청한 FlashAttention 버전이 디바이스 SM 아키텍처와 호환되지 않거나 미지원 dtype/head_dim일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Checks `FlashAttnBackendRegistry::global()` first for `ExternalFlashAttnPort` (including `dlopen` C-ABI `synop_ext_flash_attn_fwd_v1`), auto-routes BF16 inputs (`head_dim <= 128`) on Hopper to WGMMA FA3 and on Blackwell SM100 to tcgen05 FA4, and falls back cleanly to online-softmax CPU FlashAttention.",
+    "ko": "먼저 `FlashAttnBackendRegistry`의 외부 포트(`dlopen` C-ABI `synop_ext_flash_attn_fwd_v1`)를 확인하고, Hopper/Blackwell BF16 입력은 각각 FA3(WGMMA)/FA4(tcgen05) 경로로 자동 라우팅하며, CPU에서는 온라인 소프트맥스 FlashAttention으로 폴백합니다."
+  },
+  "calls": {
+    "rs": "synop_compute::flash_attn_dispatch(&ctx, &desc)?",
+    "py": "synop.nn.UniversalAttention.causal_gqa(512, 8, n_kv_heads=2).forward(x)",
+    "ts": "UniversalAttention.causalGqa(512, 8, { nKvHeads: 2 }).forward(x)",
+    "cpp": "synop::nn::UniversalAttention::causal_gqa(512, 8, 2)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_compute::flash_attn_dispatch;\nlet (out, lse, receipt) = flash_attn_dispatch(&ctx, &desc)?;\n// receipt.backend_name, receipt.version, receipt.sm_arch",
+    "py": "import synop\n# Upper-layer attention blocks call backend-dispatched SDPA/FlashAttention\nattn = synop.nn.SparseAttentionBlock.gated_mla(256, 4, 64, 32)\ny = attn.forward(x)",
+    "ts": "import { SparseAttentionBlock } from \"synop\";\nconst attn = SparseAttentionBlock.gatedMla(256, 4, 64, 32);\nconst y = attn.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto attn = synop::nn::SparseAttentionBlock::gated_mla(256, 4, 64, 32);\nauto y = attn->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Hardcoding SM90 WGMMA kernel without arch checks",
+    "bad_title_ko": "아키텍처 검증 없이 SM90 전용 커널을 하드코딩",
+    "good_title_en": "flash_attn_dispatch validates ISA & returns audit receipt",
+    "good_title_ko": "flash_attn_dispatch가 ISA 호환성을 검증하고 영수증 반환",
+    "bad_code": "// Crashes with illegal instruction on SM100/SM120/CPU",
+    "good_code": "let (out, lse, receipt) = flash_attn_dispatch(&ctx, &desc)?;"
+  },
+  "related": [
+    "multi-head-attention",
+    "grouped-query-attention",
+    "mla-attention",
+    "kv-cache"
+  ],
+  "category": "nn-layers"
+}

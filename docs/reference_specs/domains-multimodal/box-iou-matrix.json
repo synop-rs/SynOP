@@ -1,0 +1,83 @@
+{
+  "slug": "box-iou-matrix",
+  "category": "domains-multimodal",
+  "order": 3,
+  "group_en": "1. Computer Vision (synop-vision)",
+  "group_ko": "1. 컴퓨터 비전 (synop-vision)",
+  "name": "box_iou_matrix",
+  "kind": "function",
+  "module": "synop_vision::ops",
+  "safety": "#![forbid(unsafe_code)] · CUDA NVRTC (`_tensor`) / CPU",
+  "pytorch_equiv": "torchvision.ops.box_iou",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Computes the pairwise `[N, M]` Intersection-over-Union (IoU) matrix between two sets of `xyxy` bounding boxes, available as both a slice helper (`box_iou_matrix`) and a device tensor kernel (`box_iou_matrix_tensor`).",
+    "ko": "두 `xyxy` 바운딩 박스 집합 간의 `[N, M]` 쌍별 IoU(Intersection-over-Union) 행렬을 계산합니다. 슬라이스 API(`box_iou_matrix`)와 디바이스 텐서 커널(`box_iou_matrix_tensor`)을 모두 제공합니다."
+  },
+  "why": {
+    "en": "Anchor matching, bipartite Hungarian cost matrices, and detection evaluation (mAP) all depend on fast pairwise box overlap computation. Providing both a zero-context slice API and a CUDA-accelerated tensor API avoids unnecessary host-device round-trips in training and post-processing pipelines.",
+    "ko": "앵커 매칭, 이분 매칭 비용 행렬, mAP 평가는 모두 고속 쌍별 박스 겹침 계산에 의존합니다. 컨텍스트 없는 슬라이스 API와 CUDA 가속 텐서 API를 함께 제공하여 학습 및 후처리 파이프라인에서 불필요한 호스트-디바이스 복사를 방지합니다."
+  },
+  "signature": "pub fn box_iou_matrix(boxes1: &[[f32; 4]], boxes2: &[[f32; 4]]) -> Vec<Vec<f32>>\npub fn box_iou_matrix_tensor(ctx: &ComputeContext, boxes1: &DenseTensor, boxes2: &DenseTensor) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Used only by `box_iou_matrix_tensor` to launch `synop_box_iou_matrix_f32` on CUDA or parallel rows on CPU.",
+      "desc_ko": "`box_iou_matrix_tensor`에서 CUDA 커널(`synop_box_iou_matrix_f32`) 또는 CPU 행 병렬 실행을 위해 사용합니다."
+    },
+    {
+      "name": "boxes1",
+      "type": "&[[f32; 4]] / &DenseTensor",
+      "default": "required",
+      "desc_en": "`N` axis-aligned boxes in `[x1, y1, x2, y2]` format (`[N, 4]` for tensor variant).",
+      "desc_ko": "`[x1, y1, x2, y2]` 형식의 `N`개 박스(텐서 버전은 `[N, 4]`)입니다."
+    },
+    {
+      "name": "boxes2",
+      "type": "&[[f32; 4]] / &DenseTensor",
+      "default": "required",
+      "desc_en": "`M` axis-aligned boxes in `[x1, y1, x2, y2]` format (`[M, 4]` for tensor variant).",
+      "desc_ko": "`[x1, y1, x2, y2]` 형식의 `M`개 박스(텐서 버전은 `[M, 4]`)입니다."
+    }
+  ],
+  "returns": {
+    "type": "Vec<Vec<f32>> / ComputeResult<DenseTensor>",
+    "desc_en": "Pairwise IoU matrix of shape `[N, M]` with values in `[0.0, 1.0]`.",
+    "desc_ko": "`[0.0, 1.0]` 범위의 쌍별 IoU 값을 담은 `[N, M]` 행렬을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`box_iou_matrix_tensor` returns this error if either tensor is not rank-2 with last dimension `4`.",
+      "when_ko": "`box_iou_matrix_tensor`에서 입력 텐서가 `[*, 4]` 형상의 2D 텐서가 아닐 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Box widths and heights are clamped at `0.0` so degenerate inverted boxes yield zero area rather than negative area. The union denominator is clamped with `.max(1e-9)` to prevent division by zero (`NaN`) when two zero-area boxes are compared.",
+    "ko": "박스의 너비·높이를 `0.0` 이상으로 클램프해 역전된 퇴화 박스가 음수 면적을 만들지 않도록 합니다. 합집합 분모는 `.max(1e-9)`로 보호하여 면적이 0인 두 박스를 비교할 때도 `NaN`이 발생하지 않습니다."
+  },
+  "calls": {
+    "rs": "synop_vision::box_iou_matrix(&pred, &gt)",
+    "py": "synop.vision.box_iou_matrix(pred, gt)",
+    "c99": "synop_vision_box_iou_matrix_tensor(ctx, boxes1, boxes2, &out)"
+  },
+  "examples": {
+    "rs": "use synop_vision::box_iou_matrix;\n\nlet b1 = [[0.0_f32, 0.0, 10.0, 10.0]];\nlet b2 = [[5.0_f32, 0.0, 15.0, 10.0], [20.0, 20.0, 30.0, 30.0]];\nlet iou = box_iou_matrix(&b1, &b2);\n// inter = 50, union = 150 -> 1/3; disjoint -> 0.0\nassert!((iou[0][0] - 1.0 / 3.0).abs() < 1e-6);\nassert_eq!(iou[0][1], 0.0);",
+    "py": "import synop\n\niou_mat = synop.vision.box_iou_matrix([[0.0, 0.0, 10.0, 10.0]], [[5.0, 0.0, 15.0, 10.0]])"
+  },
+  "compare": {
+    "bad_title_en": "Unclamped union denominator produces NaN on empty boxes",
+    "bad_title_ko": "분모 보호 없이 나누면 빈 박스에서 NaN이 발생합니다",
+    "good_title_en": "Zero-clamped sides with 1e-9 union floor",
+    "good_title_ko": "0 클램프 변 길이와 1e-9 합집합 하한 보장",
+    "bad_code": "let area = (b[2] - b[0]) * (b[3] - b[1]);\nlet iou = inter / (area_a + area_b - inter); // 0.0 / 0.0 == NaN",
+    "good_code": "let iou = box_iou_matrix_tensor(&ctx, &boxes1, &boxes2)?;\n// Guaranteed finite values in [0.0, 1.0] on both CPU and CUDA"
+  },
+  "related": [
+    "nms-2d",
+    "giou-loss-boxes",
+    "roi-align-2d"
+  ]
+}

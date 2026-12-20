@@ -1,0 +1,82 @@
+{
+  "slug": "mul",
+  "category": "tensor-compute",
+  "order": 9,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "mul",
+  "kind": "function",
+  "module": "synop_compute::universal_ops",
+  "safety": "HostBridged fallback + native CPU/CUDA",
+  "pytorch_equiv": "torch.mul",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Elementwise Hadamard product (a * b) across native CPU, native CUDA, and HostBridged devices.",
+    "ko": "네이티브 CPU, 네이티브 CUDA, HostBridged 디바이스에서 동작하는 요소별 아다마르 곱(a * b)입니다."
+  },
+  "why": {
+    "en": "Core primitive for gating, scaling, masking, and gradient propagation.",
+    "ko": "게이팅, 스케일링, 마스킹, 기울기 전파의 기본 연산입니다."
+  },
+  "signature": "pub fn mul(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "a",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "First factor tensor.",
+      "desc_ko": "첫 번째 피연산자 텐서입니다."
+    },
+    {
+      "name": "b",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Second factor tensor (same shape as a).",
+      "desc_ko": "a와 형상이 같은 두 번째 피연산자 텐서입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Elementwise product tensor (a * b).",
+    "desc_ko": "요소별 곱 텐서(a * b)입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Shape or dtype mismatch between a and b.",
+      "when_ko": "a와 b의 형상 또는 DType이 일치하지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "For N-D broadcasting multiplication across all 33 ScalarDTypes, use binary_broadcast(..., BinaryBroadcastOp::Mul).",
+    "ko": "33종 ScalarDType 전체에 걸친 일반 N-D 브로드캐스팅 곱셈에는 binary_broadcast(..., BinaryBroadcastOp::Mul)를 사용합니다."
+  },
+  "formula": "y_i = a_i \\cdot b_i",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = mul(&ctx, &a, &b)?;",
+    "py": "y = synop.compute.mul(a, b)",
+    "ts": "const y = mul(a, b);",
+    "cpp": "auto y = a.mul(b);",
+    "c99": "synop_tensor_mul(a, b, &out)",
+    "cs": "var y = a.Mul(b);",
+    "java": "var y = a.mul(b);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, mul};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet a = DenseTensor::from_f32_slice(&ctx, &[3], &[2.0, 3.0, 4.0])?;\nlet b = DenseTensor::from_f32_slice(&ctx, &[3], &[10.0, 10.0, 10.0])?;\nlet c = mul(&ctx, &a, &b)?;",
+    "py": "import synop\nimport synop.compute as C\n\ny = C.mul(synop.Tensor.from_list([2.0, 3.0], [2]), synop.Tensor.from_list([4.0, 5.0], [2]))"
+  },
+  "related": [
+    "add",
+    "sub",
+    "swiglu",
+    "geglu"
+  ]
+}

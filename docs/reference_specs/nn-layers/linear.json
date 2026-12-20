@@ -1,0 +1,95 @@
+{
+  "slug": "linear",
+  "order": 1,
+  "group_en": "1. Core Layers & Embeddings",
+  "group_ko": "1. 코어 레이어 및 임베딩",
+  "name": "Linear",
+  "kind": "struct",
+  "module": "synop_nn::layers",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.Linear",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Affine projection layer (`x @ weight^T + bias`) accepting 2D `[N, D_in]` or 3D `[B, S, D_in]` inputs with built-in support for all 26 `QuantScheme` formats and `ParamOverlay` adapters.",
+    "ko": "2D `[N, D_in]` 또는 3D `[B, S, D_in]` 입력을 받아 `x @ weight^T + bias`를 수행하는 선형 투영 레이어입니다. 26종 블록 양자화(`QuantScheme`)와 `ParamOverlay`(LoRA/어댑터) 오버레이를 기본 지원합니다."
+  },
+  "why": {
+    "en": "Linear projections dominate FLOPs in Transformers, MLPs, and diffusion backbones. Keeping `weight` in `[out_features, in_features]` matches PyTorch checkpoints while letting `forward_train` flatten 3D activations into 2D for exact cuBLASLt BF16 Tensor Core GEMMs and letting `forward_infer` dispatch dense F32, typed BF16/F16/F64, `BlockQuantized`, and `CustomQuant` weights transparently.",
+    "ko": "선형 투영은 Transformer·MLP·확산 백본 연산량의 대부분을 차지합니다. 가중치를 PyTorch와 동일한 `[out_features, in_features]`로 유지하고, `forward_train`에서는 3D 텐서를 2D로 평탄화해 정확한 `dW`와 Tensor Core GEMM을 수행하며 `forward_infer`에서는 밀집·다중 DType·26종 블록 양자화 가중치를 투명하게 디스패치합니다."
+  },
+  "signature": "pub struct Linear { pub weight: DenseTensor, pub bias: Option<DenseTensor>, pub in_features: usize, pub out_features: usize }",
+  "params": [
+    {
+      "name": "in_features",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Input channel dimension (`D_in`).",
+      "desc_ko": "입력 특징 차원(`D_in`)입니다."
+    },
+    {
+      "name": "out_features",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Output channel dimension (`D_out`).",
+      "desc_ko": "출력 특징 차원(`D_out`)입니다."
+    },
+    {
+      "name": "bias",
+      "type": "bool",
+      "default": "true (py/ts/cpp); none in Linear::new",
+      "desc_en": "In Rust use `Linear::new` (bias-free) or `Linear::new_with_bias` (zero-init bias).",
+      "desc_ko": "Rust에서는 `Linear::new`(편향 없음) 또는 `Linear::new_with_bias`(0 초기화 편향)를 사용합니다."
+    },
+    {
+      "name": "rng / seed",
+      "type": "&mut SplitMix64 / u64",
+      "default": "42 (bindings)",
+      "desc_en": "Deterministic PRNG initializing weights with `N(0, 1 / sqrt(in_features))`.",
+      "desc_ko": "표준편차 `1 / sqrt(in_features)` 정규분포로 가중치를 결정론적으로 초기화하는 PRNG입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Linear> / DenseTensor",
+    "desc_en": "`forward_infer` returns `[N, D_out]` or `[B, S, D_out]`; `quantize_block` returns a quantized `Linear` holding a `BlockQuantized` weight tensor.",
+    "desc_ko": "`forward_infer`는 `[N, D_out]` 또는 `[B, S, D_out]` 텐서를 반환하며, `quantize_block`은 블록 양자화된 가중치를 담은 `Linear`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Input rank is neither 2 nor 3, or trailing dimension does not equal `in_features`.",
+      "when_ko": "입력 랭크가 2 또는 3이 아니거나 마지막 차원이 `in_features`와 일치하지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`forward_train` registers `weight` (and optional `bias`) as tape leaves, flattens 3D `[B, S, K]` to `[B*S, K]`, runs `tape.matmul(x2d, &w, true)`, and restores `[B, S, out_features]`. `forward_infer_with_weights` branches on `!weight.is_dense()` (`quant_matmul`), F32 fast-path (`matmul`), or typed `matmul_typed`.",
+    "ko": "`forward_train`은 `weight`(및 선택적 `bias`)를 테이프 리프로 등록한 뒤 3D `[B, S, K]`를 `[B*S, K]`로 펼쳐 `tape.matmul(x2d, &w, true)`를 수행하고 원래 3D 모양으로 복원합니다. `forward_infer_with_weights`는 양자화(`quant_matmul`), F32(`matmul`), 다중 DType(`matmul_typed`) 경로로 자동 분기합니다."
+  },
+  "formula": "y = x W^\\top + b, \\quad W \\in \\mathbb{R}^{D_{\\text{out}} \\times D_{\\text{in}}}",
+  "calls": {
+    "rs": "Linear::new(&ctx, d_in, d_out, &mut rng)?.forward_infer(&ctx, &x)?",
+    "py": "synop.nn.Linear(in_features=64, out_features=128, bias=True, seed=42).forward(x)",
+    "ts": "Linear.create(64, 128, { bias: true, seed: 42 }).forward(x)",
+    "cpp": "synop::nn::Linear::create(64, 128, true, 42)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{Linear, SplitMix64};\nlet mut rng = SplitMix64::new(42);\nlet proj = Linear::new_with_bias(&ctx, 64, 128, &mut rng)?;\nlet y = proj.forward_infer(&ctx, &x)?;",
+    "py": "import synop\nlayer = synop.nn.Linear(64, 128, bias=True, seed=42)\ny = layer.forward(x)",
+    "ts": "import { Linear } from \"synop\";\nconst layer = Linear.create(64, 128, { bias: true, seed: 42 });\nconst y = layer.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto layer = synop::nn::Linear::create(64, 128, true, 42);\nauto y = layer->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Separate quantized vs dense projection classes",
+    "bad_title_ko": "양자화 전용과 밀집 전용 레이어 클래스를 이중 관리",
+    "good_title_en": "Single Linear dispatches dense, typed, and 26 quant schemes",
+    "good_title_ko": "단일 Linear로 밀집·다중 DType·26종 양자화 자동 디스패치",
+    "bad_code": "// Separate Q4Linear, Fp8Linear, DenseLinear branches\nlet y = match mode { Mode::Q4 => q4_mm(&x, &qw), _ => mm(&x, &w) };",
+    "good_code": "let q_lin = lin.quantize_block(&ctx, QuantScheme::Q4_0)?;\nlet y = q_lin.forward_infer(&ctx, &x)?; // unified API"
+  },
+  "related": [
+    "embedding",
+    "swiglu-mlp",
+    "module-trait",
+    "weight-tying-and-init"
+  ],
+  "category": "nn-layers"
+}

@@ -1,0 +1,81 @@
+{
+  "slug": "sub",
+  "category": "tensor-compute",
+  "order": 8,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "sub",
+  "kind": "function",
+  "module": "synop_compute::universal_ops",
+  "safety": "HostBridged fallback + native CPU/CUDA",
+  "pytorch_equiv": "torch.sub",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Elementwise subtraction (a - b) dispatching across native CPU, native CUDA, and HostBridged devices.",
+    "ko": "네이티브 CPU, 네이티브 CUDA, HostBridged 디바이스로 디스패치되는 요소별 뺄셈(a - b)입니다."
+  },
+  "why": {
+    "en": "Provides the symmetric complement to add() for residuals, centering, and loss intermediates.",
+    "ko": "잔차, 중심화, 손실 중간 계산을 위해 add()와 대칭되는 요소별 뺄셈을 제공합니다."
+  },
+  "signature": "pub fn sub(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "a",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Minuend tensor.",
+      "desc_ko": "피감수 텐서입니다."
+    },
+    {
+      "name": "b",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Subtrahend tensor (same shape as a).",
+      "desc_ko": "a와 형상이 같은 감수 텐서입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Difference tensor (a - b) preserving shape and dtype.",
+    "desc_ko": "형상과 DType을 보존하는 차 텐서(a - b)입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Shape or dtype mismatch between a and b.",
+      "when_ko": "a와 b의 형상 또는 DType이 일치하지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "For general N-D broadcasting subtraction across all 33 ScalarDTypes, use binary_broadcast(..., BinaryBroadcastOp::Sub).",
+    "ko": "33종 ScalarDType 전체에 걸친 일반 N-D 브로드캐스팅 뺄셈에는 binary_broadcast(..., BinaryBroadcastOp::Sub)를 사용합니다."
+  },
+  "formula": "y_i = a_i - b_i",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = sub(&ctx, &a, &b)?;",
+    "py": "y = synop.compute.sub(a, b)",
+    "ts": "const y = sub(a, b);",
+    "cpp": "auto y = a.sub(b);",
+    "c99": "synop_tensor_sub(a, b, &out)",
+    "cs": "var y = a.Sub(b);",
+    "java": "var y = a.sub(b);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, sub};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet a = DenseTensor::from_f32_slice(&ctx, &[3], &[5.0, 6.0, 7.0])?;\nlet b = DenseTensor::from_f32_slice(&ctx, &[3], &[1.0, 2.0, 3.0])?;\nlet c = sub(&ctx, &a, &b)?;",
+    "py": "import synop\nimport synop.compute as C\n\ny = C.sub(synop.Tensor.from_list([5.0, 3.0], [2]), synop.Tensor.from_list([1.0, 2.0], [2]))"
+  },
+  "related": [
+    "add",
+    "mul",
+    "dense-tensor"
+  ]
+}

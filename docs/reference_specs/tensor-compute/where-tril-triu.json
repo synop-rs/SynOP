@@ -1,0 +1,95 @@
+{
+  "slug": "where-tril-triu",
+  "category": "tensor-compute",
+  "order": 31,
+  "group_en": "4. Reductions, Shape Ops & Selection",
+  "group_ko": "4. 축소 · 형상 변환 · 조건 선택",
+  "name": "where_select / tril_triu",
+  "kind": "function",
+  "module": "synop_compute::tensor_core_ops",
+  "safety": "forbid(unsafe_code) CPU kernel + CUDA",
+  "pytorch_equiv": "torch.{where,tril,triu}",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Elementwise conditional selection (where_select) and 2D/batched triangular masking (tril_triu).",
+    "ko": "요소별 조건 선택(where_select)과 2D/배치 삼각 마스킹(tril_triu) 연산입니다."
+  },
+  "why": {
+    "en": "Essential for constructing causal masks, clamping NaN/sentinel positions, and applying sparse structural constraints without branching on host.",
+    "ko": "인과 마스크 생성, 센티널 위치 대체, 희소 구조 제약 적용을 호스트 분기 없이 수행하는 데 필수적입니다."
+  },
+  "signature": "pub fn where_select(ctx: &ComputeContext, mask: &DenseTensor, x: &DenseTensor, y: &DenseTensor) -> ComputeResult<DenseTensor>\npub fn tril_triu(ctx: &ComputeContext, x: &DenseTensor, diagonal: i32, upper: bool) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "mask",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Condition tensor; non-zero selects x, zero selects y (where_select).",
+      "desc_ko": "조건 텐서이며 0이 아니면 x, 0이면 y를 선택합니다."
+    },
+    {
+      "name": "x / y",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "True/false branch tensors (where_select) or input matrix (tril_triu).",
+      "desc_ko": "where_select의 참/거짓 분기 텐서 또는 tril_triu의 입력 행렬입니다."
+    },
+    {
+      "name": "diagonal",
+      "type": "i32",
+      "default": "0",
+      "desc_en": "Diagonal offset for tril_triu (0=main, >0 above, <0 below).",
+      "desc_ko": "tril_triu 대각선 오프셋입니다(0=주대각선, >0 위, <0 아래)."
+    },
+    {
+      "name": "upper",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "false keeps lower triangle (tril); true keeps upper triangle (triu).",
+      "desc_ko": "false는 하삼각(tril), true는 상삼각(triu)을 유지합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Selected or triangularly masked tensor preserving shape and dtype.",
+    "desc_ko": "형상과 DType을 보존하는 선택 또는 삼각 마스크 결과 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Mismatched shapes in where_select or rank < 2 in tril_triu.",
+      "when_ko": "where_select의 형상 불일치 또는 tril_triu의 랭크 2 미만일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward pass for where_select is where_select_bwd(). Related masking op: masked_fill(ctx, x, mask, value).",
+    "ko": "where_select의 역전파는 where_select_bwd()이며, 관련 마스킹 연산으로 masked_fill(ctx, x, mask, value)이 있습니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let tri = tril_triu(&ctx, &x, 0, false)?;",
+    "py": "tri = synop.compute.tril_triu(x, 0, False)",
+    "ts": "const tri = trilTriu(x, 0, false);",
+    "cpp": "auto tri = synop::compute::tril_triu(x, 0, false);",
+    "c99": "synop_compute_tril_triu(x, 0, false, &out)",
+    "cs": "var tri = Compute.TrilTriu(x, 0, false);",
+    "java": "var tri = Compute.trilTriu(x, 0, false);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, tril_triu, where_select};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0])?;\nlet lo = tril_triu(&ctx, &x, 0, false)?;\nlet m = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 0.0, 0.0, 1.0])?;\nlet z = DenseTensor::zeros_f32(&ctx, &[2, 2])?;\nlet sel = where_select(&ctx, &m, &x, &z)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2])\nlo = C.tril_triu(x, 0, False)\nm = synop.Tensor.from_list([1.0, 0.0, 0.0, 1.0], [2, 2])\nz = synop.Tensor.from_list([0.0] * 4, [2, 2])\nsel = C.where_select(m, x, z)"
+  },
+  "related": [
+    "softmax",
+    "sdpa",
+    "argmax-topk-dim"
+  ]
+}

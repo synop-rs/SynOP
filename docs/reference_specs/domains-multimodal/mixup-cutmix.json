@@ -1,0 +1,104 @@
+{
+  "slug": "mixup-cutmix",
+  "category": "domains-multimodal",
+  "order": 7,
+  "group_en": "1. Computer Vision (synop-vision)",
+  "group_ko": "1. 컴퓨터 비전 (synop-vision)",
+  "name": "VisionTransforms::mixup_cutmix_batch",
+  "kind": "method",
+  "module": "synop_vision::transforms",
+  "safety": "#![forbid(unsafe_code)] · deterministic Philox PRNG",
+  "pytorch_equiv": "timm.data.Mixup / torchvision.transforms.v2.CutMix",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Applies deterministic Philox-seeded Mixup (convex pixel blending) or CutMix (rectangular patch swap) to an `[N, C, H, W]` batch and returns matching soft labels `[N, num_classes]` with effective mixing ratio `eff_lam`.",
+    "ko": "결정론적 Philox 시드로 `[N, C, H, W]` 배치에 Mixup(픽셀 선형 혼합) 또는 CutMix(사각 패치 치환)를 적용하고, 실제 혼합 비율 `eff_lam`을 반영한 소프트 라벨 `[N, num_classes]`를 반환합니다."
+  },
+  "why": {
+    "en": "Modern vision training recipes (ConvNeXt, Swin, ViT, DeiT) rely on batch-level Mixup/CutMix regularization alongside composable `VisionPipeline` transforms (flip, pad, crop, color jitter, random erasing, normalize). Keying the draw with Philox guarantees identical augmented batches and soft labels across runs and ranks.",
+    "ko": "현대 비전 학습 레시피(ConvNeXt, Swin, ViT, DeiT)는 조합형 `VisionPipeline`(반전, 패딩, 크롭, 색변조, 랜덤 지우기, 정규화)과 함께 배치 수준 Mixup/CutMix 정규화를 사용합니다. Philox 시드를 사용하면 실행 간·랭크 간에 동일한 증강 배치와 소프트 라벨을 재현할 수 있습니다."
+  },
+  "signature": "pub fn mixup_cutmix_batch(ctx: &ComputeContext, images: &DenseTensor, labels: &[usize], num_classes: usize, use_cutmix: bool, seed: u64) -> ComputeResult<(DenseTensor, DenseTensor, f32)>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Compute context used for parallel plane blending/copying and output tensor allocation.",
+      "desc_ko": "평면 단위 병렬 혼합·복사와 출력 텐서 할당에 사용하는 컨텍스트입니다."
+    },
+    {
+      "name": "images",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input image batch of shape `[N, C, H, W]`.",
+      "desc_ko": "`[N, C, H, W]` 형상의 입력 이미지 배치입니다."
+    },
+    {
+      "name": "labels",
+      "type": "&[usize]",
+      "default": "required",
+      "desc_en": "Hard class indices of length `N` (clamped to `num_classes - 1`).",
+      "desc_ko": "길이 `N`의 정수 클래스 라벨입니다(`num_classes - 1`로 클램프됨)."
+    },
+    {
+      "name": "num_classes",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of output classes defining the soft-label width.",
+      "desc_ko": "소프트 라벨 텐서 너비를 결정하는 전체 클래스 수입니다."
+    },
+    {
+      "name": "use_cutmix",
+      "type": "bool",
+      "default": "required",
+      "desc_en": "`true` splices a rectangular region from `(b + 1) % N`; `false` blends full frames with `lam_raw`.",
+      "desc_ko": "`true`면 `(b + 1) % N` 이미지의 사각 영역을 치환(CutMix)하고, `false`면 전체 픽셀을 선형 혼합(Mixup)합니다."
+    },
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Seed for `PhiloxKey::from_seed_domain(seed, RngDomain::DROPOUT)` controlling `lam_raw` and box placement.",
+      "desc_ko": "`lam_raw`와 CutMix 박스 위치를 결정하는 Philox 시드입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, DenseTensor, f32)>",
+    "desc_en": "Tuple `(mixed_images [N, C, H, W], mixed_soft_labels [N, num_classes], eff_lam)` where CutMix adjusts `eff_lam` to the exact unmasked area ratio.",
+    "desc_ko": "`(mixed_images [N, C, H, W], mixed_soft_labels [N, num_classes], eff_lam)` 튜플을 반환합니다. CutMix에서는 실제 잘린 면적 비율로 보정된 `eff_lam`이 적용됩니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`labels.len() != images.dims()[0]`.",
+      "when_ko": "`labels.len() != images.dims()[0]`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Draws `lam_raw = 0.2 + 0.6 * u` from Philox. For CutMix, derives box side `cut_rat = sqrt(1 - lam_raw)`, clamps `[x1..x2, y1..y2]` to image bounds, copies partner `(b + 1) % N` pixels per plane in parallel, and recomputes `eff_lam = 1 - ((x2 - x1) * (y2 - y1)) / (H * W)` so soft targets match the exact pasted area.",
+    "ko": "Philox에서 `lam_raw = 0.2 + 0.6 * u`를 추출합니다. CutMix는 `cut_rat = sqrt(1 - lam_raw)`로 박스 크기를 정하고 이미지 경계 안으로 클램프한 뒤, 파트너 `(b + 1) % N` 픽셀을 평면별 병렬 복사하고 실제 면적 비율 `eff_lam = 1 - ((x2 - x1) * (y2 - y1)) / (H * W)`로 소프트 라벨을 맞춥니다."
+  },
+  "calls": {
+    "rs": "VisionTransforms::mixup_cutmix_batch(&ctx, &imgs, &labels, 1000, true, seed)?",
+    "py": "synop.vision.VisionTransforms.mixup_cutmix_batch(imgs, labels, 1000, True, seed)",
+    "c99": "synop_vision_mixup_cutmix_batch(ctx, imgs, labels, n, 1000, true, seed, &out_img, &out_lbl, &lam)"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor};\nuse synop_vision::{VisionPipeline, VisionTransformOp, VisionTransforms};\n\nlet ctx = ComputeContext::cpu_default()?;\nlet imgs = DenseTensor::zeros_f32(&ctx, &[4, 3, 32, 32])?;\nlet pipe = VisionPipeline::new(vec![\n    VisionTransformOp::RandomHorizontalFlip { p: 0.5 },\n    VisionTransformOp::Normalize { mean: vec![0.5; 3], std: vec![0.5; 3] },\n]);\nlet aug = pipe.apply(&ctx, &imgs, 42)?;\nlet (mixed, soft, lam) = VisionTransforms::mixup_cutmix_batch(&ctx, &aug, &[0, 1, 2, 3], 10, true, 42)?;\nassert_eq!(soft.dims(), &[4, 10]);\nassert!((0.0..=1.0).contains(&lam));",
+    "py": "import synop\n\nmixed, soft, lam = synop.vision.VisionTransforms.mixup_cutmix_batch(imgs, [0, 1, 2, 3], 10, True, 42)"
+  },
+  "compare": {
+    "bad_title_en": "Using unadjusted lam_raw for clipped CutMix boxes",
+    "bad_title_ko": "경계에서 잘린 CutMix 박스에 보정 전 lam_raw 사용",
+    "good_title_en": "Recomputing eff_lam from actual pasted pixel area",
+    "good_title_ko": "실제 붙여 넣은 픽셀 면적으로 eff_lam 재계산",
+    "bad_code": "// When CutMix box clips against image border, target mass no longer matches pixels\nsoft_label = lam_raw * y_a + (1.0 - lam_raw) * y_b;",
+    "good_code": "let (mixed, soft, eff_lam) = VisionTransforms::mixup_cutmix_batch(&ctx, &imgs, &labels, nc, true, seed)?;\n// eff_lam == 1.0 - ((x2 - x1) * (y2 - y1)) / (H * W)"
+  },
+  "related": [
+    "vision-backbones",
+    "grid-sample-2d",
+    "spec-augment"
+  ]
+}

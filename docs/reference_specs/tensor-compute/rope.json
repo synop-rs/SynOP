@@ -1,0 +1,89 @@
+{
+  "slug": "rope",
+  "category": "tensor-compute",
+  "order": 23,
+  "group_en": "3. GEMM, Attention, RoPE & Convolutions",
+  "group_ko": "3. GEMM · 어텐션 · RoPE · 합성곱",
+  "name": "rope",
+  "kind": "function",
+  "module": "synop_compute::ops",
+  "safety": "4D [B, H, S, D] validation + even D check",
+  "pytorch_equiv": "Rotary Positional Embedding (NeoX half-split)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "NeoX half-split Rotary Positional Embedding applied to 4D [B, H, S, D] query/key tensors with arbitrary pos_offset.",
+    "ko": "임의의 pos_offset을 지원하며 4D [B, H, S, D] 쿼리/키 텐서에 적용되는 NeoX half-split 회전 위치 임베딩(RoPE)입니다."
+  },
+  "why": {
+    "en": "Encoding relative token positions via 2D plane rotations avoids storing absolute positional tables and supports KV-cache incremental decoding simply by passing pos_offset.",
+    "ko": "2D 평면 회전으로 상대 토큰 위치를 인코딩하면 절대 위치 테이블이 필요 없고, pos_offset만 전달해 KV 캐시 증분 디코딩을 그대로 지원할 수 있습니다."
+  },
+  "signature": "pub fn rope(ctx: &ComputeContext, x: &DenseTensor, theta: f32, pos_offset: usize) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "4D tensor [B, H, S, D] with even head_dim D.",
+      "desc_ko": "짝수 head_dim D를 가진 4D 텐서 [B, H, S, D]입니다."
+    },
+    {
+      "name": "theta",
+      "type": "f32",
+      "default": "10000.0",
+      "desc_en": "RoPE base frequency parameter.",
+      "desc_ko": "RoPE 기본 주파수 파라미터입니다."
+    },
+    {
+      "name": "pos_offset",
+      "type": "usize",
+      "default": "0",
+      "desc_en": "Starting sequence position offset (used during cached decode).",
+      "desc_ko": "시작 시퀀스 위치 오프셋입니다(캐시 디코딩 시 사용)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Rotated 4D tensor matching x's shape and dtype.",
+    "desc_ko": "입력 x와 동일한 형상 및 DType을 가진 회전된 4D 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Input rank != 4 or head_dim D is odd.",
+      "when_ko": "입력 랭크가 4가 아니거나 head_dim D가 홀수일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Argument-order note: Rust, Python, C#, and Java take (x, theta, pos_offset), whereas TypeScript takes rope(x, posOffset = 0, theta = 10000.0). Backward pass is provided by rope_bwd().",
+    "ko": "인자 순서 주의: Rust·Python·C#·Java는 (x, theta, pos_offset) 순서를 사용하지만, TypeScript는 rope(x, posOffset = 0, theta = 10000.0) 순서를 사용합니다. 역전파는 rope_bwd()가 제공합니다."
+  },
+  "formula": "\\begin{bmatrix} x'_i \\\\ x'_{i+d/2} \\end{bmatrix} = \\begin{bmatrix} \\cos(p\\omega_i) & -\\sin(p\\omega_i) \\\\ \\sin(p\\omega_i) & \\cos(p\\omega_i) \\end{bmatrix} \\begin{bmatrix} x_i \\\\ x_{i+d/2} \\end{bmatrix}, \\quad \\omega_i = \\theta^{-2i/d}",
+  "diagram": "",
+  "calls": {
+    "rs": "let q_rot = rope(&ctx, &q, 10000.0, 0)?;",
+    "py": "q_rot = synop.compute.rope(q, 10000.0, 0)",
+    "ts": "const qRot = rope(q, 0, 10000.0);",
+    "cpp": "auto q_rot = synop::compute::rope(q, 10000.0f, 0);",
+    "c99": "synop_compute_rope(q, 10000.0f, 0, &out)",
+    "cs": "var qRot = Compute.Rope(q, 10000.0f, 0);",
+    "java": "var qRot = Compute.rope(q, 10000.0f, 0L);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, rope};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet q = DenseTensor::zeros_f32(&ctx, &[1, 4, 8, 16])?;\nlet q_rot = rope(&ctx, &q, 10000.0, 0)?;",
+    "py": "import synop\nimport synop.compute as C\n\nq = synop.Tensor.from_list([0.1] * 512, [1, 4, 8, 16])\nq_rot = C.rope(q, 10000.0, 0)",
+    "ts": "import { Tensor, rope } from \"synop\";\n\nconst q = Tensor.fromFloat32Array(new Array(512).fill(0.1), [1, 4, 8, 16]);\nconst qRot = rope(q, 0, 10000.0);"
+  },
+  "related": [
+    "sdpa",
+    "rmsnorm",
+    "matmul"
+  ]
+}

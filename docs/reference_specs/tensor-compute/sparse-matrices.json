@@ -1,0 +1,95 @@
+{
+  "slug": "sparse-matrices",
+  "category": "tensor-compute",
+  "order": 34,
+  "group_en": "5. Linear Algebra & Sparse Matrices (synop-tensor)",
+  "group_ko": "5. 선형대수 및 희소 행렬 (synop-tensor)",
+  "name": "CsrMatrix / CooMatrix / CscMatrix / BsrMatrix",
+  "kind": "struct",
+  "module": "synop_tensor::sparse_spatial",
+  "safety": "Cached CsrDeviceBuffers + zero-NN-dep",
+  "pytorch_equiv": "torch.sparse_{csr,coo,csc,bsr}_tensor",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Four sparse matrix formats (CsrMatrix, CooMatrix, CscMatrix, BsrMatrix) with format conversion, transpose, SpMM, SpMV, and SDDMM.",
+    "ko": "포맷 변환, 전치, SpMM, SpMV, SDDMM을 지원하는 4종 희소 행렬 포맷(CsrMatrix, CooMatrix, CscMatrix, BsrMatrix)입니다."
+  },
+  "why": {
+    "en": "Each sparse layout optimizes a distinct access pattern: COO for construction/edge lists, CSR for row-parallel SpMM/SpMV/SDDMM (with cached CsrDeviceBuffers to avoid re-uploading structure), CSC for column slices, and BSR for dense block-sparse TensorCore patterns.",
+    "ko": "각 희소 포맷은 서로 다른 접근 패턴에 최적화되어 있습니다. COO는 생성/엣지 리스트, CSR은 행 병렬 SpMM·SpMV·SDDMM(구조 재업로드를 막는 CsrDeviceBuffers 캐시 포함), CSC는 열 단위 접근, BSR은 블록 희소 밀집 연산에 적합합니다."
+  },
+  "signature": "pub struct CooMatrix { /* rows, cols, row_indices, col_indices, values */ }\npub struct CsrMatrix { /* rows, cols, crow_indices, col_indices, values, device */ }\npub struct CscMatrix { /* rows, cols, ccol_indices, row_indices, values */ }\npub struct BsrMatrix { /* block_rows, block_cols, block_r, block_c, row_ptr, col_idx, blocks */ }",
+  "params": [
+    {
+      "name": "rows / cols",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Matrix dimensions (COO/CSR/CSC).",
+      "desc_ko": "행렬 크기입니다(COO/CSR/CSC)."
+    },
+    {
+      "name": "row_indices / col_indices / values",
+      "type": "Vec<i32> / Vec<f32>",
+      "default": "required",
+      "desc_en": "Coordinate indices and non-zero values for CooMatrix::new().",
+      "desc_ko": "CooMatrix::new()의 좌표 인덱스와 비영 값 배열입니다."
+    },
+    {
+      "name": "dense / eps",
+      "type": "&Tensor / f32",
+      "default": "required",
+      "desc_en": "Dense matrix and zero-pruning threshold for CsrMatrix::from_dense(ctx, dense, eps).",
+      "desc_ko": "CsrMatrix::from_dense(ctx, dense, eps)의 밀집 텐서와 희소 임계값입니다."
+    },
+    {
+      "name": "block_rows / block_cols / block_r / block_c",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Block grid and block tile dimensions for BsrMatrix::new().",
+      "desc_ko": "BsrMatrix::new()의 블록 그리드 및 타일 크기입니다."
+    }
+  ],
+  "returns": {
+    "type": "TensorResult<Self | Tensor>",
+    "desc_en": "Constructed sparse matrix, converted format (to_csr/to_csc/to_coo), or dense SpMM/SpMV output Tensor.",
+    "desc_ko": "생성된 희소 행렬, 변환된 포맷(to_csr/to_csc/to_coo), 또는 SpMM/SpMV 밀집 결과 Tensor입니다."
+  },
+  "errors": [
+    {
+      "code": "TensorError",
+      "when_en": "Index length mismatches, out-of-range coordinates, or incompatible SpMM/SDDMM dimensions.",
+      "when_ko": "인덱스 길이 불일치, 좌표 범위 초과, SpMM/SDDMM 차원 불일치 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "CsrMatrix caches device buffers via ensure_device_buffers(ctx) and tracks device_uploads() to prove static graph adjacency matrices are uploaded once per device. Paired with spatial primitives (knn_search, radius_search, ball_query, farthest_point_sampling, scatter_reduce, scatter_softmax) in sparse_spatial.rs.",
+    "ko": "CsrMatrix는 ensure_device_buffers(ctx)로 디바이스 버퍼를 캐싱하고 device_uploads()로 정적 인접 행렬이 디바이스당 1회만 업로드됨을 검증할 수 있습니다. sparse_spatial.rs에는 knn_search, radius_search, ball_query, farthest_point_sampling, scatter_reduce, scatter_softmax 공간 연산도 함께 포함되어 있습니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let csr = CooMatrix::new(2, 2, vec![0, 1], vec![0, 1], vec![1.0, 2.0])?.to_csr();",
+    "py": "csr = synop.tensor.CooMatrix(2, 2, [0, 1], [0, 1], [1.0, 2.0]).to_csr()",
+    "ts": "const csr = new CooMatrix(2, 2, [0, 1], [0, 1], [1.0, 2.0]).toCsr();",
+    "cpp": "auto csr = synop::linalg::CsrMatrix::from_dense(dense, 1e-6f);",
+    "c99": "synop_sparse_csr_from_dense(dense, 1e-6f, &csr)",
+    "java": "var csr = CsrMatrix.fromDense(dense, 1e-6f);"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\nuse synop_tensor::{CooMatrix, Tensor};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet coo = CooMatrix::new(2, 2, vec![0, 1], vec![0, 1], vec![2.0, 3.0])?;\nlet csr = coo.to_csr();\nlet rhs = Tensor::from_f32(&ctx, &[2, 1], &[4.0, 5.0])?;\nlet y = csr.spmm(&ctx, &rhs)?;\nassert_eq!(csr.nnz(), 2);",
+    "py": "import synop.tensor as T\n\ncoo = T.CooMatrix(2, 2, [0, 1], [0, 1], [2.0, 3.0])\ncsr = coo.to_csr()\nprint(csr.nnz())"
+  },
+  "related": [
+    "linalg-decompositions",
+    "einsum",
+    "matmul"
+  ],
+  "compare": {
+    "bad_title_en": "Storing a sparse graph adjacency matrix as dense N×N",
+    "bad_title_ko": "희소 그래프 인접 행렬을 밀집 N×N으로 저장",
+    "good_title_en": "CSR/COO/CSC/BSR with cached CsrDeviceBuffers",
+    "good_title_ko": "CsrDeviceBuffers 캐시를 갖춘 CSR/COO/CSC/BSR 사용",
+    "bad_code": "// O(N^2) VRAM and FLOPs even when 99.9% of entries are zero\nlet y = matmul(&ctx, &dense_adj, &features, false)?;",
+    "good_code": "// O(nnz) memory; adjacency structure uploaded once and cached\nlet csr = CsrMatrix::from_dense(&ctx, &dense_adj, 1e-6)?;\nlet y = csr.spmm(&ctx, &features)?;"
+  }
+}

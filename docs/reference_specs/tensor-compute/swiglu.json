@@ -1,0 +1,82 @@
+{
+  "slug": "swiglu",
+  "category": "tensor-compute",
+  "order": 12,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "swiglu",
+  "kind": "function",
+  "module": "synop_compute::ops",
+  "safety": "synop-opschema core::binary (0x0002) + fused kernel",
+  "pytorch_equiv": "F.silu(gate) * up",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Fused SwiGLU gated linear unit computing silu(gate) * up in one memory pass.",
+    "ko": "단일 메모리 패스로 silu(gate) * up을 계산하는 융합 SwiGLU 게이트 선형 유닛입니다."
+  },
+  "why": {
+    "en": "Modern LLM FFNs (Llama, Qwen, Mistral) rely on SwiGLU. Fusing SiLU and elementwise multiplication eliminates one intermediate tensor allocation and cuts memory bandwidth traffic in half.",
+    "ko": "최신 LLM FFN(Llama, Qwen, Mistral)은 SwiGLU를 사용합니다. SiLU와 요소별 곱셈을 융합해 중간 텐서 할당을 없애고 메모리 대역폭을 절반으로 줄입니다."
+  },
+  "signature": "pub fn swiglu(ctx: &ComputeContext, gate: &DenseTensor, up: &DenseTensor) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "gate",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Gate projection tensor.",
+      "desc_ko": "게이트 투영 텐서입니다."
+    },
+    {
+      "name": "up",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Up projection tensor (same shape as gate).",
+      "desc_ko": "gate와 동일한 형상의 업 투영 텐서입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Fused SwiGLU output tensor with the same shape and dtype as gate.",
+    "desc_ko": "gate와 동일한 형상 및 DType을 가진 융합 SwiGLU 출력 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::Schema(OpSchemaError)",
+      "when_en": "Shape or dtype mismatch rejected by core::binary (0x0002).",
+      "when_ko": "core::binary (0x0002) 검증에서 형상 또는 DType 불일치 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward pass is provided by swiglu_bwd(). Dispatches to NativeCpu, NativeCuda, or HostBridged fallback.",
+    "ko": "역전파는 swiglu_bwd()가 제공합니다. NativeCpu, NativeCuda, HostBridged 폴백으로 디스패치됩니다."
+  },
+  "formula": "\\operatorname{SwiGLU}(g, u) = \\operatorname{SiLU}(g) \\odot u = \\frac{g}{1 + e^{-g}} \\odot u",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = swiglu(&ctx, &gate, &up)?;",
+    "py": "y = synop.compute.swiglu(gate, up)",
+    "ts": "const y = swiglu(gate, up);",
+    "cpp": "auto y = synop::compute::swiglu(gate, up);",
+    "c99": "synop_compute_swiglu(gate, up, &out)",
+    "cs": "var y = Compute.Swiglu(gate, up);",
+    "java": "var y = Compute.swiglu(gate, up);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, swiglu};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet g = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[0.5; 8])?;\nlet u = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[1.0; 8])?;\nlet y = swiglu(&ctx, &g, &u)?;",
+    "py": "import synop\nimport synop.compute as C\n\ng = synop.Tensor.from_list([0.5] * 8, [2, 4])\nu = synop.Tensor.from_list([1.0] * 8, [2, 4])\ny = C.swiglu(g, u)"
+  },
+  "related": [
+    "geglu",
+    "activation",
+    "mul",
+    "rmsnorm"
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "slug": "batchnorm2d",
+  "category": "tensor-compute",
+  "order": 17,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "batchnorm2d",
+  "kind": "function",
+  "module": "synop_compute::universal_ops",
+  "safety": "pure-functional (no in-place state mutation)",
+  "pytorch_equiv": "torch.nn.functional.batch_norm",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Pure-functional 2D Batch Normalization returning updated running statistics instead of mutating buffers in place.",
+    "ko": "버퍼를 제자리 수정하지 않고 갱신된 러닝 통계를 반환하는 순수 함수형 2D 배치 정규화입니다."
+  },
+  "why": {
+    "en": "In-place mutation of running_mean/running_var complicates graph tracing and autograd safety. Returning (y, save_mean, save_rstd, new_running_mean, new_running_var) keeps execution referentially transparent.",
+    "ko": "running_mean/running_var의 제자리 수정은 그래프 추적과 자동미분 안전성을 해칩니다. (y, save_mean, save_rstd, new_running_mean, new_running_var)를 반환해 참조 투명성을 유지합니다."
+  },
+  "signature": "pub fn batchnorm2d(ctx: &ComputeContext, x: &DenseTensor, gamma: &DenseTensor, beta: &DenseTensor, running_mean: &DenseTensor, running_var: &DenseTensor, is_train: bool, momentum: f32, eps: f32) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor)>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "4D NCHW input [N, C, H, W].",
+      "desc_ko": "4D NCHW 입력 [N, C, H, W]입니다."
+    },
+    {
+      "name": "gamma / beta",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Affine scale and bias [C].",
+      "desc_ko": "아핀 스케일 및 편향 [C]입니다."
+    },
+    {
+      "name": "running_mean / running_var",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Current running mean and variance [C] (never mutated in place).",
+      "desc_ko": "현재 러닝 평균 및 분산 [C]입니다(제자리 수정되지 않습니다)."
+    },
+    {
+      "name": "is_train",
+      "type": "bool",
+      "default": "required",
+      "desc_en": "true computes batch stats and updates running stats; false uses running stats.",
+      "desc_ko": "true면 배치 통계를 계산하고 러닝 통계를 갱신하며 false면 러닝 통계를 사용합니다."
+    },
+    {
+      "name": "momentum",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "EMA factor for new running statistics.",
+      "desc_ko": "새 러닝 통계의 지수 이동 평균 계수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-5",
+      "desc_en": "Numerical stability epsilon.",
+      "desc_ko": "수치 안정성 엡실론입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor)>",
+    "desc_en": "Tuple (y, save_mean, save_rstd, new_running_mean, new_running_var).",
+    "desc_ko": "(y, save_mean, save_rstd, new_running_mean, new_running_var) 5원소 튜플입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Input rank != 4 or channel count mismatch.",
+      "when_ko": "입력 랭크가 4가 아니거나 채널 수가 일치하지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward pass is provided by batchnorm2d_bwd().",
+    "ko": "역전파는 batchnorm2d_bwd()가 제공합니다."
+  },
+  "formula": "\\hat{x} = \\frac{x - \\mu_B}{\\sqrt{\\sigma_B^2 + \\varepsilon}}, \\quad y = \\gamma \\hat{x} + \\beta",
+  "diagram": "",
+  "calls": {
+    "rs": "let (y, sm, sr, rm, rv) = batchnorm2d(&ctx, &x, &g, &b, &rm, &rv, true, 0.1, 1e-5)?;",
+    "py": "out = synop.compute.batchnorm2d(x, g, b, rm, rv, True, 0.1, 1e-5)",
+    "ts": "const out = batchnorm2d(x, g, b, rm, rv, { isTrain: true, momentum: 0.1, eps: 1e-5 });",
+    "cpp": "auto out = synop::compute::batchnorm2d(x, g, b, rm, rv, true, 0.1f, 1e-5f);",
+    "c99": "synop_compute_batchnorm2d(x, g, b, rm, rv, true, 0.1f, 1e-5f, &y, &sm, &sr, &nrm, &nrv)",
+    "cs": "var out = Compute.BatchNorm2d(x, g, b, rm, rv, true, 0.1f, 1e-5f);",
+    "java": "var out = Compute.batchnorm2d(x, g, b, rm, rv, true, 0.1f, 1e-5f);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, batchnorm2d};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::zeros_f32(&ctx, &[2, 3, 4, 4])?;\nlet g = DenseTensor::from_f32_slice(&ctx, &[3], &[1.0; 3])?;\nlet b = DenseTensor::zeros_f32(&ctx, &[3])?;\nlet rm = DenseTensor::zeros_f32(&ctx, &[3])?;\nlet rv = DenseTensor::from_f32_slice(&ctx, &[3], &[1.0; 3])?;\nlet (y, _sm, _sr, _nrm, _nrv) = batchnorm2d(&ctx, &x, &g, &b, &rm, &rv, true, 0.1, 1e-5)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([0.1] * 96, [2, 3, 4, 4])\ng = synop.Tensor.from_list([1.0] * 3, [3])\nb = synop.Tensor.from_list([0.0] * 3, [3])\nrm = synop.Tensor.from_list([0.0] * 3, [3])\nrv = synop.Tensor.from_list([1.0] * 3, [3])\ny, sm, sr, nrm, nrv = C.batchnorm2d(x, g, b, rm, rv, True, 0.1, 1e-5)"
+  },
+  "related": [
+    "groupnorm",
+    "layernorm",
+    "conv2d"
+  ]
+}

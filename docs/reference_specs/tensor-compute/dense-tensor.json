@@ -1,0 +1,91 @@
+{
+  "slug": "dense-tensor",
+  "category": "tensor-compute",
+  "order": 4,
+  "group_en": "1. Core Context, Allocator & DenseTensor",
+  "group_ko": "1. 코어 컨텍스트 · 할당기 · DenseTensor",
+  "name": "DenseTensor",
+  "kind": "struct",
+  "module": "synop_compute::tensor",
+  "safety": "Arc<PooledBuffer> + TensorMetaSpec + StrictFinite",
+  "pytorch_equiv": "torch.Tensor (L1 storage)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Device-agnostic N-D dense or block-quantized tensor (up to rank 8) backed by PooledBuffer, TensorMetaSpec, contiguous/view strides, and optional split quantization scales.",
+    "ko": "PooledBuffer, TensorMetaSpec, 스트라이드(최대 8차원), 선택적 분리 양자화 스케일 버퍼를 보관하는 디바이스 독립적 밀집/블록 양자화 텐서입니다."
+  },
+  "why": {
+    "en": "DenseTensor is the single currency across all L1 compute kernels, avoiding per-op allocations and supporting all 33 ScalarDTypes plus 26 block-quantized formats (NVFP4, MXFP4/6/8, NF4, HQQ, AWQ, GPTQ, BitNet158, GGUF K-quants) inside one layout.",
+    "ko": "DenseTensor는 모든 L1 연산 커널의 공통 데이터 단위입니다. 단일 레이아웃에서 33종 ScalarDType과 26종 블록 양자화 포맷(NVFP4, MXFP4/6/8, NF4, HQQ, AWQ, GPTQ, BitNet158, GGUF K-양자화)을 모두 표현합니다."
+  },
+  "signature": "pub struct DenseTensor { /* meta: TensorMetaSpec, strides: [i64; 8], numel, dtype, format, byte_len, storage: Arc<PooledBuffer>, quant_scales, quant_scale_count, quant_tensor_scale */ }",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Owning context used to allocate the backing PooledBuffer.",
+      "desc_ko": "백킹 PooledBuffer를 할당하는 컨텍스트입니다."
+    },
+    {
+      "name": "dims",
+      "type": "&[i64]",
+      "default": "required",
+      "desc_en": "Shape dimensions (up to 8D).",
+      "desc_ko": "텐서 형상 차원입니다(최대 8차원)."
+    },
+    {
+      "name": "dtype / format",
+      "type": "ScalarDType / StorageFormat",
+      "default": "required",
+      "desc_en": "Scalar element type for allocate() or full StorageFormat for allocate_format().",
+      "desc_ko": "allocate()에는 ScalarDType, allocate_format()에는 전체 StorageFormat을 전달합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Cloneable handle sharing its Arc<PooledBuffer>; reshape() creates a zero-copy metadata view.",
+    "desc_ko": "Arc<PooledBuffer>를 공유하는 복제 가능 핸들이며 reshape()는 무복사 메타데이터 뷰를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::Schema(OpSchemaError)",
+      "when_en": "Invalid rank (> 8), negative dims, or metadata mismatch.",
+      "when_ko": "랭크 8 초과, 음수 차원 또는 메타데이터 불일치 시 반환됩니다."
+    },
+    {
+      "code": "ComputeError::Hal(HalError)",
+      "when_en": "Allocator failure or cross-device transfer error in to_device().",
+      "when_ko": "할당 실패 또는 to_device()의 디바이스 간 복사 실패 시 반환됩니다."
+    },
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "from_f32_slice_finite() or assert_finite() encounters NaN or ±Inf.",
+      "when_ko": "from_f32_slice_finite() 또는 assert_finite()가 NaN 또는 ±Inf를 감지할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Provides typed constructors (allocate, allocate_format, from_slice, from_f32_slice, from_f32_slice_finite, from_bf16_slice, from_u32_slice, from_raw_bytes_with_scales, zeros, full), dtype/quant conversions (cast, quantize, quantize_fp4_e2m1_x2, quantize_custom, dequantize), and host accessors (as_host_f32, as_host_bytes, to_vec, to_f32_vec, to_f32_lossy_vec).",
+    "ko": "타입별 생성자(allocate, allocate_format, from_slice, from_f32_slice, from_f32_slice_finite, from_bf16_slice, from_u32_slice, from_raw_bytes_with_scales, zeros, full), DType/양자화 변환(cast, quantize, quantize_fp4_e2m1_x2, quantize_custom, dequantize), 호스트 접근자(as_host_f32, as_host_bytes, to_vec, to_f32_vec, to_f32_lossy_vec)를 제공합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let t = DenseTensor::from_f32_slice_finite(&ctx, &[2, 3], &data)?;",
+    "py": "t = synop.Tensor.from_list(data, [2, 3])",
+    "ts": "const t = Tensor.fromFloat32Array(data, [2, 3]);",
+    "cpp": "auto t = synop::Tensor::from_f32(data, {2, 3});",
+    "cs": "var t = Tensor.FromF32(data, new long[] { 2, 3 });",
+    "java": "var t = Tensor.fromF32(data, new long[] { 2, 3 });"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor};\nuse synop_dtype::ScalarDType;\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::from_f32_slice_finite(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0])?;\nlet y = x.reshape(&[4])?;\nlet bf16 = y.cast(&ctx, ScalarDType::BF16)?;\nassert_eq!(bf16.dtype(), ScalarDType::BF16);",
+    "py": "import synop\n\nt = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2])\nprint(t.shape, t.dtype)"
+  },
+  "related": [
+    "compute-context",
+    "caching-allocator",
+    "pooled-buffer",
+    "promote-dtypes"
+  ]
+}

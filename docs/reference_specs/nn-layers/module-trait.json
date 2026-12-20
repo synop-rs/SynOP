@@ -1,0 +1,80 @@
+{
+  "slug": "module-trait",
+  "order": 9,
+  "group_en": "1. Core Layers & Embeddings",
+  "group_ko": "1. 코어 레이어 및 임베딩",
+  "name": "Module / UnaryModule / PortModule / Sequential",
+  "kind": "trait",
+  "module": "synop_nn::module",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.Module / Sequential",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Zero-associated-type, 100% dyn-compatible module traits (`Module`, `UnaryModule`, `PortModule`) enabling `Sequential`, `ResidualBlock`, `TensorPacket` multi-port routing, and live `ParamOverlay` LoRA/quantization injection.",
+    "ko": "연관 타입이 없어 100% dyn-호환되는 모듈 트레이트 계층(`Module`, `UnaryModule`, `PortModule`)으로, `Sequential`·`ResidualBlock`·`TensorPacket` 멀티포트 라우팅 및 실시간 `ParamOverlay` 주입을 제공합니다."
+  },
+  "why": {
+    "en": "Avoiding associated types prevents Rust `E0191` object-safety errors so heterogeneous layers (`Vec<Box<dyn UnaryModule>>`) compose cleanly without downcasting. `forward_infer_with_overlay` lets adapters or quantized weights intercept parameters without mutating frozen base weights.",
+    "ko": "연관 타입을 배제해 `E0191` 객체 안전성 오류 없이 이기종 레이어(`Vec<Box<dyn UnaryModule>>`)를 다운캐스팅 없이 조합합니다. 또한 `forward_infer_with_overlay`를 통해 원본 동결 가중치를 수정하지 않고 LoRA나 어댑터를 적용할 수 있습니다."
+  },
+  "signature": "pub trait Module: Send + Sync { fn param_refs(&self) -> Vec<&DenseTensor>; fn param_muts(&mut self) -> Vec<&mut DenseTensor>; fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)>; }",
+  "params": [
+    {
+      "name": "prefix",
+      "type": "&str",
+      "default": "\"\"",
+      "desc_en": "Hierarchical parameter path prefix (joined via `join_param_path`).",
+      "desc_ko": "계층적 파라미터 경로 접두사(`join_param_path`로 결합)입니다."
+    },
+    {
+      "name": "overlay",
+      "type": "&dyn ParamOverlay",
+      "default": "&NoopParamOverlay",
+      "desc_en": "Optional read-only LoRA / adapter / quantized weight resolver.",
+      "desc_ko": "LoRA/어댑터/양자화 가중치를 제공하는 읽기 전용 오버레이입니다."
+    }
+  ],
+  "returns": {
+    "type": "Vec<&DenseTensor> / ComputeResult<DenseTensor>",
+    "desc_en": "`named_parameters` returns deterministic `(path, &tensor)` pairs; `UnaryModule::forward_infer` returns the output tensor.",
+    "desc_ko": "`named_parameters`는 결정론적 `(경로, &텐서)` 목록을 반환하고 `forward_infer`는 출력 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Required `TensorPacket` port is missing in `PortModule::forward_ports`.",
+      "when_ko": "`PortModule::forward_ports` 실행 시 필수 `TensorPacket` 포트가 누락되었을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`ExecMode` distinguishes `Train` vs `Eval`. `Sequential::push` chains any `UnaryModule + 'static`. `UnaryPortAdapter` lifts any `UnaryModule` into a `PortModule` communicating over named ports (`TensorPacket`).",
+    "ko": "`ExecMode`로 `Train`/`Eval`을 구분합니다. `Sequential::push`는 임의의 `UnaryModule`을 연결하며, `UnaryPortAdapter`는 `UnaryModule`을 명명된 포트(`TensorPacket`) 기반 `PortModule`로 승격시킵니다."
+  },
+  "calls": {
+    "rs": "Sequential::new(vec![]).push(Linear::new(&ctx, 16, 32, &mut rng)?).push(RmsNorm::new(&ctx, 32, 1e-5)?)",
+    "py": "synop.nn.join_param_path(\"layers.0\", \"weight\")",
+    "ts": "joinParamPath(\"layers.0\", \"weight\")",
+    "cpp": "synop::nn::Sequential::create()->push(*synop::nn::UnaryModule::rmsnorm(32))"
+  },
+  "examples": {
+    "rs": "use synop_nn::{Linear, RmsNorm, Sequential, SplitMix64, UnaryModule};\nlet mut rng = SplitMix64::new(42);\nlet net = Sequential::new(vec![])\n    .push(Linear::new(&ctx, 64, 64, &mut rng)?)\n    .push(RmsNorm::new(&ctx, 64, 1e-5)?);\nlet y = net.forward_infer(&ctx, &x)?;",
+    "py": "import synop\npath = synop.nn.join_param_path(\"model.layers.0\", \"norm1.weight\")\n# \"model.layers.0.norm1.weight\"",
+    "ts": "import { joinParamPath } from \"synop\";\nconst path = joinParamPath(\"model.layers.0\", \"norm1.weight\");",
+    "cpp": "#include \"synop/nn.hpp\"\nauto seq = synop::nn::Sequential::create();\nseq->push(*synop::nn::UnaryModule::linear(64, 64));\nseq->push(*synop::nn::UnaryModule::rmsnorm(64));"
+  },
+  "compare": {
+    "bad_title_en": "Associated-type trait blocks heterogeneous layer containers",
+    "bad_title_ko": "연관 타입 트레이트는 이기종 레이어 컨테이너 구성을 막음",
+    "good_title_en": "Dyn-compatible Module + UnaryModule + PortModule SPI",
+    "good_title_ko": "dyn-호환 Module + UnaryModule + PortModule SPI",
+    "bad_code": "trait Layer { type Input; type Output; } // E0191: cannot make dyn Layer",
+    "good_code": "let layers: Vec<Box<dyn UnaryModule>> = vec![Box::new(norm), Box::new(lin)];"
+  },
+  "related": [
+    "linear",
+    "dropout",
+    "transformer-block",
+    "dit-block"
+  ],
+  "category": "nn-layers"
+}

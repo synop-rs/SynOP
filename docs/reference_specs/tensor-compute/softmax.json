@@ -1,0 +1,83 @@
+{
+  "slug": "softmax",
+  "category": "tensor-compute",
+  "order": 18,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "softmax",
+  "kind": "function",
+  "module": "synop_compute::ops",
+  "safety": "max-shift stable + core::softmax (0x0106)",
+  "pytorch_equiv": "torch.softmax(x, dim=-1)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Numerically stable Softmax over the last dimension using per-row max subtraction and all-(-Inf) row guarding.",
+    "ko": "행별 최댓값 차감과 전체 -Inf 행 방어 로직을 적용해 마지막 차원에 대해 수치적으로 안정적인 Softmax를 계산합니다."
+  },
+  "why": {
+    "en": "Naive exp(x) overflows to +Inf for logits > 88.7 in F32 and turns all-masked attention rows into NaN (-Inf - (-Inf)). cpu_softmax_f32 and CUDA softmax subtract row_max and emit 0.0 when max_v == NEG_INFINITY or sum is non-finite.",
+    "ko": "단순 exp(x)는 F32에서 로짓이 88.7을 넘으면 +Inf로 오버플로하며, 전체가 마스킹된 어텐션 행은 -Inf - (-Inf) = NaN이 됩니다. cpu_softmax_f32와 CUDA 커널은 행 최댓값을 차감하고 max_v == NEG_INFINITY이거나 합이 비유한이면 0.0으로 안전하게 채웁니다."
+  },
+  "signature": "pub fn softmax(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input logits tensor normalized along axis = -1.",
+      "desc_ko": "axis = -1을 따라 정규화되는 입력 로짓 텐서입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Probability tensor matching x's shape and dtype.",
+    "desc_ko": "입력 x와 동일한 형상 및 DType의 확률 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::Schema(OpSchemaError)",
+      "when_en": "Invalid tensor metadata rejected by core::softmax (0x0106).",
+      "when_ko": "core::softmax (0x0106) 검증에서 메타데이터가 유효하지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Implemented in kernels/cpu.rs::cpu_softmax_f32 and kernels/cuda.rs::cuda_softmax_f32. For compile-time mask-safe typestated tensors, use softmax_mask_safe(); C99 exposes both synop_tensor_softmax and synop_tensor_softmax_mask_safe.",
+    "ko": "kernels/cpu.rs::cpu_softmax_f32와 kernels/cuda.rs::cuda_softmax_f32에 구현되어 있습니다. 컴파일 타임 마스크 안전 타입스테이트 텐서에는 softmax_mask_safe()를 사용하며, C99는 synop_tensor_softmax와 synop_tensor_softmax_mask_safe를 모두 제공합니다."
+  },
+  "formula": "\\operatorname{softmax}(x)_i = \\frac{e^{x_i - m}}{\\sum_{j} e^{x_j - m}}, \\quad m = \\max_j x_j",
+  "diagram": "",
+  "calls": {
+    "rs": "let p = softmax(&ctx, &logits)?;",
+    "py": "p = synop.compute.softmax(logits)",
+    "ts": "const p = softmax(logits);",
+    "cpp": "auto p = logits.softmax();",
+    "c99": "synop_tensor_softmax(logits, &out)",
+    "cs": "var p = logits.Softmax();",
+    "java": "var p = logits.softmax();"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, softmax};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet logits = DenseTensor::from_f32_slice(&ctx, &[1, 3], &[100.0, 101.0, 102.0])?;\nlet probs = softmax(&ctx, &logits)?;",
+    "py": "import synop\nimport synop.compute as C\n\nlogits = synop.Tensor.from_list([100.0, 101.0, 102.0], [1, 3])\nprobs = C.softmax(logits)",
+    "ts": "import { Tensor, softmax } from \"synop\";\n\nconst probs = softmax(Tensor.fromFloat32Array([100, 101, 102], [1, 3]));"
+  },
+  "related": [
+    "log-softmax",
+    "sdpa",
+    "where-tril-triu"
+  ],
+  "compare": {
+    "bad_title_en": "Naive exp(x) / sum(exp(x)) overflows F32 at x > 88.7",
+    "bad_title_ko": "단순 exp(x) / sum(exp(x))는 x > 88.7에서 F32 오버플로",
+    "good_title_en": "Max-shifted softmax with -Inf row guard",
+    "good_title_ko": "최댓값 차감 + 전체 -Inf 행 방어 Softmax",
+    "bad_code": "// Overflows to inf/inf = NaN for logits = [100.0, 101.0, 102.0]\nlet exps: Vec<f32> = row.iter().map(|v| v.exp()).collect();\nlet s: f32 = exps.iter().sum();\nlet probs: Vec<f32> = exps.iter().map(|e| e / s).collect();",
+    "good_code": "// Matches cpu_softmax_f32: shift by row max, guard -Inf rows\nlet m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);\nif m == f32::NEG_INFINITY { out.fill(0.0); }\nlet exps: Vec<f32> = row.iter().map(|v| (v - m).exp()).collect();\nlet inv = 1.0f32 / exps.iter().sum::<f32>();\nfor (d, e) in out.iter_mut().zip(exps) { *d = e * inv; }"
+  }
+}

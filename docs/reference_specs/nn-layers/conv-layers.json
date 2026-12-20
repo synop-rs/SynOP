@@ -1,0 +1,94 @@
+{
+  "slug": "conv-layers",
+  "order": 7,
+  "group_en": "1. Core Layers & Embeddings",
+  "group_ko": "1. 코어 레이어 및 임베딩",
+  "name": "Conv1d / Conv2d / Conv3d / ConvTranspose2d",
+  "kind": "struct",
+  "module": "synop_nn::vision_norm / specialized",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.Conv{1,2,3}d / ConvTranspose2d",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Spatial and temporal convolution layers supporting stride, padding, dilation, grouped/depthwise convolution, and transposed 2D upsampling.",
+    "ko": "스트라이드, 패딩, 딜레이션, 그룹/깊이별 합성곱 및 전치 2D 업샘플링을 지원하는 시공간 합성곱 레이어 모음입니다."
+  },
+  "why": {
+    "en": "Provides native Rust convolution building blocks for audio (`Conv1d`), vision/CNN/UNet (`Conv2d`, `ConvTranspose2d`), and video/volumetric (`Conv3d`) backbones with zero external dependencies and full `ParamOverlay` support.",
+    "ko": "오디오(`Conv1d`), 비전/CNN/UNet(`Conv2d`, `ConvTranspose2d`), 비디오/3D 볼륨(`Conv3d`) 백본을 외부 의존성 없이 순수 Rust로 구현하며 `ParamOverlay` 오버레이를 완벽히 지원합니다."
+  },
+  "signature": "pub struct Conv2d { /* weight, bias, stride, padding, dilation, groups */ }",
+  "params": [
+    {
+      "name": "in_channels / out_channels",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Input and output channel counts (both divisible by `groups`).",
+      "desc_ko": "입출력 채널 수입니다(모두 `groups`로 나누어떨어져야 합니다)."
+    },
+    {
+      "name": "kernel_size",
+      "type": "usize / [usize; 2] / [usize; 3]",
+      "default": "required",
+      "desc_en": "Kernel size along spatial/temporal axes.",
+      "desc_ko": "커널 크기입니다."
+    },
+    {
+      "name": "stride / padding / dilation",
+      "type": "scalar or tuple",
+      "default": "1 / 0 / 1",
+      "desc_en": "Convolution step, zero-padding, and dilation rate.",
+      "desc_ko": "스트라이드, 패딩, 딜레이션 설정입니다."
+    },
+    {
+      "name": "groups",
+      "type": "usize",
+      "default": "1",
+      "desc_en": "Number of blocked channel connections (`groups == in_channels` for depthwise).",
+      "desc_ko": "채널 그룹 수입니다(`groups == in_channels`이면 Depthwise 합성곱)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Conv*> / DenseTensor",
+    "desc_en": "Convolved activation tensor `[N, C_out, ...]`.",
+    "desc_ko": "합성곱이 적용된 `[N, C_out, ...]` 출력 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Rank mismatch or `in_channels % groups != 0`.",
+      "when_ko": "입력 랭크 불일치 또는 `in_channels % groups != 0`일 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`Conv1d` and `Conv2d` live in `vision_norm.rs` alongside pooling (`MaxPool2d`, `AvgPool2d`, `AdaptiveAvgPool2d`). `Conv3d`, `ConvTranspose2d`, `DeformConv2d`, and `SubmanifoldSparseConv3d` live in `specialized.rs`.",
+    "ko": "`Conv1d`와 `Conv2d`는 풀링 레이어(`MaxPool2d`, `AvgPool2d`, `AdaptiveAvgPool2d`)와 함께 `vision_norm.rs`에, `Conv3d`·`ConvTranspose2d`·`DeformConv2d`·`SubmanifoldSparseConv3d`는 `specialized.rs`에 구현되어 있습니다."
+  },
+  "calls": {
+    "rs": "Conv2d::new(&ctx, 3, 64, [3, 3], [1, 1], [1, 1], [1, 1], 1, true, &mut rng)?",
+    "py": "synop.nn.Conv2d(3, 64, [3, 3], stride=[1, 1], padding=[1, 1]).forward(x)",
+    "ts": "new Conv2d(3, 64, [3, 3], { stride: [1, 1], padding: [1, 1] }).forward(x)",
+    "cpp": "synop::nn::UnaryModule::conv2d(3, 64, 3, 3, 1, 1, 1, 1)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{Conv1d, Conv2d, SplitMix64, UnaryModule};\nlet mut rng = SplitMix64::new(42);\nlet c2 = Conv2d::new(&ctx, 3, 64, [3, 3], [1, 1], [1, 1], [1, 1], 1, true, &mut rng)?;\nlet y = c2.forward_infer(&ctx, &x)?;",
+    "py": "import synop\nconv = synop.nn.Conv2d(3, 64, [3, 3], padding=[1, 1])\ny = conv.forward(x)",
+    "ts": "import { Conv2d } from \"synop\";\nconst conv = new Conv2d(3, 64, [3, 3], { padding: [1, 1] });\nconst y = conv.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto conv = synop::nn::UnaryModule::conv2d(3, 64, 3, 3, 1, 1, 1, 1);\nauto y = conv->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Ignoring groups for depthwise-separable convolutions",
+    "bad_title_ko": "깊이별 합성곱에서 groups 파라미터를 누락",
+    "good_title_en": "Explicit groups / dilation / stride validated at construction",
+    "good_title_ko": "생성 시 groups / dilation / stride를 명시적으로 검증",
+    "bad_code": "// Dense 3x3 conv wastes parameters vs depthwise",
+    "good_code": "let dw = Conv2d::new(&ctx, 64, 64, [3, 3], [1, 1], [1, 1], [1, 1], 64, false, &mut rng)?;"
+  },
+  "related": [
+    "batch-norm",
+    "group-norm",
+    "dropout",
+    "module-trait"
+  ],
+  "category": "nn-layers"
+}

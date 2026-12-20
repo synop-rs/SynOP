@@ -1,0 +1,90 @@
+{
+  "slug": "camera-intrinsics",
+  "category": "domains-multimodal",
+  "order": 1,
+  "group_en": "3. 3D Neural Rendering & Geometry (synop-3d)",
+  "group_ko": "3. 3D 뉴럴 렌더링 및 기하 (synop-3d)",
+  "name": "CameraIntrinsics",
+  "kind": "struct",
+  "module": "synop_3d::ops",
+  "safety": "#![forbid(unsafe_code)] · Copy POD struct",
+  "pytorch_equiv": "gsplat / nerfstudio camera intrinsics",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Pinhole camera model storing image dimensions (`width`, `height`), focal lengths (`fx`, `fy`), principal point (`cx`, `cy`), and world-to-camera rigid transform (`view_r: [f32; 9]`, `view_t: [f32; 3]`).",
+    "ko": "이미지 해상도(`width`, `height`), 초점 거리(`fx`, `fy`), 주점(`cx`, `cy`), 월드-카메라 강체 변환(`view_r: [f32; 9]`, `view_t: [f32; 3]`)을 담는 핀홀 카메라 모델입니다."
+  },
+  "why": {
+    "en": "3D Gaussian Splatting EWA projection and NeRF camera ray generation share the exact same pinhole intrinsics and extrinsic pose. Keeping `CameraIntrinsics` as a flat `Copy` struct guarantees zero-allocation crossing between Rust, Python, and C99 FFI (`SynopCameraIntrinsics`).",
+    "ko": "3D Gaussian Splatting EWA 투영과 NeRF 광선 생성은 동일한 핀홀 내부·외부 파라미터를 공유합니다. `CameraIntrinsics`를 평탄한 `Copy` 구조체로 유지해 Rust, Python, C99 FFI(`SynopCameraIntrinsics`) 간 무할당 전달을 보장합니다."
+  },
+  "signature": "pub struct CameraIntrinsics { pub width: usize, pub height: usize, pub fx: f32, pub fy: f32, pub cx: f32, pub cy: f32, pub view_r: [f32; 9], pub view_t: [f32; 3] }",
+  "params": [
+    {
+      "name": "width, height",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Rendered viewport resolution in pixels.",
+      "desc_ko": "렌더링 뷰포트 해상도(픽셀 단위)입니다."
+    },
+    {
+      "name": "fx, fy",
+      "type": "f32",
+      "default": "focal (identity)",
+      "desc_en": "Horizontal and vertical focal lengths in pixel units.",
+      "desc_ko": "픽셀 단위의 수평·수직 초점 거리입니다."
+    },
+    {
+      "name": "cx, cy",
+      "type": "f32",
+      "default": "width*0.5, height*0.5",
+      "desc_en": "Optical principal point coordinates in pixel space.",
+      "desc_ko": "픽셀 공간의 광학 주점 좌표입니다."
+    },
+    {
+      "name": "view_r, view_t",
+      "type": "[f32; 9], [f32; 3]",
+      "default": "I_3, [0, 0, 0]",
+      "desc_en": "Row-major 3x3 rotation matrix and translation vector transforming world points into camera frame: `p_c = R p_w + t`.",
+      "desc_ko": "월드 좌표를 카메라 좌표로 변환(`p_c = R p_w + t`)하는 행 우선 3x3 회전 행렬과 평행 이동 벡터입니다."
+    }
+  ],
+  "returns": {
+    "type": "CameraIntrinsics",
+    "desc_en": "`CameraIntrinsics::identity(width, height, focal)` returns a centered identity-pose pinhole camera.",
+    "desc_ko": "`CameraIntrinsics::identity(width, height, focal)`는 주점이 중앙에 놓인 단위 포즈 핀홀 카메라를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "Infallible (pure POD)",
+      "when_en": "Constructed without fallible allocations; downstream `try_gaussian_3d_project_splats` checks for non-finite depths resulting from extreme poses.",
+      "when_ko": "할당이나 실패 경로 없이 생성되며, 극단 포즈로 인한 비유한 깊이는 `try_gaussian_3d_project_splats`에서 검증됩니다."
+    }
+  ],
+  "internals": {
+    "en": "World-to-camera projection maps `p_w -> (tx, ty, tz) = view_r * p_w + view_t` and projects to screen pixels `(fx * tx / tz + cx, fy * ty / tz + cy)`. The same `view_r` forms the `W` factor in EWA covariance projection `J W Sigma_3D W^T J^T`.",
+    "ko": "월드-카메라 투영은 `p_w -> (tx, ty, tz) = view_r * p_w + view_t` 후 화면 좌표 `(fx * tx / tz + cx, fy * ty / tz + cy)`로 사상합니다. 동일한 `view_r`이 EWA 공분산 투영식 `J W Sigma_3D W^T J^T`의 `W` 행렬로 사용됩니다."
+  },
+  "calls": {
+    "rs": "let cam = CameraIntrinsics::identity(256, 256, 256.0);",
+    "py": "cam = synop.three_d.CameraIntrinsics.identity(256, 256, 256.0)",
+    "c99": "synop_3d_camera_intrinsics_identity(256, 256, 256.0f, &cam)"
+  },
+  "examples": {
+    "rs": "use synop_3d::CameraIntrinsics;\n\nlet mut cam = CameraIntrinsics::identity(64, 64, 50.0);\ncam.view_t = [0.0, 0.0, 1.0]; // shift camera view along +Z\nassert_eq!(cam.cx, 32.0);\nassert_eq!(cam.cy, 32.0);",
+    "py": "import synop\n\ncam = synop.three_d.CameraIntrinsics.identity(64, 64, 50.0)"
+  },
+  "compare": {
+    "bad_title_en": "Passing loose 14-element float arrays mixes rotation order",
+    "bad_title_ko": "비정형 실수 배열 전달은 회전 행렬 행/열 순서를 혼동시킵니다",
+    "good_title_en": "Typed CameraIntrinsics struct shared across 3DGS & NeRF",
+    "good_title_ko": "3DGS와 NeRF가 공유하는 명시적 CameraIntrinsics 구조체",
+    "bad_code": "// Easy to swap fx/fy, cx/cy, or transpose row-major view_r\nproject(pts, w, h, f, cx, cy, r_buf, t_buf);",
+    "good_code": "let cam = CameraIntrinsics::identity(w, h, focal);\nlet proj = gaussian_3d_project_splats(&means, &scales, &quats, &sh, &op, &cam);"
+  },
+  "related": [
+    "gaussian-3d-project-splats",
+    "gaussian-splat-3d-scene",
+    "gaussian-splat-rasterize"
+  ]
+}

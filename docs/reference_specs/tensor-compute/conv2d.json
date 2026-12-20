@@ -1,0 +1,117 @@
+{
+  "slug": "conv2d",
+  "category": "tensor-compute",
+  "order": 24,
+  "group_en": "3. GEMM, Attention, RoPE & Convolutions",
+  "group_ko": "3. GEMM · 어텐션 · RoPE · 합성곱",
+  "name": "conv2d",
+  "kind": "function",
+  "module": "synop_compute::universal_ops",
+  "safety": "NCHW layout + stride/padding/dilation/groups",
+  "pytorch_equiv": "torch.nn.functional.conv2d",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "2D grouped/dilated convolution on NCHW tensors with optional bias.",
+    "ko": "선택적 편향을 지원하는 NCHW 텐서용 2D 그룹/팽창 합성곱 연산입니다."
+  },
+  "why": {
+    "en": "Core spatial feature extractor for CNNs, ConvNeXt, ResNet, diffusion U-Nets, and patch embeddings.",
+    "ko": "CNN, ConvNeXt, ResNet, 디퓨전 U-Net, 패치 임베딩의 핵심 공간 특징 추출 연산입니다."
+  },
+  "signature": "pub fn conv2d(ctx: &ComputeContext, x: &DenseTensor, w: &DenseTensor, bias: Option<&DenseTensor>, stride: [usize; 2], padding: [usize; 2], dilation: [usize; 2], groups: usize) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor [N, C_in, H_in, W_in].",
+      "desc_ko": "입력 텐서 [N, C_in, H_in, W_in]입니다."
+    },
+    {
+      "name": "w",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Weight tensor [C_out, C_in / groups, K_h, K_w].",
+      "desc_ko": "가중치 텐서 [C_out, C_in / groups, K_h, K_w]입니다."
+    },
+    {
+      "name": "bias",
+      "type": "Option<&DenseTensor>",
+      "default": "None",
+      "desc_en": "Optional bias tensor [C_out].",
+      "desc_ko": "선택적 편향 텐서 [C_out]입니다."
+    },
+    {
+      "name": "stride",
+      "type": "[usize; 2]",
+      "default": "[1, 1]",
+      "desc_en": "Spatial stride [s_h, s_w].",
+      "desc_ko": "공간 스트라이드 [s_h, s_w]입니다."
+    },
+    {
+      "name": "padding",
+      "type": "[usize; 2]",
+      "default": "[0, 0]",
+      "desc_en": "Zero-padding [p_h, p_w].",
+      "desc_ko": "제로 패딩 [p_h, p_w]입니다."
+    },
+    {
+      "name": "dilation",
+      "type": "[usize; 2]",
+      "default": "[1, 1]",
+      "desc_en": "Kernel dilation [d_h, d_w].",
+      "desc_ko": "커널 팽창 [d_h, d_w]입니다."
+    },
+    {
+      "name": "groups",
+      "type": "usize",
+      "default": "1",
+      "desc_en": "Grouped convolution count (groups = C_in for depthwise).",
+      "desc_ko": "그룹 합성곱 수입니다(depthwise는 C_in)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Output tensor [N, C_out, H_out, W_out].",
+    "desc_ko": "출력 텐서 [N, C_out, H_out, W_out]입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Invalid tensor ranks, zero stride/groups, or channel divisibility mismatch.",
+      "when_ko": "유효하지 않은 랭크, 0인 stride/groups, 또는 채널 분할 불일치 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward pass is provided by conv2d_bwd(). Related 1D/3D variants: conv1d(), conv3d(), and deform_conv2d().",
+    "ko": "역전파는 conv2d_bwd()가 제공합니다. 관련 1D/3D 변형으로 conv1d(), conv3d(), deform_conv2d()가 있습니다."
+  },
+  "formula": "H_{\\mathrm{out}} = \\left\\lfloor \\frac{H_{\\mathrm{in}} + 2p_h - d_h(k_h - 1) - 1}{s_h} \\right\\rfloor + 1",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = conv2d(&ctx, &x, &w, None, [1, 1], [1, 1], [1, 1], 1)?;",
+    "py": "y = synop.compute.conv2d(x, w, None, [1, 1], [1, 1], [1, 1], 1)",
+    "ts": "const y = conv2d(x, w, { stride: [1, 1], padding: [1, 1], dilation: [1, 1], groups: 1 });",
+    "cpp": "auto y = synop::compute::conv2d(x, w, nullptr, {1, 1}, {1, 1}, {1, 1}, 1);",
+    "c99": "synop_compute_conv2d(x, w, bias, 1, 1, 1, 1, 1, 1, 1, &out)",
+    "cs": "var y = Compute.Conv2d(x, w, null, 1, 1, 1, 1, 1, 1, 1);",
+    "java": "var y = Compute.conv2d(x, w, null, 1, 1, 1, 1, 1, 1, 1);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, conv2d};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::zeros_f32(&ctx, &[1, 3, 8, 8])?;\nlet w = DenseTensor::zeros_f32(&ctx, &[4, 3, 3, 3])?;\nlet y = conv2d(&ctx, &x, &w, None, [1, 1], [1, 1], [1, 1], 1)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([0.1] * 192, [1, 3, 8, 8])\nw = synop.Tensor.from_list([0.1] * 108, [4, 3, 3, 3])\ny = C.conv2d(x, w, None, [1, 1], [1, 1], [1, 1], 1)"
+  },
+  "related": [
+    "conv-transpose2d",
+    "max-avg-pool2d",
+    "batchnorm2d",
+    "groupnorm"
+  ]
+}

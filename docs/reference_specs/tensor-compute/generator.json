@@ -1,0 +1,81 @@
+{
+  "slug": "generator",
+  "category": "tensor-compute",
+  "order": 6,
+  "group_en": "1. Core Context, Allocator & DenseTensor",
+  "group_ko": "1. 코어 컨텍스트 · 할당기 · DenseTensor",
+  "name": "Generator",
+  "kind": "struct",
+  "module": "synop_compute::rng",
+  "safety": "Deterministic counter-based Philox 4x32-10",
+  "pytorch_equiv": "torch.Generator",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Deterministic Philox-backed PRNG state handle supporting domain separation, fork(), checkpointable state, and reproducible tensor sampling.",
+    "ko": "도메인 분리, fork(), 상태 체크포인트 및 재현 가능한 텐서 샘플링을 지원하는 결정적 Philox 기반 PRNG 상태 핸들입니다."
+  },
+  "why": {
+    "en": "Global mutable RNG state breaks reproducibility under parallel execution or thread scheduling changes. Generator derives independent PhiloxKey values via domain_tag and fork(tag), so draws are bit-exact across runs and platforms.",
+    "ko": "전역 가변 RNG 상태는 병렬 실행이나 스레드 스케줄링 변경 시 재현성을 깨뜨립니다. Generator는 domain_tag와 fork(tag)로 독립된 PhiloxKey를 파생시켜 실행과 플랫폼을 넘어 비트 단위로 동일한 난수를 생성합니다."
+  },
+  "signature": "pub struct Generator { /* seed, domain_tag, counter */ }",
+  "params": [
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "64-bit base seed passed to Generator::manual_seed(seed) or with_domain(seed, domain_tag).",
+      "desc_ko": "Generator::manual_seed(seed) 또는 with_domain(seed, domain_tag)에 전달하는 64비트 기본 시드입니다."
+    },
+    {
+      "name": "domain_tag",
+      "type": "u64",
+      "default": "optional",
+      "desc_en": "Optional domain separation tag preventing correlation across subsystems.",
+      "desc_ko": "하위 시스템 간 난수 상관을 막는 도메인 분리 태그입니다."
+    },
+    {
+      "name": "tag",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Sub-stream fork tag passed to gen.fork(tag).",
+      "desc_ko": "gen.fork(tag)에 전달하는 서브 스트림 분기 태그입니다."
+    }
+  ],
+  "returns": {
+    "type": "Generator / PhiloxKey / GeneratorState",
+    "desc_en": "Stateful handle producing draw keys via next_draw_key(); state can be saved and restored with set_state().",
+    "desc_ko": "next_draw_key()로 추출 키를 생성하는 상태 핸들이며 set_state()로 상태를 복원할 수 있습니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Invalid range in randint_vec(low >= high) or invalid probabilities in bernoulli_tensor / multinomial_rows.",
+      "when_ko": "randint_vec(low >= high)의 잘못된 범위 또는 bernoulli_tensor / multinomial_rows의 잘못된 확률 입력 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Pairs with randn_tensor, rand_tensor, randn_like, rand_like, randint_vec, bernoulli_tensor, and multinomial_rows. with_forked_rng() runs a closure on a forked child generator without mutating the parent stream's correlation structure. Exported to Python as synop.compute.Generator, TS as Generator, C++ as synop::compute::Generator, C99 as synop_generator_*, and Java as ComputeGenerator.",
+    "ko": "randn_tensor, rand_tensor, randn_like, rand_like, randint_vec, bernoulli_tensor, multinomial_rows와 함께 사용합니다. with_forked_rng()는 부모 스트림의 상관 구조를 오염시키지 않고 분기된 자식 생성기에서 클로저를 실행합니다. Python(Generator), TS(Generator), C++(Generator), C99(synop_generator_*), Java(ComputeGenerator)로 노출됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let mut gen = Generator::manual_seed(42);",
+    "py": "gen = synop.compute.Generator(42)",
+    "ts": "const gen = new Generator(42n);",
+    "cpp": "synop::compute::Generator gen(42);",
+    "c99": "synop_generator_new(42, &gen)",
+    "java": "var gen = ComputeGenerator.create(42L);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, Generator, GeneratorArg, randn_tensor};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet mut gen = Generator::manual_seed(42);\nlet z = randn_tensor(&ctx, &[2, 4], GeneratorArg::Mut(&mut gen))?;\nassert_eq!(z.numel(), 8);",
+    "py": "import synop.compute as C\n\ngen = C.Generator(42)\nprint(gen)",
+    "ts": "import { Generator } from \"synop\";\n\nconst gen = new Generator(42n);"
+  },
+  "related": [
+    "compute-context",
+    "dense-tensor",
+    "unary-math"
+  ]
+}

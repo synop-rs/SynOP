@@ -1,0 +1,80 @@
+{
+  "slug": "speculative-drafter",
+  "order": 25,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "SpeculativeDrafter (MTP / DFlash / DSpark)",
+  "kind": "trait",
+  "module": "synop_nn::speculative_draft",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "Custom Speculative Decoding Drafters",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Unified L3 SPI for speculative decoding drafters: `MtpModuleChain` (sequential multi-token prediction), `DFlashBlockDiffusionDrafter` (parallel block-diffusion), and `DSparkConfidenceDrafter` (confidence-scheduled parallel drafting), paired with `HardwareAwareConfidenceScheduler`.",
+    "ko": "순차 다중 토큰 예측(`MtpModuleChain`), 병렬 블록 확산(`DFlashBlockDiffusionDrafter`), 신뢰도 스케줄링(`DSparkConfidenceDrafter`)을 단일 SPI로 통합하고 `HardwareAwareConfidenceScheduler`와 결합한 추측 디코딩 모듈입니다."
+  },
+  "why": {
+    "en": "Autoregressive decode is memory-bandwidth bound. All three frontier drafter paradigms emit `DraftProposal` tokens and `q(x_k)` draft probabilities for mathematically lossless rejection sampling against the target LLM.",
+    "ko": "자기회귀 디코드는 메모리 대역폭 병목이 심합니다. 세 가지 드래프터 모두 목표 LLM과의 무손실 기각 샘플링(lossless rejection sampling)에 필요한 `DraftProposal` 토큰과 확률 `q(x_k)`를 일관된 인터페이스로 반환합니다."
+  },
+  "signature": "pub trait SpeculativeDrafter: Send + Sync { /* drafter_kind, propose_draft */ }",
+  "params": [
+    {
+      "name": "vocab_size / d_model",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Target model vocabulary size and hidden dimension.",
+      "desc_ko": "목표 모델 어휘 크기 및 은닉 차원입니다."
+    },
+    {
+      "name": "draft_len",
+      "type": "usize",
+      "default": "3 (MTP) / 4 (DFlash, DSpark)",
+      "desc_en": "Number of candidate draft tokens proposed per step.",
+      "desc_ko": "스텝당 제안할 후보 드래프트 토큰 수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DraftProposal>",
+    "desc_en": "Contains drafted token IDs `[B][K]`, draft probabilities `q(x_k)` `[B][K]`, and `drafter_forward_passes`.",
+    "desc_ko": "제안 토큰 ID `[B][K]`, 확률 `q(x_k)` `[B][K]`, 드래프터 순전파 횟수를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Hidden state shape mismatches `d_model` or `anchor_tokens` length mismatches batch size.",
+      "when_ko": "은닉 상태 차원이 `d_model`과 다르거나 `anchor_tokens` 길이가 배치 크기와 다를 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`MtpModuleChain` chains `MtpDepthHead` modules and provides `compute_mtp_training_loss`. `DFlashBlockDiffusionDrafter` drafts a whole block in parallel using injected target layer contexts. `DSparkConfidenceDrafter` pairs low-rank confidence estimation with `HardwareAwareConfidenceScheduler`.",
+    "ko": "`MtpModuleChain`은 `MtpDepthHead` 체인 및 `compute_mtp_training_loss`를 제공합니다. `DFlashBlockDiffusionDrafter`는 타깃 레이어 컨텍스트를 주입해 블록 전체를 병렬 드래프팅하며, `DSparkConfidenceDrafter`는 저랭크 신뢰도 예측과 적응 검증 길이 스케줄링을 결합합니다."
+  },
+  "calls": {
+    "rs": "MtpModuleChain::new(&ctx, vocab, d_model, 3, 0.3, 42)?",
+    "py": "synop.nn.DSparkConfidenceDrafter(vocab_size, d_model, low_rank=16, max_steps=6).propose_draft(h, anchors, draft_len=4)",
+    "ts": "new DSparkConfidenceDrafter(vocabSize, dModel, { lowRank: 16, maxSteps: 6 }).proposeDraft(h, anchors, 4)",
+    "cpp": "synop::nn::SpeculativeDrafter::dspark(vocab_size, d_model, 16, 6)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{DSparkConfidenceDrafter, DFlashBlockDiffusionDrafter, MtpModuleChain};\nlet dspark = DSparkConfidenceDrafter::new(&ctx, 1024, 128, 16, 6, 42)?;\nlet dflash = DFlashBlockDiffusionDrafter::new(&ctx, 1024, 128, 4, 2, 42)?;",
+    "py": "import synop\ndrafter = synop.nn.MtpModuleChain(1024, 128, depth=3, loss_weight=0.3)\nproposal = drafter.propose_draft(last_hidden, [1], draft_len=3)",
+    "ts": "import { MtpModuleChain } from \"synop\";\nconst drafter = new MtpModuleChain(1024, 128, { depth: 3, lossWeight: 0.3 });\nconst proposal = drafter.proposeDraft(lastHidden, [1], 3);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto drafter = synop::nn::SpeculativeDrafter::dflash(1024, 128, 4, 2);"
+  },
+  "compare": {
+    "bad_title_en": "Separate ad-hoc draft loops per algorithm",
+    "bad_title_ko": "드래프터 알고리즘마다 별도의 추론 루프를 작성",
+    "good_title_en": "Unified SpeculativeDrafter SPI + HardwareAwareConfidenceScheduler",
+    "good_title_ko": "통합 SpeculativeDrafter SPI와 하드웨어 인지 신뢰도 스케줄러",
+    "bad_code": "// Incompatible return types across MTP, DFlash, and DSpark",
+    "good_code": "let proposal = drafter.propose_draft(&ctx, &draft_ctx, draft_len)?;"
+  },
+  "related": [
+    "llama-for-causal-lm",
+    "kv-cache",
+    "dlm-block",
+    "transformer-block"
+  ],
+  "category": "nn-layers"
+}

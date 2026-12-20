@@ -1,0 +1,102 @@
+{
+  "slug": "groupnorm",
+  "category": "tensor-compute",
+  "order": 16,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "groupnorm",
+  "kind": "function",
+  "module": "synop_compute::universal_ops",
+  "safety": "batch-independent + saved stats",
+  "pytorch_equiv": "torch.nn.functional.group_norm",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Group Normalization over NCHW channels split into num_groups, returning (y, mean, rstd).",
+    "ko": "채널을 num_groups개로 분할해 정규화하고 (y, mean, rstd)를 반환하는 그룹 정규화 연산입니다."
+  },
+  "why": {
+    "en": "Unlike BatchNorm, GroupNorm is independent of batch size, making it ideal for diffusion U-Nets, detection backbones, and small-batch vision training.",
+    "ko": "GroupNorm은 배치 크기와 무관해 디퓨전 U-Net, 객체 탐지 백본, 소규모 배치 비전 학습에 적합합니다."
+  },
+  "signature": "pub fn groupnorm(ctx: &ComputeContext, x: &DenseTensor, gamma: &DenseTensor, beta: &DenseTensor, num_groups: usize, eps: f32) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "4D NCHW input tensor [N, C, H, W].",
+      "desc_ko": "4D NCHW 입력 텐서 [N, C, H, W]입니다."
+    },
+    {
+      "name": "gamma",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Per-channel affine scale [C].",
+      "desc_ko": "채널별 아핀 스케일 [C]입니다."
+    },
+    {
+      "name": "beta",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Per-channel affine bias [C].",
+      "desc_ko": "채널별 아핀 편향 [C]입니다."
+    },
+    {
+      "name": "num_groups",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Number of channel groups (must divide C).",
+      "desc_ko": "채널 그룹 수입니다(C의 약수여야 합니다)."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-5",
+      "desc_en": "Numerical stability epsilon.",
+      "desc_ko": "수치 안정성 엡실론입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, DenseTensor, DenseTensor)>",
+    "desc_en": "Tuple (y, mean, rstd) where stats have shape [N, num_groups] (TS wrapper returns y).",
+    "desc_ko": "(y, mean, rstd) 튜플이며 통계 텐서의 형상은 [N, num_groups]입니다(TS 래퍼는 y만 반환합니다)."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "C is not divisible by num_groups, num_groups == 0, or input is not 4D.",
+      "when_ko": "C가 num_groups로 나누어떨어지지 않거나, num_groups가 0이거나, 입력이 4D가 아닐 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward pass is provided by groupnorm_bwd().",
+    "ko": "역전파는 groupnorm_bwd()가 제공합니다."
+  },
+  "formula": "y_{n,c,h,w} = \\frac{x_{n,c,h,w} - \\mu_{n,g}}{\\sqrt{\\sigma_{n,g}^2 + \\varepsilon}} \\cdot \\gamma_c + \\beta_c",
+  "diagram": "",
+  "calls": {
+    "rs": "let (y, mean, rstd) = groupnorm(&ctx, &x, &gamma, &beta, 4, 1e-5)?;",
+    "py": "y, mean, rstd = synop.compute.groupnorm(x, gamma, beta, 4, 1e-5)",
+    "ts": "const y = groupnorm(x, gamma, beta, 4, 1e-5);",
+    "cpp": "auto res = synop::compute::groupnorm(x, gamma, beta, 4, 1e-5f);",
+    "c99": "synop_compute_groupnorm(x, gamma, beta, 4, 1e-5f, &y, &mean, &rstd)",
+    "cs": "var res = Compute.GroupNorm(x, gamma, beta, 4, 1e-5f);",
+    "java": "var res = Compute.groupnorm(x, gamma, beta, 4, 1e-5f);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, groupnorm};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::zeros_f32(&ctx, &[1, 4, 2, 2])?;\nlet g = DenseTensor::from_f32_slice(&ctx, &[4], &[1.0; 4])?;\nlet b = DenseTensor::zeros_f32(&ctx, &[4])?;\nlet (y, mean, rstd) = groupnorm(&ctx, &x, &g, &b, 2, 1e-5)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([0.1] * 16, [1, 4, 2, 2])\ng = synop.Tensor.from_list([1.0] * 4, [4])\nb = synop.Tensor.from_list([0.0] * 4, [4])\ny, mean, rstd = C.groupnorm(x, g, b, 2, 1e-5)"
+  },
+  "related": [
+    "layernorm",
+    "batchnorm2d",
+    "rmsnorm"
+  ]
+}

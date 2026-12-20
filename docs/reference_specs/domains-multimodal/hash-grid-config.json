@@ -1,0 +1,98 @@
+{
+  "slug": "hash-grid-config",
+  "category": "domains-multimodal",
+  "order": 5,
+  "group_en": "3. 3D Neural Rendering & Geometry (synop-3d)",
+  "group_ko": "3. 3D 뉴럴 렌더링 및 기하 (synop-3d)",
+  "name": "HashGridConfig",
+  "kind": "struct",
+  "module": "synop_3d::ops",
+  "safety": "#![forbid(unsafe_code)] · lock-free level-parallel bwd",
+  "pytorch_equiv": "tinycudann HashGrid encoding config",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Configuration for Instant-NGP multi-resolution spatial hash encoding (Müller et al., 2022) driving `hash_grid_encode_fwd` and scatter-add `hash_grid_encode_bwd`.",
+    "ko": "Instant-NGP 다중 해상도 공간 해시 인코딩(Müller et al., 2022) 설정 구조체입니다. `hash_grid_encode_fwd`와 scatter-add 역전파 `hash_grid_encode_bwd`를 제어합니다."
+  },
+  "why": {
+    "en": "Multi-resolution hash grids replace dense 3D voxel tables (`O(N^3)`) with compact per-level hash tables (`O(L * T * F)`), letting small MLPs learn sharp geometry and appearance in seconds. `HashGridConfig` computes exact geometric level resolutions and total feature output width consistently across Rust, Python, and C99.",
+    "ko": "다중 해상도 해시 그리드는 거대한 3D 복셀 테이블(`O(N^3)`)을 컴팩트한 레벨별 해시 테이블(`O(L * T * F)`)로 대체해 작은 MLP로도 선명한 기하와 외관을 빠르게 학습하게 합니다. `HashGridConfig`는 레벨별 기하 해상도와 총 출력 차원을 Rust, Python, C99에서 일관되게 계산합니다."
+  },
+  "signature": "pub struct HashGridConfig { pub num_levels: usize, pub table_size: usize, pub feat_dim: usize, pub base_resolution: u32, pub per_level_scale: f32 }",
+  "params": [
+    {
+      "name": "num_levels",
+      "type": "usize",
+      "default": "8",
+      "desc_en": "Number of resolution hierarchy levels `L`.",
+      "desc_ko": "해상도 계층 레벨 수 `L`입니다."
+    },
+    {
+      "name": "table_size",
+      "type": "usize",
+      "default": "4096",
+      "desc_en": "Hash table capacity `T` per level.",
+      "desc_ko": "레벨당 해시 테이블 크기 `T`입니다."
+    },
+    {
+      "name": "feat_dim",
+      "type": "usize",
+      "default": "2",
+      "desc_en": "Feature vector dimension `F` stored in each hash bucket.",
+      "desc_ko": "각 해시 버킷에 저장되는 특징 차원 `F`입니다."
+    },
+    {
+      "name": "base_resolution",
+      "type": "u32",
+      "default": "8",
+      "desc_en": "Coarsest grid resolution `N_0` along each spatial axis.",
+      "desc_ko": "가장 거친 레벨의 축당 해상도 `N_0`입니다."
+    },
+    {
+      "name": "per_level_scale",
+      "type": "f32",
+      "default": "1.5",
+      "desc_en": "Geometric multiplier `b` between consecutive levels: `N_l = floor(N_0 * b^l)`.",
+      "desc_ko": "연속 레벨 간 기하 스케일 계수 `b`입니다(`N_l = floor(N_0 * b^l)`)."
+    }
+  ],
+  "returns": {
+    "type": "HashGridConfig",
+    "desc_en": "Provides `level_resolutions(&self) -> Vec<u32>` and `out_dim(&self) -> usize` (`num_levels * feat_dim`).",
+    "desc_ko": "`level_resolutions(&self) -> Vec<u32>`와 `out_dim(&self) -> usize`(`num_levels * feat_dim`)를 제공합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`hash_grid_encode_fwd` rejects `coords` not shaped `[N, 3]` or `table.numel() != num_levels * table_size * feat_dim`.",
+      "when_ko": "`hash_grid_encode_fwd`는 `coords`가 `[N, 3]`이 아니거나 `table.numel() != num_levels * table_size * feat_dim`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Spatial corners are hashed with `h = (x ^ y.wrapping_mul(2_654_435_761) ^ z.wrapping_mul(805_459_861)) % table_size` and trilinearly interpolated over all 8 voxel corners. `hash_grid_encode_bwd` uses CUDA `atomicAdd` on GPU and lock-free level-disjoint slices on CPU.",
+    "ko": "공간 꼭짓점은 `h = (x ^ y.wrapping_mul(2_654_435_761) ^ z.wrapping_mul(805_459_861)) % table_size`로 해싱되어 8개 꼭짓점 삼선형 보간됩니다. `hash_grid_encode_bwd`는 CUDA에서 `atomicAdd`, CPU에서 레벨별 분리 슬라이스를 이용해 무락(lock-free) 병렬 누적합니다."
+  },
+  "formula": "N_l = \\left\\lfloor N_0 \\cdot b^{l} \\right\\rfloor, \\qquad h(x, y, z) = \\bigl(x \\oplus (y \\cdot \\pi_2) \\oplus (z \\cdot \\pi_3)\\bigr) \\bmod T",
+  "calls": {
+    "rs": "let cfg = HashGridConfig::default();\nlet enc = synop_3d::hash_grid_encode_fwd(&ctx, &coords, &table, cfg)?;",
+    "py": "cfg = synop.three_d.HashGridConfig.default()",
+    "c99": "synop_3d_hash_grid_config_default(&cfg)"
+  },
+  "examples": {
+    "rs": "use synop_3d::{hash_grid_encode_bwd, hash_grid_encode_fwd, HashGridConfig};\nuse synop_compute::{ComputeContext, DenseTensor};\n\nlet ctx = ComputeContext::cpu_default()?;\nlet cfg = HashGridConfig::default();\nlet coords = DenseTensor::from_f32_slice(&ctx, &[2, 3], &[0.2, 0.3, 0.4, 0.8, 0.1, 0.5])?;\nlet table = DenseTensor::zeros_f32(&ctx, &[cfg.num_levels as i64, cfg.table_size as i64, cfg.feat_dim as i64])?;\nlet enc = hash_grid_encode_fwd(&ctx, &coords, &table, cfg)?;\nlet d_table = hash_grid_encode_bwd(&ctx, &coords, &enc, cfg)?;\nassert_eq!(enc.dims(), &[2, 16]);\nassert_eq!(d_table.dims(), table.dims());",
+    "py": "import synop\n\nenc = synop.three_d.hash_grid_encode_fwd(coords, table, cfg)"
+  },
+  "compare": {
+    "bad_title_en": "Dense 3D feature grid scales cubically with resolution",
+    "bad_title_ko": "밀집 3D 특징 격자는 해상도의 세제곱으로 메모리가 폭증합니다",
+    "good_title_en": "Bounded hash table memory with lock-free level-parallel backward",
+    "good_title_ko": "고정 크기 해시 테이블과 무락 레벨 병렬 역전파",
+    "bad_code": "// 512^3 grid with 2 features in FP32 needs ~1 GiB per level",
+    "good_code": "let cfg = HashGridConfig::default(); // 8 * 4096 * 2 * 4B == 256 KiB total\nlet enc = hash_grid_encode_fwd(&ctx, &coords, &table, cfg)?;"
+  },
+  "related": [
+    "instant-ngp-nerf-model",
+    "nerf-volume-render",
+    "gaussian-splat-3d-scene"
+  ]
+}

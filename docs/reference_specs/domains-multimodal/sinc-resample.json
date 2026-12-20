@@ -1,0 +1,98 @@
+{
+  "slug": "sinc-resample",
+  "category": "domains-multimodal",
+  "order": 6,
+  "group_en": "2. Audio DSP & Speech (synop-audio)",
+  "group_ko": "2. 오디오 DSP 및 음성 (synop-audio)",
+  "name": "resample_sinc / SincResampler",
+  "kind": "function",
+  "module": "synop_audio::dsp / synop_audio::frontend",
+  "safety": "#![forbid(unsafe_code)] · Kaiser-Bessel anti-aliased",
+  "pytorch_equiv": "torchaudio.transforms.Resample",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Performs anti-aliased sample-rate conversion (`orig_freq -> new_freq`) using a Kaiser-Bessel windowed sinc low-pass filter evaluated in `f64` across parallel CPU slices.",
+    "ko": "`f64` 정밀도의 Kaiser-Bessel 윈도우 sinc 저역통과 필터를 병렬 CPU 슬라이스에 적용해 앨리어싱 없는 샘플링 레이트 변환(`orig_freq -> new_freq`)을 수행합니다."
+  },
+  "why": {
+    "en": "Speech datasets arrive at 48 kHz, 44.1 kHz, 24 kHz, or 8 kHz while acoustic models expect a fixed rate (typically 16 kHz). Linear interpolation causes high-frequency aliasing distortion; `resample_sinc` provides the same high-beta (`14.769656`) Kaiser sinc kernel used by `torchaudio` and powers `pitch_shift_waveform`.",
+    "ko": "음성 데이터는 48 kHz, 44.1 kHz, 24 kHz, 8 kHz 등으로 다양하지만 음향 모델은 고정 샘플레이트(보통 16 kHz)를 요구합니다. 선형 보간은 고주파 앨리어싱을 유발하므로, `resample_sinc`는 `torchaudio`와 동일한 고베타(`14.769656`) Kaiser sinc 커널을 사용하며 `pitch_shift_waveform`의 내부 엔진으로도 동작합니다."
+  },
+  "signature": "pub fn resample_sinc(signal: &[f32], orig_freq: u32, new_freq: u32, lowpass_filter_width: usize, rolloff: f32, kaiser_beta: f32) -> ComputeResult<Vec<f32>>\npub struct SincResampler { pub orig_freq: u32, pub new_freq: u32, pub lowpass_filter_width: usize, pub rolloff: f32, pub kaiser_beta: f32 }",
+  "params": [
+    {
+      "name": "signal",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Input mono PCM waveform.",
+      "desc_ko": "입력 모노 PCM 파형입니다."
+    },
+    {
+      "name": "orig_freq, new_freq",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Source and target sample rates in Hz (both must be `> 0`; returns cloned input when equal).",
+      "desc_ko": "원본 및 목표 샘플링 레이트(Hz)입니다(모두 `> 0`, 같으면 입력 복제 반환)."
+    },
+    {
+      "name": "lowpass_filter_width",
+      "type": "usize",
+      "default": "6 (SincResampler::new)",
+      "desc_en": "Number of zero-crossings on each side of the sinc kernel (clamped to `>= 2`).",
+      "desc_ko": "sinc 커널 한쪽의 영점 교차 수입니다(최소 `2`)."
+    },
+    {
+      "name": "rolloff",
+      "type": "f32",
+      "default": "0.99 (SincResampler::new)",
+      "desc_en": "Cutoff frequency fraction relative to Nyquist (clamped to `[0.1, 1.0]`).",
+      "desc_ko": "나이퀴스트 대비 차단 주파수 비율입니다(`[0.1, 1.0]` 클램프)."
+    },
+    {
+      "name": "kaiser_beta",
+      "type": "f32",
+      "default": "14.769656 (SincResampler::new)",
+      "desc_en": "Kaiser window shape parameter controlling stop-band attenuation.",
+      "desc_ko": "저지대역 감쇠량을 제어하는 Kaiser 윈도우 형상 파라미터입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Vec<f32>>",
+    "desc_en": "Resampled waveform of length `ceil(signal.len() * new_freq / orig_freq)`.",
+    "desc_ko": "길이 `ceil(signal.len() * new_freq / orig_freq)`의 리샘플링된 파형을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`orig_freq == 0` or `new_freq == 0`.",
+      "when_ko": "`orig_freq == 0` 또는 `new_freq == 0`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Evaluates the modified Bessel function `I_0(x)` via power series until `term < 1e-15 * sum`, sets anti-aliasing `cutoff = rolloff * min(new_freq / orig_freq, 1.0)`, normalizes weights per output sample, and parallelizes chunks of 512 samples via `parallel_slice_mut_scoped`.",
+    "ko": "수정 베셀 함수 `I_0(x)`를 급수 수렴(`term < 1e-15 * sum`)까지 계산하고, `cutoff = rolloff * min(new_freq / orig_freq, 1.0)`으로 앨리어싱 방지 대역을 잡습니다. 출력 샘플별 가중치를 정규화하며 `parallel_slice_mut_scoped`로 512샘플 단위 병렬 처리합니다."
+  },
+  "formula": "h(d) = c \\cdot \\mathrm{sinc}(\\pi c d) \\cdot \\frac{I_0\\!\\left(\\beta \\sqrt{1 - (d/W)^2}\\right)}{I_0(\\beta)}, \\qquad c = \\mathrm{rolloff} \\cdot \\min\\!\\left(\\frac{f_{\\mathrm{new}}}{f_{\\mathrm{orig}}}, 1\\right)",
+  "calls": {
+    "rs": "SincResampler::new(48_000, 16_000).resample(&wav)?",
+    "py": "wav_16k = synop.audio.resample_sinc(wav, 48000, 16000, 6, 0.99, 14.769656)",
+    "c99": "synop_audio_resample_sinc(wav, len, 48000, 16000, 6, 0.99f, 14.769656f, out, cap, &out_len)"
+  },
+  "examples": {
+    "rs": "use synop_audio::SincResampler;\n\nlet wav_48k: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.05).sin()).collect();\nlet wav_16k = SincResampler::new(48_000, 16_000).resample(&wav_48k)?;\nassert_eq!(wav_16k.len(), 1600);",
+    "py": "import synop\n\nwav_16k = synop.audio.resample_sinc(wav_48k, 48000, 16000, 6, 0.99, 14.769656)"
+  },
+  "compare": {
+    "bad_title_en": "Naive decimation aliases high frequencies into speech band",
+    "bad_title_ko": "단순 간격 샘플링은 고주파를 음성 대역으로 접어 앨리어싱을 유발합니다",
+    "good_title_en": "Kaiser-windowed anti-aliasing sinc filter in f64",
+    "good_title_ko": "f64 정밀도의 Kaiser 윈도우 앨리어싱 방지 sinc 필터",
+    "bad_code": "let wav_16k: Vec<f32> = wav_48k.iter().step_by(3).copied().collect(); // severe aliasing",
+    "good_code": "let wav_16k = SincResampler::new(48_000, 16_000).resample(&wav_48k)?;\n// Low-pass cutoff automatically tracks min(ratio, 1.0)"
+  },
+  "related": [
+    "stft-istft",
+    "log-mel-spectrogram",
+    "griffin-lim"
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "slug": "sdpa",
+  "category": "tensor-compute",
+  "order": 22,
+  "group_en": "3. GEMM, Attention, RoPE & Convolutions",
+  "group_ko": "3. GEMM · 어텐션 · RoPE · 합성곱",
+  "name": "sdpa",
+  "kind": "function",
+  "module": "synop_compute::ops",
+  "safety": "core::sdpa (0x0203) + tiled Flash SDPA",
+  "pytorch_equiv": "torch.nn.functional.scaled_dot_product_attention",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Zero-copy Grouped-Query Attention (GQA) causal Flash SDPA returning (output, lse[F32]) without materializing the S×S attention matrix.",
+    "ko": "S×S 어텐션 행렬을 실체화하지 않고 (output, lse[F32])를 반환하는 무복사 GQA 인과 Flash SDPA입니다."
+  },
+  "why": {
+    "en": "Standard attention allocates O(B·H·S^2) intermediate scores, exhausting GPU VRAM at long contexts. Tiled online-softmax Flash SDPA computes exact outputs in O(S) extra memory while returning log-sum-exp (lse) for sdpa_bwd() and cascade merging.",
+    "ko": "일반 어텐션은 O(B·H·S^2) 중간 점수 행렬을 할당해 긴 컨텍스트에서 GPU VRAM을 고갈시킵니다. 타일링 온라인 소프트맥스 Flash SDPA는 O(S) 추가 메모리로 정확한 출력을 계산하며, sdpa_bwd()와 캐스케이드 병합에 쓰이는 lse를 함께 반환합니다."
+  },
+  "signature": "pub fn sdpa(ctx: &ComputeContext, q: &DenseTensor, k: &DenseTensor, v: &DenseTensor, is_causal: bool) -> ComputeResult<(DenseTensor, DenseTensor)>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "q",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Query tensor [B, H_q, S_q, D].",
+      "desc_ko": "쿼리 텐서 [B, H_q, S_q, D]입니다."
+    },
+    {
+      "name": "k",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Key tensor [B, H_kv, S_kv, D] (H_q divisible by H_kv for GQA).",
+      "desc_ko": "키 텐서 [B, H_kv, S_kv, D]입니다(GQA를 위해 H_q는 H_kv의 배수)."
+    },
+    {
+      "name": "v",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Value tensor [B, H_kv, S_kv, D].",
+      "desc_ko": "값 텐서 [B, H_kv, S_kv, D]입니다."
+    },
+    {
+      "name": "is_causal",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "Applies lower-triangular causal masking when true.",
+      "desc_ko": "true이면 하삼각 인과 마스킹을 적용합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, DenseTensor)>",
+    "desc_en": "Tuple (o, lse): o matches q's shape/dtype; lse is per-query F32 log-sum-exp (TS wrapper returns SdpaOutput).",
+    "desc_ko": "(o, lse) 튜플입니다. o는 q와 같은 형상/DType이며 lse는 쿼리별 F32 log-sum-exp입니다(TS는 SdpaOutput 반환)."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::Schema(OpSchemaError)",
+      "when_en": "Invalid head dimensions or GQA ratio rejected by core::sdpa (0x0203).",
+      "when_ko": "core::sdpa (0x0203) 검증에서 헤드 차원이나 GQA 비율이 유효하지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Delegates directly to sdpa_cached(ctx, q, k, v, k.dims()[2], is_causal) with scale = 1 / sqrt(D). Supports NativeCpu, NativeCuda, and HostBridged fallback.",
+    "ko": "scale = 1 / sqrt(D)로 sdpa_cached(ctx, q, k, v, k.dims()[2], is_causal)에 직접 위임합니다. NativeCpu, NativeCuda, HostBridged 폴백을 지원합니다."
+  },
+  "formula": "\\operatorname{SDPA}(Q, K, V) = \\operatorname{softmax}\\!\\left(\\frac{Q K^{\\top}}{\\sqrt{d_k}} + M\\right) V",
+  "diagram": "flowchart TD\n  A[\"Q, K, V [B, H, S, D]\"] --> B[\"sdpa() -> sdpa_cached(valid_kv_len)\"]\n  B --> C[\"infer_core_op_meta(SDPA 0x0203)\"]\n  C --> D{\"Dispatch Mode\"}\n  D -->|\"NativeCpu\"| E[\"cpu_flash_sdpa_f32_strided\"]\n  D -->|\"NativeCuda\"| F[\"cuda_flash_sdpa_f32_strided\"]\n  D -->|\"HostBridged\"| G[\"Bridge to CPU & copy back\"]\n  E --> H[\"Return (O, LSE[F32])\"]\n  F --> H\n  G --> H",
+  "calls": {
+    "rs": "let (o, lse) = sdpa(&ctx, &q, &k, &v, true)?;",
+    "py": "o, lse = synop.compute.sdpa(q, k, v, True)",
+    "ts": "const out = sdpa(q, k, v, true);",
+    "cpp": "auto out = synop::compute::sdpa(q, k, v, true);",
+    "c99": "synop_compute_sdpa(q, k, v, true, &o, &lse)",
+    "cs": "var out = Compute.Sdpa(q, k, v, true);",
+    "java": "var out = Compute.sdpa(q, k, v, true);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, sdpa};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet q = DenseTensor::zeros_f32(&ctx, &[1, 4, 8, 16])?;\nlet k = DenseTensor::zeros_f32(&ctx, &[1, 2, 8, 16])?;\nlet v = DenseTensor::zeros_f32(&ctx, &[1, 2, 8, 16])?;\nlet (o, lse) = sdpa(&ctx, &q, &k, &v, true)?;",
+    "py": "import synop\nimport synop.compute as C\n\nq = synop.Tensor.from_list([0.1] * 512, [1, 4, 8, 16])\nk = synop.Tensor.from_list([0.1] * 256, [1, 2, 8, 16])\nv = synop.Tensor.from_list([0.1] * 256, [1, 2, 8, 16])\no, lse = C.sdpa(q, k, v, True)"
+  },
+  "related": [
+    "rope",
+    "softmax",
+    "matmul",
+    "where-tril-triu"
+  ]
+}

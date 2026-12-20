@@ -1,0 +1,91 @@
+{
+  "slug": "stft-istft",
+  "category": "domains-multimodal",
+  "order": 1,
+  "group_en": "2. Audio DSP & Speech (synop-audio)",
+  "group_ko": "2. 오디오 DSP 및 음성 (synop-audio)",
+  "name": "stft / istft / stft_ex / istft_ex",
+  "kind": "function",
+  "module": "synop_audio::dsp",
+  "safety": "#![forbid(unsafe_code)] · COLA overlap-add",
+  "pytorch_equiv": "torch.stft / torch.istft",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Forward and inverse Short-Time Fourier Transform supporting Hann/Hamming/Blackman/Rectangular windows, optional center reflect/zero padding (`StftConfig`), `1/sqrt(n_fft)` normalization, and batched CPU-parallel execution (`stft_batch`/`istft_batch`).",
+    "ko": "Hann/Hamming/Blackman/Rectangular 윈도우, 선택적 중심 반사/제로 패딩(`StftConfig`), `1/sqrt(n_fft)` 정규화, 배치 병렬 실행(`stft_batch`/`istft_batch`)을 지원하는 단시간 푸리에 변환(STFT/iSTFT)입니다."
+  },
+  "why": {
+    "en": "Spectral acoustic features, phase vocoders, and Griffin-Lim synthesis all rely on invertible time-frequency framing. `istft` applies exact Constant Overlap-Add (COLA) squared-window normalization so `istft_ex(stft_ex(x))` reconstructs `x` to floating-point precision.",
+    "ko": "음향 스펙트럼 특징 추출, 위상 보코더, Griffin-Lim 합성은 모두 가역적인 시간-주파수 프레이밍을 전제로 합니다. `istft`는 제곱 윈도우 COLA 정규화를 적용해 `istft_ex(stft_ex(x))`가 원본 신호를 부동소수점 정밀도로 복원합니다."
+  },
+  "signature": "pub fn stft(signal: &[f32], n_fft: usize, hop_length: usize, window: WindowKind) -> ComputeResult<(usize, usize, Vec<C64>)>\npub fn istft(spec: &[C64], num_frames: usize, n_fft: usize, hop_length: usize, window: WindowKind) -> ComputeResult<Vec<f32>>\npub fn stft_ex(signal: &[f32], cfg: StftConfig) -> ComputeResult<(usize, usize, Vec<C64>)>\npub fn istft_ex(spec: &[C64], n_frames: usize, cfg: StftConfig, orig_len: Option<usize>) -> ComputeResult<Vec<f32>>",
+  "params": [
+    {
+      "name": "signal / spec",
+      "type": "&[f32] / &[C64]",
+      "default": "required",
+      "desc_en": "Real mono waveform for `stft`/`stft_ex`, or row-major `[num_frames, n_fft/2 + 1]` complex spectrum for `istft`/`istft_ex`.",
+      "desc_ko": "순변환은 모노 실수 파형 `&[f32]`, 역변환은 `[num_frames, n_fft/2 + 1]` 복소 스펙트럼 `&[C64]`입니다."
+    },
+    {
+      "name": "n_fft",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "FFT frame size (number of samples per frame; yields `n_fft / 2 + 1` positive-frequency bins).",
+      "desc_ko": "프레임당 FFT 크기입니다(`n_fft / 2 + 1`개 주파수 빈 생성)."
+    },
+    {
+      "name": "hop_length",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Stride in samples between consecutive STFT frames.",
+      "desc_ko": "연속 프레임 사이의 이동 샘플 수입니다."
+    },
+    {
+      "name": "cfg",
+      "type": "StftConfig",
+      "default": "StftConfig::default()",
+      "desc_en": "Fields: `n_fft` (512), `hop_length` (128), `window` (`WindowKind::Hann`), `center` (`true`), `pad_mode` (`StftPadMode::Reflect`), `normalized` (`false`).",
+      "desc_ko": "필드: `n_fft`(512), `hop_length`(128), `window`(`WindowKind::Hann`), `center`(`true`), `pad_mode`(`StftPadMode::Reflect`), `normalized`(`false`)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(usize, usize, Vec<C64>)> / ComputeResult<Vec<f32>>",
+    "desc_en": "`(num_frames, n_bins, complex_spec)` for `stft`/`stft_ex`, or reconstructed time-domain PCM for `istft`/`istft_ex`.",
+    "desc_ko": "순변환은 `(num_frames, n_bins, complex_spec)`, 역변환은 복원된 시간 영역 PCM을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`n_fft == 0`, `hop_length == 0`, `signal.len() < n_fft` (for unpadded `stft`), or `spec.len() != num_frames * (n_fft / 2 + 1)`.",
+      "when_ko": "`n_fft == 0`, `hop_length == 0`, 비패딩 `stft`에서 `signal.len() < n_fft`, 또는 스펙트럼 길이가 불일치할 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses arbitrary-N `fft_1d` (Cooley-Tukey / Bluestein) in `f64` complex precision (`C64`), keeping Hermitian symmetry during `istft` reconstruction. `stft_ex` pads both ends by `n_fft / 2` using `StftPadMode::Reflect` or `ConstantZero` when `center = true`, and `istft_ex` trims the exact pad back to `orig_len`.",
+    "ko": "`f64` 복소 정밀도(`C64`)의 임의 길이 `fft_1d`(Cooley-Tukey/Bluestein)를 사용하며, `istft`에서 에르미트 대칭을 복원합니다. `center = true`일 때 `stft_ex`는 양끝을 `n_fft / 2`만큼 반사 또는 0으로 패딩하고 `istft_ex`는 `orig_len`에 맞춰 정확히 잘라냅니다."
+  },
+  "calls": {
+    "rs": "let (nf, nb, spec) = synop_audio::stft_ex(&wav, StftConfig::default())?;\nlet rec = synop_audio::istft_ex(&spec, nf, StftConfig::default(), Some(wav.len()))?;",
+    "py": "nf, nb, spec = synop.audio.stft(wav, 512, 128, 0)\nrec = synop.audio.istft(spec, nf, 512, 128, 0)",
+    "c99": "synop_audio_stft_ex(wav, len, &cfg, &nf, &nb, re_out, im_out, cap, &out_len)"
+  },
+  "examples": {
+    "rs": "use synop_audio::{istft_ex, stft_ex, StftConfig};\n\nlet wav: Vec<f32> = (0..1024).map(|i| (i as f32 * 0.05).sin()).collect();\nlet cfg = StftConfig::default();\nlet (nf, nb, spec) = stft_ex(&wav, cfg)?;\nlet rec = istft_ex(&spec, nf, cfg, Some(wav.len()))?;\nassert_eq!(nb, cfg.n_fft / 2 + 1);\nassert_eq!(rec.len(), wav.len());",
+    "py": "import synop\n\nnf, nb, spec = synop.audio.stft_ex(wav, 512, 128, 0, True, 0, False)"
+  },
+  "compare": {
+    "bad_title_en": "Overlap-add without squared-window normalization distorts amplitude",
+    "bad_title_ko": "제곱 윈도우 정규화 없는 OLA는 진폭을 왜곡합니다",
+    "good_title_en": "Exact COLA squared-window normalization in istft",
+    "good_title_ko": "istft의 정확한 COLA 제곱 윈도우 정규화",
+    "bad_code": "acc[start + i] += frame[i] * win[i]; // missing / sum(win[i]^2) envelope",
+    "good_code": "let rec = istft_ex(&spec, nf, cfg, Some(wav.len()))?;\n// Divides each sample by accumulated win[i]^2 (guarded at 1e-12)"
+  },
+  "related": [
+    "mel-filterbank",
+    "log-mel-spectrogram",
+    "mfcc",
+    "griffin-lim"
+  ]
+}

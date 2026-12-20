@@ -1,0 +1,102 @@
+{
+  "slug": "linalg-decompositions",
+  "category": "tensor-compute",
+  "order": 33,
+  "group_en": "5. Linear Algebra & Sparse Matrices (synop-tensor)",
+  "group_ko": "5. 선형대수 및 희소 행렬 (synop-tensor)",
+  "name": "Exact/Randomized SVD, LU, QR, Eigh, MatrixSqrt & Krylov",
+  "kind": "struct",
+  "module": "synop_tensor::linalg",
+  "safety": "CPU + cuSOLVER dlopen + GPU Krylov",
+  "pytorch_equiv": "torch.linalg.{svd,lu,qr,eigh} / scipy.sparse.linalg",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Zero-NN-dependency linear algebra suite: ExactDecompositionEngine (Cholesky, LU, QR, Eigh, SVD, matrix_sqrt_spd, matrix_exp, Newton-Schulz), RandomizedSpectralEngine (randomized_svd, randomized_eigh, hutchinson_trace), and KrylovIterativeSolver (CG, PCG, GMRES, BiCGSTAB, MINRES).",
+    "ko": "NN 의존성이 없는 선형대수 스위트: ExactDecompositionEngine(Cholesky, LU, QR, Eigh, SVD, matrix_sqrt_spd, matrix_exp, Newton-Schulz), RandomizedSpectralEngine(randomized_svd, randomized_eigh, hutchinson_trace), KrylovIterativeSolver(CG, PCG, GMRES, BiCGSTAB, MINRES)를 제공합니다."
+  },
+  "why": {
+    "en": "Separating dense/iterative linear algebra into Layer 2 keeps synop-compute lean while giving scientific ML, optimizers (Muon Newton-Schulz), DEQ implicit solvers (GMRES), and low-rank compression (randomized SVD) exact CPU and dynamically loaded cuSOLVER GPU paths.",
+    "ko": "밀집·반복 선형대수를 레이어 2로 분리해 synop-compute를 가볍게 유지하면서도 과학 ML, 옵티마이저(Muon Newton-Schulz), DEQ 암묵 해법(GMRES), 저랭크 압축(randomized SVD)에 정확한 CPU 및 동적 로드 cuSOLVER GPU 경로를 제공합니다."
+  },
+  "signature": "ExactDecompositionEngine::{cholesky, lu, qr, eigh, svd, solve, triangular_solve, inv, pinv, det, slogdet, matrix_norm, nuclear_norm, cond, matrix_exp, matrix_sqrt_spd, newton_schulz_orthogonalize_tensor}\nRandomizedSpectralEngine::{randomized_svd, randomized_eigh, hutchinson_trace}\nKrylovIterativeSolver::{solve_cg, solve_gmres, solve_bicgstab, solve_pcg, solve_minres}",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context (CPU or CUDA via lazy CusolverDnVTable).",
+      "desc_ko": "실행 컨텍스트입니다(CUDA는 지연 로드 CusolverDnVTable 사용)."
+    },
+    {
+      "name": "a / op",
+      "type": "&Tensor / &dyn LinearOperator",
+      "default": "required",
+      "desc_en": "2D matrix Tensor for exact decompositions or matrix-free LinearOperator for Krylov/randomized engines.",
+      "desc_ko": "정확 분해용 2D 행렬 Tensor 또는 Krylov/무작위 엔진용 LinearOperator입니다."
+    },
+    {
+      "name": "full_matrices",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "Controls reduced vs full U/Vt/Q shapes in svd() and qr().",
+      "desc_ko": "svd()와 qr()에서 축소 또는 전체 U/Vt/Q 형상을 결정합니다."
+    },
+    {
+      "name": "eps",
+      "type": "f64",
+      "default": "1e-12",
+      "desc_en": "Eigenvalue floor for matrix_sqrt_spd(ctx, a, eps).",
+      "desc_ko": "matrix_sqrt_spd(ctx, a, eps)의 고유값 하한값입니다."
+    },
+    {
+      "name": "target_rank / oversampling / power_iterations / seed",
+      "type": "usize / u64",
+      "default": "required",
+      "desc_en": "Controls accuracy and reproducibility of randomized_svd().",
+      "desc_ko": "randomized_svd()의 정확도와 재현성을 제어합니다."
+    },
+    {
+      "name": "max_iters / rtol / atol / restart_m",
+      "type": "u32 / f64 / u16",
+      "default": "required",
+      "desc_en": "Convergence and restart settings for solve_cg() and solve_gmres().",
+      "desc_ko": "solve_cg()와 solve_gmres()의 수렴 및 재시작 설정입니다."
+    }
+  ],
+  "returns": {
+    "type": "TensorResult<SvdResult | LuResult | QrResult | EighResult | (Tensor, Tensor) | (Tensor, u32, f64)>",
+    "desc_en": "Structured decomposition records (SvdResult, LuResult, QrResult, EighResult), (sqrt, inv_sqrt) for matrix_sqrt_spd, and (solution, iters, residual) for Krylov solvers.",
+    "desc_ko": "구조화된 분해 레코드(SvdResult, LuResult, QrResult, EighResult), matrix_sqrt_spd의 (sqrt, inv_sqrt), Krylov 해법의 (solution, iters, residual)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "TensorError",
+      "when_en": "Non-square/rank != 2 inputs, singular/non-SPD matrices, or solver non-convergence/breakdown.",
+      "when_ko": "비정방·비2D 입력, 특이/비-SPD 행렬, 해법 미수렴 또는 붕괴 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "LinalgBackendRegistry dispatches transparently between CpuLinalgBackend and CudaLinalgBackend (tracking cusolver_handle_creates, cusolver_svd_calls, and gpu_krylov_kernel_launches telemetry counters).",
+    "ko": "LinalgBackendRegistry가 CpuLinalgBackend와 CudaLinalgBackend(cusolver_handle_creates, cusolver_svd_calls, gpu_krylov_kernel_launches 텔레메트리 추적) 간을 투명하게 디스패치합니다."
+  },
+  "formula": "A = U \\Sigma V^{\\top}, \\quad A = P L U, \\quad A = Q R, \\quad A = Q \\Lambda Q^{\\top}",
+  "diagram": "flowchart TD\n  A[\"synop-tensor::linalg\"] --> B[\"ExactDecompositionEngine\"]\n  A --> C[\"RandomizedSpectralEngine\"]\n  A --> D[\"KrylovIterativeSolver\"]\n  B --> B1[\"Cholesky / LU / QR / Eigh / SVD / MatrixSqrt / Newton-Schulz\"]\n  C --> C1[\"randomized_svd / randomized_eigh / hutchinson_trace\"]\n  D --> D1[\"CG / PCG / GMRES / BiCGSTAB / MINRES\"]\n  B1 --> E[\"LinalgBackendRegistry (CPU / cuSOLVER)\"]\n  D1 --> E",
+  "calls": {
+    "rs": "let svd_res = ExactDecompositionEngine::new().svd(&ctx, &a, false)?;",
+    "py": "res = synop.tensor.svd(a, False)",
+    "ts": "const res = svd(a, false);",
+    "cpp": "auto res = synop::linalg::svd(a, false);",
+    "c99": "synop_linalg_svd(a, false, &u, &s, &vt)",
+    "cs": "var res = Linalg.Svd(a, false);",
+    "java": "var res = Linalg.svd(a, false);"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\nuse synop_tensor::{DenseLinearOperator, ExactDecompositionEngine, KrylovIterativeSolver, RandomizedSpectralEngine, Tensor};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet a = Tensor::from_f32(&ctx, &[2, 2], &[4.0, 1.0, 1.0, 3.0])?;\nlet eng = ExactDecompositionEngine::new();\nlet eigh = eng.eigh(&ctx, &a)?;\nlet (_sq, _isq) = eng.matrix_sqrt_spd(&ctx, &a, 1e-12)?;\nlet op = DenseLinearOperator::new(a.clone(), true, true)?;\nlet _rsvd = RandomizedSpectralEngine::new(2, 1, 42).randomized_svd(&ctx, &op, 1)?;\nlet rhs = Tensor::from_f32(&ctx, &[2, 1], &[1.0, 2.0])?;\nlet (_x, _iters, _res) = KrylovIterativeSolver::new(32, 1e-6, 1e-9).solve_cg(&ctx, &op, &rhs, None)?;",
+    "py": "import synop\nimport synop.tensor as T\n\na = synop.Tensor.from_list([4.0, 1.0, 1.0, 3.0], [2, 2])\nu, s, vt = T.svd(a, False)\nr_u, r_s, r_vt = T.randomized_svd(a, 1, 2, 1, 42)\nsqrt_a, inv_sqrt_a = T.matrix_sqrt_spd(a, 1e-12)"
+  },
+  "related": [
+    "einsum",
+    "matmul",
+    "sparse-matrices"
+  ]
+}

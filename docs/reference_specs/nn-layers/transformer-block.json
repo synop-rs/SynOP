@@ -1,0 +1,83 @@
+{
+  "slug": "transformer-block",
+  "order": 17,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "LlamaBlock",
+  "kind": "struct",
+  "module": "synop_nn::llama",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "LlamaDecoderLayer",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Single Pre-RMSNorm Transformer decoder layer combining RoPE Grouped-Query Attention (`wq`, `wk`, `wv`, `wo`), residual add, and Pre-RMSNorm SwiGLU MLP (`w_gate`, `w_up`, `w_down`).",
+    "ko": "Pre-RMSNorm RoPE GQA 어텐션(`wq`, `wk`, `wv`, `wo`), 잔차 연결, Pre-RMSNorm SwiGLU MLP(`w_gate`, `w_up`, `w_down`)로 구성된 단일 디코더 블록입니다."
+  },
+  "why": {
+    "en": "Forms the repeatable layer unit of `LlamaForCausalLM` and exposes HuggingFace-compatible parameter names (`model.layers.{i}.self_attn.q_proj.weight`, etc.) for direct Safetensors loading and GGUF export.",
+    "ko": "`LlamaForCausalLM`의 반복 레이어 단위이며 HuggingFace 호환 파라미터 이름(`model.layers.{i}.self_attn.q_proj.weight` 등)을 노출해 Safetensors 로딩 및 GGUF 내보내기와 곧바로 맞물립니다."
+  },
+  "signature": "pub struct LlamaBlock { pub norm1: RmsNorm, pub wq: Linear, pub wk: Linear, pub wv: Linear, pub wo: Linear, pub norm2: RmsNorm, pub w_gate: Linear, pub w_up: Linear, pub w_down: Linear }",
+  "params": [
+    {
+      "name": "cfg",
+      "type": "&LlamaConfig",
+      "default": "required",
+      "desc_en": "Model hyperparameter config (`d_model`, `n_heads`, `n_kv_heads`, `d_ff`, `rope_theta`, `rms_eps`).",
+      "desc_ko": "모델 하이퍼파라미터 설정(`d_model`, `n_heads`, `n_kv_heads`, `d_ff`, `rope_theta`, `rms_eps`)입니다."
+    },
+    {
+      "name": "kv_cache",
+      "type": "Option<(&mut KvCache, usize)>",
+      "default": "None",
+      "desc_en": "Optional KV cache + layer index for incremental `forward_infer` decoding.",
+      "desc_ko": "증분 추론 시 사용하는 선택적 `(KvCache, layer_idx)`입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<LlamaBlock> / DenseTensor",
+    "desc_en": "Output hidden state tensor `[B, S, d_model]`.",
+    "desc_ko": "출력 은닉 상태 텐서 `[B, S, d_model]`을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`LlamaConfig` fails validation or KV cache capacity is exceeded.",
+      "when_ko": "`LlamaConfig` 검증 실패 또는 KV 캐시 용량 초과 시 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`forward_train` records every projection, RoPE, causal SDPA, SwiGLU, and residual add onto `Tape`. `forward_infer` accepts `pos_offset` and optional `KvCache` (`append_zero_copy` + `sdpa_cached`).",
+    "ko": "`forward_train`은 모든 투영·RoPE·인과 SDPA·SwiGLU·잔차 덧셈을 `Tape`에 기록합니다. `forward_infer`는 `pos_offset`과 선택적 `KvCache`를 받아 증분 디코드를 수행합니다."
+  },
+  "diagram": "flowchart TD\n    X[\"Input x [B, S, D]\"] --> N1[\"RmsNorm (norm1)\"]\n    N1 --> QKV[\"Linear wq / wk / wv\"]\n    QKV --> ROPE[\"RoPE (pos_offset, theta)\"]\n    ROPE --> KV[\"Optional KvCache append_zero_copy\"]\n    KV --> SDPA[\"Causal GQA SDPA\"]\n    SDPA --> WO[\"Linear wo\"]\n    X --> ADD1((\"+\"))\n    WO --> ADD1\n    ADD1 --> N2[\"RmsNorm (norm2)\"]\n    N2 --> GU[\"Linear w_gate / w_up\"]\n    GU --> SWI[\"Fused SwiGLU\"]\n    SWI --> WD[\"Linear w_down\"]\n    ADD1 --> ADD2((\"+\"))\n    WD --> ADD2\n    ADD2 --> Y[\"Output y [B, S, D]\"]",
+  "calls": {
+    "rs": "LlamaBlock::new(&ctx, &cfg, &mut rng)?.forward_infer(&ctx, &x, 0, None)?",
+    "py": "synop.nn.LlamaBlock(cfg, seed=42).forward(x)",
+    "ts": "new LlamaBlock(cfg, 42).forward(x)",
+    "cpp": "synop::nn::LlamaBlock::create(cfg, 42)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{LlamaBlock, LlamaConfig, SplitMix64};\nlet cfg = LlamaConfig { vocab_size: 1024, d_model: 128, n_layers: 2, n_heads: 4, n_kv_heads: 2, d_ff: 384, rope_theta: 10_000.0, rms_eps: 1e-5 };\nlet mut rng = SplitMix64::new(42);\nlet blk = LlamaBlock::new(&ctx, &cfg, &mut rng)?;\nlet y = blk.forward_infer(&ctx, &x, 0, None)?;",
+    "py": "import synop\ncfg = synop.nn.LlamaConfig(vocab_size=1024, d_model=128, n_layers=2, n_heads=4, n_kv_heads=2, d_ff=384)\nblk = synop.nn.LlamaBlock(cfg, seed=42)\ny = blk.forward(x)",
+    "ts": "import { LlamaBlock, LlamaConfig } from \"synop\";\nconst cfg = new LlamaConfig({ vocabSize: 1024, dModel: 128, nLayers: 2, nHeads: 4, nKvHeads: 2, dFf: 384 });\nconst y = new LlamaBlock(cfg, 42).forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto blk = synop::nn::LlamaBlock::create(cfg, 42);\nauto y = blk->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Post-Norm order destabilizes deep Transformer training",
+    "bad_title_ko": "Post-Norm 구조로 깊은 레이어 학습 기울기가 불안정해짐",
+    "good_title_en": "Pre-RMSNorm keeps residual stream unscaled from layer 0 to N",
+    "good_title_ko": "Pre-RMSNorm으로 잔차 스트림의 기울기 흐름을 안정적으로 유지",
+    "bad_code": "let x = norm(&add(&x, &attn(&x)?)?)?; // Post-Norm",
+    "good_code": "let h = add(&x, &attn(&norm1(&x)?)?)?; // Pre-RMSNorm (LlamaBlock)"
+  },
+  "related": [
+    "llama-for-causal-lm",
+    "grouped-query-attention",
+    "swiglu-mlp",
+    "rms-norm",
+    "rope-module",
+    "kv-cache"
+  ],
+  "category": "nn-layers"
+}

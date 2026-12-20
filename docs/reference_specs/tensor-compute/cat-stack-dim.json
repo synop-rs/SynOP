@@ -1,0 +1,90 @@
+{
+  "slug": "cat-stack-dim",
+  "category": "tensor-compute",
+  "order": 29,
+  "group_en": "4. Reductions, Shape Ops & Selection",
+  "group_ko": "4. 축소 · 형상 변환 · 조건 선택",
+  "name": "cat_dim / stack_dim",
+  "kind": "function",
+  "module": "synop_compute::tensor_core_ops",
+  "safety": "rank/bounds validated; dim normalized in Py/TS",
+  "pytorch_equiv": "torch.{cat,stack}",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Concatenates tensors along an existing axis (cat_dim) or stacks them along a newly inserted axis (stack_dim).",
+    "ko": "기존 축을 따라 텐서를 이어 붙이거나(cat_dim), 새 축을 삽입해 쌓는(stack_dim) 형상 결합 연산입니다."
+  },
+  "why": {
+    "en": "Rust takes an unsigned dim: usize while Python (isize) and TypeScript/Node (resolve_dim(rank, dim: i32)) normalize negative indices such as dim=-1 safely and reject out-of-range axes.",
+    "ko": "Rust는 부호 없는 dim: usize를 받는 반면 Python(isize)과 TypeScript/Node(resolve_dim(rank, dim: i32))는 dim=-1 같은 음수 인덱스를 정규화하고 범위 초과 축을 오류로 차단합니다."
+  },
+  "signature": "pub fn cat_dim(ctx: &ComputeContext, tensors: &[&DenseTensor], dim: usize) -> ComputeResult<DenseTensor>\npub fn stack_dim(ctx: &ComputeContext, tensors: &[&DenseTensor], dim: usize) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "tensors",
+      "type": "&[&DenseTensor]",
+      "default": "required",
+      "desc_en": "Non-empty slice of input tensors with matching dtype and non-concat dims.",
+      "desc_ko": "DType과 결합 축 외 차원이 일치하는 비어 있지 않은 입력 텐서 목록입니다."
+    },
+    {
+      "name": "dim",
+      "type": "usize (isize in Py, i32 in TS/Node)",
+      "default": "required",
+      "desc_en": "Target axis: 0..rank for cat_dim, 0..=rank for stack_dim (negative dims normalized in Py/TS).",
+      "desc_ko": "대상 축: cat_dim은 0..rank, stack_dim은 0..=rank(Python/TS는 음수 차원 정규화 지원)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Concatenated tensor (cat_dim) or rank+1 stacked tensor (stack_dim).",
+    "desc_ko": "이어 붙여진 텐서(cat_dim) 또는 차원이 1 증가한 스택 텐서(stack_dim)입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Empty tensor slice, dim out of bounds, or mismatched shapes.",
+      "when_ko": "빈 텐서 슬라이스, dim 범위 초과, 형상 불일치 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "stack_dim unsqueezes each input via zero-copy reshape() (inserting 1 at dim) and delegates directly to cat_dim().",
+    "ko": "stack_dim은 각 입력에 무복사 reshape()(dim 위치에 1 삽입)을 적용한 뒤 cat_dim()에 직접 위임합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = cat_dim(&ctx, &[&a, &b], a.rank() - 1)?;",
+    "py": "y = synop.compute.cat_dim([a, b], -1)",
+    "ts": "const y = catDim([a, b], -1);",
+    "cpp": "auto y = synop::compute::cat_dim({a, b}, 1);",
+    "c99": "synop_compute_cat_dim(ptrs, 2, 1, &out)",
+    "cs": "var y = Compute.CatDim(new[] { a, b }, 1);",
+    "java": "var y = Compute.catDim(List.of(a, b), 1L);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, cat_dim, stack_dim};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet a = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0])?;\nlet b = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[5.0, 6.0, 7.0, 8.0])?;\nlet c = cat_dim(&ctx, &[&a, &b], a.rank() - 1)?;\nlet s = stack_dim(&ctx, &[&a, &b], 0)?;",
+    "py": "import synop\nimport synop.compute as C\n\na = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2])\nb = synop.Tensor.from_list([5.0, 6.0, 7.0, 8.0], [2, 2])\nc = C.cat_dim([a, b], -1)\ns = C.stack_dim([a, b], -1)",
+    "ts": "import { Tensor, catDim, stackDim } from \"synop\";\n\nconst a = Tensor.fromFloat32Array([1, 2, 3, 4], [2, 2]);\nconst b = Tensor.fromFloat32Array([5, 6, 7, 8], [2, 2]);\nconst c = catDim([a, b], -1);\nconst s = stackDim([a, b], -1);"
+  },
+  "related": [
+    "slice-permute-nd",
+    "dense-tensor",
+    "where-tril-triu"
+  ],
+  "compare": {
+    "bad_title_en": "Casting dim = -1 directly to usize in Rust",
+    "bad_title_ko": "Rust에서 dim = -1을 usize로 직접 캐스팅",
+    "good_title_en": "Normalize negative dim via rank + dim (matching Node resolve_dim)",
+    "good_title_ko": "rank + dim으로 음수 차원 정규화 (Node resolve_dim 동일 패턴)",
+    "bad_code": "// Wraps -1i32 to 18446744073709551615usize -> out-of-bounds error!\nlet y = cat_dim(&ctx, &[&a, &b], (-1i32) as usize)?;",
+    "good_code": "// Normalize negative axis against rank (cat_dim: rank, stack_dim: rank + 1)\nlet dim_i: i32 = -1;\nlet r = a.rank() as i32;\nlet d = if dim_i < 0 { r + dim_i } else { dim_i };\nassert!(d >= 0 && d < r);\nlet y = cat_dim(&ctx, &[&a, &b], d as usize)?;"
+  }
+}

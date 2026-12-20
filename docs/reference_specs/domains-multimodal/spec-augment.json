@@ -1,0 +1,97 @@
+{
+  "slug": "spec-augment",
+  "category": "domains-multimodal",
+  "order": 7,
+  "group_en": "2. Audio DSP & Speech (synop-audio)",
+  "group_ko": "2. 오디오 DSP 및 음성 (synop-audio)",
+  "name": "spec_augment / spec_augment_batch / SpecAugmentTransform",
+  "kind": "function",
+  "module": "synop_audio::dsp / synop_audio::frontend",
+  "safety": "#![forbid(unsafe_code)] · deterministic Philox PRNG",
+  "pytorch_equiv": "torchaudio.transforms.FrequencyMasking + TimeMasking",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Applies deterministic Philox-seeded SpecAugment frequency and time masking to `[n_frames, n_bins]` spectrograms, with `spec_augment_batch` adding piecewise-linear TimeWarping across `[B, T, F]` batches.",
+    "ko": "결정론적 Philox 시드로 `[n_frames, n_bins]` 스펙트로그램에 주파수·시간 마스킹을 적용합니다. `spec_augment_batch`는 `[B, T, F]` 배치에 구간 선형 TimeWarping까지 병렬 수행합니다."
+  },
+  "why": {
+    "en": "ASR models (Conformer, RNN-T, Whisper fine-tuning) quickly overfit to specific frequency bands or utterance timings without spectral masking. Keying every batch item with an independent Philox sub-seed guarantees bit-exact augmentation replay across workers.",
+    "ko": "Conformer, RNN-T, Whisper 미세조정 등 ASR 모델은 스펙트럼 마스킹 없이 학습하면 특정 주파수 대역이나 발화 타이밍에 쉽게 과적합됩니다. 배치 항목마다 독립 Philox 서브 시드를 부여해 워커 간 비트 단위 재현성을 보장합니다."
+  },
+  "signature": "pub fn spec_augment(spec: &[f32], n_frames: usize, n_bins: usize, freq_mask_param: usize, num_freq_masks: usize, time_mask_param: usize, num_time_masks: usize, mask_value: f32, seed: u64) -> Vec<f32>\npub fn spec_augment_batch(specs: &[f32], batch: usize, n_frames: usize, n_bins: usize, time_warp_w: usize, freq_mask_param: usize, num_freq_masks: usize, time_mask_param: usize, num_time_masks: usize, mask_value: f32, seed: u64) -> ComputeResult<Vec<f32>>",
+  "params": [
+    {
+      "name": "spec / specs",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Input Log-Mel or magnitude spectrogram flattened as `[n_frames, n_bins]` (or `[batch, n_frames, n_bins]`).",
+      "desc_ko": "`[n_frames, n_bins]`(또는 `[batch, n_frames, n_bins]`) 형상의 입력 스펙트로그램입니다."
+    },
+    {
+      "name": "time_warp_w",
+      "type": "usize",
+      "default": "required (batch only)",
+      "desc_en": "Maximum horizontal anchor shift for piecewise-linear TimeWarping (`0` disables warping).",
+      "desc_ko": "구간 선형 TimeWarping의 최대 수평 앵커 이동량입니다(`0`이면 비활성화)."
+    },
+    {
+      "name": "freq_mask_param, num_freq_masks",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Maximum masked frequency width (clamped to `n_bins`) and number of random frequency stripes.",
+      "desc_ko": "최대 주파수 마스크 너비(`n_bins`로 클램프)와 적용할 마스크 개수입니다."
+    },
+    {
+      "name": "time_mask_param, num_time_masks",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Maximum masked frame count (clamped to `n_frames`) and number of random time stripes.",
+      "desc_ko": "최대 시간 마스크 프레임 수(`n_frames`로 클램프)와 적용할 마스크 개수입니다."
+    },
+    {
+      "name": "mask_value, seed",
+      "type": "f32, u64",
+      "default": "required",
+      "desc_en": "Fill value written to masked cells (e.g. `0.0` after CMVN) and deterministic Philox seed.",
+      "desc_ko": "마스킹된 위치에 채울 값(예: CMVN 이후 `0.0`)과 결정론적 Philox 시드입니다."
+    }
+  ],
+  "returns": {
+    "type": "Vec<f32> / ComputeResult<Vec<f32>>",
+    "desc_en": "Augmented spectrogram matching the input shape.",
+    "desc_ko": "입력과 동일한 형상의 증강된 스펙트로그램을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`spec_augment_batch` returns an error if `batch == 0` or `specs.len() != batch * n_frames * n_bins`.",
+      "when_ko": "`spec_augment_batch`에서 `batch == 0`이거나 `specs.len() != batch * n_frames * n_bins`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "`spec_augment_batch` assigns each item `b` a golden-ratio mixed sub-seed `seed + (b + 1) * 0x9E37_79B9_7F4A_7C15`, optionally warps the time axis linearly around anchor `t0 -> t0 + delta` when `n_frames > 2 * time_warp_w + 1`, and then applies frequency/time masks in parallel via `parallel_chunks_mut_scoped`.",
+    "ko": "`spec_augment_batch`는 항목 `b`마다 황금비 혼합 서브 시드를 부여합니다. `n_frames > 2 * time_warp_w + 1`이면 기준점 `t0 -> t0 + delta` 중심으로 시간축을 선형 워핑한 뒤, `parallel_chunks_mut_scoped`로 주파수·시간 마스킹을 병렬 적용합니다."
+  },
+  "calls": {
+    "rs": "synop_audio::spec_augment_batch(&batch_mel, b, t, f, 5, 15, 2, 20, 2, 0.0, seed)?",
+    "py": "aug = synop.audio.spec_augment(mel, t, f, 15, 2, 20, 2, 0.0, seed)",
+    "c99": "synop_audio_spec_augment_batch(specs, b, t, f, 5, 15, 2, 20, 2, 0.0f, seed, out, cap, &out_len)"
+  },
+  "examples": {
+    "rs": "use synop_audio::{spec_augment, SpecAugmentTransform};\n\nlet mel = vec![1.0_f32; 100 * 80];\nlet masked = spec_augment(&mel, 100, 80, 12, 2, 16, 2, 0.0, 42);\nassert_eq!(masked.len(), mel.len());\nlet _t = SpecAugmentTransform { freq_mask_param: 12, num_freq_masks: 2, time_mask_param: 16, num_time_masks: 2, mask_value: 0.0 };",
+    "py": "import synop\n\naug = synop.audio.spec_augment_batch(specs, b, 100, 80, 5, 12, 2, 16, 2, 0.0, 42)"
+  },
+  "compare": {
+    "bad_title_en": "Shared RNG stream across batch shifts masks when batch size changes",
+    "bad_title_ko": "배치 전체가 단일 RNG 스트림을 공유하면 배치 크기에 따라 마스크가 바뀝니다",
+    "good_title_en": "Per-item golden-ratio Philox sub-seed in spec_augment_batch",
+    "good_title_ko": "항목별 황금비 Philox 서브 시드 기반 배치 증강",
+    "bad_code": "// Mask for sample b depends on how many draws sample b-1 consumed",
+    "good_code": "let aug = spec_augment_batch(&specs, b, t, f, 5, 15, 2, 20, 2, 0.0, seed)?;\n// Sample b gets identical warp & masks regardless of thread scheduling"
+  },
+  "related": [
+    "log-mel-spectrogram",
+    "conformer-rnnt-rvq",
+    "mixup-cutmix"
+  ]
+}

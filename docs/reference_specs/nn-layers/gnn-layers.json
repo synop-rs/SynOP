@@ -1,0 +1,80 @@
+{
+  "slug": "gnn-layers",
+  "order": 24,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "GraphBatch / GcnConv (+ GatV2/GraphSage/Gin/GPS)",
+  "kind": "struct",
+  "module": "synop_nn::gnn / domains",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch_geometric.nn (GCNConv / GATv2Conv / GPSConv)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Graph Neural Network layers operating on sparse `GraphBatch` topology (`GcnConv`, `GatV2Conv`, `GraphSageConv`, `GinConv`, `MpnnEdgeConv`, `RGcnConv`, `GlobalGraphPool`, `GraphTransformerGpsBlock`).",
+    "ko": "희소 `GraphBatch` 토폴로지 위에서 동작하는 GNN 레이어 모음입니다(`GcnConv`, `GatV2Conv`, `GraphSageConv`, `GinConv`, `MpnnEdgeConv`, `RGcnConv`, `GlobalGraphPool`, `GraphTransformerGpsBlock`)."
+  },
+  "why": {
+    "en": "Unifies homogeneous, relational (edge-type), edge-attributed, and multi-graph batched message passing behind a single immutable `GraphBatch` container without external C++ scatter extensions.",
+    "ko": "외부 C++ scatter 확장 없이 단일 `GraphBatch` 컨테이너로 동종·관계형(edge-type)·엣지 속성·다중 그래프 배치 메시지 패싱을 통합 제공합니다."
+  },
+  "signature": "pub struct GraphBatch { /* num_nodes, edge_src, edge_dst, edge_attr, edge_type, node_graph_id, num_graphs */ }",
+  "params": [
+    {
+      "name": "num_nodes",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Total number of nodes in the batched graph.",
+      "desc_ko": "배치 그래프의 전체 노드 수입니다."
+    },
+    {
+      "name": "edge_src / edge_dst",
+      "type": "Vec<usize>",
+      "default": "required",
+      "desc_en": "COO source and destination node index lists (equal length).",
+      "desc_ko": "동일 길이의 COO 출발/도착 노드 인덱스 목록입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<GraphBatch> / DenseTensor",
+    "desc_en": "Node embedding tensor `[num_nodes, out_dim]` (or `[num_graphs, dim]` for `GlobalGraphPool`).",
+    "desc_ko": "노드 임베딩 `[num_nodes, out_dim]`(또는 `GlobalGraphPool`의 경우 `[num_graphs, dim]`)을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`edge_src.len() != edge_dst.len()` or any node index >= `num_nodes`.",
+      "when_ko": "`edge_src`와 `edge_dst` 길이가 다르거나 노드 인덱스가 범위를 벗어날 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`GcnConv` lives in `domains.rs` taking an explicit dense normalized adjacency tensor; `GraphBatch`, `GatV2Conv`, `GraphSageConv`, `GinConv`, `MpnnEdgeConv`, `RGcnConv`, `GlobalGraphPool`, and `GraphTransformerGpsBlock` live in `gnn.rs` with `ParamOverlay` support.",
+    "ko": "`GcnConv`는 `domains.rs`에, `GraphBatch`와 나머지 메시지 패싱·GPS 블록은 `gnn.rs`에 구현되어 있으며 `ParamOverlay`를 지원합니다."
+  },
+  "calls": {
+    "rs": "GraphBatch::homogeneous(n, src, dst)?; GatV2Conv::new(&ctx, in_d, out_d, heads, 0.2, &mut rng)?",
+    "py": "synop.nn.GatV2Conv(16, 8, 4).forward(x, synop.nn.GraphBatch(num_nodes, src, dst))",
+    "ts": "new GatV2Conv(16, 8, 4).forward(x, new GraphBatch(numNodes, src, dst))",
+    "cpp": "synop::nn::GraphLayer::gatv2(16, 8, 4)->forward(x, graph)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{GatV2Conv, GraphBatch, SplitMix64};\nlet graph = GraphBatch::homogeneous(4, vec![0, 1, 2], vec![1, 2, 3])?;\nlet mut rng = SplitMix64::new(42);\nlet gat = GatV2Conv::new(&ctx, 16, 8, 4, 0.2, &mut rng)?;\nlet y = gat.forward_infer(&ctx, &x, &graph)?;",
+    "py": "import synop\ng = synop.nn.GraphBatch(4, [0, 1, 2], [1, 2, 3])\ngat = synop.nn.GatV2Conv(16, 8, 4)\ny = gat.forward(x, g)",
+    "ts": "import { GatV2Conv, GraphBatch } from \"synop\";\nconst g = new GraphBatch(4, [0, 1, 2], [1, 2, 3]);\nconst y = new GatV2Conv(16, 8, 4).forward(x, g);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto gat = synop::nn::GraphLayer::gatv2(16, 8, 4);\nauto y = gat->forward(x, graph);"
+  },
+  "compare": {
+    "bad_title_en": "Dense [N, N] adjacency matrices blow up memory on sparse graphs",
+    "bad_title_ko": "희소 그래프에 밀집 [N, N] 인접 행렬을 사용해 메모리 낭비",
+    "good_title_en": "COO GraphBatch scales linearly with edge count",
+    "good_title_ko": "COO GraphBatch는 엣지 수에 선형적으로 확장",
+    "bad_code": "// O(N^2) dense matrix for a graph with average degree 3",
+    "good_code": "let graph = GraphBatch::homogeneous(num_nodes, src, dst)?; // O(E)"
+  },
+  "related": [
+    "multi-head-attention",
+    "linear",
+    "transformer-block",
+    "module-trait"
+  ],
+  "category": "nn-layers"
+}

@@ -1,0 +1,94 @@
+{
+  "slug": "matmul",
+  "category": "tensor-compute",
+  "order": 20,
+  "group_en": "3. GEMM, Attention, RoPE & Convolutions",
+  "group_ko": "3. GEMM · 어텐션 · RoPE · 합성곱",
+  "name": "matmul",
+  "kind": "function",
+  "module": "synop_compute::ops",
+  "safety": "33-DType BackendRegistry + core::matmul (0x0200)",
+  "pytorch_equiv": "torch.matmul",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Polymorphic matrix multiplication validated against core::matmul (0x0200) across all 33 ScalarDTypes, 2D/3D/4D batches, and cuBLASLt/OOT backends.",
+    "ko": "core::matmul (0x0200)로 검증되며 33종 ScalarDType, 2D/3D/4D 배치, cuBLASLt/OOT 백엔드를 지원하는 다형성 행렬 곱셈입니다."
+  },
+  "why": {
+    "en": "2D inputs route directly through BackendRegistry::matmul_typed (including exact F128, complex types, and BF16/FP8 mixed precision), while 3D/4D batched inputs route to native CPU/CUDA batched GEMM or HostBridged fallback.",
+    "ko": "2D 입력은 BackendRegistry::matmul_typed로 직접 라우팅되어 F128·복소수·BF16/FP8 혼합 정밀도를 지원하며, 3D/4D 배치 입력은 네이티브 CPU/CUDA 배치 GEMM 또는 HostBridged 폴백으로 실행됩니다."
+  },
+  "signature": "pub fn matmul(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor, transpose_b: bool) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "a",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Left matrix/batch tensor [..., M, K].",
+      "desc_ko": "좌측 행렬/배치 텐서 [..., M, K]입니다."
+    },
+    {
+      "name": "b",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Right matrix/batch tensor [..., K, N] (or [..., N, K] when transpose_b=true).",
+      "desc_ko": "우측 행렬/배치 텐서 `[..., K, N]` (`transpose_b=true`면 `[..., N, K]`)입니다."
+    },
+    {
+      "name": "transpose_b",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "If true, computes a @ b^T without materializing a transposed copy.",
+      "desc_ko": "true면 전치 사본을 만들지 않고 a @ b^T를 계산합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Product tensor [..., M, N] with promoted ScalarDType.",
+    "desc_ko": "승격된 ScalarDType을 가진 곱 텐서 [..., M, N]입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::Schema(OpSchemaError)",
+      "when_en": "Inner dimension K mismatch or incompatible batch dims.",
+      "when_ko": "내부 차원 K 불일치 또는 호환되지 않는 배치 차원일 때 반환됩니다."
+    },
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Unsupported dtype promotion pair.",
+      "when_ko": "지원되지 않는 DType 승격 쌍일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "For general transpose_a + transpose_b combinations, use matmul_ex(ctx, a, b, transpose_a, transpose_b).",
+    "ko": "transpose_a와 transpose_b의 일반 조합이 필요하면 matmul_ex(ctx, a, b, transpose_a, transpose_b)를 사용합니다."
+  },
+  "formula": "Y_{i,j} = \\sum_{k=0}^{K-1} A_{i,k} B_{k,j}",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = matmul(&ctx, &a, &b, false)?;",
+    "py": "y = synop.compute.matmul(a, b, False)",
+    "ts": "const y = matmul(a, b, false);",
+    "cpp": "auto y = a.matmul(b, false);",
+    "c99": "synop_tensor_matmul(a, b, false, &out)",
+    "cs": "var y = a.MatMul(b, false);",
+    "java": "var y = a.matmul(b, false);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, matmul};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet a = DenseTensor::from_f32_slice(&ctx, &[2, 3], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?;\nlet b = DenseTensor::from_f32_slice(&ctx, &[2, 3], &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0])?;\nlet y = matmul(&ctx, &a, &b, true)?;",
+    "py": "import synop\nimport synop.compute as C\n\na = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [2, 3])\nb = synop.Tensor.from_list([1.0, 0.0, 0.0, 0.0, 1.0, 0.0], [2, 3])\ny = C.matmul(a, b, True)"
+  },
+  "related": [
+    "quant-matmul",
+    "einsum",
+    "sdpa",
+    "promote-dtypes"
+  ]
+}

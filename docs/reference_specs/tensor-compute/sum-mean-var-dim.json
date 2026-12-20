@@ -1,0 +1,96 @@
+{
+  "slug": "sum-mean-var-dim",
+  "category": "tensor-compute",
+  "order": 27,
+  "group_en": "4. Reductions, Shape Ops & Selection",
+  "group_ko": "4. 축소 · 형상 변환 · 조건 선택",
+  "name": "sum_dim / mean_dim / var_dim",
+  "kind": "function",
+  "module": "synop_compute::tensor_core_ops",
+  "safety": "outer/dim/inner reduction + keepdim",
+  "pytorch_equiv": "torch.{sum,mean,var}(x, dim, keepdim=...)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Axis reduction primitives for sum, arithmetic mean, and biased/unbiased variance along any dimension.",
+    "ko": "임의의 차원에 대해 합(sum), 산술 평균(mean), 편향/비편향 분산(var)을 계산하는 축소 연산군입니다."
+  },
+  "why": {
+    "en": "Unified outer * dim_size * inner indexing avoids materializing transposes before reducing across interior dimensions.",
+    "ko": "outer * dim_size * inner 통합 인덱싱을 사용해 내부 차원 축소 시 전치 복사본을 만들지 않습니다."
+  },
+  "signature": "pub fn sum_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize, keepdim: bool) -> ComputeResult<DenseTensor>\npub fn mean_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize, keepdim: bool) -> ComputeResult<DenseTensor>\npub fn var_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize, unbiased: bool, keepdim: bool) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor.",
+      "desc_ko": "입력 텐서입니다."
+    },
+    {
+      "name": "dim",
+      "type": "usize (isize in Py sum/mean, number in TS)",
+      "default": "required",
+      "desc_en": "Target reduction axis (negative dims supported in Python sum_dim/mean_dim and TS).",
+      "desc_ko": "축소할 대상 차원입니다(Python sum_dim/mean_dim 및 TS는 음수 차원 지원)."
+    },
+    {
+      "name": "unbiased",
+      "type": "bool",
+      "default": "true (TS)",
+      "desc_en": "For var_dim: true divides by (N - 1), false divides by N.",
+      "desc_ko": "var_dim 전용: true는 (N - 1), false는 N으로 나눕니다."
+    },
+    {
+      "name": "keepdim",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "Retains the reduced dimension with length 1 when true.",
+      "desc_ko": "true면 축소된 차원을 길이 1로 유지합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Reduced tensor with axis dim removed (or length 1 if keepdim=true).",
+    "desc_ko": "dim 차원이 제거된(keepdim=true면 길이 1) 축소 결과 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "dim >= rank or dim_size <= 1 when unbiased=true in var_dim.",
+      "when_ko": "dim >= rank이거나 var_dim에서 unbiased=true인데 dim_size <= 1일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward passes: sum_mean_dim_bwd() and var_dim_bwd(). Related reductions: logsumexp_dim(), cumsum_dim(), max_min_dim().",
+    "ko": "역전파는 sum_mean_dim_bwd()와 var_dim_bwd()이며, 관련 축소 연산으로 logsumexp_dim(), cumsum_dim(), max_min_dim()이 있습니다."
+  },
+  "formula": "\\operatorname{var}(x) = \\frac{1}{N - \\mathbb{1}_{\\mathrm{unbiased}}} \\sum_{i=1}^{N} (x_i - \\bar{x})^2",
+  "diagram": "",
+  "calls": {
+    "rs": "let m = mean_dim(&ctx, &x, 1, true)?;",
+    "py": "m = synop.compute.mean_dim(x, -1, True)",
+    "ts": "const m = meanDim(x, -1, true);",
+    "cpp": "auto m = synop::compute::mean_dim(x, 1, true);",
+    "c99": "synop_compute_mean_dim(x, 1, true, &out)",
+    "cs": "var m = Compute.MeanDim(x, 1, true);",
+    "java": "var m = Compute.meanDim(x, 1L, true);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, mean_dim, sum_dim, var_dim};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[1.0, 2.0, 3.0, 4.0, 2.0, 4.0, 6.0, 8.0])?;\nlet s = sum_dim(&ctx, &x, 1, false)?;\nlet m = mean_dim(&ctx, &x, 1, true)?;\nlet v = var_dim(&ctx, &x, 1, true, false)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0, 2.0, 4.0, 6.0, 8.0], [2, 4])\ns = C.sum_dim(x, -1, False)\nm = C.mean_dim(x, -1, True)\nv = C.var_dim(x, 1, True, False)"
+  },
+  "related": [
+    "argmax-topk-dim",
+    "softmax",
+    "log-softmax",
+    "layernorm"
+  ]
+}

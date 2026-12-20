@@ -1,0 +1,87 @@
+{
+  "slug": "snn-lif-layers",
+  "order": 23,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "LifNeuron (+ Plif/Alif/Aelif/Izhikevich/Spikformer)",
+  "kind": "struct",
+  "module": "synop_nn::domains / snn",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "snntorch.Leaky / spikingjelly.LIFNode",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Neuromorphic Spiking Neural Network suite anchored by `LifNeuron` with surrogate gradients, extended with learnable-decay `PlifNeuron`, adaptive-threshold `AlifNeuron`/`AelifNeuron`, `IzhikevichNeuron`, `BitPackedSpikeLinear`, `EpropLinear`, `StdpSynapse`, and `SpikformerBlock`.",
+    "ko": "대리 기울기 기반 `LifNeuron`을 중심으로 학습형 감쇠 `PlifNeuron`, 적응 임계값 `AlifNeuron`/`AelifNeuron`, `IzhikevichNeuron`, `BitPackedSpikeLinear`, `EpropLinear`, `StdpSynapse`, `SpikformerBlock`을 제공하는 뉴로모픽 SNN 모듈 모음입니다."
+  },
+  "why": {
+    "en": "Enables event-driven, low-power temporal computing and online biological plasticity (`EpropLinear`, `StdpSynapse`) in pure Rust with deterministic surrogate-gradient backpropagation through time.",
+    "ko": "순수 Rust 환경에서 결정론적 대리 기울기 역전파와 온라인 생물학적 가소성(`EpropLinear`, `StdpSynapse`), 비트 패킹 이벤트 기반 연산을 지원합니다."
+  },
+  "signature": "pub struct LifNeuron { pub beta: f32, pub threshold: f32, pub surrogate_alpha: f32 }",
+  "params": [
+    {
+      "name": "beta",
+      "type": "f32",
+      "default": "0.9 (bindings)",
+      "desc_en": "Membrane potential leak/decay factor.",
+      "desc_ko": "막전위 감쇠 계수입니다."
+    },
+    {
+      "name": "threshold",
+      "type": "f32",
+      "default": "1.0 (bindings)",
+      "desc_en": "Firing threshold for spike generation.",
+      "desc_ko": "스파이크 발화 임계값입니다."
+    },
+    {
+      "name": "surrogate_alpha",
+      "type": "f32",
+      "default": "2.0 (bindings)",
+      "desc_en": "Steepness of surrogate gradient during backward pass.",
+      "desc_ko": "역전파 대리 기울기의 가파름 계수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, DenseTensor)>",
+    "desc_en": "`step_infer` / `step_train` return `(spikes, v_next)` tensors matching input shape.",
+    "desc_ko": "`step_infer`/`step_train`은 `(spikes, v_next)` 텐서 튜플을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Shape mismatch between input current `x` and previous membrane state `v_prev`.",
+      "when_ko": "입력 전류 `x`와 이전 막전위 `v_prev`의 형상이 일치하지 않을 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Core `LifNeuron` lives in `domains.rs`; advanced neurons (`PlifNeuron`, `AlifNeuron`, `AelifNeuron`, `IzhikevichNeuron`) and event-driven layers (`BitPackedSpikeLinear`, `EpropLinear`, `StdpSynapse`, `SpikformerBlock`, `AelifSpikingBlock`) live in `snn.rs`.",
+    "ko": "기본 `LifNeuron`은 `domains.rs`에, 확장 뉴런 및 이벤트 기반/학습 레이어는 `snn.rs`에 구현되어 있습니다."
+  },
+  "calls": {
+    "rs": "LifNeuron { beta: 0.9, threshold: 1.0, surrogate_alpha: 2.0 }.step_infer(&ctx, &x, &v_prev)?",
+    "py": "synop.nn.LifNeuron(beta=0.9, threshold=1.0, surrogate_alpha=2.0).step(x, v_prev)",
+    "ts": "new LifNeuron({ beta: 0.9, threshold: 1.0, surrogateAlpha: 2.0 }).step(x, vPrev)",
+    "cpp": "synop::nn::LifNeuron::create(0.9f, 1.0f, 2.0f)->step(x, v_prev)"
+  },
+  "examples": {
+    "rs": "use synop_nn::LifNeuron;\nlet lif = LifNeuron { beta: 0.9, threshold: 1.0, surrogate_alpha: 2.0 };\nlet (spikes, v_next) = lif.step_infer(&ctx, &x, &v_prev)?;",
+    "py": "import synop\nlif = synop.nn.LifNeuron(beta=0.9, threshold=1.0, surrogate_alpha=2.0)\nspikes, v_next = lif.step(x, v_prev)",
+    "ts": "import { LifNeuron } from \"synop\";\nconst lif = new LifNeuron({ beta: 0.9, threshold: 1.0, surrogateAlpha: 2.0 });\nconst { spikes, vNext } = lif.step(x, vPrev);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto lif = synop::nn::LifNeuron::create(0.9f, 1.0f, 2.0f);\nauto out = lif->step(x, v_prev);"
+  },
+  "compare": {
+    "bad_title_en": "Zero gradient from non-differentiable Heaviside spike",
+    "bad_title_ko": "미분 불가능한 계단 함수 때문에 기울기가 0으로 소실됨",
+    "good_title_en": "LifNeuron uses configurable surrogate gradient alpha",
+    "good_title_ko": "LifNeuron이 설정 가능한 대리 기울기 알파로 역전파 지원",
+    "bad_code": "let spike = (v >= thresh) as f32; // dSpike/dV == 0",
+    "good_code": "let (spikes, v_next) = lif.step_train(&mut tape, &x, &v_prev)?;"
+  },
+  "related": [
+    "linear",
+    "dropout",
+    "ssm-mamba",
+    "module-trait"
+  ],
+  "category": "nn-layers"
+}

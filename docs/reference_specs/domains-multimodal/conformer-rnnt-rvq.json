@@ -1,0 +1,92 @@
+{
+  "slug": "conformer-rnnt-rvq",
+  "category": "domains-multimodal",
+  "order": 8,
+  "group_en": "2. Audio DSP & Speech (synop-audio)",
+  "group_ko": "2. 오디오 DSP 및 음성 (synop-audio)",
+  "name": "ConformerBlock / RnntTransducerModel / ResidualVectorQuantizer / FsqQuantizer",
+  "kind": "struct",
+  "module": "synop_audio::models",
+  "safety": "#![forbid(unsafe_code)] · CUDA NVRTC RNN-T loss",
+  "pytorch_equiv": "torchaudio.models.Conformer / RNNT / Warp-RNNT",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "End-to-end speech & neural audio codec building blocks: Macaron `ConformerBlock`, streaming `RnntTransducerModel` (backed by CUDA/CPU `rnnt_loss_fwd_bwd`), multi-stage EMA `ResidualVectorQuantizer`, and lookup-free `FsqQuantizer`.",
+    "ko": "종단간 음성 인식 및 뉴럴 오디오 코덱 모듈입니다. Macaron `ConformerBlock`, 스트리밍 `RnntTransducerModel`(CUDA/CPU `rnnt_loss_fwd_bwd` 연동), 다단계 EMA `ResidualVectorQuantizer`, 무코드북 `FsqQuantizer`를 제공합니다."
+  },
+  "why": {
+    "en": "Modern speech systems combine local depthwise convolutions with global attention (`ConformerBlock`), align variable-length audio to token streams (`RnntTransducerModel`), and discretize waveforms into compact codec tokens (`ResidualVectorQuantizer` / `FsqQuantizer`). Shipping all four in zero-dep Rust lets ASR and audio-LLM pipelines run natively end-to-end.",
+    "ko": "현대 음성 모델은 지역 깊이별 합성곱과 전역 어텐션을 결합하고(`ConformerBlock`), 가변 길이 음성과 토큰 시퀀스를 정렬하며(`RnntTransducerModel`), 파형을 이산 코덱 토큰으로 양자화합니다(`ResidualVectorQuantizer` / `FsqQuantizer`). 네 모듈을 외부 의존성 없는 Rust로 제공해 ASR 및 오디오 LLM 파이프라인을 네이티브로 구동합니다."
+  },
+  "signature": "pub struct ConformerBlock { d_model, num_heads, conv_kernel, ffn1_*, q/k/v/o_proj, conv_pw1/dw/pw2, ffn2_*, norm_* }\npub struct RnntTransducerModel { d_model, joint_dim, vocab_size, blank_id, enc_proj, pred_embed, pred_proj, joint_out }\npub struct ResidualVectorQuantizer { num_quantizers, codebook_size, dim, ema_decay, codebooks, ema_counts }\npub struct FsqQuantizer { levels: Vec<usize>, basis: Vec<usize>, codebook_size: usize }",
+  "params": [
+    {
+      "name": "ConformerBlock::new",
+      "type": "(ctx, d_model, num_heads, ffn_hidden, conv_kernel, rng)",
+      "default": "required",
+      "desc_en": "Requires `d_model % num_heads == 0` and odd `conv_kernel` for symmetric depthwise padding.",
+      "desc_ko": "`d_model % num_heads == 0`과 대칭 패딩을 위한 홀수 `conv_kernel`이 필요합니다."
+    },
+    {
+      "name": "RnntTransducerModel::new",
+      "type": "(ctx, d_model, joint_dim, vocab_size, blank_id, rng)",
+      "default": "required",
+      "desc_en": "Creates encoder/predictor projections, embedding table, and `[B, T, U, V]` joint output head.",
+      "desc_ko": "인코더·예측기 투영, 임베딩 테이블, `[B, T, U, V]` 조인트 출력 헤드를 생성합니다."
+    },
+    {
+      "name": "ResidualVectorQuantizer::new",
+      "type": "(num_quantizers, codebook_size, dim, ema_decay, rng)",
+      "default": "required",
+      "desc_en": "Initializes `num_quantizers` residual codebooks with EMA usage counts and commitment loss tracking.",
+      "desc_ko": "EMA 사용량 카운트와 커밋먼트 손실을 갖춘 `num_quantizers`개 잔차 코드북을 초기화합니다."
+    },
+    {
+      "name": "FsqQuantizer::new",
+      "type": "(levels: Vec<usize>)",
+      "default": "required",
+      "desc_en": "Finite Scalar Quantization with per-axis quantization levels (all `>= 2`); total `codebook_size = prod(levels)`.",
+      "desc_ko": "축별 양자화 레벨(모두 `>= 2`)을 갖는 유한 스칼라 양자화기입니다. 총 코드북 크기는 모든 레벨의 곱입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Self> / Self",
+    "desc_en": "Constructed speech encoder, transducer, or discrete audio quantizer (`ConformerBlock` supports `forward_infer_with_overlay`).",
+    "desc_ko": "초기화된 음성 인코더·트랜스듀서·이산 오디오 양자화기를 반환합니다(`ConformerBlock`은 오버레이 추론 지원)."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Even `conv_kernel` or `d_model % num_heads != 0` in `ConformerBlock`; any `level < 2` or empty `levels` in `FsqQuantizer`; invalid `blank_id` or `[B, T, U, V]` shape mismatch in `rnnt_loss_fwd_bwd`.",
+      "when_ko": "`ConformerBlock`의 짝수 `conv_kernel` 또는 헤드 수 불일치, `FsqQuantizer`의 `level < 2` 또는 빈 `levels`, `rnnt_loss_fwd_bwd`의 잘못된 `blank_id`/형상 불일치 시 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "`ConformerBlock` executes the Macaron sandwich: `0.5 * FFN1 → MHSA → Depthwise Conv Module → 0.5 * FFN2 → RmsNorm`. `RnntTransducerModel` computes `[B, T, U, V]` joint logits, delegates exact forward-backward log-semiring DP to `rnnt_loss_fwd_bwd` (native CUDA NVRTC or CPU reference), and supports greedy streaming decode.",
+    "ko": "`ConformerBlock`은 `0.5 * FFN1 → MHSA → 깊이별 Conv 모듈 → 0.5 * FFN2 → RmsNorm` Macaron 구조를 실행합니다. `RnntTransducerModel`은 `[B, T, U, V]` 조인트 로짓을 만들고, 정확한 log-semiring 전방-후방 DP를 `rnnt_loss_fwd_bwd`(CUDA NVRTC 또는 CPU)로 계산하며 그리디 스트리밍 디코딩을 지원합니다."
+  },
+  "diagram": "flowchart TD\n    PCM[\"Mono PCM (16 kHz)\"] --> STFT[\"stft / stft_ex (Hann)\"]\n    STFT --> MEL[\"mel_filterbank_ex (Slaney 80)\"]\n    MEL --> LOG[\"LogMelFrontend [T, 80]\"]\n    LOG --> AUG[\"SpecAugmentTransform (Philox)\"]\n    AUG --> CONF[\"ConformerBlock (FFN/2 + MHSA + DWConv + FFN/2)\"]\n    CONF --> RNNT[\"RnntTransducerModel [B, T, U, V]\"]\n    CONF --> CODEC[\"ResidualVectorQuantizer / FsqQuantizer\"]\n    RNNT --> LOSS[\"rnnt_loss_fwd_bwd (CUDA/CPU DP)\"]",
+  "calls": {
+    "rs": "let conf = ConformerBlock::new(&ctx, 128, 4, 256, 15, &mut rng)?;\nlet rnnt = RnntTransducerModel::new(&ctx, 128, 64, 1024, 0, &mut rng)?;",
+    "py": "conf = synop.audio.ConformerBlock(...)\nrnnt = synop.audio.RnntTransducerModel(...)",
+    "c99": "synop_audio_rnnt_loss_fwd_bwd(ctx, logits, targets, t_lens, u_lens, 0, &loss, &grad)"
+  },
+  "examples": {
+    "rs": "use synop_audio::{ConformerBlock, FsqQuantizer, ResidualVectorQuantizer, RnntTransducerModel};\nuse synop_compute::{ComputeContext, DenseTensor};\nuse synop_nn::layers::SplitMix64;\n\nlet ctx = ComputeContext::cpu_default()?;\nlet mut rng = SplitMix64::new(1);\nlet conf = ConformerBlock::new(&ctx, 32, 4, 64, 5, &mut rng)?;\nlet x = DenseTensor::zeros_f32(&ctx, &[1, 8, 32])?;\nlet h = conf.forward_infer(&ctx, &x)?;\nlet _rnnt = RnntTransducerModel::new(&ctx, 32, 16, 16, 0, &mut rng)?;\nlet _rvq = ResidualVectorQuantizer::new(4, 64, 32, 0.99, &mut rng);\nlet fsq = FsqQuantizer::new(vec![8, 5, 5, 5])?;\nassert_eq!(fsq.codebook_size, 1000);\nassert_eq!(h.dims(), &[1, 8, 32]);",
+    "py": "import synop\n\n# Exported classes: ConformerBlock, RnntTransducerModel, ResidualVectorQuantizer, FsqQuantizer"
+  },
+  "compare": {
+    "bad_title_en": "Separate ad-hoc CTC alignment drops inter-label dependencies",
+    "bad_title_ko": "단순 CTC 정렬은 출력 토큰 간 의존성을 모델링하지 못합니다",
+    "good_title_en": "Joint Conformer + RNN-T forward-backward DP in one crate",
+    "good_title_ko": "단일 크레이트에 통합된 Conformer + RNN-T 전방-후방 DP",
+    "bad_code": "// Frame-independent softmax cannot model autoregressive label transitions",
+    "good_code": "let (loss, d_logits) = synop_audio::rnnt_loss_fwd_bwd(&ctx, &logits, &tgt, &t_lens, &u_lens, 0)?;\n// Exact log-semiring forward-backward gradients on CUDA or CPU"
+  },
+  "related": [
+    "log-mel-spectrogram",
+    "spec-augment",
+    "mfcc",
+    "stft-istft"
+  ]
+}

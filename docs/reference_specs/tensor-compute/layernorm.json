@@ -1,0 +1,95 @@
+{
+  "slug": "layernorm",
+  "category": "tensor-compute",
+  "order": 15,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "layernorm",
+  "kind": "function",
+  "module": "synop_compute::universal_ops",
+  "safety": "fused CPU/CUDA + saved mean/rstd",
+  "pytorch_equiv": "torch.nn.functional.layer_norm",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Layer Normalization over the last dimension returning (y, mean, rstd) for exact backward propagation.",
+    "ko": "정확한 역전파를 위해 (y, mean, rstd) 튜플을 반환하는 마지막 차원 기준 레이어 정규화 연산입니다."
+  },
+  "why": {
+    "en": "Normalizing activations to zero mean and unit variance stabilizes transformer and ViT training. Returning saved mean and rstd avoids recomputing reduction stats in layernorm_bwd().",
+    "ko": "활성화 값을 평균 0, 분산 1로 정규화해 트랜스포머와 ViT 학습을 안정화합니다. mean과 rstd를 반환해 layernorm_bwd()에서 축소 통계를 다시 계산하지 않습니다."
+  },
+  "signature": "pub fn layernorm(ctx: &ComputeContext, x: &DenseTensor, gamma: &DenseTensor, beta: &DenseTensor, eps: f32) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor normalized over its last dimension D.",
+      "desc_ko": "마지막 차원 D를 따라 정규화되는 입력 텐서입니다."
+    },
+    {
+      "name": "gamma",
+      "type": "&DenseTensor",
+      "default": "required (Option in Py)",
+      "desc_en": "Affine scale weight of length D.",
+      "desc_ko": "길이가 D인 아핀 스케일 가중치입니다(Python에서는 선택 인자)."
+    },
+    {
+      "name": "beta",
+      "type": "&DenseTensor",
+      "default": "required (Option in Py)",
+      "desc_en": "Affine bias vector of length D.",
+      "desc_ko": "길이가 D인 아핀 편향 벡터입니다(Python에서는 선택 인자)."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-5",
+      "desc_en": "Numerical stability epsilon added to variance.",
+      "desc_ko": "분산에 더해지는 수치 안정성 엡실론입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, DenseTensor, DenseTensor)>",
+    "desc_en": "Tuple (y, mean, rstd) where mean and rstd store per-row F32 statistics (TS wrapper returns y).",
+    "desc_ko": "(y, mean, rstd) 튜플이며 mean과 rstd는 행별 F32 통계를 저장합니다(TS 래퍼는 y만 반환합니다)."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Shape mismatch between x's last dimension and gamma/beta.",
+      "when_ko": "x의 마지막 차원과 gamma/beta 길이가 맞지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Dispatches via resolve_dispatch_mode() to NativeCpu, NativeCuda, or HostBridged fallback. Paired with layernorm_bwd().",
+    "ko": "resolve_dispatch_mode()를 통해 NativeCpu, NativeCuda, HostBridged 폴백으로 디스패치되며 layernorm_bwd()와 쌍을 이룹니다."
+  },
+  "formula": "y_i = \\frac{x_i - \\mu}{\\sqrt{\\sigma^2 + \\varepsilon}} \\cdot \\gamma_i + \\beta_i",
+  "diagram": "",
+  "calls": {
+    "rs": "let (y, mean, rstd) = layernorm(&ctx, &x, &gamma, &beta, 1e-5)?;",
+    "py": "y, mean, rstd = synop.compute.layernorm(x, gamma, beta, 1e-5)",
+    "ts": "const y = layernorm(x, gamma, beta, 1e-5);",
+    "cpp": "auto res = synop::compute::layernorm(x, gamma, beta, 1e-5f);",
+    "c99": "synop_compute_layernorm(x, gamma, beta, 1e-5f, &y, &mean, &rstd)",
+    "cs": "var res = Compute.LayerNorm(x, gamma, beta, 1e-5f);",
+    "java": "var res = Compute.layernorm(x, gamma, beta, 1e-5f);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, layernorm};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[1.0, 2.0, 3.0, 4.0, 2.0, 4.0, 6.0, 8.0])?;\nlet g = DenseTensor::from_f32_slice(&ctx, &[4], &[1.0; 4])?;\nlet b = DenseTensor::zeros_f32(&ctx, &[4])?;\nlet (y, mean, rstd) = layernorm(&ctx, &x, &g, &b, 1e-5)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0, 2.0, 4.0, 6.0, 8.0], [2, 4])\ng = synop.Tensor.from_list([1.0] * 4, [4])\nb = synop.Tensor.from_list([0.0] * 4, [4])\ny, mean, rstd = C.layernorm(x, g, b, 1e-5)"
+  },
+  "related": [
+    "rmsnorm",
+    "groupnorm",
+    "batchnorm2d"
+  ]
+}

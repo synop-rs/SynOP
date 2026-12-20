@@ -1,0 +1,92 @@
+{
+  "slug": "gaussian-splat-rasterize",
+  "category": "domains-multimodal",
+  "order": 4,
+  "group_en": "3. 3D Neural Rendering & Geometry (synop-3d)",
+  "group_ko": "3. 3D 뉴럴 렌더링 및 기하 (synop-3d)",
+  "name": "gaussian_splat_rasterize_fwd / gaussian_splat_rasterize_bwd",
+  "kind": "function",
+  "module": "synop_3d::ops",
+  "safety": "#![forbid(unsafe_code)] · CUDA NVRTC fwd/bwd + CPU parallel",
+  "pytorch_equiv": "gsplat.rasterize_gaussians",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Front-to-back alpha-compositing 2D Gaussian splat rasterizer with exact analytical backward gradients `(d_means2d, d_conics, d_colors, d_opacities)` available on both CUDA NVRTC and multi-threaded CPU.",
+    "ko": "전방→후방 알파 합성 기반 2D 가우시안 스플랫 래스터라이저와 정확한 해석적 역전파 기울기 `(d_means2d, d_conics, d_colors, d_opacities)`를 CUDA NVRTC 및 멀티스레드 CPU에서 제공합니다."
+  },
+  "why": {
+    "en": "Real-time differentiable rendering demands both forward compositing with early transmittance termination (`T < 1e-4`) and exact reverse-order gradient accumulation back to splat positions, shapes, colors, and opacities. Exposing both slice and device-resident tensor APIs avoids unnecessary host copies during training loops.",
+    "ko": "실시간 미분 가능 렌더링은 조기 투과율 종료(`T < 1e-4`)가 적용된 순방향 합성과 위치·공분산·색상·불투명도로의 정확한 역순 기울기 누적이 모두 필요합니다. 슬라이스 API와 디바이스 상주 텐서 API를 함께 제공해 학습 루프의 불필요한 호스트 복사를 줄입니다."
+  },
+  "signature": "pub fn gaussian_splat_rasterize_fwd(ctx: &ComputeContext, means2d: &DenseTensor, conics: &DenseTensor, colors: &DenseTensor, opacities: &DenseTensor, bg_rgb: [f32; 3], height: usize, width: usize) -> ComputeResult<(DenseTensor, DenseTensor)>\npub fn gaussian_splat_rasterize_bwd(d_img: &[f32], means2d: &[f32], conics: &[f32], colors: &[f32], opacities: &[f32], bg_rgb: [f32; 3], height: usize, width: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)",
+  "params": [
+    {
+      "name": "means2d",
+      "type": "&DenseTensor / &[f32]",
+      "default": "required",
+      "desc_en": "Depth-sorted 2D splat centers `[K, 2]` in pixel coordinates (pixel center is `(px + 0.5, py + 0.5)`).",
+      "desc_ko": "픽셀 좌표계의 깊이 정렬 2D 스플랫 중심 `[K, 2]`입니다(픽셀 중심 `(px + 0.5, py + 0.5)`)."
+    },
+    {
+      "name": "conics",
+      "type": "&DenseTensor / &[f32]",
+      "default": "required",
+      "desc_en": "Inverse 2D covariance parameters `[K, 3]` storing `[a, b, c]`.",
+      "desc_ko": "`[a, b, c]` 형태의 역 2D 공분산 `[K, 3]`입니다."
+    },
+    {
+      "name": "colors, opacities",
+      "type": "&DenseTensor / &[f32]",
+      "default": "required",
+      "desc_en": "Per-splat RGB colors `[K, 3]` and post-sigmoid opacities `[K]`.",
+      "desc_ko": "스플랫별 RGB 색상 `[K, 3]`과 시그모이드 적용 불투명도 `[K]`입니다."
+    },
+    {
+      "name": "bg_rgb, height, width",
+      "type": "[f32; 3], usize, usize",
+      "default": "required",
+      "desc_en": "Background RGB blended with final remaining transmittance `T`, and output image dimensions.",
+      "desc_ko": "최종 잔여 투과율 `T`에 곱해지는 배경색 RGB와 출력 이미지 높이·너비입니다."
+    }
+  ],
+  "returns": {
+    "type": "fwd: (DenseTensor, DenseTensor) · bwd: (d_m2, d_cn, d_col, d_op)",
+    "desc_en": "Forward returns `(rgb [H, W, 3], transmittance [H, W])`. Backward returns gradients for `means2d`, `conics`, `colors`, and `opacities` (also as `DenseTensor` via `gaussian_splat_rasterize_bwd_tensor`).",
+    "desc_ko": "순방향은 `(rgb [H, W, 3], transmittance [H, W])`, 역방향은 `means2d`, `conics`, `colors`, `opacities` 기울기를 반환합니다(`gaussian_splat_rasterize_bwd_tensor`는 텐서 반환)."
+  },
+  "errors": [
+    {
+      "code": "ComputeError",
+      "when_en": "Propagates CUDA allocation or kernel launch errors from `synop_gaussian_splat_rasterize_{fwd,bwd}_f32`.",
+      "when_ko": "`synop_gaussian_splat_rasterize_{fwd,bwd}_f32` 할당 또는 실행 오류를 전파합니다."
+    }
+  ],
+  "internals": {
+    "en": "Evaluates quadratic form `power = -0.5 * (a*dx^2 + 2*b*dx*dy + c*dy^2)`, skips splats outside `[-20.0, 0.0]`, clamps `alpha = min(opacity * exp(power), 0.99)`, skips `alpha < 1/255`, and stops early when `t_rem < 1e-4`. Backward replays contributing splats in reverse order using `accum_rec` initialized to `bg_rgb`.",
+    "ko": "이차형식 `power = -0.5 * (a*dx^2 + 2*b*dx*dy + c*dy^2)`를 계산해 `[-20.0, 0.0]` 범위를 벗어나거나 `alpha < 1/255`인 스플랫을 건너뛰며, `t_rem < 1e-4`에서 조기 종료합니다. 역전파는 `bg_rgb`로 초기화된 `accum_rec`를 이용해 역순으로 정확한 기울기를 누적합니다."
+  },
+  "formula": "C(p) = \\sum_{i=1}^{K} c_i \\alpha_i \\prod_{j=1}^{i-1} (1 - \\alpha_j) + T_{\\mathrm{final}}\\, c_{\\mathrm{bg}}, \\qquad \\alpha_i = \\min\\!\\left(0.99,\\; o_i \\exp\\!\\left(-\\tfrac{1}{2} \\Delta p_i^\\top \\Sigma_{\\mathrm{2D},i}^{-1} \\Delta p_i\\right)\\right)",
+  "calls": {
+    "rs": "let (img, tr) = synop_3d::gaussian_splat_rasterize_fwd(&ctx, &m2, &cn, &col, &op, bg, h, w)?;",
+    "py": "img, tr = synop.three_d.gaussian_splat_rasterize_fwd(m2, cn, col, op, bg, h, w)",
+    "c99": "synop_3d_gaussian_splat_rasterize_fwd(ctx, m2, cn, col, op, bg, h, w, &img, &tr)"
+  },
+  "examples": {
+    "rs": "use synop_3d::{gaussian_splat_rasterize_bwd, gaussian_splat_rasterize_fwd};\nuse synop_compute::{ComputeContext, DenseTensor};\n\nlet ctx = ComputeContext::cpu_default()?;\nlet m2 = DenseTensor::from_f32_slice(&ctx, &[1, 2], &[8.5, 8.5])?;\nlet cn = DenseTensor::from_f32_slice(&ctx, &[1, 3], &[0.5, 0.0, 0.5])?;\nlet col = DenseTensor::from_f32_slice(&ctx, &[1, 3], &[1.0, 0.2, 0.1])?;\nlet op = DenseTensor::from_f32_slice(&ctx, &[1], &[0.9])?;\nlet (img, _tr) = gaussian_splat_rasterize_fwd(&ctx, &m2, &cn, &col, &op, [0.0; 3], 16, 16)?;\nlet d_img = vec![1.0_f32; 16 * 16 * 3];\nlet (_dm2, _dcn, dcol, _dop) = gaussian_splat_rasterize_bwd(\n    &d_img, &[8.5, 8.5], &[0.5, 0.0, 0.5], &[1.0, 0.2, 0.1], &[0.9], [0.0; 3], 16, 16,\n);\nassert_eq!(img.dims(), &[16, 16, 3]);\nassert_eq!(dcol.len(), 3);",
+    "py": "import synop\n\nimg, tr = synop.three_d.gaussian_splat_rasterize_fwd(m2, cn, col, op, [0.0, 0.0, 0.0], 16, 16)\ndm2, dcn, dcol, dop = synop.three_d.gaussian_splat_rasterize_bwd(d_img, m2, cn, col, op, [0.0, 0.0, 0.0], 16, 16)"
+  },
+  "compare": {
+    "bad_title_en": "Ignoring opacity clamp (0.99) breaks analytical gradient match",
+    "bad_title_ko": "불투명도 상한(0.99) 불일치는 해석적 역전파 기울기를 왜곡합니다",
+    "good_title_en": "Matched fwd/bwd guardrails with early termination",
+    "good_title_ko": "동일한 상한·임계 가드를 공유하는 순방향/역방향 래스터라이저",
+    "bad_code": "// Accumulating d_alpha into d_op when o_i * g_val >= 0.99 disagrees with clamped forward",
+    "good_code": "if opacities[i] * g_val < 0.99 { d_op[i] += d_alpha * g_val; }\n// Exact subgradient match between forward and backward kernels"
+  },
+  "related": [
+    "gaussian-3d-project-splats",
+    "gaussian-splat-3d-scene",
+    "camera-intrinsics",
+    "nerf-volume-render"
+  ]
+}

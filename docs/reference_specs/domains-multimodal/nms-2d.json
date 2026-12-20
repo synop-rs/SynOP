@@ -1,0 +1,83 @@
+{
+  "slug": "nms-2d",
+  "category": "domains-multimodal",
+  "order": 4,
+  "group_en": "1. Computer Vision (synop-vision)",
+  "group_ko": "1. 컴퓨터 비전 (synop-vision)",
+  "name": "nms_2d",
+  "kind": "function",
+  "module": "synop_vision::ops",
+  "safety": "#![forbid(unsafe_code)] · NaN-safe f32::total_cmp",
+  "pytorch_equiv": "torchvision.ops.nms",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Greedy Non-Maximum Suppression over `xyxy` boxes and confidence scores using `f32::total_cmp` ordering so non-finite scores can never trigger sort panics.",
+    "ko": "`f32::total_cmp` 전체 순서 정렬을 사용해 비유한(`NaN`/`±Inf`) 점수로 인한 정렬 패닉 없이 `xyxy` 박스에 대해 탐욕적 비최대 억제(NMS)를 수행합니다."
+  },
+  "why": {
+    "en": "Object detectors emit overlapping predictions per object instance. Standard Rust `partial_cmp().unwrap()` sorting panics whenever a `NaN` confidence score leaks out of a quantized or unstable head; `nms_2d` filters non-finite entries before sorting with `total_cmp`, and `try_nms_2d` provides a strict fallible boundary.",
+    "ko": "객체 검출기는 하나의 객체에 대해 여러 개의 중복 박스를 출력합니다. 일반적인 `partial_cmp().unwrap()` 정렬은 `NaN` 점수가 유입되면 패닉을 일으킵니다. `nms_2d`는 비유한 값을 사전 제외하고 `total_cmp`로 정렬하며, `try_nms_2d`는 오류 반환형 엄격 경계를 제공합니다."
+  },
+  "signature": "pub fn nms_2d(boxes: &[[f32; 4]], scores: &[f32], iou_threshold: f32) -> Vec<usize>\npub fn try_nms_2d(boxes: &[[f32; 4]], scores: &[f32], iou_threshold: f32) -> ComputeResult<Vec<usize>>",
+  "params": [
+    {
+      "name": "boxes",
+      "type": "&[[f32; 4]]",
+      "default": "required",
+      "desc_en": "Candidate bounding boxes in `[x1, y1, x2, y2]` coordinates.",
+      "desc_ko": "`[x1, y1, x2, y2]` 좌표 형식의 후보 바운딩 박스 슬라이스입니다."
+    },
+    {
+      "name": "scores",
+      "type": "&[f32]",
+      "default": "required",
+      "desc_en": "Per-box confidence scores. `nms_2d` drops non-finite entries; `try_nms_2d` rejects them with an error.",
+      "desc_ko": "각 박스의 신뢰도 점수입니다. `nms_2d`는 비유한 값을 제외하고, `try_nms_2d`는 오류를 반환합니다."
+    },
+    {
+      "name": "iou_threshold",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "Boxes with `IoU > iou_threshold` against a higher-scoring kept box are suppressed.",
+      "desc_ko": "이미 유지된 고득점 박스와의 IoU가 이 값을 초과하는 박스를 제거합니다."
+    }
+  ],
+  "returns": {
+    "type": "Vec<usize> / ComputeResult<Vec<usize>>",
+    "desc_en": "Indices of kept boxes ordered by decreasing confidence score.",
+    "desc_ko": "신뢰도 내림차순으로 유지된 박스의 원본 인덱스 목록을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`try_nms_2d` returns this error on `boxes.len() != scores.len()`, non-finite `iou_threshold`, or any non-finite element in `scores`.",
+      "when_ko": "`try_nms_2d`에서 박스·점수 길이 불일치, 비유한 `iou_threshold`, 또는 `scores` 내 비유한 값이 있을 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Filters `(0..boxes.len().min(scores.len()))` by `scores[i].is_finite()`, sorts indices descending via `scores[j].total_cmp(&scores[i])`, and iteratively marks lower-scoring boxes as suppressed whenever `inter / (area_a + area_b - inter).max(1e-9) > iou_threshold`.",
+    "ko": "`0..boxes.len().min(scores.len())` 범위에서 `is_finite()`를 만족하는 인덱스만 모아 `scores[j].total_cmp(&scores[i])`로 내림차순 정렬합니다. 이후 상위 박스와 IoU가 `iou_threshold`를 초과하는 하위 박스를 순차적으로 억제합니다."
+  },
+  "calls": {
+    "rs": "synop_vision::nms_2d(&boxes, &scores, 0.5)",
+    "py": "synop.vision.nms_2d(boxes, scores, 0.5)",
+    "c99": "synop_vision_nms_2d(boxes, n, scores, 0.5f, out_idx, cap, &out_len)"
+  },
+  "examples": {
+    "rs": "use synop_vision::nms_2d;\n\nlet boxes = [\n    [0.0_f32, 0.0, 10.0, 10.0],\n    [1.0, 1.0, 10.0, 10.0], // heavy overlap with box 0\n    [50.0, 50.0, 60.0, 60.0],\n];\nlet scores = [0.9_f32, 0.8, 0.7];\nlet keep = nms_2d(&boxes, &scores, 0.5);\nassert_eq!(keep, vec![0, 2]);",
+    "py": "import synop\n\nkeep = synop.vision.nms_2d(boxes, scores, 0.5)"
+  },
+  "compare": {
+    "bad_title_en": "partial_cmp().unwrap() panics on a single NaN score",
+    "bad_title_ko": "단 하나의 NaN 점수로 partial_cmp().unwrap() 패닉 발생",
+    "good_title_en": "Total-ordered sorting & explicit non-finite filtering",
+    "good_title_ko": "total_cmp 전체 순서 정렬 및 비유한 값 사전 차단",
+    "bad_code": "order.sort_by(|&i, &j| scores[j].partial_cmp(&scores[i]).unwrap()); // panics on NaN",
+    "good_code": "let keep = nms_2d(&boxes, &scores, 0.5);\n// Or strict error propagation:\n// let keep = synop_compute::domains::vision::try_nms_2d(&boxes, &scores, 0.5)?;"
+  },
+  "related": [
+    "box-iou-matrix",
+    "giou-loss-boxes",
+    "roi-align-2d"
+  ]
+}

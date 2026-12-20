@@ -1,0 +1,87 @@
+{
+  "slug": "weight-tying-and-init",
+  "order": 26,
+  "group_en": "3. Decoder Blocks & Frontier Architectures",
+  "group_ko": "3. 디코더 블록 및 프론티어 아키텍처",
+  "name": "synop_nn::init / forward_backward_tied",
+  "kind": "fn",
+  "module": "synop_nn::init / synop_nn::llama",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.init.* / tie_word_embeddings",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Standard deterministic weight initializers (`xavier_uniform`, `xavier_normal`, `kaiming_uniform`, `kaiming_normal`, `trunc_normal`, `orthogonal`, `zeros`, `ones`, `constant`) plus exact autograd weight tying via `LlamaForCausalLM::forward_backward_tied`.",
+    "ko": "표준 결정론적 가중치 초기화 함수군(`xavier_*`, `kaiming_*`, `trunc_normal`, `orthogonal`, `zeros`, `ones`, `constant`)과 `LlamaForCausalLM::forward_backward_tied`의 정확한 오토그래드 가중치 타이잉 기능입니다."
+  },
+  "why": {
+    "en": "Proper fan-in/fan-out scaling prevents vanishing or exploding activations at initialization, while sharing `tok_emb.weight` with `lm_head` saves `vocab_size × d_model` parameters and verifies exact fan-out gradient summation (`dW_emb + dW_lm_head`).",
+    "ko": "적절한 fan-in/fan-out 초기화로 기울기 소실·폭발을 방지하고, `tok_emb.weight`와 `lm_head`를 공유해 `vocab_size × d_model` 파라미터를 절약하며 정확한 기울기 합산(`dW_emb + dW_lm_head`)을 수행합니다."
+  },
+  "signature": "pub fn kaiming_normal(ctx: &ComputeContext, dims: &[i64], negative_slope: f32, rng: &mut SplitMix64) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "dims",
+      "type": "&[i64]",
+      "default": "required",
+      "desc_en": "Target weight tensor shape (`[out_features, in_features, ...]`).",
+      "desc_ko": "초기화할 가중치 텐서 모양(`[out_features, in_features, ...]`)입니다."
+    },
+    {
+      "name": "gain / negative_slope",
+      "type": "f32",
+      "default": "1.0 / 0.0 (typical)",
+      "desc_en": "Activation gain (Xavier) or LeakyReLU slope (Kaiming).",
+      "desc_ko": "활성화 게인(Xavier) 또는 음의 기울기(Kaiming)입니다."
+    },
+    {
+      "name": "rng",
+      "type": "&mut SplitMix64",
+      "default": "required",
+      "desc_en": "Deterministic PRNG ensuring identical weights across runs.",
+      "desc_ko": "실행 간 동일한 가중치를 보장하는 결정론적 PRNG입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor> / ComputeResult<(f32, Vec<DenseTensor>)>",
+    "desc_en": "Initialized `DenseTensor` on `ctx`, or `(mean_loss, grads)` in `forward_backward_tied` omitting the duplicate `lm_head` slot.",
+    "desc_ko": "초기화된 `DenseTensor` 또는 중복 `lm_head`를 제외한 `(mean_loss, grads)`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`trunc_normal` receives `a >= b`, or tied parameter leaf gradient is missing.",
+      "when_ko": "`trunc_normal`에서 `a >= b`이거나 타이잉된 리프 기울기가 누락될 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`init::orthogonal` performs real Gram-Schmidt QR decomposition. `forward_backward_tied` reuses `leaves[0].clone()` (the `tok_emb.weight` leaf node) as the weight operand to `tape.matmul(&h2d, &shared_emb_leaf, true)`, letting the tape sum gradients from both embedding lookup and logits projection.",
+    "ko": "`init::orthogonal`은 실수 Gram-Schmidt QR 분해를 수행합니다. `forward_backward_tied`는 `leaves[0].clone()`(`tok_emb.weight` 리프)을 `lm_head` 행렬곱에 직접 전달해 테이프가 두 경로의 기울기를 자동 합산하게 합니다."
+  },
+  "calls": {
+    "rs": "synop_nn::init::xavier_uniform(&ctx, &[out, inp], 1.0, &mut rng)?",
+    "py": "synop.nn.LlamaForCausalLM(cfg, seed=42)  # Rust API exposes init & forward_backward_tied",
+    "ts": "LlamaForCausalLM.fromConfig(cfg, 42) // Rust API exposes init & forward_backward_tied",
+    "cpp": "synop::nn::LlamaForCausalLM::create(cfg, 42) // Rust API exposes init & forward_backward_tied"
+  },
+  "examples": {
+    "rs": "use synop_nn::{init, LlamaForCausalLM, SplitMix64};\nlet mut rng = SplitMix64::new(42);\nlet w = init::kaiming_normal(&ctx, &[256, 128], 0.0, &mut rng)?;\nlet w_orth = init::orthogonal(&ctx, &[128, 128], 1.0, &mut rng)?;\nlet (loss, grads) = model.forward_backward_tied(ctx_arc, prec, &ids, &targets)?;",
+    "py": "import synop\ncfg = synop.nn.LlamaConfig(vocab_size=1024, d_model=128, n_layers=2, n_heads=4)\nmodel = synop.nn.LlamaForCausalLM(cfg, seed=42)\nloss, grads = model.forward_backward(ids, targets)",
+    "ts": "import { LlamaConfig, LlamaForCausalLM } from \"synop\";\nconst cfg = new LlamaConfig({ vocabSize: 1024, dModel: 128, nLayers: 2, nHeads: 4 });\nconst loss = LlamaForCausalLM.fromConfig(cfg, 42).forwardBackwardLoss(ids, targets, 1, 8);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto model = synop::nn::LlamaForCausalLM::create(cfg, 42);"
+  },
+  "compare": {
+    "bad_title_en": "Creating two separate leaf nodes for tied weights",
+    "bad_title_ko": "타이잉 가중치를 두 개의 별도 리프 노드로 생성",
+    "good_title_en": "Reuse leaves[0] so Tape accumulates dW_emb + dW_lm_head",
+    "good_title_ko": "leaves[0]을 재사용해 Tape가 dW_emb + dW_lm_head를 자동 합산",
+    "bad_code": "let lm_w = tape.leaf(tok_emb.weight.clone(), true); // split grads!",
+    "good_code": "let logits2d = tape.matmul(&h2d, &shared_emb_leaf, true)?; // exact fan-out sum"
+  },
+  "related": [
+    "embedding",
+    "linear",
+    "llama-for-causal-lm",
+    "transformer-block"
+  ],
+  "category": "nn-layers"
+}

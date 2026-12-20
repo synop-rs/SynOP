@@ -1,0 +1,89 @@
+{
+  "slug": "rmsnorm",
+  "category": "tensor-compute",
+  "order": 14,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "rmsnorm",
+  "kind": "function",
+  "module": "synop_compute::ops",
+  "safety": "synop-opschema core::rms_norm (0x0108)",
+  "pytorch_equiv": "torch.nn.functional.rms_norm",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Root Mean Square Layer Normalization returning (normalized, rstd[F32]) for zero-recompute backward passes.",
+    "ko": "역전파 재계산을 생략할 수 있도록 (normalized, rstd[F32]) 튜플을 반환하는 RMS 정규화 연산입니다."
+  },
+  "why": {
+    "en": "RMSNorm removes the mean-centering step of LayerNorm for faster transformer normalization. Returning the cached reciprocal RMS (rstd) in F32 eliminates recomputing row norms during rmsnorm_bwd().",
+    "ko": "RMSNorm은 LayerNorm에서 평균 차감 단계를 제거해 트랜스포머 정규화를 가속합니다. F32 역 RMS(rstd)를 함께 반환하므로 rmsnorm_bwd()에서 행 노름을 다시 계산하지 않아도 됩니다."
+  },
+  "signature": "pub fn rmsnorm(ctx: &ComputeContext, x: &DenseTensor, weight: &DenseTensor, eps: f32) -> ComputeResult<(DenseTensor, DenseTensor)>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor normalized along its last dimension D.",
+      "desc_ko": "마지막 차원 D를 따라 정규화되는 입력 텐서입니다."
+    },
+    {
+      "name": "weight",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Scale weight tensor of length D.",
+      "desc_ko": "길이가 D인 스케일 가중치 텐서입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-5 / 1e-6",
+      "desc_en": "Numerical stability epsilon added inside the square root (TS default 1e-5, C# default 1e-6).",
+      "desc_ko": "제곱근 내부에 더해지는 수치 안정성 엡실론입니다(TS 기본값 1e-5, C# 기본값 1e-6)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<(DenseTensor, DenseTensor)>",
+    "desc_en": "Tuple (y, rstd): y has the same shape/dtype as x; rstd is F32 reciprocal RMS per row (note: TS wrapper returns y directly).",
+    "desc_ko": "(y, rstd) 튜플입니다. y는 x와 같은 형상/DType, rstd는 행별 F32 역 RMS입니다(참고: TS 래퍼는 y만 직접 반환합니다)."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::Schema(OpSchemaError)",
+      "when_en": "Shape mismatch between x's last dimension and weight, validated by core::rms_norm (0x0108).",
+      "when_ko": "core::rms_norm (0x0108) 검증에서 x의 마지막 차원과 weight 길이가 일치하지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Computes rstd = 1 / sqrt(mean(x^2) + eps) per row across worker chunks (parallel_for_opt_2_chunks_mut) on CPU or fused warp-reduction kernel on CUDA. Supports HostBridged fallback.",
+    "ko": "CPU에서는 parallel_for_opt_2_chunks_mut로, CUDA에서는 융합 워프 축소 커널로 행별 rstd = 1 / sqrt(mean(x^2) + eps)를 계산합니다. HostBridged 폴백을 지원합니다."
+  },
+  "formula": "y_i = \\frac{x_i}{\\sqrt{\\frac{1}{D}\\sum_{j=1}^{D} x_j^2 + \\varepsilon}} \\cdot w_i",
+  "diagram": "",
+  "calls": {
+    "rs": "let (y, rstd) = rmsnorm(&ctx, &x, &weight, 1e-5)?;",
+    "py": "y, rstd = synop.compute.rmsnorm(x, weight, 1e-5)",
+    "ts": "const y = rmsnorm(x, weight, 1e-5);",
+    "cpp": "auto res = synop::compute::rmsnorm(x, weight, 1e-5f);",
+    "c99": "synop_compute_rmsnorm(x, weight, 1e-5f, &y, &rstd)",
+    "cs": "var res = Compute.RmsNorm(x, weight, 1e-6f);",
+    "java": "var res = Compute.rmsnorm(x, weight, 1e-5f);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, rmsnorm};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[1.0, 2.0, 3.0, 4.0, -1.0, 0.5, 1.5, 2.0])?;\nlet w = DenseTensor::from_f32_slice(&ctx, &[4], &[1.0; 4])?;\nlet (y, rstd) = rmsnorm(&ctx, &x, &w, 1e-5)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0, -1.0, 0.5, 1.5, 2.0], [2, 4])\nw = synop.Tensor.from_list([1.0] * 4, [4])\ny, rstd = C.rmsnorm(x, w, 1e-5)"
+  },
+  "related": [
+    "layernorm",
+    "groupnorm",
+    "swiglu",
+    "rope"
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "slug": "window-partition-2d",
+  "category": "domains-multimodal",
+  "order": 6,
+  "group_en": "1. Computer Vision (synop-vision)",
+  "group_ko": "1. 컴퓨터 비전 (synop-vision)",
+  "name": "window_partition_2d",
+  "kind": "function",
+  "module": "synop_vision::ops",
+  "safety": "#![forbid(unsafe_code)] · CUDA NVRTC (`_tensor`) / CPU parallel",
+  "pytorch_equiv": "timm.models.swin_transformer.window_partition",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Partitions NHWC feature maps `[B, H, W, C]` into non-overlapping `[B * (H/Ws) * (W/Ws), Ws*Ws, C]` Swin attention windows, paired with `window_reverse_2d` and `cyclic_shift_2d` (plus device-resident `*_tensor` variants).",
+    "ko": "NHWC 특징 맵 `[B, H, W, C]`를 겹치지 않는 `[B * (H/Ws) * (W/Ws), Ws*Ws, C]` Swin 어텐션 윈도우로 분할합니다. 역변환 `window_reverse_2d`, 순환 이동 `cyclic_shift_2d` 및 디바이스 텐서 버전을 함께 제공합니다."
+  },
+  "why": {
+    "en": "Swin Transformer replaces global `O((HW)^2)` self-attention with local window attention (`O(HW * Ws^2)`) and alternates shifted-window passes (`SW-MSA`). Having fused CUDA and parallel CPU implementations of partition, reverse, and cyclic shift keeps hierarchical vision backbones fast without relying on multi-step reshape/transpose intermediates.",
+    "ko": "Swin Transformer는 전역 `O((HW)^2)` 어텐션을 지역 윈도우 어텐션(`O(HW * Ws^2)`)으로 대체하고 시프트 윈도우(`SW-MSA`)를 교차 실행합니다. 분할·복원·순환 이동의 CUDA 및 CPU 병렬 구현을 제공해 중간 텐서 복사 없이 계층형 비전 백본을 빠르게 실행합니다."
+  },
+  "signature": "pub fn window_partition_2d(x: &[f32], b: usize, h: usize, w: usize, c: usize, ws: usize) -> ComputeResult<Vec<f32>>\npub fn window_reverse_2d(windows: &[f32], b: usize, h: usize, w: usize, c: usize, ws: usize) -> ComputeResult<Vec<f32>>\npub fn cyclic_shift_2d(x: &[f32], b: usize, h: usize, w: usize, c: usize, shift_h: isize, shift_w: isize) -> Vec<f32>",
+  "params": [
+    {
+      "name": "x / windows",
+      "type": "&[f32] / &DenseTensor",
+      "default": "required",
+      "desc_en": "Input NHWC feature map `[B, H, W, C]` for partition/shift, or windowed buffer `[B*(H/Ws)*(W/Ws), Ws*Ws, C]` for reverse.",
+      "desc_ko": "분할·이동 입력은 `[B, H, W, C]`(NHWC), 복원 입력은 `[B*(H/Ws)*(W/Ws), Ws*Ws, C]` 형상입니다."
+    },
+    {
+      "name": "b, h, w, c",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Batch size, spatial height, spatial width, and channel count.",
+      "desc_ko": "배치 크기, 공간 높이, 공간 너비, 채널 수입니다."
+    },
+    {
+      "name": "ws",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Square window edge length. Both `h` and `w` must be divisible by `ws` and `ws > 0`.",
+      "desc_ko": "정사각형 윈도우 한 변 길이입니다. `ws > 0`이고 `h`, `w`가 모두 `ws`로 나누어떨어져야 합니다."
+    },
+    {
+      "name": "shift_h, shift_w",
+      "type": "isize",
+      "default": "required",
+      "desc_en": "Signed cyclic roll offsets used by `cyclic_shift_2d` / `cyclic_shift_2d_tensor` for shifted-window attention.",
+      "desc_ko": "`cyclic_shift_2d` / `cyclic_shift_2d_tensor`에서 시프트 윈도우 어텐션에 쓰는 부호 있는 순환 이동량입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<Vec<f32>> / ComputeResult<DenseTensor>",
+    "desc_en": "Windowed `[B*(H/Ws)*(W/Ws), Ws*Ws, C]` buffer/tensor for partition, or restored `[B, H, W, C]` for reverse and cyclic shift.",
+    "desc_ko": "분할 시 `[B*(H/Ws)*(W/Ws), Ws*Ws, C]`, 복원·순환 이동 시 `[B, H, W, C]` 버퍼 또는 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`ws == 0`, `h % ws != 0`, or `w % ws != 0`.",
+      "when_ko": "`ws == 0`이거나 `h`, `w`가 `ws`로 나누어떨어지지 않을 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "`window_partition_2d_tensor` and `window_reverse_2d_tensor` both launch `synop_window_partition_2d_f32` on CUDA with a direction flag (`0` = partition, `1` = reverse). On CPU, `parallel_chunks_mut_scoped` writes disjoint windows (partition) or rows (reverse/shift) across scoped threads.",
+    "ko": "`window_partition_2d_tensor`와 `window_reverse_2d_tensor`는 CUDA에서 방향 플래그(`0` = 분할, `1` = 복원)로 동일한 커널 `synop_window_partition_2d_f32`를 호출합니다. CPU에서는 `parallel_chunks_mut_scoped`로 겹치지 않는 윈도우나 행 단위로 병렬 복사합니다."
+  },
+  "calls": {
+    "rs": "synop_vision::window_partition_2d_tensor(&ctx, &x, b, h, w, c, 7)?",
+    "py": "synop.vision.window_partition_2d(x, b, h, w, c, 7)",
+    "c99": "synop_vision_window_partition_2d_tensor(ctx, x, b, h, w, c, 7, &out)"
+  },
+  "examples": {
+    "rs": "use synop_vision::{window_partition_2d, window_reverse_2d, cyclic_shift_2d};\n\nlet (b, h, w, c, ws) = (1, 14, 14, 32, 7);\nlet x = vec![1.0_f32; b * h * w * c];\nlet shifted = cyclic_shift_2d(&x, b, h, w, c, -3, -3);\nlet wins = window_partition_2d(&shifted, b, h, w, c, ws)?;\nlet back = window_reverse_2d(&wins, b, h, w, c, ws)?;\nlet restored = cyclic_shift_2d(&back, b, h, w, c, 3, 3);\nassert_eq!(restored, x);",
+    "py": "import synop\n\nwins = synop.vision.window_partition_2d(x, 1, 14, 14, 32, 7)\nrestored = synop.vision.window_reverse_2d(wins, 1, 14, 14, 32, 7)"
+  },
+  "compare": {
+    "bad_title_en": "Chained 6D reshape + permute allocations per Swin layer",
+    "bad_title_ko": "Swin 계층마다 6D reshape·permute 중간 버퍼 할당",
+    "good_title_en": "Direct single-pass window partition & reverse kernel",
+    "good_title_ko": "단일 패스 윈도우 분할·복원 커널",
+    "bad_code": "// Materializes multiple intermediate copies on every W-MSA/SW-MSA block\nlet x6 = x.reshape([B, H/Ws, Ws, W/Ws, Ws, C]).permute([0, 1, 3, 2, 4, 5]).contiguous();",
+    "good_code": "let wins = window_partition_2d_tensor(&ctx, &x, b, h, w, c, ws)?;\n// Single allocation and single kernel launch on CUDA"
+  },
+  "related": [
+    "vision-backbones",
+    "roi-align-2d",
+    "grid-sample-2d"
+  ]
+}

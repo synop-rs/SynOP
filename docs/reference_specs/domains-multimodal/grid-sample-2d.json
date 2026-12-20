@@ -1,0 +1,104 @@
+{
+  "slug": "grid-sample-2d",
+  "category": "domains-multimodal",
+  "order": 2,
+  "group_en": "1. Computer Vision (synop-vision)",
+  "group_ko": "1. 컴퓨터 비전 (synop-vision)",
+  "name": "grid_sample_2d",
+  "kind": "function",
+  "module": "synop_vision::ops",
+  "safety": "#![forbid(unsafe_code)] · CUDA NVRTC / CPU parallel",
+  "pytorch_equiv": "torch.nn.functional.grid_sample",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Samples a 4D `[N, C, H, W]` feature map using normalized flow coordinates `grid: [N, Ho, Wo, 2]` in `[-1, 1]` with bilinear or nearest interpolation and `GridPaddingMode` boundary handling.",
+    "ko": "`[-1, 1]` 정규화 좌표 `grid: [N, Ho, Wo, 2]`를 사용하여 `[N, C, H, W]` 특징 맵을 쌍선형 또는 최근접 보간과 `GridPaddingMode` 경계 처리로 샘플링합니다."
+  },
+  "why": {
+    "en": "Spatial Transformer Networks, optical-flow warping, BEV projection, and deformable attention all deform feature maps on arbitrary continuous coordinate grids. `grid_sample_2d` unifies CPU and CUDA sampling semantics with explicit `GridPaddingMode` (`Zeros`, `Border`, `Reflection`) and `align_corners` control.",
+    "ko": "Spatial Transformer Network, 광학 흐름 워핑, BEV 투영, 디포머블 어텐션은 모두 연속 좌표 격자 위에서 특징 맵을 변형합니다. `grid_sample_2d`는 `GridPaddingMode`(`Zeros`, `Border`, `Reflection`)와 `align_corners` 옵션을 명시해 CPU와 CUDA에서 동일한 샘플링 의미를 보장합니다."
+  },
+  "signature": "pub fn grid_sample_2d(ctx: &ComputeContext, input: &DenseTensor, grid: &DenseTensor, nearest: bool, pad_mode: GridPaddingMode, align_corners: bool) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Compute context dispatching `synop_grid_sample_2d_f32` on CUDA or parallel plane sampling on CPU.",
+      "desc_ko": "CUDA에서는 `synop_grid_sample_2d_f32`를, CPU에서는 평면 단위 병렬 샘플링을 실행하는 컨텍스트입니다."
+    },
+    {
+      "name": "input",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Source image or feature map of shape `[N, C, H, W]`.",
+      "desc_ko": "`[N, C, H, W]` 형상의 원본 이미지 또는 특징 맵입니다."
+    },
+    {
+      "name": "grid",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Normalized `(x, y)` sampling coordinates of shape `[N, Ho, Wo, 2]` where `-1` and `+1` denote opposite edges.",
+      "desc_ko": "`-1`과 `+1`이 양쪽 경계를 나타내는 `[N, Ho, Wo, 2]` 형상의 정규화 `(x, y)` 좌표 격자입니다."
+    },
+    {
+      "name": "nearest",
+      "type": "bool",
+      "default": "required",
+      "desc_en": "`true` selects nearest-neighbor lookup (`floor(coord + 0.5)`); `false` uses 4-tap bilinear interpolation.",
+      "desc_ko": "`true`면 최근접 이웃(`floor(coord + 0.5)`), `false`면 4탭 쌍선형 보간을 사용합니다."
+    },
+    {
+      "name": "pad_mode",
+      "type": "GridPaddingMode",
+      "default": "required",
+      "desc_en": "Out-of-bounds rule: `GridPaddingMode::Zeros` (0), `Border` (1), or `Reflection` (2).",
+      "desc_ko": "범위 밖 좌표 처리 방식: `GridPaddingMode::Zeros`(0), `Border`(1), `Reflection`(2) 중 하나입니다."
+    },
+    {
+      "name": "align_corners",
+      "type": "bool",
+      "default": "required",
+      "desc_en": "If `true`, `-1/+1` map to corner pixel centers `0` and `size - 1`; if `false`, they map to outer pixel boundaries `-0.5` and `size - 0.5`.",
+      "desc_ko": "`true`면 `-1/+1`을 모서리 픽셀 중심 `0`/`size - 1`에, `false`면 픽셀 외곽 경계에 매핑합니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Sampled FP32 tensor of shape `[N, C, Ho, Wo]`.",
+    "desc_ko": "샘플링된 `[N, C, Ho, Wo]` 형상의 FP32 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`input.rank() != 4`, `grid.rank() != 4`, `grid.dims()[3] != 2`, or batch dimension `input.dims()[0] != grid.dims()[0]`.",
+      "when_ko": "`input.rank() != 4`, `grid.rank() != 4`, `grid.dims()[3] != 2`, 또는 배치 크기 `N`이 일치하지 않을 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "On CUDA, `synop_grid_sample_2d_f32` runs one thread per output element with integer-encoded `pad_mode`. On CPU, `parallel_chunks_mut_ctx` evaluates disjoint `[Ho * Wo]` output planes. Reflection mode folds coordinates periodically over `[0, 2*(size - 1)]` before clamping to valid pixel indices.",
+    "ko": "CUDA에서는 출력 원소당 1스레드로 `synop_grid_sample_2d_f32` 커널을 실행합니다. CPU에서는 `parallel_chunks_mut_ctx`로 서로 다른 `[Ho * Wo]` 평면을 병렬 처리합니다. 반사(`Reflection`) 모드는 좌표를 `[0, 2*(size - 1)]` 주기로 접은 뒤 유효 인덱스로 클램프합니다."
+  },
+  "calls": {
+    "rs": "synop_vision::grid_sample_2d(&ctx, &img, &grid, false, GridPaddingMode::Zeros, false)?",
+    "py": "synop.vision.grid_sample_2d(img, grid, False, 0, False)",
+    "c99": "synop_vision_grid_sample_2d(ctx, img, grid, false, 0, false, &out)"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor};\nuse synop_vision::{grid_sample_2d, GridPaddingMode};\n\nlet ctx = ComputeContext::cpu_default()?;\nlet img = DenseTensor::zeros_f32(&ctx, &[2, 3, 16, 16])?;\nlet grid = DenseTensor::zeros_f32(&ctx, &[2, 8, 8, 2])?; // samples center (0, 0)\nlet out = grid_sample_2d(&ctx, &img, &grid, false, GridPaddingMode::Border, true)?;\nassert_eq!(out.dims(), &[2, 3, 8, 8]);",
+    "py": "import synop\n\n# pad_mode: 0=Zeros, 1=Border, 2=Reflection\nwarped = synop.vision.grid_sample_2d(img, grid, False, 1, True)"
+  },
+  "compare": {
+    "bad_title_en": "Hard-coded align_corners mismatch across warping stages",
+    "bad_title_ko": "워핑 단계마다 align_corners 기준이 어긋남",
+    "good_title_en": "Explicit GridPaddingMode and align_corners parameter",
+    "good_title_ko": "GridPaddingMode와 align_corners의 명시적 지정",
+    "bad_code": "// Implicit border handling and coordinate convention:\n// pixel = (g + 1) * W / 2 (shifts by half a pixel vs align_corners=true)",
+    "good_code": "let out = grid_sample_2d(&ctx, &img, &grid, false, GridPaddingMode::Reflection, false)?;\n// Identical math in Rust CPU, CUDA NVRTC, Python, and C99 FFI"
+  },
+  "related": [
+    "roi-align-2d",
+    "mixup-cutmix",
+    "vision-backbones"
+  ]
+}

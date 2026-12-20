@@ -1,0 +1,87 @@
+{
+  "slug": "batch-norm",
+  "order": 6,
+  "group_en": "1. Core Layers & Embeddings",
+  "group_ko": "1. 코어 레이어 및 임베딩",
+  "name": "BatchNorm1d / BatchNorm2d",
+  "kind": "struct",
+  "module": "synop_nn::vision_norm / vision_ext",
+  "safety": "#![forbid(unsafe_code)] · zero external crates",
+  "pytorch_equiv": "torch.nn.BatchNorm1d / BatchNorm2d",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Channel-wise batch normalization with `RunningNormStats` exponential moving average buffers for 1D (`[N, C]`/`[N, C, L]`) and 2D (`[N, C, H, W]`) tensors.",
+    "ko": "`RunningNormStats` 이동 평균 버퍼를 갖춘 1D/2D 채널별 배치 정규화 레이어입니다. `BatchNorm1d`와 `BatchNorm2d`(및 관련 `InstanceNorm2d`)를 제공합니다."
+  },
+  "why": {
+    "en": "Accelerates convergence in CNNs and ResNets during training while switching to deterministic running mean/variance statistics during `Eval` inference without batch-level cross-contamination.",
+    "ko": "CNN 및 ResNet 학습 시 수렴을 가속하고, `Eval` 추론 시에는 배치 간 간섭 없이 저장된 이동 평균·분산 통계를 사용해 결정론적으로 정규화합니다."
+  },
+  "signature": "pub struct BatchNorm2d { pub weight: DenseTensor, pub bias: DenseTensor, pub stats: RunningNormStats, pub momentum: f32, pub eps: f32 }",
+  "params": [
+    {
+      "name": "num_features",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Channel count `C`.",
+      "desc_ko": "채널 수 `C`입니다."
+    },
+    {
+      "name": "momentum",
+      "type": "f32",
+      "default": "0.1 (bindings)",
+      "desc_en": "EMA factor for updating `RunningNormStats`.",
+      "desc_ko": "`RunningNormStats` 갱신에 사용하는 지수 이동 평균 계수입니다."
+    },
+    {
+      "name": "eps",
+      "type": "f32",
+      "default": "1e-5 (bindings)",
+      "desc_en": "Denominator stability epsilon.",
+      "desc_ko": "분모 수치 안정성 상수입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<BatchNorm2d> / DenseTensor",
+    "desc_en": "Normalized tensor preserving input shape.",
+    "desc_ko": "입력 모양을 유지한 정규화 텐서를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Input channel dimension does not match `num_features`.",
+      "when_ko": "입력 채널 차원이 `num_features`와 다를 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "`BatchNorm1d` wraps `BatchNorm2d` internally and exposes `stats(&self) -> &RunningNormStats`. Running statistics are stored in `RunningNormStats` (`running_mean`, `running_var`) and accessible from Python/TS/C++.",
+    "ko": "`BatchNorm1d`는 내부적으로 `BatchNorm2d`를 래핑하며 `stats(&self) -> &RunningNormStats`를 노출합니다. 이동 통계는 `RunningNormStats`(`running_mean`, `running_var`)에 보관됩니다."
+  },
+  "calls": {
+    "rs": "BatchNorm2d::new(&ctx, 64, 0.1, 1e-5)?.forward_infer(&ctx, &x)?",
+    "py": "synop.nn.BatchNorm2d(num_features=64, momentum=0.1, eps=1e-5).forward(x)",
+    "ts": "new BatchNorm2d(64, { momentum: 0.1, eps: 1e-5 }).forward(x)",
+    "cpp": "synop::nn::UnaryModule::batchnorm2d(64, 0.1f, 1e-5f)->forward(x)"
+  },
+  "examples": {
+    "rs": "use synop_nn::{BatchNorm1d, BatchNorm2d, UnaryModule};\nlet bn2 = BatchNorm2d::new(&ctx, 64, 0.1, 1e-5)?;\nlet bn1 = BatchNorm1d::new(&ctx, 64, 0.1, 1e-5)?;\nlet y = bn2.forward_infer(&ctx, &x)?;",
+    "py": "import synop\nbn = synop.nn.BatchNorm2d(64, momentum=0.1, eps=1e-5)\ny = bn.forward(x)",
+    "ts": "import { BatchNorm2d } from \"synop\";\nconst bn = new BatchNorm2d(64, { momentum: 0.1, eps: 1e-5 });\nconst y = bn.forward(x);",
+    "cpp": "#include \"synop/nn.hpp\"\nauto bn = synop::nn::UnaryModule::batchnorm2d(64, 0.1f, 1e-5f);\nauto y = bn->forward(x);"
+  },
+  "compare": {
+    "bad_title_en": "Forgetting to freeze stats at inference",
+    "bad_title_ko": "추론 시 배치 통계를 그대로 사용해 출력이 흔들림",
+    "good_title_en": "forward_infer uses persisted RunningNormStats",
+    "good_title_ko": "forward_infer가 저장된 RunningNormStats를 일관되게 사용",
+    "bad_code": "// Using training mode stats during evaluation",
+    "good_code": "let y = bn.forward_infer(&ctx, &x)?; // uses running_mean/running_var"
+  },
+  "related": [
+    "group-norm",
+    "layer-norm",
+    "conv-layers",
+    "module-trait"
+  ],
+  "category": "nn-layers"
+}

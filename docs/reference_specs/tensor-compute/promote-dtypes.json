@@ -1,0 +1,75 @@
+{
+  "slug": "promote-dtypes",
+  "category": "tensor-compute",
+  "order": 5,
+  "group_en": "1. Core Context, Allocator & DenseTensor",
+  "group_ko": "1. 코어 컨텍스트 · 할당기 · DenseTensor",
+  "name": "promote_dtypes",
+  "kind": "function",
+  "module": "synop_compute::dtype_ops",
+  "safety": "SSOT table lookup (zero unsafe)",
+  "pytorch_equiv": "torch.promote_types",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Computes the promoted ScalarDType of two dense operands using synop-dtype's AccumulationPolicyTable::promote_dense single source of truth.",
+    "ko": "synop-dtype의 AccumulationPolicyTable::promote_dense 단일 진실 공급원을 사용해 두 밀집 피연산자의 승격 ScalarDType을 계산합니다."
+  },
+  "why": {
+    "en": "Implicit mixed-dtype math diverges silently when each kernel invents its own casting rules. Routing promotion through one validated table guarantees identical results across CPU, CUDA, Python, TS, C++, C99, C#, and Java.",
+    "ko": "커널마다 개별 캐스팅 규칙을 구현하면 혼합 DType 연산 결과가 조용히 달라집니다. 단일 검증 테이블을 통해 승격을 결정하므로 CPU·CUDA와 모든 언어 바인딩에서 동일한 결과를 보장합니다."
+  },
+  "signature": "pub fn promote_dtypes(a: ScalarDType, b: ScalarDType) -> ComputeResult<ScalarDType>",
+  "params": [
+    {
+      "name": "a",
+      "type": "ScalarDType",
+      "default": "required",
+      "desc_en": "First operand scalar dtype.",
+      "desc_ko": "첫 번째 피연산자 스칼라 DType입니다."
+    },
+    {
+      "name": "b",
+      "type": "ScalarDType",
+      "default": "required",
+      "desc_en": "Second operand scalar dtype.",
+      "desc_ko": "두 번째 피연산자 스칼라 DType입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<ScalarDType>",
+    "desc_en": "Promoted common scalar dtype preserving range/precision according to AccumulationPolicyTable.",
+    "desc_ko": "AccumulationPolicyTable 규칙에 따라 범위와 정밀도를 보존하는 공통 승격 ScalarDType입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Returned when the dense DType pair is unsupported by AccumulationPolicyTable::promote_dense.",
+      "when_ko": "AccumulationPolicyTable::promote_dense가 지원하지 않는 DType 조합일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Used internally by cpu_binary_broadcast_typed and cpu_matmul_typed across all 33 ScalarDTypes (including F128, C32/C64/C128/C256, integer widths, FP8 variants, BF16, F16, and Bool).",
+    "ko": "cpu_binary_broadcast_typed와 cpu_matmul_typed 내부에서 F128, 복소수 C32/C64/C128/C256, 정수형, FP8 변형, BF16, F16, Bool을 포함한 33종 ScalarDType 전체에 대해 호출됩니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let dt = promote_dtypes(ScalarDType::BF16, ScalarDType::F32)?;",
+    "py": "dt = synop.compute.promote_dtypes(synop.dtype.bf16, synop.dtype.f32)",
+    "ts": "const dt = promoteDtypes(\"bf16\", \"f32\");",
+    "cpp": "auto dt = synop::compute::promote_dtypes(a, b);",
+    "c99": "synop_compute_promote_dtypes(a, b, &out)",
+    "cs": "var dt = Compute.PromoteDtypes(\"bf16\", \"f32\");",
+    "java": "var dt = Compute.promoteDtypes(\"bf16\", \"f32\");"
+  },
+  "examples": {
+    "rs": "use synop_compute::promote_dtypes;\nuse synop_dtype::ScalarDType;\n\nassert_eq!(promote_dtypes(ScalarDType::F16, ScalarDType::F32)?, ScalarDType::F32);",
+    "py": "import synop.compute as C\nimport synop.dtype as dt\n\nprint(C.promote_dtypes(dt.bf16, dt.f32))",
+    "ts": "import { promoteDtypes } from \"synop\";\n\nconsole.log(promoteDtypes(\"bf16\", \"f32\"));"
+  },
+  "related": [
+    "dense-tensor",
+    "add",
+    "matmul"
+  ]
+}

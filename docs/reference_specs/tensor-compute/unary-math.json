@@ -1,0 +1,82 @@
+{
+  "slug": "unary-math",
+  "category": "tensor-compute",
+  "order": 11,
+  "group_en": "2. Elementwise, Activations & Norms",
+  "group_ko": "2. 요소별 연산 · 활성화 · 정규화",
+  "name": "unary_math",
+  "kind": "function",
+  "module": "synop_compute::tensor_core_ops",
+  "safety": "forbid(unsafe_code) CPU kernel + CUDA",
+  "pytorch_equiv": "torch.{exp,log,sqrt,rsqrt,abs,neg,sin,cos,pow,clamp}",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Elementwise unary math dispatcher over 10 UnaryMathOp operations (Exp, Log, Sqrt, Rsqrt, Abs, Neg, Sin, Cos, PowScalar, Clamp).",
+    "ko": "10종 UnaryMathOp 연산(Exp, Log, Sqrt, Rsqrt, Abs, Neg, Sin, Cos, PowScalar, Clamp)을 통합 디스패치하는 요소별 단항 수학 함수입니다."
+  },
+  "why": {
+    "en": "Unifying scalar math ops behind UnaryMathOp::tag_and_params() mirrors ActivationOp and enables fused graph compilation with paired unary_math_bwd().",
+    "ko": "ActivationOp와 동일하게 UnaryMathOp::tag_and_params()로 연산 코드를 통합해 unary_math_bwd()와 쌍을 이루는 그래프 융합 컴파일을 가능하게 합니다."
+  },
+  "signature": "pub fn unary_math(ctx: &ComputeContext, x: &DenseTensor, op: UnaryMathOp) -> ComputeResult<DenseTensor>",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "&ComputeContext",
+      "default": "required",
+      "desc_en": "Execution context.",
+      "desc_ko": "실행 컨텍스트입니다."
+    },
+    {
+      "name": "x",
+      "type": "&DenseTensor",
+      "default": "required",
+      "desc_en": "Input tensor.",
+      "desc_ko": "입력 텐서입니다."
+    },
+    {
+      "name": "op",
+      "type": "UnaryMathOp",
+      "default": "required",
+      "desc_en": "Exp(0), Log(1), Sqrt(2), Rsqrt(3), Abs(4), Neg(5), Sin(6), Cos(7), PowScalar(p)(8), Clamp(lo, hi)(9).",
+      "desc_ko": "Exp(0), Log(1), Sqrt(2), Rsqrt(3), Abs(4), Neg(5), Sin(6), Cos(7), PowScalar(p)(8), Clamp(lo, hi)(9)."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<DenseTensor>",
+    "desc_en": "Elementwise transformed tensor with the same shape and dtype as x.",
+    "desc_ko": "입력 x와 동일한 형상 및 DType을 가진 변환 결과 텐서입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "Unsupported device (HostBridged) or unknown op tag/string.",
+      "when_ko": "미지원 디바이스(HostBridged)이거나 알 수 없는 연산 태그/문자열일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Backward gradients are computed by unary_math_bwd(ctx, dy, x, op).",
+    "ko": "역전파 기울기는 unary_math_bwd(ctx, dy, x, op)로 계산합니다."
+  },
+  "formula": "",
+  "diagram": "",
+  "calls": {
+    "rs": "let y = unary_math(&ctx, &x, UnaryMathOp::Clamp(0.0, 1.0))?;",
+    "py": "y = synop.compute.unary_math(x, \"clamp\", 0.0, 1.0)",
+    "ts": "const y = unaryMath(x, \"clamp\", 0.0, 1.0);",
+    "cpp": "auto y = synop::compute::unary_math(x, UnaryOp::Clamp, 0.0f, 1.0f);",
+    "c99": "synop_compute_unary_math(x, op_code, p1, p2, &out)",
+    "cs": "var y = Compute.UnaryMath(x, opCode, p1, p2);",
+    "java": "var y = Compute.unaryMath(x, UnaryMathOp.CLAMP, 0.0f, 1.0f);"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, UnaryMathOp, unary_math};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet x = DenseTensor::from_f32_slice(&ctx, &[3], &[0.5, 1.0, 4.0])?;\nlet y = unary_math(&ctx, &x, UnaryMathOp::Sqrt)?;",
+    "py": "import synop\nimport synop.compute as C\n\nx = synop.Tensor.from_list([0.5, 1.0, 4.0], [3])\ny = C.unary_math(x, \"sqrt\", 0.0, 0.0)"
+  },
+  "related": [
+    "activation",
+    "add",
+    "mul",
+    "where-tril-triu"
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "slug": "gaussian-splat-3d-scene",
+  "category": "domains-multimodal",
+  "order": 2,
+  "group_en": "3. 3D Neural Rendering & Geometry (synop-3d)",
+  "group_ko": "3. 3D 뉴럴 렌더링 및 기하 (synop-3d)",
+  "name": "GaussianSplat3dScene",
+  "kind": "struct",
+  "module": "synop_3d::gs3d",
+  "safety": "#![forbid(unsafe_code)] · Module + PortModule + densify_and_prune",
+  "pytorch_equiv": "gsplat / Inria 3DGS GaussianModel",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Learnable 3D Gaussian Splatting scene (Kerbl et al., 2023) storing `means3d`, `log_scales`, `quats_wxyz`, `sh_dc`, and `opacity_logits` with `render_camera`, `backward_raster`, and adaptive `densify_and_prune`.",
+    "ko": "Kerbl et al.(2023) 3D Gaussian Splatting 학습 장면 모델입니다. `means3d`, `log_scales`, `quats_wxyz`, `sh_dc`, `opacity_logits`를 관리하며 `render_camera`, `backward_raster`, 적응형 `densify_and_prune`를 제공합니다."
+  },
+  "why": {
+    "en": "Optimizing a 3DGS scene couples differentiable rendering with periodic primitive cloning and pruning driven by view-space positional gradients. `GaussianSplat3dScene` implements `Module` and `PortModule` so optimizers and `ParamOverlay` adapters work directly on the five learnable scene tensors.",
+    "ko": "3DGS 장면 최적화는 미분 가능 래스터화와 뷰 공간 기울기 기반의 가우시안 복제·가지치기를 결합합니다. `GaussianSplat3dScene`은 `Module`과 `PortModule`을 구현해 옵티마이저와 `ParamOverlay` 어댑터가 5개 학습 텐서에 직접 연결됩니다."
+  },
+  "signature": "pub struct GaussianSplat3dScene { pub num_gaussians: usize, pub means3d: DenseTensor, pub log_scales: DenseTensor, pub quats_wxyz: DenseTensor, pub sh_dc: DenseTensor, pub opacity_logits: DenseTensor }",
+  "params": [
+    {
+      "name": "new(ctx, num_gaussians, rng)",
+      "type": "(&ComputeContext, usize, &mut SplitMix64)",
+      "default": "required",
+      "desc_en": "Initializes `means3d [N,3]` around `(0, 0, 2.5)`, `log_scales [N,3] = -1.5`, unit quaternions `[1,0,0,0]`, random `sh_dc [N,3]`, and `opacity_logits [N] = 0.5`.",
+      "desc_ko": "`means3d [N,3]`을 `(0, 0, 2.5)` 주변에, `log_scales`를 `-1.5`, 쿼터니언을 `[1,0,0,0]`, `opacity_logits`를 `0.5`로 초기화합니다."
+    },
+    {
+      "name": "render_camera(ctx, cam, bg_rgb)",
+      "type": "(&ComputeContext, &CameraIntrinsics, [f32; 3])",
+      "default": "required",
+      "desc_en": "Projects visible Gaussians with `gaussian_3d_project_splats` and rasterizes via `gaussian_splat_rasterize_fwd`.",
+      "desc_ko": "가시 가우시안을 `gaussian_3d_project_splats`로 투영한 뒤 `gaussian_splat_rasterize_fwd`로 래스터화합니다."
+    },
+    {
+      "name": "densify_and_prune(ctx, grad_norms, grad_threshold, min_opacity)",
+      "type": "(&ComputeContext, &[f32], f32, f32)",
+      "default": "required",
+      "desc_en": "Prunes Gaussians where `sigmoid(opacity_logit) < min_opacity` and clones Gaussians with `grad_norms[i] >= grad_threshold` (shrinking `log_scales` by `0.2`).",
+      "desc_ko": "`sigmoid(opacity_logit) < min_opacity`인 스플랫을 제거하고 `grad_norms[i] >= grad_threshold`인 스플랫을 축소(`log_scales - 0.2`) 복제합니다."
+    }
+  ],
+  "returns": {
+    "type": "render_camera -> (DenseTensor, DenseTensor, ProjectedSplatSet) / densify_and_prune -> (usize, usize)",
+    "desc_en": "`render_camera` returns `(rgb [H, W, 3], transmittance [H, W], projected)`; `densify_and_prune` returns `(cloned, pruned)` counts.",
+    "desc_ko": "`render_camera`는 `(rgb [H, W, 3], transmittance [H, W], projected)`를, `densify_and_prune`은 `(cloned, pruned)` 개수를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError",
+      "when_en": "Propagates allocation or device kernel errors during tensor creation, rendering, or densification.",
+      "when_ko": "텐서 생성, 렌더링, 밀도 제어 중 할당 또는 디바이스 커널 오류가 발생할 때 전파합니다."
+    }
+  ],
+  "internals": {
+    "en": "When all Gaussians are culled (`proj.indices.is_empty()`), `render_camera` returns a constant `bg_rgb` image and unit transmittance without launching a kernel. `PortModule::forward_ports_with_overlay` resolves all 5 scene tensors through the active `ParamOverlay` and reads optional `[vx, vy, vz]` camera translation from the input port.",
+    "ko": "모든 가우시안이 컬링된 경우(`proj.indices.is_empty()`) 커널 실행 없이 `bg_rgb` 배경 이미지와 투과율 `1.0` 텐서를 즉시 반환합니다. `PortModule::forward_ports_with_overlay`는 5개 장면 텐서를 모두 `ParamOverlay`로 해석해 렌더링합니다."
+  },
+  "diagram": "flowchart TD\n    SCENE[\"GaussianSplat3dScene (means, log_scales, quats, sh_dc, opacity)\"] --> PROJ[\"gaussian_3d_project_splats (EWA + depth sort)\"]\n    CAM[\"CameraIntrinsics (fx, fy, cx, cy, R, t)\"] --> PROJ\n    PROJ --> RAST[\"gaussian_splat_rasterize_fwd (front-to-back alpha)\"]\n    RAST --> IMG[\"RGB [H, W, 3] + Transmittance [H, W]\"]\n    IMG --> BWD[\"gaussian_splat_rasterize_bwd / backward_raster\"]\n    BWD --> DENS[\"densify_and_prune (clone high-grad, prune low-alpha)\"]\n    DENS --> SCENE",
+  "calls": {
+    "rs": "let (rgb, tr, proj) = scene.render_camera(&ctx, &cam, [0.0, 0.0, 0.0])?;",
+    "py": "scene = synop.three_d.GaussianSplat3dScene(128, seed)",
+    "c99": "synop_3d_gs3d_scene_render_camera(ctx, scene, &cam, bg, &rgb, &tr, &proj)"
+  },
+  "examples": {
+    "rs": "use synop_3d::{CameraIntrinsics, GaussianSplat3dScene};\nuse synop_compute::ComputeContext;\nuse synop_nn::layers::SplitMix64;\n\nlet ctx = ComputeContext::cpu_default()?;\nlet mut rng = SplitMix64::new(42);\nlet mut scene = GaussianSplat3dScene::new(&ctx, 64, &mut rng)?;\nlet cam = CameraIntrinsics::identity(32, 32, 24.0);\nlet (rgb, _tr, proj) = scene.render_camera(&ctx, &cam, [0.0, 0.0, 0.0])?;\nlet (cloned, pruned) = scene.densify_and_prune(&ctx, &vec![0.0; 64], 0.5, 0.01)?;\nassert_eq!(rgb.dims(), &[32, 32, 3]);\nlet _ = (proj, cloned, pruned);",
+    "py": "import synop\n\nscene = synop.three_d.GaussianSplat3dScene(64, 42)"
+  },
+  "compare": {
+    "bad_title_en": "Static primitive count underfits high-frequency geometry",
+    "bad_title_ko": "고정된 가우시안 개수는 고주파 기하 디테일을 표현하기 어렵습니다",
+    "good_title_en": "Adaptive densify_and_prune integrated into scene struct",
+    "good_title_ko": "장면 구조체에 통합된 적응형 densify_and_prune",
+    "bad_code": "// Dead transparent splats waste rasterizer bandwidth forever",
+    "good_code": "let (cloned, pruned) = scene.densify_and_prune(&ctx, &grad_norms, 0.0002, 0.005)?;\n// Rebuilds compact scene tensors after cloning detailed regions"
+  },
+  "related": [
+    "camera-intrinsics",
+    "gaussian-3d-project-splats",
+    "gaussian-splat-rasterize",
+    "instant-ngp-nerf-model"
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "slug": "caching-allocator",
+  "category": "tensor-compute",
+  "order": 2,
+  "group_en": "1. Core Context, Allocator & DenseTensor",
+  "group_ko": "1. 코어 컨텍스트 · 할당기 · DenseTensor",
+  "name": "CachingAllocator",
+  "kind": "struct",
+  "module": "synop_compute::allocator",
+  "safety": "Mutex<HashMap> + AtomicU64/AtomicUsize + RAII recycle",
+  "pytorch_equiv": "torch.cuda.memory caching allocator",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Device-agnostic power-of-two size-class free-list buffer pool over any HardwareDevice, avoiding repeated driver allocations in hot loops.",
+    "ko": "모든 HardwareDevice 위에서 2의 거듭제곱 크기 클래스 자유 리스트를 관리하여 핫 루프의 반복적인 드라이버 메모리 할당을 제거하는 할당기입니다."
+  },
+  "why": {
+    "en": "Calling cuMemAlloc or mmap on every forward/backward intermediate stalls GPU streams and fragments memory. CachingAllocator rounds requests up to powers of two (minimum 256 B), keeps up to 256 free blocks per bucket, and reuses them transparently when PooledBuffer drops.",
+    "ko": "순전파·역전파 중간 텐서마다 cuMemAlloc이나 mmap을 호출하면 GPU 스트림이 정지하고 메모리가 단편화됩니다. CachingAllocator는 요청 크기를 2의 거듭제곱(최소 256 B)으로 올림해 버킷당 최대 256개의 자유 블록을 보관하고, PooledBuffer가 드롭될 때 투명하게 재사용합니다."
+  },
+  "signature": "pub struct CachingAllocator { /* device, free_buckets, cache_hits, cache_misses, live_bytes, cached_bytes */ }",
+  "params": [
+    {
+      "name": "device",
+      "type": "Arc<dyn HardwareDevice>",
+      "default": "required",
+      "desc_en": "Backing hardware device used by allocate() on cache misses.",
+      "desc_ko": "캐시 미스 시 allocate()가 실제 할당을 위임하는 하드웨어 디바이스입니다."
+    },
+    {
+      "name": "bytes",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Requested logical byte length; rounded up to max(bytes, 256).next_power_of_two().",
+      "desc_ko": "요청 논리 바이트 길이이며 max(bytes, 256).next_power_of_two()로 버킷 크기가 결정됩니다."
+    },
+    {
+      "name": "align",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Requested alignment in bytes; effective alignment is max(align, 256).",
+      "desc_ko": "요청 정렬 바이트 수이며 실제 정렬은 max(align, 256)입니다."
+    }
+  ],
+  "returns": {
+    "type": "HalResult<Arc<PooledBuffer>>",
+    "desc_en": "RAII-managed pooled buffer holding logical_len bytes backed by a bucket_len allocation; returns to the pool automatically on Drop.",
+    "desc_ko": "bucket_len 크기의 실제 버퍼 위에 logical_len 바이트를 제공하는 RAII 풀 버퍼이며 Drop 시 자동으로 풀에 반환됩니다."
+  },
+  "errors": [
+    {
+      "code": "HalError",
+      "when_en": "Propagated from device.allocate(bucket, eff_align, AllocHint::device_local()) on a cache miss.",
+      "when_ko": "캐시 미스 시 device.allocate(bucket, eff_align, AllocHint::device_local())에서 발생한 오류가 그대로 전파됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Constants: MIN_BUCKET_BYTES = 256, MAX_CACHED_PER_BUCKET = 256. Telemetry counters (cache_hits, cache_misses, live_bytes, cached_bytes) use Relaxed atomics. When a bucket already holds 256 cached blocks, recycled buffers are dropped directly back to the driver. Call empty_cache() to immediately release all cached blocks to the driver.",
+    "ko": "상수: MIN_BUCKET_BYTES = 256, MAX_CACHED_PER_BUCKET = 256. 텔레메트리 카운터(cache_hits, cache_misses, live_bytes, cached_bytes)는 Relaxed 원자 연산을 사용합니다. 버킷이 256개에 도달하면 반환되는 버퍼는 즉시 드라이버로 해제됩니다. empty_cache()를 호출하면 모든 캐시 블록을 즉시 드라이버에 반환합니다."
+  },
+  "formula": "",
+  "diagram": "sequenceDiagram\n  participant Op as Compute Op\n  participant Pool as CachingAllocator\n  participant Dev as HardwareDevice\n  Op->>Pool: allocate(bytes, align)\n  Pool->>Pool: bucket = max(bytes, 256).next_power_of_two()\n  alt Free block in bucket\n    Pool-->>Op: cache_hits += 1, return PooledBuffer\n  else Bucket empty\n    Pool->>Dev: allocate(bucket, max(align, 256))\n    Dev-->>Pool: Box dyn DeviceBuffer\n    Pool-->>Op: cache_misses += 1, return PooledBuffer\n  end\n  Op->>Pool: drop(PooledBuffer) -> recycle(bucket, buf)",
+  "calls": {
+    "rs": "let buf = ctx.allocator().allocate(bytes, 256)?;"
+  },
+  "examples": {
+    "rs": "use synop_compute::ComputeContext;\n\nlet ctx = ComputeContext::cpu(2)?;\nlet alloc = ctx.allocator();\n{\n    let _b1 = alloc.allocate(1024, 256)?;\n} // recycled automatically into 1024B bucket\nlet _b2 = alloc.allocate(900, 256)?; // hits 1024B bucket\nassert!(alloc.cache_hits() >= 1);\nalloc.empty_cache();\nassert_eq!(alloc.cached_bytes(), 0);"
+  },
+  "related": [
+    "pooled-buffer",
+    "compute-context",
+    "dense-tensor"
+  ],
+  "compare": {
+    "bad_title_en": "Allocating fresh OS/driver memory per iteration",
+    "bad_title_ko": "반복마다 OS/드라이버 메모리를 새로 할당",
+    "good_title_en": "Power-of-two reuse via CachingAllocator + empty_cache()",
+    "good_title_ko": "CachingAllocator의 2의 거듭제곱 재사용과 empty_cache()",
+    "bad_code": "for _ in 0..10_000 {\n    // Calls driver allocate/free every step\n    let raw = dev.allocate(4096, 256, AllocHint::device_local())?;\n    run_kernel(&raw);\n}",
+    "good_code": "let alloc = ctx.allocator();\nfor _ in 0..10_000 {\n    let buf = alloc.allocate(4096, 256)?; // cache hit after step 1\n    run_kernel(buf.inner_buf());\n} // auto-recycled on Drop\nalloc.empty_cache(); // release VRAM/RAM when idle"
+  }
+}
