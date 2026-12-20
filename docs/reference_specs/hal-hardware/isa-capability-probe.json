@@ -1,0 +1,60 @@
+{
+  "slug": "isa-capability-probe",
+  "category": "hal-hardware",
+  "order": 18,
+  "group_en": "3. CPU SIMD, NUMA Slab & BLIS Engine",
+  "group_ko": "3. CPU SIMD · NUMA 슬랩 · BLIS 엔진",
+  "name": "IsaCapabilityProbe",
+  "kind": "struct",
+  "module": "synop_hal::cpu::simd",
+  "safety": "downgrade-only",
+  "pytorch_equiv": "ATen CPU capability dispatch",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Runtime CPU SIMD feature probe (Scalar, NEON, SVE, RVV, AVX2+FMA, AVX-512F, AVX-512 BF16/VNNI) with downgrade-only SYNOP_CPU_ISA override.",
+    "ko": "런타임 CPU SIMD 명령어 집합을 검출하고 강등 전용(downgrade-only) SYNOP_CPU_ISA 오버라이드를 지원하는 프로브입니다."
+  },
+  "why": {
+    "en": "Allows reproducible regression testing on lower SIMD tiers (e.g., SYNOP_CPU_ISA=scalar) while strictly refusing unsafe upgrades beyond what the physical CPU actually supports (preventing SIGILL).",
+    "ko": "하위 SIMD 티어(예: SYNOP_CPU_ISA=scalar)에서의 재현 테스트를 지원하면서 물리 CPU 미지원 명령어로의 상향 오버라이드를 거부하여 SIGILL을 원천 차단합니다."
+  },
+  "signature": "#[repr(C)]\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub struct IsaCapabilityProbe {\n    pub detected_isa: CpuIsaLevel,\n    pub active_isa: CpuIsaLevel,\n    pub runtime_vlen_bytes: u16,\n    pub env_override_applied: bool,\n    pub env_override_rejected_upgrade: bool,\n    pub has_bf16_hw: bool,\n    pub has_vnni_or_i8mm: bool,\n    pub has_f16c_or_fp16: bool,\n    pub has_amx_tile: bool,\n}\nimpl IsaCapabilityProbe {\n    pub const ENV_VAR_ISA: &'static str = \"SYNOP_CPU_ISA\";\n    pub fn probe() -> Self;\n    pub const fn f32_lanes(&self) -> usize;\n}",
+  "params": [],
+  "returns": {
+    "type": "IsaCapabilityProbe",
+    "desc_en": "Copyable probe snapshot driving SimdKernelVTable::init_once (72B C99 POD SynopCpuIsaInfo).",
+    "ko": "SimdKernelVTable::init_once를 구동하는 프로브 스냅샷을 반환합니다(72B C99 POD SynopCpuIsaInfo)."
+  },
+  "errors": [],
+  "internals": {
+    "en": "On x86_64 queries is_x86_feature_detected! for f16c, avx512bf16, avx512vnni, avx512f, avx2, and fma. Note: active dispatch tables in SimdKernelVTable::for_isa currently select Avx2FmaBackend (with or without F16C) for AVX2/AVX-512 tiers and ScalarIsaBackend otherwise.",
+    "ko": "x86_64에서 is_x86_feature_detected!로 f16c, avx512bf16, avx512vnni, avx512f, avx2, fma를 조회합니다. 현재 SimdKernelVTable::for_isa는 AVX2/AVX-512 계층에 Avx2FmaBackend(F16C 유무 분기)를, 그 외에는 ScalarIsaBackend를 선택합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let probe = IsaCapabilityProbe::probe();\nlet vt = SimdKernelVTable::init_once(&probe);",
+    "py": "info = synop.hal.probe_cpu_isa()\nprint(info.detected_isa, info.active_isa, info.vector_width_bytes)",
+    "ts": "const info = probeCpuIsa();\nconsole.log(info.detectedIsa, info.activeIsa, info.vectorWidthBytes);",
+    "cpp": "auto info = synop::hal::probe_cpu_isa();",
+    "c99": "SynopCpuIsaInfo info;\nsynop_hal_probe_cpu_isa(&info);",
+    "cs": "var info = SynopHal.ProbeCpuIsa();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::IsaCapabilityProbe;\n\nlet probe = IsaCapabilityProbe::probe();\nassert!(probe.f32_lanes() >= 1);\nassert!(probe.active_isa.can_downgrade_from(probe.detected_isa));",
+    "py": "import synop\nisa = synop.hal.probe_cpu_isa()\nassert isa.vector_width_bytes in (4, 16, 32, 64)\nprint(isa.active_isa, \"F16C:\", isa.has_f16c)"
+  },
+  "compare": {
+    "bad_title_en": "Compile-time -C target-cpu=native binary",
+    "bad_title_ko": "컴파일 타임 target-cpu=native 고정 바이너리",
+    "bad_code": "// Crashes with SIGILL when shipped to an older CPU without AVX-512",
+    "good_title_en": "Runtime probe + downgrade-only override",
+    "good_title_ko": "런타임 프로브 및 강등 전용 오버라이드",
+    "good_code": "let probe = IsaCapabilityProbe::probe();\nlet vt = SimdKernelVTable::init_once(&probe);"
+  },
+  "related": [
+    "blis-gemm-f32",
+    "denormal-guard",
+    "cpu-work-stealing-pool"
+  ]
+}

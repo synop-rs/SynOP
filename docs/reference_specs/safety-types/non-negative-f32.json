@@ -1,0 +1,70 @@
+{
+  "slug": "non-negative-f32",
+  "category": "safety-types",
+  "order": 5,
+  "group_en": "1. Domain Scalar Newtypes (synop-dtype)",
+  "group_ko": "1. 도메인 스칼라 뉴타입 (synop-dtype)",
+  "name": "NonNegativeF32",
+  "kind": "struct",
+  "module": "synop_dtype::finite",
+  "safety": "#![forbid(unsafe_code)] · 4B #[repr(transparent)]",
+  "pytorch_equiv": "None (manual assert lr >= 0.0)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "4-byte `#[repr(transparent)]` non-negative finite `f32` (`v >= 0.0 && v.is_finite()`), designed for learning rates, weight decay, clip norms, and loss weights.",
+    "ko": "`v >= 0.0 && v.is_finite()`를 보장하는 4바이트 `#[repr(transparent)]` 음이 아닌 유한 `f32`입니다. 학습률, 가중치 감쇠(weight decay), 클립 노름, 손실 가중치에 사용합니다."
+  },
+  "why": {
+    "en": "Negative learning rates silently perform gradient ascent, negative weight decay expands parameter norms until overflow, and negative loss weights flip optimization objectives. `NonNegativeF32` rejects `< 0.0`, `NaN`, and `±Inf` while allowing exact `0.0` (e.g., frozen layers or bias/norm weight decay `0.0`).",
+    "ko": "음수 학습률은 경사 상승을 유발하고 음수 weight decay는 파라미터 발산을 일으키며 음수 손실 가중치는 최적화 방향을 반전시킵니다. `NonNegativeF32`는 `0.0`(예: norm/bias WD=0)은 허용하면서 `< 0.0`, `NaN`, `±Inf`를 거부합니다."
+  },
+  "signature": "#[repr(transparent)] pub struct NonNegativeF32(FiniteF32); // ZERO, ONE, try_new, as_finite, get",
+  "params": [
+    {
+      "name": "v",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "Input `f32` value. Must be finite and `>= 0.0` (`-0.0` is normalized to `+0.0` and accepted).",
+      "desc_ko": "검증할 `f32` 값입니다. 유한하며 `>= 0.0`이어야 합니다(`-0.0`은 `+0.0`으로 정규화되어 허용됩니다)."
+    }
+  ],
+  "returns": {
+    "type": "Result<NonNegativeF32, DomainScalarError>",
+    "desc_en": "Validated 4-byte `NonNegativeF32`, or `DomainScalarError` on non-finite or negative input.",
+    "desc_ko": "검증된 4바이트 `NonNegativeF32` 또는 오류 시 `DomainScalarError`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "DomainScalarError::NonFinite",
+      "when_en": "`v` is `NaN`, `+Inf`, or `-Inf`.",
+      "when_ko": "`v`가 `NaN`, `+Inf`, `-Inf`일 때 반환합니다."
+    },
+    {
+      "code": "DomainScalarError::OutOfDomain",
+      "when_en": "`v` is finite but `< 0.0` (message: `\"expected finite value >= 0.0\"`).",
+      "when_ko": "`v`가 유한하지만 `< 0.0`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Wraps `FiniteF32` (`size_of::<NonNegativeF32>() == 4`). Because `FiniteF32::try_new` normalizes `-0.0` to `+0.0` before checking `fin.get() >= 0.0`, `-0.0` cleanly produces `NonNegativeF32::ZERO`. Exposes `ZERO`, `ONE`, `as_finite()`, and `get()`. Mirrored as 4-byte types in C++20 (`synop::NonNegativeF32`), C# (`NonNegativeF32`), and C99 (`synop_validate_non_negative_f32`).",
+    "ko": "`FiniteF32`를 감싼 4바이트 래퍼입니다. `FiniteF32::try_new`가 `-0.0`을 `+0.0`으로 먼저 정규화하므로 `-0.0` 입력은 `NonNegativeF32::ZERO`로 안전하게 생성됩니다. C++20, C#, C99(`synop_validate_non_negative_f32`)에 동일한 4바이트 타입이 제공됩니다."
+  },
+  "calls": {
+    "rs": "NonNegativeF32::try_new(weight_decay)?",
+    "cpp": "synop::NonNegativeF32::try_new(wd)",
+    "c99": "synop_validate_non_negative_f32(wd, &out)",
+    "cs": "NonNegativeF32.TryNew(wd)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::NonNegativeF32;\n\nassert_eq!(NonNegativeF32::try_new(-0.0).unwrap(), NonNegativeF32::ZERO);\nassert!(NonNegativeF32::try_new(0.01).is_ok());\nassert!(NonNegativeF32::try_new(-1e-6).is_err());",
+    "cpp": "#include \"synop/safety.hpp\"\n\nauto wd = synop::NonNegativeF32::try_new(0.0f);\nif (wd) { float v = wd.value().get(); (void)v; }",
+    "cs": "using SynOP.Safety;\n\nbool okZero = NonNegativeF32.TryNew(0.0f).IsOk;   // true\nbool errNeg = NonNegativeF32.TryNew(-0.1f).IsErr; // true"
+  },
+  "compare": null,
+  "related": [
+    "finite-f32",
+    "positive-f32",
+    "unit-interval-f32",
+    "domain-scalar-error"
+  ]
+}

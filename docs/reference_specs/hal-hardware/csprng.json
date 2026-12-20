@@ -1,0 +1,77 @@
+{
+  "slug": "csprng",
+  "category": "hal-hardware",
+  "order": 6,
+  "group_en": "1. OS PAL (Dynamic Driver Firewall)",
+  "group_ko": "1. OS PAL (동적 드라이버 방화벽)",
+  "name": "Csprng",
+  "kind": "struct",
+  "module": "synop_hal::pal::backend",
+  "safety": "os-entropy",
+  "pytorch_equiv": "torch.seed() / os.urandom()",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Zero-crate OS cryptographically secure PRNG facade reading /dev/urandom on Unix to seed Philox4x32 keys and random bytes.",
+    "ko": "외부 크레이트 없이 Unix /dev/urandom에서 엔트로피를 읽어 Philox4x32 키와 보안 난수 바이트를 생성하는 OS CSPRNG 파사드입니다."
+  },
+  "why": {
+    "en": "Eliminates weak timestamp seeds and heavy external crypto dependencies when generating runtime seeds, dropout keys, or nonce bytes across Rust, C99, C++, Python, TS, and C#.",
+    "ko": "런타임 시드, 드롭아웃 키, 난수 바이트를 생성할 때 취약한 타임스탬프 시드와 무거운 외부 크립토 의존성을 제거합니다."
+  },
+  "signature": "pub struct Csprng;\nimpl Csprng {\n    pub fn fill_bytes(buf: &mut [u8]) -> Result<(), PalError>;\n    pub fn next_u64() -> Result<u64, PalError>;\n    pub fn next_philox_key() -> Result<[u32; 2], PalError>;\n}",
+  "params": [
+    {
+      "name": "buf",
+      "type": "&mut [u8]",
+      "default": "required",
+      "desc_en": "Mutable output slice filled with OS random bytes (empty slice returns Ok(()) immediately).",
+      "desc_ko": "OS 난수 바이트로 채울 가변 슬라이스입니다(빈 슬라이스는 즉시 Ok(())를 반환합니다)."
+    }
+  ],
+  "returns": {
+    "type": "Result<(), PalError> | Result<u64, PalError> | Result<[u32; 2], PalError>",
+    "desc_en": "Filled buffer, unbiased little-endian u64 seed, or 64-bit Philox4x32 key pair.",
+    "ko": "채워진 바이트 버퍼, 편향 없는 리틀 엔디안 u64 시드, 또는 64비트 Philox4x32 키 쌍을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "PalError::OsRaw",
+      "when_en": "Opening or reading /dev/urandom fails with an OS error.",
+      "when_ko": "/dev/urandom 열기 또는 읽기가 OS 오류로 실패했습니다."
+    },
+    {
+      "code": "PalError::NotFound",
+      "when_en": "Called on a non-Unix target without an implemented entropy backend.",
+      "when_ko": "엔트로피 백엔드가 구현되지 않은 비-Unix 대상에서 호출되었습니다."
+    }
+  ],
+  "internals": {
+    "en": "Reads exact byte counts via std::io::Read::read_exact on /dev/urandom under #[cfg(unix)] and decodes u64 / [u32; 2] using from_le_bytes.",
+    "ko": "#[cfg(unix)] 환경에서 /dev/urandom에 대해 read_exact를 호출하여 정확한 바이트 수를 읽고 from_le_bytes로 u64 및 [u32; 2]를 디코딩합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let seed = synop_hal::pal::Csprng::next_u64()?;\nlet key = synop_hal::pal::Csprng::next_philox_key()?;",
+    "py": "seed = synop.hal.csprng_u64()\nraw = synop.hal.csprng_bytes(32)",
+    "ts": "const seed: bigint = csprngU64();\nconst raw: Buffer = csprngBytes(32);",
+    "cpp": "auto seed = synop::hal::csprng_u64();\nauto raw = synop::hal::csprng_bytes(32);",
+    "c99": "uint64_t seed = 0;\nsynop_hal_csprng_u64(&seed);\nuint8_t buf[32];\nsynop_hal_csprng_bytes(buf, 32);",
+    "cs": "var seed = SynopHal.CsprngU64();\nvar raw = SynopHal.CsprngBytes(32);",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::pal::Csprng;\n\nlet s1 = Csprng::next_u64()?;\nlet s2 = Csprng::next_u64()?;\nassert_ne!(s1, s2);\nlet mut buf = [0u8; 16];\nCsprng::fill_bytes(&mut buf)?;",
+    "py": "import synop\ns = synop.hal.csprng_u64()\nnonce = synop.hal.csprng_bytes(16)\nassert len(nonce) == 16 and isinstance(s, int)"
+  },
+  "compare": {
+    "bad_title_en": "Seeding from system clock",
+    "bad_title_ko": "시스템 시계 기반 취약한 시드",
+    "bad_code": "let seed = std::time::SystemTime::now().elapsed().unwrap().as_nanos() as u64;",
+    "good_title_en": "OS CSPRNG entropy via Csprng",
+    "good_title_ko": "Csprng OS 엔트로피 시드",
+    "good_code": "let key = Csprng::next_philox_key()?;"
+  },
+  "related": [
+    "os-pal"
+  ]
+}

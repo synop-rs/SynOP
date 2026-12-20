@@ -1,0 +1,74 @@
+{
+  "slug": "fork-epoch-stamp",
+  "category": "hal-hardware",
+  "order": 4,
+  "group_en": "1. OS PAL (Dynamic Driver Firewall)",
+  "group_ko": "1. OS PAL (동적 드라이버 방화벽)",
+  "name": "ForkEpochStamp",
+  "kind": "struct",
+  "module": "synop_hal::pal::backend",
+  "safety": "fork-safe",
+  "pytorch_equiv": "CUDA_ERROR_NOT_INITIALIZED / fork guard",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Process-lifetime (pid, epoch) stamp captured when GPU resources are created to detect fork() and reject stale parent contexts in child processes.",
+    "ko": "GPU 리소스 생성 시점의 (pid, epoch) 스탬프를 기록하여 fork() 이후 자식 프로세스의 오래된 부모 컨텍스트 사용을 차단합니다."
+  },
+  "why": {
+    "en": "POSIX fork() duplicates user-space pointers while leaving kernel CUDA/HIP driver contexts bound to the parent PID. Using them in a child causes silent corruption or hard driver faults.",
+    "ko": "POSIX fork()는 사용자 공간 포인터를 복사하지만 CUDA/HIP 드라이버 컨텍스트는 부모 PID에 묶여 있습니다. 자식에서 이를 그대로 쓰면 데이터 손상이나 드라이버 크래시가 발생합니다."
+  },
+  "signature": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct ForkEpochStamp {\n    pub pid: u32,\n    pub epoch: u64,\n}\nimpl ForkEpochStamp {\n    pub fn current() -> Self;\n    pub fn verify_current(self) -> Result<(), (u64, u64)>;\n}",
+  "params": [
+    {
+      "name": "self",
+      "type": "ForkEpochStamp",
+      "default": "required",
+      "desc_en": "Previously captured stamp stored on a GPU context, buffer, or stream.",
+      "desc_ko": "GPU 컨텍스트, 버퍼, 스트림에 저장된 기존 스탬프입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<(), (u64, u64)>",
+    "desc_en": "Ok(()) when pid and epoch match current process; Err((expected_epoch, actual_epoch)) after fork().",
+    "ko": "현재 프로세스와 일치하면 Ok(()), fork() 이후라면 Err((expected_epoch, actual_epoch))를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::ForkedChildContextInvalid",
+      "when_en": "Backend maps Err((expected, actual)) when a child process calls into a parent-owned GPU context.",
+      "when_ko": "자식 프로세스가 부모 프로세스가 소유한 GPU 컨텍스트에 접근할 때 백엔드가 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Reads std::process::id() and sets epoch = pid as u64. C ABI mirror SynopForkEpochInfo is exactly 16 bytes (generation: u64, pid: u32, is_valid_in_current_process: u8, _pad0: [u8; 3]).",
+    "ko": "std::process::id()를 읽어 epoch = pid as u64로 저장합니다. C ABI 구조체 SynopForkEpochInfo는 정확히 16바이트입니다(generation, pid, is_valid_in_current_process, _pad0[3])."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let stamp = ForkEpochStamp::current();\nstamp.verify_current().map_err(|(e, a)| HalError::ForkedChildContextInvalid { device, expected_epoch: e, actual_epoch: a })?;",
+    "py": "stamp = synop.hal.ForkEpochStamp.current()\nassert stamp.is_valid()",
+    "ts": "const stamp = forkEpochStamp();\nconsole.log(stamp.pid, stamp.isValidInCurrentProcess);",
+    "cpp": "auto stamp = synop::hal::fork_epoch_stamp();",
+    "c99": "SynopForkEpochInfo info;\nsynop_hal_fork_epoch_stamp(&info);",
+    "cs": "var stamp = SynopHal.ForkEpochStamp();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::ForkEpochStamp;\n\nlet stamp = ForkEpochStamp::current();\nassert!(stamp.verify_current().is_ok());\nlet fake_parent = ForkEpochStamp { pid: stamp.pid.wrapping_add(1), epoch: 999_999 };\nassert!(fake_parent.verify_current().is_err());",
+    "py": "import os, synop\nstamp = synop.hal.ForkEpochStamp.current()\nassert stamp.pid == os.getpid()\nassert stamp.is_valid()"
+  },
+  "compare": {
+    "bad_title_en": "Reuse parent CUDA context after fork()",
+    "bad_title_ko": "fork() 후 부모 CUDA 컨텍스트 재사용",
+    "bad_code": "// Child process directly calls cuLaunchKernel on parent handle -> UB / driver hang",
+    "good_title_en": "Verify ForkEpochStamp before driver call",
+    "good_title_ko": "드라이버 호출 전 ForkEpochStamp 검증",
+    "good_code": "self.fork_epoch.verify_current().map_err(|(expected_epoch, actual_epoch)| {\n    HalError::ForkedChildContextInvalid { device: self.device, expected_epoch, actual_epoch }\n})?;"
+  },
+  "related": [
+    "os-pal",
+    "hal-error",
+    "accel-backends"
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "slug": "hal-error",
+  "category": "hal-hardware",
+  "order": 17,
+  "group_en": "2. Core: Zero-NULL Memory & Traits",
+  "group_ko": "2. 코어: 제로-NULL 메모리 및 트레이트",
+  "name": "HalError",
+  "kind": "enum",
+  "module": "synop_hal::core::types",
+  "safety": "exhaustive-error",
+  "pytorch_equiv": "c10::Error / CUDA error codes",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Unified Layer 0 error taxonomy covering fork invalidation, capture sync violations, OOM, NULL pointers, event/stream faults, VMM mismatches, kernel compile/launch errors, and wrapped PalError/LoaderError.",
+    "ko": "포크 무효화, 캡처 중 동기화 위반, OOM, NULL 포인터, 이벤트/스트림 오류, VMM 불일치, 커널 컴파일/실행 오류 및 PalError/LoaderError를 통합하는 계층 0 오류 열거형입니다."
+  },
+  "why": {
+    "en": "Every HardwareDevice backend maps vendor-specific integer codes (cuResult, hipError_t, VkResult, PJRT_Error) into structured HalError variants with helper predicates (is_oom, is_fork_invalid, is_not_ready, is_transport_aborted).",
+    "ko": "모든 백엔드가 벤더별 오류 코드(cuResult, hipError_t, VkResult, PJRT_Error)를 구조화된 HalError로 변환하며 is_oom, is_fork_invalid, is_not_ready, is_transport_aborted 판별 헬퍼를 제공합니다."
+  },
+  "signature": "#[derive(Debug, Clone, PartialEq, Eq)]\npub enum HalError {\n    ForkedChildContextInvalid { device: DeviceHandle, expected_epoch: u64, actual_epoch: u64 },\n    IllegalSyncDuringCapture { device: DeviceHandle, stream_id: StreamId },\n    TransportAborted { peer_id: u32, detail: Box<str> },\n    DeviceNotFound(DeviceHandle),\n    DeviceShutDown(DeviceHandle),\n    DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle },\n    OutOfMemory { device: DeviceHandle, requested_bytes: usize, available_bytes: Option<usize> },\n    InvalidAlignment { requested: usize, required_multiple: usize },\n    InvalidArgument { op: &'static str, reason: &'static str },\n    NullPointer { op: &'static str },\n    InvalidPartitionId { device: DeviceHandle, partition: PartitionId },\n    EventPoolExhausted { device: DeviceHandle, capacity: usize },\n    InvalidEventToken(HalEventToken),\n    EventNotReady(HalEventToken),\n    EventTimingDisabled(HalEventToken),\n    WaitTimeout { token: HalEventToken, timeout_ns: u64 },\n    StreamQueueFull { stream: StreamKey, capacity: usize },\n    StreamClosed { stream: StreamKey },\n    VmmExactVaMismatch { requested_va: u64, actual_va: u64 },\n    KernelCompileFailed { device: DeviceHandle, kernel_name: Box<str>, log: Box<str> },\n    KernelLaunchFailed { device: DeviceHandle, kernel_name: Box<str>, code: i64 },\n    UnsupportedCapability { device: DeviceHandle, capability: &'static str },\n    DriverBackendError { device: DeviceHandle, backend: &'static str, raw_code: i64, message: Box<str> },\n    Pal(PalError),\n    Loader(LoaderError),\n}",
+  "params": [],
+  "returns": {
+    "type": "HalResult<T> = Result<T, HalError>",
+    "desc_en": "Implements Display, std::error::Error, From<PalError>, From<LoaderError>, and predicates is_oom(), is_fork_invalid(), is_not_ready(), is_transport_aborted().",
+    "ko": "Display, std::error::Error, From<PalError>, From<LoaderError> 및 4개의 판별 헬퍼 메서드를 구현합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::NullPointer",
+      "when_en": "Zero device pointer supplied for a non-empty buffer or required address.",
+      "when_ko": "비어 있지 않은 버퍼 또는 필수 주소에 0 포인터가 전달되었습니다."
+    },
+    {
+      "code": "HalError::ForkedChildContextInvalid",
+      "when_en": "ForkEpochStamp mismatch in a forked child process.",
+      "when_ko": "fork된 자식 프로세스에서 ForkEpochStamp가 일치하지 않습니다."
+    },
+    {
+      "code": "HalError::OutOfMemory",
+      "when_en": "Backend allocation failed due to insufficient memory.",
+      "when_ko": "메모리 부족으로 백엔드 할당이 실패했습니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses Box<str> and &'static str so HalError stays compact on the stack for the Ok fast path of HalResult<T>. Derives PartialEq + Eq for deterministic error assertions in tests.",
+    "ko": "HalResult<T>의 Ok 빠른 경로에서 스택 크기를 작게 유지하도록 문자열에 Box<str>과 &'static str을 사용하며, 테스트 단언을 위해 PartialEq + Eq를 구현합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "if let Err(err) = dev.allocate(huge_bytes, 64, AllocHint::DEFAULT) {\n    if err.is_oom() { /* reclaim KV cache */ }\n}",
+    "py": "# Converted to PyRuntimeError / PyValueError at the PyO3 boundary.",
+    "ts": "// Surfaced as native Error / rejected status at the N-API boundary.",
+    "cpp": "// Mapped to synop::ErrorInfo inside synop::Expected<T> (no exceptions).",
+    "c99": "/* Mapped to SynopStatus codes in synop_c_hal.h. */",
+    "cs": "// Mapped to SynopResult<T> / SynopUnitResult error status.",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{DeviceBacking, HalError};\n\nlet err = DeviceBacking::from_raw(0, 128, \"demo\").unwrap_err();\nassert!(matches!(err, HalError::NullPointer { op: \"demo\" }));\nassert!(!err.is_oom());\nassert!(!err.is_fork_invalid());",
+    "py": "import synop\ntry:\n    synop.hal.join_confined_path(\"/tmp\", \"../secret\")\nexcept ValueError as err:\n    print(\"Caught HAL firewall error:\", err)"
+  },
+  "compare": {
+    "bad_title_en": "Opaque Result<T, String> losing error class",
+    "bad_title_ko": "오류 종류가 사라지는 Result<T, String>",
+    "bad_code": "return Err(format!(\"cuda error {}\", code)); // callers must regex-match strings",
+    "good_title_en": "Typed HalError with recovery predicates",
+    "good_title_ko": "복구 판별자를 갖춘 타입 안전 HalError",
+    "good_code": "if err.is_oom() { evict_cache(); } else if err.is_fork_invalid() { reinit_in_child(); }"
+  },
+  "related": [
+    "device-backing",
+    "fork-epoch-stamp",
+    "hardware-device",
+    "os-pal",
+    "dynamic-lib"
+  ]
+}

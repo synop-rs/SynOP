@@ -1,0 +1,48 @@
+{
+  "slug": "synop-last-error-code",
+  "category": "safety-types",
+  "order": 19,
+  "group_en": "3. C99 ABI PanicFirewall & ErrorSlot (synop-ffi)",
+  "group_ko": "3. C99 ABI PanicFirewall 및 ErrorSlot (synop-ffi)",
+  "name": "synop_last_error_code",
+  "kind": "fn",
+  "module": "synop_ffi::firewall",
+  "safety": "#[no_mangle] extern \"C\" · lock-free TLS read",
+  "pytorch_equiv": "errno / cudaGetLastError (peek)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Returns the last thread-local `SynopStatus` error code (`SYNOP_OK == 0` when clean) without clearing the slot.",
+    "ko": "슬롯을 지우지 않고 현재 스레드의 마지막 `SynopStatus` 오류 코드(정상이면 `SYNOP_OK == 0`)를 반환하는 C99 함수입니다."
+  },
+  "why": {
+    "en": "Lets host wrappers inspect failure status out-of-band after any C99 call (including functions that return pointers or values rather than `SynopStatus`) while preserving thread isolation.",
+    "ko": "포인터나 값을 반환하는 C99 함수를 포함해 모든 호출 이후 스레드 격리 상태에서 오류 코드를 비파괴적으로 조회할 수 있습니다."
+  },
+  "signature": "#[no_mangle] pub extern \"C\" fn synop_last_error_code() -> SynopStatus",
+  "params": [],
+  "returns": {
+    "type": "SynopStatus",
+    "desc_en": "`0` (`SYNOP_OK`) if no error is latched on the calling thread, or the most recent `SYNOP_ERR_*` code.",
+    "desc_ko": "호출 스레드에 오류가 없으면 `0`(`SYNOP_OK`), 있으면 가장 최근의 `SYNOP_ERR_*` 코드를 반환합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Reads `LAST_ERROR.with(|slot| slot.get().code)` directly from the `Copy` 1032-byte `ErrorSlot`. Does not allocate, lock, or clear the slot. Wrapped in C++20 as `synop::last_error_code()` (`noexcept`).",
+    "ko": "1032바이트 `Copy` `ErrorSlot`에서 `LAST_ERROR.with(|slot| slot.get().code)`만 직접 읽습니다. 할당·락·초기화가 없으며 C++20에서는 `noexcept` `synop::last_error_code()`로 감싸집니다."
+  },
+  "calls": {
+    "c99": "SynopStatus code = synop_last_error_code();",
+    "cpp": "SynopStatus code = synop::last_error_code();"
+  },
+  "examples": {
+    "cpp": "#include \"synop/safety.hpp\"\n\nauto bad = synop::PositiveF32::try_new(-1.0f);\nSynopStatus code = synop::last_error_code();\n// code == SYNOP_ERR_OUT_OF_DOMAIN (4u)\nsynop::clear_last_error();"
+  },
+  "compare": null,
+  "related": [
+    "synop-status",
+    "synop-last-error-utf8",
+    "synop-clear-last-error",
+    "error-slot",
+    "ffi-guard"
+  ]
+}

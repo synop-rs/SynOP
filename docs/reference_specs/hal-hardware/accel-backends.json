@@ -1,0 +1,110 @@
+{
+  "slug": "accel-backends",
+  "category": "hal-hardware",
+  "order": 26,
+  "group_en": "4. Accelerators & OOT/NPU Backends",
+  "group_ko": "4. 가속기 및 OOT/NPU 백엔드",
+  "name": "Accelerator Backends (CUDA, ROCm, Metal, Vulkan, TPU)",
+  "kind": "module",
+  "module": "synop_hal::accel",
+  "safety": "zero-sdk-dlopen",
+  "pytorch_equiv": "CUDA / ROCm / MPS / Vulkan / XLA",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Overview of all five runtime-loaded accelerator backends implementing HardwareDevice with zero compile-time vendor SDK linkage: CudaDevice, RocmDevice, MetalDevice, VulkanDevice, and TpuDevice (OpenXLA PJRT C API).",
+    "ko": "컴파일 타임 벤더 SDK 링크 없이 HardwareDevice를 구현하는 5개 런타임 로딩 가속기 백엔드(CudaDevice, RocmDevice, MetalDevice, VulkanDevice, TpuDevice/PJRT) 개요입니다."
+  },
+  "why": {
+    "en": "Ships one pure-Rust binary that discovers NVIDIA, AMD, Apple Silicon, Vulkan 1.3, and Google TPU/PJRT silicon at runtime while strictly honoring RFC 1857 _lib-LAST drop ordering and ForkEpochStamp guards.",
+    "ko": "단일 순수 Rust 바이너리로 NVIDIA·AMD·Apple Silicon·Vulkan 1.3·Google TPU/PJRT를 런타임에 탐지하며, RFC 1857 _lib 마지막 드롭 순서와 ForkEpochStamp 가드를 일관되게 적용합니다."
+  },
+  "signature": "// All 5 backends implement HardwareDevice, with backend-specific Buffer/Stream/Kernel:\n// 1. CudaDevice   (libcuda.so.1, ABI >= 12000, SystemOnly) + NvrtcCompiler + CudaBlasService (libcublasLt.so.12) + CudaFftService (libcufft.so.11) + CudaVmmService + CudaGraphService + CudaGreenContextCarveout + CudaQuantGemvEngine\n// 2. RocmDevice   (libamdhip64.so.6 / libamdhip64.so) + HiprtcCompiler (libhiprtc.so.6)\n// 3. MetalDevice  (Metal.framework + libobjc.A.dylib + libSystem.B.dylib, 24B MtlSize, UMA, MTLSharedEvent)\n// 4. VulkanDevice (libvulkan.so.1 / vulkan-1.dll / libMoltenVK.dylib, SPIR-V, VkFence)\n// 5. TpuDevice    (libtpu.so / pjrt_c_api_tpu_plugin.so / PJRT_PLUGIN_PATH, 608B PjrtApiRaw, StableHLO)",
+  "params": [
+    {
+      "name": "CudaDevice",
+      "type": "synop_hal::accel::cuda",
+      "default": "auto-probe",
+      "desc_en": "NVIDIA CUDA Driver API (cuGetProcAddress_v2, min ABI 12000, SystemOnly). Optional services: NVRTC (libnvrtc.so.13/.12), cuBLASLt (libcublasLt.so.12), cuFFT (libcufft.so.11), VMM, Graph Capture, GreenContext.",
+      "desc_ko": "NVIDIA CUDA Driver API(최소 ABI 12000, SystemOnly) 및 선택 서비스(NVRTC, cuBLASLt, cuFFT, VMM, Graph, GreenContext)입니다."
+    },
+    {
+      "name": "RocmDevice",
+      "type": "synop_hal::accel::rocm",
+      "default": "auto-probe",
+      "desc_en": "AMD ROCm/HIP driver (libamdhip64.so.6) with HSACO loading and optional HiprtcCompiler (libhiprtc.so.6).",
+      "desc_ko": "HSACO 로딩과 선택적 HiprtcCompiler(libhiprtc.so.6)를 갖춘 AMD ROCm/HIP 백엔드입니다."
+    },
+    {
+      "name": "MetalDevice",
+      "type": "synop_hal::accel::metal",
+      "default": "auto-probe (macOS)",
+      "desc_en": "Apple Metal UMA compute via typed objc_msgSend vtable (no varargs UB), 24B MtlSize, MSL/metallib compile, and MTLSharedEvent timeline sync.",
+      "desc_ko": "타입 안전 objc_msgSend vtable, 24B MtlSize, MSL/metallib 컴파일, MTLSharedEvent 동기화를 사용하는 Apple Metal UMA 백엔드입니다."
+    },
+    {
+      "name": "VulkanDevice",
+      "type": "synop_hal::accel::vulkan",
+      "default": "auto-probe",
+      "desc_en": "Portable Vulkan 1.2/1.3 compute (libvulkan.so.1) with SPIR-V pipelines, storage buffers, push constants, vkCmdCopyBuffer DMA, and VkFence sync.",
+      "desc_ko": "SPIR-V 파이프라인, 스토리지 버퍼, 푸시 상수, vkCmdCopyBuffer DMA, VkFence 동기화를 갖춘 Vulkan 1.2/1.3 컴퓨트 백엔드입니다."
+    },
+    {
+      "name": "TpuDevice",
+      "type": "synop_hal::accel::tpu",
+      "default": "auto-probe (PJRT)",
+      "desc_en": "OpenXLA PJRT C API (GetPjrtApi, 608B PjrtApiRaw verified vs pjrt_c_api.h) with StableHLO compilation, HBM PJRT_Buffer transfers, and PJRT_Event sync.",
+      "desc_ko": "OpenXLA PJRT C API(608B PjrtApiRaw 정합 검증), StableHLO 컴파일, HBM 버퍼 전송, PJRT_Event 동기화를 갖춘 TPU/NPU 백엔드입니다."
+    }
+  ],
+  "returns": {
+    "type": "HalResult<Vec<Arc<Self>>> (per backend enumerate_all())",
+    "desc_en": "Each backend exposes enumerate_all() returning an empty Vec when its runtime driver is absent.",
+    "ko": "각 백엔드는 enumerate_all()을 제공하며 런타임 드라이버가 없으면 빈 Vec을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::DriverBackendError",
+      "when_en": "Vendor C API returned a non-zero status code (e.g., hipError_t, VkResult, PJRT_Error).",
+      "when_ko": "벤더 C API가 0이 아닌 오류 코드를 반환했습니다."
+    },
+    {
+      "code": "HalError::ForkedChildContextInvalid",
+      "when_en": "ForkEpochStamp mismatch detected on CUDA/HIP operations.",
+      "when_ko": "CUDA/HIP 연산에서 ForkEpochStamp 불일치가 감지되었습니다."
+    }
+  ],
+  "internals": {
+    "en": "Every *ApiVTable keeps _lib: Arc<DynamicLib> strictly as its final field (RFC 1857). MetalApiVTable keeps _system_lib, _objc_lib, and _metal_lib strictly last. CudaDriverApiVTable caches the loaded library in a OnceLock and checks TLS primary context per call. PJRT buffer type codes exported to all languages: U8=6, F16=10, F32=11, BF16=13; host semantics immutable=0.",
+    "ko": "모든 *ApiVTable은 _lib: Arc<DynamicLib>을 마지막 필드에 둡니다(RFC 1857). MetalApiVTable은 _system_lib, _objc_lib, _metal_lib을 마지막에 배치합니다. 전 언어에 노출된 PJRT 버퍼 타입 코드는 U8=6, F16=10, F32=11, BF16=13입니다."
+  },
+  "diagram": "flowchart TD\n    ENUM[\"enumerate_all_devices()\"] --> CPU[\"CpuDevice<br/>(always index 0)\"]\n    ENUM --> CU[\"CudaDevice<br/>libcuda / NVRTC / cuBLASLt / cuFFT\"]\n    ENUM --> HI[\"RocmDevice<br/>libamdhip64 / libhiprtc\"]\n    ENUM --> MT[\"MetalDevice<br/>Metal.framework / libobjc (UMA)\"]\n    ENUM --> VK[\"VulkanDevice<br/>libvulkan / SPIR-V / VkFence\"]\n    ENUM --> TP[\"TpuDevice<br/>libtpu / PJRT C API (608B)\"]\n    ENUM --> OOT[\"HalDeviceRegistry<br/>OOT / NPU / custom PJRT\"]",
+  "calls": {
+    "rs": "let cudas = CudaDevice::enumerate_all()?;\nlet rocms = RocmDevice::enumerate_all()?;\nlet metals = MetalDevice::enumerate_all()?;\nlet vks = VulkanDevice::enumerate_all()?;\nlet tpus = TpuDevice::enumerate_all()?;",
+    "py": "cat = synop.hal.hal_abi_catalog()\nprint(cat[\"cuda_vtable_bytes\"], cat[\"pjrt_vtable_bytes\"], synop.hal.PJRT_BUFFER_TYPE_BF16)",
+    "ts": "const cat = halAbiCatalog();\nconst pjrt = halPjrtBufferTypes();\nconsole.log(cat.cudaVtableBytes, pjrt.bf16);",
+    "cpp": "auto cat = synop::hal::abi_catalog();\nauto pjrt = synop::hal::pjrt_buffer_types();",
+    "c99": "SynopHalAbiCatalog cat;\nsynop_hal_abi_catalog(&cat);\nSynopPjrtBufferTypes pjrt;\nsynop_hal_pjrt_buffer_types(&pjrt);",
+    "cs": "var cat = SynopHal.AbiCatalog();\nvar pjrt = SynopHal.PjrtBufferTypes();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{\n    CudaDevice, MetalDevice, RocmDevice, TpuDevice, VulkanDevice,\n    PJRT_BUFFER_TYPE_BF16, PJRT_BUFFER_TYPE_F32,\n};\n\nassert_eq!((PJRT_BUFFER_TYPE_F32, PJRT_BUFFER_TYPE_BF16), (11, 13));\nlet total = CudaDevice::enumerate_all()?.len()\n    + RocmDevice::enumerate_all()?.len()\n    + MetalDevice::enumerate_all()?.len()\n    + VulkanDevice::enumerate_all()?.len()\n    + TpuDevice::enumerate_all()?.len();\nprintln!(\"Detected {total} accelerator(s)\");",
+    "py": "import synop\nprint(\"PJRT F32:\", synop.hal.PJRT_BUFFER_TYPE_F32, \"BF16:\", synop.hal.PJRT_BUFFER_TYPE_BF16)\nfor d in synop.hal.enumerate_devices():\n    print(d.kind, d.name, d.arch_profile.preferred_fa)"
+  },
+  "compare": {
+    "bad_title_en": "Compile-time vendor SDK crates per backend",
+    "bad_title_ko": "백엔드별 컴파일 타임 벤더 SDK 링크",
+    "bad_code": "#[link(name = \"cudart\")] // breaks build on machines without CUDA toolkit",
+    "good_title_en": "Zero-SDK runtime dlopen HardwareDevice backends",
+    "good_title_ko": "SDK 무의존 런타임 dlopen 백엔드",
+    "good_code": "let devs = enumerate_all_devices()?; // discovers whatever silicon is installed"
+  },
+  "related": [
+    "enumerate-all-devices",
+    "hal-device-registry",
+    "driver-probe-spec",
+    "gpu-arch-profile",
+    "nvrtc-target-resolver",
+    "dynamic-lib"
+  ]
+}

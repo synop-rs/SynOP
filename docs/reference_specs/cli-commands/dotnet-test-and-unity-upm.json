@@ -1,0 +1,69 @@
+{
+  "slug": "dotnet-test-and-unity-upm",
+  "category": "cli-commands",
+  "order": 16,
+  "group_en": "4. TypeScript, C99/C++20, Engines, Mobile & Docs",
+  "group_ko": "4. TypeScript · C99/C++20 · 엔진 · 모바일 · 문서",
+  "name": "dotnet test csharp/SynOP.sln && ./scripts/pack_unity_upm.sh",
+  "kind": "command",
+  "module": "C# / .NET / Unity UPM",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "01-getting-started",
+  "summary": {
+    "en": "Runs `netstandard2.1` + `net8.0` C# tests (`SynOP.Tests`, `SynOP.UnityAdapterTests`), verifies zero `.asmdef` collisions, and stages managed/native binaries into `unity/Packages/com.synop.runtime/`.",
+    "ko": "`netstandard2.1`/`net8.0` C# 테스트(`SynOP.Tests`, `SynOP.UnityAdapterTests`)를 실행하고 `.asmdef` 충돌 검사 후 관리·네이티브 바이너리를 `unity/Packages/com.synop.runtime/`에 패키징합니다."
+  },
+  "why": {
+    "en": "Verifies C# `TreatWarningsAsErrors` compilation, IL2CPP-compatible `netstandard2.1` bindings, `Unsafe.SizeOf` POD layout checks, and Unity UPM directory rules before importing the package into Unity.",
+    "ko": "Unity에 패키지를 가져오기 전에 C# `TreatWarningsAsErrors` 빌드, IL2CPP 호환 `netstandard2.1` 바인딩, `Unsafe.SizeOf` POD 크기 단언, Unity UPM `.asmdef` 디렉터리 규칙을 한 번에 검증합니다."
+  },
+  "cli_meta": {
+    "target": "C# / Unity UPM",
+    "cmd": "CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln && CUDA_VISIBLE_DEVICES= ./scripts/pack_unity_upm.sh",
+    "prerequisites_en": ".NET 8 SDK (`dotnet`), Rust toolchain (unless `--skip-rust`), and `target/debug/libsynop_ffi.*` built before running `dotnet test`.",
+    "prerequisites_ko": ".NET 8 SDK(`dotnet`), Rust 툴체인(`--skip-rust` 사용 시 생략 가능), 그리고 `dotnet test` 전에 빌드된 `target/debug/libsynop_ffi.*`가 필요합니다.",
+    "flags": [
+      {
+        "flag": "--skip-rust",
+        "desc_en": "`pack_unity_upm.sh`: skips `cargo build -p synop-ffi` and stages existing native binaries.",
+        "desc_ko": "`pack_unity_upm.sh`: `cargo build -p synop-ffi`를 건너뛰고 기존 네이티브 바이너리를 스테이징합니다."
+      },
+      {
+        "flag": "--skip-dotnet",
+        "desc_en": "`pack_unity_upm.sh`: skips `dotnet build` and stages an existing `SynOP.dll`.",
+        "desc_ko": "`pack_unity_upm.sh`: `dotnet build`를 건너뛰고 기존 `SynOP.dll`을 스테이징합니다."
+      },
+      {
+        "flag": "--debug",
+        "desc_en": "`pack_unity_upm.sh`: builds and stages `Debug` / `target/debug` artifacts instead of `Release` / `target/release`.",
+        "desc_ko": "`pack_unity_upm.sh`: `Release` / `target/release` 대신 `Debug` / `target/debug` 아티팩트를 스테이징합니다."
+      },
+      {
+        "flag": "-h, --help",
+        "desc_en": "`pack_unity_upm.sh`: prints usage and exits.",
+        "desc_ko": "`pack_unity_upm.sh`: 사용법을 출력하고 종료합니다."
+      }
+    ],
+    "expected_output": "Passed!  - Failed:     0, Passed:   <N>, Skipped:     0, Total:   <N>\n[pack_unity_upm] OK: <K> .asmdef file(s), zero collisions, zero empty directories.\n[pack_unity_upm] Staged .../Plugins/Managed/SynOP.dll\n[pack_unity_upm] Staged .../Plugins/<OS>/<Arch>/libsynop_ffi.so\n[pack_unity_upm] Done! UPM package ready at .../unity/Packages/com.synop.runtime",
+    "troubleshooting": [
+      {
+        "symptom_en": "`DllNotFoundException: Unable to load shared library 'synop_ffi'`",
+        "symptom_ko": "`DllNotFoundException: Unable to load shared library 'synop_ffi'` 오류",
+        "fix_en": "Build the native Rust FFI library first with `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi`.",
+        "fix_ko": "`CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi`로 네이티브 Rust FFI 라이브러리를 먼저 빌드합니다."
+      },
+      {
+        "symptom_en": "`ERROR: Unity forbids multiple .asmdef files in the same directory`",
+        "symptom_ko": "`ERROR: Unity forbids multiple .asmdef files in the same directory` 오류",
+        "fix_en": "Move each `.asmdef` into its own dedicated directory containing at least one `.cs` source file under `unity/Packages/com.synop.runtime/Runtime/`.",
+        "fix_ko": "`unity/Packages/com.synop.runtime/Runtime/` 아래에서 각 `.asmdef`를 최소 1개의 `.cs` 파일이 있는 별도 디렉터리로 분리합니다."
+      }
+    ]
+  },
+  "related": [
+    "cargo-test-ffi",
+    "xtask-codegen",
+    "gradle-java-kmp-test"
+  ]
+}

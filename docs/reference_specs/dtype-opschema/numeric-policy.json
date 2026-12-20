@@ -1,0 +1,72 @@
+{
+  "slug": "numeric-policy",
+  "category": "dtype-opschema",
+  "order": 23,
+  "group_en": "4. SSOT Core OpSchema (63 Ops)",
+  "group_ko": "4. SSOT 코어 연산자 스키마 (63종)",
+  "name": "FiveAxisNumericPolicy & ExecutionContext",
+  "kind": "struct",
+  "module": "synop_opschema::policy",
+  "safety": "no_std + forbid(unsafe_code) + 12B/32B/88B",
+  "pytorch_equiv": "torch.autocast (TLS-free replacement)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "12-byte 5-axis backend-agnostic numerical safety SSOT with per-operand FP32 coordinate pinning, paired with TLS-free 32B ExecutionContext, 88B DeviceCapabilitiesSummary, and <=64B CompileContext.",
+    "ko": "피연산자별 FP32 좌표 고정을 지원하는 12바이트 5축 백엔드 독립 수치 안전성 SSOT이며, 무-TLS 32B ExecutionContext, 88B DeviceCapabilitiesSummary, <=64B CompileContext와 함께 제공됩니다."
+  },
+  "why": {
+    "en": "Thread-local autocast globals cause silent precision regressions in async/multi-stream execution and accidentally quantize spatial coordinates (breaking grid_sample, knn, RoIAlign, and Gaussian splatting). Explicit 5-axis policies eliminate TLS entirely and pin coordinate operands to FP32/FP64.",
+    "ko": "스레드 로컬 autocast 전역 변수는 비동기/멀티 스트림 실행에서 조용한 정밀도 저하를 일으키고 공간 좌표를 실수로 양자화합니다(grid_sample, knn, RoIAlign, 가우시안 스플래팅 붕괴). 명시적 5축 정책은 TLS를 완전히 제거하고 좌표 피연산자를 FP32/FP64로 고정합니다."
+  },
+  "signature": "pub struct FiveAxisNumericPolicy { /* 12B repr(C), align 2 */ } | pub struct ExecutionContext { /* 32B repr(C), align 8 */ }",
+  "params": [
+    {
+      "name": "7 Canonical Presets",
+      "type": "&'static FiveAxisNumericPolicy",
+      "default": "STANDARD_MIXED",
+      "desc_en": "STRICT_FP32, STANDARD_MIXED, QUANT_MATMUL, PRESERVE_EXACT, SPECTRAL_COMPLEX, DEFORMABLE_FP32_COORD (pins arg[1]), SPATIAL_FP32_COORD (pins arg[0] & arg[1]).",
+      "desc_ko": "STRICT_FP32, STANDARD_MIXED, QUANT_MATMUL, PRESERVE_EXACT, SPECTRAL_COMPLEX, DEFORMABLE_FP32_COORD(arg[1] 고정), SPATIAL_FP32_COORD(arg[0], arg[1] 고정)."
+    },
+    {
+      "name": "exec",
+      "type": "ExecutionContext (32B)",
+      "default": "DEFAULT",
+      "desc_en": "Carries PrecisionPolicy (7 variants), DenormalMode (Preserve/FlushToZero), deterministic bool, sm_carveout, SdpaBackendPref (5 variants), probe_mask, scope_id, max_workspace_mib.",
+      "desc_ko": "PrecisionPolicy(7종), DenormalMode(Preserve/FlushToZero), deterministic, sm_carveout, SdpaBackendPref(5종), probe_mask, scope_id, max_workspace_mib를 담습니다."
+    }
+  ],
+  "returns": {
+    "type": "ScalarDType / Result<(), OpSchemaError>",
+    "desc_en": "resolve_compute_dtype(input, &exec, arg_index) determines compute dtype without TLS; validate_coord_dtype() rejects sub-FP32 coordinates on pinned args.",
+    "desc_ko": "resolve_compute_dtype()는 TLS 없이 연산 dtype을 결정하며, validate_coord_dtype()는 고정된 좌표 인자에 대한 FP32 미만 타입을 거부합니다."
+  },
+  "errors": [
+    {
+      "code": "OpSchemaError::Fp32CoordViolation { opcode, arg_index, actual }",
+      "when_en": "A pinned coordinate operand receives a dtype other than F32 or F64.",
+      "when_ko": "고정된 좌표 피연산자에 F32 또는 F64 이외의 dtype이 전달될 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Axes: (1) input_promote_rule (u8), (2) low_prec_allow_mask (u16), (3) coord_and_aux_guard (u8) + fp32_coord_operand_mask (u16), (4) fwd_accum_dtype & min_reduce_dtype (ScalarDType), (5) bwd_accum_dtype (ScalarDType). Compile-time proofs verify 12B/32B/88B/<=64B, matching Python ctypes structs 1:1.",
+    "ko": "5개 축: (1) input_promote_rule, (2) low_prec_allow_mask, (3) coord_and_aux_guard + fp32_coord_operand_mask, (4) fwd_accum_dtype & min_reduce_dtype, (5) bwd_accum_dtype. 컴파일 타임에 12B/32B/88B/<=64B 크기가 검증되어 Python ctypes 구조체와 1:1 일치합니다."
+  },
+  "calls": {
+    "rs": "FiveAxisNumericPolicy::SPATIAL_FP32_COORD.validate_coord_dtype(op, 0, dt)?",
+    "py": "synop.opschema.get_op_numeric_policy(ops.OpCode.GRID_SAMPLE)",
+    "c99": "synop_opschema_get_numeric_policy(opcode, &out_policy)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::ScalarDType;\nuse synop_opschema::{FiveAxisNumericPolicy, OpCode};\n\nlet pol = FiveAxisNumericPolicy::DEFORMABLE_FP32_COORD;\nassert!(pol.is_operand_fp32_pinned(1) && !pol.is_operand_fp32_pinned(0));\nassert!(pol.validate_coord_dtype(OpCode(0x0802), 1, ScalarDType::F16).is_err());\nassert!(pol.validate_coord_dtype(OpCode(0x0802), 1, ScalarDType::F32).is_ok());",
+    "py": "import ctypes, synop.opschema as ops\n\nassert ctypes.sizeof(ops.FiveAxisNumericPolicy) == 12\nassert ctypes.sizeof(ops.ExecutionContext) == 32\nprint(ops.get_op_numeric_policy(ops.OpCode.GRID_SAMPLE))"
+  },
+  "compare": {
+    "bad_title_en": "Global TLS autocast quantizing grid_sample coordinates",
+    "bad_title_ko": "grid_sample 좌표까지 양자화하는 전역 TLS autocast",
+    "good_title_en": "Per-operand FP32 pinning via FiveAxisNumericPolicy",
+    "good_title_ko": "FiveAxisNumericPolicy 기반 피연산자별 FP32 고정",
+    "bad_code": "with torch.autocast('cuda', dtype=torch.float16):\n    out = F.grid_sample(feat, grid) # Precision drift!",
+    "good_code": "let pol = FiveAxisNumericPolicy::DEFORMABLE_FP32_COORD;\npol.validate_coord_dtype(opcode, 1, grid_dtype)?; // Blocks F16 grid"
+  },
+  "related": ["op-flags", "op-descriptor", "classify-cast", "device-kind"]
+}

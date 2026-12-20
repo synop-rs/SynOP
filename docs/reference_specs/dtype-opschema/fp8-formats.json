@@ -1,0 +1,84 @@
+{
+  "slug": "fp8-formats",
+  "category": "dtype-opschema",
+  "order": 3,
+  "group_en": "1. Scalar DTypes, FP8 & Storage Formats",
+  "group_ko": "1. 33종 스칼라 DType · FP8 · 저장 포맷",
+  "name": "Fp8Codec (9 FP8 Formats)",
+  "kind": "trait",
+  "module": "synop_dtype::fp8",
+  "safety": "no_std + forbid(unsafe_code) + 1B wrappers",
+  "pytorch_equiv": "torch.float8_e4m3fn / e5m2 / fnuz",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Fp8Codec trait and all 9 1-byte FP8 wrapper types grouped into 3 semantic tiers, with compile-time 256-entry decode LUTs and branchless 8-lane SWAR NaN checks.",
+    "ko": "컴파일 타임 256-엔트리 디코드 LUT와 분기 없는 8-레인 SWAR NaN 검사를 갖춘 Fp8Codec 트레이트 및 3개 시맨틱 계층의 1바이트 FP8 래퍼 9종입니다."
+  },
+  "why": {
+    "en": "NVIDIA (E4M3FN/E5M2), AMD Instinct (FNUZ), OCP Microscaling (E8M0FNU), and research formats have incompatible NaN, Inf, zero, and Neg rules. Splitting them into 9 distinct 1-byte types prevents silent cross-format bit confusion and forbids invalid unary negation on unsigned types at compile time.",
+    "ko": "NVIDIA(E4M3FN/E5M2), AMD Instinct(FNUZ), OCP Microscaling(E8M0FNU) 및 연구용 포맷은 NaN, Inf, 0, Neg 규칙이 서로 호환되지 않습니다. 9종의 독립된 1바이트 타입으로 분리하면 교차 포맷 비트 혼동을 막고, 부호 없는 타입의 잘못된 단항 부정 연산을 컴파일 타임에 차단합니다."
+  },
+  "signature": "pub trait Fp8Codec: ScalarCodec<Bits = u8> { const FLOAT_SPEC: FloatSpec; const MAX_FINITE: Self; const CANONICAL_NAN: Self; const POS_INF: Option<Self>; const HAS_NEGATIVE_ZERO: bool; const IS_SCALE_EXPONENT_ONLY: bool; fn swar_has_nan_u64(packed_8x: u64) -> bool; }",
+  "params": [
+    {
+      "name": "Tier 1 (Signed IEEE-like)",
+      "type": "F8E4M3FN, F8E5M2, F8E3M4, F8E4M3",
+      "default": "1B each",
+      "desc_en": "Has -0; Neg flips bit 7 (self.0 ^ 0x80). Max finite: E4M3FN=448.0 (0x7E, NaN=0x7F), E5M2=57344.0 (0x7B, Inf=0x7C), E3M4=15.5 (0x6F, Inf=0x70), E4M3=240.0 (0x77, Inf=0x78).",
+      "desc_ko": "-0을 포함하며 Neg는 비트 7을 반전합니다. 최대 유한값: E4M3FN=448.0(0x7E, NaN=0x7F), E5M2=57344.0(0x7B, Inf=0x7C), E3M4=15.5(0x6F, Inf=0x70), E4M3=240.0(0x77, Inf=0x78)."
+    },
+    {
+      "name": "Tier 2 (Signed FNUZ, no -0)",
+      "type": "F8E4M3FNUZ, F8E5M2FNUZ, F8E4M3B11FNUZ",
+      "default": "1B each",
+      "desc_en": "No -0 and no Inf; 0x80 is the sole NaN (Neg guards 0x00 and 0x80). Max finite: E4M3FNUZ=240.0 (bias 8), E5M2FNUZ=57344.0 (bias 16), E4M3B11FNUZ=30.0 (bias 11).",
+      "desc_ko": "-0과 Inf가 없으며 0x80이 유일한 NaN입니다(Neg는 0x00과 0x80을 보호). 최대 유한값: E4M3FNUZ=240.0(bias 8), E5M2FNUZ=57344.0(bias 16), E4M3B11FNUZ=30.0(bias 11)."
+    },
+    {
+      "name": "Tier 3 (Unsigned FNU, no Neg)",
+      "type": "F8E8M0FNU, F8E5M3FNU",
+      "default": "1B each",
+      "desc_en": "Unsigned; neither implements Neg. 0xFF is NaN, 0xFE is max. F8E8M0FNU is exponent-only scale (2^-127..=2^127, no zero, ONE=127, to_f32_pow2/from_f32_ceil_pow2); F8E5M3FNU max=122880.0.",
+      "desc_ko": "부호 없음 타입으로 Neg를 구현하지 않습니다. 0xFF는 NaN, 0xFE는 최대값입니다. F8E8M0FNU는 0이 없는 순수 지수 스케일(2^-127..=2^127, ONE=127)이며 F8E5M3FNU 최대값은 122880.0입니다."
+    }
+  ],
+  "returns": {
+    "type": "f32 / bool / Result<(), SoftFloatError>",
+    "desc_en": "decode_f32() performs a single L1-resident DECODE_LUT[bits] lookup bit-exact with GenericSoftFloatEngine. swar_has_nan_u64() inspects 8 packed FP8 bytes in parallel without branches.",
+    "desc_ko": "decode_f32()는 GenericSoftFloatEngine과 비트 단위 일치하는 L1 상주 DECODE_LUT[bits] 단일 조회를 수행합니다. swar_has_nan_u64()는 8개의 FP8 바이트를 분기 없이 병렬 검사합니다."
+  },
+  "errors": [
+    {
+      "code": "SoftFloatError::SliceLengthMismatch",
+      "when_en": "encode_slice / decode_slice called with unequal source and destination lengths.",
+      "when_ko": "encode_slice / decode_slice의 입출력 슬라이스 길이가 다를 때 반환됩니다."
+    },
+    {
+      "code": "ScalarCastError::InfinityNotRepresentable / NegativeToUnsigned",
+      "when_en": "Returned by try_from_f64_checked when Inf targets a finite-only FP8 or a negative value targets Tier 3 unsigned FP8.",
+      "when_ko": "try_from_f64_checked에서 Inf가 유한 전용 FP8에 입력되거나 음수가 Tier 3 부호 없는 FP8에 입력될 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Every wrapper is #[repr(transparent)] struct(u8) with compile-time assertions size==1 and align==1. F8E8M0FNU::to_f32_pow2() maps 0x00 to f32 subnormal 2^-127 (0x0040_0000), 0xFF to canonical qNaN, and e to (e << 23) in 2 ALU ops. swar_has_abs_gt guards threshold >= 0x7F to prevent u8 subtraction underflow.",
+    "ko": "모든 래퍼는 #[repr(transparent)] struct(u8)이며 컴파일 타임에 size==1, align==1을 단언합니다. F8E8M0FNU::to_f32_pow2()는 0x00을 2^-127(0x0040_0000), 0xFF를 정규 qNaN, 그 외 e를 (e << 23)으로 2 ALU 연산에 변환합니다. swar_has_abs_gt는 threshold >= 0x7F를 가드하여 u8 언더플로를 방지합니다."
+  },
+  "calls": {
+    "rs": "F8E4M3FN::encode_f32(3.5, RoundingMode::NearestEven, 0)",
+    "py": "synop.dtype.f8_e4m3fn",
+    "c99": "synop_dtype_compute_fp8_scale(amax, tag, margin, &out)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{Fp8Codec, F8E4M3FN, F8E8M0FNU, RoundingMode};\n\nlet x = F8E4M3FN::encode_f32(448.0, RoundingMode::NearestEven, 0);\nassert_eq!(x.to_bits(), 0x7E);\nassert_eq!(x.decode_f32(), 448.0);\nassert!(F8E4M3FN::swar_has_nan_u64(u64::from_ne_bytes([0, 0, 0x7F, 0, 0, 0, 0, 0])));\nlet sc = F8E8M0FNU::from_f32_ceil_pow2(3.0);\nassert_eq!(sc.to_f32_pow2(), 4.0);",
+    "py": "import synop.dtype as dt\n\nscale = dt.compute_fp8_scale(16.0, dt.f8_e4m3fn, 0)\nprint(scale)  # 448.0 / 16.0 = 28.0"
+  },
+  "compare": {
+    "bad_title_en": "Negating FNUZ/E8M0 with naive xor 0x80",
+    "bad_title_ko": "단순 xor 0x80으로 FNUZ/E8M0 부호 반전",
+    "good_title_en": "Tiered FP8 types with guarded Neg & no Neg on FNU",
+    "good_title_ko": "보호된 Neg 및 FNU의 Neg 배제 계층형 타입",
+    "bad_code": "// Turns +0.0 (0x00) into NaN (0x80) in F8E4M3FNUZ!\nlet neg_zero = raw_fnuz ^ 0x80;",
+    "good_code": "let neg = -F8E4M3FNUZ::from_bits(0x00);\nassert_eq!(neg.to_bits(), 0x00); // Remains 0, never NaN"
+  },
+  "related": ["scalar-dtype", "float-spec", "softfloat", "compute-fp8-scale", "quant-fp8-block"]
+}

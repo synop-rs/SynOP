@@ -1,0 +1,69 @@
+{
+  "slug": "maturin-develop",
+  "category": "cli-commands",
+  "order": 10,
+  "group_en": "3. Python (uv + maturin + pytest)",
+  "group_ko": "3. Python 빌드 및 테스트 (uv + maturin + pytest)",
+  "name": ".venv/bin/maturin develop --uv",
+  "kind": "command",
+  "module": "Python / maturin",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "01-getting-started",
+  "summary": {
+    "en": "Compiles the Rust PyO3 extension (`synop._core`) in editable mode and installs it into `.venv` using `uv`.",
+    "ko": "Rust PyO3 네이티브 확장(`synop._core`)을 편집 가능 모드로 컴파일하고 `uv`를 통해 `.venv`에 설치합니다."
+  },
+  "why": {
+    "en": "Rebuilds the native bridge whenever Rust crates change while keeping pure-Python edits under `python/synop/` immediately importable without reinstalling.",
+    "ko": "Rust 크레이트 변경 시 네이티브 브리지를 다시 빌드하면서도 `python/synop/` 순수 Python 수정은 재설치 없이 즉시 반영되게 합니다."
+  },
+  "cli_meta": {
+    "target": "Python",
+    "cmd": "CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv",
+    "prerequisites_en": "Isolated `.venv` created via `uv-venv-setup` with `maturin` installed, plus Rust toolchain (`rustc` / `cargo` >= 1.75). Configured by `pyproject.toml` (`module-name = \"synop._core\"`, `features = [\"extension-module\"]`).",
+    "prerequisites_ko": "`uv-venv-setup`으로 생성한 `maturin` 포함 `.venv`와 Rust 툴체인(`rustc` / `cargo` >= 1.75)이 필요합니다. `pyproject.toml`(`module-name = \"synop._core\"`, `features = [\"extension-module\"]`) 설정을 따릅니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Keeps the Rust/PyO3 build isolated from active GPU processes.",
+        "desc_ko": "Rust/PyO3 빌드를 실행 중인 GPU 프로세스로부터 격리합니다."
+      },
+      {
+        "flag": "develop",
+        "desc_en": "Builds and installs the package in editable mode pointing at `python/`.",
+        "desc_ko": "`python/` 소스를 참조하는 편집 가능 모드로 패키지를 빌드·설치합니다."
+      },
+      {
+        "flag": "--uv",
+        "desc_en": "Delegates the Python installation step to `uv` instead of invoking `pip`.",
+        "desc_ko": "`pip` 대신 `uv`로 Python 설치 단계를 수행합니다."
+      },
+      {
+        "flag": "--release (optional)",
+        "desc_en": "Builds optimized native kernels instead of the default debug profile.",
+        "desc_ko": "기본 디버그 프로파일 대신 최적화된 릴리스 네이티브 커널로 빌드합니다."
+      }
+    ],
+    "expected_output": "🍹 Building a mixed python/rust project\n🔗 Found pyo3 bindings\n...\n🛠 Installed synop-rs-0.0.1",
+    "troubleshooting": [
+      {
+        "symptom_en": "`ImportError: cannot import name '_core' from 'synop'`",
+        "symptom_ko": "`ImportError: cannot import name '_core' from 'synop'` 오류",
+        "fix_en": "Ensure you run Python from `.venv/bin/python` (the same environment where `maturin develop --uv` installed `synop._core`).",
+        "fix_ko": "`maturin develop --uv`가 `synop._core`를 설치한 `.venv/bin/python`으로 실행 중인지 확인합니다."
+      },
+      {
+        "symptom_en": "`maturin` reports `uv` was not found or fails looking for `pip`",
+        "symptom_ko": "`maturin`이 `uv`를 찾지 못하거나 `pip` 누락으로 실패",
+        "fix_en": "Confirm `uv` is on `PATH` and keep the `--uv` flag on the command line.",
+        "fix_ko": "`PATH`에 `uv`가 있는지 확인하고 `--uv` 플래그를 유지한 채 실행합니다."
+      }
+    ]
+  },
+  "related": [
+    "uv-venv-setup",
+    "pytest-python-suite",
+    "pytest-translate-live-torch"
+  ]
+}

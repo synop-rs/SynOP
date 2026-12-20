@@ -1,0 +1,51 @@
+{
+  "slug": "core-op-count",
+  "category": "dtype-opschema",
+  "order": 21,
+  "group_en": "4. SSOT Core OpSchema (63 Ops)",
+  "group_ko": "4. SSOT 코어 연산자 스키마 (63종)",
+  "name": "TOTAL_DEFINED_CORE_OPS / CORE_OP_COUNT",
+  "kind": "constant",
+  "module": "synop_opschema::table",
+  "safety": "no_std + forbid(unsafe_code) + const",
+  "pytorch_equiv": "(count of core schema operators)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Compile-time SSOT constant equal to 63 core operators across 14 domains, backed by a 7 KiB O(1) CORE_OP_SLOTS lookup table (3,584 slots).",
+    "ko": "14개 도메인에 걸친 63개 코어 연산자를 나타내는 컴파일 타임 SSOT 상수이며, 7 KiB O(1) CORE_OP_SLOTS 조회 테이블(3,584 슬롯)로 뒷받침됩니다."
+  },
+  "why": {
+    "en": "Preventing drift between Rust, Python, C99, and docs requires one generated count exported from ALL_CORE_OPS.len(). Every binding asserts equality against this exact 63-op baseline.",
+    "ko": "Rust, Python, C99, 문서 사이의 스키마 불일치를 막기 위해 ALL_CORE_OPS.len()에서 단일 상수를 내보내 모든 바인딩과 문서가 동일한 63종 기준선을 검증합니다."
+  },
+  "signature": "pub const TOTAL_DEFINED_CORE_OPS: u16 = ALL_CORE_OPS.len() as u16; /* = 63 */ pub const CORE_SLOT_CAPACITY: usize = 0x0E00; /* 3584 slots = 7 KiB */",
+  "params": [],
+  "returns": {
+    "type": "u16 / int",
+    "desc_en": "Per-domain counts (sum = 63): 1 ELTWISE(8), 2 REDUCE(7), 3 LINALG(6), 4 QUANT(4), 5 CONTROL_COMM(3), 6 VIEW(6), 7 SPARSE_GRAPH(2), 8 SPATIAL_INDEX(4), 9 DEFORMABLE(3), 10 EVENT_DRIVEN(4), 11 SPECTRAL(7), 12 TEMPORAL_SCAN(2), 13 SCAN_SORT(4), 14 RAGGED_EMBED(3).",
+    "desc_ko": "도메인별 연산자 수(합계 63): 1 ELTWISE(8), 2 REDUCE(7), 3 LINALG(6), 4 QUANT(4), 5 CONTROL_COMM(3), 6 VIEW(6), 7 SPARSE_GRAPH(2), 8 SPATIAL_INDEX(4), 9 DEFORMABLE(3), 10 EVENT_DRIVEN(4), 11 SPECTRAL(7), 12 TEMPORAL_SCAN(2), 13 SCAN_SORT(4), 14 RAGGED_EMBED(3)."
+  },
+  "errors": [],
+  "internals": {
+    "en": "CORE_OP_SLOTS_ARRAY is [CoreOpSlot; 0x0E00] where each CoreOpSlot is 2B (total 7,168 bytes in .rodata). Disabled Cargo feature gates store CoreOpSlot::PRUNED (u16::MAX), so CoreOpTableView::pruned_ops tracks TOTAL_DEFINED_CORE_OPS - ops.len().",
+    "ko": "CORE_OP_SLOTS_ARRAY는 `[CoreOpSlot; 0x0E00]` (슬롯당 2B, .rodata 총 7,168바이트)입니다. 비활성화된 Cargo feature 연산자는 CoreOpSlot::PRUNED(u16::MAX)로 표시되며 pruned_ops = TOTAL_DEFINED_CORE_OPS - ops.len()으로 추적됩니다."
+  },
+  "calls": {
+    "rs": "synop_opschema::TOTAL_DEFINED_CORE_OPS",
+    "py": "synop.opschema.CORE_OP_COUNT",
+    "c99": "synop_opschema_total_defined_core_ops()"
+  },
+  "examples": {
+    "rs": "use synop_opschema::{CoreOpTableView, TOTAL_DEFINED_CORE_OPS};\n\nassert_eq!(TOTAL_DEFINED_CORE_OPS, 63);\nassert_eq!(CoreOpTableView::pin_core_op_table().total_defined_ops, 63);",
+    "py": "import synop.opschema as ops\n\nassert ops.CORE_OP_COUNT == 63\nassert len(ops.OP_META_REGISTRY) == 63"
+  },
+  "compare": {
+    "bad_title_en": "Manually typed op counts diverging across bindings",
+    "bad_title_ko": "바인딩마다 수동 입력되어 어긋나는 연산자 수",
+    "good_title_en": "Single SSOT constant auto-generated from ALL_CORE_OPS",
+    "good_title_ko": "ALL_CORE_OPS에서 자동 생성되는 단일 SSOT 상수",
+    "bad_code": "const OP_COUNT = 52; // Stale after adding audio/3D ops!",
+    "good_code": "assert len(ops.OP_META_REGISTRY) == ops.CORE_OP_COUNT  # 63"
+  },
+  "related": ["op-code", "op-descriptor", "schema-abi-version"]
+}

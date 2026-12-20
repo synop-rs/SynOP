@@ -1,0 +1,96 @@
+{
+  "slug": "launch-grid",
+  "category": "hal-hardware",
+  "order": 10,
+  "group_en": "2. Core: Zero-NULL Memory & Traits",
+  "group_ko": "2. 코어: 제로-NULL 메모리 및 트레이트",
+  "name": "LaunchGrid",
+  "kind": "struct",
+  "module": "synop_hal::core::device",
+  "safety": "repr-c-36b",
+  "pytorch_equiv": "dim3 grid, dim3 block",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Exact 36-byte, align(4) C99 ABI launch geometry descriptor carrying 3D grid, 3D block, shared memory bytes, CTA cluster dims, and launch flags.",
+    "ko": "3D 그리드, 3D 블록, 공유 메모리 바이트, CTA 클러스터 차원, 실행 플래그를 담는 정확히 36바이트(align 4) C99 ABI 실행 격자 기술자입니다."
+  },
+  "why": {
+    "en": "Unifies CUDA grids, ROCm workgroups, Metal threadgroups, Vulkan dispatch dimensions, and CPU parallel chunking in one validated POD struct with Hopper/Blackwell cluster support.",
+    "ko": "CUDA 그리드, ROCm 워크그룹, Metal 스레드그룹, Vulkan 디스패치, CPU 병렬 청킹을 Hopper/Blackwell 클러스터 지원까지 포함한 단일 검증 POD 구조체로 통합합니다."
+  },
+  "signature": "#[repr(C)]\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct LaunchGrid {\n    pub grid: [u32; 3],\n    pub block: [u32; 3],\n    pub shared_mem_bytes: u32,\n    pub cluster_dims: [u16; 3],\n    pub flags: u16,\n}\n// size_of::<LaunchGrid>() == 36, align_of == 4\nimpl LaunchGrid {\n    pub const FLAG_COOPERATIVE: u16 = 1 << 0;\n    pub const FLAG_USE_NON_TMA_FALLBACK: u16 = 1 << 1;\n    pub const fn new_1d(grid_x: u32, block_x: u32) -> Self;\n    pub const fn new_3d(grid: [u32; 3], block: [u32; 3], shared_mem_bytes: u32) -> Self;\n    pub const fn with_cluster(mut self, dims: [u16; 3]) -> Self;\n    pub const fn has_cluster(&self) -> bool;\n    pub const fn total_threads(&self) -> Option<u64>;\n    pub const fn validate(&self) -> HalResult<()>;\n}",
+  "params": [
+    {
+      "name": "grid",
+      "type": "[u32; 3]",
+      "default": "[grid_x, 1, 1]",
+      "desc_en": "Grid dimensions (all components must be non-zero).",
+      "desc_ko": "그리드 차원입니다(모든 성분이 0보다 커야 합니다)."
+    },
+    {
+      "name": "block",
+      "type": "[u32; 3]",
+      "default": "[block_x, 1, 1]",
+      "desc_en": "Block/threadgroup dimensions (all components must be non-zero).",
+      "desc_ko": "블록/스레드그룹 차원입니다(모든 성분이 0보다 커야 합니다)."
+    },
+    {
+      "name": "shared_mem_bytes",
+      "type": "u32",
+      "default": "0",
+      "desc_en": "Dynamic shared memory size per block in bytes.",
+      "desc_ko": "블록당 동적 공유 메모리 크기(바이트)입니다."
+    },
+    {
+      "name": "cluster_dims",
+      "type": "[u16; 3]",
+      "default": "[1, 1, 1]",
+      "desc_en": "CTA cluster dimensions for SM90/SM100 hardware.",
+      "desc_ko": "SM90/SM100 하드웨어용 CTA 클러스터 차원입니다."
+    }
+  ],
+  "returns": {
+    "type": "LaunchGrid | HalResult<()> | Option<u64>",
+    "desc_en": "Validated 36-byte descriptor; total_threads() uses checked u64 multiplication to guard against overflow.",
+    "ko": "검증된 36바이트 기술자를 반환하며 total_threads()는 오버플로 방지 checked u64 곱셈을 사용합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::InvalidArgument",
+      "when_en": "Any grid or block dimension is 0 during validate().",
+      "when_ko": "validate()에서 grid 또는 block 성분 중 0이 있는 경우입니다."
+    }
+  ],
+  "internals": {
+    "en": "Compile-time verified at 36 bytes / align 4: grid (12B) + block (12B) + shared_mem_bytes (4B) + cluster_dims (6B) + flags (2B) = 36B. C99 SynopLaunchGridInfo snapshot is 40 bytes.",
+    "ko": "컴파일 타임에 36바이트/정렬 4로 검증됩니다: grid(12B) + block(12B) + shared_mem_bytes(4B) + cluster_dims(6B) + flags(2B) = 36B. C99 스냅샷 SynopLaunchGridInfo는 40바이트입니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let g = LaunchGrid::new_3d([4, 2, 1], [128, 1, 1], 4096).with_cluster([2, 1, 1]);\ng.validate()?;",
+    "py": "g = synop.hal.LaunchGrid.new_3d([4, 2, 1], [128, 1, 1], 4096).with_cluster([2, 1, 1])\nprint(g.total_threads(), g.has_cluster())",
+    "ts": "const g = validateLaunchGrid([4, 2, 1], [128, 1, 1], { sharedMemBytes: 4096, cluster: [2, 1, 1] });",
+    "cpp": "auto g = synop::hal::validate_launch_grid_with_cluster(4, 2, 1, 128, 1, 1, 2, 1, 1, 4096);",
+    "c99": "SynopLaunchGridInfo info;\nsynop_hal_validate_launch_grid_with_cluster(4, 2, 1, 128, 1, 1, 2, 1, 1, 4096, &info);",
+    "cs": "var g = SynopHal.ValidateLaunchGridWithCluster(4, 2, 1, 128, 1, 1, 2, 1, 1, 4096);",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::LaunchGrid;\n\nlet g = LaunchGrid::new_1d(16, 256);\ng.validate()?;\nassert_eq!(g.total_threads(), Some(4096));\nassert!(!g.has_cluster());\nlet bad = LaunchGrid::new_1d(0, 256);\nassert!(bad.validate().is_err());",
+    "py": "import synop\ng = synop.hal.LaunchGrid(16, 256)\nassert g.total_threads() == 4096\nassert not g.has_cluster()"
+  },
+  "compare": {
+    "bad_title_en": "Unvalidated raw integer tuples",
+    "bad_title_ko": "검증 없는 원시 정수 튜플 전달",
+    "bad_code": "launch(0, 256, 0); // zero grid silently fails or faults inside driver",
+    "good_title_en": "Validated 36B LaunchGrid",
+    "good_title_ko": "검증된 36B LaunchGrid",
+    "good_code": "let g = LaunchGrid::new_1d(16, 256);\ng.validate()?;"
+  },
+  "related": [
+    "hardware-device",
+    "compiled-kernel",
+    "gpu-arch-profile",
+    "hal-error"
+  ]
+}

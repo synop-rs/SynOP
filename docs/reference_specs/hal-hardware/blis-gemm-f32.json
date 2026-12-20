@@ -1,0 +1,82 @@
+{
+  "slug": "blis-gemm-f32",
+  "category": "hal-hardware",
+  "order": 22,
+  "group_en": "3. CPU SIMD, NUMA Slab & BLIS Engine",
+  "group_ko": "3. CPU SIMD · NUMA 슬랩 · BLIS 엔진",
+  "name": "blis_gemm_f32",
+  "kind": "fn",
+  "module": "synop_hal::cpu::simd",
+  "safety": "bounds-checked",
+  "pytorch_equiv": "torch.matmul (CPU FP32)",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Cache-blocked BLIS GEMM (C = alpha * A * B + beta * C) dispatching through SimdKernelVTable::global() using the AVX2+FMA 6×16 register-tiled microkernel (or 4×4 scalar).",
+    "ko": "SimdKernelVTable::global()을 통해 AVX2+FMA 6×16 레지스터 타일 마이크로커널(또는 4×4 스칼라)을 실행하는 캐시 블로킹 BLIS GEMM입니다."
+  },
+  "why": {
+    "en": "Pure-Rust matrix multiplication with zero OpenBLAS/MKL runtime dependencies. Panels are packed into L1/L2/L3-friendly tiles (kc=256, mc≈72, nc≈256) with 12 YMM accumulators on x86_64.",
+    "ko": "OpenBLAS/MKL 의존성 없이 순수 Rust로 고성능 행렬곱을 수행합니다. L1/L2/L3 친화적 패널 패킹(kc=256, mc≈72, nc≈256)과 x86_64 12개 YMM 누산기를 사용합니다."
+  },
+  "signature": "pub fn blis_gemm_f32(\n    m: usize, n: usize, k: usize,\n    alpha: f32, a: &[f32], lda: usize,\n    b: &[f32], ldb: usize,\n    beta: f32, c: &mut [f32], ldc: usize,\n)",
+  "params": [
+    {
+      "name": "m / n / k",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Row-major matrix dimensions: A[m, k], B[k, n], C[m, n].",
+      "desc_ko": "행 우선 행렬 차원입니다(A[m, k], B[k, n], C[m, n])."
+    },
+    {
+      "name": "alpha / beta",
+      "type": "f32",
+      "default": "1.0 / 0.0 (py/ts)",
+      "desc_en": "Linear combination scalars for C = alpha * A * B + beta * C.",
+      "desc_ko": "C = alpha * A * B + beta * C의 스칼라 계수입니다."
+    },
+    {
+      "name": "a / b / c",
+      "type": "&[f32] / &[f32] / &mut [f32]",
+      "default": "required",
+      "desc_en": "Row-major slices with leading dimensions lda, ldb, ldc.",
+      "desc_ko": "선행 차원 lda, ldb, ldc를 갖는 행 우선 슬라이스입니다."
+    }
+  ],
+  "returns": {
+    "type": "() (Rust/C++/C99/C#) | list[float] (Py) | Float32Array (TS)",
+    "desc_en": "Writes C in-place in Rust/C/C++/C#; returns materialized output array in Python/TypeScript.",
+    "ko": "Rust/C/C++/C#에서는 C에 제자리 기록하고, Python/TypeScript에서는 결과 배열을 반환합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Reads mr = vt.preferred_mr (6 for AVX2, 4 for Scalar) and nr = vt.preferred_nr (16 for AVX2, 4 for Scalar). Computes mc_max = (72 / mr) * mr, nc_max = (256 / nr) * nr, kc_max = 256. Edge tiles execute through a scratch c_tile[mr * nr]. CpuDevice::gemm_f32_parallel stripes row blocks across CpuWorkStealingPool.",
+    "ko": "mr(AVX2: 6, Scalar: 4)과 nr(AVX2: 16, Scalar: 4)를 VTable에서 읽어 mc_max=(72/mr)*mr, nc_max=(256/nr)*nr, kc_max=256으로 타일링합니다. 경계 타일은 스크래치 c_tile을 거치며 CpuDevice::gemm_f32_parallel은 행 블록을 CpuWorkStealingPool에 분산합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "blis_gemm_f32(m, n, k, 1.0, &a, k, &b, n, 0.0, &mut c, n);",
+    "py": "out = synop.hal.blis_gemm_f32(2, 2, 2, [1, 2, 3, 4], [5, 6, 7, 8])",
+    "ts": "const out = blisGemmF32(2, 2, 2, [1, 2, 3, 4], [5, 6, 7, 8]);",
+    "cpp": "synop::hal::blis_gemm_f32(2, 2, 2, 1.0f, a, b, 0.0f, c);",
+    "c99": "synop_hal_blis_gemm_f32(2, 2, 2, 1.0f, a, 4, b, 4, 0.0f, c_out, 4);",
+    "cs": "SynopHal.BlisGemmF32(2, 2, 2, 1.0f, a, b, 0.0f, c);",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::blis_gemm_f32;\n\nlet a = [1.0f32, 2.0, 3.0, 4.0];\nlet b = [5.0f32, 6.0, 7.0, 8.0];\nlet mut c = [0.0f32; 4];\nblis_gemm_f32(2, 2, 2, 1.0, &a, 2, &b, 2, 0.0, &mut c, 2);\nassert_eq!(c, [19.0, 22.0, 43.0, 50.0]);",
+    "py": "import synop\nout = synop.hal.blis_gemm_f32(2, 2, 2, [1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0])\nassert out == [19.0, 22.0, 43.0, 50.0]"
+  },
+  "compare": {
+    "bad_title_en": "Naive triple-nested loop with poor cache reuse",
+    "bad_title_ko": "캐시 재사용이 낮은 3중 루프",
+    "bad_code": "for i in 0..m { for j in 0..n { for p in 0..k { c[i*n+j] += a[i*k+p] * b[p*n+j]; } } }",
+    "good_title_en": "Cache-blocked AVX2+FMA blis_gemm_f32",
+    "good_title_ko": "캐시 블로킹 AVX2+FMA blis_gemm_f32",
+    "good_code": "blis_gemm_f32(m, n, k, 1.0, &a, k, &b, n, 0.0, &mut c, n);"
+  },
+  "related": [
+    "isa-capability-probe",
+    "denormal-guard",
+    "cpu-work-stealing-pool"
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "slug": "pytest-python-suite",
+  "category": "cli-commands",
+  "order": 11,
+  "group_en": "3. Python (uv + maturin + pytest)",
+  "group_ko": "3. Python 빌드 및 테스트 (uv + maturin + pytest)",
+  "name": ".venv/bin/pytest -q tests/python/",
+  "kind": "command",
+  "module": "Python / pytest",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "01-getting-started",
+  "summary": {
+    "en": "Runs the complete zero-dependency Python test suite covering tensors, NN layers, serving, RL, diagnostics, and Central Hub transpilation.",
+    "ko": "텐서, 신경망 레이어, 서빙, 강화학습, 진단, 중앙 허브 트랜스파일러 전반의 무의존성 Python 테스트 스위트를 실행합니다."
+  },
+  "why": {
+    "en": "Confirms that the Python surface (`synop.*`) matches the compiled Rust extension (`synop._core`) without pulling in external ML packages like NumPy or PyTorch.",
+    "ko": "NumPy나 PyTorch 같은 외부 ML 패키지 없이도 Python API(`synop.*`)가 컴파일된 Rust 확장(`synop._core`)과 정확히 연동되는지 확인합니다."
+  },
+  "cli_meta": {
+    "target": "Python",
+    "cmd": "CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/",
+    "prerequisites_en": "`.venv` set up with `uv-venv-setup` and `synop._core` built into `.venv` via `maturin-develop`. `pyproject.toml` sets `testpaths = [\"tests/python\"]`.",
+    "prerequisites_ko": "`uv-venv-setup`으로 `.venv`를 만들고 `maturin-develop`으로 `synop._core`를 설치해 두어야 합니다. `pyproject.toml`의 `testpaths = [\"tests/python\"]` 설정을 사용합니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Hides GPUs so Python tests run safely on shared GPU workstations.",
+        "desc_ko": "공유 GPU 워크스테이션에서 안전하게 실행되도록 GPU를 숨깁니다."
+      },
+      {
+        "flag": "-q",
+        "desc_en": "Quiet output mode showing compact progress dots and the final summary count.",
+        "desc_ko": "간결한 진행 점과 최종 통과 개수만 표시하는 요약 출력 모드입니다."
+      },
+      {
+        "flag": "tests/python/",
+        "desc_en": "Runs every pytest module under `tests/python/`.",
+        "desc_ko": "`tests/python/` 하위의 모든 pytest 모듈을 실행합니다."
+      }
+    ],
+    "expected_output": "........................................................................\n<N> passed in <T>s",
+    "troubleshooting": [
+      {
+        "symptom_en": "`ModuleNotFoundError: No module named 'synop._core'`",
+        "symptom_ko": "`ModuleNotFoundError: No module named 'synop._core'` 오류",
+        "fix_en": "Run `maturin-develop` (`CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv`) before invoking pytest.",
+        "fix_ko": "pytest 실행 전에 `maturin-develop`(`CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv`)을 먼저 실행합니다."
+      },
+      {
+        "symptom_en": "PyTorch-only tests are skipped in `.venv`",
+        "symptom_ko": "`.venv`에서 PyTorch 전용 테스트가 건너뛰어짐(skipped)",
+        "fix_en": "Expected because `.venv` is intentionally zero-dependency; run `pytest-translate-live-torch` using a separate environment with `torch` and `transformers`.",
+        "fix_ko": "`.venv`는 무의존성 환경이므로 정상 동작입니다. 실제 PyTorch 비교 테스트는 `torch`와 `transformers`가 설치된 별도 환경에서 `pytest-translate-live-torch`로 실행합니다."
+      }
+    ]
+  },
+  "related": [
+    "uv-venv-setup",
+    "maturin-develop",
+    "pytest-translate-live-torch"
+  ]
+}

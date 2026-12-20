@@ -1,0 +1,77 @@
+{
+  "slug": "error-slot",
+  "category": "safety-types",
+  "order": 17,
+  "group_en": "3. C99 ABI PanicFirewall & ErrorSlot (synop-ffi)",
+  "group_ko": "3. C99 ABI PanicFirewall 및 ErrorSlot (synop-ffi)",
+  "name": "ErrorSlot",
+  "kind": "struct",
+  "module": "synop_ffi::firewall",
+  "safety": "1032B #[repr(C)] Copy · !needs_drop · dlclose-safe",
+  "pytorch_equiv": "None (std::string TLS risks dlclose crash)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "`1032`-byte `#[repr(C)]` `Copy` (`!needs_drop`) thread-local error record that stores `SynopStatus`, message byte length, and a NUL-terminated UTF-8 buffer safely across `dlclose`/`FreeLibrary`.",
+    "ko": "`SynopStatus`, 메시지 바이트 길이, NUL 종료 UTF-8 버퍼를 보관하는 1032바이트 `#[repr(C)]` `Copy`(`!needs_drop`) TLS 오류 슬롯으로 `dlclose`/`FreeLibrary` 이후에도 안전합니다."
+  },
+  "why": {
+    "en": "Storing a heap-allocated `String` or `RefCell<String>` inside `thread_local!` registers a TLS destructor pointing into the shared library's `.text` segment. Unloading the library (`dlclose`) before thread exit triggers a segfault. `ErrorSlot` is strictly `Copy` with zero destructors.",
+    "ko": "`thread_local!`에 힙 할당 `String`을 넣으면 공유 라이브러리의 `.text` 세그먼트를 가리키는 TLS 소멸자가 등록되어, 스레드 종료 전 `dlclose`가 호출되면 세그폴트가 발생합니다. `ErrorSlot`은 소멸자가 없는 순수 `Copy` 구조체로 이 문제를 원천 차단합니다."
+  },
+  "signature": "#[repr(C)] #[derive(Clone, Copy)] pub struct ErrorSlot { pub code: SynopStatus, pub len: u32, pub msg: [u8; 1024] }",
+  "params": [
+    {
+      "name": "code",
+      "type": "SynopStatus",
+      "default": "required",
+      "desc_en": "4-byte fixed-width C99 status code (`0` = OK).",
+      "desc_ko": "4바이트 고정 폭 C99 상태 코드(`0` = 성공)입니다."
+    },
+    {
+      "name": "len",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Message byte length excluding trailing NUL terminator (`0..=1023`).",
+      "desc_ko": "말미 NUL 바이트를 제외한 UTF-8 메시지 길이(`0..=1023`)입니다."
+    },
+    {
+      "name": "msg",
+      "type": "[u8; 1024]",
+      "default": "required",
+      "desc_en": "Inline NUL-terminated UTF-8 buffer (at most `1023` payload bytes + `0`).",
+      "desc_ko": "최대 1023바이트 메시지와 NUL 종단 바이트를 담는 인라인 버퍼입니다."
+    }
+  ],
+  "returns": {
+    "type": "ErrorSlot",
+    "desc_en": "Compile-time asserted: `size_of::<ErrorSlot>() == 1032` and `!core::mem::needs_drop::<ErrorSlot>()`.",
+    "desc_ko": "컴파일 타임에 `size_of::<ErrorSlot>() == 1032`와 `!core::mem::needs_drop::<ErrorSlot>()`가 단언됩니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Stored in `LAST_ERROR: Cell<ErrorSlot>` using `const { Cell::new(ErrorSlot::EMPTY) }` (zero destructor registration). A paired `LAST_ERROR_BUF: UnsafeCell<[u8; 1024]>` provides the stable NUL-terminated C string pointer returned by `synop_last_error_utf8`. `from_error` truncates messages at `1023` bytes and writes `msg[copy_len] = 0`. C++20 mirrors errors into the 288-byte `noexcept` `synop::ErrorInfo` (`cpp/include/synop/expected.hpp`).",
+    "ko": "`const { Cell::new(ErrorSlot::EMPTY) }`로 초기화되어 소멸자가 등록되지 않습니다. 짝을 이루는 `LAST_ERROR_BUF: UnsafeCell<[u8; 1024]>`가 `synop_last_error_utf8`의 안정적인 C 문자열 포인터를 제공합니다. C++20에서는 288바이트 `noexcept` `synop::ErrorInfo`로 복사되어 `-fno-exceptions -fno-rtti` 환경에서도 동작합니다."
+  },
+  "calls": {
+    "rs": "ErrorSlot::from_error(SYNOP_ERR_NON_FINITE, \"non-finite f32: NaN\")",
+    "cpp": "synop::ErrorInfo::from_last_error(status)"
+  },
+  "examples": {
+    "rs": "use synop_ffi::firewall::{ErrorSlot, SYNOP_ERR_NON_FINITE};\n\nlet slot = ErrorSlot::from_error(SYNOP_ERR_NON_FINITE, \"non-finite f32: NaN\");\nassert_eq!(core::mem::size_of::<ErrorSlot>(), 1032);\nassert!(!core::mem::needs_drop::<ErrorSlot>());\nassert_eq!(slot.code, SYNOP_ERR_NON_FINITE);\nassert_eq!(slot.msg[slot.len as usize], 0);"
+  },
+  "compare": {
+    "bad_title_en": "Heap String in TLS crashes after dlclose",
+    "bad_title_ko": "TLS의 힙 String은 dlclose 이후 크래시를 유발합니다",
+    "good_title_en": "1032B Copy ErrorSlot (!needs_drop) is dlclose-safe",
+    "good_title_ko": "1032B Copy ErrorSlot(!needs_drop)은 dlclose에 안전합니다",
+    "bad_code": "thread_local! {\n    // Registers a TLS destructor pointing into libsynop_ffi.so!\n    static LAST_ERR: RefCell<String> = RefCell::new(String::new());\n}",
+    "good_code": "thread_local! {\n    // Pure Copy, const-initialized, zero destructor registered:\n    static LAST_ERROR: Cell<ErrorSlot> = const { Cell::new(ErrorSlot::EMPTY) };\n}\nconst _: () = assert!(!core::mem::needs_drop::<ErrorSlot>());"
+  },
+  "related": [
+    "ffi-guard",
+    "synop-status",
+    "synop-last-error-code",
+    "synop-last-error-utf8",
+    "synop-clear-last-error"
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "slug": "pytest-translate-live-torch",
+  "category": "cli-commands",
+  "order": 12,
+  "group_en": "3. Python (uv + maturin + pytest)",
+  "group_ko": "3. Python 빌드 및 테스트 (uv + maturin + pytest)",
+  "name": "pytest -v tests/python/test_translate.py (live torch)",
+  "kind": "command",
+  "module": "Python / PyTorch",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Runs live numerical equivalence tests comparing PyTorch, HuggingFace `transformers`, and SynOP's Rust `HubOracle` across real AST ingestion and 11 HF families.",
+    "ko": "실제 Python AST 변환과 11개 HF 계열에 대해 PyTorch·HuggingFace `transformers`와 SynOP Rust `HubOracle` 간 실시간 수치 동치성을 검증합니다."
+  },
+  "why": {
+    "en": "Verifies that transpiled models and weight permutations match real PyTorch and `transformers.PreTrainedModel` forward passes numerically rather than relying on mocks or string snapshots alone.",
+    "ko": "단순 문자열 스냅샷이나 목 테스트에 그치지 않고, 변환된 모델과 가중치 순열이 실제 PyTorch 및 `transformers.PreTrainedModel` 순전파 출력과 수치적으로 일치하는지 검증합니다."
+  },
+  "cli_meta": {
+    "target": "Python + Torch",
+    "cmd": "CUDA_VISIBLE_DEVICES= PYTHONPATH=python /path/to/torch-env/bin/python -m pytest -v tests/python/test_translate.py",
+    "prerequisites_en": "A separate Python environment containing `torch`, `transformers`, and `pytest`, with the compiled `synop._core` extension importable from `python/synop/` (or installed in that environment).",
+    "prerequisites_ko": "`torch`, `transformers`, `pytest`가 설치된 별도의 Python 환경과 `python/synop/`에서 임포트 가능한 컴파일된 `synop._core` 확장이 필요합니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Forces CPU execution so live PyTorch parity checks do not interfere with active GPU runs.",
+        "desc_ko": "실시간 PyTorch 동치성 검사가 실행 중인 GPU 런을 방해하지 않도록 CPU에서 실행합니다."
+      },
+      {
+        "flag": "PYTHONPATH=python",
+        "desc_en": "Exposes the repository's `python/synop` package directly to the external `torch` interpreter.",
+        "desc_ko": "외부 `torch` 인터프리터가 저장소의 `python/synop` 패키지를 직접 참조하도록 지정합니다."
+      },
+      {
+        "flag": "-m pytest -v",
+        "desc_en": "Runs pytest via the target interpreter with verbose per-test output.",
+        "desc_ko": "지정한 인터프리터의 pytest를 상세 출력(`-v`) 모드로 실행합니다."
+      },
+      {
+        "flag": "tests/python/test_translate.py",
+        "desc_en": "Targets the Central Hub transpiler end-to-end equivalence test module.",
+        "desc_ko": "중앙 허브 트랜스파일러 종단 간 동치성 테스트 모듈을 지정합니다."
+      }
+    ],
+    "expected_output": "tests/python/test_translate.py::test_... PASSED\n...\n<N> passed in <T>s",
+    "troubleshooting": [
+      {
+        "symptom_en": "`/path/to/torch-env/bin/python: No such file or directory`",
+        "symptom_ko": "`/path/to/torch-env/bin/python: No such file or directory` 오류",
+        "fix_en": "Replace the placeholder path with your local Python environment containing `torch` and `transformers`.",
+        "fix_ko": "예시 경로를 `torch`와 `transformers`가 설치된 로컬 Python 환경의 실행 파일 경로로 바꿉니다."
+      },
+      {
+        "symptom_en": "`ImportError: cannot import name '_core'` or Python ABI mismatch",
+        "symptom_ko": "`ImportError: cannot import name '_core'` 또는 Python ABI 버전 불일치",
+        "fix_en": "The compiled `synop._core*.so` must match the minor Python version of the `torch` environment; rebuild with `maturin develop --uv` targeting that interpreter's version without mutating a live training environment.",
+        "fix_ko": "컴파일된 `synop._core*.so`가 `torch` 환경의 Python 마이너 버전과 일치해야 합니다. 실행 중인 학습 환경 패키지는 건드리지 않고 동일 버전의 인터프리터를 사용해 빌드합니다."
+      }
+    ]
+  },
+  "related": [
+    "cargo-test-translate",
+    "pytest-python-suite",
+    "maturin-develop"
+  ]
+}

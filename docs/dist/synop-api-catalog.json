@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-20T02:44:15Z",
+  "generated_utc": "2026-12-20T04:17:28Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -44,7 +44,9 @@
       "c99": 1802,
       "csharp": 1304,
       "java": 1370
-    }
+    },
+    "dedicated_spec_pages": 91,
+    "concept_primers": 3
   },
   "crates": [
     {

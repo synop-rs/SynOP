@@ -1,0 +1,50 @@
+{
+  "slug": "schema-abi-version",
+  "category": "dtype-opschema",
+  "order": 22,
+  "group_en": "4. SSOT Core OpSchema (63 Ops)",
+  "group_ko": "4. SSOT 코어 연산자 스키마 (63종)",
+  "name": "SCHEMA_ABI_VERSION",
+  "kind": "constant",
+  "module": "synop_opschema",
+  "safety": "no_std + forbid(unsafe_code) + const u32",
+  "pytorch_equiv": "(schema / bytecode ABI version)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Packed 32-bit (major << 16) | (minor << 8) | patch operator schema ABI version constant (0x0001_0300 = v1.3.0).",
+    "ko": "(major << 16) | (minor << 8) | patch로 패킹된 32비트 연산자 스키마 ABI 버전 상수(0x0001_0300 = v1.3.0)입니다."
+  },
+  "why": {
+    "en": "Serialized graphs, C99 FFI callers, and generated Python bindings must verify binary schema compatibility before reading fixed-offset structs like OpDescriptor (64B) or FiveAxisNumericPolicy (12B).",
+    "ko": "직렬화된 그래프, C99 FFI 호출자, 자동 생성된 Python 바인딩은 OpDescriptor(64B)나 FiveAxisNumericPolicy(12B) 같은 고정 오프셋 구조체를 읽기 전에 바이너리 스키마 호환성을 반드시 확인해야 합니다."
+  },
+  "signature": "pub const SCHEMA_ABI_VERSION: u32 = 0x0001_0300; /* v1.3.0 */",
+  "params": [],
+  "returns": {
+    "type": "u32 / int",
+    "desc_en": "Major = (v >> 16) & 0xFF (1), Minor = (v >> 8) & 0xFF (3), Patch = v & 0xFF (0). Embedded into CoreOpTableView::schema_abi_version and OpColdMeta::since_abi.",
+    "desc_ko": "Major = (v >> 16) & 0xFF (1), Minor = (v >> 8) & 0xFF (3), Patch = v & 0xFF (0)이며 CoreOpTableView::schema_abi_version과 OpColdMeta::since_abi에 포함됩니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Every core operator currently records since_abi: 0x0001_0300 and deprecated_abi: 0 in OpColdMeta. Python exports the identical integer in synop._opschema_generated.SCHEMA_ABI_VERSION (re-exported as synop.opschema.SCHEMA_ABI_VERSION).",
+    "ko": "현재 모든 코어 연산자는 OpColdMeta에 since_abi: 0x0001_0300, deprecated_abi: 0을 기록합니다. Python은 synop._opschema_generated.SCHEMA_ABI_VERSION으로 동일한 정수를 내보냅니다."
+  },
+  "calls": {
+    "rs": "synop_opschema::SCHEMA_ABI_VERSION",
+    "py": "synop.opschema.SCHEMA_ABI_VERSION"
+  },
+  "examples": {
+    "rs": "use synop_opschema::{CoreOpTableView, SCHEMA_ABI_VERSION};\n\nassert_eq!(SCHEMA_ABI_VERSION, 0x0001_0300);\nassert_eq!(CoreOpTableView::pin_core_op_table().schema_abi_version, SCHEMA_ABI_VERSION);",
+    "py": "import synop.opschema as ops\n\nv = ops.SCHEMA_ABI_VERSION\nassert v == 0x00010300\nprint(f\"v{v >> 16}.{(v >> 8) & 0xFF}.{v & 0xFF}\")"
+  },
+  "compare": {
+    "bad_title_en": "Unversioned binary structs across FFI boundary",
+    "bad_title_ko": "FFI 경계에서 버전 확인 없는 바이너리 구조체 전달",
+    "good_title_en": "Packed u32 SCHEMA_ABI_VERSION check at load time",
+    "good_title_ko": "로드 시 패킹된 u32 SCHEMA_ABI_VERSION 검증",
+    "bad_code": "// Assumes host and plugin agree on OpDescriptor layout\nread_descriptor(ptr);",
+    "good_code": "assert_eq!(plugin_abi, synop_opschema::SCHEMA_ABI_VERSION);"
+  },
+  "related": ["op-descriptor", "core-op-count", "op-code"]
+}

@@ -1,0 +1,72 @@
+{
+  "slug": "classify-cast",
+  "category": "dtype-opschema",
+  "order": 7,
+  "group_en": "1. Scalar DTypes, FP8 & Storage Formats",
+  "group_ko": "1. 33종 스칼라 DType · FP8 · 저장 포맷",
+  "name": "AccumulationPolicyTable::classify_cast",
+  "kind": "function",
+  "module": "synop_dtype::format",
+  "safety": "no_std + forbid(unsafe_code) + const fn",
+  "pytorch_equiv": "torch.result_type / can_cast",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Pure const fn static classifier assigning every ordered pair of 33 ScalarDTypes to one of 7 CastKind categories, alongside dense promotion and accumulation policies.",
+    "ko": "33종 ScalarDType의 모든 순서쌍을 7가지 CastKind 중 하나로 정적 분류하는 순수 const fn 함수이며, 밀집 타입 승격 및 누산 정책 테이블과 함께 제공됩니다."
+  },
+  "why": {
+    "en": "Blindly casting FP32 to FP8 or Complex128 to Float32 silently destroys dynamic range or discards imaginary parts. Classifying casts statically lets IR passes enforce explicit scales, reject ambiguous integer promotions, and choose exact GEMM/reduction accumulators.",
+    "ko": "FP32를 FP8로 또는 Complex128을 Float32로 무작정 캐스팅하면 동적 범위가 붕괴되거나 허수부가 조용히 소실됩니다. 정적 캐스트 분류를 통해 IR 패스가 명시적 스케일을 강제하고 모호한 정수 승격을 거부하며 정확한 누산 타입을 선택할 수 있습니다."
+  },
+  "signature": "pub const fn classify_cast(from: ScalarDType, to: ScalarDType) -> CastKind /* 7 variants */",
+  "params": [
+    {
+      "name": "from",
+      "type": "ScalarDType",
+      "default": "required",
+      "desc_en": "Source scalar data type.",
+      "desc_ko": "원본 스칼라 데이터 타입입니다."
+    },
+    {
+      "name": "to",
+      "type": "ScalarDType",
+      "default": "required",
+      "desc_en": "Destination scalar data type.",
+      "desc_ko": "대상 스칼라 데이터 타입입니다."
+    }
+  ],
+  "returns": {
+    "type": "CastKind",
+    "desc_en": "Identity(0), Lossless(1), Narrowing(2), SignChange(3), FloatIntBridge(4), ComplexToReal(5), or RequiresExplicitScale(6).",
+    "desc_ko": "Identity(0), Lossless(1), Narrowing(2), SignChange(3), FloatIntBridge(4), ComplexToReal(5), RequiresExplicitScale(6) 중 하나를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "DTypeFormatError::UnsupportedPromotion { lhs, rhs }",
+      "when_en": "Returned by sibling promote_dense() for I64+U64, I128+signed, F8E8M0FNU, cross-FP8 pairs, and affine-quantized types.",
+      "when_ko": "promote_dense()에서 I64+U64, I128+부호 있는 정수, F8E8M0FNU, 교차 FP8 쌍, 아핀 양자화 타입 조합 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Priority order: Identity -> RequiresExplicitScale (any F8E8M0FNU or affine quant, or non-FP8 to FP8) -> ComplexToReal -> FloatIntBridge -> Integer SignChange/Lossless/Narrowing -> Bool -> Floating widening table. Sibling default_gemm_accum() and default_reduce_accum() select accumulators with zero mutexes.",
+    "ko": "우선순위: Identity -> RequiresExplicitScale(F8E8M0FNU 또는 아핀 양자화 포함, 비-FP8 -> FP8) -> ComplexToReal -> FloatIntBridge -> 정수 부호 변경/무손실/축소 -> Bool -> 부동소수점 확장 테이블. default_gemm_accum()/default_reduce_accum()도 락 없는 const fn으로 제공됩니다."
+  },
+  "calls": {
+    "rs": "AccumulationPolicyTable::classify_cast(ScalarDType::F32, ScalarDType::F8E4M3FN)",
+    "py": "synop.dtype.classify_cast(dt.f32, dt.f8_e4m3fn)",
+    "c99": "synop_dtype_classify_cast(src_name, dst_name, buf, cap)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{AccumulationPolicyTable, CastKind, ScalarDType};\n\nassert_eq!(AccumulationPolicyTable::classify_cast(ScalarDType::F16, ScalarDType::F32), CastKind::Lossless);\nassert_eq!(AccumulationPolicyTable::classify_cast(ScalarDType::F32, ScalarDType::F8E4M3FN), CastKind::RequiresExplicitScale);\nassert_eq!(AccumulationPolicyTable::classify_cast(ScalarDType::C64, ScalarDType::F32), CastKind::ComplexToReal);",
+    "py": "import synop.dtype as dt\n\nassert dt.classify_cast(dt.f16, dt.f32) == \"Lossless\"\nassert dt.classify_cast(dt.f32, dt.f8_e4m3fn) == \"RequiresExplicitScale\""
+  },
+  "compare": {
+    "bad_title_en": "Silently truncating C128 -> F32 or F32 -> FP8",
+    "bad_title_ko": "C128 -> F32 또는 F32 -> FP8 조용한 절삭",
+    "good_title_en": "Static CastKind gate before lowering",
+    "good_title_ko": "로워링 전 정적 CastKind 게이트",
+    "bad_code": "// Drops imaginary part and saturates FP8 silently\nlet y = x.cast(target);",
+    "good_code": "match AccumulationPolicyTable::classify_cast(src, dst) {\n    CastKind::RequiresExplicitScale => require_scale_op(),\n    CastKind::ComplexToReal => require_real_part_op(),\n    _ => emit_cast(),\n}"
+  },
+  "related": ["scalar-dtype", "cast-dense-bytes", "compute-fp8-scale", "numeric-policy"]
+}

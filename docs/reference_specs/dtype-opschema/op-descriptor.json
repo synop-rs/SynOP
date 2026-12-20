@@ -1,0 +1,70 @@
+{
+  "slug": "op-descriptor",
+  "category": "dtype-opschema",
+  "order": 18,
+  "group_en": "4. SSOT Core OpSchema (63 Ops)",
+  "group_ko": "4. SSOT 코어 연산자 스키마 (63종)",
+  "name": "OpDescriptor & CoreOpTableView",
+  "kind": "struct",
+  "module": "synop_opschema::descriptor",
+  "safety": "no_std + forbid(unsafe_code) + 64B cache-line",
+  "pytorch_equiv": "torch._C.OperatorSchema",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Exact 64-byte cache-line aligned static .rodata operator descriptor separating hot fusion/dispatch fields from cold OpColdMeta documentation and metadata.",
+    "ko": "핫 융합/디스패치 필드와 콜드 OpColdMeta 문서/메타데이터를 분리한 정확히 64바이트 캐시라인 정렬 정적 .rodata 연산자 디스크립터입니다."
+  },
+  "why": {
+    "en": "Compiler fusion and dispatch loops touch thousands of operator descriptors per graph. Splitting hot semantics into exactly one 64B cache line eliminates pointer chasing, heap allocations, and .init_array / #[ctor] startup costs.",
+    "ko": "컴파일러 융합 및 디스패치 루프는 그래프당 수천 개의 연산자 디스크립터를 조회합니다. 핫 시맨틱을 정확히 64B 단일 캐시라인에 배치하면 포인터 추적, 힙 할당, .init_array / #[ctor] 시작 비용이 모두 사라집니다."
+  },
+  "signature": "pub struct OpDescriptor { /* EXACT 64B, align(64): opcode[0..4], domain[4..6], arity_in[6], arity_out[7], flags[8..16], feature_gates[16..24], layout[24..32], adjoint[32..40], infer_meta_fn[40..48], numeric_policy[48..56], cold[56..64] */ }",
+  "params": [
+    {
+      "name": "opcode",
+      "type": "OpCode",
+      "default": "required",
+      "desc_en": "Looked up via CoreOpTableView::pin_core_op_table().get_by_opcode(opcode) in O(1).",
+      "desc_ko": "CoreOpTableView::pin_core_op_table().get_by_opcode(opcode)로 O(1) 조회됩니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<&'static OpDescriptor, OpSchemaError>",
+    "desc_en": "Immutable static reference in .rodata with name(), qualified_name(), has_flag(), and infer_meta(ctx).",
+    "desc_ko": "name(), qualified_name(), has_flag(), infer_meta(ctx) 메서드를 제공하는 .rodata 불변 정적 참조를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "OpSchemaError::OotOpNotInCoreTable / UnknownCoreOpCode",
+      "when_en": "OpCode is >= 0x8000 (OOT) or exceeds CORE_SLOT_CAPACITY (0x0E00).",
+      "when_ko": "OpCode가 >= 0x8000(OOT)이거나 CORE_SLOT_CAPACITY(0x0E00)를 초과할 때 반환됩니다."
+    },
+    {
+      "code": "OpSchemaError::OpPrunedByFeature { opcode }",
+      "when_en": "Core op's FeatureGateMask was disabled at Cargo compile time (CoreOpSlot::PRUNED = u16::MAX).",
+      "when_ko": "Cargo 컴파일 시 FeatureGateMask에 의해 해당 코어 연산자가 제외되었을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Compile-time proofs verify size_of::<OpDescriptor>() == 64 and align_of::<OpDescriptor>() == 64. CoreOpTableView::pin_core_op_table() uses core::hint::black_box to prevent ThinLTO from stripping CORE_OP_TABLE/CORE_OP_SLOTS. FeatureGateMask is an orthogonal Cargo pruning monoid covering Op(0..15), DType(16..31), and Mode(32..47) axes.",
+    "ko": "컴파일 타임에 size_of::<OpDescriptor>() == 64 및 align_of::<OpDescriptor>() == 64를 증명합니다. pin_core_op_table()은 ThinLTO의 정적 테이블 제거를 막기 위해 black_box를 사용합니다. FeatureGateMask는 Op(0..15), DType(16..31), Mode(32..47) 축의 직교 Cargo 프루닝 모노이드입니다."
+  },
+  "calls": {
+    "rs": "CoreOpTableView::pin_core_op_table().get_by_opcode(opcode)?",
+    "py": "synop.opschema.get_op_details(ops.OpCode.MATMUL)",
+    "c99": "synop_opschema_get_op_details(opcode, &out_details)"
+  },
+  "examples": {
+    "rs": "use synop_opschema::{CoreOpTableView, OpCode, OpDescriptor};\n\nassert_eq!(core::mem::size_of::<OpDescriptor>(), 64);\nlet view = CoreOpTableView::pin_core_op_table();\nlet desc = view.get_by_opcode(OpCode(0x0200))?;\nassert_eq!(desc.qualified_name(), \"core::matmul\");",
+    "py": "import synop.opschema as ops\n\nprint(ops.get_op_details(ops.OpCode.MATMUL))"
+  },
+  "compare": {
+    "bad_title_en": "Heap-allocated global registry with #[ctor] mutexes",
+    "bad_title_ko": "#[ctor] 뮤텍스 기반 힙 할당 전역 레지스트리",
+    "good_title_en": "Zero-heap 64B .rodata table pinned without .init_array",
+    "good_title_ko": ".init_array 없는 무-힙 64B .rodata 정적 테이블",
+    "bad_code": "static REGISTRY: Lazy<Mutex<HashMap<String, OpInfo>>> = ...;",
+    "good_code": "let view = CoreOpTableView::pin_core_op_table(); // 0 heap, 0 locks"
+  },
+  "related": ["op-code", "op-flags", "core-op-count", "numeric-policy", "schema-abi-version"]
+}

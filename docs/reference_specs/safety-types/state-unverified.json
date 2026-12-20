@@ -1,0 +1,54 @@
+{
+  "slug": "state-unverified",
+  "category": "safety-types",
+  "order": 10,
+  "group_en": "2. Zero-Byte Typestates & Numeric Latch (synop-compute)",
+  "group_ko": "2. 0바이트 타입스테이트 및 수치 래치 (synop-compute)",
+  "name": "Unverified",
+  "kind": "marker",
+  "module": "synop_compute::typed_tensor",
+  "safety": "#![forbid(unsafe_code)] · 0-byte ZST marker",
+  "pytorch_equiv": "None (default unchecked Tensor)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "0-byte sealed `NumericState` marker representing unvalidated external, FFI, or checkpoint tensor ingress that must be promoted before finite-only operations.",
+    "ko": "외부, FFI, 체크포인트 등에서 유입된 미검증 텐서를 뜻하는 0바이트 봉인 `NumericState` 마커입니다. 유한 전용 연산 전에 반드시 승격되어야 합니다."
+  },
+  "why": {
+    "en": "Tainting raw ingress tensors with `Unverified` guarantees callers explicitly choose either strict promotion (`verify_finite`) or mask-aware promotion (`verify_mask_safe`) before compute ops can accept the tensor.",
+    "ko": "원시 유입 텐서에 `Unverified` 상태를 부여하면 호출자가 연산 전에 엄격한 `verify_finite` 또는 마스크 허용 `verify_mask_safe` 중 하나를 명시적으로 선택하도록 강제합니다."
+  },
+  "signature": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)] pub struct Unverified; // NumericState::NAME = \"Unverified\"",
+  "params": [],
+  "returns": {
+    "type": "TypedTensor<Unverified>",
+    "desc_en": "Created via `TypedTensor::<Unverified>::from_raw(dense_tensor)`. Promotes to `Finite` or `MaskSafe` by move.",
+    "desc_ko": "`TypedTensor::<Unverified>::from_raw(dense_tensor)`로 생성하며 이동(move)을 통해 `Finite` 또는 `MaskSafe`로 승격합니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "`verify_finite` rejects `NaN`, `+Inf`, or `-Inf`; `verify_mask_safe` rejects `NaN` and `+Inf`.",
+      "when_ko": "`verify_finite`는 `NaN`/`+Inf`/`-Inf`를, `verify_mask_safe`는 `NaN`/`+Inf`를 거부합니다."
+    }
+  ],
+  "internals": {
+    "en": "Implements private `sealed::Sealed` and `NumericState` with `NAME = \"Unverified\"`. Zero runtime size (unit struct inside `PhantomData`). Promotion methods consume `self` by value so the unverified handle cannot be reused accidentally. Mirrored in C++20 as `synop::UnverifiedState`.",
+    "ko": "비공개 `sealed::Sealed`와 `NumericState`(`NAME = \"Unverified\"`)를 구현하는 0바이트 유닛 구조체입니다. 승격 메서드가 `self`를 소유권 이동으로 소비하므로 미검증 핸들을 실수로 재사용할 수 없습니다. C++20에서는 `synop::UnverifiedState`에 대응합니다."
+  },
+  "calls": {
+    "rs": "TypedTensor::<Unverified>::from_raw(raw).verify_mask_safe(&ctx, \"ffi_mask\")?",
+    "cpp": "std::move(unverified_t).verify_finite()",
+    "c99": "synop_tensor_from_f32(data, len, dims, rank, &raw_handle)"
+  },
+  "examples": {
+    "rs": "use synop_compute::{ComputeContext, DenseTensor, TypedTensor, Unverified};\n\nlet ctx = ComputeContext::cpu(2).unwrap();\nlet raw = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, f32::NEG_INFINITY]).unwrap();\nlet mask_safe = TypedTensor::<Unverified>::from_raw(raw)\n    .verify_mask_safe(&ctx, \"load_mask\")\n    .unwrap();\nassert_eq!(TypedTensor::<Unverified>::state_name(), \"Unverified\");"
+  },
+  "compare": null,
+  "related": [
+    "typed-tensor",
+    "state-mask-safe",
+    "state-finite",
+    "non-finite-error"
+  ]
+}

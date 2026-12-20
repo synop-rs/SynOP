@@ -1,0 +1,97 @@
+{
+  "slug": "float-spec",
+  "category": "dtype-opschema",
+  "order": 2,
+  "group_en": "1. Scalar DTypes, FP8 & Storage Formats",
+  "group_ko": "1. 33종 스칼라 DType · FP8 · 저장 포맷",
+  "name": "FloatSpec",
+  "kind": "struct",
+  "module": "synop_dtype::softfloat",
+  "safety": "no_std + forbid(unsafe_code) + 16B/4B",
+  "pytorch_equiv": "torch.finfo (generalized)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "16-byte 10-attribute pure-integer floating-point specification with lossless 4-byte CompactFloatSpec packing and 17 built-in presets.",
+    "ko": "무손실 4바이트 CompactFloatSpec 패킹과 17종 내장 프리셋을 지원하는 16바이트 10속성 순수 정수 부동소수점 명세 구조체입니다."
+  },
+  "why": {
+    "en": "Low-bit float formats (FP4, FP6, FP8 variants) differ in exponent bias, Inf/NaN slots, signed-zero policy, and overflow behavior. FloatSpec encodes every rule declaratively so one validated engine handles all of them without per-format bugs.",
+    "ko": "FP4, FP6, 각종 FP8 포맷은 지수 바이어스, Inf/NaN 슬롯, 부호 있는 0 정책, 오버플로 처리가 모두 다릅니다. FloatSpec은 이 규칙들을 선언적으로 인코딩하여 검증된 단일 엔진이 포맷별 버그 없이 일관되게 처리하도록 합니다."
+  },
+  "signature": "pub struct FloatSpec { pub exp_bits: u8, pub mantissa_bits: u8, pub bias: i32, pub has_inf: bool, pub has_nan: bool, pub supports_subnormal: bool, pub is_signed: bool, pub overflow: OverflowPolicy, pub zero: ZeroPolicy, pub nan_enc: NanEncoding }",
+  "params": [
+    {
+      "name": "exp_bits",
+      "type": "u8",
+      "default": "required",
+      "desc_en": "Exponent field width in bits (validated range 1..=15).",
+      "desc_ko": "지수부 비트 너비입니다(검증 범위 1..=15)."
+    },
+    {
+      "name": "mantissa_bits",
+      "type": "u8",
+      "default": "required",
+      "desc_en": "Mantissa field width in bits (validated range 0..=52 in FloatSpec::validate).",
+      "desc_ko": "가수부 비트 너비입니다(FloatSpec::validate 기준 0..=52)."
+    },
+    {
+      "name": "bias",
+      "type": "i32",
+      "default": "required",
+      "desc_en": "Exponent bias in [-2048, 2047], packed losslessly into 12 signed bits in CompactFloatSpec.",
+      "desc_ko": "CompactFloatSpec의 12비트 부호 있는 필드에 무손실 패킹되는 지수 바이어스([-2048, 2047])입니다."
+    },
+    {
+      "name": "overflow / zero / nan_enc",
+      "type": "OverflowPolicy / ZeroPolicy / NanEncoding",
+      "default": "required",
+      "desc_en": "Overflow (Saturate/ToInf/ToNan), Zero (SignedZero/UnsignedZeroOnly/NoZero), NaN (IeeePayload/AllOnesMantissa/NegativeZeroSlot/MaxExponentAllOnes).",
+      "desc_ko": "오버플로(Saturate/ToInf/ToNan), 0(SignedZero/UnsignedZeroOnly/NoZero), NaN(IeeePayload/AllOnesMantissa/NegativeZeroSlot/MaxExponentAllOnes) 정책입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<FloatSpecLimits, SoftFloatError> / Result<CompactFloatSpec, SoftFloatError>",
+    "desc_en": "limits() computes min/max exponents, max_finite_f32, min_normal_f32, canonical NaN/Inf bits, and default rounding; to_compact() packs losslessly into a 4B NonZeroU32.",
+    "desc_ko": "limits()는 최소/최대 지수, max_finite_f32, min_normal_f32, 정규 NaN/Inf 비트 및 기본 반올림 모드를 계산하며, to_compact()는 4바이트 NonZeroU32로 무손실 패킹합니다."
+  },
+  "errors": [
+    {
+      "code": "SoftFloatError::InvalidExpBits / InvalidMantissaBits / BiasOutOfRange",
+      "when_en": "Bit widths or bias exceed validated ranges.",
+      "when_ko": "비트 너비 또는 바이어스가 허용 범위를 벗어날 때 반환됩니다."
+    },
+    {
+      "code": "SoftFloatError::IncompatibleOverflowPolicy / IncompatibleNanEncoding",
+      "when_en": "ToInf without has_inf=true, ToNan without has_nan=true, or NegativeZeroSlot without UnsignedZeroOnly.",
+      "when_ko": "has_inf=false에서 ToInf 지정, has_nan=false에서 ToNan 지정, UnsignedZeroOnly 없이 NegativeZeroSlot 지정 시 반환됩니다."
+    },
+    {
+      "code": "SoftFloatError::UnsupportedBitWidth(u8)",
+      "when_en": "Total bits == 0 or > 64 (or > 32 for limits()/softfloat f32 codec).",
+      "when_ko": "총 비트 수가 0이거나 64 초과(limits()/f32 코덱은 32 초과)일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Compile-time proofs guarantee FloatSpec is 16B (align 4) and CompactFloatSpec is 4B NonZeroU32 (4 exp + 6 mant + 12 bias + 4 bool flags + 2 overflow + 2 zero + 2 nan_enc = 32 bits). Built-in presets (17): FP4_E2M1FN, FP6_E2M3FN, FP6_E3M2FN, all 9 FP8 formats, F16, BF16, TF32, F32, and F64.",
+    "ko": "컴파일 타임 검증으로 FloatSpec은 16B(align 4), CompactFloatSpec은 4B NonZeroU32(4 exp + 6 mant + 12 bias + 4 flags + 2 overflow + 2 zero + 2 nan_enc = 32비트) 크기를 보장합니다. FP4_E2M1FN, FP6_E2M3FN, FP6_E3M2FN, FP8 9종, F16, BF16, TF32, F32, F64 등 총 17개 내장 프리셋을 제공합니다."
+  },
+  "formula": "\\text{total\\_bits} = \\text{is\\_signed} + \\text{exp\\_bits} + \\text{mantissa\\_bits}",
+  "calls": {
+    "rs": "FloatSpec::F8_E4M3FN.limits()?",
+    "py": "synop.dtype.float_spec_limits(spec)",
+    "c99": "synop_dtype_float_spec_limits(&spec, &out_limits)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{CompactFloatSpec, FloatSpec};\n\nlet lim = FloatSpec::F8_E4M3FN.limits()?;\nassert_eq!(lim.max_finite_f32, 448.0);\nlet compact = CompactFloatSpec::from_spec(FloatSpec::FP4_E2M1FN)?;\nassert_eq!(compact.total_bits(), 4);\nassert!(compact.is_sub_byte());",
+    "py": "import synop.dtype as dt\n\ninfo = dt.float_spec_limits(dt.f8_e4m3fn)\nprint(info)"
+  },
+  "compare": {
+    "bad_title_en": "Hard-coded bit masks per float format",
+    "bad_title_ko": "포맷마다 하드코딩된 임의 비트 마스크",
+    "good_title_en": "Validated 10-attribute FloatSpec + 4B CompactFloatSpec",
+    "good_title_ko": "검증된 10속성 FloatSpec + 4B CompactFloatSpec",
+    "bad_code": "// Forgets FNUZ has no -0 and uses 0x80 as NaN!\nlet is_nan = (b & 0x7F) == 0x7F;",
+    "good_code": "let spec = FloatSpec::F8_E4M3FNUZ;\nspec.validate()?;\nassert_eq!(spec.canonical_nan_bits(), Some(0x80));"
+  },
+  "related": ["scalar-dtype", "fp8-formats", "softfloat", "storage-format"]
+}

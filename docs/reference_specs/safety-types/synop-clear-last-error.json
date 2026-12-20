@@ -1,0 +1,48 @@
+{
+  "slug": "synop-clear-last-error",
+  "category": "safety-types",
+  "order": 21,
+  "group_en": "3. C99 ABI PanicFirewall & ErrorSlot (synop-ffi)",
+  "group_ko": "3. C99 ABI PanicFirewall 및 ErrorSlot (synop-ffi)",
+  "name": "synop_clear_last_error",
+  "kind": "fn",
+  "module": "synop_ffi::firewall",
+  "safety": "#[no_mangle] extern \"C\" · lock-free TLS reset",
+  "pytorch_equiv": "errno = 0 / cudaGetLastError (reset)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Resets the calling thread's `ErrorSlot` back to `ErrorSlot::EMPTY` (`code = SYNOP_OK`, `len = 0`).",
+    "ko": "호출 스레드의 `ErrorSlot`을 `ErrorSlot::EMPTY`(`code = SYNOP_OK`, `len = 0`)로 초기화하는 C99 함수입니다."
+  },
+  "why": {
+    "en": "After handling a recoverable FFI error on a worker thread, clearing the slot prevents subsequent code inspecting `synop_last_error_code()` from seeing stale failure state.",
+    "ko": "복구 가능한 FFI 오류를 처리한 뒤 슬롯을 초기화해 두면 이후 `synop_last_error_code()`를 확인하는 코드가 오래된 실패 상태를 오인하지 않습니다."
+  },
+  "signature": "#[no_mangle] pub extern \"C\" fn synop_clear_last_error()",
+  "params": [],
+  "returns": {
+    "type": "void",
+    "desc_en": "No return value; infallible TLS reset.",
+    "desc_ko": "반환값이 없는 무실패(infallible) TLS 초기화 호출입니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Delegates to `clear_last_error()`, which calls `LAST_ERROR.with(|slot| slot.set(ErrorSlot::EMPTY))`. Note that `ffi_guard` also invokes `clear_last_error()` automatically at the start of every guarded FFI entry point.",
+    "ko": "`LAST_ERROR.with(|slot| slot.set(ErrorSlot::EMPTY))`를 호출합니다. 또한 `ffi_guard`가 모든 보호된 FFI 함수 진입 시 자동으로 `clear_last_error()`를 수행합니다."
+  },
+  "calls": {
+    "c99": "synop_clear_last_error();",
+    "cpp": "synop::clear_last_error();"
+  },
+  "examples": {
+    "cpp": "#include \"synop/safety.hpp\"\n\nsynop::clear_last_error();\n// synop::last_error_code() == SYNOP_OK (0u)"
+  },
+  "compare": null,
+  "related": [
+    "synop-last-error-code",
+    "synop-last-error-utf8",
+    "error-slot",
+    "ffi-guard",
+    "synop-status"
+  ]
+}

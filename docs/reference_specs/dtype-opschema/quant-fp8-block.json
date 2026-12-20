@@ -1,0 +1,79 @@
+{
+  "slug": "quant-fp8-block",
+  "category": "dtype-opschema",
+  "order": 13,
+  "group_en": "2. 26 Quantization Codecs",
+  "group_ko": "2. 26종 블록 양자화 코덱",
+  "name": "OCP MX FP6/FP8 & PackedSubByteCodecs",
+  "kind": "struct",
+  "module": "synop_dtype::quant::microscaling",
+  "safety": "no_std + forbid(unsafe_code) + zero libm",
+  "pytorch_equiv": "OCP Microscaling MXFP6 / MXFP8",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Zero-sized OCP Microscaling block codecs for FP6 (E2M3, E3M2) and FP8 (E4M3, E5M2) with 32-element F8E8M0FNU shared exponents, plus MicroscalingBlockView, PackedSubByteCodec, and QuantizedDotF32.",
+    "ko": "32원소 공유 F8E8M0FNU 지수를 사용하는 FP6(E2M3, E3M2) 및 FP8(E4M3, E5M2) OCP Microscaling 0바이트 코덱과 MicroscalingBlockView, PackedSubByteCodec, QuantizedDotF32입니다."
+  },
+  "why": {
+    "en": "Per-tensor FP8 scaling loses precision on outlier channels, while per-element scales erase memory savings. OCP Microscaling shares one 1-byte E8M0 power-of-two exponent across 32 elements, adding only 0.25 bits/element overhead.",
+    "ko": "텐서 단위 FP8 스케일링은 이상치 채널에서 정밀도를 잃고, 원소 단위 스케일은 메모리 절감 효과를 상쇄합니다. OCP Microscaling은 32개 원소가 1바이트 E8M0 2의 거듭제곱 지수를 공유하여 원소당 단 0.25비트 오버헤드만 추가합니다."
+  },
+  "signature": "Mxfp6E2M3Codec (32e/24B+E8M0) | Mxfp6E3M2Codec (32e/24B+E8M0) | Mxfp8E4M3Codec (32e/32B+E8M0) | Mxfp8E5M2Codec (32e/32B+E8M0)",
+  "params": [
+    {
+      "name": "Mxfp6E2M3Codec / Mxfp6E3M2Codec",
+      "type": "0B ZST",
+      "default": "32e / 24B",
+      "desc_en": "Packed 6-bit elements (4 elems / 3 bytes -> 24B per 32 elems) plus 1B F8E8M0FNU shared scale.",
+      "desc_ko": "6비트 패킹 원소(4원소/3B -> 32원소당 24B)와 1B F8E8M0FNU 공유 스케일을 사용합니다."
+    },
+    {
+      "name": "Mxfp8E4M3Codec / Mxfp8E5M2Codec",
+      "type": "0B ZST",
+      "default": "32e / 32B",
+      "desc_en": "1-byte FP8 elements (32B per 32 elems) plus 1B F8E8M0FNU shared scale.",
+      "desc_ko": "1바이트 FP8 원소(32원소당 32B)와 1B F8E8M0FNU 공유 스케일을 사용합니다."
+    },
+    {
+      "name": "PackedSubByteCodec",
+      "type": "struct { spec: CompactFloatSpec }",
+      "default": "Unscaled",
+      "desc_en": "General unscaled bit-packer for any 1..=7-bit float CompactFloatSpec using gcd(w, 8) group alignment.",
+      "desc_ko": "gcd(w, 8) 그룹 정렬을 사용해 임의의 1..=7비트 부동소수점을 패킹하는 범용 비스케일 코덱입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<(), QuantCodecError> / Result<f32, QuantCodecError>",
+    "desc_en": "Zero-copy MicroscalingBlockView<'a> borrows payload + scale buffers cleanly; QuantizedDotF32 computes fused block dot products across all 26 QuantSchemes.",
+    "desc_ko": "MicroscalingBlockView<'a>가 페이로드와 스케일 버퍼를 제로카피로 빌리며, QuantizedDotF32는 26종 전체 QuantScheme에 대한 융합 블록 내적을 수행합니다."
+  },
+  "errors": [
+    {
+      "code": "MicroscalingError / QuantCodecError",
+      "when_en": "Unaligned element count, mismatched data/scale slice lengths, or unsupported sub-byte bit width.",
+      "when_ko": "비정렬 원소 수, 데이터/스케일 버퍼 길이 불일치, 지원되지 않는 서브바이트 비트 너비 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Decode LUTs are built at compile time from GenericSoftFloatEngine: FP4_E2M1_LUT[16], FP6_E2M3_LUT[64], FP6_E3M2_LUT[64], FP8_E4M3FN_LUT[256], FP8_E5M2_LUT[256]. compute_mx_e8m0_scale() handles NaN/Inf/zero safely and supports optional OCP ties-away binade bumping.",
+    "ko": "디코드 LUT는 GenericSoftFloatEngine에서 컴파일 타임에 직접 생성됩니다(FP4_E2M1_LUT[16], FP6_E2M3_LUT[64], FP6_E3M2_LUT[64], FP8_E4M3FN_LUT[256], FP8_E5M2_LUT[256]). compute_mx_e8m0_scale()는 NaN/Inf/0을 안전하게 처리하며 선택적 ties-away 올림을 지원합니다."
+  },
+  "calls": {
+    "rs": "QuantBlockRegistry::codec(QuantScheme::Mxfp8E4M3)",
+    "py": "synop.dtype.quantized_dot_f32(dt.QuantScheme.Mxfp8E4M3, q, sc, rhs)",
+    "c99": "synop_dtype_quantized_dot_f32(scheme, q, ql, sc, sl, rhs, n, &out)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{QuantBlockRegistry, QuantScheme};\n\nlet spec = QuantScheme::Mxfp6E2M3.block_spec();\nassert_eq!((spec.block_elements, spec.data_block_bytes), (32, 24));\nlet codec = QuantBlockRegistry::codec(QuantScheme::Mxfp8E4M3);\nassert_eq!(codec.block_bytes(), 32);",
+    "py": "import synop.dtype as dt\n\nvals = [float(i % 7 - 3) for i in range(32)]\ndata, scales = dt.quantize_block_f32(dt.QuantScheme.Mxfp8E4M3, vals)\ndot = dt.quantized_dot_f32(dt.QuantScheme.Mxfp8E4M3, data, scales, vals)\nprint(round(dot, 2))"
+  },
+  "compare": {
+    "bad_title_en": "Applying one tensor-wide FP8 scale across outliers",
+    "bad_title_ko": "이상치가 있는 텐서에 단일 전역 FP8 스케일 적용",
+    "good_title_en": "32-element OCP MX block scaling with E8M0 exponent",
+    "good_title_ko": "E8M0 지수 기반 32원소 OCP MX 블록 스케일링",
+    "bad_code": "// One outlier squashes 99% of normal weights to zero\nlet s = 448.0 / global_amax;",
+    "good_code": "let (data, e8m0_scales) = encode_mx_block(QuantScheme::Mxfp8E4M3, weights)?;"
+  },
+  "related": ["quant-scheme", "quant-nf4-mxfp4", "fp8-formats", "compute-fp8-scale"]
+}

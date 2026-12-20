@@ -1,0 +1,85 @@
+{
+  "slug": "finite-f32",
+  "category": "safety-types",
+  "order": 1,
+  "group_en": "1. Domain Scalar Newtypes (synop-dtype)",
+  "group_ko": "1. 도메인 스칼라 뉴타입 (synop-dtype)",
+  "name": "FiniteF32",
+  "kind": "struct",
+  "module": "synop_dtype::finite",
+  "safety": "#![forbid(unsafe_code)] · 4B #[repr(transparent)]",
+  "pytorch_equiv": "None (manual torch.isfinite check)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "4-byte `#[repr(transparent)]` wrapper around `f32` guaranteed free of `NaN`, `+Inf`, and `-Inf`, with canonical `-0.0 -> +0.0` normalization and sound `Eq` + `Ord` + `Hash`.",
+    "ko": "`NaN`, `+Inf`, `-Inf`가 물리적으로 배제된 4바이트 `#[repr(transparent)]` `f32` 래퍼입니다. 생성 시 `-0.0`을 `+0.0`으로 정규화하여 완전한 `Eq`, `Ord`, `Hash`를 제공합니다."
+  },
+  "why": {
+    "en": "Raw IEEE-754 `f32` breaks reflexivity (`NaN != NaN`), lacks total ordering (`Ord`), and silently propagates `NaN`/`Inf` across AI kernels and optimizer state. `FiniteF32` moves the finiteness check to the boundary so downstream code never pays for repeated checks or risks silent NaN corruption.",
+    "ko": "원시 IEEE-754 `f32`는 `NaN != NaN`으로 동치성이 깨지고 전체 순서(`Ord`)가 없으며 커널과 옵티마이저 상태로 `NaN`/`Inf`를 조용히 전파합니다. `FiniteF32`는 경계에서 단 한 번 유한성을 검증해 내부 연산에서 중복 검사 비용 없이 수치 무결성을 보장합니다."
+  },
+  "signature": "#[repr(transparent)] pub struct FiniteF32(f32); // ZERO, ONE, try_new, get, checked_{add,sub,mul,div}",
+  "params": [
+    {
+      "name": "v",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "Input IEEE-754 `f32` passed to `FiniteF32::try_new(v)`. Must satisfy `!is_nan() && !is_infinite()`.",
+      "desc_ko": "`FiniteF32::try_new(v)`에 전달할 원시 `f32` 값입니다. `!is_nan() && !is_infinite()`를 만족해야 합니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<FiniteF32, NonFiniteError>",
+    "desc_en": "Canonicalized `FiniteF32` (`-0.0` normalized to `+0.0`) on success, or the classified `NonFiniteError` variant on failure.",
+    "desc_ko": "성공 시 `-0.0`이 `+0.0`으로 정규화된 `FiniteF32`를, 실패 시 분류된 `NonFiniteError`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "NonFiniteError::Nan",
+      "when_en": "`v` (or the result of `checked_{add,sub,mul,div}`, e.g., `0.0 / 0.0`) is quiet or signaling `NaN`.",
+      "when_ko": "`v` 또는 사칙연산 결과(예: `0.0 / 0.0`)가 `NaN`일 때 반환합니다."
+    },
+    {
+      "code": "NonFiniteError::PosInfinity",
+      "when_en": "`v` or the checked arithmetic result overflows to `+Inf` (e.g., `1.0 / 0.0`).",
+      "when_ko": "`v` 또는 연산 결과가 `+Inf`로 오버플로할 때 반환합니다."
+    },
+    {
+      "code": "NonFiniteError::NegInfinity",
+      "when_en": "`v` or the checked arithmetic result overflows to `-Inf`.",
+      "when_ko": "`v` 또는 연산 결과가 `-Inf`로 오버플로할 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Private tuple field guarantees construction only through `try_new`, `ZERO`, `ONE`, or `checked_{add,sub,mul,div}`. `PartialEq` and `Hash` compare/hash `self.0.to_bits()` (safe because `-0.0` is normalized to `+0.0` on construction and `NaN` is excluded). `Ord::cmp` delegates to `self.0.total_cmp(&other.0)`, and `PartialOrd::partial_cmp` returns `Some(self.cmp(other))`. Same 4-byte layout in C++20 (`synop::FiniteF32`), C# (`FiniteF32`), and C99 (`synop_validate_finite_f32`).",
+    "ko": "비공개 내부 필드 덕분에 `try_new`, 상수(`ZERO`, `ONE`), `checked_{add,sub,mul,div}`로만 생성할 수 있습니다. `-0.0`을 `+0.0`으로 정규화하고 `NaN`을 배제하므로 `PartialEq`와 `Hash`는 `to_bits()` 기준으로 일관되게 동작하며, `Ord::cmp`는 `f32::total_cmp`를 호출합니다. C++20(`synop::FiniteF32`), C#(`FiniteF32`), C99(`synop_validate_finite_f32`)에서도 동일한 4바이트 레이아웃을 유지합니다."
+  },
+  "calls": {
+    "rs": "FiniteF32::try_new(x)?.checked_mul(FiniteF32::ONE)?",
+    "cpp": "synop::FiniteF32::try_new(x)",
+    "c99": "synop_validate_finite_f32(x, &out)",
+    "cs": "FiniteF32.TryNew(x)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{FiniteF32, NonFiniteError};\n\nlet a = FiniteF32::try_new(-0.0).unwrap();\nlet b = FiniteF32::try_new(0.0).unwrap();\nassert_eq!(a, b); // canonical -0.0 == +0.0\nassert_eq!(FiniteF32::ONE.checked_div(FiniteF32::ZERO), Err(NonFiniteError::PosInfinity));\nassert_eq!(FiniteF32::ZERO.checked_div(FiniteF32::ZERO), Err(NonFiniteError::Nan));",
+    "cpp": "#include \"synop/safety.hpp\"\n\nauto res = synop::FiniteF32::try_new(1.5f);\nif (res) {\n    float v = res.value().get();\n    (void)v;\n}",
+    "cs": "using SynOP.Safety;\n\nSynopResult<FiniteF32> a = FiniteF32.TryNew(-2.5f);\nSynopResult<FiniteF32> bad = FiniteF32.TryNew(float.NaN);\n// a.IsOk == true, bad.IsErr == true, Unsafe.SizeOf<FiniteF32>() == 4"
+  },
+  "compare": {
+    "bad_title_en": "Raw f32 silently breaks Eq / Ord / Hash",
+    "bad_title_ko": "원시 f32는 Eq/Ord/Hash와 수치 안전성을 깨뜨립니다",
+    "good_title_en": "FiniteF32 enforces total order & rejects NaN/±Inf",
+    "good_title_ko": "FiniteF32는 전체 순서를 보장하고 NaN/±Inf를 차단합니다",
+    "bad_code": "let scores = [1.0_f32, f32::NAN, 3.0];\n// Cannot derive Eq/Ord/Hash; partial_cmp returns None on NaN.\nlet mut max = scores[0];\nfor s in scores {\n    if s > max { max = s; } // silently ignores NaN\n}",
+    "good_code": "use synop_dtype::FiniteF32;\n\nlet scores = [1.0_f32, 2.5, 3.0]\n    .into_iter()\n    .map(FiniteF32::try_new)\n    .collect::<Result<Vec<_>, _>>()?;\nlet max = scores.into_iter().max(); // sound Ord via total_cmp"
+  },
+  "related": [
+    "finite-f64",
+    "positive-f32",
+    "non-negative-f32",
+    "unit-interval-f32",
+    "log-prob-f32",
+    "non-finite-error",
+    "clippy-partial-cmp-ban"
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "slug": "positive-f64",
+  "category": "safety-types",
+  "order": 4,
+  "group_en": "1. Domain Scalar Newtypes (synop-dtype)",
+  "group_ko": "1. 도메인 스칼라 뉴타입 (synop-dtype)",
+  "name": "validate_slice_f64",
+  "kind": "fn",
+  "module": "synop_dtype::finite",
+  "safety": "#![forbid(unsafe_code)] · #![no_std] · note: PositiveF64 not defined",
+  "pytorch_equiv": "torch.isfinite(x).all()",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Double-precision slice finiteness guard in `synop_dtype::finite`. Note: a dedicated `PositiveF64` struct does **not** currently exist in `crates/synop-dtype/src/finite.rs` or `cpp/include/synop/safety.hpp`; use `FiniteF64` + `> 0.0` (or `PositiveF32` for `f32`).",
+    "ko": "`synop_dtype::finite`의 배정밀도(`f64`) 슬라이스 유한성 검증 함수입니다. 현재 `crates/synop-dtype/src/finite.rs`와 `cpp/include/synop/safety.hpp`에는 별도의 `PositiveF64` 타입이 정의되어 있지 않으므로, 양수 `f64`가 필요하면 `FiniteF64`와 `> 0.0` 검사를 조합하거나 `f32`용 `PositiveF32`를 사용합니다."
+  },
+  "why": {
+    "en": "This entry intentionally documents the real `f64` boundary guard (`validate_slice_f64`) rather than inventing a non-existent `PositiveF64` symbol. When validating bulk `f64` inputs (such as loss/metric vectors or double-precision FFI buffers), `validate_slice_f64` locates the first offending index and fault kind in one `#![no_std]` pass.",
+    "ko": "실제 코드에 존재하지 않는 `PositiveF64` 심볼을 임의로 지어내지 않고, 현행 `f64` 경계 검증 함수 `validate_slice_f64`를 정확히 문서화합니다. 손실·메트릭 배열이나 배정밀도 FFI 버퍼를 한 번의 `#![no_std]` 순회로 검사하여 첫 번째 비유한 원소의 인덱스와 원인을 반환합니다."
+  },
+  "signature": "pub fn validate_slice_f64(data: &[f64]) -> Result<(), (usize, NonFiniteError)>",
+  "params": [
+    {
+      "name": "data",
+      "type": "&[f64]",
+      "default": "required",
+      "desc_en": "Contiguous slice of `f64` elements to scan for `NaN`, `+Inf`, or `-Inf`.",
+      "desc_ko": "`NaN`, `+Inf`, `-Inf` 포함 여부를 검사할 연속 `f64` 슬라이스입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<(), (usize, NonFiniteError)>",
+    "desc_en": "`Ok(())` if every element is finite, or `Err((index, kind))` for the first offending element.",
+    "desc_ko": "모든 원소가 유한하면 `Ok(())`, 아니면 첫 번째 위반 원소의 `(인덱스, NonFiniteError)`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "(idx, NonFiniteError::Nan)",
+      "when_en": "`data[idx]` is `NaN`.",
+      "when_ko": "`data[idx]`가 `NaN`일 때 반환합니다."
+    },
+    {
+      "code": "(idx, NonFiniteError::PosInfinity)",
+      "when_en": "`data[idx]` is `+Inf`.",
+      "when_ko": "`data[idx]`가 `+Inf`일 때 반환합니다."
+    },
+    {
+      "code": "(idx, NonFiniteError::NegInfinity)",
+      "when_en": "`data[idx]` is `-Inf`.",
+      "when_ko": "`data[idx]`가 `-Inf`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Single linear scan calling `NonFiniteError::classify_f64` per element with early exit on the first fault. Exposed across C99 as `synop_validate_f64_slice(data, len, out_bad_index)` and in C++20 as `synop::validate_f64_slice(std::span<const double>)`. Status note: `crates/synop-dtype/src/finite.rs` defines `FiniteF32`, `FiniteF64`, `PositiveF32`, `NonNegativeF32`, `UnitIntervalF32`, and `LogProbF32`, and does **not** define `PositiveF64`.",
+    "ko": "원소마다 `NonFiniteError::classify_f64`를 호출해 첫 번째 오류에서 조기 반환하는 단일 선형 스캔입니다. C99에서는 `synop_validate_f64_slice`, C++20에서는 `synop::validate_f64_slice(std::span<const double>)`로 노출됩니다. 구현 현황상 `crates/synop-dtype/src/finite.rs`는 `FiniteF32`, `FiniteF64`, `PositiveF32`, `NonNegativeF32`, `UnitIntervalF32`, `LogProbF32`만 정의하며 `PositiveF64`는 존재하지 않습니다."
+  },
+  "calls": {
+    "rs": "validate_slice_f64(&vals)?",
+    "cpp": "synop::validate_f64_slice(span)",
+    "c99": "synop_validate_f64_slice(ptr, len, &bad_idx)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{validate_slice_f64, DomainScalarError, FiniteF64, NonFiniteError};\n\n// Bulk f64 finiteness guard\nassert_eq!(validate_slice_f64(&[1.0, f64::INFINITY]), Err((1, NonFiniteError::PosInfinity)));\n\n// Pattern for strictly positive f64 while PositiveF64 is not defined\nfn require_positive_f64(v: f64) -> Result<FiniteF64, DomainScalarError> {\n    let fin = FiniteF64::try_new(v)?;\n    if fin.get() > 0.0 { Ok(fin) }\n    else { Err(DomainScalarError::OutOfDomain(\"expected finite f64 > 0.0\")) }\n}",
+    "cpp": "#include \"synop/safety.hpp\"\n\nconst double buf[] = {1.0, 2.0, 3.0};\nauto ok = synop::validate_f64_slice(buf);\nif (!ok) { /* ok.error().code == SYNOP_ERR_NON_FINITE */ }"
+  },
+  "compare": null,
+  "related": [
+    "finite-f64",
+    "positive-f32",
+    "non-finite-error",
+    "domain-scalar-error"
+  ]
+}

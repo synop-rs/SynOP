@@ -1,0 +1,90 @@
+{
+  "slug": "bitpacked1",
+  "category": "dtype-opschema",
+  "order": 6,
+  "group_en": "1. Scalar DTypes, FP8 & Storage Formats",
+  "group_ko": "1. 33종 스칼라 DType · FP8 · 저장 포맷",
+  "name": "BitPackedWord & BitPackedSliceCodec",
+  "kind": "struct",
+  "module": "synop_dtype::bitpacked",
+  "safety": "no_std + forbid(unsafe_code) + zero libm",
+  "pytorch_equiv": "(event-driven 1-bit packed tensor)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "64-bit LSB-first 1-bit packed storage (32x smaller than f32), O(popcount) CTZ active-bit iterator, and zero-libm rational surrogate gradient evaluator.",
+    "ko": "f32 대비 32배 메모리 절감되는 64비트 LSB-first 1비트 패킹 저장소, O(popcount) CTZ 활성 비트 반복자 및 무-libm 유리수 대리 그래디언트 평가기입니다."
+  },
+  "why": {
+    "en": "Spiking neural networks (SNNs), boolean attention masks, and keyed dropout masks waste 31 of 32 bits in f32 or 7 of 8 bits in bool. BitPackedWord compresses 64 spikes/flags into one u64 word and iterates only firing indices via trailing_zeros().",
+    "ko": "스파이킹 신경망(SNN), 불리언 어텐션 마스크, 키 기반 드롭아웃 마스크는 f32의 31/32 비트나 bool의 7/8 비트를 낭비합니다. BitPackedWord는 64개의 스파이크/플래그를 u64 1워드에 압축하고 trailing_zeros()로 활성 인덱스만 O(popcount)에 순회합니다."
+  },
+  "signature": "pub struct BitPackedWord(pub u64); /* 8B */ pub struct ActiveBitIter; /* 8B */ pub enum SurrogateKind { ATan=1, FastSigmoid=2, SuperSpike=3, Triangular=4, SteIdentity=5, SteClipped=6 } /* 4B */",
+  "params": [
+    {
+      "name": "src",
+      "type": "&[f32] / &[bool]",
+      "default": "required",
+      "desc_en": "Input activations or booleans packed LSB-first into BitPackedWord slices.",
+      "desc_ko": "BitPackedWord 슬라이스에 LSB-first로 패킹될 입력 활성화 또는 불리언 슬라이스입니다."
+    },
+    {
+      "name": "threshold",
+      "type": "f32",
+      "default": "0.0",
+      "desc_en": "Heaviside firing threshold (bit = 1 iff v >= threshold).",
+      "desc_ko": "Heaviside 발화 임계값입니다(v >= threshold이면 비트 1)."
+    },
+    {
+      "name": "kind / params",
+      "type": "SurrogateKind / SurrogateParams (16B #[repr(C)])",
+      "default": "alpha per kind",
+      "desc_en": "Default alpha: ATan=2.0, FastSigmoid=25.0, SuperSpike=10.0, Triangular=1.0, SteIdentity/SteClipped=1.0. min_clip=-1.0, max_clip=1.0, threshold=0.0.",
+      "desc_ko": "기본 alpha: ATan=2.0, FastSigmoid=25.0, SuperSpike=10.0, Triangular=1.0, SteIdentity/SteClipped=1.0이며 min_clip=-1.0, max_clip=1.0, threshold=0.0입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<u64, BitPackError> / Result<(), BitPackError>",
+    "desc_en": "pack_f32_heaviside() and pack_bools() return active spike count. count_active_spikes() masks tail padding bits using tail_mask(num_bits).",
+    "desc_ko": "pack_f32_heaviside()와 pack_bools()는 활성 스파이크 수를 반환합니다. count_active_spikes()는 tail_mask(num_bits)로 끝부분 패딩 비트를 마스킹합니다."
+  },
+  "errors": [
+    {
+      "code": "BitPackError::WordCountOverflow / InsufficientWordBuffer",
+      "when_en": "num_bits + 63 overflows u64 or dst has fewer than ceil(num_bits/64) words.",
+      "when_ko": "num_bits + 63이 u64 오버플로를 일으키거나 버퍼가 ceil(num_bits/64) 워드보다 작을 때 반환됩니다."
+    },
+    {
+      "code": "BitPackError::BitIndexOutOfBounds / OutputSliceLenMismatch",
+      "when_en": "bit >= 64 or slice lengths disagree.",
+      "when_ko": "bit >= 64이거나 입출력 슬라이스 길이가 다를 때 반환됩니다."
+    },
+    {
+      "code": "BitPackError::UnknownSurrogateKind / InvalidSurrogateParams",
+      "when_en": "Invalid ABI surrogate ID or non-finite/non-positive alpha (or min_clip > max_clip for SteClipped).",
+      "when_ko": "유효하지 않은 대리 그래디언트 ABI ID, 비유한 또는 alpha <= 0, SteClipped에서 min_clip > max_clip일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "ActiveBitIter implements Iterator<Item = u8> and ExactSizeIterator using self.rem.trailing_zeros() and Kernighan clear (self.rem &= self.rem - 1). SurrogateEvaluator uses zero libm transcendentals: ATan computes alpha / (2 * (1 + (pi/2 * alpha * x)^2)), FastSigmoid and SuperSpike compute 1 / (1 + alpha*|x|)^2.",
+    "ko": "ActiveBitIter는 self.rem.trailing_zeros()와 Kernighan 비트 제거(self.rem &= self.rem - 1)로 Iterator<Item = u8>와 ExactSizeIterator를 구현합니다. SurrogateEvaluator는 libm 초월함수 없이 동작하며 ATan은 alpha / (2 * (1 + (pi/2 * alpha * x)^2)), FastSigmoid/SuperSpike는 1 / (1 + alpha*|x|)^2를 계산합니다."
+  },
+  "formula": "\\frac{dS}{du}\\Big|_{\\text{ATan}} = \\frac{\\alpha}{2\\left(1 + \\left(\\frac{\\pi}{2}\\alpha (u - \\theta)\\right)^2\\right)}",
+  "calls": {
+    "rs": "BitPackedSliceCodec::pack_f32_heaviside(src, 0.5, dst)?",
+    "py": "synop.dtype.pack_bitpacked1(values, 0.5)",
+    "c99": "synop_dtype_pack_bitpacked1(src, len, thr, dst, cap, &out_spikes)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{BitPackedSliceCodec, BitPackedWord, SurrogateEvaluator, SurrogateKind};\n\nlet mut words = [BitPackedWord::ZERO; 1];\nlet active = BitPackedSliceCodec::pack_f32_heaviside(&[0.0, 1.0, -0.5, 2.0], 0.5, &mut words)?;\nassert_eq!(active, 2);\nlet idxs: Vec<u8> = words[0].active_bits().collect();\nassert_eq!(idxs, vec![1, 3]);\nlet d = SurrogateEvaluator::derivative(SurrogateKind::ATan, SurrogateKind::ATan.default_params(), 0.0);\nassert!((d - 1.0).abs() < 1e-6);",
+    "py": "import synop.dtype as dt\n\npacked = dt.pack_bitpacked1([0.0, 1.0, 0.0, 2.0], 0.5)\nprint(dt.iter_active_bits(packed, 4))   # [1, 3]\nprint(dt.unpack_bitpacked1(packed, 4))  # [0.0, 1.0, 0.0, 1.0]"
+  },
+  "compare": {
+    "bad_title_en": "Scanning all 64 bits with a fixed loop",
+    "bad_title_ko": "고정 루프로 64비트 전체 스캔",
+    "good_title_en": "O(popcount) CTZ iteration over BitPackedWord",
+    "good_title_ko": "BitPackedWord에 대한 O(popcount) CTZ 순회",
+    "bad_code": "for b in 0..64 { if (word >> b) & 1 != 0 { emit(b); } }",
+    "good_code": "for b in BitPackedWord(word).active_bits() { emit(b); } // 1 cycle/spike"
+  },
+  "related": ["storage-format", "op-flags", "scalar-dtype"]
+}

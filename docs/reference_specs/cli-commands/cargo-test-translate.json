@@ -1,0 +1,64 @@
+{
+  "slug": "cargo-test-translate",
+  "category": "cli-commands",
+  "order": 4,
+  "group_en": "1. Rust Core Safety & Verification Gates",
+  "group_ko": "1. Rust 코어 안전성 및 검증 게이트",
+  "name": "cargo test -p synop-translate",
+  "kind": "command",
+  "module": "Cargo / Rust",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "07-synop-central-hub-transpiler",
+  "summary": {
+    "en": "Runs Central Hub Canonical IR JSON round-trip, 7-pass `DialectVerifier`, 11 HF families, `WeightTranslator` permutations, `HubOracle`, and 58-op `RewriteRegistry` tests with `-D warnings`.",
+    "ko": "중앙 허브 Canonical IR JSON 왕복, 7패스 `DialectVerifier`, 11개 HF 계열, `WeightTranslator` 순열, `HubOracle`, 58종 `RewriteRegistry` 테스트를 `-D warnings` 조건으로 실행합니다."
+  },
+  "why": {
+    "en": "Enforces zero-warning strictness across the entire `N -> SynOP -> N` transpiler hub before checking live PyTorch/HuggingFace parity via `pytest-translate-live-torch`.",
+    "ko": "`pytest-translate-live-torch`로 실제 PyTorch·HuggingFace 수치 동치성을 확인하기 전에 `N -> SynOP -> N` 트랜스파일러 허브 전체가 경고 0건으로 통과하는지 검증합니다."
+  },
+  "cli_meta": {
+    "target": "Rust",
+    "cmd": "CUDA_VISIBLE_DEVICES= RUSTFLAGS=\"-D warnings\" cargo test -p synop-translate",
+    "prerequisites_en": "Rust toolchain (`rustc` / `cargo` >= 1.75) in the workspace root. No Python or PyTorch installation required.",
+    "prerequisites_ko": "워크스페이스 루트에서 Rust 툴체인(`rustc` / `cargo` >= 1.75)이 필요하며 Python이나 PyTorch는 필요하지 않습니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Runs all `HubOracle` and IR verification tests strictly on CPU.",
+        "desc_ko": "모든 `HubOracle` 및 IR 검증 테스트를 순수 CPU에서 실행합니다."
+      },
+      {
+        "flag": "RUSTFLAGS=\"-D warnings\"",
+        "desc_en": "Promotes every `rustc` warning in the crate build to a hard compile error.",
+        "desc_ko": "크레이트 빌드의 모든 `rustc` 경고를 컴파일 오류로 격상합니다."
+      },
+      {
+        "flag": "-p synop-translate",
+        "desc_en": "Targets only the Central Hub transpiler crate.",
+        "desc_ko": "중앙 허브 트랜스파일러 크레이트만 테스트합니다."
+      }
+    ],
+    "expected_output": "test result: ok. <N> passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+    "troubleshooting": [
+      {
+        "symptom_en": "Build fails on dead code, unused import, or deprecated item warning",
+        "symptom_ko": "사용하지 않는 임포트·데드 코드 경고로 빌드 실패",
+        "fix_en": "`RUSTFLAGS=\"-D warnings\"` rejects warnings as errors. Fix the warning directly instead of dropping the flag.",
+        "fix_ko": "`RUSTFLAGS=\"-D warnings\"`가 경고를 오류로 처리하므로 플래그를 제거하지 말고 해당 경고를 직접 수정합니다."
+      },
+      {
+        "symptom_en": "Setting `RUSTFLAGS` triggers a full workspace dependency rebuild",
+        "symptom_ko": "`RUSTFLAGS` 지정 시 의존 크레이트 전체 재컴파일 발생",
+        "fix_en": "Cargo keys artifact hashes on `RUSTFLAGS`; this is expected the first time you alternate between empty and `-D warnings` flags.",
+        "fix_ko": "Cargo가 `RUSTFLAGS` 값을 기준으로 아티팩트 해시를 구분하므로 빈 값과 `-D warnings`를 번갈아 쓸 때 최초 1회 재빌드되는 것은 정상 동작입니다."
+      }
+    ]
+  },
+  "related": [
+    "pytest-translate-live-torch",
+    "cargo-test-inspect",
+    "cargo-clippy-workspace"
+  ]
+}

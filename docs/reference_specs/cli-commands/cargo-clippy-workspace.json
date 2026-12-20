@@ -1,0 +1,70 @@
+{
+  "slug": "cargo-clippy-workspace",
+  "category": "cli-commands",
+  "order": 6,
+  "group_en": "1. Rust Core Safety & Verification Gates",
+  "group_ko": "1. Rust 코어 안전성 및 검증 게이트",
+  "name": "cargo clippy --workspace --exclude synop-node -- -D warnings",
+  "kind": "command",
+  "module": "Cargo / Rust",
+  "safety": "read-only-check",
+  "pytorch_equiv": "",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Enforces workspace `clippy.toml` rules including the global ban on `core::cmp::PartialOrd::partial_cmp` to prevent silent NaN sorting corruption.",
+    "ko": "`clippy.toml` 전역 규칙(`core::cmp::PartialOrd::partial_cmp` 금지로 NaN 침묵 정렬 버그 차단)과 워크스페이스 경고 제로를 검사합니다."
+  },
+  "why": {
+    "en": "Raw `partial_cmp` returns `None` on `NaN`, silently corrupting `sort_by` and priority queues. Workspace `clippy.toml` bans it across every crate and directs authors to `FiniteF32`/`FiniteF64::cmp` or explicit finiteness validation with `total_cmp`.",
+    "ko": "원시 `partial_cmp`는 `NaN`에서 `None`을 반환해 `sort_by`나 우선순위 큐를 조용히 망가뜨립니다. 워크스페이스 `clippy.toml`은 이를 전역 금지하고 `FiniteF32`/`FiniteF64::cmp` 또는 유한성 검증 후 `total_cmp` 사용을 강제합니다."
+  },
+  "cli_meta": {
+    "target": "Rust",
+    "cmd": "CUDA_VISIBLE_DEVICES= cargo clippy --workspace --exclude synop-node -- -D warnings",
+    "prerequisites_en": "Rust toolchain with the `clippy` component (`rustup component add clippy`). Run from the workspace root.",
+    "prerequisites_ko": "`clippy` 컴포넌트가 설치된 Rust 툴체인(`rustup component add clippy`)이 필요하며 워크스페이스 루트에서 실행합니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Prevents any build scripts or proc-macros from interacting with GPUs.",
+        "desc_ko": "빌드 스크립트나 프로시저 매크로가 GPU에 접근하지 않도록 차단합니다."
+      },
+      {
+        "flag": "--workspace",
+        "desc_en": "Lints all workspace crates listed in `Cargo.toml` except excluded members.",
+        "desc_ko": "제외된 멤버를 뺀 `Cargo.toml` 워크스페이스 전체 크레이트를 린트합니다."
+      },
+      {
+        "flag": "--exclude synop-node",
+        "desc_en": "Skips the `synop-node` cdylib crate, which requires Node-API linker flags when linked outside Node.js.",
+        "desc_ko": "Node.js 외부에서 링크할 때 Node-API 링커 플래그가 필요한 `synop-node` cdylib 크레이트를 제외합니다."
+      },
+      {
+        "flag": "-- -D warnings",
+        "desc_en": "Forwards `-D warnings` to `clippy-driver` so every lint warning fails the command with a non-zero exit code.",
+        "desc_ko": "`clippy-driver`에 `-D warnings`를 전달해 모든 린트 경고를 실패(비영 종료 코드)로 처리합니다."
+      }
+    ],
+    "expected_output": "    Checking synop-dtype v0.0.1 (...)\n    ...\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in <T>s",
+    "troubleshooting": [
+      {
+        "symptom_en": "`disallowed_methods`: use of a disallowed method `core::cmp::PartialOrd::partial_cmp`",
+        "symptom_ko": "`disallowed_methods`: `core::cmp::PartialOrd::partial_cmp` 사용 차단 오류",
+        "fix_en": "Replace with `FiniteF32`/`FiniteF64::cmp`, or validate finiteness first and call `f32::total_cmp` / `f64::total_cmp` as directed by `clippy.toml`.",
+        "fix_ko": "`clippy.toml` 안내에 따라 `FiniteF32`/`FiniteF64::cmp`로 교체하거나 유한성 검증 후 `f32::total_cmp` / `f64::total_cmp`를 호출합니다."
+      },
+      {
+        "symptom_en": "`error: no such command: clippy`",
+        "symptom_ko": "`error: no such command: clippy` 오류",
+        "fix_en": "Install Clippy for the active toolchain with `rustup component add clippy`.",
+        "fix_ko": "`rustup component add clippy`로 현재 툴체인에 Clippy를 설치합니다."
+      }
+    ]
+  },
+  "related": [
+    "cargo-test-typed-tensor",
+    "cargo-test-hal",
+    "cargo-test-ffi",
+    "xtask-codegen-check"
+  ]
+}

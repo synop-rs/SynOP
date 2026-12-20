@@ -1,0 +1,69 @@
+{
+  "slug": "cargo-test-typed-tensor",
+  "category": "cli-commands",
+  "order": 1,
+  "group_en": "1. Rust Core Safety & Verification Gates",
+  "group_ko": "1. Rust 코어 안전성 및 검증 게이트",
+  "name": "cargo test -p synop-compute --lib typed_tensor",
+  "kind": "command",
+  "module": "Cargo / Rust",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Verifies compile-time typestate transitions for `TypedTensor<Unverified|MaskSafe|Finite>`, zero-byte phantom marker sizes, and the `MaskSafe -> Finite` softmax sanitization gate.",
+    "ko": "`TypedTensor<Unverified|MaskSafe|Finite>` 컴파일 타임 상태 전이, 0바이트 팬텀 마커 크기, `MaskSafe -> Finite` 소프트맥스 정화 게이트를 검증합니다."
+  },
+  "why": {
+    "en": "Prevents raw `NaN`/`Inf` attention masks or unverified activations from crossing into reduction kernels at compile time. Run this whenever modifying `crates/synop-compute/src/typed_tensor.rs`, domain scalars, or numerical validation latches.",
+    "ko": "검증되지 않은 활성값이나 `NaN`/`Inf`가 포함된 어텐션 마스크가 축약 커널로 넘어가는 문제를 컴파일 타임에 차단합니다. `crates/synop-compute/src/typed_tensor.rs`, 도메인 스칼라, 수치 검증 래치를 수정할 때마다 실행합니다."
+  },
+  "cli_meta": {
+    "target": "Rust",
+    "cmd": "CUDA_VISIBLE_DEVICES= cargo test -p synop-compute --lib typed_tensor",
+    "prerequisites_en": "Rust toolchain (`rustc` / `cargo` >= 1.75, edition 2021) run from the repository root. No GPU drivers or vendor SDKs required.",
+    "prerequisites_ko": "저장소 루트에서 Rust 툴체인(`rustc` / `cargo` >= 1.75, edition 2021)이 필요합니다. GPU 드라이버나 벤더 SDK는 필요하지 않습니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Hides CUDA devices so CPU unit tests never touch active GPU training or serving jobs.",
+        "desc_ko": "CUDA 디바이스를 숨겨 CPU 단위 테스트가 실행 중인 GPU 학습·서빙 잡에 영향을 주지 않도록 격리합니다."
+      },
+      {
+        "flag": "-p synop-compute",
+        "desc_en": "Limits compilation and test execution to the `synop-compute` workspace crate.",
+        "desc_ko": "컴파일과 테스트 범위를 `synop-compute` 워크스페이스 크레이트로 제한합니다."
+      },
+      {
+        "flag": "--lib",
+        "desc_en": "Runs only the library unit tests, skipping integration test binaries and doc tests.",
+        "desc_ko": "통합 테스트 바이너리와 문서 테스트를 제외하고 라이브러리 단위 테스트만 실행합니다."
+      },
+      {
+        "flag": "typed_tensor",
+        "desc_en": "Substring filter executed by the libtest harness to run only tests under the `typed_tensor` module.",
+        "desc_ko": "libtest 하네스에 전달되는 필터 문자열로 `typed_tensor` 모듈 하위 테스트만 실행합니다."
+      }
+    ],
+    "expected_output": "running <N> tests\ntest typed_tensor::tests::... ok\n\ntest result: ok. <N> passed; 0 failed; 0 ignored; 0 measured; <M> filtered out",
+    "troubleshooting": [
+      {
+        "symptom_en": "`error: package ID specification 'synop-compute' did not match any packages`",
+        "symptom_ko": "`error: package ID specification 'synop-compute' did not match any packages` 오류",
+        "fix_en": "Run the command from the SynOP workspace root where `Cargo.toml` lists `crates/synop-compute`.",
+        "fix_ko": "`Cargo.toml`이 `crates/synop-compute`를 포함하는 SynOP 워크스페이스 루트 디렉터리에서 실행합니다."
+      },
+      {
+        "symptom_en": "`0 passed; 0 failed; ... filtered out`",
+        "symptom_ko": "`0 passed; 0 failed; ... filtered out` 출력",
+        "fix_en": "Confirm the module name filter matches `typed_tensor` or drop the filter to run all `synop-compute` library tests.",
+        "fix_ko": "모듈 필터명이 `typed_tensor`인지 확인하거나 필터를 빼고 `synop-compute` 전체 라이브러리 테스트를 실행합니다."
+      }
+    ]
+  },
+  "related": [
+    "cargo-test-hal",
+    "cargo-test-ffi",
+    "cargo-clippy-workspace"
+  ]
+}

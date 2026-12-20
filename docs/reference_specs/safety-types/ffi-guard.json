@@ -1,0 +1,66 @@
+{
+  "slug": "ffi-guard",
+  "category": "safety-types",
+  "order": 16,
+  "group_en": "3. C99 ABI PanicFirewall & ErrorSlot (synop-ffi)",
+  "group_ko": "3. C99 ABI PanicFirewall 및 ErrorSlot (synop-ffi)",
+  "name": "ffi_guard",
+  "kind": "fn",
+  "module": "synop_ffi::firewall",
+  "safety": "extern \"C\" PanicFirewall · catch_unwind",
+  "pytorch_equiv": "c10/util/Exception.h try/catch boundary",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Internal `pub(crate)` PanicFirewall wrapper used by `extern \"C\"` exports to trap any Rust panic or `Err` into the thread-local `ErrorSlot` and return a fixed-width `SynopStatus`.",
+    "ko": "모든 `extern \"C\"` 진입점에서 Rust 패닉과 `Err`를 포착해 스레드 로컬 `ErrorSlot`에 기록하고 고정 폭 `SynopStatus`를 반환하는 내부 `pub(crate)` PanicFirewall 래퍼입니다."
+  },
+  "why": {
+    "en": "Unwinding a Rust panic across `extern \"C\"` into C/C++/C#/Java/Node is immediate undefined behavior and typically aborts the host process (e.g., Unity/Unreal Editor). `ffi_guard` guarantees every exported C function returns cleanly with diagnostic text.",
+    "ko": "Rust 패닉이 `extern \"C\"` 경계를 넘어 C/C++/C#/Java/Node로 풀리면 즉시 미정의 동작(UB)이 발생해 호스트 프로세스(예: Unity/Unreal 에디터)가 종료됩니다. `ffi_guard`는 모든 C 내보내기 함수가 진단 메시지와 함께 안전하게 반환되도록 보장합니다."
+  },
+  "signature": "pub(crate) fn ffi_guard<F>(f: F) -> SynopStatus where F: FnOnce() -> FfiResult<()>",
+  "params": [
+    {
+      "name": "f",
+      "type": "F: FnOnce() -> FfiResult<()>",
+      "default": "required",
+      "desc_en": "FFI body returning `Result<(), (SynopStatus, String)>`, executed inside `std::panic::catch_unwind(AssertUnwindSafe(f))`.",
+      "desc_ko": "`std::panic::catch_unwind(AssertUnwindSafe(f))` 내부에서 실행될 `FfiResult<()>` 반환 클로저입니다."
+    }
+  ],
+  "returns": {
+    "type": "SynopStatus",
+    "desc_en": "`SYNOP_OK` (0) on `Ok(())`, the returned status code on `Err((code, msg))`, or `SYNOP_ERR_PANIC` (255) if a Rust panic is caught.",
+    "desc_ko": "성공 시 `SYNOP_OK`(0), 실패 시 해당 상태 코드, 패닉 포착 시 `SYNOP_ERR_PANIC`(255)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "SYNOP_ERR_PANIC (255)",
+      "when_en": "A panic occurred inside `f`; payload `&str` or `String` is formatted as `\"Rust panic caught at FFI boundary: ...\"` into `ErrorSlot`.",
+      "when_ko": "`f` 내부에서 패닉이 발생했을 때 메시지를 `\"Rust panic caught at FFI boundary: ...\"` 형식으로 `ErrorSlot`에 기록하고 `255`를 반환합니다."
+    },
+    {
+      "code": "SYNOP_ERR_* (1..6)",
+      "when_en": "`f` returned `Err((code, msg))`, stored in thread-local `ErrorSlot` and `LAST_ERROR_BUF`.",
+      "when_ko": "`f`가 `Err((code, msg))`를 반환하면 TLS `ErrorSlot`과 `LAST_ERROR_BUF`에 저장 후 코드를 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Calls `clear_last_error()` before entering `catch_unwind` so stale errors from a previous call never leak into the current call's result. On `Err(payload)`, downcasts `&str` or `String` payloads without allocating beyond formatting into the 1032-byte `Copy` `ErrorSlot`.",
+    "ko": "이전 호출의 오래된 오류가 남지 않도록 `catch_unwind` 진입 전에 `clear_last_error()`를 호출합니다. 패닉 페이로드(`&str`/`String`)를 안전하게 다운캐스트하여 1032바이트 `Copy` `ErrorSlot`에 저장합니다."
+  },
+  "calls": {
+    "rs": "ffi_guard(|| { let _ = require_non_null(ptr, \"ptr\")?; Ok(()) })"
+  },
+  "examples": {
+    "rs": "// Pattern inside crates/synop-ffi/src/lib.rs\n#[no_mangle]\npub extern \"C\" fn synop_validate_finite_f32(v: f32, out_val: *mut f32) -> SynopStatus {\n    ffi_guard(|| {\n        let p = synop_dtype::FiniteF32::try_new(v)\n            .map_err(|nf| (SYNOP_ERR_NON_FINITE, format!(\"non-finite f32: {nf}\")))?;\n        if let Some(out) = core::ptr::NonNull::new(out_val) {\n            unsafe { *out.as_ptr() = p.get(); }\n        }\n        Ok(())\n    })\n}"
+  },
+  "compare": null,
+  "related": [
+    "error-slot",
+    "synop-status",
+    "synop-last-error-code",
+    "synop-last-error-utf8",
+    "synop-clear-last-error"
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "slug": "cargo-test-hal",
+  "category": "cli-commands",
+  "order": 2,
+  "group_en": "1. Rust Core Safety & Verification Gates",
+  "group_ko": "1. Rust 코어 안전성 및 검증 게이트",
+  "name": "cargo test -p synop-hal",
+  "kind": "command",
+  "module": "Cargo / Rust",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Verifies Layer-0 OS PAL dynamic loading, CPU ISA probing, MXCSR `DenormalGuard`, `DeviceAddr`/`DeviceBacking` NULL rejection, and the `blis_gemm_f32` microkernel.",
+    "ko": "레이어 0 OS PAL 동적 로딩, CPU ISA 프로브, MXCSR `DenormalGuard`, `DeviceAddr`/`DeviceBacking` NULL 차단, `blis_gemm_f32` 마이크로커널을 검증합니다."
+  },
+  "why": {
+    "en": "Validates the hardware abstraction boundary that keeps SynOP compilable with zero vendor GPU SDKs and crash-free when no accelerator driver is present. Run after changing backend discovery, device memory wrappers, or CPU SIMD kernels.",
+    "ko": "벤더 GPU SDK 없이 빌드되고 가속기 드라이버가 없는 환경에서도 크래시 없이 동작하도록 보장하는 하드웨어 추상화 경계를 검증합니다. 백엔드 탐색, 디바이스 메모리 래퍼, CPU SIMD 커널을 수정한 뒤 실행합니다."
+  },
+  "cli_meta": {
+    "target": "Rust",
+    "cmd": "CUDA_VISIBLE_DEVICES= cargo test -p synop-hal",
+    "prerequisites_en": "Rust toolchain (`rustc` / `cargo` >= 1.75) from the workspace root. Runs on CPU without CUDA, ROCm, Metal, or Vulkan SDKs installed.",
+    "prerequisites_ko": "워크스페이스 루트에서 Rust 툴체인(`rustc` / `cargo` >= 1.75)이 필요합니다. CUDA, ROCm, Metal, Vulkan SDK 없이 CPU에서 실행됩니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Masks CUDA GPUs so backend probing exercises safe CPU fallback without allocating device memory.",
+        "desc_ko": "CUDA GPU를 가려 디바이스 메모리 할당 없이 안전한 CPU 폴백 경로를 검증합니다."
+      },
+      {
+        "flag": "-p synop-hal",
+        "desc_en": "Targets the Layer-0 hardware abstraction crate and its unit and integration tests.",
+        "desc_ko": "레이어 0 하드웨어 추상화 크레이트의 단위 및 통합 테스트를 실행합니다."
+      }
+    ],
+    "expected_output": "test result: ok. <N> passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+    "troubleshooting": [
+      {
+        "symptom_en": "Subnormal/denormal guard test fails inside an emulated container or non-x86 host",
+        "symptom_ko": "에뮬레이션 컨테이너 또는 비-x86 호스트에서 `DenormalGuard` 테스트 실패",
+        "fix_en": "MXCSR FTZ/DAZ bits are x86_64-specific; verify host architecture with `uname -m` and run native tests on the target ISA.",
+        "fix_ko": "MXCSR FTZ/DAZ 비트는 x86_64 전용이므로 `uname -m`으로 호스트 아키텍처를 확인하고 대상 ISA에서 네이티브로 실행합니다."
+      },
+      {
+        "symptom_en": "Unexpected GPU device detected during test run",
+        "symptom_ko": "테스트 실행 중 의도치 않게 GPU 디바이스가 감지됨",
+        "fix_en": "Ensure `CUDA_VISIBLE_DEVICES=` is prefixed to the command itself rather than dropped by a subshell.",
+        "fix_ko": "서브셸에서 사라지지 않도록 명령어 맨 앞에 `CUDA_VISIBLE_DEVICES=`를 직접 지정했는지 확인합니다."
+      }
+    ]
+  },
+  "related": [
+    "cargo-test-typed-tensor",
+    "cargo-test-ffi",
+    "cargo-clippy-workspace"
+  ]
+}

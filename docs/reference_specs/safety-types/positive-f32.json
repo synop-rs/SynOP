@@ -1,0 +1,71 @@
+{
+  "slug": "positive-f32",
+  "category": "safety-types",
+  "order": 3,
+  "group_en": "1. Domain Scalar Newtypes (synop-dtype)",
+  "group_ko": "1. 도메인 스칼라 뉴타입 (synop-dtype)",
+  "name": "PositiveF32",
+  "kind": "struct",
+  "module": "synop_dtype::finite",
+  "safety": "#![forbid(unsafe_code)] · 4B #[repr(transparent)]",
+  "pytorch_equiv": "None (manual assert eps > 0)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "4-byte `#[repr(transparent)]` strictly positive finite `f32` (`v > 0.0 && v.is_finite()`), making division-by-zero in `eps`, `temperature`, `std_dev`, and clip `max_norm` impossible by type.",
+    "ko": "`v > 0.0 && v.is_finite()`를 타입 수준에서 보장하는 4바이트 `#[repr(transparent)]` 양수 `f32`입니다. `eps`, `temperature`, `std_dev`, `max_norm`의 0 나누기를 구조적으로 불가능하게 만듭니다."
+  },
+  "why": {
+    "en": "A zero or negative `eps` in RMSNorm/LayerNorm/Adam, `temperature` in sampling, or `max_norm` in `VerifiedGrads::clip_and_verify` causes immediate `Inf`/`NaN` blowups. Encoding `> 0.0` in the type forces validation once at config or FFI ingress.",
+    "ko": "RMSNorm/LayerNorm/Adam의 `eps`, 샘플링 `temperature`, `VerifiedGrads::clip_and_verify`의 `max_norm`이 0 이하이면 즉시 `Inf`/`NaN` 폭주가 발생합니다. 타입에 `> 0.0` 불변식을 부여해 설정·FFI 경계에서 한 번만 검증합니다."
+  },
+  "signature": "#[repr(transparent)] pub struct PositiveF32(FiniteF32); // EPS_1E5, EPS_1E8, ONE, try_new, as_finite, get",
+  "params": [
+    {
+      "name": "v",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "Input `f32` value. Must be finite and strictly greater than `0.0` (`-0.0` and `0.0` are rejected).",
+      "desc_ko": "검증할 `f32` 값입니다. 유한하며 `0.0`보다 엄격하게 커야 합니다(`0.0`, `-0.0` 거부)."
+    }
+  ],
+  "returns": {
+    "type": "Result<PositiveF32, DomainScalarError>",
+    "desc_en": "Validated 4-byte `PositiveF32`, or `DomainScalarError` distinguishing non-finite vs `<= 0.0`.",
+    "desc_ko": "검증된 4바이트 `PositiveF32` 또는 비유한/도메인 위반을 구분한 `DomainScalarError`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "DomainScalarError::NonFinite",
+      "when_en": "`v` is `NaN`, `+Inf`, or `-Inf` (converted from `NonFiniteError`).",
+      "when_ko": "`v`가 `NaN`, `+Inf`, `-Inf`일 때 반환합니다."
+    },
+    {
+      "code": "DomainScalarError::OutOfDomain",
+      "when_en": "`v` is finite but `v <= 0.0` (message: `\"expected finite value > 0.0\"`).",
+      "when_ko": "`v`가 유한하지만 `v <= 0.0`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Newtype over `FiniteF32` (`size_of::<PositiveF32>() == 4`, verified by unit test). Provides preset constants `EPS_1E5` (`1e-5`), `EPS_1E8` (`1e-8`), and `ONE` (`1.0`). Zero-cost widening `as_finite(self) -> FiniteF32`. Derives `Eq`, `Ord`, and `Hash` soundly from `FiniteF32`. Used directly by `VerifiedGrads::clip_and_verify` and `GradScaler::try_unscale_and_verify`.",
+    "ko": "`FiniteF32`를 감싼 4바이트 뉴타입이며 단위 테스트로 크기를 검증합니다. 상수 `EPS_1E5`(`1e-5`), `EPS_1E8`(`1e-8`), `ONE`(`1.0`)과 0비용 확장 메서드 `as_finite(self) -> FiniteF32`를 제공합니다. `VerifiedGrads::clip_and_verify`와 `GradScaler::try_unscale_and_verify`에서 직접 사용됩니다."
+  },
+  "calls": {
+    "rs": "PositiveF32::try_new(1e-5)?",
+    "cpp": "synop::PositiveF32::try_new(1e-5f)",
+    "c99": "synop_validate_positive_f32(1e-5f, &out)",
+    "cs": "PositiveF32.TryNew(1e-5f)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{DomainScalarError, PositiveF32};\n\nlet eps = PositiveF32::EPS_1E5;\nassert!(eps.get() > 0.0);\nassert!(PositiveF32::try_new(0.0).is_err());\nassert!(matches!(PositiveF32::try_new(f32::INFINITY), Err(DomainScalarError::NonFinite(_))));",
+    "cpp": "#include \"synop/safety.hpp\"\n\nauto max_norm = synop::PositiveF32::try_new(1.0f);\nif (max_norm) {\n    float v = max_norm.value().get();\n    (void)v;\n}",
+    "cs": "using SynOP.Safety;\n\nPositiveF32 maxNorm = PositiveF32.TryNew(2.5f).Unwrap();\nbool rejectedZero = PositiveF32.TryNew(0.0f).IsErr; // true"
+  },
+  "compare": null,
+  "related": [
+    "finite-f32",
+    "positive-f64",
+    "non-negative-f32",
+    "domain-scalar-error",
+    "verified-grads"
+  ]
+}

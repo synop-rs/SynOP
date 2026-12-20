@@ -1,0 +1,63 @@
+{
+  "slug": "non-finite-error",
+  "category": "safety-types",
+  "order": 13,
+  "group_en": "2. Zero-Byte Typestates & Numeric Latch (synop-compute)",
+  "group_ko": "2. 0바이트 타입스테이트 및 수치 래치 (synop-compute)",
+  "name": "NonFiniteError",
+  "kind": "enum",
+  "module": "synop_dtype::finite",
+  "safety": "#![forbid(unsafe_code)] · #![no_std] · Copy + Eq + Hash",
+  "pytorch_equiv": "FloatingPointError / RuntimeError (detect_anomaly)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Leaf `#![no_std]` classification enum distinguishing IEEE-754 `Nan`, `PosInfinity`, and `NegInfinity`, shared by `synop-dtype`, `synop-compute`, `synop-autograd`, and `synop-ffi`.",
+    "ko": "IEEE-754 비유한 값을 `Nan`, `PosInfinity`, `NegInfinity`로 정확히 분류하는 `#![no_std]` 열거형으로, `synop-dtype`, `synop-compute`, `synop-autograd`, `synop-ffi` 전역에서 공유됩니다."
+  },
+  "why": {
+    "en": "Debugging `NaN` vs `+Inf` overflow vs `-Inf` mask leak requires different fixes (QK-Norm/division check vs FP16 scaling vs `MaskSafe` typing). `NonFiniteError` preserves the exact fault kind from leaf scalar validation up to the C99 ABI.",
+    "ko": "`NaN`, `+Inf` 오버플로, `-Inf` 마스크 누출은 서로 다른 원인과 해결책을 갖습니다. `NonFiniteError`는 리프 스칼라 검증부터 C99 ABI까지 정확한 오류 종류를 손실 없이 전달합니다."
+  },
+  "signature": "pub enum NonFiniteError { Nan, PosInfinity, NegInfinity } // as_str, classify_f32, classify_f64",
+  "params": [],
+  "returns": {
+    "type": "Option<NonFiniteError>",
+    "desc_en": "`classify_f32(v)` / `classify_f64(v)` return `None` if finite, or `Some(NonFiniteError)` with the exact fault kind.",
+    "desc_ko": "`classify_f32(v)`/`classify_f64(v)`는 유한하면 `None`, 아니면 정확한 오류 종류를 담은 `Some(NonFiniteError)`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "Nan",
+      "when_en": "Quiet or signaling IEEE-754 `NaN` (`as_str() == \"NaN\"`). Highest priority in `NumericStatusSnapshot::primary_error`.",
+      "when_ko": "quiet/signaling IEEE-754 `NaN`(`\"NaN\"`)이며 `NumericStatusSnapshot::primary_error`에서 최우선입니다."
+    },
+    {
+      "code": "PosInfinity",
+      "when_en": "Positive infinity (`as_str() == \"+Inf\"`).",
+      "when_ko": "양의 무한대(`\"+Inf\"`)입니다."
+    },
+    {
+      "code": "NegInfinity",
+      "when_en": "Negative infinity (`as_str() == \"-Inf\"`).",
+      "when_ko": "음의 무한대(`\"-Inf\"`)입니다."
+    }
+  ],
+  "internals": {
+    "en": "Unit-variant `#![no_std]` enum implementing `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash`, and `Display`. Carried inside `ComputeError::NonFinite { op, index, kind }` and `DomainScalarError::NonFinite(kind)`, and encoded as the top 3 flag bits of `DeviceNumericStatus`.",
+    "ko": "`Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash`, `Display`를 구현하는 유닛 배리언트 열거형입니다. `ComputeError::NonFinite`와 `DomainScalarError::NonFinite`에 포함되며 `DeviceNumericStatus`의 상위 3비트 플래그로 인코딩됩니다."
+  },
+  "calls": {
+    "rs": "NonFiniteError::classify_f32(val)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::NonFiniteError;\n\nassert_eq!(NonFiniteError::classify_f32(1.0), None);\nassert_eq!(NonFiniteError::classify_f32(f32::NAN), Some(NonFiniteError::Nan));\nassert_eq!(NonFiniteError::classify_f32(f32::INFINITY), Some(NonFiniteError::PosInfinity));\nassert_eq!(NonFiniteError::classify_f32(f32::NEG_INFINITY), Some(NonFiniteError::NegInfinity));"
+  },
+  "compare": null,
+  "related": [
+    "finite-f32",
+    "finite-f64",
+    "domain-scalar-error",
+    "device-numeric-status",
+    "typed-tensor"
+  ]
+}

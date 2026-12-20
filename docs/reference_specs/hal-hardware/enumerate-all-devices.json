@@ -1,0 +1,67 @@
+{
+  "slug": "enumerate-all-devices",
+  "category": "hal-hardware",
+  "order": 24,
+  "group_en": "4. Accelerators & OOT/NPU Backends",
+  "group_ko": "4. 가속기 및 OOT/NPU 백엔드",
+  "name": "enumerate_all_devices",
+  "kind": "fn",
+  "module": "synop_hal::accel",
+  "safety": "non-panicking",
+  "pytorch_equiv": "torch.cuda / xpu / mps device discovery",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Probes CPU, CUDA, ROCm/HIP, Apple Metal, Vulkan 1.3 Compute, Google TPU (PJRT), and registered OOT/NPU plugins into one Vec<Arc<dyn HardwareDevice>>.",
+    "ko": "CPU, CUDA, ROCm/HIP, Apple Metal, Vulkan 1.3 Compute, Google TPU(PJRT) 및 등록된 OOT/NPU 플러그인을 단일 Vec<Arc<dyn HardwareDevice>>로 열거합니다."
+  },
+  "why": {
+    "en": "Never panics when vendor drivers are missing. Guarantees index 0 is always CpuDevice::new(0) so CPU-only laptops and CI nodes work out of the box.",
+    "ko": "벤더 드라이버가 없어도 패닉하지 않습니다. 0번 인덱스에 항상 CpuDevice::new(0)를 포함하여 CPU 전용 환경과 CI에서도 즉시 동작합니다."
+  },
+  "signature": "pub fn enumerate_all_devices() -> HalResult<Vec<Arc<dyn HardwareDevice>>>;",
+  "params": [],
+  "returns": {
+    "type": "HalResult<Vec<Arc<dyn HardwareDevice>>>",
+    "desc_en": "Ordered device list: CPU, CUDA, ROCm, Metal, Vulkan, TPU (PJRT), then HalDeviceRegistry plugins.",
+    "ko": "CPU → CUDA → ROCm → Metal → Vulkan → TPU(PJRT) → HalDeviceRegistry 플러그인 순서의 디바이스 목록입니다."
+  },
+  "errors": [
+    {
+      "code": "HalError",
+      "when_en": "Only returned if an installed driver fails unexpectedly during enumeration (missing drivers cleanly yield 0 devices).",
+      "when_ko": "설치된 드라이버가 열거 중 예외적 오류를 반환할 때만 발생합니다(미설치 드라이버는 빈 목록을 반환합니다)."
+    }
+  ],
+  "internals": {
+    "en": "Calls CpuDevice::new(0), CudaDevice::enumerate_all(), RocmDevice::enumerate_all(), MetalDevice::enumerate_all(), VulkanDevice::enumerate_all(), TpuDevice::enumerate_all(), and appends HalDeviceRegistry::registered_devices().",
+    "ko": "CpuDevice::new(0)에 이어 각 백엔드의 enumerate_all()과 HalDeviceRegistry::registered_devices()를 차례로 수집합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let devices = enumerate_all_devices()?;\nfor d in &devices { println!(\"{}: {}\", d.handle().kind.raw(), d.capabilities().device_name); }",
+    "py": "for d in synop.hal.enumerate_devices():\n    print(d.kind, d.device_id, d.name)",
+    "ts": "for (const d of enumerateDevices()) {\n  console.log(d.kind, d.deviceId, d.name);\n}",
+    "cpp": "auto devs = synop::hal::enumerate_devices();",
+    "c99": "SynopDeviceInfo buf[16]; size_t count = 0;\nsynop_hal_enumerate_devices(buf, 16, &count);",
+    "cs": "var devs = SynopHal.EnumerateDevices();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::enumerate_all_devices;\n\nlet devs = enumerate_all_devices()?;\nassert!(!devs.is_empty());\nassert_eq!(devs[0].handle().kind, synop_hal::DeviceKind::CPU);",
+    "py": "import synop\ndevs = synop.hal.enumerate_devices()\nassert len(devs) >= 1 and devs[0].kind == \"cpu\"\nfor d in devs:\n    print(d.kind, d.name, d.total_memory_bytes)"
+  },
+  "compare": {
+    "bad_title_en": "Assume GPU 0 exists at startup",
+    "bad_title_ko": "기동 시 GPU 0 존재를 무조건 가정",
+    "bad_code": "let gpu = CudaDevice::new(0).unwrap(); // panics on CPU-only or AMD host",
+    "good_title_en": "Unified non-panicking enumerate_all_devices()",
+    "good_title_ko": "비-패닉 통합 enumerate_all_devices()",
+    "good_code": "let devs = enumerate_all_devices()?;\nlet dev = devs.iter().find(|d| d.handle().kind == DeviceKind::CUDA).unwrap_or(&devs[0]);"
+  },
+  "related": [
+    "hardware-device",
+    "hal-device-registry",
+    "driver-probe-spec",
+    "accel-backends"
+  ]
+}

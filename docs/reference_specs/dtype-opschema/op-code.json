@@ -1,0 +1,65 @@
+{
+  "slug": "op-code",
+  "category": "dtype-opschema",
+  "order": 17,
+  "group_en": "4. SSOT Core OpSchema (63 Ops)",
+  "group_ko": "4. SSOT 코어 연산자 스키마 (63종)",
+  "name": "OpCode & OpDomainTag",
+  "kind": "struct",
+  "module": "synop_opschema::descriptor",
+  "safety": "no_std + forbid(unsafe_code) + 4B/2B",
+  "pytorch_equiv": "(frozen ATen schema op IDs)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "ABI-frozen 4-byte operator identifier partitioned into 14 core 256-op hex bands (0x0001..=0x0DFF) plus an open OOT extension range (>= 0x8000).",
+    "ko": "14개 코어 256-연산자 16진수 대역(0x0001..=0x0DFF)과 개방형 OOT 확장 범위(>= 0x8000)로 구획된 ABI 고정 4바이트 연산자 식별자입니다."
+  },
+  "why": {
+    "en": "Stringly-typed operator names slow down graph matching and break binary compatibility on renames. OpCode assigns every operator a permanent integer inside a domain hex band so domain() is a single bit shift and dispatch is an O(1) array lookup.",
+    "ko": "문자열 기반 연산자 이름은 그래프 매칭을 느리게 하고 이름 변경 시 바이너리 호환성을 깨뜨립니다. OpCode는 모든 연산자에 도메인 대역 내 영구 정수를 부여해 domain()을 단일 비트 시프트로, 디스패치를 O(1) 배열 조회로 만듭니다."
+  },
+  "signature": "pub struct OpCode(pub u32); /* INVALID=0, CORE=0x0001..=0x7FFF, OOT>=0x8000 */ pub struct OpDomainTag(pub u16);",
+  "params": [
+    {
+      "name": "raw",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Bands: 1 ELTWISE(0x0001..), 2 REDUCE(0x0100..), 3 LINALG(0x0200..), 4 QUANT(0x0300..), 5 CONTROL_COMM(0x0400..), 6 VIEW(0x0500..), 7 SPARSE_GRAPH(0x0600..), 8 SPATIAL_INDEX(0x0700..), 9 DEFORMABLE(0x0800..), 10 EVENT_DRIVEN(0x0900..), 11 SPECTRAL(0x0A00..), 12 TEMPORAL_SCAN(0x0B00..), 13 SCAN_SORT(0x0C00..), 14 RAGGED_EMBED(0x0D00..).",
+      "desc_ko": "대역: 1 ELTWISE(0x0001..), 2 REDUCE(0x0100..), 3 LINALG(0x0200..), 4 QUANT(0x0300..), 5 CONTROL_COMM(0x0400..), 6 VIEW(0x0500..), 7 SPARSE_GRAPH(0x0600..), 8 SPATIAL_INDEX(0x0700..), 9 DEFORMABLE(0x0800..), 10 EVENT_DRIVEN(0x0900..), 11 SPECTRAL(0x0A00..), 12 TEMPORAL_SCAN(0x0B00..), 13 SCAN_SORT(0x0C00..), 14 RAGGED_EMBED(0x0D00..)."
+    }
+  ],
+  "returns": {
+    "type": "Option<OpDomainTag> / Result<OpCode, OpSchemaError>",
+    "desc_en": "core_domain() returns ((code >> 8) + 1) for bands 1..=14; domain() also maps >= 0x8000 to OpDomainTag::OOT_GENERIC.",
+    "desc_ko": "core_domain()은 1..=14 대역에 대해 ((code >> 8) + 1)을 반환하며, domain()은 >= 0x8000을 OpDomainTag::OOT_GENERIC으로 매핑합니다."
+  },
+  "errors": [
+    {
+      "code": "OpSchemaError::InvalidOpCode / InvalidDomainTag",
+      "when_en": "OpCode(0), from_core_raw() > 0x7FFF, or OOT vendor_domain == 0 / >= 0x8000.",
+      "when_ko": "OpCode(0), from_core_raw() > 0x7FFF 또는 OOT vendor_domain이 0이거나 >= 0x8000일 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "build_core_op_slots() enforces at compile time that every core OpCode is unique, lies inside CORE_MIN..=CORE_MAX, and agrees with its declared OpDomainTag hex band. Python mirrors all 63 codes in synop._opschema_generated.OpCode (IntEnum).",
+    "ko": "build_core_op_slots()는 컴파일 타임에 모든 코어 OpCode의 유일성, CORE_MIN..=CORE_MAX 범위, 선언된 OpDomainTag 16진수 대역과의 일치를 강제합니다. Python은 synop._opschema_generated.OpCode(IntEnum)로 63종을 미러링합니다."
+  },
+  "calls": {
+    "rs": "OpCode(0x0203).domain()",
+    "py": "synop.opschema.OpCode.SDPA",
+    "c99": "synop_opschema_get_op(opcode, &out_desc)"
+  },
+  "examples": {
+    "rs": "use synop_opschema::{OpCode, OpDomainTag};\n\nlet sdpa = OpCode(0x0203);\nassert!(sdpa.is_core());\nassert_eq!(sdpa.domain(), Some(OpDomainTag::LINALG));\nassert_eq!(OpDomainTag::LINALG.canonical_name(), \"linalg\");",
+    "py": "import synop.opschema as ops\n\nassert ops.OpCode.SDPA == 0x0203\nprint(ops.get_op(ops.OpCode.SDPA))"
+  },
+  "compare": {
+    "bad_title_en": "Hash-table lookup on string op names per node",
+    "bad_title_ko": "노드별 문자열 연산자 이름 해시 조회",
+    "good_title_en": "Band-encoded 4B OpCode with O(1) LUT",
+    "good_title_ko": "대역 인코딩 4B OpCode + O(1) LUT 조회",
+    "bad_code": "if node.op_name == \"core::sdpa\" { ... } // Slow & fragile",
+    "good_code": "let desc = table.get_by_opcode(OpCode(0x0203))?; // Direct LUT index"
+  },
+  "related": ["op-descriptor", "op-flags", "core-op-count", "schema-abi-version"]
+}

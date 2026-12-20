@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""Per-symbol PyTorch-style Reference Spec loader, validator, and 7-part HTML renderer.
+
+Loads canonical JSON specifications from `docs/reference_specs/<category>/<slug>.json`
+and renders dedicated pages at `/reference/<category>/<slug>.html` (and `/<lang>/...`).
+Also loads standalone concept guides from `docs/concepts/*.md` (+ `docs/i18n/<lang>/concepts/*.md`).
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from pathlib import Path
+from typing import Any, Callable
+
+
+CONCEPTS_META: list[dict[str, Any]] = [
+    {
+        "slug": "os-pal-and-dynamic-dlopen",
+        "titles": {
+            "en": "What Is OS PAL & Runtime dlopen?",
+            "ko": "OS PAL과 런타임 dlopen이란 무엇인가?",
+            "fr": "Qu'est-ce que l'OS PAL et dlopen à l'exécution ?",
+            "de": "Was ist OS PAL & Runtime-dlopen?",
+            "es": "¿Qué es OS PAL y dlopen en tiempo de ejecución?",
+            "zh": "什么是 OS PAL 与运行时 dlopen？",
+        },
+        "descs": {
+            "en": "Why SynOP compiles with zero vendor SDKs, discovers GPU drivers dynamically, guards fork(), and jails file paths.",
+            "ko": "벤더 SDK 없이 단일 바이너리로 빌드하고 실행 시 GPU 드라이버를 탐색하며 fork()·경로 탈출을 막는 레이어 0 방화벽",
+        },
+        "category": "hal-hardware",
+    },
+    {
+        "slug": "compile-time-typestates-and-numeric-safety",
+        "titles": {
+            "en": "What Are Typestates & Physical NULL/NaN/Inf Elimination?",
+            "ko": "타입스테이트와 NULL·NaN·Inf 물리적 배제란 무엇인가?",
+            "fr": "Qu'est-ce que les typestates et l'élimination de NULL/NaN/Inf ?",
+            "de": "Was sind Typestates & physische NULL/NaN/Inf-Eliminierung?",
+            "es": "¿Qué son los typestates y la eliminación física de NULL/NaN/Inf?",
+            "zh": "什么是类型状态与 NULL/NaN/Inf 物理消除？",
+        },
+        "descs": {
+            "en": "How zero-byte PhantomData markers, domain scalars, 4B DeviceNumericStatus, and affine VerifiedGrads prevent silent bugs.",
+            "ko": "0바이트 팬텀 마커, 도메인 스칼라, 4B 래치, 아핀 VerifiedGrads가 조용한 수치 붕괴를 컴파일 타임에 막는 원리",
+        },
+        "category": "safety-types",
+    },
+    {
+        "slug": "quantization-and-philox-determinism",
+        "titles": {
+            "en": "What Are Quantization Codecs & Keyed Philox PRNG?",
+            "ko": "양자화 코덱(FP8/GGUF/NF4)과 키 기반 Philox 난수란 무엇인가?",
+            "fr": "Qu'est-ce que la quantification et Philox PRNG déterministe ?",
+            "de": "Was sind Quantisierungs-Codecs & Philox PRNG?",
+            "es": "¿Qué son los códecs de cuantización y Philox PRNG?",
+            "zh": "什么是量化编解码器与基于密钥的 Philox 随机数？",
+        },
+        "descs": {
+            "en": "How 33 ScalarDTypes, 9 FP8 formats, 26 block-quant schemes, and counter-based Philox 4x32-10 ensure bit-exact runs.",
+            "ko": "33종 ScalarDType, 9종 FP8, 26종 블록 양자화와 카운터 기반 Philox 4x32-10의 비트 단위 재현성 설계",
+        },
+        "category": "dtype-opschema",
+    },
+]
+
+SPEC_LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "why": "Why It Exists & When to Use",
+        "sig_calls": "Signature & Cross-Language Call Syntax",
+        "params": "Parameters",
+        "returns": "Return Value",
+        "errors": "Possible Errors & Guarantees",
+        "internals": "Internal Behavior & Contracts",
+        "formula": "Mathematical Formula",
+        "diagram": "Architecture / Execution Flow",
+        "examples": "Minimal Runnable Examples",
+        "compare": "Anti-Pattern vs SynOP Guarantee",
+        "related": "Related APIs & Guides",
+        "cmd_usage": "Exact Shell Command",
+        "prereq": "Prerequisites",
+        "flags": "Flags & Environment Variables",
+        "expected": "Expected Output",
+        "trouble": "Common Failures & Fixes",
+        "back_cat": "Back to Category Index",
+        "read_guide": "Architecture Guide",
+        "dedicated_pages": "Dedicated Item Pages (1 Item = 1 Page)",
+        "detail_btn": "Open full page",
+        "concepts_title": "Concepts & Deep Primers",
+        "concepts_sidebar": "Concepts (What Is X?)",
+        "concepts_desc": "Focused architectural explainers answering 'what is it and why does SynOP build it this way?'",
+        "locale_note": "Full prose for this deep reference page is currently authored in English & Korean; translated UI labels are shown around it.",
+    },
+    "ko": {
+        "why": "왜 필요한가 & 언제 쓰는가",
+        "sig_calls": "시그니처 및 언어별 정확한 호출법",
+        "params": "파라미터 상세",
+        "returns": "반환값",
+        "errors": "발생 가능한 오류 및 보장",
+        "internals": "내부 동작 및 불변식 계약",
+        "formula": "핵심 수식",
+        "diagram": "아키텍처 / 실행 흐름도",
+        "examples": "최소 실행 예제",
+        "compare": "잘못된 사용 vs SynOP 보장 패턴",
+        "related": "관련 API 및 가이드",
+        "cmd_usage": "정확한 실행 명령어",
+        "prereq": "사전 요구 사항",
+        "flags": "옵션 및 환경 변수 상세",
+        "expected": "예상 출력",
+        "trouble": "자주 발생하는 오류 및 해결",
+        "back_cat": "카테고리 목록으로",
+        "read_guide": "상위 개념 가이드",
+        "dedicated_pages": "개별 전용 문서 페이지 (1 항목 = 1 페이지)",
+        "detail_btn": "상세 페이지 열기",
+        "concepts_title": "핵심 개념 입문서",
+        "concepts_sidebar": "개념 입문 (OO이란?)",
+        "concepts_desc": "'그것이 무엇이고 왜 SynOP이 이렇게 설계했는가?'를 주제별로 명확히 설명하는 개념 문서입니다.",
+        "locale_note": "",
+    },
+}
+
+
+def _sl(lang: str) -> dict[str, str]:
+    if lang in SPEC_LABELS:
+        return SPEC_LABELS[lang]
+    return SPEC_LABELS["en"]
+
+
+def _loc_text(val: Any, lang: str) -> str:
+    if isinstance(val, dict):
+        if lang == "ko" and val.get("ko"):
+            return str(val["ko"])
+        return str(val.get("en") or val.get("ko") or "")
+    return str(val or "")
+
+
+def _loc_field(row: dict[str, Any], base: str, lang: str) -> str:
+    if lang == "ko" and row.get(f"{base}_ko"):
+        return str(row[f"{base}_ko"])
+    return str(row.get(f"{base}_en") or row.get(f"{base}_ko") or "")
+
+
+def load_all_specs(repo_root: Path) -> dict[str, list[dict[str, Any]]]:
+    """Loads & sorts all JSON specs under `docs/reference_specs/<category>/<slug>.json`."""
+    specs_root = repo_root / "docs" / "reference_specs"
+    by_cat: dict[str, list[dict[str, Any]]] = {}
+    if not specs_root.exists():
+        return by_cat
+
+    for cat_dir in sorted(p for p in specs_root.iterdir() if p.is_dir()):
+        cat_slug = cat_dir.name
+        items: list[dict[str, Any]] = []
+        seen_slugs: set[str] = set()
+        for jf in sorted(cat_dir.glob("*.json")):
+            data = json.loads(jf.read_text(encoding="utf-8"))
+            slug = data.get("slug") or jf.stem
+            if slug in seen_slugs:
+                raise ValueError(f"Duplicate reference spec slug '{slug}' in {cat_slug}")
+            seen_slugs.add(slug)
+            data["slug"] = slug
+            data["category"] = cat_slug
+            for req in ("name", "kind", "summary"):
+                if req not in data:
+                    raise ValueError(f"Missing required field '{req}' in {jf}")
+            items.append(data)
+        items.sort(key=lambda x: (str(x.get("group_en", "")), int(x.get("order", 999)), str(x.get("name", ""))))
+        by_cat[cat_slug] = items
+    return by_cat
+
+
+def validate_specs(specs_by_cat: dict[str, list[dict[str, Any]]], valid_categories: set[str]) -> int:
+    all_slugs: set[str] = set()
+    total = 0
+    for cat_slug, items in specs_by_cat.items():
+        if cat_slug not in valid_categories:
+            raise ValueError(f"Unknown spec category directory: {cat_slug}")
+        for it in items:
+            all_slugs.add(it["slug"])
+            total += 1
+    # Validate related links warn-safely (must exist in same or another loaded category)
+    missing_related: list[tuple[str, str]] = []
+    for cat_slug, items in specs_by_cat.items():
+        for it in items:
+            for rel in it.get("related", []):
+                rel_slug = rel.split("/")[-1]
+                if rel_slug not in all_slugs:
+                    missing_related.append((f"{cat_slug}/{it['slug']}", rel))
+    if missing_related:
+        # Strict check prevents dead links between dedicated reference pages
+        raise ValueError(f"Broken related spec links: {missing_related[:12]}")
+    return total
+
+
+def build_category_spec_index_html(
+    cat_slug: str,
+    specs: list[dict[str, Any]],
+    lang: str,
+) -> str:
+    """Renders grouped cards linking each dedicated 1-item page inside `/reference/<cat>.html`."""
+    if not specs:
+        return ""
+    lbls = _sl(lang)
+    groups: dict[str, list[dict[str, Any]]] = {}
+    group_order: list[str] = []
+    for sp in specs:
+        gtitle = _loc_field(sp, "group", lang) or "Items"
+        if gtitle not in groups:
+            groups[gtitle] = []
+            group_order.append(gtitle)
+        groups[gtitle].append(sp)
+
+    out = [f'<h2>{html.escape(lbls["dedicated_pages"])} ({len(specs)})</h2>']
+    for gtitle in group_order:
+        out.append(f'<h3>{html.escape(gtitle)}</h3><div class="spec-grid">')
+        for sp in groups[gtitle]:
+            href = f'{cat_slug}/{sp["slug"]}.html'
+            sum_txt = _loc_text(sp.get("summary"), lang)
+            if len(sum_txt) > 130:
+                sum_txt = sum_txt[:127] + "..."
+            pt = sp.get("pytorch_equiv", "")
+            pt_pill = f'<span class="pill pill-accent">PT: {html.escape(pt)}</span>' if pt else ""
+            out.append(
+                f'<a class="spec-card" href="{href}">'
+                f'<div class="spec-card-top"><span class="pill">{html.escape(sp["kind"])}</span>{pt_pill}</div>'
+                f'<div class="spec-card-name"><code>{html.escape(sp["name"])}</code></div>'
+                f'<p class="spec-card-desc">{html.escape(sum_txt)}</p>'
+                f'<span class="spec-card-cta">{html.escape(lbls["detail_btn"])} &rarr;</span>'
+                f'</a>'
+            )
+        out.append("</div>")
+    return "\n".join(out)
+
+
+def render_spec_detail_body(
+    spec: dict[str, Any],
+    cat_meta: dict[str, Any],
+    slug_to_cat: dict[str, tuple[str, str]],
+    lang: str,
+    copy_label: str,
+    render_md_inline: Callable[[str], str],
+    render_mermaid: Callable[[str, int], str],
+    prev_spec: dict[str, Any] | None = None,
+    next_spec: dict[str, Any] | None = None,
+) -> str:
+    """Renders a complete PyTorch-Docs 7-part dedicated page for ONE command, type, or function."""
+    lbls = _sl(lang)
+    cat_slug = spec["category"]
+    cat_title = cat_meta["titles"].get(lang, cat_meta["titles"]["en"])
+    is_cli = spec.get("kind") == "command"
+    locale_banner = (
+        f'<blockquote class="callout"><p>{html.escape(lbls["locale_note"])}</p></blockquote>'
+        if lang not in ("en", "ko") and lbls.get("locale_note")
+        else ""
+    )
+
+    # 1. Header Badges
+    safety_tag = spec.get("safety", "")
+    safety_pill = ""
+    if safety_tag:
+        s_cls = "pill-teal" if "forbid" in safety_tag or "zero" in safety_tag else "pill-accent"
+        safety_pill = f'<span class="pill {s_cls}">{html.escape(safety_tag)}</span>'
+    pt_equiv = spec.get("pytorch_equiv", "")
+    pt_pill = f'<span class="pill pill-accent">PyTorch: {html.escape(pt_equiv)}</span>' if pt_equiv else ""
+    mod_pill = f'<span class="pill">{html.escape(spec["module"])}</span>' if spec.get("module") else ""
+    guide_slug = spec.get("guide_slug") or cat_meta.get("guide_slug", "")
+    guide_link = (
+        f'<a class="pill pill-accent" href="../../guides/{guide_slug}.html">{html.escape(lbls["read_guide"])} &rarr;</a>'
+        if guide_slug
+        else ""
+    )
+
+    parts: list[str] = [
+        f'<div class="ref-top-links">'
+        f'<a href="../{cat_slug}.html">&larr; {html.escape(cat_title)}</a>'
+        f'{guide_link}'
+        f'</div>',
+        locale_banner,
+        f'<div class="spec-hero-badges">'
+        f'<span class="pill">{html.escape(spec["kind"])}</span>'
+        f'{mod_pill}{safety_pill}{pt_pill}'
+        f'</div>',
+        f'<h1 class="spec-title"><code>{html.escape(spec["name"])}</code></h1>',
+        f'<p class="spec-lead">{render_md_inline(_loc_text(spec.get("summary"), lang))}</p>',
+    ]
+
+    # 2. Why It Exists
+    why_txt = _loc_text(spec.get("why"), lang)
+    if why_txt:
+        parts.append(f'<h2>{html.escape(lbls["why"])}</h2><p>{render_md_inline(why_txt)}</p>')
+
+    # CLI Dedicated Layout
+    if is_cli and spec.get("cli_meta"):
+        cm = spec["cli_meta"]
+        cmd_str = cm.get("cmd") or spec["name"]
+        parts.append(
+            f'<h2>{html.escape(lbls["cmd_usage"])}</h2>'
+            f'<div class="code-block"><div class="code-bar">'
+            f'<span class="code-lang">bash &middot; {html.escape(cm.get("target", "CLI"))}</span>'
+            f'<button class="copy-btn" data-copy type="button">{html.escape(copy_label)}</button></div>'
+            f'<pre><code>{html.escape(cmd_str)}</code></pre></div>'
+        )
+        prereq = _loc_field(cm, "prerequisites", lang)
+        if prereq:
+            parts.append(f'<h2>{html.escape(lbls["prereq"])}</h2><p>{render_md_inline(prereq)}</p>')
+        flags = cm.get("flags", [])
+        if flags:
+            rows = "".join(
+                f'<tr><td><code>{html.escape(f["flag"])}</code></td>'
+                f'<td>{render_md_inline(_loc_field(f, "desc", lang))}</td></tr>'
+                for f in flags
+            )
+            parts.append(
+                f'<h2>{html.escape(lbls["flags"])}</h2>'
+                f'<div class="table-wrap"><table><thead><tr><th>Flag / Env</th><th>Description</th></tr></thead>'
+                f'<tbody>{rows}</tbody></table></div>'
+            )
+        exp_out = cm.get("expected_output", "")
+        if exp_out:
+            parts.append(
+                f'<h2>{html.escape(lbls["expected"])}</h2>'
+                f'<div class="code-block"><div class="code-bar"><span class="code-lang">output</span></div>'
+                f'<pre><code>{html.escape(exp_out)}</code></pre></div>'
+            )
+        trouble = cm.get("troubleshooting", [])
+        if trouble:
+            trows = "".join(
+                f'<tr><td>{render_md_inline(_loc_field(t, "symptom", lang))}</td>'
+                f'<td>{render_md_inline(_loc_field(t, "fix", lang))}</td></tr>'
+                for t in trouble
+            )
+            parts.append(
+                f'<h2>{html.escape(lbls["trouble"])}</h2>'
+                f'<div class="table-wrap"><table><thead><tr><th>Symptom</th><th>Fix</th></tr></thead>'
+                f'<tbody>{trows}</tbody></table></div>'
+            )
+    else:
+        # 3. Signature & Synchronized Cross-Language Call Syntax
+        sig = spec.get("signature", "")
+        calls = spec.get("calls", {})
+        if sig or calls:
+            parts.append(f'<h2>{html.escape(lbls["sig_calls"])}</h2>')
+            if sig:
+                parts.append(
+                    f'<div class="api-sig-bar"><code>{html.escape(sig)}</code></div>'
+                )
+            if calls:
+                call_meta = [
+                    ("rs", "Rust", "badge-rust"),
+                    ("py", "Python", "badge-python"),
+                    ("ts", "TypeScript", "badge-ts"),
+                    ("cpp", "C++20", "badge-cpp"),
+                    ("c99", "C99 FFI", "badge-c99"),
+                    ("cs", "C# / Unity", "badge-csharp"),
+                    ("java", "Java 23", "badge-java"),
+                ]
+                cells = []
+                for k, lbl, cls in call_meta:
+                    if k not in calls or not calls[k]:
+                        continue
+                    v = str(calls[k])
+                    cells.append(
+                        f'<div class="api-lang-cell">'
+                        f'<div class="api-lang-top"><span class="lang-badge {cls}">{lbl}</span>'
+                        f'<button class="copy-mini" data-copy-text="{html.escape(v)}" type="button">{html.escape(copy_label)}</button></div>'
+                        f'<code>{html.escape(v)}</code></div>'
+                    )
+                if cells:
+                    parts.append(f'<div class="api-lang-grid">{"".join(cells)}</div>')
+
+        # 4. Parameters, Return Value & Errors
+        params = spec.get("params", [])
+        if params:
+            prows = "".join(
+                f'<tr><td><code>{html.escape(p["name"])}</code></td>'
+                f'<td><code>{html.escape(p.get("type", ""))}</code></td>'
+                f'<td><code>{html.escape(p.get("default", "required"))}</code></td>'
+                f'<td>{render_md_inline(_loc_field(p, "desc", lang))}</td></tr>'
+                for p in params
+            )
+            parts.append(
+                f'<h2>{html.escape(lbls["params"])}</h2>'
+                f'<div class="table-wrap"><table><thead><tr>'
+                f'<th>Name</th><th>Type</th><th>Default</th><th>Description</th>'
+                f'</tr></thead><tbody>{prows}</tbody></table></div>'
+            )
+
+        ret = spec.get("returns")
+        if isinstance(ret, dict) and (ret.get("type") or ret.get("desc_en") or ret.get("desc_ko")):
+            parts.append(
+                f'<h2>{html.escape(lbls["returns"])}</h2>'
+                f'<p><code>{html.escape(ret.get("type", ""))}</code> &mdash; '
+                f'{render_md_inline(_loc_field(ret, "desc", lang))}</p>'
+            )
+
+        errors = spec.get("errors", [])
+        if errors:
+            erows = "".join(
+                f'<tr><td><code>{html.escape(e["code"])}</code></td>'
+                f'<td>{render_md_inline(_loc_field(e, "when", lang))}</td></tr>'
+                for e in errors
+            )
+            parts.append(
+                f'<h2>{html.escape(lbls["errors"])}</h2>'
+                f'<div class="table-wrap"><table><thead><tr><th>Error / Status</th><th>Trigger Condition</th></tr></thead>'
+                f'<tbody>{erows}</tbody></table></div>'
+            )
+
+        # 5. Internals, Formula & Optional SVG Diagram
+        internals = _loc_text(spec.get("internals"), lang)
+        if internals:
+            parts.append(f'<h2>{html.escape(lbls["internals"])}</h2><p>{render_md_inline(internals)}</p>')
+
+        formula = spec.get("formula", "").strip()
+        if formula:
+            parts.append(f'<h2>{html.escape(lbls["formula"])}</h2><div class="math-block">$${html.escape(formula)}$$</div>')
+
+        diagram = spec.get("diagram", "").strip()
+        if diagram:
+            svg_html = render_mermaid(diagram, 1)
+            parts.append(f'<h2>{html.escape(lbls["diagram"])}</h2><figure class="diagram-card">{svg_html}</figure>')
+
+        # 6. Synchronized Examples & Bad vs Good Comparison
+        examples = spec.get("examples", {})
+        if examples:
+            tab_meta = [
+                ("rs", "Rust", "rust"),
+                ("py", "Python", "python"),
+                ("ts", "TypeScript", "typescript"),
+                ("cpp", "C++20", "cpp"),
+                ("cs", "C# / Unity", "csharp"),
+                ("java", "Java 23", "java"),
+            ]
+            btns, panels = [], []
+            for k, lbl, code_lang in tab_meta:
+                code_txt = examples.get(k)
+                if not code_txt:
+                    continue
+                act = " active" if not btns else ""
+                btns.append(f'<button class="tab-btn{act}" data-tab="{k}" type="button">{lbl}</button>')
+                panels.append(
+                    f'<div class="tab-panel{act}" data-panel="{k}">'
+                    f'<div class="code-block"><div class="code-bar"><span class="code-lang">{code_lang}</span>'
+                    f'<button class="copy-btn" data-copy type="button">{html.escape(copy_label)}</button></div>'
+                    f'<pre><code>{html.escape(code_txt)}</code></pre></div></div>'
+                )
+            if btns:
+                parts.append(
+                    f'<h2>{html.escape(lbls["examples"])}</h2>'
+                    f'<div class="tabs-container" data-tab-group="lang">'
+                    f'<div class="tabs-bar">{"".join(btns)}</div>{"".join(panels)}</div>'
+                )
+
+        cmp_obj = spec.get("compare")
+        if isinstance(cmp_obj, dict) and cmp_obj.get("bad_code") and cmp_obj.get("good_code"):
+            bt = _loc_field(cmp_obj, "bad_title", lang) or "Anti-Pattern"
+            gt = _loc_field(cmp_obj, "good_title", lang) or "SynOP Guarantee"
+            parts.append(
+                f'<h2>{html.escape(lbls["compare"])}</h2>'
+                f'<div class="compare-grid">'
+                f'<div class="compare-col compare-bad">'
+                f'<div class="compare-head"><span class="compare-mark">&times;</span><span>{html.escape(bt)}</span></div>'
+                f'<div class="compare-body"><pre><code>{html.escape(cmp_obj["bad_code"])}</code></pre></div></div>'
+                f'<div class="compare-col compare-good">'
+                f'<div class="compare-head"><span class="compare-mark">&#10003;</span><span>{html.escape(gt)}</span></div>'
+                f'<div class="compare-body"><pre><code>{html.escape(cmp_obj["good_code"])}</code></pre></div></div>'
+                f'</div>'
+            )
+
+    # 7. Related APIs + Prev/Next Pager
+    related = spec.get("related", [])
+    if related:
+        rcards = []
+        for rel in related:
+            rel_slug = rel.split("/")[-1]
+            target_info = slug_to_cat.get(rel_slug)
+            if not target_info:
+                continue
+            r_cat, r_name = target_info
+            href = f"{rel_slug}.html" if r_cat == cat_slug else f"../{r_cat}/{rel_slug}.html"
+            rcards.append(f'<a class="rel-chip" href="{href}"><code>{html.escape(r_name)}</code> &rarr;</a>')
+        if rcards:
+            parts.append(f'<h2>{html.escape(lbls["related"])}</h2><div class="rel-chip-row">{"".join(rcards)}</div>')
+
+    prev_html = (
+        f'<a href="{prev_spec["slug"]}.html">&larr; {html.escape(prev_spec["name"])}</a>'
+        if prev_spec
+        else f'<a href="../{cat_slug}.html">&larr; {html.escape(cat_title)}</a>'
+    )
+    next_html = (
+        f'<a href="{next_spec["slug"]}.html">{html.escape(next_spec["name"])} &rarr;</a>'
+        if next_spec
+        else f'<a href="../index.html">{html.escape(lbls["back_cat"])} &rarr;</a>'
+    )
+    parts.append(f'<nav class="pager">{prev_html}{next_html}</nav>')
+    return "\n".join(parts)

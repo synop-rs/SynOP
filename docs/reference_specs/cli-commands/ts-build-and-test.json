@@ -1,0 +1,64 @@
+{
+  "slug": "ts-build-and-test",
+  "category": "cli-commands",
+  "order": 13,
+  "group_en": "4. TypeScript, C99/C++20, Engines, Mobile & Docs",
+  "group_ko": "4. TypeScript · C99/C++20 · 엔진 · 모바일 · 문서",
+  "name": "synop-node build + stage + tsc + node:test",
+  "kind": "command",
+  "module": "TypeScript / Node-API",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "01-getting-started",
+  "summary": {
+    "en": "Installs TypeScript devDependencies, builds the Node-API v9 native addon (`synop_node.node`), syncs `_opschema_generated.ts`, compiles strict `tsc`, and runs `node --test`.",
+    "ko": "TypeScript devDependencies 설치, Node-API v9 네이티브 애드온(`synop_node.node`) 빌드, `_opschema_generated.ts` 동기화, 엄격 `tsc` 컴파일, `node --test` 실행을 차례로 수행합니다."
+  },
+  "why": {
+    "en": "Validates the full `@synop-rs/synop` ESM package surface against the compiled Rust addon and keeps `ts/src/_opschema_generated.ts` synchronized with `generated/ts/synop_opschema.ts`.",
+    "ko": "컴파일된 Rust 애드온과 `@synop-rs/synop` ESM 패키지 전체 인터페이스를 검증하고 `ts/src/_opschema_generated.ts`를 `generated/ts/synop_opschema.ts`와 동기화합니다."
+  },
+  "cli_meta": {
+    "target": "TypeScript",
+    "cmd": "(cd ts && npm install) && CUDA_VISIBLE_DEVICES= cargo build -p synop-node && node ts/scripts/stage-native.mjs && (cd ts && CUDA_VISIBLE_DEVICES= npm test)",
+    "prerequisites_en": "Node.js >= 20.0.0 (`engines.node` in `ts/package.json`), `npm`, and Rust toolchain (`rustc` / `cargo` >= 1.75). Run from the repository root.",
+    "prerequisites_ko": "Node.js >= 20.0.0(`ts/package.json`의 `engines.node`), `npm`, Rust 툴체인(`rustc` / `cargo` >= 1.75)이 필요하며 저장소 루트에서 실행합니다.",
+    "flags": [
+      {
+        "flag": "SYNOP_PROFILE=release (env)",
+        "desc_en": "Read by `ts/scripts/stage-native.mjs`; stages `target/release/libsynop_node.*` instead of `target/debug/`.",
+        "desc_ko": "`ts/scripts/stage-native.mjs`가 참조하며 `target/debug/` 대신 `target/release/libsynop_node.*`를 스테이징합니다."
+      },
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Keeps both the Rust addon build and Node.js test execution isolated from GPUs.",
+        "desc_ko": "Rust 애드온 빌드와 Node.js 테스트 실행을 모두 GPU로부터 격리합니다."
+      },
+      {
+        "flag": "npm test",
+        "desc_en": "Defined in `ts/package.json` as `npm run build:ts && node --test dist/test/*.test.js`.",
+        "desc_ko": "`ts/package.json`에 `npm run build:ts && node --test dist/test/*.test.js`로 정의되어 있습니다."
+      }
+    ],
+    "expected_output": "[synop-node] Staged .../ts/synop_node.node (<B> bytes)\n[synop-node] Synced .../ts/src/_opschema_generated.ts\n...\n# pass <N>\n# fail 0",
+    "troubleshooting": [
+      {
+        "symptom_en": "`Error: Native library not found at .../target/<profile>/libsynop_node.so`",
+        "symptom_ko": "`Error: Native library not found at .../target/<profile>/libsynop_node.so` 오류",
+        "fix_en": "Make sure `cargo build -p synop-node` matches `SYNOP_PROFILE` (pass `--release` if `SYNOP_PROFILE=release` is set).",
+        "fix_ko": "`cargo build -p synop-node` 빌드 프로파일이 `SYNOP_PROFILE` 설정과 일치하는지 확인합니다(`SYNOP_PROFILE=release`이면 `--release` 추가)."
+      },
+      {
+        "symptom_en": "Syntax or runtime error on ESM imports or `using` declarations",
+        "symptom_ko": "ESM 임포트 또는 `using` 구문에서 문법·런타임 오류",
+        "fix_en": "Check `node -v` and upgrade to Node.js >= 20.0.0 as required by `ts/package.json`.",
+        "fix_ko": "`node -v`로 버전을 확인하고 `ts/package.json` 요구 사항인 Node.js >= 20.0.0으로 업그레이드합니다."
+      }
+    ]
+  },
+  "related": [
+    "xtask-codegen",
+    "xtask-codegen-check",
+    "cpp-cmake-ctest"
+  ]
+}

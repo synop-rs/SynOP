@@ -1,0 +1,64 @@
+{
+  "slug": "gradle-java-kmp-test",
+  "category": "cli-commands",
+  "order": 17,
+  "group_en": "4. TypeScript, C99/C++20, Engines, Mobile & Docs",
+  "group_ko": "4. TypeScript · C99/C++20 · 엔진 · 모바일 · 문서",
+  "name": "gradle -p jvm :synop-java:test :synop-kmp:jvmTest",
+  "kind": "command",
+  "module": "Java 23 / KMP",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "01-getting-started",
+  "summary": {
+    "en": "Runs JDK 23 Panama FFM (zero-JNI) tests in `:synop-java` and Kotlin Multiplatform JVM parity tests in `:synop-kmp` against `libsynop_ffi`.",
+    "ko": "`libsynop_ffi`를 대상으로 `:synop-java`의 JDK 23 Panama FFM(제로 JNI) 테스트와 `:synop-kmp`의 Kotlin Multiplatform JVM 패리티 테스트를 실행합니다."
+  },
+  "why": {
+    "en": "Enforces zero compiler warnings (`-Xlint:all -Werror` in Java, `allWarningsAsErrors = true` in Kotlin) and verifies Panama `Linker`/`MemorySegment` bindings on the JVM without requiring Android SDK or macOS Xcode.",
+    "ko": "Android SDK나 macOS Xcode 없이도 JVM에서 경고 제로(Java `-Xlint:all -Werror`, Kotlin `allWarningsAsErrors = true`) 조건으로 Panama `Linker`/`MemorySegment` 바인딩을 검증합니다."
+  },
+  "cli_meta": {
+    "target": "Java 23 / KMP",
+    "cmd": "CUDA_VISIBLE_DEVICES= gradle -p jvm :synop-java:test :synop-kmp:jvmTest",
+    "prerequisites_en": "JDK 23 toolchain active/discoverable by Gradle, `gradle` CLI, and `libsynop_ffi` built via `cargo build -p synop-ffi`. `jvm/settings.gradle.kts` enables `:synop-android` only when `ANDROID_HOME` or `ANDROID_SDK_ROOT` is set.",
+    "prerequisites_ko": "Gradle이 찾을 수 있는 JDK 23 툴체인, `gradle` CLI, 그리고 `cargo build -p synop-ffi`로 빌드된 `libsynop_ffi`가 필요합니다. `:synop-android`는 `ANDROID_HOME` 또는 `ANDROID_SDK_ROOT` 설정 시에만 포함됩니다.",
+    "flags": [
+      {
+        "flag": "-p jvm",
+        "desc_en": "Executes Gradle using the `jvm/` multi-project root directory.",
+        "desc_ko": "`jvm/` 멀티 프로젝트 루트 디렉터리를 대상으로 Gradle을 실행합니다."
+      },
+      {
+        "flag": ":synop-java:test",
+        "desc_en": "Runs JUnit 5 tests with `--enable-native-access=ALL-UNNAMED` and `SYNOP_REPO_ROOT` set automatically.",
+        "desc_ko": "`--enable-native-access=ALL-UNNAMED`와 `SYNOP_REPO_ROOT`를 자동 주입해 JUnit 5 테스트를 실행합니다."
+      },
+      {
+        "flag": ":synop-kmp:jvmTest",
+        "desc_en": "Runs Kotlin Multiplatform `commonTest` + `jvmTest` suites targeting the JVM.",
+        "desc_ko": "JVM 타깃 Kotlin Multiplatform `commonTest` 및 `jvmTest` 스위트를 실행합니다."
+      }
+    ],
+    "expected_output": "> Task :synop-java:test\n...\n> Task :synop-kmp:jvmTest\n...\nBUILD SUCCESSFUL in <T>s",
+    "troubleshooting": [
+      {
+        "symptom_en": "Gradle cannot locate a Java 23 toolchain",
+        "symptom_ko": "Gradle이 Java 23 툴체인을 찾지 못함",
+        "fix_en": "Verify `java -version` reports JDK 23 or point `JAVA_HOME` / `org.gradle.java.installations.paths` to a JDK 23 installation.",
+        "fix_ko": "`java -version`으로 JDK 23 여부를 확인하거나 `JAVA_HOME` / `org.gradle.java.installations.paths`에 JDK 23 경로를 지정합니다."
+      },
+      {
+        "symptom_en": "`UnsatisfiedLinkError` when loading `libsynop_ffi`",
+        "symptom_ko": "`libsynop_ffi` 로드 시 `UnsatisfiedLinkError` 발생",
+        "fix_en": "Build `libsynop_ffi` first with `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi`.",
+        "fix_ko": "`CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi`로 `libsynop_ffi`를 먼저 빌드합니다."
+      }
+    ]
+  },
+  "related": [
+    "cargo-test-ffi",
+    "dotnet-test-and-unity-upm",
+    "pack-android-and-ios"
+  ]
+}

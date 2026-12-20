@@ -1,0 +1,60 @@
+{
+  "slug": "cargo-test-ffi",
+  "category": "cli-commands",
+  "order": 5,
+  "group_en": "1. Rust Core Safety & Verification Gates",
+  "group_ko": "1. Rust 코어 안전성 및 검증 게이트",
+  "name": "cargo test -p synop-ffi",
+  "kind": "command",
+  "module": "Cargo / Rust",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Validates the pure C99 ABI `PanicFirewall`, 1032B `dlclose`-safe `!needs_drop` TLS `ErrorSlot`, and compile-time size assertions for all 179 fixed-layout PODs.",
+    "ko": "순수 C99 ABI `PanicFirewall`, 1032B `dlclose` 안전 `!needs_drop` TLS `ErrorSlot`, 179개 고정 레이아웃 POD의 컴파일 타임 크기 단언을 검증합니다."
+  },
+  "why": {
+    "en": "Every non-Rust binding (C99, C++20, Unreal Engine 5, C#/Unity, Java 23/KMP, Android, iOS) links against `libsynop_ffi`. Passing this gate guarantees panics cannot unwind across the C boundary and POD struct layouts stay ABI-stable.",
+    "ko": "C99, C++20, Unreal Engine 5, C#/Unity, Java 23/KMP, Android, iOS 바인딩이 모두 `libsynop_ffi`를 링크합니다. 이 게이트를 통과해야 패닉이 C 경계를 넘어 전파되지 않고 POD 구조체 레이아웃이 ABI 안정성을 유지합니다."
+  },
+  "cli_meta": {
+    "target": "Rust",
+    "cmd": "CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi",
+    "prerequisites_en": "Rust toolchain (`rustc` / `cargo` >= 1.75) in the workspace root. Run this before rebuilding C/C++20, .NET, or JVM bindings.",
+    "prerequisites_ko": "워크스페이스 루트에서 Rust 툴체인(`rustc` / `cargo` >= 1.75)이 필요합니다. C/C++20, .NET, JVM 바인딩을 다시 빌드하기 전에 실행합니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Isolates C99 ABI unit tests from active GPU processes.",
+        "desc_ko": "C99 ABI 단위 테스트를 실행 중인 GPU 프로세스로부터 격리합니다."
+      },
+      {
+        "flag": "-p synop-ffi",
+        "desc_en": "Builds and tests the `synop-ffi` cdylib/staticlib crate.",
+        "desc_ko": "`synop-ffi` cdylib/staticlib 크레이트를 빌드하고 테스트합니다."
+      }
+    ],
+    "expected_output": "test result: ok. <N> passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+    "troubleshooting": [
+      {
+        "symptom_en": "Compile-time size/alignment assertion fails on a POD struct",
+        "symptom_ko": "POD 구조체의 컴파일 타임 크기·정렬 단언 실패",
+        "fix_en": "Update matching layouts across `cpp/include/synop/synop_c*.h`, C#, and Java FFM bindings, then verify with `xtask-codegen-check`.",
+        "fix_ko": "`cpp/include/synop/synop_c*.h`, C#, Java FFM 바인딩의 레이아웃을 함께 맞춘 뒤 `xtask-codegen-check`로 드리프트 여부를 확인합니다."
+      },
+      {
+        "symptom_en": "Downstream C++/C#/Java tests fail with missing symbol errors",
+        "symptom_ko": "하위 C++/C#/Java 테스트에서 심볼 누락 오류 발생",
+        "fix_en": "`cargo test` builds the test harness, not always the standalone `target/debug/libsynop_ffi.so`; run `cargo build -p synop-ffi` before external test suites.",
+        "fix_ko": "`cargo test`는 테스트 바이너리만 빌드할 수 있으므로 외부 언어 테스트 전에 `cargo build -p synop-ffi`로 공유 라이브러리를 명시적으로 빌드합니다."
+      }
+    ]
+  },
+  "related": [
+    "xtask-codegen-check",
+    "cpp-cmake-ctest",
+    "dotnet-test-and-unity-upm",
+    "gradle-java-kmp-test"
+  ]
+}

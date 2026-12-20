@@ -1,0 +1,64 @@
+{
+  "slug": "cpp-cmake-ctest",
+  "category": "cli-commands",
+  "order": 14,
+  "group_en": "4. TypeScript, C99/C++20, Engines, Mobile & Docs",
+  "group_ko": "4. TypeScript · C99/C++20 · 엔진 · 모바일 · 문서",
+  "name": "cargo build -p synop-ffi + cmake + ctest",
+  "kind": "command",
+  "module": "C99 / C++20 / CMake",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "01-getting-started",
+  "summary": {
+    "en": "Builds `libsynop_ffi` and runs all 14 `ctest` targets covering C99 `-pedantic`, C++20, `-fno-exceptions -fno-rtti`, UE5 macro pollution, and `synop-translate`.",
+    "ko": "`libsynop_ffi`를 빌드한 뒤 C99 `-pedantic`, C++20, `-fno-exceptions -fno-rtti`, UE5 매크로 오염 방지, `synop-translate`를 검증하는 14개 `ctest` 타깃을 실행합니다."
+  },
+  "why": {
+    "en": "Proves that every C99 and C++20 header compiles cleanly under strict warning-as-error flags (`-Wall -Wextra -Werror`) both with standard C++20 and in embedded/game-engine `-fno-exceptions -fno-rtti` mode.",
+    "ko": "모든 C99 및 C++20 헤더가 표준 C++20과 임베디드·게임 엔진용 `-fno-exceptions -fno-rtti` 모드 양쪽에서 `-Wall -Wextra -Werror`로 경고 없이 컴파일·실행됨을 증명합니다."
+  },
+  "cli_meta": {
+    "target": "C99 / C++20",
+    "cmd": "CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && CUDA_VISIBLE_DEVICES= cmake -S cpp -B cpp/build && CUDA_VISIBLE_DEVICES= cmake --build cpp/build -j && CUDA_VISIBLE_DEVICES= ctest --test-dir cpp/build --output-on-failure -V",
+    "prerequisites_en": "CMake >= 3.20, a C99 and C++20 compiler (GCC or Clang), and Rust toolchain (`rustc` / `cargo` >= 1.75). Configured by `cpp/CMakeLists.txt`.",
+    "prerequisites_ko": "CMake >= 3.20, C99/C++20 컴파일러(GCC 또는 Clang), Rust 툴체인(`rustc` / `cargo` >= 1.75)이 필요하며 `cpp/CMakeLists.txt` 설정을 사용합니다.",
+    "flags": [
+      {
+        "flag": "-DSYNOP_FFI_LIB_DIR=<path>",
+        "desc_en": "CMake cache variable overriding the library search path (defaults to `target/debug`; set to `$PWD/target/release` for release builds).",
+        "desc_ko": "`libsynop_ffi` 탐색 경로를 지정하는 CMake 캐시 변수입니다(기본값 `target/debug`, 릴리스는 `$PWD/target/release`)."
+      },
+      {
+        "flag": "--build cpp/build -j",
+        "desc_en": "Compiles all test executables in parallel under `cpp/build`.",
+        "desc_ko": "`cpp/build`의 모든 테스트 실행 파일을 병렬로 컴파일합니다."
+      },
+      {
+        "flag": "--output-on-failure -V",
+        "desc_en": "Prints verbose test output and captures failure diagnostics in `ctest`.",
+        "desc_ko": "`ctest` 실행 시 상세 로그와 실패 진단을 출력합니다."
+      }
+    ],
+    "expected_output": "100% tests passed, 0 tests failed out of 14",
+    "troubleshooting": [
+      {
+        "symptom_en": "`CMake Error: Could not find SYNOP_FFI_LIBRARY`",
+        "symptom_ko": "`CMake Error: Could not find SYNOP_FFI_LIBRARY` 오류",
+        "fix_en": "Run `cargo build -p synop-ffi` first or pass `-DSYNOP_FFI_LIB_DIR=$PWD/target/release` if you built with `--release`.",
+        "fix_ko": "`cargo build -p synop-ffi`를 먼저 실행하거나 `--release`로 빌드한 경우 `-DSYNOP_FFI_LIB_DIR=$PWD/target/release`를 전달합니다."
+      },
+      {
+        "symptom_en": "`error while loading shared libraries: libsynop_ffi.so` when running a binary directly",
+        "symptom_ko": "바이너리를 직접 실행할 때 `libsynop_ffi.so` 로드 실패",
+        "fix_en": "Run via `ctest --test-dir cpp/build` (uses CMake `BUILD_RPATH`) or reconfigure `cpp/build` after moving the library directory.",
+        "fix_ko": "CMake `BUILD_RPATH`가 설정된 `ctest --test-dir cpp/build`로 실행하거나 라이브러리 경로 변경 시 `cpp/build`를 재구성합니다."
+      }
+    ]
+  },
+  "related": [
+    "cargo-test-ffi",
+    "pack-unreal-plugin",
+    "xtask-codegen-check"
+  ]
+}

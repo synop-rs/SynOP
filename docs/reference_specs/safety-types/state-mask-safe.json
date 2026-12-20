@@ -1,0 +1,64 @@
+{
+  "slug": "state-mask-safe",
+  "category": "safety-types",
+  "order": 11,
+  "group_en": "2. Zero-Byte Typestates & Numeric Latch (synop-compute)",
+  "group_ko": "2. 0바이트 타입스테이트 및 수치 래치 (synop-compute)",
+  "name": "MaskSafe",
+  "kind": "marker",
+  "module": "synop_compute::typed_tensor",
+  "safety": "#![forbid(unsafe_code)] · 0-byte ZST marker",
+  "pytorch_equiv": "None (unchecked -inf attention masks)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "0-byte sealed `NumericState` marker proven free of `NaN` and `+Inf`, while permitting `-Inf` solely for causal/padding attention masks and masked logits.",
+    "ko": "`NaN`과 `+Inf`는 배제되었지만 인과·패딩 어텐션 마스크 및 마스킹된 로짓에 한해 `-Inf`를 허용하는 0바이트 봉인 `NumericState` 마커입니다."
+  },
+  "why": {
+    "en": "Attention masks intentionally contain `-Inf`, so strict finiteness cannot represent them — yet letting `NaN` or `+Inf` sneak into masks corrupts softmax silently. `MaskSafe` models the exact IEEE-754 subset `ℝ ∪ {-∞}` and purifies cleanly back to `Finite` via `softmax_mask_safe`.",
+    "ko": "어텐션 마스크는 의도적으로 `-Inf`를 포함하므로 엄격한 유한성 타입으로는 표현할 수 없습니다. 그렇다고 검사를 끄면 `NaN`이나 `+Inf`가 softmax를 망가뜨립니다. `MaskSafe`는 `ℝ ∪ {-∞}` 영역만 정확히 모델링하고 `softmax_mask_safe`로 `Finite`로 정화합니다."
+  },
+  "signature": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)] pub struct MaskSafe; // NumericState::NAME = \"MaskSafe\"",
+  "params": [],
+  "returns": {
+    "type": "TypedTensor<MaskSafe>",
+    "desc_en": "Created via `verify_mask_safe`, `TypedTensor::<MaskSafe>::from_f32_slice`, `causal_mask_f32`, `into_mask_safe`, or `apply_additive_mask`.",
+    "desc_ko": "`verify_mask_safe`, `from_f32_slice`, `causal_mask_f32`, `into_mask_safe`, `apply_additive_mask`로 생성됩니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "Any element is `NaN` or `+Inf` (also latched into `ctx.numeric_status()`). `-Inf` is explicitly accepted.",
+      "when_ko": "원소 중 `NaN` 또는 `+Inf`가 있으면 반환하며 `ctx.numeric_status()`에도 기록합니다. `-Inf`는 허용됩니다."
+    }
+  ],
+  "internals": {
+    "en": "`validate_mask_safe_dense` scans host-accessible `f32` slices for `v.is_nan()` and `v.is_infinite() && v.is_sign_positive()`. `softmax_mask_safe(&ctx, logits)` purifies `MaskSafe -> Finite` (including fully `-Inf` rows yielding `0.0` probabilities). `log_softmax_mask_safe` preserves `MaskSafe -> MaskSafe` while rejecting `NaN` from all-`-Inf` rows.",
+    "ko": "`validate_mask_safe_dense`는 호스트 접근 가능한 `f32` 슬라이스에서 `NaN`과 `+Inf`만 검사합니다. `softmax_mask_safe`는 전체가 `-Inf`인 행도 `0.0` 확률로 안전하게 처리하며 `MaskSafe -> Finite`로 정화하고, `log_softmax_mask_safe`는 `MaskSafe -> MaskSafe`를 유지하면서 전체 `-Inf` 행의 `NaN`을 거부합니다."
+  },
+  "calls": {
+    "rs": "TypedTensor::<MaskSafe>::causal_mask_f32(&ctx, seq_len)?",
+    "cpp": "synop::TypedTensor<synop::MaskSafeState>::causal_mask_f32(seq_len)",
+    "c99": "synop_tensor_causal_mask_f32(seq_len, &mask_handle)",
+    "cs": "TypedTensorOps.CausalMaskF32(seqLen)"
+  },
+  "examples": {
+    "rs": "use synop_compute::{softmax_mask_safe, ComputeContext, Finite, MaskSafe, TypedTensor};\n\nlet ctx = ComputeContext::cpu(2).unwrap();\nlet all_masked = TypedTensor::<MaskSafe>::from_f32_slice(\n    &ctx, &[2, 2], &[f32::NEG_INFINITY, f32::NEG_INFINITY, 0.0, 0.0],\n).unwrap();\nlet safe_probs: TypedTensor<Finite> = softmax_mask_safe(&ctx, &all_masked).unwrap();\nlet v = safe_probs.as_dense().to_f32_vec(&ctx).unwrap();\nassert_eq!(v[0], 0.0); // no NaN on all--Inf row!",
+    "cpp": "#include \"synop/tensor.hpp\"\n\nauto mask = synop::TypedTensor<synop::MaskSafeState>::causal_mask_f32(3);\nauto probs = mask.value().softmax_mask_safe();"
+  },
+  "compare": {
+    "bad_title_en": "Blanket AllowNonFinite hides NaN and +Inf in masks",
+    "bad_title_ko": "무조건적 비유한 허용은 마스크 속 NaN과 +Inf를 숨깁니다",
+    "good_title_en": "MaskSafe permits only -Inf & purifies via softmax_mask_safe",
+    "good_title_ko": "MaskSafe는 -Inf만 허용하고 softmax_mask_safe로 정화합니다",
+    "bad_code": "// Disabling checks to allow -Inf masks also lets NaN / +Inf through:\nlet raw = DenseTensor::from_f32_slice(&ctx, &[2], &[f32::NAN, f32::NEG_INFINITY])?;\nlet bad_probs = softmax(&ctx, &raw)?; // NaN leaks downstream",
+    "good_code": "// Rejects NaN and +Inf while accepting -Inf masks:\nlet safe = TypedTensor::<MaskSafe>::from_f32_slice(&ctx, &[2], &[1.0, f32::NEG_INFINITY])?;\nlet probs: TypedTensor<Finite> = softmax_mask_safe(&ctx, &safe)?; // proven Finite"
+  },
+  "related": [
+    "typed-tensor",
+    "state-unverified",
+    "state-finite",
+    "non-finite-error",
+    "log-prob-f32"
+  ]
+}

@@ -1,0 +1,77 @@
+{
+  "slug": "quant-nf4-mxfp4",
+  "category": "dtype-opschema",
+  "order": 12,
+  "group_en": "2. 26 Quantization Codecs",
+  "group_ko": "2. 26종 블록 양자화 코덱",
+  "name": "NF4, MXFP4, NVFP4 & Weight-Only Codecs",
+  "kind": "struct",
+  "module": "synop_dtype::quant::{weight_only, microscaling, extended_llm}",
+  "safety": "no_std + forbid(unsafe_code) + zero libm",
+  "pytorch_equiv": "bitsandbytes NF4 / FP4 / AWQ / GPTQ / HQQ",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Split-scale 1.58-bit to 4-bit weight-only and FP4 codecs: Nf4DoubleQuantCodec, BnbFp4Codec, AwqInt4Codec, GptqInt4Codec, BitNet158Codec, HqqInt4Codec, HqqInt2Codec, Mxfp4Codec, Nvfp4TwoLevelCodec, and fp4_e2m1_x2.",
+    "ko": "분리 스케일 기반 1.58~4비트 가중치 전용 및 FP4 코덱 모음입니다(Nf4DoubleQuantCodec, BnbFp4Codec, AwqInt4Codec, GptqInt4Codec, BitNet158Codec, HqqInt4Codec, HqqInt2Codec, Mxfp4Codec, Nvfp4TwoLevelCodec, fp4_e2m1_x2)."
+  },
+  "why": {
+    "en": "Modern QLoRA, Blackwell NVFP4, OCP MXFP4, and extreme-compression LLM weights decouple quantized payloads from scales (single- or two-level) so matmul kernels can stream aligned payloads without unpacking inline headers.",
+    "ko": "최신 QLoRA, Blackwell NVFP4, OCP MXFP4 및 초저비트 LLM 가중치는 양자화 페이로드와 스케일(단일 또는 2단계)을 분리하여 행렬곱 커널이 인라인 헤더 언패킹 없이 정렬된 데이터를 스트리밍하게 합니다."
+  },
+  "signature": "Mxfp4Codec (32e/16B+E8M0) | Nvfp4TwoLevelCodec (16e/8B+E4M3FN+F32) | Nf4 (64e/32B+2lvl) | BnbFp4 (64e/32B) | Awq/Gptq (128e/64B) | BitNet158 (128e/32B) | HqqInt4 (64e/32B) | HqqInt2 (64e/16B)",
+  "params": [
+    {
+      "name": "OCP MXFP4 / NVIDIA NVFP4",
+      "type": "Mxfp4Codec / Nvfp4TwoLevelCodec",
+      "default": "SplitScaleBuffer / SplitTwoLevel",
+      "desc_en": "Mxfp4E2M1: 32 elems / 16B + F8E8M0FNU scale (emax=2, max=6.0). Nvfp4E2M1: 16 elems / 8B + F8E4M3FN block scale + F32 tensor scale.",
+      "desc_ko": "Mxfp4E2M1: 32원소/16B + F8E8M0FNU 스케일(emax=2, max=6.0). Nvfp4E2M1: 16원소/8B + F8E4M3FN 블록 스케일 + F32 텐서 스케일."
+    },
+    {
+      "name": "Weight-Only / HQQ / Ternary",
+      "type": "Nf4 / BnbFp4 / Awq / Gptq / BitNet158 / HqqInt4 / HqqInt2",
+      "default": "SplitScaleBuffer / SplitTwoLevel",
+      "desc_en": "Nf4: 64e/32B (SplitTwoLevel, F8E4M3FN+F32). BnbFp4: 64e/32B (F32). AwqInt4 & GptqInt4: 128e/64B (F16, align=4B, zero-point). BitNet158: 128e/32B (F32, ternary). HqqInt4: 64e/32B (F32, zp). HqqInt2: 64e/16B (F32, zp).",
+      "desc_ko": "Nf4: 64e/32B(2단계 스케일). BnbFp4: 64e/32B(F32). AwqInt4/GptqInt4: 128e/64B(F16, align=4B, zero-point). BitNet158: 128e/32B(F32, 3진). HqqInt4: 64e/32B(F32, zp). HqqInt2: 64e/16B(F32, zp)."
+    }
+  ],
+  "returns": {
+    "type": "Result<(), QuantCodecError> / Result<f32, QuantCodecError>",
+    "desc_en": "Encoded payload bytes, separate scale array, decoded f32 values, or fused quantized dot product. Unscaled encode_fp4_e2m1_x2/decode_fp4_e2m1_x2 match PyTorch 2.6+ float4_e2m1fn_x2.",
+    "desc_ko": "인코딩된 페이로드 바이트, 분리된 스케일 배열, 디코딩된 f32 값 또는 융합 양자화 내적을 반환합니다. 비스케일 encode_fp4_e2m1_x2/decode_fp4_e2m1_x2는 PyTorch 2.6+ float4_e2m1fn_x2와 호환됩니다."
+  },
+  "errors": [
+    {
+      "code": "QuantCodecError::UnalignedElementCount",
+      "when_en": "Input length is not a multiple of block_elements (16, 32, 64, or 128).",
+      "when_ko": "입력 길이가 block_elements(16, 32, 64, 128)의 배수가 아닐 때 반환됩니다."
+    },
+    {
+      "code": "QuantCodecError::DataBufferLenMismatch / ScaleBufferLenMismatch",
+      "when_en": "Provided data or scale slice does not match codec requirements.",
+      "when_ko": "데이터 또는 스케일 슬라이스 길이가 코덱 요구사항과 다를 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "All split-scale codecs implement QuantCodecPair (dyn-compatible, Send + Sync). Mxfp4Codec decodes via compile-time 16-entry FP4_E2M1_LUT derived directly from GenericSoftFloatEngine. BnbFp4Codec uses the normalized bitsandbytes E2M1 LUT in [-1.0, 1.0]. BitNet158Codec supports dot_f32_add_only() without floating-point multiplies.",
+    "ko": "모든 분리 스케일 코덱은 QuantCodecPair(dyn 호환, Send + Sync)를 구현합니다. Mxfp4Codec은 GenericSoftFloatEngine에서 컴파일 타임 생성된 16-엔트리 FP4_E2M1_LUT로 디코딩합니다. BnbFp4Codec은 [-1.0, 1.0] 정규화 bitsandbytes E2M1 LUT를 사용하며 BitNet158Codec은 곱셈 없는 dot_f32_add_only()를 지원합니다."
+  },
+  "calls": {
+    "rs": "encode_fp4_e2m1_x2(&vals, RoundingMode::NearestEven, &mut out)?",
+    "py": "synop.dtype.encode_fp4_e2m1_x2([1.0, -2.0, 3.0, 6.0])",
+    "c99": "synop_dtype_encode_fp4_e2m1_x2(src, n, rnd, dst, cap)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, Mxfp4Codec, RoundingMode};\n\nlet packed = encode_fp4_e2m1_x2(&[0.0, 1.0, -2.0, 6.0], RoundingMode::NearestEven)?;\nassert_eq!(decode_fp4_e2m1_x2(&packed)?, vec![0.0, 1.0, -2.0, 6.0]);\nassert_eq!((Mxfp4Codec::BLOCK_ELEMS, Mxfp4Codec::BLOCK_DATA_BYTES), (32, 16));",
+    "py": "import synop.dtype as dt\n\npacked = dt.encode_fp4_e2m1_x2([0.0, 1.0, -2.0, 6.0])\nassert dt.decode_fp4_e2m1_x2(packed) == [0.0, 1.0, -2.0, 6.0]\ndata, scales = dt.quantize_block_f32(dt.QuantScheme.Mxfp4E2M1, [1.0] * 32)\nprint(len(data), len(scales))  # 16, 1"
+  },
+  "compare": {
+    "bad_title_en": "Mixing MXFP4 (E8M0, blk 32) & NVFP4 (E4M3FN+F32, blk 16)",
+    "bad_title_ko": "MXFP4(E8M0, blk 32)와 NVFP4(E4M3FN+F32, blk 16) 혼동",
+    "good_title_en": "Distinct ZST codecs with exact block & scale metadata",
+    "good_title_ko": "정확한 블록·스케일 메타를 갖춘 독립 ZST 코덱",
+    "bad_code": "// Assumes every FP4 tensor has 32-element blocks and 1 f32 scale\nlet n_scales = numel / 32;",
+    "good_code": "let spec = QuantScheme::Nvfp4E2M1.block_spec();\nassert_eq!(spec.block_elements, 16);\nassert_eq!(spec.scale_storage, ScaleStorageMode::SplitTwoLevel);"
+  },
+  "related": ["quant-scheme", "quant-fp8-block", "quant-gguf-k", "compute-fp8-scale"]
+}

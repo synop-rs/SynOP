@@ -1,0 +1,74 @@
+{
+  "slug": "storage-format",
+  "category": "dtype-opschema",
+  "order": 5,
+  "group_en": "1. Scalar DTypes, FP8 & Storage Formats",
+  "group_ko": "1. 33종 스칼라 DType · FP8 · 저장 포맷",
+  "name": "StorageFormat",
+  "kind": "enum",
+  "module": "synop_dtype::format",
+  "safety": "no_std + forbid(unsafe_code) + 8B/align 4",
+  "pytorch_equiv": "torch.dtype + tensor layout",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "8-byte canonical tensor storage representation unifying dense scalars, 26 block-quantized codecs, sub-byte packed floats, 1-bit spikes, custom floats, and OOT custom quant IDs.",
+    "ko": "밀집 스칼라, 26종 블록 양자화 코덱, 서브바이트 패킹 부동소수점, 1비트 스파이크, 커스텀 부동소수점, OOT 커스텀 양자화 ID를 통합하는 8바이트 표준 텐서 저장 포맷입니다."
+  },
+  "why": {
+    "en": "Treating block-quantized weights or 1-bit masks as opaque uint8 tensors loses alignment, scale metadata, and element semantics. StorageFormat keeps exact physical layout rules in one 8-byte Copy value.",
+    "ko": "블록 양자화 가중치나 1비트 마스크를 단순 uint8 텐서로 취급하면 정렬, 스케일 메타데이터, 원소 의미가 유실됩니다. StorageFormat은 정확한 물리 레이아웃 규칙을 단일 8바이트 Copy 값으로 유지합니다."
+  },
+  "signature": "pub enum StorageFormat { Dense(ScalarDType), BlockQuantized(QuantScheme), PackedSubByte(CompactFloatSpec), BitPacked1, CustomFloat(CompactFloatSpec), CustomQuant(CustomQuantId) } /* size=8B, align=4 */",
+  "params": [
+    {
+      "name": "numel",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Logical element count passed to checked_byte_size(numel). BlockQuantized and PackedSubByte require exact alignment.",
+      "desc_ko": "checked_byte_size(numel)에 전달되는 논리적 원소 수입니다. BlockQuantized 및 PackedSubByte는 정확한 정렬이 필요합니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<u64, DTypeFormatError> / SynopStorageFormatTag",
+    "desc_en": "Exact physical data byte size without integer overflow, or C99 ABI tag (DENSE=1, BLOCK_QUANTIZED=2, BIT_PACKED1=3, CUSTOM_FLOAT=4, PACKED_SUBBYTE=5, CUSTOM_QUANT=6).",
+    "desc_ko": "오버플로 없는 정확한 물리 데이터 바이트 수 또는 C99 ABI 태그(DENSE=1, BLOCK_QUANTIZED=2, BIT_PACKED1=3, CUSTOM_FLOAT=4, PACKED_SUBBYTE=5, CUSTOM_QUANT=6)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "DTypeFormatError::ByteSizeOverflow { numel }",
+      "when_en": "Element count multiplied by element/block byte width overflows u64.",
+      "when_ko": "원소 수와 바이트 폭의 곱이 u64 범위를 초과할 때 반환됩니다."
+    },
+    {
+      "code": "DTypeFormatError::UnalignedSubByteCount { numel, align_elems }",
+      "when_en": "numel is not a multiple of block_elements (BlockQuantized) or 8/gcd(w,8) (PackedSubByte).",
+      "when_ko": "numel이 block_elements 또는 서브바이트 그룹 크기의 배수가 아닐 때 반환됩니다."
+    },
+    {
+      "code": "DTypeFormatError::UnregisteredCustomQuant(u16)",
+      "when_en": "Calling const checked_byte_size on CustomQuant(id) instead of checked_byte_size_runtime.",
+      "when_ko": "CustomQuant(id)에 정적 checked_byte_size를 호출할 때 반환됩니다(런타임에는 checked_byte_size_runtime 사용)."
+    }
+  ],
+  "internals": {
+    "en": "Helper constructors: StorageFormat::fp4_e2m1_x2() (PackedSubByte, 2 elems/byte unscaled), mxfp4(), nvfp4(), and nf4(). BitPacked1 uses 64-bit word alignment: ceil(numel/64) * 8 bytes. CustomQuantId reserves 0x8000..=0xFFFF for external OOT codecs via CustomQuantRegistry (std feature).",
+    "ko": "편의 생성자로 fp4_e2m1_x2()(비 스케일 2원소/바이트), mxfp4(), nvfp4(), nf4()를 제공합니다. BitPacked1은 64비트 워드 정렬(ceil(numel/64) * 8바이트)을 사용합니다. CustomQuantId는 0x8000..=0xFFFF 범위를 외부 OOT 코덱(CustomQuantRegistry, std feature 필요)용으로 예약합니다."
+  },
+  "calls": {
+    "rs": "StorageFormat::mxfp4().checked_byte_size(1024)?",
+    "py": "synop.dtype.StorageFormat"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{ScalarDType, StorageFormat};\n\nassert_eq!(core::mem::size_of::<StorageFormat>(), 8);\nassert_eq!(StorageFormat::Dense(ScalarDType::F16).checked_byte_size(1024)?, 2048);\nassert_eq!(StorageFormat::BitPacked1.checked_byte_size(65)?, 16);\nassert_eq!(StorageFormat::mxfp4().checked_byte_size(32)?, 16);\nassert_eq!(StorageFormat::fp4_e2m1_x2().checked_byte_size(8)?, 4);",
+    "py": "import synop.dtype as dt\n\nprint(dt.StorageFormat)"
+  },
+  "compare": {
+    "bad_title_en": "Storing 4-bit weights as raw uint8 without format tag",
+    "bad_title_ko": "포맷 태그 없이 4비트 가중치를 uint8로 저장",
+    "good_title_en": "Typed 8B StorageFormat with checked byte-size math",
+    "good_title_ko": "검증된 바이트 계산을 갖춘 8B StorageFormat",
+    "bad_code": "let bytes = numel / 2; // Silently drops odd element!",
+    "good_code": "let bytes = StorageFormat::fp4_e2m1_x2().checked_byte_size(numel)?;"
+  },
+  "related": ["scalar-dtype", "quant-scheme", "bitpacked1", "float-spec"]
+}

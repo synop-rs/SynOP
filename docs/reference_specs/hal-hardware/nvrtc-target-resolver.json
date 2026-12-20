@@ -1,0 +1,75 @@
+{
+  "slug": "nvrtc-target-resolver",
+  "category": "hal-hardware",
+  "order": 16,
+  "group_en": "2. Core: Zero-NULL Memory & Traits",
+  "group_ko": "2. 코어: 제로-NULL 메모리 및 트레이트",
+  "name": "NvrtcTargetResolver",
+  "kind": "struct",
+  "module": "synop_hal::core::types",
+  "safety": "forward-compat",
+  "pytorch_equiv": "nvrtc --gpu-architecture selection",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Resolves NVRTC --gpu-architecture=compute_* flags (compute_70..compute_121a) with automatic clamping for older CUDA toolkits.",
+    "ko": "구버전 CUDA 툴킷 환경에서도 안전하게 PTX를 컴파일하도록 --gpu-architecture=compute_* 플래그(compute_70..compute_121a)를 자동 클램핑하는 리졸버입니다."
+  },
+  "why": {
+    "en": "Running a CUDA 12.4 libnvrtc against a Blackwell SM100/SM120 GPU fails if compute_100a or compute_120a is passed blindly. NvrtcTargetResolver clamps the flag and cleanly downgrades effective_fa to Fa2WarpMma.",
+    "ko": "CUDA 12.4 libnvrtc로 Blackwell SM100/SM120을 대상으로 compute_100a/120a를 그대로 넘기면 컴파일이 실패합니다. 이 리졸버는 플래그를 클램핑하고 effective_fa를 Fa2WarpMma로 안전하게 낮춥니다."
+  },
+  "signature": "pub struct NvrtcTargetResolver;\nimpl NvrtcTargetResolver {\n    pub const fn resolve_for_nvrtc(sm_arch: u32, nvrtc_major: i32, nvrtc_minor: i32) -> NvrtcTargetResolution;\n}",
+  "params": [
+    {
+      "name": "sm_arch",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Physical GPU SM number (major * 10 + minor, e.g., 89, 90, 100, 103, 120, 121).",
+      "desc_ko": "물리 GPU SM 번호입니다(예: 89, 90, 100, 103, 120, 121)."
+    },
+    {
+      "name": "nvrtc_major / nvrtc_minor",
+      "type": "i32 / i32",
+      "default": "required",
+      "desc_en": "Loaded libnvrtc version returned by nvrtcVersion.",
+      "desc_ko": "nvrtcVersion에서 얻은 로드된 libnvrtc 버전입니다."
+    }
+  ],
+  "returns": {
+    "type": "NvrtcTargetResolution",
+    "desc_en": "Contains requested_sm, resolved_sm, arch_flag, clamped_by_toolkit, and effective_fa (124B C99 POD SynopNvrtcTargetInfo).",
+    "ko": "requested_sm, resolved_sm, arch_flag, clamped_by_toolkit, effective_fa를 반환합니다(124B C99 POD SynopNvrtcTargetInfo)."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Computes ver_code = nvrtc_major * 100 + nvrtc_minor (e.g., 12.8 -> 1208). SM121 needs >= 1209 for compute_121a; SM120/SM100 need >= 1208 for compute_120a/compute_100a; SM90 needs >= 1200 for compute_90a. When clamped from sm_arch >= 100 down to compute_90/89, effective_fa becomes FlashAttentionVersion::Fa2WarpMma.",
+    "ko": "ver_code = nvrtc_major * 100 + nvrtc_minor(예: 12.8 → 1208)로 계산합니다. SM121은 1209 이상, SM120/SM100은 1208 이상, SM90은 1200 이상에서 -a 접미 타깃을 활성화합니다. SM100+가 구버전으로 클램핑되면 effective_fa는 Fa2WarpMma로 전환됩니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let res = NvrtcTargetResolver::resolve_for_nvrtc(120, 12, 4);\nassert!(res.clamped_by_toolkit && res.arch_flag == \"--gpu-architecture=compute_90\");",
+    "py": "res = synop.hal.resolve_nvrtc_target(120, 12, 4)\nprint(res.arch_flag, res.clamped_by_toolkit, res.effective_fa)",
+    "ts": "const res = resolveNvrtcTarget(120, 12, 4);\nconsole.log(res.archFlag, res.clampedByToolkit, res.effectiveFa);",
+    "cpp": "auto res = synop::hal::resolve_nvrtc_target(12, 0, 12, 4);",
+    "c99": "SynopNvrtcTargetInfo info;\nsynop_hal_resolve_nvrtc_target(12, 0, 12, 4, &info);",
+    "cs": "var res = SynopHal.ResolveNvrtcTarget(12, 0, 12, 4);",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{FlashAttentionVersion, NvrtcTargetResolver};\n\nlet native = NvrtcTargetResolver::resolve_for_nvrtc(120, 12, 8);\nassert!(!native.clamped_by_toolkit);\nassert_eq!(native.arch_flag, \"--gpu-architecture=compute_120a\");\nassert_eq!(native.effective_fa, FlashAttentionVersion::Fa2Sm120BlockScaled);\n\nlet clamped = NvrtcTargetResolver::resolve_for_nvrtc(120, 12, 4);\nassert!(clamped.clamped_by_toolkit);\nassert_eq!(clamped.effective_fa, FlashAttentionVersion::Fa2WarpMma);",
+    "py": "import synop\nr = synop.hal.resolve_nvrtc_target(100, 12, 4)\nassert r.clamped_by_toolkit\nassert r.arch_flag == \"--gpu-architecture=compute_90\"\nassert r.effective_fa == \"fa2_warp_mma\""
+  },
+  "compare": {
+    "bad_title_en": "Hardcode --gpu-architecture=compute_120a",
+    "bad_title_ko": "compute_120a 플래그 하드코딩",
+    "bad_code": "let opt = format!(\"--gpu-architecture=compute_{}a\", sm); // NVRTC error on CUDA 12.4!",
+    "good_title_en": "Toolkit-aware NvrtcTargetResolver",
+    "good_title_ko": "툴킷 버전 인지형 NvrtcTargetResolver",
+    "good_code": "let target = NvrtcTargetResolver::resolve_for_nvrtc(sm, nvrtc_major, nvrtc_minor);\n// passes target.arch_flag and routes via target.effective_fa"
+  },
+  "related": [
+    "gpu-arch-profile",
+    "compiled-kernel",
+    "accel-backends"
+  ]
+}

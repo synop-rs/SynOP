@@ -1,0 +1,70 @@
+{
+  "slug": "device-numeric-status",
+  "category": "safety-types",
+  "order": 14,
+  "group_en": "2. Zero-Byte Typestates & Numeric Latch (synop-compute)",
+  "group_ko": "2. 0바이트 타입스테이트 및 수치 래치 (synop-compute)",
+  "name": "DeviceNumericStatus",
+  "kind": "struct",
+  "module": "synop_compute::tensor",
+  "safety": "4B lock-free AtomicU32 · zero per-op host sync",
+  "pytorch_equiv": "torch.autograd.set_detect_anomaly(True) (zero-sync alternative)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Zero-sync 4-byte lock-free `AtomicU32` fault latch that records `NaN`, `+Inf`, `-Inf` flags and the first offending `op_tag` across CPU/GPU kernels for once-per-step inspection.",
+    "ko": "CPU/GPU 커널 실행 중 `NaN`, `+Inf`, `-Inf` 플래그와 최초 위반 `op_tag`를 락프리 `AtomicU32` 4바이트에 기록해 스텝 경계에서 단 한 번 검사하는 제로-싱크 래치입니다."
+  },
+  "why": {
+    "en": "Synchronizing host and device after every op destroys throughput (like `detect_anomaly(True)`). `DeviceNumericStatus` lets hot kernels latch faults with a single atomic write and lets `VerifiedGrads` / `GradScaler` check and clear once per optimizer step.",
+    "ko": "매 연산마다 호스트-디바이스 동기화를 수행하면 처리량이 급감합니다. `DeviceNumericStatus`는 핫 커널에서 단일 원자적 쓰기만으로 결함을 기록하고, `VerifiedGrads`와 `GradScaler`가 스텝 경계에서 한 번만 확인·초기화합니다."
+  },
+  "signature": "pub struct DeviceNumericStatus { bits: AtomicU32 } // FLAG_NAN (1<<31), FLAG_POS_INF (1<<30), FLAG_NEG_INF (1<<29), OP_TAG_MASK (0x1FFF_FFFF)",
+  "params": [
+    {
+      "name": "op_tag",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "29-bit operator/tensor tag masked with `OP_TAG_MASK` (`0x1FFF_FFFF`). Only the first non-zero tag is preserved.",
+      "desc_ko": "`OP_TAG_MASK`(`0x1FFF_FFFF`)로 마스킹되는 29비트 연산/텐서 태그입니다. 최초의 0이 아닌 태그만 보존됩니다."
+    },
+    {
+      "name": "kind",
+      "type": "NonFiniteError",
+      "default": "required",
+      "desc_en": "Fault kind flag OR'd into bits 29..=31 (`Nan`, `PosInfinity`, or `NegInfinity`).",
+      "desc_ko": "상위 29..=31비트에 누적 OR되는 오류 플래그(`Nan`, `PosInfinity`, `NegInfinity`)입니다."
+    }
+  ],
+  "returns": {
+    "type": "ComputeResult<()> / NumericStatusSnapshot",
+    "desc_en": "`check_and_clear()` atomically swaps `bits` to `0` and returns `Err(ComputeError::NonFinite)` if any flag was set. `snapshot()` returns `NumericStatusSnapshot` without clearing.",
+    "desc_ko": "`check_and_clear()`는 원자적으로 `bits`를 `0`으로 교체하고 오류 플래그가 있었으면 `Err(ComputeError::NonFinite)`를 반환합니다. `snapshot()`은 초기화 없이 상태를 읽습니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "Returned by `check_and_clear()` when `raw != 0`, reporting `index: first_op_tag as usize` and `primary_error()` (`NaN > +Inf > -Inf`).",
+      "when_ko": "`check_and_clear()` 호출 시 래치가 비어 있지 않으면 `primary_error()`(`NaN > +Inf > -Inf`)와 `first_op_tag`를 담아 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Bit layout matches both CPU `AtomicU32` and GPU `atomicOr`: bit 31 = `FLAG_NAN` (`0x8000_0000`), bit 30 = `FLAG_POS_INF` (`0x4000_0000`), bit 29 = `FLAG_NEG_INF` (`0x2000_0000`), bits 0..=28 = `OP_TAG_MASK` (`0x1FFF_FFFF`). `record` uses a CAS loop (`Release`/`Relaxed`) to preserve the first non-zero tag while accumulating all fault bits. Exposed over C99 via `synop_numeric_status_snapshot` (`20`-byte `SynopNumericStatusInfo`) and `synop_numeric_status_clear`, and in C++20 via `synop::numeric_status_snapshot()` / `numeric_status_clear()`.",
+    "ko": "비트 배치는 CPU `AtomicU32`와 GPU `atomicOr`에서 동일합니다: bit 31=`FLAG_NAN`, bit 30=`FLAG_POS_INF`, bit 29=`FLAG_NEG_INF`, bits 0..=28=`OP_TAG_MASK`. `record`는 CAS 루프로 모든 결함 플래그를 누적하면서도 최초의 0이 아닌 태그를 보존합니다. C99에서는 20바이트 `SynopNumericStatusInfo`로, C++20에서는 `numeric_status_snapshot()`으로 조회합니다."
+  },
+  "calls": {
+    "rs": "ctx.numeric_status().check_and_clear()?",
+    "cpp": "synop::numeric_status_snapshot()",
+    "c99": "synop_numeric_status_snapshot(&info)"
+  },
+  "examples": {
+    "rs": "use synop_compute::DeviceNumericStatus;\nuse synop_dtype::NonFiniteError;\n\nlet latch = DeviceNumericStatus::new();\nassert!(latch.is_clean());\nlatch.record(42, NonFiniteError::PosInfinity);\nlatch.record(99, NonFiniteError::Nan); // preserves first tag 42, ORs FLAG_NAN\nlet snap = latch.snapshot();\nassert_eq!(snap.first_op_tag, 42);\nassert_eq!(snap.primary_error(), Some(NonFiniteError::Nan));\nassert!(latch.check_and_clear().is_err());\nassert!(latch.is_clean());",
+    "cpp": "#include \"synop/safety.hpp\"\n\nauto snap = synop::numeric_status_snapshot();\nif (snap && !snap.value().is_clean) {\n    (void)synop::numeric_status_clear();\n}"
+  },
+  "compare": null,
+  "related": [
+    "verified-grads",
+    "typed-tensor",
+    "non-finite-error",
+    "synop-status"
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "slug": "hal-device-registry",
+  "category": "hal-hardware",
+  "order": 25,
+  "group_en": "4. Accelerators & OOT/NPU Backends",
+  "group_ko": "4. 가속기 및 OOT/NPU 백엔드",
+  "name": "HalDeviceRegistry",
+  "kind": "struct",
+  "module": "synop_hal::accel",
+  "safety": "thread-safe-global",
+  "pytorch_equiv": "torch.utils.rename_privateuse1_backend / PJRT plugin",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Process-global thread-safe registry for Out-of-Tree (kind.is_oot()), NPU (DeviceKind::NPU), and third-party OpenXLA PJRT C API .so plugins.",
+    "ko": "Out-of-Tree(kind.is_oot()), NPU(DeviceKind::NPU), 서드파티 OpenXLA PJRT C API .so 플러그인을 동적 등록하는 프로세스 전역 스레드 안전 레지스트리입니다."
+  },
+  "why": {
+    "en": "Lets hardware vendors add custom accelerators at runtime without recompiling synop-hal or modifying core match statements.",
+    "ko": "synop-hal을 재컴파일하거나 코어 분기 코드를 수정하지 않고도 벤더가 런타임에 새 가속기를 추가할 수 있게 합니다."
+  },
+  "signature": "pub struct HalDeviceRegistry;\nimpl HalDeviceRegistry {\n    pub fn register_device(dev: Arc<dyn HardwareDevice>);\n    pub fn register_pjrt_plugin(path: &str, kind: DeviceKind) -> HalResult<usize>;\n    pub fn registered_devices() -> Vec<Arc<dyn HardwareDevice>>;\n    pub fn clear_registered();\n}",
+  "params": [
+    {
+      "name": "dev",
+      "type": "Arc<dyn HardwareDevice>",
+      "default": "required",
+      "desc_en": "Custom backend implementation to append to the global registry.",
+      "desc_ko": "전역 레지스트리에 추가할 사용자 정의 백엔드 구현체입니다."
+    },
+    {
+      "name": "path",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Path to an OpenXLA PJRT C API plugin exporting GetPjrtApi.",
+      "desc_ko": "GetPjrtApi를 내보내는 OpenXLA PJRT C API 플러그인 경로입니다."
+    },
+    {
+      "name": "kind",
+      "type": "DeviceKind",
+      "default": "required",
+      "desc_en": "Target DeviceKind tag (e.g., TPU, NPU, or OOT).",
+      "desc_ko": "부여할 DeviceKind 태그(TPU, NPU, OOT 등)입니다."
+    }
+  ],
+  "returns": {
+    "type": "HalResult<usize> | Vec<Arc<dyn HardwareDevice>>",
+    "desc_en": "register_pjrt_plugin returns the count of newly registered addressable devices.",
+    "ko": "register_pjrt_plugin은 새로 등록된 디바이스 개수를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::Loader",
+      "when_en": "PJRT plugin cannot be opened or misses GetPjrtApi.",
+      "when_ko": "PJRT 플러그인을 열 수 없거나 GetPjrtApi 심볼이 없습니다."
+    },
+    {
+      "code": "HalError::DriverBackendError",
+      "when_en": "PJRT_Api struct_size < 608 or PJRT_Plugin_Initialize fails.",
+      "when_ko": "PJRT_Api struct_size가 608 미만이거나 PJRT_Plugin_Initialize가 실패했습니다."
+    }
+  ],
+  "internals": {
+    "en": "Backed by OnceLock<RwLock<Vec<Arc<dyn HardwareDevice>>>>. registered_devices() clones the Arc vector snapshot so readers never hold the lock across device execution.",
+    "ko": "OnceLock<RwLock<Vec<Arc<dyn HardwareDevice>>>>를 사용합니다. registered_devices()는 Arc 벡터 스냅샷을 복제 반환하여 실행 중 락 점유를 피합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "HalDeviceRegistry::register_device(custom_npu);\nlet count = HalDeviceRegistry::register_pjrt_plugin(\"/opt/npu/libpjrt_npu.so\", DeviceKind::NPU)?;",
+    "py": "count = synop.hal.hal_registry_device_count()",
+    "ts": "const count = registryDeviceCount();",
+    "cpp": "uint32_t count = synop::hal::registry_device_count();",
+    "c99": "uint32_t count = synop_hal_registry_device_count();",
+    "cs": "uint count = SynopHal.RegistryDeviceCount();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{CpuDevice, HalDeviceRegistry};\n\nlet before = HalDeviceRegistry::registered_devices().len();\nHalDeviceRegistry::register_device(CpuDevice::new(99));\nassert_eq!(HalDeviceRegistry::registered_devices().len(), before + 1);\nHalDeviceRegistry::clear_registered();",
+    "py": "import synop\nprint(\"Registered OOT/NPU devices:\", synop.hal.hal_registry_device_count())"
+  },
+  "compare": {
+    "bad_title_en": "Hardcoded backend enum requiring fork",
+    "bad_title_ko": "포크가 필요한 고정 백엔드 분기",
+    "bad_code": "match kind { CPU => ..., CUDA => ..., _ => panic!(\"unsupported\") }",
+    "good_title_en": "Dynamic HalDeviceRegistry + PJRT C API",
+    "good_title_ko": "동적 HalDeviceRegistry 및 PJRT C API",
+    "good_code": "HalDeviceRegistry::register_pjrt_plugin(plugin_path, DeviceKind::NPU)?;"
+  },
+  "related": [
+    "enumerate-all-devices",
+    "hardware-device",
+    "accel-backends"
+  ]
+}

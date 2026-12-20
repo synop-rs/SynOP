@@ -1,0 +1,65 @@
+{
+  "slug": "scalar-dtype",
+  "category": "dtype-opschema",
+  "order": 1,
+  "group_en": "1. Scalar DTypes, FP8 & Storage Formats",
+  "group_ko": "1. 33종 스칼라 DType · FP8 · 저장 포맷",
+  "name": "ScalarDType",
+  "kind": "enum",
+  "module": "synop_dtype::format",
+  "safety": "no_std + forbid(unsafe_code) + 1B niche",
+  "pytorch_equiv": "torch.dtype",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "1-byte NonZero-niche enum covering all 33 byte-addressable scalar, affine-quant, FP8, quad-precision, and complex data types.",
+    "ko": "33종의 바이트 주소 지정 스칼라, 아핀 양자화, FP8, 4배정밀도 및 복소수 데이터 타입을 표현하는 1바이트 NonZero-niche 열거형입니다."
+  },
+  "why": {
+    "en": "Standard ML runtimes scatter dtype tags across C++ enums, Python singletons, and backend flags. ScalarDType gives one frozen 1B ABI discriminant shared across Rust, Python, C99, and IR metadata with Option<ScalarDType> still occupying exactly 1 byte.",
+    "ko": "일반 ML 런타임은 dtype 태그를 C++ 열거형, Python 싱글턴, 백엔드 플래그에 분산시킵니다. ScalarDType은 Rust, Python, C99, IR 메타데이터가 공유하는 단일 1바이트 고정 ABI 판별자를 제공하며 Option<ScalarDType>도 정확히 1바이트를 유지합니다."
+  },
+  "signature": "pub enum ScalarDType /* repr(u8), 33 variants, size=1B, Option<ScalarDType>=1B */",
+  "params": [
+    {
+      "name": "variant",
+      "type": "u8 tag (1..=50)",
+      "default": "required",
+      "desc_en": "Frozen SynopDTypeTag value (0 is INVALID). Bool(1), U8..I128(2..=11), QInt8/QUInt8/QInt32(12..=14), F16/BF16/TF32/F32/F64/F128(16..=21), 9x FP8(32..=40), C32/C64/C128/C256(47..=50).",
+      "desc_ko": "고정 SynopDTypeTag 값(0은 INVALID)입니다. Bool(1), U8..I128(2..=11), QInt8/QUInt8/QInt32(12..=14), F16/BF16/TF32/F32/F64/F128(16..=21), FP8 9종(32..=40), C32/C64/C128/C256(47..=50)으로 구성됩니다."
+    }
+  ],
+  "returns": {
+    "type": "usize / DTypeCategory / Option<FloatSpec>",
+    "desc_en": "const fn queries return exact byte_size() (1, 2, 4, 8, 16, or 32), align_bytes() (complex aligns to real component), category(), is_floating(), is_complex(), and float_spec().",
+    "desc_ko": "const fn 질의를 통해 정확한 byte_size()(1, 2, 4, 8, 16, 32), align_bytes()(복소수는 실수부 기준 정렬), category(), is_floating(), is_complex(), float_spec()을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "DTypeFormatError::UnknownDTypeTag(u32)",
+      "when_en": "Returned by SynopDTypeTag::into_scalar_dtype when given 0 or an unassigned numeric tag.",
+      "when_ko": "SynopDTypeTag::into_scalar_dtype에 0 또는 미할당 숫자 태그가 전달될 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Verified at compile time: size_of::<ScalarDType>() == 1 and size_of::<Option<ScalarDType>>() == 1. Complex alignment equals its real component (C32: 2B, C64: 4B, C128: 8B, C256: 16B). float_spec() returns Some for F16, BF16, TF32, F32, F64, and all 9 FP8 types, and None for F128, integers, bool, affine quant, and complex types. Python exposes all 33 singletons plus PyTorch-ergonomic aliases.",
+    "ko": "컴파일 타임에 size_of::<ScalarDType>() == 1 및 size_of::<Option<ScalarDType>>() == 1이 증명됩니다. 복소수 정렬은 실수부 크기를 따릅니다(C32: 2B, C64: 4B, C128: 8B, C256: 16B). float_spec()은 F16/BF16/TF32/F32/F64 및 FP8 9종에 Some을 반환하고 F128, 정수, bool, 아핀 양자화, 복소수에는 None을 반환합니다. Python은 33개 싱글턴과 PyTorch 호환 별칭을 함께 노출합니다."
+  },
+  "calls": {
+    "rs": "ScalarDType::BF16.byte_size()",
+    "py": "synop.dtype.bf16",
+    "c99": "synop_dtype_info(tag, &out_info)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{ScalarDType, SynopDTypeTag};\n\nassert_eq!(ScalarDType::ALL.len(), 33);\nassert_eq!(ScalarDType::C256.byte_size(), 32);\nassert_eq!(ScalarDType::C256.align_bytes(), 16);\nlet dt = SynopDTypeTag(SynopDTypeTag::F8E4M3FN).into_scalar_dtype()?;\nassert_eq!(dt.canonical_name(), \"float8_e4m3fn\");",
+    "py": "import synop.dtype as dt\n\nassert dt.f16 is dt.float16\nassert dt.dtype_category(dt.f8_e4m3fn) == \"Float8\"\nprint(dt.f128, dt.c256, dt.qint8)"
+  },
+  "compare": {
+    "bad_title_en": "Ad-hoc integer dtype checks",
+    "bad_title_ko": "임의 정수 dtype 비교",
+    "good_title_en": "1B NonZero-niche ScalarDType + frozen ABI tag",
+    "good_title_ko": "1B NonZero-niche ScalarDType + 고정 ABI 태그",
+    "bad_code": "// Silent typo or invalid tag 0 accepted\nfn elem_bytes(dt: u32) -> usize { if dt == 19 { 4 } else { 0 } }",
+    "good_code": "let dt = SynopDTypeTag(raw).into_scalar_dtype()?;\nlet bytes = dt.byte_size(); // Exhaustive match over 33 variants"
+  },
+  "related": ["storage-format", "fp8-formats", "float-spec", "classify-cast", "cast-dense-bytes"]
+}

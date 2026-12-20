@@ -1,0 +1,107 @@
+{
+  "slug": "hardware-device",
+  "category": "hal-hardware",
+  "order": 11,
+  "group_en": "2. Core: Zero-NULL Memory & Traits",
+  "group_ko": "2. 코어: 제로-NULL 메모리 및 트레이트",
+  "name": "HardwareDevice",
+  "kind": "trait",
+  "module": "synop_hal::core::device",
+  "safety": "dyn-compatible",
+  "pytorch_equiv": "c10::DeviceGuard + Allocator + Stream",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Core dyn-compatible hardware trait (zero associated types, zero generic methods) unifying allocation, streams, events, compilation, launch, and async DMA.",
+    "ko": "연관 타입·제네릭 메서드가 없는 dyn 호환 핵심 하드웨어 트레이트로, 메모리 할당·스트림·이벤트·커널 컴파일·실행·비동기 DMA를 통합합니다."
+  },
+  "why": {
+    "en": "Allows CpuDevice, CudaDevice, RocmDevice, MetalDevice, VulkanDevice, TpuDevice, and external NPU plugins to coexist inside a single Vec<Arc<dyn HardwareDevice>> with zero generic viral spread.",
+    "ko": "CpuDevice, CudaDevice, RocmDevice, MetalDevice, VulkanDevice, TpuDevice 및 외부 NPU 플러그인을 단일 Vec<Arc<dyn HardwareDevice>>로 다룰 수 있게 합니다."
+  },
+  "signature": "pub trait HardwareDevice: Send + Sync + 'static {\n    fn handle(&self) -> DeviceHandle;\n    fn capabilities(&self) -> &DeviceCapabilitiesTable;\n    fn allocate(&self, bytes: usize, align: usize, hint: AllocHint) -> HalResult<Box<dyn DeviceBuffer>>;\n    fn create_stream(&self, prio: StreamPriority, lease: StreamLeaseKind, part: Option<PartitionId>) -> HalResult<Arc<dyn ExecutionStream>>;\n    fn record_event(&self, stream: &dyn ExecutionStream, flags: EventFlags) -> HalResult<HalEventToken>;\n    fn query_event(&self, token: &HalEventToken) -> HalResult<bool>;\n    fn wait_event(&self, stream: &dyn ExecutionStream, token: &HalEventToken) -> HalResult<()>;\n    fn elapsed_ms(&self, start: &HalEventToken, end: &HalEventToken) -> HalResult<f32>;\n    fn compile_kernel(&self, spec: &KernelSpec<'_>) -> HalResult<Box<dyn CompiledKernel>>;\n    fn launch(&self, stream: &dyn ExecutionStream, kernel: &dyn CompiledKernel, args: &KernelArgs<'_>, ctx: &ExecutionContext) -> HalResult<()>;\n    fn copy_async(&self, stream: &dyn ExecutionStream, src: CopyEndpoint<'_>, dst: CopyEndpoint<'_>, bytes: usize) -> HalResult<()>;\n    fn synchronize(&self, stream: &dyn ExecutionStream) -> HalResult<()>;\n    fn shutdown(&self) -> HalResult<()>;\n    fn supported_extensions(&self) -> DeviceExtensionSet { DeviceExtensionSet::from_caps(self.capabilities()) }\n}",
+  "params": [
+    {
+      "name": "bytes / align / hint",
+      "type": "usize / usize / AllocHint",
+      "default": "required",
+      "desc_en": "Allocation size, alignment, and 16B C99 AllocHint flags (ZERO_INIT, HOST_PINNED, HOST_VISIBLE_UMA, etc.).",
+      "desc_ko": "할당 크기, 정렬, 16B C99 AllocHint 플래그입니다."
+    },
+    {
+      "name": "spec",
+      "type": "&KernelSpec<'_>",
+      "default": "required",
+      "desc_en": "Zero-alloc kernel artifact specification with target_kind and format_tag (PTX, NVRTC, HSACO, MSL, SPIR-V, StableHLO, W^X).",
+      "desc_ko": "target_kind와 format_tag를 포함한 제로 할당 커널 아티팩트 사양입니다."
+    },
+    {
+      "name": "args",
+      "type": "&KernelArgs<'_>",
+      "default": "required",
+      "desc_en": "Zero-alloc launch packet holding LaunchGrid, buffer refs, u64 scalars, and push constants.",
+      "desc_ko": "LaunchGrid, 버퍼 참조, u64 스칼라, 푸시 상수를 담는 제로 할당 실행 패킷입니다."
+    },
+    {
+      "name": "src / dst / bytes",
+      "type": "CopyEndpoint<'_> / usize",
+      "default": "required",
+      "desc_en": "Validated host/device endpoints and transfer size for DMA copy.",
+      "desc_ko": "DMA 복사를 위한 검증된 호스트/디바이스 엔드포인트와 전송 바이트 수입니다."
+    }
+  ],
+  "returns": {
+    "type": "HalResult<T>",
+    "desc_en": "Every fallible method returns HalResult<T> without panicking across backend boundaries.",
+    "ko": "실패 가능한 모든 메서드는 패닉 없이 HalResult<T>를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::DeviceShutDown",
+      "when_en": "allocate or launch called after shutdown().",
+      "when_ko": "shutdown() 이후 allocate 또는 launch가 호출되었습니다."
+    },
+    {
+      "code": "HalError::DeviceMismatch",
+      "when_en": "Stream or buffer belongs to a different DeviceHandle.",
+      "when_ko": "스트림 또는 버퍼가 다른 DeviceHandle 소유입니다."
+    },
+    {
+      "code": "HalError::UnsupportedCapability",
+      "when_en": "Backend does not support the requested format_tag or P2P copy.",
+      "when_ko": "백엔드가 요청한 format_tag 또는 P2P 복사를 지원하지 않습니다."
+    }
+  ],
+  "internals": {
+    "en": "Enforces object safety (dyn compatibility) by design so plugins can be registered dynamically through HalDeviceRegistry. supported_extensions() returns a 4-byte DeviceExtensionSet bitmask derived from DeviceCapabilitiesTable.",
+    "ko": "HalDeviceRegistry를 통한 동적 플러그인 등록을 위해 의도적으로 객체 안전성(dyn 호환)을 유지합니다. supported_extensions()는 DeviceCapabilitiesTable에서 4바이트 DeviceExtensionSet 비트마스크를 도출합니다."
+  },
+  "diagram": "flowchart LR\n    DEV[\"Arc&lt;dyn HardwareDevice&gt;\"] --> BUF[\"allocate() -&gt; Box&lt;dyn DeviceBuffer&gt;\"]\n    DEV --> STR[\"create_stream() -&gt; Arc&lt;dyn ExecutionStream&gt;\"]\n    DEV --> KRN[\"compile_kernel() -&gt; Box&lt;dyn CompiledKernel&gt;\"]\n    BUF & STR & KRN --> L[\"launch() + copy_async()\"]\n    L --> EV[\"record_event() -&gt; 24B HalEventToken\"]",
+  "calls": {
+    "rs": "let devs = enumerate_all_devices()?;\nlet dev = &devs[0];\nlet stream = dev.create_stream(StreamPriority::Normal, StreamLeaseKind::Pooled, None)?;",
+    "py": "devs = synop.hal.enumerate_devices()\nprint(devs[0].name, devs[0].kind)",
+    "ts": "const devs = enumerateDevices();\nconsole.log(devs[0].name, devs[0].kind);",
+    "cpp": "auto devs = synop::hal::enumerate_devices();",
+    "c99": "SynopDeviceInfo devs[8]; size_t n = 0;\nsynop_hal_enumerate_devices(devs, 8, &n);",
+    "cs": "var devs = SynopHal.EnumerateDevices();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{AllocHint, CpuDevice, HardwareDevice, StreamLeaseKind, StreamPriority};\n\nlet dev = CpuDevice::new(0);\nlet buf = dev.allocate(1024, 64, AllocHint::DEFAULT.with_flag(AllocHint::ZERO_INIT))?;\nlet stream = dev.create_stream(StreamPriority::Normal, StreamLeaseKind::Pooled, None)?;\nassert_eq!(buf.byte_len(), 1024);\ndev.synchronize(stream.as_ref())?;",
+    "py": "import synop\ninfo = synop.hal.cpu_device_info()\nprint(info.name, info.compute_unit_count, info.cache_line_bytes)"
+  },
+  "compare": {
+    "bad_title_en": "Generic-heavy trait blocking dyn dispatch",
+    "bad_title_ko": "dyn 디스패치를 막는 제네릭 트레이트",
+    "bad_code": "trait BadDevice { type Buf; fn launch<K>(&self, k: K); } // cannot form Vec<Arc<dyn BadDevice>>",
+    "good_title_en": "Dyn-compatible HardwareDevice",
+    "good_title_ko": "dyn 호환 HardwareDevice",
+    "good_code": "let all: Vec<Arc<dyn HardwareDevice>> = enumerate_all_devices()?;"
+  },
+  "related": [
+    "device-buffer",
+    "execution-stream",
+    "compiled-kernel",
+    "enumerate-all-devices",
+    "hal-device-registry"
+  ]
+}

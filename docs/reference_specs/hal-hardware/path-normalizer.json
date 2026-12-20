@@ -1,0 +1,97 @@
+{
+  "slug": "path-normalizer",
+  "category": "hal-hardware",
+  "order": 5,
+  "group_en": "1. OS PAL (Dynamic Driver Firewall)",
+  "group_ko": "1. OS PAL (동적 드라이버 방화벽)",
+  "name": "PathNormalizer",
+  "kind": "struct",
+  "module": "synop_hal::pal::loader",
+  "safety": "zip-slip-firewall",
+  "pytorch_equiv": "N/A (security boundary)",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Zero-sized path security firewall blocking ZIP-slip traversal, Windows reserved names, control bytes, ADS colons, and symlink escapes.",
+    "ko": "ZIP-slip 경로 탈출, Windows 예약 장치명, 제어 바이트, ADS 콜론, 심볼릭 링크 우회를 차단하는 0바이트 경로 보안 방화벽입니다."
+  },
+  "why": {
+    "en": "Model checkpoints, archives, and explicit plugin paths come from untrusted external inputs. PathNormalizer validates every entry before touching the filesystem or calling dlopen().",
+    "ko": "모델 체크포인트, 아카이브, 명시적 플러그인 경로는 외부 입력에서 옵니다. PathNormalizer는 파일시스템 접근 및 dlopen() 호출 전에 모든 경로를 검증합니다."
+  },
+  "signature": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]\npub struct PathNormalizer;\nimpl PathNormalizer {\n    pub const MAX_SAFE_REL_PATH_BYTES: usize = 4096;\n    pub fn is_windows_reserved_component(component: &str) -> bool;\n    pub fn validate_archive_entry(raw: &str) -> Result<(), LoaderError>;\n    pub fn normalize_archive_entry(raw: &str) -> Result<String, LoaderError>;\n    pub fn join_confined(base_dir: &Path, archive_entry: &str) -> Result<PathBuf, LoaderError>;\n    pub fn validate_explicit_library_path(path: &Path) -> Result<PathBuf, LoaderError>;\n}",
+  "params": [
+    {
+      "name": "base_dir",
+      "type": "&Path",
+      "default": "required",
+      "desc_en": "Confined root directory under which archive_entry must stay.",
+      "desc_ko": "archive_entry가 벗어나지 않아야 하는 기준 디렉터리입니다."
+    },
+    {
+      "name": "archive_entry",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Relative POSIX-style path (max 4096 bytes, no leading '/', '..', '.', '\\', ':', or control bytes).",
+      "desc_ko": "상대 POSIX 경로입니다(최대 4096바이트, 선행 '/', '..', '.', '\\', ':', 제어 문자 금지)."
+    },
+    {
+      "name": "path",
+      "type": "&Path",
+      "default": "required",
+      "desc_en": "Absolute shared-library path to canonicalize for ExplicitAbsPathOnly loading.",
+      "desc_ko": "ExplicitAbsPathOnly 로딩을 위해 정규화할 절대 공유 라이브러리 경로입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<PathBuf, LoaderError>",
+    "desc_en": "Confined joined PathBuf or canonicalized explicit library path.",
+    "ko": "기준 디렉터리 내부의 안전한 PathBuf 또는 정규화된 절대 라이브러리 경로를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "LoaderError::PathTraversal",
+      "when_en": "Empty, > 4096B, leading '/', control byte, '\\', ':', '.', '..', trailing '.'/' ', or Windows reserved name (CON/PRN/AUX/NUL/COM1-9/LPT1-9).",
+      "when_ko": "빈 문자열, 4096B 초과, 선행 '/', 제어 바이트, '\\', ':', '.', '..', 끝 '.'/' ', Windows 예약 이름 등이 포함된 경우입니다."
+    },
+    {
+      "code": "LoaderError::SymlinkEscape",
+      "when_en": "Existing joined path is a symlink or reparse point.",
+      "when_ko": "결합된 경로가 기존 심볼릭 링크 또는 리파스 포인트인 경우입니다."
+    },
+    {
+      "code": "LoaderError::PolicyViolation",
+      "when_en": "validate_explicit_library_path received a non-absolute path.",
+      "when_ko": "validate_explicit_library_path에 상대 경로가 전달되었습니다."
+    }
+  ],
+  "internals": {
+    "en": "Zero-byte ZST delegating symlink inspection and canonicalization to OsPal so it contains zero #[cfg(target_os)] blocks. Enforces identical safety rules on Linux, macOS, and Windows archives.",
+    "ko": "0바이트 ZST로 심볼릭 링크 검사와 정규화를 OsPal에 위임하므로 #[cfg(target_os)] 분기가 전혀 없습니다. Linux, macOS, Windows에서 동일한 아카이브 보안 규칙을 강제합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let safe = PathNormalizer::join_confined(Path::new(\"/tmp/models\"), \"weights/layer0.bin\")?;",
+    "py": "safe = synop.hal.join_confined_path(\"/tmp/models\", \"weights/layer0.bin\")",
+    "ts": "const safe = joinConfinedPath(\"/tmp/models\", \"weights/layer0.bin\");",
+    "cpp": "auto safe = synop::hal::join_confined_path(\"/tmp/models\", \"weights/layer0.bin\");",
+    "c99": "char out[512]; size_t n = 0;\nsynop_hal_join_confined_path(\"/tmp/models\", \"weights/layer0.bin\", out, sizeof(out), &n);",
+    "cs": "var safe = SynopHal.JoinConfinedPath(\"/tmp/models\", \"weights/layer0.bin\");",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use std::path::Path;\nuse synop_hal::PathNormalizer;\n\nassert!(PathNormalizer::join_confined(Path::new(\"/tmp/box\"), \"a/b.bin\").is_ok());\nassert!(PathNormalizer::join_confined(Path::new(\"/tmp/box\"), \"../etc/passwd\").is_err());\nassert!(PathNormalizer::validate_archive_entry(\"CON.txt\").is_err());",
+    "py": "import synop\nprint(synop.hal.join_confined_path(\"/tmp/box\", \"a/b.bin\"))\ntry:\n    synop.hal.join_confined_path(\"/tmp/box\", \"../escape\")\nexcept ValueError as e:\n    print(\"Blocked:\", e)"
+  },
+  "compare": {
+    "bad_title_en": "Blind Path::join on archive entry",
+    "bad_title_ko": "검증 없는 Path::join 호출",
+    "bad_code": "let target = base.join(\"../../etc/passwd\"); // escapes base directory!",
+    "good_title_en": "PathNormalizer::join_confined",
+    "good_title_ko": "PathNormalizer::join_confined 방화벽",
+    "good_code": "let target = PathNormalizer::join_confined(base, entry)?; // blocks traversal & symlinks"
+  },
+  "related": [
+    "os-pal",
+    "dynamic-lib"
+  ]
+}

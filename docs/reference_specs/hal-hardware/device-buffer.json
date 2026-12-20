@@ -1,0 +1,75 @@
+{
+  "slug": "device-buffer",
+  "category": "hal-hardware",
+  "order": 12,
+  "group_en": "2. Core: Zero-NULL Memory & Traits",
+  "group_ko": "2. 코어: 제로-NULL 메모리 및 트레이트",
+  "name": "DeviceBuffer",
+  "kind": "trait",
+  "module": "synop_hal::core::device",
+  "safety": "zero-null",
+  "pytorch_equiv": "c10::DataPtr / UntypedStorage",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Dyn-compatible hardware memory buffer trait (Any + Send + Sync + 'static) with built-in DeviceBacking non-null validation helpers.",
+    "ko": "DeviceBacking 비-NULL 검증 헬퍼를 내장한 dyn 호환 하드웨어 메모리 버퍼 트레이트(Any + Send + Sync + 'static)입니다."
+  },
+  "why": {
+    "en": "Abstracts 64B-aligned host CpuBuffer, CUDA device memory, ROCm HIP allocations, Apple Metal UMA shared buffers, Vulkan storage buffers, and TPU HBM buffers behind one safe interface.",
+    "ko": "64B 정렬 CpuBuffer, CUDA VRAM, ROCm HIP 메모리, Metal UMA 공유 버퍼, Vulkan 스토리지 버퍼, TPU HBM 버퍼를 단일 안전 인터페이스로 추상화합니다."
+  },
+  "signature": "pub trait DeviceBuffer: Any + Send + Sync + 'static {\n    fn device(&self) -> DeviceHandle;\n    fn byte_len(&self) -> usize;\n    fn align(&self) -> usize;\n    fn raw_ptr(&self) -> usize;\n    fn as_host_slice(&self) -> Option<&[u8]>;\n    fn as_host_slice_mut(&mut self) -> Option<&mut [u8]>;\n    fn as_any(&self) -> &dyn Any;\n}\nimpl dyn DeviceBuffer {\n    pub fn downcast_ref<T: DeviceBuffer>(&self) -> Option<&T>;\n    pub fn is_empty(&self) -> bool;\n    pub fn is_host_accessible(&self) -> bool;\n    pub fn backing(&self) -> HalResult<DeviceBacking>;\n    pub fn require_device_addr(&self, op: &'static str) -> HalResult<DeviceAddr>;\n}",
+  "params": [
+    {
+      "name": "op",
+      "type": "&'static str",
+      "default": "required",
+      "desc_en": "Operation label reported by require_device_addr on Empty or NULL buffers.",
+      "desc_ko": "Empty 또는 NULL 버퍼일 때 require_device_addr에 기록되는 연산 이름입니다."
+    }
+  ],
+  "returns": {
+    "type": "HalResult<DeviceBacking> | HalResult<DeviceAddr> | Option<&[u8]>",
+    "desc_en": "Non-null backing/addr for dispatch, or Some(&[u8]) for host-accessible / UMA buffers (None on discrete GPU VRAM).",
+    "ko": "디스패치용 비-NULL 배킹/주소 또는 호스트/UMA 접근 가능 버퍼의 슬라이스(외장 GPU VRAM은 None)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::NullPointer",
+      "when_en": "Non-empty buffer reports raw_ptr() == 0, or require_device_addr() called on empty buffer.",
+      "when_ko": "비어 있지 않은 버퍼의 raw_ptr()이 0이거나 빈 버퍼에 require_device_addr()를 호출한 경우입니다."
+    }
+  ],
+  "internals": {
+    "en": "Discrete backends (CudaBuffer, RocmBuffer, TpuBuffer) return None from as_host_slice() so callers must transfer via CopyEndpoint and HardwareDevice::copy_async(). Host-visible backends (CpuBuffer, MetalBuffer UMA) expose slices directly.",
+    "ko": "외장 백엔드(CudaBuffer, RocmBuffer, TpuBuffer)는 as_host_slice()에서 None을 반환하여 CopyEndpoint와 copy_async()를 통한 DMA 전송을 강제합니다. 호스트 가시 백엔드(CpuBuffer, MetalBuffer UMA)는 슬라이스를 직접 노출합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let buf = dev.allocate(256, 64, AllocHint::DEFAULT)?;\nlet addr = buf.require_device_addr(\"my_kernel\")?;",
+    "py": "# Managed inside Rust; raw addresses checked via synop._core.hal.is_valid_device_addr.",
+    "ts": "// Managed inside Rust; device capabilities queried via enumerateDevices().",
+    "cpp": "// Managed inside Rust; raw addresses validated via synop::hal::is_valid_device_addr().",
+    "c99": "/* Managed inside Rust behind opaque handles. */",
+    "cs": "// Managed inside Rust; validated via SynopHal.IsValidDeviceAddr().",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{AllocHint, CpuDevice, HardwareDevice};\n\nlet dev = CpuDevice::new(0);\nlet mut buf = dev.allocate(128, 64, AllocHint::DEFAULT.with_flag(AllocHint::ZERO_INIT))?;\nassert!(buf.is_host_accessible());\nlet addr = buf.require_device_addr(\"fill\")?;\nassert!(addr.get() != 0);\nbuf.as_host_slice_mut().unwrap()[0] = 42;",
+    "py": "import synop\ninfo = synop.hal.cpu_device_info()\nprint(\"Cache line alignment:\", info.cache_line_bytes)"
+  },
+  "compare": {
+    "bad_title_en": "Assume every buffer is CPU-dereferenceable",
+    "bad_title_ko": "모든 버퍼를 CPU에서 직접 역참조",
+    "bad_code": "let ptr = buf.raw_ptr() as *const u8;\nunsafe { *ptr }; // segfault on discrete CUDA VRAM!",
+    "good_title_en": "Branch on as_host_slice() or copy_async()",
+    "good_title_ko": "as_host_slice() 확인 또는 copy_async() 사용",
+    "good_code": "if let Some(slice) = buf.as_host_slice() {\n    read(slice);\n} else {\n    dev.copy_async(stream, CopyEndpoint::device_buf(&*buf, 0), CopyEndpoint::host_slice_mut(&mut dst, false), n)?;\n}"
+  },
+  "related": [
+    "device-addr",
+    "device-backing",
+    "hardware-device",
+    "hal-error"
+  ]
+}

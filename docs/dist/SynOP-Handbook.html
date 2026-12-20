@@ -805,6 +805,44 @@ tbody tr:hover { background: var(--accent-soft); }
   user-select: none;
 }
 .api-ex-fold .code-block { margin-top: 0.45rem; margin-bottom: 0; }
+
+/* Dedicated 1-Item-Per-Page Reference Specs & Concept Primers */
+.spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
+  gap: 0.78rem;
+  margin: 0.7rem 0 1.5rem;
+}
+.spec-card {
+  display: flex; flex-direction: column; gap: 0.35rem;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 0.85rem 0.95rem;
+  color: var(--text); text-decoration: none;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+.spec-card:hover { border-color: var(--accent); transform: translateY(-2px); text-decoration: none; }
+.spec-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem; }
+.spec-card-name code {
+  font-size: 0.92rem; font-weight: 700; color: var(--text);
+  border: none; background: transparent; padding: 0;
+}
+.spec-card-desc {
+  margin: 0; font-size: 0.82rem; line-height: 1.48; color: var(--text-muted); flex: 1;
+}
+.spec-card-cta { font-size: 0.78rem; font-weight: 700; color: var(--accent); margin-top: 0.15rem; }
+.spec-hero-badges { display: flex; flex-wrap: wrap; gap: 0.42rem; margin-bottom: 0.55rem; }
+.spec-title code {
+  font-size: inherit; border: none; background: transparent; padding: 0; color: var(--text);
+}
+.spec-lead { font-size: 1.02rem; line-height: 1.65; color: var(--text); margin: 0.4rem 0 1.25rem; }
+.pill-teal { background: var(--teal-soft); color: var(--teal); border-color: rgba(46, 168, 156, 0.35); }
+.rel-chip-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.6rem 0 1.6rem; }
+.rel-chip {
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.32rem 0.8rem; font-size: 0.83rem; font-weight: 600; color: var(--text);
+}
+.rel-chip:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+.rel-chip code { border: none; background: transparent; padding: 0; font-size: 0.82rem; }
 .dg-edge-label rect {
   fill: var(--bg-surface);
   stroke: var(--border-strong);
@@ -1014,7 +1052,7 @@ tbody tr:hover { background: var(--accent-soft); }
     <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; ENGLISH</div>
     <h1>SynOP Developer &amp; AI Documentation</h1>
     <p>Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, serving, universal RL, deep diagnostics, and cross-framework central-hub transpilation — engineered for compile-time NULL / NaN / Inf elimination and 100% 6-language parity.</p>
-    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-20T02:44:15Z</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-20T04:17:28Z</p>
   </header>
 
   <h2>Table of Contents</h2>

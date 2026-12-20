@@ -1,0 +1,89 @@
+{
+  "slug": "synop-status",
+  "category": "safety-types",
+  "order": 18,
+  "group_en": "3. C99 ABI PanicFirewall & ErrorSlot (synop-ffi)",
+  "group_ko": "3. C99 ABI PanicFirewall 및 ErrorSlot (synop-ffi)",
+  "name": "SynopStatus",
+  "kind": "type alias",
+  "module": "synop_ffi::firewall",
+  "safety": "4B fixed-width C99 ABI u32",
+  "pytorch_equiv": "c10::Error / PyObject* NULL + errno",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Fixed-width 32-bit C99 ABI status code (`pub type SynopStatus = u32`) returned by guarded `extern \"C\"` calls, where `0` is `SYNOP_OK` and `1..=6` / `255` classify boundary errors.",
+    "ko": "보호된 모든 `extern \"C\"` 호출이 반환하는 고정 폭 32비트 C99 ABI 상태 코드(`u32`)입니다. `0`은 성공(`SYNOP_OK`), `1..=6`과 `255`는 오류 종류를 나타냅니다."
+  },
+  "why": {
+    "en": "Using a fixed-width `u32` (never C `int` or Rust `enum` with unspecified repr) guarantees identical ABI representation across Linux, macOS, Windows, ARM64, WebAssembly, C++20, C#, Java Panama FFM, and Node-API.",
+    "ko": "플랫폼별 크기가 다른 C `int`나 표현이 모호한 열거형 대신 고정 폭 `u32`를 사용해 Linux, macOS, Windows, ARM64, C++20, C#, Java Panama FFM, Node-API 전역에서 동일한 ABI를 보장합니다."
+  },
+  "signature": "pub type SynopStatus = u32; // SYNOP_OK=0, NULL_POINTER=1, INVALID_ARG=2, NON_FINITE=3, OUT_OF_DOMAIN=4, COMPUTE=5, RL=6, PANIC=255",
+  "params": [],
+  "returns": {
+    "type": "u32",
+    "desc_en": "Exact constants mirrored verbatim in `cpp/include/synop/synop_c.h` (`0u`, `1u`, `2u`, `3u`, `4u`, `5u`, `6u`, `255u`).",
+    "desc_ko": "`cpp/include/synop/synop_c.h`에 동일한 상수(`0u`~`6u`, `255u`)로 정의됩니다."
+  },
+  "errors": [
+    {
+      "code": "SYNOP_OK = 0",
+      "when_en": "Call succeeded with no error.",
+      "when_ko": "호출이 성공했습니다."
+    },
+    {
+      "code": "SYNOP_ERR_NULL_POINTER = 1",
+      "when_en": "Required pointer/slice argument was NULL (`NonNull::new` rejected it).",
+      "when_ko": "필수 포인터/슬라이스 인자가 NULL일 때 반환합니다."
+    },
+    {
+      "code": "SYNOP_ERR_INVALID_ARG = 2",
+      "when_en": "Invalid dimension, length, index, or `ComputeError::InvalidArgument`.",
+      "when_ko": "잘못된 차원, 길이, 인덱스 또는 `InvalidArgument` 오류입니다."
+    },
+    {
+      "code": "SYNOP_ERR_NON_FINITE = 3",
+      "when_en": "`NaN`, `+Inf`, or `-Inf` violated a finite or `MaskSafe` invariant.",
+      "when_ko": "`NaN`, `+Inf`, `-Inf`가 유한 또는 `MaskSafe` 불변식을 위반했습니다."
+    },
+    {
+      "code": "SYNOP_ERR_OUT_OF_DOMAIN = 4",
+      "when_en": "Finite scalar violated its domain predicate (`DomainScalarError::OutOfDomain`).",
+      "when_ko": "유한 스칼라가 도메인 범위 조건을 위반했습니다."
+    },
+    {
+      "code": "SYNOP_ERR_COMPUTE = 5",
+      "when_en": "Other `ComputeError` (schema/HAL) not mapped to codes 1–3.",
+      "when_ko": "코드 1~3으로 분류되지 않은 기타 `ComputeError`입니다."
+    },
+    {
+      "code": "SYNOP_ERR_RL = 6",
+      "when_en": "Layer 6 RL trainer/loss error (`#[cfg(feature = \"framework\")]`).",
+      "when_ko": "레이어 6 RL 트레이너/손실 오류입니다."
+    },
+    {
+      "code": "SYNOP_ERR_PANIC = 255",
+      "when_en": "Rust panic intercepted by `ffi_guard`'s `catch_unwind` firewall.",
+      "when_ko": "`ffi_guard`의 `catch_unwind`가 Rust 패닉을 차단했습니다."
+    }
+  ],
+  "internals": {
+    "en": "`map_compute_err` maps `ComputeError::NonFinite` -> `3`, `ComputeError::InvalidArgument` -> `2`, `ComputeError::Hal(HalError::NullPointer)` -> `1`, and others -> `5`. `map_domain_err` maps `NonFinite` -> `3` and `OutOfDomain` -> `4`. C++20 wraps non-OK codes into `synop::Expected<T>` carrying the 288-byte `synop::ErrorInfo`.",
+    "ko": "`map_compute_err`는 `NonFinite`→`3`, `InvalidArgument`→`2`, `HalError::NullPointer`→`1`, 나머지→`5`로 변환하며 `map_domain_err`는 `NonFinite`→`3`, `OutOfDomain`→`4`로 변환합니다. C++20에서는 288바이트 `ErrorInfo`를 담은 `synop::Expected<T>`로 반환됩니다."
+  },
+  "calls": {
+    "c99": "SynopStatus st = synop_validate_finite_f32(x, &out); if (st != SYNOP_OK) { ... }",
+    "cpp": "if (auto r = synop::FiniteF32::try_new(x); !r) { SynopStatus st = r.error().code; }"
+  },
+  "examples": {
+    "cpp": "#include \"synop/synop_c.h\"\n\nfloat out = 0.0f;\nSynopStatus st = synop_validate_positive_f32(0.0f, &out);\n// st == SYNOP_ERR_OUT_OF_DOMAIN (4u)"
+  },
+  "compare": null,
+  "related": [
+    "ffi-guard",
+    "error-slot",
+    "synop-last-error-code",
+    "synop-last-error-utf8",
+    "domain-scalar-error"
+  ]
+}

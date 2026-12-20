@@ -1,0 +1,75 @@
+{
+  "slug": "cpu-work-stealing-pool",
+  "category": "hal-hardware",
+  "order": 20,
+  "group_en": "3. CPU SIMD, NUMA Slab & BLIS Engine",
+  "group_ko": "3. CPU SIMD · NUMA 슬랩 · BLIS 엔진",
+  "name": "CpuWorkStealingPool",
+  "kind": "struct",
+  "module": "synop_hal::cpu::pool",
+  "safety": "scoped-zero-alloc",
+  "pytorch_equiv": "at::parallel_for (ATen intraop pool)",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Persistent work-stealing thread pool (LIFO local pop, FIFO remote steal) with adaptive spin, Dekker wakeup fence, and safe disjoint slice parallel_for helpers.",
+    "ko": "적응형 스핀, Dekker 기상 펜스, 안전한 비중첩 슬라이스 parallel_for 헬퍼를 갖춘 상주 워크스틸링 스레드 풀(로컬 LIFO pop, 원격 FIFO steal)입니다."
+  },
+  "why": {
+    "en": "Eliminates thread-spawn overhead and futex storms during back-to-back tensor ops while letting callers parallelize mutable slices without writing unsafe pointer casts.",
+    "ko": "연속 텐서 연산에서 스레드 생성 비용과 futex 폭주를 제거하고, 호출자가 unsafe 포인터 캐스팅 없이 가변 슬라이스를 안전하게 병렬 처리하도록 합니다."
+  },
+  "signature": "pub struct CpuWorkStealingPool { /* shared: Arc<PoolShared>, workers: Vec<JoinHandle<()>>, dispatch_lock: Mutex<()> */ }\nimpl CpuWorkStealingPool {\n    pub fn new(num_threads: usize) -> Arc<Self>;\n    pub fn num_threads(&self) -> usize;\n    pub fn parallel_for<F: Fn(usize, usize) + Sync>(&self, total: usize, grain: usize, f: F);\n    pub fn parallel_for_slice_mut<T: Send, F: Fn(usize, &mut [T]) + Sync>(&self, data: &mut [T], grain: usize, f: F);\n    pub fn parallel_for_chunks_mut<T: Send, F: Fn(usize, &mut [T]) + Sync>(&self, data: &mut [T], chunk_len: usize, grain_chunks: usize, f: F);\n    pub fn parallel_for_2_chunks_mut<T: Send, U: Send, F>(&self, a: &mut [T], ca: usize, b: &mut [U], cb: usize, grain: usize, f: F);\n    pub fn parallel_for_opt_2_chunks_mut<T: Send, U: Send, F>(&self, a: &mut [T], ca: usize, b: Option<&mut [U]>, cb: usize, grain: usize, f: F);\n    pub fn parallel_for_3_chunks_mut<T: Send, U: Send, V: Send, F>(&self, a: &mut [T], ca: usize, b: &mut [U], cb: usize, c: &mut [V], cc: usize, grain: usize, f: F);\n}",
+  "params": [
+    {
+      "name": "num_threads",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Total worker count including the calling thread as worker 0 (spawns count - 1 background threads named synop-cpu-{wid}).",
+      "desc_ko": "호출 스레드(worker 0)를 포함한 전체 워커 수입니다(count - 1개 백그라운드 스레드 생성)."
+    },
+    {
+      "name": "total / grain",
+      "type": "usize / usize",
+      "default": "required",
+      "desc_en": "Work range [0, total) and minimum chunk size; splits into up to 2 * n_threads chunks.",
+      "desc_ko": "작업 범위 [0, total) 및 최소 청크 크기입니다(최대 2 * n_threads개 청크로 분할)."
+    }
+  ],
+  "returns": {
+    "type": "Arc<CpuWorkStealingPool> | ()",
+    "desc_en": "parallel_for blocks until every chunk completes and worker 0 finishes.",
+    "ko": "parallel_for는 모든 청크가 완료되고 worker 0이 작업을 마칠 때까지 동기 대기합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Uses WorkStealingDeque<T> (Mutex<VecDeque<T>>) per worker. Workers spin up to 4096 iterations with core::hint::spin_loop() before parking on Condvar, paired with a SeqCst Dekker check against active_tasks/sleeping_workers to prevent lost wakeups. dispatch_lock serializes concurrent parallel_for calls so stack-borrowed closures stay sound.",
+    "ko": "워커별 WorkStealingDeque<T>(LIFO pop_local / FIFO steal)를 사용합니다. 워커는 Condvar 대기 전 4096회 적응형 스핀을 수행하며, SeqCst Dekker 펜스로 깨우기 유실을 방지합니다. dispatch_lock으로 동시 호출을 직렬화해 스택 빌림 클로저의 건전성을 보장합니다."
+  },
+  "diagram": "flowchart LR\n    C[\"Caller (Worker 0)\"] -->|push_local| Q0[\"Deque 0..N-1<br/>(LIFO local pop)\"]\n    W1[\"synop-cpu-1\"] -->|pop_local| Q0\n    W2[\"synop-cpu-k\"] -->|FIFO steal| Q0\n    Q0 --> DONE[\"remaining AtomicUsize == 0\"]",
+  "calls": {
+    "rs": "let pool = CpuWorkStealingPool::new(4);\npool.parallel_for_slice_mut(&mut buf, 64, |_start, sub| sub.fill(1.0));",
+    "py": "dq = synop.hal.WorkStealingDeque(64)\ndq.push_local(1); dq.push_local(2)\nprint(dq.pop_local(), dq.steal())  # (2, 1)",
+    "ts": "const dq = new WorkStealingDeque(64);\ndq.pushLocal(1n); dq.pushLocal(2n);\nconsole.log(dq.popLocal(), dq.steal()); // 2n, 1n",
+    "cpp": "auto dq = synop::hal::WorkStealingDeque::create(64);",
+    "c99": "SynopWorkStealingDequeHandle* dq = NULL;\nsynop_hal_work_stealing_deque_new(64, &dq);",
+    "cs": "using var dq = WorkStealingDeque.Create(64).Value;",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{CpuWorkStealingPool, WorkStealingDeque};\n\nlet dq = WorkStealingDeque::with_capacity(16);\ndq.push_local(10);\ndq.push_local(20);\nassert_eq!(dq.pop_local(), Some(20)); // LIFO\nassert_eq!(dq.steal(), Some(10));     // FIFO\n\nlet pool = CpuWorkStealingPool::new(4);\nlet mut data = vec![0.0f32; 1024];\npool.parallel_for_slice_mut(&mut data, 128, |start, slice| {\n    for (i, v) in slice.iter_mut().enumerate() { *v = (start + i) as f32; }\n});",
+    "py": "import synop\ndq = synop.hal.WorkStealingDeque(16)\ndq.push_local(10)\ndq.push_local(20)\nassert dq.pop_local() == 20\nassert dq.steal() == 10"
+  },
+  "compare": {
+    "bad_title_en": "Spawn std::thread per GEMM row",
+    "bad_title_ko": "행마다 std::thread 생성",
+    "bad_code": "std::thread::scope(|s| for r in 0..m { s.spawn(move || work(r)); }); // high OS overhead",
+    "good_title_en": "Persistent CpuWorkStealingPool",
+    "good_title_ko": "상주 CpuWorkStealingPool 재사용",
+    "good_code": "pool.parallel_for(m, 16, |r0, r1| for r in r0..r1 { work(r); });"
+  },
+  "related": [
+    "numa-slab-allocator",
+    "blis-gemm-f32",
+    "isa-capability-probe"
+  ]
+}

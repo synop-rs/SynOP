@@ -1,0 +1,65 @@
+{
+  "slug": "xtask-codegen",
+  "category": "cli-commands",
+  "order": 7,
+  "group_en": "2. SSOT 6-Language ABI Codegen (synop-xtask)",
+  "group_ko": "2. SSOT 6개 언어 ABI 코드 생성 (synop-xtask)",
+  "name": "cargo run -p synop-xtask -- codegen",
+  "kind": "command",
+  "module": "synop-xtask",
+  "safety": "writes-generated",
+  "pytorch_equiv": "",
+  "guide_slug": "01-getting-started",
+  "summary": {
+    "en": "Regenerates deterministic operator tables and ABI headers across all 6 language targets (`generated/{include,python,ts,csharp,java,kotlin}`) directly from the `synop-opschema` SSOT.",
+    "ko": "`synop-opschema` 단일 진실 공급원으로부터 6개 언어 타깃(`generated/{include,python,ts,csharp,java,kotlin}`)의 연산자 테이블과 ABI 헤더를 결정론적으로 재생성합니다."
+  },
+  "why": {
+    "en": "Eliminates hand-duplicated enum IDs, struct sizes, and opcode metadata across Rust, C99/C++20, Python, TypeScript, C#, Java, and Kotlin. Run immediately after editing any op, flag, or schema constant in `crates/synop-opschema/`.",
+    "ko": "Rust, C99/C++20, Python, TypeScript, C#, Java, Kotlin 간 열거형 ID·구조체 크기·옵코드 수동 중복을 없앱니다. `crates/synop-opschema/`에서 연산자나 스키마 상수를 수정한 직후 실행합니다."
+  },
+  "cli_meta": {
+    "target": "All 6 Langs",
+    "cmd": "CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen",
+    "prerequisites_en": "Rust toolchain (`rustc` / `cargo` >= 1.75) in the workspace root. Zero external generator binaries required.",
+    "prerequisites_ko": "워크스페이스 루트에서 Rust 툴체인(`rustc` / `cargo` >= 1.75)만 필요하며 외부 코드 생성 도구는 필요하지 않습니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Keeps host build execution isolated from GPU devices.",
+        "desc_ko": "호스트 빌드 실행을 GPU 디바이스로부터 격리합니다."
+      },
+      {
+        "flag": "-p synop-xtask",
+        "desc_en": "Runs the workspace codegen binary crate consuming `synop_opschema::CoreOpTableView` directly.",
+        "desc_ko": "`synop_opschema::CoreOpTableView`를 직접 읽는 워크스페이스 코드 생성 바이너리 크레이트를 실행합니다."
+      },
+      {
+        "flag": "-- codegen",
+        "desc_en": "Subcommand label passed after `--` to indicate write mode (the binary writes all 6 outputs unless `--check` is passed).",
+        "desc_ko": "`--` 뒤에 전달하는 쓰기 모드 하위 명령 표기입니다(`--check`가 없으면 6개 출력 파일을 모두 기록합니다)."
+      }
+    ],
+    "expected_output": "[synop-xtask] GENERATED .../generated/include/synop_abi.h (<B> bytes, 63 core ops)\n[synop-xtask] GENERATED .../generated/python/synop_opschema.py (<B> bytes, 63 core ops)\n[synop-xtask] GENERATED .../generated/ts/synop_opschema.ts (<B> bytes, 63 core ops)\n[synop-xtask] GENERATED .../generated/csharp/SynopOpSchema.g.cs (<B> bytes, 63 core ops)\n[synop-xtask] GENERATED .../generated/java/SynopOpSchema.java (<B> bytes, 63 core ops)\n[synop-xtask] GENERATED .../generated/kotlin/SynopOpSchema.kt (<B> bytes, 63 core ops)",
+    "troubleshooting": [
+      {
+        "symptom_en": "TypeScript still sees stale op constants after running `xtask-codegen`",
+        "symptom_ko": "`xtask-codegen` 실행 후에도 TypeScript에 이전 연산자 상수가 남음",
+        "fix_en": "Run `node ts/scripts/stage-native.mjs` (or `ts-build-and-test`) to copy `generated/ts/synop_opschema.ts` into `ts/src/_opschema_generated.ts`.",
+        "fix_ko": "`node ts/scripts/stage-native.mjs`(또는 `ts-build-and-test`)를 실행해 `generated/ts/synop_opschema.ts`를 `ts/src/_opschema_generated.ts`로 동기화합니다."
+      },
+      {
+        "symptom_en": "Unreal Engine plugin header `GeneratedInclude/synop_abi.h` is outdated",
+        "symptom_ko": "Unreal Engine 플러그인의 `GeneratedInclude/synop_abi.h`가 구버전임",
+        "fix_en": "Re-run `pack-unreal-plugin` (`./scripts/pack_unreal_plugin.sh --skip-rust`) to restage the freshly generated header.",
+        "fix_ko": "`pack-unreal-plugin`(`./scripts/pack_unreal_plugin.sh --skip-rust`)을 다시 실행해 새로 생성된 헤더를 스테이징합니다."
+      }
+    ]
+  },
+  "related": [
+    "xtask-codegen-check",
+    "cargo-test-ffi",
+    "ts-build-and-test",
+    "pack-unreal-plugin"
+  ]
+}

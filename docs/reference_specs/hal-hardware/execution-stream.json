@@ -1,0 +1,91 @@
+{
+  "slug": "execution-stream",
+  "category": "hal-hardware",
+  "order": 13,
+  "group_en": "2. Core: Zero-NULL Memory & Traits",
+  "group_ko": "2. 코어: 제로-NULL 메모리 및 트레이트",
+  "name": "ExecutionStream",
+  "kind": "trait",
+  "module": "synop_hal::core::device",
+  "safety": "generational-key",
+  "pytorch_equiv": "c10::Stream / torch.cuda.Stream",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Dyn-compatible execution stream trait identified by a 24-byte zero-padded StreamKey (DeviceHandle + StreamId + monotonic StreamGenId).",
+    "ko": "24바이트 제로 패딩 StreamKey(DeviceHandle + StreamId + 단조 StreamGenId)로 식별되는 dyn 호환 실행 스트림 트레이트입니다."
+  },
+  "why": {
+    "en": "Prevents ABA confusion when stream IDs are recycled across pools by pairing every 4-byte StreamId with an 8-byte monotonic StreamGenId.",
+    "ko": "4바이트 StreamId에 8바이트 단조 증가 StreamGenId를 짝지어 스트림 풀 재사용 시 발생하는 ABA 혼동을 방지합니다."
+  },
+  "signature": "pub trait ExecutionStream: Any + Send + Sync + 'static {\n    fn key(&self) -> StreamKey;\n    fn device(&self) -> DeviceHandle;\n    fn priority(&self) -> StreamPriority;\n    fn as_any(&self) -> &dyn Any;\n}\nimpl dyn ExecutionStream {\n    pub fn stream_id(&self) -> StreamId;\n    pub fn stream_gen(&self) -> StreamGenId;\n    pub fn downcast_ref<T: ExecutionStream>(&self) -> Option<&T>;\n}",
+  "params": [
+    {
+      "name": "prio",
+      "type": "StreamPriority",
+      "default": "Normal",
+      "desc_en": "Scheduling priority (Low, Normal, High, Realtime) mapped onto backend driver priority ranges.",
+      "desc_ko": "백엔드 드라이버 우선순위 범위로 매핑되는 스케줄링 우선순위(Low, Normal, High, Realtime)입니다."
+    },
+    {
+      "name": "lease",
+      "type": "StreamLeaseKind",
+      "default": "Pooled",
+      "desc_en": "Dedicated or Pooled lease discipline passed to create_stream.",
+      "desc_ko": "create_stream에 전달하는 Dedicated 또는 Pooled 대여 정책입니다."
+    }
+  ],
+  "returns": {
+    "type": "StreamKey | DeviceHandle | StreamPriority",
+    "desc_en": "Exact 24-byte StreamKey (align 8, explicit zero _pad: u32), owning device, and priority.",
+    "ko": "정확히 24바이트 StreamKey(align 8, 명시적 0 패딩 _pad: u32), 소유 디바이스, 우선순위를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::StreamClosed",
+      "when_en": "Operation targets a closed stream handle.",
+      "when_ko": "이미 닫힌 스트림 핸들로 연산을 요청했습니다."
+    },
+    {
+      "code": "HalError::StreamQueueFull",
+      "when_en": "Bounded command queue reached capacity.",
+      "when_ko": "유계 커맨드 큐가 가득 찼습니다."
+    },
+    {
+      "code": "HalError::IllegalSyncDuringCapture",
+      "when_en": "Host synchronization attempted while CUDA graph capture is active.",
+      "when_ko": "CUDA 그래프 캡처 중에 호스트 동기화를 시도했습니다."
+    }
+  ],
+  "internals": {
+    "en": "StreamKey layout is compile-time asserted to 24 bytes / align 8: DeviceHandle (8B) + StreamId (4B) + _pad (4B zeroed) + StreamGenId (8B). Implemented by CpuStream, CudaStream, RocmStream, MetalStream, VulkanStream, and TpuStream.",
+    "ko": "StreamKey 레이아웃은 컴파일 타임에 24바이트/정렬 8로 검증됩니다: DeviceHandle(8B) + StreamId(4B) + _pad(4B 0초기화) + StreamGenId(8B). CpuStream, CudaStream, RocmStream, MetalStream, VulkanStream, TpuStream이 구현합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let s = dev.create_stream(StreamPriority::High, StreamLeaseKind::Dedicated, Some(PartitionId::INFERENCE))?;\nassert!(s.key().is_valid());",
+    "py": "# ExecutionStream handles live inside the Rust Layer 0 runtime.",
+    "ts": "// ExecutionStream handles live inside the Rust Layer 0 runtime.",
+    "cpp": "// ExecutionStream handles live inside the Rust Layer 0 runtime.",
+    "c99": "/* ExecutionStream handles live inside the Rust Layer 0 runtime. */",
+    "cs": "// ExecutionStream handles live inside the Rust Layer 0 runtime.",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{CpuDevice, HardwareDevice, PartitionId, StreamLeaseKind, StreamPriority};\n\nlet dev = CpuDevice::new(0);\nlet s1 = dev.create_stream(StreamPriority::Normal, StreamLeaseKind::Pooled, Some(PartitionId::INFERENCE))?;\nlet s2 = dev.create_stream(StreamPriority::High, StreamLeaseKind::Dedicated, Some(PartitionId::IO))?;\nassert!(!s1.key().same_stream(s2.key()));\nassert!(s1.key().same_device(s2.key()));",
+    "py": "import synop\n# Streams are orchestrated internally per device inside synop-hal.\nprint([d.kind for d in synop.hal.enumerate_devices()])"
+  },
+  "compare": {
+    "bad_title_en": "Bare u32 stream index",
+    "bad_title_ko": "단순 u32 스트림 인덱스 사용",
+    "bad_code": "wait_stream(3); // cannot tell if slot 3 was destroyed and reused",
+    "good_title_en": "24B StreamKey with monotonic StreamGenId",
+    "good_title_ko": "단조 StreamGenId 포함 24B StreamKey",
+    "good_code": "if key.same_stream(expected_key) && key.matches_token(tok) { /* safe */ }"
+  },
+  "related": [
+    "hardware-device",
+    "hal-event-token",
+    "hal-error"
+  ]
+}

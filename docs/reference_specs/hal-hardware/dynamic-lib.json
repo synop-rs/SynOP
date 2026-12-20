@@ -1,0 +1,104 @@
+{
+  "slug": "dynamic-lib",
+  "category": "hal-hardware",
+  "order": 2,
+  "group_en": "1. OS PAL (Dynamic Driver Firewall)",
+  "group_ko": "1. OS PAL (동적 드라이버 방화벽)",
+  "name": "DynamicLib",
+  "kind": "struct",
+  "module": "synop_hal::pal::loader",
+  "safety": "raii-drop-order",
+  "pytorch_equiv": "c10::DynamicLibrary",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "RAII handle owning a dynamically loaded shared library and backing typed SymbolResolver lookups with RFC 1857 drop-order safety.",
+    "ko": "동적으로 로드된 공유 라이브러리를 RAII로 소유하며 RFC 1857 드롭 순서 규칙 아래 타입 안전 심볼 조회(SymbolResolver)를 제공합니다."
+  },
+  "why": {
+    "en": "Prevents dlclose() from unloading a vendor driver while GPU contexts, streams, or vtable function pointers are still live. RawSymbolPtr also checks pointer size and alignment at compile time.",
+    "ko": "GPU 컨텍스트·스트림·vtable 함수 포인터가 살아 있는 상태에서 dlclose()로 드라이버가 언로드되는 크래시를 방지합니다. RawSymbolPtr은 컴파일 타임에 함수 포인터 크기와 정렬을 검증합니다."
+  },
+  "signature": "pub struct DynamicLib { /* handle: RawLibHandle, resolved_path: PathBuf, policy: LibrarySearchPolicy, close_on_drop: bool */ }\nimpl DynamicLib {\n    pub fn open(name_or_path: &str, policy: LibrarySearchPolicy) -> Result<Self, LoaderError>;\n    pub fn open_arc(name_or_path: &str, policy: LibrarySearchPolicy) -> Result<Arc<Self>, LoaderError>;\n    pub fn open_explicit(abs_path: &Path) -> Result<Self, LoaderError>;\n    pub fn get_symbol(&self, symbol: &CStr) -> Result<RawSymbolPtr, LoaderError>;\n    pub fn try_get_symbol(&self, symbol: &CStr) -> Option<RawSymbolPtr>;\n    pub fn resolver(self: &Arc<Self>) -> SymbolResolver;\n    pub fn resolved_path(&self) -> &Path;\n    pub const fn policy(&self) -> LibrarySearchPolicy;\n    pub const fn raw_handle(&self) -> NonNull<c_void>;\n}",
+  "params": [
+    {
+      "name": "name_or_path",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Library name or absolute path validated against policy and NUL bytes.",
+      "desc_ko": "정책과 NUL 바이트 검사를 거치는 라이브러리 이름 또는 절대 경로입니다."
+    },
+    {
+      "name": "abs_path",
+      "type": "&Path",
+      "default": "required",
+      "desc_en": "Absolute path canonicalized via PathNormalizer::validate_explicit_library_path before opening.",
+      "desc_ko": "열기 전에 PathNormalizer::validate_explicit_library_path로 정규화할 절대 경로입니다."
+    },
+    {
+      "name": "symbol",
+      "type": "&CStr",
+      "default": "required",
+      "desc_en": "Exact C ABI export name to resolve.",
+      "desc_ko": "조회할 정확한 C ABI 심볼 이름입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<Self | Arc<Self>, LoaderError> | Result<RawSymbolPtr, LoaderError> | SymbolResolver",
+    "desc_en": "Returns a Send+Sync RAII library handle, a !Send+!Sync RawSymbolPtr, or a SymbolResolver retaining Arc<DynamicLib>.",
+    "ko": "Send+Sync RAII 라이브러리 핸들, !Send+!Sync RawSymbolPtr, 또는 Arc<DynamicLib>을 유지하는 SymbolResolver를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "LoaderError::InteriorNul",
+      "when_en": "Input path contains '\\0'.",
+      "when_ko": "입력 경로에 '\\0' 문자가 포함되어 있습니다."
+    },
+    {
+      "code": "LoaderError::PolicyViolation",
+      "when_en": "Relative name passed under ExplicitAbsPathOnly.",
+      "when_ko": "ExplicitAbsPathOnly 정책에서 상대 경로가 전달되었습니다."
+    },
+    {
+      "code": "LoaderError::LibraryNotFound",
+      "when_en": "OsPal::open_library returned PalError::NotFound.",
+      "when_ko": "OsPal::open_library가 PalError::NotFound를 반환했습니다."
+    },
+    {
+      "code": "LoaderError::SymbolNotFound",
+      "when_en": "Requested C symbol is absent in the loaded library.",
+      "when_ko": "로드된 라이브러리에 요청한 C 심볼이 없습니다."
+    }
+  ],
+  "internals": {
+    "en": "Every backend vtable (CudaDriverApiVTable, HipDriverApiVTable, MetalApiVTable, VulkanApiVTable, PjrtApiVTable) stores _lib: Arc<DynamicLib> as its LAST field. Under Rust RFC 1857, struct fields drop top-to-bottom so driver teardown completes before dlclose runs. RawSymbolPtr::transmute_fn performs a const assert verifying size_of::<F>() == size_of::<usize>() and align_of::<F>() == align_of::<usize>().",
+    "ko": "모든 백엔드 vtable은 _lib: Arc<DynamicLib>을 구조체의 마지막 필드에 배치합니다. Rust RFC 1857에 따라 필드들이 위에서 아래로 드롭되므로 dlclose 전에 드라이버 리소스가 먼저 해제됩니다. RawSymbolPtr::transmute_fn은 const assert로 함수 포인터 크기와 정렬이 usize와 일치함을 검증합니다."
+  },
+  "diagram": "flowchart TD\n    V[\"Backend *ApiVTable Drop (RFC 1857)\"] --> F1[\"1. Context / Streams / Buffers dropped\"]\n    F1 --> F2[\"2. Function pointers invalidated\"]\n    F2 --> F3[\"3. LAST field: _lib: Arc&lt;DynamicLib&gt;\"]\n    F3 --> F4[\"4. OsPal::close_library() -&gt; dlclose()\"]",
+  "calls": {
+    "rs": "let lib = DynamicLib::open_arc(\"libvulkan.so.1\", LibrarySearchPolicy::SystemAndBundled)?;\nlet sym = lib.resolver().resolve_raw(c\"vkCreateInstance\")?;",
+    "py": "# Internal Rust PAL type; used transparently by synop.hal.enumerate_devices().\nimport synop\ndevs = synop.hal.enumerate_devices()",
+    "ts": "// Internal Rust PAL type; invoked by enumerateDevices().\nimport { enumerateDevices } from \"synop\";\nconst devs = enumerateDevices();",
+    "cpp": "// Internal Rust PAL type; invoked by synop::hal::enumerate_devices().\nauto devs = synop::hal::enumerate_devices();",
+    "c99": "/* Internal Rust PAL type; invoked by synop_hal_enumerate_devices(). */",
+    "cs": "// Internal Rust PAL type; invoked by SynopHal.EnumerateDevices().",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use std::path::Path;\nuse synop_hal::{DynamicLib, LibrarySearchPolicy};\n\nif let Ok(lib) = DynamicLib::open_arc(\"libcuda.so.1\", LibrarySearchPolicy::SystemOnly) {\n    let resolver = lib.resolver();\n    assert!(resolver.verify_all_present(&[c\"cuInit\", c\"cuDriverGetVersion\"]).is_ok());\n}\nlet _ = DynamicLib::open_explicit(Path::new(\"/nonexistent/driver.so\"));",
+    "py": "import synop\n# DynamicLib is managed internally by the Rust runtime during discovery.\nfor dev in synop.hal.enumerate_devices():\n    print(dev.kind, dev.name)"
+  },
+  "compare": {
+    "bad_title_en": "_lib placed BEFORE context field",
+    "bad_title_ko": "_lib 필드를 컨텍스트보다 앞에 배치",
+    "bad_code": "struct BadVTable {\n    _lib: Arc<DynamicLib>, // drops FIRST -> dlclose before teardown!\n    ctx: CudaPrimaryContext,\n}",
+    "good_title_en": "_lib strictly LAST (RFC 1857)",
+    "good_title_ko": "_lib을 마지막 필드로 배치 (RFC 1857)",
+    "good_code": "struct GoodVTable {\n    ctx: CudaPrimaryContext,\n    _lib: Arc<DynamicLib>, // drops LAST after ctx finishes\n}"
+  },
+  "related": [
+    "os-pal",
+    "driver-probe-spec",
+    "path-normalizer",
+    "accel-backends"
+  ]
+}

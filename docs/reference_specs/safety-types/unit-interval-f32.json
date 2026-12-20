@@ -1,0 +1,70 @@
+{
+  "slug": "unit-interval-f32",
+  "category": "safety-types",
+  "order": 6,
+  "group_en": "1. Domain Scalar Newtypes (synop-dtype)",
+  "group_ko": "1. 도메인 스칼라 뉴타입 (synop-dtype)",
+  "name": "UnitIntervalF32",
+  "kind": "struct",
+  "module": "synop_dtype::finite",
+  "safety": "#![forbid(unsafe_code)] · 4B #[repr(transparent)]",
+  "pytorch_equiv": "None (manual assert 0.0 <= p <= 1.0)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "4-byte `#[repr(transparent)]` closed unit-interval `f32` (`0.0 <= v <= 1.0`), built for probabilities, `dropout_p`, `top_p`, `beta1`/`beta2`, `gamma`, and `gae_lambda`.",
+    "ko": "`0.0 <= v <= 1.0` 닫힌 구간을 보장하는 4바이트 `#[repr(transparent)]` `f32`입니다. 확률, `dropout_p`, `top_p`, `beta1`/`beta2`, `gamma`, `gae_lambda`에 사용합니다."
+  },
+  "why": {
+    "en": "Out-of-range `beta2 > 1.0` causes Adam's second moment to diverge exponentially, and `dropout_p` outside `[0, 1]` yields negative keep-probabilities or division by zero. `UnitIntervalF32` also supplies `complement()` (`1.0 - self`) clamped safely to `[0.0, 1.0]`.",
+    "ko": "`beta2 > 1.0`은 Adam의 2차 모멘트를 발산시키고, `[0, 1]` 밖의 `dropout_p`는 음수 유지 확률이나 0 나누기를 만듭니다. `UnitIntervalF32`는 `[0.0, 1.0]` 범위가 보장된 여확률 메서드 `complement()`(`1.0 - self`)까지 제공합니다."
+  },
+  "signature": "#[repr(transparent)] pub struct UnitIntervalF32(FiniteF32); // ZERO, ONE, try_new, complement, as_finite, get",
+  "params": [
+    {
+      "name": "v",
+      "type": "f32",
+      "default": "required",
+      "desc_en": "Input `f32` value required to satisfy `(0.0..=1.0).contains(&v)` and finiteness.",
+      "desc_ko": "유한하며 `0.0 <= v <= 1.0` 범위에 있어야 하는 `f32` 값입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<UnitIntervalF32, DomainScalarError>",
+    "desc_en": "Validated 4-byte `UnitIntervalF32`, or `DomainScalarError` if non-finite or outside `[0.0, 1.0]`.",
+    "desc_ko": "검증된 4바이트 `UnitIntervalF32` 또는 비유한/범위 위반 시 `DomainScalarError`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "DomainScalarError::NonFinite",
+      "when_en": "`v` is `NaN`, `+Inf`, or `-Inf`.",
+      "when_ko": "`v`가 `NaN`, `+Inf`, `-Inf`일 때 반환합니다."
+    },
+    {
+      "code": "DomainScalarError::OutOfDomain",
+      "when_en": "`v < 0.0` or `v > 1.0` (message: `\"expected finite value in [0.0, 1.0]\"`).",
+      "when_ko": "`v < 0.0` 또는 `v > 1.0`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Wraps `FiniteF32` (`size_of::<UnitIntervalF32>() == 4`). `complement(self)` computes `(1.0 - self.0.get()).clamp(0.0, 1.0)` and normalizes `-0.0` to `+0.0`. Mirrored in C++20 (`synop::UnitIntervalF32`), C# (`UnitIntervalF32`), and C99 (`synop_validate_unit_interval_f32`).",
+    "ko": "`FiniteF32`를 감싼 4바이트 래퍼입니다. `complement(self)`는 `(1.0 - self.0.get()).clamp(0.0, 1.0)` 계산 후 `-0.0`을 `+0.0`으로 정규화합니다. C++20, C#, C99(`synop_validate_unit_interval_f32`)에 동일한 레이아웃으로 제공됩니다."
+  },
+  "calls": {
+    "rs": "UnitIntervalF32::try_new(0.25)?.complement()",
+    "cpp": "synop::UnitIntervalF32::try_new(0.25f)",
+    "c99": "synop_validate_unit_interval_f32(p, &out)",
+    "cs": "UnitIntervalF32.TryNew(0.5f)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::UnitIntervalF32;\n\nlet drop_p = UnitIntervalF32::try_new(0.25).unwrap();\nlet keep_p = drop_p.complement();\nassert!((keep_p.get() - 0.75).abs() < 1e-6);\nassert!(UnitIntervalF32::try_new(1.01).is_err());",
+    "cpp": "#include \"synop/safety.hpp\"\n\nauto beta1 = synop::UnitIntervalF32::try_new(0.9f);\nif (beta1) { float b = beta1.value().get(); (void)b; }",
+    "cs": "using SynOP.Safety;\n\nbool ok = UnitIntervalF32.TryNew(0.5f).IsOk;   // true\nbool bad = UnitIntervalF32.TryNew(1.1f).IsErr; // true"
+  },
+  "compare": null,
+  "related": [
+    "finite-f32",
+    "log-prob-f32",
+    "non-negative-f32",
+    "domain-scalar-error"
+  ]
+}

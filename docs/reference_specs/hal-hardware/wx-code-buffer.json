@@ -1,0 +1,91 @@
+{
+  "slug": "wx-code-buffer",
+  "category": "hal-hardware",
+  "order": 23,
+  "group_en": "3. CPU SIMD, NUMA Slab & BLIS Engine",
+  "group_ko": "3. CPU SIMD · NUMA 슬랩 · BLIS 엔진",
+  "name": "WxCodeBuffer",
+  "kind": "struct",
+  "module": "synop_hal::cpu::jit",
+  "safety": "strict-w-xor-x",
+  "pytorch_equiv": "LLVM/TorchInductor executable code page",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "RAII strict Write-XOR-Execute (W^X) executable page buffer: maps PROT_READ|PROT_WRITE, copies machine code, seals to PROT_READ|PROT_EXEC via mprotect, and unmaps on drop.",
+    "ko": "PROT_READ|PROT_WRITE로 매핑해 기계어를 복사한 뒤 mprotect로 PROT_READ|PROT_EXEC로 봉인하고 드롭 시 munmap하는 엄격한 W^X 실행 페이지 버퍼입니다."
+  },
+  "why": {
+    "en": "Never requests RWX memory. Sealing pages read-execute ensures emitted JIT kernels cannot be silently patched at runtime and makes the immutable buffer safely Send + Sync.",
+    "ko": "RWX 메모리를 절대 요청하지 않습니다. 페이지를 읽기-실행으로 봉인하여 런타임 코드 변조를 막고 불변 버퍼로서 안전하게 Send + Sync를 보장합니다."
+  },
+  "signature": "pub type CpuJitEntryFn = unsafe extern \"C\" fn(bufs: *const *mut u8, scalars: *const u64, begin: usize, end: usize);\npub struct WxCodeBuffer { /* ptr: *mut u8, mapped_len: usize, code_len: usize, sealed_exec: bool */ }\nimpl WxCodeBuffer {\n    pub fn from_machine_code(device: DeviceHandle, code: &[u8]) -> HalResult<Self>;\n    pub const fn as_ptr(&self) -> *const u8;\n    pub const fn mapped_len(&self) -> usize;\n    pub const fn code_len(&self) -> usize;\n    pub const fn is_sealed_exec(&self) -> bool;\n    pub fn code_bytes(&self) -> &[u8];\n    pub fn as_entry_fn(&self) -> CpuJitEntryFn;\n}",
+  "params": [
+    {
+      "name": "device",
+      "type": "DeviceHandle",
+      "default": "required",
+      "desc_en": "Owning CPU DeviceHandle reported in any HalError.",
+      "desc_ko": "오류 발생 시 보고할 소유 CPU DeviceHandle입니다."
+    },
+    {
+      "name": "code",
+      "type": "&[u8]",
+      "default": "required",
+      "desc_en": "Non-empty native machine code slice obeying CpuJitEntryFn System V AMD64 ABI (rdi=bufs, rsi=scalars, rdx=begin, rcx=end).",
+      "desc_ko": "CpuJitEntryFn ABI(rdi=bufs, rsi=scalars, rdx=begin, rcx=end)를 따르는 비공백 네이티브 기계어 슬라이스입니다."
+    }
+  ],
+  "returns": {
+    "type": "HalResult<WxCodeBuffer>",
+    "desc_en": "Sealed RX page buffer aligned to 4096 bytes.",
+    "ko": "4096바이트로 정렬되고 RX로 봉인된 페이지 버퍼를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::InvalidArgument",
+      "when_en": "code slice is empty.",
+      "when_ko": "code 슬라이스가 비어 있습니다."
+    },
+    {
+      "code": "HalError::OutOfMemory",
+      "when_en": "mapped_len overflows or mmap returns MAP_FAILED.",
+      "when_ko": "mapped_len이 오버플로되거나 mmap이 실패했습니다."
+    },
+    {
+      "code": "HalError::UnsupportedCapability",
+      "when_en": "mprotect(PROT_READ|PROT_EXEC) failed (e.g., SELinux execmem denial) or non-Linux target.",
+      "when_ko": "mprotect 실패(SELinux execmem 거부 등) 또는 비-Linux 타깃입니다."
+    }
+  ],
+  "internals": {
+    "en": "Rolls back the RW mapping with munmap if mprotect fails. Used by CpuCompiledKernel when KernelSpec::format_tag == KernelSpec::FMT_CPU_JIT_WX.",
+    "ko": "mprotect가 실패하면 즉시 munmap으로 RW 매핑을 롤백합니다. KernelSpec::FMT_CPU_JIT_WX 컴파일 시 CpuCompiledKernel이 내부적으로 사용합니다."
+  },
+  "diagram": "stateDiagram-v2\n    [*] --> RW: mmap(PROT_READ | PROT_WRITE)\n    RW --> Copied: copy_nonoverlapping(code)\n    Copied --> RX: mprotect(PROT_READ | PROT_EXEC)\n    Copied --> Unmapped: mprotect error rollback\n    RX --> Unmapped: Drop -&gt; munmap()",
+  "calls": {
+    "rs": "let wx = WxCodeBuffer::from_machine_code(DeviceHandle::cpu(0), &[0xC3])?;\nassert!(wx.is_sealed_exec());",
+    "py": "info = synop.hal.probe_wx_code_buffer(b\"\\xc3\")\nprint(info[\"is_sealed_exec\"], info[\"mapped_len\"])",
+    "ts": "const info = probeWxCodeBuffer(Buffer.from([0xc3]));",
+    "cpp": "auto info = synop::hal::probe_wx_code_buffer();",
+    "c99": "SynopWxCodeBufferInfo info;\nsynop_hal_probe_wx_code_buffer(&info);",
+    "cs": "var info = SynopHal.ProbeWxCodeBuffer();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{DeviceHandle, WxCodeBuffer};\n\nlet wx = WxCodeBuffer::from_machine_code(DeviceHandle::cpu(0), &[0xC3])?;\nassert!(wx.is_sealed_exec());\nassert_eq!(wx.code_len(), 1);\nassert_eq!(wx.mapped_len(), 4096);",
+    "py": "import synop\ninfo = synop.hal.probe_wx_code_buffer(b\"\\xc3\")\nassert info[\"code_len\"] == 1"
+  },
+  "compare": {
+    "bad_title_en": "Map permanent PROT_READ | PROT_WRITE | PROT_EXEC",
+    "bad_title_ko": "상시 RWX 페이지 매핑",
+    "bad_code": "mmap(null, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, ...); // violates W^X",
+    "good_title_en": "Two-phase RW -> RX WxCodeBuffer",
+    "good_title_ko": "2단계 RW → RX WxCodeBuffer",
+    "good_code": "let wx = WxCodeBuffer::from_machine_code(dev, machine_code)?; // never RWX"
+  },
+  "related": [
+    "compiled-kernel",
+    "hardware-device",
+    "hal-error"
+  ]
+}

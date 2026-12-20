@@ -1,0 +1,90 @@
+{
+  "slug": "softfloat",
+  "category": "dtype-opschema",
+  "order": 4,
+  "group_en": "1. Scalar DTypes, FP8 & Storage Formats",
+  "group_ko": "1. 33종 스칼라 DType · FP8 · 저장 포맷",
+  "name": "GenericSoftFloatEngine & RoundingMode",
+  "kind": "struct",
+  "module": "synop_dtype::softfloat",
+  "safety": "no_std + forbid(unsafe_code) + zero libm",
+  "pytorch_equiv": "(pure-integer CPU/GPU softfloat)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Zero-FPU, zero-MXCSR, pure-integer floating-point conversion engine supporting 5 deterministic rounding modes including Philox stochastic rounding.",
+    "ko": "FPU와 MXCSR 상태에 전혀 의존하지 않으며 Philox 확률적 반올림을 포함한 5가지 결정론적 반올림 모드를 지원하는 순수 정수 부동소수점 변환 엔진입니다."
+  },
+  "why": {
+    "en": "Hardware conversion instructions diverge on subnormals, NaN payloads, and rounding modes across x86, ARM64, CUDA, and Metal. Running a pure-integer engine guarantees bit-identical encoding and decoding everywhere.",
+    "ko": "하드웨어 변환 명령어는 x86, ARM64, CUDA, Metal 간에 비정규수, NaN 페이로드, 반올림 모드가 미묘하게 다릅니다. 순수 정수 엔진은 모든 플랫폼에서 비트 단위로 동일한 인코딩/디코딩 결과를 보장합니다."
+  },
+  "signature": "pub enum RoundingMode { NearestEven, TowardZero, RoundToOdd, TiesAway, Stochastic(PhiloxKey) } /* size=20B, align=4 */",
+  "params": [
+    {
+      "name": "spec",
+      "type": "FloatSpec",
+      "default": "required",
+      "desc_en": "Validated format spec with total_bits <= 32.",
+      "desc_ko": "total_bits <= 32인 검증된 포맷 명세입니다."
+    },
+    {
+      "name": "val / bits",
+      "type": "f32 / f64 / u32",
+      "default": "required",
+      "desc_en": "Source value or raw encoded bit pattern. f64 inputs apply round_to_odd_f64_to_f32_bits() first to eliminate double rounding.",
+      "desc_ko": "원본 값 또는 원시 인코딩 비트 패턴입니다. f64 입력은 이중 반올림을 막기 위해 round_to_odd_f64_to_f32_bits()를 선행 적용합니다."
+    },
+    {
+      "name": "mode",
+      "type": "RoundingMode",
+      "default": "NearestEven",
+      "desc_en": "NearestEven, TowardZero, RoundToOdd, TiesAway, or Stochastic(PhiloxKey).",
+      "desc_ko": "NearestEven, TowardZero, RoundToOdd, TiesAway, Stochastic(PhiloxKey) 중 하나입니다."
+    },
+    {
+      "name": "idx",
+      "type": "u64",
+      "default": "0",
+      "desc_en": "Element index fed to Philox4x32::sample_u32(pk, elem_idx) during stochastic rounding.",
+      "desc_ko": "확률적 반올림 시 Philox4x32::sample_u32(pk, elem_idx)에 전달되는 원소 인덱스입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<u32, SoftFloatError> / Result<f32, SoftFloatError>",
+    "desc_en": "Encoded target bit pattern in low bits of u32 or decoded canonical f32 (CANONICAL_QNAN_F32_BITS = 0x7FC0_0000).",
+    "desc_ko": "u32 하위 비트에 패킹된 대상 비트 패턴 또는 정규 f32(CANONICAL_QNAN_F32_BITS = 0x7FC0_0000)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "SoftFloatError::UnsupportedBitWidth(u8)",
+      "when_en": "total_bits == 0 or > 32 for f32 conversion paths.",
+      "when_ko": "f32 변환 경로에서 총 비트 수가 0이거나 32 초과일 때 반환됩니다."
+    },
+    {
+      "code": "SoftFloatError::SliceLengthMismatch",
+      "when_en": "encode_slice_f32 / decode_slice_to_f32 slice lengths differ.",
+      "when_ko": "슬라이스 입출력 길이가 불일치할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Uses pure integer shifts, leading_zeros(), and sticky-bit preservation with zero libm calls. For pure-exponent formats (mantissa_bits == 0 && ZeroPolicy::NoZero, i.e., F8E8M0FNU), default_rounding() selects TiesAway. Stochastic rounding compares the truncated remainder against a random threshold shifted from Philox4x32::sample_u32(pk, elem_idx).",
+    "ko": "libm 호출 없이 순수 정수 시프트, leading_zeros(), sticky 비트 보존만으로 구현됩니다. 순수 지수 포맷(mantissa_bits == 0 && ZeroPolicy::NoZero, 예: F8E8M0FNU)의 default_rounding()은 TiesAway입니다. 확률적 반올림은 절삭된 나머지를 Philox4x32::sample_u32(pk, elem_idx)에서 유도한 임계값과 비교합니다."
+  },
+  "calls": {
+    "rs": "GenericSoftFloatEngine::encode_from_f32(spec, x, RoundingMode::NearestEven, 0)?",
+    "c99": "synop_dtype_softfloat_roundtrip_f32(&spec, x, rnd, idx, &out)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{FloatSpec, GenericSoftFloatEngine, PhiloxKey, RoundingMode};\n\nlet pk = PhiloxKey::from_u64(42, 0);\nlet b_rne = GenericSoftFloatEngine::encode_from_f32(FloatSpec::FP4_E2M1FN, 1.25, RoundingMode::NearestEven, 0)?;\nlet b_sr  = GenericSoftFloatEngine::encode_from_f32(FloatSpec::FP4_E2M1FN, 1.25, RoundingMode::Stochastic(pk), 7)?;\nassert_eq!(GenericSoftFloatEngine::decode_to_f32(FloatSpec::FP4_E2M1FN, b_rne)?, 1.0);\nlet _ = b_sr;",
+    "py": "import synop.dtype as dt\n\npacked = dt.encode_fp4_e2m1_x2([1.0, 1.5, 2.0, -6.0])\nprint(dt.decode_fp4_e2m1_x2(packed))"
+  },
+  "compare": {
+    "bad_title_en": "Naive f64 -> f32 -> bf16 double rounding",
+    "bad_title_ko": "단순 f64 -> f32 -> bf16 이중 반올림",
+    "good_title_en": "Round-to-odd intermediate narrowing",
+    "good_title_ko": "Round-to-odd 중간 축소로 이중 반올림 제거",
+    "bad_code": "let mid = val_f64 as f32; // May round twice!\nlet out = f32_to_fp8(mid);",
+    "good_code": "let out = GenericSoftFloatEngine::encode_from_f64(\n    FloatSpec::F8_E4M3FN, val_f64, RoundingMode::NearestEven, 0\n)?;"
+  },
+  "related": ["float-spec", "fp8-formats", "philox-rng", "quant-fp8-block"]
+}

@@ -1,0 +1,106 @@
+{
+  "slug": "os-pal",
+  "category": "hal-hardware",
+  "order": 1,
+  "group_en": "1. OS PAL (Dynamic Driver Firewall)",
+  "group_ko": "1. OS PAL (동적 드라이버 방화벽)",
+  "name": "OsPal",
+  "kind": "struct",
+  "module": "synop_hal::pal::backend",
+  "safety": "ffi-firewall",
+  "pytorch_equiv": "c10::DynamicLibrary / dlopen",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Zero-dependency OS firewall isolating POSIX dlopen, dlsym, dlclose, canonicalization, symlink checks, and sysconf(_SC_PAGESIZE).",
+    "ko": "외부 크레이트 없이 POSIX dlopen, dlsym, dlclose, 경로 정규화, 심볼릭 링크 검사, sysconf(_SC_PAGESIZE)를 격리하는 OS 방화벽입니다."
+  },
+  "why": {
+    "en": "Confines every #[cfg(target_os)] block and raw libc FFI call inside a single module so upper HAL layers stay platform-neutral and never crash at startup when vendor SDKs are missing.",
+    "ko": "모든 #[cfg(target_os)] 분기와 원시 libc FFI 호출을 단일 모듈에 격리하여 상위 HAL 계층의 OS 의존성을 제거하고 벤더 SDK가 없어도 기동이 중단되지 않게 합니다."
+  },
+  "signature": "pub struct OsPal;\nimpl OsPal {\n    pub fn select_os_candidates<'a>(linux: &'a [&'static str], windows: &'a [&'static str], macos: &'a [&'static str]) -> &'a [&'static str];\n    pub fn open_library(name_or_path: &str, policy: LibrarySearchPolicy) -> Result<(RawLibHandle, PathBuf), (PalError, String)>;\n    pub unsafe fn resolve_symbol(handle: &RawLibHandle, symbol: &CStr) -> Result<NonNull<c_void>, PalError>;\n    pub unsafe fn close_library(handle: RawLibHandle);\n    pub fn canonicalize_explicit_library_path(path: &Path) -> Result<PathBuf, PalError>;\n    pub fn is_symlink_or_reparse_point(path: &Path) -> Result<bool, PalError>;\n    pub fn os_page_size() -> usize;\n}",
+  "params": [
+    {
+      "name": "name_or_path",
+      "type": "&str",
+      "default": "required",
+      "desc_en": "Shared-library soname or absolute path (rejected if it contains NUL or violates policy).",
+      "desc_ko": "공유 라이브러리 이름 또는 절대 경로입니다(NUL 바이트 포함 또는 정책 위반 시 거부됩니다)."
+    },
+    {
+      "name": "policy",
+      "type": "LibrarySearchPolicy",
+      "default": "required",
+      "desc_en": "Search discipline: SystemOnly, SystemAndBundled, or ExplicitAbsPathOnly.",
+      "desc_ko": "검색 정책입니다(SystemOnly, SystemAndBundled, ExplicitAbsPathOnly)."
+    },
+    {
+      "name": "handle",
+      "type": "&RawLibHandle",
+      "default": "required",
+      "desc_en": "Live non-null shared-library handle returned by open_library.",
+      "desc_ko": "open_library가 반환한 유효한 비-NULL 공유 라이브러리 핸들입니다."
+    },
+    {
+      "name": "symbol",
+      "type": "&CStr",
+      "default": "required",
+      "desc_en": "NUL-terminated C symbol name to look up via dlsym.",
+      "desc_ko": "dlsym으로 조회할 NUL 종료 C 심볼 이름입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<(RawLibHandle, PathBuf), (PalError, String)> | Result<NonNull<c_void>, PalError> | usize",
+    "desc_en": "Returns an opaque Send+Sync library handle plus resolved path, a non-null symbol pointer, or the OS virtual page size in bytes (4096 fallback).",
+    "ko": "불투명 Send+Sync 라이브러리 핸들과 경로, 비-NULL 심볼 포인터, 또는 OS 가상 페이지 크기(바이트, 기본 폴백 4096)를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "PalError::InvalidArgument",
+      "when_en": "Path contains an interior NUL byte or is relative under ExplicitAbsPathOnly.",
+      "when_ko": "경로에 내부 NUL 바이트가 있거나 ExplicitAbsPathOnly 정책에서 상대 경로가 전달되었습니다."
+    },
+    {
+      "code": "PalError::NotFound",
+      "when_en": "dlopen returns NULL or canonicalization/symlink_metadata fails.",
+      "when_ko": "dlopen이 NULL을 반환하거나 canonicalize/symlink_metadata 호출이 실패했습니다."
+    },
+    {
+      "code": "PalError::SymbolNotFound",
+      "when_en": "dlsym returns NULL or target lacks dynamic loading.",
+      "when_ko": "dlsym이 NULL을 반환했거나 대상 플랫폼이 동적 로딩을 지원하지 않습니다."
+    }
+  ],
+  "internals": {
+    "en": "Calls dlopen with RTLD_NOW | RTLD_LOCAL after clearing stale dlerror() so symbol tables never leak into global scope and missing symbols fail fast. Uses raw NonNull<c_void> wrapped in RawLibHandle (Send+Sync) and queries POSIX sysconf(_SC_PAGESIZE) (30 on Linux, 29 on macOS).",
+    "ko": "오래된 dlerror()를 비운 뒤 RTLD_NOW | RTLD_LOCAL 플래그로 dlopen을 호출하여 심볼 오염을 막고 누락된 심볼을 즉시 검출합니다. RawLibHandle(NonNull<c_void>, Send+Sync)로 핸들을 감싸고 sysconf(_SC_PAGESIZE)(Linux 30, macOS 29)로 페이지 크기를 조회합니다."
+  },
+  "diagram": "flowchart TD\n    A[\"Upper HAL (loader / accel)\"] --> B[\"OsPal::open_library(name, policy)\"]\n    B --> C{\"policy == ExplicitAbsPathOnly<br/>&amp;&amp; !is_absolute?\"}\n    C -- yes --> E1[\"Err(PalError::InvalidArgument)\"]\n    C -- no --> D[\"dlopen(RTLD_NOW | RTLD_LOCAL)\"]\n    D -- NULL --> E2[\"Err(PalError::NotFound, dlerror)\"]\n    D -- NonNull --> F[\"RawLibHandle + PathBuf\"]",
+  "calls": {
+    "rs": "let page = synop_hal::OsPal::os_page_size();\nlet (lib, path) = synop_hal::OsPal::open_library(\"libcuda.so.1\", LibrarySearchPolicy::SystemOnly)?;",
+    "py": "import synop\npage = synop.hal.os_page_size()",
+    "ts": "import { osPageSize } from \"synop\";\nconst page = osPageSize();",
+    "cpp": "size_t page = synop::hal::os_page_size();",
+    "c99": "size_t page = synop_hal_os_page_size();",
+    "cs": "nuint page = SynopHal.OsPageSize();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{LibrarySearchPolicy, OsPal};\n\nlet page = OsPal::os_page_size();\nassert!(page >= 4096);\nlet cands = OsPal::select_os_candidates(&[\"libcuda.so.1\"], &[\"nvcuda.dll\"], &[]);\nif let Some(&name) = cands.first() {\n    let _ = OsPal::open_library(name, LibrarySearchPolicy::SystemOnly);\n}",
+    "py": "import synop\npage = synop.hal.os_page_size()\nassert page >= 4096\nprint(f\"OS page size: {page} bytes\")"
+  },
+  "compare": {
+    "bad_title_en": "Scattered #[cfg(target_os)] & RTLD_GLOBAL",
+    "bad_title_ko": "분산된 #[cfg(target_os)] 및 RTLD_GLOBAL 사용",
+    "bad_code": "#[cfg(unix)]\nunsafe { libc::dlopen(name, libc::RTLD_LAZY | libc::RTLD_GLOBAL); } // leaks symbols",
+    "good_title_en": "Isolated OsPal with RTLD_NOW | RTLD_LOCAL",
+    "good_title_ko": "RTLD_NOW | RTLD_LOCAL 기반 OsPal 격리",
+    "good_code": "let (h, p) = OsPal::open_library(\"libvulkan.so.1\", LibrarySearchPolicy::SystemAndBundled)?;"
+  },
+  "related": [
+    "dynamic-lib",
+    "driver-probe-spec",
+    "path-normalizer",
+    "csprng"
+  ]
+}

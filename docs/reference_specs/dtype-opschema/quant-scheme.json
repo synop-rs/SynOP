@@ -1,0 +1,82 @@
+{
+  "slug": "quant-scheme",
+  "category": "dtype-opschema",
+  "order": 10,
+  "group_en": "2. 26 Quantization Codecs",
+  "group_ko": "2. 26종 블록 양자화 코덱",
+  "name": "QuantScheme & QuantBlockSpec",
+  "kind": "enum",
+  "module": "synop_dtype::quant::spec",
+  "safety": "no_std + forbid(unsafe_code) + 2B/32B",
+  "pytorch_equiv": "(unified 26-scheme quantization enum)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "2-byte NonZero-niche enum covering all 26 built-in block quantization codecs, paired with 32-byte QuantBlockSpec geometry, BlockAlignmentGuard, and static QuantBlockRegistry.",
+    "ko": "26종 내장 블록 양자화 코덱을 망라하는 2바이트 NonZero-niche 열거형이며, 32바이트 QuantBlockSpec 기하 정보, BlockAlignmentGuard, 정적 QuantBlockRegistry와 함께 제공됩니다."
+  },
+  "why": {
+    "en": "LLM inference and training juggle GGUF, OCP MX, NVIDIA NVFP4, QLoRA NF4, AWQ, GPTQ, HQQ, bitsandbytes, and BitNet1.58 with wildly different block sizes and scale layouts. QuantScheme + QuantBlockSpec provide one compile-time verified SSOT.",
+    "ko": "LLM 추론과 학습은 블록 크기와 스케일 구조가 전혀 다른 GGUF, OCP MX, NVFP4, NF4, AWQ, GPTQ, HQQ, bitsandbytes, BitNet1.58을 함께 다룹니다. QuantScheme과 QuantBlockSpec은 이 모두에 대한 컴파일 타임 검증 SSOT를 제공합니다."
+  },
+  "signature": "pub enum QuantScheme /* repr(u16), 26 variants, size=2B, Option=2B: GGUF(1..=13), MX/NVFP4(32..=37), Weight-Only/HQQ/BitNet(64..=70) */",
+  "params": [
+    {
+      "name": "scheme",
+      "type": "QuantScheme",
+      "default": "required",
+      "desc_en": "13 GGUF (1..=13), 6 OCP MX / NVFP4 (32..=37), and 7 Weight-Only / HQQ / Ternary (64..=70).",
+      "desc_ko": "GGUF 13종(1..=13), OCP MX / NVFP4 6종(32..=37), 가중치 전용/HQQ/3진 7종(64..=70)으로 구성됩니다."
+    },
+    {
+      "name": "policy",
+      "type": "SliceFallbackPolicy",
+      "default": "RequireZeroCopy",
+      "desc_en": "BlockAlignmentGuard policy: RequireZeroCopy rejects unaligned slices; ExplicitLazyDequant returns covering block range + trim offsets.",
+      "desc_ko": "BlockAlignmentGuard 정책: RequireZeroCopy는 비정렬 슬라이스를 거부하고, ExplicitLazyDequant는 포괄 블록 범위와 트림 오프셋을 반환합니다."
+    }
+  ],
+  "returns": {
+    "type": "QuantBlockSpec (32B, align 4) / &'static dyn QuantCodecPair",
+    "desc_en": "Exact block_elements, data_block_bytes, alignment_bytes, scale_granularity, scale_storage (Unscaled/InlineInBlock/SplitScaleBuffer/SplitTwoLevel), scale_dtype, secondary_scale_dtype, has_zero_point, and supports_qat_ste.",
+    "desc_ko": "정확한 block_elements, data_block_bytes, alignment_bytes, scale_granularity, scale_storage, scale_dtype, secondary_scale_dtype, has_zero_point, supports_qat_ste를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "QuantSpecError::UnknownQuantScheme(u16)",
+      "when_en": "from_abi_u16() receives an unassigned scheme tag.",
+      "when_ko": "from_abi_u16()에 미할당 스킴 태그가 전달될 때 반환됩니다."
+    },
+    {
+      "code": "QuantSpecError::UnalignedInnerDim / UnalignedBlockSlice",
+      "when_en": "Dimension or slice offset/length violates block_elements alignment under RequireZeroCopy.",
+      "when_ko": "차원 또는 슬라이스 오프셋/길이가 RequireZeroCopy 하에서 block_elements 정렬을 위반할 때 반환됩니다."
+    },
+    {
+      "code": "QuantSpecError::BufferTooSmall / ByteSizeOverflow",
+      "when_en": "Data or scale buffer is smaller than required bytes.",
+      "when_ko": "데이터 또는 스케일 버퍼 크기가 필요한 바이트 수보다 작을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Compile-time proofs verify QuantScheme == 2B, Option<QuantScheme> == 2B, ScaleStorageMode == 1B, ScaleGranularity == 8B (align 4), and QuantBlockSpec == 32B (align 4). QuantBlockRegistry::codec(scheme) performs zero-mutex const static dispatch over all 26 arms with zero .init_array constructors.",
+    "ko": "컴파일 타임에 QuantScheme == 2B, Option<QuantScheme> == 2B, ScaleStorageMode == 1B, ScaleGranularity == 8B(align 4), QuantBlockSpec == 32B(align 4)를 단언합니다. QuantBlockRegistry::codec(scheme)는 락과 .init_array 없이 26개 전체 코덱을 정적 디스패치합니다."
+  },
+  "calls": {
+    "rs": "QuantBlockRegistry::codec(QuantScheme::GgufQ4_K)",
+    "py": "synop.dtype.get_quant_block_spec(dt.QuantScheme.GgufQ4_K)",
+    "c99": "synop_dtype_quant_block_spec(scheme_tag, &out_spec)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{BlockAlignmentGuard, QuantScheme, SliceFallbackPolicy};\n\nassert_eq!(QuantScheme::ALL.len(), 26);\nlet spec = QuantScheme::GgufQ4_K.block_spec();\nassert_eq!((spec.block_elements, spec.data_block_bytes), (256, 144));\nlet _ = BlockAlignmentGuard::validate_slice(&spec, 0, 512, SliceFallbackPolicy::RequireZeroCopy)?;",
+    "py": "import synop.dtype as dt\n\nspec = dt.get_quant_block_spec(dt.QuantScheme.GgufQ4_K)\nprint(spec)\nprint(dt.validate_quant_inner_dim(dt.QuantScheme.GgufQ4_K, 1024))"
+  },
+  "compare": {
+    "bad_title_en": "Silent full-tensor dequantization on unaligned slice",
+    "bad_title_ko": "비정렬 슬라이스에서의 암묵적 전체 디양자화(OOM 위험)",
+    "good_title_en": "BlockAlignmentGuard explicit zero-copy / lazy verdict",
+    "good_title_ko": "BlockAlignmentGuard 명시적 제로카피/지연 판정",
+    "bad_code": "// Silently explodes 4-bit weight to FP16 on slice(1..257)\nlet s = w.slice(1, 256);",
+    "good_code": "let v = BlockAlignmentGuard::validate_slice(&spec, 1, 256, SliceFallbackPolicy::RequireZeroCopy)?;"
+  },
+  "related": ["storage-format", "quant-gguf-k", "quant-nf4-mxfp4", "quant-fp8-block"]
+}

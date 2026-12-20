@@ -1,0 +1,78 @@
+{
+  "slug": "typed-tensor",
+  "category": "safety-types",
+  "order": 9,
+  "group_en": "2. Zero-Byte Typestates & Numeric Latch (synop-compute)",
+  "group_ko": "2. 0바이트 타입스테이트 및 수치 래치 (synop-compute)",
+  "name": "TypedTensor",
+  "kind": "struct",
+  "module": "synop_compute::typed_tensor",
+  "safety": "#![forbid(unsafe_code)] · zero-byte PhantomData<M>",
+  "pytorch_equiv": "None (untyped torch.Tensor)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "`#[repr(transparent)]` wrapper around `DenseTensor` carrying a `0`-byte `PhantomData<M: NumericState>` typestate proving `Unverified`, `MaskSafe`, or `Finite` at compile time.",
+    "ko": "`DenseTensor`를 감싼 `#[repr(transparent)]` 래퍼로, 0바이트 `PhantomData<M: NumericState>`를 통해 `Unverified`, `MaskSafe`, `Finite` 상태를 컴파일 타임에 증명합니다."
+  },
+  "why": {
+    "en": "Passing an unvalidated FFI/disk tensor or a causal `-Inf` attention mask directly into finite-only math silently poisons activations and gradients. `TypedTensor<M>` makes invalid state transitions a compile error with strictly zero extra memory bytes.",
+    "ko": "검증되지 않은 FFI/디스크 텐서나 `-Inf`가 포함된 인과(causal) 어텐션 마스크가 유한 전용 연산에 그대로 들어가면 활성화와 그래디언트가 조용히 오염됩니다. `TypedTensor<M>`는 추가 메모리 0바이트로 잘못된 상태 전이를 컴파일 오류로 차단합니다."
+  },
+  "signature": "#[repr(transparent)] pub struct TypedTensor<M: NumericState = Finite> { inner: DenseTensor, _marker: PhantomData<M> }",
+  "params": [
+    {
+      "name": "M",
+      "type": "NumericState",
+      "default": "Finite",
+      "desc_en": "Sealed compile-time state marker: `Finite`, `MaskSafe`, or `Unverified`.",
+      "desc_ko": "봉인된(sealed) 컴파일 타임 상태 마커입니다: `Finite`, `MaskSafe`, `Unverified`."
+    }
+  ],
+  "returns": {
+    "type": "TypedTensor<M>",
+    "desc_en": "Layout-identical wrapper over `DenseTensor` (`size_of::<TypedTensor<M>>() == size_of::<DenseTensor>()`).",
+    "desc_ko": "`DenseTensor`와 메모리 크기가 완전히 동일한 래퍼입니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "`verify_finite`, `verify_mask_safe`, `from_f32_slice`, `add_finite`, `apply_additive_mask`, `softmax_mask_safe`, or `log_softmax_mask_safe` encounters a disallowed `NaN`/`+Inf`/`-Inf`.",
+      "when_ko": "각 검증·연산 함수가 허용되지 않는 `NaN`/`+Inf`/`-Inf`를 발견하면 반환하며 동시에 `DeviceNumericStatus` 래치에도 기록합니다."
+    },
+    {
+      "code": "ComputeError::InvalidArgument",
+      "when_en": "`TypedTensor::<MaskSafe>::causal_mask_f32(ctx, 0)` is called with `seq_len == 0`.",
+      "when_ko": "`TypedTensor::<MaskSafe>::causal_mask_f32(ctx, 0)`처럼 `seq_len == 0`을 전달할 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Module enforces `#![forbid(unsafe_code)]` and a compile-time `const _` block asserts `size_of::<TypedTensor<S>>() == size_of::<DenseTensor>()` for all three states (`Finite`, `MaskSafe`, `Unverified`). Key state-transition ops: `add_finite` (`Finite + Finite -> Finite`), `apply_additive_mask` (`Finite + MaskSafe -> MaskSafe`), `softmax_mask_safe` (`MaskSafe -> Finite`), `log_softmax_mask_safe` (`MaskSafe -> MaskSafe`), and zero-cost `into_mask_safe` (`Finite -> MaskSafe`).",
+    "ko": "모듈 전체가 `#![forbid(unsafe_code)]`를 강제하며 컴파일 타임 `const _` 단언이 세 상태 모두 `size_of::<TypedTensor<S>>() == size_of::<DenseTensor>()`임을 증명합니다. 핵심 전이 함수는 `add_finite`, `apply_additive_mask`, `softmax_mask_safe`, `log_softmax_mask_safe`, 그리고 0비용 확장 `into_mask_safe`입니다."
+  },
+  "calls": {
+    "rs": "TypedTensor::<Unverified>::from_raw(t).verify_finite(&ctx, \"ingress\")?",
+    "cpp": "synop::TypedTensor<synop::FiniteState>::from_f32_finite(data, dims)",
+    "c99": "synop_tensor_from_f32_finite(data, len, dims, rank, &handle)",
+    "cs": "TypedTensorOps.FromF32Finite(data, dims)"
+  },
+  "examples": {
+    "rs": "use synop_compute::{apply_additive_mask, softmax_mask_safe, ComputeContext, Finite, MaskSafe, TypedTensor};\n\nlet ctx = ComputeContext::cpu(2).unwrap();\nlet scores = TypedTensor::<Finite>::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0]).unwrap();\nlet mask = TypedTensor::<MaskSafe>::causal_mask_f32(&ctx, 2).unwrap();\nlet masked: TypedTensor<MaskSafe> = apply_additive_mask(&ctx, &scores, &mask).unwrap();\nlet probs: TypedTensor<Finite> = softmax_mask_safe(&ctx, &masked).unwrap();\nassert_eq!(probs.shape(), vec![2, 2]);",
+    "cpp": "#include \"synop/tensor.hpp\"\n\nauto scores = synop::TypedTensor<synop::FiniteState>::from_f32_finite(data, dims);\nauto mask = synop::TypedTensor<synop::MaskSafeState>::causal_mask_f32(seq_len);\nauto probs = mask.value().softmax_mask_safe();",
+    "cs": "using SynOP.Core;\n\nusing TypedTensor<FiniteState> tFin = TypedTensorOps.FromF32Finite(scores, dims2x2).Unwrap();\nusing TypedTensor<MaskSafeState> tMask = TypedTensorOps.CausalMaskF32(2).Unwrap();\nusing TypedTensor<MaskSafeState> tMasked = tFin.ApplyAdditiveMask(tMask).Unwrap();\nusing TypedTensor<FiniteState> tProbs = tMasked.SoftmaxMaskSafe().Unwrap();"
+  },
+  "compare": {
+    "bad_title_en": "Untyped tensor leaks -Inf mask into finite-only math",
+    "bad_title_ko": "비타입 텐서는 -Inf 마스크가 유한 연산으로 새어 나갑니다",
+    "good_title_en": "TypedTensor enforces MaskSafe -> Finite purification",
+    "good_title_ko": "TypedTensor는 MaskSafe -> Finite 정화를 컴파일 타임에 강제합니다",
+    "bad_code": "// Plain DenseTensor: compiler cannot tell raw mask from finite scores.\nlet masked = add(&ctx, &scores, &raw_causal_mask)?; // contains -Inf\n// Nothing stops passing `masked` into a finite-only layer.",
+    "good_code": "let masked: TypedTensor<MaskSafe> = apply_additive_mask(&ctx, &scores, &cmask)?;\n// add_finite(&ctx, &masked, &scores); // <-- COMPILE ERROR!\nlet probs: TypedTensor<Finite> = softmax_mask_safe(&ctx, &masked)?; // purified!"
+  },
+  "related": [
+    "state-unverified",
+    "state-mask-safe",
+    "state-finite",
+    "non-finite-error",
+    "device-numeric-status"
+  ]
+}

@@ -1,0 +1,95 @@
+{
+  "slug": "numa-slab-allocator",
+  "category": "hal-hardware",
+  "order": 21,
+  "group_en": "3. CPU SIMD, NUMA Slab & BLIS Engine",
+  "group_ko": "3. CPU SIMD · NUMA 슬랩 · BLIS 엔진",
+  "name": "NumaSlabAllocator",
+  "kind": "struct",
+  "module": "synop_hal::cpu::allocator",
+  "safety": "raii-mmap",
+  "pytorch_equiv": "c10::CPUAllocator (THP heuristic)",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Size-class NUMA slab cache (4 KiB, 64 KiB, 256 KiB, 1 MiB) plus Linux THP mmap/madvise(MADV_HUGEPAGE) >= 2 MiB with optional parallel first-touch faulting.",
+    "ko": "4 KiB·64 KiB·256 KiB·1 MiB 크기 클래스 슬랩 캐시와 2 MiB 이상 Linux THP mmap/madvise(MADV_HUGEPAGE) 및 병렬 first-touch를 지원하는 할당기입니다."
+  },
+  "why": {
+    "en": "Cuts syscall overhead for repeated small tensor buffers via per-class free lists while reducing TLB misses on large weight/activation buffers using 2 MiB transparent huge pages.",
+    "ko": "소형 버퍼 재사용으로 시스템 콜 오버헤드를 줄이고, 대형 가중치/활성화 버퍼는 2 MiB THP로 TLB 미스를 완화합니다."
+  },
+  "signature": "pub const THP_THRESHOLD_BYTES: usize = 2 * 1024 * 1024;\npub struct NumaSlabAllocator { /* numa_node, free_lists: [Mutex<Vec<usize>>; 4], cache_hits, os_mmaps */ }\nimpl NumaSlabAllocator {\n    pub const CLASS_SIZES: [usize; 4] = [4096, 65_536, 262_144, 1_048_576];\n    pub fn new(numa_node: NumaNodeId) -> Arc<Self>;\n    pub const fn numa_node(&self) -> NumaNodeId;\n    pub fn cache_hits(&self) -> usize;\n    pub fn os_mmaps(&self) -> usize;\n    pub fn allocate(self: &Arc<Self>, bytes: usize, huge: HugePagePolicy, zero_init: bool, first_touch_pool: Option<&CpuWorkStealingPool>) -> Option<SlabAllocation>;\n}",
+  "params": [
+    {
+      "name": "bytes",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Requested byte size (<= 1 MiB enters slab classes; >= 2 MiB triggers THP madvise on Linux).",
+      "desc_ko": "요청 바이트 수입니다(1 MiB 이하는 슬랩 클래스, 2 MiB 이상은 Linux THP madvise 대상)."
+    },
+    {
+      "name": "huge",
+      "type": "HugePagePolicy",
+      "default": "Default",
+      "desc_en": "Default, PreferTransparent, Explicit2MiB, or Never (issues MADV_NOHUGEPAGE).",
+      "desc_ko": "Default, PreferTransparent, Explicit2MiB, Never(MADV_NOHUGEPAGE) 중 하나입니다."
+    },
+    {
+      "name": "zero_init",
+      "type": "bool",
+      "default": "false",
+      "desc_en": "Zeroes reused slab blocks before returning (fresh anonymous mmap is kernel-zeroed).",
+      "desc_ko": "재사용되는 슬랩 블록을 0으로 초기화합니다."
+    },
+    {
+      "name": "first_touch_pool",
+      "type": "Option<&CpuWorkStealingPool>",
+      "default": "None",
+      "desc_en": "When Some on large mmap allocations, faults 4 KiB pages in parallel across workers.",
+      "desc_ko": "대형 mmap 할당 시 워커에 걸쳐 4 KiB 페이지를 병렬 first-touch 합니다."
+    }
+  ],
+  "returns": {
+    "type": "Option<SlabAllocation>",
+    "desc_en": "RAII SlabAllocation carrying ptr, byte_len, and SlabBacking::{SlabClass(idx), OsMmap { mapped_len, thp_advised }}; returns to free-list (max 32/class) or munmaps on Drop.",
+    "ko": "RAII SlabAllocation을 반환하며, 드롭 시 클래스당 최대 32개까지 캐시로 반환하거나 munmap합니다."
+  },
+  "errors": [
+    {
+      "code": "None",
+      "when_en": "mmap returned MAP_FAILED or NULL (mapped to HalError::OutOfMemory by CpuDevice::allocate_numa_slab).",
+      "when_ko": "mmap이 MAP_FAILED/NULL을 반환한 경우입니다(CpuDevice::allocate_numa_slab은 HalError::OutOfMemory로 변환)."
+    }
+  ],
+  "internals": {
+    "en": "Uses direct Linux mmap/madvise/munmap with zero external crates. Non-Linux targets fall back to std::alloc::alloc_zeroed aligned to 64 bytes.",
+    "ko": "외부 크레이트 없이 Linux mmap/madvise/munmap을 직접 호출합니다. 비-Linux 환경에서는 64바이트 정렬 std::alloc::alloc_zeroed로 폴백합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let alloc = NumaSlabAllocator::new(NumaNodeId(0));\nlet buf = alloc.allocate(4 * 1024 * 1024, HugePagePolicy::PreferTransparent, false, Some(&pool));",
+    "py": "alloc = synop.hal.NumaSlabAllocator(0)\nprint(alloc.probe_allocate(4096, \"default\", True))",
+    "ts": "const alloc = new NumaSlabAllocator(0);\nconsole.log(alloc.probeAllocate(4096, { hugePolicy: \"default\", zeroInit: true }));",
+    "cpp": "auto alloc = synop::hal::NumaSlabAllocator::create(0);",
+    "c99": "SynopNumaSlabAllocatorHandle* a = NULL;\nsynop_hal_numa_slab_allocator_new(0, &a);",
+    "cs": "using var a = NumaSlabAllocator.Create(0).Value;",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{HugePagePolicy, NumaNodeId, NumaSlabAllocator, SlabBacking, THP_THRESHOLD_BYTES};\n\nlet alloc = NumaSlabAllocator::new(NumaNodeId::UNSPECIFIED);\n{\n    let small = alloc.allocate(4096, HugePagePolicy::Default, true, None).unwrap();\n    assert!(matches!(small.backing(), SlabBacking::SlabClass(0)));\n}\nlet hit = alloc.allocate(4096, HugePagePolicy::Default, true, None).unwrap();\nassert_eq!(alloc.cache_hits(), 1);\nlet big = alloc.allocate(THP_THRESHOLD_BYTES, HugePagePolicy::PreferTransparent, false, None).unwrap();\nassert!(matches!(big.backing(), SlabBacking::OsMmap { .. }));",
+    "py": "import synop\nalloc = synop.hal.NumaSlabAllocator(0)\nr1 = alloc.probe_allocate(4096)\nr2 = alloc.probe_allocate(4096)\nassert r2[\"cache_hits\"] >= 1\nassert synop.hal.THP_THRESHOLD_BYTES == 2 * 1024 * 1024"
+  },
+  "compare": {
+    "bad_title_en": "Repeated malloc/free of 4 MiB buffers",
+    "bad_title_ko": "4 MiB 버퍼 반복 malloc/free",
+    "bad_code": "for _ in 0..1000 { let v = vec![0u8; 4096]; } // repeated allocator churn",
+    "good_title_en": "NumaSlabAllocator with THP & free lists",
+    "good_title_ko": "THP 및 프리리스트 기반 NumaSlabAllocator",
+    "good_code": "let slab = alloc.allocate(4096, HugePagePolicy::PreferTransparent, false, None);"
+  },
+  "related": [
+    "cpu-work-stealing-pool",
+    "os-pal",
+    "hardware-device"
+  ]
+}

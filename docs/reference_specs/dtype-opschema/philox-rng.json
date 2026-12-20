@@ -1,0 +1,66 @@
+{
+  "slug": "philox-rng",
+  "category": "dtype-opschema",
+  "order": 14,
+  "group_en": "3. Deterministic Keyed PRNG",
+  "group_ko": "3. 결정론적 키 기반 Philox 난수",
+  "name": "PhiloxRng & Philox4x32",
+  "kind": "struct",
+  "module": "synop_dtype::rng",
+  "safety": "no_std + forbid(unsafe_code) + zero alloc",
+  "pytorch_equiv": "torch.Generator (counter-based Philox)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "SC11 10-round counter-based Philox4x32-10 PRNG and stateful 4-word-cached PhiloxRng with Lemire unbiased bounded integers, 53-bit f64 uniforms, open (0, 1) ln-safe draws, and Fisher-Yates shuffle.",
+    "ko": "SC11 10라운드 카운터 기반 Philox4x32-10 난수 생성기와 4워드 블록 캐싱 PhiloxRng입니다. Lemire 무편향 범위 정수, 53비트 f64 균일 난수, ln 안전한 열린 구간 (0, 1), Fisher-Yates 셔플을 제공합니다."
+  },
+  "why": {
+    "en": "Global mutable RNG state breaks parallel determinism and varies by thread schedule. Counter-based Philox4x32-10 maps (key, counter) purely to 4 random u32 words, giving bit-identical output across CPU threads, GPUs, and replay runs.",
+    "ko": "전역 가변 RNG 상태는 병렬 결정론을 깨고 스레드 스케줄에 따라 결과가 달라집니다. 카운터 기반 Philox4x32-10은 (key, counter)를 순수하게 4개의 u32 워드로 매핑해 CPU 스레드, GPU, 재실행 환경에서 비트 단위로 동일한 결과를 보장합니다."
+  },
+  "signature": "pub struct PhiloxRng { /* key: PhiloxKey, block_idx: u64, buf: [u32; 4], lane: u8 */ } /* ROUNDS=10 */",
+  "params": [
+    {
+      "name": "key",
+      "type": "PhiloxKey",
+      "default": "required",
+      "desc_en": "16-byte #[repr(C)] (key: [u32; 2], nonce: [u32; 2]). Construct via from_key(pk) or from_seed(seed, domain_tag).",
+      "desc_ko": "16바이트 #[repr(C)] (key: [u32; 2], nonce: [u32; 2])입니다. from_key() 또는 from_seed(seed, domain_tag)로 생성합니다."
+    },
+    {
+      "name": "bound",
+      "type": "u32 / u64",
+      "default": "required",
+      "desc_en": "Exclusive upper bound for Lemire multiply-high rejection sampling (eliminates % bound modulo bias; returns 0 if bound <= 1).",
+      "desc_ko": "Lemire 곱셈-상위 기각 샘플링의 배타적 상한입니다(% 나머지 편향을 완전히 제거하며 bound <= 1이면 0 반환)."
+    }
+  ],
+  "returns": {
+    "type": "u32 / u64 / f32 / f64 / [u32; 4]",
+    "desc_en": "next_u32/u64, next_unit_f32/f64 ([0, 1)), next_open01_f32/f64 ((0, 1) safe for ln(u)), next_rademacher_f64 ({-1.0, +1.0}), next_bounded_u32/u64, and in-place shuffle().",
+    "desc_ko": "next_u32/u64, next_unit_f32/f64([0, 1)), next_open01_f32/f64(ln(u) 안전한 (0, 1)), next_rademacher_f64({-1.0, +1.0}), next_bounded_u32/u64, 제자리 shuffle()을 제공합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Philox4x32 constants: ROUNDS=10, M0=0xD251_1F53, M1=0xCD9E_8D57, W0=0x9E37_79B9, W1=0xBB67_AE85. PhiloxRng caches all 4 output words per cipher evaluation (4x fewer evaluations than stateless single-word indexing). Open-interval uniforms add 0.5 ULP to r24 (f32) or r53 (f64) so ln(u) never hits -inf.",
+    "ko": "Philox4x32 상수: ROUNDS=10, M0=0xD251_1F53, M1=0xCD9E_8D57, W0=0x9E37_79B9, W1=0xBB67_AE85. PhiloxRng는 암호 블록당 4워드를 캐싱해 무상태 단일 인덱싱 대비 연산을 4배 줄입니다. 열린 구간 균일 난수는 r24(f32)/r53(f64)에 0.5 ULP를 더해 ln(u)가 -inf가 되는 것을 원천 방지합니다."
+  },
+  "calls": {
+    "rs": "let mut rng = PhiloxRng::from_seed(42, RngDomain::TOKEN_SAMPLE);",
+    "py": "rng = synop.dtype.PhiloxRng(42, synop.dtype.RngDomain.TOKEN_SAMPLE)",
+    "c99": "synop_philox_rng_new(seed, domain_tag, &out_handle)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{Philox4x32, PhiloxKey, PhiloxRng, RngDomain};\n\nlet mut rng = PhiloxRng::from_seed(42, RngDomain::DATA_SHUFFLE);\nlet u = rng.next_open01_f64();\nassert!(u > 0.0 && u < 1.0);\nlet mut items = [0, 1, 2, 3, 4, 5];\nrng.shuffle(&mut items);\nlet pk = PhiloxKey::from_seed_domain(42, RngDomain::TOKEN_SAMPLE);\nassert_eq!(Philox4x32::sample_4(pk, 0).len(), 4);",
+    "py": "import synop.dtype as dt\n\nrng = dt.PhiloxRng(42, dt.RngDomain.TOKEN_SAMPLE)\nu = rng.next_open01_f64()\nassert 0.0 < u < 1.0\nprint(dt.philox4x32_block(42, 0, 0))"
+  },
+  "compare": {
+    "bad_title_en": "rng.next_u32() % bound and global rand()",
+    "bad_title_ko": "rng.next_u32() % bound 및 전역 rand()",
+    "good_title_en": "Keyed PhiloxRng + Lemire unbiased bounded draw",
+    "good_title_ko": "키 기반 PhiloxRng + Lemire 무편향 범위 추출",
+    "bad_code": "let idx = rand_u32() % vocab_size; // Modulo bias + non-reproducible",
+    "good_code": "let idx = rng.next_bounded_u32(vocab_size); // Exact uniform, deterministic"
+  },
+  "related": ["rng-domain", "rng-split-and-subkey", "softfloat"]
+}

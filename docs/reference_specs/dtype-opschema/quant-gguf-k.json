@@ -1,0 +1,77 @@
+{
+  "slug": "quant-gguf-k",
+  "category": "dtype-opschema",
+  "order": 11,
+  "group_en": "2. 26 Quantization Codecs",
+  "group_ko": "2. 26종 블록 양자화 코덱",
+  "name": "GGUF Inline Wire-Block Codecs (13)",
+  "kind": "trait",
+  "module": "synop_dtype::quant::gguf",
+  "safety": "no_std + forbid(unsafe_code) + align(1)",
+  "pytorch_equiv": "(llama.cpp / GGML wire-exact blocks)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "All 13 wire-exact GGUF inline block/super-block codecs: 7 anti-E0793 align(1) block structs plus 6 extended llama.cpp codecs (Q4_1, Q2_K, Q3_K, IQ4_XS, IQ3_XXS, IQ1_S).",
+    "ko": "7종의 anti-E0793 align(1) 와이어 블록 구조체와 6종의 확장 llama.cpp 코덱(Q4_1, Q2_K, Q3_K, IQ4_XS, IQ3_XXS, IQ1_S)으로 구성된 13종 GGUF 인라인 블록 코덱입니다."
+  },
+  "why": {
+    "en": "Standard #[repr(C, packed)] Rust structs trigger E0793 unaligned-reference errors. Wrapping exact byte arrays [u8; N] makes every block align(1) with zero UB, direct mmap wire compatibility, and fused dot_f32_block() execution.",
+    "ko": "일반 #[repr(C, packed)] 구조체는 Rust에서 E0793 비정렬 참조 오류를 유발합니다. 정확한 바이트 배열 [u8; N]을 감싸면 모든 블록이 align(1)이 되어 UB 없이 mmap 와이어 포맷과 직접 호환되며 융합 dot_f32_block()을 실행합니다."
+  },
+  "signature": "pub trait GgufBlockCodec: Copy + Send + Sync + 'static { const SCHEME: QuantScheme; const BLOCK_ELEMS: usize; const BLOCK_BYTES: usize; }",
+  "params": [
+    {
+      "name": "Base 7 Wire Blocks (quant::gguf)",
+      "type": "[u8; N] newtypes",
+      "default": "InlineInBlock",
+      "desc_en": "GgufQ4_0Block (32e/18B), GgufQ8_0Block (32e/34B), GgufIq4NlBlock (32e/18B), GgufQ4KBlock (256e/144B), GgufQ5KBlock (256e/176B), GgufQ6KBlock (256e/210B), GgufIq2XxsBlock (256e/66B).",
+      "desc_ko": "GgufQ4_0Block(32e/18B), GgufQ8_0Block(32e/34B), GgufIq4NlBlock(32e/18B), GgufQ4KBlock(256e/144B), GgufQ5KBlock(256e/176B), GgufQ6KBlock(256e/210B), GgufIq2XxsBlock(256e/66B)."
+    },
+    {
+      "name": "Extended 6 Codecs (quant::extended_llm)",
+      "type": "ZST QuantCodecPair",
+      "default": "InlineInBlock",
+      "desc_en": "GgufQ4_1Codec (32e/20B), GgufQ2KCodec (256e/84B), GgufQ3KCodec (256e/110B), GgufIq4XsCodec (256e/136B), GgufIq3XxsCodec (256e/98B), GgufIq1SCodec (256e/50B).",
+      "desc_ko": "GgufQ4_1Codec(32e/20B), GgufQ2KCodec(256e/84B), GgufQ3KCodec(256e/110B), GgufIq4XsCodec(256e/136B), GgufIq3XxsCodec(256e/98B), GgufIq1SCodec(256e/50B)."
+    }
+  ],
+  "returns": {
+    "type": "Result<Self, GgufCodecError> / Result<f32, GgufCodecError>",
+    "desc_en": "Wire-exact encode/decode blocks and fused block dot product against f32 activations. All 13 implement QuantCodecPair with scale_count == 0 (inline scales).",
+    "desc_ko": "와이어 정확한 인코딩/디코딩 블록과 f32 활성화에 대한 융합 내적 결과를 반환합니다. 13종 모두 인라인 스케일(scale_count == 0) QuantCodecPair를 구현합니다."
+  },
+  "errors": [
+    {
+      "code": "GgufCodecError::UnalignedElementCount / InvalidBlockByteLen",
+      "when_en": "Element count is not a multiple of BLOCK_ELEMS (32 or 256) or raw byte slice is not a multiple of BLOCK_BYTES.",
+      "when_ko": "원소 수가 BLOCK_ELEMS(32 또는 256)의 배수가 아니거나 바이트 길이가 BLOCK_BYTES의 배수가 아닐 때 반환됩니다."
+    },
+    {
+      "code": "GgufCodecError::BufferLenMismatch / OutputLenMismatch",
+      "when_en": "Output slice capacity does not match required wire bytes or decoded elements.",
+      "when_ko": "출력 슬라이스 크기가 필요한 와이어 바이트 또는 디코딩 원소 수와 맞지 않을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "GgufScaleUnpacker embeds const K-quant 6-bit scale unpacking and the official 256-entry GGML E8-lattice magnitude grid (GGML_IQ2XXS_GRID) plus KVALUES_IQ4NL shared by IQ4_NL and IQ4_XS. All scales reside inline as F16 (plus U8/I8 sub-block scales on K-quants).",
+    "ko": "GgufScaleUnpacker는 K-양자 6비트 스케일 언패킹, 공식 256-엔트리 GGML E8 격자 테이블(GGML_IQ2XXS_GRID), IQ4_NL/IQ4_XS 공용 KVALUES_IQ4NL을 내장합니다. 모든 스케일은 블록 내부에 F16(K-양자는 추가 U8/I8 서브블록 스케일 포함)으로 인라인 저장됩니다."
+  },
+  "calls": {
+    "rs": "GgufQ4KBlock::encode_block(&src, RoundingMode::NearestEven, 0)?",
+    "py": "synop.dtype.quantize_block_f32(dt.QuantScheme.GgufQ4_K, vals)",
+    "c99": "synop_dtype_quantize_block_f32(scheme, src, n, rnd, data, dcap, scales, scap)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{GgufBlockCodec, GgufQ4_0Block, RoundingMode};\n\nlet src = [0.25f32; 32];\nlet blk = GgufQ4_0Block::encode_block(&src, RoundingMode::NearestEven, 0)?;\nassert_eq!(blk.as_bytes().len(), 18);\nlet mut out = [0.0f32; 32];\nblk.decode_block(&mut out)?;",
+    "py": "import synop.dtype as dt\n\ndata, scales = dt.quantize_block_f32(dt.QuantScheme.GgufQ4_0, [0.25] * 32)\nassert len(data) == 18 and len(scales) == 0\nprint(dt.dequantize_block_f32(dt.QuantScheme.GgufQ4_0, data, scales, 32)[:4])"
+  },
+  "compare": {
+    "bad_title_en": "#[repr(C, packed)] causing E0793 / UB references",
+    "bad_title_ko": "E0793 / 비정렬 참조 UB를 일으키는 packed 구조체",
+    "good_title_en": "align(1) [u8; N] wire blocks with explicit LE reads",
+    "good_title_ko": "명시적 LE 읽기를 사용하는 align(1) [u8; N] 블록",
+    "bad_code": "#[repr(C, packed)] struct Q4_0 { d: u16, qs: [u8; 16] }\nlet r = &blk.d; // E0793 unaligned reference!",
+    "good_code": "pub struct GgufQ4_0Block(pub [u8; 18]); // align(1), zero unsafe\nlet d = F16::from_bits(u16::from_le_bytes([blk.0[0], blk.0[1]]));"
+  },
+  "related": ["quant-scheme", "quant-nf4-mxfp4", "quant-fp8-block", "storage-format"]
+}

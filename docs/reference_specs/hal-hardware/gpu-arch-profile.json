@@ -1,0 +1,76 @@
+{
+  "slug": "gpu-arch-profile",
+  "category": "hal-hardware",
+  "order": 15,
+  "group_en": "2. Core: Zero-NULL Memory & Traits",
+  "group_ko": "2. 코어: 제로-NULL 메모리 및 트레이트",
+  "name": "GpuArchProfile",
+  "kind": "struct",
+  "module": "synop_hal::core::types",
+  "safety": "isa-guard",
+  "pytorch_equiv": "torch.cuda.get_device_capability()",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Hardware-generation capability profile (SM70–SM121, ROCm, Metal, Vulkan, TPU, CPU, OOT) driving FlashAttention routing, TMEM/wgmma gating, and FP8/NVFP4 flags.",
+    "ko": "SM70–SM121, ROCm, Metal, Vulkan, TPU, CPU, OOT 세대별 기능을 판별하여 FlashAttention 버전 라우팅, TMEM/wgmma 차단, FP8/NVFP4 플래그를 제공하는 프로파일입니다."
+  },
+  "why": {
+    "en": "Critically separates Hopper SM90 (wgmma), Blackwell DC SM100/103 (256 KB TMEM + tcgen05.mma, NO wgmma), and Blackwell Workstation SM120/121 (block-scaled mma.sync, NO TMEM, NO tcgen05, NO wgmma) so kernels never emit illegal PTX instructions.",
+    "ko": "Hopper SM90(wgmma), Blackwell DC SM100/103(256 KB TMEM + tcgen05.mma, wgmma 없음), Blackwell Workstation SM120/121(block-scaled mma.sync, TMEM·tcgen05·wgmma 없음)을 명확히 구분하여 잘못된 PTX 명령 실행을 방지합니다."
+  },
+  "signature": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct GpuArchProfile {\n    pub family: GpuArchFamily,\n    pub sm_arch: u32,\n    pub preferred_fa: FlashAttentionVersion,\n    pub max_smem_per_sm_bytes: u32,\n    pub tmem_bytes_per_sm: u32,\n    pub supports_bf16: bool,\n    pub supports_cp_async: bool,\n    pub supports_tma: bool,\n    pub supports_cta_clusters: bool,\n    pub supports_wgmma: bool,\n    pub supports_tcgen05_tmem: bool,\n    pub supports_sm120_block_scaled_mma: bool,\n    pub supports_fp8_tensorcore: bool,\n    pub supports_nvfp4_hw: bool,\n    pub supports_mxfp_hw: bool,\n    pub requires_arch_a_suffix: bool,\n}\nimpl GpuArchProfile {\n    pub const fn from_cuda_sm(major: u16, minor: u16) -> Self;\n    pub const fn cpu_default() -> Self;\n    pub const fn from_device_summary(summary: &DeviceCapabilitiesSummary) -> Self;\n    pub const fn supports_flash_attention_version(self, ver: FlashAttentionVersion) -> bool;\n}",
+  "params": [
+    {
+      "name": "major / minor",
+      "type": "u16 / u16",
+      "default": "required",
+      "desc_en": "CUDA compute capability (e.g., (8, 9) for Ada, (9, 0) for Hopper, (10, 0) for B200, (12, 0) for RTX 5090 / SM120).",
+      "desc_ko": "CUDA 연산 능력입니다(예: Ada 8.9, Hopper 9.0, B200 10.0, RTX 5090/SM120 12.0)."
+    },
+    {
+      "name": "ver",
+      "type": "FlashAttentionVersion",
+      "default": "required",
+      "desc_en": "Version to check: SdpaFallback, Fa1Tiled, Fa2WarpMma, Fa2Sm120BlockScaled, Fa3HopperWgmmaTma, Fa4BlackwellTcgen05Tmem.",
+      "desc_ko": "호환성을 검증할 FlashAttentionVersion 열거형입니다."
+    }
+  ],
+  "returns": {
+    "type": "GpuArchProfile | bool",
+    "desc_en": "Exact const profile (120B C99 POD SynopGpuArchProfileInfo) or boolean ISA compatibility answer.",
+    "ko": "정확한 const 프로파일(120B C99 POD SynopGpuArchProfileInfo) 또는 ISA 호환 여부(bool)를 반환합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Pure const lookup table with zero allocation. Maps SM70/75 -> Fa1Tiled (no BF16), SM80/86/89 -> Fa2WarpMma (FP8 TensorCore on SM89), SM90 -> Fa3HopperWgmmaTma (228 KB SMEM, wgmma=true), SM100/103 -> Fa4BlackwellTcgen05Tmem (256 KB TMEM, tcgen05=true, wgmma=false), SM120/121 -> Fa2Sm120BlockScaled (100 KB SMEM, tmem=0, wgmma=false, nvfp4=true).",
+    "ko": "힙 할당이 없는 순수 const 룩업 테이블입니다. SM70/75→Fa1Tiled, SM80/86/89→Fa2WarpMma(SM89 FP8), SM90→Fa3HopperWgmmaTma(228 KB SMEM, wgmma), SM100/103→Fa4BlackwellTcgen05Tmem(256 KB TMEM, tcgen05, wgmma=false), SM120/121→Fa2Sm120BlockScaled(TMEM 0, wgmma=false, nvfp4=true)로 매핑합니다."
+  },
+  "diagram": "flowchart TD\n    SM[\"from_cuda_sm(major, minor)\"] --> V7[\"SM70 / SM75<br/>Fa1Tiled (FP16)\"]\n    SM --> V8[\"SM80 / SM86 / SM89<br/>Fa2WarpMma (SM89 + FP8)\"]\n    SM --> V9[\"SM90 Hopper<br/>Fa3HopperWgmmaTma<br/>wgmma=true, TMEM=0\"]\n    SM --> V10[\"SM100 / SM103 Blackwell DC<br/>Fa4BlackwellTcgen05Tmem<br/>tcgen05=true, TMEM=256KB, wgmma=false\"]\n    SM --> V12[\"SM120 / SM121 Blackwell WS<br/>Fa2Sm120BlockScaled<br/>mma.sync+NVFP4, TMEM=0, wgmma=false\"]",
+  "calls": {
+    "rs": "let p = GpuArchProfile::from_cuda_sm(12, 0);\nassert!(!p.supports_wgmma && !p.supports_tcgen05_tmem && p.supports_nvfp4_hw);",
+    "py": "p = synop.hal.GpuArchProfile.from_cuda_sm(12, 0)\nprint(p.preferred_fa, p.supports_wgmma, p.supports_tcgen05_tmem)",
+    "ts": "const p = gpuProfileFromSm(12, 0);\nconst ok = gpuProfileSupportsFa(12, 0, \"fa3\"); // false",
+    "cpp": "auto p = synop::hal::gpu_profile_from_sm(12, 0);",
+    "c99": "SynopGpuArchProfileInfo p;\nsynop_hal_gpu_profile_from_sm(12, 0, &p);",
+    "cs": "var p = SynopHal.GpuProfileFromSm(12, 0);",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{FlashAttentionVersion, GpuArchProfile};\n\nlet b200 = GpuArchProfile::from_cuda_sm(10, 0);\nassert_eq!(b200.preferred_fa, FlashAttentionVersion::Fa4BlackwellTcgen05Tmem);\nassert!(!b200.supports_flash_attention_version(FlashAttentionVersion::Fa3HopperWgmmaTma));\n\nlet rtx5090 = GpuArchProfile::from_cuda_sm(12, 0);\nassert_eq!(rtx5090.preferred_fa, FlashAttentionVersion::Fa2Sm120BlockScaled);\nassert!(!rtx5090.supports_flash_attention_version(FlashAttentionVersion::Fa4BlackwellTcgen05Tmem));",
+    "py": "import synop\nb200 = synop.hal.GpuArchProfile.from_cuda_sm(10, 0)\nws = synop.hal.GpuArchProfile.from_cuda_sm(12, 0)\nassert b200.preferred_fa == \"fa4_blackwell_tcgen05_tmem\"\nassert ws.preferred_fa == \"fa2_sm120_block_scaled\"\nassert not ws.supports_fa(\"fa4\")"
+  },
+  "compare": {
+    "bad_title_en": "Assume compute_major >= 9 supports wgmma",
+    "bad_title_ko": "compute_major >= 9이면 모두 wgmma 지원으로 가정",
+    "bad_code": "if major >= 9 { launch_fa3_wgmma(); } // crashes on Blackwell SM100 and SM120!",
+    "good_title_en": "Gate on GpuArchProfile capability flags",
+    "good_title_ko": "GpuArchProfile 기능 플래그로 분기",
+    "good_code": "if profile.supports_flash_attention_version(FlashAttentionVersion::Fa3HopperWgmmaTma) {\n    launch_fa3_wgmma();\n}"
+  },
+  "related": [
+    "nvrtc-target-resolver",
+    "hardware-device",
+    "launch-grid",
+    "accel-backends"
+  ]
+}

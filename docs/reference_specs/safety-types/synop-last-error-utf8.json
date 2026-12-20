@@ -1,0 +1,56 @@
+{
+  "slug": "synop-last-error-utf8",
+  "category": "safety-types",
+  "order": 20,
+  "group_en": "3. C99 ABI PanicFirewall & ErrorSlot (synop-ffi)",
+  "group_ko": "3. C99 ABI PanicFirewall 및 ErrorSlot (synop-ffi)",
+  "name": "synop_last_error_utf8",
+  "kind": "fn",
+  "module": "synop_ffi::firewall",
+  "safety": "#[no_mangle] extern \"C\" · stable TLS buffer",
+  "pytorch_equiv": "strerror / cudaGetErrorString",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Returns a pointer to the calling thread's NUL-terminated UTF-8 error message (up to 1023 bytes) and optionally writes its byte length to `out_len`.",
+    "ko": "호출 스레드의 NUL 종료 UTF-8 오류 메시지(최대 1023바이트) 포인터를 반환하고, `out_len`이 NULL이 아니면 바이트 길이를 기록합니다."
+  },
+  "why": {
+    "en": "Avoids requiring host languages to pre-allocate and retry buffers or call a separate `synop_free_string` destructor; callers copy the UTF-8 bytes immediately into their native error type (e.g., 288-byte `synop::ErrorInfo`).",
+    "ko": "호스트 언어가 버퍼를 사전 할당·재시도하거나 별도의 `free` 함수를 호출할 필요가 없습니다. 호출자가 즉시 바이트를 네이티브 오류 타입(예: C++20 288바이트 `synop::ErrorInfo`)으로 복사할 수 있습니다."
+  },
+  "signature": "#[no_mangle] pub extern \"C\" fn synop_last_error_utf8(out_len: *mut usize) -> *const c_char",
+  "params": [
+    {
+      "name": "out_len",
+      "type": "*mut usize",
+      "default": "NULL allowed",
+      "desc_en": "Optional output pointer receiving the message byte length excluding the trailing NUL terminator.",
+      "desc_ko": "말미 NUL 바이트를 제외한 메시지 바이트 길이를 받을 선택적 출력 포인터입니다(NULL 허용)."
+    }
+  ],
+  "returns": {
+    "type": "*const c_char",
+    "desc_en": "Pointer to thread-local `LAST_ERROR_BUF` (`[u8; 1024]`), valid until the next FFI error on the same thread.",
+    "desc_ko": "같은 스레드에서 다음 FFI 오류가 발생할 때까지 유효한 `LAST_ERROR_BUF`(`1024`바이트) 포인터를 반환합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Reads `len` from `LAST_ERROR`, writes `*out_len = len` if `NonNull::new(out_len)` is `Some`, and returns `LAST_ERROR_BUF.get() as *const c_char`. Note: `clear_last_error()` resets `LAST_ERROR` to `EMPTY` (`len = 0`), while `LAST_ERROR_BUF` retains prior bytes until overwritten by the next `set_last_error`, so always respect `out_len` or check `synop_last_error_code() != SYNOP_OK` first.",
+    "ko": "`LAST_ERROR`에서 `len`을 읽고 `out_len`이 비-NULL이면 길이를 쓴 뒤 `LAST_ERROR_BUF` 포인터를 반환합니다. `clear_last_error()`는 `LAST_ERROR`의 `code`와 `len`을 `0`으로 초기화하지만 `LAST_ERROR_BUF` 바이트는 다음 `set_last_error` 전까지 유지되므로 항상 `out_len` 또는 `synop_last_error_code()`를 함께 확인해야 합니다."
+  },
+  "calls": {
+    "c99": "size_t n = 0; const char* msg = synop_last_error_utf8(&n);",
+    "cpp": "synop::ErrorInfo info = synop::ErrorInfo::from_last_error(st);"
+  },
+  "examples": {
+    "cpp": "#include \"synop/expected.hpp\"\n\nsize_t n = 0;\nconst char* msg = synop_last_error_utf8(&n);\n// Prefer ErrorInfo::from_last_error(status), which copies safely into 288B storage."
+  },
+  "compare": null,
+  "related": [
+    "synop-last-error-code",
+    "synop-clear-last-error",
+    "error-slot",
+    "synop-status",
+    "ffi-guard"
+  ]
+}

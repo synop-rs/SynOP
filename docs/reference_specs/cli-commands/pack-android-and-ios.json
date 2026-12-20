@@ -1,0 +1,69 @@
+{
+  "slug": "pack-android-and-ios",
+  "category": "cli-commands",
+  "order": 18,
+  "group_en": "4. TypeScript, C99/C++20, Engines, Mobile & Docs",
+  "group_ko": "4. TypeScript · C99/C++20 · 엔진 · 모바일 · 문서",
+  "name": "./scripts/pack_android_aar.sh && ./scripts/pack_ios_xcframework.sh",
+  "kind": "command",
+  "module": "Android NDK / iOS Xcode",
+  "safety": "macos-for-ios",
+  "pytorch_equiv": "",
+  "guide_slug": "01-getting-started",
+  "summary": {
+    "en": "Cross-compiles Android `libsynop_ffi.so` (`arm64-v8a`, `x86_64`) into `jvm/synop-android/src/main/jniLibs/` and packages macOS/Xcode `SynOPFFI.xcframework` for iOS arm64 + simulator.",
+    "ko": "Android용 `libsynop_ffi.so`(`arm64-v8a`, `x86_64`)를 `jvm/synop-android/src/main/jniLibs/`에 교차 컴파일하고, macOS/Xcode 환경에서 iOS 실기기·시뮬레이터용 `SynOPFFI.xcframework`를 패키징합니다."
+  },
+  "why": {
+    "en": "Produces native mobile artifacts directly from the single `synop-ffi` crate with pure C99 headers (`cpp/include/synop/synop_c*.h`) and `ios/module.modulemap`.",
+    "ko": "단일 `synop-ffi` 크레이트와 순수 C99 헤더(`cpp/include/synop/synop_c*.h`), `ios/module.modulemap`만으로 모바일 네이티브 아티팩트를 생성합니다."
+  },
+  "cli_meta": {
+    "target": "Android / iOS",
+    "cmd": "CUDA_VISIBLE_DEVICES= ./scripts/pack_android_aar.sh && ./scripts/pack_ios_xcframework.sh",
+    "prerequisites_en": "Android: `ANDROID_NDK_HOME` (or `ANDROID_NDK_ROOT`), `cargo-ndk`, and rustup targets `aarch64-linux-android` + `x86_64-linux-android`. iOS: macOS (`Darwin`) with Xcode (`xcodebuild`) and rustup targets `aarch64-apple-ios` + `aarch64-apple-ios-sim`.",
+    "prerequisites_ko": "Android: `ANDROID_NDK_HOME`(또는 `ANDROID_NDK_ROOT`), `cargo-ndk`, rustup 타깃 `aarch64-linux-android`·`x86_64-linux-android`. iOS: Xcode(`xcodebuild`)가 설치된 macOS(`Darwin`)와 rustup 타깃 `aarch64-apple-ios`·`aarch64-apple-ios-sim`.",
+    "flags": [
+      {
+        "flag": "--debug",
+        "desc_en": "Supported by both scripts; builds debug binaries instead of the default release profile.",
+        "desc_ko": "두 스크립트 모두 지원하며 기본 `release` 대신 `debug` 바이너리를 빌드합니다."
+      },
+      {
+        "flag": "--api <level>",
+        "desc_en": "`pack_android_aar.sh`: overrides `ANDROID_API_LEVEL` (default `26`).",
+        "desc_ko": "`pack_android_aar.sh`: `ANDROID_API_LEVEL`(기본값 `26`)을 덮어씁니다."
+      },
+      {
+        "flag": "--arm64-only",
+        "desc_en": "`pack_android_aar.sh`: builds only `arm64-v8a`, skipping `x86_64`.",
+        "desc_ko": "`pack_android_aar.sh`: `x86_64`를 제외하고 `arm64-v8a`만 빌드합니다."
+      },
+      {
+        "flag": "ANDROID_NDK_HOME / ANDROID_API_LEVEL (env)",
+        "desc_en": "`pack_android_aar.sh`: path to the Android NDK directory (also checks `ANDROID_NDK_ROOT`) and target API level.",
+        "desc_ko": "`pack_android_aar.sh`: Android NDK 디렉터리 경로(`ANDROID_NDK_ROOT` 대체 지원)와 대상 API 레벨입니다."
+      }
+    ],
+    "expected_output": "[pack_android_aar] Staged Android jniLibs:\n... jvm/synop-android/src/main/jniLibs/arm64-v8a/libsynop_ffi.so\n... jvm/synop-android/src/main/jniLibs/x86_64/libsynop_ffi.so\n[pack_ios_xcframework] Done: .../ios/build/SynOPFFI.xcframework",
+    "troubleshooting": [
+      {
+        "symptom_en": "`[pack_ios_xcframework] ERROR: Building iOS XCFramework requires macOS + Xcode.`",
+        "symptom_ko": "`[pack_ios_xcframework] ERROR: Building iOS XCFramework requires macOS + Xcode.` 오류",
+        "fix_en": "On Linux, run only `./scripts/pack_android_aar.sh` and execute `./scripts/pack_ios_xcframework.sh` on a macOS runner with Xcode installed.",
+        "fix_ko": "Linux에서는 `./scripts/pack_android_aar.sh`만 실행하고 `./scripts/pack_ios_xcframework.sh`는 Xcode가 설치된 macOS 머신에서 실행합니다."
+      },
+      {
+        "symptom_en": "`ANDROID_NDK_HOME is not set` or `cargo-ndk is required`",
+        "symptom_ko": "`ANDROID_NDK_HOME is not set` 또는 `cargo-ndk is required` 오류",
+        "fix_en": "Export `ANDROID_NDK_HOME`, install `cargo-ndk` via `cargo install cargo-ndk`, and add the Android rustup targets before running.",
+        "fix_ko": "`ANDROID_NDK_HOME`을 설정하고 `cargo install cargo-ndk`와 `rustup target add aarch64-linux-android x86_64-linux-android`를 먼저 수행합니다."
+      }
+    ]
+  },
+  "related": [
+    "cargo-test-ffi",
+    "gradle-java-kmp-test",
+    "pack-unreal-plugin"
+  ]
+}

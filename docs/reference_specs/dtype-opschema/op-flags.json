@@ -1,0 +1,71 @@
+{
+  "slug": "op-flags",
+  "category": "dtype-opschema",
+  "order": 19,
+  "group_en": "4. SSOT Core OpSchema (63 Ops)",
+  "group_ko": "4. SSOT 코어 연산자 스키마 (63종)",
+  "name": "OpFlags",
+  "kind": "struct",
+  "module": "synop_opschema::descriptor",
+  "safety": "no_std + forbid(unsafe_code) + 8B bitmask",
+  "pytorch_equiv": "c10::OperatorOptions / tags",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Immutable 64-bit operator semantics bitmask with 17 defined bits (0..=16) driving fusion legality, layout contracts, RNG tracking, and FP32 coordinate safety.",
+    "ko": "융합 적법성, 레이아웃 계약, RNG 추적, FP32 좌표 안전성을 구동하는 17개 정의 비트(0..=16)의 불변 64비트 연산자 시맨틱 비트마스크입니다."
+  },
+  "why": {
+    "en": "Compiler passes must decide instantaneously whether an op is fusible, pure, view-only, data-dependent, or requires FP32 coordinates. Packing all 17 orthogonal properties into one u64 bitmask makes every check a single bitwise AND.",
+    "ko": "컴파일러 패스는 연산자가 융합 가능한지, 순수한지, 뷰 전용인지, 데이터 의존적인지, FP32 좌표를 요구하는지 즉시 판단해야 합니다. 17개 직교 속성을 u64 비트마스크 하나에 담으면 모든 검사가 단일 비트 AND 연산으로 끝납니다."
+  },
+  "signature": "pub struct OpFlags(pub u64); /* DEFINED_MASK = (1u64 << 17) - 1 = 0x0001_FFFF */",
+  "params": [
+    {
+      "name": "Core Bits (0..=10)",
+      "type": "u64 flags",
+      "default": "NONE (0)",
+      "desc_en": "PURE(0), POINTWISE(1), REDUCTION(2), VIEW_META_ONLY(3), DATA_DEP_SHAPE(4), DATA_DEP_VALUE(5), PRNG_KEYED(6), LAYOUT_CONTIGUOUS(7), LAYOUT_EXACT_STRIDE(8), QUANT_FUSIBLE(9), PROBE_TRANSPARENT(10).",
+      "desc_ko": "PURE(0), POINTWISE(1), REDUCTION(2), VIEW_META_ONLY(3), DATA_DEP_SHAPE(4), DATA_DEP_VALUE(5), PRNG_KEYED(6), LAYOUT_CONTIGUOUS(7), LAYOUT_EXACT_STRIDE(8), QUANT_FUSIBLE(9), PROBE_TRANSPARENT(10)."
+    },
+    {
+      "name": "Domain Bits (11..=16)",
+      "type": "u64 flags",
+      "default": "NONE (0)",
+      "desc_en": "SPARSE_INVARIANT(11), SURROGATE_ADJOINT(12), ADD_ONLY_ACCUM(13), IRREGULAR_GATHER(14), FP32_COORD_REQUIRED(15), CHANNEL_LAST_PREFERRED(16).",
+      "desc_ko": "SPARSE_INVARIANT(11), SURROGATE_ADJOINT(12), ADD_ONLY_ACCUM(13), IRREGULAR_GATHER(14), FP32_COORD_REQUIRED(15), CHANNEL_LAST_PREFERRED(16)."
+    }
+  ],
+  "returns": {
+    "type": "bool / Result<OpFlags, OpSchemaError>",
+    "desc_en": "is_pure_pointwise_fusible() checks PURE|POINTWISE && !(DATA_DEP_SHAPE|DATA_DEP_VALUE). requires_fp32_coords() checks FP32_COORD_REQUIRED.",
+    "desc_ko": "is_pure_pointwise_fusible()은 PURE|POINTWISE && !(DATA_DEP_SHAPE|DATA_DEP_VALUE)를, requires_fp32_coords()는 FP32_COORD_REQUIRED를 검사합니다."
+  },
+  "errors": [
+    {
+      "code": "OpSchemaError::UnknownFlagsBits(u64)",
+      "when_en": "validate() detects any bit outside DEFINED_MASK (bits 17..=63).",
+      "when_ko": "validate()가 DEFINED_MASK(비트 17..=63) 밖의 알 수 없는 비트를 감지할 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "build_core_op_slots() asserts at compile time that every OpDescriptor in CORE_OP_TABLE has zero unknown bits AND that every FP32_COORD_REQUIRED op pairs with a FiveAxisNumericPolicy that pins at least one coordinate operand to FP32/FP64. Python mirrors all 17 flags in synop.opschema.OpFlags (IntFlag).",
+    "ko": "build_core_op_slots()는 컴파일 타임에 CORE_OP_TABLE 내 모든 OpDescriptor에 미정의 비트가 없으며, FP32_COORD_REQUIRED가 설정된 모든 연산자가 최소 1개 좌표 피연산자를 FP32/FP64로 고정하는 FiveAxisNumericPolicy와 짝지어졌음을 단언합니다."
+  },
+  "calls": {
+    "rs": "desc.flags.is_pure_pointwise_fusible()",
+    "py": "synop.opschema.OpFlags.FP32_COORD_REQUIRED"
+  },
+  "examples": {
+    "rs": "use synop_opschema::OpFlags;\n\nlet f = OpFlags::PURE.union(OpFlags::POINTWISE);\nassert!(f.is_pure_pointwise_fusible());\nassert!(OpFlags::validate(f).is_ok());\nassert!(OpFlags(1 << 40).validate().is_err());",
+    "py": "import synop.opschema as ops\n\nflags = ops.OpFlags.PURE | ops.OpFlags.POINTWISE\nassert bool(flags & ops.OpFlags.PURE)"
+  },
+  "compare": {
+    "bad_title_en": "Unchecked u64 flags with undocumented magic bits",
+    "bad_title_ko": "문서화되지 않은 매직 비트가 섞인 미검증 u64 플래그",
+    "good_title_en": "Validated 17-bit OpFlags with compile-time cross-check",
+    "good_title_ko": "컴파일 타임 교차 검증된 17비트 OpFlags",
+    "bad_code": "if (raw_flags & (1 << 15)) != 0 { /* forgot policy pin! */ }",
+    "good_code": "op.flags.validate()?;\nop.numeric_policy.assert_valid_for_flags(op.flags);"
+  },
+  "related": ["op-descriptor", "op-code", "numeric-policy", "bitpacked1"]
+}

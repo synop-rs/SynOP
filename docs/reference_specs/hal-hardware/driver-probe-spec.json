@@ -1,0 +1,101 @@
+{
+  "slug": "driver-probe-spec",
+  "category": "hal-hardware",
+  "order": 3,
+  "group_en": "1. OS PAL (Dynamic Driver Firewall)",
+  "group_ko": "1. OS PAL (동적 드라이버 방화벽)",
+  "name": "DriverProbeSpec",
+  "kind": "struct",
+  "module": "synop_hal::pal::loader",
+  "safety": "toctou-free",
+  "pytorch_equiv": "N/A (build-time linked in PyTorch)",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Declarative, non-panicking driver discovery spec returning DriverProbeResult::{Found, NotInstalled, IncompatibleAbi} in a single TOCTOU-free open.",
+    "ko": "단일 오픈(TOCTOU 방지)으로 DriverProbeResult::{Found, NotInstalled, IncompatibleAbi}를 반환하는 선언형 비-패닉 드라이버 프로브 사양입니다."
+  },
+  "why": {
+    "en": "Replaces fragile probe-then-reopen sequences and compile-time SDK links. Every backend (CUDA, NVRTC, cuBLASLt, cuFFT, HIP, HIPRTC, Metal, Vulkan, PJRT) declares its exact candidate paths, required symbols, and minimum ABI version.",
+    "ko": "프로브 후 재오픈하는 TOCTOU 취약 패턴과 컴파일 타임 SDK 링크를 제거합니다. 모든 백엔드가 후보 경로, 필수 심볼, 최소 ABI 버전을 선언형으로 명세합니다."
+  },
+  "signature": "#[derive(Clone, Copy)]\npub struct DriverProbeSpec {\n    pub driver_name: &'static str,\n    pub linux_candidates: &'static [&'static str],\n    pub windows_candidates: &'static [&'static str],\n    pub macos_candidates: &'static [&'static str],\n    pub required_symbols: &'static [&'static CStr],\n    pub abi_probe_fn: Option<fn(&SymbolResolver) -> Result<u32, LoaderError>>,\n    pub min_abi_version: u32,\n    pub policy: LibrarySearchPolicy,\n}\nimpl DriverProbeSpec {\n    pub fn candidates_for_current_os(&self) -> &'static [&'static str];\n    pub fn probe(&self) -> DriverProbeResult;\n    pub fn probe_explicit(&self, abs_path: &Path) -> DriverProbeResult;\n}",
+  "params": [
+    {
+      "name": "linux_candidates / windows_candidates / macos_candidates",
+      "type": "&'static [&'static str]",
+      "default": "required",
+      "desc_en": "Ordered candidate library names or paths per OS.",
+      "desc_ko": "OS별 후보 라이브러리 이름 및 경로 목록입니다."
+    },
+    {
+      "name": "required_symbols",
+      "type": "&'static [&'static CStr]",
+      "default": "required",
+      "desc_en": "Symbols verified present before accepting the library.",
+      "desc_ko": "라이브러리 채택 전에 존재를 검증할 필수 심볼 목록입니다."
+    },
+    {
+      "name": "abi_probe_fn",
+      "type": "Option<fn(&SymbolResolver) -> Result<u32, LoaderError>>",
+      "default": "None",
+      "desc_en": "Optional runtime ABI query (e.g., cuDriverGetVersion >= 12000 for CUDA).",
+      "desc_ko": "선택적 런타임 ABI 버전 조회 콜백입니다(예: CUDA의 cuDriverGetVersion >= 12000)."
+    },
+    {
+      "name": "min_abi_version",
+      "type": "u32",
+      "default": "required",
+      "desc_en": "Minimum accepted ABI integer version.",
+      "desc_ko": "허용되는 최소 ABI 정수 버전입니다."
+    }
+  ],
+  "returns": {
+    "type": "DriverProbeResult",
+    "desc_en": "Found { lib, path, abi_version }, NotInstalled { driver_name, tried_candidates }, or IncompatibleAbi { path, found_abi_version, min_required_abi, missing_symbol }.",
+    "ko": "Found, NotInstalled, 또는 IncompatibleAbi 열거형을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "DriverProbeResult::NotInstalled",
+      "when_en": "None of the OS candidate libraries could be opened.",
+      "when_ko": "현재 OS 후보 라이브러리를 하나도 열지 못했습니다."
+    },
+    {
+      "code": "DriverProbeResult::IncompatibleAbi",
+      "when_en": "A required symbol is missing, abi_probe_fn erred, or returned version < min_abi_version.",
+      "when_ko": "필수 심볼이 누락되었거나 abi_probe_fn이 실패했거나 버전이 min_abi_version 미만입니다."
+    }
+  ],
+  "internals": {
+    "en": "Moves the exact Arc<DynamicLib> opened during probing directly into DriverProbeResult::Found without closing and reopening the path. Used by CudaDriverApiVTable::PROBE_SPEC (min_abi_version 12000, SystemOnly), NvrtcCompiler, CublasLtApiVTable, CufftApiVTable, HipDriverApiVTable, HiprtcCompiler, MetalApiVTable, VulkanApiVTable, and PjrtApiVTable.",
+    "ko": "프로브 과정에서 연 Arc<DynamicLib>을 닫지 않고 DriverProbeResult::Found로 그대로 이동시킵니다. CUDA(min_abi_version 12000, SystemOnly), NVRTC, cuBLASLt, cuFFT, HIP, HIPRTC, Metal, Vulkan, PJRT 모두 이 사양을 사용합니다."
+  },
+  "diagram": "stateDiagram-v2\n    [*] --> TryCandidate: next OS candidate\n    TryCandidate --> NotInstalled: all candidates failed\n    TryCandidate --> CheckSymbols: DynamicLib::open_arc Ok\n    CheckSymbols --> IncompatibleAbi: missing symbol\n    CheckSymbols --> ProbeAbi: all symbols present\n    ProbeAbi --> IncompatibleAbi: version &lt; min_abi_version\n    ProbeAbi --> Found: move Arc&lt;DynamicLib&gt;",
+  "calls": {
+    "rs": "match CudaDriverApiVTable::PROBE_SPEC.probe() {\n    DriverProbeResult::Found { lib, abi_version, .. } => { /* use lib */ }\n    _ => { /* clean CPU fallback */ }\n}",
+    "py": "import synop\n# DriverProbeSpec runs inside Rust during device enumeration.\ndevs = synop.hal.enumerate_devices()",
+    "ts": "import { enumerateDevices } from \"synop\";\nconst devs = enumerateDevices();",
+    "cpp": "auto devs = synop::hal::enumerate_devices();",
+    "c99": "/* Used internally by synop_hal_enumerate_devices() */",
+    "cs": "var devs = SynopHal.EnumerateDevices();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{DriverProbeResult, DriverProbeSpec, LibrarySearchPolicy};\n\nconst SPEC: DriverProbeSpec = DriverProbeSpec {\n    driver_name: \"vulkan\",\n    linux_candidates: &[\"libvulkan.so.1\"],\n    windows_candidates: &[\"vulkan-1.dll\"],\n    macos_candidates: &[\"libMoltenVK.dylib\"],\n    required_symbols: &[c\"vkCreateInstance\", c\"vkCmdDispatch\"],\n    abi_probe_fn: None,\n    min_abi_version: 1,\n    policy: LibrarySearchPolicy::SystemAndBundled,\n};\nlet res = SPEC.probe();\nassert!(res.is_found() || res.path().is_none() || res.abi_version().is_none());",
+    "py": "import synop\nkinds = [d.kind for d in synop.hal.enumerate_devices()]\nassert \"cpu\" in kinds"
+  },
+  "compare": {
+    "bad_title_en": "Check path exists, then reopen later",
+    "bad_title_ko": "경로 존재 확인 후 재오픈 (TOCTOU)",
+    "bad_code": "if Path::new(\"/usr/lib/libcuda.so.1\").exists() {\n    let lib = open(\"libcuda.so.1\"); // may fail or load different file\n}",
+    "good_title_en": "Single-open DriverProbeSpec::probe()",
+    "good_title_ko": "단일 오픈 DriverProbeSpec::probe()",
+    "good_code": "if let DriverProbeResult::Found { lib, abi_version, .. } = CudaDriverApiVTable::PROBE_SPEC.probe() {\n    init_with(lib, abi_version);\n}"
+  },
+  "related": [
+    "os-pal",
+    "dynamic-lib",
+    "enumerate-all-devices",
+    "accel-backends"
+  ]
+}

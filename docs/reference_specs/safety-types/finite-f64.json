@@ -1,0 +1,73 @@
+{
+  "slug": "finite-f64",
+  "category": "safety-types",
+  "order": 2,
+  "group_en": "1. Domain Scalar Newtypes (synop-dtype)",
+  "group_ko": "1. 도메인 스칼라 뉴타입 (synop-dtype)",
+  "name": "FiniteF64",
+  "kind": "struct",
+  "module": "synop_dtype::finite",
+  "safety": "#![forbid(unsafe_code)] · 8B #[repr(transparent)]",
+  "pytorch_equiv": "None (manual math.isfinite / torch.isfinite)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "8-byte `#[repr(transparent)]` wrapper around `f64` guaranteed free of `NaN`, `+Inf`, and `-Inf`, with canonical `-0.0 -> +0.0` normalization and sound `Eq` + `Ord` + `Hash`.",
+    "ko": "`NaN`, `+Inf`, `-Inf`가 배제된 8바이트 `#[repr(transparent)]` `f64` 래퍼입니다. `-0.0`을 `+0.0`으로 정규화하여 완전한 `Eq`, `Ord`, `Hash`를 제공합니다."
+  },
+  "why": {
+    "en": "Double-precision accumulators, loss reductions, RL KL coefficients, and diagnostic tolerances require exact total ordering and must reject non-finite values before entering downstream math.",
+    "ko": "배정밀도 누적기, 손실 축소, RL KL 계수, 진단 허용 오차 등은 정확한 전체 순서가 필요하며 비유한 값을 진입 경계에서 차단해야 합니다."
+  },
+  "signature": "#[repr(transparent)] pub struct FiniteF64(f64); // ZERO, ONE, try_new, get, checked_{add,sub,mul,div}",
+  "params": [
+    {
+      "name": "v",
+      "type": "f64",
+      "default": "required",
+      "desc_en": "Input IEEE-754 `f64` value to validate as finite.",
+      "desc_ko": "유한성을 검증할 원시 IEEE-754 `f64` 값입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<FiniteF64, NonFiniteError>",
+    "desc_en": "Canonicalized 8-byte `FiniteF64` on success, or `NonFiniteError::{Nan, PosInfinity, NegInfinity}`.",
+    "desc_ko": "성공 시 정규화된 8바이트 `FiniteF64`를, 실패 시 `NonFiniteError::{Nan, PosInfinity, NegInfinity}`를 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "NonFiniteError::Nan",
+      "when_en": "`v` or the checked arithmetic result is `NaN`.",
+      "when_ko": "`v` 또는 연산 결과가 `NaN`일 때 반환합니다."
+    },
+    {
+      "code": "NonFiniteError::PosInfinity",
+      "when_en": "`v` or the checked arithmetic result is `+Inf`.",
+      "when_ko": "`v` 또는 연산 결과가 `+Inf`일 때 반환합니다."
+    },
+    {
+      "code": "NonFiniteError::NegInfinity",
+      "when_en": "`v` or the checked arithmetic result is `-Inf`.",
+      "when_ko": "`v` 또는 연산 결과가 `-Inf`일 때 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Identical design to `FiniteF32` at 64-bit precision: `try_new` classifies via `NonFiniteError::classify_f64` and normalizes `-0.0` to `+0.0`. `Eq`/`Hash` operate on `to_bits()` and `Ord::cmp` delegates to `f64::total_cmp`. Exposed across FFI via `synop_validate_finite_f64` and in C++20 as 8-byte `synop::FiniteF64`.",
+    "ko": "`FiniteF32`와 동일한 64비트 설계입니다. `try_new`는 `NonFiniteError::classify_f64`로 판별 후 `-0.0`을 `+0.0`으로 정규화합니다. `Eq`/`Hash`는 `to_bits()`를, `Ord::cmp`는 `f64::total_cmp`를 사용합니다. C99 FFI(`synop_validate_finite_f64`) 및 C++20 8바이트 `synop::FiniteF64`로 동일하게 노출됩니다."
+  },
+  "calls": {
+    "rs": "FiniteF64::try_new(val)?.checked_add(FiniteF64::ONE)?",
+    "cpp": "synop::FiniteF64::try_new(val)",
+    "c99": "synop_validate_finite_f64(val, &out)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{FiniteF64, NonFiniteError};\n\nlet x = FiniteF64::try_new(1.25).unwrap();\nlet y = FiniteF64::try_new(-0.0).unwrap();\nassert_eq!(y, FiniteF64::ZERO);\nassert_eq!(x.checked_div(y), Err(NonFiniteError::PosInfinity));",
+    "cpp": "#include \"synop/safety.hpp\"\n\nauto res = synop::FiniteF64::try_new(3.141592653589793);\nif (res) {\n    double d = res.value().get();\n    (void)d;\n}"
+  },
+  "compare": null,
+  "related": [
+    "finite-f32",
+    "positive-f64",
+    "non-finite-error",
+    "clippy-partial-cmp-ban"
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "slug": "compiled-kernel",
+  "category": "hal-hardware",
+  "order": 14,
+  "group_en": "2. Core: Zero-NULL Memory & Traits",
+  "group_ko": "2. 코어: 제로-NULL 메모리 및 트레이트",
+  "name": "CompiledKernel",
+  "kind": "trait",
+  "module": "synop_hal::core::device",
+  "safety": "send-sync-handle",
+  "pytorch_equiv": "CUfunction / MTLComputePipelineState / VkPipeline",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Dyn-compatible compiled kernel handle (Any + Send + Sync + 'static) created from KernelSpec and dispatched via HardwareDevice::launch.",
+    "ko": "KernelSpec에서 생성되어 HardwareDevice::launch로 실행되는 dyn 호환 컴파일된 커널 핸들(Any + Send + Sync + 'static)입니다."
+  },
+  "why": {
+    "en": "Decouples kernel artifact formats (CPU W^X machine code, static fn, CUDA PTX/CUBIN/NVRTC, ROCm HSACO/HIPRTC, Metal MSL/metallib, Vulkan SPIR-V, TPU StableHLO) from the dispatch loop.",
+    "ko": "CPU W^X 기계어, 정적 함수, CUDA PTX/CUBIN/NVRTC, ROCm HSACO/HIPRTC, Metal MSL/metallib, Vulkan SPIR-V, TPU StableHLO 포맷 차이를 디스패치 루프에서 분리합니다."
+  },
+  "signature": "pub trait CompiledKernel: Any + Send + Sync + 'static {\n    fn name(&self) -> &str;\n    fn as_any(&self) -> &dyn Any;\n}\n// KernelSpec format tags:\n// FMT_CPU_STATIC_FN = 0, FMT_CPU_JIT_WX = 1, FMT_CUDA_PTX = 2, FMT_CUDA_CUBIN = 3,\n// FMT_ROCM_HSACO = 4, FMT_METAL_LIB = 5, FMT_METAL_MSL = 6, FMT_VULKAN_SPIRV = 7,\n// FMT_TPU_STABLEHLO = 8, FMT_NPU_SUBGRAPH = 9, FMT_OOT_CUSTOM = 10,\n// FMT_CUDA_NVRTC_SRC = 11, FMT_ROCM_HIPRTC_SRC = 12",
+  "params": [
+    {
+      "name": "spec",
+      "type": "&KernelSpec<'_>",
+      "default": "required",
+      "desc_en": "Descriptor containing name, entry_point, optional fallback_entry_point, target_kind, format_tag, and binary slice.",
+      "desc_ko": "name, entry_point, 선택적 fallback_entry_point, target_kind, format_tag, binary 슬라이스를 담은 기술자입니다."
+    }
+  ],
+  "returns": {
+    "type": "HalResult<Box<dyn CompiledKernel>>",
+    "desc_en": "Opaque compiled handle (CpuCompiledKernel, CudaCompiledKernel, RocmCompiledKernel, MetalCompiledKernel, VulkanCompiledKernel, TpuCompiledExecutable).",
+    "ko": "백엔드별 컴파일 핸들을 Box<dyn CompiledKernel>로 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::KernelCompileFailed",
+      "when_en": "NVRTC/HIPRTC/MSL/SPIR-V/StableHLO compilation fails (includes compiler log).",
+      "when_ko": "NVRTC/HIPRTC/MSL/SPIR-V/StableHLO 컴파일 실패 시 컴파일러 로그와 함께 반환됩니다."
+    },
+    {
+      "code": "HalError::KernelLaunchFailed",
+      "when_en": "Backend launch API returns a non-zero status code.",
+      "when_ko": "백엔드 커널 실행 API가 0이 아닌 오류 코드를 반환했습니다."
+    },
+    {
+      "code": "HalError::UnsupportedCapability",
+      "when_en": "format_tag is not supported by the target device.",
+      "when_ko": "대상 디바이스가 해당 format_tag를 지원하지 않습니다."
+    }
+  ],
+  "internals": {
+    "en": "KernelSpec::validate() ensures name, entry_point, and binary are non-empty before hitting backend compilers. Downcasting via downcast_ref::<T>() lets backends recover their concrete function/pipeline handle with zero overhead.",
+    "ko": "KernelSpec::validate()가 백엔드 컴파일러 호출 전에 name, entry_point, binary의 비공백을 검증합니다. downcast_ref::<T>()로 백엔드가 구체 핸들을 오버헤드 없이 복원합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let spec = KernelSpec::new(\"add\", \"add_main\", DeviceKind::CPU, KernelSpec::FMT_CPU_JIT_WX, &machine_code);\nlet k = dev.compile_kernel(&spec)?;\nassert_eq!(k.name(), \"add\");",
+    "py": "# W^X CPU kernel probe exposed directly:\ninfo = synop.hal.probe_wx_code_buffer(b\"\\xc3\")  # x86_64 RET",
+    "ts": "const info = probeWxCodeBuffer(Buffer.from([0xc3]));",
+    "cpp": "auto info = synop::hal::probe_wx_code_buffer();",
+    "c99": "SynopWxCodeBufferInfo info;\nsynop_hal_probe_wx_code_buffer(&info);",
+    "cs": "var info = SynopHal.ProbeWxCodeBuffer();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{CpuDevice, DeviceKind, HardwareDevice, KernelSpec};\n\nlet dev = CpuDevice::new(0);\nlet ret_stub = [0xC3u8]; // x86_64 RET\nlet spec = KernelSpec::new(\"noop\", \"entry\", DeviceKind::CPU, KernelSpec::FMT_CPU_JIT_WX, &ret_stub);\nlet kernel = dev.compile_kernel(&spec)?;\nassert_eq!(kernel.name(), \"noop\");",
+    "py": "import synop\ninfo = synop.hal.probe_wx_code_buffer(b\"\\xc3\")\nprint(info)"
+  },
+  "compare": {
+    "bad_title_en": "Hardcode CUDA PTX everywhere",
+    "bad_title_ko": "모든 백엔드에 CUDA PTX 하드코딩",
+    "bad_code": "cuModuleLoadData(&module, ptx_bytes); // breaks on ROCm, Metal, Vulkan, TPU",
+    "good_title_en": "Format-tagged KernelSpec + CompiledKernel",
+    "good_title_ko": "포맷 태그 KernelSpec 및 CompiledKernel",
+    "good_code": "let spec = KernelSpec::new(\"op\", \"main\", dev.handle().kind, format_tag, bytes);\nlet k = dev.compile_kernel(&spec)?;"
+  },
+  "related": [
+    "hardware-device",
+    "launch-grid",
+    "wx-code-buffer",
+    "nvrtc-target-resolver"
+  ]
+}

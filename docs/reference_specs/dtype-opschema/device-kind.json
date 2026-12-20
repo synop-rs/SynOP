@@ -1,0 +1,71 @@
+{
+  "slug": "device-kind",
+  "category": "dtype-opschema",
+  "order": 20,
+  "group_en": "4. SSOT Core OpSchema (63 Ops)",
+  "group_ko": "4. SSOT 코어 연산자 스키마 (63종)",
+  "name": "DeviceKind & DeviceHandle",
+  "kind": "struct",
+  "module": "synop_opschema::handles",
+  "safety": "no_std + forbid(unsafe_code) + 4B/8B repr(C)",
+  "pytorch_equiv": "torch.device",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Open 4-byte C99-ABI device backend tag (8 built-in backends + OOT range >= 0x8000_0000) paired with an 8-byte repr(C) DeviceHandle { kind, id }.",
+    "ko": "8개 내장 백엔드와 개방형 OOT 범위(>= 0x8000_0000)를 지원하는 4바이트 C99 ABI 장치 종류 태그 및 8바이트 repr(C) DeviceHandle { kind, id }입니다."
+  },
+  "why": {
+    "en": "Closed Rust enums force core edits whenever a new NPU or vendor accelerator joins. DeviceKind uses a transparent u32 with OOT_BASE = 0x8000_0000 so external backends plug in with zero ABI breakage.",
+    "ko": "닫힌 Rust 열거형은 새 NPU나 벤더 가속기가 추가될 때마다 코어 수정을 강제합니다. DeviceKind는 OOT_BASE = 0x8000_0000을 가진 투명 u32를 사용해 ABI 깨짐 없이 외부 백엔드를 수용합니다."
+  },
+  "signature": "pub struct DeviceKind(pub u32); /* 4B */ pub struct DeviceHandle { pub kind: DeviceKind, pub id: DeviceId } /* 8B repr(C), align 4 */",
+  "params": [
+    {
+      "name": "kind",
+      "type": "DeviceKind (u32)",
+      "default": "INVALID(0)",
+      "desc_en": "INVALID=0, CPU=1, CUDA=2, ROCM=3, METAL=4, VULKAN=5, TPU=6, NPU=7, WEBGPU=8, OOT_BASE=0x8000_0000.",
+      "desc_ko": "INVALID=0, CPU=1, CUDA=2, ROCM=3, METAL=4, VULKAN=5, TPU=6, NPU=7, WEBGPU=8, OOT_BASE=0x8000_0000."
+    },
+    {
+      "name": "id",
+      "type": "DeviceId (u32)",
+      "default": "0",
+      "desc_en": "Per-kind physical or logical device ordinal (0, 1, ...).",
+      "desc_ko": "종류별 물리/논리 장치 번호(0, 1, ...)입니다."
+    }
+  ],
+  "returns": {
+    "type": "DeviceHandle / u64 / &'static str",
+    "desc_en": "to_u64_key() packs ((kind << 32) | id) for fast map keys. canonical_name() returns \"cpu\", \"cuda\", \"rocm\", \"metal\", \"vulkan\", \"tpu\", \"npu\", \"webgpu\", \"oot\", or \"invalid\".",
+    "desc_ko": "to_u64_key()는 빠른 맵 키로 쓰도록 ((kind << 32) | id)를 패킹합니다. canonical_name()은 표준 소문자 백엔드 이름을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "OpSchemaError::InvalidDeviceKind(u32)",
+      "when_en": "DeviceKind::oot(vendor_id) receives 0 or >= 0x8000_0000.",
+      "when_ko": "DeviceKind::oot(vendor_id)에 0 또는 >= 0x8000_0000이 전달될 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Compile-time proofs enforce DeviceKind == 4B, DeviceId == 4B, and DeviceHandle == 8B (align 4), matching ctypes.Structure in synop._opschema_generated.DeviceHandle 1:1. Constructors DeviceHandle::cpu(id) and cuda(id) are const fn.",
+    "ko": "컴파일 타임에 DeviceKind == 4B, DeviceId == 4B, DeviceHandle == 8B(align 4)를 검증하며 Python ctypes.Structure(DeviceHandle)와 1:1로 일치합니다. cpu(id), cuda(id) 생성자는 const fn입니다."
+  },
+  "calls": {
+    "rs": "DeviceHandle::cuda(0)",
+    "py": "synop.opschema.DeviceHandle(ops.DeviceKind.CUDA, 0)"
+  },
+  "examples": {
+    "rs": "use synop_opschema::{DeviceHandle, DeviceKind};\n\nlet dev = DeviceHandle::cuda(0);\nassert!(dev.is_valid() && !dev.is_host_cpu());\nassert_eq!(dev.kind.canonical_name(), \"cuda\");\nlet vendor = DeviceKind::oot(0x42)?;\nassert!(vendor.is_oot() && vendor.oot_vendor_id() == Some(0x42));",
+    "py": "import ctypes, synop.opschema as ops\n\nh = ops.DeviceHandle(ops.DeviceKind.CUDA, 0)\nassert ctypes.sizeof(h) == 8"
+  },
+  "compare": {
+    "bad_title_en": "Parsing \"cuda:0\" strings on dispatch hot path",
+    "bad_title_ko": "디스패치 핫 패스에서 \"cuda:0\" 문자열 파싱",
+    "good_title_en": "8B Copy repr(C) DeviceHandle with u64 key",
+    "good_title_ko": "u64 키를 갖춘 8B Copy repr(C) DeviceHandle",
+    "bad_code": "if dev_str.starts_with(\"cuda:\") { /* heap alloc / parse */ }",
+    "good_code": "let key = handle.to_u64_key(); // Single shift+OR"
+  },
+  "related": ["op-descriptor", "numeric-policy", "op-code"]
+}

@@ -1,0 +1,67 @@
+{
+  "slug": "denormal-guard",
+  "category": "hal-hardware",
+  "order": 19,
+  "group_en": "3. CPU SIMD, NUMA Slab & BLIS Engine",
+  "group_ko": "3. CPU SIMD · NUMA 슬랩 · BLIS 엔진",
+  "name": "DenormalGuard",
+  "kind": "struct",
+  "module": "synop_hal::cpu::simd",
+  "safety": "raii-not-send",
+  "pytorch_equiv": "at::internal::FlushDenormals",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "RAII !Send + !Sync guard toggling x86_64 MXCSR FTZ (bit 15) and DAZ (bit 6) and restoring the exact prior register state on drop.",
+    "ko": "x86_64 MXCSR의 FTZ(비트 15) 및 DAZ(비트 6)를 RAII로 설정하고 드롭 시 기존 레지스터 상태를 정확히 복원하는 !Send + !Sync 가드입니다."
+  },
+  "why": {
+    "en": "Subnormal IEEE-754 floats trigger microcode assists on x86_64 CPUs that can slow down dense math by 10x–100x. Making the guard !Send + !Sync prevents restoring one thread's MXCSR onto another thread.",
+    "ko": "비정규(subnormal) IEEE-754 부동소수점은 x86_64에서 마이크로코드 트랩을 유발해 연산을 수십 배 느리게 만듭니다. !Send + !Sync 설계로 다른 스레드에 레지스터가 잘못 복원되는 일을 막습니다."
+  },
+  "signature": "pub struct DenormalGuard {\n    saved_state: u64,\n    applied_mode: DenormalMode,\n    modified: bool,\n    _not_send_sync: PhantomData<*mut ()>,\n}\nimpl DenormalGuard {\n    pub const X86_MXCSR_FTZ: u32 = 1 << 15;\n    pub const X86_MXCSR_DAZ: u32 = 1 << 6;\n    pub fn enter(mode: DenormalMode) -> Self;\n    pub const fn saved_register_bits(&self) -> u64;\n    pub const fn applied_mode(&self) -> DenormalMode;\n    pub const fn was_modified(&self) -> bool;\n}",
+  "params": [
+    {
+      "name": "mode",
+      "type": "DenormalMode",
+      "default": "required",
+      "desc_en": "DenormalMode::FlushToZero (sets FTZ+DAZ) or DenormalMode::Preserve (clears FTZ+DAZ).",
+      "desc_ko": "DenormalMode::FlushToZero(FTZ+DAZ 설정) 또는 DenormalMode::Preserve(해제)입니다."
+    }
+  ],
+  "returns": {
+    "type": "DenormalGuard",
+    "desc_en": "Scoped guard that restores saved MXCSR bits via ldmxcsr on Drop if modified.",
+    "ko": "변경이 발생한 경우 Drop 시 ldmxcsr로 원래 MXCSR 비트를 복원하는 스코프 가드입니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Uses inline assembly stmxcsr / ldmxcsr on x86_64 with options(nostack, preserves_flags). On non-x86_64 targets compiles to a zero-modification no-op guard so callers stay portable.",
+    "ko": "x86_64에서 inline asm stmxcsr / ldmxcsr(nostack, preserves_flags)을 실행합니다. 비-x86_64 타깃에서는 변경 없는 no-op 가드로 컴파일되어 호출 코드의 이식성을 유지합니다."
+  },
+  "diagram": "",
+  "calls": {
+    "rs": "let _g = DenormalGuard::enter(DenormalMode::FlushToZero);\n// compute kernel runs with FTZ + DAZ active; restored on scope exit",
+    "py": "mode = synop.hal.verify_denormal_guard(True)\nassert mode == \"flush_to_zero\"",
+    "ts": "const mode = verifyDenormalGuard(true);",
+    "cpp": "auto ok = synop::hal::verify_denormal_guard();",
+    "c99": "bool ok = false;\nsynop_hal_verify_denormal_guard(&ok);",
+    "cs": "var ok = SynopHal.VerifyDenormalGuard();",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{DenormalGuard, DenormalMode};\n\n{\n    let guard = DenormalGuard::enter(DenormalMode::FlushToZero);\n    assert_eq!(guard.applied_mode(), DenormalMode::FlushToZero);\n    let subnormal = f32::from_bits(1);\n    let _ = subnormal * 1.0f32;\n} // MXCSR restored here",
+    "py": "import synop\nprint(synop.hal.verify_denormal_guard(True))\nprint(synop.hal.verify_denormal_guard(False))"
+  },
+  "compare": {
+    "bad_title_en": "Mutate MXCSR globally without restoring",
+    "bad_title_ko": "복원 없이 전역 MXCSR 변경",
+    "bad_code": "set_mxcsr(old | FTZ | DAZ); // corrupts caller numerical code permanently",
+    "good_title_en": "Scoped RAII DenormalGuard",
+    "good_title_ko": "스코프 RAII DenormalGuard",
+    "good_code": "let _g = DenormalGuard::enter(DenormalMode::FlushToZero);"
+  },
+  "related": [
+    "isa-capability-probe",
+    "blis-gemm-f32"
+  ]
+}

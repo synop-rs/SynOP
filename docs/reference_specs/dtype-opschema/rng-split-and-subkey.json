@@ -1,0 +1,73 @@
+{
+  "slug": "rng-split-and-subkey",
+  "category": "dtype-opschema",
+  "order": 16,
+  "group_en": "3. Deterministic Keyed PRNG",
+  "group_ko": "3. 결정론적 키 기반 Philox 난수",
+  "name": "PhiloxKey::fold_in & PhiloxRng::fork",
+  "kind": "function",
+  "module": "synop_dtype::{softfloat, rng}",
+  "safety": "no_std + forbid(unsafe_code) + const fn",
+  "pytorch_equiv": "jax.random.split / fold_in",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Hierarchical cryptographic subkey and stream derivation via PhiloxKey::fold_in(tag), from_seed_domain_stream(seed, domain, stream_id), and PhiloxRng::fork(sub_tag).",
+    "ko": "PhiloxKey::fold_in(tag), from_seed_domain_stream(seed, domain, stream_id), PhiloxRng::fork(sub_tag)을 통한 계층적 암호화 서브키 및 독립 스트림 파생 기능입니다."
+  },
+  "why": {
+    "en": "Instead of mutating a single counter or XORing layer indices (which creates linear stream correlations), folding a tag through all 10 rounds of Philox4x32 produces an independent 128-bit (key, nonce) child key—even in const contexts.",
+    "ko": "단일 카운터를 변이하거나 레이어 인덱스를 단순 XOR하면 선형 스트림 상관이 생깁니다. 태그를 Philox4x32 전체 10라운드에 통과시켜 접합하면 const 컨텍스트에서도 완전히 독립적인 128비트 (key, nonce) 자식 키를 얻을 수 있습니다."
+  },
+  "signature": "pub const fn fold_in(self, tag: u64) -> Self | pub const fn from_seed_domain_stream(seed: u64, domain_tag: u64, stream_id: u64) -> Self | pub const fn fork(&self, sub_tag: u64) -> Self",
+  "params": [
+    {
+      "name": "seed",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Root experiment or batch seed.",
+      "desc_ko": "루트 실험 또는 배치 시드입니다."
+    },
+    {
+      "name": "domain_tag",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Canonical RngDomain constant.",
+      "desc_ko": "표준 RngDomain 상수입니다."
+    },
+    {
+      "name": "tag / sub_tag / stream_id",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Layer index, head index, batch slot, or step counter folded through 10 Philox rounds.",
+      "desc_ko": "10라운드 Philox에 접합되는 레이어, 헤드, 배치 슬롯 또는 스텝 인덱스입니다."
+    }
+  ],
+  "returns": {
+    "type": "PhiloxKey (16B #[repr(C)]) / PhiloxRng",
+    "desc_en": "SynOP exposes these real primitives as fold_in, from_seed_domain, from_seed_domain_stream, and fork (not split_key/subkey). Every fork starts at block_idx=0 with an empty 4-word cache.",
+    "desc_ko": "SynOP의 실제 API 이름은 fold_in, from_seed_domain, from_seed_domain_stream, fork입니다(split_key/subkey가 아님). 각 fork 결과는 block_idx=0, 빈 캐시로 시작합니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "PhiloxKey::fold_in(tag) evaluates Philox4x32::eval_10(self.key, [nonce[0], nonce[1], tag_lo, tag_hi]) and replaces both key and nonce with the 4 output words. from_seed_domain_stream() chains from_u64(seed, 0).fold_in(domain_tag).fold_in(stream_id). fork() is pure and does not mutate the parent stream.",
+    "ko": "PhiloxKey::fold_in(tag)은 Philox4x32::eval_10(self.key, [nonce[0], nonce[1], tag_lo, tag_hi])를 계산해 출력 4워드로 key와 nonce를 모두 교체합니다. from_seed_domain_stream()은 from_u64(seed, 0).fold_in(domain_tag).fold_in(stream_id)를 연쇄 호출합니다. fork()는 순수 함수로 부모 스트림 상태를 변경하지 않습니다."
+  },
+  "calls": {
+    "rs": "let child = rng.fork(layer_idx);",
+    "py": "child = rng.fork(layer_idx)",
+    "c99": "synop_philox_rng_fork(handle, sub_tag, &out_child)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{PhiloxKey, PhiloxRng, RngDomain};\n\nlet root = PhiloxRng::from_seed(7, RngDomain::DROPOUT);\nlet layer0 = root.fork(0);\nlet layer1 = root.fork(1);\nassert_ne!(layer0.key(), layer1.key());\nlet _ = PhiloxKey::from_seed_domain_stream(7, RngDomain::DIFFUSION_STEP, 99);",
+    "py": "import synop.dtype as dt\n\nroot = dt.PhiloxRng(7, dt.RngDomain.DROPOUT)\nl0 = root.fork(0)\nl1 = root.fork(1)\nassert l0.next_u64() != l1.next_u64()"
+  },
+  "compare": {
+    "bad_title_en": "Linear seed + layer_idx offset",
+    "bad_title_ko": "선형 seed + layer_idx 오프셋",
+    "good_title_en": "10-round Philox key folding via fold_in / fork",
+    "good_title_ko": "fold_in / fork 기반 10라운드 Philox 키 접합",
+    "bad_code": "let child_seed = seed + layer_idx; // Shifts collide across steps!",
+    "good_code": "let child_rng = root_rng.fork(layer_idx); // Independent 128-bit key"
+  },
+  "related": ["philox-rng", "rng-domain"]
+}

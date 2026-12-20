@@ -1,0 +1,59 @@
+{
+  "slug": "cargo-test-inspect",
+  "category": "cli-commands",
+  "order": 3,
+  "group_en": "1. Rust Core Safety & Verification Gates",
+  "group_ko": "1. Rust 코어 안전성 및 검증 게이트",
+  "name": "cargo test -p synop-inspect",
+  "kind": "command",
+  "module": "Cargo / Rust",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "06-deep-diagnostics-suite",
+  "summary": {
+    "en": "Tests `ActiveSessionRegistry`, `NormChecker`, 4-mode `GradientChecker` (Central + Richardson 4th-order), `JacobianLens`, Linear CKA, and 26-scheme Quant SQNR.",
+    "ko": "`ActiveSessionRegistry`, `NormChecker`, 4모드 `GradientChecker`(중심+Richardson 4차), `JacobianLens`, Linear CKA, 26종 양자화 SQNR을 검증합니다."
+  },
+  "why": {
+    "en": "Guarantees that numerical diagnostics—finite-difference gradient checks, detached zero-overhead hook registries, similarity metrics, and quantization error probes—stay accurate before trusting them to debug model training runs.",
+    "ko": "유한차분 그래디언트 검사, 비활성 시 오버헤드 없는 훅 레지스트리, 표현 유사도 지표, 양자화 오차 프로브의 정확도를 보장해 학습 디버깅 결과를 신뢰할 수 있도록 합니다."
+  },
+  "cli_meta": {
+    "target": "Rust",
+    "cmd": "CUDA_VISIBLE_DEVICES= cargo test -p synop-inspect",
+    "prerequisites_en": "Rust toolchain (`rustc` / `cargo` >= 1.75) in the workspace root. Executes purely on CPU.",
+    "prerequisites_ko": "워크스페이스 루트에서 Rust 툴체인(`rustc` / `cargo` >= 1.75)이 필요하며 순수 CPU에서 실행됩니다.",
+    "flags": [
+      {
+        "flag": "CUDA_VISIBLE_DEVICES=",
+        "desc_en": "Disables GPU visibility for isolated CPU diagnostic verification.",
+        "desc_ko": "격리된 CPU 진단 검증을 위해 GPU 노출을 차단합니다."
+      },
+      {
+        "flag": "-p synop-inspect",
+        "desc_en": "Builds and tests only the `synop-inspect` diagnostics crate.",
+        "desc_ko": "`synop-inspect` 진단 크레이트만 빌드하고 테스트합니다."
+      }
+    ],
+    "expected_output": "test result: ok. <N> passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+    "troubleshooting": [
+      {
+        "symptom_en": "Slow compilation after cleaning `target/`",
+        "symptom_ko": "`target/` 정리 후 초기 컴파일 지연",
+        "fix_en": "`synop-inspect` depends on lower-layer compute/dtype crates; subsequent runs reuse incremental artifacts in `target/debug`.",
+        "fix_ko": "`synop-inspect`는 하위 compute/dtype 크레이트에 의존하므로 최초 1회 이후에는 `target/debug` 증분 캐시를 재사용합니다."
+      },
+      {
+        "symptom_en": "Numerical tolerance mismatch after editing a quantization codec",
+        "symptom_ko": "양자화 코덱 수정 후 수치 허용 오차 불일치",
+        "fix_en": "Re-run `cargo test -p synop-inspect -- --nocapture` to inspect exact SQNR values and compare against the reference codec in `synop-dtype`.",
+        "fix_ko": "`cargo test -p synop-inspect -- --nocapture`로 실제 SQNR 수치를 출력해 `synop-dtype`의 기준 코덱과 대조합니다."
+      }
+    ]
+  },
+  "related": [
+    "cargo-test-typed-tensor",
+    "cargo-test-translate",
+    "cargo-clippy-workspace"
+  ]
+}

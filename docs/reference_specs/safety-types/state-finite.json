@@ -1,0 +1,56 @@
+{
+  "slug": "state-finite",
+  "category": "safety-types",
+  "order": 12,
+  "group_en": "2. Zero-Byte Typestates & Numeric Latch (synop-compute)",
+  "group_ko": "2. 0바이트 타입스테이트 및 수치 래치 (synop-compute)",
+  "name": "Finite",
+  "kind": "marker",
+  "module": "synop_compute::typed_tensor",
+  "safety": "#![forbid(unsafe_code)] · 0-byte ZST marker",
+  "pytorch_equiv": "None (default unchecked Tensor)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Default 0-byte sealed `NumericState` marker proving a `TypedTensor` is completely free of `NaN`, `+Inf`, and `-Inf`.",
+    "ko": "`TypedTensor`에 `NaN`, `+Inf`, `-Inf`가 전혀 없음을 증명하는 기본 0바이트 봉인 `NumericState` 마커입니다."
+  },
+  "why": {
+    "en": "Weights, activations, losses, and RL advantages should never contain any non-finite IEEE-754 value. Making `Finite` the default type parameter (`TypedTensor<M = Finite>`) keeps the safe state ergonomic and requires explicit opt-in for `MaskSafe` or `Unverified`.",
+    "ko": "가중치, 활성화, 손실, RL 어드밴티지에는 비유한 IEEE-754 값이 포함되어서는 안 됩니다. `Finite`를 기본 타입 파라미터(`TypedTensor<M = Finite>`)로 두어 안전한 상태를 기본값으로 만듭니다."
+  },
+  "signature": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)] pub struct Finite; // NumericState::NAME = \"Finite\"",
+  "params": [],
+  "returns": {
+    "type": "TypedTensor<Finite>",
+    "desc_en": "Created via `TypedTensor::<Finite>::from_f32_slice`, `zeros_f32`, `verify_finite`, `add_finite`, or `softmax_mask_safe`.",
+    "desc_ko": "`from_f32_slice`, `zeros_f32`, `verify_finite`, `add_finite`, `softmax_mask_safe`로 생성됩니다."
+  },
+  "errors": [
+    {
+      "code": "ComputeError::NonFinite",
+      "when_en": "Construction or `add_finite` encounters `NaN`, `+Inf`, or `-Inf` (including `f32::MAX + f32::MAX` overflow).",
+      "when_ko": "생성 또는 `add_finite` 중 `NaN`, `+Inf`, `-Inf`(예: `f32::MAX + f32::MAX` 오버플로)가 발생하면 반환합니다."
+    }
+  ],
+  "internals": {
+    "en": "Implements sealed `NumericState` with `NAME = \"Finite\"`. Supports zero-cost widening `into_mask_safe(self) -> TypedTensor<MaskSafe>` (`Finite ⊂ MaskSafe`). `add_finite` validates post-add finiteness so overflow to `±Inf` is caught and latched to `ctx.numeric_status()`. Mirrored in C++20 (`synop::FiniteState`) and C# (`FiniteState`).",
+    "ko": "`NAME = \"Finite\"`인 봉인 마커입니다. 0비용 확장 `into_mask_safe`(`Finite ⊂ MaskSafe`)를 지원하며, `add_finite`는 덧셈 후 유한성까지 검증해 `±Inf` 오버플로를 포착하고 `ctx.numeric_status()`에 기록합니다."
+  },
+  "calls": {
+    "rs": "add_finite(&ctx, &a, &b)?",
+    "cpp": "synop::TypedTensor<synop::FiniteState>::from_f32_finite(data, dims)",
+    "c99": "synop_tensor_from_f32_finite(data, len, dims, rank, &handle)",
+    "cs": "TypedTensorOps.FromF32Finite(data, dims)"
+  },
+  "examples": {
+    "rs": "use synop_compute::{add_finite, ComputeContext, Finite, TypedTensor};\n\nlet ctx = ComputeContext::cpu(2).unwrap();\nlet huge = TypedTensor::<Finite>::from_f32_slice(&ctx, &[1], &[f32::MAX]).unwrap();\nassert!(add_finite(&ctx, &huge, &huge).is_err()); // catches +Inf overflow"
+  },
+  "compare": null,
+  "related": [
+    "typed-tensor",
+    "state-mask-safe",
+    "state-unverified",
+    "device-numeric-status",
+    "finite-f32"
+  ]
+}

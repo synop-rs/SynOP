@@ -34,6 +34,7 @@ from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import docs_reference as dr
+import docs_specs as ds
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
@@ -2525,6 +2526,44 @@ tbody tr:hover { background: var(--accent-soft); }
   user-select: none;
 }
 .api-ex-fold .code-block { margin-top: 0.45rem; margin-bottom: 0; }
+
+/* Dedicated 1-Item-Per-Page Reference Specs & Concept Primers */
+.spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
+  gap: 0.78rem;
+  margin: 0.7rem 0 1.5rem;
+}
+.spec-card {
+  display: flex; flex-direction: column; gap: 0.35rem;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 0.85rem 0.95rem;
+  color: var(--text); text-decoration: none;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+.spec-card:hover { border-color: var(--accent); transform: translateY(-2px); text-decoration: none; }
+.spec-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem; }
+.spec-card-name code {
+  font-size: 0.92rem; font-weight: 700; color: var(--text);
+  border: none; background: transparent; padding: 0;
+}
+.spec-card-desc {
+  margin: 0; font-size: 0.82rem; line-height: 1.48; color: var(--text-muted); flex: 1;
+}
+.spec-card-cta { font-size: 0.78rem; font-weight: 700; color: var(--accent); margin-top: 0.15rem; }
+.spec-hero-badges { display: flex; flex-wrap: wrap; gap: 0.42rem; margin-bottom: 0.55rem; }
+.spec-title code {
+  font-size: inherit; border: none; background: transparent; padding: 0; color: var(--text);
+}
+.spec-lead { font-size: 1.02rem; line-height: 1.65; color: var(--text); margin: 0.4rem 0 1.25rem; }
+.pill-teal { background: var(--teal-soft); color: var(--teal); border-color: rgba(46, 168, 156, 0.35); }
+.rel-chip-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.6rem 0 1.6rem; }
+.rel-chip {
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.32rem 0.8rem; font-size: 0.83rem; font-weight: 600; color: var(--text);
+}
+.rel-chip:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+.rel-chip code { border: none; background: transparent; padding: 0; font-size: 0.82rem; }
 .dg-edge-label rect {
   fill: var(--bg-surface);
   stroke: var(--border-strong);
@@ -2939,6 +2978,11 @@ def render_shell(
     guide_links = "\n".join(
         _nav_link(f"guides/{g['slug']}.html", g["title"], g["slug"]) for g in ui["guides"]
     )
+    sl_ui = ds._sl(lang)
+    concept_links = "\n".join(
+        _nav_link(f"concepts/{c['slug']}.html", c["titles"].get(lang, c["titles"]["en"]), f"concept-{c['slug']}")
+        for c in ds.CONCEPTS_META
+    )
     rui = dr.REF_UI.get(lang, dr.REF_UI["en"])
     ref_links = "\n".join(
         [_nav_link("reference/index.html", rui["master_title"], "ref-index")]
@@ -3029,6 +3073,10 @@ def render_shell(
         {_nav_link("ai-docs.html", ui["nav_ai"], "ai-docs")}
         {_nav_link("architecture.html", ui["nav_arch"], "architecture")}
         <a href="{REPO_URL}" target="_blank" rel="noopener">GitHub &nearr;</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">{html.escape(sl_ui["concepts_sidebar"])}</div>
+        {concept_links}
       </div>
       <div class="nav-group">
         <div class="nav-group-title">{html.escape(rui["sidebar_ref"])}</div>
@@ -3629,18 +3677,27 @@ def build_locale(
     lang: str,
     catalog: dict[str, Any],
     sym_data: dict[str, Any],
+    specs_by_cat: dict[str, list[dict[str, Any]]],
     rag_chunk_count_global: int,
 ) -> tuple[list[dict[str, Any]], int, str]:
     """Builds all pages for a single locale (`en` at site root, others at `docs/site/<lang>/`)."""
     ui = load_locale_ui(lang)
     rui = dr.REF_UI.get(lang, dr.REF_UI["en"])
+    sl_ui = ds._sl(lang)
     out_dir = SITE_DIR if lang == "en" else SITE_DIR / lang
     root_base_top = "" if lang == "en" else "../"
     root_base_guide = "../" if lang == "en" else "../../"
+    root_base_spec = "../../" if lang == "en" else "../../../"
     url_prefix = SITE_BASE_URL if lang == "en" else f"{SITE_BASE_URL}/{lang}"
 
     (out_dir / "guides").mkdir(parents=True, exist_ok=True)
+    (out_dir / "concepts").mkdir(parents=True, exist_ok=True)
     (out_dir / "reference").mkdir(parents=True, exist_ok=True)
+
+    slug_to_cat: dict[str, tuple[str, str]] = {}
+    for _cs, _items in specs_by_cat.items():
+        for _sp in _items:
+            slug_to_cat[_sp["slug"]] = (_cs, _sp["name"])
 
     search_index: list[dict[str, str]] = []
     locale_rag_chunks: list[dict[str, Any]] = []
@@ -3718,7 +3775,55 @@ def build_locale(
             }
         )
 
-    # Build PyTorch-Style Categorized API & Command Reference pages (10 pages per locale)
+    # Build dedicated Concept Primers (/concepts/<slug>.html — "What Is X?")
+    for c_idx, cmeta in enumerate(ds.CONCEPTS_META):
+        c_slug = cmeta["slug"]
+        c_title = cmeta["titles"].get(lang, cmeta["titles"]["en"])
+        c_loc_path = I18N_DIR / lang / "concepts" / f"{c_slug}.md"
+        c_en_path = DOCS_DIR / "concepts" / f"{c_slug}.md"
+        c_md_path = c_loc_path if (lang != "en" and c_loc_path.exists()) else c_en_path
+        if not c_md_path.exists():
+            continue
+        c_md = c_md_path.read_text(encoding="utf-8")
+        c_body, c_toc = render_markdown(c_md, page_is_guide=True, copy_label=ui["copy_btn"])
+        locale_notice = (
+            f'<blockquote class="callout"><p>{html.escape(sl_ui["locale_note"])}</p></blockquote>'
+            if (lang not in ("en", "ko") and not c_loc_path.exists() and sl_ui.get("locale_note"))
+            else ""
+        )
+        ref_cta = (
+            f'<a href="../reference/{cmeta["category"]}.html">{html.escape(rui["nav_ref"])}: {html.escape(cmeta["category"])} &rarr;</a>'
+            if cmeta.get("category")
+            else "<span></span>"
+        )
+        c_prev = (
+            f'<a href="{ds.CONCEPTS_META[c_idx - 1]["slug"]}.html">&larr; {html.escape(ds.CONCEPTS_META[c_idx - 1]["titles"].get(lang, ds.CONCEPTS_META[c_idx - 1]["titles"]["en"]))}</a>'
+            if c_idx > 0
+            else f'<a href="../index.html">&larr; {html.escape(ui["nav_home"])}</a>'
+        )
+        c_html = render_shell(
+            lang=lang,
+            ui=ui,
+            title=c_title,
+            body_html=locale_notice + c_body + f'<nav class="pager">{c_prev}{ref_cta}</nav>',
+            active_key=f"concept-{c_slug}",
+            page_rel=f"concepts/{c_slug}.html",
+            locale_base="../",
+            root_base=root_base_guide,
+            toc=c_toc,
+            wide=False,
+        )
+        (out_dir / "concepts" / f"{c_slug}.html").write_text(c_html, encoding="utf-8")
+        search_index.append(
+            {
+                "title": c_title,
+                "section": sl_ui["concepts_sidebar"],
+                "url": f"concepts/{c_slug}.html",
+                "excerpt": cmeta["descs"].get(lang, cmeta["descs"]["en"])[:240],
+            }
+        )
+
+    # Build PyTorch-Style Categorized API & Command Reference pages + Dedicated 1-Item Pages
     ref_master_body = dr.build_reference_master_body(lang, sym_data)
     ref_master_html = render_shell(
         lang=lang,
@@ -3752,6 +3857,51 @@ def build_locale(
             root_base=root_base_guide,
             copy_label=ui["copy_btn"],
         )
+        cat_specs = specs_by_cat.get(c_slug, [])
+        if cat_specs:
+            spec_index_html = ds.build_category_spec_index_html(c_slug, cat_specs, lang)
+            c_body = c_body.replace(
+                f'<h2>{html.escape(rui["sec_commands"])}</h2>',
+                spec_index_html + f'\n<h2>{html.escape(rui["sec_commands"])}</h2>',
+                1,
+            )
+            spec_dir = out_dir / "reference" / c_slug
+            spec_dir.mkdir(parents=True, exist_ok=True)
+            for s_idx, sp in enumerate(cat_specs):
+                prev_sp = cat_specs[s_idx - 1] if s_idx > 0 else None
+                next_sp = cat_specs[s_idx + 1] if s_idx + 1 < len(cat_specs) else None
+                sp_body = ds.render_spec_detail_body(
+                    spec=sp,
+                    cat_meta=cat,
+                    slug_to_cat=slug_to_cat,
+                    lang=lang,
+                    copy_label=ui["copy_btn"],
+                    render_md_inline=lambda txt: render_inline(txt, page_is_guide=True),
+                    render_mermaid=render_mermaid_to_svg,
+                    prev_spec=prev_sp,
+                    next_spec=next_sp,
+                )
+                sp_html = render_shell(
+                    lang=lang,
+                    ui=ui,
+                    title=f"{sp['name']} — {c_title}",
+                    body_html=sp_body,
+                    active_key=f"ref-{c_slug}",
+                    page_rel=f"reference/{c_slug}/{sp['slug']}.html",
+                    locale_base="../../",
+                    root_base=root_base_spec,
+                    wide=True,
+                )
+                (spec_dir / f"{sp['slug']}.html").write_text(sp_html, encoding="utf-8")
+                sp_desc = ds._loc_text(sp.get("summary"), lang)
+                search_index.append(
+                    {
+                        "title": f"{sp['name']} ({sp['kind']})",
+                        "section": c_title,
+                        "url": f"reference/{c_slug}/{sp['slug']}.html",
+                        "excerpt": sp_desc[:240],
+                    }
+                )
         c_prev = (
             f'<a href="{dr.CATEGORIES[c_idx - 1]["slug"]}.html">&larr; {html.escape(dr.CATEGORIES[c_idx - 1]["titles"].get(lang, dr.CATEGORIES[c_idx - 1]["titles"]["en"]))}</a>'
             if c_idx > 0
@@ -3812,8 +3962,13 @@ def build_locale(
 def build_all() -> dict[str, Any]:
     catalog = build_api_catalog()
     sym_data = dr.extract_all_language_symbols(REPO_ROOT)
+    specs_by_cat = ds.load_all_specs(REPO_ROOT)
+    valid_cats = {c["slug"] for c in dr.CATEGORIES}
+    spec_total = ds.validate_specs(specs_by_cat, valid_cats)
     catalog["summary"]["multi_lang_commands_and_symbols"] = sym_data["total_symbols"]
     catalog["summary"]["symbols_by_language"] = sym_data["counts_by_lang"]
+    catalog["summary"]["dedicated_spec_pages"] = spec_total
+    catalog["summary"]["concept_primers"] = len(ds.CONCEPTS_META)
 
     if SITE_DIR.exists():
         shutil.rmtree(SITE_DIR)
@@ -3834,13 +3989,13 @@ def build_all() -> dict[str, Any]:
             shutil.copy2(png, dst_diag / png.name)
 
     # Build English first to obtain canonical RAG chunks & root handbook
-    en_chunks, en_search_n, en_handbook = build_locale("en", catalog, sym_data, 0)
+    en_chunks, en_search_n, en_handbook = build_locale("en", catalog, sym_data, specs_by_cat, 0)
     locale_stats: dict[str, dict[str, int]] = {"en": {"chunks": len(en_chunks), "search_entries": en_search_n}}
 
     for code, _, _ in LOCALES:
         if code == "en":
             continue
-        loc_chunks, loc_search_n, _ = build_locale(code, catalog, sym_data, len(en_chunks))
+        loc_chunks, loc_search_n, _ = build_locale(code, catalog, sym_data, specs_by_cat, len(en_chunks))
         locale_stats[code] = {"chunks": len(loc_chunks), "search_entries": loc_search_n}
 
     # Write AI-readable standard artifacts

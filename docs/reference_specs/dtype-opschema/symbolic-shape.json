@@ -1,0 +1,84 @@
+{
+  "slug": "symbolic-shape",
+  "category": "dtype-opschema",
+  "order": 24,
+  "group_en": "4. SSOT Core OpSchema (63 Ops)",
+  "group_ko": "4. SSOT 코어 연산자 스키마 (63종)",
+  "name": "SymDim & TensorShapeSpec",
+  "kind": "struct",
+  "module": "synop_opschema::{handles, meta}",
+  "safety": "no_std + forbid(unsafe_code) + 8B/72B",
+  "pytorch_equiv": "torch.SymInt / FakeTensor shape",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "ARM64 TBI/MTE/HWASan-safe 8-byte tagged symbolic-or-concrete dimension (SymDim) and fixed 72-byte stack-backed TensorShapeSpec (rank <= 8), decoupled via SymDimResolver.",
+    "ko": "ARM64 TBI/MTE/HWASan 안전 8바이트 태그 기반 기호/구체 차원(SymDim)과 고정 72바이트 스택 기반 TensorShapeSpec(rank <= 8)이며, SymDimResolver로 분리됩니다."
+  },
+  "why": {
+    "en": "Pointer-tagging tricks break on ARM64 TBI/MTE/HWASan systems, while heap-allocated shape vectors stall hot metadata inference. SymDim packs concrete 63-bit dimensions with zero shifts on the fast path and represents symbolic arena handles with an explicit 0x8000_0000 upper tag.",
+    "ko": "포인터 태깅 기법은 ARM64 TBI/MTE/HWASan 환경에서 오작동하며 힙 할당 shape 벡터는 핫 메타 추론을 지연시킵니다. SymDim은 빠른 경로에서 시프트 없이 63비트 구체 차원을 저장하고 기호 핸들은 명시적 0x8000_0000 상위 태그로 구분합니다."
+  },
+  "signature": "pub struct SymDim(i64); /* 8B */ pub struct TensorShapeSpec { pub dims: [i64; 8], pub rank: u8, _pad: [u8; 7] } /* 72B */",
+  "params": [
+    {
+      "name": "bit[63] == 0 (raw >= 0)",
+      "type": "Concrete i64",
+      "default": "0..=i64::MAX",
+      "desc_en": "Non-negative concrete dimension with 0 shifts on the fast path.",
+      "desc_ko": "빠른 경로에서 시프트가 0회인 음이 아닌 구체 차원입니다."
+    },
+    {
+      "name": "bits[63:32] == 0x8000_0000",
+      "type": "Symbolic SymDimId(u32)",
+      "default": "0b10 prefix",
+      "desc_en": "Dense 0-based arena handle into the symbolic expression engine.",
+      "desc_ko": "기호 표현식 엔진의 0-기반 밀집 아레나 핸들입니다."
+    },
+    {
+      "name": "bits[63:62] == 0b11",
+      "type": "Invalid",
+      "default": "rejected",
+      "desc_en": "Permanently invalid encoding (including -1), rejected by try_from_raw().",
+      "desc_ko": "-1을 포함해 영구적으로 무효한 인코딩이며 try_from_raw()에서 거부됩니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<SymDim, OpSchemaError> / Option<i64> / Option<SymDimId>",
+    "desc_en": "ConcreteSymDimResolver runs zero-allocation eager/no_std shape validation and allocates fresh unbacked dynamic symbols (u_k) for DATA_DEP_SHAPE ops (nonzero, box_nms).",
+    "desc_ko": "ConcreteSymDimResolver는 무할당 즉시/no_std 형상 검증을 수행하며 DATA_DEP_SHAPE 연산자(nonzero, box_nms)용 미확정 동적 심볼(u_k)을 할당합니다."
+  },
+  "errors": [
+    {
+      "code": "OpSchemaError::NegativeConcreteDim / InvalidSymDimTag",
+      "when_en": "Negative concrete value or malformed bits[63:32] tag (e.g., -1).",
+      "when_ko": "음수 구체 값 또는 잘못된 bits[63:32] 태그(예: -1) 전달 시 반환됩니다."
+    },
+    {
+      "code": "OpSchemaError::RankExceeded / DimMismatch / SymDimOverflow",
+      "when_en": "Rank > 8, incompatible broadcast/equal dimensions, or checked arithmetic overflow.",
+      "when_ko": "rank > 8, 호환되지 않는 브로드캐스트/동등 차원, 산술 오버플로 시 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Compile-time proofs guarantee SymDim == 8B (align 8), SymDimId == 4B, and Python ctypes TensorShapeSpec == 72B (dims: c_int64 * 8 + rank: u8 + 7B pad). SymDimResolver is a dyn-compatible DIP trait decoupling op shape rules from any concrete symbolic solver.",
+    "ko": "컴파일 타임에 SymDim == 8B(align 8), SymDimId == 4B, Python ctypes TensorShapeSpec == 72B를 검증합니다. SymDimResolver는 연산자 형상 규칙을 구체적인 기호 솔버에서 분리하는 dyn 호환 DIP 트레이트입니다."
+  },
+  "calls": {
+    "rs": "SymDim::concrete(128)?",
+    "py": "synop.opschema.TensorShapeSpec",
+    "c99": "synop_opschema_infer_core_op_meta(...)"
+  },
+  "examples": {
+    "rs": "use synop_opschema::{ConcreteSymDimResolver, SymDim, SymDimId, SymDimResolver};\n\nlet d = SymDim::concrete(64)?;\nlet s = SymDim::from_sym_id(SymDimId(3));\nassert!(d.is_concrete() && d.as_concrete() == Some(64));\nassert!(s.is_symbolic() && s.as_sym_id() == Some(SymDimId(3)));\nassert!(SymDim::try_from_raw(-1).is_err());\nlet mut r = ConcreteSymDimResolver::new();\nassert_eq!(r.broadcast_dim(SymDim::ONE, d)?, d);",
+    "py": "import ctypes, synop.opschema as ops\n\nassert ctypes.sizeof(ops.TensorShapeSpec) == 72"
+  },
+  "compare": {
+    "bad_title_en": "Sentinel -1 meaning both 'unknown' and 'infer'",
+    "bad_title_ko": "'미지'와 '추론'을 모두 -1 센티넬로 혼용",
+    "good_title_en": "ARM64-safe 8B SymDim rejecting -1 explicitly",
+    "good_title_ko": "-1을 명시적으로 거부하는 ARM64 안전 8B SymDim",
+    "bad_code": "if dim == -1 { /* ambiguous: dynamic, broadcast, or bug? */ }",
+    "good_code": "if let Some(id) = dim.as_sym_id() { /* typed symbolic handle */ }"
+  },
+  "related": ["op-descriptor", "op-flags", "numeric-policy", "core-op-count"]
+}

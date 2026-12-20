@@ -1,0 +1,84 @@
+{
+  "slug": "cast-dense-bytes",
+  "category": "dtype-opschema",
+  "order": 8,
+  "group_en": "1. Scalar DTypes, FP8 & Storage Formats",
+  "group_ko": "1. 33종 스칼라 DType · FP8 · 저장 포맷",
+  "name": "cast_dense_bytes",
+  "kind": "function",
+  "module": "synop_dtype::quad_and_element",
+  "safety": "no_std + forbid(unsafe_code)",
+  "pytorch_equiv": "tensor.to(dtype)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "Universal #![no_std] zero-unsafe little-endian dense byte-slice converter covering all 33 x 33 ScalarDType pairs with direct wide I128/U128 -> F128 paths.",
+    "ko": "직접 I128/U128 -> F128 광폭 경로를 포함해 33 x 33 전체 ScalarDType 쌍을 지원하는 범용 #![no_std] 무-unsafe 리틀엔디언 밀집 바이트 변환 함수입니다."
+  },
+  "why": {
+    "en": "Backend bridges, checkpoints, and CPU fallbacks need a single total converter that handles exotic types (F128, C256, QInt32, 9 FP8 formats) without unsafe pointer transmutes or std allocation.",
+    "ko": "백엔드 브리지, 체크포인트, CPU 폴백은 unsafe 포인터 변환이나 std 힙 할당 없이 F128, C256, QInt32, FP8 9종을 모두 처리하는 단일 완전 변환기가 필요합니다."
+  },
+  "signature": "pub fn cast_dense_bytes(src: &[u8], src_dt: ScalarDType, dst_dt: ScalarDType, dst: &mut [u8]) -> Result<(), DTypeFormatError>",
+  "params": [
+    {
+      "name": "src",
+      "type": "&[u8]",
+      "default": "required",
+      "desc_en": "Packed little-endian source buffer whose byte length must be a multiple of src_dt.byte_size().",
+      "desc_ko": "길이가 src_dt.byte_size()의 배수여야 하는 리틀엔디언 원본 버퍼입니다."
+    },
+    {
+      "name": "src_dt / dst_dt",
+      "type": "ScalarDType",
+      "default": "required",
+      "desc_en": "Source and destination dense scalar types (any of the 33 variants).",
+      "desc_ko": "원본 및 대상 밀집 스칼라 타입입니다(33종 전체 지원)."
+    },
+    {
+      "name": "dst",
+      "type": "&mut [u8]",
+      "default": "required",
+      "desc_en": "Destination buffer with length >= n * dst_dt.byte_size().",
+      "desc_ko": "길이가 n * dst_dt.byte_size() 이상인 대상 버퍼입니다."
+    }
+  ],
+  "returns": {
+    "type": "Result<(), DTypeFormatError>",
+    "desc_en": "Writes n converted elements into dst in little-endian layout.",
+    "desc_ko": "변환된 n개 원소를 리틀엔디언 레이아웃으로 dst에 기록합니다."
+  },
+  "errors": [
+    {
+      "code": "DTypeFormatError::UnalignedSubByteCount",
+      "when_en": "src.len() is not divisible by src_dt.byte_size().",
+      "when_ko": "src.len()이 src_dt.byte_size()로 나누어떨어지지 않을 때 반환됩니다."
+    },
+    {
+      "code": "DTypeFormatError::ByteSizeOverflow",
+      "when_en": "dst.len() < n * dst_dt.byte_size() (insufficient output buffer).",
+      "when_ko": "dst.len()이 n * dst_dt.byte_size()보다 작을 때 반환됩니다."
+    }
+  ],
+  "internals": {
+    "en": "Short-circuits identical types with copy_from_slice(). Uses dedicated exact paths for I128 -> F128 and U128 -> F128 (preserving 113-bit significand precision without dropping to f64). All other pairs bridge via read_dense_elem_c128() and write_dense_elem_c128() using ScalarElement across all 33 types.",
+    "ko": "동일 타입 변환은 copy_from_slice()로 즉시 처리합니다. I128 -> F128 및 U128 -> F128은 f64 축소를 거치지 않고 113비트 유효숫자를 보존하는 전용 경로를 탑니다. 나머지 쌍은 read_dense_elem_c128()과 write_dense_elem_c128()을 통해 33종 ScalarElement 구현으로 변환됩니다."
+  },
+  "calls": {
+    "rs": "cast_dense_bytes(src, ScalarDType::F32, ScalarDType::BF16, dst)?",
+    "py": "synop.dtype.cast_dense_bytes(raw, dt.f32, dt.bf16)",
+    "c99": "synop_dtype_cast_dense_bytes(src, src_len, src_dt, dst_dt, dst, dst_len)"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{cast_dense_bytes, ScalarDType};\n\nlet src = 3.5f32.to_le_bytes();\nlet mut dst = [0u8; 2];\ncast_dense_bytes(&src, ScalarDType::F32, ScalarDType::F16, &mut dst)?;\nassert_eq!(u16::from_le_bytes(dst), 0x4300); // F16(3.5)",
+    "py": "import struct, synop.dtype as dt\n\nraw_f32 = struct.pack('<f', 3.5)\nraw_f16 = dt.cast_dense_bytes(raw_f32, dt.f32, dt.f16)\nassert raw_f16 == struct.pack('<H', 0x4300)"
+  },
+  "compare": {
+    "bad_title_en": "Unsafe slice transmute / partial match matrix",
+    "bad_title_ko": "unsafe 슬라이스 transmute / 불완전 매칭 테이블",
+    "good_title_en": "Total 33x33 zero-unsafe cast_dense_bytes",
+    "good_title_ko": "전체 33x33 무-unsafe cast_dense_bytes",
+    "bad_code": "// Panics or UB on unaligned bytes / missing F128 arm\nlet f = unsafe { &*(bytes.as_ptr() as *const f32) };",
+    "good_code": "cast_dense_bytes(bytes, src_dt, dst_dt, &mut out)?;"
+  },
+  "related": ["scalar-dtype", "classify-cast", "fp8-formats", "storage-format"]
+}

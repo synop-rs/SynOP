@@ -1,0 +1,58 @@
+{
+  "slug": "clippy-partial-cmp-ban",
+  "category": "safety-types",
+  "order": 22,
+  "group_en": "3. C99 ABI PanicFirewall & ErrorSlot (synop-ffi)",
+  "group_ko": "3. C99 ABI PanicFirewall 및 ErrorSlot (synop-ffi)",
+  "name": "clippy.toml: partial_cmp",
+  "kind": "lint gate",
+  "module": "clippy.toml",
+  "safety": "compile-time disallowed-methods gate",
+  "pytorch_equiv": "None (Python float < NaN is silently False)",
+  "guide_slug": "02-safety-and-numeric-integrity",
+  "summary": {
+    "en": "Workspace-wide `clippy.toml` `disallowed-methods` gate banning `core::cmp::PartialOrd::partial_cmp` to prevent silent `NaN` ordering corruption in sorts, top-k routing, and comparisons.",
+    "ko": "정렬, top-k 라우팅, 비교 연산에서 `NaN`이 조용히 순서를 망가뜨리는 것을 막기 위해 워크스페이스 전체에서 `core::cmp::PartialOrd::partial_cmp` 호출을 금지하는 `clippy.toml` 컴파일 타임 게이트입니다."
+  },
+  "why": {
+    "en": "In IEEE-754 Rust, `f32::partial_cmp(&f32::NAN)` returns `None`. Callers commonly `.unwrap_or(Ordering::Equal)`, corrupting `slice::sort_by`, MoE top-k gating, or beam search whenever a single `NaN` appears.",
+    "ko": "IEEE-754에서 `f32::partial_cmp(&f32::NAN)`은 `None`을 반환합니다. 이를 `.unwrap_or(Ordering::Equal)`로 처리하면 `NaN` 단 하나만으로 `sort_by`, MoE top-k 라우팅, 빔 서치의 전체 순서가 조용히 붕괴합니다."
+  },
+  "signature": "disallowed-methods = [{ path = \"core::cmp::PartialOrd::partial_cmp\", reason = \"Use FiniteF32/FiniteF64::cmp or validate finiteness + f32/f64::total_cmp ...\" }]",
+  "params": [],
+  "returns": {
+    "type": "Clippy lint error",
+    "desc_en": "Fails CI / `cargo clippy` if production code invokes `PartialOrd::partial_cmp` directly.",
+    "desc_ko": "프로덕션 코드에서 `PartialOrd::partial_cmp`를 직접 호출하면 `cargo clippy` 단계에서 실패합니다."
+  },
+  "errors": [
+    {
+      "code": "clippy::disallowed_methods",
+      "when_en": "Any call to `core::cmp::PartialOrd::partial_cmp` in workspace crates.",
+      "when_ko": "워크스페이스 크레이트 내부에서 `core::cmp::PartialOrd::partial_cmp`를 호출할 때 발생합니다."
+    }
+  ],
+  "internals": {
+    "en": "Defined in `/clippy.toml` at workspace root (`disallowed-methods`). Intended replacement is `FiniteF32::cmp` / `FiniteF64::cmp` (guaranteed finite + `total_cmp`) or explicit finiteness validation followed by `f32::total_cmp` / `f64::total_cmp`.",
+    "ko": "워크스페이스 루트의 `clippy.toml` `disallowed-methods`에 정의되어 있습니다. 권장 대체재는 `FiniteF32::cmp` / `FiniteF64::cmp` 또는 명시적 유한성 검증 후 `f32::total_cmp` / `f64::total_cmp` 호출입니다."
+  },
+  "calls": {
+    "rs": "slice.sort_by(|a, b| a.cmp(b)); // where a, b: &FiniteF32"
+  },
+  "examples": {
+    "rs": "use synop_dtype::FiniteF32;\n\nlet mut vals: Vec<FiniteF32> = [3.0_f32, -1.0, 2.0]\n    .into_iter()\n    .map(FiniteF32::try_new)\n    .collect::<Result<_, _>>()?;\nvals.sort(); // uses Ord::cmp -> f32::total_cmp safely"
+  },
+  "compare": {
+    "bad_title_en": "partial_cmp().unwrap_or(Equal) corrupts sort/top-k on NaN",
+    "bad_title_ko": "partial_cmp().unwrap_or(Equal)는 NaN 시 정렬/top-k를 망가뜨립니다",
+    "good_title_en": "FiniteF32::cmp / f32::total_cmp gives sound total order",
+    "good_title_ko": "FiniteF32::cmp / f32::total_cmp는 완전한 전체 순서를 보장합니다",
+    "bad_code": "// Blocked by clippy.toml disallowed-methods:\nlogits.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));",
+    "good_code": "// Option 1: validate once into FiniteF32 and call .sort()\n// Option 2: validate finiteness, then use total_cmp:\nlogits.sort_by(|a, b| b.total_cmp(a));"
+  },
+  "related": [
+    "finite-f32",
+    "finite-f64",
+    "non-finite-error"
+  ]
+}

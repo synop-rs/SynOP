@@ -1,0 +1,89 @@
+{
+  "slug": "device-backing",
+  "category": "hal-hardware",
+  "order": 8,
+  "group_en": "2. Core: Zero-NULL Memory & Traits",
+  "group_ko": "2. 코어: 제로-NULL 메모리 및 트레이트",
+  "name": "DeviceBacking",
+  "kind": "enum",
+  "module": "synop_hal::core::types",
+  "safety": "zero-null",
+  "pytorch_equiv": "tensor.storage().data_ptr()",
+  "guide_slug": "09-what-is-hal-and-hardware-abstraction",
+  "summary": {
+    "en": "Structurally non-null buffer backing enum separating zero-byte Empty buffers from Allocated { addr: DeviceAddr, len: NonZeroUsize }.",
+    "ko": "0바이트 Empty 버퍼와 Allocated { addr: DeviceAddr, len: NonZeroUsize }를 구조적으로 분리하는 비-NULL 버퍼 배킹 열거형입니다."
+  },
+  "why": {
+    "en": "Zero-byte tensors need no address field at all, while non-empty buffers must carry both a non-zero DeviceAddr and a non-zero length. Corrupted (raw_ptr == 0, byte_len > 0) states fail immediately with HalError::NullPointer.",
+    "ko": "0바이트 텐서는 주소 필드를 갖지 않고, 비어 있지 않은 버퍼는 비영 DeviceAddr와 비영 길이를 모두 가져야 합니다. 손상된 (raw_ptr == 0, byte_len > 0) 상태는 즉시 HalError::NullPointer로 차단됩니다."
+  },
+  "signature": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum DeviceBacking {\n    Empty,\n    Allocated { addr: DeviceAddr, len: core::num::NonZeroUsize },\n}\nimpl DeviceBacking {\n    pub const fn from_raw(raw_ptr: u64, byte_len: usize, op: &'static str) -> HalResult<Self>;\n    pub const fn is_empty(&self) -> bool;\n    pub const fn byte_len(&self) -> usize;\n    pub const fn addr(&self) -> Option<DeviceAddr>;\n    pub const fn require_allocated(&self, op: &'static str) -> HalResult<(DeviceAddr, core::num::NonZeroUsize)>;\n}",
+  "params": [
+    {
+      "name": "raw_ptr",
+      "type": "u64",
+      "default": "required",
+      "desc_en": "Raw device pointer integer from a backend buffer.",
+      "desc_ko": "백엔드 버퍼에서 얻은 원시 디바이스 포인터 정수입니다."
+    },
+    {
+      "name": "byte_len",
+      "type": "usize",
+      "default": "required",
+      "desc_en": "Buffer byte length; 0 yields Empty regardless of raw_ptr.",
+      "desc_ko": "버퍼 바이트 길이입니다. 0이면 raw_ptr과 무관하게 Empty를 반환합니다."
+    },
+    {
+      "name": "op",
+      "type": "&'static str",
+      "default": "required",
+      "desc_en": "Operation label embedded in HalError::NullPointer if validation fails.",
+      "desc_ko": "검증 실패 시 HalError::NullPointer에 기록되는 연산 이름입니다."
+    }
+  ],
+  "returns": {
+    "type": "HalResult<DeviceBacking> | HalResult<(DeviceAddr, NonZeroUsize)>",
+    "desc_en": "Validated Empty or Allocated backing, or the unpacked non-zero (addr, len) pair.",
+    "ko": "검증된 Empty/Allocated 배킹 또는 비영 (addr, len) 튜플을 반환합니다."
+  },
+  "errors": [
+    {
+      "code": "HalError::NullPointer",
+      "when_en": "from_raw sees byte_len > 0 && raw_ptr == 0, or require_allocated is called on Empty.",
+      "when_ko": "from_raw에 byte_len > 0 && raw_ptr == 0이 들어오거나 Empty에 require_allocated를 호출한 경우입니다."
+    }
+  ],
+  "internals": {
+    "en": "DeviceBuffer::backing() delegates directly to DeviceBacking::from_raw(self.raw_ptr() as u64, self.byte_len(), \"DeviceBuffer::backing\"), and DeviceBuffer::require_device_addr() chains backing()?.require_allocated(op).",
+    "ko": "DeviceBuffer::backing()은 DeviceBacking::from_raw로 직접 위임하고, require_device_addr()는 backing()?.require_allocated(op)를 연결합니다."
+  },
+  "diagram": "flowchart TD\n    A[\"from_raw(raw_ptr, byte_len, op)\"] --> B{\"byte_len == 0?\"}\n    B -- yes --> C[\"Ok(DeviceBacking::Empty)\"]\n    B -- no --> D{\"raw_ptr == 0?\"}\n    D -- yes --> E[\"Err(HalError::NullPointer)\"]\n    D -- no --> F[\"Ok(Allocated { addr: DeviceAddr, len: NonZeroUsize })\"]",
+  "calls": {
+    "rs": "let backing = DeviceBacking::from_raw(buf.raw_ptr() as u64, buf.byte_len(), \"kernel\")?;\nlet (addr, len) = backing.require_allocated(\"kernel\")?;",
+    "py": "# Enforced automatically inside synop-hal; probe raw addresses via _core.hal:\nfrom synop._core import hal as _hal\nassert not _hal.is_valid_device_addr(0)",
+    "ts": "import { isValidDeviceAddr } from \"synop\";\n// Rust-side DeviceBacking rejects (0, len > 0) automatically.\nconst valid = isValidDeviceAddr(0x2000n);",
+    "cpp": "bool valid = synop::hal::is_valid_device_addr(0x2000ULL);",
+    "c99": "bool valid = synop_hal_is_valid_device_addr(0x2000ULL);",
+    "cs": "bool valid = SynopHal.IsValidDeviceAddr(0x2000UL);",
+    "java": "// Java HAL wrapper not generated yet; call synop_c_hal.h via Panama FFM."
+  },
+  "examples": {
+    "rs": "use synop_hal::{DeviceBacking, HalError};\n\nlet empty = DeviceBacking::from_raw(0, 0, \"test\")?;\nassert!(empty.is_empty());\nassert!(matches!(DeviceBacking::from_raw(0, 64, \"test\"), Err(HalError::NullPointer { .. })));\nlet live = DeviceBacking::from_raw(0x4000, 1024, \"test\")?;\nlet (addr, len) = live.require_allocated(\"dispatch\")?;\nassert_eq!((addr.get(), len.get()), (0x4000, 1024));",
+    "py": "from synop._core import hal as _hal\nassert _hal.is_valid_device_addr(0x4000)\nassert not _hal.is_valid_device_addr(0)"
+  },
+  "compare": {
+    "bad_title_en": "Nullable pointer sentinel (0 == empty or bug)",
+    "bad_title_ko": "NULL 센티널로 빈 버퍼와 버그 혼동",
+    "bad_code": "if ptr == 0 { return; } // hides corrupted non-empty allocation!",
+    "good_title_en": "Distinct Empty vs Allocated enum variants",
+    "good_title_ko": "Empty와 Allocated 변형으로 명확히 분리",
+    "good_code": "match buf.backing()? {\n    DeviceBacking::Empty => return Ok(()),\n    DeviceBacking::Allocated { addr, len } => launch(addr, len),\n}"
+  },
+  "related": [
+    "device-addr",
+    "device-buffer",
+    "hal-error",
+    "hardware-device"
+  ]
+}

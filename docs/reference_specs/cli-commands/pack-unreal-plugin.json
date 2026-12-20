@@ -1,0 +1,64 @@
+{
+  "slug": "pack-unreal-plugin",
+  "category": "cli-commands",
+  "order": 15,
+  "group_en": "4. TypeScript, C99/C++20, Engines, Mobile & Docs",
+  "group_ko": "4. TypeScript · C99/C++20 · 엔진 · 모바일 · 문서",
+  "name": "./scripts/pack_unreal_plugin.sh",
+  "kind": "command",
+  "module": "Unreal Engine 5",
+  "safety": "cpu-safe",
+  "pytorch_equiv": "",
+  "guide_slug": "01-getting-started",
+  "summary": {
+    "en": "Validates `SynOP.uplugin` (UE 5.3+), builds release `libsynop_ffi`, and stages C/C++20 headers, `synop_abi.h`, and host native binaries into `unreal/Plugins/SynOP/`.",
+    "ko": "`SynOP.uplugin`(UE 5.3+) JSON을 검증하고 릴리스 `libsynop_ffi`, C/C++20 헤더, `synop_abi.h`, 호스트 네이티브 바이너리를 `unreal/Plugins/SynOP/`에 스테이징합니다."
+  },
+  "why": {
+    "en": "Packages the self-contained `Source/ThirdParty/SynOPFFI/` layout expected by UnrealBuildTool (`Linux`, `Mac`, or `Win64`) without requiring the Unreal Editor to compile Rust.",
+    "ko": "Unreal Editor가 Rust를 직접 빌드하지 않아도 되도록 UnrealBuildTool이 기대하는 `Source/ThirdParty/SynOPFFI/`(`Linux`, `Mac`, `Win64`) 구조를 자동으로 구성합니다."
+  },
+  "cli_meta": {
+    "target": "Unreal Engine 5",
+    "cmd": "CUDA_VISIBLE_DEVICES= ./scripts/pack_unreal_plugin.sh",
+    "prerequisites_en": "`python3` (used to validate `SynOP.uplugin` via `json.tool`), existing `generated/include/synop_abi.h`, and Rust toolchain (unless `--skip-rust` is passed).",
+    "prerequisites_ko": "`python3`(`json.tool`로 `SynOP.uplugin` 검증), `generated/include/synop_abi.h`, 그리고 Rust 툴체인(`--skip-rust` 사용 시 생략 가능)이 필요합니다.",
+    "flags": [
+      {
+        "flag": "--skip-rust",
+        "desc_en": "Skips `cargo build -p synop-ffi` and stages already-built native binaries from `target/<profile>/`.",
+        "desc_ko": "`cargo build -p synop-ffi`를 건너뛰고 `target/<profile>/`에 이미 빌드된 네이티브 바이너리를 스테이징합니다."
+      },
+      {
+        "flag": "--debug",
+        "desc_en": "Builds and stages `target/debug` artifacts instead of the default `release` profile.",
+        "desc_ko": "기본 `release` 대신 `target/debug` 아티팩트를 빌드하고 스테이징합니다."
+      },
+      {
+        "flag": "-h, --help",
+        "desc_en": "Prints script usage and exits.",
+        "desc_ko": "스크립트 사용법을 출력하고 종료합니다."
+      }
+    ],
+    "expected_output": "[pack_unreal_plugin] OK: SynOP.uplugin is valid JSON.\n[pack_unreal_plugin] Staged <N> C/C++20 headers + synop_abi.h.\n[pack_unreal_plugin] Staged .../Lib/<Platform>/libsynop_ffi.so\n[pack_unreal_plugin] Done! UE5 plugin staged at .../unreal/Plugins/SynOP",
+    "troubleshooting": [
+      {
+        "symptom_en": "`ERROR: Generated ABI header not found: .../generated/include/synop_abi.h`",
+        "symptom_ko": "`ERROR: Generated ABI header not found: .../generated/include/synop_abi.h` 오류",
+        "fix_en": "Run `xtask-codegen` (`cargo run -p synop-xtask -- codegen`) first to generate `synop_abi.h`.",
+        "fix_ko": "`xtask-codegen`(`cargo run -p synop-xtask -- codegen`)을 먼저 실행해 `synop_abi.h`를 생성합니다."
+      },
+      {
+        "symptom_en": "`ERROR: No native synop_ffi binaries found in target/<profile>`",
+        "symptom_ko": "`target/<profile>`에서 네이티브 `synop_ffi` 바이너리를 찾지 못함",
+        "fix_en": "Drop `--skip-rust` or run `cargo build -p synop-ffi` with a matching profile (`--release` vs debug).",
+        "fix_ko": "`--skip-rust`를 제거하거나 동일한 프로파일(`--release` 또는 debug)로 `cargo build -p synop-ffi`를 먼저 실행합니다."
+      }
+    ]
+  },
+  "related": [
+    "cpp-cmake-ctest",
+    "xtask-codegen",
+    "cargo-test-ffi"
+  ]
+}

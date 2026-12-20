@@ -1,0 +1,72 @@
+{
+  "slug": "rng-domain",
+  "category": "dtype-opschema",
+  "order": 15,
+  "group_en": "3. Deterministic Keyed PRNG",
+  "group_ko": "3. 결정론적 키 기반 Philox 난수",
+  "name": "RngDomain",
+  "kind": "struct",
+  "module": "synop_dtype::rng",
+  "safety": "no_std + forbid(unsafe_code) + const u64",
+  "pytorch_equiv": "(explicit RNG stream domain tags)",
+  "guide_slug": "03-core-stack-compute-nn-domains",
+  "summary": {
+    "en": "13 canonical 64-bit domain separation constants folded into PhiloxKey so independent subsystems never share colliding random streams even under identical user seeds.",
+    "ko": "동일한 사용자 시드에서도 서로 다른 서브시스템의 난수 스트림이 절대 충돌하지 않도록 PhiloxKey에 접합(fold_in)하는 13종의 표준 64비트 도메인 분리 상수입니다."
+  },
+  "why": {
+    "en": "Passing seed=42 to both weight initialization and dropout creates correlated patterns when keys are reused directly. Folding an explicit RngDomain tag via 10-round Philox mixing guarantees cryptographically separated keystreams across all 13 subsystems.",
+    "ko": "가중치 초기화와 드롭아웃에 똑같이 seed=42를 직접 넘기면 난수 패턴이 서로 상관됩니다. 명시적 RngDomain 태그를 10라운드 Philox 믹싱으로 접합하면 13개 서브시스템의 키스트림이 완벽히 분리됩니다."
+  },
+  "signature": "pub struct RngDomain; /* 13 pub const u64 tags ending in 0x01..=0x0D */",
+  "params": [
+    {
+      "name": "Training & Core",
+      "type": "u64 const",
+      "default": "0x..01..02, 0B..0D",
+      "desc_en": "WEIGHT_INIT (..01), DROPOUT (..02), DATA_SHUFFLE (..0B), SKETCH_LINALG (..0C), TELEMETRY (..0D).",
+      "desc_ko": "WEIGHT_INIT(..01), DROPOUT(..02), DATA_SHUFFLE(..0B), SKETCH_LINALG(..0C), TELEMETRY(..0D)."
+    },
+    {
+      "name": "Diffusion & DLM",
+      "type": "u64 const",
+      "default": "0x..03..08",
+      "desc_en": "DIFFUSION_INIT (..03), DIFFUSION_STEP (..04), DIFFUSION_TIMESTEP (..05), DLM_CORRUPT (..06), DLM_SAMPLE (..07), DLM_REMASK (..08).",
+      "desc_ko": "DIFFUSION_INIT(..03), DIFFUSION_STEP(..04), DIFFUSION_TIMESTEP(..05), DLM_CORRUPT(..06), DLM_SAMPLE(..07), DLM_REMASK(..08)."
+    },
+    {
+      "name": "Decoding & Verify",
+      "type": "u64 const",
+      "default": "0x..09..0A",
+      "desc_en": "TOKEN_SAMPLE (..09), SPEC_VERIFY (..0A).",
+      "desc_ko": "TOKEN_SAMPLE(..09), SPEC_VERIFY(..0A)."
+    }
+  ],
+  "returns": {
+    "type": "u64",
+    "desc_en": "Unique ASCII-encoded 64-bit domain separator tag passed to PhiloxKey::from_seed_domain() or PhiloxRng::from_seed().",
+    "desc_ko": "PhiloxKey::from_seed_domain() 또는 PhiloxRng::from_seed()에 전달되는 고유 ASCII 인코딩 64비트 도메인 분리 태그입니다."
+  },
+  "errors": [],
+  "internals": {
+    "en": "Each tag packs an uppercase ASCII mnemonic in its high 56 bits and a unique ordinal 0x01..=0x0D in the low byte (e.g., DROPOUT = 0x4452_4F50_4F55_5402, TELEMETRY = 0x5445_4C45_4D45_540D). Combined with seed via PhiloxKey::from_u64(seed, 0).fold_in(domain_tag).",
+    "ko": "각 태그는 상위 56비트에 대문자 ASCII 니모닉을, 하위 바이트에 0x01..=0x0D 순번을 담습니다(예: DROPOUT = 0x4452_4F50_4F55_5402, TELEMETRY = 0x5445_4C45_4D45_540D). 시드와 PhiloxKey::from_u64(seed, 0).fold_in(domain_tag)로 결합합니다."
+  },
+  "calls": {
+    "rs": "PhiloxKey::from_seed_domain(seed, RngDomain::DROPOUT)",
+    "py": "synop.dtype.RngDomain.DROPOUT"
+  },
+  "examples": {
+    "rs": "use synop_dtype::{PhiloxKey, RngDomain};\n\nlet k_init = PhiloxKey::from_seed_domain(42, RngDomain::WEIGHT_INIT);\nlet k_drop = PhiloxKey::from_seed_domain(42, RngDomain::DROPOUT);\nassert_ne!(k_init, k_drop);",
+    "py": "import synop.dtype as dt\n\nr1 = dt.PhiloxRng(42, dt.RngDomain.WEIGHT_INIT)\nr2 = dt.PhiloxRng(42, dt.RngDomain.DROPOUT)\nassert r1.next_u64() != r2.next_u64()"
+  },
+  "compare": {
+    "bad_title_en": "Sharing raw seed across dropout and sampling",
+    "bad_title_ko": "드롭아웃과 샘플링에 원시 시드 그대로 공유",
+    "good_title_en": "Explicit RngDomain tag folded per subsystem",
+    "good_title_ko": "서브시스템별 명시적 RngDomain 태그 접합",
+    "bad_code": "let k_drop = PhiloxKey::from_u64(seed, 0);\nlet k_tok  = PhiloxKey::from_u64(seed, 0); // Identical stream!",
+    "good_code": "let k_drop = PhiloxKey::from_seed_domain(seed, RngDomain::DROPOUT);\nlet k_tok  = PhiloxKey::from_seed_domain(seed, RngDomain::TOKEN_SAMPLE);"
+  },
+  "related": ["philox-rng", "rng-split-and-subkey"]
+}
