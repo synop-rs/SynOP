@@ -19,6 +19,7 @@
     <nav class="top-nav">
       <a href="index.html">Home</a>
       <a href="guides/01-getting-started.html">Guides</a>
+      <a href="reference/index.html">API Reference</a>
       <a href="api-explorer.html" class="active">API Explorer</a>
       <a href="architecture.html">Architecture</a>
       <a href="ai-docs.html">AI / llms.txt</a>
@@ -53,6 +54,19 @@
         <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
+        <div class="nav-group-title">API &amp; Command Reference</div>
+        <a href="reference/index.html">Command &amp; API Reference Directory</a>
+<a href="reference/cli-commands.html">CLI, Build &amp; Packaging Commands</a>
+<a href="reference/tensor-compute.html">Tensors, Compute &amp; Linalg (torch)</a>
+<a href="reference/safety-dtype-hal.html">Safety, DType, HAL &amp; OpSchema</a>
+<a href="reference/nn-domains.html">NN Layers, Vision, Audio &amp; 3D (torch.nn)</a>
+<a href="reference/autograd-graph-dist-io.html">Autograd, Optimizers, Graph, Dist &amp; I/O</a>
+<a href="reference/model-serve.html">Models &amp; High-Throughput Serving</a>
+<a href="reference/rl-framework.html">Universal RL Trainers (20) &amp; Framework</a>
+<a href="reference/diagnostics-inspect.html">Deep Diagnostics &amp; JacobianLens</a>
+<a href="reference/translate-hub.html">Central Hub Transpiler (synop-translate)</a>
+      </div>
+      <div class="nav-group">
         <div class="nav-group-title">Developer Manual</div>
         <a href="guides/01-getting-started.html">01. Getting Started &amp; Build Matrix</a>
 <a href="guides/02-safety-and-numeric-integrity.html">02. Safety &amp; Numeric Integrity</a>
@@ -77,17 +91,28 @@
     <main class="content">
       
       
-<h1>Interactive API, FFI &amp; Hub Explorer</h1>
-<p>Live, zero-drift index extracted directly from SynOP&#x27;s Rust workspace, synop-opschema SSOT, C99 FFI headers, RL trainer registry, and synop-translate RewriteRegistry.</p>
+<h1>Interactive Command &amp; API Matrix Explorer</h1>
+<p>Filter every live-extracted SynOP command, class, function, C99 FFI symbol, POD, and rewrite rule by target language, functional category, and kind.</p>
+
+<div class="lang-filter-bar" id="exp-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">All Languages (8,535)</button><button class="lang-pill" data-lang-filter="cli" type="button">CLI (24)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (1,716)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (908)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (972)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (491)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (1,760)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (1,295)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (1,369)</button></div>
 
 <div class="explorer-bar">
-  <select id="exp-kind">
-    <option value="ffi_symbols">C99 FFI Symbols (1,759)</option>
+  <select id="exp-view">
+    <option value="commands">API &amp; Command Reference (8,535)</option>
     <option value="ffi_pods">Fixed-Layout PODs (179)</option>
     <option value="crates">Workspace Crates (22)</option>
     <option value="core_ops">SSOT Core Ops (63)</option>
     <option value="rl_trainers">Live RL Trainers (20)</option>
     <option value="rewrite_ops">Hub Rewrite Ops (58)</option>
+  </select>
+  <select id="exp-cat"><option value="all">All Categories</option><option value="cli-commands">CLI, Build &amp; Packaging Commands (24)</option><option value="tensor-compute">Tensors, Compute &amp; Linalg (torch) (1,520)</option><option value="safety-dtype-hal">Safety, DType, HAL &amp; OpSchema (1,017)</option><option value="nn-domains">NN Layers, Vision, Audio &amp; 3D (torch.nn) (2,044)</option><option value="autograd-graph-dist-io">Autograd, Optimizers, Graph, Dist &amp; I/O (1,219)</option><option value="model-serve">Models &amp; High-Throughput Serving (1,083)</option><option value="rl-framework">Universal RL Trainers (20) &amp; Framework (986)</option><option value="diagnostics-inspect">Deep Diagnostics &amp; JacobianLens (422)</option><option value="translate-hub">Central Hub Transpiler (synop-translate) (220)</option></select>
+  <select id="exp-kind">
+    <option value="all">All Kinds</option>
+    <option value="command">command</option>
+    <option value="function">function</option>
+    <option value="type">type</option>
+    <option value="const">const</option>
+    <option value="module">module</option>
   </select>
   <input id="exp-query" type="search" placeholder="Filter by symbol, crate, header, module, or op name..." />
   <span id="exp-count" class="pill pill-accent">Loading...</span>
@@ -121,62 +146,114 @@
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   <script>
 (async function () {
+  const viewEl = document.getElementById("exp-view");
+  const catEl = document.getElementById("exp-cat");
   const kindEl = document.getElementById("exp-kind");
   const queryEl = document.getElementById("exp-query");
+  const pillsWrap = document.getElementById("exp-lang-pills");
   const headEl = document.getElementById("exp-head");
   const bodyEl = document.getElementById("exp-body");
   const countEl = document.getElementById("exp-count");
-  const resp = await fetch("synop-api-catalog.json");
-  const cat = await resp.json();
+  const catLabels = {"cli-commands": "CLI, Build & Packaging Commands", "tensor-compute": "Tensors, Compute & Linalg (torch)", "safety-dtype-hal": "Safety, DType, HAL & OpSchema", "nn-domains": "NN Layers, Vision, Audio & 3D (torch.nn)", "autograd-graph-dist-io": "Autograd, Optimizers, Graph, Dist & I/O", "model-serve": "Models & High-Throughput Serving", "rl-framework": "Universal RL Trainers (20) & Framework", "diagnostics-inspect": "Deep Diagnostics & JacobianLens", "translate-hub": "Central Hub Transpiler (synop-translate)"};
+  const badgeMap = {
+    cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
+    ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
+    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"]
+  };
+  let activeLang = "all";
+
+  const [cmdResp, catResp] = await Promise.all([
+    fetch("synop-commands-index.json"),
+    fetch("synop-api-catalog.json")
+  ]);
+  const cmds = await cmdResp.json();
+  const cat = await catResp.json();
+
+  function esc(s) {
+    return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  }
 
   function render() {
-    const kind = kindEl.value;
+    const view = viewEl.value;
+    const isCmdView = view === "commands";
+    catEl.style.display = isCmdView ? "" : "none";
+    kindEl.style.display = isCmdView ? "" : "none";
+    pillsWrap.style.display = isCmdView ? "" : "none";
+
     const q = queryEl.value.trim().toLowerCase();
     let cols = [], rows = [];
-    if (kind === "ffi_symbols") {
-      cols = ["C99 Symbol", "Module", "Header"];
-      rows = cat.ffi_symbols
-        .filter((x) => !q || (x.symbol + " " + x.module + " " + x.header).toLowerCase().includes(q))
-        .map((x) => [`<code>${x.symbol}</code>`, `<span class="pill">${x.module}</span>`, `<code>${x.header}</code>`]);
-    } else if (kind === "ffi_pods") {
+    if (isCmdView) {
+      const cFilter = catEl.value;
+      const kFilter = kindEl.value;
+      cols = ["Language", "Command / Symbol", "Kind", "Category", "Module / Header"];
+      const filtered = cmds.filter((x) => {
+        if (activeLang !== "all" && x.lang !== activeLang) return false;
+        if (cFilter !== "all" && x.category !== cFilter) return false;
+        if (kFilter !== "all" && x.kind !== kFilter) return false;
+        if (!q) return true;
+        return (x.name + " " + x.module + " " + x.usage + " " + x.category + " " + x.lang).toLowerCase().includes(q);
+      });
+      rows = filtered.map((x) => {
+        const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+        const copyVal = x.lang === "cli" ? x.name : x.usage;
+        return [
+          `<span class="lang-badge ${cls}">${esc(lbl)}</span>`,
+          `<div class="cmd-cell"><code>${esc(x.name)}</code><button class="copy-mini" data-copy-text="${esc(copyVal)}" type="button">Copy</button></div><div class="cell-sub">${esc(x.usage)}</div>`,
+          `<span class="pill">${esc(x.kind)}</span>`,
+          `<a href="reference/${esc(x.category)}.html">${esc(catLabels[x.category] || x.category)}</a>`,
+          `<code>${esc(x.module)}</code>`
+        ];
+      });
+    } else if (view === "ffi_pods") {
       cols = ["POD Struct", "Exact Size (Bytes)", "Module", "Header"];
       rows = cat.ffi_pods
         .filter((x) => !q || (x.name + " " + x.module + " " + x.header).toLowerCase().includes(q))
-        .map((x) => [`<code>${x.name}</code>`, `${x.size_bytes} B`, `<span class="pill">${x.module}</span>`, `<code>${x.header}</code>`]);
-    } else if (kind === "crates") {
+        .map((x) => [`<code>${esc(x.name)}</code>`, `${x.size_bytes} B`, `<span class="pill">${esc(x.module)}</span>`, `<code>${esc(x.header)}</code>`]);
+    } else if (view === "crates") {
       cols = ["Crate", "Path", "Safety", "Internal Dependencies", "Description"];
       rows = cat.crates
         .filter((x) => !q || (x.name + " " + x.description + " " + x.path).toLowerCase().includes(q))
         .map((x) => [
-          `<code>${x.name}</code>`,
-          `<code>${x.path}</code>`,
+          `<code>${esc(x.name)}</code>`,
+          `<code>${esc(x.path)}</code>`,
           x.forbids_unsafe ? '<span class="pill">forbid(unsafe)</span>' : '<span class="pill pill-accent">audited</span>',
-          x.internal_deps.map((d) => `<code>${d}</code>`).join(" ") || "—",
-          x.description || "—"
+          x.internal_deps.map((d) => `<code>${esc(d)}</code>`).join(" ") || "—",
+          esc(x.description || "—")
         ]);
-    } else if (kind === "core_ops") {
+    } else if (view === "core_ops") {
       cols = ["Canonical Core Op", "Hex", "Inputs", "Outputs", "Flags"];
       rows = cat.core_ops
         .filter((x) => !q || x.name.toLowerCase().includes(q))
-        .map((x) => [`<code>${x.name}</code>`, `<code>${x.hex}</code>`, String(x.num_inputs), String(x.num_outputs), `<code>${x.flags_hex}</code>`]);
-    } else if (kind === "rl_trainers") {
+        .map((x) => [`<code>${esc(x.name)}</code>`, `<code>${esc(x.hex)}</code>`, String(x.num_inputs), String(x.num_outputs), `<code>${esc(x.flags_hex)}</code>`]);
+    } else if (view === "rl_trainers") {
       cols = ["Trainer", "Family"];
       rows = cat.rl_trainers
         .filter((x) => !q || (x.name + " " + x.family).toLowerCase().includes(q))
-        .map((x) => [`<code>${x.name}</code>`, `<span class="pill">${x.family}</span>`]);
-    } else if (kind === "rewrite_ops") {
+        .map((x) => [`<code>${esc(x.name)}</code>`, `<span class="pill">${esc(x.family)}</span>`]);
+    } else if (view === "rewrite_ops") {
       cols = ["Canonical Hub Key", "Rust Variant", "Category"];
       rows = cat.translate.rewrite_ops
         .filter((x) => !q || (x.canonical_key + " " + x.variant + " " + x.category).toLowerCase().includes(q))
-        .map((x) => [`<code>${x.canonical_key}</code>`, `<code>${x.variant}</code>`, `<span class="pill">${x.category}</span>`]);
+        .map((x) => [`<code>${esc(x.canonical_key)}</code>`, `<code>${esc(x.variant)}</code>`, `<span class="pill">${esc(x.category)}</span>`]);
     }
 
-    const limit = 250;
-    countEl.textContent = rows.length > limit ? `Showing ${limit} / ${rows.length}` : `${rows.length} items`;
+    const limit = 300;
+    countEl.textContent = rows.length > limit
+      ? `Showing ${limit} / ${rows.length} items`
+      : `${rows.length} items`;
     headEl.innerHTML = "<tr>" + cols.map((c) => `<th>${c}</th>`).join("") + "</tr>";
     bodyEl.innerHTML = rows.slice(0, limit).map((r) => "<tr>" + r.map((c) => `<td>${c}</td>`).join("") + "</tr>").join("");
   }
 
+  pillsWrap.querySelectorAll(".lang-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeLang = btn.getAttribute("data-lang-filter") || "all";
+      pillsWrap.querySelectorAll(".lang-pill").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    });
+  });
+  viewEl.addEventListener("change", render);
+  catEl.addEventListener("change", render);
   kindEl.addEventListener("change", render);
   queryEl.addEventListener("input", render);
   render();

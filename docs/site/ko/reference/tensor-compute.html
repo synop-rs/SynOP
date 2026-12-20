@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>텐서 · 연산 · 선형대수 (torch 대응) — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+</head>
+<body data-base="../" data-root="../../" data-page="reference/tensor-compute.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">홈</a>
+      <a href="../guides/01-getting-started.html">가이드</a>
+      <a href="../reference/index.html">API 레퍼런스</a>
+      <a href="../api-explorer.html">API 탐색기</a>
+      <a href="../architecture.html">아키텍처</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko" selected>KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="검색"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">검색</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="테마" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">테마</span></button>
+    </div>
+  </header>
+
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+  <div class="layout wide">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">개요</div>
+        <a href="../index.html">홈</a>
+        <a href="../api-explorer.html">API 탐색기</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">아키텍처</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">API · 명령어 레퍼런스</div>
+        <a href="../reference/index.html">명령어 및 API 레퍼런스 디렉터리</a>
+<a href="../reference/cli-commands.html">CLI · 빌드 · 패키징 명령어</a>
+<a href="../reference/tensor-compute.html" class="active">텐서 · 연산 · 선형대수 (torch 대응)</a>
+<a href="../reference/safety-dtype-hal.html">안전성 · DType · HAL · OpSchema</a>
+<a href="../reference/nn-domains.html">신경망 레이어 · 비전 · 오디오 · 3D (torch.nn 대응)</a>
+<a href="../reference/autograd-graph-dist-io.html">오토그래드 · 옵티마이저 · 그래프 · 분산 · I/O</a>
+<a href="../reference/model-serve.html">모델 관리 및 저지연 추론 서빙</a>
+<a href="../reference/rl-framework.html">범용 강화학습(20종) · 학습 프레임워크</a>
+<a href="../reference/diagnostics-inspect.html">딥 진단 · JacobianLens · 그래디언트 검사</a>
+<a href="../reference/translate-hub.html">중앙 허브 트랜스파일러 (synop-translate)</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">개발자 매뉴얼</div>
+        <a href="../guides/01-getting-started.html">01. 시작하기 및 다중 언어 빌드 매트릭스</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 안전성 및 수치 무결성 아키텍처</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 코어 스택: HAL, 연산, NN 및 도메인</a>
+<a href="../guides/04-models-and-serving.html">04. 모델 및 고처리량 서빙</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 범용 강화학습 및 사후 학습</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 심층 진단 스위트</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub 트랜스파일러</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">다운로드 및 레퍼런스</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">오프라인 단일 핸드북</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      
+      
+<div class="ref-breadcrumb"><a href="index.html">&larr; 명령어 및 API 레퍼런스 디렉터리</a></div>
+<h1>텐서 · 연산 · 선형대수 (torch 대응)</h1>
+<p>DenseTensor 생성, 요소별 연산, 축소/Softmax, FlashAttention/SDPA, RoPE, 손실 함수, 선형대수·희소 행렬.</p>
+
+<h2>언어별 임포트 / 헤더 선언</h2>
+<div class="tabs-container" data-tab-group="lang">
+  <div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / KMP</button></div>
+  <div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>use synop_compute::{ComputeContext, DenseTensor, ops};
+use synop_tensor::{CsrMatrix, einsum};</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>from synop import compute as sc, tensor as st</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">typescript</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>import { compute, tensor } from &quot;@synop-rs/synop&quot;;</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>#include &quot;synop/compute.hpp&quot;
+#include &quot;synop/tensor.hpp&quot;
+#include &quot;synop/linalg.hpp&quot;</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>using SynOP.Compute;
+using SynOP.Linalg;</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" data-copy type="button">복사</button></div><pre><code>import rs.synop.compute.*;
+import rs.synop.tensor.*;</code></pre></div></div>
+</div>
+
+<h2>기능별 핵심 명령어 및 언어별 대응표</h2>
+<h3>1. Tensor Creation, Shape &amp; Selection</h3><div class="table-wrap"><table><thead><tr><th>명령 / 연산</th><th>PyTorch 대응</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Allocate / From Slice</strong><div class="cell-sub">Create native Rust-backed tensor</div></td><td><code>torch.tensor(data)</code></td><td><code>DenseTensor::from_slice_f32</code></td><td><code>sc.DenseTensor / st.Tensor</code></td><td><code>compute.DenseTensor</code></td><td><code>synop::DenseTensor::from_f32</code></td><td><code>DenseTensor.FromF32</code></td><td><code>DenseTensor.fromF32</code></td></tr><tr><td><strong>Concatenate / Stack</strong><div class="cell-sub">Join tensors along normalized dim (supports dim=-1)</div></td><td><code>torch.cat / torch.stack</code></td><td><code>ops::cat_dim / stack_dim</code></td><td><code>sc.cat_dim / sc.stack_dim</code></td><td><code>compute.catDim / stackDim</code></td><td><code>synop::compute::cat_dim</code></td><td><code>ComputeOps.CatDim</code></td><td><code>ComputeOps.catDim</code></td></tr><tr><td><strong>Slice / Permute</strong><div class="cell-sub">Strided view slicing &amp; N-D transpose</div></td><td><code>x[..., a:b] / x.permute</code></td><td><code>ops::slice_dim / permute_nd</code></td><td><code>sc.slice_dim / sc.permute_nd</code></td><td><code>compute.sliceDim / permuteNd</code></td><td><code>synop::compute::permute_nd</code></td><td><code>ComputeOps.PermuteNd</code></td><td><code>ComputeOps.permuteNd</code></td></tr><tr><td><strong>Conditional Select / Mask</strong><div class="cell-sub">Elementwise select and triangular masks</div></td><td><code>torch.where / torch.tril</code></td><td><code>ops::where_select / tril_triu</code></td><td><code>sc.where_select / sc.tril_triu</code></td><td><code>compute.whereSelect / trilTriu</code></td><td><code>synop::compute::where_select</code></td><td><code>ComputeOps.WhereSelect</code></td><td><code>ComputeOps.whereSelect</code></td></tr></tbody></table></div><h3>2. Elementwise Math, Activations &amp; Normalization</h3><div class="table-wrap"><table><thead><tr><th>명령 / 연산</th><th>PyTorch 대응</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Binary Arithmetic</strong><div class="cell-sub">Broadcasted fused elementwise arithmetic</div></td><td><code>torch.add / sub / mul</code></td><td><code>ops::add / sub / mul</code></td><td><code>sc.add / sc.sub / sc.mul</code></td><td><code>compute.add / sub / mul</code></td><td><code>synop::compute::add</code></td><td><code>ComputeOps.Add</code></td><td><code>ComputeOps.add</code></td></tr><tr><td><strong>Activations</strong><div class="cell-sub">Fused SiLU, GELU (tanh), ReLU, SwiGLU, GeGLU</div></td><td><code>F.silu / F.gelu / F.relu</code></td><td><code>ops::activation / swiglu / geglu</code></td><td><code>sc.activation / sc.swiglu / sc.geglu</code></td><td><code>compute.activation / swiglu</code></td><td><code>synop::compute::swiglu</code></td><td><code>ComputeOps.Swiglu</code></td><td><code>ComputeOps.swiglu</code></td></tr><tr><td><strong>Normalization</strong><div class="cell-sub">Fused RMSNorm, LayerNorm, GroupNorm, BatchNorm2d</div></td><td><code>F.rms_norm / F.layer_norm</code></td><td><code>ops::rmsnorm / layernorm / groupnorm</code></td><td><code>sc.rmsnorm / sc.layernorm / sc.groupnorm</code></td><td><code>compute.rmsnorm / layernorm</code></td><td><code>synop::compute::rmsnorm</code></td><td><code>ComputeOps.RmsNorm</code></td><td><code>ComputeOps.rmsNorm</code></td></tr><tr><td><strong>Softmax / LogSoftmax</strong><div class="cell-sub">Numerically stable max-shifted softmax</div></td><td><code>F.softmax / F.log_softmax</code></td><td><code>ops::softmax / log_softmax</code></td><td><code>sc.softmax / sc.log_softmax</code></td><td><code>compute.softmax / logSoftmax</code></td><td><code>synop::compute::softmax</code></td><td><code>ComputeOps.Softmax</code></td><td><code>ComputeOps.softmax</code></td></tr></tbody></table></div><h3>3. MatMul, Attention, Reductions &amp; Linear Algebra</h3><div class="table-wrap"><table><thead><tr><th>명령 / 연산</th><th>PyTorch 대응</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Matrix Multiplication</strong><div class="cell-sub">AVX2+FMA BLIS / cuBLASLt / quantized GEMM</div></td><td><code>torch.matmul / @</code></td><td><code>ops::matmul / quant_matmul</code></td><td><code>sc.matmul / sc.quant_matmul</code></td><td><code>compute.matmul / quantMatmul</code></td><td><code>synop::compute::matmul</code></td><td><code>ComputeOps.Matmul</code></td><td><code>ComputeOps.matmul</code></td></tr><tr><td><strong>Attention &amp; RoPE</strong><div class="cell-sub">FlashAttention-style SDPA &amp; rotary embeddings</div></td><td><code>F.scaled_dot_product_attention</code></td><td><code>ops::sdpa / rope</code></td><td><code>sc.sdpa / sc.rope</code></td><td><code>compute.sdpa / rope</code></td><td><code>synop::compute::sdpa</code></td><td><code>ComputeOps.Sdpa</code></td><td><code>ComputeOps.sdpa</code></td></tr><tr><td><strong>Reductions &amp; Top-K</strong><div class="cell-sub">NaN-safe total-ordered reductions &amp; top-k</div></td><td><code>torch.sum / mean / topk</code></td><td><code>ops::sum_dim / mean_dim / topk_dim</code></td><td><code>sc.sum_dim / sc.mean_dim / sc.topk_dim</code></td><td><code>compute.sumDim / topkDim</code></td><td><code>synop::compute::topk_dim</code></td><td><code>ComputeOps.TopkDim</code></td><td><code>ComputeOps.topkDim</code></td></tr><tr><td><strong>Linalg &amp; Sparse</strong><div class="cell-sub">LU/QR/SVD/Eigh, Einsum, CSR/COO/CSC/BSR sparse</div></td><td><code>torch.linalg.svd / einsum</code></td><td><code>synop_tensor::{einsum, CsrMatrix}</code></td><td><code>st.einsum / st.CsrMatrix</code></td><td><code>tensor.einsum / CsrMatrix</code></td><td><code>synop::linalg::svd</code></td><td><code>LinalgOps.Svd</code></td><td><code>LinalgOps.svd</code></td></tr></tbody></table></div>
+
+<h2>언어별 실제 공개 심볼 전체 목록 (소스 자동 추출)</h2>
+<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">전체 언어 (1,520)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (396)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (239)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (268)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (57)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (183)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (220)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (157)</button></div>
+<div class="explorer-bar">
+  <input id="cat-query" type="search" placeholder="이 카테고리의 명령어·함수·클래스·모듈 검색..." />
+  <span id="cat-count" class="pill pill-accent">1,520 개</span>
+</div>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>사용 언어</th>
+        <th>명령어 / 심볼</th>
+        <th>종류</th>
+        <th>모듈 / 헤더</th>
+      </tr>
+    </thead>
+    <tbody id="cat-tbody"></tbody>
+  </table>
+</div>
+
+<nav class="pager"><a href="cli-commands.html">&larr; CLI · 빌드 · 패키징 명령어</a><a href="safety-dtype-hal.html">안전성 · DType · HAL · OpSchema &rarr;</a></nav>
+    </main>
+    
+  </div>
+
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
+  <script>
+(async function () {
+  const slug = "tensor-compute";
+  const pillsWrap = document.getElementById("cat-lang-pills");
+  const queryEl = document.getElementById("cat-query");
+  const countEl = document.getElementById("cat-count");
+  const tbody = document.getElementById("cat-tbody");
+  const resp = await fetch("../../synop-commands-index.json");
+  const all = await resp.json();
+  const items = all.filter((x) => x.category === slug);
+  const badgeMap = {
+    cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
+    ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
+    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"]
+  };
+  let activeLang = "all";
+
+  function esc(s) {
+    return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  }
+
+  function render() {
+    const q = queryEl.value.trim().toLowerCase();
+    const filtered = items.filter((x) => {
+      if (activeLang !== "all" && x.lang !== activeLang) return false;
+      if (!q) return true;
+      return (x.name + " " + x.module + " " + x.kind + " " + x.usage).toLowerCase().includes(q);
+    });
+    const limit = 300;
+    countEl.textContent = filtered.length > limit
+      ? `표시 중 ${limit} / ${filtered.length} 개`
+      : `${filtered.length} 개`;
+    tbody.innerHTML = filtered.slice(0, limit).map((x) => {
+      const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+      return `<tr>
+        <td><span class="lang-badge ${cls}">${esc(lbl)}</span></td>
+        <td><code>${esc(x.name)}</code><div class="cell-sub">${esc(x.usage)}</div></td>
+        <td><span class="pill">${esc(x.kind)}</span></td>
+        <td><code>${esc(x.module)}</code></td>
+      </tr>`;
+    }).join("");
+  }
+
+  pillsWrap.querySelectorAll(".lang-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeLang = btn.getAttribute("data-lang-filter") || "all";
+      pillsWrap.querySelectorAll(".lang-pill").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    });
+  });
+  queryEl.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

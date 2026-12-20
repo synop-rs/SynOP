@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Entrenadores RL Universales (20) y Framework — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+</head>
+<body data-base="../" data-root="../../" data-page="reference/rl-framework.html" data-copied="¡Copiado!" data-search-empty="Escribe para buscar guías, APIs, símbolos FFI, entrenadores RL o reglas del transpilador..." data-search-no-hits="No se encontraron coincidencias.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Inicio</a>
+      <a href="../guides/01-getting-started.html">Guías</a>
+      <a href="../reference/index.html">Referencia API</a>
+      <a href="../api-explorer.html">Explorador API</a>
+      <a href="../architecture.html">Arquitectura</a>
+      <a href="../ai-docs.html">IA / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es" selected>ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Buscar"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Buscar</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Tema" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Tema</span></button>
+    </div>
+  </header>
+
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+  <div class="layout wide">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Resumen</div>
+        <a href="../index.html">Inicio</a>
+        <a href="../api-explorer.html">Explorador API</a>
+        <a href="../ai-docs.html">IA / llms.txt</a>
+        <a href="../architecture.html">Arquitectura</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Referencia API y Comandos</div>
+        <a href="../reference/index.html">Directorio de Comandos y API</a>
+<a href="../reference/cli-commands.html">Comandos CLI, Build y Empaquetado</a>
+<a href="../reference/tensor-compute.html">Tensores, Cómputo y Álgebra (torch)</a>
+<a href="../reference/safety-dtype-hal.html">Seguridad, DType, HAL y OpSchema</a>
+<a href="../reference/nn-domains.html">Capas NN, Visión, Audio y 3D (torch.nn)</a>
+<a href="../reference/autograd-graph-dist-io.html">Autograd, Optimizadores, Grafo, Dist e I/O</a>
+<a href="../reference/model-serve.html">Modelos y Serving de Alto Rendimiento</a>
+<a href="../reference/rl-framework.html" class="active">Entrenadores RL Universales (20) y Framework</a>
+<a href="../reference/diagnostics-inspect.html">Diagnóstico Profundo y JacobianLens</a>
+<a href="../reference/translate-hub.html">Transpilador Hub Central (synop-translate)</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Manual de desarrollo</div>
+        <a href="../guides/01-getting-started.html">01. Primeros pasos y matriz de compilación</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. Seguridad e integridad numérica</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. Pila central: HAL, cómputo y dominios</a>
+<a href="../guides/04-models-and-serving.html">04. Modelos y servicio de alto rendimiento</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. RL universal y postentrenamiento</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. Suite de diagnóstico profundo</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. Transpilador central SynOP</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Interoperabilidad políglota y motores</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Descargas y referencia</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Manual en un solo archivo (listo para PDF)</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      
+      
+<div class="ref-breadcrumb"><a href="index.html">&larr; Directorio de Comandos y API</a></div>
+<h1>Entrenadores RL Universales (20) y Framework</h1>
+<p>GRPO, Dr.GRPO, RLOO, PPO, DPO, SimPO, OPD, RL difusión/control, buffers de repetición y callbacks.</p>
+
+<h2>Importación / Inclusión por lenguaje</h2>
+<div class="tabs-container" data-tab-group="lang">
+  <div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / KMP</button></div>
+  <div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>use synop_framework::rl::{GrpoTrainer, DpoTrainer, OpdTrainer, PpoTrainer};
+use synop_framework::TrainConfig;</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>from synop import rl as srl, framework as sfw</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">typescript</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>import { rl, rlTrainers, framework } from &quot;@synop-rs/synop&quot;;</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>#include &quot;synop/rl.hpp&quot;
+#include &quot;synop/rl_trainers.hpp&quot;
+#include &quot;synop/framework.hpp&quot;</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>using SynOP.Rl;
+using SynOP.Framework;</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" data-copy type="button">Copiar</button></div><pre><code>import rs.synop.rl.*;
+import rs.synop.rltrainers.*;
+import rs.synop.framework.*;</code></pre></div></div>
+</div>
+
+<h2>Comandos clave y mapa multi-lenguaje</h2>
+<h3>1. Online RLVR, Preference &amp; Distillation Trainers (20 Live)</h3><div class="table-wrap"><table><thead><tr><th>Operación / Comando</th><th>Equiv. PyTorch</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>LLM RLVR Trainers</strong><div class="cell-sub">Group-relative &amp; critic-based verifiable reward RL</div></td><td><code>trl.GRPOTrainer / PPOTrainer</code></td><td><code>GrpoTrainer / DrGrpoTrainer / RlooTrainer / PpoTrainer</code></td><td><code>srl.GrpoTrainer / PpoTrainer</code></td><td><code>rlTrainers.GrpoTrainer / PpoTrainer</code></td><td><code>synop::rl::GrpoTrainer</code></td><td><code>GrpoTrainer</code></td><td><code>GrpoTrainer</code></td></tr><tr><td><strong>Offline Preference &amp; SFT</strong><div class="cell-sub">6 preference objectives + SFT cold-start</div></td><td><code>trl.DPOTrainer / SFTTrainer</code></td><td><code>DpoTrainer (DPO/SimPO/ORPO/KTO) / SftTrainer</code></td><td><code>srl.DpoTrainer / srl.SftTrainer</code></td><td><code>rlTrainers.DpoTrainer / SftTrainer</code></td><td><code>synop::rl::DpoTrainer</code></td><td><code>DpoTrainer</code></td><td><code>DpoTrainer</code></td></tr><tr><td><strong>On-Policy Distillation</strong><div class="cell-sub">Forward/reverse KL &amp; JSD teacher-student distillation</div></td><td><code>Custom KL / JSD trainer</code></td><td><code>OpdTrainer / HybridOpdRlvrTrainer</code></td><td><code>srl.OpdTrainer</code></td><td><code>rlTrainers.OpdTrainer</code></td><td><code>synop::rl::OpdTrainer</code></td><td><code>OpdTrainer</code></td><td><code>OpdTrainer</code></td></tr><tr><td><strong>Multimodal &amp; Control RL</strong><div class="cell-sub">Diffusion/Flow/Video/Audio/VLA + continuous control</div></td><td><code>CleanRL SAC/TD3 / Diffusion-DPO</code></td><td><code>DiffusionDpo / FlowGrpo / Sac / Td3 / DreamerV3</code></td><td><code>srl.SacTrainer / Td3Trainer / DreamerV3Trainer</code></td><td><code>rlTrainers.SacTrainer / DreamerV3Trainer</code></td><td><code>synop::rl::SacTrainer</code></td><td><code>SacTrainer</code></td><td><code>SacTrainer</code></td></tr></tbody></table></div><h3>2. Advantage, KL Loss &amp; Training Loop Utilities</h3><div class="table-wrap"><table><thead><tr><th>Operación / Comando</th><th>Equiv. PyTorch</th><th>Rust</th><th>Python</th><th>TypeScript</th><th>C++20</th><th>C#</th><th>Java 23</th></tr></thead><tbody><tr><td><strong>Advantage Estimators</strong><div class="cell-sub">Zero-std-guarded group &amp; temporal advantage math</div></td><td><code>Custom GAE / GRPO norm</code></td><td><code>grpo_advantages / rloo_advantages / gae_advantages</code></td><td><code>srl.grpo_advantages / gae_advantages</code></td><td><code>rl.grpoAdvantages / gaeAdvantages</code></td><td><code>synop::rl::grpo_advantages</code></td><td><code>RlMath.GrpoAdvantages</code></td><td><code>RlMath.grpoAdvantages</code></td></tr><tr><td><strong>Replay Buffers &amp; Callbacks</strong><div class="cell-sub">Replay storage, grad accumulation &amp; checkpoint hooks</div></td><td><code>torchrl.ReplayBuffer</code></td><td><code>UniformReplayBuffer / PrioritizedReplayBuffer / TrainConfig</code></td><td><code>srl.UniformReplayBuffer / sfw.TrainConfig</code></td><td><code>rl.UniformReplayBuffer / framework.TrainConfig</code></td><td><code>synop::framework::TrainConfig</code></td><td><code>TrainConfig</code></td><td><code>TrainConfig</code></td></tr></tbody></table></div>
+
+<h2>Símbolos públicos extraídos por lenguaje</h2>
+<div class="lang-filter-bar" id="cat-lang-pills"><button class="lang-pill active" data-lang-filter="all" type="button">Todos los lenguajes (986)</button><button class="lang-pill" data-lang-filter="rust" type="button">Rust (22)</button><button class="lang-pill" data-lang-filter="python" type="button">Python (84)</button><button class="lang-pill" data-lang-filter="ts" type="button">TypeScript (133)</button><button class="lang-pill" data-lang-filter="cpp" type="button">C++20 (113)</button><button class="lang-pill" data-lang-filter="c99" type="button">C99 FFI (202)</button><button class="lang-pill" data-lang-filter="csharp" type="button">C# / Unity (166)</button><button class="lang-pill" data-lang-filter="java" type="button">Java 23 / KMP (266)</button></div>
+<div class="explorer-bar">
+  <input id="cat-query" type="search" placeholder="Filtrar comandos, funciones, clases o módulos..." />
+  <span id="cat-count" class="pill pill-accent">986 elementos</span>
+</div>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Lenguaje</th>
+        <th>Comando / Símbolo</th>
+        <th>Tipo</th>
+        <th>Módulo / Cabecera</th>
+      </tr>
+    </thead>
+    <tbody id="cat-tbody"></tbody>
+  </table>
+</div>
+
+<nav class="pager"><a href="model-serve.html">&larr; Modelos y Serving de Alto Rendimiento</a><a href="diagnostics-inspect.html">Diagnóstico Profundo y JacobianLens &rarr;</a></nav>
+    </main>
+    
+  </div>
+
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Buscar guías de SynOP, APIs, símbolos FFI, entrenadores RL..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
+  <script>
+(async function () {
+  const slug = "rl-framework";
+  const pillsWrap = document.getElementById("cat-lang-pills");
+  const queryEl = document.getElementById("cat-query");
+  const countEl = document.getElementById("cat-count");
+  const tbody = document.getElementById("cat-tbody");
+  const resp = await fetch("../../synop-commands-index.json");
+  const all = await resp.json();
+  const items = all.filter((x) => x.category === slug);
+  const badgeMap = {
+    cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
+    ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
+    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"]
+  };
+  let activeLang = "all";
+
+  function esc(s) {
+    return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  }
+
+  function render() {
+    const q = queryEl.value.trim().toLowerCase();
+    const filtered = items.filter((x) => {
+      if (activeLang !== "all" && x.lang !== activeLang) return false;
+      if (!q) return true;
+      return (x.name + " " + x.module + " " + x.kind + " " + x.usage).toLowerCase().includes(q);
+    });
+    const limit = 300;
+    countEl.textContent = filtered.length > limit
+      ? `Mostrando ${limit} / ${filtered.length} elementos`
+      : `${filtered.length} elementos`;
+    tbody.innerHTML = filtered.slice(0, limit).map((x) => {
+      const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+      return `<tr>
+        <td><span class="lang-badge ${cls}">${esc(lbl)}</span></td>
+        <td><code>${esc(x.name)}</code><div class="cell-sub">${esc(x.usage)}</div></td>
+        <td><span class="pill">${esc(x.kind)}</span></td>
+        <td><code>${esc(x.module)}</code></td>
+      </tr>`;
+    }).join("");
+  }
+
+  pillsWrap.querySelectorAll(".lang-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeLang = btn.getAttribute("data-lang-filter") || "all";
+      pillsWrap.querySelectorAll(".lang-pill").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    });
+  });
+  queryEl.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

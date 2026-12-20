@@ -27,9 +27,13 @@ import json
 import pathlib
 import re
 import shutil
+import sys
 import unicodedata
 import xml.etree.ElementTree as ET
 from typing import Any
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import docs_reference as dr
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
@@ -2409,6 +2413,45 @@ tbody tr:hover { background: var(--accent-soft); }
 }
 .path-title { font-weight: 700; font-size: 0.92rem; margin-bottom: 0.2rem; }
 .path-desc { font-size: 0.8rem; color: var(--text-muted); line-height: 1.42; }
+
+/* PyTorch-Style Multi-Language Command & API Reference UI (Zero Purple) */
+.ref-breadcrumb { margin-bottom: 0.7rem; font-size: 0.84rem; font-weight: 600; }
+.ref-cat-card { display: flex; flex-direction: column; gap: 0.3rem; }
+.ref-cat-top { display: flex; justify-content: flex-end; }
+.cell-sub { font-size: 0.78rem; color: var(--text-muted); margin-top: 0.2rem; line-height: 1.4; }
+.cmd-cell { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.cmd-cell code { flex: 1; min-width: 0; }
+.copy-mini {
+  background: var(--bg-surface); color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: 6px; padding: 0.16rem 0.5rem; font-size: 0.72rem; font-weight: 600;
+  cursor: pointer; flex-shrink: 0; font-family: var(--font-sans);
+}
+.copy-mini:hover { border-color: var(--accent); color: var(--accent); }
+
+.lang-filter-bar {
+  display: flex; flex-wrap: wrap; gap: 0.42rem; margin: 0.8rem 0 0.85rem;
+}
+.lang-pill {
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0.34rem 0.78rem; font-size: 0.8rem; font-weight: 600;
+  cursor: pointer; font-family: var(--font-sans); white-space: nowrap; flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+.lang-pill:hover { border-color: var(--accent); color: var(--text); }
+.lang-pill.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+.lang-badge {
+  display: inline-block; font-family: var(--font-mono); font-size: 0.71rem; font-weight: 700;
+  padding: 0.16rem 0.52rem; border-radius: 6px; border: 1px solid var(--border); white-space: nowrap;
+}
+.badge-cli { background: rgba(148, 163, 184, 0.14); color: var(--text); border-color: var(--border-strong); }
+.badge-rust { background: var(--accent-soft); color: var(--accent); border-color: rgba(228, 108, 55, 0.35); }
+.badge-python { background: rgba(46, 168, 156, 0.14); color: var(--teal); border-color: rgba(46, 168, 156, 0.35); }
+.badge-ts { background: rgba(56, 140, 198, 0.14); color: #388cc6; border-color: rgba(56, 140, 198, 0.35); }
+.badge-cpp { background: rgba(202, 138, 4, 0.14); color: #d49b1a; border-color: rgba(202, 138, 4, 0.35); }
+.badge-c99 { background: rgba(168, 132, 86, 0.16); color: #b98b54; border-color: rgba(168, 132, 86, 0.35); }
+.badge-csharp { background: rgba(68, 157, 102, 0.14); color: #3ea86b; border-color: rgba(68, 157, 102, 0.35); }
+.badge-java { background: rgba(217, 95, 67, 0.14); color: #df6a4f; border-color: rgba(217, 95, 67, 0.35); }
 .dg-edge-label rect {
   fill: var(--bg-surface);
   stroke: var(--border-strong);
@@ -2574,6 +2617,11 @@ tbody tr:hover { background: var(--accent-soft); }
     padding-bottom: 0.35rem; scrollbar-width: none;
   }
   .tabs-bar::-webkit-scrollbar { display: none; }
+  .lang-filter-bar {
+    flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    padding-bottom: 0.35rem; scrollbar-width: none;
+  }
+  .lang-filter-bar::-webkit-scrollbar { display: none; }
   .code-block pre { padding: 0.82rem 0.88rem; }
   pre code { font-size: 0.8rem; }
   th, td { padding: 0.52rem 0.65rem; font-size: 0.82rem; }
@@ -2677,6 +2725,18 @@ SITE_JS = """\
         btn.textContent = copiedText;
         setTimeout(() => (btn.textContent = old), 1200);
       });
+    });
+  });
+
+  // Copy inline command buttons (CLI & API Explorer)
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest?.("[data-copy-text]");
+    if (!btn) return;
+    const text = btn.getAttribute("data-copy-text") || "";
+    navigator.clipboard?.writeText(text).then(() => {
+      const old = btn.textContent;
+      btn.textContent = copiedText;
+      setTimeout(() => (btn.textContent = old), 1200);
     });
   });
 
@@ -2806,6 +2866,14 @@ def render_shell(
     guide_links = "\n".join(
         _nav_link(f"guides/{g['slug']}.html", g["title"], g["slug"]) for g in ui["guides"]
     )
+    rui = dr.REF_UI.get(lang, dr.REF_UI["en"])
+    ref_links = "\n".join(
+        [_nav_link("reference/index.html", rui["master_title"], "ref-index")]
+        + [
+            _nav_link(f"reference/{c['slug']}.html", c["titles"].get(lang, c["titles"]["en"]), f"ref-{c['slug']}")
+            for c in dr.CATEGORIES
+        ]
+    )
     lang_options = "\n".join(
         f'<option value="{code}"{" selected" if code == lang else ""}>{short} · {html.escape(native)}</option>'
         for code, short, native in LOCALES
@@ -2860,6 +2928,7 @@ def render_shell(
     <nav class="top-nav">
       {_nav_link("index.html", ui["nav_home"], "home")}
       {_nav_link("guides/01-getting-started.html", ui["nav_guides"], "01-getting-started")}
+      {_nav_link("reference/index.html", rui["nav_ref"], "ref-index")}
       {_nav_link("api-explorer.html", ui["nav_api"], "api-explorer")}
       {_nav_link("architecture.html", ui["nav_arch"], "architecture")}
       {_nav_link("ai-docs.html", ui["nav_ai"], "ai-docs")}
@@ -2887,6 +2956,10 @@ def render_shell(
         {_nav_link("ai-docs.html", ui["nav_ai"], "ai-docs")}
         {_nav_link("architecture.html", ui["nav_arch"], "architecture")}
         <a href="{REPO_URL}" target="_blank" rel="noopener">GitHub &nearr;</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">{html.escape(rui["sidebar_ref"])}</div>
+        {ref_links}
       </div>
       <div class="nav-group">
         <div class="nav-group-title">{html.escape(ui["sidebar_manual"])}</div>
@@ -3024,9 +3097,9 @@ def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], roo
   <p>{html.escape(ui["hero_desc"])}</p>
   <div class="hero-actions">
     <a class="btn primary" href="guides/01-getting-started.html">{html.escape(ui["cta_start"])}</a>
+    <a class="btn" href="reference/index.html">{html.escape(dr.REF_UI.get(lang, dr.REF_UI["en"])["nav_ref"])}</a>
     <a class="btn" href="api-explorer.html">{html.escape(ui["cta_api"])}</a>
     <a class="btn" href="ai-docs.html">{html.escape(ui["cta_ai"])}</a>
-    <a class="btn" href="SynOP-Handbook.html">{html.escape(ui["cta_handbook"])}</a>
   </div>
 </section>
 
@@ -3119,20 +3192,55 @@ String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
     )
 
 
-def build_api_explorer_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], root_base: str) -> str:
+def build_api_explorer_page(
+    lang: str,
+    ui: dict[str, Any],
+    catalog: dict[str, Any],
+    sym_data: dict[str, Any],
+    root_base: str,
+) -> str:
     s = catalog["summary"]
+    rui = dr.REF_UI.get(lang, dr.REF_UI["en"])
+    counts = sym_data["counts_by_lang"]
+
+    lang_pills = [
+        f'<button class="lang-pill active" data-lang-filter="all" type="button">'
+        f'{html.escape(rui["all_langs"])} ({sym_data["total_symbols"]:,})</button>'
+    ]
+    for k, lbl, _ in dr.LANG_SPECS:
+        lang_pills.append(
+            f'<button class="lang-pill" data-lang-filter="{k}" type="button">'
+            f'{html.escape(lbl)} ({counts.get(k, 0):,})</button>'
+        )
+
+    cat_opts = [f'<option value="all">{html.escape(rui["all_cats"])}</option>']
+    for c in dr.CATEGORIES:
+        ctitle = c["titles"].get(lang, c["titles"]["en"])
+        cat_opts.append(f'<option value="{c["slug"]}">{html.escape(ctitle)} ({sym_data["categories"].get(c["slug"], 0):,})</option>')
+
     body = f"""
-<h1>{html.escape(ui["api_title"])}</h1>
-<p>{html.escape(ui["api_desc"])}</p>
+<h1>{html.escape(rui["explorer_title"])}</h1>
+<p>{html.escape(rui["explorer_desc"])}</p>
+
+<div class="lang-filter-bar" id="exp-lang-pills">{"".join(lang_pills)}</div>
 
 <div class="explorer-bar">
-  <select id="exp-kind">
-    <option value="ffi_symbols">C99 FFI Symbols ({s['ffi_c99_symbols']:,})</option>
+  <select id="exp-view">
+    <option value="commands">{html.escape(rui["sidebar_ref"])} ({sym_data["total_symbols"]:,})</option>
     <option value="ffi_pods">Fixed-Layout PODs ({s['ffi_fixed_pods']})</option>
     <option value="crates">Workspace Crates ({s['workspace_crates']})</option>
     <option value="core_ops">SSOT Core Ops ({s['core_ops']})</option>
     <option value="rl_trainers">Live RL Trainers ({s['live_rl_trainers']})</option>
     <option value="rewrite_ops">Hub Rewrite Ops ({s['translate_rewrite_ops']})</option>
+  </select>
+  <select id="exp-cat">{"".join(cat_opts)}</select>
+  <select id="exp-kind">
+    <option value="all">{html.escape(rui["all_kinds"])}</option>
+    <option value="command">command</option>
+    <option value="function">function</option>
+    <option value="type">type</option>
+    <option value="const">const</option>
+    <option value="module">module</option>
   </select>
   <input id="exp-query" type="search" placeholder="{html.escape(ui['api_filter_placeholder'])}" />
   <span id="exp-count" class="pill pill-accent">Loading...</span>
@@ -3145,64 +3253,120 @@ def build_api_explorer_page(lang: str, ui: dict[str, Any], catalog: dict[str, An
   </table>
 </div>
 """
+    cat_labels_json = json.dumps(
+        {c["slug"]: c["titles"].get(lang, c["titles"]["en"]) for c in dr.CATEGORIES},
+        ensure_ascii=False,
+    )
     script = f"""<script>
 (async function () {{
+  const viewEl = document.getElementById("exp-view");
+  const catEl = document.getElementById("exp-cat");
   const kindEl = document.getElementById("exp-kind");
   const queryEl = document.getElementById("exp-query");
+  const pillsWrap = document.getElementById("exp-lang-pills");
   const headEl = document.getElementById("exp-head");
   const bodyEl = document.getElementById("exp-body");
   const countEl = document.getElementById("exp-count");
-  const resp = await fetch("{root_base}synop-api-catalog.json");
-  const cat = await resp.json();
+  const catLabels = {cat_labels_json};
+  const badgeMap = {{
+    cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
+    ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
+    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"]
+  }};
+  let activeLang = "all";
+
+  const [cmdResp, catResp] = await Promise.all([
+    fetch("{root_base}synop-commands-index.json"),
+    fetch("{root_base}synop-api-catalog.json")
+  ]);
+  const cmds = await cmdResp.json();
+  const cat = await catResp.json();
+
+  function esc(s) {{
+    return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  }}
 
   function render() {{
-    const kind = kindEl.value;
+    const view = viewEl.value;
+    const isCmdView = view === "commands";
+    catEl.style.display = isCmdView ? "" : "none";
+    kindEl.style.display = isCmdView ? "" : "none";
+    pillsWrap.style.display = isCmdView ? "" : "none";
+
     const q = queryEl.value.trim().toLowerCase();
     let cols = [], rows = [];
-    if (kind === "ffi_symbols") {{
-      cols = ["C99 Symbol", "Module", "Header"];
-      rows = cat.ffi_symbols
-        .filter((x) => !q || (x.symbol + " " + x.module + " " + x.header).toLowerCase().includes(q))
-        .map((x) => [`<code>${{x.symbol}}</code>`, `<span class="pill">${{x.module}}</span>`, `<code>${{x.header}}</code>`]);
-    }} else if (kind === "ffi_pods") {{
+    if (isCmdView) {{
+      const cFilter = catEl.value;
+      const kFilter = kindEl.value;
+      cols = ["{html.escape(rui['col_lang'])}", "{html.escape(rui['col_symbol'])}", "{html.escape(rui['col_kind'])}", "Category", "{html.escape(rui['col_module'])}"];
+      const filtered = cmds.filter((x) => {{
+        if (activeLang !== "all" && x.lang !== activeLang) return false;
+        if (cFilter !== "all" && x.category !== cFilter) return false;
+        if (kFilter !== "all" && x.kind !== kFilter) return false;
+        if (!q) return true;
+        return (x.name + " " + x.module + " " + x.usage + " " + x.category + " " + x.lang).toLowerCase().includes(q);
+      }});
+      rows = filtered.map((x) => {{
+        const [lbl, cls] = badgeMap[x.lang] || [x.lang, ""];
+        const copyVal = x.lang === "cli" ? x.name : x.usage;
+        return [
+          `<span class="lang-badge ${{cls}}">${{esc(lbl)}}</span>`,
+          `<div class="cmd-cell"><code>${{esc(x.name)}}</code><button class="copy-mini" data-copy-text="${{esc(copyVal)}}" type="button">{html.escape(rui['copy'])}</button></div><div class="cell-sub">${{esc(x.usage)}}</div>`,
+          `<span class="pill">${{esc(x.kind)}}</span>`,
+          `<a href="reference/${{esc(x.category)}}.html">${{esc(catLabels[x.category] || x.category)}}</a>`,
+          `<code>${{esc(x.module)}}</code>`
+        ];
+      }});
+    }} else if (view === "ffi_pods") {{
       cols = ["POD Struct", "Exact Size (Bytes)", "Module", "Header"];
       rows = cat.ffi_pods
         .filter((x) => !q || (x.name + " " + x.module + " " + x.header).toLowerCase().includes(q))
-        .map((x) => [`<code>${{x.name}}</code>`, `${{x.size_bytes}} B`, `<span class="pill">${{x.module}}</span>`, `<code>${{x.header}}</code>`]);
-    }} else if (kind === "crates") {{
+        .map((x) => [`<code>${{esc(x.name)}}</code>`, `${{x.size_bytes}} B`, `<span class="pill">${{esc(x.module)}}</span>`, `<code>${{esc(x.header)}}</code>`]);
+    }} else if (view === "crates") {{
       cols = ["Crate", "Path", "Safety", "Internal Dependencies", "Description"];
       rows = cat.crates
         .filter((x) => !q || (x.name + " " + x.description + " " + x.path).toLowerCase().includes(q))
         .map((x) => [
-          `<code>${{x.name}}</code>`,
-          `<code>${{x.path}}</code>`,
+          `<code>${{esc(x.name)}}</code>`,
+          `<code>${{esc(x.path)}}</code>`,
           x.forbids_unsafe ? '<span class="pill">forbid(unsafe)</span>' : '<span class="pill pill-accent">audited</span>',
-          x.internal_deps.map((d) => `<code>${{d}}</code>`).join(" ") || "—",
-          x.description || "—"
+          x.internal_deps.map((d) => `<code>${{esc(d)}}</code>`).join(" ") || "—",
+          esc(x.description || "—")
         ]);
-    }} else if (kind === "core_ops") {{
+    }} else if (view === "core_ops") {{
       cols = ["Canonical Core Op", "Hex", "Inputs", "Outputs", "Flags"];
       rows = cat.core_ops
         .filter((x) => !q || x.name.toLowerCase().includes(q))
-        .map((x) => [`<code>${{x.name}}</code>`, `<code>${{x.hex}}</code>`, String(x.num_inputs), String(x.num_outputs), `<code>${{x.flags_hex}}</code>`]);
-    }} else if (kind === "rl_trainers") {{
+        .map((x) => [`<code>${{esc(x.name)}}</code>`, `<code>${{esc(x.hex)}}</code>`, String(x.num_inputs), String(x.num_outputs), `<code>${{esc(x.flags_hex)}}</code>`]);
+    }} else if (view === "rl_trainers") {{
       cols = ["Trainer", "Family"];
       rows = cat.rl_trainers
         .filter((x) => !q || (x.name + " " + x.family).toLowerCase().includes(q))
-        .map((x) => [`<code>${{x.name}}</code>`, `<span class="pill">${{x.family}}</span>`]);
-    }} else if (kind === "rewrite_ops") {{
+        .map((x) => [`<code>${{esc(x.name)}}</code>`, `<span class="pill">${{esc(x.family)}}</span>`]);
+    }} else if (view === "rewrite_ops") {{
       cols = ["Canonical Hub Key", "Rust Variant", "Category"];
       rows = cat.translate.rewrite_ops
         .filter((x) => !q || (x.canonical_key + " " + x.variant + " " + x.category).toLowerCase().includes(q))
-        .map((x) => [`<code>${{x.canonical_key}}</code>`, `<code>${{x.variant}}</code>`, `<span class="pill">${{x.category}}</span>`]);
+        .map((x) => [`<code>${{esc(x.canonical_key)}}</code>`, `<code>${{esc(x.variant)}}</code>`, `<span class="pill">${{esc(x.category)}}</span>`]);
     }}
 
-    const limit = 250;
-    countEl.textContent = rows.length > limit ? `Showing ${{limit}} / ${{rows.length}}` : `${{rows.length}} items`;
+    const limit = 300;
+    countEl.textContent = rows.length > limit
+      ? `{rui["showing"]} ${{limit}} / ${{rows.length}} {rui["items"]}`
+      : `${{rows.length}} {rui["items"]}`;
     headEl.innerHTML = "<tr>" + cols.map((c) => `<th>${{c}}</th>`).join("") + "</tr>";
     bodyEl.innerHTML = rows.slice(0, limit).map((r) => "<tr>" + r.map((c) => `<td>${{c}}</td>`).join("") + "</tr>").join("");
   }}
 
+  pillsWrap.querySelectorAll(".lang-pill").forEach((btn) => {{
+    btn.addEventListener("click", () => {{
+      activeLang = btn.getAttribute("data-lang-filter") || "all";
+      pillsWrap.querySelectorAll(".lang-pill").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    }});
+  }});
+  viewEl.addEventListener("change", render);
+  catEl.addEventListener("change", render);
   kindEl.addEventListener("change", render);
   queryEl.addEventListener("input", render);
   render();
@@ -3391,16 +3555,19 @@ def build_offline_handbook(
 def build_locale(
     lang: str,
     catalog: dict[str, Any],
+    sym_data: dict[str, Any],
     rag_chunk_count_global: int,
 ) -> tuple[list[dict[str, Any]], int, str]:
     """Builds all pages for a single locale (`en` at site root, others at `docs/site/<lang>/`)."""
     ui = load_locale_ui(lang)
+    rui = dr.REF_UI.get(lang, dr.REF_UI["en"])
     out_dir = SITE_DIR if lang == "en" else SITE_DIR / lang
     root_base_top = "" if lang == "en" else "../"
     root_base_guide = "../" if lang == "en" else "../../"
     url_prefix = SITE_BASE_URL if lang == "en" else f"{SITE_BASE_URL}/{lang}"
 
     (out_dir / "guides").mkdir(parents=True, exist_ok=True)
+    (out_dir / "reference").mkdir(parents=True, exist_ok=True)
 
     search_index: list[dict[str, str]] = []
     locale_rag_chunks: list[dict[str, Any]] = []
@@ -3478,11 +3645,87 @@ def build_locale(
             }
         )
 
+    # Build PyTorch-Style Categorized API & Command Reference pages (10 pages per locale)
+    ref_master_body = dr.build_reference_master_body(lang, sym_data)
+    ref_master_html = render_shell(
+        lang=lang,
+        ui=ui,
+        title=rui["master_title"],
+        body_html=ref_master_body,
+        active_key="ref-index",
+        page_rel="reference/index.html",
+        locale_base="../",
+        root_base=root_base_guide,
+        wide=True,
+    )
+    (out_dir / "reference" / "index.html").write_text(ref_master_html, encoding="utf-8")
+    search_index.append(
+        {
+            "title": rui["master_title"],
+            "section": rui["sidebar_ref"],
+            "url": "reference/index.html",
+            "excerpt": rui["master_desc"][:240],
+        }
+    )
+
+    for c_idx, cat in enumerate(dr.CATEGORIES):
+        c_slug = cat["slug"]
+        c_title = cat["titles"].get(lang, cat["titles"]["en"])
+        c_desc = cat["descs"].get(lang, cat["descs"]["en"])
+        c_body, c_script = dr.build_reference_category_body(
+            lang=lang,
+            cat=cat,
+            sym_data=sym_data,
+            root_base=root_base_guide,
+            copy_label=ui["copy_btn"],
+        )
+        c_prev = (
+            f'<a href="{dr.CATEGORIES[c_idx - 1]["slug"]}.html">&larr; {html.escape(dr.CATEGORIES[c_idx - 1]["titles"].get(lang, dr.CATEGORIES[c_idx - 1]["titles"]["en"]))}</a>'
+            if c_idx > 0
+            else f'<a href="index.html">&larr; {html.escape(rui["master_title"])}</a>'
+        )
+        c_next = (
+            f'<a href="{dr.CATEGORIES[c_idx + 1]["slug"]}.html">{html.escape(dr.CATEGORIES[c_idx + 1]["titles"].get(lang, dr.CATEGORIES[c_idx + 1]["titles"]["en"]))} &rarr;</a>'
+            if c_idx + 1 < len(dr.CATEGORIES)
+            else f'<a href="../api-explorer.html">{html.escape(ui["nav_api"])} &rarr;</a>'
+        )
+        c_html = render_shell(
+            lang=lang,
+            ui=ui,
+            title=c_title,
+            body_html=c_body + f'<nav class="pager">{c_prev}{c_next}</nav>',
+            active_key=f"ref-{c_slug}",
+            page_rel=f"reference/{c_slug}.html",
+            locale_base="../",
+            root_base=root_base_guide,
+            wide=True,
+            extra_scripts=c_script,
+        )
+        (out_dir / "reference" / f"{c_slug}.html").write_text(c_html, encoding="utf-8")
+        search_index.append(
+            {
+                "title": f"{rui['nav_ref']}: {c_title}",
+                "section": c_slug,
+                "url": f"reference/{c_slug}.html",
+                "excerpt": c_desc[:240],
+            }
+        )
+        for block in dr.CURATED_MATRICES.get(c_slug, []):
+            for op, pt, rs, py, ts, cpp, cs, jv, purpose in block["rows"]:
+                search_index.append(
+                    {
+                        "title": f"{op} ({c_title})",
+                        "section": f"PyTorch: {pt}",
+                        "url": f"reference/{c_slug}.html",
+                        "excerpt": f"Rust: {rs} | Python: {py} | TS: {ts} | C++: {cpp} | C#: {cs} | Java: {jv} — {purpose}"[:240],
+                    }
+                )
+
     handbook_html = build_offline_handbook(lang, ui, catalog, handbook_sections)
     (out_dir / "SynOP-Handbook.html").write_text(handbook_html, encoding="utf-8")
     (out_dir / "search-index.json").write_text(json.dumps(search_index, ensure_ascii=False), encoding="utf-8")
     (out_dir / "index.html").write_text(build_index_page(lang, ui, catalog, root_base_top), encoding="utf-8")
-    (out_dir / "api-explorer.html").write_text(build_api_explorer_page(lang, ui, catalog, root_base_top), encoding="utf-8")
+    (out_dir / "api-explorer.html").write_text(build_api_explorer_page(lang, ui, catalog, sym_data, root_base_top), encoding="utf-8")
     (out_dir / "ai-docs.html").write_text(
         build_ai_docs_page(lang, ui, catalog, rag_chunk_count_global or len(locale_rag_chunks), root_base_top),
         encoding="utf-8",
@@ -3494,6 +3737,9 @@ def build_locale(
 
 def build_all() -> dict[str, Any]:
     catalog = build_api_catalog()
+    sym_data = dr.extract_all_language_symbols(REPO_ROOT)
+    catalog["summary"]["multi_lang_commands_and_symbols"] = sym_data["total_symbols"]
+    catalog["summary"]["symbols_by_language"] = sym_data["counts_by_lang"]
 
     if SITE_DIR.exists():
         shutil.rmtree(SITE_DIR)
@@ -3514,30 +3760,33 @@ def build_all() -> dict[str, Any]:
             shutil.copy2(png, dst_diag / png.name)
 
     # Build English first to obtain canonical RAG chunks & root handbook
-    en_chunks, en_search_n, en_handbook = build_locale("en", catalog, 0)
+    en_chunks, en_search_n, en_handbook = build_locale("en", catalog, sym_data, 0)
     locale_stats: dict[str, dict[str, int]] = {"en": {"chunks": len(en_chunks), "search_entries": en_search_n}}
 
     for code, _, _ in LOCALES:
         if code == "en":
             continue
-        loc_chunks, loc_search_n, _ = build_locale(code, catalog, len(en_chunks))
+        loc_chunks, loc_search_n, _ = build_locale(code, catalog, sym_data, len(en_chunks))
         locale_stats[code] = {"chunks": len(loc_chunks), "search_entries": loc_search_n}
 
     # Write AI-readable standard artifacts
     llms_txt = generate_llms_txt(catalog)
     llms_full_txt = generate_llms_full_txt(catalog)
     catalog_json = json.dumps(catalog, indent=2) + "\n"
+    commands_json = json.dumps(sym_data["items"], ensure_ascii=False)
     rag_jsonl = "\n".join(json.dumps(ch, ensure_ascii=False) for ch in en_chunks) + "\n"
 
     (REPO_ROOT / "llms.txt").write_text(llms_txt, encoding="utf-8")
     (REPO_ROOT / "llms-full.txt").write_text(llms_full_txt, encoding="utf-8")
     (DIST_DIR / "synop-api-catalog.json").write_text(catalog_json, encoding="utf-8")
+    (DIST_DIR / "synop-commands-index.json").write_text(commands_json, encoding="utf-8")
     (DIST_DIR / "synop-rag-chunks.jsonl").write_text(rag_jsonl, encoding="utf-8")
     (DIST_DIR / "SynOP-Handbook.html").write_text(en_handbook, encoding="utf-8")
 
     (SITE_DIR / "llms.txt").write_text(llms_txt, encoding="utf-8")
     (SITE_DIR / "llms-full.txt").write_text(llms_full_txt, encoding="utf-8")
     (SITE_DIR / "synop-api-catalog.json").write_text(catalog_json, encoding="utf-8")
+    (SITE_DIR / "synop-commands-index.json").write_text(commands_json, encoding="utf-8")
     (SITE_DIR / "synop-rag-chunks.jsonl").write_text(rag_jsonl, encoding="utf-8")
 
     return {
@@ -3549,6 +3798,8 @@ def build_all() -> dict[str, Any]:
 
 def verify_built_site() -> None:
     json.loads((DIST_DIR / "synop-api-catalog.json").read_text(encoding="utf-8"))
+    cmds = json.loads((DIST_DIR / "synop-commands-index.json").read_text(encoding="utf-8"))
+    assert len(cmds) > 5000, f"Expected >5000 extracted multi-language symbols, got {len(cmds)}"
     for code, _, _ in LOCALES:
         idx_path = SITE_DIR / ("search-index.json" if code == "en" else f"{code}/search-index.json")
         json.loads(idx_path.read_text(encoding="utf-8"))
@@ -3571,7 +3822,7 @@ def verify_built_site() -> None:
             continue
         for m in re.finditer(r'(?:href|src)="([^"]+)"', text):
             href = m.group(1)
-            if href.startswith(("http://", "https://", "mailto:", "#")) or "rustdoc/" in href:
+            if href.startswith(("http://", "https://", "mailto:", "#")) or "rustdoc/" in href or "${" in href:
                 continue
             rel = href.split("#", 1)[0]
             if not rel:

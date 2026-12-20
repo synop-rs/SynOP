@@ -77,6 +77,18 @@
     });
   });
 
+  // Copy inline command buttons (CLI & API Explorer)
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest?.("[data-copy-text]");
+    if (!btn) return;
+    const text = btn.getAttribute("data-copy-text") || "";
+    navigator.clipboard?.writeText(text).then(() => {
+      const old = btn.textContent;
+      btn.textContent = copiedText;
+      setTimeout(() => (btn.textContent = old), 1200);
+    });
+  });
+
   // Synchronized multi-language / multi-mode tabs (persists per tab-group)
   function activateTab(box, key) {
     const btns = box.querySelectorAll(".tab-btn");
