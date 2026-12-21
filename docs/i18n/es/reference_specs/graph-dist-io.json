@@ -1,0 +1,370 @@
+{
+  "_groups": {
+    "2. Distributed Mesh, DTensor & FSDP (synop-dist)": "2. Malla distribuida, DTensor y FSDP (synop-dist)",
+    "1. Static SSA Graph Compiler (synop-graph)": "1. Compilador estático de grafos SSA (synop-graph)",
+    "3. Zero-Pickle Checkpoint I/O (synop-io)": "3. E/S de checkpoints sin pickle (synop-io)"
+  },
+  "collective-backend": {
+    "summary": "Trait conectable de comunicación colectiva multirrango que respalda NcclCollectiveBackend (VRAM real de GPU + CUstreams) e InProcessCollectiveBackend (referencia CPU/GPU única/OOT).",
+    "why": "El paralelismo de nivel superior (DeviceMesh, DTensor, DDP, FSDP2, 1F1B) no debe acoplarse rígidamente a NCCL. CollectiveBackend aísla la mecánica de transporte tras un contrato uniforme síncrono y asíncrono guiado por eventos.",
+    "internals": "Los métodos asíncronos predeterminados (all_gather_async, reduce_scatter_async, all_reduce_async) recurren a la ejecución síncrona + CommWorkHandle::completed_inline(ctxs). NcclCollectiveBackend lanza operaciones en streams dedicados de CommStreamPool y registra HalEventTokens para que los streams de cómputo esperen en la GPU sin bloquear el host.",
+    "params": [
+      "ComputeContexts por rango coincidentes con world_size().",
+      "Operador de reducción Sum, Avg, Max, Min o Prod.",
+      "Streams dedicados de alta prioridad de CommStreamPool para solapar cómputo y comunicación."
+    ],
+    "returns": "Los métodos asíncronos devuelven CommWorkHandle, que rastrea HalEventTokens por rango y mantiene vivos los búferes de preparación.",
+    "errors": [
+      "Discrepancia en el conteo de rangos entre ctxs, tensors o comm_streams.",
+      "Fallo al registrar o esperar eventos de stream o en la copia subyacente de dispositivo."
+    ]
+  },
+  "cuda-graph-capture": {
+    "summary": "Calienta kernels y captura un GraphExecutor compilado completo (incluyendo actualizaciones opcionales de pesos AdamW dentro del grafo) en un CudaGraphExec reutilizable lanzado mediante una única llamada a replay_cuda_graph().",
+    "why": "Lanzar docenas de kernels pequeños por token o paso de entrenamiento está limitado por el lanzamiento en CPU. Capturar el ejecutor estático basado en ranuras condensa el paso hacia adelante completo, la rematerialización, el paso hacia atrás y el optimizador en un solo cuGraphLaunch.",
+    "internals": "Ejecuta un calentamiento sin mutación (execute_inner(false)), precompila kernels NVRTC de AdamW en grafo sobre búferes ficticios sin efecto si está habilitado, sincroniza el contexto, guarda CudaGraphService en caché en el ServiceMap de la Capa 1 e invoca svc.capture(ctx.stream(), ...). El conteo de reproducciones se consulta con cuda_graph_replays().",
+    "params": [
+      "Ejecutor compilado con búferes estáticos de entrada, ranura y salida sobre un ComputeContext CUDA."
+    ],
+    "returns": "Almacena el CudaGraphExec capturado dentro de self.cuda_graph (captura) o lo encola en ctx.stream() (reproducción).",
+    "errors": [
+      "El backend no admite captura de grafos, el servicio CudaDevice está ausente o se llama a replay_cuda_graph() antes de capturar.",
+      "Fallo en la captura subyacente de stream CUDA o en cuGraphLaunch."
+    ],
+    "compare": {
+      "bad_title": "Asignaciones por paso dentro de la captura de stream",
+      "good_title": "Calentamiento + ranuras estáticas + único cuGraphLaunch"
+    }
+  },
+  "ddp-wrapper": {
+    "summary": "Coordinador clásico de paralelismo distribuido de datos 1D que envuelve un CollectiveBackend para difundir los parámetros iniciales y promediar en su lugar los gradientes por rango.",
+    "why": "Cuando los pesos completos del modelo caben cómodamente en la VRAM de una sola GPU, DDP ofrece una sobrecarga de comunicación mínima (un AllReduce por gradiente) con consistencia exacta de réplicas desde el paso 0.",
+    "internals": "broadcast_parameters itera sobre el índice de parámetro p e invoca backend.broadcast(&self.ctxs, &mut per_rank, root). sync_gradients invoca backend.all_reduce(&self.ctxs, &mut per_rank, ReduceOp::Avg) en su lugar para cada parámetro.",
+    "params": [
+      "Un ComputeContext por rango de réplica.",
+      "Backend colectivo cuyo world_size() debe igualar ctxs.len()."
+    ],
+    "returns": "Manejador de grupo que expone broadcast_parameters(replicas, root) y sync_gradients(grad_replicas).",
+    "errors": [
+      "ctxs.len() != backend.world_size(), o la longitud de replicas/grad_replicas difiere de world_size()."
+    ]
+  },
+  "device-mesh": {
+    "summary": "Cuadrícula lógica N-dimensional de rangos (p. ej., `[2, 4]` llamada `[\"replicate\", \"shard\"]`) que predivide subgrupos ortogonales de CollectiveBackend por eje y posee un CommStreamPool dedicado.",
+    "why": "HSDP 2D y el paralelismo 4D (DP, CP, TP, PP) requieren subgrupos disjuntos de rangos por eje sin recrear comunicadores en cada paso. DeviceMesh divide cada eje una sola vez mediante split_group() y resuelve las coordenadas de forma determinista.",
+    "internals": "Usa pasos globales de rango en orden por filas para construir vectores disjuntos MeshAxisGroup por dimensión, asignando color = ((dim as i32) << 16) | (g_idx as i32) al llamar a root_backend.split_group(). Posee un Arc<CommStreamPool> indexado por rango global.",
+    "params": [
+      "Tamaños positivos para cada eje lógico; el producto debe igualar world_size.",
+      "Nombres únicos no vacíos coincidentes con mesh_shape.len().",
+      "Comunicador raíz que abarca todos los rangos de la malla."
+    ],
+    "returns": "Manejador de topología compartido que ofrece coord_of, global_rank_at, axis_groups_named, submesh y flatten.",
+    "errors": [
+      "Forma vacía, tamaño de eje nulo, nombre de dimensión duplicado o vacío, discrepancia de longitud o discrepancia de world_size."
+    ]
+  },
+  "dtensor": {
+    "summary": "Tensor distribuido N-D que empareja un DTensorSpec y un DeviceMesh globales con fragmentos locales DenseTensor por rango, relleno automático de dimensiones desiguales y redistribute() de comunicación mínima.",
+    "why": "El particionado, relleno y enrutamiento colectivo manual en mallas 2D/3D introducen fácilmente errores por uno o AllGathers redundantes. DTensor rastrea los límites lógicos sin relleno y realiza transiciones de ubicación por eje de malla automáticamente.",
+    "internals": "redistribute() reduce Replicate -> Shard a un recorte local sin comunicación, Shard -> Replicate a un AllGather más unión sin relleno, Partial -> Replicate a AllReduce y Partial -> Shard a ReduceScatter. local_bytes_per_rank() verifica la reducción exacta de memoria en 1 / prod(shard_dims).",
+    "params": [
+      "Malla de dispositivos N-D destino.",
+      "Tensor lógico completo que se particionará en la malla.",
+      "Reglas Placement por eje coincidentes con mesh.ndim()."
+    ],
+    "returns": "DTensor que expone global_shape(), placements(), local_shards(), local_bytes_per_rank() y redistribute().",
+    "errors": [
+      "El conteo de fragmentos difiere de mesh.world_size(), la forma o dtype local no coincide con DTensorSpec, o la longitud de placements destino no coincide con mesh.ndim()."
+    ]
+  },
+  "fsdp-zero3": {
+    "summary": "Motor FSDP2 / HSDP 2D estilo PyTorch 2.x (fully_shard, FullyShardedModel) y fragmento de parámetro clásico ZeRO-3 1D (FsdpShardedParam) que mantiene solo 1/world_size de los pesos y estados AdamW por rango.",
+    "why": "DDP replica todos los pesos y momentos AdamW (m, v) en cada GPU. FSDP2 fragmenta ambos a lo largo del eje shard de la malla, solapa la precarga AllGather con el cómputo en streams de alta prioridad y opcionalmente añade AllReduce en el eje replicate para HSDP 2D.",
+    "internals": "Admite ReshardAfterForwardPolicy::Always (pico mínimo de VRAM de ZeRO-3) y Never (ZeRO-2, omitiendo AllGather en backward), MixedPrecisionPolicy (AllGather en BF16/F8E4M3FN con pesos maestros FP32 y ReduceScatter), CpuOffloadPolicy::CpuPinned, agrupamiento coalescente y acumulación de gradientes no_sync.",
+    "params": [
+      "Modelo raíz FSDP2/HSDP vinculado a un DeviceMesh 1D o 2D.",
+      "Bloque de módulo (p. ej., MlpBlockUnit) que provee param_specs(), forward_with_params() y backward_with_params().",
+      "Controla MixedPrecisionPolicy, ReshardAfterForwardPolicy (Always/Never), CpuOffloadPolicy, coalescencia y prefetch_depth."
+    ],
+    "returns": "Registra la unidad fragmentada en model. La telemetría se recupera mediante model.last_telemetry() (Fsdp2StepTelemetry).",
+    "errors": [
+      "El numel de FsdpShardedParam no es divisible por world_size, o hay discrepancia de DeviceMesh / conteo de ctx."
+    ],
+    "compare": {
+      "bad_title": "DDP: 100 % de pesos + estados del optimizador por GPU",
+      "good_title": "FSDP2 / ZeRO-3: fragmento 1/N + precarga asíncrona"
+    }
+  },
+  "ggml-type-mapping": {
+    "summary": "Asocia las etiquetas numéricas de tipo GGML de llama.cpp (F32, F16, BF16, Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, IQ2_XXS) a StorageFormat de SynOP y calcula las longitudes exactas cuantizadas en bytes.",
+    "why": "Las etiquetas enteras silenciosas dificultan detectar cargas GGUF inválidas o desalineadas. Estas dos funciones puras anclan el análisis y la exportación GGUF a las definiciones canónicas de dtype y cuantización por bloques de SynOP.",
+    "internals": "Tamaños de bloque y huellas en bytes: Q4_0 = 18B/32, Q8_0 = 34B/32, Q4_K = 144B/256, Q5_K = 176B/256, Q6_K = 210B/256, IQ2_XXS = 66B/256, calculados usando conteos de bloques por techo mediante div_ceil().",
+    "params": [
+      "Etiqueta original: 0 (F32), 1 (F16), 2 (Q4_0), 8 (Q8_0), 12 (Q4_K), 13 (Q5_K), 14 (Q6_K), 16 (IQ2_XXS) o 30 (BF16).",
+      "Conteo lógico total de elementos del tensor."
+    ],
+    "returns": "Devuelve None para etiquetas de tipo GGML no reconocidas en lugar de entrar en pánico o adivinar."
+  },
+  "gguf-reader": {
+    "summary": "Analizador binario GGUF v2/v3 sin copia para llama.cpp que expone pares clave-valor de metadatos, descriptores GgufTensorInfo, correspondencias StorageFormat y segmentos de bytes alineados de tensores.",
+    "why": "Los modelos cuantizados de llama.cpp (Q4_0, Q4_K, Q5_K, Q6_K, Q8_0, IQ2_XXS) se distribuyen como archivos GGUF. GgufFile analiza las cabeceras directamente sobre un segmento &[u8] (o MmapFile) sin copiar las cargas de pesos cuantizados.",
+    "internals": "Respeta el metadato \"general.alignment\" cuando está presente y es positivo, usando por defecto GGUF_DEFAULT_ALIGNMENT (32 bytes). Calcula data_section_offset con div_ceil(alignment) * alignment y asigna el ggml_type de cada tensor mediante ggml_type_to_storage_format().",
+    "params": [
+      "Búfer contiguo de bytes GGUF v2/v3 (normalmente desde MmapFile::as_bytes()).",
+      "Nombre del tensor que se recortará de la sección alineada de datos."
+    ],
+    "returns": "Vista analizada sin copia; tensor_bytes(name) devuelve Option<&'a [u8]> comprobada mediante raw.get(start..end).",
+    "errors": [
+      "Firma mágica \"GGUF\" inválida, versión fuera de 2..=3, EOF inesperado, cadena UTF-8 inválida, tipo de metadato desconocido o data_section_offset > raw.len()."
+    ]
+  },
+  "gguf-writer": {
+    "summary": "Escritor binario GGUF v3 sin dependencias que exporta metadatos string/u32/f32/bool además de tensores densos (F32, F16, BF16) y cuantizados por bloques (Q4_0, Q4_K, Q6_K, Q8_0) alineados a 32 bytes.",
+    "why": "Exportar pesos cuantizados de SynOP directamente a GGUF v3 permite una interoperabilidad fluida con llama.cpp y entornos de inferencia en el borde sin invocar scripts de Python.",
+    "internals": "Escribe siempre GGUF_MAGIC (\"GGUF\") y GGUF_VERSION_3 (3). Rellena tanto el inicio de la sección de datos como el desplazamiento relativo de cada tensor individual hasta límites de 32 bytes (GGUF_DEFAULT_ALIGNMENT).",
+    "params": [
+      "Entradas de metadatos registradas mediante add_meta_str, add_meta_u32, add_meta_f32 o add_meta_bool.",
+      "Carga binaria sin procesar del tensor y etiqueta numérica de tipo GGML."
+    ],
+    "returns": "finish_bytes() devuelve los bytes GGUF v3 completos; save(path) los escribe en disco.",
+    "errors": [
+      "save(path) falla durante std::fs::write."
+    ]
+  },
+  "graph-builder": {
+    "summary": "Constructor imperativo que crea un IrGraph con validación inmediata de forma/dtype, ámbitos de checkpoint (begin_checkpoint / end_checkpoint) y vinculación explícita de salidas.",
+    "why": "La manipulación directa del arena arriesga rangos incompatibles, índices de productores colgantes o contracciones matmul inválidas. GraphBuilder valida cada operación al insertarla antes de entregar un IrGraph bien formado.",
+    "internals": "Expone operaciones elemento a elemento (add, sub, mul, div, scale, add_const, mul_add, neg, abs, sqrt, rsqrt, exp, softcap, clamp, activation), operaciones de Transformer (rmsnorm, matmul, matmul_ex, add_bias, swiglu, embedding, rope, causal_sdpa, gated_residual_mix) y delimitadores de checkpoint.",
+    "params": [
+      "Dimensiones concretas del tensor pasadas a input().",
+      "Tipo de dato de los elementos para los valores de entrada.",
+      "ValueIds de salida raíz registrados mediante set_outputs() antes de build()."
+    ],
+    "returns": "build() consume el constructor y devuelve el IrGraph estático validado.",
+    "errors": [
+      "Discrepancia de forma en operaciones binarias, discrepancia de contracción en matmul o eje inválido.",
+      "Llamar a métodos en un GraphBuilder de Python ya consumido por build()."
+    ]
+  },
+  "graph-tracer": {
+    "summary": "Interfaz de trazado dinámico que registra clausuras forward de modelos y ámbitos de gradient checkpointing en un IrGraph SSA estático con cero cómputo en tiempo de ejecución.",
+    "why": "Construir grafos multicapa grandes con ValueIds sin procesar es verboso y propenso a errores. GraphTracer ofrece una API orientada a tensores (incluyendo linear() y checkpoint()) que se reduce limpiamente a IrGraph.",
+    "internals": "Envuelve internamente un GraphBuilder y rastrea parámetros nombrados en traced_params(). Llamar a checkpoint(|t| ...) delimita la clausura con begin_checkpoint() y end_checkpoint(), asignando un ID checkpoint_group para que la autodiferenciación inversa descarte las activaciones interiores y las rematerialice bajo una remat_epoch distinta.",
+    "params": [
+      "Clausura cuyas activaciones interiores se etiquetan para rematerialización.",
+      "Tensores proxy de salida final vinculados como salidas del grafo."
+    ],
+    "returns": "finish() consume el trazador y devuelve el IrGraph estático finalizado.",
+    "errors": [
+      "Forma, dtype o dimensiones de matmul inválidas dentro de una operación trazada."
+    ]
+  },
+  "ir-graph": {
+    "summary": "Arena denso y contiguo que almacena un grafo estático de cómputo SSA: metadatos de tensores (values), nodos ordenados topológicamente (IrNode), IDs de entrada/salida del grafo y parámetros residentes en el dispositivo.",
+    "why": "La ejecución inmediata incurre en sobrecarga de despacho por operación y rotación del asignador dinámico. IrGraph congela formas, dtypes y dependencias para que los pases de optimización, la planificación estática de memoria y la captura de CUDA Graph operen sobre una única instantánea inmutable.",
+    "internals": "Los nodos transportan checkpoint_group: Option<u32> y remat_epoch: u32 (0 para forward/backward original, >0 para segmentos rematerializados). live_compute_ops() cuenta los nodos donde alive && !op.is_source(). La serialización AOT guarda y restaura grafos mediante save_aot_container / load_aot_container.",
+    "params": [
+      "Arena de metadatos de valores SSA (dims, dtype, numel, producer).",
+      "Nodos ordenados topológicamente con indicador alive, checkpoint_group y remat_epoch.",
+      "Ranuras ordenadas de entrada del grafo y aristas activas de salida raíz.",
+      "Pesos entrenables residentes en el dispositivo referenciados por IrOp::Param."
+    ],
+    "returns": "Grafo SSA estático clonable listo para optimize_graph, MemoryPlanner::plan o GraphExecutor::compile.",
+    "errors": [
+      "push_value detecta desbordamiento verificado del numel concreto para una forma inválida.",
+      "TensorShapeSpec::from_concrete rechaza dimensiones inválidas."
+    ],
+    "compare": {
+      "bad_title": "Redespachar operaciones dinámicas en cada paso",
+      "good_title": "IrGraph SSA congelado + pipeline de pases"
+    }
+  },
+  "load-safetensors": {
+    "summary": "Abre un checkpoint Safetensors v1 de HuggingFace mediante mmap de solo lectura del SO (MAP_PRIVATE | PROT_READ) y carga los tensores validados directamente en ctx (CPU o GPU CUDA).",
+    "why": "Leer checkpoints de varios gigabytes en un Vec<u8> temporal duplica el pico de RAM del host, mientras que la deserialización pickle de Python permite ejecución arbitraria de código. load_safetensors mapea directamente desde la caché de páginas del SO con un analizador JSON de cabecera en Rust puro.",
+    "internals": "Delega el mapeo del archivo a MmapFile::open(path) y pasa mmap.as_bytes() directamente a deserialize_safetensors(). En plataformas no Unix, MmapFile recurre a Read::read_to_end().",
+    "params": [
+      "Ruta a un archivo Safetensors v1.",
+      "ComputeContext destino en CPU o CUDA donde se materializan los tensores."
+    ],
+    "returns": "Mapa de nombres de tensor a DenseTensors residentes en el dispositivo.",
+    "errors": [
+      "No se puede abrir el archivo o falla mmap.",
+      "Falla la validación de límites de cabecera, UTF-8, sintaxis JSON, data_offsets o alineación de bytes del dtype.",
+      "Falla la asignación del búfer de dispositivo o la carga en ctx."
+    ],
+    "compare": {
+      "bad_title": "torch.load() con pickle de Python",
+      "good_title": "load_safetensors() con mmap y sin pickle"
+    }
+  },
+  "magi-sparse-dispatch": {
+    "summary": "Despachador sin relleno de fragmentos de documentos de longitud variable para paralelismo de contexto disperso/causal con balanceo FLOP por Min-Heap, empaquetado de nodos consciente de topología, fragment_indices de la Ec. 27 y recorte KV consciente de máscara.",
+    "why": "El relleno a longitud fija desperdicia FLOPs de atención y ancho de banda KV P2P en documentos empaquetados de longitud variable. MagiSparseDispatcher equilibra el peso FLOP causal len * (doc_offset + ceil(len/2)) entre rangos CP con padding_tokens == 0.",
+    "internals": "Combínalo con MaskAwareKvClipper::analyze_plan() para omitir tokens KV remotos causalmente inalcanzables y con HierarchicalKvExchange::analyze_exchange() para modelar tráfico internodo FlatAllToAll, TwoStageNodeCoalesced o ThreeStageNicStriped.",
+    "params": [
+      "Longitudes en tokens de los documentos empaquetados.",
+      "Número máximo de tokens por fragmento sin relleno (>= 1).",
+      "Conteo de rangos de paralelismo de contexto (>= 1).",
+      "MinHeap (voraz LPT) o TopologyAware { ranks_per_node }."
+    ],
+    "returns": "Plan que contiene rank_chunks, rank_flops, rank_tokens, flop_imbalance_ratio() y fragment_indices(q_rank, k_rank).",
+    "errors": [
+      "cp_size == 0 o chunk_size == 0."
+    ]
+  },
+  "memory-plan": {
+    "summary": "Planificador estático de búferes best-fit por barrido lineal que asigna cada ValueId SSA a StorageLoc::{Input, Param, Output, Slot, Unused} para que los intermedios no solapados compartan SlotSpecs preasignados.",
+    "why": "La captura de CUDA Graph prohíbe asignaciones dinámicas durante la ejecución grabada, y los búferes no compartidos inflan el pico de VRAM de activación. MemoryPlanner calcula la reutilización exacta de ranuras una sola vez en tiempo de compilación.",
+    "internals": "Primero se fijan Inputs, Params y Outputs. Para cada valor intermedio vivo restante, best-fit explora las ranuras existentes con ScalarDType coincidente, slot_free_after[s_idx] < my_def (estrictamente no solapado) y la menor capacidad suficiente >= meta.numel. Posteriormente GraphExecutor verifica el plan mediante PointsToAliasDb::verify_hazard_free().",
+    "params": [
+      "Grafo SSA optimizado cuyos nodos de cómputo vivos definen intervalos [def_step, last_use]."
+    ],
+    "returns": "Tabla estática de asignación que compara naive_intermediate_bytes frente a planned_intermediate_bytes."
+  },
+  "nccl-loader": {
+    "summary": "Cargador dlopen en tiempo de ejecución en Rust puro que resuelve los símbolos oficiales de la ABI en C de NVIDIA NCCL 2.x desde libnccl.so.2 (con anulación mediante SYNOP_NCCL_PATH) y sin enlazado de proveedor en tiempo de compilación.",
+    "why": "Enlazar rígidamente libnccl.so rompe la portabilidad de binario único en hosts solo con CPU o sin NVIDIA y fija una única versión de NCCL al compilar. NcclApiVTable carga NCCL de forma diferida y detecta símbolos opcionales de P2P de NCCL 2.7+ y ncclCommSplit de 2.18+.",
+    "internals": "Declara _lib: Arc<DynamicLib> estrictamente al final (orden de descarte RFC 1857) para que los comunicadores se liberen antes de dlclose(). NcclDataType::for_raw_transfer asigna F8E4M3FN y F8E5M2 a Uint8 de 1 byte para AllGather/Broadcast/AllToAll/P2P en SM80/SM89 Ada y también en SM90+.",
+    "params": [
+      "Ruta absoluta explícita opcional probada primero antes de los candidatos libnccl.so.2 del sistema."
+    ],
+    "returns": "probe_and_load() devuelve una vtable Send + Sync que mantiene _lib estrictamente como último campo de la estructura.",
+    "errors": [
+      "libnccl.so.2 está ausente en el host, falla la resolución de un símbolo requerido o ncclGetVersion devuelve un valor distinto de cero."
+    ]
+  },
+  "pass-dce-cse": {
+    "summary": "Eliminación de código muerto (alcanzabilidad DFS inversa desde las salidas) y eliminación de subexpresiones comunes acotada por época con canonización conmutativa en Add, Mul, MulAdd y FusedAddRmsNorm.",
+    "why": "Las operaciones redundantes desperdician ancho de banda de memoria y ranuras de búfer intermedio. Acotar CSE estrictamente por remat_epoch garantiza que los nodos de rematerialización de checkpoints nunca se colapsen de vuelta en los nodos forward originales, preservando el ahorro de VRAM.",
+    "internals": "dce_pass mantiene intactos los nodos fuente Input/Param y marca los nodos de cómputo inalcanzables con alive = false. cse_pass calcula el hash de (node.remat_epoch, CseKey) usando patrones de bits IEEE-754 (to_bits()) para constantes escalares de modo que las distinciones de NaN y cero con signo sigan siendo exactas, y omite Input, Param y FusedRegion.",
+    "params": [
+      "Grafo SSA estático mutado en su lugar cambiando node.alive y reasignando entradas."
+    ],
+    "returns": "Número de nodos de cómputo eliminados (dce_pass) o deduplicados (cse_pass).",
+    "compare": {
+      "bad_title": "CSE global que ignora la época del checkpoint",
+      "good_title": "Clave CSE acotada por remat_epoch"
+    }
+  },
+  "pass-fusion": {
+    "summary": "Pase de fusión por reescritura de patrones que combina Add + RmsNorm en FusedAddRmsNorm multisalida y AddBias + Activation de un solo uso en FusedBiasAct; optimize_graph encadena DCE -> CSE -> Fusion -> DCE.",
+    "why": "Los bloques residuales de Transformer están limitados por ancho de banda de memoria cuando la suma residual y RMSNorm se lanzan como kernels separados. FusedAddRmsNorm lee (a, b, w) una sola vez y emite tanto el tensor residual de salto como la salida normalizada en una única pasada.",
+    "internals": "Antes de reescribir Add -> RmsNorm, fusion_pass verifica la validez topológica: o bien w se produce antes del nodo Add (fusiona en su lugar en add_idx), o todos los consumidores de add_val ocurren en >= rms_idx (fusiona en su lugar en rms_idx). FusedBiasAct solo se activa cuando bias_val no es una salida del grafo y tiene use_count == 1.",
+    "params": [
+      "Grafo SSA mutado en su lugar cuando los patrones de fusión coinciden dentro de la misma remat_epoch."
+    ],
+    "returns": "fusion_pass devuelve (fused_add_rmsnorm, fused_bias_act); optimize_graph devuelve un PassReport completo."
+  },
+  "pass-report": {
+    "summary": "Resumen estructurado de optimización devuelto por optimize_graph, optimize_graph_general y GraphExecutor::compile, que contabiliza operaciones vivas antes/después, eliminaciones DCE, deduplicaciones CSE y fusiones.",
+    "why": "Los pases silenciosos del compilador ocultan regresiones cuando un patrón deja de coincidir. PassReport permite a las pruebas y a la telemetría en tiempo de ejecución afirmar la efectividad exacta de los pases en cada grafo compilado.",
+    "internals": "orig_live_ops y opt_live_ops llaman ambos a IrGraph::live_compute_ops() (excluyendo fuentes Input y Param). dce_removed suma tanto el pase DCE previo a la fusión como el posterior ejecutados dentro de optimize_graph().",
+    "returns": "Estructura de resumen Clone + Default rellenada por optimize_graph() o optimize_graph_general()."
+  },
+  "pipeline-1f1b": {
+    "summary": "Planificación estándar de paralelismo en tubería 1F1B (One-Forward-One-Backward: Warmup -> Steady 1F1B -> Cooldown) que acota el pico de activaciones en vuelo en la etapa s a num_stages - s.",
+    "why": "GPipe ingenuo ejecuta todos los pasos forward de microlotes antes de cualquier backward, requiriendo memoria de activación O(num_microbatches). 1F1B alterna un backward y un forward durante el estado estacionario para liberar memoria de activación de inmediato.",
+    "internals": "Calcula warmup = (num_stages - stage_idx).min(num_microbatches) y steady = num_microbatches - warmup, emite Forwards de warmup, alterna pares (Backward, Forward) en steady y drena los Backwards restantes en cooldown. El total de acciones siempre es igual a 2 * num_microbatches.",
+    "params": [
+      "Número de etapas de tubería (>= 1), coincidente con el tamaño del eje pp de la malla en execute_1f1b().",
+      "Total de microlotes (>= 1) procesados en tubería en un paso.",
+      "Índice de etapa basado en cero en 0..num_stages."
+    ],
+    "returns": "Acciones ordenadas Forward/Backward por microlote más peak_in_flight_activations para esa etapa.",
+    "errors": [
+      "Cero etapas/microlotes, stage_idx >= num_stages o discrepancia en eje pp/etapa/entrada en execute_1f1b()."
+    ]
+  },
+  "placement": {
+    "summary": "Describe cómo se distribuye un DTensor a lo largo de un eje de DeviceMesh: Shard(dim), Replicate o Partial(ReduceOp).",
+    "why": "Separar la distribución lógica del tensor de las llamadas colectivas en crudo permite que DTensor::redistribute() derive la secuencia colectiva de comunicación mínima entre cualquier par de tuplas de ubicación.",
+    "internals": "DTensorSpec::local_padded_shape() calcula ceil(global_dim / mesh_dim_size) para cada eje Shard de modo que AllGather, ReduceScatter y AllToAll en NCCL reciban siempre conteos uniformes de fragmentos por rango.",
+    "params": [
+      "Eje de dimensión del tensor dividido uniformemente (con relleno automático de ceros si es desigual) a lo largo del eje de malla.",
+      "Operador de reducción pendiente reducido diferidamente en Partial -> Replicate (AllReduce) o Partial -> Shard (ReduceScatter)."
+    ],
+    "returns": "Elemento de enumeración Copy + Eq + Hash usado en DTensorSpec::placements.",
+    "errors": [
+      "Shard(tdim) supera global_shape.len() o placements.len() difiere de mesh.ndim()."
+    ]
+  },
+  "safetensors-header-guard": {
+    "summary": "Analizador JSON de cabecera por descenso recursivo en Rust puro (JsonCursor) y validador binario de límites aplicado en cada llamada a deserialize_safetensors() y load_safetensors().",
+    "why": "Las cabeceras de checkpoint no confiables pueden declarar longitudes enormes, cargas truncadas, data_offsets invertidos o segmentos de bytes desalineados. Validar la longitud de cabecera, UTF-8, desplazamientos, lista blanca de dtypes y alineación de elementos antes de asignar memoria evita caídas y lecturas fuera de límites.",
+    "internals": "JsonCursor implementa un escaneo JSON mínimo por descenso recursivo sin crates externos (sin serde, sin pickle). st_str_to_dtype solo acepta \"F32\", \"BF16\", \"F16\", \"I32\" y \"U32\"; deserialize_safetensors decodifica actualmente cargas F32, BF16 y F16 y devuelve IoError::InvalidFormat para otras etiquetas.",
+    "params": [
+      "Búfer de entrada validado en orden: len >= 8, 8 + header_len <= len, UTF-8 válido, análisis estricto con JsonCursor, límites de data_offsets y alineación de dtype."
+    ],
+    "returns": "Solo procede a asignar el búfer del tensor después de que cada invariante de cabecera pase.",
+    "errors": [
+      "El búfer de entrada es más corto que el prefijo little-endian de 8 bytes con la longitud de cabecera.",
+      "8 + header_len supera bytes.len().",
+      "data_offsets no tiene longitud 2, tiene start > end o end > payload.len().",
+      "La longitud del segmento F32 no es divisible por 4, o la longitud de BF16/F16 no es divisible por 2."
+    ],
+    "compare": {
+      "bad_title": "Indexación de segmentos sin verificación y ejecución de pickle",
+      "good_title": "Guardia estricta de límites + dtype + alineación"
+    }
+  },
+  "save-safetensors": {
+    "summary": "Serializa DenseTensors nombrados (CPU o GPU) en formato binario determinista Safetensors v1 ordenado por clave y los escribe en disco.",
+    "why": "Los checkpoints necesitan un diseño de bytes reproducible para hashing, comparación y carga segura entre frameworks por HuggingFace Transformers, PyTorch o SynOP sin pickle.",
+    "internals": "Llama a serialize_safetensors(tensors, ctx)?, que ordena las entradas lexicográficamente por nombre de tensor antes de calcular data_offsets para que diccionarios de estado idénticos produzcan archivos idénticos byte a byte.",
+    "params": [
+      "Ruta del archivo de destino.",
+      "Referencias a tensores nombrados (F32 o BF16 en CPU o GPU).",
+      "Pares clave-valor opcionales de \"__metadata__\" (en Rust usa serialize_safetensors_with_metadata)."
+    ],
+    "returns": "Escribe la longitud de cabecera little-endian de 8 bytes, la cabecera JSON UTF-8 y la carga contigua de tensores little-endian.",
+    "errors": [
+      "Un tensor de entrada usa un dtype no compatible para serialización (actualmente solo se serializan F32 y BF16).",
+      "std::fs::write falla por permisos o por un directorio inexistente."
+    ]
+  },
+  "serialize-deserialize-safetensors": {
+    "summary": "Serializador binario en memoria de Safetensors v1 (con __metadata__ opcional) y analizador para transporte RPC, caché de checkpoints o datos de prueba integrados.",
+    "why": "La fragmentación distribuida de checkpoints y las transferencias IPC suelen operar sobre búferes de bytes en lugar de rutas en disco. Estas funciones exponen el enmarcado exacto de Safetensors v1 sin E/S de sistema de archivos.",
+    "internals": "Formato en línea: [header_len: u64 LE][cabecera JSON UTF-8][carga little-endian]. La serialización admite F32 y BF16; la deserialización decodifica F32, BF16 y F16 (convirtiendo F16 a F32 al cargar) omitiendo \"__metadata__\".",
+    "params": [
+      "Tensores nombrados a serializar o bytes Safetensors v1 en crudo a analizar.",
+      "Pares clave-valor de texto opcionales \"__metadata__\" de HuggingFace.",
+      "ComputeContext de origen o destino (CPU o GPU)."
+    ],
+    "returns": "Búfer exacto de bytes Safetensors v1 little-endian o diccionario de tensores analizados.",
+    "errors": [
+      "dtype no admitido, cabecera truncada, UTF-8/JSON inválido, data_offsets fuera de límites o longitud de bytes desalineada."
+    ]
+  },
+  "traced-tensor": {
+    "summary": "Tensor proxy simbólico ligero que mantiene un ValueId, dimensiones de forma y ScalarDType emitidos durante el registro con GraphTracer sin asignar memoria de respaldo.",
+    "why": "Las funciones forward de los modelos necesitan metadatos de forma y dtype para validar operaciones posteriores sin asignar activaciones reales ni ejecutar kernels. TracedTensor transporta exactamente los metadatos necesarios para construir la IR estática.",
+    "internals": "Siempre se construye internamente mediante GraphTracer::wrap(id), que consulta gb.value_meta(id). Como no posee ningún DeviceBuffer ni PooledBuffer, trazar una red profunda solo asigna pequeñas cabeceras Vec<i64> de Rust.",
+    "params": [
+      "ValueId SSA subyacente registrado en el GraphBuilder interno de GraphTracer.",
+      "Dimensiones concretas del tensor inferidas durante el trazado.",
+      "dtype de elemento del tensor simbólico."
+    ],
+    "returns": "Manejador clonable que expone los accesores id(), dims() y dtype().",
+    "errors": [
+      "Se lanza desde las operaciones de GraphTracer cuando dos TracedTensors tienen formas o dtypes incompatibles."
+    ]
+  },
+  "value-id": {
+    "summary": "Índice denso de valor SSA de 32 bits dentro de un arena IrGraph, que identifica de forma única cada arista inmutable de tensor producida por un Input, Param o IrNode de cómputo.",
+    "why": "Los nodos IR enlazados por punteros dispersan asignaciones en el heap y complican el remapeo de valores durante los pases del compilador. Un ValueId(u32) compacto indexa arreglos planos Vec<ValueMeta> y Vec<StorageLoc> en O(1) sin seguimiento de punteros.",
+    "internals": "Deriva Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd y Ord. La canonización conmutativa en CSE usa Ord directamente para ordenar operandos mediante (*a).min(*b) y (*a).max(*b), garantizando que Add(a, b) y Add(b, a) se asignen a claves idénticas.",
+    "params": [
+      "Índice denso de ranura basado en cero en IrGraph::values."
+    ],
+    "returns": "Identificador de 4 bytes Copy, Eq, Ord y Hash válido dentro de su IrGraph propietario.",
+    "errors": [
+      "Pasar un ValueId de un IrGraph distinto o mayor o igual a graph.values.len() a los auxiliares de construcción o pases."
+    ],
+    "compare": {
+      "bad_title": "Aristas Rc<RefCell<Node>> asignadas en el heap",
+      "good_title": "Indexación ValueId(u32) en arena denso"
+    }
+  }
+}

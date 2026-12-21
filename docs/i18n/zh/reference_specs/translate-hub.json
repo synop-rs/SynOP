@@ -1,0 +1,405 @@
+{
+  "_groups": {
+    "3. Emitter, Surgical AST Rewriter & 6-Lang FFI": "3. 代码发射器、外科手术式 AST 重写器与 6 语言 FFI",
+    "2. Verification, HF Ingest & Weight Remapping": "2. 验证、HF 摄入与权重重映射",
+    "1. Hub Entrypoints & Canonical IR": "1. 中心枢纽入口与规范 IR"
+  },
+  "code-emitter": {
+    "summary": "多目标代码投影器，将单个 `SynopCanonicalModel` 编织为覆盖全部 7 种方言的可运行自包含产物：`SynopRust`、`SynopPython`、`PyTorch`、`HuggingFace`、`JaxFlaxLinen`、`JaxFlaxNnx` 与 `JaxPure`。",
+    "why": "集中处理标识符净化、关键字转义、辅助函数合成（`UsedHelpers`）、绑定权重接线及伴随 `config.json` 生成，确保每种方言都保持整洁且无多余样板代码。",
+    "internals": "`EmitPlan::build` 对层字段名与 SSA 局部变量去重（`unique_ident`），净化 Rust/Python 关键字，并扫描 `UsedHelpers`，从而仅发射实际引用到的块（`rmsnorm`、`mha`、`mla`、`moe`、`ssm`、`rope`、`causal_mask` 等）。",
+    "params": [
+      "`name` 非空的规范模型。",
+      "目标方言；`emit_all` 遍历 `ALL_TARGET_DIALECTS`（共 7 项）。"
+    ],
+    "returns": "`EmittedArtifact { model_name, source_dialect, target_dialect, code, extra_files, warnings }`。HuggingFace 会填充 `extra_files[\"config.json\"]`。",
+    "errors": [
+      "`model.name.trim().is_empty()`。"
+    ],
+    "compare": {
+      "bad_title": "字符串模板在带点层名与保留关键字上发生冲突",
+      "good_title": "EmitPlan 净化标识符并仅发射 UsedHelpers"
+    }
+  },
+  "dialect-verifier": {
+    "summary": "7 遍规范 IR 净化器与不变量验证器，强制执行函数式 SSA、确定性 Philox RNG 键、无环先定义后使用、层超参数、`MaskSafe` 污点传播、参数绑定以及自定义算子覆盖率检查。",
+    "why": "在代码发射或 GPU 执行之前捕获结构性缺陷——例如因果掩码后的 `0 * (-inf) = NaN` 隐患、破坏 JAX 追踪的未净化 PyTorch 原地操作、悬空 SSA 环以及形状不匹配的绑定嵌入。",
+    "internals": "按顺序执行精确的 7 遍检查：（1）将 `InPlaceFlagged`（`add_`/`+=`、`sub_`/`-=`、`mul_`/`*=`、`relu_`、`silu_`、`gelu_`、`tanh_`、`sigmoid_`）自动净化为纯 SSA（`inplace_to_ssa`）；（2）将空的 `RandomNormal::prng_key` 提升为 `synop_philox_key_{idx}`（`stateful_rng_to_philox`）并校验 `Scale::factor` 有限性；（3）校验唯一层/节点/输入 ID、无环先定义后使用 SSA 顺序与 `CallLayer` 解析；（4）校验每个 `LayerKind` 超参数（`dim > 0`、有限 `eps > 0`、GQA 满足 `num_heads % num_kv_heads == 0`、`1 <= top_k <= num_experts`、`0 <= p < 1`）；（5）传播 `MaskSafe`（`-inf`）污点（`Softmax` 清为 `false`，`LogSoftmax` 保持 `true`，`Mul`/`MatMul` 发出 `mask_safe_mul_hazard` 警告）；（6）合成缺失的规范参数并校验 `tied_to` 存在性与精确形状相等；（7）将 `Custom` 层/算子记录为 `Warn` 并计算 `coverage_pct`。两次调用 `purify_and_verify` 具备幂等性（第二遍新增重写为 0）。",
+    "params": [
+      "将被净化遍（第 1、2、5、6 遍）原地修改的规范模型。"
+    ],
+    "returns": "`purify_and_verify` 始终返回 `Ok(report)`，其中 `passed = !inspect_report.has_critical()`；`require_verified` 将任意危急发现项转化为 `Err(TranslateError::VerificationFailed)`。",
+    "errors": [
+      "发出任意 `SeverityLevel::Critical` 发现项时由 `require_verified` 返回。"
+    ],
+    "compare": {
+      "bad_title": "跳过静态 MaskSafe 与 SSA 检查导致故障推迟至 GPU 运行时",
+      "good_title": "7 遍 DialectVerifier 提前拦截环、NaN 隐患与错误绑定"
+    }
+  },
+  "framework-dialect": {
+    "summary": "封闭枚举，命名环绕 SynOP 中心枢纽的 7 种机器学习框架方言：`SynopRust`、`SynopPython`、`PyTorch`、`HuggingFace`、`JaxFlaxLinen`、`JaxFlaxNnx` 与 `JaxPure`。",
+    "why": "每个发射器分支、权重布局规则、`RewriteRegistry` 导语及 FFI 解析器均在 `FrameworkDialect` 上详尽分派。诸如 `\"torch\"`、`\"hf\"`、`\"flax\"` 与 `\"nnx\"` 的字符串别名通过 `FrameworkDialect::parse` 一次性归一化。",
+    "internals": "派生 `Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord`，因此方言可直接作为 `CodeEmitter::emit_all` 与 `SynopTranslationHub::weave_all` 返回的确定性 `BTreeMap` 的键。发现函数（`supported_dialects` / `ALL_TARGET_DIALECTS`）按固定顺序暴露全部 7 个规范标签。",
+    "params": [
+      "`parse` 接受的大小写不敏感方言字符串：`synop`/`synop_rust`/`rust`、`synop_python`/`synop_py`、`pytorch`/`torch`/`pt`、`huggingface`/`hf`/`transformers`、`jax`/`flax`/`flax_linen`/`jax_flax`/`jax_flax_linen`/`linen`、`flax_nnx`/`nnx`/`jax_flax_nnx`、`jax_pure`/`pure_jax`。"
+    ],
+    "returns": "`parse` 返回规范枚举变体；`as_str` 返回规范小写传输标签（`synop_rust`、`synop_python`、`pytorch`、`huggingface`、`jax_flax_linen`、`jax_flax_nnx`、`jax_pure`）。",
+    "errors": [
+      "`raw` 不匹配 7 种方言中的任意一种或其文档化别名。"
+    ],
+    "compare": {
+      "bad_title": "临时字符串比较在不同语言间发生漂移",
+      "good_title": "单一 Rust 解析器将别名归一化为 7 个规范标签"
+    }
+  },
+  "graph-op": {
+    "summary": "`IrNode` 内的 20 变体纯 SSA 图操作枚举，涵盖层调用、算术、激活、形状变换、`CausalMask`、`RandomNormal`、`InPlaceFlagged` 与 `CustomOp`。",
+    "why": "将有状态或不纯的源语言惯用法（`InPlaceFlagged`、空键 `RandomNormal`、未净化的 `CausalMask` 污点）作为一等 SSA 变体分离出来，使 `DialectVerifier` 能在发射前确定性地净化并审计每个节点。",
+    "internals": "`DialectVerifier` 在 `model.nodes` 上强制执行严格的先定义后使用无环 SSA 顺序：`node.inputs` 中的每个字符串必须已出现在 `defined_values`（由 `model.inputs` 及严格更早的节点填充）中，从而消除悬空引用与自环。",
+    "params": [
+      "`CallLayer { layer_name }` 必须解析为已声明的 `LayerSpec`；`ResidualAdd` 执行纯残差相加。",
+      "算术操作；`MatMul { transpose_b }` 与 `Scale { factor }`（要求 `factor` 有限）。",
+      "激活与归一化；`Softmax { dim }` 将 `MaskSafe`（`-inf`）污点清除回有限概率。",
+      "形状操作、`-inf` 掩码源、Philox/PRNGKey 噪声节点、标记的原地修改（`add_`、`relu_`、`+=`）以及自定义回退算子。"
+    ],
+    "returns": "存储于 `IrNode { id, op, inputs, output_shape, output_dtype, mask_safe }`。",
+    "errors": [
+      "`InPlaceFlagged` 携带 `{add_, +=, sub_, -=, mul_, *=, relu_, silu_, gelu_, tanh_, sigmoid_}` 之外的未识别修改操作。",
+      "`Mul` 或 `MatMul` 消费了未净化的 `MaskSafe`（`-inf`）张量（存在 `0 * -inf = NaN` 风险）。"
+    ],
+    "compare": {
+      "bad_title": "原地修改破坏 JAX 追踪与自动求导版本计数",
+      "good_title": "InPlaceFlagged 被重写为带审计记录的纯 SSA 节点"
+    }
+  },
+  "has-dynamic-control-flow": {
+    "summary": "AST 谓词；当 Python 源码包含宿主控制流或复杂容器逻辑（`if`、`for`、`while`、`IfExp`、`Try`、推导式、`ModuleList`、`Sequential` 或元组/字典/列表返回值）时返回 `True`。",
+    "why": "驱动 `transpile_code(..., mode=\"auto\")` 中的自动路由器，让直线型静态模块享受完整的规范 IR 验证与实时基准等价性检验，同时让动态模块完整保留精确的 Python 控制流。",
+    "internals": "遍历 `ast.walk(tree)` 并检查 10 个节点类（`ast.If`、`ast.For`、`ast.While`、`ast.IfExp`、`ast.Try`、`ast.Break`、`ast.Continue`、`ast.ListComp`、`ast.DictComp`、`ast.GeneratorExp`）、以 `ModuleList` 或 `Sequential` 结尾的 `ast.Call`，以及值为 `ast.Tuple`、`ast.Dict` 或 `ast.List` 的 `ast.Return`。",
+    "params": [
+      "可被 `ast.parse` 解析的有效 Python 模块源码字符串。"
+    ],
+    "returns": "若 `source` 中任意位置存在动态 AST 结构或容器调用则返回 `True`；静态直线型模块返回 `False`。",
+    "errors": [
+      "`source` 不是语法有效的 Python 代码。"
+    ],
+    "compare": {
+      "bad_title": "子串搜索 `'if ' in source` 在注释/字符串中触发误报",
+      "good_title": "AST 检查精准匹配真实的 Python 语法节点"
+    }
+  },
+  "hf-families-matrix": {
+    "summary": "由 `hf_ingest.rs` 降级的 11 个 HuggingFace 架构家族、20 个规范 `model_type` 标识符（`SUPPORTED_HF_FAMILIES`）及所接受别名字符串的精确矩阵。",
+    "why": "使工具链能在下载权重前以编程方式查询检查点配置是否可摄入，无需在 Python、TypeScript、C++、C# 或 Java 中硬编码家族列表。",
+    "internals": "当 `model_type` 缺失或无法识别时，`classify_family` 回退至在 `architectures[0]`（转小写）上做子串匹配，并优先检测更具体的标识（例如 `deepseekv3` 先于 `deepseekv2`、`mamba2` 先于 `mamba`、`qwen3` 先于 `qwen2`、`gemma3` 先于 `gemma2` 再先于 `gemma`）。",
+    "params": [
+      "`TransformerBlock`（或展开为 `RmsNorm` + `MHA` + `SwiGluMlp`）；Mistral 记录 `sliding_window` 元数据。",
+      "Qwen2 默认 `attention_bias=True`；Qwen3 默认 `False` 并支持可选 MoE；Gemma 读取嵌套的 `text_config`。",
+      "DeepSeek 降级为 `MlaAttention` + `MoeBlock`；Mixtral 降级为 `MultiHeadAttention` + `MoeBlock`。",
+      "`SsmMamba`、`LayerNorm` + `GeluMlp`、`Conv2d` 块嵌入（支持嵌套 `vision_config`）、音频 `Conv2d` 主干以及扩散 Transformer 块。"
+    ],
+    "returns": "包含全部 11 个架构家族下 20 个规范 `model_type` 字符串的固定切片。",
+    "compare": {
+      "bad_title": "仅检查 llama/gpt2 会拒绝现代 MoE、MLA 与 SSM 检查点",
+      "good_title": "直接从 Rust 枢纽单一事实源查询 SUPPORTED_HF_FAMILIES"
+    }
+  },
+  "hub-certification-report": {
+    "summary": "由 `certify_model_hub` 生成的多批次认证报告，结合跨 `batch_dims` 的前向有限性、`synop_inspect::NormChecker` 健康度以及 Richardson 四阶对比二阶中心有限差分梯度检查。",
+    "why": "即使语法有效且通过静态验证的模型，在不同批大小下仍可能遭遇范数爆炸或平滑性破损。`is_certified()` 将全部三道门禁合并强制校验。",
+    "internals": "在 `f64` 中于首个批次探针的至多 `MAX_GRAD_CHECK_COORDS = 64` 个坐标上评估标量损失 `L(x) = sum(y(x)^2)`，对比 `FiniteDiffMethod::Central2nd` 与 `FiniteDiffMethod::Richardson4th`，并将紧凑的 C99 摘要字段序列化为 32 字节 POD `SynopHubCertSummary`。",
+    "params": [
+      "使用确定性 `PhiloxRng` 输入探测的非空正批大小切片。",
+      "参数初始化与 `ORACLE_INPUT_PROBE_TAG` 输入生成共用的种子。"
+    ],
+    "returns": "`is_certified()` 返回 `!dims_tested.is_empty() && all_finite && grad_check_passed && !norm_has_critical`。",
+    "errors": [
+      "`batch_dims` 为空或包含 `0`，或输入尺寸溢出 `usize`。",
+      "`NormChecker` 或 `GradientChecker` 返回内部 `InspectError`。"
+    ],
+    "compare": {
+      "bad_title": "只测试单个 batch=1 前向传播会漏检范数与梯度问题",
+      "good_title": "is_certified() 同时把关有限性、NormChecker 与 Richardson4th 梯度检查"
+    }
+  },
+  "hub-oracle": {
+    "summary": "纯 Rust 黄金 CPU 基准（`f64` 累加前向执行配合确定性 `PhiloxRng` 权重初始化），搭配执行逐元素 `(rtol, atol)` 与余弦相似度校验的 `EquivalenceVerifier`。",
+    "why": "直接对比两个外部框架缺乏中立基线。在 Rust 内部以 `f64` 累加执行规范 IR，可在零 GPU 与零 Python 依赖下为所有目标方言提供可复现的黄金参考。",
+    "internals": "`init_deterministic_params` 将归一化权重设为 `1.0`、偏置设为 `0.0`、Linear/Conv/Embedding 权重设为开区间 `(0, 1)` 上的 Box-Muller Xavier 正态分布，并从源键克隆 `TiedAlias` 张量。`execute_canonical_f32` 在 `f64` 中求值 `Linear`、`RmsNorm`、`LayerNorm`、`SwiGluMlp`、`GeluMlp`、`Dropout`（评估恒等）以及核心 SSA 算子（`Add`、`Sub`、`Mul`、`Scale`、激活、`Softmax`、`LogSoftmax`、`ResidualAdd`、`MatMul`、`Reshape`、`Transpose`），再收窄回有限的 `f32`。",
+    "params": [
+      "初始化 `PhiloxRng::from_seed(seed, RngDomain::WEIGHT_INIT)` 并按参数键的 FNV-1a 哈希分叉。",
+      "`execute_canonical_f32` 的前导批次维度。",
+      "`|s - t| <= atol + rtol * max(|s|, |t|)` 中的相对与绝对容差（必须有限且 `>= 0.0`）。"
+    ],
+    "returns": "`EquivalenceReport` 携带 `passed`、`num_elements`、`max_abs_err`、`max_rel_err`、`cosine_similarity` 与 `non_finite_count`。",
+    "errors": [
+      "任意非有限（`NaN`/`Inf`）值进入或离开 `execute_canonical_f32`。",
+      "`verify_numerical_equivalence` 中 `source_out.len() != target_out.len()`。"
+    ],
+    "compare": {
+      "bad_title": "仅检查余弦相似度会掩盖巨大的尺度漂移",
+      "good_title": "联合 (rtol, atol)、non_finite_count 与余弦检查同时拦截两类误差"
+    }
+  },
+  "ingest-hf-config-json": {
+    "summary": "零依赖的 HuggingFace `config.json` 解析器，将 11 个架构家族（20 个规范 `model_type` 键及别名）映射为包含输入、输出、层、SSA 节点、元数据与规范参数的完整 `SynopCanonicalModel`。",
+    "why": "无需导入 `transformers`、Python 或 `serde_json` 即可检查并移植前沿模型架构。支持 Gemma 3 `text_config`、SigLIP `vision_config` 等嵌套子配置以及 `rope_parameters.rope_theta`。",
+    "internals": "使用 crate 内置的递归下降 JSON 解析器（`crate::ir::parse_json`）。在 Llama/Mistral 上，当 `attention_bias`、`mlp_bias` 均为 false 且 `head_dim * num_heads == hidden_size` 时，块发射为融合的 `LayerKind::TransformerBlock`；否则展开为显式的 `RmsNorm` + `MultiHeadAttention` + `SwiGluMlp` 层。`HfIngest` 提供无状态外观方法 `supported_families()`、`ingest_config_json()` 与 `ingest_config_json_with_max_layers()`。",
+    "params": [
+      "至少包含 `model_type` 或 `architectures` 的严格 RFC 8259 JSON 对象。",
+      "用于覆盖 `architectures[0]` 或家族默认值的可选名称。",
+      "针对超大规模配置安全限制重复 Transformer/SSM 块展开层数（`>= 1`）。"
+    ],
+    "returns": "带有 `source_dialect = FrameworkDialect::HuggingFace` 与合成 `OutIn`/`Oihw` 参数的完整规范 IR。",
+    "errors": [
+      "`max_expanded_layers == 0`、维度或层数为零、`rms_norm_eps` 非正或非有限，或 GQA 比例无效。",
+      "根节点不是 JSON 对象，或同时缺失 `model_type` 与 `architectures`。",
+      "`model_type` 与 `architectures[0]` 均不匹配任何受支持的家族。"
+    ],
+    "compare": {
+      "bad_title": "手写解析 config.json 会在 Gemma 3 text_config 与 rope_parameters 处崩溃",
+      "good_title": "HfIngest 安全处理嵌套子配置、别名与层数上限"
+    }
+  },
+  "layer-kind": {
+    "summary": "全部 7 种方言共享的 15 变体规范神经模块词表：`Linear`、`Embedding`、`RmsNorm`、`LayerNorm`、`GroupNorm`、`Conv2d`、`MultiHeadAttention`、`MlaAttention`、`SwiGluMlp`、`GeluMlp`、`MoeBlock`、`SsmMamba`、`TransformerBlock`、`Dropout` 与 `Custom`。",
+    "why": "同时表达原子层（`Linear`、`Conv2d`、归一化）与现代宏块（DeepSeek V2/V3 的 `MlaAttention`、Mixtral/Qwen-MoE 的 `MoeBlock`、Mamba/Mamba2 的 `SsmMamba`、融合 `TransformerBlock`），确保发射代码保持地道可读，而不会膨胀为底层原语。",
+    "internals": "JSON 传输标签一一对应：`linear`、`embedding`、`rmsnorm`、`layernorm`、`groupnorm`、`conv2d`、`mha`、`mla`、`swiglu_mlp`、`gelu_mlp`、`moe`、`ssm_mamba`、`transformer_block`、`dropout`、`custom`。`synthesize_canonical_params()` 将每个变体展开为规范 `ParamSpec` 行（`Dropout` 与 `Custom` 产生 0 个参数）。",
+    "params": [
+      "`Linear { in_features, out_features, bias }`（`OutIn` 权重）、`Embedding { vocab_size, embed_dim }`。",
+      "由 `DialectVerifier` 强制执行正的 `dim`/`num_channels`、`num_channels % num_groups == 0` 及有限 `eps > 0`。",
+      "`Conv2d`、`MultiHeadAttention`（GQA + `rope_theta`）、`MlaAttention`、`SwiGluMlp`、`GeluMlp`、`MoeBlock`（`1 <= top_k <= num_experts`）、`SsmMamba`、`TransformerBlock`。",
+      "`Dropout { p }` 要求有限且 `0.0 <= p < 1.0`。`Custom { op_name, attrs }` 降级为警告钩子而非静默失败。"
+    ],
+    "returns": "封装于 `SynopCanonicalModel::layers` 中的 `LayerSpec { name, kind }`。",
+    "errors": [
+      "维度为零、`eps` 非有限或非正、GQA 整除性无效、`top_k > num_experts` 或 `p` 超出 `[0.0, 1.0)`。",
+      "存在 `LayerKind::Custom`；覆盖百分比随之下降。"
+    ],
+    "compare": {
+      "bad_title": "静默丢弃未知层会悄然破坏模型拓扑",
+      "good_title": "显式 Custom 变体上报 Warn 发现项与精确 coverage_pct"
+    }
+  },
+  "migration-receipt": {
+    "summary": "中心转译返回的可审计产物包：Rust `HubTranslationReceipt` 携带 `(canonical_model, verification, artifact, weight_plan)` 并提供 `to_markdown()`，Python `MigrationReceipt` 额外增加 `weight_remap_script`、`syntax_valid`、`certification`、`live_equivalence`、`mode`、`diff` 与 `rewrite_log`。",
+    "why": "仅发射代码会让团队对权重转置、已净化的修改操作、自定义算子缺口与数值漂移一无所知。在单一类型化回执中返回全部产物与诊断信息，使迁移在 CI 中可复现、可审阅。",
+    "internals": "在 TypeScript（`TranslationReceipt`）中，FFI JSON 载荷还额外包含 `file_extension`（`\"rs\"` 或 `\"py\"`）、`weight_plan_json`、`weight_remap_script`、`weight_entry_count`、`receipt_markdown` 与 `coverage_pct`，使 Web/Node 工具链无需 Python 即可渲染 diff 并导出 safetensors 重映射脚本。",
+    "params": [
+      "包含已应用 `rewrites` 的验证后规范 IR 快照。",
+      "算子覆盖百分比、已知/自定义计数、重写计数以及 `synop-inspect` 发现项。",
+      "生成的源码、伴随 `extra_files`（如 `config.json`）以及发射器 `warnings`。",
+      "将规范权重映射至目标方言的有序键/形状/变换条目。"
+    ],
+    "returns": "`to_markdown()` 渲染简洁的迁移摘要；Python `MigrationReceipt` 还提供 `to_dict()`、`to_json()`、`weight_plan()` 与 `canonical_ir()`。",
+    "compare": {
+      "bad_title": "仅返回原始代码字符串会丢失权重映射与警告",
+      "good_title": "回执打包代码、IR、权重重映射脚本与审计报告"
+    }
+  },
+  "rewrite-registry": {
+    "summary": "单一事实源（SSOT），跨全部 7 种方言映射 58 个 `CanonicalOpKey` 变体（`synop::<category>::<name>`），涵盖符号解析、关键字参数投影、方言导语、原地净化与 RNG 键提升。",
+    "why": "防止 Python AST 规则、TypeScript 文档/工具链以及 C++/C#/Java 集成各自漂移。新增方言或关键字参数映射只需在 Rust 中修改一处。",
+    "internals": "`translate_kwarg` 将源关键字参数归一化为规范名（`dim`/`axis` -> `axis`、`keepdim`/`keepdims` -> `keepdims`、`bias`/`use_bias` -> `use_bias`、`eps`/`epsilon` -> `eps`、`p`/`rate` -> `dropout_p`、`is_causal`/`causal` -> `causal`），并丢弃目标方言不兼容的参数（如为 Flax Linen `nn.Dense` 丢弃 `in_features`；在 `JaxFlaxNnx` 之外丢弃 `rngs`）。",
+    "params": [
+      "`linear`、`embedding`、`rmsnorm`、`layernorm`、`groupnorm`、`conv2d`、`dropout`、`mha`、`module_list`、`sequential`。",
+      "7 个激活（`silu`..`log_softmax`）、11 个算术/数学（`add`..`clip`）、4 个归约（`sum`、`mean`、`max`、`argmax`）、13 个形状/构造（`concat`..`ones_like`）、2 个注意力/缩并（`sdpa`、`einsum`）。",
+      "RNG：`randn`、`randn_like`、`rand`（`CallStyle::RngSplit`）。原地操作：`add`、`sub`、`mul`、`relu`、`silu`、`gelu`、`tanh`、`sigmoid`（经由 `.purified()` 自动净化）。"
+    ],
+    "returns": "`TargetRewriteRule` 包含 `canonical_op`、`purified_op`、`target_expr`、`call_style`（6 个变体）、`style_tag`、`extra_kwargs`、`purifies_inplace`、`requires_rng_key` 与 `note`。",
+    "errors": [
+      "`symbol` 或 `canonical_op` 不在 58 个已注册键之列。"
+    ],
+    "compare": {
+      "bad_title": "在 Python 与 TS 中各自维护独立的算子查找表导致漂移",
+      "good_title": "统一的 58 算子 Rust RewriteRegistry 同时服务 AST 重写器与全部 6 语言绑定"
+    }
+  },
+  "rope-layout-permute": {
+    "summary": "精确的互逆行置换，在 Meta Llama 交错 RoPE（`(re_0, im_0, ...)`）与 HuggingFace 拆分半部 RoPE（`(re_0..re_{d/2-1}, im_0..im_{d/2-1})`）之间转换 Q/K 投影权重 `[num_heads * head_dim, in_dim]`。",
+    "why": "Q/K 权重与注意力内核的 RoPE 布局一旦失配，生成的 logits 虽然语法合法且有限，但在语义上完全错乱。这两个函数保证精确往返互逆（`half_to_interleaved(interleaved_to_half(W)) == W`）。",
+    "internals": "按头复制整行 `in_dim` 宽度的数据而不改动任何浮点位。`WeightTransform::RopeInterleavedToHalf` 与 `WeightTransform::RopeHalfToInterleaved` 在 `WeightRemapPlan::to_python_script()` 中发射对应的 NumPy reshape/transpose 操作。",
+    "params": [
+      "形状为 `[num_heads * head_dim, in_dim]` 的连续 Q 或 K 权重张量。",
+      "查询头数（针对 `q_proj`）或 KV 头数（针对 `k_proj`）。",
+      "单头维度；必须为偶数（`head_dim % 2 == 0`）。",
+      "输入隐藏维度（每行元素数）。"
+    ],
+    "returns": "形状同为 `[num_heads * head_dim, in_dim]` 的置换后权重缓冲区，并对每个被复制元素实现精确位级保留。",
+    "errors": [
+      "`head_dim % 2 != 0` 或 `num_heads * head_dim * in_dim` 溢出 `usize`。",
+      "`w.len() != num_heads * head_dim * in_dim`。"
+    ],
+    "compare": {
+      "bad_title": "跳过 Q/K 置换会无 NaN 悄悄破坏注意力分数",
+      "good_title": "受检查的互逆函数对强制偶数 head_dim 与位精确往返"
+    }
+  },
+  "source-rewriter": {
+    "summary": "由枢纽驱动的外科手术式 Python AST 重写器，完整保留复杂宿主控制流（`if`/`elif`/`else`、`for`、`while`、KV 缓存分支、`ModuleList`、元组/字典返回值），同时将每个层、算子、关键字参数、原地净化与 RNG 提升路由至 Rust 的 58 算子 `RewriteRegistry`。",
+    "why": "真实研究模型包含动态路由、早退及辅助方法，静态图捕获往往将其压扁或直接拒绝。外科手术式 AST 重写器以地道风格翻译惯用法，并附上统一 diff 与匹配的 `WeightRemapPlan`。",
+    "internals": "使用 Rust `dialect_preamble_info(target)` 重写导入与基类，经由 `_HubAstRewriter` 访问 AST 节点，标记会破坏 `jax.jit` 的数据依赖条件（如 `x.sum() > 0`），并提取声明的层（包括 `ModuleList` 推导式），使 Rust 枢纽仍能发射同步的 `WeightRemapPlan`。",
+    "params": [
+      "原始 Python 模块源码。",
+      "目标方言标签；`synop_rust` 发射结构化 Rust 骨架（`.rs`）。",
+      "可选的显式源方言；省略时通过 `detect_source_dialect` 自动检测。",
+      "使用 `ast.parse` + `compile(..., \"exec\")` 校验重写后的 Python 代码。"
+    ],
+    "returns": "包含 `code`、`diff`（统一 diff）、`dynamic_control_flow_detected`、`canonical_ops_used`、`rewrite_log`、`warnings`、`syntax_valid`、`weight_plan_json` 与 `weight_remap_script`。",
+    "errors": [
+      "输入源码或重写后的 Python 未通过 `ast.parse` / `compile`。"
+    ],
+    "compare": {
+      "bad_title": "正则查找替换会破坏关键字参数并漏掉嵌套张量方法",
+      "good_title": "AST 重写器针对每个符号与关键字参数查询 Rust RewriteRegistry"
+    }
+  },
+  "synop-canonical-model": {
+    "summary": "带架构版本号（`CANONICAL_IR_SCHEMA_VERSION = 1`）的规范模型容器，存放 I/O 端口、具名 `LayerSpec`、纯 SSA `IrNode`、合成的 `ParamSpec`、元数据以及净化 `RewriteRecord`。",
+    "why": "在 Rust、Python AST 摄入、TypeScript、C++、C# 与 Java 间提供单一、零依赖、可 RFC 8259 JSON 序列化的事实源，无需 pickle 或 protobuf。",
+    "internals": "`synthesize_canonical_params()` 将每层参数归一化为 SynOP 规范布局（Linear 为 `TensorLayout::OutIn` 即 `[out, in]`，Conv2d 为 `TensorLayout::Oihw` 即 `[O, I, kH, kW]`，Q/K/V 投影非融合）。当 `metadata[\"tie_word_embeddings\"] == \"true\"` 时，`lm_head.weight` 发射为指向首个嵌入权重的 `ParamRole::TiedAlias`。",
+    "params": [
+      "逻辑模型类/结构体标识符；由 `CodeEmitter` 按目标语言净化。",
+      "模型摄入时的来源方言。",
+      "规范家族标签（例如 `llama`、`deepseek_v3`、`vit`、`mlp`）。"
+    ],
+    "returns": "`to_json()` 输出严格的 RFC 8259 JSON；`from_json()` 将其解析回来，且当 `params` 为空而 `layers` 非空时自动调用 `synthesize_canonical_params()`。",
+    "errors": [
+      "JSON 根节点不是对象或包含无效语法/类型。",
+      "`source_dialect` 字段持有未知方言字符串。"
+    ],
+    "compare": {
+      "bad_title": "临时 pickle 检查点携带任意代码与未归一化布局",
+      "good_title": "零依赖 RFC 8259 JSON IR 固化规范 OutIn/Oihw 布局"
+    }
+  },
+  "synop-translation-hub": {
+    "summary": "星型中心枢纽编排器，将每一次跨框架转换（`N -> SynOP -> N`）经由 `SynopCanonicalModel`、`DialectVerifier`、`WeightTranslator` 与 `CodeEmitter` 统一路由。",
+    "why": "在 7 种方言之间维护直接成对转换器需要 `7 * 6 = 42` 座脆弱桥接器。经由单个规范 IR 路由可将维护规模降至 `14` 条辐条，同时在每条路径上保证净化、`MaskSafe` 检查与确定性权重重映射。",
+    "internals": "`SynopTranslationHub` 是零尺寸外观类型（`#![forbid(unsafe_code)]`，零外部 crate）。它始终执行固定流水线：`DialectVerifier::purify_and_verify` -> 危急门禁检查 -> `build_remap_plan` -> `CodeEmitter::emit`（或 `emit_all`）。在 `weave_all` 中，验证恰好执行一次，随后向全部 7 种方言投影。",
+    "params": [
+      "按值传入 `transpile` 或 `weave_all` 的规范模型 IR；在净化期间原地修改。",
+      "`transpile` 与 `transpile_hf_config` 的目标方言（7 种受支持方言之一）。",
+      "用于 `transpile_hf_config` 的原始 HuggingFace `config.json` 字符串。",
+      "覆盖 `architectures` 首项或默认家族名的可选类/结构体名称。"
+    ],
+    "returns": "`transpile` 与 `transpile_hf_config` 返回可审计的 `HubTranslationReceipt`；`weave_all` 返回 `(SynopCanonicalModel, VerificationReport, BTreeMap<FrameworkDialect, (EmittedArtifact, WeightRemapPlan)>)`。",
+    "errors": [
+      "`DialectVerifier::purify_and_verify` 报告一个或多个 `SeverityLevel::Critical` 发现项。",
+      "`config_json` 或 IR JSON 格式错误，或缺失 `model_type`/`architectures`。",
+      "方言字符串或 HuggingFace 架构家族未注册。"
+    ],
+    "compare": {
+      "bad_title": "成对正则脚本跳过净化与布局检查",
+      "good_title": "强制枢纽路由执行 7 遍验证与重映射规划"
+    }
+  },
+  "translate-ffi-6lang": {
+    "summary": "纯 ISO C99 ABI（`synop_c_translate.h`），暴露 20 个 `extern \"C\"` 符号与 2 个固定布局 POD 结构体（`SynopEquivalenceReport` 48B、`SynopHubCertSummary` 32B），并在 Rust、Python、TypeScript、C++20、C# 与 Java 23 间提供同步封装。",
+    "why": "引擎团队（Unity/C#、Unreal/C++20、JVM/Java 与 KMP、Node/TS）无需嵌入 Python 运行时即可直接通过 `libsynop_ffi` 验证 IR、重映射权重、置换 RoPE 张量、检验数值等价性并查询 58 算子 `RewriteRegistry`。",
+    "internals": "20 个 C99 符号清晰分为 5 组：发现（2 个：`supported_dialects_json`、`supported_hf_families_json`）、枢纽与摄入（6 个：`ingest_hf_config`、`purify_and_verify`、`transpile_ir`、`transpile_hf_config`、`weave_all`、`build_weight_plan`）、权重代数（7 个：`transpose_2d_f32`、`transpose_oihw_to_hwio_f32`、`transpose_hwio_to_oihw_f32`、`split_fused_qkv_f32`、`fuse_qkv_f32`、`rope_interleaved_to_half_f32`、`rope_half_to_interleaved_f32`）、基准与认证（2 个：`verify_equivalence_f32`、`certify_model_hub`）以及 RewriteRegistry（3 个：`list_rewrite_ops_json`、`symbol_through_hub_json`、`kwarg_through_hub_json`）。通过 `gcc -std=c99 -Wall -Wextra -Werror -pedantic` 与 `g++ -std=c++20 -fno-exceptions -fno-rtti`。",
+    "params": [
+      "`passed: u32`、`_pad0: u32`、`num_elements: u64`、`non_finite_count: u64`、`max_abs_err: f64`、`max_rel_err: f64`、`cosine_similarity: f64`。",
+      "`certified: u32`、`all_finite: u32`、`grad_check_passed: u32`、`norm_has_critical: u32`、`dims_tested_count: u64`、`grad_max_rel_err: f64`。",
+      "经由 `char**` 返回的每个 UTF-8 JSON/脚本缓冲区都必须使用 `synop_string_free(char*)` 释放（C++20 中由 RAII `OwnedCString` 封装）。"
+    ],
+    "returns": "成功时返回 `SYNOP_OK`（`0`）；出错时返回类型化状态码，可通过 `ErrorInfo::from_last_error(st)` 获取详情。",
+    "errors": [
+      "空指针、目标缓冲区过小、畸形 JSON、非有限权重，或经 `ffi_guard` 映射的 `TranslateError` 变体。"
+    ],
+    "compare": {
+      "bad_title": "用 libc free() 释放 Rust char* 会导致未定义行为",
+      "good_title": "经由 synop_string_free 或 OwnedCString 释放每个 out_* 字符串"
+    }
+  },
+  "transpile-code": {
+    "summary": "高层 Python 入口，解析源码并利用 `has_dynamic_control_flow` 将 `mode=\"auto\"` 在静态规范 IR 降级（`mode=\"canonical\"`）与 58 算子外科手术式 AST 重写器（`mode=\"rewrite\"`）之间分派。",
+    "why": "静态前馈模型受益于完整 IR 净化、`HubOracle` 认证及实时 PyTorch 等价性校验；而包含 KV 缓存分支、`if`/`for`/`while`、`ModuleList` 或元组/字典返回值的模型必须在结构上保留宿主控制流。",
+    "internals": "委托给默认的 `AutonomousTranspiler` 单例。注意两条分支均会经过 Rust SynOP 中心枢纽：`canonical` 调用 `transpile_ir_json`（`DialectVerifier` + `WeightTranslator` + `CodeEmitter`），`rewrite` 调用 `rewrite_source`（`RewriteRegistry` 58 算子规则 + `WeightRemapPlan`）。",
+    "params": [
+      "定义 PyTorch、HuggingFace、JAX/Flax 或 SynOP 模块的 Python 源码。",
+      "目标方言标签（由 Rust `FrameworkDialect::parse` 解析的 7 种方言之一）。",
+      "当 `has_dynamic_control_flow(source)` 为 `True` 时，`\"auto\"` 选择 `\"rewrite\"`，否则选择 `\"canonical\"`。",
+      "使用 `ast.parse` + `compile(..., \"exec\")` 解析并编译发射的 `.py` 输出。",
+      "仅规范模式生效：在 `batch_dims` 上触发 Rust `HubOracle` 认证和/或实时 PyTorch 数值对比。"
+    ],
+    "returns": "统一回执，包含 `code`、`mode`、`diff`（重写模式）、`canonical_ir_json`（规范模式）、`weight_plan_json`、`weight_remap_script`、`verification`、`certification` 与 `live_equivalence`。",
+    "errors": [
+      "`mode` 不是 `\"auto\"`、`\"canonical\"` 或 `\"rewrite\"` 之一。",
+      "`source` 未通过 `ast.parse`，或当 `verify_syntax=True` 时生成的 Python 未通过语法校验。"
+    ],
+    "compare": {
+      "bad_title": "强行静态图降级会压扁动态 KV 缓存分支",
+      "good_title": "mode='auto' 将静态模型分派给 IR，动态模型分派给 AST 重写器"
+    }
+  },
+  "verification-report": {
+    "summary": "由 `DialectVerifier::purify_and_verify` 返回的结构化报告，整合 `passed`、已知/自定义算子计数、`coverage_pct`、`rewrites_applied` 以及 `synop_inspect::InspectReport`。",
+    "why": "为 CI 门禁与多语言调用方提供量化指标，结合按严重级别分类的发现项，反映模型中原生标准化与自定义钩子的占比。",
+    "internals": "发出的发现项类别包括 `inplace_to_ssa`、`inplace_unpurifiable`、`stateful_rng_to_philox`、`invalid_op_attr`、`layer_invalid_name`、`layer_duplicate_name`、`layer_hyperparam`、`layer_unresolved`、`custom_layer`、`custom_op`、`ssa_invalid_input`、`ssa_duplicate_input`、`ssa_invalid_node_id`、`ssa_duplicate_node_id`、`ssa_dangling_ref`、`mask_safe_purified`、`mask_safe_mul_hazard`、`param_invalid_name`、`param_invalid_shape`、`param_duplicate_name`、`param_tied_self`、`param_tied_unresolved` 与 `param_tied_shape_mismatch`。",
+    "params": [
+      "当且仅当 `inspect_report.has_critical()` 为 `false` 时为 `true`（自定义算子发出 `Warn`，不会令 `passed` 失败）。",
+      "`known_op_count * 100.0 / (known_op_count + custom_op_count)`；总算子数为 0 时取 `100.0`。",
+      "本次调用期间执行的自动 `inplace_to_ssa` 与 `stateful_rng_to_philox` 净化次数。"
+    ],
+    "returns": "`critical_count()`、`warn_count()` 与 `info_count()` 按 `SeverityLevel` 汇总 `inspect_report` 发现项。",
+    "compare": {
+      "bad_title": "布尔 ok/err 掩盖了自定义算子回退",
+      "good_title": "丰富报告暴露精确 coverage_pct、计数与发现项"
+    }
+  },
+  "weave-all": {
+    "summary": "在 SynOP 枢纽上仅净化并验证 `SynopCanonicalModel` 一次，同时为全部 7 种目标方言发射代码与 `WeightRemapPlan` 组合包。",
+    "why": "跨 Rust、SynOP Python、PyTorch、HuggingFace、Flax Linen、Flax NNX 与 Pure JAX 发布模型卡片或 SDK 时，`weave_all` 保证每个目标均源自完全相同的已验证 SSA 快照与同步参数计划。",
+    "internals": "先调用一次 `DialectVerifier::purify_and_verify(&mut model)`，再在 `ALL_TARGET_DIALECTS` 上执行 `CodeEmitter::emit_all(&model)`，最后针对每个发射目标调用 `build_remap_plan(&model, dialect)`。",
+    "params": [
+      "规范模型 IR（在 FFI/Python/TS 中为 RFC 8259 JSON 字符串）。",
+      "在 `weave_all_targets` 中，将输入视为 HuggingFace `config.json` 而非 Python 源码。"
+    ],
+    "returns": "以全部 7 个规范方言名（`synop_rust`..`jax_pure`）为键的确定性映射，附带共享的 `VerificationReport` 与已验证规范 IR JSON。",
+    "errors": [
+      "在扇出开始前，任意危急发现项都会阻断共享的单一验证门禁。"
+    ],
+    "compare": {
+      "bad_title": "循环执行彼此独立的未验证转换容易导致权重分歧",
+      "good_title": "单次验证后同步扇出全部 7 个一致产物"
+    }
+  },
+  "weight-remap-plan": {
+    "summary": "将规范 SynOP 参数键、形状与 `WeightTransform` 变体映射至目标方言的可审计 `WeightRemapEntry` 列表，支持零依赖 JSON 导出与独立 `safetensors.numpy` 脚本发射。",
+    "why": "将规划与执行分离，使 CI、仪表盘与用户可在触碰数 GB 检查点前审查每次键重命名与布局转置，并借助内置 `_check_finite` 守卫离线运行生成的 Python 脚本。",
+    "internals": "`WeightTransform` 涵盖全部 9 种精确变换类型：`Identity`、`Transpose2d`、`Transpose4dOihwToHwio`、`Transpose4dHwioToOihw`、`SplitFusedQkv`、`FuseQkv`、`RopeInterleavedToHalf`、`RopeHalfToInterleaved` 与 `TiedAlias`。逗号分隔的 3 键规格（如 `q,k,v`）驱动 `SplitFusedQkv` 与 `FuseQkv`。",
+    "params": [
+      "源规范模型；若 `params` 为空则自动合成参数。",
+      "决定键命名以及 `OutIn`/`Oihw` -> `InOut`/`Hwio` 转置的目标方言。"
+    ],
+    "returns": "`to_json()` 输出 RFC 8259 JSON；`to_python_script()` 发射使用 `numpy` 与 `safetensors.numpy` 并内含 `_check_finite`、`_rope_interleaved_to_half` 与 `_rope_half_to_interleaved` 辅助函数的可运行 CLI 脚本。",
+    "errors": [
+      "若缺失源键、形状不匹配或存在任意非有限元素，则由 `apply_remap_plan` 报错。"
+    ],
+    "compare": {
+      "bad_title": "临时权重转换脚本缺少有限性检查",
+      "good_title": "生成的 safetensors 脚本对每个条目执行 np.isfinite 校验"
+    }
+  },
+  "weight-translator": {
+    "summary": "双向权重与张量布局转换器，执行溢出检查的 `Transpose2d`、4D `OIHW <-> HWIO`、`SplitFusedQkv <-> FuseQkv`、RoPE 行置换与 `TiedAlias` 解析，并附带严格的非有限值检查。",
+    "why": "PyTorch/SynOP 将 Linear 权重存储为 `OutIn`（`[out, in]`）、Conv2d 卷积核存储为 `Oihw`（`[O, I, kH, kW]`），而 JAX/Flax 存储为 `InOut`（`[in, out]`）与 `Hwio`（`[kH, kW, I, O]`）并重命名叶子键（`kernel`、`scale`、`embedding`）。静默形状错误会在不崩溃的情况下破坏推理；`WeightTranslator` 强制保证精确双射。",
+    "internals": "Flax Linen 的键映射规则将路径封装为 `params/<slash/path>/<leaf>`，Flax NNX 与 Pure JAX 则保留点分 `<path>.<leaf>`。归一化权重将 `weight -> scale`，嵌入将 `weight -> embedding`，转置后的 2D/4D 权重将 `weight -> kernel`。HuggingFace 为非 `model.` 键（`lm_head.weight`/`lm_head.bias` 除外）添加 `model.` 前缀。",
+    "params": [
+      "经过精确长度与 `is_finite()` 校验的连续行主序源权重切片。",
+      "经由 `checked_mul` 组合以防 `usize` 溢出的维度。",
+      "用于 `split_fused_qkv_f32` 与 `fuse_qkv_f32` 的行分区。"
+    ],
+    "returns": "精确变换后的缓冲区，或在执行完整 `WeightRemapPlan` 时返回 `BTreeMap<String, (Vec<i64>, Vec<f32>)>`。",
+    "errors": [
+      "形状乘积溢出 `usize`、存在负维度，或 RoPE 的 `head_dim` 为奇数。",
+      "缺失源键、缓冲区长度/形状不匹配，或输入/输出包含任意 `NaN`/`Inf` 元素。"
+    ],
+    "compare": {
+      "bad_title": "用 reshape 替代转置会静默打乱权重",
+      "good_title": "精确布局置换逐位保持 x @ W^T"
+    }
+  }
+}

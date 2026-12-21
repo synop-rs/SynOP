@@ -1,0 +1,475 @@
+{
+  "_groups": {
+    "1. Computer Vision (synop-vision)": "1. 计算机视觉（synop-vision）",
+    "3. 3D Neural Rendering & Geometry (synop-3d)": "3. 3D 神经渲染与几何（synop-3d）",
+    "2. Audio DSP & Speech (synop-audio)": "2. 音频 DSP 与语音（synop-audio）"
+  },
+  "box-iou-matrix": {
+    "summary": "计算两组 `xyxy` 边界框之间的成对 `[N, M]` 交并比（IoU）矩阵，同时提供切片辅助函数（`box_iou_matrix`）与设备张量内核（`box_iou_matrix_tensor`）。",
+    "why": "锚框匹配、二分图匈牙利代价矩阵及检测评估（mAP）均依赖高效的成对框重叠度计算。同时提供零上下文切片 API 与 CUDA 加速张量 API 可避免训练与后处理流水线中不必要的主机-设备往返传输。",
+    "internals": "边界框宽高下限截断至 `0.0`，使退化的反向框产生零面积而非负面积。并集分母通过 `.max(1e-9)` 保底，防止两个零面积框比较时出现除零（`NaN`）。",
+    "params": [
+      "仅由 `box_iou_matrix_tensor` 使用，用于在 CUDA 上启动 `synop_box_iou_matrix_f32` 或在 CPU 上按行并行计算。",
+      "`N` 个 `[x1, y1, x2, y2]` 格式的轴对齐边界框（张量版形状为 `[N, 4]`）。",
+      "`M` 个 `[x1, y1, x2, y2]` 格式的轴对齐边界框（张量版形状为 `[M, 4]`）。"
+    ],
+    "returns": "形状为 `[N, M]`、值域位于 `[0.0, 1.0]` 的成对 IoU 矩阵。",
+    "errors": [
+      "若任一张量不是最后一维为 `4` 的二维张量，`box_iou_matrix_tensor` 将返回此错误。"
+    ],
+    "compare": {
+      "bad_title": "未截断的并集分母在空框上产生 NaN",
+      "good_title": "边长零截断配合 1e-9 并集下限"
+    }
+  },
+  "camera-intrinsics": {
+    "summary": "针孔相机模型，存储图像尺寸（`width`、`height`）、焦距（`fx`、`fy`）、主点（`cx`、`cy`）及世界到相机的刚体变换（`view_r: [f32; 9]`、`view_t: [f32; 3]`）。",
+    "why": "3D Gaussian Splatting EWA 投影与 NeRF 相机射线生成共享完全一致的针孔内参与外参位姿。将 `CameraIntrinsics` 保持为扁平 `Copy` 结构体可确保在 Rust、Python 与 C99 FFI（`SynopCameraIntrinsics`）间零分配跨界。",
+    "internals": "世界到相机投影映射为 `p_w -> (tx, ty, tz) = view_r * p_w + view_t`，再投影至屏幕像素 `(fx * tx / tz + cx, fy * ty / tz + cy)`。同一 `view_r` 亦构成 EWA 协方差投影 `J W Sigma_3D W^T J^T` 中的 `W` 因子。",
+    "params": [
+      "渲染视口像素分辨率。",
+      "以像素为单位的水平与垂直焦距。",
+      "像素空间内的光学主点坐标。",
+      "将世界点变换至相机坐标系的行主序 3x3 旋转矩阵与平移向量：`p_c = R p_w + t`。"
+    ],
+    "returns": "`CameraIntrinsics::identity(width, height, focal)` 返回主点居中、单位位姿的针孔相机。",
+    "errors": [
+      "构建过程不含可失败分配；下游 `try_gaussian_3d_project_splats` 会检查极端位姿导致的非有限深度。"
+    ],
+    "compare": {
+      "bad_title": "传递松散的 14 元素浮点数组易混淆旋转顺序",
+      "good_title": "在 3DGS 与 NeRF 间共享强类型 CameraIntrinsics 结构体"
+    }
+  },
+  "conformer-rnnt-rvq": {
+    "summary": "端到端语音与神经音频编解码器构建块：Macaron `ConformerBlock`、流式 `RnntTransducerModel`（由 CUDA/CPU `rnnt_loss_fwd_bwd` 支撑）、多级 EMA `ResidualVectorQuantizer` 与无查表 `FsqQuantizer`。",
+    "why": "现代语音系统将局部深度卷积与全局注意力相结合（`ConformerBlock`），将可变长音频对齐至 token 流（`RnntTransducerModel`），并将波形离散化为紧凑的编解码 token（`ResidualVectorQuantizer` / `FsqQuantizer`）。以零依赖 Rust 统一交付全部四个组件，可使 ASR 与音频 LLM 流水线端到端原生运行。",
+    "internals": "`ConformerBlock` 执行 Macaron 三明治结构：`0.5 * FFN1 → MHSA → Depthwise Conv Module → 0.5 * FFN2 → RmsNorm`。`RnntTransducerModel` 计算 `[B, T, U, V]` 联合 logits，将精确前向-后向对数半环 DP 委托给 `rnnt_loss_fwd_bwd`（原生 CUDA NVRTC 或 CPU 参考实现），并支持贪婪流式解码。",
+    "params": [
+      "要求 `d_model % num_heads == 0`，且深度卷积核 `conv_kernel` 为奇数以实现对称填充。",
+      "创建编码器/预测器投影、嵌入表与 `[B, T, U, V]` 联合输出头。",
+      "初始化 `num_quantizers` 个带 EMA 使用计数与承诺损失追踪的残差码本。",
+      "具有逐轴量化级数（均 `>= 2`）的有限标量量化器；总码本大小 `codebook_size = prod(levels)`。"
+    ],
+    "returns": "构建完成的语音编码器、换能器或离散音频量化器（`ConformerBlock` 支持 `forward_infer_with_overlay`）。",
+    "errors": [
+      "`ConformerBlock` 中 `conv_kernel` 为偶数或 `d_model % num_heads != 0`；`FsqQuantizer` 中任意 `level < 2` 或 `levels` 为空；`rnnt_loss_fwd_bwd` 中 `blank_id` 无效或 `[B, T, U, V]` 形状不匹配。"
+    ],
+    "compare": {
+      "bad_title": "割裂的临时 CTC 对齐丢弃了标签间依赖",
+      "good_title": "在单一 crate 内集成联合 Conformer + RNN-T 前向后向 DP"
+    }
+  },
+  "gaussian-3d-project-splats": {
+    "summary": "使用 EWA 透视协方差投影（`+ 0.3 I` 低通滤波）与 SH-0 RGB 解码，将 3D 高斯 `(means3d, log_scales, quats_wxyz, sh_dc, opacity_logits)` 投影为按深度排序的 `ProjectedSplatSet`。",
+    "why": "在屏幕空间光栅化 3D 椭球需经透视除法雅可比矩阵变换每个 3D 协方差 `R S S^T R^T`，并将所得 2x2 矩阵求逆为二次型圆锥矩阵。使用 `f32::total_cmp` 将可见 splat 由前向后排序，可在无 NaN panic 的前提下保证确定性 Alpha 合成。",
+    "internals": "构造 `Sigma_3D = (R * diag(s)) (R * diag(s))^T`，计算透视雅可比 `J`，向 `cov_a` 与 `cov_c` 加入 `0.3` 各向同性抗锯齿方差，求逆为对称圆锥参数 `[cov_c/det, -cov_b/det, cov_a/det]`，并通过 `f32::total_cmp` 按相机深度 `tz` 升序排序。",
+    "params": [
+      "世界空间 3D 中心点 `[N, 3]`。",
+      "对数缩放半径 `[N, 3]`，在执行 `.exp()` 前截断至 `[-10.0, 5.0]`。",
+      "`(w, x, y, z)` 顺序的朝向四元数 `[N, 4]`（以 `1e-9` 为下限归一化）。",
+      "0 阶球谐系数 `[N, 3]`，经 `clamp(sh_dc * 0.2820948 + 0.5, 0, 1)` 转换。",
+      "sigmoid 前的不透明度 `[N]` 与目标针孔相机。"
+    ],
+    "returns": "按深度排序的结构体，包含 `indices`、`means2d [K, 2]`、`conics [K, 3]`、`colors [K, 3]`、`opacities [K]` 与 `depths [K]`。",
+    "errors": [
+      "切片长度不匹配或深度、行列式、屏幕坐标、不透明度非有限时，`try_gaussian_3d_project_splats` 会返回此错误；不可失败变体会跳过退化或位于相机后方（`tz <= 0.1`、`det <= 1e-8`）的 splat。"
+    ],
+    "compare": {
+      "bad_title": "未正则化的 2D 协方差在掠射深度处导致奇异矩阵",
+      "good_title": "EWA +0.3 I 膨胀、det <= 1e-8 剔除与 total_cmp 排序"
+    }
+  },
+  "gaussian-splat-3d-scene": {
+    "summary": "可学习的 3D Gaussian Splatting 场景（Kerbl et al., 2023），存储 `means3d`、`log_scales`、`quats_wxyz`、`sh_dc` 与 `opacity_logits`，提供 `render_camera`、`backward_raster` 及自适应 `densify_and_prune`。",
+    "why": "优化 3DGS 场景需将可微渲染与由视图空间位置梯度驱动的周期性图元克隆/剪枝结合。`GaussianSplat3dScene` 实现了 `Module` 与 `PortModule`，使优化器与 `ParamOverlay` 适配器可直接作用于五个可学习场景张量。",
+    "internals": "当所有高斯均被剔除（`proj.indices.is_empty()`）时，`render_camera` 无需启动内核即返回常数 `bg_rgb` 图像与单位透射率。`PortModule::forward_ports_with_overlay` 经活跃 `ParamOverlay` 解析全部 5 个场景张量，并从输入端口读取可选的 `[vx, vy, vz]` 相机平移。",
+    "params": [
+      "围绕 `(0, 0, 2.5)` 初始化 `means3d [N,3]`、`log_scales [N,3] = -1.5`、单位四元数 `[1,0,0,0]`、随机 `sh_dc [N,3]` 与 `opacity_logits [N] = 0.5`。",
+      "通过 `gaussian_3d_project_splats` 投影可见高斯，并经 `gaussian_splat_rasterize_fwd` 光栅化。",
+      "剪枝 `sigmoid(opacity_logit) < min_opacity` 的高斯，并克隆 `grad_norms[i] >= grad_threshold` 的高斯（将 `log_scales` 缩小 `0.2`）。"
+    ],
+    "returns": "`render_camera` 返回 `(rgb [H, W, 3], transmittance [H, W], projected)`；`densify_and_prune` 返回 `(cloned, pruned)` 计数。",
+    "errors": [
+      "透传张量创建、渲染或致密化期间的分配或设备内核错误。"
+    ],
+    "compare": {
+      "bad_title": "静态图元数量对高频几何欠拟合",
+      "good_title": "场景结构体内置自适应 densify_and_prune"
+    }
+  },
+  "gaussian-splat-rasterize": {
+    "summary": "由前向后 Alpha 合成二维高斯 splat 光栅化器，在 CUDA NVRTC 与多线程 CPU 上均提供精确解析反向梯度 `(d_means2d, d_conics, d_colors, d_opacities)`。",
+    "why": "实时可微渲染既要求带透射率早停（`T < 1e-4`）的前向合成，也要求按逆序精确累积至 splat 位置、形状、颜色与不透明度的梯度。同时暴露切片与设备常驻张量 API 可避免训练循环中多余的主机拷贝。",
+    "internals": "计算二次型 `power = -0.5 * (a*dx^2 + 2*b*dx*dy + c*dy^2)`，跳过超出 `[-20.0, 0.0]` 的 splat，截断 `alpha = min(opacity * exp(power), 0.99)`，跳过 `alpha < 1/255`，并在 `t_rem < 1e-4` 时早停。反向过程使用初始化为 `bg_rgb` 的 `accum_rec` 逆序重放参与合成的 splat。",
+    "params": [
+      "像素坐标下按深度排序的 2D splat 中心 `[K, 2]`（像素中心为 `(px + 0.5, py + 0.5)`）。",
+      "存储 `[a, b, c]` 的逆 2D 协方差参数 `[K, 3]`。",
+      "每个 splat 的 RGB 颜色 `[K, 3]` 与 sigmoid 后不透明度 `[K]`。",
+      "与最终剩余透射率 `T` 混合的背景 RGB 及输出图像尺寸。"
+    ],
+    "returns": "前向返回 `(rgb [H, W, 3], transmittance [H, W])`。反向返回 `means2d`、`conics`、`colors` 与 `opacities` 的梯度（亦可通过 `gaussian_splat_rasterize_bwd_tensor` 返回 `DenseTensor`）。",
+    "errors": [
+      "透传来自 `synop_gaussian_splat_rasterize_{fwd,bwd}_f32` 的 CUDA 分配或内核启动错误。"
+    ],
+    "compare": {
+      "bad_title": "忽略不透明度截断（0.99）会破坏解析梯度一致性",
+      "good_title": "带早停机制且前反向保护条件严格一致"
+    }
+  },
+  "giou-loss-boxes": {
+    "summary": "计算成对 `[x1, y1, x2, y2]` 边界框上的平均广义交并比（GIoU）回归损失 `1 - GIoU`，即使两框不相交仍保持有效梯度信息。",
+    "why": "只要预测框与目标框不相交，标准 IoU 损失就会饱和在 `1.0` 且梯度为零。GIoU 会减去最小外接框中的未占据比例，在 `[0.0, 2.0]` 区间提供平滑的距离感知惩罚。",
+    "internals": "对每一对 `(p, t)` 计算下限为 `max(0.0)` / `max(1e-9)` 的交集与并集，求轴对齐外接框 `[min(x1), min(y1), max(x2), max(y2)]`，并对 `pred.len()` 求 `1.0 - (iou - (enc_area - union) / enc_area)` 的平均值。",
+    "params": [
+      "`[x1, y1, x2, y2]` 格式的预测边界框。",
+      "与 `pred` 逐元素配对的真实标注边界框。"
+    ],
+    "returns": "位于 `[0.0, 2.0]` 的平均 GIoU 损失（框完全重合或输入为空/长度不匹配时为 `0.0`）。",
+    "errors": [
+      "当 `pred.is_empty()` 或 `pred.len() != target.len()` 时直接返回 `0.0` 而非索引越界 panic。"
+    ],
+    "compare": {
+      "bad_title": "朴素 IoU 损失在非重叠框上卡在 1.0",
+      "good_title": "GIoU 平滑惩罚最小外接框的空隙"
+    }
+  },
+  "grid-sample-2d": {
+    "summary": "利用 `[-1, 1]` 内的归一化流场坐标 `grid: [N, Ho, Wo, 2]` 对四维特征图 `[N, C, H, W]` 进行采样，支持双线性/最近邻插值与 `GridPaddingMode` 边界处理。",
+    "why": "空间变换网络、光流扭曲、BEV 投影与可变形注意力均需在任意连续坐标网格上重采样特征图。`grid_sample_2d` 通过显式 `GridPaddingMode`（`Zeros`、`Border`、`Reflection`）与 `align_corners` 参数统一了 CPU 与 CUDA 采样语义。",
+    "internals": "在 CUDA 上，`synop_grid_sample_2d_f32` 为每个输出元素分配一个线程并传递整数编码的 `pad_mode`。在 CPU 上，`parallel_chunks_mut_ctx` 并行求值互不重叠的 `[Ho * Wo]` 输出平面。Reflection 模式在截断至有效像素索引前将坐标周期性折叠至 `[0, 2*(size - 1)]`。",
+    "params": [
+      "在 CUDA 上分派 `synop_grid_sample_2d_f32` 或在 CPU 上执行并行平面采样的计算上下文。",
+      "形状为 `[N, C, H, W]` 的源图像或特征图。",
+      "形状为 `[N, Ho, Wo, 2]` 的归一化 `(x, y)` 采样坐标，`-1` 与 `+1` 表示相对边缘。",
+      "`true` 选择最近邻查表（`floor(coord + 0.5)`）；`false` 使用 4 点双线性插值。",
+      "越界规则：`GridPaddingMode::Zeros`（0）、`Border`（1）或 `Reflection`（2）。",
+      "若为 `true`，`-1/+1` 映射至角点像素中心 `0` 与 `size - 1`；若为 `false`，映射至外侧像素边界 `-0.5` 与 `size - 0.5`。"
+    ],
+    "returns": "形状为 `[N, C, Ho, Wo]` 的采样 FP32 张量。",
+    "errors": [
+      "`input.rank() != 4`、`grid.rank() != 4`、`grid.dims()[3] != 2`，或批维度 `input.dims()[0] != grid.dims()[0]`。"
+    ],
+    "compare": {
+      "bad_title": "跨扭曲阶段硬编码不一致的 align_corners 语义",
+      "good_title": "显式传递 GridPaddingMode 与 align_corners 参数"
+    }
+  },
+  "griffin-lim": {
+    "summary": "通过由 Philox 确定性初始化的快速动量 Griffin-Lim 迭代相位估计，从幅度谱 `[n_frames, n_fft/2 + 1]` 重建时域单声道波形。",
+    "why": "在没有神经声码器时（如调试 TTS/音频自编码器或轻量 CPU 合成），Griffin-Lim 可将预测幅度谱还原为可播放 PCM。使用 Philox 固定初始随机相位可确保多次测试运行输出一致。",
+    "internals": "应用 Perraudin et al. 快速 Griffin-Lim 外推公式 `r - mom * prev / (1 + mom)`，以 `1e-12` 下限归一化复数幅度，按目标 `magnitude` 缩放，并使用 `WindowKind::Hann` 循环执行 `istft` / `stft`。",
+    "params": [
+      "展平为 `[n_frames, n_fft / 2 + 1]` 的非负幅度谱。",
+      "与前向 STFT 匹配的帧数、FFT 大小及帧移长度。",
+      "交替执行 `istft -> stft` 投影的迭代次数（最少 1 次）。",
+      "截断至 `[0.0, 0.99]` 的快速 Griffin-Lim 加速因子。",
+      "用于在 `[0, 2π)` 生成可复现初始相位的 Philox 种子（`RngDomain::DIFFUSION_INIT`）。"
+    ],
+    "returns": "长度为 `(n_frames - 1) * hop_length + n_fft` 的合成单声道 PCM 波形。",
+    "errors": [
+      "`magnitude.len() != n_frames * (n_fft / 2 + 1)` 或 STFT 维度无效。"
+    ],
+    "compare": {
+      "bad_title": "零相位 iSTFT 会产生金属感相位伪影",
+      "good_title": "动量 Griffin-Lim 快速且确定性地收敛"
+    }
+  },
+  "hash-grid-config": {
+    "summary": "驱动 `hash_grid_encode_fwd` 与 scatter-add `hash_grid_encode_bwd` 的 Instant-NGP 多分辨率空间哈希编码配置（Müller et al., 2022）。",
+    "why": "多分辨率哈希网格以紧凑的逐层哈希表（`O(L * T * F)`）取代稠密 3D 体素表（`O(N^3)`），使小型 MLP 数秒内即可学得锐利的几何与外观。`HashGridConfig` 在 Rust、Python 与 C99 中一致地计算精确几何层级分辨率及输出特征总宽度。",
+    "internals": "空间角点通过 `h = (x ^ y.wrapping_mul(2_654_435_761) ^ z.wrapping_mul(805_459_861)) % table_size` 哈希，并在全部 8 个体素角点上执行三线性插值。`hash_grid_encode_bwd` 在 GPU 上使用 CUDA `atomicAdd`，在 CPU 上使用无锁的层级互不重叠切片。",
+    "params": [
+      "分辨率层级数 `L`。",
+      "每层哈希表容量 `T`。",
+      "每个哈希桶存储的特征向量维度 `F`。",
+      "各空间轴上最粗网格分辨率 `N_0`。",
+      "相邻层级间的几何倍率 `b`：`N_l = floor(N_0 * b^l)`。"
+    ],
+    "returns": "提供 `level_resolutions(&self) -> Vec<u32>` 与 `out_dim(&self) -> usize`（`num_levels * feat_dim`）。",
+    "errors": [
+      "`hash_grid_encode_fwd` 会拒绝形状非 `[N, 3]` 的 `coords` 或 `table.numel() != num_levels * table_size * feat_dim`。"
+    ],
+    "compare": {
+      "bad_title": "稠密 3D 特征网格随分辨率呈立方级膨胀",
+      "good_title": "有界哈希表内存配合无锁层级并行反向传播"
+    }
+  },
+  "instant-ngp-nerf-model": {
+    "summary": "神经辐射场模型，将可学习的 `[L, T, F]` 多分辨率 HashGrid 表格与紧凑 2 层 ReLU MLP（`mlp_fc1`、`mlp_out`）、体渲染（`render_rays`）及解析反向辅助函数配对。",
+    "why": "组合 `hash_grid_encode_fwd`、带 softplus 密度/sigmoid RGB 头的小型 MLP 与 `nerf_volume_render_fwd_tensor` 即可零外部依赖构建完整可训练的辐射场。实现 `Module` 与 `PortModule` 使 `hash_table`、`mlp_fc1` 与 `mlp_out` 无缝接入优化器与 `ParamOverlay` 适配器。",
+    "internals": "`query_points_with_overlay` 通过 `ParamOverlay` 解析 `hash_table`、`mlp_fc1` 与 `mlp_out`，对 `mlp_fc1` 应用 ReLU 激活，用防溢出 softplus（`if s_raw > 20.0 { s_raw } else { ln(1 + exp(s_raw)) }`）产生非负密度 `sigma`，并以 sigmoid 输出 `(0, 1)` 内的 RGB。",
+    "params": [
+      "以 `N(0, 1e-3)` 初始化 `hash_table [L, T, F]`，并构建 `Linear(cfg.out_dim(), hidden_dim)` -> `Linear(hidden_dim, 4)`。",
+      "评估 `[0, 1]^3` 内的 `[N, 3]` 点集，返回 `(sigmas [N], rgbs [N*3])`。",
+      "查询 `n_rays * n_samples` 个点并执行发射-吸收体渲染，输出 `(rgb, depth, opacity)`。"
+    ],
+    "returns": "返回 `(rgb [n_rays, 3], depth [n_rays], opacity [n_rays])`；`backward_hash_grid` 与 `backward_volume_render` 返回哈希表及密度/颜色梯度。",
+    "errors": [
+      "若 `coords.dims()[0] != n_rays * n_samples`，`render_rays` 将返回此错误。"
+    ],
+    "compare": {
+      "bad_title": "朴素 softplus 在较大密度 logit 下上溢为 Inf",
+      "good_title": "带阈值防溢出的 softplus 并支持 overlay"
+    }
+  },
+  "log-mel-spectrogram": {
+    "summary": "直接从原始单声道 PCM 提取 `[num_frames, n_mels]` 对数梅尔谱张量，内置 `LogMelFrontend::whisper_default()`（`16 kHz, n_fft=400, hop=160, n_mels=80, eps=1e-6`）。",
+    "why": "Whisper 与 Conformer 等语音编码器直接消费对数压缩的梅尔滤波器组帧，而非原始 PCM 或线性频率 bin。将 STFT、梅尔投影与带下限对数合并为单入口可消除手工对齐与 `log(0) = -inf` 风险。",
+    "internals": "执行加 Hann 窗的 `stft`，构建 `mel_filterbank_matrix(sample_rate, n_fft, n_mels, 0.0, sample_rate * 0.5)`，将帧功率谱投影至梅尔频带，再以 `eps` 保护执行对数压缩。",
+    "params": [
+      "用于分配输出 `[num_frames, n_mels]` `DenseTensor` 的执行上下文。",
+      "长度 `>= n_fft` 的单声道浮点 PCM 波形。",
+      "输入波形采样率（Hz）。",
+      "加 Hann 窗 STFT 的帧长与帧移步长（采样点数）。",
+      "输出梅尔频率频带数。",
+      "防止静音帧在取对数前产生 `-inf` 的加法偏置或下限保护值。"
+    ],
+    "returns": "形状为 `[num_frames, n_mels]` 的 FP32 张量，可直接送入 `SpecAugmentTransform`、`CmvnTransform` 或 `ConformerBlock`。",
+    "errors": [
+      "若 `n_fft == 0`、`hop_length == 0`、`n_mels == 0`、`sample_rate <= 0.0` 或 `signal.len() < n_fft`，则透传 `stft` 或 `mel_filterbank_matrix` 错误。"
+    ],
+    "compare": {
+      "bad_title": "静音帧未设下限取对数将 -inf 注入 ASR 编码器",
+      "good_title": "带 eps 下限且即开即用的 Whisper LogMelFrontend"
+    }
+  },
+  "mel-filterbank": {
+    "summary": "在 `MelScaleKind::Htk` 或 `MelScaleKind::Slaney` 刻度下构造 `[n_mels, n_fft / 2 + 1]` 三角梅尔滤波器组矩阵，可选 Slaney 面积归一化（`2 / (f_right - f_left)`）。",
+    "why": "人耳音高感知在 1 kHz 以下近似线性、以上近似对数。精确对齐 Whisper/librosa（带面积归一化的 `Slaney`）或经典 HTK 流水线离不开准确的刻度转换公式与边界放置。",
+    "internals": "在 `f64` 精度下于梅尔空间均匀选取 `n_mels + 2` 个点，映射回 Hz（`f_left`、`f_center`、`f_right`），并在 FFT 频点 `k * sample_rate / n_fft` 上评估分段线性三角形。分母下限分别设为 `1e-9`（`mel_filterbank_ex`）或 `1e-12`（`mel_filterbank_matrix`）。",
+    "params": [
+      "音频采样率（Hz，例如 `16000.0`）。",
+      "生成 `n_freqs = n_fft / 2 + 1` 个频率 bin 的 FFT 大小。",
+      "三角梅尔滤波器带数（例如 Whisper 为 `80`，语音 MFCC 为 `40`）。",
+      "频率范围（Hz）。在 `mel_filterbank_ex` 中，`f_max <= 0.0` 默认取奈奎斯特频率（`sample_rate * 0.5`）。",
+      "`MelScaleKind::Htk`（`2595 * log10(1 + f/700)`）或 `MelScaleKind::Slaney`（1 kHz 处分段线性/对数）。",
+      "将每个三角频带乘以 `2.0 / (f_right - f_left)` 以保持各通道能量近似恒定。"
+    ],
+    "returns": "形状为 `[n_mels, n_fft / 2 + 1]` 的行主序扁平滤波器组矩阵。",
+    "errors": [
+      "若 `n_fft == 0`、`n_mels == 0`、`sample_rate <= 0.0` 或 `f_max <= f_min`，`mel_filterbank_matrix` 将返回错误。"
+    ],
+    "compare": {
+      "bad_title": "在 Slaney 归一化的 Whisper 权重中混用 HTK 刻度",
+      "good_title": "显式配置 MelScaleKind 与 slaney_norm 标志"
+    }
+  },
+  "mfcc": {
+    "summary": "从原始音频计算正交归一化 DCT-II 梅尔频率倒谱系数（`[n_frames, n_mfcc]`）；`MfccFrontend::speech_16k()` 进一步集成了预加重（`0.97`）、`top_db = 80` 与 Δ+ΔΔ 堆叠（`39` 维）。",
+    "why": "关键词唤醒、说话人验证及紧凑边缘 ASR 模型依赖去相关的倒谱特征以及一阶、二阶时间差分（`compute_deltas`）。将完整 STFT → Mel → dB → DCT-II → Δ/ΔΔ 流水线打包可确保跨语言归一化完全一致。",
+    "internals": "流水线：Hann 窗 `stft` → Slaney 归一化 `mel_filterbank_ex` → `amplitude_to_db(Power, 1e-10, top_db)` → 正交归一化 `dct_ii_matrix` 投影。梅尔投影与 DCT 矩阵乘通过 `parallel_chunks_mut_scoped` 跨帧块并行执行。",
+    "params": [
+      "输入单声道波形（可选通过 `MfccFrontend` 经 `preemphasis(waveform, 0.97)` 预加重）。",
+      "梅尔频带数与输出倒谱系数个数；须满足 `1 <= n_mfcc <= n_mels`。",
+      "内部 `mel_filterbank_ex(..., true)` 投影所使用的梅尔频率刻度。",
+      "`amplitude_to_db` 中相对于峰值 dB 的可选动态范围下限。"
+    ],
+    "returns": "`mfcc` 返回代表 `[n_frames, n_mfcc]` 的 `(flat_feats, n_frames)`；`MfccFrontend::extract` 返回 `[n_frames, out_dim]`（`include_deltas = true` 时为 `n_mfcc * 3`）。",
+    "errors": [
+      "`n_mfcc == 0`、`n_mfcc > n_mels` 或 STFT 参数无效（`signal.len() < n_fft`）。"
+    ],
+    "compare": {
+      "bad_title": "跳过预加重与 dB 下限会放大低频直流偏置",
+      "good_title": "带正交 DCT-II 与 Δ/ΔΔ 的标准 speech_16k 预设"
+    }
+  },
+  "mixup-cutmix": {
+    "summary": "对 `[N, C, H, W]` 批次施加由 Philox 确定性驱动的 Mixup（凸像素混合）或 CutMix（矩形块交换），并返回对应的软标签 `[N, num_classes]` 及实际混合比例 `eff_lam`。",
+    "why": "现代视觉训练配方（ConvNeXt、Swin、ViT、DeiT）在可组合 `VisionPipeline` 增强（翻转、填充、裁剪、颜色抖动、随机擦除、归一化）之外还依赖批级 Mixup/CutMix 正则化。使用 Philox 键控采样可确保多次运行与各卡间的增强批次与软标签完全一致。",
+    "internals": "从 Philox 采样 `lam_raw = 0.2 + 0.6 * u`。对于 CutMix，推导方块边长 `cut_rat = sqrt(1 - lam_raw)`，将 `[x1..x2, y1..y2]` 截断至图像边界，按平面并行拷贝配对样本 `(b + 1) % N` 的像素，并重算 `eff_lam = 1 - ((x2 - x1) * (y2 - y1)) / (H * W)` 以使软目标与实际粘贴面积严格一致。",
+    "params": [
+      "用于并行平面混合/拷贝及分配输出张量的计算上下文。",
+      "形状为 `[N, C, H, W]` 的输入图像批次。",
+      "长度为 `N` 的硬类别索引（截断至 `num_classes - 1`）。",
+      "定义软标签宽度的输出类别总数。",
+      "`true` 从 `(b + 1) % N` 拼接矩形区域；`false` 以 `lam_raw` 混合整帧。",
+      "控制 `lam_raw` 与裁剪框位置的 `PhiloxKey::from_seed_domain(seed, RngDomain::DROPOUT)` 种子。"
+    ],
+    "returns": "元组 `(mixed_images [N, C, H, W], mixed_soft_labels [N, num_classes], eff_lam)`，CutMix 会将 `eff_lam` 修正为真实的未遮挡面积比例。",
+    "errors": [
+      "`labels.len() != images.dims()[0]`。"
+    ],
+    "compare": {
+      "bad_title": "对被边界截断的 CutMix 框仍沿用未调整的 lam_raw",
+      "good_title": "按实际粘贴像素面积重新计算 eff_lam"
+    }
+  },
+  "nerf-volume-render": {
+    "summary": "离散发射-吸收体渲染射线积分前向与精确解析反向传播（`d_sigmas`、`d_rgbs`），同时提供多线程 CPU 切片版与 CUDA/CPU 张量版。",
+    "why": "所有体神经渲染流水线均沿相机射线将采样密度 `sigma` 与辐射亮度 `c` 积分为像素颜色、期望深度与累积不透明度。融合射线步进及其逆序后缀反向传播可省去存储庞大的逐采样自动求导图。",
+    "internals": "在 CPU 上使用并行互不重叠射线带（前向 `parallel_4_chunks_mut_scoped`，反向 `parallel_2_bands_mut_scoped`），在 CUDA 上经 `*_tensor` 封装调用 `synop_nerf_volume_render_{fwd,bwd}_f32` NVRTC 内核。反向维护初始化为 `bg_rgb` 的后缀合成颜色 `c_suffix`，实现每条射线 `O(S)` 的精确反向微分。",
+    "params": [
+      "展平为 `[n_rays, n_samples]` 的逐采样体密度、步长区间与深度（负 `sigmas`/`deltas` 截断为 `0.0`）。",
+      "逐采样发射颜色 `[n_rays, n_samples, 3]`。",
+      "批射线数、每射线采样点数及由最终透射率加权的背景颜色。",
+      "关于渲染射线颜色的上游损失梯度 `[n_rays, 3]`。"
+    ],
+    "returns": "前向返回 `rgb [n_rays, 3]`、`depth [n_rays]`、`acc [n_rays]`、`weights [n_rays, n_samples]`。反向返回 `(d_sigmas [n_rays, n_samples], d_rgbs [n_rays, n_samples, 3])`。",
+    "errors": [
+      "当 `n_samples == 0` 时，前向以 `bg_rgb` 填充 `rgb_out` 并将 `depth`/`acc` 置零；反向返回全零向量。"
+    ],
+    "compare": {
+      "bad_title": "O(S^2) 嵌套反向循环重复计算透射率后缀",
+      "good_title": "线性时间 O(S) 后缀累加反向传播"
+    }
+  },
+  "nms-2d": {
+    "summary": "基于 `f32::total_cmp` 排序的 `xyxy` 边界框与置信度贪婪非极大值抑制，确保非有限分数绝不会触发排序 panic。",
+    "why": "目标检测器会为同一实例产出重叠预测框。一旦量化或不稳定预测头泄露出 `NaN` 置信度，标准 Rust `partial_cmp().unwrap()` 就会 panic；`nms_2d` 在以 `total_cmp` 排序前先过滤非有限值，`try_nms_2d` 则提供严格的可失败边界。",
+    "internals": "按 `scores[i].is_finite()` 过滤 `(0..boxes.len().min(scores.len()))`，经 `scores[j].total_cmp(&scores[i])` 降序排列索引，并在 `inter / (area_a + area_b - inter).max(1e-9) > iou_threshold` 时迭代抑制低分框。",
+    "params": [
+      "`[x1, y1, x2, y2]` 坐标下的候选边界框。",
+      "逐框置信度分数。`nms_2d` 丢弃非有限条目；`try_nms_2d` 直接返回错误拒绝它们。",
+      "与高分保留框满足 `IoU > iou_threshold` 的边界框将被抑制。"
+    ],
+    "returns": "按置信度降序排列的保留框索引。",
+    "errors": [
+      "若 `boxes.len() != scores.len()`、`iou_threshold` 非有限或 `scores` 中含任意非有限元素，`try_nms_2d` 将返回此错误。"
+    ],
+    "compare": {
+      "bad_title": "单个 NaN 分数就会让 partial_cmp().unwrap() 触发 panic",
+      "good_title": "全序排序与显式非有限值过滤"
+    }
+  },
+  "pointnet2-set-abstraction": {
+    "summary": "PointNet++ 集合抽象层（Qi et al., NeurIPS 2017），组合确定性 L2 `farthest_point_sampling`、`ball_query` 邻域分组、作用于 `[p_j - p_c || f_j]` 的共享 2 层 ReLU MLP 与对称最大池化。",
+    "why": "来自 LiDAR 或深度相机的不规则 3D 点云缺乏规则像素网格。层次化集合抽象将 `N` 个点缩减为 `S` 个代表质心，同时编码平移不变的局部几何（`p_j - p_c`）并通过最大池化提取排列不变的邻域特征。",
+    "internals": "将每个邻点的坐标中心化至对应质心（`p_j - p_c`），拼接可选点特征，将 `[S * max_samples, coord_dim + in_feat_dim]` 展平送入 `mlp_1 -> ReLU -> mlp_2`，最后以初始值 `f32::NEG_INFINITY` 执行逐元素最大池化归约。",
+    "params": [
+      "经确定性 `farthest_point_sampling`（从索引 `0` 开始）选出的质心数 `S`。",
+      "欧氏球查询搜索半径及每个质心的最大邻点数 `K`（空位以质心索引填充）。",
+      "空间坐标维度（通常为 `3`）及可选逐点输入特征宽度（仅几何时为 `0`）。",
+      "共享 MLP 隐藏宽度及每质心池化输出特征维度。"
+    ],
+    "returns": "`forward_infer` 返回 `(centroid_coords [S, coord_dim], pooled_features [S, out_dim], centroid_indices)`。",
+    "errors": [
+      "若 `farthest_point_sampling`、查询张量转换或 `ball_query` 失败则返回错误。"
+    ],
+    "compare": {
+      "bad_title": "直接输入原始世界坐标会破坏局部平移不变性",
+      "good_title": "相对质心分组 [p_j - p_c || f_j] + 对称最大池化"
+    }
+  },
+  "roi-align-2d": {
+    "summary": "使用无空间量化的双线性插值，从四维 `[N, C, H, W]` 张量中为 `[R, 5]` 感兴趣区域提取固定尺寸 `(pooled_h, pooled_w)` 特征图。",
+    "why": "两阶段检测器与实例分割器（Faster R-CNN、Mask R-CNN）要求候选框与 FPN 特征图之间具备亚像素对齐。RoIAlign 通过箱内规则网格采样及可选的 `-0.5` 像素中心对齐（`aligned = true`）消除了 RoIPool 的整数舍入误差。",
+    "internals": "在 CUDA 上下文下，通过 NVRTC 启动一维网格（每块 256 线程）覆盖 `R * C * pooled_h * pooled_w` 个元素的 `synop_roi_align_2d_f32`。在 CPU 上，通过 `parallel_chunks_mut_ctx` 并行处理互不重叠的 `[pooled_h * pooled_w]` 输出平面。`y < -1.0`、`y > H`、`x < -1.0` 或 `x > W` 的越界采样点贡献 `0.0`，而 `[-1, H]` 内的边界点截断至边缘像素。",
+    "params": [
+      "用于选择原生 CUDA NVRTC 内核（`synop_roi_align_2d_f32`）或 CPU 工作窃取线程池的计算执行上下文。",
+      "形状为 `[N, C, H, W]` 的输入四维 NCHW 特征图张量。",
+      "形状为 `[R, 5]` 的二维区域张量，每行存储 `[batch_idx, x1, y1, x2, y2]`。",
+      "每个池化 RoI 的输出空间高度。",
+      "每个池化 RoI 的输出空间宽度。",
+      "将 RoI 输入坐标映射至特征图坐标的乘法缩放系数（如 `1.0 / stride`）。",
+      "每箱每轴的网格采样点数；值 `<= 0` 时自适应取 `ceil(roi_size / pooled_size)`。",
+      "为 `true` 时将缩放后的框坐标偏移 `-0.5` 以实现连续中心对齐，且允许亚像素框宽而不截断至 `1.0`。"
+    ],
+    "returns": "形状为 `[R, C, pooled_h, pooled_w]` 的 FP32 张量，包含每个 RoI 的平均池化双线性采样结果。",
+    "errors": [
+      "`feat.rank() != 4`、`rois.rank() != 2` 或 `rois.dims()[1] != 5`。"
+    ],
+    "compare": {
+      "bad_title": "未对齐的整数截断使小目标特征发生偏移",
+      "good_title": "配合 aligned = true 的连续双线性采样"
+    }
+  },
+  "sinc-resample": {
+    "summary": "使用在 `f64` 精度下跨并行 CPU 切片求值的 Kaiser-Bessel 窗化 sinc 低通滤波器，执行抗混叠采样率转换（`orig_freq -> new_freq`）。",
+    "why": "语音数据集常见 48 kHz、44.1 kHz、24 kHz 或 8 kHz，而声学模型通常需要固定采样率（一般为 16 kHz）。线性插值会引起高频混叠失真；`resample_sinc` 提供与 `torchaudio` 一致的高 beta（`14.769656`）Kaiser sinc 核并支撑 `pitch_shift_waveform`。",
+    "internals": "通过幂级数计算修正贝塞尔函数 `I_0(x)` 直至 `term < 1e-15 * sum`，设抗混叠截止频率 `cutoff = rolloff * min(new_freq / orig_freq, 1.0)`，按输出采样点归一化权重，并经 `parallel_slice_mut_scoped` 以 512 采样点分块并行计算。",
+    "params": [
+      "输入单声道 PCM 波形。",
+      "源与目标采样率（Hz，均须 `> 0`；相等时直接返回输入克隆）。",
+      "sinc 核单侧过零点数（下限截断为 `>= 2`）。",
+      "相对于奈奎斯特频率的截止频率比例（截断至 `[0.1, 1.0]`）。",
+      "控制阻带衰减的 Kaiser 窗形状参数。"
+    ],
+    "returns": "长度为 `ceil(signal.len() * new_freq / orig_freq)` 的重采样波形。",
+    "errors": [
+      "`orig_freq == 0` 或 `new_freq == 0`。"
+    ],
+    "compare": {
+      "bad_title": "朴素抽样会将高频信号混叠至语音频带",
+      "good_title": "f64 精度的 Kaiser 窗抗混叠 sinc 滤波器"
+    }
+  },
+  "spec-augment": {
+    "summary": "对 `[n_frames, n_bins]` 频谱图施加由 Philox 确定性驱动的 SpecAugment 频域与时域掩码；`spec_augment_batch` 进一步在 `[B, T, F]` 批次上支持分段线性 TimeWarping。",
+    "why": "若缺乏频谱掩码，ASR 模型（Conformer、RNN-T、Whisper 微调）极易过拟合特定频带或语速时序。为批次内每个样本分配独立 Philox 子种子可保证各工作进程间增强结果逐位一致。",
+    "internals": "`spec_augment_batch` 为样本 `b` 分配黄金比例混合子种子 `seed + (b + 1) * 0x9E37_79B9_7F4A_7C15`，当 `n_frames > 2 * time_warp_w + 1` 时可选绕锚点 `t0 -> t0 + delta` 线性扭曲时间轴，再经 `parallel_chunks_mut_scoped` 并行施加频域/时域掩码。",
+    "params": [
+      "展平为 `[n_frames, n_bins]`（或 `[batch, n_frames, n_bins]`）的输入对数梅尔或幅度谱。",
+      "分段线性 TimeWarping 的最大水平锚点偏移（`0` 禁用扭曲）。",
+      "最大掩码频率宽度（截断至 `n_bins`）及随机频域条带数。",
+      "最大掩码帧数（截断至 `n_frames`）及随机时域条带数。",
+      "写入掩码单元格的填充值（如 CMVN 后的 `0.0`）与确定性 Philox 种子。"
+    ],
+    "returns": "与输入形状一致的增强频谱图。",
+    "errors": [
+      "若 `batch == 0` 或 `specs.len() != batch * n_frames * n_bins`，`spec_augment_batch` 将返回错误。"
+    ],
+    "compare": {
+      "bad_title": "批内共享 RNG 流会在批大小变化时使掩码错位",
+      "good_title": "spec_augment_batch 采用逐样本黄金比例 Philox 子种子"
+    }
+  },
+  "stft-istft": {
+    "summary": "正反短时傅里叶变换（STFT/iSTFT），支持 Hann/Hamming/Blackman/Rectangular 窗、可选中心反射/零填充（`StftConfig`）、`1/sqrt(n_fft)` 归一化以及批量 CPU 并行执行（`stft_batch`/`istft_batch`）。",
+    "why": "频谱声学特征、相位声码器与 Griffin-Lim 合成均依赖可逆的时频分帧。`istft` 应用精确的恒定重叠相加（COLA）平方窗归一化，使 `istft_ex(stft_ex(x))` 能在浮点精度下完美重建 `x`。",
+    "internals": "在 `f64` 复数精度（`C64`）下使用任意长度 `fft_1d`（Cooley-Tukey / Bluestein），并在 `istft` 重建时保持共轭对称性。当 `center = true` 时，`stft_ex` 按 `StftPadMode::Reflect` 或 `ConstantZero` 在两端各填充 `n_fft / 2`，`istft_ex` 再精确裁剪回 `orig_len`。",
+    "params": [
+      "`stft`/`stft_ex` 传入实数单声道波形；`istft`/`istft_ex` 传入行主序 `[num_frames, n_fft/2 + 1]` 复数频谱。",
+      "FFT 帧长（每帧采样点数；产生 `n_fft / 2 + 1` 个正频率 bin）。",
+      "相邻 STFT 帧间的采样点步长。",
+      "字段：`n_fft`（512）、`hop_length`（128）、`window`（`WindowKind::Hann`）、`center`（`true`）、`pad_mode`（`StftPadMode::Reflect`）、`normalized`（`false`）。"
+    ],
+    "returns": "`stft`/`stft_ex` 返回 `(num_frames, n_bins, complex_spec)`；`istft`/`istft_ex` 返回重建的时域 PCM。",
+    "errors": [
+      "`n_fft == 0`、`hop_length == 0`、`signal.len() < n_fft`（未填充 `stft`），或 `spec.len() != num_frames * (n_fft / 2 + 1)`。"
+    ],
+    "compare": {
+      "bad_title": "未经平方窗归一化的重叠相加会导致幅值畸变",
+      "good_title": "istft 内建精确 COLA 平方窗归一化"
+    }
+  },
+  "vision-backbones": {
+    "summary": "零外部 crate 的视觉骨干构建块，覆盖 ConvNeXt、Swin Transformer、ViT/DINOv2（`VitVisionBlock` + `PatchEmbed2d`）、EfficientNet（`MbConvBlock` + `SqueezeExcite2d` + `LayerScale2d`）与多尺度 `FeaturePyramidNetwork`。",
+    "why": "检测、分割与视觉基础编码器共同复用了少量核心架构块。直接基于 `synop-nn` 层（`Conv2d`、`Linear`、`LayerNorm`）与 `ParamOverlay` 实现这些块，可原生支持实时 LoRA/QLoRA 参数解析、`PortModule` 图执行以及统一的 C99/Python 绑定。",
+    "internals": "`ConvNeXtBlock::forward_nchw` 在 `[B, C, H, W]` 上依次执行深度 `Conv2d`、`LayerNorm` 通道归一化、倒瓶颈 `pwconv1`/`pwconv2` 及 `LayerScale2d` 缩放。`SwinTransformerBlock::forward_nhwc` 结合 `cyclic_shift_2d_tensor`、`window_partition_2d_tensor`、相对位置偏置注意力与 `window_reverse_2d_tensor`。`FeaturePyramidNetwork::forward_pyramid` 按由粗到细顺序遍历 `[C2, C3, ...]` 并输出 `[P2, P3, ...]`。",
+    "params": [
+      "构建深度卷积 + LayerNorm + 倒瓶颈逐点 MLP + `LayerScale2d` 残差块。",
+      "构建带可学习二维相对位置偏置表 `[(2*Ws - 1)^2, num_heads]` 的 W-MSA / SW-MSA 块。",
+      "构建带双 `LayerScale2d` 残差门控（`ls1`、`ls2`）的 Pre-Norm ViT / DINOv2 / EVA-02 Transformer 块。",
+      "构建带深度卷积与 `SqueezeExcite2d` 的 EfficientNet/MobileNet 倒残差块。",
+      "构建包含 1x1 侧边卷积、2x 双线性上采样与 3x3 平滑卷积的自顶向下 FPN。"
+    ],
+    "returns": "实现 `Module`（及面向 `ParamOverlay` 适配器的 `forward_*_with_overlay`）的已初始化视觉块。",
+    "errors": [
+      "若 `SwinTransformerBlock`/`VitVisionBlock` 中 `dim % num_heads != 0`，或张量秩/形状与块布局（NCHW/NHWC/tokens）不符，则报错。"
+    ],
+    "compare": {
+      "bad_title": "临时编写的前向循环绕过了 ParamOverlay 与命名参数",
+      "good_title": "统一实现 Module 且支持 overlay 的骨干构建块"
+    }
+  },
+  "window-partition-2d": {
+    "summary": "将 NHWC 特征图 `[B, H, W, C]` 划分为互不重叠的 `[B * (H/Ws) * (W/Ws), Ws*Ws, C]` Swin 注意力窗口，并配套 `window_reverse_2d`、`cyclic_shift_2d` 及设备常驻 `*_tensor` 变体。",
+    "why": "Swin Transformer 以局部窗口注意力（`O(HW * Ws^2)`）取代全局 `O((HW)^2)` 自注意力并交替执行移位窗口（`SW-MSA`）。融合的 CUDA 与并行 CPU 窗口划分、逆变换及循环移位实现可让分层视觉骨干摆脱多步 reshape/transpose 中间分配。",
+    "internals": "`window_partition_2d_tensor` 与 `window_reverse_2d_tensor` 在 CUDA 上均通过方向标志（`0` = 划分，`1` = 逆变换）启动 `synop_window_partition_2d_f32`。在 CPU 上，`parallel_chunks_mut_scoped` 跨作用域线程并行写入互不重叠的窗口（划分）或行（逆变换/移位）。",
+    "params": [
+      "划分/移位时输入 NHWC 特征图 `[B, H, W, C]`；逆变换时输入窗口化缓冲区 `[B*(H/Ws)*(W/Ws), Ws*Ws, C]`。",
+      "批大小、空间高度、空间宽度与通道数。",
+      "正方形窗口边长。须满足 `ws > 0` 且 `h`、`w` 均可被 `ws` 整除。",
+      "`cyclic_shift_2d` / `cyclic_shift_2d_tensor` 用于移位窗口注意力的有符号循环滚动偏移量。"
+    ],
+    "returns": "划分返回窗口化 `[B*(H/Ws)*(W/Ws), Ws*Ws, C]` 缓冲区/张量；逆变换与循环移位返回恢复后的 `[B, H, W, C]`。",
+    "errors": [
+      "`ws == 0`、`h % ws != 0` 或 `w % ws != 0`。"
+    ],
+    "compare": {
+      "bad_title": "每个 Swin 层串联 6D reshape + permute 造成额外分配",
+      "good_title": "直接单遍窗口划分与逆变换内核"
+    }
+  }
+}

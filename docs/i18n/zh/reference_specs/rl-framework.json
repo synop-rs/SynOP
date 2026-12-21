@@ -1,0 +1,591 @@
+{
+  "_groups": {
+    "1. Training Framework & Replay Buffers": "1. 训练框架与回放缓冲区",
+    "2. All 20 Live Universal RL Trainers": "2. 全部 20 个实时通用 RL 训练器"
+  },
+  "advantage-estimators": {
+    "summary": "组相对与轨迹优势/回报估计器：`GrpoGroupNormalizer`（GRPO / Dr.GRPO）、`RlooEstimator`、`GaeEstimator`、`monte_carlo_returns` 与 `n_step_td_targets`。",
+    "why": "在 LLM RLVR、Flow-GRPO、Video-GRPO、Audio-LM GRPO 以及控制 PPO 之间共享，确保每个训练器都使用一致的 `f64` 累加基线与 `NumericFirewall` 检查。",
+    "internals": "所有归约均在 `f64` 中累加后再转换回 `f32`。单样本组（`K == 1`）在 `RlooEstimator` 中返回 `0.0`。`GaeEstimator` 在 `normalize == true && n > 1` 时使用分母 `std + 1e-8` 对优势进行归一化，同时保持 `returns = gae + values[t]` 未归一化。",
+    "params": [
+      "每个 rollout 样本对应的提示词组标识符（通过 `BTreeMap` 确定性分组）。",
+      "与 `group_ids` 或轨迹步对齐的有限标量奖励。",
+      "`true` = 标准 GRPO；`false` = Dr.GRPO（消除 `1 / std` 难度偏差）。",
+      "加到组标准差上的数值稳定性常数。",
+      "用于 `GaeEstimator`、`monte_carlo_returns` 与 `n_step_td_targets` 的折扣因子。",
+      "GAE 迹衰减参数（Python 中为 `gae_lambda`）。"
+    ],
+    "returns": "`grpo_advantages` 与 `rloo_advantages` 返回逐样本优势；`GaeEstimator::compute` 返回 `GaeOutput { advantages, returns }`。",
+    "errors": [
+      "`rewards` 切片为空。",
+      "`group_ids`/`rewards` 或 `rewards`/`values`/`dones` 长度不匹配。",
+      "`ensure_finite_*` 检测到非有限输入或输出标量。"
+    ],
+    "compare": {
+      "bad_title": "将零方差组除以极小的 epsilon",
+      "good_title": "Dr.GRPO 与 RLOO 无偏基线"
+    }
+  },
+  "audio-lm-dpo-trainer": {
+    "summary": "面向语音/音频语言模型的离线成对偏好优化训练器（`PreferencePair<AudioLmRollout>`），在加权文本与 RVQ 码本流上支持 `Sigmoid`、`Ipo`、`Cdpo` 与 `SimPo`。",
+    "why": "默认按长度独立归一化每条流（`length_normalize = true`），防止长音频帧在偏好边际中淹没短转录文本 token。",
+    "internals": "`weighted_scalar_and_factors` 分别对文本和每个 RVQ 码本流做归约，为每条语音构造权重归一化的标量得分，调用 `dpo_loss`，并将精确的链式法则因子分散写回扁平化的音频对数概率梯度。",
+    "params": [
+      "偏好逆温度（必须有限且 `> 0.0`）。",
+      "`Sigmoid`、`Ipo`、`Cdpo { label_smoothing }` 或 `SimPo { gamma }`。",
+      "文本通道对数概率均值的权重。",
+      "每个 RVQ 码本通道的权重。",
+      "按每条流自身的 token/帧数进行归一化。"
+    ],
+    "returns": "输出指标：`audio_lm_dpo/loss`、`audio_lm_dpo/accuracy`、`audio_lm_dpo/margin`、`train/grad_norm`。",
+    "errors": [
+      "`beta <= 0.0` 或 `beta` 为非有限值。",
+      "`pairs` 切片为空。"
+    ],
+    "compare": {
+      "bad_title": "不做长度归一化直接求和文本与 4 条 RVQ 流",
+      "good_title": "加权 DPO 前执行逐流长度归一化"
+    }
+  },
+  "audio-lm-grpo-trainer": {
+    "summary": "面向语音/全模态模型（Moshi、Qwen2.5-Omni、CosyVoice 风格）的多码本音频语言模型 GRPO 训练器，结合加权文本 + RVQ 码本与双工音文语速对齐惩罚。",
+    "why": "在语义准确性（文本 token / 粗粒度 RVQ 第 0 层）与声学保真度（细粒度 RVQ 第 `1..Q-1` 层）之间取得平衡，同时惩罚过长静音或过快语速。",
+    "internals": "通过 `unflatten_audio_log_probs` 将 `[text..., cb0..., cb1..., ...]` 反扁平化，应用 `audio_text_alignment_loss` 塑造奖励，计算组优势，并调用 `rvq_multi_codebook_grpo_loss`。",
+    "params": [
+      "文本/转录 token 流的损失权重。",
+      "从粗粒度语义到细粒度声学码本的逐层 RVQ 权重。",
+      "双工音文对齐惩罚权重（`0.0` 表示禁用）。",
+      "每个文本 token 对应的可接受语速编解码帧数区间。"
+    ],
+    "returns": "输出指标：`audio_lm_grpo/loss`、`audio_lm_grpo/kl`、`audio_lm_grpo/clip_fraction`、`audio_lm_grpo/raw_reward_mean`、`audio_lm_grpo/alignment_penalty`、`audio_lm_grpo/mean_duration_sec`、`audio_lm_grpo/mean_codebooks`、`train/grad_norm`。",
+    "errors": [
+      "非 `AudioLm` 载荷、`group_size == 0` 或 `ppo_epochs == 0`。",
+      "扁平化对数概率长度与 `text + sum(codebooks)` 不一致。"
+    ],
+    "compare": {
+      "bad_title": "对全部 8 个 RVQ 码本等权加权（损害可懂度）",
+      "good_title": "层级化文本/码本衰减配合对齐区间约束"
+    }
+  },
+  "audio-lm-opd-trainer": {
+    "summary": "音频语言模型在线策略蒸馏训练器，支持 `SpeechToSpeech`（完整文本 + RVQ 教师）以及跨模态 `TextTeacherToAudioStudent`（纯文本 LLM 教师 + 声学 `ReferencePolicy` 锚点）。",
+    "why": "将强纯文本 LLM 教师的推理/指令遵循能力直接迁移至语音 Codec-LM，同时避免破坏语音自然度或说话人音色。",
+    "internals": "在 `SpeechToSpeech` 模式下，教师对数概率会按文本 + 码本反扁平化。在 `TextTeacherToAudioStudent` 模式下，文本教师仅监督 `text_ids`，同时 `with_acoustic_ref` 锚定声学 RVQ 层防止漂移。",
+    "params": [
+      "`SpeechToSpeech` 或跨模态 `TextTeacherToAudioStudent`。",
+      "应用于受监督流的蒸馏散度。",
+      "文本通道蒸馏损失的权重。",
+      "每个 RVQ 码本的权重。",
+      "在跨模态模式下将声学码本约束在 `acoustic_ref` 附近的锚点 KL 权重。"
+    ],
+    "returns": "输出指标：`audio_lm_opd/loss`、`audio_lm_opd/text_loss`、`audio_lm_opd/audio_loss`、`train/grad_norm`。",
+    "errors": [
+      "非 `AudioLm` 载荷或无效的 `TrainConfig`。",
+      "`prompts` 切片为空。"
+    ],
+    "compare": {
+      "bad_title": "无声学 KL 锚点直接蒸馏文本 LLM",
+      "good_title": "TextTeacherToAudioStudent 配合冻结的 acoustic_ref"
+    }
+  },
+  "callback-chain": {
+    "summary": "可组合的遥测扇出器（`CallbackChain`）、内存记录器（`HistoryCallback`）以及发出 `TrainEvent` 快照的 Welford 尖峰/非有限值守卫（`DiagnosticsCallback`）。",
+    "why": "将每个第 6 层训练器直接连接到 W&B、TensorBoard、OpenTelemetry 或 `synop-inspect` 的 HTML/Markdown/JSON 取证报告，并通过 `CallbackAction::StopTraining` 实现干净的早停。",
+    "internals": "`CallbackChain::emit` 会调用每一个已注册回调，即使前面的回调已返回 `StopTraining`，只要任一回调提出请求最终便返回 `StopTraining`。`DiagnosticsCallback` 为 `loss` 与 `grad_norm` 分别维护独立的 `OnlineWelfordState` 跟踪器，并可选调用 `DiagnosticsProbeFn` 钩子执行 Jacobian/Gradient/Norm 透镜探针。",
+    "params": [
+      "嵌入导出 JSON/Markdown/HTML 诊断快照的标签。",
+      "`TrainEvent::StepEnd` 的检查步幅（钳制为 `>= 1`）。",
+      "保留的 `DiagnosticsSnapshot` 条目的有界环形容量。",
+      "在 `loss` 与 `grad_norm` 上触发 `Warn` 发现项的 Welford z 分数阈值。",
+      "当出现任意 `Critical` 发现项时返回 `CallbackAction::StopTraining`。"
+    ],
+    "returns": "返回 `Continue` 或 `StopTraining`。`DiagnosticsCallback` 暴露 `export_latest_json()`、`export_latest_markdown()` 与 `export_latest_html()`。",
+    "errors": [
+      "`metrics` 中的任意标量为 `NaN` 或 `Inf`（`metric_non_finite` 发现项）。",
+      "经过 5 个预热步后，`loss` 或 `grad_norm` 的 z 分数超过 `spike_z_threshold`。"
+    ],
+    "compare": {
+      "bad_title": "忽略 NaN 尖峰直到损失连续数小时打印 nan",
+      "good_title": "自动化 Welford 尖峰检测与干净早停"
+    }
+  },
+  "checkpoint-store": {
+    "summary": "与框架无关的检查点 SPI（`CheckpointPort`）、快照 DTO（`CheckpointMeta`、`CheckpointSnapshot`）以及零 I/O 的默认 `InMemoryCheckpointStore`。",
+    "why": "使训练器与对象存储 SDK（S3、GCS、NFS、safetensors 注册中心）解耦。外部服务只需实现三个精简方法，测试即可在内存中零文件系统开销运行。",
+    "internals": "`InMemoryCheckpointStore` 通过 `std::sync::Mutex` 保护 `BTreeMap<String, CheckpointSnapshot>`，并使用 `unwrap_or_else(|e| e.into_inner())` 从中毒锁中安全恢复。诸如 `GrpoTrainer` 与 `SftTrainer` 的训练器会在 `checkpoint_every` 触发时自动调用 `save` 并发出 `TrainEvent::CheckpointSaved`。",
+    "params": [
+      "`step`、`tag`、`weight_generation` 以及标量 `metrics` 快照。",
+      "扁平化为小端 `f32` 切片的具名参数张量。",
+      "用于优化器动量、回放元数据或适配器标签的不透明二进制块。",
+      "传递给 `load` 的逻辑检查点标识符。"
+    ],
+    "returns": "`save` 返回已持久化的标签/URI；`load` 返回克隆的 `CheckpointSnapshot`；`list_tags` 返回已排序的标签名。",
+    "errors": [
+      "请求的 `tag` 在 `InMemoryCheckpointStore` 中不存在，或后端存储失败。"
+    ],
+    "compare": {
+      "bad_title": "在训练循环内硬编码 pickle 检查点转储",
+      "good_title": "扁平化零 pickle 的 CheckpointPort SPI"
+    }
+  },
+  "diffusion-dpo-trainer": {
+    "summary": "面向图像（`T = 1`）与视频（`T > 1`）生成对的离线偏好优化训练器，使用相对于冻结参考速度/噪声预测的去噪误差边际。",
+    "why": "无需在线奖励模型或 SDE 步对数概率，即可直接从 `(chosen, rejected)` 视觉偏好数据集对齐扩散或流模型。",
+    "internals": "调用 `policy.compute_log_probs(&samples)` 查询扁平化的当前速度/噪声预测（若为空则回退至 `pair.*.pred_velocity_or_eps`），在 `diffusion_dpo_loss` 中与 `ref_velocity_or_eps` 比较 MSE 误差差值，并对 `pairs.len()` 求梯度平均。",
+    "params": [
+      "共享学习率、梯度裁剪与随机种子。",
+      "逆温度（像素/潜空间 MSE 取 `500..5000`；归一化流速度取 `1..10`）。"
+    ],
+    "returns": "输出指标：`diffusion_dpo/loss`、`diffusion_dpo/margin`、`diffusion_dpo/accuracy`、`train/grad_norm`。",
+    "errors": [
+      "`beta <= 0.0` 或 `beta` 为非有限值。",
+      "`pairs` 切片为空。"
+    ],
+    "compare": {
+      "bad_title": "在原始扩散 MSE 上沿用 LLM 的 beta=0.1",
+      "good_title": "让 beta 尺度与目标 MSE 量级相匹配"
+    }
+  },
+  "dmd-trainer": {
+    "summary": "双时间尺度分布匹配蒸馏（`DmdTrainer`），借助冻结的真实分数教师、在线伪分数批评器、可选 GAN 判别器及可选 ODE 锚点，将 50 步扩散/流生成器压缩为 1–4 步。",
+    "why": "以纯 DMD2 模式运行时，无需成对 ODE 轨迹即可直接在加噪潜空间中匹配生成器边缘分布（`s_fake - s_real`）。",
+    "internals": "生成 `x_fake = G_theta(z, c, 1.0)`，经由矫正流 `x_t = (1 - t) * x_fake + t * eps` 重新加噪（`t` 钳制于 `[1e-4, 1 - 1e-4]`），执行 `fake_score_steps_per_gen_step` 次批评器步及可选 GAN 批评器步，随后调用 `apply_generator_step`。",
+    "params": [
+      "在线伪分数批评器学习率（必须有限且 `> 0.0`）。",
+      "每次生成器更新对应的批评器更新次数（DMD2 通常为 `3..5`）。",
+      "用 `mean(|x_fake - s_real|)` 对 `(s_fake - s_real)` 进行归一化。",
+      "可选 DMD2 GAN 生成器损失权重（`0.0` 禁用该头）。",
+      "可选 DMD 成对 ODE 回归锚点权重。"
+    ],
+    "returns": "输出指标：`dmd/loss`、`dmd/score_matching_loss`、`dmd/fake_critic_loss`、`dmd/anchor_loss`、`dmd/gan_critic_loss`、`dmd/gan_gen_loss`、`train/grad_norm`。",
+    "errors": [
+      "`fake_score_lr <= 0.0` 或无效的 `TrainConfig`。",
+      "`batch` 切片为空。",
+      "矫正流重新加噪时 `x0.len() != eps.len()`。"
+    ],
+    "compare": {
+      "bad_title": "1:1 生成器与批评器同步更新导致模式坍缩",
+      "good_title": "带归一化梯度的双时间尺度批评器跟踪"
+    }
+  },
+  "dpo-trainer": {
+    "summary": "统一的离线偏好训练器，经由 `PreferenceAlgorithm` 支持 6 种目标：`Sigmoid` DPO、`Ipo`、`Cdpo`、`SimPo`（无参考模型）、`Orpo`（无参考模型）以及非成对 `Kto`（`train_kto_step`）。",
+    "why": "无需启动在线 rollout 引擎，即可直接在静态 `(chosen, rejected)` 对或二元点赞/点踩日志上训练。`SimPo` 与 `Orpo` 省去冻结参考模型以节省显存。",
+    "internals": "`reduce_seq_logp` 在 `length_normalize || force_avg`（`SimPo`/`Orpo`）时对 token 对数概率取均值。`dpo_loss` 与 `orpo_loss` 计算精确的标量边际，并在调用 `policy.apply_step` 之前将解析梯度分配回 chosen 与 rejected token。",
+    "params": [
+      "缩放对数比率边际的逆温度（必须有限且 `> 0.0`）。",
+      "`Dpo(Sigmoid|Ipo|Cdpo|SimPo)`、`Orpo { lambda }` 或 `Kto { ... }`。",
+      "将序列对数概率除以回复长度（`SimPo` 与 `Orpo` 自动强制开启）。",
+      "冻结参考模型（`SimPo` 与 `Orpo` 允许为 `None`）。"
+    ],
+    "returns": "成对指标：`dpo/loss`、`dpo/accuracy`、`dpo/margin`、`dpo/chosen_reward`、`dpo/rejected_reward`、`train/grad_norm`。KTO 指标：`kto/loss`、`train/grad_norm`。",
+    "errors": [
+      "`beta <= 0.0`、`beta` 非有限，或在 `algorithm` 为 `Kto` 时调用 `train_step`。",
+      "`pairs` 或 `batch` 切片为空。"
+    ],
+    "compare": {
+      "bad_title": "在含噪且不等长的偏好对上使用原始求和 DPO",
+      "good_title": "长度归一化的 SimPO（无参考）或 IPO"
+    }
+  },
+  "dqn-trainer": {
+    "summary": "面向离散动作空间的离线策略 Double-DQN 训练器，包含线性 epsilon-greedy 衰减、Huber 损失、`ReplayBuffer`/PER 优先级更新以及硬同步或 Polyak 目标同步。",
+    "why": "通过使用在线 Q 网络选择 `argmax` 动作并由目标 Q 网络评估，消除普通 DQN 的过高估计偏差。",
+    "internals": "使用专用确定性 PRNG（`seed ^ 0xD00D_F00D`）以概率 `epsilon()` 选择随机动作。计算 Double-DQN Huber 损失，并在配合 `PrioritizedReplayBuffer` 时自动调用 `replay.update_priorities`。",
+    "params": [
+      "折扣因子。",
+      "开始训练前的批大小与预热转移步数。",
+      "目标网络同步间隔与 Polyak 因子（`1.0` = 硬拷贝）。",
+      "Huber 损失转折阈值 delta。",
+      "线性 epsilon-greedy 探索衰减调度。"
+    ],
+    "returns": "输出指标：`dqn/loss`、`dqn/epsilon`、`dqn/mean_step_reward`、`dqn/env_steps`、`train/grad_norm`。",
+    "errors": [
+      "环境未暴露满足 `n > 0` 的 `ActionSpace::Discrete(n)`。",
+      "环境返回非有限奖励。"
+    ],
+    "compare": {
+      "bad_title": "普通 DQN 在目标 Q 上取 max（高估 Q 值）",
+      "good_title": "Double-DQN + Huber + PER 优先级反馈"
+    }
+  },
+  "dreamer-trainer": {
+    "summary": "基于世界模型的强化学习训练器（`DreamerTrainer`），将 `WorldModelBackend`（RSSM 动力学/奖励/延续头）、`Env` 与 `ReplayBuffer` 同潜空间想象 `dreamer_lambda_returns` 相结合。",
+    "why": "完全在短程想象潜轨迹（`imagination_horizon`）内学习策略，避免反复冲击缓慢或脆弱的真实模拟器/机器人。",
+    "internals": "经由 `world.act_real` 在真实环境中交互，将转移存入 `replay`，在回放批次上更新世界模型，推演 `imagine_rollouts(start_obs, imagination_horizon)`，计算 `dreamer_lambda_returns` 与 `rets - values` 优势，并调用 `update_actor_critic_imagined`。配合 `symlog` / `symexp` 与 `world_dynamics_kl_loss` 自由比特内核使用。",
+    "params": [
+      "RSSM 动力学、编码器、奖励及延续头的学习率。",
+      "世界模型更新前的回放批大小与预热步数。",
+      "潜空间想象推演长度 `H`（必须 `>= 1`）。",
+      "用于 `dreamer_lambda_returns` 的折扣与 lambda 回报混合因子。"
+    ],
+    "returns": "输出指标：`dreamer/total_loss`、`dreamer/world_model_loss`、`dreamer/dynamics_kl`、`dreamer/actor_loss`、`dreamer/critic_loss`、`dreamer/real_step_reward`、`dreamer/env_steps`、`train/grad_norm`。",
+    "errors": [
+      "`imagination_horizon == 0`、`batch_size == 0` 或无效的 `TrainConfig`。",
+      "真实奖励、世界模型统计量或想象优势为非有限值。"
+    ],
+    "compare": {
+      "bad_title": "在稀疏且昂贵的机器人回合上做无模型更新",
+      "good_title": "潜空间 RSSM 想象 + lambda 回报 + symlog"
+    }
+  },
+  "env-ppo-trainer": {
+    "summary": "在线策略向量化环境 PPO 训练器，通过逐环境 `GaeEstimator` 自举将 `ControlActorCritic` 与 `VecEnv`（`SyncVecEnv`）绑定，支持离散或连续控制。",
+    "why": "通过统一的 Rust PPO 核心驱动 Gymnasium、MuJoCo、IsaacLab、Unity ML-Agents、UE5 或 Android JNI 模拟器。",
+    "internals": "在 `new()` 中使用 `config.train.seed` 重置所有环境。每次 `train_step` 收集 `horizon * num_envs` 条转移，计算带终止自举的逐环境 GAE，并运行 `ppo_epochs` 轮调用 `ppo_clip_loss` 与 `agent.update` 的更新。",
+    "params": [
+      "每次更新前每个环境收集的时间步长度。",
+      "在 `rollout_steps * num_envs` 条转移上执行的裁剪 PPO 更新轮数。",
+      "逐环境 GAE 的折扣因子。",
+      "GAE 迹衰减系数。",
+      "PPO 比率裁剪边界。",
+      "价值 MSE 系数与熵奖励权重。"
+    ],
+    "returns": "输出指标：`env_ppo/loss`、`env_ppo/value_loss`、`env_ppo/clip_fraction`、`env_ppo/mean_step_reward`、`env_ppo/episodes_completed`、`env_ppo/env_steps_total`、`train/grad_norm`。",
+    "errors": [
+      "`rollout_steps == 0`、`ppo_epochs == 0` 或无效的 `TrainConfig`。",
+      "`VecEnv::step_all` 返回非有限奖励。"
+    ],
+    "compare": {
+      "bad_title": "将多个环境混入同一扁平 GAE 过程",
+      "good_title": "带 done 掩码的逐环境轨迹 GAE"
+    }
+  },
+  "flow-grpo-trainer": {
+    "summary": "统一的图像与视频扩散/流 GRPO 训练器，作用于 5D `[B, T, C, H, W]` 潜轨迹（`T == 1` 为图像，`T > 1` 为视频），并附带面向全局运动步的 `video_early_step_boost`。",
+    "why": "无需通过采样器反向传播，即可直接在 SDE 去噪步对数概率上优化不可微的美学、VQA、OCR 或物理奖励。",
+    "internals": "校验每个样本均为 `DenoisingTrajectory`，跟踪视频比例（`traj.is_video()`），计算组优势，并结合可选 `ref_policy` 与在去噪时间步上加权的 `video_early_step_boost` 应用 `ddpo_flow_grpo_loss`。",
+    "params": [
+      "每个提示词采样的去噪轨迹数（`>= 1`）。",
+      "面向流匹配的更紧 SDE 比率裁剪边界。",
+      "参考 KL 正则化权重。",
+      "`StandardGrpo`、`DrGrpo` 或 `Rloo`。",
+      "`T > 1` 时施加在早期去噪步上的乘性权重增益。"
+    ],
+    "returns": "输出指标：`flow_grpo/loss`、`flow_grpo/kl`、`flow_grpo/clip_fraction`、`flow_grpo/reward_mean`、`flow_grpo/video_ratio`、`flow_grpo/mean_frames`、`train/grad_norm`。",
+    "errors": [
+      "`group_size == 0`、`ppo_epochs == 0` 或非 `DenoisingTrajectory` 样本。",
+      "`prompts` 为空或 rollout 返回 0 条轨迹。"
+    ],
+    "compare": {
+      "bad_title": "在敏感的流 SDE 上复用宽泛的 LLM 裁剪边界（0.2）",
+      "good_title": "紧密的 0.1 SDE 裁剪配合视频早期步增益"
+    }
+  },
+  "grad-accum-controller": {
+    "summary": "带状态的微批累积计数器（`GradAccumController`），配合原地全局 L2 梯度裁剪（`clip_grad_norm_l2`）。",
+    "why": "将有效批大小与设备显存解耦，同时在 Rust、Python 与 C99 宿主间保持统一的累积缩放（`1 / accum_steps`）和 f64 累加的 L2 范数裁剪。",
+    "internals": "每当 `micro_step >= accum_steps` 时，`GradAccumController` 将 `micro_step` 重置为 `0` 并递增 `optimizer_step`。`accum_scale()` 返回 `1.0 / (accum_steps as f32)`，供宿主循环一致地缩放微批损失。当 `norm <= max_norm` 时，`clip_grad_norm_l2` 保持梯度原封不动。",
+    "params": [
+      "每个优化器步对应的微批数；在 `new()` 中钳制为 `>= 1`。",
+      "由 `clip_grad_norm_l2` 原地裁剪的扁平可变梯度缓冲区。",
+      "允许的最大全局 L2 范数阈值。"
+    ],
+    "returns": "`record_micro_step` 仅在步边界返回 `true`；`clip_grad_norm_l2` 以 `f64` 返回裁剪前的 L2 范数。",
+    "errors": [
+      "`clip_grad_norm_l2` 在 `f64` 中累加平方和，并在缩放前守卫 `norm > 0.0`。"
+    ],
+    "compare": {
+      "bad_title": "在 f32 中累加平方和（超过 1e19 即溢出）",
+      "good_title": "重新缩放前执行 f64 全局范数归约"
+    }
+  },
+  "grpo-trainer": {
+    "summary": "在线无批评器组相对 RLVR 训练器，支持 `StandardGrpo`、`DrGrpo` 与 `Rloo`、非对称 DAPO Clip-Higher（`clip_low`、`clip_high`）、Schulman KL（`K1`/`K2`/`K3`）、检查点保存以及 `WeightSyncPort`。",
+    "why": "面向可验证数学、代码与工具调用奖励的主力后训练器。移除批评器网络可减半显存占用，同时组相对基线在变长推理链上保持稳定。",
+    "internals": "依次执行 `rollout.generate(prompts, group_size)` -> `reward_fn.score(&samples)` -> 可选 `ref_policy.ref_log_probs` -> 组优势计算 -> `ppo_epochs` 次调用 `grpo_loss` 与 `policy.apply_step` -> 发出 `TrainEvent::RolloutEnd` 与 `StepEnd` -> 可选 `CheckpointPort::save` 与 `WeightSyncPort::sync_weights`。同时提供用于多步循环的 `train_prompt_batches`。",
+    "params": [
+      "共享学习率、`max_grad_norm`、`seed`、`checkpoint_every` 与 `weight_sync_every`。",
+      "每个提示词采样的补全数（`K`，RLVR 中通常为 `8..16`）。",
+      "在同一 rollout 批次上执行的裁剪代理更新轮数。",
+      "非对称裁剪边界；启用 DAPO Clip-Higher 时设 `clip_high = 0.28`。",
+      "参考 KL 惩罚权重（`0.0..0.04`）。",
+      "`K1`、`K2` 或非负 `K3` 估计器。",
+      "`StandardGrpo`、`DrGrpo` 或 `Rloo`。"
+    ],
+    "returns": "输出指标：`rollout/reward_mean`、`rollout/sample_count`、`grpo/loss`、`grpo/kl`、`grpo/clip_fraction`、`grpo/reward_mean`、`train/grad_norm` 以及可选的 `train/stop_requested`。",
+    "errors": [
+      "`group_size == 0`、`ppo_epochs == 0` 或无效的 `TrainConfig`。",
+      "`prompts` 切片为空，或 rollout 后端返回 0 个样本。",
+      "奖励结果数量与样本数量不一致。"
+    ],
+    "compare": {
+      "bad_title": "在长 CoT 上使用带 1/std 偏差的对称裁剪",
+      "good_title": "Dr.GRPO + DAPO Clip-Higher + 非负 K3 KL"
+    }
+  },
+  "kl-divergence-losses": {
+    "summary": "带 `[-20, 20]` 对数比率钳制的纯解析损失与梯度内核：`kl_divergence`（`K1`/`K2`/`K3`）、`ppo_clip_loss`、`grpo_loss`、`opd_divergence_loss` 与 `opd_hybrid_advantage`。",
+    "why": "在 Rust 中仅使用标量采样对数概率计算精确的 `dL / d(log_prob)` 信号，避免跨 RPC 传输全词表 logits，同时防止 `exp()` 溢出与负 KL 漂移。",
+    "internals": "`clamped_exp(x)` 在 `f64` 中将指数限制在 `[-20.0, 20.0]`。`grpo_loss` 委托给 `entropy_coef = 0.0` 的 `ppo_clip_loss`。`opd_hybrid_advantage` 在构造 `rl_weight * A_rl + opd_weight * (log_t - log_s)` 之前将 `log_t - log_s` 钳制在 `[-10.0, 10.0]`。在 `GeneralizedJsd` 与 `SkewKl` 中，混合对数概率使用 log-sum-exp 技巧。",
+    "params": [
+      "当前策略的逐 token 对数概率。",
+      "行为策略 rollout 的对数概率。",
+      "用于 KL 惩罚的可选冻结参考策略对数概率。",
+      "非对称 PPO/DAPO 裁剪边界 `[1 - clip_low, 1 + clip_high]`。",
+      "Schulman 估计器：`K1`、`K2` 或非负低方差 `K3`。",
+      "`ReverseKl`、`ForwardKl`、`GeneralizedJsd { beta }` 或 `SkewKl { alpha }`。"
+    ],
+    "returns": "返回损失标量、`clip_fraction`、`approx_kl` / `mean_log_ratio` 以及精确的解析 `log_prob_grads` / `student_log_prob_grads`。",
+    "errors": [
+      "`new_log_probs` 或 `student_log_probs` 为空。",
+      "策略、旧策略、参考、教师或权重切片的长度不匹配。",
+      "输入或经校验的输出为非有限值。"
+    ],
+    "compare": {
+      "bad_title": "未钳制的 exp(log_ref - log_pi) 溢出至 Inf",
+      "good_title": "[-20, 20] 钳制的非负 Schulman K3"
+    }
+  },
+  "opd-trainer": {
+    "summary": "在线策略蒸馏 / 广义知识蒸馏训练器，仅查询标量采样教师对数概率（`ReverseKl`、`ForwardKl`、`GeneralizedJsd`、`SkewKl`），并支持可选混合 **OPD + RLVR**（`with_reward_fn`）。",
+    "why": "通过从学生侧采样消除离线暴露偏差，同时避免跨 RPC 传输全词表 logits。挂载验证器奖励可将稠密教师 token 信号与稀疏结果奖励混合。",
+    "internals": "学生采样轨迹后，教师通过 `TeacherPolicy::teacher_log_probs` 仅为已采样 token ID 打分。当配置了 `with_reward_fn` 且 `rl_weight > 0.0` 时，`opd_hybrid_advantage` 在 `grpo_loss` 内将 `rl_weight * A_rl` 与 `(log_t - log_s)` 结合。",
+    "params": [
+      "每个提示词生成的学生补全数（`>= 1`）。",
+      "`ReverseKl`、`ForwardKl`、`GeneralizedJsd { beta }` 或 `SkewKl { alpha }`。",
+      "纯散度梯度 `d(D)/d(log pi_s)` 的缩放系数。",
+      "混合 OPD+RLVR 裁剪代理损失的权重（`0.0` = 纯 OPD）。",
+      "`rl_weight > 0.0` 时使用的 PPO 裁剪范围。"
+    ],
+    "returns": "输出指标：`opd/loss`、`opd/distill_loss`、`opd/rl_loss`、`opd/mean_log_ratio`、可选 `opd/reward_mean`、`train/grad_norm`。",
+    "errors": [
+      "`group_size == 0` 或无效的 `TrainConfig`。",
+      "教师或学生对数概率数量与 rollout 数量不一致。"
+    ],
+    "compare": {
+      "bad_title": "经由 RPC 逐 token 流式传输 128k 教师全词表 logits",
+      "good_title": "标量采样教师对数概率 + K3 反向 KL"
+    }
+  },
+  "ppo-trainer": {
+    "summary": "token 级 PPO-RLHF 演员-批评器训练器，结合逐 token KL 奖励塑形、`GaeEstimator`（`gamma`、`gae_lambda`）、裁剪策略代理、价值回归与熵奖励。",
+    "why": "当学习的神经奖励模型或 token 级稠密信用分配相比组相对序列基线更能受益于独立价值头 `V(s_t)` 时使用。",
+    "internals": "每个提示词生成 1 条补全（`rollout.generate(prompts, 1)`），构造 `token_rewards[t] = -kl_coef * KL(old, ref)` 并在 `t_len - 1` 处加上终止奖励，计算归一化 `GaeOutput`，随后执行 `ppo_epochs` 轮更新，调用 `ppo_clip_loss` 并在 `policy.compute_values` 上计算 MSE 价值损失。",
+    "params": [
+      "每个 rollout 批次的演员-批评器更新轮数。",
+      "逐 token 折扣因子。",
+      "GAE 方差-偏差权衡参数。",
+      "对称策略比率裁剪 `epsilon`。",
+      "MSE 价值损失加权系数。",
+      "采样蒙特卡洛熵奖励权重。",
+      "在 GAE 前从 token 奖励中扣除的逐 token KL 惩罚。"
+    ],
+    "returns": "输出指标：`ppo/loss`、`ppo/value_loss`、`ppo/clip_fraction`、`ppo/reward_mean`、`train/grad_norm`。",
+    "errors": [
+      "rollout 返回非 `TokenRollout` 样本或 `TrainConfig` 无效。",
+      "`prompts` 切片为空。"
+    ],
+    "compare": {
+      "bad_title": "使用代理 RM 时跳过逐 token KL 塑形",
+      "good_title": "将逐 token KL 惩罚馈入 GAE 与批评器损失"
+    }
+  },
+  "prioritized-replay-buffer": {
+    "summary": "按比例优先经验回放（PER）缓冲区，支持分层分段采样、TD 误差优先级更新以及最大值归一化重要性采样权重。",
+    "why": "将离线策略梯度预算集中在高意外转移（`|TD error| + eps`）上，同时将 `beta` 退火至 `1.0`，以消除 `DqnTrainer` 与 `SacTrainer` 中的采样偏差。",
+    "internals": "新写入的样本获得 `max_priority.powf(alpha).max(1e-5)`，确保未见过的转移至少被采样一次。分层采样将 `total_p` 划分为 `batch_size` 个等长区间，在每个区间内均匀抽取一个目标并计算 `w_i = (N * P(i))^(-beta) / max_j w_j`。`update_priorities` 设 `p_i = (|td_error| + 1e-5)^alpha`。",
+    "params": [
+      "环形缓冲区容量（必须 `>= 1`）。",
+      "`[0.0, 1.0]` 内的优先级指数（`0.0` = 均匀采样）。",
+      "`[0.0, 1.0]` 内的初始重要性采样指数，可通过 `set_beta` 更新。",
+      "确定性 `SplitMix64` PRNG 种子。"
+    ],
+    "returns": "返回 `ReplayBatch`，其中 `weights` 通过除以批次 `max_w` 归一化至 `(0, 1]`。",
+    "errors": [
+      "`capacity == 0`，或 `alpha` / `beta` 超出 `[0.0, 1.0]`。",
+      "在空缓冲区或以 `batch_size == 0` 调用 `sample()`。",
+      "`update_priorities` 中 `indices.len() != td_errors.len()`。"
+    ],
+    "compare": {
+      "bad_title": "采样高 TD 样本时不做重要性采样偏差校正",
+      "good_title": "带 beta 退火的最大值归一化重要性权重"
+    }
+  },
+  "refl-trainer": {
+    "summary": "直接可微奖励微调训练器（`ReflTrainer`），从 `DifferentiableReward` SPI 反向传播 `d(reward) / d(prediction)`，并支持可选 MSE 锚点正则化。",
+    "why": "只要奖励可微（例如 ImageReward、HPSv2、PickScore、物理头），其样本效率高于策略梯度方法。",
+    "internals": "将 `refl_direct_reward_loss` 的锚点 MSE 梯度与 `-reward_scale * d_rew_d_pred` 组合，通过 `ensure_finite_f32` 验证有限性，按 `1 / trajectories.len()` 求平均后调用 `policy.apply_step`。",
+    "params": [
+      "乘在 `-reward` 与 `-d(reward)/d(pred)` 上的权重。",
+      "相对于 `ref_velocity_or_eps` 的 MSE 漂移锚点权重。",
+      "作为 `refl/trunc_steps` 上报的 DRaFT-K 截断步长。"
+    ],
+    "returns": "输出指标：`refl/loss`、`refl/reward_mean`、`refl/trunc_steps`、`train/grad_norm`。",
+    "errors": [
+      "`trajectories` 切片为空。",
+      "`d_rew_d_pred.len()` 与预测长度不一致。",
+      "奖励梯度或组合梯度为非有限值。"
+    ],
+    "compare": {
+      "bad_title": "零锚点直接优化 -reward（导致过饱和奖励作弊）",
+      "good_title": "截断反向传播配合参考 MSE 锚点"
+    }
+  },
+  "reward-trainer": {
+    "summary": "Bradley-Terry 成对奖励模型训练器，在可选边际 `m` 下优化标量 chosen 与 rejected 偏好得分。",
+    "why": "在没有程序化验证器时，于人类偏好对上拟合学习的标量奖励模型，以供给 `PpoTrainer` 或 `CompositeReward`。",
+    "internals": "非空时优先使用 `model.compute_values(&samples)`（读取末尾标量 token 值）；否则回退至 `model.compute_log_probs(&samples)` 的均值。将标量 chosen/rejected 梯度均匀分配到回复长度上。",
+    "params": [
+      "共享学习率、梯度裁剪与随机种子。",
+      "从 `r_chosen - r_rejected` 中减去的可选偏好边际 `m >= 0`。"
+    ],
+    "returns": "输出指标：`rm/loss`、`rm/accuracy`、`rm/margin`、`rm/chosen_mean`、`rm/rejected_mean`、`train/grad_norm`。",
+    "errors": [
+      "`pairs` 切片为空。",
+      "`bradley_terry_reward_loss` 返回非有限得分或梯度。"
+    ],
+    "compare": {
+      "bad_title": "在带长度偏差的原始对数概率和上训练 RM",
+      "good_title": "显式价值头配合带边际的 Bradley-Terry 损失"
+    }
+  },
+  "sac-trainer": {
+    "summary": "离线策略 Soft Actor-Critic 训练器，具备双 Q 批评器、自动熵温度（`auto_alpha`）、可插拔 `ReplayBuffer` 与 Polyak 软目标更新（`tau`）。",
+    "why": "在每一步环境交互都代价高昂的连续机器人与真实控制任务上具备高样本效率。",
+    "internals": "向 `replay` 收集 `collect_steps` 条连续转移。一旦 `replay.len() >= learning_starts.max(batch_size)`，便计算双 Q 软贝尔曼目标，依次调用 `update_critics`、`update_actor`、可选的 `log_alpha` 上 `sac_alpha_loss` 更新步，以及 `soft_update_targets(tau)`。",
+    "params": [
+      "软贝尔曼折扣因子。",
+      "`[0.0, 1.0]` 内的 Polyak 目标更新率。",
+      "梯度更新启动前的回放批大小与预热步数。",
+      "初始熵温度 `alpha`。",
+      "启用针对 `target_entropy` 的 `log_alpha` 对偶梯度下降调节。",
+      "目标熵（惯例为 `-dim(A)`）。",
+      "`log_alpha` 更新步长。"
+    ],
+    "returns": "输出指标：`sac/critic_loss`、`sac/actor_loss`、`sac/alpha_loss`、`sac/alpha`、`sac/mean_step_reward`、`sac/env_steps`、`train/grad_norm`。",
+    "errors": [
+      "`batch_size == 0` 或 `tau` 超出 `[0.0, 1.0]`。",
+      "环境返回非有限奖励。"
+    ],
+    "compare": {
+      "bad_title": "使用固定温度的单 Q 批评器",
+      "good_title": "双 Q 最小值目标 + 自动调节熵 alpha"
+    }
+  },
+  "scm-trainer": {
+    "summary": "连续时间一致性模型蒸馏训练器（`sCM`），在 TrigFlow 球面插值上结合 Pseudo-Huber 损失与线性切线预热。",
+    "why": "仅用单个 `GeneratorBackend` 即可强制执行轨迹自一致性 `G_theta(x_t, c, t) == stop_grad(G_theta(x_{t-dt}, c, t-dt))`，无需额外的伪分数批评器。",
+    "internals": "执行插值 `x_t = cos((pi/2) t) x_0 + sin((pi/2) t) eps`。当 `t_low <= 1e-4` 时，使用精确干净样本 `x_0` 作为边界目标；否则查询 `generator.generate(x_lo, c, t_low)`。计算按 `warmup = min((step + 1) / tangent_warmup_steps, 1.0)` 缩放的 `scm_consistency_loss`。",
+    "params": [
+      "共享学习率、梯度裁剪与随机种子。",
+      "Pseudo-Huber 转折常数 `c`。",
+      "将一致性缩放从 `0 -> 1` 线性爬升的预热步数。"
+    ],
+    "returns": "输出指标：`scm/loss`、`scm/warmup_scale`、`train/grad_norm`。",
+    "errors": [
+      "`batch` 切片为空。",
+      "`trigflow_state` 中 `clean_sample.len() != noise.len()`。"
+    ],
+    "compare": {
+      "bad_title": "未预热的 L2 一致性损失在早期发散",
+      "good_title": "带线性切线预热的 Pseudo-Huber 损失"
+    }
+  },
+  "self-forcing-video-trainer": {
+    "summary": "自回归因果视频蒸馏训练器，通过让每个分块以**学生自身先前生成的分块**为条件，配合因果 DMD 分数匹配、边界连续性损失与可选 `grad_horizon_chunks` 截断消除暴露偏差。",
+    "why": "长流式视频模型在教师强制下会迅速漂移。自强制 rollout 使学生在蒸馏期间直接暴露于自身的 KV 缓存/潜空间历史。",
+    "internals": "自回归调用 `generator.generate(noise_k, concat(prompt_cond, prev_chunk), t_k)`，使用各自的 Diffusion Forcing 时间步独立对每个分块重新加噪，更新在线 `ScoreCriticBackend`，并在活跃梯度视野上反向传播 DMD 与跨分块边界连续性梯度。",
+    "params": [
+      "在线伪分数批评器学习率。",
+      "每次生成器更新对应的双时间尺度批评器更新次数。",
+      "归一化 DMD 分数梯度幅值。",
+      "分块 `k - 1` 与 `k` 之间的接缝连续性惩罚权重。",
+      "若为 `Some(h)`，仅末尾 `h` 个分块接收直接 DMD 梯度。"
+    ],
+    "returns": "输出指标：`self_forcing/loss`、`self_forcing/dmd_loss`、`self_forcing/fake_critic_loss`、`self_forcing/boundary_loss`、`self_forcing/total_chunks`、`train/grad_norm`。",
+    "errors": [
+      "`batch` 切片为空。",
+      "`chunk_noises`、`chunk_diff_noises` 与 `chunk_timesteps` 长度不一致或等于 0。"
+    ],
+    "compare": {
+      "bad_title": "蒸馏期间对视频分块使用教师强制",
+      "good_title": "学生自 rollout + 边界连续性 + 视野上限"
+    }
+  },
+  "sft-trainer": {
+    "summary": "监督微调训练器，使用仅补全掩码交叉熵（`sft_masked_ce_loss`）、困惑度跟踪、回调以及可选定期 `CheckpointPort` 保存。",
+    "why": "作为 RLVR 或 DPO 之前的冷启动阶段；当 `completion_only = true` 时将提示词 token 梯度清零，使容量集中于助手补全。",
+    "internals": "按 `1 / active_tokens` 归一化逐样本 CE 梯度，随后在批次间求平均（`1 / batch.len()`）。当 `checkpoint_every` 触发时自动以 `sft_step_{step}` 格式保存检查点标签。",
+    "params": [
+      "共享学习率、梯度裁剪、随机种子与 `checkpoint_every`。",
+      "应用 `sample.loss_mask` 将提示词 token 损失/梯度清零；`false` 则训练全部 token。"
+    ],
+    "returns": "输出指标：`sft/loss`、`sft/perplexity`（`exp(min(loss, 20))`）、`sft/active_tokens`、`train/grad_norm` 以及可选的 `train/stop_requested`。",
+    "errors": [
+      "`batch` 为空，或 `loss_mask` 中有 0 个 `true` 项。",
+      "`log_probs` 数量或掩码长度不匹配。"
+    ],
+    "compare": {
+      "bad_title": "在模板化系统提示词上计算 CE 损失",
+      "good_title": "经由 loss_mask 执行仅补全掩码训练"
+    }
+  },
+  "train-config": {
+    "summary": "全部 20 个 RL 训练器共享的最小领域无关循环配置（`TrainConfig`）、有序标量指标映射（`MetricMap`）以及统一 `FrameworkError` 枚举。",
+    "why": "外部编排器保持对数据加载、调度与分布式拓扑的控制，同时每个训练器在步进前一致地校验学习率、梯度累积与裁剪阈值。",
+    "internals": "`FrameworkError` 定义了 11 个结构化变体（`InvalidConfig`、`ShapeMismatch`、`EmptyBatch`、`RolloutError`、`RewardError`、`PolicyError`、`EnvError`、`WeightSyncError`、`CheckpointError`、`NumericalError`、`ExternalServiceError`）。每个训练器在 `new()` 中调用 `config.train.validate()?`。`MetricMap::extend_with_prefix` 在不产生键冲突的情况下合并嵌套指标。",
+    "params": [
+      "用于多步循环（如 `train_prompt_batches`）的步数上限。",
+      "每次优化器步前累积的微批数（必须 `>= 1`）。",
+      "传给后端 `apply_step` 的基础步长（必须有限且 `> 0.0`）。",
+      "可选的全局 L2 裁剪阈值（为 `Some` 时必须有限且 `> 0.0`）。",
+      "转发至环境与回放缓冲区的确定性 PRNG 种子。",
+      "遥测输出步数间隔。",
+      "可选的定期评估间隔。",
+      "可选的定期 `CheckpointPort::save` 间隔。",
+      "可选的向 `WeightSyncPort` 推送更新权重的间隔。"
+    ],
+    "returns": "所有边界有效时返回 `Ok(())`；`MetricMap` 以确定性的 `BTreeMap<String, f64>` 存储键。",
+    "errors": [
+      "`grad_accum_steps == 0`、`learning_rate` 非有限或非正，或 `max_grad_norm` 无效。",
+      "批次、奖励、掩码或对数概率间的向量长度不一致。",
+      "`NumericFirewall` 捕获非有限指标或中间标量。",
+      "跨语言 SPI 回调失败（PyErr、JS 异常、JNI 异常）。"
+    ],
+    "compare": {
+      "bad_title": "跳过配置校验直到第 100 步才暴露错误",
+      "good_title": "构造阶段即执行快速失败校验"
+    }
+  },
+  "uniform-replay-buffer": {
+    "summary": "固定容量的确定性环形缓冲区回放内存，实现 `ReplayBuffer` SPI，提供均匀 `SplitMix64` 采样与单位重要性权重。",
+    "why": "离线策略训练器（`SacTrainer`、`DqnTrainer`、`DreamerTrainer`）接受任意 `ReplayBuffer` 实现。`UniformReplayBuffer` 提供零外部 PRNG 依赖的可复现基线回放。",
+    "internals": "存储预分配上限为 `capacity.min(1024)` 并增长至 `capacity`，之后按 FIFO 环形顺序覆盖最旧条目（`cursor = (cursor + 1) % capacity`）。`update_priorities` 为返回 `Ok(())` 的空操作，以便训练器统一调用。",
+    "params": [
+      "保留的 `EnvTransition` 记录最大数量（必须 `>= 1`）。",
+      "内部确定性 `SplitMix64` PRNG 的种子。",
+      "每次 `sample()` 调用有放回采样的转移数量。"
+    ],
+    "returns": "`ReplayBatch { indices, transitions, weights }`，其中 `weights` 全为 `1.0f32`。",
+    "errors": [
+      "当 `capacity == 0` 时由 `new()` 返回。",
+      "当缓冲区为空或 `batch_size == 0` 时由 `sample()` 返回。"
+    ],
+    "compare": {
+      "bad_title": "无界 Python 列表持续增长直至 OOM",
+      "good_title": "固定容量确定性环形缓冲区"
+    }
+  },
+  "video-grpo-trainer": {
+    "summary": "视频原生 GRPO 训练器，作用于带 Diffusion Forcing `per_frame_timesteps` 的 `VideoTrajectory` 载荷，内置显式一阶平滑度与二阶抗闪烁惩罚及 `early_chunk_weight`。",
+    "why": "视频奖励（美学、运动、VQA）常以时间闪烁为代价换取单帧锐度。直接扣除潜空间跳变与闪烁惩罚可在组归一化前塑形优势。",
+    "internals": "针对每段视频计算 `temp_pen = video_temporal_consistency_loss(&vid.frame_latents, temporal_smoothness_penalty, flicker_penalty)`，塑造 `r_shaped = raw_score - temp_pen`，按组归一化优势，并在分块对数概率上应用 `ddpo_flow_grpo_loss`。",
+    "params": [
+      "每个提示词生成的视频 rollout 数量。",
+      "保守的 SDE 比率裁剪边界。",
+      "一阶帧潜空间跳变的惩罚权重。",
+      "二阶帧加速度（闪烁）的惩罚权重。",
+      "决定全局场景运动的早期因果分块的权重乘数。"
+    ],
+    "returns": "输出指标：`video_grpo/loss`、`video_grpo/kl`、`video_grpo/clip_fraction`、`video_grpo/raw_reward_mean`、`video_grpo/temporal_penalty_mean`、`video_grpo/mean_frames`、`video_grpo/mean_chunks`、`train/grad_norm`。",
+    "errors": [
+      "非 `Video` 载荷、`group_size == 0` 或 `ppo_epochs == 0`。",
+      "`prompts` 或 rollout 为空。"
+    ],
+    "compare": {
+      "bad_title": "仅用单帧图像奖励评估视频片段",
+      "good_title": "带一阶平滑与二阶抗闪烁惩罚的塑形奖励"
+    }
+  }
+}

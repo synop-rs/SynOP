@@ -1,0 +1,430 @@
+{
+  "_groups": {
+    "1. Autograd Engine & Tape Lifecycle": "1. Moteur autograd et cycle de vie de la bande (Tape)",
+    "2. 12 Built-In Fused Optimizers": "2. 12 optimiseurs fusionnés intégrés"
+  },
+  "autograd-modes": {
+    "summary": "Contrôles explicites d'exécution et de précision passés par valeur, remplaçant les indicateurs locaux au thread `torch.no_grad()`, `inference_mode()` et `model.training` mutable de PyTorch.",
+    "why": "SynOP ne possède AUCUN basculement global `no_grad()` ni `set_grad_enabled()`. Comme les opérations `DenseTensor` brutes n'enregistrent jamais sur une bande, l'inférence est sans surcoût par défaut (`UnaryModule::forward_infer`), tandis que l'entraînement passe explicitement `&mut Tape` et `ForwardCtx::train(seed)`.",
+    "internals": "Notez la distinction exacte : `ForwardDualGuard` (AD en mode direct) est la seule pile locale au thread dans `synop-autograd`. Le suivi en mode inverse (`Tape`), le comportement entraînement/évaluation (`ExecMode` / `ForwardCtx`) et la précision mixte (`PrecisionPolicy`) sont tous passés explicitement par valeur.",
+    "params": [
+      "`ExecMode::Train` ou `ExecMode::Eval` explicite passé par valeur.",
+      "Graine RNG Philox sans état pour un dropout déterministe pendant `ForwardCtx::train(seed)`.",
+      "Politique de précision liée à la portée de la bande (`Fp32Strict` ou `MixedBf16`)."
+    ],
+    "returns": "`ForwardCtx` est `Copy` et ne porte aucun état sur le tas ; `Tape::with_precision` lie la précision mixte à cette seule bande.",
+    "errors": [
+      "Appeler `forward_train` requiert `&mut Tape` et `ForwardCtx` ; appeler `forward_infer` prend `&ComputeContext` et `&DenseTensor`, faisant d'un suivi accidentel des gradients pendant l'évaluation une erreur de typage."
+    ],
+    "compare": {
+      "bad_title": "S'appuyer sur no_grad() global en TLS et model.eval() mutable",
+      "good_title": "ForwardCtx passé par valeur et séparation forward_infer / forward_train"
+    }
+  },
+  "clip-grad-norm": {
+    "summary": "Écrêtage global L2 des gradients (`clip_grad_norm_`), jeton affine fusionné norme+finitude en une seule passe (`VerifiedGrads`) et moyennage des gradients par micro-lot (`GradAccumulator`).",
+    "why": "L'écrêtage standard lit les gradients deux fois (une fois pour la norme, une fois pour la mise à l'échelle) et n'empêche pas les NaN d'atteindre les pas d'optimisation. `VerifiedGrads::clip_and_verify` fusionne la validation de finitude et le calcul de la norme en une seule passe et retourne un jeton consommé par `Optimizer::step_verified`.",
+    "internals": "`clip_grad_norm_` utilise `clip_coef = max_norm / (total_norm + 1e-6)` lorsque `total_norm.is_finite() && total_norm > max_norm && max_norm > 0.0`. `VerifiedGrads::clip_and_verify` utilise le rapport exact `max_norm / raw_norm` car les deux opérandes sont prouvés strictement positifs et finis. `GradAccumulator::finish_mean` met à l'échelle les tenseurs accumulés par `1.0 / count` lorsque `count > 1` et réinitialise `count = 0`.",
+    "params": [
+      "Contexte de calcul (`VerifiedGrads` vérifie et efface également `ctx.numeric_status()`).",
+      "Tenseurs de gradients à mesurer et éventuellement mettre à l'échelle en place.",
+      "Borne supérieure sur la norme L2 globale (`PositiveF32` impose `> 0` fini au niveau des types)."
+    ],
+    "returns": "`clip_grad_norm_` retourne la norme L2 globale avant écrêtage. `VerifiedGrads::clip_and_verify` retourne le jeton de norme finie après écrêtage (`total_norm()`).",
+    "errors": [
+      "`VerifiedGrads` détecte tout élément de gradient NaN/±Inf ou une faute `DeviceNumericStatus` verrouillée avant d'écrêter ou de modifier les poids.",
+      "`GradAccumulator::add_micro_grads` reçoit une longueur de tranche différente des micro-lots précédents."
+    ],
+    "compare": {
+      "bad_title": "Écrêter sans vérifier la présence de gradients NaN",
+      "good_title": "VerifiedGrads::clip_and_verify fusionné + step_verified"
+    }
+  },
+  "forward-dual-guard": {
+    "summary": "Garde RAII de niveau AD en mode direct (exactement 12 octets, `#[repr(C)]`, `!Send + !Sync`) associé aux jets de Taylor tronqués `DualTensor` prenant en charge une imbrication arbitraire jusqu'à la profondeur 32.",
+    "why": "L'AD en mode direct calcule des produits jacobien-vecteur exacts (`jvp`), des produits hessien-vecteur (`HvpLinearOperator`) et des dérivées directionnelles d'ordre k sans stocker de bande inverse. `ForwardDualGuard` empêche les interférences entre tangentes à travers des portées imbriquées et garantit le nettoyage de la pile via `Drop`.",
+    "internals": "Utilise une pile locale au thread `ACTIVE_LEVEL_STACK` et un compteur global `AtomicU32` (`NEXT_DIFF_LEVEL`). Des assertions à la compilation verrouillent `size_of::<DiffLevelId>() == 4`, `size_of::<Option<DiffLevelId>>() == 4`, `size_of::<ForwardDualGuard>() == 12` et `align_of::<ForwardDualGuard>() == 4`. `DualTensor` stocke des sous-ensembles `DiffLevelId` triés et disjoints afin que `eps_i^2 = 0` reste structurellement vrai pour `jvp`, `kth_directional_derivative` et les dérivées partielles mixtes.",
+    "params": [
+      "Valeur de tenseur de base au niveau de différentiation actif.",
+      "Tenseur tangent directionnel correspondant à la forme de `primal`."
+    ],
+    "returns": "`enter()` empile un nouvel identifiant `NonZeroU32` `DiffLevelId` ; `make_dual` crée un `DualTensor` ; `unpack_tangent` récupère la tangente au niveau de ce garde.",
+    "errors": [
+      "La profondeur d'imbrication dépasse `MAX_NESTING_DEPTH` (32), ou les formes de `primal`/`tangent` ne correspondent pas."
+    ],
+    "compare": {
+      "bad_title": "Oublier de quitter un niveau dual laisse fuir les étiquettes tangentes",
+      "good_title": "ForwardDualGuard RAII 12B à portée limitée dépile dans Drop"
+    }
+  },
+  "grad-scaler": {
+    "summary": "Mise à l'échelle dynamique de la perte FP16 qui annule l'échelle des gradients sur le périphérique, vérifie la finitude et `DeviceNumericStatus`, ignore les pas en débordement et adapte le facteur d'échelle.",
+    "why": "Les gradients FP16 subissent un sous-dépassement en dessous de `6e-5` sans mise à l'échelle de la perte, mais une échelle trop élevée déclenche `Inf`/`NaN`. `GradScaler` rend les mises à jour transactionnelles afin que des gradients corrompus n'atteignent jamais les poids ni les moments de l'optimiseur.",
+    "internals": "Appelle `unscale_and_check_finite(ctx, g, 1.0 / scale)` pour chaque gradient. `try_unscale_and_verify` vérifie en plus `ctx.numeric_status().is_clean()` et émet un jeton affine `VerifiedGrads` afin que l'appelant n'emprunte même jamais `&mut params` en cas de débordement. Sur toute faute, `scale = (scale * backoff_factor).max(1.0)`, `growth_tracker = 0` et `skipped_steps += 1`.",
+    "params": [
+      "Facteur d'échelle initial de la perte, positif et fini.",
+      "Multiplicateur appliqué après `growth_interval` pas sains consécutifs.",
+      "Multiplicateur appliqué lorsqu'un débordement/NaN est détecté (borné à `>= 1.0`).",
+      "Nombre de pas sains consécutifs requis avant d'augmenter `scale` (borné à `>= 1`)."
+    ],
+    "returns": "`step_and_update` retourne `Ok(true)` si le pas est appliqué ou `Ok(false)` s'il est ignoré. `try_unscale_and_verify` retourne `Ok(Some(token))` uniquement lorsque tout est fini.",
+    "errors": [
+      "`self.scale` est non positif ou non fini avant la remise à l'échelle inverse."
+    ],
+    "compare": {
+      "bad_title": "Avancer l'optimiseur avant de vérifier le débordement FP16",
+      "good_title": "try_unscale_and_verify transactionnel émettant VerifiedGrads"
+    }
+  },
+  "grad-store": {
+    "summary": "Conteneur immuable de gradients en mode inverse retourné par `Tape::backward` / `backward_from_loss`, stockant `Option<DenseTensor>` indexé directement par `NodeId`.",
+    "why": "Retourner les gradients dans un `GradStore` distinct élimine les bogues d'oubli de `optimizer.zero_grad()` et évite de modifier les tenseurs de paramètres pendant les passes arrière.",
+    "internals": "La méthode interne `accumulate(ctx, target, grad)` gère la divergence (par ex., connexions résiduelles et poids partagés) en remplaçant `None` par `Some(grad)` ou en ajoutant au tenseur existant via `synop_compute::add` directement sur le périphérique.",
+    "params": [
+      "Descripteur suivi dont le gradient accumulé est interrogé via `GradStore::get`.",
+      "Indice topologique brut de nœud interrogé via `GradStore::get_by_id`."
+    ],
+    "returns": "`Some(&grad)` lorsque le nœud a reçu des contributions de gradient pendant la rétropropagation, sinon `None`.",
+    "errors": [
+      "Retourné lorsque `NodeId` est hors limites ou n'avait aucun chemin de gradient en amont."
+    ],
+    "compare": {
+      "bad_title": "Oublier zero_grad() double silencieusement les gradients",
+      "good_title": "Nouveau GradStore retourné à chaque appel backward"
+    }
+  },
+  "lr-schedulers": {
+    "summary": "Trait purement fonctionnel `LrScheduler` indexé par pas couvrant 8 planificateurs sans état ainsi que `ReduceLROnPlateau` piloté par métrique (9 planificateurs au total).",
+    "why": "Calculer `lr_at(step)` de manière fonctionnelle évite la désynchronisation cachée d'un compteur de pas lors de la reprise depuis des points de contrôle ou de l'accumulation de gradients.",
+    "internals": "Types inclus : `CosineWarmupScheduler` (`base_lr`, `min_lr`, `warmup_steps`, `total_steps`), `StepLR` (`base_lr`, `step_size`, `gamma`), `MultiStepLR` (`base_lr`, `milestones`, `gamma`), `ExponentialLR` (`base_lr`, `gamma`), `LinearLR` (`base_lr`, `start_factor`, `end_factor`, `total_iters`), `PolynomialLR` (`base_lr`, `end_lr`, `total_iters`, `power`), `OneCycleLR` (`max_lr`, `total_steps`, `pct_start`, `div_factor`, `final_div_factor`), `CosineAnnealingWarmRestarts` (`base_lr`, `eta_min`, `t_0`, `t_mult`) et `ReduceLROnPlateau` avec état (`lr`, `factor`, `patience`, `min_lr`, `threshold=1e-4`, `best=inf`, `num_bad_epochs=0`).",
+    "params": [
+      "Pas d'entraînement indexé à partir de zéro passé à `lr_at(step)`.",
+      "Métrique de validation (plus bas est meilleur) passée à `ReduceLROnPlateau::step_metric`."
+    ],
+    "returns": "Taux d'apprentissage planifié pour le pas ou la métrique de validation donnés.",
+    "errors": [
+      "`step_size`, `total_iters`, `t_0` et `t_mult` sont bornés en interne avec `.max(1)` pour éviter les paniques de division par zéro."
+    ],
+    "compare": {
+      "bad_title": "Compteur de pas interne désynchronisé après une reprise",
+      "good_title": "lr_at(step) pur indexé par pas appliqué via opt.set_lr"
+    }
+  },
+  "opt-adadelta": {
+    "summary": "Optimiseur Adadelta fusionné normalisant les mises à jour par le rapport entre la moyenne quadratique (RMS) glissante des deltas de paramètres et la RMS glissante des gradients (`sq_avg`, `acc_delta`).",
+    "why": "Supprime la décroissance monotone du taux d'apprentissage d'Adagrad tout en préservant des mises à jour homogènes en unité sans réglage manuel agressif du LR (par défaut `lr = 1.0`).",
+    "internals": "Met à jour `sq_avg = rho * sq_avg + (1 - rho) * g^2`, `delta = g * sqrt(acc_delta + eps) / sqrt(sq_avg + eps)`, `acc_delta = rho * acc_delta + (1 - rho) * delta^2`, `p -= lr * delta`. La méthode `state_dict()` actuelle ne persiste que `optimizer_type` et `step_count` (pas `sq_avg`/`acc_delta`).",
+    "params": [
+      "Facteur d'échelle global appliqué au delta calculé.",
+      "Décroissance EMA pour `sq_avg` et `acc_delta`.",
+      "Stabilisateur ajouté sous les racines carrées du numérateur et du dénominateur.",
+      "Pénalité L2 couplée `g += wd * p`."
+    ],
+    "returns": "Implémente `Optimizer`.",
+    "errors": [
+      "Incohérence de longueur, gradient NaN/Inf accessible côté hôte ou périphérique `HostBridged`."
+    ],
+    "compare": {
+      "bad_title": "Définir Adadelta lr=1e-3 par habitude héritée d'Adam",
+      "good_title": "Conserver lr=1.0 par défaut afin que le rapport RMS pilote le pas"
+    }
+  },
+  "opt-adafactor": {
+    "summary": "Optimiseur adaptatif à mémoire sous-linéaire factorisant les seconds moments des matrices de poids 2D `[M, N]` en vecteurs de ligne `[M]` et de colonne `[N]` avec écrêtage RMS des mises à jour.",
+    "why": "Pour les grandes matrices `[M, N]`, stocker un état en `O(M + N)` au lieu de `O(M * N)` réduit drastiquement la mémoire de l'optimiseur. `state_numel()` expose le nombre exact d'éléments d'état alloués.",
+    "internals": "Pour les tenseurs de rang 2 `[M, N]`, alloue `v_row` (`[M]`) et `v_col` (`[N]`) et accumule les moyennes de ligne/colonne en FP64 pour éviter toute perte de précision. Les tenseurs non 2D se rabattent sur un vecteur plat `v_row` (`[numel]`) avec `v_col = None`. Sur CUDA, `adafactor_step` exécute actuellement la mise à jour accumulée en FP64 sur l'hôte et réécrit les tenseurs mis à jour sur le périphérique. La méthode `state_dict()` actuelle ne persiste que `optimizer_type` et `step_count`.",
+    "params": [
+      "Taux d'apprentissage (taille de pas).",
+      "Exposant utilisé dans `beta2_t = 1 - t^decay_rate`.",
+      "Constante de régularisation ajoutée aux gradients au carré.",
+      "Seuil d'écrêtage RMS de mise à jour (`denom = max(rms / clip_threshold, 1.0)`).",
+      "Coefficient de décroissance de poids découplée."
+    ],
+    "returns": "Implémente `Optimizer` ainsi que `state_numel(&self) -> usize`.",
+    "errors": [
+      "Incohérence de longueur ou gradient NaN/Inf accessible côté hôte."
+    ],
+    "compare": {
+      "bad_title": "Allouer des tampons complets 2D m + v sous contrainte VRAM",
+      "good_title": "État Adafactor factorisé v_row + v_col (O(M + N))"
+    }
+  },
+  "opt-adagrad": {
+    "summary": "Optimiseur Adagrad fusionné accumulant les gradients au carré (`sum_sq`) avec décroissance inverse en temps `lr_decay` optionnelle, persistant `p{i}.ss` dans `OptimizerStateDict`.",
+    "why": "Effectue automatiquement des pas plus grands sur les caractéristiques rares/éparses et plus petits sur les caractéristiques denses avec un unique tampon d'état par paramètre.",
+    "internals": "Utilise `clr = lr / (1.0 + (step.saturating_sub(1) as f32) * lr_decay)`. Persiste `p{i}.ss` dans `state_dict()` et le restaure dans `load_state_dict()`.",
+    "params": [
+      "Taux d'apprentissage initial.",
+      "Décroissance inverse en temps appliquée sous la forme `lr / (1 + (t - 1) * lr_decay)`.",
+      "Pénalité L2 couplée `g += wd * p`.",
+      "Constante de stabilité du dénominateur."
+    ],
+    "returns": "Implémente `Optimizer`.",
+    "errors": [
+      "Incohérence de longueur, gradient NaN/Inf accessible côté hôte ou périphérique `HostBridged`."
+    ],
+    "compare": {
+      "bad_title": "Utiliser Adagrad pour de très longs entraînements denses",
+      "good_title": "Utiliser RMSprop / Adadelta / AdamW quand le LR effectif ne doit pas tendre vers zéro"
+    }
+  },
+  "opt-adam": {
+    "summary": "Optimiseur Adam fusionné avec décroissance de poids L2 couplée, suivi optionnel de variance maximale AMSGrad, `ParamGroup` et `OptimizerStateDict` (`p{i}.m`, `p{i}.v`).",
+    "why": "Envoie exactement le même kernel fusionné `adam_fused_step` que `AdamW` avec `decoupled_wd = false` pour la compatibilité avec la régularisation L2 couplée classique.",
+    "internals": "Notez que `Adam::state_dict()` / `load_state_dict()` persiste `p{i}.m` et `p{i}.v` (il ne sérialise PAS actuellement `v_max` même lorsque `amsgrad = true` ; utilisez `AdamW` si la sauvegarde de `v_max` est requise). Prend en charge `NativeCpu`, `NativeCuda` et `HostBridged`.",
+    "params": [
+      "Taux d'apprentissage.",
+      "Taux de décroissance EMA du premier moment.",
+      "Taux de décroissance EMA du second moment.",
+      "Terme de stabilité numérique ajouté au dénominateur.",
+      "Pénalité L2 couplée ajoutée au gradient `g += wd * p`.",
+      "Suit le maximum élément par élément du second moment (`v_max`)."
+    ],
+    "returns": "Implémente `Optimizer` et `with_param_groups`.",
+    "errors": [
+      "Incohérence de longueur ou gradient NaN/Inf accessible côté hôte rejeté par NumericFirewall."
+    ],
+    "compare": {
+      "bad_title": "Utiliser la décroissance de poids couplée d'Adam pour les Transformers",
+      "good_title": "Utiliser AdamW pour une décroissance de poids découplée sur les modèles modernes"
+    }
+  },
+  "opt-adamw": {
+    "summary": "Optimiseur AdamW fusionné avec décroissance de poids découplée, AMSGrad optionnel (`new_ex`), surcharges LR/WD par groupe `ParamGroup` (`set_group_lr`) et persistance complète dans `OptimizerStateDict` incluant `v_max`.",
+    "why": "Découpler la décroissance de poids de la mise à l'échelle adaptative des gradients empêche la régularisation L2 d'interagir de façon imprévisible avec les seconds moments par paramètre. `AdamW` est l'optimiseur principal d'entraînement de LLM dans SynOP.",
+    "internals": "Applique `p *= 1.0 - lr * weight_decay` directement au paramètre AVANT la mise à jour des moments Adam (`decoupled_wd = true` dans `adam_fused_step`). `state_dict()` stocke `p{i}.m`, `p{i}.v` et (lorsque `amsgrad = true`) `p{i}.v_max`. Prend en charge `NativeCpu`, `NativeCuda` et `HostBridged`.",
+    "params": [
+      "Taux d'apprentissage de base.",
+      "Décroissance EMA du premier moment.",
+      "Décroissance EMA du second moment.",
+      "Epsilon de stabilité du dénominateur.",
+      "Coefficient de rétrécissement découplé appliqué sous la forme `p *= 1 - lr * wd`.",
+      "Maintient le maximum élément par élément de `v` dans `v_max`.",
+      "Surcharges optionnelles `(lr, weight_decay)` par groupe."
+    ],
+    "returns": "Expose `step_count()`, `lr()`, `set_lr()`, `set_group_lr()`, `step()`, `step_verified()`, `state_dict()` et `load_state_dict()`.",
+    "errors": [
+      "Incohérence de longueur entre `params`/`grads`/`states` ou gradient NaN/Inf accessible côté hôte.",
+      "Détecté par `VerifiedGrads` avant d'appeler `step_verified` ou par le garde strict de finitude dans `adam_fused_step`."
+    ],
+    "compare": {
+      "bad_title": "Ignorer la validation de finitude avant de mettre à jour les poids",
+      "good_title": "NumericFirewall + VerifiedGrads + AdamW découplé"
+    }
+  },
+  "opt-lamb": {
+    "summary": "SynOP ne fournit PAS d'optimiseur `LAMB` ; le 12e optimiseur intégré dans `synop_autograd::optim` est `Lbfgs` (`LbfgsConfig`), un optimiseur quasi-Newton du second ordre avec récursion à deux boucles de Nocedal-Wright et recherche linéaire par rebroussement d'Armijo.",
+    "why": "Cette page conserve l'emplacement d'URL `opt-lamb` pour l'exhaustivité du catalogue tout en documentant le véritable 12e optimiseur (`Lbfgs`). `Lbfgs` opère en précision `f64` pour les PINN, ODE neuronales et EDP scientifiques où la convergence de courbure superlinéaire surpasse SGD/Adam du premier ordre.",
+    "internals": "Note : les 12 véritables optimiseurs de SynOP dans `synop_autograd::optim` sont `Sgd`, `Adam`, `AdamW`, `Rmsprop`, `Adagrad`, `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`, `Muon` et `Lbfgs`. Il n'existe aucune structure `Lamb`. `Lbfgs` n'implémente PAS le trait `Optimizer` ; il met à jour des tranches `f64` hôtes via `step_closure` / `try_step_closure` et ignore l'insertion de courbure lorsque `s · y <= 1e-14`.",
+    "params": [
+      "Multiplicateur de pas initial pour le rebroussement d'Armijo.",
+      "Nombre maximal de paires de courbure `(s_k, y_k)` conservées.",
+      "Nombre maximal de divisions par deux lors du rebroussement par itération.",
+      "Constante de décroissance suffisante pour la condition d'Armijo.",
+      "Tolérance d'arrêt anticipé sur la norme L2 du gradient."
+    ],
+    "returns": "Retourne `(loss, grad_norm)` mis à jour. `reset()` efface l'historique de courbure `(s_hist, y_hist, rho_hist)`.",
+    "errors": [
+      "`try_step_closure` rejette un `x` initial non fini, un couple `(loss, grad)` non fini ou tous les candidats de recherche linéaire échouant aux contrôles de finitude.",
+      "Dans `step_closure`, si `dir · g0 >= 0` ou est non fini, l'historique est effacé et la direction est réinitialisée à `-g0`."
+    ],
+    "compare": {
+      "bad_title": "Supposer qu'un optimiseur Lamb intégré existe dans SynOP",
+      "good_title": "Utiliser le véritable 12e optimiseur (Lbfgs) ou AdamW / Muon pour l'entraînement LLM grand lot"
+    }
+  },
+  "opt-lion": {
+    "summary": "Optimiseur à momentum de signe économe en mémoire ne stockant qu'un seul tenseur d'état (`m`) par paramètre au lieu des deux d'AdamW (`m`, `v`).",
+    "why": "Divise par deux la mémoire d'état de l'optimiseur par rapport à AdamW tout en assurant une amplitude de pas uniforme via `sign(beta1 * m + (1 - beta1) * g)` et une décroissance de poids découplée.",
+    "internals": "Met d'abord à jour `p` à l'aide de `c = beta1 * m + (1 - beta1) * g` et `sign(c)` (`-1`, `0` ou `+1`), puis met à jour `m = beta2 * m + (1 - beta2) * g`. La méthode `state_dict()` actuelle n'enregistre que `optimizer_type` et `step_count` (table `tensors` vide).",
+    "params": [
+      "Généralement 3x à 10x plus petit que le LR d'AdamW.",
+      "Poids d'interpolation pour la direction de mise à jour `c`.",
+      "Décroissance EMA pour le tenseur de momentum stocké `m`.",
+      "Décroissance de poids découplée appliquée avant le pas de signe."
+    ],
+    "returns": "Implémente `Optimizer`.",
+    "errors": [
+      "Incohérence de longueur, gradient NaN/Inf accessible côté hôte ou périphérique `HostBridged` (prend en charge `NativeCpu` et `NativeCuda`)."
+    ],
+    "compare": {
+      "bad_title": "Réutiliser directement le LR d'AdamW avec Lion",
+      "good_title": "Réduire le LR d'un facteur 3x à 10x et ajuster le WD découplé"
+    }
+  },
+  "opt-muon": {
+    "summary": "Optimiseur à momentum orthogonalisé appliquant l'itération quintique de Newton-Schulz (`muon_newton_schulz_5`) aux matrices de poids 2D+ et un momentum de Nesterov normalisé en RMS aux vecteurs 1D.",
+    "why": "Orthogonaliser la matrice de momentum la projette vers son facteur polaire `U V^T`, égalisant les amplitudes de mise à l'échelle des valeurs singulières selon les directions. L'option `match_rms_scale` met à l'échelle les mises à jour par `sqrt(max(1, rows / cols))` (mise à l'échelle Moonshot/Kimi).",
+    "internals": "`Muon` n'implémente PAS le trait `Optimizer` ; appelez `Muon::step_params(&ctx, &mut params, &grads)`. `muon_newton_schulz_5` s'exécute en FP64 avec les constantes `a = 3.4445, b = -4.7750, c = 2.0315`, en transposant automatiquement les matrices hautes (`rows > cols`) afin que la matrice de Gram interne soit toujours `min(rows, cols) x min(rows, cols)`.",
+    "params": [
+      "Taux d'apprentissage (taille de pas).",
+      "Coefficient d'accumulation du momentum.",
+      "Utilise l'anticipation de Nesterov `g + mu * buf` avant l'orthogonalisation.",
+      "Nombre d'itérations quintiques de Newton-Schulz (au moins 1).",
+      "Décroissance de poids découplée appliquée sous la forme `p *= 1 - lr * wd`.",
+      "Constante de stabilité de norme de Frobenius / RMS.",
+      "Multiplie la sortie orthogonalisée par `sqrt(max(1, rows / cols))`."
+    ],
+    "returns": "`step_params` modifie `params` en place et incrémente `step_count: u64`. `muon_newton_schulz_5` retourne le `Vec<f32>` orthogonalisé en ordre ligne-majeur.",
+    "errors": [
+      "Incohérence de longueur `params`/`grads` ou tout élément de gradient non fini (validé en FP32 sur l'hôte avant de modifier les poids ou le momentum)."
+    ],
+    "compare": {
+      "bad_title": "Appeler Optimizer::step sur Muon",
+      "good_title": "Utiliser Muon::step_params(&ctx, &mut params, &grads)"
+    }
+  },
+  "opt-nadam": {
+    "summary": "Optimiseur Adam accéléré par Nesterov avec décroissance planifiée du momentum (`mu_t`, `mu_next`, produit cumulé `prod_mu`) fusionné dans un seul kernel périphérique.",
+    "why": "Combine la mise à l'échelle adaptative d'Adam avec le momentum d'anticipation de Nesterov pour une convergence plus rapide sur des objectifs lisses et modérément bruités.",
+    "internals": "Calcule `mu_t = beta1 * (1 - 0.5 * 0.96^(t * momentum_decay))` et suit le produit cumulé `prod_mu` au fil des pas. La méthode `state_dict()` actuelle ne persiste que `optimizer_type` et `step_count` (pas `m`, `v` ni `prod_mu`).",
+    "params": [
+      "Taux d'apprentissage.",
+      "Décroissance de base du premier moment.",
+      "Décroissance EMA du second moment.",
+      "Epsilon de stabilité du dénominateur.",
+      "Pénalité L2 couplée `g += wd * p`.",
+      "Taux de décroissance du calendrier de momentum `psi`."
+    ],
+    "returns": "Implémente `Optimizer`.",
+    "errors": [
+      "Incohérence de longueur, gradient NaN/Inf accessible côté hôte ou périphérique `HostBridged`."
+    ],
+    "compare": {
+      "bad_title": "Supposer que le LR par défaut de NAdam égale celui d'Adam (1e-3)",
+      "good_title": "Correspond au défaut NAdam de PyTorch (lr = 2e-3, momentum_decay = 4e-3)"
+    }
+  },
+  "opt-radam": {
+    "summary": "Optimiseur Rectified Adam qui stabilise la variance du taux d'apprentissage adaptatif aux premiers pas en se rabattant sur un momentum non mis à l'échelle lorsque `rho_t <= 5.0`.",
+    "why": "Élimine le réglage fragile du warmup lorsque les premières estimations du second moment d'Adam présentent une forte variance.",
+    "internals": "Calcule `rho_inf = 2 / (1 - beta2) - 1` et `rho_t = rho_inf - 2 * t * beta2^t / (1 - beta2^t)`. Lorsque `rho_t > 5.0`, applique le facteur de rectification `r_t` ; sinon met à jour avec `-lr * m_hat`. La méthode `state_dict()` actuelle ne persiste que `optimizer_type` et `step_count`.",
+    "params": [
+      "Taux d'apprentissage.",
+      "Décroissance EMA du premier moment.",
+      "Décroissance EMA du second moment.",
+      "Constante de stabilité du dénominateur.",
+      "Pénalité L2 couplée `g += wd * p`."
+    ],
+    "returns": "Implémente `Optimizer`.",
+    "errors": [
+      "Incohérence de longueur, gradient NaN/Inf accessible côté hôte ou périphérique `HostBridged`."
+    ],
+    "compare": {
+      "bad_title": "Démarrer Adam à froid avec un LR élevé et sans warmup",
+      "good_title": "RAdam rectifie automatiquement la variance des premiers pas"
+    }
+  },
+  "opt-rmsprop": {
+    "summary": "Optimiseur RMSprop fusionné avec centrage optionnel de la variance (`centered`) et momentum de vitesse (`momentum`), persistant `p{i}.v` dans `OptimizerStateDict`.",
+    "why": "Met à l'échelle les mises à jour par une moyenne exponentiellement décroissante des gradients au carré plutôt que par une somme cumulée non bornée, ce qui le rend bien adapté aux charges non stationnaires et au RL.",
+    "internals": "Alloue les tenseurs `v`, `buf` et `g_avg` par paramètre. `state_dict()` persiste `p{i}.v` (note : `buf` et `g_avg` ne sont PAS actuellement sérialisés dans `state_dict()`).",
+    "params": [
+      "Taux d'apprentissage.",
+      "Constante de lissage pour l'EMA des gradients au carré.",
+      "Constante de stabilité du dénominateur.",
+      "Pénalité L2 couplée `g += wd * p`.",
+      "Coefficient de momentum appliqué au gradient mis à l'échelle.",
+      "Normalise par la variance estimée `v - g_avg^2` au lieu de `v`."
+    ],
+    "returns": "Implémente `Optimizer`.",
+    "errors": [
+      "Incohérence de longueur, gradient NaN/Inf accessible côté hôte ou périphérique `HostBridged`."
+    ],
+    "compare": {
+      "bad_title": "Supposer que la variance centrée peut devenir négative et produire NaN sur sqrt",
+      "good_title": "Le kernel borne (v - g_avg^2).max(0.0) avant sqrt"
+    }
+  },
+  "opt-sgd": {
+    "summary": "Optimiseur SGD fusionné en une seule passe prenant en charge la décroissance de poids L2 couplée, le momentum classique, l'anticipation de Nesterov, `ParamGroup` et `OptimizerStateDict` (`p{i}.vel`).",
+    "why": "Fusionne la décroissance de poids, la mise à jour de vitesse, l'anticipation de Nesterov et la mise à jour des paramètres en une seule passe périphérique (`sgd_fused_step`) sans aucune allocation de tenseur temporaire.",
+    "internals": "Utilise `dampening: f32 = 0.0` en interne. Pour `step == 1`, initialise directement la vitesse au gradient ajusté par L2 `v = g` (conformément à la règle de premier pas de PyTorch). `state_dict()` persiste `p{i}.vel`. Prend en charge `NativeCpu`, `NativeCuda` et `HostBridged`.",
+    "params": [
+      "Taux d'apprentissage (taille de pas).",
+      "Facteur de momentum (0 désactive la mise à jour du tampon de vitesse).",
+      "Pénalité L2 couplée ajoutée au gradient avant le momentum.",
+      "Active l'anticipation de momentum de Nesterov `g + mu * v`."
+    ],
+    "returns": "`Sgd` implémente `Optimizer` et `with_param_groups`. `step` met à jour `params` en place.",
+    "errors": [
+      "Incohérence de longueur `params`/`grads`/`velocities` ou gradient NaN/Inf accessible côté hôte."
+    ],
+    "compare": {
+      "bad_title": "Des opérations tensorielles séparées allouent des temporaires à chaque pas",
+      "good_title": "Kernel sgd_fused_step fusionné en une seule passe"
+    }
+  },
+  "optimizer-state-dict": {
+    "summary": "Structure d'instantané résidant sur l'hôte (`optimizer_type`, `step_count`, `tensors`) utilisée pour sauvegarder et restaurer les moments de l'optimiseur via le trait `Optimizer`.",
+    "why": "Reprendre un entraînement adaptatif sans restaurer les compteurs de pas et les tampons de moments provoque des pics de perte. `OptimizerStateDict` copie les tenseurs de moments du périphérique vers des entrées hôtes `Vec<f32>` indexées par `p{i}.<name>` pour une sérialisation portable.",
+    "internals": "Couverture actuelle de persistance dans `crates/synop-autograd/src/optim.rs` : `AdamW` sauvegarde `p{i}.m`, `p{i}.v` et `p{i}.v_max` (lorsque `amsgrad = true`). `Adam` sauvegarde `p{i}.m` et `p{i}.v` (pas `v_max`). `Sgd` sauvegarde `p{i}.vel`. `Rmsprop` sauvegarde `p{i}.v` (pas `buf`/`g_avg`). `Adagrad` sauvegarde `p{i}.ss`. `Adadelta`, `NAdam`, `RAdam`, `Lion` et `Adafactor` ne persistent actuellement que `optimizer_type` et `step_count` avec une table `tensors` vide. `Muon` et `Lbfgs` n'implémentent pas `Optimizer`.",
+    "params": [
+      "Nom d'étiquette de l'optimiseur (par ex., `\"AdamW\"`, `\"Adam\"`, `\"Sgd\"`).",
+      "Compteur de pas d'optimisation complétés utilisé pour la correction de biais.",
+      "Correspondance entre la clé d'état (par ex., `p0.m`, `p0.v`, `p0.vel`) et `(shape, f32_values)`."
+    ],
+    "returns": "`state_dict()` retourne l'instantané ; `load_state_dict(&state)` restaure les clés correspondantes sur le contexte de périphérique de l'optimiseur.",
+    "errors": [
+      "La longueur du tenseur stocké ne correspond pas à sa forme lors de l'appel à `DenseTensor::from_f32_slice` pendant `load_state_dict`."
+    ],
+    "compare": {
+      "bad_title": "Supposer que chaque optimiseur persiste tous les tampons auxiliaires",
+      "good_title": "Vérifier explicitement optimizer_type et les clés de tenseurs"
+    }
+  },
+  "param-group": {
+    "summary": "Surcharge par groupe de paramètres associant des indices de tranche de paramètres (`param_indices`) à des valeurs dédiées de `lr` et `weight_decay`.",
+    "why": "L'entraînement d'un Transformer applique typiquement la décroissance de poids aux matrices linéaires 2D tout en conservant `weight_decay = 0.0` sur les normalisations et les biais. `ParamGroup` exprime cela proprement sans dupliquer les instances d'optimiseur.",
+    "internals": "La fonction auxiliaire `resolve_param_lr_wd` parcourt linéairement `groups` pour chaque indice de paramètre. `AdamW::set_group_lr(group_idx, lr)` met à jour en place le LR d'un groupe spécifique pour les calendriers cosinus/warmup. Notez que seuls `AdamW`, `Adam` et `Sgd` stockent actuellement `param_groups` dans `synop_autograd::optim`.",
+    "params": [
+      "Indices basés à zéro dans la tranche `params` passée à l'optimiseur.",
+      "Surcharge du taux d'apprentissage pour les paramètres de ce groupe.",
+      "Surcharge de la décroissance de poids pour les paramètres de ce groupe."
+    ],
+    "returns": "Passé à `AdamW::new_ex`, `Adam::with_param_groups` ou `Sgd::with_param_groups`.",
+    "errors": [
+      "Tout indice de paramètre non listé dans un `ParamGroup` se rabat sur la valeur `(lr, weight_decay)` par défaut de la configuration de l'optimiseur. Si un indice apparaît dans plusieurs groupes, le premier groupe correspondant l'emporte."
+    ],
+    "compare": {
+      "bad_title": "Appliquer la décroissance de poids aux normalisations et biais globalement",
+      "good_title": "Séparation explicite ParamGroup entre matrices et normalisations/biais"
+    }
+  },
+  "tape": {
+    "summary": "Bande dynamique d'autodiff en mode inverse liée à un `ComputeContext` avec sélection de `PrecisionPolicy`, plus de 100 méthodes d'opérations enregistrées et balayages arrière vérifiés par NumericFirewall retournant un `GradStore`.",
+    "why": "Contrairement aux graphes autograd globaux implicites en Python, SynOP lie chaque passe avant à une valeur `Tape` explicite. Cela élimine l'état global caché, empêche la corruption de graphe entre threads et rend la durée de vie ainsi que la libération mémoire déterministes lorsque la `Tape` est libérée.",
+    "internals": "Chaque opération ajoute un `TapeNode { requires_grad, op: OpRecord }` et retourne un `TrackedTensor` portant son identifiant topologique dense `NodeId(usize)`. `backward_from_loss` initialise les gradients `CrossEntropy`, `TripletLoss` ou `PairLoss` après avoir validé que les tranches F32 accessibles côté hôte sont finies, puis exécute `sweep_reverse` de `loss_id.0.saturating_sub(1)` jusqu'à `0`, incluant une gestion multi-sorties spéciale pour `OpRecord::LifSpikes`.",
+    "params": [
+      "Contexte d'exécution CPU ou CUDA utilisé pour les opérations avant et les kernels VJP inverses.",
+      "Politique optionnelle passée à `Tape::with_precision` (par ex., `MixedBf16`).",
+      "Nœud de perte scalaire pour `backward_from_loss` ou nœud de sortie avec `grad_out` explicite pour `backward`."
+    ],
+    "returns": "`backward_from_loss` et `backward` retournent les gradients accumulés indexés par `NodeId`.",
+    "errors": [
+      "`loss_id` ou `root.id` est hors limites, ou un gradient racine/graine accessible côté hôte contient NaN ou Inf.",
+      "Les kernels de calcul sous-jacents détectent des valeurs intermédiaires non finies selon la politique stricte de garde de finitude."
+    ],
+    "compare": {
+      "bad_title": "Une bande globale implicite masque les durées de vie entre threads",
+      "good_title": "Tape explicite par pas limitée à un seul ComputeContext"
+    }
+  },
+  "tracked-tensor": {
+    "summary": "Descripteur léger enveloppant un `DenseTensor` résidant sur le périphérique, son identifiant topologique `NodeId(usize)` dans une `Tape` et un indicateur `requires_grad`.",
+    "why": "Séparer `TrackedTensor` de `DenseTensor` brut évite tout surcoût de métadonnées autograd sur les tenseurs d'inférence. `Clone` partage le descripteur de tenseur sous-jacent sans modifier la bande.",
+    "internals": "`NodeId` est une simple enveloppe tuple `#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]` autour de `usize`, indexant directement `Tape::nodes` et `GradStore::grads` en O(1) sans aucun hachage.",
+    "params": [
+      "Tenseur sous-jacent passé à `Tape::leaf`.",
+      "Indique si le balayage arrière doit accumuler les gradients pour cette feuille."
+    ],
+    "returns": "Les accesseurs `id()`, `data()` et `requires_grad()` exposent des métadonnées immuables.",
+    "errors": [
+      "Passer un `TrackedTensor` dont le `NodeId` n'existe pas dans la `Tape` cible pendant la rétropropagation."
+    ],
+    "compare": {
+      "bad_title": "Modifier les tenseurs en place corrompt les activations sauvegardées pour la rétropropagation",
+      "good_title": "Accesseur data() en lecture seule sur TrackedTensor"
+    }
+  }
+}

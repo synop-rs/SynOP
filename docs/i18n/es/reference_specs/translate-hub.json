@@ -1,0 +1,405 @@
+{
+  "_groups": {
+    "3. Emitter, Surgical AST Rewriter & 6-Lang FFI": "3. Emisor, reescritor AST quirúrgico y FFI de 6 lenguajes",
+    "2. Verification, HF Ingest & Weight Remapping": "2. Verificación, ingesta HF y remapeo de pesos",
+    "1. Hub Entrypoints & Canonical IR": "1. Puntos de entrada del hub e IR canónica"
+  },
+  "code-emitter": {
+    "summary": "Proyector de código multiobjetivo que teje un único `SynopCanonicalModel` en artefactos ejecutables y autocontenidos para los 7 dialectos: `SynopRust`, `SynopPython`, `PyTorch`, `HuggingFace`, `JaxFlaxLinen`, `JaxFlaxNnx` y `JaxPure`.",
+    "why": "Centraliza el saneamiento de identificadores, el escape de palabras clave, la síntesis de ayudantes (`UsedHelpers`), el enlace de pesos compartidos y la generación acompañante de `config.json` para que cada dialecto permanezca limpio y libre de código repetitivo sin usar.",
+    "internals": "`EmitPlan::build` deduplica nombres de campo de capa y variables locales SSA (`unique_ident`), sanea palabras clave de Rust/Python y escanea `UsedHelpers` para emitir solo los bloques realmente referenciados (`rmsnorm`, `mha`, `mla`, `moe`, `ssm`, `rope`, `causal_mask`, etc.).",
+    "params": [
+      "Modelo canónico con `name` no vacío.",
+      "Dialecto objetivo; `emit_all` itera sobre `ALL_TARGET_DIALECTS` (7 entradas)."
+    ],
+    "returns": "`EmittedArtifact { model_name, source_dialect, target_dialect, code, extra_files, warnings }`. HuggingFace rellena `extra_files[\"config.json\"]`.",
+    "errors": [
+      "`model.name.trim().is_empty()`."
+    ],
+    "compare": {
+      "bad_title": "Las plantillas de cadena colisionan en nombres de capa con puntos y palabras clave reservadas",
+      "good_title": "EmitPlan sanea identificadores y emite solo UsedHelpers"
+    }
+  },
+  "dialect-verifier": {
+    "summary": "Purificador de IR canónica y verificador de invariantes de 7 pasadas que impone SSA funcional, claves RNG Philox deterministas, orden def-before-use acíclico, hiperparámetros de capa, propagación de contaminación `MaskSafe`, enlace de parámetros y cobertura de operaciones personalizadas.",
+    "why": "Detecta errores estructurales antes de la emisión de código o la ejecución en GPU — como riesgos `0 * (-inf) = NaN` tras el enmascaramiento causal, operaciones in-place de PyTorch sin purificar que rompen el trazado de JAX, ciclos SSA colgantes y embeddings enlazados desajustados.",
+    "internals": "Ejecuta 7 pasadas exactas en secuencia: (1) Autopurifica `InPlaceFlagged` (`add_`/`+=`, `sub_`/`-=`, `mul_`/`*=`, `relu_`, `silu_`, `gelu_`, `tanh_`, `sigmoid_`) a SSA puro (`inplace_to_ssa`); (2) Eleva `RandomNormal::prng_key` vacío a `synop_philox_key_{idx}` (`stateful_rng_to_philox`) y comprueba que `Scale::factor` sea finito; (3) Valida ID únicos de capa/nodo/entrada, orden SSA def-before-use acíclico y resolución de `CallLayer`; (4) Valida cada hiperparámetro de `LayerKind` (`dim > 0`, `eps > 0` finito, GQA `num_heads % num_kv_heads == 0`, `1 <= top_k <= num_experts`, `0 <= p < 1`); (5) Propaga la contaminación `MaskSafe` (`-inf`) (`Softmax` limpia a `false`, `LogSoftmax` mantiene `true`, `Mul`/`MatMul` emite advertencia `mask_safe_mul_hazard`); (6) Sintetiza parámetros canónicos faltantes y valida la existencia de `tied_to` e igualdad exacta de forma; (7) Registra capas/ops `Custom` como `Warn` y calcula `coverage_pct`. Llamar a `purify_and_verify` dos veces es idempotente (0 nuevas reescrituras en la segunda pasada).",
+    "params": [
+      "Modelo canónico mutado en el lugar por las pasadas de purificación (Pasadas 1, 2, 5 y 6)."
+    ],
+    "returns": "`purify_and_verify` siempre devuelve `Ok(report)` con `passed = !inspect_report.has_critical()`; `require_verified` convierte cualquier hallazgo crítico en `Err(TranslateError::VerificationFailed)`.",
+    "errors": [
+      "Devuelto por `require_verified` cuando se emite cualquier hallazgo `SeverityLevel::Critical`."
+    ],
+    "compare": {
+      "bad_title": "Omitir comprobaciones estáticas MaskSafe y SSA traslada fallos al tiempo de ejecución en GPU",
+      "good_title": "DialectVerifier de 7 pasadas detecta ciclos, riesgos NaN y enlaces erróneos por adelantado"
+    }
+  },
+  "framework-dialect": {
+    "summary": "Enum cerrado que nombra los 7 dialectos de framework de ML que orbitan el Hub Central de SynOP: `SynopRust`, `SynopPython`, `PyTorch`, `HuggingFace`, `JaxFlaxLinen`, `JaxFlaxNnx` y `JaxPure`.",
+    "why": "Cada rama del emisor, regla de disposición de pesos, preámbulo `RewriteRegistry` y analizador FFI despacha exhaustivamente sobre `FrameworkDialect`. Los alias de cadena como `\"torch\"`, `\"hf\"`, `\"flax\"` y `\"nnx\"` se normalizan una vez mediante `FrameworkDialect::parse`.",
+    "internals": "Deriva `Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord`, por lo que los dialectos sirven directamente como claves en paquetes deterministas `BTreeMap` devueltos por `CodeEmitter::emit_all` y `SynopTranslationHub::weave_all`. Las funciones de descubrimiento (`supported_dialects` / `ALL_TARGET_DIALECTS`) exponen las 7 etiquetas canónicas en orden fijo.",
+    "params": [
+      "Cadena de dialecto insensible a mayúsculas/minúsculas aceptada por `parse`: `synop`/`synop_rust`/`rust`, `synop_python`/`synop_py`, `pytorch`/`torch`/`pt`, `huggingface`/`hf`/`transformers`, `jax`/`flax`/`flax_linen`/`jax_flax`/`jax_flax_linen`/`linen`, `flax_nnx`/`nnx`/`jax_flax_nnx`, `jax_pure`/`pure_jax`."
+    ],
+    "returns": "`parse` devuelve la variante canónica del enum; `as_str` devuelve la etiqueta canónica de cable en minúsculas (`synop_rust`, `synop_python`, `pytorch`, `huggingface`, `jax_flax_linen`, `jax_flax_nnx`, `jax_pure`).",
+    "errors": [
+      "`raw` no coincide con ninguno de los 7 dialectos ni con sus alias documentados."
+    ],
+    "compare": {
+      "bad_title": "Comparaciones de cadena ad hoc divergen entre lenguajes",
+      "good_title": "Un único analizador Rust normaliza los alias a 7 etiquetas canónicas"
+    }
+  },
+  "graph-op": {
+    "summary": "Enum de operación de grafo SSA puro de 20 variantes dentro de `IrNode`, que cubre llamadas a capas, aritmética, activaciones, transformaciones de forma, `CausalMask`, `RandomNormal`, `InPlaceFlagged` y `CustomOp`.",
+    "why": "Separar modismos de origen impuros o con estado (`InPlaceFlagged`, `RandomNormal` con clave vacía, contaminación `CausalMask` sin purificar) como variantes SSA de primera clase permite a `DialectVerifier` purificar y auditar cada nodo de forma determinista antes de la emisión.",
+    "internals": "`DialectVerifier` impone un orden SSA acíclico estricto def-before-use en todo `model.nodes`: cada cadena en `node.inputs` debe aparecer ya en `defined_values` (poblado desde `model.inputs` y nodos estrictamente anteriores), evitando referencias colgantes y autociclos.",
+    "params": [
+      "`CallLayer { layer_name }` debe resolverse a una `LayerSpec` declarada; `ResidualAdd` realiza suma residual pura.",
+      "Operaciones aritméticas; `MatMul { transpose_b }` y `Scale { factor }` (requiere `factor` finito).",
+      "Activaciones y normalizaciones; `Softmax { dim }` limpia la contaminación `MaskSafe` (`-inf`) de vuelta a probabilidades finitas.",
+      "Operaciones de forma, fuente de máscara `-inf`, nodo de ruido Philox/PRNGKey, mutación in-place marcada (`add_`, `relu_`, `+=`) y operación de respaldo personalizada."
+    ],
+    "returns": "Almacenado en `IrNode { id, op, inputs, output_shape, output_dtype, mask_safe }`.",
+    "errors": [
+      "`InPlaceFlagged` contiene una mutación no reconocida fuera de `{add_, +=, sub_, -=, mul_, *=, relu_, silu_, gelu_, tanh_, sigmoid_}`.",
+      "`Mul` o `MatMul` consume un tensor `MaskSafe` (`-inf`) sin purificar (riesgo de `0 * -inf = NaN`)."
+    ],
+    "compare": {
+      "bad_title": "La mutación in-place rompe el trazado de JAX y las versiones de autograd",
+      "good_title": "InPlaceFlagged se reescribe a nodo SSA puro con registro de auditoría"
+    }
+  },
+  "has-dynamic-control-flow": {
+    "summary": "Predicado AST que devuelve `True` cuando el código fuente Python contiene flujo de control del anfitrión o lógica de contenedor compleja (`if`, `for`, `while`, `IfExp`, `Try`, comprensiones, `ModuleList`, `Sequential` o retornos de tupla/diccionario/lista).",
+    "why": "Impulsa el enrutador automático en `transpile_code(..., mode=\"auto\")` para que los módulos estáticos lineales obtengan verificación completa de IR canónica y equivalencia en vivo con el oráculo, mientras los módulos dinámicos conservan el flujo de control exacto de Python.",
+    "internals": "Recorre `ast.walk(tree)` y comprueba 10 clases de nodos (`ast.If`, `ast.For`, `ast.While`, `ast.IfExp`, `ast.Try`, `ast.Break`, `ast.Continue`, `ast.ListComp`, `ast.DictComp`, `ast.GeneratorExp`), `ast.Call` que terminen en `ModuleList` o `Sequential`, y `ast.Return` cuyo valor sea `ast.Tuple`, `ast.Dict` o `ast.List`.",
+    "params": [
+      "Cadena de código fuente de módulo Python válido analizada con `ast.parse`."
+    ],
+    "returns": "`True` si se encuentra alguna construcción AST dinámica o llamada de contenedor en cualquier parte de `source`; `False` para módulos lineales estáticos.",
+    "errors": [
+      "`source` no es Python sintácticamente válido."
+    ],
+    "compare": {
+      "bad_title": "La búsqueda de subcadenas `'if ' in source` genera falsos positivos en comentarios/cadenas",
+      "good_title": "La inspección AST coincide limpiamente con los nodos de sintaxis reales de Python"
+    }
+  },
+  "hf-families-matrix": {
+    "summary": "Matriz exacta de 11 familias de arquitectura HuggingFace y 20 identificadores canónicos `model_type` (`SUPPORTED_HF_FAMILIES`) más cadenas de alias aceptadas rebajadas por `hf_ingest.rs`.",
+    "why": "Permite que las herramientas consulten programáticamente si la configuración de un punto de control se puede ingerir antes de descargar pesos, sin codificar listas de familias en Python, TypeScript, C++, C# o Java.",
+    "internals": "Cuando `model_type` está ausente o no se reconoce, `classify_family` recurre a coincidencia de subcadenas en `architectures[0]` (en minúsculas), comprobando primero los tokens más específicos (p. ej., `deepseekv3` antes de `deepseekv2`, `mamba2` antes de `mamba`, `qwen3` antes de `qwen2`, `gemma3` antes de `gemma2` antes de `gemma`).",
+    "params": [
+      "`TransformerBlock` (o `RmsNorm` + `MHA` + `SwiGluMlp` expandidos); Mistral registra metadatos `sliding_window`.",
+      "Qwen2 usa `attention_bias=True` por defecto; Qwen3 usa `False` por defecto con MoE opcional; Gemma lee `text_config` anidado.",
+      "DeepSeek se rebaja a `MlaAttention` + `MoeBlock`; Mixtral se rebaja a `MultiHeadAttention` + `MoeBlock`.",
+      "`SsmMamba`, `LayerNorm` + `GeluMlp`, incrustación de parches `Conv2d` (admite `vision_config` anidado), raíz de audio `Conv2d` y bloques de transformador de difusión."
+    ],
+    "returns": "Segmento fijo de las 20 cadenas canónicas `model_type` en las 11 familias de arquitectura.",
+    "compare": {
+      "bad_title": "Comprobar solo llama/gpt2 rechaza checkpoints modernos MoE, MLA y SSM",
+      "good_title": "Consultar SUPPORTED_HF_FAMILIES directamente desde la SSOT del hub Rust"
+    }
+  },
+  "hub-certification-report": {
+    "summary": "Informe de certificación multilote producido por `certify_model_hub`, que combina finitud directa a través de `batch_dims`, salud `synop_inspect::NormChecker` y comprobaciones de gradiente por diferencias finitas Richardson de 4.º orden frente a Central de 2.º orden.",
+    "why": "Incluso un modelo sintácticamente válido y verificado estáticamente puede sufrir normas explosivas o suavidad rota entre distintos tamaños de lote. `is_certified()` impone las tres puertas en conjunto.",
+    "internals": "Evalúa la pérdida escalar `L(x) = sum(y(x)^2)` sobre hasta `MAX_GRAD_CHECK_COORDS = 64` coordenadas de la primera sonda de lote en `f64`, compara `FiniteDiffMethod::Central2nd` frente a `FiniteDiffMethod::Richardson4th` y serializa campos compactos de resumen C99 en el POD de 32 bytes `SynopHubCertSummary`.",
+    "params": [
+      "Segmento no vacío de tamaños de lote positivos sondeados con entradas deterministas `PhiloxRng`.",
+      "Semilla compartida para inicialización de parámetros y generación de entradas `ORACLE_INPUT_PROBE_TAG`."
+    ],
+    "returns": "`is_certified()` devuelve `!dims_tested.is_empty() && all_finite && grad_check_passed && !norm_has_critical`.",
+    "errors": [
+      "`batch_dims` está vacío o contiene `0`, o el tamaño de entrada desborda `usize`.",
+      "`NormChecker` o `GradientChecker` devuelve un `InspectError` interno."
+    ],
+    "compare": {
+      "bad_title": "Probar una sola pasada directa con batch=1 omite problemas de norma/gradiente",
+      "good_title": "is_certified() valida finitud, NormChecker y gradcheck Richardson4th"
+    }
+  },
+  "hub-oracle": {
+    "summary": "Oráculo de CPU dorado en Rust puro (ejecución directa acumulada en `f64` con inicialización determinista de pesos `PhiloxRng`) emparejado con `EquivalenceVerifier` para comprobaciones elemento a elemento `(rtol, atol)` y de similitud coseno.",
+    "why": "Comparar dos frameworks externos directamente carece de una línea base neutral. Ejecutar la IR canónica dentro de Rust con acumulación `f64` proporciona a cada dialecto objetivo una referencia dorada reproducible sin dependencia de GPU ni Python.",
+    "internals": "`init_deterministic_params` establece los pesos de normalización a `1.0`, los sesgos a `0.0`, los pesos Linear/Conv/Embedding a normal Xavier Box-Muller en el intervalo abierto `(0, 1)` y clona tensores `TiedAlias` desde su clave de origen. `execute_canonical_f32` evalúa `Linear`, `RmsNorm`, `LayerNorm`, `SwiGluMlp`, `GeluMlp`, `Dropout` (identidad en evaluación) y operaciones SSA principales (`Add`, `Sub`, `Mul`, `Scale`, activaciones, `Softmax`, `LogSoftmax`, `ResidualAdd`, `MatMul`, `Reshape`, `Transpose`) en `f64` antes de estrechar de vuelta a `f32` finito.",
+    "params": [
+      "Inicializa `PhiloxRng::from_seed(seed, RngDomain::WEIGHT_INIT)` y bifurca por parámetro usando el hash FNV-1a de la clave.",
+      "Dimensión principal de lote para `execute_canonical_f32`.",
+      "Tolerancias relativa y absoluta en `|s - t| <= atol + rtol * max(|s|, |t|)` (deben ser finitas y `>= 0.0`)."
+    ],
+    "returns": "`EquivalenceReport` transporta `passed`, `num_elements`, `max_abs_err`, `max_rel_err`, `cosine_similarity` y `non_finite_count`.",
+    "errors": [
+      "Cualquier valor no finito (`NaN`/`Inf`) entra o sale de `execute_canonical_f32`.",
+      "`source_out.len() != target_out.len()` en `verify_numerical_equivalence`."
+    ],
+    "compare": {
+      "bad_title": "Comprobar solo la similitud coseno oculta una enorme deriva de escala",
+      "good_title": "La comprobación combinada de (rtol, atol), non_finite_count y coseno detecta ambas"
+    }
+  },
+  "ingest-hf-config-json": {
+    "summary": "Analizador sin dependencias de `config.json` de HuggingFace que mapea 11 familias de arquitectura (20 claves canónicas `model_type` más alias) a un `SynopCanonicalModel` completo con entradas, salidas, capas, nodos SSA, metadatos y parámetros canónicos.",
+    "why": "Evita importar `transformers`, Python o `serde_json` para inspeccionar y portar arquitecturas de modelos de frontera. Admite subconfiguraciones anidadas como `text_config` de Gemma 3 y `vision_config` de SigLIP, además de `rope_parameters.rope_theta`.",
+    "internals": "Usa el analizador JSON de descenso recursivo integrado en el crate (`crate::ir::parse_json`). Cuando `attention_bias`, `mlp_bias` son falsos y `head_dim * num_heads == hidden_size` en Llama/Mistral, los bloques se emiten como `LayerKind::TransformerBlock` fusionados; de lo contrario, se expanden en capas explícitas `RmsNorm` + `MultiHeadAttention` + `SwiGluMlp`. `HfIngest` proporciona los métodos de fachada sin estado `supported_families()`, `ingest_config_json()` e `ingest_config_json_with_max_layers()`.",
+    "params": [
+      "Objeto JSON RFC 8259 estricto que contiene al menos `model_type` o `architectures`.",
+      "Nombre opcional que reemplaza `architectures[0]` o el predeterminado de la familia.",
+      "Limita limpiamente la expansión de bloques transformador/SSM repetidos para configuraciones enormes (`>= 1`)."
+    ],
+    "returns": "IR canónica completa con `source_dialect = FrameworkDialect::HuggingFace` y parámetros sintetizados `OutIn`/`Oihw`.",
+    "errors": [
+      "`max_expanded_layers == 0`, dimensiones/recuentos de capas iguales a cero, `rms_norm_eps` no positivo/no finito o relación GQA inválida.",
+      "La raíz no es un objeto JSON, o faltan tanto `model_type` como `architectures`.",
+      "Ni `model_type` ni `architectures[0]` coinciden con ninguna familia compatible."
+    ],
+    "compare": {
+      "bad_title": "Analizar config.json a mano falla en text_config y rope_parameters de Gemma 3",
+      "good_title": "HfIngest gestiona subconfiguraciones anidadas, alias y límites de capas de forma segura"
+    }
+  },
+  "layer-kind": {
+    "summary": "Vocabulario canónico de módulos neuronales de 15 variantes compartido por los 7 dialectos: `Linear`, `Embedding`, `RmsNorm`, `LayerNorm`, `GroupNorm`, `Conv2d`, `MultiHeadAttention`, `MlaAttention`, `SwiGluMlp`, `GeluMlp`, `MoeBlock`, `SsmMamba`, `TransformerBlock`, `Dropout` y `Custom`.",
+    "why": "Captura tanto capas atómicas (`Linear`, `Conv2d`, normas) como macrobloques modernos (`MlaAttention` para DeepSeek V2/V3, `MoeBlock` para Mixtral/Qwen-MoE, `SsmMamba` para Mamba/Mamba2, `TransformerBlock` fusionado) para que el código emitido permanezca idiomático en lugar de explotar en primitivas de bajo nivel.",
+    "internals": "Las etiquetas de cable JSON se mapean 1 a 1: `linear`, `embedding`, `rmsnorm`, `layernorm`, `groupnorm`, `conv2d`, `mha`, `mla`, `swiglu_mlp`, `gelu_mlp`, `moe`, `ssm_mamba`, `transformer_block`, `dropout`, `custom`. `synthesize_canonical_params()` expande cada variante en filas canónicas `ParamSpec` (`Dropout` y `Custom` producen 0 parámetros).",
+    "params": [
+      "`Linear { in_features, out_features, bias }` (peso `OutIn`), `Embedding { vocab_size, embed_dim }`.",
+      "`dim`/`num_channels` positivo, `num_channels % num_groups == 0` y `eps > 0` finito impuestos por `DialectVerifier`.",
+      "`Conv2d`, `MultiHeadAttention` (GQA + `rope_theta`), `MlaAttention`, `SwiGluMlp`, `GeluMlp`, `MoeBlock` (`1 <= top_k <= num_experts`), `SsmMamba`, `TransformerBlock`.",
+      "`Dropout { p }` requiere `0.0 <= p < 1.0` finito. `Custom { op_name, attrs }` se rebaja como un gancho de advertencia en lugar de fallar silenciosamente."
+    ],
+    "returns": "Envuelto dentro de `LayerSpec { name, kind }` en `SynopCanonicalModel::layers`.",
+    "errors": [
+      "Dimensiones cero, `eps` no finito/no positivo, divisibilidad GQA inválida, `top_k > num_experts` o `p` fuera de `[0.0, 1.0)`.",
+      "`LayerKind::Custom` está presente; el porcentaje de cobertura baja en consecuencia."
+    ],
+    "compare": {
+      "bad_title": "Descartar silenciosamente capas desconocidas corrompe la topología del modelo",
+      "good_title": "La variante explícita Custom expone hallazgos Warn y coverage_pct exacto"
+    }
+  },
+  "migration-receipt": {
+    "summary": "Paquete auditable de artefactos devuelto por la transpilación del hub: `HubTranslationReceipt` en Rust transporta `(canonical_model, verification, artifact, weight_plan)` con `to_markdown()`, mientras que `MigrationReceipt` en Python añade `weight_remap_script`, `syntax_valid`, `certification`, `live_equivalence`, `mode`, `diff` y `rewrite_log`.",
+    "why": "Emitir solo código deja a los equipos a ciegas respecto a transposiciones de pesos, mutaciones purificadas, brechas de operaciones personalizadas y deriva numérica. Devolver cada artefacto y diagnóstico en un recibo tipado hace las migraciones reproducibles y revisables en CI.",
+    "internals": "En TypeScript (`TranslationReceipt`), la carga útil JSON de FFI incluye además `file_extension` (`\"rs\"` o `\"py\"`), `weight_plan_json`, `weight_remap_script`, `weight_entry_count`, `receipt_markdown` y `coverage_pct` para que las herramientas web/Node puedan renderizar diferencias y exportar scripts de remapeo safetensors sin Python.",
+    "params": [
+      "Instantánea de IR canónica posterior a la verificación incluyendo `rewrites` aplicados.",
+      "Porcentaje de cobertura de operaciones, recuentos conocidos/personalizados, recuentos de reescritura y hallazgos de `synop-inspect`.",
+      "Código fuente generado, `extra_files` acompañantes (p. ej. `config.json`) y `warnings` del emisor.",
+      "Entradas ordenadas de clave/forma/transformación que mapean pesos canónicos al dialecto objetivo."
+    ],
+    "returns": "`to_markdown()` renderiza un resumen conciso de migración; `MigrationReceipt` de Python también ofrece `to_dict()`, `to_json()`, `weight_plan()` y `canonical_ir()`.",
+    "compare": {
+      "bad_title": "Devolver la cadena de código bruta pierde mapas de pesos y advertencias",
+      "good_title": "El recibo empaqueta código, IR, script de remapeo de pesos e informe de auditoría"
+    }
+  },
+  "rewrite-registry": {
+    "summary": "Fuente única de verdad que mapea 58 variantes `CanonicalOpKey` (`synop::<category>::<name>`) en los 7 dialectos, incluyendo resolución de símbolos, proyección de kwargs, preámbulos de dialecto, purificación in-place y elevación de claves RNG.",
+    "why": "Evita que las reglas AST de Python, la documentación/herramientas de TypeScript y las integraciones de C++/C#/Java se separen entre sí. Añadir un dialecto o mapeo de kwarg ocurre una sola vez en Rust.",
+    "internals": "`translate_kwarg` normaliza los kwargs de origen a nombres canónicos (`dim`/`axis` -> `axis`, `keepdim`/`keepdims` -> `keepdims`, `bias`/`use_bias` -> `use_bias`, `eps`/`epsilon` -> `eps`, `p`/`rate` -> `dropout_p`, `is_causal`/`causal` -> `causal`) y descarta argumentos objetivo incompatibles (p. ej. `in_features` descartado para Flax Linen `nn.Dense`; `rngs` descartado fuera de `JaxFlaxNnx`).",
+    "params": [
+      "`linear`, `embedding`, `rmsnorm`, `layernorm`, `groupnorm`, `conv2d`, `dropout`, `mha`, `module_list`, `sequential`.",
+      "7 activaciones (`silu`..`log_softmax`), 11 aritméticas/matemáticas (`add`..`clip`), 4 reducciones (`sum`, `mean`, `max`, `argmax`), 13 de forma/construcción (`concat`..`ones_like`), 2 de atención/contracción (`sdpa`, `einsum`).",
+      "RNG: `randn`, `randn_like`, `rand` (`CallStyle::RngSplit`). In-place: `add`, `sub`, `mul`, `relu`, `silu`, `gelu`, `tanh`, `sigmoid` (autopurificadas mediante `.purified()`)."
+    ],
+    "returns": "`TargetRewriteRule` contiene `canonical_op`, `purified_op`, `target_expr`, `call_style` (6 variantes), `style_tag`, `extra_kwargs`, `purifies_inplace`, `requires_rng_key` y `note`.",
+    "errors": [
+      "`symbol` o `canonical_op` no está entre las 58 claves registradas."
+    ],
+    "compare": {
+      "bad_title": "Mantener tablas separadas de búsqueda de ops en Python y TS causa divergencia",
+      "good_title": "Un único RewriteRegistry Rust de 58 ops sirve al reescritor AST y los 6 enlaces"
+    }
+  },
+  "rope-layout-permute": {
+    "summary": "Permutaciones exactas inversas de filas que convierten pesos de proyección Q/K `[num_heads * head_dim, in_dim]` entre RoPE intercalado de Meta Llama `(re_0, im_0, ...)` y RoPE de mitad dividida de HuggingFace `(re_0..re_{d/2-1}, im_0..im_{d/2-1})`.",
+    "why": "Una disposición RoPE desajustada entre los pesos Q/K y el kernel de atención produce logits sintácticamente válidos y finitos pero completamente corrompidos semánticamente. Estas dos funciones garantizan inversión exacta de ida y vuelta (`half_to_interleaved(interleaved_to_half(W)) == W`).",
+    "internals": "Copia filas completas de ancho `in_dim` por cabeza sin alterar bits de coma flotante. `WeightTransform::RopeInterleavedToHalf` y `WeightTransform::RopeHalfToInterleaved` emiten reestructuraciones/transposiciones equivalentes de NumPy en `WeightRemapPlan::to_python_script()`.",
+    "params": [
+      "Tensor contiguo de pesos Q o K de forma `[num_heads * head_dim, in_dim]`.",
+      "Número de cabezas de consulta (para `q_proj`) o cabezas KV (para `k_proj`).",
+      "Dimensión por cabeza; DEBE ser par (`head_dim % 2 == 0`).",
+      "Dimensión oculta de entrada (número de columnas por fila)."
+    ],
+    "returns": "Búfer de pesos permutado con forma idéntica `[num_heads * head_dim, in_dim]` y preservación exacta a nivel de bit de cada elemento copiado.",
+    "errors": [
+      "`head_dim % 2 != 0` o `num_heads * head_dim * in_dim` desborda `usize`.",
+      "`w.len() != num_heads * head_dim * in_dim`."
+    ],
+    "compare": {
+      "bad_title": "Omitir la permutación Q/K rompe las puntuaciones de atención sin NaN",
+      "good_title": "El par inverso comprobado impone head_dim par e ida y vuelta exacta a nivel de bit"
+    }
+  },
+  "source-rewriter": {
+    "summary": "Reescritor quirúrgico de AST Python respaldado por el hub que preserva el flujo de control complejo del anfitrión (`if`/`elif`/`else`, `for`, `while`, bifurcaciones KV-cache, `ModuleList`, retornos de tupla/diccionario) mientras enruta cada capa, op, kwarg, purificación in-place y elevación RNG a través del `RewriteRegistry` de 58 ops de Rust.",
+    "why": "Los modelos de investigación reales contienen enrutamiento dinámico, salidas tempranas y métodos auxiliares que la captura estática de grafos aplana o rechaza. La reescritura quirúrgica de AST traduce modismos de forma idiomática y adjunta un diff unificado más un `WeightRemapPlan` coincidente.",
+    "internals": "Reescribe importaciones y clase base usando `dialect_preamble_info(target)` de Rust, visita nodos AST mediante `_HubAstRewriter`, marca condiciones dependientes de datos (p. ej. `x.sum() > 0`) que rompen `jax.jit` y extrae capas declaradas (incluidas comprensiones `ModuleList`) para que el hub Rust siga emitiendo un `WeightRemapPlan` sincronizado.",
+    "params": [
+      "Código fuente original del módulo Python.",
+      "Etiqueta de dialecto objetivo; `synop_rust` emite un esqueleto estructural en Rust (`.rs`).",
+      "Dialecto de origen explícito opcional; se autodetecta mediante `detect_source_dialect` cuando se omite.",
+      "Valida el Python reescrito con `ast.parse` + `compile(..., \"exec\")`."
+    ],
+    "returns": "Incluye `code`, `diff` (diff unificado), `dynamic_control_flow_detected`, `canonical_ops_used`, `rewrite_log`, `warnings`, `syntax_valid`, `weight_plan_json` y `weight_remap_script`.",
+    "errors": [
+      "El código fuente de entrada o el Python reescrito fallan `ast.parse` / `compile`."
+    ],
+    "compare": {
+      "bad_title": "Buscar y reemplazar con regex rompe kwargs y omite métodos de tensor anidados",
+      "good_title": "El reescritor AST consulta RewriteRegistry de Rust para cada símbolo y kwarg"
+    }
+  },
+  "synop-canonical-model": {
+    "summary": "Contenedor de modelo canónico con versión de esquema (`CANONICAL_IR_SCHEMA_VERSION = 1`) que almacena puertos de E/S, `LayerSpec` con nombre, `IrNode` SSA puros, `ParamSpec` sintetizados, metadatos y `RewriteRecord` de purificación.",
+    "why": "Proporciona una única fuente de verdad serializable en JSON RFC 8259 sin dependencias compartida entre Rust, ingesta AST de Python, TypeScript, C++, C# y Java sin pickle ni protobuf.",
+    "internals": "`synthesize_canonical_params()` normaliza los parámetros de cada capa en disposiciones canónicas de SynOP (`TensorLayout::OutIn` para Linear `[out, in]`, `TensorLayout::Oihw` para Conv2d `[O, I, kH, kW]`, proyecciones Q/K/V sin fusionar). Cuando `metadata[\"tie_word_embeddings\"] == \"true\"`, `lm_head.weight` se emite como `ParamRole::TiedAlias` apuntando al primer peso de embedding.",
+    "params": [
+      "Identificador lógico de clase/struct del modelo; saneado por lenguaje objetivo por `CodeEmitter`.",
+      "Dialecto de origen desde el que se ingirió el modelo.",
+      "Etiqueta canónica de familia (p. ej. `llama`, `deepseek_v3`, `vit`, `mlp`)."
+    ],
+    "returns": "`to_json()` emite JSON RFC 8259 estricto; `from_json()` lo vuelve a analizar y llama automáticamente a `synthesize_canonical_params()` cuando `params` está vacío y `layers` no está vacío.",
+    "errors": [
+      "La raíz JSON no es un objeto o contiene sintaxis/tipos inválidos.",
+      "El campo `source_dialect` contiene una cadena de dialecto desconocida."
+    ],
+    "compare": {
+      "bad_title": "Los checkpoints pickle ad hoc transportan código arbitrario y disposiciones sin normalizar",
+      "good_title": "La IR JSON RFC 8259 sin dependencias fija disposiciones canónicas OutIn/Oihw"
+    }
+  },
+  "synop-translation-hub": {
+    "summary": "Orquestador central Hub-and-Spoke que enruta cada traducción entre frameworks (`N -> SynOP -> N`) a través de `SynopCanonicalModel`, `DialectVerifier`, `WeightTranslator` y `CodeEmitter`.",
+    "why": "Mantener traductores directos por pares entre 7 dialectos requiere `7 * 6 = 42` puentes frágiles. Enrutar cada conversión a través de una única IR canónica reduce el mantenimiento a `14` radios garantizando purificación, comprobaciones `MaskSafe` y remapeo determinista de pesos en cada ruta.",
+    "internals": "`SynopTranslationHub` es una fachada de tamaño cero (`#![forbid(unsafe_code)]`, cero crates externos). Siempre ejecuta el flujo fijo: `DialectVerifier::purify_and_verify` -> comprobación de puerta crítica -> `build_remap_plan` -> `CodeEmitter::emit` (o `emit_all`). En `weave_all`, la verificación se ejecuta exactamente una vez antes de proyectar los 7 dialectos.",
+    "params": [
+      "IR del modelo canónico pasada por valor a `transpile` o `weave_all`; mutada en el lugar durante la purificación.",
+      "Dialecto de destino (uno de los 7 dialectos compatibles) para `transpile` y `transpile_hf_config`.",
+      "Cadena `config.json` bruta de HuggingFace para `transpile_hf_config`.",
+      "Nombre opcional de clase/struct que reemplaza la primera entrada de `architectures` o el nombre predeterminado de familia."
+    ],
+    "returns": "`transpile` y `transpile_hf_config` devuelven un `HubTranslationReceipt` auditable; `weave_all` devuelve `(SynopCanonicalModel, VerificationReport, BTreeMap<FrameworkDialect, (EmittedArtifact, WeightRemapPlan)>)`.",
+    "errors": [
+      "`DialectVerifier::purify_and_verify` informa uno o más hallazgos `SeverityLevel::Critical`.",
+      "`config_json` o el JSON de IR está mal formado o le falta `model_type`/`architectures`.",
+      "La cadena de dialecto o familia de arquitectura HuggingFace no está registrada."
+    ],
+    "compare": {
+      "bad_title": "Scripts regex por pares omiten la purificación y comprobaciones de disposición",
+      "good_title": "La ruta obligatoria del hub impone verificación de 7 pasadas y planificación de remapeo"
+    }
+  },
+  "translate-ffi-6lang": {
+    "summary": "ABI ISO C99 pura (`synop_c_translate.h`) que expone 20 símbolos `extern \"C\"` y 2 structs POD de diseño fijo (`SynopEquivalenceReport` 48B, `SynopHubCertSummary` 32B) con envoltorios sincronizados en Rust, Python, TypeScript, C++20, C# y Java 23.",
+    "why": "Los equipos de motor (Unity/C#, Unreal/C++20, JVM/Java y KMP, Node/TS) pueden validar IR, remapear pesos, permutar tensores RoPE, verificar equivalencia numérica y consultar el `RewriteRegistry` de 58 ops directamente a través de `libsynop_ffi` sin incrustar un entorno de ejecución Python.",
+    "internals": "Los 20 símbolos C99 se agrupan limpiamente en: Descubrimiento (2: `supported_dialects_json`, `supported_hf_families_json`), Hub e Ingesta (6: `ingest_hf_config`, `purify_and_verify`, `transpile_ir`, `transpile_hf_config`, `weave_all`, `build_weight_plan`), Álgebra de Pesos (7: `transpose_2d_f32`, `transpose_oihw_to_hwio_f32`, `transpose_hwio_to_oihw_f32`, `split_fused_qkv_f32`, `fuse_qkv_f32`, `rope_interleaved_to_half_f32`, `rope_half_to_interleaved_f32`), Oráculo y Certificación (2: `verify_equivalence_f32`, `certify_model_hub`) y RewriteRegistry (3: `list_rewrite_ops_json`, `symbol_through_hub_json`, `kwarg_through_hub_json`). Supera `gcc -std=c99 -Wall -Wextra -Werror -pedantic` y `g++ -std=c++20 -fno-exceptions -fno-rtti`.",
+    "params": [
+      "`passed: u32`, `_pad0: u32`, `num_elements: u64`, `non_finite_count: u64`, `max_abs_err: f64`, `max_rel_err: f64`, `cosine_similarity: f64`.",
+      "`certified: u32`, `all_finite: u32`, `grad_check_passed: u32`, `norm_has_critical: u32`, `dims_tested_count: u64`, `grad_max_rel_err: f64`.",
+      "Cada búfer UTF-8 JSON/script devuelto mediante `char**` DEBE liberarse con `synop_string_free(char*)` (envuelto por `OwnedCString` RAII en C++20)."
+    ],
+    "returns": "`SYNOP_OK` (`0`) en caso de éxito; código de estado tipado en caso de error con detalles disponibles mediante `ErrorInfo::from_last_error(st)`.",
+    "errors": [
+      "Punteros nulos, búferes de destino insuficientes, JSON mal formado, pesos no finitos o variantes de `TranslateError` mapeadas a través de `ffi_guard`."
+    ],
+    "compare": {
+      "bad_title": "Liberar char* de Rust con free() de libc provoca comportamiento indefinido",
+      "good_title": "Liberar cada cadena out_* mediante synop_string_free o OwnedCString"
+    }
+  },
+  "transpile-code": {
+    "summary": "Punto de entrada de alto nivel en Python que analiza código fuente y enruta `mode=\"auto\"` entre la bajada estática a IR canónica (`mode=\"canonical\"`) y el reescritor AST quirúrgico de 58 ops (`mode=\"rewrite\"`) usando `has_dynamic_control_flow`.",
+    "why": "Los modelos estáticos de alimentación directa se benefician de la purificación completa de IR, la certificación `HubOracle` y la verificación de equivalencia en vivo con PyTorch, mientras que los modelos con ramas KV-cache, `if`/`for`/`while`, `ModuleList` o retornos de tupla/diccionario deben preservar estructuralmente el flujo de control del anfitrión.",
+    "internals": "Delega en el singleton predeterminado `AutonomousTranspiler`. Ten en cuenta que ambas ramas siguen pasando por el Hub Central de SynOP en Rust: `canonical` llama a `transpile_ir_json` (`DialectVerifier` + `WeightTranslator` + `CodeEmitter`), mientras que `rewrite` llama a `rewrite_source` (reglas `RewriteRegistry` de 58 ops + `WeightRemapPlan`).",
+    "params": [
+      "Código fuente Python que define un módulo de PyTorch, HuggingFace, JAX/Flax o SynOP.",
+      "Etiqueta de dialecto objetivo (uno de los 7 dialectos analizados por `FrameworkDialect::parse` de Rust).",
+      "`\"auto\"` elige `\"rewrite\"` cuando `has_dynamic_control_flow(source)` es `True`; de lo contrario, `\"canonical\"`.",
+      "Analiza y compila la salida `.py` emitida con `ast.parse` + `compile(..., \"exec\")`.",
+      "Solo en modo canónico: activa la certificación Rust `HubOracle` y/o la comparación numérica en vivo con PyTorch en `batch_dims`."
+    ],
+    "returns": "Recibo unificado que contiene `code`, `mode`, `diff` (en modo rewrite), `canonical_ir_json` (en modo canonical), `weight_plan_json`, `weight_remap_script`, `verification`, `certification` y `live_equivalence`.",
+    "errors": [
+      "`mode` no es uno de `\"auto\"`, `\"canonical\"` o `\"rewrite\"`.",
+      "`source` falla `ast.parse`, o el Python generado falla la verificación de sintaxis cuando `verify_syntax=True`."
+    ],
+    "compare": {
+      "bad_title": "Forzar la bajada estática de grafos aplana ramas dinámicas de KV-cache",
+      "good_title": "mode='auto' envía modelos estáticos a IR y dinámicos al reescritor AST"
+    }
+  },
+  "verification-report": {
+    "summary": "Informe estructurado devuelto por `DialectVerifier::purify_and_verify`, que combina `passed`, recuentos de operaciones conocidas/personalizadas, `coverage_pct`, `rewrites_applied` y un `synop_inspect::InspectReport`.",
+    "why": "Proporciona a las puertas de CI y a los llamantes multilenguaje métricas cuantitativas sobre qué parte de un modelo está estandarizada nativamente frente a enlazada con ganchos personalizados, junto con hallazgos clasificados por severidad.",
+    "internals": "Las categorías de hallazgos emitidas incluyen `inplace_to_ssa`, `inplace_unpurifiable`, `stateful_rng_to_philox`, `invalid_op_attr`, `layer_invalid_name`, `layer_duplicate_name`, `layer_hyperparam`, `layer_unresolved`, `custom_layer`, `custom_op`, `ssa_invalid_input`, `ssa_duplicate_input`, `ssa_invalid_node_id`, `ssa_duplicate_node_id`, `ssa_dangling_ref`, `mask_safe_purified`, `mask_safe_mul_hazard`, `param_invalid_name`, `param_invalid_shape`, `param_duplicate_name`, `param_tied_self`, `param_tied_unresolved` y `param_tied_shape_mismatch`.",
+    "params": [
+      "`true` si y solo si `inspect_report.has_critical()` es `false` (las ops personalizadas emiten `Warn`, por lo que no hacen fallar `passed`).",
+      "`known_op_count * 100.0 / (known_op_count + custom_op_count)`, o `100.0` cuando el total de ops es 0.",
+      "Recuento de purificaciones automáticas `inplace_to_ssa` y `stateful_rng_to_philox` ejecutadas durante esta llamada."
+    ],
+    "returns": "`critical_count()`, `warn_count()` e `info_count()` resumen los hallazgos de `inspect_report` por `SeverityLevel`.",
+    "compare": {
+      "bad_title": "Un booleano ok/err oculta regresiones de operaciones personalizadas",
+      "good_title": "El informe detallado expone coverage_pct exacto, recuentos y hallazgos"
+    }
+  },
+  "weave-all": {
+    "summary": "Purifica y verifica un `SynopCanonicalModel` exactamente una vez en el hub de SynOP y emite simultáneamente paquetes de código más `WeightRemapPlan` para los 7 dialectos objetivo.",
+    "why": "Al publicar una ficha de modelo o un SDK en Rust, SynOP Python, PyTorch, HuggingFace, Flax Linen, Flax NNX y Pure JAX, `weave_all` garantiza que cada objetivo provenga exactamente de la misma instantánea SSA verificada con planes de parámetros sincronizados.",
+    "internals": "Llama una vez a `DialectVerifier::purify_and_verify(&mut model)`, luego a `CodeEmitter::emit_all(&model)` sobre `ALL_TARGET_DIALECTS`, y luego a `build_remap_plan(&model, dialect)` por cada objetivo emitido.",
+    "params": [
+      "IR del modelo canónico (o cadena JSON RFC 8259 en FFI/Python/TS).",
+      "En `weave_all_targets`, trata la entrada como `config.json` de HuggingFace en lugar de código fuente Python."
+    ],
+    "returns": "Mapa determinista con clave de los 7 nombres canónicos de dialecto (`synop_rust`..`jax_pure`), emparejado con el `VerificationReport` compartido y el JSON de IR canónica verificada.",
+    "errors": [
+      "Cualquier hallazgo crítico bloquea la única puerta de verificación compartida antes de que comience la distribución."
+    ],
+    "compare": {
+      "bad_title": "Bucle de conversiones separadas sin verificar arriesga pesos divergentes",
+      "good_title": "Una única pasada de verificación se distribuye a los 7 artefactos sincronizados"
+    }
+  },
+  "weight-remap-plan": {
+    "summary": "Lista auditable de registros `WeightRemapEntry` que mapean claves de parámetros canónicos de SynOP, formas y variantes `WeightTransform` a un dialecto objetivo, con exportación JSON sin dependencias y emisión de script independiente `safetensors.numpy`.",
+    "why": "Separa la planificación de la ejecución para que CI, los paneles y los usuarios puedan inspeccionar cada cambio de nombre de clave y transposición de disposición antes de tocar checkpoints de varios gigabytes, y ejecutar el script Python generado sin conexión con guardias integradas `_check_finite`.",
+    "internals": "`WeightTransform` cubre los 9 tipos exactos de transformación: `Identity`, `Transpose2d`, `Transpose4dOihwToHwio`, `Transpose4dHwioToOihw`, `SplitFusedQkv`, `FuseQkv`, `RopeInterleavedToHalf`, `RopeHalfToInterleaved` y `TiedAlias`. Las especificaciones de 3 claves separadas por comas (p. ej. `q,k,v`) impulsan `SplitFusedQkv` y `FuseQkv`.",
+    "params": [
+      "Modelo canónico de origen; sintetiza parámetros automáticamente si `params` está vacío.",
+      "Dialecto objetivo que rige el nombrado de claves y las transposiciones `OutIn`/`Oihw` -> `InOut`/`Hwio`."
+    ],
+    "returns": "`to_json()` genera JSON RFC 8259; `to_python_script()` emite un script CLI ejecutable usando `numpy` y `safetensors.numpy` con los ayudantes `_check_finite`, `_rope_interleaved_to_half` y `_rope_half_to_interleaved`.",
+    "errors": [
+      "Lanzado por `apply_remap_plan` si falta una clave de origen, la forma no coincide o algún elemento no es finito."
+    ],
+    "compare": {
+      "bad_title": "Los scripts ad hoc de conversión de pesos omiten comprobaciones de finitud",
+      "good_title": "El script safetensors generado comprueba np.isfinite en cada entrada"
+    }
+  },
+  "weight-translator": {
+    "summary": "Traductor bidireccional de pesos y disposiciones de tensores que ejecuta `Transpose2d` con comprobación de desbordamiento, 4D `OIHW <-> HWIO`, `SplitFusedQkv <-> FuseQkv`, permutaciones de fila RoPE y resolución `TiedAlias` con comprobaciones estrictas de valores no finitos.",
+    "why": "PyTorch/SynOP almacenan pesos Linear como `OutIn` (`[out, in]`) y kernels Conv2d como `Oihw` (`[O, I, kH, kW]`), mientras que JAX/Flax almacenan `InOut` (`[in, out]`) y `Hwio` (`[kH, kW, I, O]`) con hojas renombradas (`kernel`, `scale`, `embedding`). Los errores silenciosos de forma corrompen la inferencia sin colapsar; `WeightTranslator` impone biyecciones exactas.",
+    "internals": "Las reglas de mapeo de claves para Flax Linen envuelven las rutas como `params/<slash/path>/<leaf>`, mientras que Flax NNX y Pure JAX mantienen `<path>.<leaf>` con puntos. Los pesos de normalización renombran `weight -> scale`, los embeddings renombran `weight -> embedding` y los pesos 2D/4D transpuestos renombran `weight -> kernel`. HuggingFace antepone `model.` a las claves que no empiezan por `model.` (excepto `lm_head.weight`/`lm_head.bias`).",
+    "params": [
+      "Segmento de peso de origen contiguo en orden mayor por filas comprobado para longitud exacta e `is_finite()`.",
+      "Dimensiones combinadas mediante `checked_mul` para evitar el desbordamiento de `usize`.",
+      "Particiones de fila para `split_fused_qkv_f32` y `fuse_qkv_f32`."
+    ],
+    "returns": "Búfer(es) transformado(s) exacto(s) o `BTreeMap<String, (Vec<i64>, Vec<f32>)>` al ejecutar un `WeightRemapPlan` completo.",
+    "errors": [
+      "El producto de forma desborda `usize`, dimensión de forma negativa o `head_dim` impar para RoPE.",
+      "Falta clave de origen, desajuste de longitud/forma de búfer o cualquier elemento `NaN`/`Inf` en entrada o salida."
+    ],
+    "compare": {
+      "bad_title": "Redimensionar en lugar de transponer desordena silenciosamente los pesos",
+      "good_title": "Las permutaciones exactas de disposición preservan x @ W^T bit a bit"
+    }
+  }
+}

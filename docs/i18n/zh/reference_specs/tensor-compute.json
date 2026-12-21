@@ -1,0 +1,542 @@
+{
+  "_groups": {
+    "2. Elementwise, Activations & Norms": "2. 逐元素运算、激活与归一化",
+    "4. Reductions, Shape Ops & Selection": "4. 归约、形状变换与选择",
+    "1. Core Context, Allocator & DenseTensor": "1. 核心上下文、分配器与 DenseTensor",
+    "3. GEMM, Attention, RoPE & Convolutions": "3. GEMM、注意力、RoPE 与卷积",
+    "5. Linear Algebra & Sparse Matrices (synop-tensor)": "5. 线性代数与稀疏矩阵（synop-tensor）"
+  },
+  "activation": {
+    "summary": "统一的逐元素激活函数分派器，在 CPU、CUDA 与 synop-graph 上支持 18 种兼容 PyTorch 的 ActivationOp 变体。",
+    "why": "通过单个枚举（ActivationOp）参数化全部 18 种激活函数可消除重复的样板内核，并确保跨语言的前向/反向标签一致性（操作码 0..=17）。",
+    "internals": "ActivationOp::tag_and_params() 直接为 CUDA/C99/C#/Java 分派编码 (opcode, param1, param2)。反向梯度实现位于 activation_bwd()。",
+    "params": [
+      "执行上下文。",
+      "输入张量。",
+      "变体：Relu(0)、Gelu(1)、Silu(2)、Sigmoid(3)、Tanh(4)、GeluExact(5)、LeakyRelu(6)、Elu(7)、Selu(8)、Celu(9)、Relu6(10)、Hardswish(11)、Hardsigmoid(12)、Hardtanh(13)、Mish(14)、Softplus(15)、Softsign(16)、LogSigmoid(17)。"
+    ],
+    "returns": "与 x 形状及 dtype 相同的激活输出张量。",
+    "errors": [
+      "FFI/绑定层传入不支持的激活类型字符串或无效参数。"
+    ]
+  },
+  "add": {
+    "summary": "经 core::binary (0x0002) 校验的逐元素残差加法（a + b），支持全部 33 种 ScalarDType、广播及 OOT 后端。",
+    "why": "同形状的 F32 张量走高速原生 CPU/CUDA 内核路径，而混合 dtype、非 F32 张量、广播形状及 HostBridged 设备会自动分派至 BackendRegistry::binary_broadcast_typed。",
+    "internals": "对于带类型状态的张量上的严格有限值检查加法，synop_compute::add_finite 强制执行 Finite 状态不变量；C99 同时暴露 synop_tensor_add 与 synop_tensor_add_finite。",
+    "params": [
+      "执行上下文。",
+      "左操作数张量。",
+      "右操作数张量（与 a 广播兼容）。"
+    ],
+    "returns": "具有提升后的 ScalarDType 与广播形状的求和张量。",
+    "errors": [
+      "被 core::binary (0x0002) 拒绝的不兼容形状或元数据。",
+      "广播秩 > 8 或不支持的 dtype 类型提升组合。"
+    ]
+  },
+  "argmax-topk-dim": {
+    "summary": "沿任意维度返回 argmax 索引或 top-k (values, indices) 的轴选择算子。",
+    "why": "用于贪婪解码、MoE 路由器 top-k 门控、束搜索及检索打分等核心场景。",
+    "internals": "argmax_dim 委托给 max_min_dim(ctx, x, dim, true, false) 并丢弃 values。max/min 索引的反向传播实现位于 max_min_dim_bwd()。",
+    "params": [
+      "执行上下文。",
+      "输入张量。",
+      "要返回的极值元素数量（仅限 topk_dim；1 <= k <= dim_size）。",
+      "目标轴。",
+      "true 选择最大的 k 个；false 选择最小的 k 个。"
+    ],
+    "returns": "argmax_dim 返回索引张量；topk_dim 返回沿 dim 长度为 k 的 (values, indices)。",
+    "errors": [
+      "dim >= rank、k == 0 或 k > dim_size。"
+    ]
+  },
+  "batchnorm2d": {
+    "summary": "纯函数式二维批归一化，返回更新后的运行统计量而非原地修改缓冲区。",
+    "why": "原地修改 running_mean/running_var 会使计算图追踪与自动求导安全性复杂化。直接返回 (y, save_mean, save_rstd, new_running_mean, new_running_var) 可保持执行的引用透明性。",
+    "internals": "反向传播由 batchnorm2d_bwd() 提供。",
+    "params": [
+      "执行上下文。",
+      "四维 NCHW 输入 [N, C, H, W]。",
+      "仿射缩放与偏置参数 [C]。",
+      "当前运行均值与方差 [C]（绝不原地修改）。",
+      "true 计算批统计量并更新运行统计量；false 使用运行统计量。",
+      "新运行统计量的指数移动平均（EMA）系数。",
+      "数值稳定性 epsilon。"
+    ],
+    "returns": "元组 (y, save_mean, save_rstd, new_running_mean, new_running_var)。",
+    "errors": [
+      "输入秩 != 4 或通道数不匹配。"
+    ]
+  },
+  "caching-allocator": {
+    "summary": "构建于任意 HardwareDevice 之上的设备无关、2 的幂次分桶空闲链表缓冲池，避免在热循环中反复触发驱动分配。",
+    "why": "为每个前向/反向中间张量调用 cuMemAlloc 或 mmap 会停顿 GPU 流并造成内存碎片。CachingAllocator 将请求向上取整至 2 的幂次（最小 256 B），每个桶最多保留 256 个空闲块，并在 PooledBuffer 析构时透明复用。",
+    "internals": "常量：MIN_BUCKET_BYTES = 256，MAX_CACHED_PER_BUCKET = 256。遥测计数器（cache_hits、cache_misses、live_bytes、cached_bytes）使用 Relaxed 原子操作。当某个桶已缓存 256 个块时，回收的缓冲区会直接释放回驱动。调用 empty_cache() 可立即将全部缓存块归还给驱动。",
+    "params": [
+      "缓存未命中时由 allocate() 调用的底层硬件设备。",
+      "请求的逻辑字节长度；向上取整为 max(bytes, 256).next_power_of_two()。",
+      "请求的字节对齐值；实际对齐值为 max(align, 256)。"
+    ],
+    "returns": "RAII 管理的池化缓冲区，持有 logical_len 字节并由 bucket_len 大小的分配支撑；在 Drop 时自动归还至内存池。",
+    "errors": [
+      "缓存未命中时透传自 device.allocate(bucket, eff_align, AllocHint::device_local()) 的错误。"
+    ],
+    "compare": {
+      "bad_title": "每次迭代都重新分配操作系统/驱动内存",
+      "good_title": "通过 CachingAllocator + empty_cache() 实现 2 的幂次复用"
+    }
+  },
+  "cat-stack-dim": {
+    "summary": "沿现有轴拼接张量（cat_dim）或沿新插入的轴堆叠张量（stack_dim）。",
+    "why": "Rust 接收无符号 dim: usize，而 Python（isize）与 TypeScript/Node（resolve_dim(rank, dim: i32)）会安全地规范化 dim=-1 等负索引并拒绝越界轴。",
+    "internals": "stack_dim 通过零拷贝 reshape() 对每个输入升维（在 dim 处插入 1），再直接委托给 cat_dim()。",
+    "params": [
+      "执行上下文。",
+      "具有相同 dtype 与非拼接维度大小的非空输入张量切片。",
+      "目标轴：cat_dim 为 0..rank，stack_dim 为 0..=rank（Py/TS 中会规范化负索引）。"
+    ],
+    "returns": "拼接后的张量（cat_dim）或秩 +1 的堆叠张量（stack_dim）。",
+    "errors": [
+      "输入张量切片为空、dim 越界或形状不匹配。"
+    ],
+    "compare": {
+      "bad_title": "在 Rust 中直接将 dim = -1 强制转换为 usize",
+      "good_title": "通过 rank + dim 规范化负维度（与 Node resolve_dim 一致）"
+    }
+  },
+  "compute-context": {
+    "summary": "每设备执行上下文，持有计算流、CachingAllocator、以 TypeId 为键的开放式 ServiceMap、已编译内核缓存、FiniteGuardPolicy 以及无锁 DeviceNumericStatus 锁存器。",
+    "why": "在核心结构体中硬编码厂商句柄（cuBLAS、cuFFT、cuSOLVER）会将第 1 层耦合至单一 SDK。ComputeContext 通过以 TypeId 为键的 ServiceMap 隔离厂商服务（初始化服务实现无锁 O(1) 查找，动态服务通过 RwLock 惰性注册），使 CPU、CUDA、ROCm、Metal、Vulkan、TPU 及 OOT 插件共享统一的执行模型。",
+    "internals": "FiniteGuardPolicy 默认为 StrictFinite（AtomicU8 = 0）；调用方可通过 set_finite_guard_policy() 或 with_finite_guard() 显式切换为 AllowNonFinite (1)。DeviceNumericStatus 将 FLAG_NAN（第 31 位）、FLAG_POS_INF（第 30 位）、FLAG_NEG_INF（第 29 位）及首个异常 op_tag（第 0..=28 位）打包进单个 4 字节 AtomicU32。内核缓存按 (&'static str, format_tag) 键控，覆盖 NVRTC、HIPRTC、MSL、SPIR-V 与 OOT IR。",
+    "params": [
+      "传递给 from_device / from_device_with_services 的目标硬件设备。",
+      "ComputeContext::cpu(num_threads) 的工作线程数。",
+      "ComputeContext::cuda(cuda_dev, blas_workspace_bytes) 的 CUDA 设备句柄。",
+      "缓存的 CudaBlasService 工作区大小（字节，调用方默认 2 MiB）。",
+      "传递给 from_device_with_services 的流优先级（CUDA 使用 StreamPriority::High）。",
+      "构建时存入的不可变服务，支持无锁 O(1) 的 service_ref::<T>() 查找。"
+    ],
+    "returns": "线程安全的引用计数执行上下文，可用于分配 DenseTensor 缓冲区与分派内核。",
+    "errors": [
+      "底层设备上的流创建或 CudaBlasService 初始化失败。",
+      "检测到 NaN/Inf 时由 assert_finite_f32_if_strict 或 numeric_status().check_and_clear() 触发。",
+      "在不匹配的后端上调用了 require_cpu_device() 或 require_cuda_device()。"
+    ]
+  },
+  "conv-transpose2d": {
+    "summary": "面向 NCHW 张量的二维转置卷积（分数步长卷积），用于可学习的空间上采样。",
+    "why": "广泛用于 VAE 解码器、GAN 生成器、U-Net 跳跃解码器与密集分割头。",
+    "internals": "反向传播由 conv_transpose2d_bwd() 提供。",
+    "params": [
+      "执行上下文。",
+      "输入张量 [N, C_in, H_in, W_in]。",
+      "权重张量 [C_in, C_out, K_h, K_w]。",
+      "可选偏置张量 [C_out]。",
+      "上采样步长 [s_h, s_w]。",
+      "输出裁剪填充 [p_h, p_w]。"
+    ],
+    "returns": "上采样输出张量 [N, C_out, H_out, W_out]。",
+    "errors": [
+      "输入/权重秩无效或通道数不匹配。"
+    ]
+  },
+  "conv2d": {
+    "summary": "支持分组/空洞卷积及可选偏置的 NCHW 二维卷积。",
+    "why": "CNN、ConvNeXt、ResNet、扩散模型 U-Net 与图像块嵌入的核心空间特征提取器。",
+    "internals": "反向传播由 conv2d_bwd() 提供。相关的 1D/3D 变体包括：conv1d()、conv3d() 与 deform_conv2d()。",
+    "params": [
+      "执行上下文。",
+      "输入张量 [N, C_in, H_in, W_in]。",
+      "权重张量 [C_out, C_in / groups, K_h, K_w]。",
+      "可选偏置张量 [C_out]。",
+      "空间步长 [s_h, s_w]。",
+      "零填充 [p_h, p_w]。",
+      "卷积核空洞率 [d_h, d_w]。",
+      "分组卷积组数（深度可分离卷积取 groups = C_in）。"
+    ],
+    "returns": "输出张量 [N, C_out, H_out, W_out]。",
+    "errors": [
+      "张量秩无效、步长/组数为零或通道整除关系不匹配。"
+    ]
+  },
+  "dense-tensor": {
+    "summary": "设备无关的 N 维稠密或分块量化张量（最高 8 维），由 PooledBuffer、TensorMetaSpec、连续/视图步长以及可选的分离量化缩放系数支撑。",
+    "why": "DenseTensor 是全部 L1 计算内核的统一数据载体，可避免逐算子分配，并在单一布局下支持全部 33 种 ScalarDType 及 26 种分块量化格式（NVFP4、MXFP4/6/8、NF4、HQQ、AWQ、GPTQ、BitNet158、GGUF K-quants）。",
+    "internals": "提供类型化构造函数（allocate、allocate_format、from_slice、from_f32_slice、from_f32_slice_finite、from_bf16_slice、from_u32_slice、from_raw_bytes_with_scales、zeros、full）、数据类型/量化转换（cast、quantize、quantize_fp4_e2m1_x2、quantize_custom、dequantize）以及主机端访问器（as_host_f32、as_host_bytes、to_vec、to_f32_vec、to_f32_lossy_vec）。",
+    "params": [
+      "用于分配底层 PooledBuffer 的所属上下文。",
+      "形状维度（最多 8 维）。",
+      "allocate() 使用的标量元素类型或 allocate_format() 使用的完整 StorageFormat。"
+    ],
+    "returns": "共享 Arc<PooledBuffer> 的可克隆句柄；reshape() 创建零拷贝元数据视图。",
+    "errors": [
+      "秩无效（> 8）、负维度或元数据不匹配。",
+      "分配器失败或 to_device() 中发生跨设备传输错误。",
+      "from_f32_slice_finite() 或 assert_finite() 遇到 NaN 或 ±Inf。"
+    ]
+  },
+  "einsum": {
+    "summary": "基于经校验 EinsumSpec 解析的通用爱因斯坦求和缩并引擎，作用于 synop_tensor::Tensor 操作数。",
+    "why": "通过索引方程声明式表达复杂的多头缩并、双线性形式、矩阵迹与批量转置，比零散的 reshape 与 permute 更可读且更不易出错。",
+    "internals": "EinsumSpec::parse(equation, operand_ranks) 在缩并执行前校验索引标签。blas_einsum.rs 中的配套第 2 层 BLAS 算子还包括 scaled_mm() 与 grouped_mm()。",
+    "params": [
+      "执行上下文。",
+      "爱因斯坦方程字符串（例如 \"ij,jk->ik\" 或 \"bhid,bhjd->bhij\"）。",
+      "与方程输入下标匹配的第 2 层 Tensor 操作数切片。"
+    ],
+    "returns": "与方程输出下标匹配的缩并输出 Tensor。",
+    "errors": [
+      "方程格式错误、操作数秩不匹配或共享索引的维度长度冲突。"
+    ]
+  },
+  "geglu": {
+    "summary": "融合 GeGLU 门控线性单元，在单次遍历中计算 gelu(gate) * up。",
+    "why": "用于 Gemma、T5 v1.1 与 Flan 风格 Transformer FFN；将 GELU 与逐元素乘法融合可避免写回中间激活张量。",
+    "internals": "反向传播由 geglu_bwd() 提供。使用与 ActivationOp::Gelu 一致的 tanh 近似 GELU。",
+    "params": [
+      "执行上下文。",
+      "门控投影张量。",
+      "上投影张量（与 gate 形状相同）。"
+    ],
+    "returns": "融合 GeGLU 输出张量。",
+    "errors": [
+      "gate 与 up 之间存在形状或 dtype 不匹配。"
+    ]
+  },
+  "generator": {
+    "summary": "由 Philox 驱动的确定性 PRNG 状态句柄，支持域隔离、fork()、可检查点保存的状态以及可复现张量采样。",
+    "why": "全局可变 RNG 状态在并行执行或线程调度变化时会破坏可复现性。Generator 通过 domain_tag 与 fork(tag) 派生独立的 PhiloxKey 值，使采样结果在多次运行与不同平台间保持逐位一致。",
+    "internals": "与 randn_tensor、rand_tensor、randn_like、rand_like、randint_vec、bernoulli_tensor 及 multinomial_rows 配套使用。with_forked_rng() 在派生的子生成器上执行闭包，而不影响父随机流的相关性结构。在各语言中的导出名：Python 为 synop.compute.Generator，TS 为 Generator，C++ 为 synop::compute::Generator，C99 为 synop_generator_*，Java 为 ComputeGenerator。",
+    "params": [
+      "传递给 Generator::manual_seed(seed) 或 with_domain(seed, domain_tag) 的 64 位基础种子。",
+      "可选的域隔离标签，防止子系统间产生相关性。",
+      "传递给 gen.fork(tag) 的子流派生标签。"
+    ],
+    "returns": "通过 next_draw_key() 生成采样密钥的有状态句柄；状态可通过 set_state() 保存与恢复。",
+    "errors": [
+      "randint_vec(low >= high) 的范围无效，或 bernoulli_tensor / multinomial_rows 中的概率值无效。"
+    ]
+  },
+  "groupnorm": {
+    "summary": "将 NCHW 通道划分为 num_groups 组后执行组归一化，返回 (y, mean, rstd)。",
+    "why": "与 BatchNorm 不同，GroupNorm 不依赖批大小，非常适合扩散模型 U-Net、检测骨干网络以及小批量视觉训练。",
+    "internals": "反向传播由 groupnorm_bwd() 提供。",
+    "params": [
+      "执行上下文。",
+      "四维 NCHW 输入张量 [N, C, H, W]。",
+      "逐通道仿射缩放 [C]。",
+      "逐通道仿射偏置 [C]。",
+      "通道分组数（必须整除 C）。",
+      "数值稳定性 epsilon。"
+    ],
+    "returns": "元组 (y, mean, rstd)，其中统计量形状为 [N, num_groups]（TS 封装直接返回 y）。",
+    "errors": [
+      "C 不能被 num_groups 整除、num_groups == 0 或输入不是四维张量。"
+    ]
+  },
+  "layernorm": {
+    "summary": "沿最后一维执行层归一化并返回 (y, mean, rstd)，用于精确反向传播。",
+    "why": "将激活归一化至零均值、单位方差可稳定 Transformer 与 ViT 的训练。返回保存的 mean 与 rstd 可避免在 layernorm_bwd() 中重新计算归约统计量。",
+    "internals": "通过 resolve_dispatch_mode() 分派至 NativeCpu、NativeCuda 或 HostBridged 回退路径。与 layernorm_bwd() 配对。",
+    "params": [
+      "执行上下文。",
+      "沿最后一维 D 执行归一化的输入张量。",
+      "长度为 D 的仿射缩放权重。",
+      "长度为 D 的仿射偏置向量。",
+      "加至方差上的数值稳定性 epsilon。"
+    ],
+    "returns": "元组 (y, mean, rstd)，其中 mean 与 rstd 存储逐行 F32 统计量（TS 封装直接返回 y）。",
+    "errors": [
+      "x 的最后一维与 gamma/beta 形状不匹配。"
+    ]
+  },
+  "linalg-decompositions": {
+    "summary": "零神经网络依赖的线性代数套件：ExactDecompositionEngine（Cholesky、LU、QR、Eigh、SVD、matrix_sqrt_spd、matrix_exp、Newton-Schulz）、RandomizedSpectralEngine（randomized_svd、randomized_eigh、hutchinson_trace）与 KrylovIterativeSolver（CG、PCG、GMRES、BiCGSTAB、MINRES）。",
+    "why": "将稠密/迭代线性代数分离到第 2 层可保持 synop-compute 精简，同时为科学机器学习、优化器（Muon Newton-Schulz）、DEQ 隐式求解器（GMRES）以及低秩压缩（随机 SVD）提供精确的 CPU 与动态加载 cuSOLVER GPU 路径。",
+    "internals": "LinalgBackendRegistry 在 CpuLinalgBackend 与 CudaLinalgBackend 之间透明分派（追踪 cusolver_handle_creates、cusolver_svd_calls 与 gpu_krylov_kernel_launches 遥测计数器）。",
+    "params": [
+      "执行上下文（CPU 或经惰性 CusolverDnVTable 加载的 CUDA）。",
+      "精确分解使用二维矩阵 Tensor；Krylov/随机引擎使用无矩阵 LinearOperator。",
+      "控制 svd() 与 qr() 中精简或完整的 U/Vt/Q 形状。",
+      "matrix_sqrt_spd(ctx, a, eps) 的特征值下界。",
+      "控制 randomized_svd() 的精度与可复现性。",
+      "solve_cg() 与 solve_gmres() 的收敛容差与重启设置。"
+    ],
+    "returns": "结构化分解记录（SvdResult、LuResult、QrResult、EighResult）、matrix_sqrt_spd 返回 (sqrt, inv_sqrt)、Krylov 求解器返回 (solution, iters, residual)。",
+    "errors": [
+      "非方阵/秩 != 2 的输入、奇异/非 SPD 矩阵，或求解器不收敛/崩溃。"
+    ]
+  },
+  "log-softmax": {
+    "summary": "在最后一维上执行数值稳定的 log(softmax(x))，不物化中间概率张量。",
+    "why": "分开计算 log(softmax(x)) 会因小概率下溢导致 log(0) = -Inf。融合最大值平移与 log-sum-exp 可为 KL 散度与 NLL 损失保留完整动态范围。",
+    "internals": "反向传播由 log_softmax_bwd() 提供。对于带类型状态的 MaskSafe 张量，请使用 log_softmax_mask_safe()。",
+    "params": [
+      "执行上下文。",
+      "沿最后一维归一化的输入 logits 张量。"
+    ],
+    "returns": "与 x 形状和 dtype 相同的对数概率张量。",
+    "errors": [
+      "秩无效或不支持的设备后端。"
+    ]
+  },
+  "matmul": {
+    "summary": "经 core::matmul (0x0200) 校验的多态矩阵乘法，支持全部 33 种 ScalarDType、2D/3D/4D 批处理及 cuBLASLt/OOT 后端。",
+    "why": "二维输入直接路由至 BackendRegistry::matmul_typed（涵盖精确 F128、复数类型及 BF16/FP8 混合精度），而 3D/4D 批量输入路由至原生 CPU/CUDA 批量 GEMM 或 HostBridged 回退路径。",
+    "internals": "如需通用的 transpose_a + transpose_b 组合，请使用 matmul_ex(ctx, a, b, transpose_a, transpose_b)。",
+    "params": [
+      "执行上下文。",
+      "左矩阵/批张量 [..., M, K]。",
+      "右矩阵/批张量 [..., K, N]（当 transpose_b=true 时为 [..., N, K]）。",
+      "若为 true，直接计算 a @ b^T 而不物化转置副本。"
+    ],
+    "returns": "具有提升后的 ScalarDType 的乘积张量 [..., M, N]。",
+    "errors": [
+      "内维 K 不匹配或批维度不兼容。",
+      "不支持的 dtype 类型提升组合。"
+    ]
+  },
+  "max-avg-pool2d": {
+    "summary": "二维空间池化算子族，涵盖 MaxPool2d（返回池化值 + argmax 索引）、AvgPool2d 与 AdaptiveAvgPool2d。",
+    "why": "MaxPool2d 会缓存精确的 argmax 索引，使 max_pool2d_bwd() 无需重新扫描窗口；AdaptiveAvgPool2d 可将任意空间特征图整洁地映射到固定分类头尺寸（如 [1, 1]）。",
+    "internals": "反向传播：max_pool2d_bwd()、avg_pool2d_bwd() 与 adaptive_avg_pool2d_bwd()。",
+    "params": [
+      "执行上下文。",
+      "四维 NCHW 输入张量 [N, C, H, W]。",
+      "池化窗口大小 [k_h, k_w]（max_pool2d/avg_pool2d）。",
+      "池化步长 [s_h, s_w]（Python/TS 中默认等于窗口大小）。",
+      "零填充 [p_h, p_w]。",
+      "adaptive_avg_pool2d 的目标输出大小 [H_out, W_out]。"
+    ],
+    "returns": "max_pool2d 返回 (values, argmax_indices)；avg_pool2d 与 adaptive_avg_pool2d 返回池化后的张量。",
+    "errors": [
+      "输入不是四维张量，或 kernel/stride/out_hw 含有零。"
+    ]
+  },
+  "mul": {
+    "summary": "跨原生 CPU、原生 CUDA 与 HostBridged 设备的逐元素哈达玛积（a * b）。",
+    "why": "门控、缩放、掩码与梯度传播的核心原语。",
+    "internals": "如需跨全部 33 种 ScalarDType 的 N 维广播乘法，请使用 binary_broadcast(..., BinaryBroadcastOp::Mul)。",
+    "params": [
+      "执行上下文。",
+      "第一个因子张量。",
+      "第二个因子张量（与 a 形状相同）。"
+    ],
+    "returns": "逐元素乘积张量 (a * b)。",
+    "errors": [
+      "a 与 b 之间存在形状或 dtype 不匹配。"
+    ]
+  },
+  "pooled-buffer": {
+    "summary": "实现 DeviceBuffer 的 RAII 封装，区分跟踪 logical_len 与 2 的幂次 bucket_len，并在 Drop 时自动将内存归还至 CachingAllocator。",
+    "why": "将 logical_len 与 bucket_len 分离可保证主机切片只暴露请求字节数，同时内存池按完整的 2 的幂次分配块进行回收，不会丢失尺寸元数据或依赖手动释放。",
+    "internals": "实现 synop_hal::DeviceBuffer，使 DenseTensor 存储可统一传递给 CPU 切片、CUDA 设备指针及自定义 OOT 内核。当最后一个 Arc<PooledBuffer> 引用释放时，Drop::drop 会将 Box<dyn DeviceBuffer> 移回 CachingAllocator::recycle。",
+    "params": [
+      "提供 device()、byte_len()、align()、raw_ptr()、bucket_len()、inner_buf() 与 as_host_slice()。"
+    ],
+    "returns": "byte_len() 返回 logical_len，bucket_len() 返回取整后的池块大小，as_host_slice() 截断至 logical_len。",
+    "errors": [
+      "inner_buf() / as_host_slice_mut() 仅在内部 Drop 取走 inner 后被调用时才会 panic（正常安全 Rust 代码中不可达）。"
+    ]
+  },
+  "promote-dtypes": {
+    "summary": "基于 synop-dtype 的单一事实来源 AccumulationPolicyTable::promote_dense 计算两个稠密操作数的提升后 ScalarDType。",
+    "why": "若每个内核各自发明转换规则，隐式混合 dtype 运算会出现静默偏差。通过同一张经校验的表统一路由提升规则，可保证 CPU、CUDA、Python、TS、C++、C99、C# 与 Java 的结果完全一致。",
+    "internals": "供 cpu_binary_broadcast_typed 与 cpu_matmul_typed 内部使用，覆盖全部 33 种 ScalarDType（含 F128、C32/C64/C128/C256、各类位宽整数、FP8 变体、BF16、F16 与 Bool）。",
+    "params": [
+      "第一个操作数的标量 dtype。",
+      "第二个操作数的标量 dtype。"
+    ],
+    "returns": "依照 AccumulationPolicyTable 保留值域/精度的提升后公共标量 dtype。",
+    "errors": [
+      "当稠密 DType 配对不受 AccumulationPolicyTable::promote_dense 支持时返回错误。"
+    ]
+  },
+  "quant-matmul": {
+    "summary": "多态量化线性矩阵乘法 Y[M, N] = X[M, K] @ W_q[N, K]^T，支持全部 26 种分块量化方案与 FP4_E2M1_X2。",
+    "why": "仅权重量化推理可将显存占用降低 4x-8x，同时通过分块缩放系数保持精度。经 BackendRegistry 路由 quant_matmul 可让 CUDA 调用原生 TensorCore/反量化内核，而 CPU 使用通用编解码反量化路径。",
+    "internals": "支持 NVFP4、MXFP4、MXFP6、MXFP8、NF4、BnbFp4、HqqInt4、HqqInt2、AWQ、GPTQ、BitNet158、全部 13 种 GGUF 方案及 PyTorch 2.6+ FP4_E2M1_X2。NVFP4 会同时应用逐块局部缩放系数以及存储在 quant_scales 尾部的全局张量缩放系数。",
+    "params": [
+      "执行上下文。",
+      "二维激活矩阵 [M, K]。",
+      "二维量化权重矩阵 [N, K]（BlockQuantized 或 FP4_E2M1_X2）。"
+    ],
+    "returns": "由 X @ dequant(W_q)^T 计算得到的输出矩阵 Y[M, N]。",
+    "errors": [
+      "非二维输入、K 不匹配，或 K 未按该量化方案的 block_elements 对齐。"
+    ]
+  },
+  "rmsnorm": {
+    "summary": "均方根层归一化，返回 (normalized, rstd[F32]) 以实现零重算反向传播。",
+    "why": "RMSNorm 省去了 LayerNorm 的均值中心化步骤以加速 Transformer 归一化。返回以 F32 存储的缓存均方根倒数（rstd）可在 rmsnorm_bwd() 中避免重复计算行范数。",
+    "internals": "在 CPU 上跨工作分块（parallel_for_opt_2_chunks_mut）或在 CUDA 上通过融合 warp 归约内核按行计算 rstd = 1 / sqrt(mean(x^2) + eps)。支持 HostBridged 回退路径。",
+    "params": [
+      "执行上下文。",
+      "沿最后一维 D 执行归一化的输入张量。",
+      "长度为 D 的缩放权重张量。",
+      "加至平方根内部的数值稳定性 epsilon（TS 默认 1e-5，C# 默认 1e-6）。"
+    ],
+    "returns": "元组 (y, rstd)：y 与 x 形状/dtype 相同；rstd 为逐行 F32 均方根倒数（注意：TS 封装直接返回 y）。",
+    "errors": [
+      "x 的最后一维与 weight 形状不匹配，由 core::rms_norm (0x0108) 校验拒绝。"
+    ]
+  },
+  "rope": {
+    "summary": "应用于四维 [B, H, S, D] 查询/键张量、支持任意 pos_offset 的 NeoX 半切分旋转位置编码。",
+    "why": "通过二维平面旋转编码相对 token 位置，可避免存储绝对位置嵌入表，并只需传入 pos_offset 即可直接支持 KV 缓存增量解码。",
+    "internals": "参数顺序说明：Rust、Python、C# 与 Java 接受 (x, theta, pos_offset)，而 TypeScript 接受 rope(x, posOffset = 0, theta = 10000.0)。反向传播由 rope_bwd() 提供。",
+    "params": [
+      "执行上下文。",
+      "head_dim D 为偶数的四维张量 [B, H, S, D]。",
+      "RoPE 基础频率参数。",
+      "起始序列位置偏移（用于带缓存解码）。"
+    ],
+    "returns": "与 x 形状和 dtype 相同的旋转后四维张量。",
+    "errors": [
+      "输入秩 != 4 或 head_dim D 为奇数。"
+    ]
+  },
+  "sdpa": {
+    "summary": "零拷贝分组查询注意力（GQA）因果 Flash SDPA，返回 (output, lse[F32]) 而无需物化 S×S 注意力矩阵。",
+    "why": "标准注意力会分配 O(B·H·S^2) 的中间分数矩阵，在长上下文下迅速耗尽 GPU 显存。分块在线 Softmax Flash SDPA 仅需 O(S) 额外内存即可算出精确输出，同时返回对数求和指数（lse）供 sdpa_bwd() 与级联合并使用。",
+    "internals": "直接委托给 scale = 1 / sqrt(D) 的 sdpa_cached(ctx, q, k, v, k.dims()[2], is_causal)。支持 NativeCpu、NativeCuda 与 HostBridged 回退路径。",
+    "params": [
+      "执行上下文。",
+      "查询张量 [B, H_q, S_q, D]。",
+      "键张量 [B, H_kv, S_kv, D]（GQA 要求 H_q 可被 H_kv 整除）。",
+      "值张量 [B, H_kv, S_kv, D]。",
+      "为 true 时应用下三角因果掩码。"
+    ],
+    "returns": "元组 (o, lse)：o 与 q 形状/dtype 一致；lse 为逐查询的 F32 对数求和指数（TS 封装返回 SdpaOutput）。",
+    "errors": [
+      "被 core::sdpa (0x0203) 拒绝的无效头维度或 GQA 比例。"
+    ]
+  },
+  "slice-permute-nd": {
+    "summary": "沿单个轴的连续切片（slice_dim）以及最高 8 维的任意 N 维轴置换（permute_nd）。",
+    "why": "显式的连续拷贝为下游 GEMM、Flash SDPA 与卷积内核提供可预测的合并内存布局，避免隐藏的跨步慢路径。",
+    "internals": "slice_dim 的反向传播位于 slice_dim_bwd()。对于常见的四维注意力布局交换 [B, D1, D2, D3] -> [B, D2, D1, D3]，也可直接调用 transpose_12()。",
+    "params": [
+      "执行上下文。",
+      "输入张量（permute_nd 要求 rank <= 8）。",
+      "待切片轴（仅限 slice_dim）。",
+      "半开切片区间 [start, end)，需满足 start < end <= dim_size。",
+      "长度恰好为 x.rank() 的 0..rank 排列（仅限 permute_nd）。"
+    ],
+    "returns": "切片或置换后的连续输出张量。",
+    "errors": [
+      "start >= end、end > in_dim、perm.len() != rank 或 perm.len() > 8。"
+    ]
+  },
+  "softmax": {
+    "summary": "沿最后一维执行的数值稳定 Softmax，采用逐行最大值平移及全 (-Inf) 行保护机制。",
+    "why": "朴素的 exp(x) 在 F32 下于 logits > 88.7 时会上溢至 +Inf，且会将全掩码注意力行变为 NaN（-Inf - (-Inf)）。cpu_softmax_f32 与 CUDA softmax 会减去 row_max，并在 max_v == NEG_INFINITY 或求和结果非有限时直接输出 0.0。",
+    "internals": "实现位于 kernels/cpu.rs::cpu_softmax_f32 与 kernels/cuda.rs::cuda_softmax_f32。对于编译期掩码安全的类型状态张量，请使用 softmax_mask_safe()；C99 同时暴露 synop_tensor_softmax 与 synop_tensor_softmax_mask_safe。",
+    "params": [
+      "执行上下文。",
+      "沿 axis = -1 归一化的输入 logits 张量。"
+    ],
+    "returns": "与 x 形状和 dtype 一致的概率张量。",
+    "errors": [
+      "被 core::softmax (0x0106) 拒绝的无效张量元数据。"
+    ],
+    "compare": {
+      "bad_title": "朴素 exp(x) / sum(exp(x)) 在 x > 88.7 时触发 F32 上溢",
+      "good_title": "带 -Inf 行保护的最大值平移 Softmax"
+    }
+  },
+  "sparse-matrices": {
+    "summary": "四种稀疏矩阵格式（CsrMatrix、CooMatrix、CscMatrix、BsrMatrix），支持格式转换、转置、SpMM、SpMV 与 SDDMM。",
+    "why": "每种稀疏布局针对不同的访问模式优化：COO 适合构建与边列表，CSR 适合行并行 SpMM/SpMV/SDDMM（通过缓存的 CsrDeviceBuffers 避免重复上传结构），CSC 适合列切片，BSR 适合稠密块稀疏 TensorCore 模式。",
+    "internals": "CsrMatrix 通过 ensure_device_buffers(ctx) 缓存设备端缓冲区，并用 device_uploads() 追踪确保静态图邻接矩阵在每个设备上仅上传一次。在 sparse_spatial.rs 中与空间原语（knn_search、radius_search、ball_query、farthest_point_sampling、scatter_reduce、scatter_softmax）配合使用。",
+    "params": [
+      "矩阵维度（COO/CSR/CSC）。",
+      "CooMatrix::new() 使用的坐标索引与非零值。",
+      "CsrMatrix::from_dense(ctx, dense, eps) 使用的稠密矩阵与零值裁剪阈值。",
+      "BsrMatrix::new() 使用的块网格与块瓦片维度。"
+    ],
+    "returns": "构建的稀疏矩阵、转换后的格式（to_csr/to_csc/to_coo），或稠密 SpMM/SpMV 输出 Tensor。",
+    "errors": [
+      "索引长度不匹配、坐标越界，或 SpMM/SDDMM 维度不兼容。"
+    ],
+    "compare": {
+      "bad_title": "将稀疏图邻接矩阵存为稠密 N×N 矩阵",
+      "good_title": "采用带缓存 CsrDeviceBuffers 的 CSR/COO/CSC/BSR"
+    }
+  },
+  "sub": {
+    "summary": "在原生 CPU、原生 CUDA 与 HostBridged 设备间分派的逐元素减法（a - b）。",
+    "why": "作为 add() 的对称互补原语，用于残差、中心化与损失中间计算。",
+    "internals": "如需跨全部 33 种 ScalarDType 的通用 N 维广播减法，请使用 binary_broadcast(..., BinaryBroadcastOp::Sub)。",
+    "params": [
+      "执行上下文。",
+      "被减数张量。",
+      "减数张量（与 a 形状相同）。"
+    ],
+    "returns": "保持形状和 dtype 的差值张量 (a - b)。",
+    "errors": [
+      "a 与 b 之间存在形状或 dtype 不匹配。"
+    ]
+  },
+  "sum-mean-var-dim": {
+    "summary": "沿任意维度计算求和、算术均值及有偏/无偏方差的轴归约原语。",
+    "why": "统一的 outer * dim_size * inner 索引模式避免了对内部维度归约前物化转置张量。",
+    "internals": "反向传播：sum_mean_dim_bwd() 与 var_dim_bwd()。相关归约算子：logsumexp_dim()、cumsum_dim()、max_min_dim()。",
+    "params": [
+      "执行上下文。",
+      "输入张量。",
+      "目标归约轴（Python 的 sum_dim/mean_dim 与 TS 支持负索引）。",
+      "对于 var_dim：true 除以 (N - 1)，false 除以 N。",
+      "为 true 时保留归约后的维度并将其长度置为 1。"
+    ],
+    "returns": "移除 dim 轴后的归约张量（若 keepdim=true 则该轴长度为 1）。",
+    "errors": [
+      "dim >= rank，或 var_dim 在 unbiased=true 时 dim_size <= 1。"
+    ]
+  },
+  "swiglu": {
+    "summary": "融合 SwiGLU 门控线性单元，在单次内存遍历中计算 silu(gate) * up。",
+    "why": "现代大语言模型 FFN（Llama、Qwen、Mistral）普遍采用 SwiGLU。融合 SiLU 与逐元素乘法可消除一次中间张量分配并将内存带宽流量减半。",
+    "internals": "反向传播由 swiglu_bwd() 提供。分派至 NativeCpu、NativeCuda 或 HostBridged 回退路径。",
+    "params": [
+      "执行上下文。",
+      "门控投影张量。",
+      "上投影张量（与 gate 形状相同）。"
+    ],
+    "returns": "与 gate 形状和 dtype 相同的融合 SwiGLU 输出张量。",
+    "errors": [
+      "被 core::binary (0x0002) 拒绝的形状或 dtype 不匹配。"
+    ]
+  },
+  "unary-math": {
+    "summary": "涵盖 10 种 UnaryMathOp 运算（Exp、Log、Sqrt、Rsqrt、Abs、Neg、Sin、Cos、PowScalar、Clamp）的逐元素一元数学分派器。",
+    "why": "将标量数学算子统一收归 UnaryMathOp::tag_and_params() 与 ActivationOp 的设计保持一致，支持与配对的 unary_math_bwd() 一同进行融合图编译。",
+    "internals": "反向梯度由 unary_math_bwd(ctx, dy, x, op) 计算。",
+    "params": [
+      "执行上下文。",
+      "输入张量。",
+      "Exp(0)、Log(1)、Sqrt(2)、Rsqrt(3)、Abs(4)、Neg(5)、Sin(6)、Cos(7)、PowScalar(p)(8)、Clamp(lo, hi)(9)。"
+    ],
+    "returns": "与 x 形状和 dtype 相同的逐元素变换张量。",
+    "errors": [
+      "不支持的设备（HostBridged）或未知操作标签/字符串。"
+    ]
+  },
+  "where-tril-triu": {
+    "summary": "逐元素条件选择（where_select）与二维/批量三角掩码（tril_triu）。",
+    "why": "用于构建因果掩码、截断 NaN/哨兵位置及施加稀疏结构约束，无需在主机端执行分支。",
+    "internals": "where_select 的反向传播为 where_select_bwd()。相关掩码算子：masked_fill(ctx, x, mask, value)。",
+    "params": [
+      "执行上下文。",
+      "条件张量；非零选择 x，零选择 y（where_select）。",
+      "true/false 分支张量（where_select）或输入矩阵（tril_triu）。",
+      "tril_triu 的对角线偏移量（0=主对角线，>0 上方，<0 下方）。",
+      "false 保留下三角（tril）；true 保留上三角（triu）。"
+    ],
+    "returns": "保持形状和 dtype 的条件选择或三角掩码张量。",
+    "errors": [
+      "where_select 中形状不匹配，或 tril_triu 中秩 < 2。"
+    ]
+  }
+}

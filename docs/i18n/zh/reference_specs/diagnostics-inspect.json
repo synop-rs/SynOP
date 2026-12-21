@@ -1,0 +1,392 @@
+{
+  "_groups": {
+    "3. Probes, Analyzers & C99 FFI Surface": "3. 探针、分析器与 C99 FFI 接口",
+    "1. Session Hooks & Core Suite": "1. 会话钩子与核心套件",
+    "2. 5 Core Deep Diagnostic Tools": "2. 5 大核心深度诊断工具"
+  },
+  "activation-distribution-probe": {
+    "summary": "只读流式激活分布探针，按路径跟踪 `OnlineWelfordState`、离群值比例与逐通道 `amax`，以计算 SmoothQuant 迁移缩放（`ChannelEqualizationPlan`）。",
+    "why": "激活离群值主导量化误差，而权重通常较为平滑。在校准期间记录逐通道 `amax`，可在不修改实时张量且不将激活批次驻留内存的情况下计算 SmoothQuant 缩放因子 `s_j = max(|X_j|)^alpha / max(|W_j|)^(1-alpha)`。",
+    "internals": "一旦 `std > 1e-12`，离群值计数即将每个元素与运行中的 `OnlineWelfordState` 均值及标准差比较。通道 `amax` 更新忽略非有限值，避免 NaN/Inf 激活污染 SmoothQuant 缩放；对于满足 `xa <= eps_guard` 或 `wa <= eps_guard` 的通道，推入 `1.0` 并递增 `guarded_zero_channels`。",
+    "params": [
+      "用于统计激活离群值的西格玛倍数（`|x - mean| > outlier_sigma * std`）。",
+      "平衡激活与权重量化难度的 SmoothQuant 迁移指数。",
+      "零或接近零通道被安全守卫为缩放 `1.0` 的阈值。",
+      "稠密 `[tokens, channels]`（或 1D）激活张量与 2D `[out, in]` 稠密权重矩阵。"
+    ],
+    "returns": "`finalize_path` 返回计数、均值、标准差、最小/最大值、`outlier_ratio` 与 `non_finite_count`。`compute_channel_equalization` 返回 `channel_scales_f32` 与 `guarded_zero_channels`。",
+    "errors": [
+      "传入了非稠密（`BlockQuantized` / `CustomQuant` / 打包）激活或权重张量。",
+      "在观测 `path_id` 之前调用 `finalize_path` 或 `compute_channel_equalization`。",
+      "权重张量不是 2D，或其输入通道维度 `shape[1]` 与观测到的激活通道数不匹配。"
+    ],
+    "compare": {
+      "bad_title": "无守卫直接除以通道权重最大值",
+      "good_title": "带零通道守卫的 SmoothQuant ChannelEqualizationPlan"
+    }
+  },
+  "active-session-registry": {
+    "summary": "全局与线程作用域探针钩子注册表，分离时具备单次原子加载零开销旁路，提供 RAII `ProbeSession` 句柄、有界满即丢弃的 `ProbeSessionStream` 以及面向 `StepBoundaryMarker` 的 0-unsafe 32B Seqlock。",
+    "why": "在训练循环中保留诊断钩子会引入锁、内存分配与回调开销。`ActiveSessionRegistry` 将空闲检测缩减为对 `combined_active_sig` 的一次 `Ordering::Acquire` 加载；为零时热路径直接返回，不加锁也不访问 TLS。",
+    "internals": "`StepBoundaryMarker`（`32B`、`align(8)`）包含四个 `u64` 字段（`step_index`、`micro_batch_idx`、`epoch`、`flags`），经由纯安全 4 字 Seqlock 发布（写入时 `step_seq` 为奇数、稳定时为偶数，读取时附带 `fence(Ordering::Acquire)`）。`ProbeSessionStream::publish_record` 会调用匹配的 `ProbeTapSink::on_record` 回调；若超出 `max_buffered_records` 或 `max_buffered_bytes`，则丢弃环形写入（递增 `dropped_records`），确保热路径永不阻塞。`ProbeSessionId`（`NonZeroU64`，利用空位优化占 `8B`）与 `ProbeWeaveDirective`（`32B`、`align(8)`）均在编译期断言尺寸。",
+    "params": [
+      "注册表允许的最大并发全局与线程作用域会话总数。",
+      "不可变的 `ActiveProbeSignature` 位掩码与 32B `ProbeWeaveDirective` 条目列表。",
+      "`ProbeSessionStream` 的环形缓冲区记录容量；钳制为 `>= 1`。",
+      "环形缓冲区字节预算（默认 64 MiB）；钳制为 `>= 128` 字节。",
+      "8B 位掩码标志（`FORWARD_TAP`、`GRAD_PRE_SYNC`、`GRAD_POST_SYNC`、`PARAM_GEOMETRY`、`QUANT_SHADOW`、`HIGHER_ORDER`、`HW_TELEMETRY`）。"
+    ],
+    "returns": "`attach_*` 返回 RAII `ProbeSession`，在 `Drop` 时关闭流并解绑。`emit_tap` 返回无丢弃接收该记录的流数量。",
+    "errors": [
+      "`with_max_sessions` 中 `max_sessions == 0`，或 `ProbeSessionId` 计数器溢出。",
+      "`attach_global` 或 `attach_thread_scoped` 时 `active_session_count() >= max_sessions`。"
+    ],
+    "compare": {
+      "bad_title": "无界钩子列表阻塞训练热路径",
+      "good_title": "单次加载旁路 + RAII ProbeSession + 满即丢弃"
+    }
+  },
+  "analyze-hessian-matrix": {
+    "summary": "无矩阵曲率探针，在任意 `LinearOperator`（包括 `HvpLinearOperator`）上计算前 k 个海森特征值、锐度（`sharpness_lambda_max`）、负曲率计数与 Hutchinson 迹。",
+    "why": "损失景观锐度与鞍点检测决定学习率稳定性（`lr < 2 / lambda_max`）。`HessianSpectrumProbe` 在无矩阵海森-向量积上复用 `RandomizedSpectralEngine`，无需物化 `N x N` 海森矩阵。",
+    "internals": "`sharpness_lambda_max` 取 `top_eigenvalues` 的最大值。负曲率计数仅统计严格小于 `-1e-6` 的特征值，以忽略零附近的浮点舍入误差。C99/C++20 的 `analyze_hessian_matrix` 封装器经由 `DenseLinearOperator` 适配稠密海森 `Tensor`。",
+    "params": [
+      "转发至 `RandomizedSpectralEngine` 的子空间过采样与幂迭代步数。",
+      "Hutchinson 迹探针数量与确定性 RNG 种子。",
+      "对称的无矩阵海森算子（如 `DenseLinearOperator` 或 `synop_autograd::HvpLinearOperator`）。",
+      "向 `randomized_eigh` 请求的主导特征值个数。"
+    ],
+    "returns": "返回 `top_eigenvalues: Vec<f64>`、`sharpness_lambda_max: f64`、`hutchinson_trace: f64` 与 `negative_curvature_count: usize`（`lambda < -1e-6`）。",
+    "errors": [
+      "`randomized_eigh`、`to_f64_vec` 或 `hutchinson_trace` 返回下层计算或张量错误。"
+    ],
+    "compare": {
+      "bad_title": "对参数海森执行完整稠密特征分解",
+      "good_title": "随机化无矩阵 HessianSpectrumProbe"
+    }
+  },
+  "analyze-param-spectral": {
+    "summary": "2D 权重矩阵谱分析器，计算经验谱密度（ESD）、Marchenko-Pastur 上界（`mp_lambda_plus`）、Hill 重尾指数（`heavy_tail_alpha`）、正交性误差以及稳定秩/有效秩。",
+    "why": "标量权重范数无法揭示训练层是否正在秩坍缩、丧失正交性或出现重尾相关结构。`ParamMatrixSpectralAnalyzer` 在统一调用中将第 2 层精确 SVD（用于 `max(m, n) <= exact_svd_max_dim`）与大矩阵随机 SVD 结合。",
+    "internals": "`orthogonality_error`（`||W^T W - I||_F` 或 `||W W^T - I||_F`）直接由奇异值按 `sqrt(sum_i (sigma_i^2 - 1)^2)` 计算，零额外矩阵乘法。Marchenko-Pastur 边界使用中位 ESD 特征值 `lambda_i = sigma_i^2 / m` 乘以 `(1 + sqrt(q))^2`（其中 `q = min(m, n) / max(m, n)`）。Hill 尾指数在特征值上半部分（至少 `mp_tail_min_eigs` 个）上运行。",
+    "params": [
+      "1 个缓存行大小的 `#[repr(C)]` 配置，包含 `exact_svd_max_dim = 128`、`rand_svd_rank = 32`、`rand_svd_oversampling = 8`、`rand_svd_power_iters = 2`、`mp_tail_min_eigs = 4` 与显式反量化标志。",
+      "写入 `ParamSpectralMetrics` 的数值化层/参数路径标识符。",
+      "2D 权重矩阵（默认稠密；若置位 `FLAG_ALLOW_EXPLICIT_DEQUANT` 亦可传入量化矩阵）。"
+    ],
+    "returns": "返回 `sigma_max`、`sigma_min`、`condition_number`、`frobenius_norm`、`stable_rank`、`effective_rank`、`orthogonality_error`、`heavy_tail_alpha`、`mp_lambda_plus` 与 `mp_outlier_count`。",
+    "errors": [
+      "`weight` 为非稠密且 `config.flags` 未置位 `FLAG_ALLOW_EXPLICIT_DEQUANT`。",
+      "`weight` 不是 2D 矩阵。"
+    ],
+    "compare": {
+      "bad_title": "显式构造 W^T W - I 测量正交性",
+      "good_title": "直接从 SVD 奇异值以 O(k) 计算正交性误差"
+    }
+  },
+  "c99-diagnostics-ffi": {
+    "summary": "纯 ISO C99 ABI，暴露全部 16 个 `synop_diag_*` 诊断入口、5 个静态断言固定布局 POD 结构体（`48B`–`112B`）、3 个回调 typedef、3 个有限差分宏以及不透明的 8B `SynopDiagnosticsSuiteHandle`。",
+    "why": "C++、Unity/C#、Java 与嵌入式训练循环需要在不链接 Rust crate 且不解析 Python 对象的前提下获得零异常诊断能力。`synop_c_diagnostics.h` 干净通过 `gcc -std=c99 -Wall -Wextra -Werror -pedantic` 与 `g++ -std=c++20 -fno-exceptions -fno-rtti`。",
+    "internals": "`crates/synop-ffi/src/diagnostics.rs` 中的每个 `extern \"C\"` 符号均在 `ffi_guard` 内执行，确保 Rust panic 绝不会跨 C ABI 展开。在 `SynopTensorNormInfo` 中，可选 Rust `Option<f64>` 字段（`spectral_norm`、`stable_rank`）以 `-1.0` 编码缺失。C++20 头文件 `cpp/include/synop/diagnostics.hpp` 将这 16 个符号封装为 `noexcept` 的 `Expected<T>` 辅助函数与 lambda 跳板。",
+    "params": [
+      "`in_dim`、`out_dim`、`sigma_max`、`sigma_min`、`condition_number`、`frobenius_norm_sq`、`frobenius_norm`、`mean_squared_gain_chi1`、`stable_rank`、`effective_rank`。",
+      "`num_elements`、`worst_index`、`non_finite_count`、`max_abs_err`、`max_rel_err`、`mean_abs_err`、`passed`、`method`、`_pad0[6]`。",
+      "`synop_diag_grad_check_adjoint` 与 `synop_diag_grad_check_hessian_symmetry` 共用的 POD：`num_probes`、`worst_probe`、`non_finite_count`、`max_abs_err`、`max_rel_err`、`passed`、`_pad0[7]`。",
+      "覆盖计数、L1/L2/Linf/RMS 范数、波峰因数、零/次正规比例、`fp8_e4m3_headroom_db`、`spectral_norm` 与 `stable_rank`（1D 或未计算时为 `-1.0`）的 14 个字段。",
+      "`weight_l2`、`grad_l2`、`update_l2`、`update_to_weight_ratio`、`grad_to_weight_ratio`、`grad_norm_z_score`、`clip_saturated`、`has_critical`、`finding_count`、`path_id`。"
+    ],
+    "returns": "除 `synop_diag_suite_free` 外的所有函数成功时返回 `SYNOP_OK`，失败时返回带类型的负状态码。导出函数支持通过 `out_len` 执行两次调用缓冲区定长。",
+    "errors": [
+      "必需的指针、句柄、回调（`jvp_fn`、`vjp_fn`、`f_fn`、`hvp_fn`）或 C 字符串参数为 `NULL`。",
+      "无效 UTF-8、无效 FD 方法标签、维度不匹配或 `InspectError::{InvalidArgument, EmptyObservation, ExplicitDequantRequired, SessionLimitExceeded}`。",
+      "底层的 `InspectError::Compute` 或 `InspectError::Tensor` 故障。"
+    ],
+    "compare": {
+      "bad_title": "忽略 SynopStatus 或泄漏套件句柄",
+      "good_title": "检查 SynopStatus 并释放 RAII 句柄"
+    }
+  },
+  "diagnostics-suite": {
+    "summary": "有状态的训练诊断编排器，整合 `NormChecker`、`JacobianLayerSummary` 记录、`GradCheckSummary` 结果与有界快照历史，支持零依赖 RFC 8259 JSON、Markdown 及交互式 SVG HTML5 导出。",
+    "why": "跨独立脚本关联权重/梯度范数尖峰、爆炸雅可比与失败的梯度检查会丢失步级对齐。`DiagnosticsSuite::run_step` 将单步的全部信号聚合为一个不可变的 `DiagnosticsSnapshot` 并自动合成发现项。",
+    "internals": "当 `layers` 非空时，`run_step` 执行 `self.norm_checker.observe_step`，为 `jacobian_exploding` / `jacobian_vanishing` 条目追加 `SeverityLevel::Warn` 发现项，并为任意失败的 `GradCheckSummary`（`gradcheck_failed`）追加 `SeverityLevel::Critical` 发现项。`DiagnosticsSnapshot::to_json` 将非有限浮点值（`NaN`、`+/-Infinity`）编码为 `null` 以严格符合 RFC 8259，同时保留原始非有限元素计数。",
+    "params": [
+      "呈现在 JSON、Markdown 标题与 HTML 仪表盘标题中的模型标识符。",
+      "传递给内部 `NormChecker` 的已校验配置。",
+      "内存中保留的最大快照数（钳制为 `>= 1`）；优先淘汰最旧条目。",
+      "借用的逐层权重、梯度、激活与更新缓冲区；可为空以跳过范数检查。",
+      "用于标记 `grad_clip_saturation` 的可选梯度裁剪阈值。"
+    ],
+    "returns": "`run_step` 返回新记录的 `DiagnosticsSnapshot`。`export_latest_*` 方法返回序列化的 JSON、Markdown 或 HTML 字符串。",
+    "errors": [
+      "`DiagnosticsSuite::new` 中 `norm_config.validate()` 失败，或 `grad_clip_threshold <= 0.0` / 为非有限值。",
+      "在尚无任何 `run_step` 快照前调用 `export_latest_json`、`export_latest_markdown` 或 `export_latest_html`。"
+    ],
+    "compare": {
+      "bad_title": "分散的临时脚本写出彼此未对齐的 JSON",
+      "good_title": "统一的 DiagnosticsSuite 步级快照"
+    }
+  },
+  "dynamical-isometry": {
+    "summary": "由 `JacobianLens::analyze_dynamical_isometry` 返回的端到端多层雅可比增益剖面，跟踪逐层 `sigma_max`、`chi_1`、`log_sigma_max`、累积对数增益以及最严重的消失、爆炸或秩坍缩层。",
+    "why": "在深层网络中，微小的逐层增益失配会随深度指数级复合（`prod sigma_max`）。跟踪 `cumulative_log_gain = sum ln(sigma_max)` 可精准定位信号开始消失、爆炸或秩坍缩的确切层索引。",
+    "internals": "针对每一层，当 `min(in_dim, out_dim) <= 32`（`EXACT_AUTO_MIN_DIM_THRESHOLD`）时，`analyze_dynamical_isometry` 自动选择精确 Gram Jacobi SVD（`in_dim <= out_dim` 用前向 JVP，`out_dim < in_dim` 用反向 VJP）；更大的层自动使用 `analyze_matrix_free`。秩坍缩检测将 `stable_rank / min(in_dim, out_dim)` 与 `config.rank_collapse_ratio`（默认 `0.15`）对比。",
+    "params": [
+      "`(layer_name, in_dim, out_dim, jvp_fn, vjp_fn)` 层雅可比回调的有序切片。"
+    ],
+    "returns": "包含 `layers: Vec<LayerIsometryRecord>`、`total_log_gain: f64`、`worst_vanishing_layer: Option<usize>`、`worst_exploding_layer: Option<usize>` 与 `worst_rank_collapse_layer: Option<usize>`。",
+    "errors": [
+      "配置校验失败，或任意层报告 `in_dim == 0` / `out_dim == 0`。"
+    ],
+    "compare": {
+      "bad_title": "仅检查端到端全局梯度范数",
+      "good_title": "逐层 DynamicalIsometryProfile 剖面"
+    }
+  },
+  "grad-conflict-analyzer": {
+    "summary": "按阶段过滤（`GradSyncStage::PreSync` 或 `PostSync`）的多任务/多层梯度冲突屏障，按 `task_id` 计算全部成对余弦相似度，并在定稿时立即释放待处理缓冲区。",
+    "why": "在多任务学习或分布式梯度累积中，梯度路径之间的负余弦相似度会造成破坏性干扰，悄然拖慢收敛。`GradConflictAnalyzer` 隔离同步前与同步后干扰，且不跨步保留梯度历史。",
+    "internals": "内部使用 `RwLock<HashMap<(u64, u32), Vec<f64>>>`，让并发工作线程安全提交梯度。长度不匹配的梯度对会被静默跳过且不 panic。调用 `finalize_task` 会立即耗尽并释放向量，防止内存滞留。",
+    "params": [
+      "捕获屏障阶段（`PreSync = 0` 或 `PostSync = 1`）；来自其他阶段的提交将被忽略。",
+      "防止零梯度时除零的范数乘积下限。",
+      "分组屏障键（`task_id`）以及参数/任务路径标识符（`path_id`）。"
+    ],
+    "returns": "`finalize_task` 移除 `task_id` 对应的所有待处理梯度，按 `path_id` 排序，并返回包含 `cosine_similarity` 与 `is_conflicting`（`cos < 0.0`）的成对记录。",
+    "errors": [
+      "经由 `grad.to_f64_vec(ctx)` 将 `grad` 读取为 `f64` 失败。"
+    ],
+    "compare": {
+      "bad_title": "将各任务梯度跨步保留在全局列表中",
+      "good_title": "定稿即释放的按阶段过滤屏障"
+    }
+  },
+  "grad-scale-snr-analyzer": {
+    "summary": "零残留流式梯度信噪比（SNR）与更新权重比估计器，利用逐坐标在线 Welford 均值与方差跨微批计算，零 `.grad_sample` 滞留。",
+    "why": "选择批大小或诊断含噪 RL/微调梯度需要将真实梯度均值与微批方差分离。存储全部微批梯度的内存开销随微批数 `K` 增长；`GradScaleAndSnrAnalyzer` 仅维护运行中的 `(count, mean, m2)` 并在 `finalize_path` 时释放。",
+    "internals": "在 `f64` 中逐坐标执行 Welford 在线更新（`delta = g - mean`、`mean += delta / n`、`m2 += delta * (g - mean)`）。`cnt > 1` 时样本方差和用 `m2` 除以 `cnt - 1`（否则为 `0.0`），生成 `noise_std = sqrt(sum_i var_i)` 与 `snr = mean_l2 / max(noise_std, eps)`。",
+    "params": [
+      "防止 `snr` 与 `update_to_weight_ratio` 在零方差或零参数范数下除零的分母下限。",
+      "聚合微批观测的参数路径标识符。",
+      "用于估算 `(lr_hint * mean_grad_l2) / param_l2_norm` 的当前参数 L2 范数与学习率。"
+    ],
+    "returns": "返回 `sample_count`、`mean_grad_l2`、`noise_std_l2`、`snr` 与估算的 `update_to_weight_ratio`，并移除该路径累加器。",
+    "errors": [
+      "同一 `path_id` 的后续微批梯度具有不同的扁平化长度。",
+      "对未记录任何微批梯度的 `path_id` 调用 `finalize_path`。"
+    ],
+    "compare": {
+      "bad_title": "将全部微批梯度堆叠为张量",
+      "good_title": "零残留在线 Welford SNR"
+    }
+  },
+  "gradient-checker": {
+    "summary": "数值梯度、雅可比、HVP（`check_gradgrad`）、无矩阵 O(1) VJP/JVP 伴随、海森对称性及 IEEE-754 逐位确定性验证器，支持一阶前向、二阶中心与默认的 Richardson 四阶模板。",
+    "why": "标准二阶中心差分受限于 `O(h^2)` 截断误差，且在陡峭区域与相消噪声冲突。默认的 `Richardson4th` 使用成对差分抵消大常数偏移，将截断误差降至 `O(h^4)`；同时 `check_adjoint_vjp_jvp` 以 O(1) 内存验证 `<Jv, u> == <v, J^T u>`，与维度无关。",
+    "internals": "成对差分分组 `(8 * (f(x+h/2) - f(x-h/2)) - (f(x+h) - f(x-h))) / (6h)` 在相减前抵消大常数偏移。伴随与海森对称性探针使用独立子标签（`ADJOINT_PROBE_TAG`、`HESSIAN_SYM_PROBE_TAG`）从 `PhiloxRng::from_seed(seed, RngDomain::TELEMETRY)` 分叉，并采用 Kahan 补偿点积（`kahan_dot`）。任意 NaN/Inf 都会立即令校验失败（`passed = false`）。",
+    "params": [
+      "模板阶数：`Forward1st`（`O(h)`，默认 `eps=1e-6`）、`Central2nd`（`O(h^2)`，默认 `eps=1e-4`）或 `Richardson4th`（`O(h^4)`，默认 `eps=1e-3`）。",
+      "有限差分步长 `h`；必须严格为正且有限。",
+      "判据 `|a_i - n_i| <= atol + rtol * |n_i|` 的容差。",
+      "用于伴随与海森对称性检查的确定性 `PhiloxRng` 高斯探针对数量。",
+      "逐位 `f64::to_bits()` 相等性检查的重复次数与确定性 `PhiloxRng` 根种子。"
+    ],
+    "returns": "每份报告包含 `passed`、`max_abs_err`、`max_rel_err`、最差索引/探针诊断以及非有限计数。",
+    "errors": [
+      "`eps <= 0`、`rtol`/`atol` 为负或非有限、`adjoint_probes == 0`、`determinism_trials == 0` 或维度为零。",
+      "切片长度不匹配（例如 `x.len() != analytic_grad.len()`、雅可比长度 != `out_dim * in_dim` 或 HVP 方向长度不匹配）。",
+      "输入向量 `x` 或确定性回调输出向量为空。"
+    ],
+    "compare": {
+      "bad_title": "使用临时凑出的 eps 做一阶前向差分",
+      "good_title": "Richardson 四阶差分 + 无矩阵伴随检查"
+    }
+  },
+  "inspect-report": {
+    "summary": "聚合的逐步骤检查报告，保存带类型的 `DiagnosticFinding` 条目（严重级别、类别、`path_id`、消息）以及 48B `HwTelemetrySample` 快照。",
+    "why": "从分析器返回非结构化字符串会让 CI 门禁与仪表盘过滤变得脆弱。`InspectReport` 在 `NormChecker`、`JacobianLens` 与 `GradientChecker` 之间标准化异常记录，使调用方只需单趟即可查询 `has_critical()` 或按 `SeverityLevel` 统计发现项。",
+    "internals": "`DiagnosticFinding` 为 `category` 使用 `&'static str` 以避免类别标签产生逐发现项的堆分配，同时在 `message: String` 中保存格式化的诊断详情。`DiagnosticsSnapshot::all_findings()` 将 `norm_report.inspect_report.findings` 与顶层套件发现项合并。",
+    "params": [
+      "与报告关联的单调递增训练或评估步索引。",
+      "发现项的 `Info`、`Warn` 或 `Critical` 分类。",
+      "静态机器可读类别标签（如 `\"grad_norm_spike\"`、`\"jacobian_non_finite\"`、`\"fp8_overflow_risk\"`）。",
+      "将发现项关联到模型节点的数值化层/参数路径标识符。"
+    ],
+    "returns": "若任意发现项的严重级别为 `SeverityLevel::Critical`，`has_critical()` 返回 `true`。`count_by_severity(sev)` 返回匹配发现项的精确计数。",
+    "errors": [
+      "`InspectReport` 的全部构造函数、修改方法与查询方法均不会失败。"
+    ],
+    "compare": {
+      "bad_title": "用正则解析日志字符串来拦截 CI",
+      "good_title": "结构化 InspectReport 与 SeverityLevel 查询"
+    }
+  },
+  "jacobian-lens": {
+    "summary": "精确循环 Jacobi Gram SVD 与无矩阵随机谱分析器（Hutchinson Rademacher Frobenius 范数 + 带 Rayleigh-Ritz 的 MGS2 子空间迭代），用于诊断雅可比条件数、`chi_1` 增益、稳定/有效秩与 L2 敏感度图。",
+    "why": "为宽层物化稠密雅可比需要 `O(out_dim * in_dim)` 内存，在诊断场景下不切实际。`JacobianLens` 在小维度下（自动模式下 `in_dim.min(out_dim) <= 32`）使用精确 Gram SVD，并在大层上平滑切换至仅需 `O(k * (m + n))` 内存的无矩阵 JVP/VJP 迭代。",
+    "internals": "精确 SVD 在构造较小 Gram 矩阵（`in_dim <= out_dim` 用 `J^T J`，否则用 `J J^T`）之前先按 `1 / max_abs` 缩放矩阵以防溢出/下溢，然后执行最多 `JACOBI_MAX_SWEEPS = 128` 轮扫描。无矩阵模式将 `PhiloxRng` 分叉为独立的 Hutchinson 与子空间流，运行两趟改进 Gram-Schmidt（`orthonormalize_mgs2`），并投影至 `H = Y^T Y` 完成 Rayleigh-Ritz 提取。",
+    "params": [
+      "无矩阵谱估计中在 `J^T J` 上执行的子空间迭代步数。",
+      "提取的主导奇异值数量（内部过采样 `+2`）。",
+      "用于估计 `||J||_F^2` 的确定性 `PhiloxRng` Rademacher（`+/-1`）探针数。",
+      "`PhiloxRng::from_seed(seed, RngDomain::SKETCH_LINALG)` 的根种子。",
+      "驱动 `append_findings` 与 `JacobianLayerSummary` 异常标志的阈值。",
+      "`(0, 1]` 内 `stable_rank / min(in_dim, out_dim)` 的最小健康比率。"
+    ],
+    "returns": "包含降序 `singular_values`、`sigma_max`、`sigma_min`、`condition_number`、`frobenius_norm_sq`、`frobenius_norm`、`mean_squared_gain_chi1`、`stable_rank`、`effective_rank` 与 `is_exact`。",
+    "errors": [
+      "维度为零、雅可比含非有限项、Frobenius 溢出，或配置阈值无效（`power_iters == 0`、`rank_collapse_ratio` 超出 `(0, 1]`）。",
+      "切片长度与 `out_dim * in_dim` 不匹配，或回调输出向量长度不匹配。"
+    ],
+    "compare": {
+      "bad_title": "为宽层物化完整雅可比矩阵",
+      "good_title": "经由 JVP/VJP 的无矩阵 JacobianLens"
+    }
+  },
+  "norm-checker": {
+    "summary": "有状态的多范数健康监视器，计算 L1、L2、L_inf、RMS、波峰因数、零/次正规/非有限计数、FP8 E4M3 与 BF16 动态范围裕度、2D 幂迭代谱范数与稳定秩、相邻梯度流比率以及 O(1) Welford z 分数尖峰告警。",
+    "why": "仅靠全局 L2 范数会掩盖局部层梯度消失、FP8 E4M3 溢出（`> 448.0`）、BF16 次正规下溢（`< 2^-126`）与离群值尖峰。`NormChecker` 对每个张量单趟捕获全部四类信号，并跨步维护逐层 `OnlineWelfordState` 基线。",
+    "internals": "使用 `FP8_E4M3_MAX_FINITE = 448.0` 计算 `fp8_e4m3_headroom_db = 20 * log10(448.0 / max(L_inf, eps))`，使用 `BF16_MIN_NORMAL = f32::MIN_POSITIVE as f64`（`2^-126`）计算 `bf16_min_normal_margin = log10(min_nonzero_abs / BF16_MIN_NORMAL)`。一旦 `state.count >= 3` 即启用在线梯度 z 分数告警。当 `matrix_shape` 为 `None`、与 `numel` 不匹配或张量含非有限值时跳过幂迭代谱范数与稳定秩。当 `subnormal_fraction > 0.01` 时触发次正规梯度警告。",
+    "params": [
+      "`||dW||_2 / ||W||_2` 的健康区间与危急上限。",
+      "`||grad||_2 / ||W||_2` 的警告与危急边界。",
+      "峰值有效值比 `L_inf / RMS` 的警告与危急边界。",
+      "相邻梯度比 `||g_from||_2 / ||g_to||_2` 的健康边界（超出 `0.1x` / `10x` 记为 `Critical`）。",
+      "精确零值比例警告阈值与 Welford 梯度 L2 尖峰 z 分数阈值。",
+      "2D `sigma_max` 的确定性幂迭代次数与除零下限。"
+    ],
+    "returns": "`observe_step` 返回 `NormCheckReport`，包含逐层 `LayerNormHealth`、相邻 `LayerFlowRatio`、全局 L2 范数、`clip_saturation_rate` 以及带有合成发现项的 `InspectReport`。",
+    "errors": [
+      "`NormCheckerConfig::validate()` 中违反阈值偏序（如 `min > max`、`eps <= 0`、`spectral_power_iters == 0`），或 `grad_clip_threshold` 无效。",
+      "以空 `layers` 切片调用 `observe_step`。"
+    ],
+    "compare": {
+      "bad_title": "仅在裁剪后检查全局 grad_norm",
+      "good_title": "带 FP8 裕度与 Welford z 分数的逐层 NormChecker"
+    }
+  },
+  "online-welford-state": {
+    "summary": "O(1) 内存单趟四阶 Welford/Terriberry 流式累加器，跟踪计数、均值、方差/标准差、偏度、超额峰度、最小/最大值、L1/L2 范数与非有限元素计数，零原始样本留存。",
+    "why": "朴素地用 `E[X^4]` 计算偏度与峰度会在偏移分布下遭受灾难性相消，并需要两趟扫描或完整样本缓冲区。`OnlineWelfordState` 在常数内存内对任意 `f32` 切片以 `f64` 维护中心矩 `(m2, m3, m4)`。",
+    "internals": "采用 Terriberry 的精确单趟更新（`delta = x - mean`、`delta_n = delta / n`、`term1 = delta * delta_n * (n - 1)`），按矩阶数逆序更新 `m4`、`m3`、`m2` 与 `mean`，使高阶矩读取前一步的低阶矩。在 `NormChecker`、`ActivationDistributionProbe` 与 `ParamDistributionAnalyzer` 间复用。",
+    "params": [
+      "折叠进运行中 `f64` 中心矩的输入切片。非有限值会递增 `non_finite_count` 并被跳过。"
+    ],
+    "returns": "总体 `variance`（`m2 / count`）、`std`、`l2_norm`（`sum_sq.sqrt()`）、`skewness`（若 `count < 3` 或 `m2 <= 1e-24` 则为 `0.0`）以及 `excess_kurtosis`（若 `count < 4` 或 `m2 <= 1e-24` 则为 `0.0`）。",
+    "errors": [
+      "非有限样本通过 `non_finite_count` 记账，而不会污染中心矩或返回错误。"
+    ],
+    "compare": {
+      "bad_title": "两趟扫描或朴素幂和方差",
+      "good_title": "O(1) 四阶 OnlineWelfordState"
+    }
+  },
+  "quant-sensitivity-forensics": {
+    "summary": "O(1) 内存 N 影子 SQNR 取证器，在每个观测张量上评估全部 26 种内置 `synop-dtype::QuantBlockRegistry` 编解码器与开放树外 `CustomQuantId` 编解码器，立即丢弃量化影子，并为每条路径推荐最紧凑的安全 `StorageFormat`。",
+    "why": "运行 26 次独立的量化校准会成倍增加耗时并留存数 GB 影子张量。`QuantSensitivityForensics` 在单次采样中通过真实的 `synop-dtype` 编解码器评估每个候选方案，仅累加标量 `(signal_energy, noise_energy, max_abs_err, sample_count)`，并生成供下层 `synop-model::PrecisionMapManager` 消费的 `QuantRecommendationReport`。",
+    "internals": "每次调用将 `src` 填充至 `codec.block_elements().max(1)` 的整数倍，使用 `RoundingMode::NearestEven` 编码并解码回 `f32`，在未填充的 `n` 个元素上以 `f64` 计算 `sig_e = sum(x^2)` 与 `noise_e = sum((x - x_hat)^2)`，并立即释放影子缓冲区。`recommend_precision_map` 挑选满足 `sqnr_db >= min_db` 且 `block_bytes / block_elements` 最小的候选方案（平局时选最高 `sqnr_db`）。",
+    "params": [
+      "待影子评估的内置块量化方案（`QuantBlockRegistry` 的子集或全部 26 种编解码器）。",
+      "当没有任何量化候选达到 `min_safe_sqnr_db` 时输出的稠密回退数据类型。",
+      "接受压缩格式所需的默认最小信噪量化比（dB）。",
+      "经由 `CustomQuantRegistry::lookup` 解析的可选第 0 层树外量化编解码器。"
+    ],
+    "returns": "`recommend_precision_map` 返回确定性报告，包含 `report_epoch`、`min_safe_sqnr_db`、FNV-1a `fingerprint` 以及按 `path_id` 排序的逐路径 `QuantPathRecommendation` 条目。",
+    "errors": [
+      "构造时 `candidate_schemes` 为空。",
+      "`CustomQuantId` 未在 `CustomQuantRegistry` 中注册，或编解码器返回编码/解码错误。"
+    ],
+    "compare": {
+      "bad_title": "在内存中保留 26 份量化影子模型",
+      "good_title": "单次采样 O(1) N 影子 SQNR 取证"
+    }
+  },
+  "representation-similarity-probe": {
+    "summary": "只读表征几何探针，通过第 2 层精确 SVD 计算线性中心核对齐（`[0, 1]` 内的 CKA）与正交 Procrustes 对齐距离。",
+    "why": "在跨层、跨检查点或量化模型之间，神经元排列、旋转或各向同性缩放会破坏逐元素余弦相似度。线性 CKA 对正交变换与各向同性缩放保持不变，而正交 Procrustes 在最优旋转后直接量化残差，且避免 FP32 灾难性相消。",
+    "internals": "`linear_cka` 将两个矩阵转换为 `f64`，按列中心化为 `X_c`、`Y_c`，并在不构造 `[N, N]` Gram 矩阵的情况下计算 `||X_c^T Y_c||_F^2`（复杂度 `O(N * d_x * d_y)`）。`orthogonal_procrustes` 从 `SVD(X^T Y) = U S V^T` 求解 `R = U V^T`，并直接在 `f64` 中计算 `||X R - Y||_F` 而非 `sqrt(||X||^2 + ||Y||^2 - 2 sum(S))`，彻底消除相消误差。",
+    "params": [
+      "防止 `linear_cka` 在零方差表征下除零的分母下限。",
+      "用于张量读取、矩阵乘法与第 2 层 SVD 的计算上下文。",
+      "2D 表征矩阵 `[N, d_x]` 与 `[N, d_y]`（`linear_cka` 允许 `d_x != d_y`；`orthogonal_procrustes` 要求形状相同）。"
+    ],
+    "returns": "`linear_cka` 返回钳制至 `[0.0, 1.0]` 的相似度得分。`orthogonal_procrustes` 返回 Frobenius 残差 `||X R - Y||_F >= 0.0`。",
+    "errors": [
+      "`linear_cka` 收到非 2D 张量或样本数 `N` 不匹配；`orthogonal_procrustes` 收到非 2D 或形状不等的张量。"
+    ],
+    "compare": {
+      "bad_title": "展开 N x N 核矩阵或使用易相消的 sqrt 公式",
+      "good_title": "特征空间 CKA + 直接残差 Procrustes"
+    }
+  },
+  "scan-non-finite": {
+    "summary": "INV-5 严格只读的非有限值扫描器，在不修改任意 `Tensor` 的前提下统计 `(nan_count, inf_count)`。",
+    "why": "调试发散时往往需要精准区分 `NaN`（不定式/定义域故障）与 `Inf`（溢出），同时不能改变训练状态或触发额外计算图。`scan_non_finite` 提供单次调用的只读检查。",
+    "internals": "调用 `tensor.to_f32_vec(ctx)?` 并在单趟线性循环中统计 `v.is_nan()` 与 `v.is_infinite()`。如需拆分 `pos_inf_count` / `neg_inf_count` 并获取范数与 FP8 裕度，请使用 `NormChecker::compute_tensor_norms`。",
+    "params": [
+      "用于将张量值读取为 `f32` 的计算上下文。",
+      "以只读模式检查的不可变张量引用。"
+    ],
+    "returns": "区分 NaN 元素与正/负无穷的元组 `(nan_count, inf_count)`。",
+    "errors": [
+      "`tensor.to_f32_vec(ctx)` 失败。"
+    ],
+    "compare": {
+      "bad_title": "原地调用 nan_to_num 掩盖根因",
+      "good_title": "INV-5 只读 scan_non_finite"
+    }
+  },
+  "severity-level": {
+    "summary": "1 字节 `#[repr(u8)]` 有序诊断严重级别枚举（`Info = 0`、`Warn = 1`、`Critical = 2`），用于全部 `synop-inspect` 发现项与报告导出器。",
+    "why": "一致的偏序（`Info < Warn < Critical`）使训练监视器能够干净地分级告警、在 HTML 仪表盘中过滤表格，并确定性地将发现项映射至 JSON 字符串（`\"INFO\"`、`\"WARN\"`、`\"CRITICAL\"`）。",
+    "internals": "在 `DiagnosticsSnapshot::to_json` / `to_markdown` / `to_html` 中，整体运行状态直接由严重级别计数派生：若 `critical_count > 0` 为 `CRITICAL`，若 `warn_count > 0` 为 `WARNING`，否则为 `HEALTHY`。",
+    "params": [
+      "无需干预的信息性基线说明。",
+      "恶化趋势，例如 FP8 溢出风险、失活激活/梯度比例、裁剪饱和、z 分数尖峰，或雅可比消失/爆炸。",
+      "严重故障，例如 NaN/Inf 张量、极端更新权重比（`> 1e-1`）、极端梯度权重比（`> 10.0`）、严重梯度流断裂，或 GradCheck 失败。"
+    ],
+    "returns": "可用作阈值门禁的可比较枚举值（`finding.severity >= SeverityLevel::Warn`）。",
+    "errors": [
+      "具有固定 1 字节判别式的纯值类型。"
+    ],
+    "compare": {
+      "bad_title": "使用临时的整数或字符串严重级别标签",
+      "good_title": "有序的 1 字节 SeverityLevel 枚举"
+    }
+  },
+  "svg-html-export": {
+    "summary": "零依赖快照导出器，生成严格的 RFC 8259 JSON、GitHub 风格 Markdown 表格，以及包含 3 张内联 SVG 柱状图与客户端严重级别筛选的独立 HTML5 仪表盘。",
+    "why": "离线隔离的 HPC 集群与 CI 产物无法加载外部 CDN 脚本、字体或 TensorBoard 服务。`DiagnosticsSnapshot::to_html` 将全部 CSS、JavaScript 与 SVG 图表直接内嵌进单个 HTML 文件，可在任意浏览器离线打开。",
+    "internals": "`to_html` 渲染 8 张 KPI 卡片（`Critical Findings`、`Warnings`、`Global Param L2`、`Global Grad L2`、`Clip Saturation`、`Max Jacobian sigma`、`GradCheck Passed`、`Info Findings`）、3 张内联 SVG 图表（钳制在 `[-20, 20]` 的发散柱图 `render_jacobian_log_sigma_svg`、含 `[1e-5, 1e-2]` 健康带与 `1e-1` 危急线的 `render_update_weight_svg`、`render_gradcheck_error_svg`）以及带 HTML 转义（`escape_html`）的可筛选发现项表格。`to_json` 将非有限浮点值映射为 `null`。",
+    "params": [
+      "包含可选 `norm_report`、`jacobian_layers`、`grad_checks` 与合成 `findings` 的快照。"
+    ],
+    "returns": "严格 RFC 8259 JSON 字符串、GFM Markdown 报告，或零外部引用的完整 HTML5 文档（`<!DOCTYPE html>...`）。",
+    "errors": [
+      "快照导出器从不失败。仅当尚未记录任何步骤时，`DiagnosticsSuite::export_latest_*` 才返回 `InspectError::EmptyObservation`。"
+    ],
+    "compare": {
+      "bad_title": "HTML 报告外链 CDN 图表库",
+      "good_title": "自包含内联 SVG HTML5 仪表盘"
+    }
+  },
+  "telemetry-collector": {
+    "summary": "有界互斥锁保护的环形收集器，以零 GPU 同步记录固定布局的 48B `HwTelemetrySample` 条目（单调时间戳、`DeviceHandle`、已分配/峰值字节数、内核启动次数、耗时微秒）。",
+    "why": "仅为了记录显存水位而插入设备级屏障会扭曲步延迟。`TelemetryCollector` 通过 `Instant::now()` 标记宿主单调时间，并在达到 `max_samples` 时淘汰最旧条目，保证宿主内存有界。",
+    "internals": "`HwTelemetrySample` 在编译期断言为 `size_of == 48`、`align_of == 8` 且零填充字节（`#[repr(C)]`），可直接跨 C99 FFI 边界传递。预分配将初始 `VecDeque` 容量限制在 `max_samples.min(1024)`。",
+    "params": [
+      "环形缓冲区中保留的 `HwTelemetrySample` 最大记录数（钳制为 `>= 1`）。",
+      "标识产生该样本的加速器或 CPU 上下文的 HAL 设备句柄。",
+      "当前实时分配大小与历史高水位（字节）。",
+      "内核启动计数与步耗时（微秒）。"
+    ],
+    "returns": "`record` 返回已存储的 48B 样本。`snapshot` 按时间顺序克隆环形内容。`max_peak_bytes` 返回当前保留样本中的最大 `peak_bytes`（为空时返回 `0`）。",
+    "errors": [
+      "互斥锁中毒经由 `unwrap_or_else(|e| e.into_inner())` 恢复，因此遥测永不使运行时 panic。"
+    ],
+    "compare": {
+      "bad_title": "无界时间戳 Vec 且每步执行 GPU 同步",
+      "good_title": "有界 48B 环形 TelemetryCollector"
+    }
+  }
+}

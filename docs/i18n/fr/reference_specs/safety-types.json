@@ -1,0 +1,283 @@
+{
+  "_groups": {
+    "3. C99 ABI PanicFirewall & ErrorSlot (synop-ffi)": "3. PanicFirewall et ErrorSlot de l'ABI C99 (synop-ffi)",
+    "2. Zero-Byte Typestates & Numeric Latch (synop-compute)": "2. Typestates de zéro octet et verrou numérique (synop-compute)",
+    "1. Domain Scalar Newtypes (synop-dtype)": "1. Nouveaux types scalaires de domaine (synop-dtype)"
+  },
+  "clippy-partial-cmp-ban": {
+    "summary": "Porte `disallowed-methods` de `clippy.toml` à l'échelle du workspace interdisant `core::cmp::PartialOrd::partial_cmp` afin d'empêcher la corruption silencieuse de l'ordre par `NaN` dans les tris, le routage top-k et les comparaisons.",
+    "why": "En Rust IEEE-754, `f32::partial_cmp(&f32::NAN)` retourne `None`. Les appelants utilisent souvent `.unwrap_or(Ordering::Equal)`, ce qui corrompt `slice::sort_by`, le gating top-k MoE ou le beam search dès qu'un unique `NaN` apparaît.",
+    "internals": "Défini dans `/clippy.toml` à la racine du workspace (`disallowed-methods`). Le remplacement prévu est `FiniteF32::cmp` / `FiniteF64::cmp` (finitude garantie + `total_cmp`) ou une validation explicite de finitude suivie de `f32::total_cmp` / `f64::total_cmp`.",
+    "returns": "Fait échouer la CI / `cargo clippy` si le code de production invoque directement `PartialOrd::partial_cmp`.",
+    "errors": [
+      "Tout appel à `core::cmp::PartialOrd::partial_cmp` dans les crates du workspace."
+    ],
+    "compare": {
+      "bad_title": "partial_cmp().unwrap_or(Equal) corrompt le tri/top-k sur NaN",
+      "good_title": "FiniteF32::cmp / f32::total_cmp fournit un ordre total sain"
+    }
+  },
+  "device-numeric-status": {
+    "summary": "Verrou de faute `AtomicU32` sans verrou ni synchronisation de 4 octets qui enregistre les drapeaux `NaN`, `+Inf`, `-Inf` et le premier `op_tag` fautif sur les kernels CPU/GPU pour une inspection une fois par pas.",
+    "why": "Synchroniser l'hôte et le périphérique après chaque opération détruit le débit (comme `detect_anomaly(True)`). `DeviceNumericStatus` permet aux kernels critiques de verrouiller les fautes en une seule écriture atomique et à `VerifiedGrads` / `GradScaler` de vérifier et réinitialiser une fois par pas d'optimisation.",
+    "internals": "La disposition binaire correspond à la fois à `AtomicU32` sur CPU et à `atomicOr` sur GPU : bit 31 = `FLAG_NAN` (`0x8000_0000`), bit 30 = `FLAG_POS_INF` (`0x4000_0000`), bit 29 = `FLAG_NEG_INF` (`0x2000_0000`), bits 0..=28 = `OP_TAG_MASK` (`0x1FFF_FFFF`). `record` utilise une boucle CAS (`Release`/`Relaxed`) pour préserver la première balise non nulle tout en accumulant tous les bits de faute. Exposé en C99 via `synop_numeric_status_snapshot` (`SynopNumericStatusInfo` de `12` octets) et `synop_numeric_status_clear`, et en C++20 via `synop::numeric_status_snapshot()` / `numeric_status_clear()`.",
+    "params": [
+      "Balise d'opérateur/tenseur sur 29 bits masquée par `OP_TAG_MASK` (`0x1FFF_FFFF`). Seule la première balise non nulle est conservée.",
+      "Drapeau de type de faute combiné par OR dans les bits 29..=31 (`Nan`, `PosInfinity` ou `NegInfinity`)."
+    ],
+    "returns": "`check_and_clear()` échange atomiquement `bits` vers `0` et retourne `Err(ComputeError::NonFinite)` si un drapeau était positionné. `snapshot()` retourne `NumericStatusSnapshot` sans réinitialiser.",
+    "errors": [
+      "Retourné par `check_and_clear()` lorsque `raw != 0`, en signalant `index: first_op_tag as usize` et `primary_error()` (`NaN > +Inf > -Inf`)."
+    ]
+  },
+  "domain-scalar-error": {
+    "summary": "Énumération d'erreur `#![no_std]` retournée lors de la construction de scalaires finis contraints par domaine (`PositiveF32`, `NonNegativeF32`, `UnitIntervalF32`, `LogProbF32`).",
+    "why": "Sépare la corruption non finie IEEE-754 (`NonFinite`) des violations de plage finie (`OutOfDomain`) sans aucune allocation sur le tas, permettant une correspondance exacte des statuts FFI (`SYNOP_ERR_NON_FINITE = 3` vs `SYNOP_ERR_OUT_OF_DOMAIN = 4`).",
+    "internals": "Énumération `#![no_std]` sans allocation transportant des littéraux de diagnostic statiques. `map_domain_err` de `synop-ffi` associe `NonFinite(nf)` à `(SYNOP_ERR_NON_FINITE, format!(\"non-finite: {nf}\"))` et `OutOfDomain(msg)` à `(SYNOP_ERR_OUT_OF_DOMAIN, msg.to_string())`.",
+    "returns": "Implémente `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash`, `Display` et `From<NonFiniteError>`.",
+    "errors": [
+      "La valeur était `NaN`, `+Inf` ou `-Inf` ; traduite dans `synop-ffi` en `SYNOP_ERR_NON_FINITE` (3).",
+      "La valeur était finie mais enfreignait le prédicat de domaine (par ex., `eps <= 0.0`) ; traduite dans `synop-ffi` en `SYNOP_ERR_OUT_OF_DOMAIN` (4)."
+    ]
+  },
+  "error-slot": {
+    "summary": "Enregistrement d'erreur local au thread `#[repr(C)]` `Copy` (`!needs_drop`) de `1032` octets qui stocke `SynopStatus`, la longueur du message en octets et un tampon UTF-8 terminé par NUL de façon sûre à travers `dlclose`/`FreeLibrary`.",
+    "why": "Stocker une `String` allouée sur le tas ou un `RefCell<String>` dans `thread_local!` enregistre un destructeur TLS pointant dans le segment `.text` de la bibliothèque partagée. Décharger la bibliothèque (`dlclose`) avant la fin du thread provoque un segfault. `ErrorSlot` est strictement `Copy` sans aucun destructeur.",
+    "internals": "Stocké dans `LAST_ERROR: Cell<ErrorSlot>` avec `const { Cell::new(ErrorSlot::EMPTY) }` (zéro enregistrement de destructeur). Un tampon associé `LAST_ERROR_BUF: UnsafeCell<[u8; 1024]>` fournit le pointeur de chaîne C stable terminé par NUL retourné par `synop_last_error_utf8`. `from_error` tronque les messages à `1023` octets et écrit `msg[copy_len] = 0`. C++20 réplique les erreurs dans `synop::ErrorInfo` `noexcept` de 288 octets (`cpp/include/synop/expected.hpp`).",
+    "params": [
+      "Code d'état C99 à largeur fixe de 4 octets (`0` = OK).",
+      "Longueur du message en octets hors terminateur NUL final (`0..=1023`).",
+      "Tampon UTF-8 en ligne terminé par NUL (au plus `1023` octets de charge utile + `0`)."
+    ],
+    "returns": "Assertions à la compilation : `size_of::<ErrorSlot>() == 1032` et `!core::mem::needs_drop::<ErrorSlot>()`.",
+    "compare": {
+      "bad_title": "String sur le tas dans TLS plante après dlclose",
+      "good_title": "ErrorSlot Copy 1032B (!needs_drop) sûr pour dlclose"
+    }
+  },
+  "ffi-guard": {
+    "summary": "Wrapper interne `pub(crate)` PanicFirewall utilisé par les exports `extern \"C\"` pour piéger toute panique Rust ou `Err` dans l'`ErrorSlot` local au thread et retourner un `SynopStatus` à largeur fixe.",
+    "why": "Propager une panique Rust à travers `extern \"C\"` vers C/C++/C#/Java/Node constitue un comportement indéfini immédiat et interrompt généralement le processus hôte (par ex., éditeur Unity/Unreal). `ffi_guard` garantit que chaque fonction C exportée retourne proprement avec un texte de diagnostic.",
+    "internals": "Appelle `clear_last_error()` avant d'entrer dans `catch_unwind` afin que les erreurs périmées d'un appel précédent ne fuient jamais dans le résultat de l'appel courant. Sur `Err(payload)`, effectue un downcast de charges utiles `&str` ou `String` sans allocation au-delà du formatage dans l'`ErrorSlot` `Copy` de 1032 octets.",
+    "params": [
+      "Corps FFI retournant `Result<(), (SynopStatus, String)>`, exécuté dans `std::panic::catch_unwind(AssertUnwindSafe(f))`."
+    ],
+    "returns": "`SYNOP_OK` (0) sur `Ok(())`, le code d'état retourné sur `Err((code, msg))` ou `SYNOP_ERR_PANIC` (255) si une panique Rust est interceptée.",
+    "errors": [
+      "Une panique s'est produite dans `f` ; la charge utile `&str` ou `String` est formatée comme `\"Rust panic caught at FFI boundary: ...\"` dans `ErrorSlot`.",
+      "`f` a retourné `Err((code, msg))`, stocké dans `ErrorSlot` local au thread et `LAST_ERROR_BUF`."
+    ]
+  },
+  "finite-f32": {
+    "summary": "Wrapper `#[repr(transparent)]` de 4 octets autour de `f32` garanti exempt de `NaN`, `+Inf` et `-Inf`, avec normalisation canonique `-0.0 -> +0.0` et implémentations saines de `Eq` + `Ord` + `Hash`.",
+    "why": "Le `f32` IEEE-754 brut rompt la réflexivité (`NaN != NaN`), n'a pas d'ordre total (`Ord`) et propage silencieusement `NaN`/`Inf` dans les kernels IA et l'état de l'optimiseur. `FiniteF32` déplace la vérification de finitude à la frontière pour que le code en aval ne paie jamais de vérifications répétées ni ne risque de corruption silencieuse par NaN.",
+    "internals": "Le champ de tuple privé garantit la construction uniquement via `try_new`, `ZERO`, `ONE` ou `checked_{add,sub,mul,div}`. `PartialEq` et `Hash` comparent/hachent `self.0.to_bits()` (sûr car `-0.0` est normalisé en `+0.0` à la construction et `NaN` est exclu). `Ord::cmp` délègue à `self.0.total_cmp(&other.0)`, et `PartialOrd::partial_cmp` retourne `Some(self.cmp(other))`. Même disposition de 4 octets en C++20 (`synop::FiniteF32`), C# (`FiniteF32`) et C99 (`synop_validate_finite_f32`).",
+    "params": [
+      "`f32` IEEE-754 d'entrée passé à `FiniteF32::try_new(v)`. Doit satisfaire `!is_nan() && !is_infinite()`."
+    ],
+    "returns": "`FiniteF32` canonisé (`-0.0` normalisé en `+0.0`) en cas de succès, ou la variante `NonFiniteError` classifiée en cas d'échec.",
+    "errors": [
+      "`v` (ou le résultat de `checked_{add,sub,mul,div}`, par ex., `0.0 / 0.0`) est un `NaN` silencieux ou signalant.",
+      "`v` ou le résultat arithmétique vérifié déborde vers `+Inf` (par ex., `1.0 / 0.0`).",
+      "`v` ou le résultat arithmétique vérifié déborde vers `-Inf`."
+    ],
+    "compare": {
+      "bad_title": "f32 brut brise silencieusement Eq / Ord / Hash",
+      "good_title": "FiniteF32 impose un ordre total et rejette NaN/±Inf"
+    }
+  },
+  "finite-f64": {
+    "summary": "Wrapper `#[repr(transparent)]` de 8 octets autour de `f64` garanti exempt de `NaN`, `+Inf` et `-Inf`, avec normalisation canonique `-0.0 -> +0.0` et implémentations saines de `Eq` + `Ord` + `Hash`.",
+    "why": "Les accumulateurs double précision, les réductions de perte, les coefficients KL RL et les tolérances de diagnostic exigent un ordre total exact et doivent rejeter les valeurs non finies avant d'entrer dans les calculs en aval.",
+    "internals": "Conception identique à `FiniteF32` en précision 64 bits : `try_new` classifie via `NonFiniteError::classify_f64` et normalise `-0.0` en `+0.0`. `Eq`/`Hash` opèrent sur `to_bits()` et `Ord::cmp` délègue à `f64::total_cmp`. Exposé en FFI via `synop_validate_finite_f64` et en C++20 comme `synop::FiniteF64` de 8 octets.",
+    "params": [
+      "Valeur `f64` IEEE-754 d'entrée à valider comme finie."
+    ],
+    "returns": "`FiniteF64` canonisé de 8 octets en cas de succès, ou `NonFiniteError::{Nan, PosInfinity, NegInfinity}`.",
+    "errors": [
+      "`v` ou le résultat arithmétique vérifié est `NaN`.",
+      "`v` ou le résultat arithmétique vérifié est `+Inf`.",
+      "`v` ou le résultat arithmétique vérifié est `-Inf`."
+    ]
+  },
+  "log-prob-f32": {
+    "summary": "Log-probabilité finie `#[repr(transparent)]` `f32` de 4 octets (`v <= 0.0 && v.is_finite()`), rejetant à la construction les log-probs positives corrompues (`p > 1`) ainsi que `NaN`/`±Inf`.",
+    "why": "Dans PPO/GRPO/DPO, passer des probabilités brutes ou des logits non normalisés là où des log-probabilités sont attendues fait exploser silencieusement les ratios d'importance `exp(log_pi - log_old)`. `LogProbF32` intercepte les valeurs positives (`> 0.0`) ainsi que `-Inf`/`NaN` avant le calcul du ratio.",
+    "internals": "Enveloppe `FiniteF32` (`size_of::<LogProbF32>() == 4`). Définit `LogProbF32::ZERO` (`log(1.0) == 0.0`). `-0.0` est canonisé en `+0.0`. Répliqué en C++20 (`synop::LogProbF32`), C# (`LogProbF32`) et C99 (`synop_validate_log_prob_f32`).",
+    "params": [
+      "Log-probabilité `f32` d'entrée. Doit être finie et `<= 0.0` (`-Inf` est rejeté)."
+    ],
+    "returns": "`LogProbF32` validé de 4 octets, ou `DomainScalarError` si non finie ou `> 0.0`.",
+    "errors": [
+      "`v` est `NaN`, `+Inf` ou `-Inf` (strictement finie ; pour des logits masqués à `-Inf`, utilisez `TypedTensor<MaskSafe>`).",
+      "`v` est finie mais `v > 0.0` (message : `\"expected finite log-probability <= 0.0\"`)."
+    ]
+  },
+  "non-finite-error": {
+    "summary": "Énumération feuille de classification `#![no_std]` distinguant `Nan`, `PosInfinity` et `NegInfinity` IEEE-754, partagée par `synop-dtype`, `synop-compute`, `synop-autograd` et `synop-ffi`.",
+    "why": "Déboguer un `NaN`, un débordement `+Inf` ou une fuite de masque `-Inf` exige des correctifs distincts (QK-Norm/vérification de division vs mise à l'échelle FP16 vs typage `MaskSafe`). `NonFiniteError` préserve le type exact de faute de la validation scalaire feuille jusqu'à l'ABI C99.",
+    "internals": "Énumération `#![no_std]` à variantes unitaires implémentant `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash` et `Display`. Transportée dans `ComputeError::NonFinite { op, index, kind }` et `DomainScalarError::NonFinite(kind)`, et encodée dans les 3 bits de drapeau supérieurs de `DeviceNumericStatus`.",
+    "returns": "`classify_f32(v)` / `classify_f64(v)` retournent `None` si finie, ou `Some(NonFiniteError)` avec le type exact de faute.",
+    "errors": [
+      "`NaN` IEEE-754 silencieux ou signalant (`as_str() == \"NaN\"`). Priorité la plus élevée dans `NumericStatusSnapshot::primary_error`.",
+      "Infini positif (`as_str() == \"+Inf\"`).",
+      "Infini négatif (`as_str() == \"-Inf\"`)."
+    ]
+  },
+  "non-negative-f32": {
+    "summary": "`f32` fini non négatif `#[repr(transparent)]` de 4 octets (`v >= 0.0 && v.is_finite()`), conçu pour les taux d'apprentissage, le weight decay, les normes de clipping et les poids de perte.",
+    "why": "Des taux d'apprentissage négatifs effectuent silencieusement une montée de gradient, un weight decay négatif fait exploser la norme des paramètres jusqu'au débordement et des poids de perte négatifs inversent les objectifs d'optimisation. `NonNegativeF32` rejette `< 0.0`, `NaN` et `±Inf` tout en autorisant `0.0` exact (par ex., couches gelées ou weight decay `0.0` pour les biais/normes).",
+    "internals": "Enveloppe `FiniteF32` (`size_of::<NonNegativeF32>() == 4`). Comme `FiniteF32::try_new` normalise `-0.0` en `+0.0` avant de vérifier `fin.get() >= 0.0`, `-0.0` produit proprement `NonNegativeF32::ZERO`. Expose `ZERO`, `ONE`, `as_finite()` et `get()`. Répliqué en 4 octets en C++20 (`synop::NonNegativeF32`), C# (`NonNegativeF32`) et C99 (`synop_validate_non_negative_f32`).",
+    "params": [
+      "Valeur `f32` d'entrée. Doit être finie et `>= 0.0` (`-0.0` est normalisé en `+0.0` et accepté)."
+    ],
+    "returns": "`NonNegativeF32` validé de 4 octets, ou `DomainScalarError` en cas d'entrée non finie ou négative.",
+    "errors": [
+      "`v` est `NaN`, `+Inf` ou `-Inf`.",
+      "`v` est finie mais `< 0.0` (message : `\"expected finite value >= 0.0\"`)."
+    ]
+  },
+  "positive-f32": {
+    "summary": "`f32` fini strictement positif `#[repr(transparent)]` de 4 octets (`v > 0.0 && v.is_finite()`), rendant la division par zéro dans `eps`, `temperature`, `std_dev` et `max_norm` impossible par le type.",
+    "why": "Un `eps` nul ou négatif dans RMSNorm/LayerNorm/Adam, une `temperature` dans l'échantillonnage ou un `max_norm` dans `VerifiedGrads::clip_and_verify` provoquent des explosions immédiates `Inf`/`NaN`. Encoder `> 0.0` dans le type force la validation une seule fois à l'entrée de la configuration ou de la FFI.",
+    "internals": "Nouveau type autour de `FiniteF32` (`size_of::<PositiveF32>() == 4`, vérifié par test unitaire). Fournit les constantes prédéfinies `EPS_1E5` (`1e-5`), `EPS_1E8` (`1e-8`) et `ONE` (`1.0`). Élargissement à coût nul `as_finite(self) -> FiniteF32`. Dérive sainement `Eq`, `Ord` et `Hash` de `FiniteF32`. Utilisé directement par `VerifiedGrads::clip_and_verify` et `GradScaler::try_unscale_and_verify`.",
+    "params": [
+      "Valeur `f32` d'entrée. Doit être finie et strictement supérieure à `0.0` (`-0.0` et `0.0` sont rejetés)."
+    ],
+    "returns": "`PositiveF32` validé de 4 octets, ou `DomainScalarError` distinguant valeur non finie vs `<= 0.0`.",
+    "errors": [
+      "`v` est `NaN`, `+Inf` ou `-Inf` (converti depuis `NonFiniteError`).",
+      "`v` est finie mais `v <= 0.0` (message : `\"expected finite value > 0.0\"`)."
+    ]
+  },
+  "positive-f64": {
+    "summary": "Garde de finitude de slice en double précision dans `synop_dtype::finite`. Remarque : une structure `PositiveF64` dédiée **n'existe pas** actuellement dans `crates/synop-dtype/src/finite.rs` ni dans `cpp/include/synop/safety.hpp` ; utilisez `FiniteF64` + `> 0.0` (ou `PositiveF32` pour `f32`).",
+    "why": "Cette entrée documente volontairement la véritable garde frontière `f64` (`validate_slice_f64`) plutôt que d'inventer un symbole `PositiveF64` inexistant. Lors de la validation d'entrées `f64` en masse (telles que des vecteurs de perte/métriques ou des tampons FFI double précision), `validate_slice_f64` localise le premier indice fautif et le type de faute en une passe `#![no_std]`.",
+    "internals": "Parcours linéaire unique appelant `NonFiniteError::classify_f64` par élément avec sortie anticipée sur la première faute. Exposé en C99 comme `synop_validate_f64_slice(data, len, out_bad_index)` et en C++20 comme `synop::validate_f64_slice(std::span<const double>)`. Note d'état : `crates/synop-dtype/src/finite.rs` définit `FiniteF32`, `FiniteF64`, `PositiveF32`, `NonNegativeF32`, `UnitIntervalF32` et `LogProbF32`, et **ne définit pas** `PositiveF64`.",
+    "params": [
+      "Slice contiguë d'éléments `f64` à analyser à la recherche de `NaN`, `+Inf` ou `-Inf`."
+    ],
+    "returns": "`Ok(())` si chaque élément est fini, ou `Err((index, kind))` pour le premier élément fautif.",
+    "errors": [
+      "`data[idx]` est `NaN`.",
+      "`data[idx]` est `+Inf`.",
+      "`data[idx]` est `-Inf`."
+    ]
+  },
+  "state-finite": {
+    "summary": "Marqueur scellé `NumericState` de 0 octet par défaut prouvant qu'un `TypedTensor` est totalement exempt de `NaN`, `+Inf` et `-Inf`.",
+    "why": "Les poids, activations, pertes et avantages RL ne doivent jamais contenir de valeur IEEE-754 non finie. Faire de `Finite` le paramètre de type par défaut (`TypedTensor<M = Finite>`) rend l'état sûr ergonomique et impose une activation explicite pour `MaskSafe` ou `Unverified`.",
+    "internals": "Implémente le trait scellé `NumericState` avec `NAME = \"Finite\"`. Prend en charge l'élargissement à coût nul `into_mask_safe(self) -> TypedTensor<MaskSafe>` (`Finite ⊂ MaskSafe`). `add_finite` valide la finitude après addition afin que tout débordement vers `±Inf` soit intercepté et verrouillé dans `ctx.numeric_status()`. Répliqué en C++20 (`synop::FiniteState`) et C# (`FiniteState`).",
+    "returns": "Créé via `TypedTensor::<Finite>::from_f32_slice`, `zeros_f32`, `verify_finite`, `add_finite` ou `softmax_mask_safe`.",
+    "errors": [
+      "La construction ou `add_finite` rencontre `NaN`, `+Inf` ou `-Inf` (y compris le débordement `f32::MAX + f32::MAX`)."
+    ]
+  },
+  "state-mask-safe": {
+    "summary": "Marqueur scellé `NumericState` de 0 octet prouvé exempt de `NaN` et `+Inf`, tout en autorisant `-Inf` uniquement pour les masques d'attention causaux/de padding et les logits masqués.",
+    "why": "Les masques d'attention contiennent intentionnellement `-Inf`, si bien que la finitude stricte ne peut pas les représenter — mais laisser `NaN` ou `+Inf` s'y glisser corrompt silencieusement softmax. `MaskSafe` modélise exactement le sous-ensemble IEEE-754 `ℝ ∪ {-∞}` et se purifie proprement vers `Finite` via `softmax_mask_safe`.",
+    "internals": "`validate_mask_safe_dense` analyse les slices `f32` accessibles à l'hôte pour détecter `v.is_nan()` et `v.is_infinite() && v.is_sign_positive()`. `softmax_mask_safe(&ctx, logits)` purifie `MaskSafe -> Finite` (y compris les lignes entièrement à `-Inf` produisant des probabilités `0.0`). `log_softmax_mask_safe` préserve `MaskSafe -> MaskSafe` tout en rejetant `NaN` issu de lignes tout-`-Inf`.",
+    "returns": "Créé via `verify_mask_safe`, `TypedTensor::<MaskSafe>::from_f32_slice`, `causal_mask_f32`, `into_mask_safe` ou `apply_additive_mask`.",
+    "errors": [
+      "Un élément vaut `NaN` ou `+Inf` (également verrouillé dans `ctx.numeric_status()`). `-Inf` est explicitement accepté."
+    ],
+    "compare": {
+      "bad_title": "Un AllowNonFinite global cache NaN et +Inf dans les masques",
+      "good_title": "MaskSafe n'autorise que -Inf et purifie via softmax_mask_safe"
+    }
+  },
+  "state-unverified": {
+    "summary": "Marqueur scellé `NumericState` de 0 octet représentant une entrée tensorielle externe, FFI ou issue d'un checkpoint non validée qui doit être promue avant les opérations strictement finies.",
+    "why": "Marquer les tenseurs d'entrée bruts comme `Unverified` garantit que les appelants choisissent explicitement soit une promotion stricte (`verify_finite`), soit une promotion compatible masque (`verify_mask_safe`) avant que les opérations de calcul acceptent le tenseur.",
+    "internals": "Implémente le trait privé `sealed::Sealed` et `NumericState` avec `NAME = \"Unverified\"`. Taille nulle à l'exécution (structure unitaire dans `PhantomData`). Les méthodes de promotion consomment `self` par valeur afin que le handle non vérifié ne puisse pas être réutilisé par accident. Répliqué en C++20 comme `synop::UnverifiedState`.",
+    "returns": "Créé via `TypedTensor::<Unverified>::from_raw(dense_tensor)`. Promeut vers `Finite` ou `MaskSafe` par déplacement.",
+    "errors": [
+      "`verify_finite` rejette `NaN`, `+Inf` ou `-Inf` ; `verify_mask_safe` rejette `NaN` et `+Inf`."
+    ]
+  },
+  "synop-clear-last-error": {
+    "summary": "Réinitialise l'`ErrorSlot` du thread appelant à `ErrorSlot::EMPTY` (`code = SYNOP_OK`, `len = 0`).",
+    "why": "Après avoir traité une erreur FFI récupérable sur un thread worker, effacer le slot évite que le code ultérieur inspectant `synop_last_error_code()` ne voie un état d'échec périmé.",
+    "internals": "Délègue à `clear_last_error()`, qui appelle `LAST_ERROR.with(|slot| slot.set(ErrorSlot::EMPTY))`. Notez que `ffi_guard` invoque aussi `clear_last_error()` automatiquement au début de chaque point d'entrée FFI protégé.",
+    "returns": "Aucune valeur de retour ; réinitialisation TLS infaillible."
+  },
+  "synop-last-error-code": {
+    "summary": "Retourne le dernier code d'erreur `SynopStatus` local au thread (`SYNOP_OK == 0` lorsqu'il est propre) sans effacer le slot.",
+    "why": "Permet aux wrappers hôtes d'inspecter le statut d'échec hors bande après tout appel C99 (y compris les fonctions retournant des pointeurs ou des valeurs plutôt que `SynopStatus`) tout en préservant l'isolation par thread.",
+    "internals": "Lit `LAST_ERROR.with(|slot| slot.get().code)` directement depuis l'`ErrorSlot` `Copy` de 1032 octets. N'alloue pas, ne verrouille pas et n'efface pas le slot. Encapsulé en C++20 comme `synop::last_error_code()` (`noexcept`).",
+    "returns": "`0` (`SYNOP_OK`) si aucune erreur n'est verrouillée sur le thread appelant, ou le code `SYNOP_ERR_*` le plus récent."
+  },
+  "synop-last-error-utf8": {
+    "summary": "Retourne un pointeur vers le message d'erreur UTF-8 terminé par NUL du thread appelant (jusqu'à 1023 octets) et écrit optionnellement sa longueur en octets dans `out_len`.",
+    "why": "Évite d'exiger que les langages hôtes pré-allouent et réessaient des tampons ou appellent un destructeur séparé `synop_free_string` ; les appelants copient immédiatement les octets UTF-8 dans leur type d'erreur natif (par ex., `synop::ErrorInfo` de 288 octets).",
+    "internals": "Lit `len` depuis `LAST_ERROR`, écrit `*out_len = len` si `NonNull::new(out_len)` vaut `Some` et retourne `LAST_ERROR_BUF.get() as *const c_char`. Remarque : `clear_last_error()` réinitialise `LAST_ERROR` à `EMPTY` (`len = 0`), tandis que `LAST_ERROR_BUF` conserve les octets précédents jusqu'à écrasement par le prochain `set_last_error` ; respectez donc toujours `out_len` ou vérifiez d'abord `synop_last_error_code() != SYNOP_OK`.",
+    "params": [
+      "Pointeur de sortie optionnel recevant la longueur du message en octets hors terminateur NUL final."
+    ],
+    "returns": "Pointeur vers `LAST_ERROR_BUF` local au thread (`[u8; 1024]`), valide jusqu'à la prochaine erreur FFI sur le même thread."
+  },
+  "synop-status": {
+    "summary": "Code d'état ABI C99 sur 32 bits à largeur fixe (`pub type SynopStatus = u32`) retourné par les appels `extern \"C\"` protégés, où `0` vaut `SYNOP_OK` et `1..=6` / `255` classifient les erreurs de frontière.",
+    "why": "Utiliser un `u32` à largeur fixe (jamais un `int` C ni un `enum` Rust sans repr spécifiée) garantit une représentation ABI identique sous Linux, macOS, Windows, ARM64, WebAssembly, C++20, C#, Java Panama FFM et Node-API.",
+    "internals": "`map_compute_err` associe `ComputeError::NonFinite` -> `3`, `ComputeError::InvalidArgument` -> `2`, `ComputeError::Hal(HalError::NullPointer)` -> `1` et les autres -> `5`. `map_domain_err` associe `NonFinite` -> `3` et `OutOfDomain` -> `4`. C++20 encapsule les codes non OK dans `synop::Expected<T>` transportant `synop::ErrorInfo` de 288 octets.",
+    "returns": "Constantes exactes répliquées à l'identique dans `cpp/include/synop/synop_c.h` (`0u`, `1u`, `2u`, `3u`, `4u`, `5u`, `6u`, `255u`).",
+    "errors": [
+      "L'appel a réussi sans erreur.",
+      "Un argument pointeur/slice requis valait NULL (`NonNull::new` l'a rejeté).",
+      "Dimension, longueur, indice ou `ComputeError::InvalidArgument` invalide.",
+      "`NaN`, `+Inf` ou `-Inf` a enfreint un invariant fini ou `MaskSafe`.",
+      "Un scalaire fini a enfreint son prédicat de domaine (`DomainScalarError::OutOfDomain`).",
+      "Autre `ComputeError` (schéma/HAL) non associée aux codes 1–3.",
+      "Erreur d'entraîneur/perte RL de couche 6 (`#[cfg(feature = \"framework\")]`).",
+      "Panique Rust interceptée par le pare-feu `catch_unwind` de `ffi_guard`."
+    ]
+  },
+  "typed-tensor": {
+    "summary": "Wrapper `#[repr(transparent)]` autour de `DenseTensor` portant un typestate `PhantomData<M: NumericState>` de `0` octet prouvant `Unverified`, `MaskSafe` ou `Finite` à la compilation.",
+    "why": "Passer un tenseur FFI/disque non validé ou un masque d'attention causal `-Inf` directement dans des calculs strictement finis empoisonne silencieusement les activations et gradients. `TypedTensor<M>` transforme les transitions d'état invalides en erreur de compilation avec strictement zéro octet mémoire supplémentaire.",
+    "internals": "Le module impose `#![forbid(unsafe_code)]` et un bloc `const _` à la compilation vérifie `size_of::<TypedTensor<S>>() == size_of::<DenseTensor>()` pour les trois états (`Finite`, `MaskSafe`, `Unverified`). Opérations clés de transition d'état : `add_finite` (`Finite + Finite -> Finite`), `apply_additive_mask` (`Finite + MaskSafe -> MaskSafe`), `softmax_mask_safe` (`MaskSafe -> Finite`), `log_softmax_mask_safe` (`MaskSafe -> MaskSafe`) et `into_mask_safe` à coût nul (`Finite -> MaskSafe`).",
+    "params": [
+      "Marqueur d'état scellé à la compilation : `Finite`, `MaskSafe` ou `Unverified`."
+    ],
+    "returns": "Wrapper de disposition identique autour de `DenseTensor` (`size_of::<TypedTensor<M>>() == size_of::<DenseTensor>()`).",
+    "errors": [
+      "`verify_finite`, `verify_mask_safe`, `from_f32_slice`, `add_finite`, `apply_additive_mask`, `softmax_mask_safe` ou `log_softmax_mask_safe` rencontre un `NaN`/`+Inf`/`-Inf` interdit.",
+      "`TypedTensor::<MaskSafe>::causal_mask_f32(ctx, 0)` est appelé avec `seq_len == 0`."
+    ],
+    "compare": {
+      "bad_title": "Un tenseur non typé laisse fuiter -Inf dans les calculs finis",
+      "good_title": "TypedTensor impose la purification MaskSafe -> Finite"
+    }
+  },
+  "unit-interval-f32": {
+    "summary": "`f32` sur l'intervalle unité fermé `#[repr(transparent)]` de 4 octets (`0.0 <= v <= 1.0`), conçu pour les probabilités, `dropout_p`, `top_p`, `beta1`/`beta2`, `gamma` et `gae_lambda`.",
+    "why": "Un `beta2 > 1.0` hors plage fait diverger exponentiellement le second moment d'Adam, et un `dropout_p` hors `[0, 1]` produit des probabilités de conservation négatives ou une division par zéro. `UnitIntervalF32` fournit également `complement()` (`1.0 - self`) borné sûrement dans `[0.0, 1.0]`.",
+    "internals": "Enveloppe `FiniteF32` (`size_of::<UnitIntervalF32>() == 4`). `complement(self)` calcule `(1.0 - self.0.get()).clamp(0.0, 1.0)` et normalise `-0.0` en `+0.0`. Répliqué en C++20 (`synop::UnitIntervalF32`), C# (`UnitIntervalF32`) et C99 (`synop_validate_unit_interval_f32`).",
+    "params": [
+      "Valeur `f32` d'entrée devant satisfaire `(0.0..=1.0).contains(&v)` et la finitude."
+    ],
+    "returns": "`UnitIntervalF32` validé de 4 octets, ou `DomainScalarError` si non finie ou hors `[0.0, 1.0]`.",
+    "errors": [
+      "`v` est `NaN`, `+Inf` ou `-Inf`.",
+      "`v < 0.0` ou `v > 1.0` (message : `\"expected finite value in [0.0, 1.0]\"`)."
+    ]
+  },
+  "verified-grads": {
+    "summary": "Jeton de preuve affine garantissant que chaque tenseur de gradient a réussi une vérification de finitude fusionnée avec le calcul de norme L2 et que `DeviceNumericStatus` était propre avant que `Optimizer::step_verified` mute les poids.",
+    "why": "Un seul `NaN` ou `Inf` entrant dans `AdamW::step` empoisonne définitivement les tampons de momentum `(m, v)`, ruinant tout un entraînement. `VerifiedGrads<'a>` rend impossible la falsification d'un jeton vérifié ou la mutation des gradients tant que le jeton vit, en fusionnant clipping et validation sans passe mémoire supplémentaire.",
+    "internals": "Les champs privés empêchent toute falsification hors de `verify`, `clip_and_verify` et `GradScaler::try_unscale_and_verify`. Le chemin hôte F32 vérifie la finitude et accumule la somme des carrés en `f64` en une seule passe. Le chemin périphérique appelle `l2_norm_sq_f32`. Rejette les fautes AVANT le clipping ou l'émission du jeton. Exposé en FFI sous le nom `synop_clip_and_verify_grads` (validant `PositiveF32` et retournant `total_norm`).",
+    "params": [
+      "Contexte de calcul dont le verrou `DeviceNumericStatus` est atomiquement vérifié et réinitialisé.",
+      "Slice de gradients (`verify` prend `&'a` ; `clip_and_verify` prend `&'a mut` et rétrograde en immuable dans le jeton).",
+      "Seuil de clipping L2 strictement positif (`max_norm > 0.0` garanti par le type)."
+    ],
+    "returns": "Consommé par valeur dans `Optimizer::step_verified(params, verified)`. Également produit par `GradScaler::try_unscale_and_verify` (`Option<VerifiedGrads<'a>>`).",
+    "errors": [
+      "Toute faute `DeviceNumericStatus` verrouillée, élément non fini sur l'hôte F32, `l2_norm_sq_f32` non fini sur périphérique ou débordement de `total_norm`."
+    ],
+    "compare": {
+      "bad_title": "step() non vérifié empoisonne définitivement les moments AdamW",
+      "good_title": "VerifiedGrads fusionne clip + preuve de finitude avant step_verified"
+    }
+  }
+}

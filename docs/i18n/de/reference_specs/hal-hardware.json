@@ -1,0 +1,459 @@
+{
+  "_groups": {
+    "4. Accelerators & OOT/NPU Backends": "4. Beschleuniger & OOT/NPU-Backends",
+    "3. CPU SIMD, NUMA Slab & BLIS Engine": "3. CPU-SIMD, NUMA-Slab & BLIS-Engine",
+    "2. Core: Zero-NULL Memory & Traits": "2. Kern: Null-freier Speicher & Traits",
+    "1. OS PAL (Dynamic Driver Firewall)": "1. OS-PAL (Dynamische Treiber-Firewall)"
+  },
+  "accel-backends": {
+    "summary": "Überblick über alle fünf zur Laufzeit geladenen Beschleuniger-Backends, die HardwareDevice ohne Compile-Time-Verknüpfung mit Hersteller-SDKs implementieren: CudaDevice, RocmDevice, MetalDevice, VulkanDevice und TpuDevice (OpenXLA PJRT C API).",
+    "why": "Liefert ein einziges Pure-Rust-Binary aus, das NVIDIA-, AMD-, Apple-Silicon-, Vulkan-1.3- und Google-TPU/PJRT-Hardware zur Laufzeit erkennt und dabei strikt die RFC-1857-Drop-Reihenfolge (`_lib` zuletzt) sowie `ForkEpochStamp`-Guards einhält.",
+    "internals": "Jede `*ApiVTable` hält `_lib: Arc<DynamicLib>` strikt als letztes Feld (RFC 1857). `MetalApiVTable` hält `_system_lib`, `_objc_lib` und `_metal_lib` strikt zuletzt. `CudaDriverApiVTable` cached die geladene Bibliothek in einem `OnceLock` und prüft den TLS-Primärkontext bei jedem Aufruf. In alle Sprachen exportierte PJRT-Puffertypcodes: U8=6, F16=10, F32=11, BF16=13; Host-Semantik immutable=0.",
+    "params": [
+      "NVIDIA CUDA Driver API (`cuGetProcAddress_v2`, minimale ABI 12000, `SystemOnly`). Optionale Dienste: NVRTC (`libnvrtc.so.13/.12`), cuBLASLt (`libcublasLt.so.12`), cuFFT (`libcufft.so.11`), VMM, Graph Capture, GreenContext.",
+      "AMD ROCm/HIP-Treiber (`libamdhip64.so.6`) mit HSACO-Laden und optionalem `HiprtcCompiler` (`libhiprtc.so.6`).",
+      "Apple-Metal-UMA-Compute über typisierte `objc_msgSend`-Vtable (kein Varargs-UB), `24 B` `MtlSize`, MSL/metallib-Kompilierung und `MTLSharedEvent`-Timeline-Synchronisation.",
+      "Portables Vulkan-1.2/1.3-Compute (`libvulkan.so.1`) mit SPIR-V-Pipelines, Storage-Buffern, Push-Konstanten, `vkCmdCopyBuffer`-DMA und `VkFence`-Synchronisation.",
+      "OpenXLA PJRT C API (`GetPjrtApi`, `608 B` `PjrtApiRaw` gegen `pjrt_c_api.h` verifiziert) mit StableHLO-Kompilierung, HBM-`PJRT_Buffer`-Transfers und `PJRT_Event`-Synchronisation."
+    ],
+    "returns": "Jedes Backend stellt `enumerate_all()` bereit und gibt einen leeren `Vec` zurück, wenn der zugehörige Laufzeittreiber fehlt.",
+    "errors": [
+      "Die Hersteller-C-API hat einen Statuscode ungleich null zurückgegeben (z. B. `hipError_t`, `VkResult`, `PJRT_Error`).",
+      "Bei CUDA/HIP-Operationen wurde eine `ForkEpochStamp`-Abweichung erkannt."
+    ],
+    "compare": {
+      "bad_title": "Compile-Time-Hersteller-SDK-Crates je Backend",
+      "good_title": "SDK-freie Laufzeit-dlopen-HardwareDevice-Backends"
+    }
+  },
+  "blis-gemm-f32": {
+    "summary": "Cache-blockiertes BLIS-GEMM (`C = alpha * A * B + beta * C`) mit Dispatch über `SimdKernelVTable::global()` und dem AVX2+FMA-Mikrokernel mit `6×16`-Register-Tiling (oder `4×4` skalar).",
+    "why": "Pure-Rust-Matrixmultiplikation ohne Laufzeitabhängigkeiten zu OpenBLAS oder MKL. Panels werden in L1/L2/L3-freundliche Kacheln (`kc=256`, `mc≈72`, `nc≈256`) mit 12 YMM-Akkumulatoren unter `x86_64` gepackt.",
+    "internals": "Liest `mr = vt.preferred_mr` (6 für AVX2, 4 für Scalar) und `nr = vt.preferred_nr` (16 für AVX2, 4 für Scalar). Berechnet `mc_max = (72 / mr) * mr`, `nc_max = (256 / nr) * nr`, `kc_max = 256`. Randkacheln laufen über ein Scratch-Array `c_tile[mr * nr]`. `CpuDevice::gemm_f32_parallel` verteilt Zeilenblöcke über `CpuWorkStealingPool`.",
+    "params": [
+      "Zeilenorientierte (Row-Major) Matrixdimensionen: `A[m, k]`, `B[k, n]`, `C[m, n]`.",
+      "Linearkombinations-Skalare für `C = alpha * A * B + beta * C`.",
+      "Row-Major-Slices mit führenden Dimensionen `lda`, `ldb`, `ldc`."
+    ],
+    "returns": "Schreibt `C` in Rust/C/C++/C# in-place; gibt in Python/TypeScript ein materialisiertes Ergebnis-Array zurück.",
+    "compare": {
+      "bad_title": "Naive dreifach verschachtelte Schleife mit schlechter Cache-Wiederverwendung",
+      "good_title": "Cache-blockiertes AVX2+FMA-blis_gemm_f32"
+    }
+  },
+  "compiled-kernel": {
+    "summary": "Dyn-kompatibles kompiliertes Kernel-Handle (`Any + Send + Sync + 'static`), erzeugt aus `KernelSpec` und über `HardwareDevice::launch` gestartet.",
+    "why": "Entkoppelt Kernel-Artefaktformate (CPU-W^X-Maschinencode, statische Funktion, CUDA PTX/CUBIN/NVRTC, ROCm HSACO/HIPRTC, Metal MSL/metallib, Vulkan SPIR-V, TPU StableHLO) von der Dispatch-Schleife.",
+    "internals": "`KernelSpec::validate()` stellt sicher, dass `name`, `entry_point` und `binary` nicht leer sind, bevor Backend-Compiler aufgerufen werden. Per `downcast_ref::<T>()` gewinnen Backends ihr konkretes Funktions- oder Pipeline-Handle ohne Overhead zurück.",
+    "params": [
+      "Deskriptor mit `name`, `entry_point`, optionalem `fallback_entry_point`, `target_kind`, `format_tag` und `binary`-Slice."
+    ],
+    "returns": "Opakes kompiliertes Handle (`CpuCompiledKernel`, `CudaCompiledKernel`, `RocmCompiledKernel`, `MetalCompiledKernel`, `VulkanCompiledKernel`, `TpuCompiledExecutable`).",
+    "errors": [
+      "NVRTC/HIPRTC/MSL/SPIR-V/StableHLO-Kompilierung schlägt fehl (enthält Compiler-Log).",
+      "Die Backend-Launch-API gibt einen Statuscode ungleich null zurück.",
+      "`format_tag` wird vom Zielgerät nicht unterstützt."
+    ],
+    "compare": {
+      "bad_title": "CUDA-PTX überall fest verdrahten",
+      "good_title": "Format-getaggtes KernelSpec + CompiledKernel"
+    }
+  },
+  "cpu-work-stealing-pool": {
+    "summary": "Persistenter Work-Stealing-Threadpool (LIFO lokales Pop, FIFO fremdes Steal) mit adaptivem Spin, Dekker-Aufweck-Fence und sicheren `parallel_for`-Helfern für disjunkte Slices.",
+    "why": "Beseitigt Thread-Spawn-Overhead und Futex-Stürme bei aufeinanderfolgenden Tensor-Operationen und erlaubt Aufrufern das Parallelisieren veränderbarer Slices ohne `unsafe`-Zeiger-Casts.",
+    "internals": "Nutzt `WorkStealingDeque<T>` (`Mutex<VecDeque<T>>`) pro Worker. Worker spinnen bis zu 4096 Iterationen mit `core::hint::spin_loop()`, bevor sie auf einer `Condvar` parken, gekoppelt mit einer `SeqCst`-Dekker-Prüfung gegen `active_tasks`/`sleeping_workers`, um verlorene Wakeups zu verhindern. `dispatch_lock` serialisiert gleichzeitige `parallel_for`-Aufrufe, damit Stack-geborgte Closures korrekt bleiben.",
+    "params": [
+      "Gesamtzahl der Worker einschließlich des aufrufenden Threads als Worker 0 (erzeugt `count - 1` Hintergrund-Threads namens `synop-cpu-{wid}`).",
+      "Arbeitsbereich `[0, total)` und minimale Chunk-Größe; teilt in bis zu `2 * n_threads` Chunks auf."
+    ],
+    "returns": "`parallel_for` blockiert, bis jeder Chunk abgeschlossen ist und Worker 0 fertig ist.",
+    "compare": {
+      "bad_title": "std::thread pro GEMM-Zeile starten",
+      "good_title": "Persistenter CpuWorkStealingPool"
+    }
+  },
+  "csprng": {
+    "summary": "Abhängigkeitsfreie kryptografisch sichere OS-PRNG-Fassade, die unter Unix `/dev/urandom` liest, um Philox4x32-Schlüssel und Zufallsbytes zu seeden.",
+    "why": "Beseitigt schwache Zeitstempel-Seeds und schwere externe Krypto-Abhängigkeiten beim Erzeugen von Laufzeit-Seeds, Dropout-Schlüsseln oder Nonce-Bytes über Rust, C99, C++, Python, TS und C#.",
+    "internals": "Liest exakte Byte-Anzahlen über `std::io::Read::read_exact` aus `/dev/urandom` unter `#[cfg(unix)]` und dekodiert `u64` / `[u32; 2]` per `from_le_bytes`.",
+    "params": [
+      "Veränderbarer Ausgabeslice, der mit OS-Zufallsbytes gefüllt wird (ein leerer Slice gibt sofort `Ok(())` zurück)."
+    ],
+    "returns": "Gefüllter Puffer, unverzerrter Little-Endian-`u64`-Seed oder 64-Bit-Philox4x32-Schlüsselpaar.",
+    "errors": [
+      "Öffnen oder Lesen von `/dev/urandom` schlägt mit einem Betriebssystemfehler fehl.",
+      "Aufruf auf einem Nicht-Unix-Ziel ohne implementiertes Entropie-Backend."
+    ],
+    "compare": {
+      "bad_title": "Seeding aus der Systemuhr",
+      "good_title": "OS-CSPRNG-Entropie über Csprng"
+    }
+  },
+  "denormal-guard": {
+    "summary": "RAII-`!Send + !Sync`-Guard, der x86_64-MXCSR-Bits FTZ (Bit 15) und DAZ (Bit 6) umschaltet und beim `Drop` exakt den vorherigen Registerzustand wiederherstellt.",
+    "why": "Subnormale IEEE-754-Gleitkommazahlen lösen auf x86_64-CPUs Mikrocode-Assists aus, die dichte Berechnungen um den Faktor 10× bis 100× verlangsamen können. `!Send + !Sync` verhindert, dass das MXCSR eines Threads auf einem anderen Thread wiederhergestellt wird.",
+    "internals": "Verwendet Inline-Assembly `stmxcsr` / `ldmxcsr` unter `x86_64` mit `options(nostack, preserves_flags)`. Auf Nicht-x86_64-Zielen kompiliert der Typ zu einem unverändernden No-Op-Guard für volle Portabilität.",
+    "params": [
+      "`DenormalMode::FlushToZero` (setzt FTZ+DAZ) oder `DenormalMode::Preserve` (löscht FTZ+DAZ)."
+    ],
+    "returns": "Bereichsgebundener Guard, der bei `Drop` gespeicherte MXCSR-Bits über `ldmxcsr` wiederherstellt, falls sie geändert wurden.",
+    "compare": {
+      "bad_title": "MXCSR global ohne Wiederherstellung ändern",
+      "good_title": "Bereichsgebundener RAII-DenormalGuard"
+    }
+  },
+  "device-addr": {
+    "summary": "8-Byte großer transparenter Wrapper um `NonZeroU64`, der `0x0`-Geräteadressen (NULL) bereits auf Typebene physisch ausschließt.",
+    "why": "Rohe `u64`-GPU-Zeiger lassen `0x0` still in `cuLaunchKernel` oder DMA-Kopien durchsickern. `DeviceAddr` macht NULL ohne Laufzeit-Overhead undarstellbar.",
+    "internals": "Da `NonZeroU64` bei `0` eine Nische besitzt, ist auch `Option<DeviceAddr>` genau `8 B` groß (identische ABI-Größe wie `u64`). `Display` formatiert als 16-stellige klein geschriebene Hex-Zahl (`0x{:016x}`).",
+    "params": [
+      "Rohe virtuelle Geräteadresse; `0` gibt `None` zurück.",
+      "Byte-Offset, addiert mit Überlaufprüfung."
+    ],
+    "returns": "`Some(DeviceAddr)`, wenn ungleich null und ohne Überlauf; `get()` liefert das garantiert nicht-null `u64`.",
+    "errors": [
+      "`raw == 0` oder `checked_add` läuft über `u64::MAX` über."
+    ],
+    "compare": {
+      "bad_title": "Ungeprüfte u64-Zeigerarithmetik",
+      "good_title": "NonZeroU64-DeviceAddr mit checked_add"
+    }
+  },
+  "device-backing": {
+    "summary": "Strukturell null-freies Buffer-Backing-Enum, das 0-Byte-`Empty`-Puffer sauber von `Allocated { addr: DeviceAddr, len: NonZeroUsize }` trennt.",
+    "why": "0-Byte-Tensoren benötigen überhaupt kein Adressfeld, während nicht-leere Puffer sowohl eine `DeviceAddr` ungleich null als auch eine Länge ungleich null tragen müssen. Korrupte Zustände `(raw_ptr == 0, byte_len > 0)` schlagen sofort mit `HalError::NullPointer` fehl.",
+    "internals": "`DeviceBuffer::backing()` delegiert direkt an `DeviceBacking::from_raw(self.raw_ptr() as u64, self.byte_len(), \"DeviceBuffer::backing\")`, und `DeviceBuffer::require_device_addr()` verkettet `backing()?.require_allocated(op)`.",
+    "params": [
+      "Roher Gerätezeiger-Integer eines Backend-Puffers.",
+      "Puffer-Bytelänge; `0` liefert unabhängig von `raw_ptr` immer `Empty`.",
+      "Operationsbezeichnung, die bei fehlgeschlagener Prüfung in `HalError::NullPointer` eingebettet wird."
+    ],
+    "returns": "Validiertes `Empty`- oder `Allocated`-Backing bzw. das entpackte Paar `(addr, len)` ungleich null.",
+    "errors": [
+      "`from_raw` erkennt `byte_len > 0 && raw_ptr == 0`, oder `require_allocated` wird auf `Empty` aufgerufen."
+    ],
+    "compare": {
+      "bad_title": "Nullable-Zeiger-Sentinel (0 == leer oder Fehler)",
+      "good_title": "Getrennte Enum-Varianten Empty vs. Allocated"
+    }
+  },
+  "device-buffer": {
+    "summary": "Dyn-kompatibler Hardware-Speicherpuffer-Trait (`Any + Send + Sync + 'static`) mit integrierten `DeviceBacking`-Helfern zur Nicht-NULL-Prüfung.",
+    "why": "Abstrahiert 64B-ausgerichteten Host-`CpuBuffer`, CUDA-Gerätespeicher, ROCm-HIP-Allokationen, Apple-Metal-UMA-Shared-Buffer, Vulkan-Storage-Buffer und TPU-HBM-Buffer hinter einer einzigen sicheren Schnittstelle.",
+    "internals": "Diskrete Backends (`CudaBuffer`, `RocmBuffer`, `TpuBuffer`) liefern in `as_host_slice()` `None` zurück, sodass Aufrufer über `CopyEndpoint` und `HardwareDevice::copy_async()` transferieren müssen. Host-sichtbare Backends (`CpuBuffer`, `MetalBuffer` UMA) legen Slices direkt offen.",
+    "params": [
+      "Operationsbezeichnung, die von `require_device_addr` bei `Empty`- oder NULL-Puffern gemeldet wird."
+    ],
+    "returns": "Nicht-null Backing/Adresse für den Dispatch oder `Some(&[u8])` für Host-zugängliche bzw. UMA-Puffer (`None` bei diskretem GPU-VRAM).",
+    "errors": [
+      "Ein nicht-leerer Puffer meldet `raw_ptr() == 0`, oder `require_device_addr()` wird auf einem leeren Puffer aufgerufen."
+    ],
+    "compare": {
+      "bad_title": "Annehmen, dass jeder Puffer per CPU dereferenzierbar ist",
+      "good_title": "Auf as_host_slice() oder copy_async() verzweigen"
+    }
+  },
+  "driver-probe-spec": {
+    "summary": "Deklarative, nicht-panicende Treibererkennung, die `DriverProbeResult::{Found, NotInstalled, IncompatibleAbi}` in einem einzigen TOCTOU-freien `open` liefert.",
+    "why": "Ersetzt fragile Probe-dann-erneut-Öffnen-Sequenzen und Compile-Time-SDK-Links. Jedes Backend (CUDA, NVRTC, cuBLASLt, cuFFT, HIP, HIPRTC, Metal, Vulkan, PJRT) deklariert seine exakten Kandidatenpfade, Pflichtsymbole und minimale ABI-Version.",
+    "internals": "Verschiebt genau das beim Probing geöffnete `Arc<DynamicLib>` direkt in `DriverProbeResult::Found`, ohne den Pfad zu schließen und neu zu öffnen. Verwendet von `CudaDriverApiVTable::PROBE_SPEC` (`min_abi_version` `12000`, `SystemOnly`), `NvrtcCompiler`, `CublasLtApiVTable`, `CufftApiVTable`, `HipDriverApiVTable`, `HiprtcCompiler`, `MetalApiVTable`, `VulkanApiVTable` und `PjrtApiVTable`.",
+    "params": [
+      "Geordnete Kandidaten-Bibliotheksnamen oder -pfade je Betriebssystem.",
+      "Symbole, deren Vorhandensein vor Akzeptanz der Bibliothek geprüft wird.",
+      "Optionale Laufzeit-ABI-Abfrage (z. B. `cuDriverGetVersion >= 12000` für CUDA).",
+      "Minimal akzeptierte ganzzahlige ABI-Version."
+    ],
+    "returns": "`Found { lib, path, abi_version }`, `NotInstalled { driver_name, tried_candidates }` oder `IncompatibleAbi { path, found_abi_version, min_required_abi, missing_symbol }`.",
+    "errors": [
+      "Keine der OS-Kandidatenbibliotheken konnte geöffnet werden.",
+      "Ein Pflichtsymbol fehlt, `abi_probe_fn` lieferte einen Fehler oder eine Version < `min_abi_version`."
+    ],
+    "compare": {
+      "bad_title": "Pfadexistenz prüfen und später erneut öffnen",
+      "good_title": "Einmaliges Öffnen über DriverProbeSpec::probe()"
+    }
+  },
+  "dynamic-lib": {
+    "summary": "RAII-Handle, das eine dynamisch geladene Shared Library besitzt und typisierte `SymbolResolver`-Abfragen mit RFC-1857-Drop-Reihenfolgesicherheit unterstützt.",
+    "why": "Verhindert, dass `dlclose()` einen Herstellertreiber entlädt, während GPU-Kontexte, Streams oder Vtable-Funktionszeiger noch aktiv sind. `RawSymbolPtr` prüft zudem Zeigergröße und Ausrichtung zur Kompilierzeit.",
+    "internals": "Jede Backend-Vtable (`CudaDriverApiVTable`, `HipDriverApiVTable`, `MetalApiVTable`, `VulkanApiVTable`, `PjrtApiVTable`) speichert `_lib: Arc<DynamicLib>` als ihr LETZTES Feld. Gemäß Rust RFC 1857 werden Struct-Felder von oben nach unten gedroppt, sodass der Treiberabbau vor `dlclose` abgeschlossen wird. `RawSymbolPtr::transmute_fn` führt eine `const`-Assertion auf `size_of::<F>() == size_of::<usize>()` und `align_of::<F>() == align_of::<usize>()` aus.",
+    "params": [
+      "Bibliotheksname oder absoluter Pfad, geprüft gegen Policy und NUL-Bytes.",
+      "Absoluter Pfad, vor dem Öffnen über `PathNormalizer::validate_explicit_library_path` kanonisiert.",
+      "Exakter C-ABI-Exportname für die Auflösung."
+    ],
+    "returns": "Liefert ein `Send+Sync`-RAII-Bibliothekshandle, einen `!Send+!Sync`-`RawSymbolPtr` oder einen `SymbolResolver`, der `Arc<DynamicLib>` hält.",
+    "errors": [
+      "Eingabepfad enthält `'\\0'`.",
+      "Relativer Name unter `ExplicitAbsPathOnly` übergeben.",
+      "`OsPal::open_library` gab `PalError::NotFound` zurück.",
+      "Angefordertes C-Symbol fehlt in der geladenen Bibliothek."
+    ],
+    "compare": {
+      "bad_title": "_lib VOR dem Kontextfeld platziert",
+      "good_title": "_lib strikt ZULETZT (RFC 1857)"
+    }
+  },
+  "enumerate-all-devices": {
+    "summary": "Erkennt CPU, CUDA, ROCm/HIP, Apple Metal, Vulkan 1.3 Compute, Google TPU (PJRT) und registrierte OOT/NPU-Plugins in einem einzigen `Vec<Arc<dyn HardwareDevice>>`.",
+    "why": "Löst bei fehlenden Herstellertreibern niemals einen Panic aus. Garantiert, dass Index `0` immer `CpuDevice::new(0)` ist, sodass reine CPU-Laptops und CI-Knoten sofort funktionieren.",
+    "internals": "Ruft `CpuDevice::new(0)`, `CudaDevice::enumerate_all()`, `RocmDevice::enumerate_all()`, `MetalDevice::enumerate_all()`, `VulkanDevice::enumerate_all()` sowie `TpuDevice::enumerate_all()` auf und hängt `HalDeviceRegistry::registered_devices()` an.",
+    "returns": "Geordnete Geräteliste: CPU, CUDA, ROCm, Metal, Vulkan, TPU (PJRT) und danach `HalDeviceRegistry`-Plugins.",
+    "errors": [
+      "Wird nur zurückgegeben, wenn ein installierter Treiber während der Enumeration unerwartet fehlschlägt (fehlende Treiber liefern sauber 0 Geräte)."
+    ],
+    "compare": {
+      "bad_title": "Beim Start von GPU 0 ausgehen",
+      "good_title": "Einheitliches, nicht-panicendes enumerate_all_devices()"
+    }
+  },
+  "execution-stream": {
+    "summary": "Dyn-kompatibler Ausführungs-Stream-Trait, identifiziert durch einen 24-Byte null-aufgefüllten `StreamKey` (`DeviceHandle` + `StreamId` + monotone `StreamGenId`).",
+    "why": "Verhindert ABA-Verwechslungen beim Wiederverwenden von Stream-IDs in Pools, indem jede 4-Byte-`StreamId` mit einer 8-Byte monotonen `StreamGenId` gepaart wird.",
+    "internals": "Das `StreamKey`-Layout ist zur Kompilierzeit auf `24 B` / Align `8` geprüft: `DeviceHandle` (`8 B`) + `StreamId` (`4 B`) + `_pad` (`4 B` auf null gesetzt) + `StreamGenId` (`8 B`). Implementiert durch `CpuStream`, `CudaStream`, `RocmStream`, `MetalStream`, `VulkanStream` und `TpuStream`.",
+    "params": [
+      "Scheduling-Priorität (`Low`, `Normal`, `High`, `Realtime`), abgebildet auf Prioritätsbereiche des Backend-Treibers.",
+      "Lease-Disziplin `Dedicated` oder `Pooled` für `create_stream`."
+    ],
+    "returns": "Exakter `24 B` `StreamKey` (Align `8`, explizites genulltes `_pad: u32`), besitzendes Gerät und Priorität.",
+    "errors": [
+      "Operation zielt auf ein geschlossenes Stream-Handle.",
+      "Begrenzte Befehlswarteschlange hat ihre Kapazität erreicht.",
+      "Host-Synchronisation während aktiver CUDA-Graph-Aufzeichnung versucht."
+    ],
+    "compare": {
+      "bad_title": "Nackter u32-Stream-Index",
+      "good_title": "24B StreamKey mit monotoner StreamGenId"
+    }
+  },
+  "fork-epoch-stamp": {
+    "summary": "Prozesslebensdauer-Stempel `(pid, epoch)`, der beim Erstellen von GPU-Ressourcen erfasst wird, um `fork()` zu erkennen und veraltete Elternkontexte in Kindprozessen abzuweisen.",
+    "why": "POSIX `fork()` dupliziert Userspace-Zeiger, belässt aber Kernel-CUDA/HIP-Treiberkontexte an die Eltern-PID gebunden. Ihre Nutzung im Kindprozess führt zu stiller Korruption oder harten Treiberfehlern.",
+    "internals": "Liest `std::process::id()` und setzt `epoch = pid as u64`. Das C-ABI-Gegenstück `SynopForkEpochInfo` ist exakt `16 B` groß (`generation: u64`, `pid: u32`, `is_valid_in_current_process: u8`, `_pad0: [u8; 3]`).",
+    "params": [
+      "Zuvor erfasster Stempel, gespeichert an einem GPU-Kontext, Puffer oder Stream."
+    ],
+    "returns": "`Ok(())`, wenn `pid` und `epoch` zum aktuellen Prozess passen; `Err((expected_epoch, actual_epoch))` nach `fork()`.",
+    "errors": [
+      "Das Backend bildet `Err((expected, actual))` ab, sobald ein Kindprozess einen vom Elternprozess besessenen GPU-Kontext aufruft."
+    ],
+    "compare": {
+      "bad_title": "Eltern-CUDA-Kontext nach fork() weiterverwenden",
+      "good_title": "ForkEpochStamp vor jedem Treiberaufruf prüfen"
+    }
+  },
+  "gpu-arch-profile": {
+    "summary": "Hardware-Generations-Fähigkeitsprofil (SM70–SM121, ROCm, Metal, Vulkan, TPU, CPU, OOT) zur Steuerung von FlashAttention-Routing, TMEM/wgmma-Gating sowie FP8/NVFP4-Flags.",
+    "why": "Trennt kritisch Hopper SM90 (`wgmma`), Blackwell DC SM100/103 (`256 KB` TMEM + `tcgen05.mma`, KEIN `wgmma`) und Blackwell Workstation SM120/121 (block-skaliertes `mma.sync`, KEIN TMEM, KEIN `tcgen05`, KEIN `wgmma`), sodass Kernel niemals unzulässige PTX-Instruktionen emittieren.",
+    "internals": "Reine `const`-Lookup-Tabelle ohne Allokation. Ordnet SM70/75 -> `Fa1Tiled` (kein BF16), SM80/86/89 -> `Fa2WarpMma` (FP8-TensorCore auf SM89), SM90 -> `Fa3HopperWgmmaTma` (`228 KB` SMEM, `wgmma=true`), SM100/103 -> `Fa4BlackwellTcgen05Tmem` (`256 KB` TMEM, `tcgen05=true`, `wgmma=false`), SM120/121 -> `Fa2Sm120BlockScaled` (`100 KB` SMEM, `tmem=0`, `wgmma=false`, `nvfp4=true`) zu.",
+    "params": [
+      "CUDA Compute Capability (z. B. `(8, 9)` für Ada, `(9, 0)` für Hopper, `(10, 0)` für B200, `(12, 0)` für RTX 5090 / SM120).",
+      "Zu prüfende Version: `SdpaFallback`, `Fa1Tiled`, `Fa2WarpMma`, `Fa2Sm120BlockScaled`, `Fa3HopperWgmmaTma`, `Fa4BlackwellTcgen05Tmem`."
+    ],
+    "returns": "Exaktes `const`-Profil (`120 B` C99-POD `SynopGpuArchProfileInfo`) oder boolesche Antwort zur ISA-Kompatibilität.",
+    "compare": {
+      "bad_title": "Annehmen, dass compute_major >= 9 wgmma unterstützt",
+      "good_title": "Über GpuArchProfile-Fähigkeitsflags schalten"
+    }
+  },
+  "hal-device-registry": {
+    "summary": "Prozessglobale, threadsichere Registry für Out-of-Tree- (`kind.is_oot()`), NPU- (`DeviceKind::NPU`) und Drittanbieter-OpenXLA-PJRT-C-API-`.so`-Plugins.",
+    "why": "Erlaubt Hardware-Herstellern das Hinzufügen eigener Beschleuniger zur Laufzeit, ohne `synop-hal` neu zu kompilieren oder Kern-`match`-Zweige zu ändern.",
+    "internals": "Gestützt durch `OnceLock<RwLock<Vec<Arc<dyn HardwareDevice>>>>`. `registered_devices()` klont den `Arc`-Vektor-Snapshot, sodass Leser die Sperre niemals während der Geräteausführung halten.",
+    "params": [
+      "Eigene Backend-Implementierung zum Anhängen an die globale Registry.",
+      "Pfad zu einem OpenXLA-PJRT-C-API-Plugin, das `GetPjrtApi` exportiert.",
+      "Ziel-`DeviceKind`-Tag (z. B. `TPU`, `NPU` oder `OOT`)."
+    ],
+    "returns": "`register_pjrt_plugin` gibt die Anzahl neu registrierter adressierbarer Geräte zurück.",
+    "errors": [
+      "Das PJRT-Plugin kann nicht geöffnet werden oder `GetPjrtApi` fehlt.",
+      "`PJRT_Api` `struct_size < 608` oder `PJRT_Plugin_Initialize` schlägt fehl."
+    ],
+    "compare": {
+      "bad_title": "Fest verdrahtetes Backend-Enum mit Fork-Zwang",
+      "good_title": "Dynamische HalDeviceRegistry + PJRT C API"
+    }
+  },
+  "hal-error": {
+    "summary": "Einheitliche Layer-0-Fehlertaxonomie für Fork-Ungültigkeit, Capture-Sync-Verstöße, OOM, NULL-Zeiger, Event-/Stream-Fehler, VMM-Abweichungen, Kernel-Kompilier-/Launch-Fehler sowie gekapselte `PalError`/`LoaderError`.",
+    "why": "Jedes `HardwareDevice`-Backend bildet herstellerspezifische Integer-Codes (`cuResult`, `hipError_t`, `VkResult`, `PJRT_Error`) auf strukturierte `HalError`-Varianten mit Hilfsprädikaten (`is_oom`, `is_fork_invalid`, `is_not_ready`, `is_transport_aborted`) ab.",
+    "internals": "Verwendet `Box<str>` und `&'static str`, damit `HalError` für den `Ok`-Fast-Path von `HalResult<T>` auf dem Stack kompakt bleibt. Leitet `PartialEq + Eq` für deterministische Fehler-Assertions in Tests ab.",
+    "returns": "Implementiert `Display`, `std::error::Error`, `From<PalError>`, `From<LoaderError>` und die Prädikate `is_oom()`, `is_fork_invalid()`, `is_not_ready()`, `is_transport_aborted()`.",
+    "errors": [
+      "Gerätezeiger null für einen nicht-leeren Puffer oder eine Pflichtadresse übergeben.",
+      "`ForkEpochStamp`-Abweichung in einem geforkten Kindprozess.",
+      "Backend-Allokation wegen unzureichendem Speicher fehlgeschlagen."
+    ],
+    "compare": {
+      "bad_title": "Opakes Result<T, String> ohne Fehlerklasse",
+      "good_title": "Typisierter HalError mit Recovery-Prädikaten"
+    }
+  },
+  "hal-event-token": {
+    "summary": "Exaktes 24-Byte-, Align-(8)-, paddingfreies C99-ABI-Event-Token mit `DeviceHandle`, `StreamId`, generationenbehaftetem Pool-Slot und Timeline-Wert.",
+    "why": "Ermöglicht allokationsfreie Cross-Stream-Abhängigkeiten und ABA-sicheres Event-Pooling über CPU-, CUDA-, ROCm-, Metal-, Vulkan- und TPU-Backends mit Byte-für-Byte-C99-Parität.",
+    "internals": "Layout zur Kompilierzeit per `const assert!` in `core/types.rs` verifiziert: `DeviceHandle` (`8 B`) + `StreamId` (`4 B`) + `pool_slot` (`4 B`) + `timeline_value` (`8 B`) = `24 B` ohne implizites Padding. `is_dominated_by` erlaubt das Eliminieren redundanter Stream-Waits auf demselben Stream.",
+    "params": [
+      "8-Byte besitzendes Geräte-Handle (`kind + id`).",
+      "4-Byte Stream-Bezeichner innerhalb des Geräts.",
+      "Gepackt als `(slot_gen << 16) | slot_idx` oder `SLOT_NONE` (`u32::MAX`).",
+      "Monotone Timeline-Sequenz (`0` = ungültig)."
+    ],
+    "returns": "Kopierbares 24-Byte-Token für `query_event`, `wait_event` und `elapsed_ms`.",
+    "errors": [
+      "Das Token ist ungültig, gehört zu einem anderen Gerät oder trägt einen veralteten Slot-Index/Generationsstand.",
+      "Das Backend hat bei `record_event` keine freien Event-Slots mehr.",
+      "Das Event ist bei einer blockierenden Abfrage oder `elapsed_ms` noch nicht abgeschlossen.",
+      "`elapsed_ms` wurde für ein Token ohne `EventFlags::ENABLE_TIMING` aufgerufen."
+    ],
+    "compare": {
+      "bad_title": "Heap-alloziertes Event-Objekt pro Wait",
+      "good_title": "24-Byte-Stack-Copy HalEventToken"
+    }
+  },
+  "hardware-device": {
+    "summary": "Zentraler dyn-kompatibler Hardware-Trait (keine assoziierten Typen, keine generischen Methoden) zur Vereinheitlichung von Allokation, Streams, Events, Kompilierung, Launch und asynchronem DMA.",
+    "why": "Erlaubt `CpuDevice`, `CudaDevice`, `RocmDevice`, `MetalDevice`, `VulkanDevice`, `TpuDevice` und externen NPU-Plugins das Zusammenleben in einem einzelnen `Vec<Arc<dyn HardwareDevice>>` ohne virale Generics.",
+    "internals": "Erzwingt per Design Objekt-Sicherheit (Dyn-Kompatibilität), sodass Plugins dynamisch über `HalDeviceRegistry` registriert werden können. `supported_extensions()` liefert eine 4-Byte-`DeviceExtensionSet`-Bitmaske aus `DeviceCapabilitiesTable`.",
+    "params": [
+      "Allokationsgröße, Ausrichtung und `16 B` C99-`AllocHint`-Flags (`ZERO_INIT`, `HOST_PINNED`, `HOST_VISIBLE_UMA` usw.).",
+      "Allokationsfreie Kernel-Artefaktspezifikation mit `target_kind` und `format_tag` (PTX, NVRTC, HSACO, MSL, SPIR-V, StableHLO, W^X).",
+      "Allokationsfreies Launch-Paket mit `LaunchGrid`, Puffer-Referenzen, `u64`-Skalaren und Push-Konstanten.",
+      "Validierte Host-/Geräte-Endpunkte und Transfergröße für die DMA-Kopie."
+    ],
+    "returns": "Jede fehlbare Methode gibt `HalResult<T>` zurück, ohne über Backend-Grenzen hinweg zu paniken.",
+    "errors": [
+      "`allocate` oder `launch` nach `shutdown()` aufgerufen.",
+      "Stream oder Puffer gehört zu einem anderen `DeviceHandle`.",
+      "Backend unterstützt das angeforderte `format_tag` oder die P2P-Kopie nicht."
+    ],
+    "compare": {
+      "bad_title": "Generic-lastiger Trait blockiert dyn-Dispatch",
+      "good_title": "Dyn-kompatibles HardwareDevice"
+    }
+  },
+  "isa-capability-probe": {
+    "summary": "Laufzeit-CPU-SIMD-Feature-Probe (`Scalar`, `NEON`, `SVE`, `RVV`, `AVX2+FMA`, `AVX-512F`, `AVX-512 BF16/VNNI`) mit rein abwärtsfähiger `SYNOP_CPU_ISA`-Überschreibung.",
+    "why": "Ermöglicht reproduzierbare Regressionstests auf niedrigeren SIMD-Stufen (z. B. `SYNOP_CPU_ISA=scalar`), verweigert aber strikt unsichere Hochstufungen über die tatsächliche CPU-Unterstützung hinaus (verhindert `SIGILL`).",
+    "internals": "Fragt unter `x86_64` per `is_x86_feature_detected!` auf `f16c`, `avx512bf16`, `avx512vnni`, `avx512f`, `avx2` und `fma` ab. Hinweis: Die aktiven Dispatch-Tabellen in `SimdKernelVTable::for_isa` wählen derzeit `Avx2FmaBackend` (mit oder ohne F16C) für AVX2/AVX-512-Stufen und sonst `ScalarIsaBackend`.",
+    "returns": "Kopierbarer Probe-Snapshot zur Initialisierung von `SimdKernelVTable::init_once` (`72 B` C99-POD `SynopCpuIsaInfo`).",
+    "compare": {
+      "bad_title": "Compile-Time-Binary mit -C target-cpu=native",
+      "good_title": "Laufzeit-Probe + rein abwärtsfähige Überschreibung"
+    }
+  },
+  "launch-grid": {
+    "summary": "Exakter 36-Byte-, Align-(4)-C99-ABI-Launch-Geometriedeskriptor für 3D-Grid, 3D-Block, Shared-Memory-Bytes, CTA-Cluster-Dimensionen und Launch-Flags.",
+    "why": "Vereinheitlicht CUDA-Grids, ROCm-Workgroups, Metal-Threadgroups, Vulkan-Dispatch-Dimensionen und CPU-Parallel-Chunking in einem validierten POD-Struct mit Hopper/Blackwell-Cluster-Unterstützung.",
+    "internals": "Zur Kompilierzeit auf `36 B` / Align `4` geprüft: `grid` (`12 B`) + `block` (`12 B`) + `shared_mem_bytes` (`4 B`) + `cluster_dims` (`6 B`) + `flags` (`2 B`) = `36 B`. Der C99-Snapshot `SynopLaunchGridInfo` umfasst `40 B`.",
+    "params": [
+      "Grid-Dimensionen (alle Komponenten müssen ungleich null sein).",
+      "Block-/Threadgroup-Dimensionen (alle Komponenten müssen ungleich null sein).",
+      "Dynamische Shared-Memory-Größe je Block in Bytes.",
+      "CTA-Cluster-Dimensionen für SM90/SM100-Hardware."
+    ],
+    "returns": "Validierter 36-Byte-Deskriptor; `total_threads()` nutzt geprüfte `u64`-Multiplikation zum Schutz vor Überläufen.",
+    "errors": [
+      "Eine Grid- oder Block-Dimension ist während `validate()` gleich `0`."
+    ],
+    "compare": {
+      "bad_title": "Ungeprüfte rohe Integer-Tupel",
+      "good_title": "Validiertes 36B LaunchGrid"
+    }
+  },
+  "numa-slab-allocator": {
+    "summary": "Größenklassen-NUMA-Slab-Cache (`4 KiB`, `64 KiB`, `256 KiB`, `1 MiB`) plus Linux-THP-`mmap`/`madvise(MADV_HUGEPAGE)` >= `2 MiB` mit optionalem parallelem First-Touch-Faulting.",
+    "why": "Reduziert Syscall-Overhead bei wiederholt angeforderten kleinen Tensor-Puffern durch klassenweise Freilisten und verringert TLB-Misses bei großen Gewichts-/Aktivierungspuffern durch 2-MiB-Transparent-Huge-Pages.",
+    "internals": "Nutzt direktes Linux-`mmap`/`madvise`/`munmap` ohne externe Crates. Nicht-Linux-Ziele weichen auf 64-Byte-ausgerichtetes `std::alloc::alloc_zeroed` aus.",
+    "params": [
+      "Angeforderte Byte-Größe (<= `1 MiB` geht in Slab-Klassen; >= `2 MiB` löst unter Linux THP-`madvise` aus).",
+      "`Default`, `PreferTransparent`, `Explicit2MiB` oder `Never` (setzt `MADV_NOHUGEPAGE`).",
+      "Nullt wiederverwendete Slab-Blöcke vor der Rückgabe (frisches anonymes `mmap` ist bereits vom Kernel genullt).",
+      "Wenn `Some` bei großen `mmap`-Allokationen, faultet 4-KiB-Seiten parallel über alle Worker."
+    ],
+    "returns": "RAII-`SlabAllocation` mit `ptr`, `byte_len` und `SlabBacking::{SlabClass(idx), OsMmap { mapped_len, thp_advised }}`; kehrt bei `Drop` in die Freiliste zurück (max. 32/Klasse) oder ruft `munmap` auf.",
+    "errors": [
+      "`mmap` gab `MAP_FAILED` oder NULL zurück (von `CpuDevice::allocate_numa_slab` auf `HalError::OutOfMemory` abgebildet)."
+    ],
+    "compare": {
+      "bad_title": "Wiederholtes malloc/free von 4-MiB-Puffern",
+      "good_title": "NumaSlabAllocator mit THP & Freilisten"
+    }
+  },
+  "nvrtc-target-resolver": {
+    "summary": "Löst NVRTC-Flags `--gpu-architecture=compute_*` (`compute_70..compute_121a`) mit automatischer Begrenzung (Clamping) für ältere CUDA-Toolkits auf.",
+    "why": "Der Einsatz einer CUDA-12.4-`libnvrtc` auf einer Blackwell-SM100/SM120-GPU schlägt fehl, wenn `compute_100a` oder `compute_120a` blind übergeben wird. `NvrtcTargetResolver` begrenzt das Flag und stuft `effective_fa` sauber auf `Fa2WarpMma` zurück.",
+    "internals": "Berechnet `ver_code = nvrtc_major * 100 + nvrtc_minor` (z. B. `12.8 -> 1208`). SM121 benötigt >= `1209` für `compute_121a`; SM120/SM100 benötigen >= `1208` für `compute_120a`/`compute_100a`; SM90 benötigt >= `1200` für `compute_90a`. Wird von `sm_arch >= 100` auf `compute_90/89` geklemmt, wechselt `effective_fa` zu `FlashAttentionVersion::Fa2WarpMma`.",
+    "params": [
+      "Physische GPU-SM-Nummer (`major * 10 + minor`, z. B. `89`, `90`, `100`, `103`, `120`, `121`).",
+      "Von `nvrtcVersion` zurückgegebene Version der geladenen `libnvrtc`."
+    ],
+    "returns": "Enthält `requested_sm`, `resolved_sm`, `arch_flag`, `clamped_by_toolkit` und `effective_fa` (`124 B` C99-POD `SynopNvrtcTargetInfo`).",
+    "compare": {
+      "bad_title": "--gpu-architecture=compute_120a fest verdrahten",
+      "good_title": "Toolkit-bewusster NvrtcTargetResolver"
+    }
+  },
+  "os-pal": {
+    "summary": "Abhängigkeitsfreie OS-Firewall zur Isolation von POSIX-`dlopen`, `dlsym`, `dlclose`, Kanonisierung, Symlink-Prüfungen und `sysconf(_SC_PAGESIZE)`.",
+    "why": "Beschränkt jeden `#[cfg(target_os)]`-Block und jeden rohen `libc`-FFI-Aufruf auf ein einziges Modul, sodass obere HAL-Schichten plattformneutral bleiben und beim Fehlen von Hersteller-SDKs beim Start niemals abstürzen.",
+    "internals": "Ruft `dlopen` mit `RTLD_NOW | RTLD_LOCAL` nach dem Löschen veralteter `dlerror()`-Zustände auf, sodass Symboltabellen nie in den globalen Gültigkeitsbereich durchsickern und fehlende Symbole sofort auffallen. Nutzt rohe `NonNull<c_void>` in `RawLibHandle` (`Send+Sync`) und fragt POSIX-`sysconf(_SC_PAGESIZE)` ab (`30` unter Linux, `29` unter macOS).",
+    "params": [
+      "Shared-Library-Soname oder absoluter Pfad (wird abgewiesen, wenn er NUL enthält oder gegen die Policy verstößt).",
+      "Suchdisziplin: `SystemOnly`, `SystemAndBundled` oder `ExplicitAbsPathOnly`.",
+      "Aktives, nicht-null Shared-Library-Handle aus `open_library`.",
+      "NUL-terminierter C-Symbolname für die Suche per `dlsym`."
+    ],
+    "returns": "Liefert ein opakes `Send+Sync`-Bibliothekshandle samt aufgelöstem Pfad, einen nicht-null Symbolzeiger oder die virtuelle OS-Seitengröße in Bytes (`4096` als Fallback).",
+    "errors": [
+      "Pfad enthält ein internes NUL-Byte oder ist unter `ExplicitAbsPathOnly` relativ.",
+      "`dlopen` liefert NULL oder Kanonisierung/`symlink_metadata` schlägt fehl.",
+      "`dlsym` liefert NULL oder dem Ziel fehlt dynamisches Laden."
+    ],
+    "compare": {
+      "bad_title": "Verstreute #[cfg(target_os)] & RTLD_GLOBAL",
+      "good_title": "Isolierte OsPal mit RTLD_NOW | RTLD_LOCAL"
+    }
+  },
+  "path-normalizer": {
+    "summary": "0-Byte-Pfadsicherheits-Firewall, die ZIP-Slip-Traversal, reservierte Windows-Namen, Steuerbytes, ADS-Doppelpunkte und Symlink-Ausbrüche blockiert.",
+    "why": "Modell-Checkpoints, Archive und explizite Plugin-Pfade stammen aus nicht vertrauenswürdigen externen Quellen. `PathNormalizer` prüft jeden Eintrag, bevor das Dateisystem berührt oder `dlopen()` aufgerufen wird.",
+    "internals": "0-Byte-ZST, das Symlink-Prüfung und Kanonisierung an `OsPal` delegiert und daher null `#[cfg(target_os)]`-Blöcke enthält. Erzwingt identische Sicherheitsregeln für Linux-, macOS- und Windows-Archive.",
+    "params": [
+      "Eingegrenztes Wurzelverzeichnis, unter dem `archive_entry` bleiben muss.",
+      "Relativer POSIX-Pfad (max. `4096` Bytes, kein führendes `'/'`, `'..'`, `'.'`, `'\\'`, `':'` oder Steuerbyte).",
+      "Absoluter Shared-Library-Pfad zur Kanonisierung für das Laden mit `ExplicitAbsPathOnly`."
+    ],
+    "returns": "Eingegrenzter zusammengefügter `PathBuf` oder kanonisierter expliziter Bibliothekspfad.",
+    "errors": [
+      "Leer, > `4096 B`, führendes `'/'`, Steuerbyte, `'\\'`, `':'`, `'.'`, `'..'`, abschließendes `'.'`/`' '` oder reservierter Windows-Name (`CON`/`PRN`/`AUX`/`NUL`/`COM1-9`/`LPT1-9`).",
+      "Der vorhandene Zielpfad ist ein Symlink oder Reparse Point.",
+      "`validate_explicit_library_path` erhielt einen nicht-absoluten Pfad."
+    ],
+    "compare": {
+      "bad_title": "Blindes Path::join auf Archiveinträgen",
+      "good_title": "PathNormalizer::join_confined"
+    }
+  },
+  "wx-code-buffer": {
+    "summary": "RAII-Puffer für striktes Write-XOR-Execute (W^X): mappt `PROT_READ|PROT_WRITE`, kopiert Maschinencode, versiegelt per `mprotect` auf `PROT_READ|PROT_EXEC` und entmappt bei `Drop`.",
+    "why": "Fordert niemals RWX-Speicher an. Das Versiegeln auf Read-Execute stellt sicher, dass erzeugte JIT-Kernel zur Laufzeit nicht still gepatcht werden können, und macht den unveränderlichen Puffer sicher `Send + Sync`.",
+    "internals": "Setzt das RW-Mapping bei fehlgeschlagenem `mprotect` per `munmap` zurück. Genutzt von `CpuCompiledKernel`, wenn `KernelSpec::format_tag == KernelSpec::FMT_CPU_JIT_WX`.",
+    "params": [
+      "Besitzendes CPU-`DeviceHandle`, das in jedem `HalError` gemeldet wird.",
+      "Nicht-leerer nativer Maschinencode-Slice gemäß System-V-AMD64-ABI von `CpuJitEntryFn` (`rdi=bufs`, `rsi=scalars`, `rdx=begin`, `rcx=end`)."
+    ],
+    "returns": "Versiegelter RX-Seitenpuffer, ausgerichtet auf `4096` Bytes.",
+    "errors": [
+      "`code`-Slice ist leer.",
+      "`mapped_len` läuft über oder `mmap` liefert `MAP_FAILED`.",
+      "`mprotect(PROT_READ|PROT_EXEC)` schlug fehl (z. B. SELinux-`execmem`-Verweigerung) oder Nicht-Linux-Ziel."
+    ],
+    "compare": {
+      "bad_title": "Dauerhaftes PROT_READ | PROT_WRITE | PROT_EXEC mappen",
+      "good_title": "Zweistufiger RW -> RX WxCodeBuffer"
+    }
+  }
+}

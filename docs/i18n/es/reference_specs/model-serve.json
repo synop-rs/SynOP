@@ -1,0 +1,516 @@
+{
+  "_groups": {
+    "1. Frozen Model Topology & Banks (synop-model)": "1. Topología congelada de modelos y bancos (synop-model)",
+    "2. Serving Engine, Batching & KV Cache (synop-serve)": "2. Motor de servicio, agrupamiento por lotes y caché KV (synop-serve)",
+    "3. Sampling, Speculative Decoding & Tokenization": "3. Muestreo, decodificación especulativa y tokenización"
+  },
+  "adapter-bank": {
+    "summary": "Banco de instantáneas sin bloqueos que gestiona adaptadores residentes `LoRA`, `DoRA`, `QLoRA` y `Steering` además de superposiciones ortogonales `ParamTransform` (`WeightNorm`, `SpectralNorm`, `SemiStructured2To4`, `ScaleShift`) sin duplicar los pesos base.",
+    "why": "Clonar un modelo base de 70B por cada LoRA de inquilino es inviable. `AdapterBank` fija instantáneas inmutables `AdapterOverlayBinding` tras un `RwLock<Arc<...>>` para que los hilos de servicio lean los adaptadores activos sin bloquearse mientras el registro o el intercambio en caliente ocurren de forma atómica.",
+    "internals": "Los lectores llaman a `load_snapshot()` para obtener un `Arc<AdapterOverlayBinding>` que contiene tanto la base congelada `WeightBank` como el mapa `AdapterSlot` registrado. `collect_sgmv_layer_slices` alimenta directamente a `MultiLoraBatchDispatcher` para GEMMs multi-LoRA heterogéneos fusionados con 0 bytes de copia base (INV-5). `ScopedAdapterOverlay` proporciona alcance temporal RAII para adaptadores.",
+    "params": [
+      "Identificador único de adaptador de inquilino/tarea.",
+      "Uno de `LoRa`, `DoRa`, `QLoRa` o `Steering` (`#[repr(u8)]`).",
+      "Límite superior de ranuras de adaptadores residentes simultáneamente (`DEFAULT_MAX_RESIDENT_ADAPTERS`)."
+    ],
+    "returns": "Nueva época de instantánea devuelta por `register_adapter`, `swap_active_adapter` o `unload_adapter`.",
+    "errors": [
+      "Registrar un nuevo adaptador superaría `max_resident_adapters`.",
+      "`swap_active_adapter` o `unload_adapter` referencia un `AdapterId` no registrado."
+    ],
+    "compare": {
+      "bad_title": "Fusionar deltas LoRA directamente en los pesos base destruye el aislamiento multiinquilino",
+      "good_title": "Las instantáneas sin bloqueos de AdapterBank mantienen los pesos base congelados y compartidos"
+    }
+  },
+  "architecture-registry": {
+    "summary": "Registro extensible de 31 constructores integrados `ModelArchitectureRecipe` que despachan cadenas `model_type` de HuggingFace hacia DAGs congelados `BuiltArchitecture` y reglas `WeightKeyMapper`.",
+    "why": "Añadir una nueva familia de modelos (p. ej., MLA, SSM híbrido, LLM de difusión, VLA, 3DGS, NeRF o SNN) no debería requerir editar el núcleo del motor. `ArchitectureRegistry` desacopla el descubrimiento de recetas de la vinculación de pesos, las políticas de precisión y el servicio.",
+    "internals": "`with_builtin_recipes()` registra 31 recetas que cubren decodificadores causales GQA, DeepSeek MLA/V4, LinearAttentionHybrid, LoopedTransformer, HNet, MultilingualEncoder/EncDec, MultimodalVlm, DiffusionFlowDiT, WorldModel, PhysicalVla, HybridSsm, MiniMaxM4Msa2, Qwen4Frontier, KimiK3, RaonHelmertMhc, NemotronLatentMoe, LLaDA, TiDAR, DiffusionGemma, Spikformer, GraphTransformerGps, Fno2dPde, ConformerAudio, TttTitans, ConvNeXtVision, RnntConformerAsr, GaussianSplatting3d, InstantNgpNerf y AelifNeuromorphic. Se pueden añadir recetas personalizadas con `register(Arc<dyn ModelArchitectureRecipe>)`.",
+    "params": [
+      "Configuración de HuggingFace analizada que se empareja con las recetas registradas mediante `find_for`.",
+      "Semilla de inicialización determinista para los pesos de subredes construidas."
+    ],
+    "returns": "`BuiltArchitecture` congelado que empareja `ModelInstance` con `WeightKeyMapper`, `family_name` y `model_type`.",
+    "errors": [
+      "Ninguna receta registrada coincide con `cfg.model_type` o `config.json` no supera la validación de la receta.",
+      "Una receta personalizada registra aristas cíclicas entre subredes `NetRole`."
+    ],
+    "compare": {
+      "bad_title": "Codificar ramas if/else de model_type en el bucle de servicio",
+      "good_title": "El registro abierto de recetas despacha 31 familias a un único contrato DAG congelado"
+    }
+  },
+  "bound-model-runtime": {
+    "summary": "Ejecutor de inferencia en vivo que vincula una `ModelInstance` congelada, un `AdapterBank` sin bloqueos, un `PrecisionMapManager` opcional, un `ModalityRouter` y un registro de sondas `synop-inspect` tras el trait `ModelExecutor`.",
+    "why": "`synop-serve` depende únicamente de `BoundModelRuntime` / `ModelExecutor`, manteniendo la Capa 5 completamente desacoplada de los detalles internos de las recetas de modelos, los grafos de entrenamiento y los formatos de almacenamiento de pesos.",
+    "internals": "Los constructores fluidos (`with_precision`, `with_modality_router`, `with_inspect_registry`) adjuntan políticas transversales sin mutar `ModelInstance`. `swap_base_weights(new_bank)` reemplaza atómicamente el `WeightBank` base dentro de `AdapterBank` para que las solicitudes activas terminen en su época de instantánea capturada. `attach_probe_session` habilita la observación sin sobrecarga mediante `synop-inspect`.",
+    "params": [
+      "Topología DAG congelada y `ModelConfig`.",
+      "Banco de instantáneas que almacena tanto el `WeightBank` base como los adaptadores residentes."
+    ],
+    "returns": "Ejecutor clonable `Send + Sync` que implementa `ModelExecutor` (`forward_role`, `forward_dag`, `forward_role_for_adapter`, `forward_dag_for_adapter`).",
+    "errors": [
+      "El rol de subred solicitado no existe en `instance.registry()`.",
+      "La ejecución forward subyacente falla en el `ComputeContext` de CPU o GPU."
+    ],
+    "compare": {
+      "bad_title": "Pasar objetos nn.Module en crudo directamente al servidor HTTP/lotes",
+      "good_title": "BoundModelRuntime expone un único contrato ModelExecutor Send+Sync a synop-serve"
+    }
+  },
+  "built-architecture": {
+    "summary": "Salida construida de `ArchitectureRegistry` que empareja un DAG congelado `ModelInstance` con su `WeightKeyMapper` de HuggingFace, nombre de familia y utilidades de fábrica para bancos y entornos de ejecución.",
+    "why": "Separa la construcción de la topología de la carga de pesos, la asignación de políticas de precisión, la conexión de adaptadores y el estado mutable en ejecución, de modo que una sola topología verificada puede instanciar múltiples contextos independientes de servicio o evaluación.",
+    "internals": "Su `instance: ModelInstance` mantiene `Arc<NetRegistry>`, `Arc<ModelCard>`, un `ModelConfig` de 64 bytes y `DeviceHandle`. Su `key_mapper: WeightKeyMapper` traduce claves exactas y por prefijo de checkpoints de HuggingFace de manera biyectiva a rutas canónicas de parámetros de SynOP antes de cargar sin copia en `WeightBank`.",
+    "params": [
+      "Tensor de entrada para ejecución `forward` a través del rol de subred de entrada (envoltorio de conveniencia en Python/TS).",
+      "Nombre del perfil preestablecido pasado a `precisionManager(preset)` en Python/TS."
+    ],
+    "returns": "Manejador inmutable que produce `WeightBank`, `AdapterBank`, `BoundModelRuntime`, `PrecisionMapManager` y `ModelStateContainer`.",
+    "errors": [
+      "El `entryRole` solicitado no existe en el `NetRegistry` congelado."
+    ],
+    "compare": {
+      "bad_title": "Mutar capas del modelo y claves de state_dict ad hoc durante la carga",
+      "good_title": "BuiltArchitecture fija la topología DAG y la asignación de claves antes de cargar los pesos"
+    }
+  },
+  "chunked-prefill": {
+    "summary": "`TokenBudgetPlanner` de 48 bytes (`#[repr(C)]`) que divide prompts largos en segmentos acotados `PrefillChunkItem` para que los prellenados pesados nunca bloqueen el TPOT de decodificación concurrente.",
+    "why": "Un único prellenado de 32k tokens monopoliza el cómputo durante cientos de milisegundos, provocando pausas visibles para cada usuario en streaming activo. El prellenado fragmentado limita la porción de prellenado de cada paso a `max_prefill_chunk_tokens` y la empaqueta junto con tokens de decodificación activos hasta `step_token_budget`.",
+    "internals": "El tamaño exacto es de 48 bytes (`#[repr(C)]`). Cada `PrefillChunkItem` hace avanzar `prompt_tokens_advanced` mediante `commit_step_progress` hasta que la secuencia transiciona de la fase de prellenado a la fase de decodificación, preservando de forma incremental el orden causal y el crecimiento paginado del KV.",
+    "params": [
+      "Máximo combinado de tokens de prellenado + decodificación planificados en una sola iteración.",
+      "Límite estricto para cada segmento `PrefillChunkItem.chunk_len` por iteración.",
+      "Máximo de secuencias de prellenado distintas agrupadas dentro de un único plan de paso."
+    ],
+    "returns": "Elementos de trabajo copiables `{ seq_id: SeqId, start_pos: u32, chunk_len: u32 }` incrustados dentro de `StepSchedulePlan`.",
+    "errors": [
+      "`TokenBudgetPlanner::validate()` rechaza presupuesto nulo, tamaño de fragmento nulo, `kv_page_size` nulo o `max_prefill_chunk_tokens > step_token_budget`."
+    ],
+    "compare": {
+      "bad_title": "El prellenado sin límite del prompt completo bloquea la latencia de decodificación en streaming",
+      "good_title": "El prellenado fragmentado limita cada porción dentro de un TokenBudgetPlanner de 48 bytes"
+    }
+  },
+  "continuous-batcher": {
+    "summary": "Planificador de lotes a nivel de iteración que combina `EngineCoreQueue`, `TokenBudgetPlanner` de 48 bytes y `PreemptionCoordinator` para mezclar fragmentos de prellenado y pasos de decodificación en cada iteración con comprobaciones estrictas de época de fork y cuota de inquilino.",
+    "why": "El agrupamiento estático rellena las solicitudes cortas hasta que termina la más larga, desperdiciando cómputo de GPU y disparando la latencia de cola. El agrupamiento continuo por iteración admite nuevas solicitudes en cuanto se liberan ranuras y desaloja bajo presión de KV mediante políticas `Recompute`, `SwapToHostPinned` o `Adaptive`.",
+    "internals": "`TokenBudgetPlanner` se verifica en tiempo de compilación en 48 bytes (`#[repr(C)]`), `RequestId` / `SeqId` en 8 bytes y `PreemptionPolicy` / `SeqExecPhase` en 1 byte. Cada `plan_next_step` primero poda solicitudes canceladas, admite solicitudes en espera hasta `max_running_seqs`, planifica tokens de decodificación, llena el presupuesto restante con prellenados fragmentados y activa `PreemptionCoordinator` si faltan páginas KV.",
+    "params": [
+      "Páginas KV actualmente no asignadas informadas a `plan_next_step`.",
+      "Capacidad de páginas de intercambio en memoria anclada del host para desalojo `SwapToHostPinned`.",
+      "Ranuras recurrentes libres en `PagedStatePool` para modelos híbridos SSM/SNN."
+    ],
+    "returns": "Plan estructurado que contiene `prefill_chunks`, `decode_seqs`, `admitted_from_remote_kv`, `preemptions`, `total_scheduled_tokens` y `budget_utilization_ppm`.",
+    "errors": [
+      "La cola de espera alcanza `max_waiting_queue_depth`.",
+      "Un inquilino supera `max_tenant_inflight_reqs`.",
+      "Se detectó reutilización tras `fork()` a través de un límite de proceso del SO (discrepancia de `ForkEpochStamp`)."
+    ],
+    "compare": {
+      "bad_title": "El agrupamiento estático por solicitud retiene las respuestas rápidas por prompts largos",
+      "good_title": "StepSchedulePlan por iteración mezcla fragmentos de prellenado y decodificaciones dentro del presupuesto"
+    }
+  },
+  "hf-config": {
+    "summary": "Analizador en Rust puro de `config.json` de HuggingFace que extrae dimensiones de arquitectura, conteo de cabezas GQA, theta de RoPE, épsilon de RMSNorm y campos JSON sin procesar hacia el `ModelConfig` de 64 bytes de SynOP.",
+    "why": "Cargar metadatos del modelo sin Python ni `serde_json` elimina riesgos externos en la cadena de suministro y permite que `ArchitectureRegistry` despache 31 recetas integradas desde bytes JSON sin procesar en Rust, Python, TypeScript y C99.",
+    "internals": "Usa `synop_model::json::JsonValue::parse` sin crates externos. Conserva `raw` para que las recetas de frontera (DeepSeek-V4, Qwen4, Kimi-K3, MiniMax-M4, Nemotron, DiT, VLA, SNN) puedan leer claves específicas de arquitectura más allá de los campos densos estándar. `to_synop_model_config` empaqueta `rope_theta` como `f64::to_bits` y `rms_norm_eps` como `f32::to_bits` para que `ModelConfig` permanezca `Eq + Hash` en exactamente 64 bytes.",
+    "params": [
+      "Contenido UTF-8 de un archivo `config.json` de HuggingFace.",
+      "Etiqueta de familia destino al llamar a `to_synop_model_config`.",
+      "Máscara de bits de capacidades de rol al proyectar en el `ModelConfig` de 64 bytes."
+    ],
+    "returns": "`HfConfig` validado que conserva `raw: JsonValue`, o un `ModelConfig` `#[repr(C)]` de 64 bytes.",
+    "errors": [
+      "Sintaxis JSON mal formada o tipos de campo inválidos en `config.json`.",
+      "Carga raíz JSON que no es un objeto."
+    ],
+    "compare": {
+      "bad_title": "Consultas ad hoc de diccionario pierden metadatos GQA/RoPE y rompen el hashing",
+      "good_title": "HfConfig tipado se proyecta deterministamente en un ModelConfig de 64 bytes"
+    }
+  },
+  "kv-cache-precision-spec": {
+    "summary": "Especificación `#[repr(C)]` de 12 bytes que rige los dtypes de almacenamiento de Clave/Valor, dtype de escala, granularidad de desescalado, modos de escalado K/V, permiso de GEMM QK en FP8 y acumulación obligatoria de softmax LSE en FP32.",
+    "why": "El servicio de contexto largo está limitado por el ancho de banda de la caché KV, pero la cuantización ingenua FP8 o INT4 de KV degrada la precisión de la atención o mezcla páginas en caché incompatibles en `PrefixRadixCache`. Codificar la especificación exacta de forma determinista evita el aliasing entre páginas de distinta precisión.",
+    "internals": "El tamaño exacto es de 12 bytes (`#[repr(C)]`). Las constantes integradas incluyen `KvCachePrecisionSpec::BF16_DENSE` y `KvCachePrecisionSpec::FP8_E4M3_PER_HEAD`. `ScalingType` cubre `None`, `PerTensor`, `PerChannel`, `Block1x128`, `OcpMicroscaling32`, `Nvfp4TwoLevel16` y `DelayedAmax`.",
+    "params": [
+      "Dtypes escalares de almacenamiento separados para los tensores de caché de Clave y Valor.",
+      "Uno de `None`, `PerTensor`, `PerLayer`, `PerHead`, `PerToken`, `PerPage`, `PerHeadAndPage`.",
+      "Fija la acumulación log-sum-exp del softmax en línea a FP32 incluso cuando K/V usan FP8."
+    ],
+    "returns": "`validate()` confirma la compatibilidad de modos de escalado, tamaño de grupo y dtype de escala.",
+    "errors": [
+      "`k_dtype`/`v_dtype` incompatibles, `quant_group_size` inválido o dtype de escala faltante para KV cuantizado."
+    ],
+    "compare": {
+      "bad_title": "El texto libre kv_cache_dtype=\"fp8\" pierde granularidad de escala y garantías LSE",
+      "good_title": "KvCachePrecisionSpec de 12 bytes valida conjuntamente dtype K/V, escalado y LSE FP32"
+    }
+  },
+  "kv-offload-msa2": {
+    "summary": "Descargador de KV disperso a RAM del host que empaqueta páginas FP8 E4M3 (`MSA2_OFFLOAD_BLOCK_TOKENS = 16`, `MSA2_OFFLOAD_HEAD_DIM = 256`, `MSA2_OFFLOAD_PAGE_BYTES = 4096`) con caché HBM LRU y planificación anticipada por capas `LookaheadPrefetchTicket`.",
+    "why": "Los contextos de atención dispersa de millones de tokens (p. ej., MiniMax-M4 MSA2) exceden la capacidad de HBM. Almacenar bloques fríos en páginas FP8 de 4 KB en el host y solapar las transferencias PCIe H2D de los bloques seleccionados mediante tickets anticipados mantiene la inferencia de contexto largo dentro de una memoria GPU ajustada.",
+    "internals": "`OffloadedKvPage::quantize_from_f32` calcula `scale = max(|v|).max(1e-6) / 240.0` (techo finito conservador de FP8 E4M3) y empaqueta cada escalar en 1 byte (`fp8_bytes`). Las páginas MSA2 estándar miden exactamente 4,096 B (alineadas al tamaño de página del SO). `consume_prefetched_blocks` rastrea `hbm_cache_hits`, `hbm_cache_misses` y `pcie_h2d_bytes`.",
+    "params": [
+      "Tokens por página KV dispersa descargada (`MSA2_OFFLOAD_BLOCK_TOKENS`).",
+      "Dimensión de cabeza por página (`MSA2_OFFLOAD_HEAD_DIM`).",
+      "Máximo de páginas calientes retenidas dentro de la caché LRU del dispositivo."
+    ],
+    "returns": "Bytes de carga almacenados desde `offload_block_from_f32`, cantidad de tickets encolados desde `schedule_lookahead_prefetch` e instantánea `OffloadPrefetchStats`.",
+    "errors": [
+      "`values.len() != block_tokens * head_dim` al cuantizar una `OffloadedKvPage`."
+    ],
+    "compare": {
+      "bad_title": "La copia síncrona FP32 de host a dispositivo bloquea cada capa de atención dispersa",
+      "good_title": "Páginas MSA2 FP8 E4M3 de 4 KB con caché LRU y tickets de precarga anticipada"
+    }
+  },
+  "modality-router": {
+    "summary": "Despacha entradas heterogéneas entre 13 variantes integradas `ModalityKind` (más `Custom(u16)` abierto) a través de `ModalityCodecRegistry` y subredes `EncoderProjectorBridge` hacia un `EncodedModalityBatch` unificado.",
+    "why": "Los VLMs multimodales, LLMs de audio, modelos 3D, solucionadores de EDP y políticas físicas VLA combinan tensores con códecs y restricciones de precisión distintos. `ModalityRouter` valida códecs, puentes y requisitos de coordenadas FP32 GATE-07 antes de llegar al backbone.",
+    "internals": "`ModalityKind` abarca `TextToken`, `VisionPatchVideo`, `AudioSpectral`, `PointCloudVoxel3d`, `MolecularGraphE3`, `SpikeAerStream`, `Proprioception`, `ActionChunk`, `TactileForce`, `DepthRgbd`, `CameraPoseSe3`, `GaussianSplat3d`, `SpatialFieldPde` y `Custom = 255`. `ActionSafetyBounds` acota los segmentos de acción física de robots con límites delta opcionales. `encode_and_project_with_overlay` aplica superposiciones LoRA activas limpiamente a subredes de codificador/proyector.",
+    "params": [
+      "Instancia de topología congelada propietaria de los `NetRole`s de codificador, proyector y backbone.",
+      "Registro que asocia `ModalityKind` / `ModalityId` a `ModalityInputCodec` y `ModalityOutputCodec`.",
+      "Puentes validados que especifican `encoder_role`, `projector_role` opcional, `target_role` y `requires_fp32_coords`."
+    ],
+    "returns": "Embeddings proyectados acompañados de registros `ModalitySpanHeader` de 48 bytes con resúmenes `ModalityHash` RFC 7693 BLAKE2b-256.",
+    "errors": [
+      "No hay ningún códec registrado para el byte `ModalityKind` de la carga.",
+      "Ningún `EncoderProjectorBridge` enruta la modalidad solicitada."
+    ],
+    "compare": {
+      "bad_title": "La concatenación ad hoc de imágenes/nubes de puntos omite la precisión de coordenadas y el hashing",
+      "good_title": "ModalityRouter emite proyecciones seguras en FP32 y segmentos BLAKE2b validados"
+    }
+  },
+  "modality-span-header": {
+    "summary": "Descriptor de segmento `#[repr(C)]` de 48 bytes que vincula un rango de tokens `[token_offset, token_offset + token_len)` con su `ModalityHash` RFC 7693 BLAKE2b-256 de 32 bytes, el `NetRole` codificador y el `ModalityKind`.",
+    "why": "Los IDs de tokens marcadores de imagen o audio se ven idénticos entre imágenes completamente diferentes. Sin un hash criptográfico de contenido transportado junto al segmento, la caché de prefijos reutilizaría silenciosamente páginas KV de la imagen equivocada.",
+    "internals": "Tamaños exactos `#[repr(C)]`: `ModalityKind` = 1 B, `ModalityId` = 4 B, `ModalityHash` = 32 B (`align(8)`), `ModalitySpanHeader` = 48 B. `ModalityHash::from_payload_bytes` usa `Blake2b256` RFC 7693 en Rust puro con personalización de dominio `DOMAIN_PERSONAL`, incorporando tipo de modalidad, ID de códec, forma, dtype y bytes en crudo de la carga.",
+    "params": [
+      "Índice de token inicial de este segmento de modalidad en la secuencia.",
+      "Número de posiciones de token de la secuencia ocupadas por los embeddings proyectados.",
+      "Discriminante de modalidad de 1 byte (`Custom = 255` se empareja con `custom_modality_id: u16`)."
+    ],
+    "returns": "Cabecera copiable y hasheable de 48 bytes consumida por la 4-tupla `RadixEdgeKey` de `PrefixRadixCache`.",
+    "errors": [
+      "Cadena de tipo de modalidad inválida o metadatos de carga mal formados durante el hashing."
+    ],
+    "compare": {
+      "bad_title": "Indexar la caché de prefijos KV solo por IDs de tokens marcadores colisiona entre imágenes",
+      "good_title": "ModalityHash BLAKE2b-256 de 32 bytes aísla medios distintos en PrefixRadixCache"
+    }
+  },
+  "model-graph-builder": {
+    "summary": "Constructor que registra subredes `NetRole` tipadas, aristas dirigidas de puertos, grupos de alias de pesos compartidos y fijaciones de coordenadas FP32, y luego los congela en un `NetRegistry` acíclico y una `ModelInstance`.",
+    "why": "Los modelos multirred (VLM, MoE, VLA, actor-crítico, pares especulativos borrador+objetivo) necesitan orden de ejecución DAG verificado e indexación canónica `ParamPathId`. Congelar la topología de antemano elimina errores de ciclos y búsquedas por clave de texto en la ruta crítica.",
+    "internals": "Ejecuta ordenamiento topológico de Kahn sobre `edges` para fijar `topo_order: Box<[NetRole]>`, asigna valores densos `ParamPathId` de 4 bytes en `PathRegistry` y calcula el hash del grafo completo en `topology_fingerprint`. `ModelConfig` se comprueba en compilación en 64 bytes, `NetRole` en 2 bytes y `ParamPathId` y `AliasGroupId` en 4 bytes.",
+    "params": [
+      "Identificador único de rol de subred de 2 bytes (p. ej., `backbone`, `vision_encoder`, `projector`, `draft`).",
+      "Extremos de puertos nombrados conectados por `connect_ports` entre subredes.",
+      "Ruta de parámetro fijada a FP32 mediante `pin_fp32_coord_path` (GATE-07)."
+    ],
+    "returns": "`ModelInstance` congelada que incluye un `NetRegistry` ordenado topológicamente y un `topology_fingerprint: u64` determinista.",
+    "errors": [
+      "Se registra el mismo `NetRole` dos veces en un mismo constructor.",
+      "El ordenamiento topológico de Kahn detecta un ciclo entre las aristas registradas de subredes.",
+      "Las rutas de parámetros vinculadas tienen formas o dtypes incompatibles."
+    ],
+    "compare": {
+      "bad_title": "El flujo de control implícito de forward() en Python oculta ciclos y vínculos colgantes",
+      "good_title": "El ordenamiento topológico de Kahn y la verificación de alias en compilación congelan un DAG seguro"
+    }
+  },
+  "native-tokenizer": {
+    "summary": "Motor de `tokenizer.json` en Rust puro que implementa `ByteLevelBpeTokenizer`, `WordPieceTokenizer` y `UnigramTokenizer` tras `TokenizerBackend` y un `TokenizerRegistry` extensible, emparejado con `ByteVocabDetokenizer` para salida UTF-8 en streaming.",
+    "why": "Eliminar dependencias `tokenizers` de Python/C++ permite que los binarios de borde, hosts WASM/Node y motores de servicio en Rust tokenicen de manera idéntica desde un único artefacto `tokenizer.json` sin la sobrecarga de un motor de expresiones regulares.",
+    "internals": "Incluye la tabla reversible byte-a-unicode de GPT-2 (`gpt2_byte_to_unicode() -> [char; 256]`) para `ByteLevelBpeTokenizer`, manejo del prefijo de continuación (`##`) para `WordPieceTokenizer` y piezas Viterbi/puntuación con `add_dummy_prefix` para `UnigramTokenizer`. Para streaming en vivo token a token a través de caracteres UTF-8 multibyte, `synop_serve::core::decode::ByteVocabDetokenizer` almacena secuencias de bytes incompletas hasta completar puntos de código válidos.",
+    "params": [
+      "Contenido de `tokenizer.json` de HuggingFace analizado mediante `synop_model::json::JsonValue`.",
+      "Controla la inserción de BOS/EOS durante `encode` y la eliminación de tokens especiales durante `decode`."
+    ],
+    "returns": "IDs de token desde `encode`, texto UTF-8 desde `decode` o un `Arc<dyn TokenizerBackend>` `Send + Sync` desde `TokenizerLoader` / `TokenizerRegistry`.",
+    "errors": [
+      "Tipo de modelo de tokenizador no compatible o estructura de `tokenizer.json` mal formada."
+    ],
+    "compare": {
+      "bad_title": "Dividir bytes UTF-8 por token en streaming emite caracteres de reemplazo U+FFFD",
+      "good_title": "TokenizerBackend en Rust puro + ByteVocabDetokenizer manejan UTF-8 multibyte limpiamente"
+    }
+  },
+  "no-repeat-ngram": {
+    "summary": "`LogitProcessor` previo a la temperatura que enmascara cualquier token candidato que reproduciría un `n`-grama ya visto en `history_tokens` estableciendo su logit en `-inf`.",
+    "why": "La decodificación voraz y de baja temperatura suele caer en bucles textuales literales. Suprimir `n`-gramas repetidos antes del escalado por temperatura y softmax evita la degeneración manteniendo la masa de probabilidad normalizada sobre continuaciones válidas.",
+    "internals": "Se ejecuta como una etapa previa a la temperatura dentro de `LogitProcessorChain` (mismo orden que HuggingFace `transformers`). Cuando `n == 0` o `history_tokens.len() + 1 < n`, sale tempranamente sin asignar memoria. Para `n == 1`, enmascara directamente todo token visto en `history_tokens`. Para `n >= 2`, extrae el prefijo final `(n - 1)` y enmascara el token que siguió a cada aparición previa.",
+    "params": [
+      "Longitud `n` de ventanas de tokens repetidos prohibidas (`0` es sin operación; `1` prohíbe todos los tokens emitidos previamente).",
+      "Historial de tokens generados/prompt analizado en busca de prefijos coincidentes de longitud `(n - 1)`.",
+      "Vector de logits del vocabulario `[V]` mutado en su lugar (o devuelto como nuevo búfer en Python/TS)."
+    ],
+    "returns": "Logits con cada token de continuación prohibido establecido en `f32::NEG_INFINITY`.",
+    "compare": {
+      "bad_title": "Aplicar prohibiciones de n-gramas tras softmax deja la suma de probabilidades < 1",
+      "good_title": "El enmascarado de logits previo a la temperatura preserva la normalización exacta de softmax"
+    }
+  },
+  "paged-kv-pool": {
+    "summary": "Reserva de bloques respaldada por `DenseTensor` residente en el dispositivo con estado atómico empaquetado sin bloqueos `[ref:24 | dma_pin:24 | gen:12 | flags:4]`, `PageLeaseGuard` RAII, `KvBlockQuantDesc` de 48 bytes y preparación de intercambio en host anclado.",
+    "why": "Preasignar búferes KV contiguos para `max_seq_len` desperdicia hasta un 60–80 % de VRAM en fragmentación. Los bloques paginados se asignan bajo demanda, permiten compartir prefijos sin copia entre secuencias concurrentes y protegen las transferencias DMA/RDMA en vuelo frente al desalojo prematuro mediante `dma_pin`.",
+    "internals": "Cada bloque físico almacena un `AtomicU64` que empaqueta contador de referencias de 24 bits, contador de pines DMA de 24 bits, contador de generación ABA de 12 bits y 4 bits de indicadores de estado. Tamaños exactos `#[repr(C)]`: `KvPageEntry` = 16 B, `KvRewindReceipt` = 32 B, `KvBlockQuantDesc` = 48 B, `SeqLayerReady` = 64 B. `KvCacheManager` envuelve las páginas de la reserva por secuencia y expone `rewind_sequence_pages` para retroceso especulativo.",
+    "params": [
+      "Descriptor de 48 bytes que fija `page_size_tokens`, `num_kv_heads`, `head_dim`, `num_layers` y `quant_kind`.",
+      "Número fijo de páginas KV físicas gestionadas por la reserva."
+    ],
+    "returns": "Reserva compartida envuelta por `KvCacheManager` (tablas de páginas por secuencia, recibos de retroceso) y `PrefixRadixCache`.",
+    "errors": [
+      "La asignación solicita más bloques de los que existen actualmente en `free_list`.",
+      "El intercambio o desalojo intenta reclamar una página mientras `dma_pin > 0`.",
+      "Falla la validación de `KvBlockQuantDesc` (tamaño de página o cabezas nulos, o bytes de bloque inválidos)."
+    ],
+    "compare": {
+      "bad_title": "La asignación contigua [B, max_seq, H, D] desperdicia VRAM e impide compartir",
+      "good_title": "PagedKvPool empaqueta refcount + pin DMA + generación ABA en un único atómico por página"
+    }
+  },
+  "precision-map": {
+    "summary": "SSOT unificada de política de precisión en 4 dominios que resuelve cada `ParamPathId` en un `PathPrecisionEntry` de 64 bytes (pesos, activaciones, caché KV, QAT STE) a través de 14 `QuantRecipePreset`s con desconexión de gradiente R6 y aplicación de fijaciones de coordenadas FP32 GATE-07.",
+    "why": "Dispersar indicadores de dtype entre configuraciones de cargador, atención y optimizador causa discrepancias silenciosas de FP8/INT4. Centralizar los cuatro dominios por ruta de parámetro permite que la retroalimentación de inspección (`QuantFeedbackReport` / SQNR) ajuste la precisión de forma segura en tiempo de ejecución mediante `guard_epoch`.",
+    "internals": "Diseños exactos `#[repr(C)]`: `PathPrecisionEntry` = 64 B, `PrecisionUpdateReceipt` = 32 B, `PrecisionScope` = 20 B, `KvCachePrecisionSpec` = 12 B, `QatStePolicy` = 8 B. Las 14 variantes de `QuantRecipePreset` abarcan `Fp32Strict`, `MixedBf16`, `MixedFp16`, `Fp8DelayedE4M3`, `Fp8Blockwise1x128`, `OcpMxfp8E4M3`, `OcpMxfp4E2M1`, `Nvfp4TwoLevel`, `GgufQ4KWeightOnly`, `GgufQ8_0WeightOnly`, `AwqInt4Group128`, `GptqInt4Group128`, `Nf4DoubleQuant` y `BitNet158Ternary`.",
+    "params": [
+      "Identificador de ruta de parámetro de 4 bytes resuelto mediante `resolve_4domain`.",
+      "Rol de subred de respaldo cuando no coincide ninguna regla por ruta."
+    ],
+    "returns": "Entrada `#[repr(C)]` de 64 bytes que contiene `weight_format`, `activation_scope`, `kv_cache_spec`, `qat_ste` y `fp32_coord_pinned`.",
+    "errors": [
+      "A una ruta fijada a coordenadas GATE-07 (p. ej., xyz de 3DGS, nubes de puntos, malla de EDP) se le asigna un formato cuantizado.",
+      "La comprobación R6 detecta una operación de cuantización discreta sin protección y sin una `QatStePolicy` válida."
+    ],
+    "compare": {
+      "bad_title": "Un cast global indiscriminado a FP8 destruye silenciosamente las coordenadas 3D y la estabilidad del softmax",
+      "good_title": "PrecisionMapManager por ruta aplica fijaciones FP32 GATE-07 y compuertas STE R6"
+    }
+  },
+  "radix-prefix-cache": {
+    "summary": "Árbol de reutilización de prefijos KV a prueba de colisiones indexado por una 4-tupla `RadixEdgeKey` (`page_tokens`, `adapter_slot_id`, `ModalityHash` de 32 bytes, `quant_fingerprint`), con desalojo prioritario por OOM de prioridad 8 y `RadixEvictionGuard` seguro ante pines DMA.",
+    "why": "Los prompts de sistema compartidos, plantillas few-shot e historiales multiturno dominan los FLOPs de prellenado. Reutilizar páginas KV entre solicitudes reduce drásticamente el TTFT, pero coincidir solo por tokens filtraría KV entre diferentes adaptadores LoRA, imágenes o formatos de cuantización KV.",
+    "internals": "`RadixEdgeKey` calcula un hash precalculado FNV-1a de 64 bits sobre los 4 campos (`page_tokens`, `adapter_slot_id`, `mm_hash` de 32 bytes, `quant_fingerprint`) y verifica la igualdad completa de campos ante un acierto. `PrefixCacheMetrics` mide 64 bytes (`#[repr(C)]`) y rastrea consultas, tokens acertados/fallados, desalojos, desalojos bloqueados por DMA y bytes reclamados por OOM. Bajo presión de memoria, `try_reclaim_oom_bytes` se ejecuta con prioridad OOM 8 antes de volcar o descartar secuencias activas.",
+    "params": [
+      "IDs de token del prompt divididos en páginas alineadas a `page_size_tokens`.",
+      "Aísla las entradas KV en caché por adaptador LoRA/DoRA/Steering (`0` = modelo base).",
+      "Resumen multimodal de contenido BLAKE2b-256 de 32 bytes que evita colisiones de imagen/audio."
+    ],
+    "returns": "Devuelve `matched_node_id`, `matched_tokens`, `matched_pages`, `shared_leases`, `remaining_token_offset`, `recompute_saved_tokens` y opcionalmente `RadixEvictionGuard`.",
+    "errors": [
+      "`page_tokens` vacío o discrepancia de dominio de aislamiento al buscar o insertar aristas.",
+      "Un intento de mutación o desalojo apunta a un nodo sellado por un `RadixEvictionGuard` activo."
+    ],
+    "compare": {
+      "bad_title": "Almacenar en caché solo por prefijo crudo de tokens filtra KV entre inquilinos LoRA e imágenes",
+      "good_title": "RadixEdgeKey de 4 tuplas aísla tokens, ranura de adaptador, medio BLAKE2b y cuantización"
+    }
+  },
+  "sampling-params": {
+    "summary": "Descriptor `#[repr(C)]` `Copy` de 48 bytes que almacena semilla Philox, temperatura, top-p, min-p, top-k, penalizaciones de repetición/presencia/frecuencia y límites mínimo/máximo de longitud de tokens.",
+    "why": "Pasar argumentos sueltos por nombre arriesga rangos inválidos silenciosos (temperatura negativa, `top_p > 1`, `min_new_tokens > max_new_tokens`). Una estructura `Copy` validada de 48 bytes mantiene el muestreo por solicitud reproducible entre hilos, FFI C99 y verificación especulativa.",
+    "internals": "El tamaño exacto es de 48 bytes (`#[repr(C)]`, `Copy`). `is_greedy()` devuelve `true` cuando `temperature == 0.0` (o está activo el indicador voraz), permitiendo que `StatelessTokenSampler` omita la normalización de probabilidades y elija directamente el argmax determinista.",
+    "params": [
+      "Semilla por solicitud incorporada en la clave de paso sin estado de `Philox4x32`.",
+      "Temperatura de escalado de softmax; `0.0` activa la decodificación argmax determinista (`is_greedy() == true`).",
+      "Filtros de truncamiento aplicados después de las penalizaciones, la máscara gramatical y la temperatura.",
+      "Número máximo de tokens generados permitidos para la solicitud."
+    ],
+    "returns": "`validate()` verifica escalares finitos y límites válidos para todas las penalizaciones, probabilidades y longitudes.",
+    "errors": [
+      "Valores NaN/Inf, temperatura negativa, `top_p` fuera de `(0, 1]`, `min_p` inválido o `min_new_tokens > max_new_tokens`."
+    ],
+    "compare": {
+      "bad_title": "Argumentos flotantes sin validar permiten silenciosamente temperatura NaN o top_p=0.0",
+      "good_title": "SamplingParams de 48 bytes rechaza valores inválidos antes de iniciar la inferencia"
+    }
+  },
+  "serving-engine": {
+    "summary": "Fachada de inferencia pura de alto nivel que coordina `AdmissionGovernanceController`, `ContinuousBatchScheduler`, `KvCacheManager`, `PrefixRadixCache`, `StatelessTokenSampler`, `WeightHotSwapCoordinator` y `LiveTelemetrySidecar`.",
+    "why": "La inferencia en producción combina control de admisión, reutilización de prefijos, prellenado fragmentado, asignación paginada de KV, decodificación especulativa opcional, despacho multi-LoRA, transferencia KV desagregada y drenaje ordenado. `ServingEngine` conecta cada subsistema tras un único bucle determinista `step_once()`.",
+    "internals": "Los componentes opcionales se adjuntan mediante `with_optional_components` (`PagedStatePool`, `DisaggregatedKvTransferPort`, `SpeculativeDecodeCoordinator`, `MultiLoraBatchDispatcher`). `ServingEngine` también integra `WeightHotSwapCoordinator` (`WeightSwapReceipt` de 48 bytes) y transportes `TokenStreamFrame` de 32 bytes (`InMemoryFrameTransport`). No hay ramas CUDA codificadas de forma rígida; funciona de manera idéntica en CPU, GPU RTX 6000 Ada y dispositivos OOT.",
+    "params": [
+      "Identificador lógico expuesto en telemetría y respuestas de servicio.",
+      "Ejecutor de inferencia pura vinculado (cero importaciones de entrenamiento, INV-5).",
+      "Asignador KV paginado y caché de prefijos de 4 tuplas a prueba de colisiones.",
+      "Sidecar de histograma SLO sin bloqueos y controlador de admisión WFQ."
+    ],
+    "returns": "Fachada de servicio lista compatible con `submit_request`, `cancel_request`, `step_once`, `generate_rollout_batch`, `handle_disagg_peer_abort`, `graceful_drain_and_shutdown` y `slo_snapshot`.",
+    "errors": [
+      "`AdmissionGovernanceController` rechaza una solicitud debido a la cola, la utilización de KV o el estado de drenaje.",
+      "No quedan bloques KV libres ni siquiera después del desalojo radix de prioridad 8.",
+      "El cambio atómico de `WeightHotSwapCoordinator` detecta una discrepancia de época."
+    ],
+    "compare": {
+      "bad_title": "Scripts ad hoc separados para admisión, caché KV, muestreo y apagado",
+      "good_title": "ServingEngine unificado aplica ciclo de vida atómico, arrendamientos y drenaje ordenado"
+    }
+  },
+  "serving-metrics": {
+    "summary": "Sidecar de telemetría SLO de baja sobrecarga que combina `LockFreeHdrHistogram`s de 256 depósitos (TTFT, TPOT, espera en cola, latencia CQ), un `BoundedTelemetryRing` MPSC de Vyukov de eventos `KvLayerTelemetryRec` de 32 bytes y exportación `ServingSloSnapshot` con muestreo Philox.",
+    "why": "Adquirir un mutex o formatear cadenas de Prometheus en la ruta crítica de decodificación introduce fluctuaciones y contención de bloqueos. Los histogramas HDR atómicos y un anillo acotado que contabiliza descartes registran percentiles de cola exactos (`p50`, `p95`, `p99`) sin asignaciones.",
+    "internals": "`KvLayerTelemetryRec` mide 32 bytes (`#[repr(C)]`) y se almacena dentro de ranuras `UnsafeCell<MaybeUninit<KvLayerTelemetryRec>>` en el anillo MPSC de Vyukov (el único bloque `unsafe` auditado en `telemetry.rs`). El desbordamiento incrementa `dropped_records` y registra `last_drop_iter` sin detener los hilos de servicio. `LockFreeHdrHistogram` mantiene 256 contadores atómicos de subdepósito con `min_max_us`, `mean_us` y `percentile_us`. Opcionalmente `attach_inspect_stream` reenvía los lotes drenados a `synop-inspect`.",
+    "params": [
+      "Tasa de muestreo de solicitudes en partes por millón regulada deterministamente por Philox.",
+      "Capacidad potencia de dos para `BoundedTelemetryRing` (descarte no bloqueante en caso de desbordamiento)."
+    ],
+    "returns": "Instantánea puntual con percentiles de TTFT/TPOT/espera en cola (`p50`, `p95`, `p99`), `kv_utilization_ratio`, `prefix_hit_rate`, `spec_acceptance_rate`, conteo de intercambios LoRA y estadísticas KV desagregadas.",
+    "errors": [
+      "`TelemetryConfig::validate()` rechaza una capacidad de anillo que no sea potencia de dos o `sampling_rate_ppm > 1_000_000`."
+    ],
+    "compare": {
+      "bad_title": "Una lista de latencias Vec<f64> protegida por mutex frena los hilos de decodificación y filtra RAM",
+      "good_title": "Histograma HDR sin bloqueos de 256 depósitos + anillo MPSC acotado con conteo de descartes"
+    }
+  },
+  "sgmv-multi-lora": {
+    "summary": "Despacha un GEMM base congelado seguido de superposiciones heterogéneas por segmento de tokens `LoRA`, `DoRA` y `Steering` descritas por descriptores `SgmvSegmentEntry` de 48 bytes sin desperdicio por relleno.",
+    "why": "Dividir un lote mixto de inquilinos en pasos forward separados por cada LoRA destruye la intensidad aritmética del GEMM. SGMV ejecuta la proyección base compartida una sola vez sobre todos los tokens y luego añade solo los segmentos de adaptador activos por porción de tokens.",
+    "internals": "`SgmvSegmentEntry` se verifica en tiempo de compilación en 48 bytes (`#[repr(C)]`), almacenando `a_dev_ptr`, `b_dev_ptr`, `aux_mag_dev_ptr` (DoRA), `adapter_slot_id`, `[token_start, token_end)`, `scale_bits`, `rank`, `flags` (`FLAG_BASE_ONLY_SKIP`, `FLAG_DORA_MAGNITUDE`, `FLAG_STEERING_VECTOR`, `FLAG_ALIGNED_16B`) y `adapter_dtype_tag`. Los tokens que solo usan el modelo base activan `FLAG_BASE_ONLY_SKIP` para omitir completamente el trabajo del adaptador.",
+    "params": [
+      "Banco de instantáneas sin bloqueos que proporciona pesos base congelados y porciones de adaptadores residentes.",
+      "Límite de ranuras de adaptadores distintas activas dentro de un mismo lote fusionado."
+    ],
+    "returns": "Descriptor de lote validado que contiene `segments_meta: Box<[SgmvSegmentEntry]>`, `pinned_adapter_snapshot`, `max_rank` y `zero_padding_verified`.",
+    "errors": [
+      "Los adaptadores activos superan `max_active_adapters_per_batch`, los rangos de segmentos se solapan o falta un ID de adaptador."
+    ],
+    "compare": {
+      "bad_title": "Dividir solicitudes mixtas en N GEMMs diminutos infrautiliza los SMs de la GPU",
+      "good_title": "Un GEMM base fusionado + despacho por segmentos SGMV de 48 bytes maneja rangos mixtos"
+    }
+  },
+  "sla-scheduler": {
+    "summary": "Controlador de admisión multiinquilino que aplica cuotas `TenantSlaPolicy` de 48 bytes, contrapresión por utilización de KV, encolamiento justo ponderado (`fairness_priority_score`) y una máquina de estados atómica de drenaje ordenado.",
+    "why": "Sin gobernanza de admisión, un único inquilino ruidoso satura la memoria KV y degrada el TTFT/TPOT de todos los demás. `AdmissionGovernanceController` rechaza la sobrecarga de forma temprana antes de encolar trabajo que incumpliría su SLO y admite reinicios graduales sin pérdida.",
+    "internals": "`TenantSlaPolicy` mide 48 bytes (`#[repr(C)]`) con `ttft_slo_us`, `tpot_slo_us`, `max_in_flight_reqs`, `max_tokens_per_sec`, `max_kv_pages`, `fair_share_weight`, `priority_tier`, `admission_flags` (`FLAG_ALLOW_PREEMPT`, `FLAG_ALLOW_SPECULATIVE`, `FLAG_REJECT_ON_SLO_BREACH`) y `default_adapter_raw`. `drain_state` realiza transiciones atómicas entre `STATE_RUNNING`, `STATE_DRAINING` y `STATE_STOPPED`.",
+    "params": [
+      "Identificador de inquilino asociado a su `TenantSlaPolicy` y contadores activos `(in_flight, kv_pages, gen_tokens)`.",
+      "Páginas KV estimadas para la solicitud entrante y tasa actual de utilización de la reserva."
+    ],
+    "returns": "Puntuación de prioridad asignada al inquilino al reservar, o `fairness_priority_score(tenant_id, wait_us)`.",
+    "errors": [
+      "El motor se está drenando/deteniendo, la cola supera `max_queued_requests`, la utilización de KV supera `max_kv_util_reject_ppm` o el inquilino supera `max_in_flight_reqs`."
+    ],
+    "compare": {
+      "bad_title": "Una cola FIFO sin límite provoca inanición por vecinos ruidosos y tiempos de espera agotados en cascada",
+      "good_title": "AdmissionGovernanceController WFQ aplica límites SLA por inquilino y contrapresión temprana"
+    }
+  },
+  "speculative-decoding": {
+    "summary": "Coordina la generación de borradores (`SpecDraftStrategy`), una única verificación objetivo en lote (`[k + 1, vocab]`), muestreo por rechazo `Philox4x32`, retroceso atómico de páginas KV (`KvRewindReceipt`) y reversión dual de estado CoW SSM/SNN.",
+    "why": "La decodificación autorregresiva está limitada por ancho de banda de memoria a 1 token por pasada forward. Proponer `k` tokens de borrador y verificar las `k + 1` posiciones en una sola pasada forward del modelo objetivo multiplica el rendimiento efectivo de decodificación manteniendo exactamente la distribución objetivo.",
+    "internals": "Ante cualquier rechazo (`rejected_count > 0`), el coordinador ejecuta dos reversiones atómicas: (1) `kv_manager.rewind_sequence_pages(seq_id, rewind_target)` generando un `KvRewindReceipt` de 32 bytes, y (2) `state_pool.rollback_to_snapshot(snap)` para modelos híbridos SSM/SNN. `FrontierSpeculativeBridge` conecta directamente redactores externos MTP/EAGLE y planificadores adaptativos de longitud de verificación a este coordinador.",
+    "params": [
+      "Cadena/árbol de borrador con `token_ids`, `draft_probs`, `parent_indices`, `kv_len_before_draft` y `StateSnapshotToken` opcional.",
+      "Tensor de entrada en lote `[k + 1, d_in]` que produce los logits objetivo `[k + 1, vocab]`."
+    ],
+    "returns": "Contiene `accepted_tokens`, `bonus_token` opcional, `proposed_count`, `accepted_count`, `rejected_count`, `kv_rewind_receipt` y `state_rolled_back`.",
+    "errors": [
+      "`target_logits` tiene menos de `k + 1` filas o los arreglos de candidatos de borrador tienen longitudes desiguales.",
+      "El retroceso KV no puede liberar páginas finales que siguen ancladas por una transferencia DMA activa."
+    ],
+    "compare": {
+      "bad_title": "Retroceder solo las páginas KV corrompe el estado recurrente SSM/SNN tras un rechazo",
+      "good_title": "SpeculativeDecodeCoordinator confirma atómicamente la reversión dual de KV y estado CoW"
+    }
+  },
+  "state-bank": {
+    "summary": "Contenedor funcional puro copy-on-write (`pub type StateBank = ModelStateContainer`) que mantiene ranuras tipadas de estado de ejecución no ligadas al entrenamiento (`KvCache`, `SsmRecurrent`, `Spiking`, `CalibrationAndStats`, `WorldLatent`, `ControlWindow`, `DenoisingTrajectory`, `DiscreteDiffusion`) con `fork_branch` en O(1).",
+    "why": "La búsqueda por haz, la reversión en decodificación especulativa y los despliegues de modelos del mundo requieren instantáneas de estado baratas sin mutar tensores KV o SSM compartidos en su lugar. `ModelStateContainer` rastrea un `StateEpochStamp` de 32 bytes para que las bifurcaciones obsoletas no puedan confirmar cambios en una época más reciente.",
+    "internals": "`StateSlotKey` mide 8 bytes, `StateEpochStamp` mide 32 bytes (`generation`, `epoch`, `branch_id_raw`, `parent_branch_id_raw`) y `ModelStateSlotKind` / `StateForkPolicy` miden 1 byte cada uno (`#[repr(u8)]`). `StateForkPolicy` admite `ZeroCopyCowAll`, `CowSequenceShareStats`, `ResetSequenceKeepStats` y `DeepDetachSequence`.",
+    "params": [
+      "Guardia de concurrencia optimista comprobada por `advance_epoch`.",
+      "Cuando es `false`, `fork_branch` comparte ranuras `Arc` en O(1); cuando es `true`, separa búferes escribibles."
+    ],
+    "returns": "Nueva instantánea de estado CoW con `branch_id` incrementado y `parent_branch_id` enlazado en su `StateEpochStamp` de 32 bytes.",
+    "errors": [
+      "`advance_epoch(expected_epoch)` observa una época actual distinta.",
+      "Las bifurcaciones de rama activas superan `max_fork_branches` (`DEFAULT_MAX_FORK_BRANCHES`).",
+      "Una consulta o inserción de ranura usa un `ModelStateSlotKind` incompatible."
+    ],
+    "compare": {
+      "bad_title": "La mutación en su lugar de tensores KV/SSM corrompe las ramas de reversión especulativa",
+      "good_title": "ModelStateContainer CoW con sello de época bifurca de forma segura en O(1)"
+    }
+  },
+  "stateless-token-sampler": {
+    "summary": "Muestreador de tokens `Philox4x32` exacto a nivel de bits y basado en contador que ejecuta penalizaciones, enmascarado `GrammarBitmaskFsm` de 1 bit, `LogitProcessorChain` (p. ej., `NoRepeatNGramLogitsProcessor`), escalado por temperatura, deformadores (`Typical`, `Eta`, `Epsilon`) y muestreo top-k/top-p/min-p.",
+    "why": "Los flujos globales RNG con estado hacen que las salidas muestreadas dependan del orden del lote y del momento de llegada de las solicitudes. Derivar una `PhiloxKey` única por `(root_seed, request_seed, seq_id, step_index)` garantiza salidas idénticas tanto si una solicitud se ejecuta sola como dentro de un lote continuo dinámico.",
+    "internals": "`derive_step_key` combina `root_key` → `request_seed` → `seq_id.raw()` → `step_index`. `LogitProcessorChain` se ejecuta en el orden de HuggingFace `transformers`: (1) penalizaciones de repetición/presencia/frecuencia, (2) máscara `GrammarBitmaskFsm` de 1 bit antes de softmax, (3) procesadores personalizados previos a la temperatura (`NoRepeatNGramLogitsProcessor`), (4) escalado por temperatura, (5) deformadores posteriores a la temperatura (`TypicalLogitsWarper`, `EtaLogitsWarper`, `EpsilonLogitsWarper`), (6) top-k / top-p / min-p, (7) extracción Philox. También aloja `verify_speculative_draft_batch`.",
+    "params": [
+      "Semilla raíz del motor combinada con `DOMAIN_SAMPLING = 5`.",
+      "Vector de logits de vocabulario de un solo paso `[V]` procesado en orden FP32 determinista.",
+      "Configuración de muestreo validada de 48 bytes para la solicitud actual."
+    ],
+    "returns": "Resultado `#[repr(C)]` de 40 bytes con `token_id`, `logprob`, `cumulative_logprob`, `next_grammar_state`, `generated_len` y `stop_reason_tag`.",
+    "errors": [
+      "`GrammarBitmaskFsm` o los procesadores personalizados de logits enmascaran todos los tokens de `[V]` a `-inf`.",
+      "`params.validate()` falla antes de procesar los logits."
+    ],
+    "compare": {
+      "bad_title": "El RNG global mutable hace irreproducibles las salidas en lotes continuos",
+      "good_title": "Philox4x32 con clave reproduce tokens idénticos sin importar los vecinos del lote"
+    }
+  },
+  "stop-criteria-evaluator": {
+    "summary": "Evaluador determinista de parada que comprueba `min_new_tokens`, IDs de token EOS, secuencias de parada multitoken, estados de aceptación de `GrammarBitmaskFsm` y `max_new_tokens`, devolviendo un `StopReason` de 1 byte.",
+    "why": "Una lógica de parada divergente entre la decodificación normal y la verificación especulativa causa generaciones desplazadas en un token o secuencias de parada omitidas. Compartir `StopCriteriaEvaluator` garantiza que ambas rutas terminen exactamente en el mismo token.",
+    "internals": "El tamaño exacto de `StopReason` es de 1 byte (`#[repr(u8)]`). La evaluación comprueba `new_generated_len >= min_new_tokens` antes de probar `eos_token_ids`, `stop_token_sequences` multitoken y `grammar_accept_state` (cuando está activo `stop_on_grammar_accept`), y luego comprueba `new_generated_len >= max_new_tokens`.",
+    "params": [
+      "IDs de token EOS respetados una vez que `new_generated_len >= min_new_tokens`.",
+      "Límite estricto de presupuesto de tokens que activa `StopReason::MaxNewTokensReached`.",
+      "Suprime EOS, secuencias de parada y terminación por aceptación gramatical antes de alcanzar esta longitud."
+    ],
+    "returns": "Etiqueta `#[repr(u8)]` de 1 byte: `NotStopped`, `EosToken`, `StopSequenceMatched`, `MaxNewTokensReached`, `GrammarAcceptedAndClosed`, `Cancelled` o `PeerAborted`.",
+    "compare": {
+      "bad_title": "Comprobar solo token == eos_id omite secuencias de parada y min_new_tokens",
+      "good_title": "Un único StopCriteriaEvaluator gobierna tanto la decodificación normal como la verificación especulativa"
+    }
+  },
+  "token-rejection-verify": {
+    "summary": "Verificador especulativo de rechazo sin pérdida que acepta cada token de borrador `x_i` con probabilidad `min(1, p(x_i) / q(x_i))` usando extracciones deterministas `Philox4x32` y remuestreando el token residual/adicional en el primer rechazo.",
+    "why": "La aceptación ingenua de borradores sesga la distribución de salida hacia el modelo de borrador más pequeño. El muestreo por rechazo exacto garantiza que la secuencia de tokens emitida coincida idénticamente con la distribución objetivo `p` manteniéndose reproducible bit a bit entre tamaños de lote.",
+    "internals": "Para cada posición `i`, acota `q_tok = draft_probs[i].max(1e-12)` y `p_tok >= 0.0`, calcula `accept_prob = (p_tok / q_tok).min(1.0)` en `f64` y extrae `u = Philox4x32::sample_unit_f64(derive_step_key(seq_id, base_step_index + i, params.seed), 0)`. Se detiene tempranamente si `StopCriteriaEvaluator` se activa en un token aceptado; de lo contrario, añade el resultado residual/adicional.",
+    "params": [
+      "IDs de tokens de borrador de longitud `k` y sus probabilidades de propuesta `q(x_i)`.",
+      "Filas de probabilidad objetivo `p_i` de longitud `k` correspondientes a cada posición de borrador.",
+      "Logits de la fila `k` usados para muestrear el token adicional cuando todos los `k` tokens de borrador son aceptados."
+    ],
+    "returns": "Resultados aceptados más el token remuestreado/adicional y `accepted_count` (`0..=k`).",
+    "errors": [
+      "`draft_tokens`, `draft_probs` y `target_probs_per_pos` tienen longitudes desiguales."
+    ],
+    "compare": {
+      "bad_title": "Aceptar borradores siempre que argmax coincida rompe las distribuciones estocásticas objetivo",
+      "good_title": "La prueba exacta min(1, p/q) con Philox4x32 preserva la distribución objetivo con exactitud de bits"
+    }
+  },
+  "weight-bank": {
+    "summary": "Almacenamiento de parámetros sin copia y versionado por época indexado por `ParamPathId` denso de 4 bytes, compatible con fijación por mmap (`SafetensorsWeightSource`, `GgufWeightSource`), `ShardedWeightManifest` protegido contra ZIP-Slip y `AliasGroupVerifier`.",
+    "why": "Separar los pesos base inmutables del estado mutable y los adaptadores transitorios evita mutaciones no deseadas de pesos durante la inferencia y habilita el intercambio en caliente atómico sin bloqueos (`WeightHotSwapCoordinator`) al incrementar `epoch`.",
+    "internals": "Usa `Arc<[Option<DenseTensor>]>` y `Arc<[Arc<MmapFile>]>` para que clonar una instantánea de servicio sea trabajo O(1) sobre contadores de referencias. `WeightShardEntry` se verifica en tiempo de compilación en 48 bytes (`#[repr(C)]`) y `AliasGroupVerifier` es un ZST de 0 bytes. `ParamOverlayResolver` aplica adaptadores activos o `ParamTransform` sin copiar pesos base.",
+    "params": [
+      "Registro de topología congelada que define las ranuras `ParamPathId` esperadas y los grupos de alias."
+    ],
+    "returns": "Banco de pesos de solo lectura o vinculable que expone `epoch`, `total_physical_bytes` y `verify_complete()`.",
+    "errors": [
+      "`verify_complete()` detecta ranuras `ParamPathId` sin vincular.",
+      "Se intenta mutar después de que el banco se haya congelado en solo lectura.",
+      "`AliasGroupVerifier` de 0 bytes encuentra búferes o formas divergentes dentro de un grupo de alias vinculado.",
+      "`ShardedWeightManifest` rechaza el recorrido de rutas (`../`) o discrepancias de resumen."
+    ],
+    "compare": {
+      "bad_title": "Un diccionario cargado con pickle permite ejecución arbitraria de código y claves faltantes silenciosas",
+      "good_title": "Un banco mmap sin pickle verifica la vinculación completa de ranuras y los resúmenes de fragmentos"
+    }
+  }
+}

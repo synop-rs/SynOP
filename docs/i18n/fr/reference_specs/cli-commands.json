@@ -1,0 +1,427 @@
+{
+  "_groups": {
+    "4. TypeScript, C99/C++20, Engines, Mobile & Docs": "4. TypeScript, C99/C++20, moteurs, mobile et documentation",
+    "1. Rust Core Safety & Verification Gates": "1. Portes de sûreté et de vérification du cœur Rust",
+    "3. Python (uv + maturin + pytest)": "3. Python (uv + maturin + pytest)",
+    "2. SSOT 6-Language ABI Codegen (synop-xtask)": "2. Génération de code ABI SSOT 6 langages (synop-xtask)"
+  },
+  "build-docs-verify": {
+    "summary": "Reconstruit les 6 portails de documentation localisés, les 13 catégories de référence API, les pages dédiées aux spécifications de référence, les SVG en ligne, `llms.txt` et `llms-full.txt`, puis vérifie les catalogues JSON et les liens internes.",
+    "why": "Garantit que chaque fichier JSON de spécification de référence, chaque catalogue de symboles extrait en direct (>5 000 symboles), chaque index de recherche localisé et chaque lien hypertexte interne reste valide après la modification de la documentation ou des API publiques.",
+    "cli_meta": {
+      "prerequisites": "Bibliothèque standard Python 3 uniquement (`python3`). Aucun paquet Python tiers requis.",
+      "flags": [
+        "Empêche toute visibilité GPU inutile pendant l'exécution de la génération de documentation.",
+        "Exécute `verify_built_site()` après la génération pour valider les artefacts JSON, le nombre de symboles (>5 000), les fichiers `search-index.json` par langue et les liens internes/SVG."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`ValueError: Broken related spec links: [...]`",
+          "fix": "Chaque slug listé dans le tableau `related` d'un fichier JSON de spécification doit correspondre à un nom de fichier/slug de spécification JSON existant sous `docs/reference_specs/<category>/`."
+        },
+        {
+          "symptom": "`RuntimeError: Broken internal links in docs/site: [...]`",
+          "fix": "Vérifiez les chemins relatifs signalés dans les guides Markdown ou dans les champs JSON des spécifications, puis reconstruisez avec `--verify`."
+        }
+      ]
+    }
+  },
+  "cargo-clippy-workspace": {
+    "summary": "Applique les règles `clippy.toml` du workspace, notamment l'interdiction globale de `core::cmp::PartialOrd::partial_cmp` pour empêcher toute corruption silencieuse du tri par des NaN.",
+    "why": "La méthode brute `partial_cmp` retourne `None` sur `NaN`, ce qui corrompt silencieusement `sort_by` et les files de priorité. Le fichier `clippy.toml` du workspace l'interdit dans chaque crate et oriente les auteurs vers `FiniteF32`/`FiniteF64::cmp` ou une validation explicite de finitude avec `total_cmp`.",
+    "cli_meta": {
+      "prerequisites": "Toolchain Rust avec le composant `clippy` (`rustup component add clippy`). À exécuter depuis la racine du workspace.",
+      "flags": [
+        "Empêche les scripts de build ou les proc-macros d'interagir avec les GPU.",
+        "Analyse toutes les crates du workspace listées dans `Cargo.toml`, à l'exception des membres exclus.",
+        "Ignore la crate cdylib `synop-node`, qui requiert les options d'édition de liens Node-API lorsqu'elle est liée hors de Node.js.",
+        "Transmet `-D warnings` à `clippy-driver` afin que chaque avertissement de lint fasse échouer la commande avec un code de sortie non nul."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`disallowed_methods`: use of a disallowed method `core::cmp::PartialOrd::partial_cmp`",
+          "fix": "Remplacez par `FiniteF32`/`FiniteF64::cmp`, ou validez d'abord la finitude puis appelez `f32::total_cmp` / `f64::total_cmp` comme indiqué dans `clippy.toml`."
+        },
+        {
+          "symptom": "`error: no such command: clippy`",
+          "fix": "Installez Clippy pour la toolchain active avec `rustup component add clippy`."
+        }
+      ]
+    }
+  },
+  "cargo-test-ffi": {
+    "summary": "Valide le `PanicFirewall` de l'ABI C99 pure, le slot TLS `ErrorSlot` de 1032B sûr vis-à-vis de `dlclose` et `!needs_drop`, ainsi que les assertions de taille à la compilation pour les 179 POD à disposition fixe.",
+    "why": "Chaque binding non Rust (C99, C++20, Unreal Engine 5, C#/Unity, Java 23/KMP, Android, iOS) se lie à `libsynop_ffi`. Passer cette porte garantit qu'aucune panique ne peut remonter à travers la frontière C et que les dispositions des structures POD restent stables vis-à-vis de l'ABI.",
+    "cli_meta": {
+      "prerequisites": "Toolchain Rust (`rustc` / `cargo` >= 1.75) à la racine du workspace. À exécuter avant de reconstruire les bindings C/C++20, .NET ou JVM.",
+      "flags": [
+        "Isole les tests unitaires de l'ABI C99 des processus GPU actifs.",
+        "Compile et teste la crate cdylib/staticlib `synop-ffi`."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "Échec d'une assertion de taille/d'alignement à la compilation sur une structure POD",
+          "fix": "Mettez à jour les dispositions correspondantes dans `cpp/include/synop/synop_c*.h`, les bindings C# et Java FFM, puis vérifiez avec `xtask-codegen-check`."
+        },
+        {
+          "symptom": "Les tests C++/C#/Java en aval échouent avec des erreurs de symboles manquants",
+          "fix": "`cargo test` compile le harnais de test, mais pas toujours le binaire autonome `target/debug/libsynop_ffi.so` ; exécutez `cargo build -p synop-ffi` avant les suites de tests externes."
+        }
+      ]
+    }
+  },
+  "cargo-test-hal": {
+    "summary": "Vérifie le chargement dynamique OS PAL de la couche 0, la sonde ISA CPU, `DenormalGuard` MXCSR, le rejet NULL de `DeviceAddr`/`DeviceBacking` et le microkernel `blis_gemm_f32`.",
+    "why": "Valide la frontière d'abstraction matérielle qui permet à SynOP de compiler sans aucun SDK GPU fournisseur et de fonctionner sans plantage en l'absence de pilote accélérateur. À exécuter après toute modification de la découverte de backends, des wrappers mémoire périphérique ou des kernels SIMD CPU.",
+    "cli_meta": {
+      "prerequisites": "Toolchain Rust (`rustc` / `cargo` >= 1.75) depuis la racine du workspace. S'exécute sur CPU sans SDK CUDA, ROCm, Metal ni Vulkan installés.",
+      "flags": [
+        "Masque les GPU CUDA afin que la sonde de backend exerce le repli CPU sûr sans allouer de mémoire périphérique.",
+        "Cible la crate d'abstraction matérielle de la couche 0 ainsi que ses tests unitaires et d'intégration."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "Échec du test de garde subnormal/dénormal dans un conteneur émulé ou un hôte non x86",
+          "fix": "Les bits MXCSR FTZ/DAZ sont spécifiques à x86_64 ; vérifiez l'architecture hôte avec `uname -m` et exécutez les tests natifs sur l'ISA cible."
+        },
+        {
+          "symptom": "Périphérique GPU inattendu détecté pendant l'exécution des tests",
+          "fix": "Assurez-vous que `CUDA_VISIBLE_DEVICES=` est préfixé directement devant la commande au lieu d'être perdu par un sous-shell."
+        }
+      ]
+    }
+  },
+  "cargo-test-inspect": {
+    "summary": "Teste `ActiveSessionRegistry`, `NormChecker`, `GradientChecker` à 4 modes (central + Richardson d'ordre 4), `JacobianLens`, le CKA linéaire et Quant SQNR à 26 schémas.",
+    "why": "Garantit l'exactitude des diagnostics numériques — vérifications de gradients par différences finies, registres de hooks détachés sans surcoût, métriques de similarité et sondes d'erreur de quantification — avant de s'y fier pour déboguer des entraînements de modèles.",
+    "cli_meta": {
+      "prerequisites": "Toolchain Rust (`rustc` / `cargo` >= 1.75) à la racine du workspace. S'exécute exclusivement sur CPU.",
+      "flags": [
+        "Désactive la visibilité GPU pour une vérification isolée des diagnostics sur CPU.",
+        "Compile et teste uniquement la crate de diagnostics `synop-inspect`."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "Compilation lente après nettoyage de `target/`",
+          "fix": "`synop-inspect` dépend des crates compute/dtype de couches inférieures ; les exécutions suivantes réutilisent les artefacts incrémentaux dans `target/debug`."
+        },
+        {
+          "symptom": "Écart de tolérance numérique après modification d'un codec de quantification",
+          "fix": "Relancez `cargo test -p synop-inspect -- --nocapture` pour inspecter les valeurs SQNR exactes et les comparer au codec de référence dans `synop-dtype`."
+        }
+      ]
+    }
+  },
+  "cargo-test-translate": {
+    "summary": "Exécute les tests aller-retour JSON de l'IR canonique du hub central, `DialectVerifier` à 7 passes, 11 familles HF, les permutations `WeightTranslator`, `HubOracle` et `RewriteRegistry` à 58 ops avec `-D warnings`.",
+    "why": "Impose une tolérance zéro aux avertissements sur l'ensemble du hub transpileur `N -> SynOP -> N` avant de vérifier la parité en direct avec PyTorch/HuggingFace via `pytest-translate-live-torch`.",
+    "cli_meta": {
+      "prerequisites": "Toolchain Rust (`rustc` / `cargo` >= 1.75) à la racine du workspace. Aucune installation Python ni PyTorch requise.",
+      "flags": [
+        "Exécute tous les tests `HubOracle` et de vérification d'IR strictement sur CPU.",
+        "Convertit chaque avertissement `rustc` de la compilation de la crate en erreur fatale.",
+        "Cible uniquement la crate du transpileur hub central."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "La compilation échoue sur un avertissement de code mort, d'import inutilisé ou d'élément déprécié",
+          "fix": "`RUSTFLAGS=\"-D warnings\"` rejette les avertissements comme des erreurs. Corrigez directement l'avertissement plutôt que de retirer l'option."
+        },
+        {
+          "symptom": "Définir `RUSTFLAGS` déclenche une recompilation complète des dépendances du workspace",
+          "fix": "Cargo indexe les hachages d'artefacts sur `RUSTFLAGS` ; ce comportement est normal lors du premier basculement entre des options vides et `-D warnings`."
+        }
+      ]
+    }
+  },
+  "cargo-test-typed-tensor": {
+    "summary": "Vérifie les transitions de typestate à la compilation pour `TypedTensor<Unverified|MaskSafe|Finite>`, les tailles nulles des marqueurs fantômes et la porte d'assainissement softmax `MaskSafe -> Finite`.",
+    "why": "Empêche à la compilation les masques d'attention bruts contenant `NaN`/`Inf` ou les activations non vérifiées de pénétrer dans les kernels de réduction. À exécuter à chaque modification de `crates/synop-compute/src/typed_tensor.rs`, des scalaires de domaine ou des verrous de validation numérique.",
+    "cli_meta": {
+      "prerequisites": "Toolchain Rust (`rustc` / `cargo` >= 1.75, edition 2021) exécutée depuis la racine du dépôt. Aucun pilote GPU ni SDK fournisseur requis.",
+      "flags": [
+        "Masque les périphériques CUDA afin que les tests unitaires CPU n'interfèrent jamais avec des tâches actives d'entraînement ou d'inférence sur GPU.",
+        "Limite la compilation et l'exécution des tests à la crate `synop-compute` du workspace.",
+        "Exécute uniquement les tests unitaires de la bibliothèque, en ignorant les binaires de tests d'intégration et les doctests.",
+        "Filtre par sous-chaîne exécuté par le harnais libtest pour ne lancer que les tests du module `typed_tensor`."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`error: package ID specification 'synop-compute' did not match any packages`",
+          "fix": "Exécutez la commande depuis la racine du workspace SynOP où `Cargo.toml` référence `crates/synop-compute`."
+        },
+        {
+          "symptom": "`0 passed; 0 failed; ... filtered out`",
+          "fix": "Vérifiez que le filtre de nom de module correspond à `typed_tensor` ou retirez le filtre pour exécuter tous les tests de la bibliothèque `synop-compute`."
+        }
+      ]
+    }
+  },
+  "cpp-cmake-ctest": {
+    "summary": "Compile `libsynop_ffi` et exécute les 14 cibles `ctest` couvrant C99 `-pedantic`, C++20, `-fno-exceptions -fno-rtti`, la pollution de macros UE5 et `synop-translate`.",
+    "why": "Prouve que chaque en-tête C99 et C++20 compile proprement avec des options strictes traitant les avertissements comme des erreurs (`-Wall -Wextra -Werror`), à la fois en C++20 standard et en mode embarqué/moteur de jeu `-fno-exceptions -fno-rtti`.",
+    "cli_meta": {
+      "prerequisites": "CMake >= 3.20, un compilateur C99 et C++20 (GCC ou Clang) et la toolchain Rust (`rustc` / `cargo` >= 1.75). Configuré par `cpp/CMakeLists.txt`.",
+      "flags": [
+        "Variable de cache CMake remplaçant le chemin de recherche de la bibliothèque (par défaut `target/debug` ; définir à `$PWD/target/release` pour les builds release).",
+        "Compile tous les exécutables de test en parallèle sous `cpp/build`.",
+        "Affiche la sortie détaillée des tests et capture les diagnostics d'échec dans `ctest`."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`CMake Error: Could not find SYNOP_FFI_LIBRARY`",
+          "fix": "Exécutez d'abord `cargo build -p synop-ffi` ou passez `-DSYNOP_FFI_LIB_DIR=$PWD/target/release` si vous avez compilé avec `--release`."
+        },
+        {
+          "symptom": "`error while loading shared libraries: libsynop_ffi.so` lors de l'exécution directe d'un binaire",
+          "fix": "Exécutez via `ctest --test-dir cpp/build` (utilise le `BUILD_RPATH` de CMake) ou reconfigurez `cpp/build` après avoir déplacé le répertoire de la bibliothèque."
+        }
+      ]
+    }
+  },
+  "dotnet-test-and-unity-upm": {
+    "summary": "Exécute les tests C# `netstandard2.1` + `net8.0` (`SynOP.Tests`, `SynOP.UnityAdapterTests`), vérifie l'absence de collisions `.asmdef` et déploie les binaires managés/natifs dans `unity/Packages/com.synop.runtime/`.",
+    "why": "Vérifie la compilation C# sous `TreatWarningsAsErrors`, les bindings `netstandard2.1` compatibles IL2CPP, les vérifications de disposition POD `Unsafe.SizeOf` et les règles de répertoires UPM Unity avant l'importation du paquet dans Unity.",
+    "cli_meta": {
+      "prerequisites": "SDK .NET 8 (`dotnet`), toolchain Rust (sauf avec `--skip-rust`) et `target/debug/libsynop_ffi.*` compilé avant d'exécuter `dotnet test`.",
+      "flags": [
+        "`pack_unity_upm.sh` : ignore `cargo build -p synop-ffi` et déploie les binaires natifs existants.",
+        "`pack_unity_upm.sh` : ignore `dotnet build` et déploie un `SynOP.dll` existant.",
+        "`pack_unity_upm.sh` : compile et déploie les artefacts `Debug` / `target/debug` au lieu de `Release` / `target/release`.",
+        "`pack_unity_upm.sh` : affiche l'aide et quitte."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`DllNotFoundException: Unable to load shared library 'synop_ffi'`",
+          "fix": "Compilez d'abord la bibliothèque native FFI Rust avec `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi`."
+        },
+        {
+          "symptom": "`ERROR: Unity forbids multiple .asmdef files in the same directory`",
+          "fix": "Déplacez chaque fichier `.asmdef` dans son propre répertoire dédié contenant au moins un fichier source `.cs` sous `unity/Packages/com.synop.runtime/Runtime/`."
+        }
+      ]
+    }
+  },
+  "gradle-java-kmp-test": {
+    "summary": "Exécute les tests JDK 23 Panama FFM (zéro JNI) dans `:synop-java` et les tests de parité Kotlin Multiplatform JVM dans `:synop-kmp` contre `libsynop_ffi`.",
+    "why": "Impose zéro avertissement de compilation (`-Xlint:all -Werror` en Java, `allWarningsAsErrors = true` en Kotlin) et vérifie les bindings Panama `Linker`/`MemorySegment` sur la JVM sans nécessiter le SDK Android ni Xcode sous macOS.",
+    "cli_meta": {
+      "prerequisites": "Toolchain JDK 23 active/détectable par Gradle, CLI `gradle` et `libsynop_ffi` compilé via `cargo build -p synop-ffi`. `jvm/settings.gradle.kts` n'active `:synop-android` que lorsque `ANDROID_HOME` ou `ANDROID_SDK_ROOT` est défini.",
+      "flags": [
+        "Exécute Gradle en utilisant le répertoire racine multi-projet `jvm/`.",
+        "Lance les tests JUnit 5 avec `--enable-native-access=ALL-UNNAMED` et `SYNOP_REPO_ROOT` défini automatiquement.",
+        "Exécute les suites Kotlin Multiplatform `commonTest` + `jvmTest` ciblant la JVM."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "Gradle ne parvient pas à localiser une toolchain Java 23",
+          "fix": "Vérifiez que `java -version` signale JDK 23 ou pointez `JAVA_HOME` / `org.gradle.java.installations.paths` vers une installation JDK 23."
+        },
+        {
+          "symptom": "`UnsatisfiedLinkError` lors du chargement de `libsynop_ffi`",
+          "fix": "Compilez d'abord `libsynop_ffi` avec `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi`."
+        }
+      ]
+    }
+  },
+  "maturin-develop": {
+    "summary": "Compile l'extension PyO3 Rust (`synop._core`) en mode éditable et l'installe dans `.venv` à l'aide de `uv`.",
+    "why": "Reconstruit le pont natif dès que les crates Rust changent tout en rendant les modifications Python pures sous `python/synop/` immédiatement importables sans réinstallation.",
+    "cli_meta": {
+      "prerequisites": "Environnement virtuel `.venv` isolé créé via `uv-venv-setup` avec `maturin` installé, plus la toolchain Rust (`rustc` / `cargo` >= 1.75). Configuré par `pyproject.toml` (`module-name = \"synop._core\"`, `features = [\"extension-module\"]`).",
+      "flags": [
+        "Garde la compilation Rust/PyO3 isolée des processus GPU actifs.",
+        "Compile et installe le paquet en mode éditable en pointant vers `python/`.",
+        "Délègue l'étape d'installation Python à `uv` au lieu d'invoquer `pip`.",
+        "Compile des kernels natifs optimisés au lieu du profil debug par défaut."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`ImportError: cannot import name '_core' from 'synop'`",
+          "fix": "Assurez-vous d'exécuter Python depuis `.venv/bin/python` (le même environnement où `maturin develop --uv` a installé `synop._core`)."
+        },
+        {
+          "symptom": "`maturin` signale que `uv` est introuvable ou échoue en cherchant `pip`",
+          "fix": "Vérifiez que `uv` est dans le `PATH` et conservez l'option `--uv` sur la ligne de commande."
+        }
+      ]
+    }
+  },
+  "pack-android-and-ios": {
+    "summary": "Compile en croisé `libsynop_ffi.so` pour Android (`arm64-v8a`, `x86_64`) dans `jvm/synop-android/src/main/jniLibs/` et empaquette `SynOPFFI.xcframework` sous macOS/Xcode pour iOS arm64 et simulateur.",
+    "why": "Produit les artefacts mobiles natifs directement depuis la crate unique `synop-ffi` avec les en-têtes C99 purs (`cpp/include/synop/synop_c*.h`) et `ios/module.modulemap`.",
+    "cli_meta": {
+      "prerequisites": "Android : `ANDROID_NDK_HOME` (ou `ANDROID_NDK_ROOT`), `cargo-ndk` et les cibles rustup `aarch64-linux-android` + `x86_64-linux-android`. iOS : macOS (`Darwin`) avec Xcode (`xcodebuild`) et les cibles rustup `aarch64-apple-ios` + `aarch64-apple-ios-sim`.",
+      "flags": [
+        "Pris en charge par les deux scripts ; compile des binaires debug au lieu du profil release par défaut.",
+        "`pack_android_aar.sh` : remplace `ANDROID_API_LEVEL` (par défaut `26`).",
+        "`pack_android_aar.sh` : compile uniquement `arm64-v8a`, en ignorant `x86_64`.",
+        "`pack_android_aar.sh` : chemin vers le répertoire du NDK Android (vérifie aussi `ANDROID_NDK_ROOT`) et niveau d'API cible."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`[pack_ios_xcframework] ERROR: Building iOS XCFramework requires macOS + Xcode.`",
+          "fix": "Sous Linux, exécutez uniquement `./scripts/pack_android_aar.sh` et lancez `./scripts/pack_ios_xcframework.sh` sur une machine macOS dotée de Xcode."
+        },
+        {
+          "symptom": "`ANDROID_NDK_HOME is not set` ou `cargo-ndk is required`",
+          "fix": "Exportez `ANDROID_NDK_HOME`, installez `cargo-ndk` via `cargo install cargo-ndk` et ajoutez les cibles rustup Android avant de relancer."
+        }
+      ]
+    }
+  },
+  "pack-unreal-plugin": {
+    "summary": "Valide `SynOP.uplugin` (UE 5.3+), compile `libsynop_ffi` en mode release et déploie les en-têtes C/C++20, `synop_abi.h` et les binaires natifs de l'hôte dans `unreal/Plugins/SynOP/`.",
+    "why": "Empaquette l'arborescence autonome `Source/ThirdParty/SynOPFFI/` attendue par UnrealBuildTool (`Linux`, `Mac` ou `Win64`) sans exiger que l'éditeur Unreal compile Rust.",
+    "cli_meta": {
+      "prerequisites": "`python3` (utilisé pour valider `SynOP.uplugin` via `json.tool`), fichier `generated/include/synop_abi.h` existant et toolchain Rust (sauf si `--skip-rust` est passé).",
+      "flags": [
+        "Ignore `cargo build -p synop-ffi` et déploie les binaires natifs déjà compilés depuis `target/<profile>/`.",
+        "Compile et déploie les artefacts `target/debug` au lieu du profil `release` par défaut.",
+        "Affiche l'aide du script et quitte."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`ERROR: Generated ABI header not found: .../generated/include/synop_abi.h`",
+          "fix": "Exécutez d'abord `xtask-codegen` (`cargo run -p synop-xtask -- codegen`) pour générer `synop_abi.h`."
+        },
+        {
+          "symptom": "`ERROR: No native synop_ffi binaries found in target/<profile>`",
+          "fix": "Retirez `--skip-rust` ou exécutez `cargo build -p synop-ffi` avec le profil correspondant (`--release` vs debug)."
+        }
+      ]
+    }
+  },
+  "pytest-python-suite": {
+    "summary": "Exécute la suite complète de tests Python sans dépendance couvrant les tenseurs, les couches NN, le serving, le RL, les diagnostics et la transpilation du hub central.",
+    "why": "Confirme que la surface Python (`synop.*`) correspond à l'extension Rust compilée (`synop._core`) sans dépendre de paquets ML externes tels que NumPy ou PyTorch.",
+    "cli_meta": {
+      "prerequisites": "`.venv` configuré avec `uv-venv-setup` et `synop._core` compilé dans `.venv` via `maturin-develop`. `pyproject.toml` définit `testpaths = [\"tests/python\"]`.",
+      "flags": [
+        "Masque les GPU afin que les tests Python s'exécutent en toute sécurité sur les stations de travail GPU partagées.",
+        "Mode de sortie silencieux affichant des points de progression compacts et le bilan final.",
+        "Exécute tous les modules pytest sous `tests/python/`."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`ModuleNotFoundError: No module named 'synop._core'`",
+          "fix": "Exécutez `maturin-develop` (`CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv`) avant d'invoquer pytest."
+        },
+        {
+          "symptom": "Les tests nécessitant PyTorch sont ignorés dans `.venv`",
+          "fix": "Comportement attendu car `.venv` est volontairement sans dépendance ; exécutez `pytest-translate-live-torch` avec un environnement distinct contenant `torch` et `transformers`."
+        }
+      ]
+    }
+  },
+  "pytest-translate-live-torch": {
+    "summary": "Exécute des tests d'équivalence numérique en direct comparant PyTorch, HuggingFace `transformers` et le `HubOracle` Rust de SynOP sur une ingestion AST réelle et 11 familles HF.",
+    "why": "Vérifie que les modèles transpilés et les permutations de poids correspondent numériquement aux passes forward réelles de PyTorch et `transformers.PreTrainedModel` plutôt que de reposer uniquement sur des mocks ou des snapshots textuels.",
+    "cli_meta": {
+      "prerequisites": "Un environnement Python distinct contenant `torch`, `transformers` et `pytest`, avec l'extension compilée `synop._core` importable depuis `python/synop/` (ou installée dans cet environnement).",
+      "flags": [
+        "Force l'exécution sur CPU afin que les vérifications de parité PyTorch en direct n'interfèrent pas avec des exécutions GPU actives.",
+        "Expose directement le paquet `python/synop` du dépôt à l'interpréteur `torch` externe.",
+        "Exécute pytest via l'interpréteur cible avec une sortie détaillée par test.",
+        "Cible le module de tests d'équivalence de bout en bout du transpileur hub central."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`/path/to/torch-env/bin/python: No such file or directory`",
+          "fix": "Remplacez le chemin générique par celui de votre environnement Python local contenant `torch` et `transformers`."
+        },
+        {
+          "symptom": "`ImportError: cannot import name '_core'` ou incompatibilité d'ABI Python",
+          "fix": "L'extension compilée `synop._core*.so` doit correspondre à la version mineure Python de l'environnement `torch` ; recompilez avec `maturin develop --uv` en ciblant la version de cet interpréteur sans modifier un environnement d'entraînement actif."
+        }
+      ]
+    }
+  },
+  "ts-build-and-test": {
+    "summary": "Installe les devDependencies TypeScript, compile l'addon natif Node-API v9 (`synop_node.node`), synchronise `_opschema_generated.ts`, compile avec `tsc` strict et exécute `node --test`.",
+    "why": "Valide l'ensemble de la surface du paquet ESM `@synop-rs/synop` contre l'addon Rust compilé et maintient `ts/src/_opschema_generated.ts` synchronisé avec `generated/ts/synop_opschema.ts`.",
+    "cli_meta": {
+      "prerequisites": "Node.js >= 20.0.0 (`engines.node` dans `ts/package.json`), `npm` et la toolchain Rust (`rustc` / `cargo` >= 1.75). À exécuter depuis la racine du dépôt.",
+      "flags": [
+        "Lu par `ts/scripts/stage-native.mjs` ; déploie `target/release/libsynop_node.*` au lieu de `target/debug/`.",
+        "Isole des GPU à la fois la compilation de l'addon Rust et l'exécution des tests Node.js.",
+        "Défini dans `ts/package.json` comme `npm run build:ts && node --test dist/test/*.test.js`."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`Error: Native library not found at .../target/<profile>/libsynop_node.so`",
+          "fix": "Assurez-vous que `cargo build -p synop-node` correspond à `SYNOP_PROFILE` (passez `--release` si `SYNOP_PROFILE=release` est défini)."
+        },
+        {
+          "symptom": "Erreur de syntaxe ou d'exécution sur les imports ESM ou les déclarations `using`",
+          "fix": "Vérifiez `node -v` et mettez à niveau vers Node.js >= 20.0.0 comme requis par `ts/package.json`."
+        }
+      ]
+    }
+  },
+  "uv-venv-setup": {
+    "summary": "Crée un environnement virtuel Python 3.11 isolé (`.venv`) via `uv` et installe uniquement `maturin` et `pytest` sans aucune dépendance ML externe.",
+    "why": "Garde l'environnement de test Python principal de SynOP propre et prouve que le paquet fonctionne sans NumPy ni PyTorch. Les workflows SynOP utilisent exclusivement `uv` plutôt que d'invoquer `pip` directement.",
+    "cli_meta": {
+      "prerequisites": "`uv` installé dans le `PATH` et accès réseau ou cache pour `maturin` (>=1.7,<2.0) et `pytest` (>=8.0). Python >= 3.11 est requis par `pyproject.toml`.",
+      "flags": [
+        "Fixe l'interpréteur de l'environnement virtuel à Python 3.11 (compatible avec `requires-python = \">=3.11\"`).",
+        "Répertoire de destination de l'environnement virtuel local au projet.",
+        "Cible explicitement le nouvel environnement `.venv` sans avoir besoin de l'activer dans le shell."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "Interpréteur Python 3.11 introuvable sur l'hôte",
+          "fix": "Laissez `uv` le télécharger via `uv python install 3.11`, puis relancez la commande."
+        },
+        {
+          "symptom": "Conflit de version avec les contraintes de `maturin`",
+          "fix": "Installez les dépendances de développement correspondantes depuis `pyproject.toml` avec `uv pip install --python .venv/bin/python 'maturin>=1.7,<2.0' 'pytest>=8.0'`."
+        }
+      ]
+    }
+  },
+  "xtask-codegen-check": {
+    "summary": "Porte CI de dérive en lecture seule qui se termine avec un code non nul si l'un des 6 fichiers de bindings ABI générés diverge de `synop-opschema`.",
+    "why": "Détecte les régénérations oubliées ou les modifications manuelles dans `generated/` avant la fusion des pull requests. N'écrit aucun fichier sur le disque.",
+    "cli_meta": {
+      "prerequisites": "Toolchain Rust (`rustc` / `cargo` >= 1.75) à la racine du workspace avec les fichiers `generated/` existants présents.",
+      "flags": [
+        "Isole la compilation de vérification des périphériques GPU actifs.",
+        "Bascule `synop-xtask` en mode strict de comparaison octet par octet sans modifier aucun fichier."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`[synop-xtask] ERROR: drift detected in <path>`",
+          "fix": "Exécutez `xtask-codegen` (`cargo run -p synop-xtask -- codegen`) et committez les fichiers générés mis à jour avec votre modification de `synop-opschema`."
+        },
+        {
+          "symptom": "`[synop-xtask] ERROR: missing generated file <path>`",
+          "fix": "Exécutez `xtask-codegen` pour matérialiser les 6 artefacts de bindings sous `generated/`."
+        }
+      ]
+    }
+  },
+  "xtask-codegen": {
+    "summary": "Régénère les tables d'opérateurs déterministes et les en-têtes ABI sur les 6 langages cibles (`generated/{include,python,ts,csharp,java,kotlin}`) directement depuis la SSOT `synop-opschema`.",
+    "why": "Élimine les identifiants d'énumération, tailles de structures et métadonnées d'opcode dupliqués manuellement entre Rust, C99/C++20, Python, TypeScript, C#, Java et Kotlin. À exécuter immédiatement après toute modification d'op, de drapeau ou de constante de schéma dans `crates/synop-opschema/`.",
+    "cli_meta": {
+      "prerequisites": "Toolchain Rust (`rustc` / `cargo` >= 1.75) à la racine du workspace. Aucun binaire générateur externe requis.",
+      "flags": [
+        "Maintient l'exécution de la compilation sur l'hôte isolée des périphériques GPU.",
+        "Exécute le binaire de génération de code du workspace consommant directement `synop_opschema::CoreOpTableView`.",
+        "Libellé de sous-commande passé après `--` pour indiquer le mode écriture (le binaire écrit les 6 sorties sauf si `--check` est passé)."
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "TypeScript voit encore d'anciennes constantes d'ops après l'exécution de `xtask-codegen`",
+          "fix": "Exécutez `node ts/scripts/stage-native.mjs` (ou `ts-build-and-test`) pour copier `generated/ts/synop_opschema.ts` dans `ts/src/_opschema_generated.ts`."
+        },
+        {
+          "symptom": "L'en-tête du plugin Unreal Engine `GeneratedInclude/synop_abi.h` est obsolète",
+          "fix": "Relancez `pack-unreal-plugin` (`./scripts/pack_unreal_plugin.sh --skip-rust`) pour redéployer l'en-tête fraîchement généré."
+        }
+      ]
+    }
+  }
+}

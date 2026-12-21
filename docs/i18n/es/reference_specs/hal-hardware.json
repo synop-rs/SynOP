@@ -1,0 +1,459 @@
+{
+  "_groups": {
+    "4. Accelerators & OOT/NPU Backends": "4. Aceleradores y backends OOT/NPU",
+    "3. CPU SIMD, NUMA Slab & BLIS Engine": "3. SIMD de CPU, NUMA Slab y motor BLIS",
+    "2. Core: Zero-NULL Memory & Traits": "2. Núcleo: memoria cero NULL y traits",
+    "1. OS PAL (Dynamic Driver Firewall)": "1. PAL del SO (cortafuegos dinámico de controladores)"
+  },
+  "accel-backends": {
+    "summary": "Resumen de los cinco backends de aceleradores cargados en tiempo de ejecución que implementan `HardwareDevice` sin enlace en compilación a SDKs de fabricantes: `CudaDevice`, `RocmDevice`, `MetalDevice`, `VulkanDevice` y `TpuDevice` (API C PJRT de OpenXLA).",
+    "why": "Distribuye un único binario en Rust puro que descubre silicio NVIDIA, AMD, Apple Silicon, Vulkan 1.3 y Google TPU/PJRT en ejecución, respetando estrictamente el orden de liberación `_lib` al final de RFC 1857 y las guardas `ForkEpochStamp`.",
+    "internals": "Cada `*ApiVTable` mantiene `_lib: Arc<DynamicLib>` estrictamente como su campo final (RFC 1857). `MetalApiVTable` mantiene `_system_lib`, `_objc_lib` y `_metal_lib` estrictamente al final. `CudaDriverApiVTable` almacena en caché la biblioteca cargada en un `OnceLock` y comprueba el contexto primario TLS en cada llamada. Códigos de tipo de búfer PJRT exportados a todos los lenguajes: `U8=6`, `F16=10`, `F32=11`, `BF16=13`; semántica de host `immutable=0`.",
+    "params": [
+      "API del controlador NVIDIA CUDA (`cuGetProcAddress_v2`, ABI mín. `12000`, `SystemOnly`). Servicios opcionales: NVRTC (`libnvrtc.so.13/.12`), cuBLASLt (`libcublasLt.so.12`), cuFFT (`libcufft.so.11`), VMM, Graph Capture, GreenContext.",
+      "Controlador AMD ROCm/HIP (`libamdhip64.so.6`) con carga HSACO y `HiprtcCompiler` opcional (`libhiprtc.so.6`).",
+      "Cómputo Apple Metal UMA mediante vtable tipada de `objc_msgSend` (sin UB por varargs), `MtlSize` de 24B, compilación MSL/metallib y sincronización de línea temporal `MTLSharedEvent`.",
+      "Cómputo portátil Vulkan 1.2/1.3 (`libvulkan.so.1`) con pipelines SPIR-V, búferes de almacenamiento, push constants, DMA `vkCmdCopyBuffer` y sincronización `VkFence`.",
+      "API C PJRT de OpenXLA (`GetPjrtApi`, `PjrtApiRaw` de 608B verificado frente a `pjrt_c_api.h`) con compilación StableHLO, transferencias HBM `PJRT_Buffer` y sincronización `PJRT_Event`."
+    ],
+    "returns": "Cada backend expone `enumerate_all()`, que devuelve un `Vec` vacío cuando su controlador de ejecución está ausente.",
+    "errors": [
+      "La API C del fabricante devolvió un código de estado distinto de cero (por ejemplo, `hipError_t`, `VkResult`, `PJRT_Error`).",
+      "Se detectó discrepancia de `ForkEpochStamp` en operaciones CUDA/HIP."
+    ],
+    "compare": {
+      "bad_title": "Crates de SDK de fabricante en compilación por backend",
+      "good_title": "Backends `HardwareDevice` por `dlopen` en ejecución sin SDK"
+    }
+  },
+  "blis-gemm-f32": {
+    "summary": "GEMM BLIS por bloques de caché (`C = alpha * A * B + beta * C`) despachado mediante `SimdKernelVTable::global()` usando el microkernel en mosaico de registros AVX2+FMA `6×16` (o escalar `4×4`).",
+    "why": "Multiplicación matricial en Rust puro con cero dependencias de ejecución de OpenBLAS/MKL. Los paneles se empaquetan en bloques adaptados a L1/L2/L3 (`kc=256`, `mc≈72`, `nc≈256`) con 12 acumuladores YMM en x86_64.",
+    "internals": "Lee `mr = vt.preferred_mr` (6 para AVX2, 4 para escalar) y `nr = vt.preferred_nr` (16 para AVX2, 4 para escalar). Calcula `mc_max = (72 / mr) * mr`, `nc_max = (256 / nr) * nr`, `kc_max = 256`. Los mosaicos de borde se ejecutan mediante un búfer temporal `c_tile[mr * nr]`. `CpuDevice::gemm_f32_parallel` reparte bloques de filas en franjas a través de `CpuWorkStealingPool`.",
+    "params": [
+      "Dimensiones de matrices en orden por filas: `A[m, k]`, `B[k, n]`, `C[m, n]`.",
+      "Escalares de combinación lineal para `C = alpha * A * B + beta * C`.",
+      "Slices en orden por filas con dimensiones principales `lda`, `ldb`, `ldc`."
+    ],
+    "returns": "Escribe `C` en el lugar en Rust/C/C++/C#; devuelve un arreglo de salida materializado en Python/TypeScript.",
+    "compare": {
+      "bad_title": "Bucle triple anidado ingenuo con mala reutilización de caché",
+      "good_title": "`blis_gemm_f32` AVX2+FMA por bloques de caché"
+    }
+  },
+  "compiled-kernel": {
+    "summary": "Manejador de kernel compilado compatible con `dyn` (`Any + Send + Sync + 'static`) creado a partir de `KernelSpec` y despachado mediante `HardwareDevice::launch`.",
+    "why": "Desacopla los formatos de artefactos de kernel (código máquina CPU W^X, fn estática, CUDA PTX/CUBIN/NVRTC, ROCm HSACO/HIPRTC, Metal MSL/metallib, Vulkan SPIR-V, TPU StableHLO) del bucle de despacho.",
+    "internals": "`KernelSpec::validate()` asegura que `name`, `entry_point` y `binary` no estén vacíos antes de llegar a los compiladores de backend. La conversión descendente mediante `downcast_ref::<T>()` permite a los backends recuperar su manejador concreto de función o pipeline sin sobrecarga.",
+    "params": [
+      "Descriptor que contiene `name`, `entry_point`, `fallback_entry_point` opcional, `target_kind`, `format_tag` y slice `binary`."
+    ],
+    "returns": "Manejador compilado opaco (`CpuCompiledKernel`, `CudaCompiledKernel`, `RocmCompiledKernel`, `MetalCompiledKernel`, `VulkanCompiledKernel`, `TpuCompiledExecutable`).",
+    "errors": [
+      "Falla la compilación NVRTC/HIPRTC/MSL/SPIR-V/StableHLO (incluye el registro del compilador).",
+      "La API de lanzamiento del backend devuelve un código de estado distinto de cero.",
+      "`format_tag` no está soportado por el dispositivo objetivo."
+    ],
+    "compare": {
+      "bad_title": "Codificar CUDA PTX de forma fija en todas partes",
+      "good_title": "`KernelSpec` con etiqueta de formato + `CompiledKernel`"
+    }
+  },
+  "cpu-work-stealing-pool": {
+    "summary": "Pool persistente de hilos con robo de trabajo (extracción local LIFO, robo remoto FIFO), espera activa adaptativa, barrera de despertar Dekker y ayudantes seguros `parallel_for` para slices disjuntos.",
+    "why": "Elimina la sobrecarga de creación de hilos y tormentas de futex durante operaciones tensoriales consecutivas, permitiendo paralelizar slices mutables sin escribir conversiones inseguras de punteros.",
+    "internals": "Usa `WorkStealingDeque<T>` (`Mutex<VecDeque<T>>`) por trabajador. Los trabajadores giran hasta 4096 iteraciones con `core::hint::spin_loop()` antes de aparcarse en `Condvar`, emparejado con una comprobación Dekker `SeqCst` sobre `active_tasks`/`sleeping_workers` para evitar despertares perdidos. `dispatch_lock` serializa llamadas concurrentes a `parallel_for` para que los closures prestados en pila sigan siendo sólidos.",
+    "params": [
+      "Cantidad total de trabajadores incluyendo el hilo llamante como trabajador 0 (crea `count - 1` hilos en segundo plano llamados `synop-cpu-{wid}`).",
+      "Rango de trabajo `[0, total)` y tamaño mínimo de fragmento; divide hasta en `2 * n_threads` fragmentos."
+    ],
+    "returns": "`parallel_for` bloquea hasta que cada fragmento finaliza y el trabajador 0 termina.",
+    "compare": {
+      "bad_title": "Crear un `std::thread` por cada fila de GEMM",
+      "good_title": "`CpuWorkStealingPool` persistente"
+    }
+  },
+  "csprng": {
+    "summary": "Fachada de PRNG criptográficamente seguro del SO sin crates externos que lee `/dev/urandom` en Unix para sembrar claves Philox4x32 y bytes aleatorios.",
+    "why": "Elimina semillas débiles basadas en marcas de tiempo y dependencias criptográficas externas pesadas al generar semillas de ejecución, claves de dropout o bytes de nonce en Rust, C99, C++, Python, TS y C#.",
+    "internals": "Lee cantidades exactas de bytes mediante `std::io::Read::read_exact` sobre `/dev/urandom` bajo `#[cfg(unix)]` y decodifica `u64` / `[u32; 2]` usando `from_le_bytes`.",
+    "params": [
+      "Slice mutable de salida rellenado con bytes aleatorios del SO (un slice vacío devuelve `Ok(())` de inmediato)."
+    ],
+    "returns": "Búfer rellenado, semilla `u64` little-endian sin sesgo o par de claves Philox4x32 de 64 bits.",
+    "errors": [
+      "La apertura o lectura de `/dev/urandom` falla con un error del SO.",
+      "Invocado en un destino no Unix sin un backend de entropía implementado."
+    ],
+    "compare": {
+      "bad_title": "Sembrar a partir del reloj del sistema",
+      "good_title": "Entropía CSPRNG del SO mediante `Csprng`"
+    }
+  },
+  "denormal-guard": {
+    "summary": "Guarda RAII `!Send + !Sync` que alterna los bits FTZ (bit 15) y DAZ (bit 6) de MXCSR en x86_64 y restaura el estado previo exacto del registro al liberarse.",
+    "why": "Los flotantes subnormales IEEE-754 provocan asistencias de microcódigo en CPUs x86_64 que pueden ralentizar las matemáticas densas entre 10x y 100x. Hacer que la guarda sea `!Send + !Sync` impide restaurar el MXCSR de un hilo en otro hilo.",
+    "internals": "Usa ensamblador en línea `stmxcsr` / `ldmxcsr` en x86_64 con `options(nostack, preserves_flags)`. En destinos distintos de x86_64 compila a una guarda sin operación ni modificación para mantener la portabilidad.",
+    "params": [
+      "`DenormalMode::FlushToZero` (activa FTZ+DAZ) o `DenormalMode::Preserve` (limpia FTZ+DAZ)."
+    ],
+    "returns": "Guarda de ámbito que restaura los bits MXCSR guardados mediante `ldmxcsr` en `Drop` si fueron modificados.",
+    "compare": {
+      "bad_title": "Mutar MXCSR globalmente sin restaurar",
+      "good_title": "Guarda RAII con ámbito `DenormalGuard`"
+    }
+  },
+  "device-addr": {
+    "summary": "Envoltorio transparente de 8 bytes alrededor de `NonZeroU64` que excluye físicamente la dirección de dispositivo `0x0` (NULL) a nivel de tipo.",
+    "why": "Los punteros GPU `u64` crudos permiten silenciosamente que `0x0` se propague hacia `cuLaunchKernel` o copias DMA. `DeviceAddr` hace que NULL sea irrepresentable sin sobrecarga en ejecución.",
+    "internals": "Debido a que `NonZeroU64` tiene un nicho en 0, `Option<DeviceAddr>` también ocupa 8 bytes (tamaño ABI idéntico a `u64`). `Display` formatea como hexadecimal en minúsculas de 16 dígitos (`0x{:016x}`).",
+    "params": [
+      "Dirección virtual cruda de dispositivo; `0` devuelve `None`.",
+      "Desplazamiento en bytes sumado con comprobación de desbordamiento."
+    ],
+    "returns": "`Some(DeviceAddr)` cuando es distinto de cero y no desborda; `get()` devuelve el `u64` garantizado distinto de cero.",
+    "errors": [
+      "`raw == 0` o `checked_add` desborda `u64::MAX`."
+    ],
+    "compare": {
+      "bad_title": "Aritmética de punteros `u64` sin verificar",
+      "good_title": "`DeviceAddr` basado en `NonZeroU64` con `checked_add`"
+    }
+  },
+  "device-backing": {
+    "summary": "Enum de respaldo de búfer estructuralmente no nulo que separa búferes `Empty` de cero bytes de `Allocated { addr: DeviceAddr, len: NonZeroUsize }`.",
+    "why": "Los tensores de cero bytes no necesitan ningún campo de dirección, mientras que los búferes no vacíos deben portar tanto un `DeviceAddr` no nulo como una longitud no nula. Los estados corruptos `(raw_ptr == 0, byte_len > 0)` fallan de inmediato con `HalError::NullPointer`.",
+    "internals": "`DeviceBuffer::backing()` delega directamente en `DeviceBacking::from_raw(self.raw_ptr() as u64, self.byte_len(), \"DeviceBuffer::backing\")`, y `DeviceBuffer::require_device_addr()` encadena `backing()?.require_allocated(op)`.",
+    "params": [
+      "Entero de puntero crudo de dispositivo proveniente de un búfer de backend.",
+      "Longitud en bytes del búfer; `0` produce `Empty` independientemente de `raw_ptr`.",
+      "Etiqueta de operación incrustada en `HalError::NullPointer` si falla la validación."
+    ],
+    "returns": "Respaldo validado `Empty` o `Allocated`, o el par desempaquetado no nulo `(addr, len)`.",
+    "errors": [
+      "`from_raw` observa `byte_len > 0 && raw_ptr == 0`, o se llama a `require_allocated` sobre `Empty`."
+    ],
+    "compare": {
+      "bad_title": "Centinela de puntero anulable (0 == vacío o error)",
+      "good_title": "Variantes de enum distintas `Empty` frente a `Allocated`"
+    }
+  },
+  "device-buffer": {
+    "summary": "Trait de búfer de memoria de hardware compatible con `dyn` (`Any + Send + Sync + 'static`) con ayudantes integrados de validación no nula `DeviceBacking`.",
+    "why": "Abstrae `CpuBuffer` de host alineado a 64B, memoria de dispositivo CUDA, asignaciones ROCm HIP, búferes compartidos UMA Apple Metal, búferes de almacenamiento Vulkan y búferes HBM de TPU tras una única interfaz segura.",
+    "internals": "Los backends discretos (`CudaBuffer`, `RocmBuffer`, `TpuBuffer`) devuelven `None` desde `as_host_slice()` para que los llamantes transfieran mediante `CopyEndpoint` y `HardwareDevice::copy_async()`. Los backends visibles por host (`CpuBuffer`, `MetalBuffer` UMA) exponen los slices directamente.",
+    "params": [
+      "Etiqueta de operación reportada por `require_device_addr` sobre búferes `Empty` o NULL."
+    ],
+    "returns": "Respaldo o dirección no nula para despacho, o `Some(&[u8])` para búferes accesibles por host / UMA (`None` en VRAM de GPU discreta).",
+    "errors": [
+      "Un búfer no vacío reporta `raw_ptr() == 0`, o se llama a `require_device_addr()` sobre un búfer vacío."
+    ],
+    "compare": {
+      "bad_title": "Asumir que todo búfer es desreferenciable desde CPU",
+      "good_title": "Ramificar según `as_host_slice()` o `copy_async()`"
+    }
+  },
+  "driver-probe-spec": {
+    "summary": "Especificación declarativa y sin panics de descubrimiento de controladores que devuelve `DriverProbeResult::{Found, NotInstalled, IncompatibleAbi}` en una única apertura libre de TOCTOU.",
+    "why": "Reemplaza secuencias frágiles de sondear y luego reabrir y los enlaces de SDK en compilación. Cada backend (CUDA, NVRTC, cuBLASLt, cuFFT, HIP, HIPRTC, Metal, Vulkan, PJRT) declara sus rutas candidatas exactas, símbolos requeridos y versión mínima de ABI.",
+    "internals": "Mueve el `Arc<DynamicLib>` exacto abierto durante el sondeo directamente dentro de `DriverProbeResult::Found` sin cerrar ni reabrir la ruta. Usado por `CudaDriverApiVTable::PROBE_SPEC` (`min_abi_version` `12000`, `SystemOnly`), `NvrtcCompiler`, `CublasLtApiVTable`, `CufftApiVTable`, `HipDriverApiVTable`, `HiprtcCompiler`, `MetalApiVTable`, `VulkanApiVTable` y `PjrtApiVTable`.",
+    "params": [
+      "Nombres o rutas de biblioteca candidatas ordenadas por SO.",
+      "Símbolos verificados como presentes antes de aceptar la biblioteca.",
+      "Consulta opcional de ABI en ejecución (por ejemplo, `cuDriverGetVersion >= 12000` para CUDA).",
+      "Versión entera mínima de ABI aceptada."
+    ],
+    "returns": "`Found { lib, path, abi_version }`, `NotInstalled { driver_name, tried_candidates }` o `IncompatibleAbi { path, found_abi_version, min_required_abi, missing_symbol }`.",
+    "errors": [
+      "Ninguna de las bibliotecas candidatas del SO pudo abrirse.",
+      "Falta un símbolo requerido, `abi_probe_fn` falló o devolvió una versión `< min_abi_version`."
+    ],
+    "compare": {
+      "bad_title": "Comprobar si la ruta existe y reabrir más tarde",
+      "good_title": "`DriverProbeSpec::probe()` de apertura única"
+    }
+  },
+  "dynamic-lib": {
+    "summary": "Manejador RAII propietario de una biblioteca compartida cargada dinámicamente y respaldo de búsquedas tipadas `SymbolResolver` con seguridad de orden de liberación según RFC 1857.",
+    "why": "Evita que `dlclose()` descargue un controlador de fabricante mientras contextos GPU, streams o punteros a funciones de vtable siguen activos. `RawSymbolPtr` también comprueba tamaño y alineación de puntero en tiempo de compilación.",
+    "internals": "Cada vtable de backend (`CudaDriverApiVTable`, `HipDriverApiVTable`, `MetalApiVTable`, `VulkanApiVTable`, `PjrtApiVTable`) almacena `_lib: Arc<DynamicLib>` como su ÚLTIMO campo. Bajo RFC 1857 de Rust, los campos de un struct se liberan de arriba hacia abajo, por lo que el cierre del controlador termina antes de ejecutar `dlclose`. `RawSymbolPtr::transmute_fn` ejecuta una aserción `const` verificando `size_of::<F>() == size_of::<usize>()` y `align_of::<F>() == align_of::<usize>()`.",
+    "params": [
+      "Nombre de biblioteca o ruta absoluta validada contra la política y bytes NUL.",
+      "Ruta absoluta canonicalizada mediante `PathNormalizer::validate_explicit_library_path` antes de abrir.",
+      "Nombre exacto de exportación C ABI a resolver."
+    ],
+    "returns": "Devuelve un manejador de biblioteca RAII `Send+Sync`, un `RawSymbolPtr` `!Send+!Sync` o un `SymbolResolver` que retiene `Arc<DynamicLib>`.",
+    "errors": [
+      "La ruta de entrada contiene `'\\0'`.",
+      "Se pasó un nombre relativo bajo `ExplicitAbsPathOnly`.",
+      "`OsPal::open_library` devolvió `PalError::NotFound`.",
+      "El símbolo C solicitado no existe en la biblioteca cargada."
+    ],
+    "compare": {
+      "bad_title": "`_lib` colocado ANTES del campo de contexto",
+      "good_title": "`_lib` estrictamente al FINAL (RFC 1857)"
+    }
+  },
+  "enumerate-all-devices": {
+    "summary": "Sondea CPU, CUDA, ROCm/HIP, Apple Metal, Vulkan 1.3 Compute, Google TPU (PJRT) y plugins OOT/NPU registrados en un único `Vec<Arc<dyn HardwareDevice>>`.",
+    "why": "Nunca entra en pánico cuando faltan controladores de fabricante. Garantiza que el índice 0 sea siempre `CpuDevice::new(0)` para que equipos portátiles y nodos de CI solo con CPU funcionen de inmediato.",
+    "internals": "Invoca `CpuDevice::new(0)`, `CudaDevice::enumerate_all()`, `RocmDevice::enumerate_all()`, `MetalDevice::enumerate_all()`, `VulkanDevice::enumerate_all()`, `TpuDevice::enumerate_all()` y añade `HalDeviceRegistry::registered_devices()`.",
+    "returns": "Lista ordenada de dispositivos: CPU, CUDA, ROCm, Metal, Vulkan, TPU (PJRT) y luego plugins de `HalDeviceRegistry`.",
+    "errors": [
+      "Solo se devuelve si un controlador instalado falla de forma inesperada durante la enumeración (los controladores ausentes producen limpiamente 0 dispositivos)."
+    ],
+    "compare": {
+      "bad_title": "Asumir que GPU 0 existe al iniciar",
+      "good_title": "`enumerate_all_devices()` unificado sin panics"
+    }
+  },
+  "execution-stream": {
+    "summary": "Trait de stream de ejecución compatible con `dyn` identificado por un `StreamKey` de 24 bytes con relleno cero (`DeviceHandle` + `StreamId` + `StreamGenId` monotónico).",
+    "why": "Previene la confusión ABA cuando los IDs de stream se reciclan en pools emparejando cada `StreamId` de 4 bytes con un `StreamGenId` monotónico de 8 bytes.",
+    "internals": "El diseño de `StreamKey` se verifica en tiempo de compilación en 24 bytes / alineación 8: `DeviceHandle` (8B) + `StreamId` (4B) + `_pad` (4B puesto a cero) + `StreamGenId` (8B). Implementado por `CpuStream`, `CudaStream`, `RocmStream`, `MetalStream`, `VulkanStream` y `TpuStream`.",
+    "params": [
+      "Prioridad de planificación (`Low`, `Normal`, `High`, `Realtime`) mapeada a los rangos de prioridad del controlador del backend.",
+      "Disciplina de arrendamiento `Dedicated` o `Pooled` pasada a `create_stream`."
+    ],
+    "returns": "`StreamKey` exacto de 24 bytes (alineación 8, `_pad: u32` explícitamente a cero), dispositivo propietario y prioridad.",
+    "errors": [
+      "La operación apunta a un manejador de stream cerrado.",
+      "La cola de comandos acotada alcanzó su capacidad.",
+      "Se intentó sincronización del host mientras la captura de grafo CUDA estaba activa."
+    ],
+    "compare": {
+      "bad_title": "Índice de stream `u32` desnudo",
+      "good_title": "`StreamKey` de 24B con `StreamGenId` monotónico"
+    }
+  },
+  "fork-epoch-stamp": {
+    "summary": "Marca de vida del proceso `(pid, epoch)` capturada al crear recursos GPU para detectar `fork()` y rechazar contextos obsoletos del padre en procesos hijos.",
+    "why": "`fork()` en POSIX duplica punteros de espacio de usuario mientras deja los contextos del controlador CUDA/HIP del kernel vinculados al PID padre. Usarlos en un hijo provoca corrupción silenciosa o fallos graves del controlador.",
+    "internals": "Lee `std::process::id()` y fija `epoch = pid as u64`. El espejo C ABI `SynopForkEpochInfo` mide exactamente 16 bytes (`generation: u64`, `pid: u32`, `is_valid_in_current_process: u8`, `_pad0: [u8; 3]`).",
+    "params": [
+      "Marca previamente capturada almacenada en un contexto GPU, búfer o stream."
+    ],
+    "returns": "`Ok(())` cuando `pid` y `epoch` coinciden con el proceso actual; `Err((expected_epoch, actual_epoch))` tras `fork()`.",
+    "errors": [
+      "El backend mapea `Err((expected, actual))` cuando un proceso hijo llama a un contexto GPU propiedad del padre."
+    ],
+    "compare": {
+      "bad_title": "Reutilizar el contexto CUDA padre tras `fork()`",
+      "good_title": "Verificar `ForkEpochStamp` antes de llamar al controlador"
+    }
+  },
+  "gpu-arch-profile": {
+    "summary": "Perfil de capacidades por generación de hardware (SM70–SM121, ROCm, Metal, Vulkan, TPU, CPU, OOT) que dirige el enrutamiento de FlashAttention, las compuertas TMEM/wgmma y las banderas FP8/NVFP4.",
+    "why": "Separa de forma crítica Hopper SM90 (`wgmma`), Blackwell DC SM100/103 (256 KB TMEM + `tcgen05.mma`, SIN `wgmma`) y Blackwell Workstation SM120/121 (`mma.sync` escalado por bloque, SIN TMEM, SIN `tcgen05`, SIN `wgmma`) para que los kernels nunca emitan instrucciones PTX ilegales.",
+    "internals": "Tabla de consulta `const` pura sin asignaciones. Mapea SM70/75 -> `Fa1Tiled` (sin BF16), SM80/86/89 -> `Fa2WarpMma` (FP8 TensorCore en SM89), SM90 -> `Fa3HopperWgmmaTma` (228 KB SMEM, `wgmma=true`), SM100/103 -> `Fa4BlackwellTcgen05Tmem` (256 KB TMEM, `tcgen05=true`, `wgmma=false`), SM120/121 -> `Fa2Sm120BlockScaled` (100 KB SMEM, `tmem=0`, `wgmma=false`, `nvfp4=true`).",
+    "params": [
+      "Capacidad de cómputo CUDA (por ejemplo, `(8, 9)` para Ada, `(9, 0)` para Hopper, `(10, 0)` para B200, `(12, 0)` para RTX 5090 / SM120).",
+      "Versión a comprobar: `SdpaFallback`, `Fa1Tiled`, `Fa2WarpMma`, `Fa2Sm120BlockScaled`, `Fa3HopperWgmmaTma`, `Fa4BlackwellTcgen05Tmem`."
+    ],
+    "returns": "Perfil `const` exacto (POD C99 de 120B `SynopGpuArchProfileInfo`) o respuesta booleana de compatibilidad de ISA.",
+    "compare": {
+      "bad_title": "Asumir que `compute_major >= 9` soporta `wgmma`",
+      "good_title": "Condicionar por banderas de capacidad de `GpuArchProfile`"
+    }
+  },
+  "hal-device-registry": {
+    "summary": "Registro global del proceso seguro entre hilos para plugins Out-of-Tree (`kind.is_oot()`), NPU (`DeviceKind::NPU`) y API C PJRT de OpenXLA (`.so`) de terceros.",
+    "why": "Permite que los fabricantes de hardware agreguen aceleradores personalizados en ejecución sin recompilar `synop-hal` ni modificar sentencias `match` del núcleo.",
+    "internals": "Respaldado por `OnceLock<RwLock<Vec<Arc<dyn HardwareDevice>>>>`. `registered_devices()` clona la instantánea del vector `Arc` para que los lectores nunca sostengan el bloqueo durante la ejecución en el dispositivo.",
+    "params": [
+      "Implementación de backend personalizada para añadir al registro global.",
+      "Ruta a un plugin API C PJRT de OpenXLA que exporte `GetPjrtApi`.",
+      "Etiqueta `DeviceKind` objetivo (por ejemplo, `TPU`, `NPU` o `OOT`)."
+    ],
+    "returns": "`register_pjrt_plugin` devuelve el conteo de dispositivos direccionables recién registrados.",
+    "errors": [
+      "El plugin PJRT no se puede abrir o le falta `GetPjrtApi`.",
+      "`PJRT_Api` tiene `struct_size < 608` o falla `PJRT_Plugin_Initialize`."
+    ],
+    "compare": {
+      "bad_title": "Enum de backend fijo que exige bifurcar el repositorio",
+      "good_title": "`HalDeviceRegistry` dinámico + API C PJRT"
+    }
+  },
+  "hal-error": {
+    "summary": "Taxonomía unificada de errores de Capa 0 que cubre invalidación por fork, violaciones de sincronización en captura, OOM, punteros NULL, fallos de eventos/streams, desajustes de VMM, errores de compilación/lanzamiento de kernels y `PalError`/`LoaderError` envueltos.",
+    "why": "Cada backend `HardwareDevice` mapea códigos enteros específicos del fabricante (`cuResult`, `hipError_t`, `VkResult`, `PJRT_Error`) a variantes estructuradas de `HalError` con predicados auxiliares (`is_oom`, `is_fork_invalid`, `is_not_ready`, `is_transport_aborted`).",
+    "internals": "Usa `Box<str>` y `&'static str` para que `HalError` permanezca compacto en la pila en la ruta rápida `Ok` de `HalResult<T>`. Deriva `PartialEq + Eq` para aserciones deterministas de error en pruebas.",
+    "returns": "Implementa `Display`, `std::error::Error`, `From<PalError>`, `From<LoaderError>` y los predicados `is_oom()`, `is_fork_invalid()`, `is_not_ready()`, `is_transport_aborted()`.",
+    "errors": [
+      "Se suministró un puntero de dispositivo cero para un búfer no vacío o una dirección requerida.",
+      "Discrepancia de `ForkEpochStamp` en un proceso hijo creado por fork.",
+      "Falló la reserva de memoria del backend por memoria insuficiente."
+    ],
+    "compare": {
+      "bad_title": "`Result<T, String>` opaco que pierde la clase de error",
+      "good_title": "`HalError` tipado con predicados de recuperación"
+    }
+  },
+  "hal-event-token": {
+    "summary": "Token de evento ABI C99 exacto de 24 bytes, `align(8)` y relleno cero que empaqueta `DeviceHandle`, `StreamId`, ranura generacional de pool y valor de línea temporal.",
+    "why": "Permite dependencias entre streams sin asignaciones y pooling de eventos seguro ante ABA en backends CPU, CUDA, ROCm, Metal, Vulkan y TPU con paridad byte a byte en C99.",
+    "internals": "Diseño verificado en tiempo de compilación mediante `const assert!` en `core/types.rs`: `DeviceHandle` (8B) + `StreamId` (4B) + `pool_slot` (4B) + `timeline_value` (8B) = 24B sin relleno implícito. `is_dominated_by` permite omitir esperas redundantes en el mismo stream.",
+    "params": [
+      "Manejador de dispositivo propietario de 8 bytes (kind + id).",
+      "Identificador de stream de 4 bytes dentro del dispositivo.",
+      "Empaquetado `(slot_gen << 16) | slot_idx`, o `SLOT_NONE` (`u32::MAX`).",
+      "Secuencia monotónica de línea temporal (`0` = inválido)."
+    ],
+    "returns": "Token copiable de 24 bytes pasado a `query_event`, `wait_event` y `elapsed_ms`.",
+    "errors": [
+      "El token es inválido, pertenece a otro dispositivo o tiene índice/generación de ranura obsoleto.",
+      "Al backend no le quedan ranuras de evento libres al llamar a `record_event`.",
+      "El evento aún no ha terminado en una consulta bloqueante o en `elapsed_ms`.",
+      "Se invocó `elapsed_ms` sobre un token registrado sin `EventFlags::ENABLE_TIMING`."
+    ],
+    "compare": {
+      "bad_title": "Objeto de evento asignado en heap por cada espera",
+      "good_title": "`HalEventToken` `Copy` de 24 bytes en pila"
+    }
+  },
+  "hardware-device": {
+    "summary": "Trait central de hardware compatible con `dyn` (cero tipos asociados, cero métodos genéricos) que unifica asignación, streams, eventos, compilación, lanzamiento y DMA asíncrono.",
+    "why": "Permite que `CpuDevice`, `CudaDevice`, `RocmDevice`, `MetalDevice`, `VulkanDevice`, `TpuDevice` y plugins externos de NPU coexistan dentro de un único `Vec<Arc<dyn HardwareDevice>>` sin propagación viral de genéricos.",
+    "internals": "Impone seguridad de objeto (compatibilidad `dyn`) por diseño para que los plugins puedan registrarse dinámicamente mediante `HalDeviceRegistry`. `supported_extensions()` devuelve una máscara de bits `DeviceExtensionSet` de 4 bytes derivada de `DeviceCapabilitiesTable`.",
+    "params": [
+      "Tamaño de asignación, alineación y banderas C99 `AllocHint` de 16B (`ZERO_INIT`, `HOST_PINNED`, `HOST_VISIBLE_UMA`, etc.).",
+      "Especificación de artefacto de kernel sin asignaciones con `target_kind` y `format_tag` (PTX, NVRTC, HSACO, MSL, SPIR-V, StableHLO, W^X).",
+      "Paquete de lanzamiento sin asignaciones que contiene `LaunchGrid`, referencias a búferes, escalares `u64` y push constants.",
+      "Extremos host/dispositivo validados y tamaño de transferencia para copia DMA."
+    ],
+    "returns": "Cada método falible devuelve `HalResult<T>` sin entrar en pánico a través de las fronteras del backend.",
+    "errors": [
+      "Se llamó a `allocate` o `launch` después de `shutdown()`.",
+      "El stream o búfer pertenece a un `DeviceHandle` distinto.",
+      "El backend no soporta el `format_tag` solicitado o copia P2P."
+    ],
+    "compare": {
+      "bad_title": "Trait cargado de genéricos que bloquea despacho `dyn`",
+      "good_title": "`HardwareDevice` compatible con `dyn`"
+    }
+  },
+  "isa-capability-probe": {
+    "summary": "Sonda de características SIMD de CPU en ejecución (Scalar, NEON, SVE, RVV, AVX2+FMA, AVX-512F, AVX-512 BF16/VNNI) con anulación `SYNOP_CPU_ISA` solo para degradación.",
+    "why": "Permite pruebas de regresión reproducibles en niveles SIMD inferiores (por ejemplo, `SYNOP_CPU_ISA=scalar`) rechazando estrictamente actualizaciones inseguras más allá de lo que la CPU física realmente soporta (evitando `SIGILL`).",
+    "internals": "En x86_64 consulta `is_x86_feature_detected!` para `f16c`, `avx512bf16`, `avx512vnni`, `avx512f`, `avx2` y `fma`. Nota: las tablas de despacho activas en `SimdKernelVTable::for_isa` seleccionan actualmente `Avx2FmaBackend` (con o sin F16C) para niveles AVX2/AVX-512 y `ScalarIsaBackend` en caso contrario.",
+    "returns": "Instantánea de sonda copiable que controla `SimdKernelVTable::init_once` (POD C99 de 72B `SynopCpuIsaInfo`).",
+    "compare": {
+      "bad_title": "Binario compilado con `-C target-cpu=native`",
+      "good_title": "Sonda en ejecución + anulación solo para degradación"
+    }
+  },
+  "launch-grid": {
+    "summary": "Descriptor de geometría de lanzamiento ABI C99 exacto de 36 bytes, `align(4)` que porta grid 3D, block 3D, bytes de memoria compartida, dimensiones de clúster CTA y banderas de lanzamiento.",
+    "why": "Unifica grids CUDA, workgroups ROCm, threadgroups Metal, dimensiones de despacho Vulkan y fragmentación paralela de CPU en un único struct POD validado con soporte para clústeres Hopper/Blackwell.",
+    "internals": "Verificado en tiempo de compilación en 36 bytes / alineación 4: `grid` (12B) + `block` (12B) + `shared_mem_bytes` (4B) + `cluster_dims` (6B) + `flags` (2B) = 36B. La instantánea C99 `SynopLaunchGridInfo` ocupa 40 bytes.",
+    "params": [
+      "Dimensiones del grid (todos los componentes deben ser distintos de cero).",
+      "Dimensiones de block/threadgroup (todos los componentes deben ser distintos de cero).",
+      "Tamaño de memoria compartida dinámica por bloque en bytes.",
+      "Dimensiones de clúster CTA para hardware SM90/SM100."
+    ],
+    "returns": "Descriptor validado de 36 bytes; `total_threads()` usa multiplicación `u64` comprobada para proteger contra desbordamientos.",
+    "errors": [
+      "Alguna dimensión de grid o block es `0` durante `validate()`."
+    ],
+    "compare": {
+      "bad_title": "Tuplas enteras crudas sin validar",
+      "good_title": "`LaunchGrid` de 36B validado"
+    }
+  },
+  "numa-slab-allocator": {
+    "summary": "Caché slab NUMA por clase de tamaño (4 KiB, 64 KiB, 256 KiB, 1 MiB) más `mmap`/`madvise(MADV_HUGEPAGE)` THP en Linux >= 2 MiB con fallos de página paralelos opcionales al primer toque.",
+    "why": "Reduce la sobrecarga de llamadas al sistema en búferes tensoriales pequeños repetidos mediante listas libres por clase, y disminuye fallos de TLB en búferes grandes de pesos/activaciones usando páginas enormes transparentes de 2 MiB.",
+    "internals": "Usa `mmap`/`madvise`/`munmap` directos de Linux sin crates externos. Los destinos distintos de Linux recurren a `std::alloc::alloc_zeroed` alineado a 64 bytes.",
+    "params": [
+      "Tamaño solicitado en bytes (`<= 1 MiB` entra en clases slab; `>= 2 MiB` activa `madvise` THP en Linux).",
+      "`Default`, `PreferTransparent`, `Explicit2MiB` o `Never` (emite `MADV_NOHUGEPAGE`).",
+      "Pone a cero los bloques slab reutilizados antes de devolverlos (un `mmap` anónimo nuevo ya viene puesto a cero por el kernel).",
+      "Cuando es `Some` en asignaciones `mmap` grandes, provoca el fallo de páginas de 4 KiB en paralelo entre trabajadores."
+    ],
+    "returns": "`SlabAllocation` RAII con `ptr`, `byte_len` y `SlabBacking::{SlabClass(idx), OsMmap { mapped_len, thp_advised }}`; vuelve a la lista libre (máx. 32/clase) o ejecuta `munmap` en `Drop`.",
+    "errors": [
+      "`mmap` devolvió `MAP_FAILED` o NULL (mapeado a `HalError::OutOfMemory` por `CpuDevice::allocate_numa_slab`)."
+    ],
+    "compare": {
+      "bad_title": "`malloc`/`free` repetidos de búferes de 4 MiB",
+      "good_title": "`NumaSlabAllocator` con THP y listas libres"
+    }
+  },
+  "nvrtc-target-resolver": {
+    "summary": "Resuelve banderas `--gpu-architecture=compute_*` de NVRTC (`compute_70..compute_121a`) con recorte automático para toolkits CUDA antiguos.",
+    "why": "Ejecutar `libnvrtc` de CUDA 12.4 contra una GPU Blackwell SM100/SM120 falla si se pasa `compute_100a` o `compute_120a` a ciegas. `NvrtcTargetResolver` recorta la bandera y degrada limpiamente `effective_fa` a `Fa2WarpMma`.",
+    "internals": "Calcula `ver_code = nvrtc_major * 100 + nvrtc_minor` (por ejemplo, `12.8 -> 1208`). SM121 requiere `>= 1209` para `compute_121a`; SM120/SM100 requieren `>= 1208` para `compute_120a`/`compute_100a`; SM90 requiere `>= 1200` para `compute_90a`. Al recortar desde `sm_arch >= 100` a `compute_90/89`, `effective_fa` pasa a `FlashAttentionVersion::Fa2WarpMma`.",
+    "params": [
+      "Número SM físico de la GPU (`major * 10 + minor`, por ejemplo `89`, `90`, `100`, `103`, `120`, `121`).",
+      "Versión de `libnvrtc` cargada devuelta por `nvrtcVersion`."
+    ],
+    "returns": "Contiene `requested_sm`, `resolved_sm`, `arch_flag`, `clamped_by_toolkit` y `effective_fa` (POD C99 de 124B `SynopNvrtcTargetInfo`).",
+    "compare": {
+      "bad_title": "Fijar `--gpu-architecture=compute_120a` de forma rígida",
+      "good_title": "`NvrtcTargetResolver` consciente del toolkit"
+    }
+  },
+  "os-pal": {
+    "summary": "Cortafuegos del SO sin dependencias que aísla `dlopen`, `dlsym`, `dlclose`, canonicalización, comprobaciones de enlaces simbólicos y `sysconf(_SC_PAGESIZE)` de POSIX.",
+    "why": "Confina cada bloque `#[cfg(target_os)]` y cada llamada cruda FFI a libc dentro de un único módulo para que las capas HAL superiores sean agnósticas a la plataforma y nunca fallen al arrancar cuando faltan SDKs de fabricantes.",
+    "internals": "Invoca `dlopen` con `RTLD_NOW | RTLD_LOCAL` tras limpiar un `dlerror()` obsoleto para que las tablas de símbolos nunca se filtren al ámbito global y los símbolos faltantes fallen rápido. Usa `NonNull<c_void>` crudo envuelto en `RawLibHandle` (`Send+Sync`) y consulta `sysconf(_SC_PAGESIZE)` de POSIX (`30` en Linux, `29` en macOS).",
+    "params": [
+      "Nombre soname de biblioteca compartida o ruta absoluta (rechazada si contiene NUL o viola la política).",
+      "Disciplina de búsqueda: `SystemOnly`, `SystemAndBundled` o `ExplicitAbsPathOnly`.",
+      "Manejador vivo no nulo de biblioteca compartida devuelto por `open_library`.",
+      "Nombre de símbolo C terminado en NUL para buscar mediante `dlsym`."
+    ],
+    "returns": "Devuelve un manejador de biblioteca opaco `Send+Sync` más la ruta resuelta, un puntero a símbolo no nulo o el tamaño de página virtual del SO en bytes (respaldo `4096`).",
+    "errors": [
+      "La ruta contiene un byte NUL interior o es relativa bajo `ExplicitAbsPathOnly`.",
+      "`dlopen` devuelve NULL o falla la canonicalización / `symlink_metadata`.",
+      "`dlsym` devuelve NULL o el destino carece de carga dinámica."
+    ],
+    "compare": {
+      "bad_title": "`#[cfg(target_os)]` dispersos y `RTLD_GLOBAL`",
+      "good_title": "`OsPal` aislado con `RTLD_NOW | RTLD_LOCAL`"
+    }
+  },
+  "path-normalizer": {
+    "summary": "Cortafuegos de seguridad de rutas de tamaño cero que bloquea recorridos ZIP-slip, nombres reservados de Windows, bytes de control, dos puntos ADS y escapes por enlace simbólico.",
+    "why": "Los checkpoints de modelos, archivos comprimidos y rutas explícitas de plugins provienen de entradas externas no confiables. `PathNormalizer` valida cada entrada antes de tocar el sistema de archivos o llamar a `dlopen()`.",
+    "internals": "ZST de cero bytes que delega la inspección de enlaces simbólicos y canonicalización a `OsPal` para contener cero bloques `#[cfg(target_os)]`. Impone reglas de seguridad idénticas en archivos de Linux, macOS y Windows.",
+    "params": [
+      "Directorio raíz confinado dentro del cual debe permanecer `archive_entry`.",
+      "Ruta relativa estilo POSIX (máx. `4096` bytes, sin `'/'` inicial, `'..'`, `'.'`, `'\\'`, `':'` ni bytes de control).",
+      "Ruta absoluta de biblioteca compartida a canonicalizar para carga `ExplicitAbsPathOnly`."
+    ],
+    "returns": "`PathBuf` unido y confinado o ruta explícita canonicalizada de biblioteca.",
+    "errors": [
+      "Vacía, `> 4096B`, `'/'` inicial, byte de control, `'\\'`, `':'`, `'.'`, `'..'`, `'.'`/`' '` final o nombre reservado de Windows (`CON`/`PRN`/`AUX`/`NUL`/`COM1-9`/`LPT1-9`).",
+      "La ruta unida existente es un enlace simbólico o punto de análisis.",
+      "`validate_explicit_library_path` recibió una ruta no absoluta."
+    ],
+    "compare": {
+      "bad_title": "`Path::join` a ciegas sobre entradas de archivo",
+      "good_title": "`PathNormalizer::join_confined`"
+    }
+  },
+  "wx-code-buffer": {
+    "summary": "Búfer de páginas ejecutables RAII estrictamente Write-XOR-Execute (W^X): mapea `PROT_READ|PROT_WRITE`, copia código máquina, sella a `PROT_READ|PROT_EXEC` mediante `mprotect` y libera con `munmap` al soltarse.",
+    "why": "Nunca solicita memoria RWX. Sellar las páginas como lectura-ejecución garantiza que los kernels JIT emitidos no puedan parchearse silenciosamente en ejecución y hace que el búfer inmutable sea `Send + Sync` de forma segura.",
+    "internals": "Revierte el mapeo RW con `munmap` si `mprotect` falla. Usado por `CpuCompiledKernel` cuando `KernelSpec::format_tag == KernelSpec::FMT_CPU_JIT_WX`.",
+    "params": [
+      "`DeviceHandle` de CPU propietario reportado en cualquier `HalError`.",
+      "Slice no vacío de código máquina nativo que obedece la ABI System V AMD64 `CpuJitEntryFn` (`rdi=bufs`, `rsi=scalars`, `rdx=begin`, `rcx=end`)."
+    ],
+    "returns": "Búfer de páginas RX sellado alineado a `4096` bytes.",
+    "errors": [
+      "El slice `code` está vacío.",
+      "`mapped_len` desborda o `mmap` devuelve `MAP_FAILED`.",
+      "`mprotect(PROT_READ|PROT_EXEC)` falló (por ejemplo, denegación `execmem` de SELinux) o destino no Linux."
+    ],
+    "compare": {
+      "bad_title": "Mapear `PROT_READ | PROT_WRITE | PROT_EXEC` permanente",
+      "good_title": "`WxCodeBuffer` RW -> RX en dos fases"
+    }
+  }
+}

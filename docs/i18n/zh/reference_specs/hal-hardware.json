@@ -1,0 +1,459 @@
+{
+  "_groups": {
+    "4. Accelerators & OOT/NPU Backends": "4. 加速器与 OOT/NPU 后端",
+    "3. CPU SIMD, NUMA Slab & BLIS Engine": "3. CPU SIMD、NUMA Slab 与 BLIS 引擎",
+    "2. Core: Zero-NULL Memory & Traits": "2. 核心：零 NULL 内存与 trait",
+    "1. OS PAL (Dynamic Driver Firewall)": "1. OS PAL（动态驱动防火墙）"
+  },
+  "accel-backends": {
+    "summary": "全部 5 个在零编译期厂商 SDK 链接下实现 HardwareDevice 的运行时加载加速器后端总览：CudaDevice、RocmDevice、MetalDevice、VulkanDevice 与 TpuDevice（OpenXLA PJRT C API）。",
+    "why": "仅发布单个纯 Rust 二进制文件，即可在运行时发现 NVIDIA、AMD、Apple Silicon、Vulkan 1.3 与 Google TPU/PJRT 硬件，同时严格遵守 RFC 1857 _lib 末位析构顺序与 ForkEpochStamp 守卫。",
+    "internals": "每个 *ApiVTable 都严格将 _lib: Arc<DynamicLib> 作为最后一个字段（RFC 1857）。MetalApiVTable 严格将 _system_lib、_objc_lib 与 _metal_lib 置于末尾。CudaDriverApiVTable 将已加载的库缓存在 OnceLock 中，并在每次调用时检查 TLS 主上下文。导出到所有语言的 PJRT 缓冲区类型编码为：U8=6、F16=10、F32=11、BF16=13；主机语义 immutable=0。",
+    "params": [
+      "NVIDIA CUDA Driver API（cuGetProcAddress_v2，最低 ABI 12000，SystemOnly）。可选服务：NVRTC（libnvrtc.so.13/.12）、cuBLASLt（libcublasLt.so.12）、cuFFT（libcufft.so.11）、VMM、Graph Capture、GreenContext。",
+      "AMD ROCm/HIP 驱动（libamdhip64.so.6），支持 HSACO 加载以及可选的 HiprtcCompiler（libhiprtc.so.6）。",
+      "通过强类型 objc_msgSend 虚表（无变参 UB）实现的 Apple Metal UMA 计算，包含 24B MtlSize、MSL/metallib 编译以及 MTLSharedEvent 时间线同步。",
+      "可移植 Vulkan 1.2/1.3 计算（libvulkan.so.1），支持 SPIR-V 管线、存储缓冲区、push constants、vkCmdCopyBuffer DMA 以及 VkFence 同步。",
+      "OpenXLA PJRT C API（GetPjrtApi，608B PjrtApiRaw，已对照 pjrt_c_api.h 验证），支持 StableHLO 编译、HBM PJRT_Buffer 传输与 PJRT_Event 同步。"
+    ],
+    "returns": "每个后端均暴露 enumerate_all()；当运行时驱动缺失时返回空 Vec。",
+    "errors": [
+      "厂商 C API 返回了非零状态码（例如 hipError_t、VkResult、PJRT_Error）。",
+      "在 CUDA/HIP 操作期间检测到 ForkEpochStamp 不匹配。"
+    ],
+    "compare": {
+      "bad_title": "为每个后端引入编译期厂商 SDK crate",
+      "good_title": "零 SDK 运行时 dlopen HardwareDevice 后端"
+    }
+  },
+  "blis-gemm-f32": {
+    "summary": "缓存分块 BLIS GEMM（C = alpha * A * B + beta * C），通过 SimdKernelVTable::global() 分派至 AVX2+FMA 6×16 寄存器分块微内核（或 4×4 标量实现）。",
+    "why": "零 OpenBLAS/MKL 运行时依赖的纯 Rust 矩阵乘法。面板数据按 L1/L2/L3 友好分块（kc=256、mc≈72、nc≈256）打包，在 x86_64 上使用 12 个 YMM 累加器。",
+    "internals": "读取 mr = vt.preferred_mr（AVX2 为 6，Scalar 为 4）与 nr = vt.preferred_nr（AVX2 为 16，Scalar 为 4），计算 mc_max = (72 / mr) * mr、nc_max = (256 / nr) * nr、kc_max = 256。边界分块通过临时缓冲区 c_tile[mr * nr] 执行。CpuDevice::gemm_f32_parallel 将行块条带化分发至 CpuWorkStealingPool。",
+    "params": [
+      "行主序矩阵维度：A[m, k]、B[k, n]、C[m, n]。",
+      "C = alpha * A * B + beta * C 的线性组合标量系数。",
+      "带主维步长 lda、ldb、ldc 的行主序切片。"
+    ],
+    "returns": "在 Rust/C/C++/C# 中原地写入 C；在 Python/TypeScript 中返回物化后的输出数组。",
+    "compare": {
+      "bad_title": "缓存复用极差的朴素三重嵌套循环",
+      "good_title": "缓存分块 AVX2+FMA blis_gemm_f32"
+    }
+  },
+  "compiled-kernel": {
+    "summary": "由 KernelSpec 创建并通过 HardwareDevice::launch 分派的 dyn 兼容已编译内核句柄（Any + Send + Sync + 'static）。",
+    "why": "将内核产物格式（CPU W^X 机器码、静态函数、CUDA PTX/CUBIN/NVRTC、ROCm HSACO/HIPRTC、Metal MSL/metallib、Vulkan SPIR-V、TPU StableHLO）与分派循环解耦。",
+    "internals": "KernelSpec::validate() 在调用后端编译器前确保 name、entry_point 与 binary 均非空。通过 downcast_ref::<T>() 向下转型，使后端能够零开销地还原具体的函数或管线句柄。",
+    "params": [
+      "包含 name、entry_point、可选 fallback_entry_point、target_kind、format_tag 与 binary 切片的描述符。"
+    ],
+    "returns": "不透明的已编译句柄（CpuCompiledKernel、CudaCompiledKernel、RocmCompiledKernel、MetalCompiledKernel、VulkanCompiledKernel、TpuCompiledExecutable）。",
+    "errors": [
+      "NVRTC/HIPRTC/MSL/SPIR-V/StableHLO 编译失败（附带编译器日志）。",
+      "后端启动 API 返回了非零状态码。",
+      "目标设备不支持指定的 format_tag。"
+    ],
+    "compare": {
+      "bad_title": "在所有地方硬编码 CUDA PTX",
+      "good_title": "带格式标签的 KernelSpec + CompiledKernel"
+    }
+  },
+  "cpu-work-stealing-pool": {
+    "summary": "持久化工作窃取线程池（本地 LIFO 弹出、远端 FIFO 窃取），具备自适应自旋、Dekker 唤醒屏障以及安全的互不重叠切片 parallel_for 辅助函数。",
+    "why": "消除连续张量算子之间的线程创建开销与 futex 风暴，同时让调用方无需编写 unsafe 指针强转即可并行处理可变切片。",
+    "internals": "每个 worker 维护一个 WorkStealingDeque<T>（Mutex<VecDeque<T>>）。Worker 在于 Condvar 上休眠前使用 core::hint::spin_loop() 自旋最多 4096 次，并结合针对 active_tasks/sleeping_workers 的 SeqCst Dekker 检查防止丢失唤醒。dispatch_lock 串行化并发的 parallel_for 调用，以保证栈借用闭包的内存安全性。",
+    "params": [
+      "总 worker 数量，包含作为 worker 0 的调用线程（实际生成 count - 1 个名为 synop-cpu-{wid} 的后台线程）。",
+      "工作区间 [0, total) 与最小分块大小；最多拆分为 2 * n_threads 个块。"
+    ],
+    "returns": "parallel_for 会阻塞直到所有分块及 worker 0 执行完毕。",
+    "compare": {
+      "bad_title": "为 GEMM 的每一行创建 std::thread",
+      "good_title": "持久化 CpuWorkStealingPool"
+    }
+  },
+  "csprng": {
+    "summary": "零外部 crate 的操作系统密码学安全伪随机数门面，在 Unix 上读取 /dev/urandom 以生成 Philox4x32 密钥种子与随机字节。",
+    "why": "在跨 Rust、C99、C++、Python、TS 与 C# 生成运行时种子、dropout 密钥或 nonce 字节时，消除脆弱的时间戳种子与沉重的外部加密依赖。",
+    "internals": "在 #[cfg(unix)] 下通过 std::io::Read::read_exact 从 /dev/urandom 读取精确字节数，并使用 from_le_bytes 解码为 u64 / [u32; 2]。",
+    "params": [
+      "用于填充操作系统随机字节的可变输出切片（空切片立即返回 Ok(())）。"
+    ],
+    "returns": "填充完成的缓冲区、无偏小端 u64 种子或 64 位 Philox4x32 密钥对。",
+    "errors": [
+      "打开或读取 /dev/urandom 时发生操作系统错误。",
+      "在尚未实现熵后端的非 Unix 目标上调用。"
+    ],
+    "compare": {
+      "bad_title": "使用系统时钟作为随机种子",
+      "good_title": "通过 Csprng 获取 OS CSPRNG 熵"
+    }
+  },
+  "denormal-guard": {
+    "summary": "RAII !Send + !Sync 守卫：切换 x86_64 MXCSR FTZ（第 15 位）与 DAZ（第 6 位），并在 drop 时精确恢复原有寄存器状态。",
+    "why": "IEEE-754 次正规浮点数会在 x86_64 CPU 上触发微码辅助处理，使密集数学计算减速 10x–100x。将守卫设为 !Send + !Sync 可防止把一个线程的 MXCSR 状态恢复到另一个线程。",
+    "internals": "在 x86_64 上使用带 options(nostack, preserves_flags) 的内联汇编 stmxcsr / ldmxcsr。在非 x86_64 目标上编译为零修改的空操作守卫，以保持调用方代码的可移植性。",
+    "params": [
+      "DenormalMode::FlushToZero（设置 FTZ+DAZ）或 DenormalMode::Preserve（清除 FTZ+DAZ）。"
+    ],
+    "returns": "作用域守卫：若修改过 MXCSR，则在 Drop 时通过 ldmxcsr 恢复保存的寄存器位。",
+    "compare": {
+      "bad_title": "全局修改 MXCSR 而不恢复",
+      "good_title": "作用域 RAII DenormalGuard"
+    }
+  },
+  "device-addr": {
+    "summary": "基于 NonZeroU64 的 8 字节透明包装器，在类型层面彻底排除 0x0（NULL）设备地址。",
+    "why": "裸 u64 GPU 指针会静默允许 0x0 传入 cuLaunchKernel 或 DMA 拷贝。DeviceAddr 以零运行时开销使 NULL 无法被表示。",
+    "internals": "由于 NonZeroU64 在 0 处具有 niche 优化，Option<DeviceAddr> 同样为 8 字节（与 u64 ABI 大小完全一致）。Display 按 16 位小写十六进制（0x{:016x}）格式化。",
+    "params": [
+      "原始设备虚拟地址；0 会返回 None。",
+      "带溢出检查的字节偏移量。"
+    ],
+    "returns": "非零且未溢出时返回 Some(DeviceAddr)；get() 返回保证非零的 u64。",
+    "errors": [
+      "raw == 0 或 checked_add 溢出 u64::MAX。"
+    ],
+    "compare": {
+      "bad_title": "未经检查的 u64 指针算术",
+      "good_title": "带 checked_add 的 NonZeroU64 DeviceAddr"
+    }
+  },
+  "device-backing": {
+    "summary": "结构化非空缓冲区底层存储枚举，将零字节 Empty 缓冲区与 Allocated { addr: DeviceAddr, len: NonZeroUsize } 明确分离。",
+    "why": "零字节张量根本无需地址字段，而非空缓冲区必须同时携带非零 DeviceAddr 与非零长度。异常状态 (raw_ptr == 0, byte_len > 0) 会立即以 HalError::NullPointer 失败。",
+    "internals": "DeviceBuffer::backing() 直接委托给 DeviceBacking::from_raw(self.raw_ptr() as u64, self.byte_len(), \"DeviceBuffer::backing\")，而 DeviceBuffer::require_device_addr() 则链式调用 backing()?.require_allocated(op)。",
+    "params": [
+      "来自后端缓冲区的原始设备指针整数。",
+      "缓冲区字节长度；为 0 时无论 raw_ptr 为何均返回 Empty。",
+      "校验失败时嵌入 HalError::NullPointer 的操作标签。"
+    ],
+    "returns": "经验证的 Empty 或 Allocated 底层存储，或解包后的非零 (addr, len) 对。",
+    "errors": [
+      "from_raw 发现 byte_len > 0 && raw_ptr == 0，或在 Empty 上调用了 require_allocated。"
+    ],
+    "compare": {
+      "bad_title": "可空指针哨兵值（0 既可能代表空也可能是 bug）",
+      "good_title": "明确区分 Empty 与 Allocated 枚举变体"
+    }
+  },
+  "device-buffer": {
+    "summary": "dyn 兼容的硬件内存缓冲区 trait（Any + Send + Sync + 'static），内置 DeviceBacking 非空验证辅助方法。",
+    "why": "在单一安全接口下抽象 64B 对齐主机 CpuBuffer、CUDA 设备显存、ROCm HIP 分配、Apple Metal UMA 共享缓冲区、Vulkan 存储缓冲区与 TPU HBM 缓冲区。",
+    "internals": "独立显存后端（CudaBuffer、RocmBuffer、TpuBuffer）在 as_host_slice() 中返回 None，迫使调用方通过 CopyEndpoint 与 HardwareDevice::copy_async() 传输数据。主机可见后端（CpuBuffer、MetalBuffer UMA）则直接暴露切片。",
+    "params": [
+      "在 Empty 或 NULL 缓冲区上调用 require_device_addr 时报告的操作标签。"
+    ],
+    "returns": "用于分派的非空底层存储或地址；主机可访问或 UMA 缓冲区返回 Some(&[u8])（独立 GPU 显存返回 None）。",
+    "errors": [
+      "非空缓冲区报告 raw_ptr() == 0，或在空缓冲区上调用了 require_device_addr()。"
+    ],
+    "compare": {
+      "bad_title": "假设每个缓冲区都可由 CPU 直接解引用",
+      "good_title": "根据 as_host_slice() 分支处理或使用 copy_async()"
+    }
+  },
+  "driver-probe-spec": {
+    "summary": "声明式、非 Panic 的驱动发现规范，通过单次无 TOCTOU 竞争的打开操作返回 DriverProbeResult::{Found, NotInstalled, IncompatibleAbi}。",
+    "why": "替代脆弱的先探测再重开流程与编译期 SDK 链接。每个后端（CUDA、NVRTC、cuBLASLt、cuFFT、HIP、HIPRTC、Metal、Vulkan、PJRT）均声明其精确的候选路径、必需符号与最低 ABI 版本。",
+    "internals": "将探测期间打开的同一个 Arc<DynamicLib> 直接移入 DriverProbeResult::Found，不经历关闭与重新打开。由 CudaDriverApiVTable::PROBE_SPEC（min_abi_version 12000，SystemOnly）、NvrtcCompiler、CublasLtApiVTable、CufftApiVTable、HipDriverApiVTable、HiprtcCompiler、MetalApiVTable、VulkanApiVTable 与 PjrtApiVTable 共同使用。",
+    "params": [
+      "按操作系统排列的有序候选库名或路径列表。",
+      "接受该库前验证存在的必需符号列表。",
+      "可选的运行时 ABI 查询函数（例如 CUDA 的 cuDriverGetVersion >= 12000）。",
+      "可接受的最低 ABI 整数版本。"
+    ],
+    "returns": "Found { lib, path, abi_version }、NotInstalled { driver_name, tried_candidates } 或 IncompatibleAbi { path, found_abi_version, min_required_abi, missing_symbol }。",
+    "errors": [
+      "当前操作系统的所有候选库均无法打开。",
+      "缺少必需符号、abi_probe_fn 报错或返回的版本低于 min_abi_version。"
+    ],
+    "compare": {
+      "bad_title": "先检查路径存在，随后再重新打开",
+      "good_title": "单次打开的 DriverProbeSpec::probe()"
+    }
+  },
+  "dynamic-lib": {
+    "summary": "持有动态加载共享库的 RAII 句柄，配合 RFC 1857 析构顺序安全机制支撑强类型 SymbolResolver 查找。",
+    "why": "防止 dlclose() 在 GPU 上下文、流或虚表函数指针仍存活时卸载厂商驱动。RawSymbolPtr 同时在编译期检查指针大小与对齐。",
+    "internals": "每个后端虚表（CudaDriverApiVTable、HipDriverApiVTable、MetalApiVTable、VulkanApiVTable、PjrtApiVTable）均将 _lib: Arc<DynamicLib> 作为最后一个字段存储。根据 Rust RFC 1857，结构体字段自上而下依次 drop，确保驱动清理完成后才执行 dlclose。RawSymbolPtr::transmute_fn 通过编译期常量断言验证 size_of::<F>() == size_of::<usize>() 且 align_of::<F>() == align_of::<usize>()。",
+    "params": [
+      "对照策略与 NUL 字节进行验证的库名或绝对路径。",
+      "打开前通过 PathNormalizer::validate_explicit_library_path 规范化的绝对路径。",
+      "待解析的精确 C ABI 导出符号名。"
+    ],
+    "returns": "返回 Send+Sync 的 RAII 库句柄、!Send+!Sync 的 RawSymbolPtr，或持有 Arc<DynamicLib> 的 SymbolResolver。",
+    "errors": [
+      "输入路径包含 '\\0'。",
+      "在 ExplicitAbsPathOnly 策略下传入了相对名称。",
+      "OsPal::open_library 返回 PalError::NotFound。",
+      "已加载的库中不存在所请求的 C 符号。"
+    ],
+    "compare": {
+      "bad_title": "将 _lib 置于上下文字段之前",
+      "good_title": "严格将 _lib 置于末位（RFC 1857）"
+    }
+  },
+  "enumerate-all-devices": {
+    "summary": "探测 CPU、CUDA、ROCm/HIP、Apple Metal、Vulkan 1.3 计算、Google TPU（PJRT）以及已注册的 OOT/NPU 插件，并汇总为单个 Vec<Arc<dyn HardwareDevice>>。",
+    "why": "厂商驱动缺失时绝不 Panic。保证索引 0 始终为 CpuDevice::new(0)，使纯 CPU 笔记本与 CI 节点开箱即用。",
+    "internals": "依次调用 CpuDevice::new(0)、CudaDevice::enumerate_all()、RocmDevice::enumerate_all()、MetalDevice::enumerate_all()、VulkanDevice::enumerate_all()、TpuDevice::enumerate_all()，并追加 HalDeviceRegistry::registered_devices()。",
+    "returns": "有序设备列表：CPU、CUDA、ROCm、Metal、Vulkan、TPU（PJRT），其后为 HalDeviceRegistry 插件。",
+    "errors": [
+      "仅在已安装的驱动于枚举期间意外失败时返回（驱动缺失会干净地返回 0 台设备）。"
+    ],
+    "compare": {
+      "bad_title": "启动时假设 GPU 0 一定存在",
+      "good_title": "统一且非 Panic 的 enumerate_all_devices()"
+    }
+  },
+  "execution-stream": {
+    "summary": "由 24 字节零填充 StreamKey（DeviceHandle + StreamId + 单调递增 StreamGenId）标识的 dyn 兼容执行流 trait。",
+    "why": "通过将每个 4 字节 StreamId 与 8 字节单调递增 StreamGenId 配对，防止流 ID 在池中复用时发生 ABA 混淆。",
+    "internals": "StreamKey 布局经编译期断言为 24 字节 / 对齐 8：DeviceHandle（8B）+ StreamId（4B）+ _pad（4B 置零）+ StreamGenId（8B）。由 CpuStream、CudaStream、RocmStream、MetalStream、VulkanStream 与 TpuStream 实现。",
+    "params": [
+      "映射至后端驱动优先级范围的调度优先级（Low、Normal、High、Realtime）。",
+      "传入 create_stream 的 Dedicated 或 Pooled 租约模式。"
+    ],
+    "returns": "精确的 24 字节 StreamKey（对齐 8，显式置零 _pad: u32）、所属设备及优先级。",
+    "errors": [
+      "操作指向了已关闭的流句柄。",
+      "有界命令队列已达容量上限。",
+      "在 CUDA 图捕获激活期间尝试进行主机同步。"
+    ],
+    "compare": {
+      "bad_title": "裸 u32 流索引",
+      "good_title": "带单调 StreamGenId 的 24B StreamKey"
+    }
+  },
+  "fork-epoch-stamp": {
+    "summary": "在创建 GPU 资源时捕获的进程生命周期 (pid, epoch) 标记，用于检测 fork() 并在子进程中拒绝过期的父进程上下文。",
+    "why": "POSIX fork() 会复制用户空间指针，而内核中的 CUDA/HIP 驱动上下文仍绑定在父 PID 上。在子进程中使用这些上下文会导致静默数据损坏或严重的驱动故障。",
+    "internals": "读取 std::process::id() 并设置 epoch = pid as u64。C ABI 镜像 SynopForkEpochInfo 精确为 16 字节（generation: u64、pid: u32、is_valid_in_current_process: u8、_pad0: [u8; 3]）。",
+    "params": [
+      "此前保存在 GPU 上下文、缓冲区或流上的标记。"
+    ],
+    "returns": "pid 与 epoch 匹配当前进程时返回 Ok(())；fork() 后返回 Err((expected_epoch, actual_epoch))。",
+    "errors": [
+      "当子进程调用父进程拥有的 GPU 上下文时，后端会映射 Err((expected, actual))。"
+    ],
+    "compare": {
+      "bad_title": "在 fork() 后复用父进程的 CUDA 上下文",
+      "good_title": "驱动调用前校验 ForkEpochStamp"
+    }
+  },
+  "gpu-arch-profile": {
+    "summary": "硬件代际能力画像（SM70–SM121、ROCm、Metal、Vulkan、TPU、CPU、OOT），用于驱动 FlashAttention 路由、TMEM/wgmma 门控以及 FP8/NVFP4 标志。",
+    "why": "关键性地将 Hopper SM90（wgmma）、Blackwell DC SM100/103（256 KB TMEM + tcgen05.mma，无 wgmma）以及 Blackwell Workstation SM120/121（分块缩放 mma.sync，无 TMEM、无 tcgen05、无 wgmma）区分开来，使内核绝不会发射非法 PTX 指令。",
+    "internals": "零分配的纯 const 查找表。映射关系：SM70/75 -> Fa1Tiled（无 BF16），SM80/86/89 -> Fa2WarpMma（SM89 含 FP8 TensorCore），SM90 -> Fa3HopperWgmmaTma（228 KB SMEM，wgmma=true），SM100/103 -> Fa4BlackwellTcgen05Tmem（256 KB TMEM，tcgen05=true，wgmma=false），SM120/121 -> Fa2Sm120BlockScaled（100 KB SMEM，tmem=0，wgmma=false，nvfp4=true）。",
+    "params": [
+      "CUDA 计算能力（例如 Ada 为 (8, 9)，Hopper 为 (9, 0)，B200 为 (10, 0)，RTX 5090 / SM120 为 (12, 0)）。",
+      "待检查的版本：SdpaFallback、Fa1Tiled、Fa2WarpMma、Fa2Sm120BlockScaled、Fa3HopperWgmmaTma、Fa4BlackwellTcgen05Tmem。"
+    ],
+    "returns": "精确的 const 画像（120B C99 POD SynopGpuArchProfileInfo）或布尔 ISA 兼容性结果。",
+    "compare": {
+      "bad_title": "假设 compute_major >= 9 就支持 wgmma",
+      "good_title": "基于 GpuArchProfile 能力标志进行门控"
+    }
+  },
+  "hal-device-registry": {
+    "summary": "面向外部插件（kind.is_oot()）、NPU（DeviceKind::NPU）与第三方 OpenXLA PJRT C API .so 插件的进程全局线程安全注册表。",
+    "why": "让硬件厂商在运行时即可接入自定义加速器，无需重新编译 synop-hal 或修改核心 match 语句。",
+    "internals": "由 OnceLock<RwLock<Vec<Arc<dyn HardwareDevice>>>> 支撑。registered_devices() 会克隆 Arc 向量快照，使读取方绝不会在设备执行期间持有锁。",
+    "params": [
+      "待追加至全局注册表的自定义后端实现。",
+      "导出 GetPjrtApi 的 OpenXLA PJRT C API 插件路径。",
+      "目标 DeviceKind 标签（例如 TPU、NPU 或 OOT）。"
+    ],
+    "returns": "register_pjrt_plugin 返回新注册的可寻址设备数量。",
+    "errors": [
+      "无法打开 PJRT 插件或缺少 GetPjrtApi 符号。",
+      "PJRT_Api struct_size < 608 或 PJRT_Plugin_Initialize 失败。"
+    ],
+    "compare": {
+      "bad_title": "需要 fork 仓库才能扩展的硬编码后端枚举",
+      "good_title": "动态 HalDeviceRegistry + PJRT C API"
+    }
+  },
+  "hal-error": {
+    "summary": "统一的第 0 层错误分类体系，覆盖 fork 失效、图捕获同步违规、OOM、NULL 指针、事件/流故障、VMM 不匹配、内核编译/启动错误以及封装的 PalError/LoaderError。",
+    "why": "每个 HardwareDevice 后端都会将厂商特定的整数错误码（cuResult、hipError_t、VkResult、PJRT_Error）映射为带辅助谓词（is_oom、is_fork_invalid、is_not_ready、is_transport_aborted）的结构化 HalError 变体。",
+    "internals": "使用 Box<str> 与 &'static str，使 HalError 在 HalResult<T> 的 Ok 快速路径上保持紧凑的栈占用。派生 PartialEq + Eq 以支持测试中的确定性错误断言。",
+    "returns": "实现 Display、std::error::Error、From<PalError>、From<LoaderError>，以及谓词 is_oom()、is_fork_invalid()、is_not_ready()、is_transport_aborted()。",
+    "errors": [
+      "为非空缓冲区或必需地址提供了零设备指针。",
+      "在 fork 后的子进程中检测到 ForkEpochStamp 不匹配。",
+      "由于内存/显存不足导致后端分配失败。"
+    ],
+    "compare": {
+      "bad_title": "丢失错误类别的不透明 Result<T, String>",
+      "good_title": "带恢复谓词的强类型 HalError"
+    }
+  },
+  "hal-event-token": {
+    "summary": "精确的 24 字节、align(8)、零填充 C99 ABI 事件令牌，封装了 DeviceHandle、StreamId、带代际的池槽位以及时间线值。",
+    "why": "在 CPU、CUDA、ROCm、Metal、Vulkan 与 TPU 后端上实现零分配跨流依赖与 ABA 安全的事件池化，并保持与 C99 逐字节一致。",
+    "internals": "布局在 core/types.rs 中通过 const assert! 在编译期验证：DeviceHandle（8B）+ StreamId（4B）+ pool_slot（4B）+ timeline_value（8B）= 24B 且零隐式填充。is_dominated_by 支持省略同一条流上的冗余等待。",
+    "params": [
+      "8 字节所属设备句柄（kind + id）。",
+      "设备内的 4 字节流标识符。",
+      "打包的 (slot_gen << 16) | slot_idx，或 SLOT_NONE（u32::MAX）。",
+      "单调递增时间线序号（0 表示无效）。"
+    ],
+    "returns": "可复制的 24 字节令牌，供 query_event、wait_event 与 elapsed_ms 使用。",
+    "errors": [
+      "令牌无效、属于不同设备，或槽位索引/代际已过期。",
+      "调用 record_event 时后端已无空闲事件槽位。",
+      "在阻塞查询或 elapsed_ms 时事件尚未完成。",
+      "对未使用 EventFlags::ENABLE_TIMING 记录的令牌调用了 elapsed_ms。"
+    ],
+    "compare": {
+      "bad_title": "每次等待都堆分配事件对象",
+      "good_title": "24 字节栈上 Copy 的 HalEventToken"
+    }
+  },
+  "hardware-device": {
+    "summary": "核心 dyn 兼容硬件 trait（零关联类型、零泛型方法），统一内存分配、流、事件、编译、内核启动与异步 DMA。",
+    "why": "允许 CpuDevice、CudaDevice、RocmDevice、MetalDevice、VulkanDevice、TpuDevice 以及外部 NPU 插件共存于同一个 Vec<Arc<dyn HardwareDevice>> 中，避免泛型传染扩散。",
+    "internals": "在设计上强制对象安全性（dyn 兼容性），使插件可通过 HalDeviceRegistry 动态注册。supported_extensions() 返回从 DeviceCapabilitiesTable 派生的 4 字节 DeviceExtensionSet 位掩码。",
+    "params": [
+      "分配大小、对齐以及 16B C99 AllocHint 标志（ZERO_INIT、HOST_PINNED、HOST_VISIBLE_UMA 等）。",
+      "包含 target_kind 与 format_tag（PTX、NVRTC、HSACO、MSL、SPIR-V、StableHLO、W^X）的零分配内核产物规范。",
+      "持有 LaunchGrid、缓冲区引用、u64 标量与 push constants 的零分配启动数据包。",
+      "经校验的 DMA 拷贝主机/设备端点与传输大小。"
+    ],
+    "returns": "每个可能失败的方法均返回 HalResult<T>，不在后端边界处 Panic。",
+    "errors": [
+      "在 shutdown() 之后调用了 allocate 或 launch。",
+      "流或缓冲区属于不同的 DeviceHandle。",
+      "后端不支持请求的 format_tag 或 P2P 拷贝。"
+    ],
+    "compare": {
+      "bad_title": "阻碍 dyn 分派的重泛型 trait",
+      "good_title": "dyn 兼容的 HardwareDevice"
+    }
+  },
+  "isa-capability-probe": {
+    "summary": "运行时 CPU SIMD 特性探测（Scalar、NEON、SVE、RVV、AVX2+FMA、AVX-512F、AVX-512 BF16/VNNI），支持仅降级的 SYNOP_CPU_ISA 覆盖。",
+    "why": "支持在较低 SIMD 档位上进行可复现的回归测试（例如 SYNOP_CPU_ISA=scalar），同时严格拒绝超越物理 CPU 实际能力的不安全升级（防止触发 SIGILL）。",
+    "internals": "在 x86_64 上通过 is_x86_feature_detected! 查询 f16c、avx512bf16、avx512vnni、avx512f、avx2 与 fma。注意：SimdKernelVTable::for_isa 中的当前活跃分派表针对 AVX2/AVX-512 档位选择 Avx2FmaBackend（带或不带 F16C），其余情况选择 ScalarIsaBackend。",
+    "returns": "驱动 SimdKernelVTable::init_once 的可复制探测快照（72B C99 POD SynopCpuIsaInfo）。",
+    "compare": {
+      "bad_title": "编译期绑定 -C target-cpu=native 的二进制文件",
+      "good_title": "运行时探测 + 仅降级覆盖"
+    }
+  },
+  "launch-grid": {
+    "summary": "精确的 36 字节、align(4) C99 ABI 启动几何描述符，携带 3D grid、3D block、共享内存字节数、CTA cluster 维度与启动标志。",
+    "why": "在支持 Hopper/Blackwell cluster 的单个经过验证的 POD 结构体中统一 CUDA grid、ROCm workgroup、Metal threadgroup、Vulkan dispatch 维度与 CPU 并行分块。",
+    "internals": "经编译期验证为 36 字节 / 对齐 4：grid（12B）+ block（12B）+ shared_mem_bytes（4B）+ cluster_dims（6B）+ flags（2B）= 36B。C99 SynopLaunchGridInfo 快照为 40 字节。",
+    "params": [
+      "Grid 维度（所有分量必须非零）。",
+      "Block/threadgroup 维度（所有分量必须非零）。",
+      "每个 block 的动态共享内存大小（字节）。",
+      "面向 SM90/SM100 硬件的 CTA cluster 维度。"
+    ],
+    "returns": "经验证的 36 字节描述符；total_threads() 使用带检查的 u64 乘法防止溢出。",
+    "errors": [
+      "在 validate() 期间任意 grid 或 block 维度为 0。"
+    ],
+    "compare": {
+      "bad_title": "未经验证的裸整数元组",
+      "good_title": "经过验证的 36B LaunchGrid"
+    }
+  },
+  "numa-slab-allocator": {
+    "summary": "按大小分级的 NUMA slab 缓存（4 KiB、64 KiB、256 KiB、1 MiB），外加 >= 2 MiB 的 Linux THP mmap/madvise(MADV_HUGEPAGE) 以及可选的并行首次触页（first-touch）缺页预热。",
+    "why": "通过每级空闲链表降低重复小张量缓冲区的系统调用开销，同时利用 2 MiB 透明大页减少大权重与激活缓冲区的 TLB 未命中。",
+    "internals": "直接调用 Linux mmap/madvise/munmap，零外部 crate。非 Linux 目标回退至 64 字节对齐的 std::alloc::alloc_zeroed。",
+    "params": [
+      "请求字节大小（<= 1 MiB 进入 slab 分级；>= 2 MiB 在 Linux 上触发 THP madvise）。",
+      "Default、PreferTransparent、Explicit2MiB 或 Never（发出 MADV_NOHUGEPAGE）。",
+      "在返回复用的 slab 块前清零（新分配的匿名 mmap 由内核清零）。",
+      "对大型 mmap 分配传入 Some 时，跨 worker 并行触发 4 KiB 缺页预热。"
+    ],
+    "returns": "携带 ptr、byte_len 与 SlabBacking::{SlabClass(idx), OsMmap { mapped_len, thp_advised }} 的 RAII SlabAllocation；Drop 时归还空闲链表（每级最多 32 个）或执行 munmap。",
+    "errors": [
+      "mmap 返回 MAP_FAILED 或 NULL（由 CpuDevice::allocate_numa_slab 映射为 HalError::OutOfMemory）。"
+    ],
+    "compare": {
+      "bad_title": "反复 malloc/free 4 MiB 缓冲区",
+      "good_title": "支持 THP 与空闲链表的 NumaSlabAllocator"
+    }
+  },
+  "nvrtc-target-resolver": {
+    "summary": "解析 NVRTC 的 --gpu-architecture=compute_* 标志（compute_70..compute_121a），并对较旧的 CUDA 工具包执行自动降级钳制。",
+    "why": "在 Blackwell SM100/SM120 GPU 上运行 CUDA 12.4 的 libnvrtc 时，若盲目传入 compute_100a 或 compute_120a 会导致失败。NvrtcTargetResolver 会钳制该标志并干净地将 effective_fa 降级为 Fa2WarpMma。",
+    "internals": "计算 ver_code = nvrtc_major * 100 + nvrtc_minor（例如 12.8 -> 1208）。SM121 需 >= 1209 才能使用 compute_121a；SM120/SM100 需 >= 1208 才能使用 compute_120a/compute_100a；SM90 需 >= 1200 才能使用 compute_90a。当从 sm_arch >= 100 钳制降至 compute_90/89 时，effective_fa 变为 FlashAttentionVersion::Fa2WarpMma。",
+    "params": [
+      "物理 GPU SM 编号（major * 10 + minor，例如 89、90、100、103、120、121）。",
+      "由 nvrtcVersion 返回的已加载 libnvrtc 版本。"
+    ],
+    "returns": "包含 requested_sm、resolved_sm、arch_flag、clamped_by_toolkit 与 effective_fa（124B C99 POD SynopNvrtcTargetInfo）。",
+    "compare": {
+      "bad_title": "硬编码 --gpu-architecture=compute_120a",
+      "good_title": "感知工具包版本的 NvrtcTargetResolver"
+    }
+  },
+  "os-pal": {
+    "summary": "零依赖的操作系统防火墙，隔离 POSIX dlopen、dlsym、dlclose、路径规范化、符号链接检查以及 sysconf(_SC_PAGESIZE)。",
+    "why": "将每个 #[cfg(target_os)] 分支与裸 libc FFI 调用限定在单个模块内，使上层 HAL 保持平台中立，且在厂商 SDK 缺失时绝不会在启动阶段崩溃。",
+    "internals": "清除旧的 dlerror() 后以 RTLD_NOW | RTLD_LOCAL 调用 dlopen，避免符号表泄漏到全局作用域并使缺失符号快速失败。使用封装于 RawLibHandle（Send+Sync）中的裸 NonNull<c_void>，并通过 POSIX sysconf(_SC_PAGESIZE) 查询页大小（Linux 为 30，macOS 为 29）。",
+    "params": [
+      "共享库 soname 或绝对路径（包含 NUL 或违反策略时会被拒绝）。",
+      "搜索约束：SystemOnly、SystemAndBundled 或 ExplicitAbsPathOnly。",
+      "由 open_library 返回的存活非空共享库句柄。",
+      "通过 dlsym 查找的以 NUL 结尾的 C 符号名。"
+    ],
+    "returns": "返回不透明的 Send+Sync 库句柄及解析路径、非空符号指针，或操作系统虚拟页大小（回退值为 4096 字节）。",
+    "errors": [
+      "路径包含内部 NUL 字节，或在 ExplicitAbsPathOnly 下为相对路径。",
+      "dlopen 返回 NULL，或规范化/symlink_metadata 调用失败。",
+      "dlsym 返回 NULL，或目标平台不支持动态加载。"
+    ],
+    "compare": {
+      "bad_title": "四处分散的 #[cfg(target_os)] 与 RTLD_GLOBAL",
+      "good_title": "使用 RTLD_NOW | RTLD_LOCAL 的隔离式 OsPal"
+    }
+  },
+  "path-normalizer": {
+    "summary": "零大小路径安全防火墙，拦截 ZIP-slip 目录穿越、Windows 保留名、控制字节、ADS 冒号以及符号链接逃逸。",
+    "why": "模型检查点、归档文件与显式插件路径均来自不受信任的外部输入。PathNormalizer 会在接触文件系统或调用 dlopen() 之前校验每一条路径。",
+    "internals": "零字节 ZST，将符号链接检查与规范化委托给 OsPal，因此自身不包含任何 #[cfg(target_os)] 分支。在 Linux、macOS 与 Windows 归档上强制执行一致的安全规则。",
+    "params": [
+      "限定 archive_entry 必须保持在其内部的受限根目录。",
+      "相对 POSIX 风格路径（最大 4096 字节，禁止前导 '/'、'..'、'.'、'\\'、':' 或控制字节）。",
+      "面向 ExplicitAbsPathOnly 加载待规范化的共享库绝对路径。"
+    ],
+    "returns": "受限拼接后的 PathBuf 或规范化后的显式库路径。",
+    "errors": [
+      "为空、> 4096B、包含前导 '/'、控制字节、'\\'、':'、'.'、'..'、尾随 '.'/' '，或为 Windows 保留名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）。",
+      "已存在的拼接路径为符号链接或重解析点。",
+      "validate_explicit_library_path 接收到了非绝对路径。"
+    ],
+    "compare": {
+      "bad_title": "对归档条目盲目调用 Path::join",
+      "good_title": "PathNormalizer::join_confined"
+    }
+  },
+  "wx-code-buffer": {
+    "summary": "严格的 RAII 写异或执行（W^X）可执行页缓冲区：先映射 PROT_READ|PROT_WRITE，写入机器码，通过 mprotect 封锁为 PROT_READ|PROT_EXEC，并在 drop 时解除映射。",
+    "why": "绝不申请 RWX 内存。将页面封锁为只读可执行可确保生成的 JIT 内核无法在运行时被静默篡改，并使不可变缓冲区安全地实现 Send + Sync。",
+    "internals": "若 mprotect 失败，则通过 munmap 回滚 RW 映射。当 KernelSpec::format_tag == KernelSpec::FMT_CPU_JIT_WX 时由 CpuCompiledKernel 使用。",
+    "params": [
+      "在任何 HalError 中报告的所属 CPU DeviceHandle。",
+      "遵循 CpuJitEntryFn System V AMD64 ABI（rdi=bufs、rsi=scalars、rdx=begin、rcx=end）的非空原生机器码切片。"
+    ],
+    "returns": "按 4096 字节对齐的已封锁 RX 页缓冲区。",
+    "errors": [
+      "code 切片为空。",
+      "mapped_len 溢出或 mmap 返回 MAP_FAILED。",
+      "mprotect(PROT_READ|PROT_EXEC) 失败（例如 SELinux 拒绝 execmem）或处于非 Linux 目标。"
+    ],
+    "compare": {
+      "bad_title": "永久映射 PROT_READ | PROT_WRITE | PROT_EXEC",
+      "good_title": "两阶段 RW -> RX 的 WxCodeBuffer"
+    }
+  }
+}

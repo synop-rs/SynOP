@@ -1,0 +1,417 @@
+{
+  "_groups": {
+    "1. Scalar DTypes, FP8 & Storage Formats": "1. 标量数据类型、FP8 与存储格式",
+    "4. SSOT Core OpSchema (63 Ops)": "4. SSOT 核心 OpSchema（63 个算子）",
+    "3. Deterministic Keyed PRNG": "3. 确定性键控 PRNG",
+    "2. 26 Quantization Codecs": "2. 26 种量化编解码器"
+  },
+  "bitpacked1": {
+    "summary": "64 位 LSB 优先的 1 位打包存储（较 f32 缩小 32 倍）、O(popcount) CTZ 活跃位迭代器以及零 libm 有理代理梯度求值器。",
+    "why": "脉冲神经网络（SNN）、布尔注意力掩码与键控 dropout 掩码在 f32 中浪费 32 位里的 31 位，在 bool 中浪费 8 位里的 7 位。BitPackedWord 将 64 个脉冲/标志压缩进单个 u64 字，并通过 trailing_zeros() 仅迭代激活索引。",
+    "internals": "ActiveBitIter 使用 self.rem.trailing_zeros() 与 Kernighan 位清除（self.rem &= self.rem - 1）实现 Iterator<Item = u8> 与 ExactSizeIterator。SurrogateEvaluator 不使用任何 libm 超越函数：ATan 计算 alpha / (2 * (1 + (pi/2 * alpha * x)^2))，FastSigmoid 与 SuperSpike 计算 1 / (1 + alpha*|x|)^2。",
+    "params": [
+      "按 LSB 优先顺序打包进 BitPackedWord 切片的输入激活或布尔值。",
+      "Heaviside 发放阈值（当且仅当 v >= threshold 时该位为 1）。",
+      "默认 alpha：ATan=2.0、FastSigmoid=25.0、SuperSpike=10.0、Triangular=1.0、SteIdentity/SteClipped=1.0。min_clip=-1.0、max_clip=1.0、threshold=0.0。"
+    ],
+    "returns": "pack_f32_heaviside() 与 pack_bools() 返回活跃脉冲计数。count_active_spikes() 使用 tail_mask(num_bits) 屏蔽尾部填充位。",
+    "errors": [
+      "num_bits + 63 溢出 u64 或 dst 少于 ceil(num_bits/64) 个字。",
+      "bit >= 64 或切片长度不一致。",
+      "无效的 ABI 代理函数 ID，或非有限/非正的 alpha（或 SteClipped 中 min_clip > max_clip）。"
+    ],
+    "compare": {
+      "bad_title": "用固定循环扫描全部 64 位",
+      "good_title": "对 BitPackedWord 执行 O(popcount) CTZ 迭代"
+    }
+  },
+  "cast-dense-bytes": {
+    "summary": "覆盖全部 33 x 33 种 ScalarDType 组合的通用 #![no_std] 零 unsafe 小端稠密字节切片转换器，并为 I128/U128 -> F128 提供直接宽路径。",
+    "why": "后端桥接、检查点与 CPU 回退路径需要一个统一的完备转换器，在不使用 unsafe 指针强转或 std 分配的前提下处理特殊类型（F128、C256、QInt32、9 种 FP8 格式）。",
+    "internals": "相同类型通过 copy_from_slice() 直接短路。针对 I128 -> F128 与 U128 -> F128 使用专用精确路径（保留 113 位尾数精度，不退化至 f64）。其余全部组合通过 read_dense_elem_c128() 与 write_dense_elem_c128() 借助 ScalarElement 覆盖全部 33 种类型进行桥接。",
+    "params": [
+      "打包的小端源缓冲区，其字节长度必须为 src_dt.byte_size() 的整数倍。",
+      "源与目标稠密标量类型（33 个变体中的任意一种）。",
+      "长度 >= n * dst_dt.byte_size() 的目标缓冲区。"
+    ],
+    "returns": "按小端布局向 dst 写入 n 个转换后的元素。",
+    "errors": [
+      "src.len() 不能被 src_dt.byte_size() 整除。",
+      "dst.len() < n * dst_dt.byte_size()（输出缓冲区空间不足）。"
+    ],
+    "compare": {
+      "bad_title": "unsafe 切片强转 / 不完整的匹配矩阵",
+      "good_title": "完备的 33x33 零 unsafe cast_dense_bytes"
+    }
+  },
+  "classify-cast": {
+    "summary": "纯 const fn 静态分类器，将全部 33 种 ScalarDType 的有序对归类为 7 种 CastKind 类别之一，并提供配套的稠密提升与累加策略。",
+    "why": "盲目将 FP32 转为 FP8 或将 Complex128 转为 Float32 会静默摧毁动态范围或丢弃虚部。静态分类允许 IR pass 强制要求显式缩放因子、拒绝有歧义的整数提升并选择精确的 GEMM/归约累加器。",
+    "internals": "优先级顺序：Identity -> RequiresExplicitScale（涉及任何 F8E8M0FNU、仿射量化或非 FP8 转 FP8）-> ComplexToReal -> FloatIntBridge -> 整数 SignChange/Lossless/Narrowing -> Bool -> 浮点拓宽表。同级函数 default_gemm_accum() 与 default_reduce_accum() 无互斥锁地选择累加器。",
+    "params": [
+      "源标量数据类型。",
+      "目标标量数据类型。"
+    ],
+    "returns": "Identity(0)、Lossless(1)、Narrowing(2)、SignChange(3)、FloatIntBridge(4)、ComplexToReal(5) 或 RequiresExplicitScale(6)。",
+    "errors": [
+      "同级函数 promote_dense() 针对 I64+U64、I128+有符号类型、F8E8M0FNU、跨 FP8 组合及仿射量化类型返回错误。"
+    ],
+    "compare": {
+      "bad_title": "静默截断 C128 -> F32 或 F32 -> FP8",
+      "good_title": "降级前通过静态 CastKind 门控"
+    }
+  },
+  "compute-fp8-scale": {
+    "summary": "无状态、零 libm 的 FP8 延迟缩放因子计算器，配套 amax 历史归约、MX E8M0 块缩放与 NVFP4 双层缩放辅助函数。",
+    "why": "每种 FP8 变体具有不同的最大有限值（例如 E4M3FN 为 448、E4M3FNUZ 为 240、E4M3B11FNUZ 为 30、E5M2 为 57344）。硬编码 448.0 会使 AMD FNUZ 张量溢出为 NaN。此辅助函数强制使用精确的目标上限并校验有限性。",
+    "internals": "纯整数 ldexp_f32 不经 libm 直接由 IEEE 指数位构造 2^(-margin_exp2)。同级方法包括：reduce_amax_history(AmaxComputeAlgo::{Max|MostRecent|ExponentialMovingAvg})、compute_e8m0_block_scale() 与 compute_nvfp4_two_level_scales()（RANGE = 6.0 * 448.0 = 2688.0）。",
+    "params": [
+      "观测到的非负有限绝对最大值。amax == 0.0 时返回 1.0。",
+      "8 种可缩放 FP8 类型：F8E4M3FN（448）、F8E5M2（57344）、F8E3M4（15.5）、F8E4M3（240）、F8E4M3FNUZ（240）、F8E5M2FNUZ（57344）、F8E4M3B11FNUZ（30）、F8E5M3FNU（122880）。",
+      "安全余量的 2 的幂次（经 ldexp_f32 钳制在 [-126, 127]）。"
+    ],
+    "returns": "有限正缩放因子 s = (target_max / amax) * 2^(-margin_exp2)。非有限或零溢出时钳制为 f32::MAX。",
+    "errors": [
+      "amax 为 NaN、Inf 或负数。",
+      "target_dtype 不属于 8 种可缩放 FP8 类型（F8E8M0FNU 使用 compute_e8m0_block_scale）。"
+    ],
+    "compare": {
+      "bad_title": "在所有 FP8 格式中硬编码 448.0",
+      "good_title": "目标感知且带零 amax 保护的 compute_fp8_scale"
+    }
+  },
+  "core-op-count": {
+    "summary": "等于 14 个域共 63 个核心算子的编译期 SSOT 常量，由 7 KiB 的 O(1) CORE_OP_SLOTS 查找表（3,584 个槽位）支撑。",
+    "why": "防止 Rust、Python、C99 与文档之间产生漂移需要由 ALL_CORE_OPS.len() 导出的单一生成计数。每个绑定层均断言与该精确的 63 算子基线相等。",
+    "internals": "CORE_OP_SLOTS_ARRAY 为 [CoreOpSlot; 0x0E00]，每个 CoreOpSlot 占 2B（在 .rodata 中共占 7,168 字节）。被禁用的 Cargo feature gate 存储 CoreOpSlot::PRUNED（u16::MAX），因此 CoreOpTableView::pruned_ops 追踪 TOTAL_DEFINED_CORE_OPS - ops.len()。",
+    "returns": "各域算子数量（总计 = 63）：1 ELTWISE(8)、2 REDUCE(7)、3 LINALG(6)、4 QUANT(4)、5 CONTROL_COMM(3)、6 VIEW(6)、7 SPARSE_GRAPH(2)、8 SPATIAL_INDEX(4)、9 DEFORMABLE(3)、10 EVENT_DRIVEN(4)、11 SPECTRAL(7)、12 TEMPORAL_SCAN(2)、13 SCAN_SORT(4)、14 RAGGED_EMBED(3)。",
+    "compare": {
+      "bad_title": "手工填写的算子数量在各绑定间发生漂移",
+      "good_title": "从 ALL_CORE_OPS 自动生成的单一 SSOT 常量"
+    }
+  },
+  "device-kind": {
+    "summary": "开放式 4 字节 C99 ABI 设备后端标签（8 个内置后端 + OOT 范围 >= 0x8000_0000），配对 8 字节 repr(C) DeviceHandle { kind, id }。",
+    "why": "封闭的 Rust 枚举在每次接入新 NPU 或厂商加速器时都迫使修改核心代码。DeviceKind 采用透明 u32 并保留 OOT_BASE = 0x8000_0000，使外部后端能够零 ABI 破坏地接入。",
+    "internals": "编译期证明强制 DeviceKind == 4B、DeviceId == 4B 且 DeviceHandle == 8B（对齐 4），与 synop._opschema_generated.DeviceHandle 中的 ctypes.Structure 1:1 对应。构造函数 DeviceHandle::cpu(id) 与 cuda(id) 均为 const fn。",
+    "params": [
+      "INVALID=0、CPU=1、CUDA=2、ROCM=3、METAL=4、VULKAN=5、TPU=6、NPU=7、WEBGPU=8、OOT_BASE=0x8000_0000。",
+      "按设备类别编号的物理或逻辑设备序号（0、1、...）。"
+    ],
+    "returns": "to_u64_key() 打包 ((kind << 32) | id) 以生成快速映射键。canonical_name() 返回 \"cpu\"、\"cuda\"、\"rocm\"、\"metal\"、\"vulkan\"、\"tpu\"、\"npu\"、\"webgpu\"、\"oot\" 或 \"invalid\"。",
+    "errors": [
+      "DeviceKind::oot(vendor_id) 接收到 0 或 >= 0x8000_0000。"
+    ],
+    "compare": {
+      "bad_title": "在分派热路径上解析 \"cuda:0\" 字符串",
+      "good_title": "带 u64 键的 8B Copy repr(C) DeviceHandle"
+    }
+  },
+  "float-spec": {
+    "summary": "16 字节、10 属性的纯整数浮点格式规范，支持无损 4 字节 CompactFloatSpec 打包与 17 个内置预设。",
+    "why": "低位浮点格式（FP4、FP6、各 FP8 变体）在指数偏置、Inf/NaN 编码槽位、有符号零策略与溢出行为上各不相同。FloatSpec 以声明方式编码全部规则，使单个经验证的引擎统一处理所有格式而无单格式 bug。",
+    "internals": "编译期证明保证 FloatSpec 为 16B（对齐 4），CompactFloatSpec 为 4B NonZeroU32（4 exp + 6 mant + 12 bias + 4 bool flags + 2 overflow + 2 zero + 2 nan_enc = 32 位）。内置预设（17 个）：FP4_E2M1FN、FP6_E2M3FN、FP6_E3M2FN、全部 9 种 FP8 格式、F16、BF16、TF32、F32 与 F64。",
+    "params": [
+      "指数位宽（验证范围 1..=15）。",
+      "尾数位宽（FloatSpec::validate 中验证范围 0..=52）。",
+      "位于 [-2048, 2047] 的指数偏置，无损打包至 CompactFloatSpec 的 12 个有符号位中。",
+      "Overflow（Saturate/ToInf/ToNan）、Zero（SignedZero/UnsignedZeroOnly/NoZero）、NaN（IeeePayload/AllOnesMantissa/NegativeZeroSlot/MaxExponentAllOnes）。"
+    ],
+    "returns": "limits() 计算最小/最大指数、max_finite_f32、min_normal_f32、规范 NaN/Inf 位模式与默认舍入方式；to_compact() 无损打包为 4B NonZeroU32。",
+    "errors": [
+      "位宽或偏置超出验证范围。",
+      "未设置 has_inf=true 却指定 ToInf、未设置 has_nan=true 却指定 ToNan，或非 UnsignedZeroOnly 却指定 NegativeZeroSlot。",
+      "总位宽 == 0 或 > 64（对于 limits()/softfloat f32 编解码器则为 > 32）。"
+    ],
+    "compare": {
+      "bad_title": "为每种浮点格式硬编码位掩码",
+      "good_title": "经过验证的 10 属性 FloatSpec + 4B CompactFloatSpec"
+    }
+  },
+  "fp8-formats": {
+    "summary": "Fp8Codec trait 及按 3 个语义层级分组的全部 9 种 1 字节 FP8 包装类型，内置编译期 256 项解码 LUT 与无分支 8 通道 SWAR NaN 检查。",
+    "why": "NVIDIA（E4M3FN/E5M2）、AMD Instinct（FNUZ）、OCP 微缩放（E8M0FNU）与研究格式在 NaN、Inf、零与取反规则上互不兼容。拆分为 9 种独立的 1 字节类型可防止静默的跨格式位混淆，并在编译期禁止对无符号类型执行非法的一元取负。",
+    "internals": "每个包装器均为 #[repr(transparent)] struct(u8)，并在编译期断言 size==1 与 align==1。F8E8M0FNU::to_f32_pow2() 将 0x00 映射为 f32 次正规数 2^-127（0x0040_0000）、0xFF 映射为规范 qNaN，其余 e 以 2 条 ALU 指令映射为 (e << 23)。swar_has_abs_gt 会守卫 threshold >= 0x7F 以防 u8 减法下溢。",
+    "params": [
+      "包含 -0；Neg 翻转第 7 位（self.0 ^ 0x80）。最大有限值：E4M3FN=448.0（0x7E，NaN=0x7F）、E5M2=57344.0（0x7B，Inf=0x7C）、E3M4=15.5（0x6F，Inf=0x70）、E4M3=240.0（0x77，Inf=0x78）。",
+      "无 -0 与 Inf；0x80 为唯一 NaN（Neg 守卫 0x00 与 0x80）。最大有限值：E4M3FNUZ=240.0（偏置 8）、E5M2FNUZ=57344.0（偏置 16）、E4M3B11FNUZ=30.0（偏置 11）。",
+      "无符号类型；均不实现 Neg。0xFF 为 NaN，0xFE 为最大值。F8E8M0FNU 为纯指数缩放因子（2^-127..=2^127，无零，ONE=127，to_f32_pow2/from_f32_ceil_pow2）；F8E5M3FNU 最大值=122880.0。"
+    ],
+    "returns": "decode_f32() 执行单次 L1 常驻 DECODE_LUT[bits] 查找，与 GenericSoftFloatEngine 逐位一致。swar_has_nan_u64() 无分支并行检查 8 个打包的 FP8 字节。",
+    "errors": [
+      "以不等长的源与目标切片调用 encode_slice / decode_slice。",
+      "try_from_f64_checked 中将 Inf 传入仅有限值 FP8，或将负值传入第 3 层无符号 FP8。"
+    ],
+    "compare": {
+      "bad_title": "用朴素的 xor 0x80 对 FNUZ/E8M0 取负",
+      "good_title": "带守卫 Neg 且禁止 FNU 取负的分层 FP8 类型"
+    }
+  },
+  "numeric-policy": {
+    "summary": "带逐操作数 FP32 坐标固定的 12 字节 5 轴后端无关数值安全 SSOT，配套无 TLS 的 32B ExecutionContext、88B DeviceCapabilitiesSummary 与 <=64B CompileContext。",
+    "why": "线程局部 autocast 全局状态会在异步/多流执行中引发静默精度退化，并意外量化空间坐标（破坏 grid_sample、knn、RoIAlign 与高斯溅射）。显式 5 轴策略彻底消除 TLS 并将坐标操作数固定在 FP32/FP64。",
+    "internals": "5 个轴分别为：(1) input_promote_rule（u8），(2) low_prec_allow_mask（u16），(3) coord_and_aux_guard（u8）+ fp32_coord_operand_mask（u16），(4) fwd_accum_dtype 与 min_reduce_dtype（ScalarDType），(5) bwd_accum_dtype（ScalarDType）。编译期证明验证 12B/32B/88B/<=64B，与 Python ctypes 结构体 1:1 匹配。",
+    "params": [
+      "STRICT_FP32、STANDARD_MIXED、QUANT_MATMUL、PRESERVE_EXACT、SPECTRAL_COMPLEX、DEFORMABLE_FP32_COORD（固定 arg[1]）、SPATIAL_FP32_COORD（固定 arg[0] 与 arg[1]）。",
+      "携带 PrecisionPolicy（7 个变体）、DenormalMode（Preserve/FlushToZero）、deterministic 布尔值、sm_carveout、SdpaBackendPref（5 个变体）、probe_mask、scope_id 与 max_workspace_mib。"
+    ],
+    "returns": "resolve_compute_dtype(input, &exec, arg_index) 在无 TLS 下确定计算 dtype；validate_coord_dtype() 拒绝被固定参数上低于 FP32 的坐标类型。",
+    "errors": [
+      "被固定的坐标操作数接收了非 F32 也非 F64 的数据类型。"
+    ],
+    "compare": {
+      "bad_title": "全局 TLS autocast 量化 grid_sample 坐标",
+      "good_title": "通过 FiveAxisNumericPolicy 逐操作数固定 FP32"
+    }
+  },
+  "op-code": {
+    "summary": "ABI 冻结的 4 字节算子标识符，划分为 14 个每段 256 算子的核心十六进制区间（0x0001..=0x0DFF）以及开放的 OOT 扩展区间（>= 0x8000）。",
+    "why": "字符串化的算子名会拖慢图匹配并在重命名时破坏二进制兼容性。OpCode 为每个算子分配域十六进制区间内的永久整数，使 domain() 只需单次位移、分派只需 O(1) 数组查找。",
+    "internals": "build_core_op_slots() 在编译期强制要求每个核心 OpCode 唯一、位于 CORE_MIN..=CORE_MAX 内且与其声明的 OpDomainTag 十六进制区间一致。Python 在 synop._opschema_generated.OpCode（IntEnum）中镜像全部 63 个编码。",
+    "params": [
+      "各区间：1 ELTWISE(0x0001..)、2 REDUCE(0x0100..)、3 LINALG(0x0200..)、4 QUANT(0x0300..)、5 CONTROL_COMM(0x0400..)、6 VIEW(0x0500..)、7 SPARSE_GRAPH(0x0600..)、8 SPATIAL_INDEX(0x0700..)、9 DEFORMABLE(0x0800..)、10 EVENT_DRIVEN(0x0900..)、11 SPECTRAL(0x0A00..)、12 TEMPORAL_SCAN(0x0B00..)、13 SCAN_SORT(0x0C00..)、14 RAGGED_EMBED(0x0D00..)。"
+    ],
+    "returns": "core_domain() 对区间 1..=14 返回 ((code >> 8) + 1)；domain() 同时将 >= 0x8000 映射为 OpDomainTag::OOT_GENERIC。",
+    "errors": [
+      "OpCode(0)、from_core_raw() > 0x7FFF，或 OOT vendor_domain == 0 / >= 0x8000。"
+    ],
+    "compare": {
+      "bad_title": "在每个节点上对字符串算子名做哈希表查找",
+      "good_title": "带 O(1) LUT 的区间编码 4B OpCode"
+    }
+  },
+  "op-descriptor": {
+    "summary": "精确按 64 字节缓存行对齐的静态 .rodata 算子描述符，将高频融合/分派热字段与低频 OpColdMeta 文档及元数据分离。",
+    "why": "编译器融合与分派循环在每张图中会访问数千个算子描述符。将热语义收拢进恰好一条 64B 缓存行可消除指针追逐、堆分配以及 .init_array / #[ctor] 启动开销。",
+    "internals": "编译期证明验证 size_of::<OpDescriptor>() == 64 且 align_of::<OpDescriptor>() == 64。CoreOpTableView::pin_core_op_table() 使用 core::hint::black_box 防止 ThinLTO 裁剪掉 CORE_OP_TABLE/CORE_OP_SLOTS。FeatureGateMask 是覆盖 Op（0..15）、DType（16..31）与 Mode（32..47）轴的正交 Cargo 裁剪幺半群。",
+    "params": [
+      "通过 CoreOpTableView::pin_core_op_table().get_by_opcode(opcode) 以 O(1) 查找。"
+    ],
+    "returns": ".rodata 中的不可变静态引用，提供 name()、qualified_name()、has_flag() 与 infer_meta(ctx)。",
+    "errors": [
+      "OpCode >= 0x8000（OOT）或超出 CORE_SLOT_CAPACITY（0x0E00）。",
+      "核心算子的 FeatureGateMask 在 Cargo 编译期被禁用（CoreOpSlot::PRUNED = u16::MAX）。"
+    ],
+    "compare": {
+      "bad_title": "带 #[ctor] 互斥锁的堆分配全局注册表",
+      "good_title": "零堆分配、无需 .init_array 固定的 64B .rodata 表"
+    }
+  },
+  "op-flags": {
+    "summary": "包含 17 个已定义位（0..=16）的不可变 64 位算子语义位掩码，用于驱动融合合法性、布局契约、RNG 追踪与 FP32 坐标安全。",
+    "why": "编译器 pass 必须瞬时判定算子是否可融合、纯函数、仅视图、数据相关或要求 FP32 坐标。将全部 17 个正交属性打包进单个 u64 位掩码，使每次检查都化简为单条按位与指令。",
+    "internals": "build_core_op_slots() 在编译期断言 CORE_OP_TABLE 中每个 OpDescriptor 均无未知位，且每个带 FP32_COORD_REQUIRED 的算子都配对了至少将一个坐标操作数固定到 FP32/FP64 的 FiveAxisNumericPolicy。Python 在 synop.opschema.OpFlags（IntFlag）中镜像全部 17 个标志。",
+    "params": [
+      "PURE(0)、POINTWISE(1)、REDUCTION(2)、VIEW_META_ONLY(3)、DATA_DEP_SHAPE(4)、DATA_DEP_VALUE(5)、PRNG_KEYED(6)、LAYOUT_CONTIGUOUS(7)、LAYOUT_EXACT_STRIDE(8)、QUANT_FUSIBLE(9)、PROBE_TRANSPARENT(10)。",
+      "SPARSE_INVARIANT(11)、SURROGATE_ADJOINT(12)、ADD_ONLY_ACCUM(13)、IRREGULAR_GATHER(14)、FP32_COORD_REQUIRED(15)、CHANNEL_LAST_PREFERRED(16)。"
+    ],
+    "returns": "is_pure_pointwise_fusible() 检查 PURE|POINTWISE && !(DATA_DEP_SHAPE|DATA_DEP_VALUE)。requires_fp32_coords() 检查 FP32_COORD_REQUIRED。",
+    "errors": [
+      "validate() 检测到 DEFINED_MASK 之外的任何位（第 17..=63 位）。"
+    ],
+    "compare": {
+      "bad_title": "包含未文档化魔数位的未校验 u64 标志",
+      "good_title": "带编译期交叉校验的 17 位 OpFlags"
+    }
+  },
+  "philox-rng": {
+    "summary": "SC11 10 轮基于计数器的 Philox4x32-10 PRNG 与带 4 字缓存的 PhiloxRng，支持 Lemire 无偏有界整数、53 位 f64 均匀分布、对 ln 安全的开区间 (0, 1) 采样与 Fisher-Yates 洗牌。",
+    "why": "全局可变 RNG 状态会破坏并行确定性并随线程调度而变化。基于计数器的 Philox4x32-10 将 (key, counter) 纯函数映射为 4 个随机 u32 字，在 CPU 线程、GPU 与重放运行间产出逐位一致的结果。",
+    "internals": "Philox4x32 常量：ROUNDS=10、M0=0xD251_1F53、M1=0xCD9E_8D57、W0=0x9E37_79B9、W1=0xBB67_AE85。PhiloxRng 在每次加密求值后缓存全部 4 个输出字（密码学求值次数较无状态单字索引减少 4 倍）。开区间均匀采样对 r24（f32）或 r53（f64）加上 0.5 ULP，确保 ln(u) 绝不会触及 -inf。",
+    "params": [
+      "16 字节 #[repr(C)] (key: [u32; 2], nonce: [u32; 2])。通过 from_key(pk) 或 from_seed(seed, domain_tag) 构造。",
+      "Lemire 高位乘法拒绝采样的排他上界（消除 % bound 模偏差；bound <= 1 时返回 0）。"
+    ],
+    "returns": "next_u32/u64、next_unit_f32/f64（[0, 1)）、next_open01_f32/f64（对 ln(u) 安全的 (0, 1)）、next_rademacher_f64（{-1.0, +1.0}）、next_bounded_u32/u64 与原地 shuffle()。",
+    "compare": {
+      "bad_title": "rng.next_u32() % bound 与全局 rand()",
+      "good_title": "键控 PhiloxRng + Lemire 无偏有界采样"
+    }
+  },
+  "quant-fp8-block": {
+    "summary": "面向 FP6（E2M3、E3M2）与 FP8（E4M3、E5M2）的零大小 OCP 微缩放块编解码器（32 元素共享 F8E8M0FNU 指数），配套 MicroscalingBlockView、PackedSubByteCodec 与 QuantizedDotF32。",
+    "why": "逐张量 FP8 缩放在离群通道上会损失精度，而逐元素缩放又会抵消显存节省。OCP 微缩放在 32 个元素间共享一个 1 字节 E8M0 2 的幂次指数，仅增加 0.25 bits/element 开销。",
+    "internals": "解码 LUT 在编译期直接由 GenericSoftFloatEngine 构建：FP4_E2M1_LUT[16]、FP6_E2M3_LUT[64]、FP6_E3M2_LUT[64]、FP8_E4M3FN_LUT[256]、FP8_E5M2_LUT[256]。compute_mx_e8m0_scale() 安全处理 NaN/Inf/零并支持可选的 OCP ties-away binade 进位。",
+    "params": [
+      "打包的 6 位元素（4 个元素 / 3 字节 -> 每 32 个元素 24B）外加 1B F8E8M0FNU 共享缩放因子。",
+      "1 字节 FP8 元素（每 32 个元素 32B）外加 1B F8E8M0FNU 共享缩放因子。",
+      "通用无缩放位打包器，借助 gcd(w, 8) 组对齐支持任意 1..=7 位浮点 CompactFloatSpec。"
+    ],
+    "returns": "零拷贝 MicroscalingBlockView<'a> 干净地借用载荷与缩放缓冲区；QuantizedDotF32 支持跨全部 26 种 QuantScheme 计算融合块点积。",
+    "errors": [
+      "元素数未对齐、数据与缩放切片长度不匹配，或不支持的子字节位宽。"
+    ],
+    "compare": {
+      "bad_title": "跨越离群值对整个张量使用单个 FP8 缩放因子",
+      "good_title": "使用 E8M0 指数的 32 元素 OCP MX 分块缩放"
+    }
+  },
+  "quant-gguf-k": {
+    "summary": "全部 13 种字节布局精确匹配的 GGUF 内联块/超级块编解码器：7 个防 E0793 align(1) 块结构体，以及 6 个扩展 llama.cpp 编解码器（Q4_1、Q2_K、Q3_K、IQ4_XS、IQ3_XXS、IQ1_S）。",
+    "why": "标准 #[repr(C, packed)] Rust 结构体容易触发 E0793 非对齐引用错误。改用精确字节数组 [u8; N] 包装可使每个块实现 align(1) 零 UB、直接兼容 mmap 线格式并支持融合 dot_f32_block() 执行。",
+    "internals": "GgufScaleUnpacker 内嵌了 const K-quant 6 位缩放因子解包逻辑、官方 256 项 GGML E8 格点幅度表（GGML_IQ2XXS_GRID）以及由 IQ4_NL 与 IQ4_XS 共享的 KVALUES_IQ4NL。所有缩放因子均以 F16 形式内联存储（K-quant 另带 U8/I8 子块缩放）。",
+    "params": [
+      "GgufQ4_0Block（32e/18B）、GgufQ8_0Block（32e/34B）、GgufIq4NlBlock（32e/18B）、GgufQ4KBlock（256e/144B）、GgufQ5KBlock（256e/176B）、GgufQ6KBlock（256e/210B）、GgufIq2XxsBlock（256e/66B）。",
+      "GgufQ4_1Codec（32e/20B）、GgufQ2KCodec（256e/84B）、GgufQ3KCodec（256e/110B）、GgufIq4XsCodec（256e/136B）、GgufIq3XxsCodec（256e/98B）、GgufIq1SCodec（256e/50B）。"
+    ],
+    "returns": "精确线格式编解码块以及针对 f32 激活值的融合块点积。全部 13 种均实现 QuantCodecPair 且 scale_count == 0（内联缩放）。",
+    "errors": [
+      "元素数不是 BLOCK_ELEMS（32 或 256）的整数倍，或原始字节切片不是 BLOCK_BYTES 的整数倍。",
+      "输出切片容量与所需的线格式字节数或解码元素数不匹配。"
+    ],
+    "compare": {
+      "bad_title": "导致 E0793 / UB 引用的 #[repr(C, packed)]",
+      "good_title": "通过显式小端读取的 align(1) [u8; N] 线格式块"
+    }
+  },
+  "quant-nf4-mxfp4": {
+    "summary": "分离式缩放 1.58 位至 4 位仅权重与 FP4 编解码器：Nf4DoubleQuantCodec、BnbFp4Codec、AwqInt4Codec、GptqInt4Codec、BitNet158Codec、HqqInt4Codec、HqqInt2Codec、Mxfp4Codec、Nvfp4TwoLevelCodec 与 fp4_e2m1_x2。",
+    "why": "现代 QLoRA、Blackwell NVFP4、OCP MXFP4 与极限压缩 LLM 权重将量化载荷与缩放因子（单层或双层）解耦，使矩阵乘内核无需解包内联头部即可流式读取对齐载荷。",
+    "internals": "所有分离式缩放编解码器均实现 QuantCodecPair（dyn 兼容，Send + Sync）。Mxfp4Codec 通过直接从 GenericSoftFloatEngine 派生的编译期 16 项 FP4_E2M1_LUT 解码。BnbFp4Codec 使用位于 [-1.0, 1.0] 的归一化 bitsandbytes E2M1 LUT。BitNet158Codec 支持无需浮点乘法的 dot_f32_add_only()。",
+    "params": [
+      "Mxfp4E2M1：32 元素 / 16B + F8E8M0FNU 缩放（emax=2，max=6.0）。Nvfp4E2M1：16 元素 / 8B + F8E4M3FN 块缩放 + F32 张量缩放。",
+      "Nf4：64e/32B（SplitTwoLevel，F8E4M3FN+F32）。BnbFp4：64e/32B（F32）。AwqInt4 与 GptqInt4：128e/64B（F16，align=4B，零点）。BitNet158：128e/32B（F32，三元）。HqqInt4：64e/32B（F32，zp）。HqqInt2：64e/16B（F32，zp）。"
+    ],
+    "returns": "编码载荷字节、独立缩放数组、解码后的 f32 值或融合量化点积。无缩放的 encode_fp4_e2m1_x2/decode_fp4_e2m1_x2 与 PyTorch 2.6+ float4_e2m1fn_x2 保持一致。",
+    "errors": [
+      "输入长度不是 block_elements（16、32、64 或 128）的整数倍。",
+      "提供的数据或缩放切片不符合编解码器要求。"
+    ],
+    "compare": {
+      "bad_title": "混淆 MXFP4（E8M0，块 32）与 NVFP4（E4M3FN+F32，块 16）",
+      "good_title": "具备精确块与缩放元数据的独立 ZST 编解码器"
+    }
+  },
+  "quant-scheme": {
+    "summary": "覆盖全部 26 种内置分块量化编解码器的 2 字节 NonZero niche 枚举，配套 32 字节 QuantBlockSpec 几何规范、BlockAlignmentGuard 与静态 QuantBlockRegistry。",
+    "why": "LLM 推理与训练同时涉及 GGUF、OCP MX、NVIDIA NVFP4、QLoRA NF4、AWQ、GPTQ、HQQ、bitsandbytes 与 BitNet1.58，其块大小与缩放布局差异巨大。QuantScheme + QuantBlockSpec 提供了单一编译期验证的 SSOT。",
+    "internals": "编译期证明验证 QuantScheme == 2B、Option<QuantScheme> == 2B、ScaleStorageMode == 1B、ScaleGranularity == 8B（对齐 4）且 QuantBlockSpec == 32B（对齐 4）。QuantBlockRegistry::codec(scheme) 在全部 26 个分支上执行零互斥锁 const 静态分派，不含任何 .init_array 构造函数。",
+    "params": [
+      "13 种 GGUF（1..=13）、6 种 OCP MX / NVFP4（32..=37）与 7 种仅权重 / HQQ / 三元方案（64..=70）。",
+      "BlockAlignmentGuard 策略：RequireZeroCopy 拒绝未对齐切片；ExplicitLazyDequant 返回覆盖块范围与裁剪偏移。"
+    ],
+    "returns": "精确的 block_elements、data_block_bytes、alignment_bytes、scale_granularity、scale_storage（Unscaled/InlineInBlock/SplitScaleBuffer/SplitTwoLevel）、scale_dtype、secondary_scale_dtype、has_zero_point 与 supports_qat_ste。",
+    "errors": [
+      "from_abi_u16() 接收到未分配的方案标签。",
+      "在 RequireZeroCopy 下维度或切片偏移/长度违反 block_elements 对齐要求。",
+      "数据或缩放缓冲区小于所需字节数。"
+    ],
+    "compare": {
+      "bad_title": "在未对齐切片上静默执行全张量反量化",
+      "good_title": "BlockAlignmentGuard 显式零拷贝 / 惰性裁决"
+    }
+  },
+  "rng-domain": {
+    "summary": "折入 PhiloxKey 的 13 个规范 64 位域隔离常量，确保即使使用相同用户种子，各独立子系统也绝不共享碰撞的随机流。",
+    "why": "向权重初始化与 dropout 传入相同的 seed=42 在直接复用密钥时会产生相关模式。通过 10 轮 Philox 混合折入显式 RngDomain 标签可保证全部 13 个子系统之间密钥流在密码学上彼此隔离。",
+    "internals": "每个标签在高 56 位打包大写 ASCII 助记符，在低字节打包唯一序号 0x01..=0x0D（例如 DROPOUT = 0x4452_4F50_4F55_5402，TELEMETRY = 0x5445_4C45_4D45_540D）。通过 PhiloxKey::from_u64(seed, 0).fold_in(domain_tag) 与种子组合。",
+    "params": [
+      "WEIGHT_INIT（..01）、DROPOUT（..02）、DATA_SHUFFLE（..0B）、SKETCH_LINALG（..0C）、TELEMETRY（..0D）。",
+      "DIFFUSION_INIT（..03）、DIFFUSION_STEP（..04）、DIFFUSION_TIMESTEP（..05）、DLM_CORRUPT（..06）、DLM_SAMPLE（..07）、DLM_REMASK（..08）。",
+      "TOKEN_SAMPLE（..09）、SPEC_VERIFY（..0A）。"
+    ],
+    "returns": "传入 PhiloxKey::from_seed_domain() 或 PhiloxRng::from_seed() 的唯一 ASCII 编码 64 位域隔离标签。",
+    "compare": {
+      "bad_title": "在 dropout 与采样之间共享原始种子",
+      "good_title": "按子系统折入显式 RngDomain 标签"
+    }
+  },
+  "rng-split-and-subkey": {
+    "summary": "通过 PhiloxKey::fold_in(tag)、from_seed_domain_stream(seed, domain, stream_id) 与 PhiloxRng::fork(sub_tag) 实现分层密码学子密钥与流派生。",
+    "why": "相比修改单个计数器或异或层索引（会产生线性流相关性），将标签经全部 10 轮 Philox4x32 折入可生成完全独立的 128 位 (key, nonce) 子密钥——且支持在 const 上下文中使用。",
+    "internals": "PhiloxKey::fold_in(tag) 计算 Philox4x32::eval_10(self.key, [nonce[0], nonce[1], tag_lo, tag_hi])，并用 4 个输出字同时替换 key 与 nonce。from_seed_domain_stream() 链式调用 from_u64(seed, 0).fold_in(domain_tag).fold_in(stream_id)。fork() 为纯函数，不修改父流状态。",
+    "params": [
+      "根实验或批次种子。",
+      "规范 RngDomain 常量。",
+      "经 10 轮 Philox 折入的层索引、头索引、批槽位或步计数器。"
+    ],
+    "returns": "SynOP 将这些真实原语暴露为 fold_in、from_seed_domain、from_seed_domain_stream 与 fork（而非 split_key/subkey）。每次 fork 均从 block_idx=0 与空的 4 字缓存启动。",
+    "compare": {
+      "bad_title": "线性使用 seed + layer_idx 偏移",
+      "good_title": "通过 fold_in / fork 执行 10 轮 Philox 密钥折入"
+    }
+  },
+  "scalar-dtype": {
+    "summary": "覆盖全部 33 种字节可寻址标量、仿射量化、FP8、四倍精度与复数数据类型的 1 字节 NonZero niche 枚举。",
+    "why": "标准 ML 运行时常将 dtype 标签分散于 C++ 枚举、Python 单例与后端标志之中。ScalarDType 提供跨 Rust、Python、C99 与 IR 元数据共享的单一冻结 1B ABI 判别值，且 Option<ScalarDType> 仍仅占 1 字节。",
+    "internals": "编译期验证：size_of::<ScalarDType>() == 1 且 size_of::<Option<ScalarDType>>() == 1。复数对齐等同于其实部分量（C32: 2B、C64: 4B、C128: 8B、C256: 16B）。float_spec() 对 F16、BF16、TF32、F32、F64 及全部 9 种 FP8 类型返回 Some，对 F128、整数、布尔、仿射量化与复数返回 None。Python 暴露全部 33 个单例及 PyTorch 风格别名。",
+    "params": [
+      "冻结的 SynopDTypeTag 值（0 为 INVALID）：Bool(1)、U8..I128(2..=11)、QInt8/QUInt8/QInt32(12..=14)、F16/BF16/TF32/F32/F64/F128(16..=21)、9 种 FP8(32..=40)、C32/C64/C128/C256(47..=50)。"
+    ],
+    "returns": "const fn 查询精确返回 byte_size()（1、2、4、8、16 或 32）、align_bytes()（复数按实部对齐）、category()、is_floating()、is_complex() 与 float_spec()。",
+    "errors": [
+      "SynopDTypeTag::into_scalar_dtype 接收到 0 或未分配的数值标签。"
+    ],
+    "compare": {
+      "bad_title": "临时拼接的整数 dtype 检查",
+      "good_title": "1B NonZero niche ScalarDType + 冻结 ABI 标签"
+    }
+  },
+  "schema-abi-version": {
+    "summary": "打包为 (major << 16) | (minor << 8) | patch 的 32 位算子 schema ABI 版本常量（0x0001_0300 = v1.3.0）。",
+    "why": "序列化图、C99 FFI 调用方与生成的 Python 绑定必须在读取固定偏移结构体（如 64B OpDescriptor 或 12B FiveAxisNumericPolicy）之前验证二进制 schema 兼容性。",
+    "internals": "当前每个核心算子都在 OpColdMeta 中记录 since_abi: 0x0001_0300 与 deprecated_abi: 0。Python 在 synop._opschema_generated.SCHEMA_ABI_VERSION（重新导出为 synop.opschema.SCHEMA_ABI_VERSION）中导出完全相同的整数。",
+    "returns": "Major = (v >> 16) & 0xFF（1）、Minor = (v >> 8) & 0xFF（3）、Patch = v & 0xFF（0）。嵌入于 CoreOpTableView::schema_abi_version 与 OpColdMeta::since_abi。",
+    "compare": {
+      "bad_title": "跨 FFI 边界传递无版本的二进制结构体",
+      "good_title": "加载期校验打包 u32 SCHEMA_ABI_VERSION"
+    }
+  },
+  "softfloat": {
+    "summary": "零 FPU、零 MXCSR 的纯整数浮点转换引擎，支持包括 Philox 随机舍入在内的 5 种确定性舍入模式。",
+    "why": "硬件转换指令在 x86、ARM64、CUDA 与 Metal 上针对次正规数、NaN 载荷与舍入模式的行为存在差异。运行纯整数引擎可确保在任何平台上编解码结果逐位一致。",
+    "internals": "使用纯整数移位、leading_zeros() 与粘滞位（sticky bit）保留，零 libm 调用。针对纯指数格式（mantissa_bits == 0 && ZeroPolicy::NoZero，即 F8E8M0FNU），default_rounding() 选择 TiesAway。随机舍入将截断余数与由 Philox4x32::sample_u32(pk, elem_idx) 移位得到的随机阈值比较。",
+    "params": [
+      "total_bits <= 32 的已验证格式规范。",
+      "源值或原始编码位模式。f64 输入会先应用 round_to_odd_f64_to_f32_bits() 以消除双重舍入。",
+      "NearestEven、TowardZero、RoundToOdd、TiesAway 或 Stochastic(PhiloxKey)。",
+      "在随机舍入期间输入 Philox4x32::sample_u32(pk, elem_idx) 的元素索引。"
+    ],
+    "returns": "位于 u32 低位的目标编码位模式，或解码后的规范 f32（CANONICAL_QNAN_F32_BITS = 0x7FC0_0000）。",
+    "errors": [
+      "对于 f32 转换路径，total_bits == 0 或 > 32。",
+      "encode_slice_f32 / decode_slice_to_f32 的切片长度不一致。"
+    ],
+    "compare": {
+      "bad_title": "朴素的 f64 -> f32 -> bf16 双重舍入",
+      "good_title": "中间向奇数舍入（round-to-odd）缩窄"
+    }
+  },
+  "storage-format": {
+    "summary": "8 字节规范张量存储表示，统一稠密标量、26 种分块量化编解码器、子字节打包浮点、1 位脉冲、自定义浮点以及 OOT 自定义量化 ID。",
+    "why": "把分块量化权重或 1 位掩码当作不透明 uint8 张量处理会丢失对齐、缩放元数据与元素语义。StorageFormat 将精确的物理布局规则封装在单个 8 字节 Copy 值中。",
+    "internals": "辅助构造函数：StorageFormat::fp4_e2m1_x2()（PackedSubByte，无缩放，每字节 2 元素）、mxfp4()、nvfp4() 与 nf4()。BitPacked1 使用 64 位字对齐：ceil(numel/64) * 8 字节。CustomQuantId 为通过 CustomQuantRegistry（std 特性）接入的外部 OOT 编解码器保留 0x8000..=0xFFFF。",
+    "params": [
+      "传入 checked_byte_size(numel) 的逻辑元素总数。BlockQuantized 与 PackedSubByte 要求精确对齐。"
+    ],
+    "returns": "无整数溢出的精确物理数据字节大小，或 C99 ABI 标签（DENSE=1、BLOCK_QUANTIZED=2、BIT_PACKED1=3、CUSTOM_FLOAT=4、PACKED_SUBBYTE=5、CUSTOM_QUANT=6）。",
+    "errors": [
+      "元素数乘以元素/块字节宽度溢出 u64。",
+      "numel 不是 block_elements（BlockQuantized）或 8/gcd(w,8)（PackedSubByte）的整数倍。",
+      "对 CustomQuant(id) 调用了 const 版 checked_byte_size 而非 checked_byte_size_runtime。"
+    ],
+    "compare": {
+      "bad_title": "不带格式标签直接将 4 位权重存为裸 uint8",
+      "good_title": "带溢出检查字节计算的强类型 8B StorageFormat"
+    }
+  },
+  "symbolic-shape": {
+    "summary": "兼容 ARM64 TBI/MTE/HWASan 的 8 字节带标签符号/具体维度（SymDim）与固定 72 字节栈支撑的 TensorShapeSpec（rank <= 8），通过 SymDimResolver 解耦。",
+    "why": "指针打标技巧在 ARM64 TBI/MTE/HWASan 系统上会失效，而堆分配的形状向量会拖慢热路径元数据推断。SymDim 在快速路径上零移位打包 63 位具体维度，并通过显式高 32 位标签 0x8000_0000 表示符号竞技场（arena）句柄。",
+    "internals": "编译期证明保证 SymDim == 8B（对齐 8）、SymDimId == 4B，且 Python ctypes TensorShapeSpec == 72B（dims: c_int64 * 8 + rank: u8 + 7B pad）。SymDimResolver 是 dyn 兼容的 DIP trait，将算子形状规则与具体符号求解器解耦。",
+    "params": [
+      "快速路径零移位的非负具体维度。",
+      "指向符号表达式引擎的稠密从 0 开始竞技场句柄。",
+      "永久无效编码（包括 -1），由 try_from_raw() 拒绝。"
+    ],
+    "returns": "ConcreteSymDimResolver 执行零分配的即时/no_std 形状校验，并为 DATA_DEP_SHAPE 算子（nonzero、box_nms）分配全新的未绑定动态符号（u_k）。",
+    "errors": [
+      "负的具体值或畸形的 bits[63:32] 标签（例如 -1）。",
+      "rank > 8、不兼容的广播/相等维度，或带检查算术溢出。"
+    ],
+    "compare": {
+      "bad_title": "用哨兵值 -1 同时表示“未知”与“推断”",
+      "good_title": "显式拒绝 -1 的 ARM64 安全 8B SymDim"
+    }
+  }
+}

@@ -1,0 +1,417 @@
+{
+  "_groups": {
+    "1. Scalar DTypes, FP8 & Storage Formats": "1. DTypes scalaires, FP8 et formats de stockage",
+    "4. SSOT Core OpSchema (63 Ops)": "4. OpSchema cœur SSOT (63 ops)",
+    "3. Deterministic Keyed PRNG": "3. PRNG déterministe à clé",
+    "2. 26 Quantization Codecs": "2. 26 codecs de quantification"
+  },
+  "bitpacked1": {
+    "summary": "Stockage compacté 1 bit LSB-first sur 64 bits (32x plus compact que f32), itérateur CTZ de bits actifs en O(popcount) et évaluateur rationnel de gradients de substitution sans libm.",
+    "why": "Les réseaux de neurones impulsionnels (SNN), les masques d'attention booléens et les masques de dropout à clé gaspillent 31 bits sur 32 en f32 ou 7 bits sur 8 en bool. BitPackedWord compresse 64 impulsions/drapeaux dans un mot u64 et n'itère que sur les indices actifs via trailing_zeros().",
+    "internals": "ActiveBitIter implémente Iterator<Item = u8> et ExactSizeIterator à l'aide de self.rem.trailing_zeros() et de l'effacement de Kernighan (self.rem &= self.rem - 1). SurrogateEvaluator n'utilise aucune fonction transcendante libm : ATan calcule alpha / (2 * (1 + (pi/2 * alpha * x)^2)), FastSigmoid et SuperSpike calculent 1 / (1 + alpha*|x|)^2.",
+    "params": [
+      "Activations d'entrée ou booléens compactés en LSB-first dans des slices BitPackedWord.",
+      "Seuil de déclenchement de Heaviside (bit = 1 ssi v >= threshold).",
+      "alpha par défaut : ATan=2.0, FastSigmoid=25.0, SuperSpike=10.0, Triangular=1.0, SteIdentity/SteClipped=1.0. min_clip=-1.0, max_clip=1.0, threshold=0.0."
+    ],
+    "returns": "pack_f32_heaviside() et pack_bools() retournent le nombre d'impulsions actives. count_active_spikes() masque les bits de padding de fin avec tail_mask(num_bits).",
+    "errors": [
+      "num_bits + 63 déborde u64 ou dst contient moins de ceil(num_bits/64) mots.",
+      "bit >= 64 ou les longueurs des slices divergent.",
+      "Identifiant ABI de substitut invalide ou alpha non fini/non positif (ou min_clip > max_clip pour SteClipped)."
+    ],
+    "compare": {
+      "bad_title": "Parcourir les 64 bits avec une boucle fixe",
+      "good_title": "Itération CTZ en O(popcount) sur BitPackedWord"
+    }
+  },
+  "cast-dense-bytes": {
+    "summary": "Convertisseur universel #![no_std] sans unsafe de slices d'octets denses en little-endian couvrant toutes les paires ScalarDType 33 x 33 avec des chemins larges directs I128/U128 -> F128.",
+    "why": "Les ponts backend, checkpoints et replis CPU ont besoin d'un convertisseur total unique gérant les types exotiques (F128, C256, QInt32, 9 formats FP8) sans transmutes de pointeurs unsafe ni allocation std.",
+    "internals": "Court-circuite les types identiques avec copy_from_slice(). Utilise des chemins exacts dédiés pour I128 -> F128 et U128 -> F128 (préservant les 113 bits de mantisse sans descendre en f64). Toutes les autres paires transitent par read_dense_elem_c128() et write_dense_elem_c128() via ScalarElement sur les 33 types.",
+    "params": [
+      "Tampon source compacté little-endian dont la longueur en octets doit être un multiple de src_dt.byte_size().",
+      "Types scalaires denses source et destination (n'importe laquelle des 33 variantes).",
+      "Tampon de destination de longueur >= n * dst_dt.byte_size()."
+    ],
+    "returns": "Écrit n éléments convertis dans dst au format little-endian.",
+    "errors": [
+      "src.len() n'est pas divisible par src_dt.byte_size().",
+      "dst.len() < n * dst_dt.byte_size() (tampon de sortie insuffisant)."
+    ],
+    "compare": {
+      "bad_title": "Transmute de slice unsafe / matrice de correspondance partielle",
+      "good_title": "cast_dense_bytes 33x33 total sans unsafe"
+    }
+  },
+  "classify-cast": {
+    "summary": "Classificateur statique const fn pur attribuant à chaque paire ordonnée des 33 ScalarDTypes l'une des 7 catégories CastKind, accompagné des politiques de promotion dense et d'accumulation.",
+    "why": "Convertir aveuglément FP32 vers FP8 ou Complex128 vers Float32 détruit silencieusement la dynamique ou jette la partie imaginaire. Classifier les casts statiquement permet aux passes IR d'imposer des échelles explicites, de rejeter les promotions d'entiers ambiguës et de choisir des accumulateurs GEMM/réduction exacts.",
+    "internals": "Ordre de priorité : Identity -> RequiresExplicitScale (tout F8E8M0FNU ou quantification affine, ou non-FP8 vers FP8) -> ComplexToReal -> FloatIntBridge -> Integer SignChange/Lossless/Narrowing -> Bool -> table d'élargissement flottant. Les fonctions sœurs default_gemm_accum() et default_reduce_accum() sélectionnent les accumulateurs sans mutex.",
+    "params": [
+      "Type de données scalaire source.",
+      "Type de données scalaire destination."
+    ],
+    "returns": "Identity(0), Lossless(1), Narrowing(2), SignChange(3), FloatIntBridge(4), ComplexToReal(5) ou RequiresExplicitScale(6).",
+    "errors": [
+      "Retourné par la fonction sœur promote_dense() pour I64+U64, I128+signé, F8E8M0FNU, les paires inter-FP8 et les types quantifiés affines."
+    ],
+    "compare": {
+      "bad_title": "Tronquer silencieusement C128 -> F32 ou F32 -> FP8",
+      "good_title": "Porte statique CastKind avant le lowering"
+    }
+  },
+  "compute-fp8-scale": {
+    "summary": "Calculateur sans état ni libm de facteur d'échelle différé FP8, associé à la réduction d'historique amax, à l'échelle de bloc MX E8M0 et aux aides d'échelle à deux niveaux NVFP4.",
+    "why": "Chaque variante FP8 possède une valeur finie maximale distincte (par ex., 448 pour E4M3FN vs 240 pour E4M3FNUZ vs 30 pour E4M3B11FNUZ vs 57344 pour E5M2). Coder 448.0 en dur fait déborder les tenseurs AMD FNUZ vers NaN. Cette aide applique le plafond cible exact et valide la finitude.",
+    "internals": "ldexp_f32 en entiers purs construit 2^(-margin_exp2) directement à partir des bits d'exposant IEEE sans libm. Méthodes sœurs : reduce_amax_history(AmaxComputeAlgo::{Max|MostRecent|ExponentialMovingAvg}), compute_e8m0_block_scale() et compute_nvfp4_two_level_scales() (RANGE = 6.0 * 448.0 = 2688.0).",
+    "params": [
+      "Maximum absolu fini non négatif observé. Retourne 1.0 lorsque amax == 0.0.",
+      "8 types FP8 extensibles : F8E4M3FN (448), F8E5M2 (57344), F8E3M4 (15.5), F8E4M3 (240), F8E4M3FNUZ (240), F8E5M2FNUZ (57344), F8E4M3B11FNUZ (30), F8E5M3FNU (122880).",
+      "Marge de sécurité en puissance de deux (bornée via ldexp_f32 à [-126, 127])."
+    ],
+    "returns": "Échelle finie positive s = (target_max / amax) * 2^(-margin_exp2). Un débordement non fini ou nul est borné à f32::MAX.",
+    "errors": [
+      "amax vaut NaN, Inf ou est négatif.",
+      "target_dtype ne fait pas partie des 8 types FP8 extensibles (F8E8M0FNU utilise compute_e8m0_block_scale)."
+    ],
+    "compare": {
+      "bad_title": "Coder en dur 448.0 pour tous les formats FP8",
+      "good_title": "compute_fp8_scale conscient de la cible avec garde amax nul"
+    }
+  },
+  "core-op-count": {
+    "summary": "Constante SSOT à la compilation égale à 63 opérateurs cœur répartis sur 14 domaines, adossée à une table de correspondance O(1) CORE_OP_SLOTS de 7 KiB (3 584 slots).",
+    "why": "Éviter toute dérive entre Rust, Python, C99 et la documentation exige un seul compteur généré exporté depuis ALL_CORE_OPS.len(). Chaque binding vérifie son égalité avec cette base exacte de 63 ops.",
+    "internals": "CORE_OP_SLOTS_ARRAY vaut [CoreOpSlot; 0x0E00] où chaque CoreOpSlot occupe 2B (total 7 168 octets dans .rodata). Les portes de features Cargo désactivées stockent CoreOpSlot::PRUNED (u16::MAX), de sorte que CoreOpTableView::pruned_ops suit TOTAL_DEFINED_CORE_OPS - ops.len().",
+    "returns": "Décompte par domaine (somme = 63) : 1 ELTWISE(8), 2 REDUCE(7), 3 LINALG(6), 4 QUANT(4), 5 CONTROL_COMM(3), 6 VIEW(6), 7 SPARSE_GRAPH(2), 8 SPATIAL_INDEX(4), 9 DEFORMABLE(3), 10 EVENT_DRIVEN(4), 11 SPECTRAL(7), 12 TEMPORAL_SCAN(2), 13 SCAN_SORT(4), 14 RAGGED_EMBED(3).",
+    "compare": {
+      "bad_title": "Comptes d'ops saisis manuellement divergeant entre bindings",
+      "good_title": "Constante SSOT unique auto-générée depuis ALL_CORE_OPS"
+    }
+  },
+  "device-kind": {
+    "summary": "Balise ouverte de backend périphérique ABI C99 de 4 octets (8 backends intégrés + plage OOT >= 0x8000_0000) associée à un DeviceHandle { kind, id } repr(C) de 8 octets.",
+    "why": "Les énumérations Rust fermées imposent de modifier le cœur dès qu'un nouveau NPU ou accélérateur fournisseur arrive. DeviceKind utilise un u32 transparent avec OOT_BASE = 0x8000_0000 afin que les backends externes se branchent sans rupture d'ABI.",
+    "internals": "Des preuves à la compilation imposent DeviceKind == 4B, DeviceId == 4B et DeviceHandle == 8B (align 4), correspondant 1:1 à ctypes.Structure dans synop._opschema_generated.DeviceHandle. Les constructeurs DeviceHandle::cpu(id) et cuda(id) sont const fn.",
+    "params": [
+      "INVALID=0, CPU=1, CUDA=2, ROCM=3, METAL=4, VULKAN=5, TPU=6, NPU=7, WEBGPU=8, OOT_BASE=0x8000_0000.",
+      "Indice ordinal de périphérique physique ou logique par type (0, 1, ...)."
+    ],
+    "returns": "to_u64_key() empaquette ((kind << 32) | id) pour des clés de table rapides. canonical_name() retourne \"cpu\", \"cuda\", \"rocm\", \"metal\", \"vulkan\", \"tpu\", \"npu\", \"webgpu\", \"oot\" ou \"invalid\".",
+    "errors": [
+      "DeviceKind::oot(vendor_id) reçoit 0 ou >= 0x8000_0000."
+    ],
+    "compare": {
+      "bad_title": "Analyser des chaînes \"cuda:0\" sur le chemin critique de dispatch",
+      "good_title": "DeviceHandle repr(C) Copy de 8B avec clé u64"
+    }
+  },
+  "float-spec": {
+    "summary": "Spécification flottante en entiers purs de 16 octets à 10 attributs avec empaquetage sans perte CompactFloatSpec de 4 octets et 17 préréglages intégrés.",
+    "why": "Les formats flottants basse précision (FP4, FP6, variantes FP8) diffèrent par le biais d'exposant, les emplacements Inf/NaN, la politique du zéro signé et le comportement en débordement. FloatSpec encode chaque règle de manière déclarative afin qu'un seul moteur validé les gère tous sans bug spécifique par format.",
+    "internals": "Des preuves à la compilation garantissent FloatSpec == 16B (align 4) et CompactFloatSpec == 4B NonZeroU32 (4 exp + 6 mant + 12 biais + 4 drapeaux bool + 2 débordement + 2 zéro + 2 nan_enc = 32 bits). Préréglages intégrés (17) : FP4_E2M1FN, FP6_E2M3FN, FP6_E3M2FN, les 9 formats FP8, F16, BF16, TF32, F32 et F64.",
+    "params": [
+      "Largeur du champ exposant en bits (plage validée 1..=15).",
+      "Largeur du champ mantisse en bits (plage validée 0..=52 dans FloatSpec::validate).",
+      "Biais d'exposant dans [-2048, 2047], compacté sans perte dans 12 bits signés dans CompactFloatSpec.",
+      "Overflow (Saturate/ToInf/ToNan), Zero (SignedZero/UnsignedZeroOnly/NoZero), NaN (IeeePayload/AllOnesMantissa/NegativeZeroSlot/MaxExponentAllOnes)."
+    ],
+    "returns": "limits() calcule les exposants min/max, max_finite_f32, min_normal_f32, les bits canoniques NaN/Inf et l'arrondi par défaut ; to_compact() compacte sans perte dans un NonZeroU32 de 4B.",
+    "errors": [
+      "Les largeurs de bits ou le biais dépassent les plages validées.",
+      "ToInf sans has_inf=true, ToNan sans has_nan=true ou NegativeZeroSlot sans UnsignedZeroOnly.",
+      "Total de bits == 0 ou > 64 (ou > 32 pour limits()/le codec softfloat f32)."
+    ],
+    "compare": {
+      "bad_title": "Masques binaires codés en dur par format flottant",
+      "good_title": "FloatSpec validé à 10 attributs + CompactFloatSpec 4B"
+    }
+  },
+  "fp8-formats": {
+    "summary": "Trait Fp8Codec et les 9 types wrappers FP8 de 1 octet regroupés en 3 niveaux sémantiques, avec des LUT de décodage de 256 entrées à la compilation et des vérifications NaN SWAR sans branchement sur 8 voies.",
+    "why": "NVIDIA (E4M3FN/E5M2), AMD Instinct (FNUZ), OCP Microscaling (E8M0FNU) et les formats de recherche ont des règles NaN, Inf, zéro et Neg incompatibles. Les séparer en 9 types distincts de 1 octet empêche toute confusion silencieuse de bits entre formats et interdit à la compilation la négation unaire invalide sur les types non signés.",
+    "internals": "Chaque wrapper est #[repr(transparent)] struct(u8) avec assertions à la compilation size==1 et align==1. F8E8M0FNU::to_f32_pow2() associe 0x00 au subnormal f32 2^-127 (0x0040_0000), 0xFF au qNaN canonique et e à (e << 23) en 2 ops ALU. swar_has_abs_gt protège threshold >= 0x7F pour éviter le soupassement de soustraction u8.",
+    "params": [
+      "Possède -0 ; Neg inverse le bit 7 (self.0 ^ 0x80). Max fini : E4M3FN=448.0 (0x7E, NaN=0x7F), E5M2=57344.0 (0x7B, Inf=0x7C), E3M4=15.5 (0x6F, Inf=0x70), E4M3=240.0 (0x77, Inf=0x78).",
+      "Sans -0 ni Inf ; 0x80 est l'unique NaN (Neg protège 0x00 et 0x80). Max fini : E4M3FNUZ=240.0 (biais 8), E5M2FNUZ=57344.0 (biais 16), E4M3B11FNUZ=30.0 (biais 11).",
+      "Non signés ; aucun n'implémente Neg. 0xFF vaut NaN, 0xFE est le max. F8E8M0FNU est une échelle purement exposant (2^-127..=2^127, pas de zéro, ONE=127, to_f32_pow2/from_f32_ceil_pow2) ; F8E5M3FNU max=122880.0."
+    ],
+    "returns": "decode_f32() effectue une unique lecture DECODE_LUT[bits] résidente en L1 bit-exacte avec GenericSoftFloatEngine. swar_has_nan_u64() inspecte 8 octets FP8 compactés en parallèle sans branchement.",
+    "errors": [
+      "encode_slice / decode_slice appelés avec des longueurs source et destination inégales.",
+      "Retourné par try_from_f64_checked lorsqu'un Inf cible un FP8 strictement fini ou qu'une valeur négative cible un FP8 non signé de niveau 3."
+    ],
+    "compare": {
+      "bad_title": "Nier FNUZ/E8M0 avec un xor 0x80 naïf",
+      "good_title": "Types FP8 hiérarchisés avec Neg protégé et sans Neg sur FNU"
+    }
+  },
+  "numeric-policy": {
+    "summary": "SSOT de sûreté numérique de 12 octets à 5 axes indépendante du backend avec épinglage de coordonnées FP32 par opérande, associée à ExecutionContext 32B sans TLS, DeviceCapabilitiesSummary 88B et CompileContext <=64B.",
+    "why": "Les variables globales d'autocast locales au thread provoquent des régressions silencieuses de précision en exécution asynchrone/multi-stream et quantifient accidentellement les coordonnées spatiales (cassant grid_sample, knn, RoIAlign et Gaussian splatting). Les politiques explicites à 5 axes éliminent totalement le TLS et épinglent les opérandes de coordonnées en FP32/FP64.",
+    "internals": "Axes : (1) input_promote_rule (u8), (2) low_prec_allow_mask (u16), (3) coord_and_aux_guard (u8) + fp32_coord_operand_mask (u16), (4) fwd_accum_dtype & min_reduce_dtype (ScalarDType), (5) bwd_accum_dtype (ScalarDType). Les preuves à la compilation vérifient 12B/32B/88B/<=64B, correspondant 1:1 aux structures ctypes Python.",
+    "params": [
+      "STRICT_FP32, STANDARD_MIXED, QUANT_MATMUL, PRESERVE_EXACT, SPECTRAL_COMPLEX, DEFORMABLE_FP32_COORD (épingle arg[1]), SPATIAL_FP32_COORD (épingle arg[0] et arg[1]).",
+      "Transporte PrecisionPolicy (7 variantes), DenormalMode (Preserve/FlushToZero), booléen deterministic, sm_carveout, SdpaBackendPref (5 variantes), probe_mask, scope_id, max_workspace_mib."
+    ],
+    "returns": "resolve_compute_dtype(input, &exec, arg_index) détermine le dtype de calcul sans TLS ; validate_coord_dtype() rejette les coordonnées inférieures à FP32 sur les arguments épinglés.",
+    "errors": [
+      "Un opérande de coordonnée épinglé reçoit un dtype autre que F32 ou F64."
+    ],
+    "compare": {
+      "bad_title": "Autocast TLS global quantifiant les coordonnées grid_sample",
+      "good_title": "Épinglage FP32 par opérande via FiveAxisNumericPolicy"
+    }
+  },
+  "op-code": {
+    "summary": "Identifiant d'opérateur de 4 octets figé pour l'ABI, partitionné en 14 bandes hexadécimales cœur de 256 ops (0x0001..=0x0DFF) plus une plage d'extension OOT ouverte (>= 0x8000).",
+    "why": "Les noms d'opérateurs sous forme de chaînes ralentissent la correspondance de graphes et brisent la compatibilité binaire lors des renommages. OpCode attribue à chaque opérateur un entier permanent dans une bande hexadécimale de domaine afin que domain() soit un simple décalage binaire et le dispatch une lecture de tableau en O(1).",
+    "internals": "build_core_op_slots() impose à la compilation que chaque OpCode cœur soit unique, appartienne à CORE_MIN..=CORE_MAX et concorde avec la bande hexadécimale OpDomainTag déclarée. Python réplique les 63 codes dans synop._opschema_generated.OpCode (IntEnum).",
+    "params": [
+      "Bandes : 1 ELTWISE(0x0001..), 2 REDUCE(0x0100..), 3 LINALG(0x0200..), 4 QUANT(0x0300..), 5 CONTROL_COMM(0x0400..), 6 VIEW(0x0500..), 7 SPARSE_GRAPH(0x0600..), 8 SPATIAL_INDEX(0x0700..), 9 DEFORMABLE(0x0800..), 10 EVENT_DRIVEN(0x0900..), 11 SPECTRAL(0x0A00..), 12 TEMPORAL_SCAN(0x0B00..), 13 SCAN_SORT(0x0C00..), 14 RAGGED_EMBED(0x0D00..)."
+    ],
+    "returns": "core_domain() retourne ((code >> 8) + 1) pour les bandes 1..=14 ; domain() associe également >= 0x8000 à OpDomainTag::OOT_GENERIC.",
+    "errors": [
+      "OpCode(0), from_core_raw() > 0x7FFF ou OOT vendor_domain == 0 / >= 0x8000."
+    ],
+    "compare": {
+      "bad_title": "Recherche par table de hachage sur des noms textuels par nœud",
+      "good_title": "OpCode 4B encodé par bande avec LUT O(1)"
+    }
+  },
+  "op-descriptor": {
+    "summary": "Descripteur d'opérateur statique .rodata aligné exactement sur une ligne de cache de 64 octets, séparant les champs critiques de fusion/dispatch de la documentation et des métadonnées froides OpColdMeta.",
+    "why": "Les boucles de fusion et de dispatch du compilateur consultent des milliers de descripteurs d'opérateurs par graphe. Regrouper la sémantique chaude dans exactement une ligne de cache de 64B élimine le suivi de pointeurs, les allocations sur le tas et les coûts de démarrage .init_array / #[ctor].",
+    "internals": "Des preuves à la compilation vérifient size_of::<OpDescriptor>() == 64 et align_of::<OpDescriptor>() == 64. CoreOpTableView::pin_core_op_table() utilise core::hint::black_box pour empêcher ThinLTO de supprimer CORE_OP_TABLE/CORE_OP_SLOTS. FeatureGateMask est un monoïde orthogonal d'élagage Cargo couvrant les axes Op(0..15), DType(16..31) et Mode(32..47).",
+    "params": [
+      "Consulté via CoreOpTableView::pin_core_op_table().get_by_opcode(opcode) en O(1)."
+    ],
+    "returns": "Référence statique immuable dans .rodata avec name(), qualified_name(), has_flag() et infer_meta(ctx).",
+    "errors": [
+      "OpCode vaut >= 0x8000 (OOT) ou dépasse CORE_SLOT_CAPACITY (0x0E00).",
+      "Le FeatureGateMask de l'op cœur a été désactivé lors de la compilation Cargo (CoreOpSlot::PRUNED = u16::MAX)."
+    ],
+    "compare": {
+      "bad_title": "Registre global alloué sur le tas avec mutex #[ctor]",
+      "good_title": "Table .rodata 64B sans tas épinglée sans .init_array"
+    }
+  },
+  "op-flags": {
+    "summary": "Masque binaire immuable sur 64 bits de sémantique d'opérateur avec 17 bits définis (0..=16) pilotant la légalité de fusion, les contrats de disposition, le suivi RNG et la sûreté des coordonnées FP32.",
+    "why": "Les passes du compilateur doivent décider instantanément si une op est fusionnable, pure, vue seule, dépendante des données ou exige des coordonnées FP32. Regrouper les 17 propriétés orthogonales dans un seul masque u64 réduit chaque vérification à un unique ET binaire.",
+    "internals": "build_core_op_slots() vérifie à la compilation que chaque OpDescriptor de CORE_OP_TABLE n'a aucun bit inconnu ET que chaque op FP32_COORD_REQUIRED est associée à une FiveAxisNumericPolicy épinglant au moins un opérande de coordonnée en FP32/FP64. Python réplique les 17 drapeaux dans synop.opschema.OpFlags (IntFlag).",
+    "params": [
+      "PURE(0), POINTWISE(1), REDUCTION(2), VIEW_META_ONLY(3), DATA_DEP_SHAPE(4), DATA_DEP_VALUE(5), PRNG_KEYED(6), LAYOUT_CONTIGUOUS(7), LAYOUT_EXACT_STRIDE(8), QUANT_FUSIBLE(9), PROBE_TRANSPARENT(10).",
+      "SPARSE_INVARIANT(11), SURROGATE_ADJOINT(12), ADD_ONLY_ACCUM(13), IRREGULAR_GATHER(14), FP32_COORD_REQUIRED(15), CHANNEL_LAST_PREFERRED(16)."
+    ],
+    "returns": "is_pure_pointwise_fusible() vérifie PURE|POINTWISE && !(DATA_DEP_SHAPE|DATA_DEP_VALUE). requires_fp32_coords() vérifie FP32_COORD_REQUIRED.",
+    "errors": [
+      "validate() détecte tout bit hors de DEFINED_MASK (bits 17..=63)."
+    ],
+    "compare": {
+      "bad_title": "Drapeaux u64 non vérifiés avec bits magiques non documentés",
+      "good_title": "OpFlags 17 bits validé avec vérification croisée à la compilation"
+    }
+  },
+  "philox-rng": {
+    "summary": "PRNG Philox4x32-10 SC11 à compteur sur 10 tours et PhiloxRng à état avec cache de 4 mots, entiers bornés sans biais de Lemire, uniformes f64 sur 53 bits, tirages ouverts (0, 1) sûrs pour ln et mélange de Fisher-Yates.",
+    "why": "Un état RNG global mutable brise le déterminisme parallèle et varie selon l'ordonnancement des threads. Philox4x32-10 à compteur projette purement (key, counter) sur 4 mots u32 aléatoires, donnant une sortie bit-identique sur threads CPU, GPU et réexécutions.",
+    "internals": "Constantes Philox4x32 : ROUNDS=10, M0=0xD251_1F53, M1=0xCD9E_8D57, W0=0x9E37_79B9, W1=0xBB67_AE85. PhiloxRng met en cache les 4 mots de sortie par évaluation du chiffrement (4x moins d'évaluations que l'indexation sans état par mot unique). Les uniformes sur intervalle ouvert ajoutent 0.5 ULP à r24 (f32) ou r53 (f64) afin que ln(u) n'atteigne jamais -inf.",
+    "params": [
+      "#[repr(C)] de 16 octets (key: [u32; 2], nonce: [u32; 2]). Construction via from_key(pk) ou from_seed(seed, domain_tag).",
+      "Borne supérieure exclusive pour l'échantillonnage par rejet multiply-high de Lemire (élimine le biais modulo % bound ; retourne 0 si bound <= 1)."
+    ],
+    "returns": "next_u32/u64, next_unit_f32/f64 ([0, 1)), next_open01_f32/f64 ((0, 1) sûr pour ln(u)), next_rademacher_f64 ({-1.0, +1.0}), next_bounded_u32/u64 et shuffle() en place.",
+    "compare": {
+      "bad_title": "rng.next_u32() % bound et rand() global",
+      "good_title": "PhiloxRng à clé + tirage borné sans biais de Lemire"
+    }
+  },
+  "quant-fp8-block": {
+    "summary": "Codecs de blocs OCP Microscaling de taille nulle pour FP6 (E2M3, E3M2) et FP8 (E4M3, E5M2) avec exposants partagés F8E8M0FNU sur 32 éléments, accompagnés de MicroscalingBlockView, PackedSubByteCodec et QuantizedDotF32.",
+    "why": "La mise à l'échelle FP8 par tenseur perd en précision sur les canaux aberrants, tandis que les échelles par élément annulent les gains mémoire. OCP Microscaling partage un unique exposant puissance de deux E8M0 de 1 octet sur 32 éléments, n'ajoutant que 0.25 bit/élément de surcoût.",
+    "internals": "Les LUT de décodage sont construites à la compilation depuis GenericSoftFloatEngine : FP4_E2M1_LUT[16], FP6_E2M3_LUT[64], FP6_E3M2_LUT[64], FP8_E4M3FN_LUT[256], FP8_E5M2_LUT[256]. compute_mx_e8m0_scale() gère sûrement NaN/Inf/zéro et prend en charge l'option de décalage de binade OCP ties-away.",
+    "params": [
+      "Éléments 6 bits compactés (4 élém. / 3 octets -> 24B par 32 élém.) plus échelle partagée F8E8M0FNU de 1B.",
+      "Éléments FP8 de 1 octet (32B par 32 élém.) plus échelle partagée F8E8M0FNU de 1B.",
+      "Empaqueteur binaire général non mis à l'échelle pour tout CompactFloatSpec flottant de 1..=7 bits utilisant l'alignement de groupe gcd(w, 8)."
+    ],
+    "returns": "MicroscalingBlockView<'a> zéro copie emprunte proprement les tampons charge utile + échelles ; QuantizedDotF32 calcule les produits scalaires de blocs fusionnés sur les 26 QuantSchemes.",
+    "errors": [
+      "Nombre d'éléments non aligné, longueurs des slices données/échelles incompatibles ou largeur binaire sub-octet non prise en charge."
+    ],
+    "compare": {
+      "bad_title": "Appliquer une seule échelle FP8 sur tout le tenseur avec valeurs aberrantes",
+      "good_title": "Mise à l'échelle par blocs OCP MX de 32 éléments avec exposant E8M0"
+    }
+  },
+  "quant-gguf-k": {
+    "summary": "Les 13 codecs de blocs/super-blocs GGUF en ligne exacts sur le fil : 7 structures de blocs align(1) anti-E0793 plus 6 codecs llama.cpp étendus (Q4_1, Q2_K, Q3_K, IQ4_XS, IQ3_XXS, IQ1_S).",
+    "why": "Les structures Rust #[repr(C, packed)] standard déclenchent des erreurs E0793 de référence non alignée. Encapsuler des tableaux d'octets exacts [u8; N] rend chaque bloc align(1) sans aucun UB, avec compatibilité filaire mmap directe et exécution fusionnée dot_f32_block().",
+    "internals": "GgufScaleUnpacker intègre le dépaquetage const des échelles K-quant sur 6 bits ainsi que la grille officielle de magnitudes de treillis E8 GGML à 256 entrées (GGML_IQ2XXS_GRID) et KVALUES_IQ4NL partagée par IQ4_NL et IQ4_XS. Toutes les échelles résident en ligne en F16 (plus échelles de sous-blocs U8/I8 sur les K-quants).",
+    "params": [
+      "GgufQ4_0Block (32e/18B), GgufQ8_0Block (32e/34B), GgufIq4NlBlock (32e/18B), GgufQ4KBlock (256e/144B), GgufQ5KBlock (256e/176B), GgufQ6KBlock (256e/210B), GgufIq2XxsBlock (256e/66B).",
+      "GgufQ4_1Codec (32e/20B), GgufQ2KCodec (256e/84B), GgufQ3KCodec (256e/110B), GgufIq4XsCodec (256e/136B), GgufIq3XxsCodec (256e/98B), GgufIq1SCodec (256e/50B)."
+    ],
+    "returns": "Blocs d'encodage/décodage exacts sur le fil et produit scalaire de bloc fusionné contre des activations f32. Les 13 implémentent QuantCodecPair avec scale_count == 0 (échelles en ligne).",
+    "errors": [
+      "Le nombre d'éléments n'est pas un multiple de BLOCK_ELEMS (32 ou 256) ou la slice brute d'octets n'est pas un multiple de BLOCK_BYTES.",
+      "La capacité de la slice de sortie ne correspond pas aux octets filaires requis ou aux éléments décodés."
+    ],
+    "compare": {
+      "bad_title": "#[repr(C, packed)] provoquant E0793 / des références UB",
+      "good_title": "Blocs filaires [u8; N] align(1) avec lectures LE explicites"
+    }
+  },
+  "quant-nf4-mxfp4": {
+    "summary": "Codecs FP4 et poids uniquement 1.58 bit à 4 bits à échelles séparées : Nf4DoubleQuantCodec, BnbFp4Codec, AwqInt4Codec, GptqInt4Codec, BitNet158Codec, HqqInt4Codec, HqqInt2Codec, Mxfp4Codec, Nvfp4TwoLevelCodec et fp4_e2m1_x2.",
+    "why": "Les poids LLM modernes QLoRA, Blackwell NVFP4, OCP MXFP4 et à compression extrême dissocient les charges utiles quantifiées des échelles (à un ou deux niveaux) afin que les kernels matmul puissent diffuser des charges utiles alignées sans dépaqueter d'en-têtes en ligne.",
+    "internals": "Tous les codecs à échelles séparées implémentent QuantCodecPair (dyn-compatible, Send + Sync). Mxfp4Codec décode via la table à 16 entrées FP4_E2M1_LUT compilée directement depuis GenericSoftFloatEngine. BnbFp4Codec utilise la LUT E2M1 bitsandbytes normalisée dans [-1.0, 1.0]. BitNet158Codec prend en charge dot_f32_add_only() sans multiplications flottantes.",
+    "params": [
+      "Mxfp4E2M1 : 32 élém. / 16B + échelle F8E8M0FNU (emax=2, max=6.0). Nvfp4E2M1 : 16 élém. / 8B + échelle de bloc F8E4M3FN + échelle de tenseur F32.",
+      "Nf4 : 64e/32B (SplitTwoLevel, F8E4M3FN+F32). BnbFp4 : 64e/32B (F32). AwqInt4 & GptqInt4 : 128e/64B (F16, align=4B, point zéro). BitNet158 : 128e/32B (F32, ternaire). HqqInt4 : 64e/32B (F32, zp). HqqInt2 : 64e/16B (F32, zp)."
+    ],
+    "returns": "Octets de charge utile encodés, tableau d'échelles séparé, valeurs f32 décodées ou produit scalaire quantifié fusionné. encode_fp4_e2m1_x2/decode_fp4_e2m1_x2 non mis à l'échelle correspondent à float4_e2m1fn_x2 de PyTorch 2.6+.",
+    "errors": [
+      "La longueur d'entrée n'est pas un multiple de block_elements (16, 32, 64 ou 128).",
+      "La slice de données ou d'échelles fournie ne correspond pas aux exigences du codec."
+    ],
+    "compare": {
+      "bad_title": "Mélanger MXFP4 (E8M0, bloc 32) et NVFP4 (E4M3FN+F32, bloc 16)",
+      "good_title": "Codecs ZST distincts avec métadonnées exactes de bloc et d'échelle"
+    }
+  },
+  "quant-scheme": {
+    "summary": "Énumération à niche NonZero de 2 octets couvrant les 26 codecs intégrés de quantification par blocs, associée à la géométrie QuantBlockSpec de 32 octets, à BlockAlignmentGuard et au registre statique QuantBlockRegistry.",
+    "why": "L'inférence et l'entraînement LLM jonglent avec GGUF, OCP MX, NVIDIA NVFP4, QLoRA NF4, AWQ, GPTQ, HQQ, bitsandbytes et BitNet1.58 dotés de tailles de blocs et de dispositions d'échelles très diverses. QuantScheme + QuantBlockSpec fournissent une seule SSOT vérifiée à la compilation.",
+    "internals": "Des preuves à la compilation vérifient QuantScheme == 2B, Option<QuantScheme> == 2B, ScaleStorageMode == 1B, ScaleGranularity == 8B (align 4) et QuantBlockSpec == 32B (align 4). QuantBlockRegistry::codec(scheme) exécute un dispatch statique const sans mutex sur les 26 branches sans aucun constructeur .init_array.",
+    "params": [
+      "13 GGUF (1..=13), 6 OCP MX / NVFP4 (32..=37) et 7 Weight-Only / HQQ / Ternaire (64..=70).",
+      "Politique BlockAlignmentGuard : RequireZeroCopy rejette les slices non alignées ; ExplicitLazyDequant retourne la plage de blocs couvrante + les décalages de rognage."
+    ],
+    "returns": "Valeurs exactes block_elements, data_block_bytes, alignment_bytes, scale_granularity, scale_storage (Unscaled/InlineInBlock/SplitScaleBuffer/SplitTwoLevel), scale_dtype, secondary_scale_dtype, has_zero_point et supports_qat_ste.",
+    "errors": [
+      "from_abi_u16() reçoit une balise de schéma non attribuée.",
+      "La dimension ou le décalage/longueur de slice enfreint l'alignement block_elements sous RequireZeroCopy.",
+      "Le tampon de données ou d'échelles est plus petit que le nombre d'octets requis."
+    ],
+    "compare": {
+      "bad_title": "Déquantification complète silencieuse du tenseur sur slice non alignée",
+      "good_title": "Verdict explicite zéro copie / paresseux de BlockAlignmentGuard"
+    }
+  },
+  "rng-domain": {
+    "summary": "13 constantes canoniques de séparation de domaines sur 64 bits intégrées dans PhiloxKey afin que des sous-systèmes indépendants ne partagent jamais de flux aléatoires en collision même sous des graines utilisateur identiques.",
+    "why": "Passer seed=42 à la fois à l'initialisation des poids et au dropout crée des motifs corrélés lorsque les clés sont réutilisées directement. Intégrer une balise RngDomain explicite via un mélange Philox en 10 tours garantit des flux de clés cryptographiquement séparés sur les 13 sous-systèmes.",
+    "internals": "Chaque balise empaquette un mnémonique ASCII en majuscules dans ses 56 bits de poids fort et un ordinal unique 0x01..=0x0D dans l'octet de poids faible (par ex., DROPOUT = 0x4452_4F50_4F55_5402, TELEMETRY = 0x5445_4C45_4D45_540D). Combiné avec seed via PhiloxKey::from_u64(seed, 0).fold_in(domain_tag).",
+    "params": [
+      "WEIGHT_INIT (..01), DROPOUT (..02), DATA_SHUFFLE (..0B), SKETCH_LINALG (..0C), TELEMETRY (..0D).",
+      "DIFFUSION_INIT (..03), DIFFUSION_STEP (..04), DIFFUSION_TIMESTEP (..05), DLM_CORRUPT (..06), DLM_SAMPLE (..07), DLM_REMASK (..08).",
+      "TOKEN_SAMPLE (..09), SPEC_VERIFY (..0A)."
+    ],
+    "returns": "Balise unique de séparation de domaine encodée en ASCII sur 64 bits passée à PhiloxKey::from_seed_domain() ou PhiloxRng::from_seed().",
+    "compare": {
+      "bad_title": "Partager une graine brute entre dropout et échantillonnage",
+      "good_title": "Balise RngDomain explicite intégrée par sous-système"
+    }
+  },
+  "rng-split-and-subkey": {
+    "summary": "Dérivation cryptographique hiérarchique de sous-clés et de flux via PhiloxKey::fold_in(tag), from_seed_domain_stream(seed, domain, stream_id) et PhiloxRng::fork(sub_tag).",
+    "why": "Au lieu de faire muter un compteur unique ou d'appliquer un XOR avec les indices de couche (ce qui crée des corrélations linéaires entre flux), intégrer une balise à travers les 10 tours de Philox4x32 produit une clé enfant indépendante de 128 bits (key, nonce) — même dans des contextes const.",
+    "internals": "PhiloxKey::fold_in(tag) évalue Philox4x32::eval_10(self.key, [nonce[0], nonce[1], tag_lo, tag_hi]) et remplace à la fois key et nonce par les 4 mots de sortie. from_seed_domain_stream() enchaîne from_u64(seed, 0).fold_in(domain_tag).fold_in(stream_id). fork() est pur et ne mute pas le flux parent.",
+    "params": [
+      "Graine racine d'expérience ou de batch.",
+      "Constante RngDomain canonique.",
+      "Indice de couche, indice de tête, slot de batch ou compteur de pas intégré à travers 10 tours Philox."
+    ],
+    "returns": "SynOP expose ces véritables primitives sous les noms fold_in, from_seed_domain, from_seed_domain_stream et fork (et non split_key/subkey). Chaque fork démarre à block_idx=0 avec un cache de 4 mots vide.",
+    "compare": {
+      "bad_title": "Décalage linéaire seed + layer_idx",
+      "good_title": "Mélange de clé Philox en 10 tours via fold_in / fork"
+    }
+  },
+  "scalar-dtype": {
+    "summary": "Énumération à niche NonZero de 1 octet couvrant les 33 types de données scalaires adressables à l'octet, quantifiés affines, FP8, quadruple précision et complexes.",
+    "why": "Les runtimes ML standard dispersent les balises de dtype entre énumérations C++, singletons Python et drapeaux backend. ScalarDType offre un unique discriminant ABI figé de 1B partagé entre Rust, Python, C99 et les métadonnées IR, avec Option<ScalarDType> occupant toujours exactement 1 octet.",
+    "internals": "Vérifié à la compilation : size_of::<ScalarDType>() == 1 et size_of::<Option<ScalarDType>>() == 1. L'alignement d'un complexe égale celui de sa composante réelle (C32 : 2B, C64 : 4B, C128 : 8B, C256 : 16B). float_spec() retourne Some pour F16, BF16, TF32, F32, F64 et les 9 types FP8, et None pour F128, les entiers, bool, la quantification affine et les complexes. Python expose les 33 singletons ainsi que des alias ergonomiques de style PyTorch.",
+    "params": [
+      "Valeur SynopDTypeTag figée (0 vaut INVALID). Bool(1), U8..I128(2..=11), QInt8/QUInt8/QInt32(12..=14), F16/BF16/TF32/F32/F64/F128(16..=21), 9x FP8(32..=40), C32/C64/C128/C256(47..=50)."
+    ],
+    "returns": "Les requêtes const fn retournent exactement byte_size() (1, 2, 4, 8, 16 ou 32), align_bytes() (alignement complexe sur la composante réelle), category(), is_floating(), is_complex() et float_spec().",
+    "errors": [
+      "Retourné par SynopDTypeTag::into_scalar_dtype lorsqu'il reçoit 0 ou une balise numérique non attribuée."
+    ],
+    "compare": {
+      "bad_title": "Vérifications ad hoc de dtypes entiers",
+      "good_title": "ScalarDType 1B à niche NonZero + balise ABI figée"
+    }
+  },
+  "schema-abi-version": {
+    "summary": "Constante de version ABI du schéma d'opérateurs compactée sur 32 bits (major << 16) | (minor << 8) | patch (0x0001_0300 = v1.3.0).",
+    "why": "Les graphes sérialisés, appelants FFI C99 et bindings Python générés doivent vérifier la compatibilité binaire du schéma avant de lire des structures à décalage fixe comme OpDescriptor (64B) ou FiveAxisNumericPolicy (12B).",
+    "internals": "Chaque opérateur cœur enregistre actuellement since_abi: 0x0001_0300 et deprecated_abi: 0 dans OpColdMeta. Python exporte l'entier identique dans synop._opschema_generated.SCHEMA_ABI_VERSION (réexporté sous synop.opschema.SCHEMA_ABI_VERSION).",
+    "returns": "Major = (v >> 16) & 0xFF (1), Minor = (v >> 8) & 0xFF (3), Patch = v & 0xFF (0). Intégré dans CoreOpTableView::schema_abi_version et OpColdMeta::since_abi.",
+    "compare": {
+      "bad_title": "Structures binaires non versionnées traversant la frontière FFI",
+      "good_title": "Vérification de SCHEMA_ABI_VERSION u32 compacté au chargement"
+    }
+  },
+  "softfloat": {
+    "summary": "Moteur de conversion flottante en entiers purs sans FPU ni MXCSR prenant en charge 5 modes d'arrondi déterministes, dont l'arrondi stochastique Philox.",
+    "why": "Les instructions matérielles de conversion divergent sur les subnormaux, les charges utiles NaN et les modes d'arrondi entre x86, ARM64, CUDA et Metal. Exécuter un moteur en entiers purs garantit un encodage et un décodage bit-identiques partout.",
+    "internals": "Utilise uniquement des décalages entiers, leading_zeros() et la préservation du bit sticky sans appel libm. Pour les formats à exposant pur (mantissa_bits == 0 && ZeroPolicy::NoZero, c'est-à-dire F8E8M0FNU), default_rounding() sélectionne TiesAway. L'arrondi stochastique compare le reste tronqué à un seuil aléatoire décalé issu de Philox4x32::sample_u32(pk, elem_idx).",
+    "params": [
+      "Spécification de format validée avec total_bits <= 32.",
+      "Valeur source ou motif binaire encodé brut. Les entrées f64 appliquent d'abord round_to_odd_f64_to_f32_bits() pour éliminer le double arrondi.",
+      "NearestEven, TowardZero, RoundToOdd, TiesAway ou Stochastic(PhiloxKey).",
+      "Indice d'élément transmis à Philox4x32::sample_u32(pk, elem_idx) pendant l'arrondi stochastique."
+    ],
+    "returns": "Motif binaire cible encodé dans les bits de poids faible de u32 ou f32 canonique décodé (CANONICAL_QNAN_F32_BITS = 0x7FC0_0000).",
+    "errors": [
+      "total_bits == 0 ou > 32 pour les chemins de conversion f32.",
+      "Les longueurs des slices encode_slice_f32 / decode_slice_to_f32 diffèrent."
+    ],
+    "compare": {
+      "bad_title": "Double arrondi naïf f64 -> f32 -> bf16",
+      "good_title": "Rétrécissement intermédiaire round-to-odd"
+    }
+  },
+  "storage-format": {
+    "summary": "Représentation canonique de stockage tensoriel de 8 octets unifiant scalaires denses, 26 codecs quantifiés par blocs, flottants compactés sub-octet, impulsions 1 bit, flottants personnalisés et identifiants de quantification personnalisés OOT.",
+    "why": "Traiter des poids quantifiés par blocs ou des masques 1 bit comme des tenseurs uint8 opaques fait perdre l'alignement, les métadonnées d'échelle et la sémantique des éléments. StorageFormat regroupe les règles exactes de disposition physique dans une seule valeur Copy de 8 octets.",
+    "internals": "Constructeurs d'aide : StorageFormat::fp4_e2m1_x2() (PackedSubByte, 2 élém./octet sans échelle), mxfp4(), nvfp4() et nf4(). BitPacked1 utilise l'alignement sur mot de 64 bits : ceil(numel/64) * 8 octets. CustomQuantId réserve 0x8000..=0xFFFF pour les codecs OOT externes via CustomQuantRegistry (feature std).",
+    "params": [
+      "Nombre logique d'éléments passé à checked_byte_size(numel). BlockQuantized et PackedSubByte exigent un alignement exact."
+    ],
+    "returns": "Taille physique exacte des données en octets sans débordement d'entier, ou balise ABI C99 (DENSE=1, BLOCK_QUANTIZED=2, BIT_PACKED1=3, CUSTOM_FLOAT=4, PACKED_SUBBYTE=5, CUSTOM_QUANT=6).",
+    "errors": [
+      "Le nombre d'éléments multiplié par la largeur en octets de l'élément/bloc déborde u64.",
+      "numel n'est pas un multiple de block_elements (BlockQuantized) ou de 8/gcd(w,8) (PackedSubByte).",
+      "Appel de la fonction const checked_byte_size sur CustomQuant(id) au lieu de checked_byte_size_runtime."
+    ],
+    "compare": {
+      "bad_title": "Stocker des poids 4 bits en uint8 brut sans balise de format",
+      "good_title": "StorageFormat typé de 8B avec calcul vérifié de taille en octets"
+    }
+  },
+  "symbolic-shape": {
+    "summary": "Dimension symbolique ou concrète étiquetée de 8 octets (SymDim) sûre vis-à-vis de ARM64 TBI/MTE/HWASan et TensorShapeSpec fixe de 72 octets sur la pile (rang <= 8), découplés via SymDimResolver.",
+    "why": "Les astuces de marquage de pointeurs échouent sur les systèmes ARM64 TBI/MTE/HWASan, tandis que les vecteurs de forme alloués sur le tas freinent l'inférence critique de métadonnées. SymDim compacte les dimensions concrètes de 63 bits sans décalage sur le chemin rapide et représente les handles d'arène symbolique avec une balise supérieure explicite 0x8000_0000.",
+    "internals": "Des preuves à la compilation garantissent SymDim == 8B (align 8), SymDimId == 4B et Python ctypes TensorShapeSpec == 72B (dims: c_int64 * 8 + rank: u8 + 7B pad). SymDimResolver est un trait DIP dyn-compatible découplant les règles de forme d'op de tout solveur symbolique concret.",
+    "params": [
+      "Dimension concrète non négative avec 0 décalage sur le chemin rapide.",
+      "Handle d'arène dense indexé à 0 vers le moteur d'expressions symboliques.",
+      "Encodage définitivement invalide (y compris -1), rejeté par try_from_raw()."
+    ],
+    "returns": "ConcreteSymDimResolver exécute une validation de forme eager/no_std sans allocation et alloue de nouveaux symboles dynamiques non adossés (u_k) pour les ops DATA_DEP_SHAPE (nonzero, box_nms).",
+    "errors": [
+      "Valeur concrète négative ou balise bits[63:32] mal formée (par ex., -1).",
+      "Rang > 8, dimensions de diffusion/égalité incompatibles ou débordement arithmétique vérifié."
+    ],
+    "compare": {
+      "bad_title": "Sentinelle -1 signifiant à la fois 'inconnu' et 'déduire'",
+      "good_title": "SymDim 8B sûr ARM64 rejetant explicitement -1"
+    }
+  }
+}

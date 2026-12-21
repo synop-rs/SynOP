@@ -1,0 +1,475 @@
+{
+  "_groups": {
+    "1. Computer Vision (synop-vision)": "1. Visión por computadora (synop-vision)",
+    "3. 3D Neural Rendering & Geometry (synop-3d)": "3. Renderizado neural 3D y geometría (synop-3d)",
+    "2. Audio DSP & Speech (synop-audio)": "2. DSP de audio y voz (synop-audio)"
+  },
+  "box-iou-matrix": {
+    "summary": "Calcula la matriz por pares `[N, M]` de intersección sobre unión (IoU) entre dos conjuntos de cajas delimitadoras `xyxy`, disponible tanto como función auxiliar de slices (`box_iou_matrix`) como kernel de tensores en dispositivo (`box_iou_matrix_tensor`).",
+    "why": "El emparejamiento de anclas, las matrices de costo bipartitas húngaras y la evaluación de detección (mAP) dependen de un cálculo rápido de solapamiento entre cajas por pares. Ofrecer una API de slices sin contexto y una API de tensores acelerada por CUDA evita viajes innecesarios entre host y dispositivo en pipelines de entrenamiento y posprocesamiento.",
+    "internals": "Los anchos y altos de caja se acotan en `0.0` para que las cajas invertidas degeneradas produzcan área cero en vez de negativa. El denominador de la unión se acota con `.max(1e-9)` para evitar división por cero (`NaN`) cuando se comparan dos cajas de área cero.",
+    "params": [
+      "Utilizado únicamente por `box_iou_matrix_tensor` para lanzar `synop_box_iou_matrix_f32` en CUDA o filas paralelas en CPU.",
+      "`N` cajas alineadas con los ejes en formato `[x1, y1, x2, y2]` (`[N, 4]` para la variante de tensor).",
+      "`M` cajas alineadas con los ejes en formato `[x1, y1, x2, y2]` (`[M, 4]` para la variante de tensor)."
+    ],
+    "returns": "Matriz IoU por pares de forma `[N, M]` con valores en `[0.0, 1.0]`.",
+    "errors": [
+      "`box_iou_matrix_tensor` devuelve este error si cualquiera de los tensores no es de rango 2 con última dimensión `4`."
+    ],
+    "compare": {
+      "bad_title": "El denominador de unión sin acotar produce NaN en cajas vacías",
+      "good_title": "Lados acotados a cero con piso de unión 1e-9"
+    }
+  },
+  "camera-intrinsics": {
+    "summary": "Modelo de cámara estenopeica que almacena dimensiones de imagen (`width`, `height`), distancias focales (`fx`, `fy`), punto principal (`cx`, `cy`) y transformación rígida mundo-a-cámara (`view_r: [f32; 9]`, `view_t: [f32; 3]`).",
+    "why": "La proyección EWA de 3D Gaussian Splatting y la generación de rayos de cámara NeRF comparten exactamente los mismos parámetros intrínsecos estenopeicos y la pose extrínseca. Mantener `CameraIntrinsics` como una estructura plana `Copy` garantiza cruce sin asignaciones entre Rust, Python y FFI C99 (`SynopCameraIntrinsics`).",
+    "internals": "La proyección mundo-a-cámara mapea `p_w -> (tx, ty, tz) = view_r * p_w + view_t` y proyecta a píxeles en pantalla `(fx * tx / tz + cx, fy * ty / tz + cy)`. La misma `view_r` forma el factor `W` en la proyección de covarianza EWA `J W Sigma_3D W^T J^T`.",
+    "params": [
+      "Resolución del visor renderizado en píxeles.",
+      "Distancias focales horizontal y vertical en unidades de píxel.",
+      "Coordenadas ópticas del punto principal en espacio de píxeles.",
+      "Matriz de rotación 3x3 en orden por filas y vector de traslación que transforman puntos del mundo al marco de la cámara: `p_c = R p_w + t`."
+    ],
+    "returns": "`CameraIntrinsics::identity(width, height, focal)` devuelve una cámara estenopeica centrada con pose identidad.",
+    "errors": [
+      "Construida sin asignaciones fallibles; `try_gaussian_3d_project_splats` posterior comprueba profundidades no finitas resultantes de poses extremas."
+    ],
+    "compare": {
+      "bad_title": "Pasar arreglos sueltos de 14 flotantes mezcla el orden de rotación",
+      "good_title": "Estructura tipada CameraIntrinsics compartida entre 3DGS y NeRF"
+    }
+  },
+  "conformer-rnnt-rvq": {
+    "summary": "Bloques fundamentales para voz de extremo a extremo y códec neural de audio: `ConformerBlock` Macaron, `RnntTransducerModel` en streaming (respaldado por `rnnt_loss_fwd_bwd` en CUDA/CPU), `ResidualVectorQuantizer` EMA multietapa y `FsqQuantizer` sin tabla de búsqueda.",
+    "why": "Los sistemas modernos de voz combinan convoluciones depthwise locales con atención global (`ConformerBlock`), alinean audio de longitud variable con flujos de tokens (`RnntTransducerModel`) y discretizan formas de onda en tokens compactos de códec (`ResidualVectorQuantizer` / `FsqQuantizer`). Entregar los cuatro en Rust sin dependencias permite ejecutar pipelines ASR y audio-LLM de extremo a extremo de forma nativa.",
+    "internals": "`ConformerBlock` ejecuta el sándwich Macaron: `0.5 * FFN1 → MHSA → Depthwise Conv Module → 0.5 * FFN2 → RmsNorm`. `RnntTransducerModel` calcula logits conjuntos `[B, T, U, V]`, delega DP exacta forward-backward en semianillo logarítmico a `rnnt_loss_fwd_bwd` (CUDA NVRTC nativo o referencia CPU) y admite decodificación voraz en streaming.",
+    "params": [
+      "Requiere `d_model % num_heads == 0` y `conv_kernel` impar para relleno depthwise simétrico.",
+      "Crea proyecciones de codificador/predictor, tabla de embeddings y cabeza de salida conjunta `[B, T, U, V]`.",
+      "Inicializa `num_quantizers` diccionarios residuales con conteo de uso EMA y seguimiento de pérdida de compromiso.",
+      "Cuantización escalar finita con niveles de cuantización por eje (todos `>= 2`); `codebook_size = prod(levels)` en total."
+    ],
+    "returns": "Codificador de voz, transductor o cuantizador discreto de audio construido (`ConformerBlock` admite `forward_infer_with_overlay`).",
+    "errors": [
+      "`conv_kernel` par o `d_model % num_heads != 0` en `ConformerBlock`; cualquier `level < 2` o `levels` vacío en `FsqQuantizer`; `blank_id` inválido o discrepancia de forma `[B, T, U, V]` en `rnnt_loss_fwd_bwd`."
+    ],
+    "compare": {
+      "bad_title": "La alineación CTC ad-hoc separada pierde dependencias entre etiquetas",
+      "good_title": "DP forward-backward conjunta Conformer + RNN-T en un solo crate"
+    }
+  },
+  "gaussian-3d-project-splats": {
+    "summary": "Proyecta gaussianas 3D `(means3d, log_scales, quats_wxyz, sh_dc, opacity_logits)` en un `ProjectedSplatSet` ordenado por profundidad usando proyección de covarianza perspectiva EWA (filtro paso bajo `+ 0.3 I`) y decodificación RGB SH-0.",
+    "why": "Rasterizar elipsoides 3D en espacio de pantalla requiere transformar cada covarianza 3D `R S S^T R^T` mediante el jacobiano de la división perspectiva e invertir la matriz 2x2 resultante en una forma cuadrática cónica. Ordenar los splats visibles de frente hacia atrás con `f32::total_cmp` garantiza composición alfa determinista sin pánicos por NaN.",
+    "internals": "Construye `Sigma_3D = (R * diag(s)) (R * diag(s))^T`, evalúa el jacobiano perspectivo `J`, suma varianza isotrópica de antialiasing `0.3` a `cov_a` y `cov_c`, invierte a la cónica simétrica `[cov_c/det, -cov_b/det, cov_a/det]` y ordena ascendentemente por profundidad de cámara `tz` mediante `f32::total_cmp`.",
+    "params": [
+      "Centros 3D en espacio de mundo `[N, 3]`.",
+      "Radios en escala logarítmica `[N, 3]`, acotados a `[-10.0, 5.0]` antes de `.exp()`.",
+      "Cuaterniones de orientación `[N, 4]` en orden `(w, x, y, z)` (normalizados con piso `1e-9`).",
+      "Coeficientes de armónicos esféricos de grado 0 `[N, 3]` convertidos mediante `clamp(sh_dc * 0.2820948 + 0.5, 0, 1)`.",
+      "Opacidades pre-sigmoide `[N]` y cámara estenopeica objetivo."
+    ],
+    "returns": "Estructura ordenada por profundidad que contiene `indices`, `means2d [K, 2]`, `conics [K, 3]`, `colors [K, 3]`, `opacities [K]` y `depths [K]`.",
+    "errors": [
+      "`try_gaussian_3d_project_splats` devuelve este error ante discrepancia de longitud de slices o profundidad, determinante, coordenada de pantalla u opacidad no finitas. La variante infalible omite splats degenerados o detrás de cámara (`tz <= 0.1`, `det <= 1e-8`)."
+    ],
+    "compare": {
+      "bad_title": "La covarianza 2D sin regularizar genera matrices singulares en profundidad rasante",
+      "good_title": "Dilatación EWA +0.3 I, descarte det <= 1e-8 y ordenamiento total_cmp"
+    }
+  },
+  "gaussian-splat-3d-scene": {
+    "summary": "Escena aprendible de 3D Gaussian Splatting (Kerbl et al., 2023) que almacena `means3d`, `log_scales`, `quats_wxyz`, `sh_dc` y `opacity_logits` con `render_camera`, `backward_raster` y `densify_and_prune` adaptativo.",
+    "why": "Optimizar una escena 3DGS acopla el renderizado diferenciable con la clonación y poda periódica de primitivas guiadas por gradientes posicionales en espacio de vista. `GaussianSplat3dScene` implementa `Module` y `PortModule` para que los optimizadores y adaptadores `ParamOverlay` trabajen directamente sobre los cinco tensores aprendibles de la escena.",
+    "internals": "Cuando todas las gaussianas se descartan (`proj.indices.is_empty()`), `render_camera` devuelve una imagen `bg_rgb` constante y transmitancia unitaria sin lanzar ningún kernel. `PortModule::forward_ports_with_overlay` resuelve los 5 tensores de escena mediante el `ParamOverlay` activo y lee una traslación de cámara opcional `[vx, vy, vz]` del puerto de entrada.",
+    "params": [
+      "Inicializa `means3d [N,3]` alrededor de `(0, 0, 2.5)`, `log_scales [N,3] = -1.5`, cuaterniones unitarios `[1,0,0,0]`, `sh_dc [N,3]` aleatorio y `opacity_logits [N] = 0.5`.",
+      "Proyecta las gaussianas visibles con `gaussian_3d_project_splats` y rasteriza mediante `gaussian_splat_rasterize_fwd`.",
+      "Poda gaussianas donde `sigmoid(opacity_logit) < min_opacity` y clona gaussianas con `grad_norms[i] >= grad_threshold` (reduciendo `log_scales` en `0.2`)."
+    ],
+    "returns": "`render_camera` devuelve `(rgb [H, W, 3], transmittance [H, W], projected)`; `densify_and_prune` devuelve conteos `(cloned, pruned)`.",
+    "errors": [
+      "Propaga errores de asignación o kernel de dispositivo durante la creación de tensores, renderizado o densificación."
+    ],
+    "compare": {
+      "bad_title": "El conteo estático de primitivas subajusta geometría de alta frecuencia",
+      "good_title": "densify_and_prune adaptativo integrado en la estructura de escena"
+    }
+  },
+  "gaussian-splat-rasterize": {
+    "summary": "Rasterizador de splats gaussianos 2D por composición alfa de frente hacia atrás con gradientes analíticos backward exactos `(d_means2d, d_conics, d_colors, d_opacities)` disponible tanto en CUDA NVRTC como en CPU multihilo.",
+    "why": "El renderizado diferenciable en tiempo real exige tanto composición forward con terminación temprana por transmitancia (`T < 1e-4`) como acumulación exacta de gradientes en orden inverso hacia las posiciones, formas, colores y opacidades de los splats. Exponer APIs de slices y de tensores residentes en dispositivo evita copias innecesarias en host durante los bucles de entrenamiento.",
+    "internals": "Evalúa la forma cuadrática `power = -0.5 * (a*dx^2 + 2*b*dx*dy + c*dy^2)`, omite splats fuera de `[-20.0, 0.0]`, acota `alpha = min(opacity * exp(power), 0.99)`, omite `alpha < 1/255` y se detiene tempranamente cuando `t_rem < 1e-4`. El paso backward reproduce los splats contribuyentes en orden inverso usando `accum_rec` inicializado a `bg_rgb`.",
+    "params": [
+      "Centros de splats 2D ordenados por profundidad `[K, 2]` en coordenadas de píxel (el centro del píxel es `(px + 0.5, py + 0.5)`).",
+      "Parámetros de covarianza 2D inversa `[K, 3]` almacenando `[a, b, c]`.",
+      "Colores RGB por splat `[K, 3]` y opacidades post-sigmoide `[K]`.",
+      "RGB de fondo mezclado con la transmitancia restante final `T` y dimensiones de la imagen de salida."
+    ],
+    "returns": "Forward devuelve `(rgb [H, W, 3], transmittance [H, W])`. Backward devuelve gradientes para `means2d`, `conics`, `colors` y `opacities` (también como `DenseTensor` mediante `gaussian_splat_rasterize_bwd_tensor`).",
+    "errors": [
+      "Propaga errores de asignación CUDA o lanzamiento de kernel desde `synop_gaussian_splat_rasterize_{fwd,bwd}_f32`."
+    ],
+    "compare": {
+      "bad_title": "Ignorar el límite de opacidad (0.99) rompe la coincidencia del gradiente analítico",
+      "good_title": "Protecciones emparejadas fwd/bwd con terminación temprana"
+    }
+  },
+  "giou-loss-boxes": {
+    "summary": "Calcula la pérdida media de regresión Generalized Intersection-over-Union (GIoU) `1 - GIoU` sobre cajas delimitadoras emparejadas `[x1, y1, x2, y2]`, manteniéndose informativa incluso cuando las cajas no se solapan.",
+    "why": "La pérdida IoU estándar se satura en `1.0` con gradiente nulo siempre que las cajas predichas y objetivo son disjuntas. GIoU resta la fracción desocupada de la caja envolvente más pequeña, proporcionando una penalización suave sensible a la distancia en `[0.0, 2.0]`.",
+    "internals": "Para cada par `(p, t)`, calcula intersección y unión acotadas a `max(0.0)` / `max(1e-9)`, encuentra la envolvente alineada con los ejes `[min(x1), min(y1), max(x2), max(y2)]` y promedia `1.0 - (iou - (enc_area - union) / enc_area)` sobre `pred.len()`.",
+    "params": [
+      "Cajas delimitadoras predichas en formato `[x1, y1, x2, y2]`.",
+      "Cajas delimitadoras reales emparejadas elemento a elemento con `pred`."
+    ],
+    "returns": "Pérdida GIoU media en `[0.0, 2.0]` (`0.0` para cajas idénticas o si las entradas están vacías / tienen longitudes dispares).",
+    "errors": [
+      "Devuelve `0.0` cuando `pred.is_empty()` o `pred.len() != target.len()` en lugar de entrar en pánico por límites de índice."
+    ],
+    "compare": {
+      "bad_title": "La pérdida IoU simple se estanca en 1.0 para cajas sin solapamiento",
+      "good_title": "GIoU penaliza suavemente la brecha de la envolvente"
+    }
+  },
+  "grid-sample-2d": {
+    "summary": "Muestrea un mapa de características 4D `[N, C, H, W]` usando coordenadas normalizadas de flujo `grid: [N, Ho, Wo, 2]` en `[-1, 1]` con interpolación bilineal o por vecino más cercano y manejo de bordes `GridPaddingMode`.",
+    "why": "Las Spatial Transformer Networks, la deformación por flujo óptico, la proyección BEV y la atención deformable deforman mapas de características sobre cuadrículas continuas arbitrarias. `grid_sample_2d` unifica la semántica de muestreo en CPU y CUDA con control explícito de `GridPaddingMode` (`Zeros`, `Border`, `Reflection`) y `align_corners`.",
+    "internals": "En CUDA, `synop_grid_sample_2d_f32` ejecuta un hilo por elemento de salida con `pad_mode` codificado como entero. En CPU, `parallel_chunks_mut_ctx` evalúa planos de salida `[Ho * Wo]` disjuntos. El modo Reflection pliega periódicamente las coordenadas sobre `[0, 2*(size - 1)]` antes de acotarlas a índices de píxel válidos.",
+    "params": [
+      "Contexto de cómputo que despacha `synop_grid_sample_2d_f32` en CUDA o muestreo paralelo por planos en CPU.",
+      "Imagen o mapa de características origen de forma `[N, C, H, W]`.",
+      "Coordenadas de muestreo normalizadas `(x, y)` de forma `[N, Ho, Wo, 2]` donde `-1` y `+1` denotan bordes opuestos.",
+      "`true` selecciona búsqueda por vecino más cercano (`floor(coord + 0.5)`); `false` usa interpolación bilineal de 4 puntos.",
+      "Regla fuera de límites: `GridPaddingMode::Zeros` (0), `Border` (1) o `Reflection` (2).",
+      "Si es `true`, `-1/+1` mapean a los centros de píxeles de esquina `0` y `size - 1`; si es `false`, mapean a los bordes exteriores `-0.5` y `size - 0.5`."
+    ],
+    "returns": "Tensor FP32 muestreado de forma `[N, C, Ho, Wo]`.",
+    "errors": [
+      "`input.rank() != 4`, `grid.rank() != 4`, `grid.dims()[3] != 2` o dimensión de lote `input.dims()[0] != grid.dims()[0]`."
+    ],
+    "compare": {
+      "bad_title": "Discrepancia de align_corners fijo entre etapas de deformación",
+      "good_title": "GridPaddingMode y parámetro align_corners explícitos"
+    }
+  },
+  "griffin-lim": {
+    "summary": "Reconstruye una forma de onda mono en el dominio del tiempo a partir de un espectrograma de magnitud `[n_frames, n_fft/2 + 1]` mediante estimación iterativa de fase Griffin-Lim rápida con momento inicializada de forma determinista con Philox.",
+    "why": "Cuando no se dispone de un vocoder neural (p. ej., depurando autoencoders de TTS/audio o síntesis ligera en CPU), Griffin-Lim convierte espectrogramas de magnitud predichos de vuelta a PCM reproducible. Inicializar la fase aleatoria con Philox garantiza salida de audio repetible entre ejecuciones de prueba.",
+    "internals": "Aplica la extrapolación rápida Griffin-Lim de Perraudin et al. `r - mom * prev / (1 + mom)`, normaliza la magnitud compleja con un piso `1e-12`, escala por la `magnitude` objetivo e itera `istft` / `stft` con `WindowKind::Hann`.",
+    "params": [
+      "Espectrograma de magnitud no negativa aplanado como `[n_frames, n_fft / 2 + 1]`.",
+      "Conteo de tramas, tamaño FFT y longitud de salto coincidentes con la STFT directa.",
+      "Número de iteraciones alternas de proyección `istft -> stft` (mínimo 1).",
+      "Factor de aceleración Griffin-Lim rápida acotado a `[0.0, 0.99]`.",
+      "Semilla Philox (`RngDomain::DIFFUSION_INIT`) para fases iniciales reproducibles en `[0, 2π)`."
+    ],
+    "returns": "Forma de onda PCM mono sintetizada de longitud `(n_frames - 1) * hop_length + n_fft`.",
+    "errors": [
+      "`magnitude.len() != n_frames * (n_fft / 2 + 1)` o dimensiones STFT inválidas."
+    ],
+    "compare": {
+      "bad_title": "iSTFT de fase cero crea artefactos metálicos de fase",
+      "good_title": "Griffin-Lim con momento converge rápida y determinísticamente"
+    }
+  },
+  "hash-grid-config": {
+    "summary": "Configuración para codificación hash espacial multirresolución Instant-NGP (Müller et al., 2022) que impulsa `hash_grid_encode_fwd` y `hash_grid_encode_bwd` con scatter-add.",
+    "why": "Las cuadrículas hash multirresolución reemplazan tablas densas de vóxeles 3D (`O(N^3)`) por tablas hash compactas por nivel (`O(L * T * F)`), permitiendo que pequeños MLPs aprendan geometría y apariencia nítidas en segundos. `HashGridConfig` calcula resoluciones geométricas exactas por nivel y el ancho total de salida de características de forma coherente en Rust, Python y C99.",
+    "internals": "Las esquinas espaciales se dispersan mediante `h = (x ^ y.wrapping_mul(2_654_435_761) ^ z.wrapping_mul(805_459_861)) % table_size` y se interpolan trilinealmente sobre las 8 esquinas del vóxel. `hash_grid_encode_bwd` usa `atomicAdd` en GPU CUDA y slices disjuntos por nivel sin bloqueos en CPU.",
+    "params": [
+      "Número de niveles de la jerarquía de resolución `L`.",
+      "Capacidad de la tabla hash `T` por nivel.",
+      "Dimensión del vector de características `F` almacenado en cada cubeta hash.",
+      "Resolución de cuadrícula más gruesa `N_0` a lo largo de cada eje espacial.",
+      "Multiplicador geométrico `b` entre niveles consecutivos: `N_l = floor(N_0 * b^l)`."
+    ],
+    "returns": "Provee `level_resolutions(&self) -> Vec<u32>` y `out_dim(&self) -> usize` (`num_levels * feat_dim`).",
+    "errors": [
+      "`hash_grid_encode_fwd` rechaza `coords` sin forma `[N, 3]` o `table.numel() != num_levels * table_size * feat_dim`."
+    ],
+    "compare": {
+      "bad_title": "La cuadrícula densa de características 3D escala cúbicamente con la resolución",
+      "good_title": "Memoria acotada de tabla hash con paso backward paralelo por nivel sin bloqueos"
+    }
+  },
+  "instant-ngp-nerf-model": {
+    "summary": "Campo de Radiancia Neural que empareja una tabla aprendible `[L, T, F]` Multi-Resolution HashGrid con un MLP ReLU compacto de 2 capas (`mlp_fc1`, `mlp_out`), renderizado volumétrico por rayos (`render_rays`) y auxiliares analíticos backward.",
+    "why": "Combinar `hash_grid_encode_fwd`, un pequeño MLP con cabezas de densidad softplus / RGB sigmoide y `nerf_volume_render_fwd_tensor` produce un campo de radiancia entrenable completo sin dependencias externas. Implementar `Module` y `PortModule` expone `hash_table`, `mlp_fc1` y `mlp_out` sin fisuras a optimizadores y adaptadores `ParamOverlay`.",
+    "internals": "`query_points_with_overlay` resuelve `hash_table`, `mlp_fc1` y `mlp_out` mediante `ParamOverlay`, activa `mlp_fc1` con ReLU, aplica softplus seguro contra desbordamiento (`if s_raw > 20.0 { s_raw } else { ln(1 + exp(s_raw)) }`) para densidad no negativa `sigma` y aplica sigmoide para RGB en `(0, 1)`.",
+    "params": [
+      "Inicializa `hash_table [L, T, F]` con `N(0, 1e-3)` y construye `Linear(cfg.out_dim(), hidden_dim)` -> `Linear(hidden_dim, 4)`.",
+      "Evalúa puntos `[N, 3]` en `[0, 1]^3`, devolviendo `(sigmas [N], rgbs [N*3])`.",
+      "Consulta `n_rays * n_samples` puntos y ejecuta renderizado volumétrico de emisión-absorción en `(rgb, depth, opacity)`."
+    ],
+    "returns": "Devuelve `(rgb [n_rays, 3], depth [n_rays], opacity [n_rays])`; `backward_hash_grid` y `backward_volume_render` devuelven gradientes de tabla y de densidad/color.",
+    "errors": [
+      "`render_rays` devuelve este error si `coords.dims()[0] != n_rays * n_samples`."
+    ],
+    "compare": {
+      "bad_title": "Softplus ingenua desborda a Inf para logits de densidad grandes",
+      "good_title": "Softplus con umbral seguro contra desbordamiento y soporte de overlay"
+    }
+  },
+  "log-mel-spectrogram": {
+    "summary": "Extrae un tensor de espectrograma Log-Mel `[num_frames, n_mels]` directamente desde PCM mono crudo, empaquetado con `LogMelFrontend::whisper_default()` (`16 kHz, n_fft=400, hop=160, n_mels=80, eps=1e-6`).",
+    "why": "Los codificadores de voz como Whisper y Conformer consumen tramas de bancos de filtros Mel comprimidas logarítmicamente en lugar de PCM crudo o bins lineales. Combinar STFT, proyección Mel y logaritmo con piso en un solo punto de entrada elimina problemas manuales de alineación y `log(0) = -inf`.",
+    "internals": "Ejecuta `stft` con ventana Hann, construye `mel_filterbank_matrix(sample_rate, n_fft, n_mels, 0.0, sample_rate * 0.5)`, proyecta los espectros de potencia de las tramas a bins Mel y aplica compresión logarítmica con protección `eps`.",
+    "params": [
+      "Contexto de ejecución usado para asignar el `DenseTensor` de salida `[num_frames, n_mels]`.",
+      "Forma de onda PCM mono de punto flotante de longitud `>= n_fft`.",
+      "Frecuencia de muestreo de la forma de onda de entrada en Hz.",
+      "Tamaño de trama STFT con ventana Hann y paso de salto en muestras.",
+      "Número de bandas de frecuencia Mel de salida.",
+      "Piso aditivo o inferior que impide `-inf` en tramas silenciosas antes de aplicar el logaritmo."
+    ],
+    "returns": "Tensor FP32 de forma `[num_frames, n_mels]` listo para `SpecAugmentTransform`, `CmvnTransform` o `ConformerBlock`.",
+    "errors": [
+      "Se propaga desde `stft` o `mel_filterbank_matrix` si `n_fft == 0`, `hop_length == 0`, `n_mels == 0`, `sample_rate <= 0.0` o `signal.len() < n_fft`."
+    ],
+    "compare": {
+      "bad_title": "El logaritmo sin piso en tramas silenciosas inyecta -inf en el codificador ASR",
+      "good_title": "LogMelFrontend listo para Whisper con piso eps"
+    }
+  },
+  "mel-filterbank": {
+    "summary": "Construye una matriz triangular de banco de filtros Mel `[n_mels, n_fft / 2 + 1]` en escala `MelScaleKind::Htk` o `MelScaleKind::Slaney` con normalización de área Slaney opcional (`2 / (f_right - f_left)`).",
+    "why": "La percepción humana del tono es aproximadamente lineal por debajo de 1 kHz y logarítmica por encima. Coincidir con Whisper/librosa (`Slaney` con normalización de área) o pipelines HTK clásicos exige fórmulas exactas de conversión de escala y ubicación de límites.",
+    "internals": "Calcula `n_mels + 2` puntos equidistantes en espacio Mel en `f64`, los mapea de vuelta a Hz (`f_left`, `f_center`, `f_right`) y evalúa el triángulo lineal a tramos sobre las frecuencias de bin FFT `k * sample_rate / n_fft`. Los denominadores tienen piso `1e-9` (`mel_filterbank_ex`) o `1e-12` (`mel_filterbank_matrix`).",
+    "params": [
+      "Frecuencia de muestreo de audio en Hz (p. ej., `16000.0`).",
+      "Tamaño de FFT que produce `n_freqs = n_fft / 2 + 1` bins de frecuencia.",
+      "Número de bandas triangulares de filtro Mel (p. ej., `80` para Whisper, `40` para MFCC de voz).",
+      "Rango de frecuencias en Hz. En `mel_filterbank_ex`, `f_max <= 0.0` toma por defecto Nyquist (`sample_rate * 0.5`).",
+      "`MelScaleKind::Htk` (`2595 * log10(1 + f/700)`) o `MelScaleKind::Slaney` (lineal/logarítmica a tramos en 1 kHz).",
+      "Multiplica cada banda triangular por `2.0 / (f_right - f_left)` para mantener energía aproximadamente constante por canal."
+    ],
+    "returns": "Matriz plana de banco de filtros en orden por filas de forma `[n_mels, n_fft / 2 + 1]`.",
+    "errors": [
+      "`mel_filterbank_matrix` devuelve un error si `n_fft == 0`, `n_mels == 0`, `sample_rate <= 0.0` o `f_max <= f_min`."
+    ],
+    "compare": {
+      "bad_title": "Mezclar escala HTK con pesos Whisper normalizados en Slaney",
+      "good_title": "MelScaleKind explícito y banderas slaney_norm"
+    }
+  },
+  "mfcc": {
+    "summary": "Calcula coeficientes cepstrales en frecuencia Mel DCT-II ortonormales (`[n_frames, n_mfcc]`) a partir de audio crudo; `MfccFrontend::speech_16k()` añade preénfasis (`0.97`), `top_db = 80` y apilado Δ+ΔΔ (`39` dimensiones).",
+    "why": "La detección de palabras clave, la verificación de locutor y los modelos ASR compactos en el borde dependen de características cepstrales descorrelacionadas más derivadas temporales de primer y segundo orden (`compute_deltas`). Empaquetar el pipeline completo STFT → Mel → dB → DCT-II → Δ/ΔΔ garantiza normalización coherente entre lenguajes.",
+    "internals": "Pipeline: `stft` Hann → `mel_filterbank_ex` normalizado Slaney → `amplitude_to_db(Power, 1e-10, top_db)` → proyección ortonormal `dct_ii_matrix`. La proyección Mel y la multiplicación matricial DCT se ejecutan en paralelo sobre fragmentos de tramas mediante `parallel_chunks_mut_scoped`.",
+    "params": [
+      "Forma de onda mono de entrada (opcionalmente procesada por `preemphasis(waveform, 0.97)` vía `MfccFrontend`).",
+      "Número de bandas Mel y coeficientes cepstrales de salida; debe cumplir `1 <= n_mfcc <= n_mels`.",
+      "Escala de frecuencia Mel usada para la proyección interna `mel_filterbank_ex(..., true)`.",
+      "Piso opcional de rango dinámico por debajo del pico en dB en `amplitude_to_db`."
+    ],
+    "returns": "`mfcc` devuelve `(flat_feats, n_frames)` representando `[n_frames, n_mfcc]`; `MfccFrontend::extract` devuelve `[n_frames, out_dim]` (`n_mfcc * 3` cuando `include_deltas = true`).",
+    "errors": [
+      "`n_mfcc == 0` o `n_mfcc > n_mels`, o parámetros STFT inválidos (`signal.len() < n_fft`)."
+    ],
+    "compare": {
+      "bad_title": "Omitir preénfasis y piso dB amplifica el sesgo DC de baja frecuencia",
+      "good_title": "Preajuste estándar speech_16k con DCT-II ortonormal y Δ/ΔΔ"
+    }
+  },
+  "mixup-cutmix": {
+    "summary": "Aplica Mixup determinista con semilla Philox (mezcla convexa de píxeles) o CutMix (intercambio rectangular de parches) a un lote `[N, C, H, W]` y devuelve las etiquetas suaves correspondientes `[N, num_classes]` con relación de mezcla efectiva `eff_lam`.",
+    "why": "Las recetas modernas de entrenamiento en visión (ConvNeXt, Swin, ViT, DeiT) emplean regularización Mixup/CutMix a nivel de lote junto con transformaciones componibles de `VisionPipeline` (volteo, relleno, recorte, variación de color, borrado aleatorio, normalización). Controlar el sorteo con Philox garantiza lotes aumentados y etiquetas suaves idénticos entre ejecuciones y rangos.",
+    "internals": "Obtiene `lam_raw = 0.2 + 0.6 * u` desde Philox. Para CutMix, deriva el lado de la caja `cut_rat = sqrt(1 - lam_raw)`, acota `[x1..x2, y1..y2]` a los límites de la imagen, copia píxeles del compañero `(b + 1) % N` por plano en paralelo y recalcula `eff_lam = 1 - ((x2 - x1) * (y2 - y1)) / (H * W)` para que los objetivos suaves coincidan con el área pegada exacta.",
+    "params": [
+      "Contexto de cómputo usado para mezcla/copia paralela de planos y asignación de tensores de salida.",
+      "Lote de imágenes de entrada de forma `[N, C, H, W]`.",
+      "Índices de clase estrictos de longitud `N` (acotados a `num_classes - 1`).",
+      "Número de clases de salida que define el ancho de la etiqueta suave.",
+      "`true` inserta una región rectangular desde `(b + 1) % N`; `false` mezcla fotogramas completos con `lam_raw`.",
+      "Semilla para `PhiloxKey::from_seed_domain(seed, RngDomain::DROPOUT)` que controla `lam_raw` y la ubicación del parche."
+    ],
+    "returns": "Tupla `(mixed_images [N, C, H, W], mixed_soft_labels [N, num_classes], eff_lam)` donde CutMix ajusta `eff_lam` a la proporción exacta de área sin enmascarar.",
+    "errors": [
+      "`labels.len() != images.dims()[0]`."
+    ],
+    "compare": {
+      "bad_title": "Usar lam_raw sin ajustar para cajas CutMix recortadas",
+      "good_title": "Recalcular eff_lam desde el área real de píxeles pegada"
+    }
+  },
+  "nerf-volume-render": {
+    "summary": "Cuadratura volumétrica discreta por rayos de emisión-absorción en paso forward y backward analítico exacto (`d_sigmas`, `d_rgbs`), expuesta en formas de slices CPU multihilo y tensores CUDA/CPU.",
+    "why": "Todos los pipelines de renderizado neural volumétrico integran la densidad de muestra `sigma` y la radiancia `c` a lo largo de rayos de cámara en color de píxel, profundidad esperada y opacidad acumulada. Fusionar el avance del rayo y su paso backward por sufijo inverso elimina almacenar grafos masivos intermedios de autograd por muestra.",
+    "internals": "Usa bandas disjuntas paralelas de rayos (`parallel_4_chunks_mut_scoped` fwd, `parallel_2_bands_mut_scoped` bwd) en CPU y kernels NVRTC `synop_nerf_volume_render_{fwd,bwd}_f32` mediante envoltorios `*_tensor` en CUDA. El paso backward mantiene color compuesto por sufijo `c_suffix` inicializado a `bg_rgb` para diferenciación exacta en modo inverso `O(S)` por rayo.",
+    "params": [
+      "Densidades volumétricas por muestra, intervalos de paso y profundidades aplanados como `[n_rays, n_samples]` (`sigmas`/`deltas` negativos acotados a `0.0`).",
+      "Colores emitidos por muestra `[n_rays, n_samples, 3]`.",
+      "Conteo de rayos del lote, conteo de muestras por rayo y color de fondo ponderado por la transmitancia final.",
+      "Gradiente de pérdida entrante `[n_rays, 3]` respecto a los colores renderizados por rayo."
+    ],
+    "returns": "Forward devuelve `rgb [n_rays, 3]`, `depth [n_rays]`, `acc [n_rays]`, `weights [n_rays, n_samples]`. Backward devuelve `(d_sigmas [n_rays, n_samples], d_rgbs [n_rays, n_samples, 3])`.",
+    "errors": [
+      "Cuando `n_samples == 0`, forward rellena `rgb_out` con `bg_rgb` y anula `depth`/`acc`; backward devuelve vectores nulos."
+    ],
+    "compare": {
+      "bad_title": "Un bucle backward anidado O(S^2) recalcula sufijos de transmitancia",
+      "good_title": "Paso backward en tiempo lineal O(S) con acumulador de sufijos"
+    }
+  },
+  "nms-2d": {
+    "summary": "Supresión no máxima voraz (NMS) sobre cajas `xyxy` y puntuaciones de confianza usando ordenamiento `f32::total_cmp` para que puntuaciones no finitas nunca provoquen pánicos al ordenar.",
+    "why": "Los detectores de objetos emiten predicciones solapadas por instancia. El ordenamiento estándar de Rust `partial_cmp().unwrap()` entra en pánico siempre que una puntuación `NaN` se filtra de una cabeza cuantizada o inestable; `nms_2d` filtra entradas no finitas antes de ordenar con `total_cmp` y `try_nms_2d` ofrece una frontera estricta falible.",
+    "internals": "Filtra `(0..boxes.len().min(scores.len()))` mediante `scores[i].is_finite()`, ordena índices descendentemente con `scores[j].total_cmp(&scores[i])` y marca iterativamente cajas de menor puntuación como suprimidas siempre que `inter / (area_a + area_b - inter).max(1e-9) > iou_threshold`.",
+    "params": [
+      "Cajas delimitadoras candidatas en coordenadas `[x1, y1, x2, y2]`.",
+      "Puntuaciones de confianza por caja. `nms_2d` descarta entradas no finitas; `try_nms_2d` las rechaza con error.",
+      "Las cajas con `IoU > iou_threshold` frente a una caja conservada de mayor puntuación se suprimen."
+    ],
+    "returns": "Índices de las cajas conservadas ordenados por puntuación de confianza decreciente.",
+    "errors": [
+      "`try_nms_2d` devuelve este error ante `boxes.len() != scores.len()`, `iou_threshold` no finito o cualquier elemento no finito en `scores`."
+    ],
+    "compare": {
+      "bad_title": "partial_cmp().unwrap() entra en pánico con una sola puntuación NaN",
+      "good_title": "Ordenamiento total y filtrado explícito de valores no finitos"
+    }
+  },
+  "pointnet2-set-abstraction": {
+    "summary": "Capa de abstracción de conjuntos PointNet++ (Qi et al., NeurIPS 2017) que combina `farthest_point_sampling` L2 determinista, agrupamiento de vecinos `ball_query`, un MLP ReLU compartido de 2 capas sobre `[p_j - p_c || f_j]` y max-pooling simétrico.",
+    "why": "Las nubes de puntos 3D irregulares provenientes de LiDAR o cámaras de profundidad carecen de una cuadrícula regular de píxeles. La abstracción jerárquica reduce `N` puntos a `S` centroides representativos codificando geometría local invariante a traslación (`p_j - p_c`) y características de vecindario invariantes a permutación mediante max-pooling.",
+    "internals": "Centra las coordenadas de cada vecino en su centroide (`p_j - p_c`), concatena características opcionales por punto, aplana `[S * max_samples, coord_dim + in_feat_dim]` a través de `mlp_1 -> ReLU -> mlp_2` y reduce cada grupo con max-pooling elemento a elemento inicializado desde `f32::NEG_INFINITY`.",
+    "params": [
+      "Número de centroides `S` seleccionados mediante `farthest_point_sampling` determinista (semilla en índice `0`).",
+      "Radio de búsqueda euclidiana de consulta esférica y máximo de vecinos `K` por centroide (las ranuras faltantes se rellenan con el índice del centroide).",
+      "Dimensión de coordenadas espaciales (típicamente `3`) y ancho opcional de características por punto (`0` si es solo geometría).",
+      "Ancho oculto del MLP compartido y dimensión de característica de salida agrupada por centroide."
+    ],
+    "returns": "`forward_infer` devuelve `(centroid_coords [S, coord_dim], pooled_features [S, out_dim], centroid_indices)`.",
+    "errors": [
+      "Devuelto si falla `farthest_point_sampling`, la conversión del tensor de consulta o `ball_query`."
+    ],
+    "compare": {
+      "bad_title": "Alimentar coordenadas globales crudas rompe la invariancia local a traslación",
+      "good_title": "Agrupamiento relativo al centroide [p_j - p_c || f_j] + max-pool simétrico"
+    }
+  },
+  "roi-align-2d": {
+    "summary": "Extrae mapas de características de tamaño fijo `(pooled_h, pooled_w)` para regiones de interés `[R, 5]` a partir de un tensor 4D `[N, C, H, W]` mediante interpolación bilineal sin cuantización espacial.",
+    "why": "Los detectores en dos etapas y segmentadores de instancias (Faster R-CNN, Mask R-CNN) requieren alineación subpíxel entre cajas candidatas y mapas de características FPN. RoIAlign elimina el redondeo entero de RoIPool mediante muestreo en cuadrícula regular dentro de cada celda y centrado opcional de píxel `-0.5` (`aligned = true`).",
+    "internals": "En contextos CUDA, despacha `synop_roi_align_2d_f32` vía NVRTC con una cuadrícula 1D de bloques de 256 hilos sobre `R * C * pooled_h * pooled_w` elementos. En CPU, paraleliza planos de salida disjuntos `[pooled_h * pooled_w]` mediante `parallel_chunks_mut_ctx`. Las muestras fuera de límites con `y < -1.0`, `y > H`, `x < -1.0` o `x > W` contribuyen `0.0` mientras las muestras de borde dentro de `[-1, H]` se acotan a los píxeles del límite.",
+    "params": [
+      "Contexto de ejecución de cómputo que selecciona el kernel CUDA NVRTC nativo (`synop_roi_align_2d_f32`) o el pool CPU con robo de trabajo.",
+      "Tensor de mapa de características de entrada 4D NCHW de forma `[N, C, H, W]`.",
+      "Tensor 2D de regiones de forma `[R, 5]` que almacena `[batch_idx, x1, y1, x2, y2]` por fila.",
+      "Altura espacial de salida de cada RoI agrupada.",
+      "Ancho espacial de salida de cada RoI agrupada.",
+      "Escala multiplicativa que mapea coordenadas de entrada RoI a coordenadas del mapa de características (p. ej., `1.0 / stride`).",
+      "Muestras de cuadrícula por eje de celda; valores `<= 0` eligen adaptativamente `ceil(roi_size / pooled_size)`.",
+      "Cuando es `true`, desplaza las coordenadas escaladas de caja en `-0.5` para alineación continua al centro y permite anchos de caja subpíxel sin acotar a `1.0`."
+    ],
+    "returns": "Tensor FP32 de forma `[R, C, pooled_h, pooled_w]` con muestras bilineales promediadas por RoI.",
+    "errors": [
+      "`feat.rank() != 4`, `rois.rank() != 2` o `rois.dims()[1] != 5`."
+    ],
+    "compare": {
+      "bad_title": "El truncamiento entero sin alinear desplaza características de objetos pequeños",
+      "good_title": "Muestreo bilineal continuo con aligned = true"
+    }
+  },
+  "sinc-resample": {
+    "summary": "Realiza conversión de frecuencia de muestreo con antialiasing (`orig_freq -> new_freq`) usando un filtro paso bajo sinc con ventana Kaiser-Bessel evaluado en `f64` sobre slices paralelos en CPU.",
+    "why": "Los conjuntos de datos de voz llegan a 48 kHz, 44.1 kHz, 24 kHz u 8 kHz mientras que los modelos acústicos esperan una frecuencia fija (típicamente 16 kHz). La interpolación lineal provoca distorsión por aliasing en altas frecuencias; `resample_sinc` ofrece el mismo kernel sinc Kaiser de beta alto (`14.769656`) usado por `torchaudio` e impulsa `pitch_shift_waveform`.",
+    "internals": "Evalúa la función de Bessel modificada `I_0(x)` mediante serie de potencias hasta `term < 1e-15 * sum`, fija el corte antialiasing `cutoff = rolloff * min(new_freq / orig_freq, 1.0)`, normaliza pesos por muestra de salida y paraleliza fragmentos de 512 muestras mediante `parallel_slice_mut_scoped`.",
+    "params": [
+      "Forma de onda PCM mono de entrada.",
+      "Frecuencias de muestreo origen y destino en Hz (ambas deben ser `> 0`; devuelve una copia de la entrada cuando son iguales).",
+      "Número de cruces por cero a cada lado del kernel sinc (acotado a `>= 2`).",
+      "Fracción de frecuencia de corte relativa a Nyquist (acotada a `[0.1, 1.0]`).",
+      "Parámetro de forma de la ventana Kaiser que controla la atenuación de la banda de rechazo."
+    ],
+    "returns": "Forma de onda remuestreada de longitud `ceil(signal.len() * new_freq / orig_freq)`.",
+    "errors": [
+      "`orig_freq == 0` o `new_freq == 0`."
+    ],
+    "compare": {
+      "bad_title": "La decimación ingenua introduce aliasing de altas frecuencias en la banda de voz",
+      "good_title": "Filtro sinc antialiasing con ventana Kaiser en f64"
+    }
+  },
+  "spec-augment": {
+    "summary": "Aplica enmascaramiento determinista de frecuencia y tiempo SpecAugment con semilla Philox a espectrogramas `[n_frames, n_bins]`; `spec_augment_batch` añade TimeWarping lineal a tramos en lotes `[B, T, F]`.",
+    "why": "Los modelos ASR (Conformer, RNN-T, ajuste fino de Whisper) se sobreajustan rápidamente a bandas de frecuencia o tiempos de locución específicos sin enmascaramiento espectral. Asignar a cada elemento del lote una subsemilla Philox independiente garantiza reproducción exacta a nivel de bit del aumento entre trabajadores.",
+    "internals": "`spec_augment_batch` asigna a cada elemento `b` una subsemilla mezclada con razón áurea `seed + (b + 1) * 0x9E37_79B9_7F4A_7C15`, opcionalmente deforma el eje temporal linealmente alrededor del ancla `t0 -> t0 + delta` cuando `n_frames > 2 * time_warp_w + 1` y luego aplica máscaras de frecuencia/tiempo en paralelo mediante `parallel_chunks_mut_scoped`.",
+    "params": [
+      "Espectrograma Log-Mel o de magnitud de entrada aplanado como `[n_frames, n_bins]` (o `[batch, n_frames, n_bins]`).",
+      "Desplazamiento horizontal máximo del ancla para TimeWarping lineal a tramos (`0` deshabilita la deformación).",
+      "Ancho máximo de frecuencia enmascarada (acotado a `n_bins`) y número de franjas aleatorias de frecuencia.",
+      "Cantidad máxima de tramas enmascaradas (acotada a `n_frames`) y número de franjas aleatorias de tiempo.",
+      "Valor de relleno escrito en celdas enmascaradas (p. ej., `0.0` tras CMVN) y semilla Philox determinista."
+    ],
+    "returns": "Espectrograma aumentado acorde a la forma de entrada.",
+    "errors": [
+      "`spec_augment_batch` devuelve un error si `batch == 0` o `specs.len() != batch * n_frames * n_bins`."
+    ],
+    "compare": {
+      "bad_title": "Un flujo RNG compartido en el lote desplaza máscaras al cambiar el tamaño de lote",
+      "good_title": "Subsemilla Philox con razón áurea por elemento en spec_augment_batch"
+    }
+  },
+  "stft-istft": {
+    "summary": "Transformada de Fourier de Tiempo Corto (STFT) directa e inversa compatible con ventanas Hann/Hamming/Blackman/Rectangular, relleno central reflejado/cero opcional (`StftConfig`), normalización `1/sqrt(n_fft)` y ejecución paralela en CPU por lotes (`stft_batch`/`istft_batch`).",
+    "why": "Las características acústicas espectrales, los vocoders de fase y la síntesis Griffin-Lim dependen de un enmarcado tiempo-frecuencia invertible. `istft` aplica normalización exacta Constant Overlap-Add (COLA) de ventana al cuadrado para que `istft_ex(stft_ex(x))` reconstruya `x` hasta precisión de punto flotante.",
+    "internals": "Usa `fft_1d` de longitud N arbitraria (Cooley-Tukey / Bluestein) en precisión compleja `f64` (`C64`), manteniendo simetría hermítica durante la reconstrucción `istft`. `stft_ex` rellena ambos extremos en `n_fft / 2` usando `StftPadMode::Reflect` o `ConstantZero` cuando `center = true`, e `istft_ex` recorta el relleno exacto de vuelta a `orig_len`.",
+    "params": [
+      "Forma de onda mono real para `stft`/`stft_ex`, o espectro complejo en orden por filas `[num_frames, n_fft/2 + 1]` para `istft`/`istft_ex`.",
+      "Tamaño de trama FFT (número de muestras por trama; produce `n_fft / 2 + 1` bins de frecuencia positiva).",
+      "Paso en muestras entre tramas STFT consecutivas.",
+      "Campos: `n_fft` (512), `hop_length` (128), `window` (`WindowKind::Hann`), `center` (`true`), `pad_mode` (`StftPadMode::Reflect`), `normalized` (`false`)."
+    ],
+    "returns": "`(num_frames, n_bins, complex_spec)` para `stft`/`stft_ex`, o PCM reconstruido en el dominio del tiempo para `istft`/`istft_ex`.",
+    "errors": [
+      "`n_fft == 0`, `hop_length == 0`, `signal.len() < n_fft` (para `stft` sin relleno) o `spec.len() != num_frames * (n_fft / 2 + 1)`."
+    ],
+    "compare": {
+      "bad_title": "Overlap-add sin normalización de ventana al cuadrado distorsiona la amplitud",
+      "good_title": "Normalización COLA exacta de ventana al cuadrado en istft"
+    }
+  },
+  "vision-backbones": {
+    "summary": "Bloques backbone de visión sin crates externos que cubren ConvNeXt, Swin Transformer, ViT/DINOv2 (`VitVisionBlock` + `PatchEmbed2d`), EfficientNet (`MbConvBlock` + `SqueezeExcite2d` + `LayerScale2d`) y `FeaturePyramidNetwork` multiescala.",
+    "why": "La detección, la segmentación y los codificadores fundacionales de visión reutilizan un conjunto compacto de bloques arquitectónicos. Implementarlos directamente sobre capas `synop-nn` (`Conv2d`, `Linear`, `LayerNorm`) y `ParamOverlay` permite resolución en vivo de parámetros LoRA/QLoRA, ejecución en grafo vía `PortModule` y bindings uniformes en C99/Python.",
+    "internals": "`ConvNeXtBlock::forward_nchw` ejecuta `Conv2d` depthwise sobre `[B, C, H, W]`, normaliza canales mediante `LayerNorm`, aplica el cuello de botella invertido `pwconv1`/`pwconv2` y escala por `LayerScale2d`. `SwinTransformerBlock::forward_nhwc` combina `cyclic_shift_2d_tensor`, `window_partition_2d_tensor`, atención con sesgo de posición relativa y `window_reverse_2d_tensor`. `FeaturePyramidNetwork::forward_pyramid` itera `[C2, C3, ...]` de lo más grueso a lo más fino para emitir `[P2, P3, ...]`.",
+    "params": [
+      "Construye un bloque residual con convolución depthwise + LayerNorm + MLP puntual de cuello de botella invertido + `LayerScale2d`.",
+      "Construye un bloque W-MSA / SW-MSA con tabla aprendible de sesgo posicional relativo 2D `[(2*Ws - 1)^2, num_heads]`.",
+      "Construye un bloque transformador Pre-Norm ViT / DINOv2 / EVA-02 con compuertas residuales dobles `LayerScale2d` (`ls1`, `ls2`).",
+      "Construye un bloque residual invertido EfficientNet/MobileNet con convolución depthwise y `SqueezeExcite2d`.",
+      "Construye FPN descendente con convoluciones laterales 1x1, sobremuestreo bilineal 2x y convoluciones de suavizado 3x3."
+    ],
+    "returns": "Bloque de visión inicializado que implementa `Module` (y `forward_*_with_overlay` para adaptadores `ParamOverlay`).",
+    "errors": [
+      "Se genera si `dim % num_heads != 0` en `SwinTransformerBlock`/`VitVisionBlock`, o si el rango/forma del tensor no coincide con la disposición del bloque (NCHW frente a NHWC frente a tokens)."
+    ],
+    "compare": {
+      "bad_title": "Bucles forward ad-hoc evitan ParamOverlay y parámetros con nombre",
+      "good_title": "Bloques backbone unificados con Module y soporte de overlay"
+    }
+  },
+  "window-partition-2d": {
+    "summary": "Particiona mapas de características NHWC `[B, H, W, C]` en ventanas de atención Swin no solapadas `[B * (H/Ws) * (W/Ws), Ws*Ws, C]`, emparejado con `window_reverse_2d` y `cyclic_shift_2d` (además de variantes `*_tensor` residentes en dispositivo).",
+    "why": "Swin Transformer reemplaza la autoatención global `O((HW)^2)` por atención local en ventanas (`O(HW * Ws^2)`) y alterna pasadas de ventana desplazada (`SW-MSA`). Contar con implementaciones fusionadas en CUDA y paralelas en CPU para partición, reversión y desplazamiento cíclico mantiene rápidos los backbones jerárquicos de visión sin depender de intermedios multipaso de reshape/transpose.",
+    "internals": "`window_partition_2d_tensor` y `window_reverse_2d_tensor` lanzan ambos `synop_window_partition_2d_f32` en CUDA con una bandera de dirección (`0` = partición, `1` = reversión). En CPU, `parallel_chunks_mut_scoped` escribe ventanas disjuntas (partición) o filas (reversión/desplazamiento) en hilos acotados.",
+    "params": [
+      "Mapa de características de entrada NHWC `[B, H, W, C]` para partición/desplazamiento, o búfer en ventanas `[B*(H/Ws)*(W/Ws), Ws*Ws, C]` para reversión.",
+      "Tamaño de lote, altura espacial, ancho espacial y número de canales.",
+      "Longitud del lado de la ventana cuadrada. Tanto `h` como `w` deben ser divisibles por `ws` y `ws > 0`.",
+      "Desplazamientos cíclicos con signo usados por `cyclic_shift_2d` / `cyclic_shift_2d_tensor` para atención de ventana desplazada."
+    ],
+    "returns": "Búfer/tensor en ventanas `[B*(H/Ws)*(W/Ws), Ws*Ws, C]` para partición, o `[B, H, W, C]` restaurado para reversión y desplazamiento cíclico.",
+    "errors": [
+      "`ws == 0`, `h % ws != 0` o `w % ws != 0`."
+    ],
+    "compare": {
+      "bad_title": "Asignaciones encadenadas de reshape 6D + permute por cada capa Swin",
+      "good_title": "Kernel directo de partición y reversión de ventana en una sola pasada"
+    }
+  }
+}

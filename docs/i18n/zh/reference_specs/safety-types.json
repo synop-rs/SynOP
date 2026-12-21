@@ -1,0 +1,283 @@
+{
+  "_groups": {
+    "3. C99 ABI PanicFirewall & ErrorSlot (synop-ffi)": "3. C99 ABI PanicFirewall 与 ErrorSlot（synop-ffi）",
+    "2. Zero-Byte Typestates & Numeric Latch (synop-compute)": "2. 零字节类型状态与数值锁存器（synop-compute）",
+    "1. Domain Scalar Newtypes (synop-dtype)": "1. 定义域标量新类型（synop-dtype）"
+  },
+  "clippy-partial-cmp-ban": {
+    "summary": "工作区级 `clippy.toml` `disallowed-methods` 门禁，禁用 `core::cmp::PartialOrd::partial_cmp`，防止 `NaN` 在排序、top-k 路由与比较中静默破坏顺序。",
+    "why": "在 IEEE-754 Rust 中，`f32::partial_cmp(&f32::NAN)` 返回 `None`。调用方通常写成 `.unwrap_or(Ordering::Equal)`，只要出现单个 `NaN`，就会静默破坏 `slice::sort_by`、MoE top-k 门控或束搜索结果。",
+    "internals": "定义于工作区根目录的 `/clippy.toml`（`disallowed-methods`）。预期替代方案为 `FiniteF32::cmp` / `FiniteF64::cmp`（保证有限性并委托 `total_cmp`），或先显式校验有限性后再调用 `f32::total_cmp` / `f64::total_cmp`。",
+    "returns": "若生产代码直接调用 `PartialOrd::partial_cmp`，则 CI / `cargo clippy` 失败。",
+    "errors": [
+      "工作区任意 crate 中对 `core::cmp::PartialOrd::partial_cmp` 的任何调用。"
+    ],
+    "compare": {
+      "bad_title": "partial_cmp().unwrap_or(Equal) 在遇到 NaN 时破坏排序与 top-k",
+      "good_title": "FiniteF32::cmp / f32::total_cmp 提供可靠的全序关系"
+    }
+  },
+  "device-numeric-status": {
+    "summary": "零同步 4 字节无锁 `AtomicU32` 故障锁存器，跨 CPU/GPU 内核记录 `NaN`、`+Inf`、`-Inf` 标志与首个触发故障的 `op_tag`，供每步集中检查一次。",
+    "why": "在每个算子之后执行主机与设备同步会彻底摧毁吞吐量（如同 `detect_anomaly(True)`）。`DeviceNumericStatus` 允许热路径内核以单次原子写记录故障，并由 `VerifiedGrads` / `GradScaler` 在每个优化器步统一检查并清零一次。",
+    "internals": "位布局同时匹配 CPU `AtomicU32` 与 GPU `atomicOr`：第 31 位 = `FLAG_NAN`（`0x8000_0000`），第 30 位 = `FLAG_POS_INF`（`0x4000_0000`），第 29 位 = `FLAG_NEG_INF`（`0x2000_0000`），第 0..=28 位 = `OP_TAG_MASK`（`0x1FFF_FFFF`）。`record` 使用 CAS 循环（`Release`/`Relaxed`）在累加所有故障位的同时保留首个非零标签。通过 C99 的 `synop_numeric_status_snapshot`（`12` 字节 `SynopNumericStatusInfo`）与 `synop_numeric_status_clear`，以及 C++20 的 `synop::numeric_status_snapshot()` / `numeric_status_clear()` 暴露。",
+    "params": [
+      "使用 `OP_TAG_MASK`（`0x1FFF_FFFF`）掩码处理的 29 位算子/张量标签。仅保留首个非零标签。",
+      "按位或合并进第 29..=31 位的故障类型标志（`Nan`、`PosInfinity` 或 `NegInfinity`）。"
+    ],
+    "returns": "`check_and_clear()` 将 `bits` 原子交换为 `0`，若设置了任何标志则返回 `Err(ComputeError::NonFinite)`。`snapshot()` 返回 `NumericStatusSnapshot` 而不清零。",
+    "errors": [
+      "当 `raw != 0` 时由 `check_and_clear()` 返回，报告 `index: first_op_tag as usize` 与 `primary_error()`（优先级 `NaN > +Inf > -Inf`）。"
+    ]
+  },
+  "domain-scalar-error": {
+    "summary": "在构造受定义域约束的有限标量（`PositiveF32`、`NonNegativeF32`、`UnitIntervalF32`、`LogProbF32`）时返回的 `#![no_std]` 错误枚举。",
+    "why": "以零堆分配方式将 IEEE-754 非有限值损坏（`NonFinite`）与有限值越界（`OutOfDomain`）区分开来，从而支持精确的 FFI 状态码映射（`SYNOP_ERR_NON_FINITE = 3` 对比 `SYNOP_ERR_OUT_OF_DOMAIN = 4`）。",
+    "internals": "携带静态诊断字面量的零分配 `#![no_std]` 枚举。`synop-ffi` 中的 `map_domain_err` 将 `NonFinite(nf)` 映射为 `(SYNOP_ERR_NON_FINITE, format!(\"non-finite: {nf}\"))`，将 `OutOfDomain(msg)` 映射为 `(SYNOP_ERR_OUT_OF_DOMAIN, msg.to_string())`。",
+    "returns": "实现 `Debug`、`Clone`、`Copy`、`PartialEq`、`Eq`、`Hash`、`Display` 与 `From<NonFiniteError>`。",
+    "errors": [
+      "数值为 `NaN`、`+Inf` 或 `-Inf`；在 `synop-ffi` 中映射为 `SYNOP_ERR_NON_FINITE`（3）。",
+      "数值有限但违反定义域谓词（例如 `eps <= 0.0`）；在 `synop-ffi` 中映射为 `SYNOP_ERR_OUT_OF_DOMAIN`（4）。"
+    ]
+  },
+  "error-slot": {
+    "summary": "`1032` 字节 `#[repr(C)]` `Copy`（`!needs_drop`）线程局部错误记录，在 `dlclose`/`FreeLibrary` 下安全存储 `SynopStatus`、消息字节长度与 NUL 结尾 UTF-8 缓冲区。",
+    "why": "在 `thread_local!` 中存储堆分配的 `String` 或 `RefCell<String>` 会注册指向共享库 `.text` 段的 TLS 析构函数；若库在线程退出前被卸载（`dlclose`），将触发段错误。`ErrorSlot` 严格为 `Copy` 且无任何析构函数。",
+    "internals": "使用 `const { Cell::new(ErrorSlot::EMPTY) }` 存储于 `LAST_ERROR: Cell<ErrorSlot>`（零析构函数注册）。配对的 `LAST_ERROR_BUF: UnsafeCell<[u8; 1024]>` 为 `synop_last_error_utf8` 提供稳定的 NUL 结尾 C 字符串指针。`from_error` 在 `1023` 字节处截断消息并写入 `msg[copy_len] = 0`。C++20 将错误镜像为 288 字节 `noexcept` 的 `synop::ErrorInfo`（`cpp/include/synop/expected.hpp`）。",
+    "params": [
+      "4 字节定宽 C99 状态码（`0` 表示 OK）。",
+      "不含末尾 NUL 终止符的消息字节长度（`0..=1023`）。",
+      "内联 NUL 结尾 UTF-8 缓冲区（最多 `1023` 个有效字节 + `0`）。"
+    ],
+    "returns": "编译期断言：`size_of::<ErrorSlot>() == 1032` 且 `!core::mem::needs_drop::<ErrorSlot>()`。",
+    "compare": {
+      "bad_title": "TLS 中的堆 String 在 dlclose 后崩溃",
+      "good_title": "1032B Copy ErrorSlot（!needs_drop）对 dlclose 安全"
+    }
+  },
+  "ffi-guard": {
+    "summary": "供 `extern \"C\"` 导出函数使用的内部 `pub(crate)` PanicFirewall 包装器：将任何 Rust Panic 或 `Err` 捕获进线程局部 `ErrorSlot`，并返回定宽 `SynopStatus`。",
+    "why": "让 Rust Panic 跨越 `extern \"C\"` 栈展开进入 C/C++/C#/Java/Node 属于直接未定义行为，且通常会中止宿主进程（如 Unity/Unreal Editor）。`ffi_guard` 确保每个导出 C 函数都能干净返回并附带诊断信息。",
+    "internals": "进入 `catch_unwind` 前调用 `clear_last_error()`，避免上一次调用的陈旧错误泄漏到当前结果。遇到 `Err(payload)` 时，向下转型 `&str` 或 `String` 载荷，除格式化写入 1032 字节 `Copy` `ErrorSlot` 外不做额外分配。",
+    "params": [
+      "返回 `Result<(), (SynopStatus, String)>` 的 FFI 函数体，在 `std::panic::catch_unwind(AssertUnwindSafe(f))` 内执行。"
+    ],
+    "returns": "`Ok(())` 返回 `SYNOP_OK`（0），`Err((code, msg))` 返回对应状态码，捕获到 Rust Panic 时返回 `SYNOP_ERR_PANIC`（255）。",
+    "errors": [
+      "`f` 内部发生 Panic；`&str` 或 `String` 载荷按 `\"Rust panic caught at FFI boundary: ...\"` 格式化存入 `ErrorSlot`。",
+      "`f` 返回 `Err((code, msg))`，存入线程局部 `ErrorSlot` 与 `LAST_ERROR_BUF`。"
+    ]
+  },
+  "finite-f32": {
+    "summary": "围绕 `f32` 的 4 字节 `#[repr(transparent)]` 包装器，保证不含 `NaN`、`+Inf` 与 `-Inf`，执行规范化 `-0.0 -> +0.0` 并提供可靠的 `Eq` + `Ord` + `Hash`。",
+    "why": "裸 IEEE-754 `f32` 破坏自反性（`NaN != NaN`），缺乏全序关系（`Ord`），并会在 AI 内核与优化器状态中静默传播 `NaN`/`Inf`。`FiniteF32` 将有限性检查前移到边界处，使下游代码既无需重复检查也无静默 NaN 污染风险。",
+    "internals": "私有元组字段保证只能通过 `try_new`、`ZERO`、`ONE` 或 `checked_{add,sub,mul,div}` 构造。`PartialEq` 与 `Hash` 比较/哈希 `self.0.to_bits()`（因构造时已将 `-0.0` 规范化为 `+0.0` 且排除了 `NaN`，故完全安全）。`Ord::cmp` 委托 `self.0.total_cmp(&other.0)`，`PartialOrd::partial_cmp` 返回 `Some(self.cmp(other))`。在 C++20（`synop::FiniteF32`）、C#（`FiniteF32`）与 C99（`synop_validate_finite_f32`）中具有相同的 4 字节布局。",
+    "params": [
+      "传入 `FiniteF32::try_new(v)` 的 IEEE-754 `f32` 输入值。必须满足 `!is_nan() && !is_infinite()`。"
+    ],
+    "returns": "成功时返回规范化的 `FiniteF32`（`-0.0` 规范化为 `+0.0`），失败时返回分类后的 `NonFiniteError` 变体。",
+    "errors": [
+      "`v`（或 `checked_{add,sub,mul,div}` 的结果，如 `0.0 / 0.0`）为安静或信令 `NaN`。",
+      "`v` 或带检查算术的结果溢出至 `+Inf`（如 `1.0 / 0.0`）。",
+      "`v` 或带检查算术的结果溢出至 `-Inf`。"
+    ],
+    "compare": {
+      "bad_title": "裸 f32 静默破坏 Eq / Ord / Hash",
+      "good_title": "FiniteF32 强制全序并拒绝 NaN/±Inf"
+    }
+  },
+  "finite-f64": {
+    "summary": "围绕 `f64` 的 8 字节 `#[repr(transparent)]` 包装器，保证不含 `NaN`、`+Inf` 与 `-Inf`，执行规范化 `-0.0 -> +0.0` 并提供可靠的 `Eq` + `Ord` + `Hash`。",
+    "why": "双精度累加器、损失归约、RL KL 系数与诊断容差要求精确的全序关系，且必须在进入下游计算前拒绝非有限值。",
+    "internals": "与 `FiniteF32` 设计完全一致，精度为 64 位：`try_new` 通过 `NonFiniteError::classify_f64` 分类并将 `-0.0` 规范化为 `+0.0`。`Eq`/`Hash` 基于 `to_bits()` 操作，`Ord::cmp` 委托 `f64::total_cmp`。通过 FFI 的 `synop_validate_finite_f64` 暴露，在 C++20 中镜像为 8 字节 `synop::FiniteF64`。",
+    "params": [
+      "待校验有限性的 IEEE-754 `f64` 输入值。"
+    ],
+    "returns": "成功时返回规范化的 8 字节 `FiniteF64`，失败时返回 `NonFiniteError::{Nan, PosInfinity, NegInfinity}`。",
+    "errors": [
+      "`v` 或带检查算术的结果为 `NaN`。",
+      "`v` 或带检查算术的结果为 `+Inf`。",
+      "`v` 或带检查算术的结果为 `-Inf`。"
+    ]
+  },
+  "log-prob-f32": {
+    "summary": "4 字节 `#[repr(transparent)]` 有限对数概率 `f32`（`v <= 0.0 && v.is_finite()`），在构造时拒绝异常的正对数概率（`p > 1`）与 `NaN`/`±Inf`。",
+    "why": "在 PPO/GRPO/DPO 中，若把原始概率或未归一化 logit 误传给预期对数概率的位置，会导致重要性比率 `exp(log_pi - log_old)` 静默爆炸。`LogProbF32` 可在比率计算前拦截正值（`> 0.0`）以及 `-Inf`/`NaN`。",
+    "internals": "封装 `FiniteF32`（`size_of::<LogProbF32>() == 4`）。定义 `LogProbF32::ZERO`（`log(1.0) == 0.0`）。`-0.0` 会被规范化为 `+0.0`。镜像于 C++20（`synop::LogProbF32`）、C#（`LogProbF32`）与 C99（`synop_validate_log_prob_f32`）。",
+    "params": [
+      "输入的对数概率 `f32`。必须有限且 `<= 0.0`（拒绝 `-Inf`）。"
+    ],
+    "returns": "经校验的 4 字节 `LogProbF32`；非有限或 `> 0.0` 时返回 `DomainScalarError`。",
+    "errors": [
+      "`v` 为 `NaN`、`+Inf` 或 `-Inf`（严格有限；对于含 `-Inf` 的掩码 logit 请使用 `TypedTensor<MaskSafe>`）。",
+      "`v` 有限但 `v > 0.0`（错误消息：`\"expected finite log-probability <= 0.0\"`）。"
+    ]
+  },
+  "non-finite-error": {
+    "summary": "区分 IEEE-754 `Nan`、`PosInfinity` 与 `NegInfinity` 的叶子 `#![no_std]` 分类枚举，由 `synop-dtype`、`synop-compute`、`synop-autograd` 与 `synop-ffi` 共享。",
+    "why": "排查 `NaN`、`+Inf` 溢出与 `-Inf` 掩码泄漏需要不同修复手段（QK-Norm/除法检查、FP16 缩放或 `MaskSafe` 类型约束）。`NonFiniteError` 从底层标量校验一路保留精确故障类别直至 C99 ABI。",
+    "internals": "无字段变体 `#![no_std]` 枚举，实现 `Debug`、`Clone`、`Copy`、`PartialEq`、`Eq`、`Hash` 与 `Display`。嵌入于 `ComputeError::NonFinite { op, index, kind }` 与 `DomainScalarError::NonFinite(kind)`，并编码在 `DeviceNumericStatus` 的高 3 个标志位中。",
+    "returns": "`classify_f32(v)` / `classify_f64(v)` 在数值有限时返回 `None`，否则返回包含精确故障类别的 `Some(NonFiniteError)`。",
+    "errors": [
+      "安静或信令 IEEE-754 `NaN`（`as_str() == \"NaN\"`）。在 `NumericStatusSnapshot::primary_error` 中优先级最高。",
+      "正无穷（`as_str() == \"+Inf\"`）。",
+      "负无穷（`as_str() == \"-Inf\"`）。"
+    ]
+  },
+  "non-negative-f32": {
+    "summary": "4 字节 `#[repr(transparent)]` 非负有限 `f32`（`v >= 0.0 && v.is_finite()`），专为学习率、权重衰减、裁剪范数与损失权重设计。",
+    "why": "负学习率会静默执行梯度上升，负权重衰减会放大参数范数直至溢出，负损失权重会反转优化目标。`NonNegativeF32` 拒绝 `< 0.0`、`NaN` 与 `±Inf`，同时允许精确的 `0.0`（例如冻结层或 bias/norm 的权重衰减 `0.0`）。",
+    "internals": "封装 `FiniteF32`（`size_of::<NonNegativeF32>() == 4`）。由于 `FiniteF32::try_new` 在检查 `fin.get() >= 0.0` 之前会将 `-0.0` 规范化为 `+0.0`，`-0.0` 会干净地生成 `NonNegativeF32::ZERO`。暴露 `ZERO`、`ONE`、`as_finite()` 与 `get()`。在 C++20（`synop::NonNegativeF32`）、C#（`NonNegativeF32`）与 C99（`synop_validate_non_negative_f32`）中镜像为 4 字节类型。",
+    "params": [
+      "输入 `f32` 值。必须有限且 `>= 0.0`（`-0.0` 会被规范化为 `+0.0` 并被接受）。"
+    ],
+    "returns": "经校验的 4 字节 `NonNegativeF32`；输入非有限或为负时返回 `DomainScalarError`。",
+    "errors": [
+      "`v` 为 `NaN`、`+Inf` 或 `-Inf`。",
+      "`v` 有限但 `< 0.0`（错误消息：`\"expected finite value >= 0.0\"`）。"
+    ]
+  },
+  "positive-f32": {
+    "summary": "4 字节 `#[repr(transparent)]` 严格正有限 `f32`（`v > 0.0 && v.is_finite()`），在类型层面杜绝 `eps`、`temperature`、`std_dev` 与裁剪 `max_norm` 中的除零错误。",
+    "why": "RMSNorm/LayerNorm/Adam 中的零或负 `eps`、采样中的 `temperature` 或 `VerifiedGrads::clip_and_verify` 中的 `max_norm` 会立即导致 `Inf`/`NaN` 爆炸。将 `> 0.0` 编码进类型迫使系统在配置或 FFI 入口处一次性完成校验。",
+    "internals": "基于 `FiniteF32` 的新类型（`size_of::<PositiveF32>() == 4`，已通过单元测试验证）。提供预设常量 `EPS_1E5`（`1e-5`）、`EPS_1E8`（`1e-8`）与 `ONE`（`1.0`）。支持零成本拓宽 `as_finite(self) -> FiniteF32`，并基于 `FiniteF32` 安全派生 `Eq`、`Ord` 与 `Hash`。直接用于 `VerifiedGrads::clip_and_verify` 与 `GradScaler::try_unscale_and_verify`。",
+    "params": [
+      "输入 `f32` 值。必须有限且严格大于 `0.0`（拒绝 `-0.0` 与 `0.0`）。"
+    ],
+    "returns": "经校验的 4 字节 `PositiveF32`，或区分非有限与 `<= 0.0` 的 `DomainScalarError`。",
+    "errors": [
+      "`v` 为 `NaN`、`+Inf` 或 `-Inf`（由 `NonFiniteError` 转换而来）。",
+      "`v` 有限但 `v <= 0.0`（错误消息：`\"expected finite value > 0.0\"`）。"
+    ]
+  },
+  "positive-f64": {
+    "summary": "`synop_dtype::finite` 中的双精度切片有限性守卫。注意：`crates/synop-dtype/src/finite.rs` 或 `cpp/include/synop/safety.hpp` 中当前**不存在**专用的 `PositiveF64` 结构体；请改用 `FiniteF64` + `> 0.0`（或对 `f32` 使用 `PositiveF32`）。",
+    "why": "本条目有意记录真实存在的 `f64` 边界守卫（`validate_slice_f64`），而非虚构不存在的 `PositiveF64` 符号。在校验批量 `f64` 输入（如损失/指标向量或双精度 FFI 缓冲区）时，`validate_slice_f64` 可在单次 `#![no_std]` 遍历中定位首个违规索引与故障类型。",
+    "internals": "单次线性扫描，对每个元素调用 `NonFiniteError::classify_f64` 并在首个故障处提前退出。通过 C99 的 `synop_validate_f64_slice(data, len, out_bad_index)` 与 C++20 的 `synop::validate_f64_slice(std::span<const double>)` 暴露。状态说明：`crates/synop-dtype/src/finite.rs` 定义了 `FiniteF32`、`FiniteF64`、`PositiveF32`、`NonNegativeF32`、`UnitIntervalF32` 与 `LogProbF32`，但**未**定义 `PositiveF64`。",
+    "params": [
+      "待扫描 `NaN`、`+Inf` 或 `-Inf` 的连续 `f64` 元素切片。"
+    ],
+    "returns": "所有元素均有限时返回 `Ok(())`，否则返回首个违规元素的 `Err((index, kind))`。",
+    "errors": [
+      "`data[idx]` 为 `NaN`。",
+      "`data[idx]` 为 `+Inf`。",
+      "`data[idx]` 为 `-Inf`。"
+    ]
+  },
+  "state-finite": {
+    "summary": "默认的 0 字节密封 `NumericState` 标记，证明 `TypedTensor` 完全不含 `NaN`、`+Inf` 与 `-Inf`。",
+    "why": "权重、激活、损失与 RL 优势值绝不应包含任何非有限 IEEE-754 数值。将 `Finite` 设为默认类型参数（`TypedTensor<M = Finite>`）既保持安全状态的易用性，又要求 `MaskSafe` 或 `Unverified` 必须显式启用。",
+    "internals": "实现 `NAME = \"Finite\"` 的密封 `NumericState`。支持零成本放宽 `into_mask_safe(self) -> TypedTensor<MaskSafe>`（`Finite ⊂ MaskSafe`）。`add_finite` 会在加法后校验有限性，以捕获溢出至 `±Inf` 并将其锁存至 `ctx.numeric_status()`。镜像于 C++20（`synop::FiniteState`）与 C#（`FiniteState`）。",
+    "returns": "通过 `TypedTensor::<Finite>::from_f32_slice`、`zeros_f32`、`verify_finite`、`add_finite` 或 `softmax_mask_safe` 创建。",
+    "errors": [
+      "构造或 `add_finite` 遇到 `NaN`、`+Inf` 或 `-Inf`（包括 `f32::MAX + f32::MAX` 溢出）。"
+    ]
+  },
+  "state-mask-safe": {
+    "summary": "0 字节密封 `NumericState` 标记：经证明不含 `NaN` 与 `+Inf`，仅允许因果/填充注意力掩码及掩码 logit 使用 `-Inf`。",
+    "why": "注意力掩码本身就有意包含 `-Inf`，因此严格有限性无法表示它们——但若任由 `NaN` 或 `+Inf` 混入掩码，则会静默破坏 softmax。`MaskSafe` 精确建模 IEEE-754 子集 `ℝ ∪ {-∞}`，并可通过 `softmax_mask_safe` 干净净化回 `Finite`。",
+    "internals": "`validate_mask_safe_dense` 扫描主机可访问的 `f32` 切片，排查 `v.is_nan()` 与 `v.is_infinite() && v.is_sign_positive()`。`softmax_mask_safe(&ctx, logits)` 执行 `MaskSafe -> Finite` 净化（全 `-Inf` 行产出 `0.0` 概率）。`log_softmax_mask_safe` 保持 `MaskSafe -> MaskSafe`，同时拒绝全 `-Inf` 行产生的 `NaN`。",
+    "returns": "通过 `verify_mask_safe`、`TypedTensor::<MaskSafe>::from_f32_slice`、`causal_mask_f32`、`into_mask_safe` 或 `apply_additive_mask` 创建。",
+    "errors": [
+      "任意元素为 `NaN` 或 `+Inf`（同时锁存至 `ctx.numeric_status()`）。显式接受 `-Inf`。"
+    ],
+    "compare": {
+      "bad_title": "笼统的 AllowNonFinite 会在掩码中隐藏 NaN 与 +Inf",
+      "good_title": "MaskSafe 仅允许 -Inf 并通过 softmax_mask_safe 净化"
+    }
+  },
+  "state-unverified": {
+    "summary": "0 字节密封 `NumericState` 标记，表示未经校验的外部、FFI 或检查点张量入口；在进入仅限有限值的操作前必须先完成提升。",
+    "why": "为原始入口张量打上 `Unverified` 污点标记，确保调用方在计算算子接受该张量前必须显式选择严格提升（`verify_finite`）或掩码感知提升（`verify_mask_safe`）。",
+    "internals": "实现私有的 `sealed::Sealed` 以及 `NAME = \"Unverified\"` 的 `NumericState`。运行时零大小（`PhantomData` 内的单元结构体）。提升方法按值消费 `self`，使未经校验的句柄无法被意外复用。在 C++20 中镜像为 `synop::UnverifiedState`。",
+    "returns": "通过 `TypedTensor::<Unverified>::from_raw(dense_tensor)` 创建，以移动语义提升为 `Finite` 或 `MaskSafe`。",
+    "errors": [
+      "`verify_finite` 拒绝 `NaN`、`+Inf` 或 `-Inf`；`verify_mask_safe` 拒绝 `NaN` 与 `+Inf`。"
+    ]
+  },
+  "synop-clear-last-error": {
+    "summary": "将当前调用线程的 `ErrorSlot` 重置为 `ErrorSlot::EMPTY`（`code = SYNOP_OK`，`len = 0`）。",
+    "why": "在工作线程上处理完可恢复的 FFI 错误后，清空该槽位可防止后续检查 `synop_last_error_code()` 的代码读取到陈旧的失败状态。",
+    "internals": "委托给 `clear_last_error()`，后者调用 `LAST_ERROR.with(|slot| slot.set(ErrorSlot::EMPTY))`。注意，`ffi_guard` 也会在每个受保护 FFI 入口开头自动调用 `clear_last_error()`。",
+    "returns": "无返回值；不可失败的 TLS 重置操作。"
+  },
+  "synop-last-error-code": {
+    "summary": "返回当前线程最近一次的 `SynopStatus` 错误码（无错误时为 `SYNOP_OK == 0`），且不清空该槽位。",
+    "why": "允许宿主包装器在任意 C99 调用（包括返回指针或值而非 `SynopStatus` 的函数）后带外检查失败状态，同时保持线程隔离。",
+    "internals": "直接从 `Copy` 1032 字节 `ErrorSlot` 读取 `LAST_ERROR.with(|slot| slot.get().code)`。无内存分配、无加锁且不清零槽位。在 C++20 中封装为 `synop::last_error_code()`（`noexcept`）。",
+    "returns": "调用线程未锁存错误时返回 `0`（`SYNOP_OK`），否则返回最近一次的 `SYNOP_ERR_*` 错误码。"
+  },
+  "synop-last-error-utf8": {
+    "summary": "返回指向当前调用线程 NUL 结尾 UTF-8 错误消息（最多 1023 字节）的指针，并可选地将其字节长度写入 `out_len`。",
+    "why": "避免要求宿主语言预先分配并重试缓冲区或调用额外的 `synop_free_string` 析构函数；调用方可将 UTF-8 字节立即复制至其原生错误类型（例如 288 字节的 `synop::ErrorInfo`）。",
+    "internals": "从 `LAST_ERROR` 读取 `len`；若 `NonNull::new(out_len)` 为 `Some`，则写入 `*out_len = len`，并返回 `LAST_ERROR_BUF.get() as *const c_char`。注意：`clear_last_error()` 会将 `LAST_ERROR` 重置为 `EMPTY`（`len = 0`），而 `LAST_ERROR_BUF` 会保留先前的字节直至下次 `set_last_error` 覆盖，因此请务必遵循 `out_len` 或先检查 `synop_last_error_code() != SYNOP_OK`。",
+    "params": [
+      "可选的输出指针，接收不含末尾 NUL 终止符的消息字节长度。"
+    ],
+    "returns": "指向线程局部 `LAST_ERROR_BUF`（`[u8; 1024]`）的指针，在当前线程发生下一次 FFI 错误前始终有效。"
+  },
+  "synop-status": {
+    "summary": "受保护 `extern \"C\"` 调用返回的定宽 32 位 C99 ABI 状态码（`pub type SynopStatus = u32`），其中 `0` 为 `SYNOP_OK`，`1..=6` 与 `255` 用于分类边界错误。",
+    "why": "使用定宽 `u32`（绝不使用 C `int` 或未指定布局的 Rust `enum`）可保证在 Linux、macOS、Windows、ARM64、WebAssembly、C++20、C#、Java Panama FFM 与 Node-API 上具有完全一致的 ABI 表示。",
+    "internals": "`map_compute_err` 将 `ComputeError::NonFinite` -> `3`、`ComputeError::InvalidArgument` -> `2`、`ComputeError::Hal(HalError::NullPointer)` -> `1`，其余映射为 `5`。`map_domain_err` 将 `NonFinite` -> `3`、`OutOfDomain` -> `4`。C++20 将非 OK 状态码包装为携带 288 字节 `synop::ErrorInfo` 的 `synop::Expected<T>`。",
+    "returns": "精确常量逐字镜像于 `cpp/include/synop/synop_c.h`（`0u`、`1u`、`2u`、`3u`、`4u`、`5u`、`6u`、`255u`）。",
+    "errors": [
+      "调用成功，无错误。",
+      "必需的指针/切片参数为 NULL（被 `NonNull::new` 拒绝）。",
+      "无效的维度、长度、索引或 `ComputeError::InvalidArgument`。",
+      "`NaN`、`+Inf` 或 `-Inf` 违反了有限性或 `MaskSafe` 不变量。",
+      "有限标量违反了其定义域谓词（`DomainScalarError::OutOfDomain`）。",
+      "其他未映射至错误码 1–3 的 `ComputeError`（schema/HAL）。",
+      "第 6 层 RL 训练器/损失错误（`#[cfg(feature = \"framework\")]`）。",
+      "被 `ffi_guard` 的 `catch_unwind` 防火墙拦截的 Rust Panic。"
+    ]
+  },
+  "typed-tensor": {
+    "summary": "围绕 `DenseTensor` 的 `#[repr(transparent)]` 包装器，携带 `0` 字节 `PhantomData<M: NumericState>` 类型状态，在编译期证明 `Unverified`、`MaskSafe` 或 `Finite`。",
+    "why": "将未经验证的 FFI/磁盘张量或含 `-Inf` 的因果注意力掩码直接传入仅限有限值的数学算子会静默污染激活与梯度。`TypedTensor<M>` 以严格零额外字节开销将非法状态转换变为编译错误。",
+    "internals": "模块强制 `#![forbid(unsafe_code)]`，并通过编译期 `const _` 块断言全部三种状态（`Finite`、`MaskSafe`、`Unverified`）均满足 `size_of::<TypedTensor<S>>() == size_of::<DenseTensor>()`。核心状态转换算子包括：`add_finite`（`Finite + Finite -> Finite`）、`apply_additive_mask`（`Finite + MaskSafe -> MaskSafe`）、`softmax_mask_safe`（`MaskSafe -> Finite`）、`log_softmax_mask_safe`（`MaskSafe -> MaskSafe`）以及零成本的 `into_mask_safe`（`Finite -> MaskSafe`）。",
+    "params": [
+      "密封的编译期状态标记：`Finite`、`MaskSafe` 或 `Unverified`。"
+    ],
+    "returns": "与 `DenseTensor` 布局完全相同的包装器（`size_of::<TypedTensor<M>>() == size_of::<DenseTensor>()`）。",
+    "errors": [
+      "`verify_finite`、`verify_mask_safe`、`from_f32_slice`、`add_finite`、`apply_additive_mask`、`softmax_mask_safe` 或 `log_softmax_mask_safe` 遇到了不允许的 `NaN`/`+Inf`/`-Inf`。",
+      "以 `seq_len == 0` 调用了 `TypedTensor::<MaskSafe>::causal_mask_f32(ctx, 0)`。"
+    ],
+    "compare": {
+      "bad_title": "无类型张量将 -Inf 掩码泄漏进仅限有限值的计算",
+      "good_title": "TypedTensor 强制执行 MaskSafe -> Finite 净化转换"
+    }
+  },
+  "unit-interval-f32": {
+    "summary": "4 字节 `#[repr(transparent)]` 闭单位区间 `f32`（`0.0 <= v <= 1.0`），面向概率、`dropout_p`、`top_p`、`beta1`/`beta2`、`gamma` 与 `gae_lambda` 构建。",
+    "why": "越界的 `beta2 > 1.0` 会导致 Adam 的二阶矩指数发散，超出 `[0, 1]` 的 `dropout_p` 会产生负保留概率或除零错误。`UnitIntervalF32` 还提供安全钳制在 `[0.0, 1.0]` 的 `complement()`（`1.0 - self`）。",
+    "internals": "封装 `FiniteF32`（`size_of::<UnitIntervalF32>() == 4`）。`complement(self)` 计算 `(1.0 - self.0.get()).clamp(0.0, 1.0)` 并将 `-0.0` 规范化为 `+0.0`。镜像于 C++20（`synop::UnitIntervalF32`）、C#（`UnitIntervalF32`）与 C99（`synop_validate_unit_interval_f32`）。",
+    "params": [
+      "必须有限且满足 `(0.0..=1.0).contains(&v)` 的输入 `f32` 值。"
+    ],
+    "returns": "经校验的 4 字节 `UnitIntervalF32`；非有限或超出 `[0.0, 1.0]` 时返回 `DomainScalarError`。",
+    "errors": [
+      "`v` 为 `NaN`、`+Inf` 或 `-Inf`。",
+      "`v < 0.0` 或 `v > 1.0`（错误消息：`\"expected finite value in [0.0, 1.0]\"`）。"
+    ]
+  },
+  "verified-grads": {
+    "summary": "仿射证明令牌：保证在 `Optimizer::step_verified` 修改权重前，每个梯度张量均通过了单次融合的有限性检查与 L2 范数计算，且 `DeviceNumericStatus` 处于干净状态。",
+    "why": "只要单个 `NaN` 或 `Inf` 进入 `AdamW::step`，就会永久污染动量缓冲区 `(m, v)` 并毁掉整次训练。`VerifiedGrads<'a>` 使调用方无法伪造已验证令牌或在令牌存活期间修改梯度，并以零额外内存遍历融合裁剪与验证。",
+    "internals": "私有字段禁止在 `verify`、`clip_and_verify` 与 `GradScaler::try_unscale_and_verify` 之外伪造令牌。主机 F32 路径在单次遍历中检查有限性并以 `f64` 累加平方和；设备路径调用 `l2_norm_sq_f32`。故障会在裁剪或签发令牌之前即被拒绝。通过 FFI 的 `synop_clip_and_verify_grads` 暴露（校验 `PositiveF32` 并返回 `total_norm`）。",
+    "params": [
+      "计算上下文；其 `DeviceNumericStatus` 锁存器会被原子检查并清零。",
+      "梯度切片（`verify` 接收 `&'a`；`clip_and_verify` 接收 `&'a mut` 并在令牌内部降级为不可变引用）。",
+      "严格正的 L2 裁剪阈值（由类型保证 `max_norm > 0.0`）。"
+    ],
+    "returns": "在 `Optimizer::step_verified(params, verified)` 中按值消费；也可由 `GradScaler::try_unscale_and_verify`（`Option<VerifiedGrads<'a>>`）生成。",
+    "errors": [
+      "任何已锁存的 `DeviceNumericStatus` 故障、主机 F32 中的非有限元素、非有限的设备 `l2_norm_sq_f32` 或溢出的 `total_norm`。"
+    ],
+    "compare": {
+      "bad_title": "未经检查的 step() 永久污染 AdamW 动量",
+      "good_title": "VerifiedGrads 在 step_verified 前融合裁剪与有限性证明"
+    }
+  }
+}

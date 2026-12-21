@@ -1,0 +1,542 @@
+{
+  "_groups": {
+    "2. Elementwise, Activations & Norms": "2. Operaciones elemento a elemento, activaciones y normalizaciones",
+    "4. Reductions, Shape Ops & Selection": "4. Reducciones, operaciones de forma y selección",
+    "1. Core Context, Allocator & DenseTensor": "1. Contexto principal, asignador y DenseTensor",
+    "3. GEMM, Attention, RoPE & Convolutions": "3. GEMM, atención, RoPE y convoluciones",
+    "5. Linear Algebra & Sparse Matrices (synop-tensor)": "5. Álgebra lineal y matrices dispersas (synop-tensor)"
+  },
+  "activation": {
+    "summary": "Despachador unificado de activaciones elemento a elemento que admite 18 variantes de ActivationOp compatibles con PyTorch en CPU, CUDA y synop-graph.",
+    "why": "Parametrizar las 18 activaciones mediante un único enum (ActivationOp) elimina kernels repetitivos y garantiza paridad de etiquetas forward/backward (opcode 0..=17) entre lenguajes.",
+    "internals": "ActivationOp::tag_and_params() codifica (opcode, param1, param2) directamente para el despacho en CUDA/C99/C#/Java. Los gradientes backward residen en activation_bwd().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada.",
+      "Variante: Relu(0), Gelu(1), Silu(2), Sigmoid(3), Tanh(4), GeluExact(5), LeakyRelu(6), Elu(7), Selu(8), Celu(9), Relu6(10), Hardswish(11), Hardsigmoid(12), Hardtanh(13), Mish(14), Softplus(15), Softsign(16), LogSigmoid(17)."
+    ],
+    "returns": "Tensor activado con forma y dtype idénticos a x.",
+    "errors": [
+      "Cadena de tipo de activación no admitida o parámetros inválidos en FFI/bindings."
+    ]
+  },
+  "add": {
+    "summary": "Suma residual elemento a elemento (a + b) validada contra core::binary (0x0002), con soporte para los 33 ScalarDTypes, broadcasting y backends OOT.",
+    "why": "Los tensores F32 rápidos de la misma forma toman la ruta nativa directa de kernel CPU/CUDA, mientras que los dtypes mixtos, tensores no F32, formas con broadcast y dispositivos HostBridged se despachan automáticamente mediante BackendRegistry::binary_broadcast_typed.",
+    "internals": "Para una suma exacta verificada como finita sobre tensores con typestate, synop_compute::add_finite aplica invariantes de estado Finite; C99 expone tanto synop_tensor_add como synop_tensor_add_finite.",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor operando izquierdo.",
+      "Tensor operando derecho (compatible con broadcast respecto a a)."
+    ],
+    "returns": "Tensor suma con ScalarDType promovido y forma resultante del broadcast.",
+    "errors": [
+      "Formas o metadatos incompatibles rechazados por core::binary (0x0002).",
+      "Rango de broadcast > 8 o par de promoción de dtype no admitido."
+    ]
+  },
+  "argmax-topk-dim": {
+    "summary": "Selección por eje que devuelve índices argmax o top-k (valores, índices) a lo largo de cualquier dimensión.",
+    "why": "Esencial para decodificación voraz, gating top-k de enrutadores MoE, búsqueda por haz y puntuación de recuperación.",
+    "internals": "argmax_dim delega en max_min_dim(ctx, x, dim, true, false) y descarta los valores. El paso backward para índices max/min reside en max_min_dim_bwd().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada.",
+      "Número de elementos extremos a devolver (solo topk_dim; 1 <= k <= dim_size).",
+      "Eje objetivo.",
+      "true selecciona los k mayores; false selecciona los k menores."
+    ],
+    "returns": "argmax_dim devuelve el tensor de índices; topk_dim devuelve (values, indices) con longitud k a lo largo de dim.",
+    "errors": [
+      "dim >= rank, k == 0 o k > dim_size."
+    ]
+  },
+  "batchnorm2d": {
+    "summary": "Normalización por lotes 2D puramente funcional que devuelve las estadísticas móviles actualizadas en lugar de mutar búferes en el sitio.",
+    "why": "La mutación in-place de running_mean/running_var complica el trazado de grafos y la seguridad de autograd. Devolver (y, save_mean, save_rstd, new_running_mean, new_running_var) mantiene la ejecución referencialmente transparente.",
+    "internals": "El paso backward lo proporciona batchnorm2d_bwd().",
+    "params": [
+      "Contexto de ejecución.",
+      "Entrada 4D NCHW [N, C, H, W].",
+      "Escala y sesgo afines [C].",
+      "Media y varianza móviles actuales [C] (nunca mutadas en el sitio).",
+      "true calcula estadísticas del lote y actualiza las estadísticas móviles; false usa las estadísticas móviles.",
+      "Factor EMA para las nuevas estadísticas móviles.",
+      "Épsilon de estabilidad numérica."
+    ],
+    "returns": "Tupla (y, save_mean, save_rstd, new_running_mean, new_running_var).",
+    "errors": [
+      "Rango de entrada != 4 o discrepancia en el número de canales."
+    ]
+  },
+  "caching-allocator": {
+    "summary": "Pool de búferes agnóstico al dispositivo con lista libre de clases de tamaño potencia de dos sobre cualquier HardwareDevice, evitando asignaciones repetidas del controlador en bucles críticos.",
+    "why": "Llamar a cuMemAlloc o mmap en cada tensor intermedio de forward/backward bloquea los streams de GPU y fragmenta la memoria. CachingAllocator redondea las solicitudes hacia arriba a potencias de dos (mínimo 256 B), conserva hasta 256 bloques libres por cubeta y los reutiliza de forma transparente al liberar PooledBuffer.",
+    "internals": "Constantes: MIN_BUCKET_BYTES = 256, MAX_CACHED_PER_BUCKET = 256. Los contadores de telemetría (cache_hits, cache_misses, live_bytes, cached_bytes) usan atómicos Relaxed. Cuando una cubeta ya mantiene 256 bloques en caché, los búferes reciclados se liberan directamente al controlador. Llame a empty_cache() para devolver de inmediato todos los bloques en caché al controlador.",
+    "params": [
+      "Dispositivo de hardware de respaldo usado por allocate() en fallos de caché.",
+      "Longitud lógica en bytes solicitada; se redondea hacia arriba a max(bytes, 256).next_power_of_two().",
+      "Alineación solicitada en bytes; la alineación efectiva es max(align, 256)."
+    ],
+    "returns": "Búfer del pool gestionado por RAII que contiene logical_len bytes respaldados por una asignación bucket_len; regresa al pool automáticamente en Drop.",
+    "errors": [
+      "Se propaga desde device.allocate(bucket, eff_align, AllocHint::device_local()) en un fallo de caché."
+    ],
+    "compare": {
+      "bad_title": "Asignar memoria nueva del SO/controlador en cada iteración",
+      "good_title": "Reutilización por potencias de dos mediante CachingAllocator + empty_cache()"
+    }
+  },
+  "cat-stack-dim": {
+    "summary": "Concatena tensores a lo largo de un eje existente (cat_dim) o los apila a lo largo de un nuevo eje insertado (stack_dim).",
+    "why": "Rust acepta un índice sin signo dim: usize mientras que Python (isize) y TypeScript/Node (resolve_dim(rank, dim: i32)) normalizan índices negativos como dim=-1 de forma segura y rechazan ejes fuera de rango.",
+    "internals": "stack_dim agrega una dimensión a cada entrada mediante reshape() sin copia (insertando 1 en dim) y delega directamente en cat_dim().",
+    "params": [
+      "Contexto de ejecución.",
+      "Slice no vacío de tensores de entrada con dtype y dimensiones no concatenadas coincidentes.",
+      "Eje objetivo: 0..rank para cat_dim, 0..=rank para stack_dim (dimensiones negativas normalizadas en Py/TS)."
+    ],
+    "returns": "Tensor concatenado (cat_dim) o tensor apilado de rango+1 (stack_dim).",
+    "errors": [
+      "Slice de tensores vacío, dim fuera de límites o formas incompatibles."
+    ],
+    "compare": {
+      "bad_title": "Convertir dim = -1 directamente a usize en Rust",
+      "good_title": "Normalizar dim negativo mediante rank + dim (como Node resolve_dim)"
+    }
+  },
+  "compute-context": {
+    "summary": "Contexto de ejecución por dispositivo que posee el stream, CachingAllocator, un ServiceMap abierto indexado por TypeId, caché de kernels compilados, FiniteGuardPolicy y el latch sin bloqueos DeviceNumericStatus.",
+    "why": "Fijar handles de fabricantes (cuBLAS, cuFFT, cuSOLVER) dentro de una estructura principal acopla la Capa 1 a un único SDK. ComputeContext aísla los servicios de fabricante detrás de un ServiceMap indexado por TypeId (búsqueda O(1) sin bloqueos para servicios iniciales y registro diferido con RwLock para servicios dinámicos) para que CPU, CUDA, ROCm, Metal, Vulkan, TPU y plugins OOT compartan un solo modelo de ejecución.",
+    "internals": "FiniteGuardPolicy usa por defecto StrictFinite (AtomicU8 = 0); los llamantes pueden elegir AllowNonFinite (1) mediante set_finite_guard_policy() o with_finite_guard(). DeviceNumericStatus empaqueta FLAG_NAN (bit 31), FLAG_POS_INF (bit 30), FLAG_NEG_INF (bit 29) y el primer op_tag infractor (bits 0..=28) en un único AtomicU32 de 4 bytes. Las cachés de kernels están indexadas por (&'static str, format_tag) en NVRTC, HIPRTC, MSL, SPIR-V e IRs OOT.",
+    "params": [
+      "Dispositivo de hardware objetivo pasado a from_device / from_device_with_services.",
+      "Número de hilos trabajadores para ComputeContext::cpu(num_threads).",
+      "Handle de dispositivo CUDA para ComputeContext::cuda(cuda_dev, blas_workspace_bytes).",
+      "Tamaño del área de trabajo en bytes para el CudaBlasService en caché (por defecto 2 MiB en llamantes).",
+      "Prioridad de stream pasada a from_device_with_services (CUDA usa StreamPriority::High).",
+      "Servicios inmutables en tiempo de construcción almacenados para búsqueda O(1) sin bloqueos mediante service_ref::<T>()."
+    ],
+    "returns": "Contexto de ejecución seguro para hilos y con conteo de referencias listo para asignar búferes DenseTensor y despachar kernels.",
+    "errors": [
+      "Falla la creación del stream o la inicialización de CudaBlasService en el dispositivo subyacente.",
+      "Lanzado por assert_finite_f32_if_strict o numeric_status().check_and_clear() cuando se detecta NaN/Inf.",
+      "Se llama a require_cpu_device() o require_cuda_device() en un backend incompatible."
+    ]
+  },
+  "conv-transpose2d": {
+    "summary": "Convolución transpuesta 2D (con paso fraccionario) sobre tensores NCHW para sobremuestreo espacial aprendido.",
+    "why": "Se utiliza en decodificadores VAE, generadores GAN, decodificadores con saltos de U-Net y cabezas de segmentación densa.",
+    "internals": "El paso backward lo proporciona conv_transpose2d_bwd().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada [N, C_in, H_in, W_in].",
+      "Tensor de pesos [C_in, C_out, K_h, K_w].",
+      "Tensor de sesgo opcional [C_out].",
+      "Paso de sobremuestreo [s_h, s_w].",
+      "Relleno de recorte de salida [p_h, p_w]."
+    ],
+    "returns": "Tensor de salida sobremuestreado [N, C_out, H_out, W_out].",
+    "errors": [
+      "Rangos inválidos de entrada/pesos o discrepancia en el número de canales."
+    ]
+  },
+  "conv2d": {
+    "summary": "Convolución 2D agrupada y dilatada sobre tensores NCHW con sesgo opcional.",
+    "why": "Extractor principal de características espaciales para CNNs, ConvNeXt, ResNet, U-Nets de difusión y embeddings de parches.",
+    "internals": "El paso backward lo proporciona conv2d_bwd(). Variantes relacionadas 1D/3D: conv1d(), conv3d() y deform_conv2d().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada [N, C_in, H_in, W_in].",
+      "Tensor de pesos [C_out, C_in / groups, K_h, K_w].",
+      "Tensor de sesgo opcional [C_out].",
+      "Paso espacial [s_h, s_w].",
+      "Relleno con ceros [p_h, p_w].",
+      "Dilatación del kernel [d_h, d_w].",
+      "Número de grupos de convolución (groups = C_in para convolución depthwise)."
+    ],
+    "returns": "Tensor de salida [N, C_out, H_out, W_out].",
+    "errors": [
+      "Rangos de tensor inválidos, stride/groups igual a cero o divisibilidad de canales incompatible."
+    ]
+  },
+  "dense-tensor": {
+    "summary": "Tensor N-D denso o cuantizado por bloques agnóstico al dispositivo (hasta rango 8) respaldado por PooledBuffer, TensorMetaSpec, strides contiguos/de vista y escalas de cuantización separadas opcionales.",
+    "why": "DenseTensor es la moneda única en todos los kernels de cómputo L1; evita asignaciones por operación y admite los 33 ScalarDTypes más 26 formatos cuantizados por bloques (NVFP4, MXFP4/6/8, NF4, HQQ, AWQ, GPTQ, BitNet158, K-quants GGUF) en un mismo diseño.",
+    "internals": "Provee constructores tipados (allocate, allocate_format, from_slice, from_f32_slice, from_f32_slice_finite, from_bf16_slice, from_u32_slice, from_raw_bytes_with_scales, zeros, full), conversiones de dtype/cuantización (cast, quantize, quantize_fp4_e2m1_x2, quantize_custom, dequantize) y accesores en host (as_host_f32, as_host_bytes, to_vec, to_f32_vec, to_f32_lossy_vec).",
+    "params": [
+      "Contexto propietario usado para asignar el PooledBuffer de respaldo.",
+      "Dimensiones de la forma (hasta 8D).",
+      "Tipo de elemento escalar para allocate() o StorageFormat completo para allocate_format()."
+    ],
+    "returns": "Handle clonable que comparte su Arc<PooledBuffer>; reshape() crea una vista de metadatos sin copia.",
+    "errors": [
+      "Rango inválido (> 8), dimensiones negativas o discrepancia de metadatos.",
+      "Fallo del asignador o error de transferencia entre dispositivos en to_device().",
+      "from_f32_slice_finite() o assert_finite() encuentra NaN o ±Inf."
+    ]
+  },
+  "einsum": {
+    "summary": "Motor general de contracción por sumación de Einstein sobre operandos synop_tensor::Tensor con análisis validado de EinsumSpec.",
+    "why": "Las contracciones multi-cabeza complejas, formas bilineales, trazas y transposiciones por lotes siguen siendo legibles y libres de errores cuando se expresan de forma declarativa mediante ecuaciones de índices en lugar de reshape y permute ad-hoc.",
+    "internals": "EinsumSpec::parse(equation, operand_ranks) valida las etiquetas de índice antes de ejecutar la contracción. Las operaciones BLAS complementarias de Capa 2 en blas_einsum.rs incluyen scaled_mm() y grouped_mm().",
+    "params": [
+      "Contexto de ejecución.",
+      "Cadena de ecuación de Einstein (por ejemplo, \"ij,jk->ik\" o \"bhid,bhjd->bhij\").",
+      "Slice de operandos Tensor de Capa 2 que coinciden con los subíndices de entrada de la ecuación."
+    ],
+    "returns": "Tensor de salida contraído acorde al subíndice de salida de la ecuación.",
+    "errors": [
+      "Ecuación mal formada, discrepancia en el rango de operandos o extensiones de dimensión conflictivas en índices compartidos."
+    ]
+  },
+  "geglu": {
+    "summary": "Unidad lineal con compuerta GeGLU fusionada que calcula gelu(gate) * up en una sola pasada.",
+    "why": "Se utiliza en FFNs de transformadores estilo Gemma, T5 v1.1 y Flan; fusionar GELU con la multiplicación elemento a elemento evita escribir un tensor de activación intermedio.",
+    "internals": "El paso backward lo proporciona geglu_bwd(). Utiliza GELU aproximada con tanh coincidiendo con ActivationOp::Gelu.",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de proyección gate.",
+      "Tensor de proyección up (misma forma que gate)."
+    ],
+    "returns": "Tensor de salida GeGLU fusionado.",
+    "errors": [
+      "Discrepancia de forma o dtype entre gate y up."
+    ]
+  },
+  "generator": {
+    "summary": "Handle de estado PRNG determinista respaldado por Philox con soporte para separación de dominios, fork(), estado serializable y muestreo reproducible de tensores.",
+    "why": "El estado RNG mutable global rompe la reproducibilidad bajo ejecución paralela o cambios de planificación de hilos. Generator deriva valores PhiloxKey independientes mediante domain_tag y fork(tag), de modo que las muestras son exactas a nivel de bit entre ejecuciones y plataformas.",
+    "internals": "Se empareja con randn_tensor, rand_tensor, randn_like, rand_like, randint_vec, bernoulli_tensor y multinomial_rows. with_forked_rng() ejecuta un closure sobre un generador hijo bifurcado sin mutar la estructura de correlación del flujo padre. Exportado a Python como synop.compute.Generator, TS como Generator, C++ como synop::compute::Generator, C99 como synop_generator_* y Java como ComputeGenerator.",
+    "params": [
+      "Semilla base de 64 bits pasada a Generator::manual_seed(seed) o with_domain(seed, domain_tag).",
+      "Etiqueta opcional de separación de dominio que evita correlaciones entre subsistemas.",
+      "Etiqueta de bifurcación de sub-flujo pasada a gen.fork(tag)."
+    ],
+    "returns": "Handle con estado que produce claves de muestreo mediante next_draw_key(); el estado puede guardarse y restaurarse con set_state().",
+    "errors": [
+      "Rango inválido en randint_vec(low >= high) o probabilidades inválidas en bernoulli_tensor / multinomial_rows."
+    ]
+  },
+  "groupnorm": {
+    "summary": "Normalización por grupos sobre canales NCHW divididos en num_groups, devolviendo (y, mean, rstd).",
+    "why": "A diferencia de BatchNorm, GroupNorm es independiente del tamaño de lote, lo que resulta ideal para U-Nets de difusión, backbones de detección y entrenamiento de visión con lotes pequeños.",
+    "internals": "El paso backward lo proporciona groupnorm_bwd().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada 4D NCHW [N, C, H, W].",
+      "Escala afín por canal [C].",
+      "Sesgo afín por canal [C].",
+      "Número de grupos de canales (debe dividir a C).",
+      "Épsilon de estabilidad numérica."
+    ],
+    "returns": "Tupla (y, mean, rstd) donde las estadísticas tienen forma [N, num_groups] (el envoltorio TS devuelve y).",
+    "errors": [
+      "C no es divisible por num_groups, num_groups == 0 o la entrada no es 4D."
+    ]
+  },
+  "layernorm": {
+    "summary": "Normalización por capa sobre la última dimensión devolviendo (y, mean, rstd) para propagación hacia atrás exacta.",
+    "why": "Normalizar las activaciones a media cero y varianza unitaria estabiliza el entrenamiento de transformadores y ViT. Devolver mean y rstd guardados evita recalcular estadísticas de reducción en layernorm_bwd().",
+    "internals": "Se despacha mediante resolve_dispatch_mode() a NativeCpu, NativeCuda o fallback HostBridged. Emparejado con layernorm_bwd().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada normalizado sobre su última dimensión D.",
+      "Peso de escala afín de longitud D.",
+      "Vector de sesgo afín de longitud D.",
+      "Épsilon de estabilidad numérica sumado a la varianza."
+    ],
+    "returns": "Tupla (y, mean, rstd) donde mean y rstd almacenan estadísticas F32 por fila (el envoltorio TS devuelve y).",
+    "errors": [
+      "Discrepancia de forma entre la última dimensión de x y gamma/beta."
+    ]
+  },
+  "linalg-decompositions": {
+    "summary": "Suite de álgebra lineal sin dependencias NN: ExactDecompositionEngine (Cholesky, LU, QR, Eigh, SVD, matrix_sqrt_spd, matrix_exp, Newton-Schulz), RandomizedSpectralEngine (randomized_svd, randomized_eigh, hutchinson_trace) y KrylovIterativeSolver (CG, PCG, GMRES, BiCGSTAB, MINRES).",
+    "why": "Separar el álgebra lineal densa/iterativa en la Capa 2 mantiene ligero a synop-compute mientras ofrece a ML científico, optimizadores (Muon Newton-Schulz), solucionadores implícitos DEQ (GMRES) y compresión de bajo rango (SVD aleatorizada) rutas exactas en CPU y cuSOLVER cargado dinámicamente en GPU.",
+    "internals": "LinalgBackendRegistry despacha de forma transparente entre CpuLinalgBackend y CudaLinalgBackend (registrando los contadores de telemetría cusolver_handle_creates, cusolver_svd_calls y gpu_krylov_kernel_launches).",
+    "params": [
+      "Contexto de ejecución (CPU o CUDA mediante CusolverDnVTable diferido).",
+      "Tensor matricial 2D para descomposiciones exactas o LinearOperator libre de matrices para motores Krylov/aleatorizados.",
+      "Controla formas U/Vt/Q reducidas frente a completas en svd() y qr().",
+      "Piso de valores propios para matrix_sqrt_spd(ctx, a, eps).",
+      "Controla la precisión y reproducibilidad de randomized_svd().",
+      "Configuración de convergencia y reinicio para solve_cg() y solve_gmres()."
+    ],
+    "returns": "Registros estructurados de descomposición (SvdResult, LuResult, QrResult, EighResult), (sqrt, inv_sqrt) para matrix_sqrt_spd y (solution, iters, residual) para solucionadores Krylov.",
+    "errors": [
+      "Entradas no cuadradas/rango != 2, matrices singulares/no SPD o falta de convergencia/colapso del solucionador."
+    ]
+  },
+  "log-softmax": {
+    "summary": "log(softmax(x)) numéricamente estable sobre la última dimensión sin materializar probabilidades intermedias.",
+    "why": "Calcular log(softmax(x)) por separado arriesga un subdesbordamiento a log(0) = -Inf para probabilidades pequeñas. Fusionar el desplazamiento por máximo y log-sum-exp preserva todo el rango dinámico para la divergencia KL y la pérdida NLL.",
+    "internals": "El paso backward lo proporciona log_softmax_bwd(). Para tensores con typestate MaskSafe, utilice log_softmax_mask_safe().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de logits de entrada normalizado a lo largo de su última dimensión."
+    ],
+    "returns": "Tensor de log-probabilidades con la misma forma y dtype que x.",
+    "errors": [
+      "Rango inválido o backend de dispositivo no admitido."
+    ]
+  },
+  "matmul": {
+    "summary": "Multiplicación matricial polimórfica validada contra core::matmul (0x0200) en los 33 ScalarDTypes, lotes 2D/3D/4D y backends cuBLASLt/OOT.",
+    "why": "Las entradas 2D se enrutan directamente mediante BackendRegistry::matmul_typed (incluyendo F128 exacto, tipos complejos y precisión mixta BF16/FP8), mientras que las entradas por lotes 3D/4D se dirigen a GEMM por lotes nativo de CPU/CUDA o fallback HostBridged.",
+    "internals": "Para combinaciones generales de transpose_a + transpose_b, utilice matmul_ex(ctx, a, b, transpose_a, transpose_b).",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor matriz/lote izquierdo [..., M, K].",
+      "Tensor matriz/lote derecho [..., K, N] (o [..., N, K] cuando transpose_b=true).",
+      "Si es true, calcula a @ b^T sin materializar una copia transpuesta."
+    ],
+    "returns": "Tensor producto [..., M, N] con ScalarDType promovido.",
+    "errors": [
+      "Discrepancia en la dimensión interna K o dimensiones de lote incompatibles.",
+      "Par de promoción de dtype no admitido."
+    ]
+  },
+  "max-avg-pool2d": {
+    "summary": "Familia de pooling espacial 2D que cubre MaxPool2d (devolviendo valores + índices argmax), AvgPool2d y AdaptiveAvgPool2d.",
+    "why": "MaxPool2d guarda los índices argmax exactos para max_pool2d_bwd() sin volver a recorrer ventanas; AdaptiveAvgPool2d mapea mapas espaciales arbitrarios de forma limpia a cabezas clasificadoras fijas como [1, 1].",
+    "internals": "Pasos backward: max_pool2d_bwd(), avg_pool2d_bwd() y adaptive_avg_pool2d_bwd().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada 4D NCHW [N, C, H, W].",
+      "Tamaño de ventana de pooling [k_h, k_w] (max_pool2d/avg_pool2d).",
+      "Paso de pooling [s_h, s_w] (por defecto igual al kernel en Python/TS).",
+      "Relleno con ceros [p_h, p_w].",
+      "Tamaño de salida objetivo [H_out, W_out] para adaptive_avg_pool2d."
+    ],
+    "returns": "max_pool2d devuelve (values, argmax_indices); avg_pool2d y adaptive_avg_pool2d devuelven el tensor agrupado.",
+    "errors": [
+      "La entrada no es 4D o kernel/stride/out_hw contiene cero."
+    ]
+  },
+  "mul": {
+    "summary": "Producto de Hadamard elemento a elemento (a * b) en CPU nativa, CUDA nativa y dispositivos HostBridged.",
+    "why": "Primitiva fundamental para gating, escalado, enmascaramiento y propagación de gradientes.",
+    "internals": "Para multiplicación N-D con broadcasting en los 33 ScalarDTypes, utilice binary_broadcast(..., BinaryBroadcastOp::Mul).",
+    "params": [
+      "Contexto de ejecución.",
+      "Primer tensor factor.",
+      "Segundo tensor factor (misma forma que a)."
+    ],
+    "returns": "Tensor producto elemento a elemento (a * b).",
+    "errors": [
+      "Discrepancia de forma o dtype entre a y b."
+    ]
+  },
+  "pooled-buffer": {
+    "summary": "Envoltorio RAII que implementa DeviceBuffer, rastrea logical_len frente a bucket_len potencia de dos y devuelve la memoria a CachingAllocator automáticamente en Drop.",
+    "why": "Separar logical_len de bucket_len garantiza que los slices en host expongan únicamente los bytes solicitados mientras el pool recicla la asignación completa potencia de dos sin filtrar metadatos de tamaño ni depender de llamadas manuales de liberación.",
+    "internals": "Implementa synop_hal::DeviceBuffer para que el almacenamiento de DenseTensor pase de forma uniforme a slices de CPU, punteros de dispositivo CUDA y kernels OOT personalizados. Cuando cae la última referencia Arc<PooledBuffer>, Drop::drop mueve Box<dyn DeviceBuffer> de regreso a CachingAllocator::recycle.",
+    "params": [
+      "Provee device(), byte_len(), align(), raw_ptr(), bucket_len(), inner_buf() y as_host_slice()."
+    ],
+    "returns": "byte_len() devuelve logical_len, bucket_len() devuelve el tamaño redondeado del bloque del pool y as_host_slice() trunca a logical_len.",
+    "errors": [
+      "inner_buf() / as_host_slice_mut() entra en pánico solo si se invoca después de que Drop interno tomara inner (inalcanzable en Rust seguro normal)."
+    ]
+  },
+  "promote-dtypes": {
+    "summary": "Calcula el ScalarDType promovido de dos operandos densos utilizando AccumulationPolicyTable::promote_dense de synop-dtype como única fuente de verdad.",
+    "why": "La aritmética implícita de dtypes mixtos diverge silenciosamente cuando cada kernel inventa sus propias reglas de conversión. Enrutar la promoción por una sola tabla validada garantiza resultados idénticos en CPU, CUDA, Python, TS, C++, C99, C# y Java.",
+    "internals": "Utilizada internamente por cpu_binary_broadcast_typed y cpu_matmul_typed en los 33 ScalarDTypes (incluyendo F128, C32/C64/C128/C256, anchos enteros, variantes FP8, BF16, F16 y Bool).",
+    "params": [
+      "Dtype escalar del primer operando.",
+      "Dtype escalar del segundo operando."
+    ],
+    "returns": "Dtype escalar común promovido que preserva rango y precisión según AccumulationPolicyTable.",
+    "errors": [
+      "Devuelto cuando el par de DType denso no es admitido por AccumulationPolicyTable::promote_dense."
+    ]
+  },
+  "quant-matmul": {
+    "summary": "Multiplicación matricial lineal cuantizada polimórfica Y[M, N] = X[M, K] @ W_q[N, K]^T en los 26 esquemas cuantizados por bloques y FP4_E2M1_X2.",
+    "why": "La inferencia cuantizada solo en pesos reduce el consumo de VRAM en 4x-8x preservando la precisión mediante escalas por bloque. Enrutar quant_matmul por BackendRegistry permite que CUDA ejecute kernels nativos de TensorCore/descuantización mientras CPU ejecuta descuantización universal por códec.",
+    "internals": "Admite NVFP4, MXFP4, MXFP6, MXFP8, NF4, BnbFp4, HqqInt4, HqqInt2, AWQ, GPTQ, BitNet158, los 13 esquemas GGUF y FP4_E2M1_X2 de PyTorch 2.6+. NVFP4 aplica tanto las escalas locales por bloque como la escala global del tensor almacenada al final de quant_scales.",
+    "params": [
+      "Contexto de ejecución.",
+      "Matriz de activación 2D [M, K].",
+      "Matriz de pesos cuantizados 2D [N, K] (BlockQuantized o FP4_E2M1_X2)."
+    ],
+    "returns": "Matriz de salida Y[M, N] calculada a partir de X @ dequant(W_q)^T.",
+    "errors": [
+      "Entradas no 2D, discrepancia en K o K no alineado al block_elements del esquema."
+    ]
+  },
+  "rmsnorm": {
+    "summary": "Normalización de capa por media cuadrática (RMS) devolviendo (normalized, rstd[F32]) para pasos backward sin recálculo.",
+    "why": "RMSNorm elimina el paso de centrado de media de LayerNorm para una normalización de transformadores más rápida. Devolver la RMS recíproca en caché (rstd) en F32 evita recalcular las normas por fila durante rmsnorm_bwd().",
+    "internals": "Calcula rstd = 1 / sqrt(mean(x^2) + eps) por fila en fragmentos de trabajo (parallel_for_opt_2_chunks_mut) en CPU o mediante kernel fusionado de reducción por warp en CUDA. Admite fallback HostBridged.",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada normalizado a lo largo de su última dimensión D.",
+      "Tensor de pesos de escala de longitud D.",
+      "Épsilon de estabilidad numérica sumado dentro de la raíz cuadrada (por defecto 1e-5 en TS, 1e-6 en C#)."
+    ],
+    "returns": "Tupla (y, rstd): y tiene la misma forma y dtype que x; rstd es la RMS recíproca F32 por fila (nota: el envoltorio TS devuelve y directamente).",
+    "errors": [
+      "Discrepancia de forma entre la última dimensión de x y weight, validada por core::rms_norm (0x0108)."
+    ]
+  },
+  "rope": {
+    "summary": "Embedding posicional rotatorio (RoPE) con división por mitades estilo NeoX aplicado a tensores de consulta/clave 4D [B, H, S, D] con pos_offset arbitrario.",
+    "why": "Codificar posiciones relativas de tokens mediante rotaciones en planos 2D evita almacenar tablas posicionales absolutas y permite decodificación incremental con caché KV simplemente pasando pos_offset.",
+    "internals": "Nota de orden de argumentos: Rust, Python, C# y Java reciben (x, theta, pos_offset), mientras que TypeScript recibe rope(x, posOffset = 0, theta = 10000.0). El paso backward lo proporciona rope_bwd().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor 4D [B, H, S, D] con head_dim D par.",
+      "Parámetro de frecuencia base de RoPE.",
+      "Desplazamiento inicial de posición de secuencia (usado durante decodificación con caché)."
+    ],
+    "returns": "Tensor 4D rotado con la forma y dtype de x.",
+    "errors": [
+      "Rango de entrada != 4 o head_dim D impar."
+    ]
+  },
+  "sdpa": {
+    "summary": "Flash SDPA causal con atención por consultas agrupadas (GQA) sin copia que devuelve (output, lse[F32]) sin materializar la matriz de atención S×S.",
+    "why": "La atención estándar asigna O(B·H·S^2) puntuaciones intermedias, agotando la VRAM de GPU en contextos largos. Flash SDPA en mosaicos con softmax en línea calcula salidas exactas en memoria extra O(S) devolviendo log-sum-exp (lse) para sdpa_bwd() y fusión en cascada.",
+    "internals": "Delega directamente en sdpa_cached(ctx, q, k, v, k.dims()[2], is_causal) con scale = 1 / sqrt(D). Admite NativeCpu, NativeCuda y fallback HostBridged.",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de consultas [B, H_q, S_q, D].",
+      "Tensor de claves [B, H_kv, S_kv, D] (H_q divisible por H_kv para GQA).",
+      "Tensor de valores [B, H_kv, S_kv, D].",
+      "Aplica máscara causal triangular inferior cuando es true."
+    ],
+    "returns": "Tupla (o, lse): o coincide con la forma/dtype de q; lse es log-sum-exp F32 por consulta (el envoltorio TS devuelve SdpaOutput).",
+    "errors": [
+      "Dimensiones de cabeza inválidas o relación GQA rechazada por core::sdpa (0x0203)."
+    ]
+  },
+  "slice-permute-nd": {
+    "summary": "Rebanado contiguo a lo largo de un solo eje (slice_dim) y permutación arbitraria de ejes N-D hasta rango 8 (permute_nd).",
+    "why": "Las copias contiguas explícitas garantizan disposiciones de memoria fusionadas predecibles para kernels posteriores de GEMM, Flash SDPA y convolución sin rutas lentas con strides ocultos.",
+    "internals": "El paso backward de slice_dim reside en slice_dim_bwd(). Para el intercambio rápido de disposición de atención 4D [B, D1, D2, D3] -> [B, D2, D1, D3], también está disponible transpose_12().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada (rango <= 8 para permute_nd).",
+      "Eje a rebanar (solo slice_dim).",
+      "Rango semiabierto de rebanado [start, end) que cumple start < end <= dim_size.",
+      "Permutación de 0..rank de longitud exacta x.rank() (solo permute_nd)."
+    ],
+    "returns": "Tensor de salida contiguo rebanado o permutado.",
+    "errors": [
+      "start >= end, end > in_dim, perm.len() != rank o perm.len() > 8."
+    ]
+  },
+  "softmax": {
+    "summary": "Softmax numéricamente estable sobre la última dimensión usando resta del máximo por fila y protección contra filas completamente en -Inf.",
+    "why": "Un exp(x) ingenuo se desborda a +Inf para logits > 88.7 en F32 y convierte filas de atención totalmente enmascaradas en NaN (-Inf - (-Inf)). cpu_softmax_f32 y CUDA softmax restan row_max y emiten 0.0 cuando max_v == NEG_INFINITY o la suma no es finita.",
+    "internals": "Implementada en kernels/cpu.rs::cpu_softmax_f32 y kernels/cuda.rs::cuda_softmax_f32. Para tensores con typestate seguros ante máscara en compilación, use softmax_mask_safe(); C99 expone tanto synop_tensor_softmax como synop_tensor_softmax_mask_safe.",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de logits de entrada normalizado a lo largo de axis = -1."
+    ],
+    "returns": "Tensor de probabilidades que coincide con la forma y dtype de x.",
+    "errors": [
+      "Metadatos de tensor inválidos rechazados por core::softmax (0x0106)."
+    ],
+    "compare": {
+      "bad_title": "exp(x) / sum(exp(x)) ingenuo desborda F32 cuando x > 88.7",
+      "good_title": "Softmax desplazada por máximo con protección de fila -Inf"
+    }
+  },
+  "sparse-matrices": {
+    "summary": "Cuatro formatos de matrices dispersas (CsrMatrix, CooMatrix, CscMatrix, BsrMatrix) con conversión de formato, transposición, SpMM, SpMV y SDDMM.",
+    "why": "Cada disposición dispersa optimiza un patrón de acceso distinto: COO para construcción/listas de aristas, CSR para SpMM/SpMV/SDDMM paralelo por filas (con CsrDeviceBuffers en caché para evitar recargar la estructura), CSC para cortes por columna y BSR para patrones densos por bloques en TensorCore.",
+    "internals": "CsrMatrix guarda búferes de dispositivo en caché mediante ensure_device_buffers(ctx) y rastrea device_uploads() para demostrar que las matrices de adyacencia estáticas se cargan una sola vez por dispositivo. Se empareja con primitivas espaciales (knn_search, radius_search, ball_query, farthest_point_sampling, scatter_reduce, scatter_softmax) en sparse_spatial.rs.",
+    "params": [
+      "Dimensiones de la matriz (COO/CSR/CSC).",
+      "Índices de coordenadas y valores distintos de cero para CooMatrix::new().",
+      "Matriz densa y umbral de poda de ceros para CsrMatrix::from_dense(ctx, dense, eps).",
+      "Dimensiones de cuadrícula de bloques y mosaico de bloque para BsrMatrix::new()."
+    ],
+    "returns": "Matriz dispersa construida, formato convertido (to_csr/to_csc/to_coo) o Tensor de salida denso SpMM/SpMV.",
+    "errors": [
+      "Discrepancias de longitud de índice, coordenadas fuera de rango o dimensiones SpMM/SDDMM incompatibles."
+    ],
+    "compare": {
+      "bad_title": "Almacenar una matriz de adyacencia dispersa como N×N densa",
+      "good_title": "CSR/COO/CSC/BSR con CsrDeviceBuffers en caché"
+    }
+  },
+  "sub": {
+    "summary": "Resta elemento a elemento (a - b) despachada en CPU nativa, CUDA nativa y dispositivos HostBridged.",
+    "why": "Provee el complemento simétrico a add() para residuos, centrado e intermedios de pérdida.",
+    "internals": "Para resta N-D general con broadcasting en los 33 ScalarDTypes, utilice binary_broadcast(..., BinaryBroadcastOp::Sub).",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor minuendo.",
+      "Tensor sustraendo (misma forma que a)."
+    ],
+    "returns": "Tensor diferencia (a - b) preservando forma y dtype.",
+    "errors": [
+      "Discrepancia de forma o dtype entre a y b."
+    ]
+  },
+  "sum-mean-var-dim": {
+    "summary": "Primitivas de reducción por eje para suma, media aritmética y varianza sesgada/insesgada a lo largo de cualquier dimensión.",
+    "why": "La indexación unificada outer * dim_size * inner evita materializar transposiciones antes de reducir a través de dimensiones interiores.",
+    "internals": "Pasos backward: sum_mean_dim_bwd() y var_dim_bwd(). Reducciones relacionadas: logsumexp_dim(), cumsum_dim(), max_min_dim().",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada.",
+      "Eje objetivo de reducción (dimensiones negativas admitidas en Python sum_dim/mean_dim y TS).",
+      "Para var_dim: true divide por (N - 1), false divide por N.",
+      "Conserva la dimensión reducida con longitud 1 cuando es true."
+    ],
+    "returns": "Tensor reducido con el eje dim eliminado (o de longitud 1 si keepdim=true).",
+    "errors": [
+      "dim >= rank o dim_size <= 1 cuando unbiased=true en var_dim."
+    ]
+  },
+  "swiglu": {
+    "summary": "Unidad lineal con compuerta SwiGLU fusionada que calcula silu(gate) * up en una sola pasada de memoria.",
+    "why": "Las FFNs de los LLM modernos (Llama, Qwen, Mistral) dependen de SwiGLU. Fusionar SiLU y la multiplicación elemento a elemento elimina una asignación de tensor intermedio y reduce a la mitad el tráfico de ancho de banda de memoria.",
+    "internals": "El paso backward lo proporciona swiglu_bwd(). Se despacha a NativeCpu, NativeCuda o fallback HostBridged.",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de proyección gate.",
+      "Tensor de proyección up (misma forma que gate)."
+    ],
+    "returns": "Tensor de salida SwiGLU fusionado con la misma forma y dtype que gate.",
+    "errors": [
+      "Discrepancia de forma o dtype rechazada por core::binary (0x0002)."
+    ]
+  },
+  "unary-math": {
+    "summary": "Despachador matemático unario elemento a elemento sobre 10 operaciones UnaryMathOp (Exp, Log, Sqrt, Rsqrt, Abs, Neg, Sin, Cos, PowScalar, Clamp).",
+    "why": "Unificar operaciones matemáticas escalares tras UnaryMathOp::tag_and_params() imita ActivationOp y habilita la compilación de grafos fusionados con unary_math_bwd() emparejado.",
+    "internals": "Los gradientes backward se calculan mediante unary_math_bwd(ctx, dy, x, op).",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de entrada.",
+      "Exp(0), Log(1), Sqrt(2), Rsqrt(3), Abs(4), Neg(5), Sin(6), Cos(7), PowScalar(p)(8), Clamp(lo, hi)(9)."
+    ],
+    "returns": "Tensor transformado elemento a elemento con la misma forma y dtype que x.",
+    "errors": [
+      "Dispositivo no admitido (HostBridged) o etiqueta/cadena de operación desconocida."
+    ]
+  },
+  "where-tril-triu": {
+    "summary": "Selección condicional elemento a elemento (where_select) y enmascaramiento triangular 2D/por lotes (tril_triu).",
+    "why": "Esencial para construir máscaras causales, acotar posiciones NaN/centinela y aplicar restricciones estructurales dispersas sin ramificar en el host.",
+    "internals": "El paso backward para where_select es where_select_bwd(). Operación de enmascaramiento relacionada: masked_fill(ctx, x, mask, value).",
+    "params": [
+      "Contexto de ejecución.",
+      "Tensor de condición; distinto de cero selecciona x, cero selecciona y (where_select).",
+      "Tensores de rama verdadera/falsa (where_select) o matriz de entrada (tril_triu).",
+      "Desplazamiento diagonal para tril_triu (0=principal, >0 superior, <0 inferior).",
+      "false conserva el triángulo inferior (tril); true conserva el triángulo superior (triu)."
+    ],
+    "returns": "Tensor seleccionado o enmascarado triangularmente preservando forma y dtype.",
+    "errors": [
+      "Formas incompatibles en where_select o rango < 2 en tril_triu."
+    ]
+  }
+}

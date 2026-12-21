@@ -276,6 +276,17 @@ SPEC_LABELS: dict[str, dict[str, str]] = {
         "expected": "Expected Output",
         "trouble": "Common Failures & Fixes",
         "back_cat": "Back to Category Index",
+        "th_flag": "Flag / Env",
+        "th_desc": "Description",
+        "th_symptom": "Symptom",
+        "th_fix": "Fix",
+        "th_name": "Name",
+        "th_type": "Type",
+        "th_default": "Default",
+        "th_error": "Error / Status",
+        "th_when": "Trigger Condition",
+        "anti_pattern": "Anti-Pattern",
+        "synop_guarantee": "SynOP Guarantee",
         "read_guide": "Architecture Guide",
         "dedicated_pages": "Dedicated Item Pages (1 Item = 1 Page)",
         "detail_btn": "Open full page",
@@ -302,6 +313,17 @@ SPEC_LABELS: dict[str, dict[str, str]] = {
         "expected": "예상 출력",
         "trouble": "자주 발생하는 오류 및 해결",
         "back_cat": "카테고리 목록으로",
+        "th_flag": "옵션 / 환경변수",
+        "th_desc": "설명",
+        "th_symptom": "증상",
+        "th_fix": "해결 방법",
+        "th_name": "이름",
+        "th_type": "타입",
+        "th_default": "기본값",
+        "th_error": "오류 / 상태",
+        "th_when": "발생 조건",
+        "anti_pattern": "안티패턴",
+        "synop_guarantee": "SynOP 보장",
         "read_guide": "상위 개념 가이드",
         "dedicated_pages": "개별 전용 문서 페이지 (1 항목 = 1 페이지)",
         "detail_btn": "상세 페이지 열기",
@@ -314,24 +336,148 @@ SPEC_LABELS: dict[str, dict[str, str]] = {
         "concepts_title": "Concepts et guides fondamentaux",
         "concepts_sidebar": "Concepts (Qu'est-ce que ?)",
         "concepts_desc": "Explications ciblées d'architecture répondant à « qu'est-ce que c'est et pourquoi SynOP est-il conçu ainsi ? »",
+        "why": "Pourquoi existe-t-il et quand l'utiliser",
+        "sig_calls": "Signature et appels multi-langages",
+        "params": "Paramètres",
+        "returns": "Valeur de retour",
+        "errors": "Erreurs possibles et garanties",
+        "internals": "Fonctionnement interne et contrats",
+        "formula": "Formule mathématique",
+        "diagram": "Architecture / Flux d'exécution",
+        "examples": "Exemples minimaux exécutables",
+        "compare": "Anti-pattern vs garantie SynOP",
+        "related": "APIs et guides associés",
+        "cmd_usage": "Commande shell exacte",
+        "prereq": "Prérequis",
+        "flags": "Options et variables d'environnement",
+        "expected": "Sortie attendue",
+        "trouble": "Erreurs fréquentes et correctifs",
+        "back_cat": "Retour à l'index des catégories",
+        "read_guide": "Guide d'architecture",
+        "dedicated_pages": "Fiches dédiées (1 élément = 1 page)",
+        "detail_btn": "Ouvrir la fiche",
+        "th_flag": "Option / Env",
+        "th_desc": "Description",
+        "th_symptom": "Symptôme",
+        "th_fix": "Correctif",
+        "th_name": "Nom",
+        "th_type": "Type",
+        "th_default": "Défaut",
+        "th_error": "Erreur / Statut",
+        "th_when": "Condition de déclenchement",
+        "anti_pattern": "Anti-pattern",
+        "synop_guarantee": "Garantie SynOP",
         "locale_note": "Le texte intégral de cette fiche de référence est actuellement rédigé en anglais et en coréen ; les libellés d'interface sont traduits.",
     },
     "de": {
         "concepts_title": "Konzepte & Grundlagen",
         "concepts_sidebar": "Konzepte (Was ist X?)",
         "concepts_desc": "Kompakte Architekturerklärungen zu der Frage: „Was ist das und warum baut SynOP es so?“",
+        "why": "Warum es existiert & wann nutzen",
+        "sig_calls": "Signatur & sprachübergreifender Aufruf",
+        "params": "Parameter",
+        "returns": "Rückgabewert",
+        "errors": "Mögliche Fehler & Garantien",
+        "internals": "Internes Verhalten & Verträge",
+        "formula": "Mathematische Formel",
+        "diagram": "Architektur / Ausführungsfluss",
+        "examples": "Minimale ausführbare Beispiele",
+        "compare": "Anti-Pattern vs. SynOP-Garantie",
+        "related": "Verwandte APIs & Guides",
+        "cmd_usage": "Exakter Shell-Befehl",
+        "prereq": "Voraussetzungen",
+        "flags": "Flags & Umgebungsvariablen",
+        "expected": "Erwartete Ausgabe",
+        "trouble": "Häufige Fehler & Lösungen",
+        "back_cat": "Zurück zum Kategorieindex",
+        "read_guide": "Architektur-Guide",
+        "dedicated_pages": "Einzelseiten (1 Eintrag = 1 Seite)",
+        "detail_btn": "Detailseite öffnen",
+        "th_flag": "Flag / Env",
+        "th_desc": "Beschreibung",
+        "th_symptom": "Symptom",
+        "th_fix": "Lösung",
+        "th_name": "Name",
+        "th_type": "Typ",
+        "th_default": "Standard",
+        "th_error": "Fehler / Status",
+        "th_when": "Auslösebedingung",
+        "anti_pattern": "Anti-Pattern",
+        "synop_guarantee": "SynOP-Garantie",
         "locale_note": "Der vollständige Fließtext dieser Detailreferenz liegt derzeit auf Englisch und Koreanisch vor; die UI-Beschriftungen sind übersetzt.",
     },
     "es": {
         "concepts_title": "Conceptos y guías fundamentales",
         "concepts_sidebar": "Conceptos (¿Qué es X?)",
         "concepts_desc": "Explicaciones arquitectónicas centradas en «¿qué es y por qué SynOP lo diseña así?»",
+        "why": "Por qué existe y cuándo usarlo",
+        "sig_calls": "Firma y sintaxis entre lenguajes",
+        "params": "Parámetros",
+        "returns": "Valor de retorno",
+        "errors": "Posibles errores y garantías",
+        "internals": "Comportamiento interno y contratos",
+        "formula": "Fórmula matemática",
+        "diagram": "Arquitectura / Flujo de ejecución",
+        "examples": "Ejemplos mínimos ejecutables",
+        "compare": "Antipatrón vs garantía SynOP",
+        "related": "APIs y guías relacionadas",
+        "cmd_usage": "Comando exacto de terminal",
+        "prereq": "Requisitos previos",
+        "flags": "Opciones y variables de entorno",
+        "expected": "Salida esperada",
+        "trouble": "Fallos comunes y soluciones",
+        "back_cat": "Volver al índice de categorías",
+        "read_guide": "Guía de arquitectura",
+        "dedicated_pages": "Páginas dedicadas (1 elemento = 1 página)",
+        "detail_btn": "Abrir página completa",
+        "th_flag": "Opción / Env",
+        "th_desc": "Descripción",
+        "th_symptom": "Síntoma",
+        "th_fix": "Solución",
+        "th_name": "Nombre",
+        "th_type": "Tipo",
+        "th_default": "Por defecto",
+        "th_error": "Error / Estado",
+        "th_when": "Condición de disparo",
+        "anti_pattern": "Antipatrón",
+        "synop_guarantee": "Garantía SynOP",
         "locale_note": "El texto completo de esta ficha de referencia está actualmente en inglés y coreano; las etiquetas de interfaz están traducidas.",
     },
     "zh": {
         "concepts_title": "核心概念入门",
         "concepts_sidebar": "概念入门（什么是 X？）",
         "concepts_desc": "聚焦架构原理，回答“它是什么，以及 SynOP 为何如此设计？”",
+        "why": "为何需要与适用场景",
+        "sig_calls": "签名与跨语言调用语法",
+        "params": "参数详解",
+        "returns": "返回值",
+        "errors": "可能错误与保证",
+        "internals": "内部行为与不变量契约",
+        "formula": "数学公式",
+        "diagram": "架构 / 执行流程",
+        "examples": "最小可运行示例",
+        "compare": "反模式 vs SynOP 保证",
+        "related": "相关 API 与指南",
+        "cmd_usage": "精确 Shell 命令",
+        "prereq": "前置条件",
+        "flags": "参数与环境变量",
+        "expected": "预期输出",
+        "trouble": "常见故障与修复",
+        "back_cat": "返回分类索引",
+        "read_guide": "架构指南",
+        "dedicated_pages": "独立详情页（1 项 = 1 页）",
+        "detail_btn": "打开详情页",
+        "th_flag": "参数 / 环境变量",
+        "th_desc": "说明",
+        "th_symptom": "现象",
+        "th_fix": "解决方法",
+        "th_name": "名称",
+        "th_type": "类型",
+        "th_default": "默认值",
+        "th_error": "错误 / 状态",
+        "th_when": "触发条件",
+        "anti_pattern": "反模式",
+        "synop_guarantee": "SynOP 保证",
         "locale_note": "该参考详情页的完整正文目前提供英文与韩文版本；界面标签已本地化。",
     },
 }
@@ -345,21 +491,72 @@ def _sl(lang: str) -> dict[str, str]:
 
 def _loc_text(val: Any, lang: str) -> str:
     if isinstance(val, dict):
-        if lang == "ko" and val.get("ko"):
-            return str(val["ko"])
+        if lang in val and val[lang]:
+            return str(val[lang])
         return str(val.get("en") or val.get("ko") or "")
     return str(val or "")
 
 
 def _loc_field(row: dict[str, Any], base: str, lang: str) -> str:
-    if lang == "ko" and row.get(f"{base}_ko"):
-        return str(row[f"{base}_ko"])
+    if row.get(f"{base}_{lang}"):
+        return str(row[f"{base}_{lang}"])
     return str(row.get(f"{base}_en") or row.get(f"{base}_ko") or "")
 
 
+def _apply_locale_overlay(data: dict[str, Any], lang: str, ov: dict[str, Any], groups_map: dict[str, str]) -> None:
+    """Applies translated sidecar overlay strings into per-spec dict fields for `lang`."""
+    g_en = data.get("group_en", "")
+    if g_en and groups_map.get(g_en):
+        data[f"group_{lang}"] = groups_map[g_en]
+    for k in ("summary", "why", "internals"):
+        if ov.get(k) and isinstance(data.get(k), dict):
+            data[k][lang] = ov[k]
+    if isinstance(ov.get("params"), list) and isinstance(data.get("params"), list):
+        if len(ov["params"]) != len(data["params"]):
+            raise ValueError(f"Overlay params length mismatch for {lang}/{data['category']}/{data['slug']}")
+        for p, tr in zip(data["params"], ov["params"]):
+            if tr:
+                p[f"desc_{lang}"] = tr
+    if ov.get("returns") and isinstance(data.get("returns"), dict):
+        data["returns"][f"desc_{lang}"] = ov["returns"]
+    if isinstance(ov.get("errors"), list) and isinstance(data.get("errors"), list):
+        if len(ov["errors"]) != len(data["errors"]):
+            raise ValueError(f"Overlay errors length mismatch for {lang}/{data['category']}/{data['slug']}")
+        for e, tr in zip(data["errors"], ov["errors"]):
+            if tr:
+                e[f"when_{lang}"] = tr
+    if isinstance(ov.get("compare"), dict) and isinstance(data.get("compare"), dict):
+        for ck in ("bad_title", "good_title"):
+            if ov["compare"].get(ck):
+                data["compare"][f"{ck}_{lang}"] = ov["compare"][ck]
+    if isinstance(ov.get("cli_meta"), dict) and isinstance(data.get("cli_meta"), dict):
+        cm_ov = ov["cli_meta"]
+        cm = data["cli_meta"]
+        if cm_ov.get("prerequisites"):
+            cm[f"prerequisites_{lang}"] = cm_ov["prerequisites"]
+        if isinstance(cm_ov.get("flags"), list) and isinstance(cm.get("flags"), list):
+            if len(cm_ov["flags"]) != len(cm["flags"]):
+                raise ValueError(f"Overlay flags length mismatch for {lang}/{data['category']}/{data['slug']}")
+            for fl, tr in zip(cm["flags"], cm_ov["flags"]):
+                if tr:
+                    fl[f"desc_{lang}"] = tr
+        if isinstance(cm_ov.get("troubleshooting"), list) and isinstance(cm.get("troubleshooting"), list):
+            if len(cm_ov["troubleshooting"]) != len(cm["troubleshooting"]):
+                raise ValueError(f"Overlay troubleshooting length mismatch for {lang}/{data['category']}/{data['slug']}")
+            for tr_row, tr_ov in zip(cm["troubleshooting"], cm_ov["troubleshooting"]):
+                if tr_ov.get("symptom"):
+                    tr_row[f"symptom_{lang}"] = tr_ov["symptom"]
+                if tr_ov.get("fix"):
+                    tr_row[f"fix_{lang}"] = tr_ov["fix"]
+    data.setdefault("_translated_langs", set()).add(lang)
+
+
 def load_all_specs(repo_root: Path) -> dict[str, list[dict[str, Any]]]:
-    """Loads & sorts all JSON specs under `docs/reference_specs/<category>/<slug>.json`."""
+    """Loads & sorts all JSON specs under `docs/reference_specs/<category>/<slug>.json`
+    and merges optional sidecar locale overlays from `docs/i18n/<lang>/reference_specs/<category>.json`."""
     specs_root = repo_root / "docs" / "reference_specs"
+    i18n_root = repo_root / "docs" / "i18n"
+    extra_langs = ("fr", "de", "es", "zh")
     by_cat: dict[str, list[dict[str, Any]]] = {}
     if not specs_root.exists():
         return by_cat
@@ -368,6 +565,11 @@ def load_all_specs(repo_root: Path) -> dict[str, list[dict[str, Any]]]:
         cat_slug = cat_dir.name
         items: list[dict[str, Any]] = []
         seen_slugs: set[str] = set()
+        overlays: dict[str, dict[str, Any]] = {}
+        for lg in extra_langs:
+            ov_path = i18n_root / lg / "reference_specs" / f"{cat_slug}.json"
+            if ov_path.exists():
+                overlays[lg] = json.loads(ov_path.read_text(encoding="utf-8"))
         for jf in sorted(cat_dir.glob("*.json")):
             data = json.loads(jf.read_text(encoding="utf-8"))
             slug = data.get("slug") or jf.stem
@@ -379,6 +581,10 @@ def load_all_specs(repo_root: Path) -> dict[str, list[dict[str, Any]]]:
             for req in ("name", "kind", "summary"):
                 if req not in data:
                     raise ValueError(f"Missing required field '{req}' in {jf}")
+            for lg, ov_cat in overlays.items():
+                if slug in ov_cat and isinstance(ov_cat[slug], dict):
+                    groups_map = ov_cat.get("_groups", {}) if isinstance(ov_cat.get("_groups"), dict) else {}
+                    _apply_locale_overlay(data, lg, ov_cat[slug], groups_map)
             items.append(data)
         items.sort(key=lambda x: (str(x.get("group_en", "")), int(x.get("order", 999)), str(x.get("name", ""))))
         by_cat[cat_slug] = items
@@ -464,9 +670,10 @@ def render_spec_detail_body(
     cat_slug = spec["category"]
     cat_title = cat_meta["titles"].get(lang, cat_meta["titles"]["en"])
     is_cli = spec.get("kind") == "command"
+    translated_langs = spec.get("_translated_langs", set())
     locale_banner = (
         f'<blockquote class="callout"><p>{html.escape(lbls["locale_note"])}</p></blockquote>'
-        if lang not in ("en", "ko") and lbls.get("locale_note")
+        if lang not in ("en", "ko") and lang not in translated_langs and lbls.get("locale_note")
         else ""
     )
 
@@ -528,7 +735,7 @@ def render_spec_detail_body(
             )
             parts.append(
                 f'<h2>{html.escape(lbls["flags"])}</h2>'
-                f'<div class="table-wrap"><table><thead><tr><th>Flag / Env</th><th>Description</th></tr></thead>'
+                f'<div class="table-wrap"><table><thead><tr><th>{html.escape(lbls["th_flag"])}</th><th>{html.escape(lbls["th_desc"])}</th></tr></thead>'
                 f'<tbody>{rows}</tbody></table></div>'
             )
         exp_out = cm.get("expected_output", "")
@@ -547,7 +754,7 @@ def render_spec_detail_body(
             )
             parts.append(
                 f'<h2>{html.escape(lbls["trouble"])}</h2>'
-                f'<div class="table-wrap"><table><thead><tr><th>Symptom</th><th>Fix</th></tr></thead>'
+                f'<div class="table-wrap"><table><thead><tr><th>{html.escape(lbls["th_symptom"])}</th><th>{html.escape(lbls["th_fix"])}</th></tr></thead>'
                 f'<tbody>{trows}</tbody></table></div>'
             )
     else:
@@ -597,7 +804,7 @@ def render_spec_detail_body(
             parts.append(
                 f'<h2>{html.escape(lbls["params"])}</h2>'
                 f'<div class="table-wrap"><table><thead><tr>'
-                f'<th>Name</th><th>Type</th><th>Default</th><th>Description</th>'
+                f'<th>{html.escape(lbls["th_name"])}</th><th>{html.escape(lbls["th_type"])}</th><th>{html.escape(lbls["th_default"])}</th><th>{html.escape(lbls["th_desc"])}</th>'
                 f'</tr></thead><tbody>{prows}</tbody></table></div>'
             )
 
@@ -618,7 +825,7 @@ def render_spec_detail_body(
             )
             parts.append(
                 f'<h2>{html.escape(lbls["errors"])}</h2>'
-                f'<div class="table-wrap"><table><thead><tr><th>Error / Status</th><th>Trigger Condition</th></tr></thead>'
+                f'<div class="table-wrap"><table><thead><tr><th>{html.escape(lbls["th_error"])}</th><th>{html.escape(lbls["th_when"])}</th></tr></thead>'
                 f'<tbody>{erows}</tbody></table></div>'
             )
 
@@ -669,8 +876,8 @@ def render_spec_detail_body(
 
         cmp_obj = spec.get("compare")
         if isinstance(cmp_obj, dict) and cmp_obj.get("bad_code") and cmp_obj.get("good_code"):
-            bt = _loc_field(cmp_obj, "bad_title", lang) or "Anti-Pattern"
-            gt = _loc_field(cmp_obj, "good_title", lang) or "SynOP Guarantee"
+            bt = _loc_field(cmp_obj, "bad_title", lang) or lbls["anti_pattern"]
+            gt = _loc_field(cmp_obj, "good_title", lang) or lbls["synop_guarantee"]
             parts.append(
                 f'<h2>{html.escape(lbls["compare"])}</h2>'
                 f'<div class="compare-grid">'

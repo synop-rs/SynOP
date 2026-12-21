@@ -1,0 +1,516 @@
+{
+  "_groups": {
+    "1. Frozen Model Topology & Banks (synop-model)": "1. 冻结模型拓扑与存储库（synop-model）",
+    "2. Serving Engine, Batching & KV Cache (synop-serve)": "2. 推理服务引擎、批处理与 KV 缓存（synop-serve）",
+    "3. Sampling, Speculative Decoding & Tokenization": "3. 采样、投机解码与分词"
+  },
+  "adapter-bank": {
+    "summary": "无锁快照存储库，管理驻留的 `LoRA`、`DoRA`、`QLoRA` 和 `Steering` 适配器以及正交的 `ParamTransform` 叠加层（`WeightNorm`、`SpectralNorm`、`SemiStructured2To4`、`ScaleShift`），且零基础权重复制。",
+    "why": "为每个租户的 LoRA 克隆一个 70B 基础模型是不可能的。`AdapterBank` 将不可变的 `AdapterOverlayBinding` 快照固定在 `RwLock<Arc<...>>` 后方，使服务线程无阻塞地读取活跃适配器，而注册或热切换以原子方式完成。",
+    "internals": "读取方调用 `load_snapshot()` 获取同时包含冻结 `WeightBank` 基础权重与已注册 `AdapterSlot` 映射的 `Arc<AdapterOverlayBinding>`。`collect_sgmv_layer_slices` 直接向 `MultiLoraBatchDispatcher` 供数，以实现零字节基础权重复制的异构融合多 LoRA GEMM（INV-5）。`ScopedAdapterOverlay` 提供 RAII 临时适配器作用域管理。",
+    "params": [
+      "唯一的租户/任务适配器标识符。",
+      "`LoRa`、`DoRa`、`QLoRa` 或 `Steering` 之一（`#[repr(u8)]`）。",
+      "同时驻留适配器槽位的上限（`DEFAULT_MAX_RESIDENT_ADAPTERS`）。"
+    ],
+    "returns": "由 `register_adapter`、`swap_active_adapter` 或 `unload_adapter` 返回的新快照 epoch。",
+    "errors": [
+      "注册新适配器会超过 `max_resident_adapters`。",
+      "`swap_active_adapter` 或 `unload_adapter` 引用了未注册的 `AdapterId`。"
+    ],
+    "compare": {
+      "bad_title": "将 LoRA 增量直接合并进基础权重会破坏多租户隔离",
+      "good_title": "无锁 AdapterBank 快照保持基础权重冻结且共享"
+    }
+  },
+  "architecture-registry": {
+    "summary": "可扩展的注册表，包含 31 个内置 `ModelArchitectureRecipe` 构建器，将 HuggingFace `model_type` 字符串分发为冻结的 `BuiltArchitecture` DAG 和 `WeightKeyMapper` 规则。",
+    "why": "新增模型家族（例如 MLA、混合 SSM、扩散 LLM、VLA、3DGS、NeRF 或 SNN）不应需要修改核心引擎代码。`ArchitectureRegistry` 将配方发现与权重绑定、精度策略及推理服务解耦。",
+    "internals": "`with_builtin_recipes()` 注册了 31 个配方，涵盖因果 GQA 解码器、DeepSeek MLA/V4、LinearAttentionHybrid、LoopedTransformer、HNet、MultilingualEncoder/EncDec、MultimodalVlm、DiffusionFlowDiT、WorldModel、PhysicalVla、HybridSsm、MiniMaxM4Msa2、Qwen4Frontier、KimiK3、RaonHelmertMhc、NemotronLatentMoe、LLaDA、TiDAR、DiffusionGemma、Spikformer、GraphTransformerGps、Fno2dPde、ConformerAudio、TttTitans、ConvNeXtVision、RnntConformerAsr、GaussianSplatting3d、InstantNgpNerf 与 AelifNeuromorphic。可通过 `register(Arc<dyn ModelArchitectureRecipe>)` 追加自定义配方。",
+    "params": [
+      "经 `find_for` 与已注册配方匹配的已解析 HuggingFace 配置。",
+      "用于构建子网权重的确定性初始化种子。"
+    ],
+    "returns": "冻结的 `BuiltArchitecture`，配对 `ModelInstance` 与 `WeightKeyMapper`、`family_name` 及 `model_type`。",
+    "errors": [
+      "没有已注册配方匹配 `cfg.model_type`，或 `config.json` 未通过配方校验。",
+      "自定义配方在 `NetRole` 子网间注册了环状边。"
+    ],
+    "compare": {
+      "bad_title": "在服务循环中硬编码 if/else model_type 分支",
+      "good_title": "开放配方注册表将 31 个家族统一分发为冻结 DAG 契约"
+    }
+  },
+  "bound-model-runtime": {
+    "summary": "实时推理执行器，在 `ModelExecutor` trait 后绑定冻结的 `ModelInstance`、无锁 `AdapterBank`、可选的 `PrecisionMapManager`、`ModalityRouter` 及 `synop-inspect` 探针注册表。",
+    "why": "`synop-serve` 仅依赖 `BoundModelRuntime` / `ModelExecutor`，使第 5 层与模型配方内部实现、训练图及权重存储格式完全解耦。",
+    "internals": "链式构建器（`with_precision`、`with_modality_router`、`with_inspect_registry`）可在不修改 `ModelInstance` 的前提下挂载横切策略。`swap_base_weights(new_bank)` 在 `AdapterBank` 内原子替换基础 `WeightBank`，确保在途请求仍在已捕获的快照 epoch 上完成。`attach_probe_session` 通过 `synop-inspect` 启用零开销观测。",
+    "params": [
+      "冻结的 DAG 拓扑与 `ModelConfig`。",
+      "同时保存基础 `WeightBank` 和驻留适配器的快照存储库。"
+    ],
+    "returns": "实现 `ModelExecutor`（`forward_role`、`forward_dag`、`forward_role_for_adapter`、`forward_dag_for_adapter`）的可克隆 `Send + Sync` 执行器。",
+    "errors": [
+      "请求的子网角色不存在于 `instance.registry()` 中。",
+      "底层前向执行在 CPU 或 GPU `ComputeContext` 上失败。"
+    ],
+    "compare": {
+      "bad_title": "将原始 nn.Module 对象直接传入 HTTP/批处理服务器",
+      "good_title": "BoundModelRuntime 向 synop-serve 暴露单一 Send+Sync ModelExecutor 契约"
+    }
+  },
+  "built-architecture": {
+    "summary": "`ArchitectureRegistry` 的构建输出，将冻结的 `ModelInstance` DAG 与其 HuggingFace `WeightKeyMapper`、家族名称以及用于创建存储库和运行时的工厂辅助函数配对。",
+    "why": "将拓扑构造与权重加载、精度策略分配、适配器挂载和可变运行时状态分离，使单个已验证拓扑能够实例化多个独立的推理服务或评估上下文。",
+    "internals": "其 `instance: ModelInstance` 持有 `Arc<NetRegistry>`、`Arc<ModelCard>`、64 字节 `ModelConfig` 及 `DeviceHandle`。其 `key_mapper: WeightKeyMapper` 在零拷贝加载进 `WeightBank` 之前，将精确和前缀形式的 HuggingFace 检查点键双射地转换为规范的 SynOP 参数路径。",
+    "params": [
+      "通过入口子网角色执行 `forward` 的输入张量（Python/TS 便捷包装）。",
+      "在 Python/TS 中传给 `precisionManager(preset)` 的预设名称。"
+    ],
+    "returns": "产出 `WeightBank`、`AdapterBank`、`BoundModelRuntime`、`PrecisionMapManager` 和 `ModelStateContainer` 的不可变句柄。",
+    "errors": [
+      "请求的 `entryRole` 不存在于冻结的 `NetRegistry` 中。"
+    ],
+    "compare": {
+      "bad_title": "加载期间临时修改模型层与 state_dict 键",
+      "good_title": "BuiltArchitecture 在权重加载前锁定 DAG 拓扑与键映射"
+    }
+  },
+  "chunked-prefill": {
+    "summary": "48 字节 `#[repr(C)]` `TokenBudgetPlanner`，将长提示词切分为有界的 `PrefillChunkItem` 片段，使繁重的预填充绝不会阻塞并发解码 TPOT。",
+    "why": "单次 32k token 预填充会独占计算资源达数百毫秒，导致所有活跃流式用户出现肉眼可见的停顿。分块预填充将每步预填充切片限制在 `max_prefill_chunk_tokens` 以内，并与正在运行的解码 token 打包至 `step_token_budget` 上限。",
+    "internals": "精确大小为 48 字节（`#[repr(C)]`）。每个 `PrefillChunkItem` 通过 `commit_step_progress` 推进 `prompt_tokens_advanced`，直至序列从预填充阶段转入解码阶段，同时增量保持因果顺序和分页 KV 增长。",
+    "params": [
+      "单次迭代内允许调度的预填充与解码 token 合计上限。",
+      "每次迭代中每个 `PrefillChunkItem.chunk_len` 切片的硬上限。",
+      "单个步计划内允许批处理的不同预填充序列上限。"
+    ],
+    "returns": "嵌入 `StepSchedulePlan` 内的可复制工作项 `{ seq_id: SeqId, start_pos: u32, chunk_len: u32 }`。",
+    "errors": [
+      "`TokenBudgetPlanner::validate()` 拒绝零预算、零块大小、零 `kv_page_size`，或 `max_prefill_chunk_tokens > step_token_budget`。"
+    ],
+    "compare": {
+      "bad_title": "无界全提示词预填充卡住活跃流式解码延迟",
+      "good_title": "分块预填充在 48 字节 TokenBudgetPlanner 内限制每个切片"
+    }
+  },
+  "continuous-batcher": {
+    "summary": "迭代级批调度器，配合 `EngineCoreQueue`、48 字节 `TokenBudgetPlanner` 与 `PreemptionCoordinator`，在每次迭代混合调度预填充块与解码步，并严格执行 fork-epoch 与租户配额校验。",
+    "why": "静态批处理会填充短请求直至最长请求结束，浪费 GPU 算力并推高尾延迟。迭代级连续批处理在槽位释放时立即准入新请求，并在 KV 压力下依据 `Recompute`、`SwapToHostPinned` 或 `Adaptive` 策略执行抢占。",
+    "internals": "`TokenBudgetPlanner` 在编译期验证为 48 字节（`#[repr(C)]`），`RequestId` / `SeqId` 为 8 字节，`PreemptionPolicy` / `SeqExecPhase` 为 1 字节。每次 `plan_next_step` 首先裁剪已取消请求，准入等待请求至 `max_running_seqs`，调度解码 token，用分块预填充填满剩余预算，并在 KV 页不足时触发 `PreemptionCoordinator`。",
+    "params": [
+      "向 `plan_next_step` 报告的当前未分配 KV 页数量。",
+      "用于 `SwapToHostPinned` 抢占的主机锁页交换页容量。",
+      "面向混合 SSM/SNN 模型的 `PagedStatePool` 空闲循环状态槽位数。"
+    ],
+    "returns": "结构化计划，包含 `prefill_chunks`、`decode_seqs`、`admitted_from_remote_kv`、`preemptions`、`total_scheduled_tokens` 及 `budget_utilization_ppm`。",
+    "errors": [
+      "等待队列达到 `max_waiting_queue_depth`。",
+      "某租户超出 `max_tenant_inflight_reqs`。",
+      "检测到跨 OS 进程边界的 `fork()` 后复用（`ForkEpochStamp` 不匹配）。"
+    ],
+    "compare": {
+      "bad_title": "静态请求级批处理让短响应被长尾提示词拖累",
+      "good_title": "迭代级 StepSchedulePlan 在预算内混合预填充块与解码步"
+    }
+  },
+  "hf-config": {
+    "summary": "纯 Rust HuggingFace `config.json` 解析器，将架构维度、GQA 头数、RoPE theta、RMSNorm epsilon 及原始 JSON 字段提取至 SynOP 的 64 字节 `ModelConfig`。",
+    "why": "无需 Python 或 `serde_json` 即可加载模型元数据，消除了外部供应链风险，并使 `ArchitectureRegistry` 能够在 Rust、Python、TypeScript 和 C99 中直接从原始 JSON 字节分发 31 个内置配方。",
+    "internals": "使用零外部 crate 的 `synop_model::json::JsonValue::parse`。保留 `raw`，以便前沿配方（DeepSeek-V4、Qwen4、Kimi-K3、MiniMax-M4、Nemotron、DiT、VLA、SNN）读取标准稠密字段之外的架构特定键。`to_synop_model_config` 将 `rope_theta` 打包为 `f64::to_bits`、将 `rms_norm_eps` 打包为 `f32::to_bits`，从而使 `ModelConfig` 严格保持 64 字节且满足 `Eq + Hash`。",
+    "params": [
+      "HuggingFace `config.json` 文件的 UTF-8 内容。",
+      "调用 `to_synop_model_config` 时的目标家族标签。",
+      "投影为 64 字节 `ModelConfig` 时的角色能力位掩码。"
+    ],
+    "returns": "保留 `raw: JsonValue` 的已校验 `HfConfig`，或 64 字节 `#[repr(C)]` `ModelConfig`。",
+    "errors": [
+      "`config.json` 中存在畸形 JSON 语法或无效字段类型。",
+      "根 JSON 载荷非对象类型。"
+    ],
+    "compare": {
+      "bad_title": "临时字典查找会丢失 GQA/RoPE 元数据并破坏哈希",
+      "good_title": "强类型 HfConfig 确定性投影为 64 字节 ModelConfig"
+    }
+  },
+  "kv-cache-precision-spec": {
+    "summary": "12 字节 `#[repr(C)]` 规范，统一管控 Key/Value 存储数据类型、缩放因子数据类型、反缩放粒度、K/V 缩放模式、FP8 QK GEMM 许可及强制的 FP32 softmax LSE 累加。",
+    "why": "长上下文推理受限于 KV 缓存带宽，但朴素的 FP8 或 INT4 KV 量化会破坏注意力精度，或在 `PrefixRadixCache` 中混用不兼容的缓存页。确定性编码完整规范可防止跨精度页别名冲突。",
+    "internals": "精确大小为 12 字节（`#[repr(C)]`）。内置常量包括 `KvCachePrecisionSpec::BF16_DENSE` 与 `KvCachePrecisionSpec::FP8_E4M3_PER_HEAD`。`ScalingType` 覆盖 `None`、`PerTensor`、`PerChannel`、`Block1x128`、`OcpMicroscaling32`、`Nvfp4TwoLevel16` 与 `DelayedAmax`。",
+    "params": [
+      "分别用于 Key 和 Value 缓存张量的存储标量数据类型。",
+      "`None`、`PerTensor`、`PerLayer`、`PerHead`、`PerToken`、`PerPage`、`PerHeadAndPage` 之一。",
+      "即使 K/V 使用 FP8，也将在线 softmax 对数和指数累加固定在 FP32。"
+    ],
+    "returns": "`validate()` 确认缩放模式、分组大小与缩放因子数据类型相互兼容。",
+    "errors": [
+      "不兼容的 `k_dtype`/`v_dtype`、无效的 `quant_group_size`，或量化 KV 缺少缩放因子数据类型。"
+    ],
+    "compare": {
+      "bad_title": "字符串化的 kv_cache_dtype=\"fp8\" 丢失了缩放粒度与 LSE 保证",
+      "good_title": "12 字节 KvCachePrecisionSpec 联合校验 K/V 数据类型、缩放与 FP32 LSE"
+    }
+  },
+  "kv-offload-msa2": {
+    "summary": "主机内存稀疏 KV 卸载器，打包 FP8 E4M3 页面（`MSA2_OFFLOAD_BLOCK_TOKENS = 16`、`MSA2_OFFLOAD_HEAD_DIM = 256`、`MSA2_OFFLOAD_PAGE_BYTES = 4096`），配合 LRU HBM 缓存与跨层前瞻 `LookaheadPrefetchTicket` 调度。",
+    "why": "百万 token 稀疏注意力上下文（如 MiniMax-M4 MSA2）会超出 HBM 容量。将冷块存入 4 KB FP8 主机页，并通过前瞻票据将所选块的 PCIe H2D 传输与计算重叠，可使长上下文推理保持在紧凑的 GPU 显存内。",
+    "internals": "`OffloadedKvPage::quantize_from_f32` 计算 `scale = max(|v|).max(1e-6) / 240.0`（保守的 FP8 E4M3 有限上限），并将每个标量打包为 1 字节（`fp8_bytes`）。标准 MSA2 页面精确为 4,096 B（对齐操作系统页大小）。`consume_prefetched_blocks` 跟踪 `hbm_cache_hits`、`hbm_cache_misses` 与 `pcie_h2d_bytes`。",
+    "params": [
+      "每个卸载稀疏 KV 页的 token 数（`MSA2_OFFLOAD_BLOCK_TOKENS`）。",
+      "每个页面的头维度（`MSA2_OFFLOAD_HEAD_DIM`）。",
+      "设备端 LRU 缓存内保留的热页面上限。"
+    ],
+    "returns": "`offload_block_from_f32` 返回存储载荷字节数，`schedule_lookahead_prefetch` 返回入队票据数，并可获取 `OffloadPrefetchStats` 快照。",
+    "errors": [
+      "量化 `OffloadedKvPage` 时 `values.len() != block_tokens * head_dim`。"
+    ],
+    "compare": {
+      "bad_title": "同步 FP32 主机到设备拷贝卡住每个稀疏注意力层",
+      "good_title": "4 KB FP8 E4M3 MSA2 页面 + LRU 缓存 + 前瞻预取票据"
+    }
+  },
+  "modality-router": {
+    "summary": "通过 `ModalityCodecRegistry` 与 `EncoderProjectorBridge` 子网，将跨越 13 种内置 `ModalityKind` 变体（外加开放的 `Custom(u16)`）的异构输入分发至统一的 `EncodedModalityBatch`。",
+    "why": "多模态 VLM、音频 LLM、三维模型、PDE 求解器与具身 VLA 策略会组合具有不同编解码器和精度约束的张量。`ModalityRouter` 在进入骨干网络之前校验编解码器、桥接器以及 GATE-07 FP32 坐标精度要求。",
+    "internals": "`ModalityKind` 涵盖 `TextToken`、`VisionPatchVideo`、`AudioSpectral`、`PointCloudVoxel3d`、`MolecularGraphE3`、`SpikeAerStream`、`Proprioception`、`ActionChunk`、`TactileForce`、`DepthRgbd`、`CameraPoseSe3`、`GaussianSplat3d`、`SpatialFieldPde` 以及 `Custom = 255`。`ActionSafetyBounds` 可配合可选增量上限钳制物理机器人动作块。`encode_and_project_with_overlay` 将活跃 LoRA 叠加层干净地应用于编码器/投影器子网。",
+    "params": [
+      "拥有编码器、投影器与骨干 `NetRole` 的冻结拓扑实例。",
+      "将 `ModalityKind` / `ModalityId` 映射到 `ModalityInputCodec` 与 `ModalityOutputCodec` 的注册表。",
+      "指定 `encoder_role`、可选 `projector_role`、`target_role` 与 `requires_fp32_coords` 的已校验桥接器。"
+    ],
+    "returns": "投影后的嵌入向量，附带含 RFC 7693 BLAKE2b-256 `ModalityHash` 摘要的 48 字节 `ModalitySpanHeader` 记录。",
+    "errors": [
+      "没有为载荷的 `ModalityKind` 字节注册编解码器。",
+      "没有 `EncoderProjectorBridge` 路由所请求的模态。"
+    ],
+    "compare": {
+      "bad_title": "临时拼接图像/点云跳过坐标精度与内容哈希校验",
+      "good_title": "ModalityRouter 产出经校验的 FP32 安全投影与 BLAKE2b 跨度"
+    }
+  },
+  "modality-span-header": {
+    "summary": "48 字节 `#[repr(C)]` 跨度描述符，将 token 切片 `[token_offset, token_offset + token_len)` 绑定至其 32 字节 RFC 7693 BLAKE2b-256 `ModalityHash`、编码器 `NetRole` 和 `ModalityKind`。",
+    "why": "不同图像的占位 token ID 外观完全相同。若未随跨度携带加密内容哈希，前缀缓存会静默复用来自错误图像的 KV 页。",
+    "internals": "精确 `#[repr(C)]` 尺寸：`ModalityKind` = 1 B、`ModalityId` = 4 B、`ModalityHash` = 32 B（`align(8)`）、`ModalitySpanHeader` = 48 B。`ModalityHash::from_payload_bytes` 使用带域个性化常量 `DOMAIN_PERSONAL` 的纯 Rust RFC 7693 `Blake2b256`，将模态种类、编解码器 ID、形状、数据类型与原始载荷字节折叠哈希。",
+    "params": [
+      "该模态跨度在序列中的起始 token 索引。",
+      "投影嵌入所占据的序列 token 位置数量。",
+      "1 字节模态判别符（`Custom = 255` 与 `custom_modality_id: u16` 配对）。"
+    ],
+    "returns": "供 `PrefixRadixCache` 的四元组 `RadixEdgeKey` 消费的可复制、可哈希 48 字节头部。",
+    "errors": [
+      "哈希期间遇到无效的模态种类字符串或畸形载荷元数据。"
+    ],
+    "compare": {
+      "bad_title": "仅按占位 token ID 索引 KV 前缀缓存导致跨图像冲突",
+      "good_title": "32 字节 BLAKE2b-256 ModalityHash 在 PrefixRadixCache 中隔离不同媒体"
+    }
+  },
+  "model-graph-builder": {
+    "summary": "用于注册强类型 `NetRole` 子网、有向端口边、权重绑定别名组和 FP32 坐标固定项的构建器，随后将其冻结为无环 `NetRegistry` 和 `ModelInstance`。",
+    "why": "多网络模型（VLM、MoE、VLA、actor-critic、草稿+目标投机对）需要经过验证的 DAG 执行顺序和规范的 `ParamPathId` 索引。提前冻结拓扑可消除环路缺陷和热路径上的字符串键查找。",
+    "internals": "在 `edges` 上运行 Kahn 拓扑排序以锁定 `topo_order: Box<[NetRole]>`，在 `PathRegistry` 中分配密集的 4 字节 `ParamPathId` 值，并将完整图哈希为 `topology_fingerprint`。编译期断言锁定 `ModelConfig` 为 64 字节、`NetRole` 为 2 字节、`ParamPathId` 和 `AliasGroupId` 为 4 字节。",
+    "params": [
+      "唯一的 2 字节子网角色标识符（例如 `backbone`、`vision_encoder`、`projector`、`draft`）。",
+      "通过 `connect_ports` 在子网之间连接的命名端口端点。",
+      "通过 `pin_fp32_coord_path` 固定为 FP32 的参数路径（GATE-07）。"
+    ],
+    "returns": "携带拓扑排序后的 `NetRegistry` 与确定性 `topology_fingerprint: u64` 的冻结 `ModelInstance`。",
+    "errors": [
+      "在同一构建器上重复注册了相同的 `NetRole`。",
+      "Kahn 拓扑排序在已注册子网边中检测到环。",
+      "绑定的参数路径具有不匹配的形状或数据类型。"
+    ],
+    "compare": {
+      "bad_title": "隐式 Python forward() 控制流掩盖了环路和悬空绑定",
+      "good_title": "构建期 Kahn 拓扑排序与别名校验冻结出安全 DAG"
+    }
+  },
+  "native-tokenizer": {
+    "summary": "纯 Rust `tokenizer.json` 引擎，在 `TokenizerBackend` 与可扩展 `TokenizerRegistry` 后实现 `ByteLevelBpeTokenizer`、`WordPieceTokenizer` 和 `UnigramTokenizer`，并配以 `ByteVocabDetokenizer` 支持流式 UTF-8 输出。",
+    "why": "移除 Python/C++ `tokenizers` 依赖后，边缘二进制、WASM/Node 宿主和 Rust 推理服务引擎均可从单个 `tokenizer.json` 制品执行完全一致的分词，零正则引擎膨胀。",
+    "internals": "包含用于 `ByteLevelBpeTokenizer` 的 GPT-2 可逆字节到 Unicode 查找表（`gpt2_byte_to_unicode() -> [char; 256]`）、用于 `WordPieceTokenizer` 的延续前缀处理（`##`），以及用于 `UnigramTokenizer` 的 Viterbi/分值词片及 `add_dummy_prefix`。在跨多字节 UTF-8 字符进行逐 token 实时流式输出时，`synop_serve::core::decode::ByteVocabDetokenizer` 会缓冲不完整字节序列直至构成有效码点。",
+    "params": [
+      "经 `synop_model::json::JsonValue` 解析的 HuggingFace `tokenizer.json` 内容。",
+      "控制在 `encode` 期间是否插入 BOS/EOS 以及在 `decode` 期间是否剥离特殊 token。"
+    ],
+    "returns": "`encode` 返回 token ID，`decode` 返回 UTF-8 文本，或由 `TokenizerLoader` / `TokenizerRegistry` 返回 `Send + Sync` 的 `Arc<dyn TokenizerBackend>`。",
+    "errors": [
+      "不支持的分词器模型类型或畸形的 `tokenizer.json` 结构。"
+    ],
+    "compare": {
+      "bad_title": "按流式 token 切分 UTF-8 字节会输出 U+FFFD 替换字符",
+      "good_title": "纯 Rust TokenizerBackend + ByteVocabDetokenizer 干净处理多字节 UTF-8"
+    }
+  },
+  "no-repeat-ngram": {
+    "summary": "温度缩放前的 `LogitProcessor`，通过将 logit 设为 `-inf`，屏蔽任何会导致 `history_tokens` 中已出现过的 `n`-gram 重复出现的候选 token。",
+    "why": "贪心与低温解码常陷入逐字短语循环。在温度缩放和 softmax 之前抑制重复 `n`-gram，既能防止退化，又能确保概率质量在合法续写上正确归一化。",
+    "internals": "作为 `LogitProcessorChain` 中的温度前阶段运行（与 HuggingFace `transformers` 顺序一致）。当 `n == 0` 或 `history_tokens.len() + 1 < n` 时提前退出且零分配。当 `n == 1` 时，直接屏蔽 `history_tokens` 中出现过的所有 token。当 `n >= 2` 时，提取末尾 `(n - 1)` 前缀并屏蔽此前每次出现之后的 token。",
+    "params": [
+      "禁止重复的 token 窗口长度 `n`（`0` 为空操作；`1` 禁用所有已生成 token）。",
+      "用于扫描匹配 `(n - 1)`-token 前缀的生成/提示词 token 历史。",
+      "原地修改（或在 Python/TS 中作为新缓冲区返回）的词表 logits 向量 `[V]`。"
+    ],
+    "returns": "所有被禁续写 token 均置为 `f32::NEG_INFINITY` 的 logits。",
+    "compare": {
+      "bad_title": "在 softmax 之后应用 n-gram 屏蔽会导致概率总和 < 1",
+      "good_title": "温度前 logit 屏蔽保持精确的 softmax 归一化"
+    }
+  },
+  "paged-kv-pool": {
+    "summary": "基于设备驻留 `DenseTensor` 的分块池，采用无锁打包原子状态 `[ref:24 | dma_pin:24 | gen:12 | flags:4]`、RAII `PageLeaseGuard`、48 字节 `KvBlockQuantDesc` 及主机锁页交换暂存。",
+    "why": "为 `max_seq_len` 预分配连续 KV 缓冲区会因碎片化浪费高达 60–80% 的显存。分页块按需分配，允许并发序列零拷贝共享前缀，并通过 `dma_pin` 保护在途 DMA/RDMA 传输免遭过早逐出。",
+    "internals": "每个物理块保存一个 `AtomicU64`，打包 24 位引用计数、24 位 DMA 固定计数、12 位 ABA 代际计数器与 4 位状态标志。精确 `#[repr(C)]` 大小：`KvPageEntry` = 16 B、`KvRewindReceipt` = 32 B、`KvBlockQuantDesc` = 48 B、`SeqLayerReady` = 64 B。`KvCacheManager` 按序列包装池页面并暴露用于投机回滚的 `rewind_sequence_pages`。",
+    "params": [
+      "固定 `page_size_tokens`、`num_kv_heads`、`head_dim`、`num_layers` 和 `quant_kind` 的 48 字节描述符。",
+      "池所管理的固定物理 KV 页数量。"
+    ],
+    "returns": "被 `KvCacheManager`（逐序列页表、回滚回执）与 `PrefixRadixCache` 封装的共享池。",
+    "errors": [
+      "申请的块数超过 `free_list` 当前可用数量。",
+      "交换或逐出尝试回收 `dma_pin > 0` 的页面。",
+      "`KvBlockQuantDesc` 校验失败（零页大小、零头数或无效块字节数）。"
+    ],
+    "compare": {
+      "bad_title": "连续 [B, max_seq, H, D] 分配浪费显存且阻碍共享",
+      "good_title": "PagedKvPool 在每页单个原子字内打包引用计数 + DMA 固定 + ABA 代际"
+    }
+  },
+  "precision-map": {
+    "summary": "统一的四域精度策略单一事实源（SSOT），跨 14 种 `QuantRecipePreset` 将每个 `ParamPathId` 解析为 64 字节 `PathPrecisionEntry`（权重、激活、KV 缓存、QAT STE），并强制执行 R6 梯度断开与 GATE-07 FP32 坐标固定。",
+    "why": "将 dtype 标志分散在加载器、注意力与优化器配置中会引发静默的 FP8/INT4 不匹配。按参数路径集中管控全部四个域后，检查反馈（`QuantFeedbackReport` / SQNR）即可通过 `guard_epoch` 在运行时安全调整精度。",
+    "internals": "精确 `#[repr(C)]` 布局：`PathPrecisionEntry` = 64 B、`PrecisionUpdateReceipt` = 32 B、`PrecisionScope` = 20 B、`KvCachePrecisionSpec` = 12 B、`QatStePolicy` = 8 B。全部 14 个 `QuantRecipePreset` 变体涵盖 `Fp32Strict`、`MixedBf16`、`MixedFp16`、`Fp8DelayedE4M3`、`Fp8Blockwise1x128`、`OcpMxfp8E4M3`、`OcpMxfp4E2M1`、`Nvfp4TwoLevel`、`GgufQ4KWeightOnly`、`GgufQ8_0WeightOnly`、`AwqInt4Group128`、`GptqInt4Group128`、`Nf4DoubleQuant` 及 `BitNet158Ternary`。",
+    "params": [
+      "通过 `resolve_4domain` 解析的 4 字节参数路径标识符。",
+      "没有逐路径规则匹配时的回退子网角色。"
+    ],
+    "returns": "包含 `weight_format`、`activation_scope`、`kv_cache_spec`、`qat_ste` 和 `fp32_coord_pinned` 的 64 字节 `#[repr(C)]` 条目。",
+    "errors": [
+      "受 GATE-07 保护的坐标固定路径（如 3DGS xyz、点云、PDE 网格）被分配了量化格式。",
+      "R6 检查检测到缺少有效 `QatStePolicy` 的无守卫离散量化算子。"
+    ],
+    "compare": {
+      "bad_title": "全局一刀切 FP8 转换会静默毁掉三维坐标与 softmax 稳定性",
+      "good_title": "逐路径 PrecisionMapManager 强制执行 GATE-07 FP32 固定与 R6 STE 门控"
+    }
+  },
+  "radix-prefix-cache": {
+    "summary": "防碰撞前缀 KV 复用树，以四元组 `RadixEdgeKey`（`page_tokens`、`adapter_slot_id`、32 字节 `ModalityHash`、`quant_fingerprint`）索引，具备 OOM 优先级 8 优先逐出及 DMA 固定安全的 `RadixEvictionGuard`。",
+    "why": "共享系统提示词、少样本模板与多轮历史主导了预填充 FLOP。跨请求复用 KV 页能大幅降低 TTFT——但仅匹配 token 会导致跨不同 LoRA 适配器、图像或 KV 量化格式的 KV 泄漏。",
+    "internals": "`RadixEdgeKey` 对全部 4 个字段（`page_tokens`、`adapter_slot_id`、32 字节 `mm_hash`、`quant_fingerprint`）预计算 FNV-1a 64 位哈希，并在命中时验证完整字段相等。`PrefixCacheMetrics` 为 64 字节（`#[repr(C)]`），追踪查找次数、命中/未命中 token、逐出数、受 DMA 阻塞的逐出数及 OOM 回收字节数。内存压力下，`try_reclaim_oom_bytes` 在溢出或丢弃活跃序列之前以 OOM 优先级 8 率先执行。",
+    "params": [
+      "按 `page_size_tokens` 对齐切分的提示词 token ID。",
+      "按 LoRA/DoRA/Steering 适配器隔离缓存的 KV 条目（`0` 表示基础模型）。",
+      "防止图像/音频碰撞的 32 字节 BLAKE2b-256 多模态内容摘要。"
+    ],
+    "returns": "返回 `matched_node_id`、`matched_tokens`、`matched_pages`、`shared_leases`、`remaining_token_offset`、`recompute_saved_tokens` 及可选的 `RadixEvictionGuard`。",
+    "errors": [
+      "`page_tokens` 为空，或边查找/插入时隔离域不匹配。",
+      "尝试修改/逐出被活跃 `RadixEvictionGuard` 锁定的节点。"
+    ],
+    "compare": {
+      "bad_title": "仅按原始 token 前缀缓存会在 LoRA 租户与图像之间泄漏 KV",
+      "good_title": "四元组 RadixEdgeKey 隔离 token、适配器槽位、BLAKE2b 媒体与量化格式"
+    }
+  },
+  "sampling-params": {
+    "summary": "48 字节 `#[repr(C)]` `Copy` 描述符，保存 Philox 种子、温度、top-p、min-p、top-k、重复/存在/频率惩罚以及最小/最大 token 长度边界。",
+    "why": "传递松散的关键字参数容易引入静默非法取值（负温度、`top_p > 1`、`min_new_tokens > max_new_tokens`）。经过校验的 48 字节 `Copy` 结构体可保证逐请求采样在多线程、C99 FFI 与投机校验间完全可复现。",
+    "internals": "精确大小为 48 字节（`#[repr(C)]`，`Copy`）。当 `temperature == 0.0`（或设置了贪心标志）时，`is_greedy()` 返回 `true`，使 `StatelessTokenSampler` 跳过概率归一化并直接选择确定性 argmax。",
+    "params": [
+      "折叠进无状态 `Philox4x32` 步键的逐请求种子。",
+      "softmax 缩放温度；`0.0` 触发确定性 argmax 解码（`is_greedy() == true`）。",
+      "在惩罚、语法掩码与温度缩放之后应用的截断滤波器。",
+      "请求允许生成的最大 token 数量。"
+    ],
+    "returns": "`validate()` 校验所有惩罚项、概率与长度均为有限标量且处于合法边界内。",
+    "errors": [
+      "存在 NaN/Inf 值、负温度、`top_p` 超出 `(0, 1]`、无效 `min_p`，或 `min_new_tokens > max_new_tokens`。"
+    ],
+    "compare": {
+      "bad_title": "未校验的浮点参数静默放行 NaN 温度或 top_p=0.0",
+      "good_title": "48 字节 SamplingParams 在推理开始前拒绝无效取值"
+    }
+  },
+  "serving-engine": {
+    "summary": "顶层纯推理门面，协调 `AdmissionGovernanceController`、`ContinuousBatchScheduler`、`KvCacheManager`、`PrefixRadixCache`、`StatelessTokenSampler`、`WeightHotSwapCoordinator` 与 `LiveTelemetrySidecar`。",
+    "why": "生产级推理混合了准入控制、前缀复用、分块预填充、分页 KV 分配、可选投机解码、多 LoRA 分发、分离式 KV 传输及优雅排空。`ServingEngine` 将每个子系统接入统一的确定性 `step_once()` 循环。",
+    "internals": "可选组件通过 `with_optional_components`（`PagedStatePool`、`DisaggregatedKvTransferPort`、`SpeculativeDecodeCoordinator`、`MultiLoraBatchDispatcher`）挂载。`ServingEngine` 还集成了 `WeightHotSwapCoordinator`（48 字节 `WeightSwapReceipt`）和 32 字节 `TokenStreamFrame` 传输层（`InMemoryFrameTransport`）。没有硬编码任何 CUDA 分支；它可在 CPU、RTX 6000 Ada GPU 及 OOT 设备上以完全一致的方式运行。",
+    "params": [
+      "在遥测与服务响应中暴露的逻辑标识符。",
+      "绑定的纯推理执行器（零训练依赖导入，INV-5）。",
+      "分页 KV 分配器与四元组防碰撞前缀缓存。",
+      "无锁 SLO 直方图边车与 WFQ 准入控制器。"
+    ],
+    "returns": "就绪的服务门面，支持 `submit_request`、`cancel_request`、`step_once`、`generate_rollout_batch`、`handle_disagg_peer_abort`、`graceful_drain_and_shutdown` 和 `slo_snapshot`。",
+    "errors": [
+      "`AdmissionGovernanceController` 因队列满、KV 利用率过高或正在排空而拒绝请求。",
+      "即使执行优先级 8 基数树逐出后仍无可用 KV 块。",
+      "原子 `WeightHotSwapCoordinator` 切换检测到 epoch 不匹配。"
+    ],
+    "compare": {
+      "bad_title": "使用分散的临时脚本管理准入、KV 缓存、采样与关机",
+      "good_title": "统一的 ServingEngine 强制执行原子生命周期、租约与优雅排空"
+    }
+  },
+  "serving-metrics": {
+    "summary": "低开销 SLO 遥测边车，结合 256 桶 `LockFreeHdrHistogram`（TTFT、TPOT、排队等待、CQ 延迟）、基于 32 字节 `KvLayerTelemetryRec` 事件的 Vyukov MPSC `BoundedTelemetryRing`，以及带 Philox 采样的 `ServingSloSnapshot` 导出。",
+    "why": "在解码热路径上获取互斥锁或格式化 Prometheus 字符串会引入抖动与锁竞争。原子 HDR 直方图和有界丢弃计数环以零内存分配记录精确尾延迟分位数（`p50`、`p95`、`p99`）。",
+    "internals": "`KvLayerTelemetryRec` 为 32 字节（`#[repr(C)]`），存储在 Vyukov MPSC 环的 `UnsafeCell<MaybeUninit<KvLayerTelemetryRec>>` 槽位中（`telemetry.rs` 中唯一经审计的 `unsafe` 块）。溢出时递增 `dropped_records` 并记录 `last_drop_iter`，绝不阻塞服务线程。`LockFreeHdrHistogram` 维护 256 个原子子桶计数器，支持 `min_max_us`、`mean_us` 和 `percentile_us`。可选的 `attach_inspect_stream` 将排空批次转发至 `synop-inspect`。",
+    "params": [
+      "由 Philox 确定性控制的百万分比请求采样率。",
+      "`BoundedTelemetryRing` 的 2 的幂次方容量（溢出时非阻塞丢弃）。"
+    ],
+    "returns": "时间点快照，含 TTFT/TPOT/排队等待分位数（`p50`、`p95`、`p99`）、`kv_utilization_ratio`、`prefix_hit_rate`、`spec_acceptance_rate`、LoRA 切换次数及分离式 KV 统计信息。",
+    "errors": [
+      "`TelemetryConfig::validate()` 拒绝非 2 的幂次方环容量或 `sampling_rate_ppm > 1_000_000`。"
+    ],
+    "compare": {
+      "bad_title": "互斥锁保护的 Vec<f64> 延迟列表阻塞解码线程并泄漏内存",
+      "good_title": "无锁 256 桶 HDR 直方图 + 有界丢弃计数 MPSC 环"
+    }
+  },
+  "sgmv-multi-lora": {
+    "summary": "分发一次冻结的基础 GEMM，随后按 48 字节 `SgmvSegmentEntry` 描述符应用异构逐 token 段 `LoRA`、`DoRA` 和 `Steering` 叠加层，零填充浪费。",
+    "why": "将混合租户批次拆分为逐 LoRA 的独立前向会摧毁 GEMM 算术强度。SGMV 对所有 token 仅执行一次共享基础投影，然后仅为各 token 切片叠加对应的活跃适配器段。",
+    "internals": "`SgmvSegmentEntry` 在编译期验证为 48 字节（`#[repr(C)]`），存储 `a_dev_ptr`、`b_dev_ptr`、`aux_mag_dev_ptr`（DoRA）、`adapter_slot_id`、`[token_start, token_end)`、`scale_bits`、`rank`、`flags`（`FLAG_BASE_ONLY_SKIP`、`FLAG_DORA_MAGNITUDE`、`FLAG_STEERING_VECTOR`、`FLAG_ALIGNED_16B`）及 `adapter_dtype_tag`。仅使用基础模型的 token 会置 `FLAG_BASE_ONLY_SKIP` 以完全跳过适配器计算。",
+    "params": [
+      "提供冻结基础权重与驻留适配器切片的无锁快照存储库。",
+      "单个融合批次内允许同时活跃的不同适配器槽位上限。"
+    ],
+    "returns": "已校验的批次描述符，持有 `segments_meta: Box<[SgmvSegmentEntry]>`、`pinned_adapter_snapshot`、`max_rank` 及 `zero_padding_verified`。",
+    "errors": [
+      "活跃适配器数超过 `max_active_adapters_per_batch`、段区间重叠，或缺少指定适配器 ID。"
+    ],
+    "compare": {
+      "bad_title": "将混合租户请求拆成 N 个小 GEMM 导致 GPU SM 饥饿",
+      "good_title": "一次融合基础 GEMM + 48 字节 SGMV 段分发处理混合秩"
+    }
+  },
+  "sla-scheduler": {
+    "summary": "多租户准入控制器，强制执行 48 字节 `TenantSlaPolicy` 配额、KV 利用率背压、加权公平队列（`fairness_priority_score`）及原子优雅排空状态机。",
+    "why": "缺乏准入治理时，单个嘈杂租户会耗尽 KV 显存并拖累所有其他租户的 TTFT/TPOT。`AdmissionGovernanceController` 会在将必超 SLO 的工作入队之前提前拒绝过载，并支持零丢包滚动重启。",
+    "internals": "`TenantSlaPolicy` 为 48 字节（`#[repr(C)]`），含 `ttft_slo_us`、`tpot_slo_us`、`max_in_flight_reqs`、`max_tokens_per_sec`、`max_kv_pages`、`fair_share_weight`、`priority_tier`、`admission_flags`（`FLAG_ALLOW_PREEMPT`、`FLAG_ALLOW_SPECULATIVE`、`FLAG_REJECT_ON_SLO_BREACH`）及 `default_adapter_raw`。`drain_state` 在 `STATE_RUNNING`、`STATE_DRAINING` 和 `STATE_STOPPED` 间原子流转。",
+    "params": [
+      "映射到其 `TenantSlaPolicy` 及实时 `(in_flight, kv_pages, gen_tokens)` 计数器的租户标识符。",
+      "传入请求的预估 KV 页数与当前池利用率比率。"
+    ],
+    "returns": "预留时分配的租户优先级分值，或 `fairness_priority_score(tenant_id, wait_us)`。",
+    "errors": [
+      "引擎处于排空/停止状态、队列超出 `max_queued_requests`、KV 利用率超过 `max_kv_util_reject_ppm`，或租户超出 `max_in_flight_reqs`。"
+    ],
+    "compare": {
+      "bad_title": "无界 FIFO 队列引发噪声邻居饥饿与级联超时",
+      "good_title": "WFQ AdmissionGovernanceController 强制执行逐租户 SLA 上限与早期背压"
+    }
+  },
+  "speculative-decoding": {
+    "summary": "协调草稿生成（`SpecDraftStrategy`）、单次批处理目标校验（`[k + 1, vocab]`）、`Philox4x32` 拒绝采样、原子 KV 页回滚（`KvRewindReceipt`）及双重 SSM/SNN CoW 状态回滚。",
+    "why": "自回归解码受限于每步 1 个 token 的显存带宽。提议 `k` 个草稿 token 并在单次目标前向中并行校验全部 `k + 1` 个位置，可成倍提升有效解码吞吐，同时严格保持目标 token 分布不变。",
+    "internals": "一旦发生任何拒绝（`rejected_count > 0`），协调器会执行两次原子回滚：(1) `kv_manager.rewind_sequence_pages(seq_id, rewind_target)` 产出 32 字节 `KvRewindReceipt`，以及 (2) 针对混合 SSM/SNN 模型执行 `state_pool.rollback_to_snapshot(snap)`。`FrontierSpeculativeBridge` 可将外部 MTP/EAGLE 草稿器与自适应校验长度调度器直接接入该协调器。",
+    "params": [
+      "包含 `token_ids`、`draft_probs`、`parent_indices`、`kv_len_before_draft` 与可选 `StateSnapshotToken` 的草稿链/树。",
+      "产出目标 logits `[k + 1, vocab]` 的批处理输入张量 `[k + 1, d_in]`。"
+    ],
+    "returns": "包含 `accepted_tokens`、可选 `bonus_token`、`proposed_count`、`accepted_count`、`rejected_count`、`kv_rewind_receipt` 及 `state_rolled_back`。",
+    "errors": [
+      "`target_logits` 行数少于 `k + 1`，或草稿候选数组长度不一致。",
+      "KV 回滚无法释放仍被活跃 DMA 传输固定的尾部页面。"
+    ],
+    "compare": {
+      "bad_title": "拒绝后仅回滚 KV 页会损坏循环 SSM/SNN 状态",
+      "good_title": "SpeculativeDecodeCoordinator 原子提交 KV 与 CoW 状态双重回滚"
+    }
+  },
+  "state-bank": {
+    "summary": "纯函数式写时复制容器（`pub type StateBank = ModelStateContainer`），持有强类型非训练运行时状态槽位（`KvCache`、`SsmRecurrent`、`Spiking`、`CalibrationAndStats`、`WorldLatent`、`ControlWindow`、`DenoisingTrajectory`、`DiscreteDiffusion`）并支持 O(1) `fork_branch`。",
+    "why": "束搜索、投机解码回滚与世界模型推演都需要低成本的状态快照，且不得原地修改共享的 KV 或 SSM 张量。`ModelStateContainer` 跟踪 32 字节 `StateEpochStamp`，防止过期分支向更新的 epoch 提交。",
+    "internals": "`StateSlotKey` 为 8 字节，`StateEpochStamp` 为 32 字节（`generation`、`epoch`、`branch_id_raw`、`parent_branch_id_raw`），`ModelStateSlotKind` 与 `StateForkPolicy` 各为 1 字节（`#[repr(u8)]`）。`StateForkPolicy` 支持 `ZeroCopyCowAll`、`CowSequenceShareStats`、`ResetSequenceKeepStats` 和 `DeepDetachSequence`。",
+    "params": [
+      "由 `advance_epoch` 校验的乐观并发守卫。",
+      "为 `false` 时 `fork_branch` 以 O(1) 共享 `Arc` 槽位；为 `true` 时分离出可写缓冲区。"
+    ],
+    "returns": "新的 CoW 状态快照，其 32 字节 `StateEpochStamp` 内包含递增后的 `branch_id` 与关联的 `parent_branch_id`。",
+    "errors": [
+      "`advance_epoch(expected_epoch)` 检测到不同的当前 epoch。",
+      "活跃分支分叉数超出 `max_fork_branches`（`DEFAULT_MAX_FORK_BRANCHES`）。",
+      "槽位查找或插入使用了不兼容的 `ModelStateSlotKind`。"
+    ],
+    "compare": {
+      "bad_title": "原地修改 KV/SSM 张量会损坏投机回滚分支",
+      "good_title": "带 epoch 戳记的 CoW ModelStateContainer 可在 O(1) 内安全分叉"
+    }
+  },
+  "stateless-token-sampler": {
+    "summary": "逐位精确、基于计数器的 `Philox4x32` token 采样器，依次执行惩罚、1 位 `GrammarBitmaskFsm` 掩码、`LogitProcessorChain`（如 `NoRepeatNGramLogitsProcessor`）、温度缩放、畸变器（`Typical`、`Eta`、`Epsilon`）与 top-k/top-p/min-p 采样。",
+    "why": "有状态的全局 RNG 流会使采样输出依赖批顺序与请求到达时机。为每个 `(root_seed, request_seed, seq_id, step_index)` 派生唯一的 `PhiloxKey`，可确保请求无论单独运行还是置身动态连续批处理中，输出都完全一致。",
+    "internals": "`derive_step_key` 依次折叠 `root_key` → `request_seed` → `seq_id.raw()` → `step_index`。`LogitProcessorChain` 按 HuggingFace `transformers` 顺序执行：(1) 重复/存在/频率惩罚，(2) softmax 前的 1 位 `GrammarBitmaskFsm` 掩码，(3) 自定义温度前处理器（`NoRepeatNGramLogitsProcessor`），(4) 温度缩放，(5) 温度后畸变器（`TypicalLogitsWarper`、`EtaLogitsWarper`、`EpsilonLogitsWarper`），(6) top-k / top-p / min-p，(7) Philox 抽样。同时承载 `verify_speculative_draft_batch`。",
+    "params": [
+      "与 `DOMAIN_SAMPLING = 5` 折叠的引擎根种子。",
+      "按确定性 FP32 顺序处理的单步词表 logit 向量 `[V]`。",
+      "针对当前请求的已校验 48 字节采样配置。"
+    ],
+    "returns": "40 字节 `#[repr(C)]` 结果，含 `token_id`、`logprob`、`cumulative_logprob`、`next_grammar_state`、`generated_len` 及 `stop_reason_tag`。",
+    "errors": [
+      "`GrammarBitmaskFsm` 或自定义 logit 处理器将 `[V]` 中所有 token 均屏蔽为 `-inf`。",
+      "处理 logits 前 `params.validate()` 失败。"
+    ],
+    "compare": {
+      "bad_title": "全局可变 RNG 导致连续批处理输出不可复现",
+      "good_title": "带键 Philox4x32 无论相邻批次如何均复现相同 token"
+    }
+  },
+  "stop-criteria-evaluator": {
+    "summary": "确定性停止判定器，依次检查 `min_new_tokens`、EOS token ID、多 token 停止序列、`GrammarBitmaskFsm` 接受态和 `max_new_tokens`，返回 1 字节 `StopReason`。",
+    "why": "正常解码与投机校验之间的停止逻辑分歧会导致差一生成或漏检停止序列。共享 `StopCriteriaEvaluator` 可保证两条路径在完全相同的 token 上终止。",
+    "internals": "`StopReason` 精确大小为 1 字节（`#[repr(u8)]`）。判定时先确认 `new_generated_len >= min_new_tokens`，再检测 `eos_token_ids`、多 token `stop_token_sequences` 和 `grammar_accept_state`（当设置了 `stop_on_grammar_accept` 时），最后检查 `new_generated_len >= max_new_tokens`。",
+    "params": [
+      "当 `new_generated_len >= min_new_tokens` 后生效的 EOS token ID 列表。",
+      "触发 `StopReason::MaxNewTokensReached` 的硬 token 预算上限。",
+      "达到此长度前抑制 EOS、停止序列与语法接受态终止。"
+    ],
+    "returns": "1 字节 `#[repr(u8)]` 标签：`NotStopped`、`EosToken`、`StopSequenceMatched`、`MaxNewTokensReached`、`GrammarAcceptedAndClosed`、`Cancelled` 或 `PeerAborted`。",
+    "compare": {
+      "bad_title": "仅检查 token == eos_id 会遗漏停止序列与 min_new_tokens",
+      "good_title": "统一的 StopCriteriaEvaluator 同时驱动正常解码与投机校验"
+    }
+  },
+  "token-rejection-verify": {
+    "summary": "无损投机拒绝校验器，使用确定性 `Philox4x32` 抽样以概率 `min(1, p(x_i) / q(x_i))` 接受每个草稿 token `x_i`，并在首个被拒位置重采样残差/奖励 token。",
+    "why": "朴素的草稿接受策略会使输出分布向较小的草稿模型偏移。精确拒绝采样确保发射的 token 序列与目标分布 `p` 完全一致，同时跨批大小保持逐位可复现。",
+    "internals": "对每个位置 `i`，将 `q_tok = draft_probs[i].max(1e-12)` 与 `p_tok >= 0.0` 钳制，以 `f64` 计算 `accept_prob = (p_tok / q_tok).min(1.0)`，并抽取 `u = Philox4x32::sample_unit_f64(derive_step_key(seq_id, base_step_index + i, params.seed), 0)`。若 `StopCriteriaEvaluator` 在某个被接受 token 上触发则提前停止；否则追加残差/奖励结果。",
+    "params": [
+      "长度为 `k` 的草稿 token ID 及其提议概率 `q(x_i)`。",
+      "与每个草稿位置对应的长度为 `k` 的目标概率行 `p_i`。",
+      "当全部 `k` 个草稿 token 均被接受时用于采样奖励 token 的第 `k` 行 logits。"
+    ],
+    "returns": "已接受结果外加重采样/奖励 token，以及 `accepted_count`（`0..=k`）。",
+    "errors": [
+      "`draft_tokens`、`draft_probs` 与 `target_probs_per_pos` 长度不相等。"
+    ],
+    "compare": {
+      "bad_title": "只要 argmax 匹配就接受草稿会破坏随机目标分布",
+      "good_title": "精确 min(1, p/q) Philox4x32 检验逐位保持目标分布"
+    }
+  },
+  "weight-bank": {
+    "summary": "按密集 4 字节 `ParamPathId` 索引的零拷贝、带 epoch 版本化参数存储库，支持 mmap 固定（`SafetensorsWeightSource`、`GgufWeightSource`）、防 ZIP-Slip 的 `ShardedWeightManifest` 与 `AliasGroupVerifier`。",
+    "why": "将不可变基础权重与可变状态及瞬态适配器分离，可确保推理期间绝无意外权重修改，并通过递增 `epoch` 实现无锁原子热切换（`WeightHotSwapCoordinator`）。",
+    "internals": "使用 `Arc<[Option<DenseTensor>]>` 与 `Arc<[Arc<MmapFile>]>`，使为服务克隆快照成为 O(1) 引用计数操作。`WeightShardEntry` 在编译期验证为 48 字节（`#[repr(C)]`），`AliasGroupVerifier` 为 0 字节 ZST。`ParamOverlayResolver` 在不复制基础权重的情况下应用活跃适配器或 `ParamTransform`。",
+    "params": [
+      "定义预期 `ParamPathId` 槽位与别名组的冻结拓扑注册表。"
+    ],
+    "returns": "暴露 `epoch`、`total_physical_bytes` 及 `verify_complete()` 的只读或可绑定权重存储库。",
+    "errors": [
+      "`verify_complete()` 检测到未绑定的 `ParamPathId` 槽位。",
+      "在存储库冻结为只读后尝试执行修改。",
+      "0 字节 `AliasGroupVerifier` 在绑定别名组内发现缓冲区或形状分叉。",
+      "`ShardedWeightManifest` 拒绝路径穿越（`../`）或摘要不匹配。"
+    ],
+    "compare": {
+      "bad_title": "通过 pickle 加载的字典允许任意代码执行并静默忽略缺失键",
+      "good_title": "零 pickle mmap 存储库校验完整槽位绑定与分片摘要"
+    }
+  }
+}

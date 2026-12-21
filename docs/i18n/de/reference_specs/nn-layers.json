@@ -1,0 +1,471 @@
+{
+  "_groups": {
+    "1. Core Layers & Embeddings": "1. Kernschichten & Embeddings",
+    "3. Decoder Blocks & Frontier Architectures": "3. Decoder-Blöcke & Frontier-Architekturen",
+    "2. Attention, KV Cache & Rotary Pos": "2. Attention, KV-Cache & Rotary-Positionen"
+  },
+  "batch-norm": {
+    "summary": "Kanalweise Batch-Normalisierung mit exponentiell gleitenden Mittelwert-Puffern (`RunningNormStats`) für 1D- (`[N, C]`/`[N, C, L]`) und 2D-Tensoren (`[N, C, H, W]`).",
+    "why": "Beschleunigt die Konvergenz in CNNs und ResNets während des Trainings und schaltet bei der `Eval`-Inferenz auf deterministische laufende Mittelwert-/Varianzstatistiken ohne gegenseitige Beeinflussung innerhalb des Batches um.",
+    "internals": "`BatchNorm1d` umschließt intern `BatchNorm2d` und stellt `stats(&self) -> &RunningNormStats` bereit. Laufende Statistiken werden in `RunningNormStats` (`running_mean`, `running_var`) gespeichert und sind aus Python/TS/C++ erreichbar.",
+    "params": [
+      "Kanalanzahl `C`.",
+      "EMA-Faktor zur Aktualisierung von `RunningNormStats`.",
+      "Epsilon zur Stabilisierung des Nenners."
+    ],
+    "returns": "Normalisierter Tensor unter Erhalt der Eingabeform.",
+    "errors": [
+      "Die Eingabe-Kanaldimension stimmt nicht mit `num_features` überein."
+    ],
+    "compare": {
+      "bad_title": "Einfrieren der Statistiken bei der Inferenz vergessen",
+      "good_title": "forward_infer nutzt gespeicherte RunningNormStats"
+    }
+  },
+  "conv-layers": {
+    "summary": "Räumliche und zeitliche Faltungsschichten mit Unterstützung für Stride, Padding, Dilation, gruppierte/Depthwise-Faltung und transponiertes 2D-Upsampling.",
+    "why": "Stellt native Rust-Faltungsbausteine für Audio- (`Conv1d`), Vision-/CNN-/UNet- (`Conv2d`, `ConvTranspose2d`) und Video-/Volumen-Backbones (`Conv3d`) ohne externe Abhängigkeiten und mit voller `ParamOverlay`-Unterstützung bereit.",
+    "internals": "`Conv1d` und `Conv2d` liegen in `vision_norm.rs` neben den Pooling-Schichten (`MaxPool2d`, `AvgPool2d`, `AdaptiveAvgPool2d`). `Conv3d`, `ConvTranspose2d`, `DeformConv2d` und `SubmanifoldSparseConv3d` befinden sich in `specialized.rs`.",
+    "params": [
+      "Eingabe- und Ausgabekanalanzahl (beide teilbar durch `groups`).",
+      "Kernel-Größe entlang der räumlichen/zeitlichen Achsen.",
+      "Faltungsschrittweite, Zero-Padding und Dilationsrate.",
+      "Anzahl der geblockten Kanalverbindungen (`groups == in_channels` für Depthwise)."
+    ],
+    "returns": "Gefalteter Aktivierungstensor `[N, C_out, ...]`.",
+    "errors": [
+      "Rangabweichung oder `in_channels % groups != 0`."
+    ],
+    "compare": {
+      "bad_title": "Gruppen für Depthwise-separable Faltungen ignoriert",
+      "good_title": "Explizite groups / dilation / stride bei Konstruktion validiert"
+    }
+  },
+  "dit-block": {
+    "summary": "AdaLN-Zero-Diffusion-Transformer-Block, der Self-Attention und SwiGLU-/GELU-MLP über null-initialisierte `[shift, scale, gate]`-Konditionierung moduliert, mit optionaler Cross-Attention und `PortModule`-SPI.",
+    "why": "Die Null-Initialisierung von `ada_ln_proj` sorgt dafür, dass jeder neu initialisierte DiT-Block als exakte Identitätsabbildung (`y == x`) startet, was das Training von SD3-, Flux-, Wan-, Sora- und Pi0-VLA-Flow-Matching-Backbones im Zusammenspiel mit `NoiseFlowScheduler` stabilisiert.",
+    "internals": "Verwendet affine-freie Einheits-LayerNorm-Puffer (`gamma=1, beta=0`), moduliert durch `SiLU(cond) -> ada_ln_proj` mit Ausgabe von `6 * d_model`-Vektoren. Propagiert `ParamOverlay` über AdaLN-, Attention- und MLP-Gewichte.",
+    "params": [
+      "Konfiguration mit `d_model`, `d_cond`, `n_heads`, `n_kv_heads`, `d_ff`, `cross_attn_kv_dim`, `qk_norm`, `use_swiglu`.",
+      "Zeitschritt-/Klassen-/Text-Konditionierungstensor `[B, d_cond]`."
+    ],
+    "returns": "Modulierter Hidden-State-Tensor `[B, S, d_model]`.",
+    "errors": [
+      "Nulldimensionen in der Konfiguration oder fehlender Konditionierungs-Port im `PortModule`."
+    ],
+    "compare": {
+      "bad_title": "Zufällig initialisierte AdaLN-Residual-Gates stören frühe Stabilität",
+      "good_title": "ada_ln_proj startet strikt null-initialisiert für exakte Identität"
+    }
+  },
+  "dlm-block": {
+    "summary": "Vereinheitlichter Discrete-Diffusion-Language-Model-(DLM)-Scheduler für den maskierten Diffusions-ELBO-Loss nach LLaDA/Dream, DiffusionGemma-/BD3-LM-Blockdiffusion und gemeinsames TiDAR-AR+Diffusions-Drafting/Verifizieren.",
+    "why": "Ersetzt fehleranfällige Ad-hoc-Maskierungsskripte durch zustandslose `Philox4x32`-Vorwärtskorruption, exakten wichtungsbasierten ELBO-Loss, GPU-Konfidenzbewertung (`dlm_token_confidence_fwd`) und konfigurierbares Remasking (`LowConfidence`, `TopKMargin`, `EntropyThreshold`).",
+    "internals": "Unterstützt `DiscreteNoiseSchedule::{LinearMask, CosineMask, LogLinear}` mit exaktem `elbo_weight(t)`. LLaDAs `get_num_transfer_tokens` berechnet gleichmäßige Quotienten+Rest-Demaskierungsbudgets pro Schritt.",
+    "params": [
+      "Vokabulargröße des Modells.",
+      "Absorbierender `[MASK]`-Token-Identifikator.",
+      "Semi-AR-Blocklänge für `diffusion_gemma_default`."
+    ],
+    "returns": "Liefert korrumpierte IDs/Masken-Flags, gewichteten ELBO-Loss oder `UnmaskStepOutcome` / `TiDarDualStepOutcome`.",
+    "errors": [
+      "Ungültiger Zeitschritt `t`, abweichende Sequenzlängen oder Logits außerhalb des gültigen Bereichs."
+    ],
+    "compare": {
+      "bad_title": "Ungewichtete Cross-Entropy verzerrt DLM-Gradienten über t",
+      "good_title": "compute_masked_diffusion_elbo_loss wendet exaktes w(t) an"
+    }
+  },
+  "dropout": {
+    "summary": "Zustandsloses, `Philox4x32`-gestütztes invertiertes Dropout (`ExecMode::Train` maskiert mit Wahrscheinlichkeit `p`; `ExecMode::Eval` und `forward_infer` wirken als exakte Identität).",
+    "why": "Garantiert bit-identische Dropout-Masken über CPU, CUDA und verteilte Worker hinweg, da die Zufälligkeit deterministisch aus `ForwardCtx.rng_seed` statt aus verstecktem veränderlichem globalem RNG-Zustand stammt.",
+    "internals": "Speichert keine lernbaren Parameter (`param_refs` liefert einen leeren `Vec`). Begleitende räumliche/stochastische Regularisierer `Dropout2d` und `DropPath` liegen in `synop_nn::vision_ext`.",
+    "params": [
+      "Wahrscheinlichkeit, jedes Element während des Trainings auf null zu setzen (`0.0 <= p < 1.0`)."
+    ],
+    "returns": "Maskierter und um `1 / (1 - p)` skalierter Tensor im `Train`-Modus; unveränderter Klon in `Eval` / `forward_infer`.",
+    "errors": [
+      "`p` liegt außerhalb von `[0.0, 1.0)`."
+    ],
+    "compare": {
+      "bad_title": "Zustandsbehafteter globaler RNG bricht Rekomputation & Checkpointing",
+      "good_title": "ForwardCtx.rng_seed + Philox4x32 macht Dropout rein & deterministisch"
+    }
+  },
+  "embedding": {
+    "summary": "Token-Lookup-Tabelle mit `weight: [vocab_size, d_model]`, deterministischer `SplitMix64`-Initialisierung und Autograd-Scatter-Add-Backward-Unterstützung.",
+    "why": "Bildet diskrete Token-IDs in `LlamaForCausalLM` und Sequenz-Encodern direkt auf dichte Hidden States ab und legt `weight` öffentlich frei, sodass `forward_backward_tied` genau denselben Blattknoten mit `lm_head` teilen kann.",
+    "internals": "Implementiert `Module` und `UnaryModule`; `forward_train` legt `self.weight` in `param_leaves` ab und zeichnet `tape.embedding(&w, ids)` auf, sodass beim Fan-out-Weight-Tying sowohl Lookup- als auch LM-Head-Gradienten in einem einzigen Tensor akkumuliert werden.",
+    "params": [
+      "Anzahl der Vokabulareinträge.",
+      "Dimension der Embedding-Vektoren.",
+      "Initialisiert die Tabelle mit `N(0, 1 / sqrt(d_model))`."
+    ],
+    "returns": "Lookup-Ausgabe der Form `[..., d_model]` passend zum Layout der Token-IDs.",
+    "errors": [
+      "Token-ID überschreitet `vocab_size - 1` oder die Allokation schlägt fehl."
+    ],
+    "compare": {
+      "bad_title": "Eingabe- und Ausgabe-Vokabulargewichte manuell duplizieren",
+      "good_title": "Ein einzelnes Gewichtsblatt über forward_backward_tied teilen"
+    }
+  },
+  "flash-attn-layer": {
+    "summary": "Hardwarebewusster, kachelbasierter FlashAttention-Dispatcher für SM-optimierte native CUDA-Kernel (`FA1`/`FA2`/`FA2-SM120`/`FA3`/`FA4`) oder externe `ExternalFlashAttnPort`-Plugins mit Rückgabe von `(out, lse, FlashAttnExecReceipt)`.",
+    "why": "Verhindert die Materialisierung von O(S²)-Attentionsmatrizen und fängt inkompatible Tensor-Core-ISAs (etwa das Blockieren von FA3-WGMMA auf SM100/SM120 oder FA4-tcgen05 auf SM120) vor dem Start ab; Serving-Workloads können `flash_attn_varlen` für Ragged Batches ohne Padding aufrufen.",
+    "internals": "Prüft zuerst `FlashAttnBackendRegistry::global()` auf `ExternalFlashAttnPort` (einschließlich `dlopen`-C-ABI `synop_ext_flash_attn_fwd_v1`), routet BF16-Eingaben (`head_dim <= 128`) auf Hopper automatisch an WGMMA-FA3 und auf Blackwell SM100 an tcgen05-FA4 und fällt sauber auf Online-Softmax-CPU-FlashAttention zurück.",
+    "params": [
+      "Aktiver CPU- oder CUDA-Rechenkontext mit `GpuArchProfile`.",
+      "Deskriptor mit `q`, `k`, `v`, Causal-Flag, Skala und `requested_version`."
+    ],
+    "returns": "Liefert Attentionsausgabe `[B, H_q, S_q, D]`, log-sum-exp `[B, H_q, S_q]` und Ausführungsbeleg mit Backend/SM/Version.",
+    "errors": [
+      "Die angeforderte FlashAttention-Version ist mit der SM-Architektur des Geräts inkompatibel oder dtype/head_dim wird nicht unterstützt."
+    ],
+    "compare": {
+      "bad_title": "SM90-WGMMA-Kernel ohne Architekturprüfung fest verdrahten",
+      "good_title": "flash_attn_dispatch validiert ISA & liefert Audit-Beleg"
+    }
+  },
+  "gnn-layers": {
+    "summary": "Graph-Neural-Network-Schichten für dünn besetzte `GraphBatch`-Topologien (`GcnConv`, `GatV2Conv`, `GraphSageConv`, `GinConv`, `MpnnEdgeConv`, `RGcnConv`, `GlobalGraphPool`, `GraphTransformerGpsBlock`).",
+    "why": "Vereinheitlicht homogenes, relationales (kantentypisiertes), kantenattribuiertes und Multi-Graph-gebatchtes Message Passing hinter einem einzigen unveränderlichen `GraphBatch`-Container ohne externe C++-Scatter-Erweiterungen.",
+    "internals": "`GcnConv` liegt in `domains.rs` und erwartet einen expliziten dichten normalisierten Adjazenztensor; `GraphBatch`, `GatV2Conv`, `GraphSageConv`, `GinConv`, `MpnnEdgeConv`, `RGcnConv`, `GlobalGraphPool` und `GraphTransformerGpsBlock` liegen in `gnn.rs` mit `ParamOverlay`-Unterstützung.",
+    "params": [
+      "Gesamtzahl der Knoten im gebatchten Graphen.",
+      "COO-Quell- und Zielknoten-Indexlisten (gleiche Länge)."
+    ],
+    "returns": "Knoten-Embedding-Tensor `[num_nodes, out_dim]` (oder `[num_graphs, dim]` für `GlobalGraphPool`).",
+    "errors": [
+      "`edge_src.len() != edge_dst.len()` oder ein Knotenindex >= `num_nodes`."
+    ],
+    "compare": {
+      "bad_title": "Dichte [N, N]-Adjazenzmatrizen sprengen den Speicher bei dünn besetzten Graphen",
+      "good_title": "COO GraphBatch skaliert linear mit der Kantenzahl"
+    }
+  },
+  "group-norm": {
+    "summary": "Kanalgruppierte Normalisierung über `[N, C, ...]` (`C % num_groups == 0`), unabhängig von der Batch-Größe für Diffusions-UNets und CNNs.",
+    "why": "Anders als `BatchNorm2d` verschlechtert sich `GroupNorm` bei kleinen Batch-Größen niemals (z. B. batch=1 bei hochauflösender Bildsynthese oder Diffusionstraining) und benötigt keine Puffer für laufende Statistiken.",
+    "internals": "Implementiert `Module` und `UnaryModule` mit `forward_infer_with_overlay`. `num_groups = 1` entspricht kanalweiser LayerNorm, während `num_groups = num_channels` InstanceNorm ergibt.",
+    "params": [
+      "Anzahl der Kanalgruppen, die `num_channels` teilen.",
+      "Gesamtzahl der Kanäle `C`.",
+      "Epsilon für Varianzstabilität."
+    ],
+    "returns": "Normalisierter `[N, C, ...]`-Tensor mit lernbaren affinen Parametern pro Kanal.",
+    "errors": [
+      "`num_channels` ist nicht durch `num_groups` teilbar oder der Eingaberang ist < 2."
+    ],
+    "compare": {
+      "bad_title": "BatchNorm bei batch_size=1 lässt Varianz kollabieren",
+      "good_title": "GroupNorm normalisiert pro Sample unabhängig von der Batch-Größe"
+    }
+  },
+  "grouped-query-attention": {
+    "summary": "Vereinheitlichtes MHA-/GQA-/MQA-Attention-Modul, konfiguriert über `UniversalAttentionConfig::causal_gqa`, mit optionalem RoPE/MultiAxisRope/ALiBi, QK-Norm, Logit-Softcapping und `ParamOverlay`-Unterstützung.",
+    "why": "Das Teilen weniger KV-Heads (`n_kv_heads < n_heads`) reduziert den KV-Cache-Speicher und die Decode-Bandbreite proportional (`n_heads / n_kv_heads`×) bei LLaMA-3-, Qwen-, Mistral- und Gemma-Architekturen hinter einer einheitlichen zusammensetzbaren `PortModule`-Schnittstelle.",
+    "internals": "Speichert `AttentionProjectionKind::StandardGqa { wq, wk, wv, n_heads, n_kv_heads, head_dim }`, optionales `q_norm`/`k_norm` (`RmsNorm`), `mask_mode` (`Causal`, `Bidirectional`, `CrossAttention` usw.) und `pos_encoding` (`None`, `Rope`, `MultiAxisRope`, `Alibi`).",
+    "params": [
+      "Hidden-Größe des Modells.",
+      "Anzahl der Query-Heads.",
+      "Anzahl der Key-/Value-Heads als Teiler von `n_heads` (`1` = MQA, `< n_heads` = GQA).",
+      "RoPE-Basisfrequenz theta."
+    ],
+    "returns": "Attentionsausgabe `[B, S, d_model]` auf `TensorPacket::PORT_OUTPUT`.",
+    "errors": [
+      "`n_heads % n_kv_heads != 0`, Nulldimensionen oder ungerades `head_dim` bei aktiviertem RoPE."
+    ],
+    "compare": {
+      "bad_title": "K-/V-Heads vor der Attention im Speicher duplizieren",
+      "good_title": "Native GQA-Konfiguration übergibt n_kv_heads direkt an Kernel"
+    }
+  },
+  "kv-cache": {
+    "summary": "Geräteresidenter, vorab allozierter Multi-Layer-KV-Cache (`[B, H_kv, MaxSeq, D_head]`) mit `reset()` ohne Neuallokation und Zero-Copy-`append_zero_copy()`.",
+    "why": "Dynamisches Verketten pro Decode-Schritt verursacht O(S²)-Speicherkopien und Allocator-Fragmentierung. Die Vorab-Allokation von `[B, H_kv, max_seq_len, head_dim]` pro Schicht erlaubt es `sdpa_cached`, mit O(1) Allokationskosten direkt aus dem Live-Puffer zu lesen.",
+    "internals": "Delegiert In-Place-Schreibvorgänge an L1-`kv_cache_update` und optionale zusammenhängende Views an `kv_cache_slice`. `reset()` setzt jedes `LayerKvCache::seq_len = 0`, ohne Gerätepuffer freizugeben.",
+    "params": [
+      "Anzahl der Transformer-Schichten.",
+      "Statische Batch-Größe `B`.",
+      "Anzahl der KV-Heads `H_kv`.",
+      "Maximale Kapazität der gecachten Sequenz.",
+      "Dimension pro Head `D_head`."
+    ],
+    "returns": "`append_zero_copy` liefert `(&K_cache, &V_cache, valid_len)`; `append_and_view` liefert geslicte Präfixkopien `(K_all, V_all)`.",
+    "errors": [
+      "`layer_idx >= n_layers` oder `pos_offset + s_new > max_seq_len`."
+    ],
+    "compare": {
+      "bad_title": "K/V bei jedem autoregressiven Token neu verketten",
+      "good_title": "append_zero_copy aktualisiert vorallozierte Gerätepuffer in place"
+    }
+  },
+  "layer-norm": {
+    "summary": "Affine Layer-Normalisierung über die letzte Dimension `d` mit lernbarem `weight` (gamma), `bias` (beta) und `eps`.",
+    "why": "Wird von BERT, ViT, DiT (AdaLN-Zero-Basisnormalisierung) und Encoder-Decoder-Transformern benötigt, die Aktivierungen vor der affinen Skalierung auf Mittelwert null und Einheitsvarianz zentrieren.",
+    "internals": "Implementiert `Module` und `UnaryModule` einschließlich `forward_infer_with_overlay` für LoRA-/Adapter-Parameterüberschreibungen. `weight` wird auf `1.0` und `bias` auf `0.0` initialisiert.",
+    "params": [
+      "Letzte Merkmalsdimension, über die normalisiert wird.",
+      "Epsilon für numerische Stabilität, das zur Varianz addiert wird."
+    ],
+    "returns": "Normalisierter Tensor mit derselben Form und demselben dtype wie die Eingabe `x`.",
+    "errors": [
+      "Die letzte Eingabedimension entspricht nicht `weight.dims()[0]`."
+    ],
+    "compare": {
+      "bad_title": "Manuelle Mean-/Std-Ops außerhalb des Autograd-Tapes",
+      "good_title": "Fusionierte LayerNorm registriert weight/bias-Blätter automatisch"
+    }
+  },
+  "linear": {
+    "summary": "Affine Projektionsschicht (`x @ weight^T + bias`) für 2D- (`[N, D_in]`) oder 3D-Eingaben (`[B, S, D_in]`) mit integrierter Unterstützung für alle 26 `QuantScheme`-Formate und `ParamOverlay`-Adapter.",
+    "why": "Lineare Projektionen dominieren die FLOPs in Transformern, MLPs und Diffusions-Backbones. Das Halten von `weight` in `[out_features, in_features]` entspricht PyTorch-Checkpoints, während `forward_train` 3D-Aktivierungen für exakte cuBLASLt-BF16-Tensor-Core-GEMMs auf 2D abflacht und `forward_infer` dichte F32-, typisierte BF16/F16/F64-, `BlockQuantized`- und `CustomQuant`-Gewichte transparent weiterleitet.",
+    "internals": "`forward_train` registriert `weight` (und optional `bias`) als Tape-Blätter, flacht 3D `[B, S, K]` auf `[B*S, K]` ab, führt `tape.matmul(x2d, &w, true)` aus und stellt `[B, S, out_features]` wieder her. `forward_infer_with_weights` verzweigt nach `!weight.is_dense()` (`quant_matmul`), F32-Fast-Path (`matmul`) oder typisiertem `matmul_typed`.",
+    "params": [
+      "Eingabekanaldimension (`D_in`).",
+      "Ausgabekanaldimension (`D_out`).",
+      "In Rust stehen `Linear::new` (ohne Bias) oder `Linear::new_with_bias` (null-initialisierter Bias) zur Verfügung.",
+      "Deterministischer PRNG zur Gewichtsinitialisierung mit `N(0, 1 / sqrt(in_features))`."
+    ],
+    "returns": "`forward_infer` liefert `[N, D_out]` oder `[B, S, D_out]`; `quantize_block` liefert eine quantisierte `Linear`-Schicht mit einem `BlockQuantized`-Gewichtstensor.",
+    "errors": [
+      "Eingaberang ist weder 2 noch 3, oder die letzte Dimension entspricht nicht `in_features`."
+    ],
+    "compare": {
+      "bad_title": "Getrennte Klassen für quantisierte vs. dichte Projektionen",
+      "good_title": "Einzelnes Linear unterstützt dicht, typisiert und 26 Quant-Schemata"
+    }
+  },
+  "llama-for-causal-lm": {
+    "summary": "Vollständiges autoregressives Sprachmodell (`Embedding -> N × LlamaBlock -> RmsNorm -> lm_head`) mit FP32-/`MixedBf16`-Training, Weight Tying, `Safetensors`-I/O, GGUF-Q4_0-Export und chunked Prefill/Decode.",
+    "why": "Demonstriert einen durchgängigen LLM-Stack ohne externe Abhängigkeiten in reinem Rust: deterministische, auf CPU und CUDA bit-identische Initialisierung, differenzierbares Training mit oder ohne geteilte Embeddings und direkter Deployment-Export.",
+    "internals": "Stellt `prefill`, `prefill_chunk` und `decode_step` über `&mut KvCache`, `save_safetensors`/`load_safetensors`, `export_gguf_q4_0` sowie `forward_backward_tied` mit gemeinsamem `tok_emb.weight` und `lm_head` bereit. Quantisierte mmap-Inferenz nutzt `QuantizedLlamaForCausalLM`.",
+    "params": [
+      "Validiertes Modellkonfigurations-Struct.",
+      "Deterministischer `SplitMix64`-Seed."
+    ],
+    "returns": "`forward_infer` / `decode_step` liefern Logits `[B, S, vocab_size]`; `forward_backward` liefert `(mean_loss, Vec<DenseTensor>)`.",
+    "errors": [
+      "`cfg.validate()` schlägt fehl oder der KV-Cache überschreitet `max_seq_len`."
+    ],
+    "compare": {
+      "bad_title": "Vollen Prompt-Forward-Durchlauf für jedes neue Token wiederholen",
+      "good_title": "prefill + decode_step nutzen vorallozierten KvCache wieder"
+    }
+  },
+  "mla-attention": {
+    "summary": "DeepSeek-V2/V3/R1 Multi-Head Latent Attention (MLA), die K/V in einen Niedrigrang-Latentvektor (`kv_lora_rank`) und Q in `q_lora_rank` komprimiert.",
+    "why": "Das Komprimieren von KV-Projektionen über `wkv_a` -> `c_kv` vor der Expansion über `wk_b`/`wv_b` senkt den KV-Cache-Bedarf bei Langkontext-LLMs drastisch. Dünn besetzte MLA-Varianten sind zusätzlich über `SparseAttentionBlock::gated_mla` verfügbar.",
+    "internals": "Nutzt `AttentionProjectionKind::MultiHeadLatent { wq_a, wq_b, wkv_a, wk_b, wv_b, ... }`. Berechnet `c_q = x W_{q,a}`, `q = c_q W_{q,b}`, `c_{kv} = x W_{kv,a}`, `k = c_{kv} W_{k,b}`, `v = c_{kv} W_{v,b}` und unterstützt zur Serving-Zeit `absorbed_mla_paged_attention` in `synop-compute`.",
+    "params": [
+      "Modelldimension und Query-/Key-/Value-Head-Anzahl.",
+      "Niedrigrang-Engpassdimension für Queries (`wq_a -> wq_b`).",
+      "Gemeinsame Niedrigrang-Latentdimension für Keys und Values (`wkv_a -> wk_b, wv_b`).",
+      "Q/K- und Value-Dimension pro Head (`qk_head_dim` muss für RoPE gerade sein)."
+    ],
+    "returns": "Ausgabe-Hidden-Tensor `[B, S, d_model]`.",
+    "errors": [
+      "Eine Dimension oder ein LoRA-Rang ist 0, oder `qk_head_dim` ist bei aktiviertem RoPE ungerade."
+    ],
+    "compare": {
+      "bad_title": "Voll expandierte K- und V-Tensoren für jeden Head cachen",
+      "good_title": "Niedrigrang-Latent-KV-Projektion komprimiert den Speicherbedarf"
+    }
+  },
+  "module-trait": {
+    "summary": "Zu 100 % dyn-kompatible Modul-Traits ohne assoziierte Typen (`Module`, `UnaryModule`, `PortModule`) für `Sequential`, `ResidualBlock`, Multi-Port-Routing über `TensorPacket` und Live-`ParamOverlay`-LoRA-/Quantisierungsinjektion.",
+    "why": "Der Verzicht auf assoziierte Typen verhindert Rust-`E0191`-Object-Safety-Fehler, sodass heterogene Schichten (`Vec<Box<dyn UnaryModule>>`) sauber ohne Downcasting kombiniert werden können. `forward_infer_with_overlay` erlaubt es Adaptern oder quantisierten Gewichten, Parameter ohne Veränderung eingefrorener Basisgewichte abzufangen.",
+    "internals": "`ExecMode` unterscheidet `Train` vs. `Eval`. `Sequential::push` verkettet beliebige `UnaryModule + 'static`. `UnaryPortAdapter` hebt jedes `UnaryModule` in ein `PortModule`, das über benannte Ports (`TensorPacket`) kommuniziert.",
+    "params": [
+      "Hierarchisches Parameterpfad-Präfix (verbunden über `join_param_path`).",
+      "Optionaler schreibgeschützter LoRA-/Adapter-/Quantisierungs-Gewichtsauflöser."
+    ],
+    "returns": "`named_parameters` liefert deterministische `(path, &tensor)`-Paare; `UnaryModule::forward_infer` liefert den Ausgabetensor.",
+    "errors": [
+      "Erforderlicher `TensorPacket`-Port fehlt in `PortModule::forward_ports`."
+    ],
+    "compare": {
+      "bad_title": "Trait mit assoziierten Typen blockiert heterogene Layer-Container",
+      "good_title": "Dyn-kompatible Module + UnaryModule + PortModule SPI"
+    }
+  },
+  "moe-block": {
+    "summary": "Zusammensetzbarer Mixture-of-Experts-Block, der Token-Projektion (`IdentityProjector` / `LatentBottleneckProjector`), Routing (`UniversalMoeRouter` mit `AuxLossFreeBiasState`), gruppierte `SwiGluExpertBank` und optionalen `SharedExpertBranch` vereint.",
+    "why": "Entkoppelt Router-Affinität (Softmax/Sigmoid), Lastverteilungsrichtlinie (Aux-Loss oder DeepSeek-V3-Aux-Loss-freie Bias-Updates), Dispatch-Strategie und latente Kompression, sodass Mixtral-, DeepSeek-V3- und latente MoE-Varianten ein einziges verifiziertes Modul teilen.",
+    "internals": "Führt `router.route` aus, um einen `MoeRoutingPlan` zu erzeugen, komprimiert Tokens über `MoeTokenProjector`, sofern `latent_dim` gesetzt ist, führt `SwiGluExpertBank::forward_grouped` gruppiert aus, addiert bei Aktivierung `SharedExpertBranch` und aktualisiert `AuxLossFreeBiasState` über `update_load_balance_bias`.",
+    "params": [
+      "Hidden-Dimension des Modells.",
+      "Gesamtzahl der gerouteten SwiGLU-Experten.",
+      "Anzahl der pro Token aktivierten Experten.",
+      "Zwischen-FFN-Dimension jedes gerouteten Experten.",
+      "Optionale dauerhaft aktive gemeinsame Expertenzweige und latenter Engpassrang."
+    ],
+    "returns": "`forward_moe` liefert `(output, telemetry)` einschließlich Lasten pro Experte und Aux-Balance-Metriken.",
+    "errors": [
+      "`top_k == 0`, `top_k > num_routed_experts` oder Formabweichung."
+    ],
+    "compare": {
+      "bad_title": "Softmax-Router ohne Lastverteilung fest verdrahten",
+      "good_title": "UniversalMoeBlock erfasst Telemetrie & Aux-Loss-freies Biasing"
+    }
+  },
+  "multi-head-attention": {
+    "summary": "Allgemeine Multi-Head Self-/Cross-Attention mit Bias (`wq`, `wk`, `wv`, `wo`) für kausale oder bidirektionale skalierte Skalarprodukt-Attention (`sdpa`).",
+    "why": "Bietet einen klaren, aus PyTorch vertrauten Baustein für Encoder-Decoder-Cross-Attention und klassische Transformer-Blöcke, bei denen Query- und Key-/Value-Sequenzen aus getrennten Tensoren (`q_in`, `kv_in`) stammen können.",
+    "internals": "Projiziert `q_in` und `kv_in` über bias-behaftete `Linear`-Schichten, formt zu `[B, S, H, D]` um, transponiert Dimensionen 1/2 zu `[B, H, S, D]`, führt `sdpa` aus, transponiert zurück und wendet `wo` an. Für GQA, MLA, RoPE, ALiBi oder QK-Norm empfiehlt sich `UniversalAttention`.",
+    "params": [
+      "Hidden-Dimension des Modells (muss durch `n_heads` teilbar sein).",
+      "Anzahl der Attention-Heads.",
+      "Wendet bei `true` eine obere dreieckige kausale Maske an."
+    ],
+    "returns": "Projizierter Ausgabetensor `[B, S_q, d_model]`.",
+    "errors": [
+      "Eingaberang ist nicht 3 oder `d_model` passt nicht zu den Projektionsdimensionen."
+    ],
+    "compare": {
+      "bad_title": "q@k^T/sqrt(d) + softmax manuell im Nutzercode schreiben",
+      "good_title": "MultiHeadAttention delegiert an Backend-gesteuertes sdpa"
+    }
+  },
+  "rms-norm": {
+    "summary": "Root-Mean-Square-Layer-Normalisierung (`weight: [d_model]`, `eps`) ohne Mittelwertzentrierung oder Bias für Pre-Norm und QK-Norm in modernen LLMs.",
+    "why": "Entfernt den Mittelwert-Reduktionsdurchlauf und den Bias-Tensor von `LayerNorm`, reduziert Speicherverkehr und Kernel-Latenz und bewahrt die Skaleninvarianz in `LlamaBlock` und `UniversalAttention` (`qk_norm`).",
+    "internals": "Initialisiert `weight` komplett mit Einsen (`[d_model]`). `forward_train` ruft `tape.rmsnorm(x, &w, self.eps)` auf und speichert das reziproke RMS (`rstd`) für den Backward-Durchlauf. `forward_infer` delegiert direkt an `synop_compute::rmsnorm`.",
+    "params": [
+      "Letzte normalisierte Merkmalsdimension.",
+      "Kleine positive Stabilitätskonstante innerhalb der Quadratwurzel."
+    ],
+    "returns": "`forward_infer` liefert den normalisierten Tensor mit identischer Form wie `x` (verwirft gecachtes `rstd`).",
+    "errors": [
+      "Die letzte Dimension von `x` stimmt nicht mit `weight.dims()[0]` überein."
+    ],
+    "compare": {
+      "bad_title": "Mean+Var-LayerNorm nutzen, wo der LLM-Checkpoint RMSNorm erwartet",
+      "good_title": "Fusioniertes RmsNorm entspricht direkt der LLaMA-/Qwen-Numerik"
+    }
+  },
+  "rope-module": {
+    "summary": "NeoX-Half-Split Rotary-Positional-Embedding-Operator auf `[B, H, S, D]` mit `pos_offset` für KV-Cache-Decode sowie `PositionEncodingKind::MultiAxisRope` und `partial_rope_fwd`.",
+    "why": "Bringt relative Token-Positionen über orthogonale 2D-Ebenenrotationen direkt in Q und K ein, ohne zusätzliche Tabellen für Sequenzlängen-Embeddings zu benötigen. `synop_compute::rope` vermeidet die Allokation gecachter sin-/cos-Tabellen in jedem Layer-Struct.",
+    "internals": "Dispatcht an `cpu::cpu_rope_f32` / `cuda::cuda_rope_f32` mit passendem `rope_bwd`-Gradientenkernel. Genutzt von `LlamaBlock`, `QuantizedLlamaBlock` und `UniversalAttention`. Partielle Rotationsdimensionen (z. B. MLA/DeepSeek) rufen `partial_rope_fwd` auf.",
+    "params": [
+      "4D-`[B, H, S, D]`-Query- oder Key-Tensor mit geradem `D`.",
+      "Basisfrequenz-Skalierungskonstante (`rope_theta`).",
+      "Start-Token-Positions-Offset für inkrementelles KV-Cache-Decoding."
+    ],
+    "returns": "Rotierter Tensor mit derselben Form und demselben dtype wie `x`.",
+    "errors": [
+      "`x.rank() != 4` oder ungerade Head-Dimension."
+    ],
+    "compare": {
+      "bad_title": "pos_offset beim inkrementellen Decoding vergessen",
+      "good_title": "cache.seq_len() übergeben für Rotation an echte Positionen"
+    }
+  },
+  "snn-lif-layers": {
+    "summary": "Neuromorphe Spiking-Neural-Network-Suite rund um `LifNeuron` mit Surrogatgradienten, erweitert um `PlifNeuron` mit lernbarem Decay, `AlifNeuron`/`AelifNeuron` mit adaptiver Schwelle, `IzhikevichNeuron`, `BitPackedSpikeLinear`, `EpropLinear`, `StdpSynapse` und `SpikformerBlock`.",
+    "why": "Ermöglicht ereignisgesteuertes, energiesparendes zeitliches Rechnen sowie biologische Online-Plastizität (`EpropLinear`, `StdpSynapse`) in reinem Rust mit deterministischer Surrogatgradienten-Backpropagation über die Zeit.",
+    "internals": "Das Kern-`LifNeuron` liegt in `domains.rs`; fortgeschrittene Neuronen (`PlifNeuron`, `AlifNeuron`, `AelifNeuron`, `IzhikevichNeuron`) und ereignisgesteuerte Schichten (`BitPackedSpikeLinear`, `EpropLinear`, `StdpSynapse`, `SpikformerBlock`, `AelifSpikingBlock`) befinden sich in `snn.rs`.",
+    "params": [
+      "Leak-/Abklingfaktor des Membranpotenzials.",
+      "Feuerschwelle für die Spike-Erzeugung.",
+      "Steilheit des Surrogatgradienten im Backward-Durchlauf."
+    ],
+    "returns": "`step_infer` / `step_train` liefern `(spikes, v_next)`-Tensoren passend zur Eingabeform.",
+    "errors": [
+      "Formabweichung zwischen Eingangsstrom `x` und vorherigem Membranzustand `v_prev`."
+    ],
+    "compare": {
+      "bad_title": "Nullgradient durch nicht-differenzierbaren Heaviside-Spike",
+      "good_title": "LifNeuron nutzt konfigurierbares Surrogatgradienten-Alpha"
+    }
+  },
+  "speculative-drafter": {
+    "summary": "Vereinheitlichtes L3-SPI für spekulative Decoding-Drafter: `MtpModuleChain` (sequentielle Multi-Token-Vorhersage), `DFlashBlockDiffusionDrafter` (parallele Blockdiffusion) und `DSparkConfidenceDrafter` (konfidenzgesteuertes paralleles Drafting), gepaart mit `HardwareAwareConfidenceScheduler`.",
+    "why": "Autoregressives Decoding ist durch die Speicherbandbreite begrenzt. Alle drei modernen Drafter-Paradigmen emittieren `DraftProposal`-Tokens und `q(x_k)`-Entwurfswahrscheinlichkeiten für mathematisch verlustfreies Rejection Sampling gegen das Ziel-LLM.",
+    "internals": "`MtpModuleChain` verkettet `MtpDepthHead`-Module und bietet `compute_mtp_training_loss`. `DFlashBlockDiffusionDrafter` entwirft einen ganzen Block parallel unter Nutzung injizierter Zielschicht-Kontexte. `DSparkConfidenceDrafter` kombiniert Niedrigrang-Konfidenzschätzung mit `HardwareAwareConfidenceScheduler`.",
+    "params": [
+      "Vokabulargröße und Hidden-Dimension des Zielmodells.",
+      "Anzahl der pro Schritt vorgeschlagenen Kandidaten-Draft-Tokens."
+    ],
+    "returns": "Enthält entworfene Token-IDs `[B][K]`, Draft-Wahrscheinlichkeiten `q(x_k)` `[B][K]` und `drafter_forward_passes`.",
+    "errors": [
+      "Hidden-State-Form passt nicht zu `d_model` oder Länge von `anchor_tokens` passt nicht zur Batch-Größe."
+    ],
+    "compare": {
+      "bad_title": "Getrennte Ad-hoc-Draft-Schleifen pro Algorithmus",
+      "good_title": "Vereinheitlichtes SpeculativeDrafter-SPI + HardwareAwareConfidenceScheduler"
+    }
+  },
+  "ssm-mamba": {
+    "summary": "Selektiver Zustandsraumblock im Mamba2-Stil über `[B, T, D]` mit gelerntem eingabeabhängigem `A`-Gate, `B`- und `C`-Projektionen, Residual-Addition und dem Operator `ssm_scan`.",
+    "why": "Bietet O(T)-Sequenzmischung ohne quadratischen Attention-Speicher. Lässt sich direkt in `Sequential` oder neben `LinearAttention` (`mamba2_ssd`, `retnet`, `gla`, `deltanet`, `gdn`, `kda`) in `HybridSequenceBlock` einsetzen.",
+    "internals": "Berechnet `a_gate = sigmoid(w_a(x))`, `b_in = w_b(x)`, `c_out = w_c(x)`, ruft `tape.ssm_scan` / `ssm_scan` auf, projiziert mit `w_out` und addiert `x`. Implementiert `Module` und `UnaryModule` einschließlich `forward_infer_with_overlay`.",
+    "params": [
+      "Hidden-Dimension `D` des Modells.",
+      "Dimension des rekurrenten Zustands."
+    ],
+    "returns": "Ausgabetensor mit Residual-Addition `[B, T, D]`.",
+    "errors": [
+      "Eingaberang ist nicht 3 oder letzte Dimension passt nicht zu `d_model`."
+    ],
+    "compare": {
+      "bad_title": "Explizite Python-Schleife über Zeitschritte für Rekurrenz",
+      "good_title": "SsmBlock führt fusioniertes ssm_scan über [B, T, D] aus"
+    }
+  },
+  "swiglu-mlp": {
+    "summary": "Gated-SwiGLU-Feed-Forward-Netzwerk (`w_gate`, `w_up`, `w_down`) auf Basis des fusionierten L1-Operators `synop_compute::swiglu` sowie gebatchter `SwiGluExpertBank` für MoE-Schichten.",
+    "why": "SwiGLU verbessert die LLM-Perplexität gegenüber Standard-GELU-/ReLU-MLPs bei gleicher Parameteranzahl (typischerweise `d_ffn ≈ 8/3 * d_model`). Die Fusion von `silu(gate) * up` halbiert den Speicherverkehr für Zwischenergebnisse im Vergleich zu getrennten Aktivierungs- und Multiplikationskerneln.",
+    "internals": "Unterstützt `forward_with_overlay` für LoRA-/Adapter-Ziele (`w_gate`, `w_up`, `w_down`) und wird innerhalb von `UniversalMoeBlock`, `SharedExpertBranch` und `LlamaBlock` (eingebettete Felder `w_gate`, `w_up`, `w_down`) wiederverwendet.",
+    "params": [
+      "Eingabe- und Ausgabe-Hidden-Dimension.",
+      "Zwischendimension der Gated-FFN-Expansion.",
+      "Deterministischer Initialisierer für die drei bias-freien `Linear`-Projektionen."
+    ],
+    "returns": "Projizierte FFN-Ausgabe mit derselben Form `[B, S, d_io]` oder `[N, d_io]` wie `x`.",
+    "errors": [
+      "Die letzte Eingabedimension entspricht nicht `d_io`."
+    ],
+    "compare": {
+      "bad_title": "Nicht fusioniertes SiLU gefolgt von getrennter Multiplikation",
+      "good_title": "Fusioniertes synop_compute::swiglu innerhalb von SwiGluExpert"
+    }
+  },
+  "transformer-block": {
+    "summary": "Einzelne Pre-RMSNorm-Transformer-Decoder-Schicht aus RoPE-Grouped-Query-Attention (`wq`, `wk`, `wv`, `wo`), Residual-Addition und Pre-RMSNorm-SwiGLU-MLP (`w_gate`, `w_up`, `w_down`).",
+    "why": "Bildet die wiederholbare Schichteinheit von `LlamaForCausalLM` und stellt HuggingFace-kompatible Parameternamen (`model.layers.{i}.self_attn.q_proj.weight` usw.) für direktes Laden von Safetensors und GGUF-Export bereit.",
+    "internals": "`forward_train` zeichnet jede Projektion, RoPE, kausales SDPA, SwiGLU und die Residual-Addition auf dem `Tape` auf. `forward_infer` akzeptiert `pos_offset` und einen optionalen `KvCache` (`append_zero_copy` + `sdpa_cached`).",
+    "params": [
+      "Modell-Hyperparameter-Konfiguration (`d_model`, `n_heads`, `n_kv_heads`, `d_ff`, `rope_theta`, `rms_eps`).",
+      "Optionaler KV-Cache + Schichtindex für inkrementelles `forward_infer`-Decoding."
+    ],
+    "returns": "Ausgabe-Hidden-State-Tensor `[B, S, d_model]`.",
+    "errors": [
+      "`LlamaConfig` besteht die Validierung nicht oder die KV-Cache-Kapazität wird überschritten."
+    ],
+    "compare": {
+      "bad_title": "Post-Norm-Reihenfolge destabilisiert tiefes Transformer-Training",
+      "good_title": "Pre-RMSNorm hält den Residual-Stream von Schicht 0 bis N unskaliert"
+    }
+  },
+  "weight-tying-and-init": {
+    "summary": "Deterministische Standard-Gewichtsinitialisierer (`xavier_uniform`, `xavier_normal`, `kaiming_uniform`, `kaiming_normal`, `trunc_normal`, `orthogonal`, `zeros`, `ones`, `constant`) sowie exaktes Autograd-Weight-Tying über `LlamaForCausalLM::forward_backward_tied`.",
+    "why": "Korrekte Fan-in-/Fan-out-Skalierung verhindert verschwindende oder explodierende Aktivierungen bei der Initialisierung, während das Teilen von `tok_emb.weight` mit `lm_head` genau `vocab_size × d_model` Parameter einspart und die exakte Fan-out-Gradientensummierung (`dW_emb + dW_lm_head`) sicherstellt.",
+    "internals": "`init::orthogonal` führt eine echte Gram-Schmidt-QR-Zerlegung aus. `forward_backward_tied` verwendet `leaves[0].clone()` (den Blattknoten von `tok_emb.weight`) als Gewichtsoperanden für `tape.matmul(&h2d, &shared_emb_leaf, true)`, sodass das Tape die Gradienten aus Embedding-Lookup und Logits-Projektion aufsummiert.",
+    "params": [
+      "Zielform des Gewichtstensors (`[out_features, in_features, ...]`).",
+      "Aktivierungs-Gain (Xavier) oder LeakyReLU-Steigung (Kaiming).",
+      "Deterministischer PRNG für identische Gewichte über mehrere Läufe hinweg."
+    ],
+    "returns": "Initialisierter `DenseTensor` auf `ctx`, oder `(mean_loss, grads)` in `forward_backward_tied` ohne den doppelten `lm_head`-Slot.",
+    "errors": [
+      "`trunc_normal` erhält `a >= b` oder ein Gradient eines geteilten Parameterblatts fehlt."
+    ],
+    "compare": {
+      "bad_title": "Zwei getrennte Blattknoten für geteilte Gewichte anlegen",
+      "good_title": "leaves[0] wiederverwenden, sodass Tape dW_emb + dW_lm_head summiert"
+    }
+  }
+}

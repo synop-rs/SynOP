@@ -1,0 +1,427 @@
+{
+  "_groups": {
+    "4. TypeScript, C99/C++20, Engines, Mobile & Docs": "4. TypeScript、C99/C++20、游戏引擎、移动端与文档",
+    "1. Rust Core Safety & Verification Gates": "1. Rust 核心安全与验证门禁",
+    "3. Python (uv + maturin + pytest)": "3. Python（uv + maturin + pytest）",
+    "2. SSOT 6-Language ABI Codegen (synop-xtask)": "2. SSOT 6 语言 ABI 代码生成（synop-xtask）"
+  },
+  "build-docs-verify": {
+    "summary": "重建全部 6 种语言版本的文档门户、13 个 API 参考分类、专用参考规范页面、内联 SVG、`llms.txt` 与 `llms-full.txt`，并校验 JSON 目录与内部链接。",
+    "why": "确保在编辑文档或公共 API 后，每个参考规范 JSON、实时提取的符号目录（>5,000 个符号）、本地化搜索索引以及内部超链接均保持有效。",
+    "cli_meta": {
+      "prerequisites": "仅需 Python 3 标准库（`python3`），无需任何第三方 Python 包。",
+      "flags": [
+        "在运行文档构建期间避免不必要的 GPU 可见性。",
+        "在生成完成后运行 `verify_built_site()`，校验 JSON 产物、符号数量（>5,000）、各语言 `search-index.json` 以及内部链接与 SVG。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`ValueError: Broken related spec links: [...]`",
+          "fix": "规范 JSON 的 `related` 数组中列出的每个 slug 都必须与 `docs/reference_specs/<category>/` 下已存在的规范 JSON 文件名/slug 一致。"
+        },
+        {
+          "symptom": "`RuntimeError: Broken internal links in docs/site: [...]`",
+          "fix": "检查报告出的 Markdown 指南或规范 JSON 字段中的相对路径，然后带 `--verify` 参数重新构建。"
+        }
+      ]
+    }
+  },
+  "cargo-clippy-workspace": {
+    "summary": "强制执行工作区 `clippy.toml` 规则，包括全局禁用 `core::cmp::PartialOrd::partial_cmp`，以防止 NaN 静默破坏排序结果。",
+    "why": "裸 `partial_cmp` 在遇到 `NaN` 时会返回 `None`，静默破坏 `sort_by` 与优先队列。工作区 `clippy.toml` 在所有 crate 中禁用该方法，并引导开发者改用 `FiniteF32`/`FiniteF64::cmp` 或在显式有限性校验后使用 `total_cmp`。",
+    "cli_meta": {
+      "prerequisites": "安装有 `clippy` 组件的 Rust 工具链（`rustup component add clippy`）。请在工作区根目录运行。",
+      "flags": [
+        "防止任何构建脚本或过程宏与 GPU 发生交互。",
+        "对 `Cargo.toml` 中列出的除排除成员外的全部工作区 crate 执行 lint 检查。",
+        "跳过 `synop-node` cdylib crate；该 crate 在 Node.js 之外链接时需要 Node-API 链接器标志。",
+        "向 `clippy-driver` 传递 `-D warnings`，使任何 lint 警告均以非零退出码导致命令失败。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`disallowed_methods`: use of a disallowed method `core::cmp::PartialOrd::partial_cmp`",
+          "fix": "按照 `clippy.toml` 的指示，替换为 `FiniteF32`/`FiniteF64::cmp`，或先校验有限性再调用 `f32::total_cmp` / `f64::total_cmp`。"
+        },
+        {
+          "symptom": "`error: no such command: clippy`",
+          "fix": "使用 `rustup component add clippy` 为当前工具链安装 Clippy。"
+        }
+      ]
+    }
+  },
+  "cargo-test-ffi": {
+    "summary": "验证纯 C99 ABI `PanicFirewall`、1032B `dlclose` 安全的 `!needs_drop` TLS `ErrorSlot`，以及全部 179 个固定布局 POD 的编译期大小断言。",
+    "why": "所有非 Rust 绑定（C99、C++20、Unreal Engine 5、C#/Unity、Java 23/KMP、Android、iOS）均链接至 `libsynop_ffi`。通过此门禁可保证 Panic 无法跨越 C 边界进行栈展开，且 POD 结构体布局保持 ABI 稳定。",
+    "cli_meta": {
+      "prerequisites": "工作区根目录下的 Rust 工具链（`rustc` / `cargo` >= 1.75）。在重建 C/C++20、.NET 或 JVM 绑定前运行。",
+      "flags": [
+        "将 C99 ABI 单元测试与活跃 GPU 进程隔离。",
+        "构建并测试 `synop-ffi` cdylib/staticlib crate。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "某个 POD 结构体的编译期大小/对齐断言失败",
+          "fix": "同步更新 `cpp/include/synop/synop_c*.h`、C# 与 Java FFM 绑定中对应的布局，随后使用 `xtask-codegen-check` 校验。"
+        },
+        {
+          "symptom": "下游 C++/C#/Java 测试因缺少符号而失败",
+          "fix": "`cargo test` 构建的是测试框架，不一定会更新独立的 `target/debug/libsynop_ffi.so`；运行外部测试套件前请先执行 `cargo build -p synop-ffi`。"
+        }
+      ]
+    }
+  },
+  "cargo-test-hal": {
+    "summary": "验证第 0 层 OS PAL 动态加载、CPU ISA 探测、MXCSR `DenormalGuard`、`DeviceAddr`/`DeviceBacking` NULL 拒绝机制以及 `blis_gemm_f32` 微内核。",
+    "why": "验证使 SynOP 在零厂商 GPU SDK 条件下可编译、且在缺少加速器驱动时无崩溃运行的硬件抽象边界。在修改后端发现、设备内存包装器或 CPU SIMD 内核后运行。",
+    "cli_meta": {
+      "prerequisites": "工作区根目录下的 Rust 工具链（`rustc` / `cargo` >= 1.75）。在 CPU 上运行，无需安装 CUDA、ROCm、Metal 或 Vulkan SDK。",
+      "flags": [
+        "屏蔽 CUDA GPU，使后端探测在不分配设备显存的情况下演练安全的 CPU 回退路径。",
+        "仅针对第 0 层硬件抽象 crate 及其单元与集成测试。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "非规约数/次正规数保护测试在仿真容器或非 x86 主机上失败",
+          "fix": "MXCSR FTZ/DAZ 位仅适用于 x86_64；请用 `uname -m` 确认主机架构并在目标 ISA 上运行原生测试。"
+        },
+        {
+          "symptom": "测试运行期间意外检测到 GPU 设备",
+          "fix": "确保 `CUDA_VISIBLE_DEVICES=` 直接作为命令前缀传入，而非在子 shell 中被丢弃。"
+        }
+      ]
+    }
+  },
+  "cargo-test-inspect": {
+    "summary": "测试 `ActiveSessionRegistry`、`NormChecker`、4 模式 `GradientChecker`（中心差分 + Richardson 4 阶）、`JacobianLens`、Linear CKA 以及 26 方案 Quant SQNR。",
+    "why": "在依赖数值诊断工具（有限差分梯度检查、分离式零开销钩子注册表、相似度指标与量化误差探针）排查模型训练问题之前，确保其结果准确可靠。",
+    "cli_meta": {
+      "prerequisites": "工作区根目录下的 Rust 工具链（`rustc` / `cargo` >= 1.75）。完全在 CPU 上执行。",
+      "flags": [
+        "禁用 GPU 可见性，以实现隔离的 CPU 诊断验证。",
+        "仅构建并测试 `synop-inspect` 诊断 crate。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "清理 `target/` 后编译变慢",
+          "fix": "`synop-inspect` 依赖于下层计算与 dtype crate；后续运行会复用 `target/debug` 中的增量产物。"
+        },
+        {
+          "symptom": "修改量化编解码器后出现数值容差不匹配",
+          "fix": "重新运行 `cargo test -p synop-inspect -- --nocapture` 查看精确 SQNR 数值，并与 `synop-dtype` 中的参考编解码器对比。"
+        }
+      ]
+    }
+  },
+  "cargo-test-translate": {
+    "summary": "在 `-D warnings` 严格模式下运行中央枢纽规范 IR JSON 往返测试、7 趟 `DialectVerifier`、11 个 HF 模型家族、`WeightTranslator` 置换、`HubOracle` 以及 58 算子 `RewriteRegistry` 测试。",
+    "why": "在通过 `pytest-translate-live-torch` 检查与真实 PyTorch/HuggingFace 的数值一致性之前，对整个 `N -> SynOP -> N` 转译枢纽强制执行零警告约束。",
+    "cli_meta": {
+      "prerequisites": "工作区根目录下的 Rust 工具链（`rustc` / `cargo` >= 1.75）。无需安装 Python 或 PyTorch。",
+      "flags": [
+        "严格在 CPU 上运行全部 `HubOracle` 与 IR 验证测试。",
+        "将该 crate 构建中的每一条 `rustc` 警告提升为硬编译错误。",
+        "仅针对中央枢纽转译器 crate。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "构建因死代码、未使用的导入或已弃用项警告而失败",
+          "fix": "`RUSTFLAGS=\"-D warnings\"` 会将警告视为错误。请直接修复警告，而不要移除该标志。"
+        },
+        {
+          "symptom": "设置 `RUSTFLAGS` 触发了整个工作区依赖的重新构建",
+          "fix": "Cargo 会根据 `RUSTFLAGS` 计算产物哈希；首次在空标志与 `-D warnings` 之间切换时出现此现象属正常情况。"
+        }
+      ]
+    }
+  },
+  "cargo-test-typed-tensor": {
+    "summary": "验证 `TypedTensor<Unverified|MaskSafe|Finite>` 的编译期类型状态转换、零字节幽灵标记大小以及 `MaskSafe -> Finite` softmax 净化门禁。",
+    "why": "在编译期阻止原始 `NaN`/`Inf` 注意力掩码或未经验证的激活值流入归约内核。每当修改 `crates/synop-compute/src/typed_tensor.rs`、定义域标量或数值校验锁存器时运行。",
+    "cli_meta": {
+      "prerequisites": "在仓库根目录运行 Rust 工具链（`rustc` / `cargo` >= 1.75，edition 2021）。无需 GPU 驱动或厂商 SDK。",
+      "flags": [
+        "隐藏 CUDA 设备，使 CPU 单元测试绝不触碰活跃的 GPU 训练或推理任务。",
+        "将编译与测试执行限制在 `synop-compute` 工作区 crate。",
+        "仅运行库单元测试，跳过集成测试二进制文件与文档测试。",
+        "由 libtest 框架执行的子串过滤器，仅运行 `typed_tensor` 模块下的测试。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`error: package ID specification 'synop-compute' did not match any packages`",
+          "fix": "请在 `Cargo.toml` 列出 `crates/synop-compute` 的 SynOP 工作区根目录下运行该命令。"
+        },
+        {
+          "symptom": "`0 passed; 0 failed; ... filtered out`",
+          "fix": "确认模块名过滤器与 `typed_tensor` 匹配，或移除过滤器以运行 `synop-compute` 的全部库测试。"
+        }
+      ]
+    }
+  },
+  "cpp-cmake-ctest": {
+    "summary": "构建 `libsynop_ffi` 并运行全部 14 个 `ctest` 目标，覆盖 C99 `-pedantic`、C++20、`-fno-exceptions -fno-rtti`、UE5 宏污染测试与 `synop-translate`。",
+    "why": "证明所有 C99 与 C++20 头文件在标准 C++20 以及嵌入式/游戏引擎 `-fno-exceptions -fno-rtti` 模式下均可于严格警告即错误标志（`-Wall -Wextra -Werror`）下无警告编译。",
+    "cli_meta": {
+      "prerequisites": "CMake >= 3.20、C99 与 C++20 编译器（GCC 或 Clang）以及 Rust 工具链（`rustc` / `cargo` >= 1.75）。由 `cpp/CMakeLists.txt` 配置。",
+      "flags": [
+        "覆盖库搜索路径的 CMake 缓存变量（默认为 `target/debug`；发布构建请设为 `$PWD/target/release`）。",
+        "在 `cpp/build` 下并行编译所有测试可执行文件。",
+        "打印详细测试输出并在 `ctest` 中捕获失败诊断信息。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`CMake Error: Could not find SYNOP_FFI_LIBRARY`",
+          "fix": "请先运行 `cargo build -p synop-ffi`；若使用 `--release` 构建，请传入 `-DSYNOP_FFI_LIB_DIR=$PWD/target/release`。"
+        },
+        {
+          "symptom": "直接运行二进制文件时报 `error while loading shared libraries: libsynop_ffi.so`",
+          "fix": "请通过 `ctest --test-dir cpp/build` 运行（使用 CMake `BUILD_RPATH`），或在移动库目录后重新配置 `cpp/build`。"
+        }
+      ]
+    }
+  },
+  "dotnet-test-and-unity-upm": {
+    "summary": "运行 `netstandard2.1` + `net8.0` C# 测试（`SynOP.Tests`、`SynOP.UnityAdapterTests`），验证零 `.asmdef` 冲突，并将托管与原生二进制文件暂存至 `unity/Packages/com.synop.runtime/`。",
+    "why": "在将包导入 Unity 之前，验证 C# `TreatWarningsAsErrors` 编译、兼容 IL2CPP 的 `netstandard2.1` 绑定、`Unsafe.SizeOf` POD 布局检查以及 Unity UPM 目录规则。",
+    "cli_meta": {
+      "prerequisites": ".NET 8 SDK（`dotnet`）、Rust 工具链（除非指定 `--skip-rust`），以及运行 `dotnet test` 前预先构建好的 `target/debug/libsynop_ffi.*`。",
+      "flags": [
+        "`pack_unity_upm.sh`：跳过 `cargo build -p synop-ffi`，直接暂存已有的原生二进制文件。",
+        "`pack_unity_upm.sh`：跳过 `dotnet build`，直接暂存已有的 `SynOP.dll`。",
+        "`pack_unity_upm.sh`：构建并暂存 `Debug` / `target/debug` 产物，而非 `Release` / `target/release`。",
+        "`pack_unity_upm.sh`：打印用法信息并退出。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`DllNotFoundException: Unable to load shared library 'synop_ffi'`",
+          "fix": "请先使用 `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi` 构建原生 Rust FFI 库。"
+        },
+        {
+          "symptom": "`ERROR: Unity forbids multiple .asmdef files in the same directory`",
+          "fix": "将每个 `.asmdef` 移至 `unity/Packages/com.synop.runtime/Runtime/` 下各自的独立目录，并确保每个目录至少包含一个 `.cs` 源文件。"
+        }
+      ]
+    }
+  },
+  "gradle-java-kmp-test": {
+    "summary": "基于 `libsynop_ffi` 运行 `:synop-java` 中的 JDK 23 Panama FFM（零 JNI）测试以及 `:synop-kmp` 中的 Kotlin Multiplatform JVM 一致性测试。",
+    "why": "强制执行零编译器警告（Java 为 `-Xlint:all -Werror`，Kotlin 为 `allWarningsAsErrors = true`），并在无需 Android SDK 或 macOS Xcode 的情况下在 JVM 上验证 Panama `Linker`/`MemorySegment` 绑定。",
+    "cli_meta": {
+      "prerequisites": "Gradle 可发现或处于激活状态的 JDK 23 工具链、`gradle` CLI，以及通过 `cargo build -p synop-ffi` 构建的 `libsynop_ffi`。`jvm/settings.gradle.kts` 仅在设置了 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 时启用 `:synop-android`。",
+      "flags": [
+        "使用 `jvm/` 多项目根目录执行 Gradle。",
+        "自动附带 `--enable-native-access=ALL-UNNAMED` 并设置 `SYNOP_REPO_ROOT` 运行 JUnit 5 测试。",
+        "运行面向 JVM 的 Kotlin Multiplatform `commonTest` + `jvmTest` 测试套件。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "Gradle 无法定位 Java 23 工具链",
+          "fix": "确认 `java -version` 输出为 JDK 23，或将 `JAVA_HOME` / `org.gradle.java.installations.paths` 指向 JDK 23 安装路径。"
+        },
+        {
+          "symptom": "加载 `libsynop_ffi` 时报 `UnsatisfiedLinkError`",
+          "fix": "请先使用 `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi` 构建 `libsynop_ffi`。"
+        }
+      ]
+    }
+  },
+  "maturin-develop": {
+    "summary": "以可编辑模式编译 Rust PyO3 扩展（`synop._core`），并使用 `uv` 将其安装到 `.venv`。",
+    "why": "每当 Rust crate 发生变化时重新构建原生桥接库，同时让 `python/synop/` 下的纯 Python 修改无需重新安装即可立即导入生效。",
+    "cli_meta": {
+      "prerequisites": "通过 `uv-venv-setup` 创建且已安装 `maturin` 的隔离 `.venv`，以及 Rust 工具链（`rustc` / `cargo` >= 1.75）。由 `pyproject.toml` 配置（`module-name = \"synop._core\"`，`features = [\"extension-module\"]`）。",
+      "flags": [
+        "将 Rust/PyO3 构建与活跃的 GPU 进程隔离。",
+        "以指向 `python/` 的可编辑模式构建并安装包。",
+        "将 Python 安装步骤委托给 `uv`，而非调用 `pip`。",
+        "构建优化后的原生内核，而非默认的 debug 配置。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`ImportError: cannot import name '_core' from 'synop'`",
+          "fix": "确保使用 `.venv/bin/python` 运行 Python（即 `maturin develop --uv` 安装 `synop._core` 所在的同一环境）。"
+        },
+        {
+          "symptom": "`maturin` 报告未找到 `uv` 或因寻找 `pip` 而失败",
+          "fix": "确认 `uv` 位于 `PATH` 中，并在命令行上保留 `--uv` 标志。"
+        }
+      ]
+    }
+  },
+  "pack-android-and-ios": {
+    "summary": "交叉编译 Android `libsynop_ffi.so`（`arm64-v8a`、`x86_64`）至 `jvm/synop-android/src/main/jniLibs/`，并为 iOS arm64 与模拟器打包 macOS/Xcode `SynOPFFI.xcframework`。",
+    "why": "直接从单一 `synop-ffi` crate 搭配纯 C99 头文件（`cpp/include/synop/synop_c*.h`）与 `ios/module.modulemap` 生成移动端原生产物。",
+    "cli_meta": {
+      "prerequisites": "Android：`ANDROID_NDK_HOME`（或 `ANDROID_NDK_ROOT`）、`cargo-ndk` 以及 rustup 目标 `aarch64-linux-android` + `x86_64-linux-android`。iOS：配备 Xcode（`xcodebuild`）的 macOS（`Darwin`）以及 rustup 目标 `aarch64-apple-ios` + `aarch64-apple-ios-sim`。",
+      "flags": [
+        "两个脚本均支持；构建 debug 二进制文件，而非默认的 release 配置。",
+        "`pack_android_aar.sh`：覆盖 `ANDROID_API_LEVEL`（默认 `26`）。",
+        "`pack_android_aar.sh`：仅构建 `arm64-v8a`，跳过 `x86_64`。",
+        "`pack_android_aar.sh`：Android NDK 目录路径（同时检查 `ANDROID_NDK_ROOT`）与目标 API 级别。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`[pack_ios_xcframework] ERROR: Building iOS XCFramework requires macOS + Xcode.`",
+          "fix": "在 Linux 上请仅运行 `./scripts/pack_android_aar.sh`，并在安装有 Xcode 的 macOS 运行器上执行 `./scripts/pack_ios_xcframework.sh`。"
+        },
+        {
+          "symptom": "`ANDROID_NDK_HOME is not set` 或 `cargo-ndk is required`",
+          "fix": "运行前请先导出 `ANDROID_NDK_HOME`，通过 `cargo install cargo-ndk` 安装 `cargo-ndk`，并添加对应的 Android rustup 目标。"
+        }
+      ]
+    }
+  },
+  "pack-unreal-plugin": {
+    "summary": "校验 `SynOP.uplugin`（UE 5.3+），构建 release 版 `libsynop_ffi`，并将 C/C++20 头文件、`synop_abi.h` 以及主机原生二进制文件暂存至 `unreal/Plugins/SynOP/`。",
+    "why": "打包符合 UnrealBuildTool 预期（`Linux`、`Mac` 或 `Win64`）的自包含 `Source/ThirdParty/SynOPFFI/` 目录布局，无需 Unreal Editor 编译 Rust。",
+    "cli_meta": {
+      "prerequisites": "`python3`（通过 `json.tool` 校验 `SynOP.uplugin`）、已生成的 `generated/include/synop_abi.h` 以及 Rust 工具链（除非传入 `--skip-rust`）。",
+      "flags": [
+        "跳过 `cargo build -p synop-ffi`，直接暂存 `target/<profile>/` 中已构建好的原生二进制文件。",
+        "构建并暂存 `target/debug` 产物，而非默认的 `release` 配置。",
+        "打印脚本用法并退出。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`ERROR: Generated ABI header not found: .../generated/include/synop_abi.h`",
+          "fix": "请先运行 `xtask-codegen`（`cargo run -p synop-xtask -- codegen`）以生成 `synop_abi.h`。"
+        },
+        {
+          "symptom": "`ERROR: No native synop_ffi binaries found in target/<profile>`",
+          "fix": "移除 `--skip-rust`，或以匹配的配置（`--release` 对比 debug）运行 `cargo build -p synop-ffi`。"
+        }
+      ]
+    }
+  },
+  "pytest-python-suite": {
+    "summary": "运行完整的零依赖 Python 测试套件，覆盖张量、神经网络层、推理服务、RL、诊断以及中央枢纽转译。",
+    "why": "确认 Python 接口层（`synop.*`）与编译后的 Rust 扩展（`synop._core`）保持一致，同时不引入 NumPy 或 PyTorch 等外部 ML 包。",
+    "cli_meta": {
+      "prerequisites": "通过 `uv-venv-setup` 配置的 `.venv`，且已通过 `maturin-develop` 将 `synop._core` 构建安装至 `.venv`。`pyproject.toml` 设置了 `testpaths = [\"tests/python\"]`。",
+      "flags": [
+        "隐藏 GPU，使 Python 测试可在共享 GPU 工作站上安全运行。",
+        "安静输出模式，仅显示紧凑的进度点与最终汇总计数。",
+        "运行 `tests/python/` 下的全部 pytest 模块。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`ModuleNotFoundError: No module named 'synop._core'`",
+          "fix": "在调用 pytest 之前运行 `maturin-develop`（`CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv`）。"
+        },
+        {
+          "symptom": "仅限 PyTorch 的测试在 `.venv` 中被跳过",
+          "fix": "这符合预期，因为 `.venv` 有意保持零依赖；请使用包含 `torch` 与 `transformers` 的独立环境运行 `pytest-translate-live-torch`。"
+        }
+      ]
+    }
+  },
+  "pytest-translate-live-torch": {
+    "summary": "跨真实 AST 摄入与 11 个 HF 模型家族运行实时数值等价测试，对比 PyTorch、HuggingFace `transformers` 与 SynOP 的 Rust `HubOracle`。",
+    "why": "验证转译后的模型与权重置换在数值上与真实的 PyTorch 和 `transformers.PreTrainedModel` 前向传播一致，而非仅依赖 mock 或字符串快照。",
+    "cli_meta": {
+      "prerequisites": "一个包含 `torch`、`transformers` 与 `pytest` 的独立 Python 环境，且编译好的 `synop._core` 扩展可从 `python/synop/` 导入（或已安装至该环境）。",
+      "flags": [
+        "强制在 CPU 上执行，避免实时 PyTorch 一致性检查干扰活跃的 GPU 任务。",
+        "直接将仓库中的 `python/synop` 包暴露给外部 `torch` 解释器。",
+        "通过目标解释器运行 pytest 并输出每项测试的详细信息。",
+        "针对中央枢纽转译器的端到端等价性测试模块。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`/path/to/torch-env/bin/python: No such file or directory`",
+          "fix": "将占位路径替换为你本地安装有 `torch` 与 `transformers` 的 Python 环境路径。"
+        },
+        {
+          "symptom": "`ImportError: cannot import name '_core'` 或 Python ABI 不匹配",
+          "fix": "编译后的 `synop._core*.so` 必须与 `torch` 环境的 Python 次版本号匹配；请使用 `maturin develop --uv` 针对该解释器版本重新构建，切勿改动正在运行中的训练环境。"
+        }
+      ]
+    }
+  },
+  "ts-build-and-test": {
+    "summary": "安装 TypeScript devDependencies，构建 Node-API v9 原生插件（`synop_node.node`），同步 `_opschema_generated.ts`，执行严格模式 `tsc` 编译并运行 `node --test`。",
+    "why": "基于编译后的 Rust 插件验证完整的 `@synop-rs/synop` ESM 包接口，并保持 `ts/src/_opschema_generated.ts` 与 `generated/ts/synop_opschema.ts` 同步。",
+    "cli_meta": {
+      "prerequisites": "Node.js >= 20.0.0（参见 `ts/package.json` 中的 `engines.node`）、`npm` 以及 Rust 工具链（`rustc` / `cargo` >= 1.75）。请在仓库根目录运行。",
+      "flags": [
+        "由 `ts/scripts/stage-native.mjs` 读取；暂存 `target/release/libsynop_node.*` 而非 `target/debug/`。",
+        "使 Rust 插件构建与 Node.js 测试执行均与 GPU 隔离。",
+        "在 `ts/package.json` 中定义为 `npm run build:ts && node --test dist/test/*.test.js`。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`Error: Native library not found at .../target/<profile>/libsynop_node.so`",
+          "fix": "确保 `cargo build -p synop-node` 的配置与 `SYNOP_PROFILE` 一致（若设置了 `SYNOP_PROFILE=release`，请传入 `--release`）。"
+        },
+        {
+          "symptom": "在 ESM 导入或 `using` 声明处出现语法或运行时错误",
+          "fix": "检查 `node -v`，并按 `ts/package.json` 要求升级至 Node.js >= 20.0.0。"
+        }
+      ]
+    }
+  },
+  "uv-venv-setup": {
+    "summary": "通过 `uv` 创建隔离的 Python 3.11 虚拟环境（`.venv`），仅安装 `maturin` 与 `pytest`，保持零外部 ML 依赖。",
+    "why": "保持 SynOP 核心 Python 测试环境整洁，证明本包可在未安装 NumPy 或 PyTorch 的情况下运行。SynOP 工作流统一使用 `uv`，避免直接调用裸 `pip`。",
+    "cli_meta": {
+      "prerequisites": "`PATH` 中已安装 `uv`，并具备获取 `maturin`（>=1.7,<2.0）与 `pytest`（>=8.0）的网络或缓存条件。`pyproject.toml` 要求 Python >= 3.11。",
+      "flags": [
+        "将虚拟环境解释器固定为 Python 3.11（兼容 `requires-python = \">=3.11\"`）。",
+        "项目本地虚拟环境的目标目录。",
+        "显式指定新建的 `.venv`，无需在 shell 中预先激活。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "主机上未找到 Python 3.11 解释器",
+          "fix": "执行 `uv python install 3.11` 让 `uv` 拉取解释器，然后重新运行该命令。"
+        },
+        {
+          "symptom": "与 `maturin` 版本约束不匹配",
+          "fix": "使用 `uv pip install --python .venv/bin/python 'maturin>=1.7,<2.0' 'pytest>=8.0'` 安装与 `pyproject.toml` 一致的开发依赖。"
+        }
+      ]
+    }
+  },
+  "xtask-codegen-check": {
+    "summary": "只读 CI 漂移检查门禁：若 6 个生成的 ABI 绑定文件中有任何一个与 `synop-opschema` 不一致，则以非零状态退出。",
+    "why": "在 Pull Request 合并前拦截遗漏的重新生成或对 `generated/` 的手动编辑。不会向磁盘写入任何文件。",
+    "cli_meta": {
+      "prerequisites": "工作区根目录下的 Rust 工具链（`rustc` / `cargo` >= 1.75），且已存在 `generated/` 目录下的文件。",
+      "flags": [
+        "将验证构建与活跃 GPU 设备隔离。",
+        "将 `synop-xtask` 切换为严格的逐字节比较模式，不修改任何文件。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "`[synop-xtask] ERROR: drift detected in <path>`",
+          "fix": "运行 `xtask-codegen`（`cargo run -p synop-xtask -- codegen`），并将更新后的生成文件与你的 `synop-opschema` 改动一并提交。"
+        },
+        {
+          "symptom": "`[synop-xtask] ERROR: missing generated file <path>`",
+          "fix": "运行 `xtask-codegen` 以在 `generated/` 下物化全部 6 个绑定产物。"
+        }
+      ]
+    }
+  },
+  "xtask-codegen": {
+    "summary": "直接从 `synop-opschema` SSOT 确定性地重新生成全部 6 个语言目标（`generated/{include,python,ts,csharp,java,kotlin}`）的算子表与 ABI 头文件。",
+    "why": "消除跨 Rust、C99/C++20、Python、TypeScript、C#、Java 与 Kotlin 的手工重复枚举 ID、结构体大小与操作码元数据。每次编辑 `crates/synop-opschema/` 中的任何算子、标志或 schema 常量后请立即运行。",
+    "cli_meta": {
+      "prerequisites": "工作区根目录下的 Rust 工具链（`rustc` / `cargo` >= 1.75）。无需任何外部生成器二进制文件。",
+      "flags": [
+        "将主机端构建执行与 GPU 设备隔离。",
+        "运行直接消费 `synop_opschema::CoreOpTableView` 的工作区代码生成二进制 crate。",
+        "在 `--` 之后传入的子命令标签，指示写入模式（除非传入 `--check`，否则该二进制会写入全部 6 个输出）。"
+      ],
+      "troubleshooting": [
+        {
+          "symptom": "运行 `xtask-codegen` 后 TypeScript 仍看到旧的算子常量",
+          "fix": "运行 `node ts/scripts/stage-native.mjs`（或 `ts-build-and-test`）以将 `generated/ts/synop_opschema.ts` 复制到 `ts/src/_opschema_generated.ts`。"
+        },
+        {
+          "symptom": "Unreal Engine 插件头文件 `GeneratedInclude/synop_abi.h` 已过期",
+          "fix": "重新运行 `pack-unreal-plugin`（`./scripts/pack_unreal_plugin.sh --skip-rust`）以重新暂存最新生成的头文件。"
+        }
+      ]
+    }
+  }
+}

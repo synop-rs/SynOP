@@ -1,0 +1,591 @@
+{
+  "_groups": {
+    "1. Training Framework & Replay Buffers": "1. Framework d'entraînement et tampons de rejeu",
+    "2. All 20 Live Universal RL Trainers": "2. Les 20 entraîneurs RL universels en direct"
+  },
+  "advantage-estimators": {
+    "summary": "Estimateurs d'avantage et de retour relatifs au groupe et par trajectoire : `GrpoGroupNormalizer` (GRPO / Dr.GRPO), `RlooEstimator`, `GaeEstimator`, `monte_carlo_returns` et `n_step_td_targets`.",
+    "why": "Partagés entre LLM RLVR, Flow-GRPO, Video-GRPO, Audio-LM GRPO et le PPO de contrôle afin que chaque entraîneur utilise des lignes de base identiques accumulées en `f64` et des vérifications `NumericFirewall`.",
+    "internals": "Toutes les réductions s'accumulent en `f64` avant reconversion vers `f32`. Les groupes singletons (`K == 1`) retournent `0.0` dans `RlooEstimator`. `GaeEstimator` normalise les avantages lorsque `normalize == true && n > 1` avec le dénominateur `std + 1e-8`, tout en conservant `returns = gae + values[t]` non normalisés.",
+    "params": [
+      "Identifiant de groupe d'invite par échantillon de rollout (groupé de manière déterministe par `BTreeMap`).",
+      "Récompenses scalaires finies alignées sur `group_ids` ou sur les étapes de trajectoire.",
+      "`true` = GRPO standard ; `false` = Dr.GRPO (supprime le biais de difficulté `1 / std`).",
+      "Constante de stabilité ajoutée à l'écart-type du groupe.",
+      "Facteur d'actualisation pour `GaeEstimator`, `monte_carlo_returns` et `n_step_td_targets`.",
+      "Paramètre de décroissance de trace GAE (`gae_lambda` en Python)."
+    ],
+    "returns": "`grpo_advantages` et `rloo_advantages` retournent les avantages par échantillon ; `GaeEstimator::compute` retourne `GaeOutput { advantages, returns }`.",
+    "errors": [
+      "Tranche `rewards` vide.",
+      "Incohérence de longueur entre `group_ids`/`rewards` ou `rewards`/`values`/`dones`.",
+      "Scalaire d'entrée ou de sortie non fini détecté par `ensure_finite_*`."
+    ],
+    "compare": {
+      "bad_title": "Diviser des groupes à variance nulle par un epsilon minuscule",
+      "good_title": "Lignes de base non biaisées Dr.GRPO et RLOO"
+    }
+  },
+  "audio-lm-dpo-trainer": {
+    "summary": "Entraîneur hors ligne d'optimisation par préférences appariées pour les LM parole/audio (`PreferencePair<AudioLmRollout>`) prenant en charge `Sigmoid`, `Ipo`, `Cdpo` et `SimPo` sur des flux pondérés de texte et de codebooks RVQ.",
+    "why": "Normalise indépendamment chaque flux par sa longueur par défaut (`length_normalize = true`) afin que de longues trames audio ne noient pas les courts jetons de transcription dans la marge de préférence.",
+    "internals": "`weighted_scalar_and_factors` réduit séparément le texte et chaque flux de codebook RVQ, forme un score scalaire normalisé par les poids pour chaque énoncé, appelle `dpo_loss` et répartit les facteurs exacts de règle de chaîne dans les gradients aplatis des log-probabilités audio.",
+    "params": [
+      "Température inverse de préférence (doit être finie et `> 0.0`).",
+      "`Sigmoid`, `Ipo`, `Cdpo { label_smoothing }` ou `SimPo { gamma }`.",
+      "Poids appliqué à la moyenne des log-probabilités du canal texte.",
+      "Poids par canal de codebook RVQ.",
+      "Normalise chaque flux par son propre nombre de jetons ou de trames."
+    ],
+    "returns": "Émet les métriques : `audio_lm_dpo/loss`, `audio_lm_dpo/accuracy`, `audio_lm_dpo/margin`, `train/grad_norm`.",
+    "errors": [
+      "`beta <= 0.0` ou `beta` non fini.",
+      "Tranche `pairs` vide."
+    ],
+    "compare": {
+      "bad_title": "Sommer le texte et 4 flux RVQ sans normalisation de longueur",
+      "good_title": "Normalisation de longueur par flux avant DPO pondéré"
+    }
+  },
+  "audio-lm-grpo-trainer": {
+    "summary": "Entraîneur GRPO pour modèles de langage audio multi-codebooks (style Moshi, Qwen2.5-Omni, CosyVoice) combinant texte + codebooks RVQ pondérés et pénalité d'alignement duplex du débit de parole audio-texte.",
+    "why": "Équilibre l'exactitude sémantique (jetons texte / couche RVQ grossière 0) et la fidélité acoustique (couches RVQ fines `1..Q-1`) tout en pénalisant les silences excessifs ou les débits de parole précipités.",
+    "internals": "Réorganise `[text..., cb0..., cb1..., ...]` via `unflatten_audio_log_probs`, applique `audio_text_alignment_loss` pour façonner les récompenses, calcule les avantages de groupe et appelle `rvq_multi_codebook_grpo_loss`.",
+    "params": [
+      "Poids de perte sur le flux de jetons texte/transcription.",
+      "Poids par couche RVQ des codebooks sémantiques grossiers aux codebooks acoustiques fins.",
+      "Poids de pénalité d'alignement duplex audio-texte (`0.0` désactive).",
+      "Plage acceptable de débit de parole en trames de codec par jeton texte."
+    ],
+    "returns": "Émet les métriques : `audio_lm_grpo/loss`, `audio_lm_grpo/kl`, `audio_lm_grpo/clip_fraction`, `audio_lm_grpo/raw_reward_mean`, `audio_lm_grpo/alignment_penalty`, `audio_lm_grpo/mean_duration_sec`, `audio_lm_grpo/mean_codebooks`, `train/grad_norm`.",
+    "errors": [
+      "Charge utile non-`AudioLm`, `group_size == 0` ou `ppo_epochs == 0`.",
+      "La longueur aplatie des log-probabilités diffère de `text + sum(codebooks)`."
+    ],
+    "compare": {
+      "bad_title": "Pondérer également les 8 codebooks RVQ (dégrade l'intelligibilité)",
+      "good_title": "Décroissance hiérarchique texte/codebook + bande d'alignement"
+    }
+  },
+  "audio-lm-opd-trainer": {
+    "summary": "Entraîneur de distillation on-policy pour Audio-LM prenant en charge `SpeechToSpeech` (enseignant texte + RVQ complet) et le mode cross-modal `TextTeacherToAudioStudent` (enseignant LLM texte seul + ancre acoustique `ReferencePolicy`).",
+    "why": "Transfère les capacités de raisonnement et de suivi d'instructions d'un puissant LLM texte seul directement vers un Codec-LM vocal sans dégrader le naturel de la voix ni le timbre du locuteur.",
+    "internals": "En mode `SpeechToSpeech`, les log-probabilités de l'enseignant sont dépliées sur le texte et les codebooks. En mode `TextTeacherToAudioStudent`, l'enseignant texte supervise uniquement `text_ids` tandis que `with_acoustic_ref` ancre les couches RVQ acoustiques contre la dérive.",
+    "params": [
+      "`SpeechToSpeech` ou mode cross-modal `TextTeacherToAudioStudent`.",
+      "Divergence de distillation appliquée aux flux supervisés.",
+      "Poids sur la perte de distillation du canal texte.",
+      "Poids par codebook RVQ.",
+      "Poids KL d'ancrage maintenant les codebooks acoustiques proches de `acoustic_ref` en mode cross-modal."
+    ],
+    "returns": "Émet les métriques : `audio_lm_opd/loss`, `audio_lm_opd/text_loss`, `audio_lm_opd/audio_loss`, `train/grad_norm`.",
+    "errors": [
+      "Charge utile non-`AudioLm` ou `TrainConfig` invalide.",
+      "Tranche `prompts` vide."
+    ],
+    "compare": {
+      "bad_title": "Distiller un LLM texte sans ancre KL acoustique",
+      "good_title": "TextTeacherToAudioStudent avec acoustic_ref figé"
+    }
+  },
+  "callback-chain": {
+    "summary": "Diffusion télémétrique composable (`CallbackChain`), enregistreur en mémoire (`HistoryCallback`) et garde Welford contre les pics et valeurs non finies (`DiagnosticsCallback`) émettant des instantanés `TrainEvent`.",
+    "why": "Connecte directement chaque entraîneur de la couche 6 à W&B, TensorBoard, OpenTelemetry ou aux rapports forensiques HTML/Markdown/JSON de `synop-inspect` avec arrêt anticipé propre via `CallbackAction::StopTraining`.",
+    "internals": "`CallbackChain::emit` invoque chaque callback enregistré même si un précédent retourne `StopTraining`, puis retourne `StopTraining` si l'un d'eux l'a demandé. `DiagnosticsCallback` maintient des suivis `OnlineWelfordState` distincts pour `loss` et `grad_norm` et appelle optionnellement un hook `DiagnosticsProbeFn` pour les sondes Jacobien/Gradient/Norme.",
+    "params": [
+      "Étiquette intégrée dans les instantanés diagnostiques JSON/Markdown/HTML exportés.",
+      "Pas d'inspection sur `TrainEvent::StepEnd` (borné à `>= 1`).",
+      "Capacité circulaire bornée des entrées `DiagnosticsSnapshot` conservées.",
+      "Seuil de z-score Welford déclenchant des alertes `Warn` sur `loss` et `grad_norm`.",
+      "Retourne `CallbackAction::StopTraining` dès qu'un constat `Critical` survient."
+    ],
+    "returns": "Retourne `Continue` ou `StopTraining`. `DiagnosticsCallback` expose `export_latest_json()`, `export_latest_markdown()` et `export_latest_html()`.",
+    "errors": [
+      "Tout scalaire dans `metrics` est `NaN` ou `Inf` (constat `metric_non_finite`).",
+      "Après 5 étapes d'échauffement, le z-score de `loss` ou `grad_norm` dépasse `spike_z_threshold`."
+    ],
+    "compare": {
+      "bad_title": "Ignorer les pics NaN jusqu'à ce que la perte affiche nan pendant des heures",
+      "good_title": "Détection automatique des pics Welford et arrêt propre"
+    }
+  },
+  "checkpoint-store": {
+    "summary": "SPI de points de contrôle indépendant du framework (`CheckpointPort`), DTO d'instantané (`CheckpointMeta`, `CheckpointSnapshot`) et implémentation par défaut sans E/S `InMemoryCheckpointStore`.",
+    "why": "Garde les entraîneurs découplés des SDK de stockage objet (S3, GCS, NFS, registres safetensors). Les services externes implémentent trois méthodes étroites tandis que les tests s'exécutent en mémoire sans accès disque.",
+    "internals": "`InMemoryCheckpointStore` protège une `BTreeMap<String, CheckpointSnapshot>` derrière `std::sync::Mutex`, en récupérant proprement les verrous empoisonnés via `unwrap_or_else(|e| e.into_inner())`. Les entraîneurs tels que `GrpoTrainer` et `SftTrainer` appellent automatiquement `save` lorsque `checkpoint_every` se déclenche et émettent `TrainEvent::CheckpointSaved`.",
+    "params": [
+      "Instantané `step`, `tag`, `weight_generation` et métriques scalaires `metrics`.",
+      "Tenseurs de paramètres nommés aplatis en tranches `f32` little-endian.",
+      "Blobs binaires opaques pour les moments d'optimiseur, métadonnées de rejeu ou étiquettes d'adaptateur.",
+      "Identifiant logique de point de contrôle passé à `load`."
+    ],
+    "returns": "`save` retourne l'étiquette/URI persistée ; `load` retourne un clone de `CheckpointSnapshot` ; `list_tags` retourne les noms d'étiquettes triés.",
+    "errors": [
+      "L'étiquette `tag` demandée n'existe pas dans `InMemoryCheckpointStore` ou le stockage dorsal échoue."
+    ],
+    "compare": {
+      "bad_title": "Coder en dur des dumps pickle dans les boucles d'entraînement",
+      "good_title": "SPI CheckpointPort plat et zéro pickle"
+    }
+  },
+  "diffusion-dpo-trainer": {
+    "summary": "Entraîneur hors ligne d'optimisation par préférences pour paires génératives image (`T = 1`) et vidéo (`T > 1`) utilisant des marges d'erreur de débruitage face à une prédiction de vitesse/bruit de référence figée.",
+    "why": "Aligne directement des modèles de diffusion ou de flux à partir de jeux de données de préférences visuelles `(chosen, rejected)` sans nécessiter de modèle de récompense en ligne ni de log-probabilités de pas SDE.",
+    "internals": "Interroge `policy.compute_log_probs(&samples)` pour obtenir les prédictions aplaties de vitesse/bruit courantes (se replie sur `pair.*.pred_velocity_or_eps` si vide), compare les écarts d'erreur MSE par rapport à `ref_velocity_or_eps` dans `diffusion_dpo_loss` et moyenne les gradients sur `pairs.len()`.",
+    "params": [
+      "LR partagé, écrêtage de gradient et graine.",
+      "Température inverse (`500..5000` pour MSE pixel/latent ; `1..10` pour vitesse de flux normalisée)."
+    ],
+    "returns": "Émet les métriques : `diffusion_dpo/loss`, `diffusion_dpo/margin`, `diffusion_dpo/accuracy`, `train/grad_norm`.",
+    "errors": [
+      "`beta <= 0.0` ou `beta` non fini.",
+      "Tranche `pairs` vide."
+    ],
+    "compare": {
+      "bad_title": "Utiliser le beta=0.1 des LLM sur une MSE de diffusion brute",
+      "good_title": "Adapter l'échelle de beta à la grandeur de la MSE cible"
+    }
+  },
+  "dmd-trainer": {
+    "summary": "Distillation par appariement de distributions à deux échelles de temps (`DmdTrainer`) compressant des générateurs diffusion/flux en 50 étapes vers 1 à 4 étapes à l'aide d'un enseignant de score réel figé, d'un critique de score factice en ligne, d'un discriminateur GAN optionnel et d'une ancre ODE optionnelle.",
+    "why": "Aligne directement la distribution marginale du générateur dans l'espace latent bruité (`s_fake - s_real`) sans trajectoires ODE appariées en mode DMD2 pur.",
+    "internals": "Génère `x_fake = G_theta(z, c, 1.0)`, re-bruite via le flux rectifié `x_t = (1 - t) * x_fake + t * eps` (`t` borné à `[1e-4, 1 - 1e-4]`), exécute `fake_score_steps_per_gen_step` pas de critique, un pas de critique GAN optionnel, puis appelle `apply_generator_step`.",
+    "params": [
+      "Taux d'apprentissage du critique de score factice en ligne (doit être fini et `> 0.0`).",
+      "Mises à jour du critique par mise à jour du générateur (généralement `3..5` en DMD2).",
+      "Normalise `(s_fake - s_real)` par `mean(|x_fake - s_real|)`.",
+      "Poids optionnel de la perte générateur GAN DMD2 (`0.0` désactive la tête).",
+      "Poids optionnel d'ancrage par régression ODE appariée DMD."
+    ],
+    "returns": "Émet les métriques : `dmd/loss`, `dmd/score_matching_loss`, `dmd/fake_critic_loss`, `dmd/anchor_loss`, `dmd/gan_critic_loss`, `dmd/gan_gen_loss`, `train/grad_norm`.",
+    "errors": [
+      "`fake_score_lr <= 0.0` ou `TrainConfig` invalide.",
+      "Tranche `batch` vide.",
+      "`x0.len() != eps.len()` lors du re-bruitage en flux rectifié."
+    ],
+    "compare": {
+      "bad_title": "Mises à jour 1:1 générateur/critique provoquant un effondrement de modes",
+      "good_title": "Suivi du critique à deux échelles de temps avec gradient normalisé"
+    }
+  },
+  "dpo-trainer": {
+    "summary": "Entraîneur unifié de préférences hors ligne prenant en charge 6 objectifs via `PreferenceAlgorithm` : `Sigmoid` DPO, `Ipo`, `Cdpo`, `SimPo` (sans référence), `Orpo` (sans référence) et `Kto` non apparié (`train_kto_step`).",
+    "why": "S'entraîne directement sur des paires statiques `(chosen, rejected)` ou des journaux binaires pouce haut/bas sans lancer de moteur de rollout en ligne. `SimPo` et `Orpo` suppriment le modèle de référence figé pour économiser la VRAM.",
+    "internals": "`reduce_seq_logp` moyenne les log-probabilités par jeton lorsque `length_normalize || force_avg` (`SimPo`/`Orpo`). `dpo_loss` et `orpo_loss` calculent les marges scalaires exactes et distribuent les gradients analytiques sur les jetons choisis et rejetés avant d'appeler `policy.apply_step`.",
+    "params": [
+      "Température inverse mettant à l'échelle les marges de log-ratio (doit être finie et `> 0.0`).",
+      "`Dpo(Sigmoid|Ipo|Cdpo|SimPo)`, `Orpo { lambda }` ou `Kto { ... }`.",
+      "Divise la log-probabilité de séquence par la longueur de réponse (forcé automatiquement pour `SimPo` et `Orpo`).",
+      "Modèle de référence figé (`None` autorisé pour `SimPo` et `Orpo`)."
+    ],
+    "returns": "Métriques appariées : `dpo/loss`, `dpo/accuracy`, `dpo/margin`, `dpo/chosen_reward`, `dpo/rejected_reward`, `train/grad_norm`. Métriques KTO : `kto/loss`, `train/grad_norm`.",
+    "errors": [
+      "`beta <= 0.0`, `beta` non fini ou appel à `train_step` lorsque `algorithm` vaut `Kto`.",
+      "Tranche `pairs` ou `batch` vide."
+    ],
+    "compare": {
+      "bad_title": "Utiliser le DPO en somme brute sur des paires bruitées de longueurs inégales",
+      "good_title": "SimPO (sans référence) ou IPO normalisé par longueur"
+    }
+  },
+  "dqn-trainer": {
+    "summary": "Entraîneur off-policy Double-DQN pour espaces d'actions discrets intégrant une décroissance linéaire epsilon-gloutonne, la perte de Huber, les mises à jour de priorités `ReplayBuffer`/PER et la synchronisation cible dure ou de Polyak.",
+    "why": "Élimine le biais de surestimation du DQN classique en sélectionnant les actions `argmax` avec le réseau Q en ligne et en les évaluant avec le réseau Q cible.",
+    "internals": "Sélectionne une action aléatoire avec une probabilité `epsilon()` via un PRNG déterministe dédié (`seed ^ 0xD00D_F00D`). Calcule la perte de Huber Double-DQN et appelle automatiquement `replay.update_priorities` lorsqu'il est associé à `PrioritizedReplayBuffer`.",
+    "params": [
+      "Facteur d'actualisation.",
+      "Taille de lot et transitions d'échauffement avant l'entraînement.",
+      "Cadence de synchronisation cible et facteur de Polyak (`1.0` = copie dure).",
+      "Delta de transition de la perte de Huber.",
+      "Calendrier de décroissance linéaire de l'exploration epsilon-gloutonne."
+    ],
+    "returns": "Émet les métriques : `dqn/loss`, `dqn/epsilon`, `dqn/mean_step_reward`, `dqn/env_steps`, `train/grad_norm`.",
+    "errors": [
+      "L'environnement n'expose pas `ActionSpace::Discrete(n)` avec `n > 0`.",
+      "Récompense d'environnement non finie."
+    ],
+    "compare": {
+      "bad_title": "Max DQN classique sur Q cible (surestime Q)",
+      "good_title": "Double-DQN + Huber + retour de priorité PER"
+    }
+  },
+  "dreamer-trainer": {
+    "summary": "Entraîneur RL basé modèle du monde (`DreamerTrainer`) associant `WorldModelBackend` (têtes de dynamique RSSM/récompense/continuation), `Env` et `ReplayBuffer` avec l'imagination latente `dreamer_lambda_returns`.",
+    "why": "Apprend le comportement uniquement dans de courts rollouts latents imaginés (`imagination_horizon`) au lieu de solliciter de manière excessive des simulateurs ou robots réels lents et fragiles.",
+    "internals": "Agit dans l'environnement réel via `world.act_real`, stocke les transitions dans `replay`, met à jour le modèle du monde sur des lots de rejeu, exécute `imagine_rollouts(start_obs, imagination_horizon)`, calcule `dreamer_lambda_returns` et les avantages `rets - values`, puis appelle `update_actor_critic_imagined`. S'associe aux noyaux `symlog` / `symexp` et `world_dynamics_kl_loss` à bits libres.",
+    "params": [
+      "Taux d'apprentissage pour les têtes de dynamique RSSM, encodeur, récompense et continuation.",
+      "Taille de lot de rejeu et pas d'échauffement avant les mises à jour du modèle du monde.",
+      "Longueur de rollout d'imagination latente `H` (doit être `>= 1`).",
+      "Facteurs d'actualisation et de mélange lambda-return pour `dreamer_lambda_returns`."
+    ],
+    "returns": "Émet les métriques : `dreamer/total_loss`, `dreamer/world_model_loss`, `dreamer/dynamics_kl`, `dreamer/actor_loss`, `dreamer/critic_loss`, `dreamer/real_step_reward`, `dreamer/env_steps`, `train/grad_norm`.",
+    "errors": [
+      "`imagination_horizon == 0`, `batch_size == 0` ou `TrainConfig` invalide.",
+      "Récompense réelle, statistique du modèle du monde ou avantage imaginé non fini."
+    ],
+    "compare": {
+      "bad_title": "Mises à jour sans modèle sur des épisodes robotiques rares et coûteux",
+      "good_title": "Imagination latente RSSM + retours lambda + symlog"
+    }
+  },
+  "env-ppo-trainer": {
+    "summary": "Entraîneur PPO on-policy pour environnements vectorisés liant `ControlActorCritic` et `VecEnv` (`SyncVecEnv`) avec amorçage `GaeEstimator` par environnement pour le contrôle discret ou continu.",
+    "why": "Pilote des simulateurs Gymnasium, MuJoCo, IsaacLab, Unity ML-Agents, UE5 ou Android JNI à travers un unique cœur PPO en Rust.",
+    "internals": "Réinitialise tous les environnements avec `config.train.seed` dans `new()`. Chaque `train_step` collecte `horizon * num_envs` transitions, calcule la GAE par environnement avec amorçage terminal et exécute `ppo_epochs` mises à jour invoquant `ppo_clip_loss` et `agent.update`.",
+    "params": [
+      "Pas d'horizon collectés par environnement avant chaque mise à jour.",
+      "Passes de mise à jour PPO écrêtée sur `rollout_steps * num_envs` transitions.",
+      "Facteur d'actualisation pour la GAE par environnement.",
+      "Coefficient de décroissance de trace GAE.",
+      "Borne d'écrêtage du ratio PPO.",
+      "Coefficient MSE de valeur et poids du bonus d'entropie."
+    ],
+    "returns": "Émet les métriques : `env_ppo/loss`, `env_ppo/value_loss`, `env_ppo/clip_fraction`, `env_ppo/mean_step_reward`, `env_ppo/episodes_completed`, `env_ppo/env_steps_total`, `train/grad_norm`.",
+    "errors": [
+      "`rollout_steps == 0`, `ppo_epochs == 0` ou `TrainConfig` invalide.",
+      "Récompense non finie issue de `VecEnv::step_all`."
+    ],
+    "compare": {
+      "bad_title": "Mélanger plusieurs environnements dans une seule passe GAE plate",
+      "good_title": "GAE de trajectoire par environnement avec masques de fin"
+    }
+  },
+  "flow-grpo-trainer": {
+    "summary": "Entraîneur GRPO unifié pour diffusion/flux image et vidéo sur trajectoires latentes 5D `[B, T, C, H, W]` (`T == 1` image, `T > 1` vidéo) avec `video_early_step_boost` pour les étapes de mouvement global.",
+    "why": "Optimise des récompenses esthétiques, VQA, OCR ou physiques non différentiables directement sur les log-probabilités des pas de débruitage SDE sans rétropropager à travers l'échantillonneur.",
+    "internals": "Vérifie que chaque échantillon est une `DenoisingTrajectory`, suit la fraction vidéo (`traj.is_video()`), calcule les avantages de groupe et applique `ddpo_flow_grpo_loss` avec `ref_policy` optionnelle et pondération `video_early_step_boost` sur les pas de débruitage précoces.",
+    "params": [
+      "Trajectoires de débruitage échantillonnées par invite (`>= 1`).",
+      "Bornes plus serrées d'écrêtage du ratio SDE pour le flow matching.",
+      "Poids de régularisation KL de référence.",
+      "`StandardGrpo`, `DrGrpo` ou `Rloo`.",
+      "Amplification multiplicative des poids sur les pas de débruitage précoces lorsque `T > 1`."
+    ],
+    "returns": "Émet les métriques : `flow_grpo/loss`, `flow_grpo/kl`, `flow_grpo/clip_fraction`, `flow_grpo/reward_mean`, `flow_grpo/video_ratio`, `flow_grpo/mean_frames`, `train/grad_norm`.",
+    "errors": [
+      "`group_size == 0`, `ppo_epochs == 0` ou échantillons non-`DenoisingTrajectory`.",
+      "`prompts` vide ou le rollout a retourné 0 trajectoire."
+    ],
+    "compare": {
+      "bad_title": "Réutiliser des bornes LLM larges (0.2) sur des SDE de flux sensibles",
+      "good_title": "Écrêtage SDE serré à 0.1 + amplification précoce pour la vidéo"
+    }
+  },
+  "grad-accum-controller": {
+    "summary": "Compteur d'accumulation par micro-lot avec état (`GradAccumController`) associé à l'écrêtage global en place de norme L2 des gradients (`clip_grad_norm_l2`).",
+    "why": "Découple la taille de lot effective de la mémoire du périphérique tout en maintenant la mise à l'échelle d'accumulation (`1 / accum_steps`) et l'écrêtage de norme L2 accumulé en f64 uniformes entre hôtes Rust, Python et C99.",
+    "internals": "`GradAccumController` remet `micro_step` à `0` et incrémente `optimizer_step` dès que `micro_step >= accum_steps`. `accum_scale()` retourne `1.0 / (accum_steps as f32)` afin que les boucles hôtes divisent les pertes par micro-lot de manière cohérente. `clip_grad_norm_l2` laisse les gradients intacts lorsque `norm <= max_norm`.",
+    "params": [
+      "Micro-lots par pas d'optimiseur ; borné à `>= 1` dans `new()`.",
+      "Tampon de gradient plat mutable écrêté en place par `clip_grad_norm_l2`.",
+      "Seuil maximal autorisé de la norme L2 globale."
+    ],
+    "returns": "`record_micro_step` retourne `true` uniquement à la frontière de pas ; `clip_grad_norm_l2` retourne la norme L2 avant écrêtage en `f64`.",
+    "errors": [
+      "`clip_grad_norm_l2` accumule les carrés en `f64` et vérifie `norm > 0.0` avant la mise à l'échelle."
+    ],
+    "compare": {
+      "bad_title": "Accumuler les carrés en f32 (déborde au-delà de 1e19)",
+      "good_title": "Réduction de norme globale en f64 avant remise à l'échelle"
+    }
+  },
+  "grpo-trainer": {
+    "summary": "Entraîneur RLVR en ligne sans critique et relatif au groupe prenant en charge `StandardGrpo`, `DrGrpo` et `Rloo`, DAPO Clip-Higher asymétrique (`clip_low`, `clip_high`), KL de Schulman (`K1`/`K2`/`K3`), points de contrôle et `WeightSyncPort`.",
+    "why": "Entraîneur principal de post-entraînement pour les récompenses vérifiables en mathématiques, code et usage d'outils. Supprimer le réseau critique divise la VRAM par deux tout en gardant des lignes de base relatives au groupe stables sur des chaînes de raisonnement de longueur variable.",
+    "internals": "Exécute `rollout.generate(prompts, group_size)` -> `reward_fn.score(&samples)` -> `ref_policy.ref_log_probs` optionnel -> calcul des avantages de groupe -> `ppo_epochs` appels à `grpo_loss` et `policy.apply_step` -> émet `TrainEvent::RolloutEnd` et `StepEnd` -> `CheckpointPort::save` et `WeightSyncPort::sync_weights` optionnels. Fournit également `train_prompt_batches` pour les boucles multi-étapes.",
+    "params": [
+      "LR partagé, `max_grad_norm`, `seed`, `checkpoint_every` et `weight_sync_every`.",
+      "Complétions échantillonnées par invite (`K`, généralement `8..16` pour RLVR).",
+      "Passes de substitut écrêté sur le même lot de rollout.",
+      "Bornes d'écrêtage asymétriques ; définir `clip_high = 0.28` pour DAPO Clip-Higher.",
+      "Poids de pénalité KL de référence (`0.0..0.04`).",
+      "Estimateur `K1`, `K2` ou `K3` non négatif.",
+      "`StandardGrpo`, `DrGrpo` ou `Rloo`."
+    ],
+    "returns": "Émet les métriques : `rollout/reward_mean`, `rollout/sample_count`, `grpo/loss`, `grpo/kl`, `grpo/clip_fraction`, `grpo/reward_mean`, `train/grad_norm` et `train/stop_requested` optionnel.",
+    "errors": [
+      "`group_size == 0`, `ppo_epochs == 0` ou `TrainConfig` invalide.",
+      "Tranche `prompts` vide ou le backend de rollout a retourné 0 échantillon.",
+      "Le nombre de résultats de récompense diffère du nombre d'échantillons."
+    ],
+    "compare": {
+      "bad_title": "Écrêtage symétrique avec biais 1/std sur les longues CoT",
+      "good_title": "Dr.GRPO + DAPO Clip-Higher + KL K3 non négative"
+    }
+  },
+  "kl-divergence-losses": {
+    "summary": "Noyaux analytiques purs de perte et de gradient avec écrêtage de log-ratio dans `[-20, 20]` : `kl_divergence` (`K1`/`K2`/`K3`), `ppo_clip_loss`, `grpo_loss`, `opd_divergence_loss` et `opd_hybrid_advantage`.",
+    "why": "Calcule des signaux `dL / d(log_prob)` exacts en Rust à partir de log-probabilités échantillonnées scalaires, éliminant les logits de vocabulaire complet sur RPC tout en empêchant le débordement de `exp()` et la dérive KL négative.",
+    "internals": "`clamped_exp(x)` restreint les exposants à `[-20.0, 20.0]` en `f64`. `grpo_loss` délègue à `ppo_clip_loss` avec `entropy_coef = 0.0`. `opd_hybrid_advantage` borne `log_t - log_s` à `[-10.0, 10.0]` avant de former `rl_weight * A_rl + opd_weight * (log_t - log_s)`. Dans `GeneralizedJsd` et `SkewKl`, les log-probabilités de mélange utilisent l'astuce log-sum-exp.",
+    "params": [
+      "Log-probabilités par jeton de la politique courante.",
+      "Log-probabilités de rollout de la politique comportementale.",
+      "Log-probabilités optionnelles d'une politique de référence figée pour la pénalité KL.",
+      "Bornes d'écrêtage asymétriques PPO/DAPO `[1 - clip_low, 1 + clip_high]`.",
+      "Estimateur de Schulman : `K1`, `K2` ou `K3` non négatif à faible variance.",
+      "`ReverseKl`, `ForwardKl`, `GeneralizedJsd { beta }` ou `SkewKl { alpha }`."
+    ],
+    "returns": "Retourne les scalaires de perte, `clip_fraction`, `approx_kl` / `mean_log_ratio` et les gradients analytiques exacts `log_prob_grads` / `student_log_prob_grads`.",
+    "errors": [
+      "`new_log_probs` ou `student_log_probs` vide.",
+      "Longueurs incohérentes entre les tranches de politique, ancienne, référence, enseignant ou poids.",
+      "Entrées non finies ou sorties invalidées."
+    ],
+    "compare": {
+      "bad_title": "exp(log_ref - log_pi) non borné débordant vers Inf",
+      "good_title": "Schulman K3 non négatif borné à [-20, 20]"
+    }
+  },
+  "opd-trainer": {
+    "summary": "Entraîneur de distillation on-policy / distillation de connaissances généralisée n'interrogeant que les log-probabilités scalaires échantillonnées de l'enseignant (`ReverseKl`, `ForwardKl`, `GeneralizedJsd`, `SkewKl`) avec mode hybride optionnel **OPD + RLVR** (`with_reward_fn`).",
+    "why": "Élimine le biais d'exposition hors ligne en échantillonnant depuis l'étudiant tout en évitant le transfert des logits de vocabulaire complet sur RPC. Attacher une récompense de vérificateur mélange des signaux denses de jetons enseignants et des récompenses finales éparses.",
+    "internals": "L'étudiant échantillonne des trajectoires, l'enseignant n'évalue que les identifiants de jetons échantillonnés via `TeacherPolicy::teacher_log_probs`. Lorsque `with_reward_fn` et `rl_weight > 0.0` sont configurés, `opd_hybrid_advantage` combine `rl_weight * A_rl` et `(log_t - log_s)` dans `grpo_loss`.",
+    "params": [
+      "Complétions étudiantes générées par invite (`>= 1`).",
+      "`ReverseKl`, `ForwardKl`, `GeneralizedJsd { beta }` ou `SkewKl { alpha }`.",
+      "Échelle sur le gradient de divergence pure `d(D)/d(log pi_s)`.",
+      "Poids sur le substitut écrêté hybride OPD+RLVR (`0.0` = OPD pur).",
+      "Plage d'écrêtage PPO utilisée lorsque `rl_weight > 0.0`."
+    ],
+    "returns": "Émet les métriques : `opd/loss`, `opd/distill_loss`, `opd/rl_loss`, `opd/mean_log_ratio`, `opd/reward_mean` optionnel, `train/grad_norm`.",
+    "errors": [
+      "`group_size == 0` ou `TrainConfig` invalide.",
+      "Le nombre de log-probabilités enseignant ou étudiant diffère du nombre de rollouts."
+    ],
+    "compare": {
+      "bad_title": "Diffuser les 128k logits de l'enseignant par jeton sur RPC",
+      "good_title": "Log-probabilités scalaires échantillonnées de l'enseignant + Reverse-KL K3"
+    }
+  },
+  "ppo-trainer": {
+    "summary": "Entraîneur acteur-critique PPO-RLHF au niveau jeton combinant façonnage de récompense KL par jeton, `GaeEstimator` (`gamma`, `gae_lambda`), substitut de politique écrêté, régression de valeur et bonus d'entropie.",
+    "why": "À utiliser lorsqu'un modèle de récompense neuronal appris ou une attribution de crédit dense sur les jetons bénéficie d'une tête de valeur dédiée `V(s_t)` plutôt que de lignes de base de séquence relatives au groupe.",
+    "internals": "Génère 1 complétion par invite (`rollout.generate(prompts, 1)`), façonne `token_rewards[t] = -kl_coef * KL(old, ref)` avec récompense terminale ajoutée à `t_len - 1`, calcule un `GaeOutput` normalisé et exécute `ppo_epochs` mises à jour appelant `ppo_clip_loss` plus la perte de valeur MSE sur `policy.compute_values`.",
+    "params": [
+      "Époques de mise à jour acteur-critique par lot de rollout.",
+      "Facteur d'actualisation par jeton.",
+      "Paramètre de compromis biais-variance GAE.",
+      "Écrêtage symétrique du ratio de politique `epsilon`.",
+      "Coefficient de pondération de la perte de valeur MSE.",
+      "Poids du bonus d'entropie de Monte-Carlo par échantillon.",
+      "Pénalité KL par jeton soustraite des récompenses de jeton avant la GAE."
+    ],
+    "returns": "Émet les métriques : `ppo/loss`, `ppo/value_loss`, `ppo/clip_fraction`, `ppo/reward_mean`, `train/grad_norm`.",
+    "errors": [
+      "Le rollout a retourné des échantillons non-`TokenRollout` ou `TrainConfig` est invalide.",
+      "Tranche `prompts` vide."
+    ],
+    "compare": {
+      "bad_title": "Ignorer le façonnage KL par jeton avec un RM proxy",
+      "good_title": "Pénalité KL par jeton injectée dans la GAE + perte critique"
+    }
+  },
+  "prioritized-replay-buffer": {
+    "summary": "Tampon Prioritized Experience Replay (PER) proportionnel avec échantillonnage stratifié par segment, mises à jour de priorité par erreur TD et poids d'échantillonnage d'importance normalisés par le maximum.",
+    "why": "Concentre le budget de gradient off-policy sur les transitions à forte surprise (`|TD error| + eps`) tout en recuisant `beta` vers `1.0` pour éliminer le biais d'échantillonnage dans `DqnTrainer` et `SacTrainer`.",
+    "internals": "Les nouvelles insertions reçoivent `max_priority.powf(alpha).max(1e-5)` afin que les transitions inédites soient échantillonnées au moins une fois. L'échantillonnage stratifié partitionne `total_p` en `batch_size` segments égaux, tire une cible uniforme par segment et calcule `w_i = (N * P(i))^(-beta) / max_j w_j`. `update_priorities` définit `p_i = (|td_error| + 1e-5)^alpha`.",
+    "params": [
+      "Capacité du tampon circulaire (doit être `>= 1`).",
+      "Exposant de priorisation dans `[0.0, 1.0]` (`0.0` = uniforme).",
+      "Exposant initial d'échantillonnage d'importance dans `[0.0, 1.0]`, modifiable via `set_beta`.",
+      "Graine PRNG `SplitMix64` déterministe."
+    ],
+    "returns": "Retourne `ReplayBatch` avec `weights` normalisés dans `(0, 1]` par division par `max_w` du lot.",
+    "errors": [
+      "`capacity == 0`, ou `alpha` / `beta` hors de `[0.0, 1.0]`.",
+      "Appel à `sample()` sur un tampon vide ou avec `batch_size == 0`.",
+      "`indices.len() != td_errors.len()` dans `update_priorities`."
+    ],
+    "compare": {
+      "bad_title": "Échantillonner les transitions à forte erreur TD sans correction de biais IS",
+      "good_title": "Poids d'importance normalisés par le maximum avec recuit de beta"
+    }
+  },
+  "refl-trainer": {
+    "summary": "Entraîneur d'affinage direct sur récompense différentiable (`ReflTrainer`) rétropropageant `d(reward) / d(prediction)` depuis un SPI `DifferentiableReward` avec régularisation optionnelle par ancre MSE.",
+    "why": "Efficacité en échantillons supérieure aux méthodes de gradient de politique dès lors que la récompense (par ex. ImageReward, HPSv2, PickScore, tête physique) est différentiable.",
+    "internals": "Combine le gradient d'ancre MSE issu de `refl_direct_reward_loss` avec `-reward_scale * d_rew_d_pred`, valide la finitude via `ensure_finite_f32`, moyenne par `1 / trajectories.len()` et appelle `policy.apply_step`.",
+    "params": [
+      "Poids multipliant `-reward` et `-d(reward)/d(pred)`.",
+      "Poids de l'ancre MSE contre la dérive par rapport à `ref_velocity_or_eps`.",
+      "Horizon de troncature DRaFT-K rapporté sous `refl/trunc_steps`."
+    ],
+    "returns": "Émet les métriques : `refl/loss`, `refl/reward_mean`, `refl/trunc_steps`, `train/grad_norm`.",
+    "errors": [
+      "Tranche `trajectories` vide.",
+      "`d_rew_d_pred.len()` diffère de la longueur de prédiction.",
+      "Gradient de récompense ou gradient combiné non fini."
+    ],
+    "compare": {
+      "bad_title": "Optimiser -reward sans aucune ancre (hacking par sursaturation)",
+      "good_title": "Rétropropagation tronquée + ancre MSE de référence"
+    }
+  },
+  "reward-trainer": {
+    "summary": "Entraîneur de modèle de récompense par paires de Bradley-Terry optimisant des scores scalaires de préférence choisi vs rejeté avec marge optionnelle `m`.",
+    "why": "Ajuste des modèles de récompense scalaires appris sur des paires de préférences humaines pour alimenter `PpoTrainer` ou `CompositeReward` lorsque des vérificateurs programmatiques ne sont pas disponibles.",
+    "internals": "Privilégie `model.compute_values(&samples)` (lecture de la valeur scalaire finale du jeton) lorsqu'elle est non vide ; sinon se replie sur la moyenne de `model.compute_log_probs(&samples)`. Distribue uniformément les gradients scalaires choisi/rejeté sur la longueur de la réponse.",
+    "params": [
+      "LR partagé, écrêtage de gradient et graine.",
+      "Marge de préférence optionnelle `m >= 0` soustraite de `r_chosen - r_rejected`."
+    ],
+    "returns": "Émet les métriques : `rm/loss`, `rm/accuracy`, `rm/margin`, `rm/chosen_mean`, `rm/rejected_mean`, `train/grad_norm`.",
+    "errors": [
+      "Tranche `pairs` vide.",
+      "Score ou gradient non fini retourné par `bradley_terry_reward_loss`."
+    ],
+    "compare": {
+      "bad_title": "Entraîner un RM sur des sommes brutes de log-probabilités biaisées par la longueur",
+      "good_title": "Tête de valeur explicite + perte Bradley-Terry avec marge"
+    }
+  },
+  "sac-trainer": {
+    "summary": "Entraîneur off-policy Soft Actor-Critic à double critique Q, température d'entropie automatique (`auto_alpha`), `ReplayBuffer` enfichable et mises à jour cibles douces de Polyak (`tau`).",
+    "why": "Forte efficacité en échantillons pour la robotique continue coûteuse et les tâches de contrôle réel où chaque pas d'environnement compte.",
+    "internals": "Collecte `collect_steps` transitions continues dans `replay`. Dès que `replay.len() >= learning_starts.max(batch_size)`, calcule les cibles de Bellman douces à double Q, appelle `update_critics`, `update_actor`, un pas optionnel `sac_alpha_loss` sur `log_alpha` et `soft_update_targets(tau)`.",
+    "params": [
+      "Facteur d'actualisation de Bellman doux.",
+      "Taux de mise à jour cible de Polyak dans `[0.0, 1.0]`.",
+      "Taille de lot de rejeu et pas d'échauffement avant le début des mises à jour de gradient.",
+      "Température d'entropie initiale `alpha`.",
+      "Active le réglage par descente de gradient duale de `log_alpha` vers `target_entropy`.",
+      "Entropie cible (conventionnellement `-dim(A)`).",
+      "Pas d'apprentissage pour les mises à jour de `log_alpha`."
+    ],
+    "returns": "Émet les métriques : `sac/critic_loss`, `sac/actor_loss`, `sac/alpha_loss`, `sac/alpha`, `sac/mean_step_reward`, `sac/env_steps`, `train/grad_norm`.",
+    "errors": [
+      "`batch_size == 0` ou `tau` hors de `[0.0, 1.0]`.",
+      "Récompense d'environnement non finie."
+    ],
+    "compare": {
+      "bad_title": "Critique Q unique avec température fixe",
+      "good_title": "Cible min à double Q + alpha d'entropie auto-ajusté"
+    }
+  },
+  "scm-trainer": {
+    "summary": "Entraîneur de distillation de modèle de cohérence en temps continu (`sCM`) sur interpolation sphérique TrigFlow avec perte Pseudo-Huber et échauffement linéaire de la tangente.",
+    "why": "Impose l'auto-cohérence de trajectoire `G_theta(x_t, c, t) == stop_grad(G_theta(x_{t-dt}, c, t-dt))` à l'aide d'un unique `GeneratorBackend` — aucun critique de score factice séparé n'est nécessaire.",
+    "internals": "Interpole `x_t = cos((pi/2) t) x_0 + sin((pi/2) t) eps`. Lorsque `t_low <= 1e-4`, utilise l'échantillon propre exact `x_0` comme cible limite ; sinon interroge `generator.generate(x_lo, c, t_low)`. Calcule `scm_consistency_loss` pondérée par `warmup = min((step + 1) / tangent_warmup_steps, 1.0)`.",
+    "params": [
+      "LR partagé, écrêtage de gradient et graine.",
+      "Constante de transition Pseudo-Huber `c`.",
+      "Étapes d'échauffement linéaire faisant monter l'échelle de cohérence de `0 -> 1`."
+    ],
+    "returns": "Émet les métriques : `scm/loss`, `scm/warmup_scale`, `train/grad_norm`.",
+    "errors": [
+      "Tranche `batch` vide.",
+      "`clean_sample.len() != noise.len()` dans `trigflow_state`."
+    ],
+    "compare": {
+      "bad_title": "Perte de cohérence L2 non échauffée divergeant tôt",
+      "good_title": "Perte Pseudo-Huber avec échauffement linéaire de tangente"
+    }
+  },
+  "self-forcing-video-trainer": {
+    "summary": "Entraîneur de distillation vidéo causale autorégressive éliminant le biais d'exposition en conditionnant chaque bloc sur les **propres blocs précédemment générés par l'étudiant** avec appariement de score DMD causal, perte de continuité aux frontières et troncature optionnelle `grad_horizon_chunks`.",
+    "why": "Les longs modèles vidéo en flux continu dérivent rapidement sous teacher forcing. Les auto-rollouts self-forcing exposent l'étudiant à son propre historique de cache KV/latent pendant la distillation.",
+    "internals": "Appelle de façon autorégressive `generator.generate(noise_k, concat(prompt_cond, prev_chunk), t_k)`, re-bruite chaque bloc indépendamment avec son pas de temps Diffusion Forcing, met à jour le `ScoreCriticBackend` en ligne et rétropropage les gradients DMD plus ceux de continuité aux frontières inter-blocs sur l'horizon de gradient actif.",
+    "params": [
+      "Taux d'apprentissage du critique de score factice en ligne.",
+      "Mises à jour du critique à deux échelles de temps par mise à jour du générateur.",
+      "Normalise la magnitude du gradient de score DMD.",
+      "Poids de pénalité de continuité de raccord entre les blocs `k - 1` et `k`.",
+      "Si `Some(h)`, seuls les `h` derniers blocs reçoivent directement des gradients DMD."
+    ],
+    "returns": "Émet les métriques : `self_forcing/loss`, `self_forcing/dmd_loss`, `self_forcing/fake_critic_loss`, `self_forcing/boundary_loss`, `self_forcing/total_chunks`, `train/grad_norm`.",
+    "errors": [
+      "Tranche `batch` vide.",
+      "Les longueurs de `chunk_noises`, `chunk_diff_noises` et `chunk_timesteps` diffèrent ou valent 0."
+    ],
+    "compare": {
+      "bad_title": "Appliquer le teacher forcing sur des blocs vidéo durant la distillation",
+      "good_title": "Auto-rollout étudiant + continuité aux frontières + plafond d'horizon"
+    }
+  },
+  "sft-trainer": {
+    "summary": "Entraîneur de Supervised Fine-Tuning utilisant une entropie croisée masquée uniquement sur la complétion (`sft_masked_ce_loss`), suivi de perplexité, callbacks et sauvegardes périodiques optionnelles via `CheckpointPort`.",
+    "why": "Sert d'étape de démarrage à froid avant RLVR ou DPO, en annulant les gradients sur les jetons d'invite lorsque `completion_only = true` afin de concentrer la capacité sur les réponses de l'assistant.",
+    "internals": "Normalise les gradients CE par échantillon par `1 / active_tokens`, puis moyenne les gradients sur le lot (`1 / batch.len()`). Sauvegarde automatiquement des étiquettes de point de contrôle au format `sft_step_{step}` lorsque `checkpoint_every` se déclenche.",
+    "params": [
+      "LR partagé, écrêtage de gradient, graine et `checkpoint_every`.",
+      "Applique `sample.loss_mask` pour annuler la perte/gradients des jetons d'invite ; `false` entraîne tous les jetons."
+    ],
+    "returns": "Émet les métriques : `sft/loss`, `sft/perplexity` (`exp(min(loss, 20))`), `sft/active_tokens`, `train/grad_norm` et `train/stop_requested` optionnel.",
+    "errors": [
+      "`batch` vide ou 0 entrée `true` dans `loss_mask`.",
+      "Incohérence du nombre de `log_probs` ou de la longueur du masque."
+    ],
+    "compare": {
+      "bad_title": "Calculer la perte CE sur les invites système génériques",
+      "good_title": "Masquage uniquement sur la complétion via loss_mask"
+    }
+  },
+  "train-config": {
+    "summary": "Configuration de boucle minimale agnostique du domaine (`TrainConfig`), carte ordonnée de métriques scalaires (`MetricMap`) et énumération unifiée `FrameworkError` partagée par les 20 entraîneurs RL.",
+    "why": "Les orchestrateurs externes conservent le contrôle du chargement des données, de l'ordonnancement et de la topologie distribuée tandis que chaque entraîneur valide de façon cohérente le taux d'apprentissage, l'accumulation de gradient et les seuils d'écrêtage avant tout pas.",
+    "internals": "`FrameworkError` définit 11 variantes structurées (`InvalidConfig`, `ShapeMismatch`, `EmptyBatch`, `RolloutError`, `RewardError`, `PolicyError`, `EnvError`, `WeightSyncError`, `CheckpointError`, `NumericalError`, `ExternalServiceError`). Chaque entraîneur appelle `config.train.validate()?` dans `new()`. `MetricMap::extend_with_prefix` fusionne des métriques imbriquées sans collision de clés.",
+    "params": [
+      "Budget supérieur de pas pour les boucles multi-étapes comme `train_prompt_batches`.",
+      "Micro-lots accumulés avant un pas d'optimiseur (doit être `>= 1`).",
+      "Pas de base transmis à `apply_step` du backend (doit être fini et `> 0.0`).",
+      "Seuil global L2 d'écrêtage optionnel (doit être fini et `> 0.0` lorsque `Some`).",
+      "Graine PRNG déterministe transmise aux environnements et tampons de rejeu.",
+      "Cadence d'émission télémétrique en nombre de pas.",
+      "Intervalle périodique d'évaluation optionnel.",
+      "Intervalle périodique optionnel d'appel à `CheckpointPort::save`.",
+      "Intervalle optionnel de diffusion des poids mis à jour vers `WeightSyncPort`."
+    ],
+    "returns": "Retourne `Ok(())` lorsque toutes les bornes sont valides ; `MetricMap` stocke des clés `BTreeMap<String, f64>` déterministes.",
+    "errors": [
+      "`grad_accum_steps == 0`, `learning_rate` non fini ou non positif, ou `max_grad_norm` invalide.",
+      "Longueurs de vecteurs discordantes entre lots, récompenses, masques ou log-probabilités.",
+      "Métrique ou scalaire intermédiaire non fini intercepté par `NumericFirewall`.",
+      "Échec de callback SPI inter-langages (PyErr, exception JS, exception JNI)."
+    ],
+    "compare": {
+      "bad_title": "Ignorer la validation de configuration jusqu'au pas 100",
+      "good_title": "Validation fail-fast dès la construction"
+    }
+  },
+  "uniform-replay-buffer": {
+    "summary": "Mémoire de rejeu en tampon circulaire déterministe à capacité fixe implémentant le SPI `ReplayBuffer` avec échantillonnage uniforme `SplitMix64` et poids d'importance unitaires.",
+    "why": "Les entraîneurs off-policy (`SacTrainer`, `DqnTrainer`, `DreamerTrainer`) acceptent n'importe quelle implémentation de `ReplayBuffer`. `UniformReplayBuffer` fournit une ligne de base reproductible sans dépendance externe de PRNG.",
+    "internals": "Le stockage pré-alloue jusqu'à `capacity.min(1024)` puis croît jusqu'à `capacity`, avant d'écraser les entrées les plus anciennes dans l'ordre FIFO circulaire (`cursor = (cursor + 1) % capacity`). `update_priorities` est une opération nulle retournant `Ok(())` afin que les entraîneurs puissent l'appeler uniformément.",
+    "params": [
+      "Nombre maximal d'enregistrements `EnvTransition` conservés (doit être `>= 1`).",
+      "Graine du PRNG `SplitMix64` déterministe interne.",
+      "Nombre de transitions échantillonnées avec remise à chaque appel `sample()`."
+    ],
+    "returns": "`ReplayBatch { indices, transitions, weights }` avec `weights` rempli de `1.0f32`.",
+    "errors": [
+      "Retournée par `new()` lorsque `capacity == 0`.",
+      "Retournée par `sample()` lorsque le tampon est vide ou que `batch_size == 0`."
+    ],
+    "compare": {
+      "bad_title": "Liste Python non bornée grossissant jusqu'à l'OOM",
+      "good_title": "Tampon circulaire déterministe à capacité fixe"
+    }
+  },
+  "video-grpo-trainer": {
+    "summary": "Entraîneur GRPO natif vidéo opérant sur des charges utiles `VideoTrajectory` avec `per_frame_timesteps` de Diffusion Forcing, pénalités explicites de lissage d'ordre 1 et anti-scintillement d'ordre 2, et `early_chunk_weight`.",
+    "why": "Les récompenses vidéo (esthétique, mouvement, VQA) récompensent souvent des images nettes au prix d'un scintillement temporel. Soustraire les pénalités de saut latent et de scintillement façonne directement les avantages avant la normalisation de groupe.",
+    "internals": "Calcule `temp_pen = video_temporal_consistency_loss(&vid.frame_latents, temporal_smoothness_penalty, flicker_penalty)` par vidéo, façonne `r_shaped = raw_score - temp_pen`, normalise les avantages par groupe et applique `ddpo_flow_grpo_loss` sur les log-probabilités de blocs.",
+    "params": [
+      "Rollouts vidéo générés par invite.",
+      "Bornes conservatrices d'écrêtage du ratio SDE.",
+      "Poids de pénalité sur les sauts latents inter-trames d'ordre 1.",
+      "Poids de pénalité sur l'accélération inter-trames d'ordre 2 (scintillement).",
+      "Multiplicateur de poids sur les premiers blocs causaux fixant le mouvement global de la scène."
+    ],
+    "returns": "Émet les métriques : `video_grpo/loss`, `video_grpo/kl`, `video_grpo/clip_fraction`, `video_grpo/raw_reward_mean`, `video_grpo/temporal_penalty_mean`, `video_grpo/mean_frames`, `video_grpo/mean_chunks`, `train/grad_norm`.",
+    "errors": [
+      "Charge utile non-`Video`, `group_size == 0` ou `ppo_epochs == 0`.",
+      "`prompts` ou rollout vide."
+    ],
+    "compare": {
+      "bad_title": "Évaluer des clips vidéo avec une récompense d'image trame par trame",
+      "good_title": "Récompense façonnée avec pénalités de scintillement d'ordre 1 et 2"
+    }
+  }
+}

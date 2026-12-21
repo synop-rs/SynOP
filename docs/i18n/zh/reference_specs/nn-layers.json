@@ -1,0 +1,471 @@
+{
+  "_groups": {
+    "1. Core Layers & Embeddings": "1. 核心层与嵌入",
+    "3. Decoder Blocks & Frontier Architectures": "3. 解码器块与前沿架构",
+    "2. Attention, KV Cache & Rotary Pos": "2. 注意力、KV 缓存与旋转位置编码"
+  },
+  "batch-norm": {
+    "summary": "带 `RunningNormStats` 指数移动平均缓冲区的逐通道批归一化，支持一维（`[N, C]`/`[N, C, L]`）与二维（`[N, C, H, W]`）张量。",
+    "why": "在训练阶段加速 CNN 与 ResNet 收敛，并在 `Eval` 推理阶段切换至确定性运行均值/方差统计量，避免批内样本间的相互污染。",
+    "internals": "`BatchNorm1d` 内部封装了 `BatchNorm2d` 并暴露 `stats(&self) -> &RunningNormStats`。运行统计量保存在 `RunningNormStats`（`running_mean`、`running_var`）中，可从 Python/TS/C++ 访问。",
+    "params": [
+      "通道数 `C`。",
+      "用于更新 `RunningNormStats` 的 EMA 系数。",
+      "分母数值稳定性 epsilon。"
+    ],
+    "returns": "保持输入形状的归一化张量。",
+    "errors": [
+      "输入通道维与 `num_features` 不匹配。"
+    ],
+    "compare": {
+      "bad_title": "推理时忘记冻结统计量",
+      "good_title": "forward_infer 使用持久化的 RunningNormStats"
+    }
+  },
+  "conv-layers": {
+    "summary": "空间与时间卷积层，支持步长、填充、空洞率、分组/深度可分离卷积以及二维转置上采样。",
+    "why": "为音频（`Conv1d`）、视觉/CNN/UNet（`Conv2d`、`ConvTranspose2d`）及视频/体数据（`Conv3d`）骨干提供零外部依赖且完整支持 `ParamOverlay` 的原生 Rust 卷积构建块。",
+    "internals": "`Conv1d` 与 `Conv2d` 与池化层（`MaxPool2d`、`AvgPool2d`、`AdaptiveAvgPool2d`）一同位于 `vision_norm.rs`；`Conv3d`、`ConvTranspose2d`、`DeformConv2d` 与 `SubmanifoldSparseConv3d` 位于 `specialized.rs`。",
+    "params": [
+      "输入与输出通道数（均须被 `groups` 整除）。",
+      "沿空间/时间轴的卷积核尺寸。",
+      "卷积步长、零填充与空洞率。",
+      "分组通道连接数（深度可分离卷积取 `groups == in_channels`）。"
+    ],
+    "returns": "卷积后的激活张量 `[N, C_out, ...]`。",
+    "errors": [
+      "秩不匹配或 `in_channels % groups != 0`。"
+    ],
+    "compare": {
+      "bad_title": "深度可分离卷积忽略 groups 参数",
+      "good_title": "在构建期显式校验 groups / dilation / stride"
+    }
+  },
+  "dit-block": {
+    "summary": "AdaLN-Zero 扩散 Transformer 块，通过零初始化的 `[shift, scale, gate]` 条件调制自注意力与 SwiGLU/GELU MLP，并支持可选交叉注意力与 `PortModule` SPI。",
+    "why": "将 `ada_ln_proj` 零初始化可确保每个新建 DiT 块初始时严格为恒等映射（`y == x`），从而稳定 SD3、Flux、Wan、Sora 及 Pi0 VLA 流匹配骨干（配合 `NoiseFlowScheduler`）的训练。",
+    "internals": "使用无仿射参数的标准 LayerNorm 缓冲区（`gamma=1, beta=0`），经 `SiLU(cond) -> ada_ln_proj` 产出 `6 * d_model` 调制向量。在 AdaLN、注意力与 MLP 权重间传播 `ParamOverlay`。",
+    "params": [
+      "指定 `d_model`、`d_cond`、`n_heads`、`n_kv_heads`、`d_ff`、`cross_attn_kv_dim`、`qk_norm` 与 `use_swiglu` 的配置。",
+      "时间步 / 类别 / 文本条件张量 `[B, d_cond]`。"
+    ],
+    "returns": "调制后的隐藏状态张量 `[B, S, d_model]`。",
+    "errors": [
+      "配置中存在零维度，或 `PortModule` 中缺少条件端口。"
+    ],
+    "compare": {
+      "bad_title": "随机初始化 AdaLN 残差门控会破坏早期稳定性",
+      "good_title": "ada_ln_proj 严格零初始化以实现精确恒等起点"
+    }
+  },
+  "dlm-block": {
+    "summary": "统一的离散扩散语言模型（DLM）调度器，支持 LLaDA/Dream 掩码扩散 ELBO 损失、DiffusionGemma/BD3-LM 块扩散，以及 TiDAR 联合自回归+扩散起草与校验。",
+    "why": "用无状态 `Philox4x32` 前向加噪、精确重要性加权 ELBO 损失、GPU 置信度打分（`dlm_token_confidence_fwd`）以及可配置重掩码策略（`LowConfidence`、`TopKMargin`、`EntropyThreshold`）取代脆弱的临时掩码脚本。",
+    "internals": "支持 `DiscreteNoiseSchedule::{LinearMask, CosineMask, LogLinear}` 及精确 `elbo_weight(t)`。LLaDA 的 `get_num_transfer_tokens` 按商余均匀分配每步解除掩码的 token 预算。",
+    "params": [
+      "模型词表大小。",
+      "吸收态 `[MASK]` token 标识符。",
+      "`diffusion_gemma_default` 的半自回归块长度。"
+    ],
+    "returns": "返回加噪 ID/掩码标记、加权 ELBO 损失，或 `UnmaskStepOutcome` / `TiDarDualStepOutcome`。",
+    "errors": [
+      "时间步 `t` 无效、序列长度不匹配或 logits 越界。"
+    ],
+    "compare": {
+      "bad_title": "未加权交叉熵使 DLM 梯度在不同 t 上发生偏移",
+      "good_title": "compute_masked_diffusion_elbo_loss 应用精确 w(t)"
+    }
+  },
+  "dropout": {
+    "summary": "基于无状态 `Philox4x32` 的反向缩放 Dropout（`ExecMode::Train` 以概率 `p` 置零掩码；`ExecMode::Eval` 与 `forward_infer` 为精确恒等映射）。",
+    "why": "随机性确定性地来自 `ForwardCtx.rng_seed` 而非隐藏的可变全局 RNG 状态，从而确保 CPU、CUDA 与分布式工作进程上的 Dropout 掩码逐位一致。",
+    "internals": "不保存任何可学习参数（`param_refs` 返回空 `Vec`）。配套空间/随机正则化器 `Dropout2d` 与 `DropPath` 位于 `synop_nn::vision_ext`。",
+    "params": [
+      "训练期间将每个元素置零的概率（`0.0 <= p < 1.0`）。"
+    ],
+    "returns": "`Train` 模式下返回经掩码并按 `1 / (1 - p)` 缩放的张量；`Eval` / `forward_infer` 模式下返回未改动的克隆。",
+    "errors": [
+      "`p` 超出 `[0.0, 1.0)` 范围。"
+    ],
+    "compare": {
+      "bad_title": "有状态全局 RNG 会破坏重计算与检查点复现",
+      "good_title": "ForwardCtx.rng_seed + Philox4x32 让 dropout 纯净且确定"
+    }
+  },
+  "embedding": {
+    "summary": "存储 `weight: [vocab_size, d_model]` 的 token 查找表，采用确定性 `SplitMix64` 初始化并支持自动求导 scatter-add 反向传播。",
+    "why": "在 `LlamaForCausalLM` 与序列编码器中将离散 token ID 直接映射为稠密隐藏状态，同时公开暴露 `weight` 以便 `forward_backward_tied` 与 `lm_head` 共享同一个叶节点。",
+    "internals": "实现 `Module` 与 `UnaryModule`；`forward_train` 将 `self.weight` 压入 `param_leaves` 并记录 `tape.embedding(&w, ids)`，使扇出权重绑定将查找与 LM 头两路梯度累加至同一张量。",
+    "params": [
+      "词表条目数量。",
+      "嵌入向量维度。",
+      "以 `N(0, 1 / sqrt(d_model))` 初始化嵌入表。"
+    ],
+    "returns": "与 token ID 布局匹配的 `[..., d_model]` 查找输出。",
+    "errors": [
+      "token ID 超过 `vocab_size - 1` 或内存分配失败。"
+    ],
+    "compare": {
+      "bad_title": "手动复制两份输入与输出词表权重",
+      "good_title": "通过 forward_backward_tied 共享单一权重叶节点"
+    }
+  },
+  "flash-attn-layer": {
+    "summary": "硬件感知的分块 FlashAttention 分派器，解析按 SM 调优的原生 CUDA 内核（`FA1`/`FA2`/`FA2-SM120`/`FA3`/`FA4`）或外部 `ExternalFlashAttnPort` 插件，返回 `(out, lse, FlashAttnExecReceipt)`。",
+    "why": "避免物化 O(S²) 注意力矩阵，并在启动前拦截不兼容的 Tensor Core ISA（例如在 SM100/SM120 上阻止 FA3 WGMMA 或在 SM120 上阻止 FA4 tcgen05），同时支持服务场景调用 `flash_attn_varlen` 处理零填充不规则批。",
+    "internals": "首先检查 `FlashAttnBackendRegistry::global()` 是否注册了 `ExternalFlashAttnPort`（含 `dlopen` C-ABI `synop_ext_flash_attn_fwd_v1`）；对于 BF16 输入（`head_dim <= 128`），在 Hopper 上自动路由至 WGMMA FA3，在 Blackwell SM100 上路由至 tcgen05 FA4，其余情况优雅回退至在线 Softmax CPU FlashAttention。",
+    "params": [
+      "携带 `GpuArchProfile` 的活跃 CPU 或 CUDA 计算上下文。",
+      "包含 `q`、`k`、`v`、因果标志、缩放系数与 `requested_version` 的描述符。"
+    ],
+    "returns": "返回注意力输出 `[B, H_q, S_q, D]`、对数求和指数 `[B, H_q, S_q]` 以及记录后端/SM/版本的执行回执。",
+    "errors": [
+      "请求的 FlashAttention 版本与设备 SM 架构不兼容，或 dtype/head_dim 不受支持。"
+    ],
+    "compare": {
+      "bad_title": "未经架构检查便硬编码 SM90 WGMMA 内核",
+      "good_title": "flash_attn_dispatch 校验 ISA 并返回审计回执"
+    }
+  },
+  "gnn-layers": {
+    "summary": "运行在稀疏 `GraphBatch` 拓扑上的图神经网络层（`GcnConv`、`GatV2Conv`、`GraphSageConv`、`GinConv`、`MpnnEdgeConv`、`RGcnConv`、`GlobalGraphPool`、`GraphTransformerGpsBlock`）。",
+    "why": "在单一不可变 `GraphBatch` 容器下统一同构图、关系图（边类型）、带边属性图及多图批量消息传递，无需外部 C++ scatter 扩展。",
+    "internals": "`GcnConv` 位于 `domains.rs`，接收显式的稠密归一化邻接张量；`GraphBatch`、`GatV2Conv`、`GraphSageConv`、`GinConv`、`MpnnEdgeConv`、`RGcnConv`、`GlobalGraphPool` 与 `GraphTransformerGpsBlock` 位于 `gnn.rs` 并支持 `ParamOverlay`。",
+    "params": [
+      "批量图中的节点总数。",
+      "等长的 COO 源节点与目标节点索引列表。"
+    ],
+    "returns": "节点嵌入张量 `[num_nodes, out_dim]`（`GlobalGraphPool` 返回 `[num_graphs, dim]`）。",
+    "errors": [
+      "`edge_src.len() != edge_dst.len()` 或任意节点索引 >= `num_nodes`。"
+    ],
+    "compare": {
+      "bad_title": "稠密 [N, N] 邻接矩阵在稀疏图上耗尽内存",
+      "good_title": "COO GraphBatch 随边数线性扩展"
+    }
+  },
+  "group-norm": {
+    "summary": "沿 `[N, C, ...]` 通道分组执行归一化（`C % num_groups == 0`），不依赖批大小，适用于扩散 U-Net 与 CNN。",
+    "why": "与 `BatchNorm2d` 不同，`GroupNorm` 在小批量（如 batch=1 高分辨率图像生成或扩散训练）下绝不会退化，且无需维护运行统计缓冲区。",
+    "internals": "实现 `Module` 与 `UnaryModule`，支持 `forward_infer_with_overlay`。令 `num_groups = 1` 等价于逐通道 LayerNorm，令 `num_groups = num_channels` 等价于 InstanceNorm。",
+    "params": [
+      "整除 `num_channels` 的通道分组数。",
+      "总通道数 `C`。",
+      "方差稳定性 epsilon。"
+    ],
+    "returns": "带可学习逐通道仿射参数的归一化 `[N, C, ...]` 张量。",
+    "errors": [
+      "`num_channels` 不能被 `num_groups` 整除或输入秩 < 2。"
+    ],
+    "compare": {
+      "bad_title": "batch_size=1 时 BatchNorm 方差崩溃",
+      "good_title": "GroupNorm 独立于批大小按样本归一化"
+    }
+  },
+  "grouped-query-attention": {
+    "summary": "通过 `UniversalAttentionConfig::causal_gqa` 配置的统一 MHA/GQA/MQA 注意力模块，可选支持 RoPE/MultiAxisRope/ALiBi、QK-Norm、logit softcapping 与 `ParamOverlay`。",
+    "why": "共享更少的 KV 头（`n_kv_heads < n_heads`）可在 LLaMA 3、Qwen、Mistral 与 Gemma 架构上按比例（`n_heads / n_kv_heads`×）削减 KV 缓存显存与解码带宽，同时暴露统一可组合的 `PortModule` 接口。",
+    "internals": "存储 `AttentionProjectionKind::StandardGqa { wq, wk, wv, n_heads, n_kv_heads, head_dim }`、可选 `q_norm`/`k_norm`（`RmsNorm`）、`mask_mode`（`Causal`、`Bidirectional`、`CrossAttention` 等）以及 `pos_encoding`（`None`、`Rope`、`MultiAxisRope`、`Alibi`）。",
+    "params": [
+      "模型隐藏维度。",
+      "查询头数量。",
+      "整除 `n_heads` 的键/值头数量（`1` = MQA，`< n_heads` = GQA）。",
+      "RoPE 基础频率 theta。"
+    ],
+    "returns": "输出于 `TensorPacket::PORT_OUTPUT` 的注意力张量 `[B, S, d_model]`。",
+    "errors": [
+      "`n_heads % n_kv_heads != 0`、存在零维度，或启用 RoPE 时 `head_dim` 为奇数。"
+    ],
+    "compare": {
+      "bad_title": "注意力计算前在内存中显式复制 K/V 头",
+      "good_title": "原生 GQA 配置直接向内核传递 n_kv_heads"
+    }
+  },
+  "kv-cache": {
+    "summary": "设备端预分配的多层 KV 缓存（`[B, H_kv, MaxSeq, D_head]`），支持零重分配 `reset()` 与零拷贝 `append_zero_copy()`。",
+    "why": "每个解码步动态拼接会带来 O(S²) 内存拷贝与分配器碎片。每层预分配 `[B, H_kv, max_seq_len, head_dim]` 后，`sdpa_cached` 可直接从活动缓冲区以 O(1) 分配开销读取数据。",
+    "internals": "将原地写入委托给第 1 层 `kv_cache_update`，可选连续视图委托给 `kv_cache_slice`。`reset()` 仅将每个 `LayerKvCache::seq_len = 0` 而不释放设备缓冲区。",
+    "params": [
+      "Transformer 层数。",
+      "静态批大小 `B`。",
+      "KV 头数 `H_kv`。",
+      "最大缓存序列容量。",
+      "每头维度 `D_head`。"
+    ],
+    "returns": "`append_zero_copy` 返回 `(&K_cache, &V_cache, valid_len)`；`append_and_view` 返回切片后的前缀副本 `(K_all, V_all)`。",
+    "errors": [
+      "`layer_idx >= n_layers` 或 `pos_offset + s_new > max_seq_len`。"
+    ],
+    "compare": {
+      "bad_title": "每生成一个自回归 token 都重新拼接 K/V",
+      "good_title": "append_zero_copy 原地更新预分配的设备缓冲区"
+    }
+  },
+  "layer-norm": {
+    "summary": "沿末尾维度 `d` 执行仿射层归一化，包含可学习 `weight`（gamma）、`bias`（beta）与 `eps`。",
+    "why": "供 BERT、ViT、DiT（AdaLN-Zero 基础归一化）及编码器-解码器 Transformer 使用，在仿射缩放前将激活中心化至零均值、单位方差。",
+    "internals": "实现 `Module` 与 `UnaryModule`，包含用于 LoRA/适配器参数覆写的 `forward_infer_with_overlay`。`weight` 初始化为 `1.0`，`bias` 初始化为 `0.0`。",
+    "params": [
+      "待归一化的末尾特征维度。",
+      "加至方差上的数值稳定性 epsilon。"
+    ],
+    "returns": "与输入 `x` 形状和 dtype 相同的归一化张量。",
+    "errors": [
+      "输入末尾维度不等于 `weight.dims()[0]`。"
+    ],
+    "compare": {
+      "bad_title": "在自动求导磁带外手动编写均值/标准差算子",
+      "good_title": "融合 LayerNorm 自动注册 weight/bias 叶节点"
+    }
+  },
+  "linear": {
+    "summary": "仿射投影层（`x @ weight^T + bias`），接受二维 `[N, D_in]` 或三维 `[B, S, D_in]` 输入，内置支持全部 26 种 `QuantScheme` 格式与 `ParamOverlay` 适配器。",
+    "why": "线性投影主导了 Transformer、MLP 与扩散骨干的 FLOPs。以 `[out_features, in_features]` 存储 `weight` 与 PyTorch 检查点一致，同时 `forward_train` 可将三维激活展平为二维以调用精确 cuBLASLt BF16 Tensor Core GEMM，而 `forward_infer` 透明分派稠密 F32、类型化 BF16/F16/F64、`BlockQuantized` 与 `CustomQuant` 权重。",
+    "internals": "`forward_train` 将 `weight`（及可选 `bias`）注册为磁带叶节点，将三维 `[B, S, K]` 展平为 `[B*S, K]`，调用 `tape.matmul(x2d, &w, true)` 后再恢复 `[B, S, out_features]`。`forward_infer_with_weights` 根据 `!weight.is_dense()`（`quant_matmul`）、F32 快路径（`matmul`）或类型化 `matmul_typed` 分派。",
+    "params": [
+      "输入通道维度（`D_in`）。",
+      "输出通道维度（`D_out`）。",
+      "在 Rust 中使用 `Linear::new`（无偏置）或 `Linear::new_with_bias`（零初始化偏置）。",
+      "以 `N(0, 1 / sqrt(in_features))` 初始化权重的确定性 PRNG。"
+    ],
+    "returns": "`forward_infer` 返回 `[N, D_out]` 或 `[B, S, D_out]`；`quantize_block` 返回持有 `BlockQuantized` 权重的量化 `Linear`。",
+    "errors": [
+      "输入秩既不是 2 也不是 3，或末尾维度不等于 `in_features`。"
+    ],
+    "compare": {
+      "bad_title": "把量化与稠密投影拆成两套独立的类",
+      "good_title": "单个 Linear 统一分派稠密、类型化与 26 种量化方案"
+    }
+  },
+  "llama-for-causal-lm": {
+    "summary": "完整的自回归语言模型（`Embedding -> N × LlamaBlock -> RmsNorm -> lm_head`），支持 FP32/`MixedBf16` 训练、权重绑定、`Safetensors` I/O、GGUF Q4_0 导出以及分块预填充/解码。",
+    "why": "展示了纯 Rust、零外部依赖的端到端 LLM 栈：CPU 与 CUDA 间逐位一致的确定性初始化、支持绑定或不绑定嵌入的可微训练以及直接部署导出。",
+    "internals": "基于 `&mut KvCache` 提供 `prefill`、`prefill_chunk` 与 `decode_step`，支持 `save_safetensors`/`load_safetensors`、`export_gguf_q4_0` 以及让 `tok_emb.weight` 与 `lm_head` 共享权重的 `forward_backward_tied`。量化 mmap 推理使用 `QuantizedLlamaForCausalLM`。",
+    "params": [
+      "经校验的模型配置结构体。",
+      "确定性 `SplitMix64` 种子。"
+    ],
+    "returns": "`forward_infer` / `decode_step` 返回 logits `[B, S, vocab_size]`；`forward_backward` 返回 `(mean_loss, Vec<DenseTensor>)`。",
+    "errors": [
+      "`cfg.validate()` 失败或 KV 缓存超出 `max_seq_len`。"
+    ],
+    "compare": {
+      "bad_title": "每生成一个新 token 都重跑完整 prompt 前向计算",
+      "good_title": "prefill + decode_step 复用预分配的 KvCache"
+    }
+  },
+  "mla-attention": {
+    "summary": "DeepSeek-V2/V3/R1 多头潜在注意力（MLA），将 K/V 压缩至低秩潜在向量（`kv_lora_rank`）并将 Q 压缩至 `q_lora_rank`。",
+    "why": "先通过 `wkv_a` -> `c_kv` 压缩 KV 投影再经 `wk_b`/`wv_b` 展开，可大幅降低长上下文 LLM 的 KV 缓存占用。稀疏 MLA 变体也可通过 `SparseAttentionBlock::gated_mla` 获得。",
+    "internals": "使用 `AttentionProjectionKind::MultiHeadLatent { wq_a, wq_b, wkv_a, wk_b, wv_b, ... }`。计算 `c_q = x W_{q,a}`、`q = c_q W_{q,b}`、`c_{kv} = x W_{kv,a}`、`k = c_{kv} W_{k,b}`、`v = c_{kv} W_{v,b}`，并在服务阶段于 `synop-compute` 中支持 `absorbed_mla_paged_attention`。",
+    "params": [
+      "模型维度及查询/键/值头数。",
+      "查询的低秩瓶颈维度（`wq_a -> wq_b`）。",
+      "键与值共享的低秩潜在维度（`wkv_a -> wk_b, wv_b`）。",
+      "每头 Q/K 与 Value 维度（启用 RoPE 时 `qk_head_dim` 须为偶数）。"
+    ],
+    "returns": "输出隐藏张量 `[B, S, d_model]`。",
+    "errors": [
+      "任意维度或 LoRA 秩为 0，或启用 RoPE 时 `qk_head_dim` 为奇数。"
+    ],
+    "compare": {
+      "bad_title": "为每个头缓存完整展开后的 K 和 V 张量",
+      "good_title": "低秩潜在 KV 投影显著压缩内存占用"
+    }
+  },
+  "module-trait": {
+    "summary": "零关联类型、100% dyn 兼容的模块 trait（`Module`、`UnaryModule`、`PortModule`），支持 `Sequential`、`ResidualBlock`、`TensorPacket` 多端口路由以及实时 `ParamOverlay` LoRA/量化注入。",
+    "why": "避免关联类型可防止 Rust `E0191` 对象安全错误，使异构层（`Vec<Box<dyn UnaryModule>>`）无需向下转型即可直接组合。`forward_infer_with_overlay` 让适配器或量化权重在不修改冻结基座权重的前提下拦截参数。",
+    "internals": "`ExecMode` 区分 `Train` 与 `Eval`。`Sequential::push` 串联任意 `UnaryModule + 'static`。`UnaryPortAdapter` 将任意 `UnaryModule` 提升为通过命名端口（`TensorPacket`）通信的 `PortModule`。",
+    "params": [
+      "层次化参数路径前缀（通过 `join_param_path` 拼接）。",
+      "可选的只读 LoRA / 适配器 / 量化权重解析器。"
+    ],
+    "returns": "`named_parameters` 返回确定性的 `(path, &tensor)` 对；`UnaryModule::forward_infer` 返回输出张量。",
+    "errors": [
+      "`PortModule::forward_ports` 中缺少必需的 `TensorPacket` 端口。"
+    ],
+    "compare": {
+      "bad_title": "关联类型 trait 阻碍异构层容器组合",
+      "good_title": "dyn 兼容的 Module + UnaryModule + PortModule SPI"
+    }
+  },
+  "moe-block": {
+    "summary": "可组合的混合专家（MoE）块，统一 token 投影（`IdentityProjector` / `LatentBottleneckProjector`）、路由（带 `AuxLossFreeBiasState` 的 `UniversalMoeRouter`）、分组 `SwiGluExpertBank` 以及可选 `SharedExpertBranch`。",
+    "why": "解耦路由亲和度（softmax/sigmoid）、负载均衡策略（辅助损失或 DeepSeek-V3 无辅助损失偏置更新）、分派策略与潜在压缩，使 Mixtral、DeepSeek-V3 及潜在 MoE 变体共享同一个经校验的模块。",
+    "internals": "执行 `router.route` 生成 `MoeRoutingPlan`，若设置了 `latent_dim` 则通过 `MoeTokenProjector` 压缩 token，调用分组 `SwiGluExpertBank::forward_grouped` 分派专家，若启用则叠加 `SharedExpertBranch`，最后经 `update_load_balance_bias` 更新 `AuxLossFreeBiasState`。",
+    "params": [
+      "模型隐藏维度。",
+      "路由 SwiGLU 专家总数。",
+      "每个 token 激活的专家数。",
+      "每个路由专家的中间 FFN 维度。",
+      "可选的常驻共享专家分支与潜在瓶颈秩。"
+    ],
+    "returns": "`forward_moe` 返回包含各专家负载与辅助均衡指标的 `(output, telemetry)`。",
+    "errors": [
+      "`top_k == 0`、`top_k > num_routed_experts` 或形状不匹配。"
+    ],
+    "compare": {
+      "bad_title": "硬编码无负载均衡的 softmax 路由器",
+      "good_title": "UniversalMoeBlock 追踪遥测并支持无辅助损失偏置"
+    }
+  },
+  "multi-head-attention": {
+    "summary": "通用的带偏置多头自注意力/交叉注意力（`wq`、`wk`、`wv`、`wo`），支持因果或双向缩放点积注意力（`sdpa`）。",
+    "why": "为编码器-解码器交叉注意力及经典 Transformer 块提供简洁、贴近 PyTorch 习惯的构建块，查询与键/值序列可来自不同张量（`q_in`、`kv_in`）。",
+    "internals": "通过带偏置的 `Linear` 层投影 `q_in` 与 `kv_in`，重塑为 `[B, S, H, D]`，转置维度 1/2 为 `[B, H, S, D]`，执行 `sdpa`，转置回原布局并应用 `wo`。如需 GQA、MLA、RoPE、ALiBi 或 QK-Norm，优先使用 `UniversalAttention`。",
+    "params": [
+      "模型隐藏维度（须可被 `n_heads` 整除）。",
+      "注意力头数量。",
+      "为 `true` 时应用上三角因果掩码。"
+    ],
+    "returns": "投影输出张量 `[B, S_q, d_model]`。",
+    "errors": [
+      "输入秩不为 3 或 `d_model` 与投影维度不匹配。"
+    ],
+    "compare": {
+      "bad_title": "在用户代码中手写 q@k^T/sqrt(d) + softmax",
+      "good_title": "MultiHeadAttention 委托给按后端分派的 sdpa"
+    }
+  },
+  "rms-norm": {
+    "summary": "不含均值中心化与偏置的均方根层归一化（`weight: [d_model]`、`eps`），用于现代 LLM 的 Pre-Norm 与 QK-Norm。",
+    "why": "省去 `LayerNorm` 的均值归约步骤与偏置张量，降低内存流量与内核延迟，同时在 `LlamaBlock` 与 `UniversalAttention`（`qk_norm`）中保持尺度不变性。",
+    "internals": "将 `weight` 初始化为全 1（`[d_model]`）。`forward_train` 调用 `tape.rmsnorm(x, &w, self.eps)` 并保存均方根倒数（`rstd`）供反向使用；`forward_infer` 直接分派至 `synop_compute::rmsnorm`。",
+    "params": [
+      "末尾归一化特征维度。",
+      "加在平方根内的正稳定常数。"
+    ],
+    "returns": "`forward_infer` 返回与 `x` 形状相同的归一化张量（丢弃缓存的 `rstd`）。",
+    "errors": [
+      "`x` 的最后一维与 `weight.dims()[0]` 不匹配。"
+    ],
+    "compare": {
+      "bad_title": "在 LLM 检查点期望 RMSNorm 处误用均值+方差 LayerNorm",
+      "good_title": "融合 RmsNorm 直接匹配 LLaMA/Qwen 数值行为"
+    }
+  },
+  "rope-module": {
+    "summary": "面向 `[B, H, S, D]` 的 NeoX 半切分旋转位置编码算子，支持用于 KV 缓存解码的 `pos_offset`，并提供 `PositionEncodingKind::MultiAxisRope` 与 `partial_rope_fwd`。",
+    "why": "通过正交二维平面旋转将相对 token 位置直接注入 Q 和 K，无需额外的序列长度嵌入表。`synop_compute::rope` 可避免在每个层结构体内部重复分配 sin/cos 缓存表。",
+    "internals": "分派至 `cpu::cpu_rope_f32` / `cuda::cuda_rope_f32`，配对 `rope_bwd` 梯度内核。供 `LlamaBlock`、`QuantizedLlamaBlock` 与 `UniversalAttention` 使用。部分旋转维度（如 MLA/DeepSeek）调用 `partial_rope_fwd`。",
+    "params": [
+      "`D` 为偶数的四维 `[B, H, S, D]` 查询或键张量。",
+      "基础频率缩放常数（`rope_theta`）。",
+      "增量 KV 缓存解码的起始 token 位置偏移。"
+    ],
+    "returns": "与 `x` 形状和 dtype 相同的旋转张量。",
+    "errors": [
+      "`x.rank() != 4` 或头维度为奇数。"
+    ],
+    "compare": {
+      "bad_title": "增量解码期间忘记传入 pos_offset",
+      "good_title": "传入 cache.seq_len() 使解码 token 旋转至真实位置"
+    }
+  },
+  "snn-lif-layers": {
+    "summary": "以带替代梯度的 `LifNeuron` 为核心的神经形态脉冲神经网络套件，并扩展了可学习衰减 `PlifNeuron`、自适应阈值 `AlifNeuron`/`AelifNeuron`、`IzhikevichNeuron`、`BitPackedSpikeLinear`、`EpropLinear`、`StdpSynapse` 与 `SpikformerBlock`。",
+    "why": "以纯 Rust 实现事件驱动的低功耗时间计算与在线生物可塑性（`EpropLinear`、`StdpSynapse`），并支持确定性的替代梯度随时间反向传播。",
+    "internals": "核心 `LifNeuron` 位于 `domains.rs`；进阶神经元（`PlifNeuron`、`AlifNeuron`、`AelifNeuron`、`IzhikevichNeuron`）与事件驱动层（`BitPackedSpikeLinear`、`EpropLinear`、`StdpSynapse`、`SpikformerBlock`、`AelifSpikingBlock`）位于 `snn.rs`。",
+    "params": [
+      "膜电位泄漏/衰减系数。",
+      "触发脉冲生成的放电阈值。",
+      "反向传播中替代梯度的陡度。"
+    ],
+    "returns": "`step_infer` / `step_train` 返回与输入形状相同的 `(spikes, v_next)` 张量。",
+    "errors": [
+      "输入电流 `x` 与上一时刻膜电位状态 `v_prev` 形状不匹配。"
+    ],
+    "compare": {
+      "bad_title": "不可微 Heaviside 阶跃脉冲导致零梯度",
+      "good_title": "LifNeuron 使用可配置替代梯度系数 alpha"
+    }
+  },
+  "speculative-drafter": {
+    "summary": "面向投机解码起草器的统一 L3 SPI：`MtpModuleChain`（顺序多 token 预测）、`DFlashBlockDiffusionDrafter`（并行块扩散）与 `DSparkConfidenceDrafter`（置信度调度并行起草），并配套 `HardwareAwareConfidenceScheduler`。",
+    "why": "自回归解码受限于内存带宽。上述三大前沿起草范式均输出 `DraftProposal` token 及 `q(x_k)` 起草概率，以便针对目标 LLM 进行数学无损的拒绝采样。",
+    "internals": "`MtpModuleChain` 串联 `MtpDepthHead` 模块并提供 `compute_mtp_training_loss`。`DFlashBlockDiffusionDrafter` 利用注入的目标层上下文并行起草整块 token。`DSparkConfidenceDrafter` 将低秩置信度估计与 `HardwareAwareConfidenceScheduler` 相结合。",
+    "params": [
+      "目标模型词表大小与隐藏维度。",
+      "每步提议的候选起草 token 数量。"
+    ],
+    "returns": "包含起草 token ID `[B][K]`、起草概率 `q(x_k)` `[B][K]` 与 `drafter_forward_passes`。",
+    "errors": [
+      "隐藏状态形状与 `d_model` 不匹配，或 `anchor_tokens` 长度与批大小不匹配。"
+    ],
+    "compare": {
+      "bad_title": "为每种算法维护彼此割裂的临时起草循环",
+      "good_title": "统一 SpeculativeDrafter SPI + HardwareAwareConfidenceScheduler"
+    }
+  },
+  "ssm-mamba": {
+    "summary": "面向 `[B, T, D]` 的 Mamba2 风格选择性状态空间块，融合可学习输入相关 `A` 门控、`B`/`C` 投影、残差相加与 `ssm_scan` 算子。",
+    "why": "提供 O(T) 序列混合能力而无需二次方注意力内存。可直接组合在 `Sequential` 内，或与 `LinearAttention`（`mamba2_ssd`、`retnet`、`gla`、`deltanet`、`gdn`、`kda`）一同编排至 `HybridSequenceBlock`。",
+    "internals": "计算 `a_gate = sigmoid(w_a(x))`、`b_in = w_b(x)`、`c_out = w_c(x)`，调用 `tape.ssm_scan` / `ssm_scan`，经 `w_out` 投影后叠加 `x`。实现 `Module` 与 `UnaryModule`，包括 `forward_infer_with_overlay`。",
+    "params": [
+      "模型隐藏维度 `D`。",
+      "循环状态维度。"
+    ],
+    "returns": "残差相加后的输出张量 `[B, T, D]`。",
+    "errors": [
+      "输入秩不为 3 或末尾维度与 `d_model` 不匹配。"
+    ],
+    "compare": {
+      "bad_title": "使用显式 Python 时间步循环计算递推",
+      "good_title": "SsmBlock 在 [B, T, D] 上执行融合 ssm_scan"
+    }
+  },
+  "swiglu-mlp": {
+    "summary": "由融合第 1 层算子 `synop_compute::swiglu` 支撑的门控 SwiGLU 前馈网络（`w_gate`、`w_up`、`w_down`），以及用于 MoE 层的批量 `SwiGluExpertBank`。",
+    "why": "在相同参数量下（通常 `d_ffn ≈ 8/3 * d_model`），SwiGLU 的 LLM 困惑度优于标准 GELU/ReLU MLP。相较于分离的激活与乘法内核，融合 `silu(gate) * up` 可将中间内存流量减半。",
+    "internals": "支持针对 `w_gate`、`w_up`、`w_down` 的 LoRA/适配器 `forward_with_overlay`，并复用于 `UniversalMoeBlock`、`SharedExpertBranch` 与 `LlamaBlock`（内联字段 `w_gate`、`w_up`、`w_down`）。",
+    "params": [
+      "输入与输出隐藏维度。",
+      "门控 FFN 中间扩展维度。",
+      "用于三个无偏置 `Linear` 投影的确定性初始化器。"
+    ],
+    "returns": "与 `x` 形状相同的投影 FFN 输出 `[B, S, d_io]` 或 `[N, d_io]`。",
+    "errors": [
+      "输入末尾维度不等于 `d_io`。"
+    ],
+    "compare": {
+      "bad_title": "未融合的 SiLU 后接独立逐元素乘法",
+      "good_title": "在 SwiGluExpert 内使用融合 synop_compute::swiglu"
+    }
+  },
+  "transformer-block": {
+    "summary": "单个 Pre-RMSNorm Transformer 解码器层，组合了 RoPE 分组查询注意力（`wq`、`wk`、`wv`、`wo`）、残差相加与 Pre-RMSNorm SwiGLU MLP（`w_gate`、`w_up`、`w_down`）。",
+    "why": "构成 `LlamaForCausalLM` 的可重复层单元，并暴露兼容 HuggingFace 的参数名（`model.layers.{i}.self_attn.q_proj.weight` 等），以便直接加载 Safetensors 与导出 GGUF。",
+    "internals": "`forward_train` 将每次投影、RoPE、因果 SDPA、SwiGLU 及残差相加记录至 `Tape`。`forward_infer` 接受 `pos_offset` 与可选 `KvCache`（`append_zero_copy` + `sdpa_cached`）。",
+    "params": [
+      "模型超参数配置（`d_model`、`n_heads`、`n_kv_heads`、`d_ff`、`rope_theta`、`rms_eps`）。",
+      "用于增量 `forward_infer` 解码的可选 KV 缓存与层索引。"
+    ],
+    "returns": "输出隐藏状态张量 `[B, S, d_model]`。",
+    "errors": [
+      "`LlamaConfig` 校验失败或超出 KV 缓存容量。"
+    ],
+    "compare": {
+      "bad_title": "Post-Norm 顺序会使深层 Transformer 训练失稳",
+      "good_title": "Pre-RMSNorm 让残差流从第 0 层到第 N 层保持未缩放"
+    }
+  },
+  "weight-tying-and-init": {
+    "summary": "标准确定性权重初始化器（`xavier_uniform`、`xavier_normal`、`kaiming_uniform`、`kaiming_normal`、`trunc_normal`、`orthogonal`、`zeros`、`ones`、`constant`），以及通过 `LlamaForCausalLM::forward_backward_tied` 实现的精确自动求导权重绑定。",
+    "why": "合理的 fan-in/fan-out 缩放可在初始化时防止激活消失或爆炸，而让 `tok_emb.weight` 与 `lm_head` 共享权重可节省 `vocab_size × d_model` 个参数并确保精确的扇出梯度累加（`dW_emb + dW_lm_head`）。",
+    "internals": "`init::orthogonal` 执行真正的 Gram-Schmidt QR 分解。`forward_backward_tied` 将 `leaves[0].clone()`（即 `tok_emb.weight` 叶节点）作为权重操作数复用给 `tape.matmul(&h2d, &shared_emb_leaf, true)`，由磁带自动累加嵌入查找与 logits 投影两路梯度。",
+    "params": [
+      "目标权重张量形状（`[out_features, in_features, ...]`）。",
+      "激活增益（Xavier）或 LeakyReLU 斜率（Kaiming）。",
+      "确保多次运行权重完全一致的确定性 PRNG。"
+    ],
+    "returns": "在 `ctx` 上初始化的 `DenseTensor`，或在省略重复 `lm_head` 槽位的 `forward_backward_tied` 中返回 `(mean_loss, grads)`。",
+    "errors": [
+      "`trunc_normal` 收到 `a >= b`，或缺少绑定参数叶节点的梯度。"
+    ],
+    "compare": {
+      "bad_title": "为绑定权重创建两个独立的叶节点",
+      "good_title": "复用 leaves[0] 让 Tape 累加 dW_emb + dW_lm_head"
+    }
+  }
+}

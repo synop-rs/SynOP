@@ -1,0 +1,370 @@
+{
+  "_groups": {
+    "2. Distributed Mesh, DTensor & FSDP (synop-dist)": "2. 分布式网格、DTensor 与 FSDP（synop-dist）",
+    "1. Static SSA Graph Compiler (synop-graph)": "1. 静态 SSA 图编译器（synop-graph）",
+    "3. Zero-Pickle Checkpoint I/O (synop-io)": "3. 零 Pickle 检查点 I/O（synop-io）"
+  },
+  "collective-backend": {
+    "summary": "可插拔的多 rank 集合通信 trait，支撑 NcclCollectiveBackend（真实 GPU 显存 + CUstreams）与 InProcessCollectiveBackend（CPU/单 GPU/OOT 参考实现）。",
+    "why": "高层并行抽象（DeviceMesh、DTensor、DDP、FSDP2、1F1B）不应硬编码 NCCL。CollectiveBackend 将传输机制隔离在统一的同步与异步事件驱动契约之后。",
+    "internals": "默认的异步方法（all_gather_async、reduce_scatter_async、all_reduce_async）会回退为同步执行加 CommWorkHandle::completed_inline(ctxs)。NcclCollectiveBackend 将操作发射到专属 CommStreamPool 流并记录 HalEventTokens，使计算流在 GPU 侧等待而不会阻塞主机。",
+    "params": [
+      "与 world_size() 匹配的逐 rank ComputeContexts。",
+      "Sum、Avg、Max、Min 或 Prod 归约算子。",
+      "来自 CommStreamPool 的高优先级专用流，用于计算-通信重叠。"
+    ],
+    "returns": "异步方法返回 CommWorkHandle，用于追踪逐 rank HalEventTokens 并保持暂存缓冲区存活。",
+    "errors": [
+      "ctxs、tensors 或 comm_streams 之间的 rank 数量不匹配。",
+      "流事件记录/等待或底层设备拷贝失败。"
+    ]
+  },
+  "cuda-graph-capture": {
+    "summary": "预热内核并将整个已编译 GraphExecutor（含可选图内 AdamW 权重更新）捕获为可复用的 CudaGraphExec，并通过单次 replay_cuda_graph() 调用发射。",
+    "why": "每个 token 或训练步发射数十个小内核会受限于 CPU 发射开销。捕获基于静态槽位的执行器可将完整前向、重计算、反向及优化器步进压缩为单次 cuGraphLaunch。",
+    "internals": "先执行非变异预热运行（execute_inner(false)），若启用图内 AdamW 则在零副作用哑缓冲区上预编译 NVRTC 内核，同步上下文，在第 1 层的 ServiceMap 中缓存 CudaGraphService，然后调用 svc.capture(ctx.stream(), ...)。重放次数可通过 cuda_graph_replays() 查询。",
+    "params": [
+      "在 CUDA ComputeContext 上使用静态输入、槽位和输出缓冲区编译的执行器。"
+    ],
+    "returns": "捕获时将 CudaGraphExec 存入 self.cuda_graph，重放时将其入队至 ctx.stream()。",
+    "errors": [
+      "后端不支持图捕获、缺失 CudaDevice 服务，或在捕获前调用了 replay_cuda_graph()。",
+      "底层 CUDA 流捕获或 cuGraphLaunch 失败。"
+    ],
+    "compare": {
+      "bad_title": "在流捕获期间执行逐步骤内存分配",
+      "good_title": "预热 + 静态槽位 + 单次 cuGraphLaunch"
+    }
+  },
+  "ddp-wrapper": {
+    "summary": "传统一维分布式数据并行协调器，封装 CollectiveBackend 以广播初始参数并原地平均各 rank 梯度。",
+    "why": "当完整模型权重可轻松装入单张 GPU 显存时，DDP 具有极低的通信开销（每个梯度一次 AllReduce），并从第 0 步起保证副本完全一致。",
+    "internals": "broadcast_parameters 遍历参数索引 p 并调用 backend.broadcast(&self.ctxs, &mut per_rank, root)。sync_gradients 对每个参数原地调用 backend.all_reduce(&self.ctxs, &mut per_rank, ReduceOp::Avg)。",
+    "params": [
+      "每个副本 rank 对应的一个 ComputeContext。",
+      "world_size() 必须等于 ctxs.len() 的集合通信后端。"
+    ],
+    "returns": "暴露 broadcast_parameters(replicas, root) 与 sync_gradients(grad_replicas) 的组句柄。",
+    "errors": [
+      "ctxs.len() != backend.world_size()，或 replicas/grad_replicas 长度与 world_size() 不一致。"
+    ]
+  },
+  "device-mesh": {
+    "summary": "逻辑 N 维 rank 网格（例如名为 `[\"replicate\", \"shard\"]` 的 `[2, 4]`），预先按正交轴拆分 CollectiveBackend 子组并持有专属 CommStreamPool。",
+    "why": "二维 HSDP 和四维并行（DP、CP、TP、PP）需要各轴上互不相交的 rank 子组，同时避免每步重建通信器。DeviceMesh 通过 split_group() 一次性拆分各轴，并确定性地解析坐标。",
+    "internals": "使用行优先全局 rank 步长按维度构建互不相交的 MeshAxisGroup 向量，并在调用 root_backend.split_group() 时分配 color = ((dim as i32) << 16) | (g_idx as i32)。内部持有按全局 rank 索引的 Arc<CommStreamPool>。",
+    "params": [
+      "各逻辑轴的正整数大小；其乘积必须等于 world_size。",
+      "长度与 mesh_shape.len() 匹配的唯一非空轴名称。",
+      "覆盖网格中全部 rank 的根通信器。"
+    ],
+    "returns": "提供 coord_of、global_rank_at、axis_groups_named、submesh 与 flatten 的共享拓扑句柄。",
+    "errors": [
+      "形状为空、轴大小为零、维度名称重复或为空、长度不匹配或 world_size 不匹配。"
+    ]
+  },
+  "dtensor": {
+    "summary": "N 维分布式张量，将全局 DTensorSpec 和 DeviceMesh 与各 rank 本地 DenseTensor 分片绑定，支持自动不均等维度填充及最小通信量的 redistribute()。",
+    "why": "在二维/三维网格上手动切片、填充和路由集合通信极易引入差一错误或冗余 AllGather。DTensor 跟踪未填充的逻辑边界并自动在网格轴间转换分布策略。",
+    "internals": "redistribute() 将 Replicate -> Shard 降级为零通信本地切片，Shard -> Replicate 降级为 AllGather 加去填充拼接，Partial -> Replicate 降级为 AllReduce，Partial -> Shard 降级为 ReduceScatter。local_bytes_per_rank() 校验精确的 1 / prod(shard_dims) 显存缩减。",
+    "params": [
+      "目标 N 维设备网格。",
+      "待在网格上划分的完整逻辑张量。",
+      "与 mesh.ndim() 匹配的逐轴 Placement 规则。"
+    ],
+    "returns": "暴露 global_shape()、placements()、local_shards()、local_bytes_per_rank() 和 redistribute() 的 DTensor。",
+    "errors": [
+      "分片数量与 mesh.world_size() 不符、本地分片形状/数据类型与 DTensorSpec 不匹配，或目标 placements 长度与 mesh.ndim() 不一致。"
+    ]
+  },
+  "fsdp-zero3": {
+    "summary": "PyTorch 2.x FSDP2 / 二维 HSDP 引擎（fully_shard、FullyShardedModel）以及传统一维 ZeRO-3 参数分片（FsdpShardedParam），每个 rank 仅保留 1/world_size 的权重与 AdamW 状态。",
+    "why": "DDP 在每张 GPU 上完整复制权重和 AdamW（m、v）矩状态。FSDP2 沿 shard 网格轴对二者分片，在高优先级流上将 AllGather 预取与计算重叠，并可选地为二维 HSDP 添加 replicate 轴 AllReduce。",
+    "internals": "支持 ReshardAfterForwardPolicy::Always（ZeRO-3 最小峰值显存）与 Never（ZeRO-2 跳过反向 AllGather）、MixedPrecisionPolicy（BF16/F8E4M3FN AllGather 配合 FP32 主权重及 ReduceScatter）、CpuOffloadPolicy::CpuPinned、聚合分桶以及 no_sync 梯度累积。",
+    "params": [
+      "绑定到一维或二维 DeviceMesh 的根 FSDP2/HSDP 模型。",
+      "提供 param_specs()、forward_with_params() 与 backward_with_params() 的模块块（例如 MlpBlockUnit）。",
+      "控制 MixedPrecisionPolicy、ReshardAfterForwardPolicy（Always/Never）、CpuOffloadPolicy、聚合及 prefetch_depth。"
+    ],
+    "returns": "在模型上注册分片单元。可通过 model.last_telemetry()（Fsdp2StepTelemetry）获取遥测信息。",
+    "errors": [
+      "FsdpShardedParam 的 numel 不能被 world_size 整除，或 DeviceMesh / ctx 数量不匹配。"
+    ],
+    "compare": {
+      "bad_title": "DDP：每张 GPU 保留 100% 权重与优化器状态",
+      "good_title": "FSDP2 / ZeRO-3：1/N 分片 + 异步预取"
+    }
+  },
+  "ggml-type-mapping": {
+    "summary": "将上游 llama.cpp GGML 数值类型标签（F32、F16、BF16、Q4_0、Q8_0、Q4_K、Q5_K、Q6_K、IQ2_XXS）映射至 SynOP StorageFormat 并计算精确的量化字节长度。",
+    "why": "静默的整数标签会让无效或未对齐的 GGUF 载荷难以排查。这两个纯函数将 GGUF 解析与导出锚定至 SynOP 规范的 dtype 与块量化定义。",
+    "internals": "块大小与字节占用：Q4_0 = 18B/32、Q8_0 = 34B/32、Q4_K = 144B/256、Q5_K = 176B/256、Q6_K = 210B/256、IQ2_XXS = 66B/256，均通过 div_ceil() 向上取整计算块数。",
+    "params": [
+      "上游标签：0（F32）、1（F16）、2（Q4_0）、8（Q8_0）、12（Q4_K）、13（Q5_K）、14（Q6_K）、16（IQ2_XXS）或 30（BF16）。",
+      "张量的逻辑元素总数。"
+    ],
+    "returns": "对于未识别的 GGML 类型标签返回 None，而非 panic 或猜测。"
+  },
+  "gguf-reader": {
+    "summary": "零拷贝 llama.cpp GGUF v2/v3 二进制解析器，暴露元数据键值、GgufTensorInfo 描述符、StorageFormat 映射以及对齐的张量字节切片。",
+    "why": "量化后的 llama.cpp 模型（Q4_0、Q4_K、Q5_K、Q6_K、Q8_0、IQ2_XXS）以 GGUF 文件形式分发。GgufFile 直接在 &[u8] 切片（或 MmapFile）上解析文件头，无需拷贝量化权重载荷。",
+    "internals": "当 \"general.alignment\" 元数据存在且为正数时予以遵循，否则默认使用 GGUF_DEFAULT_ALIGNMENT（32 字节）。使用 div_ceil(alignment) * alignment 计算 data_section_offset，并通过 ggml_type_to_storage_format() 映射每个张量的 ggml_type。",
+    "params": [
+      "连续的 GGUF v2/v3 字节缓冲区（通常来自 MmapFile::as_bytes()）。",
+      "要从对齐数据段中切出的张量名称。"
+    ],
+    "returns": "解析后的零拷贝视图；tensor_bytes(name) 返回通过 raw.get(start..end) 校验的 Option<&'a [u8]>。",
+    "errors": [
+      "错误的 \"GGUF\" 魔数、版本号超出 2..=3、意外到达 EOF、无效 UTF-8 字符串、未知元数据类型，或 data_section_offset > raw.len()。"
+    ]
+  },
+  "gguf-writer": {
+    "summary": "零依赖 GGUF v3 二进制写入器，可导出 string/u32/f32/bool 元数据以及按 32 字节对齐的稠密张量（F32、F16、BF16）和块量化张量（Q4_0、Q4_K、Q6_K、Q8_0）。",
+    "why": "将 SynOP 量化权重直接导出为 GGUF v3，可无需调用 Python 脚本即与 llama.cpp 及边缘推理运行时无缝互通。",
+    "internals": "始终写入 GGUF_MAGIC（\"GGUF\"）与 GGUF_VERSION_3（3）。将数据段起始位置和每个张量的相对偏移均填充对齐至 32 字节边界（GGUF_DEFAULT_ALIGNMENT）。",
+    "params": [
+      "通过 add_meta_str、add_meta_u32、add_meta_f32 或 add_meta_bool 注册的元数据条目。",
+      "原始张量载荷与 GGML 数值类型标签。"
+    ],
+    "returns": "finish_bytes() 返回完整的 GGUF v3 字节序列；save(path) 将其写入磁盘。",
+    "errors": [
+      "save(path) 在 std::fs::write 期间失败。"
+    ]
+  },
+  "graph-builder": {
+    "summary": "命令式构建器，用于构造具备急切形状/数据类型校验、检查点作用域（begin_checkpoint / end_checkpoint）和显式输出绑定的 IrGraph。",
+    "why": "直接操作 arena 容易导致秩不匹配、悬空生产者索引或无效的矩阵乘收缩维。GraphBuilder 在插入每个算子时即时校验，再交付格式良构的 IrGraph。",
+    "internals": "提供逐元素算子（add、sub、mul、div、scale、add_const、mul_add、neg、abs、sqrt、rsqrt、exp、softcap、clamp、activation）、Transformer 算子（rmsnorm、matmul、matmul_ex、add_bias、swiglu、embedding、rope、causal_sdpa、gated_residual_mix）及检查点定界符。",
+    "params": [
+      "传递给 input() 的具体张量维度。",
+      "输入值的元素数据类型。",
+      "在 build() 前通过 set_outputs() 注册的根输出 ValueIds。"
+    ],
+    "returns": "build() 消费构建器并返回经校验的静态 IrGraph。",
+    "errors": [
+      "二元算子形状不匹配、矩阵乘收缩维不匹配或轴无效。",
+      "对已被 build() 消费的 Python GraphBuilder 继续调用方法。"
+    ]
+  },
+  "graph-tracer": {
+    "summary": "动态追踪前端，将模型前向闭包与梯度检查点作用域记录为静态 SSA IrGraph，且追踪阶段零运行时计算。",
+    "why": "使用原始 ValueIds 构造大型多层计算图既冗长又易错。GraphTracer 提供张量形状化 API（含 linear() 与 checkpoint()），可干净地降级为 IrGraph。",
+    "internals": "内部封装 GraphBuilder 并在 traced_params() 中跟踪命名参数。调用 checkpoint(|t| ...) 会以 begin_checkpoint() 与 end_checkpoint() 包裹闭包并分配 checkpoint_group ID，从而使反向自动求导丢弃内部激活并在独立的 remat_epoch 下重计算。",
+    "params": [
+      "其内部激活将被标记用于重计算的闭包。",
+      "绑定为图输出的最终输出代理张量。"
+    ],
+    "returns": "finish() 消费追踪器并返回定稿的静态 IrGraph。",
+    "errors": [
+      "被追踪算子中的形状、数据类型或矩阵乘维度无效。"
+    ]
+  },
+  "ir-graph": {
+    "summary": "存放静态 SSA 计算图的密集连续 arena：张量元数据（values）、拓扑有序节点（IrNode）、图输入/输出 ID 以及设备驻留参数。",
+    "why": "急切执行会产生逐算子分发开销与动态分配器抖动。IrGraph 冻结形状、数据类型与依赖关系，使优化 pass、静态内存规划与 CUDA 图捕获都在单个不可变快照上工作。",
+    "internals": "节点携带 checkpoint_group: Option<u32> 与 remat_epoch: u32（原始前向/反向为 0，重计算段 >0）。live_compute_ops() 统计满足 alive && !op.is_source() 的节点数。AOT 序列化通过 save_aot_container / load_aot_container 保存和恢复图。",
+    "params": [
+      "SSA 值元数据 arena（dims、dtype、numel、producer）。",
+      "带有 alive 标志、checkpoint_group 与 remat_epoch 的拓扑有序节点。",
+      "有序的图输入槽位与存活根输出边。",
+      "被 IrOp::Param 引用的设备驻留可训练权重。"
+    ],
+    "returns": "可克隆的静态 SSA 图，可直接送入 optimize_graph、MemoryPlanner::plan 或 GraphExecutor::compile。",
+    "errors": [
+      "push_value 对无效形状检测到 checked concrete numel 溢出。",
+      "TensorShapeSpec::from_concrete 拒绝无效维度。"
+    ],
+    "compare": {
+      "bad_title": "每步重新分发动态算子",
+      "good_title": "冻结的 SSA IrGraph + pass 流水线"
+    }
+  },
+  "load-safetensors": {
+    "summary": "通过只读 OS mmap（MAP_PRIVATE | PROT_READ）打开 HuggingFace Safetensors v1 检查点，并将校验后的张量直接加载至 ctx（CPU 或 CUDA GPU）。",
+    "why": "将数 GB 的检查点读入临时 Vec<u8> 会使主机峰值内存翻倍，而 Python pickle 反序列化则允许任意代码执行。load_safetensors 直接映射操作系统页缓存，并以纯 Rust 解析 JSON 文件头。",
+    "internals": "将文件映射委托给 MmapFile::open(path)，并将 mmap.as_bytes() 直接传给 deserialize_safetensors()。在非 Unix 目标上，MmapFile 回退到 Read::read_to_end()。",
+    "params": [
+      "Safetensors v1 文件路径。",
+      "用于物化张量的目标 CPU 或 CUDA ComputeContext。"
+    ],
+    "returns": "从张量名称到设备驻留 DenseTensors 的映射。",
+    "errors": [
+      "文件无法打开或 mmap 失败。",
+      "文件头边界、UTF-8、JSON 语法、data_offsets 或数据类型字节对齐校验失败。",
+      "ctx 上的设备缓冲区分配或上传失败。"
+    ],
+    "compare": {
+      "bad_title": "Python pickle 反序列化 torch.load()",
+      "good_title": "零 pickle 内存映射 load_safetensors()"
+    }
+  },
+  "magi-sparse-dispatch": {
+    "summary": "面向稀疏/因果上下文并行的零填充变长文档分块调度器，集成最小堆 FLOP 均衡、拓扑感知节点打包、Eq. 27 fragment_indices 与掩码感知 KV 裁剪。",
+    "why": "定长序列填充会在打包变长文档时浪费注意力 FLOP 与 P2P KV 带宽。MagiSparseDispatcher 在各 CP rank 间均衡因果 FLOP 权重 len * (doc_offset + ceil(len/2))，并保持 padding_tokens == 0。",
+    "internals": "可与 MaskAwareKvClipper::analyze_plan() 配对跳过因果不可达的对端 KV token，并与 HierarchicalKvExchange::analyze_exchange() 配对建模 FlatAllToAll、TwoStageNodeCoalesced 或 ThreeStageNicStriped 跨节点流量。",
+    "params": [
+      "打包文档的 token 长度列表。",
+      "每个零填充块的最大 token 数（>= 1）。",
+      "上下文并行 rank 数量（>= 1）。",
+      "MinHeap（LPT 贪心）或 TopologyAware { ranks_per_node }。"
+    ],
+    "returns": "包含 rank_chunks、rank_flops、rank_tokens、flop_imbalance_ratio() 及 fragment_indices(q_rank, k_rank) 的计划。",
+    "errors": [
+      "cp_size == 0 或 chunk_size == 0。"
+    ]
+  },
+  "memory-plan": {
+    "summary": "线性扫描最佳适配静态缓冲区规划器，将每个 SSA ValueId 分配至 StorageLoc::{Input, Param, Output, Slot, Unused}，使生命周期不重叠的中间值共享预分配的 SlotSpecs。",
+    "why": "CUDA 图捕获禁止在记录执行期间动态分配内存，而未共享缓冲区会推高激活峰值显存。MemoryPlanner 在编译期一次性计算出精确的槽位复用方案。",
+    "internals": "首先固定 Inputs、Params 和 Outputs。对于其余每个存活中间值，最佳适配扫描满足 ScalarDType 相同、slot_free_after[s_idx] < my_def（严格不重叠）且容量 >= meta.numel 的最小现有槽位。随后 GraphExecutor 通过 PointsToAliasDb::verify_hazard_free() 验证该规划无冲突。",
+    "params": [
+      "已优化的 SSA 图，其存活计算节点定义了 [def_step, last_use] 区间。"
+    ],
+    "returns": "对比 naive_intermediate_bytes 与 planned_intermediate_bytes 的静态分配表。"
+  },
+  "nccl-loader": {
+    "summary": "纯 Rust 运行时 dlopen 加载器，从 libnccl.so.2（支持 SYNOP_NCCL_PATH 覆盖）解析官方 NVIDIA NCCL 2.x C ABI 符号，零编译期厂商库链接。",
+    "why": "硬链接 libnccl.so 会破坏单二进制在纯 CPU 或非 NVIDIA 主机上的可移植性，并在构建期锁定单一 NCCL 版本。NcclApiVTable 惰性加载 NCCL，并探测可选的 NCCL 2.7+ P2P 与 2.18+ ncclCommSplit 符号。",
+    "internals": "严格将 _lib: Arc<DynamicLib> 声明在最后一个字段（遵循 RFC 1857 析构顺序），确保通信器在 dlclose() 之前完成销毁。NcclDataType::for_raw_transfer 将 F8E4M3FN 和 F8E5M2 映射为 1 字节 Uint8，以便在 SM80/SM89 Ada 及 SM90+ 上执行 AllGather/Broadcast/AllToAll/P2P。",
+    "params": [
+      "可选的显式绝对路径，在探测系统 libnccl.so.2 候选路径之前优先尝试。"
+    ],
+    "returns": "probe_and_load() 返回将 _lib 严格置于末尾字段的 Send + Sync 虚表。",
+    "errors": [
+      "主机缺少 libnccl.so.2、必需符号解析失败，或 ncclGetVersion 返回非零值。"
+    ]
+  },
+  "pass-dce-cse": {
+    "summary": "死代码消除（从输出节点反向 DFS 可达性分析）与作用域限定于 epoch 的公共子表达式消除，并对 Add、Mul、MulAdd 与 FusedAddRmsNorm 执行交换律规范化。",
+    "why": "冗余算子浪费显存带宽与中间缓冲区槽位。严格按 remat_epoch 划分 CSE 作用域可确保检查点重计算节点绝不会被合并回原始前向节点，从而保住显存节省收益。",
+    "internals": "dce_pass 保留 Input/Param 源节点并将不可达计算节点标记为 alive = false。cse_pass 使用 IEEE-754 位模式（to_bits()）对标量常量哈希 (node.remat_epoch, CseKey)，以精确保留 NaN 与有符号零的区分，并跳过 Input、Param 及 FusedRegion。",
+    "params": [
+      "通过翻转 node.alive 并重映射输入进行原地修改的静态 SSA 图。"
+    ],
+    "returns": "被移除（dce_pass）或被去重（cse_pass）的计算节点数量。",
+    "compare": {
+      "bad_title": "忽略检查点 epoch 的全局 CSE",
+      "good_title": "按 remat_epoch 隔离作用域的 CSE 键"
+    }
+  },
+  "pass-fusion": {
+    "summary": "模式重写融合 pass，将 Add + RmsNorm 合并为多输出 FusedAddRmsNorm，并将单次使用的 AddBias + Activation 合并为 FusedBiasAct；optimize_graph 串联执行 DCE -> CSE -> Fusion -> DCE。",
+    "why": "当残差加法与 RMSNorm 作为独立内核发射时，Transformer 残差块受限于显存带宽。FusedAddRmsNorm 仅读取一次 (a, b, w)，单遍同时产出残差跳连张量与归一化输出。",
+    "internals": "在重写 Add -> RmsNorm 之前，fusion_pass 会校验拓扑正确性：要么 w 在 Add 节点之前生成（在 add_idx 处原地融合），要么 add_val 的所有消费者均位于 >= rms_idx（在 rms_idx 处原地融合）。FusedBiasAct 仅当 bias_val 不是图输出且 use_count == 1 时触发。",
+    "params": [
+      "当同一 remat_epoch 内匹配融合模式时被原地修改的 SSA 图。"
+    ],
+    "returns": "fusion_pass 返回 (fused_add_rmsnorm, fused_bias_act)；optimize_graph 返回完整的 PassReport。"
+  },
+  "pass-report": {
+    "summary": "由 optimize_graph、optimize_graph_general 和 GraphExecutor::compile 返回的结构化优化摘要，统计优化前后的存活算子数、DCE 移除数、CSE 去重数与融合数。",
+    "why": "静默执行的编译器 pass 在某模式停止匹配时会掩盖性能退化。PassReport 让测试和运行时遥测能够断言每次编译图的精确 pass 有效性。",
+    "internals": "orig_live_ops 与 opt_live_ops 均调用 IrGraph::live_compute_ops()（排除 Input 与 Param 源节点）。dce_removed 汇总了 optimize_graph() 内执行的融合前与融合后两轮 DCE pass。",
+    "returns": "由 optimize_graph() 或 optimize_graph_general() 填充的 Clone + Default 摘要结构体。"
+  },
+  "pipeline-1f1b": {
+    "summary": "标准 1F1B（一前向一反向）流水线并行调度（Warmup -> Steady 1F1B -> Cooldown），将阶段 s 上的峰值在途激活限制在 num_stages - s。",
+    "why": "朴素 GPipe 在开始任何反向传播前先执行全部微批前向，需要 O(num_microbatches) 的激活显存。1F1B 在稳态阶段交替执行一次反向和一次前向，及时释放激活显存。",
+    "internals": "计算 warmup = (num_stages - stage_idx).min(num_microbatches) 和 steady = num_microbatches - warmup，先发射 warmup 次前向，再交替发射 steady 对 (Backward, Forward)，最后在冷却阶段排空剩余反向。总动作数恒等于 2 * num_microbatches。",
+    "params": [
+      "流水线阶段数（>= 1），在 execute_1f1b() 中须与网格 pp 轴大小一致。",
+      "单步内流水化执行的微批总数（>= 1）。",
+      "范围在 0..num_stages 内的从零开始的阶段索引。"
+    ],
+    "returns": "有序的前向/反向微批动作序列及该阶段的 peak_in_flight_activations。",
+    "errors": [
+      "阶段数/微批数为零、stage_idx >= num_stages，或 execute_1f1b() 中 pp 轴/阶段/输入不匹配。"
+    ]
+  },
+  "placement": {
+    "summary": "描述 DTensor 沿单个 DeviceMesh 轴的分布方式：Shard(dim)、Replicate 或 Partial(ReduceOp)。",
+    "why": "将逻辑张量分布与底层集合通信调用分离，使 DTensor::redistribute() 能够推导出任意两组分布元组之间的最小通信集合操作序列。",
+    "internals": "DTensorSpec::local_padded_shape() 对每个 Shard 轴计算 ceil(global_dim / mesh_dim_size)，从而确保 NCCL AllGather、ReduceScatter 与 AllToAll 始终收到均匀的逐 rank 块数量。",
+    "params": [
+      "沿网格轴均匀切分（不整除时自动零填充）的张量维度轴。",
+      "在 Partial -> Replicate（AllReduce）或 Partial -> Shard（ReduceScatter）时惰性降级的待执行归约算子。"
+    ],
+    "returns": "用于 DTensorSpec::placements 的 Copy + Eq + Hash 枚举元素。",
+    "errors": [
+      "Shard(tdim) 超出 global_shape.len()，或 placements.len() 与 mesh.ndim() 不一致。"
+    ]
+  },
+  "safetensors-header-guard": {
+    "summary": "纯 Rust 递归下降 JSON 文件头解析器（JsonCursor）与二进制边界校验器，在每次 deserialize_safetensors() 与 load_safetensors() 调用时强制执行。",
+    "why": "不可信的检查点文件头可能声明超大长度、截断载荷、逆序 data_offsets 或未对齐的字节切片。在分配内存前校验头长度、UTF-8、偏移量、数据类型白名单与元素对齐，可防止崩溃与越界读取。",
+    "internals": "JsonCursor 实现零外部 crate（无 serde、无 pickle）的极简递归下降 JSON 扫描。st_str_to_dtype 仅接受 \"F32\"、\"BF16\"、\"F16\"、\"I32\" 和 \"U32\"；deserialize_safetensors 当前解码 F32、BF16 与 F16 载荷，对其他标签返回 IoError::InvalidFormat。",
+    "params": [
+      "按顺序校验的输入缓冲区：len >= 8、8 + header_len <= len、有效 UTF-8、严格 JsonCursor 解析、data_offsets 边界与数据类型对齐。"
+    ],
+    "returns": "仅在所有文件头不变量全部通过后才继续分配张量缓冲区。",
+    "errors": [
+      "输入缓冲区短于 8 字节小端序头长度前缀。",
+      "8 + header_len 超过 bytes.len()。",
+      "data_offsets 长度不为 2、存在 start > end 或 end > payload.len()。",
+      "F32 切片长度不能被 4 整除，或 BF16/F16 切片长度不能被 2 整除。"
+    ],
+    "compare": {
+      "bad_title": "未校验的切片索引与 pickle 代码执行",
+      "good_title": "严格的边界 + 数据类型 + 对齐守卫"
+    }
+  },
+  "save-safetensors": {
+    "summary": "将命名的 DenseTensors（CPU 或 GPU）序列化为按键排序的确定性 Safetensors v1 二进制格式并写入磁盘。",
+    "why": "检查点需要可复现的字节布局以支持哈希校验、差异对比，以及在 HuggingFace Transformers、PyTorch 或 SynOP 之间无需 pickle 的安全跨框架加载。",
+    "internals": "调用 serialize_safetensors(tensors, ctx)?，在计算 data_offsets 之前按张量名称字典序排序条目，以确保相同的状态字典生成逐字节完全一致的文件。",
+    "params": [
+      "目标文件路径。",
+      "命名的张量引用（CPU 或 GPU 上的 F32 或 BF16）。",
+      "可选的 \"__metadata__\" 键值对（Rust 中请使用 serialize_safetensors_with_metadata）。"
+    ],
+    "returns": "写入 8 字节小端序头长度、UTF-8 JSON 文件头及连续小端序张量载荷。",
+    "errors": [
+      "输入张量使用了不支持序列化的数据类型（当前仅支持序列化 F32 和 BF16）。",
+      "因权限不足或目录缺失导致 std::fs::write 失败。"
+    ]
+  },
+  "serialize-deserialize-safetensors": {
+    "summary": "内存态 Safetensors v1 二进制序列化器（支持可选 __metadata__）与解析器，适用于 RPC 传输、检查点缓存或嵌入式测试夹具。",
+    "why": "分布式检查点分片与 IPC 传输通常操作字节缓冲区而非磁盘路径。这些函数在不涉及文件系统 I/O 的情况下暴露精确的 Safetensors v1 帧格式。",
+    "internals": "线格式：[header_len: u64 LE][UTF-8 JSON header][little-endian payload]。序列化支持 F32 和 BF16；反序列化解码 F32、BF16 与 F16（加载时将 F16 转换为 F32）并跳过 \"__metadata__\"。",
+    "params": [
+      "待序列化的命名张量，或待解析的原始 Safetensors v1 字节。",
+      "可选的 HuggingFace \"__metadata__\" 字符串键值对。",
+      "源或目标 ComputeContext（CPU 或 GPU）。"
+    ],
+    "returns": "精确的小端序 Safetensors v1 字节缓冲区或解析后的张量字典。",
+    "errors": [
+      "不支持的数据类型、文件头截断、无效 UTF-8/JSON、data_offsets 越界或字节长度未对齐。"
+    ]
+  },
+  "traced-tensor": {
+    "summary": "在 GraphTracer 记录期间产出的轻量符号代理张量，仅持有 ValueId、shape dims 与 ScalarDType，零底层内存分配。",
+    "why": "模型前向函数需要形状与数据类型元数据来校验下游算子，而无需分配真实激活或运行内核。TracedTensor 恰好携带构建静态 IR 所需的元数据。",
+    "internals": "始终由 GraphTracer::wrap(id) 内部构造，并查询 gb.value_meta(id)。由于它不拥有任何 DeviceBuffer 或 PooledBuffer，追踪深层网络仅分配极小的 Rust Vec<i64> 头部。",
+    "params": [
+      "在 GraphTracer 内部 GraphBuilder 中注册的底层 SSA ValueId。",
+      "追踪期间推断出的具体张量维度。",
+      "符号张量的元素数据类型。"
+    ],
+    "returns": "暴露 id()、dims() 和 dtype() 访问器的可克隆句柄。",
+    "errors": [
+      "当两个 TracedTensors 的形状或数据类型不兼容时由 GraphTracer 算子抛出。"
+    ]
+  },
+  "value-id": {
+    "summary": "IrGraph arena 内的密集 32 位 SSA 值索引，唯一标识由 Input、Param 或计算 IrNode 生成的每条不可变张量边。",
+    "why": "指针链接的 IR 节点会分散堆分配并使编译器 pass 中的值重映射变得复杂。紧凑的 ValueId(u32) 以 O(1) 且零指针追逐的方式直接索引扁平 Vec<ValueMeta> 与 Vec<StorageLoc> 数组。",
+    "internals": "派生 Clone、Copy、Debug、PartialEq、Eq、Hash、PartialOrd 和 Ord。交换律 CSE 规范化直接使用 Ord 通过 (*a).min(*b) 与 (*a).max(*b) 对操作数排序，确保 Add(a, b) 和 Add(b, a) 映射到相同键。",
+    "params": [
+      "进入 IrGraph::values 的从零开始的密集槽位索引。"
+    ],
+    "returns": "在其所属 IrGraph 内有效的 4 字节 Copy、Eq、Ord 和 Hash 标识符。",
+    "errors": [
+      "将来自其他 IrGraph 或超出 graph.values.len() 的 ValueId 传入构建器/pass 辅助函数。"
+    ],
+    "compare": {
+      "bad_title": "堆分配的 Rc<RefCell<Node>> 边",
+      "good_title": "密集 arena ValueId(u32) 索引"
+    }
+  }
+}

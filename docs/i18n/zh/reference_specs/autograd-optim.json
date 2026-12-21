@@ -1,0 +1,430 @@
+{
+  "_groups": {
+    "1. Autograd Engine & Tape Lifecycle": "1. 自动求导引擎与 Tape 生命周期",
+    "2. 12 Built-In Fused Optimizers": "2. 12 个内置融合优化器"
+  },
+  "autograd-modes": {
+    "summary": "显式按值传递的执行与精度控制，取代 PyTorch 依赖线程局部状态的 `torch.no_grad()`、`inference_mode()` 以及可变的 `model.training` 标志。",
+    "why": "SynOP 没有全局的 `no_grad()` 或 `set_grad_enabled()` 开关。由于普通 `DenseTensor` 算子从不向 tape 记录计算图，推理默认即为零开销（`UnaryModule::forward_infer`），而训练则显式传入 `&mut Tape` 与 `ForwardCtx::train(seed)`。",
+    "internals": "需注意这一如实区分：`ForwardDualGuard`（前向模式 AD）是 `synop-autograd` 中唯一的线程局部栈。反向模式跟踪（`Tape`）、训练/评估行为（`ExecMode` / `ForwardCtx`）与混合精度（`PrecisionPolicy`）均作为值显式传递。",
+    "params": [
+      "按值传递的显式 `ExecMode::Train` 或 `ExecMode::Eval`。",
+      "用于在 `ForwardCtx::train(seed)` 期间实现确定性 Dropout 的无状态 Philox RNG 种子。",
+      "绑定至 Tape 作用域的精度策略（`Fp32Strict` 或 `MixedBf16`）。"
+    ],
+    "returns": "`ForwardCtx` 实现了 `Copy` 且不携带堆状态；`Tape::with_precision` 将混合精度绑定到该单个 Tape。",
+    "errors": [
+      "调用 `forward_train` 必须传入 `&mut Tape` 和 `ForwardCtx`；调用 `forward_infer` 仅接受 `&ComputeContext` 与 `&DenseTensor`，从而让评估期误跟踪梯度在编译期成为类型错误。"
+    ],
+    "compare": {
+      "bad_title": "依赖全局 TLS no_grad() 与可变的 model.eval()",
+      "good_title": "按值传递 ForwardCtx 并分离 forward_infer / forward_train"
+    }
+  },
+  "clip-grad-norm": {
+    "summary": "全局 L2 梯度裁剪（`clip_grad_norm_`）、单遍融合范数+有限性仿射令牌（`VerifiedGrads`）以及微批梯度平均器（`GradAccumulator`）。",
+    "why": "标准裁剪会读取两次梯度（一次计算范数、一次执行缩放），且无法阻止 NaN 进入优化器更新步骤。`VerifiedGrads::clip_and_verify` 将有限性校验与范数计算融合为单遍扫描，并返回供 `Optimizer::step_verified` 消费的令牌。",
+    "internals": "当 `total_norm.is_finite() && total_norm > max_norm && max_norm > 0.0` 时，`clip_grad_norm_` 使用 `clip_coef = max_norm / (total_norm + 1e-6)`。`VerifiedGrads::clip_and_verify` 直接使用精确的 `max_norm / raw_norm`，因为两操作数已被证明严格为正且有限。`GradAccumulator::finish_mean` 在 `count > 1` 时按 `1.0 / count` 缩放累积张量并将 `count = 0` 重置。",
+    "params": [
+      "计算上下文（`VerifiedGrads` 还会检查并清除 `ctx.numeric_status()`）。",
+      "待测量并可选原地缩放的梯度张量。",
+      "全局 L2 范数上限（`PositiveF32` 在类型层强制要求 `> 0` 且有限）。"
+    ],
+    "returns": "`clip_grad_norm_` 返回裁剪前的全局 L2 范数。`VerifiedGrads::clip_and_verify` 返回裁剪后的有限范数令牌（`total_norm()`）。",
+    "errors": [
+      "`VerifiedGrads` 在执行裁剪或修改权重之前检测到任何 NaN/±Inf 梯度元素或已锁存的 `DeviceNumericStatus` 故障。",
+      "`GradAccumulator::add_micro_grads` 收到与先前微批不同的切片长度。"
+    ],
+    "compare": {
+      "bad_title": "未检查 NaN 梯度即直接裁剪",
+      "good_title": "融合的 VerifiedGrads::clip_and_verify + step_verified"
+    }
+  },
+  "forward-dual-guard": {
+    "summary": "RAII 前向模式 AD 层级守卫（精确 12B，`#[repr(C)]`，`!Send + !Sync`），配合 `DualTensor` 截断泰勒射流支持最高 32 层的任意嵌套。",
+    "why": "前向模式 AD 无需保存反向 Tape 即可计算精确的雅可比-向量积（`jvp`）、海森-向量积（`HvpLinearOperator`）及 k 阶方向导数。`ForwardDualGuard` 防止嵌套作用域之间的切向量串扰，并通过 `Drop` 保证栈清理。",
+    "internals": "使用线程局部的 `ACTIVE_LEVEL_STACK` 与全局 `AtomicU32` 计数器（`NEXT_DIFF_LEVEL`）。编译期断言锁定 `size_of::<DiffLevelId>() == 4`、`size_of::<Option<DiffLevelId>>() == 4`、`size_of::<ForwardDualGuard>() == 12` 及 `align_of::<ForwardDualGuard>() == 4`。`DualTensor` 保存已排序且互不相交的 `DiffLevelId` 子集，从而在 `jvp`、`kth_directional_derivative` 与混合偏导数中从结构上保证 `eps_i^2 = 0` 成立。",
+    "params": [
+      "当前激活微分层级上的基础张量值。",
+      "与 `primal` 形状匹配的方向切向量张量。"
+    ],
+    "returns": "`enter()` 压入新的 `NonZeroU32` `DiffLevelId`；`make_dual` 创建 `DualTensor`；`unpack_tangent` 提取该守卫层级对应的切向量。",
+    "errors": [
+      "嵌套深度超过 `MAX_NESTING_DEPTH`（32），或 `primal`/`tangent` 形状不匹配。"
+    ],
+    "compare": {
+      "bad_title": "忘记退出对偶层级导致切向量标签泄漏",
+      "good_title": "作用域化的 12B RAII ForwardDualGuard 在 Drop 时自动弹栈"
+    }
+  },
+  "grad-scaler": {
+    "summary": "动态 FP16 损失缩放器，在设备端反缩放梯度、校验有限性与 `DeviceNumericStatus`、跳过溢出步骤并自适应调整缩放因子。",
+    "why": "不使用损失缩放时，FP16 梯度在低于 `6e-5` 时会发生下溢，而缩放过高又会触发 `Inf`/`NaN`。`GradScaler` 使更新保持事务性，确保损坏的梯度绝不会写入权重或优化器动量。",
+    "internals": "对每个梯度调用 `unscale_and_check_finite(ctx, g, 1.0 / scale)`。`try_unscale_and_verify` 还会额外检查 `ctx.numeric_status().is_clean()` 并签发仿射令牌 `VerifiedGrads`，使调用方在溢出时甚至无需借用 `&mut params`。一旦发生任何故障，执行 `scale = (scale * backoff_factor).max(1.0)`、`growth_tracker = 0` 且 `skipped_steps += 1`。",
+    "params": [
+      "初始的正且有限的损失缩放因子。",
+      "连续 `growth_interval` 个干净步骤后应用的放大倍率。",
+      "检测到溢出/NaN 时应用的退避倍率（下限钳制为 `>= 1.0`）。",
+      "增大 `scale` 之前所需的连续干净步数（下限钳制为 `>= 1`）。"
+    ],
+    "returns": "`step_and_update` 在应用更新时返回 `Ok(true)`，跳过时返回 `Ok(false)`。`try_unscale_and_verify` 仅在全部有限时返回 `Ok(Some(token))`。",
+    "errors": [
+      "反缩放前 `self.scale` 非正或非有限。"
+    ],
+    "compare": {
+      "bad_title": "在检查 FP16 溢出前就执行优化器步进",
+      "good_title": "事务性 try_unscale_and_verify 签发 VerifiedGrads"
+    }
+  },
+  "grad-store": {
+    "summary": "由 `Tape::backward` / `backward_from_loss` 返回的不可变反向模式梯度容器，直接按 `NodeId` 索引存储 `Option<DenseTensor>`。",
+    "why": "将梯度作为独立的 `GradStore` 返回，消除了忘记调用 `optimizer.zero_grad()` 的缺陷，并避免了在反向传播期间原地修改参数张量。",
+    "internals": "内部的 `accumulate(ctx, target, grad)` 处理扇出（例如残差跳连与权重绑定）：将 `None` 替换为 `Some(grad)`，或直接通过 `synop_compute::add` 在设备端累加至现有张量。",
+    "params": [
+      "通过 `GradStore::get` 查询累积梯度的受跟踪句柄。",
+      "通过 `GradStore::get_by_id` 查询的原始拓扑节点索引。"
+    ],
+    "returns": "当该节点在反向传播中接收到梯度贡献时返回 `Some(&grad)`，否则返回 `None`。",
+    "errors": [
+      "当 `NodeId` 越界或没有上游梯度路径时返回。"
+    ],
+    "compare": {
+      "bad_title": "忘记 zero_grad() 导致梯度静默翻倍",
+      "good_title": "每次 backward 调用返回全新的 GradStore"
+    }
+  },
+  "lr-schedulers": {
+    "summary": "纯函数式、按步索引的 `LrScheduler` trait，覆盖 8 个无状态调度器外加基于指标驱动的 `ReduceLROnPlateau`（共 9 个调度器）。",
+    "why": "以函数式方式计算 `lr_at(step)`，可避免从检查点恢复或使用梯度累积时出现隐藏的步数计数器失步。",
+    "internals": "包含的类型：`CosineWarmupScheduler`（`base_lr`、`min_lr`、`warmup_steps`、`total_steps`）、`StepLR`（`base_lr`、`step_size`、`gamma`）、`MultiStepLR`（`base_lr`、`milestones`、`gamma`）、`ExponentialLR`（`base_lr`、`gamma`）、`LinearLR`（`base_lr`、`start_factor`、`end_factor`、`total_iters`）、`PolynomialLR`（`base_lr`、`end_lr`、`total_iters`、`power`）、`OneCycleLR`（`max_lr`、`total_steps`、`pct_start`、`div_factor`、`final_div_factor`）、`CosineAnnealingWarmRestarts`（`base_lr`、`eta_min`、`t_0`、`t_mult`），以及有状态的 `ReduceLROnPlateau`（`lr`、`factor`、`patience`、`min_lr`、`threshold=1e-4`、`best=inf`、`num_bad_epochs=0`）。",
+    "params": [
+      "传递给 `lr_at(step)` 的从零开始的训练步数。",
+      "传递给 `ReduceLROnPlateau::step_metric` 的验证指标（越低越好）。"
+    ],
+    "returns": "给定步数或验证指标对应的调度学习率。",
+    "errors": [
+      "`step_size`、`total_iters`、`t_0` 和 `t_mult` 内部使用 `.max(1)` 钳制，以避免除零 panic。"
+    ],
+    "compare": {
+      "bad_title": "恢复训练后内部调度器步数计数器失步",
+      "good_title": "纯步索引 lr_at(step) 通过 opt.set_lr 应用"
+    }
+  },
+  "opt-adadelta": {
+    "summary": "融合 Adadelta 优化器，按参数增量 RMS 的滑动平均与梯度 RMS 的滑动平均之比（`sq_avg`、`acc_delta`）归一化更新步长。",
+    "why": "消除了 Adagrad 学习率单调衰减的问题，在无需激进手动调节学习率的情况下保持量纲一致的更新（默认 `lr = 1.0`）。",
+    "internals": "更新公式为 `sq_avg = rho * sq_avg + (1 - rho) * g^2`、`delta = g * sqrt(acc_delta + eps) / sqrt(sq_avg + eps)`、`acc_delta = rho * acc_delta + (1 - rho) * delta^2`、`p -= lr * delta`。当前 `state_dict()` 仅持久化 `optimizer_type` 与 `step_count`（不包含 `sq_avg`/`acc_delta`）。",
+    "params": [
+      "作用在计算所得 delta 上的全局缩放因子。",
+      "同时用于 `sq_avg` 与 `acc_delta` 的 EMA 衰减率。",
+      "同时加入分子和分母平方根内的数值稳定项。",
+      "耦合 L2 惩罚项 `g += wd * p`。"
+    ],
+    "returns": "实现 `Optimizer`。",
+    "errors": [
+      "长度不匹配、主机可访问的 NaN/Inf 梯度或不支持的 `HostBridged` 设备。"
+    ],
+    "compare": {
+      "bad_title": "沿用 Adam 习惯将 Adadelta 设为 lr=1e-3",
+      "good_title": "保持默认 lr=1.0，由 RMS 比值驱动步长"
+    }
+  },
+  "opt-adafactor": {
+    "summary": "亚线性显存自适应优化器，将二维 `[M, N]` 权重矩阵的二阶矩分解为行向量 `[M]` 与列向量 `[N]`，并带 RMS 更新裁剪。",
+    "why": "对于大型矩阵 `[M, N]`，仅存储 `O(M + N)` 而非 `O(M * N)` 状态可大幅降低优化器显存占用。`state_numel()` 暴露精确的已分配状态元素数量。",
+    "internals": "对于二阶张量 `[M, N]`，分配 `v_row`（`[M]`）和 `v_col`（`[N]`），并以 FP64 累加行/列均值以避免精度损失。非二维张量回退到扁平 `v_row`（`[numel]`）并令 `v_col = None`。在 CUDA 上，`adafactor_step` 当前在主机端执行 FP64 累加更新并将更新后的张量写回设备。当前 `state_dict()` 仅持久化 `optimizer_type` 与 `step_count`。",
+    "params": [
+      "步长学习率。",
+      "用于 `beta2_t = 1 - t^decay_rate` 的衰减指数。",
+      "加至梯度平方项上的正则化常数。",
+      "RMS 更新裁剪阈值（`denom = max(rms / clip_threshold, 1.0)`）。",
+      "解耦权重衰减系数。"
+    ],
+    "returns": "实现 `Optimizer` 并提供 `state_numel(&self) -> usize`。",
+    "errors": [
+      "长度不匹配或主机可访问的 NaN/Inf 梯度。"
+    ],
+    "compare": {
+      "bad_title": "在紧张的显存预算下分配完整的二维 m + v 缓冲区",
+      "good_title": "分解式 v_row + v_col Adafactor 状态（O(M + N)）"
+    }
+  },
+  "opt-adagrad": {
+    "summary": "融合 Adagrad 优化器，累积梯度平方（`sum_sq`）并支持可选的逆时间 `lr_decay`，在 `OptimizerStateDict` 中持久化 `p{i}.ss`。",
+    "why": "仅需每个参数一个状态缓冲区，即可自动对低频/稀疏特征采取更大步长、对稠密特征采取更小步长。",
+    "internals": "使用 `clr = lr / (1.0 + (step.saturating_sub(1) as f32) * lr_decay)`。在 `state_dict()` 中持久化 `p{i}.ss`，并在 `load_state_dict()` 中恢复。",
+    "params": [
+      "初始学习率。",
+      "按 `lr / (1 + (t - 1) * lr_decay)` 应用的逆时间衰减系数。",
+      "耦合 L2 惩罚项 `g += wd * p`。",
+      "分母数值稳定常数。"
+    ],
+    "returns": "实现 `Optimizer`。",
+    "errors": [
+      "长度不匹配、主机可访问的 NaN/Inf 梯度或不支持的 `HostBridged` 设备。"
+    ],
+    "compare": {
+      "bad_title": "在超长稠密训练任务中使用 Adagrad",
+      "good_title": "当有效学习率不应衰减为零时改用 RMSprop / Adadelta / AdamW"
+    }
+  },
+  "opt-adam": {
+    "summary": "融合 Adam 优化器，支持耦合 L2 权重衰减、可选的 AMSGrad 最大方差跟踪、`ParamGroup` 及 `OptimizerStateDict`（`p{i}.m`、`p{i}.v`）。",
+    "why": "与 `AdamW` 分发完全相同的融合 `adam_fused_step` 内核，但置 `decoupled_wd = false`，以兼容经典的耦合 L2 正则化。",
+    "internals": "注意 `Adam::state_dict()` / `load_state_dict()` 仅持久化 `p{i}.m` 和 `p{i}.v`（即便 `amsgrad = true`，当前也未序列化 `v_max`；如需 `v_max` 检查点请使用 `AdamW`）。支持 `NativeCpu`、`NativeCuda` 和 `HostBridged`。",
+    "params": [
+      "学习率。",
+      "一阶矩 EMA 衰减率。",
+      "二阶矩 EMA 衰减率。",
+      "加至分母的数值稳定项。",
+      "叠加到梯度上的耦合 L2 惩罚 `g += wd * p`。",
+      "跟踪二阶矩的逐元素最大值（`v_max`）。"
+    ],
+    "returns": "实现 `Optimizer` 与 `with_param_groups`。",
+    "errors": [
+      "长度不匹配，或主机可访问的 NaN/Inf 梯度被 NumericFirewall 拒绝。"
+    ],
+    "compare": {
+      "bad_title": "在 Transformer 上使用耦合 Adam 权重衰减",
+      "good_title": "在现代模型上使用解耦权重衰减的 AdamW"
+    }
+  },
+  "opt-adamw": {
+    "summary": "融合 AdamW 优化器，支持解耦权重衰减、可选 AMSGrad（`new_ex`）、按参数组 `ParamGroup` 覆盖 LR/WD（`set_group_lr`）以及包含 `v_max` 的完整 `OptimizerStateDict` 持久化。",
+    "why": "将权重衰减与自适应梯度缩放解耦，可防止 L2 正则化与逐参数二阶矩之间产生不可预测的交互。`AdamW` 是 SynOP 中主要的 LLM 训练优化器。",
+    "internals": "在 Adam 矩更新步骤之前直接对参数应用 `p *= 1.0 - lr * weight_decay`（`adam_fused_step` 中 `decoupled_wd = true`）。`state_dict()` 存储 `p{i}.m`、`p{i}.v`，并在 `amsgrad = true` 时额外存储 `p{i}.v_max`。支持 `NativeCpu`、`NativeCuda` 和 `HostBridged`。",
+    "params": [
+      "基础学习率。",
+      "一阶矩 EMA 衰减率。",
+      "二阶矩 EMA 衰减率。",
+      "分母数值稳定项 epsilon。",
+      "按 `p *= 1 - lr * wd` 应用的解耦收缩系数。",
+      "在 `v_max` 中维护 `v` 的逐元素最大值。",
+      "可选的按组 `(lr, weight_decay)` 覆盖配置。"
+    ],
+    "returns": "暴露 `step_count()`、`lr()`、`set_lr()`、`set_group_lr()`、`step()`、`step_verified()`、`state_dict()` 和 `load_state_dict()`。",
+    "errors": [
+      "`params`/`grads`/`states` 长度不匹配，或存在主机可访问的 NaN/Inf 梯度。",
+      "在调用 `step_verified` 前由 `VerifiedGrads` 检测到，或在 `adam_fused_step` 的严格有限性守卫下被捕获。"
+    ],
+    "compare": {
+      "bad_title": "更新权重前跳过有限性校验",
+      "good_title": "NumericFirewall + VerifiedGrads + 解耦 AdamW"
+    }
+  },
+  "opt-lamb": {
+    "summary": "SynOP 并未提供 `LAMB` 优化器；`synop_autograd::optim` 中的第 12 个内置优化器是 `Lbfgs`（`LbfgsConfig`），一种带 Nocedal-Wright 双循环递归与 Armijo 回溯线搜索的拟牛顿二阶优化器。",
+    "why": "本页保留 `opt-lamb` 的 URL 槽位以维持目录完整性，同时记录真实的第 12 个优化器（`Lbfgs`）。`Lbfgs` 以 `f64` 精度运行，适用于超线性曲率收敛优于一阶 SGD/Adam 的 PINN、神经常微分方程与科学 PDE 问题。",
+    "internals": "注意：`synop_autograd::optim` 中的 12 个真实优化器为 `Sgd`、`Adam`、`AdamW`、`Rmsprop`、`Adagrad`、`Adadelta`、`NAdam`、`RAdam`、`Lion`、`Adafactor`、`Muon` 和 `Lbfgs`，并不存在 `Lamb` 结构体。`Lbfgs` 不实现 `Optimizer` trait；它通过 `step_closure` / `try_step_closure` 更新主机 `f64` 切片，并在 `s · y <= 1e-14` 时跳过曲率对插入。",
+    "params": [
+      "Armijo 回溯线搜索的初始步长乘子。",
+      "保留的曲率对 `(s_k, y_k)` 最大数量。",
+      "每次迭代的最大回溯折半次数。",
+      "Armijo 条件的充分下降常数。",
+      "提前停止的梯度 L2 范数容差。"
+    ],
+    "returns": "返回更新后的 `(loss, grad_norm)`。`reset()` 清空曲率历史 `(s_hist, y_hist, rho_hist)`。",
+    "errors": [
+      "`try_step_closure` 拒绝非有限的初始 `x`、非有限的 `(loss, grad)`，或所有线搜索候选点均未通过有限性检查的情况。",
+      "在 `step_closure` 中，若 `dir · g0 >= 0` 或非有限，则清空历史并将搜索方向重置为 `-g0`。"
+    ],
+    "compare": {
+      "bad_title": "误以为 SynOP 内置了 Lamb 优化器",
+      "good_title": "使用真实的第 12 个优化器（Lbfgs），或在大批 LLM 训练中使用 AdamW / Muon"
+    }
+  },
+  "opt-lion": {
+    "summary": "高显存效率的符号动量优化器，每个参数仅存储一个状态张量（`m`），而非 AdamW 的两个（`m`、`v`）。",
+    "why": "相比 AdamW 将优化器状态显存减半，同时通过 `sign(beta1 * m + (1 - beta1) * g)` 与解耦权重衰减提供均匀的更新幅度。",
+    "internals": "先使用 `c = beta1 * m + (1 - beta1) * g` 和 `sign(c)`（`-1`、`0` 或 `+1`）更新 `p`，再更新 `m = beta2 * m + (1 - beta2) * g`。当前 `state_dict()` 仅记录 `optimizer_type` 与 `step_count`（`tensors` 映射为空）。",
+    "params": [
+      "通常比 AdamW 的学习率小 3x–10x。",
+      "更新方向 `c` 的插值权重。",
+      "所存储动量张量 `m` 的 EMA 衰减率。",
+      "在符号步进前应用的解耦权重衰减。"
+    ],
+    "returns": "实现 `Optimizer`。",
+    "errors": [
+      "长度不匹配、主机可访问的 NaN/Inf 梯度或 `HostBridged` 设备（支持 `NativeCpu` 与 `NativeCuda`）。"
+    ],
+    "compare": {
+      "bad_title": "直接在 Lion 中复用 AdamW 的学习率",
+      "good_title": "将学习率下调 3x–10x 并相应调整解耦权重衰减"
+    }
+  },
+  "opt-muon": {
+    "summary": "动量正交化优化器，对二维及以上权重矩阵应用五次 Newton-Schulz 迭代（`muon_newton_schulz_5`），对一维向量应用 RMS 归一化 Nesterov 动量。",
+    "why": "对动量矩阵正交化会将其映射向极因子 `U V^T`，从而均衡各方向奇异值对应的更新幅度。可选的 `match_rms_scale` 按 `sqrt(max(1, rows / cols))` 缩放更新（Moonshot/Kimi 缩放法则）。",
+    "internals": "`Muon` 不实现 `Optimizer` trait；请调用 `Muon::step_params(&ctx, &mut params, &grads)`。`muon_newton_schulz_5` 以 FP64 精度配合系数 `a = 3.4445, b = -4.7750, c = 2.0315` 运行，并自动转置瘦高矩阵（`rows > cols`），使内部 Gram 矩阵始终为 `min(rows, cols) x min(rows, cols)`。",
+    "params": [
+      "步长学习率。",
+      "动量累积系数。",
+      "在正交化前使用 Nesterov 前瞻 `g + mu * buf`。",
+      "五次 Newton-Schulz 迭代次数（至少为 1）。",
+      "按 `p *= 1 - lr * wd` 应用的解耦权重衰减。",
+      "Frobenius 范数 / RMS 稳定常数。",
+      "将正交化输出乘以 `sqrt(max(1, rows / cols))`。"
+    ],
+    "returns": "`step_params` 原地修改 `params` 并递增 `step_count: u64`。`muon_newton_schulz_5` 返回正交化后的行优先 `Vec<f32>`。",
+    "errors": [
+      "`params`/`grads` 长度不匹配，或存在任意非有限梯度元素（在修改权重或动量之前于主机端以 FP32 校验）。"
+    ],
+    "compare": {
+      "bad_title": "在 Muon 上调用 Optimizer::step",
+      "good_title": "使用 Muon::step_params(&ctx, &mut params, &grads)"
+    }
+  },
+  "opt-nadam": {
+    "summary": "带调度动量衰减（`mu_t`、`mu_next` 及累积乘积 `prod_mu`）的 Nesterov 加速 Adam 优化器，融合为单个设备端内核。",
+    "why": "结合 Adam 的自适应缩放与 Nesterov 前瞻动量，在平滑或轻度噪声目标上实现更快收敛。",
+    "internals": "计算 `mu_t = beta1 * (1 - 0.5 * 0.96^(t * momentum_decay))` 并在各步间追踪累积 `prod_mu`。当前 `state_dict()` 仅持久化 `optimizer_type` 与 `step_count`（不包含 `m`、`v` 或 `prod_mu`）。",
+    "params": [
+      "学习率。",
+      "基础一阶矩衰减率。",
+      "二阶矩 EMA 衰减率。",
+      "分母数值稳定项 epsilon。",
+      "耦合 L2 惩罚项 `g += wd * p`。",
+      "动量调度衰减率 `psi`。"
+    ],
+    "returns": "实现 `Optimizer`。",
+    "errors": [
+      "长度不匹配、主机可访问的 NaN/Inf 梯度或不支持的 `HostBridged` 设备。"
+    ],
+    "compare": {
+      "bad_title": "误以为 NAdam 默认学习率等于 Adam（1e-3）",
+      "good_title": "对齐 PyTorch NAdam 默认值（lr = 2e-3, momentum_decay = 4e-3）"
+    }
+  },
+  "opt-radam": {
+    "summary": "修正版 Adam（Rectified Adam）优化器，在 `rho_t <= 5.0` 时回退至未缩放动量，从而稳定早期步长的自适应学习率方差。",
+    "why": "消除当 Adam 早期二阶矩估计方差过高时对脆弱 warmup 调参的依赖。",
+    "internals": "计算 `rho_inf = 2 / (1 - beta2) - 1` 与 `rho_t = rho_inf - 2 * t * beta2^t / (1 - beta2^t)`。当 `rho_t > 5.0` 时应用修正因子 `r_t`；否则以 `-lr * m_hat` 更新。当前 `state_dict()` 仅持久化 `optimizer_type` 与 `step_count`。",
+    "params": [
+      "学习率。",
+      "一阶矩 EMA 衰减率。",
+      "二阶矩 EMA 衰减率。",
+      "分母数值稳定常数。",
+      "耦合 L2 惩罚项 `g += wd * p`。"
+    ],
+    "returns": "实现 `Optimizer`。",
+    "errors": [
+      "长度不匹配、主机可访问的 NaN/Inf 梯度或不支持的 `HostBridged` 设备。"
+    ],
+    "compare": {
+      "bad_title": "在无 warmup 的情况下以高学习率冷启动 Adam",
+      "good_title": "RAdam 自动修正早期步长方差"
+    }
+  },
+  "opt-rmsprop": {
+    "summary": "融合 RMSprop 优化器，支持可选的方差中心化（`centered`）与速度动量（`momentum`），在 `OptimizerStateDict` 中持久化 `p{i}.v`。",
+    "why": "按梯度平方的指数衰减平均值而非无界累积和缩放更新，非常适合非平稳目标及强化学习工作负载。",
+    "internals": "为每个参数分配 `v`、`buf` 与 `g_avg` 张量。`state_dict()` 持久化 `p{i}.v`（注意：`buf` 与 `g_avg` 当前未在 `state_dict()` 中序列化）。",
+    "params": [
+      "学习率。",
+      "梯度平方 EMA 的平滑常数。",
+      "分母数值稳定常数。",
+      "耦合 L2 惩罚项 `g += wd * p`。",
+      "应用于缩放后梯度的动量系数。",
+      "使用估计方差 `v - g_avg^2` 而非 `v` 进行归一化。"
+    ],
+    "returns": "实现 `Optimizer`。",
+    "errors": [
+      "长度不匹配、主机可访问的 NaN/Inf 梯度或不支持的 `HostBridged` 设备。"
+    ],
+    "compare": {
+      "bad_title": "担心中心化方差变负导致 sqrt 产生 NaN",
+      "good_title": "内核在开方前将 (v - g_avg^2).max(0.0) 钳制为非负"
+    }
+  },
+  "opt-sgd": {
+    "summary": "单遍融合 SGD 优化器，支持耦合 L2 权重衰减、经典动量、Nesterov 前瞻、`ParamGroup` 及 `OptimizerStateDict`（`p{i}.vel`）。",
+    "why": "将权重衰减、速度更新、Nesterov 前瞻与参数更新融合至单次设备端遍历（`sgd_fused_step`），零临时张量分配。",
+    "internals": "使用内部 `dampening: f32 = 0.0`。在 `step == 1` 时，直接将速度初始化为经 L2 调整后的梯度 `v = g`（与 PyTorch 首步规则一致）。`state_dict()` 持久化 `p{i}.vel`。支持 `NativeCpu`、`NativeCuda` 和 `HostBridged`。",
+    "params": [
+      "步长学习率。",
+      "动量因子（0 表示禁用速度缓冲区更新）。",
+      "在动量累积前叠加至梯度的耦合 L2 惩罚。",
+      "启用 Nesterov 动量前瞻 `g + mu * v`。"
+    ],
+    "returns": "`Sgd` 实现 `Optimizer` 与 `with_param_groups`。`step` 原地更新 `params`。",
+    "errors": [
+      "`params`/`grads`/`velocities` 长度不匹配或存在主机可访问的 NaN/Inf 梯度。"
+    ],
+    "compare": {
+      "bad_title": "拆分张量算子导致每步都分配临时缓冲区",
+      "good_title": "单遍融合 sgd_fused_step 内核"
+    }
+  },
+  "optimizer-state-dict": {
+    "summary": "驻留主机端的快照结构体（`optimizer_type`、`step_count`、`tensors`），用于通过 `Optimizer` trait 检查点保存和恢复优化器矩状态。",
+    "why": "恢复自适应优化器训练时若未恢复步数与动量缓冲区，会引发损失尖峰。`OptimizerStateDict` 将设备端矩张量拷贝至主机端 `Vec<f32>` 条目，并以 `p{i}.<name>` 为键以便跨平台序列化。",
+    "internals": "`crates/synop-autograd/src/optim.rs` 中的当前持久化覆盖范围：`AdamW` 保存 `p{i}.m`、`p{i}.v`，并在 `amsgrad = true` 时保存 `p{i}.v_max`。`Adam` 保存 `p{i}.m` 和 `p{i}.v`（不含 `v_max`）。`Sgd` 保存 `p{i}.vel`。`Rmsprop` 保存 `p{i}.v`（不含 `buf`/`g_avg`）。`Adagrad` 保存 `p{i}.ss`。`Adadelta`、`NAdam`、`RAdam`、`Lion` 与 `Adafactor` 当前仅持久化 `optimizer_type` 和 `step_count`，`tensors` 映射为空。`Muon` 和 `Lbfgs` 未实现 `Optimizer`。",
+    "params": [
+      "优化器标签名称（例如 `\"AdamW\"`、`\"Adam\"`、`\"Sgd\"`）。",
+      "用于偏差修正的已完成优化器步数计数器。",
+      "从状态键（例如 `p0.m`、`p0.v`、`p0.vel`）到 `(shape, f32_values)` 的映射。"
+    ],
+    "returns": "`state_dict()` 返回快照；`load_state_dict(&state)` 将匹配键恢复至优化器的设备上下文。",
+    "errors": [
+      "在 `load_state_dict` 期间调用 `DenseTensor::from_f32_slice` 时，存储的张量长度与其形状不匹配。"
+    ],
+    "compare": {
+      "bad_title": "默认每个优化器都会持久化全部辅助缓冲区",
+      "good_title": "显式核对 optimizer_type 与张量键"
+    }
+  },
+  "param-group": {
+    "summary": "按参数组覆盖配置，将参数切片索引（`param_indices`）与专属的 `lr` 和 `weight_decay` 值绑定。",
+    "why": "Transformer 训练通常对二维线性矩阵应用权重衰减，而对归一化层与偏置保持 `weight_decay = 0.0`。`ParamGroup` 可在不拆分优化器实例的前提下清晰表达此规则。",
+    "internals": "辅助函数 `resolve_param_lr_wd` 对每个参数索引线性扫描 `groups`。`AdamW::set_group_lr(group_idx, lr)` 原地更新指定参数组的学习率以适配余弦/预热调度。注意在 `synop_autograd::optim` 中，当前仅 `AdamW`、`Adam` 和 `Sgd` 存储 `param_groups`。",
+    "params": [
+      "指向传入优化器的 `params` 切片的从零开始的索引。",
+      "该参数组内参数的学习率覆盖值。",
+      "该参数组内参数的权重衰减覆盖值。"
+    ],
+    "returns": "传入 `AdamW::new_ex`、`Adam::with_param_groups` 或 `Sgd::with_param_groups`。",
+    "errors": [
+      "未在任何 `ParamGroup` 中列出的参数索引将回退至优化器配置的默认 `(lr, weight_decay)`。若某索引出现在多个组中，则以首个匹配组为准。"
+    ],
+    "compare": {
+      "bad_title": "对归一化权重与偏置全局应用权重衰减",
+      "good_title": "使用 ParamGroup 显式区分矩阵与归一化层/偏置"
+    }
+  },
+  "tape": {
+    "summary": "绑定到 `ComputeContext` 的动态反向模式自动求导 Tape，支持 `PrecisionPolicy` 选择、100+ 已记录算子方法，以及经 NumericFirewall 校验并返回 `GradStore` 的反向扫描。",
+    "why": "不同于 Python 中隐式的全局自动求导图，SynOP 将每次前向传播绑定到显式的 `Tape` 值上。这消除了隐藏的全局状态，防止跨线程图状态损坏，并在 `Tape` 析构时使生命周期与内存释放完全确定。",
+    "internals": "每个算子追加一个 `TapeNode { requires_grad, op: OpRecord }`，并返回携带密集拓扑索引 `NodeId(usize)` 的 `TrackedTensor`。`backward_from_loss` 在验证主机可访问的 F32 切片全部有限后，为 `CrossEntropy`、`TripletLoss` 或 `PairLoss` 写入初始梯度种子，然后从 `loss_id.0.saturating_sub(1)` 倒序执行 `sweep_reverse` 至 `0`，并包含对 `OpRecord::LifSpikes` 的特殊多输出处理。",
+    "params": [
+      "用于前向算子与反向 VJP 内核的 CPU 或 CUDA 执行上下文。",
+      "传递给 `Tape::with_precision` 的可选策略（例如 `MixedBf16`）。",
+      "用于 `backward_from_loss` 的标量损失节点，或用于 `backward` 且附带显式 `grad_out` 的输出节点。"
+    ],
+    "returns": "`backward_from_loss` 与 `backward` 返回按 `NodeId` 索引的累积梯度。",
+    "errors": [
+      "`loss_id` 或 `root.id` 越界，或主机可访问的根节点/种子梯度包含 NaN 或 Inf。",
+      "底层计算内核在严格有限性守卫策略下检测到非有限中间值。"
+    ],
+    "compare": {
+      "bad_title": "隐式全局 Tape 在多线程间隐藏生命周期",
+      "good_title": "作用域限定于单个 ComputeContext 的显式单步 Tape"
+    }
+  },
+  "tracked-tensor": {
+    "summary": "轻量句柄，封装设备驻留的 `DenseTensor`、其在 `Tape` 内的拓扑 `NodeId(usize)` 以及 `requires_grad` 标志。",
+    "why": "将 `TrackedTensor` 与普通 `DenseTensor` 分离，使推理张量零自动求导元数据开销。`Clone` 仅共享底层张量句柄，不会修改 Tape。",
+    "internals": "`NodeId` 是纯 `#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]` 元组包装器，封装 `usize`，以 O(1) 且零哈希开销直接索引 `Tape::nodes` 与 `GradStore::grads`。",
+    "params": [
+      "传递给 `Tape::leaf` 的底层张量。",
+      "标记反向扫描是否应为该叶节点累积梯度。"
+    ],
+    "returns": "访问器 `id()`、`data()` 和 `requires_grad()` 暴露不可变元数据。",
+    "errors": [
+      "在反向传播期间传入了 `NodeId` 不存在于目标 `Tape` 中的 `TrackedTensor`。"
+    ],
+    "compare": {
+      "bad_title": "原地修改张量会破坏保存的反向激活值",
+      "good_title": "TrackedTensor 提供只读的 data() 访问器"
+    }
+  }
+}

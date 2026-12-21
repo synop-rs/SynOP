@@ -1,0 +1,392 @@
+{
+  "_groups": {
+    "3. Probes, Analyzers & C99 FFI Surface": "3. Sondas, analizadores y superficie FFI C99",
+    "1. Session Hooks & Core Suite": "1. Ganchos de sesión y suite principal",
+    "2. 5 Core Deep Diagnostic Tools": "2. 5 herramientas principales de diagnóstico profundo"
+  },
+  "activation-distribution-probe": {
+    "summary": "Sonda de distribución de activaciones en flujo de solo lectura que rastrea `OnlineWelfordState` por ruta, razones de valores atípicos y `amax` por canal para calcular escalas de migración SmoothQuant (`ChannelEqualizationPlan`).",
+    "why": "Los valores atípicos de activación dominan el error de cuantización mientras los pesos permanecen suaves. Registrar `amax` por canal durante la calibración permite calcular factores de escala SmoothQuant `s_j = max(|X_j|)^alpha / max(|W_j|)^(1-alpha)` sin mutar tensores en vivo ni mantener lotes de activación en memoria.",
+    "internals": "El conteo de valores atípicos compara cada elemento frente a la media y desviación estándar en curso de `OnlineWelfordState` una vez que `std > 1e-12`. Las actualizaciones de `amax` por canal ignoran valores no finitos para que las activaciones NaN/Inf no puedan envenenar las escalas SmoothQuant; los canales con `xa <= eps_guard` o `wa <= eps_guard` insertan `1.0` e incrementan `guarded_zero_channels`.",
+    "params": [
+      "Multiplicador sigma (`|x - mean| > outlier_sigma * std`) usado para contar valores atípicos de activación.",
+      "Exponente de migración SmoothQuant que equilibra la dificultad de cuantización entre activación y peso.",
+      "Umbral por debajo del cual los canales nulos o casi nulos se protegen de forma segura con escala `1.0`.",
+      "Tensor de activación denso `[tokens, channels]` (o 1D) y matriz de pesos densa 2D `[out, in]`."
+    ],
+    "returns": "`finalize_path` devuelve conteo, media, desviación estándar, mín./máx., `outlier_ratio` y `non_finite_count`. `compute_channel_equalization` devuelve `channel_scales_f32` y `guarded_zero_channels`.",
+    "errors": [
+      "Se pasa un tensor de activación o peso no denso (`BlockQuantized` / `CustomQuant` / empaquetado).",
+      "Se llama a `finalize_path` o `compute_channel_equalization` antes de observar `path_id`.",
+      "El tensor de pesos no es 2D o su dimensión de canal de entrada `shape[1]` no coincide con los canales de activación observados."
+    ],
+    "compare": {
+      "bad_title": "Dividir directamente por el máximo de peso de canal sin protección",
+      "good_title": "ChannelEqualizationPlan SmoothQuant protegido"
+    }
+  },
+  "active-session-registry": {
+    "summary": "Registro de ganchos de sonda global y con ámbito de hilo con un bypass de sobrecarga cero de una sola carga atómica cuando está desconectado, manejadores RAII `ProbeSession`, un `ProbeSessionStream` acotado con descarte cuando está lleno y un Seqlock de 32B 0-unsafe para `StepBoundaryMarker`.",
+    "why": "Dejar ganchos de diagnóstico adjuntos en bucles de entrenamiento añade bloqueos, asignaciones y sobrecarga de callbacks. `ActiveSessionRegistry` reduce las comprobaciones en reposo a una carga `Ordering::Acquire` en `combined_active_sig`; cuando es cero, las rutas críticas regresan de inmediato sin bloqueos ni acceso a TLS.",
+    "internals": "`StepBoundaryMarker` (`32B`, `align(8)`) almacena cuatro campos `u64` (`step_index`, `micro_batch_idx`, `epoch`, `flags`) publicados mediante un Seqlock seguro puro de 4 palabras (`step_seq` impar al escribir, par cuando es estable, con `fence(Ordering::Acquire)` en las lecturas). `ProbeSessionStream::publish_record` invoca los callbacks `ProbeTapSink::on_record` coincidentes y descarta inserciones en el anillo (incrementando `dropped_records`) cuando se excederían `max_buffered_records` o `max_buffered_bytes` para que las rutas críticas nunca se bloqueen. `ProbeSessionId` (`NonZeroU64`, `8B` con optimización niche) y `ProbeWeaveDirective` (`32B`, `align(8)`) tienen su tamaño verificado en tiempo de compilación.",
+    "params": [
+      "Máximo de sesiones globales más con ámbito de hilo concurrentes permitidas por el registro.",
+      "Máscara de bits inmutable `ActiveProbeSignature` y lista de entradas `ProbeWeaveDirective` de 32B.",
+      "Capacidad de registros del búfer circular para `ProbeSessionStream`; limitada a `>= 1`.",
+      "Presupuesto en bytes del búfer circular (64 MiB predeterminado); limitado a `>= 128` bytes.",
+      "Indicador de máscara de bits de 8B (`FORWARD_TAP`, `GRAD_PRE_SYNC`, `GRAD_POST_SYNC`, `PARAM_GEOMETRY`, `QUANT_SHADOW`, `HIGHER_ORDER`, `HW_TELEMETRY`)."
+    ],
+    "returns": "`attach_*` devuelve un `ProbeSession` RAII que cierra el flujo y se desconecta en `Drop`. `emit_tap` devuelve la cantidad de flujos que aceptaron el registro sin descartarlo.",
+    "errors": [
+      "`max_sessions == 0` en `with_max_sessions`, o desbordamiento del contador `ProbeSessionId`.",
+      "`active_session_count() >= max_sessions` durante `attach_global` o `attach_thread_scoped`."
+    ],
+    "compare": {
+      "bad_title": "Lista de ganchos sin límite bloqueando la ruta crítica de entrenamiento",
+      "good_title": "Bypass de 1 carga + ProbeSession RAII + descarte al llenarse"
+    }
+  },
+  "analyze-hessian-matrix": {
+    "summary": "Sonda de curvatura sin matrices que calcula los k valores propios superiores del Hessiano, la agudeza (`sharpness_lambda_max`), el conteo de curvatura negativa y la traza de Hutchinson sobre cualquier `LinearOperator` (incluido `HvpLinearOperator`).",
+    "why": "La agudeza del paisaje de pérdida y la detección de puntos de silla determinan la estabilidad de la tasa de aprendizaje (`lr < 2 / lambda_max`). `HessianSpectrumProbe` reutiliza `RandomizedSpectralEngine` sobre productos Hessiano-vector sin matrices ni materialización del Hessiano `N x N`.",
+    "internals": "`sharpness_lambda_max` toma el máximo de `top_eigenvalues`. El conteo de curvatura negativa contabiliza los valores propios estrictamente menores que `-1e-6` para ignorar el redondeo de coma flotante alrededor de cero. El envoltorio C99/C++20 `analyze_hessian_matrix` adapta un `Tensor` Hessiano denso mediante `DenseLinearOperator`.",
+    "params": [
+      "Sobremuestreo de subespacio y pasos de iteración de potencia reenviados a `RandomizedSpectralEngine`.",
+      "Número de sondas de traza de Hutchinson y semilla RNG determinista.",
+      "Operador Hessiano simétrico sin matrices (p. ej., `DenseLinearOperator` o `synop_autograd::HvpLinearOperator`).",
+      "Número de valores propios principales solicitados a `randomized_eigh`."
+    ],
+    "returns": "Devuelve `top_eigenvalues: Vec<f64>`, `sharpness_lambda_max: f64`, `hutchinson_trace: f64` y `negative_curvature_count: usize` (`lambda < -1e-6`).",
+    "errors": [
+      "`randomized_eigh`, `to_f64_vec` o `hutchinson_trace` devuelven un error de cómputo o tensor de una capa inferior."
+    ],
+    "compare": {
+      "bad_title": "Descomposición propia densa completa del Hessiano de parámetros",
+      "good_title": "HessianSpectrumProbe aleatorio sin matrices"
+    }
+  },
+  "analyze-param-spectral": {
+    "summary": "Analizador espectral de matriz de pesos 2D, Densidad Espectral Empírica (ESD), borde superior de Marchenko-Pastur (`mp_lambda_plus`), exponente de cola pesada de Hill (`heavy_tail_alpha`), error de ortogonalidad y rango estable/efectivo.",
+    "why": "Las normas escalares de pesos no pueden indicar si una capa entrenada está colapsando en rango, perdiendo ortogonalidad o exhibiendo una estructura de correlación de cola pesada. `ParamMatrixSpectralAnalyzer` combina SVD exacta de Capa 2 (para `max(m, n) <= exact_svd_max_dim`) con SVD aleatoria para matrices grandes en una sola llamada unificada.",
+    "internals": "`orthogonality_error` (`||W^T W - I||_F` o `||W W^T - I||_F`) se calcula directamente a partir de los valores singulares como `sqrt(sum_i (sigma_i^2 - 1)^2)` sin multiplicación de matrices adicional. El borde de Marchenko-Pastur usa el valor propio ESD mediano `lambda_i = sigma_i^2 / m` escalado por `(1 + sqrt(q))^2` donde `q = min(m, n) / max(m, n)`. El exponente de cola de Hill se ejecuta sobre la mitad superior de los valores propios (al menos `mp_tail_min_eigs`).",
+    "params": [
+      "Configuración `#[repr(C)]` de 1 línea de caché con `exact_svd_max_dim = 128`, `rand_svd_rank = 32`, `rand_svd_oversampling = 8`, `rand_svd_power_iters = 2`, `mp_tail_min_eigs = 4` e indicadores explícitos de decuantización.",
+      "Identificador numérico de ruta de capa/parámetro almacenado en `ParamSpectralMetrics`.",
+      "Matriz de pesos 2D (densa de forma predeterminada o cuantizada si `FLAG_ALLOW_EXPLICIT_DEQUANT` está activo)."
+    ],
+    "returns": "Devuelve `sigma_max`, `sigma_min`, `condition_number`, `frobenius_norm`, `stable_rank`, `effective_rank`, `orthogonality_error`, `heavy_tail_alpha`, `mp_lambda_plus` y `mp_outlier_count`.",
+    "errors": [
+      "`weight` no es denso y `FLAG_ALLOW_EXPLICIT_DEQUANT` no está activo en `config.flags`.",
+      "`weight` no es una matriz 2D."
+    ],
+    "compare": {
+      "bad_title": "Formar explícitamente W^T W - I para medir la ortogonalidad",
+      "good_title": "Error de ortogonalidad O(k) a partir de valores singulares SVD"
+    }
+  },
+  "c99-diagnostics-ffi": {
+    "summary": "ABI ISO C99 pura que expone los 16 puntos de entrada de diagnóstico `synop_diag_*`, 5 structs POD de diseño fijo verificados estáticamente (`48B`–`112B`), 3 typedefs de callback, 3 macros de diferencias finitas y el manejador opaco de 8B `SynopDiagnosticsSuiteHandle`.",
+    "why": "Los bucles de entrenamiento en C++, Unity/C#, Java e integrados necesitan diagnósticos sin excepciones ni enlaces a crates de Rust ni análisis de objetos Python. `synop_c_diagnostics.h` supera limpiamente `gcc -std=c99 -Wall -Wextra -Werror -pedantic` y `g++ -std=c++20 -fno-exceptions -fno-rtti`.",
+    "internals": "Cada símbolo `extern \"C\"` en `crates/synop-ffi/src/diagnostics.rs` se ejecuta dentro de `ffi_guard` para que los pánicos de Rust nunca puedan desenrollarse a través de la ABI C. En `SynopTensorNormInfo`, los campos opcionales de Rust `Option<f64>` (`spectral_norm`, `stable_rank`) codifican la ausencia como `-1.0`. La cabecera C++20 `cpp/include/synop/diagnostics.hpp` envuelve estos 16 símbolos en ayudantes `noexcept` `Expected<T>` y trampolines lambda.",
+    "params": [
+      "`in_dim`, `out_dim`, `sigma_max`, `sigma_min`, `condition_number`, `frobenius_norm_sq`, `frobenius_norm`, `mean_squared_gain_chi1`, `stable_rank`, `effective_rank`.",
+      "`num_elements`, `worst_index`, `non_finite_count`, `max_abs_err`, `max_rel_err`, `mean_abs_err`, `passed`, `method`, `_pad0[6]`.",
+      "POD compartido para `synop_diag_grad_check_adjoint` y `synop_diag_grad_check_hessian_symmetry`: `num_probes`, `worst_probe`, `non_finite_count`, `max_abs_err`, `max_rel_err`, `passed`, `_pad0[7]`.",
+      "14 campos que cubren conteos, normas L1/L2/Linf/RMS, factor de cresta, fracciones de ceros/subnormales, `fp8_e4m3_headroom_db`, `spectral_norm` y `stable_rank` (`-1.0` cuando es 1D o no se calcula).",
+      "`weight_l2`, `grad_l2`, `update_l2`, `update_to_weight_ratio`, `grad_to_weight_ratio`, `grad_norm_z_score`, `clip_saturated`, `has_critical`, `finding_count`, `path_id`."
+    ],
+    "returns": "Todas las funciones excepto `synop_diag_suite_free` devuelven `SYNOP_OK` en caso de éxito o un código de estado negativo tipado en caso de fallo. Las funciones de exportación admiten dimensionamiento de búfer en dos llamadas mediante `out_len`.",
+    "errors": [
+      "Un puntero requerido, manejador, callback (`jvp_fn`, `vjp_fn`, `f_fn`, `hvp_fn`) o argumento de cadena C es `NULL`.",
+      "UTF-8 inválido, etiqueta de método FD inválida, dimensiones desajustadas o `InspectError::{InvalidArgument, EmptyObservation, ExplicitDequantRequired, SessionLimitExceeded}`.",
+      "Fallo subyacente `InspectError::Compute` o `InspectError::Tensor`."
+    ],
+    "compare": {
+      "bad_title": "Ignorar SynopStatus o filtrar el manejador de la suite",
+      "good_title": "Comprobar SynopStatus + liberar el manejador RAII"
+    }
+  },
+  "diagnostics-suite": {
+    "summary": "Orquestador con estado de diagnósticos de entrenamiento que combina `NormChecker`, registros `JacobianLayerSummary`, resultados `GradCheckSummary` e historial acotado de instantáneas con exportación sin dependencias a JSON RFC 8259, Markdown y HTML5 con SVG interactivo.",
+    "why": "Correlacionar picos de normas de peso/gradiente, Jacobianos explosivos y comprobaciones de gradiente fallidas en scripts separados pierde la alineación de pasos. `DiagnosticsSuite::run_step` agrega todas las señales de un único paso en un `DiagnosticsSnapshot` inmutable y sintetiza hallazgos automáticamente.",
+    "internals": "`run_step` ejecuta `self.norm_checker.observe_step` cuando `layers` no está vacío, agrega hallazgos `SeverityLevel::Warn` para entradas `jacobian_exploding` / `jacobian_vanishing` y agrega hallazgos `SeverityLevel::Critical` para cualquier `GradCheckSummary` fallido (`gradcheck_failed`). `DiagnosticsSnapshot::to_json` codifica números de coma flotante no finitos (`NaN`, `+/-Infinity`) como `null` para una validez estricta RFC 8259 conservando los conteos brutos de elementos no finitos.",
+    "params": [
+      "Identificador del modelo mostrado en JSON, encabezados Markdown y títulos del panel HTML.",
+      "Configuración validada pasada al `NormChecker` interno.",
+      "Máximo de instantáneas retenidas en memoria (limitado a `>= 1`); las entradas más antiguas se descartan primero.",
+      "Búferes prestados por capa de peso, gradiente, activación y actualización. Puede estar vacío para omitir la comprobación de normas.",
+      "Umbral opcional de recorte de gradiente usado para marcar `grad_clip_saturation`."
+    ],
+    "returns": "`run_step` devuelve el `DiagnosticsSnapshot` recién registrado. Los métodos `export_latest_*` devuelven cadenas serializadas JSON, Markdown o HTML.",
+    "errors": [
+      "`norm_config.validate()` falla en `DiagnosticsSuite::new` o `grad_clip_threshold <= 0.0` / no finito.",
+      "Se llama a `export_latest_json`, `export_latest_markdown` o `export_latest_html` antes de que exista ninguna instantánea de `run_step`."
+    ],
+    "compare": {
+      "bad_title": "Scripts ad hoc separados escribiendo JSON desalineado",
+      "good_title": "Instantánea única por paso de DiagnosticsSuite"
+    }
+  },
+  "dynamical-isometry": {
+    "summary": "Perfil de ganancia Jacobiana multicapa de extremo a extremo devuelto por `JacobianLens::analyze_dynamical_isometry`, que rastrea `sigma_max`, `chi_1`, `log_sigma_max` por capa, ganancia logarítmica acumulada y las peores capas de desvanecimiento, explosión o colapso de rango.",
+    "why": "En redes profundas, pequeños desajustes de ganancia por capa se acumulan exponencialmente con la profundidad (`prod sigma_max`). Rastrear `cumulative_log_gain = sum ln(sigma_max)` señala el índice exacto de capa donde las señales comienzan a desvanecerse, explotar o colapsar en rango.",
+    "internals": "Para cada capa, `analyze_dynamical_isometry` selecciona automáticamente SVD de Jacobi de Gram exacta cuando `min(in_dim, out_dim) <= 32` (`EXACT_AUTO_MIN_DIM_THRESHOLD`), eligiendo JVP directo cuando `in_dim <= out_dim` y VJP inverso cuando `out_dim < in_dim`. Las capas más grandes usan automáticamente `analyze_matrix_free`. El colapso de rango compara `stable_rank / min(in_dim, out_dim)` frente a `config.rank_collapse_ratio` (predeterminado `0.15`).",
+    "params": [
+      "Segmento ordenado de callbacks Jacobianos de capa `(layer_name, in_dim, out_dim, jvp_fn, vjp_fn)`."
+    ],
+    "returns": "Contiene `layers: Vec<LayerIsometryRecord>`, `total_log_gain: f64`, `worst_vanishing_layer: Option<usize>`, `worst_exploding_layer: Option<usize>` y `worst_rank_collapse_layer: Option<usize>`.",
+    "errors": [
+      "Falla la validación de configuración o alguna capa informa `in_dim == 0` / `out_dim == 0`."
+    ],
+    "compare": {
+      "bad_title": "Comprobar solo la norma de gradiente de extremo a extremo",
+      "good_title": "DynamicalIsometryProfile capa por capa"
+    }
+  },
+  "grad-conflict-analyzer": {
+    "summary": "Barrera de conflicto de gradientes multitarea/multicapa filtrada por etapa (`GradSyncStage::PreSync` o `PostSync`) que calcula todas las similitudes coseno por pares para cada `task_id` y libera inmediatamente los búferes pendientes al finalizar.",
+    "why": "En el aprendizaje multitarea o la acumulación distribuida de gradientes, una similitud coseno negativa entre rutas de gradiente provoca interferencia destructiva que ralentiza la convergencia silenciosamente. `GradConflictAnalyzer` aísla la interferencia previa frente a la posterior a la sincronización sin retener historial de gradientes entre pasos.",
+    "internals": "Usa `RwLock<HashMap<(u64, u32), Vec<f64>>>` internamente para que los hilos de trabajo concurrentes puedan enviar gradientes de forma segura. Los pares con longitudes desajustadas se omiten silenciosamente sin entrar en pánico. Llamar a `finalize_task` vacía y libera los vectores de inmediato para evitar retención de memoria.",
+    "params": [
+      "Etapa de barrera de captura (`PreSync = 0` o `PostSync = 1`); se ignoran los envíos de otras etapas.",
+      "Piso de producto de normas que evita la división por cero en gradientes nulos.",
+      "Clave de barrera de agrupación (`task_id`) e identificador de ruta de parámetro/tarea (`path_id`)."
+    ],
+    "returns": "`finalize_task` elimina todos los gradientes pendientes para `task_id`, ordena por `path_id` y devuelve registros por pares con `cosine_similarity` e `is_conflicting` (`cos < 0.0`).",
+    "errors": [
+      "Falla la lectura de `grad` en `f64` mediante `grad.to_f64_vec(ctx)`."
+    ],
+    "compare": {
+      "bad_title": "Retener gradientes por tarea en una lista global entre pasos",
+      "good_title": "Barrera filtrada por etapa con drenaje inmediato"
+    }
+  },
+  "grad-scale-snr-analyzer": {
+    "summary": "Estimador en flujo sin residuo de relación señal-ruido (SNR) de gradientes y relación actualización-peso entre microlotes usando media y varianza Welford en línea por coordenada sin retención de `.grad_sample`.",
+    "why": "Elegir el tamaño de lote o diagnosticar gradientes ruidosos de RL/ajuste fino requiere separar la media real del gradiente de la varianza de microlote. Almacenar todos los gradientes de microlote escala la memoria con `K` microlotes; `GradScaleAndSnrAnalyzer` mantiene solo `(count, mean, m2)` en curso y los libera en `finalize_path`.",
+    "internals": "Usa la actualización en línea de Welford por coordenada (`delta = g - mean`, `mean += delta / n`, `m2 += delta * (g - mean)`) en `f64`. La suma de varianza muestral divide `m2` por `cnt - 1` cuando `cnt > 1` (si no `0.0`), produciendo `noise_std = sqrt(sum_i var_i)` y `snr = mean_l2 / max(noise_std, eps)`.",
+    "params": [
+      "Piso de denominador que protege `snr` y `update_to_weight_ratio` contra varianza cero o norma de parámetro cero.",
+      "Identificador de ruta de parámetro que agrupa las observaciones de microlote.",
+      "Norma L2 actual del parámetro y tasa de aprendizaje usadas para estimar `(lr_hint * mean_grad_l2) / param_l2_norm`."
+    ],
+    "returns": "Devuelve `sample_count`, `mean_grad_l2`, `noise_std_l2`, `snr` y `update_to_weight_ratio` estimado, eliminando el acumulador de la ruta.",
+    "errors": [
+      "Un gradiente de microlote posterior para el mismo `path_id` tiene una longitud aplanada distinta.",
+      "Se llama a `finalize_path` para un `path_id` sin gradientes de microlote registrados."
+    ],
+    "compare": {
+      "bad_title": "Apilar todos los gradientes de microlote en un tensor",
+      "good_title": "SNR Welford en línea sin residuo"
+    }
+  },
+  "gradient-checker": {
+    "summary": "Verificador numérico de gradientes, Jacobiano, HVP (`check_gradgrad`), adjunto VJP/JVP O(1) sin matrices, simetría Hessiana y determinismo bit a bit IEEE-754 con esténciles de 1.er orden hacia adelante, 2.º orden central y 4.º orden Richardson predeterminado.",
+    "why": "Las diferencias centrales estándar de 2.º orden sufren error de truncamiento `O(h^2)` y entran en conflicto con el ruido de cancelación en regiones pronunciadas. El valor predeterminado `Richardson4th` reduce el error de truncamiento a `O(h^4)` usando diferencias emparejadas que cancelan grandes desplazamientos constantes, mientras `check_adjoint_vjp_jvp` valida `<Jv, u> == <v, J^T u>` en memoria O(1) sin importar la dimensión.",
+    "internals": "La agrupación de diferencias emparejadas `(8 * (f(x+h/2) - f(x-h/2)) - (f(x+h) - f(x-h))) / (6h)` cancela grandes desplazamientos constantes antes de restar. Las sondas de adjunto y simetría Hessiana bifurcan `PhiloxRng::from_seed(seed, RngDomain::TELEMETRY)` con subetiquetas distintas (`ADJOINT_PROBE_TAG`, `HESSIAN_SYM_PROBE_TAG`) y usan productos escalares compensados de Kahan (`kahan_dot`). Cualquier NaN/Inf falla inmediatamente la verificación (`passed = false`).",
+    "params": [
+      "Orden del esténcil: `Forward1st` (`O(h)`, predeterminado `eps=1e-6`), `Central2nd` (`O(h^2)`, predeterminado `eps=1e-4`) o `Richardson4th` (`O(h^4)`, predeterminado `eps=1e-3`).",
+      "Tamaño de paso de diferencias finitas `h`; debe ser estrictamente positivo y finito.",
+      "Tolerancias del criterio de aprobación para `|a_i - n_i| <= atol + rtol * |n_i|`.",
+      "Número de pares deterministas de sondas gaussianas `PhiloxRng` para comprobaciones de adjunto y simetría Hessiana.",
+      "Conteo de repeticiones para comprobaciones de igualdad bit a bit `f64::to_bits()` y semilla raíz determinista `PhiloxRng`."
+    ],
+    "returns": "Cada informe incluye `passed`, `max_abs_err`, `max_rel_err`, diagnósticos del peor índice/sonda y conteos de no finitos.",
+    "errors": [
+      "`eps <= 0`, `rtol`/`atol` negativo o no finito, `adjoint_probes == 0`, `determinism_trials == 0` o dimensiones iguales a cero.",
+      "Desajuste de longitud de segmento (p. ej., `x.len() != analytic_grad.len()`, longitud del Jacobiano != `out_dim * in_dim`, o desajuste de longitud de dirección HVP).",
+      "El vector de entrada `x` o el vector de salida del callback de determinismo está vacío."
+    ],
+    "compare": {
+      "bad_title": "Diferencia hacia adelante de 1.er orden con eps ad hoc",
+      "good_title": "Richardson 4.º orden + comprobación de adjunto sin matrices"
+    }
+  },
+  "inspect-report": {
+    "summary": "Informe de inspección agregado por paso que contiene entradas tipadas `DiagnosticFinding` (severidad, categoría, `path_id`, mensaje) junto con instantáneas `HwTelemetrySample` de 48B.",
+    "why": "Devolver cadenas sin estructurar desde los analizadores vuelve frágiles las puertas de CI y el filtrado del panel. `InspectReport` estandariza los registros de anomalías entre `NormChecker`, `JacobianLens` y `GradientChecker` para que los llamantes puedan consultar `has_critical()` o contar hallazgos por `SeverityLevel` en una sola pasada.",
+    "internals": "`DiagnosticFinding` usa `&'static str` para `category` para evitar asignaciones en el heap por hallazgo para etiquetas de categoría, mientras almacena el detalle de diagnóstico formateado en `message: String`. `DiagnosticsSnapshot::all_findings()` fusiona `norm_report.inspect_report.findings` con los hallazgos de nivel superior de la suite.",
+    "params": [
+      "Índice monótono del paso de entrenamiento o evaluación asociado al informe.",
+      "Clasificación `Info`, `Warn` o `Critical` para el hallazgo.",
+      "Etiqueta estática legible por máquina (p. ej., `\"grad_norm_spike\"`, `\"jacobian_non_finite\"`, `\"fp8_overflow_risk\"`).",
+      "Identificador numérico de ruta de capa/parámetro que correlaciona el hallazgo con un nodo del modelo."
+    ],
+    "returns": "`has_critical()` devuelve `true` si cualquier hallazgo tiene `SeverityLevel::Critical`. `count_by_severity(sev)` devuelve el recuento exacto de hallazgos coincidentes.",
+    "errors": [
+      "Todos los constructores, mutadores y métodos de consulta de `InspectReport` son infalibles."
+    ],
+    "compare": {
+      "bad_title": "Analizar cadenas de registro con regex para hacer fallar CI",
+      "good_title": "InspectReport estructurado y consulta SeverityLevel"
+    }
+  },
+  "jacobian-lens": {
+    "summary": "Analizador SVD de Jacobi cíclico exacto de Gram y espectral aleatorio sin matrices (norma de Frobenius de Rademacher Hutchinson + iteración de subespacio MGS2 con Rayleigh-Ritz) para condicionamiento Jacobiano, ganancia `chi_1`, rango estable/efectivo y mapas de sensibilidad L2.",
+    "why": "Materializar un Jacobiano denso para capas grandes requiere memoria `O(out_dim * in_dim)` y resulta inviable para diagnósticos. `JacobianLens` usa SVD exacta de Gram cuando es pequeño (`in_dim.min(out_dim) <= 32` en modo automático) y cambia limpiamente a iteración JVP/VJP sin matrices en memoria `O(k * (m + n))` para capas grandes.",
+    "internals": "La SVD exacta escala la matriz por `1 / max_abs` antes de formar la matriz de Gram más pequeña (`J^T J` si `in_dim <= out_dim`, si no `J J^T`) para evitar desbordamiento/subdesbordamiento, luego ejecuta hasta `JACOBI_MAX_SWEEPS = 128` barridos. El modo sin matrices bifurca `PhiloxRng` en flujos independientes de Hutchinson y subespacio, ejecuta Gram-Schmidt modificado de dos pasadas (`orthonormalize_mgs2`) y proyecta sobre `H = Y^T Y` para la extracción de Rayleigh-Ritz.",
+    "params": [
+      "Pasos de iteración de subespacio sobre `J^T J` para estimación espectral sin matrices.",
+      "Número de valores singulares principales extraídos (sobremuestreado internamente en `+2`).",
+      "Sondas deterministas `PhiloxRng` de Rademacher (`+/-1`) usadas para estimar `||J||_F^2`.",
+      "Semilla raíz para `PhiloxRng::from_seed(seed, RngDomain::SKETCH_LINALG)`.",
+      "Umbrales que controlan `append_findings` y los indicadores de anomalía `JacobianLayerSummary`.",
+      "Relación saludable mínima de `stable_rank / min(in_dim, out_dim)` en `(0, 1]`."
+    ],
+    "returns": "Incluye `singular_values` descendentes, `sigma_max`, `sigma_min`, `condition_number`, `frobenius_norm_sq`, `frobenius_norm`, `mean_squared_gain_chi1`, `stable_rank`, `effective_rank` e `is_exact`.",
+    "errors": [
+      "Dimensiones cero, entradas Jacobianas no finitas, desbordamiento de Frobenius o umbrales de configuración inválidos (`power_iters == 0`, `rank_collapse_ratio` fuera de `(0, 1]`).",
+      "Desajuste de longitud de segmento respecto a `out_dim * in_dim`, o desajuste de longitud de salida del vector callback."
+    ],
+    "compare": {
+      "bad_title": "Materializar el Jacobiano completo para capas anchas",
+      "good_title": "JacobianLens sin matrices mediante JVP/VJP"
+    }
+  },
+  "norm-checker": {
+    "summary": "Monitor con estado de salud multinorma que calcula L1, L2, L_inf, RMS, factor de cresta, conteos de ceros/subnormales/no finitos, margen de rango dinámico FP8 E4M3 y BF16, norma espectral por iteración de potencia 2D y rango estable, razones de flujo de gradiente adyacentes y alertas de picos por puntuación z de Welford O(1).",
+    "why": "La norma L2 global por sí sola oculta gradientes evanescentes locales por capa, desbordamiento FP8 E4M3 (`> 448.0`), subdesbordamiento subnormal BF16 (`< 2^-126`) y picos atípicos. `NormChecker` captura las cuatro señales en una pasada por tensor y mantiene líneas base `OnlineWelfordState` por capa entre pasos.",
+    "internals": "Usa `FP8_E4M3_MAX_FINITE = 448.0` para `fp8_e4m3_headroom_db = 20 * log10(448.0 / max(L_inf, eps))` y `BF16_MIN_NORMAL = f32::MIN_POSITIVE as f64` (`2^-126`) para `bf16_min_normal_margin = log10(min_nonzero_abs / BF16_MIN_NORMAL)`. La puntuación z de gradiente en línea se activa una vez que `state.count >= 3`. La norma espectral por iteración de potencia y el rango estable se omiten cuando `matrix_shape` es `None`, no coincide con `numel` o el tensor tiene valores no finitos. La advertencia de gradiente subnormal se dispara cuando `subnormal_fraction > 0.01`.",
+    "params": [
+      "Banda saludable y techo crítico para `||dW||_2 / ||W||_2`.",
+      "Límites de advertencia y críticos para `||grad||_2 / ||W||_2`.",
+      "Límites de advertencia y críticos para la relación pico-RMS `L_inf / RMS`.",
+      "Límites saludables para la razón de gradiente adyacente `||g_from||_2 / ||g_to||_2` (`Critical` fuera de `0.1x` / `10x`).",
+      "Umbral de advertencia de fracción de ceros exactos y umbral de puntuación z de pico L2 de gradiente de Welford.",
+      "Iteraciones de potencia deterministas para `sigma_max` 2D y piso de división por cero."
+    ],
+    "returns": "`observe_step` devuelve `NormCheckReport` que contiene `LayerNormHealth` por capa, `LayerFlowRatio` adyacente, normas L2 globales, `clip_saturation_rate` y un `InspectReport` con hallazgos sintetizados.",
+    "errors": [
+      "Orden de umbrales violado en `NormCheckerConfig::validate()` (p. ej., `min > max`, `eps <= 0`, `spectral_power_iters == 0`) o `grad_clip_threshold` inválido.",
+      "Se llama a `observe_step` con un segmento `layers` vacío."
+    ],
+    "compare": {
+      "bad_title": "Comprobar solo el grad_norm global después del recorte",
+      "good_title": "NormChecker por capa con margen FP8 y puntuación z Welford"
+    }
+  },
+  "online-welford-state": {
+    "summary": "Acumulador en flujo Welford/Terriberry de 4.º orden de una sola pasada en memoria O(1) que rastrea conteo, media, varianza/desviación estándar, asimetría, curtosis en exceso, mínimo, máximo, normas L1/L2 y conteos de elementos no finitos sin retener muestras brutas.",
+    "why": "Calcular la asimetría y la curtosis ingenuamente con `E[X^4]` sufre cancelación catastrófica para distribuciones desplazadas y requiere dos pasadas o búferes de muestras completos. `OnlineWelfordState` mantiene momentos centrados `(m2, m3, m4)` en `f64` sobre segmentos `f32` arbitrarios en memoria constante.",
+    "internals": "Usa la actualización exacta de una pasada de Terriberry con `delta = x - mean`, `delta_n = delta / n`, `term1 = delta * delta_n * (n - 1)`, actualizando `m4`, `m3`, `m2` y `mean` en orden inverso de momento para que los momentos superiores lean los momentos inferiores del paso previo. Se reutiliza en `NormChecker`, `ActivationDistributionProbe` y `ParamDistributionAnalyzer`.",
+    "params": [
+      "Segmento de entrada incorporado a los momentos centrales `f64` en curso. Los valores no finitos incrementan `non_finite_count` y se omiten."
+    ],
+    "returns": "`variance` poblacional (`m2 / count`), `std`, `l2_norm` (`sum_sq.sqrt()`), `skewness` (`0.0` si `count < 3` o `m2 <= 1e-24`) y `excess_kurtosis` (`0.0` si `count < 4` o `m2 <= 1e-24`).",
+    "errors": [
+      "Las muestras no finitas se contabilizan mediante `non_finite_count` en lugar de envenenar los momentos o devolver errores."
+    ],
+    "compare": {
+      "bad_title": "Varianza ingenua de dos pasadas o suma de potencias",
+      "good_title": "OnlineWelfordState de 4.º orden en O(1)"
+    }
+  },
+  "quant-sensitivity-forensics": {
+    "summary": "Análisis forense SQNR N-Shadow en memoria O(1) que evalúa los 26 códecs integrados `synop-dtype::QuantBlockRegistry` y códecs OOT abiertos `CustomQuantId` en cada tensor observado, descartando las sombras cuantizadas de inmediato y recomendando el `StorageFormat` seguro más compacto por ruta.",
+    "why": "Ejecutar 26 pasadas separadas de calibración de cuantización multiplica el tiempo de ejecución y retiene gigabytes de tensores sombra. `QuantSensitivityForensics` evalúa cada códec candidato mediante el codificador/decodificador real `synop-dtype` en una sola toma, acumula solo `(signal_energy, noise_energy, max_abs_err, sample_count)` escalares y produce un `QuantRecommendationReport` consumido hacia abajo por `synop-model::PrecisionMapManager`.",
+    "internals": "Cada llamada rellena `src` hasta un múltiplo de `codec.block_elements().max(1)`, codifica usando `RoundingMode::NearestEven`, decodifica de vuelta a `f32`, calcula `sig_e = sum(x^2)` y `noise_e = sum((x - x_hat)^2)` en `f64` sobre los `n` elementos sin relleno y libera de inmediato los búferes sombra. `recommend_precision_map` selecciona el candidato con el mínimo `block_bytes / block_elements` que cumpla `sqnr_db >= min_db` (desempatando por el `sqnr_db` más alto).",
+    "params": [
+      "Esquemas integrados de cuantización por bloques (subconjunto o los 26 códecs de `QuantBlockRegistry`) para evaluar en sombra.",
+      "Tipo denso de respaldo emitido cuando ningún candidato cuantizado alcanza `min_safe_sqnr_db`.",
+      "Relación mínima predeterminada señal-ruido de cuantización en dB requerida para aceptar un formato comprimido.",
+      "Códecs opcionales de cuantización fuera del árbol de Capa 0 resueltos mediante `CustomQuantRegistry::lookup`."
+    ],
+    "returns": "`recommend_precision_map` devuelve un informe determinista que contiene `report_epoch`, `min_safe_sqnr_db`, una huella `fingerprint` FNV-1a y entradas `QuantPathRecommendation` por ruta ordenadas por `path_id`.",
+    "errors": [
+      "`candidate_schemes` está vacío durante la construcción.",
+      "Un `CustomQuantId` no está registrado en `CustomQuantRegistry`, o el códec devuelve un error de codificación/decodificación."
+    ],
+    "compare": {
+      "bad_title": "Mantener 26 modelos sombra cuantizados en memoria",
+      "good_title": "Forense SQNR N-Shadow O(1) de una sola toma"
+    }
+  },
+  "representation-similarity-probe": {
+    "summary": "Sonda de geometría de representaciones de solo lectura que calcula la Alineación de Kernel Centrada Lineal (CKA en `[0, 1]`) y la distancia de alineación de Procrustes Ortogonal mediante SVD exacta de Capa 2.",
+    "why": "La similitud coseno elemento a elemento falla bajo permutaciones de neuronas, rotaciones o escalado isotrópico entre capas, puntos de control o modelos cuantizados. CKA lineal es invariante a transformaciones ortogonales y escalado isotrópico, mientras que Procrustes Ortogonal cuantifica el error residual tras la rotación óptima sin cancelación catastrófica FP32.",
+    "internals": "`linear_cka` convierte ambas matrices a `f64`, las centra por columnas en `X_c`, `Y_c` y calcula `||X_c^T Y_c||_F^2` sin formar la matriz de Gram `[N, N]` (`O(N * d_x * d_y)`). `orthogonal_procrustes` resuelve `R = U V^T` a partir de `SVD(X^T Y) = U S V^T` y evalúa `||X R - Y||_F` directamente en `f64` en lugar de `sqrt(||X||^2 + ||Y||^2 - 2 sum(S))` para eliminar el error de cancelación.",
+    "params": [
+      "Piso de denominador que protege `linear_cka` contra representaciones de varianza cero.",
+      "Contexto de cómputo usado para lecturas de tensores, multiplicación de matrices y SVD de Capa 2.",
+      "Matrices de representación 2D `[N, d_x]` y `[N, d_y]` (`linear_cka` permite `d_x != d_y`; `orthogonal_procrustes` requiere formas iguales)."
+    ],
+    "returns": "`linear_cka` devuelve una puntuación de similitud limitada a `[0.0, 1.0]`. `orthogonal_procrustes` devuelve el residuo de Frobenius `||X R - Y||_F >= 0.0`.",
+    "errors": [
+      "`linear_cka` recibe tensores no 2D o recuento de muestras `N` desajustado; `orthogonal_procrustes` recibe tensores no 2D o de formas desiguales."
+    ],
+    "compare": {
+      "bad_title": "Expandir la matriz kernel N x N o usar la fórmula sqrt cancelada",
+      "good_title": "CKA en espacio de características + Procrustes residual directo"
+    }
+  },
+  "scan-non-finite": {
+    "summary": "Escáner de valores no finitos estrictamente de solo lectura INV-5 que cuenta `(nan_count, inf_count)` en cualquier `Tensor` sin mutarlo.",
+    "why": "Depurar la divergencia a menudo requiere separar exactamente `NaN` (fallo indeterminado/de dominio) frente a `Inf` (desbordamiento) sin alterar el estado de entrenamiento ni disparar grafos de kernel adicionales. `scan_non_finite` ofrece una comprobación de solo lectura en una sola llamada.",
+    "internals": "Llama a `tensor.to_f32_vec(ctx)?` y cuenta `v.is_nan()` y `v.is_infinite()` en un solo bucle lineal. Para separar `pos_inf_count` / `neg_inf_count` además de normas y margen FP8, usa `NormChecker::compute_tensor_norms`.",
+    "params": [
+      "Contexto de cómputo usado para leer los valores del tensor en `f32`.",
+      "Referencia inmutable al tensor inspeccionado en modo de solo lectura."
+    ],
+    "returns": "Tupla `(nan_count, inf_count)` que distingue elementos NaN de infinitos positivos/negativos.",
+    "errors": [
+      "Falla `tensor.to_f32_vec(ctx)`."
+    ],
+    "compare": {
+      "bad_title": "nan_to_num en el lugar ocultando la causa raíz",
+      "good_title": "scan_non_finite INV-5 de solo lectura"
+    }
+  },
+  "severity-level": {
+    "summary": "Enum ordenado de severidad de diagnóstico de 1 byte `#[repr(u8)]` (`Info = 0`, `Warn = 1`, `Critical = 2`) usado en todos los hallazgos y exportadores de informes de `synop-inspect`.",
+    "why": "El orden consistente (`Info < Warn < Critical`) permite que los monitores de entrenamiento escalen limpiamente, filtren tablas en el panel HTML y mapeen hallazgos de forma determinista a cadenas JSON (`\"INFO\"`, `\"WARN\"`, `\"CRITICAL\"`).",
+    "internals": "En `DiagnosticsSnapshot::to_json` / `to_markdown` / `to_html`, el estado general de ejecución se deriva directamente de los recuentos de severidad: `CRITICAL` si `critical_count > 0`, `WARNING` si `warn_count > 0`, de lo contrario `HEALTHY`.",
+    "params": [
+      "Nota informativa de línea base que no requiere intervención.",
+      "Tendencia de degradación como riesgo de desbordamiento FP8, proporción de activaciones/gradientes muertos, saturación de recorte, pico de puntuación z o Jacobiano evanescente/explosivo.",
+      "Fallo grave como tensores NaN/Inf, razón actualización/peso extrema (`> 1e-1`), razón gradiente/peso extrema (`> 10.0`), rotura grave del flujo de gradiente o GradCheck fallido."
+    ],
+    "returns": "Valor enum comparable utilizable como puerta de umbral (`finding.severity >= SeverityLevel::Warn`).",
+    "errors": [
+      "Tipo de valor puro con discriminante fijo de 1 byte."
+    ],
+    "compare": {
+      "bad_title": "Etiquetas de severidad enteras o de cadena ad hoc",
+      "good_title": "Enum ordenado SeverityLevel de 1 byte"
+    }
+  },
+  "svg-html-export": {
+    "summary": "Exportadores de instantáneas sin dependencias que producen JSON RFC 8259 estricto, tablas Markdown con sabor GitHub y un panel HTML5 autocontenido con 3 gráficos de barras SVG en línea y filtrado de severidad del lado del cliente.",
+    "why": "Los clústeres HPC aislados y los artefactos de CI no pueden cargar scripts CDN externos, fuentes ni servidores TensorBoard. `DiagnosticsSnapshot::to_html` incrusta todo el CSS, JavaScript y gráficos SVG directamente dentro de un solo archivo HTML para que los informes se abran sin conexión en cualquier navegador.",
+    "internals": "`to_html` renderiza 8 tarjetas KPI (`Critical Findings`, `Warnings`, `Global Param L2`, `Global Grad L2`, `Clip Saturation`, `Max Jacobian sigma`, `GradCheck Passed`, `Info Findings`), 3 gráficos SVG en línea (`render_jacobian_log_sigma_svg` barras divergentes limitadas a `[-20, 20]`, `render_update_weight_svg` con banda saludable `[1e-5, 1e-2]` y línea crítica `1e-1`, `render_gradcheck_error_svg`) y una tabla de hallazgos filtrable con escape HTML (`escape_html`). `to_json` mapea los flotantes no finitos a `null`.",
+    "params": [
+      "Instantánea que contiene `norm_report`, `jacobian_layers`, `grad_checks` opcionales y `findings` sintetizados."
+    ],
+    "returns": "Cadena JSON RFC 8259 estricta, informe Markdown GFM o documento HTML5 completo (`<!DOCTYPE html>...`) sin referencias externas.",
+    "errors": [
+      "Los exportadores de instantáneas nunca fallan. `DiagnosticsSuite::export_latest_*` devuelve `InspectError::EmptyObservation` solo cuando aún no se ha registrado ningún paso."
+    ],
+    "compare": {
+      "bad_title": "Informe HTML enlazando bibliotecas de gráficos CDN externas",
+      "good_title": "Panel HTML5 SVG en línea autocontenido"
+    }
+  },
+  "telemetry-collector": {
+    "summary": "Colector circular acotado protegido por mutex que registra entradas `HwTelemetrySample` de diseño fijo de 48B (marca de tiempo monótona, `DeviceHandle`, bytes asignados/pico, lanzamientos de kernel, microsegundos transcurridos) sin sincronización GPU.",
+    "why": "Insertar barreras en todo el dispositivo solo para registrar marcas de agua de memoria distorsiona la latencia de paso. `TelemetryCollector` sella la hora monótona del anfitrión mediante `Instant::now()` y expulsa la entrada más antigua una vez alcanzado `max_samples`, garantizando memoria de anfitrión acotada.",
+    "internals": "`HwTelemetrySample` está verificado en tiempo de compilación con `size_of == 48` y `align_of == 8` sin bytes de relleno (`#[repr(C)]`), lo que lo hace directamente transferible a través de fronteras FFI C99. La preasignación limita la capacidad inicial de `VecDeque` a `max_samples.min(1024)`.",
+    "params": [
+      "Número máximo de registros `HwTelemetrySample` mantenidos en el búfer circular (limitado a `>= 1`).",
+      "Manejador de dispositivo HAL que identifica qué acelerador o contexto de CPU produjo la muestra.",
+      "Tamaño de asignación activa actual y marca máxima en bytes.",
+      "Recuento de lanzamientos de kernel y duración transcurrida del paso en microsegundos."
+    ],
+    "returns": "`record` devuelve la muestra de 48B almacenada. `snapshot` clona el anillo en orden cronológico. `max_peak_bytes` devuelve el `peak_bytes` máximo actualmente retenido (`0` si está vacío).",
+    "errors": [
+      "El envenenamiento de mutex se recupera mediante `unwrap_or_else(|e| e.into_inner())` para que la telemetría nunca provoque un pánico en el entorno de ejecución."
+    ],
+    "compare": {
+      "bad_title": "Vec de marcas de tiempo sin límite con sincronización GPU por paso",
+      "good_title": "TelemetryCollector circular acotado de 48B"
+    }
+  }
+}
