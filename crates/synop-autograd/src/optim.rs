@@ -78,6 +78,41 @@ pub struct OptimizerStateDict {
 /// [`Self::clip_and_verify`], or [`GradScaler::try_unscale_and_verify`]. Because the token holds
 /// a shared borrow `&'a [DenseTensor]`, Rust's borrow checker also prevents mutating the
 /// gradients while the token is live.
+/// Emits a concise `stderr` warning on non-finite fault when `SYNOP_WARN_NON_FINITE=1`.
+fn warn_env_enabled() -> bool {
+    match std::env::var("SYNOP_WARN_NON_FINITE") {
+        Ok(v) => matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
+        Err(_) => false,
+    }
+}
+
+fn maybe_warn_non_finite(op: &str, index: usize, kind: &str) {
+    if warn_env_enabled() {
+        use std::io::Write;
+        let mut err = std::io::stderr().lock();
+        let _ = writeln!(
+            err,
+            "[SYNOP CRITICAL] op={op} index={index}: non-finite gradient ({kind}); optimizer step blocked"
+        );
+        let _ = err.flush();
+    }
+}
+
+fn maybe_warn_grad_scaler_skip(prev_scale: f32, next_scale: f32, skipped_steps: usize) {
+    if warn_env_enabled() {
+        use std::io::Write;
+        let mut err = std::io::stderr().lock();
+        let _ = writeln!(
+            err,
+            "[SYNOP WARN] GradScaler: overflow/non-finite gradients detected; skipped_steps={skipped_steps}, scale {prev_scale:.3e} -> {next_scale:.3e}"
+        );
+        let _ = err.flush();
+    }
+}
+
 pub struct VerifiedGrads<'a> {
     grads: &'a [DenseTensor],
     total_norm: FiniteF32,
@@ -142,6 +177,7 @@ impl<'a> VerifiedGrads<'a> {
                 for (elem_idx, &v) in slice.iter().enumerate() {
                     if let Some(kind) = NonFiniteError::classify_f32(v) {
                         ctx.numeric_status().record(tensor_idx as u32, kind);
+                        maybe_warn_non_finite("VerifiedGrads::verify", elem_idx, kind.as_str());
                         return Err(ComputeError::NonFinite {
                             op: "VerifiedGrads::verify",
                             index: elem_idx,
@@ -158,6 +194,7 @@ impl<'a> VerifiedGrads<'a> {
                 let sq = l2_norm_sq_f32(ctx, g)?;
                 if let Some(kind) = NonFiniteError::classify_f64(sq) {
                     ctx.numeric_status().record(tensor_idx as u32, kind);
+                    maybe_warn_non_finite("VerifiedGrads::verify", tensor_idx, kind.as_str());
                     return Err(ComputeError::NonFinite {
                         op: "VerifiedGrads::verify",
                         index: tensor_idx,
@@ -1032,18 +1069,22 @@ impl GradScaler {
         }
         if !all_finite {
             ctx.numeric_status().clear();
+            let prev_scale = self.scale;
             self.scale = (self.scale * self.backoff_factor).max(1.0);
             self.growth_tracker = 0;
             self.skipped_steps += 1;
+            maybe_warn_grad_scaler_skip(prev_scale, self.scale, self.skipped_steps);
             return Ok(None);
         }
         let verified = match VerifiedGrads::verify(ctx, grads) {
             Ok(v) => v,
             Err(ComputeError::NonFinite { .. }) => {
                 ctx.numeric_status().clear();
+                let prev_scale = self.scale;
                 self.scale = (self.scale * self.backoff_factor).max(1.0);
                 self.growth_tracker = 0;
                 self.skipped_steps += 1;
+                maybe_warn_grad_scaler_skip(prev_scale, self.scale, self.skipped_steps);
                 return Ok(None);
             }
             Err(e) => return Err(e),

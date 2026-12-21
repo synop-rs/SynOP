@@ -99,4 +99,46 @@ public final class InspectReport implements AutoCloseable {
             throw NativeCore.wrapThrowable(t);
         }
     }
+
+    public SynopResult<String> formatWarnings(Severity minSeverity) {
+        try (Arena arena = Arena.ofConfined()) {
+            byte tag = minSeverity == null ? Severity.WARN.tag() : minSeverity.tag();
+            MemorySegment outLen = arena.allocate(ValueLayout.JAVA_LONG);
+            int status = (int) NativeInspect.SYNOP_INSPECT_REPORT_FORMAT_WARNINGS.invokeExact(
+                    rawHandle(), tag, MemorySegment.NULL, 0L, outLen);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            long needed = outLen.get(ValueLayout.JAVA_LONG, 0L);
+            if (needed == 0L) {
+                return SynopResult.ok("");
+            }
+            MemorySegment buf = arena.allocate(needed + 1L);
+            status = (int) NativeInspect.SYNOP_INSPECT_REPORT_FORMAT_WARNINGS.invokeExact(
+                    rawHandle(), tag, buf, needed + 1L, outLen);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            byte[] bytes = new byte[(int) needed];
+            MemorySegment.copy(buf, ValueLayout.JAVA_BYTE, 0L, bytes, 0, (int) needed);
+            return SynopResult.ok(new String(bytes, StandardCharsets.UTF_8));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public SynopResult<Long> emitWarningsStderr(Severity minSeverity) {
+        try (Arena arena = Arena.ofConfined()) {
+            byte tag = minSeverity == null ? Severity.WARN.tag() : minSeverity.tag();
+            MemorySegment outCount = arena.allocate(ValueLayout.JAVA_LONG);
+            int status = (int) NativeInspect.SYNOP_INSPECT_REPORT_EMIT_WARNINGS_STDERR.invokeExact(
+                    rawHandle(), tag, outCount);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(outCount.get(ValueLayout.JAVA_LONG, 0L));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
 }

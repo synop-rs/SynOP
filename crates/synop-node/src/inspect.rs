@@ -23,6 +23,7 @@ use napi_derive::napi;
 
 use synop_inspect::{
     analyze_attention_weights as rust_analyze_attention_weights,
+    analyze_logit_entropy as rust_analyze_logit_entropy,
     analyze_moe_routing as rust_analyze_moe_routing,
     analyze_spike_rates as rust_analyze_spike_rates, scan_non_finite as rust_scan_non_finite,
     ActivationDistributionProbe, ActivationStatsRecord, ActiveProbeSignature,
@@ -30,13 +31,14 @@ use synop_inspect::{
     ChannelEqualizationPlan, CustomQuantMetrics, DiagnosticFinding, GradConflictAnalyzer,
     GradConflictMetrics, GradScaleAndSnrAnalyzer, GradSnrMetrics, GradSyncStage, GradTap,
     HessianSpectrumProbe, HessianSpectrumReport, HwTelemetrySample, InspectError, InspectReport,
-    InspectResult, LayerQuantMetrics, MoeRoutingForensics, OnlineWelfordState, ParamDeltaMetrics,
-    ParamDistributionAnalyzer, ParamDistributionMetrics, ParamGeometryConfig,
-    ParamMatrixSpectralAnalyzer, ParamSnapshotDeltaAnalyzer, ParamSpectralMetrics, PluginRegistry,
-    ProbePointKind, ProbeSession, ProbeSessionId, ProbeSessionStream, ProbeStreamRecord,
-    ProbeTapSink, ProbeWeaveDirective, ProbeWeavePlan, QuantPathRecommendation,
-    QuantRecommendationReport, QuantSensitivityForensics, RepresentationSimilarityProbe,
-    SeverityLevel, SpikeForensics, StepBoundaryMarker, TelemetryCollector,
+    InspectResult, LayerQuantMetrics, LogitEntropyConfig, LogitEntropyForensics,
+    MoeRoutingForensics, OnlineWelfordState, ParamDeltaMetrics, ParamDistributionAnalyzer,
+    ParamDistributionMetrics, ParamGeometryConfig, ParamMatrixSpectralAnalyzer,
+    ParamSnapshotDeltaAnalyzer, ParamSpectralMetrics, PluginRegistry, ProbePointKind, ProbeSession,
+    ProbeSessionId, ProbeSessionStream, ProbeStreamRecord, ProbeTapSink, ProbeWeaveDirective,
+    ProbeWeavePlan, QuantPathRecommendation, QuantRecommendationReport, QuantSensitivityForensics,
+    RepresentationSimilarityProbe, SeverityLevel, SpikeForensics, StepBoundaryMarker,
+    TelemetryCollector,
 };
 use synop_tensor::{DenseLinearOperator, Tensor as L2Tensor};
 
@@ -668,6 +670,61 @@ pub fn inspect_analyze_spike_rates(spikes: &NativeTensor) -> Result<SpikeForensi
     })
 }
 
+#[napi(object)]
+pub struct LogitEntropyForensicsInfo {
+    pub mean_entropy_nats: f64,
+    pub min_entropy_nats: f64,
+    pub max_entropy_nats: f64,
+    pub normalized_entropy: f64,
+    pub perplexity: f64,
+    pub mean_top1_prob: f64,
+    pub mean_top1_top2_margin: f64,
+    pub max_abs_logit: f64,
+    pub z_loss_mean: f64,
+    pub non_finite_count: BigInt,
+    pub overflow_risk_positions: BigInt,
+    pub low_entropy_positions: BigInt,
+    pub high_entropy_positions: BigInt,
+    pub num_positions: BigInt,
+    pub vocab_size: BigInt,
+    pub has_alerts: bool,
+}
+
+#[napi]
+pub fn inspect_analyze_logit_entropy(
+    logits: &NativeTensor,
+    overflow_logit_threshold: Option<f64>,
+    low_entropy_ratio_threshold: Option<f64>,
+    high_entropy_ratio_threshold: Option<f64>,
+) -> Result<LogitEntropyForensicsInfo> {
+    let ctx = cpu_ctx()?;
+    let cfg = LogitEntropyConfig {
+        overflow_logit_threshold: overflow_logit_threshold.unwrap_or(80.0),
+        low_entropy_ratio_threshold: low_entropy_ratio_threshold.unwrap_or(0.02),
+        high_entropy_ratio_threshold: high_entropy_ratio_threshold.unwrap_or(0.98),
+    };
+    let f: LogitEntropyForensics =
+        rust_analyze_logit_entropy(&ctx, &to_l2(logits)?, cfg).map_err(inspect_err)?;
+    Ok(LogitEntropyForensicsInfo {
+        mean_entropy_nats: f.mean_entropy_nats,
+        min_entropy_nats: f.min_entropy_nats,
+        max_entropy_nats: f.max_entropy_nats,
+        normalized_entropy: f.normalized_entropy,
+        perplexity: f.perplexity,
+        mean_top1_prob: f.mean_top1_prob,
+        mean_top1_top2_margin: f.mean_top1_top2_margin,
+        max_abs_logit: f.max_abs_logit,
+        z_loss_mean: f.z_loss_mean,
+        non_finite_count: BigInt::from(f.non_finite_count),
+        overflow_risk_positions: BigInt::from(f.overflow_risk_positions),
+        low_entropy_positions: BigInt::from(f.low_entropy_positions),
+        high_entropy_positions: BigInt::from(f.high_entropy_positions),
+        num_positions: BigInt::from(f.num_positions),
+        vocab_size: BigInt::from(f.vocab_size),
+        has_alerts: f.has_alerts(),
+    })
+}
+
 #[napi]
 pub struct NativeOnlineWelfordState {
     inner: OnlineWelfordState,
@@ -805,6 +862,21 @@ impl NativeInspectReport {
     #[napi]
     pub fn count_by_severity(&self, severity: String) -> Result<u32> {
         Ok(self.inner.count_by_severity(parse_severity(&severity)?) as u32)
+    }
+    #[napi]
+    pub fn format_warnings(&self, min_severity: Option<String>) -> Result<String> {
+        let sev = parse_severity(min_severity.as_deref().unwrap_or("warning"))?;
+        Ok(self.inner.format_warnings(sev))
+    }
+    #[napi]
+    pub fn warning_messages(&self, min_severity: Option<String>) -> Result<Vec<String>> {
+        let sev = parse_severity(min_severity.as_deref().unwrap_or("warning"))?;
+        Ok(self.inner.warning_messages(sev))
+    }
+    #[napi]
+    pub fn emit_warnings_stderr(&self, min_severity: Option<String>) -> Result<u32> {
+        let sev = parse_severity(min_severity.as_deref().unwrap_or("warning"))?;
+        Ok(self.inner.emit_warnings_stderr(sev) as u32)
     }
 }
 

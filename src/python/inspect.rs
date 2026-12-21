@@ -17,6 +17,7 @@ use pyo3::types::PyDict;
 
 use synop_inspect::{
     analyze_attention_weights as rust_analyze_attention_weights,
+    analyze_logit_entropy as rust_analyze_logit_entropy,
     analyze_moe_routing as rust_analyze_moe_routing,
     analyze_spike_rates as rust_analyze_spike_rates, scan_non_finite as rust_scan_non_finite,
     ActivationDistributionProbe, ActivationStatsRecord, ActiveProbeSignature,
@@ -24,13 +25,14 @@ use synop_inspect::{
     ChannelEqualizationPlan, CustomQuantMetrics, DiagnosticFinding, GradConflictAnalyzer,
     GradConflictMetrics, GradScaleAndSnrAnalyzer, GradSnrMetrics, GradSyncStage, GradTap,
     HessianSpectrumProbe, HessianSpectrumReport, HwTelemetrySample, InspectError, InspectReport,
-    InspectResult, LayerQuantMetrics, MoeRoutingForensics, OnlineWelfordState, ParamDeltaMetrics,
-    ParamDistributionAnalyzer, ParamDistributionMetrics, ParamGeometryConfig,
-    ParamMatrixSpectralAnalyzer, ParamSnapshotDeltaAnalyzer, ParamSpectralMetrics, PluginRegistry,
-    ProbePointKind, ProbeSession, ProbeSessionId, ProbeSessionStream, ProbeStreamRecord,
-    ProbeTapSink, ProbeWeaveDirective, ProbeWeavePlan, QuantPathRecommendation,
-    QuantRecommendationReport, QuantSensitivityForensics, RepresentationSimilarityProbe,
-    SeverityLevel, SpikeForensics, StepBoundaryMarker, TelemetryCollector,
+    InspectResult, LayerQuantMetrics, LogitEntropyConfig, LogitEntropyForensics,
+    MoeRoutingForensics, OnlineWelfordState, ParamDeltaMetrics, ParamDistributionAnalyzer,
+    ParamDistributionMetrics, ParamGeometryConfig, ParamMatrixSpectralAnalyzer,
+    ParamSnapshotDeltaAnalyzer, ParamSpectralMetrics, PluginRegistry, ProbePointKind, ProbeSession,
+    ProbeSessionId, ProbeSessionStream, ProbeStreamRecord, ProbeTapSink, ProbeWeaveDirective,
+    ProbeWeavePlan, QuantPathRecommendation, QuantRecommendationReport, QuantSensitivityForensics,
+    RepresentationSimilarityProbe, SeverityLevel, SpikeForensics, StepBoundaryMarker,
+    TelemetryCollector,
 };
 use synop_tensor::{DenseLinearOperator, Tensor as L2Tensor};
 
@@ -440,6 +442,21 @@ impl PyInspectReport {
     fn count_by_severity(&self, severity: &str) -> PyResult<usize> {
         Ok(self.inner.count_by_severity(parse_severity(severity)?))
     }
+
+    #[pyo3(signature = (min_severity="warning"))]
+    fn format_warnings(&self, min_severity: &str) -> PyResult<String> {
+        Ok(self.inner.format_warnings(parse_severity(min_severity)?))
+    }
+
+    #[pyo3(signature = (min_severity="warning"))]
+    fn emit_warnings_stderr(&self, min_severity: &str) -> PyResult<usize> {
+        Ok(self.inner.emit_warnings_stderr(parse_severity(min_severity)?))
+    }
+
+    #[pyo3(signature = (min_severity="warning"))]
+    fn warning_messages(&self, min_severity: &str) -> PyResult<Vec<String>> {
+        Ok(self.inner.warning_messages(parse_severity(min_severity)?))
+    }
 }
 
 #[pyclass(name = "QuantSensitivityForensics")]
@@ -553,6 +570,43 @@ fn analyze_spike_rates<'py>(py: Python<'py>, spikes: &PyTensor) -> PyResult<Boun
     d.set_item("mean_firing_rate", f.mean_firing_rate)?;
     d.set_item("silent_neuron_ratio", f.silent_neuron_ratio)?;
     d.set_item("saturated_neuron_ratio", f.saturated_neuron_ratio)?;
+    Ok(d)
+}
+
+#[pyfunction]
+#[pyo3(signature = (logits, overflow_logit_threshold=80.0, low_entropy_ratio_threshold=0.02, high_entropy_ratio_threshold=0.98))]
+fn analyze_logit_entropy<'py>(
+    py: Python<'py>,
+    logits: &PyTensor,
+    overflow_logit_threshold: f64,
+    low_entropy_ratio_threshold: f64,
+    high_entropy_ratio_threshold: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let ctx = cpu_ctx()?;
+    let cfg = LogitEntropyConfig {
+        overflow_logit_threshold,
+        low_entropy_ratio_threshold,
+        high_entropy_ratio_threshold,
+    };
+    let f: LogitEntropyForensics =
+        rust_analyze_logit_entropy(&ctx, &to_l2(logits), cfg).map_err(inspect_err)?;
+    let d = PyDict::new(py);
+    d.set_item("mean_entropy_nats", f.mean_entropy_nats)?;
+    d.set_item("min_entropy_nats", f.min_entropy_nats)?;
+    d.set_item("max_entropy_nats", f.max_entropy_nats)?;
+    d.set_item("normalized_entropy", f.normalized_entropy)?;
+    d.set_item("perplexity", f.perplexity)?;
+    d.set_item("mean_top1_prob", f.mean_top1_prob)?;
+    d.set_item("mean_top1_top2_margin", f.mean_top1_top2_margin)?;
+    d.set_item("max_abs_logit", f.max_abs_logit)?;
+    d.set_item("z_loss_mean", f.z_loss_mean)?;
+    d.set_item("non_finite_count", f.non_finite_count)?;
+    d.set_item("overflow_risk_positions", f.overflow_risk_positions)?;
+    d.set_item("low_entropy_positions", f.low_entropy_positions)?;
+    d.set_item("high_entropy_positions", f.high_entropy_positions)?;
+    d.set_item("num_positions", f.num_positions)?;
+    d.set_item("vocab_size", f.vocab_size)?;
+    d.set_item("has_alerts", f.has_alerts())?;
     Ok(d)
 }
 
@@ -986,6 +1040,7 @@ pub fn register_inspect_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(analyze_attention_weights, &m)?)?;
     m.add_function(wrap_pyfunction!(analyze_moe_routing, &m)?)?;
     m.add_function(wrap_pyfunction!(analyze_spike_rates, &m)?)?;
+    m.add_function(wrap_pyfunction!(analyze_logit_entropy, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

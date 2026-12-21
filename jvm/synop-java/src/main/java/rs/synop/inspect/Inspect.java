@@ -15,6 +15,7 @@ import rs.synop.inspect.InspectTypes.ParamDeltaInfo;
 import rs.synop.inspect.InspectTypes.ParamDeltaResult;
 import rs.synop.inspect.InspectTypes.ParamDistributionInfo;
 import rs.synop.inspect.InspectTypes.ParamSpectralInfo;
+import rs.synop.inspect.InspectTypes.LogitEntropyForensicsInfo;
 import rs.synop.inspect.InspectTypes.SpikeForensicsInfo;
 import rs.synop.nativeabi.NativeCore;
 import rs.synop.nativeabi.NativeInspect;
@@ -269,6 +270,47 @@ public final class Inspect {
                     (double) NativeInspect.VH_SPIKE_FIRING_RATE.get(out, 0L),
                     (double) NativeInspect.VH_SPIKE_SILENT_RATIO.get(out, 0L),
                     (double) NativeInspect.VH_SPIKE_SATURATED_RATIO.get(out, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<LogitEntropyForensicsInfo> analyzeLogitEntropy(Tensor logits) {
+        return analyzeLogitEntropy(logits, 80.0, 0.02, 0.98);
+    }
+
+    public static SynopResult<LogitEntropyForensicsInfo> analyzeLogitEntropy(
+            Tensor logits,
+            double overflowLogitThreshold,
+            double lowEntropyRatioThreshold,
+            double highEntropyRatioThreshold) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(NativeInspect.LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT);
+            int status = (int) NativeInspect.SYNOP_INSPECT_ANALYZE_LOGIT_ENTROPY.invokeExact(
+                    TensorBridge.unwrap(logits),
+                    overflowLogitThreshold,
+                    lowEntropyRatioThreshold,
+                    highEntropyRatioThreshold,
+                    out);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new LogitEntropyForensicsInfo(
+                    (double) NativeInspect.VH_LOGIT_MEAN_ENT.get(out, 0L),
+                    (double) NativeInspect.VH_LOGIT_MIN_ENT.get(out, 0L),
+                    (double) NativeInspect.VH_LOGIT_MAX_ENT.get(out, 0L),
+                    (double) NativeInspect.VH_LOGIT_NORM_ENT.get(out, 0L),
+                    (double) NativeInspect.VH_LOGIT_PPL.get(out, 0L),
+                    (double) NativeInspect.VH_LOGIT_TOP1_PROB.get(out, 0L),
+                    (double) NativeInspect.VH_LOGIT_MARGIN.get(out, 0L),
+                    (double) NativeInspect.VH_LOGIT_MAX_ABS.get(out, 0L),
+                    (double) NativeInspect.VH_LOGIT_Z_LOSS.get(out, 0L),
+                    (long) NativeInspect.VH_LOGIT_NON_FINITE.get(out, 0L),
+                    (long) NativeInspect.VH_LOGIT_OVERFLOW_POS.get(out, 0L),
+                    (long) NativeInspect.VH_LOGIT_LOW_ENT_POS.get(out, 0L),
+                    (long) NativeInspect.VH_LOGIT_HIGH_ENT_POS.get(out, 0L),
+                    (long) NativeInspect.VH_LOGIT_NUM_POS.get(out, 0L),
+                    (long) NativeInspect.VH_LOGIT_VOCAB_SIZE.get(out, 0L)));
         } catch (Throwable t) {
             throw NativeCore.wrapThrowable(t);
         }

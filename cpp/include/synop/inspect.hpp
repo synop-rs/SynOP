@@ -624,6 +624,24 @@ static_assert(
     return out;
 }
 
+[[nodiscard]] inline Expected<SynopLogitEntropyForensicsInfo> analyze_logit_entropy(
+    const Tensor& logits,
+    double overflow_logit_threshold = 80.0,
+    double low_entropy_ratio_threshold = 0.02,
+    double high_entropy_ratio_threshold = 0.98
+) noexcept {
+    SynopLogitEntropyForensicsInfo out{};
+    const SynopStatus st = synop_inspect_analyze_logit_entropy(
+        logits.raw_handle(),
+        overflow_logit_threshold,
+        low_entropy_ratio_threshold,
+        high_entropy_ratio_threshold,
+        &out
+    );
+    if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+    return out;
+}
+
 // ============================================================================
 // 7. Online Welford, TelemetryCollector & InspectReport
 // ============================================================================
@@ -879,6 +897,29 @@ public:
             synop_inspect_report_count_by_severity(handle_, severity_tag, &out);
         if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
         return out;
+    }
+
+    [[nodiscard]] Expected<std::string> format_warnings(uint8_t min_severity_tag = 1) const {
+        size_t needed = 0;
+        SynopStatus st =
+            synop_inspect_report_format_warnings(handle_, min_severity_tag, nullptr, 0, &needed);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        if (needed == 0) return std::string{};
+        std::string buf(needed + 1, '\0');
+        st = synop_inspect_report_format_warnings(
+            handle_, min_severity_tag, reinterpret_cast<uint8_t*>(buf.data()), buf.size(), &needed
+        );
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        buf.resize(needed);
+        return buf;
+    }
+
+    [[nodiscard]] Expected<uint64_t> emit_warnings_stderr(uint8_t min_severity_tag = 1) const noexcept {
+        uint64_t count = 0;
+        const SynopStatus st =
+            synop_inspect_report_emit_warnings_stderr(handle_, min_severity_tag, &count);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return count;
     }
 
 private:

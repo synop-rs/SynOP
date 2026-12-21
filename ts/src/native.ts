@@ -1336,6 +1336,25 @@ export interface SpikeForensicsInfo {
   saturatedNeuronRatio: number;
 }
 
+export interface LogitEntropyForensicsInfo {
+  meanEntropyNats: number;
+  minEntropyNats: number;
+  maxEntropyNats: number;
+  normalizedEntropy: number;
+  perplexity: number;
+  meanTop1Prob: number;
+  meanTop1Top2Margin: number;
+  maxAbsLogit: number;
+  zLossMean: number;
+  nonFiniteCount: bigint;
+  overflowRiskPositions: bigint;
+  lowEntropyPositions: bigint;
+  highEntropyPositions: bigint;
+  numPositions: bigint;
+  vocabSize: bigint;
+  hasAlerts: boolean;
+}
+
 export interface NativeOnlineWelfordStateHandle {
   update(values: Float32Array): void;
   readonly count: bigint;
@@ -1361,6 +1380,9 @@ export interface NativeInspectReportHandle {
   pushFinding(severity: string, pathId: number, message: string): void;
   hasCritical(): boolean;
   countBySeverity(severity: string): number;
+  formatWarnings(minSeverity?: string | null): string;
+  warningMessages(minSeverity?: string | null): string[];
+  emitWarningsStderr(minSeverity?: string | null): number;
 }
 
 export interface NativeProbeSessionStreamHandle {
@@ -3591,6 +3613,12 @@ export interface SynopNativeAddon
   inspectAnalyzeAttentionWeights(attnProbs: NativeTensorHandle): AttentionForensicsInfo;
   inspectAnalyzeMoeRouting(expertTokenCounts: bigint[]): MoeRoutingForensicsInfo;
   inspectAnalyzeSpikeRates(spikes: NativeTensorHandle): SpikeForensicsInfo;
+  inspectAnalyzeLogitEntropy(
+    logits: NativeTensorHandle,
+    overflowLogitThreshold?: number | null,
+    lowEntropyRatioThreshold?: number | null,
+    highEntropyRatioThreshold?: number | null,
+  ): LogitEntropyForensicsInfo;
   NativeOnlineWelfordState: new () => NativeOnlineWelfordStateHandle;
   NativeTelemetryCollector: new (maxSamples?: number | null) => NativeTelemetryCollectorHandle;
   NativeInspectReport: new (stepIndex: bigint) => NativeInspectReportHandle;

@@ -209,6 +209,28 @@ typedef struct SynopSpikeForensicsInfo {
 } SynopSpikeForensicsInfo;
 SYNOP_STATIC_ASSERT(sizeof(SynopSpikeForensicsInfo) == 24, "SynopSpikeForensicsInfo size");
 
+typedef struct SynopLogitEntropyForensicsInfo {
+    double mean_entropy_nats;
+    double min_entropy_nats;
+    double max_entropy_nats;
+    double normalized_entropy;
+    double perplexity;
+    double mean_top1_prob;
+    double mean_top1_top2_margin;
+    double max_abs_logit;
+    double z_loss_mean;
+    uint64_t non_finite_count;
+    uint64_t overflow_risk_positions;
+    uint64_t low_entropy_positions;
+    uint64_t high_entropy_positions;
+    uint64_t num_positions;
+    uint64_t vocab_size;
+} SynopLogitEntropyForensicsInfo;
+SYNOP_STATIC_ASSERT(
+    sizeof(SynopLogitEntropyForensicsInfo) == 120,
+    "SynopLogitEntropyForensicsInfo size"
+);
+
 typedef struct SynopHwTelemetrySampleInfo {
     uint64_t timestamp_ns;
     uint64_t allocated_bytes;
@@ -456,6 +478,13 @@ SynopStatus synop_inspect_analyze_spike_rates(
     const SynopTensorHandle* spikes,
     SynopSpikeForensicsInfo* out
 );
+SynopStatus synop_inspect_analyze_logit_entropy(
+    const SynopTensorHandle* logits,
+    double overflow_logit_threshold,
+    double low_entropy_ratio_threshold,
+    double high_entropy_ratio_threshold,
+    SynopLogitEntropyForensicsInfo* out
+);
 
 /* 7. Online Welford, TelemetryCollector & InspectReport */
 SynopStatus synop_inspect_welford_new(SynopOnlineWelfordHandle** out_handle);
@@ -536,6 +565,18 @@ SynopStatus synop_inspect_report_count_by_severity(
     const SynopInspectReportHandle* handle,
     uint8_t severity_tag,
     size_t* out_count
+);
+SynopStatus synop_inspect_report_format_warnings(
+    const SynopInspectReportHandle* handle,
+    uint8_t min_severity_tag,
+    uint8_t* out_buf,
+    size_t buf_cap,
+    size_t* out_len
+);
+SynopStatus synop_inspect_report_emit_warnings_stderr(
+    const SynopInspectReportHandle* handle,
+    uint8_t min_severity_tag,
+    uint64_t* out_count
 );
 
 /* 8. ActiveSessionRegistry, ProbeSession, ProbeSessionStream & PluginRegistry */

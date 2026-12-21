@@ -1045,6 +1045,26 @@ impl DiagnosticsSuite {
             findings: extra_findings,
         };
 
+        if crate::telemetry_reports::env_warn_non_finite_enabled() {
+            use std::io::Write;
+            let mut err = std::io::stderr().lock();
+            for f in snapshot.all_findings() {
+                if f.severity >= SeverityLevel::Warn {
+                    let tag = match f.severity {
+                        SeverityLevel::Info => "INFO",
+                        SeverityLevel::Warn => "WARN",
+                        SeverityLevel::Critical => "CRITICAL",
+                    };
+                    let _ = writeln!(
+                        err,
+                        "[SYNOP {tag}] model={} step={} cat={} path={}: {}",
+                        snapshot.model_name, snapshot.step, f.category, f.path_id, f.message
+                    );
+                }
+            }
+            let _ = err.flush();
+        }
+
         if self.history.len() >= self.max_history {
             self.history.remove(0);
         }

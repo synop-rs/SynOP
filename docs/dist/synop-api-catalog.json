@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-20T11:02:22Z",
+  "generated_utc": "2026-12-21T05:50:58Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -17,8 +17,8 @@
     "workspace_crates": 22,
     "forbid_unsafe_crates": 12,
     "core_ops": 63,
-    "ffi_c99_symbols": 1759,
-    "ffi_fixed_pods": 179,
+    "ffi_c99_symbols": 1762,
+    "ffi_fixed_pods": 180,
     "live_rl_trainers": 20,
     "translate_dialects": 7,
     "translate_hf_families": 20,
@@ -34,20 +34,20 @@
       "C# / .NET / Unity (netstandard2.1 + IL2CPP)",
       "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop"
     ],
-    "multi_lang_commands_and_symbols": 8565,
+    "multi_lang_commands_and_symbols": 8578,
     "symbols_by_language": {
       "cli": 19,
-      "rust": 1740,
-      "python": 908,
-      "ts": 972,
+      "rust": 1744,
+      "python": 909,
+      "ts": 973,
       "cpp": 491,
-      "c99": 1761,
-      "csharp": 1304,
-      "java": 1370
+      "c99": 1764,
+      "csharp": 1306,
+      "java": 1372
     },
     "dedicated_spec_pages": 321,
     "concept_primers": 12,
-    "pod_schemas_extracted": 179
+    "pod_schemas_extracted": 180
   },
   "crates": [
     {
@@ -1813,6 +1813,12 @@
     {
       "name": "SynopLayerQuantMetricsInfo",
       "size_bytes": 48,
+      "header": "synop_c_inspect.h",
+      "module": "inspect"
+    },
+    {
+      "name": "SynopLogitEntropyForensicsInfo",
+      "size_bytes": 120,
       "header": "synop_c_inspect.h",
       "module": "inspect"
     },
@@ -6166,6 +6172,11 @@
       "module": "inspect"
     },
     {
+      "symbol": "synop_inspect_analyze_logit_entropy",
+      "header": "synop_c_inspect.h",
+      "module": "inspect"
+    },
+    {
       "symbol": "synop_inspect_analyze_moe_routing",
       "header": "synop_c_inspect.h",
       "module": "inspect"
@@ -6332,6 +6343,16 @@
     },
     {
       "symbol": "synop_inspect_report_count_by_severity",
+      "header": "synop_c_inspect.h",
+      "module": "inspect"
+    },
+    {
+      "symbol": "synop_inspect_report_emit_warnings_stderr",
+      "header": "synop_c_inspect.h",
+      "module": "inspect"
+    },
+    {
+      "symbol": "synop_inspect_report_format_warnings",
       "header": "synop_c_inspect.h",
       "module": "inspect"
     },

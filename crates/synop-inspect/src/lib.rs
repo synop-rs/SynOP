@@ -35,12 +35,12 @@ pub use diagnostics::{
     NormLayerSummary,
 };
 pub use ext::{
-    analyze_attention_weights, analyze_moe_routing, analyze_spike_rates, ActivationDistributionProbe,
-    ActivationStatsRecord, AnalyzerPlugin, AnalyzerPluginId, AttentionForensics,
-    ChannelEqualizationPlan, CustomQuantMetrics, HessianSpectrumProbe, HessianSpectrumReport,
-    LayerQuantMetrics, MoeRoutingForensics, PluginRegistry, QuantPathRecommendation,
-    QuantRecommendationReport, QuantSensitivityForensics, RepresentationSimilarityProbe,
-    SpikeForensics,
+    analyze_attention_weights, analyze_logit_entropy, analyze_moe_routing, analyze_spike_rates,
+    ActivationDistributionProbe, ActivationStatsRecord, AnalyzerPlugin, AnalyzerPluginId,
+    AttentionForensics, ChannelEqualizationPlan, CustomQuantMetrics, HessianSpectrumProbe,
+    HessianSpectrumReport, LayerQuantMetrics, LogitEntropyConfig, LogitEntropyForensics,
+    MoeRoutingForensics, PluginRegistry, QuantPathRecommendation, QuantRecommendationReport,
+    QuantSensitivityForensics, RepresentationSimilarityProbe, SpikeForensics,
 };
 pub use grad_checker::{
     AdjointCheckReport, DeterminismCheckReport, FiniteDiffMethod, GradCheckConfig,
@@ -66,5 +66,6 @@ pub use session::{
     ProbeStreamRecord, ProbeTapSink, ProbeWeaveDirective, ProbeWeavePlan, StepBoundaryMarker,
 };
 pub use telemetry_reports::{
-    DiagnosticFinding, HwTelemetrySample, InspectReport, SeverityLevel, TelemetryCollector,
+    env_warn_non_finite_enabled, DiagnosticFinding, HwTelemetrySample, InspectReport,
+    SeverityLevel, TelemetryCollector,
 };

@@ -18,6 +18,25 @@ namespace SynOP.Tests
             Assert.Equal(48, Unsafe.SizeOf<SynopAdjointCheckInfoNative>());
             Assert.Equal(112, Unsafe.SizeOf<SynopTensorNormInfoNative>());
             Assert.Equal(64, Unsafe.SizeOf<SynopLayerHealthInfoNative>());
+            Assert.Equal(120, Unsafe.SizeOf<SynopLogitEntropyForensicsInfoNative>());
+        }
+
+        [Fact]
+        public void LogitEntropyAndWarningFormattingWorkEndToEnd()
+        {
+            using var logits = SynOP.Core.Tensor.FromF32(new float[] { 100f, 0f, 0f, 0f }, new long[] { 1, 4 }).Unwrap();
+            LogitEntropyForensicsInfo info = InspectOps.AnalyzeLogitEntropy(logits).Unwrap();
+            Assert.Equal(1UL, info.OverflowRiskPositions);
+            Assert.Equal(1UL, info.LowEntropyPositions);
+            Assert.Equal(0UL, info.NonFiniteCount);
+            Assert.Equal(100.0, info.MeanTop1Top2Margin, 5);
+            Assert.True(info.HasAlerts);
+
+            using var rep = InspectReport.Create(17UL).Unwrap();
+            rep.PushFinding(InspectSeverity.Critical, 3u, "NaN alert C#").Unwrap();
+            string warnings = rep.FormatWarnings(InspectSeverity.Warn).Unwrap();
+            Assert.Contains("[SYNOP CRITICAL] step=17", warnings);
+            Assert.Contains("NaN alert C#", warnings);
         }
 
         [Fact]

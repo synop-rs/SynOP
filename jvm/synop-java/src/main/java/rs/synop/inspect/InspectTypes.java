@@ -196,6 +196,30 @@ public final class InspectTypes {
     public record SpikeForensicsInfo(
             double meanFiringRate, double silentNeuronRatio, double saturatedNeuronRatio) {}
 
+    public record LogitEntropyForensicsInfo(
+            double meanEntropyNats,
+            double minEntropyNats,
+            double maxEntropyNats,
+            double normalizedEntropy,
+            double perplexity,
+            double meanTop1Prob,
+            double meanTop1Top2Margin,
+            double maxAbsLogit,
+            double zLossMean,
+            long nonFiniteCount,
+            long overflowRiskPositions,
+            long lowEntropyPositions,
+            long highEntropyPositions,
+            long numPositions,
+            long vocabSize) {
+        public boolean hasAlerts() {
+            return nonFiniteCount > 0L
+                    || overflowRiskPositions > 0L
+                    || lowEntropyPositions > 0L
+                    || highEntropyPositions > 0L;
+        }
+    }
+
     public record HwTelemetrySampleInfo(
             long timestampNs,
             long allocatedBytes,

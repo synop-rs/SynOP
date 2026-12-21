@@ -188,6 +188,27 @@ namespace SynOP.Native
         public double SaturatedNeuronRatio;
     }
 
+    /// <summary>Exact 120-byte C99 POD matching SynopLogitEntropyForensicsInfo (SYNOP_STATIC_ASSERT == 120).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SynopLogitEntropyForensicsInfoNative
+    {
+        public double MeanEntropyNats;
+        public double MinEntropyNats;
+        public double MaxEntropyNats;
+        public double NormalizedEntropy;
+        public double Perplexity;
+        public double MeanTop1Prob;
+        public double MeanTop1Top2Margin;
+        public double MaxAbsLogit;
+        public double ZLossMean;
+        public ulong NonFiniteCount;
+        public ulong OverflowRiskPositions;
+        public ulong LowEntropyPositions;
+        public ulong HighEntropyPositions;
+        public ulong NumPositions;
+        public ulong VocabSize;
+    }
+
     /// <summary>Exact 40-byte C99 POD matching SynopHwTelemetrySampleInfo (SYNOP_STATIC_ASSERT == 40).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct SynopHwTelemetrySampleInfoNative
@@ -529,6 +550,15 @@ namespace SynOP.Native
             SynopSpikeForensicsInfoNative* outInfo
         );
 
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_inspect_analyze_logit_entropy(
+            IntPtr logits,
+            double overflowLogitThreshold,
+            double lowEntropyRatioThreshold,
+            double highEntropyRatioThreshold,
+            SynopLogitEntropyForensicsInfoNative* outInfo
+        );
+
         // ============================================================================
         // 7. Online Welford, TelemetryCollector & InspectReport (20 symbols)
         // ============================================================================
@@ -611,6 +641,22 @@ namespace SynOP.Native
             IntPtr handle,
             byte severityTag,
             nuint* outCount
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_inspect_report_format_warnings(
+            IntPtr handle,
+            byte minSeverityTag,
+            byte* outBuf,
+            nuint bufCap,
+            nuint* outLen
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_inspect_report_emit_warnings_stderr(
+            IntPtr handle,
+            byte minSeverityTag,
+            ulong* outCount
         );
 
         // ============================================================================

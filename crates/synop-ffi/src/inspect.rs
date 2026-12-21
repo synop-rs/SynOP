@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use synop_inspect::{
     analyze_attention_weights as rust_analyze_attention_weights,
+    analyze_logit_entropy as rust_analyze_logit_entropy,
     analyze_moe_routing as rust_analyze_moe_routing,
     analyze_spike_rates as rust_analyze_spike_rates, scan_non_finite as rust_scan_non_finite,
     ActivationDistributionProbe, ActivationStatsRecord, ActiveProbeSignature,
@@ -24,13 +25,14 @@ use synop_inspect::{
     ChannelEqualizationPlan, CustomQuantMetrics, DiagnosticFinding, GradConflictAnalyzer,
     GradConflictMetrics, GradScaleAndSnrAnalyzer, GradSnrMetrics, GradSyncStage, GradTap,
     HessianSpectrumProbe, HessianSpectrumReport, HwTelemetrySample, InspectError, InspectReport,
-    InspectResult, LayerQuantMetrics, MoeRoutingForensics, OnlineWelfordState, ParamDeltaMetrics,
-    ParamDistributionAnalyzer, ParamDistributionMetrics, ParamGeometryConfig,
-    ParamMatrixSpectralAnalyzer, ParamSnapshotDeltaAnalyzer, ParamSpectralMetrics, PluginRegistry,
-    ProbePointKind, ProbeSession, ProbeSessionId, ProbeSessionStream, ProbeStreamRecord,
-    ProbeTapSink, ProbeWeaveDirective, ProbeWeavePlan, QuantPathRecommendation,
-    QuantRecommendationReport, QuantSensitivityForensics, RepresentationSimilarityProbe,
-    SeverityLevel, SpikeForensics, StepBoundaryMarker, TelemetryCollector,
+    InspectResult, LayerQuantMetrics, LogitEntropyConfig, LogitEntropyForensics,
+    MoeRoutingForensics, OnlineWelfordState, ParamDeltaMetrics, ParamDistributionAnalyzer,
+    ParamDistributionMetrics, ParamGeometryConfig, ParamMatrixSpectralAnalyzer,
+    ParamSnapshotDeltaAnalyzer, ParamSpectralMetrics, PluginRegistry, ProbePointKind, ProbeSession,
+    ProbeSessionId, ProbeSessionStream, ProbeStreamRecord, ProbeTapSink, ProbeWeaveDirective,
+    ProbeWeavePlan, QuantPathRecommendation, QuantRecommendationReport, QuantSensitivityForensics,
+    RepresentationSimilarityProbe, SeverityLevel, SpikeForensics, StepBoundaryMarker,
+    TelemetryCollector,
 };
 use synop_tensor::{DenseLinearOperator, Tensor as L2Tensor};
 
@@ -324,6 +326,27 @@ pub struct SynopSpikeForensicsInfo {
     pub saturated_neuron_ratio: f64,
 }
 
+/// C99 POD LLM output-logit Shannon entropy & overflow forensics (`120` bytes, `align(8)`, 0-pad).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopLogitEntropyForensicsInfo {
+    pub mean_entropy_nats: f64,
+    pub min_entropy_nats: f64,
+    pub max_entropy_nats: f64,
+    pub normalized_entropy: f64,
+    pub perplexity: f64,
+    pub mean_top1_prob: f64,
+    pub mean_top1_top2_margin: f64,
+    pub max_abs_logit: f64,
+    pub z_loss_mean: f64,
+    pub non_finite_count: u64,
+    pub overflow_risk_positions: u64,
+    pub low_entropy_positions: u64,
+    pub high_entropy_positions: u64,
+    pub num_positions: u64,
+    pub vocab_size: u64,
+}
+
 /// C99 POD hardware telemetry sample (`40` bytes, `align(8)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -443,6 +466,8 @@ const _: () = {
     assert!(!core::mem::needs_drop::<SynopMoeRoutingForensicsInfo>());
     assert!(core::mem::size_of::<SynopSpikeForensicsInfo>() == 24);
     assert!(!core::mem::needs_drop::<SynopSpikeForensicsInfo>());
+    assert!(core::mem::size_of::<SynopLogitEntropyForensicsInfo>() == 120);
+    assert!(!core::mem::needs_drop::<SynopLogitEntropyForensicsInfo>());
     assert!(core::mem::size_of::<SynopHwTelemetrySampleInfo>() == 40);
     assert!(!core::mem::needs_drop::<SynopHwTelemetrySampleInfo>());
     assert!(core::mem::size_of::<SynopProbeWeaveDirectiveInfo>() == 32);
@@ -1352,6 +1377,48 @@ pub extern "C" fn synop_inspect_analyze_spike_rates(
     })
 }
 
+/// Analyzes LLM output logits `[..., vocab_size]` for exact Shannon entropy, normalized entropy,
+/// distribution perplexity, top-1 probability/margin, z-loss mean, and `NaN`/`±Inf`/overflow alerts.
+#[no_mangle]
+pub extern "C" fn synop_inspect_analyze_logit_entropy(
+    logits: *const SynopTensorHandle,
+    overflow_logit_threshold: f64,
+    low_entropy_ratio_threshold: f64,
+    high_entropy_ratio_threshold: f64,
+    out: *mut SynopLogitEntropyForensicsInfo,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let h = require_non_null(logits, "logits")?;
+        let out_ref = require_non_null_mut(out, "out")?;
+        let ctx = cpu_ctx()?;
+        let cfg = LogitEntropyConfig {
+            overflow_logit_threshold,
+            low_entropy_ratio_threshold,
+            high_entropy_ratio_threshold,
+        };
+        let f: LogitEntropyForensics =
+            rust_analyze_logit_entropy(&ctx, &to_l2(h), cfg).map_err(map_inspect_err)?;
+        *out_ref = SynopLogitEntropyForensicsInfo {
+            mean_entropy_nats: f.mean_entropy_nats,
+            min_entropy_nats: f.min_entropy_nats,
+            max_entropy_nats: f.max_entropy_nats,
+            normalized_entropy: f.normalized_entropy,
+            perplexity: f.perplexity,
+            mean_top1_prob: f.mean_top1_prob,
+            mean_top1_top2_margin: f.mean_top1_top2_margin,
+            max_abs_logit: f.max_abs_logit,
+            z_loss_mean: f.z_loss_mean,
+            non_finite_count: f.non_finite_count,
+            overflow_risk_positions: f.overflow_risk_positions,
+            low_entropy_positions: f.low_entropy_positions,
+            high_entropy_positions: f.high_entropy_positions,
+            num_positions: f.num_positions,
+            vocab_size: f.vocab_size,
+        };
+        Ok(())
+    })
+}
+
 // ============================================================================
 // 7. Online Welford, TelemetryCollector & InspectReport
 // ============================================================================
@@ -1646,6 +1713,49 @@ pub extern "C" fn synop_inspect_report_count_by_severity(
         let out = require_non_null_mut(out_count, "out_count")?;
         let sev = parse_severity_tag(severity_tag)?;
         *out = h.inner.count_by_severity(sev);
+        Ok(())
+    })
+}
+
+/// Formats warnings at or above `min_severity_tag` into `out_buf` (UTF-8, NUL-terminated when space allows).
+/// When `out_buf == NULL` or `buf_cap == 0`, writes the required byte length (excluding NUL) to `*out_len`.
+#[no_mangle]
+pub extern "C" fn synop_inspect_report_format_warnings(
+    handle: *const SynopInspectReportHandle,
+    min_severity_tag: u8,
+    out_buf: *mut u8,
+    buf_cap: usize,
+    out_len: *mut usize,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let h = require_non_null(handle, "handle")?;
+        let len_slot = require_non_null_mut(out_len, "out_len")?;
+        let sev = parse_severity_tag(min_severity_tag)?;
+        let text = h.inner.format_warnings(sev);
+        let bytes = text.as_bytes();
+        *len_slot = bytes.len();
+        if !out_buf.is_null() && buf_cap > 0 {
+            let dst = require_slice_mut(out_buf, buf_cap, "out_buf")?;
+            let copy_len = bytes.len().min(buf_cap.saturating_sub(1));
+            dst[..copy_len].copy_from_slice(&bytes[..copy_len]);
+            dst[copy_len] = 0;
+        }
+        Ok(())
+    })
+}
+
+/// Emits formatted warnings at or above `min_severity_tag` to `stderr`, returning the emitted count.
+#[no_mangle]
+pub extern "C" fn synop_inspect_report_emit_warnings_stderr(
+    handle: *const SynopInspectReportHandle,
+    min_severity_tag: u8,
+    out_count: *mut u64,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let h = require_non_null(handle, "handle")?;
+        let out = require_non_null_mut(out_count, "out_count")?;
+        let sev = parse_severity_tag(min_severity_tag)?;
+        *out = h.inner.emit_warnings_stderr(sev) as u64;
         Ok(())
     })
 }

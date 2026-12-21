@@ -406,6 +406,47 @@ namespace SynOP.Inspect
         }
     }
 
+    /// <summary>Managed snapshot of `SynopLogitEntropyForensicsInfo` (120B C99 POD).</summary>
+    public readonly struct LogitEntropyForensicsInfo
+    {
+        public readonly double MeanEntropyNats;
+        public readonly double MinEntropyNats;
+        public readonly double MaxEntropyNats;
+        public readonly double NormalizedEntropy;
+        public readonly double Perplexity;
+        public readonly double MeanTop1Prob;
+        public readonly double MeanTop1Top2Margin;
+        public readonly double MaxAbsLogit;
+        public readonly double ZLossMean;
+        public readonly ulong NonFiniteCount;
+        public readonly ulong OverflowRiskPositions;
+        public readonly ulong LowEntropyPositions;
+        public readonly ulong HighEntropyPositions;
+        public readonly ulong NumPositions;
+        public readonly ulong VocabSize;
+        public bool HasAlerts =>
+            NonFiniteCount > 0 || OverflowRiskPositions > 0 || LowEntropyPositions > 0 || HighEntropyPositions > 0;
+
+        internal LogitEntropyForensicsInfo(SynopLogitEntropyForensicsInfoNative raw)
+        {
+            MeanEntropyNats = raw.MeanEntropyNats;
+            MinEntropyNats = raw.MinEntropyNats;
+            MaxEntropyNats = raw.MaxEntropyNats;
+            NormalizedEntropy = raw.NormalizedEntropy;
+            Perplexity = raw.Perplexity;
+            MeanTop1Prob = raw.MeanTop1Prob;
+            MeanTop1Top2Margin = raw.MeanTop1Top2Margin;
+            MaxAbsLogit = raw.MaxAbsLogit;
+            ZLossMean = raw.ZLossMean;
+            NonFiniteCount = raw.NonFiniteCount;
+            OverflowRiskPositions = raw.OverflowRiskPositions;
+            LowEntropyPositions = raw.LowEntropyPositions;
+            HighEntropyPositions = raw.HighEntropyPositions;
+            NumPositions = raw.NumPositions;
+            VocabSize = raw.VocabSize;
+        }
+    }
+
     /// <summary>Managed snapshot of `SynopHwTelemetrySampleInfo` (40B C99 POD).</summary>
     public readonly struct HwTelemetrySampleInfo
     {
@@ -923,6 +964,27 @@ namespace SynOP.Inspect
             return st == 0u
                 ? SynopResult<SpikeForensicsInfo>.Ok(new SpikeForensicsInfo(raw))
                 : SynopResult<SpikeForensicsInfo>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<LogitEntropyForensicsInfo> AnalyzeLogitEntropy(
+            Tensor logits,
+            double overflowLogitThreshold = 80.0,
+            double lowEntropyRatioThreshold = 0.02,
+            double highEntropyRatioThreshold = 0.98
+        )
+        {
+            if (logits == null) return SynopResult<LogitEntropyForensicsInfo>.Err(SynopStatus.ErrNullPointer, "logits is null");
+            SynopLogitEntropyForensicsInfoNative raw = default;
+            uint st = NativeMethodsInspect.synop_inspect_analyze_logit_entropy(
+                logits.RawHandle,
+                overflowLogitThreshold,
+                lowEntropyRatioThreshold,
+                highEntropyRatioThreshold,
+                &raw
+            );
+            return st == 0u
+                ? SynopResult<LogitEntropyForensicsInfo>.Ok(new LogitEntropyForensicsInfo(raw))
+                : SynopResult<LogitEntropyForensicsInfo>.FromLastError(st);
         }
 
         public static unsafe SynopResult<InspectRuntimeCatalog> RuntimeCatalog()
@@ -1587,6 +1649,28 @@ namespace SynOP.Inspect
             nuint count = 0;
             uint st = NativeMethodsInspect.synop_inspect_report_count_by_severity(_handle, (byte)severity, &count);
             return st == 0u ? SynopResult<nuint>.Ok(count) : SynopResult<nuint>.FromLastError(st);
+        }
+
+        public unsafe SynopResult<string> FormatWarnings(InspectSeverity minSeverity = InspectSeverity.Warn)
+        {
+            nuint needed = 0;
+            uint st = NativeMethodsInspect.synop_inspect_report_format_warnings(_handle, (byte)minSeverity, null, 0, &needed);
+            if (st != 0u) return SynopResult<string>.FromLastError(st);
+            if (needed == 0) return SynopResult<string>.Ok(string.Empty);
+            byte[] buf = new byte[(int)needed + 1];
+            fixed (byte* p = buf)
+            {
+                st = NativeMethodsInspect.synop_inspect_report_format_warnings(_handle, (byte)minSeverity, p, (nuint)buf.Length, &needed);
+                if (st != 0u) return SynopResult<string>.FromLastError(st);
+                return SynopResult<string>.Ok(Encoding.UTF8.GetString(buf, 0, (int)needed));
+            }
+        }
+
+        public unsafe SynopResult<ulong> EmitWarningsStderr(InspectSeverity minSeverity = InspectSeverity.Warn)
+        {
+            ulong count = 0;
+            uint st = NativeMethodsInspect.synop_inspect_report_emit_warnings_stderr(_handle, (byte)minSeverity, &count);
+            return st == 0u ? SynopResult<ulong>.Ok(count) : SynopResult<ulong>.FromLastError(st);
         }
     }
 

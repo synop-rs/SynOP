@@ -283,6 +283,40 @@ public final class NativeInspect {
     public static final VarHandle VH_SPIKE_SILENT_RATIO = SPIKE_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("silent_neuron_ratio"));
     public static final VarHandle VH_SPIKE_SATURATED_RATIO = SPIKE_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("saturated_neuron_ratio"));
 
+    /** 15b. {@code SynopLogitEntropyForensicsInfo}: 120 bytes, align 8, 0-pad. */
+    public static final StructLayout LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("mean_entropy_nats"),
+            ValueLayout.JAVA_DOUBLE.withName("min_entropy_nats"),
+            ValueLayout.JAVA_DOUBLE.withName("max_entropy_nats"),
+            ValueLayout.JAVA_DOUBLE.withName("normalized_entropy"),
+            ValueLayout.JAVA_DOUBLE.withName("perplexity"),
+            ValueLayout.JAVA_DOUBLE.withName("mean_top1_prob"),
+            ValueLayout.JAVA_DOUBLE.withName("mean_top1_top2_margin"),
+            ValueLayout.JAVA_DOUBLE.withName("max_abs_logit"),
+            ValueLayout.JAVA_DOUBLE.withName("z_loss_mean"),
+            ValueLayout.JAVA_LONG.withName("non_finite_count"),
+            ValueLayout.JAVA_LONG.withName("overflow_risk_positions"),
+            ValueLayout.JAVA_LONG.withName("low_entropy_positions"),
+            ValueLayout.JAVA_LONG.withName("high_entropy_positions"),
+            ValueLayout.JAVA_LONG.withName("num_positions"),
+            ValueLayout.JAVA_LONG.withName("vocab_size")
+    );
+    public static final VarHandle VH_LOGIT_MEAN_ENT = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("mean_entropy_nats"));
+    public static final VarHandle VH_LOGIT_MIN_ENT = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("min_entropy_nats"));
+    public static final VarHandle VH_LOGIT_MAX_ENT = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("max_entropy_nats"));
+    public static final VarHandle VH_LOGIT_NORM_ENT = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("normalized_entropy"));
+    public static final VarHandle VH_LOGIT_PPL = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("perplexity"));
+    public static final VarHandle VH_LOGIT_TOP1_PROB = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("mean_top1_prob"));
+    public static final VarHandle VH_LOGIT_MARGIN = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("mean_top1_top2_margin"));
+    public static final VarHandle VH_LOGIT_MAX_ABS = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("max_abs_logit"));
+    public static final VarHandle VH_LOGIT_Z_LOSS = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("z_loss_mean"));
+    public static final VarHandle VH_LOGIT_NON_FINITE = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("non_finite_count"));
+    public static final VarHandle VH_LOGIT_OVERFLOW_POS = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("overflow_risk_positions"));
+    public static final VarHandle VH_LOGIT_LOW_ENT_POS = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("low_entropy_positions"));
+    public static final VarHandle VH_LOGIT_HIGH_ENT_POS = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("high_entropy_positions"));
+    public static final VarHandle VH_LOGIT_NUM_POS = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("num_positions"));
+    public static final VarHandle VH_LOGIT_VOCAB_SIZE = LOGIT_ENTROPY_FORENSICS_INFO_LAYOUT.varHandle(PathElement.groupElement("vocab_size"));
+
     /** 16. {@code SynopHwTelemetrySampleInfo}: 40 bytes, align 8. */
     public static final StructLayout HW_TELEMETRY_SAMPLE_INFO_LAYOUT = MemoryLayout.structLayout(
             ValueLayout.JAVA_LONG.withName("timestamp_ns"),
@@ -549,6 +583,15 @@ public final class NativeInspect {
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
     public static final MethodHandle SYNOP_INSPECT_ANALYZE_SPIKE_RATES =
             SynopNativeLib.downcall("synop_inspect_analyze_spike_rates", PTR_OUT_DESC);
+    public static final MethodHandle SYNOP_INSPECT_ANALYZE_LOGIT_ENTROPY = SynopNativeLib.downcall(
+            "synop_inspect_analyze_logit_entropy",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS));
 
     // =========================================================================
     // 7. Online Welford, TelemetryCollector & InspectReport (20 functions)
@@ -603,6 +646,18 @@ public final class NativeInspect {
             SynopNativeLib.downcall("synop_inspect_report_has_critical", PTR_OUT_DESC);
     public static final MethodHandle SYNOP_INSPECT_REPORT_COUNT_BY_SEVERITY = SynopNativeLib.downcall(
             "synop_inspect_report_count_by_severity",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_INSPECT_REPORT_FORMAT_WARNINGS = SynopNativeLib.downcall(
+            "synop_inspect_report_format_warnings",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_INSPECT_REPORT_EMIT_WARNINGS_STDERR = SynopNativeLib.downcall(
+            "synop_inspect_report_emit_warnings_stderr",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS));
 
     // =========================================================================

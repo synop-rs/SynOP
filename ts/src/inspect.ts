@@ -6,6 +6,7 @@ import {
   type GradConflictInfo,
   type GradSnrInfo,
   type HessianSpectrumInfo,
+  type LogitEntropyForensicsInfo,
   type MoeRoutingForensicsInfo,
   type NativeActivationDistributionProbeHandle,
   type NativeActiveSessionRegistryHandle,
@@ -47,6 +48,7 @@ export type {
   HwTelemetrySampleInfo,
   InspectRuntimeCatalog,
   LayerQuantMetricsInfo,
+  LogitEntropyForensicsInfo,
   MoeRoutingForensicsInfo,
   NonFiniteCounts,
   ParamDeltaInfo,
@@ -246,6 +248,22 @@ export function analyzeSpikeRates(spikes: Tensor): SpikeForensicsInfo {
   return native.inspectAnalyzeSpikeRates(unwrapNativeTensor(spikes));
 }
 
+export function analyzeLogitEntropy(
+  logits: Tensor,
+  opts?: {
+    overflowLogitThreshold?: number;
+    lowEntropyRatioThreshold?: number;
+    highEntropyRatioThreshold?: number;
+  },
+): LogitEntropyForensicsInfo {
+  return native.inspectAnalyzeLogitEntropy(
+    unwrapNativeTensor(logits),
+    opts?.overflowLogitThreshold ?? null,
+    opts?.lowEntropyRatioThreshold ?? null,
+    opts?.highEntropyRatioThreshold ?? null,
+  );
+}
+
 export class OnlineWelfordState {
   readonly #inner: NativeOnlineWelfordStateHandle;
   constructor() {
@@ -317,6 +335,15 @@ export class InspectReport {
   }
   countBySeverity(severity: "info" | "warning" | "critical"): number {
     return this.#inner.countBySeverity(severity);
+  }
+  formatWarnings(minSeverity: "info" | "warning" | "critical" = "warning"): string {
+    return this.#inner.formatWarnings(minSeverity);
+  }
+  warningMessages(minSeverity: "info" | "warning" | "critical" = "warning"): string[] {
+    return this.#inner.warningMessages(minSeverity);
+  }
+  emitWarningsStderr(minSeverity: "info" | "warning" | "critical" = "warning"): number {
+    return this.#inner.emitWarningsStderr(minSeverity);
   }
 }
 

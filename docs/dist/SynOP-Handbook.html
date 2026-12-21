@@ -1059,7 +1059,7 @@ tbody tr:hover { background: var(--accent-soft); }
     <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; ENGLISH</div>
     <h1>SynOP Developer &amp; AI Documentation</h1>
     <p>Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, serving, universal RL, deep diagnostics, and cross-framework central-hub transpilation — engineered for compile-time NULL / NaN / Inf elimination and 100% 6-language parity.</p>
-    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-20T11:02:22Z</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,762 C99 FFI Symbols</strong> &middot; <strong>180 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-21T05:50:58Z</p>
   </header>
 
   <h2>Table of Contents</h2>
@@ -1071,7 +1071,7 @@ tbody tr:hover { background: var(--accent-soft); }
 <li><a href="#guide-06-deep-diagnostics-suite">06. Deep Diagnostics Suite</a></li>
 <li><a href="#guide-07-synop-central-hub-transpiler">07. SynOP Central Hub Transpiler</a></li>
 <li><a href="#guide-08-polyglot-interop-and-engines">08. Polyglot Interop &amp; Engines</a></li>
-<li><a href="#guide-09-what-is-hal-and-hardware-abstraction">09. What Is HAL? Hardware Abstraction Layer</a></li><li><a href="#appendix-crates">Appendix A — 22 Workspace Crates</a></li><li><a href="#appendix-pods">Appendix B — 179 Fixed-Layout FFI PODs</a></li></ol>
+<li><a href="#guide-09-what-is-hal-and-hardware-abstraction">09. What Is HAL? Hardware Abstraction Layer</a></li><li><a href="#appendix-crates">Appendix A — 22 Workspace Crates</a></li><li><a href="#appendix-pods">Appendix B — 180 Fixed-Layout FFI PODs</a></li></ol>
 
   <section id="guide-01-getting-started" class="chapter"><h1 id="01-getting-started-multi-language-build-matrix">01 — Getting Started &amp; Multi-Language Build Matrix<a class="anchor" href="#01-getting-started-multi-language-build-matrix" aria-label="Link to section">#</a></h1>
 <div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">Goal</div><div class="tldr-v">Build, verify, and run SynOP across Rust, Python, TypeScript, C99/C++20, UE5, C#/Unity, and Java 23/KMP/Mobile.</div></div><div class="tldr-cell"><div class="tldr-k">Order</div><div class="tldr-v">Architecture &amp; SSOT pipeline -&gt; Clone &amp; host-language build -&gt; First runnable program -&gt; Deep reference tables.</div></div><div class="tldr-cell"><div class="tldr-k">Guarantee</div><div class="tldr-v">One pure-Rust 22-crate engine, 63 SSOT core ops generated for 6 languages, and shared compile-time numeric safety.</div></div></div>
@@ -4316,7 +4316,7 @@ CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi hal</code></pre></div>
   </section>
 
   <section id="appendix-pods" class="chapter">
-    <h1>Appendix B — 179 Fixed-Layout C99 FFI PODs</h1>
+    <h1>Appendix B — 180 Fixed-Layout C99 FFI PODs</h1>
     <div class="table-wrap"><table><thead><tr><th>POD Struct</th><th>Size</th><th>Header</th></tr></thead><tbody><tr><td><code>SynopAudioCatalog</code></td><td>72 B</td><td><code>synop_c_audio.h</code></td></tr>
 <tr><td><code>SynopAudioStftConfig</code></td><td>20 B</td><td><code>synop_c_audio.h</code></td></tr>
 <tr><td><code>SynopAdadeltaConfig</code></td><td>16 B</td><td><code>synop_c_autograd.h</code></td></tr>
@@ -4394,6 +4394,7 @@ CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi hal</code></pre></div>
 <tr><td><code>SynopHwTelemetrySampleInfo</code></td><td>40 B</td><td><code>synop_c_inspect.h</code></td></tr>
 <tr><td><code>SynopInspectRuntimeCatalog</code></td><td>24 B</td><td><code>synop_c_inspect.h</code></td></tr>
 <tr><td><code>SynopLayerQuantMetricsInfo</code></td><td>48 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopLogitEntropyForensicsInfo</code></td><td>120 B</td><td><code>synop_c_inspect.h</code></td></tr>
 <tr><td><code>SynopMoeRoutingForensicsInfo</code></td><td>24 B</td><td><code>synop_c_inspect.h</code></td></tr>
 <tr><td><code>SynopNonFiniteCounts</code></td><td>16 B</td><td><code>synop_c_inspect.h</code></td></tr>
 <tr><td><code>SynopParamDeltaInfo</code></td><td>48 B</td><td><code>synop_c_inspect.h</code></td></tr>
