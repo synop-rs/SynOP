@@ -418,7 +418,15 @@ def render_inline(text: str, page_is_guide: bool = True) -> str:
         code_tokens.append(f"<code>{html.escape(m.group(1))}</code>")
         return f"\x00CODE{idx}\x00"
 
+    br_tokens: list[str] = []
+
+    def _stash_br(m: re.Match[str]) -> str:
+        idx = len(br_tokens)
+        br_tokens.append("<br/>")
+        return f"\x00BR{idx}\x00"
+
     s = re.sub(r"`([^`]+)`", _stash_code, text)
+    s = re.sub(r"<br\s*/?>", _stash_br, s, flags=re.IGNORECASE)
     s = html.escape(s)
 
     def _link(m: re.Match[str]) -> str:
@@ -433,6 +441,8 @@ def render_inline(text: str, page_is_guide: bool = True) -> str:
     # Keep inline $...$ intact for KaTeX auto-render (outside code spans)
     s = re.sub(r"\$([^$\n]+)\$", r'<span class="math">$\1$</span>', s)
 
+    for idx, tok in enumerate(br_tokens):
+        s = s.replace(f"\x00BR{idx}\x00", tok)
     for idx, tok in enumerate(code_tokens):
         s = s.replace(f"\x00CODE{idx}\x00", tok)
     return s

@@ -6,6 +6,8 @@
 - **보장** | 컴파일 타임 벤더 SDK 링크 제로, 물리적 `NULL` 배제(`DeviceAddr(NonZeroU64)`), 포크 안전 런타임 드라이버 탐지.
 :::
 
+> **함께 읽기**: OS 계층 동적 로딩과 `fork()` 보호는 [OS PAL과 런타임 `dlopen`](../concepts/os-pal-and-dynamic-dlopen.html), GPU 세대·CUDA·NCCL 간 DType 충돌 방지는 [하드웨어·CUDA·NCCL DType 호환성 가드](../concepts/hardware-dtype-compatibility-guard.html) 개념서에서 먼저 큰 그림을 볼 수 있습니다.
+
 ---
 
 ## 1. HAL(Hardware Abstraction Layer)이란 무엇인가?

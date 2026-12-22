@@ -6,6 +6,8 @@
 - **보장** | 핫패스 런타임 비용 0: `0`바이트 팬텀 타입상태, `#[repr(transparent)]` 4B/8B 스칼라, 단일 4B `AtomicU32` 결함 래치만 사용합니다.
 :::
 
+> **먼저 알아둘 용어**: **타입스테이트(Typestate)**는 값의 상태(`Unverified`·`MaskSafe`·`Finite`)를 타입 이름에 적어 컴파일 시점에 잘못된 조합을 막는 기법입니다. **아핀 토큰(`VerifiedGrads<'a>`)**은 복사·복제가 불가능해 한 번만 소비할 수 있는 권한표입니다. **TLS(Thread-Local Storage)**는 스레드마다 따로 쓰는 고정 메모리 칸이며, **`dlclose`**는 다른 언어가 불러온 공유 라이브러리를 언로드하는 동작입니다. *(쉬운 개념 입문서: [텐서 상태 구분과 `NaN`/`Inf` 전이 차단](../concepts/compile-time-typestates-and-numeric-safety.html) · [하드웨어·CUDA·NCCL DType 호환성 가드](../concepts/hardware-dtype-compatibility-guard.html) · [다중 프로그래밍 언어 지원과 언어 간 ABI](../concepts/multi-language-abi.html))*
+
 ---
 
 ## 1. 5계층 방어 파이프라인
@@ -287,7 +289,132 @@ void cpp_typestate_demo() {
 
 ---
 
-## 4. FFI PanicFirewall 및 키 분리 결정론
+## 4. 6개 프로그래밍 언어별 안전성 검증 호출 예제
+
+동일한 `FiniteF32` / 슬라이스 유한성 검증 / `TypedTensor<Finite>` · `MaskSafe` 정화 경로를 6개 개발용 언어에서 그대로 호출할 수 있습니다.
+
+:::tabs group=lang
+@tab [rs] Rust
+```rust
+use synop_compute::{
+    apply_additive_mask, softmax_mask_safe, ComputeContext, ComputeResult, Finite, MaskSafe,
+    TypedTensor,
+};
+use synop_dtype::{FiniteF32, LogProbF32, PositiveF32};
+
+fn check_and_softmax() -> Result<(), Box<dyn std::error::Error>> {
+    let ctx = ComputeContext::cpu(2)?;
+    let _eps = PositiveF32::try_new(1e-5)?;
+    let _lp = LogProbF32::try_new(-0.35)?;
+    let _v = FiniteF32::try_new(1.25)?;
+
+    let scores = TypedTensor::<Finite>::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 0.5, 1.5])?;
+    let mask = TypedTensor::<MaskSafe>::causal_mask_f32(&ctx, 2)?;
+    let masked = apply_additive_mask(&ctx, &scores, &mask)?;
+    let probs: TypedTensor<Finite> = softmax_mask_safe(&ctx, &masked)?;
+    assert_eq!(probs.shape(), &[2, 2]);
+    Ok(())
+}
+```
+
+@tab [py] Python
+```python
+from synop._core import dtype as dt_core
+
+# 도메인 유한 스칼라 및 슬라이스 유한성 검사 (NaN/Inf 유입 시 ValueError 발생)
+val = dt_core.finite_f32_check(1.25)
+dt_core.validate_slice_f32([1.0, 2.0, 0.5, 1.5])
+
+# 무상태 결정론 Philox4x32 블록 추출 (동일 시드·도메인·블록 -> 비트 동일)
+block = dt_core.philox4x32_block(seed=2026, domain=0, block_idx=0)
+print(f"finite={val}, philox={block}")
+```
+
+@tab [ts] TypeScript
+```ts
+import {
+  finiteF32,
+  logProbF32,
+  positiveF32,
+  unitIntervalF32,
+  validateSliceF32,
+} from "@synop-rs/synop";
+
+const eps = positiveF32(1e-5);
+const dropP = unitIntervalF32(0.1);
+const lp = logProbF32(-0.35);
+const v = finiteF32(1.25);
+
+// NaN / ±Inf 포함 시 즉시 오류 발생
+validateSliceF32(new Float32Array([1.0, 2.0, 0.5, 1.5]));
+console.log({ eps, dropP, lp, v });
+```
+
+@tab [cpp] C++20
+```cpp
+#include <cstdio>
+#include "synop/synop.hpp"
+
+int main() {
+    const int64_t dims[2] = {2, 2};
+    const float scores[4] = {1.0f, 2.0f, 0.5f, 1.5f};
+
+    auto fin  = synop::TypedTensor<synop::FiniteState>::from_f32_finite(scores, dims);
+    auto mask = synop::TypedTensor<synop::MaskSafeState>::causal_mask_f32(2);
+    if (!fin || !mask) {
+        std::fprintf(stderr, "error: %s\n", (!fin ? fin.error() : mask.error()).message.c_str());
+        return 1;
+    }
+    auto masked = fin.value().apply_additive_mask(mask.value());
+    auto probs  = masked ? masked.value().softmax_mask_safe() : synop::Expected<synop::TypedTensor<synop::FiniteState>>(masked.error());
+    return probs ? 0 : 1;
+}
+```
+
+@tab [cs] C# / Unity
+```csharp
+using System;
+using SynOP.Core;
+using SynOP.Safety;
+
+var eps = PositiveF32.TryNew(1e-5f).Unwrap();
+var v   = FiniteF32.TryNew(1.25f).Unwrap();
+
+ReadOnlySpan<float> scores = stackalloc float[] { 1.0f, 2.0f, 0.5f, 1.5f };
+SynopSafety.ValidateF32Slice(scores, out nuint badIndex).Unwrap();
+
+ReadOnlySpan<long> dims = stackalloc long[] { 2, 2 };
+using var tFin    = TypedTensorOps.FromF32Finite(scores, dims).Unwrap();
+using var tMask   = TypedTensorOps.CausalMaskF32(2).Unwrap();
+using var tMasked = tFin.ApplyAdditiveMask(tMask).Unwrap();
+using var tProbs  = tMasked.SoftmaxMaskSafe().Unwrap();
+Console.WriteLine($"eps={eps.Value}, v={v.Value}, lastErr={SynopSafety.LastErrorCode()}");
+```
+
+@tab [java] Java 23
+```java
+import rs.synop.SynopRuntime;
+import rs.synop.core.TypedTensor;
+import rs.synop.core.TypedTensor.FiniteState;
+import rs.synop.core.TypedTensor.MaskSafeState;
+import rs.synop.safety.DomainScalars.FiniteF32;
+import rs.synop.safety.DomainScalars.PositiveF32;
+
+PositiveF32 eps = PositiveF32.tryNew(1e-5f).unwrap();
+FiniteF32 val   = FiniteF32.tryNew(1.25f).unwrap();
+
+try (TypedTensor<FiniteState> tFin    = TypedTensor.fromF32Finite(new float[]{1f, 2f, 0.5f, 1.5f}, new long[]{2L, 2L}).unwrap();
+     TypedTensor<MaskSafeState> tMask = TypedTensor.causalMaskF32(2L).unwrap();
+     TypedTensor<MaskSafeState> m     = TypedTensor.applyAdditiveMask(tFin, tMask).unwrap();
+     TypedTensor<FiniteState> probs   = TypedTensor.softmaxMaskSafe(m).unwrap()) {
+    System.out.println("eps=" + eps.value() + " val=" + val.value() + " err=" + SynopRuntime.lastErrorCode());
+}
+```
+:::
+
+---
+
+## 5. FFI PanicFirewall 및 키 분리 결정론
 
 Rust 패닉이 `extern "C"` 경계를 넘어 unwind되면 미정의 동작(UB)이 되며, 힙 할당 TLS 문자열은 Unity·UE5·JVM이 `dlclose`/`FreeLibrary`를 호출할 때 크래시를 유발합니다. 별개로 전역 가변 RNG는 워커 간 비트 단위 재현성을 깨뜨립니다.
 
@@ -336,7 +463,7 @@ init_rng.shuffle(&mut indices);       // unbiased Lemire Fisher-Yates
 
 ---
 
-## 5. 상세 참조
+## 6. 상세 참조
 
 :::details 감사된 unsafe 경계 및 안전성 불변량 매트릭스
 ### 감사된 `unsafe` 경계

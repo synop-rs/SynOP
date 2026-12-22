@@ -6,6 +6,8 @@
 - **보장** | 엄격한 `INV-5` 분리(학습 루프 0, 옵티마이저 0, LoRA/CoW 분기 시 기본 가중치 복사 0)와 수학적으로 무손실인 기각 샘플링을 보장합니다.
 :::
 
+> **먼저 알아둘 용어**: **페이징 KV 풀(`PagedKvPool`)**은 OS 가상 메모리처럼 긴 문맥의 Key-Value 버퍼를 고정 크기 블록으로 쪼개 관리해 빈틈(단편화)을 없앱니다. **프리픽스 래딕스 캐시(`PrefixRadixCache`)**는 여러 요청이 공유하는 시스템 프롬프트의 KV 블록을 복사 없이 참조 카운트만 올려 재사용하며, **TurboQuant**는 블록별 min/max 메타데이터 없이 `Philox` 직교 회전 + `Lloyd-Max` + 1비트 `QJL`로 KV를 3~4비트까지 압축합니다. *(쉬운 개념 입문서: [`PagedKvPool`과 `PrefixRadixCache`](../concepts/paged-kv-and-radix-prefix-cache.html) · [제로 피클 Safetensors와 GGUF](../concepts/zero-pickle-safetensors-and-gguf.html))*
+
 ---
 
 ## 1. 불변 토폴로지 (`synop-model`) vs 서빙 엔진 (`synop-serve`)
@@ -146,74 +148,10 @@ Android/데스크톱/UE5/Unity(`InMemoryFrameTransport`)용 Vulkan 1.3 SPIR-V + 
 
 ## 4. 실행 가능한 서빙 및 Multi-LoRA 예제
 
-탭을 전환해 페이징 KV 할당, 4튜플 프리픽스 캐싱, 모델 레시피 로드, 네이티브 토크나이징, Multi-LoRA 디스패치, SLA 거버넌스를 다루는 Python 및 Rust 워크플로를 확인합니다.
+탭을 전환해 페이징 KV 할당, 4튜플 프리픽스 캐싱, 모델 레시피 로드, 네이티브 토크나이징, Multi-LoRA 디스패치, SLA 거버넌스를 **6개 프로그래밍 언어**에서 확인합니다.
 
-:::tabs group=serve
-@tab [py-serve] Python: 페이징 KV, 기수 캐시 및 샘플링
-```python
-import synop
-from synop import model, serve
-
-# 1. Configure Paged KV Pool (4 tokens/page, 2 KV heads, head_dim=16, 2 layers)
-qdesc = serve.KvBlockQuantDesc.dense_f32(page_size_tokens=4, num_kv_heads=2, head_dim=16, num_layers=2)
-pool = serve.PagedKvPool(qdesc, total_blocks=64)
-kvm = serve.KvCacheManager(pool, qdesc)
-radix = serve.PrefixRadixCache(pool, qdesc, max_cached_pages=32)
-
-# 2. Insert a shared multimodal prefix with collision-proof 4-tuple key (tokens + adapter + BLAKE2b hash)
-prompt = [10, 20, 30, 40, 50, 60, 70, 80]
-img_hash = model.modality_hash("vision", 1, [1, 3, 224, 224], synop.StorageFormat.dense(synop.float32), b"img_bytes")
-radix.insert_prompt_pages(prompt, adapter_slot_id=1, mm_hash=img_hash)
-hit = radix.match_prefix(prompt, adapter_slot_id=1, mm_hash=img_hash)
-assert hit["matched_pages"] == 2 and hit["matched_tokens"] == 8
-
-# 3. Schedule iteration-level chunked prefill + decode
-sched = serve.ContinuousBatchScheduler()
-req_id, seq_id = sched.submit_request(prompt, max_new_tokens=32)
-plan = sched.plan_next_step()
-assert not plan["is_empty"] and plan["prefill_chunks"] == 1
-sched.commit_step_progress(seq_id, prompt_tokens_advanced=8, decode_tokens_added=0, allocated_kv_pages=2, finished=False)
-
-# 4. Deterministic batch-invariant Philox4x32 sampling + stop criteria
-sampler = serve.StatelessTokenSampler(seed=1234)
-params = serve.SamplingParams.stochastic(seed=77, temperature=0.8, top_k=40, top_p=0.95, max_new_tokens=32)
-out = sampler.sample_step([0.1, 3.5, 1.2, -0.5], params, seq_id=seq_id, step_index=0, eos_token_ids=[2])
-print(f"req={req_id} sampled token={out['token_id']} logprob={out['logprob']:.4f} stop={out['stop_reason']}")
-
-# 5. Robotics / VLA safety bounds clamping (GATE-07 FP32 coordinate guarantee)
-bounds = model.ActionSafetyBounds(lower=[-1.0, -2.0], upper=[1.0, 2.0], max_abs_delta=0.5)
-raw_action = synop.Tensor.from_list([0.0, 0.0, 5.0, -5.0], [2, 2])
-safe_action = bounds.clamp_action_chunk(raw_action)  # step-1 delta clamped to [+0.5, -0.5]
-```
-
-@tab [py-model] Python: 모델 레시피 및 네이티브 토크나이저 로드
-```python
-import json
-from synop import model
-
-# 1. Build a live architecture from HuggingFace config.json
-reg = model.ArchitectureRegistry.with_builtins()
-cfg = model.HfConfig.from_json_str(json.dumps({
-    "model_type": "llama", "architectures": ["LlamaForCausalLM"],
-    "vocab_size": 32000, "hidden_size": 512, "intermediate_size": 1536,
-    "num_hidden_layers": 4, "num_attention_heads": 8, "num_key_value_heads": 2,
-}))
-built = reg.build_from_config(cfg, seed=7)
-print(f"Built {built.family_name}: {built.subnet_count} subnets, {built.param_count:,} params")
-
-# 2. Load a native Rust tokenizer directly from HF tokenizer.json (zero external crate deps)
-tok = model.Tokenizer.from_hf_tokenizer_json(json.dumps({
-    "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##",
-              "vocab": {"[UNK]": 0, "[CLS]": 1, "[SEP]": 2, "synop": 3, "serve": 4, "##ing": 5}},
-    "added_tokens": [{"id": 1, "content": "[CLS]", "special": True},
-                     {"id": 2, "content": "[SEP]", "special": True}],
-    "normalizer": {"lowercase": True},
-}))
-ids = tok.encode("SynOP serving", add_special_tokens=False)   # -> [3, 4, 5]
-text = tok.decode(ids, skip_special_tokens=True)              # -> "synop serving"
-```
-
-@tab [rs-serve] Rust: ServingEngine, Multi-LoRA 및 SLA 거버넌스
+:::tabs group=lang
+@tab [rs] Rust (ServingEngine · Multi-LoRA · TurboQuant KV)
 ```rust
 use std::sync::Arc;
 use synop_model::{AdapterBank, ArchitectureRegistry, HfConfig};
@@ -227,9 +165,10 @@ fn build_serving_stack(cfg_json: &str) -> Result<(), Box<dyn std::error::Error>>
     let cfg = HfConfig::from_json_str(cfg_json)?;
     let _arch = ArchitectureRegistry::with_builtins().build_from_config(&cfg, 42)?;
 
-    // Paged KV allocator + OOM-priority-8 Prefix Radix Cache
-    let qdesc = KvBlockQuantDesc::dense_f32(16, cfg.num_key_value_heads as u16, 64, cfg.num_hidden_layers as u16)?;
-    let pool = Arc::new(PagedKvPool::new(qdesc, 2048)?);
+    // Paged KV allocator (TurboQuant 3-bit: 0B block min/max metadata, ~4.74x vs FP16)
+    let dev = synop_hal::DeviceHandle::new(synop_hal::DeviceKind::CPU, synop_hal::DeviceId(0));
+    let qdesc = KvBlockQuantDesc::turboquant_3bit(16, cfg.num_key_value_heads as u32, 128, cfg.num_hidden_layers as u32)?;
+    let pool = PagedKvPool::new(dev, qdesc, 2048)?;
     let _kvm = Arc::new(KvCacheManager::new(pool.clone(), qdesc));
     let _radix = Arc::new(PrefixRadixCache::new(pool, qdesc, 1024));
 
@@ -246,6 +185,103 @@ fn build_serving_stack(cfg_json: &str) -> Result<(), Box<dyn std::error::Error>>
     let _default_params = SamplingParams::greedy(128);
     let _ = core::any::type_name::<ServingEngine>();
     Ok(())
+}
+```
+
+@tab [py] Python (페이징 KV · 기수 캐시 · 모델 레시피 · 토크나이저)
+```python
+import json
+import synop
+from synop import model, serve
+
+# 1. Configure Paged KV Pool (4 tokens/page, 2 KV heads, head_dim=16, 2 layers)
+qdesc = serve.KvBlockQuantDesc.dense_f32(page_size_tokens=4, num_kv_heads=2, head_dim=16, num_layers=2)
+pool = serve.PagedKvPool(qdesc, total_blocks=64)
+kvm = serve.KvCacheManager(pool, qdesc)
+radix = serve.PrefixRadixCache(pool, qdesc, max_cached_pages=32)
+
+# 2. Insert a shared multimodal prefix with collision-proof 4-tuple key
+prompt = [10, 20, 30, 40, 50, 60, 70, 80]
+img_hash = model.modality_hash("vision", 1, [1, 3, 224, 224], synop.StorageFormat.dense(synop.float32), b"img_bytes")
+radix.insert_prompt_pages(prompt, adapter_slot_id=1, mm_hash=img_hash)
+hit = radix.match_prefix(prompt, adapter_slot_id=1, mm_hash=img_hash)
+assert hit["matched_pages"] == 2 and hit["matched_tokens"] == 8
+
+# 3. Schedule iteration-level chunked prefill + decode + deterministic Philox sampling
+sched = serve.ContinuousBatchScheduler()
+req_id, seq_id = sched.submit_request(prompt, max_new_tokens=32)
+plan = sched.plan_next_step()
+assert not plan["is_empty"] and plan["prefill_chunks"] == 1
+sampler = serve.StatelessTokenSampler(seed=1234)
+params = serve.SamplingParams.stochastic(seed=77, temperature=0.8, top_k=40, top_p=0.95, max_new_tokens=32)
+out = sampler.sample_step([0.1, 3.5, 1.2, -0.5], params, seq_id=seq_id, step_index=0, eos_token_ids=[2])
+print(f"req={req_id} token={out['token_id']} logprob={out['logprob']:.4f}")
+
+# 4. Build live architecture from HF config.json & native HF tokenizer.json
+reg = model.ArchitectureRegistry.with_builtins()
+cfg = model.HfConfig.from_json_str(json.dumps({
+    "model_type": "llama", "architectures": ["LlamaForCausalLM"],
+    "vocab_size": 32000, "hidden_size": 512, "intermediate_size": 1536,
+    "num_hidden_layers": 4, "num_attention_heads": 8, "num_key_value_heads": 2,
+}))
+built = reg.build_from_config(cfg, seed=7)
+print(f"Built {built.family_name}: {built.subnet_count} subnets, {built.param_count:,} params")
+```
+
+@tab [ts] TypeScript (@synop-rs/synop)
+```ts
+import { KvBlockQuantDesc, PagedKvPool } from "@synop-rs/synop";
+
+// 4 tokens/page, 2 KV heads, head_dim=16, 2 layers, 64 physical blocks
+const qdesc = KvBlockQuantDesc.denseF32(4, 2, 16, 2);
+const pool = new PagedKvPool(qdesc, 64);
+
+console.log({
+  blockBytes: qdesc.blockBytes.toString(),
+  quantFingerprint: qdesc.quantFingerprint,
+  totalBlocks: pool.totalBlocks,
+  freeBlocks: pool.freeBlocks,
+});
+```
+
+@tab [cpp] C++20 (synop/serve.hpp)
+```cpp
+#include <cstdio>
+#include "synop/serve.hpp"
+
+int main() {
+    auto qdesc = synop::serve::KvBlockQuantDesc::dense_f32(4, 2, 16, 2);
+    if (!qdesc) return 1;
+    auto pool = synop::serve::PagedKvPool::create(qdesc.value(), 64);
+    if (!pool) return 1;
+    auto info = qdesc.value().info();
+    if (!info) return 1;
+    std::printf("KV blockBytes=%llu quantFp=%u\n",
+                static_cast<unsigned long long>(info.value().block_bytes),
+                info.value().quant_fingerprint);
+    return 0;
+}
+```
+
+@tab [cs] C# / Unity (SynOP.Serve)
+```csharp
+using System;
+using SynOP.Serve;
+
+using var qdesc = KvBlockQuantDesc.DenseF32(pageSizeTokens: 4, numKvHeads: 2, headDim: 16, numLayers: 2).Unwrap();
+using var pool  = PagedKvPool.Create(qdesc, totalBlocks: 64).Unwrap();
+var info = qdesc.Info().Unwrap();
+Console.WriteLine($"KV blockBytes={info.BlockBytes}, quantFp={info.QuantFingerprint}");
+```
+
+@tab [java] Java 23 (rs.synop.serve)
+```java
+import rs.synop.serve.KvQuantDesc;
+import rs.synop.serve.PagedKvPool;
+
+try (KvQuantDesc qdesc = KvQuantDesc.denseF32(4, 2, 16, 2).unwrap();
+     PagedKvPool pool  = PagedKvPool.create(qdesc, 64).unwrap()) {
+    System.out.println("PagedKvPool stats=" + pool.stats().unwrap());
 }
 ```
 :::
@@ -324,6 +360,8 @@ $$
 | :--- | :--- | :--- | :---: | :---: |
 | **표준 MHA** (KV 헤드 40개) | `paged_attention_splitk` | $2 \times 40 \times 128 \times 2\text{B} = 20{,}480\text{ B}$ | **42.9 GB** | 1 시퀀스 |
 | **GQA-8** (KV 헤드 8개, 예: Llama-3) | `paged_attention_splitk` | $2 \times 8 \times 128 \times 2\text{B} = 4{,}096\text{ B}$ | **8.59 GB** | 5 시퀀스 |
+| **GQA-8 + `TurboQuant4Bit`** (3b MSE + 1b QJL / V 4b) | `KvBlockQuantDesc::turboquant_4bit` | $8 \times (72 + 68)\text{ B} = 1{,}120\text{ B}$ | **2.35 GB** | **20 시퀀스** (BF16 대비 3.66배) |
+| **GQA-8 + `TurboQuant3Bit`** (2b MSE + 1b QJL / V 3b) | `KvBlockQuantDesc::turboquant_3bit` | $8 \times (56 + 52)\text{ B} = 864\text{ B}$ | **1.81 GB** | **26 시퀀스** (BF16 대비 4.74배) |
 | **흡수형 MLA** ($d_c = 512$, $d_{\text{rope}} = 64$) | `absorbed_mla_paged_attention` | $(512 + 64) \times 2\text{B} = 1{,}152\text{ B}$ | **2.42 GB** | **19 시퀀스** (GQA 대비 3.6배) |
 | **흡수형 MLA + FP8 KV** (원소당 1B) | `absorbed_mla_paged_attention` | $(512 + 64) \times 1\text{B} = 576\text{ B}$ | **1.21 GB** | **39 시퀀스** |
 

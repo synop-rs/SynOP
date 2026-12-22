@@ -6,6 +6,8 @@
 - **보장** | 모든 트레이너에 `LogProbF32` 경계 검증, `[-20, 20]` 로그 비율 클램핑, `NumericFirewall`, 컴파일 타임 `VerifiedGrads` 증거가 적용됩니다.
 :::
 
+> **먼저 알아둘 용어**: **SPI(Service Provider Interface)**는 학습 알고리즘(트레이너)과 실제 모델·환경 실행기를 떼어 놓는 교체 가능한 연결 규격입니다. **RLVR**은 정답 검증기(수학·코드 테스트 등)의 이진/스칼라 보상으로 모델을 사후 학습하는 강화학습이며, **`LogProbF32`**는 `NaN`이나 양수(`p > 1`)를 거부하는 로그 확률 전용 타입입니다. *(관련 개념 입문서: [텐서 상태 구분과 `NaN`/`Inf` 전이 차단](../concepts/compile-time-typestates-and-numeric-safety.html) · [분산 병렬화와 `DeviceMesh` · `FSDP2`](../concepts/distributed-parallelism-and-fsdp2.html))*
+
 ## 1. 통합 RL 아키텍처
 
 Layer 6(`synop-framework::rl`)은 좁은 서비스 제공자 인터페이스(`crates/synop-framework/src/rl/spi.rs`)를 통해 수치 RL 커널을 모델 런타임·시뮬레이터와 분리합니다. 트레이너가 어드밴티지 정규화, 손실 수식, `NumericFirewall`, `CallbackChain`을 담당하며 Rust, Python, TypeScript, C++20/UE5, C#/Unity, Java 23의 호스트 코드가 롤아웃, 보상, 정책 순전파/역전파, 가중치 동기화를 공급합니다.

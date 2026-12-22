@@ -2,8 +2,8 @@
 
 :::tldr
 - **목표** | Rust, Python, TypeScript, C99/C++20, UE5, C#/Unity, Java 23/KMP/모바일 전반에서 SynOP을 빌드, 검증, 실행합니다.
-- **순서** | 아키텍처 및 SSOT 파이프라인 -> 저장소 클론 및 호스트 언어 빌드 -> 첫 실행 프로그램 -> 상세 참조 표.
-- **보장** | 단일 순수 Rust 22크레이트 엔진, 6개 언어로 생성되는 63개 SSOT 핵심 연산, 공유 컴파일 타임 수치 안전성을 제공합니다.
+- **순서** | 아키텍처 및 단일 스키마(SSOT) 파이프라인 -> 저장소 클론 및 언어별 빌드 -> 첫 실행 프로그램(6개 언어) -> 상세 참조 표.
+- **보장** | 단일 순수 Rust 22크레이트 엔진(`824`개 `.rs` 파일, 평균 `429.6`줄, `1,500`줄 초과 파일 `0`개), 6개 언어로 자동 생성되는 `63`개 핵심 연산, 공유 컴파일 타임 수치 안전성을 제공합니다.
 :::
 
 ---
@@ -15,7 +15,7 @@
 ```mermaid
 flowchart TD
     subgraph S1 ["1. 기반 및 SSOT 스키마 (#![no_std] · 2 크레이트)"]
-        DTYPE["synop-dtype<br/>FP8 · 양자화 17종 · 스칼라 · PhiloxRng"]:::copper
+        DTYPE["synop-dtype<br/>33 DType · 양자화 26종 · TurboQuant · PhiloxRng"]:::copper
         SCHEMA["synop-opschema<br/>64B OpDescriptor · 핵심 연산 63개"]:::copper
     end
 
@@ -68,7 +68,7 @@ FP8/GGUF 양자화, BLIS GEMM, 자동미분, 신경망 레이어, 서빙, 진단
 | 계층 | 크레이트 | 역할 | 수정 시점 |
 | :--- | :--- | :--- | :--- |
 | **루트 파사드** | `synop` (`.`) | 모든 계층을 재노출하는 통합 Rust 파사드 및 선택적 PyO3 Python 확장 (`src/python/`) | Rust 앱에서 SynOP을 가져오거나 `maturin`으로 Python 휠을 빌드할 때 |
-| **기반 계층** | `synop-dtype` | `#![no_std]` 포맷, SoftFloat, FP8(9종), BitPacked1, 양자화 17종, 도메인 스칼라(`FiniteF32`..`LogProbF32`), `PhiloxRng` | 양자화 코덱, dtype, 도메인 스칼라, 결정론적 RNG 로직을 추가할 때 |
+| **기반 계층** | `synop-dtype` | `#![no_std]` 포맷, SoftFloat, FP8(9종), BitPacked1, 양자화 26종 + 온라인 **TurboQuant**(`RHT`+`Lloyd-Max`+`1비트 QJL`), 도메인 스칼라(`FiniteF32`..`LogProbF32`), `PhiloxRng` | 양자화 코덱, dtype, 도메인 스칼라, 결정론적 RNG 로직을 추가할 때 |
 | **기반 계층** | `synop-opschema` | `#![no_std]` 64B `OpDescriptor`, 핵심 연산 스키마 63개, 심볼릭 형상 추론, 도메인 연산 명세 14개 | `synop-xtask` 실행 전 표준 연산자 시그니처를 추가·수정할 때 |
 | **Layer 0 (HAL)** | `synop-hal` | OS PAL 동적 드라이버 로더(`dlopen`), `DeviceAddr`/`DeviceBacking`, AVX2+FMA CPU BLIS GEMM, 런타임 로드 CUDA/ROCm/Metal/Vulkan/TPU-PJRT 백엔드 | 새 하드웨어 이식, SIMD/GPU 드라이버 튜닝, 디바이스 탐색 디버깅 시 |
 | **Layer 1** | `synop-compute` | 캐싱 블록 할당기, `DenseTensor`, 0바이트 `TypedTensor<S>`, `DeviceNumericStatus` 래치, 융합 CPU/GPU 커널 | 텐서 커널, FlashAttention, 타입상태 전이를 구현·최적화할 때 |
@@ -76,14 +76,14 @@ FP8/GGUF 양자화, BLIS GEMM, 자동미분, 신경망 레이어, 서빙, 진단
 | **Layer 2** | `synop-tensor` | 독립 행렬 연산, einsum, 스케일·그룹 BLAS, 정확·반복·랜덤화 선형대수(cuSOLVER + CPU), 희소 CSR/COO, 공간 kNN | 신경망 의존성 없이 수치 선형대수나 희소·공간 연산을 실행할 때 |
 | **Layer 2** | `synop-graph` | 정적 SSA Graph IR, 컴파일러 패스(DCE/CSE/융합), 정적 메모리 플래너, CUDA Graph 캡처/재생 | 정적 실행 그래프를 컴파일하거나 커널 런치 오버헤드를 줄일 때 |
 | **Layer 2** | `synop-io` | 무의존성 Safetensors v1 및 GGUF v3 체크포인트 리더/라이터 | HuggingFace `.safetensors` 또는 양자화 `.gguf` 가중치를 로드할 때 |
-| **Layer 3a** | `synop-autograd` | 역방향 Tape/VJP 엔진, 융합 옵티마이저 10종(`AdamW`, `Lion`, `Adafactor` 등), `VerifiedGrads<'a>`, `GradScaler` | 커스텀 역전파, 옵티마이저, 혼합 정밀도 학습 루프를 작성할 때 |
+| **Layer 3a** | `synop-autograd` | 역방향 Tape/VJP·순방향 듀얼·IFT·Neural ODE 미분 4모드, 융합 옵티마이저 12종(`AdamW`, `Muon`, `Lbfgs`, `Lion`, `Adafactor` 등), `VerifiedGrads<'a>`, `GradScaler` | 커스텀 역전파, 옵티마이저, 혼합 정밀도 학습 루프를 작성할 때 |
 | **Layer 3a** | `synop-nn` | 핵심 레이어(`Linear`, `RmsNorm`, `Embedding`, `Conv`), KV 캐시, `LlamaForCausalLM`, MoE, SSM, DiT, DLM, 투기적 드래프터 | 모델 아키텍처를 구성하거나 신경망 모듈을 학습할 때 |
 | **Layer 3a** | `synop-vision` | `RoIAlign`, `GridSample`, NMS, GIoU, Swin 윈도우, Mixup/CutMix, ConvNeXt/Swin/ViT/MBConv/FPN 백본 | 컴퓨터 비전 전처리, 객체 탐지, 백본 모델 구축 시 |
 | **Layer 3a** | `synop-audio` | STFT, Mel, MFCC, Griffin-Lim, SincResample, SpecAugment, Conformer/RNN-T/RVQ/FSQ 음성 모듈 | 오디오 DSP 프론트엔드나 음성·음향 모델링 시 |
 | **Layer 3a** | `synop-3d` | 3D Gaussian Splatting(EWA 투영 + 타일 래스터라이저), Instant-NGP HashGrid NeRF, PointNet++ 레이어 | 뉴럴 렌더링, 포인트 클라우드, 3D 공간 게임 엔진 연동 시 |
 | **Layer 3b** | `synop-inspect` | 제로 오버헤드 `ActiveSessionRegistry`, `JacobianLens`, `GradientChecker`, `NormChecker`, `DiagnosticsSuite`, CKA, 양자화 SQNR 포렌식 | NaN/폭발 그래디언트 디버깅, VJP/JVP 수반 검증, 레이어 건전성 프로파일링 시 |
 | **Layer 4** | `synop-model` | 불변 다중 네트워크 토폴로지, 제로카피 `WeightBank`, CoW `StateBank`, 4도메인 `PrecisionMap`, `AdapterBank`, `ModalityRouter` | 다중 어댑터 모델, LoRA 뱅크, 혼합 정밀도 계획을 관리할 때 |
-| **Layer 5** | `synop-serve` | 순수 추론 엔진: 연속 배칭, 페이징 KV 풀, 프리픽스 기수 캐시, 무상태 Philox 디코딩, 투기적 + 다중 LoRA SGMV | 학습 오버헤드 없이 저지연 LLM/멀티모달 서빙을 배포할 때 |
+| **Layer 5** | `synop-serve` | 순수 추론 엔진: 연속 배칭, 페이징 KV 풀(9종 레이아웃: `FP8`/`INT4`/`MLA`/`TurboQuant3Bit`·`4Bit`), 프리픽스 기수 캐시, 무상태 Philox 디코딩, 투기적 + 다중 LoRA SGMV | 학습 오버헤드 없이 저지연 LLM/멀티모달 서빙을 배포할 때 |
 | **Layer 6** | `synop-framework` | 조합형 학습 및 범용 RL 프레임워크(`GRPO`, `Dr.GRPO`, `RLOO`, `PPO`, `DPO`, `SimPO`, `OPD`, 확산/플로우 RL, 제어 RL) | 사후 학습 RLVR, 증류, 제어 RL 루프를 실행할 때 |
 | **상호운용 축** | `synop-translate` | 중앙 허브 정규 IR, `DialectVerifier`, `SourceRewriter`, 가중치/레이아웃 변환기, 다중 타깃 이미터(PyTorch/HF/JAX/SynOP), 등가성 오라클 | PyTorch/HuggingFace/JAX 모델을 SynOP으로 가져오거나 프레임워크 간 내보낼 때 |
 | **FFI 브리지** | `synop-ffi` | 순수 C99 ABI(`libsynop_ffi`), 1032B `dlclose` 안전 TLS `PanicFirewall`, C++20/C#/Java/UE5/Unity/모바일 네이티브 타깃 | 새 Rust API를 C99, C++20, C#, Java, Kotlin, Swift, UE5, Unity에 노출할 때 |
@@ -443,7 +443,7 @@ SynOP/
 ├── generated/                         # SSOT 6-language schema artifacts (`include`, `python`, `ts`, `csharp`, `java`, `kotlin`)
 ├── scripts/                           # `pack_unreal_plugin.sh`, `pack_unity_upm.sh`, `pack_android_aar.sh`, `pack_ios_xcframework.sh`
 ├── tests/python/                      # Pytest suite (core, diagnostics, RL trainers, translate parity)
-└── docs/guides/                       # Engineering manuals 01–08
+└── docs/guides/                       # Engineering manuals 01–09 (+ 14 concept primers in docs/concepts/)
 ```
 :::
 
@@ -460,10 +460,15 @@ SynOP/
 | `pack_android_aar.sh`가 즉시 종료됨 | `ANDROID_NDK_HOME` 또는 `cargo-ndk` 누락 | `ANDROID_NDK_HOME=/path/to/ndk` 설정, `cargo install cargo-ndk` 설치, `rustup target add`로 `aarch64-linux-android` / `x86_64-linux-android`를 추가합니다. |
 :::
 
-### 다음 단계
+### 먼저 읽기 좋은 핵심 개념 입문서 & 다음 단계
 
+세부 구현으로 들어가기 전에 개념부터 보고 싶다면 **4트랙 14개 핵심 개념 페이지**(`../index.html`)에서 먼저 큰 그림을 잡을 수 있습니다.
+
+- [OS PAL과 런타임 `dlopen`](../concepts/os-pal-and-dynamic-dlopen.html) · [텐서 상태 구분과 `NaN`/`Inf` 전이 차단](../concepts/compile-time-typestates-and-numeric-safety.html) · [다중 프로그래밍 언어 지원과 언어 간 ABI](../concepts/multi-language-abi.html)
 - [02 — 안전성 및 수치 무결성](02-safety-and-numeric-integrity.md) — 5계층 컴파일 타임 NULL, NaN, Inf 차단 구조.
-- [03 — 코어 스택: 연산, NN 및 도메인](03-core-stack-compute-nn-domains.md) — HAL, FlashAttention, 양자화, 자동미분, Vision, Audio, 3D.
-- [06 — 심층 진단 스위트](06-deep-diagnostics-suite.md) — Jacobian SVD, 유한 차분 그래디언트 검증, 노름 포렌식.
+- [03 — 코어 스택: 연산, NN 및 도메인](03-core-stack-compute-nn-domains.md) — HAL, FlashAttention, 양자화(`TurboQuant` 포함), 자동미분, Vision, Audio, 3D.
+- [04 — 모델과 추론 서빙](04-models-and-serving.md) — `PagedKvPool`, `PrefixRadixCache`, `TurboQuant` KV 압축, Multi-LoRA, 분리 서빙.
+- [06 — 심층 진단 스위트](06-deep-diagnostics-suite.md) — 기울기 폭발·엔트로피·DType 충돌·기기/OS 폴백 및 JacobianLens.
 - [07 — SynOP 중앙 허브 트랜스파일러](07-synop-central-hub-transpiler.md) — PyTorch, HuggingFace, JAX 양방향 변환.
 - [08 — 다중 언어 상호운용 및 게임 엔진](08-polyglot-interop-and-engines.md) — C99/C++20, UE5, C#/Unity IL2CPP, Java 23, KMP, Android, iOS.
+- [09 — HAL과 하드웨어 추상화 계층](09-what-is-hal-and-hardware-abstraction.md) — 런타임 드라이버 탐색과 백엔드 선택 구조.

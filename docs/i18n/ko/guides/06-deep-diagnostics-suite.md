@@ -6,6 +6,8 @@
 - **보장** | `#![forbid(unsafe_code)]`, 외부 크레이트 0개, `ActiveSessionRegistry` 기반 유휴 시 0.0% 우회, 결정론적 L0 `PhiloxRng` 프로브, 6개 언어 동등성을 제공합니다.
 :::
 
+> **먼저 알아둘 용어**: **유한 차분(Finite Difference)**은 입력을 아주 조금 바꾼 뒤 출력 변화량을 재서 역전파 기울기가 맞는지 대조하는 검사입니다. **SQNR(Signal-to-Quantization-Noise Ratio)**은 양자화 전후 신호 대 잡음비(dB)로, 높을수록 압축 손실이 작습니다. *(쉬운 개념 입문서: [종합 진단 도구: 기울기 폭발·수치 이상 감지와 JacobianLens](../concepts/diagnostics-and-safety.html) · [하드웨어·CUDA·NCCL DType 호환성 가드](../concepts/hardware-dtype-compatibility-guard.html))*
+
 ## 1. 제로 오버헤드 진단 워크플로
 
 Layer 3b(`crates/synop-inspect`)는 BLAS/LAPACK 의존성 없이 `synop-model` 바로 아래에 위치하며 CUDA 커널 테스트, 학습 루프, UE5/Unity 런타임, CI 게이트에서 동일한 수학 검증기를 실행합니다. 5개의 전문 분석기가 `DiagnosticsSuite`와 `InspectReport`에 결과를 공급해 RFC 8259 JSON, Markdown, 오프라인 대화형 SVG HTML을 출력합니다.

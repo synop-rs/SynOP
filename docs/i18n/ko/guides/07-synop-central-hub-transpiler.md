@@ -6,6 +6,8 @@
 - **보장** | `#![forbid(unsafe_code)]`, 외부 크레이트 0개, 프로덕션 경로 `.unwrap()` 0개, 라이브 PyTorch/HF 등가성 게이트에서 `max_abs_err < 1e-5` 및 `cosine_similarity > 0.999999`를 보장합니다.
 :::
 
+> **먼저 알아둘 용어**: **방언(Dialect)**은 PyTorch·Flax Linen·Flax NNX·순수 JAX 등 각 프레임워크의 모델 작성 문법입니다. **중앙 허브 IR**은 이를 하나의 공통 중간 표현으로 모았다가 원하는 언어로 다시 내보내는 구조이며, 구현체는 `crates/synop-translate/src/{ir,hf_ingest,rewriter,verifier,weights,oracle,emitter}/` 디렉터리 모듈로 깔끔하게 분리되어 있습니다. *(쉬운 개념 입문서: [중앙 허브 IR vs 정밀 AST 재작성기](../concepts/hub-and-spoke-ir-vs-ast-rewriter.html))*
+
 ## 1. 허브-앤-스포크 아키텍처 및 모드 선택
 
 `synop-translate`(**상호운용 축 1**)는 $N = 7$개 방언에 필요한 $N(N - 1) = 42$개의 쌍별 브리지를 단일 Rust SSOT를 중심으로 하는 $2N = 14$개 스포크로 대체합니다.

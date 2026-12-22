@@ -2,9 +2,11 @@
 
 :::tldr
 - **목표** | 단일 컴파일 네이티브 코어로 6개 호스트 언어와 4개 게임/모바일 엔진에서 SynOP의 순수 Rust 연산, 안전성, 진단, 20종 RL 트레이너, 트랜스파일러를 실행합니다.
-- **순서** | C99 ABI 방화벽 이해 -> `synop-xtask` SSOT 코드 생성 루프 준수 -> 대상 언어·엔진 연동 플레이북 적용 -> 6게이트 다중 언어 CI 스위트 실행.
-- **보장** | `Python.h` 0, V8 C++ 헤더 0, `msvcp140` 0, C99 심볼 1,759개, 크기 고정 POD 179개, `dlclose` 안전 1032B TLS `PanicFirewall`을 제공합니다.
+- **순서** | 다중 프로그래밍 언어 지원 목표 이해 -> 언어 간 C99 ABI 방화벽 -> `synop-xtask` SSOT 코드 생성 루프 -> 대상 언어·엔진 연동 플레이북 -> 6게이트 다중 언어 CI 스위트 실행.
+- **보장** | `Python.h` 0, V8 C++ 헤더 0, `msvcp140` 0, C99 심볼 **1,800개**, 크기 고정 POD **180개**, `dlclose` 안전 1032B TLS `PanicFirewall`을 제공합니다.
 :::
+
+> **먼저 알아둘 용어**: **ABI(Application Binary Interface)**는 서로 다른 프로그래밍 언어(Python, TS, C++, C#, Java)가 이미 컴파일된 Rust 라이브러리를 재작성 없이 같은 메모리 규칙으로 호출하기 위한 바이너리 약속입니다. **POD(Plain Old Data)**는 포인터나 숨은 객체 없이 크기가 고정된 단순 구조체입니다. *(쉬운 개념 입문서: [다중 프로그래밍 언어 지원과 언어 간 ABI](../concepts/multi-language-abi.html))*
 
 ## 1. 브리지 토폴로지 및 ABI 방화벽
 

@@ -6,6 +6,8 @@
 - **보장** | 외부 런타임 크레이트 0개, 하드웨어 경계 상위 `#![forbid(unsafe_code)]`, 순환 재빌드 0건입니다.
 :::
 
+> **먼저 알아둘 용어**: **비순환 DAG**는 하위 크레이트가 상위 크레이트를 거꾸로 참조하지 않는 한 방향 의존 구조입니다. **VJP(Vector-Jacobian Product)**는 역방향 자동미분의 핵심 행렬곱이며, **SSA(Static Single Assignment)**는 모든 중간 변수에 값을 한 번만 대입해 최적화(죽은 코드 제거·커널 융합)를 쉽게 만드는 정적 그래프 표현입니다. *(쉬운 개념 입문서: [`DenseTensor`와 `CachingAllocator`](../concepts/dense-tensor-and-caching-allocator.html) · [시퀀스 믹싱과 어텐션](../concepts/sequence-mixing-and-attention.html) · [Eager Tape vs 정적 SSA IrGraph](../concepts/eager-tape-vs-static-ssa-graph.html) · [양자화 코덱·TurboQuant·Philox](../concepts/quantization-and-philox-determinism.html))*
+
 ---
 
 ## 1. 코어 실행 스택
@@ -104,6 +106,25 @@ sequenceDiagram
 :::
 
 :::tabs group=lang
+@tab [rs] Rust (synop_autograd + synop_nn)
+```rust
+use synop_autograd::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
+use synop_compute::{ComputeContext, DenseTensor};
+use synop_nn::Linear;
+
+fn train_step(ctx: &ComputeContext, layer: &mut Linear, opt: &mut AdamW, x: &DenseTensor, y: &DenseTensor) {
+    let mut tape = Tape::new();
+    let tx = tape.leaf(x.clone(), false);
+    let (pred, param_leaves) = layer.forward_train(ctx, &mut tape, &tx).unwrap();
+    let (_loss, loss_id) = tape.mse_loss(ctx, &pred, y).unwrap();
+    let grads = tape.backward_from_loss(ctx, loss_id).unwrap();
+    let raw_grads: Vec<_> = param_leaves.iter().map(|id| grads.get(*id).unwrap().clone()).collect();
+    // VerifiedGrads guarantees zero NaN/Inf gradients ever reach parameter memory
+    let verified = VerifiedGrads::try_from_slice(&raw_grads).expect("non-finite gradient!");
+    opt.step_verified(ctx, layer.params_mut(), verified).unwrap();
+}
+```
+
 @tab [py] Python (synop.autograd + synop.nn)
 ```python
 import synop
@@ -129,22 +150,62 @@ for step in range(10):
     w, b = opt.step([w, b], clipped)
 ```
 
-@tab [rs] Rust (synop_autograd + synop_nn)
-```rust
-use synop_autograd::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
-use synop_compute::ComputeContext;
-use synop_nn::Linear;
+@tab [ts] TypeScript (@synop-rs/synop)
+```ts
+import { Linear, Tensor } from "@synop-rs/synop";
 
-fn train_step(ctx: &ComputeContext, layer: &mut Linear, opt: &mut AdamW, x: &DenseTensor, y: &DenseTensor) {
-    let mut tape = Tape::new();
-    let tx = tape.leaf(x.clone(), false);
-    let (pred, param_leaves) = layer.forward_train(ctx, &mut tape, &tx).unwrap();
-    let (_loss, loss_id) = tape.mse_loss(ctx, &pred, y).unwrap();
-    let grads = tape.backward_from_loss(ctx, loss_id).unwrap();
-    let raw_grads: Vec<_> = param_leaves.iter().map(|id| grads.get(*id).unwrap().clone()).collect();
-    // VerifiedGrads guarantees zero NaN/Inf gradients ever reach parameter memory
-    let verified = VerifiedGrads::try_from_slice(&raw_grads).expect("non-finite gradient!");
-    opt.step_verified(ctx, layer.params_mut(), verified).unwrap();
+using x = Tensor.fromFloat32Array([1.0, 2.0, -1.0, 0.5, 0.25, -0.5], [2, 3]);
+using layer = Linear.create(3, 2, { bias: true, seed: 123 });
+using y = layer.forward(x);
+console.log("shape:", y.shape, "values:", Array.from(y.toFloat32Array()));
+```
+
+@tab [cpp] C++20 (synop/nn.hpp)
+```cpp
+#include <cstdio>
+#include "synop/synop.hpp"
+
+int main() {
+    const int64_t dims[2] = {2, 3};
+    const float data[6] = {1.0f, 2.0f, -1.0f, 0.5f, 0.25f, -0.5f};
+
+    auto x = synop::Tensor::from_f32_finite(data, dims);
+    auto layer = synop::nn::Linear::create(3, 2, true, 123);
+    if (!x || !layer) return 1;
+
+    auto y = layer.value().forward(x.value());
+    if (!y) return 1;
+    std::printf("linear forward OK\n");
+    return 0;
+}
+```
+
+@tab [cs] C# / Unity (SynOP.Nn)
+```csharp
+using System;
+using SynOP.Core;
+using SynOP.Nn;
+
+ReadOnlySpan<long> dims = stackalloc long[] { 2, 3 };
+ReadOnlySpan<float> data = stackalloc float[] { 1.0f, 2.0f, -1.0f, 0.5f, 0.25f, -0.5f };
+
+using var x = Tensor.FromF32Finite(data, dims).Unwrap();
+using var layer = Linear.Create(3, 2, bias: true, seed: 123UL).Unwrap();
+using var y = layer.Forward(x).Unwrap();
+Console.WriteLine("Linear forward OK");
+```
+
+@tab [java] Java 23 (rs.synop.nn)
+```java
+import rs.synop.core.Tensor;
+import rs.synop.nn.CoreLayers.Linear;
+
+try (Tensor x = Tensor.fromF32Finite(
+         new float[]{1.0f, 2.0f, -1.0f, 0.5f, 0.25f, -0.5f},
+         new long[]{2L, 3L}).unwrap();
+     Linear layer = Linear.create(3L, 2L, true, 123L).unwrap();
+     Tensor y = layer.forward(x).unwrap()) {
+    System.out.println("Linear forward OK: dims=" + y.dims().length);
 }
 ```
 :::
@@ -260,6 +321,7 @@ assert spikes.tolist() == [1.0, 0.0, 1.0, 0.0]
 | **GGUF 인라인 (13)** | `GgufQ4_0`, `GgufQ4_1`, `GgufQ8_0`, `GgufQ4_K`, `GgufQ5_K`, `GgufQ6_K`, `GgufQ2_K`, `GgufQ3_K`, `GgufIq1S`, `GgufIq2Xxs`, `GgufIq3Xxs`, `GgufIq4Nl`, `GgufIq4Xs` | `Q4_0`: 32 → 18B (`F16` 스케일)<br>`Q4_K`: 256 → 144B (`F16`+6b)<br>`Q6_K`: 256 → 210B<br>`Q8_0`: 32 → 34B (`F16` 스케일) | `Q4_0`: 4.50<br>`Q4_K`: 4.50<br>`Q6_K`: 6.56<br>`Q8_0`: 8.50 | 3.94 GB<br>3.94 GB<br>5.74 GB<br>7.44 GB | 39.4 GB<br>39.4 GB<br>57.4 GB<br>74.4 GB |
 | **OCP MX 및 NVFP4 (6)** | `Mxfp4E2M1`, `Nvfp4E2M1`, `Mxfp6E2M3`, `Mxfp6E3M2`, `Mxfp8E4M3`, `Mxfp8E5M2` | `MXFP4`: 32 → 16B + 1B `E8M0`<br>`NVFP4`: 16 → 8B + 1B `E4M3FN` + `F32` 스케일 | `MXFP4`: 4.25<br>`NVFP4`: 4.50<br>`MXFP6`: 6.25 | 3.72 GB<br>3.94 GB<br>5.47 GB | 37.2 GB<br>39.4 GB<br>54.7 GB |
 | **가중치 전용 및 삼진 (7)** | `Nf4`, `AwqInt4`, `GptqInt4`, `BitNet158`, `BnbFp4`, `HqqInt4`, `HqqInt2` | `NF4`: 64 → 32B (2단계 스케일)<br>`AWQ`/`GPTQ`: 128 → 64B + `F16`<br>`BitNet158`: 128 → 32B (삼진) | `NF4`: ~4.13<br>`AWQ/GPTQ`: ~4.25<br>`BitNet158`: ~2.25 | 3.61 GB<br>3.72 GB<br>1.97 GB | 36.1 GB<br>37.2 GB<br>19.7 GB |
+| **온라인 KV/벡터 (`TurboQuant`)** | `TurboQuantCodec` (`MSE` 2/3/4b, `Prod` 3/4b) | `Philox4x32` 2라운드 FWHT 직교 회전 + `Lloyd-Max` + 1비트 `QJL` (블록 min/max `0 B`)<br>`d=128`: `MSE 3b` `52 B`, `Prod 4b` `72 B` | `3.25` (MSE 3b)<br>`4.50` (Prod 4b) | 온라인 KV 전용<br>(FP16 대비 최대 `4.74×`) | 온라인 KV 전용<br>(FP16 대비 최대 `4.74×`) |
 :::
 
 :::details 융합 옵티마이저 12종, 자동미분 4모드 및 분산 학습 (`synop-dist`)
