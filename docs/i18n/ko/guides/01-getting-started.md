@@ -262,18 +262,17 @@ fn main() -> ComputeResult<()> {
 
 ```python
 import synop
-import synop.compute as sc
-import synop.nn as snn
+from synop import compute, nn
 
 # 1. Allocate a native Rust-backed FP32 tensor of shape [2, 4] on CPU.
 x = synop.Tensor.from_list([1.0, -0.5, 0.25, 2.0, 0.1, -1.2, 0.8, 0.3], [2, 4])
 
 # 2. Instantiate native Rust modules (deterministic Philox seed on Linear).
-norm = snn.RmsNorm(4, eps=1e-5)
-proj = snn.Linear(4, 2, bias=True, seed=42)
+norm = nn.RmsNorm(4, eps=1e-5)
+proj = nn.Linear(4, 2, bias=True, seed=42)
 
 # 3. Run RMSNorm -> SiLU activation -> Linear projection entirely in Rust.
-h = sc.activation(norm.forward(x), "silu")
+h = compute.activation(norm.forward(x), "silu")
 out = proj.forward(h)
 
 # 4. Inspect shape and host Python list.

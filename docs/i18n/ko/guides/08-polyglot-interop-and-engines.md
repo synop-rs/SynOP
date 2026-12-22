@@ -138,11 +138,11 @@ CUDA_VISIBLE_DEVICES= uv run maturin develop --release
 
 ```python
 import synop
-from synop import translate as st
+from synop import translate
 
 t = synop.Tensor.from_f32_finite([1.0, 2.0, 3.0, 4.0], [2, 2])
 assert t.tolist() == [[1.0, 2.0], [3.0, 4.0]]  # Supports all 33 SynOP DTypes
-dialects = st.supported_dialects()             # Zero external ML deps required
+dialects = translate.supported_dialects()      # Zero external ML deps required
 ```
 
 - **생명주기 및 오류**: `#[pyclass]`가 Rust 드롭을 Python 객체 소멸에 연결하며 Rust 오류는 `ValueError` / `RuntimeError`로 변환됩니다.

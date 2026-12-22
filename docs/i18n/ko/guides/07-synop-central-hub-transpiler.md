@@ -124,8 +124,8 @@ Python AST(`transpile_code`), HuggingFace `config.json`(`ingest_hf_config_json` 
 
 ```bash
 python -c '
-from synop import translate as st
-receipt = st.transpile_hf_config(open("config.json").read(), target="jax_flax_nnx")
+from synop import translate
+receipt = translate.transpile_hf_config(open("config.json").read(), target="jax_flax_nnx")
 open("remap_to_flax.py", "w").write(receipt.weight_remap_script)
 '
 python remap_to_flax.py model_pytorch.safetensors model_flax_nnx.safetensors
@@ -135,9 +135,9 @@ python remap_to_flax.py model_pytorch.safetensors model_flax_nnx.safetensors
 `HubOracle::certify_model_hub`는 `PhiloxRng`(`init_deterministic_params`)로 파라미터를 초기화하고 `batch_dims=(1, 2, 4)` 전반에서 `f64` 누적 기준 연산(`execute_canonical_f32`)과 `NormChecker` + `GradientChecker`(최대 64개 유한 차분 좌표)를 실행합니다. `verify_live_torch=True`를 켜거나 `verify_huggingface_live`를 호출하면 생성된 모델을 컴파일·실행해 Rust 골든 오라클과 직접 비교합니다.
 
 ```python
-from synop import translate as st
+from synop import translate
 
-receipt = st.transpile_code(
+receipt = translate.transpile_code(
     flax_nnx_source,
     target="pytorch",
     certify_hub=True,         # PhiloxRng + f64 HubOracle + NormChecker + GradientChecker
@@ -158,11 +158,11 @@ $$\operatorname{GELU}_{\text{tanh}}(x) = \frac{x}{2}\left(1 + \tanh\!\left(\sqrt
 단일 정적 모델이나 HF `config.json`을 7개 타깃 전체로 한 번에 생성하거나 `if`/`for`/`ModuleList` 로직을 유지한 채 동적 PyTorch 코드를 정밀 재작성합니다.
 
 ```python
-from synop import translate as st
+from synop import translate
 
 # Static / HF: weave all 7 targets and run live HuggingFace check
-woven = st.weave_all_targets(llama_config_json, is_hf_config=True)
-hf_check = st.verify_huggingface_live(
+woven = translate.weave_all_targets(llama_config_json, is_hf_config=True)
+hf_check = translate.verify_huggingface_live(
     woven["huggingface"].code,
     woven["huggingface"].extra_files["config.json"],
     batch_size=2,
@@ -171,10 +171,10 @@ hf_check = st.verify_huggingface_live(
 assert hf_check["all_finite"] is True
 
 # Dynamic control flow: surgical AST rewrite preserving host logic
-rw = st.transpile_code(dynamic_kv_cache_pytorch, target="jax_flax_nnx", mode="auto")
+rw = translate.transpile_code(dynamic_kv_cache_pytorch, target="jax_flax_nnx", mode="auto")
 assert rw.mode == "rewrite"
 print(rw.diff, rw.warnings, rw.rewrite_log)
-synop_rw = st.rewrite_source(dynamic_kv_cache_pytorch, target="synop_python")
+synop_rw = translate.rewrite_source(dynamic_kv_cache_pytorch, target="synop_python")
 ```
 :::
 
@@ -215,10 +215,10 @@ for layer in self.layers:
 :::tabs group=lang
 @tab [py] Python
 ```python
-from synop import translate as st
+from synop import translate
 
-receipt = st.transpile_hf_config(llama_cfg_json, target="jax_flax_linen", certify_hub=True)
-w_flax = st.transpose_2d_f32(w_pytorch_out_in, rows=64, cols=32)
+receipt = translate.transpile_hf_config(llama_cfg_json, target="jax_flax_linen", certify_hub=True)
+w_flax = translate.transpose_2d_f32(w_pytorch_out_in, rows=64, cols=32)
 print(receipt.to_markdown())
 ```
 

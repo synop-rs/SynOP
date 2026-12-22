@@ -3050,6 +3050,51 @@ def render_shell(
         for c in docs_specs.CONCEPTS_META
     )
     rui = docs_reference.REF_UI.get(lang, docs_reference.REF_UI["en"])
+    ko_tutorials_group = ""
+    if lang == "ko":
+        t_links = "\n".join(
+            _nav_link(f"tutorials/basics/{t['slug']}.html", t["title"], f"tut-{t['slug']}")
+            for t in KO_TUTORIALS_BASICS
+        )
+        p_links = "\n".join(
+            _nav_link(f"tutorials/platforms/{p['slug']}.html", p["title"], f"plat-{p['slug']}")
+            for p in KO_TUTORIALS_PLATFORMS
+        )
+        r_links = "\n".join(
+            _nav_link(f"tutorials/recipes/{r['slug']}.html", r["title"], f"rec-{r['slug']}")
+            for r in KO_TUTORIALS_RECIPES
+        )
+        o_links = "\n".join(
+            _nav_link(f"operations/{o['slug']}.html", o["title"], f"op-{o['slug']}")
+            for o in KO_OPERATIONS_DOCS
+        )
+        ec_links = "\n".join(
+            _nav_link(f"concepts/{ec['slug']}.html", ec["title"], f"ec-{ec['slug']}")
+            for ec in KO_EXTRA_CONCEPTS
+        )
+        t_links += "\n" + _nav_link("roadmap.html", "문서 · 설명집 로드맵", "ko-roadmap")
+        ko_tutorials_group = (
+            '<div class="nav-group">\n'
+            '        <div class="nav-group-title">설명집 · 입문 튜토리얼</div>\n'
+            f'        {t_links}\n'
+            '      </div>\n      '
+            '<div class="nav-group">\n'
+            '        <div class="nav-group-title">설명집 · 언어 · 플랫폼</div>\n'
+            f'        {p_links}\n'
+            '      </div>\n      '
+            '<div class="nav-group">\n'
+            '        <div class="nav-group-title">설명집 · 도메인 쿡북</div>\n'
+            f'        {r_links}\n'
+            '      </div>\n      '
+            '<div class="nav-group">\n'
+            '        <div class="nav-group-title">Docs · 운영 · 문제 해결</div>\n'
+            f'        {o_links}\n'
+            '      </div>\n      '
+            '<div class="nav-group">\n'
+            '        <div class="nav-group-title">Docs · 심화 개념</div>\n'
+            f'        {ec_links}\n'
+            '      </div>\n      '
+        )
     ref_links = "\n".join(
         [_nav_link("reference/index.html", rui["master_title"], "ref-index"),
          _nav_link("reference/ffi-pods.html", docs_pods.POD_UI.get(lang, docs_pods.POD_UI["en"])["nav"], "ref-ffi-pods")]
@@ -3149,7 +3194,7 @@ def render_shell(
         {_nav_link("architecture.html", ui["nav_arch"], "architecture")}
         <a href="{REPO_URL}" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
-      <div class="nav-group">
+      {ko_tutorials_group}<div class="nav-group">
         <div class="nav-group-title">{html.escape(sl_ui["concepts_sidebar"])}</div>
         {concept_links}
       </div>
@@ -3342,6 +3387,155 @@ def _ko_code_block(lang_lbl: str, code: str, copy_lbl: str) -> str:
     )
 
 
+KO_TUTORIALS_BASICS: list[dict[str, str]] = [
+    {
+        "slug": "01-install-and-verify",
+        "title": "01. 설치와 환경 점검",
+        "desc": "uv · Cargo 환경 구성과 CPU/GPU 감지 확인",
+    },
+    {
+        "slug": "02-tensor-fundamentals",
+        "title": "02. 텐서 생성과 기본 연산",
+        "desc": "텐서 생성, 형상 변경, 슬라이싱, U32 라벨 텐서",
+    },
+    {
+        "slug": "03-mnist-from-scratch",
+        "title": "03. MNIST 손글씨 분류",
+        "desc": "Python(.py/.ipynb) · Rust 실행 예제로 2층 MLP 학습",
+    },
+    {
+        "slug": "04-autograd-and-training-loop",
+        "title": "04. 자동미분과 학습 루프",
+        "desc": "Tape, AdamW, 스케줄러, Rust VerifiedGrads",
+    },
+    {
+        "slug": "05-nan-inf-safety-lab",
+        "title": "05. NaN · Inf 안전성 실습",
+        "desc": "비유한 값 주입 차단, DiagnosticsCallback, DType 점검",
+    },
+    {
+        "slug": "06-dataset-and-dataloader",
+        "title": "06. 데이터셋과 미니배치",
+        "desc": "결정론적 Philox 셔플, TensorDataset, DataLoader",
+    },
+    {
+        "slug": "07-save-load-safetensors-gguf",
+        "title": "07. Safetensors · GGUF 저장",
+        "desc": "피클 없는 가중치 저장·복원과 시드 재현 관리",
+    },
+    {
+        "slug": "08-first-inference-and-eval",
+        "title": "08. 추론 실행과 평가 기초",
+        "desc": "Tape 없는 순전파 지연시간 측정과 양자화 맛보기",
+    },
+]
+
+
+KO_TUTORIALS_PLATFORMS: list[dict[str, str]] = [
+    {"slug": "python", "title": "Python", "desc": "uv 설치, 자연스러운 import, Jupyter 및 PyTorch 병행"},
+    {"slug": "rust", "title": "Rust", "desc": "크레이트 구성, cargo run 예제, VerifiedGrads 패턴"},
+    {"slug": "typescript-node", "title": "TypeScript / Node.js", "desc": "Node-API v9 빌드, using 자동 해제, API 서버"},
+    {"slug": "cpp-and-c99", "title": "C++20 / C99", "desc": "-fno-exceptions 래퍼와 C99 핸들 수명 관리"},
+    {"slug": "unity", "title": "Unity", "desc": "UPM 패키지, 0B GC Texture2D 추론, IL2CPP 빌드"},
+    {"slug": "unreal-engine", "title": "Unreal Engine 5", "desc": "UE 5.3+ 플러그인, 워커 스레드 분리 추론"},
+    {"slug": "csharp-dotnet", "title": "C# / .NET", "desc": "netstandard2.1 래퍼와 무복사 Span<T> 호출"},
+    {"slug": "java-and-kotlin", "title": "Java 23 / Kotlin", "desc": "Panama FFM 및 Kotlin Multiplatform 통합"},
+    {"slug": "android", "title": "Android", "desc": "AAR · JNI 브리지, ProGuard 유지 규칙, 양자화"},
+    {"slug": "ios", "title": "iOS / macOS", "desc": "Swift Package · XCFramework · Metal 주의점"},
+]
+
+
+KO_TUTORIALS_RECIPES: list[dict[str, str]] = [
+    {"slug": "llm-inference-paged-kv", "title": "LLM Paged KV · Prefix 캐시", "desc": "고정 블록 KV 풀링과 중복 prefill 제거"},
+    {"slug": "llm-turboquant-kv-compression", "title": "TurboQuant KV 압축", "desc": "3·4비트 KV 캐시 압축과 지문 분리 검증"},
+    {"slug": "llm-lora-and-multilora-serving", "title": "LoRA · 다중 테넌트 서빙", "desc": "어댑터 학습·병합 및 동시 서빙 구성"},
+    {"slug": "llm-speculative-decoding", "title": "추측 디코딩", "desc": "DFlash / DSpark / MTP 구성과 비교"},
+    {"slug": "rl-grpo-dpo-post-training", "title": "GRPO · DPO · PPO 사후 학습", "desc": "선호도 정렬과 RLVR 보상 함수 연결"},
+    {"slug": "rl-distillation-opd-dmd", "title": "OPD · DMD · sCM 증류", "desc": "온폴리시·분포 매칭·일관성 증류 파이프라인"},
+    {"slug": "vision-swin-and-deformable-detr", "title": "Swin · Deformable DETR", "desc": "윈도우 어텐션과 변형 가능 객체 탐지"},
+    {"slug": "diffusion-and-video-generation", "title": "디퓨전 · 비디오 생성", "desc": "MMDiT, 3D 패치 임베딩, CFG 결합"},
+    {"slug": "audio-conformer-and-codec-lm", "title": "오디오 · Conformer · 코덱 LM", "desc": "Log-Mel/MFCC 전처리와 음성·코덱 모델"},
+    {"slug": "protein-3d-ipa-and-fape", "title": "단백질 3D: IPA · FAPE", "desc": "Rigid3D, Triangle Attention, 구조 손실"},
+    {"slug": "gnn-and-snn-workflows", "title": "GNN · 스파이킹 신경망", "desc": "GraphBatch 분류와 LIF/Spikformer 학습"},
+    {"slug": "migrate-from-pytorch", "title": "PyTorch 모델 변환", "desc": "가중치 재배열, 중앙 허브 변환, 오차 검증"},
+    {"slug": "migrate-from-jax-flax", "title": "JAX / Flax 상호 변환", "desc": "Linen · NNX 모델 변환과 정합성 확인"},
+]
+
+
+KO_OPERATIONS_DOCS: list[dict[str, str]] = [
+    {"slug": "error-codes-and-troubleshooting", "title": "오류 코드 · 문제 해결", "desc": "SynopStatus 코드별 원인과 해결 사전"},
+    {"slug": "memory-management-and-oom", "title": "메모리 관리 · OOM 대응", "desc": "CachingAllocator, VMM, PagedKvPool 점검"},
+    {"slug": "gpu-and-cuda-compatibility", "title": "GPU · CUDA 호환성", "desc": "Volta~Blackwell, 이종 백엔드, DType 가드"},
+    {"slug": "multi-gpu-and-cluster-setup", "title": "다중 GPU · PD 분리 서빙", "desc": "DeviceMesh, Ulysses-Ring CP, 클러스터 DType 협상"},
+    {"slug": "diagnostics-playbook", "title": "진단 플레이북", "desc": "기울기 노름, 엔트로피, 야코비안 해석"},
+    {"slug": "profiling-and-benchmarking", "title": "프로파일링 · 벤치마킹", "desc": "HdrHistogram 측정과 4단계 Tiered JIT"},
+    {"slug": "quantization-selection-guide", "title": "양자화 포맷 선택 기준", "desc": "FP8 / NVFP4 / MXFP4 / GGUF / NF4 / TurboQuant"},
+    {"slug": "security-and-abi-checklist", "title": "보안 · C99 ABI 체크리스트", "desc": "무피클 입출력, 패닉 방화벽, 공개 전 점검"},
+]
+
+
+KO_EXTRA_CONCEPTS: list[dict[str, str]] = [
+    {"slug": "optimizers-and-training-stability", "title": "옵티마이저와 학습 안정성", "desc": "AdamW·Muon 등 12종과 VerifiedGrads·GradScaler"},
+    {"slug": "tokenizers-and-text-pipelines", "title": "토크나이저와 텍스트 파이프라인", "desc": "Byte-level BPE · Unigram · WordPiece · SpecialTokenIds"},
+    {"slug": "lora-and-adapter-composition", "title": "LoRA와 다중 어댑터 합성", "desc": "SgmvBatchDescriptor 기반 멀티 테넌트 배치 서빙"},
+    {"slug": "speculative-decoding-internals", "title": "추측 디코딩 내부 원리", "desc": "MTP · DFlash · DSpark와 검증 스케줄러 구조"},
+    {"slug": "rl-algorithms-and-advantages", "title": "강화학습 알고리즘과 어드밴티지", "desc": "GRPO · Dr. GRPO · RLOO · GAE 및 20개 트레이너"},
+    {"slug": "quantization-codecs-deep-dive", "title": "양자화 코덱 심층 구조", "desc": "GGUF · NF4 · MXFP4 · NVFP4 · TurboQuant 레이아웃"},
+]
+
+
+def _render_ko_tutorials_section_html() -> str:
+    cards = "\n".join(
+        f'<a class="card" href="tutorials/basics/{t["slug"]}.html">'
+        f'<h3>{html.escape(t["title"])}</h3><p>{html.escape(t["desc"])}</p></a>'
+        for t in KO_TUTORIALS_BASICS
+    )
+    platform_cards = "\n".join(
+        f'<a class="card" href="tutorials/platforms/{p["slug"]}.html">'
+        f'<h3>{html.escape(p["title"])}</h3><p>{html.escape(p["desc"])}</p></a>'
+        for p in KO_TUTORIALS_PLATFORMS
+    )
+    recipe_cards = "\n".join(
+        f'<a class="card" href="tutorials/recipes/{r["slug"]}.html">'
+        f'<h3>{html.escape(r["title"])}</h3><p>{html.escape(r["desc"])}</p></a>'
+        for r in KO_TUTORIALS_RECIPES
+    )
+    ops_cards = "\n".join(
+        f'<a class="card" href="operations/{o["slug"]}.html">'
+        f'<h3>{html.escape(o["title"])}</h3><p>{html.escape(o["desc"])}</p></a>'
+        for o in KO_OPERATIONS_DOCS
+    )
+    extra_concept_cards = "\n".join(
+        f'<a class="card" href="concepts/{ec["slug"]}.html">'
+        f'<h3>{html.escape(ec["title"])}</h3><p>{html.escape(ec["desc"])}</p></a>'
+        for ec in KO_EXTRA_CONCEPTS
+    )
+    roadmap_card = (
+        '<a class="card" href="roadmap.html">'
+        '<div class="path-num">전체 계획</div>'
+        '<h3>문서 · 설명집 로드맵</h3>'
+        '<p>도메인 쿡북, 운영 가이드, 추가 개념 문서 신설 목록을 확인합니다.</p></a>'
+    )
+    return (
+        '\n<h2 id="tutorials">설명집 — 입문 튜토리얼</h2>\n'
+        '<p>설치부터 MNIST 학습·저장·추론·오류 방지까지 순서대로 따라가는 실습 문서입니다. '
+        '레퍼런스 사전(Docs)과 분리해 실제 실행 예제로 구성합니다.</p>\n'
+        f'<div class="card-grid">{cards}</div>\n'
+        '\n<h2 id="platform-guides">설명집 — 언어별 · 플랫폼별 통합서</h2>\n'
+        '<p>사용 중인 언어·게임 엔진·모바일 플랫폼에 SynOP을 실제로 통합하는 절차를 따로 모았습니다.</p>\n'
+        f'<div class="card-grid">{platform_cards}</div>\n'
+        '\n<h2 id="recipe-guides">설명집 — 도메인별 실전 쿡북</h2>\n'
+        '<p>LLM 서빙·압축, 강화학습·증류, 비전·비디오·오디오, 단백질 3D, GNN·SNN, 모델 변환 레시피입니다.</p>\n'
+        f'<div class="card-grid">{recipe_cards}</div>\n'
+        '\n<h2 id="operations-guides">Docs — 운영 · 성능 · 디버깅</h2>\n'
+        '<p>오류 코드, 메모리/OOM, GPU 호환성, 다중 GPU, 진단, 벤치마킹, 양자화 선택, 보안 점검 기준입니다.</p>\n'
+        f'<div class="card-grid">{ops_cards}</div>\n'
+        '\n<h2 id="extra-concepts">Docs — 심화 핵심 개념</h2>\n'
+        '<p>옵티마이저, 토크나이저, 다중 LoRA, 추측 디코딩, 강화학습 어드밴티지, 양자화 코덱 심화 문서입니다.</p>\n'
+        f'<div class="card-grid">{extra_concept_cards}\n{roadmap_card}</div>\n'
+    )
+
+
 def _render_ko_index_body(ui: dict[str, Any], root_base: str, cards: str, hero_logo: str) -> str:
     copy_lbl = html.escape(ui["copy_btn"])
     concepts_section_html = _render_ko_concept_tracks_html()
@@ -3357,27 +3551,25 @@ def _render_ko_index_body(ui: dict[str, Any], root_base: str, cards: str, hero_l
                  ".venv/bin/maturin develop --uv --features python"),
                 ("2. 텐서 · 신경망 실행", "RMSNorm, SiLU, Linear를 네이티브 엔진에서 실행합니다.", "python",
                  "import synop\n"
-                 "import synop.compute as sc\n"
-                 "import synop.nn as snn\n\n"
+                 "from synop import compute, nn\n\n"
                  "x = synop.Tensor.from_list([1.0, -0.5, 0.25, 2.0, 0.1, -1.2, 0.8, 0.3], [2, 4])\n"
-                 "norm = snn.RmsNorm(4, eps=1e-5)\n"
-                 "proj = snn.Linear(4, 2, bias=True, seed=42)\n"
-                 "out = proj.forward(sc.activation(norm.forward(x), \"silu\"))\n"
+                 "norm = nn.RmsNorm(4, eps=1e-5)\n"
+                 "proj = nn.Linear(4, 2, bias=True, seed=42)\n"
+                 "out = proj.forward(compute.activation(norm.forward(x), \"silu\"))\n"
                  "print(out.shape, out.tolist())"),
                 ("3. KV 캐시 · TurboQuant 압축", "페이징 KV 풀과 3·4비트 TurboQuant 온라인 압축을 실행합니다.", "python",
                  "import math\n"
-                 "import synop.dtype as dt\n"
-                 "from synop import serve\n\n"
+                 "from synop import dtype, serve\n\n"
                  "qdesc = serve.KvBlockQuantDesc.dense_f32(page_size_tokens=4, num_kv_heads=2, head_dim=16, num_layers=2)\n"
                  "pool = serve.PagedKvPool(qdesc, total_blocks=64)\n"
                  "x = [math.sin(i * 0.13) + (12.0 if i == 7 else 0.0) for i in range(128)]\n"
-                 "rec, norm, packed_bytes = dt.turboquant_mse_roundtrip(x, bits=3, seed=42)\n"
+                 "rec, norm, packed_bytes = dtype.turboquant_mse_roundtrip(x, bits=3, seed=42)\n"
                  "print(f\"pool_blocks={pool.total_blocks}, packed={packed_bytes}B\")"),
                 ("4. PyTorch/JAX 변환 및 진단", "기존 모델 코드를 다른 프레임워크로 변환하고 수치 이상을 점검합니다.", "python",
-                 "from synop import translate as st\n"
-                 "from synop._core import dtype as dt_core\n\n"
-                 "dt_core.validate_slice_f32([1.0, 2.0, 0.5, 1.5])  # NaN/Inf 즉시 차단\n"
-                 "receipt = st.transpile_code(source_code, target=\"jax_flax_nnx\", mode=\"auto\")\n"
+                 "from synop import translate\n"
+                 "from synop._core import dtype as dtype_core\n\n"
+                 "dtype_core.validate_slice_f32([1.0, 2.0, 0.5, 1.5])  # NaN/Inf 즉시 차단\n"
+                 "receipt = translate.transpile_code(source_code, target=\"jax_flax_nnx\", mode=\"auto\")\n"
                  "print(receipt.code)"),
             ],
         ),
@@ -3598,11 +3790,12 @@ def _render_ko_index_body(ui: dict[str, Any], root_base: str, cards: str, hero_l
 <h2 id="code-start">{html.escape(ui["sec_quickstart"])}</h2>
 <p>개발 중인 언어를 한 번 고르면 이 페이지의 코드와 아래 모든 가이드의 예제가 선택한 언어에 맞춰 자동으로 전환됩니다.</p>
 <div class="dev-lang-strip" role="group" aria-label="개발 언어 선택">
-  <span class="dev-lang-label">내 개발 언어</span>
+  <span class="dev-lang-label">개발 언어</span>
   {lang_buttons}
 </div>
 {lang_panels_html}
 
+{_render_ko_tutorials_section_html()}
 <div id="core-concepts"></div>
 {concepts_section_html}
 
@@ -3696,10 +3889,10 @@ def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], roo
     <button class="tab-btn" data-tab="java" type="button">Java 23 Panama FFM</button>
   </div>
   <div class="tab-panel active" data-panel="py">
-    <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>from synop import translate as st
+    <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>from synop import translate
 
 # Static models -> Canonical IR + HubOracle; Dynamic if/for/KV-cache -> Surgical AST Rewriter
-receipt = st.transpile_code(source_code, target="jax_flax_nnx", mode="auto")
+receipt = translate.transpile_code(source_code, target="jax_flax_nnx", mode="auto")
 print(receipt.code)
 print(receipt.weight_remap_script)</code></pre></div>
   </div>
@@ -4224,6 +4417,252 @@ def build_locale(
                 "excerpt": c["description"] or f"SynOP crate {c['name']}.",
             }
         )
+
+    # Build Korean Basics Tutorials (/tutorials/basics/<slug>.html) & Roadmap (/roadmap.html)
+    if lang == "ko":
+        tut_out = out_dir / "tutorials" / "basics"
+        tut_out.mkdir(parents=True, exist_ok=True)
+        for t_idx, tmeta in enumerate(KO_TUTORIALS_BASICS):
+            t_slug = tmeta["slug"]
+            t_md_path = I18N_DIR / "ko" / "tutorials" / "basics" / f"{t_slug}.md"
+            if not t_md_path.exists():
+                continue
+            t_body, t_toc = render_markdown(
+                t_md_path.read_text(encoding="utf-8"),
+                page_is_guide=True,
+                copy_label=ui["copy_btn"],
+            )
+            t_prev = (
+                f'<a href="{KO_TUTORIALS_BASICS[t_idx - 1]["slug"]}.html">&larr; {html.escape(KO_TUTORIALS_BASICS[t_idx - 1]["title"])}</a>'
+                if t_idx > 0
+                else f'<a href="../../index.html">&larr; {html.escape(ui["nav_home"])}</a>'
+            )
+            t_next = (
+                f'<a href="{KO_TUTORIALS_BASICS[t_idx + 1]["slug"]}.html">{html.escape(KO_TUTORIALS_BASICS[t_idx + 1]["title"])} &rarr;</a>'
+                if t_idx + 1 < len(KO_TUTORIALS_BASICS)
+                else '<a href="../../roadmap.html">문서 · 설명집 로드맵 &rarr;</a>'
+            )
+            t_html = render_shell(
+                lang=lang,
+                ui=ui,
+                title=tmeta["title"],
+                body_html=t_body + f'<nav class="pager">{t_prev}{t_next}</nav>',
+                active_key=f"tut-{t_slug}",
+                page_rel=f"tutorials/basics/{t_slug}.html",
+                locale_base="../../",
+                root_base="../../../",
+                toc=t_toc,
+                wide=False,
+            )
+            (tut_out / f"{t_slug}.html").write_text(t_html, encoding="utf-8")
+            search_index.append(
+                {
+                    "title": tmeta["title"],
+                    "section": "설명집 · 입문 튜토리얼",
+                    "url": f"tutorials/basics/{t_slug}.html",
+                    "excerpt": tmeta["desc"],
+                }
+            )
+        plat_out = out_dir / "tutorials" / "platforms"
+        plat_out.mkdir(parents=True, exist_ok=True)
+        for p_idx, pmeta in enumerate(KO_TUTORIALS_PLATFORMS):
+            p_slug = pmeta["slug"]
+            p_md_path = I18N_DIR / "ko" / "tutorials" / "platforms" / f"{p_slug}.md"
+            if not p_md_path.exists():
+                continue
+            p_body, p_toc = render_markdown(
+                p_md_path.read_text(encoding="utf-8"),
+                page_is_guide=True,
+                copy_label=ui["copy_btn"],
+            )
+            p_prev = (
+                f'<a href="{KO_TUTORIALS_PLATFORMS[p_idx - 1]["slug"]}.html">&larr; {html.escape(KO_TUTORIALS_PLATFORMS[p_idx - 1]["title"])}</a>'
+                if p_idx > 0
+                else '<a href="../basics/08-first-inference-and-eval.html">&larr; 입문 튜토리얼</a>'
+            )
+            p_next = (
+                f'<a href="{KO_TUTORIALS_PLATFORMS[p_idx + 1]["slug"]}.html">{html.escape(KO_TUTORIALS_PLATFORMS[p_idx + 1]["title"])} &rarr;</a>'
+                if p_idx + 1 < len(KO_TUTORIALS_PLATFORMS)
+                else f'<a href="../recipes/{KO_TUTORIALS_RECIPES[0]["slug"]}.html">도메인 쿡북 &rarr;</a>'
+            )
+            p_html = render_shell(
+                lang=lang,
+                ui=ui,
+                title=f"{pmeta['title']} 통합 가이드",
+                body_html=p_body + f'<nav class="pager">{p_prev}{p_next}</nav>',
+                active_key=f"plat-{p_slug}",
+                page_rel=f"tutorials/platforms/{p_slug}.html",
+                locale_base="../../",
+                root_base="../../../",
+                toc=p_toc,
+                wide=False,
+            )
+            (plat_out / f"{p_slug}.html").write_text(p_html, encoding="utf-8")
+            search_index.append(
+                {
+                    "title": f"{pmeta['title']} 통합 가이드",
+                    "section": "설명집 · 언어 · 플랫폼",
+                    "url": f"tutorials/platforms/{p_slug}.html",
+                    "excerpt": pmeta["desc"],
+                }
+            )
+        rec_out = out_dir / "tutorials" / "recipes"
+        rec_out.mkdir(parents=True, exist_ok=True)
+        for r_idx, rmeta in enumerate(KO_TUTORIALS_RECIPES):
+            r_slug = rmeta["slug"]
+            r_md_path = I18N_DIR / "ko" / "tutorials" / "recipes" / f"{r_slug}.md"
+            if not r_md_path.exists():
+                continue
+            r_body, r_toc = render_markdown(
+                r_md_path.read_text(encoding="utf-8"),
+                page_is_guide=True,
+                copy_label=ui["copy_btn"],
+            )
+            r_prev = (
+                f'<a href="{KO_TUTORIALS_RECIPES[r_idx - 1]["slug"]}.html">&larr; {html.escape(KO_TUTORIALS_RECIPES[r_idx - 1]["title"])}</a>'
+                if r_idx > 0
+                else f'<a href="../platforms/{KO_TUTORIALS_PLATFORMS[-1]["slug"]}.html">&larr; 플랫폼 통합서</a>'
+            )
+            r_next = (
+                f'<a href="{KO_TUTORIALS_RECIPES[r_idx + 1]["slug"]}.html">{html.escape(KO_TUTORIALS_RECIPES[r_idx + 1]["title"])} &rarr;</a>'
+                if r_idx + 1 < len(KO_TUTORIALS_RECIPES)
+                else f'<a href="../../operations/{KO_OPERATIONS_DOCS[0]["slug"]}.html">운영 · 문제 해결 &rarr;</a>'
+            )
+            r_html = render_shell(
+                lang=lang,
+                ui=ui,
+                title=rmeta["title"],
+                body_html=r_body + f'<nav class="pager">{r_prev}{r_next}</nav>',
+                active_key=f"rec-{r_slug}",
+                page_rel=f"tutorials/recipes/{r_slug}.html",
+                locale_base="../../",
+                root_base="../../../",
+                toc=r_toc,
+                wide=False,
+            )
+            (rec_out / f"{r_slug}.html").write_text(r_html, encoding="utf-8")
+            search_index.append(
+                {
+                    "title": rmeta["title"],
+                    "section": "설명집 · 도메인 쿡북",
+                    "url": f"tutorials/recipes/{r_slug}.html",
+                    "excerpt": rmeta["desc"],
+                }
+            )
+        ops_out = out_dir / "operations"
+        ops_out.mkdir(parents=True, exist_ok=True)
+        for o_idx, ometa in enumerate(KO_OPERATIONS_DOCS):
+            o_slug = ometa["slug"]
+            o_md_path = I18N_DIR / "ko" / "operations" / f"{o_slug}.md"
+            if not o_md_path.exists():
+                continue
+            o_body, o_toc = render_markdown(
+                o_md_path.read_text(encoding="utf-8"),
+                page_is_guide=True,
+                copy_label=ui["copy_btn"],
+            )
+            o_prev = (
+                f'<a href="{KO_OPERATIONS_DOCS[o_idx - 1]["slug"]}.html">&larr; {html.escape(KO_OPERATIONS_DOCS[o_idx - 1]["title"])}</a>'
+                if o_idx > 0
+                else f'<a href="../tutorials/recipes/{KO_TUTORIALS_RECIPES[-1]["slug"]}.html">&larr; 도메인 쿡북</a>'
+            )
+            o_next = (
+                f'<a href="{KO_OPERATIONS_DOCS[o_idx + 1]["slug"]}.html">{html.escape(KO_OPERATIONS_DOCS[o_idx + 1]["title"])} &rarr;</a>'
+                if o_idx + 1 < len(KO_OPERATIONS_DOCS)
+                else f'<a href="../concepts/{KO_EXTRA_CONCEPTS[0]["slug"]}.html">심화 핵심 개념 &rarr;</a>'
+            )
+            o_html = render_shell(
+                lang=lang,
+                ui=ui,
+                title=ometa["title"],
+                body_html=o_body + f'<nav class="pager">{o_prev}{o_next}</nav>',
+                active_key=f"op-{o_slug}",
+                page_rel=f"operations/{o_slug}.html",
+                locale_base="../",
+                root_base="../../",
+                toc=o_toc,
+                wide=False,
+            )
+            (ops_out / f"{o_slug}.html").write_text(o_html, encoding="utf-8")
+            search_index.append(
+                {
+                    "title": ometa["title"],
+                    "section": "Docs · 운영 · 문제 해결",
+                    "url": f"operations/{o_slug}.html",
+                    "excerpt": ometa["desc"],
+                }
+            )
+        extra_c_out = out_dir / "concepts"
+        extra_c_out.mkdir(parents=True, exist_ok=True)
+        for ec_idx, ecmeta in enumerate(KO_EXTRA_CONCEPTS):
+            ec_slug = ecmeta["slug"]
+            ec_md_path = I18N_DIR / "ko" / "concepts" / f"{ec_slug}.md"
+            if not ec_md_path.exists():
+                continue
+            ec_body, ec_toc = render_markdown(
+                ec_md_path.read_text(encoding="utf-8"),
+                page_is_guide=True,
+                copy_label=ui["copy_btn"],
+            )
+            ec_prev = (
+                f'<a href="{KO_EXTRA_CONCEPTS[ec_idx - 1]["slug"]}.html">&larr; {html.escape(KO_EXTRA_CONCEPTS[ec_idx - 1]["title"])}</a>'
+                if ec_idx > 0
+                else f'<a href="../operations/{KO_OPERATIONS_DOCS[-1]["slug"]}.html">&larr; 운영 · 문제 해결</a>'
+            )
+            ec_next = (
+                f'<a href="{KO_EXTRA_CONCEPTS[ec_idx + 1]["slug"]}.html">{html.escape(KO_EXTRA_CONCEPTS[ec_idx + 1]["title"])} &rarr;</a>'
+                if ec_idx + 1 < len(KO_EXTRA_CONCEPTS)
+                else '<a href="../roadmap.html">문서 · 설명집 로드맵 &rarr;</a>'
+            )
+            ec_html = render_shell(
+                lang=lang,
+                ui=ui,
+                title=ecmeta["title"],
+                body_html=ec_body + f'<nav class="pager">{ec_prev}{ec_next}</nav>',
+                active_key=f"ec-{ec_slug}",
+                page_rel=f"concepts/{ec_slug}.html",
+                locale_base="../",
+                root_base="../../",
+                toc=ec_toc,
+                wide=False,
+            )
+            (extra_c_out / f"{ec_slug}.html").write_text(ec_html, encoding="utf-8")
+            search_index.append(
+                {
+                    "title": ecmeta["title"],
+                    "section": "Docs · 심화 개념",
+                    "url": f"concepts/{ec_slug}.html",
+                    "excerpt": ecmeta["desc"],
+                }
+            )
+        roadmap_md_path = I18N_DIR / "ko" / "ROADMAP.md"
+        if roadmap_md_path.exists():
+            rm_body, rm_toc = render_markdown(
+                roadmap_md_path.read_text(encoding="utf-8"),
+                page_is_guide=True,
+                copy_label=ui["copy_btn"],
+            )
+            rm_html = render_shell(
+                lang=lang,
+                ui=ui,
+                title="문서 · 설명집 전체 로드맵",
+                body_html=rm_body,
+                active_key="ko-roadmap",
+                page_rel="roadmap.html",
+                locale_base="",
+                root_base="../",
+                toc=rm_toc,
+                wide=False,
+            )
+            (out_dir / "roadmap.html").write_text(rm_html, encoding="utf-8")
+            search_index.append(
+                {
+                    "title": "문서 · 설명집 전체 로드맵",
+                    "section": "설명집 · 계획",
+                    "url": "roadmap.html",
+                    "excerpt": "Docs 및 설명집 신설 문서 45편 전체 목록",
+                }
+            )
 
     # Build dedicated Concept Primers (/concepts/<slug>.html — "What Is X?")
     for c_idx, cmeta in enumerate(docs_specs.CONCEPTS_META):
