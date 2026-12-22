@@ -1,0 +1,467 @@
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+
+use synop_compute::{
+    Generator, GeneratorArg, activation, adaptive_avg_pool2d, add, argmax_dim, avg_pool2d,
+    batchnorm2d, bernoulli_tensor, cat_dim, conv1d, conv2d, conv3d, conv_transpose2d, geglu,
+    groupnorm, layernorm, log_softmax, matmul, max_pool2d, mean_dim, mul, permute_nd, prelu,
+    promote_dtypes, rand_tensor, randn_tensor, resolve_flash_attention_version, rmsnorm, rope,
+    sdpa, softmax, sub, sum_dim, swiglu, unary_math,
+};
+use synop_hal::GpuArchProfile;
+
+use crate::python::{PyTensor, cpu_ctx};
+use crate::python::foundation::PyDType;
+
+use super::{compute_err, parse_activation, parse_unary_op};
+
+/// Counter-based Philox tensor RNG (`synop_compute::Generator`).
+#[pyclass(name = "Generator")]
+#[derive(Debug, Clone)]
+pub struct PyGenerator {
+    pub(super) inner: Generator,
+}
+
+#[pymethods]
+impl PyGenerator {
+    #[new]
+    #[pyo3(signature = (seed=42, domain=None))]
+    fn new(seed: u64, domain: Option<u64>) -> Self {
+        let inner = match domain {
+            Some(d) => Generator::with_domain(seed, d),
+            None => Generator::manual_seed(seed),
+        };
+        Self { inner }
+    }
+
+    fn manual_seed(&mut self, seed: u64) {
+        self.inner.reseed(seed);
+    }
+
+    fn rand(&mut self, shape: Vec<i64>) -> PyResult<PyTensor> {
+        let ctx = cpu_ctx()?;
+        let t = rand_tensor(&ctx, &shape, GeneratorArg::Single(&mut self.inner))
+            .map_err(compute_err)?;
+        Ok(PyTensor { inner: t })
+    }
+
+    fn randn(&mut self, shape: Vec<i64>) -> PyResult<PyTensor> {
+        let ctx = cpu_ctx()?;
+        let t = randn_tensor(&ctx, &shape, GeneratorArg::Single(&mut self.inner))
+            .map_err(compute_err)?;
+        Ok(PyTensor { inner: t })
+    }
+
+    fn bernoulli(&mut self, probs: &PyTensor) -> PyResult<PyTensor> {
+        let ctx = cpu_ctx()?;
+        let t = bernoulli_tensor(&ctx, &probs.inner, &mut self.inner).map_err(compute_err)?;
+        Ok(PyTensor { inner: t })
+    }
+}
+
+#[pyfunction]
+pub(super) fn py_promote_dtypes(a: &PyDType, b: &PyDType) -> PyResult<PyDType> {
+    Ok(PyDType {
+        inner: promote_dtypes(a.inner, b.inner).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_add(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: add(&ctx, &a.inner, &b.inner).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_sub(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: sub(&ctx, &a.inner, &b.inner).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_mul(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: mul(&ctx, &a.inner, &b.inner).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (a, b, transpose_b=false))]
+pub(super) fn py_matmul(a: &PyTensor, b: &PyTensor, transpose_b: bool) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: matmul(&ctx, &a.inner, &b.inner, transpose_b).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_softmax(x: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: softmax(&ctx, &x.inner).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_log_softmax(x: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: log_softmax(&ctx, &x.inner).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, weight, eps=1e-6))]
+pub(super) fn py_rmsnorm(x: &PyTensor, weight: &PyTensor, eps: f32) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let (y, _rstd) = rmsnorm(&ctx, &x.inner, &weight.inner, eps).map_err(compute_err)?;
+    Ok(PyTensor { inner: y })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, weight=None, bias=None, eps=1e-5))]
+pub(super) fn py_layernorm(
+    x: &PyTensor,
+    weight: Option<&PyTensor>,
+    bias: Option<&PyTensor>,
+    eps: f32,
+) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let last_dim = x.inner.dims()[x.inner.rank().saturating_sub(1)] as usize;
+    let w_owned;
+    let w_ref = match weight {
+        Some(t) => &t.inner,
+        None => {
+            w_owned = synop_compute::DenseTensor::from_f32_slice(
+                &ctx,
+                &[last_dim as i64],
+                &vec![1.0f32; last_dim],
+            )
+            .map_err(compute_err)?;
+            &w_owned
+        }
+    };
+    let b_owned;
+    let b_ref = match bias {
+        Some(t) => &t.inner,
+        None => {
+            b_owned = synop_compute::DenseTensor::zeros(
+                &ctx,
+                &[last_dim as i64],
+                synop_dtype::ScalarDType::F32,
+            )
+            .map_err(compute_err)?;
+            &b_owned
+        }
+    };
+    let (y, _mean, _rstd) = layernorm(&ctx, &x.inner, w_ref, b_ref, eps).map_err(compute_err)?;
+    Ok(PyTensor { inner: y })
+}
+
+#[pyfunction]
+pub(super) fn py_swiglu(gate: &PyTensor, up: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: swiglu(&ctx, &gate.inner, &up.inner).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, kind="silu", alpha=0.01))]
+pub(super) fn py_activation(x: &PyTensor, kind: &str, alpha: f32) -> PyResult<PyTensor> {
+    let op = parse_activation(kind, alpha)?;
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: activation(&ctx, &x.inner, op).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, op, p1=0.0, p2=1.0))]
+pub(super) fn py_unary_math(x: &PyTensor, op: &str, p1: f32, p2: f32) -> PyResult<PyTensor> {
+    let u = parse_unary_op(op, p1, p2)?;
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: unary_math(&ctx, &x.inner, u).map_err(compute_err)?,
+    })
+}
+
+pub(super) fn resolve_py_dim(rank: usize, dim: isize) -> PyResult<usize> {
+    let resolved = if dim < 0 {
+        rank as isize + dim
+    } else {
+        dim
+    };
+    if resolved < 0 || (resolved as usize) >= rank {
+        return Err(PyValueError::new_err(format!(
+            "dimension {dim} out of range for rank {rank}"
+        )));
+    }
+    Ok(resolved as usize)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, dim, keepdim=false))]
+pub(super) fn py_sum_dim(x: &PyTensor, dim: isize, keepdim: bool) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let d = resolve_py_dim(x.inner.rank(), dim)?;
+    Ok(PyTensor {
+        inner: sum_dim(&ctx, &x.inner, d, keepdim).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, dim, keepdim=false))]
+pub(super) fn py_mean_dim(x: &PyTensor, dim: isize, keepdim: bool) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let d = resolve_py_dim(x.inner.rank(), dim)?;
+    Ok(PyTensor {
+        inner: mean_dim(&ctx, &x.inner, d, keepdim).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_argmax_dim(x: &PyTensor, dim: isize) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let d = resolve_py_dim(x.inner.rank(), dim)?;
+    Ok(PyTensor {
+        inner: argmax_dim(&ctx, &x.inner, d).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_cat_dim(tensors: Vec<PyRef<'_, PyTensor>>, dim: isize) -> PyResult<PyTensor> {
+    if tensors.is_empty() {
+        return Err(PyValueError::new_err("cat_dim requires at least one tensor"));
+    }
+    let ctx = cpu_ctx()?;
+    let d = resolve_py_dim(tensors[0].inner.rank(), dim)?;
+    let refs: Vec<&synop_compute::DenseTensor> = tensors.iter().map(|t| &t.inner).collect();
+    Ok(PyTensor {
+        inner: cat_dim(&ctx, &refs, d).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_permute_nd(x: &PyTensor, perm: Vec<usize>) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: permute_nd(&ctx, &x.inner, &perm).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_resolve_flash_attention_version(major: u16, minor: u16) -> PyResult<&'static str> {
+    let profile = GpuArchProfile::from_cuda_sm(major, minor);
+    Ok(resolve_flash_attention_version(&profile, None)
+        .map_err(compute_err)?
+        .as_str())
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, is_causal=false))]
+pub(super) fn py_sdpa(q: &PyTensor, k: &PyTensor, v: &PyTensor, is_causal: bool) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = cpu_ctx()?;
+    let (o, lse) = sdpa(&ctx, &q.inner, &k.inner, &v.inner, is_causal).map_err(compute_err)?;
+    Ok((PyTensor { inner: o }, PyTensor { inner: lse }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, theta=10000.0, pos_offset=0))]
+pub(super) fn py_rope(x: &PyTensor, theta: f32, pos_offset: usize) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: rope(&ctx, &x.inner, theta, pos_offset).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, w, bias=None, stride=1, padding=0, dilation=1, groups=1))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn py_conv1d(
+    x: &PyTensor,
+    w: &PyTensor,
+    bias: Option<&PyTensor>,
+    stride: usize,
+    padding: usize,
+    dilation: usize,
+    groups: usize,
+) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let out = conv1d(
+        &ctx,
+        &x.inner,
+        &w.inner,
+        bias.map(|b| &b.inner),
+        stride,
+        padding,
+        dilation,
+        groups,
+    )
+    .map_err(compute_err)?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, w, bias=None, stride=[1, 1], padding=[0, 0], dilation=[1, 1], groups=1))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn py_conv2d(
+    x: &PyTensor,
+    w: &PyTensor,
+    bias: Option<&PyTensor>,
+    stride: [usize; 2],
+    padding: [usize; 2],
+    dilation: [usize; 2],
+    groups: usize,
+) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let out = conv2d(
+        &ctx,
+        &x.inner,
+        &w.inner,
+        bias.map(|b| &b.inner),
+        stride,
+        padding,
+        dilation,
+        groups,
+    )
+    .map_err(compute_err)?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, w, bias=None, stride=[1, 1, 1], padding=[0, 0, 0]))]
+pub(super) fn py_conv3d(
+    x: &PyTensor,
+    w: &PyTensor,
+    bias: Option<&PyTensor>,
+    stride: [usize; 3],
+    padding: [usize; 3],
+) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let out = conv3d(&ctx, &x.inner, &w.inner, bias.map(|b| &b.inner), stride, padding)
+        .map_err(compute_err)?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, w, bias=None, stride=[1, 1], padding=[0, 0]))]
+pub(super) fn py_conv_transpose2d(
+    x: &PyTensor,
+    w: &PyTensor,
+    bias: Option<&PyTensor>,
+    stride: [usize; 2],
+    padding: [usize; 2],
+) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let out =
+        conv_transpose2d(&ctx, &x.inner, &w.inner, bias.map(|b| &b.inner), stride, padding)
+            .map_err(compute_err)?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, kernel, stride=None, padding=[0, 0]))]
+pub(super) fn py_max_pool2d(
+    x: &PyTensor,
+    kernel: [usize; 2],
+    stride: Option<[usize; 2]>,
+    padding: [usize; 2],
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = cpu_ctx()?;
+    let st = stride.unwrap_or(kernel);
+    let (out, argmax) = max_pool2d(&ctx, &x.inner, kernel, st, padding).map_err(compute_err)?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: argmax }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, kernel, stride=None, padding=[0, 0]))]
+pub(super) fn py_avg_pool2d(
+    x: &PyTensor,
+    kernel: [usize; 2],
+    stride: Option<[usize; 2]>,
+    padding: [usize; 2],
+) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let st = stride.unwrap_or(kernel);
+    Ok(PyTensor {
+        inner: avg_pool2d(&ctx, &x.inner, kernel, st, padding).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_adaptive_avg_pool2d(x: &PyTensor, out_hw: [usize; 2]) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: adaptive_avg_pool2d(&ctx, &x.inner, out_hw).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, gamma, beta, num_groups, eps=1e-5))]
+pub(super) fn py_groupnorm(
+    x: &PyTensor,
+    gamma: &PyTensor,
+    beta: &PyTensor,
+    num_groups: usize,
+    eps: f32,
+) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let (y, _, _) =
+        groupnorm(&ctx, &x.inner, &gamma.inner, &beta.inner, num_groups, eps).map_err(compute_err)?;
+    Ok(PyTensor { inner: y })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, gamma, beta, running_mean, running_var, is_train=false, momentum=0.1, eps=1e-5))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn py_batchnorm2d(
+    x: &PyTensor,
+    gamma: &PyTensor,
+    beta: &PyTensor,
+    running_mean: &PyTensor,
+    running_var: &PyTensor,
+    is_train: bool,
+    momentum: f32,
+    eps: f32,
+) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
+    let ctx = cpu_ctx()?;
+    let (y, _, _, nrm, nrv) = batchnorm2d(
+        &ctx,
+        &x.inner,
+        &gamma.inner,
+        &beta.inner,
+        &running_mean.inner,
+        &running_var.inner,
+        is_train,
+        momentum,
+        eps,
+    )
+    .map_err(compute_err)?;
+    Ok((
+        PyTensor { inner: y },
+        PyTensor { inner: nrm },
+        PyTensor { inner: nrv },
+    ))
+}
+
+#[pyfunction]
+pub(super) fn py_geglu(gate: &PyTensor, up: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: geglu(&ctx, &gate.inner, &up.inner).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+pub(super) fn py_prelu(x: &PyTensor, weight: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    Ok(PyTensor {
+        inner: prelu(&ctx, &x.inner, &weight.inner).map_err(compute_err)?,
+    })
+}

@@ -261,9 +261,9 @@ def extract_rl_trainers() -> list[dict[str, str]]:
 
 
 def extract_translate_metadata() -> dict[str, Any]:
-    ir_rs = (REPO_ROOT / "crates" / "synop-translate" / "src" / "ir.rs").read_text(encoding="utf-8")
-    hf_rs = (REPO_ROOT / "crates" / "synop-translate" / "src" / "hf_ingest.rs").read_text(encoding="utf-8")
-    rw_rs = (REPO_ROOT / "crates" / "synop-translate" / "src" / "rewriter.rs").read_text(encoding="utf-8")
+    ir_rs = (REPO_ROOT / "crates" / "synop-translate" / "src" / "ir" / "types.rs").read_text(encoding="utf-8")
+    hf_rs = (REPO_ROOT / "crates" / "synop-translate" / "src" / "hf_ingest" / "mod.rs").read_text(encoding="utf-8")
+    rw_rs = (REPO_ROOT / "crates" / "synop-translate" / "src" / "rewriter" / "types.rs").read_text(encoding="utf-8")
 
     m_dial = re.search(r"impl FrameworkDialect\s*\{.*?fn as_str.*?match self\s*\{(.*?)\}", ir_rs, re.S)
     dialects = re.findall(r'"([a-z0-9_]+)"', m_dial.group(1)) if m_dial else []

@@ -1,0 +1,564 @@
+use synop_autograd::{GradStore, NodeId, Tape, TrackedTensor};
+use synop_compute::DenseTensor;
+
+use pyo3::prelude::*;
+
+use crate::python::{PyTensor, cpu_ctx};
+
+use super::{compute_err, parse_reduction};
+
+// ============================================================================
+// Reverse-Mode Autograd Tape
+// ============================================================================
+
+#[pyclass(name = "TrackedTensor")]
+#[derive(Clone)]
+pub struct PyTrackedTensor {
+    pub(crate) inner: TrackedTensor,
+}
+
+#[pymethods]
+impl PyTrackedTensor {
+    #[getter]
+    fn id(&self) -> usize {
+        self.inner.id().0
+    }
+
+    #[getter]
+    fn requires_grad(&self) -> bool {
+        self.inner.requires_grad()
+    }
+
+    #[getter]
+    fn shape(&self) -> Vec<i64> {
+        let d = self.inner.data().dims();
+        d[..self.inner.data().rank()]
+            .iter()
+            .map(|&v| v as i64)
+            .collect()
+    }
+
+    fn tensor(&self) -> PyTensor {
+        PyTensor {
+            inner: self.inner.data().clone(),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "TrackedTensor(id={}, shape={:?}, requires_grad={})",
+            self.inner.id().0,
+            self.shape(),
+            self.inner.requires_grad()
+        )
+    }
+}
+
+#[pyclass(name = "GradStore")]
+pub struct PyGradStore {
+    inner: GradStore,
+}
+
+#[pymethods]
+impl PyGradStore {
+    fn get(&self, tracked: &PyTrackedTensor) -> Option<PyTensor> {
+        self.inner
+            .get(&tracked.inner)
+            .cloned()
+            .map(|inner| PyTensor { inner })
+    }
+
+    fn get_by_id(&self, node_id: usize) -> Option<PyTensor> {
+        self.inner
+            .get_by_id(NodeId(node_id))
+            .cloned()
+            .map(|inner| PyTensor { inner })
+    }
+}
+
+#[pyclass(name = "Tape")]
+pub struct PyTape {
+    pub(crate) inner: Tape,
+}
+
+#[pymethods]
+impl PyTape {
+    #[new]
+    fn new() -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        Ok(Self {
+            inner: Tape::new(ctx),
+        })
+    }
+
+    #[pyo3(signature = (tensor, requires_grad=true))]
+    fn leaf(&mut self, tensor: &PyTensor, requires_grad: bool) -> PyTrackedTensor {
+        PyTrackedTensor {
+            inner: self.inner.leaf(tensor.inner.clone(), requires_grad),
+        }
+    }
+
+    fn add(&mut self, a: &PyTrackedTensor, b: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.add(&a.inner, &b.inner).map_err(compute_err)?,
+        })
+    }
+
+    fn sub(&mut self, a: &PyTrackedTensor, b: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.sub(&a.inner, &b.inner).map_err(compute_err)?,
+        })
+    }
+
+    fn mul(&mut self, a: &PyTrackedTensor, b: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.mul(&a.inner, &b.inner).map_err(compute_err)?,
+        })
+    }
+
+    fn div(&mut self, a: &PyTrackedTensor, b: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.div(&a.inner, &b.inner).map_err(compute_err)?,
+        })
+    }
+
+    fn scale(&mut self, x: &PyTrackedTensor, factor: f32) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.scale(&x.inner, factor).map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (a, b, transpose_b=false))]
+    fn matmul(
+        &mut self,
+        a: &PyTrackedTensor,
+        b: &PyTrackedTensor,
+        transpose_b: bool,
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .matmul(&a.inner, &b.inner, transpose_b)
+                .map_err(compute_err)?,
+        })
+    }
+
+    fn add_bias(
+        &mut self,
+        x: &PyTrackedTensor,
+        bias: &PyTrackedTensor,
+        axis: usize,
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .add_bias(&x.inner, &bias.inner, axis)
+                .map_err(compute_err)?,
+        })
+    }
+
+    fn reshape(&mut self, x: &PyTrackedTensor, new_dims: Vec<i64>) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.reshape(&x.inner, &new_dims).map_err(compute_err)?,
+        })
+    }
+
+    fn permute(&mut self, x: &PyTrackedTensor, perm: Vec<usize>) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.permute(&x.inner, &perm).map_err(compute_err)?,
+        })
+    }
+
+    fn cat(&mut self, tensors: Vec<PyRef<'_, PyTrackedTensor>>, dim: usize) -> PyResult<PyTrackedTensor> {
+        let refs: Vec<&TrackedTensor> = tensors.iter().map(|t| &t.inner).collect();
+        Ok(PyTrackedTensor {
+            inner: self.inner.cat(&refs, dim).map_err(compute_err)?,
+        })
+    }
+
+    fn stack(&mut self, tensors: Vec<PyRef<'_, PyTrackedTensor>>, dim: usize) -> PyResult<PyTrackedTensor> {
+        let refs: Vec<&TrackedTensor> = tensors.iter().map(|t| &t.inner).collect();
+        Ok(PyTrackedTensor {
+            inner: self.inner.stack(&refs, dim).map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, dim, keepdim=false))]
+    fn sum_dim(&mut self, x: &PyTrackedTensor, dim: usize, keepdim: bool) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.sum_dim(&x.inner, dim, keepdim).map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, dim, keepdim=false))]
+    fn mean_dim(&mut self, x: &PyTrackedTensor, dim: usize, keepdim: bool) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.mean_dim(&x.inner, dim, keepdim).map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, w, eps=1e-5))]
+    fn rmsnorm(
+        &mut self,
+        x: &PyTrackedTensor,
+        w: &PyTrackedTensor,
+        eps: f32,
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.rmsnorm(&x.inner, &w.inner, eps).map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, gamma, beta, eps=1e-5))]
+    fn layernorm(
+        &mut self,
+        x: &PyTrackedTensor,
+        gamma: &PyTrackedTensor,
+        beta: &PyTrackedTensor,
+        eps: f32,
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .layernorm(&x.inner, &gamma.inner, &beta.inner, eps)
+                .map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, gamma, beta, num_groups, eps=1e-5))]
+    fn groupnorm(
+        &mut self,
+        x: &PyTrackedTensor,
+        gamma: &PyTrackedTensor,
+        beta: &PyTrackedTensor,
+        num_groups: usize,
+        eps: f32,
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .groupnorm(&x.inner, &gamma.inner, &beta.inner, num_groups, eps)
+                .map_err(compute_err)?,
+        })
+    }
+
+    fn softmax(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.softmax(&x.inner).map_err(compute_err)?,
+        })
+    }
+
+    fn log_softmax(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.log_softmax(&x.inner).map_err(compute_err)?,
+        })
+    }
+
+    fn swiglu(&mut self, gate: &PyTrackedTensor, up: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.swiglu(&gate.inner, &up.inner).map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (q, k, v, is_causal=false))]
+    fn sdpa(
+        &mut self,
+        q: &PyTrackedTensor,
+        k: &PyTrackedTensor,
+        v: &PyTrackedTensor,
+        is_causal: bool,
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .sdpa(&q.inner, &k.inner, &v.inner, is_causal)
+                .map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, w, bias=None, stride=1, padding=0, dilation=1, groups=1))]
+    #[allow(clippy::too_many_arguments)]
+    fn conv1d(
+        &mut self,
+        x: &PyTrackedTensor,
+        w: &PyTrackedTensor,
+        bias: Option<&PyTrackedTensor>,
+        stride: usize,
+        padding: usize,
+        dilation: usize,
+        groups: usize,
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .conv1d(&x.inner, &w.inner, bias.map(|b| &b.inner), stride, padding, dilation, groups)
+                .map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, w, bias=None, stride=[1, 1], padding=[0, 0], dilation=[1, 1], groups=1))]
+    #[allow(clippy::too_many_arguments)]
+    fn conv2d(
+        &mut self,
+        x: &PyTrackedTensor,
+        w: &PyTrackedTensor,
+        bias: Option<&PyTrackedTensor>,
+        stride: [usize; 2],
+        padding: [usize; 2],
+        dilation: [usize; 2],
+        groups: usize,
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .conv2d(&x.inner, &w.inner, bias.map(|b| &b.inner), stride, padding, dilation, groups)
+                .map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, kernel, stride=None, padding=[0, 0]))]
+    fn max_pool2d(
+        &mut self,
+        x: &PyTrackedTensor,
+        kernel: [usize; 2],
+        stride: Option<[usize; 2]>,
+        padding: [usize; 2],
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .max_pool2d(&x.inner, kernel, stride.unwrap_or(kernel), padding)
+                .map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, kernel, stride=None, padding=[0, 0]))]
+    fn avg_pool2d(
+        &mut self,
+        x: &PyTrackedTensor,
+        kernel: [usize; 2],
+        stride: Option<[usize; 2]>,
+        padding: [usize; 2],
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .avg_pool2d(&x.inner, kernel, stride.unwrap_or(kernel), padding)
+                .map_err(compute_err)?,
+        })
+    }
+
+    fn adaptive_avg_pool2d(
+        &mut self,
+        x: &PyTrackedTensor,
+        out_hw: [usize; 2],
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .adaptive_avg_pool2d(&x.inner, out_hw)
+                .map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, p=0.1, seed=42))]
+    fn dropout(&mut self, x: &PyTrackedTensor, p: f32, seed: u64) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self.inner.dropout(&x.inner, p, seed).map_err(compute_err)?,
+        })
+    }
+
+    #[pyo3(signature = (x, v_prev, beta=0.9, threshold=1.0, surrogate_alpha=2.0))]
+    fn lif_step(
+        &mut self,
+        x: &PyTrackedTensor,
+        v_prev: &PyTrackedTensor,
+        beta: f32,
+        threshold: f32,
+        surrogate_alpha: f32,
+    ) -> PyResult<(PyTrackedTensor, PyTrackedTensor)> {
+        let (sp, vn) = self
+            .inner
+            .lif_step(&x.inner, &v_prev.inner, beta, threshold, surrogate_alpha)
+            .map_err(compute_err)?;
+        Ok((PyTrackedTensor { inner: sp }, PyTrackedTensor { inner: vn }))
+    }
+
+    fn ssm_scan(
+        &mut self,
+        x: &PyTrackedTensor,
+        a: &PyTrackedTensor,
+        b_in: &PyTrackedTensor,
+        c_out: &PyTrackedTensor,
+    ) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor {
+            inner: self
+                .inner
+                .ssm_scan(&x.inner, &a.inner, &b_in.inner, &c_out.inner)
+                .map_err(compute_err)?,
+        })
+    }
+
+    fn relu(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.relu(&x.inner).map_err(compute_err)? })
+    }
+    fn gelu(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.gelu(&x.inner).map_err(compute_err)? })
+    }
+    fn silu(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.silu(&x.inner).map_err(compute_err)? })
+    }
+    fn sigmoid(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.sigmoid(&x.inner).map_err(compute_err)? })
+    }
+    fn tanh(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.tanh(&x.inner).map_err(compute_err)? })
+    }
+    fn exp(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.exp(&x.inner).map_err(compute_err)? })
+    }
+    fn log(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.log(&x.inner).map_err(compute_err)? })
+    }
+    fn sqrt(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.sqrt(&x.inner).map_err(compute_err)? })
+    }
+    fn abs(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.abs(&x.inner).map_err(compute_err)? })
+    }
+    fn neg(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.neg(&x.inner).map_err(compute_err)? })
+    }
+    fn sin(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.sin(&x.inner).map_err(compute_err)? })
+    }
+    fn cos(&mut self, x: &PyTrackedTensor) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.cos(&x.inner).map_err(compute_err)? })
+    }
+    fn pow_scalar(&mut self, x: &PyTrackedTensor, p: f32) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.pow_scalar(&x.inner, p).map_err(compute_err)? })
+    }
+    fn clamp(&mut self, x: &PyTrackedTensor, lo: f32, hi: f32) -> PyResult<PyTrackedTensor> {
+        Ok(PyTrackedTensor { inner: self.inner.clamp(&x.inner, lo, hi).map_err(compute_err)? })
+    }
+
+    fn cross_entropy_loss(
+        &mut self,
+        logits: &PyTrackedTensor,
+        targets: &PyTensor,
+    ) -> PyResult<(f32, usize)> {
+        let (loss, id) = self
+            .inner
+            .cross_entropy_loss(&logits.inner, &targets.inner)
+            .map_err(compute_err)?;
+        Ok((loss, id.0))
+    }
+
+    #[pyo3(signature = (log_probs, targets, ignore_index=None, reduction="mean"))]
+    fn nll_loss(
+        &mut self,
+        log_probs: &PyTrackedTensor,
+        targets: &PyTensor,
+        ignore_index: Option<u32>,
+        reduction: &str,
+    ) -> PyResult<(f32, usize)> {
+        let red = parse_reduction(reduction)?;
+        let (loss, id) = self
+            .inner
+            .nll_loss(&log_probs.inner, &targets.inner, ignore_index, red)
+            .map_err(compute_err)?;
+        Ok((loss, id.0))
+    }
+
+    #[pyo3(signature = (pred, target, beta=1.0, reduction="mean"))]
+    fn smooth_l1_loss(
+        &mut self,
+        pred: &PyTrackedTensor,
+        target: &PyTensor,
+        beta: f32,
+        reduction: &str,
+    ) -> PyResult<(f32, usize)> {
+        let red = parse_reduction(reduction)?;
+        let (loss, id) = self
+            .inner
+            .smooth_l1_loss(&pred.inner, &target.inner, beta, red)
+            .map_err(compute_err)?;
+        Ok((loss, id.0))
+    }
+
+    fn mse_loss(&mut self, pred: &PyTrackedTensor, target: &PyTensor) -> PyResult<(f32, usize)> {
+        let (loss, id) = self.inner.mse_loss(&pred.inner, &target.inner).map_err(compute_err)?;
+        Ok((loss, id.0))
+    }
+
+    fn l1_loss(&mut self, pred: &PyTrackedTensor, target: &PyTensor) -> PyResult<(f32, usize)> {
+        let (loss, id) = self.inner.l1_loss(&pred.inner, &target.inner).map_err(compute_err)?;
+        Ok((loss, id.0))
+    }
+
+    #[pyo3(signature = (pred, target, delta=1.0))]
+    fn huber_loss(
+        &mut self,
+        pred: &PyTrackedTensor,
+        target: &PyTensor,
+        delta: f32,
+    ) -> PyResult<(f32, usize)> {
+        let (loss, id) = self
+            .inner
+            .huber_loss(&pred.inner, &target.inner, delta)
+            .map_err(compute_err)?;
+        Ok((loss, id.0))
+    }
+
+    fn bce_with_logits_loss(
+        &mut self,
+        logits: &PyTrackedTensor,
+        targets: &PyTensor,
+    ) -> PyResult<(f32, usize)> {
+        let (loss, id) = self
+            .inner
+            .bce_with_logits_loss(&logits.inner, &targets.inner)
+            .map_err(compute_err)?;
+        Ok((loss, id.0))
+    }
+
+    fn kl_div_loss(
+        &mut self,
+        log_probs: &PyTrackedTensor,
+        target_probs: &PyTensor,
+    ) -> PyResult<(f32, usize)> {
+        let (loss, id) = self
+            .inner
+            .kl_div_loss(&log_probs.inner, &target_probs.inner)
+            .map_err(compute_err)?;
+        Ok((loss, id.0))
+    }
+
+    #[pyo3(signature = (root, grad_out=None))]
+    fn backward(
+        &self,
+        root: &PyTrackedTensor,
+        grad_out: Option<&PyTensor>,
+    ) -> PyResult<PyGradStore> {
+        let ctx = cpu_ctx()?;
+        let dy = match grad_out {
+            Some(g) => g.inner.clone(),
+            None => {
+                let shp = root.shape();
+                let numel = root.inner.data().numel();
+                DenseTensor::from_f32_slice(&ctx, &shp, &vec![1.0f32; numel])
+                    .map_err(compute_err)?
+            }
+        };
+        let store = self.inner.backward(&root.inner, dy).map_err(compute_err)?;
+        Ok(PyGradStore { inner: store })
+    }
+
+    fn backward_from_loss(&self, loss_id: usize) -> PyResult<PyGradStore> {
+        let store = self
+            .inner
+            .backward_from_loss(NodeId(loss_id))
+            .map_err(compute_err)?;
+        Ok(PyGradStore { inner: store })
+    }
+}
