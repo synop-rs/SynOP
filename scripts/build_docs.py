@@ -3146,13 +3146,13 @@ READING_PATHS: dict[str, tuple[str, list[tuple[str, str, str, str]]]] = {
         ],
     ),
     "ko": (
-        "권장 학습 및 도입 순서",
+        "권장 학습 순서 (14개 핵심 페이지 기반)",
         [
-            ("STEP 01", "설치 및 빌드", "호스트 언어별 툴체인을 구성하고 핵심 4개 게이트를 통과합니다.", "guides/01-getting-started.html"),
-            ("STEP 02", "안전성 계약", "NULL·NaN·Inf를 컴파일 타임과 4B 래치로 차단하는 구조를 익힙니다.", "guides/02-safety-and-numeric-integrity.html"),
-            ("STEP 03", "코어 및 서빙", "텐서·오토그래드와 페이징 KV 기반 저지연 서빙을 구성합니다.", "guides/03-core-stack-compute-nn-domains.html"),
-            ("STEP 04", "RL 및 진단", "20종 RL 학습기를 실행하고 Jacobian·그래디언트를 검증합니다.", "guides/05-universal-rl-and-post-training.html"),
-            ("STEP 05", "변환 및 FFI", "PyTorch/HF/JAX 모델을 중앙 허브로 변환하고 6개 언어에 탑재합니다.", "guides/07-synop-central-hub-transpiler.html"),
+            ("STEP 01", "실행 기반 · 안전", "OS 추상화(PAL)·동적 로드와 컴파일 타임 타입스테이트 안전성을 익힙니다.", "concepts/os-pal-and-dynamic-dlopen.html"),
+            ("STEP 02", "텐서 · 정밀도", "DenseTensor·캐싱 할당자, 양자화 및 하드웨어 DType 호환성 가드를 이해합니다.", "concepts/dense-tensor-and-caching-allocator.html"),
+            ("STEP 03", "모델 · 실행 엔진", "어텐션/선형/SSM, 멀티모달 확장, 즉시 실행 vs 정적 SSA 그래프를 파악합니다.", "concepts/sequence-mixing-and-attention.html"),
+            ("STEP 04", "분산 · 서빙", "DeviceMesh·FSDP2·도메인 병렬화와 PagedKV·Safetensors 구조를 봅니다.", "concepts/distributed-parallelism-and-fsdp2.html"),
+            ("STEP 05", "변환 · 진단 · ABI", "허브 트랜스파일러, 종합 진단·엔트로피 제어, 6개 언어 ABI 연결로 마무리합니다.", "concepts/multi-language-abi.html"),
         ],
     ),
     "fr": (
@@ -3198,6 +3198,75 @@ READING_PATHS: dict[str, tuple[str, list[tuple[str, str, str, str]]]] = {
 }
 
 
+KO_CONCEPT_TRACKS: list[tuple[str, str, list[str]]] = [
+    (
+        "트랙 A · 실행 기반 · 안전 · 정밀도 (4페이지)",
+        "하드웨어·OS에 독립적으로 올라가는 실행 기반과 수치 오류·DType 충돌 차단 계층",
+        [
+            "os-pal-and-dynamic-dlopen",
+            "compile-time-typestates-and-numeric-safety",
+            "quantization-and-philox-determinism",
+            "hardware-dtype-compatibility-guard",
+        ],
+    ),
+    (
+        "트랙 B · 연산 · 아키텍처 · 실행 엔진 (4페이지)",
+        "단일 텐서 메모리 모델 위의 시퀀스 믹싱, 멀티모달 확장, 동적·정적 실행 엔진",
+        [
+            "dense-tensor-and-caching-allocator",
+            "sequence-mixing-and-attention",
+            "multimodal-and-domain-architectures",
+            "eager-tape-vs-static-ssa-graph",
+        ],
+    ),
+    (
+        "트랙 C · 분산 학습 · 서빙 · 체크포인트 (3페이지)",
+        "다중 GPU·멀티노드 분산 병렬화, 페이징 KV 프리픽스 캐시, 안전한 체크포인트 I/O",
+        [
+            "distributed-parallelism-and-fsdp2",
+            "paged-kv-and-radix-prefix-cache",
+            "zero-pickle-safetensors-and-gguf",
+        ],
+    ),
+    (
+        "트랙 D · 변환 허브 · 종합 진단 · 다중 언어 (3페이지)",
+        "PyTorch/HF/JAX 허브 변환, 기울기·엔트로피·기기/OS 종합 진단, 6개 언어 ABI 연결",
+        [
+            "hub-and-spoke-ir-vs-ast-rewriter",
+            "diagnostics-and-safety",
+            "multi-language-abi",
+        ],
+    ),
+]
+
+
+def _render_ko_concept_tracks_html() -> str:
+    by_slug = {c["slug"]: c for c in ds.CONCEPTS_META}
+    sections: list[str] = [
+        '<h2>시스템 핵심 개념 14페이지</h2>',
+        '<p>SynOP 전체 구조를 4개 트랙 14개 핵심 페이지로 먼저 개설합니다. 각 페이지를 읽은 뒤 하단 연결 링크로 세부 스펙·POD·6개 언어 API 명세로 바로 들어갈 수 있습니다.</p>',
+    ]
+    for track_title, track_desc, slugs in KO_CONCEPT_TRACKS:
+        card_items: list[str] = []
+        for idx, slug in enumerate(slugs, 1):
+            meta = by_slug.get(slug)
+            if not meta:
+                continue
+            title = meta["titles"].get("ko", meta["titles"]["en"])
+            desc = meta["descs"].get("ko", meta["descs"]["en"])
+            cat = meta.get("category", "")
+            badge = f'<div class="path-num">0{idx} &middot; {html.escape(cat)}</div>' if cat else f'<div class="path-num">0{idx}</div>'
+            card_items.append(
+                f'<a class="card" href="concepts/{slug}.html">{badge}<h3>{html.escape(title)}</h3><p>{html.escape(desc)}</p></a>'
+            )
+        sections.append(
+            f'<h3>{html.escape(track_title)}</h3>'
+            f'<p>{html.escape(track_desc)}</p>'
+            f'<div class="card-grid">{"".join(card_items)}</div>'
+        )
+    return "\n".join(sections)
+
+
 def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], root_base: str) -> str:
     s = catalog["summary"]
     copy_lbl = html.escape(ui["copy_btn"])
@@ -3212,6 +3281,10 @@ def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], roo
         f'<a class="card" href="guides/{g["slug"]}.html"><h3>{html.escape(g["title"])}</h3><p>{html.escape(g["desc"])}</p></a>'
         for g in ui["guides"]
     )
+    concepts_section_html = _render_ko_concept_tracks_html() if lang == "ko" else ""
+    primary_cta_href = "concepts/os-pal-and-dynamic-dlopen.html" if lang == "ko" else "guides/01-getting-started.html"
+    primary_cta_label = "14개 핵심 개념부터 읽기" if lang == "ko" else ui["cta_start"]
+    manual_heading = "세부 구현 매뉴얼 (9개 가이드)" if lang == "ko" else ui["sec_manual"]
     hero_logo = (
         f'<img class="hero-logo" src="{root_base}assets/SynOP_logo.png" alt="SynOP Logo" />'
         if (REPO_ROOT / "SynOP_logo.png").exists()
@@ -3226,7 +3299,7 @@ def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], roo
   </div>
   <p>{html.escape(ui["hero_desc"])}</p>
   <div class="hero-actions">
-    <a class="btn primary" href="guides/01-getting-started.html">{html.escape(ui["cta_start"])}</a>
+    <a class="btn primary" href="{primary_cta_href}">{html.escape(primary_cta_label)}</a>
     <a class="btn" href="reference/index.html">{html.escape(dr.REF_UI.get(lang, dr.REF_UI["en"])["nav_ref"])}</a>
     <a class="btn" href="api-explorer.html">{html.escape(ui["cta_api"])}</a>
     <a class="btn" href="ai-docs.html">{html.escape(ui["cta_ai"])}</a>
@@ -3244,6 +3317,8 @@ def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], roo
 
 <h2>{html.escape(rp_title)}</h2>
 <div class="reading-path">{path_html}</div>
+
+{concepts_section_html}
 
 <h2>{html.escape(ui["sec_quickstart"])}</h2>
 <div class="tabs-container" data-tab-group="lang">
@@ -3298,7 +3373,7 @@ String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
   </div>
 </div>
 
-<h2>{html.escape(ui["sec_manual"])}</h2>
+<h2>{html.escape(manual_heading)}</h2>
 <div class="card-grid">{cards}</div>
 
 <h2>{html.escape(ui["sec_ai"])}</h2>
