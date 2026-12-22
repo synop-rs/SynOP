@@ -1,0 +1,750 @@
+//! Host launchers for universal CUDA NVRTC kernels.
+
+use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
+
+use crate::kernels::universal_cpu::ActivationOp;
+use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
+
+use super::cuda_src::CUDA_UNIVERSAL_KERNELS_SRC;
+
+fn compile_u_fn(
+    ctx: &ComputeContext,
+    entry: &'static str,
+) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
+    ctx.get_or_compile_source(
+        entry,
+        entry,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_UNIVERSAL_KERNELS_SRC.as_bytes(),
+    )
+}
+
+pub fn cuda_activation_fwd_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    op: ActivationOp,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.numel();
+    let (tag, p1, p2) = op.tag_and_params();
+    let kern = compile_u_fn(ctx, "synop_u_act_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
+    let scalars = [n as u64, tag as u64, p1.to_bits() as u64, p2.to_bits() as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_activation_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    op: ActivationOp,
+    dx: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.numel();
+    let (tag, p1, p2) = op.tag_and_params();
+    let kern = compile_u_fn(ctx, "synop_u_act_bwd")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [dy.buffer(), x.buffer(), dx.buffer()];
+    let scalars = [n as u64, tag as u64, p1.to_bits() as u64, p2.to_bits() as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_sub_f32(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = a.numel();
+    let kern = compile_u_fn(ctx, "synop_u_sub")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [a.buffer(), b.buffer(), out.buffer()];
+    let scalars = [n as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_mul_f32(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = a.numel();
+    let kern = compile_u_fn(ctx, "synop_u_mul")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [a.buffer(), b.buffer(), out.buffer()];
+    let scalars = [n as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_add_bias_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    bias: &DenseTensor,
+    channel_dim: usize,
+    spatial_stride: usize,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.numel();
+    let kern = compile_u_fn(ctx, "synop_u_add_bias")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), bias.buffer(), out.buffer()];
+    let scalars = [n as u64, channel_dim as u64, spatial_stride as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_bias_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    channel_dim: usize,
+    spatial_stride: usize,
+    dbias: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let outer = dy.numel() / (channel_dim * spatial_stride);
+    let kern = compile_u_fn(ctx, "synop_u_bias_bwd")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [dy.buffer(), dbias.buffer()];
+    let scalars = [outer as u64, channel_dim as u64, spatial_stride as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(channel_dim as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_dropout_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    p: f32,
+    seed: u64,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.numel();
+    let kern = compile_u_fn(ctx, "synop_u_dropout")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
+    let scalars = [n as u64, p.to_bits() as u64, seed];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_layernorm_fwd_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    gamma: &DenseTensor,
+    beta: &DenseTensor,
+    eps: f32,
+    y: &mut DenseTensor,
+    mean_out: &mut DenseTensor,
+    rstd_out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let d = x.dims()[x.rank() - 1];
+    let rows = x.numel() / d;
+    let kern = compile_u_fn(ctx, "synop_u_layernorm_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 6] = [
+        x.buffer(),
+        gamma.buffer(),
+        beta.buffer(),
+        y.buffer(),
+        mean_out.buffer(),
+        rstd_out.buffer(),
+    ];
+    let scalars = [rows as u64, d as u64, eps.to_bits() as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(rows as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_layernorm_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    gamma: &DenseTensor,
+    mean: &DenseTensor,
+    rstd: &DenseTensor,
+    dx: &mut DenseTensor,
+    dgamma: &mut DenseTensor,
+    dbeta: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let d = x.dims()[x.rank() - 1];
+    let rows = x.numel() / d;
+    let scalars = [rows as u64, d as u64];
+    let k_dx = compile_u_fn(ctx, "synop_u_layernorm_bwd_dx")?;
+    let bufs_dx: [&dyn DeviceBuffer; 6] = [
+        dy.buffer(),
+        x.buffer(),
+        gamma.buffer(),
+        mean.buffer(),
+        rstd.buffer(),
+        dx.buffer(),
+    ];
+    let args_dx = KernelArgs::new(LaunchGrid::new_1d(rows as u32, 256), &bufs_dx, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dx.as_ref(), &args_dx, &ctx.exec_ctx())?;
+
+    let k_dgb = compile_u_fn(ctx, "synop_u_layernorm_bwd_dgb")?;
+    let bufs_dgb: [&dyn DeviceBuffer; 6] = [
+        dy.buffer(),
+        x.buffer(),
+        mean.buffer(),
+        rstd.buffer(),
+        dgamma.buffer(),
+        dbeta.buffer(),
+    ];
+    let args_dgb = KernelArgs::new(LaunchGrid::new_1d(d as u32, 256), &bufs_dgb, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dgb.as_ref(), &args_dgb, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_groupnorm_fwd_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    gamma: &DenseTensor,
+    beta: &DenseTensor,
+    num_groups: usize,
+    eps: f32,
+    y: &mut DenseTensor,
+    mean_out: &mut DenseTensor,
+    rstd_out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let (n, c) = (xd[0], xd[1]);
+    let spatial = x.numel() / (n * c);
+    let kern = compile_u_fn(ctx, "synop_u_groupnorm_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 6] = [
+        x.buffer(),
+        gamma.buffer(),
+        beta.buffer(),
+        y.buffer(),
+        mean_out.buffer(),
+        rstd_out.buffer(),
+    ];
+    let scalars = [
+        n as u64,
+        c as u64,
+        spatial as u64,
+        num_groups as u64,
+        eps.to_bits() as u64,
+    ];
+    let args = KernelArgs::new(LaunchGrid::new_1d((n * num_groups) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_groupnorm_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    gamma: &DenseTensor,
+    mean: &DenseTensor,
+    rstd: &DenseTensor,
+    num_groups: usize,
+    dx: &mut DenseTensor,
+    dgamma: &mut DenseTensor,
+    dbeta: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let (n, c) = (xd[0], xd[1]);
+    let spatial = x.numel() / (n * c);
+    let scalars = [n as u64, c as u64, spatial as u64, num_groups as u64];
+
+    let k_dx = compile_u_fn(ctx, "synop_u_groupnorm_bwd_dx")?;
+    let bufs_dx: [&dyn DeviceBuffer; 6] = [
+        dy.buffer(),
+        x.buffer(),
+        gamma.buffer(),
+        mean.buffer(),
+        rstd.buffer(),
+        dx.buffer(),
+    ];
+    let args_dx = KernelArgs::new(
+        LaunchGrid::new_1d((n * num_groups) as u32, 256),
+        &bufs_dx,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dx.as_ref(), &args_dx, &ctx.exec_ctx())?;
+
+    let k_dgb = compile_u_fn(ctx, "synop_u_groupnorm_bwd_dgb")?;
+    let bufs_dgb: [&dyn DeviceBuffer; 6] = [
+        dy.buffer(),
+        x.buffer(),
+        mean.buffer(),
+        rstd.buffer(),
+        dgamma.buffer(),
+        dbeta.buffer(),
+    ];
+    let args_dgb = KernelArgs::new(LaunchGrid::new_1d(c as u32, 256), &bufs_dgb, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dgb.as_ref(), &args_dgb, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_batchnorm2d_fwd_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    gamma: &DenseTensor,
+    beta: &DenseTensor,
+    running_mean: &DenseTensor,
+    running_var: &DenseTensor,
+    is_train: bool,
+    momentum: f32,
+    eps: f32,
+    y: &mut DenseTensor,
+    save_mean: &mut DenseTensor,
+    save_rstd: &mut DenseTensor,
+    new_rm: &mut DenseTensor,
+    new_rv: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let (n, c, hw) = (xd[0], xd[1], xd[2] * xd[3]);
+    let kern = compile_u_fn(ctx, "synop_u_batchnorm2d_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 10] = [
+        x.buffer(),
+        gamma.buffer(),
+        beta.buffer(),
+        running_mean.buffer(),
+        running_var.buffer(),
+        y.buffer(),
+        save_mean.buffer(),
+        save_rstd.buffer(),
+        new_rm.buffer(),
+        new_rv.buffer(),
+    ];
+    let scalars = [
+        n as u64,
+        c as u64,
+        hw as u64,
+        if is_train { 1 } else { 0 },
+        momentum.to_bits() as u64,
+        eps.to_bits() as u64,
+    ];
+    let args = KernelArgs::new(LaunchGrid::new_1d(c as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_batchnorm2d_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    gamma: &DenseTensor,
+    save_mean: &DenseTensor,
+    save_rstd: &DenseTensor,
+    dx: &mut DenseTensor,
+    dgamma: &mut DenseTensor,
+    dbeta: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let (n, c, hw) = (xd[0], xd[1], xd[2] * xd[3]);
+    let kern = compile_u_fn(ctx, "synop_u_batchnorm2d_bwd")?;
+    let bufs: [&dyn DeviceBuffer; 8] = [
+        dy.buffer(),
+        x.buffer(),
+        gamma.buffer(),
+        save_mean.buffer(),
+        save_rstd.buffer(),
+        dx.buffer(),
+        dgamma.buffer(),
+        dbeta.buffer(),
+    ];
+    let scalars = [n as u64, c as u64, hw as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(c as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_conv2d_fwd_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w: &DenseTensor,
+    bias: Option<&DenseTensor>,
+    stride: [usize; 2],
+    padding: [usize; 2],
+    dilation: [usize; 2],
+    groups: usize,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let wd = w.dims();
+    let od = out.dims();
+    let (b_buf, has_bias): (&dyn DeviceBuffer, u64) = match bias {
+        Some(b) => (b.buffer(), 1),
+        None => (w.buffer(), 0),
+    };
+    let kern = compile_u_fn(ctx, "synop_u_conv2d_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 4] = [x.buffer(), w.buffer(), b_buf, out.buffer()];
+    let scalars = [
+        xd[0] as u64,
+        xd[1] as u64,
+        xd[2] as u64,
+        xd[3] as u64,
+        wd[0] as u64,
+        wd[2] as u64,
+        wd[3] as u64,
+        od[2] as u64,
+        od[3] as u64,
+        stride[0] as u64,
+        stride[1] as u64,
+        padding[0] as u64,
+        padding[1] as u64,
+        dilation[0] as u64,
+        dilation[1] as u64,
+        groups as u64,
+        has_bias,
+    ];
+    let grid = out.numel().div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_conv2d_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    w: &DenseTensor,
+    stride: [usize; 2],
+    padding: [usize; 2],
+    dilation: [usize; 2],
+    groups: usize,
+    dx: &mut DenseTensor,
+    dw: &mut DenseTensor,
+    dbias: Option<&mut DenseTensor>,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let wd = w.dims();
+    let od = dy.dims();
+    let scalars = [
+        xd[0] as u64,
+        xd[1] as u64,
+        xd[2] as u64,
+        xd[3] as u64,
+        wd[0] as u64,
+        wd[2] as u64,
+        wd[3] as u64,
+        od[2] as u64,
+        od[3] as u64,
+        stride[0] as u64,
+        stride[1] as u64,
+        padding[0] as u64,
+        padding[1] as u64,
+        dilation[0] as u64,
+        dilation[1] as u64,
+        groups as u64,
+    ];
+
+    let k_dx = compile_u_fn(ctx, "synop_u_conv2d_bwd_dx")?;
+    let bufs_dx: [&dyn DeviceBuffer; 3] = [dy.buffer(), w.buffer(), dx.buffer()];
+    let args_dx = KernelArgs::new(
+        LaunchGrid::new_1d(dx.numel().div_ceil(256) as u32, 256),
+        &bufs_dx,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dx.as_ref(), &args_dx, &ctx.exec_ctx())?;
+
+    let k_dw = compile_u_fn(ctx, "synop_u_conv2d_bwd_dw")?;
+    let bufs_dw: [&dyn DeviceBuffer; 3] = [dy.buffer(), x.buffer(), dw.buffer()];
+    let args_dw = KernelArgs::new(
+        LaunchGrid::new_1d(dw.numel() as u32, 256),
+        &bufs_dw,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dw.as_ref(), &args_dw, &ctx.exec_ctx())?;
+
+    if let Some(db) = dbias {
+        cuda_bias_bwd_f32(ctx, dy, wd[0], od[2] * od[3], db)?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_max_pool2d_fwd_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    kernel: [usize; 2],
+    stride: [usize; 2],
+    padding: [usize; 2],
+    out: &mut DenseTensor,
+    argmax: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let od = out.dims();
+    let kern = compile_u_fn(ctx, "synop_u_maxpool2d_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), out.buffer(), argmax.buffer()];
+    let scalars = [
+        (xd[0] * xd[1]) as u64,
+        xd[2] as u64,
+        xd[3] as u64,
+        od[2] as u64,
+        od[3] as u64,
+        kernel[0] as u64,
+        kernel[1] as u64,
+        stride[0] as u64,
+        stride[1] as u64,
+        padding[0] as u64,
+        padding[1] as u64,
+    ];
+    let args = KernelArgs::new(
+        LaunchGrid::new_1d(out.numel().div_ceil(256) as u32, 256),
+        &bufs,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_max_pool2d_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    argmax: &DenseTensor,
+    dx: &mut DenseTensor,
+) -> ComputeResult<()> {
+    crate::kernels::cuda::cuda_zero_f32(ctx, dx)?;
+    let xd = dx.dims();
+    let od = dy.dims();
+    let kern = compile_u_fn(ctx, "synop_u_maxpool2d_bwd")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [dy.buffer(), argmax.buffer(), dx.buffer()];
+    let scalars = [
+        (xd[0] * xd[1]) as u64,
+        xd[2] as u64,
+        xd[3] as u64,
+        od[2] as u64,
+        od[3] as u64,
+    ];
+    let args = KernelArgs::new(
+        LaunchGrid::new_1d(dy.numel().div_ceil(256) as u32, 256),
+        &bufs,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_avg_pool2d_fwd_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    kernel: [usize; 2],
+    stride: [usize; 2],
+    padding: [usize; 2],
+    adaptive: bool,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let od = out.dims();
+    let kern = compile_u_fn(ctx, "synop_u_avgpool2d_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
+    let scalars = [
+        (xd[0] * xd[1]) as u64,
+        xd[2] as u64,
+        xd[3] as u64,
+        od[2] as u64,
+        od[3] as u64,
+        kernel[0] as u64,
+        kernel[1] as u64,
+        stride[0] as u64,
+        stride[1] as u64,
+        padding[0] as u64,
+        padding[1] as u64,
+        if adaptive { 1 } else { 0 },
+    ];
+    let args = KernelArgs::new(
+        LaunchGrid::new_1d(out.numel().div_ceil(256) as u32, 256),
+        &bufs,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_avg_pool2d_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    kernel: [usize; 2],
+    stride: [usize; 2],
+    padding: [usize; 2],
+    adaptive: bool,
+    dx: &mut DenseTensor,
+) -> ComputeResult<()> {
+    crate::kernels::cuda::cuda_zero_f32(ctx, dx)?;
+    let xd = dx.dims();
+    let od = dy.dims();
+    let kern = compile_u_fn(ctx, "synop_u_avgpool2d_bwd")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [dy.buffer(), dx.buffer()];
+    let scalars = [
+        (xd[0] * xd[1]) as u64,
+        xd[2] as u64,
+        xd[3] as u64,
+        od[2] as u64,
+        od[3] as u64,
+        kernel[0] as u64,
+        kernel[1] as u64,
+        stride[0] as u64,
+        stride[1] as u64,
+        padding[0] as u64,
+        padding[1] as u64,
+        if adaptive { 1 } else { 0 },
+    ];
+    let args = KernelArgs::new(
+        LaunchGrid::new_1d(dy.numel().div_ceil(256) as u32, 256),
+        &bufs,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_loss_fwd_bwd_f32(
+    ctx: &ComputeContext,
+    pred: &DenseTensor,
+    target: &DenseTensor,
+    norm_denom: usize,
+    loss_kind: u64,
+    param: f32,
+    dpred: &mut DenseTensor,
+) -> ComputeResult<f32> {
+    let n = pred.numel();
+    let blocks = n.div_ceil(256).min(64);
+    let partial = DenseTensor::allocate(ctx, &[blocks as i64], synop_dtype::ScalarDType::F32)?;
+    let kern = compile_u_fn(ctx, "synop_u_loss_fwd_bwd")?;
+    let bufs: [&dyn DeviceBuffer; 4] = [
+        pred.buffer(),
+        target.buffer(),
+        dpred.buffer(),
+        partial.buffer(),
+    ];
+    let scalars = [
+        n as u64,
+        norm_denom as u64,
+        loss_kind,
+        param.to_bits() as u64,
+    ];
+    let args = KernelArgs::new(LaunchGrid::new_1d(blocks as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    let host = partial.to_f32_vec(ctx)?;
+    let sum: f64 = host.into_iter().map(|v| v as f64).sum();
+    Ok((sum / norm_denom as f64) as f32)
+}
+
+pub fn cuda_gcn_agg_f32(
+    ctx: &ComputeContext,
+    src_feat: &DenseTensor,
+    from_idx: &DenseTensor,
+    to_idx: &DenseTensor,
+    edge_weight: &DenseTensor,
+    dst_feat: &mut DenseTensor,
+) -> ComputeResult<()> {
+    crate::kernels::cuda::cuda_zero_f32(ctx, dst_feat)?;
+    let e_cnt = from_idx.numel();
+    let d = dst_feat.dims()[1];
+    let kern = compile_u_fn(ctx, "synop_u_gcn_agg")?;
+    let bufs: [&dyn DeviceBuffer; 5] = [
+        src_feat.buffer(),
+        from_idx.buffer(),
+        to_idx.buffer(),
+        edge_weight.buffer(),
+        dst_feat.buffer(),
+    ];
+    let scalars = [e_cnt as u64, d as u64];
+    let args = KernelArgs::new(
+        LaunchGrid::new_1d((e_cnt * d).div_ceil(256) as u32, 256),
+        &bufs,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_lif_step_fwd_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    v_prev: &DenseTensor,
+    beta: f32,
+    threshold: f32,
+    spikes: &mut DenseTensor,
+    v_next: &mut DenseTensor,
+    v_pre: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.numel();
+    let kern = compile_u_fn(ctx, "synop_u_lif_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 5] = [
+        x.buffer(),
+        v_prev.buffer(),
+        spikes.buffer(),
+        v_next.buffer(),
+        v_pre.buffer(),
+    ];
+    let scalars = [n as u64, beta.to_bits() as u64, threshold.to_bits() as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_lif_step_bwd_f32(
+    ctx: &ComputeContext,
+    dspikes: &DenseTensor,
+    dv_next: &DenseTensor,
+    v_pre: &DenseTensor,
+    beta: f32,
+    threshold: f32,
+    surrogate_alpha: f32,
+    dx: &mut DenseTensor,
+    dv_prev: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = v_pre.numel();
+    let kern = compile_u_fn(ctx, "synop_u_lif_bwd")?;
+    let bufs: [&dyn DeviceBuffer; 5] = [
+        dspikes.buffer(),
+        dv_next.buffer(),
+        v_pre.buffer(),
+        dx.buffer(),
+        dv_prev.buffer(),
+    ];
+    let scalars = [
+        n as u64,
+        beta.to_bits() as u64,
+        threshold.to_bits() as u64,
+        surrogate_alpha.to_bits() as u64,
+    ];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}

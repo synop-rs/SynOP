@@ -1,0 +1,750 @@
+//! Host launchers for L1 CUDA NVRTC and cuBLASLt Tensor Core kernels.
+
+use synop_dtype::ScalarDType;
+use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
+
+use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+
+use super::cuda_src::CUDA_L1_KERNELS_SRC;
+
+fn compile_cuda_fn(
+    ctx: &ComputeContext,
+    entry: &'static str,
+) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
+    ctx.get_or_compile_source(
+        entry,
+        entry,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_L1_KERNELS_SRC.as_bytes(),
+    )
+}
+
+pub fn cuda_rmsnorm_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    weight: &DenseTensor,
+    eps: f32,
+    out: &mut DenseTensor,
+    rstd_out: Option<&mut DenseTensor>,
+) -> ComputeResult<()> {
+    let hidden = x.dims()[x.rank() - 1];
+    let rows = x.numel() / hidden;
+    let kern = compile_cuda_fn(ctx, "synop_rmsnorm_f32")?;
+    let (rstd_buf, has_rstd): (&dyn DeviceBuffer, u64) = match rstd_out {
+        Some(rt) => (rt.buffer(), 1),
+        None => (out.buffer(), 0),
+    };
+    let bufs: [&dyn DeviceBuffer; 4] = [x.buffer(), weight.buffer(), out.buffer(), rstd_buf];
+    let scalars = [
+        rows as u64,
+        hidden as u64,
+        eps.to_bits() as u64,
+        has_rstd,
+    ];
+    let args = KernelArgs::new(LaunchGrid::new_1d(rows as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_rope_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    theta: f32,
+    pos_offset: usize,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let dims = x.dims();
+    let (b, h, s, d) = (dims[0], dims[1], dims[2], dims[3]);
+    if d % 2 != 0 {
+        return Err(ComputeError::InvalidArgument("RoPE head_dim must be even"));
+    }
+    let total_vecs = b * h * s;
+    let total_pairs = total_vecs * (d / 2);
+    let kern = compile_cuda_fn(ctx, "synop_rope_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
+    let scalars = [
+        total_vecs as u64,
+        s as u64,
+        d as u64,
+        theta.to_bits() as u64,
+        pos_offset as u64,
+    ];
+    let grid = total_pairs.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_softmax_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let cols = x.dims()[x.rank() - 1];
+    let rows = x.numel() / cols;
+    let kern = compile_cuda_fn(ctx, "synop_softmax_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
+    let scalars = [rows as u64, cols as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(rows as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_swiglu_f32(
+    ctx: &ComputeContext,
+    gate: &DenseTensor,
+    up: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = gate.numel();
+    let kern = compile_cuda_fn(ctx, "synop_swiglu_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [gate.buffer(), up.buffer(), out.buffer()];
+    let scalars = [n as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_add_f32(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = a.numel();
+    let kern = compile_cuda_fn(ctx, "synop_add_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [a.buffer(), b.buffer(), out.buffer()];
+    let scalars = [n as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+/// GPU MatMul powered by `cuBLASLt` (`libcublasLt.so.12`).
+/// Supports 2D `[M, K] x [K, N]` and Transformer linear `[B..., M, K] x [K, N]` (or transposed `[N, K]`).
+pub fn cuda_matmul_f32(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    transpose_b: bool,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let blas = ctx
+        .cuda_blas()
+        .ok_or(ComputeError::InvalidArgument("cuBLASLt unavailable on CUDA context"))?;
+    let ra = a.rank();
+    let rb = b.rank();
+    let ad = a.dims();
+    let bd = b.dims();
+    let k = ad[ra - 1];
+    let n = if transpose_b { bd[rb - 2] } else { bd[rb - 1] };
+    if rb != 2 {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_matmul_f32 currently requires 2D weight B (flattened batch M*B x K supported)",
+        ));
+    }
+    let m_total = a.numel() / k;
+    blas.gemm_row_major(
+        ctx.stream().as_ref(),
+        m_total,
+        n,
+        k,
+        ScalarDType::F32,
+        ScalarDType::F32,
+        ScalarDType::F32,
+        transpose_b,
+        false, // strict IEEE FP32 so CPU & GPU match to < 1e-4
+        1.0,
+        a.buffer(),
+        b.buffer(),
+        0.0,
+        out.buffer(),
+        None,
+        None,
+    )?;
+    Ok(())
+}
+
+/// Fused GPU FlashAttention Online-Softmax SDPA with zero-copy GQA, zero-copy KV-Cache striding,
+/// bottom-right causal mask for chunked prefill & decode, and FP32 `ln` LSE.
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_flash_sdpa_f32_strided(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    valid_kv_len: usize,
+    is_causal: bool,
+    scale: f32,
+    out: &mut DenseTensor,
+    lse_out: Option<&mut DenseTensor>,
+) -> ComputeResult<()> {
+    let qd = q.dims();
+    let kd = k.dims();
+    let (b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
+    let (h_kv, kv_stride) = (kd[1], kd[2]);
+    if valid_kv_len > kv_stride {
+        return Err(ComputeError::InvalidArgument("valid_kv_len exceeds KV cache stride"));
+    }
+    if d > 256 {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_flash_sdpa_f32 supports head_dim <= 256",
+        ));
+    }
+    let kern = compile_cuda_fn(ctx, "synop_flash_sdpa_f32")?;
+    let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
+        Some(lt) => (lt.buffer(), 1),
+        None => (out.buffer(), 0),
+    };
+    let bufs: [&dyn DeviceBuffer; 5] = [
+        q.buffer(),
+        k.buffer(),
+        v.buffer(),
+        out.buffer(),
+        lse_buf,
+    ];
+    let scalars = [
+        b as u64,
+        h_q as u64,
+        h_kv as u64,
+        s_q as u64,
+        valid_kv_len as u64,
+        kv_stride as u64,
+        d as u64,
+        scale.to_bits() as u64,
+        if is_causal { 1 } else { 0 },
+        has_lse,
+    ];
+    let total_rows = (b * h_q * s_q) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(total_rows, 32), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+
+pub fn cuda_transpose_12_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let d = x.dims();
+    let (b, d1, d2, d3) = (d[0], d[1], d[2], d[3]);
+    let kern = compile_cuda_fn(ctx, "synop_transpose_12_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
+    let scalars = [b as u64, d1 as u64, d2 as u64, d3 as u64];
+    let grid = x.numel().div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+
+pub fn cuda_cast_f32_to_bf16(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    dst: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let kern = compile_cuda_fn(ctx, "synop_f32_to_bf16")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
+    let scalars = [src.numel() as u64];
+    let grid = src.numel().div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_cast_bf16_to_f32(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    dst: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let kern = compile_cuda_fn(ctx, "synop_bf16_to_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
+    let scalars = [src.numel() as u64];
+    let grid = src.numel().div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+/// General GPU MatMul:
+/// - 2D/Linear (`b.rank() == 2 && !transpose_a`): uses `cuBLASLt` Tensor Core (`F32` & `BF16`!).
+/// - 3D/4D batched or `transpose_a == true`: uses tiled 16×16 shared-mem `synop_bmm_f32` kernel!
+pub fn cuda_matmul_general(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    transpose_a: bool,
+    transpose_b: bool,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let ra = a.rank();
+    let rb = b.rank();
+    let ad = a.dims();
+    let bd = b.dims();
+    let (m, k) = if transpose_a {
+        (ad[ra - 1], ad[ra - 2])
+    } else {
+        (ad[ra - 2], ad[ra - 1])
+    };
+    let n = if transpose_b { bd[rb - 2] } else { bd[rb - 1] };
+
+    // Fast path: cuBLASLt Tensor Core GEMM for 2D/linear F32 or BF16 when `!transpose_a`.
+    if rb == 2 && !transpose_a {
+        if let Some(blas) = ctx.cuda_blas() {
+            let m_total = a.numel() / k;
+            blas.gemm_row_major(
+                ctx.stream().as_ref(),
+                m_total,
+                n,
+                k,
+                a.dtype(),
+                b.dtype(),
+                out.dtype(),
+                transpose_b,
+                false,
+                1.0,
+                a.buffer(),
+                b.buffer(),
+                0.0,
+                out.buffer(),
+                None,
+                None,
+            )?;
+            return Ok(());
+        }
+    }
+
+    if a.dtype() != ScalarDType::F32 || b.dtype() != ScalarDType::F32 {
+        return Err(ComputeError::InvalidArgument(
+            "3D/4D batched or transpose_a GPU matmul currently requires F32",
+        ));
+    }
+    let batch_a = a.numel() / (m * k);
+    let batch_b = b.numel() / (k * n);
+    let batch_out = out.numel() / (m * n);
+    let kern = compile_cuda_fn(ctx, "synop_bmm_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [a.buffer(), b.buffer(), out.buffer()];
+    let scalars = [
+        batch_out as u64,
+        batch_a as u64,
+        batch_b as u64,
+        m as u64,
+        n as u64,
+        k as u64,
+        if transpose_a { 1 } else { 0 },
+        if transpose_b { 1 } else { 0 },
+    ];
+    let grid = LaunchGrid {
+        grid: [n.div_ceil(16) as u32, m.div_ceil(16) as u32, batch_out as u32],
+        block: [16, 16, 1],
+        cluster_dims: [1, 1, 1],
+        shared_mem_bytes: 0,
+        flags: 0,
+    };
+    let args = KernelArgs::new(grid, &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_rmsnorm_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    weight: &DenseTensor,
+    rstd: &DenseTensor,
+    dx: &mut DenseTensor,
+    dweight: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let hidden = x.dims()[x.rank() - 1];
+    let rows = x.numel() / hidden;
+
+    let k_dx = compile_cuda_fn(ctx, "synop_rmsnorm_bwd_dx_f32")?;
+    let bufs_dx: [&dyn DeviceBuffer; 5] = [
+        dy.buffer(),
+        x.buffer(),
+        weight.buffer(),
+        rstd.buffer(),
+        dx.buffer(),
+    ];
+    let sc = [rows as u64, hidden as u64];
+    let args_dx = KernelArgs::new(LaunchGrid::new_1d(rows as u32, 256), &bufs_dx, &sc);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dx.as_ref(), &args_dx, &ctx.exec_ctx())?;
+
+    let k_dw = compile_cuda_fn(ctx, "synop_rmsnorm_bwd_dw_f32")?;
+    let bufs_dw: [&dyn DeviceBuffer; 4] = [dy.buffer(), x.buffer(), rstd.buffer(), dweight.buffer()];
+    let args_dw = KernelArgs::new(LaunchGrid::new_1d(hidden as u32, 256), &bufs_dw, &sc);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dw.as_ref(), &args_dw, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_rope_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    theta: f32,
+    pos_offset: usize,
+    dx: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let dims = dy.dims();
+    let (b, h, s, d) = (dims[0], dims[1], dims[2], dims[3]);
+    let total_vecs = b * h * s;
+    let total_pairs = total_vecs * (d / 2);
+    let kern = compile_cuda_fn(ctx, "synop_rope_bwd_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [dy.buffer(), dx.buffer()];
+    let scalars = [
+        total_vecs as u64,
+        s as u64,
+        d as u64,
+        theta.to_bits() as u64,
+        pos_offset as u64,
+    ];
+    let grid = total_pairs.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_softmax_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    y: &DenseTensor,
+    dx: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let cols = y.dims()[y.rank() - 1];
+    let rows = y.numel() / cols;
+    let kern = compile_cuda_fn(ctx, "synop_softmax_bwd_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [dy.buffer(), y.buffer(), dx.buffer()];
+    let scalars = [rows as u64, cols as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(rows as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_swiglu_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    gate: &DenseTensor,
+    up: &DenseTensor,
+    dgate: &mut DenseTensor,
+    dup: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = gate.numel();
+    let kern = compile_cuda_fn(ctx, "synop_swiglu_bwd_f32")?;
+    let bufs: [&dyn DeviceBuffer; 5] = [
+        dy.buffer(),
+        gate.buffer(),
+        up.buffer(),
+        dgate.buffer(),
+        dup.buffer(),
+    ];
+    let scalars = [n as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_flash_sdpa_bwd_f32(
+    ctx: &ComputeContext,
+    do_t: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    o: &DenseTensor,
+    lse: &DenseTensor,
+    is_causal: bool,
+    scale: f32,
+    dq: &mut DenseTensor,
+    dk: &mut DenseTensor,
+    dv: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let qd = q.dims();
+    let kd = k.dims();
+    let (b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
+    let (h_kv, s_kv) = (kd[1], kd[2]);
+    let scalars = [
+        b as u64,
+        h_q as u64,
+        h_kv as u64,
+        s_q as u64,
+        s_kv as u64,
+        d as u64,
+        scale.to_bits() as u64,
+        if is_causal { 1 } else { 0 },
+    ];
+
+    let k_dq = compile_cuda_fn(ctx, "synop_flash_sdpa_bwd_dq_f32")?;
+    let bufs_dq: [&dyn DeviceBuffer; 7] = [
+        do_t.buffer(),
+        q.buffer(),
+        k.buffer(),
+        v.buffer(),
+        o.buffer(),
+        lse.buffer(),
+        dq.buffer(),
+    ];
+    let args_dq = KernelArgs::new(
+        LaunchGrid::new_1d((b * h_q * s_q) as u32, 32),
+        &bufs_dq,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dq.as_ref(), &args_dq, &ctx.exec_ctx())?;
+
+    let k_dkv = compile_cuda_fn(ctx, "synop_flash_sdpa_bwd_dkv_f32")?;
+    let bufs_dkv: [&dyn DeviceBuffer; 8] = [
+        do_t.buffer(),
+        q.buffer(),
+        k.buffer(),
+        v.buffer(),
+        o.buffer(),
+        lse.buffer(),
+        dk.buffer(),
+        dv.buffer(),
+    ];
+    let args_dkv = KernelArgs::new(
+        LaunchGrid::new_1d((b * h_kv * s_kv) as u32, 32),
+        &bufs_dkv,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), k_dkv.as_ref(), &args_dkv, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_cross_entropy_fwd_bwd_f32(
+    ctx: &ComputeContext,
+    logits: &DenseTensor,
+    targets: &DenseTensor,
+    dlogits: &mut DenseTensor,
+) -> ComputeResult<f32> {
+    let dims = logits.dims();
+    let (rows, vocab) = (dims[0], dims[1]);
+    let row_losses = DenseTensor::allocate(ctx, &[rows as i64], ScalarDType::F32)?;
+    let kern = compile_cuda_fn(ctx, "synop_cross_entropy_fwd_bwd_f32")?;
+    let bufs: [&dyn DeviceBuffer; 4] = [
+        logits.buffer(),
+        targets.buffer(),
+        dlogits.buffer(),
+        row_losses.buffer(),
+    ];
+    let scalars = [rows as u64, vocab as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(rows as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    let host_losses = row_losses.to_f32_vec(ctx)?;
+    Ok(host_losses.iter().sum::<f32>() / (rows as f32))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_adamw_step_f32(
+    ctx: &ComputeContext,
+    param: &mut DenseTensor,
+    grad: &DenseTensor,
+    m: &mut DenseTensor,
+    v: &mut DenseTensor,
+    lr: f32,
+    beta1: f32,
+    beta2: f32,
+    eps: f32,
+    weight_decay: f32,
+    step: u32,
+) -> ComputeResult<()> {
+    let n = param.numel();
+    let bc1 = 1.0f32 - beta1.powi(step as i32);
+    let bc2 = 1.0f32 - beta2.powi(step as i32);
+    let decay_mul = 1.0f32 - lr * weight_decay;
+
+    let kern = compile_cuda_fn(ctx, "synop_adamw_step_f32")?;
+    let bufs: [&dyn DeviceBuffer; 4] = [param.buffer(), grad.buffer(), m.buffer(), v.buffer()];
+    let scalars = [
+        n as u64,
+        lr.to_bits() as u64,
+        beta1.to_bits() as u64,
+        beta2.to_bits() as u64,
+        eps.to_bits() as u64,
+        bc1.to_bits() as u64,
+        bc2.to_bits() as u64,
+        decay_mul.to_bits() as u64,
+    ];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+
+pub fn cuda_embedding_f32(
+    ctx: &ComputeContext,
+    table: &DenseTensor,
+    ids: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = ids.numel();
+    let d = table.dims()[1];
+    let kern = compile_cuda_fn(ctx, "synop_embedding_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [table.buffer(), ids.buffer(), out.buffer()];
+    let scalars = [n as u64, d as u64];
+    let grid = (n * d).div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_embedding_bwd_f32(
+    ctx: &ComputeContext,
+    dout: &DenseTensor,
+    ids: &DenseTensor,
+    dtable: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = ids.numel();
+    let d = dtable.dims()[1];
+    let kern = compile_cuda_fn(ctx, "synop_embedding_bwd_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [dout.buffer(), ids.buffer(), dtable.buffer()];
+    let scalars = [n as u64, d as u64];
+    let grid = (n * d).div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_kv_cache_update_f32(
+    ctx: &ComputeContext,
+    cache: &mut DenseTensor,
+    new_kv: &DenseTensor,
+    pos_offset: usize,
+) -> ComputeResult<()> {
+    let cd = cache.dims();
+    let nd = new_kv.dims();
+    let (b, h_kv, max_s, d) = (cd[0], cd[1], cd[2], cd[3]);
+    let s_new = nd[2];
+    if pos_offset + s_new > max_s {
+        return Err(ComputeError::InvalidArgument("KV cache overflow"));
+    }
+    let bh = b * h_kv;
+    let kern = compile_cuda_fn(ctx, "synop_kv_cache_update_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [cache.buffer(), new_kv.buffer()];
+    let scalars = [
+        bh as u64,
+        max_s as u64,
+        s_new as u64,
+        d as u64,
+        pos_offset as u64,
+    ];
+    let grid = (bh * s_new * d).div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_kv_cache_slice_f32(
+    ctx: &ComputeContext,
+    cache: &DenseTensor,
+    valid_len: usize,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let cd = cache.dims();
+    let (b, h_kv, max_s, d) = (cd[0], cd[1], cd[2], cd[3]);
+    let bh = b * h_kv;
+    let kern = compile_cuda_fn(ctx, "synop_kv_cache_slice_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [cache.buffer(), out.buffer()];
+    let scalars = [bh as u64, max_s as u64, valid_len as u64, d as u64];
+    let grid = (bh * valid_len * d).div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_zero_f32(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
+    let n = dst.numel();
+    let kern = compile_cuda_fn(ctx, "synop_zero_f32")?;
+    let bufs: [&dyn DeviceBuffer; 1] = [dst.buffer()];
+    let scalars = [n as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_scale_inplace_f32(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    scale: f32,
+) -> ComputeResult<()> {
+    let n = dst.numel();
+    let kern = compile_cuda_fn(ctx, "synop_scale_inplace_f32")?;
+    let bufs: [&dyn DeviceBuffer; 1] = [dst.buffer()];
+    let scalars = [n as u64, scale.to_bits() as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
+    let n = x.numel();
+    if n == 0 {
+        return Ok(0.0);
+    }
+    let blocks = n.div_ceil(256).min(64);
+    let partial = DenseTensor::allocate(ctx, &[blocks as i64], synop_dtype::ScalarDType::F32)?;
+    let kern = compile_cuda_fn(ctx, "synop_sum_sq_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), partial.buffer()];
+    let scalars = [n as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(blocks as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    let host = partial.to_f32_vec(ctx)?;
+    Ok(host.into_iter().map(|v| v as f64).sum())
+}
+
+pub fn cuda_quantized_linear_q4_0(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w: &crate::tensor::QuantizedTensorQ4_0,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let k = w.in_features();
+    let n = w.out_features();
+    let m_rows = x.numel() / k;
+    let blocks_per_row = k / 32;
+    let kern = compile_cuda_fn(ctx, "synop_gemm_q4_0_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [w.buffer(), x.buffer(), out.buffer()];
+    let scalars = [m_rows as u64, n as u64, blocks_per_row as u64];
+    let grid = LaunchGrid {
+        grid: [n.div_ceil(4) as u32, m_rows as u32, 1],
+        block: [128, 1, 1],
+        cluster_dims: [1, 1, 1],
+        shared_mem_bytes: 0,
+        flags: 0,
+    };
+    let args = KernelArgs::new(grid, &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}

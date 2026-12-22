@@ -1,0 +1,87 @@
+//! Reverse-mode Automatic Differentiation Tape & VJP Engine (`Tape`, `TrackedTensor`, `GradStore`).
+//!
+//! Operates directly on device-resident `DenseTensor`s (`CPU` or `CUDA`) with zero host roundtrips
+//! during the backward sweep and automatic fan-out gradient accumulation for residual skip paths.
+
+mod backward;
+mod backward_ext;
+mod grad_store;
+mod tracked_math;
+mod tracked_misc;
+mod tracked_nn;
+
+pub use grad_store::{GradStore, NodeId, TrackedTensor};
+
+use std::sync::Arc;
+
+use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+use synop_opschema::PrecisionPolicy;
+
+use grad_store::{OpRecord, TapeNode};
+
+/// Dynamic reverse-mode autograd tape bound to a [`ComputeContext`] (CPU or GPU),
+/// with optional Automatic Mixed-Precision (`PrecisionPolicy::MixedBf16`).
+pub struct Tape {
+    ctx: Arc<ComputeContext>,
+    precision: PrecisionPolicy,
+    nodes: Vec<TapeNode>,
+}
+
+impl Tape {
+    pub fn new(ctx: Arc<ComputeContext>) -> Self {
+        Self::with_precision(ctx, PrecisionPolicy::Fp32Strict)
+    }
+
+    pub fn with_precision(ctx: Arc<ComputeContext>, precision: PrecisionPolicy) -> Self {
+        Self {
+            ctx,
+            precision,
+            nodes: Vec::with_capacity(64),
+        }
+    }
+
+    pub const fn precision(&self) -> PrecisionPolicy {
+        self.precision
+    }
+
+    pub fn ctx(&self) -> &Arc<ComputeContext> {
+        &self.ctx
+    }
+
+    fn push(&mut self, data: DenseTensor, requires_grad: bool, op: OpRecord) -> TrackedTensor {
+        let id = NodeId(self.nodes.len());
+        self.nodes.push(TapeNode { requires_grad, op });
+        TrackedTensor {
+            id,
+            data,
+            requires_grad,
+        }
+    }
+
+    /// Registers an input or trainable parameter leaf on the tape.
+    pub fn leaf(&mut self, data: DenseTensor, requires_grad: bool) -> TrackedTensor {
+        self.push(data, requires_grad, OpRecord::Leaf)
+    }
+
+    fn push_scalar_loss(&mut self, pred: &TrackedTensor, dpred: DenseTensor) -> NodeId {
+        let id = NodeId(self.nodes.len());
+        self.nodes.push(TapeNode {
+            requires_grad: pred.requires_grad,
+            op: OpRecord::CrossEntropy {
+                logits: pred.id,
+                dlogits: dpred,
+            },
+        });
+        id
+    }
+
+    /// NumericFirewall: validates that a host-accessible FP32 tensor contains no NaN/Inf.
+    #[inline]
+    fn validate_host_f32_finite(t: &DenseTensor, msg: &'static str) -> ComputeResult<()> {
+        if let Ok(slice) = t.as_host_f32() {
+            synop_dtype::validate_slice_f32(slice)
+                .map_err(|_| ComputeError::InvalidArgument(msg))?;
+        }
+        Ok(())
+    }
+}

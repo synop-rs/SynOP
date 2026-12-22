@@ -1,0 +1,620 @@
+use std::sync::Arc;
+
+use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+use synop_hal::{
+    CopyEndpoint, EventFlags, ExecutionStream, HalEventToken, StreamLeaseKind, StreamPriority,
+};
+
+use crate::nccl_sys::NcclRedOp;
+
+/// Collective reduction operator across ranks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReduceOp {
+    Sum,
+    Avg,
+    Max,
+    Min,
+    Prod,
+}
+
+impl ReduceOp {
+    pub fn to_nccl(self) -> NcclRedOp {
+        match self {
+            Self::Sum => NcclRedOp::Sum,
+            Self::Avg => NcclRedOp::Avg,
+            Self::Max => NcclRedOp::Max,
+            Self::Min => NcclRedOp::Min,
+            Self::Prod => NcclRedOp::Prod,
+        }
+    }
+}
+
+/// Non-blocking completion handle returned by async collective operations (`all_gather_async`,
+/// `reduce_scatter_async`, `all_reduce_async`, `all_gather_coalesced`, `reduce_scatter_coalesced`).
+///
+/// Tracks per-rank [`HalEventToken`]s recorded on the communication stream so compute streams can
+/// enqueue GPU-side `wait_event` dependencies without stalling the host CPU, and retains any
+/// temporary coalesced staging buffers until this handle is dropped (zero use-after-free).
+pub struct CommWorkHandle {
+    events: Vec<HalEventToken>,
+    comm_streams: Vec<Arc<dyn ExecutionStream>>,
+    completed_inline: bool,
+    _staging_keep_alive: Vec<DenseTensor>,
+}
+
+impl CommWorkHandle {
+    /// Constructs a handle representing work already completed synchronously (e.g. `InProcess`).
+    pub fn completed_inline(ctxs: &[Arc<ComputeContext>]) -> ComputeResult<Self> {
+        let mut events = Vec::with_capacity(ctxs.len());
+        let mut comm_streams = Vec::with_capacity(ctxs.len());
+        for c in ctxs {
+            let s = Arc::clone(c.stream());
+            let ev = c.device().record_event(s.as_ref(), EventFlags::DEFAULT)?;
+            events.push(ev);
+            comm_streams.push(s);
+        }
+        Ok(Self {
+            events,
+            comm_streams,
+            completed_inline: true,
+            _staging_keep_alive: Vec::new(),
+        })
+    }
+
+    /// Constructs a handle backed by real communication-stream `HalEventToken`s.
+    pub fn from_stream_events(
+        events: Vec<HalEventToken>,
+        comm_streams: Vec<Arc<dyn ExecutionStream>>,
+    ) -> Self {
+        Self {
+            events,
+            comm_streams,
+            completed_inline: false,
+            _staging_keep_alive: Vec::new(),
+        }
+    }
+
+    /// Attaches temporary device staging tensors so their allocations stay alive until the
+    /// async communication stream finishes using them.
+    pub fn with_staging_buffers(mut self, bufs: Vec<DenseTensor>) -> Self {
+        self._staging_keep_alive.extend(bufs);
+        self
+    }
+
+    /// Enqueues a non-blocking device-side stream dependency (`compute_stream.wait_event(comm_event)`)
+    /// on every rank so subsequent compute kernels wait for the collective WITHOUT stalling the host.
+    pub fn wait_on_compute_streams(&self, ctxs: &[Arc<ComputeContext>]) -> ComputeResult<()> {
+        if ctxs.len() != self.events.len() {
+            return Err(ComputeError::InvalidArgument(
+                "CommWorkHandle::wait_on_compute_streams rank count mismatch",
+            ));
+        }
+        for (c, ev) in ctxs.iter().zip(self.events.iter()) {
+            c.device().wait_event(c.stream().as_ref(), ev)?;
+        }
+        Ok(())
+    }
+
+    /// Explicitly blocks the host thread until all communication streams in this handle finish.
+    pub fn synchronize_host(&self, ctxs: &[Arc<ComputeContext>]) -> ComputeResult<()> {
+        if ctxs.len() != self.comm_streams.len() {
+            return Err(ComputeError::InvalidArgument(
+                "CommWorkHandle::synchronize_host rank count mismatch",
+            ));
+        }
+        for (c, s) in ctxs.iter().zip(self.comm_streams.iter()) {
+            c.device().synchronize(s.as_ref())?;
+        }
+        Ok(())
+    }
+
+    /// Non-blocking poll checking whether all ranks' communication events have completed.
+    pub fn is_complete(&self, ctxs: &[Arc<ComputeContext>]) -> ComputeResult<bool> {
+        if self.completed_inline {
+            return Ok(true);
+        }
+        if ctxs.len() != self.events.len() {
+            return Err(ComputeError::InvalidArgument(
+                "CommWorkHandle::is_complete rank count mismatch",
+            ));
+        }
+        for (c, ev) in ctxs.iter().zip(self.events.iter()) {
+            if !c.device().query_event(ev)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub fn num_ranks(&self) -> usize {
+        self.events.len()
+    }
+}
+
+/// Dedicated per-rank high-priority communication streams for FSDP2 compute↔communication overlap.
+///
+/// Separates `all_gather_streams` (forward/backward weight prefetch) from `reduce_scatter_streams`
+/// (backward gradient scatter) so prefetch and gradient reduction never serialize behind each other
+/// or behind the default compute stream.
+pub struct CommStreamPool {
+    all_gather_streams: Vec<Arc<dyn ExecutionStream>>,
+    reduce_scatter_streams: Vec<Arc<dyn ExecutionStream>>,
+}
+
+impl CommStreamPool {
+    pub fn new(ctxs: &[Arc<ComputeContext>]) -> ComputeResult<Self> {
+        let mut all_gather_streams = Vec::with_capacity(ctxs.len());
+        let mut reduce_scatter_streams = Vec::with_capacity(ctxs.len());
+        for c in ctxs {
+            let ag = c.device().create_stream(
+                StreamPriority::High,
+                StreamLeaseKind::Dedicated,
+                None,
+            )?;
+            let rs = c.device().create_stream(
+                StreamPriority::High,
+                StreamLeaseKind::Dedicated,
+                None,
+            )?;
+            all_gather_streams.push(ag);
+            reduce_scatter_streams.push(rs);
+        }
+        Ok(Self {
+            all_gather_streams,
+            reduce_scatter_streams,
+        })
+    }
+
+    pub fn all_gather_streams(&self) -> &[Arc<dyn ExecutionStream>] {
+        &self.all_gather_streams
+    }
+
+    pub fn reduce_scatter_streams(&self) -> &[Arc<dyn ExecutionStream>] {
+        &self.reduce_scatter_streams
+    }
+
+    /// Selects a subset of `all_gather` streams matching `subgroup_ranks`.
+    pub fn select_all_gather(&self, subgroup_ranks: &[usize]) -> Vec<Arc<dyn ExecutionStream>> {
+        subgroup_ranks
+            .iter()
+            .map(|&r| Arc::clone(&self.all_gather_streams[r]))
+            .collect()
+    }
+
+    /// Selects a subset of `reduce_scatter` streams matching `subgroup_ranks`.
+    pub fn select_reduce_scatter(&self, subgroup_ranks: &[usize]) -> Vec<Arc<dyn ExecutionStream>> {
+        subgroup_ranks
+            .iter()
+            .map(|&r| Arc::clone(&self.reduce_scatter_streams[r]))
+            .collect()
+    }
+
+    /// GPU-side event handshake ensuring each rank's `comm_stream` sees all prior writes on its
+    /// `compute_stream` without blocking the host CPU.
+    pub fn handshake_compute_to_comm(
+        ctxs: &[Arc<ComputeContext>],
+        comm_streams: &[Arc<dyn ExecutionStream>],
+    ) -> ComputeResult<()> {
+        if ctxs.len() != comm_streams.len() {
+            return Err(ComputeError::InvalidArgument(
+                "handshake_compute_to_comm rank count mismatch",
+            ));
+        }
+        for (c, cs) in ctxs.iter().zip(comm_streams.iter()) {
+            let ev = c
+                .device()
+                .record_event(c.stream().as_ref(), EventFlags::DEFAULT)?;
+            c.device().wait_event(cs.as_ref(), &ev)?;
+        }
+        Ok(())
+    }
+}
+
+/// Pluggable multi-rank collective communication SPI (NCCL, RCCL, Gloo, PJRT-ICI, or custom OOT).
+pub trait CollectiveBackend: Send + Sync + 'static {
+    fn name(&self) -> &'static str;
+    fn world_size(&self) -> usize;
+
+    /// In-place `AllReduce(op)` across all `world_size` rank tensors (same shape & dtype).
+    fn all_reduce(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        tensors: &mut [DenseTensor],
+        op: ReduceOp,
+    ) -> ComputeResult<()>;
+
+    /// `AllGather`: gathers `shards[r]` (each of length `shard_numel`) into `out_full[r]`
+    /// (each of length `world_size * shard_numel`) on every rank `r`.
+    fn all_gather(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        shards: &[DenseTensor],
+        out_full: &mut [DenseTensor],
+    ) -> ComputeResult<()>;
+
+    /// `ReduceScatter(op)`: reduces `full_inputs[r]` (each of length `world_size * shard_numel`)
+    /// across ranks and scatters rank `r`'s slice into `out_shards[r]` (length `shard_numel`).
+    fn reduce_scatter(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        full_inputs: &[DenseTensor],
+        out_shards: &mut [DenseTensor],
+        op: ReduceOp,
+    ) -> ComputeResult<()>;
+
+    /// `Broadcast` from `root` rank into all other ranks' tensors in-place.
+    fn broadcast(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        tensors: &mut [DenseTensor],
+        root: usize,
+    ) -> ComputeResult<()>;
+
+    /// Splits a sub-communicator covering `subgroup_ranks` (subset of `0..self.world_size()`)
+    /// for N-D `DeviceMesh` axes (e.g., `replicate`, `shard`, `tp`, `cp`, `ep`, `pp`).
+    fn split_group(
+        &self,
+        subgroup_ranks: &[usize],
+        color: i32,
+        key_offset: i32,
+    ) -> ComputeResult<Arc<dyn CollectiveBackend>>;
+
+    /// `AllToAll`: each rank `r` supplies `send_bufs[r]` of length `world_size * chunk_numel`,
+    /// where chunk `j` is sent to rank `j` and received into `recv_bufs[j]` at slot `r`.
+    /// Essential for Ulysses Context Parallelism, MoE Expert Parallelism, and `Shard(d1)->Shard(d2)`.
+    fn all_to_all(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        send_bufs: &[DenseTensor],
+        recv_bufs: &mut [DenseTensor],
+    ) -> ComputeResult<()>;
+
+    /// Point-to-point ring exchange: rank `r` sends `send_bufs[r]` to `(r + shift) % world_size`
+    /// and receives from `(r + world_size - shift) % world_size` into `recv_bufs[r]`.
+    /// Essential for Ring-Attention Context Parallelism and Pipeline Parallelism.
+    fn send_recv_ring(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        send_bufs: &[DenseTensor],
+        recv_bufs: &mut [DenseTensor],
+        shift: usize,
+    ) -> ComputeResult<()>;
+
+    /// Non-blocking `AllGather` launched on dedicated `comm_streams` with compute→comm event handshake.
+    fn all_gather_async(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        comm_streams: &[Arc<dyn ExecutionStream>],
+        shards: &[DenseTensor],
+        out_full: &mut [DenseTensor],
+    ) -> ComputeResult<CommWorkHandle> {
+        let _ = comm_streams;
+        self.all_gather(ctxs, shards, out_full)?;
+        CommWorkHandle::completed_inline(ctxs)
+    }
+
+    /// Non-blocking `ReduceScatter` launched on dedicated `comm_streams` with compute→comm event handshake.
+    fn reduce_scatter_async(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        comm_streams: &[Arc<dyn ExecutionStream>],
+        full_inputs: &[DenseTensor],
+        out_shards: &mut [DenseTensor],
+        op: ReduceOp,
+    ) -> ComputeResult<CommWorkHandle> {
+        let _ = comm_streams;
+        self.reduce_scatter(ctxs, full_inputs, out_shards, op)?;
+        CommWorkHandle::completed_inline(ctxs)
+    }
+
+    /// Non-blocking `AllReduce` launched on dedicated `comm_streams` with compute→comm event handshake.
+    fn all_reduce_async(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        comm_streams: &[Arc<dyn ExecutionStream>],
+        tensors: &mut [DenseTensor],
+        op: ReduceOp,
+    ) -> ComputeResult<CommWorkHandle> {
+        let _ = comm_streams;
+        self.all_reduce(ctxs, tensors, op)?;
+        CommWorkHandle::completed_inline(ctxs)
+    }
+
+    /// Coalesced `AllGather`: packs multiple per-parameter shards (same `dtype`) per rank into one
+    /// contiguous bucket, performs a single `all_gather_async`, and unpacks per-parameter full tensors.
+    fn all_gather_coalesced(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        comm_streams: &[Arc<dyn ExecutionStream>],
+        param_shards: &[&[DenseTensor]],
+        out_param_fulls: &mut [Vec<DenseTensor>],
+    ) -> ComputeResult<CommWorkHandle> {
+        coalesced_all_gather_impl(self, ctxs, comm_streams, param_shards, out_param_fulls)
+    }
+
+    /// Coalesced `ReduceScatter`: packs multiple per-parameter full gradients (same `dtype`) per rank
+    /// into one contiguous bucket, performs a single `reduce_scatter_async`, and unpacks per-parameter shards.
+    fn reduce_scatter_coalesced(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        comm_streams: &[Arc<dyn ExecutionStream>],
+        param_full_grads: &[&[DenseTensor]],
+        out_param_shards: &mut [Vec<DenseTensor>],
+        op: ReduceOp,
+    ) -> ComputeResult<CommWorkHandle> {
+        coalesced_reduce_scatter_impl(self, ctxs, comm_streams, param_full_grads, out_param_shards, op)
+    }
+}
+
+/// Device-to-device asynchronous copy directly on `stream` (zero host CPU roundtrip!).
+pub(crate) fn copy_d2d_on_stream(
+    ctx: &ComputeContext,
+    stream: &dyn ExecutionStream,
+    src: &DenseTensor,
+    src_byte_offset: usize,
+    dst: &DenseTensor,
+    dst_byte_offset: usize,
+    bytes: usize,
+) -> ComputeResult<()> {
+    if bytes == 0 {
+        return Ok(());
+    }
+    ctx.device().copy_async(
+        stream,
+        CopyEndpoint::device_buf(src.buffer(), src_byte_offset),
+        CopyEndpoint::device_buf(dst.buffer(), dst_byte_offset),
+        bytes,
+    )?;
+    Ok(())
+}
+
+/// Device-to-device tensor clone on `ctx.stream()` (zero host CPU roundtrip!).
+pub(crate) fn clone_device_tensor(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    let shape: Vec<i64> = src.dims()[..src.rank()].iter().map(|&d| d as i64).collect();
+    let dst = DenseTensor::allocate(ctx, &shape, src.dtype())?;
+    copy_d2d_on_stream(ctx, ctx.stream().as_ref(), src, 0, &dst, 0, src.byte_len())?;
+    Ok(dst)
+}
+
+fn coalesced_all_gather_impl<B: CollectiveBackend + ?Sized>(
+    backend: &B,
+    ctxs: &[Arc<ComputeContext>],
+    comm_streams: &[Arc<dyn ExecutionStream>],
+    param_shards: &[&[DenseTensor]],
+    out_param_fulls: &mut [Vec<DenseTensor>],
+) -> ComputeResult<CommWorkHandle> {
+    if param_shards.is_empty() {
+        return CommWorkHandle::completed_inline(ctxs);
+    }
+    if param_shards.len() != out_param_fulls.len() {
+        return Err(ComputeError::InvalidArgument(
+            "all_gather_coalesced param count mismatch",
+        ));
+    }
+    let w = backend.world_size();
+    let dt = param_shards[0][0].dtype();
+    let bsz = dt.byte_size();
+    let mut shard_numels = Vec::with_capacity(param_shards.len());
+    let mut bucket_shard_numel = 0usize;
+    for ps in param_shards {
+        if ps.len() != w {
+            return Err(ComputeError::InvalidArgument(
+                "all_gather_coalesced rank count mismatch",
+            ));
+        }
+        let n = ps[0].numel();
+        for t in *ps {
+            if t.dtype() != dt || t.numel() != n {
+                return Err(ComputeError::InvalidArgument(
+                    "all_gather_coalesced requires homogeneous dtype and equal shard numel across ranks",
+                ));
+            }
+        }
+        shard_numels.push(n);
+        bucket_shard_numel += n;
+    }
+
+    // 1. Device-side event handshake so `comm_streams` see prior compute writes (zero host stall!).
+    CommStreamPool::handshake_compute_to_comm(ctxs, comm_streams)?;
+
+    // 2. Pack rank `r`'s parameter shards into one contiguous device bucket via async D2D copies!
+    let mut packed_shards = Vec::with_capacity(w);
+    let mut packed_fulls = Vec::with_capacity(w);
+    for r in 0..w {
+        let st = DenseTensor::allocate(&ctxs[r], &[bucket_shard_numel as i64], dt)?;
+        let mut off_bytes = 0usize;
+        for (p_idx, ps) in param_shards.iter().enumerate() {
+            let chunk_bytes = shard_numels[p_idx] * bsz;
+            copy_d2d_on_stream(
+                &ctxs[r],
+                comm_streams[r].as_ref(),
+                &ps[r],
+                0,
+                &st,
+                off_bytes,
+                chunk_bytes,
+            )?;
+            off_bytes += chunk_bytes;
+        }
+        packed_shards.push(st);
+        packed_fulls.push(DenseTensor::allocate(
+            &ctxs[r],
+            &[(bucket_shard_numel * w) as i64],
+            dt,
+        )?);
+    }
+
+    // 3. Launch single coalesced async `AllGather` on `comm_streams` (zero host stall!).
+    let _inner_handle =
+        backend.all_gather_async(ctxs, comm_streams, &packed_shards, &mut packed_fulls)?;
+
+    // 4. Unpack from `packed_fulls[r]` into `out_param_fulls[p_idx][r]` directly on `comm_streams[r]` via D2D!
+    for r in 0..w {
+        let mut p_off = 0usize;
+        for (p_idx, &sn) in shard_numels.iter().enumerate() {
+            let chunk_bytes = sn * bsz;
+            for src in 0..w {
+                let src_off_bytes = (src * bucket_shard_numel + p_off) * bsz;
+                let dst_off_bytes = src * chunk_bytes;
+                copy_d2d_on_stream(
+                    &ctxs[r],
+                    comm_streams[r].as_ref(),
+                    &packed_fulls[r],
+                    src_off_bytes,
+                    &out_param_fulls[p_idx][r],
+                    dst_off_bytes,
+                    chunk_bytes,
+                )?;
+            }
+            p_off += sn;
+        }
+    }
+
+    // 5. Record completion events on `comm_streams` and keep staging buffers alive until handle drops!
+    let mut events = Vec::with_capacity(w);
+    for r in 0..w {
+        events.push(
+            ctxs[r]
+                .device()
+                .record_event(comm_streams[r].as_ref(), EventFlags::DEFAULT)?,
+        );
+    }
+    let mut keep_alive = packed_shards;
+    keep_alive.extend(packed_fulls);
+    Ok(CommWorkHandle::from_stream_events(events, comm_streams.to_vec())
+        .with_staging_buffers(keep_alive))
+}
+
+fn coalesced_reduce_scatter_impl<B: CollectiveBackend + ?Sized>(
+    backend: &B,
+    ctxs: &[Arc<ComputeContext>],
+    comm_streams: &[Arc<dyn ExecutionStream>],
+    param_full_grads: &[&[DenseTensor]],
+    out_param_shards: &mut [Vec<DenseTensor>],
+    op: ReduceOp,
+) -> ComputeResult<CommWorkHandle> {
+    if param_full_grads.is_empty() {
+        return CommWorkHandle::completed_inline(ctxs);
+    }
+    if param_full_grads.len() != out_param_shards.len() {
+        return Err(ComputeError::InvalidArgument(
+            "reduce_scatter_coalesced param count mismatch",
+        ));
+    }
+    let w = backend.world_size();
+    let dt = param_full_grads[0][0].dtype();
+    let bsz = dt.byte_size();
+    let mut shard_numels = Vec::with_capacity(param_full_grads.len());
+    let mut bucket_shard_numel = 0usize;
+    for (p_idx, pg) in param_full_grads.iter().enumerate() {
+        if pg.len() != w || out_param_shards[p_idx].len() != w {
+            return Err(ComputeError::InvalidArgument(
+                "reduce_scatter_coalesced rank count mismatch",
+            ));
+        }
+        let sn = out_param_shards[p_idx][0].numel();
+        for r in 0..w {
+            if pg[r].dtype() != dt
+                || pg[r].numel() != sn * w
+                || out_param_shards[p_idx][r].dtype() != dt
+                || out_param_shards[p_idx][r].numel() != sn
+            {
+                return Err(ComputeError::InvalidArgument(
+                    "reduce_scatter_coalesced shape/dtype mismatch",
+                ));
+            }
+        }
+        shard_numels.push(sn);
+        bucket_shard_numel += sn;
+    }
+
+    // 1. Device-side event handshake so `comm_streams` see backward gradients without host stall!
+    CommStreamPool::handshake_compute_to_comm(ctxs, comm_streams)?;
+
+    // 2. Interleave by target rank `dst` directly on `comm_streams` via async D2D copies!
+    let mut packed_fulls = Vec::with_capacity(w);
+    let mut packed_shards = Vec::with_capacity(w);
+    for r in 0..w {
+        let ft = DenseTensor::allocate(&ctxs[r], &[(bucket_shard_numel * w) as i64], dt)?;
+        let mut dst_off_bytes = 0usize;
+        for dst in 0..w {
+            for (p_idx, &sn) in shard_numels.iter().enumerate() {
+                let chunk_bytes = sn * bsz;
+                let src_off_bytes = dst * chunk_bytes;
+                copy_d2d_on_stream(
+                    &ctxs[r],
+                    comm_streams[r].as_ref(),
+                    &param_full_grads[p_idx][r],
+                    src_off_bytes,
+                    &ft,
+                    dst_off_bytes,
+                    chunk_bytes,
+                )?;
+                dst_off_bytes += chunk_bytes;
+            }
+        }
+        packed_fulls.push(ft);
+        packed_shards.push(DenseTensor::allocate(&ctxs[r], &[bucket_shard_numel as i64], dt)?);
+    }
+
+    // 3. Launch single coalesced async `ReduceScatter(op)` on `comm_streams`!
+    let _inner_handle = backend.reduce_scatter_async(
+        ctxs,
+        comm_streams,
+        &packed_fulls,
+        &mut packed_shards,
+        op,
+    )?;
+
+    // 4. Unpack rank `r`'s reduced shards into `out_param_shards[p_idx][r]` directly via async D2D!
+    for r in 0..w {
+        let mut off_bytes = 0usize;
+        for (p_idx, &sn) in shard_numels.iter().enumerate() {
+            let chunk_bytes = sn * bsz;
+            copy_d2d_on_stream(
+                &ctxs[r],
+                comm_streams[r].as_ref(),
+                &packed_shards[r],
+                off_bytes,
+                &out_param_shards[p_idx][r],
+                0,
+                chunk_bytes,
+            )?;
+            off_bytes += chunk_bytes;
+        }
+    }
+
+    // 5. Record completion events on `comm_streams` and keep staging buffers alive!
+    let mut events = Vec::with_capacity(w);
+    for r in 0..w {
+        events.push(
+            ctxs[r]
+                .device()
+                .record_event(comm_streams[r].as_ref(), EventFlags::DEFAULT)?,
+        );
+    }
+    let mut keep_alive = packed_fulls;
+    keep_alive.extend(packed_shards);
+    Ok(CommWorkHandle::from_stream_events(events, comm_streams.to_vec())
+        .with_staging_buffers(keep_alive))
+}
+
+pub(crate) fn upload_raw_bytes(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    bytes: &[u8],
+) -> ComputeResult<()> {
+    if !bytes.is_empty() {
+        ctx.device().copy_async(
+            ctx.stream().as_ref(),
+            CopyEndpoint::host_slice(bytes, false),
+            CopyEndpoint::device_buf(dst.buffer(), 0),
+            bytes.len(),
+        )?;
+        ctx.synchronize()?;
+    }
+    Ok(())
+}
