@@ -1,9 +1,9 @@
-# Que sont FlashAttention, GQA et RoPE ?
+# Architectures de mélange séquentiel et d'attention
 
 :::tldr
-- **Objectif** | Maîtriser le découpage en tuiles online-softmax dans FlashAttention, le partage des têtes KV dans GQA/MQA, et les dispositions RoPE entrelacée vs split-half dans `synop-compute` et `synop-translate`.
-- **Pipeline** | `Q/K/V` -> `rope` (ou `rope_interleaved_to_half_f32`) -> `FlashAttnTileConfig` / `paged_attention_splitk` -> fusion LSE exacte
-- **Garantie** | Mémoire HBM en $O(N)$ au lieu de $O(N^2)$, ordonnancements de tuiles adaptés au matériel de `SdpaFallback` à `Fa4BlackwellTcgen05Tmem`, et zéro incompatibilité silencieuse de disposition RoPE.
+- **Objectif** | Unifier Softmax/FlashAttention (`UniversalAttention`), l'attention linéaire à état $O(1)$ (`LinearAttention` : `StandardLinear`/`RetNet`/`GLA`/`Mamba2Ssd`/`DeltaNet`/`GDN`/`GDN-2`/`KDA`), les modèles d'espace d'état (`SsmBlock`) et l'attention vision/multimodale/3D (`Swin`/`Axial`/`MSDeformAttn`/`MMDiT`/`AudioVisualSync`/`IPA`/`Triangle`) sous le SPI `SequenceMixer`.
+- **Pipeline** | `SequenceMixer` (`UniversalAttention` · `LinearAttention` · `SsmBlock` · `HybridSequenceBlock`) -> `rope`/`MultiAxisRope`/`RelativeBias2D` -> `FlashAttnTileConfig` / `linear_attention_recurrence` / `ssm_scan` / `RingAttentionCp` / `UlyssesAllToAllCp`
+- **Garantie** | Mémoire HBM en $O(S)$ pour Softmax par tuiles, état récurrent $O(1)$ pour l'attention linéaire et SSM, exécution résidente sur périphérique sans D2H sur les chemins centraux, et zéro incompatibilité silencieuse de disposition RoPE.
 :::
 
 ---

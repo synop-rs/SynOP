@@ -398,4 +398,55 @@ public final class NativeDist {
     public static final MethodHandle SYNOP_DIST_RUNTIME_CATALOG = SynopNativeLib.downcall(
             "synop_dist_runtime_catalog",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 9. Next-Gen LLM, Domain & Auto-Sharding Parallelism (5 functions)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_DIST_ZERO_BUBBLE_PP_BUBBLE_FRACTION = SynopNativeLib.downcall(
+            "synop_dist_zero_bubble_pp_bubble_fraction",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_DIST_DUALPIPE_BUBBLE_FRACTION = SynopNativeLib.downcall(
+            "synop_dist_dualpipe_bubble_fraction",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_DIST_INTERLEAVED_1F1B_BUBBLE_FRACTION = SynopNativeLib.downcall(
+            "synop_dist_interleaved_1f1b_bubble_fraction",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_DIST_ZIGZAG_CHUNK_PAIR = SynopNativeLib.downcall(
+            "synop_dist_zigzag_chunk_pair",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_DIST_AUTO_SHARDING_DP_TP_MLP_COMM_BYTES = SynopNativeLib.downcall(
+            "synop_dist_auto_sharding_dp_tp_mlp_comm_bytes",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
 }

@@ -1,9 +1,9 @@
-# 什么是 3D Gaussian Splatting 与 HashGrid NeRF？
+# 多模态生成与领域扩展架构
 
 :::tldr
-- **目标** | 理解 `synop-3d` 如何以纯 Rust 实现 3D Gaussian Splatting（EWA 投影 + 可微 Alpha 合成）以及 Instant-NGP 多分辨率 `HashGrid` NeRF。
-- **路径** | `GaussianSplat3dScene` -> `gaussian_3d_project_splats` -> `gaussian_splat_rasterize_fwd` / `InstantNgpNerfModel` -> `hash_grid_encode_fwd` -> `nerf_volume_render_fwd_tensor`
-- **保证** | `#![forbid(unsafe_code)]`、零外部 crate、两种渲染器均具备解析反向传播，并可直接嵌入 Unity、UE5 或移动端运行时。
+- **目标** | 了解 SynOP 如何在统一的 `DenseTensor` + `PortModule` + `ParamOverlay` 核心之上集成视觉（`synop-vision`）、音频（`synop-audio`）、图像/视频/音频生成（`MMDiTBlock`、`CausalConv3d`、`AudioVisualSyncBlock`、`ConvTranspose1d`、`SnakeActivation`）、可微 3D 渲染（`3DGS`、`HashGrid NeRF`）、蛋白质 `SE(3)` 几何（`IPA`、`TriangleAttention`）与 GNN。
+- **路径** | 模态编码器 -> 核心主干（`MMDiTBlock` / `NoiseFlowScheduler` / `IPA` / `GNN`）-> 解码器与可微渲染器（`3DGS` / `HashGrid NeRF`）
+- **保证** | `#![forbid(unsafe_code)]`、零外部 C++ SDK、核心路径零 D2H 设备驻留，并覆盖 6 种编程语言的统一 ABI。
 :::
 
 ---

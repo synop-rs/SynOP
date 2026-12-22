@@ -30,14 +30,14 @@ pub fn sgd_fused_step(
 ) -> ComputeResult<()> {
     grad.assert_finite_if_strict(ctx, "sgd_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => ocpu::cpu_sgd_fused_step(param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
+        DomainDispatchMode::NativeCpu => ocpu::cpu_sgd_fused_step(ctx.require_cpu_device()?, param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
         DomainDispatchMode::NativeCuda => ocuda::cuda_sgd_fused_step(ctx, param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
         DomainDispatchMode::HostBridged => {
             let cpu = shared_cpu_bridge_ctx()?;
             let mut ph = param.to_device(ctx, &cpu)?;
             let gh = grad.to_device(ctx, &cpu)?;
             let mut vh = vel.to_device(ctx, &cpu)?;
-            ocpu::cpu_sgd_fused_step(&mut ph, &gh, &mut vh, lr, momentum, dampening, weight_decay, nesterov, step)?;
+            ocpu::cpu_sgd_fused_step(cpu.require_cpu_device()?, &mut ph, &gh, &mut vh, lr, momentum, dampening, weight_decay, nesterov, step)?;
             copy_back_inplace(&cpu, &ph, ctx, param)?;
             copy_back_inplace(&cpu, &vh, ctx, vel)?;
             Ok(())
@@ -63,7 +63,7 @@ pub fn adam_fused_step(
 ) -> ComputeResult<()> {
     grad.assert_finite_if_strict(ctx, "adam_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => ocpu::cpu_adam_fused_step(param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
+        DomainDispatchMode::NativeCpu => ocpu::cpu_adam_fused_step(ctx.require_cpu_device()?, param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
         DomainDispatchMode::NativeCuda => ocuda::cuda_adam_fused_step(ctx, param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
         DomainDispatchMode::HostBridged => {
             let cpu = shared_cpu_bridge_ctx()?;
@@ -75,7 +75,7 @@ pub fn adam_fused_step(
                 Some(vm) => Some(vm.to_device(ctx, &cpu)?),
                 None => None,
             };
-            ocpu::cpu_adam_fused_step(&mut ph, &gh, &mut mh, &mut vh, vmh.as_mut(), lr, beta1, beta2, eps, weight_decay, decoupled_wd, step)?;
+            ocpu::cpu_adam_fused_step(cpu.require_cpu_device()?, &mut ph, &gh, &mut mh, &mut vh, vmh.as_mut(), lr, beta1, beta2, eps, weight_decay, decoupled_wd, step)?;
             copy_back_inplace(&cpu, &ph, ctx, param)?;
             copy_back_inplace(&cpu, &mh, ctx, m)?;
             copy_back_inplace(&cpu, &vh, ctx, v)?;
@@ -211,7 +211,7 @@ pub fn lion_fused_step(
 ) -> ComputeResult<()> {
     grad.assert_finite_if_strict(ctx, "lion_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => ocpu::cpu_lion_fused_step(param, grad, m, lr, beta1, beta2, weight_decay),
+        DomainDispatchMode::NativeCpu => ocpu::cpu_lion_fused_step(ctx.require_cpu_device()?, param, grad, m, lr, beta1, beta2, weight_decay),
         DomainDispatchMode::NativeCuda => ocuda::cuda_lion_fused_step(ctx, param, grad, m, lr, beta1, beta2, weight_decay),
         DomainDispatchMode::HostBridged => Err(ComputeError::InvalidArgument("unsupported device for lion_fused_step")),
     }
@@ -321,7 +321,7 @@ pub fn unscale_and_check_finite(
 pub fn prelu(ctx: &ComputeContext, x: &DenseTensor, weight: &DenseTensor) -> ComputeResult<DenseTensor> {
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => ocpu::cpu_prelu_fwd_f32(x, weight, &mut out)?,
+        DomainDispatchMode::NativeCpu => ocpu::cpu_prelu_fwd_f32(ctx.require_cpu_device()?, x, weight, &mut out)?,
         DomainDispatchMode::NativeCuda => ocuda::cuda_prelu_fwd_f32(ctx, x, weight, &mut out)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for prelu")),
     }
@@ -347,7 +347,7 @@ pub fn prelu_bwd(
 pub fn log_softmax(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => ocpu::cpu_log_softmax_fwd_f32(x, &mut out)?,
+        DomainDispatchMode::NativeCpu => ocpu::cpu_log_softmax_fwd_f32(ctx.require_cpu_device()?, x, &mut out)?,
         DomainDispatchMode::NativeCuda => ocuda::cuda_log_softmax_fwd_f32(ctx, x, &mut out)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for log_softmax")),
     }

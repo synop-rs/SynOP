@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bio_attn;
 pub mod connections;
 pub mod data;
 pub mod diffusion_flow;
@@ -22,10 +23,12 @@ pub mod llama;
 pub mod looped_transformer;
 pub mod module;
 pub mod moe;
+pub mod multimodal_gen;
 pub mod quantized_llama;
 pub mod scientific;
 pub mod snn;
 pub mod sparse_attn;
+pub mod spatial_attn;
 pub mod specialized;
 pub mod speculative_draft;
 pub mod universal_attn;
@@ -33,6 +36,10 @@ pub mod vision_ext;
 pub mod vision_norm;
 pub mod world_physical;
 
+pub use bio_attn::{
+    fape_loss, InvariantPointAttention, IpaConfig, Rigid3D, TriangleAttention, TriangleAttnAxis,
+    TriangleDirection, TriangleMultiplicativeUpdate,
+};
 pub use connections::{
     build_helmert_basis, AttentionResidualConnection, BirkhoffProjector, GatedResidualConnection,
     HyperConnection, ManifoldHyperConnection, RaonHelmertRadialProjector, ResidualConnection,
@@ -81,6 +88,11 @@ pub use moe::{
     RoutingSelection, SharedExpertBranch, SwiGluExpert, SwiGluExpertBank, TokenDropPolicy,
     UniversalMoeBlock, UniversalMoeConfig, UniversalMoeRouter,
 };
+pub use multimodal_gen::{
+    cfg_combine, multi_cfg_combine, AudioVisualSyncBlock, CausalConv3d, ConvTranspose1d,
+    ConvTranspose3d, MMDiTBlock, MMDiTConfig, PatchEmbed3d, SinusoidalTimestepEmbed,
+    SnakeActivation, Unpatchify3d,
+};
 pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};
 pub use scientific::{Fno2dBlock, SpectralConv2d, TttLinearBlock};
 pub use snn::{
@@ -92,6 +104,10 @@ pub use sparse_attn::{
     IdentityCompressor, KvSequenceCompressor, SoftmaxPoolCompressor, SparseAttentionBlock,
     SparseAttentionConfig, SparseAttentionVariant, PORT_AUX_KL_LOSS, PORT_LOOKAHEAD_HIDDEN,
     PORT_PRECOMPUTED_TOPK, PORT_SELECTED_TOPK,
+};
+pub use spatial_attn::{
+    ms_deform_attn_core_bwd_f32, ms_deform_attn_core_f32, AxialAttention, AxialAttentionConfig,
+    MSDeformAttnConfig, MultiScaleDeformableAttention, SwinWindowAttention,
 };
 pub use specialized::{
     Conv3d, ConvTranspose2d, DeformConv2d, EquivariantTpLayer, LstmCell, SpectralConv1d, SsmBlock,

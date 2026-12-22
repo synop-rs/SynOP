@@ -1,9 +1,9 @@
-# 什么是 FlashAttention、GQA 与 RoPE？
+# 序列混合与注意力架构
 
 :::tldr
-- **目标** | 掌握 `synop-compute` 与 `synop-translate` 中的 FlashAttention 在线 Softmax 分块、GQA/MQA KV 头共享，以及交错（interleaved）与分半（split-half）RoPE 布局。
-- **路径** | `Q/K/V` -> `rope`（或 `rope_interleaved_to_half_f32`）-> `FlashAttnTileConfig` / `paged_attention_splitk` -> 精确 LSE 合并
-- **保证** | HBM 显存从 $O(N^2)$ 降至 $O(N)$，提供从 `SdpaFallback` 到 `Fa4BlackwellTcgen05Tmem` 的硬件匹配分块调度，且杜绝静默 RoPE 布局错配。
+- **目标** | 通过统一的 `SequenceMixer` SPI 融合 Softmax/FlashAttention（`UniversalAttention`）、$O(1)$ 状态线性注意力（`LinearAttention`：`StandardLinear`/`RetNet`/`GLA`/`Mamba2Ssd`/`DeltaNet`/`GDN`/`GDN-2`/`KDA`）、状态空间模型（`SsmBlock`）以及视觉/多模态/3D 几何注意力（`Swin`/`Axial`/`MSDeformAttn`/`MMDiT`/`AudioVisualSync`/`IPA`/`Triangle`）。
+- **路径** | `SequenceMixer`（`UniversalAttention` · `LinearAttention` · `SsmBlock` · `HybridSequenceBlock`）-> `rope`/`MultiAxisRope`/`RelativeBias2D` -> `FlashAttnTileConfig` / `linear_attention_recurrence` / `ssm_scan` / `RingAttentionCp` / `UlyssesAllToAllCp`
+- **保证** | Softmax 路径通过在线分块将 HBM 显存降至 $O(S)$，线性注意力与 SSM 维持 $O(1)$ 递推状态，核心路径实现零 D2H 设备驻留执行，并杜绝静默 RoPE 布局错配。
 :::
 
 ---

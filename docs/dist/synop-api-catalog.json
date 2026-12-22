@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-21T05:50:58Z",
+  "generated_utc": "2026-12-22T05:16:48Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -17,7 +17,7 @@
     "workspace_crates": 22,
     "forbid_unsafe_crates": 12,
     "core_ops": 63,
-    "ffi_c99_symbols": 1762,
+    "ffi_c99_symbols": 1798,
     "ffi_fixed_pods": 180,
     "live_rl_trainers": 20,
     "translate_dialects": 7,
@@ -34,19 +34,19 @@
       "C# / .NET / Unity (netstandard2.1 + IL2CPP)",
       "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop"
     ],
-    "multi_lang_commands_and_symbols": 8578,
+    "multi_lang_commands_and_symbols": 8729,
     "symbols_by_language": {
       "cli": 19,
-      "rust": 1744,
-      "python": 909,
+      "rust": 1813,
+      "python": 924,
       "ts": 973,
-      "cpp": 491,
-      "c99": 1764,
-      "csharp": 1306,
-      "java": 1372
+      "cpp": 501,
+      "c99": 1800,
+      "csharp": 1316,
+      "java": 1383
     },
     "dedicated_spec_pages": 321,
-    "concept_primers": 12,
+    "concept_primers": 14,
     "pod_schemas_extracted": 180
   },
   "crates": [
@@ -4702,6 +4702,11 @@
       "module": "diagnostics"
     },
     {
+      "symbol": "synop_dist_auto_sharding_dp_tp_mlp_comm_bytes",
+      "header": "synop_c_dist.h",
+      "module": "dist"
+    },
+    {
       "symbol": "synop_dist_colwise_linear_forward",
       "header": "synop_c_dist.h",
       "module": "dist"
@@ -4802,6 +4807,11 @@
       "module": "dist"
     },
     {
+      "symbol": "synop_dist_dualpipe_bubble_fraction",
+      "header": "synop_c_dist.h",
+      "module": "dist"
+    },
+    {
       "symbol": "synop_dist_fsdp_shard_all_gather",
       "header": "synop_c_dist.h",
       "module": "dist"
@@ -4838,6 +4848,11 @@
     },
     {
       "symbol": "synop_dist_fully_sharded_model_shard_mlp_unit",
+      "header": "synop_c_dist.h",
+      "module": "dist"
+    },
+    {
+      "symbol": "synop_dist_interleaved_1f1b_bubble_fraction",
       "header": "synop_c_dist.h",
       "module": "dist"
     },
@@ -4948,6 +4963,16 @@
     },
     {
       "symbol": "synop_dist_tp_mlp_from_full_weights",
+      "header": "synop_c_dist.h",
+      "module": "dist"
+    },
+    {
+      "symbol": "synop_dist_zero_bubble_pp_bubble_fraction",
+      "header": "synop_c_dist.h",
+      "module": "dist"
+    },
+    {
+      "symbol": "synop_dist_zigzag_chunk_pair",
       "header": "synop_c_dist.h",
       "module": "dist"
     },
@@ -7427,6 +7452,21 @@
       "module": "nn"
     },
     {
+      "symbol": "synop_nn_audiovisual_sync_forward",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_audiovisual_sync_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_audiovisual_sync_new",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
       "symbol": "synop_nn_aux_bias_copy",
       "header": "synop_c_nn.h",
       "module": "nn"
@@ -7443,6 +7483,26 @@
     },
     {
       "symbol": "synop_nn_aux_bias_update",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_axial_attn_forward_2d",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_axial_attn_forward_3d",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_axial_attn_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_axial_attn_new",
       "header": "synop_c_nn.h",
       "module": "nn"
     },
@@ -7472,6 +7532,21 @@
       "module": "nn"
     },
     {
+      "symbol": "synop_nn_causal_conv3d_forward",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_causal_conv3d_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_causal_conv3d_new",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
       "symbol": "synop_nn_chunk_router_free",
       "header": "synop_c_nn.h",
       "module": "nn"
@@ -7483,6 +7558,21 @@
     },
     {
       "symbol": "synop_nn_chunk_router_route",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_conv_transpose1d_forward",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_conv_transpose1d_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_conv_transpose1d_new",
       "header": "synop_c_nn.h",
       "module": "nn"
     },
@@ -7812,6 +7902,21 @@
       "module": "nn"
     },
     {
+      "symbol": "synop_nn_ipa_forward",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_ipa_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_ipa_new",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
       "symbol": "synop_nn_izhikevich_free",
       "header": "synop_c_nn.h",
       "module": "nn"
@@ -8103,6 +8208,21 @@
     },
     {
       "symbol": "synop_nn_mha_new",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_mmdit_block_forward",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_mmdit_block_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_mmdit_block_new",
       "header": "synop_c_nn.h",
       "module": "nn"
     },
@@ -8462,6 +8582,21 @@
       "module": "nn"
     },
     {
+      "symbol": "synop_nn_snake_activation_forward",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_snake_activation_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_snake_activation_new",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
       "symbol": "synop_nn_sparse_attn_forward",
       "header": "synop_c_nn.h",
       "module": "nn"
@@ -8557,6 +8692,21 @@
       "module": "nn"
     },
     {
+      "symbol": "synop_nn_swin_window_attn_forward",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_swin_window_attn_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_swin_window_attn_new",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
       "symbol": "synop_nn_tensor_dataset_free",
       "header": "synop_c_nn.h",
       "module": "nn"
@@ -8598,6 +8748,36 @@
     },
     {
       "symbol": "synop_nn_token_canon_unique_count",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_triangle_attn_forward",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_triangle_attn_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_triangle_attn_new",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_triangle_mult_forward",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_triangle_mult_free",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
+      "symbol": "synop_nn_triangle_mult_new",
       "header": "synop_c_nn.h",
       "module": "nn"
     },

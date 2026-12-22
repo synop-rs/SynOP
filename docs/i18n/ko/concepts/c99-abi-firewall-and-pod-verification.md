@@ -1,93 +1,96 @@
-# C99 ABI 방화벽과 4계층 POD 검증이란 무엇인가?
+# C99 ABI 방화벽과 4계층 POD 검증
 
 :::tldr
-- **목표** | `libsynop_ffi`가 Rust 언와인드를 차단하고, NULL 및 비유한 입력을 걸러내며, 6개 언어 간 구조체 바이트 레이아웃을 고정하는 원리를 이해합니다.
-- **파이프라인** | `호스트 호출` -> `ffi_guard` (`catch_unwind`) -> `NonNull` / 도메인 검증 -> `Rust 코어` -> 1032B TLS `ErrorSlot`
-- **보장** | ABI 경계 패닉 전파 제로, `dlclose` 안전 `!needs_drop` TLS, 그리고 `SYNOP_SCHEMA_ABI_VERSION 0x00010300` 기반 4계층 POD 크기 검증.
+- **해결하는 문제** | 서로 다른 언어(C/C++/C#/Unity/Java/Kotlin/Python/TypeScript)가 Rust 코어를 호출할 때 **패닉 언와인딩(UB)**, **NULL/미정렬 포인터 크래시**, **동적 언로드(`dlclose`) 시 TLS 소멸자 충돌**, **언어 간 구조체 패딩·크기 불일치**로 프로세스 전체가 조용히 오염되거나 중단됩니다.
+- **통합 설계** | `crates/synop-ffi`는 순수 `extern "C"` 인터페이스(`libsynop_ffi`) 앞에 `ffi_guard`(`catch_unwind`) + `NonNull`/유한성 검증 + **`1032B` `!needs_drop` TLS `ErrorSlot`** + **4계층 POD 크기 검증**(Rust → C99/C++20 → C# → Java 23 Panama)을 세워 모든 경계 위험을 차단합니다.
+- **런타임·언어 지원** | `1,798`개 C99 ABI 심볼, `180`개 고정 레이아웃 POD, ABI 경계 패닉 전파 0건, **Rust · Python(PyO3) · TypeScript(Node-API v9) · C99/C++20(`-fno-exceptions -fno-rtti`) · C#/Unity(`netstandard2.1` + IL2CPP) · Java 23(Panama FFM)/Kotlin** 6개 개발용 언어 동등 지원.
 :::
 
 ---
 
-## 1. C99 ABI 방화벽이란 무엇인가?
+## 1. 먼저 알아둘 핵심 용어
 
-**C99 ABI 방화벽**은 `crates/synop-ffi`에서 Rust 내부 구현을 순수 `extern "C"` 인터페이스(`libsynop_ffi.so` / `libsynop_ffi.a`) 뒤에 격리하는 경계 계층입니다. 어떤 Rust 패닉, `Result`, 팻 포인터도 이 경계를 넘지 못합니다.
+- **ABI (Application Binary Interface, 응용 프로그램 이진 인터페이스)**: 함수 이름(API)이 아니라, 컴파일된 바이너리 수준에서 **인자를 어느 레지스터에 넣고, 구조체 필드가 몇 바이트 오프셋에 놓이며, 메모리를 누가 해제하는지** 정한 약속입니다. Rust 내부 타입 레이아웃은 컴파일러 버전마다 달라질 수 있어 직접 외부에 노출할 수 없습니다.
+- **FFI (Foreign Function Interface, 외부 함수 인터페이스)**: Python·C#·Java·C++ 같은 다른 언어가 네이티브 공유 라이브러리(`libsynop_ffi.so` / `.dll` / `.dylib`)의 함수를 직접 호출하는 다리입니다.
+- **언와인딩 (Stack Unwinding) & 미정의 동작 (UB)**: Rust 패닉이 발생할 때 호출 스택을 거꾸로 풀며 소멸자를 실행하는 과정입니다. 이 언와인딩이 `extern "C"` 경계를 넘으면 C/JVM/CLR 런타임이 Rust 스택 프레임을 해석하지 못해 **미정의 동작(즉시 크래시 또는 메모리 파괴)**이 됩니다.
+- **POD (Plain Old Data, `#[repr(C)]` 고정 레이아웃)**: 생성자·소멸자·포인터 간접 참조 없이 **정해진 바이트 크기와 C 규칙 필드 배치**만 갖는 단순 데이터 구조체입니다(`!needs_drop`). C#, Java, C++이 바이트 단위로 똑같이 읽을 수 있어야 합니다.
+- **TLS (Thread-Local Storage) & `dlclose` 안전성**: 스레드마다 독립으로 갖는 전역 오류 버퍼입니다. 이 버퍼가 힙 `String`처럼 소멸자를 갖고 있으면, 호스트가 `dlclose()`로 라이브러리를 내린 뒤 스레드가 끝날 때 **이미 매핑 해제된 소멸자 코드를 실행**해 세그폴트가 납니다.
+- **불투명 핸들 (Opaque Handle)**: 내부 Rust 구조체 정의를 감춘 8바이트 포인터(`SynopTensorHandle*` 등)입니다. 호스트는 내부를 직접 건드리지 않고 제공된 생성/호출/해제 함수(`synop_*_free`)만 호출해 메모리 안전성을 유지합니다.
 
-모든 공개 함수는 본문을 `ffi_guard`로 감싸 고정 폭 `SynopStatus`(`u32`)를 반환하고, UTF-8 진단 메시지를 스레드 로컬 `ErrorSlot`에 기록합니다. 호출 측 호스트는 `synop_last_error_code()`와 `synop_last_error_utf8(out_len)`로 오류를 조회합니다.
+---
+
+## 2. 발생하는 문제와 SynOP의 해결 방향
+
+멀티언어 딥러닝 엔진을 프로덕션(예: Unity/Unreal 게임 엔진, JVM 백엔드, Python/Node 서버)에 올릴 때 경계 사고는 보통 4가지 경로로 터집니다.
+
+1. **패닉 누출**: Rust 내부에서 `unwrap()`이나 경계 초과 패닉이 `extern "C"` 프레임을 뚫고 나가면 호스트 프로세스 전체가 복구 불가능하게 죽습니다.
+2. **NULL · 잘못된 슬라이스**: 호스트 언어의 GC/비관리 코드가 NULL 포인터나 잘못된 길이를 넘길 때 검증 없이 역참조하면 즉시 세그폴트가 발생합니다.
+3. **`dlclose` / `FreeLibrary` 이후 크래시**: 플러그인 핫 리로드 시 힙 기반 TLS 오류 객체의 소멸자가 늦게 실행되어 해제된 메모리 주소로 점프합니다.
+4. **조용한 구조체 패딩 어긋남**: C 헤더·C# `[StructLayout]`·Java `MemoryLayout` 중 한 곳만 4바이트 패딩이 달라져도 에러 없이 필드가 뒤섞여 수치 값이 오염됩니다.
+
+SynOP은 이를 `crates/synop-ffi/src/firewall.rs`와 **4계층 컴파일·테스트 타임 레이아웃 잠금**으로 원천 차단합니다.
+- 모든 `extern "C"` 진입점을 `ffi_guard`(`catch_unwind`)로 감싸 패닉을 `SYNOP_ERR_PANIC`(`255`) 상태 코드로 변환합니다.
+- `NonNull`·슬라이스·유한성 검증으로 NULL은 `SYNOP_ERR_NULL_POINTER`(`1`), `NaN`/`±Inf`는 `SYNOP_ERR_NON_FINITE`(`3`)로 거부합니다.
+- `ErrorSlot`은 `const` 초기화되는 `1032B` `Copy` 구조체(`code: u32`, `len: u32`, `msg: [u8; 1024]`)이며 컴파일 타임에 `!needs_drop::<ErrorSlot>()`을 증명해 `dlclose` 크래시를 제거합니다.
+- `synop-opschema`의 `SYNOP_SCHEMA_ABI_VERSION`을 단일 진실 공급원(SSOT)으로 삼아 **Rust → C99/C++20 → C# → Java 23 Panama** 4계층 모두에서 `size_of` / `_Static_assert` / `Unsafe.SizeOf` / `byteSize()`를 검증합니다.
+
+---
+
+## 3. 핵심 구조
 
 :::cards
-@card [방화벽] `ffi_guard` (`PanicFirewall`)
-`catch_unwind(AssertUnwindSafe(f))` 내부에서 클로저를 실행하고 진입 시 이전 스레드 오류를 비웁니다. `&str`·`String` 패닉 페이로드를 `SYNOP_ERR_PANIC`(`255`)으로 변환합니다.
-
-@card [TLS] 1032B `Copy` `ErrorSlot`
-`code: u32`, `len: u32`, `msg: [u8; 1024]`를 저장하며 NUL 종료자를 위해 최대 1023바이트만 복사합니다. `!needs_drop::<ErrorSlot>()`을 검증해 `dlclose`·`FreeLibrary` 시 힙 소멸자를 실행하지 않습니다.
-
-@card [진입부] `NonNull` 포인터·슬라이스 검증
-`require_non_null`, `require_non_null_mut`, `require_slice`, `require_slice_mut`는 NULL을 `SYNOP_ERR_NULL_POINTER`(`1`)로 거부합니다. 길이가 0인 슬라이스는 역참조 없이 안전한 `&[]`를 반환합니다.
-
-@card [RAII] 불투명 8B 핸들
-`SynopTensorHandle`은 `Box::into_raw` 기반 불투명 8바이트 포인터로 C 경계를 통과합니다. `synop_tensor_free`와 `synop_string_free` 모두 C `free`와 같이 NULL 안전 무연산으로 동작합니다.
+- **`ffi_guard` (`PanicFirewall`)** | `catch_unwind(AssertUnwindSafe(f))`로 모든 Rust 패닉·`Err`를 포획하고 고정 폭 `SynopStatus`(`u32`)로 변환
+- **`1032B` `!needs_drop` `ErrorSlot`** | `code: u32` + `len: u32` + `msg: [u8; 1024]`(최대 `1023B` + NUL). `dlclose`/`FreeLibrary` 시 소멸자 호출 0건
+- **진입부 가드 & 불투명 8B 핸들** | `require_non_null`, `require_slice`가 NULL을 거부하고 길이 `0`은 역참조 없이 안전한 `&[]` 반환; `synop_*_free`는 NULL 안전 무연산
+- **4계층 POD 레이아웃 잠금** | Rust `size_of`/`!needs_drop` → C99 `_Static_assert` & C++20 `static_assert` → C# `Unsafe.SizeOf<T>()` → Java 23 `ValueLayout` & `byteSize()`
 :::
 
 ```mermaid
 flowchart TD
-    subgraph SSOT["단일 진실 공급원 (synop-opschema)"]
-        ABI["SCHEMA_ABI_VERSION = 0x00010300<br/>코어 연산 63개 + 고정 #[repr(C)] 계약"]:::copper
-    end
+    SSOT["단일 진실 공급원: synop-opschema (SCHEMA_ABI_VERSION)"]:::copper
+    L1["1계층 Rust (synop-ffi): size_of 및 !needs_drop 컴파일 타임 단언"]:::teal
+    L2["2계층 C99 / C++20 (cpp/include): _Static_assert / static_assert"]:::teal
+    L3["3계층 C# / .NET / Unity: Unsafe.SizeOf<T>() 단위 검증"]:::teal
+    L4["4계층 Java 23 Panama / Kotlin: structLayout 및 byteSize() 검증"]:::teal
+    NAT["Python (PyO3) & TypeScript (Node-API v9): Rust ABI 직결"]:::copper
 
-    subgraph LOCK["6개 언어 대상 4계층 POD 레이아웃 잠금"]
-        L1["1계층: Rust (crates/synop-ffi)<br/>size_of 307개 + !needs_drop 106개 단언"]:::teal
-        L2["2계층: C99 / C++20 (cpp/include)<br/>SYNOP_STATIC_ASSERT 179개 + static_assert 255개"]:::teal
-        L3["3계층: C# / .NET / Unity (csharp)<br/>Unsafe.SizeOf&lt;T&gt;() 검증 189개"]:::teal
-        L4["4계층: Java 23 Panama / Kotlin (jvm)<br/>structLayout 180개 + byteSize() 검증 183개"]:::teal
-        NATIVE["Python (PyO3) &amp; TypeScript (napi-rs)<br/>Rust ABI 직결 + 공용 SSOT 연산 테이블"]:::copper
-    end
-
-    ABI --> L1
+    SSOT --> L1
     L1 --> L2
     L2 --> L3
     L2 --> L4
-    ABI --> NATIVE
+    SSOT --> NAT
 ```
 
 ---
 
-## 2. 왜 보호되지 않은 `extern "C"`가 프로덕션에서 실패하는가?
-
-Rust에서 패닉이 `extern "C"` 프레임을 넘어 언와인드되는 것은 미정의 동작(UB)입니다. C99, C++20(`-fno-exceptions -fno-rtti`), .NET, JVM 런타임은 Rust 스택 프레임을 해석할 수 없습니다.
-
-`dlclose`나 `FreeLibrary`로 라이브러리가 동적 언로드될 때는 스레드 로컬 오류 버퍼가 두 번째 위험 요소가 됩니다. TLS 슬롯이 소멸자가 있는 힙 `String`을 들고 있으면, 언로드 이후 스레드 종료 시 매핑 해제된 코드로 점프할 수 있습니다.
+## 4. 기존 방식과 차이
 
 :::compare
-@col bad 보호되지 않은 `extern "C"` 및 힙 TLS
-- Rust 내부 패닉이 `extern "C"`를 넘어 언와인드되어 UB나 즉시 프로세스 중단을 일으킵니다.
-- 검증 없는 원시 포인터 역참조가 JVM, CLR, Python, C++ 호스트를 세그폴트시킵니다.
-- 힙 할당 TLS `String` 버퍼의 소멸자가 `dlclose`/`FreeLibrary` 이후 크래시를 유발할 수 있습니다.
-- 한 헤더에서 패딩을 누락하면 언어 간 구조체 크기 불일치가 조용히 필드를 오염시킵니다.
-
-@col good `PanicFirewall` + 1032B `!needs_drop` TLS `ErrorSlot`
-- `ffi_guard`가 모든 패닉과 `Err`를 `catch_unwind` 안에서 포획해 `u32` `SynopStatus`를 반환합니다.
-- `NonNull` 가드가 모든 NULL 포인터·슬라이스를 `SYNOP_ERR_NULL_POINTER`(`1`)로 변환합니다.
-- `ErrorSlot`은 `const` 초기화되는 `Copy` `1032`바이트 구조체이며 `!needs_drop`이 컴파일 타임 증명됩니다.
-- 4계층 검증이 바이트 크기나 정렬 불일치를 컴파일 또는 테스트 시점에 즉시 차단합니다.
+- **보호 없는 `extern "C"` & 힙 TLS** | Rust 패닉이 경계를 넘어 UB로 프로세스를 즉시 종료합니다. 원시 포인터 검증이 없으면 JVM/CLR/Python 호스트가 세그폴트되며, 힙 TLS 소멸자는 `dlclose` 후 크래시를 일으킵니다.
+- **SynOP `PanicFirewall` + 4계층 POD 검증** | 모든 호출이 `ffi_guard`와 `NonNull` 가드를 통과해 구조화된 `SynopStatus`를 반환합니다. `1032B` `!needs_drop` TLS로 `dlclose`가 안전하며, 패딩·크기 어긋남은 컴파일·테스트 단계에서 즉시 실패합니다.
 :::
 
 ---
 
-## 3. 보호된 FFI 호출 흐름과 4계층 POD 잠금
+## 5. 실행 흐름과 6개 개발용 언어 매핑
 
-모든 FFI 호출은 결정론적 오류 슬롯 프로토콜을 따릅니다. `ffi_guard`는 Rust 본문 진입 전 해당 스레드의 `ErrorSlot`을 비워 이전 호출의 메시지가 누출되지 않게 합니다.
-
-보조 버퍼 `LAST_ERROR_BUF`(`UnsafeCell<[u8; 1024]>`)는 같은 스레드에서 동기적으로 복사된 NUL 종료 UTF-8 바이트를 보관합니다. `synop_last_error_utf8`이 반환한 포인터는 같은 스레드에서 다음 FFI 오류가 발생할 때까지 유효합니다.
+:::steps
+1. **Rust 레이아웃 잠금 (1계층)**: `#[repr(C)]` POD 구조체마다 `const _: () = { assert!(size_of::<T>() == N); assert!(!needs_drop::<T>()); };`로 크기와 무소멸성을 컴파일 타임에 확정합니다.
+2. **C99 / C++20 헤더 검증 (2계층)**: `generated/include/synop_abi.h`의 `SYNOP_STATIC_ASSERT`와 C++20 `static_assert`로 모든 필드 크기·오프셋 일치를 강제합니다(`-fno-exceptions -fno-rtti` 호환).
+3. **관리형 런타임 검증 (3·4계층)**: C#은 `Unsafe.SizeOf<T>()`로 blittable 구조체를, Java 23 Panama는 `MemoryLayout.structLayout(...)` + `byteSize()`로 다운콜 전 바이트 크기를 검증합니다.
+4. **보호된 런타임 호출 프로토콜**: 호스트가 `extern "C"` 함수를 호출하면 `ffi_guard`가 스레드 `ErrorSlot`을 비운 뒤 실행하고, 오류나 패닉 시 `SynopStatus`를 반환하며 호스트는 `synop_last_error_utf8(&len)`로 UTF-8 진단 메시지를 읽습니다.
+5. **6개 개발용 언어 동등 지원**: `1,798`개 C99 심볼과 `180`개 고정 POD는 **Rust · Python(`synop`) · TypeScript(`synop-node`) · C99/C++20 · C#/Unity · Java 23/Kotlin** 6개 언어 전체에서 동일한 상태 코드·에러 계약으로 동작합니다.
+:::
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Host as 호스트 (C / C++ / C# / Java)
     participant Firewall as PanicFirewall (ffi_guard)
-    participant Core as RustCore (synop-compute / rl)
+    participant Core as RustCore (synop-*)
     participant TLS as ErrorSlotTLS (1032B Copy)
 
-    Host->>Firewall: extern "C" 호출 (원시 포인터, 스칼라)
+    Host->>Firewall: extern C 호출 (원시 포인터, 스칼라)
     Firewall->>TLS: clear_last_error() -> ErrorSlot::EMPTY
     Firewall->>Core: catch_unwind(AssertUnwindSafe(f))
     alt 정상 성공
@@ -97,34 +100,27 @@ sequenceDiagram
         Core-->>Firewall: Err((code, msg))
         Firewall->>TLS: set_last_error(code, msg[..1023] + NUL)
         Firewall-->>Host: SynopStatus (1..6)
-        Host->>TLS: synop_last_error_utf8(&amp;len)
+        Host->>TLS: synop_last_error_utf8(&len)
     else Rust 패닉 포획
         Core-->>Firewall: Err(panic payload)
-        Firewall->>TLS: set_last_error(255, "Rust panic caught...")
+        Firewall->>TLS: set_last_error(255, panic message)
         Firewall-->>Host: SYNOP_ERR_PANIC (255)
-        Host->>TLS: synop_last_error_utf8(&amp;len)
+        Host->>TLS: synop_last_error_utf8(&len)
     end
 ```
 
-:::steps
-#### 1. `size_of`와 `!needs_drop`으로 Rust 레이아웃 잠금
-`crates/synop-ffi/src/*.rs`의 `#[repr(C)]` POD 구조체는 `const _: () = { assert!(core::mem::size_of::<T>() == N); assert!(!core::mem::needs_drop::<T>()); };` 단언을 포함합니다. 현재 `size_of` **307개**, `!needs_drop` **106개**가 컴파일 타임에 검증됩니다.
+---
 
-#### 2. C99 `_Static_assert`와 C++20 `static_assert`로 레이아웃 미러링
-`generated/include/synop_abi.h`는 `SYNOP_STATIC_ASSERT(cond, msg)`를 C99 `_Static_assert`와 C++20 `static_assert`로 정의합니다. `cpp/include/` 헤더들은 `SYNOP_STATIC_ASSERT` **179개**와 C++20 `static_assert` **255개**를 강제합니다.
+## 6. 현재 제약과 주의점
 
-#### 3. `Unsafe.SizeOf<T>()`로 C# blittable 구조체 검증
-`csharp/`의 관리형 P/Invoke 구조체는 C 전처리기 단언을 사용할 수 없습니다. `Stage0SmokeTests.cs` 같은 단위 테스트가 **189개**의 `Unsafe.SizeOf<T>()` 검사로 C99 바이트 크기 일치를 확인합니다.
-
-#### 4. `ValueLayout`과 `byteSize()`로 Java 23 Panama 레이아웃 강제
-`jvm/synop-java/src/main/java/rs/synop/nativeabi/*.java`는 명시적 `ValueLayout.*` 원시 타입으로 **180개**의 `MemoryLayout.structLayout(...)`을 선언합니다. JUnit 테스트는 다운콜 핸들 호출 전에 **183개**의 `byteSize()` 일치를 단언합니다.
-:::
+- **`panic = "abort"` 빌드 프로파일**: `ffi_guard`의 `catch_unwind`는 `panic = "unwind"`(기본값)에서만 패닉을 포획합니다. 릴리스 프로파일을 `panic = "abort"`로 바꾸면 패닉 발생 시 `SYNOP_ERR_PANIC`을 반환하지 않고 프로세스가 즉시 종료됩니다.
+- **오류 메시지 길이 및 수명**: `ErrorSlot`은 고정 `1032B`이므로 UTF-8 메시지가 `1023B`를 넘으면 끝이 잘립니다. 또한 `synop_last_error_utf8`가 반환한 포인터는 **같은 스레드에서 다음 FFI 오류가 발생하기 전까지만** 유효하므로 오래 보관하려면 호스트 측에 복사해야 합니다.
+- **호스트 버퍼 소유권**: `require_slice`/`require_slice_mut`는 NULL 및 길이 `0` 안전성만 보장합니다. 전달한 포인터가 실제로 `len`개 원소만큼 유효한 메모리를 가리키고 다른 스레드와 데이터 레이스가 없는지는 호출 측 언어(C/C++/C#/Java)의 계약입니다.
 
 ---
 
-## 4. `SynopStatus` 및 고정 레이아웃 POD 레퍼런스
+:::details 구현 명세 (`SynopStatus` 코드 · `ErrorSlot` · 대표 고정 POD)
 
-:::details 전체 `SynopStatus` 코드 및 검증된 고정 레이아웃 POD 예시
 | 심볼 / 구조체 | 값 / 크기 | 정렬 / 규칙 | 출처 / 검증 계층 |
 | :--- | :--- | :--- | :--- |
 | `SYNOP_OK` | `0u` | 정상 반환 | `firewall.rs`, `synop_c.h` |
@@ -135,15 +131,15 @@ sequenceDiagram
 | `SYNOP_ERR_COMPUTE` | `5u` | 일반 `ComputeError` 매핑 | `firewall.rs`, `synop_c.h` |
 | `SYNOP_ERR_RL` | `6u` | `framework` 피처 활성 시 RL 오류 | `firewall.rs`, `synop_c.h` |
 | `SYNOP_ERR_PANIC` | `255u` | `ffi_guard`의 `catch_unwind` 포획 | `firewall.rs`, `synop_c.h` |
-| `ErrorSlot` | `1032 B` | `Copy`, `!needs_drop`, 최대 1023B + NUL | `firewall.rs` (`size_of`, `!needs_drop`) |
+| `ErrorSlot` | `1032 B` | `Copy`, `!needs_drop`, 최대 `1023B` + NUL | `firewall.rs` |
 | `SynopDeviceHandle` | `8 B` | `kind: u32` + `id: u32` | `generated/include/synop_abi.h` |
-| `SynopNumericStatusInfo` | `12 B` | `align(4)`; `u32` 2개 + `u8` 플래그 4개 | `synop_c.h`, C# `Unsafe.SizeOf`, Java `ValueLayout` |
+| `SynopNumericStatusInfo` | `12 B` | `align(4)`; `u32` 2개 + `u8` 플래그 4개 | 4계층 검증 완료 |
 | `SynopVisionBox4` | `16 B` | `!needs_drop` 바운딩 박스 POD | `vision.rs`, `synop_c_vision.h` |
-| `SynopGrpoLossResult` | `40 B` | `align(8)`; `f64` / `double` 지표 5개 | `synop_c.h`, C# `Unsafe.SizeOf`, Java `ValueLayout` |
-| `SynopServeSamplingParams` | `48 B` | 샘플링 설정 POD | `serve.rs`, C# `Unsafe.SizeOf`, Java `ValueLayout` |
+| `SynopGrpoLossResult` | `40 B` | `align(8)`; `f64` 지표 5개 | 4계층 검증 완료 |
+| `SynopServeSamplingParams` | `48 B` | 샘플링 설정 POD | 4계층 검증 완료 |
 | `SynopTensorShapeSpec` | `72 B` | `dims[8]` (`i64`) + `rank: u8` + `_pad[7]` | `generated/include/synop_abi.h` |
-| `SynopRlFlowGrpoConfig` | `80 B` | Flow-GRPO 트레이너 설정 POD | `rl_trainers.rs` (`size_of`) |
+| `SynopRlFlowGrpoConfig` | `80 B` | Flow-GRPO 트레이너 설정 POD | `rl_trainers.rs` |
 | `SynopVisionLayerCatalog` | `128 B` | `!needs_drop` 비전 레이어 크기 표 | `vision.rs`, `synop_c_vision.h` |
 | `SynopTensorMetaInfo` | `184 B` | 텐서 메타데이터 스냅샷 POD | `tensor.rs`, `synop_c_tensor.h` |
-| `SynopModelCardInfo` | `208 B` | 모델 카드 요약 POD | `model.rs`, `synop_c_model.h`, C# `Unsafe.SizeOf` |
+| `SynopModelCardInfo` | `208 B` | 모델 카드 요약 POD | `model.rs`, `synop_c_model.h` |
 :::

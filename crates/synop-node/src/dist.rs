@@ -1676,13 +1676,59 @@ pub fn dist_runtime_catalog() -> DistRuntimeCatalog {
             "fsdp2_hsdp".to_string(),
             "dtensor".to_string(),
             "tensor_parallel".to_string(),
+            "async_tensor_parallel".to_string(),
             "sequence_parallel".to_string(),
             "ring_attention_cp".to_string(),
+            "zigzag_ring_cp".to_string(),
             "ulysses_cp".to_string(),
+            "hybrid_ulysses_ring_2d_cp".to_string(),
             "magisparse_cp".to_string(),
             "moe_ep".to_string(),
             "latent_moe_ep".to_string(),
             "pipeline_1f1b".to_string(),
+            "interleaved_1f1b_pp".to_string(),
+            "zero_bubble_pp".to_string(),
+            "dualpipe_pp".to_string(),
+            "pd_disaggregation".to_string(),
+            "dp_attn_ep_ffn".to_string(),
+            "cfg_parallel".to_string(),
+            "distrifusion_patch_cache".to_string(),
+            "spatial_halo_exchange".to_string(),
+            "dynamic_axial_parallel_pair".to_string(),
+            "auto_sharding_propagator".to_string(),
         ],
     }
+}
+
+#[napi]
+pub fn zero_bubble_pp_bubble_fraction(
+    num_stages: u32,
+    num_microbatches: u32,
+    variant: u32,
+) -> napi::Result<f64> {
+    let v = match variant {
+        0 => synop_dist::ZeroBubbleVariant::ZbH1,
+        1 => synop_dist::ZeroBubbleVariant::ZbH2,
+        _ => return Err(napi::Error::from_reason("variant must be 0 (ZbH1) or 1 (ZbH2)")),
+    };
+    let s = synop_dist::ZeroBubblePpSchedule::new(num_stages as usize, num_microbatches as usize, v)
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(s.bubble_fraction())
+}
+
+#[napi]
+pub fn dualpipe_bubble_fraction(num_stages: u32, num_microbatches: u32) -> napi::Result<f64> {
+    let s = synop_dist::DualPipeSchedule::new(num_stages as usize, num_microbatches as usize)
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(s.bubble_fraction())
+}
+
+#[napi]
+pub fn zigzag_chunk_pair(rank_pos: u32, cp_size: u32) -> napi::Result<Vec<u32>> {
+    if cp_size == 0 || rank_pos >= cp_size {
+        return Err(napi::Error::from_reason("requires 0 <= rank_pos < cp_size"));
+    }
+    let (e, l) =
+        synop_dist::ZigZagRingAttentionCp::chunk_pair(rank_pos as usize, cp_size as usize);
+    Ok(vec![e as u32, l as u32])
 }

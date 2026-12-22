@@ -18,27 +18,49 @@
 //!   ([`MoEAllToAllDispatcher`]), and Pipeline Parallel ([`PipelineSchedule1F1B`])
 //! - [`ddp`] & [`fsdp`]: Legacy 1D [`DdpGroup`] & [`FsdpShardedParam`] preserved for full compatibility
 
+pub mod auto_parallel;
 pub mod backend;
 pub mod ddp;
+pub mod domain_parallel;
 pub mod dtensor;
+pub mod dtype_compat;
 pub mod fsdp;
 pub mod fsdp2;
+pub mod llm_parallel;
 pub mod magisparse;
 pub mod mesh;
 pub mod nccl_sys;
 pub mod parallel;
+pub mod spmd;
 
+pub use auto_parallel::{
+    AutoShardingPropagator, AxisInterconnectSpec, CollectiveKind, InterconnectCostModel, IrOpKind,
+    RedistributeInsertion, ShardingGraphNode, ShardingPlan,
+};
 pub use backend::{
     CollectiveBackend, CommStreamPool, CommWorkHandle, InProcessCollectiveBackend,
     NcclCollectiveBackend, ReduceOp,
 };
 pub use ddp::DdpGroup;
+pub use domain_parallel::{
+    CfgParallelExecutor, DistriFusionPatchCache, DynamicAxialParallelPair, ModalityMeshPlanner,
+    ModalityPlacementPlan, RolloutLearnerResharder, SpatialHaloExchange,
+};
 pub use dtensor::{distribute_tensor, DTensor, DTensorSpec, Placement};
+pub use dtype_compat::{
+    DTypeCompatibilityResolver, DTypeConflictReason, DTypeFallbackPolicy, DTypeResolutionReport,
+    RuntimeSystemProfile,
+};
 pub use fsdp::FsdpShardedParam;
 pub use fsdp2::{
     fully_shard, CpuOffloadPolicy, Fsdp2StepTelemetry, Fsdp2UnitState, FullyShardConfig,
     FullyShardedModel, MixedPrecisionPolicy, MlpBlockUnit, ReshardAfterForwardPolicy,
     ShardableUnit, UnitParamSpec, UnitSavedCtx,
+};
+pub use llm_parallel::{
+    AdvancedPpAction, AsyncTensorParallelLinear, DpAttnEpFfnRouter, DualPipeSchedule,
+    HybridUlyssesRingCp, Interleaved1F1BSchedule, KvTransferPacket, PdDisaggregationCoordinator,
+    ZeroBubblePpSchedule, ZeroBubbleVariant, ZigZagRingAttentionCp,
 };
 pub use magisparse::{
     FragmentCausalBound, HierarchicalExchangeMode, HierarchicalExchangeStats,
@@ -52,3 +74,4 @@ pub use parallel::{
     PipelineAction, PipelineSchedule1F1B, RingAttentionCp, RowwiseParallelLinear,
     TensorParallelMlp, UlyssesAllToAllCp,
 };
+pub use spmd::{SpmdEnv, TcpStoreClient, TcpStoreServer};

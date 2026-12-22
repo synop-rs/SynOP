@@ -286,22 +286,31 @@ pub fn cascade_merge_lse(
             "cascade_merge_lse shape mismatch between stage 1 and stage 2",
         ));
     }
+    let orig_dtype = o1.dtype();
     let o_shape: Vec<i64> = o1.dims()[..o1.rank()].iter().map(|&d| d as i64).collect();
     let l_shape: Vec<i64> = lse1.dims()[..lse1.rank()].iter().map(|&d| d as i64).collect();
+    let (o1_f32, o2_f32);
+    let (o1_ref, o2_ref) = if orig_dtype != ScalarDType::F32 {
+        o1_f32 = o1.cast(ctx, ScalarDType::F32)?;
+        o2_f32 = o2.cast(ctx, ScalarDType::F32)?;
+        (&o1_f32, &o2_f32)
+    } else {
+        (o1, o2)
+    };
     let mut o_out = DenseTensor::allocate(ctx, &o_shape, ScalarDType::F32)?;
     let mut l_out = DenseTensor::allocate(ctx, &l_shape, ScalarDType::F32)?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_cascade_merge_lse(
             ctx.require_cpu_device()?,
-            o1,
+            o1_ref,
             lse1,
-            o2,
+            o2_ref,
             lse2,
             &mut o_out,
             &mut l_out,
         )?,
         DomainDispatchMode::NativeCuda => {
-            scuda::cuda_cascade_merge_lse(ctx, o1, lse1, o2, lse2, &mut o_out, &mut l_out)?
+            scuda::cuda_cascade_merge_lse(ctx, o1_ref, lse1, o2_ref, lse2, &mut o_out, &mut l_out)?
         }
         DomainDispatchMode::HostBridged => {
             return Err(ComputeError::InvalidArgument(
@@ -309,7 +318,12 @@ pub fn cascade_merge_lse(
             ))
         }
     }
-    Ok((o_out, l_out))
+    let o_final = if orig_dtype != ScalarDType::F32 {
+        o_out.cast(ctx, orig_dtype)?
+    } else {
+        o_out
+    };
+    Ok((o_final, l_out))
 }
 
 /// DeepSeek Absorbed MLA PagedAttention over compressed latent pages

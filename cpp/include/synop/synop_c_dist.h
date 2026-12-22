@@ -289,10 +289,44 @@ SynopStatus synop_dist_magisparse_plan_flop_imbalance_ratio(
     double* out_ratio
 );
 
-/* 8. NCCL Runtime Probe & 53-Symbol Runtime Catalog */
+/* 8. NCCL Runtime Probe & 82-Symbol Runtime Catalog */
 bool synop_dist_nccl_available(void);
 int32_t synop_dist_nccl_split_nocolor(void);
 SynopStatus synop_dist_runtime_catalog(SynopDistRuntimeCatalog* out);
+
+/* 9. Next-Gen LLM, Domain & Auto-Sharding Parallelism */
+SynopStatus synop_dist_zero_bubble_pp_bubble_fraction(
+    uint32_t num_stages,
+    uint32_t num_microbatches,
+    uint32_t variant,
+    double* out_bubble
+);
+SynopStatus synop_dist_dualpipe_bubble_fraction(
+    uint32_t num_stages,
+    uint32_t num_microbatches,
+    double* out_bubble
+);
+SynopStatus synop_dist_interleaved_1f1b_bubble_fraction(
+    uint32_t num_stages,
+    uint32_t num_microbatches,
+    uint32_t num_virtual_chunks,
+    double* out_bubble
+);
+SynopStatus synop_dist_zigzag_chunk_pair(
+    uint32_t rank_pos,
+    uint32_t cp_size,
+    uint32_t* out_early,
+    uint32_t* out_late
+);
+SynopStatus synop_dist_auto_sharding_dp_tp_mlp_comm_bytes(
+    uint32_t dp,
+    uint32_t tp,
+    uint32_t batch,
+    uint32_t d_model,
+    uint32_t d_ff,
+    uint64_t* out_comm_bytes,
+    uint32_t* out_insertions
+);
 
 #ifdef __cplusplus
 }

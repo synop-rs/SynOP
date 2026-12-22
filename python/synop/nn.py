@@ -134,6 +134,18 @@ NoiseInjectionConfig = _nn.NoiseInjectionConfig
 FlowChurnConfig = _nn.FlowChurnConfig
 DiffusionStepOptions = _nn.DiffusionStepOptions
 
+# Generalized Spatial, Multimodal Generation & 3D Geometric/Bio Attention
+SwinWindowAttention = _nn.SwinWindowAttention
+AxialAttention = _nn.AxialAttention
+MMDiTBlock = _nn.MMDiTBlock
+AudioVisualSyncBlock = _nn.AudioVisualSyncBlock
+CausalConv3d = _nn.CausalConv3d
+ConvTranspose1d = _nn.ConvTranspose1d
+SnakeActivation = _nn.SnakeActivation
+TriangleAttention = _nn.TriangleAttention
+TriangleMultiplicativeUpdate = _nn.TriangleMultiplicativeUpdate
+InvariantPointAttention = _nn.InvariantPointAttention
+
 __all__ = [
     "Linear", "Embedding", "RmsNorm", "LayerNorm", "GroupNorm", "BatchNorm1d",
     "BatchNorm2d", "InstanceNorm2d", "Conv1d", "Conv2d", "Conv3d", "ConvTranspose2d",
@@ -166,4 +178,7 @@ __all__ = [
     "HNetRaggedBackbone", "MtpDepthHead", "UniversalMoeRouter", "HybridSequenceBlock",
     "ResidualBlock", "UnaryPortAdapter", "PortCrossFusionBlock", "LutTokenCanonicalizer",
     "NoiseInjectionConfig", "FlowChurnConfig", "DiffusionStepOptions",
+    "SwinWindowAttention", "AxialAttention", "MMDiTBlock", "AudioVisualSyncBlock",
+    "CausalConv3d", "ConvTranspose1d", "SnakeActivation", "TriangleAttention",
+    "TriangleMultiplicativeUpdate", "InvariantPointAttention",
 ]

@@ -2,10 +2,11 @@
 
 #![allow(unused_imports)]
 use synop_compute::{
-    activation, add, cyclic_shift_2d, cyclic_shift_2d_tensor, interpolate_2d, permute_nd, sdpa,
-    slice_dim, transpose_12, window_partition_2d, window_partition_2d_tensor, window_reverse_2d,
-    window_reverse_2d_tensor, ActivationOp, ComputeContext, ComputeError, ComputeResult,
-    DenseTensor, InterpolateMode, PhiloxSampler,
+    activation, add, binary_broadcast, cat_dim, cyclic_shift_2d, cyclic_shift_2d_tensor,
+    index_select, interpolate_2d, matmul, mean_dim, permute_nd, sdpa, slice_dim, softmax,
+    transpose_12, window_partition_2d, window_partition_2d_tensor, window_reverse_2d,
+    window_reverse_2d_tensor, ActivationOp, BinaryBroadcastOp, ComputeContext, ComputeError,
+    ComputeResult, DenseTensor, InterpolateMode, PhiloxSampler,
 };
 use crate::parallel_chunks_mut_ctx;
 use synop_dtype::{PhiloxKey, RngDomain};
@@ -15,17 +16,6 @@ use synop_nn::module::{
     join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket, UnaryModule,
 };
 use synop_nn::vision_norm::{Conv2d, LayerNorm};
-
-#[inline]
-fn silu_f32(x: f32) -> f32 {
-    x / (1.0 + (-x).exp())
-}
-
-#[inline]
-fn sigmoid_f32(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
-
 
 // ============================================================================
 // 1. LayerScale2d & SqueezeExcite2d (`timm.layers`)
@@ -46,40 +36,12 @@ impl LayerScale2d {
     }
 
     pub fn forward_nchw(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        let d = x.dims();
-        let (n, c, h, w) = (d[0], d[1], d[2], d[3]);
-        let xh = x.to_vec::<f32>(ctx)?;
-        let gh = self.gamma.to_vec::<f32>(ctx)?;
-        let hw = h * w;
-        let mut out = vec![0.0f32; xh.len()];
-        for b in 0..n {
-            for ch in 0..c {
-                let g = gh[ch];
-                let base = (b * c + ch) * hw;
-                for p in 0..hw {
-                    out[base + p] = xh[base + p] * g;
-                }
-            }
-        }
-        DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64, h as i64, w as i64], &out)
+        let g4d = self.gamma.reshape(&[1, self.channels as i64, 1, 1])?;
+        binary_broadcast(ctx, x, &g4d, BinaryBroadcastOp::Mul)
     }
 
     pub fn forward_last_dim(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        let r = x.rank();
-        let dims = &x.dims()[..r];
-        let c = self.channels;
-        let rows = x.numel() / c;
-        let xh = x.to_vec::<f32>(ctx)?;
-        let gh = self.gamma.to_vec::<f32>(ctx)?;
-        let mut out = vec![0.0f32; xh.len()];
-        for row in 0..rows {
-            let base = row * c;
-            for ch in 0..c {
-                out[base + ch] = xh[base + ch] * gh[ch];
-            }
-        }
-        let i64_d: Vec<i64> = dims.iter().map(|&v| v as i64).collect();
-        DenseTensor::from_f32_slice(ctx, &i64_d, &out)
+        binary_broadcast(ctx, x, &self.gamma, BinaryBroadcastOp::Mul)
     }
 }
 
@@ -122,41 +84,14 @@ impl SqueezeExcite2d {
     pub fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         let d = x.dims();
         let (n, c, h, w) = (d[0], d[1], d[2], d[3]);
-        let hw = h * w;
-        let xh = x.to_vec::<f32>(ctx)?;
-
-        let mut gap = vec![0.0f32; n * c];
-        let inv_hw = 1.0 / (hw as f32);
-        for b in 0..n {
-            for ch in 0..c {
-                let base = (b * c + ch) * hw;
-                let sum: f32 = xh[base..base + hw].iter().copied().sum();
-                gap[b * c + ch] = sum * inv_hw;
-            }
-        }
-        let gap_t = DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64], &gap)?;
-        let h1 = self.fc_reduce.forward_infer(ctx, &gap_t)?.to_vec::<f32>(ctx)?;
-        let h1_act: Vec<f32> = h1.into_iter().map(silu_f32).collect();
-        let h1_t = DenseTensor::from_f32_slice(ctx, &[n as i64, self.rd_channels as i64], &h1_act)?;
-        let gates: Vec<f32> = self
-            .fc_expand
-            .forward_infer(ctx, &h1_t)?
-            .to_vec::<f32>(ctx)?
-            .into_iter()
-            .map(sigmoid_f32)
-            .collect();
-
-        let mut out = vec![0.0f32; xh.len()];
-        for b in 0..n {
-            for ch in 0..c {
-                let g = gates[b * c + ch];
-                let base = (b * c + ch) * hw;
-                for p in 0..hw {
-                    out[base + p] = xh[base + p] * g;
-                }
-            }
-        }
-        DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64, h as i64, w as i64], &out)
+        let x_flat = x.reshape(&[n as i64, c as i64, (h * w) as i64])?;
+        let gap_t = mean_dim(ctx, &x_flat, 2, false)?;
+        let h1 = self.fc_reduce.forward_infer(ctx, &gap_t)?;
+        let h1_act = activation(ctx, &h1, ActivationOp::Silu)?;
+        let h2 = self.fc_expand.forward_infer(ctx, &h1_act)?;
+        let gates = activation(ctx, &h2, ActivationOp::Sigmoid)?
+            .reshape(&[n as i64, c as i64, 1, 1])?;
+        binary_broadcast(ctx, x, &gates, BinaryBroadcastOp::Mul)
     }
 }
 
@@ -507,37 +442,21 @@ impl PortModule for ConvNeXtBlock {
                 y_nhwc.reshape(&[rows as i64, c as i64])?,
             ));
         }
-        let xh = x.to_vec::<f32>(ctx)?;
-        let mut nchw = vec![0.0f32; b * c * hw];
-        for bi in 0..b {
-            for pos in 0..hw {
-                let r = (bi * hw + pos).min(rows - 1);
-                for ch in 0..c {
-                    nchw[(bi * c + ch) * hw + pos] = xh[r * c + ch];
-                }
-            }
+        let pad_rows = b * hw - rows;
+        let last_row = slice_dim(ctx, x, 0, rows - 1, rows)?;
+        let mut parts: Vec<&DenseTensor> = Vec::with_capacity(1 + pad_rows);
+        parts.push(x);
+        for _ in 0..pad_rows {
+            parts.push(&last_row);
         }
-        let t4 = DenseTensor::from_f32_slice(
-            ctx,
-            &[b as i64, c as i64, self.grid_h as i64, self.grid_w as i64],
-            &nchw,
-        )?;
-        let y4 = self.forward_nchw_with_overlay(ctx, &t4, prefix, overlay)?.to_vec::<f32>(ctx)?;
-        let mut y2 = vec![0.0f32; rows * c];
-        for bi in 0..b {
-            for pos in 0..hw {
-                let r = bi * hw + pos;
-                if r < rows {
-                    for ch in 0..c {
-                        y2[r * c + ch] = y4[(bi * c + ch) * hw + pos];
-                    }
-                }
-            }
-        }
-        Ok(TensorPacket::single(
-            TensorPacket::PORT_OUTPUT,
-            DenseTensor::from_f32_slice(ctx, &[rows as i64, c as i64], &y2)?,
-        ))
+        let x_padded = cat_dim(ctx, &parts, 0)?;
+        let nhwc = x_padded.reshape(&[b as i64, self.grid_h as i64, self.grid_w as i64, c as i64])?;
+        let nchw = permute_nd(ctx, &nhwc, &[0, 3, 1, 2])?;
+        let y4 = self.forward_nchw_with_overlay(ctx, &nchw, prefix, overlay)?;
+        let y_nhwc = permute_nd(ctx, &y4, &[0, 2, 3, 1])?
+            .reshape(&[(b * hw) as i64, c as i64])?;
+        let y2 = slice_dim(ctx, &y_nhwc, 0, 0, rows)?;
+        Ok(TensorPacket::single(TensorPacket::PORT_OUTPUT, y2))
     }
 }
 
@@ -626,56 +545,62 @@ impl SwinTransformerBlock {
         let wins_t = window_partition_2d_tensor(ctx, &shifted_t, b, h, w, c, ws)?;
         let n_wins = (b * (h / ws) * (w / ws)).max(1);
         let win_2d = wins_t.reshape(&[(n_wins * ws2) as i64, c as i64])?;
-        let qkv = self.qkv.forward_infer(ctx, &win_2d)?.to_vec::<f32>(ctx)?;
-        let rpb = self.rel_pos_bias_table.to_vec::<f32>(ctx)?;
+        let qkv_3d = self
+            .qkv
+            .forward_infer(ctx, &win_2d)?
+            .reshape(&[n_wins as i64, ws2 as i64, (3 * c) as i64])?;
         let rel_w = 2 * ws - 1;
         let num_heads = self.num_heads;
+        let nh = n_wins * num_heads;
 
-        let mut attn_out = vec![0.0f32; n_wins * ws2 * c];
-        parallel_chunks_mut_ctx(ctx, &mut attn_out, c, 4, |wq, out_row| {
-            let wi = wq / ws2;
-            let qi = wq % ws2;
-            let qy = qi / ws;
-            let qx = qi % ws;
-            let mut scores = vec![0.0f32; ws2];
-            for hd in 0..num_heads {
-                let q_off = (wi * ws2 + qi) * 3 * c + hd * head_dim;
-                let mut max_s = f32::NEG_INFINITY;
-                for ki in 0..ws2 {
-                    let ky = ki / ws;
-                    let kx = ki % ws;
-                    let k_off = (wi * ws2 + ki) * 3 * c + c + hd * head_dim;
-                    let mut dot = 0.0f32;
-                    for d_i in 0..head_dim {
-                        dot += qkv[q_off + d_i] * qkv[k_off + d_i];
-                    }
-                    let ry = (qy + ws - 1) - ky;
-                    let rx = (qx + ws - 1) - kx;
-                    let bias = rpb[(ry * rel_w + rx) * num_heads + hd];
-                    let s = dot * scale + bias;
-                    scores[ki] = s;
-                    if s > max_s {
-                        max_s = s;
-                    }
-                }
-                let mut denom = 0.0f32;
-                for s in scores.iter_mut() {
-                    *s = (*s - max_s).exp();
-                    denom += *s;
-                }
-                let inv = 1.0 / denom.max(1e-9);
-                let head_out = &mut out_row[hd * head_dim..(hd + 1) * head_dim];
-                for ki in 0..ws2 {
-                    let p = scores[ki] * inv;
-                    let v_off = (wi * ws2 + ki) * 3 * c + 2 * c + hd * head_dim;
-                    for d_i in 0..head_dim {
-                        head_out[d_i] += p * qkv[v_off + d_i];
-                    }
-                }
+        // 100% device-resident Swin Window Attention (zero D2H)
+        let q_b = permute_nd(
+            ctx,
+            &slice_dim(ctx, &qkv_3d, 2, 0, c)?
+                .reshape(&[n_wins as i64, ws2 as i64, num_heads as i64, head_dim as i64])?,
+            &[0, 2, 1, 3],
+        )?
+        .reshape(&[nh as i64, ws2 as i64, head_dim as i64])?;
+        let k_b = permute_nd(
+            ctx,
+            &slice_dim(ctx, &qkv_3d, 2, c, 2 * c)?
+                .reshape(&[n_wins as i64, ws2 as i64, num_heads as i64, head_dim as i64])?,
+            &[0, 2, 1, 3],
+        )?
+        .reshape(&[nh as i64, ws2 as i64, head_dim as i64])?;
+        let v_b = permute_nd(
+            ctx,
+            &slice_dim(ctx, &qkv_3d, 2, 2 * c, 3 * c)?
+                .reshape(&[n_wins as i64, ws2 as i64, num_heads as i64, head_dim as i64])?,
+            &[0, 2, 1, 3],
+        )?
+        .reshape(&[nh as i64, ws2 as i64, head_dim as i64])?;
+
+        let scale_t = DenseTensor::from_f32_slice(ctx, &[1], &[scale])?;
+        let scores = binary_broadcast(ctx, &matmul(ctx, &q_b, &k_b, true)?, &scale_t, BinaryBroadcastOp::Mul)?
+            .reshape(&[n_wins as i64, num_heads as i64, ws2 as i64, ws2 as i64])?;
+
+        let mut rel_idx = Vec::with_capacity(ws2 * ws2);
+        for qi in 0..ws2 {
+            let (qy, qx) = (qi / ws, qi % ws);
+            for ki in 0..ws2 {
+                let (ky, kx) = (ki / ws, ki % ws);
+                let ry = (qy + ws - 1) - ky;
+                let rx = (qx + ws - 1) - kx;
+                rel_idx.push((ry * rel_w + rx) as u32);
             }
-        });
-
-        let ao_t = DenseTensor::from_f32_slice(ctx, &[(n_wins * ws2) as i64, c as i64], &attn_out)?;
+        }
+        let rel_idx_t = DenseTensor::from_u32_slice(ctx, &[rel_idx.len() as i64], &rel_idx)?;
+        let rbias_gathered = index_select(ctx, &self.rel_pos_bias_table, 0, &rel_idx_t)?;
+        let rbias = permute_nd(ctx, &rbias_gathered, &[1, 0])?
+            .reshape(&[1, num_heads as i64, ws2 as i64, ws2 as i64])?;
+        let logits = binary_broadcast(ctx, &scores, &rbias, BinaryBroadcastOp::Add)?
+            .reshape(&[nh as i64, ws2 as i64, ws2 as i64])?;
+        let probs = softmax(ctx, &logits)?;
+        let ao_4d = matmul(ctx, &probs, &v_b, false)?
+            .reshape(&[n_wins as i64, num_heads as i64, ws2 as i64, head_dim as i64])?;
+        let ao_t = permute_nd(ctx, &ao_4d, &[0, 2, 1, 3])?
+            .reshape(&[(n_wins * ws2) as i64, c as i64])?;
         let proj_t = self
             .proj
             .forward_infer(ctx, &ao_t)?

@@ -561,4 +561,358 @@ public final class AttentionModules {
             }
         }
     }
+
+    // =========================================================================
+    // Generalized Spatial, Multimodal Generation & 3D Geometric/Bio Attention
+    // =========================================================================
+
+    public record TensorPair(Tensor first, Tensor second) {}
+
+    public static final class SwinWindowAttention implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private SwinWindowAttention(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<SwinWindowAttention> create(
+                long dModel, long nHeads, long windowSize, long shiftSize, long seed) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_SWIN_WINDOW_ATTN_NEW.invokeExact(
+                        dModel, nHeads, windowSize, shiftSize, seed, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new SwinWindowAttention(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<Tensor> forward(Tensor x) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_SWIN_WINDOW_ATTN_FORWARD.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(x), out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(NnTensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_SWIN_WINDOW_ATTN_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
+
+    public static final class AxialAttention implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private AxialAttention(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<AxialAttention> create(
+                long dModel, long nHeads, boolean includeTimeAxis, boolean causalTime, long seed) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_AXIAL_ATTN_NEW.invokeExact(
+                        dModel, nHeads, includeTimeAxis, causalTime, seed, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new AxialAttention(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<Tensor> forward2d(Tensor x) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_AXIAL_ATTN_FORWARD_2D.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(x), out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(NnTensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<Tensor> forward3d(Tensor x) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_AXIAL_ATTN_FORWARD_3D.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(x), out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(NnTensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_AXIAL_ATTN_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
+
+    public static final class MMDiTBlock implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private MMDiTBlock(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<MMDiTBlock> create(
+                long dModel, long dCond, long nHeads, long dFf, boolean qkNorm, long seed) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_MMDIT_BLOCK_NEW.invokeExact(
+                        dModel, dCond, nHeads, dFf, qkNorm, seed, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new MMDiTBlock(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<TensorPair> forward(Tensor streamA, Tensor streamB, Tensor cond) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment oa = arena.allocate(ValueLayout.ADDRESS);
+                MemorySegment ob = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_MMDIT_BLOCK_FORWARD.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(streamA), NnTensorBridge.unwrap(streamB),
+                        NnTensorBridge.unwrap(cond), oa, ob);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new TensorPair(
+                                NnTensorBridge.wrap(oa.get(ValueLayout.ADDRESS, 0L)),
+                                NnTensorBridge.wrap(ob.get(ValueLayout.ADDRESS, 0L))))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_MMDIT_BLOCK_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
+
+    public static final class AudioVisualSyncBlock implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private AudioVisualSyncBlock(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<AudioVisualSyncBlock> create(
+                long dModel, long nHeads, float temporalSigma, long seed) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_AUDIOVISUAL_SYNC_NEW.invokeExact(
+                        dModel, nHeads, temporalSigma, seed, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new AudioVisualSyncBlock(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<TensorPair> forward(Tensor video, Tensor audio) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment ov = arena.allocate(ValueLayout.ADDRESS);
+                MemorySegment oa = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_AUDIOVISUAL_SYNC_FORWARD.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(video), NnTensorBridge.unwrap(audio), ov, oa);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new TensorPair(
+                                NnTensorBridge.wrap(ov.get(ValueLayout.ADDRESS, 0L)),
+                                NnTensorBridge.wrap(oa.get(ValueLayout.ADDRESS, 0L))))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_AUDIOVISUAL_SYNC_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
+
+    public static final class CausalConv3d implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private CausalConv3d(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<CausalConv3d> create(
+                long inChannels, long outChannels, long kt, long kh, long kw,
+                long st, long sh, long sw, long padH, long padW, boolean withBias, long seed) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_CAUSAL_CONV3D_NEW.invokeExact(
+                        inChannels, outChannels, kt, kh, kw, st, sh, sw, padH, padW, withBias, seed, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new CausalConv3d(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<Tensor> forward(Tensor x) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_CAUSAL_CONV3D_FORWARD.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(x), out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(NnTensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_CAUSAL_CONV3D_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
+
+    public static final class ConvTranspose1d implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private ConvTranspose1d(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<ConvTranspose1d> create(
+                long inChannels, long outChannels, long kernelSize, long stride,
+                long padding, long outputPadding, boolean withBias, long seed) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_CONV_TRANSPOSE1D_NEW.invokeExact(
+                        inChannels, outChannels, kernelSize, stride, padding, outputPadding, withBias, seed, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new ConvTranspose1d(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<Tensor> forward(Tensor x) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_CONV_TRANSPOSE1D_FORWARD.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(x), out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(NnTensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_CONV_TRANSPOSE1D_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
+
+    public static final class SnakeActivation implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private SnakeActivation(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<SnakeActivation> create(long channels) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_SNAKE_ACTIVATION_NEW.invokeExact(channels, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new SnakeActivation(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<Tensor> forward(Tensor x) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_SNAKE_ACTIVATION_FORWARD.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(x), out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(NnTensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_SNAKE_ACTIVATION_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
+
+    public static final class TriangleAttention implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private TriangleAttention(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<TriangleAttention> create(
+                long cZ, long cHidden, long nHeads, boolean endingNode, long seed) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_TRIANGLE_ATTN_NEW.invokeExact(
+                        cZ, cHidden, nHeads, endingNode, seed, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new TriangleAttention(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<Tensor> forward(Tensor z) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_TRIANGLE_ATTN_FORWARD.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(z), out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(NnTensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_TRIANGLE_ATTN_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
+
+    public static final class TriangleMultiplicativeUpdate implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private TriangleMultiplicativeUpdate(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<TriangleMultiplicativeUpdate> create(
+                long cZ, long cHidden, boolean incoming, long seed) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_TRIANGLE_MULT_NEW.invokeExact(
+                        cZ, cHidden, incoming, seed, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new TriangleMultiplicativeUpdate(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<Tensor> forward(Tensor z) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_TRIANGLE_MULT_FORWARD.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(z), out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(NnTensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_TRIANGLE_MULT_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
+
+    public static final class InvariantPointAttention implements AutoCloseable {
+        private final AtomicReference<MemorySegment> handle;
+        private InvariantPointAttention(MemorySegment h) { this.handle = new AtomicReference<>(h); }
+        public static SynopResult<InvariantPointAttention> create(
+                long cS, long cZ, long cHidden, long nHeads, long nQkPoints, long nVPoints, long seed) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int s = (int) NativeNn.SYNOP_NN_IPA_NEW.invokeExact(
+                        cS, cZ, cHidden, nHeads, nQkPoints, nVPoints, seed, out);
+                return s == SynopStatus.OK.code()
+                        ? SynopResult.ok(new InvariantPointAttention(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(s);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        public SynopResult<Tensor> forward(Tensor s, Tensor z, Tensor quats, Tensor trans) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+                int st = (int) NativeNn.SYNOP_NN_IPA_FORWARD.invokeExact(
+                        handle.get(), NnTensorBridge.unwrap(s), NnTensorBridge.unwrap(z),
+                        NnTensorBridge.unwrap(quats), NnTensorBridge.unwrap(trans), out);
+                return st == SynopStatus.OK.code()
+                        ? SynopResult.ok(NnTensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)))
+                        : SynopResult.fromNativeError(st);
+            } catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+        }
+        @Override public void close() {
+            MemorySegment h = handle.getAndSet(MemorySegment.NULL);
+            if (!h.equals(MemorySegment.NULL)) {
+                try { NativeNn.SYNOP_NN_IPA_FREE.invokeExact(h); }
+                catch (Throwable t) { throw NativeCore.wrapThrowable(t); }
+            }
+        }
+    }
 }

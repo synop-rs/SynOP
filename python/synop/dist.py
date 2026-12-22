@@ -28,6 +28,11 @@ plan_magisparse_cp = _d.plan_magisparse_cp
 analyze_hierarchical_kv_exchange = _d.analyze_hierarchical_kv_exchange
 nccl_available = _d.nccl_available
 nccl_abi_info = _d.nccl_abi_info
+zero_bubble_pp_bubble_fraction = _d.zero_bubble_pp_bubble_fraction
+dualpipe_bubble_fraction = _d.dualpipe_bubble_fraction
+interleaved_1f1b_bubble_fraction = _d.interleaved_1f1b_bubble_fraction
+zigzag_chunk_pair = _d.zigzag_chunk_pair
+auto_sharding_dp_tp_mlp_comm_bytes = _d.auto_sharding_dp_tp_mlp_comm_bytes
 
 __all__ = [
     "NCCL_SPLIT_NOCOLOR",
@@ -54,4 +59,9 @@ __all__ = [
     "analyze_hierarchical_kv_exchange",
     "nccl_available",
     "nccl_abi_info",
+    "zero_bubble_pp_bubble_fraction",
+    "dualpipe_bubble_fraction",
+    "interleaved_1f1b_bubble_fraction",
+    "zigzag_chunk_pair",
+    "auto_sharding_dp_tp_mlp_comm_bytes",
 ]

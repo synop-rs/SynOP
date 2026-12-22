@@ -11,9 +11,10 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    activation, matmul_ex, ActivationOp, ComputeContext, ComputeError, ComputeResult, DenseTensor,
+    activation, add, binary_broadcast, cascade_merge_lse, cat_dim, index_select, matmul_ex,
+    permute_nd, scatter_add_dim, sdpa, slice_dim, ActivationOp, BinaryBroadcastOp, ComputeContext,
+    ComputeError, ComputeResult, DenseTensor,
 };
-use synop_dtype::ScalarDType;
 
 use crate::backend::{clone_device_tensor, upload_raw_bytes, ReduceOp};
 use crate::dtensor::tensor_shape;
@@ -102,13 +103,14 @@ impl ColwiseParallelLinear {
                 let sub_ctxs = select_ctxs(ctxs, &g.global_ranks);
                 let mut sub_in = Vec::with_capacity(tp_size);
                 let mut sub_out = Vec::with_capacity(tp_size);
+                let dtype = inputs[0].dtype();
                 for &gr in &g.global_ranks {
                     let slot = mesh_slot(&self.mesh, gr);
                     sub_in.push(inputs[slot].reshape(&[local_numel as i64])?);
                     sub_out.push(DenseTensor::allocate(
                         &ctxs[gr],
                         &[(local_numel * tp_size) as i64],
-                        ScalarDType::F32,
+                        dtype,
                     )?);
                 }
                 g.backend.all_gather(&sub_ctxs, &sub_in, &mut sub_out)?;
@@ -235,13 +237,14 @@ impl RowwiseParallelLinear {
                 let sub_ctxs = select_ctxs(ctxs, &g.global_ranks);
                 let mut sub_in = Vec::with_capacity(tp_size);
                 let mut sub_out = Vec::with_capacity(tp_size);
+                let dtype = partials[0].dtype();
                 for &gr in &g.global_ranks {
                     let slot = mesh_slot(&self.mesh, gr);
                     sub_in.push(partials[slot].reshape(&[(tokens * self.out_features) as i64])?);
                     sub_out.push(DenseTensor::allocate(
                         &ctxs[gr],
                         &[shard_numel as i64],
-                        ScalarDType::F32,
+                        dtype,
                     )?);
                 }
                 g.backend
@@ -390,116 +393,67 @@ impl RingAttentionCp {
             dims[2] as usize,
             dims[3] as usize,
         );
-        let scale = 1.0f32 / (d as f32).sqrt();
+        let flat_len = (b * s_loc * h * d) as i64;
         let mut out_by_slot: Vec<Option<DenseTensor>> = (0..w_world).map(|_| None).collect();
 
         for g in self.mesh.axis_groups(self.cp_axis) {
             let sub_ctxs = select_ctxs(ctxs, &g.global_ranks);
+            // Device-resident [B, S_loc, H, D] -> [B, H, S_loc, D] via permute_nd (zero D2H)
+            let mut q_bhsd = Vec::with_capacity(cp_size);
             let mut cur_k = Vec::with_capacity(cp_size);
             let mut cur_v = Vec::with_capacity(cp_size);
-            let mut q_host = Vec::with_capacity(cp_size);
-
             for &gr in &g.global_ranks {
                 let slot = mesh_slot(&self.mesh, gr);
-                q_host.push(q_chunks[slot].to_f32_vec(&ctxs[gr])?);
-                let kr = k_chunks[slot].to_f32_vec(&ctxs[gr])?;
-                let vr = v_chunks[slot].to_f32_vec(&ctxs[gr])?;
-                cur_k.push(DenseTensor::from_f32_slice(
-                    &ctxs[gr],
-                    &[(b * s_loc * h * d) as i64],
-                    &kr,
-                )?);
-                cur_v.push(DenseTensor::from_f32_slice(
-                    &ctxs[gr],
-                    &[(b * s_loc * h * d) as i64],
-                    &vr,
-                )?);
+                q_bhsd.push(permute_nd(&ctxs[gr], &q_chunks[slot], &[0, 2, 1, 3])?);
+                let kb = permute_nd(&ctxs[gr], &k_chunks[slot], &[0, 2, 1, 3])?;
+                let vb = permute_nd(&ctxs[gr], &v_chunks[slot], &[0, 2, 1, 3])?;
+                cur_k.push(kb.reshape(&[flat_len])?);
+                cur_v.push(vb.reshape(&[flat_len])?);
             }
 
-            // Per-rank online softmax accumulators: m[b, sq, h], l[b, sq, h], acc[b, sq, h, d].
-            let mut m_state = vec![vec![f32::NEG_INFINITY; b * s_loc * h]; cp_size];
-            let mut l_state = vec![vec![0.0f32; b * s_loc * h]; cp_size];
-            let mut acc_state = vec![vec![0.0f32; b * s_loc * h * d]; cp_size];
+            // Per-rank device-resident (out [B, H, S_loc, D], lse [B, H, S_loc]) accumulators
+            let mut acc_state: Vec<Option<(DenseTensor, DenseTensor)>> =
+                (0..cp_size).map(|_| None).collect();
 
             for round in 0..cp_size {
                 for pos in 0..cp_size {
                     let kv_src_pos = (pos + cp_size - round) % cp_size;
-                    let k_vec = cur_k[pos].to_f32_vec(&sub_ctxs[pos])?;
-                    let v_vec = cur_v[pos].to_f32_vec(&sub_ctxs[pos])?;
-                    let q_vec = &q_host[pos];
-
-                    for bi in 0..b {
-                        for hi in 0..h {
-                            for sq in 0..s_loc {
-                                let q_global = pos * s_loc + sq;
-                                let q_off = ((bi * s_loc + sq) * h + hi) * d;
-                                let state_idx = (bi * s_loc + sq) * h + hi;
-
-                                let mut block_max = f32::NEG_INFINITY;
-                                let mut scores = vec![f32::NEG_INFINITY; s_loc];
-                                for sk in 0..s_loc {
-                                    let k_global = kv_src_pos * s_loc + sk;
-                                    if self.causal && k_global > q_global {
-                                        continue;
-                                    }
-                                    let k_off = ((bi * s_loc + sk) * h + hi) * d;
-                                    let mut dot = 0.0f32;
-                                    for di in 0..d {
-                                        dot += q_vec[q_off + di] * k_vec[k_off + di];
-                                    }
-                                    let s_val = dot * scale;
-                                    scores[sk] = s_val;
-                                    if s_val > block_max {
-                                        block_max = s_val;
-                                    }
-                                }
-                                if block_max == f32::NEG_INFINITY {
-                                    continue;
-                                }
-                                let old_m = m_state[pos][state_idx];
-                                let new_m = old_m.max(block_max);
-                                let alpha = if old_m == f32::NEG_INFINITY {
-                                    0.0
-                                } else {
-                                    (old_m - new_m).exp()
-                                };
-                                let mut block_sum = 0.0f32;
-                                for di in 0..d {
-                                    acc_state[pos][q_off + di] *= alpha;
-                                }
-                                for sk in 0..s_loc {
-                                    if scores[sk] == f32::NEG_INFINITY {
-                                        continue;
-                                    }
-                                    let w = (scores[sk] - new_m).exp();
-                                    block_sum += w;
-                                    let v_off = ((bi * s_loc + sk) * h + hi) * d;
-                                    for di in 0..d {
-                                        acc_state[pos][q_off + di] += w * v_vec[v_off + di];
-                                    }
-                                }
-                                l_state[pos][state_idx] = l_state[pos][state_idx] * alpha + block_sum;
-                                m_state[pos][state_idx] = new_m;
-                            }
-                        }
+                    // Strictly future KV block in causal RingAttention contributes 0 — skip compute!
+                    if self.causal && kv_src_pos > pos {
+                        continue;
                     }
+                    let is_causal_block = self.causal && (kv_src_pos == pos);
+                    let k_4d =
+                        cur_k[pos].reshape(&[b as i64, h as i64, s_loc as i64, d as i64])?;
+                    let v_4d =
+                        cur_v[pos].reshape(&[b as i64, h as i64, s_loc as i64, d as i64])?;
+                    let (blk_out, blk_lse) = sdpa(
+                        &sub_ctxs[pos],
+                        &q_bhsd[pos],
+                        &k_4d,
+                        &v_4d,
+                        is_causal_block,
+                    )?;
+                    acc_state[pos] = match acc_state[pos].take() {
+                        None => Some((blk_out, blk_lse)),
+                        Some((prev_o, prev_lse)) => Some(cascade_merge_lse(
+                            &sub_ctxs[pos],
+                            &prev_o,
+                            &prev_lse,
+                            &blk_out,
+                            &blk_lse,
+                        )?),
+                    };
                 }
 
-                // Ring-rotate (K, V) to next rank `(pos + 1) % cp_size` via `send_recv_ring`.
+                // Ring-rotate device-resident (K, V) to next rank `(pos + 1) % cp_size` via `send_recv_ring`.
                 if round + 1 < cp_size {
+                    let dtype = q_chunks[0].dtype();
                     let mut next_k = Vec::with_capacity(cp_size);
                     let mut next_v = Vec::with_capacity(cp_size);
                     for c in &sub_ctxs {
-                        next_k.push(DenseTensor::allocate(
-                            c,
-                            &[(b * s_loc * h * d) as i64],
-                            ScalarDType::F32,
-                        )?);
-                        next_v.push(DenseTensor::allocate(
-                            c,
-                            &[(b * s_loc * h * d) as i64],
-                            ScalarDType::F32,
-                        )?);
+                        next_k.push(DenseTensor::allocate(c, &[flat_len], dtype)?);
+                        next_v.push(DenseTensor::allocate(c, &[flat_len], dtype)?);
                     }
                     g.backend.send_recv_ring(&sub_ctxs, &cur_k, &mut next_k, 1)?;
                     g.backend.send_recv_ring(&sub_ctxs, &cur_v, &mut next_v, 1)?;
@@ -508,31 +462,19 @@ impl RingAttentionCp {
                 }
             }
 
-            // Finalize `out = acc / l` on each rank.
+            // Permute [B, H, S_loc, D] -> [B, S_loc, H, D] strictly on device (zero D2H)
+            let dtype = q_chunks[0].dtype();
             for (pos, &gr) in g.global_ranks.iter().enumerate() {
-                let mut out_v = vec![0.0f32; b * s_loc * h * d];
-                for bi in 0..b {
-                    for sq in 0..s_loc {
-                        for hi in 0..h {
-                            let st = (bi * s_loc + sq) * h + hi;
-                            let inv_l = if l_state[pos][st] > 0.0 {
-                                1.0 / l_state[pos][st]
-                            } else {
-                                0.0
-                            };
-                            let off = st * d;
-                            for di in 0..d {
-                                out_v[off + di] = acc_state[pos][off + di] * inv_l;
-                            }
-                        }
-                    }
-                }
                 let slot = mesh_slot(&self.mesh, gr);
-                out_by_slot[slot] = Some(DenseTensor::from_f32_slice(
-                    &ctxs[gr],
-                    &[b as i64, s_loc as i64, h as i64, d as i64],
-                    &out_v,
-                )?);
+                let out_bhsd = match acc_state[pos].take() {
+                    Some((o, _lse)) => o,
+                    None => DenseTensor::zeros(
+                        &ctxs[gr],
+                        &[b as i64, h as i64, s_loc as i64, d as i64],
+                        dtype,
+                    )?,
+                };
+                out_by_slot[slot] = Some(permute_nd(&ctxs[gr], &out_bhsd, &[0, 2, 1, 3])?);
             }
         }
 
@@ -589,65 +531,47 @@ impl UlyssesAllToAllCp {
         }
         let h_loc = h / cp_size;
         let s_full = s_loc * cp_size;
-        let scale = 1.0f32 / (d as f32).sqrt();
+        let flat_len = (b * s_loc * h * d) as i64;
         let mut out_by_slot: Vec<Option<DenseTensor>> = (0..w_world).map(|_| None).collect();
 
         for g in self.mesh.axis_groups(self.cp_axis) {
             let sub_ctxs = select_ctxs(ctxs, &g.global_ranks);
 
-            // Helper: AllToAll `[B, S_loc, H, D]` -> `[B, S_full, H_loc, D]`
-            let seq_to_head = |chunks: &[DenseTensor]| -> ComputeResult<Vec<Vec<f32>>> {
+            // Device-resident AllToAll `[B, S_loc, H, D]` -> `[B, H_loc, S_full, D]` (zero D2H!)
+            let seq_to_head = |chunks: &[DenseTensor]| -> ComputeResult<Vec<DenseTensor>> {
                 let mut send_bufs = Vec::with_capacity(cp_size);
                 let mut recv_bufs = Vec::with_capacity(cp_size);
+                let dtype = chunks[0].dtype();
                 for &gr in &g.global_ranks {
                     let slot = mesh_slot(&self.mesh, gr);
-                    let src = chunks[slot].to_f32_vec(&ctxs[gr])?;
-                    // Pack by destination rank `dst` (head slice `dst * h_loc .. (dst+1) * h_loc`).
-                    let mut packed = Vec::with_capacity(b * s_loc * h * d);
-                    for dst in 0..cp_size {
-                        for bi in 0..b {
-                            for sl in 0..s_loc {
-                                for hl in 0..h_loc {
-                                    let hi = dst * h_loc + hl;
-                                    let off = ((bi * s_loc + sl) * h + hi) * d;
-                                    packed.extend_from_slice(&src[off..off + d]);
-                                }
-                            }
-                        }
-                    }
-                    send_bufs.push(DenseTensor::from_f32_slice(
-                        &ctxs[gr],
-                        &[packed.len() as i64],
-                        &packed,
-                    )?);
-                    recv_bufs.push(DenseTensor::allocate(
-                        &ctxs[gr],
-                        &[packed.len() as i64],
-                        ScalarDType::F32,
-                    )?);
+                    // [B, S_loc, cp_size, H_loc, D] -> [cp_size, B, S_loc, H_loc, D] -> flat
+                    let c5 = chunks[slot].reshape(&[
+                        b as i64,
+                        s_loc as i64,
+                        cp_size as i64,
+                        h_loc as i64,
+                        d as i64,
+                    ])?;
+                    let packed = permute_nd(&ctxs[gr], &c5, &[2, 0, 1, 3, 4])?
+                        .reshape(&[flat_len])?;
+                    send_bufs.push(packed);
+                    recv_bufs.push(DenseTensor::allocate(&ctxs[gr], &[flat_len], dtype)?);
                 }
                 g.backend.all_to_all(&sub_ctxs, &send_bufs, &mut recv_bufs)?;
 
                 let mut head_sharded = Vec::with_capacity(cp_size);
                 for pos in 0..cp_size {
-                    let recv = recv_bufs[pos].to_f32_vec(&sub_ctxs[pos])?;
-                    let chunk_len = b * s_loc * h_loc * d;
-                    let mut full = vec![0.0f32; b * s_full * h_loc * d];
-                    for src_rank in 0..cp_size {
-                        let base = src_rank * chunk_len;
-                        for bi in 0..b {
-                            for sl in 0..s_loc {
-                                let sf = src_rank * s_loc + sl;
-                                for hl in 0..h_loc {
-                                    let src_off = base + ((bi * s_loc + sl) * h_loc + hl) * d;
-                                    let dst_off = ((bi * s_full + sf) * h_loc + hl) * d;
-                                    full[dst_off..dst_off + d]
-                                        .copy_from_slice(&recv[src_off..src_off + d]);
-                                }
-                            }
-                        }
-                    }
-                    head_sharded.push(full);
+                    // [cp_size, B, S_loc, H_loc, D] -> [B, H_loc, cp_size, S_loc, D] -> [B, H_loc, S_full, D]
+                    let r5 = recv_bufs[pos].reshape(&[
+                        cp_size as i64,
+                        b as i64,
+                        s_loc as i64,
+                        h_loc as i64,
+                        d as i64,
+                    ])?;
+                    let bhsd = permute_nd(&sub_ctxs[pos], &r5, &[1, 3, 0, 2, 4])?
+                        .reshape(&[b as i64, h_loc as i64, s_full as i64, d as i64])?;
+                    head_sharded.push(bhsd);
                 }
                 Ok(head_sharded)
             };
@@ -656,107 +580,47 @@ impl UlyssesAllToAllCp {
             let k_h = seq_to_head(k_chunks)?;
             let v_h = seq_to_head(v_chunks)?;
 
-            // Local full-sequence attention on `H_loc` heads, then pack for reverse AllToAll.
+            // Local full-sequence native Layer-1 SDPA on `H_loc` heads, then device-resident reverse AllToAll
             let mut rev_send = Vec::with_capacity(cp_size);
             let mut rev_recv = Vec::with_capacity(cp_size);
             for pos in 0..cp_size {
-                let mut local_out = vec![0.0f32; b * s_full * h_loc * d];
-                for bi in 0..b {
-                    for hl in 0..h_loc {
-                        for sq in 0..s_full {
-                            let q_off = ((bi * s_full + sq) * h_loc + hl) * d;
-                            let mut max_s = f32::NEG_INFINITY;
-                            let mut scores = vec![f32::NEG_INFINITY; s_full];
-                            for sk in 0..s_full {
-                                if self.causal && sk > sq {
-                                    continue;
-                                }
-                                let k_off = ((bi * s_full + sk) * h_loc + hl) * d;
-                                let mut dot = 0.0f32;
-                                for di in 0..d {
-                                    dot += q_h[pos][q_off + di] * k_h[pos][k_off + di];
-                                }
-                                let sv = dot * scale;
-                                scores[sk] = sv;
-                                if sv > max_s {
-                                    max_s = sv;
-                                }
-                            }
-                            let mut sum_e = 0.0f32;
-                            for sk in 0..s_full {
-                                if scores[sk] != f32::NEG_INFINITY {
-                                    let w = (scores[sk] - max_s).exp();
-                                    scores[sk] = w;
-                                    sum_e += w;
-                                } else {
-                                    scores[sk] = 0.0;
-                                }
-                            }
-                            for sk in 0..s_full {
-                                let w = scores[sk] / sum_e;
-                                if w == 0.0 {
-                                    continue;
-                                }
-                                let v_off = ((bi * s_full + sk) * h_loc + hl) * d;
-                                for di in 0..d {
-                                    local_out[q_off + di] += w * v_h[pos][v_off + di];
-                                }
-                            }
-                        }
-                    }
-                }
-                // Pack by destination seq rank `dst_s`: `[dst_s][b, s_loc, h_loc, d]`
-                let mut packed = Vec::with_capacity(b * s_full * h_loc * d);
-                for dst_s in 0..cp_size {
-                    for bi in 0..b {
-                        for sl in 0..s_loc {
-                            let sf = dst_s * s_loc + sl;
-                            for hl in 0..h_loc {
-                                let off = ((bi * s_full + sf) * h_loc + hl) * d;
-                                packed.extend_from_slice(&local_out[off..off + d]);
-                            }
-                        }
-                    }
-                }
-                rev_send.push(DenseTensor::from_f32_slice(
+                let (local_out_bhsd, _lse) = sdpa(
                     &sub_ctxs[pos],
-                    &[packed.len() as i64],
-                    &packed,
-                )?);
-                rev_recv.push(DenseTensor::allocate(
-                    &sub_ctxs[pos],
-                    &[packed.len() as i64],
-                    ScalarDType::F32,
-                )?);
+                    &q_h[pos],
+                    &k_h[pos],
+                    &v_h[pos],
+                    self.causal,
+                )?;
+                // [B, H_loc, cp_size, S_loc, D] -> [cp_size, B, S_loc, H_loc, D] -> flat
+                let o5 = local_out_bhsd.reshape(&[
+                    b as i64,
+                    h_loc as i64,
+                    cp_size as i64,
+                    s_loc as i64,
+                    d as i64,
+                ])?;
+                let packed = permute_nd(&sub_ctxs[pos], &o5, &[2, 0, 3, 1, 4])?
+                    .reshape(&[flat_len])?;
+                let out_dtype = local_out_bhsd.dtype();
+                rev_send.push(packed);
+                rev_recv.push(DenseTensor::allocate(&sub_ctxs[pos], &[flat_len], out_dtype)?);
             }
 
             g.backend.all_to_all(&sub_ctxs, &rev_send, &mut rev_recv)?;
 
-            // Unpack `[src_head_rank][b, s_loc, h_loc, d]` -> `[b, s_loc, h, d]`
+            // Unpack `[cp_size, B, S_loc, H_loc, D]` -> `[B, S_loc, cp_size, H_loc, D]` -> `[B, S_loc, H, D]`
             for (pos, &gr) in g.global_ranks.iter().enumerate() {
-                let recv = rev_recv[pos].to_f32_vec(&sub_ctxs[pos])?;
-                let chunk_len = b * s_loc * h_loc * d;
-                let mut final_out = vec![0.0f32; b * s_loc * h * d];
-                for src_h in 0..cp_size {
-                    let base = src_h * chunk_len;
-                    for bi in 0..b {
-                        for sl in 0..s_loc {
-                            for hl in 0..h_loc {
-                                let hi = src_h * h_loc + hl;
-                                let src_off = base + ((bi * s_loc + sl) * h_loc + hl) * d;
-                                let dst_off = ((bi * s_loc + sl) * h + hi) * d;
-                                final_out[dst_off..dst_off + d]
-                                    .copy_from_slice(&recv[src_off..src_off + d]);
-                            }
-                        }
-                    }
-                }
+                let r5 = rev_recv[pos].reshape(&[
+                    cp_size as i64,
+                    b as i64,
+                    s_loc as i64,
+                    h_loc as i64,
+                    d as i64,
+                ])?;
+                let final_out = permute_nd(&ctxs[gr], &r5, &[1, 2, 0, 3, 4])?
+                    .reshape(&[b as i64, s_loc as i64, h as i64, d as i64])?;
                 let slot = mesh_slot(&self.mesh, gr);
-                out_by_slot[slot] = Some(DenseTensor::from_f32_slice(
-                    &ctxs[gr],
-                    &[b as i64, s_loc as i64, h as i64, d as i64],
-                    &final_out,
-                )?);
+                out_by_slot[slot] = Some(final_out);
             }
         }
 
@@ -857,19 +721,25 @@ impl MoEAllToAllDispatcher {
                 }
             }
 
-            // Record layout per packet: `[valid_flag, local_expert_idx, token_hidden[h]]` => `h + 2` floats.
-            let pkt_stride = h + 2;
+            // Zero-D2H device-resident AllToAll dispatch/expert/combine:
+            // Packet layout is pure hidden `[ep_size * max_cap, h]` (saves 2 floats/pkt vs host packing).
+            let total_pkts = ep_size * max_cap;
+            let flat_len = (total_pkts * h) as i64;
             let mut send_bufs = Vec::with_capacity(ep_size);
             let mut recv_bufs = Vec::with_capacity(ep_size);
-            // Remember where each routed (tok_idx, gate_weight) was placed in `(dst_rank, pkt_idx)`.
-            let mut scatter_meta: Vec<Vec<(usize, usize, usize, f32)>> = Vec::with_capacity(ep_size);
+            // `recv_expert_ids[dst_pos][src_pos * max_cap + pkt_i] = Some(local_e)`
+            let mut recv_expert_ids: Vec<Vec<Option<usize>>> =
+                (0..ep_size).map(|_| vec![None; total_pkts]).collect();
+            // Per source rank: destination token row (`t_local` = dummy zero sink) and gate weight for each packet.
+            let mut combine_tok_idx: Vec<Vec<u32>> = Vec::with_capacity(ep_size);
+            let mut combine_gates: Vec<Vec<f32>> = Vec::with_capacity(ep_size);
 
-            for &gr in &g.global_ranks {
+            for (src_pos, &gr) in g.global_ranks.iter().enumerate() {
                 let slot = mesh_slot(&self.mesh, gr);
-                let tok_f32 = tokens_per_rank[slot].to_f32_vec(&ctxs[gr])?;
-                let mut packed = vec![0.0f32; ep_size * max_cap * pkt_stride];
+                let mut gather_idx = vec![t_local as u32; total_pkts];
+                let mut dst_tok_idx = vec![t_local as u32; total_pkts];
+                let mut gates = vec![0.0f32; total_pkts];
                 let mut dst_cursor = vec![0usize; ep_size];
-                let mut meta = Vec::new();
 
                 for (t_idx, routes) in topk_routes_per_rank[slot].iter().enumerate() {
                     for &(e_id, gate) in routes {
@@ -877,88 +747,113 @@ impl MoEAllToAllDispatcher {
                         let local_e = e_id % self.experts_per_rank;
                         let pkt_i = dst_cursor[dst_r];
                         dst_cursor[dst_r] += 1;
-                        let off = (dst_r * max_cap + pkt_i) * pkt_stride;
-                        packed[off] = 1.0;
-                        packed[off + 1] = local_e as f32;
-                        packed[off + 2..off + 2 + h]
-                            .copy_from_slice(&tok_f32[t_idx * h..(t_idx + 1) * h]);
-                        meta.push((t_idx, dst_r, pkt_i, gate));
+                        let send_slot = dst_r * max_cap + pkt_i;
+                        gather_idx[send_slot] = t_idx as u32;
+                        dst_tok_idx[send_slot] = t_idx as u32;
+                        gates[send_slot] = gate;
+                        recv_expert_ids[dst_r][src_pos * max_cap + pkt_i] = Some(local_e);
                     }
                 }
-                scatter_meta.push(meta);
-                send_bufs.push(DenseTensor::from_f32_slice(
-                    &ctxs[gr],
-                    &[packed.len() as i64],
-                    &packed,
-                )?);
-                recv_bufs.push(DenseTensor::allocate(
-                    &ctxs[gr],
-                    &[packed.len() as i64],
-                    ScalarDType::F32,
-                )?);
+                combine_tok_idx.push(dst_tok_idx);
+                combine_gates.push(gates);
+
+                let dtype = tokens_per_rank[slot].dtype();
+                let zero_row = DenseTensor::zeros(&ctxs[gr], &[1, h as i64], dtype)?;
+                let tok_plus_zero = cat_dim(&ctxs[gr], &[&tokens_per_rank[slot], &zero_row], 0)?;
+                let idx_t = DenseTensor::from_slice(&ctxs[gr], &[total_pkts as i64], &gather_idx)?;
+                let packed = index_select(&ctxs[gr], &tok_plus_zero, 0, &idx_t)?.reshape(&[flat_len])?;
+                send_bufs.push(packed);
+                recv_bufs.push(DenseTensor::allocate(&ctxs[gr], &[flat_len], dtype)?);
             }
 
-            // 1. AllToAll Dispatch
+            // 1. AllToAll Dispatch (device-resident)
             g.backend.all_to_all(&sub_ctxs, &send_bufs, &mut recv_bufs)?;
 
-            // 2. Local Expert Compute on received packets
+            // 2. Local Expert Compute strictly on device (`index_select` -> `matmul_ex` -> `ReLU` -> `scatter_add_dim`)
             let mut ret_send = Vec::with_capacity(ep_size);
             let mut ret_recv = Vec::with_capacity(ep_size);
             for (pos, &gr) in g.global_ranks.iter().enumerate() {
                 let slot = mesh_slot(&self.mesh, gr);
-                let recv = recv_bufs[pos].to_f32_vec(&sub_ctxs[pos])?;
-                let mut processed = vec![0.0f32; ep_size * max_cap * h];
-                for src_r in 0..ep_size {
-                    for pkt_i in 0..max_cap {
-                        let off = (src_r * max_cap + pkt_i) * pkt_stride;
-                        if recv[off] == 0.0 {
-                            continue;
-                        }
-                        let local_e = recv[off + 1] as usize;
-                        let w_e = &self.local_expert_weights[slot][local_e];
-                        let x = &recv[off + 2..off + 2 + h];
-                        let dst_off = (src_r * max_cap + pkt_i) * h;
-                        for o in 0..h {
-                            let mut acc = 0.0f32;
-                            for i in 0..h {
-                                acc += x[i] * w_e[o * h + i];
-                            }
-                            processed[dst_off + o] = acc.max(0.0);
+                let recv_2d = recv_bufs[pos].reshape(&[total_pkts as i64, h as i64])?;
+                let local_w = &self.local_expert_weights[slot];
+                let mut acc_out = DenseTensor::zeros_f32(&sub_ctxs[pos], &[total_pkts as i64, h as i64])?;
+
+                for local_e in 0..self.experts_per_rank {
+                    let pkt_ids: Vec<u32> = recv_expert_ids[pos]
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &e)| if e == Some(local_e) { Some(i as u32) } else { None })
+                        .collect();
+                    if pkt_ids.is_empty() {
+                        continue;
+                    }
+                    let id_t = DenseTensor::from_slice(&sub_ctxs[pos], &[pkt_ids.len() as i64], &pkt_ids)?;
+                    let x_e = index_select(&sub_ctxs[pos], &recv_2d, 0, &id_t)?;
+                    let w_e = DenseTensor::from_f32_slice(
+                        &sub_ctxs[pos],
+                        &[h as i64, h as i64],
+                        &local_w[local_e],
+                    )?;
+                    let y_lin = matmul_ex(&sub_ctxs[pos], &x_e, &w_e, false, true)?;
+                    let y_act = activation(&sub_ctxs[pos], &y_lin, ActivationOp::Relu)?;
+                    let mut id_2d_vec = Vec::with_capacity(pkt_ids.len() * h);
+                    for &pid in &pkt_ids {
+                        for _ in 0..h {
+                            id_2d_vec.push(pid);
                         }
                     }
+                    let id_2d = DenseTensor::from_slice(
+                        &sub_ctxs[pos],
+                        &[pkt_ids.len() as i64, h as i64],
+                        &id_2d_vec,
+                    )?;
+                    let scattered = scatter_add_dim(
+                        &sub_ctxs[pos],
+                        &[total_pkts as i64, h as i64],
+                        0,
+                        &id_2d,
+                        &y_act,
+                    )?;
+                    acc_out = add(&sub_ctxs[pos], &acc_out, &scattered)?;
                 }
-                ret_send.push(DenseTensor::from_f32_slice(
-                    &sub_ctxs[pos],
-                    &[processed.len() as i64],
-                    &processed,
-                )?);
-                ret_recv.push(DenseTensor::allocate(
-                    &sub_ctxs[pos],
-                    &[processed.len() as i64],
-                    ScalarDType::F32,
-                )?);
+
+                ret_send.push(acc_out.reshape(&[flat_len])?);
+                ret_recv.push(DenseTensor::allocate(&sub_ctxs[pos], &[flat_len], acc_out.dtype())?);
             }
 
-            // 3. Reverse AllToAll Combine
+            // 3. Reverse AllToAll Combine (device-resident)
             g.backend.all_to_all(&sub_ctxs, &ret_send, &mut ret_recv)?;
 
-            // 4. Weighted Top-K Reduction back into `[T_local, hidden_dim]`
+            // 4. Weighted Top-K Reduction strictly on device (0 D2H!)
             for (pos, &gr) in g.global_ranks.iter().enumerate() {
-                let recv = ret_recv[pos].to_f32_vec(&sub_ctxs[pos])?;
-                let mut combined = vec![0.0f32; t_local * h];
-                for &(t_idx, dst_r, pkt_i, gate) in &scatter_meta[pos] {
-                    let src_off = (dst_r * max_cap + pkt_i) * h;
-                    let dst_off = t_idx * h;
-                    for i in 0..h {
-                        combined[dst_off + i] += gate * recv[src_off + i];
+                let recv_2d = ret_recv[pos].reshape(&[total_pkts as i64, h as i64])?;
+                let gate_t = DenseTensor::from_f32_slice(
+                    &sub_ctxs[pos],
+                    &[total_pkts as i64, 1],
+                    &combine_gates[pos],
+                )?;
+                let weighted = binary_broadcast(&sub_ctxs[pos], &recv_2d, &gate_t, BinaryBroadcastOp::Mul)?;
+                let mut idx_2d_vec = Vec::with_capacity(total_pkts * h);
+                for &tid in &combine_tok_idx[pos] {
+                    for _ in 0..h {
+                        idx_2d_vec.push(tid);
                     }
                 }
+                let idx_2d = DenseTensor::from_slice(
+                    &sub_ctxs[pos],
+                    &[total_pkts as i64, h as i64],
+                    &idx_2d_vec,
+                )?;
+                let combined_plus_sink = scatter_add_dim(
+                    &sub_ctxs[pos],
+                    &[(t_local + 1) as i64, h as i64],
+                    0,
+                    &idx_2d,
+                    &weighted,
+                )?;
+                let combined = slice_dim(&sub_ctxs[pos], &combined_plus_sink, 0, 0, t_local)?;
                 let slot = mesh_slot(&self.mesh, gr);
-                out_by_slot[slot] = Some(DenseTensor::from_f32_slice(
-                    &ctxs[gr],
-                    &[t_local as i64, h as i64],
-                    &combined,
-                )?);
+                out_by_slot[slot] = Some(combined);
             }
         }
 

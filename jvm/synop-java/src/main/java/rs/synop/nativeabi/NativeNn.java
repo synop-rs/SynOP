@@ -2723,4 +2723,129 @@ public final class NativeNn {
             "synop_nn_catalog",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
 
+    // =========================================================================
+    // 12. Generalized Spatial, Multimodal Generation & 3D Geometric/Bio Attention
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_NN_SWIN_WINDOW_ATTN_NEW = SynopNativeLib.downcall(
+            "synop_nn_swin_window_attn_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_SWIN_WINDOW_ATTN_FREE = SynopNativeLib.downcall(
+            "synop_nn_swin_window_attn_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_SWIN_WINDOW_ATTN_FORWARD = SynopNativeLib.downcall(
+            "synop_nn_swin_window_attn_forward",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NN_AXIAL_ATTN_NEW = SynopNativeLib.downcall(
+            "synop_nn_axial_attn_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_BOOLEAN, ValueLayout.JAVA_BOOLEAN, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_AXIAL_ATTN_FREE = SynopNativeLib.downcall(
+            "synop_nn_axial_attn_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_AXIAL_ATTN_FORWARD_2D = SynopNativeLib.downcall(
+            "synop_nn_axial_attn_forward_2d",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_AXIAL_ATTN_FORWARD_3D = SynopNativeLib.downcall(
+            "synop_nn_axial_attn_forward_3d",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NN_MMDIT_BLOCK_NEW = SynopNativeLib.downcall(
+            "synop_nn_mmdit_block_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_BOOLEAN,
+                    ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_MMDIT_BLOCK_FREE = SynopNativeLib.downcall(
+            "synop_nn_mmdit_block_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_MMDIT_BLOCK_FORWARD = SynopNativeLib.downcall(
+            "synop_nn_mmdit_block_forward",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NN_AUDIOVISUAL_SYNC_NEW = SynopNativeLib.downcall(
+            "synop_nn_audiovisual_sync_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_AUDIOVISUAL_SYNC_FREE = SynopNativeLib.downcall(
+            "synop_nn_audiovisual_sync_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_AUDIOVISUAL_SYNC_FORWARD = SynopNativeLib.downcall(
+            "synop_nn_audiovisual_sync_forward",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NN_CAUSAL_CONV3D_NEW = SynopNativeLib.downcall(
+            "synop_nn_causal_conv3d_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_BOOLEAN,
+                    ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_CAUSAL_CONV3D_FREE = SynopNativeLib.downcall(
+            "synop_nn_causal_conv3d_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_CAUSAL_CONV3D_FORWARD = SynopNativeLib.downcall(
+            "synop_nn_causal_conv3d_forward",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NN_CONV_TRANSPOSE1D_NEW = SynopNativeLib.downcall(
+            "synop_nn_conv_transpose1d_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_BOOLEAN, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_CONV_TRANSPOSE1D_FREE = SynopNativeLib.downcall(
+            "synop_nn_conv_transpose1d_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_CONV_TRANSPOSE1D_FORWARD = SynopNativeLib.downcall(
+            "synop_nn_conv_transpose1d_forward",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NN_SNAKE_ACTIVATION_NEW = SynopNativeLib.downcall(
+            "synop_nn_snake_activation_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_SNAKE_ACTIVATION_FREE = SynopNativeLib.downcall(
+            "synop_nn_snake_activation_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_SNAKE_ACTIVATION_FORWARD = SynopNativeLib.downcall(
+            "synop_nn_snake_activation_forward",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NN_TRIANGLE_ATTN_NEW = SynopNativeLib.downcall(
+            "synop_nn_triangle_attn_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_BOOLEAN, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_TRIANGLE_ATTN_FREE = SynopNativeLib.downcall(
+            "synop_nn_triangle_attn_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_TRIANGLE_ATTN_FORWARD = SynopNativeLib.downcall(
+            "synop_nn_triangle_attn_forward",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NN_TRIANGLE_MULT_NEW = SynopNativeLib.downcall(
+            "synop_nn_triangle_mult_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_BOOLEAN, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_TRIANGLE_MULT_FREE = SynopNativeLib.downcall(
+            "synop_nn_triangle_mult_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_TRIANGLE_MULT_FORWARD = SynopNativeLib.downcall(
+            "synop_nn_triangle_mult_forward",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NN_IPA_NEW = SynopNativeLib.downcall(
+            "synop_nn_ipa_new",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_IPA_FREE = SynopNativeLib.downcall(
+            "synop_nn_ipa_free",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    public static final MethodHandle SYNOP_NN_IPA_FORWARD = SynopNativeLib.downcall(
+            "synop_nn_ipa_forward",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
 }

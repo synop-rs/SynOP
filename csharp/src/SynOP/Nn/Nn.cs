@@ -4509,4 +4509,226 @@ namespace SynOP.Nn
             return SynopResult<DataLoaderBatch>.Ok(new DataLoaderBatch(batchSize, features, targets));
         }
     }
+
+    // ============================================================================
+    // 12. Generalized Spatial, Multimodal Generation & 3D Geometric/Bio Attention
+    // ============================================================================
+
+    public sealed class SwinWindowAttention : NativeNnHandle
+    {
+        private SwinWindowAttention(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_swin_window_attn_free(handle);
+        public static unsafe SynopResult<SwinWindowAttention> Create(
+            nuint dModel, nuint nHeads, nuint windowSize, nuint shiftSize = 0, ulong seed = 42)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_swin_window_attn_new(dModel, nHeads, windowSize, shiftSize, seed, &raw);
+            return st == 0u ? SynopResult<SwinWindowAttention>.Ok(new SwinWindowAttention(raw))
+                            : SynopResult<SwinWindowAttention>.FromLastError(st);
+        }
+        public unsafe SynopResult<Tensor> Forward(Tensor x)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_swin_window_attn_forward(RawHandle, x.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+    }
+
+    public sealed class AxialAttention : NativeNnHandle
+    {
+        private AxialAttention(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_axial_attn_free(handle);
+        public static unsafe SynopResult<AxialAttention> Create(
+            nuint dModel, nuint nHeads, bool includeTimeAxis = false, bool causalTime = false, ulong seed = 42)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_axial_attn_new(dModel, nHeads, includeTimeAxis, causalTime, seed, &raw);
+            return st == 0u ? SynopResult<AxialAttention>.Ok(new AxialAttention(raw))
+                            : SynopResult<AxialAttention>.FromLastError(st);
+        }
+        public unsafe SynopResult<Tensor> Forward2d(Tensor x)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_axial_attn_forward_2d(RawHandle, x.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+        public unsafe SynopResult<Tensor> Forward3d(Tensor x)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_axial_attn_forward_3d(RawHandle, x.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+    }
+
+    public sealed class MMDiTBlock : NativeNnHandle
+    {
+        private MMDiTBlock(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_mmdit_block_free(handle);
+        public static unsafe SynopResult<MMDiTBlock> Create(
+            nuint dModel, nuint dCond, nuint nHeads, nuint dFf, bool qkNorm = true, ulong seed = 42)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_mmdit_block_new(dModel, dCond, nHeads, dFf, qkNorm, seed, &raw);
+            return st == 0u ? SynopResult<MMDiTBlock>.Ok(new MMDiTBlock(raw))
+                            : SynopResult<MMDiTBlock>.FromLastError(st);
+        }
+        public unsafe SynopResult<(Tensor StreamA, Tensor StreamB)> Forward(Tensor streamA, Tensor streamB, Tensor cond)
+        {
+            IntPtr oa = IntPtr.Zero, ob = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_mmdit_block_forward(
+                RawHandle, streamA.RawHandle, streamB.RawHandle, cond.RawHandle, &oa, &ob);
+            return st == 0u
+                ? SynopResult<(Tensor, Tensor)>.Ok((new Tensor(oa), new Tensor(ob)))
+                : SynopResult<(Tensor, Tensor)>.FromLastError(st);
+        }
+    }
+
+    public sealed class AudioVisualSyncBlock : NativeNnHandle
+    {
+        private AudioVisualSyncBlock(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_audiovisual_sync_free(handle);
+        public static unsafe SynopResult<AudioVisualSyncBlock> Create(
+            nuint dModel, nuint nHeads, float temporalSigma = 0.25f, ulong seed = 42)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_audiovisual_sync_new(dModel, nHeads, temporalSigma, seed, &raw);
+            return st == 0u ? SynopResult<AudioVisualSyncBlock>.Ok(new AudioVisualSyncBlock(raw))
+                            : SynopResult<AudioVisualSyncBlock>.FromLastError(st);
+        }
+        public unsafe SynopResult<(Tensor Video, Tensor Audio)> Forward(Tensor video, Tensor audio)
+        {
+            IntPtr ov = IntPtr.Zero, oa = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_audiovisual_sync_forward(
+                RawHandle, video.RawHandle, audio.RawHandle, &ov, &oa);
+            return st == 0u
+                ? SynopResult<(Tensor, Tensor)>.Ok((new Tensor(ov), new Tensor(oa)))
+                : SynopResult<(Tensor, Tensor)>.FromLastError(st);
+        }
+    }
+
+    public sealed class CausalConv3d : NativeNnHandle
+    {
+        private CausalConv3d(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_causal_conv3d_free(handle);
+        public static unsafe SynopResult<CausalConv3d> Create(
+            nuint inChannels, nuint outChannels, nuint kt, nuint kh, nuint kw,
+            nuint stT = 1, nuint stH = 1, nuint stW = 1, nuint padH = 0, nuint padW = 0,
+            bool withBias = true, ulong seed = 42)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_causal_conv3d_new(
+                inChannels, outChannels, kt, kh, kw, stT, stH, stW, padH, padW, withBias, seed, &raw);
+            return st == 0u ? SynopResult<CausalConv3d>.Ok(new CausalConv3d(raw))
+                            : SynopResult<CausalConv3d>.FromLastError(st);
+        }
+        public unsafe SynopResult<Tensor> Forward(Tensor x)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_causal_conv3d_forward(RawHandle, x.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+    }
+
+    public sealed class ConvTranspose1d : NativeNnHandle
+    {
+        private ConvTranspose1d(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_conv_transpose1d_free(handle);
+        public static unsafe SynopResult<ConvTranspose1d> Create(
+            nuint inChannels, nuint outChannels, nuint kernelSize, nuint stride = 1,
+            nuint padding = 0, nuint outputPadding = 0, bool withBias = true, ulong seed = 42)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_conv_transpose1d_new(
+                inChannels, outChannels, kernelSize, stride, padding, outputPadding, withBias, seed, &raw);
+            return st == 0u ? SynopResult<ConvTranspose1d>.Ok(new ConvTranspose1d(raw))
+                            : SynopResult<ConvTranspose1d>.FromLastError(st);
+        }
+        public unsafe SynopResult<Tensor> Forward(Tensor x)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_conv_transpose1d_forward(RawHandle, x.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+    }
+
+    public sealed class SnakeActivation : NativeNnHandle
+    {
+        private SnakeActivation(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_snake_activation_free(handle);
+        public static unsafe SynopResult<SnakeActivation> Create(nuint channels)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_snake_activation_new(channels, &raw);
+            return st == 0u ? SynopResult<SnakeActivation>.Ok(new SnakeActivation(raw))
+                            : SynopResult<SnakeActivation>.FromLastError(st);
+        }
+        public unsafe SynopResult<Tensor> Forward(Tensor x)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_snake_activation_forward(RawHandle, x.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+    }
+
+    public sealed class TriangleAttention : NativeNnHandle
+    {
+        private TriangleAttention(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_triangle_attn_free(handle);
+        public static unsafe SynopResult<TriangleAttention> Create(
+            nuint cZ, nuint cHidden, nuint nHeads, bool endingNode = false, ulong seed = 42)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_triangle_attn_new(cZ, cHidden, nHeads, endingNode, seed, &raw);
+            return st == 0u ? SynopResult<TriangleAttention>.Ok(new TriangleAttention(raw))
+                            : SynopResult<TriangleAttention>.FromLastError(st);
+        }
+        public unsafe SynopResult<Tensor> Forward(Tensor z)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_triangle_attn_forward(RawHandle, z.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+    }
+
+    public sealed class TriangleMultiplicativeUpdate : NativeNnHandle
+    {
+        private TriangleMultiplicativeUpdate(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_triangle_mult_free(handle);
+        public static unsafe SynopResult<TriangleMultiplicativeUpdate> Create(
+            nuint cZ, nuint cHidden, bool incoming = false, ulong seed = 42)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_triangle_mult_new(cZ, cHidden, incoming, seed, &raw);
+            return st == 0u ? SynopResult<TriangleMultiplicativeUpdate>.Ok(new TriangleMultiplicativeUpdate(raw))
+                            : SynopResult<TriangleMultiplicativeUpdate>.FromLastError(st);
+        }
+        public unsafe SynopResult<Tensor> Forward(Tensor z)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_triangle_mult_forward(RawHandle, z.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+    }
+
+    public sealed class InvariantPointAttention : NativeNnHandle
+    {
+        private InvariantPointAttention(IntPtr raw) : base(raw) { }
+        internal override void FreeHandle(IntPtr handle) => NativeMethodsNn.synop_nn_ipa_free(handle);
+        public static unsafe SynopResult<InvariantPointAttention> Create(
+            nuint cS, nuint cZ, nuint cHidden, nuint nHeads,
+            nuint nQkPoints = 4, nuint nVPoints = 4, ulong seed = 42)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_ipa_new(cS, cZ, cHidden, nHeads, nQkPoints, nVPoints, seed, &raw);
+            return st == 0u ? SynopResult<InvariantPointAttention>.Ok(new InvariantPointAttention(raw))
+                            : SynopResult<InvariantPointAttention>.FromLastError(st);
+        }
+        public unsafe SynopResult<Tensor> Forward(Tensor s, Tensor z, Tensor quats, Tensor trans)
+        {
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_nn_ipa_forward(
+                RawHandle, s.RawHandle, z.RawHandle, quats.RawHandle, trans.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+    }
 }

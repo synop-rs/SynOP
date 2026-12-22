@@ -1,9 +1,9 @@
-# What Are 3D Gaussian Splatting and HashGrid NeRF?
+# Multimodal Generation & Domain Extension Architectures
 
 :::tldr
-- **Goal** | Understand how `synop-3d` implements 3D Gaussian Splatting (EWA projection + differentiable alpha compositing) and Instant-NGP multi-resolution `HashGrid` NeRF in pure Rust.
-- **Pipeline** | `GaussianSplat3dScene` -> `gaussian_3d_project_splats` -> `gaussian_splat_rasterize_fwd` / `InstantNgpNerfModel` -> `hash_grid_encode_fwd` -> `nerf_volume_render_fwd_tensor`
-- **Guarantee** | `#![forbid(unsafe_code)]`, zero external crates, analytical backward passes for both renderers, and direct embedding into Unity, UE5, or mobile runtimes.
+- **Goal** | See how SynOP layers Vision (`synop-vision`), Audio (`synop-audio`), Image/Video/Audio Generation (`MMDiTBlock`, `CausalConv3d`, `AudioVisualSyncBlock`, `ConvTranspose1d`, `SnakeActivation`), 3D Differentiable Rendering (`3DGS`, `HashGrid NeRF`), Protein Folding `SE(3)` Geometry (`IPA`, `TriangleAttention`, `EquivariantTpLayer`), and GNN/Scientific ML onto one unified `DenseTensor` + `PortModule` + `ParamOverlay` core.
+- **Pipeline** | Modality encoders (`PatchEmbed3d` / `Conformer` / `HashGrid` / `Rigid3D`) -> Core backbones (`MMDiTBlock` / `NoiseFlowScheduler` / `IPA` / `GNN`) -> Decoders & Differentiable Renderers (`Unpatchify3d` / `ConvTranspose1d`+`Snake` / `GaussianSplat3dScene` / `InstantNgpNerfModel`)
+- **Guarantee** | `#![forbid(unsafe_code)]`, zero external C++ SDKs, 0-D2H device-resident paths for core multimodal/vision/audio/GNN/triangle blocks, and 6-programming-language parity (`Rust`, `Python`, `TypeScript`, `C99/C++20`, `C#/Unity`, `Java 23`).
 :::
 
 ---

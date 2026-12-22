@@ -2,19 +2,14 @@
 
 #![allow(unused_imports)]
 use synop_compute::{
-    activation, add, permute_nd, rnnt_loss_fwd_bwd, scale_inplace_f32, sdpa, transpose_12,
-    ActivationOp, ComputeContext, ComputeError, ComputeResult, DenseTensor,
+    activation, add, binary_broadcast, conv1d, mul, permute_nd, rnnt_loss_fwd_bwd,
+    scale_inplace_f32, sdpa, slice_dim, transpose_12, ActivationOp, BinaryBroadcastOp,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
 use synop_nn::layers::{Embedding, Linear, RmsNorm, SplitMix64};
 use synop_nn::module::{
     join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket, UnaryModule,
 };
-
-#[inline]
-fn silu_f32(x: f32) -> f32 {
-    x / (1.0 + (-x).exp())
-}
-
 
 // ============================================================================
 // 2. RNN-Transducer ASR Model (`RnntTransducerModel` + Joint + Greedy Decode)
@@ -56,6 +51,7 @@ impl RnntTransducerModel {
     }
 
     /// Computes `[B, T, U, V]` joint logits from encoder frames `[B, T, D]` and label prefix `[B, U]`.
+    /// 100% device-resident via `binary_broadcast(Add)` + `activation(Tanh)` (zero D2H).
     pub fn forward_joint(
         &self,
         ctx: &ComputeContext,
@@ -66,28 +62,23 @@ impl RnntTransducerModel {
     ) -> ComputeResult<DenseTensor> {
         let ed = enc_frames.dims();
         let t_len = if enc_frames.rank() == 3 { ed[1] } else { ed[0] / batch };
+        let jd = self.joint_dim;
         let enc_flat = enc_frames.reshape(&[(batch * t_len) as i64, self.d_model as i64])?;
-        let eh = self.enc_proj.forward_infer(ctx, &enc_flat)?.to_vec::<f32>(ctx)?;
+        let eh_4d = self
+            .enc_proj
+            .forward_infer(ctx, &enc_flat)?
+            .reshape(&[batch as i64, t_len as i64, 1, jd as i64])?;
 
         let p_ids = DenseTensor::from_slice::<u32>(ctx, &[pred_tokens.len() as i64], pred_tokens)?;
         let p_emb = self.pred_embed.forward_infer(ctx, &p_ids)?;
-        let ph = self.pred_proj.forward_infer(ctx, &p_emb)?.to_vec::<f32>(ctx)?;
+        let ph_4d = self
+            .pred_proj
+            .forward_infer(ctx, &p_emb)?
+            .reshape(&[batch as i64, 1, u_len as i64, jd as i64])?;
 
-        let jd = self.joint_dim;
-        let mut joint_in = vec![0.0f32; batch * t_len * u_len * jd];
-        for b in 0..batch {
-            for t in 0..t_len {
-                let e_off = (b * t_len + t) * jd;
-                for u in 0..u_len {
-                    let p_off = (b * u_len + u) * jd;
-                    let dst = ((b * t_len + t) * u_len + u) * jd;
-                    for j in 0..jd {
-                        joint_in[dst + j] = (eh[e_off + j] + ph[p_off + j]).tanh();
-                    }
-                }
-            }
-        }
-        let jin_t = DenseTensor::from_f32_slice(ctx, &[(batch * t_len * u_len) as i64, jd as i64], &joint_in)?;
+        let sum_4d = binary_broadcast(ctx, &eh_4d, &ph_4d, BinaryBroadcastOp::Add)?;
+        let jin_t = activation(ctx, &sum_4d, ActivationOp::Tanh)?
+            .reshape(&[(batch * t_len * u_len) as i64, jd as i64])?;
         let logits2d = self.joint_out.forward_infer(ctx, &jin_t)?;
         logits2d.reshape(&[batch as i64, t_len as i64, u_len as i64, self.vocab_size as i64])
     }
@@ -398,42 +389,37 @@ impl ConformerBlock {
         )?;
         let h_after_attn = add(ctx, &h_after_f1, &ao)?;
 
-        // 3. Conformer Convolution Module (Pointwise GLU -> Depthwise 1D Conv -> SiLU -> Pointwise)
+        // 3. Conformer Convolution Module (100% device-resident: Pointwise GLU -> Depthwise Conv1d -> SiLU -> Pointwise, zero D2H)
         let c_in = self.norm_conv.forward_infer_with_overlay(
             ctx,
             &h_after_attn,
             &join_param_path(prefix, "norm_conv"),
             overlay,
         )?;
-        let pw1 = self
-            .conv_pw1
-            .forward_infer_with_overlay(ctx, &c_in, &join_param_path(prefix, "conv_pw1"), overlay)?
-            .to_vec::<f32>(ctx)?;
-        let mut glu = vec![0.0f32; t_len * d];
-        for t in 0..t_len {
-            for c in 0..d {
-                let a = pw1[t * (2 * d) + c];
-                let b = pw1[t * (2 * d) + d + c];
-                glu[t * d + c] = a / (1.0 + (-b).exp());
-            }
-        }
+        let pw1 = self.conv_pw1.forward_infer_with_overlay(
+            ctx,
+            &c_in,
+            &join_param_path(prefix, "conv_pw1"),
+            overlay,
+        )?;
+        let glu_a = slice_dim(ctx, &pw1, 1, 0, d)?;
+        let glu_b = activation(ctx, &slice_dim(ctx, &pw1, 1, d, 2 * d)?, ActivationOp::Sigmoid)?;
+        let glu = mul(ctx, &glu_a, &glu_b)?;
+
         let dw_t_ov = overlay.resolve(ctx, &join_param_path(prefix, "conv_dw"), &self.conv_dw)?;
-        let dw_k = dw_t_ov.to_vec::<f32>(ctx)?;
         let pad = self.conv_kernel / 2;
-        let mut dw_out = vec![0.0f32; t_len * d];
-        for t in 0..t_len {
-            for c in 0..d {
-                let mut acc = 0.0f32;
-                for ki in 0..self.conv_kernel {
-                    let src_t = (t as isize) + (ki as isize) - (pad as isize);
-                    if src_t >= 0 && (src_t as usize) < t_len {
-                        acc += glu[(src_t as usize) * d + c] * dw_k[c * self.conv_kernel + ki];
-                    }
-                }
-                dw_out[t * d + c] = silu_f32(acc);
-            }
-        }
-        let dw_t = DenseTensor::from_f32_slice(ctx, &[t_len as i64, d as i64], &dw_out)?;
+        // [T, D] -> [1, D, T]; depthwise conv1d weight [D, 1, K], groups=D -> [1, D, T_out] -> [T, D]
+        let glu_1dt = permute_nd(ctx, &glu, &[1, 0])?.reshape(&[1, d as i64, t_len as i64])?;
+        let dw_w = dw_t_ov.reshape(&[d as i64, 1, self.conv_kernel as i64])?;
+        let dw_conv = conv1d(ctx, &glu_1dt, &dw_w, None, 1, pad, 1, d)?;
+        let dw_act = activation(ctx, &dw_conv, ActivationOp::Silu)?;
+        let dw_out_len = dw_act.dims()[2];
+        let dw_cropped = if dw_out_len > t_len {
+            slice_dim(ctx, &dw_act, 2, 0, t_len)?
+        } else {
+            dw_act
+        };
+        let dw_t = permute_nd(ctx, &dw_cropped.reshape(&[d as i64, t_len as i64])?, &[1, 0])?;
         let co = self.conv_pw2.forward_infer_with_overlay(
             ctx,
             &dw_t,
@@ -616,18 +602,19 @@ impl ResidualVectorQuantizer {
         let mut commit_loss = 0.0f64;
 
         for q in 0..self.num_quantizers {
-            let mut stage_codes = Vec::with_capacity(n);
-            let mut sum_vecs = vec![0.0f32; self.codebook_size * self.dim];
-            let mut counts = vec![0.0f32; self.codebook_size];
-
-            for i in 0..n {
-                let r_row = &residual[i * self.dim..(i + 1) * self.dim];
+            let mut stage_codes = vec![0usize; n];
+            let mut stage_d2 = vec![0.0f32; n];
+            let cb = &self.codebooks[q];
+            let dim = self.dim;
+            let cb_size = self.codebook_size;
+            let find_nearest = |i: usize, code_slot: &mut [usize], d2_slot: &mut [f32]| {
+                let r_row = &residual[i * dim..(i + 1) * dim];
                 let mut best_k = 0usize;
                 let mut best_d2 = f32::INFINITY;
-                for k in 0..self.codebook_size {
-                    let c_row = &self.codebooks[q][k * self.dim..(k + 1) * self.dim];
+                for k in 0..cb_size {
+                    let c_row = &cb[k * dim..(k + 1) * dim];
                     let mut d2 = 0.0f32;
-                    for j in 0..self.dim {
+                    for j in 0..dim {
                         let diff = r_row[j] - c_row[j];
                         d2 += diff * diff;
                     }
@@ -636,9 +623,30 @@ impl ResidualVectorQuantizer {
                         best_k = k;
                     }
                 }
-                stage_codes.push(best_k);
+                code_slot[0] = best_k;
+                d2_slot[0] = best_d2;
+            };
+            if let Some(cpu) = ctx.cpu_device() {
+                cpu.pool().parallel_for_2_chunks_mut(
+                    &mut stage_codes,
+                    1,
+                    &mut stage_d2,
+                    1,
+                    16,
+                    find_nearest,
+                );
+            } else {
+                for i in 0..n {
+                    find_nearest(i, &mut stage_codes[i..i + 1], &mut stage_d2[i..i + 1]);
+                }
+            }
+
+            let mut sum_vecs = vec![0.0f32; self.codebook_size * self.dim];
+            let mut counts = vec![0.0f32; self.codebook_size];
+            for i in 0..n {
+                let best_k = stage_codes[i];
                 counts[best_k] += 1.0;
-                commit_loss += best_d2 as f64;
+                commit_loss += stage_d2[i] as f64;
                 let c_row = &self.codebooks[q][best_k * self.dim..(best_k + 1) * self.dim];
                 let r_row_mut = &mut residual[i * self.dim..(i + 1) * self.dim];
                 for j in 0..self.dim {
@@ -731,18 +739,28 @@ impl FsqQuantizer {
         let zh = z.to_vec::<f32>(ctx)?;
         let mut out = vec![0.0f32; n * d];
         let mut codes = vec![0usize; n];
-        for i in 0..n {
+        let levels = &self.levels;
+        let basis = &self.basis;
+        let quant_row = |i: usize, out_row: &mut [f32], code_slot: &mut [usize]| {
             let mut code = 0usize;
             for j in 0..d {
-                let l = self.levels[j] as f32;
+                let l = levels[j] as f32;
                 let half_l = (l - 1.0) * 0.5;
                 let bounded = zh[i * d + j].tanh() * half_l;
                 let rounded = bounded.round().clamp(-half_l, half_l);
                 let idx = (rounded + half_l).round() as usize;
-                code += idx * self.basis[j];
-                out[i * d + j] = rounded / half_l;
+                code += idx * basis[j];
+                out_row[j] = rounded / half_l;
             }
-            codes[i] = code;
+            code_slot[0] = code;
+        };
+        if let Some(cpu) = ctx.cpu_device() {
+            cpu.pool()
+                .parallel_for_2_chunks_mut(&mut out, d, &mut codes, 1, 16, quant_row);
+        } else {
+            for i in 0..n {
+                quant_row(i, &mut out[i * d..(i + 1) * d], &mut codes[i..i + 1]);
+            }
         }
         Ok((DenseTensor::from_f32_slice(ctx, &[n as i64, d as i64], &out)?, codes))
     }

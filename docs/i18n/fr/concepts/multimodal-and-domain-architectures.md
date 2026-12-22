@@ -1,9 +1,9 @@
-# Que sont le 3D Gaussian Splatting et le NeRF HashGrid ?
+# Génération multimodale et architectures d'extension par domaine
 
 :::tldr
-- **Objectif** | Comprendre comment `synop-3d` implémente le 3D Gaussian Splatting (projection EWA + composition alpha différentiable) et le NeRF `HashGrid` multi-résolution Instant-NGP en Rust pur.
-- **Pipeline** | `GaussianSplat3dScene` -> `gaussian_3d_project_splats` -> `gaussian_splat_rasterize_fwd` / `InstantNgpNerfModel` -> `hash_grid_encode_fwd` -> `nerf_volume_render_fwd_tensor`
-- **Garantie** | `#![forbid(unsafe_code)]`, zéro crate externe, passes backward analytiques pour les deux moteurs de rendu, et intégration directe dans Unity, UE5 ou les runtimes mobiles.
+- **Objectif** | Voir comment SynOP unifie la vision (`synop-vision`), l'audio (`synop-audio`), la génération image/vidéo/audio (`MMDiTBlock`, `CausalConv3d`, `AudioVisualSyncBlock`, `ConvTranspose1d`, `SnakeActivation`), le rendu 3D différentiable (`3DGS`, `HashGrid NeRF`), la géométrie `SE(3)` protéique (`IPA`, `TriangleAttention`) et les GNN sur un noyau unique `DenseTensor` + `PortModule` + `ParamOverlay`.
+- **Pipeline** | Encodeurs de modalité -> Backbones (`MMDiTBlock` / `NoiseFlowScheduler` / `IPA` / `GNN`) -> Décodeurs et moteurs de rendu différentiables (`3DGS` / `HashGrid NeRF`)
+- **Garantie** | `#![forbid(unsafe_code)]`, zéro SDK C++ externe, chemins 0-D2H résidents sur périphérique et parité sur 6 langages de programmation.
 :::
 
 ---

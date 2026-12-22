@@ -1305,15 +1305,195 @@ pub extern "C" fn synop_dist_runtime_catalog(out: *mut SynopDistRuntimeCatalog) 
         )> = None;
 
         *out_ref = SynopDistRuntimeCatalog {
-            pub_use_symbol_count: 53,
+            pub_use_symbol_count: 82,
             nccl_split_nocolor: NCCL_SPLIT_NOCOLOR,
             nccl_unique_id_bytes: core::mem::size_of::<NcclUniqueId>() as u32,
             nccl_vtable_bytes: core::mem::size_of::<NcclApiVTable>() as u32,
             reduce_op_count: 5,
-            parallelism_mode_count: 12,
+            parallelism_mode_count: 22,
             nccl_available: u8::from(NcclApiVTable::probe_and_load().is_ok()),
             _pad0: [0; 3],
         };
+        Ok(())
+    })
+}
+
+// ============================================================================
+// 9. Next-Gen LLM, Domain & Auto-Sharding Parallelism C99 Entry Points
+// ============================================================================
+
+/// Returns the theoretical bubble fraction for Zero-Bubble PP (`variant`: 0 = ZB-H1, 1 = ZB-H2).
+#[no_mangle]
+pub extern "C" fn synop_dist_zero_bubble_pp_bubble_fraction(
+    num_stages: u32,
+    num_microbatches: u32,
+    variant: u32,
+    out_bubble: *mut f64,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let out_ref = require_non_null_mut(out_bubble, "out_bubble")?;
+        let v = match variant {
+            0 => synop_dist::ZeroBubbleVariant::ZbH1,
+            1 => synop_dist::ZeroBubbleVariant::ZbH2,
+            _ => {
+                return Err((
+                    SYNOP_ERR_INVALID_ARG,
+                    "ZeroBubble variant must be 0 (ZbH1) or 1 (ZbH2)".to_string(),
+                ));
+            }
+        };
+        let sched = synop_dist::ZeroBubblePpSchedule::new(
+            num_stages as usize,
+            num_microbatches as usize,
+            v,
+        )
+        .map_err(map_dist_err)?;
+        *out_ref = sched.bubble_fraction();
+        Ok(())
+    })
+}
+
+/// Returns the theoretical bubble fraction for DeepSeek-V3 DualPipe bidirectional pipeline parallelism.
+#[no_mangle]
+pub extern "C" fn synop_dist_dualpipe_bubble_fraction(
+    num_stages: u32,
+    num_microbatches: u32,
+    out_bubble: *mut f64,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let out_ref = require_non_null_mut(out_bubble, "out_bubble")?;
+        let sched =
+            synop_dist::DualPipeSchedule::new(num_stages as usize, num_microbatches as usize)
+                .map_err(map_dist_err)?;
+        *out_ref = sched.bubble_fraction();
+        Ok(())
+    })
+}
+
+/// Returns the theoretical bubble fraction for Interleaved 1F1B virtual pipeline parallelism.
+#[no_mangle]
+pub extern "C" fn synop_dist_interleaved_1f1b_bubble_fraction(
+    num_stages: u32,
+    num_microbatches: u32,
+    num_virtual_chunks: u32,
+    out_bubble: *mut f64,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let out_ref = require_non_null_mut(out_bubble, "out_bubble")?;
+        let sched = synop_dist::Interleaved1F1BSchedule::new(
+            num_stages as usize,
+            num_microbatches as usize,
+            num_virtual_chunks as usize,
+        )
+        .map_err(map_dist_err)?;
+        *out_ref = sched.bubble_fraction();
+        Ok(())
+    })
+}
+
+/// Computes the symmetric ZigZag Ring Attention chunk pair `(early, late)` owned by `rank_pos`.
+#[no_mangle]
+pub extern "C" fn synop_dist_zigzag_chunk_pair(
+    rank_pos: u32,
+    cp_size: u32,
+    out_early: *mut u32,
+    out_late: *mut u32,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let e_ref = require_non_null_mut(out_early, "out_early")?;
+        let l_ref = require_non_null_mut(out_late, "out_late")?;
+        if cp_size == 0 || rank_pos >= cp_size {
+            return Err((
+                SYNOP_ERR_INVALID_ARG,
+                "ZigZag requires 0 <= rank_pos < cp_size".to_string(),
+            ));
+        }
+        let (early, late) =
+            synop_dist::ZigZagRingAttentionCp::chunk_pair(rank_pos as usize, cp_size as usize);
+        *e_ref = early as u32;
+        *l_ref = late as u32;
+        Ok(())
+    })
+}
+
+/// Runs GSPMD/Alpa-style `AutoShardingPropagator` on a 2-layer DP×TP MLP and returns total
+/// estimated communication bytes per rank and number of collective insertions.
+#[no_mangle]
+pub extern "C" fn synop_dist_auto_sharding_dp_tp_mlp_comm_bytes(
+    dp: u32,
+    tp: u32,
+    batch: u32,
+    d_model: u32,
+    d_ff: u32,
+    out_comm_bytes: *mut u64,
+    out_insertions: *mut u32,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let bytes_ref = require_non_null_mut(out_comm_bytes, "out_comm_bytes")?;
+        let ins_ref = require_non_null_mut(out_insertions, "out_insertions")?;
+        let cost = synop_dist::InterconnectCostModel::standard_dp_tp(dp as usize, tp as usize);
+        let prop = synop_dist::AutoShardingPropagator::new(cost);
+        let nodes = vec![
+            synop_dist::ShardingGraphNode {
+                id: 0,
+                name: "x".into(),
+                op: synop_dist::IrOpKind::Input,
+                inputs: vec![],
+                output_shape: vec![batch as usize, d_model as usize],
+                pinned_placements: Some(vec![Placement::Shard(0), Placement::Replicate]),
+            },
+            synop_dist::ShardingGraphNode {
+                id: 1,
+                name: "w1".into(),
+                op: synop_dist::IrOpKind::Parameter,
+                inputs: vec![],
+                output_shape: vec![d_ff as usize, d_model as usize],
+                pinned_placements: Some(vec![Placement::Replicate, Placement::Shard(0)]),
+            },
+            synop_dist::ShardingGraphNode {
+                id: 2,
+                name: "fc1".into(),
+                op: synop_dist::IrOpKind::MatMul { transpose_b: true },
+                inputs: vec![0, 1],
+                output_shape: vec![batch as usize, d_ff as usize],
+                pinned_placements: None,
+            },
+            synop_dist::ShardingGraphNode {
+                id: 3,
+                name: "act".into(),
+                op: synop_dist::IrOpKind::Elementwise,
+                inputs: vec![2],
+                output_shape: vec![batch as usize, d_ff as usize],
+                pinned_placements: None,
+            },
+            synop_dist::ShardingGraphNode {
+                id: 4,
+                name: "w2".into(),
+                op: synop_dist::IrOpKind::Parameter,
+                inputs: vec![],
+                output_shape: vec![d_model as usize, d_ff as usize],
+                pinned_placements: Some(vec![Placement::Replicate, Placement::Shard(1)]),
+            },
+            synop_dist::ShardingGraphNode {
+                id: 5,
+                name: "fc2".into(),
+                op: synop_dist::IrOpKind::MatMul { transpose_b: true },
+                inputs: vec![3, 4],
+                output_shape: vec![batch as usize, d_model as usize],
+                pinned_placements: None,
+            },
+            synop_dist::ShardingGraphNode {
+                id: 6,
+                name: "out".into(),
+                op: synop_dist::IrOpKind::Elementwise,
+                inputs: vec![5],
+                output_shape: vec![batch as usize, d_model as usize],
+                pinned_placements: None,
+            },
+        ];
+        let plan = prop.propagate(&nodes).map_err(map_dist_err)?;
+        *bytes_ref = plan.total_comm_bytes_per_rank as u64;
+        *ins_ref = plan.insertions.len() as u32;
         Ok(())
     })
 }

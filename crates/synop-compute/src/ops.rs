@@ -254,6 +254,27 @@ pub fn sdpa_cached(
     let scale = 1.0f32 / head_dim.sqrt();
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
+            let orig_dtype = q.dtype();
+            if orig_dtype != ScalarDType::F32 {
+                let q32 = q.cast(ctx, ScalarDType::F32)?;
+                let k32 = k_cache.cast(ctx, ScalarDType::F32)?;
+                let v32 = v_cache.cast(ctx, ScalarDType::F32)?;
+                let mut o32 = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), ScalarDType::F32)?;
+                let mut lse = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
+                cpu::cpu_flash_sdpa_f32_strided(
+                    ctx.require_cpu_device()?,
+                    &q32,
+                    &k32,
+                    &v32,
+                    valid_kv_len,
+                    is_causal,
+                    scale,
+                    &mut o32,
+                    Some(&mut lse),
+                )?;
+                let o = o32.cast(ctx, orig_dtype)?;
+                return Ok((o, lse));
+            }
             let mut o = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), q.dtype())?;
             let mut lse = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
             cpu::cpu_flash_sdpa_f32_strided(

@@ -2141,5 +2141,103 @@ namespace SynOP.Native
 
         [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern uint synop_nn_catalog(SynopNnCatalogNative* outVal);
+
+        // ============================================================================
+        // 12. Generalized Spatial, Multimodal Generation & 3D Geometric/Bio Attention
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_swin_window_attn_new(
+            nuint dModel, nuint nHeads, nuint windowSize, nuint shiftSize, ulong seed, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_swin_window_attn_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_swin_window_attn_forward(
+            IntPtr handle, IntPtr x, IntPtr* outY);
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_axial_attn_new(
+            nuint dModel, nuint nHeads, [MarshalAs(UnmanagedType.I1)] bool includeTimeAxis,
+            [MarshalAs(UnmanagedType.I1)] bool causalTime, ulong seed, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_axial_attn_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_axial_attn_forward_2d(IntPtr handle, IntPtr x, IntPtr* outY);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_axial_attn_forward_3d(IntPtr handle, IntPtr x, IntPtr* outY);
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_mmdit_block_new(
+            nuint dModel, nuint dCond, nuint nHeads, nuint dFf,
+            [MarshalAs(UnmanagedType.I1)] bool qkNorm, ulong seed, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_mmdit_block_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_mmdit_block_forward(
+            IntPtr handle, IntPtr streamA, IntPtr streamB, IntPtr cond, IntPtr* outA, IntPtr* outB);
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_audiovisual_sync_new(
+            nuint dModel, nuint nHeads, float temporalSigma, ulong seed, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_audiovisual_sync_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_audiovisual_sync_forward(
+            IntPtr handle, IntPtr video, IntPtr audio, IntPtr* outVideo, IntPtr* outAudio);
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_causal_conv3d_new(
+            nuint inChannels, nuint outChannels, nuint kt, nuint kh, nuint kw,
+            nuint st, nuint sh, nuint sw, nuint padH, nuint padW,
+            [MarshalAs(UnmanagedType.I1)] bool withBias, ulong seed, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_causal_conv3d_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_causal_conv3d_forward(IntPtr handle, IntPtr x, IntPtr* outY);
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_conv_transpose1d_new(
+            nuint inChannels, nuint outChannels, nuint kernelSize, nuint stride,
+            nuint padding, nuint outputPadding, [MarshalAs(UnmanagedType.I1)] bool withBias,
+            ulong seed, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_conv_transpose1d_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_conv_transpose1d_forward(IntPtr handle, IntPtr x, IntPtr* outY);
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_snake_activation_new(nuint channels, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_snake_activation_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_snake_activation_forward(IntPtr handle, IntPtr x, IntPtr* outY);
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_triangle_attn_new(
+            nuint cZ, nuint cHidden, nuint nHeads, [MarshalAs(UnmanagedType.I1)] bool endingNode,
+            ulong seed, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_triangle_attn_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_triangle_attn_forward(IntPtr handle, IntPtr z, IntPtr* outY);
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_triangle_mult_new(
+            nuint cZ, nuint cHidden, [MarshalAs(UnmanagedType.I1)] bool incoming,
+            ulong seed, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_triangle_mult_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_triangle_mult_forward(IntPtr handle, IntPtr z, IntPtr* outY);
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_ipa_new(
+            nuint cS, nuint cZ, nuint cHidden, nuint nHeads, nuint nQkPoints, nuint nVPoints,
+            ulong seed, IntPtr* outHandle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void synop_nn_ipa_free(IntPtr handle);
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_ipa_forward(
+            IntPtr handle, IntPtr s, IntPtr z, IntPtr quats, IntPtr trans, IntPtr* outY);
     }
 }

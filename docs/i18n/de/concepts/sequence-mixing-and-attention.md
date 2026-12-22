@@ -1,9 +1,9 @@
-# Was sind FlashAttention, GQA und RoPE?
+# Sequenz-Mixing- und Attention-Architekturen
 
 :::tldr
-- **Ziel** | Online-Softmax-Tiling in FlashAttention, KV-Head-Sharing in GQA/MQA und verschachtelte vs. Split-Half-RoPE-Layouts in `synop-compute` und `synop-translate` beherrschen.
-- **Pipeline** | `Q/K/V` -> `rope` (oder `rope_interleaved_to_half_f32`) -> `FlashAttnTileConfig` / `paged_attention_splitk` -> exakter LSE-Merge
-- **Garantie** | $O(N)$ HBM-Speicher statt $O(N^2)$, hardwareangepasste Kachel-Zeitpläne von `SdpaFallback` bis `Fa4BlackwellTcgen05Tmem` und null stille RoPE-Layout-Abweichungen.
+- **Ziel** | Softmax/FlashAttention (`UniversalAttention`), $O(1)$-State Linear Attention (`LinearAttention`: `StandardLinear`/`RetNet`/`GLA`/`Mamba2Ssd`/`DeltaNet`/`GDN`/`GDN-2`/`KDA`), State-Space-Modelle (`SsmBlock`) sowie Vision-/Multimodal-/3D-Attention (`Swin`/`Axial`/`MSDeformAttn`/`MMDiT`/`AudioVisualSync`/`IPA`/`Triangle`) unter dem einheitlichen `SequenceMixer`-SPI zusammenführen.
+- **Pipeline** | `SequenceMixer` (`UniversalAttention` · `LinearAttention` · `SsmBlock` · `HybridSequenceBlock`) -> `rope`/`MultiAxisRope`/`RelativeBias2D` -> `FlashAttnTileConfig` / `linear_attention_recurrence` / `ssm_scan` / `RingAttentionCp` / `UlyssesAllToAllCp`
+- **Garantie** | $O(S)$ HBM-Speicher für Softmax durch Online-Softmax-Tiling, $O(1)$-Rekurrenzzustand für Linear Attention & SSM, geräteresidente 0-D2H-Ausführung auf den Kernpfaden und null stille RoPE-Layout-Abweichungen.
 :::
 
 ---

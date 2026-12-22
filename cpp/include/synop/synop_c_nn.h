@@ -225,6 +225,16 @@ typedef struct SynopNnActionDynamicsHandle SynopNnActionDynamicsHandle;
 typedef struct SynopNnActionHeadHandle SynopNnActionHeadHandle;
 typedef struct SynopNnTensorDatasetHandle SynopNnTensorDatasetHandle;
 typedef struct SynopNnDataLoaderHandle SynopNnDataLoaderHandle;
+typedef struct SynopNnSwinWindowAttnHandle SynopNnSwinWindowAttnHandle;
+typedef struct SynopNnAxialAttnHandle SynopNnAxialAttnHandle;
+typedef struct SynopNnMMDiTBlockHandle SynopNnMMDiTBlockHandle;
+typedef struct SynopNnAudioVisualSyncHandle SynopNnAudioVisualSyncHandle;
+typedef struct SynopNnCausalConv3dHandle SynopNnCausalConv3dHandle;
+typedef struct SynopNnConvTranspose1dHandle SynopNnConvTranspose1dHandle;
+typedef struct SynopNnSnakeActivationHandle SynopNnSnakeActivationHandle;
+typedef struct SynopNnTriangleAttnHandle SynopNnTriangleAttnHandle;
+typedef struct SynopNnTriangleMultHandle SynopNnTriangleMultHandle;
+typedef struct SynopNnIpaHandle SynopNnIpaHandle;
 
 /* ============================================================================
  * 1. Core Layers, UnaryModule Factories, Sequential, RunningNorm & PortFusion
@@ -1950,6 +1960,180 @@ SynopStatus synop_nn_data_loader_collect_batch(
  * ============================================================================ */
 
 SynopStatus synop_nn_catalog(SynopNnCatalog* out);
+
+/* ============================================================================
+ * 12. Generalized Spatial, Multimodal Generation & 3D Geometric/Bio Attention
+ * ============================================================================ */
+
+SynopStatus synop_nn_swin_window_attn_new(
+    size_t d_model,
+    size_t n_heads,
+    size_t window_size,
+    size_t shift_size,
+    uint64_t seed,
+    SynopNnSwinWindowAttnHandle** out_handle
+);
+void synop_nn_swin_window_attn_free(SynopNnSwinWindowAttnHandle* handle);
+SynopStatus synop_nn_swin_window_attn_forward(
+    const SynopNnSwinWindowAttnHandle* handle,
+    const SynopTensorHandle* x,
+    SynopTensorHandle** out_y
+);
+
+SynopStatus synop_nn_axial_attn_new(
+    size_t d_model,
+    size_t n_heads,
+    bool include_time_axis,
+    bool causal_time,
+    uint64_t seed,
+    SynopNnAxialAttnHandle** out_handle
+);
+void synop_nn_axial_attn_free(SynopNnAxialAttnHandle* handle);
+SynopStatus synop_nn_axial_attn_forward_2d(
+    const SynopNnAxialAttnHandle* handle,
+    const SynopTensorHandle* x,
+    SynopTensorHandle** out_y
+);
+SynopStatus synop_nn_axial_attn_forward_3d(
+    const SynopNnAxialAttnHandle* handle,
+    const SynopTensorHandle* x,
+    SynopTensorHandle** out_y
+);
+
+SynopStatus synop_nn_mmdit_block_new(
+    size_t d_model,
+    size_t d_cond,
+    size_t n_heads,
+    size_t d_ff,
+    bool qk_norm,
+    uint64_t seed,
+    SynopNnMMDiTBlockHandle** out_handle
+);
+void synop_nn_mmdit_block_free(SynopNnMMDiTBlockHandle* handle);
+SynopStatus synop_nn_mmdit_block_forward(
+    const SynopNnMMDiTBlockHandle* handle,
+    const SynopTensorHandle* stream_a,
+    const SynopTensorHandle* stream_b,
+    const SynopTensorHandle* cond,
+    SynopTensorHandle** out_a,
+    SynopTensorHandle** out_b
+);
+
+SynopStatus synop_nn_audiovisual_sync_new(
+    size_t d_model,
+    size_t n_heads,
+    float temporal_sigma,
+    uint64_t seed,
+    SynopNnAudioVisualSyncHandle** out_handle
+);
+void synop_nn_audiovisual_sync_free(SynopNnAudioVisualSyncHandle* handle);
+SynopStatus synop_nn_audiovisual_sync_forward(
+    const SynopNnAudioVisualSyncHandle* handle,
+    const SynopTensorHandle* video,
+    const SynopTensorHandle* audio,
+    SynopTensorHandle** out_video,
+    SynopTensorHandle** out_audio
+);
+
+SynopStatus synop_nn_causal_conv3d_new(
+    size_t in_channels,
+    size_t out_channels,
+    size_t kt,
+    size_t kh,
+    size_t kw,
+    size_t st,
+    size_t sh,
+    size_t sw,
+    size_t pad_h,
+    size_t pad_w,
+    bool with_bias,
+    uint64_t seed,
+    SynopNnCausalConv3dHandle** out_handle
+);
+void synop_nn_causal_conv3d_free(SynopNnCausalConv3dHandle* handle);
+SynopStatus synop_nn_causal_conv3d_forward(
+    const SynopNnCausalConv3dHandle* handle,
+    const SynopTensorHandle* x,
+    SynopTensorHandle** out_y
+);
+
+SynopStatus synop_nn_conv_transpose1d_new(
+    size_t in_channels,
+    size_t out_channels,
+    size_t kernel_size,
+    size_t stride,
+    size_t padding,
+    size_t output_padding,
+    bool with_bias,
+    uint64_t seed,
+    SynopNnConvTranspose1dHandle** out_handle
+);
+void synop_nn_conv_transpose1d_free(SynopNnConvTranspose1dHandle* handle);
+SynopStatus synop_nn_conv_transpose1d_forward(
+    const SynopNnConvTranspose1dHandle* handle,
+    const SynopTensorHandle* x,
+    SynopTensorHandle** out_y
+);
+
+SynopStatus synop_nn_snake_activation_new(
+    size_t channels,
+    SynopNnSnakeActivationHandle** out_handle
+);
+void synop_nn_snake_activation_free(SynopNnSnakeActivationHandle* handle);
+SynopStatus synop_nn_snake_activation_forward(
+    const SynopNnSnakeActivationHandle* handle,
+    const SynopTensorHandle* x,
+    SynopTensorHandle** out_y
+);
+
+SynopStatus synop_nn_triangle_attn_new(
+    size_t c_z,
+    size_t c_hidden,
+    size_t n_heads,
+    bool ending_node,
+    uint64_t seed,
+    SynopNnTriangleAttnHandle** out_handle
+);
+void synop_nn_triangle_attn_free(SynopNnTriangleAttnHandle* handle);
+SynopStatus synop_nn_triangle_attn_forward(
+    const SynopNnTriangleAttnHandle* handle,
+    const SynopTensorHandle* z,
+    SynopTensorHandle** out_y
+);
+
+SynopStatus synop_nn_triangle_mult_new(
+    size_t c_z,
+    size_t c_hidden,
+    bool incoming,
+    uint64_t seed,
+    SynopNnTriangleMultHandle** out_handle
+);
+void synop_nn_triangle_mult_free(SynopNnTriangleMultHandle* handle);
+SynopStatus synop_nn_triangle_mult_forward(
+    const SynopNnTriangleMultHandle* handle,
+    const SynopTensorHandle* z,
+    SynopTensorHandle** out_y
+);
+
+SynopStatus synop_nn_ipa_new(
+    size_t c_s,
+    size_t c_z,
+    size_t c_hidden,
+    size_t n_heads,
+    size_t n_qk_points,
+    size_t n_v_points,
+    uint64_t seed,
+    SynopNnIpaHandle** out_handle
+);
+void synop_nn_ipa_free(SynopNnIpaHandle* handle);
+SynopStatus synop_nn_ipa_forward(
+    const SynopNnIpaHandle* handle,
+    const SynopTensorHandle* s,
+    const SynopTensorHandle* z,
+    const SynopTensorHandle* quats,
+    const SynopTensorHandle* trans,
+    SynopTensorHandle** out_y
+);
 
 #ifdef __cplusplus
 }

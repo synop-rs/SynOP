@@ -11,8 +11,9 @@
 //! - [`GraphTransformerGpsBlock`]: GPS hybrid (Local GATv2 MPNN + Global Self-Attention, `PortModule`).
 
 use synop_compute::{
-    activation, add, sdpa, transpose_12, ActivationOp, ComputeContext, ComputeError, ComputeResult,
-    DenseTensor,
+    activation, add, binary_broadcast, cat_dim, index_select, matmul, mul, permute_nd,
+    scatter_add_dim, sdpa, sum_dim, transpose_12, unary_math, ActivationOp, BinaryBroadcastOp,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, UnaryMathOp,
 };
 use synop_tensor::{scatter_reduce, scatter_softmax, ScatterReduceOp, Tensor};
 
@@ -77,11 +78,6 @@ fn tensor_err_to_compute(_e: synop_tensor::TensorError) -> ComputeError {
     ComputeError::InvalidArgument("synop-tensor sparse/scatter error")
 }
 
-#[inline]
-fn leaky_relu(x: f32, neg_slope: f32) -> f32 {
-    if x >= 0.0 { x } else { neg_slope * x }
-}
-
 // ============================================================================
 // 1. GATv2Conv (Brody et al., ICLR 2022) — Dynamic Multi-Head Graph Attention
 // ============================================================================
@@ -137,64 +133,59 @@ impl GatV2Conv {
         graph: &GraphBatch,
     ) -> ComputeResult<DenseTensor> {
         let total_out = self.num_heads * self.out_head_dim;
-        let h_src = self.w_src.forward_infer(ctx, x)?.to_vec::<f32>(ctx)?;
-        let h_dst = self.w_dst.forward_infer(ctx, x)?.to_vec::<f32>(ctx)?;
-        let a_vec = self.attn_vec.to_vec::<f32>(ctx)?;
-        let bias = self.bias.to_vec::<f32>(ctx)?;
+        let h_src = self.w_src.forward_infer(ctx, x)?;
+        let h_dst = self.w_dst.forward_infer(ctx, x)?;
 
         let e_cnt = graph.edge_src.len();
         if e_cnt == 0 {
-            let mut out = vec![0.0f32; graph.num_nodes * total_out];
-            for n in 0..graph.num_nodes {
-                out[n * total_out..(n + 1) * total_out].copy_from_slice(&bias);
-            }
-            return DenseTensor::from_f32_slice(
-                ctx,
-                &[graph.num_nodes as i64, total_out as i64],
-                &out,
-            );
+            let zeros = DenseTensor::zeros_f32(ctx, &[graph.num_nodes as i64, total_out as i64])?;
+            return binary_broadcast(ctx, &zeros, &self.bias, BinaryBroadcastOp::Add);
         }
 
-        let mut logits = vec![0.0f32; e_cnt * self.num_heads];
-        for e in 0..e_cnt {
-            let u = graph.edge_src[e];
-            let v = graph.edge_dst[e];
-            for h in 0..self.num_heads {
-                let off = h * self.out_head_dim;
-                let mut score = 0.0f32;
-                for d in 0..self.out_head_dim {
-                    let sum = h_src[u * total_out + off + d] + h_dst[v * total_out + off + d];
-                    score += a_vec[off + d] * leaky_relu(sum, self.neg_slope);
-                }
-                logits[e * self.num_heads + h] = score;
-            }
-        }
+        let src_u32: Vec<u32> = graph.edge_src.iter().map(|&v| v as u32).collect();
+        let dst_u32: Vec<u32> = graph.edge_dst.iter().map(|&v| v as u32).collect();
+        let src_idx = DenseTensor::from_u32_slice(ctx, &[e_cnt as i64], &src_u32)?;
+        let dst_idx = DenseTensor::from_u32_slice(ctx, &[e_cnt as i64], &dst_u32)?;
+
+        // Device-resident edge attention logits: sum_d a_{h,d} * LeakyReLU(h_src[u] + h_dst[v])
+        let hu = index_select(ctx, &h_src, 0, &src_idx)?;
+        let hv = index_select(ctx, &h_dst, 0, &dst_idx)?;
+        let sum_uv = add(ctx, &hu, &hv)?;
+        let act_uv = activation(ctx, &sum_uv, ActivationOp::LeakyRelu(self.neg_slope))?
+            .reshape(&[e_cnt as i64, self.num_heads as i64, self.out_head_dim as i64])?;
+        let a_3d = self
+            .attn_vec
+            .reshape(&[1, self.num_heads as i64, self.out_head_dim as i64])?;
+        let weighted = binary_broadcast(ctx, &act_uv, &a_3d, BinaryBroadcastOp::Mul)?;
+        let logits_t = sum_dim(ctx, &weighted, 2, false)?;
+        let logits = logits_t.to_f32_vec(ctx)?;
+
         let alpha = scatter_softmax(&logits, &graph.edge_dst, graph.num_nodes, self.num_heads)
             .map_err(tensor_err_to_compute)?;
+        let alpha_t = DenseTensor::from_f32_slice(
+            ctx,
+            &[e_cnt as i64, self.num_heads as i64, 1],
+            &alpha,
+        )?;
+        let hu_3d = hu.reshape(&[e_cnt as i64, self.num_heads as i64, self.out_head_dim as i64])?;
+        let msgs = binary_broadcast(ctx, &hu_3d, &alpha_t, BinaryBroadcastOp::Mul)?
+            .reshape(&[e_cnt as i64, total_out as i64])?;
 
-        let mut msgs = vec![0.0f32; e_cnt * total_out];
-        for e in 0..e_cnt {
-            let u = graph.edge_src[e];
-            for h in 0..self.num_heads {
-                let w = alpha[e * self.num_heads + h];
-                let off = h * self.out_head_dim;
-                for d in 0..self.out_head_dim {
-                    msgs[e * total_out + off + d] = w * h_src[u * total_out + off + d];
-                }
-            }
+        // Device-resident scatter-add over destination nodes + bias broadcast
+        let mut dst_2d = Vec::with_capacity(e_cnt * total_out);
+        for &v in &dst_u32 {
+            dst_2d.extend(std::iter::repeat_n(v, total_out));
         }
-
-        let msgs_t = Tensor::from_f32(ctx, &[e_cnt as i64, total_out as i64], &msgs)
-            .map_err(tensor_err_to_compute)?;
-        let agg = scatter_reduce(ctx, &msgs_t, &graph.edge_dst, graph.num_nodes, ScatterReduceOp::Sum)
-            .map_err(tensor_err_to_compute)?;
-        let mut out = agg.to_f32_vec(ctx).map_err(tensor_err_to_compute)?;
-        for n in 0..graph.num_nodes {
-            for j in 0..total_out {
-                out[n * total_out + j] += bias[j];
-            }
-        }
-        DenseTensor::from_f32_slice(ctx, &[graph.num_nodes as i64, total_out as i64], &out)
+        let dst_2d_t =
+            DenseTensor::from_u32_slice(ctx, &[e_cnt as i64, total_out as i64], &dst_2d)?;
+        let agg = scatter_add_dim(
+            ctx,
+            &[graph.num_nodes as i64, total_out as i64],
+            0,
+            &dst_2d_t,
+            &msgs,
+        )?;
+        binary_broadcast(ctx, &agg, &self.bias, BinaryBroadcastOp::Add)
     }
 }
 
@@ -261,45 +252,76 @@ impl GraphSageConv {
         x: &DenseTensor,
         graph: &GraphBatch,
     ) -> ComputeResult<DenseTensor> {
-        let xh = x.to_vec::<f32>(ctx)?;
         let e_cnt = graph.edge_src.len();
-        let mut src_rows = vec![0.0f32; e_cnt * self.in_dim];
-        for (e, &u) in graph.edge_src.iter().enumerate() {
-            src_rows[e * self.in_dim..(e + 1) * self.in_dim]
-                .copy_from_slice(&xh[u * self.in_dim..(u + 1) * self.in_dim]);
-        }
         let neigh_t = if e_cnt == 0 {
             DenseTensor::zeros_f32(ctx, &[graph.num_nodes as i64, self.in_dim as i64])?
         } else {
-            let s_t = Tensor::from_f32(ctx, &[e_cnt as i64, self.in_dim as i64], &src_rows)
-                .map_err(tensor_err_to_compute)?;
-            let agg_t = scatter_reduce(ctx, &s_t, &graph.edge_dst, graph.num_nodes, self.agg)
-                .map_err(tensor_err_to_compute)?;
-            let agg_v = agg_t.to_f32_vec(ctx).map_err(tensor_err_to_compute)?;
-            DenseTensor::from_f32_slice(
-                ctx,
-                &[graph.num_nodes as i64, self.in_dim as i64],
-                &agg_v,
-            )?
-        };
-        let self_out = self.w_self.forward_infer(ctx, x)?.to_vec::<f32>(ctx)?;
-        let neigh_out = self.w_neigh.forward_infer(ctx, &neigh_t)?.to_vec::<f32>(ctx)?;
-        let mut out = vec![0.0f32; graph.num_nodes * self.out_dim];
-        for n in 0..graph.num_nodes {
-            let mut norm_sq = 0.0f32;
-            for j in 0..self.out_dim {
-                let v = self_out[n * self.out_dim + j] + neigh_out[n * self.out_dim + j];
-                out[n * self.out_dim + j] = v;
-                norm_sq += v * v;
-            }
-            if self.l2_normalize {
-                let inv = 1.0 / (norm_sq.sqrt().max(1e-8));
-                for j in 0..self.out_dim {
-                    out[n * self.out_dim + j] *= inv;
+            let src_u32: Vec<u32> = graph.edge_src.iter().map(|&v| v as u32).collect();
+            let src_idx = DenseTensor::from_u32_slice(ctx, &[e_cnt as i64], &src_u32)?;
+            let src_feats = index_select(ctx, x, 0, &src_idx)?;
+            match self.agg {
+                ScatterReduceOp::Sum | ScatterReduceOp::Mean => {
+                    let mut dst_2d = Vec::with_capacity(e_cnt * self.in_dim);
+                    for &v in &graph.edge_dst {
+                        dst_2d.extend(std::iter::repeat_n(v as u32, self.in_dim));
+                    }
+                    let dst_2d_t = DenseTensor::from_u32_slice(
+                        ctx,
+                        &[e_cnt as i64, self.in_dim as i64],
+                        &dst_2d,
+                    )?;
+                    let sum_t = scatter_add_dim(
+                        ctx,
+                        &[graph.num_nodes as i64, self.in_dim as i64],
+                        0,
+                        &dst_2d_t,
+                        &src_feats,
+                    )?;
+                    if matches!(self.agg, ScatterReduceOp::Mean) {
+                        let mut deg = vec![0.0f32; graph.num_nodes];
+                        for &v in &graph.edge_dst {
+                            deg[v] += 1.0;
+                        }
+                        for d in deg.iter_mut() {
+                            if *d < 1.0 {
+                                *d = 1.0;
+                            }
+                        }
+                        let deg_t =
+                            DenseTensor::from_f32_slice(ctx, &[graph.num_nodes as i64, 1], &deg)?;
+                        binary_broadcast(ctx, &sum_t, &deg_t, BinaryBroadcastOp::Div)?
+                    } else {
+                        sum_t
+                    }
+                }
+                _ => {
+                    let src_v = src_feats.to_f32_vec(ctx)?;
+                    let s_t = Tensor::from_f32(ctx, &[e_cnt as i64, self.in_dim as i64], &src_v)
+                        .map_err(tensor_err_to_compute)?;
+                    let agg_t = scatter_reduce(ctx, &s_t, &graph.edge_dst, graph.num_nodes, self.agg)
+                        .map_err(tensor_err_to_compute)?;
+                    let agg_v = agg_t.to_f32_vec(ctx).map_err(tensor_err_to_compute)?;
+                    DenseTensor::from_f32_slice(
+                        ctx,
+                        &[graph.num_nodes as i64, self.in_dim as i64],
+                        &agg_v,
+                    )?
                 }
             }
+        };
+        let self_out = self.w_self.forward_infer(ctx, x)?;
+        let neigh_out = self.w_neigh.forward_infer(ctx, &neigh_t)?;
+        let out = add(ctx, &self_out, &neigh_out)?;
+        if self.l2_normalize {
+            let sq = mul(ctx, &out, &out)?;
+            let norm_sq = sum_dim(ctx, &sq, 1, true)?;
+            let eps_sq = DenseTensor::from_f32_slice(ctx, &[1, 1], &[1e-16f32])?;
+            let safe_sq = binary_broadcast(ctx, &norm_sq, &eps_sq, BinaryBroadcastOp::Max)?;
+            let inv = unary_math(ctx, &safe_sq, UnaryMathOp::Rsqrt)?;
+            binary_broadcast(ctx, &out, &inv, BinaryBroadcastOp::Mul)
+        } else {
+            Ok(out)
         }
-        DenseTensor::from_f32_slice(ctx, &[graph.num_nodes as i64, self.out_dim as i64], &out)
     }
 }
 
@@ -352,36 +374,41 @@ impl GinConv {
         })
     }
 
+    /// 100% device-resident GINConv (zero D2H).
     pub fn forward_infer(
         &self,
         ctx: &ComputeContext,
         x: &DenseTensor,
         graph: &GraphBatch,
     ) -> ComputeResult<DenseTensor> {
-        let xh = x.to_vec::<f32>(ctx)?;
-        let eps = self.eps.to_vec::<f32>(ctx)?[0];
-        let mut combined = vec![0.0f32; graph.num_nodes * self.in_dim];
-        for i in 0..combined.len() {
-            combined[i] = (1.0 + eps) * xh[i];
-        }
-        for (&u, &v) in graph.edge_src.iter().zip(graph.edge_dst.iter()) {
-            for d in 0..self.in_dim {
-                combined[v * self.in_dim + d] += xh[u * self.in_dim + d];
+        let one = DenseTensor::from_f32_slice(ctx, &[1], &[1.0f32])?;
+        let one_plus_eps = binary_broadcast(ctx, &self.eps, &one, BinaryBroadcastOp::Add)?;
+        let self_scaled = binary_broadcast(ctx, x, &one_plus_eps, BinaryBroadcastOp::Mul)?;
+        let e_cnt = graph.edge_src.len();
+        let comb_t = if e_cnt > 0 {
+            let src_u32: Vec<u32> = graph.edge_src.iter().map(|&v| v as u32).collect();
+            let src_idx = DenseTensor::from_u32_slice(ctx, &[e_cnt as i64], &src_u32)?;
+            let src_feats = index_select(ctx, x, 0, &src_idx)?;
+            let mut dst_2d = Vec::with_capacity(e_cnt * self.in_dim);
+            for &v in &graph.edge_dst {
+                dst_2d.extend(std::iter::repeat_n(v as u32, self.in_dim));
             }
-        }
-        let comb_t = DenseTensor::from_f32_slice(
-            ctx,
-            &[graph.num_nodes as i64, self.in_dim as i64],
-            &combined,
-        )?;
-        let h1 = self.mlp_1.forward_infer(ctx, &comb_t)?.to_vec::<f32>(ctx)?;
-        let h1_relu: Vec<f32> = h1.into_iter().map(|v| v.max(0.0)).collect();
-        let h1_t = DenseTensor::from_f32_slice(
-            ctx,
-            &[graph.num_nodes as i64, (h1_relu.len() / graph.num_nodes) as i64],
-            &h1_relu,
-        )?;
-        self.mlp_2.forward_infer(ctx, &h1_t)
+            let dst_2d_t =
+                DenseTensor::from_u32_slice(ctx, &[e_cnt as i64, self.in_dim as i64], &dst_2d)?;
+            let neigh = scatter_add_dim(
+                ctx,
+                &[graph.num_nodes as i64, self.in_dim as i64],
+                0,
+                &dst_2d_t,
+                &src_feats,
+            )?;
+            add(ctx, &self_scaled, &neigh)?
+        } else {
+            self_scaled
+        };
+        let h1 = self.mlp_1.forward_infer(ctx, &comb_t)?;
+        let h1_relu = activation(ctx, &h1, ActivationOp::Relu)?;
+        self.mlp_2.forward_infer(ctx, &h1_relu)
     }
 }
 
@@ -437,50 +464,44 @@ impl MpnnEdgeConv {
         })
     }
 
+    /// 100% device-resident MPNN Edge Convolution (zero D2H).
     pub fn forward_infer(
         &self,
         ctx: &ComputeContext,
         x: &DenseTensor,
         graph: &GraphBatch,
     ) -> ComputeResult<DenseTensor> {
-        let xh = x.to_vec::<f32>(ctx)?;
         let e_cnt = graph.edge_src.len();
-        let eh = match &graph.edge_attr {
-            Some(ea) => ea.to_vec::<f32>(ctx)?,
-            None => vec![0.0f32; e_cnt * self.edge_dim],
+        let agg = if e_cnt > 0 {
+            let src_u32: Vec<u32> = graph.edge_src.iter().map(|&v| v as u32).collect();
+            let dst_u32: Vec<u32> = graph.edge_dst.iter().map(|&v| v as u32).collect();
+            let src_idx = DenseTensor::from_u32_slice(ctx, &[e_cnt as i64], &src_u32)?;
+            let dst_idx = DenseTensor::from_u32_slice(ctx, &[e_cnt as i64], &dst_u32)?;
+            let hu = index_select(ctx, x, 0, &src_idx)?;
+            let hv = index_select(ctx, x, 0, &dst_idx)?;
+            let ea = match &graph.edge_attr {
+                Some(t) => t.clone(),
+                None => DenseTensor::zeros_f32(ctx, &[e_cnt as i64, self.edge_dim as i64])?,
+            };
+            let cat_t = cat_dim(ctx, &[&hu, &hv, &ea], 1)?;
+            let msgs = activation(ctx, &self.msg_lin.forward_infer(ctx, &cat_t)?, ActivationOp::Relu)?;
+            let mut dst_2d = Vec::with_capacity(e_cnt * self.out_dim);
+            for &v in &dst_u32 {
+                dst_2d.extend(std::iter::repeat_n(v, self.out_dim));
+            }
+            let dst_2d_t =
+                DenseTensor::from_u32_slice(ctx, &[e_cnt as i64, self.out_dim as i64], &dst_2d)?;
+            scatter_add_dim(
+                ctx,
+                &[graph.num_nodes as i64, self.out_dim as i64],
+                0,
+                &dst_2d_t,
+                &msgs,
+            )?
+        } else {
+            DenseTensor::zeros_f32(ctx, &[graph.num_nodes as i64, self.out_dim as i64])?
         };
-        let cat_dim = 2 * self.node_dim + self.edge_dim;
-        let mut agg = vec![0.0f32; graph.num_nodes * self.out_dim];
-        if e_cnt > 0 {
-            let mut cat = vec![0.0f32; e_cnt * cat_dim];
-            for e in 0..e_cnt {
-                let u = graph.edge_src[e];
-                let v = graph.edge_dst[e];
-                let dst = &mut cat[e * cat_dim..(e + 1) * cat_dim];
-                dst[..self.node_dim].copy_from_slice(&xh[u * self.node_dim..(u + 1) * self.node_dim]);
-                dst[self.node_dim..2 * self.node_dim]
-                    .copy_from_slice(&xh[v * self.node_dim..(v + 1) * self.node_dim]);
-                dst[2 * self.node_dim..]
-                    .copy_from_slice(&eh[e * self.edge_dim..(e + 1) * self.edge_dim]);
-            }
-            let cat_t = DenseTensor::from_f32_slice(ctx, &[e_cnt as i64, cat_dim as i64], &cat)?;
-            let msgs = self.msg_lin.forward_infer(ctx, &cat_t)?.to_vec::<f32>(ctx)?;
-            for e in 0..e_cnt {
-                let v = graph.edge_dst[e];
-                for j in 0..self.out_dim {
-                    agg[v * self.out_dim + j] += msgs[e * self.out_dim + j].max(0.0);
-                }
-            }
-        }
-        let upd_dim = self.node_dim + self.out_dim;
-        let mut upd_in = vec![0.0f32; graph.num_nodes * upd_dim];
-        for n in 0..graph.num_nodes {
-            let row = &mut upd_in[n * upd_dim..(n + 1) * upd_dim];
-            row[..self.node_dim].copy_from_slice(&xh[n * self.node_dim..(n + 1) * self.node_dim]);
-            row[self.node_dim..].copy_from_slice(&agg[n * self.out_dim..(n + 1) * self.out_dim]);
-        }
-        let upd_t =
-            DenseTensor::from_f32_slice(ctx, &[graph.num_nodes as i64, upd_dim as i64], &upd_in)?;
+        let upd_t = cat_dim(ctx, &[x, &agg], 1)?;
         self.upd_lin.forward_infer(ctx, &upd_t)
     }
 }
@@ -552,60 +573,70 @@ impl RGcnConv {
         })
     }
 
+    /// 100% device-resident Relational GCN with basis decomposition (zero D2H).
     pub fn forward_infer(
         &self,
         ctx: &ComputeContext,
         x: &DenseTensor,
         graph: &GraphBatch,
     ) -> ComputeResult<DenseTensor> {
-        let xh = x.to_vec::<f32>(ctx)?;
-        let bases = self.bases.to_vec::<f32>(ctx)?;
-        let coeff = self.rel_coeff.to_vec::<f32>(ctx)?;
-        let mut out = self.root_lin.forward_infer(ctx, x)?.to_vec::<f32>(ctx)?;
+        let root_out = self.root_lin.forward_infer(ctx, x)?;
         let e_cnt = graph.edge_src.len();
+        if e_cnt == 0 {
+            return Ok(root_out);
+        }
         let rels = match &graph.edge_type {
             Some(rt) => rt.as_slice(),
             None => &[],
         };
 
-        // Precompute per-relation degree per destination node for normalization.
+        // Precompute per-relation degree per destination node (pure graph metadata, zero D2H)
         let mut deg = vec![0usize; graph.num_nodes * self.num_relations];
+        let mut edge_rel_u32 = Vec::with_capacity(e_cnt);
         for e in 0..e_cnt {
             let r = if rels.is_empty() { 0 } else { rels[e] % self.num_relations };
             deg[graph.edge_dst[e] * self.num_relations + r] += 1;
+            edge_rel_u32.push(r as u32);
         }
-
-        // Basis projections: H_b = X @ V_b  ([N, out_dim] per basis b)
-        let mut hb = vec![0.0f32; self.num_bases * graph.num_nodes * self.out_dim];
-        for b in 0..self.num_bases {
-            let v_off = b * self.in_dim * self.out_dim;
-            let h_off = b * graph.num_nodes * self.out_dim;
-            for n in 0..graph.num_nodes {
-                for j in 0..self.out_dim {
-                    let mut sum = 0.0f32;
-                    for i in 0..self.in_dim {
-                        sum += xh[n * self.in_dim + i] * bases[v_off + i * self.out_dim + j];
-                    }
-                    hb[h_off + n * self.out_dim + j] = sum;
-                }
-            }
-        }
-
+        let mut edge_norm = Vec::with_capacity(e_cnt);
         for e in 0..e_cnt {
-            let u = graph.edge_src[e];
-            let v = graph.edge_dst[e];
-            let r = if rels.is_empty() { 0 } else { rels[e] % self.num_relations };
-            let norm = 1.0 / (deg[v * self.num_relations + r].max(1) as f32);
-            for b in 0..self.num_bases {
-                let c = coeff[r * self.num_bases + b] * norm;
-                let h_row = (b * graph.num_nodes + u) * self.out_dim;
-                for j in 0..self.out_dim {
-                    out[v * self.out_dim + j] += c * hb[h_row + j];
-                }
-            }
+            let r = edge_rel_u32[e] as usize;
+            edge_norm.push(1.0 / (deg[graph.edge_dst[e] * self.num_relations + r].max(1) as f32));
         }
 
-        DenseTensor::from_f32_slice(ctx, &[graph.num_nodes as i64, self.out_dim as i64], &out)
+        // Device-resident basis projections: X [N, in_dim] @ bases_2d [in_dim, B * out_dim] -> [N, B * out_dim]
+        let bases_2d = permute_nd(ctx, &self.bases, &[1, 0, 2])?
+            .reshape(&[self.in_dim as i64, (self.num_bases * self.out_dim) as i64])?;
+        let hb_all = matmul(ctx, x, &bases_2d, false)?;
+
+        let src_u32: Vec<u32> = graph.edge_src.iter().map(|&v| v as u32).collect();
+        let src_idx = DenseTensor::from_u32_slice(ctx, &[e_cnt as i64], &src_u32)?;
+        let rel_idx = DenseTensor::from_u32_slice(ctx, &[e_cnt as i64], &edge_rel_u32)?;
+
+        // Gather source basis features [E, B, out_dim] and relation coefficients [E, B, 1]
+        let hb_e = index_select(ctx, &hb_all, 0, &src_idx)?
+            .reshape(&[e_cnt as i64, self.num_bases as i64, self.out_dim as i64])?;
+        let coeff_e = index_select(ctx, &self.rel_coeff, 0, &rel_idx)?
+            .reshape(&[e_cnt as i64, self.num_bases as i64, 1])?;
+        let norm_e = DenseTensor::from_f32_slice(ctx, &[e_cnt as i64, 1, 1], &edge_norm)?;
+        let scaled_coeff = binary_broadcast(ctx, &coeff_e, &norm_e, BinaryBroadcastOp::Mul)?;
+        let weighted_b = binary_broadcast(ctx, &hb_e, &scaled_coeff, BinaryBroadcastOp::Mul)?;
+        let edge_msgs = sum_dim(ctx, &weighted_b, 1, false)?; // [E, out_dim]
+
+        let mut dst_2d = Vec::with_capacity(e_cnt * self.out_dim);
+        for &v in &graph.edge_dst {
+            dst_2d.extend(std::iter::repeat_n(v as u32, self.out_dim));
+        }
+        let dst_2d_t =
+            DenseTensor::from_u32_slice(ctx, &[e_cnt as i64, self.out_dim as i64], &dst_2d)?;
+        let rel_agg = scatter_add_dim(
+            ctx,
+            &[graph.num_nodes as i64, self.out_dim as i64],
+            0,
+            &dst_2d_t,
+            &edge_msgs,
+        )?;
+        add(ctx, &root_out, &rel_agg)
     }
 }
 

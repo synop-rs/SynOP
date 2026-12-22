@@ -24,6 +24,7 @@ pub enum LossReduction {
 
 #[allow(clippy::too_many_arguments)]
 pub fn cpu_sgd_fused_step(
+    cpu: &CpuDevice,
     param: &mut DenseTensor,
     grad: &DenseTensor,
     vel: &mut DenseTensor,
@@ -37,29 +38,32 @@ pub fn cpu_sgd_fused_step(
     let ps = param.as_host_f32_mut()?;
     let gs = grad.as_host_f32()?;
     let vs = vel.as_host_f32_mut()?;
-    for i in 0..ps.len() {
-        let mut g = gs[i];
-        if weight_decay != 0.0 {
-            g += weight_decay * ps[i];
-        }
-        let d = if momentum != 0.0 {
-            let v = if step <= 1 {
-                g
+    let n = ps.len();
+    cpu.pool()
+        .parallel_for_2_chunks_mut(&mut ps[..n], 1, &mut vs[..n], 1, 2048, |i, p_slot, v_slot| {
+            let mut g = gs[i];
+            if weight_decay != 0.0 {
+                g += weight_decay * p_slot[0];
+            }
+            let d = if momentum != 0.0 {
+                let v = if step <= 1 {
+                    g
+                } else {
+                    momentum * v_slot[0] + (1.0 - dampening) * g
+                };
+                v_slot[0] = v;
+                if nesterov { g + momentum * v } else { v }
             } else {
-                momentum * vs[i] + (1.0 - dampening) * g
+                g
             };
-            vs[i] = v;
-            if nesterov { g + momentum * v } else { v }
-        } else {
-            g
-        };
-        ps[i] -= lr * d;
-    }
+            p_slot[0] -= lr * d;
+        });
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn cpu_adam_fused_step(
+    cpu: &CpuDevice,
     param: &mut DenseTensor,
     grad: &DenseTensor,
     m: &mut DenseTensor,
@@ -83,27 +87,50 @@ pub fn cpu_adam_fused_step(
     };
     let bc1 = 1.0f32 - beta1.powi(step as i32);
     let bc2 = 1.0f32 - beta2.powi(step as i32);
-    for i in 0..ps.len() {
-        let mut p = ps[i];
-        let mut g = gs[i];
-        if decoupled_wd {
-            p *= 1.0 - lr * weight_decay;
-        } else if weight_decay != 0.0 {
-            g += weight_decay * p;
-        }
-        let mi = beta1 * ms[i] + (1.0 - beta1) * g;
-        let vi = beta2 * vs[i] + (1.0 - beta2) * g * g;
-        ms[i] = mi;
-        vs[i] = vi;
-        let v_eff = if let Some(ref mut vm) = vms {
+    let n = ps.len();
+    if let Some(ref mut vm) = vms {
+        for i in 0..n {
+            let mut p = ps[i];
+            let mut g = gs[i];
+            if decoupled_wd {
+                p *= 1.0 - lr * weight_decay;
+            } else if weight_decay != 0.0 {
+                g += weight_decay * p;
+            }
+            let mi = beta1 * ms[i] + (1.0 - beta1) * g;
+            let vi = beta2 * vs[i] + (1.0 - beta2) * g * g;
+            ms[i] = mi;
+            vs[i] = vi;
             let nv = vm[i].max(vi);
             vm[i] = nv;
-            nv
-        } else {
-            vi
-        };
-        p -= lr * (mi / bc1) / ((v_eff / bc2).sqrt() + eps);
-        ps[i] = p;
+            p -= lr * (mi / bc1) / ((nv / bc2).sqrt() + eps);
+            ps[i] = p;
+        }
+    } else {
+        cpu.pool().parallel_for_3_chunks_mut(
+            &mut ps[..n],
+            1,
+            &mut ms[..n],
+            1,
+            &mut vs[..n],
+            1,
+            2048,
+            |i, p_slot, m_slot, v_slot| {
+                let mut p = p_slot[0];
+                let mut g = gs[i];
+                if decoupled_wd {
+                    p *= 1.0 - lr * weight_decay;
+                } else if weight_decay != 0.0 {
+                    g += weight_decay * p;
+                }
+                let mi = beta1 * m_slot[0] + (1.0 - beta1) * g;
+                let vi = beta2 * v_slot[0] + (1.0 - beta2) * g * g;
+                m_slot[0] = mi;
+                v_slot[0] = vi;
+                p -= lr * (mi / bc1) / ((vi / bc2).sqrt() + eps);
+                p_slot[0] = p;
+            },
+        );
     }
     Ok(())
 }
@@ -296,6 +323,7 @@ pub fn cpu_radam_fused_step(
 
 #[allow(clippy::too_many_arguments)]
 pub fn cpu_lion_fused_step(
+    cpu: &CpuDevice,
     param: &mut DenseTensor,
     grad: &DenseTensor,
     m: &mut DenseTensor,
@@ -307,15 +335,17 @@ pub fn cpu_lion_fused_step(
     let ps = param.as_host_f32_mut()?;
     let gs = grad.as_host_f32()?;
     let ms = m.as_host_f32_mut()?;
-    for i in 0..ps.len() {
-        let mut p = ps[i] * (1.0 - lr * weight_decay);
-        let g = gs[i];
-        let c = beta1 * ms[i] + (1.0 - beta1) * g;
-        let sgn = if c > 0.0 { 1.0 } else if c < 0.0 { -1.0 } else { 0.0 };
-        p -= lr * sgn;
-        ps[i] = p;
-        ms[i] = beta2 * ms[i] + (1.0 - beta2) * g;
-    }
+    let n = ps.len();
+    cpu.pool()
+        .parallel_for_2_chunks_mut(&mut ps[..n], 1, &mut ms[..n], 1, 2048, |i, p_slot, m_slot| {
+            let mut p = p_slot[0] * (1.0 - lr * weight_decay);
+            let g = gs[i];
+            let c = beta1 * m_slot[0] + (1.0 - beta1) * g;
+            let sgn = if c > 0.0 { 1.0 } else if c < 0.0 { -1.0 } else { 0.0 };
+            p -= lr * sgn;
+            p_slot[0] = p;
+            m_slot[0] = beta2 * m_slot[0] + (1.0 - beta2) * g;
+        });
     Ok(())
 }
 
@@ -403,6 +433,7 @@ pub fn cpu_unscale_and_check_finite(grad: &mut DenseTensor, inv_scale: f32) -> C
 // ============================================================================
 
 pub fn cpu_prelu_fwd_f32(
+    cpu: &CpuDevice,
     x: &DenseTensor,
     weight: &DenseTensor,
     out: &mut DenseTensor,
@@ -418,11 +449,16 @@ pub fn cpu_prelu_fwd_f32(
         let inn: usize = (2..x.rank()).map(|i| x.dims()[i]).product::<usize>().max(1);
         (c, inn)
     };
-    for i in 0..xs.len() {
-        let w = if nw == 1 { ws[0] } else { ws[(i / inner) % dim_c] };
-        let v = xs[i];
-        os[i] = if v >= 0.0 { v } else { w * v };
-    }
+    let n = xs.len();
+    cpu.pool()
+        .parallel_for_slice_mut(&mut os[..n], 4096, |i0, out_chunk| {
+            for (k, dst) in out_chunk.iter_mut().enumerate() {
+                let i = i0 + k;
+                let w = if nw == 1 { ws[0] } else { ws[(i / inner) % dim_c] };
+                let v = xs[i];
+                *dst = if v >= 0.0 { v } else { w * v };
+            }
+        });
     Ok(())
 }
 
@@ -461,34 +497,39 @@ pub fn cpu_prelu_bwd_f32(
     Ok(())
 }
 
-pub fn cpu_log_softmax_fwd_f32(x: &DenseTensor, out: &mut DenseTensor) -> ComputeResult<()> {
+pub fn cpu_log_softmax_fwd_f32(
+    cpu: &CpuDevice,
+    x: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
     let cols = x.dims()[x.rank() - 1];
     let rows = x.numel() / cols;
     let xs = x.as_host_f32()?;
     let os = out.as_host_f32_mut()?;
-    for r in 0..rows {
-        let base = r * cols;
-        let mut mx = f64::NEG_INFINITY;
-        for c in 0..cols {
-            mx = mx.max(xs[base + c] as f64);
-        }
-        if mx == f64::NEG_INFINITY {
-            os[base..base + cols].fill(0.0);
-            continue;
-        }
-        let mut se = 0.0f64;
-        for c in 0..cols {
-            se += (xs[base + c] as f64 - mx).exp();
-        }
-        if se <= 0.0 || !se.is_finite() {
-            os[base..base + cols].fill(0.0);
-            continue;
-        }
-        let lse = mx + se.ln();
-        for c in 0..cols {
-            os[base + c] = (xs[base + c] as f64 - lse) as f32;
-        }
-    }
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut os[..rows * cols], cols, 8, |r, out_row| {
+            let base = r * cols;
+            let mut mx = f64::NEG_INFINITY;
+            for c in 0..cols {
+                mx = mx.max(xs[base + c] as f64);
+            }
+            if mx == f64::NEG_INFINITY {
+                out_row.fill(0.0);
+                return;
+            }
+            let mut se = 0.0f64;
+            for c in 0..cols {
+                se += (xs[base + c] as f64 - mx).exp();
+            }
+            if se <= 0.0 || !se.is_finite() {
+                out_row.fill(0.0);
+                return;
+            }
+            let lse = mx + se.ln();
+            for c in 0..cols {
+                out_row[c] = (xs[base + c] as f64 - lse) as f32;
+            }
+        });
     Ok(())
 }
 

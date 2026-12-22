@@ -3823,6 +3823,330 @@ public:
 };
 static_assert(sizeof(DataLoader) == sizeof(void*), "synop::nn::DataLoader must be 8 bytes");
 
+// ============================================================================
+// 12. Generalized Spatial, Multimodal Generation & 3D Geometric/Bio Attention
+// ============================================================================
+
+class SwinWindowAttention {
+    SYNOP_NN_RAII_BOILERPLATE_(
+        SwinWindowAttention,
+        SynopNnSwinWindowAttnHandle,
+        synop_nn_swin_window_attn_free
+    )
+public:
+    static Expected<SwinWindowAttention> create(
+        size_t d_model,
+        size_t n_heads,
+        size_t window_size,
+        size_t shift_size = 0,
+        uint64_t seed = 42
+    ) noexcept {
+        SynopNnSwinWindowAttnHandle* raw = nullptr;
+        const SynopStatus st =
+            synop_nn_swin_window_attn_new(d_model, n_heads, window_size, shift_size, seed, &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return SwinWindowAttention(raw);
+    }
+
+    [[nodiscard]] Expected<Tensor> forward(const Tensor& x) const noexcept {
+        SynopTensorHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_swin_window_attn_forward(handle_, x.raw_handle(), &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return Tensor(raw);
+    }
+};
+static_assert(sizeof(SwinWindowAttention) == sizeof(void*), "8-byte RAII handle");
+
+class AxialAttention {
+    SYNOP_NN_RAII_BOILERPLATE_(AxialAttention, SynopNnAxialAttnHandle, synop_nn_axial_attn_free)
+public:
+    static Expected<AxialAttention> create(
+        size_t d_model,
+        size_t n_heads,
+        bool include_time_axis = false,
+        bool causal_time = false,
+        uint64_t seed = 42
+    ) noexcept {
+        SynopNnAxialAttnHandle* raw = nullptr;
+        const SynopStatus st =
+            synop_nn_axial_attn_new(d_model, n_heads, include_time_axis, causal_time, seed, &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return AxialAttention(raw);
+    }
+
+    [[nodiscard]] Expected<Tensor> forward_2d(const Tensor& x) const noexcept {
+        SynopTensorHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_axial_attn_forward_2d(handle_, x.raw_handle(), &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return Tensor(raw);
+    }
+
+    [[nodiscard]] Expected<Tensor> forward_3d(const Tensor& x) const noexcept {
+        SynopTensorHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_axial_attn_forward_3d(handle_, x.raw_handle(), &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return Tensor(raw);
+    }
+};
+static_assert(sizeof(AxialAttention) == sizeof(void*), "8-byte RAII handle");
+
+class MMDiTBlock {
+    SYNOP_NN_RAII_BOILERPLATE_(MMDiTBlock, SynopNnMMDiTBlockHandle, synop_nn_mmdit_block_free)
+public:
+    static Expected<MMDiTBlock> create(
+        size_t d_model,
+        size_t d_cond,
+        size_t n_heads,
+        size_t d_ff,
+        bool qk_norm = true,
+        uint64_t seed = 42
+    ) noexcept {
+        SynopNnMMDiTBlockHandle* raw = nullptr;
+        const SynopStatus st =
+            synop_nn_mmdit_block_new(d_model, d_cond, n_heads, d_ff, qk_norm, seed, &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return MMDiTBlock(raw);
+    }
+
+    [[nodiscard]] Expected<std::pair<Tensor, Tensor>> forward(
+        const Tensor& stream_a,
+        const Tensor& stream_b,
+        const Tensor& cond
+    ) const noexcept {
+        SynopTensorHandle* oa = nullptr;
+        SynopTensorHandle* ob = nullptr;
+        const SynopStatus st = synop_nn_mmdit_block_forward(
+            handle_, stream_a.raw_handle(), stream_b.raw_handle(), cond.raw_handle(), &oa, &ob
+        );
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return std::pair<Tensor, Tensor>(Tensor(oa), Tensor(ob));
+    }
+};
+static_assert(sizeof(MMDiTBlock) == sizeof(void*), "8-byte RAII handle");
+
+class AudioVisualSyncBlock {
+    SYNOP_NN_RAII_BOILERPLATE_(
+        AudioVisualSyncBlock,
+        SynopNnAudioVisualSyncHandle,
+        synop_nn_audiovisual_sync_free
+    )
+public:
+    static Expected<AudioVisualSyncBlock> create(
+        size_t d_model,
+        size_t n_heads,
+        float temporal_sigma = 0.25f,
+        uint64_t seed = 42
+    ) noexcept {
+        SynopNnAudioVisualSyncHandle* raw = nullptr;
+        const SynopStatus st =
+            synop_nn_audiovisual_sync_new(d_model, n_heads, temporal_sigma, seed, &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return AudioVisualSyncBlock(raw);
+    }
+
+    [[nodiscard]] Expected<std::pair<Tensor, Tensor>> forward(
+        const Tensor& video,
+        const Tensor& audio
+    ) const noexcept {
+        SynopTensorHandle* ov = nullptr;
+        SynopTensorHandle* oa = nullptr;
+        const SynopStatus st = synop_nn_audiovisual_sync_forward(
+            handle_, video.raw_handle(), audio.raw_handle(), &ov, &oa
+        );
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return std::pair<Tensor, Tensor>(Tensor(ov), Tensor(oa));
+    }
+};
+static_assert(sizeof(AudioVisualSyncBlock) == sizeof(void*), "8-byte RAII handle");
+
+class CausalConv3d {
+    SYNOP_NN_RAII_BOILERPLATE_(CausalConv3d, SynopNnCausalConv3dHandle, synop_nn_causal_conv3d_free)
+public:
+    static Expected<CausalConv3d> create(
+        size_t in_channels,
+        size_t out_channels,
+        size_t kt,
+        size_t kh,
+        size_t kw,
+        size_t st_t = 1,
+        size_t st_h = 1,
+        size_t st_w = 1,
+        size_t pad_h = 0,
+        size_t pad_w = 0,
+        bool with_bias = true,
+        uint64_t seed = 42
+    ) noexcept {
+        SynopNnCausalConv3dHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_causal_conv3d_new(
+            in_channels, out_channels, kt, kh, kw, st_t, st_h, st_w, pad_h, pad_w, with_bias, seed,
+            &raw
+        );
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return CausalConv3d(raw);
+    }
+
+    [[nodiscard]] Expected<Tensor> forward(const Tensor& x) const noexcept {
+        SynopTensorHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_causal_conv3d_forward(handle_, x.raw_handle(), &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return Tensor(raw);
+    }
+};
+static_assert(sizeof(CausalConv3d) == sizeof(void*), "8-byte RAII handle");
+
+class ConvTranspose1d {
+    SYNOP_NN_RAII_BOILERPLATE_(
+        ConvTranspose1d,
+        SynopNnConvTranspose1dHandle,
+        synop_nn_conv_transpose1d_free
+    )
+public:
+    static Expected<ConvTranspose1d> create(
+        size_t in_channels,
+        size_t out_channels,
+        size_t kernel_size,
+        size_t stride = 1,
+        size_t padding = 0,
+        size_t output_padding = 0,
+        bool with_bias = true,
+        uint64_t seed = 42
+    ) noexcept {
+        SynopNnConvTranspose1dHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_conv_transpose1d_new(
+            in_channels, out_channels, kernel_size, stride, padding, output_padding, with_bias,
+            seed, &raw
+        );
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return ConvTranspose1d(raw);
+    }
+
+    [[nodiscard]] Expected<Tensor> forward(const Tensor& x) const noexcept {
+        SynopTensorHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_conv_transpose1d_forward(handle_, x.raw_handle(), &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return Tensor(raw);
+    }
+};
+static_assert(sizeof(ConvTranspose1d) == sizeof(void*), "8-byte RAII handle");
+
+class SnakeActivation {
+    SYNOP_NN_RAII_BOILERPLATE_(
+        SnakeActivation,
+        SynopNnSnakeActivationHandle,
+        synop_nn_snake_activation_free
+    )
+public:
+    static Expected<SnakeActivation> create(size_t channels) noexcept {
+        SynopNnSnakeActivationHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_snake_activation_new(channels, &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return SnakeActivation(raw);
+    }
+
+    [[nodiscard]] Expected<Tensor> forward(const Tensor& x) const noexcept {
+        SynopTensorHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_snake_activation_forward(handle_, x.raw_handle(), &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return Tensor(raw);
+    }
+};
+static_assert(sizeof(SnakeActivation) == sizeof(void*), "8-byte RAII handle");
+
+class TriangleAttention {
+    SYNOP_NN_RAII_BOILERPLATE_(
+        TriangleAttention,
+        SynopNnTriangleAttnHandle,
+        synop_nn_triangle_attn_free
+    )
+public:
+    static Expected<TriangleAttention> create(
+        size_t c_z,
+        size_t c_hidden,
+        size_t n_heads,
+        bool ending_node = false,
+        uint64_t seed = 42
+    ) noexcept {
+        SynopNnTriangleAttnHandle* raw = nullptr;
+        const SynopStatus st =
+            synop_nn_triangle_attn_new(c_z, c_hidden, n_heads, ending_node, seed, &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return TriangleAttention(raw);
+    }
+
+    [[nodiscard]] Expected<Tensor> forward(const Tensor& z) const noexcept {
+        SynopTensorHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_triangle_attn_forward(handle_, z.raw_handle(), &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return Tensor(raw);
+    }
+};
+static_assert(sizeof(TriangleAttention) == sizeof(void*), "8-byte RAII handle");
+
+class TriangleMultiplicativeUpdate {
+    SYNOP_NN_RAII_BOILERPLATE_(
+        TriangleMultiplicativeUpdate,
+        SynopNnTriangleMultHandle,
+        synop_nn_triangle_mult_free
+    )
+public:
+    static Expected<TriangleMultiplicativeUpdate> create(
+        size_t c_z,
+        size_t c_hidden,
+        bool incoming = false,
+        uint64_t seed = 42
+    ) noexcept {
+        SynopNnTriangleMultHandle* raw = nullptr;
+        const SynopStatus st =
+            synop_nn_triangle_mult_new(c_z, c_hidden, incoming, seed, &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return TriangleMultiplicativeUpdate(raw);
+    }
+
+    [[nodiscard]] Expected<Tensor> forward(const Tensor& z) const noexcept {
+        SynopTensorHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_triangle_mult_forward(handle_, z.raw_handle(), &raw);
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return Tensor(raw);
+    }
+};
+static_assert(sizeof(TriangleMultiplicativeUpdate) == sizeof(void*), "8-byte RAII handle");
+
+class InvariantPointAttention {
+    SYNOP_NN_RAII_BOILERPLATE_(InvariantPointAttention, SynopNnIpaHandle, synop_nn_ipa_free)
+public:
+    static Expected<InvariantPointAttention> create(
+        size_t c_s,
+        size_t c_z,
+        size_t c_hidden,
+        size_t n_heads,
+        size_t n_qk_points = 4,
+        size_t n_v_points = 4,
+        uint64_t seed = 42
+    ) noexcept {
+        SynopNnIpaHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_ipa_new(
+            c_s, c_z, c_hidden, n_heads, n_qk_points, n_v_points, seed, &raw
+        );
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return InvariantPointAttention(raw);
+    }
+
+    [[nodiscard]] Expected<Tensor> forward(
+        const Tensor& s,
+        const Tensor& z,
+        const Tensor& quats,
+        const Tensor& trans
+    ) const noexcept {
+        SynopTensorHandle* raw = nullptr;
+        const SynopStatus st = synop_nn_ipa_forward(
+            handle_, s.raw_handle(), z.raw_handle(), quats.raw_handle(), trans.raw_handle(), &raw
+        );
+        if (st != SYNOP_OK) return ErrorInfo::from_last_error(st);
+        return Tensor(raw);
+    }
+};
+static_assert(sizeof(InvariantPointAttention) == sizeof(void*), "8-byte RAII handle");
+
 #undef SYNOP_NN_RAII_BOILERPLATE_
 
 } // namespace synop::nn

@@ -393,5 +393,51 @@ namespace SynOP.Native
 
         [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern uint synop_dist_runtime_catalog(SynopDistRuntimeCatalogNative* outCatalog);
+
+        // ============================================================================
+        // 9. Next-Gen LLM, Domain & Auto-Sharding Parallelism (5 symbols)
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_dist_zero_bubble_pp_bubble_fraction(
+            uint numStages,
+            uint numMicrobatches,
+            uint variant,
+            double* outBubble
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_dist_dualpipe_bubble_fraction(
+            uint numStages,
+            uint numMicrobatches,
+            double* outBubble
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_dist_interleaved_1f1b_bubble_fraction(
+            uint numStages,
+            uint numMicrobatches,
+            uint numVirtualChunks,
+            double* outBubble
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_dist_zigzag_chunk_pair(
+            uint rankPos,
+            uint cpSize,
+            uint* outEarly,
+            uint* outLate
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_dist_auto_sharding_dp_tp_mlp_comm_bytes(
+            uint dp,
+            uint tp,
+            uint batch,
+            uint dModel,
+            uint dFf,
+            ulong* outCommBytes,
+            uint* outInsertions
+        );
     }
 }

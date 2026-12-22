@@ -25,7 +25,7 @@ pub fn interpolate_2d(
                 &[xd[0] as i64, xd[1] as i64, out_hw[0] as i64, out_hw[1] as i64],
                 x.dtype(),
             )?;
-            vcpu::cpu_interpolate_2d_fwd_f32(x, mode, align_corners, &mut out)?;
+            vcpu::cpu_interpolate_2d_fwd_f32(ctx.require_cpu_device()?, x, mode, align_corners, &mut out)?;
             Ok(out)
         }
         DomainDispatchMode::NativeCuda => {
@@ -55,7 +55,7 @@ pub fn interpolate_2d_bwd(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
-            vcpu::cpu_interpolate_2d_bwd_f32(dy, mode, align_corners, &mut dx)?;
+            vcpu::cpu_interpolate_2d_bwd_f32(ctx.require_cpu_device()?, dy, mode, align_corners, &mut dx)?;
             Ok(dx)
         }
         DomainDispatchMode::NativeCuda => {
@@ -88,7 +88,7 @@ pub fn pad_2d(
                 &[xd[0] as i64, xd[1] as i64, (xd[2] + pad[2] + pad[3]) as i64, (xd[3] + pad[0] + pad[1]) as i64],
                 x.dtype(),
             )?;
-            vcpu::cpu_pad_2d_fwd_f32(x, pad, mode, &mut out)?;
+            vcpu::cpu_pad_2d_fwd_f32(ctx.require_cpu_device()?, x, pad, mode, &mut out)?;
             Ok(out)
         }
         DomainDispatchMode::NativeCuda => {
@@ -118,7 +118,7 @@ pub fn pad_2d_bwd(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
-            vcpu::cpu_pad_2d_bwd_f32(dy, pad, mode, &mut dx)?;
+            vcpu::cpu_pad_2d_bwd_f32(ctx.require_cpu_device()?, dy, pad, mode, &mut dx)?;
             Ok(dx)
         }
         DomainDispatchMode::NativeCuda => {
@@ -145,7 +145,7 @@ pub fn grouped_dropout(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut out = DenseTensor::allocate(ctx, &dims, x.dtype())?;
-            vcpu::cpu_grouped_dropout_f32(x, group_size, p, seed, &mut out)?;
+            vcpu::cpu_grouped_dropout_f32(ctx.require_cpu_device()?, x, group_size, p, seed, &mut out)?;
             Ok(out)
         }
         DomainDispatchMode::NativeCuda => {

@@ -11,9 +11,9 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    activation, add, binary_broadcast, linear_attention_recurrence, swiglu, transpose_12,
-    ActivationOp, BinaryBroadcastOp, ComputeContext, ComputeError, ComputeResult, DenseTensor,
-    LinearAttnRecurrenceMode,
+    activation, add, binary_broadcast, linear_attention_recurrence, mul, sum_dim, swiglu,
+    transpose_12, unary_math, ActivationOp, BinaryBroadcastOp, ComputeContext, ComputeError,
+    ComputeResult, DenseTensor, LinearAttnRecurrenceMode, UnaryMathOp,
 };
 
 use crate::layers::{Linear, RmsNorm, SplitMix64};
@@ -387,19 +387,14 @@ impl LinearAttention {
     }
 
     /// L2-normalizes the last dimension of a 4D `[B, H, T, D]` tensor (with `eps = 1e-6`)
-    /// so Householder delta updates `(I - beta k k^T)` remain strictly contractive / stable!
+    /// using strictly device-resident Layer-1 ops (zero host D2H sync).
     fn l2_normalize_last_dim(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        let dims = x.dims();
-        let (b, h, t, d) = (dims[0], dims[1], dims[2], dims[3]);
-        let mut data = x.to_f32_vec(ctx)?;
-        for row in data.chunks_exact_mut(d) {
-            let norm_sq: f32 = row.iter().map(|&v| v * v).sum();
-            let inv = 1.0f32 / (norm_sq + 1e-6).sqrt();
-            for v in row.iter_mut() {
-                *v *= inv;
-            }
-        }
-        DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, d as i64], &data)
+        let sq = mul(ctx, x, x)?;
+        let norm_sq = sum_dim(ctx, &sq, 3, true)?;
+        let eps = DenseTensor::from_f32_slice(ctx, &[1, 1, 1, 1], &[1e-6f32])?;
+        let denom_sq = binary_broadcast(ctx, &norm_sq, &eps, BinaryBroadcastOp::Add)?;
+        let inv = unary_math(ctx, &denom_sq, UnaryMathOp::Rsqrt)?;
+        binary_broadcast(ctx, x, &inv, BinaryBroadcastOp::Mul)
     }
 
     /// Computes `elu(x) + 1` feature map for vanilla `StandardLinear` attention.
@@ -409,30 +404,17 @@ impl LinearAttention {
         binary_broadcast(ctx, &elu, &one, BinaryBroadcastOp::Add)
     }
 
-    /// Computes `exp(-softplus(x)) = exp(-ln(1 + exp(x)))` cleanly in `(0, 1)` for KDA / Mamba-2 SSD.
+    /// Computes `exp(-softplus(x)) = exp(-ln(1 + exp(x)))` cleanly in `(0, 1)` on-device (zero D2H).
     fn exp_neg_softplus(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        let shape: Vec<i64> = x.dims()[..x.rank()].iter().map(|&d| d as i64).collect();
-        let data: Vec<f32> = x
-            .to_f32_vec(ctx)?
-            .into_iter()
-            .map(|v| {
-                // Numerically stable softplus(v)
-                let sp = if v > 20.0 { v } else { (1.0 + v.exp()).ln() };
-                (-sp).exp().clamp(1e-5, 0.9999)
-            })
-            .collect();
-        DenseTensor::from_f32_slice(ctx, &shape, &data)
+        let sp = activation(ctx, x, ActivationOp::Softplus(1.0, 20.0))?;
+        let neg_sp = unary_math(ctx, &sp, UnaryMathOp::Neg)?;
+        let decay = unary_math(ctx, &neg_sp, UnaryMathOp::Exp)?;
+        unary_math(ctx, &decay, UnaryMathOp::Clamp(1e-5, 0.9999))
     }
 
-    /// Computes `softplus(x)` cleanly for Mamba-2 SSD step size `dt`.
+    /// Computes `softplus(x)` cleanly on-device (zero D2H) for Mamba-2 SSD step size `dt`.
     fn softplus_pos(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        let shape: Vec<i64> = x.dims()[..x.rank()].iter().map(|&d| d as i64).collect();
-        let data: Vec<f32> = x
-            .to_f32_vec(ctx)?
-            .into_iter()
-            .map(|v| if v > 20.0 { v } else { (1.0 + v.exp()).ln() })
-            .collect();
-        DenseTensor::from_f32_slice(ctx, &shape, &data)
+        activation(ctx, x, ActivationOp::Softplus(1.0, 20.0))
     }
 
     /// Forward pass returning `(output: [B, T, d_model], final_state: [B, H, D_k, D_v])`.

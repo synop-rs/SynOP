@@ -228,6 +228,10 @@ impl NcclApiVTable {
                 LibrarySearchPolicy::ExplicitAbsPathOnly,
             ),
             ("libnccl.so", LibrarySearchPolicy::SystemOnly),
+            // AMD ROCm RCCL exports binary-compatible NCCL 2.x C symbols (`nccl*`).
+            ("librccl.so.1", LibrarySearchPolicy::SystemOnly),
+            ("/opt/rocm/lib/librccl.so", LibrarySearchPolicy::ExplicitAbsPathOnly),
+            ("librccl.so", LibrarySearchPolicy::SystemOnly),
         ];
         if loaded.is_none() {
             for (cand, policy) in candidates {

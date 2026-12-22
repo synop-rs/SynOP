@@ -1,96 +1,94 @@
 # `PagedKvPool`과 `PrefixRadixCache`
 
 :::tldr
-- **목표** | 연속 KV 사전 할당이 왜 VRAM의 60~80%를 낭비하는지, 그리고 SynOP이 `PagedKvPool`과 `PrefixRadixCache`로 동시 요청 간 시스템 프롬프트를 안전하게 공유하는 원리를 이해합니다.
-- **파이프라인** | `AdmissionRequest` -> `PrefixRadixCache::match_prefix_and_fork` -> `PagedKvBlockTable` (O(1) CoW 리스) -> `PagedKvPool` -> `evict_lru_pages` (OOM 우선순위 `8`)
-- **보장** | 순수 추론 전용(`synop-serve`, INV-5), 충돌 방지 4튜플 `RadixEdgeKey`, RAII DMA 핀 봉인(`PageLeaseGuard` / `RadixEvictionGuard`), 고정 레이아웃 POD 영수증(`16B`/`32B`/`48B`/`64B`).
+- **해결하는 문제** | LLM·멀티모달 추론 서버가 요청마다 최대 컨텍스트 길이만큼 연속 KV 캐시를 사전 할당하면 미사용 예약과 외부 단편화로 VRAM의 60~80%가 낭비됩니다. 또한 동일 시스템 프롬프트의 중복 프리필, LoRA/멀티모달/양자화 간 캐시 오염, DMA 전송 중 페이지 축출 크래시가 발생합니다.
+- **통합 설계** | `synop-serve`는 물리 블록 풀(`PagedKvPool`, OOM 우선순위 `48`)과 논리 페이지 테이블(`PagedKvBlockTable`, 16B `KvPageEntry`)을 분리하고, 4튜플 격리 키(`RadixEdgeKey`) 기반의 `PrefixRadixCache`(OOM 우선순위 `8`)와 하이브리드 순환 상태 풀(`PagedStatePool`)을 결합해 제로카피 CoW 공유와 DMA 안전 축출을 보장합니다.
+- **런타임·언어 지원** | 추론 전용 경계(`synop-serve`), FP8/INT4/MLA 압축 KV 레이아웃 지원, 투기적 디코딩 롤백(`KvRewindReceipt`), Prefill-Decode 분리 전송(`DisaggregatedKvTransferPort`), **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23** 6개 개발용 언어 동등 지원.
 :::
 
 ---
 
-## 1. 블록 페이징 KV 메모리와 공유 프리픽스
+## 1. 먼저 알아둘 핵심 용어
 
-자기회귀 서빙은 활성 시퀀스마다 과거 키·값 벡터를 보관합니다. `max_seq_len` 크기의 연속 버퍼를 미리 잡아 두면 대부분의 VRAM이 비어 있거나 외부 단편화에 묶입니다.
+- **KV 캐시 (Key-Value Cache)**: 자기회귀 디코딩 시 이전 토큰들의 어텐션 Key·Value 벡터를 다시 계산하지 않도록 GPU 메모리에 보관해 두는 버퍼입니다. 긴 문맥과 큰 배치에서는 모델 가중치보다 KV 캐시가 VRAM을 더 많이 차지합니다.
+- **내부/외부 단편화 (Fragmentation)**: 요청마다 `max_seq_len` 크기로 연속 버퍼를 미리 잡아 두면 짧은 요청이 남긴 빈 공간(**내부 단편화**)과, 요청 종료 시점이 달라 중간중간 생기는 비연속 빈틈(**외부 단편화**) 때문에 실제 사용량보다 훨씬 빨리 OOM이 납니다.
+- **페이징 KV 메모리 (PagedAttention 방식)**: OS의 가상 메모리 페이지처럼 논리적 토큰 순서를 고정 크기 **물리 블록(`PagedBlockId`)**에 비연속적으로 매핑합니다. 시퀀스가 자랄 때만 블록을 하나씩 할당하므로 외부 단편화가 사라집니다.
+- **래딕스 트리 프리픽스 캐시 (Radix Prefix Cache)**: 여러 요청이 공유하는 앞부분(시스템 프롬프트, RAG 공통 문서 등)을 트리 형태로 인덱싱해 두고, KV를 복사하지 않고 참조 카운트만 올려(**Copy-on-Write 리스**) 재사용하는 구조입니다.
+- **DMA 핀 (`dma_pin_count`)**: 프리필-디코드 분리 전송(RDMA/NVLink)이나 호스트 오프로드 중 하드웨어가 특정 물리 블록을 직접 읽고 있을 때, 그 블록이 LRU 축출이나 롤백으로 해제되지 않도록 고정해 두는 카운터입니다.
+- **하이브리드 순환 상태 (`PagedStatePool`)**: Mamba/SSM이나 선형 어텐션 모델은 토큰별 KV 대신 고정 크기 은닉 상태(recurrent state)를 유지합니다. 투기적 디코딩 롤백이나 분기(beam/tree)를 지원하려면 이 순환 상태 역시 스냅샷/CoW 포크가 필요합니다.
 
-`synop-serve`는 물리 KV 저장소와 논리 시퀀스 순서를 분리합니다. `PagedKvPool`이 고정 크기 물리 블록을 관리하고, `PrefixRadixCache`가 재사용 가능한 프롬프트 블록을 인덱싱해 메모리 복사 없이 동일한 시스템 프롬프트를 공유합니다.
+---
+
+## 2. 발생하는 문제와 SynOP의 해결 방향
+
+실무 추론 서빙에서 KV 캐시 관리가 실패하는 지점은 크게 4가지입니다.
+
+1. **연속 사전 할당에 따른 VRAM 60~80% 낭비**: 128토큰만 생성할 요청에도 32K 토큰 버퍼를 묶어 두면 동시 처리 배치 크기가 급감합니다.
+2. **동일 시스템 프롬프트의 중복 프리필**: 수백 명의 사용자가 같은 지침·툴 스키마로 요청할 때마다 앞부분 Prefill 연산을 처음부터 다시 수행해 TTFT(첫 토큰 지연)가 악화됩니다.
+3. **토큰 ID만 해시하는 프리픽스 캐시의 교차 오염**: 두 요청의 텍스트 토큰이 같더라도 LoRA 어댑터, 이미지/오디오 입력(`ModalityHash`), KV 양자화 포맷(`FP8`/`INT4`/`MLA`)이 다르면 계산 결과가 완전히 다릅니다. 토큰만 비교해 캐시를 재사용하면 **조용한 정답 오염**이 발생합니다.
+4. **비동기 전송·롤백 중 Use-After-Free**: Prefill 워커에서 Decode 워커로 KV 페이지를 DMA 전송 중이거나 투기적 디코딩(Speculative Decoding)에서 드래프트 토큰을 폐기(`truncate_to_tokens`)할 때, 핀 체크 없이 블록을 회수하면 잘못된 메모리를 읽거나 크래시가 납니다.
+
+SynOP은 이를 `synop-serve`의 4중 메커니즘으로 해결합니다.
+- **논리/물리 분리**: 16바이트 `KvPageEntry` 테이블과 `PagedKvPool`로 고정 크기 페이지를 지연 할당합니다.
+- **4튜플 `RadixEdgeKey` 격리**: `(page_tokens, adapter_slot_id, 32B ModalityHash, quant_fingerprint)` 중 하나라도 다르면 프리픽스 매칭을 즉시 끊어 교차 오염을 원천 차단합니다.
+- **2단계 OOM 회수 우선순위**: 메모리 압박 시 유휴 `PrefixRadixCache`(`OOM_PRIORITY = 8`)를 먼저 회수하고, 활성 시퀀스가 쓰는 `PagedKvPool`(`OOM_PRIORITY = 48`)은 마지막까지 보호합니다.
+- **RAII DMA 핀 + 지연 롤백**: `RadixEvictionGuard`와 `dma_pin_count`로 전송 중 블록을 잠그고, 핀된 상태에서 롤백이 발생하면 즉시 회수하지 않고 `FLAG_DEFERRED_REWIND`로 표시해 전송 종료 후 안전하게 회수합니다.
+
+---
+
+## 3. 핵심 구조
 
 :::cards
-@card [풀] `PagedKvPool` (`core/kv.rs`)
-4바이트 `PagedBlockId`로 식별되는 CPU/GPU `DenseTensor` 기반 고정 토큰 블록을 관리합니다. `KvQuantKind`(`UnquantizedDense`, `Fp8E4M3Fn`, `Fp8E5M2`, `Fp8E4M3Fnuz`, `Int4SymmetricGroup`, `Int4AsymmetricGroup`, `MlaCompressedLatent`)와 OOM 사다리 우선순위 `48`을 지원합니다.
-
-@card [테이블] `PagedKvBlockTable` 및 `KvPageEntry`
-정확히 16바이트인 `#[repr(C)]` `KvPageEntry`로 각 시퀀스의 논리 토큰 페이지를 물리 블록에 매핑합니다. 제로카피 `cow_fork()`와 32바이트 `KvRewindReceipt`를 반환하는 `truncate_to_tokens()` 롤백을 제공합니다.
-
-@card [래딕스] `PrefixRadixCache` (`core/prefix_radix.rs`)
-커밋된 KV 페이지 블록을 래딕스 트리에 인덱싱해 요청 간 프리픽스 재사용과 페이지당 O(1) CoW 리스 포크를 제공합니다. OOM 복구 사다리 우선순위 `8`로 동작해 `PagedKvPool`(우선순위 `48`)보다 먼저 회수됩니다.
-
-@card [격리] `RadixEdgeKey` 및 가드
-모든 엣지를 4튜플 `(page_tokens, adapter_slot_id, mm_hash, quant_fingerprint)`로 키잉합니다. `PageLeaseGuard`와 RAII `RadixEvictionGuard`로 진행 중인 DMA 페이지 축출을 차단하며, 64바이트 `PrefixCacheMetrics` 스냅샷을 노출합니다.
+- **`PagedKvPool` (`core/kv.rs`)** | 4B `PagedBlockId` 기반 물리 페이지 풀(`OOM_PRIORITY = 48`). `UnquantizedDense`, `FP8(E4M3/E5M2/FNUZ)`, `INT4`, `MlaCompressedLatent` 7종 KV 레이아웃과 `dma_pin_count`·`ref_count` 관리
+- **`PagedKvBlockTable` & `KvPageEntry`** | 16B `#[repr(C)]` 논리→물리 매핑 엔트리. 제로카피 `cow_fork()`와 투기적 디코딩용 `truncate_to_tokens()`(32B `KvRewindReceipt` 반환) 지원
+- **`PrefixRadixCache` (`core/prefix_radix.rs`)** | 4튜플 `RadixEdgeKey` 기반 공유 프리픽스 트리(`OOM_PRIORITY = 8`). 페이지당 O(1) CoW 리스 포크, `RadixEvictionGuard`, 64B `PrefixCacheMetrics` 제공
+- **확장 서빙 계층 (`state_and_online.rs`, `disagg.rs`, `offload_kv.rs`)** | 하이브리드 SSM용 `PagedStatePool`, Prefill-Decode 분리 전송(`DisaggregatedKvTransferPort`), 호스트 오프로드 선행 프리페치(`OffloadedSparseKvPrefetcher`), 멀티-LoRA(`MultiLoraBatchDispatcher`) 연동
 :::
 
 ```mermaid
 flowchart TD
-    subgraph REQ["동시 요청 (동일 시스템 프롬프트)"]
-        R1["요청 A<br/>adapter 0 + 시스템 + 사용자 A"]:::copper
-        R2["요청 B<br/>adapter 0 + 시스템 + 사용자 B"]:::copper
-        R3["요청 C<br/>adapter 7 (LoRA) + 시스템 + 사용자 C"]:::copper
-    end
-
-    subgraph RADIX["PrefixRadixCache (OOM 우선순위 8)"]
-        KEY["4튜플 RadixEdgeKey<br/>tokens + adapter_slot_id + 32B ModalityHash + quant_fingerprint"]:::teal
-        ROOT["공유 프리픽스 노드<br/>adapter 0 + 시스템 블록"]:::teal
-        ISO["격리된 노드<br/>adapter 7 + 시스템 블록"]:::teal
-        MET["PrefixCacheMetrics (64B POD)<br/>히트/미스 토큰 + 축출 + DMA 핀 차단"]:::teal
-    end
-
-    subgraph POOL["PagedKvPool (OOM 우선순위 48)"]
-        B0["물리 블록 #12<br/>ref_count = 2 (공유)"]
-        B1["물리 블록 #19<br/>전용 꼬리 (요청 A)"]
-        B2["물리 블록 #24<br/>전용 꼬리 (요청 B)"]
-        B3["물리 블록 #31<br/>격리된 LoRA 블록 (요청 C)"]
-    end
+    R1["요청 A (adapter 0, 동일 시스템 프롬프트)"]:::copper
+    R2["요청 B (adapter 0, 동일 시스템 프롬프트)"]:::copper
+    R3["요청 C (adapter 7 LoRA, 동일 텍스트)"]:::copper
+    KEY["4튜플 RadixEdgeKey: tokens + adapter_id + mm_hash + quant_fp"]:::teal
+    ROOT["공유 노드 (adapter 0)"]:::teal
+    ISO["격리 노드 (adapter 7)"]:::slate
+    B0["물리 블록 #12 (ref_count = 2 공유)"]:::copper
+    B1["물리 블록 #19 (요청 A 전용)"]:::slate
+    B2["물리 블록 #24 (요청 B 전용)"]:::slate
+    B3["물리 블록 #31 (요청 C LoRA 격리)"]:::slate
 
     R1 --> KEY
     R2 --> KEY
     R3 --> KEY
-    KEY -->|"adapter 0 히트"| ROOT
-    KEY -->|"adapter 7 격리"| ISO
+    KEY --> ROOT
+    KEY --> ISO
     ROOT --> B0
     R1 --> B1
     R2 --> B2
     ISO --> B3
-    RADIX --> MET
 ```
 
 ---
 
-## 2. 왜 연속 사전 할당이 VRAM의 60~80%를 낭비하는가?
-
-정적 서빙 엔진은 각 요청 버퍼를 모델 최대 컨텍스트 길이(예: 4K 또는 32K 토큰)로 미리 확보합니다. 실제 트래픽은 짧은 질의와 중간 대화가 섞여 있어 예약 공간 대부분이 요청 종료까지 비어 있습니다.
-
-동적 할당자가 도착 시점의 정확한 크기를 요청해도 완료 시점 차이로 VRAM 곳곳에 비연속 빈틈이 생깁니다. 이 빈틈은 긴 신규 시퀀스를 수용하지 못해 내부·외부 단편화 합산 60~80% 낭비를 유발합니다.
+## 4. 기존 방식과 차이
 
 :::compare
-@col bad 시퀀스별 연속 사전 할당
-- 128토큰만 생성하고 끝나도 요청마다 `max_seq_len` 바이트를 예약합니다.
-- 미사용 꼬리 예약과 가변 길이 단편화로 VRAM의 60~80%가 낭비됩니다.
-- 동일한 시스템 프롬프트를 동시 사용자 요청마다 중복 계산합니다.
-- 토큰 ID만 해시하는 프리픽스 캐시는 테넌트·정밀도 간 오염 위험이 있습니다.
-
-@col good `PagedKvPool` + `PrefixRadixCache`
-- 토큰 증가에 따라 물리 `PagedBlockId` 페이지를 지연 할당해 외부 단편화를 제거합니다.
-- 페이지당 O(1) `match_prefix_and_fork()` CoW 리스로 시스템 프롬프트를 공유합니다.
-- 4튜플 `RadixEdgeKey`(`tokens`, `adapter_slot_id`, 32B `ModalityHash`, `quant_fingerprint`)로 엣지를 격리합니다.
-- 축출 시 `dma_pin_count`를 준수하고 핀된 되감기는 `FLAG_DEFERRED_REWIND`로 지연 표시합니다.
+- **연속 사전 할당 / 단순 토큰 해시 캐시** | 요청당 `max_seq_len` 예약으로 VRAM의 60~80%가 낭비됩니다. 시스템 프롬프트를 매 요청마다 재계산하거나, 토큰 ID만 비교해 LoRA·멀티모달·정밀도가 다른 요청 간 KV가 섞일 위험이 있습니다.
+- **`PagedKvPool` + `PrefixRadixCache`** | 실제 생성 길이만큼만 고정 크기 블록을 할당해 외부 단편화를 제거합니다. 4튜플 `RadixEdgeKey`로 테넌트·모달리티·양자화 경계를 엄격히 격리하고, `dma_pin_count`와 2단계 OOM 우선순위(`8` vs `48`)로 안전한 축출과 롤백을 보장합니다.
 :::
 
 ---
 
-## 3. 수명 주기: 프리픽스 히트, CoW 포크, 커밋, DMA 안전 축출
+## 5. 실행 흐름과 6개 개발용 언어 매핑
 
-요청이 도착하면 `PrefixRadixCache::match_prefix_and_fork()`가 토큰 페이지 단위로 래딕스 트리를 순회합니다. 일치하는 엣지는 KV 바이트를 복사하지 않고 참조 카운트만 올려 `PagedBlockLease`를 반환합니다.
-
-요청의 LoRA `adapter_slot_id`, 멀티모달 `ModalityHash`, `KvBlockQuantDesc::quant_fingerprint()` 중 하나라도 다르면 경계에서 매칭을 중단합니다. 이를 통해 교차 LoRA, 교차 멀티모달, 교차 정밀도 KV 오염을 원천 차단합니다.
+:::steps
+1. **양자화 레이아웃 검증 및 지문 생성**: `KvBlockQuantDesc`(48B)가 `page_size_tokens`가 2의 거듭제곱인지 확인하고 32비트 `quant_fingerprint()`를 산출합니다.
+2. **프리픽스 조회 및 제로카피 포크**: `PrefixRadixCache::match_prefix_and_fork()`가 4튜플 `RadixEdgeKey`로 트리를 내려가며 일치한 페이지에 대해 KV 복사 없이 `PagedBlockLease` 참조 카운트만 올려 `FLAG_SHARED_PREFIX`로 연결합니다.
+3. **신규 페이지 할당 및 커밋**: 캐시 미스 접미사 구간만 `PagedKvPool::alloc_block()`으로 새 블록을 할당해 프리필/디코드를 수행하고, 페이지가 가득 차면 `insert_committed_prefix()`로 래딕스 트리에 등록합니다.
+4. **롤백 · 분리 전송 · OOM 축출**: 투기적 디코딩 실패 시 `truncate_to_tokens()`로 꼬리 블록을 즉시(또는 핀 해제 후 지연) 회수합니다. Prefill-Decode 분리 환경에서는 `DisaggregatedKvTransferPort`가 `dma_pin_count`를 올린 채 전송하며, OOM 압박 시 `PrefixRadixCache`(`OOM_PRIORITY = 8`)가 핀이 0인 유휴 리프 페이지부터 축출합니다.
+5. **6개 개발용 언어 동등 호출**: `PagedKvPool`, `PrefixRadixCache`, `PagedKvBlockTable`, `KvBlockQuantDesc`, `ContinuousBatchScheduler` 등은 C99 ABI(`synop_c_serve.h`)를 통해 **Rust · Python(`synop.serve`) · TypeScript(`synop-node`) · C99/C++20(`synop/serve.hpp`) · C#/Unity(`SynOP.Serve`) · Java 23(`rs.synop.serve`)** 6개 언어에서 동일하게 제어할 수 있습니다.
+:::
 
 ```mermaid
 sequenceDiagram
@@ -100,22 +98,19 @@ sequenceDiagram
     participant Table as PagedKvBlockTable
     participant Pool as PagedKvPool
 
-    Sched->>Radix: match_prefix_and_fork(tokens, adapter_id, mm_hash, quant)
+    Sched->>Radix: match_prefix_and_fork(tokens, adapter_id, mm_hash, quant_fp)
     alt 프리픽스 히트 (동일 4튜플 RadixEdgeKey)
         Radix-->>Sched: PrefixMatchResult (matched_leases + node_id)
         Sched->>Table: attach_prefix_leases(matched_leases)
-    else 캐시 미스 (신규 접미사 페이지)
-        Sched->>Pool: alloc_block() -&gt; PagedBlockLease
+    else 캐시 미스 (신규 접미사)
+        Sched->>Pool: alloc_block()
         Pool-->>Table: append_private_leases(new_leases)
     end
-    Note over Radix,Pool: 프리필/디코드가 전체 페이지를 커밋한 뒤:
     Sched->>Radix: insert_committed_prefix(page_key, lease)
     Radix->>Pool: mark_prefix_cached(block_id, true)
-    Note over Radix,Pool: 메모리 압박 시 (OOM 우선순위 8 우선 회수):
-    Pool-->>Radix: try_reclaim_oom_bytes(target_bytes)
-    Radix->>Pool: can_evict_prefix_block(block_id)?
+    Pool-->>Radix: try_reclaim_oom_bytes(target_bytes) [OOM 우선순위 8]
     alt active_seq_refs == 0 and dma_pin_count == 0
-        Radix->>Pool: PagedBlockLease 드롭 (물리 블록을 자유 풀로 반환)
+        Radix->>Pool: PagedBlockLease 해제 (자유 풀 반환)
     else DMA 핀 유지 중
         Radix-->>Radix: eviction_blocked_by_dma_pin_total += 1
     end
@@ -123,36 +118,26 @@ sequenceDiagram
 
 ---
 
-## 4. 운영 보장 및 축출 순서
+## 6. 현재 제약과 주의점
 
-:::steps
-#### 1. 캐싱 전 양자화 레이아웃 검증
-`KvBlockQuantDesc::dense_f32`는 2의 거듭제곱 `page_size_tokens`와 0이 아닌 헤드·차원·레이어 수를 강제합니다. 산출된 32비트 `quant_fingerprint()`는 곧바로 `RadixEdgeKey`에 투입됩니다.
-
-#### 2. CoW 리스로 읽기 전용 프리픽스 블록 공유
-`PagedKvBlockTable::attach_prefix_leases()`는 공유 항목에 `KvPageEntry::FLAG_SHARED_PREFIX`를 기록합니다. `cow_fork()` 호출은 VRAM 페이지를 복제하지 않고 분기 시퀀스용 리스만 복제합니다.
-
-#### 3. 진행 중 DMA 전송의 축출 보호
-`PagedBlockLease::acquire_dma_pin()`은 호스트 스왑이나 분리 전송 동안 `dma_pin_count`를 올립니다. `evict_lru_pages()`는 `RadixEvictionGuard`로 봉인되었거나 `dma_pin_count`가 0이 아닌 노드를 건너뜁니다.
-
-#### 4. 활성 풀 압박 전 프리픽스 캐시 우선 회수
-OOM 압박 시 `PrefixRadixCache`(`OOM_PRIORITY = 8`)가 유휴 LRU 리프 페이지를 먼저 축출합니다. 활성 `PagedKvPool` 할당(`OOM_PRIORITY = 48`)은 프리픽스 회수가 끝난 뒤에만 압박받습니다.
-:::
+- **페이지 경계 정렬**: `PrefixRadixCache`는 고정 크기 **완성된 페이지(`page_size_tokens`) 단위**로만 커밋·공유합니다. 페이지 크기를 채우지 못한 마지막 자투리(tail) 토큰 구간은 공유되지 않고 각 요청의 전용 블록에 남습니다.
+- **분리 전송 백엔드**: `exec/disagg.rs`의 기본 구현인 `InProcessKvTransferBackend`는 단일 머신/프로세스 내 풀 간 전송 검증용입니다. 실제 멀티노드 RDMA/NVLink-over-IB 기반 KV 전송은 동일한 `KvTransferBackend` 트레이트 구현체를 연결해 사용합니다.
+- **호스트 오프로드 지연**: `OffloadedSparseKvPrefetcher`로 CPU 호스트에 내린 페이지는 `schedule_lookahead_prefetch()`로 미리 당겨 오지 않으면 다음 어텐션 스텝에서 PCIe 전송 지연이 그대로 노출됩니다.
 
 ---
 
-## 5. 고정 레이아웃 POD 및 상수 레퍼런스
+:::details 구현 명세 (고정 레이아웃 POD · 상수 · 핵심 타입 매트릭스)
 
-:::details `synop-serve` KV 풀 및 프리픽스 캐시 매트릭스
-| 심볼 | 크기 / 값 | 용도 / 레이아웃 보장 |
+| 심볼 | 크기 / 값 | 용도 및 레이아웃 보장 |
 | :--- | :--- | :--- |
-| `PagedBlockId` | `4`바이트 | `PagedKvPool` 내 `#[repr(transparent)]` `u32` 물리 페이지 식별자. |
-| `PageLeaseKind` / `KvQuantKind` | 각 `1`바이트 | `#[repr(u8)]` DMA 방향 및 KV 정밀도 판별자. |
-| `KvPageEntry` | `16`바이트 | `#[repr(C)]` 페이지 테이블 엔트리 (`block_id`, `alloc_gen`, `filled_tokens`, `flags`, `swap_slot_id`). |
-| `KvRewindReceipt` | `32`바이트 | 즉시 회수 및 지연 핀 페이지를 추적하는 `#[repr(C)]` 투기적 롤백 영수증. |
-| `KvBlockQuantDesc` | `48`바이트 | `quant_fingerprint()`를 산출하는 `#[repr(C)]` 레이아웃·양자화 기술자. |
-| `SeqLayerReady` | `64`바이트 | `ContinuousBatchScheduler`에 전달되는 `#[repr(C)]` 순수 C99 POD 알림. |
-| `PrefixCacheMetrics` | `64`바이트 (`align 8`) | 조회 수, 히트·미스 토큰, 축출 수, DMA 핀 차단을 담는 `#[repr(C)]` 스냅샷. |
-| `PrefixRadixCache::OOM_PRIORITY` | `8` | 8단계 OOM 복구 사다리에서 가장 먼저 회수되는 1순위 계층. |
-| `PagedKvPool::OOM_PRIORITY` | `48` | 유휴 프리픽스 페이지 회수 전까지 보호되는 후순위 계층. |
+| `PagedBlockId` | `4B` | `PagedKvPool` 내 `#[repr(transparent)]` `u32` 물리 페이지 식별자 |
+| `PageLeaseKind` / `KvQuantKind` | 각 `1B` | `#[repr(u8)]` DMA 방향 및 7종 KV 양자화 판별자(`Dense`/`FP8` 3종/`INT4` 2종/`MLA`) |
+| `KvPageEntry` | `16B` | `#[repr(C)]` 페이지 테이블 엔트리(`block_id`, `alloc_gen`, `filled_tokens`, `flags`, `swap_slot_id`) |
+| `KvRewindReceipt` | `32B` | 즉시 회수 및 `FLAG_DEFERRED_REWIND` 지연 핀 페이지를 추적하는 투기적 롤백 영수증 |
+| `KvBlockQuantDesc` | `48B` | `quant_fingerprint()`를 산출하는 `#[repr(C)]` 레이아웃·양자화 기술자 |
+| `SeqLayerReady` | `64B` | `ContinuousBatchScheduler`에 전달되는 `#[repr(C)]` 순수 C99 POD 알림 |
+| `PrefixCacheMetrics` | `64B` (`align 8`) | 조회 수, 히트/미스 토큰, 축출 수, DMA 핀 차단 횟수를 담는 스냅샷 |
+| `PrefixRadixCache::OOM_PRIORITY` | `8` | OOM 복구 사다리에서 유휴 프리픽스 페이지를 최우선 회수 |
+| `PagedKvPool::OOM_PRIORITY` | `48` | 프리픽스 회수 완료 전까지 활성 시퀀스 블록을 보호 |
+| `PagedStatePool` | — | 하이브리드 SSM/선형 어텐션 순환 상태의 CoW 스냅샷·롤백·포크 관리 |
 :::

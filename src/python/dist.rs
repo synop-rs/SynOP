@@ -983,6 +983,128 @@ fn nccl_abi_info<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
     Ok(d)
 }
 
+#[pyfunction]
+fn zero_bubble_pp_bubble_fraction(
+    num_stages: usize,
+    num_microbatches: usize,
+    variant: usize,
+) -> PyResult<f64> {
+    let v = match variant {
+        0 => synop_dist::ZeroBubbleVariant::ZbH1,
+        1 => synop_dist::ZeroBubbleVariant::ZbH2,
+        _ => return Err(PyValueError::new_err("variant must be 0 (ZbH1) or 1 (ZbH2)")),
+    };
+    let s = synop_dist::ZeroBubblePpSchedule::new(num_stages, num_microbatches, v)
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    Ok(s.bubble_fraction())
+}
+
+#[pyfunction]
+fn dualpipe_bubble_fraction(num_stages: usize, num_microbatches: usize) -> PyResult<f64> {
+    let s = synop_dist::DualPipeSchedule::new(num_stages, num_microbatches)
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    Ok(s.bubble_fraction())
+}
+
+#[pyfunction]
+fn interleaved_1f1b_bubble_fraction(
+    num_stages: usize,
+    num_microbatches: usize,
+    num_virtual_chunks: usize,
+) -> PyResult<f64> {
+    let s = synop_dist::Interleaved1F1BSchedule::new(
+        num_stages,
+        num_microbatches,
+        num_virtual_chunks,
+    )
+    .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    Ok(s.bubble_fraction())
+}
+
+#[pyfunction]
+fn zigzag_chunk_pair(rank_pos: usize, cp_size: usize) -> PyResult<(usize, usize)> {
+    if cp_size == 0 || rank_pos >= cp_size {
+        return Err(PyValueError::new_err("requires 0 <= rank_pos < cp_size"));
+    }
+    Ok(synop_dist::ZigZagRingAttentionCp::chunk_pair(
+        rank_pos, cp_size,
+    ))
+}
+
+#[pyfunction]
+fn auto_sharding_dp_tp_mlp_comm_bytes(
+    dp: usize,
+    tp: usize,
+    batch: usize,
+    d_model: usize,
+    d_ff: usize,
+) -> PyResult<(usize, usize)> {
+    let cost = synop_dist::InterconnectCostModel::standard_dp_tp(dp, tp);
+    let prop = synop_dist::AutoShardingPropagator::new(cost);
+    let nodes = vec![
+        synop_dist::ShardingGraphNode {
+            id: 0,
+            name: "x".into(),
+            op: synop_dist::IrOpKind::Input,
+            inputs: vec![],
+            output_shape: vec![batch, d_model],
+            pinned_placements: Some(vec![Placement::Shard(0), Placement::Replicate]),
+        },
+        synop_dist::ShardingGraphNode {
+            id: 1,
+            name: "w1".into(),
+            op: synop_dist::IrOpKind::Parameter,
+            inputs: vec![],
+            output_shape: vec![d_ff, d_model],
+            pinned_placements: Some(vec![Placement::Replicate, Placement::Shard(0)]),
+        },
+        synop_dist::ShardingGraphNode {
+            id: 2,
+            name: "fc1".into(),
+            op: synop_dist::IrOpKind::MatMul { transpose_b: true },
+            inputs: vec![0, 1],
+            output_shape: vec![batch, d_ff],
+            pinned_placements: None,
+        },
+        synop_dist::ShardingGraphNode {
+            id: 3,
+            name: "act".into(),
+            op: synop_dist::IrOpKind::Elementwise,
+            inputs: vec![2],
+            output_shape: vec![batch, d_ff],
+            pinned_placements: None,
+        },
+        synop_dist::ShardingGraphNode {
+            id: 4,
+            name: "w2".into(),
+            op: synop_dist::IrOpKind::Parameter,
+            inputs: vec![],
+            output_shape: vec![d_model, d_ff],
+            pinned_placements: Some(vec![Placement::Replicate, Placement::Shard(1)]),
+        },
+        synop_dist::ShardingGraphNode {
+            id: 5,
+            name: "fc2".into(),
+            op: synop_dist::IrOpKind::MatMul { transpose_b: true },
+            inputs: vec![3, 4],
+            output_shape: vec![batch, d_model],
+            pinned_placements: None,
+        },
+        synop_dist::ShardingGraphNode {
+            id: 6,
+            name: "out".into(),
+            op: synop_dist::IrOpKind::Elementwise,
+            inputs: vec![5],
+            output_shape: vec![batch, d_model],
+            pinned_placements: None,
+        },
+    ];
+    let plan = prop
+        .propagate(&nodes)
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    Ok((plan.total_comm_bytes_per_rank, plan.insertions.len()))
+}
+
 pub fn register_dist_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "dist")?;
     m.add("NCCL_SPLIT_NOCOLOR", NCCL_SPLIT_NOCOLOR)?;
@@ -1009,6 +1131,11 @@ pub fn register_dist_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyR
     m.add_function(wrap_pyfunction!(analyze_hierarchical_kv_exchange, &m)?)?;
     m.add_function(wrap_pyfunction!(nccl_available, &m)?)?;
     m.add_function(wrap_pyfunction!(nccl_abi_info, &m)?)?;
+    m.add_function(wrap_pyfunction!(zero_bubble_pp_bubble_fraction, &m)?)?;
+    m.add_function(wrap_pyfunction!(dualpipe_bubble_fraction, &m)?)?;
+    m.add_function(wrap_pyfunction!(interleaved_1f1b_bubble_fraction, &m)?)?;
+    m.add_function(wrap_pyfunction!(zigzag_chunk_pair, &m)?)?;
+    m.add_function(wrap_pyfunction!(auto_sharding_dp_tp_mlp_comm_bytes, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

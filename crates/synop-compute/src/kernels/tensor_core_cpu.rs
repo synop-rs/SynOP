@@ -731,21 +731,22 @@ pub fn cpu_permute_nd_f32(
         mapped_strides[d] = in_strides[perm[d]];
         out_shape[d] = out_dims[d];
     }
+    let elem_bytes = x.dtype().byte_size();
     let n = out.numel();
-    let xs = x.as_host_f32()?;
-    let os = out.as_host_f32_mut()?;
-    cpu.pool().parallel_for_slice_mut(&mut os[..n], 1024, |i0, out_chunk| {
-        for (k, dst) in out_chunk.iter_mut().enumerate() {
-            let mut rem = i0 + k;
+    let xs = x.as_host_bytes()?;
+    let os = out.as_host_bytes_mut()?;
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut os[..n * elem_bytes], elem_bytes, 1024, |i, dst_elem| {
+            let mut rem = i;
             let mut src_idx = 0usize;
             for d in (0..rank).rev() {
                 let c = rem % out_shape[d];
                 rem /= out_shape[d];
                 src_idx += c * mapped_strides[d];
             }
-            *dst = xs[src_idx];
-        }
-    });
+            let sb = src_idx * elem_bytes;
+            dst_elem.copy_from_slice(&xs[sb..sb + elem_bytes]);
+        });
     Ok(())
 }
 
@@ -757,16 +758,17 @@ pub fn cpu_cat_dim_f32(
     dim: usize,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let os = out.as_host_f32_mut()?;
+    let elem_bytes = out.dtype().byte_size();
+    let os = out.as_host_bytes_mut()?;
     let mut offset = 0usize;
     for t in tensors {
         let d_len = t.dims()[dim];
-        let ts = t.as_host_f32()?;
+        let ts = t.as_host_bytes()?;
+        let row_bytes = d_len * inner * elem_bytes;
         for o in 0..outer {
-            let src_base = o * d_len * inner;
-            let dst_base = (o * total_dim + offset) * inner;
-            os[dst_base..dst_base + d_len * inner]
-                .copy_from_slice(&ts[src_base..src_base + d_len * inner]);
+            let src_base = o * row_bytes;
+            let dst_base = (o * total_dim + offset) * inner * elem_bytes;
+            os[dst_base..dst_base + row_bytes].copy_from_slice(&ts[src_base..src_base + row_bytes]);
         }
         offset += d_len;
     }
@@ -782,13 +784,15 @@ pub fn cpu_slice_dim_f32(
     len: usize,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let xs = x.as_host_f32()?;
-    let os = out.as_host_f32_mut()?;
+    let elem_bytes = x.dtype().byte_size();
+    let xs = x.as_host_bytes()?;
+    let os = out.as_host_bytes_mut()?;
+    let chunk_bytes = len * inner * elem_bytes;
     for o in 0..outer {
-        let src_base = (o * in_dim + start) * inner;
-        let dst_base = o * len * inner;
-        os[dst_base..dst_base + len * inner]
-            .copy_from_slice(&xs[src_base..src_base + len * inner]);
+        let src_base = (o * in_dim + start) * inner * elem_bytes;
+        let dst_base = o * chunk_bytes;
+        os[dst_base..dst_base + chunk_bytes]
+            .copy_from_slice(&xs[src_base..src_base + chunk_bytes]);
     }
     Ok(())
 }
@@ -802,14 +806,16 @@ pub fn cpu_slice_dim_bwd_f32(
     len: usize,
     dx: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let dys = dy.as_host_f32()?;
-    let dxs = dx.as_host_f32_mut()?;
-    dxs.fill(0.0);
+    let elem_bytes = dy.dtype().byte_size();
+    let dys = dy.as_host_bytes()?;
+    let dxs = dx.as_host_bytes_mut()?;
+    dxs.fill(0);
+    let chunk_bytes = len * inner * elem_bytes;
     for o in 0..outer {
-        let src_base = o * len * inner;
-        let dst_base = (o * in_dim + start) * inner;
-        dxs[dst_base..dst_base + len * inner]
-            .copy_from_slice(&dys[src_base..src_base + len * inner]);
+        let src_base = o * chunk_bytes;
+        let dst_base = (o * in_dim + start) * inner * elem_bytes;
+        dxs[dst_base..dst_base + chunk_bytes]
+            .copy_from_slice(&dys[src_base..src_base + chunk_bytes]);
     }
     Ok(())
 }
@@ -823,15 +829,18 @@ pub fn cpu_gather_dim_f32(
     inner: usize,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let xs = x.as_host_f32()?;
+    let elem_bytes = x.dtype().byte_size();
+    let xs = x.as_host_bytes()?;
     let idxs = indices.as_host_u32()?;
-    let os = out.as_host_f32_mut()?;
+    let os = out.as_host_bytes_mut()?;
     for o in 0..outer {
         for d in 0..idx_dim {
             for i in 0..inner {
                 let p = (o * idx_dim + d) * inner + i;
                 let g = idxs[p] as usize;
-                os[p] = xs[(o * x_dim + g) * inner + i];
+                let sb = ((o * x_dim + g) * inner + i) * elem_bytes;
+                let db = p * elem_bytes;
+                os[db..db + elem_bytes].copy_from_slice(&xs[sb..sb + elem_bytes]);
             }
         }
     }
@@ -872,15 +881,18 @@ pub fn cpu_index_select_f32(
     inner: usize,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let xs = x.as_host_f32()?;
+    let elem_bytes = x.dtype().byte_size();
+    let xs = x.as_host_bytes()?;
     let idxs = indices.as_host_u32()?;
-    let os = out.as_host_f32_mut()?;
+    let os = out.as_host_bytes_mut()?;
+    let row_bytes = inner * elem_bytes;
     for o in 0..outer {
         for j in 0..n_idx {
             let src_d = idxs[j] as usize;
-            let src_base = (o * x_dim + src_d) * inner;
-            let dst_base = (o * n_idx + j) * inner;
-            os[dst_base..dst_base + inner].copy_from_slice(&xs[src_base..src_base + inner]);
+            let src_base = (o * x_dim + src_d) * row_bytes;
+            let dst_base = (o * n_idx + j) * row_bytes;
+            os[dst_base..dst_base + row_bytes]
+                .copy_from_slice(&xs[src_base..src_base + row_bytes]);
         }
     }
     Ok(())
