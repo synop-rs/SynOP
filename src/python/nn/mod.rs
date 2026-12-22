@@ -25,6 +25,7 @@ mod diffusion_spec;
 mod embodied_spatial;
 mod gnn_snn;
 mod multimodal_3d;
+mod multimodal_deform;
 mod sequence;
 mod subblocks;
 
@@ -77,6 +78,11 @@ pub use multimodal_3d::{
     PyInvariantPointAttention, PyMMDiTBlock, PySnakeActivation, PySwinWindowAttention,
     PyTriangleAttention, PyTriangleMultiplicativeUpdate,
 };
+pub use multimodal_deform::{
+    PyConvTranspose3d, PyMultiScaleDeformableAttention, PyPatchEmbed3d,
+    PySinusoidalTimestepEmbed, PyUnpatchify3d,
+};
+use multimodal_deform::{cfg_combine, fape_loss};
 pub use sequence::{
     PyEngramMemoryBlock, PyFno2dBlock, PyHNetBlock, PyKvCache, PyLinearAttention, PyLlamaConfig,
     PyLlamaForCausalLM, PyMultiHeadAttention, PySparseAttentionBlock, PySsmBlock,
@@ -282,6 +288,13 @@ pub fn register_nn_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
     m.add_class::<PyTriangleAttention>()?;
     m.add_class::<PyTriangleMultiplicativeUpdate>()?;
     m.add_class::<PyInvariantPointAttention>()?;
+    m.add_class::<PyMultiScaleDeformableAttention>()?;
+    m.add_class::<PyConvTranspose3d>()?;
+    m.add_class::<PyPatchEmbed3d>()?;
+    m.add_class::<PyUnpatchify3d>()?;
+    m.add_class::<PySinusoidalTimestepEmbed>()?;
+    m.add_function(wrap_pyfunction!(cfg_combine, &m)?)?;
+    m.add_function(wrap_pyfunction!(fape_loss, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

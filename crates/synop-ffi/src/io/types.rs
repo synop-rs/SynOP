@@ -165,7 +165,7 @@ pub struct SynopGgufTensorInfo {
     pub storage_format: [u8; 64],
 }
 
-/// C99 POD format catalog & compile-time witness anchoring all 29 `synop-io` `pub use` symbols
+/// C99 POD format catalog
 /// (`60` bytes, `align(4)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]

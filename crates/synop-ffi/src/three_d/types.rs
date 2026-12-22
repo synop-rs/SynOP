@@ -38,7 +38,7 @@ pub struct SynopHashGridConfig {
     pub per_level_scale: f32,
 }
 
-/// C99 POD 3D catalog anchoring all 13 `synop-3d` `pub use` symbols (`44` bytes, `align(4)`).
+/// C99 POD 3D catalog (`44` bytes, `align(4)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SynopThreeDCatalog {

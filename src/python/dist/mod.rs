@@ -6,6 +6,8 @@
 //! - `PipelineSchedule1F1B` (1F1B microbatch schedule generator + peak in-flight activations)
 //! - `nccl_available()` (safe dynamic `libnccl.so.2` probe)
 
+mod advanced_parallel;
+mod dtype_compat;
 mod mesh;
 mod parallel;
 mod fsdp_comm;
@@ -35,6 +37,12 @@ pub use parallel::{
     PyUlyssesAllToAllCp,
 };
 pub use fsdp_comm::{PyCommStreamPool, PyFsdpShardedParam, PyFullyShardedModel};
+pub use dtype_compat::{PyDTypeResolutionReport, PyRuntimeSystemProfile};
+pub use advanced_parallel::{
+    PyCfgParallelExecutor, PyHybridUlyssesRingCp, PyPdDisaggregationCoordinator,
+};
+use advanced_parallel::reshard_learner_to_rollout;
+use dtype_compat::{negotiate_cluster_dtype, resolve_dtype_rank, resolve_nvfp4};
 use mesh::{analyze_hierarchical_kv_exchange, nccl_available, plan_magisparse_cp};
 use parallel::{distribute_tensor};
 use fsdp_comm::{
@@ -84,6 +92,15 @@ pub fn register_dist_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyR
     m.add_class::<PyMoEAllToAllDispatcher>()?;
     m.add_class::<PyLatentMoEAllToAllDispatcher>()?;
     m.add_class::<PyDdpGroup>()?;
+    m.add_class::<PyRuntimeSystemProfile>()?;
+    m.add_class::<PyDTypeResolutionReport>()?;
+    m.add_function(wrap_pyfunction!(resolve_dtype_rank, &m)?)?;
+    m.add_function(wrap_pyfunction!(negotiate_cluster_dtype, &m)?)?;
+    m.add_function(wrap_pyfunction!(resolve_nvfp4, &m)?)?;
+    m.add_class::<PyPdDisaggregationCoordinator>()?;
+    m.add_class::<PyCfgParallelExecutor>()?;
+    m.add_class::<PyHybridUlyssesRingCp>()?;
+    m.add_function(wrap_pyfunction!(reshard_learner_to_rollout, &m)?)?;
     m.add_function(wrap_pyfunction!(distribute_tensor, &m)?)?;
     m.add_function(wrap_pyfunction!(plan_magisparse_cp, &m)?)?;
     m.add_function(wrap_pyfunction!(analyze_hierarchical_kv_exchange, &m)?)?;

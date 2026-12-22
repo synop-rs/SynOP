@@ -3,18 +3,9 @@
 use core::ffi::c_char;
 use core::ptr::NonNull;
 use synop_dist::{
-    distribute_tensor as rust_distribute_tensor, fully_shard as rust_fully_shard,
-    init_device_mesh as rust_init_device_mesh, CollectiveBackend, ColwiseParallelLinear,
-    CommStreamPool, CommWorkHandle, CpuOffloadPolicy, DTensor, DTensorSpec, DdpGroup, DeviceMesh,
-    FragmentCausalBound, Fsdp2StepTelemetry, Fsdp2UnitState, FsdpShardedParam, FullyShardConfig,
-    FullyShardedModel, HierarchicalExchangeMode, HierarchicalExchangeStats, HierarchicalKvExchange,
-    InProcessCollectiveBackend, KvClipStats, LatentEpCommStats, LatentMoEAllToAllDispatcher,
-    MagiSparseBalancePolicy, MagiSparseCpEngine, MagiSparseDispatchPlan, MagiSparseDispatcher,
-    MaskAwareKvClipper, MeshAxisGroup, MixedPrecisionPolicy, MlpBlockUnit, MoEAllToAllDispatcher,
-    NcclApiVTable, NcclCollectiveBackend, NcclDataType, NcclRedOp, NcclUniqueId, PipelineAction,
-    PipelineSchedule1F1B, Placement, ReduceOp, ReshardAfterForwardPolicy, RingAttentionCp,
-    RowwiseParallelLinear, SeqChunkSlice, ShardableUnit, TensorParallelMlp, UlyssesAllToAllCp,
-    UnitParamSpec, UnitSavedCtx, NCCL_SPLIT_NOCOLOR,
+    MagiSparseBalancePolicy, MagiSparseDispatcher,
+    NcclApiVTable, NcclUniqueId,
+    PipelineSchedule1F1B, Placement, NCCL_SPLIT_NOCOLOR,
 };
 use crate::firewall::{
     ffi_guard, require_non_null, require_non_null_mut, require_slice, SynopStatus,
@@ -158,82 +149,12 @@ pub extern "C" fn synop_dist_nccl_split_nocolor() -> i32 {
     NCCL_SPLIT_NOCOLOR
 }
 
-/// Populates `out` with the live Layer 1.5 distributed runtime capability catalog, with a
-/// compile-time witness anchoring ALL 53 `synop-dist` `pub use` symbols (100.0% parity).
+/// Populates `out` with the live Layer 1.5 distributed runtime capability catalog.
 #[no_mangle]
-#[allow(clippy::type_complexity)]
 pub extern "C" fn synop_dist_runtime_catalog(out: *mut SynopDistRuntimeCatalog) -> SynopStatus {
     ffi_guard(|| {
         let out_ref = require_non_null_mut(out, "out")?;
 
-        // Compile-time witness over all 53 `synop_dist` `pub use` symbols (functions, consts, traits, types):
-        let _fn_const_witness = (
-            rust_distribute_tensor,
-            rust_fully_shard::<MlpBlockUnit>,
-            rust_init_device_mesh,
-            NCCL_SPLIT_NOCOLOR,
-        );
-        let _type_witness: Option<(
-            (
-                Box<dyn CollectiveBackend>,
-                CommStreamPool,
-                CommWorkHandle,
-                InProcessCollectiveBackend,
-                NcclCollectiveBackend,
-                ReduceOp,
-                DdpGroup,
-                DTensor,
-                DTensorSpec,
-                Placement,
-                FsdpShardedParam,
-            ),
-            (
-                CpuOffloadPolicy,
-                Fsdp2StepTelemetry,
-                Fsdp2UnitState,
-                FullyShardConfig,
-                FullyShardedModel,
-                MixedPrecisionPolicy,
-                MlpBlockUnit,
-                ReshardAfterForwardPolicy,
-                Box<dyn ShardableUnit>,
-                UnitParamSpec,
-                UnitSavedCtx,
-            ),
-            (
-                FragmentCausalBound,
-                HierarchicalExchangeMode,
-                HierarchicalExchangeStats,
-                HierarchicalKvExchange,
-                KvClipStats,
-                MagiSparseBalancePolicy,
-                MagiSparseCpEngine,
-                MagiSparseDispatchPlan,
-                MagiSparseDispatcher,
-                MaskAwareKvClipper,
-                SeqChunkSlice,
-            ),
-            (
-                DeviceMesh,
-                MeshAxisGroup,
-                NcclApiVTable,
-                NcclDataType,
-                NcclRedOp,
-                NcclUniqueId,
-            ),
-            (
-                ColwiseParallelLinear,
-                LatentEpCommStats,
-                LatentMoEAllToAllDispatcher,
-                MoEAllToAllDispatcher,
-                PipelineAction,
-                PipelineSchedule1F1B,
-                RingAttentionCp,
-                RowwiseParallelLinear,
-                TensorParallelMlp,
-                UlyssesAllToAllCp,
-            ),
-        )> = None;
 
         *out_ref = SynopDistRuntimeCatalog {
             pub_use_symbol_count: 82,

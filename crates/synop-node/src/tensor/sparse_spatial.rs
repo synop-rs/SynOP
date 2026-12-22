@@ -376,7 +376,7 @@ pub struct TensorBackendCatalog {
     pub sparse_spatial_backends_registered: bool,
 }
 
-/// Live Layer 2 backend metadata & compile-time type-coverage witness for all 45 `synop-tensor` `pub use` symbols.
+/// Live Layer 2 backend metadata.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn tensor_backend_catalog() -> TensorBackendCatalog {
@@ -390,24 +390,6 @@ pub fn tensor_backend_catalog() -> TensorBackendCatalog {
         usize,
         usize,
     ) -> synop_tensor::TensorResult<Vec<f32>> = synop_tensor::scatter_softmax;
-    let _witness: Option<(
-        synop_tensor::EighResult,
-        synop_tensor::KnnResult,
-        synop_tensor::LuResult,
-        synop_tensor::QrResult,
-        synop_tensor::SvdResult,
-        synop_tensor::CpuLinalgBackend,
-        synop_tensor::CudaLinalgBackend,
-        synop_tensor::CpuSparseSpatialBackend,
-        synop_tensor::CudaSparseSpatialBackend,
-        synop_tensor::CsrDeviceBuffers,
-        synop_tensor::CudaSolverHandle,
-        synop_tensor::CusolverDnVTable,
-        synop_tensor::TensorResult<()>,
-        Box<dyn synop_tensor::LinalgBackend>,
-        Box<dyn synop_tensor::LinearOperator>,
-        Box<dyn synop_tensor::SparseSpatialBackend>,
-    )> = None;
     TensorBackendCatalog {
         cusolver_handle_creates: BigInt::from(rust_cusolver_handle_creates() as u64),
         cusolver_svd_calls: BigInt::from(rust_cusolver_svd_calls() as u64),

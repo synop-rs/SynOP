@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -8,8 +9,8 @@ use synop_compute::{
 };
 
 use super::{
-    Optimizer, OptimizerStateDict, ParamGroup, dims_of, resolve_param_lr_wd, validate_finite_grads,
-    validate_param_grad_len,
+    Optimizer, OptimizerStateDict, ParamGroup, VerifiedGrads, dims_of, resolve_param_lr_wd,
+    validate_finite_grads, validate_param_grad_len,
 };
 
 // ============================================================================
@@ -92,9 +93,12 @@ impl AdamW {
         }
     }
 
-    pub fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
         validate_param_grad_len(params.len(), grads.len(), self.states.len())?;
-        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             let (lr, wd) = resolve_param_lr_wd(i, self.cfg.lr, self.cfg.weight_decay, &self.param_groups);
@@ -102,7 +106,7 @@ impl AdamW {
             adam_fused_step(
                 &self.ctx,
                 params[i],
-                grads[i],
+                grads[i].borrow(),
                 &mut st.m,
                 &mut st.v,
                 st.v_max.as_mut(),
@@ -117,11 +121,23 @@ impl AdamW {
         }
         Ok(())
     }
+
+    pub fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_finite_grads(grads)?;
+        self.step_inner(params, grads)
+    }
 }
 
 impl Optimizer for AdamW {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
         AdamW::step(self, params, grads)
+    }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
     }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
@@ -201,22 +217,37 @@ impl Adam {
         Ok(Self { ctx, cfg, step_count: 0, states, param_groups: Vec::new() })
     }
     pub fn with_param_groups(mut self, groups: Vec<ParamGroup>) -> Self { self.param_groups = groups; self }
-}
 
-impl Optimizer for Adam {
-    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
         validate_param_grad_len(params.len(), grads.len(), self.states.len())?;
-        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             let (lr, wd) = resolve_param_lr_wd(i, self.cfg.lr, self.cfg.weight_decay, &self.param_groups);
             let st = &mut self.states[i];
             adam_fused_step(
-                &self.ctx, params[i], grads[i], &mut st.m, &mut st.v, st.v_max.as_mut(),
+                &self.ctx, params[i], grads[i].borrow(), &mut st.m, &mut st.v, st.v_max.as_mut(),
                 lr, self.cfg.beta1, self.cfg.beta2, self.cfg.eps, wd, false, self.step_count,
             )?;
         }
         Ok(())
+    }
+}
+
+impl Optimizer for Adam {
+    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_finite_grads(grads)?;
+        self.step_inner(params, grads)
+    }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
     }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
@@ -279,23 +310,37 @@ impl Sgd {
     }
     pub fn with_param_groups(mut self, groups: Vec<ParamGroup>) -> Self { self.param_groups = groups; self }
     pub fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
-    pub fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
         validate_param_grad_len(params.len(), grads.len(), self.velocities.len())?;
-        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             let (lr, wd) = resolve_param_lr_wd(i, self.cfg.lr, self.cfg.weight_decay, &self.param_groups);
             sgd_fused_step(
-                &self.ctx, params[i], grads[i], &mut self.velocities[i],
+                &self.ctx, params[i], grads[i].borrow(), &mut self.velocities[i],
                 lr, self.cfg.momentum, self.dampening, wd, self.cfg.nesterov, self.step_count,
             )?;
         }
         Ok(())
     }
+    pub fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_finite_grads(grads)?;
+        self.step_inner(params, grads)
+    }
 }
 
 impl Optimizer for Sgd {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> { Sgd::step(self, params, grads) }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
+    }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
     fn state_dict(&self) -> ComputeResult<OptimizerStateDict> {
@@ -353,19 +398,33 @@ impl Rmsprop {
         }
         Ok(Self { ctx, cfg, step_count: 0, v, buf, g_avg })
     }
-}
-impl Optimizer for Rmsprop {
-    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
         validate_param_grad_len(params.len(), grads.len(), self.v.len())?;
-        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             rmsprop_fused_step(
-                &self.ctx, params[i], grads[i], &mut self.v[i], &mut self.buf[i], &mut self.g_avg[i],
+                &self.ctx, params[i], grads[i].borrow(), &mut self.v[i], &mut self.buf[i], &mut self.g_avg[i],
                 self.cfg.lr, self.cfg.alpha, self.cfg.eps, self.cfg.weight_decay, self.cfg.momentum, self.cfg.centered,
             )?;
         }
         Ok(())
+    }
+}
+impl Optimizer for Rmsprop {
+    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_finite_grads(grads)?;
+        self.step_inner(params, grads)
+    }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
     }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
@@ -409,16 +468,30 @@ impl Adagrad {
         for p in params { sum_sq.push(DenseTensor::zeros_f32(&ctx, &dims_of(p))?); }
         Ok(Self { ctx, cfg, step_count: 0, sum_sq })
     }
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.sum_sq.len())?;
+        self.step_count += 1;
+        for i in 0..params.len() {
+            adagrad_fused_step(&self.ctx, params[i], grads[i].borrow(), &mut self.sum_sq[i], self.cfg.lr, self.cfg.lr_decay, self.cfg.weight_decay, self.cfg.eps, self.step_count)?;
+        }
+        Ok(())
+    }
 }
 impl Optimizer for Adagrad {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
-        validate_param_grad_len(params.len(), grads.len(), self.sum_sq.len())?;
         validate_finite_grads(grads)?;
-        self.step_count += 1;
-        for i in 0..params.len() {
-            adagrad_fused_step(&self.ctx, params[i], grads[i], &mut self.sum_sq[i], self.cfg.lr, self.cfg.lr_decay, self.cfg.weight_decay, self.cfg.eps, self.step_count)?;
-        }
-        Ok(())
+        self.step_inner(params, grads)
+    }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
     }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
@@ -467,16 +540,30 @@ impl Adadelta {
         }
         Ok(Self { ctx, cfg, step_count: 0, sq_avg: sa, acc_delta: ad })
     }
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.sq_avg.len())?;
+        self.step_count += 1;
+        for i in 0..params.len() {
+            adadelta_fused_step(&self.ctx, params[i], grads[i].borrow(), &mut self.sq_avg[i], &mut self.acc_delta[i], self.cfg.lr, self.cfg.rho, self.cfg.eps, self.cfg.weight_decay)?;
+        }
+        Ok(())
+    }
 }
 impl Optimizer for Adadelta {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
-        validate_param_grad_len(params.len(), grads.len(), self.sq_avg.len())?;
         validate_finite_grads(grads)?;
-        self.step_count += 1;
-        for i in 0..params.len() {
-            adadelta_fused_step(&self.ctx, params[i], grads[i], &mut self.sq_avg[i], &mut self.acc_delta[i], self.cfg.lr, self.cfg.rho, self.cfg.eps, self.cfg.weight_decay)?;
-        }
-        Ok(())
+        self.step_inner(params, grads)
+    }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
     }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
@@ -519,11 +606,12 @@ impl NAdam {
         }
         Ok(Self { ctx, cfg, step_count: 0, prod_mu: 1.0, m, v })
     }
-}
-impl Optimizer for NAdam {
-    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
         validate_param_grad_len(params.len(), grads.len(), self.m.len())?;
-        validate_finite_grads(grads)?;
         self.step_count += 1;
         let t = self.step_count as f32;
         let mu_t = self.cfg.beta1 * (1.0 - 0.5 * 0.96f32.powf(t * self.cfg.momentum_decay));
@@ -532,12 +620,25 @@ impl Optimizer for NAdam {
         let prod_next = self.prod_mu * mu_next;
         for i in 0..params.len() {
             nadam_fused_step(
-                &self.ctx, params[i], grads[i], &mut self.m[i], &mut self.v[i],
+                &self.ctx, params[i], grads[i].borrow(), &mut self.m[i], &mut self.v[i],
                 self.cfg.lr, self.cfg.beta1, self.cfg.beta2, self.cfg.eps, self.cfg.weight_decay,
                 mu_t, mu_next, self.prod_mu, prod_next, self.step_count,
             )?;
         }
         Ok(())
+    }
+}
+impl Optimizer for NAdam {
+    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_finite_grads(grads)?;
+        self.step_inner(params, grads)
+    }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
     }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
@@ -578,19 +679,33 @@ impl RAdam {
         }
         Ok(Self { ctx, cfg, step_count: 0, m, v })
     }
-}
-impl Optimizer for RAdam {
-    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
         validate_param_grad_len(params.len(), grads.len(), self.m.len())?;
-        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             radam_fused_step(
-                &self.ctx, params[i], grads[i], &mut self.m[i], &mut self.v[i],
+                &self.ctx, params[i], grads[i].borrow(), &mut self.m[i], &mut self.v[i],
                 self.cfg.lr, self.cfg.beta1, self.cfg.beta2, self.cfg.eps, self.cfg.weight_decay, self.step_count,
             )?;
         }
         Ok(())
+    }
+}
+impl Optimizer for RAdam {
+    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_finite_grads(grads)?;
+        self.step_inner(params, grads)
+    }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
     }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
@@ -625,16 +740,30 @@ impl Lion {
         for p in params { m.push(DenseTensor::zeros_f32(&ctx, &dims_of(p))?); }
         Ok(Self { ctx, cfg, step_count: 0, m })
     }
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.m.len())?;
+        self.step_count += 1;
+        for i in 0..params.len() {
+            lion_fused_step(&self.ctx, params[i], grads[i].borrow(), &mut self.m[i], self.cfg.lr, self.cfg.beta1, self.cfg.beta2, self.cfg.weight_decay)?;
+        }
+        Ok(())
+    }
 }
 impl Optimizer for Lion {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
-        validate_param_grad_len(params.len(), grads.len(), self.m.len())?;
         validate_finite_grads(grads)?;
-        self.step_count += 1;
-        for i in 0..params.len() {
-            lion_fused_step(&self.ctx, params[i], grads[i], &mut self.m[i], self.cfg.lr, self.cfg.beta1, self.cfg.beta2, self.cfg.weight_decay)?;
-        }
-        Ok(())
+        self.step_inner(params, grads)
+    }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
     }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
@@ -684,20 +813,35 @@ impl Adafactor {
         self.v_row.iter().map(|t| t.numel()).sum::<usize>()
             + self.v_col.iter().flatten().map(|t| t.numel()).sum::<usize>()
     }
-}
-impl Optimizer for Adafactor {
-    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+
+    fn step_inner<G: Borrow<DenseTensor>>(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[G],
+    ) -> ComputeResult<()> {
         validate_param_grad_len(params.len(), grads.len(), self.v_row.len())?;
-        validate_finite_grads(grads)?;
         self.step_count += 1;
         let beta2_t = 1.0f32 - (self.step_count as f32).powf(self.cfg.decay_rate);
         for i in 0..params.len() {
             adafactor_step(
-                &self.ctx, params[i], grads[i], &mut self.v_row[i], self.v_col[i].as_mut(),
+                &self.ctx, params[i], grads[i].borrow(), &mut self.v_row[i], self.v_col[i].as_mut(),
                 self.cfg.lr, beta2_t, self.cfg.eps1, self.cfg.clip_threshold, self.cfg.weight_decay,
             )?;
         }
         Ok(())
+    }
+}
+impl Optimizer for Adafactor {
+    fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_finite_grads(grads)?;
+        self.step_inner(params, grads)
+    }
+    fn step_verified(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: VerifiedGrads<'_>,
+    ) -> ComputeResult<()> {
+        self.step_inner(params, grads.as_slice())
     }
     fn lr(&self) -> f32 { self.cfg.lr }
     fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }

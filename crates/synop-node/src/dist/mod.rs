@@ -13,6 +13,8 @@
 //! - `dist_nccl_available`, `dist_nccl_split_nocolor`, `dist_nccl_info`, `dist_nccl_abi_info`,
 //!   `dist_runtime_catalog`
 
+mod advanced_parallel;
+mod dtype_compat;
 mod mesh_dtensor;
 mod pipeline_magisparse;
 mod parallelism_moe;
@@ -40,4 +42,12 @@ pub use fsdp_nccl_catalog::{
     dist_nccl_available, dist_nccl_split_nocolor, NcclEnumEntry, NcclDetailedAbiInfo,
     dist_nccl_abi_info, DistRuntimeCatalog, dist_runtime_catalog, zero_bubble_pp_bubble_fraction,
     dualpipe_bubble_fraction, zigzag_chunk_pair,
+};
+pub use dtype_compat::{
+    RuntimeSystemProfileInput, DTypeResolutionInfo, Nvfp4ResolutionInfo,
+    dist_resolve_dtype_rank, dist_negotiate_cluster_dtype, dist_resolve_nvfp4,
+};
+pub use advanced_parallel::{
+    NativeKvTransferPacket, NativePdDisaggregationCoordinator, NativeCfgParallelExecutor,
+    NativeHybridUlyssesRingCp, dist_reshard_learner_to_rollout,
 };

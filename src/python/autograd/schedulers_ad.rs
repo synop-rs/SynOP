@@ -425,7 +425,7 @@ impl PyImplicitIftSolver {
         Self { inner }
     }
 
-    /// Finds fixed point `z* = g(z*)` returning `(z_star, iterations, residual)`.
+ /// Finds fixed point `z* = g(z*)` returning `(z_star, iterations, residual)`.
     fn solve_fixed_point(
         &self,
         z0: &PyTensor,
@@ -464,7 +464,7 @@ impl PyNeuralOdeAdjoint {
         Self { inner: NeuralOdeAdjoint::new(num_steps) }
     }
 
-    /// Integrates `dz/dt = f(z, t)` from `t0` to `t1` using RK4.
+ /// Integrates `dz/dt = f(z, t)` from `t0` to `t1` using RK4.
     fn integrate_rk4(
         &self,
         z0: &PyTensor,
@@ -587,7 +587,7 @@ impl PyForwardDualGuard {
         ForwardDualGuard::MAX_NESTING_DEPTH
     }
 
-    /// Enters `depth` nested forward-AD dual levels and validates stack guard lifecycle.
+ /// Enters `depth` nested forward-AD dual levels and validates stack guard lifecycle.
     #[staticmethod]
     #[pyo3(signature = (depth=1))]
     fn verify_nested_enter(depth: usize) -> PyResult<usize> {

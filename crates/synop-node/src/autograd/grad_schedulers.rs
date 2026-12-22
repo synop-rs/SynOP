@@ -102,7 +102,7 @@ impl NativeGradScaler {
         Ok(owned.into_iter().map(NativeTensor::from_inner).collect())
     }
 
-    /// Unscales `grads`, checks finiteness, applies `AdamW.step()` if finite, and updates scale.
+ /// Unscales `grads`, checks finiteness, applies `AdamW.step()` if finite, and updates scale.
     #[napi]
     pub fn step_adamw(
         &mut self,

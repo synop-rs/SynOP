@@ -4,6 +4,7 @@
 //! - [`spec_and_lora`] (`167`): `SpeculativeDecodeCoordinator` (real L4 Draft/Target execution + Philox rejection + dual KV/SSM rollback) & `MultiLoraBatchDispatcher` (48B `SgmvSegmentEntry`, 1x frozen base GEMM + multi-tenant LoRA/DoRA/Steering on CPU/GPU)
 //! - [`gov_and_transport`] (`169`): Top-level `ServingEngine` facade, 48B `TenantSlaPolicy` WFQ `AdmissionGovernanceController`, `WeightHotSwapCoordinator` (48B `WeightSwapReceipt`), `ServingTransportPort` & 32B `TokenStreamFrame`
 
+pub mod compiled_step;
 pub mod disagg;
 pub mod gov_and_transport;
 pub mod pipeline;

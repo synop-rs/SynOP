@@ -17,6 +17,7 @@
 
 pub mod adapters;
 pub mod advantage;
+pub mod dist_reshard;
 pub mod losses;
 pub mod space;
 pub mod spi;
@@ -29,6 +30,7 @@ pub use advantage::{
     monte_carlo_returns, n_step_td_targets, GaeEstimator, GaeOutput, GrpoGroupNormalizer,
     RlooEstimator,
 };
+pub use dist_reshard::RlWeightSyncResharder;
 pub use losses::{
     audio_text_alignment_loss, bradley_terry_reward_loss, cql_conservative_penalty,
     ddpo_flow_grpo_loss, diffusion_dpo_loss, dmd2_gan_critic_loss, dmd2_gan_generator_loss,

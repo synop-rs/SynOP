@@ -477,8 +477,8 @@ impl PyLbfgs {
         self.inner.reset();
     }
 
-    /// Runs one strong-Wolfe/Armijo L-BFGS step using Python callable `eval_fn(x: list[float]) -> (loss, grad)`.
-    /// Returns `(new_x, loss, grad_norm)`.
+ /// Runs one strong-Wolfe/Armijo L-BFGS step using Python callable `eval_fn(x: list[float]) -> (loss, grad)`.
+ /// Returns `(new_x, loss, grad_norm)`.
     fn step_closure(
         &mut self,
         x: Vec<f64>,
@@ -542,8 +542,8 @@ impl PyGradScaler {
         Ok(owned.into_iter().map(|inner| PyTensor { inner }).collect())
     }
 
-    /// Unscales `grads`, checks finiteness, applies `AdamW.step()` if all finite, and updates scale.
-    /// Returns `(step_applied, updated_params)`.
+ /// Unscales `grads`, checks finiteness, applies `AdamW.step()` if all finite, and updates scale.
+ /// Returns `(step_applied, updated_params)`.
     fn step_adamw(
         &mut self,
         opt: &mut PyAdamW,

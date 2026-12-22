@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import ast
 import html
+from html.parser import HTMLParser
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -1418,10 +1420,37 @@ def _norm_key(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", base.lower())
 
 
+class _DocTagTextExtractor(HTMLParser):
+    """Stdlib fallback text extractor for partial multi-line C# XML doc tags."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._chunks: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self._chunks.append(data)
+
+    def text(self) -> str:
+        return "".join(self._chunks)
+
+
+def _strip_xml_markup(text: str) -> str:
+    if "<" not in text:
+        return text
+    try:
+        root = ET.fromstring(f"<doc>{text}</doc>")
+        return "".join(root.itertext())
+    except ET.ParseError:
+        parser = _DocTagTextExtractor()
+        parser.feed(text)
+        parser.close()
+        return parser.text()
+
+
 def _clean_doc_line(raw: str) -> str:
     s = re.sub(r"^\s*(?:///|//!|/\*\*|\*|#|\"\"\"|''')\s?", "", raw).strip()
     s = re.sub(r"\*/$", "", s).strip()
-    s = re.sub(r"<[^>]+>", "", s).strip()  # strip C# XML tags like <summary>
+    s = _strip_xml_markup(s).strip()
     s = re.sub(r"\s+", " ", s)
     return s
 
@@ -1518,7 +1547,7 @@ def _fallback_desc(lang: str, kind: str, module: str, sig: str, name: str) -> st
     base = name.split(".")[-1].split("::")[-1]
     snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", base).lower()
     words = [w for w in re.split(r"[^a-z0-9]+", snake) if w]
-    mod_short = module.split("/")[-1].replace(".h", "").replace(".hpp", "").replace("synop_c_", "")
+    mod_short = Path(module).stem.removeprefix("synop_c_")
     label = " ".join(w for w in words if w not in ("synop",)) or base
 
     if any(snake.endswith(s) for s in ("_free", "_destroy", "_drop", "_dispose", "_release")):

@@ -17,6 +17,7 @@
 
 pub mod adapter;
 pub mod blake2b;
+pub mod compiled_graph;
 pub mod json;
 pub mod modality;
 pub mod precision;
@@ -32,6 +33,7 @@ pub use adapter::{
     AdapterSlotId, AdapterWeightSpec, ParamTransform, ParamTransformOp, ScopedAdapterOverlay,
 };
 pub use blake2b::Blake2b256;
+pub use compiled_graph::CompiledModelGraph;
 pub use json::JsonValue;
 pub use modality::{
     ActionSafetyBounds, DenseF32ModalityCodec, EncodedModalityBatch, EncoderProjectorBridge,

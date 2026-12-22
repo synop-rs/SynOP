@@ -219,7 +219,7 @@ pub struct PyGrammarBitmaskFsm {
 
 #[pymethods]
 impl PyGrammarBitmaskFsm {
-    /// Builds a single-state vocabulary-allowlist bitmask FSM for constrained decoding.
+ /// Builds a single-state vocabulary-allowlist bitmask FSM for constrained decoding.
     #[staticmethod]
     fn from_allowed_tokens(vocab_size: u32, allowed_tokens: Vec<u32>) -> PyResult<Self> {
         let words_per_state = ((vocab_size as usize) + 63) / 64;

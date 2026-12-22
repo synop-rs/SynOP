@@ -1,54 +1,232 @@
 //! Module `044`: Persistent Work-Stealing Thread Pool (`WorkStealingDeque`, `CpuWorkStealingPool`)
 //! with zero-allocation `parallel_for` dispatch (inspired by PyTorch ATen intraop pool).
 
+use core::cell::UnsafeCell;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering, fence};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-/// Bounded work-stealing deque (LIFO local pop, FIFO remote steal).
-pub struct WorkStealingDeque<T> {
-    inner: Mutex<VecDeque<T>>,
+#[repr(align(64))]
+struct CachePadded<T>(T);
+
+struct DequeSlot<T> {
+    occupied: AtomicBool,
+    value: UnsafeCell<MaybeUninit<T>>,
 }
+
+struct OwnerGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl<'a> OwnerGuard<'a> {
+    #[inline]
+    fn acquire(flag: &'a AtomicBool) -> Self {
+        while flag
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self { flag }
+    }
+}
+
+impl Drop for OwnerGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
+struct DequeState<T> {
+    top: CachePadded<AtomicIsize>,
+    bottom: CachePadded<AtomicIsize>,
+    owner_busy: AtomicBool,
+    slots: Box<[DequeSlot<T>]>,
+    mask: usize,
+    overflow_len: AtomicUsize,
+    overflow: Mutex<VecDeque<T>>,
+}
+
+/// Lock-free Chase-Lev work-stealing deque (LIFO local pop, FIFO remote steal)
+/// backed by a cache-line-padded power-of-two ring buffer with an overflow fallback.
+///
+/// The hot path (`len <= capacity`) performs zero mutex operations and zero heap allocations.
+/// The inner state is heap-boxed so `WorkStealingDeque<T>` keeps pointer alignment (safe to
+/// embed in PyO3/N-API/C99 handles) while `top` and `bottom` stay 64-byte cache-line aligned.
+pub struct WorkStealingDeque<T> {
+    state: Box<DequeState<T>>,
+}
+
+// SAFETY: `WorkStealingDeque<T>` transfers ownership of `T` across threads via atomic slot
+// synchronization (`top` CAS / `bottom` SeqCst / per-slot `occupied` Acquire-Release) and
+// serializes concurrent owner calls via `owner_busy`. Requiring `T: Send` suffices for both.
+unsafe impl<T: Send> Send for WorkStealingDeque<T> {}
+unsafe impl<T: Send> Sync for WorkStealingDeque<T> {}
 
 impl<T> WorkStealingDeque<T> {
     pub fn with_capacity(cap: usize) -> Self {
+        let size = cap.max(2).next_power_of_two();
+        let mut slots = Vec::with_capacity(size);
+        for _ in 0..size {
+            slots.push(DequeSlot {
+                occupied: AtomicBool::new(false),
+                value: UnsafeCell::new(MaybeUninit::uninit()),
+            });
+        }
         Self {
-            inner: Mutex::new(VecDeque::with_capacity(cap)),
+            state: Box::new(DequeState {
+                top: CachePadded(AtomicIsize::new(0)),
+                bottom: CachePadded(AtomicIsize::new(0)),
+                owner_busy: AtomicBool::new(false),
+                slots: slots.into_boxed_slice(),
+                mask: size - 1,
+                overflow_len: AtomicUsize::new(0),
+                overflow: Mutex::new(VecDeque::new()),
+            }),
         }
     }
 
+    #[inline]
+    pub fn capacity(&self) -> usize {
+        self.state.mask + 1
+    }
+
     pub fn push_local(&self, item: T) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(item);
+        let s = &*self.state;
+        let _guard = OwnerGuard::acquire(&s.owner_busy);
+        if s.overflow_len.load(Ordering::Acquire) > 0 {
+            let mut ov = s.overflow.lock().unwrap_or_else(|e| e.into_inner());
+            ov.push_back(item);
+            s.overflow_len.store(ov.len(), Ordering::Release);
+            return;
+        }
+        let b = s.bottom.0.load(Ordering::Relaxed);
+        let t = s.top.0.load(Ordering::Acquire);
+        let cap = self.capacity() as isize;
+        let slot = &s.slots[(b as usize) & s.mask];
+        if b.wrapping_sub(t) >= cap || slot.occupied.load(Ordering::Acquire) {
+            let mut ov = s.overflow.lock().unwrap_or_else(|e| e.into_inner());
+            ov.push_back(item);
+            s.overflow_len.store(ov.len(), Ordering::Release);
+            return;
+        }
+        // SAFETY: `owner_busy` ensures sole writer; `b - t < cap` and `!slot.occupied`
+        // (Acquire) guarantee any prior stealer finished reading this slot.
+        unsafe {
+            (*slot.value.get()).write(item);
+        }
+        slot.occupied.store(true, Ordering::Release);
+        s.bottom.0.store(b.wrapping_add(1), Ordering::Release);
     }
 
     pub fn pop_local(&self) -> Option<T> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop_back()
+        let s = &*self.state;
+        let _guard = OwnerGuard::acquire(&s.owner_busy);
+        if s.overflow_len.load(Ordering::Acquire) > 0 {
+            let mut ov = s.overflow.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(item) = ov.pop_back() {
+                s.overflow_len.store(ov.len(), Ordering::Release);
+                return Some(item);
+            }
+            s.overflow_len.store(0, Ordering::Release);
+        }
+        let b = s.bottom.0.load(Ordering::Relaxed).wrapping_sub(1);
+        s.bottom.0.store(b, Ordering::Relaxed);
+        fence(Ordering::SeqCst);
+        let t = s.top.0.load(Ordering::Relaxed);
+        let diff = b.wrapping_sub(t);
+        if diff < 0 {
+            s.bottom.0.store(t, Ordering::Relaxed);
+            return None;
+        }
+        if diff == 0 {
+            // Last element: race against concurrent stealers on `top`.
+            let won = s
+                .top
+                .0
+                .compare_exchange(t, t.wrapping_add(1), Ordering::SeqCst, Ordering::Relaxed)
+                .is_ok();
+            s.bottom.0.store(t.wrapping_add(1), Ordering::Relaxed);
+            if !won {
+                return None;
+            }
+        }
+        let slot = &s.slots[(b as usize) & s.mask];
+        // SAFETY: Either `t < b` (unreachable by stealers) or this thread won the `top` CAS
+        // for slot `b == t`, granting exclusive read ownership of the initialized element.
+        let item = unsafe { (*slot.value.get()).assume_init_read() };
+        slot.occupied.store(false, Ordering::Release);
+        Some(item)
     }
 
     pub fn steal(&self) -> Option<T> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop_front()
+        let s = &*self.state;
+        loop {
+            let t = s.top.0.load(Ordering::Acquire);
+            fence(Ordering::SeqCst);
+            let b = s.bottom.0.load(Ordering::Acquire);
+            if t.wrapping_sub(b) >= 0 {
+                if s.overflow_len.load(Ordering::Acquire) > 0 {
+                    let mut ov = s.overflow.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(item) = ov.pop_front() {
+                        s.overflow_len.store(ov.len(), Ordering::Release);
+                        return Some(item);
+                    }
+                    s.overflow_len.store(0, Ordering::Release);
+                }
+                return None;
+            }
+            if s
+                .top
+                .0
+                .compare_exchange_weak(t, t.wrapping_add(1), Ordering::SeqCst, Ordering::Relaxed)
+                .is_ok()
+            {
+                let slot = &s.slots[(t as usize) & s.mask];
+                // SAFETY: Winning the `top` CAS (`t -> t + 1`) grants unique ownership of slot `t`,
+                // whose write happened-before `bottom` Release store observed above.
+                let item = unsafe { (*slot.value.get()).assume_init_read() };
+                slot.occupied.store(false, Ordering::Release);
+                return Some(item);
+            }
+            core::hint::spin_loop();
+        }
     }
 
     pub fn len(&self) -> usize {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        let s = &*self.state;
+        let t = s.top.0.load(Ordering::Acquire);
+        let b = s.bottom.0.load(Ordering::Acquire);
+        let ring = b.wrapping_sub(t).max(0) as usize;
+        ring + s.overflow_len.load(Ordering::Acquire)
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+impl<T> Drop for DequeState<T> {
+    fn drop(&mut self) {
+        let t = *self.top.0.get_mut();
+        let b = *self.bottom.0.get_mut();
+        let mut idx = t;
+        while idx.wrapping_sub(b) < 0 {
+            let slot = &mut self.slots[(idx as usize) & self.mask];
+            if *slot.occupied.get_mut() {
+                // SAFETY: Exclusive `&mut self` in Drop guarantees no other readers/writers;
+                // `occupied == true` guarantees this slot holds an initialized `T`.
+                unsafe {
+                    slot.value.get_mut().assume_init_drop();
+                }
+                *slot.occupied.get_mut() = false;
+            }
+            idx = idx.wrapping_add(1);
+        }
     }
 }
 
@@ -465,5 +643,108 @@ impl Drop for CpuWorkStealingPool {
         for h in self.workers.drain(..) {
             let _ = h.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod work_stealing_deque_tests {
+    use super::WorkStealingDeque;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+
+    #[test]
+    fn lifo_local_pop_and_fifo_steal_including_overflow() {
+        let dq = WorkStealingDeque::with_capacity(4);
+        for i in 0..10u64 {
+            dq.push_local(i);
+        }
+        assert_eq!(dq.len(), 10);
+        // LIFO local pop takes newest items first (including overflow tail).
+        assert_eq!(dq.pop_local(), Some(9));
+        assert_eq!(dq.pop_local(), Some(8));
+        // FIFO steal takes oldest items first (from ring buffer head).
+        assert_eq!(dq.steal(), Some(0));
+        assert_eq!(dq.steal(), Some(1));
+        assert_eq!(dq.len(), 6);
+        // Drain remaining via steal: 2, 3, 4, 5, 6, 7.
+        let mut drained = Vec::new();
+        while let Some(v) = dq.steal() {
+            drained.push(v);
+        }
+        assert_eq!(drained, vec![2, 3, 4, 5, 6, 7]);
+        assert!(dq.is_empty());
+        assert_eq!(dq.pop_local(), None);
+        assert_eq!(dq.steal(), None);
+    }
+
+    #[test]
+    fn drop_releases_remaining_ring_and_overflow_items_exactly_once() {
+        struct Tracked(Arc<AtomicUsize>);
+        impl Drop for Tracked {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let drops = Arc::new(AtomicUsize::new(0));
+        {
+            let dq = WorkStealingDeque::with_capacity(4);
+            for _ in 0..9 {
+                dq.push_local(Tracked(Arc::clone(&drops)));
+            }
+            let _ = dq.pop_local();
+            let _ = dq.steal();
+            assert_eq!(drops.load(Ordering::Relaxed), 2);
+        }
+        assert_eq!(drops.load(Ordering::Relaxed), 9);
+    }
+
+    #[test]
+    fn concurrent_owner_and_stealers_lose_or_duplicate_zero_items() {
+        const TOTAL: usize = 4096;
+        let dq: Arc<WorkStealingDeque<usize>> = Arc::new(WorkStealingDeque::with_capacity(64));
+        let done_pushing = Arc::new(core::sync::atomic::AtomicBool::new(false));
+        let seen: Arc<Vec<AtomicUsize>> =
+            Arc::new((0..TOTAL).map(|_| AtomicUsize::new(0)).collect());
+
+        let mut stealers = Vec::new();
+        for _ in 0..4 {
+            let dq_s = Arc::clone(&dq);
+            let done_s = Arc::clone(&done_pushing);
+            let seen_s = Arc::clone(&seen);
+            stealers.push(thread::spawn(move || loop {
+                if let Some(v) = dq_s.steal() {
+                    seen_s[v].fetch_add(1, Ordering::Relaxed);
+                } else if done_s.load(Ordering::Acquire) {
+                    if let Some(v) = dq_s.steal() {
+                        seen_s[v].fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        break;
+                    }
+                } else {
+                    thread::yield_now();
+                }
+            }));
+        }
+
+        for i in 0..TOTAL {
+            dq.push_local(i);
+            if i % 3 == 0 {
+                if let Some(v) = dq.pop_local() {
+                    seen[v].fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        while let Some(v) = dq.pop_local() {
+            seen[v].fetch_add(1, Ordering::Relaxed);
+        }
+        done_pushing.store(true, Ordering::Release);
+        for h in stealers {
+            h.join().unwrap();
+        }
+        for (i, slot) in seen.iter().enumerate() {
+            assert_eq!(slot.load(Ordering::Relaxed), 1, "item {i} count mismatch");
+        }
+        assert!(dq.is_empty());
     }
 }

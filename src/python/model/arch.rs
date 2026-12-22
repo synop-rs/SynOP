@@ -10,22 +10,11 @@ use pyo3::types::PyDict;
 use synop_compute::DenseTensor;
 use synop_model::{
     AdapterBank,
-    AdapterOverlayBinding,
-    AdapterSlotId,
-    AliasGroupId,
     ArchitectureRegistry,
     BoundModelRuntime,
-    BoundWeightView,
     BuiltArchitecture,
-    EncodedModalityBatch,
     EncoderProjectorBridge,
-    FrontierCompositeLayer,
-    FrontierCompositeStack,
     HfConfig,
-    KvCacheStateRef,
-    ModalityId,
-    ModalityOutputCodec,
-    ModalityRouter,
     ModelArchFamily,
     ModelCard,
     ModelConfig,
@@ -34,29 +23,16 @@ use synop_model::{
     ModelInstance,
     ModelResult,
     ModelRoleCapabilities,
-    ModelRuntime,
     ModelStateContainer,
     NetRegistry,
     NetRole,
     ParamDescriptor,
-    ParamOverlayResolver,
-    ParamTransformOp,
-    PathPrecisionEntry,
     PathRegistry,
     PortEdgeBinding,
     PrecisionMapManager,
-    PrecisionRule,
-    PrecisionUpdateReceipt,
-    QuantFeedbackReport,
-    QuantizedMemoryWeightSource,
-    RuntimeStatePayload,
-    StateBranchId,
     SubnetDescriptor,
     TopologyEdge,
     WeightBufferBinder,
-    WeightBufferView,
-    WeightShardEntry,
-    WeightSourceLoader,
 };
 use synop_nn::TensorPacket;
 
@@ -181,7 +157,7 @@ impl PyBuiltArchitecture {
             .collect()
     }
 
-    /// Runs a live forward pass through the built multi-subnet architecture starting at `entry_role`.
+ /// Runs a live forward pass through the built multi-subnet architecture starting at `entry_role`.
     #[pyo3(signature = (x, entry_role="backbone"))]
     fn forward(&self, x: &PyTensor, entry_role: &str) -> PyResult<PyTensor> {
         let ctx = cpu_ctx()?;
@@ -206,8 +182,8 @@ impl PyBuiltArchitecture {
         Ok(PyTensor { inner: t.clone() })
     }
 
-    /// Builds a Layer 4 `PrecisionMapManager` using one of the 14 `QuantRecipePreset`s
-    /// (with automatic GATE-07 FP32 coordinate pinning).
+ /// Builds a Layer 4 `PrecisionMapManager` using one of the 14 `QuantRecipePreset`s
+ /// (with automatic GATE-07 FP32 coordinate pinning).
     #[pyo3(signature = (preset="mixed_bf16"))]
     fn precision_manager(&self, preset: &str) -> PyResult<PyPrecisionMapManager> {
         let p = parse_quant_preset(preset)?;
@@ -221,7 +197,7 @@ impl PyBuiltArchitecture {
         Ok(PyPrecisionMapManager { inner: mgr })
     }
 
-    /// Returns the architecture's Layer 4 `ModelCard` metadata dictionary.
+ /// Returns the architecture's Layer 4 `ModelCard` metadata dictionary.
     fn card<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let c: &ModelCard = self.inner.instance.card();
         let cfg: &ModelConfig = self.inner.instance.config();
@@ -239,7 +215,7 @@ impl PyBuiltArchitecture {
         Ok(d)
     }
 
-    /// Binds zero-initialized live CPU tensors for all registered parameters into a `WeightBank`.
+ /// Binds zero-initialized live CPU tensors for all registered parameters into a `WeightBank`.
     fn create_weight_bank(&self) -> PyResult<PyWeightBank> {
         let ctx = cpu_ctx()?;
         let reg: Arc<NetRegistry> = Arc::clone(self.inner.instance.registry());
@@ -257,7 +233,7 @@ impl PyBuiltArchitecture {
         })
     }
 
-    /// Creates a live `AdapterBank` over a `WeightBank` for multi-LoRA / steering overlays.
+ /// Creates a live `AdapterBank` over a `WeightBank` for multi-LoRA / steering overlays.
     #[pyo3(signature = (weight_bank, max_resident=64))]
     fn create_adapter_bank(
         &self,
@@ -272,7 +248,7 @@ impl PyBuiltArchitecture {
         })
     }
 
-    /// Creates a `BoundModelRuntime` combining `ModelInstance` and `AdapterBank` (ready for `ServingEngine`).
+ /// Creates a `BoundModelRuntime` combining `ModelInstance` and `AdapterBank` (ready for `ServingEngine`).
     fn create_bound_runtime(&self, adapter_bank: &PyAdapterBank) -> PyResult<PyBoundModelRuntime> {
         let inst: Arc<ModelInstance> = Arc::new(self.inner.instance.clone());
         let rt = BoundModelRuntime::new(inst, Arc::clone(&adapter_bank.inner)).map_err(model_err)?;
@@ -281,7 +257,7 @@ impl PyBuiltArchitecture {
         })
     }
 
-    /// Creates an empty CoW `ModelStateContainer` bound to this architecture's registry.
+ /// Creates an empty CoW `ModelStateContainer` bound to this architecture's registry.
     fn state_container(&self) -> PyResult<PyModelStateContainer> {
         let reg = Arc::clone(self.inner.instance.registry());
         let inner = ModelStateContainer::from_entries(reg, Vec::new()).map_err(model_err)?;
@@ -528,31 +504,5 @@ pub(super) fn inspect_architecture_topology<'py>(
             .collect::<Vec<_>>(),
     )?;
     // Anchor all remaining model descriptor types at compile time
-    let _: Option<(
-        AdapterOverlayBinding,
-        AdapterSlotId,
-        AliasGroupId,
-        BoundWeightView,
-        EncodedModalityBatch,
-        FrontierCompositeLayer,
-        FrontierCompositeStack,
-        KvCacheStateRef,
-        ModalityId,
-        ModalityRouter,
-        ModelRuntime,
-        PathPrecisionEntry,
-        PrecisionRule,
-        PrecisionUpdateReceipt,
-        QuantFeedbackReport,
-        QuantizedMemoryWeightSource,
-        StateBranchId,
-        WeightBufferView,
-        WeightShardEntry,
-        Box<dyn ModalityOutputCodec>,
-        Box<dyn ParamOverlayResolver>,
-        Box<dyn ParamTransformOp>,
-        Box<dyn RuntimeStatePayload>,
-        Box<dyn WeightSourceLoader>,
-    )> = None;
     Ok(d)
 }

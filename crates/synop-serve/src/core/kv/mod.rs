@@ -45,4 +45,27 @@ mod turboquant_kv_tests {
         // Non-power-of-two head_dim must be rejected cleanly.
         assert!(KvBlockQuantDesc::turboquant_3bit(16, 8, 96, 32).is_err());
     }
+
+    #[test]
+    fn kv_block_desc_resolves_dtype_against_hardware_profile() {
+        use synop_dist::{DTypeFallbackPolicy, RuntimeSystemProfile};
+        use synop_dtype::ScalarDType;
+
+        let mut fp8_kv = KvBlockQuantDesc::dense_f32(16, 8, 128, 32).unwrap();
+        fp8_kv.quant_kind = KvQuantKind::Fp8E4M3Fn;
+
+        let ampere = RuntimeSystemProfile::from_cuda(8, 0, (12, 4), (2, 24));
+        let rep = fp8_kv
+            .resolve_dtype_for_profile(&ampere, DTypeFallbackPolicy::AutoFallback)
+            .unwrap();
+        assert!(rep.was_fallback);
+        assert_eq!(rep.resolved_compute, ScalarDType::BF16);
+
+        let hopper = RuntimeSystemProfile::from_cuda(9, 0, (12, 8), (2, 27));
+        let rep_ok = fp8_kv
+            .resolve_dtype_for_profile(&hopper, DTypeFallbackPolicy::StrictError)
+            .unwrap();
+        assert!(!rep_ok.was_fallback);
+        assert_eq!(rep_ok.resolved_compute, ScalarDType::F8E4M3);
+    }
 }

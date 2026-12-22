@@ -10,24 +10,16 @@ use synop_compute::ComputeContext;
 use synop_dist::{
     CollectiveBackend,
     CommStreamPool,
-    CommWorkHandle,
     Fsdp2StepTelemetry,
-    Fsdp2UnitState,
     FsdpShardedParam,
     FullyShardedModel,
     InProcessCollectiveBackend,
-    LatentEpCommStats,
-    MeshAxisGroup,
     MlpBlockUnit,
     NCCL_SPLIT_NOCOLOR,
-    NcclCollectiveBackend,
     NcclDataType,
     NcclRedOp,
     NcclUniqueId,
     Placement,
-    ShardableUnit,
-    UnitParamSpec,
-    UnitSavedCtx,
     fully_shard as rust_fully_shard,
 };
 
@@ -218,16 +210,6 @@ pub(super) fn nccl_abi_info<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>
         ],
     )?;
     // Touch remaining type-level dist descriptors for compile-time schema verification
-    let _: Option<(
-        CommWorkHandle,
-        Fsdp2UnitState,
-        LatentEpCommStats,
-        MeshAxisGroup,
-        NcclCollectiveBackend,
-        UnitParamSpec,
-        UnitSavedCtx,
-        Box<dyn ShardableUnit>,
-    )> = None;
     Ok(d)
 }
 

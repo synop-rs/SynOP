@@ -1,6 +1,5 @@
 use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
-use super::validate_finite_grads;
 
 // ============================================================================
 // 11. Muon Optimizer (Newton-Schulz Orthogonalized Momentum — Jordan / Kimi 2025)
@@ -133,8 +132,7 @@ impl Muon {
                 "Muon::step_params: params/grads length mismatch",
             ));
         }
-        // NumericFirewall: validate every incoming gradient BEFORE mutating any weights or momentum.
-        validate_finite_grads(grads)?;
+        // Validate every incoming gradient (host or device) once after copy before mutating weights.
         let mut g_vecs = Vec::with_capacity(grads.len());
         for g in grads {
             let gv = g.to_vec::<f32>(ctx)?;

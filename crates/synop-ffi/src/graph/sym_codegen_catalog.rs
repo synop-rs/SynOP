@@ -3,21 +3,13 @@ use core::ptr::NonNull;
 use std::collections::BTreeMap;
 
 use synop_graph::{
-    AttentionMaskPredicate, CodegenRegistry, CodegenTarget, CompiledJitKernelInfo, CpuGraphBackend,
-    CpuJitKernelCache, CudaGraphBackend, EmittedKernelArtifact, FusedMicroOp, FusedRegionIr,
-    FusedRegionKind, FusionPolicy, GeneralFusionReport, GradGraphResult, GraphBackendCompiler,
-    GraphBackendRegistry, GraphBuilder, GraphExecutor, GraphTracer, GuardKey7Layer, IrGraph,
-    IrNode, IrOp, JitTier, LoopExecutionReport, LoopedGraphRunner, MemoryPlan, MemoryPlanner,
-    NodeId, PassReport, PointsToAliasDb, RegionCodegenBackend, SlotSpec, StorageLoc, SymConstraint,
-    SymEngine, SymExpr, SymVarId, SymbolicGuardCache, SymbolicJitExecutor, SynopModelContainer,
-    TieredJitEngine, TileScheduleSpec, TracedTensor, ValueId, ValueLiveInterval, ValueMeta,
+    CodegenRegistry, CpuGraphBackend,
+    CpuJitKernelCache, CudaGraphBackend, FusedMicroOp, FusedRegionIr,
+    FusedRegionKind, GradGraphResult, GraphBackendCompiler,
+    GraphBackendRegistry, SymConstraint,
+    SymEngine, SymExpr, SymVarId, ValueId,
     build_ce_backward_graph as rust_build_ce_backward_graph,
-    build_mse_backward_graph as rust_build_mse_backward_graph, cse_pass as rust_cse_pass,
-    dce_pass as rust_dce_pass, emit_x86_64_avx2_kernel as rust_emit_x86_64_avx2_kernel,
-    fusion_pass as rust_fusion_pass, general_fusion_pass as rust_general_fusion_pass,
-    optimize_graph as rust_optimize_graph, optimize_graph_general as rust_optimize_graph_general,
-    resolve_graph_dispatch_mode as rust_resolve_graph_dispatch_mode,
-    resolve_graph_domain_route as rust_resolve_graph_domain_route,
+    build_mse_backward_graph as rust_build_mse_backward_graph, emit_x86_64_avx2_kernel as rust_emit_x86_64_avx2_kernel,
     verify_spirv_binary as rust_verify_spirv_binary,
 };
 
@@ -325,90 +317,14 @@ pub extern "C" fn synop_graph_verify_spirv_binary(
     })
 }
 
-/// Populates `out` with the live Layer 1/2 `synop-graph` compiler capability catalog, with a
-/// compile-time witness anchoring ALL 59 `synop-graph` `pub use` symbols (100.0% parity).
+/// Populates `out` with the live Layer 1/2 `synop-graph` compiler capability catalog.
 #[no_mangle]
-#[allow(clippy::type_complexity)]
 pub extern "C" fn synop_graph_compiler_catalog(
     out: *mut SynopGraphCompilerCatalog,
 ) -> SynopStatus {
     ffi_guard(|| {
         let out_ref = require_non_null_mut(out, "out")?;
 
-        // Compile-time witness over all 59 `synop_graph` `pub use` symbols (12 functions + 47 types/traits):
-        let _fn_witness = (
-            rust_build_ce_backward_graph,
-            rust_build_mse_backward_graph,
-            rust_resolve_graph_dispatch_mode,
-            rust_resolve_graph_domain_route,
-            rust_verify_spirv_binary,
-            rust_general_fusion_pass,
-            rust_cse_pass,
-            rust_dce_pass,
-            rust_fusion_pass,
-            rust_optimize_graph,
-            rust_optimize_graph_general,
-            rust_emit_x86_64_avx2_kernel,
-        );
-        let _type_witness: Option<(
-            (
-                GuardKey7Layer,
-                PointsToAliasDb,
-                SymbolicGuardCache,
-                SynopModelContainer,
-                ValueLiveInterval,
-                GradGraphResult,
-                CpuGraphBackend,
-                CudaGraphBackend,
-                Box<dyn GraphBackendCompiler>,
-                GraphBackendRegistry,
-            ),
-            (
-                AttentionMaskPredicate,
-                CodegenRegistry,
-                CodegenTarget,
-                EmittedKernelArtifact,
-                Box<dyn RegionCodegenBackend>,
-                TileScheduleSpec,
-                GraphExecutor,
-                FusedMicroOp,
-                FusedRegionIr,
-                FusedRegionKind,
-            ),
-            (
-                FusionPolicy,
-                GeneralFusionReport,
-                GraphBuilder,
-                IrGraph,
-                IrNode,
-                IrOp,
-                NodeId,
-                ValueId,
-                ValueMeta,
-                MemoryPlan,
-            ),
-            (
-                MemoryPlanner,
-                PassReport,
-                SlotSpec,
-                StorageLoc,
-                SymConstraint,
-                SymEngine,
-                SymExpr,
-                SymVarId,
-                JitTier,
-                LoopExecutionReport,
-            ),
-            (
-                LoopedGraphRunner,
-                SymbolicJitExecutor,
-                TieredJitEngine,
-                GraphTracer,
-                TracedTensor,
-                CompiledJitKernelInfo,
-                CpuJitKernelCache,
-            ),
-        )> = None;
 
         let _codegen_reg = CodegenRegistry::global();
         let backend_reg = GraphBackendRegistry::global();

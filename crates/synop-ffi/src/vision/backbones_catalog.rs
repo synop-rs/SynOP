@@ -515,7 +515,7 @@ pub extern "C" fn synop_vision_fpn_forward_pyramid(
 // 5. Full 43-Symbol Layer Catalog
 // ============================================================================
 
-/// Populates `SynopVisionLayerCatalog` with compile-time verified sizes anchoring all 43
+/// Populates `SynopVisionLayerCatalog` with runtime layout sizes for
 /// `synop-vision` `pub use` symbols (including the 16 re-exported `synop-nn` spatial/norm layers).
 #[no_mangle]
 pub extern "C" fn synop_vision_layer_catalog(out: *mut SynopVisionLayerCatalog) -> SynopStatus {

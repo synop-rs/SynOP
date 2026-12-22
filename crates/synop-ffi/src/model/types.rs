@@ -464,7 +464,7 @@ pub struct SynopModelStateStampInfo {
     pub _pad0: u32,
 }
 
-/// C99 POD catalog & compile-time witness anchoring all 138 `synop-model` `pub use` symbols
+/// C99 POD catalog
 /// (`48` bytes, `align(4)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]

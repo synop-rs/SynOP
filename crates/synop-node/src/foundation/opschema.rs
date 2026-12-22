@@ -335,24 +335,13 @@ pub struct OpSchemaSlotCatalog {
     pub alias_group_id_bytes: u32,
 }
 
-/// Runtime catalog & compile-time type-coverage witness for all 43 `synop-opschema` `pub use` symbols.
+/// Runtime catalog.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn opschema_slot_catalog() -> OpSchemaSlotCatalog {
     let table_len = synop_opschema::CORE_OP_TABLE.len();
     let slots: &[synop_opschema::CoreOpSlot] = synop_opschema::CORE_OP_SLOTS;
     let active_slots = slots.iter().filter(|s| s.0 != u16::MAX).count();
-    let _witness: Option<(
-        synop_opschema::AttrValueSpec<'static>,
-        synop_opschema::FiveAxisNumericPolicy,
-        synop_opschema::OpFlags,
-        synop_opschema::OpSchemaError,
-        synop_opschema::PrecisionPolicy,
-        Box<dyn synop_opschema::SymDimResolver>,
-    )> = None;
-    #[allow(dead_code)]
-    struct _OpMetaProbe<T: synop_opschema::OpMeta>(std::marker::PhantomData<T>);
-    let _ = std::mem::size_of::<Option<_OpMetaProbe<synop_opschema::ops::reduce::ReduceMetaRule>>>();
     OpSchemaSlotCatalog {
         schema_abi_version: synop_opschema::SCHEMA_ABI_VERSION,
         core_op_table_len: table_len as u32,

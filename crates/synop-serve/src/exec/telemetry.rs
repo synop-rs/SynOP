@@ -10,7 +10,6 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use synop_dtype::{Philox4x32, PhiloxKey};
-use synop_hal::ForkEpochStamp;
 use synop_inspect::{ProbePointKind, ProbeSessionStream, ProbeStreamRecord};
 
 use crate::core::sched::{monotonic_now_ns, ServeError, ServeResult};
@@ -447,8 +446,6 @@ pub struct LiveTelemetrySidecar {
     inspect_attached: AtomicBool,
     inspect_stream: RwLock<Option<Arc<ProbeSessionStream>>>,
     inspect_sink_tag: AtomicU64,
-    #[allow(dead_code)]
-    fork_epoch: ForkEpochStamp,
 }
 
 impl LiveTelemetrySidecar {
@@ -481,7 +478,6 @@ impl LiveTelemetrySidecar {
             inspect_attached: AtomicBool::new(false),
             inspect_stream: RwLock::new(None),
             inspect_sink_tag: AtomicU64::new(0),
-            fork_epoch: ForkEpochStamp::current(),
         }))
     }
 

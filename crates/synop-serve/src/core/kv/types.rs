@@ -1,3 +1,7 @@
+use synop_compute::ComputeResult;
+use synop_dist::{
+    DTypeCompatibilityResolver, DTypeFallbackPolicy, DTypeResolutionReport, RuntimeSystemProfile,
+};
 use synop_dtype::{ScalarDType, StorageFormat};
 use synop_hal::HalEventToken;
 use crate::core::sched::{
@@ -308,6 +312,23 @@ impl SeqLayerReady {
             self.total_layers,
             self.dma_fence,
         )
+    }
+}
+
+impl KvBlockQuantDesc {
+    /// Checks whether this KV cache quantization descriptor is hardware/toolkit compatible
+    /// with `profile` via `synop_dist::DTypeCompatibilityResolver`.
+    pub fn resolve_dtype_for_profile(
+        &self,
+        profile: &RuntimeSystemProfile,
+        policy: DTypeFallbackPolicy,
+    ) -> ComputeResult<DTypeResolutionReport> {
+        let requested = match self.quant_kind {
+            KvQuantKind::Fp8E4M3Fn | KvQuantKind::Fp8E4M3Fnuz => ScalarDType::F8E4M3,
+            KvQuantKind::Fp8E5M2 => ScalarDType::F8E5M2,
+            _ => self.scale_dtype,
+        };
+        DTypeCompatibilityResolver::resolve_rank(profile, requested, policy)
     }
 }
 

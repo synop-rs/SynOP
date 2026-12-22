@@ -568,6 +568,108 @@ impl ComputeBackend for CudaBackend {
     }
 }
 
+/// Built-in AMD ROCm / HIP compute backend plugin (`DeviceKind::ROCM`).
+/// Inherits full 120+ op coverage via Host-Bridge fallback while advertising ROCm CDNA capabilities.
+pub struct RocmBackend;
+
+impl ComputeBackend for RocmBackend {
+    fn device_kind(&self) -> DeviceKind {
+        DeviceKind::ROCM
+    }
+    fn name(&self) -> &'static str {
+        "SynOP-ROCm-HIP"
+    }
+    fn capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities {
+            native_dtypes: BackendCapabilities::dtype_bit(ScalarDType::F32)
+                | BackendCapabilities::dtype_bit(ScalarDType::F16)
+                | BackendCapabilities::dtype_bit(ScalarDType::BF16)
+                | BackendCapabilities::dtype_bit(ScalarDType::F8E4M3)
+                | BackendCapabilities::dtype_bit(ScalarDType::F8E5M2),
+            native_quants: 0,
+            feature_gates: FeatureGateMask::EMPTY,
+            supports_graph_capture: true,
+            supports_mixed_f32_accum: true,
+            supports_tensor_cores: true,
+            supports_custom_quant: false,
+        }
+    }
+}
+
+/// Built-in Apple Metal compute backend plugin (`DeviceKind::METAL`).
+pub struct MetalBackend;
+
+impl ComputeBackend for MetalBackend {
+    fn device_kind(&self) -> DeviceKind {
+        DeviceKind::METAL
+    }
+    fn name(&self) -> &'static str {
+        "SynOP-Metal-UMA"
+    }
+    fn capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities {
+            native_dtypes: BackendCapabilities::dtype_bit(ScalarDType::F32)
+                | BackendCapabilities::dtype_bit(ScalarDType::F16)
+                | BackendCapabilities::dtype_bit(ScalarDType::BF16),
+            native_quants: 0,
+            feature_gates: FeatureGateMask::EMPTY,
+            supports_graph_capture: false,
+            supports_mixed_f32_accum: true,
+            supports_tensor_cores: false,
+            supports_custom_quant: false,
+        }
+    }
+}
+
+/// Built-in Portable Vulkan 1.3 Compute backend plugin (`DeviceKind::VULKAN`).
+pub struct VulkanBackend;
+
+impl ComputeBackend for VulkanBackend {
+    fn device_kind(&self) -> DeviceKind {
+        DeviceKind::VULKAN
+    }
+    fn name(&self) -> &'static str {
+        "SynOP-Vulkan-SPIRV"
+    }
+    fn capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities {
+            native_dtypes: BackendCapabilities::dtype_bit(ScalarDType::F32)
+                | BackendCapabilities::dtype_bit(ScalarDType::F16),
+            native_quants: 0,
+            feature_gates: FeatureGateMask::EMPTY,
+            supports_graph_capture: false,
+            supports_mixed_f32_accum: true,
+            supports_tensor_cores: false,
+            supports_custom_quant: false,
+        }
+    }
+}
+
+/// Built-in Google TPU / OpenXLA PJRT compute backend plugin (`DeviceKind::TPU`).
+pub struct TpuBackend;
+
+impl ComputeBackend for TpuBackend {
+    fn device_kind(&self) -> DeviceKind {
+        DeviceKind::TPU
+    }
+    fn name(&self) -> &'static str {
+        "SynOP-TPU-PJRT"
+    }
+    fn capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities {
+            native_dtypes: BackendCapabilities::dtype_bit(ScalarDType::F32)
+                | BackendCapabilities::dtype_bit(ScalarDType::BF16)
+                | BackendCapabilities::dtype_bit(ScalarDType::F8E4M3),
+            native_quants: 0,
+            feature_gates: FeatureGateMask::EMPTY,
+            supports_graph_capture: true,
+            supports_mixed_f32_accum: true,
+            supports_tensor_cores: true,
+            supports_custom_quant: false,
+        }
+    }
+}
+
 // ============================================================================
 // Global Pluggable `BackendRegistry` (OnceLock + RwLock, Zero External Crates)
 // ============================================================================
@@ -577,14 +679,19 @@ pub struct BackendRegistry {
 }
 
 impl BackendRegistry {
-    /// Returns the process-global [`BackendRegistry`], pre-populated with equal built-in plugins
-    /// ([`CpuBackend`] and [`CudaBackend`]). External backends register via [`Self::register`].
+    /// Returns the process-global [`BackendRegistry`], pre-populated with built-in plugins
+    /// (`CpuBackend`, `CudaBackend`, `RocmBackend`, `MetalBackend`, `VulkanBackend`, `TpuBackend`).
+    /// External OOT/NPU backends register dynamically via [`Self::register`].
     pub fn global() -> &'static Self {
         static REGISTRY: OnceLock<BackendRegistry> = OnceLock::new();
         REGISTRY.get_or_init(|| {
             let mut map: HashMap<DeviceKind, Arc<dyn ComputeBackend>> = HashMap::new();
             map.insert(DeviceKind::CPU, Arc::new(CpuBackend));
             map.insert(DeviceKind::CUDA, Arc::new(CudaBackend));
+            map.insert(DeviceKind::ROCM, Arc::new(RocmBackend));
+            map.insert(DeviceKind::METAL, Arc::new(MetalBackend));
+            map.insert(DeviceKind::VULKAN, Arc::new(VulkanBackend));
+            map.insert(DeviceKind::TPU, Arc::new(TpuBackend));
             BackendRegistry {
                 backends: RwLock::new(map),
             }
@@ -669,4 +776,34 @@ pub fn matmul_typed(
     BackendRegistry::global()
         .get(ctx.device_kind())?
         .matmul_typed(ctx, a, b, trans_b)
+}
+
+#[cfg(test)]
+mod backend_wiring_tests {
+    use super::*;
+
+    #[test]
+    fn backend_registry_pre_registers_all_builtin_device_kinds() {
+        let reg = BackendRegistry::global();
+        for kind in [
+            DeviceKind::CPU,
+            DeviceKind::CUDA,
+            DeviceKind::ROCM,
+            DeviceKind::METAL,
+            DeviceKind::VULKAN,
+            DeviceKind::TPU,
+        ] {
+            let b = reg.get(kind).expect("built-in backend must be registered");
+            assert_eq!(b.device_kind(), kind);
+            assert!(b.capabilities().supports_dtype(ScalarDType::F32));
+        }
+
+        let devices = ComputeContext::enumerate_available_devices().unwrap();
+        assert!(!devices.is_empty());
+        assert_eq!(devices[0].handle().kind, DeviceKind::CPU);
+
+        let cpu_ctx = ComputeContext::cpu(1).unwrap();
+        assert!(cpu_ctx.cuda_vmm_service().unwrap().is_none());
+        assert!(cpu_ctx.cuda_quant_gemv_engine().unwrap().is_none());
+    }
 }

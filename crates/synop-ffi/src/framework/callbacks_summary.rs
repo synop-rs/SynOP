@@ -4,9 +4,9 @@ use core::ffi::c_char;
 use core::ptr::NonNull;
 use std::sync::Arc;
 use synop_framework::{
-    clip_grad_norm_l2 as rust_clip_grad_norm_l2, Callback, CallbackAction, CallbackChain,
-    CheckpointMeta, CheckpointPort, CheckpointSnapshot, FrameworkError, FrameworkResult,
-    GradAccumController, HistoryCallback, InMemoryCheckpointStore, MetricMap, StepSummary,
+    clip_grad_norm_l2 as rust_clip_grad_norm_l2, Callback, CallbackChain,
+    CheckpointMeta,
+    GradAccumController, HistoryCallback, StepSummary,
     TrainConfig, TrainEvent, TrainRunSummary,
 };
 use crate::firewall::{
@@ -495,7 +495,7 @@ pub extern "C" fn synop_framework_train_run_summary_metric_at(
 // 7. Full 17-Symbol `synop-framework` Root Runtime Catalog
 // ============================================================================
 
-/// Returns `SynopFrameworkCatalog` and compile-time anchors all 17 `pub use` symbols
+/// Returns `SynopFrameworkCatalog`
 /// exported by `synop-framework` root.
 #[no_mangle]
 #[allow(clippy::type_complexity)]
@@ -504,26 +504,7 @@ pub extern "C" fn synop_framework_runtime_catalog(
 ) -> SynopStatus {
     ffi_guard(|| {
         let out = require_non_null_mut(out_catalog, "out_catalog")?;
-        // Compile-time witness anchoring all 17 root `pub use` items in `synop_framework`:
         let _clip_fn: fn(&mut [f32], f64) -> f64 = rust_clip_grad_norm_l2;
-        let _: Option<(
-            Box<dyn Callback>,
-            CallbackAction,
-            CallbackChain,
-            CheckpointMeta,
-            Box<dyn CheckpointPort>,
-            CheckpointSnapshot,
-            FrameworkError,
-            FrameworkResult<StepSummary>,
-            GradAccumController,
-            HistoryCallback,
-            InMemoryCheckpointStore,
-            MetricMap,
-            StepSummary,
-            TrainConfig,
-            TrainEvent<'static>,
-            TrainRunSummary,
-        )> = None;
         *out = SynopFrameworkCatalog {
             pub_use_symbol_count: 17,
             callback_action_count: 2,

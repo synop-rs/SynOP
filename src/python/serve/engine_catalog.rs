@@ -9,22 +9,16 @@ use synop_model::{ActionSafetyBounds, ModelExecutor, NetRole};
 use synop_nn::{DiscreteDiffusionScheduler, Embedding, NoiseFlowScheduler, SplitMix64};
 use synop_serve::{
     AsyncWakeHandle, AutoregressivePipeline, BoundedTelemetryRing, CoalescedPageRun,
-    ContinuousBatchScheduler, DecodeStepItem, DefaultServingAttentionEngine,
+    ContinuousBatchScheduler, DefaultServingAttentionEngine,
     DenoisingFlowPipeline, DisaggError, DisaggRole, DisaggregatedKvTransferPort,
     DiscreteDiffusionMode, DiscreteDiffusionPipeline, EncoderPipeline, EncoderPoolingMode,
-    EngineCoreQueue, FrontierSpeculativeBridge, IDisaggregatedKvTransfer, InFlightKvTransfer,
-    KvBlockTable, KvLayerTelemetryRec, KvLayerTransferRequest, KvPageEntry, KvQuantKind,
-    KvRewindReceipt, KvTransferBackend, LogitProcessorChain, LookaheadPrefetchTicket,
-    MSA2_OFFLOAD_BLOCK_TOKENS, MSA2_OFFLOAD_HEAD_DIM, MSA2_OFFLOAD_PAGE_BYTES,
-    OffloadPrefetchStats, OffloadedKvPage, OnlineSeqRecord, PageLeaseGuard, PageLeaseKind,
-    PagedBlockId, PagedBlockLease, PagedDecodeRequest, PagedKvBlockTable, PeerAbortReport,
-    PipelineKind, PipelineRegistry, PrefillChunkItem, PrefixCacheMetrics, PrefixMatchResult,
-    RadixEdgeKey, RadixEvictionGuard, RealtimeControlPipeline, RemoteKvAdmitItem, ReqId,
-    RequestId, SampledTokenOutcome, SamplingParams, SeqExecPhase, SeqLayerReady, ServeResult,
-    ServingAttentionBackend, ServingAttnStrategy, ServingEngine, ServingPipeline, ServingRequest,
-    ServingResponse, ServingTransportPort, SgmvBatchDescriptor, SgmvSegmentEntry,
-    SpecTreeCandidate, SpecVerifyOutcome, StatelessTokenSampler, StepSchedulePlan,
-    StopCriteriaEvaluator, TokenBudgetPlanner, VerifiedRemoteSlabGrant, WaitOutcome,
+    EngineCoreQueue, FrontierSpeculativeBridge, IDisaggregatedKvTransfer, KvLayerTelemetryRec, KvQuantKind, KvTransferBackend, LogitProcessorChain,
+    MSA2_OFFLOAD_BLOCK_TOKENS, MSA2_OFFLOAD_HEAD_DIM, MSA2_OFFLOAD_PAGE_BYTES, PageLeaseKind,
+    PagedBlockId,
+    PipelineKind, PipelineRegistry, RealtimeControlPipeline, ReqId,
+    RequestId, SamplingParams, ServeResult, ServingAttnStrategy, ServingEngine, ServingPipeline, ServingRequest,
+    ServingResponse, StatelessTokenSampler,
+    StopCriteriaEvaluator, TokenBudgetPlanner, WaitOutcome,
     WorldRolloutPipeline, monotonic_now_ns as rust_monotonic_now_ns,
 };
 
@@ -197,7 +191,7 @@ impl PyPipelineRegistry {
         Ok(format!("{k:?}"))
     }
 
-    /// Executes a registered pipeline route on a single tensor input (`synop_serve::ServingPipeline::execute`).
+ /// Executes a registered pipeline route on a single tensor input (`synop_serve::ServingPipeline::execute`).
     #[pyo3(signature = (route, input_tensor, req_id=1, max_steps=2))]
     fn execute_tensor<'py>(
         &self,
@@ -498,39 +492,5 @@ pub(super) fn serve_enum_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, Py
         format!("{:?}", WaitOutcome::Signaled),
         format!("{:?}", WaitOutcome::TimedOut),
     ])?;
-    let _: Option<(
-        DecodeStepItem,
-        InFlightKvTransfer,
-        KvBlockTable,
-        KvLayerTransferRequest,
-        KvPageEntry,
-        KvRewindReceipt,
-        LookaheadPrefetchTicket,
-        OffloadPrefetchStats,
-        OffloadedKvPage,
-        OnlineSeqRecord,
-        PageLeaseGuard,
-        PagedBlockLease,
-        PagedDecodeRequest,
-        PagedKvBlockTable,
-        PeerAbortReport,
-        PrefillChunkItem,
-        PrefixCacheMetrics,
-        PrefixMatchResult,
-        RadixEdgeKey,
-        RadixEvictionGuard,
-        RemoteKvAdmitItem,
-        SampledTokenOutcome,
-        SeqExecPhase,
-        SeqLayerReady,
-        SgmvBatchDescriptor,
-        SgmvSegmentEntry,
-        SpecTreeCandidate,
-        SpecVerifyOutcome,
-        StepSchedulePlan,
-        VerifiedRemoteSlabGrant,
-        Box<dyn ServingAttentionBackend>,
-        Box<dyn ServingTransportPort>,
-    )> = None;
     Ok(d)
 }

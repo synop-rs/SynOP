@@ -41,7 +41,7 @@ pub extern "C" fn synop_diag_suite_free(handle: *mut SynopDiagnosticsSuiteHandle
 }
 
 /// 10. Observes a single layer's weights (and optional grads/updates) at `step`, updates online
-///     Welford baselines and the suite snapshot, and writes per-layer health into `out_health`.
+/// Welford baselines and the suite snapshot, and writes per-layer health into `out_health`.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn synop_diag_suite_observe_layer(
@@ -239,7 +239,7 @@ pub extern "C" fn synop_diag_suite_record_grad_check(
 }
 
 /// 13. Exports the current suite snapshot as RFC 8259 JSON (standard 2-pass size query when
-///     `out_buf == NULL`, writing required byte length including NUL into `out_len`).
+/// `out_buf == NULL`, writing required byte length including NUL into `out_len`).
 #[no_mangle]
 pub extern "C" fn synop_diag_suite_export_json(
     handle: *const SynopDiagnosticsSuiteHandle,
@@ -270,7 +270,7 @@ pub extern "C" fn synop_diag_suite_export_markdown(
 }
 
 /// 15. Exports the current suite snapshot as a self-contained interactive SVG HTML dashboard
-///     (2-pass size query).
+/// (2-pass size query).
 #[no_mangle]
 pub extern "C" fn synop_diag_suite_export_html(
     handle: *const SynopDiagnosticsSuiteHandle,

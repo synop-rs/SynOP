@@ -166,7 +166,7 @@ pub struct SynopRadiusNeighbor {
     pub dist: f64,
 }
 
-/// C99 POD backend catalog & compile-time witness for all 45 `synop-tensor` `pub use` symbols
+/// C99 POD backend catalog
 /// (`48` bytes, `align(8)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]

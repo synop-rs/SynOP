@@ -111,7 +111,7 @@ pub extern "C" fn synop_diag_jacobian_matrix_free(
 }
 
 /// 3. Per-input column L2 sensitivities (`out_in_sens[in_dim]`) and per-output row L2
-///    sensitivities (`out_out_sens[out_dim]`) of a row-major `out_dim x in_dim` Jacobian.
+/// sensitivities (`out_out_sens[out_dim]`) of a row-major `out_dim x in_dim` Jacobian.
 #[no_mangle]
 pub extern "C" fn synop_diag_jacobian_sensitivity(
     jac_row_major: *const f64,

@@ -2,39 +2,23 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use synop_inspect::{
-    ActivationStatsRecord,
     ActiveProbeSignature,
     ActiveSessionRegistry,
-    AnalyzerPlugin,
-    AnalyzerPluginId,
-    AttentionForensics,
     ChannelEqualizationPlan,
-    CustomQuantMetrics,
-    DiagnosticFinding,
-    GradConflictMetrics,
-    GradSnrMetrics,
     GradSyncStage,
     GradTap,
-    HessianSpectrumReport,
     HwTelemetrySample,
     InspectResult,
-    LayerQuantMetrics,
-    MoeRoutingForensics,
-    ParamDeltaMetrics,
-    ParamDistributionMetrics,
     ParamGeometryConfig,
-    ParamSpectralMetrics,
     PluginRegistry,
     ProbePointKind,
     ProbeSession,
     ProbeStreamRecord,
-    ProbeTapSink,
     ProbeWeaveDirective,
     ProbeWeavePlan,
     QuantPathRecommendation,
     QuantRecommendationReport,
     SeverityLevel,
-    SpikeForensics,
     StepBoundaryMarker,
 };
 use crate::{cpu_ctx, NativeTensor};
@@ -396,37 +380,10 @@ pub struct InspectRuntimeCatalog {
     pub grad_sync_stages: Vec<String>,
 }
 
-/// Live Layer 3b introspection capability catalog with compile-time witness over all 53 `synop_inspect` `pub use` symbols.
+/// Live Layer 3b introspection capability catalog.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn inspect_runtime_catalog() -> InspectRuntimeCatalog {
-    let _type_witness: Option<(
-        (
-            ActivationStatsRecord,
-            AttentionForensics,
-            ChannelEqualizationPlan,
-            CustomQuantMetrics,
-            DiagnosticFinding,
-            GradConflictMetrics,
-            GradSnrMetrics,
-            HessianSpectrumReport,
-            HwTelemetrySample,
-            InspectResult<()>,
-        ),
-        (
-            LayerQuantMetrics,
-            MoeRoutingForensics,
-            ParamDeltaMetrics,
-            ParamDistributionMetrics,
-            ParamSpectralMetrics,
-            QuantPathRecommendation,
-            QuantRecommendationReport,
-            SpikeForensics,
-            AnalyzerPluginId,
-            Box<dyn AnalyzerPlugin>,
-            Box<dyn ProbeTapSink>,
-        ),
-    )> = None;
     InspectRuntimeCatalog {
         exported_symbol_count: 53,
         grad_tap_bytes: std::mem::size_of::<GradTap>() as u32,

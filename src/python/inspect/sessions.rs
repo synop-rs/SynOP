@@ -7,39 +7,22 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use synop_inspect::{
-    ActivationStatsRecord,
     ActiveProbeSignature,
     ActiveSessionRegistry,
-    AnalyzerPlugin,
-    AnalyzerPluginId,
-    AttentionForensics,
     ChannelEqualizationPlan,
-    CustomQuantMetrics,
-    DiagnosticFinding,
-    GradConflictMetrics,
-    GradSnrMetrics,
     GradSyncStage,
     GradTap,
-    HessianSpectrumReport,
-    HwTelemetrySample,
     InspectResult,
-    LayerQuantMetrics,
-    MoeRoutingForensics,
-    ParamDeltaMetrics,
-    ParamDistributionMetrics,
-    ParamSpectralMetrics,
     PluginRegistry,
     ProbePointKind,
     ProbeSession,
     ProbeSessionId,
     ProbeSessionStream,
     ProbeStreamRecord,
-    ProbeTapSink,
     ProbeWeaveDirective,
     ProbeWeavePlan,
     QuantPathRecommendation,
     QuantRecommendationReport,
-    SpikeForensics,
     StepBoundaryMarker,
 };
 
@@ -434,24 +417,5 @@ pub(super) fn recommend_precision_map<'py>(
     d.set_item("fingerprint", rep.fingerprint)?;
     d.set_item("recommendations", recs)?;
     // Touch metric record types cleanly for compile-time schema verification
-    let _: Option<(
-        ActivationStatsRecord,
-        AttentionForensics,
-        DiagnosticFinding,
-        GradConflictMetrics,
-        GradSnrMetrics,
-        HessianSpectrumReport,
-        HwTelemetrySample,
-        LayerQuantMetrics,
-        MoeRoutingForensics,
-        ParamDeltaMetrics,
-        ParamDistributionMetrics,
-        ParamSpectralMetrics,
-        SpikeForensics,
-        AnalyzerPluginId,
-        CustomQuantMetrics,
-        Box<dyn AnalyzerPlugin>,
-        Box<dyn ProbeTapSink>,
-    )> = None;
     Ok(d)
 }

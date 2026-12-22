@@ -49,7 +49,7 @@ pub struct SynopAudioStftConfig {
     pub _pad0: [u8; 2],
 }
 
-/// C99 POD audio catalog anchoring all 42 `synop-audio` `pub use` symbols (`72` bytes, `align(4)`).
+/// C99 POD audio catalog (`72` bytes, `align(4)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SynopAudioCatalog {

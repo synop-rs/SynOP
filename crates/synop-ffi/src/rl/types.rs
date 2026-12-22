@@ -259,7 +259,7 @@ pub struct SynopRlReplayTransitionInfo {
     pub _pad0: u8,
 }
 
-/// C99 POD catalog anchoring all 141 `synop_framework::rl` `pub use` items (`32` bytes, `align(4)`).
+/// C99 POD catalog (`32` bytes, `align(4)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SynopRlCatalog {

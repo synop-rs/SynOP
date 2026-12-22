@@ -10,6 +10,8 @@
 //! - `SynopMagiSparsePlanHandle`, `SynopDdpGroupHandle`
 
 mod types;
+mod advanced_parallel;
+mod dtype_compat;
 mod mesh_dtensor;
 mod parallel;
 mod pipeline_nccl;
@@ -51,4 +53,17 @@ pub use pipeline_nccl::{
     synop_dist_zero_bubble_pp_bubble_fraction, synop_dist_dualpipe_bubble_fraction,
     synop_dist_interleaved_1f1b_bubble_fraction, synop_dist_zigzag_chunk_pair,
     synop_dist_auto_sharding_dp_tp_mlp_comm_bytes,
+};
+pub use dtype_compat::{
+    SYNOP_PROFILE_CPU, SYNOP_PROFILE_CUDA, SYNOP_PROFILE_METAL, SYNOP_PROFILE_ROCM,
+    SYNOP_DTYPE_POLICY_AUTO_FALLBACK, SYNOP_DTYPE_POLICY_STRICT_ERROR,
+    SynopRuntimeSystemProfile, SynopDTypeResolutionReport,
+    synop_dist_resolve_dtype_rank, synop_dist_negotiate_cluster_dtype, synop_dist_resolve_nvfp4,
+};
+pub use advanced_parallel::{
+    SynopPdCoordinatorHandle, SynopCfgParallelHandle, SynopHybridCpHandle,
+    synop_dist_pd_coordinator_new, synop_dist_pd_coordinator_free,
+    synop_dist_pd_transfer_kv_block, synop_dist_cfg_parallel_new, synop_dist_cfg_parallel_free,
+    synop_dist_cfg_parallel_combine, synop_dist_hybrid_cp_new, synop_dist_hybrid_cp_free,
+    synop_dist_hybrid_cp_forward, synop_dist_reshard_learner_to_rollout,
 };

@@ -17,7 +17,7 @@ import json
 import pytest
 
 import synop
-from synop import translate as st
+from synop import translate
 
 
 PYTORCH_RESIDUAL_MLP = """
@@ -125,7 +125,7 @@ class ModelWithCustomPlugin(nn.Module):
 
 
 def test_supported_dialects_and_hf_families() -> None:
-    dialects = st.supported_dialects()
+    dialects = translate.supported_dialects()
     assert len(dialects) == 7
     assert set(dialects) == {
         "synop_rust",
@@ -136,7 +136,7 @@ def test_supported_dialects_and_hf_families() -> None:
         "jax_flax_nnx",
         "jax_pure",
     }
-    families = st.supported_hf_families()
+    families = translate.supported_hf_families()
     assert len(families) >= 11
     for fam in ("llama", "qwen2", "deepseek_v3", "mixtral", "mamba", "vit", "whisper", "dit"):
         assert fam in families
@@ -144,9 +144,9 @@ def test_supported_dialects_and_hf_families() -> None:
 
 
 def test_impure_pytorch_purified_at_synop_hub_and_woven_to_all_7_targets() -> None:
-    assert st.detect_source_dialect(PYTORCH_IMPURE_MODEL) == "pytorch"
+    assert translate.detect_source_dialect(PYTORCH_IMPURE_MODEL) == "pytorch"
 
-    woven = st.weave_all_targets(PYTORCH_IMPURE_MODEL, verify_syntax=True)
+    woven = translate.weave_all_targets(PYTORCH_IMPURE_MODEL, verify_syntax=True)
     assert len(woven) == 7
 
     sample = woven["jax_flax_linen"]
@@ -170,7 +170,7 @@ def test_impure_pytorch_purified_at_synop_hub_and_woven_to_all_7_targets() -> No
 
 
 def test_hub_certification_and_oracle_self_consistency() -> None:
-    receipt = st.transpile_code(
+    receipt = translate.transpile_code(
         PYTORCH_RESIDUAL_MLP,
         target="pytorch",
         verify_syntax=True,
@@ -198,7 +198,7 @@ def test_hub_certification_and_oracle_self_consistency() -> None:
 
 def test_live_pytorch_numerical_equivalence_and_hub_certification() -> None:
     pytest.importorskip("torch")
-    receipt = st.transpile_code(
+    receipt = translate.transpile_code(
         PYTORCH_RESIDUAL_MLP,
         target="pytorch",
         verify_syntax=True,
@@ -220,10 +220,10 @@ def test_live_pytorch_numerical_equivalence_and_hub_certification() -> None:
 
 
 def test_flax_linen_to_pytorch_and_synop_rust_with_weight_transposition() -> None:
-    assert st.detect_source_dialect(FLAX_LINEN_COMPACT_MLP) == "jax_flax_linen"
+    assert translate.detect_source_dialect(FLAX_LINEN_COMPACT_MLP) == "jax_flax_linen"
 
     # Flax Linen -> SynOP Hub -> PyTorch + Hub certification (zero-dep)
-    pt_receipt = st.transpile_code(
+    pt_receipt = translate.transpile_code(
         FLAX_LINEN_COMPACT_MLP,
         target="pytorch",
         input_dim=8,
@@ -237,14 +237,14 @@ def test_flax_linen_to_pytorch_and_synop_rust_with_weight_transposition() -> Non
     assert pt_receipt.certification is not None and pt_receipt.certification["certified"] is True
 
     # Project canonical weights from SynOP Hub -> Flax Linen (`OutIn [16, 8]` -> `InOut [8, 16]`)
-    params = st.init_deterministic_params_f32(pt_receipt.canonical_ir_json, seed=123)
+    params = translate.init_deterministic_params_f32(pt_receipt.canonical_ir_json, seed=123)
     ir = pt_receipt.canonical_ir()
     src_tensors = {
         p["name"]: (p["shape"], params[p["name"]])
         for p in ir["params"]
         if p["name"] in params
     }
-    flax_weights = st.apply_weight_remap_f32(
+    flax_weights = translate.apply_weight_remap_f32(
         pt_receipt.canonical_ir_json,
         "jax_flax_linen",
         src_tensors,
@@ -253,13 +253,13 @@ def test_flax_linen_to_pytorch_and_synop_rust_with_weight_transposition() -> Non
     shape, data = flax_weights["params/fc1/kernel"]
     assert shape == [8, 16]  # Transposed from canonical [16, 8]!
     orig_w = params["fc1.weight"]
-    expected_t = st.transpose_2d_f32(orig_w, 16, 8)
+    expected_t = translate.transpose_2d_f32(orig_w, 16, 8)
     assert data == pytest.approx(expected_t, abs=1e-6)
 
 
 def test_live_flax_linen_and_nnx_to_pytorch_equivalence() -> None:
     pytest.importorskip("torch")
-    linen_receipt = st.transpile_code(
+    linen_receipt = translate.transpile_code(
         FLAX_LINEN_COMPACT_MLP,
         target="pytorch",
         input_dim=8,
@@ -273,7 +273,7 @@ def test_live_flax_linen_and_nnx_to_pytorch_equivalence() -> None:
     assert linen_receipt.live_equivalence["all_passed"] is True
     assert linen_receipt.live_equivalence["worst_max_abs_err"] < 1e-5
 
-    nnx_receipt = st.transpile_code(
+    nnx_receipt = translate.transpile_code(
         FLAX_NNX_MLP,
         target="pytorch",
         verify_syntax=True,
@@ -289,8 +289,8 @@ def test_live_flax_linen_and_nnx_to_pytorch_equivalence() -> None:
 
 
 def test_flax_nnx_and_synop_python_central_weave() -> None:
-    assert st.detect_source_dialect(FLAX_NNX_MLP) == "jax_flax_nnx"
-    receipt = st.transpile_code(
+    assert translate.detect_source_dialect(FLAX_NNX_MLP) == "jax_flax_nnx"
+    receipt = translate.transpile_code(
         FLAX_NNX_MLP,
         target="pytorch",
         verify_syntax=True,
@@ -302,8 +302,8 @@ def test_flax_nnx_and_synop_python_central_weave() -> None:
     assert receipt.certification is not None and receipt.certification["certified"] is True
 
     # SynOP Python single central source -> weave ALL 7 targets!
-    assert st.detect_source_dialect(SYNOP_PYTHON_MODEL) == "synop_python"
-    woven = st.weave_all_targets(SYNOP_PYTHON_MODEL, verify_syntax=True)
+    assert translate.detect_source_dialect(SYNOP_PYTHON_MODEL) == "synop_python"
+    woven = translate.weave_all_targets(SYNOP_PYTHON_MODEL, verify_syntax=True)
     assert len(woven) == 7
     assert woven["synop_rust"].source_dialect == "synop_python"
     assert "from flax import nnx" in woven["jax_flax_nnx"].code
@@ -361,7 +361,7 @@ def test_flax_nnx_and_synop_python_central_weave() -> None:
 )
 def test_hf_config_weaves_to_all_7_dialects(cfg: dict) -> None:
     cfg_json = json.dumps(cfg)
-    woven = st.weave_all_targets(cfg_json, is_hf_config=True, verify_syntax=True)
+    woven = translate.weave_all_targets(cfg_json, is_hf_config=True, verify_syntax=True)
     assert len(woven) == 7
     hf_receipt = woven["huggingface"]
     assert "config.json" in hf_receipt.extra_files
@@ -387,14 +387,14 @@ def test_live_huggingface_pretrained_model_execution() -> None:
             "tie_word_embeddings": True,
         }
     )
-    hf_receipt = st.transpile_hf_config(
+    hf_receipt = translate.transpile_hf_config(
         llama_cfg,
         target="huggingface",
         model_name="LiveTinyLlama",
         verify_syntax=True,
     )
     assert "config.json" in hf_receipt.extra_files
-    live = st.verify_huggingface_live(
+    live = translate.verify_huggingface_live(
         hf_receipt.code,
         hf_receipt.extra_files["config.json"],
         batch_size=2,
@@ -409,27 +409,27 @@ def test_weight_layout_algebra_roundtrips() -> None:
     # 4D Conv2d OIHW <-> HWIO exact round-trip
     o, i, kh, kw = 3, 2, 2, 2
     src4 = [float(idx + 1) * 0.25 for idx in range(o * i * kh * kw)]
-    hwio = st.transpose_oihw_to_hwio_f32(src4, o, i, kh, kw)
-    back4 = st.transpose_hwio_to_oihw_f32(hwio, kh, kw, i, o)
+    hwio = translate.transpose_oihw_to_hwio_f32(src4, o, i, kh, kw)
+    back4 = translate.transpose_hwio_to_oihw_f32(hwio, kh, kw, i, o)
     assert back4 == pytest.approx(src4, abs=1e-7)
 
     # Fused QKV split <-> fuse exact round-trip (f32 precision)
     q_dim, k_dim, v_dim, in_dim = 8, 4, 4, 6
     fused = [float(idx) * 0.125 for idx in range((q_dim + k_dim + v_dim) * in_dim)]
-    q, k, v = st.split_fused_qkv_f32(fused, q_dim, k_dim, v_dim, in_dim)
-    re_fused = st.fuse_qkv_f32(q, k, v, q_dim, k_dim, v_dim, in_dim)
+    q, k, v = translate.split_fused_qkv_f32(fused, q_dim, k_dim, v_dim, in_dim)
+    re_fused = translate.fuse_qkv_f32(q, k, v, q_dim, k_dim, v_dim, in_dim)
     assert re_fused == pytest.approx(fused, abs=1e-6)
 
     # RoPE interleaved <-> split-half exact round-trip
     nh, hd, ind = 2, 4, 6
     rope_src = [float(idx + 1) * 0.5 for idx in range(nh * hd * ind)]
-    half = st.rope_interleaved_to_half_f32(rope_src, nh, hd, ind)
-    rope_back = st.rope_half_to_interleaved_f32(half, nh, hd, ind)
+    half = translate.rope_interleaved_to_half_f32(rope_src, nh, hd, ind)
+    rope_back = translate.rope_half_to_interleaved_f32(half, nh, hd, ind)
     assert rope_back == pytest.approx(rope_src, abs=1e-7)
 
 
 def test_custom_op_surfaces_warning_and_coverage_honestly() -> None:
-    receipt = st.transpile_code(
+    receipt = translate.transpile_code(
         CUSTOM_OP_MODEL,
         target="synop_rust",
         verify_syntax=True,
@@ -507,32 +507,32 @@ class DynamicSkipLoopNet(nn.Module):
 
 
 def test_hub_rewrite_registry_ssot_queries() -> None:
-    ops = st.list_canonical_rewrite_ops()
+    ops = translate.list_canonical_rewrite_ops()
     assert len(ops) >= 50
     assert "synop::op::concat" in ops
     assert "synop::inplace::add" in ops
 
-    assert st.resolve_canonical_op("pytorch", "torch.cat") == "synop::op::concat"
-    assert st.resolve_canonical_op("jax_flax_nnx", "jnp.concatenate") == "synop::op::concat"
-    assert st.resolve_canonical_op("synop_python", "sc.cat_dim") == "synop::op::concat"
+    assert translate.resolve_canonical_op("pytorch", "torch.cat") == "synop::op::concat"
+    assert translate.resolve_canonical_op("jax_flax_nnx", "jnp.concatenate") == "synop::op::concat"
+    assert translate.resolve_canonical_op("synop_python", "sc.cat_dim") == "synop::op::concat"
 
-    rule = st.translate_symbol_through_hub("pytorch", "torch.cat", "jax_flax_nnx")
+    rule = translate.translate_symbol_through_hub("pytorch", "torch.cat", "jax_flax_nnx")
     assert rule is not None
     assert rule["canonical_op"] == "synop::op::concat"
     assert rule["target_expr"] == "jnp.concatenate"
 
-    kw = st.translate_kwarg_through_hub("pytorch", "synop::op::concat", "dim", "jax_flax_nnx")
+    kw = translate.translate_kwarg_through_hub("pytorch", "synop::op::concat", "dim", "jax_flax_nnx")
     assert kw["canonical_kwarg"] == "axis"
     assert kw["target_kwarg"] == "axis"
     assert kw["dropped"] is False
 
 
 def test_dynamic_control_flow_auto_rewrite_to_jax_flax_synop_and_rust() -> None:
-    assert st.has_dynamic_control_flow(PYTORCH_RESIDUAL_MLP) is False
-    assert st.has_dynamic_control_flow(DYNAMIC_KV_MOE_PYTORCH) is True
+    assert translate.has_dynamic_control_flow(PYTORCH_RESIDUAL_MLP) is False
+    assert translate.has_dynamic_control_flow(DYNAMIC_KV_MOE_PYTORCH) is True
 
     # mode="auto" automatically switches to surgical source rewriting for dynamic control flow!
-    nnx_receipt = st.transpile_code(
+    nnx_receipt = translate.transpile_code(
         DYNAMIC_KV_MOE_PYTORCH,
         target="jax_flax_nnx",
         mode="auto",
@@ -567,19 +567,19 @@ def test_dynamic_control_flow_auto_rewrite_to_jax_flax_synop_and_rust() -> None:
     ast.parse(nnx_receipt.weight_remap_script)
 
     # Also verify Flax Linen, SynOP Python, and SynOP Rust structural rewrite
-    linen_rw = st.rewrite_source(DYNAMIC_KV_MOE_PYTORCH, target="jax_flax_linen", verify_syntax=True)
+    linen_rw = translate.rewrite_source(DYNAMIC_KV_MOE_PYTORCH, target="jax_flax_linen", verify_syntax=True)
     assert linen_rw.syntax_valid is True
     assert "def setup(self):" in linen_rw.code
     assert "nn.Dense" in linen_rw.code
 
-    synop_rw = st.rewrite_source(DYNAMIC_KV_MOE_PYTORCH, target="synop_python", verify_syntax=True)
+    synop_rw = translate.rewrite_source(DYNAMIC_KV_MOE_PYTORCH, target="synop_python", verify_syntax=True)
     assert synop_rw.syntax_valid is True
     assert "snn.Linear" in synop_rw.code
     assert "sc.cat_dim" in synop_rw.code
     assert "sc.mean_dim" in synop_rw.code
     assert "sc.randn_like" in synop_rw.code
 
-    rust_rw = st.rewrite_source(DYNAMIC_KV_MOE_PYTORCH, target="synop_rust")
+    rust_rw = translate.rewrite_source(DYNAMIC_KV_MOE_PYTORCH, target="synop_rust")
     assert rust_rw.file_extension == "rs"
     assert "pub struct DynamicKvMoEBlock" in rust_rw.code
     assert "for (idx, layer) in enumerate(self.layers)" in rust_rw.code
@@ -596,7 +596,7 @@ def test_live_dynamic_control_flow_pytorch_purified_and_synop_python_equivalence
     orig_model.eval()
 
     # 2. Rewrite to purified PyTorch (in-place `delta.relu_()` & `h += delta` -> pure SSA!)
-    pt_receipt = st.transpile_code(
+    pt_receipt = translate.transpile_code(
         DYNAMIC_LIVE_SKIP_PYTORCH,
         target="pytorch",
         mode="auto",
@@ -612,7 +612,7 @@ def test_live_dynamic_control_flow_pytorch_purified_and_synop_python_equivalence
     pure_pt_model.eval()
 
     # 3. Rewrite to LIVE SynOP Python (`snn.Linear`, `sc.activation`, `sc.add`, `sc.cat_dim`)!
-    synop_rw = st.rewrite_source(
+    synop_rw = translate.rewrite_source(
         DYNAMIC_LIVE_SKIP_PYTORCH,
         target="synop_python",
         verify_syntax=True,
@@ -655,11 +655,11 @@ def test_live_dynamic_control_flow_pytorch_purified_and_synop_python_equivalence
                 pure_flat = y_pure.detach().cpu().contiguous().reshape(-1).tolist()
                 synop_flat = y_synop.tolist()
 
-                rep_pt = st.verify_numerical_equivalence(orig_flat, pure_flat, rtol=1e-5, atol=1e-6)
+                rep_pt = translate.verify_numerical_equivalence(orig_flat, pure_flat, rtol=1e-5, atol=1e-6)
                 assert rep_pt["passed"] is True
                 assert rep_pt["max_abs_err"] < 1e-6
 
-                rep_synop = st.verify_numerical_equivalence(orig_flat, synop_flat, rtol=1e-4, atol=1e-5)
+                rep_synop = translate.verify_numerical_equivalence(orig_flat, synop_flat, rtol=1e-4, atol=1e-5)
                 assert rep_synop["passed"] is True
                 assert rep_synop["max_abs_err"] < 1e-5
                 assert rep_synop["cosine_similarity"] > 0.999999

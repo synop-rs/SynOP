@@ -277,8 +277,8 @@ impl PyPrefixRadixCache {
         })
     }
 
-    /// Allocates blocks from the pool and commits full pages of `prompt_tokens` under
-    /// `(tokens, adapter_slot_id, mm_hash, quant_fingerprint)`.
+ /// Allocates blocks from the pool and commits full pages of `prompt_tokens` under
+ /// `(tokens, adapter_slot_id, mm_hash, quant_fingerprint)`.
     #[pyo3(signature = (prompt_tokens, adapter_slot_id=0, mm_hash=None))]
     fn insert_prompt_pages(
         &self,

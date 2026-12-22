@@ -111,7 +111,7 @@ impl NativeTensor {
 
 #[napi]
 impl NativeTensor {
-    /// Creates an F32 tensor from a `Float32Array` and explicit shape.
+ /// Creates an F32 tensor from a `Float32Array` and explicit shape.
     #[napi(factory)]
     pub fn from_float32_array(data: Float32Array, shape: Vec<i64>) -> Result<Self> {
         let ctx = cpu_ctx()?;
@@ -119,7 +119,7 @@ impl NativeTensor {
         Ok(Self { inner: Some(t) })
     }
 
-    /// Creates a zero-initialized F32 tensor with the given shape.
+ /// Creates a zero-initialized F32 tensor with the given shape.
     #[napi(factory)]
     pub fn zeros(shape: Vec<i64>) -> Result<Self> {
         let ctx = cpu_ctx()?;
@@ -127,7 +127,7 @@ impl NativeTensor {
         Ok(Self { inner: Some(t) })
     }
 
-    /// Creates a ones-initialized F32 tensor with the given shape.
+ /// Creates a ones-initialized F32 tensor with the given shape.
     #[napi(factory)]
     pub fn ones(shape: Vec<i64>) -> Result<Self> {
         let ctx = cpu_ctx()?;
@@ -146,13 +146,13 @@ impl NativeTensor {
         Ok(Self { inner: Some(t) })
     }
 
-    /// Returns whether this tensor handle has already been explicitly disposed.
+ /// Returns whether this tensor handle has already been explicitly disposed.
     #[napi(getter)]
     pub fn is_disposed(&self) -> bool {
         self.inner.is_none()
     }
 
-    /// Deterministically releases the underlying Rust tensor storage (idempotent).
+ /// Deterministically releases the underlying Rust tensor storage (idempotent).
     #[napi]
     pub fn dispose(&mut self) {
         self.inner = None;
@@ -179,7 +179,7 @@ impl NativeTensor {
         Ok(self.tensor_ref()?.dtype().canonical_name().to_string())
     }
 
-    /// Copies the tensor's F32 values into a new JavaScript `Float32Array`.
+ /// Copies the tensor's F32 values into a new JavaScript `Float32Array`.
     #[napi]
     pub fn to_float32_array(&self) -> Result<Float32Array> {
         let ctx = cpu_ctx()?;

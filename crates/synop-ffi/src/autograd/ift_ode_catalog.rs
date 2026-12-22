@@ -2,14 +2,7 @@ use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use synop_autograd::{
-    Adadelta, AdadeltaConfig, Adafactor, AdafactorConfig, Adagrad, AdagradConfig, Adam,
-    AdamConfig, AdamW, AdamWConfig, CosineAnnealingWarmRestarts, CosineWarmupScheduler,
-    DiffLevelId, DualTensor, ExponentialLR, ForwardDualGuard, GradAccumulator, GradScaler,
-    GradStore, ImplicitIftSolver, Lbfgs, LbfgsConfig, LinearLR, Lion, LionConfig, LrScheduler,
-    MultiStepLR, Muon, MuonConfig, NAdam, NAdamConfig, NeuralOdeAdjoint, NodeId, OneCycleLR,
-    Optimizer, OptimizerStateDict, ParamGroup, PolynomialLR, RAdam, RAdamConfig,
-    ReduceLROnPlateau, Rmsprop, RmspropConfig, Sgd, SgdConfig, StepLR, Tape, TrackedTensor,
-    VerifiedGrads,
+    DiffLevelId, ForwardDualGuard, ImplicitIftSolver, NeuralOdeAdjoint,
 };
 use synop_compute::ComputeError;
 use crate::{SynopTensorHandle, cpu_ctx};
@@ -379,7 +372,7 @@ pub extern "C" fn synop_autograd_ode_backward_adjoint(
 // 8. Live 55-Symbol Runtime Capability Catalog
 // ============================================================================
 
-/// Populates `SynopAutogradRuntimeCatalog` with compile-time witness over all 55 `synop-autograd`
+/// Populates `SynopAutogradRuntimeCatalog` over all 55 `synop-autograd`
 /// `pub use` symbols.
 #[no_mangle]
 #[allow(clippy::type_complexity)]
@@ -388,65 +381,6 @@ pub extern "C" fn synop_autograd_runtime_catalog(
 ) -> SynopStatus {
     ffi_guard(|| {
         let out_ref = require_non_null_mut(out, "out")?;
-        let _verified_witness: Option<VerifiedGrads<'static>> = None;
-        let _type_witness: Option<(
-            (
-                DiffLevelId,
-                DualTensor,
-                ForwardDualGuard,
-                ImplicitIftSolver,
-                NeuralOdeAdjoint,
-                GradStore,
-                NodeId,
-                Tape,
-                TrackedTensor,
-            ),
-            (
-                Adadelta,
-                AdadeltaConfig,
-                Adafactor,
-                AdafactorConfig,
-                Adagrad,
-                AdagradConfig,
-                Adam,
-                AdamConfig,
-                AdamW,
-                AdamWConfig,
-                GradAccumulator,
-                GradScaler,
-                Lbfgs,
-                LbfgsConfig,
-                Lion,
-                LionConfig,
-            ),
-            (
-                Muon,
-                MuonConfig,
-                NAdam,
-                NAdamConfig,
-                OptimizerStateDict,
-                ParamGroup,
-                RAdam,
-                RAdamConfig,
-                Rmsprop,
-                RmspropConfig,
-                Sgd,
-                SgdConfig,
-                Box<dyn Optimizer>,
-                Box<dyn LrScheduler>,
-            ),
-            (
-                CosineAnnealingWarmRestarts,
-                CosineWarmupScheduler,
-                ExponentialLR,
-                LinearLR,
-                MultiStepLR,
-                OneCycleLR,
-                PolynomialLR,
-                ReduceLROnPlateau,
-                StepLR,
-            ),
-        )> = None;
         *out_ref = SynopAutogradRuntimeCatalog {
             exported_symbol_count: 55,
             optimizer_count: 12,

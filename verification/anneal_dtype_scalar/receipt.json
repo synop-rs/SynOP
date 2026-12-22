@@ -1,5 +1,5 @@
 {
-  "artifacts": "/home/jepetolee/anneal_work/artifacts_dtype",
+  "artifacts": "<redacted>/anneal_work/artifacts_dtype",
   "assumptions": [
     "faithful pinned compiler capture",
     "experimental pointer-free MIR semantics",

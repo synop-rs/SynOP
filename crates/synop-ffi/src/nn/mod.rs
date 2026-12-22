@@ -25,6 +25,7 @@ mod gnn;
 mod snn;
 mod world_data;
 mod catalog_spatial;
+mod multimodal_deform;
 
 pub use types::{
     SynopNnBitPackedStats, SynopNnCatalog, SynopNnDiffusionStepConfig, SynopNnLlamaConfig,
@@ -218,4 +219,16 @@ pub use catalog_spatial::{
     synop_nn_swin_window_attn_forward, synop_nn_swin_window_attn_new,
     synop_nn_triangle_attn_forward, synop_nn_triangle_attn_new, synop_nn_triangle_mult_forward,
     synop_nn_triangle_mult_new,
+};
+
+pub use multimodal_deform::{
+    SynopNnConvTranspose3dHandle, SynopNnMsDeformAttnHandle, SynopNnPatchEmbed3dHandle,
+    SynopNnSinusoidalTimestepEmbedHandle, SynopNnUnpatchify3dHandle, synop_nn_cfg_combine,
+    synop_nn_conv_transpose3d_forward, synop_nn_conv_transpose3d_free,
+    synop_nn_conv_transpose3d_new, synop_nn_fape_loss, synop_nn_ms_deform_attn_forward,
+    synop_nn_ms_deform_attn_free, synop_nn_ms_deform_attn_new, synop_nn_patch_embed3d_forward,
+    synop_nn_patch_embed3d_free, synop_nn_patch_embed3d_new,
+    synop_nn_sinusoidal_timestep_embed_forward, synop_nn_sinusoidal_timestep_embed_free,
+    synop_nn_sinusoidal_timestep_embed_new, synop_nn_unpatchify3d_forward,
+    synop_nn_unpatchify3d_free, synop_nn_unpatchify3d_new,
 };

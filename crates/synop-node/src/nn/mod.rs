@@ -50,6 +50,7 @@ mod rnn_residual_gnn;
 mod moe_and_loops;
 mod sampling_data;
 mod multimodal_bio;
+mod multimodal_deform;
 
 pub use core_layers::{
     NativeLinearTrainOutput, NativeLinear, NativeEmbedding, NativeRmsNorm, NativeLayerNorm,
@@ -114,4 +115,8 @@ pub use multimodal_bio::{
     NativeSwinWindowAttention, NativeAxialAttention, NativeMMDiTBlock,
     NativeAudioVisualSyncBlock, NativeCausalConv3d, NativeConvTranspose1d, NativeSnakeActivation,
     NativeTriangleAttention, NativeTriangleMultiplicativeUpdate, NativeInvariantPointAttention,
+};
+pub use multimodal_deform::{
+    NativeMultiScaleDeformableAttention, NativeConvTranspose3d, NativePatchEmbed3d,
+    NativeUnpatchify3d, NativeSinusoidalTimestepEmbed, nn_cfg_combine, nn_fape_loss,
 };

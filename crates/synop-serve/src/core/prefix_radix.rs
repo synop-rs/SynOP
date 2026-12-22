@@ -136,8 +136,6 @@ impl PrefixCacheMetrics {
 // ============================================================================
 
 struct PrefixRadixNode {
-    #[allow(dead_code)]
-    node_id: u64,
     parent_id: Option<u64>,
     edge_key: Option<RadixEdgeKey>,
     block_lease: Option<PagedBlockLease>,
@@ -255,7 +253,6 @@ impl PrefixRadixCache {
         nodes.insert(
             0,
             PrefixRadixNode {
-                node_id: 0,
                 parent_id: None,
                 edge_key: None,
                 block_lease: None,
@@ -414,7 +411,6 @@ impl PrefixRadixCache {
                     inner.nodes.insert(
                         nid,
                         PrefixRadixNode {
-                            node_id: nid,
                             parent_id: Some(cur_id),
                             edge_key: Some(key.clone()),
                             block_lease: Some(cloned_lease),

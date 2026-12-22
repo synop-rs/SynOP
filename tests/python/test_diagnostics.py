@@ -428,3 +428,38 @@ def test_diagnostics_suite_end_to_end_exports_and_jupyter_repr():
     assert parsed_after["summary"]["has_critical"] is True
     assert parsed_after["summary"]["critical_count"] >= 1
     assert "DiagnosticsSuite" in repr(synop.inspect.DiagnosticsSuite)
+
+
+def test_diagnostics_reports_match_typed_dict_contracts():
+    """Ensures every Rust-emitted diagnostics dict matches its Python TypedDict schema exactly."""
+    spec = JacobianLens.analyze_exact_matrix([3.0, 0.0, 4.0, 0.0, 0.0, 2.0], out_dim=3, in_dim=2)
+    assert set(spec.keys()) == synop.inspect.JacobianSpectrumReport.__required_keys__
+
+    sens = JacobianLens.sensitivity_from_matrix([1.0, 0.0, 0.0, 2.0], out_dim=2, in_dim=2, top_k=2)
+    assert set(sens.keys()) == synop.inspect.SensitivityMapReport.__required_keys__
+
+    gc = GradientChecker()
+    g_rep = gc.check_scalar_grad([1.0, -0.5], [2.0, -1.0], lambda x: x[0] ** 2 + x[1] ** 2)
+    assert set(g_rep.keys()) == synop.inspect.GradientCheckReport.__required_keys__
+
+    adj = gc.check_adjoint_vjp_jvp(2, 2, lambda v: [2.0 * v[0], 3.0 * v[1]], lambda u: [2.0 * u[0], 3.0 * u[1]])
+    assert set(adj.keys()) == synop.inspect.AdjointCheckReport.__required_keys__
+
+    hsym = gc.check_hessian_symmetry(2, lambda v: [2.0 * v[0], 4.0 * v[1]])
+    assert set(hsym.keys()) == synop.inspect.HessianSymmetryReport.__required_keys__
+
+    det = gc.check_determinism(lambda: [1.0, 2.0])
+    assert set(det.keys()) == synop.inspect.DeterminismCheckReport.__required_keys__
+
+    nc = NormChecker()
+    n_rep = nc.observe_step(
+        1,
+        [
+            {"path_id": 0, "layer_name": "l0", "weights": [1.0, 2.0], "grads": [0.1, 0.2]},
+            {"path_id": 1, "layer_name": "l1", "weights": [0.5, 1.5], "grads": [0.05, 0.1]},
+        ],
+    )
+    assert set(n_rep.keys()) == synop.inspect.NormCheckReport.__required_keys__
+    assert set(n_rep["layers"][0].keys()) == synop.inspect.LayerNormHealth.__required_keys__
+    assert set(n_rep["layers"][0]["weight_norms"].keys()) == synop.inspect.TensorNormMetrics.__required_keys__
+    assert set(n_rep["flow_ratios"][0].keys()) == synop.inspect.LayerFlowRatio.__required_keys__

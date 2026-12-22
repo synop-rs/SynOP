@@ -123,7 +123,7 @@ pub struct SynopVisionBox4 {
     pub y2: f32,
 }
 
-/// C99 POD layer catalog & compile-time witness anchoring all 43 `synop-vision` `pub use` symbols
+/// C99 POD layer catalog
 /// (`128` bytes, `align(4)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]

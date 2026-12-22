@@ -78,7 +78,7 @@ impl PyIrGraph {
         }
     }
 
-    /// Wave 7 Batch 7C: Inspect every SSA `IrNode` (`id`, `op`, `outputs`, `alive`, `checkpoint_group`, `remat_epoch`).
+ /// Wave 7 Batch 7C: Inspect every SSA `IrNode` (`id`, `op`, `outputs`, `alive`, `checkpoint_group`, `remat_epoch`).
     fn inspect_nodes<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let mut out = Vec::with_capacity(self.inner.nodes.len());
         for node in &self.inner.nodes {
@@ -96,7 +96,7 @@ impl PyIrGraph {
         Ok(out)
     }
 
-    /// Wave 7 Batch 7C: Inspect every SSA `ValueMeta` (`dims`, `dtype`, `numel`, `producer`).
+ /// Wave 7 Batch 7C: Inspect every SSA `ValueMeta` (`dims`, `dtype`, `numel`, `producer`).
     fn inspect_values<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let mut out = Vec::with_capacity(self.inner.values.len());
         for (idx, meta) in self.inner.values.iter().enumerate() {
@@ -307,7 +307,7 @@ impl PyMemoryPlan {
         self.inner.planned_intermediate_bytes
     }
 
-    /// Wave 7 Batch 7C: Inspect allocated intermediate `SlotSpec` entries and `StorageLoc` assignments.
+ /// Wave 7 Batch 7C: Inspect allocated intermediate `SlotSpec` entries and `StorageLoc` assignments.
     fn inspect_slots<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let mut out = Vec::with_capacity(self.inner.slots.len());
         for (i, slot) in self.inner.slots.iter().enumerate() {
@@ -384,7 +384,7 @@ impl PyGraphExecutor {
         self.inner.jit_kernel_infos().len()
     }
 
-    /// Wave 7 Batch 7C: Inspect compiled JIT kernel descriptors (`CompiledJitKernelInfo`).
+ /// Wave 7 Batch 7C: Inspect compiled JIT kernel descriptors (`CompiledJitKernelInfo`).
     fn jit_kernel_infos<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let mut out = Vec::new();
         for info in self.inner.jit_kernel_infos() {

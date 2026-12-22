@@ -306,7 +306,7 @@ impl PyAdapterLayerWeights {
         Ok(Self { inner })
     }
 
-    /// Composes the LoRA/DoRA/Steering adapter onto a frozen base weight tensor without mutating it.
+ /// Composes the LoRA/DoRA/Steering adapter onto a frozen base weight tensor without mutating it.
     fn apply(&self, base_weight: &PyTensor) -> PyResult<PyTensor> {
         let ctx = cpu_ctx()?;
         let out = self

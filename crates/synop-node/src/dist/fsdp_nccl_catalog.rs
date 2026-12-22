@@ -5,19 +5,12 @@ use napi_derive::napi;
 
 use synop_compute::ComputeContext;
 use synop_dist::{
-    CollectiveBackend, ColwiseParallelLinear, CommStreamPool, CommWorkHandle, CpuOffloadPolicy,
-    DTensor, DTensorSpec, DdpGroup, DeviceMesh, FragmentCausalBound, Fsdp2StepTelemetry,
-    Fsdp2UnitState, FsdpShardedParam, FullyShardConfig, FullyShardedModel,
-    HierarchicalExchangeMode, HierarchicalExchangeStats, HierarchicalKvExchange,
-    InProcessCollectiveBackend, KvClipStats, LatentEpCommStats, LatentMoEAllToAllDispatcher,
-    MagiSparseBalancePolicy, MagiSparseCpEngine, MagiSparseDispatchPlan, MagiSparseDispatcher,
-    MaskAwareKvClipper, MeshAxisGroup, MixedPrecisionPolicy, MlpBlockUnit, MoEAllToAllDispatcher,
-    NCCL_SPLIT_NOCOLOR, NcclApiVTable, NcclCollectiveBackend, NcclDataType, NcclRedOp,
-    NcclUniqueId, PipelineAction, PipelineSchedule1F1B, Placement, ReduceOp,
-    ReshardAfterForwardPolicy, RingAttentionCp, RowwiseParallelLinear, SeqChunkSlice,
-    ShardableUnit, TensorParallelMlp, UlyssesAllToAllCp, UnitParamSpec, UnitSavedCtx,
+    CollectiveBackend, CommStreamPool, CpuOffloadPolicy, DdpGroup, Fsdp2StepTelemetry, FsdpShardedParam, FullyShardConfig, FullyShardedModel,
+    InProcessCollectiveBackend, MixedPrecisionPolicy, MlpBlockUnit,
+    NCCL_SPLIT_NOCOLOR, NcclApiVTable, NcclDataType, NcclRedOp,
+    NcclUniqueId, Placement,
+    ReshardAfterForwardPolicy,
     distribute_tensor as rust_distribute_tensor, fully_shard as rust_fully_shard,
-    init_device_mesh as rust_init_device_mesh,
 };
 
 use crate::NativeTensor;
@@ -455,77 +448,10 @@ pub struct DistRuntimeCatalog {
     pub parallelism_modes: Vec<String>,
 }
 
-/// Live distributed runtime capability catalog with compile-time witness over all 53 `synop_dist` `pub use` symbols.
+/// Live distributed runtime capability catalog.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn dist_runtime_catalog() -> DistRuntimeCatalog {
-    let _fn_const_witness = (
-        rust_distribute_tensor,
-        rust_fully_shard::<MlpBlockUnit>,
-        rust_init_device_mesh,
-        NCCL_SPLIT_NOCOLOR,
-    );
-    let _type_witness: Option<(
-        (
-            Box<dyn CollectiveBackend>,
-            CommStreamPool,
-            CommWorkHandle,
-            InProcessCollectiveBackend,
-            NcclCollectiveBackend,
-            ReduceOp,
-            DdpGroup,
-            DTensor,
-            DTensorSpec,
-            Placement,
-            FsdpShardedParam,
-        ),
-        (
-            CpuOffloadPolicy,
-            Fsdp2StepTelemetry,
-            Fsdp2UnitState,
-            FullyShardConfig,
-            FullyShardedModel,
-            MixedPrecisionPolicy,
-            MlpBlockUnit,
-            ReshardAfterForwardPolicy,
-            Box<dyn ShardableUnit>,
-            UnitParamSpec,
-            UnitSavedCtx,
-        ),
-        (
-            FragmentCausalBound,
-            HierarchicalExchangeMode,
-            HierarchicalExchangeStats,
-            HierarchicalKvExchange,
-            KvClipStats,
-            MagiSparseBalancePolicy,
-            MagiSparseCpEngine,
-            MagiSparseDispatchPlan,
-            MagiSparseDispatcher,
-            MaskAwareKvClipper,
-            SeqChunkSlice,
-        ),
-        (
-            DeviceMesh,
-            MeshAxisGroup,
-            NcclApiVTable,
-            NcclDataType,
-            NcclRedOp,
-            NcclUniqueId,
-        ),
-        (
-            ColwiseParallelLinear,
-            LatentEpCommStats,
-            LatentMoEAllToAllDispatcher,
-            MoEAllToAllDispatcher,
-            PipelineAction,
-            PipelineSchedule1F1B,
-            RingAttentionCp,
-            RowwiseParallelLinear,
-            TensorParallelMlp,
-            UlyssesAllToAllCp,
-        ),
-    )> = None;
 
     let bf16 = MixedPrecisionPolicy::bf16_mixed();
     let fp8 = MixedPrecisionPolicy::fp8_e4m3_mixed();

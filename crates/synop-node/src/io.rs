@@ -572,7 +572,7 @@ pub struct IoFormatCatalog {
     pub mmap_file_bytes: u32,
 }
 
-/// Live Layer 2 I/O format metadata & compile-time type-coverage witness for all 29 `synop-io` `pub use` symbols.
+/// Live Layer 2 I/O format metadata.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn io_format_catalog() -> IoFormatCatalog {
@@ -587,10 +587,6 @@ pub fn io_format_catalog() -> IoFormatCatalog {
         &[(&str, &synop_compute::DenseTensor)],
         &synop_compute::ComputeContext,
     ) -> synop_io::IoResult<Vec<u8>> = synop_io::serialize_safetensors;
-    let _witness: Option<(
-        synop_io::IoResult<()>,
-        synop_io::ParallelDataLoaderIter<Vec<f32>>,
-    )> = None;
     IoFormatCatalog {
         ggml_type_f32: GGML_TYPE_F32,
         ggml_type_f16: GGML_TYPE_F16,

@@ -438,7 +438,7 @@ pub extern "C" fn synop_translate_ingest_hf_config(
 }
 
 /// 4. Purifies in-place ops / stateful RNG and verifies a canonical IR JSON, returning the
-///    verification report plus the purified canonical model as JSON.
+/// verification report plus the purified canonical model as JSON.
 #[no_mangle]
 pub extern "C" fn synop_translate_purify_and_verify(
     ir_json: *const c_char,
@@ -775,8 +775,8 @@ pub extern "C" fn synop_translate_verify_equivalence_f32(
 }
 
 /// 17. Certifies a canonical model JSON across `batch_dims` with `NormChecker` & `GradientChecker`.
-///     Writes the fixed-layout `SynopHubCertSummary` to `out_summary` and optionally writes the
-///     full RFC 8259 JSON report to `out_json_opt` when non-null.
+/// Writes the fixed-layout `SynopHubCertSummary` to `out_summary` and optionally writes the
+/// full RFC 8259 JSON report to `out_json_opt` when non-null.
 #[no_mangle]
 pub extern "C" fn synop_translate_certify_model_hub(
     ir_json: *const c_char,

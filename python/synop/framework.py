@@ -4,16 +4,17 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Protocol, runtime_checkable
 
-from synop._core import framework as _fw
+from synop._core import framework as _framework
 
-TrainConfig = _fw.TrainConfig
-GradAccumController = _fw.GradAccumController
-InMemoryCheckpointStore = _fw.InMemoryCheckpointStore
-HistoryCallback = _fw.HistoryCallback
-CallbackChain = _fw.CallbackChain
-StepSummary = _fw.StepSummary
-TrainRunSummary = _fw.TrainRunSummary
-clip_grad_norm_l2 = _fw.clip_grad_norm_l2
+TrainConfig = _framework.TrainConfig
+GradAccumController = _framework.GradAccumController
+InMemoryCheckpointStore = _framework.InMemoryCheckpointStore
+HistoryCallback = _framework.HistoryCallback
+DiagnosticsCallback = _framework.DiagnosticsCallback
+CallbackChain = _framework.CallbackChain
+StepSummary = _framework.StepSummary
+TrainRunSummary = _framework.TrainRunSummary
+clip_grad_norm_l2 = _framework.clip_grad_norm_l2
 
 
 @runtime_checkable
@@ -38,6 +39,7 @@ __all__ = [
     "GradAccumController",
     "InMemoryCheckpointStore",
     "HistoryCallback",
+    "DiagnosticsCallback",
     "CallbackChain",
     "StepSummary",
     "TrainRunSummary",

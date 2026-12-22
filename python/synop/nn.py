@@ -145,6 +145,13 @@ SnakeActivation = _nn.SnakeActivation
 TriangleAttention = _nn.TriangleAttention
 TriangleMultiplicativeUpdate = _nn.TriangleMultiplicativeUpdate
 InvariantPointAttention = _nn.InvariantPointAttention
+MultiScaleDeformableAttention = _nn.MultiScaleDeformableAttention
+ConvTranspose3d = _nn.ConvTranspose3d
+PatchEmbed3d = _nn.PatchEmbed3d
+Unpatchify3d = _nn.Unpatchify3d
+SinusoidalTimestepEmbed = _nn.SinusoidalTimestepEmbed
+cfg_combine = _nn.cfg_combine
+fape_loss = _nn.fape_loss
 
 __all__ = [
     "Linear", "Embedding", "RmsNorm", "LayerNorm", "GroupNorm", "BatchNorm1d",
@@ -181,4 +188,6 @@ __all__ = [
     "SwinWindowAttention", "AxialAttention", "MMDiTBlock", "AudioVisualSyncBlock",
     "CausalConv3d", "ConvTranspose1d", "SnakeActivation", "TriangleAttention",
     "TriangleMultiplicativeUpdate", "InvariantPointAttention",
+    "MultiScaleDeformableAttention", "ConvTranspose3d", "PatchEmbed3d", "Unpatchify3d",
+    "SinusoidalTimestepEmbed", "cfg_combine", "fape_loss",
 ]

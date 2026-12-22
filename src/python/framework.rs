@@ -11,9 +11,10 @@ use pyo3::types::{PyBytes, PyDict};
 
 use synop_framework::{
     clip_grad_norm_l2 as rust_clip_grad_norm_l2, Callback, CallbackAction, CallbackChain,
-    CheckpointMeta, CheckpointPort, CheckpointSnapshot, FrameworkError, FrameworkResult,
-    GradAccumController, HistoryCallback, InMemoryCheckpointStore, MetricMap, StepSummary,
-    TrainConfig, TrainEvent, TrainRunSummary,
+    CheckpointMeta, CheckpointPort, CheckpointSnapshot, DiagnosticsCallback,
+    DiagnosticsCallbackConfig, FrameworkError, FrameworkResult, GradAccumController,
+    HistoryCallback, InMemoryCheckpointStore, MetricMap, StepSummary, TrainConfig, TrainEvent,
+    TrainRunSummary,
 };
 
 fn fw_err(e: FrameworkError) -> PyErr {
@@ -272,6 +273,66 @@ impl Callback for PyFnCallback {
     }
 }
 
+#[pyclass(name = "DiagnosticsCallback")]
+pub struct PyDiagnosticsCallback {
+    inner: Arc<DiagnosticsCallback>,
+}
+
+#[pymethods]
+impl PyDiagnosticsCallback {
+    #[new]
+    #[pyo3(signature = (model_name="synop_model", every_n_steps=1, max_history=128, spike_z_threshold=4.5, stop_on_critical=false))]
+    fn new(
+        model_name: &str,
+        every_n_steps: usize,
+        max_history: usize,
+        spike_z_threshold: f64,
+        stop_on_critical: bool,
+    ) -> Self {
+        let cfg = DiagnosticsCallbackConfig {
+            model_name: model_name.to_owned(),
+            every_n_steps: every_n_steps.max(1),
+            max_history: max_history.max(1),
+            spike_z_threshold,
+            stop_on_critical,
+        };
+        Self { inner: DiagnosticsCallback::new(cfg) }
+    }
+
+    #[pyo3(signature = (step, metrics))]
+    fn on_step_end(&self, step: usize, metrics: BTreeMap<String, f64>) -> PyResult<&'static str> {
+        let mut mm = MetricMap::new();
+        for (k, v) in metrics {
+            mm.insert(k, v);
+        }
+        let act = self
+            .inner
+            .on_event(TrainEvent::StepEnd { step, metrics: &mm })
+            .map_err(fw_err)?;
+        Ok(match act {
+            CallbackAction::Continue => "continue",
+            CallbackAction::StopTraining => "stop",
+        })
+    }
+
+    #[getter]
+    fn snapshot_count(&self) -> usize {
+        self.inner.snapshot_history().len()
+    }
+
+    fn export_latest_json(&self) -> Option<String> {
+        self.inner.export_latest_json()
+    }
+
+    fn export_latest_markdown(&self) -> Option<String> {
+        self.inner.export_latest_markdown()
+    }
+
+    fn export_latest_html(&self) -> Option<String> {
+        self.inner.export_latest_html()
+    }
+}
+
 #[pyclass(name = "CallbackChain")]
 pub struct PyCallbackChain {
     inner: CallbackChain,
@@ -286,6 +347,10 @@ impl PyCallbackChain {
 
     fn push_history(&mut self, hist: &PyHistoryCallback) {
         self.inner.push(Arc::clone(&hist.inner) as Arc<dyn Callback>);
+    }
+
+    fn push_diagnostics(&mut self, diag: &PyDiagnosticsCallback) {
+        self.inner.push(Arc::clone(&diag.inner) as Arc<dyn Callback>);
     }
 
     fn push_callable(&mut self, func: Py<PyAny>) {
@@ -418,6 +483,7 @@ pub fn register_framework_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -
     m.add_class::<PyGradAccumController>()?;
     m.add_class::<PyInMemoryCheckpointStore>()?;
     m.add_class::<PyHistoryCallback>()?;
+    m.add_class::<PyDiagnosticsCallback>()?;
     m.add_class::<PyCallbackChain>()?;
     m.add_class::<PyStepSummary>()?;
     m.add_class::<PyTrainRunSummary>()?;

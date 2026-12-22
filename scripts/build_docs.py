@@ -33,9 +33,9 @@ import xml.etree.ElementTree as ET
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import docs_reference as dr
-import docs_specs as ds
-import docs_pods as dp
+import docs_reference
+import docs_specs
+import docs_pods
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
@@ -3044,18 +3044,18 @@ def render_shell(
     guide_links = "\n".join(
         _nav_link(f"guides/{g['slug']}.html", g["title"], g["slug"]) for g in ui["guides"]
     )
-    sl_ui = ds._sl(lang)
+    sl_ui = docs_specs._sl(lang)
     concept_links = "\n".join(
         _nav_link(f"concepts/{c['slug']}.html", c["titles"].get(lang, c["titles"]["en"]), f"concept-{c['slug']}")
-        for c in ds.CONCEPTS_META
+        for c in docs_specs.CONCEPTS_META
     )
-    rui = dr.REF_UI.get(lang, dr.REF_UI["en"])
+    rui = docs_reference.REF_UI.get(lang, docs_reference.REF_UI["en"])
     ref_links = "\n".join(
         [_nav_link("reference/index.html", rui["master_title"], "ref-index"),
-         _nav_link("reference/ffi-pods.html", dp.POD_UI.get(lang, dp.POD_UI["en"])["nav"], "ref-ffi-pods")]
+         _nav_link("reference/ffi-pods.html", docs_pods.POD_UI.get(lang, docs_pods.POD_UI["en"])["nav"], "ref-ffi-pods")]
         + [
             _nav_link(f"reference/{c['slug']}.html", c["titles"].get(lang, c["titles"]["en"]), f"ref-{c['slug']}")
-            for c in dr.CATEGORIES
+            for c in docs_reference.CATEGORIES
         ]
     )
     lang_options = "\n".join(
@@ -3307,7 +3307,7 @@ KO_CONCEPT_TRACKS: list[tuple[str, str, list[str]]] = [
 
 
 def _render_ko_concept_tracks_html() -> str:
-    by_slug = {c["slug"]: c for c in ds.CONCEPTS_META}
+    by_slug = {c["slug"]: c for c in docs_specs.CONCEPTS_META}
     sections: list[str] = [
         '<h2>시스템 핵심 개념 14페이지</h2>',
         '<p>SynOP 전체 구조를 4개 트랙 14개 핵심 페이지로 먼저 개설합니다. 각 페이지를 읽은 뒤 하단 연결 링크로 세부 스펙·POD·6개 언어 API 명세로 바로 들어갈 수 있습니다.</p>',
@@ -3566,7 +3566,7 @@ def _render_ko_index_body(ui: dict[str, Any], root_base: str, cards: str, hero_l
   <div class="hero-actions">
     <a class="btn primary" href="#code-start">{html.escape(ui["cta_start"])}</a>
     <a class="btn" href="#core-concepts">핵심 개념 14페이지</a>
-    <a class="btn" href="reference/index.html">{html.escape(dr.REF_UI["ko"]["nav_ref"])}</a>
+    <a class="btn" href="reference/index.html">{html.escape(docs_reference.REF_UI["ko"]["nav_ref"])}</a>
     <a class="btn" href="api-explorer.html">{html.escape(ui["cta_api"])}</a>
   </div>
 </section>
@@ -3665,7 +3665,7 @@ def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], roo
   <p>{html.escape(ui["hero_desc"])}</p>
   <div class="hero-actions">
     <a class="btn primary" href="{primary_cta_href}">{html.escape(primary_cta_label)}</a>
-    <a class="btn" href="reference/index.html">{html.escape(dr.REF_UI.get(lang, dr.REF_UI["en"])["nav_ref"])}</a>
+    <a class="btn" href="reference/index.html">{html.escape(docs_reference.REF_UI.get(lang, docs_reference.REF_UI["en"])["nav_ref"])}</a>
     <a class="btn" href="api-explorer.html">{html.escape(ui["cta_api"])}</a>
     <a class="btn" href="ai-docs.html">{html.escape(ui["cta_ai"])}</a>
   </div>
@@ -3770,21 +3770,21 @@ def build_api_explorer_page(
     root_base: str,
 ) -> str:
     s = catalog["summary"]
-    rui = dr.REF_UI.get(lang, dr.REF_UI["en"])
+    rui = docs_reference.REF_UI.get(lang, docs_reference.REF_UI["en"])
     counts = sym_data["counts_by_lang"]
 
     lang_pills = [
         f'<button class="lang-pill active" data-lang-filter="all" type="button">'
         f'{html.escape(rui["all_langs"])} ({sym_data["total_symbols"]:,})</button>'
     ]
-    for k, lbl, _ in dr.LANG_SPECS:
+    for k, lbl, _ in docs_reference.LANG_SPECS:
         lang_pills.append(
             f'<button class="lang-pill" data-lang-filter="{k}" type="button">'
             f'{html.escape(lbl)} ({counts.get(k, 0):,})</button>'
         )
 
     cat_opts = [f'<option value="all">{html.escape(rui["all_cats"])}</option>']
-    for c in dr.CATEGORIES:
+    for c in docs_reference.CATEGORIES:
         ctitle = c["titles"].get(lang, c["titles"]["en"])
         cat_opts.append(f'<option value="{c["slug"]}">{html.escape(ctitle)} ({sym_data["categories"].get(c["slug"], 0):,})</option>')
 
@@ -3824,7 +3824,7 @@ def build_api_explorer_page(
 </div>
 """
     cat_labels_json = json.dumps(
-        {c["slug"]: c["titles"].get(lang, c["titles"]["en"]) for c in dr.CATEGORIES},
+        {c["slug"]: c["titles"].get(lang, c["titles"]["en"]) for c in docs_reference.CATEGORIES},
         ensure_ascii=False,
     )
     script = f"""<script>
@@ -4132,8 +4132,8 @@ def build_locale(
 ) -> tuple[list[dict[str, Any]], int, str]:
     """Builds all pages for a single locale (`en` at site root, others at `docs/site/<lang>/`)."""
     ui = load_locale_ui(lang)
-    rui = dr.REF_UI.get(lang, dr.REF_UI["en"])
-    sl_ui = ds._sl(lang)
+    rui = docs_reference.REF_UI.get(lang, docs_reference.REF_UI["en"])
+    sl_ui = docs_specs._sl(lang)
     out_dir = SITE_DIR if lang == "en" else SITE_DIR / lang
     root_base_top = "" if lang == "en" else "../"
     root_base_guide = "../" if lang == "en" else "../../"
@@ -4226,7 +4226,7 @@ def build_locale(
         )
 
     # Build dedicated Concept Primers (/concepts/<slug>.html — "What Is X?")
-    for c_idx, cmeta in enumerate(ds.CONCEPTS_META):
+    for c_idx, cmeta in enumerate(docs_specs.CONCEPTS_META):
         c_slug = cmeta["slug"]
         c_title = cmeta["titles"].get(lang, cmeta["titles"]["en"])
         c_loc_path = I18N_DIR / lang / "concepts" / f"{c_slug}.md"
@@ -4247,7 +4247,7 @@ def build_locale(
             else "<span></span>"
         )
         c_prev = (
-            f'<a href="{ds.CONCEPTS_META[c_idx - 1]["slug"]}.html">&larr; {html.escape(ds.CONCEPTS_META[c_idx - 1]["titles"].get(lang, ds.CONCEPTS_META[c_idx - 1]["titles"]["en"]))}</a>'
+            f'<a href="{docs_specs.CONCEPTS_META[c_idx - 1]["slug"]}.html">&larr; {html.escape(docs_specs.CONCEPTS_META[c_idx - 1]["titles"].get(lang, docs_specs.CONCEPTS_META[c_idx - 1]["titles"]["en"]))}</a>'
             if c_idx > 0
             else f'<a href="../index.html">&larr; {html.escape(ui["nav_home"])}</a>'
         )
@@ -4274,7 +4274,7 @@ def build_locale(
         )
 
     # Build PyTorch-Style Categorized API & Command Reference pages + Dedicated 1-Item Pages
-    ref_master_body = dr.build_reference_master_body(lang, sym_data)
+    ref_master_body = docs_reference.build_reference_master_body(lang, sym_data)
     ref_master_html = render_shell(
         lang=lang,
         ui=ui,
@@ -4287,8 +4287,8 @@ def build_locale(
         wide=True,
     )
     (out_dir / "reference" / "index.html").write_text(ref_master_html, encoding="utf-8")
-    p_ui = dp.POD_UI.get(lang, dp.POD_UI["en"])
-    pods_body, pods_script = dp.build_pods_page(lang, pod_schemas, root_base_guide)
+    p_ui = docs_pods.POD_UI.get(lang, docs_pods.POD_UI["en"])
+    pods_body, pods_script = docs_pods.build_pods_page(lang, pod_schemas, root_base_guide)
     pods_html = render_shell(
         lang=lang,
         ui=ui,
@@ -4319,11 +4319,11 @@ def build_locale(
         }
     )
 
-    for c_idx, cat in enumerate(dr.CATEGORIES):
+    for c_idx, cat in enumerate(docs_reference.CATEGORIES):
         c_slug = cat["slug"]
         c_title = cat["titles"].get(lang, cat["titles"]["en"])
         c_desc = cat["descs"].get(lang, cat["descs"]["en"])
-        c_body, c_script = dr.build_reference_category_body(
+        c_body, c_script = docs_reference.build_reference_category_body(
             lang=lang,
             cat=cat,
             sym_data=sym_data,
@@ -4332,7 +4332,7 @@ def build_locale(
         )
         cat_specs = specs_by_cat.get(c_slug, [])
         if cat_specs:
-            spec_index_html = ds.build_category_spec_index_html(c_slug, cat_specs, lang)
+            spec_index_html = docs_specs.build_category_spec_index_html(c_slug, cat_specs, lang)
             c_body = c_body.replace(
                 f'<h2>{html.escape(rui["sec_commands"])}</h2>',
                 spec_index_html + f'\n<h2>{html.escape(rui["sec_commands"])}</h2>',
@@ -4343,7 +4343,7 @@ def build_locale(
             for s_idx, sp in enumerate(cat_specs):
                 prev_sp = cat_specs[s_idx - 1] if s_idx > 0 else None
                 next_sp = cat_specs[s_idx + 1] if s_idx + 1 < len(cat_specs) else None
-                sp_body = ds.render_spec_detail_body(
+                sp_body = docs_specs.render_spec_detail_body(
                     spec=sp,
                     cat_meta=cat,
                     slug_to_cat=slug_to_cat,
@@ -4366,7 +4366,7 @@ def build_locale(
                     wide=True,
                 )
                 (spec_dir / f"{sp['slug']}.html").write_text(sp_html, encoding="utf-8")
-                sp_desc = ds._loc_text(sp.get("summary"), lang)
+                sp_desc = docs_specs._loc_text(sp.get("summary"), lang)
                 search_index.append(
                     {
                         "title": f"{sp['name']} ({sp['kind']})",
@@ -4376,13 +4376,13 @@ def build_locale(
                     }
                 )
         c_prev = (
-            f'<a href="{dr.CATEGORIES[c_idx - 1]["slug"]}.html">&larr; {html.escape(dr.CATEGORIES[c_idx - 1]["titles"].get(lang, dr.CATEGORIES[c_idx - 1]["titles"]["en"]))}</a>'
+            f'<a href="{docs_reference.CATEGORIES[c_idx - 1]["slug"]}.html">&larr; {html.escape(docs_reference.CATEGORIES[c_idx - 1]["titles"].get(lang, docs_reference.CATEGORIES[c_idx - 1]["titles"]["en"]))}</a>'
             if c_idx > 0
             else f'<a href="index.html">&larr; {html.escape(rui["master_title"])}</a>'
         )
         c_next = (
-            f'<a href="{dr.CATEGORIES[c_idx + 1]["slug"]}.html">{html.escape(dr.CATEGORIES[c_idx + 1]["titles"].get(lang, dr.CATEGORIES[c_idx + 1]["titles"]["en"]))} &rarr;</a>'
-            if c_idx + 1 < len(dr.CATEGORIES)
+            f'<a href="{docs_reference.CATEGORIES[c_idx + 1]["slug"]}.html">{html.escape(docs_reference.CATEGORIES[c_idx + 1]["titles"].get(lang, docs_reference.CATEGORIES[c_idx + 1]["titles"]["en"]))} &rarr;</a>'
+            if c_idx + 1 < len(docs_reference.CATEGORIES)
             else f'<a href="../api-explorer.html">{html.escape(ui["nav_api"])} &rarr;</a>'
         )
         c_html = render_shell(
@@ -4406,7 +4406,7 @@ def build_locale(
                 "excerpt": c_desc[:240],
             }
         )
-        for block in dr.API_CARDS.get(c_slug, []):
+        for block in docs_reference.API_CARDS.get(c_slug, []):
             for entry in block["entries"]:
                 edesc = entry["ko"] if lang == "ko" else entry["en"]
                 search_index.append(
@@ -4434,15 +4434,15 @@ def build_locale(
 
 def build_all() -> dict[str, Any]:
     catalog = build_api_catalog()
-    sym_data = dr.extract_all_language_symbols(REPO_ROOT)
-    specs_by_cat = ds.load_all_specs(REPO_ROOT)
-    pod_schemas = dp.extract_pod_schemas(REPO_ROOT, catalog)
-    valid_cats = {c["slug"] for c in dr.CATEGORIES}
-    spec_total = ds.validate_specs(specs_by_cat, valid_cats)
+    sym_data = docs_reference.extract_all_language_symbols(REPO_ROOT)
+    specs_by_cat = docs_specs.load_all_specs(REPO_ROOT)
+    pod_schemas = docs_pods.extract_pod_schemas(REPO_ROOT, catalog)
+    valid_cats = {c["slug"] for c in docs_reference.CATEGORIES}
+    spec_total = docs_specs.validate_specs(specs_by_cat, valid_cats)
     catalog["summary"]["multi_lang_commands_and_symbols"] = sym_data["total_symbols"]
     catalog["summary"]["symbols_by_language"] = sym_data["counts_by_lang"]
     catalog["summary"]["dedicated_spec_pages"] = spec_total
-    catalog["summary"]["concept_primers"] = len(ds.CONCEPTS_META)
+    catalog["summary"]["concept_primers"] = len(docs_specs.CONCEPTS_META)
     catalog["summary"]["pod_schemas_extracted"] = len(pod_schemas)
 
     if SITE_DIR.exists():

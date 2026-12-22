@@ -11,6 +11,7 @@ mod types;
 mod config_metrics;
 mod checkpoint;
 mod callbacks_summary;
+mod diagnostics_cb;
 
 pub use types::{
     SYNOP_CALLBACK_ACTION_CONTINUE, SYNOP_CALLBACK_ACTION_STOP, SynopTrainConfigInfo,
@@ -52,4 +53,10 @@ pub use callbacks_summary::{
     synop_framework_step_summary_metric_at, synop_framework_train_run_summary_new,
     synop_framework_train_run_summary_free, synop_framework_train_run_summary_info,
     synop_framework_train_run_summary_metric_at, synop_framework_runtime_catalog,
+};
+pub use diagnostics_cb::{
+    SynopDiagnosticsCallbackHandle, synop_framework_diagnostics_callback_new,
+    synop_framework_diagnostics_callback_free, synop_framework_diagnostics_callback_on_step,
+    synop_framework_diagnostics_callback_export_latest_json,
+    synop_framework_diagnostics_callback_export_latest_html,
 };

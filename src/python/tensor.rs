@@ -20,10 +20,10 @@ use synop_tensor::{
     grouped_mm as rust_grouped_mm, knn_search as rust_knn_search,
     radius_search as rust_radius_search, scaled_mm as rust_scaled_mm,
     scatter_reduce as rust_scatter_reduce, scatter_softmax_gpu as rust_scatter_softmax_gpu,
-    BsrMatrix, CooMatrix, CscMatrix, CsrMatrix, DenseLinearOperator, EighResult, EinsumSpec,
-    ExactDecompositionEngine, InlineShapeStrides, KnnResult, KrylovIterativeSolver,
-    LinalgBackendRegistry, LuResult, QrResult, RandomizedSpectralEngine, ScatterReduceOp,
-    SparseSpatialBackendRegistry, SvdResult, Tensor as L2Tensor, TensorError, TensorMeta,
+    BsrMatrix, CooMatrix, CscMatrix, CsrMatrix, DenseLinearOperator, EinsumSpec,
+    ExactDecompositionEngine, InlineShapeStrides, KrylovIterativeSolver,
+    LinalgBackendRegistry, RandomizedSpectralEngine, ScatterReduceOp,
+    SparseSpatialBackendRegistry, Tensor as L2Tensor, TensorError, TensorMeta,
 };
 
 use super::foundation::PyDType;
@@ -644,23 +644,6 @@ fn linalg_telemetry_counters<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict
         LinalgBackendRegistry::global(),
         SparseSpatialBackendRegistry::global(),
     );
-    let _: Option<(
-        EighResult,
-        KnnResult,
-        LuResult,
-        QrResult,
-        SvdResult,
-        synop_tensor::CpuLinalgBackend,
-        synop_tensor::CudaLinalgBackend,
-        synop_tensor::CpuSparseSpatialBackend,
-        synop_tensor::CudaSparseSpatialBackend,
-        synop_tensor::CsrDeviceBuffers,
-        synop_tensor::CudaSolverHandle,
-        synop_tensor::CusolverDnVTable,
-        synop_tensor::TensorResult<()>,
-        Box<dyn synop_tensor::LinalgBackend>,
-        Box<dyn synop_tensor::SparseSpatialBackend>,
-    )> = None;
     let d = PyDict::new(py);
     d.set_item("cusolver_handle_creates", rust_cusolver_handle_creates())?;
     d.set_item("cusolver_svd_calls", rust_cusolver_svd_calls())?;

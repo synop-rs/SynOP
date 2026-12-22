@@ -5,18 +5,16 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use synop_nn::{
-    AffinityKind, AttentionProjectionKind, BatchPrefetchIter, DiffusionStepOptions,
-    DiscreteNoiseSchedule, DrafterKind, ExecMode, FlowChurnConfig, ForwardCtx,
-    HNetRaggedBackbone, HybridSequenceBlock, LayerKvCache, Linear, LinearAttention,
-    LinearAttentionConfig, LlamaBlock, LutTokenCanonicalizer, Module, MoeBalancePolicy,
-    MoeDispatchPolicy, MoeExpert, MoeRoutingPlan, MoeRoutingTelemetry, MtpDepthHead,
-    NoiseInjectionConfig, NoiseScheduleKind, NoopParamOverlay, PORT_AUX_KL_LOSS,
-    PORT_LOOKAHEAD_HIDDEN, PORT_PRECOMPUTED_TOPK, PORT_SELECTED_TOPK, ParamOverlay,
-    PortCrossFusionBlock, PortModule, PredictionType, QuantizedLlamaBlock,
-    QuantizedLlamaForCausalLM, RemaskPolicy, ResidualBlock, RoutingSelection, SequenceMixer,
-    SequenceMixerKind, SparseAttentionVariant, SplitMix64, TensorPacket, TiDarDualStepOutcome,
-    TiDarJointLossReport, TokenCanonicalizer, TokenDropPolicy, UnaryModule, UnaryPortAdapter,
-    UniversalMoeRouter, UnmaskStepOutcome, VarianceType,
+    AffinityKind, DiffusionStepOptions, DrafterKind, ExecMode, FlowChurnConfig,
+    HNetRaggedBackbone, HybridSequenceBlock, Linear, LinearAttention,
+    LinearAttentionConfig, LlamaBlock, LutTokenCanonicalizer, MoeBalancePolicy,
+    MoeDispatchPolicy, MoeRoutingPlan, MoeRoutingTelemetry, MtpDepthHead,
+    NoiseInjectionConfig, NoopParamOverlay, PORT_AUX_KL_LOSS,
+    PORT_LOOKAHEAD_HIDDEN, PORT_PRECOMPUTED_TOPK, PORT_SELECTED_TOPK,
+    PortCrossFusionBlock, PortModule, PredictionType,
+    QuantizedLlamaForCausalLM, ResidualBlock, RoutingSelection, SequenceMixer,
+    SequenceMixerKind, SparseAttentionVariant, SplitMix64, TensorPacket, TokenCanonicalizer, TokenDropPolicy, UnaryModule, UnaryPortAdapter,
+    UniversalMoeRouter, VarianceType,
 };
 
 use crate::python::{PyTensor, cpu_ctx};
@@ -524,21 +522,5 @@ pub(super) fn nn_enum_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDic
         PORT_PRECOMPUTED_TOPK,
         PORT_SELECTED_TOPK,
     ])?;
-    let _: Option<(
-        AttentionProjectionKind,
-        DiscreteNoiseSchedule,
-        ForwardCtx,
-        LayerKvCache,
-        MoeExpert,
-        NoiseScheduleKind,
-        QuantizedLlamaBlock,
-        RemaskPolicy,
-        TiDarDualStepOutcome,
-        TiDarJointLossReport,
-        UnmaskStepOutcome,
-        BatchPrefetchIter,
-        &'static dyn Module,
-        &'static dyn ParamOverlay,
-    )> = None;
     Ok(d)
 }

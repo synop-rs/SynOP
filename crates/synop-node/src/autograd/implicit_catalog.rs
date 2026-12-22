@@ -4,13 +4,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 use synop_autograd::{
-    Adadelta, AdadeltaConfig, Adafactor, AdafactorConfig, Adagrad, AdagradConfig, Adam,
-    AdamConfig, AdamW, AdamWConfig, CosineAnnealingWarmRestarts, CosineWarmupScheduler,
-    DiffLevelId, DualTensor, ExponentialLR, ForwardDualGuard, GradAccumulator, GradScaler,
-    GradStore, ImplicitIftSolver, Lbfgs, LbfgsConfig, LinearLR, Lion, LionConfig, LrScheduler,
-    MultiStepLR, Muon, MuonConfig, NAdam, NAdamConfig, NeuralOdeAdjoint, NodeId, OneCycleLR,
-    Optimizer, OptimizerStateDict, ParamGroup, PolynomialLR, RAdam, RAdamConfig,
-    ReduceLROnPlateau, Rmsprop, RmspropConfig, Sgd, SgdConfig, StepLR, Tape, TrackedTensor,
+    DiffLevelId, ForwardDualGuard, ImplicitIftSolver, NeuralOdeAdjoint,
 };
 use synop_compute::{ComputeError, DenseTensor};
 
@@ -87,7 +81,7 @@ impl NativeImplicitIftSolver {
         Self { inner }
     }
 
-    /// Finds fixed point `z* = g(z*)` using JS callback `gFn(z: NativeTensor) -> NativeTensor`.
+ /// Finds fixed point `z* = g(z*)` using JS callback `gFn(z: NativeTensor) -> NativeTensor`.
     #[napi]
     pub fn solve_fixed_point(
         &self,
@@ -133,7 +127,7 @@ impl NativeImplicitIftSolver {
         })
     }
 
-    /// Solves exact O(1)-memory implicit gradient `(I - J_z^T) w = dl_dz`, `grad_theta = J_theta^T w` via GMRES.
+ /// Solves exact O(1)-memory implicit gradient `(I - J_z^T) w = dl_dz`, `grad_theta = J_theta^T w` via GMRES.
     #[napi]
     pub fn implicit_vjp_linear(
         &self,
@@ -207,7 +201,7 @@ impl NativeNeuralOdeAdjoint {
         self.inner.num_steps as u32
     }
 
-    /// Integrates `dz/dt = f(z, t)` from `t0` to `t1` using RK4 with JS callback `fFn(z, t) -> NativeTensor`.
+ /// Integrates `dz/dt = f(z, t)` from `t0` to `t1` using RK4 with JS callback `fFn(z, t) -> NativeTensor`.
     #[napi]
     pub fn integrate_rk4(
         &self,
@@ -257,8 +251,8 @@ impl NativeNeuralOdeAdjoint {
         Ok(NativeTensor::from_inner(res.map_err(compute_err)?))
     }
 
-    /// O(1)-memory backward augmented adjoint ODE (`t1 -> t0`) with JS callbacks `fFn(z, t)`,
-    /// `vjpZFn(z, az, t)`, and `vjpThetaFn(z, az, t)`.
+ /// O(1)-memory backward augmented adjoint ODE (`t1 -> t0`) with JS callbacks `fFn(z, t)`,
+ /// `vjpZFn(z, az, t)`, and `vjpThetaFn(z, az, t)`.
     #[napi]
     #[allow(clippy::too_many_arguments)]
     pub fn backward_adjoint(
@@ -405,69 +399,10 @@ pub fn autograd_clip_and_verify_grads(grads: Vec<&NativeTensor>, max_norm: f64) 
     Ok(verified.total_norm().get() as f64)
 }
 
-/// Live Layer 3a autograd capability catalog with compile-time witness over all `synop_autograd` `pub use` symbols.
+/// Live Layer 3a autograd capability catalog.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn autograd_runtime_catalog() -> AutogradRuntimeCatalog {
-    let _verified_witness: Option<synop_autograd::VerifiedGrads<'static>> = None;
-    let _type_witness: Option<(
-        (
-            DiffLevelId,
-            DualTensor,
-            ForwardDualGuard,
-            ImplicitIftSolver,
-            NeuralOdeAdjoint,
-            GradStore,
-            NodeId,
-            Tape,
-            TrackedTensor,
-        ),
-        (
-            Adadelta,
-            AdadeltaConfig,
-            Adafactor,
-            AdafactorConfig,
-            Adagrad,
-            AdagradConfig,
-            Adam,
-            AdamConfig,
-            AdamW,
-            AdamWConfig,
-            GradAccumulator,
-            GradScaler,
-            Lbfgs,
-            LbfgsConfig,
-            Lion,
-            LionConfig,
-        ),
-        (
-            Muon,
-            MuonConfig,
-            NAdam,
-            NAdamConfig,
-            OptimizerStateDict,
-            ParamGroup,
-            RAdam,
-            RAdamConfig,
-            Rmsprop,
-            RmspropConfig,
-            Sgd,
-            SgdConfig,
-            Box<dyn Optimizer>,
-            Box<dyn LrScheduler>,
-        ),
-        (
-            CosineAnnealingWarmRestarts,
-            CosineWarmupScheduler,
-            ExponentialLR,
-            LinearLR,
-            MultiStepLR,
-            OneCycleLR,
-            PolynomialLR,
-            ReduceLROnPlateau,
-            StepLR,
-        ),
-    )> = None;
     AutogradRuntimeCatalog {
         exported_symbol_count: 54,
         optimizer_count: 12,

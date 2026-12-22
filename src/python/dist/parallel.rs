@@ -184,7 +184,7 @@ impl PyDdpGroup {
 
 #[pyclass(name = "DTensor")]
 pub struct PyDTensor {
-    inner: DTensor,
+    pub(super) inner: DTensor,
 }
 
 #[pymethods]

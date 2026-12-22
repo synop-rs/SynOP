@@ -10,21 +10,15 @@ use synop_model::{
 };
 use synop_nn::{DiscreteDiffusionScheduler, Embedding, NoiseFlowScheduler, SplitMix64, TensorPacket};
 use synop_serve::{
-    AsyncWakeHandle, AutoregressivePipeline, ContinuousBatchScheduler, DecodeStepItem,
+    AsyncWakeHandle, AutoregressivePipeline, ContinuousBatchScheduler,
     DefaultServingAttentionEngine, DenoisingFlowPipeline, DisaggRole, DiscreteDiffusionMode,
-    DiscreteDiffusionPipeline, EncoderPipeline, EngineCoreQueue, InFlightKvTransfer,
-    KvBlockTable, KvLayerTransferRequest, KvPageEntry, KvQuantKind, KvRewindReceipt,
-    LogitProcessorChain, LookaheadPrefetchTicket, MSA2_OFFLOAD_BLOCK_TOKENS,
-    MSA2_OFFLOAD_HEAD_DIM, MSA2_OFFLOAD_PAGE_BYTES, MultiLoraBatchDispatcher,
-    OffloadPrefetchStats, OffloadedKvPage, OnlineSeqRecord, PageLeaseGuard, PageLeaseKind,
-    PagedBlockLease, PagedDecodeRequest, PagedKvBlockTable, PeerAbortReport, PipelineRegistry,
-    PreemptionPolicy, PrefillChunkItem, PrefixCacheMetrics, PrefixMatchResult, RadixEdgeKey,
-    RadixEvictionGuard, RealtimeControlPipeline, RemoteKvAdmitItem, ReqId, SampledTokenOutcome,
-    SamplingParams, SeqExecPhase, SeqLayerReady, ServingAttentionBackend, ServingAttnStrategy,
-    ServingEngine, ServingPipeline, ServingRequest, ServingResponse, ServingTransportPort,
-    SgmvBatchDescriptor, SgmvSegmentEntry, SpecDraftStrategy, SpecTreeCandidate,
-    SpecVerifyOutcome, SpeculativeDecodeCoordinator, StatelessTokenSampler, StepSchedulePlan,
-    StopCriteriaEvaluator, StopReason, TokenBudgetPlanner, VerifiedRemoteSlabGrant, WaitOutcome,
+    DiscreteDiffusionPipeline, EncoderPipeline, EngineCoreQueue, KvQuantKind,
+    LogitProcessorChain, MSA2_OFFLOAD_BLOCK_TOKENS,
+    MSA2_OFFLOAD_HEAD_DIM, MSA2_OFFLOAD_PAGE_BYTES, MultiLoraBatchDispatcher, PageLeaseKind, PipelineRegistry,
+    PreemptionPolicy, RealtimeControlPipeline, ReqId,
+    SamplingParams, ServingAttnStrategy,
+    ServingEngine, ServingPipeline, ServingRequest, ServingResponse, SpecDraftStrategy, SpeculativeDecodeCoordinator, StatelessTokenSampler,
+    StopCriteriaEvaluator, StopReason, TokenBudgetPlanner, WaitOutcome,
     WeightHotSwapCoordinator, WorldRolloutPipeline,
 };
 use crate::{SynopTensorHandle, cpu_ctx};
@@ -730,49 +724,14 @@ pub extern "C" fn synop_serve_engine_graceful_drain(
 }
 
 // ============================================================================
-// 7. Full 122-Symbol `synop-serve` Catalog & Compile-Time Parity Anchor
+// 7. `synop-serve` Runtime Catalog
 // ============================================================================
 
-/// Populates `SynopServeCatalogInfo` and compile-time anchors all 122 `synop-serve` `pub use` items.
+/// Populates `SynopServeCatalogInfo` with runtime serving capability counts.
 #[no_mangle]
-#[allow(clippy::type_complexity)]
 pub extern "C" fn synop_serve_catalog(out: *mut SynopServeCatalogInfo) -> SynopStatus {
     ffi_guard(|| {
         let out_ref = require_non_null_mut(out, "out")?;
-        let _: Option<(
-            DecodeStepItem,
-            InFlightKvTransfer,
-            KvBlockTable,
-            KvLayerTransferRequest,
-            KvPageEntry,
-            KvRewindReceipt,
-            LookaheadPrefetchTicket,
-            OffloadPrefetchStats,
-            OffloadedKvPage,
-            OnlineSeqRecord,
-            PageLeaseGuard,
-            PagedBlockLease,
-            PagedDecodeRequest<'_>,
-            PagedKvBlockTable,
-            PeerAbortReport,
-            PrefillChunkItem,
-            PrefixCacheMetrics,
-            PrefixMatchResult,
-            RadixEdgeKey,
-            RadixEvictionGuard,
-            RemoteKvAdmitItem,
-            SampledTokenOutcome,
-            SeqExecPhase,
-            SeqLayerReady,
-            SgmvBatchDescriptor,
-            SgmvSegmentEntry,
-            SpecTreeCandidate,
-            SpecVerifyOutcome,
-            StepSchedulePlan,
-            VerifiedRemoteSlabGrant,
-            Box<dyn ServingAttentionBackend>,
-            Box<dyn ServingTransportPort>,
-        )> = None;
 
         let kv_quant_kinds = [
             KvQuantKind::UnquantizedDense,

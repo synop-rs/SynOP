@@ -308,7 +308,7 @@ pub extern "C" fn synop_spatial_scatter_softmax(
 // 6. Full 45/45 `synop-tensor` `pub use` Backend Catalog & Type Witness
 // ============================================================================
 
-/// Live Layer 2 backend metadata & compile-time type-coverage witness anchoring all 45
+/// Live Layer 2 backend metadata metadata for
 /// `synop-tensor` `pub use` symbols.
 #[no_mangle]
 #[allow(clippy::type_complexity)]
@@ -327,24 +327,6 @@ pub extern "C" fn synop_tensor_backend_catalog(
             usize,
             usize,
         ) -> synop_tensor::TensorResult<Vec<f32>> = synop_tensor::scatter_softmax;
-        let _witness: Option<(
-            synop_tensor::EighResult,
-            synop_tensor::KnnResult,
-            synop_tensor::LuResult,
-            synop_tensor::QrResult,
-            synop_tensor::SvdResult,
-            synop_tensor::CpuLinalgBackend,
-            synop_tensor::CudaLinalgBackend,
-            synop_tensor::CpuSparseSpatialBackend,
-            synop_tensor::CudaSparseSpatialBackend,
-            synop_tensor::CsrDeviceBuffers,
-            synop_tensor::CudaSolverHandle,
-            synop_tensor::CusolverDnVTable,
-            synop_tensor::TensorResult<()>,
-            Box<dyn synop_tensor::LinalgBackend>,
-            Box<dyn synop_tensor::LinearOperator>,
-            Box<dyn synop_tensor::SparseSpatialBackend>,
-        )> = None;
         *out_ref = SynopTensorBackendCatalog {
             cusolver_handle_creates: rust_cusolver_handle_creates() as u64,
             cusolver_svd_calls: rust_cusolver_svd_calls() as u64,

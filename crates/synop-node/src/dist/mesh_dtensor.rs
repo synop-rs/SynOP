@@ -289,8 +289,8 @@ impl NativeDTensorSpec {
 /// N-D Distributed Tensor backed by per-rank local shards (`synop_dist::DTensor`).
 #[napi]
 pub struct NativeDTensor {
-    ctxs: Vec<Arc<ComputeContext>>,
-    inner: DTensor,
+    pub(super) ctxs: Vec<Arc<ComputeContext>>,
+    pub(super) inner: DTensor,
 }
 
 #[napi]

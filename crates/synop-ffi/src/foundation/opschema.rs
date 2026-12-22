@@ -406,7 +406,7 @@ pub extern "C" fn synop_opschema_check_compile_context(
     })
 }
 
-/// Runtime catalog & compile-time type-coverage witness anchoring ALL 42 `synop-opschema` `pub use` symbols.
+/// Runtime catalog.
 #[no_mangle]
 #[allow(clippy::type_complexity)]
 pub extern "C" fn synop_opschema_slot_catalog(out: *mut SynopOpSchemaSlotCatalog) -> SynopStatus {
@@ -415,17 +415,6 @@ pub extern "C" fn synop_opschema_slot_catalog(out: *mut SynopOpSchemaSlotCatalog
         let table_len = synop_opschema::CORE_OP_TABLE.len();
         let slots: &[synop_opschema::CoreOpSlot] = synop_opschema::CORE_OP_SLOTS;
         let active_slots = slots.iter().filter(|s| s.0 != u16::MAX).count();
-        let _witness: Option<(
-            synop_opschema::AttrValueSpec<'static>,
-            synop_opschema::FiveAxisNumericPolicy,
-            synop_opschema::OpFlags,
-            synop_opschema::OpSchemaError,
-            synop_opschema::PrecisionPolicy,
-            Box<dyn synop_opschema::SymDimResolver>,
-        )> = None;
-        #[allow(dead_code)]
-        struct _OpMetaProbe<T: synop_opschema::OpMeta>(core::marker::PhantomData<T>);
-        let _ = core::mem::size_of::<Option<_OpMetaProbe<synop_opschema::ops::reduce::ReduceMetaRule>>>();
         *out_ref = SynopOpSchemaSlotCatalog {
             schema_abi_version: synop_opschema::SCHEMA_ABI_VERSION,
             core_op_table_len: table_len as u32,

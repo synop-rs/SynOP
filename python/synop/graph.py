@@ -2,37 +2,37 @@
 
 from __future__ import annotations
 
-from synop._core import graph as _g
+from synop._core import graph as _graph
 
-ValueId = _g.ValueId
-IrGraph = _g.IrGraph
-GraphBuilder = _g.GraphBuilder
-TracedTensor = _g.TracedTensor
-GraphTracer = _g.GraphTracer
-PassReport = _g.PassReport
-MemoryPlan = _g.MemoryPlan
-PointsToAliasDb = _g.PointsToAliasDb
-SymbolicGuardCache = _g.SymbolicGuardCache
-GraphExecutor = _g.GraphExecutor
-TieredJitEngine = _g.TieredJitEngine
-LoopedGraphRunner = _g.LoopedGraphRunner
-SymExpr = _g.SymExpr
-SymEngine = _g.SymEngine
-cse_pass = _g.cse_pass
-dce_pass = _g.dce_pass
-fusion_pass = _g.fusion_pass
-general_fusion_pass = _g.general_fusion_pass
-optimize_graph = _g.optimize_graph
-optimize_graph_general = _g.optimize_graph_general
-save_aot_container = _g.save_aot_container
-load_aot_container = _g.load_aot_container
-build_mse_backward_graph = _g.build_mse_backward_graph
-build_ce_backward_graph = _g.build_ce_backward_graph
-verify_spirv_binary = _g.verify_spirv_binary
-resolve_graph_dispatch = _g.resolve_graph_dispatch
-list_codegen_targets = _g.list_codegen_targets
-emit_x86_64_avx2_add_kernel = _g.emit_x86_64_avx2_add_kernel
-list_attention_mask_predicates = _g.list_attention_mask_predicates
+ValueId = _graph.ValueId
+IrGraph = _graph.IrGraph
+GraphBuilder = _graph.GraphBuilder
+TracedTensor = _graph.TracedTensor
+GraphTracer = _graph.GraphTracer
+PassReport = _graph.PassReport
+MemoryPlan = _graph.MemoryPlan
+PointsToAliasDb = _graph.PointsToAliasDb
+SymbolicGuardCache = _graph.SymbolicGuardCache
+GraphExecutor = _graph.GraphExecutor
+TieredJitEngine = _graph.TieredJitEngine
+LoopedGraphRunner = _graph.LoopedGraphRunner
+SymExpr = _graph.SymExpr
+SymEngine = _graph.SymEngine
+cse_pass = _graph.cse_pass
+dce_pass = _graph.dce_pass
+fusion_pass = _graph.fusion_pass
+general_fusion_pass = _graph.general_fusion_pass
+optimize_graph = _graph.optimize_graph
+optimize_graph_general = _graph.optimize_graph_general
+save_aot_container = _graph.save_aot_container
+load_aot_container = _graph.load_aot_container
+build_mse_backward_graph = _graph.build_mse_backward_graph
+build_ce_backward_graph = _graph.build_ce_backward_graph
+verify_spirv_binary = _graph.verify_spirv_binary
+resolve_graph_dispatch = _graph.resolve_graph_dispatch
+list_codegen_targets = _graph.list_codegen_targets
+emit_x86_64_avx2_add_kernel = _graph.emit_x86_64_avx2_add_kernel
+list_attention_mask_predicates = _graph.list_attention_mask_predicates
 
 __all__ = [
     "ValueId",

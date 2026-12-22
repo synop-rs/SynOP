@@ -369,12 +369,5 @@ pub(super) fn opschema_slot_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py,
     d.set_item("region_id_bytes", std::mem::size_of::<synop_opschema::RegionId>())?;
     d.set_item("sharding_spec_id_bytes", std::mem::size_of::<synop_opschema::ShardingSpecId>())?;
     d.set_item("sym_dim_id_bytes", std::mem::size_of::<synop_opschema::SymDimId>())?;
-    let _: Option<(
-        synop_opschema::AttrValueSpec<'static>,
-        synop_opschema::OpSchemaError,
-        Box<dyn synop_opschema::SymDimResolver>,
-    )> = None;
-    struct _OpMetaProbe<T: synop_opschema::OpMeta>(std::marker::PhantomData<T>);
-    let _ = std::mem::size_of::<Option<_OpMetaProbe<synop_opschema::ops::reduce::ReduceMetaRule>>>();
     Ok(d)
 }

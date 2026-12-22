@@ -280,7 +280,7 @@ impl NativeForwardDualGuard {
         ForwardDualGuard::current_level().map(DiffLevelId::raw)
     }
 
-    /// Enters `depth` nested forward-AD dual levels and validates stack guard lifecycle.
+ /// Enters `depth` nested forward-AD dual levels and validates stack guard lifecycle.
     #[napi]
     pub fn verify_nested_enter(depth: Option<u32>) -> Result<u32> {
         let d = depth.unwrap_or(1) as usize;

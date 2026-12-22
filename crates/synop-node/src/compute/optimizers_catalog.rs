@@ -375,49 +375,6 @@ pub fn compute_kernel_catalog() -> ComputeKernelCatalog {
         synop_compute::nerf_volume_render_fwd_tensor,
     );
     // Compile-time anchor for backend, allocator, flash-attention port, RNG & domain types.
-    let _: Option<(
-        synop_compute::BackendCapabilities,
-        synop_compute::BroadcastPlan,
-        synop_compute::CachingAllocator,
-        synop_compute::CameraIntrinsics,
-        synop_compute::ComputeContext,
-        synop_compute::ComputeError,
-        synop_compute::ComputeResult<()>,
-        synop_compute::CpuBackend,
-        synop_compute::CudaBackend,
-        synop_compute::DbScaleKind,
-    )> = None;
-    let _: Option<(
-        synop_compute::DomainDispatchMode,
-        synop_compute::DomainRoute,
-        synop_compute::DynamicLibFlashAttnPort,
-        synop_compute::ExternalFlashAttnCFn,
-        synop_compute::FlashAttnExecReceipt,
-        synop_compute::FlashAttnTileConfig,
-        synop_compute::GeneratorState,
-        synop_compute::GridPaddingMode,
-        synop_compute::HashGridConfig,
-        synop_compute::MelScaleKind,
-    )> = None;
-    let _: Option<(
-        synop_compute::DeviceNumericStatus,
-        synop_compute::Finite,
-        synop_compute::FiniteGuardPolicy,
-        synop_compute::MaskSafe,
-        synop_compute::NumericStatusSnapshot,
-        synop_compute::TypedTensor<synop_compute::Finite>,
-        synop_compute::TypedTensor<synop_compute::MaskSafe>,
-        synop_compute::TypedTensor<synop_compute::Unverified>,
-        synop_compute::Unverified,
-        synop_compute::PhiloxSampler,
-        synop_compute::PooledBuffer,
-        synop_compute::ProjectedSplatSet,
-        synop_compute::ServiceInitMap,
-        synop_compute::StftConfig,
-        synop_compute::StftPadMode,
-        Box<dyn synop_compute::ComputeBackend>,
-        Box<dyn synop_compute::ExternalFlashAttnPort>,
-    )> = None;
 
     let _typed_ops: (
         fn(

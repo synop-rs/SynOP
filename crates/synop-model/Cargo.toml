@@ -11,6 +11,7 @@ description = "SynOP Layer 4: Model Organization, Frozen Multi-Net Topology, Zer
 synop-dtype = { path = "../synop-dtype", features = ["std"] }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
+synop-graph = { path = "../synop-graph" }
 synop-io = { path = "../synop-io" }
 synop-nn = { path = "../synop-nn" }
 synop-vision = { path = "../synop-vision" }

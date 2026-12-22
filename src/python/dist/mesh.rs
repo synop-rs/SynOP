@@ -98,7 +98,7 @@ pub struct PyDeviceMesh {
 
 #[pymethods]
 impl PyDeviceMesh {
-    /// Initializes an N-D in-process CPU `DeviceMesh` (`prod(mesh_shape)` ranks).
+ /// Initializes an N-D in-process CPU `DeviceMesh` (`prod(mesh_shape)` ranks).
     #[staticmethod]
     fn in_process(mesh_shape: Vec<usize>, dim_names: Vec<String>) -> PyResult<Self> {
         let world_size: usize = mesh_shape.iter().try_fold(1usize, |acc, &d| {
@@ -185,7 +185,7 @@ impl PyPipelineSchedule1F1B {
         Ok(Self { inner })
     }
 
-    /// Returns `(actions, peak_in_flight)` where each action is `("forward" | "backward", microbatch_id)`.
+ /// Returns `(actions, peak_in_flight)` where each action is `("forward" | "backward", microbatch_id)`.
     fn stage_schedule(&self, stage_idx: usize) -> PyResult<(Vec<(&'static str, usize)>, usize)> {
         let (actions, peak) = self.inner.stage_schedule(stage_idx).map_err(dist_err)?;
         let py_actions = actions

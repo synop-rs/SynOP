@@ -2,37 +2,46 @@
 
 from __future__ import annotations
 
-from synop._core import dist as _d
+from synop._core import dist as _dist
 
-NCCL_SPLIT_NOCOLOR = _d.NCCL_SPLIT_NOCOLOR
-Placement = _d.Placement
-DeviceMesh = _d.DeviceMesh
-DTensor = _d.DTensor
-PipelineSchedule1F1B = _d.PipelineSchedule1F1B
-MagiSparseDispatchPlan = _d.MagiSparseDispatchPlan
-FullyShardConfig = _d.FullyShardConfig
-FullyShardedModel = _d.FullyShardedModel
-FsdpShardedParam = _d.FsdpShardedParam
-CommStreamPool = _d.CommStreamPool
-ColwiseParallelLinear = _d.ColwiseParallelLinear
-RowwiseParallelLinear = _d.RowwiseParallelLinear
-TensorParallelMlp = _d.TensorParallelMlp
-RingAttentionCp = _d.RingAttentionCp
-UlyssesAllToAllCp = _d.UlyssesAllToAllCp
-MagiSparseCpEngine = _d.MagiSparseCpEngine
-MoEAllToAllDispatcher = _d.MoEAllToAllDispatcher
-LatentMoEAllToAllDispatcher = _d.LatentMoEAllToAllDispatcher
-DdpGroup = _d.DdpGroup
-distribute_tensor = _d.distribute_tensor
-plan_magisparse_cp = _d.plan_magisparse_cp
-analyze_hierarchical_kv_exchange = _d.analyze_hierarchical_kv_exchange
-nccl_available = _d.nccl_available
-nccl_abi_info = _d.nccl_abi_info
-zero_bubble_pp_bubble_fraction = _d.zero_bubble_pp_bubble_fraction
-dualpipe_bubble_fraction = _d.dualpipe_bubble_fraction
-interleaved_1f1b_bubble_fraction = _d.interleaved_1f1b_bubble_fraction
-zigzag_chunk_pair = _d.zigzag_chunk_pair
-auto_sharding_dp_tp_mlp_comm_bytes = _d.auto_sharding_dp_tp_mlp_comm_bytes
+NCCL_SPLIT_NOCOLOR = _dist.NCCL_SPLIT_NOCOLOR
+Placement = _dist.Placement
+DeviceMesh = _dist.DeviceMesh
+DTensor = _dist.DTensor
+PipelineSchedule1F1B = _dist.PipelineSchedule1F1B
+MagiSparseDispatchPlan = _dist.MagiSparseDispatchPlan
+FullyShardConfig = _dist.FullyShardConfig
+FullyShardedModel = _dist.FullyShardedModel
+FsdpShardedParam = _dist.FsdpShardedParam
+CommStreamPool = _dist.CommStreamPool
+ColwiseParallelLinear = _dist.ColwiseParallelLinear
+RowwiseParallelLinear = _dist.RowwiseParallelLinear
+TensorParallelMlp = _dist.TensorParallelMlp
+RingAttentionCp = _dist.RingAttentionCp
+UlyssesAllToAllCp = _dist.UlyssesAllToAllCp
+MagiSparseCpEngine = _dist.MagiSparseCpEngine
+MoEAllToAllDispatcher = _dist.MoEAllToAllDispatcher
+LatentMoEAllToAllDispatcher = _dist.LatentMoEAllToAllDispatcher
+DdpGroup = _dist.DdpGroup
+distribute_tensor = _dist.distribute_tensor
+plan_magisparse_cp = _dist.plan_magisparse_cp
+analyze_hierarchical_kv_exchange = _dist.analyze_hierarchical_kv_exchange
+nccl_available = _dist.nccl_available
+nccl_abi_info = _dist.nccl_abi_info
+zero_bubble_pp_bubble_fraction = _dist.zero_bubble_pp_bubble_fraction
+dualpipe_bubble_fraction = _dist.dualpipe_bubble_fraction
+interleaved_1f1b_bubble_fraction = _dist.interleaved_1f1b_bubble_fraction
+zigzag_chunk_pair = _dist.zigzag_chunk_pair
+auto_sharding_dp_tp_mlp_comm_bytes = _dist.auto_sharding_dp_tp_mlp_comm_bytes
+RuntimeSystemProfile = _dist.RuntimeSystemProfile
+DTypeResolutionReport = _dist.DTypeResolutionReport
+resolve_dtype_rank = _dist.resolve_dtype_rank
+negotiate_cluster_dtype = _dist.negotiate_cluster_dtype
+resolve_nvfp4 = _dist.resolve_nvfp4
+PdDisaggregationCoordinator = _dist.PdDisaggregationCoordinator
+CfgParallelExecutor = _dist.CfgParallelExecutor
+HybridUlyssesRingCp = _dist.HybridUlyssesRingCp
+reshard_learner_to_rollout = _dist.reshard_learner_to_rollout
 
 __all__ = [
     "NCCL_SPLIT_NOCOLOR",
@@ -64,4 +73,13 @@ __all__ = [
     "interleaved_1f1b_bubble_fraction",
     "zigzag_chunk_pair",
     "auto_sharding_dp_tp_mlp_comm_bytes",
+    "RuntimeSystemProfile",
+    "DTypeResolutionReport",
+    "resolve_dtype_rank",
+    "negotiate_cluster_dtype",
+    "resolve_nvfp4",
+    "PdDisaggregationCoordinator",
+    "CfgParallelExecutor",
+    "HybridUlyssesRingCp",
+    "reshard_learner_to_rollout",
 ]

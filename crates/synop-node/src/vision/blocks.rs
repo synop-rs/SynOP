@@ -2,34 +2,13 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use synop_nn::SplitMix64;
 use synop_vision::{
-    AdaptiveAvgPool2d,
-    AvgPool2d,
-    BatchNorm1d,
-    BatchNorm2d,
-    Conv1d,
-    Conv2d,
     ConvNeXtBlock,
-    DropPath,
-    Dropout2d,
     FeaturePyramidNetwork,
-    GridPaddingMode,
-    GroupNorm,
-    InstanceNorm2d,
-    LayerNorm,
     LayerScale2d,
-    MaxPool2d,
     MbConvBlock,
-    Pad2d,
-    PadMode,
     PatchEmbed2d,
-    PixelShuffle,
-    PixelUnshuffle,
     SqueezeExcite2d,
     SwinTransformerBlock,
-    Upsample2d,
-    VisionPipeline,
-    VisionTransformOp,
-    VisionTransforms,
     VitVisionBlock,
 };
 use crate::{compute_err, cpu_ctx, NativeTensor};
@@ -359,39 +338,6 @@ pub struct VisionLayerCatalog {
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn vision_layer_catalog() -> VisionLayerCatalog {
-    let _witness: Option<(
-        (
-            AdaptiveAvgPool2d,
-            AvgPool2d,
-            BatchNorm1d,
-            BatchNorm2d,
-            Conv1d,
-            Conv2d,
-            DropPath,
-            Dropout2d,
-        ),
-        (
-            GroupNorm,
-            InstanceNorm2d,
-            LayerNorm,
-            MaxPool2d,
-            Pad2d,
-            PixelShuffle,
-            PixelUnshuffle,
-            Upsample2d,
-        ),
-        (
-            ConvNeXtBlock,
-            FeaturePyramidNetwork,
-            LayerScale2d,
-            MbConvBlock,
-            PatchEmbed2d,
-            SqueezeExcite2d,
-            SwinTransformerBlock,
-            VitVisionBlock,
-        ),
-        (GridPaddingMode, PadMode, VisionPipeline, VisionTransformOp, VisionTransforms),
-    )> = None;
 
     VisionLayerCatalog {
         exported_symbol_count: 43,

@@ -11,9 +11,9 @@ use napi_derive::napi;
 
 use synop_framework::{
     clip_grad_norm_l2 as rust_clip_grad_norm_l2, Callback, CallbackAction, CallbackChain,
-    CheckpointMeta, CheckpointPort, CheckpointSnapshot, FrameworkError, FrameworkResult,
-    GradAccumController, HistoryCallback, InMemoryCheckpointStore, MetricMap, StepSummary,
-    TrainConfig, TrainEvent, TrainRunSummary,
+    CheckpointMeta, CheckpointPort, CheckpointSnapshot, DiagnosticsCallback,
+    DiagnosticsCallbackConfig, FrameworkError, GradAccumController, HistoryCallback,
+    InMemoryCheckpointStore, MetricMap, StepSummary, TrainConfig, TrainEvent, TrainRunSummary,
 };
 
 fn fw_err(e: FrameworkError) -> Error {
@@ -522,6 +522,68 @@ impl NativeTrainRunSummary {
     }
 }
 
+#[napi]
+pub struct NativeDiagnosticsCallback {
+    inner: Arc<DiagnosticsCallback>,
+}
+
+#[napi]
+impl NativeDiagnosticsCallback {
+    #[napi(constructor)]
+    pub fn new(
+        model_name: Option<String>,
+        every_n_steps: Option<u32>,
+        max_history: Option<u32>,
+        spike_z_threshold: Option<f64>,
+        stop_on_critical: Option<bool>,
+    ) -> Self {
+        let cfg = DiagnosticsCallbackConfig {
+            model_name: model_name.unwrap_or_else(|| "synop_model".to_owned()),
+            every_n_steps: every_n_steps.unwrap_or(1).max(1) as usize,
+            max_history: max_history.unwrap_or(128).max(1) as usize,
+            spike_z_threshold: spike_z_threshold.unwrap_or(4.5),
+            stop_on_critical: stop_on_critical.unwrap_or(false),
+        };
+        Self { inner: DiagnosticsCallback::new(cfg) }
+    }
+
+    #[napi]
+    pub fn on_step_end(&self, step: u32, metric_keys: Vec<String>, metric_vals: Vec<f64>) -> Result<String> {
+        let mut mm = MetricMap::new();
+        for (k, v) in metric_keys.into_iter().zip(metric_vals.into_iter()) {
+            mm.insert(k, v);
+        }
+        let act = self
+            .inner
+            .on_event(TrainEvent::StepEnd { step: step as usize, metrics: &mm })
+            .map_err(fw_err)?;
+        Ok(match act {
+            CallbackAction::Continue => "continue".to_owned(),
+            CallbackAction::StopTraining => "stop".to_owned(),
+        })
+    }
+
+    #[napi(getter)]
+    pub fn snapshot_count(&self) -> u32 {
+        self.inner.snapshot_history().len() as u32
+    }
+
+    #[napi]
+    pub fn export_latest_json(&self) -> Option<String> {
+        self.inner.export_latest_json()
+    }
+
+    #[napi]
+    pub fn export_latest_markdown(&self) -> Option<String> {
+        self.inner.export_latest_markdown()
+    }
+
+    #[napi]
+    pub fn export_latest_html(&self) -> Option<String> {
+        self.inner.export_latest_html()
+    }
+}
+
 #[napi(object)]
 pub struct FrameworkRuntimeCatalogInfo {
     pub callback_actions: Vec<String>,
@@ -529,24 +591,10 @@ pub struct FrameworkRuntimeCatalogInfo {
     pub exported_symbol_count: u32,
 }
 
-/// Enumerates `synop-framework` core runtime types and compile-time anchors all 17 `pub use` symbols.
+/// Enumerates `synop-framework` core runtime types.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn framework_runtime_catalog() -> FrameworkRuntimeCatalogInfo {
-    let _: Option<(
-        FrameworkResult<StepSummary>,
-        FrameworkResult<TrainRunSummary>,
-        FrameworkResult<CallbackAction>,
-        Box<dyn Callback>,
-        Box<dyn CheckpointPort>,
-        CheckpointMeta,
-        CheckpointSnapshot,
-        TrainConfig,
-        GradAccumController,
-        HistoryCallback,
-        InMemoryCheckpointStore,
-        MetricMap,
-    )> = None;
     FrameworkRuntimeCatalogInfo {
         callback_actions: vec![
             format!("{:?}", CallbackAction::Continue),

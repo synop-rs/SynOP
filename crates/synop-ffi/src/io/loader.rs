@@ -6,7 +6,7 @@ use std::sync::Arc;
 use synop_compute::DenseTensor;
 use synop_io::{
     build_sample_indices as rust_build_sample_indices, DataLoaderConfig, GgufMetaValue,
-    GgufTensorInfo, MapDataset, MmapFile, ParallelDataLoader, SamplerKind, VecDataset,
+    GgufTensorInfo, MmapFile, ParallelDataLoader, SamplerKind, VecDataset,
     GGML_TYPE_BF16, GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_IQ2_XXS, GGML_TYPE_Q4_0,
     GGML_TYPE_Q4_K, GGML_TYPE_Q5_K, GGML_TYPE_Q6_K, GGML_TYPE_Q8_0,
 };
@@ -297,7 +297,7 @@ pub extern "C" fn synop_io_parallel_batch_indices(
 // 5. Full 29/29 `synop-io` `pub use` Format Catalog & Type Witness
 // ============================================================================
 
-/// Live Layer 2 I/O format metadata & compile-time type-coverage witness anchoring all 29
+/// Live Layer 2 I/O format metadata metadata for
 /// `synop-io` `pub use` symbols.
 #[no_mangle]
 #[allow(clippy::type_complexity)]
@@ -315,11 +315,6 @@ pub extern "C" fn synop_io_format_catalog(out: *mut SynopIoFormatCatalog) -> Syn
             &[(&str, &DenseTensor)],
             &synop_compute::ComputeContext,
         ) -> synop_io::IoResult<Vec<u8>> = synop_io::serialize_safetensors;
-        let _witness: Option<(
-            synop_io::IoResult<()>,
-            synop_io::ParallelDataLoaderIter<Vec<f32>>,
-            MapDataset<VecDataset<f32>, fn(usize, f32) -> f32, f32>,
-        )> = None;
         *out_ref = SynopIoFormatCatalog {
             ggml_type_f32: GGML_TYPE_F32,
             ggml_type_f16: GGML_TYPE_F16,

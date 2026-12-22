@@ -153,13 +153,13 @@ impl NativeDiagnosticsSuite {
         self.inner.is_none()
     }
 
-    /// Deterministically releases all Rust-side diagnostic buffers and history (idempotent).
+ /// Deterministically releases all Rust-side diagnostic buffers and history (idempotent).
     #[napi]
     pub fn dispose(&mut self) {
         self.inner = None;
     }
 
-    /// Sets the active step index for the pending snapshot.
+ /// Sets the active step index for the pending snapshot.
     #[napi]
     pub fn set_step(&mut self, step: i64) -> Result<()> {
         let step_u64 = parse_step(step)?;
@@ -169,7 +169,7 @@ impl NativeDiagnosticsSuite {
         Ok(())
     }
 
-    /// Sets an optional gradient-clipping threshold for clip-saturation detection.
+ /// Sets an optional gradient-clipping threshold for clip-saturation detection.
     #[napi]
     pub fn set_grad_clip_threshold(&mut self, threshold: Option<f64>) -> Result<()> {
         let inner = self.inner_mut()?;
@@ -178,8 +178,8 @@ impl NativeDiagnosticsSuite {
         Ok(())
     }
 
-    /// Records a layer's weights (and optional 2D shape, gradients, activations, parameter updates)
-    /// into the current diagnostics step.
+ /// Records a layer's weights (and optional 2D shape, gradients, activations, parameter updates)
+ /// into the current diagnostics step.
     #[napi]
     #[allow(clippy::too_many_arguments)]
     pub fn observe_layer(
@@ -215,7 +215,7 @@ impl NativeDiagnosticsSuite {
         Ok(())
     }
 
-    /// Records a layer's [`JacobianSpectrumInfo`] into the current diagnostics step.
+ /// Records a layer's [`JacobianSpectrumInfo`] into the current diagnostics step.
     #[napi]
     pub fn record_jacobian(
         &mut self,
@@ -233,7 +233,7 @@ impl NativeDiagnosticsSuite {
         Ok(())
     }
 
-    /// Records all layers from a [`DynamicalIsometryProfileInfo`] into the current step.
+ /// Records all layers from a [`DynamicalIsometryProfileInfo`] into the current step.
     #[napi]
     pub fn record_isometry_profile(
         &mut self,
@@ -267,7 +267,7 @@ impl NativeDiagnosticsSuite {
         Ok(())
     }
 
-    /// Records a [`GradCheckReportInfo`] into the current diagnostics step.
+ /// Records a [`GradCheckReportInfo`] into the current diagnostics step.
     #[napi]
     pub fn record_grad_check(
         &mut self,
@@ -297,7 +297,7 @@ impl NativeDiagnosticsSuite {
         Ok(())
     }
 
-    /// Records an [`AdjointCheckReportInfo`] into the current diagnostics step.
+ /// Records an [`AdjointCheckReportInfo`] into the current diagnostics step.
     #[napi]
     pub fn record_adjoint_check(
         &mut self,
@@ -324,8 +324,8 @@ impl NativeDiagnosticsSuite {
         Ok(())
     }
 
-    /// Commits the current pending observations as a snapshot and clears staging buffers for
-    /// the next step.
+ /// Commits the current pending observations as a snapshot and clears staging buffers for
+ /// the next step.
     #[napi]
     pub fn flush_step(&mut self, next_step: Option<i64>) -> Result<()> {
         let next_u64 = match next_step {
@@ -342,7 +342,7 @@ impl NativeDiagnosticsSuite {
         Ok(())
     }
 
-    /// Exports the latest diagnostics snapshot as strictly valid RFC 8259 JSON.
+ /// Exports the latest diagnostics snapshot as strictly valid RFC 8259 JSON.
     #[napi]
     pub fn to_json(&mut self) -> Result<String> {
         let inner = self.inner_mut()?;
@@ -350,7 +350,7 @@ impl NativeDiagnosticsSuite {
         inner.suite.export_latest_json().map_err(inspect_err)
     }
 
-    /// Exports the latest diagnostics snapshot as GitHub-Flavored Markdown.
+ /// Exports the latest diagnostics snapshot as GitHub-Flavored Markdown.
     #[napi]
     pub fn to_markdown(&mut self) -> Result<String> {
         let inner = self.inner_mut()?;
@@ -358,7 +358,7 @@ impl NativeDiagnosticsSuite {
         inner.suite.export_latest_markdown().map_err(inspect_err)
     }
 
-    /// Exports the latest diagnostics snapshot as a self-contained interactive SVG HTML5 dashboard.
+ /// Exports the latest diagnostics snapshot as a self-contained interactive SVG HTML5 dashboard.
     #[napi]
     pub fn to_html(&mut self) -> Result<String> {
         let inner = self.inner_mut()?;
@@ -366,7 +366,7 @@ impl NativeDiagnosticsSuite {
         inner.suite.export_latest_html().map_err(inspect_err)
     }
 
-    /// Returns `true` if any finding in the latest diagnostics snapshot has `CRITICAL` severity.
+ /// Returns `true` if any finding in the latest diagnostics snapshot has `CRITICAL` severity.
     #[napi]
     pub fn has_critical(&mut self) -> Result<bool> {
         let inner = self.inner_mut()?;

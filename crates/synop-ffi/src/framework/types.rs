@@ -192,7 +192,7 @@ pub struct SynopTrainRunSummaryInfo {
     pub _pad0: [u8; 3],
 }
 
-/// C99 POD runtime catalog anchoring all 17 `synop-framework` root `pub use` symbols
+/// C99 POD runtime catalog
 /// (`32` bytes, `align(4)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]

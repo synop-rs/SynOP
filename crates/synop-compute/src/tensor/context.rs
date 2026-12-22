@@ -7,9 +7,9 @@ use std::sync::{Arc, RwLock};
 
 use synop_dtype::{validate_slice_f32, NonFiniteError};
 use synop_hal::{
-    CompiledKernel, CpuDevice, CudaBlasService, CudaDevice, CudaFftService, DeviceHandle,
-    DeviceKind, ExecutionContext, ExecutionStream, HalError, HardwareDevice, KernelSpec,
-    StreamLeaseKind, StreamPriority,
+    CompiledKernel, CpuDevice, CudaBlasService, CudaDevice, CudaFftService, CudaQuantGemvEngine,
+    CudaVmmService, DeviceHandle, DeviceKind, ExecutionContext, ExecutionStream, HalError,
+    HardwareDevice, KernelSpec, StreamLeaseKind, StreamPriority, enumerate_all_devices,
 };
 use synop_opschema::OpSchemaError;
 
@@ -375,6 +375,37 @@ impl ComputeContext {
             services.insert(fft);
         }
         Self::from_device_with_services(dev, StreamPriority::High, services)
+    }
+
+    /// Probes every available hardware device across CPU, CUDA, ROCm, Metal, Vulkan, TPU (PJRT),
+    /// and dynamically registered OOT/NPU plugins via `synop_hal::enumerate_all_devices`.
+    pub fn enumerate_available_devices() -> ComputeResult<Vec<Arc<dyn HardwareDevice>>> {
+        Ok(enumerate_all_devices()?)
+    }
+
+    /// Lazily initializes and caches the CUDA Virtual Memory Management service (`CudaVmmService`)
+    /// when this context targets a CUDA device; returns `Ok(None)` on non-CUDA devices.
+    pub fn cuda_vmm_service(&self) -> ComputeResult<Option<Arc<CudaVmmService>>> {
+        let Some(cuda_dev) = self.service_ref::<CudaDevice>() else {
+            return Ok(None);
+        };
+        let dev = Arc::clone(cuda_dev);
+        let svc = self.get_or_init_service::<CudaVmmService, _>(move |_| Ok(CudaVmmService::new(&dev)?))?;
+        Ok(Some(svc))
+    }
+
+    /// Lazily compiles (via NVRTC) and caches the fused GPU quantized GEMV engine
+    /// (`CudaQuantGemvEngine`: Q4_0, Q4_K, MXFP4, BitNet158) on CUDA devices; returns `Ok(None)`
+    /// on non-CUDA devices.
+    pub fn cuda_quant_gemv_engine(&self) -> ComputeResult<Option<Arc<CudaQuantGemvEngine>>> {
+        let Some(cuda_dev) = self.service_ref::<CudaDevice>() else {
+            return Ok(None);
+        };
+        let dev = Arc::clone(cuda_dev);
+        let engine = self.get_or_init_service::<CudaQuantGemvEngine, _>(move |_| {
+            Ok(Arc::new(CudaQuantGemvEngine::compile(dev.as_ref())?))
+        })?;
+        Ok(Some(engine))
     }
 
     pub fn device(&self) -> &Arc<dyn HardwareDevice> {

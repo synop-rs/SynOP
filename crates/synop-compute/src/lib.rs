@@ -45,6 +45,7 @@ pub use domains::{
 pub use backend::{
     copy_back_inplace, matmul_typed, quant_matmul, resolve_dispatch_mode, resolve_domain_route,
     shared_cpu_bridge_ctx, BackendCapabilities, BackendRegistry, ComputeBackend, CpuBackend,
+    MetalBackend, RocmBackend, TpuBackend, VulkanBackend,
     CudaBackend, DomainDispatchMode, DomainRoute,
 };
 pub use dlm_and_device_ops::{

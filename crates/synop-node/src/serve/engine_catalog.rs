@@ -7,21 +7,11 @@ use synop_dtype::PhiloxKey;
 use synop_model::{ActionSafetyBounds, ModelExecutor, NetRole};
 use synop_nn::{DiscreteDiffusionScheduler, Embedding, NoiseFlowScheduler, SplitMix64, TensorPacket};
 use synop_serve::{
-    AsyncWakeHandle, AutoregressivePipeline, BoundedTelemetryRing, ContinuousBatchScheduler,
-    DecodeStepItem, DefaultServingAttentionEngine, DenoisingFlowPipeline, DisaggRole,
+    AsyncWakeHandle, AutoregressivePipeline, BoundedTelemetryRing, ContinuousBatchScheduler, DefaultServingAttentionEngine, DenoisingFlowPipeline, DisaggRole,
     DiscreteDiffusionMode, DiscreteDiffusionPipeline, EncoderPipeline, EncoderPoolingMode,
-    EngineCoreQueue, InFlightKvTransfer, KvBlockTable, KvLayerTelemetryRec,
-    KvLayerTransferRequest, KvPageEntry, KvQuantKind, KvRewindReceipt, LogitProcessorChain,
-    LookaheadPrefetchTicket, MSA2_OFFLOAD_BLOCK_TOKENS, MSA2_OFFLOAD_HEAD_DIM,
-    MSA2_OFFLOAD_PAGE_BYTES, OffloadPrefetchStats, OffloadedKvPage, OnlineSeqRecord,
-    PageLeaseGuard, PageLeaseKind, PagedBlockLease, PagedDecodeRequest, PagedKvBlockTable,
-    PeerAbortReport, PipelineKind, PipelineRegistry, PrefillChunkItem, PrefixCacheMetrics,
-    PrefixMatchResult, RadixEdgeKey, RadixEvictionGuard, RealtimeControlPipeline,
-    RemoteKvAdmitItem, ReqId, RequestId, SampledTokenOutcome, SamplingParams, SeqExecPhase,
-    SeqLayerReady, ServeResult, ServingAttentionBackend, ServingAttnStrategy, ServingEngine,
-    ServingPipeline, ServingRequest, ServingResponse, ServingTransportPort, SgmvBatchDescriptor,
-    SgmvSegmentEntry, SpecTreeCandidate, SpecVerifyOutcome, StatelessTokenSampler,
-    StepSchedulePlan, StopCriteriaEvaluator, TokenBudgetPlanner, VerifiedRemoteSlabGrant,
+    EngineCoreQueue, KvLayerTelemetryRec, KvQuantKind, LogitProcessorChain, MSA2_OFFLOAD_BLOCK_TOKENS, MSA2_OFFLOAD_HEAD_DIM,
+    MSA2_OFFLOAD_PAGE_BYTES, PageLeaseKind, PipelineKind, PipelineRegistry, RealtimeControlPipeline, ReqId, RequestId, SamplingParams, ServeResult, ServingAttnStrategy, ServingEngine,
+    ServingPipeline, ServingRequest, ServingResponse, StatelessTokenSampler, StopCriteriaEvaluator, TokenBudgetPlanner,
     WaitOutcome, WorldRolloutPipeline, monotonic_now_ns as rust_monotonic_now_ns,
 };
 
@@ -466,44 +456,10 @@ pub struct ServeEnumCatalogInfo {
     pub wait_outcomes: Vec<String>,
 }
 
-/// Enumerates all `synop-serve` KV/page/scheduler enums & compile-time anchors all 122 `pub use` types.
+/// Enumerates all `synop-serve` KV/page/scheduler enums.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn serve_enum_catalog() -> ServeEnumCatalogInfo {
-    let _: Option<(
-        DecodeStepItem,
-        InFlightKvTransfer,
-        KvBlockTable,
-        KvLayerTransferRequest,
-        KvPageEntry,
-        KvRewindReceipt,
-        LookaheadPrefetchTicket,
-        OffloadPrefetchStats,
-        OffloadedKvPage,
-        OnlineSeqRecord,
-        PageLeaseGuard,
-        PagedBlockLease,
-        PagedDecodeRequest,
-        PagedKvBlockTable,
-        PeerAbortReport,
-        PrefillChunkItem,
-        PrefixCacheMetrics,
-        PrefixMatchResult,
-        RadixEdgeKey,
-        RadixEvictionGuard,
-        RemoteKvAdmitItem,
-        SampledTokenOutcome,
-        SeqExecPhase,
-        SeqLayerReady,
-        SgmvBatchDescriptor,
-        SgmvSegmentEntry,
-        SpecTreeCandidate,
-        SpecVerifyOutcome,
-        StepSchedulePlan,
-        VerifiedRemoteSlabGrant,
-        Box<dyn ServingAttentionBackend>,
-        Box<dyn ServingTransportPort>,
-    )> = None;
     ServeEnumCatalogInfo {
         msa2_offload_block_tokens: MSA2_OFFLOAD_BLOCK_TOKENS as u32,
         msa2_offload_head_dim: MSA2_OFFLOAD_HEAD_DIM as u32,

@@ -48,6 +48,7 @@ pub use crate::core::state_and_online::{
     HybridSequenceState, OnlineSeqRecord, OnlineSequenceStateTable, OnlineSubgraphRecSysHook,
     PagedStatePool, RecurrentStateKind, StateSlotHandle, StateSnapshotToken,
 };
+pub use crate::exec::compiled_step::{CompiledServingRunner, ServingPdCoordinator};
 pub use crate::exec::disagg::{
     CoalescedPageRun, DisaggConfig, DisaggError, DisaggRole, DisaggregatedKvTransferPort,
     IDisaggregatedKvTransfer, InFlightKvTransfer, InProcessKvTransferBackend,

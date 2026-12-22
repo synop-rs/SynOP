@@ -2,13 +2,10 @@ use core::ptr::NonNull;
 use std::sync::Arc;
 
 use synop_inspect::{
-    ActivationStatsRecord, ActiveProbeSignature, ActiveSessionRegistry, AnalyzerPlugin,
-    AnalyzerPluginId, AttentionForensics, ChannelEqualizationPlan, CustomQuantMetrics,
-    DiagnosticFinding, GradConflictMetrics, GradSnrMetrics, GradTap, HessianSpectrumReport,
-    HwTelemetrySample, InspectResult, LayerQuantMetrics, MoeRoutingForensics, ParamDeltaMetrics,
-    ParamDistributionMetrics, ParamGeometryConfig, ParamSpectralMetrics, PluginRegistry,
-    ProbeSession, ProbeSessionId, ProbeStreamRecord, ProbeTapSink, ProbeWeaveDirective,
-    ProbeWeavePlan, QuantPathRecommendation, QuantRecommendationReport, SpikeForensics,
+    ActiveProbeSignature, ActiveSessionRegistry, GradTap,
+    HwTelemetrySample, InspectResult, ParamGeometryConfig, PluginRegistry,
+    ProbeSession, ProbeSessionId, ProbeStreamRecord, ProbeWeaveDirective,
+    ProbeWeavePlan,
     StepBoundaryMarker,
 };
 
@@ -509,7 +506,7 @@ pub extern "C" fn synop_inspect_plugin_registry_summaries(
 // 9. Live 53-Symbol Runtime Capability Catalog
 // ============================================================================
 
-/// Populates `SynopInspectRuntimeCatalog` with compile-time witness over all 53 `synop-inspect`
+/// Populates `SynopInspectRuntimeCatalog` over all 53 `synop-inspect`
 /// `pub use` symbols.
 #[no_mangle]
 #[allow(clippy::type_complexity)]
@@ -518,33 +515,6 @@ pub extern "C" fn synop_inspect_runtime_catalog(
 ) -> SynopStatus {
     ffi_guard(|| {
         let out_ref = require_non_null_mut(out, "out")?;
-        let _type_witness: Option<(
-            (
-                ActivationStatsRecord,
-                AttentionForensics,
-                ChannelEqualizationPlan,
-                CustomQuantMetrics,
-                DiagnosticFinding,
-                GradConflictMetrics,
-                GradSnrMetrics,
-                HessianSpectrumReport,
-                HwTelemetrySample,
-                InspectResult<()>,
-            ),
-            (
-                LayerQuantMetrics,
-                MoeRoutingForensics,
-                ParamDeltaMetrics,
-                ParamDistributionMetrics,
-                ParamSpectralMetrics,
-                QuantPathRecommendation,
-                QuantRecommendationReport,
-                SpikeForensics,
-                AnalyzerPluginId,
-                Box<dyn AnalyzerPlugin>,
-                Box<dyn ProbeTapSink>,
-            ),
-        )> = None;
         *out_ref = SynopInspectRuntimeCatalog {
             exported_symbol_count: 53,
             grad_tap_bytes: core::mem::size_of::<GradTap>() as u32,

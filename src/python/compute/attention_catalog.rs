@@ -409,27 +409,6 @@ pub(super) fn py_compute_kernel_catalog<'py>(py: Python<'py>) -> PyResult<Bound<
         synop_compute::flash_attn_fa4_blackwell_tcgen05_bf16 as fn(&_, &_) -> _,
     );
     let _ = _fns;
-    let _: Option<(
-        synop_compute::BackendCapabilities,
-        synop_compute::BroadcastPlan,
-        synop_compute::CachingAllocator,
-        synop_compute::ComputeResult<()>,
-        synop_compute::CpuBackend,
-        synop_compute::CudaBackend,
-        synop_compute::DeviceNumericStatus,
-        synop_compute::DomainDispatchMode,
-        synop_compute::DomainRoute,
-        synop_compute::DynamicLibFlashAttnPort,
-        synop_compute::ExternalFlashAttnCFn,
-        synop_compute::Finite,
-        synop_compute::FiniteGuardPolicy,
-        synop_compute::MaskSafe,
-        synop_compute::NumericStatusSnapshot,
-        synop_compute::TypedTensor<synop_compute::Finite>,
-        synop_compute::TypedTensor<synop_compute::MaskSafe>,
-        synop_compute::TypedTensor<synop_compute::Unverified>,
-        synop_compute::Unverified,
-    )> = None;
     let _typed_ops: (
         fn(
             &synop_compute::ComputeContext,
@@ -458,14 +437,5 @@ pub(super) fn py_compute_kernel_catalog<'py>(py: Python<'py>) -> PyResult<Bound<
         <synop_compute::Finite as synop_compute::NumericState>::NAME,
     );
     let _ = _typed_ops;
-    let _: Option<(
-        synop_compute::FlashAttnTileConfig,
-        synop_compute::GeneratorState,
-        synop_compute::PhiloxSampler,
-        synop_compute::PooledBuffer,
-        synop_compute::ServiceInitMap,
-        Box<dyn synop_compute::ComputeBackend>,
-        Box<dyn synop_compute::ExternalFlashAttnPort>,
-    )> = None;
     Ok(d)
 }

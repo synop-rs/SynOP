@@ -386,7 +386,7 @@ impl NativeLbfgs {
         self.inner.reset();
     }
 
-    /// Runs one Armijo backtracking L-BFGS step using JS callback `evalFn(x: number[]) -> { loss, grad }`.
+ /// Runs one Armijo backtracking L-BFGS step using JS callback `evalFn(x: number[]) -> { loss, grad }`.
     #[napi]
     pub fn step_closure(&mut self, x: Vec<f64>, eval_fn: JsFunction) -> Result<LbfgsStepResult> {
         let mut x_mut = x;
