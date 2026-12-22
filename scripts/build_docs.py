@@ -1738,6 +1738,30 @@ def generate_llms_full_txt(catalog: dict[str, Any]) -> str:
 
 SITE_CSS = """\
 :root {
+  /* Light Theme (Default): Warm Alabaster Editorial Paper + Burnished Copper + Deep Teal */
+  --bg: #f9f8f4;
+  --bg-elev: rgba(255, 255, 255, 0.90);
+  --bg-surface: #ffffff;
+  --bg-card: #ffffff;
+  --bg-code: #f3f1eb;
+  --border: #e5e1d8;
+  --border-strong: #cfc9bc;
+  --text: #15181d;
+  --text-muted: #565f6c;
+  --accent: #c4491b;
+  --accent-hover: #a63b14;
+  --accent-soft: rgba(196, 73, 27, 0.09);
+  --teal: #0f766e;
+  --teal-soft: rgba(15, 118, 110, 0.10);
+  --danger: #c43838;
+  --danger-soft: rgba(196, 56, 56, 0.09);
+  --grid-dot: rgba(21, 24, 29, 0.07);
+  --shadow: 0 12px 30px rgba(21, 24, 29, 0.07);
+  --radius: 11px;
+  --font-sans: "Plus Jakarta Sans", "Inter", "Noto Sans KR", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+[data-theme="dark"] {
   /* Dark Theme: Deep Neutral Carbon + Forged Rust Copper + Precision Teal */
   --bg: #0b0d10;
   --bg-elev: rgba(15, 18, 22, 0.88);
@@ -1757,30 +1781,6 @@ SITE_CSS = """\
   --danger-soft: rgba(224, 82, 82, 0.12);
   --grid-dot: rgba(255, 255, 255, 0.055);
   --shadow: 0 18px 40px rgba(0, 0, 0, 0.42);
-  --radius: 11px;
-  --font-sans: "Plus Jakarta Sans", "Inter", "Noto Sans KR", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-[data-theme="light"] {
-  /* Light Theme: Warm Alabaster Editorial Paper + Burnished Copper + Deep Teal */
-  --bg: #f9f8f4;
-  --bg-elev: rgba(255, 255, 255, 0.90);
-  --bg-surface: #ffffff;
-  --bg-card: #ffffff;
-  --bg-code: #f3f1eb;
-  --border: #e5e1d8;
-  --border-strong: #cfc9bc;
-  --text: #15181d;
-  --text-muted: #565f6c;
-  --accent: #c4491b;
-  --accent-hover: #a63b14;
-  --accent-soft: rgba(196, 73, 27, 0.09);
-  --teal: #0f766e;
-  --teal-soft: rgba(15, 118, 110, 0.10);
-  --danger: #c43838;
-  --danger-soft: rgba(196, 56, 56, 0.09);
-  --grid-dot: rgba(21, 24, 29, 0.07);
-  --shadow: 0 12px 30px rgba(21, 24, 29, 0.07);
 }
 * { box-sizing: border-box; }
 html {
@@ -2083,6 +2083,26 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
 .tab-btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
+
+.dev-lang-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+  margin: 0.75rem 0 1.25rem; padding: 0.72rem 0.9rem;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.dev-lang-label {
+  font-size: 0.8rem; font-weight: 700; color: var(--text-muted); margin-right: 0.35rem; white-space: nowrap;
+}
+.dev-lang-btn {
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0.34rem 0.82rem; font-size: 0.82rem; font-weight: 600;
+  font-family: var(--font-sans); cursor: pointer; white-space: nowrap; transition: all 0.14s ease;
+}
+.dev-lang-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.dev-lang-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.lang-only { display: none; }
+.lang-only.active { display: block; }
+.code-step-title { font-size: 0.96rem; font-weight: 700; margin: 1.15rem 0 0.35rem; color: var(--text); }
+.code-step-desc { font-size: 0.86rem; color: var(--text-muted); margin: 0 0 0.45rem; }
 
 /* Tables & Callouts */
 .table-wrap {
@@ -2870,7 +2890,7 @@ SITE_JS = """\
     });
   });
 
-  // Synchronized multi-language / multi-mode tabs (persists per tab-group)
+  // Synchronized multi-language / multi-mode tabs (persists per tab-group) + Global Dev Language Selector
   function activateTab(box, key) {
     const btns = box.querySelectorAll(".tab-btn");
     const panels = box.querySelectorAll(".tab-panel");
@@ -2880,16 +2900,44 @@ SITE_JS = """\
     panels.forEach((p) => p.classList.toggle("active", p.getAttribute("data-panel") === key));
   }
 
+  const devLangSel = document.getElementById("dev-lang-switcher");
+  function applyGlobalDevLang(key, persist = true) {
+    if (!key) return;
+    if (persist) localStorage.setItem("synop-docs-tab-lang", key);
+    if (devLangSel && Array.from(devLangSel.options).some((o) => o.value === key)) {
+      devLangSel.value = key;
+    }
+    document.querySelectorAll(".dev-lang-btn").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-dev-lang") === key);
+    });
+    document.querySelectorAll(".lang-only[data-dev-lang]").forEach((el) => {
+      el.classList.toggle("active", el.getAttribute("data-dev-lang") === key);
+    });
+    document.querySelectorAll('.tabs-container[data-tab-group="lang"]').forEach((box) => {
+      activateTab(box, key);
+    });
+  }
+
+  const savedDevLang = localStorage.getItem("synop-docs-tab-lang") || "py";
+  applyGlobalDevLang(savedDevLang, false);
+
+  devLangSel?.addEventListener("change", () => applyGlobalDevLang(devLangSel.value, true));
+  document.querySelectorAll(".dev-lang-btn").forEach((b) => {
+    b.addEventListener("click", () => applyGlobalDevLang(b.getAttribute("data-dev-lang"), true));
+  });
+
   document.querySelectorAll(".tabs-container").forEach((box) => {
     const grp = box.getAttribute("data-tab-group");
-    if (grp) {
+    if (grp && grp !== "lang") {
       const savedKey = localStorage.getItem("synop-docs-tab-" + grp);
       if (savedKey) activateTab(box, savedKey);
     }
     box.querySelectorAll(".tab-btn").forEach((b) => {
       b.addEventListener("click", () => {
         const key = b.getAttribute("data-tab");
-        if (grp) {
+        if (grp === "lang") {
+          applyGlobalDevLang(key, true);
+        } else if (grp) {
           localStorage.setItem("synop-docs-tab-" + grp, key);
           document.querySelectorAll(`.tabs-container[data-tab-group="${grp}"]`).forEach((other) => {
             activateTab(other, key);
@@ -3044,7 +3092,7 @@ def render_shell(
     icon_up = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>'
 
     return f"""<!DOCTYPE html>
-<html lang="{html.escape(lang)}" data-theme="dark">
+<html lang="{html.escape(lang)}" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -3072,6 +3120,14 @@ def render_shell(
       <a href="{REPO_URL}" target="_blank" rel="noopener">GitHub</a>
     </nav>
     <div class="top-actions">
+      <select id="dev-lang-switcher" class="lang-select" aria-label="Programming Language" title="코드 언어 선택">
+        <option value="py">Python</option>
+        <option value="rs">Rust</option>
+        <option value="ts">TypeScript</option>
+        <option value="cpp">C++20</option>
+        <option value="cs">C# / Unity</option>
+        <option value="java">Java 23</option>
+      </select>
       <select id="lang-switcher" class="lang-select" aria-label="Language">{lang_options}</select>
       <button id="search-trigger" class="search-trigger" type="button" aria-label="{html.escape(ui['search_btn'])}">{icon_search}<span class="btn-label">{html.escape(ui["search_btn"])}</span> <span class="kbd">Ctrl K</span></button>
       <button id="theme-toggle" class="theme-btn" type="button" aria-label="{html.escape(ui['theme_btn'])}" title="Toggle light/dark theme">{icon_theme}<span class="btn-label">{html.escape(ui["theme_btn"])}</span></button>
@@ -3277,6 +3333,293 @@ def _render_ko_concept_tracks_html() -> str:
     return "\n".join(sections)
 
 
+def _ko_code_block(lang_lbl: str, code: str, copy_lbl: str) -> str:
+    return (
+        f'<div class="code-block"><div class="code-bar">'
+        f'<span class="code-lang">{html.escape(lang_lbl)}</span>'
+        f'<button class="copy-btn" data-copy type="button">{copy_lbl}</button></div>'
+        f'<pre><code>{html.escape(code)}</code></pre></div>'
+    )
+
+
+def _render_ko_index_body(ui: dict[str, Any], root_base: str, cards: str, hero_logo: str) -> str:
+    copy_lbl = html.escape(ui["copy_btn"])
+    concepts_section_html = _render_ko_concept_tracks_html()
+
+    lang_specs: list[tuple[str, str, list[tuple[str, str, str, str]]]] = [
+        (
+            "py",
+            "Python",
+            [
+                ("1. 설치", "uv 격리 환경에 네이티브 모듈을 빌드해 설치합니다.", "bash",
+                 "uv venv --python 3.11 .venv\n"
+                 "uv pip install --python .venv/bin/python maturin\n"
+                 ".venv/bin/maturin develop --uv --features python"),
+                ("2. 텐서 · 신경망 실행", "RMSNorm, SiLU, Linear를 네이티브 엔진에서 실행합니다.", "python",
+                 "import synop\n"
+                 "import synop.compute as sc\n"
+                 "import synop.nn as snn\n\n"
+                 "x = synop.Tensor.from_list([1.0, -0.5, 0.25, 2.0, 0.1, -1.2, 0.8, 0.3], [2, 4])\n"
+                 "norm = snn.RmsNorm(4, eps=1e-5)\n"
+                 "proj = snn.Linear(4, 2, bias=True, seed=42)\n"
+                 "out = proj.forward(sc.activation(norm.forward(x), \"silu\"))\n"
+                 "print(out.shape, out.tolist())"),
+                ("3. KV 캐시 · TurboQuant 압축", "페이징 KV 풀과 3·4비트 TurboQuant 온라인 압축을 실행합니다.", "python",
+                 "import math\n"
+                 "import synop.dtype as dt\n"
+                 "from synop import serve\n\n"
+                 "qdesc = serve.KvBlockQuantDesc.dense_f32(page_size_tokens=4, num_kv_heads=2, head_dim=16, num_layers=2)\n"
+                 "pool = serve.PagedKvPool(qdesc, total_blocks=64)\n"
+                 "x = [math.sin(i * 0.13) + (12.0 if i == 7 else 0.0) for i in range(128)]\n"
+                 "rec, norm, packed_bytes = dt.turboquant_mse_roundtrip(x, bits=3, seed=42)\n"
+                 "print(f\"pool_blocks={pool.total_blocks}, packed={packed_bytes}B\")"),
+                ("4. PyTorch/JAX 변환 및 진단", "기존 모델 코드를 다른 프레임워크로 변환하고 수치 이상을 점검합니다.", "python",
+                 "from synop import translate as st\n"
+                 "from synop._core import dtype as dt_core\n\n"
+                 "dt_core.validate_slice_f32([1.0, 2.0, 0.5, 1.5])  # NaN/Inf 즉시 차단\n"
+                 "receipt = st.transpile_code(source_code, target=\"jax_flax_nnx\", mode=\"auto\")\n"
+                 "print(receipt.code)"),
+            ],
+        ),
+        (
+            "rs",
+            "Rust",
+            [
+                ("1. 빌드 및 테스트", "외부 C 라이브러리 없이 Cargo로 바로 빌드하고 검증합니다.", "bash",
+                 "cargo test -p synop-dtype -p synop-compute -p synop-autograd\n"
+                 "cargo test -p synop-serve -p synop-inspect -p synop-translate"),
+                ("2. 컴파일 타임 수치 안전성 (Finite · MaskSafe)", "인과 마스크의 -Inf가 유한 연산으로 새어 나가는 실수를 컴파일 타임에 막습니다.", "rust",
+                 "use synop_compute::{\n"
+                 "    apply_additive_mask, softmax_mask_safe, ComputeContext, Finite, MaskSafe, TypedTensor,\n"
+                 "};\n\n"
+                 "let ctx = ComputeContext::cpu(2)?;\n"
+                 "let scores = TypedTensor::<Finite>::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 0.5, 1.5])?;\n"
+                 "let mask = TypedTensor::<MaskSafe>::causal_mask_f32(&ctx, 2)?;\n"
+                 "let masked = apply_additive_mask(&ctx, &scores, &mask)?;\n"
+                 "let probs: TypedTensor<Finite> = softmax_mask_safe(&ctx, &masked)?;"),
+                ("3. PagedKvPool · TurboQuant 3비트 KV", "블록별 min/max 메타데이터 없이 3비트 TurboQuant KV 풀을 구성합니다.", "rust",
+                 "use synop_hal::{DeviceHandle, DeviceId, DeviceKind};\n"
+                 "use synop_serve::{KvBlockQuantDesc, PagedKvPool, PrefixRadixCache};\n\n"
+                 "let dev = DeviceHandle::new(DeviceKind::CPU, DeviceId(0));\n"
+                 "let qdesc = KvBlockQuantDesc::turboquant_3bit(16, 8, 128, 32)?;\n"
+                 "let pool = PagedKvPool::new(dev, qdesc, 2048)?;\n"
+                 "let _radix = PrefixRadixCache::new(pool, qdesc, 1024);"),
+                ("4. 모델 변환 허브", "HuggingFace 설정에서 타깃 프레임워크 코드를 생성하고 수치 등가성을 검증합니다.", "rust",
+                 "use synop_translate::{FrameworkDialect, SynopTranslationHub, ingest_hf_config_json};\n\n"
+                 "let model = ingest_hf_config_json(llama_cfg_json, Some(\"TinyLlama\"))?;\n"
+                 "let (_verified, report, all) = SynopTranslationHub::weave_all(model)?;\n"
+                 "assert!(report.passed);\n"
+                 "let flax_code = &all[&FrameworkDialect::JaxFlaxLinen].0.code;"),
+            ],
+        ),
+        (
+            "ts",
+            "TypeScript",
+            [
+                ("1. 설치 및 네이티브 애드온 준비", "Node.js 20+ 환경에서 네이티브 모듈을 빌드하고 스테이징합니다.", "bash",
+                 "(cd ts && npm install)\n"
+                 "cargo build -p synop-node\n"
+                 "node ts/scripts/stage-native.mjs"),
+                ("2. 텐서 연산 · 자동 해제 (using) · 진단", "TC39 using으로 네이티브 메모리를 결정론적으로 해제하고 노름을 검사합니다.", "typescript",
+                 "import { NormChecker, Tensor, validateSliceF32 } from \"@synop-rs/synop\";\n\n"
+                 "using a = Tensor.fromFloat32Array(new Float32Array([1, 2, 3, 4]), [2, 2]);\n"
+                 "using b = Tensor.fromFloat32Array([5, 6, 7, 8], [2, 2]);\n"
+                 "using prod = a.matmul(b);\n"
+                 "const vals = prod.toFloat32Array();\n"
+                 "validateSliceF32(vals);\n"
+                 "const stats = NormChecker.computeTensorNorms(vals, { rows: 2, cols: 2, powerIters: 40 });\n"
+                 "console.log(stats.l2Norm, stats.hasNonFinite);"),
+                ("3. 신경망 레이어 · 페이징 KV 풀", "Linear 순전파와 PagedKvPool을 TypeScript에서 직접 제어합니다.", "typescript",
+                 "import { KvBlockQuantDesc, Linear, PagedKvPool, Tensor } from \"@synop-rs/synop\";\n\n"
+                 "using x = Tensor.fromFloat32Array([1.0, 2.0, -1.0, 0.5, 0.25, -0.5], [2, 3]);\n"
+                 "using layer = Linear.create(3, 2, { bias: true, seed: 123 });\n"
+                 "using y = layer.forward(x);\n"
+                 "const qdesc = KvBlockQuantDesc.denseF32(4, 2, 16, 2);\n"
+                 "const pool = new PagedKvPool(qdesc, 64);\n"
+                 "console.log(y.shape, pool.freeBlocks);"),
+                ("4. 모델 변환 허브", "HuggingFace 설정을 읽어 대상 프레임워크 코드를 생성합니다.", "typescript",
+                 "import { SynopTranslateHub } from \"@synop-rs/synop\";\n\n"
+                 "const ir = SynopTranslateHub.ingestHfConfig(llamaConfigJson, \"TinyLlama\");\n"
+                 "const woven = SynopTranslateHub.weaveAll(ir);\n"
+                 "console.log(Object.keys(woven.targets));"),
+            ],
+        ),
+        (
+            "cpp",
+            "C++20",
+            [
+                ("1. 빌드 및 CMake 연동", "표준 C++20과 -fno-exceptions -fno-rtti 환경 모두에서 빌드됩니다.", "bash",
+                 "cargo build -p synop-ffi\n"
+                 "cmake -S cpp -B cpp/build && cmake --build cpp/build -j\n"
+                 "ctest --test-dir cpp/build --output-on-failure"),
+                ("2. 컴파일 타임 TypedTensor & 안전 마스킹", "Expected<T> 반환과 RAII로 예외 없이 안전한 텐서 연산을 수행합니다.", "cpp",
+                 "#include \"synop/synop.hpp\"\n\n"
+                 "const int64_t dims[2] = {2, 2};\n"
+                 "const float scores[4] = {1.0f, 2.0f, 0.5f, 1.5f};\n"
+                 "auto fin    = synop::TypedTensor<synop::FiniteState>::from_f32_finite(scores, dims);\n"
+                 "auto mask   = synop::TypedTensor<synop::MaskSafeState>::causal_mask_f32(2);\n"
+                 "auto masked = fin.value().apply_additive_mask(mask.value());\n"
+                 "auto probs  = masked.value().softmax_mask_safe();"),
+                ("3. 신경망 레이어 · TurboQuant · KV 풀", "Linear, TurboQuant 압축, PagedKvPool을 RAII 핸들로 호출합니다.", "cpp",
+                 "#include \"synop/dtype.hpp\"\n"
+                 "#include \"synop/nn.hpp\"\n"
+                 "#include \"synop/serve.hpp\"\n\n"
+                 "auto layer = synop::nn::Linear::create(3, 2, true, 123);\n"
+                 "auto qdesc = synop::serve::KvBlockQuantDesc::dense_f32(4, 2, 16, 2);\n"
+                 "auto pool  = synop::serve::PagedKvPool::create(qdesc.value(), 64);\n"
+                 "auto tq    = synop::dtype::turboquant_mse_roundtrip(vec128, 3, 42);"),
+                ("4. 모델 변환 허브", "정규 IR JSON에서 대상 프레임워크 코드를 생성합니다.", "cpp",
+                 "#include \"synop/translate.hpp\"\n\n"
+                 "auto woven = synop::translate::weave_all(canonical_ir_json);"),
+            ],
+        ),
+        (
+            "cs",
+            "C# / Unity",
+            [
+                ("1. 빌드 및 Unity UPM 패키징", ".NET 8 및 Unity(netstandard2.1 / IL2CPP)용 라이브러리를 빌드합니다.", "bash",
+                 "cargo build -p synop-ffi\n"
+                 "dotnet test csharp/SynOP.sln\n"
+                 "./scripts/pack_unity_upm.sh"),
+                ("2. 제로 GC stackalloc 안전 텐서 연산", "GC 할당 없이 스팬 버퍼로 인과 마스크 정화 소프트맥스를 실행합니다.", "csharp",
+                 "using System;\n"
+                 "using SynOP.Core;\n"
+                 "using SynOP.Safety;\n\n"
+                 "ReadOnlySpan<long> dims = stackalloc long[] { 2, 2 };\n"
+                 "ReadOnlySpan<float> scores = stackalloc float[] { 1.0f, 2.0f, 0.5f, 1.5f };\n"
+                 "SynopSafety.ValidateF32Slice(scores, out _).Unwrap();\n"
+                 "using var tFin    = TypedTensorOps.FromF32Finite(scores, dims).Unwrap();\n"
+                 "using var tMask   = TypedTensorOps.CausalMaskF32(2).Unwrap();\n"
+                 "using var tProbs  = tFin.ApplyAdditiveMask(tMask).Unwrap().SoftmaxMaskSafe().Unwrap();"),
+                ("3. 신경망 레이어 · 페이징 KV 풀", "Linear 순전파와 PagedKvPool을 IDisposable로 결정론적 해제합니다.", "csharp",
+                 "using SynOP.Core;\n"
+                 "using SynOP.Nn;\n"
+                 "using SynOP.Serve;\n\n"
+                 "using var layer = Linear.Create(3, 2, bias: true, seed: 123UL).Unwrap();\n"
+                 "using var qdesc = KvBlockQuantDesc.DenseF32(4, 2, 16, 2).Unwrap();\n"
+                 "using var pool  = PagedKvPool.Create(qdesc, totalBlocks: 64).Unwrap();"),
+                ("4. 모델 변환 허브", "HuggingFace 설정에서 타깃 코드를 생성합니다.", "csharp",
+                 "using SynOP.Translate;\n\n"
+                 "string ir = SynopTranslationHub.IngestHfConfig(llamaConfigJson, \"TinyLlama\");\n"
+                 "string wovenJson = SynopTranslationHub.WeaveAll(ir);"),
+            ],
+        ),
+        (
+            "java",
+            "Java 23",
+            [
+                ("1. 빌드 및 테스트", "JDK 23 Panama FFM 기반으로 JNI 보일러플레이트 없이 빌드합니다.", "bash",
+                 "cargo build -p synop-ffi\n"
+                 "GRADLE_OPTS=\"-Xmx2g -Dorg.gradle.daemon=false\" gradle -p jvm check"),
+                ("2. try-with-resources 안전 텐서 연산", "AutoCloseable로 네이티브 메모리를 안전하게 해제하며 마스킹 소프트맥스를 실행합니다.", "java",
+                 "import rs.synop.core.TypedTensor;\n"
+                 "import rs.synop.core.TypedTensor.FiniteState;\n"
+                 "import rs.synop.core.TypedTensor.MaskSafeState;\n\n"
+                 "try (TypedTensor<FiniteState> tFin = TypedTensor.fromF32Finite(new float[]{1f, 2f, 0.5f, 1.5f}, new long[]{2L, 2L}).unwrap();\n"
+                 "     TypedTensor<MaskSafeState> tMask = TypedTensor.causalMaskF32(2L).unwrap();\n"
+                 "     TypedTensor<MaskSafeState> masked = TypedTensor.applyAdditiveMask(tFin, tMask).unwrap();\n"
+                 "     TypedTensor<FiniteState> probs = TypedTensor.softmaxMaskSafe(masked).unwrap()) {\n"
+                 "    float[] out = probs.asTensor().toF32Array().unwrap();\n"
+                 "}"),
+                ("3. 신경망 레이어 · 페이징 KV 풀", "CoreLayers.Linear와 PagedKvPool을 Panama FFM으로 호출합니다.", "java",
+                 "import rs.synop.nn.CoreLayers.Linear;\n"
+                 "import rs.synop.serve.KvQuantDesc;\n"
+                 "import rs.synop.serve.PagedKvPool;\n\n"
+                 "try (Linear layer = Linear.create(3L, 2L, true, 123L).unwrap();\n"
+                 "     KvQuantDesc qdesc = KvQuantDesc.denseF32(4, 2, 16, 2).unwrap();\n"
+                 "     PagedKvPool pool = PagedKvPool.create(qdesc, 64).unwrap()) {\n"
+                 "    System.out.println(pool.stats().unwrap());\n"
+                 "}"),
+                ("4. 모델 변환 허브", "HuggingFace 설정에서 타깃 코드를 생성합니다.", "java",
+                 "import rs.synop.translate.SynopTranslate;\n\n"
+                 "String ir = SynopTranslate.ingestHfConfig(llamaConfigJson, \"TinyLlama\").unwrap();\n"
+                 "String wovenJson = SynopTranslate.weaveAll(ir).unwrap();"),
+            ],
+        ),
+    ]
+
+    lang_buttons = "".join(
+        f'<button class="dev-lang-btn{" active" if key == "py" else ""}" data-dev-lang="{key}" type="button">{html.escape(label)}</button>'
+        for key, label, _ in lang_specs
+    )
+    lang_panels_parts: list[str] = []
+    for key, _label, steps in lang_specs:
+        blocks = []
+        for st_title, st_desc, code_lang, code_body in steps:
+            blocks.append(
+                f'<div class="code-step-title">{html.escape(st_title)}</div>'
+                f'<p class="code-step-desc">{html.escape(st_desc)}</p>'
+                + _ko_code_block(code_lang, code_body, copy_lbl)
+            )
+        lang_panels_parts.append(
+            f'<div class="lang-only{" active" if key == "py" else ""}" data-dev-lang="{key}">{"".join(blocks)}</div>'
+        )
+    lang_panels_html = "\n".join(lang_panels_parts)
+
+    return f"""
+<section class="hero">
+  <div class="hero-head">
+    {hero_logo}
+    <h1>{html.escape(ui["hero_title"])}</h1>
+  </div>
+  <p>{html.escape(ui["hero_desc"])}</p>
+  <div class="hero-actions">
+    <a class="btn primary" href="#code-start">{html.escape(ui["cta_start"])}</a>
+    <a class="btn" href="#core-concepts">핵심 개념 14페이지</a>
+    <a class="btn" href="reference/index.html">{html.escape(dr.REF_UI["ko"]["nav_ref"])}</a>
+    <a class="btn" href="api-explorer.html">{html.escape(ui["cta_api"])}</a>
+  </div>
+</section>
+
+<h2>SynOP을 쓰는 이유</h2>
+<div class="card-grid">
+  <a class="card" href="concepts/compile-time-typestates-and-numeric-safety.html">
+    <div class="path-num">안전성</div>
+    <h3>NaN · Inf 오염 원천 차단</h3>
+    <p>미검증 입력, 어텐션 마스크, 유한 텐서를 타입으로 구분하고 스텝 경계에서 비유한 기울기의 가중치 전이를 끊습니다.</p>
+  </a>
+  <a class="card" href="concepts/os-pal-and-dynamic-dlopen.html">
+    <div class="path-num">하드웨어 이식</div>
+    <h3>벤더 SDK 없는 단일 바이너리</h3>
+    <p>CUDA·ROCm·Metal·Vulkan·TPU 드라이버를 실행 시점에 동적 탐색하고, GPU 세대별 DType 충돌을 사전에 방어합니다.</p>
+  </a>
+  <a class="card" href="concepts/paged-kv-and-radix-prefix-cache.html">
+    <div class="path-num">서빙 · 압축</div>
+    <h3>페이징 KV 캐시와 TurboQuant</h3>
+    <p>고정 블록 페이징과 4튜플 프리픽스 공유로 VRAM 단편화를 없애고, 3~4비트 직교 회전 TurboQuant로 KV 메모리를 줄입니다.</p>
+  </a>
+  <a class="card" href="concepts/hub-and-spoke-ir-vs-ast-rewriter.html">
+    <div class="path-num">변환 · 진단</div>
+    <h3>기존 모델 변환과 통합 진단</h3>
+    <p>PyTorch·HuggingFace·JAX 모델을 양방향 변환하고, 기울기 폭발·로짓 엔트로피·야코비안 스펙트럼을 한 곳에서 점검합니다.</p>
+  </a>
+</div>
+
+<h2 id="code-start">{html.escape(ui["sec_quickstart"])}</h2>
+<p>개발 중인 언어를 한 번 고르면 이 페이지의 코드와 아래 모든 가이드의 예제가 선택한 언어에 맞춰 자동으로 전환됩니다.</p>
+<div class="dev-lang-strip" role="group" aria-label="개발 언어 선택">
+  <span class="dev-lang-label">내 개발 언어</span>
+  {lang_buttons}
+</div>
+{lang_panels_html}
+
+<div id="core-concepts"></div>
+{concepts_section_html}
+
+<h2>{html.escape(ui["sec_manual"])}</h2>
+<p>개념을 익힌 뒤 실제 구현과 운영 세부 사항을 주제별로 찾아보는 실무 가이드입니다.</p>
+<div class="card-grid">{cards}</div>
+
+<h2>{html.escape(ui["sec_ai"])}</h2>
+<div class="card-grid">
+  <a class="card" href="{root_base}llms.txt"><h3>llms.txt</h3><p>코딩 에이전트가 SynOP 문서 구조를 빠르게 파악할 수 있는 표준 인덱스입니다.</p></a>
+  <a class="card" href="{root_base}llms-full.txt"><h3>llms-full.txt</h3><p>가이드와 핵심 명세를 단일 텍스트 파일로 묶은 컨텍스트 번들입니다.</p></a>
+  <a class="card" href="{root_base}synop-api-catalog.json"><h3>synop-api-catalog.json</h3><p>소스에서 직접 추출한 구조화 API·심볼 카탈로그 JSON입니다.</p></a>
+  <a class="card" href="ai-docs.html"><h3>AI 문서 안내</h3><p>로컬 RAG 청크(JSONL)와 자동화 연동 방법을 안내합니다.</p></a>
+</div>
+"""
+
+
 def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], root_base: str) -> str:
     s = catalog["summary"]
     copy_lbl = html.escape(ui["copy_btn"])
@@ -3291,15 +3634,27 @@ def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], roo
         f'<a class="card" href="guides/{g["slug"]}.html"><h3>{html.escape(g["title"])}</h3><p>{html.escape(g["desc"])}</p></a>'
         for g in ui["guides"]
     )
-    concepts_section_html = _render_ko_concept_tracks_html() if lang == "ko" else ""
-    primary_cta_href = "concepts/os-pal-and-dynamic-dlopen.html" if lang == "ko" else "guides/01-getting-started.html"
-    primary_cta_label = "14개 핵심 개념부터 읽기" if lang == "ko" else ui["cta_start"]
-    manual_heading = "세부 구현 매뉴얼 (9개 가이드)" if lang == "ko" else ui["sec_manual"]
     hero_logo = (
         f'<img class="hero-logo" src="{root_base}assets/SynOP_logo.png" alt="SynOP Logo" />'
         if (REPO_ROOT / "SynOP_logo.png").exists()
         else ""
     )
+    if lang == "ko":
+        return render_shell(
+            lang=lang,
+            ui=ui,
+            title=ui["nav_home"],
+            body_html=_render_ko_index_body(ui, root_base, cards, hero_logo),
+            active_key="home",
+            page_rel="index.html",
+            locale_base="",
+            root_base=root_base,
+            wide=True,
+        )
+    concepts_section_html = ""
+    primary_cta_href = "guides/01-getting-started.html"
+    primary_cta_label = ui["cta_start"]
+    manual_heading = ui["sec_manual"]
     body = f"""
 <section class="hero">
   <div class="hero-kicker">PURE RUST &middot; 0-UNSAFE CORE &middot; 6 HOST LANGUAGES &middot; 6 DOCS LOCALES</div>

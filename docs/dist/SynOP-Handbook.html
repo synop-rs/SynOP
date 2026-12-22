@@ -6,6 +6,30 @@
   <title>SynOP Complete Reference Handbook (English)</title>
   <style>
     :root {
+  /* Light Theme (Default): Warm Alabaster Editorial Paper + Burnished Copper + Deep Teal */
+  --bg: #f9f8f4;
+  --bg-elev: rgba(255, 255, 255, 0.90);
+  --bg-surface: #ffffff;
+  --bg-card: #ffffff;
+  --bg-code: #f3f1eb;
+  --border: #e5e1d8;
+  --border-strong: #cfc9bc;
+  --text: #15181d;
+  --text-muted: #565f6c;
+  --accent: #c4491b;
+  --accent-hover: #a63b14;
+  --accent-soft: rgba(196, 73, 27, 0.09);
+  --teal: #0f766e;
+  --teal-soft: rgba(15, 118, 110, 0.10);
+  --danger: #c43838;
+  --danger-soft: rgba(196, 56, 56, 0.09);
+  --grid-dot: rgba(21, 24, 29, 0.07);
+  --shadow: 0 12px 30px rgba(21, 24, 29, 0.07);
+  --radius: 11px;
+  --font-sans: "Plus Jakarta Sans", "Inter", "Noto Sans KR", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+[data-theme="dark"] {
   /* Dark Theme: Deep Neutral Carbon + Forged Rust Copper + Precision Teal */
   --bg: #0b0d10;
   --bg-elev: rgba(15, 18, 22, 0.88);
@@ -25,30 +49,6 @@
   --danger-soft: rgba(224, 82, 82, 0.12);
   --grid-dot: rgba(255, 255, 255, 0.055);
   --shadow: 0 18px 40px rgba(0, 0, 0, 0.42);
-  --radius: 11px;
-  --font-sans: "Plus Jakarta Sans", "Inter", "Noto Sans KR", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-[data-theme="light"] {
-  /* Light Theme: Warm Alabaster Editorial Paper + Burnished Copper + Deep Teal */
-  --bg: #f9f8f4;
-  --bg-elev: rgba(255, 255, 255, 0.90);
-  --bg-surface: #ffffff;
-  --bg-card: #ffffff;
-  --bg-code: #f3f1eb;
-  --border: #e5e1d8;
-  --border-strong: #cfc9bc;
-  --text: #15181d;
-  --text-muted: #565f6c;
-  --accent: #c4491b;
-  --accent-hover: #a63b14;
-  --accent-soft: rgba(196, 73, 27, 0.09);
-  --teal: #0f766e;
-  --teal-soft: rgba(15, 118, 110, 0.10);
-  --danger: #c43838;
-  --danger-soft: rgba(196, 56, 56, 0.09);
-  --grid-dot: rgba(21, 24, 29, 0.07);
-  --shadow: 0 12px 30px rgba(21, 24, 29, 0.07);
 }
 * { box-sizing: border-box; }
 html {
@@ -351,6 +351,26 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
 .tab-btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
+
+.dev-lang-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+  margin: 0.75rem 0 1.25rem; padding: 0.72rem 0.9rem;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.dev-lang-label {
+  font-size: 0.8rem; font-weight: 700; color: var(--text-muted); margin-right: 0.35rem; white-space: nowrap;
+}
+.dev-lang-btn {
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0.34rem 0.82rem; font-size: 0.82rem; font-weight: 600;
+  font-family: var(--font-sans); cursor: pointer; white-space: nowrap; transition: all 0.14s ease;
+}
+.dev-lang-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.dev-lang-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.lang-only { display: none; }
+.lang-only.active { display: block; }
+.code-step-title { font-size: 0.96rem; font-weight: 700; margin: 1.15rem 0 0.35rem; color: var(--text); }
+.code-step-desc { font-size: 0.86rem; color: var(--text-muted); margin: 0 0 0.45rem; }
 
 /* Tables & Callouts */
 .table-wrap {
@@ -1059,7 +1079,7 @@ tbody tr:hover { background: var(--accent-soft); }
     <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; ENGLISH</div>
     <h1>SynOP Developer &amp; AI Documentation</h1>
     <p>Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, serving, universal RL, deep diagnostics, and cross-framework central-hub transpilation — engineered for compile-time NULL / NaN / Inf elimination and 100% 6-language parity.</p>
-    <p><strong>22 Crates</strong> &middot; <strong>1,800 C99 FFI Symbols</strong> &middot; <strong>180 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-22T06:51:37Z</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,800 C99 FFI Symbols</strong> &middot; <strong>180 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-22T07:18:44Z</p>
   </header>
 
   <h2>Table of Contents</h2>

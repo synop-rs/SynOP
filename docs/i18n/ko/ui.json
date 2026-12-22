@@ -1,7 +1,7 @@
 {
   "lang": "ko",
   "native_name": "한국어",
-  "site_tagline": "순수 Rust 멀티 하드웨어 딥러닝 · 고처리량 서빙 · 범용 RL · 심층 진단 · 크로스 프레임워크 중앙 허브 트랜스파일러",
+  "site_tagline": "수치 안전성 · 제로 SDK 멀티 하드웨어 · 고효율 추론 서빙 · 프레임워크 변환 허브",
   "nav_home": "홈",
   "nav_guides": "가이드",
   "nav_api": "API 탐색기",
@@ -19,11 +19,11 @@
   "theme_btn": "테마",
   "copy_btn": "복사",
   "copied_btn": "복사됨!",
-  "hero_title": "SynOP 개발자 및 AI 문서 포털",
-  "hero_desc": "NULL·NaN·Inf를 컴파일 타임에 원천 차단하는 22개 크레이트 순수 Rust 딥러닝 프레임워크입니다. 1,759개 C99 FFI 심볼, 20개 라이브 RL 트레이너, 7개 방언 중앙 허브 트랜스파일러를 6개 언어와 게임·모바일 엔진에서 동일하게 제공합니다.",
-  "cta_start": "시작하기",
-  "cta_api": "인터랙티브 API 탐색기",
-  "cta_ai": "AI / llms.txt 허브",
+  "hero_title": "SynOP 문서",
+  "hero_desc": "학습 중 NaN·Inf 오염과 GPU 드라이버 의존성 문제를 구조적으로 차단하고, 모델 학습·추론 서빙·프레임워크 변환을 하나의 네이티브 엔진으로 통합한 딥러닝 프레임워크입니다. 사용 중인 개발 언어를 선택하면 설치부터 실행 코드까지 해당 언어 기준으로 바로 확인할 수 있습니다.",
+  "cta_start": "내 언어로 시작하기",
+  "cta_api": "API 탐색기",
+  "cta_ai": "AI / llms.txt",
   "cta_handbook": "오프라인 단일 핸드북",
   "stat_crates": "워크스페이스 크레이트",
   "stat_ffi": "순수 C99 FFI 심볼",
@@ -31,61 +31,61 @@
   "stat_rl": "라이브 RL 트레이너 (6개 언어)",
   "stat_dialects": "트랜스파일러 타깃 방언",
   "stat_ops": "SSOT 코어 연산",
-  "sec_quickstart": "6개 언어 빠른 시작",
-  "sec_manual": "개발자 매뉴얼 (9개 가이드)",
-  "sec_ai": "AI 및 기계판독 문서",
-  "api_title": "인터랙티브 API · FFI · Hub 탐색기",
-  "api_desc": "소스 코드에서 드리프트 없이 직접 추출한 22개 워크스페이스 크레이트, 63개 SSOT 코어 연산, 1,759개 순수 C99 FFI 심볼, 179개 고정 레이아웃 POD, 20개 라이브 RL 트레이너, 58개 Hub 리라이트 연산을 실시간으로 검색하고 필터링합니다.",
-  "api_filter_placeholder": "심볼, 크레이트, 헤더, 모듈, 연산명으로 필터링...",
-  "ai_title": "AI 에이전트 및 LLM 문서 허브",
-  "ai_desc": "코딩 에이전트, LLM 컨텍스트 주입 및 RAG 파이프라인을 위해 소스에서 자동 생성된 제로 드리프트 기계판독 문서(llms.txt, llms-full.txt, API 카탈로그 JSON, RAG 청크 JSONL)를 제공합니다.",
-  "arch_title": "UML 아키텍처 명세 및 다이어그램",
-  "arch_desc": "시스템 헌법 불변량(INV-1..INV-9), 아키텍처 결정 기록(ADR-001..ADR-019), CI 거버넌스 게이트, 그리고 배포·컴포넌트·시퀀스·클래스 전반의 371개 PlantUML 다이어그램을 탐색합니다.",
+  "sec_quickstart": "내 언어로 바로 쓰는 SynOP",
+  "sec_manual": "세부 구현 가이드",
+  "sec_ai": "기계판독 문서 (AI 코딩 도구용)",
+  "api_title": "API 및 심볼 탐색기",
+  "api_desc": "코어 연산, 레이어, RL 트레이너, C99 FFI 심볼, Hub 변환 규칙을 이름·모듈별로 바로 검색하고 필터링합니다.",
+  "api_filter_placeholder": "연산명, 모듈, 클래스, 심볼명으로 필터링...",
+  "ai_title": "기계판독 문서 (AI 코딩 도구용)",
+  "ai_desc": "코딩 에이전트와 IDE 컨텍스트 주입에 바로 붙여 넣을 수 있는 llms.txt, llms-full.txt, API 카탈로그 JSON, RAG 청크 JSONL을 제공합니다.",
+  "arch_title": "아키텍처 명세 및 다이어그램",
+  "arch_desc": "핵심 설계 원칙, 아키텍처 결정 기록(ADR), 계층별 구조 및 시퀀스 다이어그램을 확인합니다.",
   "guides": [
     {
       "slug": "01-getting-started",
-      "title": "01. 시작하기 및 다중 언어 빌드 매트릭스",
-      "desc": "6개 언어 및 게임·모바일 엔진별 툴체인, 빠른 시작 예제, 빌드·테스트·패키징 명령"
+      "title": "01. 시작하기 및 환경 구성",
+      "desc": "선택한 언어별 설치, 첫 실행 예제, 빌드·테스트·패키징 절차"
     },
     {
       "slug": "02-safety-and-numeric-integrity",
-      "title": "02. 안전성 및 수치 무결성 아키텍처",
-      "desc": "컴파일 타임 NULL/NaN/Inf 제거, TypedTensor<S>, DeviceNumericStatus, VerifiedGrads"
+      "title": "02. 안전성 및 수치 무결성",
+      "desc": "NaN·Inf 차단, 형상 검증 텐서, 디바이스 수치 상태 감시, 기울기 검증"
     },
     {
       "slug": "03-core-stack-compute-nn-domains",
-      "title": "03. 코어 스택: HAL, 연산, NN 및 도메인",
-      "desc": "13행 OS PAL, FlashAttention 1–4, 양자화, FSDP2, 자동미분, NN, SNN, GNN, 비전, 오디오, 3D"
+      "title": "03. 코어 스택: 연산·신경망·양자화",
+      "desc": "FlashAttention, 양자화(TurboQuant 포함), 분산 학습, 자동미분, 신경망·비전·오디오·3D"
     },
     {
       "slug": "04-models-and-serving",
-      "title": "04. 모델 및 고처리량 서빙",
-      "desc": "31종 이상 모델 패밀리, 토크나이저, Paged KV, Prefix Radix Cache, Multi-LoRA, 추측 디코딩"
+      "title": "04. 모델 및 추론 서빙",
+      "desc": "주요 모델 아키텍처, 토크나이저, Paged KV 캐시, Prefix 캐시, Multi-LoRA, 추측 디코딩"
     },
     {
       "slug": "05-universal-rl-and-post-training",
-      "title": "05. 범용 강화학습 및 사후 학습",
-      "desc": "LLM, 증류, 디퓨전/플로, 비디오, 오디오-LM, 제어 및 월드 모델을 아우르는 20개 라이브 RL 트레이너"
+      "title": "05. 강화학습 및 사후 학습",
+      "desc": "LLM 선호도 정렬(DPO/GRPO/PPO), 증류, 디퓨전·비디오·오디오·제어용 강화학습"
     },
     {
       "slug": "06-deep-diagnostics-suite",
-      "title": "06. 심층 진단 스위트",
-      "desc": "JacobianLens SVD/Hutchinson, 4모드 GradientChecker, NormChecker, 인터랙티브 SVG-HTML DiagnosticsSuite"
+      "title": "06. 학습 진단 및 이상 감지",
+      "desc": "기울기 폭발·소실 감지, 엔트로피·노름 추적, 야코비안 분석, HTML 진단 리포트"
     },
     {
       "slug": "07-synop-central-hub-transpiler",
-      "title": "07. SynOP Central Hub 트랜스파일러",
-      "desc": "허브 앤 스포크 N->SynOP->N 트랜스파일러, 11개 HF 패밀리, WeightTranslator 및 하이브리드 AST SourceRewriter"
+      "title": "07. 프레임워크 상호 변환 허브",
+      "desc": "PyTorch·JAX·ONNX·SafeTensors 모델 가중치 및 소스 코드 양방향 변환"
     },
     {
       "slug": "08-polyglot-interop-and-engines",
-      "title": "08. 다중 언어 상호운용 및 게임/모바일 엔진",
-      "desc": "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR 및 iOS"
+      "title": "08. 다중 언어 바인딩 및 엔진 연동",
+      "desc": "C99 ABI 기반 네이티브 바인딩 구조와 게임·모바일 런타임 통합 가이드"
     },
     {
       "slug": "09-what-is-hal-and-hardware-abstraction",
-      "title": "09. HAL이란 무엇인가? 하드웨어 추상화 계층",
-      "desc": "OS PAL dlopen 드라이버 로드, 제로-NULL DeviceBacking, CPU/CUDA/ROCm/Metal/Vulkan/TPU 및 OOT NPU"
+      "title": "09. 하드웨어 추상화 계층 (HAL)",
+      "desc": "드라이버 런타임 동적 로드와 CPU·GPU·가속기 공통 백엔드 실행 원리"
     }
   ]
 }
