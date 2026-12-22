@@ -3,7 +3,7 @@
 :::tldr
 - **Problema que resuelve** | Cuando un servidor de inferencia LLM o multimodal preasigna una caché KV contigua del tamaño máximo de contexto para cada solicitud, se desperdicia del 60 al 80% de la VRAM por reserva no usada y fragmentación externa. Además, aparecen prefill redundante de prompts de sistema idénticos, contaminación de caché entre adaptadores LoRA/modalidades/cuantizaciones y caídas por desalojo de páginas durante transferencias DMA.
 - **Diseño unificado** | `synop-serve` separa el grupo de bloques físicos (`PagedKvPool`, prioridad OOM `48`) de la tabla de páginas lógicas (`PagedKvBlockTable`, `KvPageEntry` de 16B) y los combina con `PrefixRadixCache` (prioridad OOM `8`) indexado por clave aislada de 4 tuplas (`RadixEdgeKey`) y un grupo de estados recurrentes híbridos (`PagedStatePool`), garantizando compartición CoW *zero-copy* y desalojo seguro ante DMA.
-- **Soporte de ejecución e idiomas** | Frontera exclusiva de inferencia (`synop-serve`), soporte de layouts KV comprimidos FP8/INT4/MLA, reversión de decodificación especulativa (`KvRewindReceipt`), transferencia desagregada Prefill-Decode (`DisaggregatedKvTransferPort`) y paridad en **6 lenguajes de desarrollo: Rust, Python, TypeScript, C99/C++20, C#/Unity y Java 23**.
+- **Soporte de ejecución e idiomas** | Frontera exclusiva de inferencia (`synop-serve`), soporte de 9 formatos KV (`FP8` / `INT4` / `MLA` / **TurboQuant de 3 y 4 bits con rotación ortogonal + QJL**), reversión de decodificación especulativa (`KvRewindReceipt`), transferencia desagregada Prefill-Decode (`DisaggregatedKvTransferPort`) y paridad en **6 lenguajes de desarrollo: Rust, Python, TypeScript, C99/C++20, C#/Unity y Java 23**.
 :::
 
 ---
@@ -25,7 +25,7 @@ En serving de inferencia en producción, la gestión de la caché KV suele falla
 
 1. **Desperdicio del 60~80% de VRAM por preasignación contigua**: Reservar un búfer de 32K tokens para una petición que generará solo 128 tokens desploma el tamaño máximo de lote concurrente.
 2. **Prefill duplicado del mismo prompt de sistema**: Recalcular desde cero la fase de Prefill para cientos de usuarios que comparten las mismas instrucciones y esquemas de herramientas degrada la latencia al primer token (TTFT).
-3. **Contaminación cruzada en cachés de prefijo por solo hashear IDs de token**: Aunque dos peticiones tengan idénticos tokens de texto, si difiere su adaptador LoRA, entrada de imagen/audio (`ModalityHash`) o formato de cuantización KV (`FP8`/`INT4`/`MLA`), el resultado es completamente distinto. Reutilizar caché comparando solo tokens introduce **corrupción silenciosa de respuestas**.
+3. **Contaminación cruzada en cachés de prefijo por solo hashear IDs de token**: Aunque dos peticiones tengan idénticos tokens de texto, si difiere su adaptador LoRA, entrada de imagen/audio (`ModalityHash`) o formato de cuantización KV (`FP8`/`INT4`/`MLA`/`TurboQuant3Bit`/`TurboQuant4Bit`), el resultado es completamente distinto. Reutilizar caché comparando solo tokens introduce **corrupción silenciosa de respuestas**.
 4. ***Use-After-Free* durante transferencias asíncronas o reversiones**: Recuperar un bloque sin comprobar pins mientras se transfiere por DMA de un worker Prefill a uno Decode, o al descartar tokens borrador en decodificación especulativa (`truncate_to_tokens`), provoca lecturas inválidas o caídas.
 
 SynOP resuelve estos fallos mediante cuatro mecanismos en `synop-serve`:
@@ -39,7 +39,7 @@ SynOP resuelve estos fallos mediante cuatro mecanismos en `synop-serve`:
 ## 3. Arquitectura principal
 
 :::cards
-- **`PagedKvPool` (`core/kv.rs`)** | Grupo de páginas físicas basado en `PagedBlockId` de 4B (`OOM_PRIORITY = 48`). Gestiona 7 layouts KV (`UnquantizedDense`, `FP8` E4M3/E5M2/FNUZ, `INT4`, `MlaCompressedLatent`), `dma_pin_count` y `ref_count`
+- **`PagedKvPool` (`core/kv.rs`)** | Grupo de páginas físicas basado en `PagedBlockId` de 4B (`OOM_PRIORITY = 48`). Gestiona 9 formatos `KvQuantKind` (`UnquantizedDense`, `FP8(E4M3/E5M2/FNUZ)`, `INT4(Sym/Asym)`, `MlaCompressedLatent`, **`TurboQuant3Bit` · `TurboQuant4Bit`**), `dma_pin_count` y `ref_count`
 - **`PagedKvBlockTable` y `KvPageEntry`** | Entrada de mapeo lógico→físico `#[repr(C)]` de 16B. Soporta `cow_fork()` *zero-copy* y `truncate_to_tokens()` para decodificación especulativa (devuelve `KvRewindReceipt` de 32B)
 - **`PrefixRadixCache` (`core/prefix_radix.rs`)** | Árbol de prefijos compartidos basado en `RadixEdgeKey` de 4 tuplas (`OOM_PRIORITY = 8`). Ofrece bifurcación de arrendamiento CoW O(1) por página, `RadixEvictionGuard` y `PrefixCacheMetrics` de 64B
 - **Capa extendida de serving (`state_and_online.rs`, `disagg.rs`, `offload_kv.rs`)** | Integra `PagedStatePool` para SSM híbrido, transferencia desagregada Prefill-Decode (`DisaggregatedKvTransferPort`), precarga anticipada desde host (`OffloadedSparseKvPrefetcher`) y despacho multi-LoRA (`MultiLoraBatchDispatcher`)
@@ -83,7 +83,7 @@ flowchart TD
 ## 5. Flujo de ejecución y mapeo en 6 lenguajes de desarrollo
 
 :::steps
-1. **Validación del layout de cuantización y huella**: `KvBlockQuantDesc` (48B) verifica que `page_size_tokens` sea potencia de dos y calcula la huella `quant_fingerprint()` de 32 bits.
+1. **Validación del layout de cuantización y huella**: `KvBlockQuantDesc` (48B) verifica que `page_size_tokens` sea potencia de 2 y calcula la huella `quant_fingerprint()` de 32 bits. Al seleccionar `KvBlockQuantDesc::turboquant_3bit()` / `turboquant_4bit()`, valida también la restricción de potencia de 2 en `head_dim` y asigna una huella dedicada con 0 B de metadatos min/max por bloque (`13.824 B` / `17.920 B` por página en `16×8×128`, compresión de `~4,74×` / `~3,66×` frente a FP16), asegurando el aislamiento vía `quant_fingerprint()` para que nunca se mezclen con páginas de prefijo FP16/FP8 existentes.
 2. **Consulta de prefijo y bifurcación *zero-copy***: `PrefixRadixCache::match_prefix_and_fork()` desciende por el árbol usando la clave de 4 tuplas `RadixEdgeKey` y, para las páginas coincidentes, enlaza con `FLAG_SHARED_PREFIX` incrementando solo el contador de referencias de `PagedBlockLease` sin copiar KV.
 3. **Asignación y confirmación de nuevas páginas**: Solo para el sufijo sin acierto en caché asigna nuevos bloques con `PagedKvPool::alloc_block()` para prefill/decode; cuando una página se llena, la registra en el árbol radix mediante `insert_committed_prefix()`.
 4. **Reversión, transferencia desagregada y desalojo OOM**: Si falla un borrador de decodificación especulativa, `truncate_to_tokens()` libera los bloques finales de inmediato (o los difiere tras soltar el pin). En entornos desagregados Prefill-Decode, `DisaggregatedKvTransferPort` mantiene elevado `dma_pin_count` durante el envío; ante presión OOM, `PrefixRadixCache` (`OOM_PRIORITY = 8`) desaloja primero las páginas hoja inactivas con pin igual a 0.
@@ -131,10 +131,10 @@ sequenceDiagram
 | Símbolo | Tamaño / Valor | Propósito y garantía de layout |
 | :--- | :--- | :--- |
 | `PagedBlockId` | `4B` | Identificador de página física `u32` `#[repr(transparent)]` dentro de `PagedKvPool` |
-| `PageLeaseKind` / `KvQuantKind` | `1B` cada uno | Discriminadores `#[repr(u8)]` de dirección DMA y 7 tipos de cuantización KV (`Dense`/`FP8` ×3/`INT4` ×2/`MLA`) |
+| `PageLeaseKind` / `KvQuantKind` | `1B` cada uno | Discriminadores `#[repr(u8)]` de dirección DMA y 9 formatos `KvQuantKind` (`Dense` / `FP8` ×3 / `INT4` ×2 / `MLA` / `TurboQuant3Bit` / `TurboQuant4Bit`) |
 | `KvPageEntry` | `16B` | Entrada `#[repr(C)]` de tabla de páginas (`block_id`, `alloc_gen`, `filled_tokens`, `flags`, `swap_slot_id`) |
 | `KvRewindReceipt` | `32B` | Recibo de reversión especulativa que rastrea páginas recuperadas al instante y diferidas con `FLAG_DEFERRED_REWIND` |
-| `KvBlockQuantDesc` | `48B` | Descriptor `#[repr(C)]` de layout y cuantización que produce `quant_fingerprint()` |
+| `KvBlockQuantDesc` | `48B` | Descriptor `#[repr(C)]` de layout y cuantización que produce `quant_fingerprint()` (incluye constructores `turboquant_3bit` / `turboquant_4bit`) |
 | `SeqLayerReady` | `64B` | Notificación POD pura C99 `#[repr(C)]` entregada a `ContinuousBatchScheduler` |
 | `PrefixCacheMetrics` | `64B` (`align 8`) | Instantánea con conteos de consultas, tokens con acierto/fallo, desalojos y bloqueos por pin DMA |
 | `PrefixRadixCache::OOM_PRIORITY` | `8` | En la escalera de recuperación OOM, reclama con máxima prioridad las páginas de prefijo inactivas |

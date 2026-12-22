@@ -899,6 +899,30 @@ public final class NativeFoundation {
             "synop_dtype_codec_catalog",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
 
+    public static final MethodHandle SYNOP_DTYPE_TURBOQUANT_MSE_ROUNDTRIP_F32 = SynopNativeLib.downcall(
+            "synop_dtype_turboquant_mse_roundtrip_f32",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_DTYPE_TURBOQUANT_PROD_INNER_PRODUCT_F32 = SynopNativeLib.downcall(
+            "synop_dtype_turboquant_prod_inner_product_f32",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
     // =========================================================================
     // Foundation #2 (`synop-opschema`) Functions (10 symbols)
     // =========================================================================

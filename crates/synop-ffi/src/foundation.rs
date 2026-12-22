@@ -1806,6 +1806,132 @@ pub extern "C" fn synop_dtype_codec_catalog(out: *mut SynopDTypeCodecCatalog) ->
     })
 }
 
+/// Runs Stage-1 **TurboQuant_mse** (Randomized Fast Walsh-Hadamard orthogonal rotation +
+/// optimal Gaussian Lloyd-Max scalar quantization + inverse rotation) over `input[0..len]`.
+#[no_mangle]
+pub extern "C" fn synop_dtype_turboquant_mse_roundtrip_f32(
+    input: *const f32,
+    len: usize,
+    bits: u8,
+    seed: u64,
+    out_reconstructed: *mut f32,
+    out_vector_norm: *mut f32,
+    out_packed_bytes: *mut usize,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let src = require_slice(input, len, "input")?;
+        let dst = require_slice_mut(out_reconstructed, len, "out_reconstructed")?;
+        let tq_bits = synop_dtype::TurboQuantBits::from_u8(bits).ok_or_else(|| {
+            (
+                SYNOP_ERR_INVALID_ARG,
+                format!("TurboQuant bits must be 2, 3, or 4 (got {bits})"),
+            )
+        })?;
+        let mut scratch_rot = vec![0.0f32; len];
+        let mut scratch_idx = vec![0u8; len];
+        let packed_len = tq_bits.packed_index_bytes(len);
+        let mut packed = vec![0u8; packed_len];
+        let norm = synop_dtype::quantize_mse_into(
+            src,
+            tq_bits,
+            seed,
+            &mut scratch_rot,
+            &mut scratch_idx,
+            &mut packed,
+        )
+        .map_err(val_err)?;
+        synop_dtype::dequantize_mse_into(&packed, norm, tq_bits, seed, &mut scratch_idx, dst)
+            .map_err(val_err)?;
+        if let Some(ovn) = NonNull::new(out_vector_norm) {
+            // SAFETY: `ovn` is non-null and writable per C API contract.
+            unsafe {
+                *ovn.as_ptr() = norm;
+            }
+        }
+        if let Some(opb) = NonNull::new(out_packed_bytes) {
+            // SAFETY: `opb` is non-null and writable per C API contract.
+            unsafe {
+                *opb.as_ptr() = packed_len + 4;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Runs 2-stage **TurboQuant_prod** (`(bits - 1)`-bit MSE + 1-bit QJL residual sketch)
+/// on key vector `k[0..len]` and evaluates the unbiased inner product estimator against `q[0..len]`.
+#[no_mangle]
+pub extern "C" fn synop_dtype_turboquant_prod_inner_product_f32(
+    q: *const f32,
+    k: *const f32,
+    len: usize,
+    bits: u8,
+    seed: u64,
+    out_inner_product: *mut f32,
+    out_packed_bytes: *mut usize,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let q_s = require_slice(q, len, "q")?;
+        let k_s = require_slice(k, len, "k")?;
+        let out_ip = require_non_null_mut(out_inner_product, "out_inner_product")?;
+        let mse_bits = match synop_dtype::TurboQuantBits::from_u8(bits) {
+            Some(synop_dtype::TurboQuantBits::Bits3) => synop_dtype::TurboQuantBits::Bits2,
+            Some(synop_dtype::TurboQuantBits::Bits4) => synop_dtype::TurboQuantBits::Bits3,
+            _ => {
+                return Err((
+                    SYNOP_ERR_INVALID_ARG,
+                    format!("TurboQuant_prod requires total bits in {{3, 4}} (got {bits})"),
+                ));
+            }
+        };
+        let mut scratch_rot = vec![0.0f32; len];
+        let mut scratch_idx = vec![0u8; len];
+        let mse_packed_len = mse_bits.packed_index_bytes(len);
+        let mut mse_packed = vec![0u8; mse_packed_len];
+        let norm = synop_dtype::quantize_mse_into(
+            k_s,
+            mse_bits,
+            seed,
+            &mut scratch_rot,
+            &mut scratch_idx,
+            &mut mse_packed,
+        )
+        .map_err(val_err)?;
+        let mut k_hat = vec![0.0f32; len];
+        synop_dtype::dequantize_mse_into(
+            &mse_packed,
+            norm,
+            mse_bits,
+            seed,
+            &mut scratch_idx,
+            &mut k_hat,
+        )
+        .map_err(val_err)?;
+        let mut residual = vec![0.0f32; len];
+        for i in 0..len {
+            residual[i] = k_s[i] - k_hat[i];
+        }
+        let qjl_bytes = len.div_ceil(8);
+        let mut sign_bits = vec![0u8; qjl_bytes];
+        let rnorm = synop_dtype::qjl_sketch_residual_into(&residual, seed, &mut sign_bits)
+            .map_err(val_err)?;
+        let mut base = 0.0f64;
+        for (&qi, &ki) in q_s.iter().zip(k_hat.iter()) {
+            base += (qi as f64) * (ki as f64);
+        }
+        let corr = synop_dtype::qjl_residual_inner_product(q_s, rnorm, &sign_bits, seed)
+            .map_err(val_err)? as f64;
+        *out_ip = (base + corr) as f32;
+        if let Some(opb) = NonNull::new(out_packed_bytes) {
+            // SAFETY: `opb` is non-null and writable per C API contract.
+            unsafe {
+                *opb.as_ptr() = mse_packed_len + qjl_bytes + 8;
+            }
+        }
+        Ok(())
+    })
+}
+
 // ============================================================================
 // Foundation #2 Exports: `synop-opschema`
 // ============================================================================

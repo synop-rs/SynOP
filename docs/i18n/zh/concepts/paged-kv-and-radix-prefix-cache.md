@@ -3,7 +3,7 @@
 :::tldr
 - **解决的问题** | LLM 与多模态推理服务若为每个请求按最大上下文长度预分配连续 KV 缓存，未使用的预留空间与外部碎片会导致 60%~80% 的显存浪费；此外还会出现相同系统提示词重复预填充、LoRA/多模态/量化间缓存串染以及 DMA 传输途中驱逐页面引发崩溃等问题。
 - **统一设计** | `synop-serve` 将物理块池（`PagedKvPool`，OOM 优先级 `48`）与逻辑页表（`PagedKvBlockTable`，16B `KvPageEntry`）解耦，并结合基于四元组隔离键（`RadixEdgeKey`）的 `PrefixRadixCache`（OOM 优先级 `8`）与混合循环状态池（`PagedStatePool`），保证零拷贝 CoW 共享与 DMA 安全驱逐。
-- **运行时与语言支持** | 面向推理专用边界（`synop-serve`），支持 FP8/INT4/MLA 压缩 KV 布局、投机解码回滚（`KvRewindReceipt`）、Prefill-Decode 分离传输（`DisaggregatedKvTransferPort`），并在 **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23** 6 种开发语言间对等支持。
+- **运行时与语言支持** | 面向推理专用边界（`synop-serve`），支持 `FP8` / `INT4` / `MLA` / **TurboQuant（3/4-bit 正交旋转 + QJL）** 共 9 种 KV 布局、投机解码回滚（`KvRewindReceipt`）、Prefill-Decode 分离传输（`DisaggregatedKvTransferPort`），并在 **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23** 6 种编程语言间对等暴露。
 :::
 
 ---
@@ -25,7 +25,7 @@
 
 1. **连续预分配造成 60%~80% 显存浪费**：即便某个请求最终只生成 128 个 Token，也占用 32K Token 的连续缓冲区，导致并发批大小急剧缩水。
 2. **相同系统提示词被重复预填充（Prefill）**：数百个用户携带相同指令与工具 Schema 发起请求时，前端 Prefill 不断从头重算，显著恶化首 Token 延迟（TTFT）。
-3. **仅对 Token ID 做哈希引发前缀缓存串染**：即便两份请求的文本 Token 完全相同，只要 LoRA 适配器、图像/音频输入（`ModalityHash`）或 KV 量化格式（`FP8`/`INT4`/`MLA`）不同，计算结果就截然不同。只按 Token 复用会造成**静默结果污染**。
+3. **仅对 Token ID 做哈希引发前缀缓存串染**：即便两份请求的文本 Token 完全相同，只要 LoRA 适配器、图像/音频输入（`ModalityHash`）或 KV 量化格式（`FP8`/`INT4`/`MLA`/`TurboQuant3Bit`/`TurboQuant4Bit`）不同，计算结果就截然不同。只按 Token 复用会造成**静默结果污染**。
 4. **异步传输与回滚中的 Use-After-Free**：在 Prefill Worker 向 Decode Worker DMA 传输 KV 页时，或在投机解码（Speculative Decoding）丢弃草稿 Token（`truncate_to_tokens`）时，若不检查引脚计数就直接回收物理块，会读取非法内存或直接崩溃。
 
 SynOP 在 `synop-serve` 中通过四重机制解决这些问题：
@@ -39,7 +39,7 @@ SynOP 在 `synop-serve` 中通过四重机制解决这些问题：
 ## 3. 核心架构
 
 :::cards
-- **`PagedKvPool`（`core/kv.rs`）** | 基于 4B `PagedBlockId` 的物理页池（`OOM_PRIORITY = 48`）。管理 `UnquantizedDense`、`FP8(E4M3/E5M2/FNUZ)`、`INT4`、`MlaCompressedLatent` 共 7 种 KV 布局以及 `dma_pin_count`·`ref_count`
+- **`PagedKvPool`（`core/kv.rs`）** | 基于 4B `PagedBlockId` 的物理页池（`OOM_PRIORITY = 48`）。管理 `UnquantizedDense`、`FP8(E4M3/E5M2/FNUZ)`、`INT4(Sym/Asym)`、`MlaCompressedLatent`、**`TurboQuant3Bit` · `TurboQuant4Bit`** 共 9 种 `KvQuantKind` 布局以及 `dma_pin_count`·`ref_count`
 - **`PagedKvBlockTable` 与 `KvPageEntry`** | 16B `#[repr(C)]` 逻辑→物理映射表项。支持零拷贝 `cow_fork()` 以及面向投机解码的 `truncate_to_tokens()`（返回 32B `KvRewindReceipt`）
 - **`PrefixRadixCache`（`core/prefix_radix.rs`）** | 基于四元组 `RadixEdgeKey` 的共享前缀树（`OOM_PRIORITY = 8`）。提供每页 O(1) 的 CoW 租约分叉、`RadixEvictionGuard` 与 64B `PrefixCacheMetrics`
 - **扩展服务层（`state_and_online.rs`, `disagg.rs`, `offload_kv.rs`）** | 联动混合 SSM 专用的 `PagedStatePool`、Prefill-Decode 分离传输（`DisaggregatedKvTransferPort`）、宿主机卸载预取器（`OffloadedSparseKvPrefetcher`）与多 LoRA 调度器（`MultiLoraBatchDispatcher`）
@@ -83,7 +83,7 @@ flowchart TD
 ## 5. 执行流程与 6 种开发语言映射
 
 :::steps
-1. **校验量化布局并生成指纹**：`KvBlockQuantDesc`（48B）校验 `page_size_tokens` 是否为 2 的幂，并计算 32 位 `quant_fingerprint()`。
+1. **校验量化布局并生成指纹**：`KvBlockQuantDesc`（48B）校验 `page_size_tokens` 是否为 2 的幂次，并计算 32 位 `quant_fingerprint()`。若选用 `KvBlockQuantDesc::turboquant_3bit()` / `turboquant_4bit()`，还会同步校验 `head_dim` 的 2 的幂次约束，在零分块 min/max 元数据下（按 `16×8×128` 计，每页 `13,824 B` / `17,920 B`，相对 FP16 约 `4.74×` / `3.66×` 压缩）赋予专用指纹，通过 `quant_fingerprint()` 隔离确保绝不与既有 FP16/FP8 前缀页混用。
 2. **前缀查询与零拷贝分叉**：`PrefixRadixCache::match_prefix_and_fork()` 按四元组 `RadixEdgeKey` 逐层检索基数树，对命中的页面不拷贝 KV，只增加 `PagedBlockLease` 引用计数并以 `FLAG_SHARED_PREFIX` 挂载。
 3. **分配新页并提交前缀**：仅对缓存未命中的后缀区间调用 `PagedKvPool::alloc_block()` 分配新块执行预填充/解码；当页面填满时调用 `insert_committed_prefix()` 注册回基数树。
 4. **回滚 · 分离传输 · OOM 驱逐**：投机解码校验失败时，通过 `truncate_to_tokens()` 立即（或待引脚释放后延迟）回收尾部物理块。在 Prefill-Decode 分离场景下，`DisaggregatedKvTransferPort` 在持有 `dma_pin_count` 期间完成传输；遭遇 OOM 压力时，`PrefixRadixCache`（`OOM_PRIORITY = 8`）从引脚为 0 的空闲叶页开始驱逐。
@@ -131,10 +131,10 @@ sequenceDiagram
 | 符号 | 大小 / 取值 | 用途与布局保证 |
 | :--- | :--- | :--- |
 | `PagedBlockId` | `4B` | `PagedKvPool` 内的 `#[repr(transparent)]` `u32` 物理页标识符 |
-| `PageLeaseKind` / `KvQuantKind` | 各 `1B` | `#[repr(u8)]` DMA 方向与 7 种 KV 量化判别枚举（`Dense`/`FP8` 3 种/`INT4` 2 种/`MLA`） |
+| `PageLeaseKind` / `KvQuantKind` | 各 `1B` | `#[repr(u8)]` DMA 方向与 9 种 KV 量化判别枚举（`Dense` / `FP8` 3 种 / `INT4` 2 种 / `MLA` / `TurboQuant3Bit` / `TurboQuant4Bit`） |
 | `KvPageEntry` | `16B` | `#[repr(C)]` 页表项（`block_id`、`alloc_gen`、`filled_tokens`、`flags`、`swap_slot_id`） |
 | `KvRewindReceipt` | `32B` | 追踪立即回收与 `FLAG_DEFERRED_REWIND` 延迟引脚页面的投机回滚凭证 |
-| `KvBlockQuantDesc` | `48B` | 生成 `quant_fingerprint()` 的 `#[repr(C)]` 布局与量化描述符 |
+| `KvBlockQuantDesc` | `48B` | 生成 `quant_fingerprint()` 的 `#[repr(C)]` 布局与量化描述符（含 `turboquant_3bit` / `turboquant_4bit` 构造器） |
 | `SeqLayerReady` | `64B` | 传递给 `ContinuousBatchScheduler` 的 `#[repr(C)]` 纯 C99 POD 通知 |
 | `PrefixCacheMetrics` | `64B`（`align 8`） | 记录查询次数、命中/未命中 Token、驱逐数及 DMA 引脚拦截次数的快照 |
 | `PrefixRadixCache::OOM_PRIORITY` | `8` | OOM 恢复阶梯中优先回收空闲前缀页 |

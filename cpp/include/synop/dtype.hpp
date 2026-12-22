@@ -772,4 +772,62 @@ static_assert(
     return out;
 }
 
+struct TurboQuantMseResult {
+    std::vector<float> reconstructed;
+    float vector_norm = 0.0f;
+    size_t packed_bytes = 0;
+};
+
+struct TurboQuantProdResult {
+    float inner_product = 0.0f;
+    size_t packed_bytes = 0;
+};
+
+[[nodiscard]] inline Expected<TurboQuantMseResult> turboquant_mse_roundtrip(
+    std::span<const float> input,
+    uint8_t bits = 3,
+    uint64_t seed = 42
+) {
+    TurboQuantMseResult res{};
+    res.reconstructed.resize(input.size(), 0.0f);
+    const SynopStatus st = synop_dtype_turboquant_mse_roundtrip_f32(
+        input.data(),
+        input.size(),
+        bits,
+        seed,
+        res.reconstructed.data(),
+        &res.vector_norm,
+        &res.packed_bytes
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return res;
+}
+
+[[nodiscard]] inline Expected<TurboQuantProdResult> turboquant_prod_inner_product(
+    std::span<const float> q,
+    std::span<const float> k,
+    uint8_t bits = 4,
+    uint64_t seed = 42
+) noexcept {
+    if (q.size() != k.size()) {
+        return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "q and k must have identical length");
+    }
+    TurboQuantProdResult res{};
+    const SynopStatus st = synop_dtype_turboquant_prod_inner_product_f32(
+        q.data(),
+        k.data(),
+        q.size(),
+        bits,
+        seed,
+        &res.inner_product,
+        &res.packed_bytes
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return res;
+}
+
 } // namespace synop::dtype

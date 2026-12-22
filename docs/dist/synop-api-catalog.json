@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-22T05:30:37Z",
+  "generated_utc": "2026-12-22T05:44:04Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -17,7 +17,7 @@
     "workspace_crates": 22,
     "forbid_unsafe_crates": 12,
     "core_ops": 63,
-    "ffi_c99_symbols": 1798,
+    "ffi_c99_symbols": 1800,
     "ffi_fixed_pods": 180,
     "live_rl_trainers": 20,
     "translate_dialects": 7,
@@ -34,14 +34,14 @@
       "C# / .NET / Unity (netstandard2.1 + IL2CPP)",
       "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop"
     ],
-    "multi_lang_commands_and_symbols": 8729,
+    "multi_lang_commands_and_symbols": 8751,
     "symbols_by_language": {
       "cli": 19,
-      "rust": 1813,
-      "python": 924,
+      "rust": 1829,
+      "python": 926,
       "ts": 973,
-      "cpp": 501,
-      "c99": 1800,
+      "cpp": 503,
+      "c99": 1802,
       "csharp": 1316,
       "java": 1383
     },
@@ -5138,6 +5138,16 @@
     },
     {
       "symbol": "synop_dtype_surrogate_grad",
+      "header": "synop_c_foundation.h",
+      "module": "foundation"
+    },
+    {
+      "symbol": "synop_dtype_turboquant_mse_roundtrip_f32",
+      "header": "synop_c_foundation.h",
+      "module": "foundation"
+    },
+    {
+      "symbol": "synop_dtype_turboquant_prod_inner_product_f32",
       "header": "synop_c_foundation.h",
       "module": "foundation"
     },

@@ -1,9 +1,9 @@
 # 블록 양자화와 `Philox` 결정론적 난수
 
 :::tldr
-- **해결하는 문제** | `f32` 가중치의 과도한 메모리·대역폭 비용과, 전역 난수 상태 공유로 인한 실험 재현 실패·모듈로 편향·`ln(0)` 오류.
-- **동작 경로** | 블록 단위 공유 스케일 압축(`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`) + `(key, counter)` 무상태 `Philox4x32-10` + `13`개 `RngDomain` 격리
-- **런타임 비용** | `4`워드 블록 캐시로 `Philox` 호출 횟수 4배 절감; 가중치당 `2.06`~`8.50`비트 압축.
+- **해결하는 문제** | `f32` 가중치·KV 벡터의 과도한 메모리·대역폭 비용, 이상치(outlier)로 인한 블록 스케일 낭비, 그리고 전역 난수 상태 공유로 인한 실험 재현 실패·모듈로 편향·`ln(0)` 오류.
+- **동작 경로** | 고정 레이아웃 블록 양자화(`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`) + `Philox` 직교 회전 기반 온라인 **TurboQuant**(`RHT` + `Lloyd-Max` + `1비트 QJL`) + `(key, counter)` 무상태 `Philox4x32-10` · `13`개 `RngDomain` 격리
+- **런타임 비용** | `4`워드 블록 캐시로 `Philox` 호출 횟수 4배 절감; 가중치당 `2.06`~`8.50`비트 압축 및 `TurboQuant` 3~4비트 온라인 KV 압축(FP16 대비 최대 `4.7×`).
 :::
 
 ---
@@ -20,6 +20,7 @@
   - **`NF4` (NormalFloat 4-bit)**: 정규분포를 따르는 가중치에 맞춘 `16`개 값 `LUT`를 쓰고, 스케일 값 자체도 한 번 더 압축(이중 양자화)하는 `QLoRA` 방식.
   - **`MXFP4`**: `OCP` 표준 마이크로 스케일링 규격으로, `32`개의 `4비트` 실수와 `2`의 거듭제곱 공유 스케일 `1바이트`(`F8E8M0FNU`)를 짝지어 저장.
   - **`NVFP4`**: NVIDIA Blackwell 세대에 맞춘 2단계 스케일 `4비트` 규격(`QuantScheme::Nvfp4E2M1`). `16`개의 `FP4 E2M1` 원소(`8 B`)마다 `1 B` 블록 스케일(`F8E4M3FN`)을 두고, 그 위에 텐서 단위 `f32` 전역 스케일을 한 겹 더 둡니다(`MXFP4`보다 블록이 절반 크기라 이상치 대응에 유리하며 `s_eff == 0.0`일 때 `NaN` 대신 `0.0`을 반환하는 제로 블록 가드 포함).
+- **TurboQuant (`TurboQuant_mse` · `TurboQuant_prod`)**: Google Research가 제안한 **데이터 비의존(data-oblivious) 온라인 벡터·KV 캐시 양자화** 기법입니다. 사전 캘리브레이션이나 블록별 min/max 메타데이터 없이, ① `Philox4x32`로 결정론적 부호를 생성해 `O(d log d)` **랜덤 고속 월시-하다마드 직교 회전(RHT)**을 걸어 특정 좌표에 몰린 이상치 에너지를 전 좌표에 고르게 분산시키고, ② 정규분포 $\mathcal{N}(0, 1)$에 정보이론적으로 최적인 **Lloyd-Max 스칼라 중심점(`2`/`3`/`4`비트)**으로 압축(`TurboQuant_mse`)합니다. 어텐션 내적($\langle q, k \rangle$)처럼 편향이 치명적인 연산에서는 ③ `(b-1)`비트 MSE 잔차 $r = x - \hat{x}_{\text{mse}}$에 **1비트 QJL(Quantized Johnson-Lindenstrauss) 부호 스케치**를 붙여 수학적으로 **비편향(unbiased) 내적 추정량**(`TurboQuant_prod`)을 만듭니다.
 - **`PRNG` (Pseudo-Random Number Generator, 의사난수 생성기)**: 시드(시작 번호)로부터 결정론적 수식으로 난수처럼 보이는 수열을 만드는 알고리즘입니다.
 - **전역 상태형 RNG vs 카운터 기반 RNG**: **전역 상태형 RNG**(`torch.manual_seed` 등)는 프로세스 전체가 커서(내부 상태) 하나를 공유하며, 누가 한 번만 더 뽑아도 이후 모든 수열이 바뀝니다. **카운터 기반 RNG**(`Philox4x32-10`)는 내부 커서 없이 `(key, counter)` 입력을 수식에 넣는 순수 함수라서, 호출 순서·스레드 배치와 무관하게 항상 같은 좌표에서 같은 값이 나옵니다.
 - **모듈로 편향 (Modulo Bias)**: 난수를 원하는 범위 `bound`로 자를 때 단순히 나머지 연산(`r % bound`)을 쓰면, `bound`가 `2^32`나 `2^64`의 약수가 아닐 때 앞쪽 나머지가 뒤쪽 나머지보다 더 자주 나오는 왜곡입니다.
@@ -33,8 +34,8 @@
 
 SynOP은 `synop-dtype`에서 다음 두 가지 원칙으로 이 문제를 다룹니다.
 
-1. **고정 레이아웃 블록 양자화**: `FP8`, `GGUF`, `NF4`, `MXFP4`, `NVFP4` 계열을 컴파일 시점 고정 블록 크기로 구현하고, `FP8`의 `NaN` 검사는 8개 원소를 한 번에 확인하는 비트 연산(`SWAR`)으로 처리합니다.
-2. **도메인 분리형 카운터 난수**: 단일 전역 시드 대신 `16바이트` `PhiloxKey`와 `u64` 카운터 조합, 그리고 `13`개의 고유 `RngDomain` 태그를 써서 서브시스템 간 난수 간섭을 차단합니다.
+1. **고정 레이아웃 블록 양자화 + 직교 회전 온라인 양자화(TurboQuant)**: 가중치 저장용 `FP8`, `GGUF`, `NF4`, `MXFP4`, `NVFP4` 계열을 컴파일 시점 고정 블록 크기로 구현하고(`FP8` `NaN` 검사는 8레인 `SWAR`), 실시간 KV 캐시·임베딩 벡터는 `Philox4x32` 직교 회전 + Lloyd-Max + 1비트 QJL 기반의 `#![no_std]` **TurboQuant**(`synop-dtype/src/turboquant.rs`)로 블록 메타데이터 없이 압축합니다.
+2. **도메인 분리형 카운터 난수**: 단일 전역 시드 대신 `16바이트` `PhiloxKey`와 `u64` 카운터 조합, 그리고 `13`개의 고유 `RngDomain` 태그를 써서 서브시스템 간 난수 간섭을 차단합니다. TurboQuant의 직교 회전 부호와 QJL 투영 행렬도 이 `Philox4x32`를 직접 사용해 디바이스·언어 간 비트 일치를 보장합니다.
 
 ---
 
@@ -49,6 +50,9 @@ SynOP은 `synop-dtype`에서 다음 두 가지 원칙으로 이 문제를 다룹
 
 @card [NF4 · MXFP4 · NVFP4] 4비트 특화 코덱
 `Nf4DoubleQuantCodec`(`8 B`)은 `block_size: 64`, `dq_group_size: 256`, `16`항목 `NF4_LUT`를 씁니다. `Mxfp4Codec`(`0 B`)은 `32`개 `FP4_E2M1FN`(`16 B`) + `F8E8M0FNU`(`1 B`)를, `Nvfp4TwoLevelCodec`(`0 B`)은 `16`개 `FP4 E2M1`(`8 B`) + `F8E4M3FN`(`1 B`) + `f32` 전역 스케일을 패킹합니다.
+
+@card [TurboQuant] 직교 회전 + Lloyd-Max + 1비트 QJL
+`synop-dtype/src/turboquant.rs`(`#![no_std]`, `#![forbid(unsafe_code)]`, `libm` 미사용). `Philox4x32` 2라운드 고속 월시-하다마드 회전(`rht_forward_inplace`)과 최적 `2`/`3`/`4`비트 Lloyd-Max 코드북(`TurboQuant_mse`), 잔차 1비트 QJL 비편향 내적(`TurboQuant_prod`)을 6개 언어(`Rust` · `Python` · `TypeScript` · `C99/C++20` · `C#` · `Java 23`)에서 동일하게 제공합니다.
 
 @card [결정론 난수] `PhiloxRng` · `13`개 `RngDomain`
 `Philox4x32-10`으로 `(key, counter)`에서 난수 4워드 블록을 계산하고 캐시합니다. Lemire 기각 샘플링으로 모듈로 편향을 제거하고, `53`비트 `f64` 개구간 `(0, 1)`로 `ln(0)` 위험을 차단합니다.
@@ -66,7 +70,7 @@ flowchart TD
         BLK["PhiloxRng (4워드 블록 캐시)<br/>호출 횟수 4배 절감"]:::teal
         OUT1["53비트 f64 개구간 (0, 1)<br/>ln(0) 방지 (Box-Muller / Gumbel-Max)"]
         OUT2["Lemire 기각 범위 샘플링<br/>모듈로 편향 없는 u32/u64 · Fisher-Yates 셔플"]
-        OUT3["Rademacher {-1.0, +1.0}<br/>확률적 반올림"]
+        OUT3["Rademacher {-1.0, +1.0}<br/>확률적 반올림 · TurboQuant RHT/QJL"]
     end
 
     ROOT --> FOLD
@@ -118,6 +122,7 @@ flowchart TD
 - **블록 양자화는 손실 압축**: `f32`에서 `2`~`8`비트로 줄이면 반올림 오차가 필연적으로 생기므로, 민감한 계층은 `synop-inspect::QuantSensitivityForensics`(SQNR 측정)로 먼저 허용 오차를 확인하는 것이 안전합니다.
 - **FP8 변형 호환성**: `FNUZ` 변형(AMD CDNA/MI300 등)과 `FN` 변형(NVIDIA Ada/Hopper 등)은 `NaN` 비트 인코딩과 스케일 바이어스가 다르므로 하드웨어에 맞는 래퍼를 선택해야 합니다.
 - **`NVFP4` 하드웨어 실행 범위**: `Nvfp4TwoLevelCodec`과 `quant_matmul` CPU/범용 경로는 단위 테스트로 검증되어 있으며, `cuda_nvfp4_tensorcore_gemm_raw`의 실 TensorCore 가속 경로는 Blackwell(SM100/SM120) 하드웨어가 필요합니다.
+- **TurboQuant 차원 제약과 QJL 분산**: 고속 월시-하다마드 변환(`FWHT`)은 벡터 차원 `d`가 2의 거듭제곱(`32`, `64`, `128`, `256` 등)일 때만 정확히 동작하며, 그 외 차원은 `TurboQuantError::DimNotPowerOfTwo`를 반환합니다. 또한 `TurboQuant_prod`의 1비트 QJL 보정은 기댓값 기준 비편향(`bias ≈ 0`)이지만 단일 시드 샘플에는 $O(\|q\|_2 \|r\|_2 / \sqrt{d})$ 분산이 존재하므로, 높은 정밀도가 필요한 헤드에는 `4`비트(`3b MSE + 1b QJL`) 사용을 권장합니다.
 
 ---
 
@@ -136,6 +141,8 @@ flowchart TD
 | `Mxfp4Codec` (`0 B` ZST) | `32` | `16 B` + `1 B` 스케일 | `4.25` | `FP4_E2M1FN` + 공유 `F8E8M0FNU`(`2^-127..=2^127`, `0xFF`=`NaN`) |
 | `Nvfp4TwoLevelCodec` (`0 B` ZST) | `16` | `8 B` + `1 B` + 전역 `f32` | `~4.50` (+전역 `4 B`) | `FP4 E2M1` + `F8E4M3FN` 블록 스케일 + `f32` 전역 스케일; 제로 블록 가드; GPU 융합 GEMM 진입점(`cuda_nvfp4_tensorcore_gemm_raw`) |
 | `Nf4DoubleQuantCodec` (`8 B`) | `64` (`dq=256`) | `32 B` 니블 + dq 스케일 | `~4.13` | `[-1.0, +1.0]` `16`항목 `NF4_LUT`, MSB 우선 니블 |
+| `TurboQuantCodec` (`MSE` 2/3/4b) | `d` (`2^k`, 예: `128`) | `d·b/8` + `4 B` 노름 | `2.25` / `3.25` / `4.25` | `Philox4x32` 2라운드 FWHT 직교 회전 + $\mathcal{N}(0,1)$ Lloyd-Max 중심점, 블록별 min/max 0B |
+| `TurboQuantCodec` (`Prod` 3/4b) | `d` (`2^k`, 예: `128`) | `d·(b-1)/8` + `d/8` QJL + `8 B` | `3.50` / `4.50` | `(b-1)`비트 MSE + 1비트 QJL 잔차 부호 스케치; 비편향 내적 추정 $\widehat{\langle q, k\rangle}$; 6개 언어 FFI/바인딩 노출 |
 
 | `RngDomain` 상수 | 16진 태그 | 격리 서브시스템 |
 | :--- | :--- | :--- |

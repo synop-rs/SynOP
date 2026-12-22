@@ -45,6 +45,10 @@ pub enum KvQuantKind {
     Int4SymmetricGroup = 4,
     Int4AsymmetricGroup = 5,
     MlaCompressedLatent = 6,
+    /// Google Research TurboQuant 3-bit online KV compression (2b MSE + 1b QJL residual or 3b MSE).
+    TurboQuant3Bit = 7,
+    /// Google Research TurboQuant 4-bit online KV compression (3b MSE + 1b QJL residual or 4b MSE).
+    TurboQuant4Bit = 8,
 }
 
 /// Exact **16-byte** Pure C99 POD page-table entry.
@@ -162,6 +166,78 @@ impl KvBlockQuantDesc {
 
     pub const fn is_mla(&self) -> bool {
         matches!(self.quant_kind, KvQuantKind::MlaCompressedLatent)
+    }
+
+    pub const fn is_turboquant(&self) -> bool {
+        matches!(
+            self.quant_kind,
+            KvQuantKind::TurboQuant3Bit | KvQuantKind::TurboQuant4Bit
+        )
+    }
+
+    /// Constructs a TurboQuant 3-bit (`2b MSE + 1b QJL` for K, `3b MSE` for V) KV page descriptor
+    /// with zero per-block min/max metadata overhead (only 1 scalar norm per head vector).
+    pub fn turboquant_3bit(
+        page_size_tokens: u32,
+        num_kv_heads: u32,
+        head_dim: u32,
+        num_layers: u32,
+    ) -> ServeResult<Self> {
+        Self::turboquant_with_bits(page_size_tokens, num_kv_heads, head_dim, num_layers, 3)
+    }
+
+    /// Constructs a TurboQuant 4-bit (`3b MSE + 1b QJL` for K, `4b MSE` for V) KV page descriptor.
+    pub fn turboquant_4bit(
+        page_size_tokens: u32,
+        num_kv_heads: u32,
+        head_dim: u32,
+        num_layers: u32,
+    ) -> ServeResult<Self> {
+        Self::turboquant_with_bits(page_size_tokens, num_kv_heads, head_dim, num_layers, 4)
+    }
+
+    fn turboquant_with_bits(
+        page_size_tokens: u32,
+        num_kv_heads: u32,
+        head_dim: u32,
+        num_layers: u32,
+        bits: u32,
+    ) -> ServeResult<Self> {
+        if !page_size_tokens.is_power_of_two()
+            || num_kv_heads == 0
+            || !head_dim.is_power_of_two()
+            || num_layers == 0
+        {
+            return Err(ServeError::InvalidKvQuantSpec(
+                "TurboQuant KV requires pow2 page_size_tokens & pow2 head_dim and heads/layers > 0",
+            ));
+        }
+        // Per head vector: packed `bits * head_dim / 8` bytes + 4B vector_norm (+ 4B QJL residual norm for K).
+        let packed_per_vec = ((head_dim as u64) * (bits as u64)).div_ceil(8);
+        let k_vec_bytes = packed_per_vec + 8; // vector_norm + qjl_residual_norm
+        let v_vec_bytes = packed_per_vec + 4; // vector_norm only (MSE stage)
+        let block_bytes =
+            (page_size_tokens as u64) * (num_kv_heads as u64) * (k_vec_bytes + v_vec_bytes);
+        let quant_kind = if bits == 3 {
+            KvQuantKind::TurboQuant3Bit
+        } else {
+            KvQuantKind::TurboQuant4Bit
+        };
+        Ok(Self {
+            block_bytes,
+            kv_storage_format: StorageFormat::Dense(ScalarDType::U8),
+            page_size_tokens,
+            num_kv_heads,
+            head_dim,
+            rope_head_dim: 0,
+            num_layers,
+            quant_group_size: head_dim,
+            scale_offset_in_block: 0,
+            quant_kind,
+            scale_dtype: ScalarDType::F32,
+            descale_granularity: Self::GRAN_PER_HEAD,
+            flags: 0,
+        })
     }
 }
 
@@ -1163,5 +1239,38 @@ impl KvCacheManager {
 
     pub fn pinned_pages(&self) -> u32 {
         self.pool.pinned_blocks()
+    }
+}
+
+#[cfg(test)]
+mod turboquant_kv_tests {
+    use super::*;
+
+    #[test]
+    fn turboquant_kv_block_desc_compression_and_fingerprint_isolation() {
+        assert_eq!(core::mem::size_of::<KvBlockQuantDesc>(), 48);
+        let dense_f32 = KvBlockQuantDesc::dense_f32(16, 8, 128, 32).unwrap();
+        let tq3 = KvBlockQuantDesc::turboquant_3bit(16, 8, 128, 32).unwrap();
+        let tq4 = KvBlockQuantDesc::turboquant_4bit(16, 8, 128, 32).unwrap();
+
+        assert!(tq3.is_turboquant());
+        assert!(tq4.is_turboquant());
+        assert!(!dense_f32.is_turboquant());
+
+        // Dense F32: 16 * 8 * 128 * 4 * 2 = 131,072 bytes (FP16 would be 65,536 bytes).
+        // TQ3: per head K=(48+8)=56B, V=(48+4)=52B -> 16 * 8 * 108 = 13,824 bytes (~4.74x vs FP16, ~9.48x vs F32).
+        // TQ4: per head K=(64+8)=72B, V=(64+4)=68B -> 16 * 8 * 140 = 17,920 bytes (~3.66x vs FP16, ~7.31x vs F32).
+        assert_eq!(tq3.block_bytes, 13_824);
+        assert_eq!(tq4.block_bytes, 17_920);
+        assert!(dense_f32.block_bytes / tq3.block_bytes >= 9);
+        assert!(dense_f32.block_bytes / tq4.block_bytes >= 7);
+
+        // Distinct quant_fingerprint prevents cross-precision PrefixRadixCache poisoning.
+        assert_ne!(dense_f32.quant_fingerprint(), tq3.quant_fingerprint());
+        assert_ne!(dense_f32.quant_fingerprint(), tq4.quant_fingerprint());
+        assert_ne!(tq3.quant_fingerprint(), tq4.quant_fingerprint());
+
+        // Non-power-of-two head_dim must be rejected cleanly.
+        assert!(KvBlockQuantDesc::turboquant_3bit(16, 8, 96, 32).is_err());
     }
 }

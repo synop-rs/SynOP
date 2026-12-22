@@ -35,6 +35,8 @@ validate_quant_slice = _dt.validate_quant_slice
 quantized_dot_f32 = _dt.quantized_dot_f32
 complex_mul_f64 = _dt.complex_mul_f64
 dtype_codec_catalog = _dt.dtype_codec_catalog
+turboquant_mse_roundtrip = _dt.turboquant_mse_roundtrip
+turboquant_prod_inner_product = _dt.turboquant_prod_inner_product
 
 # All 33 canonical ScalarDType singletons from Rust `synop_dtype::ScalarDType`
 bool_ = _dt.bool_
@@ -134,6 +136,8 @@ __all__ = [
     "quantized_dot_f32",
     "complex_mul_f64",
     "dtype_codec_catalog",
+    "turboquant_mse_roundtrip",
+    "turboquant_prod_inner_product",
     "bool_",
     "u8",
     "i8",

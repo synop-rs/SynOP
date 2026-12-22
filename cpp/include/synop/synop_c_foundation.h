@@ -484,6 +484,24 @@ SynopStatus synop_philox_rng_shuffle_indices(
 );
 SynopStatus synop_dtype_rng_domains(SynopRngDomains* out);
 SynopStatus synop_dtype_codec_catalog(SynopDTypeCodecCatalog* out);
+SynopStatus synop_dtype_turboquant_mse_roundtrip_f32(
+    const float* input,
+    size_t len,
+    uint8_t bits,
+    uint64_t seed,
+    float* out_reconstructed,
+    float* out_vector_norm,
+    size_t* out_packed_bytes
+);
+SynopStatus synop_dtype_turboquant_prod_inner_product_f32(
+    const float* q,
+    const float* k,
+    size_t len,
+    uint8_t bits,
+    uint64_t seed,
+    float* out_inner_product,
+    size_t* out_packed_bytes
+);
 
 /* ============================================================================
  * Foundation #2: `synop-opschema` Functions

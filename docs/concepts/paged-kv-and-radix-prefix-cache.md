@@ -3,7 +3,7 @@
 :::tldr
 - **Problem Solved** | When an LLM or multimodal inference server preallocates contiguous KV caches sized to the maximum context length per request, unused reservations and external fragmentation waste 60–80% of VRAM. Servers also suffer redundant prefills of identical system prompts, cross-contamination across LoRA/multimodal/quantized requests, and use-after-free crashes when evicting pages mid-DMA.
 - **Unified Design** | `synop-serve` separates the physical block pool (`PagedKvPool`, OOM priority `48`) from the logical page table (`PagedKvBlockTable`, 16B `KvPageEntry`), and pairs them with a 4-tuple isolated `PrefixRadixCache` (OOM priority `8`) and a hybrid recurrent state pool (`PagedStatePool`) to deliver zero-copy CoW sharing and DMA-safe eviction.
-- **Runtime & Language Support** | Scoped to inference serving (`synop-serve`), supporting FP8/INT4/MLA compressed KV layouts, speculative-decoding rollback (`KvRewindReceipt`), disaggregated Prefill-Decode transfer (`DisaggregatedKvTransferPort`), and equal support across **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23**.
+- **Runtime & Language Support** | Scoped to inference serving (`synop-serve`), supporting 9 KV layouts across `FP8` / `INT4` / `MLA` / **TurboQuant (3/4-bit orthogonal rotation + QJL)**, speculative-decoding rollback (`KvRewindReceipt`), disaggregated Prefill-Decode transfer (`DisaggregatedKvTransferPort`), and equal support across **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23**.
 :::
 
 ---
@@ -25,7 +25,7 @@ Production inference serving typically breaks KV management in four places:
 
 1. **60–80% VRAM waste from contiguous preallocation**: Reserving a 32K-token buffer for a request that emits 128 tokens sharply slashes concurrent batch capacity.
 2. **Redundant prefill of shared system prompts**: Recomputing the same instructions and tool schemas from scratch for hundreds of users inflates TTFT (time to first token).
-3. **Cross-contamination in token-only prefix caches**: Even when two requests share identical text token IDs, differing LoRA adapters, image/audio inputs (`ModalityHash`), or KV quantization formats (`FP8`/`INT4`/`MLA`) yield completely different attention states. Matching on tokens alone causes **silent answer corruption**.
+3. **Cross-contamination in token-only prefix caches**: Even when two requests share identical text token IDs, differing LoRA adapters, image/audio inputs (`ModalityHash`), or KV quantization formats (`FP8`/`INT4`/`MLA`/`TurboQuant3Bit`/`TurboQuant4Bit`) yield completely different attention states. Matching on tokens alone causes **silent answer corruption**.
 4. **Use-after-free during async transfers or rollbacks**: Reclaiming blocks without checking DMA pins while a Prefill worker streams KV pages to a Decode worker—or while speculative decoding discards draft tokens (`truncate_to_tokens`)—leads to invalid reads or crashes.
 
 SynOP solves all four with a four-layer mechanism in `synop-serve`:
@@ -39,7 +39,7 @@ SynOP solves all four with a four-layer mechanism in `synop-serve`:
 ## 3. Core Architecture
 
 :::cards
-- **`PagedKvPool` (`core/kv.rs`)** | Physical page pool keyed by 4B `PagedBlockId` (`OOM_PRIORITY = 48`). Manages 7 KV layouts (`UnquantizedDense`, `FP8` E4M3/E5M2/FNUZ, `INT4`, `MlaCompressedLatent`) along with `dma_pin_count` and `ref_count`
+- **`PagedKvPool` (`core/kv.rs`)** | Physical page pool keyed by 4B `PagedBlockId` (`OOM_PRIORITY = 48`). Manages 9 KV layouts (`UnquantizedDense`, `FP8(E4M3/E5M2/FNUZ)`, `INT4(Sym/Asym)`, `MlaCompressedLatent`, **`TurboQuant3Bit` · `TurboQuant4Bit`**) along with `dma_pin_count` and `ref_count`
 - **`PagedKvBlockTable` & `KvPageEntry`** | 16B `#[repr(C)]` logical-to-physical table entry. Supports zero-copy `cow_fork()` and speculative-decoding `truncate_to_tokens()` returning a 32B `KvRewindReceipt`
 - **`PrefixRadixCache` (`core/prefix_radix.rs`)** | Shared prefix tree keyed by 4-tuple `RadixEdgeKey` (`OOM_PRIORITY = 8`). Provides O(1) CoW lease forking per page, `RadixEvictionGuard`, and 64B `PrefixCacheMetrics`
 - **Extended Serving Layers (`state_and_online.rs`, `disagg.rs`, `offload_kv.rs`)** | Integrates `PagedStatePool` for hybrid SSMs, `DisaggregatedKvTransferPort` for Prefill-Decode disaggregation, `OffloadedSparseKvPrefetcher` for host offload prefetching, and `MultiLoraBatchDispatcher`
@@ -83,7 +83,7 @@ flowchart TD
 ## 5. Execution Flow and 6-Language Mapping
 
 :::steps
-1. **Validate quantization layout and fingerprint**: `KvBlockQuantDesc` (48B) verifies that `page_size_tokens` is a power of two and computes the 32-bit `quant_fingerprint()`.
+1. **Validate quantization layout and fingerprint**: `KvBlockQuantDesc` (48B) verifies that `page_size_tokens` is a power of two and computes the 32-bit `quant_fingerprint()`. Choosing `KvBlockQuantDesc::turboquant_3bit()` / `turboquant_4bit()` also enforces the power-of-two `head_dim` constraint and assigns a dedicated fingerprint with zero per-block min/max metadata (`13,824 B` / `17,920 B` per page for `16×8×128`, or `~4.74×` / `~3.66×` compression vs. FP16), ensuring TurboQuant pages never mix with FP16/FP8 prefix pages.
 2. **Lookup prefix and zero-copy fork**: `PrefixRadixCache::match_prefix_and_fork()` walks the tree using the 4-tuple `RadixEdgeKey`, bumping `PagedBlockLease` reference counts with zero KV copy and tagging matched pages `FLAG_SHARED_PREFIX`.
 3. **Allocate and commit new suffix pages**: Only the cache-miss suffix calls `PagedKvPool::alloc_block()` for prefill/decode; once a page fills completely, `insert_committed_prefix()` registers it in the radix tree.
 4. **Rollback, disaggregated transfer, and OOM eviction**: On speculative draft rejection, `truncate_to_tokens()` reclaims tail blocks immediately (or defers reclaim while pinned). In disaggregated Prefill-Decode setups, `DisaggregatedKvTransferPort` holds `dma_pin_count` during transfer. Under OOM pressure, `PrefixRadixCache` (`OOM_PRIORITY = 8`) evicts idle leaf pages with zero pins first.
@@ -131,10 +131,10 @@ sequenceDiagram
 | Symbol | Size / Value | Purpose & Layout Guarantee |
 | :--- | :--- | :--- |
 | `PagedBlockId` | `4B` | `#[repr(transparent)]` `u32` physical page identifier inside `PagedKvPool` |
-| `PageLeaseKind` / `KvQuantKind` | `1B` each | `#[repr(u8)]` DMA direction and 7 KV quantization discriminants (`Dense`, 3 `FP8`, 2 `INT4`, `MLA`) |
+| `PageLeaseKind` / `KvQuantKind` | `1B` each | `#[repr(u8)]` DMA direction and 9 KV quantization discriminants (`Dense` / 3 `FP8` / 2 `INT4` / `MLA` / `TurboQuant3Bit` / `TurboQuant4Bit`) |
 | `KvPageEntry` | `16B` | `#[repr(C)]` page-table entry (`block_id`, `alloc_gen`, `filled_tokens`, `flags`, `swap_slot_id`) |
 | `KvRewindReceipt` | `32B` | Speculative rollback receipt tracking immediately freed and `FLAG_DEFERRED_REWIND` pinned pages |
-| `KvBlockQuantDesc` | `48B` | `#[repr(C)]` layout and quantization descriptor producing `quant_fingerprint()` |
+| `KvBlockQuantDesc` | `48B` | `#[repr(C)]` layout and quantization descriptor producing `quant_fingerprint()` (including `turboquant_3bit` / `turboquant_4bit` constructors) |
 | `SeqLayerReady` | `64B` | Pure C99 `#[repr(C)]` POD notification delivered to `ContinuousBatchScheduler` |
 | `PrefixCacheMetrics` | `64B` (`align 8`) | Snapshot of lookup count, hit/miss tokens, evictions, and DMA-pin-blocked counts |
 | `PrefixRadixCache::OOM_PRIORITY` | `8` | Reclaims idle prefix pages first on the OOM recovery ladder |

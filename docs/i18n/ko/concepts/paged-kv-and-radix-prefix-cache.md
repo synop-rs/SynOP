@@ -3,7 +3,7 @@
 :::tldr
 - **해결하는 문제** | LLM·멀티모달 추론 서버가 요청마다 최대 컨텍스트 길이만큼 연속 KV 캐시를 사전 할당하면 미사용 예약과 외부 단편화로 VRAM의 60~80%가 낭비됩니다. 또한 동일 시스템 프롬프트의 중복 프리필, LoRA/멀티모달/양자화 간 캐시 오염, DMA 전송 중 페이지 축출 크래시가 발생합니다.
 - **통합 설계** | `synop-serve`는 물리 블록 풀(`PagedKvPool`, OOM 우선순위 `48`)과 논리 페이지 테이블(`PagedKvBlockTable`, 16B `KvPageEntry`)을 분리하고, 4튜플 격리 키(`RadixEdgeKey`) 기반의 `PrefixRadixCache`(OOM 우선순위 `8`)와 하이브리드 순환 상태 풀(`PagedStatePool`)을 결합해 제로카피 CoW 공유와 DMA 안전 축출을 보장합니다.
-- **런타임·언어 지원** | 추론 전용 경계(`synop-serve`), FP8/INT4/MLA 압축 KV 레이아웃 지원, 투기적 디코딩 롤백(`KvRewindReceipt`), Prefill-Decode 분리 전송(`DisaggregatedKvTransferPort`), **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23** 6개 개발용 언어 동등 지원.
+- **런타임·언어 지원** | 추론 전용 경계(`synop-serve`), `FP8` / `INT4` / `MLA` / **TurboQuant(3·4비트 직교 회전+QJL)** 9종 KV 레이아웃 지원, 투기적 디코딩 롤백(`KvRewindReceipt`), Prefill-Decode 분리 전송(`DisaggregatedKvTransferPort`), **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23** 6개 개발용 언어 동등 지원.
 :::
 
 ---
@@ -25,7 +25,7 @@
 
 1. **연속 사전 할당에 따른 VRAM 60~80% 낭비**: 128토큰만 생성할 요청에도 32K 토큰 버퍼를 묶어 두면 동시 처리 배치 크기가 급감합니다.
 2. **동일 시스템 프롬프트의 중복 프리필**: 수백 명의 사용자가 같은 지침·툴 스키마로 요청할 때마다 앞부분 Prefill 연산을 처음부터 다시 수행해 TTFT(첫 토큰 지연)가 악화됩니다.
-3. **토큰 ID만 해시하는 프리픽스 캐시의 교차 오염**: 두 요청의 텍스트 토큰이 같더라도 LoRA 어댑터, 이미지/오디오 입력(`ModalityHash`), KV 양자화 포맷(`FP8`/`INT4`/`MLA`)이 다르면 계산 결과가 완전히 다릅니다. 토큰만 비교해 캐시를 재사용하면 **조용한 정답 오염**이 발생합니다.
+3. **토큰 ID만 해시하는 프리픽스 캐시의 교차 오염**: 두 요청의 텍스트 토큰이 같더라도 LoRA 어댑터, 이미지/오디오 입력(`ModalityHash`), KV 양자화 포맷(`FP8`/`INT4`/`MLA`/`TurboQuant3Bit`/`TurboQuant4Bit`)이 다르면 계산 결과가 완전히 다릅니다. 토큰만 비교해 캐시를 재사용하면 **조용한 정답 오염**이 발생합니다.
 4. **비동기 전송·롤백 중 Use-After-Free**: Prefill 워커에서 Decode 워커로 KV 페이지를 DMA 전송 중이거나 투기적 디코딩(Speculative Decoding)에서 드래프트 토큰을 폐기(`truncate_to_tokens`)할 때, 핀 체크 없이 블록을 회수하면 잘못된 메모리를 읽거나 크래시가 납니다.
 
 SynOP은 이를 `synop-serve`의 4중 메커니즘으로 해결합니다.
@@ -39,7 +39,7 @@ SynOP은 이를 `synop-serve`의 4중 메커니즘으로 해결합니다.
 ## 3. 핵심 구조
 
 :::cards
-- **`PagedKvPool` (`core/kv.rs`)** | 4B `PagedBlockId` 기반 물리 페이지 풀(`OOM_PRIORITY = 48`). `UnquantizedDense`, `FP8(E4M3/E5M2/FNUZ)`, `INT4`, `MlaCompressedLatent` 7종 KV 레이아웃과 `dma_pin_count`·`ref_count` 관리
+- **`PagedKvPool` (`core/kv.rs`)** | 4B `PagedBlockId` 기반 물리 페이지 풀(`OOM_PRIORITY = 48`). `UnquantizedDense`, `FP8(E4M3/E5M2/FNUZ)`, `INT4(Sym/Asym)`, `MlaCompressedLatent`, **`TurboQuant3Bit` · `TurboQuant4Bit`** 9종 KV 레이아웃과 `dma_pin_count`·`ref_count` 관리
 - **`PagedKvBlockTable` & `KvPageEntry`** | 16B `#[repr(C)]` 논리→물리 매핑 엔트리. 제로카피 `cow_fork()`와 투기적 디코딩용 `truncate_to_tokens()`(32B `KvRewindReceipt` 반환) 지원
 - **`PrefixRadixCache` (`core/prefix_radix.rs`)** | 4튜플 `RadixEdgeKey` 기반 공유 프리픽스 트리(`OOM_PRIORITY = 8`). 페이지당 O(1) CoW 리스 포크, `RadixEvictionGuard`, 64B `PrefixCacheMetrics` 제공
 - **확장 서빙 계층 (`state_and_online.rs`, `disagg.rs`, `offload_kv.rs`)** | 하이브리드 SSM용 `PagedStatePool`, Prefill-Decode 분리 전송(`DisaggregatedKvTransferPort`), 호스트 오프로드 선행 프리페치(`OffloadedSparseKvPrefetcher`), 멀티-LoRA(`MultiLoraBatchDispatcher`) 연동
@@ -83,7 +83,7 @@ flowchart TD
 ## 5. 실행 흐름과 6개 개발용 언어 매핑
 
 :::steps
-1. **양자화 레이아웃 검증 및 지문 생성**: `KvBlockQuantDesc`(48B)가 `page_size_tokens`가 2의 거듭제곱인지 확인하고 32비트 `quant_fingerprint()`를 산출합니다.
+1. **양자화 레이아웃 검증 및 지문 생성**: `KvBlockQuantDesc`(48B)가 `page_size_tokens`가 2의 거듭제곱인지 확인하고 32비트 `quant_fingerprint()`를 산출합니다. `KvBlockQuantDesc::turboquant_3bit()` / `turboquant_4bit()`를 선택하면 `head_dim`의 2의 거듭제곱 제약까지 함께 검증해 블록별 min/max 메타데이터 없이(`16×8×128` 기준 페이지당 `13,824 B` / `17,920 B`, FP16 대비 `~4.74×` / `~3.66×` 압축) 전용 지문을 부여하므로, 기존 FP16/FP8 프리픽스 페이지와 절대 섞이지 않습니다.
 2. **프리픽스 조회 및 제로카피 포크**: `PrefixRadixCache::match_prefix_and_fork()`가 4튜플 `RadixEdgeKey`로 트리를 내려가며 일치한 페이지에 대해 KV 복사 없이 `PagedBlockLease` 참조 카운트만 올려 `FLAG_SHARED_PREFIX`로 연결합니다.
 3. **신규 페이지 할당 및 커밋**: 캐시 미스 접미사 구간만 `PagedKvPool::alloc_block()`으로 새 블록을 할당해 프리필/디코드를 수행하고, 페이지가 가득 차면 `insert_committed_prefix()`로 래딕스 트리에 등록합니다.
 4. **롤백 · 분리 전송 · OOM 축출**: 투기적 디코딩 실패 시 `truncate_to_tokens()`로 꼬리 블록을 즉시(또는 핀 해제 후 지연) 회수합니다. Prefill-Decode 분리 환경에서는 `DisaggregatedKvTransferPort`가 `dma_pin_count`를 올린 채 전송하며, OOM 압박 시 `PrefixRadixCache`(`OOM_PRIORITY = 8`)가 핀이 0인 유휴 리프 페이지부터 축출합니다.
@@ -131,10 +131,10 @@ sequenceDiagram
 | 심볼 | 크기 / 값 | 용도 및 레이아웃 보장 |
 | :--- | :--- | :--- |
 | `PagedBlockId` | `4B` | `PagedKvPool` 내 `#[repr(transparent)]` `u32` 물리 페이지 식별자 |
-| `PageLeaseKind` / `KvQuantKind` | 각 `1B` | `#[repr(u8)]` DMA 방향 및 7종 KV 양자화 판별자(`Dense`/`FP8` 3종/`INT4` 2종/`MLA`) |
+| `PageLeaseKind` / `KvQuantKind` | 각 `1B` | `#[repr(u8)]` DMA 방향 및 9종 KV 양자화 판별자(`Dense` / `FP8` 3종 / `INT4` 2종 / `MLA` / `TurboQuant3Bit` / `TurboQuant4Bit`) |
 | `KvPageEntry` | `16B` | `#[repr(C)]` 페이지 테이블 엔트리(`block_id`, `alloc_gen`, `filled_tokens`, `flags`, `swap_slot_id`) |
 | `KvRewindReceipt` | `32B` | 즉시 회수 및 `FLAG_DEFERRED_REWIND` 지연 핀 페이지를 추적하는 투기적 롤백 영수증 |
-| `KvBlockQuantDesc` | `48B` | `quant_fingerprint()`를 산출하는 `#[repr(C)]` 레이아웃·양자화 기술자 |
+| `KvBlockQuantDesc` | `48B` | `quant_fingerprint()`를 산출하는 `#[repr(C)]` 레이아웃·양자화 기술자(`turboquant_3bit` / `turboquant_4bit` 생성자 포함) |
 | `SeqLayerReady` | `64B` | `ContinuousBatchScheduler`에 전달되는 `#[repr(C)]` 순수 C99 POD 알림 |
 | `PrefixCacheMetrics` | `64B` (`align 8`) | 조회 수, 히트/미스 토큰, 축출 수, DMA 핀 차단 횟수를 담는 스냅샷 |
 | `PrefixRadixCache::OOM_PRIORITY` | `8` | OOM 복구 사다리에서 유휴 프리픽스 페이지를 최우선 회수 |

@@ -577,6 +577,28 @@ namespace SynOP.Native
         [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern uint synop_dtype_codec_catalog(SynopDTypeCodecCatalogNative* outCatalog);
 
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_dtype_turboquant_mse_roundtrip_f32(
+            float* input,
+            nuint len,
+            byte bits,
+            ulong seed,
+            float* outReconstructed,
+            float* outVectorNorm,
+            nuint* outPackedBytes
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_dtype_turboquant_prod_inner_product_f32(
+            float* q,
+            float* k,
+            nuint len,
+            byte bits,
+            ulong seed,
+            float* outInnerProduct,
+            nuint* outPackedBytes
+        );
+
         // ============================================================================
         // Foundation #2: `synop-opschema` Functions (10 symbols)
         // ============================================================================

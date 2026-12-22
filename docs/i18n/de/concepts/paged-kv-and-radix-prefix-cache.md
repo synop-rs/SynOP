@@ -3,7 +3,7 @@
 :::tldr
 - **Gelöstes Problem** | Reserviert ein LLM- oder multimodaler Inferenzserver pro Anfrage den gesamten maximalen Kontext als zusammenhängenden KV-Cache, verschwenden ungenutzte Reservierungen und externe Fragmentierung 60–80 % des VRAMs. Zusätzlich entstehen redundante Prefills identischer System-Prompts, Cache-Kontaminationen zwischen LoRA/Multimodalität/Quantisierung sowie Abstürze durch Seitenverdrängung während aktiver DMA-Transfers.
 - **Integriertes Design** | `synop-serve` trennt den physischen Block-Pool (`PagedKvPool`, OOM-Priorität `48`) von der logischen Seitentabelle (`PagedKvBlockTable`, 16B `KvPageEntry`) und kombiniert den auf einem 4-Tupel-Isolationsschlüssel (`RadixEdgeKey`) basierenden `PrefixRadixCache` (OOM-Priorität `8`) mit einem hybriden rekurrenten Zustandspool (`PagedStatePool`) für Zero-Copy-CoW-Sharing und DMA-sichere Verdrängung.
-- **Laufzeit- & Sprachunterstützung** | Inferenz-exklusive Grenze (`synop-serve`), Unterstützung für FP8/INT4/MLA-komprimierte KV-Layouts, Rollback für spekulatives Decoding (`KvRewindReceipt`), Prefill-Decode-Disaggregation (`DisaggregatedKvTransferPort`) sowie gleichwertige Unterstützung in **6 Entwicklersprachen: Rust, Python, TypeScript, C99/C++20, C#/Unity und Java 23**.
+- **Laufzeit- & Sprachunterstützung** | Inferenz-exklusive Grenze (`synop-serve`), Unterstützung für 9 `KvQuantKind`-Layouts (`FP8` / `INT4` / `MLA` / **TurboQuant (3/4 Bit, orthogonale Rotation + QJL)**), Rollback für spekulatives Decoding (`KvRewindReceipt`), Prefill-Decode-Disaggregation (`DisaggregatedKvTransferPort`) sowie 6-Sprachen-Parität in **Rust, Python, TypeScript, C99/C++20, C#/Unity und Java 23**.
 :::
 
 ---
@@ -25,7 +25,7 @@ Im produktiven Inferenz-Serving scheitert die KV-Cache-Verwaltung typischerweise
 
 1. **60–80 % VRAM-Verschwendung durch zusammenhängende Voraballokation**: Selbst Anfragen mit nur 128 erzeugten Token belegen 32K-Token-Puffer und drücken die maximale Batch-Größe drastisch.
 2. **Redundanter Prefill identischer System-Prompts**: Wenn Hunderte Nutzer dieselben Instruktionen oder Tool-Schemas senden, wird der Prefill wiederholt von Grund auf berechnet und verschlechtert die TTFT (Time To First Token).
-3. **Kreuzkontamination durch reines Token-ID-Hashing**: Zwei Anfragen mit identischem Text liefern völlig unterschiedliche Ergebnisse, wenn sich LoRA-Adapter, Bild-/Audio-Eingabe (`ModalityHash`) oder KV-Quantisierungsformat (`FP8`/`INT4`/`MLA`) unterscheiden. Ein reiner Token-Vergleich führt zu **stiller Ergebnisverfälschung**.
+3. **Kreuzkontamination durch reines Token-ID-Hashing**: Zwei Anfragen mit identischem Text liefern völlig unterschiedliche Ergebnisse, wenn sich LoRA-Adapter, Bild-/Audio-Eingabe (`ModalityHash`) oder KV-Quantisierungsformat (`FP8`/`INT4`/`MLA`/`TurboQuant3Bit`/`TurboQuant4Bit`) unterscheiden. Ein reiner Token-Vergleich führt zu **stiller Ergebnisverfälschung**.
 4. **Use-After-Free während asynchroner Transfers oder Rollbacks**: Werden Blöcke bei aktivem DMA-Transfer zwischen Prefill- und Decode-Worker oder beim Verwerfen von Draft-Token im spekulativen Decoding (`truncate_to_tokens`) ohne Pin-Prüfung freigegeben, entstehen ungültige Speicherzugriffe oder Abstürze.
 
 SynOP löst dies mit 4 Mechanismen in `synop-serve`:
@@ -39,7 +39,7 @@ SynOP löst dies mit 4 Mechanismen in `synop-serve`:
 ## 3. Kernarchitektur
 
 :::cards
-- **`PagedKvPool` (`core/kv.rs`)** | Physischer Seiten-Pool mit 4B-`PagedBlockId` (`OOM_PRIORITY = 48`). Verwaltet 7 KV-Layouts (`UnquantizedDense`, `FP8(E4M3/E5M2/FNUZ)`, `INT4`, `MlaCompressedLatent`) sowie `dma_pin_count` und `ref_count`
+- **`PagedKvPool` (`core/kv.rs`)** | Physischer Seiten-Pool mit 4B-`PagedBlockId` (`OOM_PRIORITY = 48`). Verwaltet 9 `KvQuantKind`-Layouts (`UnquantizedDense`, `FP8(E4M3/E5M2/FNUZ)`, `INT4(Sym/Asym)`, `MlaCompressedLatent`, **`TurboQuant3Bit` · `TurboQuant4Bit`**) sowie `dma_pin_count` und `ref_count`
 - **`PagedKvBlockTable` & `KvPageEntry`** | 16B `#[repr(C)]`-Eintrag für die logisch→physische Abbildung. Unterstützt Zero-Copy-`cow_fork()` und `truncate_to_tokens()` für spekulatives Decoding (liefert 32B `KvRewindReceipt`)
 - **`PrefixRadixCache` (`core/prefix_radix.rs`)** | Geteilter Präfix-Baum auf Basis des 4-Tupels `RadixEdgeKey` (`OOM_PRIORITY = 8`). Bietet O(1)-CoW-Lease-Fork pro Seite, `RadixEvictionGuard` und 64B `PrefixCacheMetrics`
 - **Erweiterte Serving-Schichten (`state_and_online.rs`, `disagg.rs`, `offload_kv.rs`)** | Anbindung von `PagedStatePool` (hybride SSMs), `DisaggregatedKvTransferPort` (Prefill-Decode-Trennung), `OffloadedSparseKvPrefetcher` (Host-Offload-Prefetching) und `MultiLoraBatchDispatcher`
@@ -83,7 +83,7 @@ flowchart TD
 ## 5. Ausführungsablauf und Zuordnung auf 6 Entwicklersprachen
 
 :::steps
-1. **Quantisierungslayout prüfen und Fingerabdruck erzeugen**: `KvBlockQuantDesc` (48B) verifiziert, dass `page_size_tokens` eine Zweierpotenz ist, und berechnet den 32-Bit-`quant_fingerprint()`.
+1. **Quantisierungslayout prüfen und Fingerabdruck erzeugen**: `KvBlockQuantDesc` (48B) verifiziert die Zweierpotenz-Bedingung für `page_size_tokens` und berechnet den 32-Bit-`quant_fingerprint()`. Bei Auswahl von `KvBlockQuantDesc::turboquant_3bit()` / `turboquant_4bit()` wird zusätzlich die Zweierpotenz-Bedingung für `head_dim` geprüft und ohne Block-Min/Max-Metadaten (0 B; `13.824 B` / `17.920 B` pro Seite bei `16×8×128`, entspricht `~4,74×` / `~3,66×` ggü. FP16) ein eigener Fingerabdruck vergeben — diese `quant_fingerprint()`-Isolation verhindert zuverlässig jede Vermischung mit bestehenden FP16-/FP8-Präfixseiten.
 2. **Präfix abfragen und per Zero-Copy forken**: `PrefixRadixCache::match_prefix_and_fork()` steigt mit dem 4-Tupel `RadixEdgeKey` in den Baum hinab, erhöht für Trefferseiten lediglich den Referenzzähler der `PagedBlockLease` (ohne KV-Kopie) und bindet sie mit `FLAG_SHARED_PREFIX` ein.
 3. **Neue Seiten allokieren und committen**: Nur der nicht gecachte Suffix-Bereich erhält neue Blöcke über `PagedKvPool::alloc_block()`. Sobald eine Seite voll ist, registriert `insert_committed_prefix()` sie im Radix-Baum.
 4. **Rollback, disaggregierter Transfer & OOM-Verdrängung**: Bei Fehlschlag im spekulativen Decoding gibt `truncate_to_tokens()` Endblöcke sofort (oder verzögert nach DMA-Freigabe) zurück. Bei Prefill-Decode-Trennung überträgt `DisaggregatedKvTransferPort` mit erhöhtem `dma_pin_count`; unter OOM-Druck verdrängt `PrefixRadixCache` (`OOM_PRIORITY = 8`) zuerst ungenutzte Blattseiten mit Pin `0`.
@@ -131,10 +131,10 @@ sequenceDiagram
 | Symbol | Größe / Wert | Zweck und Layout-Garantie |
 | :--- | :--- | :--- |
 | `PagedBlockId` | `4B` | `#[repr(transparent)]`-`u32`-Kennung physischer Seiten in `PagedKvPool` |
-| `PageLeaseKind` / `KvQuantKind` | je `1B` | `#[repr(u8)]` DMA-Richtung und 7 KV-Quantisierungsdiskriminatoren (`Dense`, 3× `FP8`, 2× `INT4`, `MLA`) |
+| `PageLeaseKind` / `KvQuantKind` | je `1B` | `#[repr(u8)]` DMA-Richtung und 9 `KvQuantKind`-Diskriminatoren (`Dense`, 3× `FP8`, 2× `INT4`, `MLA`, `TurboQuant3Bit`, `TurboQuant4Bit`) |
 | `KvPageEntry` | `16B` | `#[repr(C)]` Seitentabelleneintrag (`block_id`, `alloc_gen`, `filled_tokens`, `flags`, `swap_slot_id`) |
 | `KvRewindReceipt` | `32B` | Rollback-Quittung für spekulatives Decoding; verfolgt sofortige und verzögerte (`FLAG_DEFERRED_REWIND`) Freigaben |
-| `KvBlockQuantDesc` | `48B` | `#[repr(C)]` Layout- und Quantisierungsdeskriptor zur Berechnung von `quant_fingerprint()` |
+| `KvBlockQuantDesc` | `48B` | `#[repr(C)]` Layout- und Quantisierungsdeskriptor zur Berechnung von `quant_fingerprint()` (inkl. Konstruktoren `turboquant_3bit` / `turboquant_4bit`) |
 | `SeqLayerReady` | `64B` | Reines C99-`#[repr(C)]`-POD-Signal an `ContinuousBatchScheduler` |
 | `PrefixCacheMetrics` | `64B` (`align 8`) | Snapshot für Abfragen, Treffer-/Miss-Token, Verdrängungen und durch DMA-Pin blockierte Vorgänge |
 | `PrefixRadixCache::OOM_PRIORITY` | `8` | Gibt inaktive Präfix-Seiten in der OOM-Leiter als Erstes frei |

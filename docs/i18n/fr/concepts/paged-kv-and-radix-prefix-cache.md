@@ -3,7 +3,7 @@
 :::tldr
 - **Problème résolu** | Lorsqu'un serveur d'inférence LLM ou multimodal préalloue un cache KV contigu de longueur maximale par requête, 60 à 80 % de la VRAM est gaspillée en réservations inutilisées et fragmentation externe. S'y ajoutent le recalcul redondant des prompts système, la contamination de cache entre LoRA/modalités/quantifications et les plantages par éviction de pages en cours de DMA.
 - **Architecture unifiée** | `synop-serve` sépare le pool de blocs physiques (`PagedKvPool`, priorité OOM `48`) de la table de pages logiques (`PagedKvBlockTable`, `KvPageEntry` de 16 o) et associe `PrefixRadixCache` (priorité OOM `8`) à clé d'isolation quadruple (`RadixEdgeKey`) ainsi qu'à un pool d'états récurrents hybrides (`PagedStatePool`) afin de garantir le partage CoW zéro-copie et l'éviction sûre vis-à-vis du DMA.
-- **Support runtime et langages** | Frontière strictement dédiée à l'inférence (`synop-serve`), dispositions KV compressées FP8/INT4/MLA, retour arrière pour décodage spéculatif (`KvRewindReceipt`), transfert Prefill-Decode découplé (`DisaggregatedKvTransferPort`) et parité sur 6 langages : **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23**.
+- **Support runtime et langages** | Frontière strictement dédiée à l'inférence (`synop-serve`), 9 dispositions KV (`FP8` / `INT4` / `MLA` / **TurboQuant 3 et 4 bits par rotation orthogonale + QJL**), retour arrière pour décodage spéculatif (`KvRewindReceipt`), transfert Prefill-Decode découplé (`DisaggregatedKvTransferPort`) et parité sur 6 langages : **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23**.
 :::
 
 ---
@@ -25,7 +25,7 @@ En production, la gestion du cache KV échoue typiquement sur 4 fronts :
 
 1. **60 à 80 % de VRAM perdue par préallocation contiguë** : bloquer un tampon de 32K jetons pour une requête n'en générant que 128 réduit drastiquement la taille de lot concurrente.
 2. **Prefill redondant sur les prompts système identiques** : des centaines d'utilisateurs partageant les mêmes consignes ou schémas d'outils déclenchent à chaque fois un calcul complet du préfixe, dégradant le TTFT (*Time To First Token*).
-3. **Contamination croisée des caches ne hachant que les IDs de jetons** : deux requêtes ayant exactement les mêmes jetons texte mais différant par leur adaptateur LoRA, leur entrée image/audio (`ModalityHash`) ou leur quantification KV (`FP8`/`INT4`/`MLA`) produisent des sorties totalement différentes. Réutiliser leur cache entraîne une **corruption silencieuse des réponses**.
+3. **Contamination croisée des caches ne hachant que les IDs de jetons** : deux requêtes ayant exactement les mêmes jetons texte mais différant par leur adaptateur LoRA, leur entrée image/audio (`ModalityHash`) ou leur format de quantification KV (`FP8`/`INT4`/`MLA`/`TurboQuant3Bit`/`TurboQuant4Bit`) produisent des sorties totalement différentes. Réutiliser leur cache entraîne une **corruption silencieuse des réponses**.
 4. **Use-After-Free pendant les transferts asynchrones ou rollbacks** : libérer un bloc sans vérifier son épinglage alors qu'un worker Prefill transfère la page par DMA vers un worker Decode, ou que le décodage spéculatif rejette des jetons brouillons (`truncate_to_tokens`), entraîne lectures invalides et plantages.
 
 SynOP élimine ces risques grâce à 4 mécanismes dans `synop-serve` :
@@ -39,7 +39,7 @@ SynOP élimine ces risques grâce à 4 mécanismes dans `synop-serve` :
 ## 3. Architecture principale
 
 :::cards
-- **`PagedKvPool` (`core/kv.rs`)** | Pool de pages physiques fondé sur `PagedBlockId` (4 o, `OOM_PRIORITY = 48`). Gère 7 dispositions KV (`UnquantizedDense`, `FP8(E4M3/E5M2/FNUZ)`, `INT4`, `MlaCompressedLatent`), `dma_pin_count` et `ref_count`
+- **`PagedKvPool` (`core/kv.rs`)** | Pool de pages physiques fondé sur `PagedBlockId` (4 o, `OOM_PRIORITY = 48`). Gère 9 dispositions KV (`UnquantizedDense`, `FP8(E4M3/E5M2/FNUZ)`, `INT4(Sym/Asym)`, `MlaCompressedLatent`, **`TurboQuant3Bit` · `TurboQuant4Bit`**), `dma_pin_count` et `ref_count`
 - **`PagedKvBlockTable` et `KvPageEntry`** | Entrée logique→physique `#[repr(C)]` de 16 o. Prend en charge `cow_fork()` zéro-copie et `truncate_to_tokens()` pour le décodage spéculatif (retourne un reçu `KvRewindReceipt` de 32 o)
 - **`PrefixRadixCache` (`core/prefix_radix.rs`)** | Arbre de préfixes partagés fondé sur le 4-uplet `RadixEdgeKey` (`OOM_PRIORITY = 8`). Fork de bail CoW en $O(1)$ par page, `RadixEvictionGuard` et snapshot `PrefixCacheMetrics` de 64 o
 - **Couches d'extension serving (`state_and_online.rs`, `disagg.rs`, `offload_kv.rs`)** | `PagedStatePool` pour SSM hybrides, `DisaggregatedKvTransferPort` pour Prefill-Decode découplé, `OffloadedSparseKvPrefetcher` pour préchargement hôte et `MultiLoraBatchDispatcher`
@@ -83,7 +83,7 @@ flowchart TD
 ## 5. Flux d'exécution et correspondance sur 6 langages
 
 :::steps
-1. **Validation de la quantification et empreinte** : `KvBlockQuantDesc` (48 o) vérifie que `page_size_tokens` est une puissance de 2 et calcule l'empreinte `quant_fingerprint()` de 32 bits.
+1. **Validation de la quantification et empreinte** : `KvBlockQuantDesc` (48 o) vérifie que `page_size_tokens` est une puissance de 2 et calcule l'empreinte `quant_fingerprint()` de 32 bits. La sélection de `KvBlockQuantDesc::turboquant_3bit()` ou `turboquant_4bit()` vérifie également la contrainte de puissance de 2 sur `head_dim` et attribue une empreinte dédiée — avec 0 octet de métadonnées min/max par bloc (`13 824 o` / `17 920 o` par page pour `16×8×128`, soit une compression de `~4,74×` / `~3,66×` par rapport au FP16) — garantissant une isolation stricte vis-à-vis des pages de préfixes FP16/FP8 existantes.
 2. **Recherche de préfixe et fork zéro-copie** : `PrefixRadixCache::match_prefix_and_fork()` descend l'arbre avec le 4-uplet `RadixEdgeKey` et attache les pages correspondantes avec `FLAG_SHARED_PREFIX` en incrémentant uniquement le compteur de références de `PagedBlockLease` sans copier le KV.
 3. **Allocation et validation des nouvelles pages** : seul le suffixe manquant reçoit de nouveaux blocs via `PagedKvPool::alloc_block()` ; dès qu'une page est pleine, `insert_committed_prefix()` la publie dans l'arbre radix.
 4. **Rollback, transfert découplé et éviction OOM** : en cas de rejet spéculatif, `truncate_to_tokens()` récupère immédiatement (ou en différé après désépinglage) les blocs de queue. En mode Prefill-Decode découplé, `DisaggregatedKvTransferPort` maintient `dma_pin_count` élevé pendant le transfert ; sous pression OOM, `PrefixRadixCache` (`OOM_PRIORITY = 8`) évince d'abord les pages feuilles inactives ayant un épinglage nul.
@@ -131,10 +131,10 @@ sequenceDiagram
 | Symbole | Taille / Valeur | Rôle et garanties de disposition mémoire |
 | :--- | :--- | :--- |
 | `PagedBlockId` | `4 o` | Identifiant de page physique `#[repr(transparent)]` `u32` dans `PagedKvPool` |
-| `PageLeaseKind` / `KvQuantKind` | `1 o` chacun | Discriminants `#[repr(u8)]` de direction DMA et des 7 quantifications KV (`Dense`, 3 `FP8`, 2 `INT4`, `MLA`) |
+| `PageLeaseKind` / `KvQuantKind` | `1 o` chacun | Discriminants `#[repr(u8)]` de direction DMA et des 9 formats `KvQuantKind` (`Dense`, 3 `FP8`, 2 `INT4`, `MLA`, `TurboQuant3Bit`, `TurboQuant4Bit`) |
 | `KvPageEntry` | `16 o` | Entrée de table de pages `#[repr(C)]` (`block_id`, `alloc_gen`, `filled_tokens`, `flags`, `swap_slot_id`) |
 | `KvRewindReceipt` | `32 o` | Reçu de rollback spéculatif suivant les pages récupérées immédiatement ou en `FLAG_DEFERRED_REWIND` |
-| `KvBlockQuantDesc` | `48 o` | Descripteur `#[repr(C)]` de disposition et quantification calculant `quant_fingerprint()` |
+| `KvBlockQuantDesc` | `48 o` | Descripteur `#[repr(C)]` de disposition et quantification calculant `quant_fingerprint()` (incluant les constructeurs `turboquant_3bit` / `turboquant_4bit`) |
 | `SeqLayerReady` | `64 o` | Notification POD C99 pure `#[repr(C)]` transmise à `ContinuousBatchScheduler` |
 | `PrefixCacheMetrics` | `64 o` (`align 8`) | Instantané des requêtes, jetons trouvés/manqués, évictions et blocages par épinglage DMA |
 | `PrefixRadixCache::OOM_PRIORITY` | `8` | Récupère prioritairement les pages de préfixes inactives dans l'échelle de reprise OOM |

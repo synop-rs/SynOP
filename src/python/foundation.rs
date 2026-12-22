@@ -1402,6 +1402,91 @@ fn opschema_slot_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
     Ok(d)
 }
 
+#[pyfunction]
+#[pyo3(signature = (values, bits=3, seed=42))]
+fn turboquant_mse_roundtrip(
+    values: Vec<f32>,
+    bits: u8,
+    seed: u64,
+) -> PyResult<(Vec<f32>, f32, usize)> {
+    let tq_bits = synop_dtype::TurboQuantBits::from_u8(bits).ok_or_else(|| {
+        PyValueError::new_err(format!("TurboQuant bits must be 2, 3, or 4 (got {bits})"))
+    })?;
+    let d = values.len();
+    let mut scratch_rot = vec![0.0f32; d];
+    let mut scratch_idx = vec![0u8; d];
+    let packed_len = tq_bits.packed_index_bytes(d);
+    let mut packed = vec![0u8; packed_len];
+    let norm = synop_dtype::quantize_mse_into(
+        &values,
+        tq_bits,
+        seed,
+        &mut scratch_rot,
+        &mut scratch_idx,
+        &mut packed,
+    )
+    .map_err(val_err)?;
+    let mut out = vec![0.0f32; d];
+    synop_dtype::dequantize_mse_into(&packed, norm, tq_bits, seed, &mut scratch_idx, &mut out)
+        .map_err(val_err)?;
+    Ok((out, norm, packed_len + 4))
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, bits=4, seed=42))]
+fn turboquant_prod_inner_product(
+    q: Vec<f32>,
+    k: Vec<f32>,
+    bits: u8,
+    seed: u64,
+) -> PyResult<(f32, usize)> {
+    if q.len() != k.len() {
+        return Err(PyValueError::new_err("q and k must have identical length"));
+    }
+    let mse_bits = match synop_dtype::TurboQuantBits::from_u8(bits) {
+        Some(synop_dtype::TurboQuantBits::Bits3) => synop_dtype::TurboQuantBits::Bits2,
+        Some(synop_dtype::TurboQuantBits::Bits4) => synop_dtype::TurboQuantBits::Bits3,
+        _ => {
+            return Err(PyValueError::new_err(format!(
+                "TurboQuant_prod requires total bits in {{3, 4}} (got {bits})"
+            )));
+        }
+    };
+    let d = k.len();
+    let mut scratch_rot = vec![0.0f32; d];
+    let mut scratch_idx = vec![0u8; d];
+    let mse_packed_len = mse_bits.packed_index_bytes(d);
+    let mut mse_packed = vec![0u8; mse_packed_len];
+    let norm = synop_dtype::quantize_mse_into(
+        &k,
+        mse_bits,
+        seed,
+        &mut scratch_rot,
+        &mut scratch_idx,
+        &mut mse_packed,
+    )
+    .map_err(val_err)?;
+    let mut k_hat = vec![0.0f32; d];
+    synop_dtype::dequantize_mse_into(
+        &mse_packed,
+        norm,
+        mse_bits,
+        seed,
+        &mut scratch_idx,
+        &mut k_hat,
+    )
+    .map_err(val_err)?;
+    let residual: Vec<f32> = k.iter().zip(k_hat.iter()).map(|(a, b)| a - b).collect();
+    let qjl_bytes = d.div_ceil(8);
+    let mut sign_bits = vec![0u8; qjl_bytes];
+    let rnorm = synop_dtype::qjl_sketch_residual_into(&residual, seed, &mut sign_bits)
+        .map_err(val_err)?;
+    let base: f64 = q.iter().zip(k_hat.iter()).map(|(&a, &b)| (a as f64) * (b as f64)).sum();
+    let corr = synop_dtype::qjl_residual_inner_product(&q, rnorm, &sign_bits, seed)
+        .map_err(val_err)? as f64;
+    Ok(((base + corr) as f32, mse_packed_len + qjl_bytes + 8))
+}
+
 /// Registers `synop._core.dtype` submodule.
 pub fn register_dtype_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "dtype")?;
@@ -1439,6 +1524,8 @@ pub fn register_dtype_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> Py
     m.add_function(wrap_pyfunction!(finite_f32_check, &m)?)?;
     m.add_function(wrap_pyfunction!(finite_f64_check, &m)?)?;
     m.add_function(wrap_pyfunction!(dtype_codec_catalog, &m)?)?;
+    m.add_function(wrap_pyfunction!(turboquant_mse_roundtrip, &m)?)?;
+    m.add_function(wrap_pyfunction!(turboquant_prod_inner_product, &m)?)?;
 
     // Expose all 33 canonical ScalarDType singletons (PyTorch canonical name + short Rust alias).
     for &dt in ScalarDType::ALL {

@@ -978,6 +978,115 @@ pub fn dtype_rng_domains() -> RngDomainMap {
     }
 }
 
+#[napi(object)]
+pub struct TurboQuantMseResult {
+    pub reconstructed: Float32Array,
+    pub vector_norm: f64,
+    pub packed_bytes: u32,
+}
+
+#[napi(object)]
+pub struct TurboQuantProdResult {
+    pub inner_product: f64,
+    pub packed_bytes: u32,
+}
+
+#[napi]
+pub fn dtype_turboquant_mse_roundtrip(
+    values: Float32Array,
+    bits: Option<u32>,
+    seed: Option<BigInt>,
+) -> Result<TurboQuantMseResult> {
+    let b = bits.unwrap_or(3) as u8;
+    let s = seed.map(|v| v.get_u64().1).unwrap_or(42);
+    let tq_bits = synop_dtype::TurboQuantBits::from_u8(b)
+        .ok_or_else(|| Error::from_reason(format!("TurboQuant bits must be 2, 3, or 4 (got {b})")))?;
+    let src = values.as_ref();
+    let d = src.len();
+    let mut scratch_rot = vec![0.0f32; d];
+    let mut scratch_idx = vec![0u8; d];
+    let packed_len = tq_bits.packed_index_bytes(d);
+    let mut packed = vec![0u8; packed_len];
+    let norm = synop_dtype::quantize_mse_into(
+        src,
+        tq_bits,
+        s,
+        &mut scratch_rot,
+        &mut scratch_idx,
+        &mut packed,
+    )
+    .map_err(val_err)?;
+    let mut out = vec![0.0f32; d];
+    synop_dtype::dequantize_mse_into(&packed, norm, tq_bits, s, &mut scratch_idx, &mut out)
+        .map_err(val_err)?;
+    Ok(TurboQuantMseResult {
+        reconstructed: Float32Array::new(out),
+        vector_norm: norm as f64,
+        packed_bytes: (packed_len + 4) as u32,
+    })
+}
+
+#[napi]
+pub fn dtype_turboquant_prod_inner_product(
+    q: Float32Array,
+    k: Float32Array,
+    bits: Option<u32>,
+    seed: Option<BigInt>,
+) -> Result<TurboQuantProdResult> {
+    let q_s = q.as_ref();
+    let k_s = k.as_ref();
+    if q_s.len() != k_s.len() {
+        return Err(Error::from_reason("q and k must have identical length"));
+    }
+    let b = bits.unwrap_or(4) as u8;
+    let s = seed.map(|v| v.get_u64().1).unwrap_or(42);
+    let mse_bits = match synop_dtype::TurboQuantBits::from_u8(b) {
+        Some(synop_dtype::TurboQuantBits::Bits3) => synop_dtype::TurboQuantBits::Bits2,
+        Some(synop_dtype::TurboQuantBits::Bits4) => synop_dtype::TurboQuantBits::Bits3,
+        _ => {
+            return Err(Error::from_reason(format!(
+                "TurboQuant_prod requires total bits in {{3, 4}} (got {b})"
+            )));
+        }
+    };
+    let d = k_s.len();
+    let mut scratch_rot = vec![0.0f32; d];
+    let mut scratch_idx = vec![0u8; d];
+    let mse_packed_len = mse_bits.packed_index_bytes(d);
+    let mut mse_packed = vec![0u8; mse_packed_len];
+    let norm = synop_dtype::quantize_mse_into(
+        k_s,
+        mse_bits,
+        s,
+        &mut scratch_rot,
+        &mut scratch_idx,
+        &mut mse_packed,
+    )
+    .map_err(val_err)?;
+    let mut k_hat = vec![0.0f32; d];
+    synop_dtype::dequantize_mse_into(
+        &mse_packed,
+        norm,
+        mse_bits,
+        s,
+        &mut scratch_idx,
+        &mut k_hat,
+    )
+    .map_err(val_err)?;
+    let residual: Vec<f32> = k_s.iter().zip(k_hat.iter()).map(|(a, b)| a - b).collect();
+    let qjl_bytes = d.div_ceil(8);
+    let mut sign_bits = vec![0u8; qjl_bytes];
+    let rnorm = synop_dtype::qjl_sketch_residual_into(&residual, s, &mut sign_bits)
+        .map_err(val_err)?;
+    let base: f64 = q_s.iter().zip(k_hat.iter()).map(|(&a, &b)| (a as f64) * (b as f64)).sum();
+    let corr = synop_dtype::qjl_residual_inner_product(q_s, rnorm, &sign_bits, s)
+        .map_err(val_err)? as f64;
+    Ok(TurboQuantProdResult {
+        inner_product: base + corr,
+        packed_bytes: (mse_packed_len + qjl_bytes + 8) as u32,
+    })
+}
+
 // ============================================================================
 // Foundation #2: synop-opschema
 // ============================================================================

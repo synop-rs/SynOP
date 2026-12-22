@@ -1,9 +1,9 @@
 # Cuantización por bloques y números aleatorios deterministas `Philox`
 
 :::tldr
-- **Problema que resuelve** | El alto coste de memoria y ancho de banda de los pesos `f32`, junto con los fallos de reproducibilidad, el sesgo de módulo y los errores `ln(0)` provocados por compartir un estado global de números aleatorios.
-- **Ruta de ejecución** | Compresión por escala compartida de bloque (`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`) + `Philox4x32-10` sin estado `(key, counter)` + aislamiento de `13` etiquetas `RngDomain`
-- **Coste en ejecución** | La caché de bloques de `4` palabras reduce 4× las llamadas a `Philox`; compresión de `2.06` a `8.50` bits por peso.
+- **Problema que resuelve** | El alto coste de memoria y ancho de banda de los pesos y vectores KV en `f32`, el desperdicio de escala de bloque por valores atípicos (*outliers*), junto con los fallos de reproducibilidad, el sesgo de módulo y los errores `ln(0)` provocados por compartir un estado global de números aleatorios.
+- **Ruta de ejecución** | Cuantización por bloques de disposición fija (`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`) + **TurboQuant** en línea basado en rotación ortogonal vía `Philox` (`RHT` + `Lloyd-Max` + `QJL de 1 bit`) + `Philox4x32-10` sin estado `(key, counter)` · aislamiento de `13` etiquetas `RngDomain`
+- **Coste en ejecución** | La caché de bloques de `4` palabras reduce 4× las llamadas a `Philox`; compresión de `2.06` a `8.50` bits por peso y compresión KV en línea `TurboQuant` de 3–4 bits (hasta `4,7×` frente a FP16).
 :::
 
 ---
@@ -20,6 +20,7 @@ A continuación se definen con precisión los términos de cuantización y gener
   - **`NF4` (NormalFloat 4-bit)**: método de `QLoRA` que usa una `LUT` de `16` valores ajustada a pesos con distribución normal y vuelve a comprimir los propios valores de escala (doble cuantización).
   - **`MXFP4`**: estándar abierto `OCP` de microescalado que empareja `32` números de `4 bits` con `1 byte` de escala compartida potencia de `2` (`F8E8M0FNU`).
   - **`NVFP4`**: formato de `4 bits` con escala en 2 niveles diseñado para la generación NVIDIA Blackwell (`QuantScheme::Nvfp4E2M1`). Cada `16` elementos `FP4 E2M1` (`8 B`) tiene una escala de bloque de `1 B` (`F8E4M3FN`) y, por encima, una escala global `f32` por tensor (la mitad de tamaño de bloque que `MXFP4`, más favorable ante valores atípicos, e incluye guardia de bloque cero para devolver `0.0` en lugar de `NaN` cuando `s_eff == 0.0`).
+- **TurboQuant (`TurboQuant_mse` · `TurboQuant_prod`)**: técnica de **cuantización en línea independiente de los datos (*data-oblivious*) para vectores y caché KV** propuesta por Google Research. Sin calibración previa ni metadatos min/max por bloque (`0 B` de metadatos min/max por bloque), (1) genera signos deterministas vía `Philox4x32` para aplicar una **rotación ortogonal rápida de Walsh-Hadamard aleatoria (RHT/FWHT)** en `O(d log d)`, repartiendo uniformemente sobre todas las coordenadas la energía de valores atípicos concentrada en ejes concretos, y (2) comprime mediante **centroides escalares de Lloyd-Max (`2`/`3`/`4` bits)** óptimos según la teoría de la información para la distribución normal $\mathcal{N}(0, 1)$ (`TurboQuant_mse`). En operaciones donde el sesgo resulta crítico, como el producto interno de atención ($\langle q, k \rangle$), (3) añade un **boceto residual QJL (*Quantized Johnson-Lindenstrauss*) de 1 bit** sobre el residuo MSE de `(b-1)` bits $r = x - \hat{x}_{\text{mse}}$ para obtener un **estimador insesgado del producto interno** (`TurboQuant_prod`).
 - **`PRNG` (Pseudo-Random Number Generator)**: algoritmo determinista que produce una secuencia aparentemente aleatoria a partir de una semilla.
 - **RNG de estado global vs. RNG basado en contador**: un **RNG con estado global** (como `torch.manual_seed`) comparte un único cursor interno en todo el proceso; una sola extracción adicional cambia toda la secuencia posterior. Un **RNG basado en contador** (`Philox4x32-10`) es una función pura sin cursor interno que evalúa `(key, counter)`, devolviendo siempre el mismo valor en la misma coordenada sin importar el orden de llamada o la planificación de hilos.
 - **Sesgo de módulo (*Modulo Bias*)**: distorsión que aparece al recortar un entero aleatorio al rango `bound` mediante el residuo simple (`r % bound`); si `bound` no divide a `2^32` o `2^64`, los residuos bajos ocurren con mayor frecuencia que los altos.
@@ -33,8 +34,8 @@ Al almacenar modelos de decenas o cientos de miles de millones de parámetros en
 
 SynOP aborda ambos problemas en `synop-dtype` con dos principios:
 
-1. **Cuantización por bloques de disposición fija**: implementa las familias `FP8`, `GGUF`, `NF4`, `MXFP4` y `NVFP4` con tamaños de bloque fijados en compilación y comprueba `NaN` en `FP8` evaluando 8 elementos a la vez mediante operaciones de bits (`SWAR`).
-2. **Números aleatorios por contador aislados por dominio**: en lugar de una semilla global única, combina un `PhiloxKey` de `16 bytes`, un contador `u64` y `13` etiquetas únicas `RngDomain` para impedir interferencias entre subsistemas.
+1. **Cuantización por bloques de disposición fija + cuantización en línea por rotación ortogonal (TurboQuant)**: implementa las familias `FP8`, `GGUF`, `NF4`, `MXFP4` y `NVFP4` para almacenamiento de pesos con tamaños de bloque fijados en compilación (la detección de `NaN` en `FP8` usa `SWAR` de 8 carriles), mientras que los vectores de caché KV y *embeddings* en tiempo real se comprimen sin metadatos de bloque (`0 B` de metadatos min/max por bloque) mediante **TurboQuant** `#![no_std]` (`synop-dtype/src/turboquant.rs`), basado en rotación ortogonal vía `Philox4x32`, cuantización Lloyd-Max y boceto residual QJL de 1 bit.
+2. **Números aleatorios por contador aislados por dominio**: en lugar de una semilla global única, combina un `PhiloxKey` de `16 bytes`, un contador `u64` y `13` etiquetas únicas `RngDomain` para impedir interferencias entre subsistemas. Los signos de la rotación ortogonal y la matriz de proyección QJL de TurboQuant también usan directamente este `Philox4x32`, garantizando equivalencia bit a bit entre dispositivos y lenguajes.
 
 ---
 
@@ -49,6 +50,9 @@ Bloques de bytes fijos: `Q4_0` (`18 B/32`), `Q8_0` (`34 B/32`), `IQ4_NL` (`18 B/
 
 @card [NF4 · MXFP4 · NVFP4] Códecs especializados de 4 bits
 `Nf4DoubleQuantCodec` (`8 B`) usa `block_size: 64`, `dq_group_size: 256` y `NF4_LUT` de `16` entradas. `Mxfp4Codec` (`0 B`) empaqueta `32` valores `FP4_E2M1FN` (`16 B`) + `F8E8M0FNU` (`1 B`), y `Nvfp4TwoLevelCodec` (`0 B`) empaqueta `16` valores `FP4 E2M1` (`8 B`) + `F8E4M3FN` (`1 B`) + escala global `f32`.
+
+@card [TurboQuant] Rotación ortogonal + Lloyd-Max + QJL de 1 bit
+`synop-dtype/src/turboquant.rs` (`#![no_std]`, `#![forbid(unsafe_code)]`, sin `libm`). Ofrece rotación rápida de Walsh-Hadamard (RHT/FWHT) en 2 rondas vía `Philox4x32` (`rht_forward_inplace`), libros de códigos óptimos Lloyd-Max de `2`/`3`/`4` bits (`TurboQuant_mse`) y producto interno insesgado con boceto residual QJL de 1 bit (`TurboQuant_prod`), con paridad en 6 lenguajes (`Rust` · `Python` · `TypeScript` · `C99/C++20` · `C#` · `Java 23`).
 
 @card [Aleatoriedad determinista] `PhiloxRng` · `13` `RngDomain`
 Calcula y almacena en caché bloques de 4 palabras desde `(key, counter)` mediante `Philox4x32-10`. Elimina el sesgo de módulo con muestreo por rechazo de Lemire y evita `ln(0)` con `f64` de `53` bits en `(0, 1)`.
@@ -66,7 +70,7 @@ flowchart TD
         BLK["PhiloxRng (caché de bloque de 4 palabras)<br/>4x menos invocaciones"]:::teal
         OUT1["f64 de 53 bits en abierto (0, 1)<br/>Evita ln(0) (Box-Muller / Gumbel-Max)"]
         OUT2["Muestreo acotado por rechazo de Lemire<br/>u32/u64 sin sesgo de módulo · Fisher-Yates"]
-        OUT3["Rademacher {-1.0, +1.0}<br/>Redondeo estocástico"]
+        OUT3["Rademacher {-1.0, +1.0}<br/>Redondeo estocástico · TurboQuant RHT/QJL"]
     end
 
     ROOT --> FOLD
@@ -118,6 +122,7 @@ Use `next_open01_f64()` para transformaciones con `ln(u)`, `next_bounded_u64(bou
 - **La cuantización por bloques tiene pérdida**: reducir `f32` a `2`–`8` bits introduce error de redondeo inevitable; en capas sensibles conviene comprobar antes el error tolerado con `synop-inspect::QuantSensitivityForensics` (medición SQNR).
 - **Compatibilidad entre variantes FP8**: las variantes `FNUZ` (AMD CDNA/MI300, etc.) y `FN` (NVIDIA Ada/Hopper, etc.) difieren en la codificación de bits `NaN` y en el sesgo de escala; debe elegirse la envoltura correspondiente al hardware.
 - **Alcance de ejecución hardware para `NVFP4`**: `Nvfp4TwoLevelCodec` y la ruta CPU/genérica de `quant_matmul` están verificados por pruebas unitarias; la aceleración real por TensorCore en `cuda_nvfp4_tensorcore_gemm_raw` requiere hardware Blackwell (SM100/SM120).
+- **Restricción de potencia de 2 en TurboQuant y varianza QJL**: la transformada rápida de Walsh-Hadamard (`FWHT`) solo opera con exactitud cuando la dimensión del vector `d` es potencia de 2 (`32`, `64`, `128`, `256`, etc.); cualquier otra dimensión devuelve `TurboQuantError::DimNotPowerOfTwo`. Además, aunque la corrección QJL de 1 bit en `TurboQuant_prod` es insesgada en valor esperado (`bias ≈ 0`), una muestra de una sola semilla presenta varianza $O(\|q\|_2 \|r\|_2 / \sqrt{d})$, por lo que en cabezas que exijan alta precisión se recomienda emplear `4` bits (`3b MSE + 1b QJL`).
 
 ---
 
@@ -136,6 +141,8 @@ Constantes de `Philox4x32-10`: `M0 = 0xD251_1F53`, `M1 = 0xCD9E_8D57`, `W0 = 0x9
 | `Mxfp4Codec` (`0 B` ZST) | `32` | `16 B` + escala `1 B` | `4.25` | `FP4_E2M1FN` + `F8E8M0FNU` compartida (`2^-127..=2^127`, `0xFF`=`NaN`) |
 | `Nvfp4TwoLevelCodec` (`0 B` ZST) | `16` | `8 B` + `1 B` + `f32` global | `~4.50` (+`4 B` global) | `FP4 E2M1` + escala de bloque `F8E4M3FN` + escala global `f32`; guardia de bloque cero; entrada GEMM fusionada GPU (`cuda_nvfp4_tensorcore_gemm_raw`) |
 | `Nf4DoubleQuantCodec` (`8 B`) | `64` (`dq=256`) | `32 B` nibbles + escala dq | `~4.13` | `NF4_LUT` de `16` entradas en `[-1.0, +1.0]`, nibble MSB primero |
+| `TurboQuantCodec` (`MSE` 2/3/4b) | `d` (`2^k`, p. ej., `128`) | `d·b/8` + norma `4 B` | `2.25` / `3.25` / `4.25` | Rotación ortogonal FWHT en 2 rondas vía `Philox4x32` + centroides Lloyd-Max $\mathcal{N}(0,1)$, 0 B de metadatos min/max por bloque |
+| `TurboQuantCodec` (`Prod` 3/4b) | `d` (`2^k`, p. ej., `128`) | `d·(b-1)/8` + `d/8` QJL + `8 B` | `3.50` / `4.50` | MSE de `(b-1)` bits + boceto residual QJL de 1 bit insesgado; estimador $\widehat{\langle q, k\rangle}$; paridad FFI/bindings en 6 lenguajes |
 
 | Constante `RngDomain` | Etiqueta hex | Subsistema aislado |
 | :--- | :--- | :--- |

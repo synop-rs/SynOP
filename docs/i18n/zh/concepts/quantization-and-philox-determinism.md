@@ -1,9 +1,9 @@
 # 分块量化与 `Philox` 确定性随机数
 
 :::tldr
-- **解决的问题** | `f32` 权重带来过高的显存与带宽开销，同时共享全局随机状态会导致实验不可复现、取模偏差与 `ln(0)` 错误。
-- **执行路径** | 分块共享缩放压缩（`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`）+ `(key, counter)` 无状态 `Philox4x32-10` + `13` 个 `RngDomain` 隔离
-- **运行时开销** | `4` 字块缓存将 `Philox` 调用次数降低 4 倍；每个权重压缩至 `2.06`~`8.50` 比特。
+- **解决的问题** | `f32` 权重与 KV 向量带来过高的显存与带宽开销、离群值（outlier）造成分块缩放浪费，以及共享全局随机状态导致实验不可复现、取模偏差与 `ln(0)` 错误。
+- **执行路径** | 固定布局分块量化（`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`）+ 基于 `Philox` 正交旋转的在线 **TurboQuant**（`RHT` + `Lloyd-Max` + `1-bit QJL`）+ `(key, counter)` 无状态 `Philox4x32-10` · `13` 个 `RngDomain` 隔离
+- **运行时开销** | `4` 字块缓存将 `Philox` 调用次数降低 4 倍；每个权重压缩至 `2.06`~`8.50` 比特，并支持 `TurboQuant` 3~4 比特在线 KV 压缩（相对 FP16 最高 `4.7×`）。
 :::
 
 ---
@@ -20,6 +20,7 @@
   - **`NF4`（NormalFloat 4-bit）**：采用适配正态分布权重的 `16` 项 `LUT`，并对缩放因子本身再做一次压缩（双重量化）的 `QLoRA` 方案。
   - **`MXFP4`**：`OCP` 标准微缩放规范，将 `32` 个 `4 比特` 实数与 `1 字节` 的 `2` 的幂次共享缩放因子（`F8E8M0FNU`）配对存储。
   - **`NVFP4`**：面向 NVIDIA Blackwell 架构的两级缩放 `4 比特` 规范（`QuantScheme::Nvfp4E2M1`）。每 `16` 个 `FP4 E2M1` 元素（`8 B`）配一个 `1 B` 块缩放因子（`F8E4M3FN`），再在其上叠加一层张量级 `f32` 全局缩放因子（块大小是 `MXFP4` 的一半，更利于处理离群值，且包含在 `s_eff == 0.0` 时返回 `0.0` 而非 `NaN` 的零块防护）。
+- **TurboQuant（`TurboQuant_mse` · `TurboQuant_prod`）**：由 Google Research 提出的**数据无关（data-oblivious）在线向量与 KV 缓存量化**方法。无需预校准，且零分块 min/max 元数据：① 利用 `Philox4x32` 生成确定性符号并施加 `O(d log d)` **随机快速 Walsh-Hadamard 正交旋转（RHT）**，将集中在少数坐标上的离群值能量均匀分散到全部维度；② 采用针对正态分布 $\mathcal{N}(0, 1)$ 信息论最优的 **Lloyd-Max `2`/`3`/`4`-bit 最优标量码本**完成压缩（`TurboQuant_mse`）；③ 在注意力内积（$\langle q, k \rangle$）等对偏差极为敏感的运算中，对 `(b-1)`-bit MSE 残差 $r = x - \hat{x}_{\text{mse}}$ 附加 **1-bit QJL（Quantized Johnson-Lindenstrauss）符号草图**，构造数学上**无偏（unbiased）的内积估计量**（`TurboQuant_prod`）。
 - **`PRNG`（Pseudo-Random Number Generator，伪随机数生成器）**：从种子（初始编号）出发，通过确定性公式生成近似随机序列的算法。
 - **全局状态 RNG vs 基于计数器的 RNG**：**全局状态 RNG**（如 `torch.manual_seed`）让整个进程共享一个游标（内部状态），只要任意位置多抽取一次，后续全部序列都会改变。**基于计数器的 RNG**（`Philox4x32-10`）没有内部游标，而是将 `(key, counter)` 输入纯函数，因此无论调用顺序与线程调度如何，同一坐标永远产出相同的值。
 - **取模偏差（Modulo Bias）**：将随机数裁剪到目标范围 `bound` 时，若直接使用取余（`r % bound`），且 `bound` 不是 `2^32` 或 `2^64` 的约数，则较小的余数会比更大的余数出现得更频繁。
@@ -33,8 +34,8 @@
 
 SynOP 在 `synop-dtype` 中遵循以下两项原则来解决上述问题：
 
-1. **固定布局分块量化**：以编译期固定块大小实现 `FP8`、`GGUF`、`NF4`、`MXFP4`、`NVFP4` 系列，并使用一次检查 8 个元素的位运算（`SWAR`）完成 `FP8` 的 `NaN` 检测。
-2. **域隔离计数器随机数**：不使用单一全局种子，而是结合 `16 字节` 的 `PhiloxKey`、`u64` 计数器与 `13` 个独立的 `RngDomain` 标签，切断子系统间的随机干扰。
+1. **固定布局分块量化 + 正交旋转在线量化（TurboQuant）**：用于权重存储的 `FP8`、`GGUF`、`NF4`、`MXFP4`、`NVFP4` 系列以编译期固定块大小实现（`FP8` 的 `NaN` 检测采用 8 通道 `SWAR`）；实时 KV 缓存与嵌入向量则通过基于 `Philox4x32` 正交旋转 + Lloyd-Max + 1-bit QJL 的 `#![no_std]` **TurboQuant**（`synop-dtype/src/turboquant.rs`）以零分块 min/max 元数据完成压缩。
+2. **域隔离计数器随机数**：不使用单一全局种子，而是结合 `16 字节` 的 `PhiloxKey`、`u64` 计数器与 `13` 个独立的 `RngDomain` 标签，切断子系统间的随机干扰。TurboQuant 的正交旋转符号与 QJL 投影矩阵也直接由该 `Philox4x32` 派生，确保跨设备、跨语言的比特级一致。
 
 ---
 
@@ -49,6 +50,9 @@ SynOP 在 `synop-dtype` 中遵循以下两项原则来解决上述问题：
 
 @card [NF4 · MXFP4 · NVFP4] 4 比特专用编解码器
 `Nf4DoubleQuantCodec`（`8 B`）使用 `block_size: 64`、`dq_group_size: 256` 与 `16` 项 `NF4_LUT`。`Mxfp4Codec`（`0 B`）打包 `32` 个 `FP4_E2M1FN`（`16 B`）+ `F8E8M0FNU`（`1 B`）；`Nvfp4TwoLevelCodec`（`0 B`）打包 `16` 个 `FP4 E2M1`（`8 B`）+ `F8E4M3FN`（`1 B`）+ `f32` 全局缩放因子。
+
+@card [TurboQuant] 正交旋转 + Lloyd-Max + 1-bit QJL
+`synop-dtype/src/turboquant.rs`（`#![no_std]`、`#![forbid(unsafe_code)]`、零 `libm` 依赖）。提供基于 `Philox4x32` 的 2 轮 FWHT 随机正交旋转（`rht_forward_inplace`）、Lloyd-Max `2`/`3`/`4`-bit 最优标量码本（`TurboQuant_mse`）以及 1-bit QJL 残差无偏内积估计（`TurboQuant_prod`），并在 6 种编程语言（`Rust` · `Python` · `TypeScript` · `C99/C++20` · `C#` · `Java 23`）中对等暴露。
 
 @card [确定性随机数] `PhiloxRng` · `13` 个 `RngDomain`
 使用 `Philox4x32-10` 从 `(key, counter)` 计算并缓存 4 字随机块。通过 Lemire 拒绝采样消除取模偏差，并以 `53` 位 `f64` 开区间 `(0, 1)` 规避 `ln(0)` 风险。
@@ -66,7 +70,7 @@ flowchart TD
         BLK["PhiloxRng（4 字块缓存）<br/>调用次数减少 4 倍"]:::teal
         OUT1["53 位 f64 开区间 (0, 1)<br/>防止 ln(0)（Box-Muller / Gumbel-Max）"]
         OUT2["Lemire 拒绝范围采样<br/>无取模偏差 u32/u64 · Fisher-Yates 洗牌"]
-        OUT3["Rademacher {-1.0, +1.0}<br/>随机舍入"]
+        OUT3["Rademacher {-1.0, +1.0}<br/>随机舍入 · TurboQuant RHT/QJL"]
     end
 
     ROOT --> FOLD
@@ -118,6 +122,7 @@ flowchart TD
 - **分块量化属于有损压缩**：将 `f32` 压缩至 `2`~`8` 比特必然引入舍入误差；对于敏感层，建议先使用 `synop-inspect::QuantSensitivityForensics`（SQNR 度量）确认容许误差。
 - **FP8 变体兼容性**：`FNUZ` 变体（AMD CDNA/MI300 等）与 `FN` 变体（NVIDIA Ada/Hopper 等）在 `NaN` 位编码与缩放偏置上不同，需按目标硬件选用对应封装。
 - **`NVFP4` 硬件执行范围**：`Nvfp4TwoLevelCodec` 与 `quant_matmul` 的 CPU/通用路径已通过单元测试验证；`cuda_nvfp4_tensorcore_gemm_raw` 的真实 TensorCore 加速路径需要 Blackwell（SM100/SM120）硬件。
+- **TurboQuant 维度约束与 QJL 方差**：快速 Walsh-Hadamard 变换（`FWHT`）仅在向量维度 `d` 为 2 的幂次（`32`、`64`、`128`、`256` 等）时精确成立，其他维度会返回 `TurboQuantError::DimNotPowerOfTwo`。此外，`TurboQuant_prod` 的 1-bit QJL 校正虽在期望意义上无偏（`bias ≈ 0`），但单次种子采样存在 $O(\|q\|_2 \|r\|_2 / \sqrt{d})$ 方差，因此对精度要求更高的注意力头建议使用 `4`-bit（`3b MSE + 1b QJL`）。
 
 ---
 
@@ -136,6 +141,8 @@ flowchart TD
 | `Mxfp4Codec` (`0 B` ZST) | `32` | `16 B` + `1 B` 缩放 | `4.25` | `FP4_E2M1FN` + 共享 `F8E8M0FNU`（`2^-127..=2^127`，`0xFF`=`NaN`） |
 | `Nvfp4TwoLevelCodec` (`0 B` ZST) | `16` | `8 B` + `1 B` + 全局 `f32` | `~4.50`（+全局 `4 B`） | `FP4 E2M1` + `F8E4M3FN` 块缩放 + `f32` 全局缩放；零块防护；GPU 融合 GEMM 入口（`cuda_nvfp4_tensorcore_gemm_raw`） |
 | `Nf4DoubleQuantCodec` (`8 B`) | `64` (`dq=256`) | `32 B` 半字节 + dq 缩放 | `~4.13` | `[-1.0, +1.0]` `16` 项 `NF4_LUT`，MSB 优先半字节 |
+| `TurboQuantCodec` (`MSE` 2/3/4b) | `d`（`2^k`，如 `128`） | `d·b/8` + `4 B` 范数 | `2.25` / `3.25` / `4.25` | 基于 `Philox4x32` 的 2 轮 FWHT 随机正交旋转 + $\mathcal{N}(0,1)$ Lloyd-Max 码本中心点，零分块 min/max 元数据（0B） |
+| `TurboQuantCodec` (`Prod` 3/4b) | `d`（`2^k`，如 `128`） | `d·(b-1)/8` + `d/8` QJL + `8 B` | `3.50` / `4.50` | `(b-1)`-bit MSE + 1-bit QJL 残差符号草图；无偏内积估计 $\widehat{\langle q, k\rangle}$；6 种编程语言 FFI/绑定对等暴露 |
 
 | `RngDomain` 常量 | 十六进制标签 | 隔离的子系统 |
 | :--- | :--- | :--- |

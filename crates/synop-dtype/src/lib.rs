@@ -25,6 +25,7 @@ pub mod quant;
 pub mod rng;
 pub mod scalar;
 pub mod softfloat;
+pub mod turboquant;
 
 pub use bitpacked::{
     ActiveBitIter, BitPackError, BitPackedSliceCodec, BitPackedWord, SurrogateEvaluator,
@@ -65,4 +66,11 @@ pub use scalar::{Complex128, Complex64, ComplexScalar, ScalarCastError, ScalarCo
 pub use softfloat::{
     FloatSpec, FloatSpecLimits, GenericSoftFloatEngine, NanEncoding, OverflowPolicy, Philox4x32,
     PhiloxKey, RoundingMode, SoftFloatError, ZeroPolicy,
+};
+#[cfg(any(test, feature = "std"))]
+pub use turboquant::owned::{TurboQuantCodec, TurboQuantVector};
+pub use turboquant::{
+    dequantize_mse_into, qjl_residual_inner_product, qjl_sketch_residual_into, quantize_mse_into,
+    rht_forward_inplace, rht_inverse_inplace, sqrt_f64_no_libm, TurboQuantBits, TurboQuantError,
+    LLOYD_MAX_2BIT, LLOYD_MAX_3BIT, LLOYD_MAX_4BIT, SQRT_PI_OVER_2,
 };
