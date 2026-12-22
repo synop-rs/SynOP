@@ -16,6 +16,9 @@ build/
 dist/
 !docs/dist/
 !jvm/synop-java/src/main/java/rs/synop/dist/
+!crates/synop-ffi/src/dist/
+!crates/synop-node/src/dist/
+!src/python/dist/
 wheels/
 *.egg-info/
 .pytest_cache/
