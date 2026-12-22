@@ -139,7 +139,7 @@ def build_pods_page(
     body = f"""
 <div class="ref-top-links">
   <a href="index.html">&larr; API &amp; Command Reference</a>
-  <a class="pill pill-accent" href="../concepts/c99-abi-firewall-and-pod-verification.html">C99 ABI Firewall Primer &rarr;</a>
+  <a class="pill pill-accent" href="../concepts/multi-language-abi.html">Multi-Language ABI Primer &rarr;</a>
 </div>
 <h1>{html.escape(ui["title"])}</h1>
 <p>{html.escape(ui["desc"])}</p>

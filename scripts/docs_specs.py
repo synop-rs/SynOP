@@ -276,14 +276,14 @@ CONCEPTS_META: list[dict[str, Any]] = [
         "category": "diagnostics-inspect",
     },
     {
-        "slug": "c99-abi-firewall-and-pod-verification",
+        "slug": "multi-language-abi",
         "titles": {
-            "en": "Multi-Language Support & Cross-Language ABI (C99 Firewall & POD Verification)",
-            "ko": "다중 프로그래밍 언어 지원과 언어 간 ABI (C99 방화벽 · 4계층 POD 검증)",
-            "fr": "Support multi-langages et ABI inter-langages (pare-feu C99 & vérification POD)",
-            "de": "Multi-Sprachunterstützung & sprachübergreifende ABI (C99-Firewall & POD-Prüfung)",
-            "es": "Soporte multilenguaje y ABI entre lenguajes (firewall C99 y verificación POD)",
-            "zh": "多编程语言支持与跨语言 ABI（C99 防火墙与 4 层 POD 验证）",
+            "en": "Multi-Language Support & Cross-Language ABI",
+            "ko": "다중 프로그래밍 언어 지원과 언어 간 ABI",
+            "fr": "Support multi-langages et ABI inter-langages",
+            "de": "Multi-Sprachunterstützung & sprachübergreifende ABI",
+            "es": "Soporte multilenguaje y ABI entre lenguajes",
+            "zh": "多编程语言支持与跨语言 ABI",
         },
         "descs": {
             "en": "How SynOP shares one Rust core across 6 programming languages via a cross-language C99 ABI, PanicFirewall, 1032B ErrorSlot, and 4-layer POD proofs (180 PODs).",
