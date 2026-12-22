@@ -1,14 +1,47 @@
-# C99 ABI 방화벽과 4계층 POD 검증
+# 다중 프로그래밍 언어 지원과 언어 간 ABI
 
 :::tldr
-- **해결하는 문제** | 서로 다른 언어(C/C++/C#/Unity/Java/Kotlin/Python/TypeScript)가 Rust 코어를 호출할 때 **패닉 언와인딩(UB)**, **NULL/미정렬 포인터 크래시**, **동적 언로드(`dlclose`) 시 TLS 소멸자 충돌**, **언어 간 구조체 패딩·크기 불일치**로 프로세스 전체가 조용히 오염되거나 중단됩니다.
-- **통합 설계** | `crates/synop-ffi`는 순수 `extern "C"` 인터페이스(`libsynop_ffi`) 앞에 `ffi_guard`(`catch_unwind`) + `NonNull`/유한성 검증 + **`1032B` `!needs_drop` TLS `ErrorSlot`** + **4계층 POD 크기 검증**(Rust → C99/C++20 → C# → Java 23 Panama)을 세워 모든 경계 위험을 차단합니다.
-- **런타임·언어 지원** | `1,798`개 C99 ABI 심볼, `180`개 고정 레이아웃 POD, ABI 경계 패닉 전파 0건, **Rust · Python(PyO3) · TypeScript(Node-API v9) · C99/C++20(`-fno-exceptions -fno-rtti`) · C#/Unity(`netstandard2.1` + IL2CPP) · Java 23(Panama FFM)/Kotlin** 6개 개발용 언어 동등 지원.
+- **목표 (다중 프로그래밍 언어 지원)** | 딥러닝 엔진 코어를 언어마다 6번 다시 짜지 않고, **단일 Rust 코어 하나를 Python · TypeScript · C99/C++20 · C#/Unity · Java 23/Kotlin · Rust 6개 개발 언어에서 동일한 성능과 동작으로 공유**합니다.
+- **해결책 (언어 간 C99 ABI)** | 모든 언어의 공통 공약수인 **순수 C99 ABI**(`libsynop_ffi`, `1,798`개 심볼)를 중간 경계로 채택하고, 그 경계 위에 `ffi_guard`(`catch_unwind` 패닉 방화벽) · `1032B` `!needs_drop` TLS `ErrorSlot` · **4계층 POD 크기 검증**(`180`개 구조체)을 두어 언어 간 충돌과 메모리 오염을 원천 차단합니다.
+- **지원 생태계** | Python(`PyO3` 연구·학습) · TypeScript(`Node-API v9` 웹/서버) · C99/C++20(`-fno-exceptions -fno-rtti` Unreal/임베디드) · C#(`netstandard2.1` + IL2CPP Unity) · Java 23(`Panama FFM`)/Kotlin(Android/iOS 백엔드).
 :::
 
 ---
 
-## 1. 먼저 알아둘 핵심 용어
+## 1. 왜 다중 프로그래밍 언어 지원에 언어 간 ABI를 쓰는가?
+
+AI 모델은 보통 Python으로 연구하지만, 실제 서비스는 웹 서버(TypeScript), 게임 엔진(C++/Unreal · C#/Unity), 엔터프라이즈·모바일 백엔드(Java/Kotlin · Android/iOS), 시스템 런타임(Rust/C) 등 **서로 다른 언어 환경**에서 돌아갑니다.
+
+이를 해결하는 가장 흔한 방법은 언어마다 엔진을 따로 구현하는 것이지만, 그러면 연산 결과가 언어마다 어긋나고 유지보수 비용이 6배로 뜁니다. SynOP은 반대로 **하나의 Rust 코어만 구현하고, 그 앞단에 모든 언어가 똑같이 이해할 수 있는 '언어 간 ABI(C99 규격)'를 세우는 전략**을 택했습니다.
+
+```mermaid
+flowchart TD
+    CORE["단일 SynOP Rust 코어 (22개 크레이트: 연산·학습·분산·서빙·진단)"]:::copper
+    ABI["해결책: 공통 언어 간 C99 ABI 경계 (libsynop_ffi: 1,798 심볼 + 180 POD)"]:::teal
+    FW["경계 안전장치: PanicFirewall + 1032B ErrorSlot + 4계층 POD 검증"]:::slate
+    PY["Python (PyO3 직결): 연구 · 학습 · Jupyter"]:::copper
+    TS["TypeScript (Node-API v9 직결): 웹 · API 서버"]:::copper
+    CPP["C99 / C++20: Unreal · 임베디드 · 시스템"]:::teal
+    CS["C# / .NET / Unity (IL2CPP): 게임 · 데스크톱"]:::teal
+    JVM["Java 23 (Panama FFM) / Kotlin: 백엔드 · Android/iOS"]:::teal
+
+    CORE --> ABI
+    ABI --> FW
+    CORE --> PY
+    CORE --> TS
+    FW --> CPP
+    FW --> CS
+    FW --> JVM
+```
+
+이 그림이 SynOP의 다중 언어 전략 전체입니다.
+- **Python(`PyO3`)과 TypeScript(`Node-API v9`)**는 네이티브 확장 인터페이스로 Rust 코어와 직접 연결합니다.
+- **C99/C++20, C#/Unity, Java 23/Kotlin**은 공통 **C99 ABI(`libsynop_ffi`)**를 통해 같은 코어를 호출합니다.
+- 아래 절에서는 이 언어 간 ABI가 실제 프로덕션에서 깨지지 않도록 SynOP이 구축한 **방화벽(`PanicFirewall`)과 4계층 POD 검증**의 구체적 작동 원리를 설명합니다.
+
+---
+
+## 2. 먼저 알아둘 핵심 용어
 
 - **ABI (Application Binary Interface, 응용 프로그램 이진 인터페이스)**: 함수 이름(API)이 아니라, 컴파일된 바이너리 수준에서 **인자를 어느 레지스터에 넣고, 구조체 필드가 몇 바이트 오프셋에 놓이며, 메모리를 누가 해제하는지** 정한 약속입니다. Rust 내부 타입 레이아웃은 컴파일러 버전마다 달라질 수 있어 직접 외부에 노출할 수 없습니다.
 - **FFI (Foreign Function Interface, 외부 함수 인터페이스)**: Python·C#·Java·C++ 같은 다른 언어가 네이티브 공유 라이브러리(`libsynop_ffi.so` / `.dll` / `.dylib`)의 함수를 직접 호출하는 다리입니다.
@@ -19,7 +52,7 @@
 
 ---
 
-## 2. 발생하는 문제와 SynOP의 해결 방향
+## 3. 발생하는 문제와 SynOP의 해결 방향
 
 멀티언어 딥러닝 엔진을 프로덕션(예: Unity/Unreal 게임 엔진, JVM 백엔드, Python/Node 서버)에 올릴 때 경계 사고는 보통 4가지 경로로 터집니다.
 
@@ -36,7 +69,7 @@ SynOP은 이를 `crates/synop-ffi/src/firewall.rs`와 **4계층 컴파일·테�
 
 ---
 
-## 3. 핵심 구조
+## 4. 핵심 구조
 
 :::cards
 - **`ffi_guard` (`PanicFirewall`)** | `catch_unwind(AssertUnwindSafe(f))`로 모든 Rust 패닉·`Err`를 포획하고 고정 폭 `SynopStatus`(`u32`)로 변환
@@ -63,7 +96,7 @@ flowchart TD
 
 ---
 
-## 4. 기존 방식과 차이
+## 5. 기존 방식과 차이
 
 :::compare
 - **보호 없는 `extern "C"` & 힙 TLS** | Rust 패닉이 경계를 넘어 UB로 프로세스를 즉시 종료합니다. 원시 포인터 검증이 없으면 JVM/CLR/Python 호스트가 세그폴트되며, 힙 TLS 소멸자는 `dlclose` 후 크래시를 일으킵니다.
@@ -72,7 +105,7 @@ flowchart TD
 
 ---
 
-## 5. 실행 흐름과 6개 개발용 언어 매핑
+## 6. 실행 흐름과 6개 개발용 언어 매핑
 
 :::steps
 1. **Rust 레이아웃 잠금 (1계층)**: `#[repr(C)]` POD 구조체마다 `const _: () = { assert!(size_of::<T>() == N); assert!(!needs_drop::<T>()); };`로 크기와 무소멸성을 컴파일 타임에 확정합니다.
@@ -111,7 +144,7 @@ sequenceDiagram
 
 ---
 
-## 6. 현재 제약과 주의점
+## 7. 현재 제약과 주의점
 
 - **`panic = "abort"` 빌드 프로파일**: `ffi_guard`의 `catch_unwind`는 `panic = "unwind"`(기본값)에서만 패닉을 포획합니다. 릴리스 프로파일을 `panic = "abort"`로 바꾸면 패닉 발생 시 `SYNOP_ERR_PANIC`을 반환하지 않고 프로세스가 즉시 종료됩니다.
 - **오류 메시지 길이 및 수명**: `ErrorSlot`은 고정 `1032B`이므로 UTF-8 메시지가 `1023B`를 넘으면 끝이 잘립니다. 또한 `synop_last_error_utf8`가 반환한 포인터는 **같은 스레드에서 다음 FFI 오류가 발생하기 전까지만** 유효하므로 오래 보관하려면 호스트 측에 복사해야 합니다.

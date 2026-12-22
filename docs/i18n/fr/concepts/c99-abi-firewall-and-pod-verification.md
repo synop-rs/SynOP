@@ -1,14 +1,47 @@
-# Pare-feu ABI C99 et vérification POD sur 4 niveaux
+# Support multi-langages et ABI inter-langages
 
 :::tldr
-- **Problème résolu** | Lorsque des langages hôtes (C/C++/C#/Unity/Java/Kotlin/Python/TypeScript) appellent un cœur Rust, le **déroulement de panique (UB)**, les **pointeurs NULL ou non alignés**, les **plantages de destructeur TLS lors d'un `dlclose`** et les **écarts de padding ou de taille de structures entre langages** corrompent silencieusement ou font tomber tout le processus.
-- **Architecture unifiée** | `crates/synop-ffi` protège l'interface `extern "C"` pure (`libsynop_ffi`) par `ffi_guard` (`catch_unwind`), des contrôles `NonNull`/finitude, un **`ErrorSlot` TLS `!needs_drop` de `1032 o`** et une **vérification de taille POD sur 4 niveaux** (Rust → C99/C++20 → C# → Java 23 Panama).
-- **Support runtime et langages** | `1 798` symboles ABI C99, `180` POD à disposition fixe, 0 propagation de panique à la frontière ABI et parité sur 6 langages : **Rust · Python (PyO3) · TypeScript (Node-API v9) · C99/C++20 (`-fno-exceptions -fno-rtti`) · C#/Unity (`netstandard2.1` + IL2CPP) · Java 23 (Panama FFM) / Kotlin**.
+- **Objectif (support multi-langages)** | Plutôt que de réécrire le cœur du moteur de deep learning 6 fois, **un seul cœur Rust est partagé avec les mêmes performances et le même comportement entre 6 langages : Python · TypeScript · C99/C++20 · C#/Unity · Java 23/Kotlin · Rust**.
+- **Solution (ABI C99 inter-langages)** | Une **ABI C99 pure** (`libsynop_ffi`, `1 798` symboles), plus petit dénominateur commun entre tous ces langages, sert de frontière intermédiaire protégée par `ffi_guard` (pare-feu de panique `catch_unwind`), un `ErrorSlot` TLS `!needs_drop` de `1032 o` et une **vérification de taille POD sur 4 niveaux** (`180` structures), afin de bloquer à la source les plantages inter-langages et la corruption mémoire.
+- **Écosystème pris en charge** | Python (`PyO3`, recherche et entraînement) · TypeScript (`Node-API v9`, web/serveur) · C99/C++20 (`-fno-exceptions -fno-rtti`, Unreal/embarqué) · C# (`netstandard2.1` + IL2CPP Unity) · Java 23 (`Panama FFM`) / Kotlin (backends Android/iOS).
 :::
 
 ---
 
-## 1. Terminologie essentielle
+## 1. Pourquoi utiliser une ABI inter-langages pour le support multi-langages ?
+
+Les modèles d'IA sont généralement conçus en Python, mais leur déploiement s'effectue dans des **environnements linguistiques hétérogènes** : serveurs web (TypeScript), moteurs de jeu (C++/Unreal · C#/Unity), backends d'entreprise et mobiles (Java/Kotlin · Android/iOS) ou runtimes système (Rust/C).
+
+L'approche la plus courante consiste à réimplémenter le moteur dans chaque langage, ce qui introduit des divergences numériques d'un langage à l'autre et multiplie par 6 le coût de maintenance. SynOP adopte la stratégie inverse : **implémenter un unique cœur Rust et exposer devant lui une « ABI inter-langages » (spécification C99) que tous les langages comprennent à l'identique**.
+
+```mermaid
+flowchart TD
+    CORE["Cœur Rust SynOP unique (22 crates : calcul, entraînement, distribué, serving, diagnostic)"]:::copper
+    ABI["Solution : frontière ABI C99 inter-langages commune (libsynop_ffi : 1 798 symboles + 180 POD)"]:::teal
+    FW["Garde-fous de frontière : PanicFirewall + ErrorSlot 1032 o + vérification POD 4 niveaux"]:::slate
+    PY["Python (liaison directe PyO3) : recherche · entraînement · Jupyter"]:::copper
+    TS["TypeScript (liaison directe Node-API v9) : web · serveurs API"]:::copper
+    CPP["C99 / C++20 : Unreal · embarqué · système"]:::teal
+    CS["C# / .NET / Unity (IL2CPP) : jeu · bureau"]:::teal
+    JVM["Java 23 (Panama FFM) / Kotlin : backend · Android/iOS"]:::teal
+
+    CORE --> ABI
+    ABI --> FW
+    CORE --> PY
+    CORE --> TS
+    FW --> CPP
+    FW --> CS
+    FW --> JVM
+```
+
+Ce schéma résume l'ensemble de la stratégie multi-langages de SynOP :
+- **Python (`PyO3`) et TypeScript (`Node-API v9`)** se connectent directement au cœur Rust via leurs interfaces d'extension natives.
+- **C99/C++20, C#/Unity et Java 23/Kotlin** appellent le même cœur à travers l'**ABI C99 commune (`libsynop_ffi`)**.
+- Les sections suivantes détaillent le fonctionnement concret du **pare-feu (`PanicFirewall`) et de la vérification POD sur 4 niveaux** qui garantissent la fiabilité de cette ABI inter-langages en production.
+
+---
+
+## 2. Terminologie essentielle
 
 - **ABI (*Application Binary Interface*)** : contrairement à l'API (noms de fonctions), l'ABI fixe au niveau binaire compilé **dans quels registres passent les arguments, à quel décalage d'octets se trouve chaque champ et qui libère la mémoire**. La disposition interne des types Rust pouvant varier d'une version du compilateur à l'autre, elle ne peut jamais être exposée telle quelle.
 - **FFI (*Foreign Function Interface*)** : passerelle permettant à Python, C#, Java ou C++ d'appeler directement les fonctions d'une bibliothèque partagée native (`libsynop_ffi.so` / `.dll` / `.dylib`).
@@ -19,7 +52,7 @@
 
 ---
 
-## 2. Problèmes rencontrés et approche de SynOP
+## 3. Problèmes rencontrés et approche de SynOP
 
 Déployer un moteur de deep learning polyglotte en production (moteur de jeu Unity/Unreal, backend JVM, serveur Python/Node) expose typiquement à 4 failles de frontière :
 
@@ -36,7 +69,7 @@ SynOP bloque ces risques à la racine grâce à `crates/synop-ffi/src/firewall.r
 
 ---
 
-## 3. Architecture principale
+## 4. Architecture principale
 
 :::cards
 - **`ffi_guard` (`PanicFirewall`)** | Capture toutes les paniques et `Err` Rust via `catch_unwind(AssertUnwindSafe(f))` et les convertit en `SynopStatus` (`u32`) de largeur fixe
@@ -63,7 +96,7 @@ flowchart TD
 
 ---
 
-## 4. Différences par rapport à l'approche classique
+## 5. Différences par rapport à l'approche classique
 
 :::compare
 - **`extern "C"` non protégé et TLS sur le tas** | Toute panique Rust franchit la frontière et tue immédiatement le processus par UB. Sans contrôle de pointeurs bruts, l'hôte JVM/CLR/Python subit des segfaults et le destructeur TLS plante après `dlclose`.
@@ -72,7 +105,7 @@ flowchart TD
 
 ---
 
-## 5. Flux d'exécution et correspondance sur 6 langages
+## 6. Flux d'exécution et correspondance sur 6 langages
 
 :::steps
 1. **Verrouillage Rust (niveau 1)** : chaque POD `#[repr(C)]` fixe taille et absence de destructeur à la compilation via `const _: () = { assert!(size_of::<T>() == N); assert!(!needs_drop::<T>()); };`.
@@ -111,7 +144,7 @@ sequenceDiagram
 
 ---
 
-## 6. Limites actuelles et points d'attention
+## 7. Limites actuelles et points d'attention
 
 - **Profil de compilation `panic = "abort"`** : le `catch_unwind` de `ffi_guard` ne capture les paniques qu'avec `panic = "unwind"` (défaut). Passer le profil release à `panic = "abort"` empêche le retour de `SYNOP_ERR_PANIC` et termine immédiatement le processus.
 - **Longueur et durée de vie du message d'erreur** : `ErrorSlot` étant fixé à `1032 o`, tout message UTF-8 dépassant `1023 o` est tronqué. Le pointeur retourné par `synop_last_error_utf8` ne reste valide que **jusqu'à la prochaine erreur FFI sur le même thread** ; l'hôte doit le copier s'il souhaite le conserver.

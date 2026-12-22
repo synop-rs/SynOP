@@ -1,14 +1,47 @@
-# C99 ABI Firewall and 4-Tier POD Verification
+# Multi-Language Support & Cross-Language ABI
 
 :::tldr
-- **Problem Solved** | When host languages (C, C++, C#/Unity, Java/Kotlin, Python, TypeScript) invoke a Rust core, **panic unwinding (UB)**, **NULL/misaligned pointer crashes**, **TLS destructor crashes after `dlclose`**, and **cross-language struct padding mismatches** can silently corrupt or abort the entire host process.
-- **Unified Design** | `crates/synop-ffi` guards its pure `extern "C"` surface (`libsynop_ffi`) with `ffi_guard` (`catch_unwind`), `NonNull`/finiteness validation, a **`1032B` `!needs_drop` TLS `ErrorSlot`**, and **4-tier POD size verification** (Rust → C99/C++20 → C# → Java 23 Panama).
-- **Runtime & Language Support** | `1,798` C99 ABI symbols, `180` fixed-layout PODs, zero panics escaping the ABI boundary, and equal support across **Rust · Python (PyO3) · TypeScript (Node-API v9) · C99/C++20 (`-fno-exceptions -fno-rtti`) · C#/Unity (`netstandard2.1` + IL2CPP) · Java 23 (Panama FFM) / Kotlin**.
+- **Goal (Multi-Language Support)** | Instead of rewriting the deep learning engine core six times for each language, SynOP shares **a single Rust core with identical performance and behavior across 6 development languages: Python · TypeScript · C99/C++20 · C#/Unity · Java 23/Kotlin · Rust**.
+- **Solution (Cross-Language C99 ABI)** | It adopts a **pure C99 ABI** (`libsynop_ffi`, `1,798` symbols) as the common denominator boundary, guarded by `ffi_guard` (`catch_unwind` panic firewall), a **`1032B` `!needs_drop` TLS `ErrorSlot`**, and **4-tier POD size verification** (`180` structs) to prevent cross-language crashes and memory corruption.
+- **Supported Ecosystems** | Python (`PyO3` research & training) · TypeScript (`Node-API v9` web/servers) · C99/C++20 (`-fno-exceptions -fno-rtti` Unreal/embedded) · C# (`netstandard2.1` + IL2CPP Unity) · Java 23 (`Panama FFM`) / Kotlin (Android/iOS backends).
 :::
 
 ---
 
-## 1. Key Terms to Know First
+## 1. Why Use a Cross-Language ABI for Multi-Language Support?
+
+AI models are typically researched in Python, yet real-world services run in **diverse language environments**: web servers (TypeScript), game engines (C++/Unreal · C#/Unity), enterprise and mobile backends (Java/Kotlin · Android/iOS), and systems runtimes (Rust/C).
+
+The most common approach is to implement a separate engine per language, but that causes numerical behavior to diverge across languages and multiplies maintenance costs by 6x. SynOP takes the opposite strategy: **implement a single Rust core, and place a "cross-language ABI (C99 standard)" in front of it that every language can understand identically**.
+
+```mermaid
+flowchart TD
+    CORE["Single SynOP Rust Core (22 crates: compute, training, distributed, serving, diagnostics)"]:::copper
+    ABI["Solution: Shared Cross-Language C99 ABI Boundary (libsynop_ffi: 1,798 symbols + 180 PODs)"]:::teal
+    FW["Boundary Safeguards: PanicFirewall + 1032B ErrorSlot + 4-Tier POD Verification"]:::slate
+    PY["Python (Direct PyO3): Research · Training · Jupyter"]:::copper
+    TS["TypeScript (Direct Node-API v9): Web · API Servers"]:::copper
+    CPP["C99 / C++20: Unreal · Embedded · Systems"]:::teal
+    CS["C# / .NET / Unity (IL2CPP): Games · Desktop"]:::teal
+    JVM["Java 23 (Panama FFM) / Kotlin: Backends · Android/iOS"]:::teal
+
+    CORE --> ABI
+    ABI --> FW
+    CORE --> PY
+    CORE --> TS
+    FW --> CPP
+    FW --> CS
+    FW --> JVM
+```
+
+This diagram captures SynOP's entire multi-language strategy:
+- **Python (`PyO3`) and TypeScript (`Node-API v9`)** connect directly to the Rust core through native extension interfaces.
+- **C99/C++20, C#/Unity, and Java 23/Kotlin** invoke the same core through the shared **C99 ABI (`libsynop_ffi`)**.
+- The sections below explain the concrete mechanics of the **firewall (`PanicFirewall`) and 4-tier POD verification** SynOP built to ensure this cross-language ABI does not break in production.
+
+---
+
+## 2. Key Terms to Know First
 
 - **ABI (Application Binary Interface)**: Unlike a source-level API, an ABI specifies at the compiled binary level **which registers carry arguments, at what byte offsets struct fields sit, and who owns/frees memory**. Because Rust's internal type layouts can shift across compiler releases, they cannot be exposed directly.
 - **FFI (Foreign Function Interface)**: The bridge letting Python, C#, Java, or C++ call functions exported by a native shared library (`libsynop_ffi.so` / `.dll` / `.dylib`).
@@ -19,7 +52,7 @@
 
 ---
 
-## 2. The Problem and SynOP's Approach
+## 3. The Problem and SynOP's Approach
 
 Embedding a multi-language deep learning engine inside production hosts (Unity/Unreal game engines, JVM backends, Python/Node servers) exposes four classic boundary hazards:
 
@@ -36,7 +69,7 @@ SynOP eliminates all four via `crates/synop-ffi/src/firewall.rs` and **4-tier co
 
 ---
 
-## 3. Core Architecture
+## 4. Core Architecture
 
 :::cards
 - **`ffi_guard` (`PanicFirewall`)** | Wraps calls in `catch_unwind(AssertUnwindSafe(f))`, converting every Rust panic or `Err` into a fixed-width `SynopStatus` (`u32`)
@@ -63,7 +96,7 @@ flowchart TD
 
 ---
 
-## 4. Comparison with Conventional Approaches
+## 5. Comparison with Conventional Approaches
 
 :::compare
 - **Unprotected `extern "C"` & Heap TLS** | Rust panics cross the boundary as UB and kill the host process. Unvalidated raw pointers segfault JVM/CLR/Python hosts, and heap TLS destructors crash after `dlclose`.
@@ -72,7 +105,7 @@ flowchart TD
 
 ---
 
-## 5. Execution Flow and 6-Language Mapping
+## 6. Execution Flow and 6-Language Mapping
 
 :::steps
 1. **Rust layout lock (Tier 1)**: Every `#[repr(C)]` POD struct enforces `const _: () = { assert!(size_of::<T>() == N); assert!(!needs_drop::<T>()); };` at compile time.
@@ -111,7 +144,7 @@ sequenceDiagram
 
 ---
 
-## 6. Current Limitations and Caveats
+## 7. Current Limitations and Caveats
 
 - **`panic = "abort"` build profiles**: `ffi_guard`'s `catch_unwind` catches panics only under `panic = "unwind"` (the default). Switching a release profile to `panic = "abort"` terminates the process immediately instead of returning `SYNOP_ERR_PANIC`.
 - **Error message length and lifetime**: Because `ErrorSlot` is fixed at `1032B`, UTF-8 messages longer than `1023B` are truncated. Moreover, the pointer returned by `synop_last_error_utf8` remains valid only **until the next FFI error on the same thread**; copy it host-side if retaining it longer.

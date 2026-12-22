@@ -1,14 +1,47 @@
-# C99 ABI 防火墙与 4 层 POD 验证
+# 多编程语言支持与跨语言 ABI
 
 :::tldr
-- **解决的问题** | 当多种语言（C/C++/C#/Unity/Java/Kotlin/Python/TypeScript）调用 Rust 核心时，**Panic 栈展开（UB）**、**NULL/未对齐指针崩溃**、**动态卸载（`dlclose`）时的 TLS 析构冲突**以及**跨语言结构体填充/大小不一致**会导致整个进程静默污染或直接崩溃。
-- **统一设计** | `crates/synop-ffi` 在纯 `extern "C"` 接口（`libsynop_ffi`）前构筑了 `ffi_guard`（`catch_unwind`）+ `NonNull`/有限性校验 + **`1032B` `!needs_drop` TLS `ErrorSlot`** + **4 层 POD 大小验证**（Rust → C99/C++20 → C# → Java 23 Panama），拦截所有边界风险。
-- **运行时与语言支持** | 提供 `1,798` 个 C99 ABI 符号与 `180` 个固定布局 POD，ABI 边界 Panic 泄漏 0 次，并在 **Rust · Python（PyO3） · TypeScript（Node-API v9） · C99/C++20（`-fno-exceptions -fno-rtti`） · C#/Unity（`netstandard2.1` + IL2CPP） · Java 23（Panama FFM）/Kotlin** 6 种开发语言间对等支持。
+- **目标（多编程语言支持）** | 无需为每种语言把深度学习引擎核心重写 6 遍，而是让**单个 Rust 核心在 Python · TypeScript · C99/C++20 · C#/Unity · Java 23/Kotlin · Rust 6 种开发语言中以一致的性能与行为共享**。
+- **解决方案（跨语言 C99 ABI）** | 采用所有语言的共同公约数——**纯 C99 ABI**（`libsynop_ffi`，`1,798` 个符号）作为中间边界，并在边界之上部署 `ffi_guard`（`catch_unwind` Panic 防火墙）、`1032B` `!needs_drop` TLS `ErrorSlot` 以及 **4 层 POD 大小验证**（`180` 个结构体），从源头阻断跨语言崩溃与内存污染。
+- **支持生态** | Python（`PyO3`，研究与训练） · TypeScript（`Node-API v9`，Web/服务端） · C99/C++20（`-fno-exceptions -fno-rtti`，Unreal/嵌入式） · C#（`netstandard2.1` + IL2CPP，Unity） · Java 23（`Panama FFM`）/Kotlin（Android/iOS 后端）。
 :::
 
 ---
 
-## 1. 预备核心术语
+## 1. 为什么多编程语言支持要使用跨语言 ABI？
+
+AI 模型通常在 Python 中进行研究，但实际服务却运行在 Web 服务器（TypeScript）、游戏引擎（C++/Unreal · C#/Unity）、企业与移动端后端（Java/Kotlin · Android/iOS）、系统运行时（Rust/C）等**各不相同的语言环境**中。
+
+最常见的做法是为每种语言分别实现一套引擎，但这样会导致各语言之间的计算结果发生偏差，维护成本也会飙升至 6 倍。SynOP 则反其道而行之，选择了**只实现一个 Rust 核心，并在其前端立起所有语言都能统一理解的“跨语言 ABI（C99 规范）”**这一策略。
+
+```mermaid
+flowchart TD
+    CORE["单个 SynOP Rust 核心 (22 个 crate: 计算·训练·分布式·服务·诊断)"]:::copper
+    ABI["解决方案: 通用跨语言 C99 ABI 边界 (libsynop_ffi: 1,798 符号 + 180 POD)"]:::teal
+    FW["边界安全保障: PanicFirewall + 1032B ErrorSlot + 4 层 POD 验证"]:::slate
+    PY["Python (PyO3 直连): 研究 · 训练 · Jupyter"]:::copper
+    TS["TypeScript (Node-API v9 直连): Web · API 服务"]:::copper
+    CPP["C99 / C++20: Unreal · 嵌入式 · 系统"]:::teal
+    CS["C# / .NET / Unity (IL2CPP): 游戏 · 桌面端"]:::teal
+    JVM["Java 23 (Panama FFM) / Kotlin: 后端 · Android/iOS"]:::teal
+
+    CORE --> ABI
+    ABI --> FW
+    CORE --> PY
+    CORE --> TS
+    FW --> CPP
+    FW --> CS
+    FW --> JVM
+```
+
+这张图概括了 SynOP 多语言策略的全貌：
+- **Python（`PyO3`）和 TypeScript（`Node-API v9`）** 通过原生扩展接口直接连接 Rust 核心。
+- **C99/C++20、C#/Unity、Java 23/Kotlin** 通过通用的 **C99 ABI（`libsynop_ffi`）** 调用同一个核心。
+- 后续各节将介绍 SynOP 为确保这套跨语言 ABI 在生产环境中稳定可靠而构建的**防火墙（`PanicFirewall`）与 4 层 POD 验证**的具体工作原理。
+
+---
+
+## 2. 预备核心术语
 
 - **ABI（Application Binary Interface，应用程序二进制接口）**：并非函数名称（API），而是在编译后的二进制层面约定**参数放入哪些寄存器、结构体字段位于哪一字节偏移、内存由哪一方释放**的契约。由于 Rust 内部类型布局会随编译器版本变动，不能直接对外暴露。
 - **FFI（Foreign Function Interface，外部函数接口）**：Python、C#、Java、C++ 等宿主语言直接调用原生共享库（`libsynop_ffi.so` / `.dll` / `.dylib`）中函数的桥梁。
@@ -19,7 +52,7 @@
 
 ---
 
-## 2. 常见问题与 SynOP 的解决思路
+## 3. 常见问题与 SynOP 的解决思路
 
 将多语言深度学习引擎部署至生产环境（如 Unity/Unreal 游戏引擎、JVM 后端、Python/Node 服务）时，边界故障往往沿着 4 条路径爆发：
 
@@ -36,7 +69,7 @@ SynOP 通过 `crates/synop-ffi/src/firewall.rs` 以及**编译期/测试期 4 �
 
 ---
 
-## 3. 核心架构
+## 4. 核心架构
 
 :::cards
 - **`ffi_guard`（`PanicFirewall`）** | 使用 `catch_unwind(AssertUnwindSafe(f))` 捕获全部 Rust Panic 与 `Err`，转换为固定宽度 `SynopStatus`（`u32`）
@@ -63,7 +96,7 @@ flowchart TD
 
 ---
 
-## 4. 与传统方案的差异
+## 5. 与传统方案的差异
 
 :::compare
 - **无保护的 `extern "C"` 与堆 TLS** | Rust Panic 跨越边界引发 UB 并直接杀死进程；缺乏原始指针校验会导致 JVM/CLR/Python 宿主段错误；堆 TLS 析构器则会在 `dlclose` 之后触发崩溃。
@@ -72,7 +105,7 @@ flowchart TD
 
 ---
 
-## 5. 执行流程与 6 种开发语言映射
+## 6. 执行流程与 6 种开发语言映射
 
 :::steps
 1. **Rust 布局锁定（第 1 层）**：每个 `#[repr(C)]` POD 结构体都附带 `const _: () = { assert!(size_of::<T>() == N); assert!(!needs_drop::<T>()); };`，在编译期锁死字节大小与无析构特性。
@@ -111,7 +144,7 @@ sequenceDiagram
 
 ---
 
-## 6. 当前限制与注意事项
+## 7. 当前限制与注意事项
 
 - **`panic = "abort"` 构建配置**：`ffi_guard` 的 `catch_unwind` 仅在 `panic = "unwind"`（默认值）下能捕获 Panic。如果将 Release 配置改为 `panic = "abort"`，发生 Panic 时将直接中止进程，而不会返回 `SYNOP_ERR_PANIC`。
 - **错误消息长度与生命周期**：`ErrorSlot` 固定为 `1032B`，超过 `1023B` 的 UTF-8 消息会被截断尾部。此外，`synop_last_error_utf8` 返回的指针**仅在同一线程发生下一次 FFI 错误前有效**，若需长期保存应由宿主侧自行拷贝。

@@ -1,14 +1,47 @@
-# C99-ABI-Firewall und 4-Schichten-POD-Verifikation
+# Multi-Sprachunterstützung & sprachübergreifende ABI
 
 :::tldr
-- **Gelöstes Problem** | Rufen verschiedene Sprachen (C/C++/C#/Unity/Java/Kotlin/Python/TypeScript) den Rust-Kern auf, können **Panic-Unwinding (UB)**, **Abstürze durch NULL- oder unausgerichtete Zeiger**, **TLS-Destruktor-Crashes nach dynamischem Entladen (`dlclose`)** sowie **abweichendes Struct-Padding zwischen Sprachen** den gesamten Prozess stillschweigend beschädigen oder beenden.
-- **Integriertes Design** | `crates/synop-ffi` schützt die reine `extern "C"`-Schnittstelle (`libsynop_ffi`) durch `ffi_guard` (`catch_unwind`), `NonNull`- und Finitheitsprüfungen, einen **`1032B`-`!needs_drop`-TLS-`ErrorSlot`** sowie eine **4-Schichten-POD-Größenverifikation** (Rust → C99/C++20 → C# → Java 23 Panama).
-- **Laufzeit- & Sprachunterstützung** | `1,798` C99-ABI-Symbole, `180` PODs mit festem Layout, 0 Panic-Übertritte über die ABI-Grenze sowie gleichwertige Unterstützung in **6 Entwicklersprachen: Rust, Python (PyO3), TypeScript (Node-API v9), C99/C++20 (`-fno-exceptions -fno-rtti`), C#/Unity (`netstandard2.1` + IL2CPP) und Java 23 (Panama FFM)/Kotlin**.
+- **Ziel (Multi-Sprachunterstützung)** | Anstatt den Deep-Learning-Engine-Kern sechsmal pro Sprache neu zu implementieren, teilen sich **alle 6 Entwicklersprachen — Python · TypeScript · C99/C++20 · C#/Unity · Java 23/Kotlin · Rust — denselben einzelnen Rust-Kern** mit identischer Leistung und identischem Verhalten.
+- **Lösung (sprachübergreifende C99-ABI)** | Als gemeinsamer kleinster Nenner dient eine **reine C99-ABI** (`libsynop_ffi`, `1,798` Symbole) an der Sprachgrenze; darüber verhindern `ffi_guard` (`catch_unwind`-Panic-Firewall), ein `1032B`-`!needs_drop`-TLS-`ErrorSlot` und die **4-Schichten-POD-Größenverifikation** (`180` Structs) sprachübergreifende Abstürze und Speicherkorruption bereits im Ansatz.
+- **Unterstütztes Ökosystem** | Python (`PyO3`, Forschung & Training) · TypeScript (`Node-API v9`, Web/Server) · C99/C++20 (`-fno-exceptions -fno-rtti`, Unreal/Embedded) · C# (`netstandard2.1` + IL2CPP, Unity) · Java 23 (`Panama FFM`) / Kotlin (Android-/iOS-Backends).
 :::
 
 ---
 
-## 1. Zentrale Begriffe vorab
+## 1. Warum nutzt Multi-Sprachunterstützung eine sprachübergreifende ABI?
+
+KI-Modelle entstehen meist in Python, produktive Systeme laufen jedoch in **unterschiedlichen Sprachumgebungen**: Web-Server (TypeScript), Game-Engines (C++/Unreal · C#/Unity), Enterprise- und Mobile-Backends (Java/Kotlin · Android/iOS) sowie Systemlaufzeiten (Rust/C).
+
+Der übliche Ansatz — die Engine für jede Sprache separat zu implementieren — führt zu abweichenden Rechenergebnissen zwischen den Sprachen und versechsfacht den Wartungsaufwand. SynOP geht den umgekehrten Weg: **Ein einziger Rust-Kern** wird implementiert, und davor steht eine **sprachübergreifende ABI (C99-Spezifikation)**, die jede Host-Sprache identisch versteht.
+
+```mermaid
+flowchart TD
+    CORE["Einzelner SynOP-Rust-Kern (22 Crates: Compute · Training · Distributed · Serving · Diagnostics)"]:::copper
+    ABI["Lösung: Gemeinsame sprachübergreifende C99-ABI-Grenze (libsynop_ffi: 1,798 Symbole + 180 PODs)"]:::teal
+    FW["Grenzschutz: PanicFirewall + 1032B ErrorSlot + 4-Schichten-POD-Verifikation"]:::slate
+    PY["Python (PyO3 direkt): Forschung · Training · Jupyter"]:::copper
+    TS["TypeScript (Node-API v9 direkt): Web · API-Server"]:::copper
+    CPP["C99 / C++20: Unreal · Embedded · System"]:::teal
+    CS["C# / .NET / Unity (IL2CPP): Spiele · Desktop"]:::teal
+    JVM["Java 23 (Panama FFM) / Kotlin: Backend · Android/iOS"]:::teal
+
+    CORE --> ABI
+    ABI --> FW
+    CORE --> PY
+    CORE --> TS
+    FW --> CPP
+    FW --> CS
+    FW --> JVM
+```
+
+Diese Grafik zeigt die gesamte Multi-Sprachstrategie von SynOP:
+- **Python (`PyO3`) und TypeScript (`Node-API v9`)** binden sich über native Erweiterungsschnittstellen direkt an den Rust-Kern an.
+- **C99/C++20, C#/Unity und Java 23/Kotlin** rufen denselben Kern über die gemeinsame **C99-ABI (`libsynop_ffi`)** auf.
+- Die folgenden Abschnitte erläutern im Detail, wie die **Firewall (`PanicFirewall`) und die 4-Schichten-POD-Verifikation** sicherstellen, dass diese sprachübergreifende ABI im Produktionsbetrieb stabil bleibt.
+
+---
+
+## 2. Zentrale Begriffe vorab
 
 - **ABI (Application Binary Interface)**: Nicht die Funktionsnamen auf API-Ebene, sondern die binäre Vereinbarung, **in welchen Registern Argumente übergeben werden, an welchen Byte-Offsets Struct-Felder liegen und wer Speicher freigibt**. Da sich interne Rust-Layouts zwischen Compiler-Versionen ändern können, dürfen sie nicht direkt nach außen offengelegt werden.
 - **FFI (Foreign Function Interface)**: Brücke, über die andere Sprachen wie Python, C#, Java oder C++ Funktionen einer nativen dynamischen Bibliothek (`libsynop_ffi.so` / `.dll` / `.dylib`) direkt aufrufen.
@@ -19,7 +52,7 @@
 
 ---
 
-## 2. Auftretende Probleme und Lösungsansatz von SynOP
+## 3. Auftretende Probleme und Lösungsansatz von SynOP
 
 Beim Einsatz einer mehrsprachigen Deep-Learning-Engine in Produktion (z. B. Unity-/Unreal-Engines, JVM-Backends, Python-/Node-Server) treten Grenzprobleme typischerweise über 4 Wege auf:
 
@@ -36,7 +69,7 @@ SynOP blockiert dies in `crates/synop-ffi/src/firewall.rs` sowie durch eine **4-
 
 ---
 
-## 3. Kernarchitektur
+## 4. Kernarchitektur
 
 :::cards
 - **`ffi_guard` (`PanicFirewall`)** | Fängt über `catch_unwind(AssertUnwindSafe(f))` sämtliche Rust-Panics und `Err`-Werte ab und bildet sie auf einen festbreiten `SynopStatus` (`u32`) ab
@@ -63,7 +96,7 @@ flowchart TD
 
 ---
 
-## 4. Unterschied zu herkömmlichen Ansätzen
+## 5. Unterschied zu herkömmlichen Ansätzen
 
 :::compare
 - **Ungeschütztes `extern "C"` & Heap-TLS** | Ein Rust-Panic überschreitet die Grenze als UB und beendet den Host-Prozess sofort. Fehlende Zeigerprüfungen bringen JVM-, CLR- oder Python-Hosts per Segfault zu Fall, und Heap-TLS-Destruktoren crashen nach `dlclose`.
@@ -72,7 +105,7 @@ flowchart TD
 
 ---
 
-## 5. Ausführungsablauf und Zuordnung auf 6 Entwicklersprachen
+## 6. Ausführungsablauf und Zuordnung auf 6 Entwicklersprachen
 
 :::steps
 1. **Rust-Layout verriegeln (Schicht 1)**: Für jedes `#[repr(C)]`-POD-Struct fixiert `const _: () = { assert!(size_of::<T>() == N); assert!(!needs_drop::<T>()); };` Größe und Destruktorfreiheit zur Kompilierzeit.
@@ -111,7 +144,7 @@ sequenceDiagram
 
 ---
 
-## 6. Aktuelle Einschränkungen und Hinweise
+## 7. Aktuelle Einschränkungen und Hinweise
 
 - **Build-Profil `panic = "abort"`**: `catch_unwind` in `ffi_guard` fängt Panics nur mit `panic = "unwind"` (Standard) ab. Wird ein Release-Profil auf `panic = "abort"` umgestellt, beendet ein Panic den Prozess sofort, ohne `SYNOP_ERR_PANIC` zurückzugeben.
 - **Länge und Lebensdauer von Fehlermeldungen**: Da `ErrorSlot` fest `1032B` groß ist, werden UTF-8-Meldungen oberhalb von `1023B` abgeschnitten. Zudem bleibt der von `synop_last_error_utf8` zurückgegebene Zeiger nur **bis zum nächsten FFI-Fehler auf demselben Thread** gültig und muss für längere Aufbewahrung vom Host kopiert werden.
