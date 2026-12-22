@@ -1,51 +1,77 @@
-# Was sind OS-PAL und dynamisches `dlopen`?
+# OS-PAL und dynamisches `dlopen`-Treiberladen
 
 :::tldr
-- **Ziel** | Lernen, wie `synop_hal::pal` Betriebssystemaufrufe hinter Laufzeit-`dlopen`/`dlsym` isoliert, `fork()` erkennt und ZIP-Slip-Pfadangriffe blockiert.
-- **Pipeline** | `LibrarySearchPolicy` -> `DynamicLib::open` -> `DriverProbeSpec::probe` -> `SymbolResolver` -> `ForkEpochStamp`
-- **Garantie** | Null Compile-Time-Verknüpfung mit Hersteller-SDKs, null CWD-DLL-Hijacking, RFC-1857-drop-sicheres `dlclose` und 0-Byte-`PathNormalizer`.
+- **Gelöstes Problem** | Das direkte Linken von Hersteller-GPU-SDKs zur Build-Zeit lässt Build und Ausführung auf Rechnern ohne SDK scheitern; zudem verursachen `fork()` oder manipulierte Archivpfade Laufzeitausfälle und Sicherheitsvorfälle.
+- **Ablaufpfad** | Suchrichtlinie prüfen -> einmaliges Öffnen (`dlopen`) -> Pflichtsymbole und ABI-Version prüfen -> `ForkEpochStamp` speichern -> Pfadvalidierung (`PathNormalizer`)
+- **Laufzeitkosten** | Pfadvalidierungstyp `0 B`; die Treibersuche läuft nur einmal bei der Initialisierung, und ohne installierten Treiber wird statt eines Abbruchs ein CPU-Fallback-Status zurückgegeben.
 :::
 
 ---
 
-## 1. Was ist eine OS-PAL?
+## 1. Wichtige Grundbegriffe vorab
 
-Eine **OS Platform Abstraction Layer (PAL)** ist die schlanke Grenze zwischen SynOP und rohen Betriebssystem-APIs. In `synop-hal` enthält `loader.rs` null `#[cfg(target_os)]`-Zweige und delegiert jeden OS-Aufruf an `OsPal` in `backend.rs`.
+Zunächst fassen wir die genaue Bedeutung der Betriebssystem- und Loader-Begriffe in diesem Dokument zusammen.
 
-Diese Trennung hält Treiberladen, Symbolauflösung und Pfadprüfungen unter Linux, Windows und macOS identisch. Fehlende GPU-Treiber geben einen typisierten `DriverProbeResult::NotInstalled`-Wert zurück, statt den Programmstart zum Absturz zu bringen.
+- **`OS PAL` (Operating System Platform Abstraction Layer, Betriebssystem-Abstraktionsschicht)**: Eine dünne Schicht, die plattformspezifische Regeln für das Öffnen von Dateien, das Laden von Bibliotheken und die Pfadauflösung unter Linux, Windows und macOS hinter einer gemeinsamen Schnittstelle verbirgt. Höherer Code ruft ohne betriebssystemspezifische Bedingungszweige dieselben Funktionen auf.
+- **Dynamisches Linken und `dlopen` / `dlsym` / `dlclose`**:
+  - Beim **Build-Zeit-Linken** werden externe Bibliotheken wie `libcuda.so.1` bereits beim Erstellen des Programms fest eingebunden. Fehlt die Datei auf dem Zielrechner, beendet sich der Prozess noch vor `main()`.
+  - **`dlopen`** ist die Betriebssystemfunktion zum Laden einer dynamischen Bibliothek (`.so`/`.dll`/`.dylib`) **zur Laufzeit**. **`dlsym`** sucht in der geöffneten Bibliothek nach der Adresse einer Funktion anhand ihres Namens, und **`dlclose`** entlädt eine nicht mehr benötigte Bibliothek wieder aus dem Speicher.
+- **`ABI` (Application Binary Interface, Binärschnittstelle)**: Die binäre Spezifikation (Funktionsnamen, Parametergrößen, Struct-Layout, Version), die zwischen zwei kompilierten Codeteilen übereinstimmen muss, damit Funktionsaufrufe und Datenaustausch korrekt funktionieren. Bei veraltetem Treiber und inkompatiblem `ABI` kann ein Aufruf sofort Speicher korrumpieren.
+- **`TOCTOU` (Time-Of-Check to Time-Of-Use)**: Eine Race Condition, bei der zwischen dem **Prüfzeitpunkt** einer Datei und dem tatsächlichen **Öffnen** eine andere Datei untergeschoben wird. Werden Symbole und Version direkt am einmalig geöffneten Handle geprüft, entfällt dieses Zeitfenster.
+- **`fork()`**: Ein Systemaufruf unter Linux/Unix, der einen laufenden Elternprozess klont und einen Kindprozess erzeugt. Dies ist das Standardverhalten von Python `multiprocessing`; wird ein aktives GPU-Treiber-Handle unverändert an das Kind vererbt, führen unterschiedliche Prozess-IDs zu Hängern (Hangs) oder Speicherkorruption.
+- **`CWD`-Hijacking (Current Working Directory Hijacking)**: Eine Angriffstechnik, bei der eine gefälschte `libcuda.so` oder `foo.dll` im aktuellen Arbeitsverzeichnis platziert wird, damit ein Programm statt des regulären Systemtreibers die manipulierte Datei lädt.
+- **Pfad-Traversal / `ZIP-slip` und symbolische Links**: Eine Schwachstelle, bei der Archiv- oder Plugin-Einträge über `../../evil.so` mit Elternverzeichnis-Sprüngen (`..`) Dateien außerhalb des erlaubten Verzeichnisses überschreiben oder lesen. Da **symbolische Links** auf beliebige andere Pfade zeigen können, droht ohne Prüfung ebenfalls ein Ausbruch aus dem Zielordner.
+- **`RAII` (Resource Acquisition Is Initialization)**: Ein Muster, bei dem eine Ressource bei der Objekterzeugung geöffnet und beim Ende der Lebensdauer (`Drop`) automatisch freigegeben wird. Das reduziert vergessene oder falsch geordnete `dlclose`-Aufrufe.
+
+---
+
+## 2. Das Problem und der Lösungsansatz von SynOP
+
+Werden GPU-SDKs wie CUDA, ROCm oder Vulkan direkt zur Build-Zeit gelinkt, muss jeder Entwicklungsrechner und jeder CI-Runner ein mehrere Gigabyte großes Toolkit installieren. Noch schwerwiegender ist, dass das Programm in reinen CPU-Umgebungen durch einen Fehler des dynamischen Linkers sofort abbricht, noch bevor Fehlerbehandlungscode überhaupt erreicht wird.
+
+SynOP kapselt Betriebssystemaufrufe in `OsPal` unter `synop_hal::pal` und verschiebt Treibersuche sowie Symbolauflösung auf die Laufzeit (`dlopen`/`dlsym`). Gleichzeitig sichern vier Regeln Stabilität und Sicherheit zur Laufzeit:
+
+1. **Eingeschränkte Suchpfade**: Standardmäßig sind nur Systembibliotheksverzeichnisse erlaubt, um `CWD`-Hijacking zu unterbinden.
+2. **Single-Open-Probe**: Jede Datei wird nur einmal geöffnet; Pflichtsymbole und minimale `ABI`-Version werden direkt an diesem Handle geprüft, sodass kein `TOCTOU` entsteht.
+3. **Feste Freigabereihenfolge**: Die Eigentumsstruktur stellt sicher, dass `dlclose` erst aufgerufen wird, nachdem alle GPU-Kontexte und Werkzeuge vollständig freigegeben wurden.
+4. **Schutz vor `fork()` und Pfad-Traversal**: Prozess-Stempel (`ForkEpochStamp`) und Pfadnormalisierung (`PathNormalizer`) weisen geklonte Kind-Handles sowie `ZIP-slip` ab.
+
+---
+
+## 3. Kernarchitektur
 
 :::cards
-@card [MODUL 037] `OsPal` & `ForkEpochStamp`
-Kapselt POSIX-`dlopen`/`dlsym`/`dlclose`/`dlerror` ohne externe Crates. Speichert `(pid: u32, epoch: u64)` in `ForkEpochStamp`, um Kindprozesse nach `fork()` abzufangen.
+@card [OS-Schicht] `OsPal` (`backend.rs`)
+Kapselt POSIX-Aufrufe (`dlopen`/`dlsym`/`dlclose`/`dlerror`) ohne externe Crates. Im übergeordneten Modul (`loader.rs`) gibt es keine betriebssystemspezifischen `#[cfg(target_os)]`-Zweige.
 
-@card [MODUL 040] `DynamicLib` & `RawSymbolPtr`
-Besitzt das `RawLibHandle` per RAII und löst Symbole als `!Send + !Sync`-`RawSymbolPtr`-Werte auf. `transmute_fn` prüft Größe und Ausrichtung von Funktionszeigern zur Kompilierzeit.
+@card [Bibliotheks-Handle] `DynamicLib` · `RawSymbolPtr`
+Besitzt das geöffnete Bibliotheks-Handle per `RAII` und liefert Funktionsadressen als Symbol-Pointer, die nicht zwischen Threads verschoben werden dürfen. Bei der Umwandlung in Funktionszeiger werden Größe und Alignment zur Kompilierzeit geprüft.
 
-@card [PROBE] `DriverProbeSpec` & `SymbolResolver`
-Führt eine einmalige, TOCTOU-freie Probe über betriebssystemspezifische Kandidatennamen durch. Prüft erforderliche Symbole und `min_abi_version`, bevor `Arc<DynamicLib>` in `Found` übergeben wird.
+@card [Probe] `DriverProbeSpec` · `SymbolResolver`
+Öffnet jeden Kandidatennamen genau einmal und prüft Pflichtsymbolliste sowie minimale `ABI`-Version. Das Ergebnis ist explizit eines von drei Varianten: `Found`, `NotInstalled` (sicherer CPU-Fallback) oder `IncompatibleAbi`.
 
-@card [FIREWALL] `PathNormalizer` (0B ZST)
-Weist Path Traversal, Backslashes, Laufwerks-Doppelpunkte, Steuerbytes, Symlinks und reservierte Windows-Namen (`CON`..`LPT9`) ab. Erzwingt ein Limit von 4096 Bytes für relative Pfade.
+@card [Pfad-Firewall] `PathNormalizer` (`0 B`)
+Blockiert Elternverzeichnis-Sprünge (`..`), Backslashes (`\`), Laufwerksdoppelpunkte (`:`), Steuerzeichen, Pfade über `4096 B`, Symlink-Ausbrüche sowie reservierte Windows-Namen (`CON`–`LPT9`).
 :::
 
 ```mermaid
 flowchart TD
-    subgraph UPPER["Aufrufer-Schicht (Null cfg(target_os))"]
-        SPEC["DriverProbeSpec::probe()<br/>candidates + required_symbols + min_abi_version"]:::copper
+    subgraph UPPER["Übergeordnete Schicht (ohne OS-Bedingungszweige)"]
+        SPEC["DriverProbeSpec::probe()<br/>Kandidaten · Pflichtsymbole · min. ABI-Version"]:::copper
         PATH["Archiv- / Plugin-Loader<br/>PathNormalizer::join_confined()"]:::copper
     end
 
-    subgraph PAL_MOD["synop_hal::pal (OS-Firewall)"]
-        POL["LibrarySearchPolicy<br/>SystemOnly / SystemAndBundled / ExplicitAbsPathOnly"]:::teal
-        LIB["DynamicLib + SymbolResolver<br/>RAII RawLibHandle + RawSymbolPtr"]:::teal
-        FORK["ForkEpochStamp<br/>pid: u32 + epoch: u64"]:::teal
-        OS["OsPal (backend.rs)<br/>POSIX dlopen / dlsym / dlclose"]:::teal
+    subgraph PAL_MOD["synop_hal::pal (OS-Abstraktion · Sicherheitsgrenze)"]
+        POL["LibrarySearchPolicy<br/>Schutz vor CWD-Hijacking"]:::teal
+        LIB["DynamicLib + SymbolResolver<br/>Single-Open-Handle · RAII-Lebensdauer"]:::teal
+        FORK["ForkEpochStamp<br/>Erkennung von Eltern-/Kind-PID-Abweichung"]:::teal
+        OS["OsPal (backend.rs)<br/>dlopen / dlsym / dlclose"]:::teal
     end
 
-    subgraph OUT["Sichere Laufzeitergebnisse"]
-        FOUND["DriverProbeResult::Found<br/>Arc&lt;DynamicLib&gt; + path + abi_version"]
-        NONE["DriverProbeResult::NotInstalled<br/>Sauberer CPU-Fallback"]
-        BAD["DriverProbeResult::IncompatibleAbi<br/>missing_symbol oder alte ABI"]
+    subgraph OUT["Explizite Laufzeitergebnisse"]
+        FOUND["Found<br/>Arc&lt;DynamicLib&gt; + Pfad + ABI-Version"]
+        NONE["NotInstalled<br/>CPU-Fallback ohne Absturz"]
+        BAD["IncompatibleAbi<br/>Fehlendes Symbol oder zu niedrige ABI-Version"]
     end
 
     SPEC --> POL --> LIB --> OS
@@ -56,81 +82,80 @@ flowchart TD
 
 ---
 
-## 2. Warum Laufzeit-`dlopen` Compile-Time-SDK-Linking schlägt
-
-Statisches oder Build-Time-SDK-Linking zwingt jeden Build-Host dazu, mehrere Gigabyte große Hersteller-Toolkits zu installieren. Zudem scheitert ein gegen `libcuda.so.1` gelinktes Binary auf reinen CPU-Maschinen bereits im dynamischen Linker des Betriebssystems, bevor `main()` überhaupt läuft.
-
-Laufzeit-`dlopen` und `dlsym` verschieben die Treibererkennung in die Ausführung. Ein einziges Pure-Rust-Binary baut ohne CUDA-, ROCm-, Vulkan- oder TPU-SDKs und passt sich beim Start an das vorhandene Silizium an.
+## 4. Unterschied zu herkömmlichen Ansätzen
 
 :::compare
-@col bad Compile-Time-Verknüpfung mit Hersteller-SDKs
-- Erfordert CUDA-, ROCm- oder Hersteller-SDKs auf jedem Entwickler-Laptop und CI-Runner.
-- Benötigt separate Binaries oder Wheels für CPU-only-, CUDA-12.x- und ROCm-Ziele.
-- Ein fehlender Treiber bricht den Start ab, bevor die Fehlerbehandlung der Anwendung greift.
-- Ungeprüfte `dlclose`-Reihenfolge kann dynamische Bibliotheken entladen, während GPU-Kontexte noch laufen.
+@col bad Direktes Linken von Hersteller-SDKs zur Build-Zeit
+- Alle Entwicklungsumgebungen und CI-Runner benötigen installierte CUDA- oder ROCm-SDKs.
+- Für CPU-only, verschiedene CUDA-Versionen und ROCm müssen getrennte Binaries oder Pakete gebaut werden.
+- Auf Rechnern ohne Treiber bricht der Prozess ab, bevor Fehlerbehandlungscode ausgeführt wird.
+- Ein zu frühes `dlclose` kann aktiven GPU-Code entladen und zum Absturz führen.
 
 @col good SynOP Laufzeit-`dlopen` / `dlsym` (`synop_hal::pal`)
-- Kompiliert ein einziges Binary ohne installierte Hersteller-SDK-Toolkits.
-- `DriverProbeSpec::probe()` öffnet einen Kandidaten genau einmal und liefert `Found`, `NotInstalled` oder `IncompatibleAbi`.
-- `LibrarySearchPolicy` blockiert DLL-Hijacking aus dem aktuellen Arbeitsverzeichnis standardmäßig.
-- Durch `_lib: Arc<DynamicLib>` als letztes Vtable-Feld werden GPU-Kontexte garantiert vor `dlclose` verworfen (RFC 1857).
+- Kompiliert als ein einziges Binary ganz ohne Hersteller-SDKs.
+- Öffnet jeden Kandidaten genau einmal und liefert typsicher `Found`, `NotInstalled` oder `IncompatibleAbi`.
+- `LibrarySearchPolicy` blockiert standardmäßig Hijacking über das aktuelle Arbeitsverzeichnis (`CWD`).
+- Das letzte Feld der vtable-Structs (`_lib: Arc<DynamicLib>`) garantiert, dass der GPU-Kontext vor `dlclose` freigegeben wird.
 :::
 
 ---
 
-## 3. `fork()` absichern und ZIP-Slip blockieren
+## 5. `fork()`-Erkennung und Blockade von Pfad-Traversal
 
-Zwei OS-nahe Fehler korrumpieren ML-Runtimes stillschweigend: das Vererben aktiver GPU-Kontexte über Unix-`fork()` und das Entpacken bösartiger Modellarchive außerhalb des Zielverzeichnisses.
+Bei `multiprocessing` mit `fork()` in Python erbt der Kindprozess die vom Elternprozess geöffneten GPU-Treiber-Handles unverändert. SynOP speichert beim Anlegen eines Handles `(pid, epoch)` in `ForkEpochStamp` und gleicht diesen Wert vor der Nutzung per `verify_current()` mit der aktuellen Prozess-ID ab. Stimmen die Werte nicht überein, wird die Verwendung des veralteten GPU-Handles sofort verweigert.
 
-Pythons `multiprocessing` nutzt unter Linux standardmäßig `fork()`. Ein geforktes Kind erbt Treiber-Handles des Elternprozesses, die nun zum falschen Prozess gehören — was Hänger oder korrupten GPU-Speicher verursacht.
-
-`ForkEpochStamp::current()` speichert `(std::process::id(), pid as u64)` bei der Kontexterstellung. Ein Aufruf von `verify_current()` vergleicht Live-PID und Epoche und liefert `Err((old_epoch, cur_epoch))`, falls ein Fork stattgefunden hat.
+Beim Öffnen von Sidecar-Plugins oder Modellarchiven prüft `PathNormalizer` außerdem zunächst die Zeichenkettenregeln (`validate_archive_entry`) und verhindert anschließend Symlink-Ausbrüche im realen Dateisystem (`join_confined`).
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Parent as Elternprozess (PID 100)
     participant Pal as OsPal / DynamicLib
-    participant Child as Geforkter Worker (PID 101)
-    participant Zip as PathNormalizer (0B ZST)
+    participant Child as Geforktes Kind (PID 101)
+    participant Guard as PathNormalizer (0 B)
 
     Parent->>Pal: DynamicLib::open_arc("libcuda.so.1", SystemOnly)
     Pal-->>Parent: Arc&lt;DynamicLib&gt; + ForkEpochStamp(pid=100, epoch=100)
-    Parent->>Child: multiprocessing.fork()
+    Parent->>Child: multiprocessing fork()
     Child->>Pal: stamp.verify_current()
     Pal-->>Child: Err((100, 101)) — veraltetes GPU-Handle blockiert
-    Note over Child,Zip: Vor dem Laden von Sidecar-Plugins oder Archiven:
-    Child->>Zip: join_confined(base_dir, "../../evil.so")
-    Zip-->>Child: Err(LoaderError::PathTraversal)
+    Note over Child,Guard: Direkt vor dem Laden externer Plugins / Archive:
+    Child->>Guard: join_confined(base_dir, "../../evil.so")
+    Guard-->>Child: Err(LoaderError::PathTraversal)
 ```
 
 :::steps
-#### 1. `LibrarySearchPolicy` vor dem Öffnen erzwingen
-`DynamicLib::open` weist interne NUL-Bytes ab (`LoaderError::InteriorNul`). Unter `ExplicitAbsPathOnly` schlagen relative Namen mit `LoaderError::PolicyViolation` fehl.
+#### 1. Suchrichtlinie und Zeichenkettenprüfung vor dem Öffnen
+`DynamicLib::open` weist Pfade mit eingebetteten NUL-Bytes (`\0`) ab (`LoaderError::InteriorNul`). Unter der Richtlinie `ExplicitAbsPathOnly` werden relative Pfade mit `LoaderError::PolicyViolation` blockiert.
 
-#### 2. Einmalig proben, um TOCTOU-Races auszuschließen
-`DriverProbeSpec::probe()` ruft `DynamicLib::open_arc` auf, prüft jedes `required_symbol` und führt `abi_probe_fn` auf demselben Handle aus. Es findet weder eine zweite Pfadsuche noch ein erneutes Öffnen statt.
+#### 2. Symbol- und ABI-Prüfung am selben Handle
+`DriverProbeSpec::probe()` prüft alle `required_symbol`-Einträge und `abi_probe_fn` direkt am über `DynamicLib::open_arc` geöffneten Handle. Ohne erneute Pfadauflösung oder zweites Öffnen entfällt jedes `TOCTOU`-Risiko.
 
-#### 3. Vtable-Felder für RFC-1857-Drop-Sicherheit ordnen
-Rust verwirft Struct-Felder von vorn nach hinten. Jedes `*ApiVTable` legt `_lib: Arc<DynamicLib>` als **letztes** Feld ab, damit Treiber-Handles vor `dlclose` freigegeben werden.
+#### 3. Feldanordnung für garantierte Drop-Reihenfolge
+Rust gibt Struct-Felder in Deklarationsreihenfolge (von vorn nach hinten) frei (RFC 1857). Da alle `*ApiVTable`-Typen `_lib: Arc<DynamicLib>` als letztes Feld führen, wird `dlclose` erst aufgerufen, nachdem alle nachgelagerten GPU-Handles freigegeben wurden.
 
-#### 4. Archiveinträge und explizite Pfade mit `PathNormalizer` prüfen
-`validate_archive_entry` blockiert leere Strings, Pfade über 4096 Bytes, Bytes `< 0x20`, `\`, `:`, führende `/`, `.`, `..`, abschließende `.`/` ` sowie reservierte Windows-Stämme (`CON`–`LPT9`). `join_confined` weist anschließend vorhandene Symlinks oder Reparse-Points ab (`LoaderError::SymlinkEscape`).
+#### 4. Zweistufige Prüfung für Archiveinträge und reale Pfade
+Zuerst filtert `validate_archive_entry` leere Strings, Längen über `4096 B`, Steuerbytes (`< 0x20`), `\`, `:`, führende `/`, `.`, `..`, abschließende `.`/Leerzeichen sowie reservierte Windows-Namen (`CON`–`LPT9`) aus; danach blockiert `join_confined` Symlink- und Reparse-Point-Ausbrüche.
 :::
 
 ---
 
-## 4. API- & Sicherheitsrichtlinien-Referenz
+## 6. Aktuelle Einschränkungen und Hinweise
 
-:::details Matrix für `LibrarySearchPolicy`, `PalError` und `LoaderError`
-| Typ / Variante | Größe / Regel | Zweck |
+- **Empfohlene Startmethode für Python-Multiprocessing**: Obwohl `ForkEpochStamp` die Nutzung beschädigter Handles nach `fork()` verhindert, sollte für den Multi-Worker-GPU-Betrieb sicherheitshalber die Startmethode `spawn` verwendet werden.
+- **Offline-Prüfumgebungen**: Auf Rechnern ohne GPU-Treiber oder mit leerem `CUDA_VISIBLE_DEVICES=` greift `NotInstalled` / CPU-Fallback. Das tatsächliche Laden von CUDA-/ROCm-Treibern kann daher nur auf Knoten mit entsprechender Hardware verifiziert werden.
+
+---
+
+:::details Implementierungsspezifikation (`LibrarySearchPolicy` · `PalError` · `LoaderError`)
+| Typ / Variante | Größe / Regel | Aufgabe |
 | :--- | :--- | :--- |
-| `LibrarySearchPolicy::SystemOnly` | `u8` (`0`) | Lädt nur aus System-Bibliothekspfaden des OS; blockiert CWD-Hijacking. |
+| `LibrarySearchPolicy::SystemOnly` | `u8` (`0`) | Lädt nur aus OS-Systembibliotheksverzeichnissen und verhindert `CWD`-Hijacking. |
 | `LibrarySearchPolicy::SystemAndBundled` | `u8` (`1`) | Erlaubt Systempfade sowie mitgelieferte Sidecar-Verzeichnisse. |
-| `LibrarySearchPolicy::ExplicitAbsPathOnly` | `u8` (`2`) | Erfordert kanonisierten absoluten Pfad über `validate_explicit_library_path`. |
-| `RawSymbolPtr` | `#[repr(transparent)] NonNull<c_void>` | `!Send + !Sync`-Symbolzeiger; Compile-Time-Größen-/Ausrichtungs-Assertion in `transmute_fn`. |
-| `ForkEpochStamp` | `pid: u32` + `epoch: u64` | Erkennt `fork()`, sobald `cur.pid != self.pid` oder `cur.epoch != self.epoch`. |
-| `PathNormalizer` | `0 B` ZST | Blockiert ZIP-Slip (`..`, `\`, `:`, führendes `/`, Steuerbytes, `CON`–`LPT9`, Symlinks). |
-| `PalError` | `24 B` (`Copy`) | OS-Fehler-Enum: `NotFound`, `SymbolNotFound`, `PermissionDenied`, `InvalidArgument`, `OsRaw`. |
-| `LoaderError` | `Display + Error + Send + Sync` | Loader-Fehler-Enum für `LibraryNotFound`, `LoadFailed`, `SymbolNotFound`, `IncompatibleAbi`, `PolicyViolation`, `PathTraversal`, `SymlinkEscape`, `InteriorNul`, `InvalidUtf8Path`. |
+| `LibrarySearchPolicy::ExplicitAbsPathOnly` | `u8` (`2`) | Erlaubt nur absolute Pfade, die `validate_explicit_library_path` passieren. |
+| `RawSymbolPtr` | `#[repr(transparent)] NonNull<c_void>` | `!Send + !Sync`-Symbolzeiger; `transmute_fn` prüft Größe und Alignment zur Kompilierzeit. |
+| `ForkEpochStamp` | `pid: u32` + `epoch: u64` | Meldet `fork()`, sobald `cur.pid != self.pid` oder `cur.epoch != self.epoch` gilt. |
+| `PathNormalizer` | `0 B` ZST | Blockiert `ZIP-slip`, Pfad-Traversal, Symlink-Ausbrüche, Steuerbytes und `CON`–`LPT9`. |
+| `PalError` | `24 B` (`Copy`) | `NotFound`, `SymbolNotFound`, `PermissionDenied`, `InvalidArgument`, `OsRaw`. |
+| `LoaderError` | `Display + Error + Send + Sync` | `LibraryNotFound`, `LoadFailed`, `SymbolNotFound`, `IncompatibleAbi`, `PolicyViolation`, `PathTraversal`, `SymlinkEscape`, `InteriorNul`, `InvalidUtf8Path`. |
 :::

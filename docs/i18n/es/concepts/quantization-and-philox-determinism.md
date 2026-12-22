@@ -1,68 +1,72 @@
-# ¿Qué son la cuantización por bloques y el determinismo Philox?
+# Cuantización por bloques y números aleatorios deterministas `Philox`
 
 :::tldr
-- **Objetivo** | Comprender los formatos de cuantización por bloques de SynOP (FP8, K-quants GGUF, NF4, MXFP4) y el determinismo basado en contadores de `PhiloxRng`.
-- **Idea central** | Compartir escalas por bloque para comprimir pesos a 2–8 bits y reemplazar el estado global del RNG por aritmética pura `(key, counter)`.
-- **Garantía** | Comprobaciones `NaN` SWAR de 8 carriles sin ramificaciones en FP8, muestreo acotado de Lemire sin sesgo y 13 flujos `RngDomain` aislados.
+- **Problema que resuelve** | El alto coste de memoria y ancho de banda de los pesos `f32`, junto con los fallos de reproducibilidad, el sesgo de módulo y los errores `ln(0)` provocados por compartir un estado global de números aleatorios.
+- **Ruta de ejecución** | Compresión por escala compartida de bloque (`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`) + `Philox4x32-10` sin estado `(key, counter)` + aislamiento de `13` etiquetas `RngDomain`
+- **Coste en ejecución** | La caché de bloques de `4` palabras reduce 4× las llamadas a `Philox`; compresión de `2.06` a `8.50` bits por peso.
 :::
 
 ---
 
-## 1. ¿Qué es la cuantización por bloques?
+## 1. Términos clave que conviene conocer
 
-La **cuantización por bloques** agrupa `N` flotantes consecutivos (como 32, 64 o 256) y almacena una sola escala compartida por bloque en lugar de un exponente FP32 completo por peso. Esto reduce el ancho de banda de memoria preservando el rango dinámico local.
+A continuación se definen con precisión los términos de cuantización y generación aleatoria usados en este documento.
 
-`synop-dtype` implementa cuatro familias principales en Rust `#![no_std]` con tamaños de bloque exactos en tiempo de compilación. Cada envoltorio FP8 está verificado en `1 byte`, y cada códec expone rutas deterministas de codificación/decodificación.
+- **Cuantización por bloques (*Block Quantization*)**: método de compresión que agrupa `N` reales consecutivos (p. ej., `32`, `64` o `256`) en un bloque y almacena **una única escala compartida** por bloque en lugar de bits de exponente por cada elemento. Preserva las diferencias relativas dentro del bloque y reduce drásticamente el tamaño y el ancho de banda de memoria.
+- **Nibble y LUT (*Lookup Table*)**: un **nibble** es la mitad de `1 byte (8 bits)`, es decir, una unidad de `4 bits` (caben 2 números en `1 byte`). Una **LUT** es una tabla predefinida con valores reales frecuentes donde cada peso guarda únicamente el índice corto de esa tabla.
+- **`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`**:
+  - **`FP8`**: formato de coma flotante de `1 byte (8 bits)` (`E4M3` tiene 4 bits de exponente y 3 de mantisa para mayor precisión; `E5M2` prioriza el rango).
+  - **`GGUF` K-quant**: formato comprimido que empaqueta pesos y escalas en bloques de bytes fijos de `32` o `256` elementos (`Q4_0`, `Q8_0`, `Q4_K`–`Q6_K`, `IQ2_XXS`).
+  - **`NF4` (NormalFloat 4-bit)**: método de `QLoRA` que usa una `LUT` de `16` valores ajustada a pesos con distribución normal y vuelve a comprimir los propios valores de escala (doble cuantización).
+  - **`MXFP4`**: estándar abierto `OCP` de microescalado que empareja `32` números de `4 bits` con `1 byte` de escala compartida potencia de `2` (`F8E8M0FNU`).
+  - **`NVFP4`**: formato de `4 bits` con escala en 2 niveles diseñado para la generación NVIDIA Blackwell (`QuantScheme::Nvfp4E2M1`). Cada `16` elementos `FP4 E2M1` (`8 B`) tiene una escala de bloque de `1 B` (`F8E4M3FN`) y, por encima, una escala global `f32` por tensor (la mitad de tamaño de bloque que `MXFP4`, más favorable ante valores atípicos, e incluye guardia de bloque cero para devolver `0.0` en lugar de `NaN` cuando `s_eff == 0.0`).
+- **`PRNG` (Pseudo-Random Number Generator)**: algoritmo determinista que produce una secuencia aparentemente aleatoria a partir de una semilla.
+- **RNG de estado global vs. RNG basado en contador**: un **RNG con estado global** (como `torch.manual_seed`) comparte un único cursor interno en todo el proceso; una sola extracción adicional cambia toda la secuencia posterior. Un **RNG basado en contador** (`Philox4x32-10`) es una función pura sin cursor interno que evalúa `(key, counter)`, devolviendo siempre el mismo valor en la misma coordenada sin importar el orden de llamada o la planificación de hilos.
+- **Sesgo de módulo (*Modulo Bias*)**: distorsión que aparece al recortar un entero aleatorio al rango `bound` mediante el residuo simple (`r % bound`); si `bound` no divide a `2^32` o `2^64`, los residuos bajos ocurren con mayor frecuencia que los altos.
+- **Intervalo abierto `(0, 1)` y `ln(0)`**: rango que excluye tanto `0` como `1`. El muestreo Gumbel-Max y la transformación Box-Muller calculan `ln(u)`, por lo que obtener `u == 0.0` provoca `-Inf`.
+
+---
+
+## 2. El problema y cómo lo resuelve SynOP
+
+Al almacenar modelos de decenas o cientos de miles de millones de parámetros en `f32` (`4 bytes` por elemento), el cuello de botella de inferencia no es tanto la capacidad sino el **ancho de banda necesario para leer los pesos desde memoria hasta las unidades de cómputo**. Al mismo tiempo, compartir un generador global acopla *dropout*, mezcla de datos, ruido de difusión y muestreo de tokens, de modo que añadir una sola muestra para registro altera todo el experimento.
+
+SynOP aborda ambos problemas en `synop-dtype` con dos principios:
+
+1. **Cuantización por bloques de disposición fija**: implementa las familias `FP8`, `GGUF`, `NF4`, `MXFP4` y `NVFP4` con tamaños de bloque fijados en compilación y comprueba `NaN` en `FP8` evaluando 8 elementos a la vez mediante operaciones de bits (`SWAR`).
+2. **Números aleatorios por contador aislados por dominio**: en lugar de una semilla global única, combina un `PhiloxKey` de `16 bytes`, un contador `u64` y `13` etiquetas únicas `RngDomain` para impedir interferencias entre subsistemas.
+
+---
+
+## 3. Arquitectura principal
 
 :::cards
-@card [1 BYTE] Familia FP8 (9 envoltorios)
-`F8E4M3FN`, `F8E5M2`, `F8E3M4`, `F8E4M3`, `F8E4M3FNUZ`, `F8E5M2FNUZ`, `F8E4M3B11FNUZ`, `F8E8M0FNU` y `F8E5M3FNU`. Incluye comprobaciones sin ramificaciones `swar_has_nan_u64` de 8 carriles.
+@card [Familia FP8] 9 envolturas de `1 B`
+Ofrece `F8E4M3FN`, `F8E5M2`, `F8E3M4`, `F8E4M3`, `F8E4M3FNUZ`, `F8E5M2FNUZ`, `F8E4M3B11FNUZ`, `F8E8M0FNU` y `F8E5M3FNU`. Incluye `DECODE_LUT[256]` y detección `swar_has_nan_u64` sin saltos sobre 8 carriles.
 
-@card [GGUF] K-Quants y bloques heredados
-Disposiciones fijas en bytes: `Q4_0` (18B/32), `Q8_0` (34B/32), `IQ4_NL` (18B/32), `Q4_K` (144B/256), `Q5_K` (176B/256), `Q6_K` (210B/256) e `IQ2_XXS` (66B/256).
+@card [GGUF] K-quant y bloques base
+Bloques de bytes fijos: `Q4_0` (`18 B/32`), `Q8_0` (`34 B/32`), `IQ4_NL` (`18 B/32`), `Q4_K` (`144 B/256`), `Q5_K` (`176 B/256`), `Q6_K` (`210 B/256`) e `IQ2_XXS` (`66 B/256`).
 
-@card [QLORA] Doble cuantización NF4
-`Nf4DoubleQuantCodec` (8B) usa `block_size: 64`, `dq_group_size: 256` y `msb_first_nibbles: true`. Mapea índices de 4 bits a través de `NF4_LUT` de 16 entradas en `[-1.0, +1.0]`.
+@card [NF4 · MXFP4 · NVFP4] Códecs especializados de 4 bits
+`Nf4DoubleQuantCodec` (`8 B`) usa `block_size: 64`, `dq_group_size: 256` y `NF4_LUT` de `16` entradas. `Mxfp4Codec` (`0 B`) empaqueta `32` valores `FP4_E2M1FN` (`16 B`) + `F8E8M0FNU` (`1 B`), y `Nvfp4TwoLevelCodec` (`0 B`) empaqueta `16` valores `FP4 E2M1` (`8 B`) + `F8E4M3FN` (`1 B`) + escala global `f32`.
 
-@card [OCP] Microescalado MXFP4 (ZST de `0 B`)
-`Mxfp4Codec` empaqueta 32 elementos `FP4_E2M1FN` en 16 bytes de datos más una escala potencia de dos compartida `F8E8M0FNU` (`2^-127..=2^127`, `0xFF` = `NaN`).
-:::
-
----
-
-## 2. ¿Qué es `Philox4x32-10` y por qué falla el RNG global?
-
-Un **PRNG basado en contadores** calcula bits aleatorios como una función matemática sin estado de `(key, counter)`. `Philox4x32` ejecuta 10 rondas de mezcla de multiplicación alta (*multiply-high*) con constantes fijas (`M0 = 0xD251_1F53`, `M1 = 0xCD9E_8D57`, `W0 = 0x9E37_79B9`, `W1 = 0xBB67_AE85`).
-
-Por el contrario, `torch.manual_seed` global muta un único cursor compartido entre cada kernel y capa. La planificación de hilos, la división de lotes o añadir una sola lectura para registros desplaza silenciosamente todos los números aleatorios posteriores.
-
-:::compare
-@col bad Semilla global con estado (`torch.manual_seed`)
-- Un único generador mutable compartido por dropout, barajado de datos, difusión y muestreo de tokens.
-- Añadir una sola muestra de telemetría o cambiar el número de workers altera todos los tensores siguientes.
-- `% bound` introduce sesgo de módulo en vocabularios o conjuntos de datos cuyo tamaño no es potencia de dos.
-- Uniformes `f32` de 24 bits cuantizan probabilidades pequeñas y arriesgan `ln(0)` en Gumbel-Max.
-
-@col good `PhiloxRng` + 13 etiquetas `RngDomain` de SynOP
-- `PhiloxKey` `#[repr(C)]` puro de 16 bytes + contador `u64` produce salidas idénticas en cualquier dispositivo u orden de hilos.
-- `PhiloxKey::from_seed_domain` pliega una de 13 etiquetas únicas `RngDomain` de 64 bits mediante `fold_in` de 10 rondas.
-- El rechazo por multiplicación alta de Lemire (`sample_bounded_u32` / `u64`) elimina por completo el sesgo de módulo.
-- `f64` estricto de 53 bits en intervalo abierto (`sample_open01_f64`) elimina el sesgo de 24 bits y evita `ln(0)`.
+@card [Aleatoriedad determinista] `PhiloxRng` · `13` `RngDomain`
+Calcula y almacena en caché bloques de 4 palabras desde `(key, counter)` mediante `Philox4x32-10`. Elimina el sesgo de módulo con muestreo por rechazo de Lemire y evita `ln(0)` con `f64` de `53` bits en `(0, 1)`.
 :::
 
 ```mermaid
 flowchart TD
-    subgraph SEED["Semilla raíz y separación de dominios"]
+    subgraph SEED["Semilla raíz y aislamiento de dominios"]
         ROOT["Semilla de usuario (u64)"]:::copper
-        DOM["13 etiquetas RngDomain de 64 bits<br/>WEIGHT_INIT .. TELEMETRY"]:::teal
-        FOLD["PhiloxKey::from_seed_domain_stream()<br/>10 rondas fold_in(domain).fold_in(stream_id)"]:::teal
+        DOM["13 etiquetas RngDomain de 64 bits<br/>inicialización · dropout · barajado · muestreo · diagnóstico"]:::teal
+        FOLD["PhiloxKey::from_seed_domain_stream()<br/>Separación dominio/stream con fold_in de 10 rondas"]:::teal
     end
 
-    subgraph ENGINE["Motor contador Philox4x32-10"]
-        BLK["PhiloxRng (caché de bloque de 4 palabras)<br/>4x menos llamadas al cifrador que índice sin estado"]:::teal
-        OUT1["f64 53 bits abierto (0, 1)<br/>Box-Muller / Gumbel-Max"]
-        OUT2["Límites de rechazo de Lemire<br/>u32/u64 sin sesgo + barajado Fisher-Yates"]
-        OUT3["Rademacher {-1.0, +1.0}<br/>Redondeo estocástico (PhiloxKey)"]
+    subgraph ENGINE["Motor por contador Philox4x32-10"]
+        BLK["PhiloxRng (caché de bloque de 4 palabras)<br/>4x menos invocaciones"]:::teal
+        OUT1["f64 de 53 bits en abierto (0, 1)<br/>Evita ln(0) (Box-Muller / Gumbel-Max)"]
+        OUT2["Muestreo acotado por rechazo de Lemire<br/>u32/u64 sin sesgo de módulo · Fisher-Yates"]
+        OUT3["Rademacher {-1.0, +1.0}<br/>Redondeo estocástico"]
     end
 
     ROOT --> FOLD
@@ -73,54 +77,79 @@ flowchart TD
 
 ---
 
-## 3. Pasos de caché, bifurcación y muestreo sin sesgo
+## 4. Diferencia frente al enfoque tradicional
 
-:::steps
-#### 1. Derivar un `PhiloxKey` separado por dominio
-Llama a `PhiloxRng::from_seed(seed, RngDomain::DLM_SAMPLE)` o `PhiloxKey::from_seed_domain_stream(seed, domain, stream_id)`. Pares `(seed, counter)` idénticos en distintos subsistemas nunca comparten el mismo flujo de clave.
+:::compare
+@col bad Aleatoriedad de estado global (`torch.manual_seed`)
+- *Dropout*, barajado de datos, ruido de difusión y muestreo de tokens comparten un mismo cursor mutable.
+- Añadir una sola lectura para telemetría o cambiar el número de trabajadores altera todos los tensores posteriores.
+- `r % bound` introduce sesgo de módulo cuando el tamaño del vocabulario o dataset no es potencia de 2.
+- Un `f32` de `24` bits aplasta probabilidades pequeñas y deja abierto el riesgo de `ln(0)` en Gumbel-Max.
 
-#### 2. Bifurcar flujos hijos independientes con `fork(sub_tag)`
-`PhiloxRng::fork` aplica `fold_in(sub_tag)` completo de 10 rondas para derivar un generador hijo no correlacionado. Los workers por capa o por rango reproducen flujos idénticos bit a bit sin importar el orden de lanzamiento.
-
-#### 3. Amortizar evaluaciones del cifrador con la caché de bloque de 4 palabras
-`PhiloxRng` almacena en búfer cada bloque de salida `[u32; 4]` (`block_idx`, `buf`, `lane`) y lo recarga cada cuatro extracciones `u32`. Eso reduce las evaluaciones de `Philox4x32` en 4x frente a la indexación sin estado por elemento.
-
-#### 4. Obtener uniformes, cotas o barajados exactos
-Usa `next_open01_f64()` para transformaciones `ln(u)`, `next_bounded_u64(bound)` para indexación sin sesgo y `shuffle(slice)` para permutaciones Fisher-Yates *in-place* sin sesgo.
+@col good SynOP `PhiloxRng` + `13` etiquetas `RngDomain`
+- El par `PhiloxKey` (`16 B`) y contador `u64` produce resultados idénticos sin importar el dispositivo o el orden de hilos.
+- `13` etiquetas únicas `RngDomain` de 64 bits se separan con `fold_in` de 10 rondas para aislar los subsistemas.
+- El método de multiplicación y rechazo por bits altos de Lemire (`sample_bounded_u32` / `u64`) elimina el sesgo de módulo.
+- `f64` de `53` bits en intervalo estrictamente abierto (`sample_open01_f64`) evita tanto la pérdida de precisión como `ln(0)`.
 :::
 
 ---
 
-## 4. Tablas de referencia: cuantización y las 13 etiquetas `RngDomain`
+## 5. Flujo de derivación y extracción aleatoria
 
-:::details Disposiciones de bloques de cuantización y precisión efectiva
-| Formato / Struct | Elementos / bloque | Bytes empaquetados | Bits / peso (aprox.) | Detalle clave |
-| :--- | :---: | :---: | :---: | :--- |
-| FP8 (`F8E4M3FN` .. `F8E5M3FNU`) | 1 | `1 B` | 8.00 | 9 envoltorios; `DECODE_LUT[256]`; comprobación `NaN` SWAR de 8 carriles |
-| `GgufQ8_0Block` | 32 | `34 B` | 8.50 | 32×`i8` + escala 2B |
-| `GgufQ4_0Block` / `GgufIq4NlBlock` | 32 | `18 B` | 4.50 | 16B nibbles empaquetados + escala 2B |
-| `GgufQ4KBlock` | 256 | `144 B` | 4.50 | Superbloque K-quant con escalas de subbloque empaquetadas |
-| `GgufQ5KBlock` | 256 | `176 B` | 5.50 | Superbloque K-quant de 5 bits |
-| `GgufQ6KBlock` | 256 | `210 B` | 6.56 | Superbloque K-quant de 6 bits |
-| `GgufIq2XxsBlock` | 256 | `66 B` | 2.06 | Bloque ultracompacto con cuantización por importancia |
-| `Mxfp4Codec` (ZST de `0 B`) | 32 | `16 B` + escala `1 B` | 4.25 | Datos `FP4_E2M1FN` + escala pow2 `F8E8M0FNU` compartida |
-| `Nf4DoubleQuantCodec` (`8 B`) | 64 (`dq=256`) | `32 B` nibbles + escala dq | ~4.13 | `NF4_LUT` de 16 entradas en `[-1.0, +1.0]`, nibbles MSB primero |
+:::steps
+#### 1. Crear un `PhiloxKey` aislado por dominio
+Construya la clave con `PhiloxRng::from_seed(seed, RngDomain::DLM_SAMPLE)` o `PhiloxKey::from_seed_domain_stream(seed, domain, stream_id)`. Aunque dos subsistemas usen el mismo `(seed, counter)`, sus secuencias no se solapan.
+
+#### 2. Derivar flujos hijos independientes con `fork(sub_tag)`
+`PhiloxRng::fork` aplica `fold_in(sub_tag)` durante 10 rondas para generar un subgenerador no correlacionado. Así, trabajadores por capa o por *rank* distribuido reproducen secuencias idénticas bit a bit independientemente del orden.
+
+#### 3. Reducir llamadas con la caché de 4 palabras
+`PhiloxRng` conserva internamente un bloque `[u32; 4]` y ejecuta las rondas cifradas solo una vez cada 4 extracciones `u32`.
+
+#### 4. Invocar la función de distribución segura adecuada
+Use `next_open01_f64()` para transformaciones con `ln(u)`, `next_bounded_u64(bound)` para índices sin sesgo y `shuffle(slice)` para permutaciones en el sitio.
 :::
 
-:::details Las 13 etiquetas canónicas de separación `RngDomain` de 64 bits
-| Constante | Etiqueta Hex | Subsistema aislado |
+---
+
+## 6. Limitaciones y precauciones actuales
+
+- **La cuantización por bloques tiene pérdida**: reducir `f32` a `2`–`8` bits introduce error de redondeo inevitable; en capas sensibles conviene comprobar antes el error tolerado con `synop-inspect::QuantSensitivityForensics` (medición SQNR).
+- **Compatibilidad entre variantes FP8**: las variantes `FNUZ` (AMD CDNA/MI300, etc.) y `FN` (NVIDIA Ada/Hopper, etc.) difieren en la codificación de bits `NaN` y en el sesgo de escala; debe elegirse la envoltura correspondiente al hardware.
+- **Alcance de ejecución hardware para `NVFP4`**: `Nvfp4TwoLevelCodec` y la ruta CPU/genérica de `quant_matmul` están verificados por pruebas unitarias; la aceleración real por TensorCore en `cuda_nvfp4_tensorcore_gemm_raw` requiere hardware Blackwell (SM100/SM120).
+
+---
+
+:::details Especificación de implementación (bloques · constantes `Philox` · 13 etiquetas `RngDomain`)
+Constantes de `Philox4x32-10`: `M0 = 0xD251_1F53`, `M1 = 0xCD9E_8D57`, `W0 = 0x9E37_79B9`, `W1 = 0xBB67_AE85`. `SWAR` (*SIMD Within A Register*): técnica que empaqueta `8` valores `FP8` en un entero de `64` bits para detectar `NaN` simultáneamente sin ramificaciones (`swar_has_nan_u64`).
+
+| Formato / struct | Elementos por bloque | Bytes empaquetados | Bits/peso (aprox.) | Características clave |
+| :--- | :---: | :---: | :---: | :--- |
+| FP8 (`F8E4M3FN` .. `F8E5M3FNU`) | `1` | `1 B` | `8.00` | `9` envolturas; `DECODE_LUT[256]`; chequeo `NaN` SWAR de 8 carriles |
+| `GgufQ8_0Block` | `32` | `34 B` | `8.50` | `32 × i8` + escala de `2 B` |
+| `GgufQ4_0Block` / `GgufIq4NlBlock` | `32` | `18 B` | `4.50` | `16 B` de nibbles empaquetados + escala de `2 B` |
+| `GgufQ4KBlock` | `256` | `144 B` | `4.50` | Superbloque K-quant con escalas de subbloque |
+| `GgufQ5KBlock` | `256` | `176 B` | `5.50` | Superbloque K-quant de 5 bits |
+| `GgufQ6KBlock` | `256` | `210 B` | `6.56` | Superbloque K-quant de 6 bits |
+| `GgufIq2XxsBlock` | `256` | `66 B` | `2.06` | Bloque de cuantización por importancia de ultra bajo bit |
+| `Mxfp4Codec` (`0 B` ZST) | `32` | `16 B` + escala `1 B` | `4.25` | `FP4_E2M1FN` + `F8E8M0FNU` compartida (`2^-127..=2^127`, `0xFF`=`NaN`) |
+| `Nvfp4TwoLevelCodec` (`0 B` ZST) | `16` | `8 B` + `1 B` + `f32` global | `~4.50` (+`4 B` global) | `FP4 E2M1` + escala de bloque `F8E4M3FN` + escala global `f32`; guardia de bloque cero; entrada GEMM fusionada GPU (`cuda_nvfp4_tensorcore_gemm_raw`) |
+| `Nf4DoubleQuantCodec` (`8 B`) | `64` (`dq=256`) | `32 B` nibbles + escala dq | `~4.13` | `NF4_LUT` de `16` entradas en `[-1.0, +1.0]`, nibble MSB primero |
+
+| Constante `RngDomain` | Etiqueta hex | Subsistema aislado |
 | :--- | :--- | :--- |
 | `WEIGHT_INIT` | `0x5749_4E49_5400_0001` | Inicialización de parámetros |
-| `DROPOUT` | `0x4452_4F50_4F55_5402` | Máscaras de dropout |
+| `DROPOUT` | `0x4452_4F50_4F55_5402` | Máscara de *dropout* |
 | `DIFFUSION_INIT` | `0x4449_4646_494E_4903` | Ruido latente inicial de difusión |
-| `DIFFUSION_STEP` | `0x4449_4646_5354_4504` | Inyección de ruido en el paso de eliminación de ruido |
-| `DIFFUSION_TIMESTEP` | `0x4449_4646_5449_4D05` | Muestreo de pasos de tiempo en entrenamiento |
-| `DLM_CORRUPT` | `0x444C_4D43_4F52_5206` | Enmascaramiento / corrupción de tokens en LM de difusión |
-| `DLM_SAMPLE` | `0x444C_4D53_414D_5007` | Muestreo inverso en LM de difusión |
-| `DLM_REMASK` | `0x444C_4D52_454D_4108` | Reenmascaramiento por confianza en LM de difusión |
+| `DIFFUSION_STEP` | `0x4449_4646_5354_4504` | Inyección de ruido en pasos de *denoising* |
+| `DIFFUSION_TIMESTEP` | `0x4449_4646_5449_4D05` | Muestreo de *timesteps* en entrenamiento |
+| `DLM_CORRUPT` | `0x444C_4D43_4F52_5206` | Enmascarado / corrupción de tokens DLM |
+| `DLM_SAMPLE` | `0x444C_4D53_414D_5007` | Muestreo inverso DLM |
+| `DLM_REMASK` | `0x444C_4D52_454D_4108` | Reenmascarado por confianza DLM |
 | `TOKEN_SAMPLE` | `0x544F_4B53_414D_5009` | Muestreo autorregresivo de tokens |
 | `SPEC_VERIFY` | `0x5350_4543_5645_520A` | Verificación de decodificación especulativa |
-| `DATA_SHUFFLE` | `0x4441_5441_5348_550B` | Barajado Fisher-Yates de datasets / lotes |
-| `SKETCH_LINALG` | `0x534B_4554_4348_4C0C` | Proyección aleatoria de álgebra lineal (*sketching*) |
-| `TELEMETRY` | `0x5445_4C45_4D45_540D` | Telemetría de muestreo / diagnósticos |
+| `DATA_SHUFFLE` | `0x4441_5441_5348_550B` | Barajado Fisher-Yates de dataset / lotes |
+| `SKETCH_LINALG` | `0x534B_4554_4348_4C0C` | *Sketching* de álgebra lineal aleatoria |
+| `TELEMETRY` | `0x5445_4C45_4D45_540D` | Telemetría de muestreo / diagnóstico |
 :::

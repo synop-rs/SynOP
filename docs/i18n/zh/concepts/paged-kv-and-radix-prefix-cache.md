@@ -1,96 +1,94 @@
 # `PagedKvPool` 与 `PrefixRadixCache`
 
 :::tldr
-- **目标** | 理解为何连续 KV 预分配会浪费 60–80% 显存，以及 SynOP 如何结合 `PagedKvPool` 与 `PrefixRadixCache` 在并发请求间安全共享系统提示词。
-- **路径** | `AdmissionRequest` -> `PrefixRadixCache::match_prefix_and_fork` -> `PagedKvBlockTable`（O(1) CoW 租约）-> `PagedKvPool` -> `evict_lru_pages`（OOM 优先级 `8`）
-- **保证** | 纯推理隔离（`synop-serve`，INV-5）、防碰撞四元组 `RadixEdgeKey`、RAII DMA 钉选封存（`PageLeaseGuard` / `RadixEvictionGuard`）以及固定布局 POD 回执（`16B`/`32B`/`48B`/`64B`）。
+- **解决的问题** | LLM 与多模态推理服务若为每个请求按最大上下文长度预分配连续 KV 缓存，未使用的预留空间与外部碎片会导致 60%~80% 的显存浪费；此外还会出现相同系统提示词重复预填充、LoRA/多模态/量化间缓存串染以及 DMA 传输途中驱逐页面引发崩溃等问题。
+- **统一设计** | `synop-serve` 将物理块池（`PagedKvPool`，OOM 优先级 `48`）与逻辑页表（`PagedKvBlockTable`，16B `KvPageEntry`）解耦，并结合基于四元组隔离键（`RadixEdgeKey`）的 `PrefixRadixCache`（OOM 优先级 `8`）与混合循环状态池（`PagedStatePool`），保证零拷贝 CoW 共享与 DMA 安全驱逐。
+- **运行时与语言支持** | 面向推理专用边界（`synop-serve`），支持 FP8/INT4/MLA 压缩 KV 布局、投机解码回滚（`KvRewindReceipt`）、Prefill-Decode 分离传输（`DisaggregatedKvTransferPort`），并在 **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23** 6 种开发语言间对等支持。
 :::
 
 ---
 
-## 1. 分块分页 KV 内存与共享前缀
+## 1. 预备核心术语
 
-自回归推理服务为每个活跃序列保存过去的键和值向量。按 `max_seq_len` 预留连续缓冲区会迫使分配器让大部分显存保持闲置，或陷入外部碎片。
+- **KV 缓存（Key-Value Cache）**：自回归解码期间保存在 GPU 显存中的缓冲区，用于缓存历史 Token 的注意力 Key 与 Value 向量以避免重复计算。在长上下文与大批量场景下，KV 缓存占用的显存往往超过模型权重本身。
+- **内部/外部碎片化（Fragmentation）**：按 `max_seq_len` 为每个请求预分配连续缓冲区时，短请求留下的未用尾部空间（**内部碎片**）以及各请求结束时间不同造成的非连续空洞（**外部碎片**），会令显存远早于实际用量耗尽。
+- **分页 KV 内存（PagedAttention 模式）**：类似操作系统虚拟内存页，将逻辑 Token 序列非连续地映射到固定大小的**物理块（`PagedBlockId`）**。只有序列增长时才逐块分配，从而消除外部碎片。
+- **基数树前缀缓存（Radix Prefix Cache）**：将多个请求共享的开头部分（如系统提示词、RAG 公共文档）索引为树结构；命中时无需复制 KV，仅递增引用计数（**Copy-on-Write 租约**）即可复用。
+- **DMA 引脚计数（`dma_pin_count`）**：在 Prefill-Decode 分离传输（RDMA/NVLink）或宿主机卸载过程中，当硬件正在直接读取某些物理块时，用于锁定这些块防止被 LRU 驱逐或回滚释放的计数器。
+- **混合循环状态（`PagedStatePool`）**：Mamba/SSM 或线性注意力模型不维护按 Token 增长的 KV，而是保留固定大小的隐状态（recurrent state）。为支持投机解码回滚与分支（beam/tree），这类循环状态同样需要快照与 CoW 分叉能力。
 
-在 `synop-serve` 中，SynOP 将物理 KV 存储与逻辑序列顺序解耦。`PagedKvPool` 管理定长物理块，`PrefixRadixCache` 则索引可复用的提示词块，使并发请求无需复制显存即可共享相同的系统提示词。
+---
+
+## 2. 常见问题与 SynOP 的解决思路
+
+生产级推理服务的 KV 缓存管理通常在以下 4 个环节出问题：
+
+1. **连续预分配造成 60%~80% 显存浪费**：即便某个请求最终只生成 128 个 Token，也占用 32K Token 的连续缓冲区，导致并发批大小急剧缩水。
+2. **相同系统提示词被重复预填充（Prefill）**：数百个用户携带相同指令与工具 Schema 发起请求时，前端 Prefill 不断从头重算，显著恶化首 Token 延迟（TTFT）。
+3. **仅对 Token ID 做哈希引发前缀缓存串染**：即便两份请求的文本 Token 完全相同，只要 LoRA 适配器、图像/音频输入（`ModalityHash`）或 KV 量化格式（`FP8`/`INT4`/`MLA`）不同，计算结果就截然不同。只按 Token 复用会造成**静默结果污染**。
+4. **异步传输与回滚中的 Use-After-Free**：在 Prefill Worker 向 Decode Worker DMA 传输 KV 页时，或在投机解码（Speculative Decoding）丢弃草稿 Token（`truncate_to_tokens`）时，若不检查引脚计数就直接回收物理块，会读取非法内存或直接崩溃。
+
+SynOP 在 `synop-serve` 中通过四重机制解决这些问题：
+- **逻辑与物理分离**：通过 16 字节 `KvPageEntry` 页表和 `PagedKvPool` 按需延迟分配固定大小页面。
+- **四元组 `RadixEdgeKey` 严格隔离**：只要 `(page_tokens, adapter_slot_id, 32B ModalityHash, quant_fingerprint)` 中任意一项不同，立即切断前缀匹配，从源头杜绝串染。
+- **两级 OOM 回收优先级**：内存吃紧时优先回收空闲的 `PrefixRadixCache`（`OOM_PRIORITY = 8`），最后才动用活跃序列正在使用的 `PagedKvPool`（`OOM_PRIORITY = 48`）。
+- **RAII DMA 引脚 + 延迟回滚**：利用 `RadixEvictionGuard` 与 `dma_pin_count` 锁定传输中的物理块；若带引脚块遭遇回滚，不立即释放，而是打上 `FLAG_DEFERRED_REWIND` 标记，待传输完成后再安全回收。
+
+---
+
+## 3. 核心架构
 
 :::cards
-@card [内存池] `PagedKvPool`（`core/kv.rs`）
-管理由真实 CPU/GPU `DenseTensor` 支撑、以 4 字节 `PagedBlockId` 标识的定长 Token 块。支持 `KvQuantKind`（`UnquantizedDense`、`Fp8E4M3Fn`、`Fp8E5M2`、`Fp8E4M3Fnuz`、`Int4SymmetricGroup`、`Int4AsymmetricGroup`、`MlaCompressedLatent`），OOM 阶梯优先级为 `48`。
-
-@card [页表] `PagedKvBlockTable` &amp; `KvPageEntry`
-使用精确 16 字节 `#[repr(C)]` `KvPageEntry` 记录将每个序列的逻辑 Token 页映射至物理块。支持零拷贝 `cow_fork()` 与通过 `truncate_to_tokens()` 执行投机回滚，并返回 32 字节 `KvRewindReceipt`。
-
-@card [基数树] `PrefixRadixCache`（`core/prefix_radix.rs`）
-在基数树中索引已提交的 KV 分页块，实现跨请求前缀复用与 O(1)/页 CoW 租约分叉。运行在 OOM 回收阶梯优先级 `8`（先于优先级 `48` 的 `PagedKvPool` 回收）。
-
-@card [隔离] `RadixEdgeKey` &amp; 守卫
-每条边以四元组为键：`(page_tokens, adapter_slot_id, mm_hash, quant_fingerprint)`。通过 `PageLeaseGuard` 与 RAII `RadixEvictionGuard` 阻止驱逐传输中的 DMA 分页，并暴露 64 字节 `PrefixCacheMetrics` 快照。
+- **`PagedKvPool`（`core/kv.rs`）** | 基于 4B `PagedBlockId` 的物理页池（`OOM_PRIORITY = 48`）。管理 `UnquantizedDense`、`FP8(E4M3/E5M2/FNUZ)`、`INT4`、`MlaCompressedLatent` 共 7 种 KV 布局以及 `dma_pin_count`·`ref_count`
+- **`PagedKvBlockTable` 与 `KvPageEntry`** | 16B `#[repr(C)]` 逻辑→物理映射表项。支持零拷贝 `cow_fork()` 以及面向投机解码的 `truncate_to_tokens()`（返回 32B `KvRewindReceipt`）
+- **`PrefixRadixCache`（`core/prefix_radix.rs`）** | 基于四元组 `RadixEdgeKey` 的共享前缀树（`OOM_PRIORITY = 8`）。提供每页 O(1) 的 CoW 租约分叉、`RadixEvictionGuard` 与 64B `PrefixCacheMetrics`
+- **扩展服务层（`state_and_online.rs`, `disagg.rs`, `offload_kv.rs`）** | 联动混合 SSM 专用的 `PagedStatePool`、Prefill-Decode 分离传输（`DisaggregatedKvTransferPort`）、宿主机卸载预取器（`OffloadedSparseKvPrefetcher`）与多 LoRA 调度器（`MultiLoraBatchDispatcher`）
 :::
 
 ```mermaid
 flowchart TD
-    subgraph REQ["并发请求（相同系统提示词）"]
-        R1["请求 A<br/>adapter 0 + System + User A"]:::copper
-        R2["请求 B<br/>adapter 0 + System + User B"]:::copper
-        R3["请求 C<br/>adapter 7 (LoRA) + System + User C"]:::copper
-    end
-
-    subgraph RADIX["PrefixRadixCache（OOM 优先级 8）"]
-        KEY["四元组 RadixEdgeKey<br/>tokens + adapter_slot_id + 32B ModalityHash + quant_fingerprint"]:::teal
-        ROOT["共享前缀节点<br/>adapter 0 + System 块"]:::teal
-        ISO["隔离节点<br/>adapter 7 + System 块"]:::teal
-        MET["PrefixCacheMetrics（64B POD）<br/>命中/未命中 Token + 驱逐 + dma_pin 块"]:::teal
-    end
-
-    subgraph POOL["PagedKvPool（OOM 优先级 48）"]
-        B0["物理块 #12<br/>ref_count = 2（共享）"]
-        B1["物理块 #19<br/>私有尾部（请求 A）"]
-        B2["物理块 #24<br/>私有尾部（请求 B）"]
-        B3["物理块 #31<br/>隔离 LoRA 块（请求 C）"]
-    end
+    R1["请求 A (adapter 0, 相同系统提示词)"]:::copper
+    R2["请求 B (adapter 0, 相同系统提示词)"]:::copper
+    R3["请求 C (adapter 7 LoRA, 相同文本)"]:::copper
+    KEY["四元组 RadixEdgeKey: tokens + adapter_id + mm_hash + quant_fp"]:::teal
+    ROOT["共享节点 (adapter 0)"]:::teal
+    ISO["隔离节点 (adapter 7)"]:::slate
+    B0["物理块 #12 (ref_count = 2 共享)"]:::copper
+    B1["物理块 #19 (请求 A 独占)"]:::slate
+    B2["物理块 #24 (请求 B 独占)"]:::slate
+    B3["物理块 #31 (请求 C LoRA 隔离)"]:::slate
 
     R1 --> KEY
     R2 --> KEY
     R3 --> KEY
-    KEY -->|"adapter 0 命中"| ROOT
-    KEY -->|"adapter 7 隔离"| ISO
+    KEY --> ROOT
+    KEY --> ISO
     ROOT --> B0
     R1 --> B1
     R2 --> B2
     ISO --> B3
-    RADIX --> MET
 ```
 
 ---
 
-## 2. 为何连续预分配会浪费 60–80% 显存
-
-静态推理引擎会预先按模型的最大上下文长度（例如 4K 或 32K Token）为每个请求分配缓冲区。真实流量混合了短查询、中等对话与偶发长提示词，因此大多数预留槽位直到请求结束都保持全零闲置。
-
-即便动态分配器在到达时按精确长度申请，不同的完成时间也会在显存中切出不连续空洞。这些碎片无法满足新的长序列请求，导致内部与外部浪费合计高达 60–80%。
+## 4. 与传统方案的差异
 
 :::compare
-@col bad 逐序列连续预分配
-- 即使生成在 128 个 Token 后停止，仍为每个请求预留 `max_seq_len` 字节。
-- 因尾部闲置预留与变长碎片造成 60–80% 显存浪费。
-- 为每个并发用户请求重复计算相同的系统提示词。
-- 若前缀缓存仅对 Token ID 做哈希，存在跨租户或跨精度数值污染风险。
-
-@col good `PagedKvPool` + `PrefixRadixCache`
-- 随 Token 增长按需懒分配物理 `PagedBlockId` 分页，彻底消除外部碎片。
-- 通过 O(1)/页 `match_prefix_and_fork()` CoW 租约在请求间共享系统提示词。
-- 使用四元组 `RadixEdgeKey`（`tokens`、`adapter_slot_id`、32B `ModalityHash`、`quant_fingerprint`）严格隔离树边。
-- 驱逐时尊重 `dma_pin_count`，并通过 `FLAG_DEFERRED_REWIND` 标记已钉选的延迟回滚。
+- **连续预分配 / 简单 Token 哈希缓存** | 每个请求预留 `max_seq_len` 导致 60%~80% 显存浪费；系统提示词重复计算，或因仅对比 Token ID 而让不同 LoRA/多模态/精度的请求发生 KV 串染。
+- **`PagedKvPool` + `PrefixRadixCache`** | 仅按实际生成长度分配固定大小物理块，彻底消除外部碎片；借由四元组 `RadixEdgeKey` 严守租户、模态与量化边界，并配合 `dma_pin_count` 与两级 OOM 优先级（`8` vs `48`）保障安全驱逐与回滚。
 :::
 
 ---
 
-## 3. 生命周期：前缀命中、CoW 分叉、提交与 DMA 安全驱逐
+## 5. 执行流程与 6 种开发语言映射
 
-请求到达时，`PrefixRadixCache::match_prefix_and_fork()` 按完整 Token 页逐页遍历基数树。每条命中的边都会递增引用计数并返回 `PagedBlockLease`，全程不复制任何 KV 字节。
-
-如果新请求携带不同的 LoRA `adapter_slot_id`、不同的多模态 `ModalityHash` 或不同的 `KvBlockQuantDesc::quant_fingerprint()`，匹配将在边界处立即停止。这确保了零跨 LoRA、零跨模态、零跨精度的 KV 污染。
+:::steps
+1. **校验量化布局并生成指纹**：`KvBlockQuantDesc`（48B）校验 `page_size_tokens` 是否为 2 的幂，并计算 32 位 `quant_fingerprint()`。
+2. **前缀查询与零拷贝分叉**：`PrefixRadixCache::match_prefix_and_fork()` 按四元组 `RadixEdgeKey` 逐层检索基数树，对命中的页面不拷贝 KV，只增加 `PagedBlockLease` 引用计数并以 `FLAG_SHARED_PREFIX` 挂载。
+3. **分配新页并提交前缀**：仅对缓存未命中的后缀区间调用 `PagedKvPool::alloc_block()` 分配新块执行预填充/解码；当页面填满时调用 `insert_committed_prefix()` 注册回基数树。
+4. **回滚 · 分离传输 · OOM 驱逐**：投机解码校验失败时，通过 `truncate_to_tokens()` 立即（或待引脚释放后延迟）回收尾部物理块。在 Prefill-Decode 分离场景下，`DisaggregatedKvTransferPort` 在持有 `dma_pin_count` 期间完成传输；遭遇 OOM 压力时，`PrefixRadixCache`（`OOM_PRIORITY = 8`）从引脚为 0 的空闲叶页开始驱逐。
+5. **6 种开发语言对等调用**：`PagedKvPool`、`PrefixRadixCache`、`PagedKvBlockTable`、`KvBlockQuantDesc`、`ContinuousBatchScheduler` 等组件均通过 C99 ABI（`synop_c_serve.h`）向 **Rust · Python（`synop.serve`） · TypeScript（`synop-node`） · C99/C++20（`synop/serve.hpp`） · C#/Unity（`SynOP.Serve`） · Java 23（`rs.synop.serve`）** 暴露一致的控制接口。
+:::
 
 ```mermaid
 sequenceDiagram
@@ -100,59 +98,46 @@ sequenceDiagram
     participant Table as PagedKvBlockTable
     participant Pool as PagedKvPool
 
-    Sched->>Radix: match_prefix_and_fork(tokens, adapter_id, mm_hash, quant)
-    alt 前缀命中（相同四元组 RadixEdgeKey）
+    Sched->>Radix: match_prefix_and_fork(tokens, adapter_id, mm_hash, quant_fp)
+    alt 前缀命中 (四元组 RadixEdgeKey 一致)
         Radix-->>Sched: PrefixMatchResult (matched_leases + node_id)
         Sched->>Table: attach_prefix_leases(matched_leases)
-    else 缓存未命中（新后缀页）
-        Sched->>Pool: alloc_block() -&gt; PagedBlockLease
+    else 缓存未命中 (新后缀)
+        Sched->>Pool: alloc_block()
         Pool-->>Table: append_private_leases(new_leases)
     end
-    Note over Radix,Pool: 当 prefill/decode 提交完整分页后：
     Sched->>Radix: insert_committed_prefix(page_key, lease)
     Radix->>Pool: mark_prefix_cached(block_id, true)
-    Note over Radix,Pool: 显存承压时（优先回收 OOM 优先级 8）：
-    Pool-->>Radix: try_reclaim_oom_bytes(target_bytes)
-    Radix->>Pool: can_evict_prefix_block(block_id)?
-    alt active_seq_refs == 0 且 dma_pin_count == 0
-        Radix->>Pool: 释放 PagedBlockLease（块归还空闲池）
-    else DMA 钉选中
+    Pool-->>Radix: try_reclaim_oom_bytes(target_bytes) [OOM 优先级 8]
+    alt active_seq_refs == 0 and dma_pin_count == 0
+        Radix->>Pool: 释放 PagedBlockLease (归还空闲池)
+    else DMA 引脚仍处于锁定状态
         Radix-->>Radix: eviction_blocked_by_dma_pin_total += 1
     end
 ```
 
 ---
 
-## 4. 运行保障与驱逐顺序
+## 6. 当前限制与注意事项
 
-:::steps
-#### 1. 缓存前校验量化布局
-`KvBlockQuantDesc::dense_f32` 强制要求 `page_size_tokens` 为 2 的幂次且头数、头维度与层数非零。其 32 位 `quant_fingerprint()` 直接输入 `RadixEdgeKey`。
-
-#### 2. 用 CoW 租约共享只读前缀块
-`PagedKvBlockTable::attach_prefix_leases()` 会在共享条目上记录 `KvPageEntry::FLAG_SHARED_PREFIX`。调用 `cow_fork()` 可为分支序列克隆租约，而无需复制显存分页。
-
-#### 3. 保护活跃 DMA 传输不被驱逐
-`PagedBlockLease::acquire_dma_pin()` 在主机换出或分离式传输期间提升 `dma_pin_count`。`evict_lru_pages()` 会跳过任何被 `RadixEvictionGuard` 封存或 `dma_pin_count` 非零的节点。
-
-#### 4. 先回收前缀缓存再触碰活跃内存池
-在 OOM 压力下，`PrefixRadixCache`（`OOM_PRIORITY = 8`）最先驱逐空闲 LRU 叶子页。活跃的 `PagedKvPool` 分配（`OOM_PRIORITY = 48`）只有在前缀回收完成后才会承压。
-:::
+- **页边界对齐限制**：`PrefixRadixCache` 仅以固定大小的**完整页面（`page_size_tokens`）**为单位提交与共享。末尾尚未填满一页的零散（tail）Token 区间不会被共享，而是保留在各请求的私有块中。
+- **分离传输后端**：`exec/disagg.rs` 中的默认实现 `InProcessKvTransferBackend` 仅用于单机/进程内跨池传输验证。真实多节点 RDMA / NVLink-over-IB KV 传输需接入实现相同 `KvTransferBackend` trait 的生产后端。
+- **宿主机卸载延迟**：通过 `OffloadedSparseKvPrefetcher` 卸载到 CPU 内存的页面，若未提前调用 `schedule_lookahead_prefetch()` 预取回显存，下一步注意力计算将直接暴露 PCIe 传输延迟。
 
 ---
 
-## 5. 固定布局 POD 与常量参考
+:::details 实现规范（固定布局 POD · 常量 · 核心类型矩阵）
 
-:::details `synop-serve` KV 内存池与前缀缓存矩阵
-| 符号 | 大小 / 值 | 用途 / 布局保证 |
+| 符号 | 大小 / 取值 | 用途与布局保证 |
 | :--- | :--- | :--- |
-| `PagedBlockId` | `4` 字节 | `PagedKvPool` 中 `#[repr(transparent)]` `u32` 物理页标识。 |
-| `PageLeaseKind` / `KvQuantKind` | 各 `1` 字节 | `#[repr(u8)]` DMA 方向与 KV 精度判别枚举。 |
-| `KvPageEntry` | `16` 字节 | `#[repr(C)]` 页表项（`block_id`、`alloc_gen`、`filled_tokens`、`flags`、`swap_slot_id`）。 |
-| `KvRewindReceipt` | `32` 字节 | `#[repr(C)]` 投机回滚回执，区分立即释放与延迟钉选页。 |
-| `KvBlockQuantDesc` | `48` 字节 | `#[repr(C)]` 布局与量化描述符，生成 `quant_fingerprint()`。 |
-| `SeqLayerReady` | `64` 字节 | 投递给 `ContinuousBatchScheduler` 的纯 C99 POD 通知。 |
-| `PrefixCacheMetrics` | `64` 字节（`align 8`） | `#[repr(C)]` 锁安全快照，记录查找、命中/未命中 Token、驱逐与 DMA 钉选块。 |
-| `PrefixRadixCache::OOM_PRIORITY` | `8` | 8 级 OOM 回收阶梯中的最优先驱逐层。 |
-| `PagedKvPool::OOM_PRIORITY` | `48` | 较后回收层，受保护直至空闲前缀缓存页完成回收。 |
+| `PagedBlockId` | `4B` | `PagedKvPool` 内的 `#[repr(transparent)]` `u32` 物理页标识符 |
+| `PageLeaseKind` / `KvQuantKind` | 各 `1B` | `#[repr(u8)]` DMA 方向与 7 种 KV 量化判别枚举（`Dense`/`FP8` 3 种/`INT4` 2 种/`MLA`） |
+| `KvPageEntry` | `16B` | `#[repr(C)]` 页表项（`block_id`、`alloc_gen`、`filled_tokens`、`flags`、`swap_slot_id`） |
+| `KvRewindReceipt` | `32B` | 追踪立即回收与 `FLAG_DEFERRED_REWIND` 延迟引脚页面的投机回滚凭证 |
+| `KvBlockQuantDesc` | `48B` | 生成 `quant_fingerprint()` 的 `#[repr(C)]` 布局与量化描述符 |
+| `SeqLayerReady` | `64B` | 传递给 `ContinuousBatchScheduler` 的 `#[repr(C)]` 纯 C99 POD 通知 |
+| `PrefixCacheMetrics` | `64B`（`align 8`） | 记录查询次数、命中/未命中 Token、驱逐数及 DMA 引脚拦截次数的快照 |
+| `PrefixRadixCache::OOM_PRIORITY` | `8` | OOM 恢复阶梯中优先回收空闲前缀页 |
+| `PagedKvPool::OOM_PRIORITY` | `48` | 在前缀回收完成前保护活跃序列物理块 |
+| `PagedStatePool` | — | 管理混合 SSM/线性注意力循环状态的 CoW 快照、回滚与分叉 |
 :::

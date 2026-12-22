@@ -1,95 +1,111 @@
-# Was sind `DenseTensor` und der Caching-Allocator?
+# `DenseTensor` und Caching-Allokator (`CachingAllocator`)
 
 :::tldr
-- **Ziel** | Verstehen, wie `ComputeContext`, `DenseTensor`, `CachingAllocator` und `PooledBuffer` Allocator-Stalls pro Schritt beseitigen und Zero-Copy-Views ermöglichen.
-- **Pipeline** | `DenseTensor::allocate` -> `CachingAllocator::allocate` -> `PooledBuffer` (Zweierpotenz-Bucket) -> `Drop::drop` -> `recycle`
-- **Garantie** | 256 Bytes Mindest-Bucket und -Ausrichtung, begrenzter Free-List-Cache (`MAX_CACHED_PER_BUCKET = 256`), RAII-Wiederverwendung über jedes `Arc<dyn HardwareDevice>` und lock-freies `DeviceNumericStatus`-Latching.
+- **Gelöstes Problem** | Treibersynchronisierungs- und Page-Fault-Overhead durch wiederholte `malloc`/`cuMemAlloc`-Aufrufe je Schritt sowie unnötige Speicherkopien bei Formänderungen von Tensoren.
+- **Ablaufpfad** | `DenseTensor::allocate` -> Zweierpotenz-Bucket abfragen -> `PooledBuffer` (`RAII`-Rückgabe) -> Zero-Copy-View auf Basis von `Arc` bei `reshape`
+- **Laufzeitkosten** | Mindestgröße und Alignment der Buckets `256 B`, Obergrenze `256` gecachte Puffer je Bucket; `reshape`/`clone` erfordern `0` Allokationen und `0` Byte-Kopien.
 :::
 
 ---
 
-## 1. Der zentrale Speicher-Stack in `synop-compute`
+## 1. Wichtige Grundbegriffe vorab
 
-Jeder Trainings- oder Inferenzschritt erzeugt und verwirft Dutzende kurzlebiger Aktivierungstensoren. Für jeden Tensor das Betriebssystem (`mmap`/`malloc`) oder den GPU-Treiber (`cuMemAlloc`/`cuMemFree`) aufzurufen, macht die Speicherverwaltung zum dominierenden Flaschenhals.
+Zunächst fassen wir die zentralen Speicher- und Tensorbegriffe in diesem Dokument zusammen.
 
-SynOP trennt Gerätebesitz, Block-Pooling und Tensor-Metadaten in vier zusammenwirkende Typen. Gemeinsam halten sie heiße Schleifen über CPU-, CUDA-, ROCm-, Metal-, Vulkan- und TPU-Backends hinweg frei von Treiber-Allokationen.
+- **Speicherallokator (Allocator)**: Die Schicht, die bei Bedarf Speicher beim Betriebssystem (`malloc`/`mmap`) oder GPU-Treiber (`cuMemAlloc`) anfordert und danach wieder freigibt. Wiederholte direkte GPU-Allokationen und -Freigaben serialisieren den Befehlsstrom und senken den Durchsatz massiv.
+- **Bucket-Pooling**: Statt exakt die angeforderte Bytezahl beim Treiber zu reservieren, wird sie auf feste Größenklassen (in SynOP Zweierpotenzen ab `256 B`: `256`, `512`, `1024`, ...) aufgerundet und in Größenlisten zur Wiederverwendung gepuffert.
+- **Speicherfragmentierung**: Obwohl insgesamt genügend freier Speicher vorhanden ist, ist er in viele kleine, unzusammenhängende Stücke zerteilt, sodass kein großer zusammenhängender Tensor mehr hineinpasst.
+- **Page Fault und `TLB`**: Ein **Page Fault** entsteht, wenn das Betriebssystem beim ersten Schreibzugriff auf eine frisch allozierte virtuelle Adresse physischen Speicher zuordnet und dabei kurz pausiert. Der **`TLB` (Translation Lookaside Buffer)** ist ein CPU-Cache für Übersetzungen von virtuellen in physische Adressen; ständiges Neuanlegen und Freigeben von Puffern verschlechtert die `TLB`-Trefferrate.
+- **Speicher-Alignment**: Die Regel, dass Puffer an Adressen beginnen, die durch z. B. `256` Byte teilbar sind. GPU-DMA sowie SIMD-/TensorCore-Kernel erreichen nur bei korrektem Alignment maximale Bandbreite.
+- **Stride und Zero-Copy-View**: Ein **Stride** gibt an, wie viele Elemente im Speicher übersprungen werden müssen, um in einer Dimension eine Position weiterzugehen. Ein **Zero-Copy-View** kopiert keine Daten, sondern berechnet nur `shape` und `strides` neu und verweist auf denselben physischen Puffer.
+- **`RAII` und Referenzzählung (`Arc`)**: Bei **`RAII`** wird eine Ressource beim Lebensende (`Drop`) automatisch zurückgegeben. **`Arc` (Atomic Reference Counted)** lässt mehrere Tensoren denselben physischen Puffer threadsicher teilen und gibt ihn erst frei, wenn der letzte Nutzer ihn loslässt.
+
+---
+
+## 2. Das Problem und der Lösungsansatz von SynOP
+
+In jedem Trainings- oder Inferenzschritt entstehen und verschwinden dutzende temporäre Aktivierungstensoren. Wenn jeder einzelne direkt beim Betriebssystem oder GPU-Treiber alloziert und freigegeben wird, können Page Faults, `TLB`-Ersetzungen, Treibersynchronisierungen und Fragmentierung teurer sein als die eigentliche Kernel-Laufzeit.
+
+SynOP trennt in `synop-compute` vier Schichten sauber voneinander: Gerätebesitz (`ComputeContext`), Speicher-Pooling (`CachingAllocator`), automatischen Recycling-Wrapper (`PooledBuffer`) und Tensor-Metadaten (`DenseTensor`).
+
+1. **Keine Treiberaufrufe nach dem Warmup**: Freigegebene Puffer werden direkt aus den Zweierpotenz-Freelisten wiederverwendet.
+2. **Speicherobergrenze und explizite Freigabe**: Pro Bucket werden höchstens `256` ungenutzte Puffer gehalten; bei Bedarf gibt `empty_cache()` sie wieder an den Treiber zurück.
+3. **Keine Kopien bei Formänderungen**: Durch die Trennung von physischem Puffer (`Arc<PooledBuffer>`) und logischen Metadaten (`shape`, `strides`) benötigen `reshape()` und `clone()` keine Byte-Kopien.
+
+---
+
+## 3. Kernarchitektur
 
 :::cards
-@card [KONTEXT] `ComputeContext`
-Besitzt das Geräte-Handle, einen dedizierten `ExecutionStream`, den `CachingAllocator`, den Multi-IR-`kernel_cache` und das lock-freie `DeviceNumericStatus`-Latch. Speichert Herstellerdienste in einer offenen, nach `TypeId` geschlüsselten `ServiceInitMap` ohne herstellergebundene Struct-Felder.
+@card [Kontext] `ComputeContext`
+Besitzt Geräte-Handle, eigenen `ExecutionStream`, `CachingAllocator`, Cache für kompilierte Kernel sowie das `4 B`-Fehlerflag (`DeviceNumericStatus`). Herstellerspezifische Dienste liegen getrennt in einer `TypeId`-Map, sodass der Tensor-Core frei von SDK-Abhängigkeiten bleibt.
 
-@card [POOL] `CachingAllocator`
-Verwaltet Zweierpotenz-Größenklassen-Free-Lists (`HashMap<usize, Vec<Box<dyn DeviceBuffer>>>`) über jedem `Arc<dyn HardwareDevice>`. Zählt `cache_hits`, `cache_misses`, `live_bytes` und `cached_bytes` mit Relaxed-Atomics.
+@card [Speicherpool] `CachingAllocator`
+Verwaltet Zweierpotenz-Freelisten auf jedem `Arc<dyn HardwareDevice>`. Zählt `cache_hits`, `cache_misses`, `live_bytes` und `cached_bytes` über atomare Zähler.
 
-@card [RAII] `PooledBuffer`
-Kapselt einen allozierten `Box<dyn DeviceBuffer>` samt `logical_len`, gerundetem `bucket_len` und `Arc<CachingAllocator>`. Beim `Drop` gibt er den physischen Block an die Free-List zurück, statt die Treiber-Free-API aufzurufen.
+@card [Recycling-Wrapper] `PooledBuffer`
+Speichert den eigentlichen `DeviceBuffer` zusammen mit der angeforderten `logical_len` und der aufgerundeten `bucket_len`. Beim `Drop` landet der Puffer zurück im `bucket_len`-Bucket statt im Treiber-Free.
 
-@card [TENSOR] `DenseTensor`
-Kombiniert `TensorMetaSpec`, 8-spurige `strides: [i64; 8]`, `ScalarDType` und `StorageFormat` mit `storage: Arc<PooledBuffer>`. Unterstützt optionale geräteresidente `quant_scales`-Puffer für blockquantisierte Formate wie `NVFP4`, `MXFP4`, `NF4` und `AWQ`.
+@card [Tensor] `DenseTensor`
+Kombiniert Formdaten, festes `8`-dimensionales `strides: [i64; 8]`, Datentyp (`ScalarDType`) und Speicherformat (`StorageFormat`) mit `storage: Arc<PooledBuffer>`. Optional wird ein `quant_scales`-Puffer für Block-Quantisierungsformate wie `NVFP4`, `MXFP4`, `NF4` oder `AWQ` mitgeführt.
 :::
 
 ```mermaid
 flowchart TD
-    subgraph API["Tensor- &amp; Op-Schicht (synop-compute)"]
-        CTX["ComputeContext<br/>stream + kernel_cache + ServiceInitMap"]:::copper
-        TENS["DenseTensor<br/>meta + strides[8] + Arc&lt;PooledBuffer&gt;"]:::copper
-        VIEW["DenseTensor::reshape()<br/>Zero-Copy Arc::clone(&amp;storage)"]:::copper
+    subgraph API["Tensor- und Operator-Schicht (synop-compute)"]
+        CTX["ComputeContext<br/>Stream · Kernel-Cache · Service-Map"]:::copper
+        TENS["DenseTensor<br/>shape · strides[8] · Arc&lt;PooledBuffer&gt;"]:::copper
+        VIEW["DenseTensor::reshape()<br/>Zero-Copy-View (geteilter Puffer)"]:::copper
     end
 
-    subgraph POOL["L1 Caching-Block-Allocator (allocator.rs)"]
-        BUCKET["bucket_size(bytes)<br/>bytes.max(256).next_power_of_two()"]:::teal
-        FREELIST["free_buckets HashMap&lt;usize, Vec&lt;Box&lt;dyn DeviceBuffer&gt;&gt;&gt;<br/>Limit: 256 Blöcke pro Bucket"]:::teal
-        PB["PooledBuffer (RAII)<br/>logical_len + bucket_len + Recycle bei Drop"]:::teal
+    subgraph POOL["Caching-Blockallokator (allocator.rs)"]
+        BUCKET["Bucket-Größe<br/>nächste Zweierpotenz von max(bytes, 256)"]:::teal
+        FREELIST["free_buckets Freelist<br/>Obergrenze 256 pro Bucket"]:::teal
+        PB["PooledBuffer (RAII)<br/>logical_len / bucket_len · Rückgabe bei Drop"]:::teal
     end
 
     subgraph HAL["synop-hal Gerätegrenze"]
-        DEV["Arc&lt;dyn HardwareDevice&gt;<br/>CPU / CUDA / ROCm / Metal / Vulkan / TPU"]
-        STAT["DeviceNumericStatus<br/>4B AtomicU32 NaN / +Inf / -Inf Latch"]
+        DEV["Arc&lt;dyn HardwareDevice&gt;<br/>CPU · CUDA · ROCm · Metal · Vulkan · TPU"]
+        STAT["DeviceNumericStatus<br/>4 B NaN / +Inf / -Inf Fehlerflag"]
     end
 
     CTX --> TENS
     TENS --> VIEW
     TENS --> BUCKET --> FREELIST
-    FREELIST -->|"Cache Hit"| PB
-    FREELIST -->|"Cache Miss"| DEV --> PB
-    PB -->|"Drop::drop"| FREELIST
+    FREELIST -->|"Hit (Wiederverwendung)"| PB
+    FREELIST -->|"Miss (Neuallokation)"| DEV --> PB
+    PB -->|"Recycling bei Drop"| FREELIST
     CTX --> STAT
 ```
 
 ---
 
-## 2. Warum `malloc` und `cudaMalloc` pro Schritt den Durchsatz zerstören
-
-Treiber-Allokatoren sind auf seltene, grobkörnige Anforderungen ausgelegt. Auf GPUs serialisieren `cuMemAlloc` und `cuMemFree` häufig Befehlsstreams oder lösen Seitentabellen-Aktualisierungen im Kernel-Modus aus.
-
-Selbst auf der CPU verursachen Multi-Megabyte-Allokationen pro Schritt Page Faults und TLB-Churn. Ein Zweierpotenz-Caching-Pool zahlt diese Treiberkosten einmalig beim Warmup und bedient spätere Schritte mit einem einzigen Bucket-Pop.
+## 4. Unterschied zu herkömmlichen Ansätzen
 
 :::compare
-@col bad Direktes `malloc` / `cuMemAlloc` pro Schritt
-- Löst bei jedem temporären Aktivierungstensor OS-Page-Faults oder GPU-Treibersynchronisationen aus.
-- Variable Tensor-Shapes fragmentieren Gerätespeicher in langen Läufen in unbrauchbare Lücken.
-- Das Verwerfen eines Tensors gibt VRAM sofort an den Treiber zurück und erzwingt eine Neuallokation im nächsten Schritt.
-- Hart verdrahtete Hersteller-Allokatoren binden Tensor-Code an ein einzelnes GPU-SDK.
+@col bad Direkte `malloc`- / `cuMemAlloc`-Aufrufe je Schritt
+- Jeder temporäre Aktivierungstensor löst wiederholt Page Faults oder GPU-Treibersynchronisierungen aus.
+- Unregelmäßige Puffergrößen führen im Dauerbetrieb zu Speicherfragmentierung.
+- Freigegebene Puffer gehen sofort an den Treiber zurück und werden im nächsten Schritt in gleicher Größe neu angefordert.
+- Direkte Abhängigkeit von herstellerspezifischen Speicher-APIs erschwert die Portierung auf andere Backends.
 
 @col good SynOP `CachingAllocator` + `PooledBuffer`
-- Rundet jede Anforderung per `bytes.max(256).next_power_of_two()` und erzwingt `align.max(256)`.
-- Verwendet freigegebene Blöcke in O(1)-Hash-Map-Pop-Zeit mit atomaren Relaxed-Hit/Miss-Zählern wieder.
-- Begrenzt die Vorhaltung auf `MAX_CACHED_PER_BUCKET = 256`; `empty_cache()` gibt VRAM bei Bedarf frei.
-- Arbeitet über den `DeviceBuffer`-Trait identisch auf jedem `Arc<dyn HardwareDevice>`.
+- Rundet Anforderungen auf `bytes.max(256).next_power_of_two()` auf und garantiert `align.max(256)`-Alignment.
+- Entnimmt freie Blöcke in O(1) aus der Bucket-Map und erfasst Hits/Misses atomar.
+- Begrenzt den Cache auf `256` Puffer pro Bucket und erlaubt explizite Freigabe via `empty_cache()`.
+- Arbeitet identisch auf CPU, CUDA, ROCm, Metal, Vulkan und TPU hinter der gemeinsamen `DeviceBuffer`-Schnittstelle.
 :::
 
 ---
 
-## 3. Lebenszyklus: Hit, Miss, Zero-Copy-View und Recycle
+## 5. Puffer-Lebenszyklus und Zero-Copy-View
 
-Wenn `DenseTensor::allocate` `bytes` anfordert, berechnet `CachingAllocator` die Ziel-Bucket-Größe und sperrt `free_buckets` nur so lange, um einen Block zu entnehmen. Ist der Bucket leer, wird einmalig `device.allocate(bucket, eff_align, AllocHint::device_local())` aufgerufen.
-
-`PooledBuffer` legt gegenüber Aufrufern über `byte_len()`, `as_host_slice()` und `as_host_slice_mut()` ausschließlich `logical_len` offen. Gleichzeitig bleibt `bucket_len` gespeichert, damit `recycle()` den Block exakt in seine ursprüngliche Größenklasse zurückgibt.
+Fordert `DenseTensor::allocate` eine Bytegröße an, berechnet `CachingAllocator` zunächst `bucket_size` und hält den Lock nur für das Entnehmen aus diesem Bucket. Ist der Bucket leer, wird einmalig Speicher beim Gerät angefordert; nach außen exponiert `PooledBuffer` jedoch nur die angeforderte Länge (`logical_len`).
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Op as Kernel / Layer-Op
+    participant Op as Kernel / Layer-Operation
     participant Tensor as DenseTensor
     participant Alloc as CachingAllocator
     participant Pool as free_buckets[bucket]
@@ -97,58 +113,56 @@ sequenceDiagram
 
     Op->>Tensor: DenseTensor::allocate(ctx, dims, dtype)
     Tensor->>Alloc: allocate(byte_len, 256)
-    Alloc->>Pool: pop(bytes.max(256).next_power_of_two())
-    alt Cache Miss (Warmup)
+    Alloc->>Pool: pop(bucket_size)
+    alt Cache-Miss (Warmup)
         Pool-->>Alloc: None
         Alloc->>Dev: allocate(bucket, eff_align, device_local)
         Dev-->>Alloc: Box&lt;dyn DeviceBuffer&gt;
-    else Cache Hit (stationärer Zustand)
+    else Cache-Hit (Normalbetrieb)
         Pool-->>Alloc: Some(Box&lt;dyn DeviceBuffer&gt;)
     end
     Alloc-->>Tensor: Arc&lt;PooledBuffer&gt; (live_bytes += bucket)
     Op->>Tensor: t.reshape(new_dims)
-    Tensor-->>Op: Neuer DenseTensor teilt Arc&lt;PooledBuffer&gt; (0 Allokationen)
-    Note over Op,Pool: Sobald das letzte Arc&lt;PooledBuffer&gt; gedroppt wird:
-    Op->>Alloc: PooledBuffer::drop() -&gt; recycle(bucket_len, buf)
-    Alloc->>Pool: push(buf) falls len &lt; 256 (sonst Rückgabe an Treiber)
+    Tensor-->>Op: Neuer DenseTensor mit geteiltem Arc (0 Allokationen · 0 Kopien)
+    Note over Op,Pool: Beim Drop des letzten Arc&lt;PooledBuffer&gt;:
+    Op->>Alloc: PooledBuffer::drop() -> recycle(bucket_len, buf)
+    Alloc->>Pool: push, falls Anzahl < 256 (sonst Rückgabe an Treiber)
 ```
 
----
-
-## 4. Strides, Zero-Copy-Views und Speicherlayout
-
-Die logische Shape eines Tensors und sein physischer Puffer sind entkoppelt. `DenseTensor` speichert `meta: TensorMetaSpec` sowie ein festgroßes `strides: [i64; 8]`-Array neben seinem referenzgezählten `storage: Arc<PooledBuffer>`.
-
-Ein Aufruf von `reshape(&self, new_dims)` prüft, ob die Elementanzahl mit `self.numel` übereinstimmt, und berechnet neue zusammenhängende Strides. Er liefert einen neuen `DenseTensor` mit `Arc::clone(&self.storage)` und geklontem `quant_scales`-Handle zurück — bei null Geräte-Allokationen und null kopierten Bytes.
-
 :::steps
-#### 1. Dimensionen und Byte-Größe validieren
-`TensorShapeSpec::from_concrete(dims)` weist ungültige Shapes ab, und geprüfte Multiplikationen schützen vor Überläufen bei `numel` und `byte_len`.
+#### 1. Überlaufprüfung für Dimensionen und Bytegröße
+`TensorShapeSpec::from_concrete(dims)` weist ungültige Shapes ab, und geprüfte Multiplikationen verhindern Integer-Überläufe bei Elementanzahl (`numel`) und Bytegröße.
 
-#### 2. Zweierpotenz-Bucket und effektive Ausrichtung berechnen
-`CachingAllocator::bucket_size` bildet jede Anforderung auf mindestens `256` Bytes ab und rundet per `next_power_of_two()` auf, mit `eff_align = align.max(256)`.
+#### 2. Zweierpotenz-Bucket und `256 B`-Alignment berechnen
+Jede Anforderung wird auf eine Zweierpotenz ab mindestens `256 B` aufgerundet; die Startadresse wird auf `align.max(256)` ausgerichtet.
 
-#### 3. Speicher für Zero-Copy-Views und Klone teilen
-Sowohl `DenseTensor::clone()` als auch `DenseTensor::reshape()` erhöhen den Referenzzähler von `Arc<PooledBuffer>`, statt Gerätespeicher zu duplizieren.
+#### 3. Speicher bei Zero-Copy-View und Klonen teilen
+`reshape()` prüft, ob `numel` unverändert bleibt, berechnet nur neue zusammenhängende Strides und teilt per `Arc::clone(&self.storage)` sowie `quant_scales` ohne jede Allokation oder Kopie.
 
-#### 4. Deterministisch per RAII und Schritt-Latches freigeben
-Das Verwerfen des letzten Views recycelt den Block automatisch, ohne die Ausführung zu blockieren. Davon getrennt protokolliert `DeviceNumericStatus` `NaN`/`+Inf`/`-Inf` in einem einzelnen 4-Byte-`AtomicU32`-Latch, das einmal pro Schritt über `check_and_clear` geprüft wird.
+#### 4. Automatisches Recycling beim letzten Drop
+Sobald der `Arc`-Referenzzähler auf `0` fällt, gibt `PooledBuffer::drop()` den Block zurück in den Bucket für `bucket_len`.
 :::
 
 ---
 
-## 5. Wichtige Konstanten und Typ-Referenz
+## 6. Aktuelle Einschränkungen und Hinweise
 
-:::details Matrix für `CachingAllocator`, `PooledBuffer`, `ComputeContext` und `DenseTensor`
-| Symbol | Ort | Zentrale Regel / Feld |
+- **Interne Fragmentierung**: Durch das Aufrunden auf Zweierpotenzen belegt z. B. eine Anforderung von `1.1 MB` einen `2 MB`-Bucket (Overhead unter Faktor 2).
+- **Zeitpunkt der Speicherrückgabe**: Freigegebene Puffer verbleiben bis zum Limit von `256` Stück je Bucket im Pool. Muss GPU-Speicher sofort an andere Prozesse abgegeben werden, ist `empty_cache()` explizit aufzurufen.
+- **Maximale Dimensionsanzahl**: Das feste `strides`-Array von `DenseTensor` hat die Länge `[i64; 8]` und unterstützt somit maximal `8`-dimensionale Tensoren.
+
+---
+
+:::details Implementierungsspezifikation (`CachingAllocator` · `PooledBuffer` · `ComputeContext` · `DenseTensor`)
+| Symbol | Datei | Kernregel / Feld |
 | :--- | :--- | :--- |
-| `MIN_BUCKET_BYTES` | `allocator.rs` | `256` Bytes Mindest-Größenklasse für alle gepoolten Allokationen. |
-| `MAX_CACHED_PER_BUCKET` | `allocator.rs` | Maximal `256` ungenutzte Puffer pro Zweierpotenz-Bucket vorgehalten. |
+| `MIN_BUCKET_BYTES` | `allocator.rs` | Mindestgröße der Buckets und Alignment-Basis (`256` Byte). |
+| `MAX_CACHED_PER_BUCKET` | `allocator.rs` | Obergrenze ungenutzter Puffer pro Größenklasse (`256` Stück). |
 | `CachingAllocator::empty_cache()` | `allocator.rs` | Leert `free_buckets`, setzt `cached_bytes` auf `0` und gibt Speicher an den Treiber zurück. |
-| `PooledBuffer` | `allocator.rs` | Implementiert `DeviceBuffer`; exponiert `logical_len`, recycelt `bucket_len` beim `Drop`. |
-| `ComputeContext::init_services` | `tensor.rs` | Unveränderliche, nach `TypeId` geschlüsselte `HashMap` für lock-freie Hersteller-/OOT-Dienste im Hot-Path. |
-| `ComputeContext::kernel_cache` | `tensor.rs` | `RwLock<HashMap<(&'static str, u8), Arc<dyn CompiledKernel>>>` für NVRTC, HIPRTC, MSL, SPIR-V. |
-| `DeviceNumericStatus` | `tensor.rs` | 4-Byte-`AtomicU32`-Latch: Bit 31 `NaN`, Bit 30 `+Inf`, Bit 29 `-Inf`, Bits 0..28 `op_tag`. |
-| `DenseTensor::reshape()` | `tensor.rs` | Zero-Copy-View; prüft `numel == self.numel` und teilt `Arc<PooledBuffer>`. |
-| `DenseTensor::quant_scales` | `tensor.rs` | Optionales `Option<Arc<PooledBuffer>>` für ausgelagerte Skalen blockquantisierter Formate. |
+| `PooledBuffer` | `allocator.rs` | Exponiert `logical_len` nach außen und recycelt beim `Drop` anhand von `bucket_len`. |
+| `ComputeContext::init_services` | `tensor.rs` | Unveränderliche `TypeId`-`HashMap` für lock-freies Nachschlagen von Hersteller-/OOT-Diensten. |
+| `ComputeContext::kernel_cache` | `tensor.rs` | `RwLock<HashMap<(&'static str, u8), Arc<dyn CompiledKernel>>>` für NVRTC, HIPRTC, MSL und SPIR-V. |
+| `DeviceNumericStatus` | `tensor.rs` | `4 B` `AtomicU32`-Fehlerflag (Bit 31 `NaN`, Bit 30 `+Inf`, Bit 29 `-Inf`, Bits 0..28 `op_tag`). |
+| `DenseTensor::reshape()` | `tensor.rs` | Prüft `numel == self.numel` und liefert einen Zero-Copy-View mit geteiltem `Arc<PooledBuffer>`. |
+| `DenseTensor::quant_scales` | `tensor.rs` | Separater Skalierungspuffer für Block-Quantisierungsformate (`Option<Arc<PooledBuffer>>`). |
 :::

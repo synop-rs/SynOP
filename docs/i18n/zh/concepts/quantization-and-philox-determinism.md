@@ -1,68 +1,72 @@
-# 什么是分块量化与 Philox 确定性？
+# 分块量化与 `Philox` 确定性随机数
 
 :::tldr
-- **目标** | 理解 SynOP 的分块量化格式（FP8、GGUF K-quant、NF4、MXFP4）与基于计数器的 `PhiloxRng` 确定性机制。
-- **核心思路** | 通过块内共享缩放因子将权重压缩至 2–8 位，并以纯 `(key, counter)` 数学函数替代全局 RNG 状态。
-- **保证** | FP8 无分支 8 通道 SWAR NaN 检查、无偏 Lemire 有界采样，以及 13 个相互隔离的 `RngDomain` 随机流。
+- **解决的问题** | `f32` 权重带来过高的显存与带宽开销，同时共享全局随机状态会导致实验不可复现、取模偏差与 `ln(0)` 错误。
+- **执行路径** | 分块共享缩放压缩（`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`）+ `(key, counter)` 无状态 `Philox4x32-10` + `13` 个 `RngDomain` 隔离
+- **运行时开销** | `4` 字块缓存将 `Philox` 调用次数降低 4 倍；每个权重压缩至 `2.06`~`8.50` 比特。
 :::
 
 ---
 
-## 1. 什么是分块量化？
+## 1. 需先了解的核心术语
 
-**分块量化（Block Quantization）**将连续 `N` 个浮点数（例如 32、64 或 256）分为一组，每块仅存储一个共享缩放因子，而非为每个权重保存完整的 FP32 指数。这在削减显存带宽的同时保留了局部动态范围。
+首先明确本文涉及的量化与随机数术语的确切含义。
 
-`synop-dtype` 在 `#![no_std]` Rust 中实现了四大家族，并拥有编译期精确的块大小。每个 FP8 包装器均验证为 `1 byte`，每种编解码器均暴露确定性的编解码路径。
+- **分块量化（Block Quantization）**：将连续 `N` 个实数（如 `32`、`64`、`256`）划为一个块（block），不为每个元素单独保存指数位，而是每个块仅保存**一个共享缩放因子（scale）**的压缩方式。它能保留块内的相对大小差异，同时大幅降低总容量与内存带宽。
+- **半字节（Nibble）与 LUT（Lookup Table，查找表）**：**半字节**是 `1 字节（8 比特）` 的一半，即 `4 比特` 单位（`1 字节` 可打包存储 2 个数字）。**LUT** 是预先记录常用实数值的数组，权重中只需存放该数组的短编号（索引）。
+- **`FP8` / `GGUF` / `NF4` / `MXFP4` / `NVFP4`**：
+  - **`FP8`**：`1 字节（8 比特）` 浮点规范（`E4M3` 为 4 位指数 + 3 位尾数，侧重精度；`E5M2` 侧重动态范围）。
+  - **`GGUF` K-quant**：以 `32` 或 `256` 个元素为固定字节块，同时存储权重与缩放因子的压缩格式（`Q4_0`、`Q8_0`、`Q4_K`~`Q6_K`、`IQ2_XXS`）。
+  - **`NF4`（NormalFloat 4-bit）**：采用适配正态分布权重的 `16` 项 `LUT`，并对缩放因子本身再做一次压缩（双重量化）的 `QLoRA` 方案。
+  - **`MXFP4`**：`OCP` 标准微缩放规范，将 `32` 个 `4 比特` 实数与 `1 字节` 的 `2` 的幂次共享缩放因子（`F8E8M0FNU`）配对存储。
+  - **`NVFP4`**：面向 NVIDIA Blackwell 架构的两级缩放 `4 比特` 规范（`QuantScheme::Nvfp4E2M1`）。每 `16` 个 `FP4 E2M1` 元素（`8 B`）配一个 `1 B` 块缩放因子（`F8E4M3FN`），再在其上叠加一层张量级 `f32` 全局缩放因子（块大小是 `MXFP4` 的一半，更利于处理离群值，且包含在 `s_eff == 0.0` 时返回 `0.0` 而非 `NaN` 的零块防护）。
+- **`PRNG`（Pseudo-Random Number Generator，伪随机数生成器）**：从种子（初始编号）出发，通过确定性公式生成近似随机序列的算法。
+- **全局状态 RNG vs 基于计数器的 RNG**：**全局状态 RNG**（如 `torch.manual_seed`）让整个进程共享一个游标（内部状态），只要任意位置多抽取一次，后续全部序列都会改变。**基于计数器的 RNG**（`Philox4x32-10`）没有内部游标，而是将 `(key, counter)` 输入纯函数，因此无论调用顺序与线程调度如何，同一坐标永远产出相同的值。
+- **取模偏差（Modulo Bias）**：将随机数裁剪到目标范围 `bound` 时，若直接使用取余（`r % bound`），且 `bound` 不是 `2^32` 或 `2^64` 的约数，则较小的余数会比更大的余数出现得更频繁。
+- **开区间 `(0, 1)` 与 `ln(0)`**：不包含 `0` 和 `1` 的数值区间。Gumbel-Max 采样与 Box-Muller 变换需要计算 `ln(u)`，一旦出现 `u == 0.0` 就会产生 `-Inf`。
+
+---
+
+## 2. 面临的问题与 SynOP 的解决思路
+
+若以 `f32`（每元素 `4 字节`）存储数十亿至数千亿参数模型，限制推理速度的往往不是显存容量，而是**从显存读取权重到计算单元的带宽**。另一方面，若多个子系统共享全局随机数生成器，dropout、数据洗牌、扩散噪声与 token 采样会互相耦合，甚至为了记日志多抽一次随机数都会改变整个实验结果。
+
+SynOP 在 `synop-dtype` 中遵循以下两项原则来解决上述问题：
+
+1. **固定布局分块量化**：以编译期固定块大小实现 `FP8`、`GGUF`、`NF4`、`MXFP4`、`NVFP4` 系列，并使用一次检查 8 个元素的位运算（`SWAR`）完成 `FP8` 的 `NaN` 检测。
+2. **域隔离计数器随机数**：不使用单一全局种子，而是结合 `16 字节` 的 `PhiloxKey`、`u64` 计数器与 `13` 个独立的 `RngDomain` 标签，切断子系统间的随机干扰。
+
+---
+
+## 3. 核心结构
 
 :::cards
-@card [1 字节] FP8 家族（9 个包装器）
-`F8E4M3FN`、`F8E5M2`、`F8E3M4`、`F8E4M3`、`F8E4M3FNUZ`、`F8E5M2FNUZ`、`F8E4M3B11FNUZ`、`F8E8M0FNU` 与 `F8E5M3FNU`。内置无分支 8 通道 `swar_has_nan_u64` 检查。
+@card [FP8 系列] 9 种 `1 B` 封装
+提供 `F8E4M3FN`、`F8E5M2`、`F8E3M4`、`F8E4M3`、`F8E4M3FNUZ`、`F8E5M2FNUZ`、`F8E4M3B11FNUZ`、`F8E8M0FNU`、`F8E5M3FNU`。内置 `DECODE_LUT[256]` 与无分支 8 通道 `swar_has_nan_u64` 检测。
 
-@card [GGUF] K-Quants 与传统块
-固定字节布局：`Q4_0`（18B/32）、`Q8_0`（34B/32）、`IQ4_NL`（18B/32）、`Q4_K`（144B/256）、`Q5_K`（176B/256）、`Q6_K`（210B/256）与 `IQ2_XXS`（66B/256）。
+@card [GGUF] K-quant 与基础块
+固定字节块：`Q4_0`（`18 B/32`）、`Q8_0`（`34 B/32`）、`IQ4_NL`（`18 B/32`）、`Q4_K`（`144 B/256`）、`Q5_K`（`176 B/256`）、`Q6_K`（`210 B/256`）、`IQ2_XXS`（`66 B/256`）。
 
-@card [QLORA] NF4 双重量化
-`Nf4DoubleQuantCodec`（8B）采用 `block_size: 64`、`dq_group_size: 256` 与 `msb_first_nibbles: true`。通过 `[-1.0, +1.0]` 内的 16 项 `NF4_LUT` 映射 4 位索引。
+@card [NF4 · MXFP4 · NVFP4] 4 比特专用编解码器
+`Nf4DoubleQuantCodec`（`8 B`）使用 `block_size: 64`、`dq_group_size: 256` 与 `16` 项 `NF4_LUT`。`Mxfp4Codec`（`0 B`）打包 `32` 个 `FP4_E2M1FN`（`16 B`）+ `F8E8M0FNU`（`1 B`）；`Nvfp4TwoLevelCodec`（`0 B`）打包 `16` 个 `FP4 E2M1`（`8 B`）+ `F8E4M3FN`（`1 B`）+ `f32` 全局缩放因子。
 
-@card [OCP] MXFP4 微缩放（`0 B` ZST）
-`Mxfp4Codec` 将 32 个 `FP4_E2M1FN` 元素打包为 16 个数据字节，外加 1 个 `F8E8M0FNU` 共享 2 的幂次缩放因子（`2^-127..=2^127`，`0xFF` = `NaN`）。
-:::
-
----
-
-## 2. 什么是 `Philox4x32-10`？为何全局 RNG 会失效？
-
-**基于计数器的伪随机数生成器（PRNG）** 将随机比特计算为 `(key, counter)` 的无状态数学函数。`Philox4x32` 使用固定常量（`M0 = 0xD251_1F53`、`M1 = 0xCD9E_8D57`、`W0 = 0x9E37_79B9`、`W1 = 0xBB67_AE85`）执行 10 轮高位乘法混合。
-
-相比之下，全局 `torch.manual_seed` 在所有内核与层之间共享并修改同一个游标。线程调度、批拆分，甚至多一次日志采样，都会静默偏移后续所有随机数。
-
-:::compare
-@col bad 全局有状态种子（`torch.manual_seed`）
-- Dropout、数据洗牌、扩散加噪与 Token 采样共用同一个可变生成器。
-- 只要增加一次遥测采样或调整 worker 数量，后续所有张量都会改变。
-- 在非 2 的幂次词表或数据集大小上使用 `% bound` 会引入模偏差。
-- 24 位 `f32` 均匀分布会量化小概率，并在 Gumbel-Max 中面临 `ln(0)` 风险。
-
-@col good SynOP `PhiloxRng` + 13 个 `RngDomain` 标签
-- 纯 16 字节 `#[repr(C)] PhiloxKey` + `u64` 计数器在任意设备或线程顺序下产出完全一致的结果。
-- `PhiloxKey::from_seed_domain` 通过 10 轮 `fold_in` 折入 13 个唯一的 64 位 `RngDomain` 标签之一。
-- Lemire 高位乘法拒绝采样（`sample_bounded_u32` / `u64`）彻底消除模偏差。
-- 严格开区间 53 位 `f64`（`sample_open01_f64`）消除 24 位精度偏差并杜绝 `ln(0)`。
+@card [确定性随机数] `PhiloxRng` · `13` 个 `RngDomain`
+使用 `Philox4x32-10` 从 `(key, counter)` 计算并缓存 4 字随机块。通过 Lemire 拒绝采样消除取模偏差，并以 `53` 位 `f64` 开区间 `(0, 1)` 规避 `ln(0)` 风险。
 :::
 
 ```mermaid
 flowchart TD
     subgraph SEED["根种子与域隔离"]
-        ROOT["用户种子（u64）"]:::copper
-        DOM["13 个 64 位 RngDomain 标签<br/>WEIGHT_INIT .. TELEMETRY"]:::teal
-        FOLD["PhiloxKey::from_seed_domain_stream()<br/>10 轮 fold_in(domain).fold_in(stream_id)"]:::teal
+        ROOT["用户种子 (u64)"]:::copper
+        DOM["13 个 RngDomain 64 位标签<br/>初始化 · Dropout · 洗牌 · 采样 · 诊断"]:::teal
+        FOLD["PhiloxKey::from_seed_domain_stream()<br/>10 轮 fold_in 隔离域与流"]:::teal
     end
 
     subgraph ENGINE["Philox4x32-10 计数器引擎"]
-        BLK["PhiloxRng（4 字块缓存）<br/>密码学调用较无状态索引减少 4 倍"]:::teal
-        OUT1["53 位 f64 开区间 (0, 1)<br/>Box-Muller / Gumbel-Max"]
-        OUT2["Lemire 拒绝采样边界<br/>无偏 u32/u64 + Fisher-Yates 洗牌"]
-        OUT3["Rademacher {-1.0, +1.0}<br/>随机舍入（PhiloxKey）"]
+        BLK["PhiloxRng（4 字块缓存）<br/>调用次数减少 4 倍"]:::teal
+        OUT1["53 位 f64 开区间 (0, 1)<br/>防止 ln(0)（Box-Muller / Gumbel-Max）"]
+        OUT2["Lemire 拒绝范围采样<br/>无取模偏差 u32/u64 · Fisher-Yates 洗牌"]
+        OUT3["Rademacher {-1.0, +1.0}<br/>随机舍入"]
     end
 
     ROOT --> FOLD
@@ -73,54 +77,79 @@ flowchart TD
 
 ---
 
-## 3. 缓存、派生与无偏采样步骤
+## 4. 与传统方案的差异
 
-:::steps
-#### 1. 派生域隔离的 `PhiloxKey`
-调用 `PhiloxRng::from_seed(seed, RngDomain::DLM_SAMPLE)` 或 `PhiloxKey::from_seed_domain_stream(seed, domain, stream_id)`。不同子系统中的相同 `(seed, counter)` 组合绝不会共享密钥流。
+:::compare
+@col bad 全局状态随机数 (`torch.manual_seed`)
+- Dropout、数据洗牌、扩散噪声、token 采样共享同一个可变游标。
+- 只要为遥测多抽 1 次随机数或改变 worker 数量，后续所有张量结果都会偏移。
+- `r % bound` 在非 2 的幂次词表或数据集大小上会产生取模偏差。
+- `24` 位 `f32` 随机数会抹平极小概率，且残留 Gumbel-Max 的 `ln(0)` 风险。
 
-#### 2. 用 `fork(sub_tag)` 派生独立子流
-`PhiloxRng::fork` 执行完整的 10 轮 `fold_in(sub_tag)` 以派生不相关的子生成器。逐层或逐 rank 的工作线程无论启动顺序如何，都能复现逐位一致的随机流。
-
-#### 3. 用 4 字块缓存摊销密码学计算
-`PhiloxRng` 会缓冲每个 `[u32; 4]` 输出块（`block_idx`、`buf`、`lane`），每消费四次 `u32` 才重新填充一次。这使得 `Philox4x32` 求值次数相比逐元素无状态索引减少 4 倍。
-
-#### 4. 生成精确均匀分布、有界整数或洗牌
-使用 `next_open01_f64()` 进行 `ln(u)` 变换，使用 `next_bounded_u64(bound)` 实现零偏差索引，并使用 `shuffle(slice)` 执行无偏原地 Fisher-Yates 置换。
+@col good SynOP `PhiloxRng` + `13` 个 `RngDomain` 标签
+- `16 B` 的 `PhiloxKey` 与 `u64` 计数器组合可跨设备、跨线程顺序稳定复现同一结果。
+- `13` 个独立的 64 位 `RngDomain` 标签经 10 轮 `fold_in` 隔离，阻断子系统间干扰。
+- 通过 Lemire 乘法高位拒绝法（`sample_bounded_u32` / `u64`）彻底消除取模偏差。
+- 严格开区间 `53` 位 `f64`（`sample_open01_f64`）同时防止精度损失与 `ln(0)`。
 :::
 
 ---
 
-## 4. 参考表：量化布局与全部 13 个 `RngDomain` 标签
+## 5. 随机数派生与抽取流程
 
-:::details 量化块布局与有效精度
-| 格式 / 结构体 | 块元素数 | 打包字节数 | 位/权重（约） | 关键细节 |
-| :--- | :---: | :---: | :---: | :--- |
-| FP8（`F8E4M3FN` .. `F8E5M3FNU`） | 1 | `1 B` | 8.00 | 9 个包装器；`DECODE_LUT[256]`；8 通道 SWAR NaN 检查 |
-| `GgufQ8_0Block` | 32 | `34 B` | 8.50 | 32×`i8` + 2B 缩放因子 |
-| `GgufQ4_0Block` / `GgufIq4NlBlock` | 32 | `18 B` | 4.50 | 16B 打包半字节 + 2B 缩放因子 |
-| `GgufQ4KBlock` | 256 | `144 B` | 4.50 | K-quant 超级块，含打包子块缩放因子 |
-| `GgufQ5KBlock` | 256 | `176 B` | 5.50 | 5 位 K-quant 超级块 |
-| `GgufQ6KBlock` | 256 | `210 B` | 6.56 | 6 位 K-quant 超级块 |
-| `GgufIq2XxsBlock` | 256 | `66 B` | 2.06 | 超低比特重要性量化块 |
-| `Mxfp4Codec`（`0 B` ZST） | 32 | `16 B` + `1 B` 缩放 | 4.25 | `FP4_E2M1FN` 数据 + 共享 `F8E8M0FNU` 2 的幂缩放 |
-| `Nf4DoubleQuantCodec`（`8 B`） | 64（`dq=256`） | `32 B` 半字节 + dq 缩放 | ~4.13 | `[-1.0, +1.0]` 内 16 项 `NF4_LUT`，高位优先半字节 |
+:::steps
+#### 1. 生成域隔离的 `PhiloxKey`
+调用 `PhiloxRng::from_seed(seed, RngDomain::DLM_SAMPLE)` 或 `PhiloxKey::from_seed_domain_stream(seed, domain, stream_id)` 生成密钥。即便不同子系统使用相同的 `(seed, counter)`，序列也绝不重叠。
+
+#### 2. 通过 `fork(sub_tag)` 派生独立子流
+`PhiloxRng::fork` 使用 10 轮 `fold_in(sub_tag)` 构造不相关的子生成器。按层或按分布式 rank 划分的 worker 无论执行顺序如何，都能比特级一致地复现序列。
+
+#### 3. 通过 4 字块缓存摊销计算开销
+`PhiloxRng` 在内部缓存 `[u32; 4]` 输出块，每抽取 4 次 `u32` 才执行一次加密轮函数。
+
+#### 4. 按用途调用安全的分布函数
+涉及 `ln(u)` 变换时使用 `next_open01_f64()`，无偏索引选择使用 `next_bounded_u64(bound)`，原地排列使用 `shuffle(slice)`。
 :::
 
-:::details 全部 13 个规范 `RngDomain` 64 位隔离标签
-| 常量 | 十六进制标签 | 隔离子系统 |
+---
+
+## 6. 当前限制与注意事项
+
+- **分块量化属于有损压缩**：将 `f32` 压缩至 `2`~`8` 比特必然引入舍入误差；对于敏感层，建议先使用 `synop-inspect::QuantSensitivityForensics`（SQNR 度量）确认容许误差。
+- **FP8 变体兼容性**：`FNUZ` 变体（AMD CDNA/MI300 等）与 `FN` 变体（NVIDIA Ada/Hopper 等）在 `NaN` 位编码与缩放偏置上不同，需按目标硬件选用对应封装。
+- **`NVFP4` 硬件执行范围**：`Nvfp4TwoLevelCodec` 与 `quant_matmul` 的 CPU/通用路径已通过单元测试验证；`cuda_nvfp4_tensorcore_gemm_raw` 的真实 TensorCore 加速路径需要 Blackwell（SM100/SM120）硬件。
+
+---
+
+:::details 实现规范（块布局 · `Philox` 常量 · 13 个 `RngDomain` 标签）
+`Philox4x32-10` 常量：`M0 = 0xD251_1F53`，`M1 = 0xCD9E_8D57`，`W0 = 0x9E37_79B9`，`W1 = 0xBB67_AE85`。`SWAR`（`SIMD Within A Register`）：在一个 `64` 位整数中打包 `8` 个 `FP8`，无分支地同时检测 `NaN` 的技术（`swar_has_nan_u64`）。
+
+| 格式 / 结构体 | 块元素数 | 打包字节 | 每权重比特（近似） | 核心特性 |
+| :--- | :---: | :---: | :---: | :--- |
+| FP8 (`F8E4M3FN` .. `F8E5M3FNU`) | `1` | `1 B` | `8.00` | `9` 个封装；`DECODE_LUT[256]`；8 通道 SWAR `NaN` 检测 |
+| `GgufQ8_0Block` | `32` | `34 B` | `8.50` | `32 × i8` + `2 B` 缩放 |
+| `GgufQ4_0Block` / `GgufIq4NlBlock` | `32` | `18 B` | `4.50` | `16 B` 打包半字节 + `2 B` 缩放 |
+| `GgufQ4KBlock` | `256` | `144 B` | `4.50` | 含子块缩放的 K-quant 超级块 |
+| `GgufQ5KBlock` | `256` | `176 B` | `5.50` | 5 比特 K-quant 超级块 |
+| `GgufQ6KBlock` | `256` | `210 B` | `6.56` | 6 比特 K-quant 超级块 |
+| `GgufIq2XxsBlock` | `256` | `66 B` | `2.06` | 超低比特重要性量化块 |
+| `Mxfp4Codec` (`0 B` ZST) | `32` | `16 B` + `1 B` 缩放 | `4.25` | `FP4_E2M1FN` + 共享 `F8E8M0FNU`（`2^-127..=2^127`，`0xFF`=`NaN`） |
+| `Nvfp4TwoLevelCodec` (`0 B` ZST) | `16` | `8 B` + `1 B` + 全局 `f32` | `~4.50`（+全局 `4 B`） | `FP4 E2M1` + `F8E4M3FN` 块缩放 + `f32` 全局缩放；零块防护；GPU 融合 GEMM 入口（`cuda_nvfp4_tensorcore_gemm_raw`） |
+| `Nf4DoubleQuantCodec` (`8 B`) | `64` (`dq=256`) | `32 B` 半字节 + dq 缩放 | `~4.13` | `[-1.0, +1.0]` `16` 项 `NF4_LUT`，MSB 优先半字节 |
+
+| `RngDomain` 常量 | 十六进制标签 | 隔离的子系统 |
 | :--- | :--- | :--- |
 | `WEIGHT_INIT` | `0x5749_4E49_5400_0001` | 参数初始化 |
 | `DROPOUT` | `0x4452_4F50_4F55_5402` | Dropout 掩码 |
 | `DIFFUSION_INIT` | `0x4449_4646_494E_4903` | 扩散初始潜变量噪声 |
 | `DIFFUSION_STEP` | `0x4449_4646_5354_4504` | 去噪步噪声注入 |
 | `DIFFUSION_TIMESTEP` | `0x4449_4646_5449_4D05` | 训练时间步采样 |
-| `DLM_CORRUPT` | `0x444C_4D43_4F52_5206` | 扩散语言模型 Token 掩码 / 破坏 |
-| `DLM_SAMPLE` | `0x444C_4D53_414D_5007` | 扩散语言模型反向采样 |
-| `DLM_REMASK` | `0x444C_4D52_454D_4108` | 扩散语言模型置信度重掩码 |
-| `TOKEN_SAMPLE` | `0x544F_4B53_414D_5009` | 自回归 Token 采样 |
+| `DLM_CORRUPT` | `0x444C_4D43_4F52_5206` | 扩散 LM token 掩码 / 加噪 |
+| `DLM_SAMPLE` | `0x444C_4D53_414D_5007` | 扩散 LM 逆向采样 |
+| `DLM_REMASK` | `0x444C_4D52_454D_4108` | 扩散 LM 置信度重掩码 |
+| `TOKEN_SAMPLE` | `0x544F_4B53_414D_5009` | 自回归 token 采样 |
 | `SPEC_VERIFY` | `0x5350_4543_5645_520A` | 投机解码校验 |
 | `DATA_SHUFFLE` | `0x4441_5441_5348_550B` | 数据集 / 批次 Fisher-Yates 洗牌 |
-| `SKETCH_LINALG` | `0x534B_4554_4348_4C0C` | 随机线性代数草图 |
+| `SKETCH_LINALG` | `0x534B_4554_4348_4C0C` | 随机线性代数草图（sketching） |
 | `TELEMETRY` | `0x5445_4C45_4D45_540D` | 采样 / 诊断遥测 |
 :::

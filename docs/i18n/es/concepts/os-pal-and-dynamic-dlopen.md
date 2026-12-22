@@ -1,51 +1,77 @@
-# ¿Qué son la PAL del SO y `dlopen` dinámico?
+# OS PAL y carga dinámica de controladores con `dlopen` en tiempo de ejecución
 
 :::tldr
-- **Objetivo** | Aprender cómo `synop_hal::pal` aísla las llamadas al SO tras `dlopen`/`dlsym` en ejecución, detecta `fork()` y bloquea ataques de ruta ZIP-slip.
-- **Pipeline** | `LibrarySearchPolicy` -> `DynamicLib::open` -> `DriverProbeSpec::probe` -> `SymbolResolver` -> `ForkEpochStamp`
-- **Garantía** | Cero enlaces con SDKs de fabricantes en tiempo de compilación, cero secuestro de DLL en el CWD, `dlclose` seguro en liberación según RFC 1857 y `PathNormalizer` de 0 bytes.
+- **Problema que resuelve** | Vincular directamente SDK de GPU del proveedor en tiempo de compilación rompe la compilación y ejecución en máquinas sin SDK, mientras que `fork()` y rutas de archivos maliciosas provocan fallos en ejecución y vulnerabilidades de seguridad.
+- **Ruta de ejecución** | Verificar política de búsqueda -> apertura única (`dlopen`) -> validar símbolos obligatorios y versión de `ABI` -> registrar `ForkEpochStamp` -> validar ruta (`PathNormalizer`)
+- **Coste en ejecución** | Tipo de validación de ruta `0 B`; el descubrimiento de controladores se realiza una sola vez al inicializar y, si no hay controlador, devuelve un estado de *fallback* a CPU en lugar de terminar el proceso.
 :::
 
 ---
 
-## 1. ¿Qué es una PAL del SO?
+## 1. Términos clave que conviene conocer
 
-Una **capa de abstracción de plataforma del SO (PAL)** es la delgada frontera entre SynOP y las APIs crudas del sistema operativo. En `synop-hal`, `loader.rs` no contiene ninguna rama `#[cfg(target_os)]` y delega cada llamada del SO a `OsPal` en `backend.rs`.
+Antes de entrar en detalle, definimos los términos de sistema operativo y cargador usados en este documento.
 
-Esta separación mantiene la carga de controladores, la resolución de símbolos y las comprobaciones de rutas idénticas en Linux, Windows y macOS. Los controladores de GPU ausentes devuelven un valor tipado `DriverProbeResult::NotInstalled` en lugar de abortar el arranque.
+- **`OS PAL` (Operating System Platform Abstraction Layer, capa de abstracción del sistema operativo)**: capa delgada que oculta las diferencias entre Linux, Windows y macOS al abrir archivos, cargar bibliotecas y aplicar reglas de ruta detrás de una interfaz común. El código superior invoca las mismas funciones sin ramificaciones condicionales por sistema operativo.
+- **Enlazado dinámico y `dlopen` / `dlsym` / `dlclose`**:
+  - El **enlazado en tiempo de compilación** vincula de antemano bibliotecas externas como `libcuda.so.1` al construir el programa. Si ese archivo no existe en la máquina de ejecución, el proceso termina antes de ejecutar `main()`.
+  - **`dlopen`** es la función del sistema operativo que abre una biblioteca compartida (`.so`/`.dll`/`.dylib`) **en tiempo de ejecución**. **`dlsym`** busca por nombre la dirección de la función deseada en la biblioteca abierta, y **`dlclose`** descarga de memoria la biblioteca una vez terminada su utilización.
+- **`ABI` (Application Binary Interface, interfaz binaria de aplicación)**: especificación binaria (nombres de funciones, tamaño de argumentos, disposición de structs y versión) que deben acordar dos piezas de código compilado para invocarse e intercambiar datos. Si la versión del controlador es antigua y la `ABI` no coincide, la memoria puede corromperse inmediatamente al invocar la función.
+- **`TOCTOU` (Time-Of-Check to Time-Of-Use)**: condición de carrera en la que el archivo cambia entre el **momento en que se comprueba** su existencia y el **momento en que se abre**. Comprobar los símbolos y la versión directamente sobre el mismo handle abierto una sola vez elimina esa ventana.
+- **`fork()`**: llamada al sistema en Linux/Unix que duplica el proceso padre en ejecución para crear un proceso hijo. Es el comportamiento predeterminado de `multiprocessing` en Python; heredar directamente un handle activo de controlador GPU hacia el hijo provoca bloqueos (*hang*) o corrupción de memoria por desajuste de identificador de proceso.
+- **Secuestro de `CWD` (Current Working Directory Hijacking)**: técnica que coloca una `libcuda.so` o `foo.dll` falsa en el directorio de trabajo actual para inducir al programa a abrir el archivo malicioso en lugar del controlador legítimo del sistema.
+- **Escape de ruta / `ZIP-slip` y enlaces simbólicos (*symlinks*)**: vulnerabilidad en la que un nombre de entrada dentro de un archivo comprimido o complemento incluye saltos a directorios padre (`../../evil.so`) para sobrescribir o leer archivos fuera del directorio permitido. Como un **enlace simbólico** apunta a otra ruta, seguirlo sin validación permite salir del directorio autorizado.
+- **`RAII` (Resource Acquisition Is Initialization)**: patrón que abre el recurso al construir el objeto y lo libera automáticamente al final de su vida útil (`Drop`). Reduce omisiones de `dlclose` y errores en el orden de liberación.
+
+---
+
+## 2. El problema y cómo lo resuelve SynOP
+
+Si se enlazan SDK de GPU como CUDA, ROCm o Vulkan en tiempo de compilación, todos los equipos de desarrollo y servidores de CI deben instalar *toolkits* de varios GB. Más grave aún, en un entorno solo con CPU el programa falla inmediatamente con un error del enlazador dinámico antes siquiera de alcanzar el código de manejo de errores.
+
+SynOP aísla las llamadas del sistema operativo dentro de `OsPal` en `synop_hal::pal` y pospone el descubrimiento de archivos de controlador y la carga de símbolos hasta el tiempo de ejecución (`dlopen`/`dlsym`). Al mismo tiempo, mantiene la estabilidad y la seguridad con cuatro reglas:
+
+1. **Restricción de rutas de búsqueda**: de forma predeterminada solo se permiten las rutas de bibliotecas del sistema, bloqueando el secuestro del directorio de trabajo actual (`CWD`).
+2. **Sonda de apertura única (*single-open probe*)**: el archivo se abre una sola vez y sobre ese mismo handle se verifican los símbolos obligatorios y la versión mínima de `ABI`, eliminando `TOCTOU`.
+3. **Orden de cierre fijo**: la propiedad se estructura para que `dlclose` se ejecute únicamente después de haber limpiado por completo el contexto GPU y las herramientas de trabajo.
+4. **Bloqueo de `fork()` y escape de rutas**: el sello de número de proceso (`ForkEpochStamp`) y la normalización de rutas (`PathNormalizer`) rechazan handles heredados tras un fork e intentos de `ZIP-slip`.
+
+---
+
+## 3. Arquitectura principal
 
 :::cards
-@card [MODULE 037] `OsPal` & `ForkEpochStamp`
-Envuelve `dlopen`/`dlsym`/`dlclose`/`dlerror` de POSIX con cero crates externos. Guarda `(pid: u32, epoch: u64)` en `ForkEpochStamp` para detectar procesos hijos tras `fork()`.
+@card [Capa de SO] `OsPal` (`backend.rs`)
+Envuelve las llamadas POSIX `dlopen`/`dlsym`/`dlclose`/`dlerror` sin *crates* externos. El módulo superior (`loader.rs`) no contiene ramificaciones condicionales por sistema operativo (`#[cfg(target_os)]`).
 
-@card [MODULE 040] `DynamicLib` & `RawSymbolPtr`
-Posee el `RawLibHandle` mediante RAII y resuelve símbolos como valores `RawSymbolPtr` `!Send + !Sync`. `transmute_fn` verifica tamaño y alineación del puntero a función en tiempo de compilación.
+@card [Handles de biblioteca] `DynamicLib` · `RawSymbolPtr`
+Posee el handle de biblioteca abierto mediante `RAII` y extrae direcciones de función mediante un puntero de símbolo que prohíbe su transferencia entre hilos. La conversión a puntero de función verifica tamaño y alineación en tiempo de compilación.
 
-@card [PROBE] `DriverProbeSpec` & `SymbolResolver`
-Ejecuta una sonda de apertura única libre de TOCTOU sobre los nombres candidatos específicos del SO. Comprueba los símbolos requeridos y `min_abi_version` antes de mover `Arc<DynamicLib>` dentro de `Found`.
+@card [Sonda] `DriverProbeSpec` · `SymbolResolver`
+Abre cada nombre candidato una sola vez para comprobar la lista de símbolos obligatorios y la versión mínima de `ABI`. El resultado se devuelve como una de tres variantes: `Found`, `NotInstalled` (*fallback* seguro a CPU) o `IncompatibleAbi`.
 
-@card [FIREWALL] `PathNormalizer` (ZST de 0B)
-Rechaza recorrido de rutas, barras invertidas, dos puntos de unidad, bytes de control, enlaces simbólicos y nombres reservados de Windows (`CON`..`LPT9`). Impone un límite de 4096 bytes para rutas relativas.
+@card [Cortafuegos de rutas] `PathNormalizer` (`0 B`)
+Bloquea saltos a directorios padre (`..`), barras invertidas (`\`), dos puntos de unidad (`:`), caracteres de control, rutas superiores a `4096 B`, escapes por enlace simbólico y nombres reservados de Windows (`CON`–`LPT9`).
 :::
 
 ```mermaid
 flowchart TD
-    subgraph UPPER["Capa llamadora (Cero cfg(target_os))"]
-        SPEC["DriverProbeSpec::probe()<br/>candidates + required_symbols + min_abi_version"]:::copper
-        PATH["Cargador de archivos / plugins<br/>PathNormalizer::join_confined()"]:::copper
+    subgraph UPPER["Capa superior (sin ramificaciones por SO)"]
+        SPEC["DriverProbeSpec::probe()<br/>lista de candidatos · símbolos obligatorios · ABI mínima"]:::copper
+        PATH["Cargador de archivos / complementos<br/>PathNormalizer::join_confined()"]:::copper
     end
 
-    subgraph PAL_MOD["synop_hal::pal (Cortafuegos del SO)"]
-        POL["LibrarySearchPolicy<br/>SystemOnly / SystemAndBundled / ExplicitAbsPathOnly"]:::teal
-        LIB["DynamicLib + SymbolResolver<br/>RAII RawLibHandle + RawSymbolPtr"]:::teal
-        FORK["ForkEpochStamp<br/>pid: u32 + epoch: u64"]:::teal
-        OS["OsPal (backend.rs)<br/>POSIX dlopen / dlsym / dlclose"]:::teal
+    subgraph PAL_MOD["synop_hal::pal (abstracción de SO · frontera de seguridad)"]
+        POL["LibrarySearchPolicy<br/>Política contra secuestro de CWD"]:::teal
+        LIB["DynamicLib + SymbolResolver<br/>Handle de apertura única · vida útil RAII"]:::teal
+        FORK["ForkEpochStamp<br/>Detección de desajuste PID padre/hijo"]:::teal
+        OS["OsPal (backend.rs)<br/>dlopen / dlsym / dlclose"]:::teal
     end
 
-    subgraph OUT["Resultados seguros en ejecución"]
-        FOUND["DriverProbeResult::Found<br/>Arc&lt;DynamicLib&gt; + path + abi_version"]
-        NONE["DriverProbeResult::NotInstalled<br/>Respaldo limpio a CPU"]
-        BAD["DriverProbeResult::IncompatibleAbi<br/>missing_symbol o ABI antigua"]
+    subgraph OUT["Resultado explícito en tiempo de ejecución"]
+        FOUND["Found<br/>Arc&lt;DynamicLib&gt; + ruta + versión ABI"]
+        NONE["NotInstalled<br/>Fallback a CPU sin fallo"]
+        BAD["IncompatibleAbi<br/>Símbolo ausente o ABI inferior"]
     end
 
     SPEC --> POL --> LIB --> OS
@@ -56,81 +82,80 @@ flowchart TD
 
 ---
 
-## 2. Por qué `dlopen` en ejecución supera al enlace de SDK en compilación
-
-El enlace estático o en compilación contra SDKs obliga a cada máquina de compilación a instalar toolkits de fabricantes de varios gigabytes. Peor aún, un binario enlazado contra `libcuda.so.1` falla dentro del enlazador dinámico del SO antes de ejecutar `main()` en equipos solo con CPU.
-
-`dlopen` y `dlsym` en ejecución posponen el descubrimiento de controladores hasta la ejecución. Un único binario en Rust puro se compila sin SDKs de CUDA, ROCm, Vulkan ni TPU y se adapta al silicio disponible al arrancar.
+## 4. Diferencia frente al enfoque tradicional
 
 :::compare
-@col bad Enlace de SDK del fabricante en compilación
-- Exige SDKs de CUDA, ROCm o del fabricante en cada portátil de desarrollo y nodo de CI.
-- Necesita binarios o *wheels* separados para CPU, CUDA 12.x y destinos ROCm.
-- Un controlador ausente aborta el arranque antes de que corra el manejo de errores de la aplicación.
-- Un orden de `dlclose` sin controlar puede descargar bibliotecas compartidas mientras contextos de GPU siguen ejecutándose.
+@col bad Enlazado directo con SDK del proveedor en compilación
+- Exige instalar los SDK de CUDA y ROCm en todos los entornos de desarrollo y ejecutores de CI.
+- Obliga a compilar binarios o paquetes separados para solo CPU, cada versión de CUDA y ROCm.
+- En máquinas sin controlador, el proceso termina antes de ejecutar el código de manejo de errores.
+- Si `dlclose` se llama demasiado pronto, el código GPU en uso se descarga y provoca un fallo crítico.
 
-@col good `dlopen` / `dlsym` en ejecución de SynOP (`synop_hal::pal`)
-- Compila un único binario sin ningún toolkit SDK de fabricante instalado.
-- `DriverProbeSpec::probe()` abre cada candidato una sola vez y devuelve `Found`, `NotInstalled` o `IncompatibleAbi`.
-- `LibrarySearchPolicy` bloquea por defecto el secuestro de DLL desde el directorio de trabajo actual (CWD).
-- Colocar `_lib: Arc<DynamicLib>` como último campo de la vtable garantiza que los contextos de GPU se destruyan antes de `dlclose` (RFC 1857).
+@col good SynOP `dlopen` / `dlsym` en ejecución (`synop_hal::pal`)
+- Se compila como un único binario sin SDK del proveedor.
+- Abre cada candidato una sola vez y devuelve `Found`, `NotInstalled` o `IncompatibleAbi` de forma segura en tipos.
+- `LibrarySearchPolicy` bloquea por defecto el secuestro de bibliotecas en el directorio de trabajo actual (`CWD`).
+- Al colocar `_lib: Arc<DynamicLib>` como último campo del struct vtable, el contexto GPU se libera siempre antes que `dlclose`.
 :::
 
 ---
 
-## 3. Protegiendo frente a `fork()` y bloqueando ZIP-slip
+## 5. Flujo de detección de `fork()` y bloqueo de escape de rutas
 
-Dos fallos a nivel de SO corrompen silenciosamente los runtimes de ML: heredar contextos de GPU vivos a través de `fork()` en Unix y extraer archivos de modelo maliciosos fuera del directorio destino.
+Cuando Python usa el método `fork()` de `multiprocessing`, los handles de controlador GPU abiertos por el padre se copian tal cual al proceso hijo. SynOP registra `(pid, epoch)` en `ForkEpochStamp` al crear el handle y lo compara con el ID del proceso actual mediante `verify_current()` antes de usarlo. Si el valor no coincide, rechaza de inmediato el uso del handle GPU obsoleto.
 
-`multiprocessing` de Python usa `fork()` por defecto en Linux. Un hijo bifurcado copia handles de controlador del padre que ahora pertenecen al proceso incorrecto, causando bloqueos o corrupción de memoria de GPU.
-
-`ForkEpochStamp::current()` toma una instantánea de `(std::process::id(), pid as u64)` al crear un contexto. Llamar a `verify_current()` compara el PID y la época activos, devolviendo `Err((old_epoch, cur_epoch))` si ocurrió un fork.
+Además, al abrir un complemento *sidecar* o un archivo de modelo, `PathNormalizer` valida primero las reglas de cadena (`validate_archive_entry`) y a continuación bloquea cualquier escape por enlace simbólico en el sistema de archivos real (`join_confined`).
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Parent as Proceso padre (PID 100)
     participant Pal as OsPal / DynamicLib
-    participant Child as Worker bifurcado (PID 101)
-    participant Zip as PathNormalizer (ZST 0B)
+    participant Child as Hijo tras fork (PID 101)
+    participant Guard as PathNormalizer (0 B)
 
     Parent->>Pal: DynamicLib::open_arc("libcuda.so.1", SystemOnly)
     Pal-->>Parent: Arc&lt;DynamicLib&gt; + ForkEpochStamp(pid=100, epoch=100)
-    Parent->>Child: multiprocessing.fork()
+    Parent->>Child: multiprocessing fork()
     Child->>Pal: stamp.verify_current()
-    Pal-->>Child: Err((100, 101)) — handle de GPU obsoleto bloqueado
-    Note over Child,Zip: Antes de cargar plugins auxiliares o archivos:
-    Child->>Zip: join_confined(base_dir, "../../evil.so")
-    Zip-->>Child: Err(LoaderError::PathTraversal)
+    Pal-->>Child: Err((100, 101)) — handle GPU heredado bloqueado
+    Note over Child,Guard: Justo antes de cargar un complemento o archivo externo:
+    Child->>Guard: join_confined(base_dir, "../../evil.so")
+    Guard-->>Child: Err(LoaderError::PathTraversal)
 ```
 
 :::steps
-#### 1. Imponer `LibrarySearchPolicy` antes de abrir
-`DynamicLib::open` rechaza bytes NUL internos (`LoaderError::InteriorNul`). Bajo `ExplicitAbsPathOnly`, los nombres relativos fallan con `LoaderError::PolicyViolation`.
+#### 1. Política de búsqueda y validación de cadena antes de abrir
+`DynamicLib::open` rechaza rutas que contengan bytes NUL internos (`\0`) (`LoaderError::InteriorNul`). Con la política `ExplicitAbsPathOnly`, las rutas relativas se bloquean con `LoaderError::PolicyViolation`.
 
-#### 2. Sondear una sola vez para eliminar carreras TOCTOU
-`DriverProbeSpec::probe()` llama a `DynamicLib::open_arc`, verifica cada `required_symbol` y ejecuta `abi_probe_fn` sobre ese mismo handle. No ocurre ninguna segunda búsqueda de ruta ni reapertura.
+#### 2. Validación de símbolos y `ABI` sobre un handle único
+`DriverProbeSpec::probe()` verifica todos los `required_symbol` y `abi_probe_fn` sobre el mismo handle abierto con `DynamicLib::open_arc`. Al no reconsultar ni reabrir la ruta, se evita `TOCTOU`.
 
-#### 3. Ordenar los campos de la vtable para liberación segura RFC 1857
-Rust destruye los campos de un struct del primero al último. Cada `*ApiVTable` almacena `_lib: Arc<DynamicLib>` como su **último** campo para que los handles del controlador caigan antes de `dlclose`.
+#### 3. Disposición de campos para garantizar el orden de `Drop`
+Rust libera los campos de un struct en orden de declaración (del primero al último, RFC 1857). Al situar `_lib: Arc<DynamicLib>` como último campo de cada `*ApiVTable`, `dlclose` solo se invoca tras completar la limpieza de los handles GPU dependientes.
 
-#### 4. Validar entradas de archivo y rutas explícitas con `PathNormalizer`
-`validate_archive_entry` bloquea cadenas vacías, rutas mayores de 4096 bytes, bytes `< 0x20`, `\`, `:`, `/` inicial, `.`, `..`, `.`/` ` finales y nombres reservados de Windows (`CON`–`LPT9`). `join_confined` luego rechaza enlaces simbólicos o puntos de reanálisis existentes (`LoaderError::SymlinkEscape`).
+#### 4. Doble validación de entradas de archivo y rutas reales
+`validate_archive_entry` filtra cadenas vacías, longitudes mayores de `4096 B`, bytes de control (`< 0x20`), `\`, `:`, `/` inicial, `.`, `..`, `.`/espacio final y nombres reservados de Windows (`CON`–`LPT9`); después, `join_confined` rechaza escapes por enlaces simbólicos o puntos de reanálisis (*reparse points*).
 :::
 
 ---
 
-## 4. Referencia de API y políticas de seguridad
+## 6. Limitaciones y precauciones actuales
 
-:::details Matriz de `LibrarySearchPolicy`, `PalError` y `LoaderError`
-| Tipo / Variante | Tamaño / Regla | Propósito |
+- **Método recomendado para multiprocesamiento en Python**: aunque `ForkEpochStamp` impide el uso de handles corruptos tras `fork()`, se recomienda usar el modo de inicio `spawn` cuando varios trabajadores utilizan GPU.
+- **Entornos de verificación sin conexión**: en máquinas sin controlador GPU real o con `CUDA_VISIBLE_DEVICES=` vacío, el sistema opera como `NotInstalled` / *fallback* a CPU, por lo que la carga real de controladores CUDA/ROCm solo se confirma en nodos con ese hardware.
+
+---
+
+:::details Especificación de implementación (`LibrarySearchPolicy` · `PalError` · `LoaderError`)
+| Tipo / variante | Tamaño / regla | Función |
 | :--- | :--- | :--- |
-| `LibrarySearchPolicy::SystemOnly` | `u8` (`0`) | Carga solo desde rutas de bibliotecas del sistema del SO; bloquea secuestro por CWD. |
-| `LibrarySearchPolicy::SystemAndBundled` | `u8` (`1`) | Permite rutas del sistema y directorios auxiliares empaquetados. |
-| `LibrarySearchPolicy::ExplicitAbsPathOnly` | `u8` (`2`) | Requiere ruta absoluta canonizada mediante `validate_explicit_library_path`. |
-| `RawSymbolPtr` | `#[repr(transparent)] NonNull<c_void>` | Puntero a símbolo `!Send + !Sync`; aserción de tamaño/alineación en compilación en `transmute_fn`. |
-| `ForkEpochStamp` | `pid: u32` + `epoch: u64` | Detecta `fork()` cuando `cur.pid != self.pid` o `cur.epoch != self.epoch`. |
-| `PathNormalizer` | ZST de `0 B` | Bloquea ZIP-slip (`..`, `\`, `:`, `/` inicial, bytes de control, `CON`–`LPT9`, enlaces simbólicos). |
-| `PalError` | `24 B` (`Copy`) | Enum de error a nivel SO: `NotFound`, `SymbolNotFound`, `PermissionDenied`, `InvalidArgument`, `OsRaw`. |
-| `LoaderError` | `Display + Error + Send + Sync` | Enum de error del cargador que cubre `LibraryNotFound`, `LoadFailed`, `SymbolNotFound`, `IncompatibleAbi`, `PolicyViolation`, `PathTraversal`, `SymlinkEscape`, `InteriorNul`, `InvalidUtf8Path`. |
+| `LibrarySearchPolicy::SystemOnly` | `u8` (`0`) | Carga solo desde rutas de biblioteca del SO para bloquear el secuestro de `CWD`. |
+| `LibrarySearchPolicy::SystemAndBundled` | `u8` (`1`) | Permite rutas del sistema y el directorio *sidecar* empaquetado. |
+| `LibrarySearchPolicy::ExplicitAbsPathOnly` | `u8` (`2`) | Solo permite rutas absolutas que pasen `validate_explicit_library_path`. |
+| `RawSymbolPtr` | `#[repr(transparent)] NonNull<c_void>` | Puntero de símbolo `!Send + !Sync`; `transmute_fn` verifica tamaño y alineación en compilación. |
+| `ForkEpochStamp` | `pid: u32` + `epoch: u64` | Detecta `fork()` si `cur.pid != self.pid` o `cur.epoch != self.epoch`. |
+| `PathNormalizer` | `0 B` ZST | Bloquea `ZIP-slip`, recorrido de rutas, escape de enlaces simbólicos, bytes de control y `CON`–`LPT9`. |
+| `PalError` | `24 B` (`Copy`) | `NotFound`, `SymbolNotFound`, `PermissionDenied`, `InvalidArgument`, `OsRaw`. |
+| `LoaderError` | `Display + Error + Send + Sync` | `LibraryNotFound`, `LoadFailed`, `SymbolNotFound`, `IncompatibleAbi`, `PolicyViolation`, `PathTraversal`, `SymlinkEscape`, `InteriorNul`, `InvalidUtf8Path`. |
 :::

@@ -1,115 +1,111 @@
 # Zero-Pickle-Checkpoints: Safetensors v1 und GGUF v3
 
 :::tldr
-- **Ziel** | Verstehen, warum Pythons `pickle`/`torch.load` beim Laden beliebigen Code ausführt und wie `synop-io` Safetensors-v1- und GGUF-v3-Header in reinem Rust mit strengen Grenz- und Ausrichtungsprüfungen parst.
-- **Pipeline** | `MmapFile::open` (`MAP_PRIVATE | PROT_READ`) -> Prüfung von Header-Länge / Magic / Version -> Grenz- &amp; Ausrichtungsvalidierung -> Zero-Copy-Slice oder `DenseTensor`-Upload
-- **Garantie** | Null externe Abhängigkeiten in `synop-io`, null ausführbare Deserialisierungs-Opcodes, schreibgeschütztes `mmap`-Parsing und explizite Trennung von Formatgrenzprüfungen und numerischen Endlichkeitsprüfungen.
+- **Gelöstes Problem** | PyTorch-Checkpoints im `.pt`/`.bin`-Format enthalten Bytecode der virtuellen Python-`pickle`-Maschine, sodass bereits das Laden von Modellgewichten zur Ausführung beliebigen Codes (RCE) führen kann. Zudem lässt das vollständige Kopieren Dutzender GB an Gewichten in den Heap-Speicher Ladezeiten und RAM-Bedarf explodieren.
+- **Integriertes Design** | `synop-io` implementiert Parser und Writer für **Safetensors v1** und **GGUF v3** in reinem Rust ganz ohne externe Abhängigkeiten oder Skript-Interpreter. Dateien werden schreibgeschützt per POSIX-`mmap` (`PROT_READ | MAP_PRIVATE`) eingebunden und anschließend strikt auf Header-Grenzen, Ausrichtung und Offsets geprüft.
+- **Laufzeit- & Sprachunterstützung** | 0 ausführbare Deserialisierungs-Opcodes, Zero-Copy-`&[u8]`-Slices (`GgufFile::tensor_bytes`), klare Trennung zwischen Formatvalidierung und Laufzeit-Numeriksicherheit (`DeviceNumericStatus`) sowie gleichwertige Unterstützung in **6 Entwicklersprachen: Rust, Python, TypeScript, C99/C++20, C#/Unity und Java 23**.
 :::
 
 ---
 
-## 1. Warum `pickle` und `torch.load` ein Sicherheitsrisiko sind
+## 1. Zentrale Begriffe vorab
 
-Herkömmliche PyTorch-`.pt`/`.bin`-Checkpoints serialisieren Python-Objekte über die virtuelle `pickle`-Maschine. Das Laden einer nicht vertrauenswürdigen Datei führt über Opcodes wie `REDUCE` und `GLOBAL` beliebigen Python-Bytecode aus, noch bevor ein einziger Gewichtstensor das Modell erreicht.
+- **`pickle`-Deserialisierungsangriff (Arbitrary Code Execution)**: Python-`pickle` ist kein reines Datenformat, sondern eine stapelbasierte virtuelle Maschine. Liest `torch.load()` eine nicht vertrauenswürdige `.pt`/`.bin`-Datei, können Befehle wie `REDUCE` oder `GLOBAL` noch vor dem Aufbau des Modells beliebigen Code (z. B. Shell-Aufrufe) ausführen.
+- **Memory Mapping (`mmap`)**: Anstatt eine Datei mit `read()` komplett in den Heap zu kopieren, wird sie in den virtuellen Adressraum des Prozesses eingebunden und bedarfsgerecht seitenweise gelesen. Mit `PROT_READ | MAP_PRIVATE` bleiben Originaldatei und Prozess voneinander isoliert, während der OS-Page-Cache direkt geteilt wird.
+- **Zero-Copy-Slice (`&[u8]`)**: Gibt nach Prüfung von Offset und Länge eine direkte Byte-Ansicht auf den gemappten Bereich zurück. Dadurch entfallen unnötige temporäre Pufferkopien beim Laden mehrerer GB an Gewichten.
+- **Speicherausrichtung (`Alignment`, z. B. 32 Bytes)**: Legt fest, dass der Start-Offset von Tensordaten auf einem Vielfachen einer festen Byte-Größe liegt (bei GGUF standardmäßig `32` Bytes), damit SIMD (`AVX2`/`NEON`) und GPU-DMA effizient zugreifen können.
+- **Quantisierungs-Superblock**: Feste Binärlayouts wie `Q4_K`, `Q5_K`, `Q6_K` und `IQ2_XXS` in GGUF, die jeweils `256` Elemente gemeinsam mit Skalen und Nullpunkten komprimiert speichern.
 
-Sichere Formate trennen statische Metadaten von rohen numerischen Bytes. `synop-io` implementiert sowohl das offizielle **Safetensors v1** als auch **GGUF v3** direkt in reinem Rust — ohne externe Crates und ohne Skript-Interpreter.
+---
+
+## 2. Auftretende Probleme und Lösungsansatz von SynOP
+
+Gewichts-Loader scheitern in der Praxis vor allem an 3 Stellen:
+
+1. **Sicherheitsrisiko durch Community-Checkpoints**: Von Plattformen wie Hugging Face heruntergeladene `.pt`/`.bin`-Dateien können schädliche `pickle`-Payloads verbergen. Umgehungsoptionen wie `weights_only=True` brechen bei älteren Versionen oder benutzerdefinierten Klassen leicht weg.
+2. **Speicherbeschädigung durch manipulierte oder defekte Binär-Header**: Abgeschnittene Dateien, `u64`-Längenüberläufe, invertierte Offsets (`start > end`), ungültiges UTF-8 oder Slices, die nicht zum Byte-Vielfachen ihres `dtype` passen (z. B. 5 Bytes für `F32`), verursachen Abstürze oder Fehlinterpretationen.
+3. **Vermischung von Formatladung und numerischer Validierung**: Überschreibt ein Parser `NaN`/`Inf` stillschweigend mit `0`, werden Fehler im Ausgangsmodell oder Quantisierungsschäden verschleiert und unauffindbar.
+
+SynOP löst dies über die deklarative Parsing-Schicht in `synop-io`:
+- **Kein Code-Ausführungspfad**: Nativ werden nur Safetensors v1 und GGUF v3 unterstützt, die ausschließlich Header (Name, Form, `dtype`, Offset) und rohe Zahlenbytes enthalten.
+- **Strikte Grenzprüfung ohne Abhängigkeiten**: Ein eigener rekursiver Abstiegsparser `JsonCursor` (`safetensors.rs`) und der Binärleser (`gguf.rs`) verzichten komplett auf externe JSON-Crates, prüfen jede Länge, jeden Offset, jede Ausrichtung und jedes Tag und liefern bei Verletzung sofort `IoError::InvalidFormat`.
+- **Saubere Verantwortungstrennung**: `synop-io` bewahrt Rohbits und garantiert Formatintegrität; explizite `is_finite()`-Prüfungen übernimmt die Konvertierungspipeline in `synop-translate`, und die Laufzeitüberwachung auf `NaN`/`Inf` erfolgt über das 4-Byte-Latch `DeviceNumericStatus` in `synop-compute`.
+
+---
+
+## 3. Kernarchitektur
 
 :::cards
-@card [MMAP] `MmapFile` (`synop-io/src/mmap.rs`)
-Öffnet Checkpoint-Dateien schreibgeschützt per POSIX-`mmap(PROT_READ, MAP_PRIVATE)` ohne externe Crates. Stellt ein unveränderliches `&[u8]`-Slice direkt aus dem OS-Page-Cache bereit, ohne Gigabyte an Gewichten auf den Heap zu kopieren.
-
-@card [SAFETENSORS] `safetensors.rs` (v1)
-Liest ein 8-Byte-Little-Endian-`header_len`, prüft UTF-8 sowie Grenzen und parst den JSON-Header mit einem minimalen Recursive-Descent-`JsonCursor`. Kontrolliert Offset-Reihenfolge und Teilbarkeit der Dtype-Bytegrößen (`% 4` für `F32`, `% 2` für `BF16`/`F16`).
-
-@card [GGUF] `gguf.rs` (v3)
-Parst die `llama.cpp`-GGUF-Magic (`b"GGUF"`), Versionen `2`–`3`, typisierte KV-Metadaten, Tensordeskriptoren und `general.alignment` (Standard `GGUF_DEFAULT_ALIGNMENT = 32`). Liefert Zero-Copy-`&[u8]`-Views über `GgufFile::tensor_bytes()`.
-
-@card [NUMERIK] Endlichkeitsgrenze
-`synop-io` prüft strikt binäre Formatgrenzen, UTF-8 und Ausrichtung und erhält die rohen Tensorbits. Explizite `is_finite()`-Prüfungen laufen in den Konfigurations-/Gewichtsprüfungen von `synop-translate`, während Laufzeit-`NaN`/`Inf`-Erkennung im `DeviceNumericStatus`-Latch (`synop-compute`) greift.
+- **`MmapFile` (`synop-io/src/mmap.rs`)** | Schreibgeschütztes POSIX-`mmap(PROT_READ, MAP_PRIVATE)` ohne externe Crates (Datei-Lese-Fallback auf Nicht-Unix-Systemen). Macht mehrgigabytegroße Checkpoints ohne Heap-Kopie zugänglich
+- **Safetensors v1 (`safetensors.rs`)** | Parsing und Schreiben von 8B LE `header_len` + UTF-8-JSON (`JsonCursor`) + Roh-Payload (`serialize_safetensors_with_metadata`, `load_safetensors`). Prüft Byte-Ausrichtung (`F32` `% 4`, `BF16`/`F16` `% 2`)
+- **GGUF v3 (`gguf.rs`)** | Parsing (`GgufFile`) und Erstellung (`GgufWriter`) mit `b"GGUF"`-Magic, Version `2`/`3`, KV-Metadaten-Tags (`0`–`12`), `general.alignment` (Standard `32B`) und quantisierten Tensoren (`Q4_0`/`Q8_0`/`Q4_K`/`Q5_K`/`Q6_K`/`IQ2_XXS`)
+- **Kopplung an die numerische Sicherheitsgrenze** | `synop-io` erhält Rohbits → `synop-translate` prüft `is_finite()` bei der Konvertierung → `DeviceNumericStatus` (4B `AtomicU32`) verriegelt `NaN`/`Inf` zur Laufzeit
 :::
 
 ```mermaid
 flowchart TD
-    subgraph FILE["Checkpoint-Datei auf dem Datenträger"]
-        ST["Safetensors v1 (.safetensors)<br/>8B u64 LE len + UTF-8 JSON + rohe Nutzdaten"]:::copper
-        GG["GGUF v3 (.gguf)<br/>'GGUF' + Ver. + KVs + Tensortabelle + ausgerichteter Blob"]:::copper
-    end
-
-    subgraph IO["synop-io Pure-Rust-Parser (0 externe Deps)"]
-        MM["MmapFile::open()<br/>PROT_READ | MAP_PRIVATE"]:::teal
-        SC["deserialize_safetensors()<br/>JsonCursor + Grenzen + % 4 / % 2 Prüfungen"]:::teal
-        GC["GgufFile::parse()<br/>Magic/Ver. + general.alignment (32B) + Grenzen"]:::teal
-    end
-
-    subgraph VER["Nachgelagerte Ausführung &amp; numerische Sicherheit"]
-        DT["DenseTensor-Upload<br/>(F32 / BF16 / F16 -&gt; F32)"]
-        TR["synop-translate-Prüfung<br/>is_finite() auf Konfiguration &amp; Gewichten"]
-        LAT["DeviceNumericStatus (4B AtomicU32)<br/>Laufzeit-NaN / +Inf / -Inf Latch"]
-    end
+    ST["Safetensors v1 (.safetensors): 8B Länge + JSON + Payload"]:::copper
+    GG["GGUF v3 (.gguf): GGUF-Magic + KV + Tensortabelle + 32B-Ausrichtung"]:::copper
+    MM["MmapFile::open() (PROT_READ | MAP_PRIVATE)"]:::teal
+    SC["deserialize_safetensors(): JsonCursor + Grenz- & Ausrichtungsprüfung"]:::teal
+    GC["GgufFile::parse(): Magic/Version + general.alignment(32B)"]:::teal
+    DT["DenseTensor-Upload (Zero-Copy-Slice-Ansicht)"]:::copper
+    TR["synop-translate: is_finite()-Prüfung von Konfiguration & Gewichten"]:::slate
+    LAT["DeviceNumericStatus (4B): Laufzeit-NaN/Inf-Latch"]:::slate
 
     ST --> MM
     GG --> MM
-    MM --> SC --> DT
-    MM --> GC -->|"tensor_bytes() Zero-Copy-Slice"| DT
+    MM --> SC
+    MM --> GC
+    SC --> DT
+    GC --> DT
     DT --> TR
     DT --> LAT
 ```
 
 ---
 
-## 2. Vergleich der Formatsicherheit
-
-Ein Checkpoint-Loader sollte jedes Byte auf dem Datenträger als nicht vertrauenswürdig betrachten. Fehlerhafte Offsets oder unbekannte Tags abzuweisen, schlägt die Ausführung versteckter Konstruktorfunktionen jederzeit.
+## 4. Unterschied zu herkömmlichen Ansätzen
 
 :::compare
-@col bad Python `pickle` / `torch.load`
-- Bettet eine stackbasierte Bytecode-VM (`REDUCE`, `GLOBAL`) ein, die beim Laden beliebigen Code ausführt.
-- Benötigt Python-Runtime und Objektrekonstruktion, bevor Tensorbytes inspiziert werden können.
-- Fördert Vollkopien auf dem Heap und undurchsichtige verschachtelte Objektgraphen.
-- Ohne externes Sandboxing unsicher für Community-Checkpoints.
-
-@col good Reines Rust Safetensors v1 &amp; GGUF v3 (`synop-io`)
-- Deklarative binäre Header enthalten nur Namen, Shapes, Dtypes und Byte-Offsets — null Codeausführung.
-- Weist abgeschnittene Dateien, ungültiges UTF-8, `u64`-Parse-Überläufe, umgekehrte oder zu große Offsets und falsch ausgerichtete Dtype-Slices ab.
-- Mappt Dateien schreibgeschützt über `MmapFile` (`MAP_PRIVATE | PROT_READ`) ohne externe Crate-Abhängigkeiten.
-- Erzwingt `general.alignment` (`32` Bytes Standard) und grenzgeprüfte `raw.get(start..end)`-Lesezugriffe in `GgufFile`.
+- **Python-`pickle` / `torch.load`** | Integriert eine Bytecode-VM (`REDUCE`, `GLOBAL`), die beim Laden beliebigen Code ausführen kann. Erfordert eine Python-Laufzeit sowie undurchsichtige Objektrekonstruktion und birgt beim Laden fremder Checkpoints hohe Sicherheitsrisiken.
+- **Reines Rust `synop-io` (Safetensors v1 · GGUF v3)** | Enthält 0 ausführbare Opcodes und 0 externe Crate-Abhängigkeiten. Auf einem schreibgeschützten `MmapFile` werden abgeschnittene Dateien, UTF-8-Fehler, Überläufe, invertierte Offsets und unausgerichtete Slices sofort mit `IoError::InvalidFormat` abgewiesen.
 :::
 
 ---
 
-## 3. Exakte Validierungsregeln in `synop-io`
-
-Beide Parser brechen frühzeitig mit `IoError::InvalidFormat` ab, bevor ein Tensor-Handle zurückgegeben wird.
+## 5. Ausführungsablauf und Zuordnung auf 6 Entwicklersprachen
 
 :::steps
-#### 1. Datei schreibgeschützt ohne Heap-Duplizierung mappen
-`load_safetensors()` öffnet den Checkpoint über `MmapFile::open()` und mappt Seiten unter Unix mit `PROT_READ | MAP_PRIVATE` (mit Fallback-Lesepfad auf Nicht-Unix-Zielen).
-
-#### 2. Safetensors-v1-Header, JSON-Schema und Byte-Teilbarkeit prüfen
-`deserialize_safetensors()` weist Dateien unter `8` Bytes ab, prüft `8 + header_len <= bytes.len()`, validiert UTF-8 und parst Einträge mit `JsonCursor` (überspringt `"__metadata__"`). Jeder Tensor muss `dtype`, `shape` und `data_offsets` mit `off.len() == 2`, `off[0] <= off[1]` und `end <= payload.len()` liefern.
-
-#### 3. GGUF-v3-Magic, Version, Metadaten-Tags und Ausrichtung prüfen
-`GgufFile::parse()` prüft die 4-Byte-Magic `b"GGUF"` und beschränkt Versionen auf `2` oder `3`. Es validiert jedes Metadaten-Wert-Tag (`0`–`12`), berechnet `numel` per `saturating_mul`, rundet `data_section_offset` auf `general.alignment` (Standard `32`) auf und bestätigt `data_section_offset <= raw.len()`.
-
-#### 4. Numerische Endlichkeitsprüfungen auf der richtigen Schicht anwenden
-`synop-io` schreibt `NaN`- oder `Inf`-Bytes innerhalb roher Gewichtsblobs nicht stillschweigend um. Konfigurations- und Übersetzungspipelines führen explizite `is_finite()`-Prüfungen in `synop-translate` aus, während die laufende Ausführung Anomalien über das 4-Byte-Latch `DeviceNumericStatus` in `synop-compute` überwacht.
+1. **Schreibgeschützt einbinden**: `load_safetensors()` oder `MmapFile::open()` öffnet die Datei und bindet sie mit `PROT_READ | MAP_PRIVATE` in den OS-Page-Cache ein.
+2. **Safetensors-v1-Header prüfen**: Es wird verifiziert, dass die Datei mindestens `8` Bytes umfasst, `8 + header_len <= bytes.len()` gilt und der Header gültiges UTF-8-JSON darstellt. Anschließend werden `dtype`, `shape`, `data_offsets` (`off.len() == 2`, `off[0] <= off[1]`, `end <= payload.len()`) und die Byte-Ausrichtung je Tensor geprüft.
+3. **GGUF-v3-Header und Ausrichtung prüfen**: Magic `b"GGUF"`, Version (`2` oder `3`), Metadaten-Tags (`0`–`12`), `numel` per `saturating_mul` sowie der auf `general.alignment` (Standard `32B`) aufgerundete Daten-Offset (`data_section_offset <= raw.len()`) werden validiert; `tensor_bytes()` liefert den Zero-Copy-Slice.
+4. **Quantisierung/Präzision zuordnen und weiterreichen**: `ggml_type_to_storage_format()` unterscheidet `Dense` (`F32`/`F16`/`BF16`) und Quantisierungsblöcke (`Q4_0`/`Q8_0`/`Q4_K`/`Q5_K`/`Q6_K`/`IQ2_XXS`), lädt auf das Gerät und führt die Finitheitsprüfung in Konvertierungs- und Laufzeitschicht fort.
+5. **Gleichwertiger Aufruf aus 6 Entwicklersprachen**: Checkpoint-Parsing, Serialisierung und `ParallelDataLoader` stehen über die C99-ABI (`synop_c_io.h`) in **Rust, Python (`synop.io`), TypeScript (`synop-node`), C99/C++20 (`synop/io.hpp`), C#/Unity (`SynOP.Io`) und Java 23 (`rs.synop.io`)** identisch bereit.
 :::
 
 ---
 
-## 4. Binäres Layout und unterstützte Dtype-Matrix
+## 6. Aktuelle Einschränkungen und Hinweise
 
-:::details Spezifikationen von Safetensors v1 &amp; GGUF v3 (`safetensors.rs` &amp; `gguf.rs`)
-| Format | Feld / Typ | Konstante / Regel | Verarbeitung in SynOP |
+- **Unterstützter Formatumfang**: Die Zero-Pickle-Parser in `synop-io` konzentrieren sich auf die offiziellen Formate Safetensors v1 und GGUF v2/v3. Ältere PyTorch-`.pt`/`.bin`-Dateien (pickle) werden nicht direkt gelesen, sondern grundsätzlich erst in der `synop-translate`-Pipeline in sicheres Safetensors konvertiert.
+- **Fallback auf Nicht-Unix-Systemen**: Unter Unix wird natives `PROT_READ | MAP_PRIVATE`-`mmap` verwendet; Nicht-Unix-Ziele fallen auf Standard-Dateipuffer zurück und beanspruchen beim Laden großer Checkpoints entsprechend Heap-Speicher.
+- **Behandlung von rohem `F16`**: In Safetensors v1 nutzen `F32` und `BF16` native Upload-Pfade, während `F16` je nach Plattform über den Decode-Pfad `F16::from_bits().to_f32()` laufen kann.
+
+---
+
+:::details Implementierungsspezifikation (Binärspezifikation für Safetensors v1 und GGUF v3)
+
+| Format | Feld / Typ | Konstante / Prüfregel | SynOP-Verarbeitung |
 | :--- | :--- | :--- | :--- |
-| Safetensors v1 | Header-Präfix | `8` Bytes LE `u64` | Weist `< 8` Bytes oder `8 + header_len > bytes.len()` ab. |
-| Safetensors v1 | Header-Rumpf | UTF-8-JSON-Objekt | Geparst durch abhängigkeitsfreies `JsonCursor`; überspringt `"__metadata__"`. |
-| Safetensors v1 | Tensor-Eintrag | `dtype`, `shape`, `data_offsets` | Prüft `off.len() == 2`, `off[0] <= off[1]`, `end <= payload.len()`. |
-| Safetensors v1 | `F32` / `BF16` / `F16` | Byte-Länge `% 4 == 0` / `% 2 == 0` | Lädt `F32` &amp; `BF16` nativ hoch; decodiert `F16` per `F16::from_bits().to_f32()` zu `F32`. |
-| GGUF v3 | Magic / Version | `b"GGUF"`, Version `2` oder `3` | Bricht bei Abweichung sofort mit `IoError::InvalidFormat` ab. |
-| GGUF v3 | Ausrichtung | `general.alignment` (Standard `32`B) | `data_section_offset = r.pos.div_ceil(alignment) * alignment`. |
-| GGUF v3 | `GGML_TYPE_F32` / `F16` / `BF16` | Tags `0`, `1`, `30` | Abgebildet auf `StorageFormat::Dense` (`F32`, `F16`, `BF16`). |
-| GGUF v3 | `GGML_TYPE_Q4_0` / `Q8_0` | Tags `2`, `8` (`32` Elem./Block) | `18` Bytes/Block (`Q4_0`), `34` Bytes/Block (`Q8_0`). |
-| GGUF v3 | `GGML_TYPE_Q4_K` / `Q5_K` / `Q6_K` | Tags `12`, `13`, `14` (`256` Elem./Block) | `144` / `176` / `210` Bytes pro Superblock. |
-| GGUF v3 | `GGML_TYPE_IQ2_XXS` | Tag `16` (`256` Elem./Block) | `66` Bytes pro Superblock; abgebildet auf `QuantScheme::GgufIq2Xxs`. |
+| Safetensors v1 | Header-Präfix | `8B` LE `u64` | Sofortige Ablehnung bei `< 8B` oder `8 + header_len > bytes.len()` |
+| Safetensors v1 | Header-Inhalt | UTF-8-JSON-Objekt | Abhängigkeitsfreies Parsing via `JsonCursor` (`"__metadata__"` übersprungen) |
+| Safetensors v1 | Tensor-Eintrag | `dtype`, `shape`, `data_offsets` | `off.len() == 2`, `off[0] <= off[1]`, `end <= payload.len()` |
+| Safetensors v1 | `F32` / `BF16` / `F16` | Länge `% 4 == 0` / `% 2 == 0` | `IoError::InvalidFormat` bei fehlender Ausrichtung |
+| GGUF v3 | Magic / Version | `b"GGUF"`, Version `2` oder `3` | `IoError::InvalidFormat` bei Abweichung |
+| GGUF v3 | Ausrichtung | `general.alignment` (Standard `32B`) | `data_section_offset = r.pos.div_ceil(alignment) * alignment` |
+| GGUF v3 | `GGML_TYPE_F32` / `F16` / `BF16` | Tags `0`, `1`, `30` | Abbildung auf `StorageFormat::Dense` |
+| GGUF v3 | `GGML_TYPE_Q4_0` / `Q8_0` | Tags `2`, `8` (`32` Elemente/Block) | `18B` (`Q4_0`) bzw. `34B` (`Q8_0`) pro Block |
+| GGUF v3 | `GGML_TYPE_Q4_K` / `Q5_K` / `Q6_K` | Tags `12`, `13`, `14` (`256` Elemente/Block) | `144B` / `176B` / `210B` pro Superblock |
+| GGUF v3 | `GGML_TYPE_IQ2_XXS` | Tag `16` (`256` Elemente/Block) | `66B` pro Superblock, `QuantScheme::GgufIq2Xxs` |
 :::

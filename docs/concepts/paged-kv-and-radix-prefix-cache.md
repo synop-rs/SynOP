@@ -1,96 +1,94 @@
 # `PagedKvPool` and `PrefixRadixCache`
 
 :::tldr
-- **Goal** | Understand why contiguous KV pre-allocation wastes 60–80% of VRAM and how SynOP combines `PagedKvPool` with `PrefixRadixCache` to share system prompts safely across concurrent requests.
-- **Pipeline** | `AdmissionRequest` -> `PrefixRadixCache::match_prefix_and_fork` -> `PagedKvBlockTable` (O(1) CoW lease) -> `PagedKvPool` -> `evict_lru_pages` (OOM priority `8`)
-- **Guarantee** | Pure inference (`synop-serve`, INV-5), collision-proof 4-tuple `RadixEdgeKey`, RAII DMA-pin sealing (`PageLeaseGuard` / `RadixEvictionGuard`), and fixed-layout POD receipts (`16B`/`32B`/`48B`/`64B`).
+- **Problem Solved** | When an LLM or multimodal inference server preallocates contiguous KV caches sized to the maximum context length per request, unused reservations and external fragmentation waste 60–80% of VRAM. Servers also suffer redundant prefills of identical system prompts, cross-contamination across LoRA/multimodal/quantized requests, and use-after-free crashes when evicting pages mid-DMA.
+- **Unified Design** | `synop-serve` separates the physical block pool (`PagedKvPool`, OOM priority `48`) from the logical page table (`PagedKvBlockTable`, 16B `KvPageEntry`), and pairs them with a 4-tuple isolated `PrefixRadixCache` (OOM priority `8`) and a hybrid recurrent state pool (`PagedStatePool`) to deliver zero-copy CoW sharing and DMA-safe eviction.
+- **Runtime & Language Support** | Scoped to inference serving (`synop-serve`), supporting FP8/INT4/MLA compressed KV layouts, speculative-decoding rollback (`KvRewindReceipt`), disaggregated Prefill-Decode transfer (`DisaggregatedKvTransferPort`), and equal support across **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23**.
 :::
 
 ---
 
-## 1. Block-Paged KV Memory and Shared Prefixes
+## 1. Key Terms to Know First
 
-Autoregressive serving stores past key and value vectors for every active sequence. Reserving one contiguous buffer sized for `max_seq_len` forces the allocator to leave most of VRAM empty or trapped in external fragmentation.
+- **KV Cache (Key-Value Cache)**: The GPU buffer holding Key and Value vectors from previous tokens during autoregressive decoding so attention does not recompute them. Under long contexts and large batches, the KV cache often consumes more VRAM than the model weights themselves.
+- **Internal / External Fragmentation**: Preallocating a contiguous `max_seq_len` buffer per request wastes unused tail capacity (**internal fragmentation**) and leaves non-contiguous gaps as requests finish at different times (**external fragmentation**), triggering OOM far below actual memory demand.
+- **Paged KV Memory (PagedAttention Style)**: Like OS virtual memory pages, logical token order is mapped non-contiguously onto fixed-size **physical blocks (`PagedBlockId`)**. Blocks are allocated one at a time only as a sequence grows, eliminating external fragmentation.
+- **Radix Prefix Cache**: Indexes shared prefixes across requests (system prompts, shared RAG documents) in a radix tree, reusing KV blocks via reference-counted **Copy-on-Write leases** instead of copying bytes.
+- **DMA Pin (`dma_pin_count`)**: A counter pinning a physical block so LRU eviction or rollback cannot free it while hardware is directly reading the block during Prefill-Decode transfer (RDMA/NVLink) or host offload.
+- **Hybrid Recurrent State (`PagedStatePool`)**: Mamba/SSM and linear-attention models keep fixed-size recurrent hidden states rather than per-token KVs. Supporting speculative-decoding rollback or beam/tree branching requires snapshot and CoW-fork semantics on those states as well.
 
-In `synop-serve`, SynOP splits physical KV storage from logical sequence order. `PagedKvPool` manages fixed-size physical blocks, and `PrefixRadixCache` indexes reusable prompt blocks so concurrent requests share identical system prompts without copying memory.
+---
+
+## 2. The Problem and SynOP's Approach
+
+Production inference serving typically breaks KV management in four places:
+
+1. **60–80% VRAM waste from contiguous preallocation**: Reserving a 32K-token buffer for a request that emits 128 tokens sharply slashes concurrent batch capacity.
+2. **Redundant prefill of shared system prompts**: Recomputing the same instructions and tool schemas from scratch for hundreds of users inflates TTFT (time to first token).
+3. **Cross-contamination in token-only prefix caches**: Even when two requests share identical text token IDs, differing LoRA adapters, image/audio inputs (`ModalityHash`), or KV quantization formats (`FP8`/`INT4`/`MLA`) yield completely different attention states. Matching on tokens alone causes **silent answer corruption**.
+4. **Use-after-free during async transfers or rollbacks**: Reclaiming blocks without checking DMA pins while a Prefill worker streams KV pages to a Decode worker—or while speculative decoding discards draft tokens (`truncate_to_tokens`)—leads to invalid reads or crashes.
+
+SynOP solves all four with a four-layer mechanism in `synop-serve`:
+- **Logical/physical separation**: Lazily allocates fixed-size pages through 16-byte `KvPageEntry` tables backed by `PagedKvPool`.
+- **4-tuple `RadixEdgeKey` isolation**: If any component of `(page_tokens, adapter_slot_id, 32B ModalityHash, quant_fingerprint)` differs, prefix matching stops immediately, preventing cross-contamination.
+- **Two-tier OOM reclamation priority**: Under memory pressure, idle `PrefixRadixCache` entries (`OOM_PRIORITY = 8`) are evicted first, protecting active sequences in `PagedKvPool` (`OOM_PRIORITY = 48`) until last.
+- **RAII DMA pins + deferred rewind**: `RadixEvictionGuard` and `dma_pin_count` lock in-flight blocks; if a rollback hits a pinned block, it marks `FLAG_DEFERRED_REWIND` and reclaims the block only once the DMA transfer completes.
+
+---
+
+## 3. Core Architecture
 
 :::cards
-@card [POOL] `PagedKvPool` (`core/kv.rs`)
-Manages real CPU/GPU `DenseTensor`-backed fixed-token blocks identified by 4-byte `PagedBlockId`. Supports `KvQuantKind` (`UnquantizedDense`, `Fp8E4M3Fn`, `Fp8E5M2`, `Fp8E4M3Fnuz`, `Int4SymmetricGroup`, `Int4AsymmetricGroup`, `MlaCompressedLatent`) and OOM ladder priority `48`.
-
-@card [TABLE] `PagedKvBlockTable` &amp; `KvPageEntry`
-Maps each sequence's logical token pages to physical blocks using exact 16-byte `#[repr(C)]` `KvPageEntry` records. Supports zero-copy `cow_fork()` and speculative rollback via `truncate_to_tokens()`, returning a 32-byte `KvRewindReceipt`.
-
-@card [RADIX] `PrefixRadixCache` (`core/prefix_radix.rs`)
-Indexes committed KV page blocks in a radix tree for cross-request prefix reuse and O(1)/page CoW lease forking. Runs at OOM recovery ladder priority `8` (reclaimed first before `PagedKvPool` priority `48`).
-
-@card [ISOLATION] `RadixEdgeKey` &amp; Guards
-Keys every edge on a 4-tuple: `(page_tokens, adapter_slot_id, mm_hash, quant_fingerprint)`. Blocks eviction of in-flight DMA pages using `PageLeaseGuard` and RAII `RadixEvictionGuard`, while exposing a 64-byte `PrefixCacheMetrics` snapshot.
+- **`PagedKvPool` (`core/kv.rs`)** | Physical page pool keyed by 4B `PagedBlockId` (`OOM_PRIORITY = 48`). Manages 7 KV layouts (`UnquantizedDense`, `FP8` E4M3/E5M2/FNUZ, `INT4`, `MlaCompressedLatent`) along with `dma_pin_count` and `ref_count`
+- **`PagedKvBlockTable` & `KvPageEntry`** | 16B `#[repr(C)]` logical-to-physical table entry. Supports zero-copy `cow_fork()` and speculative-decoding `truncate_to_tokens()` returning a 32B `KvRewindReceipt`
+- **`PrefixRadixCache` (`core/prefix_radix.rs`)** | Shared prefix tree keyed by 4-tuple `RadixEdgeKey` (`OOM_PRIORITY = 8`). Provides O(1) CoW lease forking per page, `RadixEvictionGuard`, and 64B `PrefixCacheMetrics`
+- **Extended Serving Layers (`state_and_online.rs`, `disagg.rs`, `offload_kv.rs`)** | Integrates `PagedStatePool` for hybrid SSMs, `DisaggregatedKvTransferPort` for Prefill-Decode disaggregation, `OffloadedSparseKvPrefetcher` for host offload prefetching, and `MultiLoraBatchDispatcher`
 :::
 
 ```mermaid
 flowchart TD
-    subgraph REQ["Concurrent Requests (Same System Prompt)"]
-        R1["Request A<br/>adapter 0 + System + User A"]:::copper
-        R2["Request B<br/>adapter 0 + System + User B"]:::copper
-        R3["Request C<br/>adapter 7 (LoRA) + System + User C"]:::copper
-    end
-
-    subgraph RADIX["PrefixRadixCache (OOM Priority 8)"]
-        KEY["4-Tuple RadixEdgeKey<br/>tokens + adapter_slot_id + 32B ModalityHash + quant_fingerprint"]:::teal
-        ROOT["Shared Prefix Node<br/>adapter 0 + System Blocks"]:::teal
-        ISO["Isolated Node<br/>adapter 7 + System Blocks"]:::teal
-        MET["PrefixCacheMetrics (64B POD)<br/>hit/miss tokens + evicted + dma_pin blocks"]:::teal
-    end
-
-    subgraph POOL["PagedKvPool (OOM Priority 48)"]
-        B0["Physical Block #12<br/>ref_count = 2 (Shared)"]
-        B1["Physical Block #19<br/>Private Tail (Req A)"]
-        B2["Physical Block #24<br/>Private Tail (Req B)"]
-        B3["Physical Block #31<br/>Isolated LoRA Block (Req C)"]
-    end
+    R1["Request A (adapter 0, shared system prompt)"]:::copper
+    R2["Request B (adapter 0, shared system prompt)"]:::copper
+    R3["Request C (adapter 7 LoRA, identical text)"]:::copper
+    KEY["4-tuple RadixEdgeKey: tokens + adapter_id + mm_hash + quant_fp"]:::teal
+    ROOT["Shared node (adapter 0)"]:::teal
+    ISO["Isolated node (adapter 7)"]:::slate
+    B0["Physical block #12 (ref_count = 2 shared)"]:::copper
+    B1["Physical block #19 (Request A private)"]:::slate
+    B2["Physical block #24 (Request B private)"]:::slate
+    B3["Physical block #31 (Request C LoRA isolated)"]:::slate
 
     R1 --> KEY
     R2 --> KEY
     R3 --> KEY
-    KEY -->|"adapter 0 hit"| ROOT
-    KEY -->|"adapter 7 isolated"| ISO
+    KEY --> ROOT
+    KEY --> ISO
     ROOT --> B0
     R1 --> B1
     R2 --> B2
     ISO --> B3
-    RADIX --> MET
 ```
 
 ---
 
-## 2. Why Contiguous Pre-Allocation Wastes 60–80% of VRAM
-
-Static serving engines size each request buffer to the model's maximum context length (for example, 4K or 32K tokens) up front. Real traffic mixes short queries, medium turns, and occasional long prompts, so most reserved slots stay zero-filled until the request finishes.
-
-Even when a dynamic allocator requests exact sizes on arrival, variable completion times punch non-contiguous holes across VRAM. Those gaps cannot serve a new long sequence, causing combined internal and external waste of 60–80%.
+## 4. Comparison with Conventional Approaches
 
 :::compare
-@col bad Contiguous Per-Sequence Pre-Allocation
-- Reserves `max_seq_len` bytes per request even if generation stops after 128 tokens.
-- Suffers 60–80% VRAM waste from unused tail reservations and variable-length fragmentation.
-- Recomputes identical system prompts separately for every concurrent user request.
-- Risks cross-tenant or cross-precision corruption if prefix caches hash only token IDs.
-
-@col good `PagedKvPool` + `PrefixRadixCache`
-- Allocates physical `PagedBlockId` pages lazily as tokens grow, eliminating external fragmentation.
-- Shares system prompts across requests via O(1)/page `match_prefix_and_fork()` CoW leases.
-- Isolates edges with 4-tuple `RadixEdgeKey` (`tokens`, `adapter_slot_id`, 32B `ModalityHash`, `quant_fingerprint`).
-- Respects `dma_pin_count` during eviction and marks pinned rewinds deferred via `FLAG_DEFERRED_REWIND`.
+- **Contiguous Preallocation / Token-Only Prefix Cache** | Reserving `max_seq_len` per request wastes 60–80% of VRAM. Servers either recompute system prompts on every request or risk leaking KV states across differing LoRA adapters, modalities, and precisions when hashing token IDs alone.
+- **`PagedKvPool` + `PrefixRadixCache`** | Allocates fixed-size blocks strictly as sequences grow, eliminating external fragmentation. The 4-tuple `RadixEdgeKey` enforces tenant, modality, and quantization isolation, while `dma_pin_count` and two-tier OOM priority (`8` vs `48`) guarantee safe eviction and rollback.
 :::
 
 ---
 
-## 3. Lifecycle: Prefix Hit, CoW Fork, Commit, and DMA-Safe Eviction
+## 5. Execution Flow and 6-Language Mapping
 
-When a request arrives, `PrefixRadixCache::match_prefix_and_fork()` walks the radix tree one full token page at a time. Each matched edge increments reference counts and returns a `PagedBlockLease` without copying KV bytes.
-
-If an incoming request carries a different LoRA `adapter_slot_id`, a different multimodal `ModalityHash`, or a different `KvBlockQuantDesc::quant_fingerprint()`, matching stops at the boundary. That guarantees zero cross-LoRA, cross-multimodal, or cross-precision KV poisoning.
+:::steps
+1. **Validate quantization layout and fingerprint**: `KvBlockQuantDesc` (48B) verifies that `page_size_tokens` is a power of two and computes the 32-bit `quant_fingerprint()`.
+2. **Lookup prefix and zero-copy fork**: `PrefixRadixCache::match_prefix_and_fork()` walks the tree using the 4-tuple `RadixEdgeKey`, bumping `PagedBlockLease` reference counts with zero KV copy and tagging matched pages `FLAG_SHARED_PREFIX`.
+3. **Allocate and commit new suffix pages**: Only the cache-miss suffix calls `PagedKvPool::alloc_block()` for prefill/decode; once a page fills completely, `insert_committed_prefix()` registers it in the radix tree.
+4. **Rollback, disaggregated transfer, and OOM eviction**: On speculative draft rejection, `truncate_to_tokens()` reclaims tail blocks immediately (or defers reclaim while pinned). In disaggregated Prefill-Decode setups, `DisaggregatedKvTransferPort` holds `dma_pin_count` during transfer. Under OOM pressure, `PrefixRadixCache` (`OOM_PRIORITY = 8`) evicts idle leaf pages with zero pins first.
+5. **Call identically from all 6 development languages**: `PagedKvPool`, `PrefixRadixCache`, `PagedKvBlockTable`, `KvBlockQuantDesc`, and `ContinuousBatchScheduler` are exposed over the C99 ABI (`synop_c_serve.h`) in **Rust · Python (`synop.serve`) · TypeScript (`synop-node`) · C99/C++20 (`synop/serve.hpp`) · C#/Unity (`SynOP.Serve`) · Java 23 (`rs.synop.serve`)**.
+:::
 
 ```mermaid
 sequenceDiagram
@@ -100,59 +98,46 @@ sequenceDiagram
     participant Table as PagedKvBlockTable
     participant Pool as PagedKvPool
 
-    Sched->>Radix: match_prefix_and_fork(tokens, adapter_id, mm_hash, quant)
-    alt Prefix Hit (same 4-tuple RadixEdgeKey)
+    Sched->>Radix: match_prefix_and_fork(tokens, adapter_id, mm_hash, quant_fp)
+    alt Prefix hit (matching 4-tuple RadixEdgeKey)
         Radix-->>Sched: PrefixMatchResult (matched_leases + node_id)
         Sched->>Table: attach_prefix_leases(matched_leases)
-    else Cache Miss (new suffix page)
-        Sched->>Pool: alloc_block() -&gt; PagedBlockLease
+    else Cache miss (new suffix)
+        Sched->>Pool: alloc_block()
         Pool-->>Table: append_private_leases(new_leases)
     end
-    Note over Radix,Pool: After prefill/decode commits a full page:
     Sched->>Radix: insert_committed_prefix(page_key, lease)
     Radix->>Pool: mark_prefix_cached(block_id, true)
-    Note over Radix,Pool: On memory pressure (OOM Priority 8 first):
-    Pool-->>Radix: try_reclaim_oom_bytes(target_bytes)
-    Radix->>Pool: can_evict_prefix_block(block_id)?
+    Pool-->>Radix: try_reclaim_oom_bytes(target_bytes) [OOM priority 8]
     alt active_seq_refs == 0 and dma_pin_count == 0
-        Radix->>Pool: Drop PagedBlockLease (returns block to free pool)
-    else DMA pinned
+        Radix->>Pool: Release PagedBlockLease (return to free pool)
+    else DMA pin held
         Radix-->>Radix: eviction_blocked_by_dma_pin_total += 1
     end
 ```
 
 ---
 
-## 4. Operational Guarantees and Eviction Order
+## 6. Current Limitations and Caveats
 
-:::steps
-#### 1. Validate quantization layout before caching
-`KvBlockQuantDesc::dense_f32` enforces power-of-two `page_size_tokens` and non-zero heads, head dimension, and layers. Its 32-bit `quant_fingerprint()` feeds directly into `RadixEdgeKey`.
-
-#### 2. Share read-only prefix blocks with CoW leases
-`PagedKvBlockTable::attach_prefix_leases()` records `KvPageEntry::FLAG_SHARED_PREFIX` on shared entries. Calling `cow_fork()` clones leases for branching sequences without duplicating VRAM pages.
-
-#### 3. Protect active DMA transfers from eviction
-`PagedBlockLease::acquire_dma_pin()` raises `dma_pin_count` for the duration of a host swap or disaggregated transfer. `evict_lru_pages()` skips any node sealed by `RadixEvictionGuard` or with a non-zero `dma_pin_count`.
-
-#### 4. Reclaim prefix cache before touching active pools
-Under OOM pressure, `PrefixRadixCache` (`OOM_PRIORITY = 8`) evicts idle LRU leaf pages first. Active `PagedKvPool` allocations (`OOM_PRIORITY = 48`) are only pressured after prefix recovery finishes.
-:::
+- **Page-boundary alignment**: `PrefixRadixCache` commits and shares strictly at fixed **complete-page (`page_size_tokens`) boundaries**. Any trailing partial page remains unshared in each request's private block.
+- **Disaggregated transfer backend**: The default `InProcessKvTransferBackend` in `exec/disagg.rs` validates cross-pool transfer within a single machine/process. Production multi-node RDMA or NVLink-over-IB transport plugs into the same `KvTransferBackend` trait.
+- **Host offload latency**: Pages evicted to CPU host memory via `OffloadedSparseKvPrefetcher` expose PCIe transfer latency on the next attention step unless pulled ahead with `schedule_lookahead_prefetch()`.
 
 ---
 
-## 5. Fixed-Layout POD and Constant Reference
+:::details Implementation Specification (Fixed-Layout PODs, Constants, and Core Type Matrix)
 
-:::details `synop-serve` KV Pool and Prefix Cache Matrix
-| Symbol | Size / Value | Purpose / Layout Guarantee |
+| Symbol | Size / Value | Purpose & Layout Guarantee |
 | :--- | :--- | :--- |
-| `PagedBlockId` | `4` bytes | `#[repr(transparent)]` `u32` physical page identifier in `PagedKvPool`. |
-| `PageLeaseKind` / `KvQuantKind` | `1` byte each | `#[repr(u8)]` DMA direction and KV precision discriminators. |
-| `KvPageEntry` | `16` bytes | `#[repr(C)]` page-table entry (`block_id`, `alloc_gen`, `filled_tokens`, `flags`, `swap_slot_id`). |
-| `KvRewindReceipt` | `32` bytes | `#[repr(C)]` speculative rollback receipt tracking immediate vs. deferred pinned pages. |
-| `KvBlockQuantDesc` | `48` bytes | `#[repr(C)]` layout and quantization descriptor producing `quant_fingerprint()`. |
-| `SeqLayerReady` | `64` bytes | `#[repr(C)]` Pure C99 POD notification delivered to `ContinuousBatchScheduler`. |
-| `PrefixCacheMetrics` | `64` bytes (`align 8`) | `#[repr(C)]` lock-safe snapshot of lookups, hit/miss tokens, evictions, and DMA-pin blocks. |
-| `PrefixRadixCache::OOM_PRIORITY` | `8` | First eviction tier in the 8-tier OOM recovery ladder. |
-| `PagedKvPool::OOM_PRIORITY` | `48` | Later recovery tier protected until idle prefix cache pages are reclaimed. |
+| `PagedBlockId` | `4B` | `#[repr(transparent)]` `u32` physical page identifier inside `PagedKvPool` |
+| `PageLeaseKind` / `KvQuantKind` | `1B` each | `#[repr(u8)]` DMA direction and 7 KV quantization discriminants (`Dense`, 3 `FP8`, 2 `INT4`, `MLA`) |
+| `KvPageEntry` | `16B` | `#[repr(C)]` page-table entry (`block_id`, `alloc_gen`, `filled_tokens`, `flags`, `swap_slot_id`) |
+| `KvRewindReceipt` | `32B` | Speculative rollback receipt tracking immediately freed and `FLAG_DEFERRED_REWIND` pinned pages |
+| `KvBlockQuantDesc` | `48B` | `#[repr(C)]` layout and quantization descriptor producing `quant_fingerprint()` |
+| `SeqLayerReady` | `64B` | Pure C99 `#[repr(C)]` POD notification delivered to `ContinuousBatchScheduler` |
+| `PrefixCacheMetrics` | `64B` (`align 8`) | Snapshot of lookup count, hit/miss tokens, evictions, and DMA-pin-blocked counts |
+| `PrefixRadixCache::OOM_PRIORITY` | `8` | Reclaims idle prefix pages first on the OOM recovery ladder |
+| `PagedKvPool::OOM_PRIORITY` | `48` | Shields active sequence blocks until prefix reclamation is exhausted |
+| `PagedStatePool` | — | CoW snapshot, rollback, and fork management for hybrid SSM/linear-attention recurrent states |
 :::

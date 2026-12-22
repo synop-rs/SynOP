@@ -1,63 +1,150 @@
-# Sequenz-Mixing- und Attention-Architekturen
+# Sequenz-Mixing und Attention-Architektur
 
 :::tldr
-- **Ziel** | Softmax/FlashAttention (`UniversalAttention`), $O(1)$-State Linear Attention (`LinearAttention`: `StandardLinear`/`RetNet`/`GLA`/`Mamba2Ssd`/`DeltaNet`/`GDN`/`GDN-2`/`KDA`), State-Space-Modelle (`SsmBlock`) sowie Vision-/Multimodal-/3D-Attention (`Swin`/`Axial`/`MSDeformAttn`/`MMDiT`/`AudioVisualSync`/`IPA`/`Triangle`) unter dem einheitlichen `SequenceMixer`-SPI zusammenführen.
-- **Pipeline** | `SequenceMixer` (`UniversalAttention` · `LinearAttention` · `SsmBlock` · `HybridSequenceBlock`) -> `rope`/`MultiAxisRope`/`RelativeBias2D` -> `FlashAttnTileConfig` / `linear_attention_recurrence` / `ssm_scan` / `RingAttentionCp` / `UlyssesAllToAllCp`
-- **Garantie** | $O(S)$ HBM-Speicher für Softmax durch Online-Softmax-Tiling, $O(1)$-Rekurrenzzustand für Linear Attention & SSM, geräteresidente 0-D2H-Ausführung auf den Kernpfaden und null stille RoPE-Layout-Abweichungen.
+- **Gelöstes Problem** | Der `HBM`-Speicher- und KV-Cache-Engpass der `S × S`-Softmax-Attention, `RoPE`-Layout-Diskrepanzen sowie die architekturelle Fixierung von Sequenz-Mixern auf autoregressive LLM-Softmax-Attention.
+- **Integriertes Design** | Unter dem **`SequenceMixer`-SPI** vereint SynOP **Softmax-Attention (`UniversalAttention`) · lineare `O(1)`-Zustands-Attention (`LinearAttention`, 8 Varianten) · Zustandsraummodelle (`SsmBlock`)** als gleichwertige Bausteine und ergänzt **Vision-, Multimodale- und 3D-Geometrie-Attention (`spatial_attn.rs` · `multimodal_gen.rs` · `bio_attn.rs`)** als komposierbare Blöcke.
+- **Laufzeit · Sprachunterstützung** | Der Softmax-Pfad senkt den `HBM`-Bedarf per getiltem Online-Softmax von $O(S^2) \to O(S)$ und spart KV-Speicher über `GQA`/`MLA`; lineare Attention und `SSM` halten den Inferenz-Zustand konstant auf $O(1)$. Sowohl die Kern-Mixer (`UniversalAttention` · `LinearAttention` · `HybridSequenceBlock` · `SsmBlock`) als auch 10 Domänen- und multimodale Generierungsblöcke (`SwinWindowAttention` · `AxialAttention` · `MMDiTBlock` · `AudioVisualSyncBlock` · `CausalConv3d` · `ConvTranspose1d` · `SnakeActivation` · `TriangleAttention` · `TriangleMultiplicativeUpdate` · `InvariantPointAttention`) laufen über dieselbe ABI in **6 Host-Sprachen (Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23/Kotlin)**.
 :::
 
 ---
 
-## 1. Drei Säulen moderner Transformer-Attention
+## 1. Wichtige Grundbegriffe vorab
 
-Standard-Attention materialisiert die vollständige $S \times S$-Score-Matrix im langsamen High-Bandwidth Memory (HBM). Bei langen Sequenzen dominiert der Speicherverkehr — nicht die Gleitkommarechnung — die Laufzeit.
+- **Sequenz-Mixer (Sequence Mixer)**: Oberbegriff für Schichten, die Informationen zwischen Token, Patches, Frames oder Atomen austauschen. Dazu gehören neben klassischer Softmax-Attention auch **lineare Attention**, **Zustandsraummodelle (`SSM`)** sowie **räumliche und geometrische Attention**.
+- **`HBM` vs. `SRAM` und Online-Softmax (`LSE`)**: Der Geschwindigkeitsunterschied zwischen großem, relativ langsamem **`HBM`** (zweistellige GB) und kleinem, sehr schnellem On-Chip-**`SRAM`** (zwei- bis dreistellige KB) ist der Hauptengpass der Softmax-Attention. **Online-Softmax (`FlashAttention`)** vermeidet das Ausschreiben der gesamten Score-Matrix in `HBM`, indem es `br × bc`-Tiles in `SRAM` lädt und Maximum `m` sowie Normierungssumme `l` inkrementell korrigiert. Mit dem Zeilenwert **`LSE = m + ln(l)`** lassen sich Split-, Ring- und Prefix-Teilergebnisse verlustfrei zusammenführen.
+- **`MHA` / `GQA` / `MQA` / `MLA`**:
+  - **`MHA` / `GQA` / `MQA`**: Projektionsarten, bei denen `Q`-Heads `K/V`-Heads 1:1 (`MHA`), gruppenweise (`GQA`, $g = H_q / H_{kv}$) oder alle gemeinsam (`MQA`) nutzen.
+  - **`MLA` (Multi-Head Latent Attention)**: Wie in `DeepSeek-V2/V3/R1` werden `Q` und `KV` in einen niedrigdimensionalen latenten Raum komprimiert und bei Bedarf rekonstruiert, was den KV-Cache erheblich verkleinert.
+- **Lineare Attention und Delta-Regel (`DeltaNet` / `GDN` / `KDA` / `Mamba-2 SSD`)**: Sequenz-Mixer ohne Softmax, die einen festen Matrixzustand $S_t \in \mathbb{R}^{D_k \times D_v}$ rekurrent aktualisieren und so **Zeitkomplexität $O(T)$ sowie Inferenzspeicher $O(1)$** erreichen. Sie gliedern sich in additive Varianten (`StandardLinear`·`RetNet`·`GLA`·`Mamba-2 SSD`) und die **Householder-Delta-Regel** (`DeltaNet`·`GDN`·`GDN-2`·`KDA`), die alte Inhalte gezielt löscht und überschreibt.
+- **Zustandsraummodell (`SSM`, State Space Model)**: Verarbeitet lange Sequenzen in linearer Zeit über die Zustandsgleichungen $h_t = \bar{A}_t h_{t-1} + \bar{B}_t x_t$, $y_t = C_t h_t$ in einem Zustandsvektor fester Größe (`Mamba` / `Mamba-2`).
+- **`RoPE` / `M-RoPE` / `ALiBi` / `RelativeBias2D`**:
+  - **`RoPE`**: Rotiert Paarungen im Head-Vektor positionsabhängig. **Meta `interleaved`** paart `(2i, 2i+1)`, **HF/NeoX `split-half`** paart `(i, i + D/2)`.
+  - **`M-RoPE` (`MultiAxisRope`)**: Teilt `head_dim` auf die drei Achsen `(t, h, w)` für Video- und Multimodalkoordinaten auf.
+  - **`ALiBi`** addiert einen distanzproportionalen negativen Bias, **`RelativeBias2D`** eine lernbare Bias-Tabelle für relative 2D-Koordinaten `(Δy, Δx)` innerhalb eines Fensters.
+- **Domänenspezifische Attention (Vision · Multimodale Generierung · 3D-Geometrie)**:
+  - **Swin Window / Axial / Deformable (`MSDeformAttn`)**: Reduziert die $O((HW)^2)$-Kosten auf 2D/3D-Gittern durch lokale Fenster (`W-MSA`/`SW-MSA`), Achsenzerlegung (Zeile, Spalte, Zeit) oder lernbares Multi-Scale-Sampling.
+  - **`MMDiT` & Audio-Video-Synchronisierung**: Bild-/Video-/Audio-Stream und Bedingungs-Stream behalten eigene `AdaLN-Zero`-, `QKV`- und `QK-RMSNorm`-Parameter und führen über die verketteten Sequenzen gemeinsame bidirektionale Attention aus (`SD3`/`Flux`/`Veo`).
+  - **`IPA` (Invariant Point Attention) & Triangle Attention**: Kombiniert bei der Proteinfaltung (`AlphaFold2/3`·`RFdiffusion`) 3D-Punktabstände im starren Frame $T_i = (R_i, t_i)$ jedes Residuums mit Dreieckskonsistenz im 2D-Pair-Tensor für **`SE(3)`-invariante** Attention.
 
-SynOP kombiniert drei Techniken, um Speicherbandbreite zu senken und Gewichte portabel zu halten: **FlashAttention Online-Softmax-Tiling**, **Grouped-Query Attention (GQA/MQA)** und **Rotary Positional Embeddings (RoPE)**.
+---
+
+## 2. Verallgemeinerter Designraum für Sequenz-Mixing & Attention: 6 orthogonale Achsen
+
+Die klassische LLM-Kombination `Causal + GQA + 1D RoPE + FlashAttention` ist nur **ein Punkt** im Designraum. Um Sprach- und Hybrid-Langkontextmodelle (`Qwen3-Next`/`Kimi-Linear`/`Jamba`), Vision (`Swin`/`ViT`/`Deformable DETR`), multimodale Generierung (`SD3`/`Flux`/`Sora`/`Veo`/`Conformer`) und Proteinfaltung (`AlphaFold2/3`) einheitlich abzubilden, zerlegt SynOP den Raum in **6 orthogonale Achsen**.
+
+| Designachse | Typische Verfahren | SynOP-Implementierung und Ausführungspfad |
+| :--- | :--- | :--- |
+| **1. Sequenz-Mixer-Familie (`SequenceMixer`-SPI)** | **Softmax Attention**, **Lineare Attention (8 Varianten)**, **SSM (`Mamba`)**, **Hybrid-Stacks** | **Implementiert (0 D2H)** — `UniversalAttention`, `LinearAttention` (`StandardLinear`/`RetNet`/`GLA`/`Mamba2Ssd`/`DeltaNet`/`GDN`/`GDN-2`/`KDA`), `SsmBlock` (`ssm_scan`), `HybridSequenceBlock` (`linear_attn.rs` · `specialized.rs`) |
+| **2. Verbindungstopologie (Maske)** | Causal, Bidirectional, Sliding-Window, Cross-Attention, Block-Diffusion, Hybrid Prefix | **Implementiert (0 D2H)** — `6` `AttentionMaskMode`-Varianten (`universal_attn.rs`, Device-resident `sdpa`/`block_diffusion_attn_fwd`/`general_sdpa`) |
+| **3. Positionskodierung** | None, 1D RoPE, **3D M-RoPE**, **ALiBi**, **2D-Relativ-Bias** | **Implementiert (0 D2H)** — `5` `PositionEncodingKind`-Varianten (`universal_attn.rs`, vollständig Device-resident inkl. `apply_multiaxis_rope` · `RelativeBias2D`) |
+| **4. Projektion · Zustandskompression** | MHA, GQA, MQA, **MLA** (Low-Rank-Latent-KV), **rekurrenter $O(1)$-Zustand** | **Implementiert (0 D2H)** — `StandardGqa`, `MultiHeadLatent` + `absorbed_mla_paged_attention`, `LinearAttention` / `SsmBlock` `init_state → final_state` |
+| **5. Vision · Multimodal · 3D-Geometrie** | **Swin**, **Axial (2D/3D)**, **MSDeformAttn**, **MMDiT**, **Audio-Visual Sync**, **AlphaFold `IPA` / Triangle** | **Implementiert** — `spatial_attn.rs`, `multimodal_gen.rs`, `bio_attn.rs` (`Axial`·`MMDiT`·`AVSync`·`TriangleMult`·`TriangleAttn`·`Conformer`·`Swin` 0 D2H Device-resident; `IPA`·`ConvTranspose3d` per Multi-Core-Threadpool parallelisiert) |
+| **6. Hardware-Tiling · Verteilte Ausführung** | `FlashAttention`-Tiling, `Varlen`, `PagedAttention`, `Cascade LSE`, **Ring / Ulysses CP** | **Implementiert (0 D2H)** — `FlashAttnTileConfig`, `flash_attn_varlen`, `paged_attention_splitk`, `cascade_merge_lse`, `ExternalFlashAttnPort`, `RingAttentionCp`·`UlyssesAllToAllCp` (`synop-dist/src/parallel.rs`) |
+
+---
+
+## 3. Kernarchitektur
 
 :::cards
-@card [TILING] FlashAttention (`flash_attn_port.rs`)
-Kachelt $Q$ nach `br` und $K,V$ nach `bc` im schnellen SRAM/Shared Memory, sodass die $S \times S$-Matrix nie den HBM erreicht. Wählt generationsspezifische Zeitpläne über `FlashAttnTileConfig` (`Fa1Tiled`, `Fa2WarpMma`, `Fa2Sm120BlockScaled`, `Fa3HopperWgmmaTma`, `Fa4BlackwellTcgen05Tmem`).
+@card [Gleichrangiges SPI] `SequenceMixer` · `HybridSequenceBlock` (`linear_attn.rs`)
+Abstrahiert `SoftmaxAttention` (`UniversalAttention`), `LinearAttention` (8 Varianten + Layer-1-CPU/CUDA-Kernel `linear_attention_recurrence`) und `StateSpaceModel` (`SsmBlock` + CPU/CUDA-Kernel `ssm_scan`) hinter einem einzigen `Arc<dyn SequenceMixer>`, sodass Hybrid-Backbones wie `3:1 GDN:GQA`, `3:1 KDA:MLA` oder `Jamba` ohne Codeänderungen kombiniert werden können.
 
-@card [SERVING] GQA & PagedAttention (`serving_attn.rs`)
-Teilt weniger KV-Heads ($H_{kv}$) über mehrere Query-Heads ($H_q$ mit `h_q % h_kv == 0`). `paged_attention_splitk` ergänzt Split-K-FlashDecoding mit exakter FP32-Online-Softmax- und Log-Sum-Exp-(LSE)-Reduktion über nicht zusammenhängende KV-Seiten.
+@card [Universelle Softmax-Attention] `UniversalAttention` (`universal_attn.rs`)
+Führt `6` `AttentionMaskMode` × `5` `PositionEncodingKind` × `2` `AttentionProjectionKind` **0-D2H Device-resident** aus und integriert QK-RMSNorm, Logit-Soft-Capping sowie die `RelativeBias2D`-Tabelle.
 
-@card [RAGGED] Varlen & Cascade (`serving_attn.rs`)
-`flash_attn_varlen` packt Sequenzen variabler Länge ohne Padding über `cu_seqlens_q`/`cu_seqlens_k`. `cascade_merge_lse` führt geteilte Präfix- und Suffix-Blöcke über zweistufige LSE-Mathematik exakt zusammen.
+@card [Multimodal · Raum · 3D-Geometrie] `spatial_attn.rs` · `multimodal_gen.rs` · `bio_attn.rs`
+Bietet Vision (`SwinWindowAttention`·`AxialAttention`·`MSDeformAttn`), Bild-/Video-/Audio-Generierung (`MMDiTBlock`·`AudioVisualSyncBlock`·`CausalConv3d`·`ConvTranspose1d/3d`·`PatchEmbed3d`·`SnakeActivation`) und Proteinfaltung (`InvariantPointAttention`·`TriangleAttention`·`TriangleMultiplicativeUpdate`·`fape_loss`).
 
-@card [POSITION] RoPE & Layout-Übersetzung
-`synop-compute::ops::rope` berechnet NeoX-Split-Half-Rotationen auf `[B, H, S, D]` (`D` gerade). `synop-translate` stellt `rope_interleaved_to_half_f32` und `rope_half_to_interleaved_f32` bereit, um Meta-Checkpoints sauber zu permutieren.
+@card [Tiling · Serving · Verteiltes CP] `flash_attn_port.rs` · `serving_attn.rs` · `synop-dist`
+Bindet über `FlashAttnTileConfig` und `ExternalFlashAttnPort` generationsspezifische `br × bc`-Tiles sowie externe Kernel an und verarbeitet ultralange Sequenzen verteilt mit `flash_attn_varlen`, `paged_attention_splitk`, `cascade_merge_lse`, `RingAttentionCp` und `UlyssesAllToAllCp`.
 :::
 
 ```mermaid
 flowchart TD
-    subgraph IN["Attention-Eingaben"]
-        QKV["Q [B, H_q, S, D], K/V [B, H_kv, S, D]<br/>GQA-Gruppe g = H_q / H_kv"]:::copper
-        PERM["Gewichtslader (synop-translate)<br/>rope_interleaved_to_half_f32()"]:::copper
+    subgraph SPI["Gleichrangige SequenceMixer-Schicht (Arc<dyn SequenceMixer>)"]
+        SOFT["SoftmaxAttention<br/>UniversalAttention (6 Masken × 5 Positionen × 2 Projektionen)"]:::copper
+        LIN["LinearAttention (O(1)-Zustand, 8 Varianten)<br/>Standard · RetNet · GLA · Mamba2SSD · DeltaNet · GDN · GDN2 · KDA"]:::copper
+        SSM["StateSpaceModel (O(1)-Zustand)<br/>SsmBlock (ssm_scan CPU/CUDA)"]:::copper
     end
 
-    subgraph ATTN["synop-compute Attention-Pfad"]
-        ROPE["rope() — NeoX Split-Half<br/>theta, pos_offset, [B, H, S, D]"]:::teal
-        TILE["FlashAttnTileConfig::for_profile()<br/>BR x BC SRAM-Kacheln + Online-Softmax"]:::teal
-        PAGED["paged_attention_splitk()<br/>F32 / INT8 / FP8_E4M3FN KV-Seiten"]:::teal
+    subgraph DOMAIN["Domänenspezifische Attention- und Generierungsblöcke"]
+        SPAT["Vision / Raum (spatial_attn.rs)<br/>SwinWindow · Axial(2D/3D) · MSDeformAttn"]:::teal
+        MM["Multimodale Generierung (multimodal_gen.rs)<br/>MMDiT · AudioVisualSync · CausalConv3d · PatchEmbed3d"]:::teal
+        BIO["3D-Geometrie / Protein (bio_attn.rs)<br/>IPA (SE(3)-invariant) · TriangleMult · TriangleAttn"]:::teal
     end
 
-    subgraph OUT["Exakte Ausgabe &amp; Reduktion"]
-        LSE["Pro Kachel (m, l, O) &amp; LSE-Merge<br/>O = sum(alpha_i * O_i)"]
+    subgraph EXEC["Ausführung · Tiling · Verteilte Parallelisierung (Layer 1 & synop-dist)"]
+        L1["sdpa / block_diffusion_attn / linear_attention_recurrence / ssm_scan"]:::teal
+        DIST["RingAttentionCp · UlyssesAllToAllCp · cascade_merge_lse"]:::teal
+        SERV["flash_attn_varlen · paged_attention_splitk · ExternalFlashAttnPort"]:::teal
     end
 
-    PERM --> ROPE
-    QKV --> ROPE
-    ROPE --> TILE --> LSE
-    ROPE --> PAGED --> LSE
+    SOFT & LIN & SSM --> L1
+    SPAT & MM & BIO --> L1
+    L1 --> DIST & SERV
 ```
 
 ---
 
-## 2. FlashAttention: Online-Softmax-Tiling
+## 4. Unterschied zu herkömmlichen Ansätzen
 
-Naive skalierte Dot-Product-Attention benötigt zwei Durchläufe über die Score-Zeile: einen für das Zeilenmaximum $m$ und einen zum Normieren von $\exp(s_j - m)$. FlashAttention verschmilzt beide zu einem einzigen Streaming-Durchlauf über Key-/Value-Kacheln $(K_t, V_t)$.
+:::compare
+@col bad Softmax-LLM-Annahme + fragmentierte Domänen-Engines
+- Die Materialisierung der `[B, H, S, S]`-Attention-Matrix in `HBM` lässt den Speicherbedarf mit $O(S^2)$ explodieren; der KV-Cache wächst linear mit der Kontextlänge.
+- Unterschiedliche Schnittstellen für Softmax-, lineare Attention (`DeltaNet`/`GDN`) und `SSM` (`Mamba`) erzwingen für Hybrid-Architekturen immer neue Inferenz- und Cache-Pfade.
+- Vision (`Swin`/`Axial`/`Deformable`), Multimodal (`MMDiT`) und Proteine (`IPA`/`Triangle`) werden in getrennten Attention-Stacks gepflegt.
+- Vermischte Meta-`interleaved`- und HF-`split-half`-`RoPE`-Layouts zerstören still die Genauigkeit ohne Fehlermeldung.
 
-Für jede Kachel mit skalierten Logits $S_t = Q_i K_t^\top / \sqrt{d}$ führt der Kernel ein laufendes Maximum $m$, den Normierungsfaktor $\ell$ und den unnormierten Ausgabe-Akkumulator $\tilde{O}$ mit:
+@col good SynOP `SequenceMixer`-Integration + kombinierbares 6-Achsen-Design
+- Softmax (`UniversalAttention`), `O(1)`-lineare Attention (`LinearAttention`, 8 Varianten) und `SSM` (`SsmBlock`) sind über das gemeinsame `SequenceMixer`-SPI und `HybridSequenceBlock` frei austauschbar und mischbar.
+- Der Softmax-Pfad bleibt dank `br × bc`-Tiling und `LSE`-Merging (`cascade_merge_lse`, `RingAttentionCp`) bei $O(S)$ in `HBM`, während lineare Attention und `SSM` lange Kontexte in einem `O(1)`-Zustand halten.
+- Vision-, Multimodale- und 3D-Geometrie-Module teilen dieselben Device-residenten Layer-1-Operatoren (`sdpa`/`matmul`/`permute_nd`).
+- Die Konverter `rope_interleaved_to_half_f32` / `rope_half_to_interleaved_f32` verhindern `RoPE`-Layout-Verwechslungen.
+:::
+
+---
+
+## 5. Ausführungsablauf
+
+:::steps
+#### 1. Passenden Sequenz-Mixer oder Domänenblock wählen
+Für exakten globalen Zugriff dient `UniversalAttention` (Softmax), für ultralange Sequenzen mit $O(1)$-Speicher `LinearAttention` (`GDN`/`KDA`/`Mamba2Ssd`) oder `SsmBlock`, und für die Kombination beider Welten `HybridSequenceBlock` (z. B. im Verhältnis `3:1` linear:Softmax). Für Vision, Generierung und Proteine werden `SwinWindowAttention`, `AxialAttention`, `MMDiTBlock`, `AudioVisualSyncBlock`, `InvariantPointAttention` oder `TriangleAttention` eingebunden.
+
+#### 2. Positionskodierung und Checkpoint-`RoPE`-Layout angleichen
+1D-Sequenzen verwenden `Rope`, Video-/Multimodalmodelle `MultiAxisRope` (`3D M-RoPE`), 2D-Fenster `RelativeBias2D` und distanzbasierte Extrapolation `Alibi`. Meta-`interleaved`-Gewichte werden vor der Übergabe an NeoX-`split-half`-Kernel per `rope_interleaved_to_half_f32` (`synop-translate`) konvertiert.
+
+#### 3. Layer-1-Device-Kernel und Hardware-Tile-Schedule dispatchen
+Im Softmax-Pfad wählt `FlashAttnTileConfig::for_profile` anhand von `GpuArchProfile` den Schedule zwischen `Fa4BlackwellTcgen05Tmem` und `SdpaFallback`; lineare Attention und `SSM` gehen direkt auf die CPU-/CUDA-Kernel `linear_attention_recurrence` bzw. `ssm_scan`.
+
+#### 4. Serving-Packing und Multi-GPU-Context-Parallel-Merging
+Batches variabler Länge und Prefill laufen über `flash_attn_varlen`, autoregressives Decoding über `paged_attention_splitk` + `cascade_merge_lse`. Übersteigt die Sequenz den Speicher einer einzelnen GPU, verteilt `synop-dist` die Berechnung Device-resident über `RingAttentionCp` (Ring-KV-Rotation + `cascade_merge_lse`) oder `UlyssesAllToAllCp` (`AllToAll`-Transposition Sequenz↔Head).
+
+#### 5. Identischer ABI-Aufruf aus 6 Host-Sprachen
+Die Kern-Mixer werden über die C99-ABI (`synop_c_nn.h`) in Rust, Python (PyO3), TypeScript (Node-API), C99/C++20, C#/Unity und Java 23 (Panama FFM) mit identischen `variant`-Strings (`"standard"`, `"retnet"`, `"gla"`, `"mamba2_ssd"`, `"deltanet"`, `"gdn"`, `"gdn2"`, `"kda"`) und opaken Handles aufgerufen.
+
+| Host-Sprache | Softmax (`GQA`/`MLA`) · Linear (`O(1)`, 8 Varianten) · `SSM` | 10 Raum-, Multimodale- und 3D-Geometrie-Attention-Blöcke |
+| :--- | :--- | :--- |
+| **Rust** (`synop-nn`) | `UniversalAttention`, `LinearAttention`, `HybridSequenceBlock`, `SsmBlock` | `SwinWindowAttention`, `AxialAttention`, `MMDiTBlock`, `AudioVisualSyncBlock`, `CausalConv3d`, `ConvTranspose1d`, `SnakeActivation`, `TriangleAttention`, `TriangleMultiplicativeUpdate`, `InvariantPointAttention` |
+| **Python** (`synop.nn`) | `UniversalAttention`, `LinearAttention`, `HybridSequenceBlock`, `SsmBlock` | `SwinWindowAttention`, `AxialAttention`, `MMDiTBlock`, `AudioVisualSyncBlock`, `CausalConv3d`, `ConvTranspose1d`, `SnakeActivation`, `TriangleAttention`, `TriangleMultiplicativeUpdate`, `InvariantPointAttention` |
+| **TypeScript** (`synop-node`) | `NativeUniversalAttention`, `NativeLinearAttention`, `NativeHybridSequenceBlock`, `NativeSsmBlock` | `NativeSwinWindowAttention`, `NativeAxialAttention`, `NativeMmDiTBlock`, `NativeAudioVisualSyncBlock`, `NativeCausalConv3D`, `NativeConvTranspose1D`, `NativeSnakeActivation`, `NativeTriangleAttention`, `NativeTriangleMultiplicativeUpdate`, `NativeInvariantPointAttention` |
+| **C99** (`synop_c_nn.h`) | `synop_nn_universal_attn_*`, `synop_nn_linear_attn_*`, `synop_nn_hybrid_block_*`, `synop_nn_unary_ssm_block` | `synop_nn_swin_window_attn_*`, `synop_nn_axial_attn_*`, `synop_nn_mmdit_block_*`, `synop_nn_audiovisual_sync_*`, `synop_nn_causal_conv3d_*`, `synop_nn_conv_transpose1d_*`, `synop_nn_snake_activation_*`, `synop_nn_triangle_attn_*`, `synop_nn_triangle_mult_*`, `synop_nn_ipa_*` |
+| **C++20** (`synop/nn.hpp`) | `synop::nn::UniversalAttention`, `LinearAttention`, `HybridSequenceBlock`, `UnaryModule::ssm_block` | `synop::nn::SwinWindowAttention`, `AxialAttention`, `MMDiTBlock`, `AudioVisualSyncBlock`, `CausalConv3d`, `ConvTranspose1d`, `SnakeActivation`, `TriangleAttention`, `TriangleMultiplicativeUpdate`, `InvariantPointAttention` |
+| **C# / Unity** (`SynOP.Nn`) | `UniversalAttention`, `LinearAttention`, `HybridSequenceBlock`, `UnaryModule` | `SwinWindowAttention`, `AxialAttention`, `MMDiTBlock`, `AudioVisualSyncBlock`, `CausalConv3d`, `ConvTranspose1d`, `SnakeActivation`, `TriangleAttention`, `TriangleMultiplicativeUpdate`, `InvariantPointAttention` |
+| **Java 23 / Kotlin** (`rs.synop.nn`) | `AttentionModules.UniversalAttention`, `LinearAttention`, `HybridBlock` | `AttentionModules.SwinWindowAttention`, `AxialAttention`, `MMDiTBlock`, `AudioVisualSyncBlock`, `CausalConv3d`, `ConvTranspose1d`, `SnakeActivation`, `TriangleAttention`, `TriangleMultiplicativeUpdate`, `InvariantPointAttention` |
+:::
+
+---
+
+## 6. Aktuelle Einschränkungen und Hinweise
+
+- **Module ohne eigenen dedizierten CUDA-Kernel**: `UniversalAttention`, `LinearAttention`, `SsmBlock`, `MMDiTBlock`, `AudioVisualSyncBlock`, `AxialAttention`, `TriangleMultiplicativeUpdate`, `TriangleAttention`, `RingAttentionCp` und `UlyssesAllToAllCp` laufen vollständig im 0-D2H Device-residenten Pfad (CUDA + Multi-Core-CPU). `MultiScaleDeformableAttention` (`MSDeformAttn`), `InvariantPointAttention` (`IPA`) und `ConvTranspose3d` nutzen derzeit den Multi-Core-CPU-Threadpool bzw. Host-Core-Pfad; eigene fused CUDA-Kernel sind noch nicht ausgekoppelt.
+- **Verbleibende Module ohne FFI in anderen Host-Sprachen**: Die 10 oben aufgeführten Module sind in allen 6 Host-Sprachen per FFI verfügbar und verifiziert. `MultiScaleDeformableAttention` (`MSDeformAttn`), `ConvTranspose3d`, `PatchEmbed3d`/`Unpatchify3d` und `fape_loss` stehen aktuell nur in Rust (`synop-nn`) bereit.
+- **Eigenständiges `rope()` ist auf 1D `split-half` festgelegt**: Für 3D-Rotationen entlang `(t, h, w)` muss statt `synop-compute::ops::rope` der Pfad `PositionEncodingKind::MultiAxisRope` in `UniversalAttention` verwendet werden.
+
+---
+
+:::details Implementierungsspezifikation (Formeln · `LinearAttention`-/ `SSM`-Rekurrenz · `FlashAttnTileConfig`-Matrix)
+**1. Online-Softmax-Aktualisierung** ($\mathrm{LSE} = m + \ln \ell$):
 
 $$
 m_{\text{new}} = \max(m, \max(S_t)), \qquad
@@ -69,66 +156,42 @@ $$
 O = \tilde{O} / \ell
 $$
 
-Das Speichern des Skalars $\mathrm{LSE} = m + \ln \ell$ pro Zeile macht Attention über Partitionen hinweg assoziativ. Genau dieselbe Invariante trägt `paged_attention_splitk` und `cascade_merge_lse` in `serving_attn.rs`.
+**2. Rekurrenzgleichungen für lineare `O(1)`-Attention (`linear_attn.rs`) und `SSM` (`specialized.rs`)**:
 
-:::compare
-@col bad Naive materialisierte Attention + MHA
-- Schreibt die vollständige `[B, H, S, S]`-Attention-Matrix in den HBM und verbraucht $O(S^2)$ Speicher.
-- Dupliziert volle KV-Caches für jeden Query-Head ($H_{kv} = H_q$) und erschöpft VRAM beim Decode.
-- Polstert gemischte Prompt-Längen auf die längste Sequenz im Batch auf und verschwendet FLOPs.
-- Vermischt verschachteltes Meta-RoPE und HF-Split-Half-RoPE stillschweigend, was Logits ohne Absturz unbrauchbar macht.
-
-@col good FlashAttention + GQA + exaktes RoPE in SynOP
-- Streamt `br x bc`-Kacheln mit Online-Softmax durch SRAM und hält den HBM-Bedarf bei $O(S)$.
-- Erzwingt `h_q % h_kv == 0` für GQA/MQA-KV-Sharing und senkt den KV-Cache-Verkehr um den Faktor $H_q / H_{kv}$.
-- Packt unregelmäßige Batches über `cu_seqlens_q`/`cu_seqlens_k` und unterstützt direktes Dequantisieren von `Int8PerToken` / `Fp8E4M3PerToken`.
-- Explizite Konverter `rope_interleaved_to_half_f32` / `rope_half_to_interleaved_f32` garantieren Layout-Parität.
-:::
-
----
-
-## 3. Grouped-Query Attention (GQA/MQA) und RoPE-Layouts
-
-**Grouped-Query Attention** bildet jeden KV-Head $h_{kv}$ auf eine zusammenhängende Gruppe aus $g = H_q / H_{kv}$ Query-Heads ab. Mit $g = 1$ ergibt sich Multi-Head Attention (MHA); mit $H_{kv} = 1$ Multi-Query Attention (MQA).
-
-**Rotary Positional Embeddings (RoPE)** drehen Koordinatenpaare in jedem Head-Vektor um positionsabhängige Winkel, sodass Skalarprodukte den relativen Abstand $p - q$ codieren:
+- Additiver Zerfall (`RetNet` / `GLA` / `Mamba-2 SSD`):
 
 $$
-\theta_i = \text{base}^{-2i / D}, \qquad
+S_t = \operatorname{diag}(\alpha_t)\, S_{t-1} + \beta_t\, k_t v_t^\top, \qquad o_t = q_t^\top S_t
+$$
+
+- Householder-Delta-Regel (`DeltaNet` / `GDN` / `GDN-2` / `KDA`):
+
+$$
+S_t = \operatorname{diag}(\alpha_t)\, S_{t-1}\,(I - \beta_t k_t k_t^\top) + \beta_t\, k_t v_t^\top, \qquad o_t = q_t^\top S_t
+$$
+
+- Selektives Zustandsraummodell (`SsmBlock` / `ssm_scan`):
+
+$$
+h_t = \bar{A}_t \odot h_{t-1} + \bar{B}_t \odot x_t, \qquad y_t = C_t^\top h_t
+$$
+
+**3. `RoPE`-Rotation** ($\theta_i = \text{base}^{-2i / D}$):
+
+$$
 \begin{pmatrix} x'_a \\ x'_b \end{pmatrix} =
 \begin{pmatrix} \cos(p\theta_i) & -\sin(p\theta_i) \\ \sin(p\theta_i) & \cos(p\theta_i) \end{pmatrix}
 \begin{pmatrix} x_a \\ x_b \end{pmatrix}
 $$
 
-Die Paarindizes $(a, b)$ unterscheiden sich zwischen Frameworks — das Laden von Gewichten unter der falschen Konvention zerstört die Genauigkeit lautlos:
-- **Meta verschachtelt (interleaved)**: paart benachbarte Elemente $(2i,\; 2i+1)$, also $(\mathrm{re}_0, \mathrm{im}_0, \mathrm{re}_1, \mathrm{im}_1, \dots)$.
-- **HuggingFace / NeoX Split-Half**: paart $(i,\; i + D/2)$; das ist das native Layout von `synop-compute::ops::rope`.
+**4. `FlashAttnTileConfig`-Matrix (`flash_attn_port.rs`)**:
 
-:::steps
-#### 1. Hardwareoptimierte Attention-Generation wählen
-`FlashAttnTileConfig::for_profile` prüft `GpuArchProfile` und wählt `Fa4BlackwellTcgen05Tmem` (SM100), `Fa3HopperWgmmaTma` (SM90), `Fa2Sm120BlockScaled` (SM120), `Fa2WarpMma` (SM80+) oder `Fa1Tiled` / `SdpaFallback`.
-
-#### 2. RoPE-Q/K-Gewichte beim Laden prüfen oder permutieren
-Checkpoints im verschachtelten Meta-Format durchlaufen `rope_interleaved_to_half_f32` (verfügbar in `synop-translate`, `synop-ffi` und `synop-node`), bevor sie an NeoX-Split-Half-`rope()` übergeben werden.
-
-#### 3. Query-Heads auf geteilte KV-Seiten abbilden
-Im Decode liest `paged_attention_splitk` komprimierte physische KV-Blöcke über `block_tables` und `context_lens` und erzwingt `1 <= head_dim <= 256` sowie `h_q % h_kv == 0`.
-
-#### 4. Splits oder geteilte Präfixe mit exaktem LSE zusammenführen
-Bei `num_splits > 1` oder gemeinsamem Präfix-Cache kombiniert die Online-LSE-Reduktion Teilausgaben ohne jeden Approximationsfehler.
-:::
-
----
-
-## 4. Kachel-Zeitplan und Serving-Referenz
-
-:::details Generationsmatrix von `FlashAttnTileConfig` (`flash_attn_port.rs`)
-| Variante | Kachel (`br x bc`) | Warps / Stufen | Zentrale Hardware-Merkmale | Einsprungsymbol |
+| Variante | Tile (`br × bc`) | Warps / Stages | Zentrale Hardwarefunktion | Einstiegssymbol |
 | :--- | :--- | :--- | :--- | :--- |
-| `Fa4BlackwellTcgen05Tmem` | `128 x 128` | `8` / `4` | `TMA`, `tcgen05` TMEM, FP8/NVFP4 KV | `synop_fa4_blackwell_sm100_fwd` |
-| `Fa3HopperWgmmaTma` | `128 x 64` | `8` / `3` | `TMA`, Hopper `wgmma`, FP8 KV | `synop_fa3_hopper_async_fwd` |
-| `Fa2Sm120BlockScaled` | `64 x 64` | `4` / `2` | `TMA`, blockskalierte MMA, FP8/NVFP4 KV | `synop_fa2_sm120_blockscaled_fwd` |
-| `Fa2WarpMma` | `64 x 64` (SM80) / `64 x 32` | `4` / `2` | `cp.async`, Warp-MMA, optionales FP8 KV | `synop_fa2_warp_mma_smem_fwd` |
-| `Fa1Tiled` | `32 x 32` | `4` / `1` | Shared-Memory-Tiling | `synop_fa1_tiled_smem_fwd` |
-| `SdpaFallback` | `16 x 16` | `1` / `1` | Universeller Fallback | `synop_fa1_tiled_smem_fwd` |
+| `Fa4BlackwellTcgen05Tmem` | `128 × 128` | `8` / `4` | `TMA`, `tcgen05` TMEM, FP8/NVFP4 KV | `synop_fa4_blackwell_sm100_fwd` |
+| `Fa3HopperWgmmaTma` | `128 × 64` | `8` / `3` | `TMA`, Hopper `wgmma`, FP8 KV | `synop_fa3_hopper_async_fwd` |
+| `Fa2Sm120BlockScaled` | `64 × 64` | `4` / `2` | `TMA`, Block-Scaled MMA, FP8/NVFP4 KV | `synop_fa2_sm120_blockscaled_fwd` |
+| `Fa2WarpMma` | `64 × 64` (SM80) / `64 × 32` | `4` / `2` | `cp.async`, Warp MMA, optionales FP8 KV | `synop_fa2_warp_mma_smem_fwd` |
+| `Fa1Tiled` | `32 × 32` | `4` / `1` | Shared-Memory-Tiling | `synop_fa1_tiled_smem_fwd` |
+| `SdpaFallback` | `16 × 16` | `1` / `1` | Allgemeiner Fallback | `synop_fa1_tiled_smem_fwd` |
 :::

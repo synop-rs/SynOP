@@ -1,119 +1,149 @@
-# Que sont les typestates à la compilation et la sûreté numérique ?
+# États de tenseurs typés à la compilation et blocage de propagation `NaN`/`Inf`
 
 :::tldr
-- **Objectif** | Comprendre comment des typestates Rust de zéro octet, un verrou atomique de 4 octets et des jetons de gradient affines bloquent la corruption silencieuse par `NaN`/`Inf`.
-- **États** | `Unverified` -> `MaskSafe` (`-Inf` autorisé) -> `Finite` (ni `NaN`, ni `±Inf`) -> `VerifiedGrads<'a>`
-- **Coût** | Surcoût mémoire à l'exécution de `0 B` pour `PhantomData<M>` ; verrou unique `AtomicU32` sans blocage entre les frontières de pas.
+- **Problème résolu** | La propagation de valeurs non définies (`NaN`) ou infinies (`Inf`) vers les poids et les moments `AdamW` (`m`, `v`), compromettant définitivement l'entraînement.
+- **Chemin d'exécution** | Entrée non vérifiée (`Unverified`) -> sûre pour masque (`MaskSafe`) / strictement finie (`Finite`) -> drapeau de défaut sur 4 octets -> gradients vérifiés (`VerifiedGrads`) -> `step_verified`
+- **Coût d'exécution** | Surcoût mémoire des états : `0 B` ; au lieu d'arrêter le GPU à chaque opération, la vérification n'est effectuée qu'une seule fois à la frontière du pas d'optimisation.
 :::
 
 ---
 
-## 1. Qu'est-ce qu'un typestate Rust ?
+## 1. Terminologie essentielle à connaître
 
-Un **typestate** encode directement l'invariant d'exécution d'une valeur dans son paramètre de type à la compilation. Dans `synop-compute`, `TypedTensor<M>` enveloppe `DenseTensor` aux côtés de `PhantomData<M>` avec `#[repr(transparent)]`.
+Voici la définition exacte des notions techniques abordées dans ce document et la raison de leur apparition.
 
-Une assertion `const` à la compilation prouve `size_of::<TypedTensor<M>>() == size_of::<DenseTensor>()` pour les trois états. Le système de types rejette les appels invalides à la compilation sans allouer le moindre octet supplémentaire.
+- **`NaN` (Not a Number, valeur indéterminée)** : résultat en virgule flottante mathématiquement indéfini, tel que `0 / 0`, `√(-1)` ou `Inf - Inf`. Une fois apparu, toute addition ou multiplication avec un nombre valide continue de produire `NaN`.
+- **`Inf` (`+Inf` / `-Inf`, infini)** : dépassement positif au-delà de la valeur maximale représentable en `f32` (environ `3.4 × 10^38`, donnant `+Inf`), ou divergence négative telle que `log(0)` (`-Inf`). Dans l'attention, `-Inf` est volontairement injecté dans les masques pour dissimuler les tokens futurs.
+- **`FFI` (Foreign Function Interface, interface de fonctions étrangères)** : frontière permettant à d'autres langages comme Python, C++, C# ou Java d'appeler directement les fonctions du moteur SynOP écrit en Rust. Comme des règles de typage distinctes s'y croisent, des tableaux non vérifiés ou des valeurs invalides risquent d'y pénétrer facilement.
+- **Synchronisation hôte-périphérique** : opération où le CPU (hôte) interrompt son exécution pour attendre la fin des calculs du GPU (périphérique) afin de lire le résultat. L'exécuter après chaque opération casse constamment le pipeline GPU et effondre la vitesse d'entraînement.
+- **Moments d'optimiseur (`m`, `v`)** : tampons dans lesquels un optimiseur tel qu'`AdamW` accumule la moyenne (`m`) et la moyenne quadratique (`v`) des gradients passés. Dès qu'un `NaN` y pénètre, toutes les mises à jour ultérieures des poids restent figées à `NaN`.
+
+---
+
+## 2. Le problème et l'approche de SynOP
+
+Si un seul `NaN` ou `Inf` apparaît lors de la rétropropagation ou de l'attention et atteint directement l'optimiseur, il contamine définitivement les tampons `m`, `v` ainsi que l'ensemble des poids du modèle. À l'inverse, synchroniser l'hôte et le périphérique à chaque opération pour inspecter tous les éléments détruit le débit d'entraînement.
+
+Les unités de calcul CPU et GPU conformes à la norme IEEE-754 (standard international de représentation et de calcul des nombres réels) ne peuvent pas empêcher physiquement la **création** de `NaN`/`Inf` lors d'un `0 / 0` ou d'un débordement. SynOP établit donc trois barrières pour empêcher leur **propagation** vers les poids :
+
+1. **Distinction des états à la frontière d'entrée** : séparation par le système de types entre les valeurs provenant de sources externes, `FFI` ou checkpoints et les valeurs déjà vérifiées.
+2. **Enregistrement d'un drapeau de défaut de 4 octets en cours de pas** : au lieu d'interrompre chaque opération, seules l'apparition d'un défaut et l'étiquette de la première opération fautive sont accumulées.
+3. **Vérification en passe unique juste avant la mise à jour des poids** : le calcul de la norme L2 (racine de la somme des carrés des gradients) et la vérification de finitude sont fusionnés en un seul parcours ; en cas d'échec, le pas est annulé sans modifier les poids.
+
+---
+
+## 3. Les trois états d'un tenseur et le drapeau de défaut
+
+Deux tableaux `f32` identiques n'autorisent pas nécessairement les mêmes valeurs selon leur usage. SynOP gère cette distinction via trois états vérifiés à la compilation et un drapeau de 4 octets.
 
 :::cards
-@card [STATE] `Unverified` (Entrée)
-Enveloppe les tenseurs bruts provenant de la FFI, des checkpoints disque ou d'appelants externes via `TypedTensor::from_raw`. Ne peut pas entrer dans les kernels exigeant des valeurs finies avant promotion.
+@card [État 1] `Unverified` (entrée non vérifiée)
+Tenseur provenant tout juste d'une frontière `FFI`, d'un checkpoint sur disque ou d'un appelant externe. Il ne peut être passé à une opération réservée aux valeurs finies avant d'avoir été promu en `Finite` ou `MaskSafe` par une fonction de validation.
 
-@card [STATE] `MaskSafe` (Sans `NaN` / `+Inf`)
-Rejette `NaN` et `+Inf`, tout en autorisant `-Inf` pour les masques d'attention causaux et de padding. Construit directement avec `causal_mask_f32` ou `verify_mask_safe`.
+@card [État 2] `MaskSafe` (`NaN` et `+Inf` interdits, `-Inf` autorisé)
+Tenseur pouvant légitimement contenir `-Inf`, comme un masque causal ou de padding. `NaN` et `+Inf` sont bloqués ; lors du passage dans `softmax_mask_safe`, même une ligne entièrement composée de `-Inf` est assainie en probabilités `0.0` (évitant `0 / 0 = NaN`) et retournée en `Finite`.
 
-@card [STATE] `Finite` (Strictement fini)
-Prouvé exempt de `NaN`, `+Inf` et `-Inf` pour les poids, activations, pertes et tenseurs RL. S'élargit en `MaskSafe` à coût nul via `into_mask_safe`.
+@card [État 3] `Finite` (`NaN`, `+Inf` et `-Inf` tous interdits)
+Tenseur dont tous les éléments ont été vérifiés finis (poids, activations, pertes, récompenses RL). Il peut être passé sans copie à toute fonction attendant un `MaskSafe`.
 
-@card [LATCH] `DeviceNumericStatus` (`4 B`)
-Un unique `AtomicU32` suivant `FLAG_NAN` (bit 31), `FLAG_POS_INF` (bit 30), `FLAG_NEG_INF` (bit 29) et le premier `op_tag` (bits 0..=28). Évite les blocages hôte/périphérique par kernel.
+@card [Drapeau de défaut] `DeviceNumericStatus` (`4 B`)
+Drapeau de 4 octets qui enregistre sans synchronisation hôte-périphérique le type de défaut (`NaN`, `+Inf`, `-Inf`) et le numéro de la première opération fautive (`op_tag`). Il est lu puis remis à `0` une seule fois à la frontière du pas.
 :::
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Unverified: from_raw(DenseTensor)
-    Unverified --> Finite: verify_finite() [rejette NaN, +Inf, -Inf]
-    Unverified --> MaskSafe: verify_mask_safe() [rejette NaN, +Inf]
-    Finite --> MaskSafe: into_mask_safe() [élargissement à coût nul]
-    Finite --> Finite: add_finite() [vérification débordement]
+    [*] --> Unverified: FFI · Checkpoint · Entrée externe
+    Unverified --> Finite: verify_finite() (rejette NaN et ±Inf)
+    Unverified --> MaskSafe: verify_mask_safe() (rejette NaN et +Inf)
+    Finite --> MaskSafe: into_mask_safe() (coût nul)
+    Finite --> Finite: add_finite() (contrôle de débordement)
     MaskSafe --> MaskSafe: apply_additive_mask() / log_softmax_mask_safe()
-    MaskSafe --> Finite: softmax_mask_safe() [purifie les lignes -Inf]
+    MaskSafe --> Finite: softmax_mask_safe() (assainit une ligne tout -Inf en 0.0)
 ```
 
 ---
 
-## 2. Pourquoi les `f32` et `void*` bruts provoquent une corruption ML silencieuse
-
-Dans les API tensorielles standard, un masque causal contenant `-Inf`, un tenseur de poids valide et un gradient `NaN` corrompu partagent tous le même type à l'exécution. Une seule vérification oubliée propage `NaN` dans les tampons de momentum de l'optimiseur et gâche des heures d'entraînement.
-
-Vérifier chaque tenseur via une synchronisation hôte bloquante après chaque opération détruit le débit. SynOP sépare les contrats à la compilation de la vérification à l'exécution afin que les contrôles n'aient lieu qu'aux frontières de confiance et lors des validations de pas.
+## 4. Comparaison avec l'approche classique
 
 :::compare
-@col bad API tensorielles brutes `f32` / non typées
-- Les poids, les masques contenant `-Inf` et les tampons FFI non validés partagent un seul type.
-- Une vérification de masque ou de NaN oubliée échoue silencieusement jusqu'à ce que la perte affiche `nan` des milliers de pas plus tard.
-- `step(params, grads)` de l'optimiseur accepte des gradients empoisonnés sans résistance du compilateur.
-- Appeler `cudaDeviceSynchronize()` à chaque opération pour inspecter les valeurs bloque les pipelines GPU.
+@col bad API de tenseurs générique (type unique `f32`)
+- Les poids, les masques d'attention contenant `-Inf` et les tampons `FFI` non vérifiés partagent exactement le même type.
+- Un seul contrôle de masque ou de `NaN` oublié ne se manifeste que des milliers de pas plus tard sous forme de `loss=nan`.
+- `optimizer.step(params, grads)` accepte des gradients corrompus et pollue définitivement `m` et `v` dans `AdamW`.
+- Activer une synchronisation à chaque opération comme `detect_anomaly(True)` pour diagnostiquer bloque le pipeline GPU.
 
-@col good Typestates SynOP + `DeviceNumericStatus` + `VerifiedGrads`
-- Le trait scellé `NumericState` empêche les tenseurs `Unverified` d'entrer dans `add_finite` à la compilation.
-- `softmax_mask_safe` consomme `MaskSafe` (y compris des lignes entièrement à `-Inf`) et produit des probabilités `Finite` prouvées.
-- Les kernels critiques enregistrent les fautes dans un verrou `AtomicU32` de 4 octets sans bloquer le pipeline.
-- `Optimizer::step_verified` exige un jeton `VerifiedGrads<'a>` à champs privés impossible à falsifier.
+@col good États typés SynOP + drapeau de défaut + `VerifiedGrads`
+- Passer un tenseur `Unverified` à une opération exigeant des valeurs finies échoue dès la compilation.
+- `softmax_mask_safe` assainit des logits `MaskSafe` contenant des lignes entières à `-Inf` en probabilités finies `0.0` (`Finite`).
+- Pendant le pas, seuls le type de défaut et l'étiquette initiale sont inscrits sur 4 octets, sans aucune synchronisation.
+- `Optimizer::step_verified` ne peut être appelé sans jeton `VerifiedGrads<'a>` validé.
 :::
 
 ---
 
-## 3. Flux complet de sûreté numérique
+## 5. Déroulement réel d'un pas d'entraînement
 
-Le verrou `DeviceNumericStatus` de 4 octets coopère avec `VerifiedGrads<'a>` et `GradScaler::try_unscale_and_verify` à chaque pas d'optimisation. Comme `VerifiedGrads<'a>` détient `&'a [DenseTensor]`, le borrow checker de Rust interdit de muter les gradients tant que le jeton vit.
+En entraînement en précision mixte, `GradScaler` multiplie la perte par `scale` avant la rétropropagation pour éviter le sous-dépassement des gradients (écrasement vers `0` sous la limite du `f16`), puis les divise par `scale` avant la mise à jour. Si cette étape produit un `Inf` dépassant les bornes `f16`/`f32`, il faut réduire `scale` (backoff) et ignorer ce pas.
+
+Dans SynOP, `VerifiedGrads::verify`, `clip_and_verify` et `GradScaler::try_unscale_and_verify` regroupent cette vérification et le calcul de la norme L2 en une seule passe. Si une anomalie est détectée, le pas entier est annulé avant toute modification des poids (`params`).
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Kernel as Kernel de calcul / FFI
-    participant Latch as DeviceNumericStatus (AtomicU32 4B)
-    participant Scaler as GradScaler / VerifiedGrads
+    participant Op as Noyau de calcul / Frontière FFI
+    participant Flag as DeviceNumericStatus (4 B)
+    participant Gate as GradScaler / VerifiedGrads
     participant Opt as Optimizer::step_verified
 
-    Kernel->>Latch: record(op_tag, kind) sur NaN / +Inf / -Inf
-    Note over Kernel,Latch: Un CAS lock-free préserve le premier op_tag et combine les bits de faute par OR
-    Scaler->>Latch: check_and_clear()
-    alt Verrou sale ou gradient non fini détecté
-        Latch-->>Scaler: Err(NonFinite)
-        Scaler-->>Opt: Ok(None) — échelle réduite, paramètres intacts
-    else Tous les gradients finis et verrou propre
-        Scaler->>Scaler: Norme L2 + contrôle de finitude en une passe fusionnée (+ clip optionnel)
-        Scaler-->>Opt: Ok(VerifiedGrads&lt;'a&gt;) [champs privés]
-        Opt->>Opt: Mute les poids en toute sécurité avec les gradients vérifiés
+    Op->>Flag: Inscription des bits de défaut et de la première étiquette si NaN / +Inf / -Inf
+    Note over Op,Flag: Mise à jour du drapeau uniquement, sans synchronisation hôte-périphérique
+    Gate->>Flag: check_and_clear()
+    alt Drapeau pollué ou gradient non fini détecté
+        Flag-->>Gate: Err(NonFinite)
+        Gate-->>Opt: Ok(None) — backoff de scale, poids et (m, v) inchangés
+    else Tous les gradients sont finis et le drapeau est sain
+        Gate->>Gate: Norme L2 en passe unique + vérification de finitude (+ clipping optionnel)
+        Gate-->>Opt: Délivre VerifiedGrads&lt;'a&gt; (emprunt immuable anti-altération)
+        Opt->>Opt: Mise à jour des poids avec les gradients vérifiés
     end
 ```
 
 :::steps
-#### 1. Marquer les entrées externes comme `Unverified`
-Enveloppez les tenseurs non fiables issus de la FFI, du disque ou des tampons utilisateur dans `TypedTensor::<Unverified>::from_raw`. Les appels directs à `add_finite` ou `apply_additive_mask` ne compilent pas.
+#### 1. Encapsuler les entrées externes et `FFI` dans `Unverified`
+Les tenseurs lus depuis un checkpoint sur disque ou via `FFI` sont encapsulés avec `TypedTensor::<Unverified>::from_raw`. Dans cet état, les opérations strictement finies comme `add_finite` ne compilent pas.
 
-#### 2. Promouvoir à la frontière d'entrée
-Appelez `verify_finite` pour les poids et activations, ou `verify_mask_safe` lorsque des masques `-Inf` sont attendus. Toute valeur rejetée enregistre le bit de faute dans `ctx.numeric_status()`.
+#### 2. Promouvoir en `Finite` ou `MaskSafe` à la frontière d'entrée
+Les poids et activations passent par `verify_finite`, et les masques d'attention par `verify_mask_safe`. Toute valeur rejetée inscrit immédiatement son bit de défaut dans `ctx.numeric_status()`.
 
-#### 3. Purifier les logits masqués via `softmax_mask_safe`
-`apply_additive_mask` retourne `TypedTensor<MaskSafe>`, et `log_softmax_mask_safe` préserve `MaskSafe`. Passer des logits masqués à `softmax_mask_safe` convertit les lignes entièrement masquées à `-Inf` en probabilités finies `0.0` et retourne `TypedTensor<Finite>`.
+#### 3. Assainir les logits masqués via `softmax_mask_safe`
+Un tenseur ayant reçu un masque additif reste dans l'état `MaskSafe`. Son passage dans `softmax_mask_safe` convertit toute ligne entièrement à `-Inf` en probabilités finies `0.0` et renvoie un tenseur `Finite`.
 
-#### 4. Valider les poids uniquement avec `VerifiedGrads<'a>`
-Appelez `VerifiedGrads::verify`, `VerifiedGrads::clip_and_verify` ou `GradScaler::try_unscale_and_verify`. Chacun lit les gradients en une unique passe fusionnée pour la norme L2 et la finitude, efface `DeviceNumericStatus` et remet le jeton affine à `Optimizer::step_verified`.
+#### 4. Mettre à jour les poids uniquement après délivrance de `VerifiedGrads<'a>`
+`verify`, `clip_and_verify` ou `GradScaler::try_unscale_and_verify` valident conjointement la norme L2 et la finitude avant de remettre le jeton à `step_verified`. Tant que ce jeton existe, toute modification des gradients est interdite par le compilateur.
 :::
 
 ---
 
-## 4. Référence de disposition binaire et des contrats
+## 6. Limites actuelles et points d'attention
 
-:::details Disposition binaire de `DeviceNumericStatus` et preuves typestate
+- **Ne bloque pas la génération interne dans les unités IEEE-754** : des divisions `0 / 0` ou des débordements peuvent toujours apparaître à l'intérieur d'un noyau ; SynOP bloque la **frontière de propagation** vers les poids et l'état de l'optimiseur.
+- **Voie de compatibilité `Optimizer::step()` conservée** : en plus de `step_verified()`, le trait définit toujours `step()` qui accepte un `&[&DenseTensor]` non vérifié.
+- **Câblage GPU du drapeau de 4 octets en cours** : la disposition binaire de `DeviceNumericStatus` est conçue pour `atomicOr` sur GPU, mais la mise à jour directe depuis l'ensemble des noyaux GPU n'est pas encore généralisée. À la place, le chemin non-hôte de `VerifiedGrads` détecte `NaN`/`Inf` via `l2_norm_sq_f32` (somme des carrés, ce qui confond `-Inf` avec `+Inf` et rapporte l'indice du tenseur plutôt que celui de l'élément).
+- **Portée de la validation d'entrée** : le balayage élément par élément de `verify_finite` / `verify_mask_safe` s'applique actuellement aux tenseurs accessibles côté hôte via `as_host_f32()`.
+- **Alertes terminal et diagnostic anticipé** : définissez `SYNOP_WARN_NON_FINITE=1` pour afficher immédiatement les alertes de défaut ou de pas ignorés dans le terminal. Pour repérer des pics excessifs ou un effondrement d'entropie sur les logits avant l'apparition d'un `NaN`, utilisez `synop-inspect::analyze_logit_entropy`.
+
+---
+
+:::details Spécification d'implémentation (types Rust · disposition binaire · contrats)
 | Symbole | Disposition / Signature | Garantie |
 | :--- | :--- | :--- |
-| `TypedTensor<M>` | `#[repr(transparent)]` + `PhantomData<M>` | Surcoût `0 B` ; égalité `size_of` à la compilation avec `DenseTensor`. |
-| `FLAG_NAN` | Bit 31 (`1u32 << 31`) | Positionné dès qu'un kernel observe `NaN`. |
-| `FLAG_POS_INF` | Bit 30 (`1u32 << 30`) | Positionné dès qu'un kernel observe `+Inf`. |
-| `FLAG_NEG_INF` | Bit 29 (`1u32 << 29`) | Positionné dès qu'un kernel observe `-Inf`. |
-| `OP_TAG_MASK` | Bits 0..=28 (`0x1FFF_FFFF`) | Préserve le premier `op_tag` fautif non nul malgré les écritures concurrentes. |
-| `VerifiedGrads<'a>` | `grads: &'a [DenseTensor]`, `total_norm: FiniteF32` | Champs privés empêchant la falsification ; l'emprunt immuable bloque la mutation concurrente des gradients. |
-| `GradScaler::try_unscale_and_verify` | `Result<Option<VerifiedGrads<'a>>>` | En cas de débordement, réduit `scale`, incrémente `skipped_steps`, efface le verrou et retourne `Ok(None)`. |
+| `TypedTensor<M>` | `#[repr(transparent)]` + `PhantomData<M>` (`0 B`) | Assertion `const` vérifiant `size_of::<TypedTensor<M>>() == size_of::<DenseTensor>()`. |
+| `DeviceNumericStatus` | `AtomicU32` (`4 B`) | Accumulation OR des bits de défaut via CAS sans verrou tout en préservant le premier `op_tag`. |
+| `FLAG_NAN` | Bit 31 (`1u32 << 31`) | Activé lorsqu'un `NaN` est observé. |
+| `FLAG_POS_INF` | Bit 30 (`1u32 << 30`) | Activé lorsqu'un `+Inf` est observé. |
+| `FLAG_NEG_INF` | Bit 29 (`1u32 << 29`) | Activé lorsqu'un `-Inf` est observé. |
+| `OP_TAG_MASK` | Bits 0..=28 (`0x1FFF_FFFF`) | Conserve l'étiquette non nulle de la première opération fautive. |
+| `VerifiedGrads<'a>` | `grads: &'a [DenseTensor]`, `total_norm: FiniteF32` | Champs privés impossibles à forger ; emprunt immuable empêchant la mutation des gradients tant que le jeton vit. |
+| `GradScaler::try_unscale_and_verify` | `Result<Option<VerifiedGrads<'a>>>` | En cas de valeur non finie ou de débordement : backoff de `scale`, incrément de `skipped_steps`, réinitialisation du verrou et retour de `Ok(None)`. |
+| `SYNOP_WARN_NON_FINITE=1` | Variable d'environnement | Écrit `[SYNOP CRITICAL]` / `[SYNOP WARN]` sur `stderr` uniquement lors des branches de défaut/rejet (surcoût nul sur les pas normaux). |
 :::

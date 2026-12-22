@@ -1,167 +1,151 @@
-# IR *hub-and-spoke* vs. reescritor AST quirúrgico
+# IR *Hub-and-Spoke* vs reescritor AST quirúrgico
 
 :::tldr
-- **Objetivo** | Reemplazar $N(N-1) = 42$ frágiles puentes por pares entre frameworks con $2N = 14$ radios del hub de SynOP, preservando intacto el flujo de control dinámico del host.
-- **Pipeline** | `transpile_code(mode="auto")` -> `has_dynamic_control_flow()` -> IR canónica estática (`DialectVerifier` + `WeightTranslator` + `HubOracle`) o `SourceRewriter` quirúrgico (`RewriteRegistry`, 58 `CanonicalOpKey`).
-- **Garantía** | `#![forbid(unsafe_code)]` en todo `synop-translate`, cero corrupción silenciosa *in-place* o de RNG y mapeo de símbolos desde una única fuente de verdad en las 7 variantes de `FrameworkDialect`.
+- **Problema que resuelve** | Traducir directamente 1 a 1 entre $N = 7$ dialectos (PyTorch, HuggingFace, JAX Flax Linen/NNX/Pure, SynOP, etc.) obliga a mantener $N(N-1) = 42$ puentes. Además, forzar la conversión de código dinámico con ramas de caché KV, enrutamiento MoE o bucles `for`/`while` hacia un grafo estático plano destruye el flujo de control original.
+- **Diseño unificado** | `synop-translate` enruta todas las conversiones por un hub central (`2N = 14` radios); `transpile_code(mode="auto")` bifurca automáticamente los DAG estáticos hacia el **IR canónico (`SynopCanonicalModel` + `DialectVerifier` + `WeightTranslator` + `HubOracle`)** y los flujos de control dinámicos hacia el **`SourceRewriter` quirúrgico (`RewriteRegistry`, 58 claves `CanonicalOpKey`)**.
+- **Soporte de ejecución e idiomas** | `#![forbid(unsafe_code)]` en todo `synop-translate`, soporte para 20 familias de modelos HuggingFace (`HfIngest`), certificación con oráculo de acumulación `f64` en Rust puro y paridad en **6 lenguajes de desarrollo: Rust, Python, TypeScript, C99/C++20, C#/Unity y Java 23**.
 :::
 
 ---
 
-## 1. Por qué `N -> SynOP -> N` supera a los puentes por pares
+## 1. Términos clave previos
 
-Conectar directamente `PyTorch`, `HuggingFace`, `JAX/Flax Linen`, `JAX/Flax NNX`, `Pure JAX`, `SynOP Python` y `SynOP Rust` exige $N(N-1) = 42$ traductores a medida para $N = 7$ dialectos. Cada nueva operación, regla de disposición o convención de RNG multiplica el mantenimiento en toda la matriz.
+- **Traducción *Hub-and-Spoke***: En lugar de conectar directamente el framework $A \to B$, eleva todos los dialectos de entrada a una **única representación intermedia neutral (Hub: `SynopCanonicalModel`)** y desde ahí emite hacia el dialecto destino. Al añadir un nuevo dialecto solo se agregan **2 radios (1 de entrada + 1 de salida)**.
+- **Dialecto (`FrameworkDialect`)**: Conjunto de sintaxis y convenciones de cada framework para expresar el mismo modelo de deep learning. SynOP trata como dialectos de primera clase a `SynopRust`, `SynopPython`, `PyTorch`, `HuggingFace`, `JaxFlaxLinen`, `JaxFlaxNnx` y `JaxPure`.
+- **Purificación *in-place* (*In-Place Purification*)**: Operaciones como `x.add_(y)` o `relu_(x)` en PyTorch que sobrescriben memoria existente entran en conflicto con la retropropagación en frameworks funcionales (JAX) y grafos SSA. `DialectVerifier` las convierte automáticamente en operaciones SSA puras (`purified`) que devuelven un nuevo valor.
+- **Elevación de RNG (*Stateful RNG Lifting*)**: Transformación que eleva el estado aleatorio global implícito de PyTorch (`torch.randn`) a la convención de paso explícito de claves de JAX/SynOP (`PhiloxRng` / `PRNGKey`) para preservar la reproducibilidad determinista.
+- **Reescritor AST quirúrgico (*Surgical AST Rewriter*)**: En vez de aplanar todo el código a un grafo estático y regenerarlo desde cero, conserva intacta la estructura `if`/`for`/`while`/métodos auxiliares/tuplas de retorno del AST original y **sustituye únicamente los símbolos del framework y las convenciones de argumentos**.
 
-SynOP enruta cada traducción a través de un único hub canónico (`2N = 14` radios). Cada dialecto solo implementa la ingesta hacia el hub y la emisión desde él.
+---
+
+## 2. Problemas que ocurren y cómo los resuelve SynOP
+
+La migración de modelos entre frameworks suele romperse por tres razones principales:
+
+1. **Explosión $O(N^2)$ en el mantenimiento de puentes**: Conectar por pares 7 dialectos produce 42 traductores, duplicando en cada par las reglas de transposición de pesos (`OIHW ↔ HWIO`), división de `fused QKV` y conversión interleave/half de `RoPE`.
+2. **Pérdida del flujo de control dinámico**: Trazar a la fuerza hacia un DAG puramente estático un código real con ramas de caché KV, enrutamiento MoE, bucles sobre `ModuleList` o múltiples valores de retorno (`tuple`/`dict`) evapora la lógica condicional.
+3. **Desajustes numéricos sin verificar**: Incluso cuando la sintaxis luce correcta, una sola transposición errónea o una regla de *in-place*/RNG desalineada desvía silenciosamente las salidas.
+
+SynOP lo resuelve mediante la **doble ruta + certificación de oráculo central** de `synop-translate`:
+- **Modelos estáticos / configuraciones HuggingFace**: Los eleva al hub `SynopCanonicalModel` y aplica una sola vez el pipeline `DialectVerifier` (purificación *in-place* y elevación RNG) → `WeightTranslator` (`WeightRemapPlan`: `OIHW↔HWIO`, división/fusión `QKV`, layout `RoPE`) → `HubOracle` (validación dorada `PhiloxRng` acumulada en `f64`).
+- **Modelos con flujo de control dinámico**: Cuando `has_dynamic_control_flow()` detecta bifurcaciones, bucles, comprensiones, `ModuleList` o múltiples retornos, delega en `SourceRewriter`, que conserva la estructura original y reemplaza únicamente símbolos usando las reglas de `RewriteRegistry` en Rust (SSOT de 58 `CanonicalOpKey`).
+
+---
+
+## 3. Arquitectura principal
 
 :::cards
-@card [HUB DIALECTS] 7 variantes de `FrameworkDialect` (`ir.rs`)
-Unifica `SynopRust`, `SynopPython`, `PyTorch`, `HuggingFace`, `JaxFlaxLinen`, `JaxFlaxNnx` y `JaxPure`. Añadir un octavo dialecto agrega 2 radios en lugar de 14 aristas por pares.
-
-@card [STATIC PATH] IR canónica (`verifier.rs`, `weights.rs`, `oracle.rs`)
-Reduce grafos *feed-forward* puros a `SynopCanonicalModel`. Ejecuta `DialectVerifier` para purificar ops *in-place* y elevar RNG con estado, `WeightTranslator` para remapeo exacto de disposiciones y `HubOracle` para certificación en CPU acumulada en `f64`.
-
-@card [DYNAMIC PATH] `SourceRewriter` quirúrgico (`rewriter.rs`, `source_rewriter.py`)
-Preserva `if`/`elif`/`else`, `for`, `while`, `ModuleList`, ramas de caché KV y retornos `tuple`/`dict` del host directamente en el AST fuente. Reescribe solo símbolos del framework mediante la SSOT `RewriteRegistry` en Rust.
-
-@card [REGISTRY] 58 entradas `CanonicalOpKey` (`rewriter.rs`)
-Mapea capas, activaciones, ops matemáticas, reducciones, ops de forma, `OpSdpa`/`OpEinsum`, RNG con estado (`OpRandn`/`OpRand`) y mutaciones *in-place* (`InPlaceAdd`..`InPlaceSigmoid`) bajo claves estables `synop::<category>::<name>`.
+- **7 `FrameworkDialect` (`ir.rs`)** | Integra `SynopRust`, `SynopPython`, `PyTorch`, `HuggingFace`, `JaxFlaxLinen`, `JaxFlaxNnx`, `JaxPure` junto con `HfIngest` (ingesta de `config.json` de 20 familias de modelos HF)
+- **Pipeline de hub estático (`verifier.rs`, `weights.rs`, `oracle.rs`)** | `DialectVerifier::purify_and_verify`, `WeightTranslator::build_remap_plan` (transposición, división QKV, conversión RoPE) y `HubOracle::certify_model_hub` (acumulación `f64` en Rust puro + `NormChecker`/`GradientChecker`)
+- **`SourceRewriter` quirúrgico (`rewriter.rs`)** | Preserva `if`/`elif`/`else`/`for`/`while`/`ModuleList`/retornos múltiples y sustituye solo símbolos y argumentos nombrados (`KwargProjection`) mediante la SSOT de 58 `CanonicalOpKey`
+- **`SynopTranslationHub::weave_all`** | Genera simultáneamente código para múltiples dialectos destino, scripts de remapeo de pesos (`to_python_script`) y un recibo de validación (`HubTranslationReceipt`) desde un único modelo canónico o configuración HF
 :::
 
 ```mermaid
 flowchart TD
-    subgraph IN["Dialectos fuente (N = 7 radios de entrada)"]
-        SRC_PT["PyTorch / HuggingFace"]:::copper
-        SRC_JX["Flax Linen / Flax NNX / Pure JAX"]:::copper
-        SRC_SY["SynOP Python / SynOP Rust"]:::copper
-    end
+    IN_PT["PyTorch / HuggingFace (20 config)"]:::copper
+    IN_JX["Flax Linen / Flax NNX / Pure JAX"]:::copper
+    IN_SY["SynOP Python / SynOP Rust"]:::copper
+    MODE["mode=auto: has_dynamic_control_flow()"]:::teal
+    IR["Hub estático: SynopCanonicalModel"]:::teal
+    VER["DialectVerifier: purificación in-place + elevación RNG"]:::teal
+    WT["WeightTranslator: remapeo OIHW/QKV/RoPE"]:::teal
+    ORA["HubOracle: certificación con oráculo dorado f64"]:::teal
+    RW["SourceRewriter + RewriteRegistry (SSOT de 58 claves)"]:::copper
+    OUT["Código de 7 dialectos destino + WeightRemapPlan"]:::slate
 
-    subgraph HUB["Hub central de SynOP (synop-translate)"]
-        MODE{"mode=&quot;auto&quot;<br/>has_dynamic_control_flow()"}:::teal
-        IR["IR canónica estática<br/>SynopCanonicalModel"]:::teal
-        VER["DialectVerifier<br/>Purifica In-Place + eleva RNG"]:::teal
-        WT["WeightTranslator<br/>Plan exacto de remapeo de disposición"]:::teal
-        ORA["HubOracle<br/>PhiloxRng + cert. dorada f64"]:::teal
-        RW["SourceRewriter + RewriteRegistry<br/>58 reglas CanonicalOpKey"]:::copper
-    end
-
-    subgraph OUT["Dialectos destino (N = 7 radios de salida)"]
-        TGT["Cualquiera de los 7 destinos FrameworkDialect<br/>+ script de remapeo de pesos"]:::teal
-    end
-
-    SRC_PT --> MODE
-    SRC_JX --> MODE
-    SRC_SY --> MODE
-
-    MODE -->|"False (DAG estático)"| IR
-    IR --> VER --> WT --> ORA --> TGT
-    MODE -->|"True (if/for/while/ModuleList)"| RW --> TGT
+    IN_PT --> MODE
+    IN_JX --> MODE
+    IN_SY --> MODE
+    MODE --> IR
+    MODE --> RW
+    IR --> VER
+    VER --> WT
+    WT --> ORA
+    ORA --> OUT
+    RW --> OUT
 ```
 
 ---
 
-## 2. Puentes por pares vs. *hub-and-spoke* `mode="auto"`
-
-Los convertidores directos `A -> B` duplican reglas semánticas de *broadcasting*, transposición de pesos y paso de claves PRNG en cada par. Peor aún, forzar modelos dinámicos con ramificación de caché KV o enrutamiento MoE en un grafo estático plano elimina el flujo de control del host.
-
-`mode="auto"` resuelve ambos problemas en la frontera. Los módulos estáticos bajan a la IR canónica para verificación SSA completa y ejecución del oráculo; los módulos dinámicos pasan por reescritura AST quirúrgica que conserva intacto el flujo de control.
+## 4. Diferencia frente a enfoques tradicionales
 
 :::compare
-@col bad Puentes por pares `N(N-1)` / aplanamiento forzado
-- Exige `42` convertidores separados para `7` dialectos; cada nuevo dialecto requiere `14` puentes nuevos.
-- Duplica correcciones de mutación *in-place*, gestión de claves RNG y transposiciones de disposición entre pares.
-- Aplanar `if`/`for`/`while` o enrutamiento MoE en un DAG estático descarta la estructura de ramas y los métodos auxiliares.
-- No ofrece ninguna referencia dorada canónica compartida para verificar equivalencia numérica entre frameworks.
-
-@col good Hub SynOP de `2N` radios + `mode="auto"`
-- Mantiene `14` radios de hub (`7` ingesta + `7` emisión) regidos por un único `SynopCanonicalModel` y `RewriteRegistry`.
-- `DialectVerifier::purify_and_verify` purifica automáticamente ops *in-place* y eleva RNG con estado una sola vez en el hub.
-- `has_dynamic_control_flow` dirige ASTs complejos (`if`, `for`, `while`, `ModuleList`, retornos múltiples) a `SourceRewriter`.
-- `HubOracle::certify_model_hub` ejecuta comprobaciones doradas en Rust puro acumuladas en `f64` con `NormChecker` y `GradientChecker`.
+- **Puentes directos 1:1 `N(N-1)` / aplanamiento forzado** | Requiere mantener `42` traductores para `7` dialectos y añadir `14` nuevos puentes por cada dialecto adicional. Al aplanar a la fuerza ramas y bucles dinámicos en un grafo estático, desaparecen los métodos auxiliares y el flujo de control.
+- **Hub `2N` radios de SynOP + `mode="auto"`** | Solo mantiene `14` radios (`7` de entrada + `7` de salida). Los DAG estáticos pasan por el IR canónico y la certificación numérica de `HubOracle`, mientras que el flujo de control dinámico preserva la estructura del AST original mediante `SourceRewriter`.
 :::
 
 ---
 
-## 3. Cómo `mode="auto"` despacha cada ruta
+## 5. Flujo de ejecución y mapeo en 6 lenguajes de desarrollo
 
-`transpile_code` analiza el AST del código fuente Python y lo inspecciona con `has_dynamic_control_flow`. Cualquier presencia de `If`, `For`, `While`, `IfExp`, `Try`, `Break`, `Continue`, comprensiones, `ModuleList`/`Sequential` o retornos `tuple`/`dict`/`list` cambia la ejecución a `rewrite`.
-
-De lo contrario, selecciona `canonical`, reduce el módulo a JSON de `SynopCanonicalModel` y ejecuta el pipeline del hub en Rust. Los llamadores aún pueden forzar explícitamente cualquiera de las dos rutas con `mode="canonical"` o `mode="rewrite"`.
+:::steps
+1. **Detección de modo**: `transpile_code(source, target, mode="auto")` ejecuta `ast.parse(source)` y verifica con `has_dynamic_control_flow()` si existen `If`, `For`, `While`, `IfExp`, `Try`, `ModuleList`, comprensiones o retornos múltiples.
+2. **Ruta estática (`canonical`)**: Si no hay flujo de control dinámico, desciende a `SynopCanonicalModel`, ejecuta `DialectVerifier::purify_and_verify()` → `WeightTranslator::build_remap_plan()` → opcionalmente `HubOracle::certify_model_hub()` y emite el dialecto destino con `CodeEmitter`.
+3. **Ruta dinámica (`rewrite`)**: Si detecta flujo de control dinámico, `SourceRewriter` consulta en Rust `RewriteRegistry` las reglas de `CanonicalOpKey` (58 tipos) y el mapeo de argumentos, sustituye únicamente llamadas y métodos *in-place* en el AST original y genera un `diff` unificado y un `rewrite_log`.
+4. **Devolución de recibo**: Ambas rutas devuelven un `MigrationReceipt` con el código destino, `syntax_valid`, `weight_plan_json`, `weight_remap_script`, advertencias y métricas de validación.
+5. **Invocación equivalente en 6 lenguajes**: `SynopTranslationHub`, `HfIngest`, `RewriteRegistry`, `WeightTranslator` y `HubOracle` son accesibles vía C99 ABI (`synop_c_translate.h`) desde **Rust, Python (`synop.translate`), TypeScript (`synop-node`), C99/C++20 (`synop/translate.hpp`), C#/Unity (`SynOP.Translate`) y Java 23 (`rs.synop.translate`)**.
+:::
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant User as Llamador
-    participant Facade as transpile_code(mode="auto")
-    participant AST as has_dynamic_control_flow()
+    participant Facade as transpile_code(mode=auto)
+    participant AST as has_dynamic_control_flow
     participant Hub as Hub Rust (synop-translate)
-    participant RW as SourceRewriter (AST)
+    participant RW as SourceRewriter
 
-    User->>Facade: transpile_code(source, target, mode="auto")
+    User->>Facade: transpile_code(source, target, mode=auto)
     Facade->>AST: ast.parse(source)
-    alt DAG estático (sin flujo de control dinámico)
-        AST-->>Facade: False -&gt; selected_mode = "canonical"
-        Facade->>Hub: ingest_python_source_json() -&gt; transpile_ir_json()
-        Hub->>Hub: DialectVerifier::purify_and_verify()
-        Hub->>Hub: WeightTranslator::build_remap_plan()
-        opt certify_hub = True
+    alt DAG estático
+        AST-->>Facade: False (canonical)
+        Facade->>Hub: ingest -> purify_and_verify -> build_remap_plan
+        opt certify_hub
             Hub->>Hub: HubOracle::certify_model_hub()
         end
         Hub-->>Facade: Código destino + JSON IR + WeightRemapPlan
     else Flujo de control dinámico detectado
-        AST-->>Facade: True -&gt; selected_mode = "rewrite"
+        AST-->>Facade: True (rewrite)
         Facade->>RW: rewrite_source(source, target)
-        RW->>Hub: Consulta RewriteRegistry (58 reglas CanonicalOpKey)
-        Hub-->>RW: TargetRewriteRule + kwargs + purificación
+        RW->>Hub: Consulta RewriteRegistry (58 CanonicalOpKey)
+        Hub-->>RW: TargetRewriteRule + reglas de purificación
         RW-->>Facade: Código reescrito + diff + rewrite_log
     end
     Facade-->>User: MigrationReceipt
 ```
 
-:::steps
-#### 1. Analizar y clasificar el flujo de control fuente
-`transpile_code` acepta `"auto"`, `"canonical"` o `"rewrite"`. Bajo `"auto"`, `has_dynamic_control_flow(source)` recorre `ast.parse(source)` para detectar ramas, bucles, comprensiones, módulos contenedores o retornos de múltiples valores.
+---
 
-#### 2. Ruta canónica: reducir a `SynopCanonicalModel`
-Los módulos estáticos llaman a `ingest_python_source_json` y pasan el grafo JSON canónico a `_core_translate.transpile_ir_json`. Cada operación y forma vive en una única IR neutral respecto al dialecto.
+## 6. Limitaciones actuales y precauciones
 
-#### 3. Purificar, remapear pesos y certificar
-`DialectVerifier::purify_and_verify` convierte nodos `GraphOp::InPlaceFlagged` a SSA puro y eleva RNG con estado. `WeightTranslator::build_remap_plan` calcula transposiciones y remapeos de claves con verificación de forma, y `HubOracle` certifica salidas mediante inicialización `PhiloxRng`.
-
-#### 4. Ruta de reescritura: reemplazo AST quirúrgico mediante `RewriteRegistry`
-Los módulos dinámicos pasan por `SourceRewriter`, que deja intactos el flujo de control del host, los métodos de clase y las tuplas de retorno. Cada llamada de framework o método tensorial *in-place* se resuelve a una `CanonicalOpKey` dentro del `RewriteRegistry` en Rust antes de emitir la llamada del dialecto destino.
-
-#### 5. Emitir `MigrationReceipt` unificado
-Ambas rutas devuelven un `MigrationReceipt` que contiene el código destino, `syntax_valid`, `weight_plan_json`, `weight_remap_script`, advertencias y metadatos de verificación. La ruta de reescritura registra adicionalmente un `diff` unificado y un `rewrite_log` por sitio.
-:::
+- **Lenguaje de entrada del reescritor AST**: `has_dynamic_control_flow()` y `SourceRewriter` operan actualmente sobre código fuente basado en el **AST de Python**. El código de modelo en Rust puro entra y sale mediante la ruta del IR canónico `SynopCanonicalModel` (`emitter.rs`).
+- **Tratamiento de operaciones personalizadas no registradas**: Las extensiones personalizadas C++/CUDA ausentes de las 58 `CanonicalOpKey` de `RewriteRegistry` no se sustituyen automáticamente; se conserva la llamada original y se anota en la lista de advertencias de `MigrationReceipt`.
+- **Alcance de la certificación `HubOracle`**: La ruta del IR canónico certifica directamente la equivalencia numérica con `EquivalenceVerifier`/`HubOracle` en Rust puro con acumulación `f64`, mientras que en la ruta de reescritura AST dinámica conviene ejecutar ambos frameworks tras la conversión y contrastar sus salidas.
 
 ---
 
-## 4. Categorías de `RewriteRegistry` y símbolos principales
+:::details Especificación de implementación (58 `CanonicalOpKey` y símbolos clave de `synop-translate`)
 
-:::details 58 categorías `CanonicalOpKey` (`crates/synop-translate/src/rewriter.rs`)
-| Categoría | Cantidad | Variantes representativas de `CanonicalOpKey` |
-| :--- | :--- | :--- |
+| Categoría | Cantidad | Claves `CanonicalOpKey` principales (`rewriter.rs`) |
+| :--- | :---: | :--- |
 | Capas / Contenedores | 10 | `LayerLinear`, `LayerEmbedding`, `LayerRmsNorm`, `LayerLayerNorm`, `LayerGroupNorm`, `LayerConv2d`, `LayerDropout`, `LayerMultiHeadAttention`, `LayerModuleList`, `LayerSequential` |
-| Activaciones | 7 | `OpSilu`, `OpGelu`, `OpRelu`, `OpTanh`, `OpSigmoid`, `OpSoftmax`, `OpLogSoftmax` |
+| Funciones de activación | 7 | `OpSilu`, `OpGelu`, `OpRelu`, `OpTanh`, `OpSigmoid`, `OpSoftmax`, `OpLogSoftmax` |
 | Aritmética y elemento a elemento | 11 | `OpAdd`, `OpSub`, `OpMul`, `OpMatMul`, `OpSqrt`, `OpRsqrt`, `OpExp`, `OpLog`, `OpAbs`, `OpWhere`, `OpClip` |
-| Reducciones | 4 | `OpSum`, `OpMean`, `OpMax`, `OpArgmax` |
-| Forma y construcción de tensores | 13 | `OpConcat`, `OpStack`, `OpReshape`, `OpTranspose`, `OpPermute`, `OpSqueeze`, `OpUnsqueeze`, `OpZeros`, `OpOnes`, `OpFull`, `OpArange`, `OpZerosLike`, `OpOnesLike` |
+| Operaciones de reducción | 4 | `OpSum`, `OpMean`, `OpMax`, `OpArgmax` |
+| Forma y creación de tensores | 13 | `OpConcat`, `OpStack`, `OpReshape`, `OpTranspose`, `OpPermute`, `OpSqueeze`, `OpUnsqueeze`, `OpZeros`, `OpOnes`, `OpFull`, `OpArange`, `OpZerosLike`, `OpOnesLike` |
 | Atención / Contracción | 2 | `OpSdpa`, `OpEinsum` |
-| RNG con estado (elevado) | 3 | `OpRandn`, `OpRandnLike`, `OpRand` |
-| Mutaciones *in-place* (purificadas) | 8 | `InPlaceAdd`, `InPlaceSub`, `InPlaceMul`, `InPlaceRelu`, `InPlaceSilu`, `InPlaceGelu`, `InPlaceTanh`, `InPlaceSigmoid` |
-| **Total** | **58** | `ALL_CANONICAL_REWRITE_OPS` (`synop::<category>::<name>`) |
-:::
+| RNG con estado (elevación) | 3 | `OpRandn`, `OpRandnLike`, `OpRand` |
+| Mutaciones *in-place* (purificación) | 8 | `InPlaceAdd`, `InPlaceSub`, `InPlaceMul`, `InPlaceRelu`, `InPlaceSilu`, `InPlaceGelu`, `InPlaceTanh`, `InPlaceSigmoid` |
+| **Total** | **58** | SSOT `synop::<category>::<name>` |
 
-:::details Matriz de símbolos principales de `synop-translate`
-| Símbolo | Módulo | Rol / Garantía |
+| Símbolo clave | Módulo | Rol y garantías |
 | :--- | :--- | :--- |
-| `FrameworkDialect` | `crates/synop-translate/src/ir.rs` | Enum de los 7 dialectos fuente/destino que orbitan el hub. |
-| `DialectVerifier` | `crates/synop-translate/src/verifier.rs` | Purifica automáticamente ops *in-place* a SSA, eleva claves RNG y verifica invariantes IR. |
-| `WeightTranslator` | `crates/synop-translate/src/weights.rs` | Construye y ejecuta `WeightRemapPlan` con verificación de desbordamiento y guardas de finitud. |
-| `HubOracle` | `crates/synop-translate/src/oracle.rs` | Oráculo *forward* dorado acumulado en `f64` en Rust puro y certificador `NormChecker`/`GradientChecker`. |
-| `EquivalenceVerifier` | `crates/synop-translate/src/oracle.rs` | Comprobación elemento a elemento `(rtol, atol)` y similitud de coseno entre frameworks. |
-| `RewriteRegistry` | `crates/synop-translate/src/rewriter.rs` | SSOT en Rust que mapea 58 `CanonicalOpKey` en los 7 dialectos destino. |
-| `has_dynamic_control_flow` | `python/synop/translate/source_rewriter.py` | Clasificador AST que guía `mode="auto"` entre las rutas de IR canónica y reescritura. |
-| `transpile_code` | `python/synop/translate/transpiler.py` | Fachada pública que devuelve un `MigrationReceipt` para ambos modos. |
+| `FrameworkDialect` / `SynopCanonicalModel` | `ir.rs` | 7 dialectos e IR canónico neutral respecto al dialecto |
+| `HfIngest` | `hf_ingest.rs` | Ingesta de `config.json` para 20 familias de modelos HuggingFace |
+| `DialectVerifier` | `verifier.rs` | Purificación SSA *in-place*, elevación de claves RNG y validación de invariantes IR |
+| `WeightTranslator` | `weights.rs` | Remapeo de layout `OIHW↔HWIO`, división/fusión `fused QKV` y `RoPE` |
+| `HubOracle` / `EquivalenceVerifier` | `oracle.rs` | Oráculo de acumulación `f64` en Rust puro y validación `(rtol, atol)`/similitud coseno |
+| `RewriteRegistry` | `rewriter.rs` | SSOT de 58 `CanonicalOpKey` → `TargetRewriteRule` para 7 dialectos |
+| `SynopTranslationHub::weave_all` | `lib.rs` | Generación simultánea multi-dialecto desde una sola fuente |
 :::

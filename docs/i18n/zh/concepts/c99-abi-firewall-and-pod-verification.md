@@ -1,149 +1,145 @@
-# 什么是 C99 ABI 防火墙与 4 层 POD 验证？
+# C99 ABI 防火墙与 4 层 POD 验证
 
 :::tldr
-- **目标** | 理解 `libsynop_ffi` 如何拦截 Rust 栈展开（unwind）、捕获空指针与非有限输入，并跨 6 种语言锁定结构体字节布局。
-- **路径** | `宿主调用` -> `ffi_guard`（`catch_unwind`）-> `NonNull` / 定义域检查 -> `Rust 核心` -> 1032B TLS `ErrorSlot`
-- **保证** | 零跨 ABI Panic、兼容 `dlclose` 的 `!needs_drop` TLS，以及基于 `SYNOP_SCHEMA_ABI_VERSION 0x00010300` 的 4 层编译/测试期 POD 大小验证。
+- **解决的问题** | 当多种语言（C/C++/C#/Unity/Java/Kotlin/Python/TypeScript）调用 Rust 核心时，**Panic 栈展开（UB）**、**NULL/未对齐指针崩溃**、**动态卸载（`dlclose`）时的 TLS 析构冲突**以及**跨语言结构体填充/大小不一致**会导致整个进程静默污染或直接崩溃。
+- **统一设计** | `crates/synop-ffi` 在纯 `extern "C"` 接口（`libsynop_ffi`）前构筑了 `ffi_guard`（`catch_unwind`）+ `NonNull`/有限性校验 + **`1032B` `!needs_drop` TLS `ErrorSlot`** + **4 层 POD 大小验证**（Rust → C99/C++20 → C# → Java 23 Panama），拦截所有边界风险。
+- **运行时与语言支持** | 提供 `1,798` 个 C99 ABI 符号与 `180` 个固定布局 POD，ABI 边界 Panic 泄漏 0 次，并在 **Rust · Python（PyO3） · TypeScript（Node-API v9） · C99/C++20（`-fno-exceptions -fno-rtti`） · C#/Unity（`netstandard2.1` + IL2CPP） · Java 23（Panama FFM）/Kotlin** 6 种开发语言间对等支持。
 :::
 
 ---
 
-## 1. 什么是 C99 ABI 防火墙？
+## 1. 预备核心术语
 
-**C99 ABI 防火墙**是 `crates/synop-ffi` 中的边界层，它将 Rust 内部实现隔离在纯 `extern "C"` 接口（`libsynop_ffi.so` / `libsynop_ffi.a`）之后。任何 Rust Panic、`Result` 或胖指针（fat pointer）都绝不会跨越这一边界。
+- **ABI（Application Binary Interface，应用程序二进制接口）**：并非函数名称（API），而是在编译后的二进制层面约定**参数放入哪些寄存器、结构体字段位于哪一字节偏移、内存由哪一方释放**的契约。由于 Rust 内部类型布局会随编译器版本变动，不能直接对外暴露。
+- **FFI（Foreign Function Interface，外部函数接口）**：Python、C#、Java、C++ 等宿主语言直接调用原生共享库（`libsynop_ffi.so` / `.dll` / `.dylib`）中函数的桥梁。
+- **栈展开（Stack Unwinding）与未定义行为（UB）**：Rust 发生 Panic 时会沿调用栈逐帧回退并执行析构函数。一旦栈展开穿过 `extern "C"` 边界，C/JVM/CLR 运行时无法解释 Rust 栈帧，从而触发**未定义行为（立即崩溃或内存破坏）**。
+- **POD（Plain Old Data，`#[repr(C)]` 固定布局）**：不含构造函数、析构函数和指针间接引用，仅拥有**固定字节大小且遵循 C 语言字段排布规则**的纯数据结构（`!needs_drop`），确保 C#、Java、C++ 都能按字节完全一致地读取。
+- **TLS（线程局部存储）与 `dlclose` 安全**：每个线程各自独有的全局错误缓冲区。如果该缓冲区持有堆 `String` 等带析构函数的对象，那么在宿主调用 `dlclose()` 卸载库后，线程结束时会执行**已被解除映射的析构代码**而导致段错误。
+- **不透明句柄（Opaque Handle）**：隐藏内部 Rust 结构体定义的 8 字节指针（如 `SynopTensorHandle*`）。宿主不能直接解引用内部字段，只能通过提供的创建/调用/释放函数（`synop_*_free`）操作，以维持内存安全。
 
-每个导出函数都将函数体包裹在 `ffi_guard` 中，返回定宽的 `SynopStatus`（`u32`），并将 UTF-8 诊断信息存入线程局部的 `ErrorSlot`。下游宿主通过 `synop_last_error_code()` 与 `synop_last_error_utf8(out_len)` 检查失败原因。
+---
+
+## 2. 常见问题与 SynOP 的解决思路
+
+将多语言深度学习引擎部署至生产环境（如 Unity/Unreal 游戏引擎、JVM 后端、Python/Node 服务）时，边界故障往往沿着 4 条路径爆发：
+
+1. **Panic 泄漏**：Rust 内部一旦发生 `unwrap()` 或越界 Panic 并穿透 `extern "C"` 栈帧，整个宿主进程将不可恢复地崩溃。
+2. **NULL 或非法切片**：宿主语言的 GC 或非托管代码传入 NULL 指针或错误长度时，若未经校验直接解引用会立刻段错误。
+3. **`dlclose` / `FreeLibrary` 之后崩溃**：在插件热重载场景下，基于堆内存的 TLS 错误对象析构函数会延迟执行，跳转到已释放的代码地址。
+4. **静默结构体填充错位**：只要 C 头文件、C# `[StructLayout]`、Java `MemoryLayout` 中有一处差了 4 字节填充，字段就会在无报错的情况下相互错位，导致数值悄然损坏。
+
+SynOP 通过 `crates/synop-ffi/src/firewall.rs` 以及**编译期/测试期 4 层布局锁定**从根源上消除这些风险：
+- 所有 `extern "C"` 入口都包裹在 `ffi_guard`（`catch_unwind`）内，将 Panic 转化为状态码 `SYNOP_ERR_PANIC`（`255`）。
+- 借助 `NonNull`、切片及有限性校验，NULL 一律返回 `SYNOP_ERR_NULL_POINTER`（`1`），`NaN`/`±Inf` 返回 `SYNOP_ERR_NON_FINITE`（`3`）。
+- `ErrorSlot` 是可 `const` 初始化的 `1032B` `Copy` 结构体（`code: u32`, `len: u32`, `msg: [u8; 1024]`），并在编译期证明 `!needs_drop::<ErrorSlot>()`，彻底消除 `dlclose` 崩溃隐患。
+- 以 `synop-opschema` 的 `SYNOP_SCHEMA_ABI_VERSION` 为单一真实来源（SSOT），在 **Rust → C99/C++20 → C# → Java 23 Panama** 全部 4 层执行 `size_of` / `_Static_assert` / `Unsafe.SizeOf` / `byteSize()` 校验。
+
+---
+
+## 3. 核心架构
 
 :::cards
-@card [防火墙] `ffi_guard`（`PanicFirewall`）
-在 `catch_unwind(AssertUnwindSafe(f))` 内执行闭包，并在进入时清空旧的线程错误。将 `&str` 或 `String` Panic 载荷向下转型并映射为 `SYNOP_ERR_PANIC`（`255`）。
-
-@card [TLS] 1032B `Copy` `ErrorSlot`
-保存 `code: u32`、`len: u32` 与 `msg: [u8; 1024]`，末尾带 NUL 终止符，消息长度上限为 1023 字节。通过断言 `!needs_drop::<ErrorSlot>()` 确保 `dlclose` 与 `FreeLibrary` 绝不运行堆析构函数。
-
-@card [入口] `NonNull` 指针与切片检查
-`require_non_null`、`require_non_null_mut`、`require_slice` 与 `require_slice_mut` 会拒绝空指针并返回 `SYNOP_ERR_NULL_POINTER`（`1`）。零长度切片安全返回 `&[]` 而不会解引用。
-
-@card [RAII] 不透明 8B 句柄
-`SynopTensorHandle` 以由 `Box::into_raw` 支撑的不透明 8 字节指针形式跨越 C 边界。`synop_tensor_free` 与 `synop_string_free` 对空指针均为安全空操作，与 C 标准 `free` 语义一致。
+- **`ffi_guard`（`PanicFirewall`）** | 使用 `catch_unwind(AssertUnwindSafe(f))` 捕获全部 Rust Panic 与 `Err`，转换为固定宽度 `SynopStatus`（`u32`）
+- **`1032B` `!needs_drop` `ErrorSlot`** | `code: u32` + `len: u32` + `msg: [u8; 1024]`（最长 `1023B` + NUL），保证 `dlclose`/`FreeLibrary` 时 0 次析构调用
+- **入口守卫与 8B 不透明句柄** | `require_non_null`、`require_slice` 拒绝 NULL，且长度 `0` 时不解引用直接返回安全的 `&[]`；`synop_*_free` 对 NULL 为安全空操作
+- **4 层 POD 布局锁定** | Rust `size_of`/`!needs_drop` → C99 `_Static_assert` 与 C++20 `static_assert` → C# `Unsafe.SizeOf<T>()` → Java 23 `ValueLayout` 与 `byteSize()`
 :::
 
 ```mermaid
 flowchart TD
-    subgraph SSOT["单一事实来源（synop-opschema）"]
-        ABI["SCHEMA_ABI_VERSION = 0x00010300<br/>63 个核心算子 + 固定 #[repr(C)] 契约"]:::copper
-    end
+    SSOT["单一真实来源: synop-opschema (SCHEMA_ABI_VERSION)"]:::copper
+    L1["第 1 层 Rust (synop-ffi): size_of 与 !needs_drop 编译期断言"]:::teal
+    L2["第 2 层 C99 / C++20 (cpp/include): _Static_assert / static_assert"]:::teal
+    L3["第 3 层 C# / .NET / Unity: Unsafe.SizeOf<T>() 单元测试"]:::teal
+    L4["第 4 层 Java 23 Panama / Kotlin: structLayout 与 byteSize() 校验"]:::teal
+    NAT["Python (PyO3) 与 TypeScript (Node-API v9): 直连 Rust ABI"]:::copper
 
-    subgraph LOCK["跨 6 种语言的 4 层 POD 布局锁"]
-        L1["第 1 层：Rust（crates/synop-ffi）<br/>307 条 size_of + 106 条 !needs_drop 断言"]:::teal
-        L2["第 2 层：C99 / C++20（cpp/include）<br/>179 条 SYNOP_STATIC_ASSERT + 255 条 static_assert"]:::teal
-        L3["第 3 层：C# / .NET / Unity（csharp）<br/>189 条 Unsafe.SizeOf&lt;T&gt;() 断言"]:::teal
-        L4["第 4 层：Java 23 Panama / Kotlin（jvm）<br/>180 条 structLayout + 183 条 byteSize() 检查"]:::teal
-        NATIVE["Python（PyO3）与 TypeScript（napi-rs）<br/>直连 Rust ABI + 共享 SSOT 算子表"]:::copper
-    end
-
-    ABI --> L1
+    SSOT --> L1
     L1 --> L2
     L2 --> L3
     L2 --> L4
-    ABI --> NATIVE
+    SSOT --> NAT
 ```
 
 ---
 
-## 2. 为何未受保护的 `extern "C"` 会在生产环境中失败
-
-在 Rust 中，让 Panic 跨越 `extern "C"` 栈帧进行栈展开属于未定义行为（UB）。面向 C99、C++20（`-fno-exceptions -fno-rtti`）、.NET 或 JVM 的编译器无法解析 Rust 栈帧。
-
-当动态库通过 `dlclose` 或 `FreeLibrary` 动态卸载时，线程局部错误缓冲区还会带来第二重隐患。如果 TLS 槽位持有带析构函数的堆 `String`，库卸载后的线程退出清理可能会跳转到已解除映射的代码段。
+## 4. 与传统方案的差异
 
 :::compare
-@col bad 未受保护的 `extern "C"` 与堆 TLS
-- Rust 内部 Panic 跨越 `extern "C"` 栈展开，导致未定义行为或进程直接中止。
-- 未经检查的裸指针解引用会使宿主运行时（JVM、CLR、Python、C++）发生段错误。
-- 堆分配的 TLS `String` 缓冲区会注册析构函数，在 `dlclose`/`FreeLibrary` 后可能崩溃。
-- 静默的结构体大小漂移会在某一语言头文件遗漏填充字节时破坏跨语言字段读取。
-
-@col good `PanicFirewall` + 1032B `!needs_drop` TLS `ErrorSlot`
-- `ffi_guard` 在 `catch_unwind` 内捕获每个 Panic 与 `Err`，统一返回 `u32` 类型的 `SynopStatus`。
-- `NonNull` 守卫将所有空指针或空切片转化为 `SYNOP_ERR_NULL_POINTER`（`1`）。
-- `ErrorSlot` 为 `const` 初始化、`Copy`、`1032` 字节，并在编译期证明满足 `!needs_drop`。
-- 四层验证机制在编译期或测试期立即捕获任何字节大小或对齐偏差。
+- **无保护的 `extern "C"` 与堆 TLS** | Rust Panic 跨越边界引发 UB 并直接杀死进程；缺乏原始指针校验会导致 JVM/CLR/Python 宿主段错误；堆 TLS 析构器则会在 `dlclose` 之后触发崩溃。
+- **SynOP `PanicFirewall` + 4 层 POD 验证** | 所有调用均经 `ffi_guard` 与 `NonNull` 守卫并返回结构化 `SynopStatus`；`1032B` `!needs_drop` TLS 确保 `dlclose` 安全；任何填充或大小偏差都会在编译/测试期立刻失败。
 :::
 
 ---
 
-## 3. 追踪一次受保护的 FFI 调用与 4 层 POD 锁
+## 5. 执行流程与 6 种开发语言映射
 
-每次 FFI 调用都遵循确定性的错误槽协议。`ffi_guard` 在进入 Rust 前先清空调用方的线程局部 `ErrorSlot`，确保陈旧错误信息绝不会跨调用泄漏。
-
-伴随缓冲区 `LAST_ERROR_BUF`（`UnsafeCell<[u8; 1024]>`）在同一线程上同步保存复制后的 NUL 结尾 UTF-8 字节。`synop_last_error_utf8` 返回的指针在当前线程发生下一次 FFI 错误前始终有效。
+:::steps
+1. **Rust 布局锁定（第 1 层）**：每个 `#[repr(C)]` POD 结构体都附带 `const _: () = { assert!(size_of::<T>() == N); assert!(!needs_drop::<T>()); };`，在编译期锁死字节大小与无析构特性。
+2. **C99 / C++20 头文件校验（第 2 层）**：通过 `generated/include/synop_abi.h` 中的 `SYNOP_STATIC_ASSERT` 与 C++20 `static_assert` 强制全部字段大小与偏移一致（兼容 `-fno-exceptions -fno-rtti`）。
+3. **托管运行时校验（第 3、4 层）**：C# 用 `Unsafe.SizeOf<T>()` 校验 blittable 结构体，Java 23 Panama 用 `MemoryLayout.structLayout(...)` + `byteSize()` 在下调（downcall）前校验字节大小。
+4. **受保护的运行时调用协议**：宿主发起 `extern "C"` 调用后，`ffi_guard` 先清空当前线程 `ErrorSlot` 再执行核心逻辑；遇到错误或 Panic 时返回 `SynopStatus`，宿主随后通过 `synop_last_error_utf8(&len)` 读取 UTF-8 诊断信息。
+5. **6 种开发语言对等支持**：`1,798` 个 C99 符号与 `180` 个固定 POD 在 **Rust · Python（`synop`） · TypeScript（`synop-node`） · C99/C++20 · C#/Unity · Java 23/Kotlin** 全部 6 种语言中保持一致的状态码与错误契约。
+:::
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Host as 宿主（C / C++ / C# / Java）
-    participant Firewall as PanicFirewall（ffi_guard）
-    participant Core as Rust 核心（synop-compute / rl）
-    participant TLS as ErrorSlotTLS（1032B Copy）
+    participant Host as 宿主 (C / C++ / C# / Java)
+    participant Firewall as PanicFirewall (ffi_guard)
+    participant Core as RustCore (synop-*)
+    participant TLS as ErrorSlotTLS (1032B Copy)
 
-    Host->>Firewall: extern "C" 调用（裸指针、标量）
+    Host->>Firewall: extern C 调用 (原始指针, 标量)
     Firewall->>TLS: clear_last_error() -> ErrorSlot::EMPTY
     Firewall->>Core: catch_unwind(AssertUnwindSafe(f))
     alt 正常成功
         Core-->>Firewall: Ok(())
         Firewall-->>Host: SYNOP_OK (0)
-    else 空指针 / 非有限值 / 计算错误
+    else NULL / 非有限 / 计算错误
         Core-->>Firewall: Err((code, msg))
         Firewall->>TLS: set_last_error(code, msg[..1023] + NUL)
         Firewall-->>Host: SynopStatus (1..6)
-        Host->>TLS: synop_last_error_utf8(&amp;len)
+        Host->>TLS: synop_last_error_utf8(&len)
     else 捕获 Rust Panic
         Core-->>Firewall: Err(panic payload)
-        Firewall->>TLS: set_last_error(255, "Rust panic caught...")
+        Firewall->>TLS: set_last_error(255, panic message)
         Firewall-->>Host: SYNOP_ERR_PANIC (255)
-        Host->>TLS: synop_last_error_utf8(&amp;len)
+        Host->>TLS: synop_last_error_utf8(&len)
     end
 ```
 
-:::steps
-#### 1. 用 `size_of` 与 `!needs_drop` 锁定 Rust 布局
-`crates/synop-ffi/src/*.rs` 中的每个 `#[repr(C)]` POD 结构体都附带 `const _: () = { assert!(core::mem::size_of::<T>() == N); assert!(!core::mem::needs_drop::<T>()); };` 检查。该 crate 当前强制执行 **307** 条 `size_of` 与 **106** 条 `!needs_drop` 编译期断言。
+---
 
-#### 2. 在 C99 `_Static_assert` 与 C++20 `static_assert` 中镜像布局
-`generated/include/synop_abi.h` 将 `SYNOP_STATIC_ASSERT(cond, msg)` 定义为 C99 中的 `_Static_assert` 与 C++20 中的 `static_assert`。`cpp/include/` 下的头文件强制执行 **179** 条 `SYNOP_STATIC_ASSERT` 检查以及 **255** 条 C++20 `static_assert` 封装检查。
+## 6. 当前限制与注意事项
 
-#### 3. 用 `Unsafe.SizeOf<T>()` 验证可直接位拷贝的 C# 结构体
-`csharp/` 中的托管 P/Invoke 结构体无法运行 C 预处理器断言。`Stage0SmokeTests.cs` 等单元测试会针对精确的 C99 字节数执行 **189** 条 `Unsafe.SizeOf<T>()` 检查。
-
-#### 4. 通过 `ValueLayout` 与 `byteSize()` 强制校验 Java 23 Panama 布局
-`jvm/synop-java/src/main/java/rs/synop/nativeabi/*.java` 使用显式 `ValueLayout.*` 原语声明了 **180** 条 `MemoryLayout.structLayout(...)` 定义。JUnit 测试在调用 downcall 句柄前断言 **183** 项精确的 `byteSize()` 相等性。
-:::
+- **`panic = "abort"` 构建配置**：`ffi_guard` 的 `catch_unwind` 仅在 `panic = "unwind"`（默认值）下能捕获 Panic。如果将 Release 配置改为 `panic = "abort"`，发生 Panic 时将直接中止进程，而不会返回 `SYNOP_ERR_PANIC`。
+- **错误消息长度与生命周期**：`ErrorSlot` 固定为 `1032B`，超过 `1023B` 的 UTF-8 消息会被截断尾部。此外，`synop_last_error_utf8` 返回的指针**仅在同一线程发生下一次 FFI 错误前有效**，若需长期保存应由宿主侧自行拷贝。
+- **宿主缓冲区所有权**：`require_slice`/`require_slice_mut` 只保证对 NULL 与长度 `0` 安全。传入的指针是否真正指向 `len` 个有效元素、是否与其他线程不存在数据竞争，仍属调用方语言（C/C++/C#/Java）必须遵守的契约。
 
 ---
 
-## 4. `SynopStatus` 与固定布局 POD 参考
+:::details 实现规范（`SynopStatus` 状态码 · `ErrorSlot` · 代表性固定 POD）
 
-:::details 全部 `SynopStatus` 错误码与已验证固定布局 POD 示例
-| 符号 / 结构体 | 值 / 大小 | 对齐 / 规则 | 来源 / 验证层 |
+| 符号 / 结构体 | 取值 / 大小 | 对齐 / 规则 | 来源 / 验证层 |
 | :--- | :--- | :--- | :--- |
-| `SYNOP_OK` | `0u` | 正常返回 | `firewall.rs`、`synop_c.h` |
-| `SYNOP_ERR_NULL_POINTER` | `1u` | 被 `NonNull::new` 拒绝 | `firewall.rs`、`synop_c.h` |
-| `SYNOP_ERR_INVALID_ARG` | `2u` | 越界索引、形状或缓冲区容量 | `firewall.rs`、`synop_c.h` |
-| `SYNOP_ERR_NON_FINITE` | `3u` | 定义域/张量入口处出现 `NaN` 或 `±Inf` | `firewall.rs`、`synop_c.h` |
-| `SYNOP_ERR_OUT_OF_DOMAIN` | `4u` | `DomainScalarError::OutOfDomain` | `firewall.rs`、`synop_c.h` |
-| `SYNOP_ERR_COMPUTE` | `5u` | 兜底 `ComputeError` 映射 | `firewall.rs`、`synop_c.h` |
-| `SYNOP_ERR_RL` | `6u` | 受特性门控的 `framework` RL 错误 | `firewall.rs`、`synop_c.h` |
-| `SYNOP_ERR_PANIC` | `255u` | 由 `ffi_guard` 中的 `catch_unwind` 捕获 | `firewall.rs`、`synop_c.h` |
-| `ErrorSlot` | `1032 B` | `Copy`、`!needs_drop`，最多 1023B 消息 + NUL | `firewall.rs`（`size_of`、`!needs_drop`） |
+| `SYNOP_OK` | `0u` | 正常返回 | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_NULL_POINTER` | `1u` | `NonNull::new` 拒绝 NULL | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_INVALID_ARG` | `2u` | 索引、形状或缓冲区容量越界 | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_NON_FINITE` | `3u` | 域或张量入口出现 `NaN` / `±Inf` | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_OUT_OF_DOMAIN` | `4u` | `DomainScalarError::OutOfDomain` | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_COMPUTE` | `5u` | 通用 `ComputeError` 映射 | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_RL` | `6u` | 启用 `framework` feature 时的 RL 错误 | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_PANIC` | `255u` | `ffi_guard` 通过 `catch_unwind` 捕获 | `firewall.rs`, `synop_c.h` |
+| `ErrorSlot` | `1032 B` | `Copy`、`!needs_drop`，最长 `1023B` + NUL | `firewall.rs` |
 | `SynopDeviceHandle` | `8 B` | `kind: u32` + `id: u32` | `generated/include/synop_abi.h` |
-| `SynopNumericStatusInfo` | `12 B` | `align(4)`；2 个 `u32` + 4 个 `u8` 标志位 | `synop_c.h`、C# `Unsafe.SizeOf`、Java `ValueLayout` |
-| `SynopVisionBox4` | `16 B` | `!needs_drop` 边界框 POD | `vision.rs`、`synop_c_vision.h` |
-| `SynopGrpoLossResult` | `40 B` | `align(8)`；5 个 `f64` / `double` 指标 | `synop_c.h`、C# `Unsafe.SizeOf`、Java `ValueLayout` |
-| `SynopServeSamplingParams` | `48 B` | 采样配置 POD | `serve.rs`、C# `Unsafe.SizeOf`、Java `ValueLayout` |
-| `SynopTensorShapeSpec` | `72 B` | `dims[8]`（`i64`）+ `rank: u8` + `_pad[7]` | `generated/include/synop_abi.h` |
-| `SynopRlFlowGrpoConfig` | `80 B` | Flow-GRPO 训练器配置 POD | `rl_trainers.rs`（`size_of`） |
-| `SynopVisionLayerCatalog` | `128 B` | `!needs_drop` 视觉层尺寸表 | `vision.rs`、`synop_c_vision.h` |
-| `SynopTensorMetaInfo` | `184 B` | 张量元数据快照 POD | `tensor.rs`、`synop_c_tensor.h` |
-| `SynopModelCardInfo` | `208 B` | 模型卡摘要 POD | `model.rs`、`synop_c_model.h`、C# `Unsafe.SizeOf` |
+| `SynopNumericStatusInfo` | `12 B` | `align(4)`；2 个 `u32` + 4 个 `u8` 标志 | 4 层验证完成 |
+| `SynopVisionBox4` | `16 B` | `!needs_drop` 边界框 POD | `vision.rs`, `synop_c_vision.h` |
+| `SynopGrpoLossResult` | `40 B` | `align(8)`；5 个 `f64` 指标 | 4 层验证完成 |
+| `SynopServeSamplingParams` | `48 B` | 采样参数 POD | 4 层验证完成 |
+| `SynopTensorShapeSpec` | `72 B` | `dims[8]` (`i64`) + `rank: u8` + `_pad[7]` | `generated/include/synop_abi.h` |
+| `SynopRlFlowGrpoConfig` | `80 B` | Flow-GRPO 训练器配置 POD | `rl_trainers.rs` |
+| `SynopVisionLayerCatalog` | `128 B` | `!needs_drop` 视觉层尺寸表 | `vision.rs`, `synop_c_vision.h` |
+| `SynopTensorMetaInfo` | `184 B` | 张量元数据快照 POD | `tensor.rs`, `synop_c_tensor.h` |
+| `SynopModelCardInfo` | `208 B` | 模型卡片摘要 POD | `model.rs`, `synop_c_model.h` |
 :::

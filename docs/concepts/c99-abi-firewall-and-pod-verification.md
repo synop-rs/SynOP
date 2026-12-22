@@ -1,149 +1,145 @@
-# What Is the C99 ABI Firewall and 4-Layer POD Verification?
+# C99 ABI Firewall and 4-Tier POD Verification
 
 :::tldr
-- **Goal** | Understand how `libsynop_ffi` blocks Rust unwinds, traps NULLs and non-finite inputs, and locks struct byte layouts across 6 languages.
-- **Pipeline** | `Host Call` -> `ffi_guard` (`catch_unwind`) -> `NonNull` / Domain Check -> `Rust Core` -> 1032B TLS `ErrorSlot`
-- **Guarantee** | Zero cross-ABI panics, `dlclose`-safe `!needs_drop` TLS, and 4 compile/test-time POD size verification layers over `SYNOP_SCHEMA_ABI_VERSION 0x00010300`.
+- **Problem Solved** | When host languages (C, C++, C#/Unity, Java/Kotlin, Python, TypeScript) invoke a Rust core, **panic unwinding (UB)**, **NULL/misaligned pointer crashes**, **TLS destructor crashes after `dlclose`**, and **cross-language struct padding mismatches** can silently corrupt or abort the entire host process.
+- **Unified Design** | `crates/synop-ffi` guards its pure `extern "C"` surface (`libsynop_ffi`) with `ffi_guard` (`catch_unwind`), `NonNull`/finiteness validation, a **`1032B` `!needs_drop` TLS `ErrorSlot`**, and **4-tier POD size verification** (Rust → C99/C++20 → C# → Java 23 Panama).
+- **Runtime & Language Support** | `1,798` C99 ABI symbols, `180` fixed-layout PODs, zero panics escaping the ABI boundary, and equal support across **Rust · Python (PyO3) · TypeScript (Node-API v9) · C99/C++20 (`-fno-exceptions -fno-rtti`) · C#/Unity (`netstandard2.1` + IL2CPP) · Java 23 (Panama FFM) / Kotlin**.
 :::
 
 ---
 
-## 1. What Is the C99 ABI Firewall?
+## 1. Key Terms to Know First
 
-The **C99 ABI Firewall** is the boundary layer in `crates/synop-ffi` that isolates Rust internals behind a pure `extern "C"` surface (`libsynop_ffi.so` / `libsynop_ffi.a`). No Rust panic, `Result`, or fat pointer ever crosses this boundary.
+- **ABI (Application Binary Interface)**: Unlike a source-level API, an ABI specifies at the compiled binary level **which registers carry arguments, at what byte offsets struct fields sit, and who owns/frees memory**. Because Rust's internal type layouts can shift across compiler releases, they cannot be exposed directly.
+- **FFI (Foreign Function Interface)**: The bridge letting Python, C#, Java, or C++ call functions exported by a native shared library (`libsynop_ffi.so` / `.dll` / `.dylib`).
+- **Stack Unwinding & Undefined Behavior (UB)**: When a Rust panic fires, the runtime unwinds stack frames to run destructors. If unwinding crosses an `extern "C"` boundary, the C/JVM/CLR runtime cannot interpret Rust frames, triggering **UB (immediate crash or memory corruption)**.
+- **POD (Plain Old Data, `#[repr(C)]` Fixed Layout)**: A simple value struct with no constructors, destructors, or pointer indirection—only a **fixed byte size and C-rule field layout** (`!needs_drop`), readable identically byte-for-byte in C#, Java, and C++.
+- **TLS (Thread-Local Storage) & `dlclose` Safety**: A per-thread global error buffer. If that buffer owns a heap `String` with a destructor, unloading the library via `dlclose()` causes exiting threads to jump into **already unmapped destructor code**, causing a segfault.
+- **Opaque Handle**: An 8-byte pointer (`SynopTensorHandle*`, etc.) hiding internal Rust definitions. Hosts never dereference it directly; they only pass it to paired create/call/free functions (`synop_*_free`).
 
-Every exported function wraps its body in `ffi_guard`, returning a fixed-width `SynopStatus` (`u32`) and storing UTF-8 diagnostics in a thread-local `ErrorSlot`. Downstream hosts inspect failures through `synop_last_error_code()` and `synop_last_error_utf8(out_len)`.
+---
+
+## 2. The Problem and SynOP's Approach
+
+Embedding a multi-language deep learning engine inside production hosts (Unity/Unreal game engines, JVM backends, Python/Node servers) exposes four classic boundary hazards:
+
+1. **Panic leakage**: Any `unwrap()` or bounds-check panic escaping an `extern "C"` frame takes down the host process unrecoverably.
+2. **NULL or invalid slices**: Passing a NULL pointer or invalid length from GC-managed or unmanaged code without validation triggers an immediate segfault.
+3. **Post-`dlclose` / `FreeLibrary` crashes**: During plugin hot reload, destructors on heap-backed TLS error objects run after the library is unmapped.
+4. **Silent struct padding drift**: If even a single C header, C# `[StructLayout]`, or Java `MemoryLayout` disagrees by 4 bytes of padding, fields silently scramble and corrupt numeric values.
+
+SynOP eliminates all four via `crates/synop-ffi/src/firewall.rs` and **4-tier compile- and test-time layout locking**:
+- Every `extern "C"` entry point runs inside `ffi_guard` (`catch_unwind`), translating panics into `SYNOP_ERR_PANIC` (`255`).
+- `NonNull`, slice, and finiteness guards reject NULL as `SYNOP_ERR_NULL_POINTER` (`1`) and `NaN`/`±Inf` as `SYNOP_ERR_NON_FINITE` (`3`).
+- `ErrorSlot` is a `const`-initialized `1032B` `Copy` struct (`code: u32`, `len: u32`, `msg: [u8; 1024]`) with a compile-time `!needs_drop::<ErrorSlot>()` proof, eliminating `dlclose` crashes.
+- Using `SYNOP_SCHEMA_ABI_VERSION` in `synop-opschema` as the single source of truth (SSOT), **Rust → C99/C++20 → C# → Java 23 Panama** each lock layout via `size_of` / `_Static_assert` / `Unsafe.SizeOf` / `byteSize()`.
+
+---
+
+## 3. Core Architecture
 
 :::cards
-@card [FIREWALL] `ffi_guard` (`PanicFirewall`)
-Executes closures inside `catch_unwind(AssertUnwindSafe(f))` and clears stale thread errors on entry. Downcasts `&str` or `String` panic payloads into `SYNOP_ERR_PANIC` (`255`).
-
-@card [TLS] 1032B `Copy` `ErrorSlot`
-Stores `code: u32`, `len: u32`, and `msg: [u8; 1024]` with a NUL terminator capped at 1023 bytes. Asserts `!needs_drop::<ErrorSlot>()` so `dlclose` and `FreeLibrary` never run heap destructors.
-
-@card [INGRESS] `NonNull` Pointer & Slice Checks
-`require_non_null`, `require_non_null_mut`, `require_slice`, and `require_slice_mut` reject NULL pointers with `SYNOP_ERR_NULL_POINTER` (`1`). Zero-length slices return `&[]` safely without dereferencing.
-
-@card [RAII] Opaque 8B Handles
-`SynopTensorHandle` crosses C as an opaque 8-byte pointer backed by `Box::into_raw`. Both `synop_tensor_free` and `synop_string_free` are NULL-safe no-ops matching C `free`.
+- **`ffi_guard` (`PanicFirewall`)** | Wraps calls in `catch_unwind(AssertUnwindSafe(f))`, converting every Rust panic or `Err` into a fixed-width `SynopStatus` (`u32`)
+- **`1032B` `!needs_drop` `ErrorSlot`** | `code: u32` + `len: u32` + `msg: [u8; 1024]` (up to `1023B` + NUL). Zero destructor calls on `dlclose`/`FreeLibrary`
+- **Entry Guards & Opaque 8B Handles** | `require_non_null` and `require_slice` reject NULL while returning a safe empty `&[]` for length `0` without dereferencing; `synop_*_free` is a NULL-safe no-op
+- **4-Tier POD Layout Locking** | Rust `size_of`/`!needs_drop` → C99 `_Static_assert` & C++20 `static_assert` → C# `Unsafe.SizeOf<T>()` → Java 23 `ValueLayout` & `byteSize()`
 :::
 
 ```mermaid
 flowchart TD
-    subgraph SSOT["Single Source of Truth (synop-opschema)"]
-        ABI["SCHEMA_ABI_VERSION = 0x00010300<br/>63 Core Ops + Fixed #[repr(C)] Contracts"]:::copper
-    end
+    SSOT["Single source of truth: synop-opschema (SCHEMA_ABI_VERSION)"]:::copper
+    L1["Tier 1 Rust (synop-ffi): compile-time size_of and !needs_drop"]:::teal
+    L2["Tier 2 C99 / C++20 (cpp/include): _Static_assert / static_assert"]:::teal
+    L3["Tier 3 C# / .NET / Unity: Unsafe.SizeOf<T>() unit verification"]:::teal
+    L4["Tier 4 Java 23 Panama / Kotlin: structLayout and byteSize() checks"]:::teal
+    NAT["Python (PyO3) & TypeScript (Node-API v9): direct Rust ABI"]:::copper
 
-    subgraph LOCK["4-Layer POD Layout Lock Across 6 Languages"]
-        L1["Layer 1: Rust (crates/synop-ffi)<br/>307 size_of + 106 !needs_drop asserts"]:::teal
-        L2["Layer 2: C99 / C++20 (cpp/include)<br/>179 SYNOP_STATIC_ASSERT + 255 static_assert"]:::teal
-        L3["Layer 3: C# / .NET / Unity (csharp)<br/>189 Unsafe.SizeOf&lt;T&gt;() assertions"]:::teal
-        L4["Layer 4: Java 23 Panama / Kotlin (jvm)<br/>180 structLayout + 183 byteSize() checks"]:::teal
-        NATIVE["Python (PyO3) &amp; TypeScript (napi-rs)<br/>Direct Rust ABI + Shared SSOT Op Tables"]:::copper
-    end
-
-    ABI --> L1
+    SSOT --> L1
     L1 --> L2
     L2 --> L3
     L2 --> L4
-    ABI --> NATIVE
+    SSOT --> NAT
 ```
 
 ---
 
-## 2. Why Unprotected `extern "C"` Fails in Production
-
-In Rust, unwinding a panic across an `extern "C"` frame is undefined behavior. Compilers targeting C99, C++20 (`-fno-exceptions -fno-rtti`), .NET, or the JVM cannot interpret Rust stack frames.
-
-Thread-local error buffers carry a second hazard when libraries unload dynamically via `dlclose` or `FreeLibrary`. If a TLS slot holds a heap `String` with a destructor, thread teardown after library unload can jump into unmapped code.
+## 4. Comparison with Conventional Approaches
 
 :::compare
-@col bad Unprotected `extern "C"` & Heap TLS
-- A panic inside Rust unwinds across `extern "C"`, causing UB or immediate process abort.
-- Unchecked raw pointer dereferences segfault host runtimes (JVM, CLR, Python, C++).
-- Heap-allocated TLS `String` buffers register destructors that can crash after `dlclose`/`FreeLibrary`.
-- Silent struct-size drift corrupts fields across languages when one header forgets padding.
-
-@col good `PanicFirewall` + 1032B `!needs_drop` TLS `ErrorSlot`
-- `ffi_guard` traps every panic and `Err` inside `catch_unwind`, returning a `u32` `SynopStatus`.
-- `NonNull` guards convert every NULL pointer or slice into `SYNOP_ERR_NULL_POINTER` (`1`).
-- `ErrorSlot` is `const`-initialized, `Copy`, `1032` bytes, and compile-time proven `!needs_drop`.
-- Four verification layers catch any byte-size or alignment mismatch at compile or test time.
+- **Unprotected `extern "C"` & Heap TLS** | Rust panics cross the boundary as UB and kill the host process. Unvalidated raw pointers segfault JVM/CLR/Python hosts, and heap TLS destructors crash after `dlclose`.
+- **SynOP `PanicFirewall` + 4-Tier POD Verification** | Every call passes through `ffi_guard` and `NonNull` guards to return a structured `SynopStatus`. The `1032B` `!needs_drop` TLS is `dlclose`-safe, and any padding/size drift fails immediately at compile or test time.
 :::
 
 ---
 
-## 3. Tracing a Guarded FFI Call & the 4-Layer POD Lock
+## 5. Execution Flow and 6-Language Mapping
 
-Every FFI call follows a deterministic error-slot protocol. `ffi_guard` clears the caller's thread-local `ErrorSlot` before entering Rust, ensuring stale messages never leak across calls.
-
-The companion buffer `LAST_ERROR_BUF` (`UnsafeCell<[u8; 1024]>`) holds the copied NUL-terminated UTF-8 bytes synchronously on the same thread. Pointers returned by `synop_last_error_utf8` stay valid until the next FFI error on that thread.
+:::steps
+1. **Rust layout lock (Tier 1)**: Every `#[repr(C)]` POD struct enforces `const _: () = { assert!(size_of::<T>() == N); assert!(!needs_drop::<T>()); };` at compile time.
+2. **C99 / C++20 header verification (Tier 2)**: `SYNOP_STATIC_ASSERT` in `generated/include/synop_abi.h` and C++20 `static_assert` enforce matching field sizes and offsets (compatible with `-fno-exceptions -fno-rtti`).
+3. **Managed runtime verification (Tiers 3 & 4)**: C# verifies blittable structs via `Unsafe.SizeOf<T>()`, while Java 23 Panama checks byte sizes before downcalls via `MemoryLayout.structLayout(...)` + `byteSize()`.
+4. **Protected runtime call protocol**: When a host invokes an `extern "C"` entry point, `ffi_guard` clears the thread-local `ErrorSlot`, runs the body, and on error or panic returns a `SynopStatus` code while letting the host fetch UTF-8 diagnostics via `synop_last_error_utf8(&len)`.
+5. **Equal support across all 6 development languages**: All `1,798` C99 symbols and `180` fixed PODs share the exact same status codes and error contract across **Rust · Python (`synop`) · TypeScript (`synop-node`) · C99/C++20 · C#/Unity · Java 23/Kotlin**.
+:::
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Host as Host (C / C++ / C# / Java)
     participant Firewall as PanicFirewall (ffi_guard)
-    participant Core as RustCore (synop-compute / rl)
+    participant Core as RustCore (synop-*)
     participant TLS as ErrorSlotTLS (1032B Copy)
 
-    Host->>Firewall: extern "C" call (raw ptrs, scalars)
+    Host->>Firewall: extern C call (raw pointers, scalars)
     Firewall->>TLS: clear_last_error() -> ErrorSlot::EMPTY
     Firewall->>Core: catch_unwind(AssertUnwindSafe(f))
-    alt Normal success
+    alt Success
         Core-->>Firewall: Ok(())
         Firewall-->>Host: SYNOP_OK (0)
     else NULL / non-finite / compute error
         Core-->>Firewall: Err((code, msg))
         Firewall->>TLS: set_last_error(code, msg[..1023] + NUL)
         Firewall-->>Host: SynopStatus (1..6)
-        Host->>TLS: synop_last_error_utf8(&amp;len)
-    else Rust panic trapped
+        Host->>TLS: synop_last_error_utf8(&len)
+    else Rust panic caught
         Core-->>Firewall: Err(panic payload)
-        Firewall->>TLS: set_last_error(255, "Rust panic caught...")
+        Firewall->>TLS: set_last_error(255, panic message)
         Firewall-->>Host: SYNOP_ERR_PANIC (255)
-        Host->>TLS: synop_last_error_utf8(&amp;len)
+        Host->>TLS: synop_last_error_utf8(&len)
     end
 ```
 
-:::steps
-#### 1. Lock Rust layouts with `size_of` and `!needs_drop`
-Each `#[repr(C)]` POD struct in `crates/synop-ffi/src/*.rs` carries `const _: () = { assert!(core::mem::size_of::<T>() == N); assert!(!core::mem::needs_drop::<T>()); };` checks. The crate currently enforces **307** `size_of` and **106** `!needs_drop` compile-time assertions.
+---
 
-#### 2. Mirror layouts in C99 `_Static_assert` and C++20 `static_assert`
-`generated/include/synop_abi.h` defines `SYNOP_STATIC_ASSERT(cond, msg)` as `_Static_assert` in C99 and `static_assert` in C++20. Headers under `cpp/include/` enforce **179** `SYNOP_STATIC_ASSERT` checks plus **255** C++20 `static_assert` wrapper checks.
+## 6. Current Limitations and Caveats
 
-#### 3. Verify blittable C# structs with `Unsafe.SizeOf<T>()`
-Managed P/Invoke structs in `csharp/` cannot run C preprocessor asserts. Unit tests such as `Stage0SmokeTests.cs` execute **189** `Unsafe.SizeOf<T>()` checks against the exact C99 byte counts.
-
-#### 4. Enforce Java 23 Panama layouts via `ValueLayout` and `byteSize()`
-`jvm/synop-java/src/main/java/rs/synop/nativeabi/*.java` declares **180** `MemoryLayout.structLayout(...)` definitions built from explicit `ValueLayout.*` primitives. JUnit tests assert **183** exact `byteSize()` equalities before invoking downcall handles.
-:::
+- **`panic = "abort"` build profiles**: `ffi_guard`'s `catch_unwind` catches panics only under `panic = "unwind"` (the default). Switching a release profile to `panic = "abort"` terminates the process immediately instead of returning `SYNOP_ERR_PANIC`.
+- **Error message length and lifetime**: Because `ErrorSlot` is fixed at `1032B`, UTF-8 messages longer than `1023B` are truncated. Moreover, the pointer returned by `synop_last_error_utf8` remains valid only **until the next FFI error on the same thread**; copy it host-side if retaining it longer.
+- **Host buffer ownership**: `require_slice` and `require_slice_mut` verify only NULL safety and length `0`. Ensuring the passed pointer actually backs `len` valid elements without cross-thread data races remains the calling language's contract (C/C++/C#/Java).
 
 ---
 
-## 4. `SynopStatus` & Fixed-Layout POD Reference
+:::details Implementation Specification (`SynopStatus` Codes, `ErrorSlot`, and Representative Fixed PODs)
 
-:::details All `SynopStatus` Codes & Verified Fixed-Layout POD Examples
-| Symbol / Struct | Value / Size | Alignment / Rule | Source / Verification Layer |
+| Symbol / Struct | Value / Size | Alignment / Rule | Source / Verification Tier |
 | :--- | :--- | :--- | :--- |
-| `SYNOP_OK` | `0u` | Clean return | `firewall.rs`, `synop_c.h` |
+| `SYNOP_OK` | `0u` | Success return | `firewall.rs`, `synop_c.h` |
 | `SYNOP_ERR_NULL_POINTER` | `1u` | Rejected by `NonNull::new` | `firewall.rs`, `synop_c.h` |
-| `SYNOP_ERR_INVALID_ARG` | `2u` | Out-of-range index, shape, or buffer cap | `firewall.rs`, `synop_c.h` |
-| `SYNOP_ERR_NON_FINITE` | `3u` | `NaN` or `±Inf` at domain/tensor ingress | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_INVALID_ARG` | `2u` | Out-of-range index, shape, or buffer capacity | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_NON_FINITE` | `3u` | `NaN` / `±Inf` at domain or tensor boundary | `firewall.rs`, `synop_c.h` |
 | `SYNOP_ERR_OUT_OF_DOMAIN` | `4u` | `DomainScalarError::OutOfDomain` | `firewall.rs`, `synop_c.h` |
-| `SYNOP_ERR_COMPUTE` | `5u` | Fallback `ComputeError` mapping | `firewall.rs`, `synop_c.h` |
-| `SYNOP_ERR_RL` | `6u` | Feature-gated `framework` RL errors | `firewall.rs`, `synop_c.h` |
-| `SYNOP_ERR_PANIC` | `255u` | Trapped by `catch_unwind` in `ffi_guard` | `firewall.rs`, `synop_c.h` |
-| `ErrorSlot` | `1032 B` | `Copy`, `!needs_drop`, 1023B max msg + NUL | `firewall.rs` (`size_of`, `!needs_drop`) |
+| `SYNOP_ERR_COMPUTE` | `5u` | General `ComputeError` mapping | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_RL` | `6u` | RL error when `framework` feature is enabled | `firewall.rs`, `synop_c.h` |
+| `SYNOP_ERR_PANIC` | `255u` | Caught by `ffi_guard`'s `catch_unwind` | `firewall.rs`, `synop_c.h` |
+| `ErrorSlot` | `1032 B` | `Copy`, `!needs_drop`, up to `1023B` + NUL | `firewall.rs` |
 | `SynopDeviceHandle` | `8 B` | `kind: u32` + `id: u32` | `generated/include/synop_abi.h` |
-| `SynopNumericStatusInfo` | `12 B` | `align(4)`; 2 `u32` + 4 `u8` flags | `synop_c.h`, C# `Unsafe.SizeOf`, Java `ValueLayout` |
-| `SynopVisionBox4` | `16 B` | `!needs_drop` bounding box POD | `vision.rs`, `synop_c_vision.h` |
-| `SynopGrpoLossResult` | `40 B` | `align(8)`; 5 `f64` / `double` metrics | `synop_c.h`, C# `Unsafe.SizeOf`, Java `ValueLayout` |
-| `SynopServeSamplingParams` | `48 B` | Sampling config POD | `serve.rs`, C# `Unsafe.SizeOf`, Java `ValueLayout` |
+| `SynopNumericStatusInfo` | `12 B` | `align(4)`; two `u32` + four `u8` flags | Verified across 4 tiers |
+| `SynopVisionBox4` | `16 B` | `!needs_drop` bounding-box POD | `vision.rs`, `synop_c_vision.h` |
+| `SynopGrpoLossResult` | `40 B` | `align(8)`; five `f64` metrics | Verified across 4 tiers |
+| `SynopServeSamplingParams` | `48 B` | Sampling configuration POD | Verified across 4 tiers |
 | `SynopTensorShapeSpec` | `72 B` | `dims[8]` (`i64`) + `rank: u8` + `_pad[7]` | `generated/include/synop_abi.h` |
-| `SynopRlFlowGrpoConfig` | `80 B` | Flow-GRPO trainer config POD | `rl_trainers.rs` (`size_of`) |
+| `SynopRlFlowGrpoConfig` | `80 B` | Flow-GRPO trainer configuration POD | `rl_trainers.rs` |
 | `SynopVisionLayerCatalog` | `128 B` | `!needs_drop` vision layer size table | `vision.rs`, `synop_c_vision.h` |
 | `SynopTensorMetaInfo` | `184 B` | Tensor metadata snapshot POD | `tensor.rs`, `synop_c_tensor.h` |
-| `SynopModelCardInfo` | `208 B` | Model card summary POD | `model.rs`, `synop_c_model.h`, C# `Unsafe.SizeOf` |
+| `SynopModelCardInfo` | `208 B` | Model card summary POD | `model.rs`, `synop_c_model.h` |
 :::
