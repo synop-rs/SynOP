@@ -47,7 +47,7 @@ fn main() {
     let w2 = DenseTensor::from_f32_slice(&ctx, &[d_out as i64, d_hid as i64], &w2_data).unwrap();
     let targets = DenseTensor::from_u32_slice(&ctx, &[b_mlp as i64], &y_data).unwrap();
 
-    let mut bench_with_mem = |warmup: usize, iters: usize, f: &mut dyn FnMut()| -> (f64, f64, f64) {
+    let bench_with_mem = |warmup: usize, iters: usize, f: &mut dyn FnMut()| -> (f64, f64, f64) {
         ctx.allocator().empty_cache();
         ctx.allocator().reset_peak_stats();
         let us = bench_us(warmup, iters, || f());
