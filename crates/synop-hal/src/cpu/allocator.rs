@@ -9,6 +9,48 @@ use std::sync::{Arc, Mutex};
 use crate::cpu::pool::CpuWorkStealingPool;
 use crate::pal::{HugePagePolicy, NumaNodeId};
 
+#[cfg(target_os = "macos")]
+mod macos_mmap {
+    use core::ffi::c_void;
+    pub const PROT_READ: i32 = 0x1;
+    pub const PROT_WRITE: i32 = 0x2;
+    pub const MAP_PRIVATE: i32 = 0x02;
+    pub const MAP_ANON: i32 = 0x1000;
+    pub const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
+
+    unsafe extern "C" {
+        pub fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: i32,
+            flags: i32,
+            fd: i32,
+            offset: isize,
+        ) -> *mut c_void;
+        pub fn munmap(addr: *mut c_void, len: usize) -> i32;
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win32_vm {
+    use core::ffi::c_void;
+    pub const MEM_COMMIT: u32 = 0x1000;
+    pub const MEM_RESERVE: u32 = 0x2000;
+    pub const MEM_RELEASE: u32 = 0x8000;
+    pub const PAGE_READWRITE: u32 = 0x04;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        pub fn VirtualAlloc(
+            lp_address: *mut c_void,
+            dw_size: usize,
+            fl_allocation_type: u32,
+            fl_protect: u32,
+        ) -> *mut c_void;
+        pub fn VirtualFree(lp_address: *mut c_void, dw_size: usize, dw_free_type: u32) -> i32;
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux_mmap {
     use super::*;
@@ -139,7 +181,8 @@ impl NumaSlabAllocator {
     }
 
     fn os_mmap_alloc(len: usize, huge: HugePagePolicy) -> Option<(*mut u8, usize, bool)> {
-        let mapped_len = len.max(PAGE_SIZE).div_ceil(PAGE_SIZE) * PAGE_SIZE;
+        let page = crate::pal::OsPal::os_page_size().max(PAGE_SIZE);
+        let mapped_len = len.max(page).div_ceil(page) * page;
         #[cfg(target_os = "linux")]
         {
             // SAFETY: anonymous private mapping, zero-initialized by Linux kernel on first fault.
@@ -177,7 +220,45 @@ impl NumaSlabAllocator {
             };
             Some((p as *mut u8, mapped_len, thp))
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            let _ = huge;
+            // SAFETY: anonymous private mapping, zero-initialized by Darwin kernel on first fault.
+            let p = unsafe {
+                macos_mmap::mmap(
+                    ptr::null_mut(),
+                    mapped_len,
+                    macos_mmap::PROT_READ | macos_mmap::PROT_WRITE,
+                    macos_mmap::MAP_PRIVATE | macos_mmap::MAP_ANON,
+                    -1,
+                    0,
+                )
+            };
+            if p == macos_mmap::MAP_FAILED || p.is_null() {
+                None
+            } else {
+                Some((p as *mut u8, mapped_len, false))
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = huge;
+            // SAFETY: VirtualAlloc commits zero-initialized OS-page-aligned virtual memory.
+            let p = unsafe {
+                win32_vm::VirtualAlloc(
+                    ptr::null_mut(),
+                    mapped_len,
+                    win32_vm::MEM_COMMIT | win32_vm::MEM_RESERVE,
+                    win32_vm::PAGE_READWRITE,
+                )
+            };
+            if p.is_null() {
+                None
+            } else {
+                Some((p as *mut u8, mapped_len, false))
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = huge;
             let layout = std::alloc::Layout::from_size_align(mapped_len, 64).ok()?;
@@ -199,7 +280,22 @@ impl NumaSlabAllocator {
                 linux_mmap::munmap(ptr as *mut c_void, mapped_len);
             }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: `ptr` and `mapped_len` came directly from `mmap`.
+            unsafe {
+                macos_mmap::munmap(ptr as *mut c_void, mapped_len);
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = mapped_len;
+            // SAFETY: `ptr` came directly from `VirtualAlloc`.
+            unsafe {
+                win32_vm::VirtualFree(ptr as *mut c_void, 0, win32_vm::MEM_RELEASE);
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             if let Ok(layout) = std::alloc::Layout::from_size_align(mapped_len, 64) {
                 // SAFETY: `ptr` was allocated by `std::alloc::alloc_zeroed` with identical `(mapped_len, 64)` layout.

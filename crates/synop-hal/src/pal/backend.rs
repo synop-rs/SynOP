@@ -95,6 +95,34 @@ impl std::error::Error for PalError {}
 /// OS Platform Abstraction Layer backend (POSIX `dlopen`/`dlsym`/`dlclose`, zero external crates).
 pub struct OsPal;
 
+#[cfg(windows)]
+mod win32_dl {
+    use super::*;
+
+    #[repr(C)]
+    pub struct SystemInfo {
+        pub oem_id: u32,
+        pub page_size: u32,
+        pub min_app_addr: *mut c_void,
+        pub max_app_addr: *mut c_void,
+        pub active_proc_mask: usize,
+        pub number_of_processors: u32,
+        pub processor_type: u32,
+        pub alloc_granularity: u32,
+        pub processor_level: u16,
+        pub processor_revision: u16,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        pub fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+        pub fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *mut c_void;
+        pub fn FreeLibrary(h_lib_module: *mut c_void) -> i32;
+        pub fn GetLastError() -> u32;
+        pub fn GetSystemInfo(lp_system_info: *mut SystemInfo);
+    }
+}
+
 #[cfg(unix)]
 mod unix_dl {
     use super::*;
@@ -180,7 +208,25 @@ impl OsPal {
                 }
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            let _ = c_name;
+            let wide: Vec<u16> = name_or_path.encode_utf16().chain(core::iter::once(0)).collect();
+            // SAFETY: `wide` is a valid NUL-terminated UTF-16 path.
+            let ptr = unsafe { win32_dl::LoadLibraryW(wide.as_ptr()) };
+            match NonNull::new(ptr) {
+                Some(nn) => Ok((RawLibHandle(nn), PathBuf::from(name_or_path))),
+                None => {
+                    // SAFETY: `GetLastError` reads thread-local Win32 error code.
+                    let code = unsafe { win32_dl::GetLastError() } as i32;
+                    Err((
+                        PalError::NotFound { raw: code },
+                        format!("LoadLibraryW failed with Win32 error {code}"),
+                    ))
+                }
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = c_name;
             Err((
@@ -202,7 +248,16 @@ impl OsPal {
             let ptr = unsafe { unix_dl::dlsym(handle.0.as_ptr(), symbol.as_ptr()) };
             NonNull::new(ptr).ok_or(PalError::SymbolNotFound { raw: 2 })
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            // SAFETY: caller guarantees `handle` is a live HMODULE and `symbol` is a valid CStr.
+            let ptr = unsafe { win32_dl::GetProcAddress(handle.0.as_ptr(), symbol.as_ptr()) };
+            NonNull::new(ptr).ok_or_else(|| {
+                let code = unsafe { win32_dl::GetLastError() } as i32;
+                PalError::SymbolNotFound { raw: code }
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (handle, symbol);
             Err(PalError::SymbolNotFound { raw: 2 })
@@ -217,7 +272,12 @@ impl OsPal {
             // SAFETY: caller guarantees unique ownership at drop time.
             let _ = unsafe { unix_dl::dlclose(handle.0.as_ptr()) };
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            // SAFETY: caller guarantees unique ownership of HMODULE at drop time.
+            let _ = unsafe { win32_dl::FreeLibrary(handle.0.as_ptr()) };
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = handle;
         }
@@ -235,7 +295,7 @@ impl OsPal {
         Ok(meta.file_type().is_symlink())
     }
 
-    /// Queries the OS virtual memory page size in bytes (POSIX `sysconf(_SC_PAGESIZE)`).
+    /// Queries the OS virtual memory page size in bytes (`sysconf` on POSIX, `GetSystemInfo` on Windows).
     pub fn os_page_size() -> usize {
         #[cfg(unix)]
         {
@@ -252,7 +312,17 @@ impl OsPal {
             let sz = unsafe { sysconf(SC_PAGESIZE) };
             if sz > 0 { sz as usize } else { 4096 }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            let mut info = core::mem::MaybeUninit::<win32_dl::SystemInfo>::zeroed();
+            // SAFETY: `info` is a valid out-pointer to `SYSTEM_INFO`.
+            unsafe {
+                win32_dl::GetSystemInfo(info.as_mut_ptr());
+                let sz = info.assume_init().page_size as usize;
+                if sz > 0 { sz } else { 4096 }
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             4096
         }

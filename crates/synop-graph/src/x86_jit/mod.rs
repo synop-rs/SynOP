@@ -69,7 +69,7 @@ impl CpuJitKernelCache {
 
     /// Returns whether the host CPU supports native `x86_64` AVX2+FMA W^X JIT execution.
     pub fn host_supports_native_jit() -> bool {
-        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        #[cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "macos")))]
         {
             let probe = IsaCapabilityProbe::probe();
             matches!(
@@ -77,7 +77,7 @@ impl CpuJitKernelCache {
                 CpuIsaLevel::Avx2Fma | CpuIsaLevel::Avx512F
             )
         }
-        #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+        #[cfg(not(all(target_arch = "x86_64", any(target_os = "linux", target_os = "macos"))))]
         {
             false
         }

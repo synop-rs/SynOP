@@ -50,7 +50,7 @@ impl CufftApiVTable {
             "/usr/local/cuda-12.4/targets/x86_64-linux/lib/libcufft.so.11",
             "libcufft.so",
         ],
-        windows_candidates: &["cufft64_11.dll"],
+        windows_candidates: &["cufft64_12.dll", "cufft64_11.dll"],
         macos_candidates: &[],
         required_symbols: &[
             c"cufftPlan1d",

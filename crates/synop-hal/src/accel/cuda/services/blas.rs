@@ -163,7 +163,7 @@ impl CublasLtApiVTable {
             "/usr/local/cuda-12.4/targets/x86_64-linux/lib/libcublasLt.so.12",
             "libcublasLt.so",
         ],
-        windows_candidates: &["cublasLt64_12.dll"],
+        windows_candidates: &["cublasLt64_13.dll", "cublasLt64_12.dll"],
         macos_candidates: &[],
         required_symbols: &[
             c"cublasLtCreate",

@@ -26,7 +26,7 @@ pub type CpuJitEntryFn = unsafe extern "C" fn(
     end: usize,
 );
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod os_wx {
     use core::ffi::c_void;
 
@@ -34,9 +34,13 @@ mod os_wx {
     pub const PROT_WRITE: i32 = 0x2;
     pub const PROT_EXEC: i32 = 0x4;
     pub const MAP_PRIVATE: i32 = 0x02;
+    #[cfg(target_os = "linux")]
     pub const MAP_ANONYMOUS: i32 = 0x20;
+    #[cfg(target_os = "macos")]
+    pub const MAP_ANONYMOUS: i32 = 0x1000;
+    #[cfg(target_os = "macos")]
+    pub const MAP_JIT: i32 = 0x0800;
     pub const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
-    pub const PAGE_SIZE: usize = 4096;
 
     unsafe extern "C" {
         pub fn mmap(
@@ -49,6 +53,44 @@ mod os_wx {
         ) -> *mut c_void;
         pub fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
         pub fn munmap(addr: *mut c_void, length: usize) -> i32;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        pub fn pthread_jit_write_protect_np(enabled: i32);
+        #[cfg(target_os = "macos")]
+        pub fn sys_icache_invalidate(start: *mut c_void, len: usize);
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod os_wx {
+    use core::ffi::c_void;
+
+    pub const MEM_COMMIT: u32 = 0x1000;
+    pub const MEM_RESERVE: u32 = 0x2000;
+    pub const MEM_RELEASE: u32 = 0x8000;
+    pub const PAGE_READWRITE: u32 = 0x04;
+    pub const PAGE_EXECUTE_READ: u32 = 0x20;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        pub fn VirtualAlloc(
+            lp_address: *mut c_void,
+            dw_size: usize,
+            fl_allocation_type: u32,
+            fl_protect: u32,
+        ) -> *mut c_void;
+        pub fn VirtualProtect(
+            lp_address: *mut c_void,
+            dw_size: usize,
+            fl_new_protect: u32,
+            lpfl_old_protect: *mut u32,
+        ) -> i32;
+        pub fn VirtualFree(lp_address: *mut c_void, dw_size: usize, dw_free_type: u32) -> i32;
+        pub fn GetCurrentProcess() -> *mut c_void;
+        pub fn FlushInstructionCache(
+            h_process: *mut c_void,
+            lp_base_address: *const c_void,
+            dw_size: usize,
+        ) -> i32;
     }
 }
 
@@ -79,7 +121,7 @@ impl WxCodeBuffer {
         }
         #[cfg(target_os = "linux")]
         {
-            let page = os_wx::PAGE_SIZE;
+            let page = crate::pal::OsPal::os_page_size().max(4096);
             let mapped_len = code
                 .len()
                 .checked_add(page - 1)
@@ -138,7 +180,142 @@ impl WxCodeBuffer {
             })
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            let page = crate::pal::OsPal::os_page_size().max(4096);
+            let mapped_len = code
+                .len()
+                .checked_add(page - 1)
+                .map(|n| (n / page) * page)
+                .ok_or(HalError::OutOfMemory {
+                    device,
+                    requested_bytes: code.len(),
+                    available_bytes: None,
+                })?;
+
+            #[cfg(target_arch = "aarch64")]
+            let (prot, flags) = (
+                os_wx::PROT_READ | os_wx::PROT_WRITE | os_wx::PROT_EXEC,
+                os_wx::MAP_PRIVATE | os_wx::MAP_ANONYMOUS | os_wx::MAP_JIT,
+            );
+            #[cfg(not(target_arch = "aarch64"))]
+            let (prot, flags) = (
+                os_wx::PROT_READ | os_wx::PROT_WRITE,
+                os_wx::MAP_PRIVATE | os_wx::MAP_ANONYMOUS,
+            );
+
+            // SAFETY: anonymous private mapping with valid non-zero OS-page-aligned size.
+            let raw = unsafe { os_wx::mmap(core::ptr::null_mut(), mapped_len, prot, flags, -1, 0) };
+            if raw == os_wx::MAP_FAILED || raw.is_null() {
+                return Err(HalError::OutOfMemory {
+                    device,
+                    requested_bytes: mapped_len,
+                    available_bytes: None,
+                });
+            }
+
+            #[cfg(target_arch = "aarch64")]
+            unsafe {
+                // Apple Silicon W^X: switch current thread to write mode, copy, then re-enable exec mode.
+                os_wx::pthread_jit_write_protect_np(0);
+                core::ptr::copy_nonoverlapping(code.as_ptr(), raw as *mut u8, code.len());
+                os_wx::pthread_jit_write_protect_np(1);
+                os_wx::sys_icache_invalidate(raw, code.len());
+            }
+
+            #[cfg(not(target_arch = "aarch64"))]
+            {
+                unsafe {
+                    core::ptr::copy_nonoverlapping(code.as_ptr(), raw as *mut u8, code.len());
+                }
+                let rc = unsafe {
+                    os_wx::mprotect(raw, mapped_len, os_wx::PROT_READ | os_wx::PROT_EXEC)
+                };
+                if rc != 0 {
+                    unsafe {
+                        os_wx::munmap(raw, mapped_len);
+                    }
+                    return Err(HalError::UnsupportedCapability {
+                        device,
+                        capability: "cpu_jit_wx_mprotect",
+                    });
+                }
+                unsafe {
+                    os_wx::sys_icache_invalidate(raw, code.len());
+                }
+            }
+
+            Ok(Self {
+                ptr: raw as *mut u8,
+                mapped_len,
+                code_len: code.len(),
+                sealed_exec: true,
+            })
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            let page = crate::pal::OsPal::os_page_size().max(4096);
+            let mapped_len = code
+                .len()
+                .checked_add(page - 1)
+                .map(|n| (n / page) * page)
+                .ok_or(HalError::OutOfMemory {
+                    device,
+                    requested_bytes: code.len(),
+                    available_bytes: None,
+                })?;
+
+            // Step 1: Allocate RW-only pages via VirtualAlloc (never RWX).
+            let raw = unsafe {
+                os_wx::VirtualAlloc(
+                    core::ptr::null_mut(),
+                    mapped_len,
+                    os_wx::MEM_COMMIT | os_wx::MEM_RESERVE,
+                    os_wx::PAGE_READWRITE,
+                )
+            };
+            if raw.is_null() {
+                return Err(HalError::OutOfMemory {
+                    device,
+                    requested_bytes: mapped_len,
+                    available_bytes: None,
+                });
+            }
+
+            // Step 2: Copy emitted machine code into RW mapping.
+            unsafe {
+                core::ptr::copy_nonoverlapping(code.as_ptr(), raw as *mut u8, code.len());
+            }
+
+            // Step 3: Transition RW -> RX via VirtualProtect + flush I-cache.
+            let mut old_protect: u32 = 0;
+            let ok = unsafe {
+                os_wx::VirtualProtect(raw, mapped_len, os_wx::PAGE_EXECUTE_READ, &mut old_protect)
+            };
+            if ok == 0 {
+                unsafe {
+                    os_wx::VirtualFree(raw, 0, os_wx::MEM_RELEASE);
+                }
+                return Err(HalError::UnsupportedCapability {
+                    device,
+                    capability: "cpu_jit_wx_virtual_protect",
+                });
+            }
+            unsafe {
+                let proc_h = os_wx::GetCurrentProcess();
+                os_wx::FlushInstructionCache(proc_h, raw, code.len());
+            }
+
+            Ok(Self {
+                ptr: raw as *mut u8,
+                mapped_len,
+                code_len: code.len(),
+                sealed_exec: true,
+            })
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = code;
             Err(HalError::UnsupportedCapability {
@@ -185,11 +362,16 @@ impl WxCodeBuffer {
 
 impl Drop for WxCodeBuffer {
     fn drop(&mut self) {
-        #[cfg(target_os = "linux")]
         if !self.ptr.is_null() && self.mapped_len > 0 {
-            // SAFETY: `self.ptr` and `self.mapped_len` came directly from `mmap`.
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             unsafe {
+                // SAFETY: `self.ptr` and `self.mapped_len` came directly from `mmap`.
                 os_wx::munmap(self.ptr as *mut c_void, self.mapped_len);
+            }
+            #[cfg(target_os = "windows")]
+            unsafe {
+                // SAFETY: `self.ptr` came directly from `VirtualAlloc`.
+                os_wx::VirtualFree(self.ptr as *mut c_void, 0, os_wx::MEM_RELEASE);
             }
             self.ptr = core::ptr::null_mut();
             self.mapped_len = 0;
