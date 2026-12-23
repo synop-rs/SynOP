@@ -114,42 +114,44 @@ SynOP은 최하위 `synop-dtype` 계층(`#![no_std]`, `#![forbid(unsafe_code)]`)
 
 - **기본 상태 (`Access<T, Immutable>`)**: 함수 바깥에서는 읽기(`as_ref`)만 가능하며 가변 접근(`as_mut`) 자체가 컴파일 타임에 존재하지 않습니다.
 - **구역 전환 키 (`MutKey`)**: 허가된 계산·레이어·옵티마이저 구역(`MutKey::enter_region`, `DenseTensor::with_mut`)에 들어갈 때만 일시적으로 `Access<T, Mutable>`이 되고, **클로저를 빠져나오는 순간 자동으로 `Immutable`로 복귀**합니다.
-- **영구 상수 잠금 (`freeze()` / `into_immutable()` / `Access::constant`)**: LoRA 기본 가중치나 고정 마스크처럼 절대 변하면 안 되는 텐서를 잠그면, 어떤 가변 연산(`zero_inplace`, `scale_inplace`, `add_inplace`, `adamw_step`, `kv_cache_update`)이나 `MutKey` 진입도 즉시 차단됩니다.
+- **영구 상수 잠금 (`freeze()` / `into_immutable()` / `Access::constant`)**: LoRA 기본 가중치나 고정 마스크처럼 절대 변하면 안 되는 텐서를 잠그면, 어떤 가변 연산(`adamw_step`, `kv_cache_update`)이나 `MutKey` 진입도 즉시 차단됩니다.
 - **Copy-on-Write 격리 (`ensure_mutable`)**: 단독 소유(`storage_ref_count == 1`)일 때는 0-할당 제자리 연산으로 동작하고, `Tape`와 버퍼를 공유 중이면 자동 복사 분리해 역전파 원본을 보호합니다.
-- **다중 정밀도 지원**: `zero_inplace`, `scale_inplace`, `add_inplace`, `l2_norm_sq` 및 8-lane 자동벡터화 `fast_convert`는 `F32`뿐 아니라 `F64`, `BF16`, `F16`, `FP8(E4M3FN/E5M2)`, `I8`까지 일관되게 지원합니다.
+- **다중 정밀도 · 1:1 대입 함수**: 공개 표면에서 raw `*_inplace`를 숨기고, 허가된 `MutKey` 구역 안에서만 `TensorMutAssign`(`zero_assign`, `add_assign`, `sub_assign`, `mul_assign`, `div_assign`)으로 `F32`/`F64`/`BF16`/`F16`을 일관되게 다룹니다.
 
 ```rust
-use synop_compute::{DenseTensor, MutKey, l2_norm_sq, scale_inplace, zero_inplace};
+use synop_compute::{DenseTensor, MutKey, TensorMutAssign, l2_norm_sq};
 
 // 1. 기본 불변 Access 래퍼 생성 -> 허가된 MutKey 구역 안에서만 가변 전환 -> 탈출 시 자동 불변 복귀
 let tensor = DenseTensor::from_f32_slice(&ctx, &[2], &[2.0, 4.0])?.into_access();
 let (tensor, norm_sq) = MutKey::enter_region(|key| {
     tensor.in_mut_scope(key, |m| {
-        scale_inplace(&ctx, m.as_mut(), 0.5)?;
+        m.mul_scalar_assign(&ctx, 0.5)?;
         l2_norm_sq(&ctx, m.as_ref())
     })
 })?;
 assert!(!tensor.is_mutable_state()); // 자동 Immutable 복귀
 
-// 2. 영구 상수 잠금: 어떤 가변 연산도 즉시 거부
+// 2. 영구 상수 잠금: 어떤 가변 진입도 즉시 거부
 let frozen = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 1.0])?
     .into_immutable()
     .into_access();
 assert!(MutKey::enter_region(|key| {
-    frozen.in_mut_scope(key, |m| zero_inplace(&ctx, m.as_mut()))
+    frozen.in_mut_scope(key, |m| m.zero_assign(&ctx))
 }).is_err());
 ```
 
 ### Python 1:1 대응 (`synop.Access` · `mut_region` · 자동미분 연산자)
 
-Python에서도 `+=`/`*=` 같은 raw 인플레이스를 금지(`MutabilityError`)하고, **함수(`in_mut_scope`)를 매개한 가변 전환**과 **순수 함수 기반 자동미분 연산자(`+`, `-`, `*`, `@`)**를 동일하게 제공합니다.
+Python에서도 일반 `Access`는 `+=`/`-=`/`*=`/`/=`/`@=` 연산자까지 모두 **`synop.functional` 순수 함수(자동미분 가능, 원본 버퍼 무오염)**로 동작하고, `Access.constant(...)`로 잠긴 영구 상수만 `MutabilityError`로 즉시 차단합니다.
 
 ```python
 import synop
 from synop import Access, mut_region, nn
 
-# 1. 기본 불변 Access: raw += / *= 는 MutabilityError로 즉시 차단
+# 1. 일반 Access: +=, *=, /= 도 순수 함수로 동작 (원본 버퍼 미변경 + 자동미분 가능)
 acc = Access(synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2]))
+acc *= 2.0
+acc /= 2.0
 
 # 2. 함수를 매개한 가변 전환: 들어갈 때만 MutableAccess, 나올 때 자동 Immutable 복귀
 with mut_region() as key:

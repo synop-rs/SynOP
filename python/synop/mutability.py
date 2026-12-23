@@ -281,22 +281,34 @@ class Access(Generic[T]):
 
         return Access(functional.matmul(_unwrap_operand(other), self._value))
 
-    # --- Raw in-place operators are explicitly forbidden on immutable Access ---
+    # --- Augmented assignment operators: pure differentiable functional rebinding on normal Access;
+    #     blocked with MutabilityError only when permanently locked via `Access.constant(...)`. ---
 
-    def __iadd__(self, _other: Any) -> Any:
-        raise MutabilityError("raw `+=` is forbidden on immutable Access; use `+` or `in_mut_scope`")
+    def _require_not_constant(self, op_name: str) -> None:
+        if self._locked:
+            raise MutabilityError(
+                f"cannot apply `{op_name}` to permanently locked constant Access"
+            )
 
-    def __isub__(self, _other: Any) -> Any:
-        raise MutabilityError("raw `-=` is forbidden on immutable Access; use `-` or `in_mut_scope`")
+    def __iadd__(self, other: Any) -> "Access[Any]":
+        self._require_not_constant("+=")
+        return self.__add__(other)
 
-    def __imul__(self, _other: Any) -> Any:
-        raise MutabilityError("raw `*=` is forbidden on immutable Access; use `*` or `in_mut_scope`")
+    def __isub__(self, other: Any) -> "Access[Any]":
+        self._require_not_constant("-=")
+        return self.__sub__(other)
 
-    def __itruediv__(self, _other: Any) -> Any:
-        raise MutabilityError("raw `/=` is forbidden on immutable Access; use `/` or `in_mut_scope`")
+    def __imul__(self, other: Any) -> "Access[Any]":
+        self._require_not_constant("*=")
+        return self.__mul__(other)
 
-    def __imatmul__(self, _other: Any) -> Any:
-        raise MutabilityError("raw `@=` is forbidden on immutable Access; use `@` or `in_mut_scope`")
+    def __itruediv__(self, other: Any) -> "Access[Any]":
+        self._require_not_constant("/=")
+        return self.__truediv__(other)
+
+    def __imatmul__(self, other: Any) -> "Access[Any]":
+        self._require_not_constant("@=")
+        return self.__matmul__(other)
 
     def __repr__(self) -> str:
         tag = "Constant" if self._locked else "Immutable"

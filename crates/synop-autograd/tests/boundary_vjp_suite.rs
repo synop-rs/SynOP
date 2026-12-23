@@ -461,13 +461,13 @@ fn cow_inplace_guard_preserves_tape_saved_tensors_and_stays_zero_alloc_when_uniq
 fn immutable_tensor_blocks_all_mutable_ops_and_multi_dtype_inplace_works() {
     use synop_autograd::GradAccumulator;
     use synop_compute::{
-        adamw_step, add_inplace, kv_cache_update, l2_norm_sq, scale_inplace, zero_inplace,
+        MutKey, MutabilityError, TensorMutAssign, adamw_step, kv_cache_update, l2_norm_sq,
     };
     use synop_dtype::ScalarDType;
 
     let ctx = ComputeContext::cpu(2).expect("cpu ctx");
 
-    // 1. Immutable constant tensor blocks every mutable op (`zero`, `scale`, `add`, `adamw_step`, `kv_cache_update`)
+    // 1. Immutable constant tensor blocks every mutable op (`adamw_step`, `kv_cache_update`, and `in_mut_scope`)
     let mut frozen = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0])
         .unwrap()
         .into_immutable();
@@ -476,9 +476,6 @@ fn immutable_tensor_blocks_all_mutable_ops_and_multi_dtype_inplace_works() {
     let mut m = DenseTensor::zeros_f32(&ctx, &[2, 2]).unwrap();
     let mut v = DenseTensor::zeros_f32(&ctx, &[2, 2]).unwrap();
 
-    assert!(zero_inplace(&ctx, &mut frozen).is_err());
-    assert!(scale_inplace(&ctx, &mut frozen, 2.0).is_err());
-    assert!(add_inplace(&ctx, &mut frozen, &delta).is_err());
     assert!(adamw_step(&ctx, &mut frozen, &delta, &mut m, &mut v, 0.01, 0.9, 0.999, 1e-8, 0.0, 1).is_err());
 
     let mut frozen_cache = DenseTensor::zeros_f32(&ctx, &[1, 1, 4, 2]).unwrap().into_immutable();
@@ -487,17 +484,25 @@ fn immutable_tensor_blocks_all_mutable_ops_and_multi_dtype_inplace_works() {
     // Original values remain untouched
     assert!(max_abs_diff(&frozen.to_f32_vec(&ctx).unwrap(), &[1.0, 2.0, 3.0, 4.0]) < 1e-6);
 
-    // 2. Multi-dtype (`F64`, `BF16`, `F16`) support for `add_inplace`, `scale_inplace`, `l2_norm_sq`, `zero_inplace`
-    // 2a. Exact F64
-    let mut a64 = DenseTensor::from_slice(&ctx, &[2], &[1.25_f64, -2.5_f64]).unwrap();
+    // 2. Multi-dtype (`F64`, `BF16`, `F16`) support exclusively via `MutKey` + `TensorMutAssign`
+    let a64 = DenseTensor::from_slice(&ctx, &[2], &[1.25_f64, -2.5_f64])
+        .unwrap()
+        .into_access();
     let b64 = DenseTensor::from_slice(&ctx, &[2], &[0.75_f64, 0.5_f64]).unwrap();
-    add_inplace(&ctx, &mut a64, &b64).unwrap(); // [2.0, -2.0]
-    scale_inplace(&ctx, &mut a64, 0.5).unwrap(); // [1.0, -1.0]
-    assert!((l2_norm_sq(&ctx, &a64).unwrap() - 2.0).abs() < 1e-12);
-    zero_inplace(&ctx, &mut a64).unwrap();
-    assert!((l2_norm_sq(&ctx, &a64).unwrap()).abs() < 1e-12);
+    let (a64, nsq_mid) = MutKey::enter_region(|key| {
+        a64.in_mut_scope(key, |m| {
+            m.add_assign(&ctx, &b64)?;         // [2.0, -2.0]
+            m.mul_scalar_assign(&ctx, 0.5)?;   // [1.0, -1.0]
+            let nsq = l2_norm_sq(&ctx, m.as_ref())?;
+            m.zero_assign(&ctx)?;              // [0.0, 0.0]
+            Ok::<f64, synop_compute::ComputeError>(nsq)
+        })
+    })
+    .expect("F64 MutKey scope");
+    assert!((nsq_mid - 2.0).abs() < 1e-12);
+    assert!((l2_norm_sq(&ctx, a64.as_ref()).unwrap()).abs() < 1e-12);
 
-    // 2b. BF16 & F16 via GradAccumulator (no FP32 hardcoding!)
+    // 2b. BF16 & F16 via GradAccumulator (no FP32 hardcoding, no public *_inplace!)
     for dt in [ScalarDType::BF16, ScalarDType::F16] {
         let g1 = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 3.0])
             .unwrap()
@@ -523,10 +528,10 @@ fn immutable_tensor_blocks_all_mutable_ops_and_multi_dtype_inplace_works() {
         .unwrap()
         .into_access();
     assert!(!acc_t.is_mutable_state());
-    let (acc_t, nsq_after) = synop_compute::MutKey::enter_region(|key| {
+    let (acc_t, nsq_after) = MutKey::enter_region(|key| {
         acc_t.in_mut_scope(key, |m| {
             assert!(m.is_mutable_state());
-            scale_inplace(&ctx, m.as_mut(), 0.5)?;
+            m.mul_scalar_assign(&ctx, 0.5)?;
             l2_norm_sq(&ctx, m.as_ref())
         })
     })
@@ -540,13 +545,12 @@ fn immutable_tensor_blocks_all_mutable_ops_and_multi_dtype_inplace_works() {
         .into_immutable()
         .into_access();
     assert!(const_access.is_locked_constant());
-    let blocked = synop_compute::MutKey::enter_region(|key| {
-        const_access.in_mut_scope(key, |m| zero_inplace(&ctx, m.as_mut()))
+    let blocked = MutKey::enter_region(|key| {
+        const_access.in_mut_scope(key, |m| m.zero_assign(&ctx))
     });
-    assert!(matches!(blocked, Err(synop_compute::MutabilityError::LockedConstant)));
+    assert!(matches!(blocked, Err(MutabilityError::LockedConstant)));
 
     // 4. 1:1 TensorMutAssign (`add_assign`, `sub_assign`, `mul_assign`, `div_assign`) inside MutKey scope
-    use synop_compute::TensorMutAssign;
     let base = DenseTensor::from_f32_slice(&ctx, &[2], &[4.0, 8.0])
         .unwrap()
         .into_access();
@@ -556,7 +560,7 @@ fn immutable_tensor_blocks_all_mutable_ops_and_multi_dtype_inplace_works() {
     let div_rhs = DenseTensor::from_f32_slice(&ctx, &[2], &[2.0, 4.0]).unwrap(); // [5, 1]
     let zero_rhs = DenseTensor::from_f32_slice(&ctx, &[2], &[0.0, 1.0]).unwrap();
 
-    let (base, ()) = synop_compute::MutKey::enter_region(|key| {
+    let (base, ()) = MutKey::enter_region(|key| {
         base.in_mut_scope(key, |m| {
             m.add_assign(&ctx, &add_rhs)?;
             m.sub_assign(&ctx, &sub_rhs)?;

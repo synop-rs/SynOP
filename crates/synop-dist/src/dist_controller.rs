@@ -12,7 +12,9 @@
 use std::sync::Arc;
 
 use synop_autograd::{Manifold, ParamId, SpaceSpec};
-use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor, scale_inplace};
+use synop_compute::{
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, MutKey, TensorMutAssign,
+};
 use synop_dtype::ScalarDType;
 
 use crate::backend::{CollectiveBackend, ReduceOp};
@@ -196,9 +198,27 @@ impl DistributedTensorController {
                             ));
                         }
                         let inv_norm = 1.0 / global_l2;
-                        for r in 0..world {
-                            scale_inplace(&self.ctxs[r], &mut shards[r], inv_norm)?;
-                        }
+                        MutKey::enter_region(|key| -> ComputeResult<()> {
+                            for r in 0..world {
+                                let dt = shards[r].dtype();
+                                let taken = core::mem::replace(
+                                    &mut shards[r],
+                                    DenseTensor::zeros(&self.ctxs[r], &[1], dt)?,
+                                );
+                                let (updated, ()) = taken
+                                    .into_access()
+                                    .in_mut_scope(key, |m| {
+                                        m.mul_scalar_assign(&self.ctxs[r], inv_norm)
+                                    })
+                                    .map_err(|_| {
+                                        ComputeError::InvalidArgument(
+                                            "DistributedTensorController: immutable sphere shard",
+                                        )
+                                    })?;
+                                shards[r] = updated.into_inner();
+                            }
+                            Ok(())
+                        })?;
                         repaired.push(spec.name.clone());
                     }
                 }

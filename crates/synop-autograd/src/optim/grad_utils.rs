@@ -1,6 +1,6 @@
 use synop_compute::{
-    ComputeContext, ComputeError, ComputeResult, DenseTensor, l2_norm_sq_f32,
-    add_inplace, scale_inplace, scale_inplace_f32, unscale_and_check_finite,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, MutKey, TensorMutAssign,
+    l2_norm_sq_f32, scale_inplace_f32, unscale_and_check_finite,
 };
 use synop_dtype::{FiniteF32, NonFiniteError, PositiveF32};
 
@@ -345,9 +345,24 @@ impl GradAccumulator {
                     "GradAccumulator::add_micro_grads: micro_grads length mismatch",
                 ));
             }
-            for (acc, g) in self.accum.iter_mut().zip(micro_grads.iter()) {
-                add_inplace(ctx, acc, g)?;
-            }
+            MutKey::enter_region(|key| -> ComputeResult<()> {
+                for (acc, g) in self.accum.iter_mut().zip(micro_grads.iter()) {
+                    let taken = core::mem::replace(
+                        acc,
+                        DenseTensor::zeros(ctx, &[1], acc.dtype())?,
+                    );
+                    let (updated, ()) = taken
+                        .into_access()
+                        .in_mut_scope(key, |m| m.add_assign(ctx, g))
+                        .map_err(|_| {
+                            ComputeError::InvalidArgument(
+                                "GradAccumulator::add_micro_grads: immutable accumulator tensor",
+                            )
+                        })?;
+                    *acc = updated.into_inner();
+                }
+                Ok(())
+            })?;
         }
         self.count += 1;
         Ok(())
@@ -358,9 +373,24 @@ impl GradAccumulator {
         self.count = 0;
         if c > 1 {
             let inv = 1.0f64 / (c as f64);
-            for g in &mut out {
-                scale_inplace(ctx, g, inv)?;
-            }
+            MutKey::enter_region(|key| -> ComputeResult<()> {
+                for g in &mut out {
+                    let taken = core::mem::replace(
+                        g,
+                        DenseTensor::zeros(ctx, &[1], g.dtype())?,
+                    );
+                    let (updated, ()) = taken
+                        .into_access()
+                        .in_mut_scope(key, |m| m.mul_scalar_assign(ctx, inv))
+                        .map_err(|_| {
+                            ComputeError::InvalidArgument(
+                                "GradAccumulator::finish_mean: immutable accumulator tensor",
+                            )
+                        })?;
+                    *g = updated.into_inner();
+                }
+                Ok(())
+            })?;
         }
         Ok(out)
     }

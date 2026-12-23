@@ -781,8 +781,8 @@ pub fn kv_cache_slice(
     }
 }
 
-/// Dtype-agnostic in-place zero fill (`dst = 0`), enforcing immutability and CoW isolation.
-pub fn zero_inplace(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
+/// Crate-internal dtype-agnostic zero fill (`dst = 0`); exposed publicly only via `TensorMutAssign::zero_assign`.
+pub(crate) fn zero_inplace(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
     dst.ensure_mutable(ctx)?;
     if dst.dtype() == ScalarDType::F32 {
         return match resolve_dispatch_mode(ctx)? {
@@ -806,9 +806,8 @@ pub fn zero_f32(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()
     zero_inplace(ctx, dst)
 }
 
-/// Dtype-agnostic in-place scalar multiply (`dst *= scale`), supporting `F32`, `F64`, `BF16`,
-/// `F16`, and other floating-point dtypes with immutability and CoW isolation.
-pub fn scale_inplace(ctx: &ComputeContext, dst: &mut DenseTensor, scale: f64) -> ComputeResult<()> {
+/// Crate-internal dtype-agnostic scalar multiply (`dst *= scale`); exposed publicly via `TensorMutAssign::mul_scalar_assign`.
+pub(crate) fn scale_inplace(ctx: &ComputeContext, dst: &mut DenseTensor, scale: f64) -> ComputeResult<()> {
     dst.ensure_mutable(ctx)?;
     match dst.dtype() {
         ScalarDType::F32 => {
@@ -853,9 +852,8 @@ pub fn scale_inplace_f32(
     scale_inplace(ctx, dst, scale as f64)
 }
 
-/// Dtype-agnostic in-place elementwise addition (`dst += src`), supporting `F32`, `F64`, `BF16`,
-/// `F16`, and other floating-point dtypes with immutability and CoW isolation.
-pub fn add_inplace(
+/// Crate-internal dtype-agnostic addition (`dst += src`); exposed publicly only via `TensorMutAssign::add_assign`.
+pub(crate) fn add_inplace(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
     src: &DenseTensor,
@@ -901,8 +899,9 @@ pub fn add_inplace(
     }
 }
 
-/// Device-resident in-place elementwise addition (`dst += src`, FP32), detaching via CoW if shared.
-pub fn add_inplace_f32(
+/// Crate-internal alias retained for internal dispatch.
+#[allow(dead_code)]
+pub(crate) fn add_inplace_f32(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
     src: &DenseTensor,
@@ -938,8 +937,8 @@ pub fn l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f6
     l2_norm_sq(ctx, x)
 }
 
-/// Dtype-agnostic in-place elementwise subtraction (`dst -= src`), enforcing immutability & CoW.
-pub fn sub_inplace(
+/// Crate-internal dtype-agnostic subtraction (`dst -= src`); exposed publicly only via `TensorMutAssign::sub_assign`.
+pub(crate) fn sub_inplace(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
     src: &DenseTensor,
@@ -984,8 +983,8 @@ pub fn sub_inplace(
     }
 }
 
-/// Dtype-agnostic in-place elementwise multiplication (`dst *= src`), enforcing immutability & CoW.
-pub fn mul_inplace(
+/// Crate-internal dtype-agnostic multiplication (`dst *= src`); exposed publicly only via `TensorMutAssign::mul_assign`.
+pub(crate) fn mul_inplace(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
     src: &DenseTensor,
@@ -1030,8 +1029,8 @@ pub fn mul_inplace(
     }
 }
 
-/// Dtype-agnostic in-place elementwise division (`dst /= src`), rejecting zero/non-finite divisors.
-pub fn div_inplace(
+/// Crate-internal dtype-agnostic division (`dst /= src`); exposed publicly only via `TensorMutAssign::div_assign`.
+pub(crate) fn div_inplace(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
     src: &DenseTensor,
@@ -1085,8 +1084,8 @@ pub fn div_inplace(
     }
 }
 
-/// Dtype-agnostic in-place scalar division (`dst /= scalar`), rejecting zero or non-finite scalar.
-pub fn div_scalar_inplace(
+/// Crate-internal dtype-agnostic scalar division (`dst /= scalar`); exposed publicly only via `TensorMutAssign::div_scalar_assign`.
+pub(crate) fn div_scalar_inplace(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
     scalar: f64,
@@ -1106,6 +1105,7 @@ pub fn div_scalar_inplace(
 /// trait, enforcing at compile time that `add_assign` / `sub_assign` / `mul_assign` / `div_assign`
 /// can only run inside an authorized mutable region.
 pub trait TensorMutAssign {
+    fn zero_assign(&mut self, ctx: &ComputeContext) -> ComputeResult<()>;
     fn add_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()>;
     fn sub_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()>;
     fn mul_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()>;
@@ -1115,6 +1115,10 @@ pub trait TensorMutAssign {
 }
 
 impl TensorMutAssign for synop_dtype::Access<DenseTensor, synop_dtype::Mutable> {
+    fn zero_assign(&mut self, ctx: &ComputeContext) -> ComputeResult<()> {
+        zero_inplace(ctx, self.as_mut())
+    }
+
     fn add_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()> {
         add_inplace(ctx, self.as_mut(), rhs)
     }

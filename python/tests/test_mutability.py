@@ -14,22 +14,35 @@ import synop
 from synop import Access, MutKey, MutabilityError, mut_region, nn, optim
 
 
-def test_access_forbids_raw_inplace_and_forged_key() -> None:
-    t = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2])
+def test_access_functional_augmented_ops_and_constant_guard() -> None:
+    t = synop.Tensor.from_list([4.0, 8.0], [2])
     acc = Access(t)
     assert not acc.is_mutable
     assert not acc.is_locked_constant
 
+    # Normal Access: +=, -=, *=, /= work as pure differentiable functional rebinding
+    acc += synop.Tensor.from_list([2.0, 2.0], [2])  # [6, 10]
+    acc -= synop.Tensor.from_list([1.0, 2.0], [2])  # [5, 8]
+    acc *= 2.0                                       # [10, 16]
+    acc /= 2.0                                       # [5, 8]
+    assert not acc.is_mutable
+    assert acc.value.tolist() == pytest.approx([5.0, 8.0], abs=1e-5)
+    # Original tensor `t` was never mutated in-place
+    assert t.tolist() == pytest.approx([4.0, 8.0], abs=1e-5)
+
+    # Permanently locked constant blocks +=, -=, *=, /=, @=
+    const_t = Access.constant(synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2]))
+    m2 = synop.Tensor.from_list([1.0, 0.0, 0.0, 1.0], [2, 2])
     with pytest.raises(MutabilityError):
-        acc += t
+        const_t += m2
     with pytest.raises(MutabilityError):
-        acc -= t
+        const_t -= m2
     with pytest.raises(MutabilityError):
-        acc *= 2.0
+        const_t *= 2.0
     with pytest.raises(MutabilityError):
-        acc /= 2.0
+        const_t /= 2.0
     with pytest.raises(MutabilityError):
-        acc @= t
+        const_t @= m2
     with pytest.raises(MutabilityError):
         MutKey(object())
 
