@@ -140,6 +140,36 @@ assert!(MutKey::enter_region(|key| {
 }).is_err());
 ```
 
+### Python 1:1 대응 (`synop.Access` · `mut_region` · 자동미분 연산자)
+
+Python에서도 `+=`/`*=` 같은 raw 인플레이스를 금지(`MutabilityError`)하고, **함수(`in_mut_scope`)를 매개한 가변 전환**과 **순수 함수 기반 자동미분 연산자(`+`, `-`, `*`, `@`)**를 동일하게 제공합니다.
+
+```python
+import synop
+from synop import Access, mut_region, nn
+
+# 1. 기본 불변 Access: raw += / *= 는 MutabilityError로 즉시 차단
+acc = Access(synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2]))
+
+# 2. 함수를 매개한 가변 전환: 들어갈 때만 MutableAccess, 나올 때 자동 Immutable 복귀
+with mut_region() as key:
+    acc, _ = acc.in_mut_scope(
+        key,
+        lambda m: m.apply(lambda cur: synop.functional.scale(cur, 2.0)),
+    )
+
+# 3. 영구 상수 + 순수 연산자(`*`, `+`, `@`)는 nn.functional에 속해 그대로 자동미분 가능
+shift = Access.constant(synop.Tensor.from_list([0.2, -0.2, 0.2, -0.2], [2, 2]))
+layer = nn.Linear(3, 2, bias=True, seed=7)
+x = synop.Tensor.from_list([1.0, -0.5, 0.25, -0.5, 0.75, 1.0], [2, 3])
+target = synop.Tensor.from_list([1.0, -1.0, -0.5, 0.5], [2, 2])
+
+with synop.analysis_engine():
+    out = Access(layer(x)) * 2.0 + shift
+    loss = nn.functional.mse_loss(out, target)
+    loss.backward()
+```
+
 ---
 
 ## 다음 단계

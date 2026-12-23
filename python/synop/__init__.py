@@ -21,6 +21,7 @@ from synop import (
     inspect,
     io,
     model,
+    mutability,
     nn,
     opschema,
     optim,
@@ -34,6 +35,7 @@ from synop import (
 from synop.algebra import AlgebraEngine, MorphismSpec
 from synop.analysis import Domain, Manifold, SpaceSpec
 from synop.controller import TensorController
+from synop.mutability import Access, MutKey, MutabilityError, MutableAccess, mut_region
 from synop.engine import (
     AnalysisEngineSession,
     CalculusEngineSession,
@@ -107,6 +109,12 @@ __all__ = [
     "analysis",
     "controller",
     "TensorController",
+    "mutability",
+    "Access",
+    "MutableAccess",
+    "MutKey",
+    "MutabilityError",
+    "mut_region",
     "geometry",
     "Domain",
     "Manifold",

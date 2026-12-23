@@ -17,8 +17,14 @@ from synop.engine import LossValue, get_active_engine, has_active_engine
 _TrackedTensor = _ag.TrackedTensor
 
 
+def _unwrap(x: Any) -> Any:
+    if hasattr(x, "_value") and hasattr(x, "is_locked_constant"):
+        return x._value
+    return x
+
+
 def _is_tracked(x: Any) -> bool:
-    return isinstance(x, _TrackedTensor)
+    return isinstance(_unwrap(x), _TrackedTensor)
 
 
 def _should_track(*args: Any) -> bool:
@@ -28,11 +34,13 @@ def _should_track(*args: Any) -> bool:
 
 
 def _to_tracked(tape: Any, x: Any) -> Any:
-    return x if _is_tracked(x) else tape.leaf(x, requires_grad=False)
+    u = _unwrap(x)
+    return u if isinstance(u, _TrackedTensor) else tape.leaf(u, requires_grad=False)
 
 
 def _to_raw(x: Any) -> Tensor:
-    return x.tensor() if _is_tracked(x) else x
+    u = _unwrap(x)
+    return u.tensor() if isinstance(u, _TrackedTensor) else u
 
 
 def _activation(x: Any, op_name: str) -> Any:
@@ -71,6 +79,25 @@ def add(a: Any, b: Any) -> Any:
     return _compute.add(_to_raw(a), _to_raw(b))
 
 
+def sub(a: Any, b: Any) -> Any:
+    if _should_track(a, b):
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        return tape.sub(_to_tracked(tape, a), _to_tracked(tape, b))
+    return _compute.sub(_to_raw(a), _to_raw(b))
+
+
+def scale(a: Any, factor: float) -> Any:
+    f = float(factor)
+    if _should_track(a):
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        return tape.scale(_to_tracked(tape, a), f)
+    raw = _to_raw(a)
+    scaled = [v * f for v in raw.tolist()]
+    return Tensor.from_list(scaled, list(raw.shape))
+
+
 def mul(a: Any, b: Any) -> Any:
     if _should_track(a, b):
         eng = get_active_engine()
@@ -105,25 +132,29 @@ def rmsnorm(x: Any, weight: Any, eps: float = 1e-6) -> Any:
 
 def cross_entropy(logits: Any, targets: Tensor) -> LossValue:
     eng = get_active_engine()
-    if _is_tracked(logits):
+    u_logits = _unwrap(logits)
+    u_targets = _unwrap(targets)
+    if isinstance(u_logits, _TrackedTensor):
         tape = eng.ensure_tape()
-        loss_val, loss_id = tape.cross_entropy_loss(logits, targets)
+        loss_val, loss_id = tape.cross_entropy_loss(u_logits, u_targets)
         return LossValue(loss_val, loss_id, eng)
     tape = _ag.Tape()
-    tl = tape.leaf(logits, requires_grad=False)
-    loss_val, loss_id = tape.cross_entropy_loss(tl, targets)
+    tl = tape.leaf(u_logits, requires_grad=False)
+    loss_val, loss_id = tape.cross_entropy_loss(tl, u_targets)
     return LossValue(loss_val, loss_id, eng)
 
 
 def mse_loss(pred: Any, target: Tensor) -> LossValue:
     eng = get_active_engine()
-    if _is_tracked(pred):
+    u_pred = _unwrap(pred)
+    u_target = _unwrap(target)
+    if isinstance(u_pred, _TrackedTensor):
         tape = eng.ensure_tape()
-        loss_val, loss_id = tape.mse_loss(pred, target)
+        loss_val, loss_id = tape.mse_loss(u_pred, u_target)
         return LossValue(loss_val, loss_id, eng)
     tape = _ag.Tape()
-    tp = tape.leaf(pred, requires_grad=False)
-    loss_val, loss_id = tape.mse_loss(tp, target)
+    tp = tape.leaf(u_pred, requires_grad=False)
+    loss_val, loss_id = tape.mse_loss(tp, u_target)
     return LossValue(loss_val, loss_id, eng)
 
 
@@ -134,6 +165,8 @@ __all__ = [
     "sigmoid",
     "tanh",
     "add",
+    "sub",
+    "scale",
     "mul",
     "matmul",
     "softmax",
