@@ -65,7 +65,7 @@ class LossValue:
 
 
 class AnalysisEngineSession:
-    """High-level controllable Analysis Engine backed directly by Rust `synop_autograd::AnalysisEngine`."""
+    """High-level controllable Analysis Engine backed directly by Rust `synop_math::AnalysisEngine`."""
 
     def __init__(self, policy: GradPolicy | None = None) -> None:
         self._rust = RustAnalysisEngine(policy)

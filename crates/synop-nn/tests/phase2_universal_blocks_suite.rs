@@ -416,22 +416,24 @@ fn test_phase2_world_dynamics_rollout_and_physical_vla_action_head_safety() {
     .unwrap();
     let rf = NoiseFlowScheduler::rectified_flow(1.0).unwrap();
     let noop = synop_nn::NoopParamOverlay;
+    // Use non-saturating conditioning for FlowVelocity so slew-rate clamping does not mask overlay deltas.
+    let vla_cond_flow = DenseTensor::from_f32_slice(&ctx, &[2, 16], &vec![0.5f32; 32]).unwrap();
     let traj1 = head_flow
-        .denoise_action_chunk(&ctx, &rf, &vla_cond, Some(&prev_proprio), 5, 777, 0, "vla.action", &noop)
+        .denoise_action_chunk(&ctx, &rf, &vla_cond_flow, Some(&prev_proprio), 5, 777, 0, "vla.action", &noop)
         .unwrap()
         .to_f32_vec(&ctx)
         .unwrap();
     let traj2 = head_flow
-        .denoise_action_chunk(&ctx, &rf, &vla_cond, Some(&prev_proprio), 5, 777, 0, "vla.action", &noop)
+        .denoise_action_chunk(&ctx, &rf, &vla_cond_flow, Some(&prev_proprio), 5, 777, 0, "vla.action", &noop)
         .unwrap()
         .to_f32_vec(&ctx)
         .unwrap();
     assert_eq!(traj1, traj2, "FlowVelocity denoising must be bit-identical under same Philox seed");
     assert!(traj1.iter().all(|v| v.is_finite() && v.abs() <= 1.0 + 1e-6));
 
-    let ov = ScaleOverlay { needle: "fc2", scale: 3.0 };
+    let ov = ScaleOverlay { needle: "fc2", scale: -3.0 };
     let traj_ov = head_flow
-        .denoise_action_chunk(&ctx, &rf, &vla_cond, Some(&prev_proprio), 5, 777, 0, "vla.action", &ov)
+        .denoise_action_chunk(&ctx, &rf, &vla_cond_flow, Some(&prev_proprio), 5, 777, 0, "vla.action", &ov)
         .unwrap()
         .to_f32_vec(&ctx)
         .unwrap();

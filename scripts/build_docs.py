@@ -3609,7 +3609,7 @@ def _render_ko_index_body(ui: dict[str, Any], root_base: str, cards: str, hero_l
             "Rust",
             [
                 ("1. 빌드 및 테스트", "외부 C 라이브러리 없이 Cargo로 바로 빌드하고 검증합니다.", "bash",
-                 "cargo test -p synop-dtype -p synop-compute -p synop-autograd\n"
+                 "cargo test -p synop-dtype -p synop-compute -p synop-math\n"
                  "cargo test -p synop-serve -p synop-inspect -p synop-translate"),
                 ("2. 컴파일 타임 수치 안전성 (Finite · MaskSafe)", "인과 마스크의 -Inf가 유한 연산으로 새어 나가는 실수를 컴파일 타임에 막습니다.", "rust",
                  "use synop_compute::{\n"

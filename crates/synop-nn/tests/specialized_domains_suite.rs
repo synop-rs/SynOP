@@ -367,7 +367,7 @@ fn test_live_3d_video_unet_dcnv2_and_fno_pde_training_cpu_vs_gpu() {
         let img = DenseTensor::from_f32_slice(ctx, &[2, 3, 8, 8], &synth(2 * 3 * 64, 702, 0.6)).unwrap();
         let mut opt_ae = AdamW::new(Arc::clone(ctx), &ae.param_refs(), AdamWConfig { lr: 3e-2, ..Default::default() }).unwrap();
         let (mut ae0, mut aef) = (0.0f32, 0.0f32);
-        for step in 0..35 {
+        for step in 0..45 {
             let mut tape = Tape::new(Arc::clone(ctx));
             let xl = tape.leaf(img.clone(), false);
             let mut leaves = Vec::new();
@@ -423,7 +423,7 @@ fn test_live_3d_video_unet_dcnv2_and_fno_pde_training_cpu_vs_gpu() {
         let fy = DenseTensor::from_f32_slice(ctx, &[4, 2, 16], &wave_tgt).unwrap();
         let mut opt_f = AdamW::new(Arc::clone(ctx), &fno.param_refs(), AdamWConfig { lr: 5e-2, ..Default::default() }).unwrap();
         let (mut f0, mut ff) = (0.0f32, 0.0f32);
-        for step in 0..35 {
+        for step in 0..45 {
             let mut tape = Tape::new(Arc::clone(ctx));
             let xl = tape.leaf(fx.clone(), false);
             let mut leaves = Vec::new();

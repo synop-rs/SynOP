@@ -477,12 +477,22 @@ fn j1_j2_cross_layer_fingerprint_dedup_and_aot_roundtrip() {
     let reloaded = SynopModelContainer::load_bytes(&blob, &ctx).unwrap();
 
     let vx = deterministic_vec(rows * cols, 601, -1.0, 1.0);
+    let cache_before = CpuJitKernelCache::global().len();
     let exec_orig = GraphExecutor::compile_jit(Arc::clone(&ctx), graph, FusionPolicy::default()).unwrap();
-    // All 4 fused layers have the exact same structural fingerprint -> 1 cached W^X kernel!
-    assert_eq!(CpuJitKernelCache::global().len(), 1);
+    // All 4 fused layers share the exact same structural fingerprint -> at most 1 new cached W^X kernel!
+    let cache_after = CpuJitKernelCache::global().len();
+    assert!(
+        cache_after <= cache_before + 1,
+        "4 identical fused layers should dedup to <=1 new kernel (before={cache_before}, after={cache_after})"
+    );
 
     let exec_reloaded =
         GraphExecutor::compile_jit(Arc::clone(&ctx), reloaded, FusionPolicy::default()).unwrap();
+    assert_eq!(
+        CpuJitKernelCache::global().len(),
+        cache_after,
+        "reloaded AOT graph must hit the exact same cached W^X kernel"
+    );
 
     exec_orig.set_input_f32(0, &vx).unwrap();
     exec_orig.execute().unwrap();

@@ -496,7 +496,7 @@ CATEGORIES: list[dict[str, Any]] = [
             "es": "Tape/VJP inverso, token afín VerifiedGrads<'a>, 12 optimizadores fusionados y AMP GradScaler.",
             "zh": "反向 Tape/VJP、仿射 VerifiedGrads<'a>、12 种融合优化器与混合精度 GradScaler。",
         },
-        "rust_crates": ["synop-autograd"],
+        "rust_crates": ["synop-math"],
         "py_mods": ["autograd"],
         "ts_mods": ["autograd"],
         "cpp_headers": ["autograd.hpp"],
@@ -504,7 +504,7 @@ CATEGORIES: list[dict[str, Any]] = [
         "cs_dirs": ["Autograd"],
         "java_pkgs": ["autograd"],
         "imports": {
-            "rs": "use synop_autograd::{Tape, TrackedTensor, VerifiedGrads, AdamW, Lion, GradScaler};",
+            "rs": "use synop_math::{Tape, TrackedTensor, VerifiedGrads, AdamW, Lion, GradScaler};",
             "py": "from synop import autograd as sag",
             "ts": 'import { autograd } from "@synop-rs/synop";',
             "cpp": '#include "synop/autograd.hpp"',

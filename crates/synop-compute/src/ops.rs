@@ -1015,16 +1015,6 @@ pub(crate) fn add_inplace(
     }
 }
 
-/// Crate-internal alias retained for internal dispatch.
-#[allow(dead_code)]
-pub(crate) fn add_inplace_f32(
-    ctx: &ComputeContext,
-    dst: &mut DenseTensor,
-    src: &DenseTensor,
-) -> ComputeResult<()> {
-    add_inplace(ctx, dst, src)
-}
-
 /// Dtype-agnostic sum-of-squares (`sum(x^2)`) returning FP64 scalar across `F32`, `F64`, `BF16`,
 /// `F16`, and other floating-point dtypes.
 pub fn l2_norm_sq(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {

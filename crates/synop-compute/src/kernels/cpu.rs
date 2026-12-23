@@ -900,42 +900,137 @@ pub fn cpu_adamw_step_f32(
 }
 
 
-/// Embedding lookup: `table[V, D]`, `ids[N] (U32)` -> `out[N, D]`.
+fn decode_host_token_indices(ids: &DenseTensor, vocab: usize) -> ComputeResult<Vec<usize>> {
+    match ids.dtype() {
+        synop_dtype::ScalarDType::U32 => {
+            let s = ids.as_host_u32()?;
+            let mut out = Vec::with_capacity(s.len());
+            for &v in s {
+                let idx = v as usize;
+                if idx >= vocab {
+                    return Err(ComputeError::InvalidArgument(
+                        "embedding token id out of vocab range",
+                    ));
+                }
+                out.push(idx);
+            }
+            Ok(out)
+        }
+        synop_dtype::ScalarDType::I32 => {
+            let raw = ids.as_host_bytes()?;
+            let n = ids.numel();
+            if raw.len() < n * 4 {
+                return Err(ComputeError::InvalidArgument("I32 token buffer truncated"));
+            }
+            let mut out = Vec::with_capacity(n);
+            for i in 0..n {
+                let v = i32::from_ne_bytes([
+                    raw[i * 4],
+                    raw[i * 4 + 1],
+                    raw[i * 4 + 2],
+                    raw[i * 4 + 3],
+                ]);
+                if v < 0 || (v as usize) >= vocab {
+                    return Err(ComputeError::InvalidArgument(
+                        "embedding I32 token id negative or out of vocab range",
+                    ));
+                }
+                out.push(v as usize);
+            }
+            Ok(out)
+        }
+        synop_dtype::ScalarDType::I64 => {
+            let raw = ids.as_host_bytes()?;
+            let n = ids.numel();
+            if raw.len() < n * 8 {
+                return Err(ComputeError::InvalidArgument("I64 token buffer truncated"));
+            }
+            let mut out = Vec::with_capacity(n);
+            for i in 0..n {
+                let v = i64::from_ne_bytes([
+                    raw[i * 8],
+                    raw[i * 8 + 1],
+                    raw[i * 8 + 2],
+                    raw[i * 8 + 3],
+                    raw[i * 8 + 4],
+                    raw[i * 8 + 5],
+                    raw[i * 8 + 6],
+                    raw[i * 8 + 7],
+                ]);
+                if v < 0 || (v as usize) >= vocab {
+                    return Err(ComputeError::InvalidArgument(
+                        "embedding I64 token id negative or out of vocab range",
+                    ));
+                }
+                out.push(v as usize);
+            }
+            Ok(out)
+        }
+        _ => Err(ComputeError::InvalidArgument(
+            "embedding ids must be U32, I32, or I64",
+        )),
+    }
+}
+
+/// Embedding lookup: `table[V, D]`, `ids[N] (U32/I32/I64)` -> `out[N, D]`.
 pub fn cpu_embedding_f32(
     cpu: &CpuDevice,
     table: &DenseTensor,
     ids: &DenseTensor,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
+    let vocab = table.dims()[0];
     let d = table.dims()[1];
     let n = ids.numel();
     let ts = table.as_host_f32()?;
-    let id_s = ids.as_host_u32()?;
     let ys = out.as_host_f32_mut()?;
 
+    if ids.dtype() == synop_dtype::ScalarDType::U32 {
+        let id_s = ids.as_host_u32()?;
+        cpu.pool()
+            .parallel_for_chunks_mut(&mut ys[..n * d], d, 16, |i, dst_row| {
+                let tok = id_s[i] as usize;
+                dst_row.copy_from_slice(&ts[tok * d..(tok + 1) * d]);
+            });
+        return Ok(());
+    }
+    let decoded = decode_host_token_indices(ids, vocab)?;
     cpu.pool()
         .parallel_for_chunks_mut(&mut ys[..n * d], d, 16, |i, dst_row| {
-            let tok = id_s[i] as usize;
+            let tok = decoded[i];
             dst_row.copy_from_slice(&ts[tok * d..(tok + 1) * d]);
         });
     Ok(())
 }
 
-/// Embedding Backward scatter-add: `dout[N, D]`, `ids[N] (U32)` -> `dtable[V, D]`.
+/// Embedding Backward scatter-add: `dout[N, D]`, `ids[N] (U32/I32/I64)` -> `dtable[V, D]`.
 pub fn cpu_embedding_bwd_f32(
     _cpu: &CpuDevice,
     dout: &DenseTensor,
     ids: &DenseTensor,
     dtable: &mut DenseTensor,
 ) -> ComputeResult<()> {
+    let vocab = dtable.dims()[0];
     let d = dtable.dims()[1];
     let n = ids.numel();
     let gs = dout.as_host_f32()?;
-    let id_s = ids.as_host_u32()?;
     let dt = dtable.as_host_f32_mut()?;
     dt.fill(0.0f32);
+    if ids.dtype() == synop_dtype::ScalarDType::U32 {
+        let id_s = ids.as_host_u32()?;
+        for i in 0..n {
+            let tok = id_s[i] as usize;
+            let dst = &mut dt[tok * d..(tok + 1) * d];
+            let src = &gs[i * d..(i + 1) * d];
+            for j in 0..d {
+                dst[j] += src[j];
+            }
+        }
+        return Ok(());
+    }
+    let decoded = decode_host_token_indices(ids, vocab)?;
     for i in 0..n {
-        let tok = id_s[i] as usize;
+        let tok = decoded[i];
         let dst = &mut dt[tok * d..(tok + 1) * d];
         let src = &gs[i * d..(i + 1) * d];
         for j in 0..d {

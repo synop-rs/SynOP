@@ -1,4 +1,4 @@
-"""PyTorch-style optimizers backed by Rust `synop_autograd::GradEngine` and fused optimizers."""
+"""PyTorch-style optimizers backed by Rust `synop_math::GradEngine` and fused optimizers."""
 
 from __future__ import annotations
 

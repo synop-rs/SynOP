@@ -95,18 +95,22 @@ fn test_cpu_work_stealing_pool_and_multicore_gemm_gemv() {
     let gflops_1 = flops / dt_1 / 1e9;
     let gflops_16 = flops / dt_16 / 1e9;
     let speedup = dt_1 / dt_16;
+    let effective_cores = effective_cpu_quota_cores();
     println!(
-        "[CPU WorkStealing BLIS GEMM 512^3] 1T: {:.2} GFLOP/s ({:.2} ms) | 16T: {:.2} GFLOP/s ({:.2} ms) | speedup: {:.2}x",
+        "[CPU WorkStealing BLIS GEMM 512^3] 1T: {:.2} GFLOP/s ({:.2} ms) | 16T: {:.2} GFLOP/s ({:.2} ms) | speedup: {:.2}x (effective_cores={:.1})",
         gflops_1,
         dt_1 * 1e3,
         gflops_16,
         dt_16 * 1e3,
-        speedup
+        speedup,
+        effective_cores
     );
-    assert!(
-        speedup > 3.0,
-        "expected strong multi-core scaling (> 3x), got {speedup:.2}x"
-    );
+    if effective_cores >= 8.0 {
+        assert!(
+            speedup > 3.0,
+            "expected strong multi-core scaling (> 3x) with {effective_cores:.1} cores, got {speedup:.2}x"
+        );
+    }
 
     // 3. Multi-core AVX2+FMA Q4_0 GEMV (1024 x 1024) verified against synop-dtype scalar oracle.
     let (gm, gk) = (1024usize, 1024usize);
@@ -479,12 +483,44 @@ fn test_cuda_green_context_sm_carveout_live_gpu() {
     );
 }
 
+/// Returns effective CPU core count respecting Linux cgroup v2 (`cpu.max`) and v1 (`cfs_quota_us`) quotas.
+fn effective_cpu_quota_cores() -> f64 {
+    let host_cores = std::thread::available_parallelism()
+        .map(|n| n.get() as f64)
+        .unwrap_or(1.0);
+    // cgroup v2: "<quota> <period>"
+    if let Ok(content) = std::fs::read_to_string("/sys/fs/cgroup/cpu.max") {
+        let mut parts = content.split_whitespace();
+        if let (Some(q), Some(p)) = (parts.next(), parts.next()) {
+            if let (Ok(qf), Ok(pf)) = (q.parse::<f64>(), p.parse::<f64>()) {
+                if pf > 0.0 && qf > 0.0 {
+                    return host_cores.min(qf / pf);
+                }
+            }
+        }
+    }
+    // cgroup v1: cfs_quota_us / cfs_period_us
+    if let (Ok(q), Ok(p)) = (
+        std::fs::read_to_string("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"),
+        std::fs::read_to_string("/sys/fs/cgroup/cpu/cpu.cfs_period_us"),
+    ) {
+        if let (Ok(qf), Ok(pf)) = (q.trim().parse::<f64>(), p.trim().parse::<f64>()) {
+            if pf > 0.0 && qf > 0.0 {
+                return host_cores.min(qf / pf);
+            }
+        }
+    }
+    host_cores
+}
+
 #[test]
 fn test_unified_multibackend_device_enumeration() {
-    // Non-CUDA backends must cleanly probe and return Ok(vec![]) on this NVIDIA-only Linux host.
-    assert!(RocmDevice::enumerate_all().unwrap().is_empty());
-    assert!(MetalDevice::enumerate_all().unwrap().is_empty());
-    assert!(VulkanDevice::enumerate_all().unwrap().is_empty());
+    // Every backend enumerator must probe cleanly without errors on any host/container.
+    let rocm = RocmDevice::enumerate_all().expect("ROCm enumeration failed");
+    let metal = MetalDevice::enumerate_all().expect("Metal enumeration failed");
+    let vulkan = VulkanDevice::enumerate_all().expect("Vulkan enumeration failed");
+    #[cfg(target_os = "linux")]
+    assert!(metal.is_empty(), "Metal must be empty on Linux");
 
     let all = enumerate_all_devices().expect("enumerate_all_devices failed");
     assert!(!all.is_empty());
@@ -493,10 +529,18 @@ fn test_unified_multibackend_device_enumeration() {
         .iter()
         .filter(|d| d.handle().kind == DeviceKind::CUDA)
         .count();
+    let vulkan_count = all
+        .iter()
+        .filter(|d| d.handle().kind == DeviceKind::VULKAN)
+        .count();
+    assert_eq!(vulkan_count, vulkan.len());
     println!(
-        "[HAL Unified Enumerator] total={} devices (1 CPU + {} CUDA; ROCm=0, Metal=0, Vulkan=0)",
+        "[HAL Unified Enumerator] total={} devices (1 CPU + {} CUDA + {} ROCm + {} Metal + {} Vulkan)",
         all.len(),
-        cuda_count
+        cuda_count,
+        rocm.len(),
+        metal.len(),
+        vulkan_count
     );
     for d in &all {
         println!(

@@ -1,4 +1,4 @@
-"""SynOP Layer 3a (`synop-autograd`): Reverse/Forward-Mode AD, 12 Optimizers, 9 LR Schedulers & Implicit/ODE."""
+"""SynOP Layer 3 (`synop-math`): Reverse/Forward-Mode AD, 12 Optimizers, 9 LR Schedulers & Implicit/ODE."""
 
 from synop._core import autograd as _ag
 from synop.engine import (
