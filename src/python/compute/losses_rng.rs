@@ -387,13 +387,13 @@ pub(super) fn py_kv_cache_slice(cache: &PyTensor, valid_len: usize) -> PyResult<
 
 #[pyfunction]
 pub(super) fn py_cast_f32_to_bf16(x: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor { inner: cast_f32_to_bf16(&ctx, &x.inner).map_err(compute_err)? })
 }
 
 #[pyfunction]
 pub(super) fn py_cast_bf16_to_f32(x: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor { inner: cast_bf16_to_f32(&ctx, &x.inner).map_err(compute_err)? })
 }
 
@@ -405,7 +405,7 @@ pub(super) fn py_matmul_ex(
     transpose_a: bool,
     transpose_b: bool,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&a.inner)?;
     Ok(PyTensor {
         inner: matmul_ex(&ctx, &a.inner, &b.inner, transpose_a, transpose_b)
             .map_err(compute_err)?,

@@ -860,9 +860,9 @@ pub enum MatmulEpilogue {
     Gelu,
 }
 
-/// Fused Linear + Bias + Activation in a single hardware BLAS epilogue kernel when the active
-/// device registers a [`synop_hal::BlasEpilogueService`] (e.g., cuBLASLt / rocBLASLt / MPSGraph),
-/// with portable device-agnostic fallback (`matmul -> add_bias -> activation`) on all other targets.
+/// Fused Linear + Bias + Activation in a single hardware BLAS epilogue kernel (`F32`/`BF16`/`F16`)
+/// when the active device registers a [`synop_hal::BlasEpilogueService`] (e.g., cuBLASLt /
+/// rocBLASLt / MPSGraph), with portable device-agnostic fallback on all other targets.
 pub fn matmul_epilogue(
     ctx: &ComputeContext,
     a: &DenseTensor,
@@ -871,11 +871,9 @@ pub fn matmul_epilogue(
     bias: Option<&DenseTensor>,
     epilogue: MatmulEpilogue,
 ) -> ComputeResult<DenseTensor> {
-    if b.rank() == 2
-        && a.rank() >= 2
-        && a.dtype() == ScalarDType::F32
-        && b.dtype() == ScalarDType::F32
-    {
+    let dt = a.dtype();
+    let is_hw_epi_dtype = matches!(dt, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16);
+    if b.rank() == 2 && a.rank() >= 2 && is_hw_epi_dtype && b.dtype() == dt {
         if let Some(blas) = ctx.blas_epilogue_service() {
             let k = a.dims()[a.rank() - 1];
             let (bk, n) = if transpose_b {
@@ -887,16 +885,16 @@ pub fn matmul_epilogue(
                 return Err(ComputeError::InvalidArgument("matmul_epilogue: K mismatch"));
             }
             if let Some(bv) = bias {
-                if bv.numel() != n || bv.dtype() != ScalarDType::F32 {
+                if bv.numel() != n || bv.dtype() != dt {
                     return Err(ComputeError::InvalidArgument(
-                        "matmul_epilogue: bias must be F32 with numel == N",
+                        "matmul_epilogue: bias must match input dtype with numel == N",
                     ));
                 }
             }
             let m_total = a.numel() / k;
             let mut out_dims: Vec<i64> = (0..a.rank() - 1).map(|i| a.dims()[i] as i64).collect();
             out_dims.push(n as i64);
-            let out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
+            let out = DenseTensor::allocate(ctx, &out_dims, dt)?;
             let hw_epi = match (epilogue, bias.is_some()) {
                 (MatmulEpilogue::None, false) => synop_hal::GemmEpilogue::Default,
                 (MatmulEpilogue::None, true) => synop_hal::GemmEpilogue::Bias,
@@ -926,6 +924,17 @@ pub fn matmul_epilogue(
             )?;
             return Ok(out);
         }
+    }
+    // Portable fallback for CPU or backends without BlasEpilogueService (supports F32 and BF16).
+    if dt == ScalarDType::BF16 && b.dtype() == ScalarDType::BF16 {
+        let a_f32 = crate::cast_bf16_to_f32(ctx, a)?;
+        let b_f32 = crate::cast_bf16_to_f32(ctx, b)?;
+        let bias_f32 = match bias {
+            Some(bv) => Some(crate::cast_bf16_to_f32(ctx, bv)?),
+            None => None,
+        };
+        let y_f32 = matmul_epilogue(ctx, &a_f32, &b_f32, transpose_b, bias_f32.as_ref(), epilogue)?;
+        return crate::cast_f32_to_bf16(ctx, &y_f32);
     }
     let mut y = matmul(ctx, a, b, transpose_b)?;
     if let Some(bv) = bias {

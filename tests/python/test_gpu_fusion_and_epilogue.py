@@ -146,3 +146,51 @@ def test_graph_executor_jit_device_agnostic_auto_and_capture() -> None:
         y_auto = compute.matmul_epilogue(a_t, b_t, bias=bias_t, epilogue=epi, device="auto")
         for vc, va in zip(y_cpu.tolist(), y_auto.tolist()):
             assert abs(vc - va) < 1e-4, f"auto epilogue={epi} mismatch: {vc} vs {va}"
+
+
+def test_device_resident_eager_chaining_and_bf16_epilogue() -> None:
+    """Device-resident `Tensor.to("auto")` chains Eager ops with zero intermediate host copies
+    and verifies BF16 hardware `matmul_epilogue` parity against F32 reference."""
+    m, k, n = 16, 16, 16
+    a_cpu = synop.Tensor.from_list([0.2 * ((i % 7) - 3) for i in range(m * k)], [m, k])
+    b_cpu = synop.Tensor.from_list([0.15 * ((i % 5) - 2) for i in range(k * n)], [k, n])
+    bias_cpu = synop.Tensor.from_list([0.1 * ((i % 3) - 1) for i in range(n)], [n])
+    gamma_cpu = synop.Tensor.ones([n])
+
+    # CPU reference chain: matmul_epilogue(gelu) -> rmsnorm -> softmax
+    y_ref = compute.matmul_epilogue(a_cpu, b_cpu, bias=bias_cpu, epilogue="gelu")
+    z_ref = compute.rmsnorm(y_ref, gamma_cpu, 1e-6)
+    p_ref = compute.softmax(z_ref)
+
+    # Device-resident Eager chain on "auto" (accelerator when available, else CPU)
+    a_dev = a_cpu.to("auto")
+    b_dev = b_cpu.to("auto")
+    bias_dev = bias_cpu.to("auto")
+    gamma_dev = gamma_cpu.to("auto")
+    target_dev = a_dev.device
+
+    y_dev = compute.matmul_epilogue(a_dev, b_dev, bias=bias_dev, epilogue="gelu")
+    assert y_dev.device == target_dev
+    z_dev = compute.rmsnorm(y_dev, gamma_dev, 1e-6)
+    assert z_dev.device == target_dev
+    p_dev = compute.softmax(z_dev)
+    assert p_dev.device == target_dev
+
+    for vr, vd in zip(p_ref.tolist(), p_dev.tolist()):
+        assert abs(vr - vd) < 1e-4, f"device-resident chain mismatch: {vr} vs {vd}"
+
+    # Round-trip back to CPU
+    assert p_dev.cpu().device == synop.Device.cpu()
+
+    # BF16 mixed-precision hardware epilogue parity (F32 -> BF16 -> matmul_epilogue(relu/gelu) -> F32)
+    a_bf16 = compute.cast_f32_to_bf16(a_dev)
+    b_bf16 = compute.cast_f32_to_bf16(b_dev)
+    bias_bf16 = compute.cast_f32_to_bf16(bias_dev)
+    assert a_bf16.device == target_dev
+    for epi in ("relu", "gelu"):
+        y_bf16 = compute.matmul_epilogue(a_bf16, b_bf16, bias=bias_bf16, epilogue=epi)
+        assert y_bf16.device == target_dev
+        assert y_bf16.dtype == DType.from_name("bf16")
+        y_f32_ref = compute.matmul_epilogue(a_cpu, b_cpu, bias=bias_cpu, epilogue=epi)
+        max_err = max(abs(r - g) for r, g in zip(y_f32_ref.tolist(), y_bf16.tolist()))
+        assert max_err < 3e-2, f"BF16 epilogue={epi} max_err={max_err} too large"

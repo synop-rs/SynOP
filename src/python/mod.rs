@@ -137,6 +137,26 @@ pub(crate) fn py_device_to_handle(dev: Device) -> PyResult<synop_opschema::Devic
     })
 }
 
+pub(crate) fn ctx_for_tensor(t: &DenseTensor) -> PyResult<Arc<ComputeContext>> {
+    device_ctx(t.buffer().device())
+}
+
+pub(crate) fn handle_to_py_device(handle: synop_opschema::DeviceHandle) -> PyDevice {
+    use synop_opschema::DeviceKind;
+    let idx = handle.id.0 as usize;
+    let inner = match handle.kind {
+        DeviceKind::CPU => Device::Cpu,
+        DeviceKind::CUDA => Device::Cuda(idx),
+        DeviceKind::ROCM => Device::Rocm(idx),
+        DeviceKind::METAL => Device::Metal(idx),
+        DeviceKind::VULKAN => Device::Vulkan(idx),
+        DeviceKind::TPU => Device::Tpu(idx),
+        DeviceKind::NPU => Device::Npu(idx),
+        _ => Device::Cpu,
+    };
+    PyDevice { inner }
+}
+
 pub(crate) fn ctx_for_py_device(
     device: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Arc<ComputeContext>> {
@@ -353,8 +373,45 @@ impl PyTensor {
         }
     }
 
+    #[getter]
+    fn device(&self) -> PyDevice {
+        handle_to_py_device(self.inner.buffer().device())
+    }
+
+    /// Moves this tensor to any hardware backend (`"auto"`, `"cpu"`, `"cuda[:i]"`, `"rocm[:i]"`,
+    /// `"metal[:i]"`, `"vulkan[:i]"`, `"tpu[:i]"`, `"npu[:i]"`, or `synop.Device`).
+    /// Zero-copy when already resident on the target device.
+    fn to(&self, device: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let src_handle = self.inner.buffer().device();
+        let dst_ctx = ctx_for_py_device(Some(device))?;
+        if src_handle == dst_ctx.device_handle() {
+            return Ok(self.clone());
+        }
+        let src_ctx = device_ctx(src_handle)?;
+        let moved = self
+            .inner
+            .to_device(&src_ctx, &dst_ctx)
+            .map_err(|e| PyRuntimeError::new_err(format!("Tensor.to: {e:?}")))?;
+        Ok(Self { inner: moved })
+    }
+
+    /// Moves this tensor back to CPU host memory (zero-copy if already on CPU).
+    fn cpu(&self) -> PyResult<Self> {
+        let src_handle = self.inner.buffer().device();
+        let dst_ctx = cpu_ctx()?;
+        if src_handle == dst_ctx.device_handle() {
+            return Ok(self.clone());
+        }
+        let src_ctx = device_ctx(src_handle)?;
+        let moved = self
+            .inner
+            .to_device(&src_ctx, &dst_ctx)
+            .map_err(|e| PyRuntimeError::new_err(format!("Tensor.cpu: {e:?}")))?;
+        Ok(Self { inner: moved })
+    }
+
     fn tolist(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let to_err = |e: synop_compute::ComputeError| PyRuntimeError::new_err(format!("tolist: {e:?}"));
         match self.inner.dtype() {
             ScalarDType::F32 => Ok(self.inner.to_f32_vec(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
@@ -563,7 +620,7 @@ impl PyTensor {
     }
 
     fn add(&self, other: &Self) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let out = compute_add(&ctx, &self.inner, &other.inner)
             .map_err(|e| PyRuntimeError::new_err(format!("add: {e:?}")))?;
         Ok(Self { inner: out })
@@ -571,14 +628,14 @@ impl PyTensor {
 
     #[pyo3(signature = (other, transpose_b=false))]
     fn matmul(&self, other: &Self, transpose_b: bool) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let out = compute_matmul(&ctx, &self.inner, &other.inner, transpose_b)
             .map_err(|e| PyRuntimeError::new_err(format!("matmul: {e:?}")))?;
         Ok(Self { inner: out })
     }
 
     fn softmax(&self) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let out = compute_softmax(&ctx, &self.inner)
             .map_err(|e| PyRuntimeError::new_err(format!("softmax: {e:?}")))?;
         Ok(Self { inner: out })
@@ -593,7 +650,7 @@ impl PyTensor {
     }
 
     fn permute(&self, perm: Vec<usize>) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let out = synop_compute::permute_nd(&ctx, &self.inner, &perm)
             .map_err(|e| PyValueError::new_err(format!("permute: {e:?}")))?;
         Ok(Self { inner: out })

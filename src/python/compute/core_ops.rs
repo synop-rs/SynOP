@@ -10,7 +10,7 @@ use synop_compute::{
 };
 use synop_hal::GpuArchProfile;
 
-use crate::python::{PyTensor, cpu_ctx, ctx_for_py_device};
+use crate::python::{PyTensor, cpu_ctx, ctx_for_py_device, ctx_for_tensor};
 use crate::python::foundation::PyDType;
 
 use super::{compute_err, parse_activation, parse_unary_op};
@@ -68,7 +68,7 @@ pub(super) fn py_promote_dtypes(a: &PyDType, b: &PyDType) -> PyResult<PyDType> {
 
 #[pyfunction]
 pub(super) fn py_add(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     Ok(PyTensor {
         inner: add(&ctx, &a.inner, &b.inner).map_err(compute_err)?,
     })
@@ -76,7 +76,7 @@ pub(super) fn py_add(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
 
 #[pyfunction]
 pub(super) fn py_sub(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     Ok(PyTensor {
         inner: sub(&ctx, &a.inner, &b.inner).map_err(compute_err)?,
     })
@@ -84,7 +84,7 @@ pub(super) fn py_sub(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
 
 #[pyfunction]
 pub(super) fn py_mul(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     Ok(PyTensor {
         inner: mul(&ctx, &a.inner, &b.inner).map_err(compute_err)?,
     })
@@ -93,7 +93,7 @@ pub(super) fn py_mul(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
 #[pyfunction]
 #[pyo3(signature = (a, b, transpose_b=false))]
 pub(super) fn py_matmul(a: &PyTensor, b: &PyTensor, transpose_b: bool) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     Ok(PyTensor {
         inner: matmul(&ctx, &a.inner, &b.inner, transpose_b).map_err(compute_err)?,
     })
@@ -119,24 +119,22 @@ pub(super) fn py_matmul_epilogue(
             )));
         }
     };
-    let cpu = cpu_ctx()?;
-    let target = ctx_for_py_device(device)?;
-    if target.device_kind() == synop_opschema::DeviceKind::CPU {
-        let out = matmul_epilogue(
-            &cpu,
-            &a.inner,
-            &b.inner,
-            transpose_b,
-            bias.map(|t| &t.inner),
-            epi,
-        )
-        .map_err(compute_err)?;
-        return Ok(PyTensor { inner: out });
-    }
-    let a_dev = a.inner.to_device(&cpu, &target).map_err(compute_err)?;
-    let b_dev = b.inner.to_device(&cpu, &target).map_err(compute_err)?;
+    let target = match device {
+        Some(spec) => ctx_for_py_device(Some(spec))?,
+        None => ctx_for_tensor(&a.inner)?,
+    };
+    let ensure_on_target = |t: &synop_compute::DenseTensor| -> PyResult<synop_compute::DenseTensor> {
+        let src_h = t.buffer().device();
+        if src_h == target.device_handle() {
+            return Ok(t.clone());
+        }
+        let src_ctx = crate::python::device_ctx(src_h)?;
+        t.to_device(&src_ctx, &target).map_err(compute_err)
+    };
+    let a_dev = ensure_on_target(&a.inner)?;
+    let b_dev = ensure_on_target(&b.inner)?;
     let bias_dev = match bias {
-        Some(bv) => Some(bv.inner.to_device(&cpu, &target).map_err(compute_err)?),
+        Some(bv) => Some(ensure_on_target(&bv.inner)?),
         None => None,
     };
     let out_dev = matmul_epilogue(
@@ -148,13 +146,12 @@ pub(super) fn py_matmul_epilogue(
         epi,
     )
     .map_err(compute_err)?;
-    let out_cpu = out_dev.to_device(&target, &cpu).map_err(compute_err)?;
-    Ok(PyTensor { inner: out_cpu })
+    Ok(PyTensor { inner: out_dev })
 }
 
 #[pyfunction]
 pub(super) fn py_softmax(x: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {
         inner: softmax(&ctx, &x.inner).map_err(compute_err)?,
     })
@@ -162,7 +159,7 @@ pub(super) fn py_softmax(x: &PyTensor) -> PyResult<PyTensor> {
 
 #[pyfunction]
 pub(super) fn py_log_softmax(x: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {
         inner: log_softmax(&ctx, &x.inner).map_err(compute_err)?,
     })
@@ -171,7 +168,7 @@ pub(super) fn py_log_softmax(x: &PyTensor) -> PyResult<PyTensor> {
 #[pyfunction]
 #[pyo3(signature = (x, weight, eps=1e-6))]
 pub(super) fn py_rmsnorm(x: &PyTensor, weight: &PyTensor, eps: f32) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&x.inner)?;
     let (y, _rstd) = rmsnorm(&ctx, &x.inner, &weight.inner, eps).map_err(compute_err)?;
     Ok(PyTensor { inner: y })
 }
@@ -184,7 +181,7 @@ pub(super) fn py_layernorm(
     bias: Option<&PyTensor>,
     eps: f32,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&x.inner)?;
     let last_dim = x.inner.dims()[x.inner.rank().saturating_sub(1)] as usize;
     let w_owned;
     let w_ref = match weight {
@@ -218,7 +215,7 @@ pub(super) fn py_layernorm(
 
 #[pyfunction]
 pub(super) fn py_swiglu(gate: &PyTensor, up: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&gate.inner)?;
     Ok(PyTensor {
         inner: swiglu(&ctx, &gate.inner, &up.inner).map_err(compute_err)?,
     })
@@ -228,7 +225,7 @@ pub(super) fn py_swiglu(gate: &PyTensor, up: &PyTensor) -> PyResult<PyTensor> {
 #[pyo3(signature = (x, kind="silu", alpha=0.01))]
 pub(super) fn py_activation(x: &PyTensor, kind: &str, alpha: f32) -> PyResult<PyTensor> {
     let op = parse_activation(kind, alpha)?;
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {
         inner: activation(&ctx, &x.inner, op).map_err(compute_err)?,
     })
@@ -238,7 +235,7 @@ pub(super) fn py_activation(x: &PyTensor, kind: &str, alpha: f32) -> PyResult<Py
 #[pyo3(signature = (x, op, p1=0.0, p2=1.0))]
 pub(super) fn py_unary_math(x: &PyTensor, op: &str, p1: f32, p2: f32) -> PyResult<PyTensor> {
     let u = parse_unary_op(op, p1, p2)?;
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {
         inner: unary_math(&ctx, &x.inner, u).map_err(compute_err)?,
     })
