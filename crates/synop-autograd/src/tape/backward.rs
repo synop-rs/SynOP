@@ -235,7 +235,7 @@ impl Tape {
         Ok(())
     }
 
-    fn sweep_node(&self, idx: usize, store: &mut GradStore) -> ComputeResult<()> {
+    pub(super) fn sweep_node(&self, idx: usize, store: &mut GradStore) -> ComputeResult<()> {
         {
             // Special handling for multi-output LIF step (which may receive gradients from
             // `spikes`, `v_next`, or BOTH!).

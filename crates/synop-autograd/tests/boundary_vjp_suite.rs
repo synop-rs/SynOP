@@ -359,3 +359,65 @@ fn consuming_backward_releases_saved_state_and_intermediate_grads_mid_sweep() {
     assert!(grads.get(&h1).is_none(), "intermediate h1 grad must be freed mid-sweep");
     assert!(grads.get(&h2).is_none(), "intermediate h2 grad must be freed mid-sweep");
 }
+
+#[test]
+fn tape_grad_multi_output_partial_input_and_dead_branch_pruning() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let ctx = ComputeContext::cpu(2).expect("cpu ctx");
+    let a = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0]).unwrap();
+    let b = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[0.5, -1.0, 2.0, 0.25]).unwrap();
+    let unused_t = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[7.0, 8.0, 9.0, 10.0]).unwrap();
+
+    let dead_branch_executed = Arc::new(AtomicBool::new(false));
+    let dead_flag = Arc::clone(&dead_branch_executed);
+
+    let mut tape = Tape::new(Arc::clone(&ctx));
+    let la = tape.leaf(a.clone(), true);
+    let lb = tape.leaf(b.clone(), true);
+    let lu = tape.leaf(unused_t, true);
+
+    // Dead branch depending ONLY on `la` (NOT `lb`): registers a CustomVjp sentinel that flags if run!
+    let dead_out = tape
+        .register_boundary(
+            &[&la],
+            a.clone(),
+            "dead_branch_sentinel",
+            Box::new(move |_bctx, g| {
+                dead_flag.store(true, Ordering::SeqCst);
+                Ok(vec![g.clone()])
+            }),
+        )
+        .unwrap();
+
+    // Two outputs: y1 = dead_out + lb, y2 = 2.0 * lb
+    let y1 = tape.add(&dead_out, &lb).unwrap();
+    let y2 = tape.scale(&lb, 2.0).unwrap();
+
+    let dy1 = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 1.0, 1.0, 1.0]).unwrap();
+    let dy2 = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[3.0, 3.0, 3.0, 3.0]).unwrap();
+
+    // 1. Differentiate `[y1, y2]` ONLY w.r.t. `[lb]`:
+    //    ∂(1*y1 + 3*y2)/∂lb = 1 + 3*2 = 7.0, and dead_out (only depending on `la`) MUST be pruned!
+    let g_lb = tape
+        .grad(&[&y1, &y2], &[dy1.clone(), dy2.clone()], &[&lb], false)
+        .expect("grad w.r.t. lb");
+    assert!(
+        !dead_branch_executed.load(Ordering::SeqCst),
+        "dead branch unreachable from `lb` must NOT execute"
+    );
+    let lb_vals = g_lb[0].as_ref().unwrap().to_f32_vec(&ctx).unwrap();
+    assert!(max_abs_diff(&lb_vals, &[7.0, 7.0, 7.0, 7.0]) < 1e-6);
+
+    // 2. Requesting unused input `lu` with allow_unused=false returns Err, with allow_unused=true returns None
+    assert!(tape.grad(&[&y1], &[dy1.clone()], &[&lu], false).is_err());
+    let g_unused = tape
+        .into_grad(&[&y1, &y2], &[dy1, dy2], &[&lb, &lu], true)
+        .expect("into_grad allow_unused=true");
+    assert!(g_unused[0].is_some());
+    assert!(g_unused[1].is_none());
+    assert!(
+        !dead_branch_executed.load(Ordering::SeqCst),
+        "into_grad must also prune dead branches"
+    );
+}
