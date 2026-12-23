@@ -381,15 +381,14 @@ impl DenseTensor {
         }
         let fresh = ctx.allocator().allocate(self.byte_len, 256)?;
         if self.byte_len > 0 {
+            // Device-to-device copy on the same execution stream is FIFO-ordered with subsequent
+            // kernels, so no host `ctx.synchronize()` stall is required!
             ctx.device().copy_async(
                 ctx.stream().as_ref(),
                 CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
                 CopyEndpoint::device_buf(fresh.inner_buf(), 0),
                 self.byte_len,
             )?;
-            if ctx.device_kind() != DeviceKind::CPU {
-                ctx.synchronize()?;
-            }
         }
         self.storage = fresh;
         Ok(())

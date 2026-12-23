@@ -344,6 +344,7 @@ impl CudaBlasService {
             scalar_dtype_to_cuda_data_type(a_dtype)?,
             scalar_dtype_to_cuda_data_type(b_dtype)?,
             scalar_dtype_to_cuda_data_type(d_dtype)?,
+            false,
             b_row_major_transposed,
             allow_tf32 && a_dtype == ScalarDType::F32 && b_dtype == ScalarDType::F32,
             false,
@@ -354,6 +355,51 @@ impl CudaBlasService {
             d,
             a_scale_dev,
             b_scale_dev,
+            CublasLtScaleMode::Scalar32F,
+            CublasLtScaleMode::Scalar32F,
+        )
+    }
+
+    /// Executes row-major GEMM `D[M, N] = alpha * op(A)[M, K] * op(B)[K, N] + beta * D[M, N]` via cuBLASLt,
+    /// supporting independent transpose flags on both `A` (`a_row_major_transposed`) and `B` (`b_row_major_transposed`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn gemm_row_major_ab(
+        &self,
+        stream: &dyn ExecutionStream,
+        m: usize,
+        n: usize,
+        k: usize,
+        a_dtype: ScalarDType,
+        b_dtype: ScalarDType,
+        d_dtype: ScalarDType,
+        a_row_major_transposed: bool,
+        b_row_major_transposed: bool,
+        allow_tf32: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        b: &dyn DeviceBuffer,
+        beta: f32,
+        d: &dyn DeviceBuffer,
+    ) -> HalResult<()> {
+        self.gemm_row_major_ex(
+            stream,
+            m,
+            n,
+            k,
+            scalar_dtype_to_cuda_data_type(a_dtype)?,
+            scalar_dtype_to_cuda_data_type(b_dtype)?,
+            scalar_dtype_to_cuda_data_type(d_dtype)?,
+            a_row_major_transposed,
+            b_row_major_transposed,
+            allow_tf32 && a_dtype == ScalarDType::F32 && b_dtype == ScalarDType::F32,
+            false,
+            alpha,
+            a,
+            b,
+            beta,
+            d,
+            None,
+            None,
             CublasLtScaleMode::Scalar32F,
             CublasLtScaleMode::Scalar32F,
         )
@@ -388,6 +434,7 @@ impl CudaBlasService {
             scalar_dtype_to_cuda_data_type(a_dtype)?,
             scalar_dtype_to_cuda_data_type(b_dtype)?,
             scalar_dtype_to_cuda_data_type(d_dtype)?,
+            false,
             true, // TN layout required for FP8 Tensor Core GEMM
             false,
             fast_accum,
@@ -431,6 +478,7 @@ impl CudaBlasService {
             CUDA_R_4F_E2M1,
             CUDA_R_4F_E2M1,
             scalar_dtype_to_cuda_data_type(d_dtype)?,
+            false,
             true,
             false,
             false,
@@ -456,6 +504,7 @@ impl CudaBlasService {
         ta: c_int,
         tb: c_int,
         td: c_int,
+        a_row_major_transposed: bool,
         b_row_major_transposed: bool,
         use_fast_tf32: bool,
         fast_accum: bool,
@@ -495,9 +544,13 @@ impl CudaBlasService {
             // B stored row-major [K, N] == col-major [N, K]; op = N -> [N, K]
             (CUBLAS_OP_N, n as u64, k as u64, n as i64)
         };
-        // A stored row-major [M, K] == col-major [K, M]; op = N -> [K, M]
-        let op_lt_b = CUBLAS_OP_N;
-        let (lt_b_rows, lt_b_cols, lt_b_ld) = (k as u64, m as u64, k as i64);
+        let (op_lt_b, lt_b_rows, lt_b_cols, lt_b_ld) = if a_row_major_transposed {
+            // A stored row-major [K, M] == col-major [M, K]; op = T -> [K, M]
+            (CUBLAS_OP_T, m as u64, k as u64, m as i64)
+        } else {
+            // A stored row-major [M, K] == col-major [K, M]; op = N -> [K, M]
+            (CUBLAS_OP_N, k as u64, m as u64, k as i64)
+        };
         let (lt_d_rows, lt_d_cols, lt_d_ld) = (n as u64, m as u64, n as i64);
 
         let mut op_desc: usize = 0;
@@ -623,6 +676,7 @@ impl CudaBlasService {
                     ^ ((tb as u64) << 51)
                     ^ ((td as u64) << 46)
                     ^ ((b_row_major_transposed as u64) << 63)
+                    ^ ((a_row_major_transposed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
                     ^ ((fast_accum as u64) << 62)
                     ^ (((a_scale_mode as u64) & 3) << 60)
                     ^ (((b_scale_mode as u64) & 3) << 58)

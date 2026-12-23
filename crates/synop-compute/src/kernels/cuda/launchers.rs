@@ -300,11 +300,11 @@ pub fn cuda_matmul_general(
     };
     let n = if transpose_b { bd[rb - 2] } else { bd[rb - 1] };
 
-    // Fast path: cuBLASLt Tensor Core GEMM for 2D/linear F32 or BF16 when `!transpose_a`.
-    if rb == 2 && !transpose_a {
+    // Fast path: cuBLASLt GEMM for 2D/linear F32 or BF16 (supporting BOTH transpose_a and transpose_b!).
+    if rb == 2 && (!transpose_a || ra == 2) {
         if let Some(blas) = ctx.cuda_blas() {
-            let m_total = a.numel() / k;
-            blas.gemm_row_major(
+            let m_total = if transpose_a { m } else { a.numel() / k };
+            blas.gemm_row_major_ab(
                 ctx.stream().as_ref(),
                 m_total,
                 n,
@@ -312,6 +312,7 @@ pub fn cuda_matmul_general(
                 a.dtype(),
                 b.dtype(),
                 out.dtype(),
+                transpose_a,
                 transpose_b,
                 false,
                 1.0,
@@ -319,8 +320,6 @@ pub fn cuda_matmul_general(
                 b.buffer(),
                 0.0,
                 out.buffer(),
-                None,
-                None,
             )?;
             return Ok(());
         }

@@ -220,11 +220,43 @@ impl AnalysisEngine {
             ));
         }
 
+        let h = (t1 - t0) / (steps as f64);
+
+        // Device-resident fast-path for GPU/accelerator tensors (zero host roundtrips per RK4 substep).
+        if self.ctx().device_kind() != synop_hal::DeviceKind::CPU {
+            let ctx = self.ctx();
+            let hf = h as f32;
+            let half_h = 0.5 * hf;
+            let sixth_h = hf / 6.0;
+            let mut y = y0.clone();
+            for s in 0..steps {
+                let t = t0 + (s as f64) * h;
+                let k1 = rhs(t, &y)?;
+                let y_k2 = synop_compute::add(ctx, &y, &synop_compute::scale_f32(ctx, &k1, half_h)?)?;
+                let k2 = rhs(t + 0.5 * h, &y_k2)?;
+                let y_k3 = synop_compute::add(ctx, &y, &synop_compute::scale_f32(ctx, &k2, half_h)?)?;
+                let k3 = rhs(t + 0.5 * h, &y_k3)?;
+                let y_k4 = synop_compute::add(ctx, &y, &synop_compute::scale_f32(ctx, &k3, hf)?)?;
+                let k4 = rhs(t + h, &y_k4)?;
+
+                // dy = (h/6) * (k1 + 2*k2 + 2*k3 + k4)
+                let k23 = synop_compute::add(ctx, &k2, &k3)?;
+                let two_k23 = synop_compute::scale_f32(ctx, &k23, 2.0)?;
+                let k14 = synop_compute::add(ctx, &k1, &k4)?;
+                let sum_k = synop_compute::add(ctx, &k14, &two_k23)?;
+                let dy = synop_compute::scale_f32(ctx, &sum_k, sixth_h)?;
+                y = synop_compute::add(ctx, &y, &dy)?;
+            }
+            // Single end-of-solve scalar finiteness guard (O(1) device check)
+            let norm2 = synop_compute::l2_norm_sq(ctx, &y)?;
+            validate_finite_f64(norm2, "CalculusEngine::ode_solve_rk4", 0)?;
+            return Ok(y);
+        }
+
         let dims: Vec<i64> = (0..y0.rank()).map(|i| y0.dims()[i] as i64).collect();
         let mut y = y0.to_f32_vec(self.ctx())?;
         validate_finite_slice_f32(&y, "CalculusEngine::ode_solve_rk4")?;
         let n = y.len();
-        let h = (t1 - t0) / (steps as f64);
 
         let eval = |rhs: &mut F, t: f64, state: &[f32]| -> ComputeResult<Vec<f32>> {
             let tensor = DenseTensor::from_f32_slice(self.ctx(), &dims, state)?;

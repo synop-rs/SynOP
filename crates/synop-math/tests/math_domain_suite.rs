@@ -291,3 +291,49 @@ fn math_domain_controller_audits_repairs_and_steps_heterogeneous_spaces() {
         .unwrap();
     assert!(post_report.all_valid);
 }
+
+#[test]
+fn math_domain_and_einsum_run_on_cuda_gpu_when_available() {
+    let Ok(dev) = synop_hal::CudaDevice::open_device(0) else {
+        return; // Skip gracefully on CPU-only hosts
+    };
+    let ctx = ComputeContext::cuda(dev, 8 * 1024 * 1024).unwrap();
+    let engine = AnalysisEngine::new(Arc::clone(&ctx));
+
+    // 1. PoincareBall MathTensor + AnalyticScope VJP + Riemannian step on CUDA GPU
+    let hyp = PoincareBall::new(1.0).unwrap();
+    let x_gpu = DenseTensor::from_slice::<f32>(&ctx, &[3], &[0.2, -0.15, 0.1]).unwrap();
+    let x_mt = MathTensor::try_new(&ctx, x_gpu, hyp, 1e-4).unwrap();
+    let diff = AnalyticScope::enter(&engine, |mut scope| {
+        let xt = scope.track_in_space(&x_mt)?;
+        let sq = scope.tape_mut().mul(&xt, &xt)?;
+        let loss = scope.tape_mut().sum_dim(&sq, 0, true)?;
+        Ok(scope.into_differentials(&loss, &[xt])?.remove(0))
+    })
+    .unwrap();
+    let x_next = x_mt.riemannian_step_from_diff(&ctx, &diff, 0.25).unwrap();
+    assert!(x_next.verify_axioms(&ctx).is_ok());
+
+    // 2. Device-resident CUDA RK4 ODE: dy/dt = -y, y(0) = [1, 2] => y(1) ≈ [e^-1, 2e^-1]
+    let y0 = DenseTensor::from_slice::<f32>(&ctx, &[2], &[1.0, 2.0]).unwrap();
+    let y1 = engine
+        .ode_solve_rk4(|_t, s| synop_compute::scale_f32(&ctx, s, -1.0), &y0, 0.0, 1.0, 20)
+        .unwrap()
+        .to_vec::<f32>(&ctx)
+        .unwrap();
+    let e_inv = (-1.0_f32).exp();
+    assert!((y1[0] - e_inv).abs() < 1e-4, "CUDA RK4 y1[0]={} vs {}", y1[0], e_inv);
+    assert!((y1[1] - 2.0 * e_inv).abs() < 1e-4, "CUDA RK4 y1[1]={} vs {}", y1[1], 2.0 * e_inv);
+
+    // 3. Differentiable Tape::einsum on CUDA GPU
+    let q = DenseTensor::from_slice::<f32>(&ctx, &[1, 2, 4, 4], &(0..32).map(|i| (i as f32) * 0.05).collect::<Vec<_>>()).unwrap();
+    let k = DenseTensor::from_slice::<f32>(&ctx, &[1, 2, 4, 4], &(0..32).map(|i| (i as f32) * -0.03 + 0.2).collect::<Vec<_>>()).unwrap();
+    let go = DenseTensor::from_slice::<f32>(&ctx, &[1, 2, 4, 4], &vec![1.0_f32; 32]).unwrap();
+    let mut tape = synop_math::Tape::new(Arc::clone(&ctx));
+    let tq = tape.leaf(q, true);
+    let tk = tape.leaf(k, true);
+    let out = tape.einsum("bhid,bhjd->bhij", &[&tq, &tk]).unwrap();
+    let grads = tape.into_backward(&out, go).unwrap();
+    assert_eq!(grads.get(&tq).unwrap().numel(), 32);
+    assert_eq!(grads.get(&tk).unwrap().numel(), 32);
+}
