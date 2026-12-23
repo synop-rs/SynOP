@@ -47,7 +47,16 @@ fn main() {
     let w2 = DenseTensor::from_f32_slice(&ctx, &[d_out as i64, d_hid as i64], &w2_data).unwrap();
     let targets = DenseTensor::from_u32_slice(&ctx, &[b_mlp as i64], &y_data).unwrap();
 
-    let mlp_us = bench_us(20, 200, || {
+    let mut bench_with_mem = |warmup: usize, iters: usize, f: &mut dyn FnMut()| -> (f64, f64, f64) {
+        ctx.allocator().empty_cache();
+        ctx.allocator().reset_peak_stats();
+        let us = bench_us(warmup, iters, || f());
+        let peak_live_mib = ctx.allocator().peak_live_bytes() as f64 / (1024.0 * 1024.0);
+        let peak_res_mib = ctx.allocator().peak_reserved_bytes() as f64 / (1024.0 * 1024.0);
+        (us, peak_live_mib, peak_res_mib)
+    };
+
+    let (mlp_us, mlp_live, mlp_res) = bench_with_mem(20, 200, &mut || {
         let mut tape = Tape::new(Arc::clone(&ctx));
         let tx = tape.leaf(x.clone(), false);
         let tw1 = tape.leaf(w1.clone(), true);
@@ -75,7 +84,7 @@ fn main() {
     )
     .unwrap();
 
-    let einsum_us = bench_us(10, 100, || {
+    let (einsum_us, einsum_live, einsum_res) = bench_with_mem(10, 100, &mut || {
         let mut tape = Tape::new(Arc::clone(&ctx));
         let tq = tape.leaf(q.clone(), true);
         let tk = tape.leaf(k.clone(), true);
@@ -92,7 +101,7 @@ fn main() {
     let f_in = DenseTensor::from_f32_slice(&ctx, &[fb as i64, fd as i64], &f_data).unwrap();
     let go_fan = DenseTensor::from_f32_slice(&ctx, &[fb as i64, fd as i64], &vec![1.0f32; fb * fd]).unwrap();
 
-    let fanout_us = bench_us(20, 200, || {
+    let (fanout_us, fanout_live, fanout_res) = bench_with_mem(20, 200, &mut || {
         let mut tape = Tape::new(Arc::clone(&ctx));
         let root = tape.leaf(f_in.clone(), true);
         let mut acc = tape.scale(&root, 1.01).unwrap();
@@ -111,7 +120,7 @@ fn main() {
     let eng = AnalysisEngine::new(Arc::clone(&ctx));
     let y0 = DenseTensor::from_f32_slice(&ctx, &[64], &vec![1.0f32; 64]).unwrap();
 
-    let ode_us = bench_us(20, 200, || {
+    let (ode_us, ode_live, ode_res) = bench_with_mem(20, 200, &mut || {
         let y1 = eng
             .ode_solve_rk4(
                 |_t, s| synop_compute::scale_f32(&ctx, s, -1.0),
@@ -128,14 +137,14 @@ fn main() {
     });
 
     // 5. Large 2048x2048 GEMM fwd+bwd (CUDA only)
-    let gemm2048_us = if use_cuda {
+    let (gemm2048_us, gemm_live, gemm_res) = if use_cuda {
         let n = 2048usize;
         let a_d: Vec<f32> = (0..(n * n)).map(|i| ((i % 23) as f32 - 11.0) * 0.01).collect();
         let b_d: Vec<f32> = (0..(n * n)).map(|i| ((i % 19) as f32 - 9.0) * 0.01).collect();
         let a = DenseTensor::from_f32_slice(&ctx, &[n as i64, n as i64], &a_d).unwrap();
         let b = DenseTensor::from_f32_slice(&ctx, &[n as i64, n as i64], &b_d).unwrap();
         let go = DenseTensor::from_f32_slice(&ctx, &[n as i64, n as i64], &vec![1.0f32; n * n]).unwrap();
-        bench_us(10, 50, || {
+        bench_with_mem(10, 50, &mut || {
             let mut tape = Tape::new(Arc::clone(&ctx));
             let ta = tape.leaf(a.clone(), true);
             let tb = tape.leaf(b.clone(), true);
@@ -145,9 +154,11 @@ fn main() {
             std::hint::black_box(grads.get(&ta).is_some());
         })
     } else {
-        0.0
+        (0.0, 0.0, 0.0)
     };
 
     let tag = if use_cuda { "SYNOP_CUDA_BENCH" } else { "SYNOP_CPU_BENCH" };
     println!("{tag} mlp_us={mlp_us:.1} einsum_us={einsum_us:.1} fanout16_us={fanout_us:.1} ode_rk4_us={ode_us:.1} gemm2048_us={gemm2048_us:.1}");
+    let mtag = if use_cuda { "SYNOP_CUDA_MEM" } else { "SYNOP_CPU_MEM" };
+    println!("{mtag} mlp={mlp_live:.2}/{mlp_res:.2}MiB einsum={einsum_live:.2}/{einsum_res:.2}MiB fanout16={fanout_live:.2}/{fanout_res:.2}MiB ode_rk4={ode_live:.2}/{ode_res:.2}MiB gemm2048={gemm_live:.2}/{gemm_res:.2}MiB");
 }

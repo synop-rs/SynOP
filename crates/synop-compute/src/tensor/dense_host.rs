@@ -350,6 +350,16 @@ impl DenseTensor {
         self.storage.inner_buf()
     }
 
+    /// Marks this tensor's storage as used by an external stream (e.g., async NCCL or D2H offload),
+    /// deferring allocator reuse until that stream completes.
+    pub fn record_stream(&self, stream: &dyn synop_hal::ExecutionStream) -> ComputeResult<()> {
+        self.storage.record_stream(stream)?;
+        if let Some(scales) = &self.quant_scales {
+            scales.record_stream(stream)?;
+        }
+        Ok(())
+    }
+
     /// Direct zero-copy `&[f32]` host view when tensor resides on CPU/UMA.
     pub fn as_host_f32(&self) -> ComputeResult<&[f32]> {
         if self.dtype != ScalarDType::F32 {
