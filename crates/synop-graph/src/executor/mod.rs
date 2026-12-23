@@ -111,7 +111,7 @@ impl GraphExecutor {
             .map(|(i, _)| i)
             .collect();
 
-        // Pre-compile all `FusedRegion` nodes into W^X native CPU JIT pages once at compile time!
+        // Pre-compile all `FusedRegion` nodes into native CPU W^X JIT or CUDA NVRTC JIT once!
         let mut jit_kernel_infos = Vec::new();
         if enable_native_jit
             && domain_route == DomainRoute::NativeHost
@@ -121,6 +121,12 @@ impl GraphExecutor {
                 if let IrOp::FusedRegion { ref region } = graph.nodes[nidx].op {
                     let (_, info) = CpuJitKernelCache::global().get_or_compile(&ctx, region)?;
                     jit_kernel_infos.push(info);
+                }
+            }
+        } else if enable_native_jit && ctx.device_kind() == synop_hal::DeviceKind::CUDA {
+            for &nidx in &live_nodes {
+                if let IrOp::FusedRegion { ref region } = graph.nodes[nidx].op {
+                    let _ = crate::codegen::precompile_cuda_fused_region(&ctx, region)?;
                 }
             }
         }
@@ -418,7 +424,9 @@ impl GraphExecutor {
         for &vid in outputs {
             out_tensors.push(self.resolve_tensor(vid)?);
         }
-        if self.native_jit_enabled {
+        if self.ctx.device_kind() == synop_hal::DeviceKind::CUDA {
+            crate::codegen::execute_cuda_fused_region(&self.ctx, region, &in_tensors, &out_tensors)?;
+        } else if self.native_jit_enabled {
             CpuJitKernelCache::global().execute_region(
                 &self.ctx,
                 region,

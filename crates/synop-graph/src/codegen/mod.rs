@@ -398,3 +398,75 @@ impl CodegenRegistry {
         backend.emit_region(region, schedule)
     }
 }
+
+type CudaFusedCacheEntry = (Arc<dyn synop_hal::CompiledKernel>, TileScheduleSpec);
+static CUDA_FUSED_CACHE: OnceLock<RwLock<HashMap<(u64, u32), CudaFusedCacheEntry>>> =
+    OnceLock::new();
+
+/// Pre-compiles a [`FusedRegionIr`] into a cached CUDA NVRTC kernel on `ctx`.
+/// Identical structural fingerprints across layers share a single compiled kernel (0 string alloc on hit!).
+pub fn precompile_cuda_fused_region(
+    ctx: &synop_compute::ComputeContext,
+    region: &FusedRegionIr,
+) -> ComputeResult<CudaFusedCacheEntry> {
+    let key = (region.structural_fingerprint(), ctx.device().handle().id.0);
+    let cache = CUDA_FUSED_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some(hit) = cache.read().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return Ok(hit.clone());
+    }
+    let artifact =
+        CodegenRegistry::global().emit(region, CodegenTarget::CudaC { sm_arch: 89 }, None)?;
+    let max_args = (region.external_inputs.len() + region.num_outputs + 2).min(255) as u8;
+    let spec = artifact.as_kernel_spec(max_args);
+    let compiled: Arc<dyn synop_hal::CompiledKernel> = Arc::from(ctx.device().compile_kernel(&spec)?);
+    let entry = (compiled, artifact.schedule);
+    cache
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, entry.clone());
+    Ok(entry)
+}
+
+/// Executes an arbitrary [`FusedRegionIr`] directly on CUDA GPU via auto-generated NVRTC kernel
+/// (0 intermediate VRAM tensors, 1 fused GPU kernel launch!).
+pub fn execute_cuda_fused_region(
+    ctx: &synop_compute::ComputeContext,
+    region: &FusedRegionIr,
+    inputs: &[&synop_compute::DenseTensor],
+    outputs: &[&synop_compute::DenseTensor],
+) -> ComputeResult<()> {
+    if inputs.len() != region.external_inputs.len() || outputs.len() != region.num_outputs {
+        return Err(ComputeError::InvalidArgument(
+            "execute_cuda_fused_region: input/output arity mismatch",
+        ));
+    }
+    let (kern, schedule) = precompile_cuda_fused_region(ctx, region)?;
+    let block = schedule.block_threads.clamp(32, 1024);
+    let (dim0, dim1, grid) = match region.kind {
+        FusedRegionKind::Elementwise1D { total_elems } => (
+            total_elems as u64,
+            1u64,
+            (total_elems as u32).div_ceil(block).max(1),
+        ),
+        FusedRegionKind::Elementwise2D { rows, cols }
+        | FusedRegionKind::RowRmsNormFused { rows, cols } => (rows as u64, cols as u64, (rows as u32).max(1)),
+    };
+
+    let mut bufs: Vec<&dyn synop_hal::DeviceBuffer> =
+        Vec::with_capacity(inputs.len() + outputs.len());
+    for t in inputs {
+        bufs.push(t.buffer());
+    }
+    for t in outputs {
+        bufs.push(t.buffer());
+    }
+    let scalars = [dim0, dim1];
+    let args = synop_hal::KernelArgs::new(
+        synop_hal::LaunchGrid::new_1d(grid, block),
+        &bufs,
+        &scalars,
+    );
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
