@@ -91,5 +91,6 @@ print("loss:", step_info["loss"], "healthy:", step_info["post_audit"]["healthy"]
 
 ## 관련 문서
 
+- [수학 엔진 튜토리얼 07장: SpaceSpec 다양체(mHC)와 TensorController](../math/07-space-aware-mhc-and-controller.html)
 - [수학 엔진으로 신경망 텐서 통제하기](math-engines-algebra-geometry-analysis.html)
 - [대수 · 기하 · 해석학 단방향 DAG와 텐서 컨트롤 아키텍처](../../concepts/mathematical-tensor-control-architecture.html)

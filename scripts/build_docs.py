@@ -3064,6 +3064,10 @@ def render_shell(
             _nav_link(f"tutorials/recipes/{r['slug']}.html", r["title"], f"rec-{r['slug']}")
             for r in KO_TUTORIALS_RECIPES
         )
+        m_links = "\n".join(
+            _nav_link(f"tutorials/math/{m['slug']}.html", m["title"], f"math-{m['slug']}")
+            for m in KO_TUTORIALS_MATH
+        )
         o_links = "\n".join(
             _nav_link(f"operations/{o['slug']}.html", o["title"], f"op-{o['slug']}")
             for o in KO_OPERATIONS_DOCS
@@ -3077,6 +3081,10 @@ def render_shell(
             '<div class="nav-group">\n'
             '        <div class="nav-group-title">설명집 · 입문 튜토리얼</div>\n'
             f'        {t_links}\n'
+            '      </div>\n      '
+            '<div class="nav-group">\n'
+            '        <div class="nav-group-title">설명집 · 수학 엔진 튜토리얼</div>\n'
+            f'        {m_links}\n'
             '      </div>\n      '
             '<div class="nav-group">\n'
             '        <div class="nav-group-title">설명집 · 언어 · 플랫폼</div>\n'
@@ -3487,11 +3495,27 @@ KO_EXTRA_CONCEPTS: list[dict[str, str]] = [
 ]
 
 
+KO_TUTORIALS_MATH: list[dict[str, str]] = [
+    {"slug": "01-math-dag-and-tensor-taxonomy", "title": "01. 수학 단방향 DAG와 Tensor 체계", "desc": "TensorType 분류, compute → functional → Module 3계층"},
+    {"slug": "02-algebra-groups-rings-fields", "title": "02. 대수학 1 — 유한체·잉여환·SO3·SE3", "desc": "PrimeField, ModRing, 리 군 지수/로그 사상과 3D 강체변환"},
+    {"slug": "03-algebra-engine-and-equivariance", "title": "03. 대수학 2 — AlgebraEngine", "desc": "MorphismSpec 합성 검증, SO3/SE3·Linear 접기, 등변성 검사"},
+    {"slug": "04-tensor-geometry-and-curvature", "title": "04. 텐서 기하학 — 계량·곡률", "desc": "MetricTensor, 외적, 크리스토펠 기호, 구면 S² 리치·스칼라 곡률"},
+    {"slug": "05-analysis-calculus-and-ode", "title": "05. 해석학 1 — 적분 · RK4 ODE", "desc": "Domain, Gauss-Legendre 구적법, 몬테카를로 적분, RK4 ODE"},
+    {"slug": "06-analysis-higher-order-and-pde", "title": "06. 해석학 2 — 라플라시안·고정점·모델적분", "desc": "라플라시안·발산, Banach 고정점, Newton 구근, model.integrate_output"},
+    {"slug": "07-space-aware-mhc-and-controller", "title": "07. SpaceSpec 다양체(mHC) · TensorController", "desc": "Birkhoff 이중확률·단위구면 제약과 실시간 감사·복원 학습 루프"},
+]
+
+
 def _render_ko_tutorials_section_html() -> str:
     cards = "\n".join(
         f'<a class="card" href="tutorials/basics/{t["slug"]}.html">'
         f'<h3>{html.escape(t["title"])}</h3><p>{html.escape(t["desc"])}</p></a>'
         for t in KO_TUTORIALS_BASICS
+    )
+    math_cards = "\n".join(
+        f'<a class="card" href="tutorials/math/{m["slug"]}.html">'
+        f'<h3>{html.escape(m["title"])}</h3><p>{html.escape(m["desc"])}</p></a>'
+        for m in KO_TUTORIALS_MATH
     )
     platform_cards = "\n".join(
         f'<a class="card" href="tutorials/platforms/{p["slug"]}.html">'
@@ -3524,6 +3548,10 @@ def _render_ko_tutorials_section_html() -> str:
         '<p>설치부터 MNIST 학습·저장·추론·오류 방지까지 순서대로 따라가는 실습 문서입니다. '
         '레퍼런스 사전(Docs)과 분리해 실제 실행 예제로 구성합니다.</p>\n'
         f'<div class="card-grid">{cards}</div>\n'
+        '\n<h2 id="math-tutorials">설명집 — 수학 엔진 튜토리얼</h2>\n'
+        '<p>대수(군·환·체·리 군) → 텐서 기하학(계량·곡률) → 해석학(적분·ODE·PDE) → '
+        '다양체 제약(mHC)·TensorController까지 단방향 DAG 순서로 실습하는 시리즈입니다.</p>\n'
+        f'<div class="card-grid">{math_cards}</div>\n'
         '\n<h2 id="platform-guides">설명집 — 언어별 · 플랫폼별 통합서</h2>\n'
         '<p>사용 중인 언어·게임 엔진·모바일 플랫폼에 SynOP을 실제로 통합하는 절차를 따로 모았습니다.</p>\n'
         f'<div class="card-grid">{platform_cards}</div>\n'
@@ -4550,6 +4578,49 @@ def build_locale(
                     "section": "설명집 · 도메인 쿡북",
                     "url": f"tutorials/recipes/{r_slug}.html",
                     "excerpt": rmeta["desc"],
+                }
+            )
+        math_out = out_dir / "tutorials" / "math"
+        math_out.mkdir(parents=True, exist_ok=True)
+        for m_idx, mmeta in enumerate(KO_TUTORIALS_MATH):
+            m_slug = mmeta["slug"]
+            m_md_path = I18N_DIR / "ko" / "tutorials" / "math" / f"{m_slug}.md"
+            if not m_md_path.exists():
+                continue
+            m_body, m_toc = render_markdown(
+                m_md_path.read_text(encoding="utf-8"),
+                page_is_guide=True,
+                copy_label=ui["copy_btn"],
+            )
+            m_prev = (
+                f'<a href="{KO_TUTORIALS_MATH[m_idx - 1]["slug"]}.html">&larr; {html.escape(KO_TUTORIALS_MATH[m_idx - 1]["title"])}</a>'
+                if m_idx > 0
+                else f'<a href="../recipes/{KO_TUTORIALS_RECIPES[-1]["slug"]}.html">&larr; 도메인 쿡북</a>'
+            )
+            m_next = (
+                f'<a href="{KO_TUTORIALS_MATH[m_idx + 1]["slug"]}.html">{html.escape(KO_TUTORIALS_MATH[m_idx + 1]["title"])} &rarr;</a>'
+                if m_idx + 1 < len(KO_TUTORIALS_MATH)
+                else f'<a href="../../operations/{KO_OPERATIONS_DOCS[0]["slug"]}.html">운영 · 문제 해결 &rarr;</a>'
+            )
+            m_html = render_shell(
+                lang=lang,
+                ui=ui,
+                title=mmeta["title"],
+                body_html=m_body + f'<nav class="pager">{m_prev}{m_next}</nav>',
+                active_key=f"math-{m_slug}",
+                page_rel=f"tutorials/math/{m_slug}.html",
+                locale_base="../../",
+                root_base="../../../",
+                toc=m_toc,
+                wide=False,
+            )
+            (math_out / f"{m_slug}.html").write_text(m_html, encoding="utf-8")
+            search_index.append(
+                {
+                    "title": mmeta["title"],
+                    "section": "설명집 · 수학 엔진 튜토리얼",
+                    "url": f"tutorials/math/{m_slug}.html",
+                    "excerpt": mmeta["desc"],
                 }
             )
         ops_out = out_dir / "operations"

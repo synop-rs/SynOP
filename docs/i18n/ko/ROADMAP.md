@@ -22,6 +22,20 @@
 
 ---
 
+## 1-B. 설명집 — 수학 엔진 튜토리얼 (`tutorials/math/`)
+
+대수 · 텐서 기하학 · 해석학 · 다양체 제약 신경망 통제까지 단방향 DAG 순서대로 실습하는 시리즈입니다.
+
+- [x] `01-math-dag-and-tensor-taxonomy.md` — 수학 단방향 DAG와 `Tensor` / `TensorType` 분류 체계
+- [x] `02-algebra-groups-rings-fields.md` — 유한체(`PrimeField`), 잉여환(`ModRing`), 3D 리 군(`SO3`, `SE3`) (`examples/python/03_algebra_and_geometry.py`)
+- [x] `03-algebra-engine-and-equivariance.md` — `AlgebraEngine` 사상 합성 검증(`MorphismSpec`), 접기, $SO(3)$ 등변성
+- [x] `04-tensor-geometry-and-curvature.md` — `MetricTensor`, 외적(`wedge_product`), 크리스토펠 기호, 구면 $S^2$ 곡률
+- [x] `05-analysis-calculus-and-ode.md` — `Domain`, 구적법·몬테카를로 적분, RK4 ODE (`examples/python/02_integration_and_ode.py`, `examples/integration_and_ode.rs`)
+- [x] `06-analysis-higher-order-and-pde.md` — 라플라시안·발산, Banach 고정점, Newton 구근, `model.integrate_output`
+- [x] `07-space-aware-mhc-and-controller.md` — `SpaceSpec` 다양체 제약(mHC)과 `TensorController` 실시간 통제 (`examples/python/04_space_aware_controller.py`)
+
+---
+
 ## 2. 설명집 — 언어별 · 플랫폼별 실전 통합서 (`tutorials/platforms/`)
 
 `08-polyglot-interop-and-engines.md`에 통합돼 있던 내용을 개발 환경별로 분리해, 실제 앱·서비스에 붙이는 과정을 안내합니다.

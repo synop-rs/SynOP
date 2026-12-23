@@ -120,5 +120,6 @@ with synop.analysis_engine() as eng:
 
 ## 관련 문서
 
+- [수학 엔진 튜토리얼 시리즈 (01~07장 전체 과정)](../math/01-math-dag-and-tensor-taxonomy.html)
 - [다양체 제약 학습(mHC)과 TensorController 실시간 통제](space-aware-mhc-and-tensor-controller.html)
 - [대수 · 기하 · 해석학 단방향 DAG와 텐서 컨트롤 아키텍처](../../concepts/mathematical-tensor-control-architecture.html)
