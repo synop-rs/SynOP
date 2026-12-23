@@ -50,7 +50,7 @@ pub(super) fn py_add_gumbel_noise(logits: Vec<f32>, temperature: f32, seed: u64,
 
 #[pyfunction]
 pub(super) fn py_binary_broadcast(a: &PyTensor, b: &PyTensor, op: &str) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&a.inner)?;
     let bop = match op.to_ascii_lowercase().as_str() {
         "add" => BinaryBroadcastOp::Add,
         "sub" => BinaryBroadcastOp::Sub,
@@ -65,7 +65,7 @@ pub(super) fn py_binary_broadcast(a: &PyTensor, b: &PyTensor, op: &str) -> PyRes
 
 #[pyfunction]
 pub(super) fn py_cmp_broadcast(a: &PyTensor, b: &PyTensor, op: &str) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&a.inner)?;
     let cop = match op.to_ascii_lowercase().as_str() {
         "eq" => CmpOp::Eq,
         "ne" => CmpOp::Ne,
@@ -80,20 +80,20 @@ pub(super) fn py_cmp_broadcast(a: &PyTensor, b: &PyTensor, op: &str) -> PyResult
 
 #[pyfunction]
 pub(super) fn py_masked_fill(x: &PyTensor, mask: &PyTensor, value: f32) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor { inner: masked_fill(&ctx, &x.inner, &mask.inner, value).map_err(compute_err)? })
 }
 
 #[pyfunction]
 #[pyo3(signature = (x, dim, keepdim=false))]
 pub(super) fn py_logsumexp_dim(x: &PyTensor, dim: usize, keepdim: bool) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor { inner: logsumexp_dim(&ctx, &x.inner, dim, keepdim).map_err(compute_err)? })
 }
 
 #[pyfunction]
 pub(super) fn py_index_select(x: &PyTensor, dim: usize, indices: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor { inner: index_select(&ctx, &x.inner, dim, &indices.inner).map_err(compute_err)? })
 }
 
@@ -105,7 +105,7 @@ pub(super) fn py_interpolate_2d(
     mode: &str,
     align_corners: bool,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     let m = match mode.to_ascii_lowercase().as_str() {
         "nearest" => InterpolateMode::Nearest,
         "bilinear" => InterpolateMode::Bilinear,
@@ -117,7 +117,7 @@ pub(super) fn py_interpolate_2d(
 #[pyfunction]
 #[pyo3(signature = (x, pad, mode="zero"))]
 pub(super) fn py_pad_2d(x: &PyTensor, pad: [usize; 4], mode: &str) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     let pm = match mode.to_ascii_lowercase().as_str() {
         "zero" | "constant" => PadMode::Zero,
         "reflect" | "reflection" => PadMode::Reflection,
@@ -137,7 +137,7 @@ pub(super) fn py_deform_conv2d(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {
         inner: deform_conv2d(&ctx, &x.inner, &w.inner, &offset.inner, &mask.inner, stride, padding)
             .map_err(compute_err)?,
@@ -155,7 +155,7 @@ pub(super) fn py_block_diffusion_attn_fwd(
     param1: usize,
     softcap: f32,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q.inner)?;
     let mtag = match mask.to_ascii_lowercase().as_str() {
         "causal" => BlockDiffMaskTag::Causal,
         "bidirectional" => BlockDiffMaskTag::Bidirectional,
@@ -175,7 +175,7 @@ pub(super) fn py_dlm_token_confidence_fwd(
     logits: &PyTensor,
     temperature: f32,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&logits.inner)?;
     let (pred, top1, margin, ent) =
         dlm_token_confidence_fwd(&ctx, &logits.inner, temperature).map_err(compute_err)?;
     Ok((
@@ -188,7 +188,7 @@ pub(super) fn py_dlm_token_confidence_fwd(
 
 #[pyfunction]
 pub(super) fn py_engram_multihead_lookup_fwd(table: &PyTensor, indices: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&table.inner)?;
     Ok(PyTensor {
         inner: engram_multihead_lookup_fwd(&ctx, &table.inner, &indices.inner).map_err(compute_err)?,
     })
@@ -201,7 +201,7 @@ pub(super) fn py_engram_context_gate_fwd(
     k_norm: &PyTensor,
     v_proj: &PyTensor,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&hidden_2d.inner)?;
     let (y, g) = engram_context_gate_fwd(&ctx, &hidden_2d.inner, &h_norm.inner, &k_norm.inner, &v_proj.inner)
         .map_err(compute_err)?;
     Ok((PyTensor { inner: y }, PyTensor { inner: g }))
@@ -210,7 +210,7 @@ pub(super) fn py_engram_context_gate_fwd(
 #[pyfunction]
 #[pyo3(signature = (cands, query_w, eps=1e-6))]
 pub(super) fn py_attn_res_depth_mix_fwd(cands: &PyTensor, query_w: &PyTensor, eps: f32) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&cands.inner)?;
     Ok(PyTensor {
         inner: attn_res_depth_mix_fwd(&ctx, &cands.inner, &query_w.inner, eps).map_err(compute_err)?,
     })
@@ -223,7 +223,7 @@ pub(super) fn py_cascade_merge_lse(
     o2: &PyTensor,
     lse2: &PyTensor,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&o1.inner)?;
     let (o, lse) = cascade_merge_lse(&ctx, &o1.inner, &lse1.inner, &o2.inner, &lse2.inner)
         .map_err(compute_err)?;
     Ok((PyTensor { inner: o }, PyTensor { inner: lse }))
@@ -231,14 +231,14 @@ pub(super) fn py_cascade_merge_lse(
 
 #[pyfunction]
 pub(super) fn py_l1_loss_fwd_bwd(pred: &PyTensor, target: &PyTensor) -> PyResult<(f32, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&pred.inner)?;
     let (l, g) = l1_loss_fwd_bwd(&ctx, &pred.inner, &target.inner).map_err(compute_err)?;
     Ok((l, PyTensor { inner: g }))
 }
 
 #[pyfunction]
 pub(super) fn py_bce_with_logits_fwd_bwd(logits: &PyTensor, targets: &PyTensor) -> PyResult<(f32, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&logits.inner)?;
     let (l, g) = bce_with_logits_fwd_bwd(&ctx, &logits.inner, &targets.inner).map_err(compute_err)?;
     Ok((l, PyTensor { inner: g }))
 }
@@ -251,7 +251,7 @@ pub(super) fn py_nll_loss_fwd_bwd(
     ignore_index: Option<u32>,
     reduction: &str,
 ) -> PyResult<(f32, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&log_probs.inner)?;
     let (l, g) = nll_loss_fwd_bwd(&ctx, &log_probs.inner, &targets.inner, ignore_index, parse_loss_red(reduction)?)
         .map_err(compute_err)?;
     Ok((l, PyTensor { inner: g }))
@@ -266,7 +266,7 @@ pub(super) fn py_cross_entropy_ex_fwd_bwd(
     label_smoothing: f32,
     reduction: &str,
 ) -> PyResult<(f32, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&logits.inner)?;
     let (l, g) = cross_entropy_ex_fwd_bwd(
         &ctx,
         &logits.inner,
@@ -287,7 +287,7 @@ pub(super) fn py_smooth_l1_loss_fwd_bwd(
     beta: f32,
     reduction: &str,
 ) -> PyResult<(f32, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&pred.inner)?;
     let (l, g) = smooth_l1_loss_fwd_bwd(&ctx, &pred.inner, &target.inner, beta, parse_loss_red(reduction)?)
         .map_err(compute_err)?;
     Ok((l, PyTensor { inner: g }))
@@ -302,7 +302,7 @@ pub(super) fn py_cosine_embedding_loss_fwd_bwd(
     margin: f32,
     eps: f32,
 ) -> PyResult<(f32, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x1.inner)?;
     let (l, g1, g2) =
         cosine_embedding_loss_fwd_bwd(&ctx, &x1.inner, &x2.inner, &y_sign.inner, margin, eps)
             .map_err(compute_err)?;
@@ -317,7 +317,7 @@ pub(super) fn py_margin_ranking_loss_fwd_bwd(
     y_sign: &PyTensor,
     margin: f32,
 ) -> PyResult<(f32, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x1.inner)?;
     let (l, g1, g2) = margin_ranking_loss_fwd_bwd(&ctx, &x1.inner, &x2.inner, &y_sign.inner, margin)
         .map_err(compute_err)?;
     Ok((l, PyTensor { inner: g1 }, PyTensor { inner: g2 }))
@@ -325,7 +325,7 @@ pub(super) fn py_margin_ranking_loss_fwd_bwd(
 
 #[pyfunction]
 pub(super) fn py_gather_dim(x: &PyTensor, dim: usize, indices: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor { inner: gather_dim(&ctx, &x.inner, dim, &indices.inner).map_err(compute_err)? })
 }
 
@@ -336,7 +336,7 @@ pub(super) fn py_scatter_add_dim(
     indices: &PyTensor,
     src: &PyTensor,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&indices.inner)?;
     Ok(PyTensor {
         inner: scatter_add_dim(&ctx, &out_dims, dim, &indices.inner, &src.inner)
             .map_err(compute_err)?,
@@ -351,21 +351,21 @@ pub(super) fn py_max_min_dim(
     is_max: bool,
     keepdim: bool,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     let (v, idx) = max_min_dim(&ctx, &x.inner, dim, is_max, keepdim).map_err(compute_err)?;
     Ok((PyTensor { inner: v }, PyTensor { inner: idx }))
 }
 
 #[pyfunction]
 pub(super) fn py_transpose_12(x: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor { inner: transpose_12(&ctx, &x.inner).map_err(compute_err)? })
 }
 
 #[pyfunction]
 #[pyo3(signature = (x, d_r, theta=10000.0))]
 pub(super) fn py_partial_rope_fwd(x: &PyTensor, d_r: usize, theta: f32) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor { inner: partial_rope_fwd(&ctx, &x.inner, d_r, theta).map_err(compute_err)? })
 }
 
@@ -375,13 +375,13 @@ pub(super) fn py_kv_cache_update(
     new_kv: &PyTensor,
     pos_offset: usize,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&new_kv.inner)?;
     kv_cache_update(&ctx, &mut cache.inner, &new_kv.inner, pos_offset).map_err(compute_err)
 }
 
 #[pyfunction]
 pub(super) fn py_kv_cache_slice(cache: &PyTensor, valid_len: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&cache.inner)?;
     Ok(PyTensor { inner: kv_cache_slice(&ctx, &cache.inner, valid_len).map_err(compute_err)? })
 }
 
@@ -414,14 +414,14 @@ pub(super) fn py_matmul_ex(
 
 #[pyfunction]
 pub(super) fn py_l2_norm_sq_f32(x: &PyTensor) -> PyResult<f64> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     l2_norm_sq_f32(&ctx, &x.inner).map_err(compute_err)
 }
 
 #[pyfunction]
 #[pyo3(signature = (x, group_size, p=0.1, seed=42))]
 pub(super) fn py_grouped_dropout(x: &PyTensor, group_size: usize, p: f32, seed: u64) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {
         inner: grouped_dropout(&ctx, &x.inner, group_size, p, seed).map_err(compute_err)?,
     })
@@ -456,7 +456,7 @@ pub(super) fn py_msa2_softmax_pool_keys_fwd(
     probe_q: &PyTensor,
     win_c: usize,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&k_idx.inner)?;
     Ok(PyTensor {
         inner: msa2_softmax_pool_keys_fwd(&ctx, &k_idx.inner, &probe_q.inner, win_c)
             .map_err(compute_err)?,

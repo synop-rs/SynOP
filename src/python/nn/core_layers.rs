@@ -173,7 +173,7 @@ impl PyLayerNorm {
         Ok(Self { inner: LayerNorm::new(&ctx, normalized_shape, eps).map_err(compute_err)? })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -193,7 +193,7 @@ impl PyGroupNorm {
         Ok(Self { inner: GroupNorm::new(&ctx, num_groups, num_channels, eps).map_err(compute_err)? })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -213,7 +213,7 @@ impl PyBatchNorm1d {
         Ok(Self { inner: BatchNorm1d::new(&ctx, num_features, momentum, eps).map_err(compute_err)? })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -233,7 +233,7 @@ impl PyBatchNorm2d {
         Ok(Self { inner: BatchNorm2d::new(&ctx, num_features, momentum, eps).map_err(compute_err)? })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -253,7 +253,7 @@ impl PyInstanceNorm2d {
         Ok(Self { inner: InstanceNorm2d::new(&ctx, num_features, eps).map_err(compute_err)? })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -291,7 +291,7 @@ impl PyConv1d {
         })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -329,7 +329,7 @@ impl PyConv2d {
         })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -363,7 +363,7 @@ impl PyConv3d {
         })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -397,7 +397,7 @@ impl PyConvTranspose2d {
         })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -414,7 +414,7 @@ impl PyMaxPool2d {
         Self { inner: MaxPool2d::new(kernel, stride.unwrap_or(kernel), padding) }
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -431,7 +431,7 @@ impl PyAvgPool2d {
         Self { inner: AvgPool2d::new(kernel, stride.unwrap_or(kernel), padding) }
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -445,7 +445,7 @@ impl PyAdaptiveAvgPool2d {
     #[new]
     fn new(out_hw: [usize; 2]) -> Self { Self { inner: AdaptiveAvgPool2d::new(out_hw) } }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -467,7 +467,7 @@ impl PyUpsample2d {
         Ok(Self { inner: Upsample2d::new(out_hw, m, align_corners) })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -481,7 +481,7 @@ impl PyPixelShuffle {
     #[new]
     fn new(upscale_factor: usize) -> Self { Self { inner: PixelShuffle::new(upscale_factor) } }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -495,7 +495,7 @@ impl PyPixelUnshuffle {
     #[new]
     fn new(downscale_factor: usize) -> Self { Self { inner: PixelUnshuffle::new(downscale_factor) } }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -518,7 +518,7 @@ impl PyPad2d {
         Ok(Self { inner })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -533,7 +533,7 @@ impl PyDropout {
     #[pyo3(signature = (p=0.5))]
     fn new(p: f32) -> Self { Self { inner: Dropout { p } } }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
 }
@@ -547,7 +547,7 @@ impl PyDropout2d {
     #[pyo3(signature = (p=0.5))]
     fn new(p: f32) -> Self { Self { inner: Dropout2d::new(p) } }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
 }
@@ -561,7 +561,7 @@ impl PyDropPath {
     #[pyo3(signature = (drop_prob=0.1))]
     fn new(drop_prob: f32) -> Self { Self { inner: DropPath::new(drop_prob) } }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
 }
@@ -578,7 +578,7 @@ impl PyPReLU {
         Ok(Self { inner: PReLU::new(&ctx, num_parameters, init).map_err(compute_err)? })
     }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -593,7 +593,7 @@ impl PyFlatten {
     #[pyo3(signature = (start_dim=1))]
     fn new(start_dim: usize) -> Self { Self { inner: Flatten { start_dim } } }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: UnaryModule::forward_infer(&self.inner, &ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }

@@ -240,3 +240,47 @@ def test_device_resident_nn_sequential_training_loop() -> None:
         pred = model(x)
         assert pred.device == target_dev
         assert pred.shape == [3, 3]
+
+
+def test_device_resident_sdpa_conv2d_and_losses() -> None:
+    """Verifies newly device-aware `sdpa`, `rope`, `conv2d`, `sum_dim`, and loss kernels
+    execute directly on `"auto"` resident tensors and match CPU reference."""
+    # SDPA + RoPE on [1, 2, 4, 8]
+    q_cpu = synop.Tensor.from_list([0.1 * ((i % 9) - 4) for i in range(64)], [1, 2, 4, 8])
+    k_cpu = synop.Tensor.from_list([0.1 * ((i % 7) - 3) for i in range(64)], [1, 2, 4, 8])
+    v_cpu = synop.Tensor.from_list([0.1 * ((i % 5) - 2) for i in range(64)], [1, 2, 4, 8])
+    q_dev, k_dev, v_dev = q_cpu.to("auto"), k_cpu.to("auto"), v_cpu.to("auto")
+    target_dev = q_dev.device
+
+    q_rope_ref = compute.rope(q_cpu, 10000.0, 0)
+    q_rope_dev = compute.rope(q_dev, 10000.0, 0)
+    assert q_rope_dev.device == target_dev
+    o_ref, _ = compute.sdpa(q_rope_ref, k_cpu, v_cpu, True)
+    o_dev, lse_dev = compute.sdpa(q_rope_dev, k_dev, v_dev, True)
+    assert o_dev.device == target_dev and lse_dev.device == target_dev
+    for r, d in zip(o_ref.tolist(), o_dev.tolist()):
+        assert abs(r - d) < 1e-4
+
+    # Conv2d on [1, 2, 5, 5] with [3, 2, 3, 3] kernel
+    img_cpu = synop.Tensor.from_list([0.1 * ((i % 11) - 5) for i in range(50)], [1, 2, 5, 5])
+    ker_cpu = synop.Tensor.from_list([0.1 * ((i % 7) - 3) for i in range(54)], [3, 2, 3, 3])
+    conv_ref = compute.conv2d(img_cpu, ker_cpu)
+    conv_dev = compute.conv2d(img_cpu.to("auto"), ker_cpu.to("auto"))
+    assert conv_dev.device == target_dev
+    for r, d in zip(conv_ref.tolist(), conv_dev.tolist()):
+        assert abs(r - d) < 1e-4
+
+    # sum_dim + mse_loss_fwd_bwd on device-resident tensors
+    s_ref = compute.sum_dim(conv_ref, -1, False)
+    s_dev = compute.sum_dim(conv_dev, -1, False)
+    assert s_dev.device == target_dev
+    for r, d in zip(s_ref.tolist(), s_dev.tolist()):
+        assert abs(r - d) < 1e-4
+
+    tgt_cpu = synop.Tensor.zeros(list(s_ref.shape))
+    loss_ref, grad_ref = compute.mse_loss_fwd_bwd(s_ref, tgt_cpu)
+    loss_dev, grad_dev = compute.mse_loss_fwd_bwd(s_dev, tgt_cpu.to("auto"))
+    assert grad_dev.device == target_dev
+    assert abs(loss_ref - loss_dev) < 1e-4
+    for r, d in zip(grad_ref.tolist(), grad_dev.tolist()):
+        assert abs(r - d) < 1e-4

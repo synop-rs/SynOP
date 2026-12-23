@@ -3,7 +3,7 @@ use pyo3::prelude::*;
 
 use synop_compute::{AelifParams, InterpolateMode, PadMode, SpikeResetMode};
 
-use crate::python::{PyTensor, cpu_ctx};
+use crate::python::PyTensor;
 
 use super::compute_err;
 
@@ -19,7 +19,7 @@ pub(super) fn py_sdpa_bwd(
     lse: &PyTensor,
     is_causal: bool,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&do_t.inner)?;
     let (dq, dk, dv) =
         synop_compute::sdpa_bwd(&ctx, &do_t.inner, &q.inner, &k.inner, &v.inner, &o.inner, &lse.inner, is_causal)
             .map_err(compute_err)?;
@@ -28,7 +28,7 @@ pub(super) fn py_sdpa_bwd(
 
 #[pyfunction(name = "embedding_bwd")]
 pub(super) fn py_embedding_bwd(dout: &PyTensor, ids: &PyTensor, vocab: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dout.inner)?;
     Ok(PyTensor {
         inner: synop_compute::embedding_bwd(&ctx, &dout.inner, &ids.inner, vocab).map_err(compute_err)?,
     })
@@ -43,7 +43,7 @@ pub(super) fn py_groupnorm_bwd(
     rstd: &PyTensor,
     num_groups: usize,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dg, db) = synop_compute::groupnorm_bwd(
         &ctx,
         &dy.inner,
@@ -70,7 +70,7 @@ pub(super) fn py_conv1d_bwd(
     dilation: usize,
     groups: usize,
 ) -> PyResult<(PyTensor, PyTensor, Option<PyTensor>)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dw, db) = synop_compute::conv1d_bwd(
         &ctx, &dy.inner, &x.inner, &w.inner, has_bias, stride, padding, dilation, groups,
     )
@@ -95,7 +95,7 @@ pub(super) fn py_conv2d_bwd(
     dilation: [usize; 2],
     groups: usize,
 ) -> PyResult<(PyTensor, PyTensor, Option<PyTensor>)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dw, db) = synop_compute::conv2d_bwd(
         &ctx, &dy.inner, &x.inner, &w.inner, has_bias, stride, padding, dilation, groups,
     )
@@ -117,7 +117,7 @@ pub(super) fn py_lif_step_bwd(
     threshold: f32,
     surrogate_alpha: f32,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dspikes.inner)?;
     let (dx, dvp) = synop_compute::lif_step_bwd(
         &ctx, &dspikes.inner, &dv_next.inner, &v_pre.inner, beta, threshold, surrogate_alpha,
     )
@@ -167,7 +167,7 @@ pub(super) fn py_adam_fused_step(
     decoupled_wd: bool,
     step: u32,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     synop_compute::adam_fused_step(
         &ctx, &mut param.inner, &grad.inner, &mut m.inner, &mut v.inner, None,
         lr, beta1, beta2, eps, weight_decay, decoupled_wd, step,
@@ -191,7 +191,7 @@ pub(super) fn py_rmsprop_fused_step(
     momentum: f32,
     centered: bool,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     synop_compute::rmsprop_fused_step(
         &ctx, &mut param.inner, &grad.inner, &mut v.inner, &mut buf.inner, &mut g_avg.inner,
         lr, alpha, eps, weight_decay, momentum, centered,
@@ -212,7 +212,7 @@ pub(super) fn py_adagrad_fused_step(
     eps: f32,
     step: u32,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     synop_compute::adagrad_fused_step(
         &ctx, &mut param.inner, &grad.inner, &mut sum_sq.inner, lr, lr_decay, weight_decay, eps, step,
     )
@@ -232,7 +232,7 @@ pub(super) fn py_adadelta_fused_step(
     eps: f32,
     weight_decay: f32,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     synop_compute::adadelta_fused_step(
         &ctx, &mut param.inner, &grad.inner, &mut sq_avg.inner, &mut acc_delta.inner, lr, rho, eps, weight_decay,
     )
@@ -258,7 +258,7 @@ pub(super) fn py_nadam_fused_step(
     prod_mu_next: f32,
     step: u32,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     synop_compute::nadam_fused_step(
         &ctx, &mut param.inner, &grad.inner, &mut m.inner, &mut v.inner,
         lr, beta1, beta2, eps, weight_decay, mu_t, mu_next, prod_mu_t, prod_mu_next, step,
@@ -281,7 +281,7 @@ pub(super) fn py_radam_fused_step(
     weight_decay: f32,
     step: u32,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     synop_compute::radam_fused_step(
         &ctx, &mut param.inner, &grad.inner, &mut m.inner, &mut v.inner,
         lr, beta1, beta2, eps, weight_decay, step,
@@ -302,7 +302,7 @@ pub(super) fn py_adafactor_step(
     clip_threshold: f32,
     weight_decay: f32,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     synop_compute::adafactor_step(
         &ctx, &mut param.inner, &grad.inner, &mut v_row.inner, None,
         lr, beta2_t, eps1, clip_threshold, weight_decay,
@@ -324,7 +324,7 @@ pub(super) fn py_conv3d_bwd(
     stride: [usize; 3],
     padding: [usize; 3],
 ) -> PyResult<(PyTensor, PyTensor, Option<PyTensor>)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dw, db) = synop_compute::conv3d_bwd(&ctx, &dy.inner, &x.inner, &w.inner, has_bias, stride, padding)
         .map_err(compute_err)?;
     Ok((PyTensor { inner: dx }, PyTensor { inner: dw }, db.map(|inner| PyTensor { inner })))
@@ -340,7 +340,7 @@ pub(super) fn py_conv_transpose2d_bwd(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> PyResult<(PyTensor, PyTensor, Option<PyTensor>)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dw, db) =
         synop_compute::conv_transpose2d_bwd(&ctx, &dy.inner, &x.inner, &w.inner, has_bias, stride, padding)
             .map_err(compute_err)?;
@@ -359,7 +359,7 @@ pub(super) fn py_deform_conv2d_bwd(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> PyResult<(PyTensor, PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dw, doff, dmask) = synop_compute::deform_conv2d_bwd(
         &ctx, &dy.inner, &x.inner, &w.inner, &offset.inner, &mask.inner, stride, padding,
     )
@@ -380,7 +380,7 @@ pub(super) fn py_batchnorm2d_bwd(
     save_mean: &PyTensor,
     save_rstd: &PyTensor,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dg, db) = synop_compute::batchnorm2d_bwd(
         &ctx, &dy.inner, &x.inner, &gamma.inner, &save_mean.inner, &save_rstd.inner,
     )
@@ -390,7 +390,7 @@ pub(super) fn py_batchnorm2d_bwd(
 
 #[pyfunction(name = "max_pool2d_bwd")]
 pub(super) fn py_max_pool2d_bwd(dy: &PyTensor, argmax: &PyTensor, in_dims: Vec<i64>) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor {
         inner: synop_compute::max_pool2d_bwd(&ctx, &dy.inner, &argmax.inner, &in_dims).map_err(compute_err)?,
     })
@@ -405,7 +405,7 @@ pub(super) fn py_avg_pool2d_bwd(
     padding: [usize; 2],
     in_dims: Vec<i64>,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor {
         inner: synop_compute::avg_pool2d_bwd(&ctx, &dy.inner, kernel, stride, padding, &in_dims)
             .map_err(compute_err)?,
@@ -414,7 +414,7 @@ pub(super) fn py_avg_pool2d_bwd(
 
 #[pyfunction(name = "adaptive_avg_pool2d_bwd")]
 pub(super) fn py_adaptive_avg_pool2d_bwd(dy: &PyTensor, in_dims: Vec<i64>) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor {
         inner: synop_compute::adaptive_avg_pool2d_bwd(&ctx, &dy.inner, &in_dims).map_err(compute_err)?,
     })
@@ -428,7 +428,7 @@ pub(super) fn py_interpolate_2d_bwd(
     mode: &str,
     align_corners: bool,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let im = match mode.to_ascii_lowercase().as_str() {
         "nearest" => InterpolateMode::Nearest,
         "bilinear" => InterpolateMode::Bilinear,
@@ -448,7 +448,7 @@ pub(super) fn py_pad_2d_bwd(
     pad: [usize; 4],
     mode: &str,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let pm = match mode.to_ascii_lowercase().as_str() {
         "constant" | "zero" => PadMode::Zero,
         "reflect" | "reflection" => PadMode::Reflection,
@@ -467,7 +467,7 @@ pub(super) fn py_spectral_conv1d_bwd(
     w_real: &PyTensor,
     w_imag: &PyTensor,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dwr, dwi) =
         synop_compute::spectral_conv1d_bwd(&ctx, &dy.inner, &x.inner, &w_real.inner, &w_imag.inner)
             .map_err(compute_err)?;
@@ -483,7 +483,7 @@ pub(super) fn py_spectral_conv2d_bwd(
     modes_h: usize,
     modes_w: usize,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dwr, dwi) = synop_compute::spectral_conv2d_bwd(
         &ctx, &dy.inner, &x.inner, &w_re.inner, &w_im.inner, modes_h, modes_w,
     )
@@ -498,7 +498,7 @@ pub(super) fn py_e3_cg_tp_bwd(
     y_sh: &PyTensor,
     w: &PyTensor,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dysh, dw) =
         synop_compute::e3_cg_tp_bwd(&ctx, &dy.inner, &x.inner, &y_sh.inner, &w.inner)
             .map_err(compute_err)?;
@@ -512,7 +512,7 @@ pub(super) fn py_gcn_aggregate_bwd(
     edge_dst: &PyTensor,
     edge_weight: &PyTensor,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dout.inner)?;
     Ok(PyTensor {
         inner: synop_compute::gcn_aggregate_bwd(
             &ctx, &dout.inner, &edge_src.inner, &edge_dst.inner, &edge_weight.inner,
@@ -535,7 +535,7 @@ pub(super) fn py_lif_step_ex_bwd(
     surrogate_alpha: f32,
     reset_mode: &str,
 ) -> PyResult<(PyTensor, PyTensor, Vec<f32>)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&ds.inner)?;
     let sg = match surrogate.to_ascii_lowercase().as_str() {
         "fast_sigmoid" => synop_compute::SurrogateGradKind::FastSigmoid,
         "atan" => synop_compute::SurrogateGradKind::Atan,
@@ -577,7 +577,7 @@ pub(super) fn py_aelif_step_bwd(
     surrogate: &str,
     surrogate_alpha: f32,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&d_spikes.inner)?;
     let params = match preset.to_ascii_lowercase().as_str() {
         "adapting" | "rs" => AelifParams::adapting(),
         "bursting" => AelifParams::bursting(),
@@ -605,7 +605,7 @@ pub(super) fn py_parallel_associative_scan_bwd(
     h: &PyTensor,
     dh: &PyTensor,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&a.inner)?;
     let (da, db) =
         synop_compute::parallel_associative_scan_bwd(&ctx, &a.inner, &h.inner, &dh.inner)
             .map_err(compute_err)?;

@@ -15,7 +15,7 @@ pub(super) fn py_sdpa_cached(
     valid_kv_len: usize,
     is_causal: bool,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q.inner)?;
     let (o, lse) =
         synop_compute::sdpa_cached(&ctx, &q.inner, &k_cache.inner, &v_cache.inner, valid_kv_len, is_causal)
             .map_err(compute_err)?;
@@ -36,7 +36,7 @@ pub(super) fn py_flash_attn_varlen(
     sliding_window: Option<usize>,
     logit_softcap: Option<f32>,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q.inner)?;
     let params = synop_compute::VarlenFlashAttnParams {
         scale,
         is_causal,
@@ -63,7 +63,7 @@ pub(super) fn py_flash_attn_dispatch<'py>(
     sliding_window: Option<usize>,
     logit_softcap: Option<f32>,
 ) -> PyResult<(PyTensor, PyTensor, Bound<'py, PyDict>)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q.inner)?;
     let desc = synop_compute::FlashAttnCallDesc {
         q: &q.inner,
         k: &k.inner,
@@ -98,7 +98,7 @@ pub(super) fn py_linear_attention_recurrence(
     k_erase: Option<&PyTensor>,
     init_state: Option<&PyTensor>,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q.inner)?;
     let m = match mode.to_ascii_lowercase().as_str() {
         "additive" => synop_compute::LinearAttnRecurrenceMode::Additive,
         "gated_delta" | "delta" => synop_compute::LinearAttnRecurrenceMode::GatedDelta,
@@ -129,7 +129,7 @@ pub(super) fn py_paged_kv_scatter(
     v_cache: &mut PyTensor,
     mode: &str,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&k_new.inner)?;
     let km = match mode.to_ascii_lowercase().as_str() {
         "f32" => synop_compute::KvCacheStorageMode::F32,
         "int8" | "int8_per_token" => synop_compute::KvCacheStorageMode::Int8PerToken,
@@ -158,7 +158,7 @@ pub(super) fn py_paged_attention_splitk(
     sliding_window: Option<usize>,
     logit_softcap: Option<f32>,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q.inner)?;
     let kv_mode = match mode.to_ascii_lowercase().as_str() {
         "f32" => synop_compute::KvCacheStorageMode::F32,
         "int8" | "int8_per_token" => synop_compute::KvCacheStorageMode::Int8PerToken,
@@ -187,7 +187,7 @@ pub(super) fn py_absorbed_mla_paged_attention(
     context_lens: &PyTensor,
     scale: f32,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q_absorbed.inner)?;
     let (o, lse) = synop_compute::absorbed_mla_paged_attention(
         &ctx, &q_absorbed.inner, &c_kv_cache.inner, &block_tables.inner, &context_lens.inner, scale,
     )
@@ -203,7 +203,7 @@ pub(super) fn py_msa2_shared_kv_sparse_attn_fwd(
     d_r: usize,
     block_tokens: usize,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q.inner)?;
     let (o, lse) = synop_compute::msa2_shared_kv_sparse_attn_fwd(
         &ctx, &q.inner, &kv_shared.inner, &topk_blocks.inner, d_r, block_tokens,
     )
@@ -223,7 +223,7 @@ pub(super) fn py_msa2_shared_kv_sparse_attn_bwd(
     d_r: usize,
     block_tokens: usize,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q.inner)?;
     let (dq, dkv) = synop_compute::msa2_shared_kv_sparse_attn_bwd(
         &ctx, &q.inner, &kv_shared.inner, &out.inner, &lse.inner, &d_out.inner, &topk_blocks.inner, d_r, block_tokens,
     )
@@ -239,7 +239,7 @@ pub(super) fn py_magisparse_fragment_attn_fwd(
     valid_q: usize,
     d_r: usize,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q_local.inner)?;
     Ok(PyTensor {
         inner: synop_compute::magisparse_fragment_attn_fwd(
             &ctx, &q_local.inner, &kv_all.inner, &frag_table_i32, valid_q, d_r,
@@ -255,7 +255,7 @@ pub(super) fn py_quantized_linear_q4_0(
     out_features: usize,
     in_features: usize,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     let qw = synop_compute::QuantizedTensorQ4_0::quantize_from_f32(&ctx, out_features, in_features, &weight_f32)
         .map_err(compute_err)?;
     Ok(PyTensor {
@@ -272,7 +272,7 @@ pub(super) fn py_sparse_conv3d_rulebook(
     kernel_size: [usize; 3],
     bias: Option<&PyTensor>,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&feats.inner)?;
     let rb = synop_compute::VoxelRulebook::build(&ctx, &coords, kernel_size).map_err(compute_err)?;
     Ok(PyTensor {
         inner: synop_compute::sparse_conv3d_rulebook(&ctx, &feats.inner, &weight.inner, bias.map(|b| &b.inner), &rb)
@@ -290,7 +290,7 @@ pub(super) fn py_sparse_conv3d_rulebook_bwd(
     kernel_size: [usize; 3],
     has_bias: bool,
 ) -> PyResult<(PyTensor, PyTensor, Option<PyTensor>)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let rb = synop_compute::VoxelRulebook::build(&ctx, &coords, kernel_size).map_err(compute_err)?;
     let (df, dw, db) =
         synop_compute::sparse_conv3d_rulebook_bwd(&ctx, &dy.inner, &feats.inner, &weight.inner, has_bias, &rb)
@@ -310,7 +310,7 @@ pub(super) fn py_nerf_volume_render_bwd_tensor(
     n_samples: usize,
     bg_rgb: [f32; 3],
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&d_rgb.inner)?;
     let (dsig, drgb) = synop_compute::nerf_volume_render_bwd_tensor(
         &ctx, &d_rgb.inner, &sigmas.inner, &rgbs.inner, &deltas.inner, n_rays, n_samples, bg_rgb,
     )
@@ -330,7 +330,7 @@ pub(super) fn py_ball_query_gpu(
     radius: f32,
     max_samples: usize,
 ) -> PyResult<Option<PyTensor>> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&points.inner)?;
     let out = synop_compute::ball_query_gpu(&ctx, &points.inner, &queries.inner, b, n, m, d, radius, max_samples)
         .map_err(compute_err)?;
     Ok(out.map(|inner| PyTensor { inner }))
@@ -338,7 +338,7 @@ pub(super) fn py_ball_query_gpu(
 
 #[pyfunction(name = "scatter_sum_gpu")]
 pub(super) fn py_scatter_sum_gpu(src: &PyTensor, index: Vec<i32>, num_nodes: usize) -> PyResult<Option<PyTensor>> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&src.inner)?;
     let out = synop_compute::scatter_sum_gpu(&ctx, &src.inner, &index, num_nodes).map_err(compute_err)?;
     Ok(out.map(|inner| PyTensor { inner }))
 }
@@ -375,7 +375,7 @@ pub(super) fn py_causal_mask_f32(seq_len: usize) -> PyResult<PyTensor> {
 
 #[pyfunction(name = "softmax_mask_safe")]
 pub(super) fn py_softmax_mask_safe(logits: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&logits.inner)?;
     let ms = synop_compute::TypedTensor::<synop_compute::Unverified>::from_raw(logits.inner.clone())
         .verify_mask_safe(&ctx, "softmax_mask_safe")
         .map_err(compute_err)?;

@@ -27,31 +27,31 @@ use super::{compute_err, parse_activation, parse_unary_op};
 
 #[pyfunction(name = "avg_pool_keys_fwd")]
 pub(super) fn py_avg_pool_keys_fwd(keys: &PyTensor, win: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&keys.inner)?;
     Ok(PyTensor { inner: avg_pool_keys_fwd(&ctx, &keys.inner, win).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "concat_last_dim_2d_fwd")]
 pub(super) fn py_concat_last_dim_2d_fwd(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&a.inner)?;
     Ok(PyTensor { inner: concat_last_dim_2d_fwd(&ctx, &a.inner, &b.inner).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "row_sigmoid_scale_fwd")]
 pub(super) fn py_row_sigmoid_scale_fwd(x: &PyTensor, g_logits: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor { inner: row_sigmoid_scale_fwd(&ctx, &x.inner, &g_logits.inner).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "multi_branch_init_fwd")]
 pub(super) fn py_multi_branch_init_fwd(x_2d: &PyTensor, n_branches: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x_2d.inner)?;
     Ok(PyTensor { inner: multi_branch_init_fwd(&ctx, &x_2d.inner, n_branches).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "multi_branch_reduce_fwd")]
 pub(super) fn py_multi_branch_reduce_fwd(streams: &PyTensor, weights: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&streams.inner)?;
     Ok(PyTensor { inner: multi_branch_reduce_fwd(&ctx, &streams.inner, &weights.inner).map_err(compute_err)? })
 }
 
@@ -62,7 +62,7 @@ pub(super) fn py_gated_residual_mix_fwd(
     gate_logits: &PyTensor,
     base_h: &PyTensor,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&streams.inner)?;
     Ok(PyTensor {
         inner: gated_residual_mix_fwd(&ctx, &streams.inner, &sublayer_2d.inner, &gate_logits.inner, &base_h.inner)
             .map_err(compute_err)?,
@@ -76,7 +76,7 @@ pub(super) fn py_mhc_branch_mix_fwd(
     h_mat: &PyTensor,
     beta_post: &PyTensor,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&streams.inner)?;
     Ok(PyTensor {
         inner: mhc_branch_mix_fwd(&ctx, &streams.inner, &sub_out.inner, &h_mat.inner, &beta_post.inner)
             .map_err(compute_err)?,
@@ -102,7 +102,7 @@ pub(super) fn py_lif_step_ex(
     threshold_per_neuron: Vec<f32>,
     reset_mode: &str,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     let rm = match reset_mode.to_ascii_lowercase().as_str() {
         "subtract" | "soft" | "subtract_soft" => SpikeResetMode::SubtractSoft,
         "zero" | "hard" | "zero_hard" => SpikeResetMode::ZeroHard,
@@ -120,7 +120,7 @@ pub(super) fn py_gcn_aggregate(
     edge_dst: &PyTensor,
     edge_weight: &PyTensor,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {
         inner: gcn_aggregate(&ctx, &x.inner, &edge_src.inner, &edge_dst.inner, &edge_weight.inner)
             .map_err(compute_err)?,
@@ -169,14 +169,14 @@ pub(super) fn py_unscale_and_check_finite(grad: &mut PyTensor, inv_scale: f32) -
 
 #[pyfunction(name = "unbroadcast_grad")]
 pub(super) fn py_unbroadcast_grad(grad: &PyTensor, target_dims: Vec<i64>) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     Ok(PyTensor { inner: unbroadcast_grad(&ctx, &grad.inner, &target_dims).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "rand_like")]
 #[pyo3(signature = (template, seed=42))]
 pub(super) fn py_rand_like(template: &PyTensor, seed: u64) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&template.inner)?;
     let mut g = Generator::manual_seed(seed);
     Ok(PyTensor { inner: rand_like(&ctx, &template.inner, GeneratorArg::Single(&mut g)).map_err(compute_err)? })
 }
@@ -184,7 +184,7 @@ pub(super) fn py_rand_like(template: &PyTensor, seed: u64) -> PyResult<PyTensor>
 #[pyfunction(name = "randn_like")]
 #[pyo3(signature = (template, seed=42))]
 pub(super) fn py_randn_like(template: &PyTensor, seed: u64) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&template.inner)?;
     let mut g = Generator::manual_seed(seed);
     Ok(PyTensor { inner: randn_like(&ctx, &template.inner, GeneratorArg::Single(&mut g)).map_err(compute_err)? })
 }
@@ -241,7 +241,7 @@ pub(super) fn py_resolve_compute_dispatch() -> PyResult<(String, String)> {
 #[pyfunction(name = "activation_bwd")]
 #[pyo3(signature = (dy, x, kind, alpha=0.01))]
 pub(super) fn py_activation_bwd(dy: &PyTensor, x: &PyTensor, kind: &str, alpha: f32) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let op = parse_activation(kind, alpha)?;
     Ok(PyTensor { inner: activation_bwd(&ctx, &dy.inner, &x.inner, op).map_err(compute_err)? })
 }
@@ -249,14 +249,14 @@ pub(super) fn py_activation_bwd(dy: &PyTensor, x: &PyTensor, kind: &str, alpha: 
 #[pyfunction(name = "unary_math_bwd")]
 #[pyo3(signature = (dy, x, op, p1=0.0, p2=1.0))]
 pub(super) fn py_unary_math_bwd(dy: &PyTensor, x: &PyTensor, op: &str, p1: f32, p2: f32) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let uo = parse_unary_op(op, p1, p2)?;
     Ok(PyTensor { inner: unary_math_bwd(&ctx, &dy.inner, &x.inner, uo).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "binary_broadcast_bwd")]
 pub(super) fn py_binary_broadcast_bwd(dy: &PyTensor, a: &PyTensor, b: &PyTensor, op: &str) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let bo = match op.to_ascii_lowercase().as_str() {
         "add" => BinaryBroadcastOp::Add,
         "sub" => BinaryBroadcastOp::Sub,
@@ -270,25 +270,25 @@ pub(super) fn py_binary_broadcast_bwd(dy: &PyTensor, a: &PyTensor, b: &PyTensor,
 
 #[pyfunction(name = "softmax_bwd")]
 pub(super) fn py_softmax_bwd(dy: &PyTensor, y: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: softmax_bwd(&ctx, &dy.inner, &y.inner).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "log_softmax_bwd")]
 pub(super) fn py_log_softmax_bwd(dy: &PyTensor, y: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: log_softmax_bwd(&ctx, &dy.inner, &y.inner).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "logsumexp_dim_bwd")]
 pub(super) fn py_logsumexp_dim_bwd(dy: &PyTensor, x: &PyTensor, lse: &PyTensor, dim: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: logsumexp_dim_bwd(&ctx, &dy.inner, &x.inner, &lse.inner, dim).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "rmsnorm_bwd")]
 pub(super) fn py_rmsnorm_bwd(dy: &PyTensor, x: &PyTensor, weight: &PyTensor, rstd: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dw) = rmsnorm_bwd(&ctx, &dy.inner, &x.inner, &weight.inner, &rstd.inner).map_err(compute_err)?;
     Ok((PyTensor { inner: dx }, PyTensor { inner: dw }))
 }
@@ -301,7 +301,7 @@ pub(super) fn py_layernorm_bwd(
     mean: &PyTensor,
     rstd: &PyTensor,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dg, db) = layernorm_bwd(&ctx, &dy.inner, &x.inner, &gamma.inner, &mean.inner, &rstd.inner)
         .map_err(compute_err)?;
     Ok((PyTensor { inner: dx }, PyTensor { inner: dg }, PyTensor { inner: db }))
@@ -309,73 +309,73 @@ pub(super) fn py_layernorm_bwd(
 
 #[pyfunction(name = "swiglu_bwd")]
 pub(super) fn py_swiglu_bwd(dy: &PyTensor, gate: &PyTensor, up: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dg, du) = swiglu_bwd(&ctx, &dy.inner, &gate.inner, &up.inner).map_err(compute_err)?;
     Ok((PyTensor { inner: dg }, PyTensor { inner: du }))
 }
 
 #[pyfunction(name = "geglu_bwd")]
 pub(super) fn py_geglu_bwd(dy: &PyTensor, gate: &PyTensor, up: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dg, du) = geglu_bwd(&ctx, &dy.inner, &gate.inner, &up.inner).map_err(compute_err)?;
     Ok((PyTensor { inner: dg }, PyTensor { inner: du }))
 }
 
 #[pyfunction(name = "prelu_bwd")]
 pub(super) fn py_prelu_bwd(dy: &PyTensor, x: &PyTensor, weight: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dw) = prelu_bwd(&ctx, &dy.inner, &x.inner, &weight.inner).map_err(compute_err)?;
     Ok((PyTensor { inner: dx }, PyTensor { inner: dw }))
 }
 
 #[pyfunction(name = "bias_bwd")]
 pub(super) fn py_bias_bwd(dy: &PyTensor, axis: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: bias_bwd(&ctx, &dy.inner, axis).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "rope_bwd")]
 #[pyo3(signature = (dy, theta=10000.0, pos_offset=0))]
 pub(super) fn py_rope_bwd(dy: &PyTensor, theta: f32, pos_offset: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: rope_bwd(&ctx, &dy.inner, theta, pos_offset).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "sum_mean_dim_bwd")]
 #[pyo3(signature = (dy, in_dims, dim, is_mean=false))]
 pub(super) fn py_sum_mean_dim_bwd(dy: &PyTensor, in_dims: Vec<i64>, dim: usize, is_mean: bool) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: sum_mean_dim_bwd(&ctx, &dy.inner, &in_dims, dim, is_mean).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "var_dim_bwd")]
 #[pyo3(signature = (dy, x, dim, unbiased=true))]
 pub(super) fn py_var_dim_bwd(dy: &PyTensor, x: &PyTensor, dim: usize, unbiased: bool) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: var_dim_bwd(&ctx, &dy.inner, &x.inner, dim, unbiased).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "max_min_dim_bwd")]
 pub(super) fn py_max_min_dim_bwd(dy: &PyTensor, indices: &PyTensor, in_dims: Vec<i64>, dim: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: max_min_dim_bwd(&ctx, &dy.inner, &indices.inner, &in_dims, dim).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "slice_dim_bwd")]
 pub(super) fn py_slice_dim_bwd(dy: &PyTensor, in_dims: Vec<i64>, dim: usize, start: usize, end: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: slice_dim_bwd(&ctx, &dy.inner, &in_dims, dim, start, end).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "index_select_bwd")]
 pub(super) fn py_index_select_bwd(dy: &PyTensor, indices: &PyTensor, in_dims: Vec<i64>, dim: usize) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     Ok(PyTensor { inner: index_select_bwd(&ctx, &dy.inner, &indices.inner, &in_dims, dim).map_err(compute_err)? })
 }
 
 #[pyfunction(name = "where_select_bwd")]
 pub(super) fn py_where_select_bwd(dy: &PyTensor, mask: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, dy_in) = where_select_bwd(&ctx, &dy.inner, &mask.inner).map_err(compute_err)?;
     Ok((PyTensor { inner: dx }, PyTensor { inner: dy_in }))
 }
@@ -389,7 +389,7 @@ pub(super) fn py_ssm_scan_bwd(
     c_out: &PyTensor,
     h_states: &PyTensor,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dy.inner)?;
     let (dx, da, db, dc) = ssm_scan_bwd(&ctx, &dy.inner, &x.inner, &a.inner, &b_in.inner, &c_out.inner, &h_states.inner)
         .map_err(compute_err)?;
     Ok((PyTensor { inner: dx }, PyTensor { inner: da }, PyTensor { inner: db }, PyTensor { inner: dc }))
@@ -410,7 +410,7 @@ pub(super) fn py_sgd_fused_step(
     nesterov: bool,
     step: u32,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     sgd_fused_step(&ctx, &mut param.inner, &grad.inner, &mut vel.inner, lr, momentum, dampening, weight_decay, nesterov, step)
         .map_err(compute_err)
 }
@@ -430,7 +430,7 @@ pub(super) fn py_adamw_step(
     weight_decay: f32,
     step: u32,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     adamw_step(&ctx, &mut param.inner, &grad.inner, &mut m.inner, &mut v.inner, lr, beta1, beta2, eps, weight_decay, step)
         .map_err(compute_err)
 }
@@ -447,7 +447,7 @@ pub(super) fn py_lion_fused_step(
     beta2: f32,
     weight_decay: f32,
 ) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&grad.inner)?;
     lion_fused_step(&ctx, &mut param.inner, &grad.inner, &mut m.inner, lr, beta1, beta2, weight_decay)
         .map_err(compute_err)
 }
@@ -455,7 +455,7 @@ pub(super) fn py_lion_fused_step(
 #[pyfunction(name = "matmul_typed")]
 #[pyo3(signature = (a, b, trans_b=false))]
 pub(super) fn py_matmul_typed(a: &PyTensor, b: &PyTensor, trans_b: bool) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&a.inner)?;
     Ok(PyTensor {
         inner: synop_compute::matmul_typed(&ctx, &a.inner, &b.inner, trans_b).map_err(compute_err)?,
     })
@@ -463,7 +463,7 @@ pub(super) fn py_matmul_typed(a: &PyTensor, b: &PyTensor, trans_b: bool) -> PyRe
 
 #[pyfunction(name = "copy_back_inplace")]
 pub(super) fn py_copy_back_inplace(src: &PyTensor, dst: &mut PyTensor) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&src.inner)?;
     synop_compute::copy_back_inplace(&ctx, &src.inner, &ctx, &mut dst.inner).map_err(compute_err)
 }
 
@@ -483,7 +483,7 @@ pub(super) fn py_msa2_exp_free_block_score_topk(
     compress_ratio: usize,
     top_k: usize,
 ) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q_idx.inner)?;
     let (scores, ids) = synop_compute::msa2_exp_free_block_score_topk(
         &ctx,
         &q_idx.inner,
@@ -507,7 +507,7 @@ pub(super) fn py_msa2_shared_lse_window_kl_loss(
     block_tokens: usize,
     compress_ratio: usize,
 ) -> PyResult<(f32, f32)> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&q_main.inner)?;
     synop_compute::msa2_shared_lse_window_kl_loss(
         &ctx,
         &q_main.inner,
