@@ -124,7 +124,26 @@ sequenceDiagram
 
 ---
 
-## 6. 현재 제약과 주의점
+## 6. 최하위 가변성 통제 (`synop_dtype::mutability`)
+
+값의 유한성(`Finite`/`MaskSafe`)과 별개로, SynOP은 최하위 `#![no_std]` 크레이트인 `synop-dtype`에서 **불변(`Immutable`)과 가변(`Mutable`)의 영역 경계**도 0바이트 타입스테이트로 통제합니다.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Immutable: Access::new(v) / DenseTensor::into_access()
+    [*] --> LockedConstant: Access::constant(v) / DenseTensor::into_immutable()
+    Immutable --> Mutable: MutKey::enter_region + in_mut_scope()
+    Mutable --> Immutable: 클로저 종료 시 자동 복귀
+    LockedConstant --> LockedConstant: 모든 가변 진입 차단 (LockedConstant 오류)
+```
+
+- **함수 밖은 불변, 함수 안만 가변**: `Access<T, Immutable>`에는 `as_mut()` 메서드가 컴파일 타임에 존재하지 않으며, 허가된 실행 구역에서 발급한 `MutKey`로 `in_mut_scope`에 들어갈 때만 `Access<T, Mutable>`이 열립니다. 클로저가 끝나면 자동으로 `Immutable`로 돌아옵니다.
+- **영구 상수 잠금 + Copy-on-Write 이중 보호**: `DenseTensor::ensure_mutable(ctx)`는 ① `is_immutable()` 상수 텐서를 즉시 거부하고, ② `Tape`와 버퍼를 공유 중(`Arc::strong_count > 1`)이면 Copy-on-Write로 분리해 역전파 원본 텐서 오염을 구조적으로 차단합니다.
+- **전 주요 정밀도 8-lane 패스트패스**: `synop_dtype::fast_convert`는 `#![forbid(unsafe_code)]`를 유지하면서 `BF16`/`F16`/`FP8(E4M3FN·E5M2)`/`F64`/`I8` 슬라이스 변환을 8-lane 무분기·L1 LUT로 처리하며, `zero_inplace`·`scale_inplace`·`add_inplace`·`l2_norm_sq`가 `F32`에 묶이지 않고 전 부동소수점 정밀도를 지원합니다.
+
+---
+
+## 7. 현재 제약과 주의점
 
 - **IEEE-754 연산기 내부 생성 자체는 막지 않습니다**: 커널 내부 계산에서 `0 / 0`이나 오버플로는 여전히 발생할 수 있으며, SynOP은 오염된 값이 **가중치와 옵티마이저 상태로 전이되는 경계**를 차단합니다.
 - **기존 `Optimizer::step()` 호환 경로 존재**: `step_verified()` 외에 미검증 `&[&DenseTensor]`를 받는 `step()`도 트레이트에 함께 정의되어 있습니다.

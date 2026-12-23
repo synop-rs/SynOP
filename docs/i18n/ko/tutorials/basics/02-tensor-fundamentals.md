@@ -108,6 +108,41 @@ print(labels.shape, labels.dtype)
 
 ---
 
+## 불변 · 가변 영역 통제 (`synop_dtype::mutability` & `DenseTensor`)
+
+SynOP은 최하위 `synop-dtype` 계층(`#![no_std]`, `#![forbid(unsafe_code)]`)에서부터 **불변(`Immutable`) 영역과 가변(`Mutable`) 영역을 타입으로 분리**합니다.
+
+- **기본 상태 (`Access<T, Immutable>`)**: 함수 바깥에서는 읽기(`as_ref`)만 가능하며 가변 접근(`as_mut`) 자체가 컴파일 타임에 존재하지 않습니다.
+- **구역 전환 키 (`MutKey`)**: 허가된 계산·레이어·옵티마이저 구역(`MutKey::enter_region`, `DenseTensor::with_mut`)에 들어갈 때만 일시적으로 `Access<T, Mutable>`이 되고, **클로저를 빠져나오는 순간 자동으로 `Immutable`로 복귀**합니다.
+- **영구 상수 잠금 (`freeze()` / `into_immutable()` / `Access::constant`)**: LoRA 기본 가중치나 고정 마스크처럼 절대 변하면 안 되는 텐서를 잠그면, 어떤 가변 연산(`zero_inplace`, `scale_inplace`, `add_inplace`, `adamw_step`, `kv_cache_update`)이나 `MutKey` 진입도 즉시 차단됩니다.
+- **Copy-on-Write 격리 (`ensure_mutable`)**: 단독 소유(`storage_ref_count == 1`)일 때는 0-할당 제자리 연산으로 동작하고, `Tape`와 버퍼를 공유 중이면 자동 복사 분리해 역전파 원본을 보호합니다.
+- **다중 정밀도 지원**: `zero_inplace`, `scale_inplace`, `add_inplace`, `l2_norm_sq` 및 8-lane 자동벡터화 `fast_convert`는 `F32`뿐 아니라 `F64`, `BF16`, `F16`, `FP8(E4M3FN/E5M2)`, `I8`까지 일관되게 지원합니다.
+
+```rust
+use synop_compute::{DenseTensor, MutKey, l2_norm_sq, scale_inplace, zero_inplace};
+
+// 1. 기본 불변 Access 래퍼 생성 -> 허가된 MutKey 구역 안에서만 가변 전환 -> 탈출 시 자동 불변 복귀
+let tensor = DenseTensor::from_f32_slice(&ctx, &[2], &[2.0, 4.0])?.into_access();
+let (tensor, norm_sq) = MutKey::enter_region(|key| {
+    tensor.in_mut_scope(key, |m| {
+        scale_inplace(&ctx, m.as_mut(), 0.5)?;
+        l2_norm_sq(&ctx, m.as_ref())
+    })
+})?;
+assert!(!tensor.is_mutable_state()); // 자동 Immutable 복귀
+
+// 2. 영구 상수 잠금: 어떤 가변 연산도 즉시 거부
+let frozen = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 1.0])?
+    .into_immutable()
+    .into_access();
+assert!(MutKey::enter_region(|key| {
+    frozen.in_mut_scope(key, |m| zero_inplace(&ctx, m.as_mut()))
+}).is_err());
+```
+
+---
+
 ## 다음 단계
 
-- [03. MNIST 손글씨 분류 처음부터 만들기](03-mnist-from-scratch.md)
+- [03. MNIST 손글씨 분류 처음부터 만들기](03-mnist-from-scratch.html)
+- [컴파일 타임 타입스테이트 · 가변성 통제 · NaN/Inf 차단](../../concepts/compile-time-typestates-and-numeric-safety.html)
