@@ -23,6 +23,8 @@ from synop.engine import (
 Tape = _ag.Tape
 TrackedTensor = _ag.TrackedTensor
 GradStore = _ag.GradStore
+CalculusNodeInfo = _ag.CalculusNodeInfo
+from synop.analysis import CalculusPolicy, DifferentialTransform, QuadratureRule
 ParamGroup = _ag.ParamGroup
 OptimizerStateDict = _ag.OptimizerStateDict
 ForwardDualGuard = _ag.ForwardDualGuard
@@ -79,6 +81,10 @@ __all__ = [
     "Tape",
     "TrackedTensor",
     "GradStore",
+    "CalculusNodeInfo",
+    "CalculusPolicy",
+    "QuadratureRule",
+    "DifferentialTransform",
     "ParamGroup",
     "OptimizerStateDict",
     "ForwardDualGuard",

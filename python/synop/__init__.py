@@ -33,7 +33,17 @@ from synop import (
     vision,
 )
 from synop.algebra import AlgebraEngine, MorphismSpec
-from synop.analysis import Differential, Domain, Manifold, SpaceSpec, analytic
+from synop.analysis import (
+    CalculusNodeInfo,
+    CalculusPolicy,
+    Differential,
+    DifferentialTransform,
+    Domain,
+    Manifold,
+    QuadratureRule,
+    SpaceSpec,
+    analytic,
+)
 from synop.controller import TensorController
 from synop.mutability import Access, MutKey, MutabilityError, MutableAccess, mut_region
 from synop.engine import (

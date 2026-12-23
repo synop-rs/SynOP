@@ -30,8 +30,39 @@ F = TypeVar("F", bound=Callable[..., Any])
 Domain = _ag.Domain
 Manifold = _ag.Manifold
 SpaceSpec = _ag.SpaceSpec
+CalculusNodeInfo = _ag.CalculusNodeInfo
 vector_norm = _ag.py_vector_norm
 vector_distance = _ag.py_vector_distance
+
+
+class CalculusPolicy:
+    """Execution and differentiation policy for first-class calculus nodes on `Tape`."""
+
+    FTC_SHORT_CIRCUIT: str = "ftc_short_circuit"
+    LEIBNIZ_EXACT: str = "leibniz_exact"
+    ADJOINT_O1: str = "adjoint_o1"
+    UNROLL_TAPE: str = "unroll_tape"
+
+
+class QuadratureRule:
+    """Numerical quadrature rule for first-class `Tape` definite integrals."""
+
+    TRAPEZOID: str = "trapezoid"
+    SIMPSON: str = "simpson"
+    GAUSS_LEGENDRE_4: str = "gauss_legendre_4"
+
+
+class DifferentialTransform:
+    """Graph/function-level differentiation transform over a `Tape` with calculus-node auditing."""
+
+    @staticmethod
+    def vjp_with_audit(
+        tape: Any,
+        output: Any,
+        grad_out: Tensor | None = None,
+    ) -> tuple[Any, list[Any]]:
+        """Runs reverse-mode VJP and returns `(GradStore, list[CalculusNodeInfo])`."""
+        return tape.backward_with_audit(output, grad_out)
 
 
 @dataclass
@@ -113,6 +144,10 @@ __all__ = [
     "Domain",
     "Manifold",
     "SpaceSpec",
+    "CalculusNodeInfo",
+    "CalculusPolicy",
+    "QuadratureRule",
+    "DifferentialTransform",
     "Differential",
     "analytic",
     "vector_norm",

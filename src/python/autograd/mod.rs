@@ -46,7 +46,7 @@ pub use schedulers_ad::{
     PyOneCycleLR, PyOptimizerStateDict, PyParamGroup, PyPolynomialLR, PyReduceLROnPlateau,
     PyStepLR,
 };
-pub use tape::{PyGradStore, PyTape, PyTrackedTensor};
+pub use tape::{PyCalculusNodeInfo, PyGradStore, PyTape, PyTrackedTensor};
 
 fn compute_err(e: ComputeError) -> PyErr {
     match e {
@@ -110,6 +110,7 @@ pub fn register_autograd_module(py: Python<'_>, parent: &Bound<'_, PyModule>) ->
     m.add_class::<PyTrackedTensor>()?;
     m.add_class::<PyGradStore>()?;
     m.add_class::<PyTape>()?;
+    m.add_class::<PyCalculusNodeInfo>()?;
     m.add_class::<PyParamGroup>()?;
     m.add_class::<PyOptimizerStateDict>()?;
     m.add_class::<PyForwardDualGuard>()?;

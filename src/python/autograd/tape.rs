@@ -1,5 +1,9 @@
-use synop_math::{GradStore, NodeId, Tape, TrackedTensor};
-use synop_compute::DenseTensor;
+use std::sync::Arc;
+use synop_math::{
+    CalculusNodeInfo, CalculusOpKind, CalculusPolicy, DifferentialTransform, GradStore, NodeId,
+    QuadratureRule, Tape, TapeIntegrandFn, TrackedTensor,
+};
+use synop_compute::{ComputeError, DenseTensor};
 
 use pyo3::prelude::*;
 
@@ -561,4 +565,227 @@ impl PyTape {
             .map_err(compute_err)?;
         Ok(PyGradStore { inner: store })
     }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    /// Lists all first-class calculus operator nodes recorded on this tape.
+    fn calculus_ops(&self) -> Vec<PyCalculusNodeInfo> {
+        self.inner
+            .calculus_ops()
+            .into_iter()
+            .map(PyCalculusNodeInfo::from_rust)
+            .collect()
+    }
+
+    /// Inspects a specific node by ID to check if it is a first-class calculus operator.
+    fn calculus_op_of(&self, node_id: usize) -> Option<PyCalculusNodeInfo> {
+        self.inner
+            .calculus_op_of(NodeId(node_id))
+            .map(PyCalculusNodeInfo::from_rust)
+    }
+
+    /// First-class fixed-bound definite integral `∫_a^b f(t; params) dt` on the tape.
+    /// `integrand` is a Python callable `(sub_tape, t, sub_params) -> TrackedTensor`.
+    #[pyo3(signature = (params, a, b, integrand, n_panels=8, rule="gauss_legendre_4", policy="leibniz_exact"))]
+    #[allow(clippy::too_many_arguments)]
+    fn integrate_definite(
+        &mut self,
+        params: Vec<PyRef<'_, PyTrackedTensor>>,
+        a: f64,
+        b: f64,
+        integrand: Py<PyAny>,
+        n_panels: usize,
+        rule: &str,
+        policy: &str,
+    ) -> PyResult<PyTrackedTensor> {
+        let q_rule = parse_quadrature_rule(rule)?;
+        let c_policy = parse_calculus_policy(policy)?;
+        let param_refs: Vec<&TrackedTensor> = params.iter().map(|p| &p.inner).collect();
+        let rust_integrand = wrap_py_integrand(integrand);
+        let out = self
+            .inner
+            .integrate_definite(&param_refs, a, b, n_panels, q_rule, c_policy, rust_integrand)
+            .map_err(compute_err)?;
+        Ok(PyTrackedTensor { inner: out })
+    }
+
+    /// First-class variable-bound definite integral `∫_a^b f(t; params) dt` (Leibniz / FTC) on the tape.
+    #[pyo3(signature = (a, b, params, integrand, n_panels=8, rule="gauss_legendre_4", policy="leibniz_exact"))]
+    #[allow(clippy::too_many_arguments)]
+    fn integrate_variable_bounds(
+        &mut self,
+        a: &PyTrackedTensor,
+        b: &PyTrackedTensor,
+        params: Vec<PyRef<'_, PyTrackedTensor>>,
+        integrand: Py<PyAny>,
+        n_panels: usize,
+        rule: &str,
+        policy: &str,
+    ) -> PyResult<PyTrackedTensor> {
+        let q_rule = parse_quadrature_rule(rule)?;
+        let c_policy = parse_calculus_policy(policy)?;
+        let param_refs: Vec<&TrackedTensor> = params.iter().map(|p| &p.inner).collect();
+        let rust_integrand = wrap_py_integrand(integrand);
+        let out = self
+            .inner
+            .integrate_variable_bounds(
+                &a.inner,
+                &b.inner,
+                &param_refs,
+                n_panels,
+                q_rule,
+                c_policy,
+                rust_integrand,
+            )
+            .map_err(compute_err)?;
+        Ok(PyTrackedTensor { inner: out })
+    }
+
+    /// Runs `DifferentialTransform::vjp_with_audit` and returns `(GradStore, list[CalculusNodeInfo])`.
+    #[pyo3(signature = (root, grad_out=None))]
+    fn backward_with_audit(
+        &self,
+        root: &PyTrackedTensor,
+        grad_out: Option<&PyTensor>,
+    ) -> PyResult<(PyGradStore, Vec<PyCalculusNodeInfo>)> {
+        let ctx = cpu_ctx()?;
+        let dy = match grad_out {
+            Some(g) => g.inner.clone(),
+            None => {
+                let shp = root.shape();
+                let numel = root.inner.data().numel();
+                DenseTensor::from_f32_slice(&ctx, &shp, &vec![1.0f32; numel])
+                    .map_err(compute_err)?
+            }
+        };
+        let (store, audit) = DifferentialTransform::vjp_with_audit(&self.inner, &root.inner, dy)
+            .map_err(compute_err)?;
+        Ok((
+            PyGradStore { inner: store },
+            audit.into_iter().map(PyCalculusNodeInfo::from_rust).collect(),
+        ))
+    }
+}
+
+/// Inspection record for a first-class calculus operator node on a `Tape`.
+#[pyclass(name = "CalculusNodeInfo")]
+#[derive(Clone)]
+pub struct PyCalculusNodeInfo {
+    #[pyo3(get)]
+    pub node_id: usize,
+    #[pyo3(get)]
+    pub kind: String,
+    #[pyo3(get)]
+    pub policy: String,
+    #[pyo3(get)]
+    pub tag: String,
+}
+
+impl PyCalculusNodeInfo {
+    fn from_rust(info: CalculusNodeInfo) -> Self {
+        let kind = match info.kind {
+            CalculusOpKind::DefiniteIntegral { a, b, n_panels, .. } => {
+                format!("DefiniteIntegral(a={a}, b={b}, n_panels={n_panels})")
+            }
+            CalculusOpKind::VariableBoundIntegral {
+                n_panels,
+                has_var_a,
+                has_var_b,
+                ..
+            } => format!(
+                "VariableBoundIntegral(n_panels={n_panels}, has_var_a={has_var_a}, has_var_b={has_var_b})"
+            ),
+            CalculusOpKind::OdeSolve { t0, t1, steps } => {
+                format!("OdeSolve(t0={t0}, t1={t1}, steps={steps})")
+            }
+        };
+        let policy = match info.policy {
+            CalculusPolicy::FtcShortCircuit => "ftc_short_circuit",
+            CalculusPolicy::LeibnizExact => "leibniz_exact",
+            CalculusPolicy::AdjointO1 => "adjoint_o1",
+            CalculusPolicy::UnrollTape => "unroll_tape",
+        }
+        .to_string();
+        Self {
+            node_id: info.node_id.0,
+            kind,
+            policy,
+            tag: info.tag.to_string(),
+        }
+    }
+}
+
+#[pymethods]
+impl PyCalculusNodeInfo {
+    fn __repr__(&self) -> String {
+        format!(
+            "CalculusNodeInfo(node_id={}, kind='{}', policy='{}', tag='{}')",
+            self.node_id, self.kind, self.policy, self.tag
+        )
+    }
+}
+
+fn parse_quadrature_rule(rule: &str) -> PyResult<QuadratureRule> {
+    match rule {
+        "trapezoid" => Ok(QuadratureRule::Trapezoid),
+        "simpson" => Ok(QuadratureRule::Simpson),
+        "gauss_legendre_4" | "gl4" => Ok(QuadratureRule::GaussLegendre4),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "unknown quadrature rule '{rule}' (expected 'trapezoid', 'simpson', or 'gauss_legendre_4')"
+        ))),
+    }
+}
+
+fn parse_calculus_policy(policy: &str) -> PyResult<CalculusPolicy> {
+    match policy {
+        "ftc_short_circuit" => Ok(CalculusPolicy::FtcShortCircuit),
+        "leibniz_exact" => Ok(CalculusPolicy::LeibnizExact),
+        "adjoint_o1" => Ok(CalculusPolicy::AdjointO1),
+        "unroll_tape" => Ok(CalculusPolicy::UnrollTape),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "unknown calculus policy '{policy}' (expected 'ftc_short_circuit', 'leibniz_exact', 'adjoint_o1', or 'unroll_tape')"
+        ))),
+    }
+}
+
+fn wrap_py_integrand(py_fn: Py<PyAny>) -> TapeIntegrandFn {
+    let shared_fn = Arc::new(py_fn);
+    Arc::new(move |sub: &mut Tape, t: f64, params: &[TrackedTensor]| {
+        Python::with_gil(|py| {
+            let dummy = Tape::new(Arc::clone(sub.ctx()));
+            let py_sub = Py::new(py, PyTape { inner: dummy }).map_err(|_| {
+                ComputeError::InvalidArgument("failed to allocate PyTape for calculus integrand")
+            })?;
+            {
+                let mut borrowed = py_sub.borrow_mut(py);
+                std::mem::swap(&mut borrowed.inner, sub);
+            }
+            let py_params: Vec<Py<PyTrackedTensor>> = params
+                .iter()
+                .map(|p| Py::new(py, PyTrackedTensor { inner: p.clone() }))
+                .collect::<PyResult<_>>()
+                .map_err(|_| {
+                    ComputeError::InvalidArgument("failed to wrap TrackedTensor params for Python")
+                })?;
+
+            let call_res = shared_fn.call1(py, (py_sub.clone_ref(py), t, py_params));
+
+            {
+                let mut borrowed = py_sub.borrow_mut(py);
+                std::mem::swap(&mut borrowed.inner, sub);
+            }
+
+            let out_obj = call_res.map_err(|_| {
+                ComputeError::InvalidArgument("Python calculus integrand raised an exception")
+            })?;
+            let out_tracked: PyRef<'_, PyTrackedTensor> = out_obj.extract(py).map_err(|_| {
+                ComputeError::InvalidArgument(
+                    "Python calculus integrand must return a TrackedTensor",
+                )
+            })?;
+            Ok(out_tracked.inner.clone())
+        })
+    })
 }
