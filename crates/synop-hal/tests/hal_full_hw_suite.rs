@@ -193,7 +193,7 @@ fn test_linux_thp_numa_slab_allocator() {
         big.backing(),
         SlabBacking::OsMmap {
             mapped_len: 4 * 1024 * 1024,
-            thp_advised: true,
+            thp_advised: cfg!(target_os = "linux"),
         }
     );
     let sl = big.as_slice_mut();

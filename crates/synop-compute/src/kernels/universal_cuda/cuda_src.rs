@@ -976,5 +976,76 @@ __global__ void synop_u_lif_bwd(
     dv_prev[i] = du * beta;
 }
 
+__global__ void synop_u_im2col_f32(
+    const float* __restrict__ x,
+    float* __restrict__ col,
+    unsigned long long n_batch,
+    unsigned long long c_in,
+    unsigned long long h_in,
+    unsigned long long w_in,
+    unsigned long long kh,
+    unsigned long long kw,
+    unsigned long long h_out,
+    unsigned long long w_out,
+    unsigned long long sh,
+    unsigned long long sw,
+    unsigned long long ph,
+    unsigned long long pw,
+    unsigned long long dh,
+    unsigned long long dw
+) {
+    unsigned long long hw_out = h_out * w_out;
+    unsigned long long m_cols = n_batch * hw_out;
+    unsigned long long k_rows = c_in * kh * kw;
+    unsigned long long total = k_rows * m_cols;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    unsigned long long col_idx = idx % m_cols;
+    unsigned long long k_idx = idx / m_cols;
+
+    unsigned long long ni = col_idx / hw_out;
+    unsigned long long rem_hw = col_idx % hw_out;
+    unsigned long long oh = rem_hw / w_out;
+    unsigned long long ow = rem_hw % w_out;
+
+    unsigned long long kw_i = k_idx % kw;
+    unsigned long long tmp = k_idx / kw;
+    unsigned long long kh_i = tmp % kh;
+    unsigned long long ci = tmp / kh;
+
+    long long ih = (long long)(oh * sh + kh_i * dh) - (long long)ph;
+    long long iw = (long long)(ow * sw + kw_i * dw) - (long long)pw;
+    float val = 0.0f;
+    if (ih >= 0 && ih < (long long)h_in && iw >= 0 && iw < (long long)w_in) {
+        val = x[((ni * c_in + ci) * h_in + (unsigned long long)ih) * w_in + (unsigned long long)iw];
+    }
+    col[idx] = val;
+}
+
+__global__ void synop_u_cnhw_to_nchw_bias_f32(
+    const float* __restrict__ src,
+    const float* __restrict__ bias,
+    float* __restrict__ dst,
+    unsigned long long n_batch,
+    unsigned long long c_out,
+    unsigned long long hw_out,
+    unsigned long long has_bias
+) {
+    unsigned long long total = n_batch * c_out * hw_out;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    unsigned long long hw_i = idx % hw_out;
+    unsigned long long tmp = idx / hw_out;
+    unsigned long long co = tmp % c_out;
+    unsigned long long ni = tmp / c_out;
+
+    unsigned long long src_idx = (co * n_batch + ni) * hw_out + hw_i;
+    float v = src[src_idx];
+    if (has_bias) v += bias[co];
+    dst[idx] = v;
+}
+
 } // extern "C"
 "#;

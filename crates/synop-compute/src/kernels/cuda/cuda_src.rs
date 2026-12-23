@@ -255,6 +255,138 @@ __global__ void synop_flash_sdpa_f32(
     }
 }
 
+// 3b. Shared-Memory Tiled FlashAttention-2 Forward (BQ=8 warps = 256 threads, BK=32 KV tile, D<=128).
+//     8 warps share each 32xD K/V tile in SMEM (8x HBM traffic reduction) and rescale online softmax
+//     only ONCE per 32-key tile instead of every key!
+__global__ void synop_flash_sdpa_tiled_f32(
+    const float* __restrict__ Q,
+    const float* __restrict__ K,
+    const float* __restrict__ V,
+    float* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b_size,
+    unsigned long long h_q,
+    unsigned long long h_kv,
+    unsigned long long s_q,
+    unsigned long long s_kv,
+    unsigned long long kv_stride,
+    unsigned long long head_dim,
+    unsigned long long scale_bits,
+    unsigned long long is_causal,
+    unsigned long long has_lse
+) {
+    __shared__ float smem_k[32 * 128];
+    __shared__ float smem_v[32 * 128];
+
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;   // 0..7 (BQ = 8 Q-rows per block)
+    int lane = tid & 31;      // 0..31
+
+    unsigned long long q_tiles = (s_q + 7ULL) / 8ULL;
+    unsigned long long bh = (unsigned long long)blockIdx.x / q_tiles;
+    unsigned long long q_tile_idx = (unsigned long long)blockIdx.x % q_tiles;
+    if (bh >= b_size * h_q) return;
+
+    unsigned long long hq = bh % h_q;
+    unsigned long long bi = bh / h_q;
+    unsigned long long gqa = h_q / h_kv;
+    unsigned long long hkv = hq / gqa;
+    float scale = __uint_as_float((unsigned int)scale_bits);
+
+    unsigned long long q_tile_start = q_tile_idx * 8ULL;
+    unsigned long long qi = q_tile_start + (unsigned long long)warp_id;
+    bool q_valid = (qi < s_q);
+
+    const float* q_ptr = Q + ((bi * h_q + hq) * s_q + (q_valid ? qi : 0ULL)) * head_dim;
+    const float* k_head = K + (bi * h_kv + hkv) * kv_stride * head_dim;
+    const float* v_head = V + (bi * h_kv + hkv) * kv_stride * head_dim;
+    float* o_ptr = O + ((bi * h_q + hq) * s_q + (q_valid ? qi : 0ULL)) * head_dim;
+
+    unsigned long long causal_offset = (s_kv >= s_q) ? (s_kv - s_q) : 0ULL;
+    unsigned long long max_q_in_block = (q_tile_start + 7ULL < s_q) ? (q_tile_start + 7ULL) : (s_q - 1ULL);
+    unsigned long long block_max_kv = is_causal
+        ? ((max_q_in_block + 1ULL + causal_offset < s_kv) ? (max_q_in_block + 1ULL + causal_offset) : s_kv)
+        : s_kv;
+    unsigned long long my_max_kv = is_causal
+        ? ((qi + 1ULL + causal_offset < s_kv) ? (qi + 1ULL + causal_offset) : s_kv)
+        : s_kv;
+
+    int steps = (int)((head_dim + 31ULL) / 32ULL); // <= 4 for head_dim <= 128
+    float q_reg[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (q_valid) {
+        for (int s = 0; s < steps; s++) {
+            unsigned long long d_idx = (unsigned long long)s * 32ULL + (unsigned long long)lane;
+            if (d_idx < head_dim) q_reg[s] = q_ptr[d_idx];
+        }
+    }
+
+    float m_i = -3.402823466e+38f;
+    float l_i = 0.0f;
+
+    for (unsigned long long kv_start = 0; kv_start < block_max_kv; kv_start += 32ULL) {
+        unsigned long long tile_len = (kv_start + 32ULL <= block_max_kv) ? 32ULL : (block_max_kv - kv_start);
+        unsigned long long total_tile_elems = tile_len * head_dim;
+        for (unsigned long long idx = (unsigned long long)tid; idx < total_tile_elems; idx += 256ULL) {
+            unsigned long long t = idx / head_dim;
+            unsigned long long d = idx % head_dim;
+            unsigned long long src_off = (kv_start + t) * head_dim + d;
+            smem_k[t * 128ULL + d] = k_head[src_off];
+            smem_v[t * 128ULL + d] = v_head[src_off];
+        }
+        __syncthreads();
+
+        if (q_valid && kv_start < my_max_kv) {
+            unsigned long long my_tile_len = (kv_start + tile_len <= my_max_kv) ? tile_len : (my_max_kv - kv_start);
+            float scores[32];
+            float m_tile = -3.402823466e+38f;
+            for (unsigned long long t = 0; t < my_tile_len; t++) {
+                const float* k_row = &smem_k[t * 128ULL];
+                float partial = 0.0f;
+                for (int s = 0; s < steps; s++) {
+                    unsigned long long d_idx = (unsigned long long)s * 32ULL + (unsigned long long)lane;
+                    if (d_idx < head_dim) partial += q_reg[s] * k_row[d_idx];
+                }
+                float dot = warp_reduce_sum(partial);
+                dot = __shfl_sync(0xFFFFFFFFu, dot, 0);
+                float sc = dot * scale;
+                scores[t] = sc;
+                m_tile = fmaxf(m_tile, sc);
+            }
+            float m_new = fmaxf(m_i, m_tile);
+            float alpha = (m_i > -1.0e37f) ? expf(m_i - m_new) : 0.0f;
+            for (int s = 0; s < steps; s++) {
+                acc[s] *= alpha;
+            }
+            float l_tile = 0.0f;
+            for (unsigned long long t = 0; t < my_tile_len; t++) {
+                float p = expf(scores[t] - m_new);
+                l_tile += p;
+                const float* v_row = &smem_v[t * 128ULL];
+                for (int s = 0; s < steps; s++) {
+                    unsigned long long d_idx = (unsigned long long)s * 32ULL + (unsigned long long)lane;
+                    if (d_idx < head_dim) acc[s] += p * v_row[d_idx];
+                }
+            }
+            l_i = l_i * alpha + l_tile;
+            m_i = m_new;
+        }
+        __syncthreads();
+    }
+
+    if (q_valid) {
+        float inv_l = (l_i > 0.0f) ? (1.0f / l_i) : 0.0f;
+        for (int s = 0; s < steps; s++) {
+            unsigned long long d_idx = (unsigned long long)s * 32ULL + (unsigned long long)lane;
+            if (d_idx < head_dim) o_ptr[d_idx] = acc[s] * inv_l;
+        }
+        if (has_lse && lane == 0) {
+            unsigned long long row = bh * s_q + qi;
+            LSE[row] = (l_i > 0.0f) ? (m_i + logf(l_i)) : -3.402823466e+38f;
+        }
+    }
+}
+
 // 7. 4D axis 1<->2 transpose: [B, D1, D2, D3] -> [B, D2, D1, D3].
 __global__ void synop_transpose_12_f32(
     const float* __restrict__ x,

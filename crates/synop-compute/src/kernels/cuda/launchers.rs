@@ -198,7 +198,6 @@ pub fn cuda_flash_sdpa_f32_strided(
             "cuda_flash_sdpa_f32 supports head_dim <= 256",
         ));
     }
-    let kern = compile_cuda_fn(ctx, "synop_flash_sdpa_f32")?;
     let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
         Some(lt) => (lt.buffer(), 1),
         None => (out.buffer(), 0),
@@ -222,6 +221,17 @@ pub fn cuda_flash_sdpa_f32_strided(
         if is_causal { 1 } else { 0 },
         has_lse,
     ];
+    // Use shared-memory tiled FlashAttention-2 kernel (BQ=8 warps, BK=32) for prefill/training sequences.
+    if d <= 128 && s_q >= 8 {
+        let kern = compile_cuda_fn(ctx, "synop_flash_sdpa_tiled_f32")?;
+        let q_tiles = s_q.div_ceil(8);
+        let grid = (b * h_q * q_tiles) as u32;
+        let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+        ctx.device()
+            .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+        return Ok(());
+    }
+    let kern = compile_cuda_fn(ctx, "synop_flash_sdpa_f32")?;
     let total_rows = (b * h_q * s_q) as u32;
     let args = KernelArgs::new(LaunchGrid::new_1d(total_rows, 32), &bufs, &scalars);
     ctx.device()

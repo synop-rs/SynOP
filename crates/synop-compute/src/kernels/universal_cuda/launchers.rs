@@ -390,6 +390,98 @@ pub fn cuda_conv2d_fwd_f32(
     let xd = x.dims();
     let wd = w.dims();
     let od = out.dims();
+    let (n_batch, c_in, h_in, w_in) = (xd[0], xd[1], xd[2], xd[3]);
+    let (c_out, kh, kw) = (wd[0], wd[2], wd[3]);
+    let (h_out, w_out) = (od[2], od[3]);
+    let hw_out = h_out * w_out;
+
+    // Fast path: im2col + single hardware BLAS GEMM + transpose/bias epilogue for standard Conv2d.
+    if groups == 1 && hw_out >= 16 {
+        if let Some(blas) = ctx.blas_epilogue_service() {
+            let k_rows = c_in * kh * kw;
+            let m_cols = n_batch * hw_out;
+            let col = DenseTensor::allocate(
+                ctx,
+                &[k_rows as i64, m_cols as i64],
+                synop_dtype::ScalarDType::F32,
+            )?;
+            let y_cnhw = DenseTensor::allocate(
+                ctx,
+                &[c_out as i64, m_cols as i64],
+                synop_dtype::ScalarDType::F32,
+            )?;
+
+            // 1. im2col: X[N, C_in, H, W] -> Col[K, N * H_out * W_out]
+            let k_im2col = compile_u_fn(ctx, "synop_u_im2col_f32")?;
+            let bufs_im2col: [&dyn DeviceBuffer; 2] = [x.buffer(), col.buffer()];
+            let sc_im2col = [
+                n_batch as u64,
+                c_in as u64,
+                h_in as u64,
+                w_in as u64,
+                kh as u64,
+                kw as u64,
+                h_out as u64,
+                w_out as u64,
+                stride[0] as u64,
+                stride[1] as u64,
+                padding[0] as u64,
+                padding[1] as u64,
+                dilation[0] as u64,
+                dilation[1] as u64,
+            ];
+            let grid_im2col = (k_rows * m_cols).div_ceil(256) as u32;
+            let args_im2col =
+                KernelArgs::new(LaunchGrid::new_1d(grid_im2col, 256), &bufs_im2col, &sc_im2col);
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k_im2col.as_ref(),
+                &args_im2col,
+                &ctx.exec_ctx(),
+            )?;
+
+            // 2. Single hardware BLAS GEMM: W[C_out, K] @ Col[K, N * HW_out] -> Y[C_out, N * HW_out]
+            blas.gemm_row_major_epilogue(
+                ctx.stream().as_ref(),
+                c_out,
+                m_cols,
+                k_rows,
+                synop_dtype::ScalarDType::F32,
+                synop_dtype::ScalarDType::F32,
+                synop_dtype::ScalarDType::F32,
+                false,
+                false,
+                false,
+                1.0,
+                w.buffer(),
+                col.buffer(),
+                0.0,
+                y_cnhw.buffer(),
+                synop_hal::GemmEpilogue::Default,
+                None,
+            )?;
+
+            // 3. Reorder [C_out, N, HW_out] -> [N, C_out, HW_out] + optional bias
+            let (b_buf, has_bias): (&dyn DeviceBuffer, u64) = match bias {
+                Some(b) => (b.buffer(), 1),
+                None => (w.buffer(), 0),
+            };
+            let k_reord = compile_u_fn(ctx, "synop_u_cnhw_to_nchw_bias_f32")?;
+            let bufs_reord: [&dyn DeviceBuffer; 3] = [y_cnhw.buffer(), b_buf, out.buffer()];
+            let sc_reord = [n_batch as u64, c_out as u64, hw_out as u64, has_bias];
+            let grid_reord = out.numel().div_ceil(256) as u32;
+            let args_reord =
+                KernelArgs::new(LaunchGrid::new_1d(grid_reord, 256), &bufs_reord, &sc_reord);
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k_reord.as_ref(),
+                &args_reord,
+                &ctx.exec_ctx(),
+            )?;
+            return Ok(());
+        }
+    }
+
     let (b_buf, has_bias): (&dyn DeviceBuffer, u64) = match bias {
         Some(b) => (b.buffer(), 1),
         None => (w.buffer(), 0),
