@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-23T05:51:27Z",
+  "generated_utc": "2026-12-23T05:58:38Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -17,7 +17,7 @@
     "workspace_crates": 22,
     "forbid_unsafe_crates": 12,
     "core_ops": 63,
-    "ffi_c99_symbols": 1800,
+    "ffi_c99_symbols": 1817,
     "ffi_fixed_pods": 180,
     "live_rl_trainers": 20,
     "translate_dialects": 7,
@@ -34,15 +34,15 @@
       "C# / .NET / Unity (netstandard2.1 + IL2CPP)",
       "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop"
     ],
-    "multi_lang_commands_and_symbols": 8863,
+    "multi_lang_commands_and_symbols": 8883,
     "symbols_by_language": {
       "cli": 19,
       "rust": 1883,
       "python": 984,
       "ts": 973,
       "cpp": 503,
-      "c99": 1802,
-      "csharp": 1316,
+      "c99": 1819,
+      "csharp": 1319,
       "java": 1383
     },
     "dedicated_spec_pages": 321,
@@ -2816,6 +2816,71 @@
       "module": "audio"
     },
     {
+      "symbol": "synop_algebra_prime_field_inv",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_algebra_prime_field_mul",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_algebra_se3_act",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_algebra_so3_act",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_algebra_so3_compose",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_algebra_so3_exp_map",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_algebra_so3_log_map",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_analysis_birkhoff_project",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_analysis_birkhoff_riemannian_step",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_analysis_quadrature_nodes_weights",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_analysis_simplex_project",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_analysis_sphere_riemannian_step",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_analysis_vector_norm",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
       "symbol": "synop_autograd_adadelta_new",
       "header": "synop_c_autograd.h",
       "module": "autograd"
@@ -3742,6 +3807,26 @@
     },
     {
       "symbol": "synop_autograd_verify_grads",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_geometry_metric_det",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_geometry_metric_lower_index",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_geometry_metric_raise_index",
+      "header": "synop_c_autograd.h",
+      "module": "autograd"
+    },
+    {
+      "symbol": "synop_geometry_wedge_product",
       "header": "synop_c_autograd.h",
       "module": "autograd"
     },

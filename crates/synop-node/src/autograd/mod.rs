@@ -22,6 +22,7 @@ mod optimizers_advanced;
 mod grad_schedulers;
 mod forward_ad;
 mod implicit_catalog;
+mod math_engines;
 
 pub use common::{NativeTrackedTensor, NativeGradStore, TapeLossNode, NativeLifStepResult};
 pub use tape::{NativeTape};
@@ -51,4 +52,11 @@ pub use implicit_catalog::{
     NativeFixedPointResult, NativeImplicitVjpResult, NativeImplicitIftSolver,
     NativeOdeAdjointResult, NativeNeuralOdeAdjoint, AutogradRuntimeCatalog,
     autograd_clip_and_verify_grads, autograd_runtime_catalog,
+};
+pub use math_engines::{
+    QuadraturePoint, algebra_prime_field_inv, algebra_prime_field_mul, algebra_se3_act,
+    algebra_so3_exp_map, algebra_so3_fold_chain, algebra_so3_log_map, analysis_birkhoff_project,
+    analysis_birkhoff_riemannian_step, analysis_quadrature_nodes_weights, analysis_simplex_project,
+    analysis_sphere_riemannian_step, analysis_vector_norm, geometry_metric_lower_index,
+    geometry_metric_raise_index, geometry_wedge_product,
 };

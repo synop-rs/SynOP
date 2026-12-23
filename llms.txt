@@ -5,7 +5,7 @@
 ## Live Verified System Metrics
 - Workspace Crates: 22 (12 `#![forbid(unsafe_code)]` pure-Rust crates)
 - Core Operator Schema (`synop-opschema`): 63 core ops with 6-language SSOT codegen
-- Pure C99 FFI ABI (`libsynop_ffi`): 1800 symbols, 180 fixed-layout `#[repr(C)]` PODs
+- Pure C99 FFI ABI (`libsynop_ffi`): 1817 symbols, 180 fixed-layout `#[repr(C)]` PODs
 - Live Universal RL & Distillation Trainers: 20 across 7 modality families (6-language callback parity)
 - SynOP Central Hub Transpiler (`synop-translate`): 7 target dialects, 20 HuggingFace model types, 58 canonical source-rewrite ops
 
@@ -30,7 +30,7 @@
 
 ## Machine-Readable AI & API Artifacts
 - [Full Single-File LLM Reference (llms-full.txt)](https://synop-rs.github.io/SynOP/llms-full.txt): Complete guides, safety contracts, APIs, and examples in one context file
-- [Zero-Drift API & FFI Catalog (synop-api-catalog.json)](https://synop-rs.github.io/SynOP/synop-api-catalog.json): All 22 crates, 63 core ops, 1800 C99 symbols, 180 PODs, 20 RL trainers, and 58 rewrite ops
+- [Zero-Drift API & FFI Catalog (synop-api-catalog.json)](https://synop-rs.github.io/SynOP/synop-api-catalog.json): All 22 crates, 63 core ops, 1817 C99 symbols, 180 PODs, 20 RL trainers, and 58 rewrite ops
 - [Section-Chunked RAG Dataset (synop-rag-chunks.jsonl)](https://synop-rs.github.io/SynOP/synop-rag-chunks.jsonl): Pre-chunked JSONL sections with URLs and token estimates
 - [Interactive API Explorer](https://synop-rs.github.io/SynOP/api-explorer.html): Browser filter across all FFI symbols, PODs, ops, RL trainers, and rewrite rules
 - [Rustdoc API Reference](https://synop-rs.github.io/SynOP/rustdoc/synop/index.html): Full 22-crate Rust API documentation

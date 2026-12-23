@@ -18,6 +18,7 @@
 #include "synop/inspect.hpp"
 #include "synop/io.hpp"
 #include "synop/linalg.hpp"
+#include "synop/math_engines.hpp"
 #include "synop/model.hpp"
 #include "synop/nn.hpp"
 #include "synop/opschema.hpp"

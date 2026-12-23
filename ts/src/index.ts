@@ -125,6 +125,9 @@ export {
 } from "./translate.js";
 export type { GrpoLossResult };
 
+export { algebra, geometry, analysis } from "./math_engines.js";
+export type { QuadraturePoint } from "./math_engines.js";
+
 export function version(): string {
   return native.version();
 }

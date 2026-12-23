@@ -21,6 +21,7 @@ mod optimizers;
 mod grad_schedulers;
 mod forward_ad;
 mod ift_ode_catalog;
+mod math_engines;
 
 pub use types::{
     SynopAdadeltaConfig, SynopAdafactorConfig, SynopAdagradConfig, SynopAdamConfig,
@@ -134,4 +135,14 @@ pub use ift_ode_catalog::{
     synop_autograd_ode_adjoint_free, synop_autograd_ode_adjoint_new,
     synop_autograd_ode_adjoint_num_steps, synop_autograd_ode_backward_adjoint,
     synop_autograd_ode_integrate_rk4, synop_autograd_runtime_catalog,
+};
+
+pub use math_engines::{
+    synop_algebra_prime_field_inv, synop_algebra_prime_field_mul, synop_algebra_se3_act,
+    synop_algebra_so3_act, synop_algebra_so3_compose, synop_algebra_so3_exp_map,
+    synop_algebra_so3_log_map, synop_analysis_birkhoff_project,
+    synop_analysis_birkhoff_riemannian_step, synop_analysis_quadrature_nodes_weights,
+    synop_analysis_simplex_project, synop_analysis_sphere_riemannian_step,
+    synop_analysis_vector_norm, synop_geometry_metric_det, synop_geometry_metric_lower_index,
+    synop_geometry_metric_raise_index, synop_geometry_wedge_product,
 };

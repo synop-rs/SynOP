@@ -1260,6 +1260,27 @@ SynopStatus synop_autograd_ode_backward_adjoint(
 /* 8. Live 55-Symbol Runtime Capability Catalog */
 SynopStatus synop_autograd_runtime_catalog(SynopAutogradRuntimeCatalog* out);
 
+/* 9. Mathematical Engines: Algebra (GF(p), SO3, SE3), Geometry (MetricTensor, Wedge), Analysis (Manifold, Quadrature) */
+SynopStatus synop_algebra_prime_field_mul(uint64_t p, uint64_t a, uint64_t b, uint64_t* out);
+SynopStatus synop_algebra_prime_field_inv(uint64_t p, uint64_t a, uint64_t* out);
+SynopStatus synop_algebra_so3_exp_map(const double* omega3, double* out_r9);
+SynopStatus synop_algebra_so3_log_map(const double* r9, double* out_omega3);
+SynopStatus synop_algebra_so3_compose(const double* r1_9, const double* r2_9, double* out_r9);
+SynopStatus synop_algebra_so3_act(const double* r9, const double* v3, double* out_v3);
+SynopStatus synop_algebra_se3_act(const double* r9, const double* t3, const double* p3, double* out_p3);
+
+SynopStatus synop_geometry_metric_lower_index(size_t dim, const double* g, const double* v_contra, double* out_cov);
+SynopStatus synop_geometry_metric_raise_index(size_t dim, const double* g, const double* v_cov, double* out_contra);
+SynopStatus synop_geometry_metric_det(size_t dim, const double* g, double* out_det);
+SynopStatus synop_geometry_wedge_product(size_t dim, const double* u, const double* v, double* out_mat);
+
+SynopStatus synop_analysis_simplex_project(size_t dim, const double* x, double* out);
+SynopStatus synop_analysis_sphere_riemannian_step(size_t dim, const double* x, const double* grad, double lr, double* out);
+SynopStatus synop_analysis_birkhoff_project(size_t n, size_t sinkhorn_iters, const double* x, double* out);
+SynopStatus synop_analysis_birkhoff_riemannian_step(size_t n, size_t sinkhorn_iters, const double* x, const double* grad, double lr, double* out);
+SynopStatus synop_analysis_vector_norm(size_t dim, const double* x, uint32_t norm_kind, double* out);
+SynopStatus synop_analysis_quadrature_nodes_weights(double a, double b, size_t n_panels, uint32_t rule_tag, double* out_nodes, double* out_weights, size_t capacity, size_t* out_len);
+
 #ifdef __cplusplus
 }
 #endif
