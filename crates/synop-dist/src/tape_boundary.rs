@@ -100,7 +100,7 @@ pub fn all_reduce_on_tapes(
                             *err_g = Some("all_reduce_on_tapes: backward collective failed");
                         }
                     } else {
-                        for (dst, reduced) in guard.iter_mut().zip(buf.into_iter()) {
+                        for (dst, reduced) in guard.iter_mut().zip(buf) {
                             *dst = Some(reduced);
                         }
                     }
@@ -278,7 +278,7 @@ pub fn sync_grad_maps_all_reduce(
             per_rank.push(g.clone());
         }
         backend.all_reduce(ctxs, &mut per_rank, op)?;
-        for (gm, reduced) in grad_maps.iter_mut().zip(per_rank.into_iter()) {
+        for (gm, reduced) in grad_maps.iter_mut().zip(per_rank) {
             gm.insert(pid, reduced);
         }
     }

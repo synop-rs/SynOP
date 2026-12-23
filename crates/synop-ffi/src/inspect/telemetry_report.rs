@@ -233,7 +233,7 @@ pub extern "C" fn synop_inspect_telemetry_snapshot(
                 format!("out_samples cap {cap} < sample count {}", snap.len()),
             ));
         }
-        for (slot, s) in dst.iter_mut().zip(snap.into_iter()) {
+        for (slot, s) in dst.iter_mut().zip(snap) {
             *slot = SynopHwTelemetrySampleInfo {
                 timestamp_ns: s.timestamp_ns,
                 allocated_bytes: s.allocated_bytes,

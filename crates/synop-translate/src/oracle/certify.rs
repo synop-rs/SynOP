@@ -274,7 +274,7 @@ pub fn certify_model_hub(
     let central_checker =
         GradientChecker::new(GradCheckConfig::for_method(FiniteDiffMethod::Central2nd));
     let central_grad = central_checker
-        .numerical_scalar_grad(sub_x, &loss_fn)
+        .numerical_scalar_grad(sub_x, loss_fn)
         .map_err(|e| {
             TranslateError::VerificationFailed(format!("Central2nd gradient check failed: {e}"))
         })?;
@@ -282,7 +282,7 @@ pub fn certify_model_hub(
     let richardson_checker =
         GradientChecker::new(GradCheckConfig::for_method(FiniteDiffMethod::Richardson4th));
     let grad_report = richardson_checker
-        .check_scalar_grad(sub_x, &central_grad, &loss_fn)
+        .check_scalar_grad(sub_x, &central_grad, loss_fn)
         .map_err(|e| {
             TranslateError::VerificationFailed(format!("Richardson4th gradient check failed: {e}"))
         })?;

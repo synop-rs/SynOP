@@ -615,6 +615,12 @@ impl NativeLockFreeHdrHistogram {
     }
 }
 
+impl Default for NativeLockFreeHdrHistogram {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[napi(object)]
 pub struct ServingSloSnapshotInfo {
     pub captured_at_ns: BigInt,

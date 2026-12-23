@@ -156,9 +156,9 @@ where
         ));
     }
     // J[i * 3 + j] = ∂F_i / ∂x_j
-    let cx = jac[2 * 3 + 1] - jac[1 * 3 + 2];
-    let cy = jac[0 * 3 + 2] - jac[2 * 3 + 0];
-    let cz = jac[1 * 3 + 0] - jac[0 * 3 + 1];
+    let cx = jac[2 * 3 + 1] - jac[3 + 2];
+    let cy = jac[2] - jac[2 * 3];
+    let cz = jac[3] - jac[1];
     Ok([cx, cy, cz])
 }
 

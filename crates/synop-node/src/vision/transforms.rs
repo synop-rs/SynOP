@@ -439,3 +439,9 @@ impl NativeVisionPipeline {
         ))
     }
 }
+
+impl Default for NativeVisionPipeline {
+    fn default() -> Self {
+        Self::new()
+    }
+}

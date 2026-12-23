@@ -137,7 +137,7 @@ pub extern "C" fn synop_dist_cfg_parallel_combine(
             preds.push(require_non_null(p, "branch_preds[i]")?.as_dense().clone());
         }
         let res = h.inner.combine(&h.ctxs, &preds, guidance_scale).map_err(map_dist_err)?;
-        for (slot, t) in outs_slots.iter_mut().zip(res.into_iter()) {
+        for (slot, t) in outs_slots.iter_mut().zip(res) {
             *slot = SynopTensorHandle::into_raw(t);
         }
         Ok(())
@@ -197,7 +197,7 @@ pub extern "C" fn synop_dist_hybrid_cp_forward(
             vs.push(require_non_null(v_ptrs[i], "v_chunks[i]")?.as_dense().clone());
         }
         let outs = h.inner.forward(&h.ctxs, &qs, &ks, &vs).map_err(map_dist_err)?;
-        for (slot, t) in out_slots.iter_mut().zip(outs.into_iter()) {
+        for (slot, t) in out_slots.iter_mut().zip(outs) {
             *slot = SynopTensorHandle::into_raw(t);
         }
         Ok(())

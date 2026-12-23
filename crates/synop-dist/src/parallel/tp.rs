@@ -84,7 +84,7 @@ impl ColwiseParallelLinear {
         // If Sequence-Parallel input, AllGather along `tp` axis first.
         let gathered_inputs: Vec<DenseTensor> = if self.sequence_parallel_input {
             let tp_size = self.mesh.dim_size_at(self.tp_axis);
-            let local_tokens = inputs[0].dims()[0] as usize;
+            let local_tokens = inputs[0].dims()[0];
             let local_numel = local_tokens * self.in_features;
             let mut out_by_slot: Vec<Option<DenseTensor>> = (0..w_world).map(|_| None).collect();
             for g in self.mesh.axis_groups(self.tp_axis) {
@@ -203,7 +203,7 @@ impl RowwiseParallelLinear {
     ) -> ComputeResult<Vec<DenseTensor>> {
         let w_world = self.mesh.world_size();
         let tp_size = self.mesh.dim_size_at(self.tp_axis);
-        let tokens = sharded_inputs[0].dims()[0] as usize;
+        let tokens = sharded_inputs[0].dims()[0];
 
         // 100% device-resident partial matmul per rank: partial[T, out] = X_local[T, in_local] @ W_local[out, in_local]^T
         let mut partials = Vec::with_capacity(w_world);

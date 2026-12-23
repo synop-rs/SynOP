@@ -383,7 +383,7 @@ impl AnalysisEngine {
         let accum_steps = self.policy.accum_steps.max(1);
         if accum_steps == 1 {
             let mut gmap = GradMap::new();
-            for (pid, g) in micro_ids.into_iter().zip(micro_grads.into_iter()) {
+            for (pid, g) in micro_ids.into_iter().zip(micro_grads) {
                 gmap.insert(pid, g);
             }
             self.run_hooks(&mut gmap)?;
@@ -410,7 +410,7 @@ impl AnalysisEngine {
         self.micro_step = 0;
 
         let mut gmap = GradMap::new();
-        for (pid, g) in ids.into_iter().zip(mean_grads.into_iter()) {
+        for (pid, g) in ids.into_iter().zip(mean_grads) {
             gmap.insert(pid, g);
         }
         self.run_hooks(&mut gmap)?;

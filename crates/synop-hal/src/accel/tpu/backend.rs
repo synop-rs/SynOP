@@ -577,7 +577,7 @@ impl HardwareDevice for TpuDevice {
             .vtable
             .check_err(self.handle, err, "PJRT_LoadedExecutable_Execute")?;
 
-        for (tb, new_raw) in out_tpu_bufs.iter().zip(out_raw.into_iter()) {
+        for (tb, new_raw) in out_tpu_bufs.iter().zip(out_raw) {
             if !new_raw.is_null() {
                 tb.replace_raw(new_raw);
             }

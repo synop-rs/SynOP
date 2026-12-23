@@ -519,7 +519,7 @@ impl Tape {
                         "Tape::backward(CustomVjp): VJP returned mismatched input gradient count",
                     ));
                 }
-                for (idx, (&node_id, grad)) in inputs.iter().zip(input_grads.into_iter()).enumerate()
+                for (idx, (&node_id, grad)) in inputs.iter().zip(input_grads).enumerate()
                 {
                     Self::validate_host_f32_finite(
                         &grad,

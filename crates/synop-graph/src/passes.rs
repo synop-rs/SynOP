@@ -446,7 +446,7 @@ impl MemoryPlanner {
                 let meta = &graph.values[vi];
                 let my_def = def_step[vi].unwrap_or(0);
                 let my_end = last_use[vi].max(my_def);
-                naive_intermediate_bytes += meta.numel * meta.dtype.byte_size() as usize;
+                naive_intermediate_bytes += meta.numel * meta.dtype.byte_size();
 
                 // Best-fit: reuse an existing slot with matching dtype, free strictly before `my_def`,
                 // and capacity >= meta.numel (smallest sufficient slot wins).
@@ -480,7 +480,7 @@ impl MemoryPlanner {
 
         let planned_intermediate_bytes = slots
             .iter()
-            .map(|s| s.numel * s.dtype.byte_size() as usize)
+            .map(|s| s.numel * s.dtype.byte_size())
             .sum();
 
         MemoryPlan {

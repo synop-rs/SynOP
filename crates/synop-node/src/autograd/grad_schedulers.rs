@@ -194,6 +194,12 @@ impl NativeGradAccumulator {
     }
 }
 
+impl Default for NativeGradAccumulator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // ============================================================================
 // Complete 9-Scheduler Suite
 // ============================================================================

@@ -131,8 +131,8 @@ impl DialectVerifier {
                         );
                     }
                 }
-                GraphOp::Scale { factor } => {
-                    if !factor.is_finite() {
+                GraphOp::Scale { factor }
+                    if !factor.is_finite() => {
                         inspect_report.push_finding(
                             SeverityLevel::Critical,
                             "invalid_op_attr",
@@ -143,7 +143,6 @@ impl DialectVerifier {
                             ),
                         );
                     }
-                }
                 _ => {}
             }
         }

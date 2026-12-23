@@ -269,7 +269,7 @@ pub extern "C" fn synop_math_grad_accumulator_finish_mean(
         let ctx = cpu_ctx()?;
         let mean_grads = h.inner.finish_mean(&ctx).map_err(map_compute_err)?;
         h.tensor_count = 0;
-        for (slot, tensor) in dst.iter_mut().zip(mean_grads.into_iter()) {
+        for (slot, tensor) in dst.iter_mut().zip(mean_grads) {
             *slot = SynopTensorHandle::into_raw(tensor);
         }
         Ok(())

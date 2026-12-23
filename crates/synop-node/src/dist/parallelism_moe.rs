@@ -58,7 +58,7 @@ impl NativeColwiseParallelLinear {
     pub fn forward(&self, inputs: Vec<&NativeTensor>) -> Result<Vec<NativeTensor>> {
         let ins: Vec<_> = inputs
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let outs = self.inner.forward(&self.ctxs, &ins).map_err(dist_err)?;
         Ok(outs.into_iter().map(NativeTensor::from_inner).collect())
@@ -106,7 +106,7 @@ impl NativeRowwiseParallelLinear {
     pub fn forward(&self, sharded_inputs: Vec<&NativeTensor>) -> Result<Vec<NativeTensor>> {
         let ins: Vec<_> = sharded_inputs
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let outs = self.inner.forward(&self.ctxs, &ins).map_err(dist_err)?;
         Ok(outs.into_iter().map(NativeTensor::from_inner).collect())
@@ -152,7 +152,7 @@ impl NativeTensorParallelMlp {
     pub fn forward(&self, inputs: Vec<&NativeTensor>) -> Result<Vec<NativeTensor>> {
         let ins: Vec<_> = inputs
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let outs = self.inner.forward(&self.ctxs, &ins).map_err(dist_err)?;
         Ok(outs.into_iter().map(NativeTensor::from_inner).collect())
@@ -189,15 +189,15 @@ impl NativeRingAttentionCp {
     ) -> Result<Vec<NativeTensor>> {
         let qs: Vec<_> = q_chunks
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let ks: Vec<_> = k_chunks
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let vs: Vec<_> = v_chunks
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let outs = self
             .inner
@@ -237,15 +237,15 @@ impl NativeUlyssesAllToAllCp {
     ) -> Result<Vec<NativeTensor>> {
         let qs: Vec<_> = q_chunks
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let ks: Vec<_> = k_chunks
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let vs: Vec<_> = v_chunks
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let outs = self
             .inner
@@ -317,7 +317,7 @@ impl NativeMoEAllToAllDispatcher {
     ) -> Result<Vec<NativeTensor>> {
         let toks: Vec<_> = tokens_per_rank
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let routes = convert_moe_routes(topk_routes_per_rank);
         let outs = self
@@ -424,7 +424,7 @@ impl NativeLatentMoEAllToAllDispatcher {
     ) -> Result<NativeLatentMoEForwardResult> {
         let toks: Vec<_> = tokens_per_rank
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let routes = convert_moe_routes(topk_routes_per_rank);
         let (outputs, stats) = self

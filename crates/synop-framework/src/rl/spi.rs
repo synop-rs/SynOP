@@ -89,7 +89,7 @@ impl RewardFn for CompositeReward {
                     actual: format!("{} outcomes", sub.len()),
                 });
             }
-            for (dst, src) in combined.iter_mut().zip(sub.into_iter()) {
+            for (dst, src) in combined.iter_mut().zip(sub) {
                 if !src.score.is_finite() {
                     return Err(FrameworkError::NumericalError(format!(
                         "non-finite reward {} from '{}'",

@@ -555,7 +555,7 @@ impl DualTensor {
         let x3 = self.pow_u32(ctx, 3)?;
         let inner = self
             .add(ctx, &x3.scale(ctx, 0.044715)?)?
-            .scale(ctx, 0.79788456)?; // sqrt(2/pi)
+            .scale(ctx, 0.797_884_6)?; // sqrt(2/pi)
         let t = inner.tanh(ctx)?.add_scalar(ctx, 1.0)?;
         self.mul(ctx, &t)?.scale(ctx, 0.5)
     }

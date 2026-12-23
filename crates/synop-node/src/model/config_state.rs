@@ -594,10 +594,10 @@ impl NativeBuiltArchitecture {
             arch_family: format!("{:?}", c.arch_family),
             parameter_count_total: BigInt::from(c.parameter_count_total),
             parameter_count_tied_unique: BigInt::from(c.parameter_count_tied_unique),
-            vocab_size: c.vocab_size as u32,
-            max_context_len: c.max_context_len as u32,
+            vocab_size: c.vocab_size,
+            max_context_len: c.max_context_len,
             topology_fingerprint: BigInt::from(c.topology_fingerprint),
-            runtime_slot_count: c.runtime_slot_count as u32,
+            runtime_slot_count: c.runtime_slot_count,
             capabilities_bits: BigInt::from(cfg.capabilities.0 as u64),
         }
     }
@@ -607,7 +607,7 @@ impl NativeBuiltArchitecture {
         let reg: Arc<NetRegistry> = Arc::clone(self.inner.instance.registry());
         let mut pairs = Vec::new();
         for p in reg.path_registry().params() {
-            let dims: Vec<i64> = p.shape.iter().map(|&d| d as i64).collect();
+            let dims: Vec<i64> = p.shape.iter().map(|&d| d).collect();
             let t = DenseTensor::zeros_f32(&ctx, &dims)
                 .map_err(|e| Error::from_reason(format!("{e:?}")))?;
             pairs.push((p.id, t));

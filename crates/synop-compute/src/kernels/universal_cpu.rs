@@ -126,7 +126,7 @@ impl ActivationOp {
                 g * (1.0 - t * t)
             }
             Self::GeluExact => {
-                const INV_SQRT_2PI: f32 = 0.398_942_28;
+                const INV_SQRT_2PI: f32 = 0.398_942_3;
                 let cdf = 0.5 * (1.0 + erf_f32(v * core::f32::consts::FRAC_1_SQRT_2));
                 let pdf = INV_SQRT_2PI * (-0.5 * v * v).exp();
                 g * (cdf + v * pdf)

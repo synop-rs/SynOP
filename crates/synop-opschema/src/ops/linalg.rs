@@ -182,7 +182,7 @@ impl LinalgMetaRule {
         let x = *ctx.input(0)?;
         let w = *ctx.input(1)?;
         let r = x.shape.rank() as usize;
-        if r < 3 || r > 5 || w.shape.rank() as usize != r {
+        if !(3..=5).contains(&r) || w.shape.rank() as usize != r {
             return Err(OpSchemaError::ShapeRankMismatch {
                 expected: x.shape.rank(),
                 actual: w.shape.rank(),

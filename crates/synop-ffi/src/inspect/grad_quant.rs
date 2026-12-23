@@ -372,7 +372,7 @@ pub extern "C" fn synop_inspect_quant_forensics_recommend(
                     ),
                 ));
             }
-            for (slot, r) in dst.iter_mut().zip(rep.recommendations.into_iter()) {
+            for (slot, r) in dst.iter_mut().zip(rep.recommendations) {
                 let rec: QuantPathRecommendation = r;
                 let fmt_text = format!("{:?}", rec.recommended_format);
                 *slot = SynopQuantPathRecInfo {

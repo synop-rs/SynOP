@@ -186,7 +186,7 @@ impl<'a> GgufFile<'a> {
             return Err(IoError::InvalidFormat("invalid GGUF magic".into()));
         }
         let version = r.u32()?;
-        if version < 2 || version > 3 {
+        if !(2..=3).contains(&version) {
             return Err(IoError::InvalidFormat(format!(
                 "unsupported GGUF version {version}"
             )));

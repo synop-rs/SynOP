@@ -145,7 +145,7 @@ impl ServingPipeline for WorldRolloutPipeline {
 
         let latency_us = monotonic_now_ns().saturating_sub(t0) / 1_000;
         self.latency_hist.record_us(latency_us);
-        let deadline_met = req.deadline_us.map_or(true, |d| latency_us <= d);
+        let deadline_met = req.deadline_us.is_none_or(|d| latency_us <= d);
 
         Ok(ServingResponse {
             request_id: req.request_id,

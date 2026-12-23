@@ -815,7 +815,7 @@ pub fn linear_attention_recurrence(
     }
 
     let ke_ref = k_erase.unwrap_or(k);
-    if ke_ref.rank() != 4 || &ke_ref.dims()[..4] != &[b, h, t_len, d_k] {
+    if ke_ref.rank() != 4 || ke_ref.dims()[..4] != [b, h, t_len, d_k] {
         return Err(ComputeError::InvalidArgument(
             "linear_attention_recurrence k_erase must match [B, H, T, D_k]",
         ));
@@ -841,7 +841,7 @@ pub fn linear_attention_recurrence(
     };
 
     if let Some(st) = init_state {
-        if st.rank() != 4 || &st.dims()[..4] != &[b, h, d_k, d_v] {
+        if st.rank() != 4 || st.dims()[..4] != [b, h, d_k, d_v] {
             return Err(ComputeError::InvalidArgument(
                 "linear_attention_recurrence init_state must be [B, H, D_k, D_v]",
             ));

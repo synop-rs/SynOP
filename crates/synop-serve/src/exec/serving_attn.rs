@@ -392,7 +392,7 @@ impl Default for DecodeGraphBucketRunner {
 
 impl DecodeGraphBucketRunner {
     pub fn new(mut buckets: Vec<usize>) -> ServeResult<Self> {
-        if buckets.is_empty() || buckets.iter().any(|&b| b == 0) {
+        if buckets.is_empty() || buckets.contains(&0) {
             return Err(ServeError::InvalidConfig {
                 reason: "DecodeGraphBucketRunner requires non-empty positive bucket sizes",
             });
@@ -441,7 +441,7 @@ impl DecodeGraphBucketRunner {
         if let Some(bucket) = self.select_bucket(actual_batch) {
             let is_captured = {
                 let g = self.stats.lock().unwrap_or_else(|e| e.into_inner());
-                g.get(&bucket).map_or(false, |s| s.captured)
+                g.get(&bucket).is_some_and(|s| s.captured)
             };
             if is_captured {
                 let out = f(bucket)?;

@@ -116,7 +116,7 @@ impl NativeCfgParallelExecutor {
     ) -> Result<Vec<NativeTensor>> {
         let preds: Vec<_> = branch_preds
             .iter()
-            .map(|t| t.tensor_ref().map(Clone::clone))
+            .map(|t| t.tensor_ref().cloned())
             .collect::<Result<Vec<_>>>()?;
         let outs = self
             .inner
@@ -159,9 +159,9 @@ impl NativeHybridUlyssesRingCp {
         k_chunks: Vec<&NativeTensor>,
         v_chunks: Vec<&NativeTensor>,
     ) -> Result<Vec<NativeTensor>> {
-        let qs: Vec<_> = q_chunks.iter().map(|t| t.tensor_ref().map(Clone::clone)).collect::<Result<Vec<_>>>()?;
-        let ks: Vec<_> = k_chunks.iter().map(|t| t.tensor_ref().map(Clone::clone)).collect::<Result<Vec<_>>>()?;
-        let vs: Vec<_> = v_chunks.iter().map(|t| t.tensor_ref().map(Clone::clone)).collect::<Result<Vec<_>>>()?;
+        let qs: Vec<_> = q_chunks.iter().map(|t| t.tensor_ref().cloned()).collect::<Result<Vec<_>>>()?;
+        let ks: Vec<_> = k_chunks.iter().map(|t| t.tensor_ref().cloned()).collect::<Result<Vec<_>>>()?;
+        let vs: Vec<_> = v_chunks.iter().map(|t| t.tensor_ref().cloned()).collect::<Result<Vec<_>>>()?;
         let outs = self.inner.forward(&self.ctxs, &qs, &ks, &vs).map_err(dist_err)?;
         Ok(outs.into_iter().map(NativeTensor::from_inner).collect())
     }

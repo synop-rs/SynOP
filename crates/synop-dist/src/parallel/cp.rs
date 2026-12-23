@@ -50,10 +50,10 @@ impl RingAttentionCp {
             ));
         }
         let (b, s_loc, h, d) = (
-            dims[0] as usize,
-            dims[1] as usize,
-            dims[2] as usize,
-            dims[3] as usize,
+            dims[0],
+            dims[1],
+            dims[2],
+            dims[3],
         );
         let flat_len = (b * s_loc * h * d) as i64;
         let mut out_by_slot: Vec<Option<DenseTensor>> = (0..w_world).map(|_| None).collect();
@@ -181,10 +181,10 @@ impl UlyssesAllToAllCp {
         let cp_size = self.mesh.dim_size_at(self.cp_axis);
         let dims = &q_chunks[0].dims()[..q_chunks[0].rank()];
         let (b, s_loc, h, d) = (
-            dims[0] as usize,
-            dims[1] as usize,
-            dims[2] as usize,
-            dims[3] as usize,
+            dims[0],
+            dims[1],
+            dims[2],
+            dims[3],
         );
         if h % cp_size != 0 {
             return Err(ComputeError::InvalidArgument(

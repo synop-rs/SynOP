@@ -220,7 +220,7 @@ impl<M: Layer> BoundModule<M> {
             .param_ids
             .iter()
             .copied()
-            .zip(refs.into_iter())
+            .zip(refs)
             .collect();
         ctrl.audit_all(ctx, &pairs)
     }
@@ -234,7 +234,7 @@ impl<M: Layer> BoundModule<M> {
             .param_ids
             .iter()
             .copied()
-            .zip(self.module.param_muts().into_iter())
+            .zip(self.module.param_muts())
             .collect();
         ctrl.repair_all(ctx, &mut pairs)
     }
@@ -331,7 +331,7 @@ impl<M: Layer> BoundModule<M> {
             .param_ids
             .iter()
             .copied()
-            .zip(leaves.into_iter())
+            .zip(leaves)
             .collect();
 
         match engine.backward_and_accumulate_consuming(tape, loss_id, &bindings)? {
@@ -357,7 +357,7 @@ impl<M: Layer> BoundModule<M> {
                     .param_ids
                     .iter()
                     .copied()
-                    .zip(self.module.param_muts().into_iter())
+                    .zip(self.module.param_muts())
                     .collect();
                 let outcome = engine.apply_grads(&mut param_entries, &mut gmap, opt)?;
                 if let Some(ctrl) = self.domain_controller.as_ref() {
@@ -419,7 +419,7 @@ impl<M: Layer> BoundModule<M> {
             .param_ids
             .iter()
             .copied()
-            .zip(leaves.into_iter())
+            .zip(leaves)
             .collect();
 
         if let Some(gmap) = engine.backward_and_accumulate_consuming(tape, loss_id, &bindings)? {
@@ -437,7 +437,7 @@ impl<M: Layer> BoundModule<M> {
                 .param_ids
                 .iter()
                 .copied()
-                .zip(self.module.param_muts().into_iter())
+                .zip(self.module.param_muts())
                 .collect();
             ctrl.step_all(engine.ctx(), &mut param_entries, &diffs, lr)?;
         }

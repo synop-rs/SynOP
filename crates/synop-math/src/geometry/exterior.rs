@@ -52,7 +52,7 @@ pub fn hodge_dual_3d(two_form: &[f64]) -> ComputeResult<[f64; 3]> {
             }
         }
     }
-    Ok([two_form[1 * 3 + 2], two_form[2 * 3 + 0], two_form[0 * 3 + 1]])
+    Ok([two_form[3 + 2], two_form[2 * 3], two_form[1]])
 }
 
 /// Canonical norm of a 2-form $\|\omega\| = \sqrt{\frac{1}{2}\sum_{i,j} \omega_{ij}^2}$.

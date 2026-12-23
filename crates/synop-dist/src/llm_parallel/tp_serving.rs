@@ -80,7 +80,7 @@ impl AsyncTensorParallelLinear {
         x_sharded: &[DenseTensor],
     ) -> ComputeResult<Vec<DenseTensor>> {
         let w_world = self.mesh.world_size();
-        let out_features = self.w_shards[0].dims()[0] as usize;
+        let out_features = self.w_shards[0].dims()[0];
         let tile_out = out_features / self.num_tiles;
         let mut out_by_slot: Vec<Option<DenseTensor>> = (0..w_world).map(|_| None).collect();
 

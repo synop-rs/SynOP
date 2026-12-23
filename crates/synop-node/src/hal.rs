@@ -495,10 +495,10 @@ pub struct PjrtBufferTypes {
 #[napi]
 pub fn hal_pjrt_buffer_types() -> PjrtBufferTypes {
     PjrtBufferTypes {
-        f32: PJRT_BUFFER_TYPE_F32 as i32,
-        f16: PJRT_BUFFER_TYPE_F16 as i32,
-        bf16: PJRT_BUFFER_TYPE_BF16 as i32,
-        u8: PJRT_BUFFER_TYPE_U8 as i32,
+        f32: PJRT_BUFFER_TYPE_F32,
+        f16: PJRT_BUFFER_TYPE_F16,
+        bf16: PJRT_BUFFER_TYPE_BF16,
+        u8: PJRT_BUFFER_TYPE_U8,
     }
 }
 
@@ -529,12 +529,12 @@ pub struct HalAbiCatalog {
 #[allow(clippy::type_complexity)]
 pub fn hal_abi_catalog() -> HalAbiCatalog {
     HalAbiCatalog {
-        pjrt_buffer_type_f32: PJRT_BUFFER_TYPE_F32 as i32,
-        pjrt_buffer_type_f16: PJRT_BUFFER_TYPE_F16 as i32,
-        pjrt_buffer_type_bf16: PJRT_BUFFER_TYPE_BF16 as i32,
-        pjrt_buffer_type_u8: PJRT_BUFFER_TYPE_U8 as i32,
+        pjrt_buffer_type_f32: PJRT_BUFFER_TYPE_F32,
+        pjrt_buffer_type_f16: PJRT_BUFFER_TYPE_F16,
+        pjrt_buffer_type_bf16: PJRT_BUFFER_TYPE_BF16,
+        pjrt_buffer_type_u8: PJRT_BUFFER_TYPE_U8,
         pjrt_host_semantics_immutable:
-            synop_hal::PJRT_HOST_BUFFER_SEMANTICS_IMMUTABLE_ONLY_DURING_CALL as i32,
+            synop_hal::PJRT_HOST_BUFFER_SEMANTICS_IMMUTABLE_ONLY_DURING_CALL,
         cuda_vtable_bytes: std::mem::size_of::<synop_hal::CudaDriverApiVTable>() as u32,
         cublaslt_vtable_bytes: std::mem::size_of::<synop_hal::CublasLtApiVTable>() as u32,
         cufft_vtable_bytes: std::mem::size_of::<synop_hal::CufftApiVTable>() as u32,

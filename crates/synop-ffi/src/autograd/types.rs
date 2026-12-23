@@ -133,7 +133,7 @@ pub(super) fn write_back_mut_tensors(
     nns: &[NonNull<SynopTensorHandle>],
     updated: Vec<DenseTensor>,
 ) {
-    for (&nn, tensor) in nns.iter().zip(updated.into_iter()) {
+    for (&nn, tensor) in nns.iter().zip(updated) {
         // SAFETY: Each `nn` was validated non-null and mutually distinct in `collect_mut_tensor_ptrs`.
         unsafe {
             *(*nn.as_ptr()).as_dense_mut() = tensor;

@@ -372,7 +372,7 @@ impl KrylovIterativeSolver {
                 h[j][j] = cs[j] * h[j][j] + sn[j] * h[j + 1][j];
                 h[j + 1][j] = 0.0;
                 let g_next = -sn[j] * g[j];
-                g[j] = cs[j] * g[j];
+                g[j] *= cs[j];
                 g[j + 1] = g_next;
                 k_done = j + 1;
 
@@ -636,7 +636,7 @@ impl KrylovIterativeSolver {
             };
 
             let phi = c_curr * phi_bar;
-            phi_bar = -s_curr * phi_bar;
+            phi_bar *= -s_curr;
 
             let mut w_curr = vec![0.0f64; n];
             let inv_g = if gamma > 1e-30 { 1.0 / gamma } else { 0.0 };

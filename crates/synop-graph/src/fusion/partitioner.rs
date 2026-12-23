@@ -239,11 +239,10 @@ pub fn general_fusion_pass(graph: &mut IrGraph, policy: FusionPolicy) -> General
                 if *cand_dims != seed_dims {
                     continue;
                 }
-                if cls == FusableClass::RowRmsNorm {
-                    if !policy.fuse_rmsnorm_chains || has_rms {
+                if cls == FusableClass::RowRmsNorm
+                    && (!policy.fuse_rmsnorm_chains || has_rms) {
                         continue;
                     }
-                }
                 if !is_convex_addition(graph, &cluster_set, cand) {
                     continue;
                 }
@@ -284,11 +283,10 @@ pub fn general_fusion_pass(graph: &mut IrGraph, policy: FusionPolicy) -> General
                     if *p_dims != seed_dims {
                         continue;
                     }
-                    if cls == FusableClass::RowRmsNorm {
-                        if !policy.fuse_rmsnorm_chains || has_rms {
+                    if cls == FusableClass::RowRmsNorm
+                        && (!policy.fuse_rmsnorm_chains || has_rms) {
                             continue;
                         }
-                    }
                     // Adding producer `p` into `cluster` is convex iff no node outside `cluster`
                     // lies on a path from `p` into `cluster`.
                     let mut test_set = cluster_set.clone();

@@ -72,7 +72,7 @@ impl MoEAllToAllDispatcher {
         let w_world = self.mesh.world_size();
         let ep_size = self.mesh.dim_size_at(self.ep_axis);
         let h = self.hidden_dim;
-        let t_local = tokens_per_rank[0].dims()[0] as usize;
+        let t_local = tokens_per_rank[0].dims()[0];
         let mut out_by_slot: Vec<Option<DenseTensor>> = (0..w_world).map(|_| None).collect();
 
         for g in self.mesh.axis_groups(self.ep_axis) {

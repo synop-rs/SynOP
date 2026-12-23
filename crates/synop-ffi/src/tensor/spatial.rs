@@ -126,7 +126,7 @@ pub extern "C" fn synop_spatial_radius_search(
                 format!("out_neighbors capacity {cap} < edge count {total}"),
             ));
         }
-        for (slot, (q, p, dist)) in dst.iter_mut().zip(edges.into_iter()) {
+        for (slot, (q, p, dist)) in dst.iter_mut().zip(edges) {
             *slot = SynopRadiusNeighbor {
                 query_idx: q as u32,
                 point_idx: p as u32,
@@ -237,7 +237,7 @@ pub extern "C" fn synop_spatial_farthest_point_sampling(
                 format!("fps out_indices capacity {cap} < count {count}"),
             ));
         }
-        for (slot, idx) in dst.iter_mut().zip(res.into_iter()) {
+        for (slot, idx) in dst.iter_mut().zip(res) {
             *slot = idx as u32;
         }
         Ok(())

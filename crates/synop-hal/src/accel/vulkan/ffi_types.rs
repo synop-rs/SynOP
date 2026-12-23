@@ -137,6 +137,7 @@ pub(super) struct VkMemoryHeap {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct VkPhysicalDeviceMemoryProperties {
     pub(super) memory_type_count: u32,
     pub(super) memory_types: [VkMemoryType; 32],
@@ -144,16 +145,6 @@ pub struct VkPhysicalDeviceMemoryProperties {
     pub(super) memory_heaps: [VkMemoryHeap; 16],
 }
 
-impl Default for VkPhysicalDeviceMemoryProperties {
-    fn default() -> Self {
-        Self {
-            memory_type_count: 0,
-            memory_types: [VkMemoryType::default(); 32],
-            memory_heap_count: 0,
-            memory_heaps: [VkMemoryHeap::default(); 16],
-        }
-    }
-}
 
 #[repr(C)]
 pub struct VkMemoryAllocateInfo {

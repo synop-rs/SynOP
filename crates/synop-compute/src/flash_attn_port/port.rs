@@ -371,7 +371,7 @@ impl FlashAttnBackendRegistry {
         g.iter()
             .find(|p| {
                 p.supports_profile(profile)
-                    && requested.map_or(true, |req_v| p.supported_version() == req_v)
+                    && requested.is_none_or(|req_v| p.supported_version() == req_v)
             })
             .cloned()
     }

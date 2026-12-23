@@ -17,6 +17,7 @@ use super::{
 /// Tracks per-layer [`OnlineWelfordState`] over gradient L2 norms across steps so sudden
 /// gradient spikes are detected with O(1) memory per layer.
 #[derive(Debug, Clone)]
+#[derive(Default)]
 pub struct NormChecker {
     config: NormCheckerConfig,
     grad_welford: HashMap<u32, OnlineWelfordState>,
@@ -24,16 +25,6 @@ pub struct NormChecker {
     global_clip_hits: u64,
 }
 
-impl Default for NormChecker {
-    fn default() -> Self {
-        Self {
-            config: NormCheckerConfig::default(),
-            grad_welford: HashMap::new(),
-            observed_steps: 0,
-            global_clip_hits: 0,
-        }
-    }
-}
 
 impl NormChecker {
     /// Creates a new [`NormChecker`] after validating `config`.
@@ -436,7 +427,7 @@ impl NormChecker {
                     let state = self
                         .grad_welford
                         .entry(input.path_id)
-                        .or_insert_with(OnlineWelfordState::new);
+                        .or_default();
 
                     if state.count >= 3 {
                         let std = state.std();
@@ -680,9 +671,7 @@ fn power_iteration_spectral(
         }
 
         // v = W^T * u
-        for slot in &mut v {
-            *slot = 0.0;
-        }
+        v.fill(0.0);
         for (r, &u_r) in u.iter().enumerate() {
             let row_slice = &data[r * cols..(r + 1) * cols];
             for (vj, &w) in v.iter_mut().zip(row_slice.iter()) {

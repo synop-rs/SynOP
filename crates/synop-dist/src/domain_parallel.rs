@@ -180,10 +180,10 @@ impl DistriFusionPatchCache {
         let p_size = self.mesh.dim_size_at(self.patch_axis);
         let dims = &q_local[0].dims()[..q_local[0].rank()];
         let (b, p_loc, h, d) = (
-            dims[0] as usize,
-            dims[1] as usize,
-            dims[2] as usize,
-            dims[3] as usize,
+            dims[0],
+            dims[1],
+            dims[2],
+            dims[3],
         );
         let p_full = p_loc * p_size;
         let dtype = q_local[0].dtype();

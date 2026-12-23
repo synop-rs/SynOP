@@ -43,7 +43,7 @@ impl Fsdp2ParamState {
     ) -> ComputeResult<Self> {
         let orig_numel = spec.init_f32.len();
         let shard_size = mesh.dim_size_at(shard_axis);
-        let shard_numel = (orig_numel + shard_size - 1) / shard_size;
+        let shard_numel = orig_numel.div_ceil(shard_size);
         let padded_numel = shard_numel * shard_size;
         let mut padded = vec![0.0f32; padded_numel];
         padded[..orig_numel].copy_from_slice(&spec.init_f32);

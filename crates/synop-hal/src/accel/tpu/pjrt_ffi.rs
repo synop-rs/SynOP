@@ -543,7 +543,7 @@ impl PjrtApiVTable {
         let get_api: GetPjrtApiFn = unsafe {
             r.resolve_optional_fn(c"GetPjrtApi")
                 .or_else(|| r.resolve_optional_fn(c"GetPjRtApi"))
-                .ok_or_else(|| HalError::InvalidArgument {
+                .ok_or(HalError::InvalidArgument {
                     op: "PjrtApiVTable::load_from_path",
                     reason: "PJRT plugin missing GetPjrtApi/GetPjRtApi symbol",
                 })?

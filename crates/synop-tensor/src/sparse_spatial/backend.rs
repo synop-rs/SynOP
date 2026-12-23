@@ -158,7 +158,7 @@ impl SparseSpatialBackend for CudaSparseSpatialBackend {
             CUDA_CSR_SPMM_SRC.as_bytes(),
         )?;
         let grid = LaunchGrid::new_3d(
-            [((csr.rows as u32) + 15) / 16, ((k as u32) + 15) / 16, 1],
+            [(csr.rows as u32).div_ceil(16), (k as u32).div_ceil(16), 1],
             [16, 16, 1],
             0,
         );
@@ -205,7 +205,7 @@ impl SparseSpatialBackend for CudaSparseSpatialBackend {
             KernelSpec::FMT_CUDA_NVRTC_SRC,
             CUDA_CSR_SDDMM_SRC.as_bytes(),
         )?;
-        let grid = LaunchGrid::new_1d(((csr.rows as u32) + 63) / 64, 64);
+        let grid = LaunchGrid::new_1d((csr.rows as u32).div_ceil(64), 64);
         let bufs: [&dyn DeviceBuffer; 5] = [
             bufs_dev.crow_t.buffer(),
             bufs_dev.col_t.buffer(),
@@ -256,7 +256,7 @@ impl SparseSpatialBackend for CudaSparseSpatialBackend {
             CUDA_PAIRWISE_L2_SQ_SRC.as_bytes(),
         )?;
         let grid = LaunchGrid::new_3d(
-            [((q as u32) + 15) / 16, ((n as u32) + 15) / 16, 1],
+            [(q as u32).div_ceil(16), (n as u32).div_ceil(16), 1],
             [16, 16, 1],
             0,
         );

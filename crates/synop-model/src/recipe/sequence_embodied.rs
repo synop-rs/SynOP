@@ -487,7 +487,7 @@ impl ModelArchitectureRecipe for HNetRecipe {
             norm_eps: cfg.rms_norm_eps,
         };
         let block: Arc<dyn PortModule> = Arc::new(HNetBlock::new(ctx, hnet_cfg, &mut rng)?);
-        let byte_lm_head = Arc::new(Linear::new(ctx, d_byte, cfg.vocab_size.min(256).max(256), &mut rng)?);
+        let byte_lm_head = Arc::new(Linear::new(ctx, d_byte, 256, &mut rng)?);
 
         let synop_cfg = cfg.to_synop_model_config(
             ModelArchFamily::HybridSsmAttention,

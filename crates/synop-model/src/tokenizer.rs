@@ -230,8 +230,8 @@ impl ByteLevelBpeTokenizer {
     fn pretokenize(text: &str) -> Vec<&str> {
         let mut chunks = Vec::new();
         let mut start = 0usize;
-        let mut iter = text.char_indices().peekable();
-        while let Some((idx, ch)) = iter.next() {
+        let iter = text.char_indices().peekable();
+        for (idx, ch) in iter {
             if idx > start && ch == ' ' {
                 chunks.push(&text[start..idx]);
                 start = idx;
@@ -831,7 +831,7 @@ impl TokenizerLoader {
     }
 
     pub fn from_json_value(root: &JsonValue) -> ModelResult<Arc<dyn TokenizerBackend>> {
-        let model = root.get("model").ok_or_else(|| {
+        let model = root.get("model").ok_or({
             ModelError::InvalidArgument("HF tokenizer.json missing 'model' object")
         })?;
         let model_type = model.get_str("type").unwrap_or("BPE");

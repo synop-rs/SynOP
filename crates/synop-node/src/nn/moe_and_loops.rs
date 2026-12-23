@@ -328,7 +328,7 @@ impl NativeUniversalMoeRouter {
         let ctx = cpu_ctx()?;
         let xt = x.tensor_ref()?;
         let bs = (batch_size.unwrap_or(1) as usize).max(1);
-        let n_tok = xt.dims()[0] as usize;
+        let n_tok = xt.dims()[0];
         let seq_len = (n_tok / bs).max(1);
         let plan: MoeRoutingPlan = self
             .inner

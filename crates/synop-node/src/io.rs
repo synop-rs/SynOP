@@ -84,7 +84,7 @@ pub fn io_serialize_safetensors(
     }
     let ctx = cpu_ctx()?;
     let mut owned = Vec::with_capacity(names.len());
-    for (name, t) in names.into_iter().zip(tensors.into_iter()) {
+    for (name, t) in names.into_iter().zip(tensors) {
         owned.push((name, t.tensor_ref()?.clone()));
     }
     let tensor_refs: Vec<(&str, &synop_compute::DenseTensor)> =
@@ -291,6 +291,12 @@ impl NativeGgufWriter {
     #[napi]
     pub fn save(&self, path: String) -> Result<()> {
         self.inner.save(&path).map_err(io_err)
+    }
+}
+
+impl Default for NativeGgufWriter {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

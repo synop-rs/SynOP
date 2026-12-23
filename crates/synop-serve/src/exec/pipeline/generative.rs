@@ -134,7 +134,7 @@ impl ServingPipeline for DenoisingFlowPipeline {
 
         let latency_us = monotonic_now_ns().saturating_sub(t0) / 1_000;
         self.latency_hist.record_us(latency_us);
-        let deadline_met = req.deadline_us.map_or(true, |d| latency_us <= d);
+        let deadline_met = req.deadline_us.is_none_or(|d| latency_us <= d);
 
         Ok(ServingResponse {
             request_id: req.request_id,
@@ -299,7 +299,7 @@ impl ServingPipeline for DiscreteDiffusionPipeline {
                 for step in 0..steps {
                     // Build 1-pass TiDAR hybrid sequence: `[clean prefix | masked suffix block(blk)]`.
                     let mut seq = prefix.clone();
-                    seq.extend(core::iter::repeat(self.scheduler.mask_token_id).take(blk));
+                    seq.extend(std::iter::repeat_n(self.scheduler.mask_token_id, blk));
                     let s = seq.len();
                     let ids_i32: Vec<i32> = seq.iter().map(|&u| u as i32).collect();
                     let ids_t = synop_compute::i32_tensor_from_slice(ctx, &[1, s as i64], &ids_i32)
@@ -356,7 +356,7 @@ impl ServingPipeline for DiscreteDiffusionPipeline {
 
         let latency_us = monotonic_now_ns().saturating_sub(t0) / 1_000;
         self.latency_hist.record_us(latency_us);
-        let deadline_met = req.deadline_us.map_or(true, |d| latency_us <= d);
+        let deadline_met = req.deadline_us.is_none_or(|d| latency_us <= d);
 
         Ok(ServingResponse {
             request_id: req.request_id,

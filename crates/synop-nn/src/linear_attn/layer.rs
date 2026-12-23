@@ -356,8 +356,8 @@ impl LinearAttention {
                     overlay,
                 )?;
                 let g_sig = activation(ctx, &raw, ActivationOp::Sigmoid)?; // [B, T, H]
-                let g4 = transpose_12(ctx, &g_sig.reshape(&[b as i64, t_len as i64, h as i64, 1])?)?;
-                g4
+                
+                transpose_12(ctx, &g_sig.reshape(&[b as i64, t_len as i64, h as i64, 1])?)?
             }
             LinearAttentionVariant::Mamba2Ssd => {
                 let raw = self

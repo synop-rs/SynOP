@@ -1087,7 +1087,7 @@ impl GenericSoftFloatEngine {
             let f32_exp = unbiased + 127;
             if f32_exp <= 0 {
                 // Subnormal f32: 2^(unbiased) = 2^-126 * 2^(unbiased + 126).
-                let shift = (23 + unbiased + 126) as i32;
+                let shift = 23 + unbiased + 126;
                 if shift < 0 {
                     return 0;
                 }

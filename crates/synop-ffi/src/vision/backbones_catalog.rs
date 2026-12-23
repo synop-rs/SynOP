@@ -504,7 +504,7 @@ pub extern "C" fn synop_vision_fpn_forward_pyramid(
                 format!("out_features capacity {out_cap} < required {}", outs.len()),
             ));
         }
-        for (slot, tensor) in dst.iter_mut().zip(outs.into_iter()) {
+        for (slot, tensor) in dst.iter_mut().zip(outs) {
             *slot = SynopTensorHandle::into_raw(tensor);
         }
         Ok(())

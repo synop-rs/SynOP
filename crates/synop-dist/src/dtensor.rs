@@ -159,7 +159,7 @@ impl DTensor {
                 (Placement::Replicate, Placement::Shard(tdim)) => {
                     let cur_shape = tensor_shape(&cur_shards[0]);
                     let full_d = cur_shape[tdim] as usize;
-                    let chunk_d = (full_d + group_size - 1) / group_size;
+                    let chunk_d = full_d.div_ceil(group_size);
                     let mut next_shape = cur_shape.clone();
                     next_shape[tdim] = chunk_d as i64;
 
@@ -282,7 +282,7 @@ impl DTensor {
                 (Placement::Partial(op), Placement::Shard(tdim)) => {
                     let cur_shape = tensor_shape(&cur_shards[0]);
                     let full_d = cur_shape[tdim] as usize;
-                    let chunk_d = (full_d + group_size - 1) / group_size;
+                    let chunk_d = full_d.div_ceil(group_size);
                     let mut out_shape = cur_shape.clone();
                     out_shape[tdim] = chunk_d as i64;
                     let chunk_numel: usize = out_shape.iter().map(|&x| x as usize).product();
@@ -348,7 +348,7 @@ impl DTensor {
                     let cur_shape = tensor_shape(&cur_shards[0]);
                     let chunk_d1 = cur_shape[d1] as usize;
                     let full_d2 = cur_shape[d2] as usize;
-                    let chunk_d2 = (full_d2 + group_size - 1) / group_size;
+                    let chunk_d2 = full_d2.div_ceil(group_size);
 
                     let mut mid_shape = cur_shape.clone();
                     mid_shape[d2] = chunk_d2 as i64;
@@ -519,7 +519,7 @@ pub fn distribute_tensor(
                 Placement::Shard(tdim) => {
                     let g = mesh.dim_size_at(axis);
                     let dim_len = cur_shape[tdim] as usize;
-                    let chunk = (dim_len + g - 1) / g;
+                    let chunk = dim_len.div_ceil(g);
                     cur_bytes = slice_dim_padded(&cur_bytes, &cur_shape, tdim, coords[axis] * chunk, chunk, bsz);
                     cur_shape[tdim] = chunk as i64;
                 }
@@ -608,7 +608,7 @@ fn logical_limits_for(
     for (axis, &p) in placements.iter().enumerate() {
         if let Placement::Shard(tdim) = p {
             let g = mesh.dim_size_at(axis);
-            limits[tdim] = (limits[tdim] + g - 1) / g;
+            limits[tdim] = limits[tdim].div_ceil(g);
         }
     }
     limits

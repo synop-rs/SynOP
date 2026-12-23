@@ -123,7 +123,7 @@ impl ServingPipeline for AutoregressivePipeline {
             };
             let mut step_logits = last_slice.to_vec();
 
-            let mut params = self.sampling_params.clone();
+            let mut params = self.sampling_params;
             params.seed = req.seed;
             let outcome = self.sampler.sample_host_step(
                 seq_id,
@@ -168,7 +168,7 @@ impl ServingPipeline for AutoregressivePipeline {
         };
         let latency_us = monotonic_now_ns().saturating_sub(t0) / 1_000;
         self.latency_hist.record_us(latency_us);
-        let deadline_met = req.deadline_us.map_or(true, |d| latency_us <= d);
+        let deadline_met = req.deadline_us.is_none_or(|d| latency_us <= d);
 
         Ok(ServingResponse {
             request_id: req.request_id,
@@ -290,7 +290,7 @@ impl ServingPipeline for EncoderPipeline {
 
         let latency_us = monotonic_now_ns().saturating_sub(t0) / 1_000;
         self.latency_hist.record_us(latency_us);
-        let deadline_met = req.deadline_us.map_or(true, |d| latency_us <= d);
+        let deadline_met = req.deadline_us.is_none_or(|d| latency_us <= d);
 
         Ok(ServingResponse {
             request_id: req.request_id,

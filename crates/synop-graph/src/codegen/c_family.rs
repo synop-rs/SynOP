@@ -294,7 +294,7 @@ pub(super) fn emit_cuda_ptx_source(
     let mut s = String::with_capacity(1024);
     let ptx_ver = if sm_arch >= 100 { "8.7" } else { "8.0" };
     let _ = writeln!(s, ".version {ptx_ver}\n.target sm_{sm_arch}\n.address_size 64\n");
-    let _ = write!(s, ".visible .entry {entry}(\n");
+    let _ = writeln!(s, ".visible .entry {entry}(");
     for i in 0..region.external_inputs.len() {
         let _ = writeln!(s, "\t.param .u64 p_in{i},");
     }
@@ -433,7 +433,7 @@ pub(super) fn emit_metal_msl_source(
     let entry = format!("synop_msl_{fp:016x}");
     let mut s = String::with_capacity(2048);
     s.push_str("#include <metal_stdlib>\nusing namespace metal;\n");
-    let _ = write!(s, "kernel void {entry}(\n");
+    let _ = writeln!(s, "kernel void {entry}(");
     let mut bind = 0usize;
     for i in 0..region.external_inputs.len() {
         let _ = writeln!(s, "\tdevice const float* in{i} [[buffer({bind})]],");

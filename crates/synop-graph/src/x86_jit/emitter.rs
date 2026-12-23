@@ -82,7 +82,7 @@ impl<'a> JitEmitter<'a> {
         // Cody-Waite range reduction: r = x - n * ln2_hi - n * ln2_lo -> SCRATCH0
         // Exact dyadic split: ln2_hi = 0.693359375 (0x3F318000), ln2_lo = -2.12194440e-4.
         self.asm
-            .vbroadcastss_const(SCRATCH2, 0.693_359_375_f32.to_bits());
+            .vbroadcastss_const(SCRATCH2, 0.693_359_4_f32.to_bits());
         self.asm.vfnmadd231ps(SCRATCH0, SCRATCH1, SCRATCH2);
         self.asm
             .vbroadcastss_const(SCRATCH2, (-2.121_944_4e-4_f32).to_bits());
@@ -321,7 +321,7 @@ impl<'a> JitEmitter<'a> {
                     self.asm.vfmadd213ps(SCRATCH1, SCRATCH2, SCRATCH3); // 1 + 0.044715 * x^2
                     self.asm.vmulps(SCRATCH1, SCRATCH1, rx); // x + 0.044715 * x^3
                     self.asm
-                        .vbroadcastss_const(SCRATCH2, 0.797_884_56_f32.to_bits());
+                        .vbroadcastss_const(SCRATCH2, 0.797_884_6_f32.to_bits());
                     self.asm.vmulps(SCRATCH0, SCRATCH1, SCRATCH2);
                     // t = tanh(inner) -> SCRATCH0
                     self.emit_tanh_inline(SCRATCH0, SCRATCH0);
@@ -411,7 +411,7 @@ impl<'a> JitEmitter<'a> {
                             self.asm.vfmadd213ps(SCRATCH1, SCRATCH2, SCRATCH3);
                             self.asm.vmulps(SCRATCH1, SCRATCH1, rx);
                             self.asm
-                                .vbroadcastss_const(SCRATCH2, 0.797_884_56_f32.to_bits());
+                                .vbroadcastss_const(SCRATCH2, 0.797_884_6_f32.to_bits());
                             self.asm.vmulps(SCRATCH0, SCRATCH1, SCRATCH2);
                             // t = tanh(inner) -> SCRATCH0 (note: emit_tanh_inline uses SPILL_TMP_A)
                             self.emit_tanh_inline(SCRATCH0, SCRATCH0);
@@ -425,7 +425,7 @@ impl<'a> JitEmitter<'a> {
                             self.asm.vbroadcastss_const(SCRATCH0, 1.0f32.to_bits());
                             self.asm.vfmadd213ps(SCRATCH1, SCRATCH3, SCRATCH0);
                             self.asm
-                                .vbroadcastss_const(SCRATCH3, 0.797_884_56_f32.to_bits());
+                                .vbroadcastss_const(SCRATCH3, 0.797_884_6_f32.to_bits());
                             self.asm.vmulps(SCRATCH1, SCRATCH1, SCRATCH3); // d_inner
                             // term2 = 0.5 * x * (1 - t^2) * d_inner
                             self.asm.vmovaps_load_rsp(SCRATCH3, SPILL_TMP_A); // t

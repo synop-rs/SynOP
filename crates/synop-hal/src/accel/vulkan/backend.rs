@@ -522,7 +522,7 @@ impl HardwareDevice for VulkanDevice {
             }
         }
 
-        let push_bytes = (args.scalars_u64.len() * core::mem::size_of::<u64>()) as u32;
+        let push_bytes = std::mem::size_of_val(args.scalars_u64) as u32;
         let res = self.submit_one_shot_cmd(vs.vk_queue, |cmd_buf| unsafe {
             (vt.vk_cmd_bind_pipeline)(cmd_buf, VK_PIPELINE_BIND_POINT_COMPUTE, vk.pipeline);
             (vt.vk_cmd_bind_descriptor_sets)(

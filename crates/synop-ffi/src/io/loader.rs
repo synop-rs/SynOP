@@ -184,7 +184,7 @@ pub extern "C" fn synop_io_build_sample_indices(
                 format!("out_indices capacity {cap} < required {}", indices.len()),
             ));
         }
-        for (slot, idx) in dst.iter_mut().zip(indices.into_iter()) {
+        for (slot, idx) in dst.iter_mut().zip(indices) {
             *slot = idx as u32;
         }
         Ok(())

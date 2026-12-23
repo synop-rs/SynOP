@@ -178,6 +178,12 @@ impl NativeOnlineWelfordState {
     }
 }
 
+impl Default for NativeOnlineWelfordState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[napi(object)]
 pub struct HwTelemetrySampleInfo {
     pub timestamp_ns: BigInt,

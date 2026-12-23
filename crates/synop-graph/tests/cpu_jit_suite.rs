@@ -1,7 +1,9 @@
 //! Phase J1 + J2 Comprehensive CPU-Only Native x86_64 AVX2+FMA W^X JIT Verification & Benchmark Suite.
 //! Runs 100% on host CPU with zero CUDA dependencies (`CUDA_VISIBLE_DEVICES=`).
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+
+static JIT_CACHE_TEST_LOCK: RwLock<()> = RwLock::new(());
 use std::time::Instant;
 
 use synop_compute::{ActivationOp, ComputeContext, DenseTensor};
@@ -44,6 +46,7 @@ fn max_rel_err(a: &[f32], b: &[f32]) -> f32 {
 
 #[test]
 fn l0_cpu_wx_jit_compile_and_seal_verification() {
+    let _g = JIT_CACHE_TEST_LOCK.read().unwrap();
     let ctx = ComputeContext::cpu(8).expect("cpu ctx");
     assert!(
         CpuJitKernelCache::host_supports_native_jit(),
@@ -130,6 +133,7 @@ fn l0_cpu_wx_jit_compile_and_seal_verification() {
 
 #[test]
 fn j1_j2_exhaustive_ops_and_tails_parity() {
+    let _g = JIT_CACHE_TEST_LOCK.read().unwrap();
     let ctx = ComputeContext::cpu(8).expect("cpu ctx");
 
     // Test every tricky length: pure scalar tail (1, 7), exact vector (8, 64), mixed (13, 131).
@@ -219,6 +223,7 @@ fn j1_j2_exhaustive_ops_and_tails_parity() {
 
 #[test]
 fn j2_heavy_register_spill_wide_diamond() {
+    let _g = JIT_CACHE_TEST_LOCK.read().unwrap();
     let ctx = ComputeContext::cpu(4).expect("cpu ctx");
     let n = 73usize; // odd length: 9 AVX2 vectors + 1 scalar tail
     let mut gb = GraphBuilder::new();
@@ -274,6 +279,7 @@ fn j2_heavy_register_spill_wide_diamond() {
 
 #[test]
 fn j1_j2_multi_output_row_rmsnorm_fused_with_odd_cols() {
+    let _g = JIT_CACHE_TEST_LOCK.read().unwrap();
     let ctx = ComputeContext::cpu(8).expect("cpu ctx");
 
     for &(rows, cols) in &[(7usize, 13usize), (19, 67), (32, 256)] {
@@ -346,6 +352,7 @@ fn j1_j2_multi_output_row_rmsnorm_fused_with_odd_cols() {
 
 #[test]
 fn j1_j2_autodiff_activation_bwd_and_convexity_acyclicity() {
+    let _g = JIT_CACHE_TEST_LOCK.read().unwrap();
     let ctx = ComputeContext::cpu(8).expect("cpu ctx");
 
     // Test all 5 ActivationBwd variants fused with residual + MatMul barrier (tests convexity!).
@@ -421,6 +428,7 @@ fn j1_j2_autodiff_activation_bwd_and_convexity_acyclicity() {
 
 #[test]
 fn j1_j2_cross_layer_fingerprint_dedup_and_aot_roundtrip() {
+    let _g = JIT_CACHE_TEST_LOCK.write().unwrap();
     let ctx = ComputeContext::cpu(8).expect("cpu ctx");
     CpuJitKernelCache::global().clear();
 
@@ -507,6 +515,7 @@ fn j1_j2_cross_layer_fingerprint_dedup_and_aot_roundtrip() {
 
 #[test]
 fn j1_j2_cpu_benchmark_eager_vs_interpreter_vs_native_avx2_jit() {
+    let _g = JIT_CACHE_TEST_LOCK.read().unwrap();
     let ctx = ComputeContext::cpu(8).expect("cpu ctx");
 
     // Realistic LLM hidden state slice: 512 tokens x 1024 dim = 524,288 f32 (2 MiB / tensor).

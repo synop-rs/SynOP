@@ -17,7 +17,7 @@ fn gamma_half_int(n: usize) -> f64 {
         }
         fact
     } else {
-        let k = (n + 1) / 2;
+        let k = n.div_ceil(2);
         let mut prod = core::f64::consts::PI.sqrt();
         for i in 0..k {
             prod *= (i as f64) + 0.5;

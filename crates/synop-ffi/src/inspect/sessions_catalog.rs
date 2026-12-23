@@ -492,7 +492,7 @@ pub extern "C" fn synop_inspect_plugin_registry_summaries(
                 format!("out_summaries cap {cap} < plugin count {}", sums.len()),
             ));
         }
-        for (slot, (name, desc)) in dst.iter_mut().zip(sums.into_iter()) {
+        for (slot, (name, desc)) in dst.iter_mut().zip(sums) {
             *slot = SynopPluginSummaryInfo {
                 name: copy_str_buf(name),
                 description: copy_str_buf(desc.as_str()),

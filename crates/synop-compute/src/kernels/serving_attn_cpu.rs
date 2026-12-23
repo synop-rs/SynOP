@@ -112,8 +112,8 @@ pub fn cpu_paged_kv_scatter(
     slot_mapping: &DenseTensor,
     k_cache: &mut DenseTensor,
     v_cache: &mut DenseTensor,
-    mut k_scales: Option<&mut DenseTensor>,
-    mut v_scales: Option<&mut DenseTensor>,
+    k_scales: Option<&mut DenseTensor>,
+    v_scales: Option<&mut DenseTensor>,
     mode: KvCacheStorageMode,
 ) -> ComputeResult<()> {
     let nd = k_new.dims();
@@ -147,11 +147,9 @@ pub fn cpu_paged_kv_scatter(
         }
         KvCacheStorageMode::Int8PerToken | KvCacheStorageMode::Fp8E4M3PerToken => {
             let ks = k_scales
-                .as_deref_mut()
                 .ok_or(ComputeError::InvalidArgument("quantized KV scatter requires k_scales"))?
                 .as_host_f32_mut()?;
             let vs = v_scales
-                .as_deref_mut()
                 .ok_or(ComputeError::InvalidArgument("quantized KV scatter requires v_scales"))?
                 .as_host_f32_mut()?;
             let kc_raw = k_cache.as_host_bytes_mut()?;

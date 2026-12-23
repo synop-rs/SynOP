@@ -10,10 +10,12 @@ use super::policy::{
 
 /// Divergence family for On-Policy Distillation (OPD / GKD / MiniLLM).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Default)]
 pub enum OpdDivergenceKind {
     /// Forward KL `KL(pi_teacher || pi_student)` — mode-covering.
     ForwardKl,
     /// Reverse KL `KL(pi_student || pi_teacher)` — mode-seeking (default for on-policy rollouts).
+    #[default]
     ReverseKl,
     /// Generalized Jensen-Shannon Divergence `JSD_beta(pi_teacher || pi_student)` (`beta in (0, 1)`).
     GeneralizedJsd { beta: f64 },
@@ -21,11 +23,6 @@ pub enum OpdDivergenceKind {
     SkewKl { alpha: f64 },
 }
 
-impl Default for OpdDivergenceKind {
-    fn default() -> Self {
-        Self::ReverseKl
-    }
-}
 
 /// Output of On-Policy Distillation divergence computation.
 #[derive(Debug, Clone, PartialEq)]

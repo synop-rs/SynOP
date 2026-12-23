@@ -206,6 +206,12 @@ impl NativeActiveSessionRegistry {
     }
 }
 
+impl Default for NativeActiveSessionRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[napi(object)]
 pub struct PluginSummaryInfo {
     pub name: String,

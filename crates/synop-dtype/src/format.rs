@@ -486,7 +486,7 @@ impl CompactFloatSpec {
         if spec.bias < -2048 || spec.bias > 2047 {
             return Err(SoftFloatError::BiasOutOfRange(spec.bias));
         }
-        let bias_bits = ((spec.bias as i32) & 0x0FFF) as u32;
+        let bias_bits = (spec.bias & 0x0FFF) as u32;
         let flags = ((spec.has_inf as u32) << 22)
             | ((spec.has_nan as u32) << 23)
             | ((spec.supports_subnormal as u32) << 24)

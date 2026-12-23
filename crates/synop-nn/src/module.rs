@@ -680,7 +680,7 @@ impl TensorPacket {
     }
 
     pub fn require(&self, port: &str) -> ComputeResult<&DenseTensor> {
-        self.ports.get(port).ok_or_else(|| {
+        self.ports.get(port).ok_or({
             synop_compute::ComputeError::InvalidArgument(
                 "missing required input port in TensorPacket",
             )

@@ -193,12 +193,12 @@ impl NativeInMemoryCheckpointStore {
             ));
         }
         let mut params = BTreeMap::new();
-        for (k, v) in param_names.into_iter().zip(param_values.into_iter()) {
+        for (k, v) in param_names.into_iter().zip(param_values) {
             params.insert(k, v.as_ref().to_vec());
         }
         let mut mm = MetricMap::new();
         if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
-            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+            for (k, v) in ks.into_iter().zip(vs) {
                 mm.insert(k, v);
             }
         }
@@ -246,6 +246,12 @@ impl NativeInMemoryCheckpointStore {
     }
 }
 
+impl Default for NativeInMemoryCheckpointStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[napi(object)]
 pub struct StepHistoryItem {
     pub step: u32,
@@ -277,7 +283,7 @@ impl NativeHistoryCallback {
         let mut mm = MetricMap::new();
         mm.insert("loss", loss);
         if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
-            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+            for (k, v) in ks.into_iter().zip(vs) {
                 mm.insert(k, v);
             }
         }
@@ -305,6 +311,12 @@ impl NativeHistoryCallback {
                     .collect(),
             })
             .collect()
+    }
+}
+
+impl Default for NativeHistoryCallback {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -340,7 +352,7 @@ impl NativeCallbackChain {
         let mut mm = MetricMap::new();
         mm.insert("loss", loss);
         if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
-            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+            for (k, v) in ks.into_iter().zip(vs) {
                 mm.insert(k, v);
             }
         }
@@ -355,6 +367,12 @@ impl NativeCallbackChain {
             CallbackAction::Continue => "continue".to_string(),
             CallbackAction::StopTraining => "stop".to_string(),
         })
+    }
+}
+
+impl Default for NativeCallbackChain {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -385,7 +403,7 @@ impl NativeStepSummary {
     ) -> Self {
         let mut mm = MetricMap::new();
         if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
-            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+            for (k, v) in ks.into_iter().zip(vs) {
                 mm.insert(k, v);
             }
         }
@@ -467,7 +485,7 @@ impl NativeTrainRunSummary {
     ) -> Self {
         let mut mm = MetricMap::new();
         if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
-            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+            for (k, v) in ks.into_iter().zip(vs) {
                 mm.insert(k, v);
             }
         }
@@ -550,7 +568,7 @@ impl NativeDiagnosticsCallback {
     #[napi]
     pub fn on_step_end(&self, step: u32, metric_keys: Vec<String>, metric_vals: Vec<f64>) -> Result<String> {
         let mut mm = MetricMap::new();
-        for (k, v) in metric_keys.into_iter().zip(metric_vals.into_iter()) {
+        for (k, v) in metric_keys.into_iter().zip(metric_vals) {
             mm.insert(k, v);
         }
         let act = self

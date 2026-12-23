@@ -127,7 +127,7 @@ fn eval_act_scalar(v: f32, tag: u8) -> f32 {
     match tag {
         0 => v.max(0.0),
         1 => {
-            const K: f32 = 0.797_884_56;
+            const K: f32 = 0.797_884_6;
             let t = (K * (v + 0.044_715 * v * v * v)).tanh();
             0.5 * v * (1.0 + t)
         }
@@ -148,7 +148,7 @@ fn eval_act_bwd_scalar(dy: f32, v: f32, tag: u8) -> f32 {
             }
         }
         1 => {
-            const K: f32 = 0.797_884_56;
+            const K: f32 = 0.797_884_6;
             let x2 = v * v;
             let inner = K * (v + 0.044_715 * v * x2);
             let t = inner.tanh();

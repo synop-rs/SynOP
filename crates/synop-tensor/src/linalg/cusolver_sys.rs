@@ -716,7 +716,7 @@ extern "C" __global__ void synop_transpose_2d_f64(
             SRC.as_bytes(),
         )?;
         let grid = LaunchGrid::new_3d(
-            [((rows as u32) + 15) / 16, ((cols as u32) + 15) / 16, 1],
+            [(rows as u32).div_ceil(16), (cols as u32).div_ceil(16), 1],
             [16, 16, 1],
             0,
         );
@@ -764,7 +764,7 @@ extern "C" __global__ void synop_tril_triu_f64(
             SRC.as_bytes(),
         )?;
         let grid = LaunchGrid::new_3d(
-            [((rows as u32) + 15) / 16, ((cols as u32) + 15) / 16, 1],
+            [(rows as u32).div_ceil(16), (cols as u32).div_ceil(16), 1],
             [16, 16, 1],
             0,
         );
@@ -811,7 +811,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
             SRC.as_bytes(),
         )?;
         let grid = LaunchGrid::new_3d(
-            [((n as u32) + 15) / 16, ((n as u32) + 15) / 16, 1],
+            [(n as u32).div_ceil(16), (n as u32).div_ceil(16), 1],
             [16, 16, 1],
             0,
         );

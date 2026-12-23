@@ -166,7 +166,7 @@ impl ActionSafetyBounds {
         }
         let shape = tensor_shape_i64(chunk);
         let act_dim = self.lower.len();
-        if shape.last().map_or(true, |&d| (d as usize) != act_dim) {
+        if shape.last().is_none_or(|&d| (d as usize) != act_dim) {
             return Err(ModelError::InvalidArgument(
                 "action_chunk trailing dim != ActionSafetyBounds dim",
             ));

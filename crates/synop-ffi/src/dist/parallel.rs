@@ -107,7 +107,7 @@ pub extern "C" fn synop_dist_colwise_linear_forward(
                 format!("colwise forward produced {} outputs, expected {count}", outs.len()),
             ));
         }
-        for (slot, t) in out_slots.iter_mut().zip(outs.into_iter()) {
+        for (slot, t) in out_slots.iter_mut().zip(outs) {
             *slot = SynopTensorHandle::into_raw(t);
         }
         Ok(())
@@ -200,7 +200,7 @@ pub extern "C" fn synop_dist_rowwise_linear_forward(
                 format!("rowwise forward produced {} outputs, expected {count}", outs.len()),
             ));
         }
-        for (slot, t) in out_slots.iter_mut().zip(outs.into_iter()) {
+        for (slot, t) in out_slots.iter_mut().zip(outs) {
             *slot = SynopTensorHandle::into_raw(t);
         }
         Ok(())
@@ -279,7 +279,7 @@ pub extern "C" fn synop_dist_tp_mlp_forward(
                 format!("tp_mlp forward produced {} outputs, expected {count}", outs.len()),
             ));
         }
-        for (slot, t) in out_slots.iter_mut().zip(outs.into_iter()) {
+        for (slot, t) in out_slots.iter_mut().zip(outs) {
             *slot = SynopTensorHandle::into_raw(t);
         }
         Ok(())
@@ -475,7 +475,7 @@ pub extern "C" fn synop_dist_ddp_group_sync_gradients(
             buckets.push(vec![ht.as_dense().clone()]);
         }
         h.inner.sync_gradients(&mut buckets).map_err(map_dist_err)?;
-        for (slot, mut bucket) in out_slots.iter_mut().zip(buckets.into_iter()) {
+        for (slot, mut bucket) in out_slots.iter_mut().zip(buckets) {
             *slot = SynopTensorHandle::into_raw(bucket.remove(0));
         }
         Ok(())
@@ -512,7 +512,7 @@ pub extern "C" fn synop_dist_fsdp_shard_all_gather(
         let backend: Arc<dyn CollectiveBackend> = InProcessCollectiveBackend::new(w);
         let sp = FsdpShardedParam::from_f32_slice(&ctxs, dims, data).map_err(map_dist_err)?;
         let full = sp.all_gather_full(&ctxs, backend.as_ref()).map_err(map_dist_err)?;
-        for (slot, t) in out_slots.iter_mut().zip(full.into_iter()) {
+        for (slot, t) in out_slots.iter_mut().zip(full) {
             *slot = SynopTensorHandle::into_raw(t);
         }
         Ok(())

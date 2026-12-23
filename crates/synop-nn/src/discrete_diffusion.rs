@@ -427,9 +427,7 @@ impl DiscreteDiffusionScheduler {
                     let mut st = prompt_len;
                     while st < s {
                         let en = (st + bs).min(s);
-                        if cur_tokens[bi][st..en]
-                            .iter()
-                            .any(|&tok| tok == self.mask_token_id)
+                        if cur_tokens[bi][st..en].contains(&self.mask_token_id)
                         {
                             break;
                         }
@@ -439,9 +437,7 @@ impl DiscreteDiffusionScheduler {
                     let mut scan = st;
                     while scan < s {
                         let en = (scan + bs).min(s);
-                        if cur_tokens[bi][scan..en]
-                            .iter()
-                            .any(|&tok| tok == self.mask_token_id)
+                        if cur_tokens[bi][scan..en].contains(&self.mask_token_id)
                         {
                             rem_blocks += 1;
                         }

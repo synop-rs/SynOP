@@ -56,7 +56,7 @@ impl ZigZagRingAttentionCp {
                 "ZigZagRingAttentionCp expects [B, S, H, D] tensor",
             ));
         }
-        let s = dims[1] as usize;
+        let s = dims[1];
         if s % (2 * cp_size) != 0 {
             return Err(ComputeError::InvalidArgument(
                 "ZigZagRingAttentionCp requires sequence length S divisible by 2 * cp_size",
@@ -81,7 +81,7 @@ impl ZigZagRingAttentionCp {
     ) -> ComputeResult<DenseTensor> {
         let cp_size = rank_chunks.len();
         let dims = &rank_chunks[0].dims()[..rank_chunks[0].rank()];
-        let c = (dims[1] as usize) / 2;
+        let c = dims[1] / 2;
         let mut ordered: Vec<Option<DenseTensor>> = (0..2 * cp_size).map(|_| None).collect();
         for (r, chunk) in rank_chunks.iter().enumerate() {
             let (i0, i1) = Self::chunk_pair(r, cp_size);
@@ -105,10 +105,10 @@ impl ZigZagRingAttentionCp {
         let cp_size = self.mesh.dim_size_at(self.cp_axis);
         let dims = &q_chunks[0].dims()[..q_chunks[0].rank()];
         let (b, s_loc, h, d) = (
-            dims[0] as usize,
-            dims[1] as usize,
-            dims[2] as usize,
-            dims[3] as usize,
+            dims[0],
+            dims[1],
+            dims[2],
+            dims[3],
         );
         if s_loc % 2 != 0 {
             return Err(ComputeError::InvalidArgument(
@@ -274,10 +274,10 @@ impl HybridUlyssesRingCp {
         let u_size = self.mesh.dim_size_at(self.ulysses_axis);
         let dims = &q_chunks[0].dims()[..q_chunks[0].rank()];
         let (b, s_loc, h, d) = (
-            dims[0] as usize,
-            dims[1] as usize,
-            dims[2] as usize,
-            dims[3] as usize,
+            dims[0],
+            dims[1],
+            dims[2],
+            dims[3],
         );
         if h % u_size != 0 {
             return Err(ComputeError::InvalidArgument(
