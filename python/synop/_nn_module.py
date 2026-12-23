@@ -57,6 +57,20 @@ class Parameter:
     def shape(self) -> list[int]:
         return list(self._data.shape)
 
+    @property
+    def device(self) -> Any:
+        return self._data.device
+
+    def to(self, device: Any) -> "Parameter":
+        """Moves this parameter's tensor (and attached grad, if any) to `device`."""
+        self.set_data(self._data.to(device))
+        if self.grad is not None:
+            self.grad = self.grad.to(device)
+        return self
+
+    def cpu(self) -> "Parameter":
+        return self.to("cpu")
+
     def freeze(self) -> None:
         self.requires_grad = False
 
@@ -211,6 +225,15 @@ class Module:
         for p in self.parameters():
             p.unfreeze()
         return self
+
+    def to(self, device: Any) -> "Module":
+        """Moves all parameters in this module (recursively) to `device` (`"auto"`, `"cpu"`, `synop.Device`, etc.)."""
+        for p in self.parameters():
+            p.to(device)
+        return self
+
+    def cpu(self) -> "Module":
+        return self.to("cpu")
 
     def state_dict(self) -> dict[str, Tensor]:
         return {name: p.data for name, p in self.named_parameters()}

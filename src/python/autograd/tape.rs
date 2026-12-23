@@ -7,7 +7,7 @@ use synop_compute::{ComputeError, DenseTensor};
 
 use pyo3::prelude::*;
 
-use crate::python::{PyTensor, cpu_ctx};
+use crate::python::PyTensor;
 
 use super::{compute_err, parse_reduction};
 
@@ -88,8 +88,9 @@ pub struct PyTape {
 #[pymethods]
 impl PyTape {
     #[new]
-    fn new() -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+    #[pyo3(signature = (device=None))]
+    fn new(device: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let ctx = crate::python::ctx_for_py_device(device)?;
         Ok(Self {
             inner: Tape::new(ctx),
         })
@@ -544,13 +545,13 @@ impl PyTape {
         root: &PyTrackedTensor,
         grad_out: Option<&PyTensor>,
     ) -> PyResult<PyGradStore> {
-        let ctx = cpu_ctx()?;
+        let ctx = self.inner.ctx();
         let dy = match grad_out {
             Some(g) => g.inner.clone(),
             None => {
                 let shp = root.shape();
                 let numel = root.inner.data().numel();
-                DenseTensor::from_f32_slice(&ctx, &shp, &vec![1.0f32; numel])
+                DenseTensor::from_f32_slice(ctx, &shp, &vec![1.0f32; numel])
                     .map_err(compute_err)?
             }
         };
@@ -734,13 +735,13 @@ impl PyTape {
         root: &PyTrackedTensor,
         grad_out: Option<&PyTensor>,
     ) -> PyResult<(PyGradStore, Vec<PyCalculusNodeInfo>)> {
-        let ctx = cpu_ctx()?;
+        let ctx = self.inner.ctx();
         let dy = match grad_out {
             Some(g) => g.inner.clone(),
             None => {
                 let shp = root.shape();
                 let numel = root.inner.data().numel();
-                DenseTensor::from_f32_slice(&ctx, &shp, &vec![1.0f32; numel])
+                DenseTensor::from_f32_slice(ctx, &shp, &vec![1.0f32; numel])
                     .map_err(compute_err)?
             }
         };

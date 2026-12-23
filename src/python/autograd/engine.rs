@@ -11,7 +11,7 @@ use synop_math::{
 };
 use synop_compute::ComputeError;
 
-use crate::python::{PyTensor, cpu_ctx};
+use crate::python::PyTensor;
 
 use super::compute_err;
 use super::tape::{PyTape, PyTrackedTensor};
@@ -244,9 +244,12 @@ pub struct PyAnalysisEngine {
 #[pymethods]
 impl PyAnalysisEngine {
     #[new]
-    #[pyo3(signature = (policy=None))]
-    fn new(policy: Option<&PyGradPolicy>) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+    #[pyo3(signature = (policy=None, device=None))]
+    fn new(
+        policy: Option<&PyGradPolicy>,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let ctx = crate::python::ctx_for_py_device(device)?;
         let inner = match policy {
             Some(p) => AnalysisEngine::with_policy(ctx, p.inner.clone()),
             None => AnalysisEngine::new(ctx),

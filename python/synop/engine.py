@@ -67,8 +67,9 @@ class LossValue:
 class AnalysisEngineSession:
     """High-level controllable Analysis Engine backed directly by Rust `synop_math::AnalysisEngine`."""
 
-    def __init__(self, policy: GradPolicy | None = None) -> None:
-        self._rust = RustAnalysisEngine(policy)
+    def __init__(self, policy: GradPolicy | None = None, device: Any = None) -> None:
+        self._rust = RustAnalysisEngine(policy, device)
+        self._device = device
         self._tape: Any | None = None
         self._bindings: list[tuple[int, Any]] = []
         self._params: dict[int, Any] = {}
@@ -179,7 +180,7 @@ class AnalysisEngineSession:
                 continue
             param = self._params.get(pid)
             if param is not None and not param.requires_grad:
-                grad = Tensor.zeros(list(grad.shape))
+                grad = Tensor.zeros(list(grad.shape)).to(param.device)
                 gmap.set(pid, grad)
             for hook in self._param_hooks.get(pid, ()):
                 updated = hook(pid, grad)
@@ -477,6 +478,7 @@ def analysis_engine(
     use_grad_scaler: bool = False,
     init_loss_scale: float = 65536.0,
     policy: GradPolicy | None = None,
+    device: Any = None,
 ) -> Iterator[AnalysisEngineSession]:
     """Scoped context manager providing full control over the Rust `AnalysisEngine`."""
     pol = (
@@ -491,7 +493,7 @@ def analysis_engine(
             init_loss_scale=init_loss_scale,
         )
     )
-    session = AnalysisEngineSession(pol)
+    session = AnalysisEngineSession(pol, device=device)
     token = _ACTIVE_ENGINE.set(session)
     try:
         yield session

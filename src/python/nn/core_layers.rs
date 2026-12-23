@@ -59,7 +59,7 @@ impl PyLinear {
     }
 
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: self.inner.forward_infer(&ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }
@@ -138,7 +138,7 @@ impl PyRmsNorm {
     #[getter]
     fn eps(&self) -> f32 { self.inner.eps }
     fn forward(&self, x: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = crate::python::ctx_for_tensor(&x.inner)?;
         Ok(PyTensor { inner: self.inner.forward_infer(&ctx, &x.inner).map_err(compute_err)? })
     }
     fn __call__(&self, x: &PyTensor) -> PyResult<PyTensor> { self.forward(x) }

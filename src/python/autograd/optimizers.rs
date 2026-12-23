@@ -10,9 +10,18 @@ use synop_math::{
 };
 use synop_compute::DenseTensor;
 
-use crate::python::{PyTensor, cpu_ctx};
+use crate::python::{PyTensor, cpu_ctx, ctx_for_py_device, ctx_for_tensor};
 
 use super::{compute_err, step_optimizer};
+
+fn ctx_for_tensors(
+    ts: &[PyRef<'_, PyTensor>],
+) -> PyResult<std::sync::Arc<synop_compute::ComputeContext>> {
+    match ts.first() {
+        Some(t) => ctx_for_tensor(&t.inner),
+        None => cpu_ctx(),
+    }
+}
 
 // ============================================================================
 // Complete 12-Optimizer Suite + GradScaler + GradAccumulator + clip_grad_norm
@@ -36,7 +45,7 @@ impl PyAdamW {
         weight_decay: f32,
         amsgrad: bool,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = AdamWConfig { lr, beta1, beta2, eps, weight_decay };
         let inner = AdamW::new_ex(ctx, &refs, cfg, amsgrad, Vec::new()).map_err(compute_err)?;
@@ -76,7 +85,7 @@ impl PyAdam {
         weight_decay: f32,
         amsgrad: bool,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = AdamConfig { lr, beta1, beta2, eps, weight_decay, amsgrad };
         Ok(Self { inner: Adam::new(ctx, &refs, cfg).map_err(compute_err)? })
@@ -110,7 +119,7 @@ impl PySgd {
         weight_decay: f32,
         nesterov: bool,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = SgdConfig { lr, momentum, weight_decay, nesterov };
         Ok(Self { inner: Sgd::new(ctx, &refs, cfg).map_err(compute_err)? })
@@ -146,7 +155,7 @@ impl PyRmsprop {
         momentum: f32,
         centered: bool,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = RmspropConfig { lr, alpha, eps, weight_decay, momentum, centered };
         Ok(Self { inner: Rmsprop::new(ctx, &refs, cfg).map_err(compute_err)? })
@@ -180,7 +189,7 @@ impl PyAdagrad {
         weight_decay: f32,
         eps: f32,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = AdagradConfig { lr, lr_decay, weight_decay, eps };
         Ok(Self { inner: Adagrad::new(ctx, &refs, cfg).map_err(compute_err)? })
@@ -214,7 +223,7 @@ impl PyAdadelta {
         eps: f32,
         weight_decay: f32,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = AdadeltaConfig { lr, rho, eps, weight_decay };
         Ok(Self { inner: Adadelta::new(ctx, &refs, cfg).map_err(compute_err)? })
@@ -250,7 +259,7 @@ impl PyNAdam {
         weight_decay: f32,
         momentum_decay: f32,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = NAdamConfig { lr, beta1, beta2, eps, weight_decay, momentum_decay };
         Ok(Self { inner: NAdam::new(ctx, &refs, cfg).map_err(compute_err)? })
@@ -285,7 +294,7 @@ impl PyRAdam {
         eps: f32,
         weight_decay: f32,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = RAdamConfig { lr, beta1, beta2, eps, weight_decay };
         Ok(Self { inner: RAdam::new(ctx, &refs, cfg).map_err(compute_err)? })
@@ -319,7 +328,7 @@ impl PyLion {
         beta2: f32,
         weight_decay: f32,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = LionConfig { lr, beta1, beta2, weight_decay };
         Ok(Self { inner: Lion::new(ctx, &refs, cfg).map_err(compute_err)? })
@@ -354,7 +363,7 @@ impl PyAdafactor {
         clip_threshold: f32,
         weight_decay: f32,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let cfg = AdafactorConfig { lr, decay_rate, eps1, clip_threshold, weight_decay };
         Ok(Self { inner: Adafactor::new(ctx, &refs, cfg).map_err(compute_err)? })
@@ -433,7 +442,7 @@ impl PyMuon {
         if params.len() != grads.len() {
             return Err(PyValueError::new_err("params and grads length mismatch"));
         }
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let mut owned: Vec<DenseTensor> = params.iter().map(|p| p.inner.clone()).collect();
         let grefs: Vec<&DenseTensor> = grads.iter().map(|g| &g.inner).collect();
         {
@@ -534,7 +543,7 @@ impl PyGradScaler {
     fn skipped_steps(&self) -> usize { self.inner.skipped_steps }
 
     fn scale_grads(&self, grads: Vec<PyRef<'_, PyTensor>>) -> PyResult<Vec<PyTensor>> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&grads)?;
         let mut owned: Vec<DenseTensor> = grads.iter().map(|g| g.inner.clone()).collect();
         self.inner
             .scale_grads_inplace(&ctx, &mut owned)
@@ -550,7 +559,7 @@ impl PyGradScaler {
         params: Vec<PyRef<'_, PyTensor>>,
         grads: Vec<PyRef<'_, PyTensor>>,
     ) -> PyResult<(bool, Vec<PyTensor>)> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let mut p_owned: Vec<DenseTensor> = params.iter().map(|p| p.inner.clone()).collect();
         let mut g_owned: Vec<DenseTensor> = grads.iter().map(|g| g.inner.clone()).collect();
         let applied = {
@@ -602,7 +611,7 @@ impl PyGradAccumulator {
 
 #[pyfunction]
 pub(super) fn clip_grad_norm(grads: Vec<PyRef<'_, PyTensor>>, max_norm: f32) -> PyResult<(f32, Vec<PyTensor>)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensors(&grads)?;
     let mut owned: Vec<DenseTensor> = grads.iter().map(|g| g.inner.clone()).collect();
     let total_norm = rust_clip_grad_norm(&ctx, &mut owned, max_norm).map_err(compute_err)?;
     Ok((
@@ -634,7 +643,7 @@ impl PyAsyncGradOffloader {
         alpha: f32,
         ns_steps: usize,
     ) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensors(&params)?;
         let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
         let kind = match optimizer {
             "sgd" => OffloadOptimizerKind::Sgd {
@@ -732,9 +741,15 @@ pub struct PySam {
 #[pymethods]
 impl PySam {
     #[new]
-    #[pyo3(signature = (num_params, rho=0.05, adaptive=false, eps=1e-12))]
-    fn new(num_params: usize, rho: f32, adaptive: bool, eps: f32) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+    #[pyo3(signature = (num_params, rho=0.05, adaptive=false, eps=1e-12, device=None))]
+    fn new(
+        num_params: usize,
+        rho: f32,
+        adaptive: bool,
+        eps: f32,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let ctx = ctx_for_py_device(device)?;
         let cfg = SamConfig { rho, adaptive, eps };
         let inner = Sam::new(ctx, num_params, cfg).map_err(compute_err)?;
         Ok(Self { inner })

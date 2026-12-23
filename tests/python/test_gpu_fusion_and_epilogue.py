@@ -194,3 +194,49 @@ def test_device_resident_eager_chaining_and_bf16_epilogue() -> None:
         y_f32_ref = compute.matmul_epilogue(a_cpu, b_cpu, bias=bias_cpu, epilogue=epi)
         max_err = max(abs(r - g) for r, g in zip(y_f32_ref.tolist(), y_bf16.tolist()))
         assert max_err < 3e-2, f"BF16 epilogue={epi} max_err={max_err} too large"
+
+
+def test_device_resident_nn_sequential_training_loop() -> None:
+    """Full PyTorch-style `model.to("auto")` + `grad_engine(device="auto")` + `AdamW` training loop
+    executes entirely on the selected hardware backend (GPU on accelerator hosts, CPU otherwise)."""
+    from synop import nn, optim
+
+    x = synop.Tensor.from_list(
+        [0.5, -0.2, 0.8, 0.1, -0.3, 0.7, 0.2, 0.9, 0.1, 0.4, -0.5, 0.6],
+        [3, 4],
+    ).to("auto")
+    y = synop.Tensor.from_u32_list([0, 2, 1], [3]).to("auto")
+    target_dev = x.device
+
+    model = nn.Sequential(
+        nn.Linear(4, 8, seed=7),
+        nn.ReLU(),
+        nn.Linear(8, 3, seed=13),
+    ).to("auto")
+    for p in model.parameters():
+        assert p.device == target_dev
+
+    optimizer = optim.AdamW(model.parameters(), lr=0.05, weight_decay=0.0)
+    losses: list[float] = []
+    with synop.grad_engine(clip_max_norm=5.0, non_finite="reject", device="auto") as eng:
+        for _ in range(8):
+            optimizer.zero_grad()
+            logits = model(x)
+            loss = nn.functional.cross_entropy(logits, y)
+            losses.append(loss.item())
+            loss.backward()
+            res = optimizer.step()
+            assert res["status"] == "applied"
+            assert res["grad_norm"] > 0.0
+        assert eng.step_count == 8
+        assert eng.skipped_non_finite == 0
+
+    assert losses[-1] < losses[0], f"expected loss drop on {target_dev}: {losses[0]} -> {losses[-1]}"
+    for p in model.parameters():
+        assert p.device == target_dev
+
+    # Inference on same device with zero host round-trip
+    with synop.no_grad():
+        pred = model(x)
+        assert pred.device == target_dev
+        assert pred.shape == [3, 3]
