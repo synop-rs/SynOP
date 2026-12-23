@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod algebra;
+pub mod algebra_engine;
 pub mod analysis;
 pub mod calculus;
 pub mod engine;
@@ -19,6 +20,7 @@ pub mod scheduler;
 pub mod tape;
 
 pub use algebra::{ModRing, PrimeField, SE3, SO3};
+pub use algebra_engine::{AlgebraEngine, CompositionReport, EquivarianceReport, MorphismSpec};
 pub use analysis::{Domain, Manifold, Measure, NormKind, SpaceSpec, vector_distance, vector_norm};
 pub use calculus::{QuadratureRule, quadrature_nodes_weights};
 pub use geometry::{

@@ -9,6 +9,7 @@ from synop import (
     audio,
     autograd,
     compute,
+    controller,
     dist,
     dtype,
     engine,
@@ -30,7 +31,9 @@ from synop import (
     translate,
     vision,
 )
+from synop.algebra import AlgebraEngine, MorphismSpec
 from synop.analysis import Domain, Manifold, SpaceSpec
+from synop.controller import TensorController
 from synop.engine import (
     AnalysisEngineSession,
     CalculusEngineSession,
@@ -99,7 +102,11 @@ __all__ = [
     "abi_version",
     "core_op_count",
     "algebra",
+    "AlgebraEngine",
+    "MorphismSpec",
     "analysis",
+    "controller",
+    "TensorController",
     "geometry",
     "Domain",
     "Manifold",

@@ -29,7 +29,8 @@ use schedulers_ad::{
 };
 
 pub use algebra_geo::{
-    PyMetricTensor, PyModRing, PyPrimeField, PySE3, PySO3, PySpaceSpec, py_wedge_product,
+    PyMetricTensor, PyModRing, PyMorphismSpec, PyPrimeField, PySE3, PySO3, PySpaceSpec,
+    py_fold_se3_chain, py_fold_so3_chain, py_verify_composition, py_wedge_product,
 };
 pub use analysis::{PyDomain, PyManifold, py_vector_distance, py_vector_norm};
 pub use engine::{
@@ -90,6 +91,10 @@ pub fn register_autograd_module(py: Python<'_>, parent: &Bound<'_, PyModule>) ->
     m.add_class::<PySE3>()?;
     m.add_class::<PyMetricTensor>()?;
     m.add_class::<PySpaceSpec>()?;
+    m.add_class::<PyMorphismSpec>()?;
+    m.add_function(wrap_pyfunction!(py_verify_composition, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_fold_so3_chain, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_fold_se3_chain, &m)?)?;
     m.add_function(wrap_pyfunction!(py_wedge_product, &m)?)?;
     m.add_class::<PyDomain>()?;
     m.add_class::<PyManifold>()?;

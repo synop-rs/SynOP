@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-23T05:31:28Z",
+  "generated_utc": "2026-12-23T05:51:27Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -34,10 +34,10 @@
       "C# / .NET / Unity (netstandard2.1 + IL2CPP)",
       "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop"
     ],
-    "multi_lang_commands_and_symbols": 8858,
+    "multi_lang_commands_and_symbols": 8863,
     "symbols_by_language": {
       "cli": 19,
-      "rust": 1878,
+      "rust": 1883,
       "python": 984,
       "ts": 973,
       "cpp": 503,

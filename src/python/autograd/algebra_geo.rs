@@ -2,8 +2,12 @@
 //! Layer 2 Geometry (`MetricTensor`, `wedge_product`), and `SpaceSpec`.
 
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
-use synop_autograd::{ModRing, PrimeField, SE3, SO3, SpaceSpec, MetricTensor, wedge_product};
+use synop_autograd::{
+    AlgebraEngine, MetricTensor, ModRing, MorphismSpec, PrimeField, SE3, SO3, SpaceSpec,
+    wedge_product,
+};
 
 use super::analysis::{PyDomain, PyManifold};
 use super::compute_err;
@@ -207,5 +211,56 @@ impl PySpaceSpec {
 
     fn __repr__(&self) -> String {
         format!("{:?}", self.inner)
+    }
+}
+
+#[pyclass(name = "MorphismSpec")]
+#[derive(Clone)]
+pub struct PyMorphismSpec {
+    inner: MorphismSpec,
+}
+
+#[pymethods]
+impl PyMorphismSpec {
+    #[new]
+    fn new(name: String, input_space: &PySpaceSpec, output_space: &PySpaceSpec) -> Self {
+        Self {
+            inner: MorphismSpec::new(name, input_space.inner.clone(), output_space.inner.clone()),
+        }
+    }
+
+    #[getter]
+    fn name(&self) -> &str {
+        &self.inner.name
+    }
+}
+
+#[pyfunction]
+pub fn py_verify_composition<'py>(
+    py: Python<'py>,
+    chain: Vec<PyRef<'_, PyMorphismSpec>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let specs: Vec<MorphismSpec> = chain.iter().map(|s| s.inner.clone()).collect();
+    let rep = AlgebraEngine::verify_composition(&specs);
+    let d = PyDict::new(py);
+    d.set_item("valid", rep.valid)?;
+    d.set_item("mismatch_index", rep.mismatch_index)?;
+    d.set_item("detail", rep.detail)?;
+    Ok(d)
+}
+
+#[pyfunction]
+pub fn py_fold_so3_chain(rotations: Vec<PyRef<'_, PySO3>>) -> PySO3 {
+    let rs: Vec<SO3> = rotations.iter().map(|r| r.inner).collect();
+    PySO3 {
+        inner: AlgebraEngine::fold_so3_chain(&rs),
+    }
+}
+
+#[pyfunction]
+pub fn py_fold_se3_chain(transforms: Vec<PyRef<'_, PySE3>>) -> PySE3 {
+    let ts: Vec<SE3> = transforms.iter().map(|t| t.inner).collect();
+    PySE3 {
+        inner: AlgebraEngine::fold_se3_chain(&ts),
     }
 }
