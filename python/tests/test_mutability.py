@@ -136,9 +136,31 @@ def test_scoped_assign_1to1_parity_with_rust_and_zero_div_guard() -> None:
     opt = optim.AdamW(layer.parameters(), lr=0.1, weight_decay=0.0)
     x = synop.Tensor.from_list([1.0, -1.0, 0.5, 0.5], [2, 2])
     target = synop.Tensor.from_list([0.5, -0.5, 0.25, -0.25], [2, 2])
-    with synop.analysis_engine():
+    # 1. Plain function WITHOUT @synop.analytic: analysis is OFF (pure Tensor, zero Tape tracking)
+    def plain_add(a, b):
+        return nn.functional.add(a, b)
+
+    t1 = synop.Tensor.from_list([1.0, 2.0], [2])
+    t2 = synop.Tensor.from_list([3.0, 4.0], [2])
+    plain_out = plain_add(t1, t2)
+    assert isinstance(plain_out, synop.Tensor)
+    assert plain_out.tolist() == pytest.approx([4.0, 6.0], abs=1e-5)
+
+    # 2. Standalone function WITH @synop.analytic: AnalysisEngine & Differential turn ON automatically
+    layer = nn.Linear(2, 2, bias=True, seed=7)
+    opt = optim.AdamW(layer.parameters(), lr=0.1, weight_decay=0.0)
+    x = synop.Tensor.from_list([1.0, -1.0, 0.5, 0.5], [2, 2])
+    target = synop.Tensor.from_list([0.5, -0.5, 0.25, -0.25], [2, 2])
+
+    @synop.analytic
+    def train_one_step():
         opt.zero_grad()
         out = Access(layer(x)) / 2.0
         loss = nn.functional.mse_loss(out, target)
         loss.backward()
-        assert opt.step()["status"] == "applied"
+        diff = layer.weight_param.differential
+        assert isinstance(diff, synop.Differential)
+        assert diff.vjp is not None and diff.order == 1 and diff.tag == "vjp"
+        return opt.step()
+
+    assert train_one_step()["status"] == "applied"

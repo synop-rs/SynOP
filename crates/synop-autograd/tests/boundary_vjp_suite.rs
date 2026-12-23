@@ -67,7 +67,10 @@ fn boundary_leibniz_child_integral_parent_differentiation() {
 
     let (_loss, loss_id) = parent_tape.mse_loss(&ty, &target_t).expect("mse");
     let grads = parent_tape.backward_from_loss(loss_id).expect("backward");
-    let dx = grads.get(&tx).expect("dx").to_f32_vec(&ctx).expect("vec");
+    let diff = grads.differential(&tx).expect("Differential from GradStore");
+    assert_eq!(diff.order(), 1);
+    assert_eq!(diff.tag(), "vjp");
+    let dx = diff.vjp().expect("dx").to_f32_vec(&ctx).expect("vec");
 
     // Analytic: L = (1/4) Σ (x_i - target_i)^2  =>  ∂L/∂x_i = 0.5 * (x_i - target_i)
     let expected: Vec<f32> = x_vals

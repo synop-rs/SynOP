@@ -39,6 +39,15 @@ class Parameter:
     def data(self) -> Tensor:
         return self._data
 
+    @property
+    def differential(self) -> Any:
+        """Returns a first-class `Differential` wrapping this parameter's reverse-mode VJP, or None."""
+        if self.grad is None:
+            return None
+        from synop.analysis import Differential
+
+        return Differential(vjp=self.grad, order=1, tag="vjp")
+
     def set_data(self, tensor: Tensor) -> None:
         self._data = tensor
         if self._on_update is not None:

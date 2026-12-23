@@ -33,7 +33,7 @@ from synop import (
     vision,
 )
 from synop.algebra import AlgebraEngine, MorphismSpec
-from synop.analysis import Domain, Manifold, SpaceSpec
+from synop.analysis import Differential, Domain, Manifold, SpaceSpec, analytic
 from synop.controller import TensorController
 from synop.mutability import Access, MutKey, MutabilityError, MutableAccess, mut_region
 from synop.engine import (
@@ -119,6 +119,8 @@ __all__ = [
     "Domain",
     "Manifold",
     "SpaceSpec",
+    "Differential",
+    "analytic",
     "audio",
     "autograd",
     "compute",
