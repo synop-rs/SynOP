@@ -47,6 +47,19 @@ pub enum CodegenTarget {
 }
 
 impl CodegenTarget {
+    /// Returns the default runtime-compilable GPU/accelerator [`CodegenTarget`] for a [`DeviceKind`],
+    /// or `None` for CPU / non-JIT targets.
+    pub const fn default_for_device(kind: DeviceKind) -> Option<Self> {
+        match kind {
+            DeviceKind::CUDA => Some(Self::CudaC { sm_arch: 89 }),
+            DeviceKind::ROCM => Some(Self::RocmHip),
+            DeviceKind::METAL => Some(Self::MetalMsl),
+            DeviceKind::VULKAN => Some(Self::VulkanSpirv),
+            DeviceKind::WEBGPU => Some(Self::WebGpuWgsl),
+            _ => None,
+        }
+    }
+
     pub const fn device_kind(self) -> DeviceKind {
         match self {
             Self::X86_64Avx2Wx | Self::PortableC99 => DeviceKind::CPU,
@@ -399,23 +412,27 @@ impl CodegenRegistry {
     }
 }
 
-type CudaFusedCacheEntry = (Arc<dyn synop_hal::CompiledKernel>, TileScheduleSpec);
-static CUDA_FUSED_CACHE: OnceLock<RwLock<HashMap<(u64, u32), CudaFusedCacheEntry>>> =
+type DeviceFusedCacheEntry = (Arc<dyn synop_hal::CompiledKernel>, TileScheduleSpec);
+static DEVICE_FUSED_CACHE: OnceLock<RwLock<HashMap<(u64, u32, u32), DeviceFusedCacheEntry>>> =
     OnceLock::new();
 
-/// Pre-compiles a [`FusedRegionIr`] into a cached CUDA NVRTC kernel on `ctx`.
-/// Identical structural fingerprints across layers share a single compiled kernel (0 string alloc on hit!).
-pub fn precompile_cuda_fused_region(
+/// Device-agnostic pre-compilation of a [`FusedRegionIr`] into a cached hardware kernel
+/// (CUDA NVRTC, ROCm HIPRTC, Metal MSL, Vulkan SPIR-V, WebGPU WGSL) keyed by
+/// `(structural_fingerprint, device_kind, device_id)` with zero allocations on cache hits.
+pub fn precompile_device_fused_region(
     ctx: &synop_compute::ComputeContext,
     region: &FusedRegionIr,
-) -> ComputeResult<CudaFusedCacheEntry> {
-    let key = (region.structural_fingerprint(), ctx.device().handle().id.0);
-    let cache = CUDA_FUSED_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+) -> ComputeResult<DeviceFusedCacheEntry> {
+    let handle = ctx.device().handle();
+    let target = CodegenTarget::default_for_device(handle.kind).ok_or(
+        ComputeError::InvalidArgument("precompile_device_fused_region: unsupported DeviceKind"),
+    )?;
+    let key = (region.structural_fingerprint(), handle.kind.0, handle.id.0);
+    let cache = DEVICE_FUSED_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
     if let Some(hit) = cache.read().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return Ok(hit.clone());
     }
-    let artifact =
-        CodegenRegistry::global().emit(region, CodegenTarget::CudaC { sm_arch: 89 }, None)?;
+    let artifact = CodegenRegistry::global().emit(region, target, None)?;
     let max_args = (region.external_inputs.len() + region.num_outputs + 2).min(255) as u8;
     let spec = artifact.as_kernel_spec(max_args);
     let compiled: Arc<dyn synop_hal::CompiledKernel> = Arc::from(ctx.device().compile_kernel(&spec)?);
@@ -427,9 +444,9 @@ pub fn precompile_cuda_fused_region(
     Ok(entry)
 }
 
-/// Executes an arbitrary [`FusedRegionIr`] directly on CUDA GPU via auto-generated NVRTC kernel
-/// (0 intermediate VRAM tensors, 1 fused GPU kernel launch!).
-pub fn execute_cuda_fused_region(
+/// Device-agnostic execution of an arbitrary [`FusedRegionIr`] via its auto-generated hardware
+/// kernel (0 intermediate VRAM tensors, 1 fused device kernel launch).
+pub fn execute_device_fused_region(
     ctx: &synop_compute::ComputeContext,
     region: &FusedRegionIr,
     inputs: &[&synop_compute::DenseTensor],
@@ -437,10 +454,10 @@ pub fn execute_cuda_fused_region(
 ) -> ComputeResult<()> {
     if inputs.len() != region.external_inputs.len() || outputs.len() != region.num_outputs {
         return Err(ComputeError::InvalidArgument(
-            "execute_cuda_fused_region: input/output arity mismatch",
+            "execute_device_fused_region: input/output arity mismatch",
         ));
     }
-    let (kern, schedule) = precompile_cuda_fused_region(ctx, region)?;
+    let (kern, schedule) = precompile_device_fused_region(ctx, region)?;
     let block = schedule.block_threads.clamp(32, 1024);
     let (dim0, dim1, grid) = match region.kind {
         FusedRegionKind::Elementwise1D { total_elems } => (
@@ -449,7 +466,9 @@ pub fn execute_cuda_fused_region(
             (total_elems as u32).div_ceil(block).max(1),
         ),
         FusedRegionKind::Elementwise2D { rows, cols }
-        | FusedRegionKind::RowRmsNormFused { rows, cols } => (rows as u64, cols as u64, (rows as u32).max(1)),
+        | FusedRegionKind::RowRmsNormFused { rows, cols } => {
+            (rows as u64, cols as u64, (rows as u32).max(1))
+        }
     };
 
     let mut bufs: Vec<&dyn synop_hal::DeviceBuffer> =
@@ -469,4 +488,22 @@ pub fn execute_cuda_fused_region(
     ctx.device()
         .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
     Ok(())
+}
+
+/// Backward-compatible alias for [`precompile_device_fused_region`].
+pub fn precompile_cuda_fused_region(
+    ctx: &synop_compute::ComputeContext,
+    region: &FusedRegionIr,
+) -> ComputeResult<DeviceFusedCacheEntry> {
+    precompile_device_fused_region(ctx, region)
+}
+
+/// Backward-compatible alias for [`execute_device_fused_region`].
+pub fn execute_cuda_fused_region(
+    ctx: &synop_compute::ComputeContext,
+    region: &FusedRegionIr,
+    inputs: &[&synop_compute::DenseTensor],
+    outputs: &[&synop_compute::DenseTensor],
+) -> ComputeResult<()> {
+    execute_device_fused_region(ctx, region, inputs, outputs)
 }

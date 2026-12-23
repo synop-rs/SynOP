@@ -7,9 +7,10 @@ use std::sync::{Arc, RwLock};
 
 use synop_dtype::{validate_slice_f32, NonFiniteError};
 use synop_hal::{
-    CompiledKernel, CpuDevice, CudaBlasService, CudaDevice, CudaFftService, CudaQuantGemvEngine,
-    CudaVmmService, DeviceHandle, DeviceKind, ExecutionContext, ExecutionStream, HalError,
-    HardwareDevice, KernelSpec, StreamLeaseKind, StreamPriority, enumerate_all_devices,
+    BlasEpilogueService, CompiledKernel, CpuDevice, CudaBlasService, CudaDevice, CudaFftService,
+    CudaGraphService, CudaQuantGemvEngine, CudaVmmService, DeviceHandle, DeviceKind,
+    ExecutionContext, ExecutionStream, GraphCaptureService, HalError, HardwareDevice, KernelSpec,
+    StreamLeaseKind, StreamPriority, enumerate_all_devices,
 };
 use synop_opschema::OpSchemaError;
 
@@ -365,16 +366,39 @@ impl ComputeContext {
     pub fn cuda(cuda_dev: Arc<CudaDevice>, blas_workspace_bytes: usize) -> ComputeResult<Arc<Self>> {
         let cuda_blas = CudaBlasService::new(&cuda_dev, blas_workspace_bytes)?;
         let cuda_fft = CudaFftService::new(&cuda_dev).ok().flatten();
+        let cuda_graph = CudaGraphService::new(&cuda_dev);
         let dev: Arc<dyn HardwareDevice> = Arc::clone(&cuda_dev) as Arc<dyn HardwareDevice>;
         let mut services = ServiceInitMap::new();
         services.insert(cuda_dev);
         if let Some(blas) = cuda_blas {
+            let epi: Arc<dyn BlasEpilogueService> = Arc::clone(&blas) as Arc<dyn BlasEpilogueService>;
+            services.insert(Arc::new(epi));
             services.insert(blas);
         }
         if let Some(fft) = cuda_fft {
             services.insert(fft);
         }
+        let cap: Arc<dyn GraphCaptureService> =
+            Arc::clone(&cuda_graph) as Arc<dyn GraphCaptureService>;
+        services.insert(Arc::new(cap));
+        services.insert(cuda_graph);
         Self::from_device_with_services(dev, StreamPriority::High, services)
+    }
+
+    /// Returns the device-agnostic hardware BLAS epilogue service (`cuBLASLt`, `rocBLASLt`,
+    /// `MPSGraph`, etc.) if registered on this context.
+    #[inline]
+    pub fn blas_epilogue_service(&self) -> Option<&Arc<dyn BlasEpilogueService>> {
+        self.service_ref::<Arc<dyn BlasEpilogueService>>()
+            .map(|slot| slot.as_ref())
+    }
+
+    /// Returns the device-agnostic stream-capture service (`CUDA Graph`, `HIP Graph`,
+    /// `Metal CommandBuffer`, etc.) if registered on this context.
+    #[inline]
+    pub fn graph_capture_service(&self) -> Option<&Arc<dyn GraphCaptureService>> {
+        self.service_ref::<Arc<dyn GraphCaptureService>>()
+            .map(|slot| slot.as_ref())
     }
 
     /// Probes every available hardware device across CPU, CUDA, ROCm, Metal, Vulkan, TPU (PJRT),

@@ -4,8 +4,9 @@ pub mod device;
 pub mod types;
 
 pub use device::{
-    CompiledKernel, CopyEndpoint, DeviceBufMut, DeviceBufRef, DeviceBuffer, DeviceExtensionSet,
-    ExecutionStream, HardwareDevice, KernelArgs, KernelSpec, LaunchGrid, MemoryCopyKind,
+    BlasEpilogueService, CapturedGraphExec, CompiledKernel, CopyEndpoint, DeviceBufMut,
+    DeviceBufRef, DeviceBuffer, DeviceExtensionSet, ExecutionStream, GemmEpilogue,
+    GraphCaptureService, HardwareDevice, KernelArgs, KernelSpec, LaunchGrid, MemoryCopyKind,
 };
 pub use types::{
     AllocHint, DeviceAddr, DeviceBacking, DeviceCapabilitiesSummary, DeviceCapabilitiesTable,

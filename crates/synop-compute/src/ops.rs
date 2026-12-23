@@ -860,8 +860,9 @@ pub enum MatmulEpilogue {
     Gelu,
 }
 
-/// Fused Linear + Bias + Activation in a SINGLE hardware cuBLASLt kernel on CUDA GPU
-/// (`CUBLASLT_EPILOGUE_BIAS` / `RELU_BIAS` / `GELU_BIAS`), with portable CPU fallback.
+/// Fused Linear + Bias + Activation in a single hardware BLAS epilogue kernel when the active
+/// device registers a [`synop_hal::BlasEpilogueService`] (e.g., cuBLASLt / rocBLASLt / MPSGraph),
+/// with portable device-agnostic fallback (`matmul -> add_bias -> activation`) on all other targets.
 pub fn matmul_epilogue(
     ctx: &ComputeContext,
     a: &DenseTensor,
@@ -870,13 +871,12 @@ pub fn matmul_epilogue(
     bias: Option<&DenseTensor>,
     epilogue: MatmulEpilogue,
 ) -> ComputeResult<DenseTensor> {
-    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
-        && b.rank() == 2
+    if b.rank() == 2
         && a.rank() >= 2
         && a.dtype() == ScalarDType::F32
         && b.dtype() == ScalarDType::F32
     {
-        if let Some(blas) = ctx.cuda_blas() {
+        if let Some(blas) = ctx.blas_epilogue_service() {
             let k = a.dims()[a.rank() - 1];
             let (bk, n) = if transpose_b {
                 (b.dims()[1], b.dims()[0])
@@ -897,13 +897,13 @@ pub fn matmul_epilogue(
             let mut out_dims: Vec<i64> = (0..a.rank() - 1).map(|i| a.dims()[i] as i64).collect();
             out_dims.push(n as i64);
             let out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
-            let cu_epi = match (epilogue, bias.is_some()) {
-                (MatmulEpilogue::None, false) => synop_hal::CublasLtEpilogue::Default,
-                (MatmulEpilogue::None, true) => synop_hal::CublasLtEpilogue::Bias,
-                (MatmulEpilogue::Relu, false) => synop_hal::CublasLtEpilogue::Relu,
-                (MatmulEpilogue::Relu, true) => synop_hal::CublasLtEpilogue::ReluBias,
-                (MatmulEpilogue::Gelu, false) => synop_hal::CublasLtEpilogue::Gelu,
-                (MatmulEpilogue::Gelu, true) => synop_hal::CublasLtEpilogue::GeluBias,
+            let hw_epi = match (epilogue, bias.is_some()) {
+                (MatmulEpilogue::None, false) => synop_hal::GemmEpilogue::Default,
+                (MatmulEpilogue::None, true) => synop_hal::GemmEpilogue::Bias,
+                (MatmulEpilogue::Relu, false) => synop_hal::GemmEpilogue::Relu,
+                (MatmulEpilogue::Relu, true) => synop_hal::GemmEpilogue::ReluBias,
+                (MatmulEpilogue::Gelu, false) => synop_hal::GemmEpilogue::Gelu,
+                (MatmulEpilogue::Gelu, true) => synop_hal::GemmEpilogue::GeluBias,
             };
             blas.gemm_row_major_epilogue(
                 ctx.stream().as_ref(),
@@ -921,7 +921,7 @@ pub fn matmul_epilogue(
                 b.buffer(),
                 0.0,
                 out.buffer(),
-                cu_epi,
+                hw_epi,
                 bias.map(|t| t.buffer()),
             )?;
             return Ok(out);

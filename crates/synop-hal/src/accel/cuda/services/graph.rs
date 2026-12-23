@@ -148,3 +148,24 @@ impl CudaGraphService {
         })
     }
 }
+
+impl crate::core::CapturedGraphExec for CudaGraphExec {
+    fn replay_count(&self) -> u64 {
+        CudaGraphExec::replay_count(self)
+    }
+
+    fn launch_on(&self, stream: &dyn ExecutionStream) -> HalResult<()> {
+        CudaGraphExec::launch_on(self, stream)
+    }
+}
+
+impl crate::core::GraphCaptureService for CudaGraphService {
+    fn capture_stream(
+        &self,
+        stream: &dyn ExecutionStream,
+        record_fn: &mut dyn FnMut() -> HalResult<()>,
+    ) -> HalResult<Box<dyn crate::core::CapturedGraphExec>> {
+        let exec = self.capture(stream, record_fn)?;
+        Ok(Box::new(exec))
+    }
+}

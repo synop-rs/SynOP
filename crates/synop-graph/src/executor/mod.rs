@@ -8,7 +8,7 @@ use std::sync::Arc;
 use synop_compute::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, DomainRoute, shared_cpu_bridge_ctx,
 };
-use synop_hal::{CopyEndpoint, CudaDevice, CudaGraphExec, CudaGraphService};
+use synop_hal::{CapturedGraphExec, CopyEndpoint};
 
 use crate::alias_guard_aot::PointsToAliasDb;
 use crate::backend_compiler::{GraphBackendRegistry, resolve_graph_domain_route};
@@ -49,7 +49,7 @@ pub struct GraphExecutor {
     slot_buffers: Vec<DenseTensor>,
     output_buffers: Vec<DenseTensor>,
     in_graph_adamw: Option<InGraphAdamWState>,
-    cuda_graph: Option<CudaGraphExec>,
+    captured_graph: Option<Box<dyn CapturedGraphExec>>,
     /// Cached CPU bridge executor for OOT/HostBridged devices (1x graph-level bridge, 0 per-op ping-pong!).
     host_bridge: Option<Box<GraphExecutor>>,
     /// Whether `IrOp::FusedRegion` executes via native x86_64 AVX2+FMA W^X JIT when available.
@@ -123,10 +123,12 @@ impl GraphExecutor {
                     jit_kernel_infos.push(info);
                 }
             }
-        } else if enable_native_jit && ctx.device_kind() == synop_hal::DeviceKind::CUDA {
+        } else if enable_native_jit
+            && crate::codegen::CodegenTarget::default_for_device(ctx.device_kind()).is_some()
+        {
             for &nidx in &live_nodes {
                 if let IrOp::FusedRegion { ref region } = graph.nodes[nidx].op {
-                    let _ = crate::codegen::precompile_cuda_fused_region(&ctx, region)?;
+                    let _ = crate::codegen::precompile_device_fused_region(&ctx, region)?;
                 }
             }
         }
@@ -179,7 +181,7 @@ impl GraphExecutor {
             slot_buffers,
             output_buffers,
             in_graph_adamw: None,
-            cuda_graph: None,
+            captured_graph: None,
             host_bridge,
             native_jit_enabled: enable_native_jit,
             jit_parallel: true,
@@ -281,8 +283,12 @@ impl GraphExecutor {
         self.live_nodes.len()
     }
 
+    pub fn graph_replays(&self) -> u64 {
+        self.captured_graph.as_ref().map(|g| g.replay_count()).unwrap_or(0)
+    }
+
     pub fn cuda_graph_replays(&self) -> u64 {
-        self.cuda_graph.as_ref().map(|g| g.replay_count()).unwrap_or(0)
+        self.graph_replays()
     }
 
     pub fn param_refs(&self) -> Vec<&DenseTensor> {
@@ -372,20 +378,8 @@ impl GraphExecutor {
     }
 
     /// Device-agnostic graph capture entry point: warms up kernels and captures the compiled
-    /// execution plan on whichever hardware backend supports graph capture.
+    /// execution plan into a reusable [`CapturedGraphExec`] via [`synop_hal::GraphCaptureService`].
     pub fn capture_graph(&mut self) -> ComputeResult<()> {
-        self.capture_cuda_graph()
-    }
-
-    /// Device-agnostic single-launch replay for a graph captured via [`Self::capture_graph`].
-    pub fn replay_graph(&self) -> ComputeResult<()> {
-        self.replay_cuda_graph()
-    }
-
-    /// Warms up all kernels + cuBLASLt heuristics on the CUDA stream, then captures the entire
-    /// fused execution plan (including in-graph `AdamW` if enabled!) into an executable
-    /// [`CudaGraphExec`] via `synop-hal::CudaGraphService`.
-    pub fn capture_cuda_graph(&mut self) -> ComputeResult<()> {
         let backend = GraphBackendRegistry::global().get(self.ctx.device_kind())?;
         if !backend.supports_graph_capture() {
             return Err(ComputeError::InvalidArgument(
@@ -394,46 +388,54 @@ impl GraphExecutor {
         }
         // Warmup forward+backward kernels without mutating weights.
         self.execute_inner(false)?;
-        // Pre-compile in-graph optimizer NVRTC kernels using zero-effect dummy buffers if enabled.
+        // Pre-compile in-graph optimizer kernels using zero-effect dummy buffers if enabled.
         if self.in_graph_adamw.is_some() {
             let dummy_u = DenseTensor::from_u32_slice(&self.ctx, &[1], &[0u32])?;
             let dummy_f = DenseTensor::zeros_f32(&self.ctx, &[1])?;
             inc_u32_into(&self.ctx, &dummy_u)?;
-            adamw_in_graph_into(&self.ctx, &dummy_f, &dummy_f, &dummy_f, &dummy_f, &dummy_u, 1, 0.0, 0.9, 0.999, 1e-8, 0.0)?;
+            adamw_in_graph_into(
+                &self.ctx, &dummy_f, &dummy_f, &dummy_f, &dummy_f, &dummy_u, 1, 0.0, 0.9, 0.999,
+                1e-8, 0.0,
+            )?;
         }
         self.ctx.synchronize()?;
 
-        // Cache CudaGraphService once per ComputeContext in Layer 1's open ServiceMap!
-        let svc = self.ctx.get_or_init_service::<CudaGraphService, _>(|c| {
-            let cuda_dev = c
-                .service::<CudaDevice>()
-                .ok_or(ComputeError::InvalidArgument(
-                    "capture_cuda_graph requires CudaDevice service in ComputeContext",
-                ))?;
-            Ok(CudaGraphService::new(&cuda_dev))
-        })?;
-        let exec = svc.capture(self.ctx.stream().as_ref(), || {
+        let svc = self.ctx.graph_capture_service().ok_or(
+            ComputeError::InvalidArgument(
+                "capture_graph requires a GraphCaptureService registered in ComputeContext",
+            ),
+        )?;
+        let exec = svc.capture_stream(self.ctx.stream().as_ref(), &mut || {
             self.execute_inner(true).map_err(|e| match e {
                 ComputeError::Hal(he) => he,
                 _ => synop_hal::HalError::InvalidArgument {
-                    op: "GraphExecutor::capture_cuda_graph",
-                    reason: "graph execution failed during CUDA stream capture",
+                    op: "GraphExecutor::capture_graph",
+                    reason: "graph execution failed during stream capture",
                 },
             })
         })?;
-        self.cuda_graph = Some(exec);
+        self.captured_graph = Some(exec);
         Ok(())
     }
 
-    /// Replays the entire captured fused graph (inference OR full fwd+remat+bwd!) in a
-    /// **single `cuGraphLaunch`** call!
-    pub fn replay_cuda_graph(&self) -> ComputeResult<()> {
+    /// Device-agnostic single-launch replay for a graph captured via [`Self::capture_graph`].
+    pub fn replay_graph(&self) -> ComputeResult<()> {
         let exec = self
-            .cuda_graph
+            .captured_graph
             .as_ref()
-            .ok_or(ComputeError::InvalidArgument("CUDA graph not yet captured"))?;
+            .ok_or(ComputeError::InvalidArgument("execution graph not yet captured"))?;
         exec.launch_on(self.ctx.stream().as_ref())?;
         Ok(())
+    }
+
+    /// Backward-compatible alias for [`Self::capture_graph`].
+    pub fn capture_cuda_graph(&mut self) -> ComputeResult<()> {
+        self.capture_graph()
+    }
+
+    /// Backward-compatible alias for [`Self::replay_graph`].
+    pub fn replay_cuda_graph(&self) -> ComputeResult<()> {
+        self.replay_graph()
     }
 
     fn execute_fused_region(
@@ -449,8 +451,8 @@ impl GraphExecutor {
         for &vid in outputs {
             out_tensors.push(self.resolve_tensor(vid)?);
         }
-        if self.ctx.device_kind() == synop_hal::DeviceKind::CUDA {
-            crate::codegen::execute_cuda_fused_region(&self.ctx, region, &in_tensors, &out_tensors)?;
+        if crate::codegen::CodegenTarget::default_for_device(self.ctx.device_kind()).is_some() {
+            crate::codegen::execute_device_fused_region(&self.ctx, region, &in_tensors, &out_tensors)?;
         } else if self.native_jit_enabled {
             CpuJitKernelCache::global().execute_region(
                 &self.ctx,

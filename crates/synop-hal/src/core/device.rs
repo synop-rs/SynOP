@@ -513,6 +513,57 @@ pub trait HardwareDevice: Send + Sync + 'static {
     }
 }
 
+/// Hardware-agnostic GEMM epilogue fusion mode (`D = epilogue(alpha * op(A) @ op(B) + bias)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GemmEpilogue {
+    Default,
+    Relu,
+    Bias,
+    ReluBias,
+    Gelu,
+    GeluBias,
+}
+
+/// Device-agnostic hardware BLAS epilogue service (implemented by cuBLASLt, rocBLASLt, MPSGraph, etc.).
+pub trait BlasEpilogueService: Send + Sync {
+    #[allow(clippy::too_many_arguments)]
+    fn gemm_row_major_epilogue(
+        &self,
+        stream: &dyn ExecutionStream,
+        m: usize,
+        n: usize,
+        k: usize,
+        a_dtype: synop_dtype::ScalarDType,
+        b_dtype: synop_dtype::ScalarDType,
+        c_dtype: synop_dtype::ScalarDType,
+        transpose_a: bool,
+        transpose_b: bool,
+        allow_tf32: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        b: &dyn DeviceBuffer,
+        beta: f32,
+        c: &dyn DeviceBuffer,
+        epilogue: GemmEpilogue,
+        bias: Option<&dyn DeviceBuffer>,
+    ) -> HalResult<()>;
+}
+
+/// Device-agnostic handle to a captured single-launch execution graph (CUDA Graph, HIP Graph, Metal CB, etc.).
+pub trait CapturedGraphExec: Send + Sync {
+    fn replay_count(&self) -> u64;
+    fn launch_on(&self, stream: &dyn ExecutionStream) -> HalResult<()>;
+}
+
+/// Device-agnostic stream-capture service producing reusable [`CapturedGraphExec`] instances.
+pub trait GraphCaptureService: Send + Sync {
+    fn capture_stream(
+        &self,
+        stream: &dyn ExecutionStream,
+        record_fn: &mut dyn FnMut() -> HalResult<()>,
+    ) -> HalResult<Box<dyn CapturedGraphExec>>;
+}
+
 // Gate 0 compile-time proofs.
 const _: () = {
     assert!(core::mem::size_of::<LaunchGrid>() == 36);

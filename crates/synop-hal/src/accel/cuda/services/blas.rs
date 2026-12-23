@@ -885,6 +885,58 @@ impl CudaBlasService {
     }
 }
 
+impl crate::core::BlasEpilogueService for CudaBlasService {
+    fn gemm_row_major_epilogue(
+        &self,
+        stream: &dyn ExecutionStream,
+        m: usize,
+        n: usize,
+        k: usize,
+        a_dtype: ScalarDType,
+        b_dtype: ScalarDType,
+        c_dtype: ScalarDType,
+        transpose_a: bool,
+        transpose_b: bool,
+        allow_tf32: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        b: &dyn DeviceBuffer,
+        beta: f32,
+        c: &dyn DeviceBuffer,
+        epilogue: crate::core::GemmEpilogue,
+        bias: Option<&dyn DeviceBuffer>,
+    ) -> HalResult<()> {
+        let cu_epi = match epilogue {
+            crate::core::GemmEpilogue::Default => CublasLtEpilogue::Default,
+            crate::core::GemmEpilogue::Relu => CublasLtEpilogue::Relu,
+            crate::core::GemmEpilogue::Bias => CublasLtEpilogue::Bias,
+            crate::core::GemmEpilogue::ReluBias => CublasLtEpilogue::ReluBias,
+            crate::core::GemmEpilogue::Gelu => CublasLtEpilogue::Gelu,
+            crate::core::GemmEpilogue::GeluBias => CublasLtEpilogue::GeluBias,
+        };
+        CudaBlasService::gemm_row_major_epilogue(
+            self,
+            stream,
+            m,
+            n,
+            k,
+            a_dtype,
+            b_dtype,
+            c_dtype,
+            transpose_a,
+            transpose_b,
+            allow_tf32,
+            alpha,
+            a,
+            b,
+            beta,
+            c,
+            cu_epi,
+            bias,
+        )
+    }
+}
+
 impl Drop for CudaBlasService {
     fn drop(&mut self) {
         if self.fork_epoch.verify_current().is_err() || self.lt_handle == 0 {
