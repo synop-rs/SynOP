@@ -84,6 +84,11 @@ print(f"unit sphere scalar curvature R = {scalar_r:.4f}")  # 2.0000
 
 ## 3. 해석학 엔진 (`AnalysisEngine`: 정적분 · 몬테카를로 · RK4 ODE · 라플라시안 · 해법기)
 
+전체 실행 예제는 리포지토리에 포함되어 있습니다.
+
+- Python: `examples/python/02_integration_and_ode.py`
+- Rust: `examples/integration_and_ode.rs` (`cargo run -p synop --example integration_and_ode`)
+
 `AnalysisEngine`은 1계 역전파(VJP)뿐만 아니라 전방·고계 미분(`jvp`, `kth_derivative`), 수치 정적분(`integrate_1d`, `integrate_tensor`), 다차원 몬테카를로 적분, RK4 ODE 적분, 라플라시안($\Delta f$)·발산($\nabla \cdot F$), Banach 부동점 및 Newton-Raphson 해법기를 하나의 인터페이스에서 제공합니다.
 
 ```python

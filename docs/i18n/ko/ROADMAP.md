@@ -13,7 +13,7 @@
 
 - [x] `01-install-and-verify.md` — 설치와 환경 점검 (`uv`, `cargo`, CPU/GPU 감지)
 - [x] `02-tensor-fundamentals.md` — 텐서 생성, 형상, 브로드캐스트, 기본 연산
-- [x] `03-mnist-from-scratch.md` — MNIST 손글씨 분류 (`examples/python/01_mnist_basics.py`, `.ipynb`, `examples/rust/mnist_train.rs`)
+- [x] `03-mnist-from-scratch.md` — MNIST 손글씨 분류 (`examples/python/01_mnist_basics.py`, `.ipynb`, `examples/mnist_train.rs`)
 - [x] `04-autograd-and-training-loop.md` — 자동미분 `Tape`, `AdamW`, 학습률 스케줄러, `step_verified`
 - [x] `05-nan-inf-safety-lab.md` — NaN/Inf·오버플로 주입 실습과 차단·경고 확인
 - [x] `06-dataset-and-dataloader.md` — 데이터셋, 미니배치, 셔플, 병렬 인덱스 파이프라인
