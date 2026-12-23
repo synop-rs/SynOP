@@ -952,5 +952,49 @@ __global__ void synop_gemm_q4_0_f32(
     if (lane == 0u) y[tok_row * out_features + out_col] = acc;
 }
 
+// 27. Out-of-place single-pass F32 scale: out[i] = x[i] * scale (zero D2D CoW copy).
+__global__ void synop_scale_f32(
+    const float* __restrict__ x,
+    float* __restrict__ out,
+    unsigned long long n,
+    unsigned long long scale_bits
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float s = __uint_as_float((unsigned int)scale_bits);
+    out[i] = x[i] * s;
+}
+
+// 28. Fused out-of-place AXPY: out[i] = y[i] + alpha * x[i].
+__global__ void synop_axpy_out_f32(
+    const float* __restrict__ y,
+    const float* __restrict__ x,
+    float* __restrict__ out,
+    unsigned long long n,
+    unsigned long long alpha_bits
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float alpha = __uint_as_float((unsigned int)alpha_bits);
+    out[i] = fmaf(alpha, x[i], y[i]);
+}
+
+// 29. Fused in-place RK4 step combine: y[i] += sixth_h * (k1[i] + 2*(k2[i] + k3[i]) + k4[i]).
+__global__ void synop_rk4_combine_inplace_f32(
+    float* __restrict__ y,
+    const float* __restrict__ k1,
+    const float* __restrict__ k2,
+    const float* __restrict__ k3,
+    const float* __restrict__ k4,
+    unsigned long long n,
+    unsigned long long sixth_h_bits
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float s = __uint_as_float((unsigned int)sixth_h_bits);
+    float sum_k = k1[i] + 2.0f * (k2[i] + k3[i]) + k4[i];
+    y[i] = fmaf(s, sum_k, y[i]);
+}
+
 } // extern "C"
 "#;

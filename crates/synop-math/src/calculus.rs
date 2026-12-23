@@ -222,7 +222,7 @@ impl AnalysisEngine {
 
         let h = (t1 - t0) / (steps as f64);
 
-        // Device-resident fast-path for GPU/accelerator tensors (zero host roundtrips per RK4 substep).
+        // Device-resident fast-path for GPU/accelerator tensors (fused AXPY + RK4 combine; zero host roundtrips).
         if self.ctx().device_kind() != synop_hal::DeviceKind::CPU {
             let ctx = self.ctx();
             let hf = h as f32;
@@ -232,20 +232,13 @@ impl AnalysisEngine {
             for s in 0..steps {
                 let t = t0 + (s as f64) * h;
                 let k1 = rhs(t, &y)?;
-                let y_k2 = synop_compute::add(ctx, &y, &synop_compute::scale_f32(ctx, &k1, half_h)?)?;
+                let y_k2 = synop_compute::axpy_f32(ctx, &y, &k1, half_h)?;
                 let k2 = rhs(t + 0.5 * h, &y_k2)?;
-                let y_k3 = synop_compute::add(ctx, &y, &synop_compute::scale_f32(ctx, &k2, half_h)?)?;
+                let y_k3 = synop_compute::axpy_f32(ctx, &y, &k2, half_h)?;
                 let k3 = rhs(t + 0.5 * h, &y_k3)?;
-                let y_k4 = synop_compute::add(ctx, &y, &synop_compute::scale_f32(ctx, &k3, hf)?)?;
+                let y_k4 = synop_compute::axpy_f32(ctx, &y, &k3, hf)?;
                 let k4 = rhs(t + h, &y_k4)?;
-
-                // dy = (h/6) * (k1 + 2*k2 + 2*k3 + k4)
-                let k23 = synop_compute::add(ctx, &k2, &k3)?;
-                let two_k23 = synop_compute::scale_f32(ctx, &k23, 2.0)?;
-                let k14 = synop_compute::add(ctx, &k1, &k4)?;
-                let sum_k = synop_compute::add(ctx, &k14, &two_k23)?;
-                let dy = synop_compute::scale_f32(ctx, &sum_k, sixth_h)?;
-                y = synop_compute::add(ctx, &y, &dy)?;
+                synop_compute::rk4_combine_inplace_f32(ctx, &mut y, &k1, &k2, &k3, &k4, sixth_h)?;
             }
             // Single end-of-solve scalar finiteness guard (O(1) device check)
             let norm2 = synop_compute::l2_norm_sq(ctx, &y)?;

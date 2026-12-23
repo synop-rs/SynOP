@@ -852,25 +852,120 @@ pub fn scale_inplace_f32(
     scale_inplace(ctx, dst, scale as f64)
 }
 
-/// Functional single-pass out-of-place scaling (`out = x * scale`) with zero redundant zero/add passes.
+/// Functional single-pass out-of-place scaling (`out = x * scale`) with zero redundant D2D CoW copies.
 pub fn scale_f32(
     ctx: &ComputeContext,
     x: &DenseTensor,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
-    if x.dtype() == ScalarDType::F32 && resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCpu {
-        let src = x.as_host_f32()?;
-        let dims: Vec<i64> = (0..x.rank()).map(|i| x.dims()[i] as i64).collect();
-        let mut out = DenseTensor::allocate(ctx, &dims, ScalarDType::F32)?;
-        let dst = out.as_host_f32_mut()?;
-        for (d, &s) in dst.iter_mut().zip(src.iter()) {
-            *d = s * scale;
+    if x.dtype() == ScalarDType::F32 {
+        match resolve_dispatch_mode(ctx)? {
+            DomainDispatchMode::NativeCpu => {
+                let src = x.as_host_f32()?;
+                let dims: Vec<i64> = (0..x.rank()).map(|i| x.dims()[i] as i64).collect();
+                let mut out = DenseTensor::allocate(ctx, &dims, ScalarDType::F32)?;
+                let dst = out.as_host_f32_mut()?;
+                for (d, &s) in dst.iter_mut().zip(src.iter()) {
+                    *d = s * scale;
+                }
+                return Ok(out);
+            }
+            DomainDispatchMode::NativeCuda => {
+                let dims: Vec<i64> = (0..x.rank()).map(|i| x.dims()[i] as i64).collect();
+                let mut out = DenseTensor::allocate(ctx, &dims, ScalarDType::F32)?;
+                cuda::cuda_scale_f32(ctx, x, scale, &mut out)?;
+                return Ok(out);
+            }
+            DomainDispatchMode::HostBridged => {}
         }
-        return Ok(out);
     }
     let mut out = x.clone();
     scale_inplace(ctx, &mut out, scale as f64)?;
     Ok(out)
+}
+
+/// Fused out-of-place AXPY (`out = y + alpha * x`) for F32 tensors on CPU and CUDA.
+pub fn axpy_f32(
+    ctx: &ComputeContext,
+    y: &DenseTensor,
+    x: &DenseTensor,
+    alpha: f32,
+) -> ComputeResult<DenseTensor> {
+    if y.numel() != x.numel() {
+        return Err(ComputeError::InvalidArgument("axpy_f32: numel mismatch"));
+    }
+    if y.dtype() == ScalarDType::F32 && x.dtype() == ScalarDType::F32 {
+        let dims: Vec<i64> = (0..y.rank()).map(|i| y.dims()[i] as i64).collect();
+        match resolve_dispatch_mode(ctx)? {
+            DomainDispatchMode::NativeCpu => {
+                let ys = y.as_host_f32()?;
+                let xs = x.as_host_f32()?;
+                let mut out = DenseTensor::allocate(ctx, &dims, ScalarDType::F32)?;
+                let dst = out.as_host_f32_mut()?;
+                for ((d, &yv), &xv) in dst.iter_mut().zip(ys.iter()).zip(xs.iter()) {
+                    *d = alpha.mul_add(xv, yv);
+                }
+                return Ok(out);
+            }
+            DomainDispatchMode::NativeCuda => {
+                let mut out = DenseTensor::allocate(ctx, &dims, ScalarDType::F32)?;
+                cuda::cuda_axpy_out_f32(ctx, y, x, alpha, &mut out)?;
+                return Ok(out);
+            }
+            DomainDispatchMode::HostBridged => {}
+        }
+    }
+    let scaled = scale_f32(ctx, x, alpha)?;
+    add(ctx, y, &scaled)
+}
+
+/// Fused in-place RK4 step update (`y += sixth_h * (k1 + 2*(k2 + k3) + k4)`).
+pub fn rk4_combine_inplace_f32(
+    ctx: &ComputeContext,
+    y: &mut DenseTensor,
+    k1: &DenseTensor,
+    k2: &DenseTensor,
+    k3: &DenseTensor,
+    k4: &DenseTensor,
+    sixth_h: f32,
+) -> ComputeResult<()> {
+    y.ensure_mutable(ctx)?;
+    if y.dtype() == ScalarDType::F32
+        && k1.dtype() == ScalarDType::F32
+        && k2.dtype() == ScalarDType::F32
+        && k3.dtype() == ScalarDType::F32
+        && k4.dtype() == ScalarDType::F32
+    {
+        match resolve_dispatch_mode(ctx)? {
+            DomainDispatchMode::NativeCpu => {
+                let n = y.numel();
+                if k1.numel() != n || k2.numel() != n || k3.numel() != n || k4.numel() != n {
+                    return Err(ComputeError::InvalidArgument(
+                        "rk4_combine_inplace_f32: numel mismatch",
+                    ));
+                }
+                let s1 = k1.as_host_f32()?;
+                let s2 = k2.as_host_f32()?;
+                let s3 = k3.as_host_f32()?;
+                let s4 = k4.as_host_f32()?;
+                let dst = y.as_host_f32_mut()?;
+                for i in 0..n {
+                    dst[i] += sixth_h * (s1[i] + 2.0 * (s2[i] + s3[i]) + s4[i]);
+                }
+                return Ok(());
+            }
+            DomainDispatchMode::NativeCuda => {
+                return cuda::cuda_rk4_combine_inplace_f32(ctx, y, k1, k2, k3, k4, sixth_h);
+            }
+            DomainDispatchMode::HostBridged => {}
+        }
+    }
+    let k23 = add(ctx, k2, k3)?;
+    let two_k23 = scale_f32(ctx, &k23, 2.0)?;
+    let k14 = add(ctx, k1, k4)?;
+    let sum_k = add(ctx, &k14, &two_k23)?;
+    let dy = scale_f32(ctx, &sum_k, sixth_h)?;
+    add_inplace(ctx, y, &dy)
 }
 
 /// Crate-internal dtype-agnostic addition (`dst += src`); exposed publicly only via `TensorMutAssign::add_assign`.

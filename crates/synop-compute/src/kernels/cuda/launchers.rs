@@ -689,6 +689,75 @@ pub fn cuda_zero_f32(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResu
     Ok(())
 }
 
+pub fn cuda_scale_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    scale: f32,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.numel();
+    let kern = compile_cuda_fn(ctx, "synop_scale_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
+    let scalars = [n as u64, scale.to_bits() as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_axpy_out_f32(
+    ctx: &ComputeContext,
+    y: &DenseTensor,
+    x: &DenseTensor,
+    alpha: f32,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = y.numel();
+    if x.numel() != n || out.numel() != n {
+        return Err(ComputeError::InvalidArgument("cuda_axpy_out_f32: numel mismatch"));
+    }
+    let kern = compile_cuda_fn(ctx, "synop_axpy_out_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [y.buffer(), x.buffer(), out.buffer()];
+    let scalars = [n as u64, alpha.to_bits() as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_rk4_combine_inplace_f32(
+    ctx: &ComputeContext,
+    y: &mut DenseTensor,
+    k1: &DenseTensor,
+    k2: &DenseTensor,
+    k3: &DenseTensor,
+    k4: &DenseTensor,
+    sixth_h: f32,
+) -> ComputeResult<()> {
+    let n = y.numel();
+    if k1.numel() != n || k2.numel() != n || k3.numel() != n || k4.numel() != n {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_rk4_combine_inplace_f32: numel mismatch",
+        ));
+    }
+    let kern = compile_cuda_fn(ctx, "synop_rk4_combine_inplace_f32")?;
+    let bufs: [&dyn DeviceBuffer; 5] = [
+        y.buffer(),
+        k1.buffer(),
+        k2.buffer(),
+        k3.buffer(),
+        k4.buffer(),
+    ];
+    let scalars = [n as u64, sixth_h.to_bits() as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
 pub fn cuda_scale_inplace_f32(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
