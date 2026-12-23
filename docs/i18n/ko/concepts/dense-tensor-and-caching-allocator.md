@@ -24,6 +24,8 @@
 
 ## 2. 발생하는 문제와 SynOP의 해결 방향
 
+> **텐서 분류와 연산 계층**: SynOP은 밀집(`DenseTensor`), 희소(`CsrMatrix`/`CooMatrix`/`CscMatrix`/`BsrMatrix`), 무할당 메타(`MetaTensor`)를 모두 단일 **`Tensor` 가족(`TensorType`)** 아래 두고 표현 타입으로 구분합니다. 연산 계층은 `compute`(원자적 텐서 연산) → `nn.functional`(`compute`를 승계한 `nn.Module` 하위 실행 함수) → `nn.Module`(`AnalysisEngine`을 직접 통제하는 상태 보유 모듈)의 구조를 따릅니다.
+
 학습·추론의 한 스텝마다 수십 개의 임시 활성화 텐서가 만들어졌다가 사라집니다. 텐서마다 직접 운영체제나 GPU 드라이버에 할당·해제를 요청하면, 커널 실행 시간보다 메모리 관리 비용(페이지 폴트, `TLB` 교체, 드라이버 동기화, 단편화)이 더 커질 수 있습니다.
 
 SynOP은 `synop-compute`에서 장치 소유권(`ComputeContext`), 메모리 풀링(`CachingAllocator`), 자동 재활용 래퍼(`PooledBuffer`), 텐서 메타데이터(`DenseTensor`) 네 계층을 분리합니다.

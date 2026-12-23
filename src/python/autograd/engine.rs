@@ -1,12 +1,13 @@
-//! PyO3 bindings for `synop_autograd::GradEngine`, `GradPolicy`, `ParamId`, and `GradMap`.
+//! PyO3 bindings for `synop_autograd::AnalysisEngine`, `GradPolicy`, `ParamId`, `GradMap`,
+//! and numerical quadrature rules.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use synop_autograd::{
-    ClipPolicy, GradEngine, GradMap, GradMode, GradPolicy, NodeId, NonFinitePolicy, ParamId,
-    VerifiedGrads,
+    AnalysisEngine, ClipPolicy, GradMap, GradMode, GradPolicy, NodeId, NonFinitePolicy, ParamId,
+    QuadratureRule, VerifiedGrads, quadrature_nodes_weights as rust_quadrature_nodes_weights,
 };
 use synop_compute::ComputeError;
 
@@ -212,20 +213,43 @@ impl PyGradMap {
     }
 }
 
-#[pyclass(name = "GradEngine")]
-pub struct PyGradEngine {
-    inner: GradEngine,
+fn parse_quadrature_rule(s: &str) -> PyResult<QuadratureRule> {
+    match s.to_ascii_lowercase().as_str() {
+        "trapezoid" | "trap" => Ok(QuadratureRule::Trapezoid),
+        "simpson" => Ok(QuadratureRule::Simpson),
+        "gauss_legendre4" | "gl4" | "gauss" => Ok(QuadratureRule::GaussLegendre4),
+        other => Err(PyValueError::new_err(format!(
+            "unknown quadrature rule '{other}' (expected 'trapezoid', 'simpson', 'gauss_legendre4')"
+        ))),
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (a, b, n_panels=8, rule="gauss_legendre4"))]
+pub fn quadrature_nodes_weights(
+    a: f64,
+    b: f64,
+    n_panels: usize,
+    rule: &str,
+) -> PyResult<Vec<(f64, f64)>> {
+    let qrule = parse_quadrature_rule(rule)?;
+    rust_quadrature_nodes_weights(a, b, n_panels, qrule).map_err(compute_err)
+}
+
+#[pyclass(name = "AnalysisEngine")]
+pub struct PyAnalysisEngine {
+    inner: AnalysisEngine,
 }
 
 #[pymethods]
-impl PyGradEngine {
+impl PyAnalysisEngine {
     #[new]
     #[pyo3(signature = (policy=None))]
     fn new(policy: Option<&PyGradPolicy>) -> PyResult<Self> {
         let ctx = cpu_ctx()?;
         let inner = match policy {
-            Some(p) => GradEngine::with_policy(ctx, p.inner.clone()),
-            None => GradEngine::new(ctx),
+            Some(p) => AnalysisEngine::with_policy(ctx, p.inner.clone()),
+            None => AnalysisEngine::new(ctx),
         };
         Ok(Self { inner })
     }

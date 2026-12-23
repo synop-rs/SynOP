@@ -4,6 +4,24 @@
 
 ---
 
+## `Tensor` 분류 체계 (`TensorType`)와 연산 3계층
+
+SynOP에서 밀집(Dense)·희소(CSR/COO/CSC/BSR)·메타(`MetaTensor`)는 모두 **단일 `Tensor` 가족**에 속하며, `TensorType`으로 표현 타입을 구분합니다.
+
+| 표현 타입 (`TensorType`) | 대상 | 용도 |
+| :--- | :--- | :--- |
+| `Dense` | `synop.Tensor` / `DenseTensor` | 일반 학습·추론의 기본 밀집 텐서 |
+| `Sparse(Csr / Coo / Csc / Bsr)` | `tensor.CsrMatrix` 등 | 그래프·희소 행렬·대규모 인접 행렬 |
+| `Meta` | `MetaTensor` | 메모리 할당 없이 형상·스트라이드·자료형만 검증 |
+
+연산 계층은 다음 3단 승계 구조와 `AnalysisEngine` 통제 모델을 따릅니다.
+
+- **`compute`**: `Tensor`에 직접 작용하는 **원자적(atomic)·무상태** 기초 연산
+- **`nn.functional`**: `compute`를 승계해 `AnalysisEngine` 추적과 신경망 실행을 담당하는 `nn.Module` 하위 함수
+- **`nn.Module`**: `Parameter`(`ParamId`) 상태를 보유하며 `AnalysisEngine`을 직접 바인딩·컨트롤하고 내부 실행을 `nn.functional`에 위임
+
+---
+
 ## 텐서 만들기
 
 :::tabs group=lang
@@ -64,7 +82,7 @@ print("flat:", flat.shape, "transposed:", transposed.shape, "slice:", first_row.
 import synop
 
 labels = synop.Tensor.from_u32_list([0, 3, 7, 1], [4])
-print(labels.shape, labels.dtype())
+print(labels.shape, labels.dtype)
 ```
 
 ---

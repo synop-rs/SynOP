@@ -7,16 +7,26 @@
 
 #![forbid(unsafe_code)]
 
+pub mod algebra;
+pub mod analysis;
+pub mod calculus;
 pub mod engine;
 pub mod forward_dual;
+pub mod geometry;
 pub mod implicit;
 pub mod optim;
 pub mod scheduler;
 pub mod tape;
 
+pub use algebra::{ModRing, PrimeField, SE3, SO3};
+pub use analysis::{Domain, Manifold, Measure, NormKind, SpaceSpec, vector_distance, vector_norm};
+pub use calculus::{QuadratureRule, quadrature_nodes_weights};
+pub use geometry::{
+    IndexVariance, MetricTensor, christoffel_symbols, ricci_and_scalar_curvature, wedge_product,
+};
 pub use engine::{
-    ClipPolicy, GradEngine, GradHook, GradMap, GradMode, GradPolicy, NonFinitePolicy, ParamId,
-    StepOutcome,
+    AnalysisEngine, CalculusEngine, ClipPolicy, GradEngine, GradHook, GradMap, GradMode,
+    GradPolicy, NonFinitePolicy, ParamId, StepOutcome,
 };
 
 pub use forward_dual::{

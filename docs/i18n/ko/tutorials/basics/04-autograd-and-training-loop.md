@@ -1,16 +1,16 @@
-# 04. 자동미분과 학습 루프 (`GradEngine`)
+# 04. 자동미분 · 적분과 학습 루프 (`AnalysisEngine`)
 
-SynOP은 내부 `Tape`와 `VerifiedGrads`를 **1급 `GradEngine` 추상화**로 통합했습니다. 평소에는 PyTorch처럼 간결하게 작성하고, 그래디언트 누적·훅·`NaN` 차단 정책·파라미터 동결이 필요할 때도 모델 코드를 뜯어고치지 않고 `GradEngine` 레벨에서 직접 통제할 수 있습니다.
+SynOP은 `Tensor`에 `retain_graph` 상태를 억지로 얹는 대신, 1계 역전파(`Tape`)·전방/고계 미분(`DualTensor`, `jvp`, `kth_derivative`)·수치 적분(`integrate_1d`, `integrate_tensor`, `ode_solve_rk4`)·`VerifiedGrads` 검증을 하나의 상위 수학 엔진인 **`AnalysisEngine`**으로 통합했습니다. `nn.Module`이 이 엔진을 직접 바인딩·컨트롤하므로 학습과 과학 계산(PINN·ODE·적분)을 같은 모델 위에서 일관되게 다룰 수 있습니다.
 
 ---
 
-## 기본 학습 루프 구성 요소
+## 기본 학습 · 해석 루프 구성 요소
 
 | 구성 요소 | 역할 |
 | :--- | :--- |
-| `synop.grad_engine(...)` / `GradEngine` | 역전파 `Tape`, 마이크로 배치 누적(`accum_steps`), 훅, `VerifiedGrads` 클리핑·비유한 차단을 통합 제어 |
-| `nn.Module` · `nn.Sequential` · `Parameter` | 모든 학습 파라미터에 안정적 `ParamId` 부여 (`freeze()` / `unfreeze()` 지원) |
-| `optim.AdamW` · `optim.Sgd` · `optim.Lion` | `GradEngine`의 검증을 통과한 기울기만 파라미터에 제자리 반영 |
+| `AnalysisEngine` / `synop.analysis_engine(...)` | 역전파 VJP, 전방/고계 미분(`jvp`/`kth_derivative`), 수치 적분(`integrate_1d`/`ode_solve_rk4`), 누적·훅·`VerifiedGrads` 통제 |
+| `nn.Module` · `nn.Sequential` · `Parameter` | 안정적 `ParamId` 부여, `model.bind_engine(eng)` / `model.train_step(...)` / `model.integrate_output(...)` |
+| `optim.AdamW` · `optim.Sgd` · `optim.Lion` | `AnalysisEngine` 검증을 통과한 기울기만 파라미터에 제자리 반영 |
 | `optim.CosineWarmupScheduler` | 워밍업 후 코사인 곡선으로 학습률 감소 |
 
 ---
@@ -28,7 +28,7 @@ layer = nn.Linear(3, 2, bias=True, seed=123)
 optimizer = optim.AdamW(layer.parameters(), lr=0.05, weight_decay=0.0)
 scheduler = optim.CosineWarmupScheduler(base_lr=0.05, min_lr=0.005, warmup_steps=2, total_steps=10)
 
-with synop.grad_engine(clip_max_norm=10.0, accum_steps=1, non_finite="reject") as eng:
+with synop.analysis_engine(clip_max_norm=10.0, accum_steps=1, non_finite="reject") as eng:
     for step in range(8):
         optimizer.set_lr(scheduler.lr_at(step))
         optimizer.zero_grad()
@@ -47,9 +47,9 @@ with synop.grad_engine(clip_max_norm=10.0, accum_steps=1, non_finite="reject") a
 
 ---
 
-## Rust의 `BoundModule` + `GradEngine` + `VerifiedGrads`
+## Rust의 `BoundModule` + `AnalysisEngine` + `VerifiedGrads`
 
-Rust 코어에서도 `BoundModule<Sequential>`이 모든 파라미터에 `ParamId`를 자동 바인딩하고, `GradEngine`이 내부적으로 `VerifiedGrads::clip_and_verify`와 `optimizer.step_verified`를 단일 패스로 실행합니다.
+Rust 코어에서도 `BoundModule<Sequential>`이 모든 파라미터에 `ParamId`를 자동 바인딩하고, `AnalysisEngine`이 1계 역전파(`VerifiedGrads` + `step_verified`)뿐 아니라 `jvp`/`kth_derivative`, `integrate_1d`/`integrate_tensor`, `ode_solve_rk4`까지 같은 엔진 인터페이스에서 제공합니다.
 
 ```rust
 let mut model = BoundModule::new(
@@ -57,7 +57,7 @@ let mut model = BoundModule::new(
         .push(Linear::new_with_bias(&ctx, 3, 2, &mut rng)?),
 );
 let mut opt = AdamW::new(Arc::clone(&ctx), &model.param_refs(), AdamWConfig { lr: 0.05, weight_decay: 0.0, ..Default::default() })?;
-let mut engine = GradEngine::with_policy(
+let mut engine = AnalysisEngine::with_policy(
     Arc::clone(&ctx),
     GradPolicy::default().with_clip_l2(10.0)?.with_accum_steps(2)?,
 );
@@ -65,6 +65,7 @@ let mut engine = GradEngine::with_policy(
 let (loss, outcome) = model.train_step(&mut engine, &mut opt, &x, |tape, pred| {
     tape.mse_loss(pred, &target)
 })?;
+let area = engine.integrate_1d(|t| Ok(t.sin()), 0.0, std::f64::consts::PI, 8, QuadratureRule::GaussLegendre4)?;
 ```
 
 ---

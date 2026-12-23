@@ -1,7 +1,8 @@
-//! First-class Gradient Engine (`GradEngine`, `ParamId`, `GradPolicy`, `GradHook`, `GradMap`).
+//! First-class Analysis Engine (`AnalysisEngine`, `ParamId`, `GradPolicy`, `GradHook`, `GradMap`).
 //!
-//! Unifies reverse-mode `Tape`, `GradAccumulator`, `GradScaler`, per-parameter/global gradient
-//! hooks, and `VerifiedGrads` finite-value verification into a single controllable abstraction.
+//! Unifies reverse-mode VJP (`Tape`), forward-mode & higher-order differentiation (`DualTensor`),
+//! numerical integration & ODE solvers (`calculus.rs`), micro-batch accumulation, hooks, and
+//! `VerifiedGrads` finite-value verification under a single mathematical analysis engine.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -222,9 +223,9 @@ pub enum StepOutcome {
     NoGrad,
 }
 
-/// First-class Gradient Engine controlling backward execution, accumulation, hooks,
-/// finite-value verification, clipping, and optimizer stepping.
-pub struct GradEngine {
+/// First-class Analysis Engine unifying reverse-mode VJP, forward/higher-order differentiation,
+/// numerical integration / ODE solving, accumulation, hooks, finite verification, and optimizer stepping.
+pub struct AnalysisEngine {
     ctx: Arc<ComputeContext>,
     policy: GradPolicy,
     accumulator: GradAccumulator,
@@ -237,7 +238,13 @@ pub struct GradEngine {
     skipped_non_finite: u64,
 }
 
-impl GradEngine {
+/// Alias for [`AnalysisEngine`] in calculus contexts.
+pub type CalculusEngine = AnalysisEngine;
+
+/// Backward-compatible alias for [`AnalysisEngine`] in 1st-order gradient contexts.
+pub type GradEngine = AnalysisEngine;
+
+impl AnalysisEngine {
     pub fn new(ctx: Arc<ComputeContext>) -> Self {
         Self::with_policy(ctx, GradPolicy::default())
     }

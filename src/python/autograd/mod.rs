@@ -8,6 +8,8 @@
 //! - Forward-mode AD (`DualTensor`, `jvp`, `kth_directional_derivative`)
 //! - Implicit / Scientific AD (`ImplicitIftSolver`, `NeuralOdeAdjoint`)
 
+mod algebra_geo;
+mod analysis;
 mod engine;
 mod optimizers;
 mod schedulers_ad;
@@ -26,7 +28,13 @@ use schedulers_ad::{
     clip_and_verify_grads, hvp, jvp, kth_directional_derivative, pinn_pde_derivatives,
 };
 
-pub use engine::{PyGradEngine, PyGradMap, PyGradPolicy, PyParamId};
+pub use algebra_geo::{
+    PyMetricTensor, PyModRing, PyPrimeField, PySE3, PySO3, PySpaceSpec, py_wedge_product,
+};
+pub use analysis::{PyDomain, PyManifold, py_vector_distance, py_vector_norm};
+pub use engine::{
+    PyAnalysisEngine, PyGradMap, PyGradPolicy, PyParamId, quadrature_nodes_weights,
+};
 pub use optimizers::{
     PyAdadelta, PyAdafactor, PyAdagrad, PyAdam, PyAdamW, PyGradAccumulator, PyGradScaler,
     PyLbfgs, PyLion, PyMuon, PyNAdam, PyRAdam, PyRmsprop, PySgd,
@@ -76,10 +84,24 @@ fn step_optimizer<O: Optimizer>(
 
 pub fn register_autograd_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "autograd")?;
+    m.add_class::<PyPrimeField>()?;
+    m.add_class::<PyModRing>()?;
+    m.add_class::<PySO3>()?;
+    m.add_class::<PySE3>()?;
+    m.add_class::<PyMetricTensor>()?;
+    m.add_class::<PySpaceSpec>()?;
+    m.add_function(wrap_pyfunction!(py_wedge_product, &m)?)?;
+    m.add_class::<PyDomain>()?;
+    m.add_class::<PyManifold>()?;
+    m.add_function(wrap_pyfunction!(py_vector_norm, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_vector_distance, &m)?)?;
     m.add_class::<PyParamId>()?;
     m.add_class::<PyGradPolicy>()?;
     m.add_class::<PyGradMap>()?;
-    m.add_class::<PyGradEngine>()?;
+    m.add_class::<PyAnalysisEngine>()?;
+    m.add("CalculusEngine", m.getattr("AnalysisEngine")?)?;
+    m.add("GradEngine", m.getattr("AnalysisEngine")?)?;
+    m.add_function(wrap_pyfunction!(quadrature_nodes_weights, &m)?)?;
     m.add_class::<PyTrackedTensor>()?;
     m.add_class::<PyGradStore>()?;
     m.add_class::<PyTape>()?;

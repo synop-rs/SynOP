@@ -2,15 +2,22 @@
 
 from synop._core import autograd as _ag
 from synop.engine import (
+    AnalysisEngineSession,
+    CalculusEngineSession,
     GradEngineSession,
     GradMap,
     GradPolicy,
     LossValue,
     ParamId,
+    RustAnalysisEngine as AnalysisEngine,
+    RustCalculusEngine as CalculusEngine,
     RustGradEngine as GradEngine,
+    analysis_engine,
+    calculus_engine,
     get_active_engine,
     grad_engine,
     no_grad,
+    quadrature_nodes_weights,
 )
 
 Tape = _ag.Tape
@@ -56,10 +63,17 @@ __all__ = [
     "ParamId",
     "GradPolicy",
     "GradMap",
+    "AnalysisEngine",
+    "AnalysisEngineSession",
+    "CalculusEngine",
+    "CalculusEngineSession",
     "GradEngine",
     "GradEngineSession",
     "LossValue",
+    "quadrature_nodes_weights",
     "get_active_engine",
+    "analysis_engine",
+    "calculus_engine",
     "grad_engine",
     "no_grad",
     "Tape",

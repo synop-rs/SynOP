@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from synop import (
     _core,
+    algebra,
+    analysis,
     audio,
     autograd,
     compute,
@@ -11,6 +13,8 @@ from synop import (
     dtype,
     engine,
     framework,
+    functional,
+    geometry,
     graph,
     hal,
     inspect,
@@ -26,7 +30,18 @@ from synop import (
     translate,
     vision,
 )
-from synop.engine import GradPolicy, ParamId, grad_engine, no_grad
+from synop.analysis import Domain, Manifold, SpaceSpec
+from synop.engine import (
+    AnalysisEngineSession,
+    CalculusEngineSession,
+    GradPolicy,
+    ParamId,
+    analysis_engine,
+    calculus_engine,
+    grad_engine,
+    no_grad,
+)
+from synop.tensor import MetaTensor, TensorType, tensor_type
 from synop._core import (
     Device,
     Tensor,
@@ -83,6 +98,12 @@ __all__ = [
     "target_backends",
     "abi_version",
     "core_op_count",
+    "algebra",
+    "analysis",
+    "geometry",
+    "Domain",
+    "Manifold",
+    "SpaceSpec",
     "audio",
     "autograd",
     "compute",
@@ -90,10 +111,18 @@ __all__ = [
     "dtype",
     "engine",
     "framework",
+    "functional",
+    "AnalysisEngineSession",
+    "CalculusEngineSession",
+    "analysis_engine",
+    "calculus_engine",
     "grad_engine",
     "no_grad",
     "GradPolicy",
     "ParamId",
+    "TensorType",
+    "MetaTensor",
+    "tensor_type",
     "graph",
     "hal",
     "inspect",

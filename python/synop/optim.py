@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
-from synop._core import autograd as _ag
+from synop._core import Tensor, autograd as _ag
 from synop.engine import get_active_engine
 
 
@@ -36,7 +36,8 @@ class _ManagedOptimizer:
             eng.zero_grad()
 
     def step(self, max_norm: float | None = None) -> dict[str, Any]:
-        """Verifies gradients through Rust `GradEngine` (`VerifiedGrads`) and updates params in-place."""
+        """Verifies gradients through Rust `AnalysisEngine` (`VerifiedGrads`) and applies
+        space-aware updates according to each `Parameter.space` (`Free` / `Projected` / `Intrinsic`)."""
         eng = get_active_engine()
         ver = eng.verify_for_step(self._params, clip_max_norm_override=max_norm)
         status = ver["status"]
@@ -46,8 +47,20 @@ class _ManagedOptimizer:
         raw_params = [p.data for p in self._params]
         verified_grads = ver["grads"]
         updated = self._rust_opt.step(raw_params, verified_grads)
-        for p, new_tensor in zip(self._params, updated):
-            if p.requires_grad:
+        lr = self.lr
+        for p, new_tensor, grad_tensor in zip(self._params, updated, verified_grads):
+            if not p.requires_grad:
+                continue
+            mode = getattr(p.space, "mode", "free")
+            if mode == "free":
+                p.set_data(new_tensor)
+            elif mode == "projected":
+                proj = p.space.project_if_needed(new_tensor.tolist())
+                p.set_data(Tensor.from_list(proj, list(new_tensor.shape)))
+            elif mode == "intrinsic":
+                moved = p.space.apply_step(p.data.tolist(), grad_tensor.tolist(), lr)
+                p.set_data(Tensor.from_list(moved, list(p.data.shape)))
+            else:
                 p.set_data(new_tensor)
         return {
             "status": "applied",

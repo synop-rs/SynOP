@@ -5,6 +5,7 @@ pub mod blas_einsum;
 pub mod linalg;
 pub mod meta;
 pub mod sparse_spatial;
+pub mod taxonomy;
 
 pub use blas_einsum::{einsum, grouped_mm, scaled_mm, EinsumSpec};
 pub use linalg::{
@@ -20,3 +21,4 @@ pub use sparse_spatial::{
     CsrDeviceBuffers, CsrMatrix, CudaSparseSpatialBackend, KnnResult, ScatterReduceOp,
     SparseSpatialBackend, SparseSpatialBackendRegistry,
 };
+pub use taxonomy::{MetaTensor, SparseLayout, TensorType, UnifiedTensor};

@@ -1,8 +1,14 @@
-"""SynOP Gradient Engine session & scoped context managers backed by Rust `GradEngine`."""
+"""SynOP Analysis Engine session & scoped context managers backed by Rust `AnalysisEngine`.
+
+Unifies mathematical analysis operations — reverse-mode VJP, forward/higher-order differentiation
+(`jvp`, `kth_derivative`), numerical integration (`integrate_1d`, `integrate_tensor`, `ode_solve_rk4`),
+and `VerifiedGrads` finite-value safety — under a single controllable engine.
+"""
 
 from __future__ import annotations
 
 import contextvars
+import math
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
@@ -12,15 +18,18 @@ from synop._core import autograd as _ag
 ParamId = _ag.ParamId
 GradPolicy = _ag.GradPolicy
 GradMap = _ag.GradMap
-RustGradEngine = _ag.GradEngine
+RustAnalysisEngine = _ag.AnalysisEngine
+RustCalculusEngine = RustAnalysisEngine
+RustGradEngine = RustAnalysisEngine
+quadrature_nodes_weights = _ag.quadrature_nodes_weights
 
 GradHookFn = Callable[[int, Tensor], Tensor | None]
 
-_ACTIVE_ENGINE: contextvars.ContextVar["GradEngineSession | None"] = contextvars.ContextVar(
-    "synop_active_grad_engine", default=None
+_ACTIVE_ENGINE: contextvars.ContextVar["AnalysisEngineSession | None"] = contextvars.ContextVar(
+    "synop_active_analysis_engine", default=None
 )
-_DEFAULT_ENGINE: contextvars.ContextVar["GradEngineSession | None"] = contextvars.ContextVar(
-    "synop_default_grad_engine", default=None
+_DEFAULT_ENGINE: contextvars.ContextVar["AnalysisEngineSession | None"] = contextvars.ContextVar(
+    "synop_default_analysis_engine", default=None
 )
 
 
@@ -31,7 +40,7 @@ class LossValue:
         self,
         value: float,
         loss_id: int,
-        session: "GradEngineSession",
+        session: "AnalysisEngineSession",
     ) -> None:
         self._value = float(value)
         self._loss_id = int(loss_id)
@@ -55,11 +64,11 @@ class LossValue:
         return self._session.backward(self._loss_id)
 
 
-class GradEngineSession:
-    """High-level controllable Gradient Engine backed directly by Rust `synop_autograd::GradEngine`."""
+class AnalysisEngineSession:
+    """High-level controllable Analysis Engine backed directly by Rust `synop_autograd::AnalysisEngine`."""
 
     def __init__(self, policy: GradPolicy | None = None) -> None:
-        self._rust = RustGradEngine(policy)
+        self._rust = RustAnalysisEngine(policy)
         self._tape: Any | None = None
         self._bindings: list[tuple[int, Any]] = []
         self._params: dict[int, Any] = {}
@@ -120,6 +129,15 @@ class GradEngineSession:
         pid = int(param.id)
         self._params[pid] = param
         self._bindings.append((pid, leaf))
+
+    @contextmanager
+    def activate(self) -> Iterator["AnalysisEngineSession"]:
+        """Activates this engine session as the scoped active engine."""
+        token = _ACTIVE_ENGINE.set(self)
+        try:
+            yield self
+        finally:
+            _ACTIVE_ENGINE.reset(token)
 
     def zero_grad(self) -> None:
         self._rust.zero_grad()
@@ -219,26 +237,238 @@ class GradEngineSession:
         self._last_status = status
         return res
 
+    # ── Higher-Order Differentiation & Numerical Integration ──────────────
+
+    def jvp(self, fn: Callable[[Any], Any], primal: Tensor, tangent: Tensor) -> tuple[Tensor, Tensor]:
+        """Forward-mode Jacobian-vector product via Rust `DualTensor`."""
+        return _ag.jvp(fn, primal, tangent)
+
+    def kth_derivative(
+        self, fn: Callable[[Any], Any], x: Tensor, v: Tensor, order: int
+    ) -> Tensor:
+        """Higher-order directional derivative via Rust `DualTensor`."""
+        return _ag.kth_directional_derivative(fn, x, v, int(order))
+
+    def integrate_1d(
+        self,
+        fn: Callable[[float], float],
+        a: float,
+        b: float,
+        *,
+        n_panels: int = 8,
+        rule: str = "gauss_legendre4",
+    ) -> float:
+        """Definite scalar integral `∫_a^b fn(t) dt` using Rust quadrature nodes/weights."""
+        pts = quadrature_nodes_weights(float(a), float(b), int(n_panels), rule)
+        acc = 0.0
+        for t, w in pts:
+            val = float(fn(t))
+            if not math.isfinite(val):
+                raise RuntimeError(f"CalculusEngine.integrate_1d: non-finite integrand at t={t}")
+            acc += w * val
+        if not math.isfinite(acc):
+            raise RuntimeError("CalculusEngine.integrate_1d: non-finite integral result")
+        return acc
+
+    def integrate_tensor(
+        self,
+        fn: Callable[[float], Tensor],
+        a: float,
+        b: float,
+        *,
+        n_panels: int = 8,
+        rule: str = "simpson",
+    ) -> Tensor:
+        """Definite tensor-valued integral `∫_a^b fn(t) dt` using Rust quadrature nodes/weights."""
+        pts = quadrature_nodes_weights(float(a), float(b), int(n_panels), rule)
+        acc: list[float] | None = None
+        shape: list[int] | None = None
+        for t, w in pts:
+            sample = fn(t)
+            vals = sample.tolist()
+            if not all(math.isfinite(v) for v in vals):
+                raise RuntimeError(f"CalculusEngine.integrate_tensor: non-finite value at t={t}")
+            if acc is None:
+                shape = list(sample.shape)
+                acc = [v * w for v in vals]
+            else:
+                if list(sample.shape) != shape:
+                    raise ValueError("CalculusEngine.integrate_tensor: integrand shape changed")
+                for i, v in enumerate(vals):
+                    acc[i] += v * w
+        assert acc is not None and shape is not None
+        return Tensor.from_list(acc, shape)
+
+    def ode_solve_rk4(
+        self,
+        rhs: Callable[[float, Tensor], Tensor],
+        y0: Tensor,
+        t0: float,
+        t1: float,
+        *,
+        steps: int = 20,
+    ) -> Tensor:
+        """Integrates tensor ODE `dy/dt = rhs(t, y)` from `t0` to `t1` via 4th-order RK4."""
+        if steps <= 0:
+            raise ValueError("ode_solve_rk4: steps must be >= 1")
+        shape = list(y0.shape)
+        y = list(y0.tolist())
+        n = len(y)
+        h = (float(t1) - float(t0)) / float(steps)
+
+        def _eval(t: float, state: list[float]) -> list[float]:
+            out = rhs(t, Tensor.from_list(state, shape)).tolist()
+            if not all(math.isfinite(v) for v in out):
+                raise RuntimeError(f"ode_solve_rk4: non-finite rhs at t={t}")
+            return out
+
+        for s in range(steps):
+            t = float(t0) + s * h
+            k1 = _eval(t, y)
+            k2 = _eval(t + 0.5 * h, [y[i] + 0.5 * h * k1[i] for i in range(n)])
+            k3 = _eval(t + 0.5 * h, [y[i] + 0.5 * h * k2[i] for i in range(n)])
+            k4 = _eval(t + h, [y[i] + h * k3[i] for i in range(n)])
+            y = [y[i] + (h / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) for i in range(n)]
+            if not all(math.isfinite(v) for v in y):
+                raise RuntimeError(f"ode_solve_rk4: non-finite state at step={s}")
+        return Tensor.from_list(y, shape)
+
+    def monte_carlo_integrate(
+        self,
+        domain: Any,
+        fn: Callable[[list[float]], float],
+        *,
+        n_samples: int = 4096,
+        seed: int = 42,
+    ) -> float:
+        """Multi-dimensional definite integral `∫_Ω fn(x) dx = vol(Ω) * E_{U(Ω)}[fn]`."""
+        vol = domain.measure()
+        if vol is None:
+            raise ValueError("monte_carlo_integrate requires a bounded Domain with finite measure")
+        pts = domain.sample_uniform(int(n_samples), int(seed))
+        total = 0.0
+        for pt in pts:
+            v = float(fn(pt))
+            if not math.isfinite(v):
+                raise RuntimeError("monte_carlo_integrate: non-finite integrand value")
+            total += v
+        return float(vol) * (total / float(len(pts)))
+
+    def laplacian(
+        self,
+        fn: Callable[[list[float]], float],
+        x: list[float],
+        *,
+        h: float = 1e-4,
+    ) -> float:
+        """Central-difference Laplacian `Δf(x) = Σ ∂²f / ∂x_i²`."""
+        fx = float(fn(list(x)))
+        inv_h2 = 1.0 / (h * h)
+        pt = list(x)
+        lap = 0.0
+        for i in range(len(pt)):
+            orig = pt[i]
+            pt[i] = orig + h
+            fp = float(fn(list(pt)))
+            pt[i] = orig - h
+            fm = float(fn(list(pt)))
+            pt[i] = orig
+            lap += (fp - 2.0 * fx + fm) * inv_h2
+        if not math.isfinite(lap):
+            raise RuntimeError("AnalysisEngine.laplacian: non-finite result")
+        return lap
+
+    def divergence(
+        self,
+        field: Callable[[list[float]], list[float]],
+        x: list[float],
+        *,
+        h: float = 1e-4,
+    ) -> float:
+        """Central-difference divergence `∇·F(x) = Σ ∂F_i / ∂x_i`."""
+        inv_2h = 0.5 / h
+        pt = list(x)
+        div = 0.0
+        for i in range(len(pt)):
+            orig = pt[i]
+            pt[i] = orig + h
+            fp = field(list(pt))
+            pt[i] = orig - h
+            fm = field(list(pt))
+            pt[i] = orig
+            div += (float(fp[i]) - float(fm[i])) * inv_2h
+        if not math.isfinite(div):
+            raise RuntimeError("AnalysisEngine.divergence: non-finite result")
+        return div
+
+    def fixed_point(
+        self,
+        g: Callable[[list[float]], list[float]],
+        x0: list[float],
+        *,
+        tol: float = 1e-9,
+        max_iters: int = 200,
+    ) -> tuple[list[float], int]:
+        """Banach fixed-point iteration `x_{k+1} = g(x_k)`."""
+        cur = [float(v) for v in x0]
+        for it in range(1, int(max_iters) + 1):
+            nxt = [float(v) for v in g(list(cur))]
+            dist = _ag.py_vector_distance(cur, nxt, "l2")
+            cur = nxt
+            if dist <= tol:
+                return cur, it
+        return cur, int(max_iters)
+
+    def newton_1d(
+        self,
+        f: Callable[[float], float],
+        df: Callable[[float], float],
+        x0: float,
+        *,
+        tol: float = 1e-12,
+        max_iters: int = 50,
+    ) -> tuple[float, int]:
+        """1D Newton-Raphson root solver `f(x) = 0`."""
+        x = float(x0)
+        for it in range(1, int(max_iters) + 1):
+            fx = float(f(x))
+            if abs(fx) <= tol:
+                return x, it
+            dfx = float(df(x))
+            if abs(dfx) < 1e-15:
+                raise ValueError("newton_1d: near-zero derivative")
+            nxt = x - fx / dfx
+            if not math.isfinite(nxt):
+                raise RuntimeError("newton_1d: non-finite iterate")
+            if abs(nxt - x) <= tol:
+                return nxt, it
+            x = nxt
+        return x, int(max_iters)
+
+
+CalculusEngineSession = AnalysisEngineSession
+GradEngineSession = AnalysisEngineSession
+
 
 def has_active_engine() -> bool:
-    """Returns True if execution is currently inside a `with synop.grad_engine(...)` block."""
+    """Returns True if execution is currently inside a `with synop.analysis_engine(...)` block."""
     return _ACTIVE_ENGINE.get() is not None
 
 
-def get_active_engine() -> GradEngineSession:
-    """Returns the scoped `GradEngineSession`, or lazily creates the context-local default."""
+def get_active_engine() -> AnalysisEngineSession:
+    """Returns the scoped `AnalysisEngineSession`, or lazily creates the context-local default."""
     eng = _ACTIVE_ENGINE.get()
     if eng is not None:
         return eng
     eng = _DEFAULT_ENGINE.get()
     if eng is None:
-        eng = GradEngineSession()
+        eng = AnalysisEngineSession()
         _DEFAULT_ENGINE.set(eng)
     return eng
 
 
 @contextmanager
-def grad_engine(
+def analysis_engine(
     *,
     mode: str = "train",
     non_finite: str = "reject",
@@ -247,8 +477,8 @@ def grad_engine(
     use_grad_scaler: bool = False,
     init_loss_scale: float = 65536.0,
     policy: GradPolicy | None = None,
-) -> Iterator[GradEngineSession]:
-    """Scoped context manager providing full control over the Rust `GradEngine`."""
+) -> Iterator[AnalysisEngineSession]:
+    """Scoped context manager providing full control over the Rust `AnalysisEngine`."""
     pol = (
         policy
         if policy is not None
@@ -261,7 +491,7 @@ def grad_engine(
             init_loss_scale=init_loss_scale,
         )
     )
-    session = GradEngineSession(pol)
+    session = AnalysisEngineSession(pol)
     token = _ACTIVE_ENGINE.set(session)
     try:
         yield session
@@ -269,10 +499,14 @@ def grad_engine(
         _ACTIVE_ENGINE.reset(token)
 
 
+calculus_engine = analysis_engine
+grad_engine = analysis_engine
+
+
 @contextmanager
-def no_grad() -> Iterator[GradEngineSession]:
+def no_grad() -> Iterator[AnalysisEngineSession]:
     """Disables gradient tracking within the scoped block."""
-    with grad_engine(mode="no_grad") as session:
+    with analysis_engine(mode="no_grad") as session:
         yield session
 
 
@@ -280,11 +514,18 @@ __all__ = [
     "ParamId",
     "GradPolicy",
     "GradMap",
+    "RustAnalysisEngine",
+    "RustCalculusEngine",
     "RustGradEngine",
+    "quadrature_nodes_weights",
     "LossValue",
+    "AnalysisEngineSession",
+    "CalculusEngineSession",
     "GradEngineSession",
     "has_active_engine",
     "get_active_engine",
+    "analysis_engine",
+    "calculus_engine",
     "grad_engine",
     "no_grad",
 ]

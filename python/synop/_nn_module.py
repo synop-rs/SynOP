@@ -2,28 +2,36 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any, Callable, Iterator
 
+from synop import functional
 from synop._core import Tensor, autograd as _ag, compute as _compute, nn as _nn
-from synop.engine import LossValue, ParamId, get_active_engine, has_active_engine
+from synop.engine import (
+    AnalysisEngineSession,
+    ParamId,
+    get_active_engine,
+    has_active_engine,
+    no_grad,
+)
 
 _TrackedTensor = _ag.TrackedTensor
 
 
 class Parameter:
-    """Trainable tensor bound to a stable Rust `ParamId`."""
+    """Trainable tensor bound to a stable Rust `ParamId` and optional mathematical `SpaceSpec`."""
 
     def __init__(
         self,
         data: Tensor,
         requires_grad: bool = True,
         *,
+        space: Any | None = None,
         on_update: Callable[[Tensor], None] | None = None,
     ) -> None:
         self.id = ParamId.next()
         self._data = data
         self.requires_grad = bool(requires_grad)
+        self.space = space if space is not None else _ag.SpaceSpec.free()
         self.grad: Tensor | None = None
         self._on_update = on_update
 
@@ -57,10 +65,66 @@ class Module:
     """Base class for composable neural network modules with automatic `GradEngine` integration."""
 
     def __init__(self) -> None:
-        # None = follow scoped `with synop.grad_engine(...)`; True = explicit train; False = eval
+        # None = follow scoped `with synop.calculus_engine(...)`; True = explicit train; False = eval
         object.__setattr__(self, "_training", None)
         object.__setattr__(self, "_parameters", {})
         object.__setattr__(self, "_modules", {})
+        object.__setattr__(self, "_engine", None)
+
+    def bind_engine(self, engine: AnalysisEngineSession) -> "Module":
+        """Binds this module (and all child modules) to a specific `AnalysisEngineSession`."""
+        object.__setattr__(self, "_engine", engine)
+        for m in object.__getattribute__(self, "_modules").values():
+            m.bind_engine(engine)
+        return self
+
+    @property
+    def engine(self) -> AnalysisEngineSession:
+        bound = object.__getattribute__(self, "_engine")
+        return bound if bound is not None else get_active_engine()
+
+    def train_step(
+        self,
+        optimizer: Any,
+        x: Any,
+        targets: Tensor,
+        loss_fn: Callable[[Any, Tensor], Any] | None = None,
+    ) -> tuple[float, dict[str, Any]]:
+        """Executes a complete `CalculusEngine`-controlled training step directly from `nn.Module`."""
+        fn = loss_fn if loss_fn is not None else functional.cross_entropy
+        with self.engine.activate():
+            self.train(True)
+            optimizer.zero_grad()
+            logits = self(x)
+            loss = fn(logits, targets)
+            loss.backward()
+            outcome = optimizer.step()
+            return loss.item(), outcome
+
+    def integrate_output(
+        self,
+        input_fn: Callable[[float], Tensor],
+        a: float,
+        b: float,
+        *,
+        n_panels: int = 8,
+        rule: str = "simpson",
+    ) -> Tensor:
+        """Integrates `self(input_fn(t))` over `[a, b]` using the module's `CalculusEngine`."""
+        eng = self.engine
+        prev = object.__getattribute__(self, "_training")
+        self.eval()
+        try:
+            with no_grad():
+                return eng.integrate_tensor(
+                    lambda t: self(input_fn(t)),
+                    a,
+                    b,
+                    n_panels=n_panels,
+                    rule=rule,
+                )
+        finally:
+            object.__setattr__(self, "_training", prev)
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name.startswith("_"):
@@ -92,8 +156,11 @@ class Module:
         mode = object.__getattribute__(self, "_training")
         if mode is False:
             return False
+        bound = object.__getattribute__(self, "_engine")
         if mode is True:
-            return get_active_engine().is_grad_enabled
+            return (bound if bound is not None else get_active_engine()).is_grad_enabled
+        if bound is not None:
+            return bound.is_grad_enabled
         return has_active_engine() and get_active_engine().is_grad_enabled
 
     def train(self, mode: bool = True) -> "Module":
@@ -218,7 +285,7 @@ class Linear(Module):
 
     def forward(self, x: Any) -> Any:
         if self._should_track(x):
-            eng = get_active_engine()
+            eng = self.engine
             tape = eng.ensure_tape()
             tx = x if isinstance(x, _TrackedTensor) else tape.leaf(x, requires_grad=False)
             y, leaves = self._inner.forward_train(tape, tx)
@@ -295,41 +362,6 @@ class Sequential(Module):
         for layer in self._layer_list:
             cur = layer(cur)
         return cur
-
-
-def _cross_entropy(logits: Any, targets: Tensor) -> LossValue:
-    eng = get_active_engine()
-    if isinstance(logits, _TrackedTensor):
-        tape = eng.ensure_tape()
-        loss_val, loss_id = tape.cross_entropy_loss(logits, targets)
-        return LossValue(loss_val, loss_id, eng)
-    tape = eng.new_tape() if hasattr(eng, "new_tape") else _ag.Tape()
-    tl = tape.leaf(logits, requires_grad=False)
-    loss_val, loss_id = tape.cross_entropy_loss(tl, targets)
-    return LossValue(loss_val, loss_id, eng)
-
-
-def _mse_loss(pred: Any, target: Tensor) -> LossValue:
-    eng = get_active_engine()
-    if isinstance(pred, _TrackedTensor):
-        tape = eng.ensure_tape()
-        loss_val, loss_id = tape.mse_loss(pred, target)
-        return LossValue(loss_val, loss_id, eng)
-    tape = _ag.Tape()
-    tp = tape.leaf(pred, requires_grad=False)
-    loss_val, loss_id = tape.mse_loss(tp, target)
-    return LossValue(loss_val, loss_id, eng)
-
-
-functional = SimpleNamespace(
-    cross_entropy=_cross_entropy,
-    mse_loss=_mse_loss,
-    relu=lambda x: _apply_activation(x, "relu", True),
-    gelu=lambda x: _apply_activation(x, "gelu", True),
-    silu=lambda x: _apply_activation(x, "silu", True),
-    sigmoid=lambda x: _apply_activation(x, "sigmoid", True),
-    tanh=lambda x: _apply_activation(x, "tanh", True),
-)
 
 __all__ = [
     "Parameter",

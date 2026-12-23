@@ -2,8 +2,93 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
 from synop._core import Tensor
 from synop._core import tensor as _tensor
+
+
+class TensorType(str, Enum):
+    """Unified representation type within the SynOP `Tensor` family."""
+
+    DENSE = "dense"
+    SPARSE_CSR = "sparse_csr"
+    SPARSE_COO = "sparse_coo"
+    SPARSE_CSC = "sparse_csc"
+    SPARSE_BSR = "sparse_bsr"
+    META = "meta"
+
+    @property
+    def is_dense(self) -> bool:
+        return self is TensorType.DENSE
+
+    @property
+    def is_sparse(self) -> bool:
+        return self in (
+            TensorType.SPARSE_CSR,
+            TensorType.SPARSE_COO,
+            TensorType.SPARSE_CSC,
+            TensorType.SPARSE_BSR,
+        )
+
+    @property
+    def is_meta(self) -> bool:
+        return self is TensorType.META
+
+
+@dataclass(frozen=True)
+class MetaTensor:
+    """Zero-storage metadata tensor describing shape, contiguous strides, and dtype."""
+
+    shape: tuple[int, ...]
+    dtype: str = "float32"
+
+    @classmethod
+    def from_tensor(cls, t: Tensor) -> "MetaTensor":
+        return cls(shape=tuple(int(d) for d in t.shape), dtype=str(t.dtype))
+
+    @property
+    def tensor_type(self) -> TensorType:
+        return TensorType.META
+
+    @property
+    def rank(self) -> int:
+        return len(self.shape)
+
+    @property
+    def numel(self) -> int:
+        n = 1
+        for d in self.shape:
+            n *= d
+        return n
+
+    @property
+    def strides(self) -> tuple[int, ...]:
+        acc = 1
+        out: list[int] = [0] * len(self.shape)
+        for i in range(len(self.shape) - 1, -1, -1):
+            out[i] = acc
+            acc *= max(1, self.shape[i])
+        return tuple(out)
+
+
+def tensor_type(obj: Any) -> TensorType:
+    """Classifies any SynOP tensor object (`Tensor`, sparse matrix, or `MetaTensor`)."""
+    if isinstance(obj, MetaTensor):
+        return TensorType.META
+    if isinstance(obj, Tensor):
+        return TensorType.DENSE
+    if isinstance(obj, CsrMatrix):
+        return TensorType.SPARSE_CSR
+    if isinstance(obj, CooMatrix):
+        return TensorType.SPARSE_COO
+    if isinstance(obj, CscMatrix):
+        return TensorType.SPARSE_CSC
+    if isinstance(obj, BsrMatrix):
+        return TensorType.SPARSE_BSR
+    raise TypeError(f"Unsupported tensor object: {type(obj).__name__}")
 
 CsrMatrix = _tensor.CsrMatrix
 CooMatrix = _tensor.CooMatrix
@@ -46,6 +131,9 @@ scatter_softmax = _tensor.scatter_softmax
 
 __all__ = [
     "Tensor",
+    "TensorType",
+    "MetaTensor",
+    "tensor_type",
     "CsrMatrix",
     "CooMatrix",
     "CscMatrix",
