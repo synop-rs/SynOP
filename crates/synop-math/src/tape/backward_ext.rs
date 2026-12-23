@@ -508,6 +508,7 @@ impl Tape {
                 input_shapes,
                 vjp,
                 tag: _tag,
+                calculus: _,
             } => {
                 Self::validate_host_f32_finite(
                     &dy,

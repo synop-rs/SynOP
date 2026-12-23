@@ -490,6 +490,9 @@ pub(super) enum OpRecord {
         input_shapes: Vec<Vec<usize>>,
         vjp: BoundaryVjpFn,
         tag: &'static str,
+        /// Optional first-class calculus operator metadata (`DefiniteIntegral`,
+        /// `VariableBoundIntegral`, `OdeSolve`) for engine inspection and policy control.
+        calculus: Option<crate::calculus_op::CalculusMeta>,
     },
 }
 

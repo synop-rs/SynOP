@@ -12,6 +12,7 @@ pub mod algebra;
 pub mod algebra_engine;
 pub mod analysis;
 pub mod calculus;
+pub mod calculus_op;
 pub mod differential;
 pub mod engine;
 pub mod forward_dual;
@@ -35,6 +36,10 @@ pub use analysis::{
     lp_norm, secant_1d, vector_distance, vector_norm,
 };
 pub use calculus::{QuadratureRule, quadrature_nodes_weights};
+pub use calculus_op::{
+    CalculusMeta, CalculusNodeInfo, CalculusOpKind, CalculusPolicy, DifferentialTransform,
+    TapeIntegrandFn,
+};
 pub use differential::Differential;
 pub use geometry::{
     IndexVariance, MetricTensor, PoincareBall, StiefelManifold, christoffel_symbols,
