@@ -5,6 +5,11 @@
 //! deterministic `dispose()` support (wired to TC39 `[Symbol.dispose]()` in TypeScript).
 
 #![deny(clippy::all)]
+#![allow(
+    clippy::too_many_arguments,
+    clippy::field_reassign_with_default,
+    clippy::map_clone
+)]
 
 pub mod audio;
 pub mod autograd;

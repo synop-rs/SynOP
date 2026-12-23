@@ -115,3 +115,43 @@ def test_python_leibniz_o1_tape_matches_unroll_tape():
     vu = g_u.get(th_u).tolist()
     for a, b in zip(vl, vu):
         assert abs(a - b) < 1e-5
+
+
+def test_python_ode_solve_rk4_adjoint_o1_and_audit():
+    tape = Tape()
+    z0_vals = [1.0, -0.5, 2.0, 0.25]
+    th_vals = [0.4, -0.3, 0.2, 0.6]
+    z0 = tape.leaf(synop.Tensor.from_list(z0_vals, [4]), requires_grad=True)
+    theta = tape.leaf(synop.Tensor.from_list(th_vals, [4]), requires_grad=True)
+
+    # dz/dt = theta * z  =>  z(1) = z0 * exp(theta)
+    z1 = tape.ode_solve_rk4(
+        z0,
+        theta,
+        0.0,
+        1.0,
+        lambda z, th, _t: synop.compute.mul(th, z),
+        lambda _z, th, az, _t: synop.compute.mul(az, th),
+        lambda z, _th, az, _t: synop.compute.mul(az, z),
+        steps=20,
+        policy=CalculusPolicy.ADJOINT_O1,
+    )
+
+    info = tape.calculus_op_of(z1.id)
+    assert info is not None
+    assert info.policy == CalculusPolicy.ADJOINT_O1
+    assert "OdeSolve" in info.kind
+
+    grads, audit = DifferentialTransform.vjp_with_audit(
+        tape, z1, synop.Tensor.from_list([1.0, 1.0, 1.0, 1.0], [4])
+    )
+    assert len(audit) == 1
+
+    z1_out = z1.tensor().tolist()
+    dz0 = grads.get(z0).tolist()
+    dth = grads.get(theta).tolist()
+    for i in range(4):
+        e_th = math.exp(th_vals[i])
+        assert abs(z1_out[i] - z0_vals[i] * e_th) < 1e-4
+        assert abs(dz0[i] - e_th) < 1e-4
+        assert abs(dth[i] - z0_vals[i] * e_th) < 1e-4

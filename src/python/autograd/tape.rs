@@ -643,6 +643,90 @@ impl PyTape {
         Ok(PyTrackedTensor { inner: out })
     }
 
+    /// First-class ODE initial-value solve `z(t1) = z0 + ∫_{t0}^{t1} f(z, theta, t) dt`
+    /// with O(1)-memory Adjoint ODE backpropagation.
+    #[pyo3(signature = (z0, theta, t0, t1, f_dyn, vjp_z, vjp_theta, steps=20, policy="adjoint_o1"))]
+    #[allow(clippy::too_many_arguments)]
+    fn ode_solve_rk4(
+        &mut self,
+        z0: &PyTrackedTensor,
+        theta: &PyTrackedTensor,
+        t0: f64,
+        t1: f64,
+        f_dyn: Py<PyAny>,
+        vjp_z: Py<PyAny>,
+        vjp_theta: Py<PyAny>,
+        steps: usize,
+        policy: &str,
+    ) -> PyResult<PyTrackedTensor> {
+        let c_policy = parse_calculus_policy(policy)?;
+        let f_cb = Arc::new(f_dyn);
+        let vz_cb = Arc::new(vjp_z);
+        let vt_cb = Arc::new(vjp_theta);
+
+        let out = self
+            .inner
+            .ode_solve_rk4(
+                &z0.inner,
+                &theta.inner,
+                t0,
+                t1,
+                steps,
+                c_policy,
+                move |_c, z, th, t| {
+                    Python::with_gil(|py| {
+                        let py_z = Py::new(py, PyTensor { inner: z.clone() })
+                            .map_err(|_| ComputeError::InvalidArgument("ode f_dyn PyTensor"))?;
+                        let py_th = Py::new(py, PyTensor { inner: th.clone() })
+                            .map_err(|_| ComputeError::InvalidArgument("ode f_dyn PyTensor"))?;
+                        let res = f_cb
+                            .call1(py, (py_z, py_th, t))
+                            .map_err(|_| ComputeError::InvalidArgument("Python ode f_dyn failed"))?;
+                        let out_t: PyRef<'_, PyTensor> = res.extract(py).map_err(|_| {
+                            ComputeError::InvalidArgument("Python ode f_dyn must return Tensor")
+                        })?;
+                        Ok(out_t.inner.clone())
+                    })
+                },
+                move |_c, z, th, az, t| {
+                    Python::with_gil(|py| {
+                        let py_z = Py::new(py, PyTensor { inner: z.clone() })
+                            .map_err(|_| ComputeError::InvalidArgument("ode vjp_z PyTensor"))?;
+                        let py_th = Py::new(py, PyTensor { inner: th.clone() })
+                            .map_err(|_| ComputeError::InvalidArgument("ode vjp_z PyTensor"))?;
+                        let py_az = Py::new(py, PyTensor { inner: az.clone() })
+                            .map_err(|_| ComputeError::InvalidArgument("ode vjp_z PyTensor"))?;
+                        let res = vz_cb
+                            .call1(py, (py_z, py_th, py_az, t))
+                            .map_err(|_| ComputeError::InvalidArgument("Python ode vjp_z failed"))?;
+                        let out_t: PyRef<'_, PyTensor> = res.extract(py).map_err(|_| {
+                            ComputeError::InvalidArgument("Python ode vjp_z must return Tensor")
+                        })?;
+                        Ok(out_t.inner.clone())
+                    })
+                },
+                move |_c, z, th, az, t| {
+                    Python::with_gil(|py| {
+                        let py_z = Py::new(py, PyTensor { inner: z.clone() })
+                            .map_err(|_| ComputeError::InvalidArgument("ode vjp_theta PyTensor"))?;
+                        let py_th = Py::new(py, PyTensor { inner: th.clone() })
+                            .map_err(|_| ComputeError::InvalidArgument("ode vjp_theta PyTensor"))?;
+                        let py_az = Py::new(py, PyTensor { inner: az.clone() })
+                            .map_err(|_| ComputeError::InvalidArgument("ode vjp_theta PyTensor"))?;
+                        let res = vt_cb.call1(py, (py_z, py_th, py_az, t)).map_err(|_| {
+                            ComputeError::InvalidArgument("Python ode vjp_theta failed")
+                        })?;
+                        let out_t: PyRef<'_, PyTensor> = res.extract(py).map_err(|_| {
+                            ComputeError::InvalidArgument("Python ode vjp_theta must return Tensor")
+                        })?;
+                        Ok(out_t.inner.clone())
+                    })
+                },
+            )
+            .map_err(compute_err)?;
+        Ok(PyTrackedTensor { inner: out })
+    }
+
     /// Runs `DifferentialTransform::vjp_with_audit` and returns `(GradStore, list[CalculusNodeInfo])`.
     #[pyo3(signature = (root, grad_out=None))]
     fn backward_with_audit(

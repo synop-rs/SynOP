@@ -50,7 +50,7 @@ fn build_zero_weight_bank(reg: Arc<NetRegistry>, epoch: u64) -> FfiResult<Arc<We
     let ctx = cpu_ctx()?;
     let mut pairs = Vec::new();
     for p in reg.path_registry().params() {
-        let dims: Vec<i64> = p.shape.iter().map(|&d| d).collect();
+        let dims: Vec<i64> = p.shape.to_vec();
         let t = DenseTensor::zeros_f32(&ctx, &dims).map_err(map_compute_err)?;
         pairs.push((p.id, t));
     }

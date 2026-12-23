@@ -5,7 +5,16 @@
 
 import { native } from "./native.js";
 
-const n = native as Record<string, (...args: unknown[]) => unknown>;
+type NativeFn = (...args: unknown[]) => unknown;
+const n = native as unknown as Record<string, NativeFn | undefined>;
+
+function callNative<T>(name: string, ...args: unknown[]): T {
+  const fn = n[name];
+  if (typeof fn !== "function") {
+    throw new Error(`SynOP native addon missing symbol '${name}'`);
+  }
+  return fn(...args) as T;
+}
 
 export interface QuadraturePoint {
   node: number;
@@ -14,46 +23,46 @@ export interface QuadraturePoint {
 
 export const algebra = {
   primeFieldMul(p: bigint, a: bigint, b: bigint): bigint {
-    return n.algebraPrimeFieldMul(p, a, b) as bigint;
+    return callNative<bigint>("algebraPrimeFieldMul", p, a, b);
   },
   primeFieldInv(p: bigint, a: bigint): bigint {
-    return n.algebraPrimeFieldInv(p, a) as bigint;
+    return callNative<bigint>("algebraPrimeFieldInv", p, a);
   },
   so3ExpMap(omega: readonly [number, number, number]): number[] {
-    return n.algebraSo3ExpMap([...omega]) as number[];
+    return callNative<number[]>("algebraSo3ExpMap", [...omega]);
   },
   so3LogMap(r9: readonly number[]): number[] {
-    return n.algebraSo3LogMap([...r9]) as number[];
+    return callNative<number[]>("algebraSo3LogMap", [...r9]);
   },
   so3FoldChain(matrices: readonly (readonly number[])[]): number[] {
-    return n.algebraSo3FoldChain(matrices.map((m) => [...m])) as number[];
+    return callNative<number[]>("algebraSo3FoldChain", matrices.map((m) => [...m]));
   },
   se3Act(r9: readonly number[], t3: readonly [number, number, number], p3: readonly [number, number, number]): number[] {
-    return n.algebraSe3Act([...r9], [...t3], [...p3]) as number[];
+    return callNative<number[]>("algebraSe3Act", [...r9], [...t3], [...p3]);
   },
 };
 
 export const geometry = {
   metricLowerIndex(dim: number, g: readonly number[], vContra: readonly number[]): number[] {
-    return n.geometryMetricLowerIndex(dim, [...g], [...vContra]) as number[];
+    return callNative<number[]>("geometryMetricLowerIndex", dim, [...g], [...vContra]);
   },
   metricRaiseIndex(dim: number, g: readonly number[], vCov: readonly number[]): number[] {
-    return n.geometryMetricRaiseIndex(dim, [...g], [...vCov]) as number[];
+    return callNative<number[]>("geometryMetricRaiseIndex", dim, [...g], [...vCov]);
   },
   wedgeProduct(u: readonly number[], v: readonly number[]): number[] {
-    return n.geometryWedgeProduct([...u], [...v]) as number[];
+    return callNative<number[]>("geometryWedgeProduct", [...u], [...v]);
   },
 };
 
 export const analysis = {
   simplexProject(x: readonly number[]): number[] {
-    return n.analysisSimplexProject([...x]) as number[];
+    return callNative<number[]>("analysisSimplexProject", [...x]);
   },
   sphereRiemannianStep(x: readonly number[], grad: readonly number[], lr: number): number[] {
-    return n.analysisSphereRiemannianStep([...x], [...grad], lr) as number[];
+    return callNative<number[]>("analysisSphereRiemannianStep", [...x], [...grad], lr);
   },
   birkhoffProject(dim: number, sinkhornIters: number, x: readonly number[]): number[] {
-    return n.analysisBirkhoffProject(dim, sinkhornIters, [...x]) as number[];
+    return callNative<number[]>("analysisBirkhoffProject", dim, sinkhornIters, [...x]);
   },
   birkhoffRiemannianStep(
     dim: number,
@@ -62,10 +71,10 @@ export const analysis = {
     grad: readonly number[],
     lr: number,
   ): number[] {
-    return n.analysisBirkhoffRiemannianStep(dim, sinkhornIters, [...x], [...grad], lr) as number[];
+    return callNative<number[]>("analysisBirkhoffRiemannianStep", dim, sinkhornIters, [...x], [...grad], lr);
   },
   vectorNorm(x: readonly number[], kind: "l1" | "l2" | "linf" = "l2"): number {
-    return n.analysisVectorNorm([...x], kind) as number;
+    return callNative<number>("analysisVectorNorm", [...x], kind);
   },
   quadratureNodesWeights(
     a: number,
@@ -73,6 +82,6 @@ export const analysis = {
     nPanels = 8,
     rule: "trapezoid" | "simpson" | "gauss_legendre4" = "gauss_legendre4",
   ): QuadraturePoint[] {
-    return n.analysisQuadratureNodesWeights(a, b, nPanels, rule) as QuadraturePoint[];
+    return callNative<QuadraturePoint[]>("analysisQuadratureNodesWeights", a, b, nPanels, rule);
   },
 };

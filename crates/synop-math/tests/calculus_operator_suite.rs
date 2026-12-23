@@ -272,3 +272,113 @@ fn ode_solve_first_class_adjoint_o1_on_cpu_and_cuda_gpu() {
         }
     }
 }
+
+#[test]
+fn integrate_definite_and_variable_bounds_run_on_cuda_gpu_when_available() {
+    let Ok(dev) = CudaDevice::open_device(0) else {
+        eprintln!("[skip] CUDA GPU unavailable on this host");
+        return;
+    };
+    let gpu = ComputeContext::cuda(dev, 4 * 1024 * 1024).expect("cuda ctx");
+
+    // 1. Variable-bound + parametric Leibniz on CUDA GPU: ∫_a^b (θ * t^2) dt
+    let mut tape = Tape::new(Arc::clone(&gpu));
+    let (a_v, b_v, th_v) = (0.5f32, 1.5f32, 2.5f32);
+    let a = tape.leaf(DenseTensor::from_f32_slice(&gpu, &[1], &[a_v]).unwrap(), true);
+    let b = tape.leaf(DenseTensor::from_f32_slice(&gpu, &[1], &[b_v]).unwrap(), true);
+    let theta = tape.leaf(DenseTensor::from_f32_slice(&gpu, &[1], &[th_v]).unwrap(), true);
+
+    let integrand: TapeIntegrandFn = Arc::new(|sub: &mut Tape, t: f64, params| {
+        scale_tracked(sub, &params[0], (t * t) as f32)
+    });
+
+    let integral = tape
+        .integrate_variable_bounds(
+            &a,
+            &b,
+            &[&theta],
+            6,
+            QuadratureRule::GaussLegendre4,
+            CalculusPolicy::LeibnizExact,
+            Arc::clone(&integrand),
+        )
+        .expect("GPU variable-bound integral");
+
+    let ones = DenseTensor::from_f32_slice(&gpu, &[1], &[1.0]).unwrap();
+    let (grads, audit) = DifferentialTransform::vjp_with_audit(&tape, &integral, ones).unwrap();
+    assert_eq!(audit.len(), 1);
+
+    let da = grads.get(&a).unwrap().to_f32_vec(&gpu).unwrap()[0];
+    let db = grads.get(&b).unwrap().to_f32_vec(&gpu).unwrap()[0];
+    let dth = grads.get(&theta).unwrap().to_f32_vec(&gpu).unwrap()[0];
+    assert!((da - (-(th_v * a_v * a_v))).abs() < 1e-4, "GPU da={da}");
+    assert!((db - (th_v * b_v * b_v)).abs() < 1e-4, "GPU db={db}");
+    assert!((dth - ((b_v.powi(3) - a_v.powi(3)) / 3.0)).abs() < 1e-4, "GPU dth={dth}");
+
+    // 2. Fixed-bound definite integral on CUDA GPU
+    let mut tape2 = Tape::new(Arc::clone(&gpu));
+    let th2 = tape2.leaf(DenseTensor::from_f32_slice(&gpu, &[4], &[1.0, 2.0, -1.0, 0.5]).unwrap(), true);
+    let out2 = tape2
+        .integrate_definite(
+            &[&th2],
+            0.0,
+            1.0,
+            4,
+            QuadratureRule::GaussLegendre4,
+            CalculusPolicy::LeibnizExact,
+            integrand,
+        )
+        .expect("GPU definite integral");
+    let g_out2 = DenseTensor::from_f32_slice(&gpu, &[4], &[1.0; 4]).unwrap();
+    let (grads2, audit2) = DifferentialTransform::vjp_with_audit(&tape2, &out2, g_out2).unwrap();
+    assert_eq!(audit2.len(), 1);
+    let dth2 = grads2.get(&th2).unwrap().to_f32_vec(&gpu).unwrap();
+    for v in dth2 {
+        assert!((v - (1.0 / 3.0)).abs() < 1e-4, "GPU dth2={v}");
+    }
+}
+
+#[test]
+fn calculus_operator_error_guards_reject_invalid_inputs() {
+    let ctx = ComputeContext::cpu(2).expect("cpu ctx");
+    let mut tape = Tape::new(Arc::clone(&ctx));
+    let a = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[1], &[0.0]).unwrap(), false);
+    let b = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[1], &[1.0]).unwrap(), true);
+    let bad_bound = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[2], &[0.0, 1.0]).unwrap(), true);
+    let z0 = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 2.0]).unwrap(), true);
+    let th = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[2], &[0.5, 0.5]).unwrap(), true);
+
+    let ok_integrand: TapeIntegrandFn = Arc::new(|sub: &mut Tape, t: f64, _p| {
+        Ok(sub.leaf(DenseTensor::from_f32_slice(sub.ctx(), &[1], &[t as f32])?, false))
+    });
+    let nan_integrand: TapeIntegrandFn = Arc::new(|sub: &mut Tape, _t: f64, _p| {
+        Ok(sub.leaf(DenseTensor::from_f32_slice(sub.ctx(), &[1], &[f32::NAN])?, false))
+    });
+
+    // 1. n_panels == 0 must fail
+    assert!(tape
+        .integrate_definite(&[], 0.0, 1.0, 0, QuadratureRule::Trapezoid, CalculusPolicy::LeibnizExact, Arc::clone(&ok_integrand))
+        .is_err());
+    // 2. non-scalar bound [2] must fail
+    assert!(tape
+        .integrate_variable_bounds(&bad_bound, &b, &[], 4, QuadratureRule::Trapezoid, CalculusPolicy::LeibnizExact, Arc::clone(&ok_integrand))
+        .is_err());
+    // 3. NaN integrand output must be rejected by NumericFirewall
+    assert!(tape
+        .integrate_variable_bounds(&a, &b, &[], 4, QuadratureRule::Trapezoid, CalculusPolicy::LeibnizExact, nan_integrand)
+        .is_err());
+    // 4. ODE steps == 0 must fail
+    assert!(tape
+        .ode_solve_rk4(
+            &z0,
+            &th,
+            0.0,
+            1.0,
+            0,
+            CalculusPolicy::AdjointO1,
+            |c, z, p, _| mul(c, p, z),
+            |c, _, p, az, _| mul(c, az, p),
+            |c, z, _, az, _| mul(c, az, z),
+        )
+        .is_err());
+}

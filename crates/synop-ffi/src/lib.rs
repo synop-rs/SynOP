@@ -8,6 +8,13 @@
 //! - Zero-extra-pass `VerifiedGrads::clip_and_verify` + Layer 6 universal RL smoke
 
 #![deny(clippy::all)]
+#![allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::large_enum_variant,
+    clippy::doc_lazy_continuation
+)]
 
 pub mod audio;
 pub mod autograd;
