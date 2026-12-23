@@ -8,11 +8,13 @@
 //! - `clip_grad_norm_` & `GradAccumulator`
 
 mod grad_utils;
+mod offload;
 mod second_order_muon;
 mod sgd_adam;
 
 pub use crate::scheduler::CosineWarmupScheduler;
 pub use grad_utils::{GradAccumulator, GradScaler, VerifiedGrads, clip_grad_norm_};
+pub use offload::{AsyncGradOffloader, OffloadAdamWConfig, OffloadStepStats};
 pub use second_order_muon::{Lbfgs, LbfgsConfig, Muon, MuonConfig, muon_newton_schulz_5};
 pub use sgd_adam::{
     Adadelta, AdadeltaConfig, Adafactor, AdafactorConfig, Adagrad, AdagradConfig, Adam,
