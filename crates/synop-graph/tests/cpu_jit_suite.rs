@@ -48,10 +48,18 @@ fn max_rel_err(a: &[f32], b: &[f32]) -> f32 {
 fn l0_cpu_wx_jit_compile_and_seal_verification() {
     let _g = JIT_CACHE_TEST_LOCK.read().unwrap();
     let ctx = ComputeContext::cpu(8).expect("cpu ctx");
-    assert!(
-        CpuJitKernelCache::host_supports_native_jit(),
-        "expected x86_64 AVX2+FMA Linux host for Phase J2 test"
-    );
+    if !CpuJitKernelCache::host_supports_native_jit() {
+        // Non-SysV/non-AVX2 hosts (e.g., Windows Win64 ABI or macOS Apple Silicon):
+        // still verify OS-native W^X page allocation & RX sealing directly.
+        let wx = synop_hal::WxCodeBuffer::from_machine_code(
+            ctx.device_handle(),
+            &[0xC3u8; 16],
+        )
+        .expect("WxCodeBuffer OS-native RW->RX sealing must succeed on Linux/macOS/Windows");
+        assert!(wx.is_sealed_exec());
+        assert_eq!(wx.code_len(), 16);
+        return;
+    }
 
     // Emit a tiny 1D fused FMA kernel: out = a * b + c
     let region = FusedRegionIr {
@@ -197,14 +205,16 @@ fn j1_j2_exhaustive_ops_and_tails_parity() {
         assert_eq!(jit.pass_report().general_fusion.regions_created, 1);
         assert_eq!(jit.pass_report().opt_live_ops, 1);
         assert!(jit.pass_report().general_fusion.fma_rewrites >= 1);
-        assert_eq!(jit.jit_kernel_infos().len(), 1);
-        assert!(jit.jit_kernel_infos()[0].used_native_avx2);
-        // Linear-scan vreg coloring compresses 26-op DAG well below raw op count!
-        assert!(
-            jit.jit_kernel_infos()[0].num_vregs < 18,
-            "expected compact_vregs to compress 26-op DAG, got {} vregs",
-            jit.jit_kernel_infos()[0].num_vregs
-        );
+        if CpuJitKernelCache::host_supports_native_jit() {
+            assert_eq!(jit.jit_kernel_infos().len(), 1);
+            assert!(jit.jit_kernel_infos()[0].used_native_avx2);
+            // Linear-scan vreg coloring compresses 26-op DAG well below raw op count!
+            assert!(
+                jit.jit_kernel_infos()[0].num_vregs < 18,
+                "expected compact_vregs to compress 26-op DAG, got {} vregs",
+                jit.jit_kernel_infos()[0].num_vregs
+            );
+        }
 
         jit.set_input_f32(0, &vx).unwrap();
         jit.set_input_f32(1, &vy).unwrap();
@@ -257,12 +267,14 @@ fn j2_heavy_register_spill_wide_diamond() {
     eager.execute().unwrap();
 
     let jit = GraphExecutor::compile_jit(Arc::clone(&ctx), graph, FusionPolicy::default()).unwrap();
-    assert_eq!(jit.jit_kernel_infos().len(), 1);
-    assert!(
-        jit.jit_kernel_infos()[0].spill_slots >= 4,
-        "expected >= 4 stack spill slots in 16-branch wide diamond, got {}",
-        jit.jit_kernel_infos()[0].spill_slots
-    );
+    if CpuJitKernelCache::host_supports_native_jit() {
+        assert_eq!(jit.jit_kernel_infos().len(), 1);
+        assert!(
+            jit.jit_kernel_infos()[0].spill_slots >= 4,
+            "expected >= 4 stack spill slots in 16-branch wide diamond, got {}",
+            jit.jit_kernel_infos()[0].spill_slots
+        );
+    }
     jit.set_input_f32(0, &vx).unwrap();
     jit.execute().unwrap();
 
@@ -595,32 +607,33 @@ fn j1_j2_cpu_benchmark_eager_vs_interpreter_vs_native_avx2_jit() {
     let us_jit_st = bench(&jit_st);
     let us_jit_mt = bench(&jit_mt);
 
-    let info = &jit_mt.jit_kernel_infos()[0];
-    eprintln!(
-        "\n[SynOP Phase J1+J2 CPU JIT Benchmark | 512x1024 Frontier 8-op Multi-Output Block]\n\
-         - Ops: {} -> {} FusedRegion | Static temp slots: {} -> {}\n\
-         - Native x86_64 AVX2+FMA W^X code: {} bytes (mapped {} bytes, {} vregs, {} spills)\n\
-         - Max relative error (ST / MT): {:.3e} / {:.3e}\n\
-         - Unfused Eager           : {:8.1} us/iter (1.00x)\n\
-         - Fused Rust Interpreter  : {:8.1} us/iter ({:.2}x)\n\
-         - Native AVX2+FMA JIT (1T): {:8.1} us/iter ({:.2}x)\n\
-         - Native AVX2+FMA JIT (MT): {:8.1} us/iter ({:.2}x)\n",
-        eager.pass_report().orig_live_ops,
-        jit_mt.pass_report().opt_live_ops,
-        eager.memory_plan().slots.len(),
-        jit_mt.memory_plan().slots.len(),
-        info.code_bytes,
-        info.mapped_bytes,
-        info.num_vregs,
-        info.spill_slots,
-        rel_st,
-        rel_mt,
-        us_eager,
-        us_interp,
-        us_eager / us_interp,
-        us_jit_st,
-        us_eager / us_jit_st,
-        us_jit_mt,
-        us_eager / us_jit_mt,
-    );
+    if let Some(info) = jit_mt.jit_kernel_infos().first() {
+        eprintln!(
+            "\n[SynOP Phase J1+J2 CPU JIT Benchmark | 512x1024 Frontier 8-op Multi-Output Block]\n\
+             - Ops: {} -> {} FusedRegion | Static temp slots: {} -> {}\n\
+             - Native x86_64 AVX2+FMA W^X code: {} bytes (mapped {} bytes, {} vregs, {} spills)\n\
+             - Max relative error (ST / MT): {:.3e} / {:.3e}\n\
+             - Unfused Eager           : {:8.1} us/iter (1.00x)\n\
+             - Fused Rust Interpreter  : {:8.1} us/iter ({:.2}x)\n\
+             - Native AVX2+FMA JIT (1T): {:8.1} us/iter ({:.2}x)\n\
+             - Native AVX2+FMA JIT (MT): {:8.1} us/iter ({:.2}x)\n",
+            eager.pass_report().orig_live_ops,
+            jit_mt.pass_report().opt_live_ops,
+            eager.memory_plan().slots.len(),
+            jit_mt.memory_plan().slots.len(),
+            info.code_bytes,
+            info.mapped_bytes,
+            info.num_vregs,
+            info.spill_slots,
+            rel_st,
+            rel_mt,
+            us_eager,
+            us_interp,
+            us_eager / us_interp,
+            us_jit_st,
+            us_eager / us_jit_st,
+            us_jit_mt,
+            us_eager / us_jit_mt,
+        );
+    }
 }
