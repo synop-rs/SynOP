@@ -48,44 +48,114 @@ pub(crate) fn cpu_ctx() -> PyResult<Arc<ComputeContext>> {
     Ok(Arc::clone(CTX.get_or_init(|| created)))
 }
 
-pub(crate) fn cuda_ctx(device_id: u32) -> PyResult<Arc<ComputeContext>> {
+pub(crate) fn device_ctx(handle: synop_opschema::DeviceHandle) -> PyResult<Arc<ComputeContext>> {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
-    static CUDA_CTXS: OnceLock<Mutex<BTreeMap<u32, Arc<ComputeContext>>>> = OnceLock::new();
-    let cache = CUDA_CTXS.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if handle.kind == synop_opschema::DeviceKind::CPU && handle.id.0 == 0 {
+        return cpu_ctx();
+    }
+    static DEV_CTXS: OnceLock<Mutex<BTreeMap<(u32, u32), Arc<ComputeContext>>>> = OnceLock::new();
+    let cache = DEV_CTXS.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let key = (handle.kind.0, handle.id.0);
     let mut guard = cache
         .lock()
-        .map_err(|_| PyRuntimeError::new_err("CUDA context cache mutex poisoned"))?;
-    if let Some(existing) = guard.get(&device_id) {
+        .map_err(|_| PyRuntimeError::new_err("device context cache mutex poisoned"))?;
+    if let Some(existing) = guard.get(&key) {
         return Ok(Arc::clone(existing));
     }
-    let dev = synop_hal::CudaDevice::open_device(device_id).map_err(|e| {
-        PyRuntimeError::new_err(format!("CudaDevice::open_device({device_id}) failed: {e:?}"))
+    let created = ComputeContext::open(handle).map_err(|e| {
+        PyRuntimeError::new_err(format!("ComputeContext::open({handle:?}) failed: {e:?}"))
     })?;
-    let created = ComputeContext::cuda(dev, 8 * 1024 * 1024).map_err(|e| {
-        PyRuntimeError::new_err(format!("ComputeContext::cuda({device_id}) failed: {e:?}"))
-    })?;
-    guard.insert(device_id, Arc::clone(&created));
+    guard.insert(key, Arc::clone(&created));
     Ok(created)
 }
 
-pub(crate) fn ctx_for_device(device: &str) -> PyResult<Arc<ComputeContext>> {
-    let lower = device.trim().to_ascii_lowercase();
+pub(crate) fn auto_ctx() -> PyResult<Arc<ComputeContext>> {
+    let devices = ComputeContext::enumerate_available_devices().map_err(|e| {
+        PyRuntimeError::new_err(format!("enumerate_available_devices failed: {e:?}"))
+    })?;
+    if let Some(accel) = devices
+        .iter()
+        .find(|d| d.handle().kind != synop_opschema::DeviceKind::CPU)
+    {
+        return device_ctx(accel.handle());
+    }
+    cpu_ctx()
+}
+
+fn parse_device_handle(spec: &str) -> PyResult<Option<synop_opschema::DeviceHandle>> {
+    use synop_opschema::{DeviceHandle, DeviceId, DeviceKind};
+    let lower = spec.trim().to_ascii_lowercase();
     if lower.is_empty() || lower == "cpu" {
+        return Ok(Some(DeviceHandle::cpu(0)));
+    }
+    if lower == "auto" {
+        return Ok(None);
+    }
+    let (kind_str, idx_str) = match lower.split_once(':') {
+        Some((k, i)) => (k, Some(i)),
+        None => (lower.as_str(), None),
+    };
+    let idx: u32 = match idx_str {
+        Some(s) => s.parse().map_err(|_| {
+            PyValueError::new_err(format!("invalid device ordinal in '{spec}'"))
+        })?,
+        None => 0,
+    };
+    let kind = match kind_str {
+        "cpu" => DeviceKind::CPU,
+        "cuda" => DeviceKind::CUDA,
+        "rocm" | "hip" => DeviceKind::ROCM,
+        "metal" | "mps" => DeviceKind::METAL,
+        "vulkan" => DeviceKind::VULKAN,
+        "tpu" => DeviceKind::TPU,
+        "npu" => DeviceKind::NPU,
+        "webgpu" | "wgpu" => DeviceKind::WEBGPU,
+        _ => {
+            return Err(PyValueError::new_err(format!(
+                "unsupported device '{spec}' (expected 'auto', 'cpu', 'cuda[:idx]', 'rocm[:idx]', 'metal[:idx]', 'vulkan[:idx]', 'tpu[:idx]', 'npu[:idx]', 'webgpu[:idx]')"
+            )));
+        }
+    };
+    Ok(Some(DeviceHandle::new(kind, DeviceId(idx))))
+}
+
+pub(crate) fn py_device_to_handle(dev: Device) -> PyResult<synop_opschema::DeviceHandle> {
+    use synop_opschema::{DeviceHandle, DeviceId, DeviceKind};
+    let to_u32 = |idx: usize| -> PyResult<u32> {
+        u32::try_from(idx)
+            .map_err(|_| PyValueError::new_err(format!("device ordinal {idx} exceeds u32")))
+    };
+    Ok(match dev {
+        Device::Cpu => DeviceHandle::cpu(0),
+        Device::Cuda(i) => DeviceHandle::new(DeviceKind::CUDA, DeviceId(to_u32(i)?)),
+        Device::Rocm(i) => DeviceHandle::new(DeviceKind::ROCM, DeviceId(to_u32(i)?)),
+        Device::Metal(i) => DeviceHandle::new(DeviceKind::METAL, DeviceId(to_u32(i)?)),
+        Device::Vulkan(i) => DeviceHandle::new(DeviceKind::VULKAN, DeviceId(to_u32(i)?)),
+        Device::Tpu(i) => DeviceHandle::new(DeviceKind::TPU, DeviceId(to_u32(i)?)),
+        Device::Npu(i) => DeviceHandle::new(DeviceKind::NPU, DeviceId(to_u32(i)?)),
+    })
+}
+
+pub(crate) fn ctx_for_py_device(
+    device: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Arc<ComputeContext>> {
+    let Some(obj) = device else {
         return cpu_ctx();
+    };
+    if let Ok(py_dev) = obj.extract::<PyRef<'_, PyDevice>>() {
+        let handle = py_device_to_handle(py_dev.inner)?;
+        return device_ctx(handle);
     }
-    if lower == "cuda" {
-        return cuda_ctx(0);
+    if let Ok(spec) = obj.extract::<String>() {
+        return match parse_device_handle(&spec)? {
+            Some(handle) => device_ctx(handle),
+            None => auto_ctx(),
+        };
     }
-    if let Some(idx_str) = lower.strip_prefix("cuda:") {
-        let idx: u32 = idx_str
-            .parse()
-            .map_err(|_| PyValueError::new_err(format!("invalid CUDA device index '{device}'")))?;
-        return cuda_ctx(idx);
-    }
-    Err(PyValueError::new_err(format!(
-        "unsupported device '{device}' (expected 'cpu', 'cuda', or 'cuda:<index>')"
-    )))
+    Err(PyValueError::new_err(
+        "device must be None, a synop.Device, or a device string ('auto', 'cpu', 'cuda[:i]', 'rocm[:i]', 'metal[:i]', 'vulkan[:i]', 'tpu[:i]', 'npu[:i]')",
+    ))
 }
 
 /// Python-facing target compute device (`synop.Device`).

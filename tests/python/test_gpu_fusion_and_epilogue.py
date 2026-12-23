@@ -47,18 +47,6 @@ def _ref_matmul_epilogue(
     return out
 
 
-def _cuda_available() -> bool:
-    try:
-        tr = GraphTracer()
-        x = tr.input([4], DType.from_name("f32"))
-        y = tr.relu(x)
-        g = tr.finish([y])
-        GraphExecutor.compile(g, optimize=True, jit=False, device="cuda")
-        return True
-    except RuntimeError:
-        return False
-
-
 @pytest.mark.parametrize("epilogue", ["none", "relu", "gelu"])
 @pytest.mark.parametrize("with_bias", [False, True])
 @pytest.mark.parametrize("transpose_b", [False, True])
@@ -112,7 +100,7 @@ def test_functional_matmul_epilogue_tracked_and_untracked() -> None:
         assert any(abs(v) > 1e-6 for v in gb.tolist())
 
 
-def test_graph_executor_jit_cpu_and_optional_cuda_graph() -> None:
+def test_graph_executor_jit_device_agnostic_auto_and_capture() -> None:
     n = 64
     tr = GraphTracer()
     x = tr.input([8, 8], DType.from_name("f32"))
@@ -124,7 +112,9 @@ def test_graph_executor_jit_cpu_and_optional_cuda_graph() -> None:
     b_vals = [float((i % 7) - 3) * 0.15 for i in range(n)]
     ref = [_silu(xv + bv) for xv, bv in zip(x_vals, b_vals)]
 
-    exec_cpu = GraphExecutor.compile(graph, optimize=True, jit=True, device="cpu")
+    # Explicit synop.Device object (CPU)
+    exec_cpu = GraphExecutor.compile(graph, optimize=True, jit=True, device=synop.Device.cpu())
+    assert exec_cpu.device_kind == "DeviceKind(1)" or "CPU" in exec_cpu.device_kind.upper()
     exec_cpu.set_input_f32(0, x_vals)
     exec_cpu.set_input_f32(1, b_vals)
     exec_cpu.execute()
@@ -132,23 +122,27 @@ def test_graph_executor_jit_cpu_and_optional_cuda_graph() -> None:
     for g, r in zip(out_cpu, ref):
         assert abs(g - r) < 1e-5
 
-    if _cuda_available():
-        # CUDA NVRTC Auto-Fusion JIT + CUDA Graph capture & replay
-        exec_gpu = GraphExecutor.compile(graph, optimize=True, jit=True, device="cuda")
-        exec_gpu.set_input_f32(0, x_vals)
-        exec_gpu.set_input_f32(1, b_vals)
-        exec_gpu.capture_cuda_graph()
-        exec_gpu.replay_cuda_graph()
-        out_gpu = exec_gpu.read_output_f32(0)
-        for g, r in zip(out_gpu, ref):
-            assert abs(g - r) < 1e-5
+    # Device-agnostic "auto" selection: picks highest-priority accelerator if present, else CPU
+    exec_auto = GraphExecutor.compile(graph, optimize=True, jit=True, device="auto")
+    exec_auto.set_input_f32(0, x_vals)
+    exec_auto.set_input_f32(1, b_vals)
+    if exec_auto.supports_graph_capture:
+        exec_auto.capture_graph()
+        exec_auto.replay_graph()
+    else:
+        exec_auto.execute()
+    out_auto = exec_auto.read_output_f32(0)
+    for g, r in zip(out_auto, ref):
+        assert abs(g - r) < 1e-5
 
-        # cuBLASLt native hardware epilogue parity on CUDA
-        a_t = synop.Tensor.from_list([0.25 * ((i % 7) - 3) for i in range(16 * 16)], [16, 16])
-        b_t = synop.Tensor.from_list([0.2 * ((i % 5) - 2) for i in range(16 * 16)], [16, 16])
-        bias_t = synop.Tensor.from_list([0.1 * ((i % 3) - 1) for i in range(16)], [16])
-        for epi in ("none", "relu", "gelu"):
-            y_cpu = compute.matmul_epilogue(a_t, b_t, bias=bias_t, epilogue=epi, device="cpu")
-            y_gpu = compute.matmul_epilogue(a_t, b_t, bias=bias_t, epilogue=epi, device="cuda")
-            for vc, vg in zip(y_cpu.tolist(), y_gpu.tolist()):
-                assert abs(vc - vg) < 1e-4, f"CUDA cuBLASLt epilogue={epi} mismatch: {vc} vs {vg}"
+    # Device-agnostic matmul_epilogue parity ("cpu" vs "auto")
+    a_t = synop.Tensor.from_list([0.25 * ((i % 7) - 3) for i in range(16 * 16)], [16, 16])
+    b_t = synop.Tensor.from_list([0.2 * ((i % 5) - 2) for i in range(16 * 16)], [16, 16])
+    bias_t = synop.Tensor.from_list([0.1 * ((i % 3) - 1) for i in range(16)], [16])
+    for epi in ("none", "relu", "gelu"):
+        y_cpu = compute.matmul_epilogue(
+            a_t, b_t, bias=bias_t, epilogue=epi, device=synop.Device.cpu()
+        )
+        y_auto = compute.matmul_epilogue(a_t, b_t, bias=bias_t, epilogue=epi, device="auto")
+        for vc, va in zip(y_cpu.tolist(), y_auto.tolist()):
+            assert abs(vc - va) < 1e-4, f"auto epilogue={epi} mismatch: {vc} vs {va}"

@@ -141,13 +141,15 @@ def matmul_epilogue(
     transpose_b: bool = False,
     bias: Any | None = None,
     epilogue: str = "none",
-    device: str = "cpu",
+    device: Any = "cpu",
 ) -> Any:
     """Fused Linear + Bias + Activation (`D = epilogue(A @ op(B) + bias)`).
 
-    Uses hardware cuBLASLt epilogue (`BIAS` / `RELU_BIAS` / `GELU_BIAS`) when
-    `device="cuda"`, or portable CPU fallback; inside a tracked `GradEngine`
-    context, falls back to differentiable tape ops.
+    Device-agnostic (`device`: `"auto"`, `"cpu"`, `"cuda"`, `"rocm"`, `"metal"`,
+    `"vulkan"`, `"tpu"`, `"npu"`, or `synop.Device`). Dispatches to hardware
+    epilogue kernels where supported (e.g., cuBLASLt `BIAS`/`RELU_BIAS`/`GELU_BIAS`)
+    or portable backend fallback; inside a tracked `GradEngine` context, falls back
+    to differentiable tape ops.
     """
     if _should_track(a, b) or (bias is not None and _should_track(bias)):
         if transpose_b:

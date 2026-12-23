@@ -10,7 +10,7 @@ use synop_compute::{
 };
 use synop_hal::GpuArchProfile;
 
-use crate::python::{PyTensor, cpu_ctx, ctx_for_device};
+use crate::python::{PyTensor, cpu_ctx, ctx_for_py_device};
 use crate::python::foundation::PyDType;
 
 use super::{compute_err, parse_activation, parse_unary_op};
@@ -100,14 +100,14 @@ pub(super) fn py_matmul(a: &PyTensor, b: &PyTensor, transpose_b: bool) -> PyResu
 }
 
 #[pyfunction]
-#[pyo3(signature = (a, b, transpose_b=false, bias=None, epilogue="none", device="cpu"))]
+#[pyo3(signature = (a, b, transpose_b=false, bias=None, epilogue="none", device=None))]
 pub(super) fn py_matmul_epilogue(
     a: &PyTensor,
     b: &PyTensor,
     transpose_b: bool,
     bias: Option<&PyTensor>,
     epilogue: &str,
-    device: &str,
+    device: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<PyTensor> {
     let epi = match epilogue.trim().to_ascii_lowercase().as_str() {
         "" | "none" | "default" => MatmulEpilogue::None,
@@ -120,7 +120,7 @@ pub(super) fn py_matmul_epilogue(
         }
     };
     let cpu = cpu_ctx()?;
-    let target = ctx_for_device(device)?;
+    let target = ctx_for_py_device(device)?;
     if target.device_kind() == synop_opschema::DeviceKind::CPU {
         let out = matmul_epilogue(
             &cpu,

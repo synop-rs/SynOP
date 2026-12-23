@@ -383,6 +383,41 @@ impl ComputeContext {
         Ok(enumerate_all_devices()?)
     }
 
+    /// Opens a device-agnostic [`ComputeContext`] for any [`DeviceHandle`] (CPU, CUDA, ROCm,
+    /// Metal, Vulkan, TPU, NPU, WebGPU, or registered OOT plugin) without hardcoding vendor APIs.
+    pub fn open(handle: DeviceHandle) -> ComputeResult<Arc<Self>> {
+        match handle.kind {
+            DeviceKind::CPU => {
+                let threads = std::thread::available_parallelism()
+                    .map(|n| n.get().min(8))
+                    .unwrap_or(1);
+                Self::cpu(threads)
+            }
+            DeviceKind::CUDA => {
+                let dev = CudaDevice::open_device(handle.id.0)?;
+                Self::cuda(dev, 8 * 1024 * 1024)
+            }
+            _ => {
+                let devices = enumerate_all_devices()?;
+                let dev = devices
+                    .into_iter()
+                    .find(|d| d.handle() == handle)
+                    .ok_or_else(|| ComputeError::Hal(synop_hal::HalError::DeviceNotFound(handle)))?;
+                Self::from_device(dev)
+            }
+        }
+    }
+
+    /// Selects the highest-priority available hardware accelerator automatically (CUDA / ROCm /
+    /// Metal / Vulkan / TPU / NPU / OOT plugin), falling back cleanly to CPU when none is present.
+    pub fn auto() -> ComputeResult<Arc<Self>> {
+        let devices = enumerate_all_devices()?;
+        if let Some(accel) = devices.iter().find(|d| d.handle().kind != DeviceKind::CPU) {
+            return Self::open(accel.handle());
+        }
+        Self::open(DeviceHandle::cpu(0))
+    }
+
     /// Lazily initializes and caches the CUDA Virtual Memory Management service (`CudaVmmService`)
     /// when this context targets a CUDA device; returns `Ok(None)` on non-CUDA devices.
     pub fn cuda_vmm_service(&self) -> ComputeResult<Option<Arc<CudaVmmService>>> {

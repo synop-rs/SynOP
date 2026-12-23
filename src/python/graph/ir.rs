@@ -348,9 +348,14 @@ pub struct PyGraphExecutor {
 #[pymethods]
 impl PyGraphExecutor {
     #[staticmethod]
-    #[pyo3(signature = (graph, optimize=true, jit=false, device="cpu"))]
-    fn compile(graph: &PyIrGraph, optimize: bool, jit: bool, device: &str) -> PyResult<Self> {
-        let ctx = crate::python::ctx_for_device(device)?;
+    #[pyo3(signature = (graph, optimize=true, jit=false, device=None))]
+    fn compile(
+        graph: &PyIrGraph,
+        optimize: bool,
+        jit: bool,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let ctx = crate::python::ctx_for_py_device(device)?;
         let exec = if jit {
             GraphExecutor::compile_jit(ctx, graph.inner.clone(), FusionPolicy::default())
                 .map_err(graph_err)?
@@ -360,12 +365,30 @@ impl PyGraphExecutor {
         Ok(Self { inner: exec })
     }
 
+    #[getter]
+    fn device_kind(&self) -> String {
+        format!("{:?}", self.inner.device_kind())
+    }
+
+    #[getter]
+    fn supports_graph_capture(&self) -> bool {
+        self.inner.supports_graph_capture()
+    }
+
+    fn capture_graph(&mut self) -> PyResult<()> {
+        self.inner.capture_graph().map_err(graph_err)
+    }
+
+    fn replay_graph(&self) -> PyResult<()> {
+        self.inner.replay_graph().map_err(graph_err)
+    }
+
     fn capture_cuda_graph(&mut self) -> PyResult<()> {
-        self.inner.capture_cuda_graph().map_err(graph_err)
+        self.inner.capture_graph().map_err(graph_err)
     }
 
     fn replay_cuda_graph(&self) -> PyResult<()> {
-        self.inner.replay_cuda_graph().map_err(graph_err)
+        self.inner.replay_graph().map_err(graph_err)
     }
 
     #[getter]

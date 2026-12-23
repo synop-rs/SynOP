@@ -95,17 +95,17 @@ b = tr.input([256, 512], DType.from_name("f32"))
 y = tr.silu(tr.add(x, b))
 graph = tr.finish([y])
 
-# Compile with auto-fusion JIT on CPU or CUDA ("cpu" | "cuda" | "cuda:0")
-exec_ = GraphExecutor.compile(graph, optimize=True, jit=True, device="cpu")
+# Device-agnostic JIT compilation: "auto" picks the active accelerator (CUDA/ROCm/Metal/Vulkan/TPU/NPU) or CPU,
+# or pass synop.Device.cpu() / synop.Device.cuda(0) / synop.Device.metal(0) / "rocm:0" explicitly.
+exec_ = GraphExecutor.compile(graph, optimize=True, jit=True, device="auto")
 exec_.set_input_f32(0, [0.5] * (256 * 512))
 exec_.set_input_f32(1, [0.1] * (256 * 512))
-exec_.execute()
+if exec_.supports_graph_capture:
+    exec_.capture_graph()
+    exec_.replay_graph()
+else:
+    exec_.execute()
 out = exec_.read_output_f32(0)
-
-# On CUDA devices, capture & replay in a single cuGraphLaunch:
-# exec_gpu = GraphExecutor.compile(graph, optimize=True, jit=True, device="cuda")
-# exec_gpu.capture_cuda_graph()
-# exec_gpu.replay_cuda_graph()
 ```
 
 ---
@@ -131,6 +131,6 @@ a = synop.Tensor.from_list([1.0, -2.0, 3.0, 4.0], [2, 2])
 b = synop.Tensor.from_list([0.5, 1.0, -1.0, 0.5], [2, 2])
 bias = synop.Tensor.from_list([0.25, -0.5], [2])
 
-# epilogue: "none" | "relu" | "gelu"; device: "cpu" | "cuda"
-y = matmul_epilogue(a, b, transpose_b=False, bias=bias, epilogue="gelu", device="cpu")
+# epilogue: "none" | "relu" | "gelu"; device: "auto" | "cpu" | "cuda" | "rocm" | "metal" | synop.Device
+y = matmul_epilogue(a, b, transpose_b=False, bias=bias, epilogue="gelu", device="auto")
 ```

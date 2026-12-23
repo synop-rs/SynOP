@@ -357,6 +357,31 @@ impl GraphExecutor {
         self.execute_inner(true)
     }
 
+    /// Returns the active [`synop_hal::DeviceKind`] this executor was compiled for.
+    pub fn device_kind(&self) -> synop_hal::DeviceKind {
+        self.ctx.device_kind()
+    }
+
+    /// Returns `true` if the active hardware backend registered in [`GraphBackendRegistry`]
+    /// supports single-launch execution graph capture (e.g., CUDA Graph, HIP Graph, Metal CB).
+    pub fn supports_graph_capture(&self) -> bool {
+        GraphBackendRegistry::global()
+            .get(self.ctx.device_kind())
+            .map(|b| b.supports_graph_capture())
+            .unwrap_or(false)
+    }
+
+    /// Device-agnostic graph capture entry point: warms up kernels and captures the compiled
+    /// execution plan on whichever hardware backend supports graph capture.
+    pub fn capture_graph(&mut self) -> ComputeResult<()> {
+        self.capture_cuda_graph()
+    }
+
+    /// Device-agnostic single-launch replay for a graph captured via [`Self::capture_graph`].
+    pub fn replay_graph(&self) -> ComputeResult<()> {
+        self.replay_cuda_graph()
+    }
+
     /// Warms up all kernels + cuBLASLt heuristics on the CUDA stream, then captures the entire
     /// fused execution plan (including in-graph `AdamW` if enabled!) into an executable
     /// [`CudaGraphExec`] via `synop-hal::CudaGraphService`.
