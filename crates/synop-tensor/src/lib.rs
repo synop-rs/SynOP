@@ -21,4 +21,6 @@ pub use sparse_spatial::{
     CsrDeviceBuffers, CsrMatrix, CudaSparseSpatialBackend, KnnResult, ScatterReduceOp,
     SparseSpatialBackend, SparseSpatialBackendRegistry,
 };
-pub use taxonomy::{MetaTensor, SparseLayout, TensorType, UnifiedTensor};
+pub use taxonomy::{
+    SparseLayout, TensorDescriptor, TensorType, UnifiedTensor, build_tensor_meta,
+};

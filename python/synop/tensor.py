@@ -2,23 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from synop._core import Tensor
 from synop._core import tensor as _tensor
 
 
 class TensorType(str, Enum):
-    """Unified representation type within the SynOP `Tensor` family."""
+    """Concrete representation branch of a `Tensor` (`Dense`, `Sparse`, or `Custom`)."""
 
     DENSE = "dense"
     SPARSE_CSR = "sparse_csr"
     SPARSE_COO = "sparse_coo"
     SPARSE_CSC = "sparse_csc"
     SPARSE_BSR = "sparse_bsr"
-    META = "meta"
+    CUSTOM = "custom"
 
     @property
     def is_dense(self) -> bool:
@@ -34,50 +33,22 @@ class TensorType(str, Enum):
         )
 
     @property
-    def is_meta(self) -> bool:
-        return self is TensorType.META
+    def is_custom(self) -> bool:
+        return self is TensorType.CUSTOM
 
 
-@dataclass(frozen=True)
-class MetaTensor:
-    """Zero-storage metadata tensor describing shape, contiguous strides, and dtype."""
-
-    shape: tuple[int, ...]
-    dtype: str = "float32"
-
-    @classmethod
-    def from_tensor(cls, t: Tensor) -> "MetaTensor":
-        return cls(shape=tuple(int(d) for d in t.shape), dtype=str(t.dtype))
+@runtime_checkable
+class TensorDescriptor(Protocol):
+    """Extension SPI for defining custom `TensorType` classes backed by `TensorMeta`."""
 
     @property
-    def tensor_type(self) -> TensorType:
-        return TensorType.META
+    def tensor_type(self) -> TensorType: ...
 
-    @property
-    def rank(self) -> int:
-        return len(self.shape)
-
-    @property
-    def numel(self) -> int:
-        n = 1
-        for d in self.shape:
-            n *= d
-        return n
-
-    @property
-    def strides(self) -> tuple[int, ...]:
-        acc = 1
-        out: list[int] = [0] * len(self.shape)
-        for i in range(len(self.shape) - 1, -1, -1):
-            out[i] = acc
-            acc *= max(1, self.shape[i])
-        return tuple(out)
+    def tensor_meta(self) -> dict[str, Any]: ...
 
 
 def tensor_type(obj: Any) -> TensorType:
-    """Classifies any SynOP tensor object (`Tensor`, sparse matrix, or `MetaTensor`)."""
-    if isinstance(obj, MetaTensor):
-        return TensorType.META
+    """Returns the `TensorType` (`Dense`, `Sparse`, or `Custom`) of any SynOP or custom tensor."""
     if isinstance(obj, Tensor):
         return TensorType.DENSE
     if isinstance(obj, CsrMatrix):
@@ -88,6 +59,8 @@ def tensor_type(obj: Any) -> TensorType:
         return TensorType.SPARSE_CSC
     if isinstance(obj, BsrMatrix):
         return TensorType.SPARSE_BSR
+    if isinstance(obj, TensorDescriptor):
+        return obj.tensor_type
     raise TypeError(f"Unsupported tensor object: {type(obj).__name__}")
 
 CsrMatrix = _tensor.CsrMatrix
@@ -132,7 +105,7 @@ scatter_softmax = _tensor.scatter_softmax
 __all__ = [
     "Tensor",
     "TensorType",
-    "MetaTensor",
+    "TensorDescriptor",
     "tensor_type",
     "CsrMatrix",
     "CooMatrix",

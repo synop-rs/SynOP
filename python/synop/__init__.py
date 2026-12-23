@@ -44,7 +44,7 @@ from synop.engine import (
     grad_engine,
     no_grad,
 )
-from synop.tensor import MetaTensor, TensorType, tensor_type
+from synop.tensor import TensorDescriptor, TensorType, tensor_type
 from synop._core import (
     Device,
     Tensor,
@@ -128,7 +128,7 @@ __all__ = [
     "GradPolicy",
     "ParamId",
     "TensorType",
-    "MetaTensor",
+    "TensorDescriptor",
     "tensor_type",
     "graph",
     "hal",

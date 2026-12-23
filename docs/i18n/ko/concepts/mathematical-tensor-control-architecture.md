@@ -12,7 +12,7 @@
 
 전통적인 프레임워크는 `Tensor`가 다차원 배열이자 계산 그래프 노드(`grad_fn`, `retain_graph`) 역할까지 겸합니다. 이 구조는 1계 역전파에는 편리하지만, 고계 미분(JVP/HVP/$k$차 도함수), 적분(Quadrature/ODE), 리 군(`SO(3)`/`SE(3)`), 리만 다양체(`Birkhoff`/`Sphere`/`Simplex`)를 결합하려 할 때 예외 플래그가 누적됩니다.
 
-SynOP은 **`Tensor`를 순수한 다차원 배열(`TensorType`: `Dense` | `Sparse` | `MetaTensor`)** 로 고정하고, 그 위에 수학 영역을 **순환 없는 단방향 DAG**로 분리합니다.
+SynOP은 공개 체계를 **`Tensor`(연산 충돌을 중재하는 최상위 추상화)** 와 **`TensorType`(`Dense` | `Sparse(CSR/COO/CSC/BSR)` | 확장용 `Custom`)** 두 가지로 단순화하고, 새 텐서 타입 확장 시에는 128B 고정 ABI 디스크립터(`TensorMeta` · `TensorDescriptor`)로 편입되도록 설계했습니다. 그 위에 수학 영역을 **순환 없는 단방향 DAG**로 분리합니다.
 
 ```mermaid
 flowchart TD

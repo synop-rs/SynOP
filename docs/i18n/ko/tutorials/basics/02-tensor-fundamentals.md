@@ -4,15 +4,36 @@
 
 ---
 
-## `Tensor` 분류 체계 (`TensorType`)와 연산 3계층
+## `Tensor`와 `TensorType` (그리고 새 `TensorType` 확장 방법)
 
-SynOP에서 밀집(Dense)·희소(CSR/COO/CSC/BSR)·메타(`MetaTensor`)는 모두 **단일 `Tensor` 가족**에 속하며, `TensorType`으로 표현 타입을 구분합니다.
+SynOP의 공개 텐서 체계는 중복 개념 없이 두 가지로 단순화됩니다.
 
-| 표현 타입 (`TensorType`) | 대상 | 용도 |
+- **`Tensor` (최상위 추상화)**: 서로 다른 표현·자료형을 가진 텐서 간의 연산 충돌을 방지하고 중재하는 최상위 추상화입니다.
+- **`TensorType` (표현 · 저장 갈래)**: `Tensor`가 어떤 저장 구조로 구체화되는지를 지정합니다.
+
+| `TensorType` | 대상 | 용도 |
 | :--- | :--- | :--- |
-| `Dense` | `synop.Tensor` / `DenseTensor` | 일반 학습·추론의 기본 밀집 텐서 |
+| `Dense` | `synop.Tensor` / `DenseTensor` | 일반 학습·추론의 연속 메모리 밀집 텐서 |
 | `Sparse(Csr / Coo / Csc / Bsr)` | `tensor.CsrMatrix` 등 | 그래프·희소 행렬·대규모 인접 행렬 |
-| `Meta` | `MetaTensor` | 메모리 할당 없이 형상·스트라이드·자료형만 검증 |
+| `Custom(tag)` | 사용자 확장 텐서 | 새로운 텐서 개념(`Ragged`, `BlockSparse` 등) 추가 |
+
+### 새 `TensorType`을 추가하고 싶을 때 (`TensorMeta` · `TensorDescriptor` 확장 SPI)
+
+프레임워크 개발자가 새로운 텐서 개념을 추가할 때는 코어 ABI를 수정할 필요 없이, **`TensorDescriptor`** 를 구현해 `TensorType::Custom(tag)`와 **128B 고정 ABI 구조체 `TensorMeta`**(형상·스트라이드·자료형·디바이스)만 반환하면 됩니다.
+
+```rust
+use synop_dtype::ScalarDType;
+use synop_tensor::{TensorDescriptor, TensorMeta, TensorResult, TensorType, build_tensor_meta};
+
+struct MyRaggedTensor { rows: usize, cols: usize }
+
+impl TensorDescriptor for MyRaggedTensor {
+    fn tensor_type(&self) -> TensorType { TensorType::Custom(1001) }
+    fn tensor_meta(&self) -> TensorResult<TensorMeta> {
+        build_tensor_meta(&[self.rows as i64, self.cols as i64], ScalarDType::F32)
+    }
+}
+```
 
 연산 계층은 다음 3단 승계 구조와 `AnalysisEngine` 통제 모델을 따릅니다.
 

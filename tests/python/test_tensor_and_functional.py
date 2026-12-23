@@ -1,4 +1,4 @@
-"""Tests for unified `TensorType` / `MetaTensor`, `compute -> nn.functional -> nn.Module`,
+"""Tests for `TensorType` / `TensorDescriptor` SPI, `compute -> nn.functional -> nn.Module`,
 and `AnalysisEngine` (differentiation + integration + Module-level engine control).
 """
 
@@ -10,21 +10,26 @@ import synop
 from synop import compute, nn, optim, tensor
 
 
-def test_tensor_type_and_meta_tensor() -> None:
+def test_tensor_type_and_custom_tensor_descriptor() -> None:
     x = synop.Tensor.from_list([1.0, 0.0, 0.0, 2.0], [2, 2])
     assert synop.tensor_type(x) == synop.TensorType.DENSE
     assert synop.tensor_type(x).is_dense
 
-    meta = synop.MetaTensor.from_tensor(x)
-    assert meta.tensor_type == synop.TensorType.META
-    assert synop.tensor_type(meta) == synop.TensorType.META
-    assert meta.shape == (2, 2)
-    assert meta.strides == (2, 1)
-    assert meta.numel == 4
-
     csr = tensor.CsrMatrix.from_dense(x, 1e-6)
     assert synop.tensor_type(csr) == synop.TensorType.SPARSE_CSR
     assert synop.tensor_type(csr).is_sparse
+
+    class CustomRaggedTensor:
+        @property
+        def tensor_type(self) -> synop.TensorType:
+            return synop.TensorType.CUSTOM
+
+        def tensor_meta(self) -> dict[str, object]:
+            return {"shape": [4, 8], "dtype": "float32", "numel": 32}
+
+    custom = CustomRaggedTensor()
+    assert synop.tensor_type(custom) == synop.TensorType.CUSTOM
+    assert synop.tensor_type(custom).is_custom
 
 
 def test_functional_inherits_atomic_compute_and_tracks_in_analysis_engine() -> None:
