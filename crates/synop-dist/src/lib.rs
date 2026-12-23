@@ -32,6 +32,7 @@ pub mod mesh;
 pub mod nccl_sys;
 pub mod parallel;
 pub mod spmd;
+pub mod tape_boundary;
 
 pub use auto_parallel::{
     AutoShardingPropagator, AxisInterconnectSpec, CollectiveKind, InterconnectCostModel, IrOpKind,
@@ -75,3 +76,6 @@ pub use parallel::{
     TensorParallelMlp, UlyssesAllToAllCp,
 };
 pub use spmd::{SpmdEnv, TcpStoreClient, TcpStoreServer};
+pub use tape_boundary::{
+    all_reduce_on_tapes, connect_pipeline_stage, sync_grad_maps_all_reduce,
+};
