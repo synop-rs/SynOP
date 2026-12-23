@@ -45,4 +45,4 @@ pub use scheduler::{
     CosineAnnealingWarmRestarts, CosineWarmupScheduler, ExponentialLR, LinearLR, LrScheduler,
     MultiStepLR, OneCycleLR, PolynomialLR, ReduceLROnPlateau, StepLR,
 };
-pub use tape::{GradStore, NodeId, Tape, TrackedTensor};
+pub use tape::{BoundaryVjpFn, GradStore, NodeId, Tape, TrackedTensor};

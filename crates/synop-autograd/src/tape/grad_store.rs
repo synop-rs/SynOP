@@ -9,6 +9,14 @@ use super::Tape;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeId(pub usize);
 
+/// Reverse-mode boundary VJP callback registered on a [`Tape`] via [`Tape::register_boundary`].
+///
+/// Receives the active [`ComputeContext`] and upstream cotangent `grad_out`, and returns one
+/// input gradient tensor per registered input node (in matching order and shape).
+pub type BoundaryVjpFn = Box<
+    dyn Fn(&ComputeContext, &DenseTensor) -> ComputeResult<Vec<DenseTensor>> + Send + Sync,
+>;
+
 /// Differentiable tensor handle recorded on a [`Tape`].
 #[derive(Clone)]
 pub struct TrackedTensor {
@@ -473,6 +481,14 @@ pub(super) enum OpRecord {
         n_rays: usize,
         n_samples: usize,
         bg_rgb: [f32; 3],
+    },
+    /// Universal differentiable operator boundary (quadrature/Leibniz, ODE adjoint, IFT,
+    /// activation checkpointing, or distributed multi-GPU stage boundary).
+    CustomVjp {
+        inputs: Vec<NodeId>,
+        input_shapes: Vec<Vec<usize>>,
+        vjp: BoundaryVjpFn,
+        tag: &'static str,
     },
 }
 

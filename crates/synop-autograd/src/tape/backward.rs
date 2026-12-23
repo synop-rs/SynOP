@@ -80,6 +80,79 @@ impl Tape {
         Ok(store)
     }
 
+    /// Consuming reverse-mode autodiff from a scalar loss node.
+    ///
+    /// Unlike [`Self::backward_from_loss`], this consumes the `Tape` and releases each node's
+    /// saved forward activations and intermediate gradients **immediately** as the reverse sweep
+    /// finishes that node (matching PyTorch's per-node mid-backward memory release).
+    pub fn into_backward_from_loss(mut self, loss_id: NodeId) -> ComputeResult<GradStore> {
+        if loss_id.0 >= self.nodes.len() {
+            return Err(ComputeError::InvalidArgument(
+                "Tape::into_backward_from_loss: loss_id out of bounds",
+            ));
+        }
+        let mut store = GradStore {
+            grads: vec![None; self.nodes.len()],
+        };
+        let loss_op = std::mem::replace(&mut self.nodes[loss_id.0].op, OpRecord::Leaf);
+        match &loss_op {
+            OpRecord::CrossEntropy { logits, dlogits } => {
+                Self::validate_host_f32_finite(
+                    dlogits,
+                    "Tape::into_backward_from_loss: non-finite loss gradient (NaN/Inf)",
+                )?;
+                if self.nodes[logits.0].requires_grad {
+                    store.accumulate(&self.ctx, *logits, dlogits.clone())?;
+                }
+            }
+            OpRecord::TripletLoss { a, p, n, da, dp, dn } => {
+                Self::validate_host_f32_finite(
+                    da,
+                    "Tape::into_backward_from_loss: non-finite triplet anchor gradient (NaN/Inf)",
+                )?;
+                Self::validate_host_f32_finite(
+                    dp,
+                    "Tape::into_backward_from_loss: non-finite triplet positive gradient (NaN/Inf)",
+                )?;
+                Self::validate_host_f32_finite(
+                    dn,
+                    "Tape::into_backward_from_loss: non-finite triplet negative gradient (NaN/Inf)",
+                )?;
+                if self.nodes[a.0].requires_grad {
+                    store.accumulate(&self.ctx, *a, da.clone())?;
+                }
+                if self.nodes[p.0].requires_grad {
+                    store.accumulate(&self.ctx, *p, dp.clone())?;
+                }
+                if self.nodes[n.0].requires_grad {
+                    store.accumulate(&self.ctx, *n, dn.clone())?;
+                }
+            }
+            OpRecord::PairLoss { x1, x2, dx1, dx2 } => {
+                Self::validate_host_f32_finite(
+                    dx1,
+                    "Tape::into_backward_from_loss: non-finite pair loss x1 gradient (NaN/Inf)",
+                )?;
+                Self::validate_host_f32_finite(
+                    dx2,
+                    "Tape::into_backward_from_loss: non-finite pair loss x2 gradient (NaN/Inf)",
+                )?;
+                if self.nodes[x1.0].requires_grad {
+                    store.accumulate(&self.ctx, *x1, dx1.clone())?;
+                }
+                if self.nodes[x2.0].requires_grad {
+                    store.accumulate(&self.ctx, *x2, dx2.clone())?;
+                }
+            }
+            _ => {}
+        }
+        drop(loss_op);
+        if loss_id.0 > 0 {
+            self.sweep_reverse_consuming(loss_id.0 - 1, &mut store)?;
+        }
+        Ok(store)
+    }
+
     /// Runs reverse-mode automatic differentiation from any tensor node with an explicit upstream `grad_out`.
     ///
     /// NumericFirewall: rejects non-finite root loss/output tensor or `grad_out` (NaN/Inf)
@@ -106,8 +179,64 @@ impl Tape {
         Ok(store)
     }
 
+    /// Consuming reverse-mode autodiff from an arbitrary root node with immediate per-node release.
+    pub fn into_backward(
+        mut self,
+        root: &TrackedTensor,
+        grad_out: DenseTensor,
+    ) -> ComputeResult<GradStore> {
+        if root.id.0 >= self.nodes.len() {
+            return Err(ComputeError::InvalidArgument(
+                "Tape::into_backward: root node out of bounds",
+            ));
+        }
+        Self::validate_host_f32_finite(
+            &root.data,
+            "Tape::into_backward: non-finite root tensor/loss (NaN/Inf)",
+        )?;
+        Self::validate_host_f32_finite(
+            &grad_out,
+            "Tape::into_backward: non-finite root grad_out (NaN/Inf)",
+        )?;
+        let mut store = GradStore {
+            grads: vec![None; self.nodes.len()],
+        };
+        store.grads[root.id.0] = Some(grad_out);
+        self.sweep_reverse_consuming(root.id.0, &mut store)?;
+        Ok(store)
+    }
+
     fn sweep_reverse(&self, start_idx: usize, store: &mut GradStore) -> ComputeResult<()> {
         for idx in (0..=start_idx).rev() {
+            self.sweep_node(idx, store)?;
+        }
+        Ok(())
+    }
+
+    fn sweep_reverse_consuming(
+        &mut self,
+        start_idx: usize,
+        store: &mut GradStore,
+    ) -> ComputeResult<()> {
+        for idx in (0..=start_idx).rev() {
+            self.sweep_node(idx, store)?;
+            // Immediately release saved forward activations / boundary closures for this node.
+            let prev_op = std::mem::replace(&mut self.nodes[idx].op, OpRecord::Leaf);
+            // Release intermediate node gradients too (keep Leaf grads and multi-output LIF/AELIF
+            // sibling slots which are read by their companion spike node at a lower index).
+            if !matches!(
+                prev_op,
+                OpRecord::Leaf | OpRecord::LifVNext | OpRecord::AelifStateOut
+            ) {
+                store.grads[idx] = None;
+            }
+            drop(prev_op);
+        }
+        Ok(())
+    }
+
+    fn sweep_node(&self, idx: usize, store: &mut GradStore) -> ComputeResult<()> {
+        {
             // Special handling for multi-output LIF step (which may receive gradients from
             // `spikes`, `v_next`, or BOTH!).
             if let OpRecord::LifSpikes {
@@ -123,7 +252,7 @@ impl Tape {
                 let ds_opt = store.grads[idx].clone();
                 let dvn_opt = store.grads[v_next_id.0].clone();
                 if ds_opt.is_none() && dvn_opt.is_none() {
-                    continue;
+                    return Ok(());
                 }
                 let dims = tensor_dims_i64(v_pre);
                 let ds = match ds_opt {
@@ -157,7 +286,7 @@ impl Tape {
                 if self.nodes[v_prev.0].requires_grad {
                     store.accumulate(&self.ctx, *v_prev, dvp)?;
                 }
-                continue;
+                return Ok(());
             }
 
             // Special handling for multi-output AELIF (AdEx) step (gradients from spikes, v_next, w_next).
@@ -178,7 +307,7 @@ impl Tape {
                 let dvn_opt = store.grads[v_next_id.0].clone();
                 let dwn_opt = store.grads[w_next_id.0].clone();
                 if ds_opt.is_none() && dvn_opt.is_none() && dwn_opt.is_none() {
-                    continue;
+                    return Ok(());
                 }
                 let dims = tensor_dims_i64(v_pre);
                 let ds = match ds_opt {
@@ -213,11 +342,11 @@ impl Tape {
                 if self.nodes[w_prev.0].requires_grad {
                     store.accumulate(&self.ctx, *w_prev, dwp)?;
                 }
-                continue;
+                return Ok(());
             }
 
             let Some(dy) = store.grads[idx].clone() else {
-                continue;
+                return Ok(());
             };
             match &self.nodes[idx].op {
                 OpRecord::Leaf

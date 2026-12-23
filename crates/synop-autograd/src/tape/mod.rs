@@ -10,7 +10,7 @@ mod tracked_math;
 mod tracked_misc;
 mod tracked_nn;
 
-pub use grad_store::{GradStore, NodeId, TrackedTensor};
+pub use grad_store::{BoundaryVjpFn, GradStore, NodeId, TrackedTensor};
 
 use std::sync::Arc;
 
@@ -61,6 +61,41 @@ impl Tape {
     /// Registers an input or trainable parameter leaf on the tape.
     pub fn leaf(&mut self, data: DenseTensor, requires_grad: bool) -> TrackedTensor {
         self.push(data, requires_grad, OpRecord::Leaf)
+    }
+
+    /// Registers a universal differentiable operator boundary (`OpRecord::CustomVjp`) on the tape.
+    ///
+    /// Encapsulates any isolated sub-computation — such as definite integration (Leibniz rule),
+    /// Neural ODE adjoint (`implicit::NeuralOdeAdjoint`), implicit fixed-point differentiation
+    /// (`implicit::ImplicitIftSolver`), activation checkpointing, or a multi-GPU pipeline stage —
+    /// as a single tape node with bidirectional `NaN`/`Inf` and shape invariant enforcement.
+    pub fn register_boundary(
+        &mut self,
+        inputs: &[&TrackedTensor],
+        output: DenseTensor,
+        tag: &'static str,
+        vjp: BoundaryVjpFn,
+    ) -> ComputeResult<TrackedTensor> {
+        Self::validate_host_f32_finite(
+            &output,
+            "Tape::register_boundary: non-finite boundary output (NaN/Inf)",
+        )?;
+        let requires_grad = inputs.iter().any(|t| t.requires_grad);
+        let input_ids: Vec<NodeId> = inputs.iter().map(|t| t.id).collect();
+        let input_shapes: Vec<Vec<usize>> = inputs
+            .iter()
+            .map(|t| (0..t.data.rank()).map(|i| t.data.dims()[i]).collect())
+            .collect();
+        Ok(self.push(
+            output,
+            requires_grad,
+            OpRecord::CustomVjp {
+                inputs: input_ids,
+                input_shapes,
+                vjp,
+                tag,
+            },
+        ))
     }
 
     fn push_scalar_loss(&mut self, pred: &TrackedTensor, dpred: DenseTensor) -> NodeId {

@@ -183,7 +183,7 @@ impl<M: UnaryModule> BoundModule<M> {
             .zip(leaves.into_iter())
             .collect();
 
-        match engine.backward_and_accumulate(&tape, loss_id, &bindings)? {
+        match engine.backward_and_accumulate_consuming(tape, loss_id, &bindings)? {
             None => Ok((
                 loss_val,
                 StepOutcome::Accumulating {

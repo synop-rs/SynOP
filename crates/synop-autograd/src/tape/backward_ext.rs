@@ -1,11 +1,12 @@
 use synop_compute::{
-    ComputeResult, DenseTensor, binary_broadcast_bwd, conv3d_bwd, conv_transpose2d_bwd, cumsum_dim,
-    deform_conv2d_bwd, e3_cg_tp_bwd, gather_dim, gaussian_splat_rasterize_bwd, geglu_bwd,
-    grouped_dropout, hash_grid_encode_bwd, index_select_bwd, interpolate_2d_bwd, log_softmax_bwd,
-    logsumexp_dim_bwd, masked_fill, max_min_dim_bwd, msa2_shared_kv_sparse_attn_bwd,
-    nerf_volume_render_bwd, pad_2d_bwd, permute_nd, prelu_bwd, scatter_add_dim, slice_dim,
-    slice_dim_bwd, sparse_conv3d_rulebook_bwd, spectral_conv1d_bwd, spectral_conv2d_bwd,
-    ssm_scan_bwd, sum_mean_dim_bwd, tril_triu, unary_math_bwd, var_dim_bwd, where_select_bwd,
+    ComputeError, ComputeResult, DenseTensor, binary_broadcast_bwd, conv3d_bwd,
+    conv_transpose2d_bwd, cumsum_dim, deform_conv2d_bwd, e3_cg_tp_bwd, gather_dim,
+    gaussian_splat_rasterize_bwd, geglu_bwd, grouped_dropout, hash_grid_encode_bwd,
+    index_select_bwd, interpolate_2d_bwd, log_softmax_bwd, logsumexp_dim_bwd, masked_fill,
+    max_min_dim_bwd, msa2_shared_kv_sparse_attn_bwd, nerf_volume_render_bwd, pad_2d_bwd,
+    permute_nd, prelu_bwd, scatter_add_dim, slice_dim, slice_dim_bwd,
+    sparse_conv3d_rulebook_bwd, spectral_conv1d_bwd, spectral_conv2d_bwd, ssm_scan_bwd,
+    sum_mean_dim_bwd, tril_triu, unary_math_bwd, var_dim_bwd, where_select_bwd,
 };
 
 use super::Tape;
@@ -500,6 +501,40 @@ impl Tape {
                         &dcol,
                     )?;
                     store.accumulate(&self.ctx, *rgbs, g)?;
+                }
+            }
+            OpRecord::CustomVjp {
+                inputs,
+                input_shapes,
+                vjp,
+                tag: _tag,
+            } => {
+                Self::validate_host_f32_finite(
+                    &dy,
+                    "Tape::backward(CustomVjp): non-finite upstream grad_out (NaN/Inf)",
+                )?;
+                let input_grads = vjp(&self.ctx, &dy)?;
+                if input_grads.len() != inputs.len() {
+                    return Err(ComputeError::InvalidArgument(
+                        "Tape::backward(CustomVjp): VJP returned mismatched input gradient count",
+                    ));
+                }
+                for (idx, (&node_id, grad)) in inputs.iter().zip(input_grads.into_iter()).enumerate()
+                {
+                    Self::validate_host_f32_finite(
+                        &grad,
+                        "Tape::backward(CustomVjp): VJP returned non-finite input gradient (NaN/Inf)",
+                    )?;
+                    let got_shape: Vec<usize> =
+                        (0..grad.rank()).map(|i| grad.dims()[i]).collect();
+                    if got_shape != input_shapes[idx] {
+                        return Err(ComputeError::InvalidArgument(
+                            "Tape::backward(CustomVjp): VJP returned input gradient with mismatched shape",
+                        ));
+                    }
+                    if self.nodes[node_id.0].requires_grad {
+                        store.accumulate(&self.ctx, node_id, grad)?;
+                    }
                 }
             }
             _ => {}

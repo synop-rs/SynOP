@@ -340,6 +340,30 @@ impl AnalysisEngine {
         }
 
         let grads = tape.backward_from_loss(loss_id)?;
+        self.collect_and_accumulate(&grads, bindings)
+    }
+
+    /// Consuming variant of [`Self::backward_and_accumulate`] that releases each tape node's saved
+    /// forward activations and intermediate gradients immediately during the reverse sweep.
+    pub fn backward_and_accumulate_consuming(
+        &mut self,
+        tape: Tape,
+        loss_id: NodeId,
+        bindings: &[(ParamId, TrackedTensor)],
+    ) -> ComputeResult<Option<GradMap>> {
+        if matches!(self.policy.mode, GradMode::NoGrad | GradMode::Inference) {
+            return Ok(None);
+        }
+
+        let grads = tape.into_backward_from_loss(loss_id)?;
+        self.collect_and_accumulate(&grads, bindings)
+    }
+
+    fn collect_and_accumulate(
+        &mut self,
+        grads: &crate::tape::GradStore,
+        bindings: &[(ParamId, TrackedTensor)],
+    ) -> ComputeResult<Option<GradMap>> {
         let mut micro_ids = Vec::with_capacity(bindings.len());
         let mut micro_grads = Vec::with_capacity(bindings.len());
 
@@ -500,7 +524,7 @@ impl AnalysisEngine {
             return Ok((loss_val, StepOutcome::NoGrad));
         }
 
-        match self.backward_and_accumulate(&tape, loss_id, &bindings)? {
+        match self.backward_and_accumulate_consuming(tape, loss_id, &bindings)? {
             None => Ok((
                 loss_val,
                 StepOutcome::Accumulating {
