@@ -1018,6 +1018,28 @@ pub fn cpu_scale_inplace_f32(
     Ok(())
 }
 
+/// In-place elementwise addition (`dst[i] += src[i]`) on CPU with zero temporary allocation.
+pub fn cpu_add_inplace_f32(
+    cpu: &CpuDevice,
+    dst: &mut DenseTensor,
+    src: &DenseTensor,
+) -> ComputeResult<()> {
+    let n = dst.numel();
+    if src.numel() != n {
+        return Err(ComputeError::InvalidArgument("cpu_add_inplace_f32: numel mismatch"));
+    }
+    let ss = src.as_host_f32()?;
+    let ds = dst.as_host_f32_mut()?;
+    cpu.pool()
+        .parallel_for_slice_mut(&mut ds[..n], 4096, |i0, chunk| {
+            let s_chunk = &ss[i0..i0 + chunk.len()];
+            for (d, &s) in chunk.iter_mut().zip(s_chunk.iter()) {
+                *d += s;
+            }
+        });
+    Ok(())
+}
+
 /// Computes exact FP64-accumulated sum of squares (`sum(x[i]^2)`) on CPU.
 pub fn cpu_l2_norm_sq_f32(_cpu: &CpuDevice, x: &DenseTensor) -> ComputeResult<f64> {
     let xs = x.as_host_f32()?;

@@ -21,6 +21,7 @@
 pub mod auto_parallel;
 pub mod backend;
 pub mod ddp;
+pub mod dist_controller;
 pub mod domain_parallel;
 pub mod dtensor;
 pub mod dtype_compat;
@@ -43,6 +44,9 @@ pub use backend::{
     NcclCollectiveBackend, ReduceOp,
 };
 pub use ddp::DdpGroup;
+pub use dist_controller::{
+    DistributedAuditReport, DistributedParamAudit, DistributedTensorController, ShardedParamSpec,
+};
 pub use domain_parallel::{
     CfgParallelExecutor, DistriFusionPatchCache, DynamicAxialParallelPair, ModalityMeshPlanner,
     ModalityPlacementPlan, RolloutLearnerResharder, SpatialHaloExchange,
@@ -77,5 +81,6 @@ pub use parallel::{
 };
 pub use spmd::{SpmdEnv, TcpStoreClient, TcpStoreServer};
 pub use tape_boundary::{
-    all_reduce_on_tapes, connect_pipeline_stage, sync_grad_maps_all_reduce,
+    all_reduce_on_tapes, connect_pipeline_stage, connect_pipeline_stage_p2p,
+    sync_grad_maps_all_reduce,
 };

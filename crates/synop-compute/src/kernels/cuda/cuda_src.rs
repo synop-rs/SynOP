@@ -863,6 +863,15 @@ __global__ void synop_scale_inplace_f32(
     if (i < n) dst[i] *= __uint_as_float((unsigned int)scale_bits);
 }
 
+__global__ void synop_add_inplace_f32(
+    float* __restrict__ dst,
+    const float* __restrict__ src,
+    unsigned long long n
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) dst[i] += src[i];
+}
+
 // 25. Partial Sum-of-Squares Block Reduction (for GPU-resident L2 norm).
 __global__ void synop_sum_sq_f32(
     const float* __restrict__ src,

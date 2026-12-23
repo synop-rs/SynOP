@@ -10,7 +10,7 @@ use synop_autograd::{AnalysisEngine, GradStore, ParamId, Tape};
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dist::{
     CollectiveBackend, InProcessCollectiveBackend, ReduceOp, all_reduce_on_tapes,
-    connect_pipeline_stage, sync_grad_maps_all_reduce,
+    connect_pipeline_stage, connect_pipeline_stage_p2p, sync_grad_maps_all_reduce,
 };
 
 fn max_abs_diff(a: &[f32], b: &[f32]) -> f32 {
@@ -248,4 +248,62 @@ fn sync_grad_maps_all_reduce_averages_analysis_engine_grads() {
         let err = max_abs_diff(&synced, &expected_avg);
         assert!(err < 1e-6, "rank {r} synced grad mismatch: err={err:e}");
     }
+}
+
+#[test]
+fn p2p_collective_pipeline_stage_matches_single_tape() {
+    let ctx0 = ComputeContext::cpu(2).expect("ctx0");
+    let ctx1 = ComputeContext::cpu(2).expect("ctx1");
+    let pair_backend: Arc<dyn CollectiveBackend> = InProcessCollectiveBackend::new(2);
+
+    let x = DenseTensor::from_f32_slice(&ctx0, &[2, 3], &[0.5, -0.3, 0.8, -0.2, 0.7, 0.1]).unwrap();
+    let w0_vals = [0.3, -0.2, 0.4, 0.1, 0.5, -0.3, -0.4, 0.2, 0.6];
+    let w1_vals = [0.2, -0.5, 0.3, 0.4, 0.2, -0.1, -0.3, 0.5, 0.2];
+    let target = DenseTensor::from_f32_slice(&ctx1, &[2, 3], &[0.1, 0.4, -0.2, 0.3, -0.5, 0.2]).unwrap();
+
+    // Reference: single unified tape
+    let mut ref_tape = Tape::new(Arc::clone(&ctx0));
+    let rx = ref_tape.leaf(x.clone(), false);
+    let rw0 = ref_tape.leaf(DenseTensor::from_f32_slice(&ctx0, &[3, 3], &w0_vals).unwrap(), true);
+    let rw1 = ref_tape.leaf(DenseTensor::from_f32_slice(&ctx0, &[3, 3], &w1_vals).unwrap(), true);
+    let rh = ref_tape.matmul(&rx, &rw0, false).unwrap();
+    let ra = ref_tape.relu(&rh).unwrap();
+    let ry = ref_tape.matmul(&ra, &rw1, false).unwrap();
+    let (_, ref_lid) = ref_tape.mse_loss(&ry, &target).unwrap();
+    let ref_g = ref_tape.into_backward_from_loss(ref_lid).unwrap();
+
+    // 2-stage P2P pipeline using CollectiveBackend::send_recv_ring (zero host roundtrip on NCCL)
+    let mut t0 = Tape::new(Arc::clone(&ctx0));
+    let s0_x = t0.leaf(x, false);
+    let s0_w0 = t0.leaf(DenseTensor::from_f32_slice(&ctx0, &[3, 3], &w0_vals).unwrap(), true);
+    let s0_h = t0.matmul(&s0_x, &s0_w0, false).unwrap();
+    let s0_a = t0.relu(&s0_h).unwrap();
+
+    let sink0 = Arc::new(Mutex::new(None));
+    let mut t1 = Tape::new(Arc::clone(&ctx1));
+    let s1_a = connect_pipeline_stage_p2p(
+        t0,
+        s0_a,
+        &mut t1,
+        [Arc::clone(&ctx0), Arc::clone(&ctx1)],
+        pair_backend,
+        Arc::clone(&sink0),
+    )
+    .expect("p2p connect");
+    let s1_w1 = t1.leaf(DenseTensor::from_f32_slice(&ctx1, &[3, 3], &w1_vals).unwrap(), true);
+    let s1_y = t1.matmul(&s1_a, &s1_w1, false).unwrap();
+    let (_, s1_lid) = t1.mse_loss(&s1_y, &target).unwrap();
+    let g1 = t1.into_backward_from_loss(s1_lid).unwrap();
+    let g0 = sink0.lock().unwrap().take().expect("stage 0 grads");
+
+    let dw0_err = max_abs_diff(
+        &ref_g.get(&rw0).unwrap().to_f32_vec(&ctx0).unwrap(),
+        &g0.get(&s0_w0).unwrap().to_f32_vec(&ctx0).unwrap(),
+    );
+    let dw1_err = max_abs_diff(
+        &ref_g.get(&rw1).unwrap().to_f32_vec(&ctx0).unwrap(),
+        &g1.get(&s1_w1).unwrap().to_f32_vec(&ctx1).unwrap(),
+    );
+    assert!(dw0_err < 1e-6, "p2p dw0 err={dw0_err:e}");
+    assert!(dw1_err < 1e-6, "p2p dw1 err={dw1_err:e}");
 }

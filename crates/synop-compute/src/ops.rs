@@ -809,6 +809,28 @@ pub fn scale_inplace_f32(
     }
 }
 
+/// Device-resident in-place elementwise addition (`dst += src`, FP32) with zero temporary allocation.
+pub fn add_inplace_f32(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    src: &DenseTensor,
+) -> ComputeResult<()> {
+    if dst.numel() != src.numel() {
+        return Err(ComputeError::InvalidArgument("add_inplace_f32: numel mismatch"));
+    }
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => cpu::cpu_add_inplace_f32(ctx.require_cpu_device()?, dst, src),
+        DomainDispatchMode::NativeCuda => cuda::cuda_add_inplace_f32(ctx, dst, src),
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let mut dh = dst.to_device(ctx, &cpu)?;
+            let sh = src.to_device(ctx, &cpu)?;
+            add_inplace_f32(&cpu, &mut dh, &sh)?;
+            copy_back_inplace(&cpu, &dh, ctx, dst)
+        }
+    }
+}
+
 /// Device-resident sum-of-squares (`sum(x^2)`) returning FP64 scalar for `clip_grad_norm_`.
 pub fn l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
     match resolve_dispatch_mode(ctx)? {

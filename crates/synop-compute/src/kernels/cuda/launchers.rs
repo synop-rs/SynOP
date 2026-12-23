@@ -706,6 +706,25 @@ pub fn cuda_scale_inplace_f32(
     Ok(())
 }
 
+pub fn cuda_add_inplace_f32(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    src: &DenseTensor,
+) -> ComputeResult<()> {
+    let n = dst.numel();
+    if src.numel() != n {
+        return Err(ComputeError::InvalidArgument("cuda_add_inplace_f32: numel mismatch"));
+    }
+    let kern = compile_cuda_fn(ctx, "synop_add_inplace_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [dst.buffer(), src.buffer()];
+    let scalars = [n as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
 pub fn cuda_l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
     let n = x.numel();
     if n == 0 {

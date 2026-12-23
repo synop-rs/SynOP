@@ -175,6 +175,77 @@ pub fn connect_pipeline_stage(
     )
 }
 
+/// Device-direct P2P pipeline stage boundary backed by [`CollectiveBackend::send_recv_ring`]
+/// (`ncclSend`/`ncclRecv` on multi-GPU VRAM with zero host roundtrip).
+///
+/// Transfers `upstream_output` from `pair_ctxs[0]` (upstream GPU) directly to `pair_ctxs[1]`
+/// (downstream GPU) during forward, and transfers `grad_from_downstream` back from `pair_ctxs[1]`
+/// to `pair_ctxs[0]` during backward before rewinding `upstream_tape` via consuming `into_backward`.
+pub fn connect_pipeline_stage_p2p(
+    upstream_tape: Tape,
+    upstream_output: TrackedTensor,
+    downstream_tape: &mut Tape,
+    pair_ctxs: [Arc<ComputeContext>; 2],
+    pair_backend: Arc<dyn CollectiveBackend>,
+    stage_grad_sink: Arc<Mutex<Option<GradStore>>>,
+) -> ComputeResult<TrackedTensor> {
+    let dims: Vec<i64> = (0..upstream_output.data().rank())
+        .map(|i| upstream_output.data().dims()[i] as i64)
+        .collect();
+    let dtype = upstream_output.data().dtype();
+
+    // Forward P2P transfer (rank 0 -> rank 1 via 2-rank send_recv_ring with shift = 1).
+    let dummy_send_down = DenseTensor::allocate(&pair_ctxs[1], &dims, dtype)?;
+    let mut recv_fwd = vec![
+        DenseTensor::allocate(&pair_ctxs[0], &dims, dtype)?,
+        DenseTensor::allocate(&pair_ctxs[1], &dims, dtype)?,
+    ];
+    pair_backend.send_recv_ring(
+        &pair_ctxs,
+        &[upstream_output.data().clone(), dummy_send_down],
+        &mut recv_fwd,
+        1,
+    )?;
+    let transferred = recv_fwd.swap_remove(1);
+    let anchor = downstream_tape.leaf(transferred.clone(), upstream_output.requires_grad());
+
+    let up_slot = Arc::new(Mutex::new(Some((upstream_tape, upstream_output))));
+    downstream_tape.register_boundary(
+        &[&anchor],
+        transferred,
+        "dist_pipeline_stage_p2p",
+        Box::new(move |_bctx, grad_from_downstream| {
+            // Backward P2P transfer (rank 1 -> rank 0 via 2-rank send_recv_ring with shift = 1).
+            let dummy_send_up = DenseTensor::allocate(&pair_ctxs[0], &dims, dtype)?;
+            let mut recv_bwd = vec![
+                DenseTensor::allocate(&pair_ctxs[0], &dims, dtype)?,
+                DenseTensor::allocate(&pair_ctxs[1], &dims, dtype)?,
+            ];
+            pair_backend.send_recv_ring(
+                &pair_ctxs,
+                &[dummy_send_up, grad_from_downstream.clone()],
+                &mut recv_bwd,
+                1,
+            )?;
+            let grad_for_upstream = recv_bwd.swap_remove(0);
+
+            let mut slot = up_slot.lock().map_err(|_| {
+                ComputeError::InvalidArgument(
+                    "connect_pipeline_stage_p2p: poisoned upstream tape slot",
+                )
+            })?;
+            let (tape_k, out_k) = slot.take().ok_or(ComputeError::InvalidArgument(
+                "connect_pipeline_stage_p2p: upstream stage tape already consumed",
+            ))?;
+            let gstore = tape_k.into_backward(&out_k, grad_for_upstream)?;
+            if let Ok(mut sink) = stage_grad_sink.lock() {
+                *sink = Some(gstore);
+            }
+            Ok(vec![grad_from_downstream.clone()])
+        }),
+    )
+}
+
 /// Synchronizes per-rank [`GradMap`]s produced by [`synop_autograd::AnalysisEngine`] across all
 /// ranks via `CollectiveBackend::all_reduce` (e.g. `ReduceOp::Avg` for DDP).
 ///
