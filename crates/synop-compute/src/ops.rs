@@ -938,6 +938,208 @@ pub fn l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f6
     l2_norm_sq(ctx, x)
 }
 
+/// Dtype-agnostic in-place elementwise subtraction (`dst -= src`), enforcing immutability & CoW.
+pub fn sub_inplace(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    src: &DenseTensor,
+) -> ComputeResult<()> {
+    if dst.numel() != src.numel() {
+        return Err(ComputeError::InvalidArgument("sub_inplace: numel mismatch"));
+    }
+    if dst.dtype() != src.dtype() {
+        return Err(ComputeError::InvalidArgument("sub_inplace: dtype mismatch"));
+    }
+    dst.ensure_mutable(ctx)?;
+    match dst.dtype() {
+        ScalarDType::F64 => {
+            let mut dvals = dst.to_vec::<f64>(ctx)?;
+            let svals = src.to_vec::<f64>(ctx)?;
+            for (d, s) in dvals.iter_mut().zip(svals.iter()) {
+                *d -= *s;
+            }
+            let dims: Vec<i64> = dst.dims()[..dst.rank()].iter().map(|&d| d as i64).collect();
+            let updated = DenseTensor::from_slice(ctx, &dims, &dvals)?;
+            copy_back_inplace(ctx, &updated, ctx, dst)
+        }
+        other => {
+            let df32 = if other == ScalarDType::F32 {
+                dst.clone()
+            } else {
+                dst.cast(ctx, ScalarDType::F32)?
+            };
+            let sf32 = if other == ScalarDType::F32 {
+                src.clone()
+            } else {
+                src.cast(ctx, ScalarDType::F32)?
+            };
+            let res = crate::sub(ctx, &df32, &sf32)?;
+            let back = if other == ScalarDType::F32 {
+                res
+            } else {
+                res.cast(ctx, other)?
+            };
+            copy_back_inplace(ctx, &back, ctx, dst)
+        }
+    }
+}
+
+/// Dtype-agnostic in-place elementwise multiplication (`dst *= src`), enforcing immutability & CoW.
+pub fn mul_inplace(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    src: &DenseTensor,
+) -> ComputeResult<()> {
+    if dst.numel() != src.numel() {
+        return Err(ComputeError::InvalidArgument("mul_inplace: numel mismatch"));
+    }
+    if dst.dtype() != src.dtype() {
+        return Err(ComputeError::InvalidArgument("mul_inplace: dtype mismatch"));
+    }
+    dst.ensure_mutable(ctx)?;
+    match dst.dtype() {
+        ScalarDType::F64 => {
+            let mut dvals = dst.to_vec::<f64>(ctx)?;
+            let svals = src.to_vec::<f64>(ctx)?;
+            for (d, s) in dvals.iter_mut().zip(svals.iter()) {
+                *d *= *s;
+            }
+            let dims: Vec<i64> = dst.dims()[..dst.rank()].iter().map(|&d| d as i64).collect();
+            let updated = DenseTensor::from_slice(ctx, &dims, &dvals)?;
+            copy_back_inplace(ctx, &updated, ctx, dst)
+        }
+        other => {
+            let df32 = if other == ScalarDType::F32 {
+                dst.clone()
+            } else {
+                dst.cast(ctx, ScalarDType::F32)?
+            };
+            let sf32 = if other == ScalarDType::F32 {
+                src.clone()
+            } else {
+                src.cast(ctx, ScalarDType::F32)?
+            };
+            let res = crate::mul(ctx, &df32, &sf32)?;
+            let back = if other == ScalarDType::F32 {
+                res
+            } else {
+                res.cast(ctx, other)?
+            };
+            copy_back_inplace(ctx, &back, ctx, dst)
+        }
+    }
+}
+
+/// Dtype-agnostic in-place elementwise division (`dst /= src`), rejecting zero/non-finite divisors.
+pub fn div_inplace(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    src: &DenseTensor,
+) -> ComputeResult<()> {
+    if dst.numel() != src.numel() {
+        return Err(ComputeError::InvalidArgument("div_inplace: numel mismatch"));
+    }
+    if dst.dtype() != src.dtype() {
+        return Err(ComputeError::InvalidArgument("div_inplace: dtype mismatch"));
+    }
+    dst.ensure_mutable(ctx)?;
+    let dims: Vec<i64> = dst.dims()[..dst.rank()].iter().map(|&d| d as i64).collect();
+    match dst.dtype() {
+        ScalarDType::F64 => {
+            let mut dvals = dst.to_vec::<f64>(ctx)?;
+            let svals = src.to_vec::<f64>(ctx)?;
+            for (d, &s) in dvals.iter_mut().zip(svals.iter()) {
+                if !s.is_finite() || s == 0.0 {
+                    return Err(ComputeError::InvalidArgument("div_inplace: zero or non-finite divisor"));
+                }
+                *d /= s;
+            }
+            let updated = DenseTensor::from_slice(ctx, &dims, &dvals)?;
+            copy_back_inplace(ctx, &updated, ctx, dst)
+        }
+        other => {
+            let mut dvals = if other == ScalarDType::F32 {
+                dst.to_f32_vec(ctx)?
+            } else {
+                dst.cast(ctx, ScalarDType::F32)?.to_f32_vec(ctx)?
+            };
+            let svals = if other == ScalarDType::F32 {
+                src.to_f32_vec(ctx)?
+            } else {
+                src.cast(ctx, ScalarDType::F32)?.to_f32_vec(ctx)?
+            };
+            for (d, &s) in dvals.iter_mut().zip(svals.iter()) {
+                if !s.is_finite() || s == 0.0 {
+                    return Err(ComputeError::InvalidArgument("div_inplace: zero or non-finite divisor"));
+                }
+                *d /= s;
+            }
+            let res_f32 = DenseTensor::from_f32_slice(ctx, &dims, &dvals)?;
+            let back = if other == ScalarDType::F32 {
+                res_f32
+            } else {
+                res_f32.cast(ctx, other)?
+            };
+            copy_back_inplace(ctx, &back, ctx, dst)
+        }
+    }
+}
+
+/// Dtype-agnostic in-place scalar division (`dst /= scalar`), rejecting zero or non-finite scalar.
+pub fn div_scalar_inplace(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    scalar: f64,
+) -> ComputeResult<()> {
+    if !scalar.is_finite() || scalar == 0.0 {
+        return Err(ComputeError::InvalidArgument(
+            "div_scalar_inplace: zero or non-finite divisor",
+        ));
+    }
+    scale_inplace(ctx, dst, 1.0 / scalar)
+}
+
+/// 1:1 Rust↔Python scoped mutable assignment trait implemented ONLY for
+/// `synop_dtype::Access<DenseTensor, synop_dtype::Mutable>`.
+///
+/// Outside `in_mut_scope(key, ...)`, `Access<DenseTensor, Immutable>` does NOT implement this
+/// trait, enforcing at compile time that `add_assign` / `sub_assign` / `mul_assign` / `div_assign`
+/// can only run inside an authorized mutable region.
+pub trait TensorMutAssign {
+    fn add_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()>;
+    fn sub_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()>;
+    fn mul_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()>;
+    fn mul_scalar_assign(&mut self, ctx: &ComputeContext, scalar: f64) -> ComputeResult<()>;
+    fn div_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()>;
+    fn div_scalar_assign(&mut self, ctx: &ComputeContext, scalar: f64) -> ComputeResult<()>;
+}
+
+impl TensorMutAssign for synop_dtype::Access<DenseTensor, synop_dtype::Mutable> {
+    fn add_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()> {
+        add_inplace(ctx, self.as_mut(), rhs)
+    }
+
+    fn sub_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()> {
+        sub_inplace(ctx, self.as_mut(), rhs)
+    }
+
+    fn mul_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()> {
+        mul_inplace(ctx, self.as_mut(), rhs)
+    }
+
+    fn mul_scalar_assign(&mut self, ctx: &ComputeContext, scalar: f64) -> ComputeResult<()> {
+        scale_inplace(ctx, self.as_mut(), scalar)
+    }
+
+    fn div_assign(&mut self, ctx: &ComputeContext, rhs: &DenseTensor) -> ComputeResult<()> {
+        div_inplace(ctx, self.as_mut(), rhs)
+    }
+
+    fn div_scalar_assign(&mut self, ctx: &ComputeContext, scalar: f64) -> ComputeResult<()> {
+        div_scalar_inplace(ctx, self.as_mut(), scalar)
+    }
+}
+
 /// Weight-Only GGUF `Q4_0` Quantized Linear (`x[..., K] @ W_q4[N, K]^T -> y[..., N]`).
 pub fn quantized_linear_q4_0(
     ctx: &ComputeContext,

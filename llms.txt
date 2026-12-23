@@ -36,5 +36,5 @@
 - [Rustdoc API Reference](https://synop-rs.github.io/SynOP/rustdoc/synop/index.html): Full 22-crate Rust API documentation
 
 ## Architecture Specifications (UML)
-- [Architecture Index](https://synop-rs.github.io/SynOP/architecture.html): 13 formal specs & 371 rendered PlantUML diagrams
+- [Architecture Index](https://synop-rs.github.io/SynOP/architecture.html): 13 formal specs & 372 rendered PlantUML diagrams
 - [Source Repository](https://github.com/synop-rs/SynOP)

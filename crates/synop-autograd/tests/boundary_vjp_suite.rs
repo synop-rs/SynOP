@@ -544,4 +544,29 @@ fn immutable_tensor_blocks_all_mutable_ops_and_multi_dtype_inplace_works() {
         const_access.in_mut_scope(key, |m| zero_inplace(&ctx, m.as_mut()))
     });
     assert!(matches!(blocked, Err(synop_compute::MutabilityError::LockedConstant)));
+
+    // 4. 1:1 TensorMutAssign (`add_assign`, `sub_assign`, `mul_assign`, `div_assign`) inside MutKey scope
+    use synop_compute::TensorMutAssign;
+    let base = DenseTensor::from_f32_slice(&ctx, &[2], &[4.0, 8.0])
+        .unwrap()
+        .into_access();
+    let add_rhs = DenseTensor::from_f32_slice(&ctx, &[2], &[2.0, 2.0]).unwrap(); // [6, 10]
+    let sub_rhs = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 2.0]).unwrap(); // [5, 8]
+    let mul_rhs = DenseTensor::from_f32_slice(&ctx, &[2], &[2.0, 0.5]).unwrap(); // [10, 4]
+    let div_rhs = DenseTensor::from_f32_slice(&ctx, &[2], &[2.0, 4.0]).unwrap(); // [5, 1]
+    let zero_rhs = DenseTensor::from_f32_slice(&ctx, &[2], &[0.0, 1.0]).unwrap();
+
+    let (base, ()) = synop_compute::MutKey::enter_region(|key| {
+        base.in_mut_scope(key, |m| {
+            m.add_assign(&ctx, &add_rhs)?;
+            m.sub_assign(&ctx, &sub_rhs)?;
+            m.mul_assign(&ctx, &mul_rhs)?;
+            m.div_assign(&ctx, &div_rhs)?;
+            assert!(m.div_assign(&ctx, &zero_rhs).is_err());
+            assert!(m.div_scalar_assign(&ctx, 0.0).is_err());
+            Ok::<(), synop_compute::ComputeError>(())
+        })
+    })
+    .expect("TensorMutAssign chain");
+    assert!(max_abs_diff(&base.as_ref().to_f32_vec(&ctx).unwrap(), &[5.0, 1.0]) < 1e-6);
 }

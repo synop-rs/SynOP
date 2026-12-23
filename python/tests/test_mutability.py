@@ -27,6 +27,8 @@ def test_access_forbids_raw_inplace_and_forged_key() -> None:
     with pytest.raises(MutabilityError):
         acc *= 2.0
     with pytest.raises(MutabilityError):
+        acc /= 2.0
+    with pytest.raises(MutabilityError):
         acc @= t
     with pytest.raises(MutabilityError):
         MutKey(object())
@@ -89,3 +91,41 @@ def test_access_operators_are_differentiable_functions() -> None:
             assert outcome["status"] == "applied"
 
     assert losses[-1] < losses[0], f"expected loss to decrease: {losses}"
+
+
+def test_scoped_assign_1to1_parity_with_rust_and_zero_div_guard() -> None:
+    base = Access(synop.Tensor.from_list([4.0, 8.0], [2]))
+    add_rhs = synop.Tensor.from_list([2.0, 2.0], [2])   # [6, 10]
+    sub_rhs = synop.Tensor.from_list([1.0, 2.0], [2])   # [5, 8]
+    mul_rhs = synop.Tensor.from_list([2.0, 0.5], [2])   # [10, 4]
+    div_rhs = synop.Tensor.from_list([2.0, 4.0], [2])   # [5, 1]
+    zero_rhs = synop.Tensor.from_list([0.0, 1.0], [2])
+
+    def _mutate(m):
+        m += add_rhs        # add_assign
+        m -= sub_rhs        # sub_assign
+        m *= mul_rhs        # mul_assign
+        m /= div_rhs        # div_assign
+        with pytest.raises(ValueError):
+            m /= zero_rhs
+        with pytest.raises(ValueError):
+            m /= 0.0
+        return m.value.tolist()
+
+    with mut_region() as key:
+        updated, vals = base.in_mut_scope(key, _mutate)
+
+    assert not updated.is_mutable
+    assert vals == pytest.approx([5.0, 1.0], abs=1e-5)
+
+    # Pure `/` operator is also differentiable under analysis_engine
+    layer = nn.Linear(2, 2, bias=True, seed=7)
+    opt = optim.AdamW(layer.parameters(), lr=0.1, weight_decay=0.0)
+    x = synop.Tensor.from_list([1.0, -1.0, 0.5, 0.5], [2, 2])
+    target = synop.Tensor.from_list([0.5, -0.5, 0.25, -0.25], [2, 2])
+    with synop.analysis_engine():
+        opt.zero_grad()
+        out = Access(layer(x)) / 2.0
+        loss = nn.functional.mse_loss(out, target)
+        loss.backward()
+        assert opt.step()["status"] == "applied"

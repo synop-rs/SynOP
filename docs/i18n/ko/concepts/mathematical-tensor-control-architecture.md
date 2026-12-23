@@ -12,7 +12,17 @@
 
 전통적인 프레임워크는 `Tensor`가 다차원 배열이자 계산 그래프 노드(`grad_fn`, `retain_graph`) 역할까지 겸합니다. 이 구조는 1계 역전파에는 편리하지만, 고계 미분(JVP/HVP/$k$차 도함수), 적분(Quadrature/ODE), 리 군(`SO(3)`/`SE(3)`), 리만 다양체(`Birkhoff`/`Sphere`/`Simplex`)를 결합하려 할 때 예외 플래그가 누적됩니다.
 
-SynOP은 공개 체계를 **`Tensor`(연산 충돌을 중재하는 최상위 추상화)** 와 **`TensorType`(`Dense` | `Sparse(CSR/COO/CSC/BSR)` | 확장용 `Custom`)** 두 가지로 단순화하고, 새 텐서 타입 확장 시에는 128B 고정 ABI 디스크립터(`TensorMeta` · `TensorDescriptor`)로 편입되도록 설계했습니다. 그 위에 수학 영역을 **순환 없는 단방향 DAG**로 분리합니다.
+SynOP은 공개 체계를 **`Tensor`(연산 충돌을 중재하는 최상위 추상화)** 와 **`TensorType`(`Dense` | `Sparse(CSR/COO/CSC/BSR)` | 확장용 `Custom`)** 두 가지로 단순화하고, 새 텐서 타입 확장 시에는 128B 고정 ABI 디스크립터(`TensorMeta` · `TensorDescriptor`)로 편입되도록 설계했습니다. 그 위에 수학 5대 영역(**`1. Algebra → 2. Geometry → 3. Analysis → 4. Probability → 5. Optimization`**)을 **공리적 단방향 의존 순서(DAG)**로 분리합니다.
+
+![SynOP 전체 6계층 및 5대 수학 영역 아키텍처](../../assets/diagrams/synop_overall_architecture.png)
+
+| 순서 | 수학 영역 | 선행 영역이 필요한 공리적 이유 |
+| :---: | :--- | :--- |
+| **1** | **Algebra (대수)** | 거리·미분 없이 연산 규칙($+, \times$, 군·환·체·선형사상·접기)만 정의하는 가장 기초 구조 |
+| **2** | **Geometry (기하)** | 대수적 벡터공간 위에 계량 텐서($g_{ij}$)와 다양체(`Manifold`/`SpaceSpec`)를 얹어 길이·각도·곡률 정의 |
+| **3** | **Analysis (해석)** | 기하적 거리·공간 위에서 극한·미분(`Tape`/Dual)·적분·ODE/PDE 정의 (**유일하게 자동미분 활성화**) |
+| **4** | **Probability (확률·정보)** | 해석학적 적분·측도 위에서 기댓값($\int x\,dP$), 엔트로피, KL/JSD 발산 정의 |
+| **5** | **Optimization (수치·최적화)** | 확률 손실(4)을 미분(3)해 다양체 접공간(2)으로 투영하고 대수 연산(1)으로 파라미터 안전 갱신 |
 
 ```mermaid
 flowchart TD

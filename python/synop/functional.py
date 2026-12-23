@@ -106,6 +106,27 @@ def mul(a: Any, b: Any) -> Any:
     return _compute.mul(_to_raw(a), _to_raw(b))
 
 
+def div(a: Any, b: Any) -> Any:
+    """Elementwise or scalar division (`a / b`), blocking zero or non-finite divisors."""
+    import math
+
+    ub = _unwrap(b)
+    if isinstance(ub, (int, float)):
+        fb = float(ub)
+        if not math.isfinite(fb) or fb == 0.0:
+            raise ValueError("functional.div: zero or non-finite scalar divisor")
+        return scale(a, 1.0 / fb)
+    raw_b = _to_raw(ub)
+    b_vals = raw_b.tolist()
+    inv_vals: list[float] = []
+    for v in b_vals:
+        if not math.isfinite(v) or v == 0.0:
+            raise ValueError("functional.div: zero or non-finite tensor divisor")
+        inv_vals.append(1.0 / v)
+    inv_t = Tensor.from_list(inv_vals, list(raw_b.shape))
+    return mul(a, inv_t)
+
+
 def matmul(a: Any, b: Any) -> Any:
     if _should_track(a, b):
         eng = get_active_engine()
@@ -168,6 +189,7 @@ __all__ = [
     "sub",
     "scale",
     "mul",
+    "div",
     "matmul",
     "softmax",
     "rmsnorm",

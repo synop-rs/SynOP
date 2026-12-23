@@ -111,6 +111,56 @@ class MutableAccess(Generic[T]):
         self._value = fn(self._value, *args, **kwargs)
         return self._value
 
+    # --- 1:1 Rust<->Python scoped mutable assignment methods (`TensorMutAssign` parity) ---
+
+    def add_assign(self, rhs: Any) -> "MutableAccess[T]":
+        """Scoped `+=` (`self = functional.add(self, rhs)`), differentiable under `analysis_engine`."""
+        from synop import functional
+
+        self._require_active()
+        self._value = functional.add(self._value, _unwrap_operand(rhs))
+        return self
+
+    def sub_assign(self, rhs: Any) -> "MutableAccess[T]":
+        """Scoped `-=` (`self = functional.sub(self, rhs)`), differentiable under `analysis_engine`."""
+        from synop import functional
+
+        self._require_active()
+        self._value = functional.sub(self._value, _unwrap_operand(rhs))
+        return self
+
+    def mul_assign(self, rhs: Any) -> "MutableAccess[T]":
+        """Scoped `*=` (`self = functional.mul/scale(self, rhs)`), differentiable under `analysis_engine`."""
+        from synop import functional
+
+        self._require_active()
+        ur = _unwrap_operand(rhs)
+        if isinstance(ur, (int, float)):
+            self._value = functional.scale(self._value, float(ur))
+        else:
+            self._value = functional.mul(self._value, ur)
+        return self
+
+    def div_assign(self, rhs: Any) -> "MutableAccess[T]":
+        """Scoped `/=` (`self = functional.div(self, rhs)`), rejecting zero/non-finite divisors."""
+        from synop import functional
+
+        self._require_active()
+        self._value = functional.div(self._value, _unwrap_operand(rhs))
+        return self
+
+    def __iadd__(self, rhs: Any) -> "MutableAccess[T]":
+        return self.add_assign(rhs)
+
+    def __isub__(self, rhs: Any) -> "MutableAccess[T]":
+        return self.sub_assign(rhs)
+
+    def __imul__(self, rhs: Any) -> "MutableAccess[T]":
+        return self.mul_assign(rhs)
+
+    def __itruediv__(self, rhs: Any) -> "MutableAccess[T]":
+        return self.div_assign(rhs)
+
     def _finish(self) -> T:
         self._active = False
         return self._value
@@ -221,12 +271,17 @@ class Access(Generic[T]):
 
         return Access(functional.matmul(self._value, _unwrap_operand(other)))
 
+    def __truediv__(self, other: Any) -> "Access[Any]":
+        from synop import functional
+
+        return Access(functional.div(self._value, _unwrap_operand(other)))
+
     def __rmatmul__(self, other: Any) -> "Access[Any]":
         from synop import functional
 
         return Access(functional.matmul(_unwrap_operand(other), self._value))
 
-    # --- Raw in-place operators are explicitly forbidden ---
+    # --- Raw in-place operators are explicitly forbidden on immutable Access ---
 
     def __iadd__(self, _other: Any) -> Any:
         raise MutabilityError("raw `+=` is forbidden on immutable Access; use `+` or `in_mut_scope`")
@@ -236,6 +291,9 @@ class Access(Generic[T]):
 
     def __imul__(self, _other: Any) -> Any:
         raise MutabilityError("raw `*=` is forbidden on immutable Access; use `*` or `in_mut_scope`")
+
+    def __itruediv__(self, _other: Any) -> Any:
+        raise MutabilityError("raw `/=` is forbidden on immutable Access; use `/` or `in_mut_scope`")
 
     def __imatmul__(self, _other: Any) -> Any:
         raise MutabilityError("raw `@=` is forbidden on immutable Access; use `@` or `in_mut_scope`")
