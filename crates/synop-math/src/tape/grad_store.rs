@@ -1,6 +1,7 @@
 use synop_compute::{
-    ActivationOp, AelifParams, BinaryBroadcastOp, ComputeContext, ComputeResult, DenseTensor,
-    HashGridConfig, InterpolateMode, PadMode, SurrogateGradKind, UnaryMathOp, VoxelRulebook, add,
+    ActivationOp, AelifParams, BinaryBroadcastOp, ComputeContext, ComputeError, ComputeResult,
+    DenseTensor, HashGridConfig, InterpolateMode, MutKey, PadMode, SurrogateGradKind,
+    TensorMutAssign, UnaryMathOp, VoxelRulebook, add,
 };
 #[cfg(doc)]
 use super::Tape;
@@ -519,7 +520,26 @@ impl GradStore {
     ) -> ComputeResult<()> {
         match self.grads[target.0].take() {
             Some(existing) => {
-                self.grads[target.0] = Some(add(ctx, &existing, &grad)?);
+                // Zero-allocation in-place accumulation when uniquely owned & mutable (PyTorch `add_` parity).
+                // Automatically uses CoW if shared, and falls back to functional `add` if immutable or mixed dtype.
+                let updated = if !existing.is_immutable() && existing.dtype() == grad.dtype() {
+                    let res = MutKey::enter_region(|key| {
+                        existing
+                            .into_access()
+                            .in_mut_scope(key, |m| m.add_assign(ctx, &grad))
+                    });
+                    match res {
+                        Ok((acc, ())) => acc.into_inner(),
+                        Err(_) => {
+                            return Err(ComputeError::InvalidArgument(
+                                "GradStore::accumulate: in-place gradient accumulation failed",
+                            ));
+                        }
+                    }
+                } else {
+                    add(ctx, &existing, &grad)?
+                };
+                self.grads[target.0] = Some(updated);
             }
             None => {
                 self.grads[target.0] = Some(grad);

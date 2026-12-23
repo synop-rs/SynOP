@@ -292,46 +292,66 @@ fn contract_pair(
         }
     }
 
-    // Permute A -> [batch..., free_a..., contract...]
+    let is_f64 = a.dtype() == ScalarDType::F64 || b.dtype() == ScalarDType::F64;
+
+    // Fast-path A: avoid `permute_nd` if A is already `[batch..., free_a..., contract...]`
+    // OR (for non-F64 `matmul_ex`) `[batch..., contract..., free_a...]` via `transpose_a = true`!
     let order_a: Vec<char> = batch_chars
         .iter()
         .chain(free_a.iter())
         .chain(contract_chars.iter())
         .copied()
         .collect();
-    let perm_a: Vec<usize> = order_a
+    let order_a_t: Vec<char> = batch_chars
         .iter()
-        .map(|c| {
-            la.iter()
-                .position(|x| x == c)
-                .ok_or(TensorError::InvalidArgument("einsum subscript missing from operand A"))
-        })
-        .collect::<TensorResult<Vec<_>>>()?;
-    let a_perm = if perm_a.iter().enumerate().all(|(i, &p)| i == p) || la.is_empty() {
-        a.clone()
+        .chain(contract_chars.iter())
+        .chain(free_a.iter())
+        .copied()
+        .collect();
+    let (a_perm, transpose_a) = if la.is_empty() || la == order_a.as_slice() {
+        (a.clone(), false)
+    } else if !is_f64 && !free_a.is_empty() && !contract_chars.is_empty() && la == order_a_t.as_slice() {
+        (a.clone(), true)
     } else {
-        permute_nd(ctx, a, &perm_a)?
+        let perm_a: Vec<usize> = order_a
+            .iter()
+            .map(|c| {
+                la.iter()
+                    .position(|x| x == c)
+                    .ok_or(TensorError::InvalidArgument("einsum subscript missing from operand A"))
+            })
+            .collect::<TensorResult<Vec<_>>>()?;
+        (permute_nd(ctx, a, &perm_a)?, false)
     };
 
-    // Permute B -> [batch..., contract..., free_b...]
+    // Fast-path B: avoid `permute_nd` if B is already `[batch..., contract..., free_b...]`
+    // OR `[batch..., free_b..., contract...]` via `transpose_b = true`!
     let order_b: Vec<char> = batch_chars
         .iter()
         .chain(contract_chars.iter())
         .chain(free_b.iter())
         .copied()
         .collect();
-    let perm_b: Vec<usize> = order_b
+    let order_b_t: Vec<char> = batch_chars
         .iter()
-        .map(|c| {
-            lb.iter()
-                .position(|x| x == c)
-                .ok_or(TensorError::InvalidArgument("einsum subscript missing from operand B"))
-        })
-        .collect::<TensorResult<Vec<_>>>()?;
-    let b_perm = if perm_b.iter().enumerate().all(|(i, &p)| i == p) || lb.is_empty() {
-        b.clone()
+        .chain(free_b.iter())
+        .chain(contract_chars.iter())
+        .copied()
+        .collect();
+    let (b_perm, transpose_b) = if lb.is_empty() || lb == order_b.as_slice() {
+        (b.clone(), false)
+    } else if !free_b.is_empty() && !contract_chars.is_empty() && lb == order_b_t.as_slice() {
+        (b.clone(), true)
     } else {
-        permute_nd(ctx, b, &perm_b)?
+        let perm_b: Vec<usize> = order_b
+            .iter()
+            .map(|c| {
+                lb.iter()
+                    .position(|x| x == c)
+                    .ok_or(TensorError::InvalidArgument("einsum subscript missing from operand B"))
+            })
+            .collect::<TensorResult<Vec<_>>>()?;
+        (permute_nd(ctx, b, &perm_b)?, false)
     };
 
     let b_size: usize = batch_chars
@@ -351,32 +371,34 @@ fn contract_pair(
         .try_fold(1usize, |acc, &c| Ok::<usize, TensorError>(acc * dim_of(b, lb, c)?))?
         .max(1);
 
+    let (a_r0, a_r1) = if transpose_a { (k_size as i64, m_size as i64) } else { (m_size as i64, k_size as i64) };
+    let (b_r0, b_r1) = if transpose_b { (n_size as i64, k_size as i64) } else { (k_size as i64, n_size as i64) };
+
     // Execute via real 3D BMM or 2D GEMM (preserving full F64 precision via `matmul_typed`!).
-    let is_f64 = a_perm.dtype() == ScalarDType::F64 || b_perm.dtype() == ScalarDType::F64;
     let prod = if b_size == 1 {
-        let a2 = a_perm.reshape(&[m_size as i64, k_size as i64])?;
-        let b2 = b_perm.reshape(&[k_size as i64, n_size as i64])?;
+        let a2 = a_perm.reshape(&[a_r0, a_r1])?;
+        let b2 = b_perm.reshape(&[b_r0, b_r1])?;
         if is_f64 {
-            matmul_typed(ctx, &a2, &b2, false)?
+            matmul_typed(ctx, &a2, &b2, transpose_b)?
         } else {
-            matmul_ex(ctx, &a2, &b2, false, false)?
+            matmul_ex(ctx, &a2, &b2, transpose_a, transpose_b)?
         }
     } else if is_f64 {
         // Batched F64 contraction slice-by-slice via exact F64 `matmul_typed`
-        let a3 = a_perm.reshape(&[b_size as i64, m_size as i64, k_size as i64])?;
-        let b3 = b_perm.reshape(&[b_size as i64, k_size as i64, n_size as i64])?;
+        let a3 = a_perm.reshape(&[b_size as i64, a_r0, a_r1])?;
+        let b3 = b_perm.reshape(&[b_size as i64, b_r0, b_r1])?;
         let mut slices = Vec::with_capacity(b_size);
         for bi in 0..b_size {
-            let as_ = slice_dim(ctx, &a3, 0, bi, bi + 1)?.reshape(&[m_size as i64, k_size as i64])?;
-            let bs_ = slice_dim(ctx, &b3, 0, bi, bi + 1)?.reshape(&[k_size as i64, n_size as i64])?;
-            slices.push(matmul_typed(ctx, &as_, &bs_, false)?.reshape(&[1, m_size as i64, n_size as i64])?);
+            let as_ = slice_dim(ctx, &a3, 0, bi, bi + 1)?.reshape(&[a_r0, a_r1])?;
+            let bs_ = slice_dim(ctx, &b3, 0, bi, bi + 1)?.reshape(&[b_r0, b_r1])?;
+            slices.push(matmul_typed(ctx, &as_, &bs_, transpose_b)?.reshape(&[1, m_size as i64, n_size as i64])?);
         }
         let refs: Vec<&DenseTensor> = slices.iter().collect();
         cat_dim(ctx, &refs, 0)?
     } else {
-        let a3 = a_perm.reshape(&[b_size as i64, m_size as i64, k_size as i64])?;
-        let b3 = b_perm.reshape(&[b_size as i64, k_size as i64, n_size as i64])?;
-        matmul_ex(ctx, &a3, &b3, false, false)?
+        let a3 = a_perm.reshape(&[b_size as i64, a_r0, a_r1])?;
+        let b3 = b_perm.reshape(&[b_size as i64, b_r0, b_r1])?;
+        matmul_ex(ctx, &a3, &b3, transpose_a, transpose_b)?
     };
 
     let out_labels: Vec<char> = batch_chars

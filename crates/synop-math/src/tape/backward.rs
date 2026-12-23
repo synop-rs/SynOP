@@ -1,9 +1,9 @@
 use synop_compute::{
-    ComputeError, ComputeResult, DenseTensor, activation_bwd, adaptive_avg_pool2d_bwd, add,
+    ComputeError, ComputeResult, DenseTensor, activation_bwd, adaptive_avg_pool2d_bwd,
     aelif_step_bwd, avg_pool2d_bwd, batchnorm2d_bwd, bias_bwd, cast_bf16_to_f32, cast_f32_to_bf16,
     conv1d_bwd, conv2d_bwd, dropout, embedding_bwd, gcn_aggregate_bwd, groupnorm_bwd,
     layernorm_bwd, lif_step_bwd, matmul_ex, max_pool2d_bwd, mul, rmsnorm_bwd, rope_bwd,
-    scale_inplace_f32, sdpa_bwd, softmax_bwd, sub, swiglu_bwd, transpose_12, zero_f32,
+    scale_f32, sdpa_bwd, softmax_bwd, sub, swiglu_bwd, transpose_12, zero_f32,
 };
 use synop_dtype::ScalarDType;
 use synop_opschema::PrecisionPolicy;
@@ -516,10 +516,7 @@ impl Tape {
                 }
                 OpRecord::Scale { x, factor } => {
                     if self.nodes[x.0].requires_grad {
-                        let mut z = DenseTensor::allocate(&self.ctx, &tensor_dims_i64(&dy), dy.dtype())?;
-                        zero_f32(&self.ctx, &mut z)?;
-                        let mut dx = add(&self.ctx, &dy, &z)?;
-                        scale_inplace_f32(&self.ctx, &mut dx, *factor)?;
+                        let dx = scale_f32(&self.ctx, &dy, *factor)?;
                         store.accumulate(&self.ctx, *x, dx)?;
                     }
                 }

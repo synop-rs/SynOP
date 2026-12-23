@@ -3,7 +3,7 @@ use synop_compute::{
     avg_pool2d, batchnorm2d, bce_with_logits_fwd_bwd, cast_bf16_to_f32, cast_f32_to_bf16, conv1d,
     conv2d, cross_entropy_fwd_bwd, dropout, embedding, groupnorm, huber_loss_fwd_bwd,
     kl_div_fwd_bwd, l1_loss_fwd_bwd, layernorm, matmul_ex, max_pool2d, mse_loss_fwd_bwd, mul,
-    rmsnorm, rope, scale_inplace_f32, sdpa, softmax, sub, swiglu, transpose_12, zero_f32,
+    rmsnorm, rope, scale_f32, sdpa, softmax, sub, swiglu, transpose_12,
 };
 use synop_dtype::ScalarDType;
 use synop_opschema::PrecisionPolicy;
@@ -275,10 +275,7 @@ impl Tape {
     }
 
     pub fn scale(&mut self, x: &TrackedTensor, factor: f32) -> ComputeResult<TrackedTensor> {
-        let mut z = DenseTensor::allocate(&self.ctx, &tensor_dims_i64(&x.data), x.data.dtype())?;
-        zero_f32(&self.ctx, &mut z)?;
-        let mut out = add(&self.ctx, &x.data, &z)?;
-        scale_inplace_f32(&self.ctx, &mut out, factor)?;
+        let out = scale_f32(&self.ctx, &x.data, factor)?;
         Ok(self.push(
             out,
             x.requires_grad,

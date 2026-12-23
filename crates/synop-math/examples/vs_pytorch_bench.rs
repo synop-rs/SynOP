@@ -1,0 +1,107 @@
+//! Baseline CPU benchmark (4 threads, --release) comparing SynOP `synop-math` against PyTorch 2.10
+//! on 4 workloads:
+//!   1. Small MLP forward + backward ([32, 64] -> Linear(64, 128) -> ReLU -> Linear(128, 32) -> CE)
+//!   2. Attention einsum contraction + VJP ("bhid,bhjd->bhij", [2, 4, 32, 32])
+//!   3. 16-branch fan-out residual sum + backward (stresses `GradStore::accumulate`)
+//!   4. RK4 ODE integration 20 steps (dy/dt = -y, [64])
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use synop_compute::{ActivationOp, ComputeContext, DenseTensor};
+use synop_math::{AnalysisEngine, Tape};
+
+fn bench_us<F: FnMut()>(warmup: usize, iters: usize, mut f: F) -> f64 {
+    for _ in 0..warmup {
+        f();
+    }
+    let t0 = Instant::now();
+    for _ in 0..iters {
+        f();
+    }
+    t0.elapsed().as_secs_f64() * 1e6 / (iters as f64)
+}
+
+fn main() {
+    let ctx = ComputeContext::cpu(4).expect("cpu(4)");
+
+    // 1. Small MLP forward + backward
+    let x_data: Vec<f32> = (0..(32 * 64)).map(|i| ((i % 29) as f32 - 14.0) * 0.05).collect();
+    let w1_data: Vec<f32> = (0..(128 * 64)).map(|i| ((i % 31) as f32 - 15.0) * 0.02).collect();
+    let w2_data: Vec<f32> = (0..(32 * 128)).map(|i| ((i % 37) as f32 - 18.0) * 0.02).collect();
+    let y_data: Vec<u32> = (0..32).map(|i| (i % 32) as u32).collect();
+
+    let x = DenseTensor::from_f32_slice(&ctx, &[32, 64], &x_data).unwrap();
+    let w1 = DenseTensor::from_f32_slice(&ctx, &[128, 64], &w1_data).unwrap();
+    let w2 = DenseTensor::from_f32_slice(&ctx, &[32, 128], &w2_data).unwrap();
+    let targets = DenseTensor::from_u32_slice(&ctx, &[32], &y_data).unwrap();
+
+    let mlp_us = bench_us(20, 200, || {
+        let mut tape = Tape::new(Arc::clone(&ctx));
+        let tx = tape.leaf(x.clone(), false);
+        let tw1 = tape.leaf(w1.clone(), true);
+        let tw2 = tape.leaf(w2.clone(), true);
+        let h = tape.matmul(&tx, &tw1, true).unwrap();
+        let h = tape.activation(&h, ActivationOp::Relu).unwrap();
+        let logits = tape.matmul(&h, &tw2, true).unwrap();
+        let (_loss, loss_id) = tape.cross_entropy_loss(&logits, &targets).unwrap();
+        let grads = tape.into_backward_from_loss(loss_id).unwrap();
+        std::hint::black_box(grads.get(&tw1).is_some());
+    });
+
+    // 2. Attention einsum contraction + VJP: "bhid,bhjd->bhij", [2, 4, 32, 32]
+    let q_data: Vec<f32> = (0..(2 * 4 * 32 * 32)).map(|i| ((i % 23) as f32 - 11.0) * 0.05).collect();
+    let k_data: Vec<f32> = (0..(2 * 4 * 32 * 32)).map(|i| ((i % 19) as f32 - 9.0) * 0.05).collect();
+    let q = DenseTensor::from_f32_slice(&ctx, &[2, 4, 32, 32], &q_data).unwrap();
+    let k = DenseTensor::from_f32_slice(&ctx, &[2, 4, 32, 32], &k_data).unwrap();
+    let go_attn = DenseTensor::from_f32_slice(&ctx, &[2, 4, 32, 32], &vec![1.0f32; 2 * 4 * 32 * 32]).unwrap();
+
+    let einsum_us = bench_us(10, 100, || {
+        let mut tape = Tape::new(Arc::clone(&ctx));
+        let tq = tape.leaf(q.clone(), true);
+        let tk = tape.leaf(k.clone(), true);
+        let out = tape.einsum("bhid,bhjd->bhij", &[&tq, &tk]).unwrap();
+        let grads = tape.into_backward(&out, go_attn.clone()).unwrap();
+        std::hint::black_box(grads.get(&tq).is_some());
+    });
+
+    // 3. 16-branch fan-out residual sum + backward (stresses GradStore::accumulate)
+    let f_data: Vec<f32> = (0..(64 * 128)).map(|i| ((i % 17) as f32 - 8.0) * 0.05).collect();
+    let f_in = DenseTensor::from_f32_slice(&ctx, &[64, 128], &f_data).unwrap();
+    let go_fan = DenseTensor::from_f32_slice(&ctx, &[64, 128], &vec![1.0f32; 64 * 128]).unwrap();
+
+    let fanout_us = bench_us(20, 200, || {
+        let mut tape = Tape::new(Arc::clone(&ctx));
+        let root = tape.leaf(f_in.clone(), true);
+        let mut acc = tape.scale(&root, 1.01).unwrap();
+        for k in 1..16 {
+            let branch = tape.scale(&root, 1.0 + 0.01 * (k as f32)).unwrap();
+            acc = tape.add(&acc, &branch).unwrap();
+        }
+        let grads = tape.into_backward(&acc, go_fan.clone()).unwrap();
+        std::hint::black_box(grads.get(&root).is_some());
+    });
+
+    // 4. RK4 ODE integration 20 steps: dy/dt = -y, [64]
+    let eng = AnalysisEngine::new(Arc::clone(&ctx));
+    let y0 = DenseTensor::from_f32_slice(&ctx, &[64], &vec![1.0f32; 64]).unwrap();
+
+    let ode_us = bench_us(20, 200, || {
+        let y1 = eng
+            .ode_solve_rk4(
+                |_t, s| {
+                    let v = s.to_f32_vec(&ctx)?;
+                    let neg: Vec<f32> = v.into_iter().map(|a| -a).collect();
+                    DenseTensor::from_f32_slice(&ctx, &[64], &neg)
+                },
+                &y0,
+                0.0,
+                1.0,
+                20,
+            )
+            .unwrap();
+        std::hint::black_box(y1.numel());
+    });
+
+    println!("SYNOP_BENCH mlp_us={mlp_us:.1} einsum_us={einsum_us:.1} fanout16_us={fanout_us:.1} ode_rk4_us={ode_us:.1}");
+}

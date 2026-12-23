@@ -852,6 +852,27 @@ pub fn scale_inplace_f32(
     scale_inplace(ctx, dst, scale as f64)
 }
 
+/// Functional single-pass out-of-place scaling (`out = x * scale`) with zero redundant zero/add passes.
+pub fn scale_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    if x.dtype() == ScalarDType::F32 && resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCpu {
+        let src = x.as_host_f32()?;
+        let dims: Vec<i64> = (0..x.rank()).map(|i| x.dims()[i] as i64).collect();
+        let mut out = DenseTensor::allocate(ctx, &dims, ScalarDType::F32)?;
+        let dst = out.as_host_f32_mut()?;
+        for (d, &s) in dst.iter_mut().zip(src.iter()) {
+            *d = s * scale;
+        }
+        return Ok(out);
+    }
+    let mut out = x.clone();
+    scale_inplace(ctx, &mut out, scale as f64)?;
+    Ok(out)
+}
+
 /// Crate-internal dtype-agnostic addition (`dst += src`); exposed publicly only via `TensorMutAssign::add_assign`.
 pub(crate) fn add_inplace(
     ctx: &ComputeContext,
