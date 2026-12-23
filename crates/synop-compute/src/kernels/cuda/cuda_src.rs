@@ -255,6 +255,80 @@ __global__ void synop_flash_sdpa_f32(
     }
 }
 
+// 3c. In-place row-wise Causal-Masked Softmax + LSE for BLAS-backed SDPA scores S[s_q, s_kv].
+//     1 block (256 threads) per query row `qi`; writes probabilities in-place into S and ln-LSE into LSE_head.
+__global__ void synop_sdpa_masked_softmax_f32(
+    float* __restrict__ S,
+    float* __restrict__ LSE,
+    unsigned long long s_q,
+    unsigned long long s_kv,
+    unsigned long long causal_offset,
+    unsigned long long is_causal,
+    unsigned long long has_lse,
+    unsigned long long lse_row_offset
+) {
+    unsigned long long qi = (unsigned long long)blockIdx.x;
+    if (qi >= s_q) return;
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;
+    int lane = tid & 31;
+
+    __shared__ float smem[8];
+
+    float* row = S + qi * s_kv;
+    unsigned long long valid_cols = is_causal
+        ? ((qi + 1ULL + causal_offset < s_kv) ? (qi + 1ULL + causal_offset) : s_kv)
+        : s_kv;
+
+    // Pass 1: row max over valid_cols
+    float local_max = -3.402823466e+38f;
+    for (unsigned long long j = (unsigned long long)tid; j < valid_cols; j += 256ULL) {
+        float v = row[j];
+        if (v > local_max) local_max = v;
+    }
+    local_max = warp_reduce_max(local_max);
+    if (lane == 0) smem[warp_id] = local_max;
+    __syncthreads();
+    if (warp_id == 0) {
+        float m = (lane < 8) ? smem[lane] : -3.402823466e+38f;
+        m = warp_reduce_max(m);
+        if (lane == 0) smem[0] = m;
+    }
+    __syncthreads();
+    float row_max = smem[0];
+
+    // Pass 2: exp(x - row_max) over valid_cols, zero out masked cols, accumulate sum
+    float local_sum = 0.0f;
+    for (unsigned long long j = (unsigned long long)tid; j < s_kv; j += 256ULL) {
+        if (j < valid_cols) {
+            float e = expf(row[j] - row_max);
+            row[j] = e;
+            local_sum += e;
+        } else {
+            row[j] = 0.0f;
+        }
+    }
+    local_sum = warp_reduce_sum(local_sum);
+    if (lane == 0) smem[warp_id] = local_sum;
+    __syncthreads();
+    if (warp_id == 0) {
+        float s = (lane < 8) ? smem[lane] : 0.0f;
+        s = warp_reduce_sum(s);
+        if (lane == 0) smem[0] = s;
+    }
+    __syncthreads();
+    float row_sum = smem[0];
+    float inv_sum = (row_sum > 0.0f) ? (1.0f / row_sum) : 0.0f;
+
+    // Pass 3: normalize valid_cols in-place
+    for (unsigned long long j = (unsigned long long)tid; j < valid_cols; j += 256ULL) {
+        row[j] *= inv_sum;
+    }
+    if (has_lse && tid == 0) {
+        LSE[lse_row_offset + qi] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
+    }
+}
+
 // 3b. Shared-Memory Tiled FlashAttention-2 Forward (BQ=8 warps = 256 threads, BK=32 KV tile, D<=128).
 //     8 warps share each 32xD K/V tile in SMEM (8x HBM traffic reduction) and rescale online softmax
 //     only ONCE per 32-key tile instead of every key!

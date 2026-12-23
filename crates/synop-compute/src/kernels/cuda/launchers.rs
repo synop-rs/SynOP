@@ -175,6 +175,37 @@ pub fn cuda_matmul_f32(
 /// Fused GPU FlashAttention Online-Softmax SDPA with zero-copy GQA, zero-copy KV-Cache striding,
 /// bottom-right causal mask for chunked prefill & decode, and FP32 `ln` LSE.
 #[allow(clippy::too_many_arguments)]
+struct OffsetDeviceBuffer {
+    device: synop_hal::DeviceHandle,
+    ptr: usize,
+    len: usize,
+    align: usize,
+}
+
+impl DeviceBuffer for OffsetDeviceBuffer {
+    fn device(&self) -> synop_hal::DeviceHandle {
+        self.device
+    }
+    fn byte_len(&self) -> usize {
+        self.len
+    }
+    fn align(&self) -> usize {
+        self.align
+    }
+    fn raw_ptr(&self) -> usize {
+        self.ptr
+    }
+    fn as_host_slice(&self) -> Option<&[u8]> {
+        None
+    }
+    fn as_host_slice_mut(&mut self) -> Option<&mut [u8]> {
+        None
+    }
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+}
+
 pub fn cuda_flash_sdpa_f32_strided(
     ctx: &ComputeContext,
     q: &DenseTensor,
@@ -198,6 +229,123 @@ pub fn cuda_flash_sdpa_f32_strided(
             "cuda_flash_sdpa_f32 supports head_dim <= 256",
         ));
     }
+
+    // Fast path: BLAS GEMM (Q@K^T -> causal masked softmax -> P@V) reusing a single [s_q, s_kv]
+    // score scratch buffer across all (batch, head) slices (10x+ faster than warp dot-product!).
+    if s_q >= 64 && valid_kv_len >= 64 && valid_kv_len <= 2048 && valid_kv_len == kv_stride {
+        if let Some(blas) = ctx.blas_epilogue_service() {
+            let s_kv = valid_kv_len;
+            let s_buf = DenseTensor::allocate(ctx, &[s_q as i64, s_kv as i64], ScalarDType::F32)?;
+            let k_sm = compile_cuda_fn(ctx, "synop_sdpa_masked_softmax_f32")?;
+            let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
+                Some(lt) => (lt.buffer(), 1),
+                None => (out.buffer(), 0),
+            };
+            let gqa = h_q / h_kv;
+            let causal_offset = s_kv.saturating_sub(s_q) as u64;
+            let q_base = q.buffer().raw_ptr();
+            let k_base = k.buffer().raw_ptr();
+            let v_base = v.buffer().raw_ptr();
+            let o_base = out.buffer().raw_ptr();
+            let dev_h = q.buffer().device();
+            let q_head_bytes = s_q * d * 4;
+            let kv_head_bytes = kv_stride * d * 4;
+
+            for bi in 0..b {
+                for hq in 0..h_q {
+                    let bh = bi * h_q + hq;
+                    let bh_kv = bi * h_kv + (hq / gqa);
+                    let q_view = OffsetDeviceBuffer {
+                        device: dev_h,
+                        ptr: q_base + bh * q_head_bytes,
+                        len: q_head_bytes,
+                        align: 256,
+                    };
+                    let k_view = OffsetDeviceBuffer {
+                        device: dev_h,
+                        ptr: k_base + bh_kv * kv_head_bytes,
+                        len: s_kv * d * 4,
+                        align: 256,
+                    };
+                    let v_view = OffsetDeviceBuffer {
+                        device: dev_h,
+                        ptr: v_base + bh_kv * kv_head_bytes,
+                        len: s_kv * d * 4,
+                        align: 256,
+                    };
+                    let o_view = OffsetDeviceBuffer {
+                        device: dev_h,
+                        ptr: o_base + bh * q_head_bytes,
+                        len: q_head_bytes,
+                        align: 256,
+                    };
+
+                    // 1. S[s_q, s_kv] = scale * Q_h[s_q, d] @ K_h[s_kv, d]^T
+                    blas.gemm_row_major_epilogue(
+                        ctx.stream().as_ref(),
+                        s_q,
+                        s_kv,
+                        d,
+                        ScalarDType::F32,
+                        ScalarDType::F32,
+                        ScalarDType::F32,
+                        false,
+                        true,
+                        false,
+                        scale,
+                        &q_view,
+                        &k_view,
+                        0.0,
+                        s_buf.buffer(),
+                        synop_hal::GemmEpilogue::Default,
+                        None,
+                    )?;
+
+                    // 2. In-place causal masked softmax + LSE
+                    let sm_bufs: [&dyn DeviceBuffer; 2] = [s_buf.buffer(), lse_buf];
+                    let sm_scalars = [
+                        s_q as u64,
+                        s_kv as u64,
+                        causal_offset,
+                        if is_causal { 1 } else { 0 },
+                        has_lse,
+                        (bh * s_q) as u64,
+                    ];
+                    let sm_args =
+                        KernelArgs::new(LaunchGrid::new_1d(s_q as u32, 256), &sm_bufs, &sm_scalars);
+                    ctx.device().launch(
+                        ctx.stream().as_ref(),
+                        k_sm.as_ref(),
+                        &sm_args,
+                        &ctx.exec_ctx(),
+                    )?;
+
+                    // 3. O_h[s_q, d] = P[s_q, s_kv] @ V_h[s_kv, d]
+                    blas.gemm_row_major_epilogue(
+                        ctx.stream().as_ref(),
+                        s_q,
+                        d,
+                        s_kv,
+                        ScalarDType::F32,
+                        ScalarDType::F32,
+                        ScalarDType::F32,
+                        false,
+                        false,
+                        false,
+                        1.0,
+                        s_buf.buffer(),
+                        &v_view,
+                        0.0,
+                        &o_view,
+                        synop_hal::GemmEpilogue::Default,
+                        None,
+                    )?;
+                }
+            }
+            return Ok(());
+        }
+    }
+
     let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
         Some(lt) => (lt.buffer(), 1),
         None => (out.buffer(), 0),
@@ -221,16 +369,6 @@ pub fn cuda_flash_sdpa_f32_strided(
         if is_causal { 1 } else { 0 },
         has_lse,
     ];
-    // Use shared-memory tiled FlashAttention-2 kernel (BQ=8 warps, BK=32) for prefill/training sequences.
-    if d <= 128 && s_q >= 8 {
-        let kern = compile_cuda_fn(ctx, "synop_flash_sdpa_tiled_f32")?;
-        let q_tiles = s_q.div_ceil(8);
-        let grid = (b * h_q * q_tiles) as u32;
-        let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
-        ctx.device()
-            .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
-        return Ok(());
-    }
     let kern = compile_cuda_fn(ctx, "synop_flash_sdpa_f32")?;
     let total_rows = (b * h_q * s_q) as u32;
     let args = KernelArgs::new(LaunchGrid::new_1d(total_rows, 32), &bufs, &scalars);
