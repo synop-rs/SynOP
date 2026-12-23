@@ -10,7 +10,7 @@ use synop_compute::{
 };
 use synop_hal::GpuArchProfile;
 
-use crate::python::{PyTensor, cpu_ctx, ctx_for_py_device, ctx_for_tensor};
+use crate::python::{PyTensor, ctx_for_py_device, ctx_for_tensor};
 use crate::python::foundation::PyDType;
 
 use super::{compute_err, parse_activation, parse_unary_op};
@@ -38,22 +38,32 @@ impl PyGenerator {
         self.inner.reseed(seed);
     }
 
-    fn rand(&mut self, shape: Vec<i64>) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+    #[pyo3(signature = (shape, device=None))]
+    fn rand(
+        &mut self,
+        shape: Vec<i64>,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyTensor> {
+        let ctx = ctx_for_py_device(device)?;
         let t = rand_tensor(&ctx, &shape, GeneratorArg::Single(&mut self.inner))
             .map_err(compute_err)?;
         Ok(PyTensor { inner: t })
     }
 
-    fn randn(&mut self, shape: Vec<i64>) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+    #[pyo3(signature = (shape, device=None))]
+    fn randn(
+        &mut self,
+        shape: Vec<i64>,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyTensor> {
+        let ctx = ctx_for_py_device(device)?;
         let t = randn_tensor(&ctx, &shape, GeneratorArg::Single(&mut self.inner))
             .map_err(compute_err)?;
         Ok(PyTensor { inner: t })
     }
 
     fn bernoulli(&mut self, probs: &PyTensor) -> PyResult<PyTensor> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&probs.inner)?;
         let t = bernoulli_tensor(&ctx, &probs.inner, &mut self.inner).map_err(compute_err)?;
         Ok(PyTensor { inner: t })
     }

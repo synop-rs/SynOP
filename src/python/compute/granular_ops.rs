@@ -151,13 +151,13 @@ pub(super) fn py_make_window(kind: &str, win_length: usize) -> PyResult<Vec<f64>
 
 #[pyfunction(name = "zero_f32")]
 pub(super) fn py_zero_f32(dst: &mut PyTensor) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dst.inner)?;
     zero_f32(&ctx, &mut dst.inner).map_err(compute_err)
 }
 
 #[pyfunction(name = "scale_inplace_f32")]
 pub(super) fn py_scale_inplace_f32(dst: &mut PyTensor, scale: f32) -> PyResult<()> {
-    let ctx = cpu_ctx()?;
+    let ctx = crate::python::ctx_for_tensor(&dst.inner)?;
     scale_inplace_f32(&ctx, &mut dst.inner, scale).map_err(compute_err)
 }
 
@@ -190,9 +190,13 @@ pub(super) fn py_randn_like(template: &PyTensor, seed: u64) -> PyResult<PyTensor
 }
 
 #[pyfunction(name = "rand_rademacher_philox")]
-#[pyo3(signature = (shape, seed=42))]
-pub(super) fn py_rand_rademacher_philox(shape: Vec<i64>, seed: u64) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+#[pyo3(signature = (shape, seed=42, device=None))]
+pub(super) fn py_rand_rademacher_philox(
+    shape: Vec<i64>,
+    seed: u64,
+    device: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyTensor> {
+    let ctx = crate::python::ctx_for_py_device(device)?;
     let key = PhiloxKey::from_seed_domain(seed, RngDomain::SKETCH_LINALG);
     Ok(PyTensor { inner: rand_rademacher_philox(&ctx, &shape, key).map_err(compute_err)? })
 }
@@ -468,8 +472,13 @@ pub(super) fn py_copy_back_inplace(src: &PyTensor, dst: &mut PyTensor) -> PyResu
 }
 
 #[pyfunction(name = "i32_tensor_from_slice")]
-pub(super) fn py_i32_tensor_from_slice(shape: Vec<i64>, data: Vec<i32>) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+#[pyo3(signature = (shape, data, device=None))]
+pub(super) fn py_i32_tensor_from_slice(
+    shape: Vec<i64>,
+    data: Vec<i32>,
+    device: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyTensor> {
+    let ctx = crate::python::ctx_for_py_device(device)?;
     Ok(PyTensor {
         inner: synop_compute::i32_tensor_from_slice(&ctx, &shape, &data).map_err(compute_err)?,
     })

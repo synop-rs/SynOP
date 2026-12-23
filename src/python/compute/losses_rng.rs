@@ -16,7 +16,7 @@ use synop_compute::{
 };
 use synop_dtype::{PhiloxKey, PhiloxRng, RngDomain};
 
-use crate::python::{PyTensor, cpu_ctx};
+use crate::python::PyTensor;
 
 use super::{compute_err, parse_loss_red};
 use super::core_ops::PyGenerator;
@@ -464,9 +464,15 @@ pub(super) fn py_msa2_softmax_pool_keys_fwd(
 }
 
 #[pyfunction]
-#[pyo3(signature = (shape, low=0.0, high=1.0, seed=42))]
-pub(super) fn py_rand_uniform_philox(shape: Vec<i64>, low: f32, high: f32, seed: u64) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+#[pyo3(signature = (shape, low=0.0, high=1.0, seed=42, device=None))]
+pub(super) fn py_rand_uniform_philox(
+    shape: Vec<i64>,
+    low: f32,
+    high: f32,
+    seed: u64,
+    device: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyTensor> {
+    let ctx = crate::python::ctx_for_py_device(device)?;
     let key = PhiloxKey::from_seed_domain(seed, RngDomain::WEIGHT_INIT);
     Ok(PyTensor {
         inner: rand_uniform_philox(&ctx, &shape, key, low, high).map_err(compute_err)?,
@@ -474,9 +480,15 @@ pub(super) fn py_rand_uniform_philox(shape: Vec<i64>, low: f32, high: f32, seed:
 }
 
 #[pyfunction]
-#[pyo3(signature = (shape, mean=0.0, std=1.0, seed=42))]
-pub(super) fn py_randn_philox(shape: Vec<i64>, mean: f32, std: f32, seed: u64) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+#[pyo3(signature = (shape, mean=0.0, std=1.0, seed=42, device=None))]
+pub(super) fn py_randn_philox(
+    shape: Vec<i64>,
+    mean: f32,
+    std: f32,
+    seed: u64,
+    device: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyTensor> {
+    let ctx = crate::python::ctx_for_py_device(device)?;
     let key = PhiloxKey::from_seed_domain(seed, RngDomain::WEIGHT_INIT);
     Ok(PyTensor {
         inner: randn_philox(&ctx, &shape, key, mean, std).map_err(compute_err)?,

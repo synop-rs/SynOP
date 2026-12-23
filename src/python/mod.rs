@@ -268,7 +268,12 @@ pub struct PyTensor {
 #[pymethods]
 impl PyTensor {
     #[staticmethod]
-    fn from_list(data: Vec<f32>, shape: Vec<i64>) -> PyResult<Self> {
+    #[pyo3(signature = (data, shape, device=None))]
+    fn from_list(
+        data: Vec<f32>,
+        shape: Vec<i64>,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
         let expected: i64 = shape.iter().product();
         if expected < 0 || (expected as usize) != data.len() {
             return Err(PyValueError::new_err(format!(
@@ -276,14 +281,19 @@ impl PyTensor {
                 data.len()
             )));
         }
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_py_device(device)?;
         let t = DenseTensor::from_f32_slice(&ctx, &shape, &data)
             .map_err(|e| PyRuntimeError::new_err(format!("DenseTensor::from_f32_slice: {e:?}")))?;
         Ok(Self { inner: t })
     }
 
     #[staticmethod]
-    fn from_i32_list(data: Vec<i32>, shape: Vec<i64>) -> PyResult<Self> {
+    #[pyo3(signature = (data, shape, device=None))]
+    fn from_i32_list(
+        data: Vec<i32>,
+        shape: Vec<i64>,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
         let expected: i64 = shape.iter().product();
         if expected < 0 || (expected as usize) != data.len() {
             return Err(PyValueError::new_err(format!(
@@ -291,14 +301,19 @@ impl PyTensor {
                 data.len()
             )));
         }
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_py_device(device)?;
         let t = DenseTensor::from_slice::<i32>(&ctx, &shape, &data)
             .map_err(|e| PyRuntimeError::new_err(format!("from_i32_list: {e:?}")))?;
         Ok(Self { inner: t })
     }
 
     #[staticmethod]
-    fn from_u32_list(data: Vec<u32>, shape: Vec<i64>) -> PyResult<Self> {
+    #[pyo3(signature = (data, shape, device=None))]
+    fn from_u32_list(
+        data: Vec<u32>,
+        shape: Vec<i64>,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
         let expected: i64 = shape.iter().product();
         if expected < 0 || (expected as usize) != data.len() {
             return Err(PyValueError::new_err(format!(
@@ -306,14 +321,19 @@ impl PyTensor {
                 data.len()
             )));
         }
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_py_device(device)?;
         let t = DenseTensor::from_slice::<u32>(&ctx, &shape, &data)
             .map_err(|e| PyRuntimeError::new_err(format!("from_u32_list: {e:?}")))?;
         Ok(Self { inner: t })
     }
 
     #[staticmethod]
-    fn from_f64_list(data: Vec<f64>, shape: Vec<i64>) -> PyResult<Self> {
+    #[pyo3(signature = (data, shape, device=None))]
+    fn from_f64_list(
+        data: Vec<f64>,
+        shape: Vec<i64>,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
         let expected: i64 = shape.iter().product();
         if expected < 0 || (expected as usize) != data.len() {
             return Err(PyValueError::new_err(format!(
@@ -321,7 +341,7 @@ impl PyTensor {
                 data.len()
             )));
         }
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_py_device(device)?;
         let mut bytes = Vec::with_capacity(data.len() * 8);
         for v in data {
             bytes.extend_from_slice(&v.to_le_bytes());
@@ -337,20 +357,22 @@ impl PyTensor {
     }
 
     #[staticmethod]
-    fn zeros(shape: Vec<i64>) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+    #[pyo3(signature = (shape, device=None))]
+    fn zeros(shape: Vec<i64>, device: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let ctx = ctx_for_py_device(device)?;
         let t = DenseTensor::zeros(&ctx, &shape, ScalarDType::F32)
             .map_err(|e| PyRuntimeError::new_err(format!("DenseTensor::zeros: {e:?}")))?;
         Ok(Self { inner: t })
     }
 
     #[staticmethod]
-    fn ones(shape: Vec<i64>) -> PyResult<Self> {
+    #[pyo3(signature = (shape, device=None))]
+    fn ones(shape: Vec<i64>, device: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         let numel: i64 = shape.iter().product();
         if numel < 0 {
             return Err(PyValueError::new_err(format!("invalid shape {shape:?}")));
         }
-        Self::from_list(vec![1.0f32; numel as usize], shape)
+        Self::from_list(vec![1.0f32; numel as usize], shape, device)
     }
 
     #[getter]

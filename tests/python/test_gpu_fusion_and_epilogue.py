@@ -284,3 +284,25 @@ def test_device_resident_sdpa_conv2d_and_losses() -> None:
     assert abs(loss_ref - loss_dev) < 1e-4
     for r, d in zip(grad_ref.tolist(), grad_dev.tolist()):
         assert abs(r - d) < 1e-4
+
+
+def test_direct_device_tensor_and_rng_allocation() -> None:
+    """Tensor factories (`zeros`, `ones`, `from_list`) and RNG generators (`Generator`,
+    `randn_philox`, `rand_uniform_philox`) allocate directly on `device="auto"` without CPU hop."""
+    z = synop.Tensor.zeros([4, 4], device="auto")
+    o = synop.Tensor.ones([4, 4], device="auto")
+    f = synop.Tensor.from_list([1.0, 2.0, 3.0, 4.0], [2, 2], device="auto")
+    g = compute.Generator(42)
+    r1 = g.rand([4, 4], device="auto")
+    r2 = g.randn([4, 4], device="auto")
+    r3 = compute.randn_philox([4, 4], 0.0, 1.0, 7, device="auto")
+
+    target_dev = z.device
+    assert o.device == target_dev
+    assert f.device == target_dev
+    assert r1.device == target_dev
+    assert r2.device == target_dev
+    assert r3.device == target_dev
+    assert sum(z.tolist()) == 0.0
+    assert sum(o.tolist()) == 16.0
+    assert f.tolist() == [1.0, 2.0, 3.0, 4.0]
