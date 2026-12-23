@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 use synop_math::{BoundaryVjpFn, RiemannianSpace, Tape, TrackedTensor};
+use synop_tensor::{Tensor as L2Tensor, einsum as l2_einsum};
 
+use crate::engine_bridge::Parameter;
 use crate::module::{ExecMode, ForwardCtx, ParamOverlay, UnaryModule, join_param_path};
 
 /// Tensor flowing through a unified [`Layer::forward`] call.
@@ -297,6 +299,70 @@ impl<T: UnaryModule> Layer for T {
             .into_iter()
             .map(|(k, v)| (k, Arc::from(v)))
             .collect()
+    }
+}
+
+/// Parameterized Einstein-summation `Layer` (`out = einsum(equation, x, weight)`).
+///
+/// Supports arbitrary tensor contractions (e.g. `"bi,oi->bo"`, `"bid,od->bio"`, `"bhid,dhk->bhik"`),
+/// unified single `forward` (zero-tape inference, `ParamOverlay` LoRA, and `Tape::einsum` autodiff),
+/// and intrinsic mathematical space contracts via `weight: Parameter` (`Parameter::on_space(...)`).
+pub struct EinsumLayer {
+    pub equation: String,
+    pub weight: Parameter,
+}
+
+impl EinsumLayer {
+    pub fn new(equation: impl Into<String>, weight: Parameter) -> Self {
+        Self {
+            equation: equation.into(),
+            weight,
+        }
+    }
+}
+
+impl Layer for EinsumLayer {
+    fn forward(&mut self, ctx: &mut ExecCtx<'_>, x: ExecTensor) -> ComputeResult<ExecTensor> {
+        if let (Some(tape), Some(leaves)) = (ctx.tape.as_deref_mut(), ctx.param_leaves.as_deref_mut()) {
+            let tx = match x {
+                ExecTensor::Tracked(t) => t,
+                ExecTensor::Raw(raw) => tape.leaf(raw, false),
+            };
+            let tw = tape.leaf(self.weight.tensor.clone(), self.weight.requires_grad);
+            leaves.push(tw.clone());
+            let out = tape.einsum(&self.equation, &[&tx, &tw])?;
+            return Ok(ExecTensor::Tracked(out));
+        }
+
+        let w = ctx.resolve_param("weight", &self.weight.tensor)?;
+        let tx = L2Tensor::from_dense(x.into_raw());
+        let tw = L2Tensor::from_dense(w);
+        let out = l2_einsum(ctx.compute, &self.equation, &[&tx, &tw])
+            .map_err(|_| ComputeError::InvalidArgument("EinsumLayer::forward: einsum failed"))?
+            .into_dense();
+        Ok(ExecTensor::Raw(out))
+    }
+
+    fn param_refs(&self) -> Vec<&DenseTensor> {
+        vec![&self.weight.tensor]
+    }
+
+    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
+        vec![&mut self.weight.tensor]
+    }
+
+    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+        vec![(join_param_path(prefix, "weight"), &self.weight.tensor)]
+    }
+
+    fn domain_specs(
+        &self,
+        prefix: &str,
+    ) -> Vec<(String, Arc<dyn RiemannianSpace + Send + Sync>)> {
+        match self.weight.space() {
+            Some(sp) => vec![(join_param_path(prefix, "weight"), Arc::clone(sp))],
+            None => Vec::new(),
+        }
     }
 }
 

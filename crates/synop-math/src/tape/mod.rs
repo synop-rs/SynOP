@@ -5,6 +5,7 @@
 
 mod backward;
 mod backward_ext;
+mod einsum;
 mod grad_api;
 mod grad_store;
 mod tracked_math;

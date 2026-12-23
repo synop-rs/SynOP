@@ -71,7 +71,9 @@ pub use gnn::{
 };
 pub use hnet::{DynamicChunkRouter, HNetBlock, HNetConfig, HNetRaggedBackbone};
 pub use kv_cache::{KvCache, LayerKvCache};
-pub use layer::{ExecCtx, ExecTensor, Layer, LayerBackwardFn, LayerGrads, LayerSeq, dispatch_layer};
+pub use layer::{
+    EinsumLayer, ExecCtx, ExecTensor, Layer, LayerBackwardFn, LayerGrads, LayerSeq, dispatch_layer,
+};
 pub use layers::{Embedding, Linear, RmsNorm, SplitMix64};
 pub use linear_attn::{
     HybridSequenceBlock, LinearAttention, LinearAttentionConfig, LinearAttentionVariant,

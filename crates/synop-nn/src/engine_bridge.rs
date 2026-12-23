@@ -725,4 +725,52 @@ mod tests {
         assert!(rep1.all_valid && rep2.all_valid);
         assert!(loss2 < loss1, "expected loss decrease: {loss1} -> {loss2}");
     }
+
+    #[test]
+    fn einsum_layer_trains_on_stiefel_manifold_via_tape_einsum() {
+        use synop_math::StiefelManifold;
+
+        use crate::layer::{EinsumLayer, LayerSeq};
+
+        let ctx = ComputeContext::cpu(2).expect("ctx");
+        let mut rng = SplitMix64::new(505);
+        let w1_data = rng.normal_vec(8 * 4, 0.5);
+        let w2_data = rng.normal_vec(3 * 8, 0.5);
+
+        let w1 = Parameter::new(DenseTensor::from_f32_slice(&ctx, &[8, 4], &w1_data).unwrap())
+            .on_space(StiefelManifold::new(8, 4).unwrap());
+        let w2 = Parameter::new(DenseTensor::from_f32_slice(&ctx, &[3, 8], &w2_data).unwrap());
+
+        let net = LayerSeq::new()
+            .push(EinsumLayer::new("bi,oi->bo", w1))
+            .push(Activation::relu())
+            .push(EinsumLayer::new("bi,oi->bo", w2));
+
+        let mut model = BoundModule::new_with_module_domains(net, 1e-4).expect("bind");
+        assert_eq!(model.repair_domains(&ctx).expect("repair"), 1);
+        assert!(model.audit_domains(&ctx).expect("audit").all_valid);
+
+        let xb = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[0.5, -0.2, 0.8, 0.1, -0.3, 0.7, 0.2, 0.9])
+            .expect("xb");
+        let yb = DenseTensor::from_u32_slice(&ctx, &[2], &[0, 2]).expect("yb");
+
+        // Zero-tape inference via EinsumLayer
+        let out = model.infer(&ctx, &xb).expect("infer");
+        assert_eq!(&out.dims()[..2], &[2, 3]);
+
+        // Analytic Riemannian training via Tape::einsum VJP!
+        let mut engine = GradEngine::new(Arc::clone(&ctx));
+        let (loss1, rep1) = model
+            .train_step_riemannian(&mut engine, &xb, 0.2, |tape, logits| {
+                tape.cross_entropy_loss(logits, &yb)
+            })
+            .expect("step 1");
+        let (loss2, rep2) = model
+            .train_step_riemannian(&mut engine, &xb, 0.2, |tape, logits| {
+                tape.cross_entropy_loss(logits, &yb)
+            })
+            .expect("step 2");
+        assert!(rep1.all_valid && rep2.all_valid);
+        assert!(loss2 < loss1, "expected EinsumLayer loss decrease: {loss1} -> {loss2}");
+    }
 }
