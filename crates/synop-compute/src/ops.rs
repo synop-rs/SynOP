@@ -852,6 +852,93 @@ pub fn scale_inplace_f32(
     scale_inplace(ctx, dst, scale as f64)
 }
 
+/// Hardware-fused GEMM epilogue activation mode (`D = epilogue(A @ op(B) + bias)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MatmulEpilogue {
+    None,
+    Relu,
+    Gelu,
+}
+
+/// Fused Linear + Bias + Activation in a SINGLE hardware cuBLASLt kernel on CUDA GPU
+/// (`CUBLASLT_EPILOGUE_BIAS` / `RELU_BIAS` / `GELU_BIAS`), with portable CPU fallback.
+pub fn matmul_epilogue(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    transpose_b: bool,
+    bias: Option<&DenseTensor>,
+    epilogue: MatmulEpilogue,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && b.rank() == 2
+        && a.rank() >= 2
+        && a.dtype() == ScalarDType::F32
+        && b.dtype() == ScalarDType::F32
+    {
+        if let Some(blas) = ctx.cuda_blas() {
+            let k = a.dims()[a.rank() - 1];
+            let (bk, n) = if transpose_b {
+                (b.dims()[1], b.dims()[0])
+            } else {
+                (b.dims()[0], b.dims()[1])
+            };
+            if k != bk {
+                return Err(ComputeError::InvalidArgument("matmul_epilogue: K mismatch"));
+            }
+            if let Some(bv) = bias {
+                if bv.numel() != n || bv.dtype() != ScalarDType::F32 {
+                    return Err(ComputeError::InvalidArgument(
+                        "matmul_epilogue: bias must be F32 with numel == N",
+                    ));
+                }
+            }
+            let m_total = a.numel() / k;
+            let mut out_dims: Vec<i64> = (0..a.rank() - 1).map(|i| a.dims()[i] as i64).collect();
+            out_dims.push(n as i64);
+            let out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
+            let cu_epi = match (epilogue, bias.is_some()) {
+                (MatmulEpilogue::None, false) => synop_hal::CublasLtEpilogue::Default,
+                (MatmulEpilogue::None, true) => synop_hal::CublasLtEpilogue::Bias,
+                (MatmulEpilogue::Relu, false) => synop_hal::CublasLtEpilogue::Relu,
+                (MatmulEpilogue::Relu, true) => synop_hal::CublasLtEpilogue::ReluBias,
+                (MatmulEpilogue::Gelu, false) => synop_hal::CublasLtEpilogue::Gelu,
+                (MatmulEpilogue::Gelu, true) => synop_hal::CublasLtEpilogue::GeluBias,
+            };
+            blas.gemm_row_major_epilogue(
+                ctx.stream().as_ref(),
+                m_total,
+                n,
+                k,
+                a.dtype(),
+                b.dtype(),
+                out.dtype(),
+                false,
+                transpose_b,
+                false,
+                1.0,
+                a.buffer(),
+                b.buffer(),
+                0.0,
+                out.buffer(),
+                cu_epi,
+                bias.map(|t| t.buffer()),
+            )?;
+            return Ok(out);
+        }
+    }
+    let mut y = matmul(ctx, a, b, transpose_b)?;
+    if let Some(bv) = bias {
+        let axis = y.rank() - 1;
+        y = crate::add_bias(ctx, &y, bv, axis)?;
+    }
+    match epilogue {
+        MatmulEpilogue::None => Ok(y),
+        MatmulEpilogue::Relu => crate::activation(ctx, &y, crate::ActivationOp::Relu),
+        MatmulEpilogue::Gelu => crate::activation(ctx, &y, crate::ActivationOp::Gelu),
+    }
+}
+
 /// Functional single-pass out-of-place scaling (`out = x * scale`) with zero redundant D2D CoW copies.
 pub fn scale_f32(
     ctx: &ComputeContext,

@@ -192,3 +192,130 @@ fn cuda_auto_fusion_rmsnorm_row_reduction_matches_cpu_jit() {
     println!("CUDA_AUTO_FUSION_RMSNORM rows={rows} cols={cols} max_err={max_err:e}");
     assert!(max_err < 1e-4, "CUDA RowRmsNormFused mismatch: {max_err:e}");
 }
+
+#[test]
+fn cuda_graph_capture_replays_auto_fused_regions_bit_identically() {
+    let Ok(dev) = CudaDevice::open_device(0) else {
+        eprintln!("[skip] CUDA GPU unavailable on this host");
+        return;
+    };
+    let gpu = ComputeContext::cuda(dev, 8 * 1024 * 1024).expect("cuda ctx");
+    let (rows, cols) = (512usize, 512usize);
+    let x_vec = det_vec(rows * cols, 808, 1.0);
+    let w_vec: Vec<f32> = det_vec(cols, 809, 0.3).into_iter().map(|v| v + 1.0).collect();
+    let b_vec = det_vec(cols, 810, 0.2);
+
+    let mut gb = GraphBuilder::new();
+    let x = gb.input(&[rows as i64, cols as i64], ScalarDType::F32).unwrap();
+    let w = gb
+        .param("w", DenseTensor::from_f32_slice(&gpu, &[cols as i64], &w_vec).unwrap())
+        .unwrap();
+    let b = gb
+        .param("b", DenseTensor::from_f32_slice(&gpu, &[cols as i64], &b_vec).unwrap())
+        .unwrap();
+    let s = gb.scale(x, 0.9).unwrap();
+    let added = gb.add(x, s).unwrap();
+    let normed = gb.rmsnorm(added, w, 1e-5).unwrap();
+    let biased = gb.add_bias(normed, b, 1).unwrap();
+    let out = gb.activation(biased, ActivationOp::Silu).unwrap();
+    gb.set_outputs(&[out]);
+    let graph = gb.build().unwrap();
+
+    let mut exec = GraphExecutor::compile_jit(Arc::clone(&gpu), graph, FusionPolicy::default()).unwrap();
+    exec.set_input_f32(0, &x_vec).unwrap();
+    exec.execute().unwrap();
+    gpu.synchronize().unwrap();
+    let out_direct = exec.read_output_f32(0).unwrap();
+
+    // Capture the auto-fused NVRTC kernel into a single CUDA Graph and replay!
+    exec.capture_cuda_graph().expect("capture_cuda_graph");
+    for _ in 0..10 {
+        exec.execute().unwrap();
+    }
+    gpu.synchronize().unwrap();
+    let t0 = Instant::now();
+    for _ in 0..200 {
+        exec.execute().unwrap();
+    }
+    gpu.synchronize().unwrap();
+    let graph_us = t0.elapsed().as_secs_f64() * 1e6 / 200.0;
+    let out_graph = exec.read_output_f32(0).unwrap();
+
+    let max_err = out_graph
+        .iter()
+        .zip(out_direct.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    println!("CUDA_GRAPH_AUTO_FUSION rows={rows} cols={cols} replay={graph_us:.1}us max_err={max_err:e}");
+    assert!(max_err < 1e-6, "CUDA Graph replay of FusedRegion diverged: {max_err:e}");
+}
+
+#[test]
+fn cublaslt_native_gemm_epilogue_bias_relu_gelu_parity_and_speedup() {
+    let Ok(dev) = CudaDevice::open_device(0) else {
+        eprintln!("[skip] CUDA GPU unavailable on this host");
+        return;
+    };
+    let gpu = ComputeContext::cuda(dev, 8 * 1024 * 1024).expect("cuda ctx");
+    let (m, k, n) = (1024usize, 1024usize, 1024usize);
+    let x = DenseTensor::from_f32_slice(&gpu, &[m as i64, k as i64], &det_vec(m * k, 901, 0.2)).unwrap();
+    let w = DenseTensor::from_f32_slice(&gpu, &[n as i64, k as i64], &det_vec(n * k, 902, 0.2)).unwrap();
+    let b = DenseTensor::from_f32_slice(&gpu, &[n as i64], &det_vec(n, 903, 0.5)).unwrap();
+
+    for (epi, act_op, label) in [
+        (synop_compute::MatmulEpilogue::Relu, ActivationOp::Relu, "ReLU+Bias"),
+        (synop_compute::MatmulEpilogue::Gelu, ActivationOp::Gelu, "GELU+Bias"),
+    ] {
+        // Unfused 3-kernel baseline: matmul -> add_bias -> activation
+        gpu.allocator().empty_cache();
+        gpu.allocator().reset_peak_stats();
+        let mut ref_out = None;
+        for _ in 0..5 {
+            let mm = synop_compute::matmul(&gpu, &x, &w, true).unwrap();
+            let biased = synop_compute::add_bias(&gpu, &mm, &b, 1).unwrap();
+            ref_out = Some(synop_compute::activation(&gpu, &biased, act_op).unwrap());
+        }
+        gpu.synchronize().unwrap();
+        let t0 = Instant::now();
+        for _ in 0..50 {
+            let mm = synop_compute::matmul(&gpu, &x, &w, true).unwrap();
+            let biased = synop_compute::add_bias(&gpu, &mm, &b, 1).unwrap();
+            let y = synop_compute::activation(&gpu, &biased, act_op).unwrap();
+            std::hint::black_box(y.numel());
+        }
+        gpu.synchronize().unwrap();
+        let unfused_us = t0.elapsed().as_secs_f64() * 1e6 / 50.0;
+        let unfused_vram = gpu.allocator().peak_live_bytes() as f64 / (1024.0 * 1024.0);
+
+        // Single cuBLASLt native epilogue kernel
+        gpu.allocator().empty_cache();
+        gpu.allocator().reset_peak_stats();
+        let mut epi_out = None;
+        for _ in 0..5 {
+            epi_out = Some(synop_compute::matmul_epilogue(&gpu, &x, &w, true, Some(&b), epi).unwrap());
+        }
+        gpu.synchronize().unwrap();
+        let t1 = Instant::now();
+        for _ in 0..50 {
+            let y = synop_compute::matmul_epilogue(&gpu, &x, &w, true, Some(&b), epi).unwrap();
+            std::hint::black_box(y.numel());
+        }
+        gpu.synchronize().unwrap();
+        let fused_us = t1.elapsed().as_secs_f64() * 1e6 / 50.0;
+        let fused_vram = gpu.allocator().peak_live_bytes() as f64 / (1024.0 * 1024.0);
+
+        let v_ref = ref_out.unwrap().to_f32_vec(&gpu).unwrap();
+        let v_epi = epi_out.unwrap().to_f32_vec(&gpu).unwrap();
+        let max_err = v_ref
+            .iter()
+            .zip(v_epi.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+
+        println!(
+            "CUBLASLT_EPILOGUE {label:10} unfused={unfused_us:.1}us ({unfused_vram:.2}MiB) | fused={fused_us:.1}us ({fused_vram:.2}MiB) | speedup={:.2}x | max_err={max_err:e}",
+            unfused_us / fused_us
+        );
+        assert!(max_err < 1e-3, "cuBLASLt epilogue {label} mismatch: {max_err:e}");
+    }
+}

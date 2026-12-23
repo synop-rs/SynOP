@@ -8,7 +8,7 @@ mod graph;
 mod green_ctx;
 mod vmm;
 
-pub use blas::{CublasLtApiVTable, CublasLtScaleMode, CudaBlasService};
+pub use blas::{CublasLtApiVTable, CublasLtEpilogue, CublasLtScaleMode, CudaBlasService};
 pub use fft::{CudaFftService, CufftApiVTable};
 pub use graph::{CudaGraphExec, CudaGraphService};
 pub use green_ctx::CudaGreenContextCarveout;

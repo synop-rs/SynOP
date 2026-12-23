@@ -30,12 +30,26 @@ const CUBLAS_OP_N: i32 = 0;
 const CUBLAS_OP_T: i32 = 1;
 const CUBLASLT_MATMUL_DESC_TRANSA: c_int = 3;
 const CUBLASLT_MATMUL_DESC_TRANSB: c_int = 4;
+const CUBLASLT_MATMUL_DESC_EPILOGUE: c_int = 7;
+const CUBLASLT_MATMUL_DESC_BIAS_POINTER: c_int = 8;
 const CUBLASLT_MATMUL_DESC_A_SCALE_POINTER: c_int = 17;
 const CUBLASLT_MATMUL_DESC_B_SCALE_POINTER: c_int = 18;
 const CUBLASLT_MATMUL_DESC_FAST_ACCUM: c_int = 25;
 const CUBLASLT_MATMUL_DESC_A_SCALE_MODE: c_int = 31;
 const CUBLASLT_MATMUL_DESC_B_SCALE_MODE: c_int = 32;
 const CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES: c_int = 1;
+
+/// Epilogue fusion mode for `cuBLASLt` GEMM (`D = act(alpha * op(A) * op(B) + bias)` in 1 kernel!).
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CublasLtEpilogue {
+    Default = 1,
+    Relu = 2,
+    Bias = 4,
+    ReluBias = 6,
+    Gelu = 32,
+    GeluBias = 36,
+}
 
 /// Scaling mode for `cuBLASLt` FP8 / NVFP4 / MXFP4 Tensor Core GEMMs (CUDA 12.8+ ABI).
 #[repr(i32)]
@@ -357,6 +371,8 @@ impl CudaBlasService {
             b_scale_dev,
             CublasLtScaleMode::Scalar32F,
             CublasLtScaleMode::Scalar32F,
+            CublasLtEpilogue::Default,
+            None,
         )
     }
 
@@ -402,6 +418,57 @@ impl CudaBlasService {
             None,
             CublasLtScaleMode::Scalar32F,
             CublasLtScaleMode::Scalar32F,
+            CublasLtEpilogue::Default,
+            None,
+        )
+    }
+
+    /// Executes row-major GEMM with fused hardware epilogue (Bias / ReLU / GELU) in a SINGLE cuBLASLt kernel:
+    /// `D[M, N] = epilogue(alpha * op(A)[M, K] * op(B)[K, N] + beta * D[M, N] + bias[N])`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gemm_row_major_epilogue(
+        &self,
+        stream: &dyn ExecutionStream,
+        m: usize,
+        n: usize,
+        k: usize,
+        a_dtype: ScalarDType,
+        b_dtype: ScalarDType,
+        d_dtype: ScalarDType,
+        a_row_major_transposed: bool,
+        b_row_major_transposed: bool,
+        allow_tf32: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        b: &dyn DeviceBuffer,
+        beta: f32,
+        d: &dyn DeviceBuffer,
+        epilogue: CublasLtEpilogue,
+        bias: Option<&dyn DeviceBuffer>,
+    ) -> HalResult<()> {
+        self.gemm_row_major_ex(
+            stream,
+            m,
+            n,
+            k,
+            scalar_dtype_to_cuda_data_type(a_dtype)?,
+            scalar_dtype_to_cuda_data_type(b_dtype)?,
+            scalar_dtype_to_cuda_data_type(d_dtype)?,
+            a_row_major_transposed,
+            b_row_major_transposed,
+            allow_tf32 && a_dtype == ScalarDType::F32 && b_dtype == ScalarDType::F32,
+            false,
+            alpha,
+            a,
+            b,
+            beta,
+            d,
+            None,
+            None,
+            CublasLtScaleMode::Scalar32F,
+            CublasLtScaleMode::Scalar32F,
+            epilogue,
+            bias,
         )
     }
 
@@ -447,6 +514,8 @@ impl CudaBlasService {
             b_scale_dev,
             CublasLtScaleMode::Scalar32F,
             CublasLtScaleMode::Scalar32F,
+            CublasLtEpilogue::Default,
+            None,
         )
     }
 
@@ -491,6 +560,8 @@ impl CudaBlasService {
             Some(b_scale_dev),
             scale_mode,
             scale_mode,
+            CublasLtEpilogue::Default,
+            None,
         )
     }
 
@@ -517,6 +588,8 @@ impl CudaBlasService {
         b_scale_dev: Option<&dyn DeviceBuffer>,
         a_scale_mode: CublasLtScaleMode,
         b_scale_mode: CublasLtScaleMode,
+        epilogue: CublasLtEpilogue,
+        bias_dev: Option<&dyn DeviceBuffer>,
     ) -> HalResult<()> {
         self.primary_ctx
             .bind_current()
@@ -585,6 +658,31 @@ impl CudaBlasService {
                     ),
                     "SetAttr(TRANSB)",
                 )?;
+
+                if epilogue != CublasLtEpilogue::Default {
+                    let epi_u32 = epilogue as u32;
+                    self.lt_vtable.check_status(
+                        (self.lt_vtable.matmul_desc_set_attr)(
+                            op_desc,
+                            CUBLASLT_MATMUL_DESC_EPILOGUE,
+                            (&epi_u32 as *const u32) as *const c_void,
+                            core::mem::size_of::<u32>(),
+                        ),
+                        "SetAttr(EPILOGUE)",
+                    )?;
+                }
+                if let Some(bias_buf) = bias_dev {
+                    let p = bias_buf.raw_ptr() as *const c_void;
+                    self.lt_vtable.check_status(
+                        (self.lt_vtable.matmul_desc_set_attr)(
+                            op_desc,
+                            CUBLASLT_MATMUL_DESC_BIAS_POINTER,
+                            (&p as *const *const c_void) as *const c_void,
+                            core::mem::size_of::<*const c_void>(),
+                        ),
+                        "SetAttr(BIAS_POINTER)",
+                    )?;
+                }
 
                 if fast_accum {
                     let fa_flag: i8 = 1;
@@ -677,6 +775,7 @@ impl CudaBlasService {
                     ^ ((td as u64) << 46)
                     ^ ((b_row_major_transposed as u64) << 63)
                     ^ ((a_row_major_transposed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+                    ^ ((epilogue as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9))
                     ^ ((fast_accum as u64) << 62)
                     ^ (((a_scale_mode as u64) & 3) << 60)
                     ^ (((b_scale_mode as u64) & 3) << 58)

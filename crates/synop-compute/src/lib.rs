@@ -84,7 +84,8 @@ pub use optim_ops::{
 };
 pub use ops::{
     adamw_step, add, cast_bf16_to_f32, cast_f32_to_bf16, cross_entropy_fwd_bwd, embedding,
-    embedding_bwd, kv_cache_slice, kv_cache_update, l2_norm_sq_f32, matmul, matmul_ex,
+    embedding_bwd, kv_cache_slice, kv_cache_update, l2_norm_sq_f32, matmul, matmul_epilogue,
+    matmul_ex, MatmulEpilogue,
     axpy_f32, l2_norm_sq, quantized_linear_q4_0, rk4_combine_inplace_f32, rmsnorm, rmsnorm_bwd,
     rope, rope_bwd, scale_f32,
     scale_inplace_f32,
