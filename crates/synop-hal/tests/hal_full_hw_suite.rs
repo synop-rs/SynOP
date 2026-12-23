@@ -551,5 +551,9 @@ fn test_unified_multibackend_device_enumeration() {
             d.capabilities().supports_uma_zero_copy
         );
     }
-    assert!(cuda_count >= 1, "expected at least 1 live CUDA device");
+    let expected_cuda = CudaDevice::enumerate_all().map(|v| v.len()).unwrap_or(0);
+    assert_eq!(cuda_count, expected_cuda, "unified enumerator CUDA count mismatch");
+    if expected_cuda == 0 {
+        eprintln!("[info] no live CUDA device visible (CPU-only / CUDA_VISIBLE_DEVICES=)");
+    }
 }

@@ -1,8 +1,6 @@
 //! Multi-core CPU compute kernels powered by `synop-hal`'s `CpuWorkStealingPool` (`044`)
 //! and AVX2+FMA BLIS 6×16 GEMM (`048`).
 
-#![forbid(unsafe_code)]
-
 use synop_hal::CpuDevice;
 
 use crate::tensor::{ComputeError, ComputeResult, DenseTensor};

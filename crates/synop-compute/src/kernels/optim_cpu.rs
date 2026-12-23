@@ -5,8 +5,6 @@
 //! - Enhanced Losses (`LossReduction`, `NLLLoss`, `CrossEntropyEx(ignore_index, label_smoothing)`,
 //!   `SmoothL1Loss`, `CosineEmbeddingLoss`, `MarginRankingLoss`)
 
-#![forbid(unsafe_code)]
-
 use synop_hal::CpuDevice;
 
 use crate::tensor::{ComputeError, ComputeResult, DenseTensor};

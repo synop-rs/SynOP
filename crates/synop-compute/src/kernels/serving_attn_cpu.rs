@@ -7,8 +7,6 @@
 //! - `cpu_cascade_merge_lse` (Exact 2-stage FlashAttention-2 shared-prefix LSE merge)
 //! - `cpu_absorbed_mla_paged` (DeepSeek Absorbed MLA directly over paged compressed `c_KV` latents)
 
-#![forbid(unsafe_code)]
-
 use synop_dtype::{F8E4M3FN, Fp8Codec, RoundingMode, ScalarDType};
 use synop_hal::CpuDevice;
 

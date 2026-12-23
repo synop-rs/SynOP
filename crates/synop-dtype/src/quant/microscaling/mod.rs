@@ -90,11 +90,9 @@ pub(super) fn compute_mx_e8m0_scale(
         }
     }
     if has_inf {
-        return if preserve_inf {
-            F8E8M0FNU::MAX // 0xFE (2^127)
-        } else {
-            F8E8M0FNU::MAX
-        };
+        // Both preserve_inf and saturate-to-max map to F8E8M0FNU::MAX (0xFE = 2^127) since E8M0 has no Inf codepoint.
+        let _ = preserve_inf;
+        return F8E8M0FNU::MAX;
     }
     if amax == 0.0 {
         return F8E8M0FNU::ZERO_EXPONENT_MIN; // 0x00 (2^-127)

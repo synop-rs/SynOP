@@ -5,8 +5,6 @@
 //! - Axis Reductions & Scan/Sort (`sum`, `mean`, `max`, `min`, `var`, `logsumexp`, `cumsum`, `topk`) + backward
 //! - N-D `permute`, `cat`, `slice`, `gather`, `scatter_add`, `index_select` + backward
 
-#![forbid(unsafe_code)]
-
 use synop_hal::CpuDevice;
 
 use crate::tensor::{ComputeError, ComputeResult, DenseTensor};

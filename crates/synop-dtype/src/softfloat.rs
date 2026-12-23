@@ -891,13 +891,9 @@ impl GenericSoftFloatEngine {
             if frac32 != 0 {
                 return nan_bits;
             }
-            // Input is +/-Inf.
+            // Input is +/-Inf. Unsigned formats clamp -Inf to 0 (smallest representable value).
             if !spec.is_signed && sign != 0 {
-                return if matches!(spec.zero, ZeroPolicy::NoZero) {
-                    0
-                } else {
-                    0
-                };
+                return 0;
             }
             return match spec.overflow {
                 OverflowPolicy::ToInf => match spec.pos_inf_bits() {

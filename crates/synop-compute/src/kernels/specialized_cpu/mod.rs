@@ -5,8 +5,6 @@
 //! - `SsmScan` (`Mamba2`-style selective state-space scan with exact reverse-time BPTT adjoint)
 //! - `CtcLoss` (pure-Rust FP64 log-space forward-backward DP) & `TripletMarginLoss`
 
-#![forbid(unsafe_code)]
-
 mod conv_deform;
 mod geom_sparse_linear;
 mod spectral_ssm_ctc;

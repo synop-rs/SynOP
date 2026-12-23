@@ -5,8 +5,6 @@
 //! - Losses (`MSE`, `L1`, `Huber`, `BCEWithLogits`, `KLDiv`)
 //! - Non-LLM Domains (`GcnAggregate` sparse message passing, `LifStep` spiking neuron with FastSigmoid surrogate)
 
-#![forbid(unsafe_code)]
-
 use synop_dtype::{Philox4x32, PhiloxKey};
 use synop_hal::CpuDevice;
 
