@@ -156,6 +156,15 @@ impl Sam {
         // Always restore weights even if `adv_grads` contains NaN/Inf so model weights stay clean!
         self.restore(params)?;
         validate_finite_grads(adv_grads)?;
+        // Device-resident finiteness check (works on CUDA GPU as well as CPU).
+        for g in adv_grads {
+            let n2 = l2_norm_sq(&self.ctx, g)?;
+            if !n2.is_finite() {
+                return Err(ComputeError::InvalidArgument(
+                    "Sam::second_step: non-finite (NaN/Inf) adversarial gradient rejected",
+                ));
+            }
+        }
         base_optimizer.step(params, adv_grads)
     }
 }
