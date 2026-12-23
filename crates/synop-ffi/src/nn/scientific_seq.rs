@@ -1,7 +1,7 @@
 use core::ffi::c_char;
 use core::ptr::NonNull;
 use std::sync::Arc;
-use synop_autograd::Tape;
+use synop_math::Tape;
 use synop_compute::{VoxelRulebook, i32_tensor_from_slice};
 use synop_nn::{
     DynamicChunkRouter, EngramConfig, EngramMemoryBlock, EquivariantTpLayer, Fno2dBlock,

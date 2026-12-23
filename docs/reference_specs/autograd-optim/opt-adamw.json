@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "AdamW / AdamWConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.AdamW",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -100,7 +100,7 @@
     "cpp": "auto opt = synop::autograd::Optimizer::adamw(params, 1e-3f).value();"
   },
   "examples": {
-    "rs": "use std::sync::Arc;\nuse synop_autograd::{AdamW, AdamWConfig, Optimizer, VerifiedGrads};\nuse synop_dtype::PositiveF32;\n\nlet mut opt = AdamW::new(Arc::clone(&ctx), &[&w], AdamWConfig { lr: 3e-4, weight_decay: 0.01, ..Default::default() })?;\nlet vg = VerifiedGrads::clip_and_verify(&ctx, &mut grads, PositiveF32::try_new(1.0)?)?;\nopt.step_verified(&mut [&mut w], vg)?;",
+    "rs": "use std::sync::Arc;\nuse synop_math::{AdamW, AdamWConfig, Optimizer, VerifiedGrads};\nuse synop_dtype::PositiveF32;\n\nlet mut opt = AdamW::new(Arc::clone(&ctx), &[&w], AdamWConfig { lr: 3e-4, weight_decay: 0.01, ..Default::default() })?;\nlet vg = VerifiedGrads::clip_and_verify(&ctx, &mut grads, PositiveF32::try_new(1.0)?)?;\nopt.step_verified(&mut [&mut w], vg)?;",
     "ts": "import { AdamW, GradScaler } from \"synop\";\nconst opt = new AdamW([w], { lr: 3e-4, beta1: 0.9, beta2: 0.999, weightDecay: 0.01 });\n[w] = opt.step([w], [dw]);\nconsole.log(opt.stepCount, opt.lr);"
   },
   "compare": {

@@ -1,13 +1,13 @@
 //! Complete LLaMA Decoder Architecture (`LlamaConfig`, `LlamaBlock`, `LlamaForCausalLM`):
 //! - Pre-RMSNorm, NeoX Half-Split RoPE, Grouped-Query Attention (GQA), SwiGLU FFN
-//! - End-to-end FP32 & `PrecisionPolicy::MixedBf16` AMP training via `synop-autograd::Tape`
+//! - End-to-end FP32 & `PrecisionPolicy::MixedBf16` AMP training via `synop-math::Tape`
 //! - HuggingFace-compatible `Safetensors` v1 `save_safetensors` / `load_safetensors`
 //! - Incremental KV-Cache `prefill()` and `decode_step()` on CPU and CUDA GPU
 
 use std::path::Path;
 use std::sync::Arc;
 
-use synop_autograd::{Tape, TrackedTensor};
+use synop_math::{Tape, TrackedTensor};
 use synop_compute::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, add, rope, sdpa, sdpa_cached,
     swiglu, transpose_12,

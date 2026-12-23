@@ -1,4 +1,4 @@
-//! Live End-to-End Verification Suite for L3b/L4 (`synop-io` + `synop-nn` + `synop-autograd` AMP):
+//! Live End-to-End Verification Suite for L3b/L4 (`synop-io` + `synop-nn` + `synop-math` AMP):
 //! 1. **BF16 AMP Training (`PrecisionPolicy::MixedBf16`)** of a full 2-layer `LlamaForCausalLM`
 //!    (21 trainable tensors: `Embedding + 2x LlamaBlock + Final RmsNorm + LM Head`) on BOTH
 //!    16-core CPU and NVIDIA RTX 6000 Ada GPU (`cuBLASLt` BF16 Tensor Core GEMMs + FP32 master AdamW),
@@ -16,7 +16,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use synop_autograd::{AdamW, AdamWConfig, CosineWarmupScheduler, GradAccumulator, clip_grad_norm_};
+use synop_math::{AdamW, AdamWConfig, CosineWarmupScheduler, GradAccumulator, clip_grad_norm_};
 use synop_compute::{ComputeContext, DenseTensor, l2_norm_sq_f32};
 use synop_dtype::{
     F16, GgufBlockCodec, GgufQ4_0Block, QuantScheme, RoundingMode, ScalarCodec, ScalarDType,

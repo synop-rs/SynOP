@@ -76,7 +76,7 @@ La finitude numérique (`TypedTensor<S>`), l'exclusion physique du NULL (`Device
 | **Couche 2** | `synop-tensor` | Calcul matriciel autonome, einsum, BLAS mis à l'échelle/groupé, algèbre linéaire exacte/itérative/aléatoire (cuSOLVER + CPU), matrices creuses CSR/COO et kNN spatial | Exécuter de l'algèbre linéaire numérique ou des ops creuses/spatiales sans dépendance NN |
 | **Couche 2** | `synop-graph` | IR de graphe SSA statique, passes de compilation (DCE/CSE/fusion), planificateur mémoire statique et capture/rejeu CUDA Graph | Compiler des graphes d'exécution statiques ou réduire le surcoût de lancement noyau |
 | **Couche 2** | `synop-io` | Lecteurs/écrivains Safetensors v1 et GGUF v3 sans dépendance | Charger des poids HuggingFace `.safetensors` ou quantifiés `.gguf` |
-| **Couche 3a** | `synop-autograd` | Moteur Tape/VJP en mode inverse, 10 optimiseurs fusionnés (`AdamW`, `Lion`, `Adafactor`, etc.), `VerifiedGrads<'a>` et `GradScaler` | Écrire des passes backward personnalisées, optimiseurs ou boucles en précision mixte |
+| **Couche 3a** | `synop-math` | Moteur Tape/VJP en mode inverse, 10 optimiseurs fusionnés (`AdamW`, `Lion`, `Adafactor`, etc.), `VerifiedGrads<'a>` et `GradScaler` | Écrire des passes backward personnalisées, optimiseurs ou boucles en précision mixte |
 | **Couche 3a** | `synop-nn` | Couches de base (`Linear`, `RmsNorm`, `Embedding`, `Conv`), cache KV, `LlamaForCausalLM`, MoE, SSM, DiT, DLM et drafters spéculatifs | Construire des architectures de modèles ou entraîner des modules neuronaux |
 | **Couche 3a** | `synop-vision` | `RoIAlign`, `GridSample`, NMS, GIoU, fenêtres Swin, Mixup/CutMix et backbones ConvNeXt/Swin/ViT/MBConv/FPN | Prétraitement vision par ordinateur, détection ou modèles backbone |
 | **Couche 3a** | `synop-audio` | STFT, Mel, MFCC, Griffin-Lim, SincResample, SpecAugment et modules parole Conformer/RNN-T/RVQ/FSQ | Frontends DSP audio ou modélisation vocale/acoustique |
@@ -206,7 +206,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 
 Lancez les vérifications pertinentes du workspace avant d'ouvrir une pull request ou de publier une version.
 
-- [ ] **Cœur Rust & Sûreté** : `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd`
+- [ ] **Cœur Rust & Sûreté** : `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math`
 - [ ] **Diagnostics & Transpileur** : `CUDA_VISIBLE_DEVICES= RUSTFLAGS="-D warnings" cargo test -p synop-inspect -p synop-translate`
 - [ ] **Codegen SSOT 6 langages** : `CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
 - [ ] **Suite Python** : `CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv && CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/`

@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_autograd::{DualTensor, GradStore, NodeId, Optimizer, TrackedTensor};
+use synop_math::{DualTensor, GradStore, NodeId, Optimizer, TrackedTensor};
 use synop_compute::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, LossReduction,
     matmul as rust_matmul,

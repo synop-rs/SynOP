@@ -114,7 +114,7 @@
     ]
   },
   "non-finite-error": {
-    "summary": "区分 IEEE-754 `Nan`、`PosInfinity` 与 `NegInfinity` 的叶子 `#![no_std]` 分类枚举，由 `synop-dtype`、`synop-compute`、`synop-autograd` 与 `synop-ffi` 共享。",
+    "summary": "区分 IEEE-754 `Nan`、`PosInfinity` 与 `NegInfinity` 的叶子 `#![no_std]` 分类枚举，由 `synop-dtype`、`synop-compute`、`synop-math` 与 `synop-ffi` 共享。",
     "why": "排查 `NaN`、`+Inf` 溢出与 `-Inf` 掩码泄漏需要不同修复手段（QK-Norm/除法检查、FP16 缩放或 `MaskSafe` 类型约束）。`NonFiniteError` 从底层标量校验一路保留精确故障类别直至 C99 ABI。",
     "internals": "无字段变体 `#![no_std]` 枚举，实现 `Debug`、`Clone`、`Copy`、`PartialEq`、`Eq`、`Hash` 与 `Display`。嵌入于 `ComputeError::NonFinite { op, index, kind }` 与 `DomainScalarError::NonFinite(kind)`，并编码在 `DeviceNumericStatus` 的高 3 个标志位中。",
     "returns": "`classify_f32(v)` / `classify_f64(v)` 在数值有限时返回 `None`，否则返回包含精确故障类别的 `Some(NonFiniteError)`。",

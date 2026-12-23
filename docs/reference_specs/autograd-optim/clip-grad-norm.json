@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "clip_grad_norm_ / VerifiedGrads / GradAccumulator",
   "kind": "function",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.nn.utils.clip_grad_norm_",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -72,7 +72,7 @@
     "cpp": "auto norm = synop::autograd::clip_grad_norm(grads, 1.0f);"
   },
   "examples": {
-    "rs": "use synop_autograd::{GradAccumulator, Optimizer, VerifiedGrads, clip_grad_norm_};\nuse synop_dtype::PositiveF32;\n\nlet mut acc = GradAccumulator::new();\nacc.add_micro_grads(&ctx, micro1)?;\nacc.add_micro_grads(&ctx, micro2)?;\nlet mut grads = acc.finish_mean(&ctx)?;\nlet max_norm = PositiveF32::try_new(1.0)?;\nlet verified = VerifiedGrads::clip_and_verify(&ctx, &mut grads, max_norm)?;\nopt.step_verified(&mut [&mut w], verified)?;",
+    "rs": "use synop_math::{GradAccumulator, Optimizer, VerifiedGrads, clip_grad_norm_};\nuse synop_dtype::PositiveF32;\n\nlet mut acc = GradAccumulator::new();\nacc.add_micro_grads(&ctx, micro1)?;\nacc.add_micro_grads(&ctx, micro2)?;\nlet mut grads = acc.finish_mean(&ctx)?;\nlet max_norm = PositiveF32::try_new(1.0)?;\nlet verified = VerifiedGrads::clip_and_verify(&ctx, &mut grads, max_norm)?;\nopt.step_verified(&mut [&mut w], verified)?;",
     "ts": "import { GradAccumulator, clipAndVerifyGrads, clipGradNorm } from \"synop\";\nconst acc = new GradAccumulator();\nacc.addMicroGrads([g1]);\nacc.addMicroGrads([g2]);\nconst mean = acc.finishMean();\nconst { totalNorm, grads } = clipGradNorm(mean, 1.0);\nconst verifiedNorm = clipAndVerifyGrads(grads, 1.0);"
   },
   "compare": {

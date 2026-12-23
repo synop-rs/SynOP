@@ -114,7 +114,7 @@
     ]
   },
   "non-finite-error": {
-    "summary": "Enum hoja de clasificación `#![no_std]` que distingue `Nan`, `PosInfinity` y `NegInfinity` de IEEE-754, compartido por `synop-dtype`, `synop-compute`, `synop-autograd` y `synop-ffi`.",
+    "summary": "Enum hoja de clasificación `#![no_std]` que distingue `Nan`, `PosInfinity` y `NegInfinity` de IEEE-754, compartido por `synop-dtype`, `synop-compute`, `synop-math` y `synop-ffi`.",
     "why": "Depurar `NaN` frente a desbordamiento `+Inf` frente a fuga de máscara `-Inf` requiere correcciones diferentes (verificación QK-Norm/división frente a escalado FP16 frente a tipado `MaskSafe`). `NonFiniteError` preserva la clase exacta del fallo desde la validación escalar hoja hasta la ABI C99.",
     "internals": "Enum `#![no_std]` de variantes unitarias que implementa `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash` y `Display`. Transportado dentro de `ComputeError::NonFinite { op, index, kind }` y `DomainScalarError::NonFinite(kind)`, y codificado como los 3 bits superiores de bandera de `DeviceNumericStatus`.",
     "returns": "`classify_f32(v)` / `classify_f64(v)` devuelven `None` si es finito, o `Some(NonFiniteError)` con la clase exacta del fallo.",

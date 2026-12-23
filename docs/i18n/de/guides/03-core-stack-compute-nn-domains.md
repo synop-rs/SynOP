@@ -2,7 +2,7 @@
 
 :::tldr
 - **Ziel** | Durch SynOPs reinen Rust-Numerikkern von `synop-dtype` über Hardware-PAL, Compute-Kernel, verteiltes Sharding, SSA-JIT, Autograd bis zu den Domänen-Crates navigieren.
-- **Reihenfolge** | Azyklischer DAG: Fundament (`synop-dtype`, `synop-opschema`) → Schicht 0 (`synop-hal`) → Schicht 1/1.5 (`synop-compute`, `synop-dist`, `synop-graph`) → Schicht 2 (`synop-tensor`, `synop-io`) → Schicht 3 (`synop-autograd`, `synop-nn`, `vision`/`audio`/`3d`).
+- **Reihenfolge** | Azyklischer DAG: Fundament (`synop-dtype`, `synop-opschema`) → Schicht 0 (`synop-hal`) → Schicht 1/1.5 (`synop-compute`, `synop-dist`, `synop-graph`) → Schicht 2 (`synop-tensor`, `synop-io`) → Schicht 3 (`synop-math`, `synop-nn`, `vision`/`audio`/`3d`).
 - **Garantie** | Null externe Laufzeit-Crates, `#![forbid(unsafe_code)]` oberhalb der Hardwaregrenzen und keine zirkulären Rebuilds.
 :::
 
@@ -26,7 +26,7 @@ flowchart TD
         COMP["synop-compute<br/>Allokator, FlashAttn, Scans"]
         DIST["synop-dist &amp; synop-graph<br/>DTensor/FSDP2 &amp; SSA-JIT"]
         TIO["synop-tensor &amp; synop-io<br/>Linalg/Sparse &amp; Mmap-IO"]
-        AUTO["synop-autograd<br/>4 Diff-Modi &amp; 12 Optimierer"]
+        AUTO["synop-math<br/>4 Diff-Modi &amp; 12 Optimierer"]
         COMP --> TIO
         COMP --> AUTO
         DIST --> AUTO
@@ -129,9 +129,9 @@ for step in range(10):
     w, b = opt.step([w, b], clipped)
 ```
 
-@tab [rs] Rust (synop_autograd + synop_nn)
+@tab [rs] Rust (synop_math + synop_nn)
 ```rust
-use synop_autograd::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
+use synop_math::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
 use synop_compute::ComputeContext;
 use synop_nn::Linear;
 
@@ -156,7 +156,7 @@ fn train_step(ctx: &ComputeContext, layer: &mut Linear, opt: &mut AdamW, x: &Den
 Nutzen Sie Eager-Tape-Ausführung für dynamischen Kontrollfluss und Debugging, oder senken Sie heiße Traces über `synop-graph` für fusionierte Kernel, hazard-freie statische Speicherplanung und Zero-Warmup-AOT-Bundles ab.
 
 :::compare
-@col a Eager-Tape (`synop-autograd`)
+@col a Eager-Tape (`synop-math`)
 - **Ausführung**: Direkter `Tier 0`-Dispatch über `ComputeContext`; bewältigt dynamische Verzweigungen, Ragged Batches und H-Net-Routing ohne Guard-Misses.
 - **4 Differenzierungsmodi**: Reverse `Tape`/`TrackedTensor`, Forward `DualTensor`/`jvp`/`HvpLinearOperator`/`kth_directional_derivative`, implizit `ImplicitIftSolver` ($O(1)$-Speicher für DEQs/QPs) sowie `NeuralOdeAdjoint`/`pinn_pde_derivatives`.
 - **Speicherkontrolle**: Kombiniert mit Binomial-Revolve-Activation-Checkpointing ($O(\log T)$-Speicher bei langen sequenziellen Scans).
@@ -263,7 +263,7 @@ Differenzierbares Neural Rendering, Punktwolkenverarbeitung und spärliche LiDAR
 :::
 
 :::details 12 fusionierte Optimierer, 4 Autograd-Modi & verteiltes Training (`synop-dist`)
-### 4 Differenzierungsmodi (`synop-autograd`)
+### 4 Differenzierungsmodi (`synop-math`)
 
 | Modus | API-Einstiegspunkt | Kostenprofil | Wann einsetzen |
 | :--- | :--- | :--- | :--- |
@@ -395,7 +395,7 @@ CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check
 CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-opschema
 
 # 2. Verify HAL PAL, compute kernels, graph JIT/SYNPAOT3, and autograd/NN
-CUDA_VISIBLE_DEVICES= cargo test -p synop-hal -p synop-compute -p synop-graph -p synop-autograd -p synop-nn
+CUDA_VISIBLE_DEVICES= cargo test -p synop-hal -p synop-compute -p synop-graph -p synop-math -p synop-nn
 
 # 3. Verify Python E2E parity for Layers 0–3
 CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_foundation.py tests/python/test_hal.py \

@@ -14,7 +14,7 @@ use std::fmt;
 // Unified top-level facade re-exporting Layers 0–6 (`synop::rl`, `synop::framework`, etc.).
 pub use synop_3d as three_d;
 pub use synop_audio as audio;
-pub use synop_autograd as autograd;
+pub use synop_math as autograd;
 pub use synop_compute as compute;
 pub use synop_dist as dist;
 pub use synop_dtype as dtype;

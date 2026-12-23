@@ -1,5 +1,5 @@
 //! Zero-Debt Architectural Contract & Discrete Diffusion LLM (`LLaDA`, `TiDAR`, `DiffusionGemma`)
-//! Physical GPU Verification Suite (strictly INV-5 pure serving — ZERO `synop-autograd` deps!):
+//! Physical GPU Verification Suite (strictly INV-5 pure serving — ZERO `synop-math` deps!):
 //! 1. CPU <-> GPU (`< 1e-5`) parity for all 12 new device-resident L1 CUDA NVRTC kernels
 //! 2. Zero-debt contract audit:
 //!    - Engram output is genuinely folded into `FrontierCompositeStack` residual stream

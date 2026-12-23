@@ -618,7 +618,7 @@ fn autograd_tape_msa2_sparse_attn_vjp_gpu() {
     let dout_t =
         DenseTensor::from_f32_slice(&ctx, &[1, 2, 8, 8], &rng.normal_vec(2 * 8 * 8, 0.3)).unwrap();
 
-    let mut tape = synop_autograd::Tape::new(Arc::clone(&ctx));
+    let mut tape = synop_math::Tape::new(Arc::clone(&ctx));
     let q_leaf = tape.leaf(q_t, true);
     let kv_leaf = tape.leaf(kv_t, true);
     let out = tape.msa2_sparse_attn(&q_leaf, &kv_leaf, &topk_t, 4, 4).unwrap();

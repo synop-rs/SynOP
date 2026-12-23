@@ -76,7 +76,7 @@ Numerische Endlichkeit (`TypedTensor<S>`), physischer NULL-Ausschluss (`DeviceBa
 | **Schicht 2** | `synop-tensor` | Eigenständige Matrixmathematik, Einsum, skaliertes/gruppiertes BLAS, exakte/iterative/randomisierte lineare Algebra (cuSOLVER + CPU), Sparse CSR/COO und räumliches kNN | Numerische lineare Algebra oder Sparse-/Spatial-Ops ohne NN-Abhängigkeiten |
 | **Schicht 2** | `synop-graph` | Statische SSA-Graph-IR, Compiler-Pässe (DCE/CSE/Fusion), statischer Speicherplaner und CUDA-Graph-Capture/Replay | Kompilieren statischer Ausführungsgraphen oder Senken von Kernel-Launch-Overhead |
 | **Schicht 2** | `synop-io` | Abhängigkeitsfreie Safetensors-v1- und GGUF-v3-Checkpoint-Reader/-Writer | Laden von HuggingFace-`.safetensors`- oder quantisierten `.gguf`-Gewichten |
-| **Schicht 3a** | `synop-autograd` | Reverse-Mode-Tape/VJP-Engine, 10 fusionierte Optimierer (`AdamW`, `Lion`, `Adafactor` usw.), `VerifiedGrads<'a>` und `GradScaler` | Eigene Backward-Pässe, Optimierer oder Mixed-Precision-Trainingsschleifen |
+| **Schicht 3a** | `synop-math` | Reverse-Mode-Tape/VJP-Engine, 10 fusionierte Optimierer (`AdamW`, `Lion`, `Adafactor` usw.), `VerifiedGrads<'a>` und `GradScaler` | Eigene Backward-Pässe, Optimierer oder Mixed-Precision-Trainingsschleifen |
 | **Schicht 3a** | `synop-nn` | Kernschichten (`Linear`, `RmsNorm`, `Embedding`, `Conv`), KV-Cache, `LlamaForCausalLM`, MoE, SSM, DiT, DLM und spekulative Drafter | Aufbau von Modellarchitekturen oder Training neuronaler Module |
 | **Schicht 3a** | `synop-vision` | `RoIAlign`, `GridSample`, NMS, GIoU, Swin-Fenster, Mixup/CutMix sowie ConvNeXt-/Swin-/ViT-/MBConv-/FPN-Backbones | Computer-Vision-Vorverarbeitung, Objekterkennung oder Backbone-Modelle |
 | **Schicht 3a** | `synop-audio` | STFT, Mel, MFCC, Griffin-Lim, SincResample, SpecAugment sowie Conformer-/RNN-T-/RVQ-/FSQ-Sprachmodule | Audio-DSP-Frontends oder Sprach-/Akustikmodelle |
@@ -206,7 +206,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 
 Führen Sie die passenden Workspace-Gates aus, bevor Sie einen Pull Request öffnen oder ein Release erstellen.
 
-- [ ] **Rust Core & Sicherheit**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd`
+- [ ] **Rust Core & Sicherheit**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math`
 - [ ] **Diagnostik & Transpiler**: `CUDA_VISIBLE_DEVICES= RUSTFLAGS="-D warnings" cargo test -p synop-inspect -p synop-translate`
 - [ ] **SSOT-6-Sprachen-Codegen**: `CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
 - [ ] **Python-Suite**: `CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv && CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/`

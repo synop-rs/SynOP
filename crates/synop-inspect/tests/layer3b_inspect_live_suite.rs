@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 
-use synop_autograd::{DualTensor, HvpLinearOperator};
+use synop_math::{DualTensor, HvpLinearOperator};
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dtype::{QuantScheme, ScalarDType, StorageFormat};
 use synop_hal::{CudaDevice, DeviceHandle};

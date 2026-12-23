@@ -2,7 +2,7 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use synop_autograd::{
+use synop_math::{
     CosineAnnealingWarmRestarts, CosineWarmupScheduler, DiffLevelId, DualTensor, ExponentialLR,
     ForwardDualGuard, HvpLinearOperator, ImplicitIftSolver, LinearLR, LrScheduler, MultiStepLR,
     NeuralOdeAdjoint, OneCycleLR, OptimizerStateDict, ParamGroup, PolynomialLR,
@@ -491,7 +491,7 @@ impl PyNeuralOdeAdjoint {
     }
 }
 
-/// Per-parameter-group LR / weight-decay specification (`synop_autograd::ParamGroup`).
+/// Per-parameter-group LR / weight-decay specification (`synop_math::ParamGroup`).
 #[pyclass(name = "ParamGroup")]
 #[derive(Clone)]
 pub struct PyParamGroup {
@@ -526,7 +526,7 @@ impl PyParamGroup {
     }
 }
 
-/// Serializable optimizer state dictionary (`synop_autograd::OptimizerStateDict`).
+/// Serializable optimizer state dictionary (`synop_math::OptimizerStateDict`).
 #[pyclass(name = "OptimizerStateDict")]
 #[derive(Clone)]
 pub struct PyOptimizerStateDict {
@@ -576,7 +576,7 @@ impl PyOptimizerStateDict {
     }
 }
 
-/// Forward-mode nesting guard metadata (`synop_autograd::ForwardDualGuard`).
+/// Forward-mode nesting guard metadata (`synop_math::ForwardDualGuard`).
 #[pyclass(name = "ForwardDualGuard", frozen)]
 pub struct PyForwardDualGuard;
 
@@ -599,7 +599,7 @@ impl PyForwardDualGuard {
     }
 }
 
-/// Exact Hessian-vector product `H(x) @ v` via `synop_autograd::HvpLinearOperator`.
+/// Exact Hessian-vector product `H(x) @ v` via `synop_math::HvpLinearOperator`.
 #[pyfunction]
 pub(super) fn hvp(
     grad_fn: Py<PyAny>,
@@ -641,7 +641,7 @@ pub(super) fn clip_and_verify_grads(grads: Vec<PyRefMut<'_, PyTensor>>, max_norm
     let max_pos = synop_dtype::PositiveF32::try_new(max_norm)
         .map_err(|e| PyValueError::new_err(format!("clip_and_verify_grads max_norm: {e}")))?;
     let mut owned: Vec<synop_compute::DenseTensor> = grads.iter().map(|g| g.inner.clone()).collect();
-    let verified = synop_autograd::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
+    let verified = synop_math::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
         .map_err(|e| PyRuntimeError::new_err(format!("clip_and_verify_grads: {e}")))?;
     let total_norm = verified.total_norm().get();
     for (mut py_g, new_g) in grads.into_iter().zip(owned.into_iter()) {

@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "Sgd / SgdConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.SGD",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -74,7 +74,7 @@
     "cpp": "auto opt = synop::autograd::Optimizer::sgd(params, 1e-2f, 0.9f, 0.0f, true).value();"
   },
   "examples": {
-    "rs": "use synop_autograd::{Optimizer, Sgd, SgdConfig};\nlet mut opt = Sgd::new(ctx, &[&w], SgdConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "rs": "use synop_math::{Optimizer, Sgd, SgdConfig};\nlet mut opt = Sgd::new(ctx, &[&w], SgdConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
     "ts": "import { Sgd } from \"synop\";\nconst opt = new Sgd([w], { lr: 0.01, momentum: 0.9, weightDecay: 0.0, nesterov: false });\n[w] = opt.step([w], [dw]);"
   },
   "compare": {

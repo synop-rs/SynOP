@@ -14,4 +14,4 @@ synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
 
 [dev-dependencies]
-synop-autograd = { path = "../synop-autograd" }
+synop-math = { path = "../synop-math" }

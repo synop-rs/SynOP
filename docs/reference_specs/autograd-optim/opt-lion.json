@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "Lion / LionConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "Lion (Chen et al., 2023; third-party in PyTorch)",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -73,7 +73,7 @@
     "ts": "const opt = new Lion([w], { lr: 1e-4, beta1: 0.9, beta2: 0.99 });\n[w] = opt.step([w], [dw]);"
   },
   "examples": {
-    "rs": "use synop_autograd::{Lion, LionConfig, Optimizer};\nlet mut opt = Lion::new(ctx, &[&w], LionConfig { lr: 1e-4, weight_decay: 0.05, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "rs": "use synop_math::{Lion, LionConfig, Optimizer};\nlet mut opt = Lion::new(ctx, &[&w], LionConfig { lr: 1e-4, weight_decay: 0.05, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
     "ts": "import { Lion } from \"synop\";\nconst opt = new Lion([w], { lr: 1e-4, weightDecay: 0.05 });\n[w] = opt.step([w], [dw]);"
   },
   "compare": {

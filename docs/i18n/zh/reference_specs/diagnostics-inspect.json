@@ -53,7 +53,7 @@
     "params": [
       "转发至 `RandomizedSpectralEngine` 的子空间过采样与幂迭代步数。",
       "Hutchinson 迹探针数量与确定性 RNG 种子。",
-      "对称的无矩阵海森算子（如 `DenseLinearOperator` 或 `synop_autograd::HvpLinearOperator`）。",
+      "对称的无矩阵海森算子（如 `DenseLinearOperator` 或 `synop_math::HvpLinearOperator`）。",
       "向 `randomized_eigh` 请求的主导特征值个数。"
     ],
     "returns": "返回 `top_eigenvalues: Vec<f64>`、`sharpness_lambda_max: f64`、`hutchinson_trace: f64` 与 `negative_curvature_count: usize`（`lambda < -1e-6`）。",

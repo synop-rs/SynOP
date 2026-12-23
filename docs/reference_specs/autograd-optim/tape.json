@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "Tape",
   "kind": "struct",
-  "module": "synop_autograd::tape",
+  "module": "synop_math::tape",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.autograd engine (define-by-run)",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -72,7 +72,7 @@
     "cpp": "auto tape = synop::autograd::Tape::create().value();"
   },
   "examples": {
-    "rs": "use std::sync::Arc;\nuse synop_autograd::Tape;\nuse synop_compute::{ComputeContext, DenseTensor};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet mut tape = Tape::new(Arc::clone(&ctx));\nlet w = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 0.0, 0.0, 1.0])?, true);\nlet x = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[1, 2], &[2.0, 3.0])?, false);\nlet y = tape.matmul(&x, &w, false)?;\nlet g_out = DenseTensor::from_f32_slice(&ctx, &[1, 2], &[1.0, 1.0])?;\nlet grads = tape.backward(&y, g_out)?;\nlet dw = grads.get(&w).unwrap();",
+    "rs": "use std::sync::Arc;\nuse synop_math::Tape;\nuse synop_compute::{ComputeContext, DenseTensor};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet mut tape = Tape::new(Arc::clone(&ctx));\nlet w = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 0.0, 0.0, 1.0])?, true);\nlet x = tape.leaf(DenseTensor::from_f32_slice(&ctx, &[1, 2], &[2.0, 3.0])?, false);\nlet y = tape.matmul(&x, &w, false)?;\nlet g_out = DenseTensor::from_f32_slice(&ctx, &[1, 2], &[1.0, 1.0])?;\nlet grads = tape.backward(&y, g_out)?;\nlet dw = grads.get(&w).unwrap();",
     "ts": "import { Tape, Tensor } from \"synop\";\nconst tape = new Tape();\nconst w = tape.leaf(Tensor.fromList([1, 0, 0, 1], [2, 2]), true);\nconst x = tape.leaf(Tensor.fromList([2, 3], [1, 2]), false);\nconst y = tape.matmul(x, w, false);\nconst grads = tape.backward(y, Tensor.fromList([1, 1], [1, 2]));\nconst dw = grads.get(w);"
   },
   "compare": {

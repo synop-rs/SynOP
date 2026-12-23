@@ -117,7 +117,7 @@ Bei der ersten Ablehnung $j$ wird ein Residual-Korrekturtoken aus $\text{norm}(\
 SynOP isoliert gradientenhaltenden Trainingszustand von reinem Inferenz-Serving, sodass Serving-Binaries keinen Optimierer-Overhead tragen und sauber über sechs Hardware-Backends laufen.
 
 :::compare
-@col a Trainings-Engine (`synop-autograd`)
+@col a Trainings-Engine (`synop-math`)
 - **Zustand**: Hält Forward-Aktivierungen auf dem `Tape` für VJP/JVP/IFT/ODE-Backward-Pässe und alloziert 1×–2× Optimierer-Momente (`AdamW`, `Muon`, `Lion`).
 - **Mutation**: Aktualisiert geshardete Gewichte (`synop-dist` FSDP2/TP/CP/EP/PP) ausschließlich über `VerifiedGrads`-Endlichkeitsprüfungen.
 - **Übergabe**: Veröffentlicht trainierte Gewichte ohne Starvation ins laufende Serving via `WeightHotSwapCoordinator` (`WeightSwapReceipt`).

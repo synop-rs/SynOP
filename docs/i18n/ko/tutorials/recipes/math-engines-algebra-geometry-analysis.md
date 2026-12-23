@@ -41,7 +41,7 @@ print("SO(3) equivariant:", eq["is_equivariant"])
 
 @tab [rs] Rust
 ```rust
-use synop_autograd::{AlgebraEngine, Manifold, MorphismSpec, SO3, SpaceSpec};
+use synop_math::{AlgebraEngine, Manifold, MorphismSpec, SO3, SpaceSpec};
 
 let simplex = SpaceSpec::Intrinsic(Manifold::Simplex);
 let report = AlgebraEngine::verify_composition(&[
@@ -114,6 +114,46 @@ with synop.analysis_engine() as eng:
     lap = eng.laplacian(lambda p: p[0] ** 2 + 3.0 * p[1] ** 2, [1.0, -2.0])  # 8.0
     root, _ = eng.newton_1d(lambda x: x * x - 2.0, lambda x: 2.0 * x, 1.5)   # sqrt(2)
     print(f"area={area:.6f}, mc={mc:.3f}, lap={lap:.2f}, root={root:.6f}")
+```
+
+---
+
+## 4. Rust 코어 `synop-math`: 텐서 공리 제어(`MathTensor` · `AnalyticScope` · `MathDomainController`) & 확률 엔진
+
+Rust 코어(`synop-math`)에서는 순수 `DenseTensor` 위에 공리 검증 텐서(`MathTensor<S>`), 해석학 미분 스코프(`AnalyticScope`), 교차 브리지(`So3ExpBridge`, `FourierBridge`, `KernelLiftBridge`), 배치 텐서 `ProbabilityEngine`, 그리고 `BoundModule::train_step_riemannian` / `DomainGuardCallback`까지 일관되게 연결해 사용할 수 있습니다.
+
+```rust
+use std::sync::Arc;
+use synop_compute::{ComputeContext, DenseTensor};
+use synop_math::{
+    AnalysisEngine, AnalyticScope, Manifold, MathDomainController, MathTensor, ParamId,
+    PoincareBall, ProbabilityEngine, StiefelManifold,
+};
+
+let ctx = ComputeContext::cpu(2)?;
+let engine = AnalysisEngine::new(Arc::clone(&ctx));
+
+// 1) 쌍곡 다양체(PoincareBall) 위 공리 검증 텐서 생성 -> AnalyticScope에서 Differential 추출 -> 리만 스텝
+let hyp = PoincareBall::new(1.0)?;
+let x = MathTensor::try_new(&ctx, DenseTensor::from_slice::<f32>(&ctx, &[3], &[0.2, -0.15, 0.1])?, hyp, 1e-5)?;
+let diff = AnalyticScope::enter(&engine, |mut scope| {
+    let xt = scope.track_in_space(&x)?;
+    let sq = scope.tape_mut().mul(&xt, &xt)?;
+    let loss = scope.tape_mut().sum_dim(&sq, 0, true)?;
+    Ok(scope.into_differentials(&loss, &[xt])?.remove(0))
+})?;
+let x_next = x.riemannian_step_from_diff(&ctx, &diff, 0.25)?;
+assert!(x_next.verify_axioms(&ctx).is_ok());
+
+// 2) ProbabilityEngine 배치 로짓 엔트로피 & KL 발산
+let p_logits = DenseTensor::from_slice::<f64>(&ctx, &[2, 4], &[0.0, 0.0, 0.0, 0.0, 20.0, 0.0, 0.0, 0.0])?;
+let ent = ProbabilityEngine::new().tensor_entropy_from_logits(&ctx, &p_logits)?;
+assert_eq!(ent.dims()[0], 2);
+
+// 3) MathDomainController로 이기종 다양체(Sphere + Stiefel) 일괄 등록·감사
+let mut ctrl = MathDomainController::new(1e-4)?;
+ctrl.register_riemannian(ParamId::next(), "attn.stiefel", StiefelManifold::new(4, 2)?);
+ctrl.register_riemannian(ParamId::next(), "head.sphere", Manifold::Sphere);
 ```
 
 ---

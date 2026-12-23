@@ -2,7 +2,7 @@
 
 :::tldr
 - **Problème résolu** | La différentiation automatique en exécution immédiate (eager) de style PyTorch excelle pour les branchements dynamiques et le débogage, mais répète à chaque étape la latence de lancement des noyaux, la réallocation des tampons temporaires et les allers-retours mémoire (goulot HBM). À l'inverse, un graphe purement statique supporte mal les formes dynamiques (longueurs de séquence variables, branchements conditionnels).
-- **Architecture unifiée** | SynOP fait coexister sur un même `DenseTensor` le moteur d'exécution immédiate de `synop-autograd` (`Tape` en mode inverse, `DualTensor` en mode direct, `ImplicitIftSolver` et `NeuralOdeAdjoint` pour la différentiation implicite) et le compilateur SSA statique de `synop-graph` (`IrGraph` → `DCE`/`CSE`/`Fusion` → `MemoryPlanner` → `SymbolicJitExecutor`, `TieredJitEngine`, `CudaGraphExec`).
+- **Architecture unifiée** | SynOP fait coexister sur un même `DenseTensor` le moteur d'exécution immédiate de `synop-math` (`Tape` en mode inverse, `DualTensor` en mode direct, `ImplicitIftSolver` et `NeuralOdeAdjoint` pour la différentiation implicite) et le compilateur SSA statique de `synop-graph` (`IrGraph` → `DCE`/`CSE`/`Fusion` → `MemoryPlanner` → `SymbolicJitExecutor`, `TieredJitEngine`, `CudaGraphExec`).
 - **Support runtime et langages** | IR, passes et planificateur mémoire de `synop-graph` sous `#![forbid(unsafe_code)]`, réutilisation statique de créneaux à zéro allocation dynamique par étape, cache de formes variables fondé sur `GuardKey7Layer` et parité sur les 6 langages de développement : **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23**.
 :::
 
@@ -108,7 +108,7 @@ Les frameworks de deep learning arbitrent constamment entre deux exigences oppos
    - En présence de branchements conditionnels, de longueurs de séquence variables ou d'itérations de point fixe (DEQ/Neural ODE), tout changement de forme provoque une tempête de recompilations (*recompilation storm*).
 
 SynOP résout ce compromis par une **exécution duale complétée d'une couche de gardes symboliques** :
-- **Exploration, contrôle dynamique et ML scientifique** : utilisation directe de `Tape` (mode inverse), `DualTensor` (mode direct / ordre supérieur), `ImplicitIftSolver` (différentiation implicite de point fixe) et `NeuralOdeAdjoint` (rétropropagation en temps continu) dans `synop-autograd`.
+- **Exploration, contrôle dynamique et ML scientifique** : utilisation directe de `Tape` (mode inverse), `DualTensor` (mode direct / ordre supérieur), `ImplicitIftSolver` (différentiation implicite de point fixe) et `NeuralOdeAdjoint` (rétropropagation en temps continu) dans `synop-math`.
 - **Boucles répétitives d'entraînement et d'inférence à haut débit** : figer l'`IrGraph` SSA avec `GraphTracer` ou `GraphBuilder`, puis compiler via `optimize_graph` → `MemoryPlanner` → `GraphExecutor` pour obtenir **0 allocation par pas + noyaux fusionnés + `AdamW` intégré au graphe + relecture unique `CUgraphExec`**.
 - **Longueurs de séquence variables, changements de précision et bascules d'adaptateurs LoRA** : `SymEngine` + `GuardKey7Layer` (`SymbolicGuardCache`) + `SymbolicJitExecutor` indexent le cache sur les dimensions symboliques, l'époque de précision et l'étiquette d'adaptateur afin d'éviter les recompilations inutiles.
 
@@ -118,7 +118,7 @@ SynOP résout ce compromis par une **exécution duale complétée d'une couche d
 
 Les deux moteurs appliquent la même règle de dérivation en chaîne, mais diffèrent profondément quant au **moment et aux structures de données** servant à calculer, accumuler et stocker les gradients.
 
-### 4-1. Rétropropagation à l'exécution sur `Tape` dynamique (`synop-autograd/src/tape.rs`)
+### 4-1. Rétropropagation à l'exécution sur `Tape` dynamique (`synop-math/src/tape.rs`)
 1. **Enregistrement avant (`OpRecord`)** : lors d'un appel `tape.matmul(&a, &b)` ou `tape.sdpa(...)`, le noyau s'exécute immédiatement puis `(requires_grad, OpRecord)` est ajouté à `Tape.nodes: Vec<TapeNode>`. `OpRecord` ne conserve que les identifiants d'entrée (`NodeId`) et statistiques auxiliaires indispensables à la formule arrière (`rstd` pour `RmsNorm`, `lse` et `o` pour `SDPA`).
 2. **Parcours VJP en un seul passage inverse** : `backward_from_loss(loss_id)` alloue `GradStore { grads: Vec<Option<DenseTensor>> }` de la taille de `nodes`, initialise le gradient amont de la perte à `1.0` et balaie `nodes` une seule fois en ordre inverse (`(0..len).rev()`).
 3. **VJP local et accumulation multi-consommateurs (*fan-out*)** :
@@ -143,7 +143,7 @@ Les deux moteurs appliquent la même règle de dérivation en chaîne, mais diff
 ## 5. Architecture principale
 
 :::cards
-- **Autograd immédiat (`synop-autograd`)** | Mode inverse (`Tape`, `TrackedTensor`, `GradStore`, `VerifiedGrads`), mode direct (`DualTensor` avec imbrication `DiffLevelId`), différentiation implicite (`ImplicitIftSolver`, `NeuralOdeAdjoint`, `pinn_pde_derivatives`)
+- **Autograd immédiat (`synop-math`)** | Mode inverse (`Tape`, `TrackedTensor`, `GradStore`, `VerifiedGrads`), mode direct (`DualTensor` avec imbrication `DiffLevelId`), différentiation implicite (`ImplicitIftSolver`, `NeuralOdeAdjoint`, `pinn_pde_derivatives`)
 - **IR SSA statique et passes (`synop-graph`)** | Arène dense `IrGraph` (`ValueId`, `NodeId`, `IrOp`), rétropropagation statique (`build_ce_backward_graph`, `build_mse_backward_graph`), `DCE → CSE (portée d'époque) → Fusion → DCE`, `general_fusion_pass` pilotée par politique (`FusedRegionIr`)
 - **Planificateur mémoire et contrôle d'aliasing** | `MemoryPlanner::plan` applique un coloriage best-fit par balayage linéaire sur `[def_step, last_use_step]` pour 0 allocation dynamique par pas ; `PointsToAliasDb::verify_hazard_free` bloque tout risque d'écrasement mémoire
 - **JIT multi-niveaux · AOT · CUDA Graph** | `SymbolicJitExecutor` + `GuardKey7Layer` (formes symboliques, époque de précision, étiquette LoRA), `TieredJitEngine` (JIT natif `x86_64` AVX2+FMA / génération PTX·SPIR-V / AOT v3 `SynopModelContainer`), `GraphExecutor::capture_cuda_graph` + `InGraphAdamWState`
@@ -151,7 +151,7 @@ Les deux moteurs appliquent la même règle de dérivation en chaîne, mais diff
 
 ```mermaid
 flowchart TD
-    subgraph EAGER["Moteur immédiat (synop-autograd)"]
+    subgraph EAGER["Moteur immédiat (synop-math)"]
         FWD["Exécution avant<br/>TrackedTensor / DualTensor"]:::copper
         TAPE["Enregistrement dynamique<br/>Tape(VJP) · ForwardDual(JVP) · IFT/ODE"]:::copper
         BWD["Rétropropagation et vérification<br/>GradStore -> VerifiedGrads"]:::copper
@@ -184,7 +184,7 @@ flowchart TD
 ## 7. Flux d'exécution et correspondance sur 6 langages
 
 :::steps
-1. **Choix du mode d'exécution** : pour le contrôle de flux dépendant des données, les dérivées d'ordre supérieur ou la recherche PINN/ODE, exécutez immédiatement via `Tape`, `DualTensor` ou `ImplicitIftSolver` dans `synop-autograd`.
+1. **Choix du mode d'exécution** : pour le contrôle de flux dépendant des données, les dérivées d'ordre supérieur ou la recherche PINN/ODE, exécutez immédiatement via `Tape`, `DualTensor` ou `ImplicitIftSolver` dans `synop-math`.
 2. **Capture SSA et génération arrière statique** : pour les blocs d'entraînement ou d'inférence réguliers, construisez `IrGraph` via `GraphTracer` (ou `GraphBuilder`), puis attachez au besoin des frontières `checkpoint` et `build_ce_backward_graph`/`build_mse_backward_graph`.
 3. **Optimisation et planification statique des créneaux** : `GraphExecutor::compile()` (ou `compile_jit()` pour la fusion CPU) exécute `DCE → CSE → Fusion → DCE` et `MemoryPlanner::plan`, préalloue une fois `input_buffers`, `slot_buffers` et `output_buffers`, et vérifie l'absence de hasard mémoire via `PointsToAliasDb`.
 4. **Optimiseur intégré et relecture CUDA Graph** : dans la boucle d'entraînement, `enable_in_graph_adamw()` intègre le pas de mise à jour au graphe, suivi de `capture_cuda_graph()` puis de relectures `replay_cuda_graph()`. Pour le déploiement, `TieredJitEngine::freeze_to_aot_v3_bytes()` fige le graphe dans `SynopModelContainer`.
@@ -195,19 +195,19 @@ flowchart TD
 
 ## 8. Limites actuelles et points d'attention
 
-- **Périmètre des constructeurs de rétropropagation statique** : `autodiff.rs` dans `IrGraph` fournit actuellement `build_ce_backward_graph` et `build_mse_backward_graph`. Les fonctions de perte arbitraires ou branchements dépendants des données (`if loss > threshold`) doivent utiliser le chemin `Tape` de `synop-autograd`.
+- **Périmètre des constructeurs de rétropropagation statique** : `autodiff.rs` dans `IrGraph` fournit actuellement `build_ce_backward_graph` et `build_mse_backward_graph`. Les fonctions de perte arbitraires ou branchements dépendants des données (`if loss > threshold`) doivent utiliser le chemin `Tape` de `synop-math`.
 - **Architecture requise pour le JIT CPU natif** : le compilateur JIT natif AVX2+FMA W^X de `x86_jit.rs` n'est activé que sur les hôtes `x86_64`. Sur `aarch64` et autres CPU non-x86, l'exécution bascule automatiquement sur l'interpréteur sûr `FusedRegionIr::eval_cpu_tensors`.
 - **Contraintes de capture CUDA Graph** : `capture_cuda_graph()` interdit toute synchronisation hôte (copie D2H ou allocation mémoire dynamique) à l'intérieur de la zone capturée. Lorsque les dimensions d'entrée varient, il faut soit remplir (*padder*) dans la limite `slot_capacity_rows` de `SymbolicJitExecutor`, soit recapturer via `GuardKey7Layer`.
 
 ---
 
-:::details Spécification d'implémentation (matrice des symboles clés `synop-autograd` et `synop-graph`)
+:::details Spécification d'implémentation (matrice des symboles clés `synop-math` et `synop-graph`)
 
 | Symbole | Crate / Module | Rôle et invariant principal |
 | :--- | :--- | :--- |
-| `Tape` / `TrackedTensor` / `GradStore` | `synop-autograd/src/tape.rs` | Bande d'autograd dynamique inverse ; `VerifiedGrads` bloque la propagation de NaN/Inf |
-| `DualTensor` / `ForwardDualGuard` | `synop-autograd/src/forward_dual.rs` | Moteur JVP mode direct et ordre supérieur à imbrication `DiffLevelId` |
-| `ImplicitIftSolver` / `NeuralOdeAdjoint` | `synop-autograd/src/implicit.rs` | Différentiation implicite (IFT VJP), adjoint continu RK4 et EDP PINN |
+| `Tape` / `TrackedTensor` / `GradStore` | `synop-math/src/tape.rs` | Bande d'autograd dynamique inverse ; `VerifiedGrads` bloque la propagation de NaN/Inf |
+| `DualTensor` / `ForwardDualGuard` | `synop-math/src/forward_dual.rs` | Moteur JVP mode direct et ordre supérieur à imbrication `DiffLevelId` |
+| `ImplicitIftSolver` / `NeuralOdeAdjoint` | `synop-math/src/implicit.rs` | Différentiation implicite (IFT VJP), adjoint continu RK4 et EDP PINN |
 | `IrGraph` / `GraphBuilder` / `GraphTracer` | `synop-graph/src/ir.rs`, `tracer.rs` | IR SSA en arène dense `ValueId(u32)`/`NodeId(u32)` et époques de checkpoint |
 | `dce_pass` / `cse_pass` / `fusion_pass` | `synop-graph/src/passes.rs` | DCE par DFS inverse, CSE commutatif par époque, `FusedAddRmsNorm`/`FusedBiasAct` |
 | `general_fusion_pass` / `FusedRegionIr` | `synop-graph/src/fusion.rs` | Fusion générale de sous-graphes DAG guidée par `FusionPolicy` et `structural_fingerprint` |

@@ -4,7 +4,7 @@
 //!
 //! All symbols pass through `crate::firewall::ffi_guard` and `require_non_null`.
 
-use synop_autograd::{
+use synop_math::{
     Manifold, MetricTensor, NormKind, PrimeField, QuadratureRule, SE3, SO3,
     quadrature_nodes_weights, vector_norm, wedge_product,
 };

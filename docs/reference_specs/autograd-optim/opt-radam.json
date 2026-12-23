@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "RAdam / RAdamConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.RAdam",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -80,7 +80,7 @@
     "ts": "const opt = new RAdam([w], { lr: 1e-3 });\n[w] = opt.step([w], [dw]);"
   },
   "examples": {
-    "rs": "use synop_autograd::{Optimizer, RAdam, RAdamConfig};\nlet mut opt = RAdam::new(ctx, &[&w], RAdamConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "rs": "use synop_math::{Optimizer, RAdam, RAdamConfig};\nlet mut opt = RAdam::new(ctx, &[&w], RAdamConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
     "ts": "import { RAdam } from \"synop\";\nconst opt = new RAdam([w], { lr: 1e-3, beta1: 0.9, beta2: 0.999 });\n[w] = opt.step([w], [dw]);"
   },
   "compare": {

@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "Adam / AdamConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.Adam",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -88,7 +88,7 @@
     "cpp": "auto opt = synop::autograd::Optimizer::adam(params, 1e-3f).value();"
   },
   "examples": {
-    "rs": "use synop_autograd::{Adam, AdamConfig, Optimizer};\nlet mut opt = Adam::new(ctx, &[&w], AdamConfig { lr: 1e-3, amsgrad: false, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "rs": "use synop_math::{Adam, AdamConfig, Optimizer};\nlet mut opt = Adam::new(ctx, &[&w], AdamConfig { lr: 1e-3, amsgrad: false, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
     "ts": "import { Adam } from \"synop\";\nconst opt = new Adam([w], { lr: 1e-3, weightDecay: 0.0, amsgrad: false });\n[w] = opt.step([w], [dw]);"
   },
   "compare": {

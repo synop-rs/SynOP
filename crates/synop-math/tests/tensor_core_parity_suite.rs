@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::Tape;
+use synop_math::Tape;
 use synop_compute::{
     BinaryBroadcastOp, CmpOp, ComputeContext, DenseTensor, UnaryMathOp, argmax_dim,
     binary_broadcast, cmp_broadcast, cumsum_dim, gather_dim, index_select, logsumexp_dim,

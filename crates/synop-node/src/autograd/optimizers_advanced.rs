@@ -1,7 +1,7 @@
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_autograd::{
+use synop_math::{
     Adafactor, AdafactorConfig, Lbfgs, LbfgsConfig, Lion, LionConfig, Muon, MuonConfig, NAdam,
     NAdamConfig, Optimizer, RAdam, RAdamConfig, muon_newton_schulz_5 as rust_muon_newton_schulz_5,
 };

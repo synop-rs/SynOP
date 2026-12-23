@@ -2,7 +2,7 @@
 
 :::tldr
 - **목표** | `synop-dtype`부터 하드웨어 PAL, 연산 커널, 분산 샤딩, SSA JIT, 자동미분, 도메인 크레이트까지 SynOP의 순수 Rust 수치 코어 구조를 파악합니다.
-- **순서** | 비순환 DAG: 기반(`synop-dtype`, `synop-opschema`) → Layer 0(`synop-hal`) → Layer 1/1.5(`synop-compute`, `synop-dist`, `synop-graph`) → Layer 2(`synop-tensor`, `synop-io`) → Layer 3(`synop-autograd`, `synop-nn`, `vision`/`audio`/`3d`).
+- **순서** | 비순환 DAG: 기반(`synop-dtype`, `synop-opschema`) → Layer 0(`synop-hal`) → Layer 1/1.5(`synop-compute`, `synop-dist`, `synop-graph`) → Layer 2(`synop-tensor`, `synop-io`) → Layer 3(`synop-math`, `synop-nn`, `vision`/`audio`/`3d`).
 - **보장** | 외부 런타임 크레이트 0개, 하드웨어 경계 상위 `#![forbid(unsafe_code)]`, 순환 재빌드 0건입니다.
 :::
 
@@ -28,7 +28,7 @@ flowchart TD
         COMP["synop-compute<br/>할당기, FlashAttn, 스캔"]
         DIST["synop-dist &amp; synop-graph<br/>DTensor/FSDP2 &amp; SSA JIT"]
         TIO["synop-tensor &amp; synop-io<br/>선형대수/희소 &amp; Mmap IO"]
-        AUTO["synop-autograd<br/>미분 4모드 &amp; 옵티마이저 12종"]
+        AUTO["synop-math<br/>미분 4모드 &amp; 옵티마이저 12종"]
         COMP --> TIO
         COMP --> AUTO
         DIST --> AUTO
@@ -106,9 +106,9 @@ sequenceDiagram
 :::
 
 :::tabs group=lang
-@tab [rs] Rust (synop_autograd + synop_nn)
+@tab [rs] Rust (synop_math + synop_nn)
 ```rust
-use synop_autograd::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
+use synop_math::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_nn::Linear;
 
@@ -217,7 +217,7 @@ try (Tensor x = Tensor.fromF32Finite(
 동적 제어 흐름과 디버깅에는 즉시 실행(Eager) 테이프를 사용하고, 핫 트레이스의 커널 융합·해저드 없는 정적 메모리 계획·제로 웜업 AOT 번들링에는 `synop-graph`로 낮춰 실행합니다.
 
 :::compare
-@col a 즉시 실행 테이프 (`synop-autograd`)
+@col a 즉시 실행 테이프 (`synop-math`)
 - **실행 방식**: `ComputeContext`를 통한 직접 `Tier 0` 디스패치로 동적 분기, 불규칙 배치, H-Net 라우팅을 가드 미스 없이 처리합니다.
 - **4가지 미분 모드**: 역방향 `Tape`/`TrackedTensor`, 순방향 `DualTensor`/`jvp`/`HvpLinearOperator`/`kth_directional_derivative`, 음함수 `ImplicitIftSolver`(DEQ/QP용 $O(1)$ 메모리), `NeuralOdeAdjoint`/`pinn_pde_derivatives`.
 - **메모리 제어**: 이항 Revolve 활성화 체크포인팅과 결합해 긴 순차 스캔을 $O(\log T)$ 메모리로 처리합니다.
@@ -325,7 +325,7 @@ assert spikes.tolist() == [1.0, 0.0, 1.0, 0.0]
 :::
 
 :::details 융합 옵티마이저 12종, 자동미분 4모드 및 분산 학습 (`synop-dist`)
-### 4가지 미분 모드 (`synop-autograd`)
+### 4가지 미분 모드 (`synop-math`)
 
 | 모드 | API 진입점 | 비용 특성 | 선택 기준 |
 | :--- | :--- | :--- | :--- |
@@ -457,7 +457,7 @@ CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check
 CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-opschema
 
 # 2. Verify HAL PAL, compute kernels, graph JIT/SYNPAOT3, and autograd/NN
-CUDA_VISIBLE_DEVICES= cargo test -p synop-hal -p synop-compute -p synop-graph -p synop-autograd -p synop-nn
+CUDA_VISIBLE_DEVICES= cargo test -p synop-hal -p synop-compute -p synop-graph -p synop-math -p synop-nn
 
 # 3. Verify Python E2E parity for Layers 0–3
 CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_foundation.py tests/python/test_hal.py \

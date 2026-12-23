@@ -6,7 +6,7 @@
 //! - `LstmCell` (4-gate `(i, f, g, o)` LSTM with dual `(h, c)` BPTT recurrence)
 //! - `SsmBlock` (`Mamba2`-style selective state-space block)
 
-use synop_autograd::{Tape, TrackedTensor};
+use synop_math::{Tape, TrackedTensor};
 use synop_compute::{
     ActivationOp, ComputeContext, ComputeResult, DenseTensor, VoxelRulebook, activation, add,
     conv3d, conv_transpose2d, deform_conv2d, e3_cg_tp, sparse_conv3d_rulebook, spectral_conv1d,

@@ -117,7 +117,7 @@ En el primer rechazo $j$, muestree un token de corrección residual de $\text{no
 SynOP aísla el estado de entrenamiento que retiene gradientes del serving de inferencia pura para que los binarios de serving no arrastren sobrecarga de optimizadores y operen limpiamente en seis backends de hardware.
 
 :::compare
-@col a Motor de entrenamiento (`synop-autograd`)
+@col a Motor de entrenamiento (`synop-math`)
 - **Estado**: Conserva activaciones forward en `Tape` para pasadas backward VJP/JVP/IFT/ODE y reserva 1×–2× momentos de optimizador (`AdamW`, `Muon`, `Lion`).
 - **Mutación**: Actualiza pesos particionados (`synop-dist` FSDP2/TP/CP/EP/PP) estrictamente a través de comprobaciones de finitud `VerifiedGrads`.
 - **Entrega**: Publica pesos entrenados en serving activo mediante `WeightHotSwapCoordinator` sin inanición (`WeightSwapReceipt`).

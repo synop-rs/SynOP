@@ -6,7 +6,7 @@
   "group_ko": "2. 0바이트 타입스테이트 및 수치 래치 (synop-compute)",
   "name": "VerifiedGrads",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · affine borrow-checked token",
   "pytorch_equiv": "torch.nn.utils.clip_grad_norm_ (without compile-time proof)",
   "guide_slug": "02-safety-and-numeric-integrity",
@@ -65,7 +65,7 @@
     "cs": "Tensor.ClipAndVerifyGrads(grads, maxNorm)"
   },
   "examples": {
-    "rs": "use synop_autograd::{Optimizer, VerifiedGrads};\nuse synop_dtype::PositiveF32;\n\nfn safe_step(ctx: &synop_compute::ComputeContext, opt: &mut impl Optimizer, params: &mut [&mut synop_compute::DenseTensor], grads: &mut [synop_compute::DenseTensor]) -> synop_compute::ComputeResult<f32> {\n    let max_norm = PositiveF32::ONE;\n    let verified: VerifiedGrads<'_> = VerifiedGrads::clip_and_verify(ctx, grads, max_norm)?;\n    let norm = verified.total_norm().get();\n    opt.step_verified(params, verified)?;\n    Ok(norm)\n}",
+    "rs": "use synop_math::{Optimizer, VerifiedGrads};\nuse synop_dtype::PositiveF32;\n\nfn safe_step(ctx: &synop_compute::ComputeContext, opt: &mut impl Optimizer, params: &mut [&mut synop_compute::DenseTensor], grads: &mut [synop_compute::DenseTensor]) -> synop_compute::ComputeResult<f32> {\n    let max_norm = PositiveF32::ONE;\n    let verified: VerifiedGrads<'_> = VerifiedGrads::clip_and_verify(ctx, grads, max_norm)?;\n    let norm = verified.total_norm().get();\n    opt.step_verified(params, verified)?;\n    Ok(norm)\n}",
     "cpp": "#include \"synop/tensor.hpp\"\n\nauto max_norm = synop::PositiveF32::try_new(1.0f).value();\nauto norm = synop::clip_and_verify_grads(grads, max_norm);",
     "cs": "using SynOP.Core;\nusing SynOP.Safety;\n\nPositiveF32 maxNorm = PositiveF32.TryNew(2.5f).Unwrap();\nfloat norm = Tensor.ClipAndVerifyGrads(grads, maxNorm).Unwrap();"
   },

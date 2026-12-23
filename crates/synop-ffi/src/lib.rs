@@ -940,7 +940,7 @@ pub extern "C" fn synop_clip_and_verify_grads(
             // SAFETY: each element in `ptrs` is a live `SynopTensorHandle` validated non-null above.
             owned.push(unsafe { nn.as_ref().inner.clone() });
         }
-        let verified = synop_autograd::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
+        let verified = synop_math::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
             .map_err(map_compute_err)?;
         let norm = verified.total_norm().get();
         if let Some(on) = NonNull::new(out_total_norm) {

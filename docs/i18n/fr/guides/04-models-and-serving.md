@@ -117,7 +117,7 @@ Au premier rejet $j$, tirez un jeton correctif résiduel depuis $\text{norm}(\ma
 SynOP isole l'état d'entraînement conservant les gradients de l'inférence pure afin que les binaires de serving n'embarquent aucun surcoût d'optimiseur et s'exécutent proprement sur six backends matériels.
 
 :::compare
-@col a Moteur d'entraînement (`synop-autograd`)
+@col a Moteur d'entraînement (`synop-math`)
 - **État** : Conserve les activations forward sur `Tape` pour les passes backward VJP/JVP/IFT/ODE et alloue 1×–2× moments d'optimiseur (`AdamW`, `Muon`, `Lion`).
 - **Mutation** : Met à jour les poids partitionnés (`synop-dist` FSDP2/TP/CP/EP/PP) uniquement après validation de finitude `VerifiedGrads`.
 - **Passation** : Publie les poids entraînés en inférence en direct via `WeightHotSwapCoordinator` sans famine (`WeightSwapReceipt`).

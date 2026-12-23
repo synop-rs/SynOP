@@ -12,7 +12,7 @@
 
 use synop_3d::PointNet2SetAbstraction;
 use synop_audio::{ConformerBlock, FsqQuantizer, LogMelFrontend, ResidualVectorQuantizer};
-use synop_autograd::{Lbfgs, LbfgsConfig, Muon, MuonConfig};
+use synop_math::{Lbfgs, LbfgsConfig, Muon, MuonConfig};
 use synop_compute::{
     bitpacked_spike_matmul, fft_1d, fft_2d, istft, log_semiring_dp_scan, pack_spikes_bitpacked1,
     parallel_associative_scan, parallel_associative_scan_bwd, spectral_conv2d_bwd,
@@ -618,7 +618,7 @@ fn test_muon_live_cuda_gpu_convergence() {
 
 #[test]
 fn test_tape_autograd_special_domains_all_6_ops() {
-    use synop_autograd::Tape;
+    use synop_math::Tape;
     use synop_compute::{AelifParams, HashGridConfig};
 
     let run_tape_suite = |ctx: std::sync::Arc<ComputeContext>, label: &str| {

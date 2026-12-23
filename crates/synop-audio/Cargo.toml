@@ -11,5 +11,5 @@ description = "SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/Sin
 synop-dtype = { path = "../synop-dtype", features = ["std"] }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
-synop-autograd = { path = "../synop-autograd" }
+synop-math = { path = "../synop-math" }
 synop-nn = { path = "../synop-nn" }

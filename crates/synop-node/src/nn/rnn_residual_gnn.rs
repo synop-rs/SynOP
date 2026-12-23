@@ -60,9 +60,9 @@ impl NativeGruCell {
 
 #[napi]
 pub struct NativeLstmTrainOutput {
-    hn: synop_autograd::TrackedTensor,
-    cn: synop_autograd::TrackedTensor,
-    leaves: Vec<synop_autograd::TrackedTensor>,
+    hn: synop_math::TrackedTensor,
+    cn: synop_math::TrackedTensor,
+    leaves: Vec<synop_math::TrackedTensor>,
 }
 
 #[napi]

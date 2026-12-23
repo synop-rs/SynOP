@@ -11,8 +11,8 @@
   "pytorch_equiv": "FloatingPointError / RuntimeError (detect_anomaly)",
   "guide_slug": "02-safety-and-numeric-integrity",
   "summary": {
-    "en": "Leaf `#![no_std]` classification enum distinguishing IEEE-754 `Nan`, `PosInfinity`, and `NegInfinity`, shared by `synop-dtype`, `synop-compute`, `synop-autograd`, and `synop-ffi`.",
-    "ko": "IEEE-754 비유한 값을 `Nan`, `PosInfinity`, `NegInfinity`로 정확히 분류하는 `#![no_std]` 열거형으로, `synop-dtype`, `synop-compute`, `synop-autograd`, `synop-ffi` 전역에서 공유됩니다."
+    "en": "Leaf `#![no_std]` classification enum distinguishing IEEE-754 `Nan`, `PosInfinity`, and `NegInfinity`, shared by `synop-dtype`, `synop-compute`, `synop-math`, and `synop-ffi`.",
+    "ko": "IEEE-754 비유한 값을 `Nan`, `PosInfinity`, `NegInfinity`로 정확히 분류하는 `#![no_std]` 열거형으로, `synop-dtype`, `synop-compute`, `synop-math`, `synop-ffi` 전역에서 공유됩니다."
   },
   "why": {
     "en": "Debugging `NaN` vs `+Inf` overflow vs `-Inf` mask leak requires different fixes (QK-Norm/division check vs FP16 scaling vs `MaskSafe` typing). `NonFiniteError` preserves the exact fault kind from leaf scalar validation up to the C99 ABI.",

@@ -1,4 +1,4 @@
-//! Distributed Autograd Tape Boundaries (`synop-dist` ↔ `synop-autograd::Tape::register_boundary`).
+//! Distributed Autograd Tape Boundaries (`synop-dist` ↔ `synop-math::Tape::register_boundary`).
 //!
 //! Bridges `CollectiveBackend` (`NcclCollectiveBackend` / `InProcessCollectiveBackend`) and
 //! `AnalysisEngine` / `Tape` using the universal `OpRecord::CustomVjp` boundary node:
@@ -9,11 +9,11 @@
 //!   downstream stage's local `Tape` (`GPU k+1`) via a single consuming `CustomVjp` boundary node,
 //!   chaining arbitrarily deep `GPU 0 -> 1 -> ... -> N-1` pipelines with mid-sweep memory release.
 //! - [`sync_grad_maps_all_reduce`]: Synchronizes per-rank [`GradMap`]s produced by
-//!   [`synop_autograd::AnalysisEngine`] across all ranks via `CollectiveBackend::all_reduce`.
+//!   [`synop_math::AnalysisEngine`] across all ranks via `CollectiveBackend::all_reduce`.
 
 use std::sync::{Arc, Barrier, Mutex};
 
-use synop_autograd::{GradMap, GradStore, ParamId, Tape, TrackedTensor};
+use synop_math::{GradMap, GradStore, ParamId, Tape, TrackedTensor};
 use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
 use crate::backend::{CollectiveBackend, ReduceOp};
@@ -246,7 +246,7 @@ pub fn connect_pipeline_stage_p2p(
     )
 }
 
-/// Synchronizes per-rank [`GradMap`]s produced by [`synop_autograd::AnalysisEngine`] across all
+/// Synchronizes per-rank [`GradMap`]s produced by [`synop_math::AnalysisEngine`] across all
 /// ranks via `CollectiveBackend::all_reduce` (e.g. `ReduceOp::Avg` for DDP).
 ///
 /// Enforces identical `ParamId` sets across all ranks before issuing the collective.

@@ -12,7 +12,7 @@ synop-dtype = { path = "../synop-dtype" }
 synop-opschema = { path = "../synop-opschema" }
 synop-compute = { path = "../synop-compute" }
 synop-io = { path = "../synop-io" }
-synop-autograd = { path = "../synop-autograd" }
+synop-math = { path = "../synop-math" }
 synop-nn = { path = "../synop-nn" }
 synop-inspect = { path = "../synop-inspect" }
 synop-model = { path = "../synop-model" }

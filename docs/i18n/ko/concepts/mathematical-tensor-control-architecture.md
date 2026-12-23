@@ -2,8 +2,8 @@
 
 :::tldr
 - **해결하는 문제** | `Tensor`에 `retain_graph`를 억지로 상속시켜 1계 역전파에 갇히는 한계, 수학 영역 간 이름 중복·순환 의존, 유클리드 옵티마이저가 다양체·정의역 제약을 깨뜨리는 문제.
-- **동작 경로** | `Tensor`(`TensorType`) → `compute` → `algebra` → `geometry` → `analysis`(`AnalysisEngine`) → `nn.functional` → `nn.Module` × `TensorController`
-- **핵심 보증** | 단방향 DAG로 영역 충돌을 차단하고, `SpaceSpec`(`Free` / `Projected` / `Intrinsic`)과 `VerifiedGrads`가 신경망 텐서의 수치·기하 불변식을 일괄 통제합니다.
+- **동작 경로** | `Tensor`(`DenseTensor`) → `synop-compute` → `synop-math` (`algebra` → `geometry` → `analysis` · `probability` → `math_hierarchy` → `math_domain`) → `synop-dist` / `synop-nn` (`BoundModule`) → `synop-framework` (`DomainGuardCallback`)
+- **핵심 보증** | 단방향 DAG로 영역 충돌을 차단하고, `MathTensor<S>` · `AnalyticScope` · `MathDomainController` · `VerifiedGrads`가 신경망 텐서의 공리·수치·기하 불변식을 일괄 통제하며, 핵심 공리 41개 정리를 Lean 4(`0 sorry`)로 기계 검증했습니다.
 :::
 
 ---
@@ -26,18 +26,38 @@ SynOP은 공개 체계를 **`Tensor`(연산 충돌을 중재하는 최상위 추
 
 ```mermaid
 flowchart TD
-    T["Layer 0: Tensor (다차원 배열 · TensorType)<br/>compute (원자적 배열 커널)"]
-    A["Layer 1: algebra<br/>PrimeField GF(p) · ModRing · SO(3) · SE(3) · AlgebraEngine"]
-    G["Layer 2: geometry<br/>MetricTensor · Christoffel · Ricci/Scalar 곡률 · Wedge · Manifold"]
-    AN["Layer 3: analysis<br/>Domain(Set) · Norm · Measure · AnalysisEngine (VJP/JVP/적분/ODE/해법기)"]
-    NN["Layer 4: nn.functional (compute 승계) → nn.Module<br/>Parameter.space (SpaceSpec) × TensorController"]
+    L0["L0/L1: synop-dtype · synop-compute (순수 DenseTensor · 멀티-DType · MutKey)"]
+    A["Branch 1: synop-math::algebra/<br/>finite_field (GF(p)/ModRing/CRT) · lie_groups (SO3/SE3) · linear (Cholesky/LU/QR/Eigen)"]
+    G["Branch 2: synop-math::geometry/<br/>metric (Signature/PD) · exterior (Wedge/Hodge) · curvature (Riemann/Ricci/Sectional) · manifolds (Sphere/Simplex/Birkhoff/PoincareBall/Stiefel)"]
+    AN["Branch 3: synop-math::analysis/<br/>domain · norms · measure · pde_ops (Grad/Jac/Hess/Curl) · solvers (Adaptive Simpson/Secant/Bisection) · Tape/Differential"]
+    PR["Branch 4: synop-math::probability/<br/>distributions (Categorical/Normal/Dirichlet · ln_gamma/digamma/erf) · information (KL/JS/Wasserstein1D/MI) · ProbabilityEngine"]
+    H["math_hierarchy/<br/>MathSpace (Algebraic/Metric/Riemannian/Measure/Probability) · MathEngine (5개 브랜치 완결) · MathBridge (SO3 Exp / KernelLift / Fourier)"]
+    D["math_domain/<br/>MathTensor&lt;S&gt; · AnalyticScope · MathDomainController"]
+    UP["상위 레이어 연결<br/>L1.5 synop-dist (DistributedTensorController) · L4 synop-nn (BoundModule) · L6 synop-framework (DomainGuardCallback)"]
 
-    T --> A --> G --> AN --> NN
+    L0 --> A & G & AN & PR
+    A -->|"Cholesky / Eigen / Householder QR"| G
+    G -->|"Manifold / Simplex Duchi"| AN
+    A & G & AN & PR --> H --> D --> UP
 ```
 
 ---
 
-## 2. 영역 간 4대 충돌 방지 규칙
+## 2. `synop-math` 내부 모듈 구조 및 런타임 4대 결합 통로
+
+Layer 3 크레이트 **`synop-math`**(`#![forbid(unsafe_code)]`, 외부 수학 크레이트 0개)는 순수 `DenseTensor` 위에 수학 영역을 엄밀히 분리하되, 런타임에서는 아래 **4개의 명시적 통로**로만 상호작용합니다.
+
+1. **수직 도구 호출 (`geometry → algebra`, `analysis → geometry`)**: `MetricTensor`의 양정치성·민코프스키 부호수 판정은 `algebra::linear`의 Cholesky/Jacobi Eigen을, `StiefelManifold` 직교 사영은 `householder_qr`을 직접 호출합니다.
+2. **교차 영역 브리지 (`MathBridge<Src, Dst>` + `MathTensor::lift_via`)**: 서로 다른 수학 영역 간 이동은 상속 트리를 섞지 않고 `So3ExpBridge`($\mathfrak{so}(3) \to SO(3)$), `FourierBridge`(Parseval 에너지 보존 유니타리 DFT/IDFT), `KernelLiftBridge`(Theta-Lift형 적분 커널)를 통해 출발·도착 공리를 함께 검증하며 수행합니다.
+3. **해석학 스코프 × 기하 업데이트 루프 (`AnalyticScope` ↔ `RiemannianSpace`)**: 일반 `DenseTensor` 밖에서는 `Differential`이 꺼져 있으며, `AnalyticScope` 안에서만 VJP/JVP/$k$차 도함수가 활성화됩니다. 이산 대수(`MathBranch::Algebra`)는 `AnalyticScope` 진입 시 즉시 차단되며, 연속 다양체 텐서는 추출된 `Differential`을 `riemannian_step_from_diff`로 넘겨 다양체 위에서 갱신됩니다.
+4. **이기종 다중 공간 제어 (`MathDomainController` → L1.5 / L4 / L6)**:
+   - **L1.5 (`synop-dist`)**: `ShardedParamSpec::with_riemannian`으로 `PoincareBall`·`StiefelManifold` 등 모든 `RiemannianSpace`를 멀티-GPU 샤드 단위로 감사·복구합니다.
+   - **L4 (`synop-nn`)**: `Module::default_domain_specs`로 레이어별 공간 계약을 재귀 수집하고, `BoundModule::train_step_riemannian`으로 매 스텝 리만 업데이트와 사후 공리 감사를 완결합니다.
+   - **L6 (`synop-framework`)**: `DomainGuardCallback`이 학습 루프 `StepEnd`마다 `DomainAuditReport`를 검사해 자동 사영 복구 또는 복구 불가 시 조기 중단(`StopTraining`)을 실행합니다.
+
+---
+
+## 3. 영역 간 4대 충돌 방지 규칙
 
 | 충돌 지점 | SynOP의 해결 규칙 |
 | :--- | :--- |
@@ -48,23 +68,33 @@ flowchart TD
 
 ---
 
-## 3. 두 엔진의 직교 역할 (`AlgebraEngine` × `AnalysisEngine`)
+## 4. 5대 수학 엔진 체계 (`MathEngine`)
 
-- **`AlgebraEngine` (실행 전 — 구조 · 합성 · 대칭)**:
-  - `MorphismSpec` 합성 호환성 검증(`verify_composition`)
-  - 연속 `SO(3)`/`SE(3)` 체인 및 연속 `nn.Linear` 아핀 폴딩(`fold_sequential_linears`)
-  - 군 등변성 검증(`check_so3_equivariance`)
-- **`AnalysisEngine` (실행 중 — 미적분 · 수치 · 공간 갱신)**:
-  - VJP / JVP / $k$차 도함수, Gauss-Legendre·Simpson·MonteCarlo 적분, RK4 ODE, 라플라시안·발산, Banach 부동점·Newton 해법기
-  - `VerifiedGrads` 단일 패스 유한성 차단 + `SpaceSpec` 기반 Space-Aware 옵티마이저 스텝
-- **`TensorController` (실시간 감시 · 개입)**:
-  - `audit()`로 모델 전체 파라미터의 유한성·노름·`SpaceSpec` 이탈을 점검하고, `enforce_spaces()` / `controlled_step()`으로 자동 복구합니다.
+- **`AlgebraEngine` (`Algebra`, `supports_differential = false`)**: `MorphismSpec` 합성 호환성 검증, `SO(3)`/`SE(3)`·선형층 아핀 폴딩, 군 등변성 검증
+- **`GeometryEngine` (`Geometry`, `supports_differential = false`)**: 리만·리치·단면 곡률 계산 및 다양체(`Sphere`, `Simplex`, `Birkhoff`, `PoincareBall`, `StiefelManifold`) 사영
+- **`AnalysisEngine` (`Analysis`, `supports_differential = true`)**: `AnalyticScope` 기반 VJP/JVP/$k$차 도함수(`Differential`), 적응형 Simpson·Gauss-Legendre·MonteCarlo 적분, RK4 ODE, 4차 중앙차분 `gradient_fd`/`jacobian_fd`/`hessian_fd`/`curl_3d`, `VerifiedGrads` 단일 패스 유한성 차단
+- **`ProbabilityEngine` (`Probability`, `supports_differential = false`)**: `Categorical`/`Normal`/`Dirichlet` 분포, 고정밀 `ln_gamma`/`digamma`/`erf_f64`, KL/JS/1D Wasserstein/상호정보량 및 배치 `DenseTensor` 로짓 엔트로피·KL·JS 계산
+- **`OptimizationEngine` (`Optimization`, `supports_differential = false`)**: 리만 경사 스텝 및 12종 퓨즈드 옵티마이저 오케스트레이션
 
 ---
 
-## 4. 6개 호스트 언어 동일 지원
+## 5. Lean 4 형식 검증 (`verification/math_domains/`, 41개 정리 · `0 sorry`)
 
-핵심 대수·기하·해석 연산은 Rust 코어(`synop-autograd`, `#![forbid(unsafe_code)]`)를 단일 소스로 하여 Python(PyO3), C99 ABI(`synop-ffi`, 17개 신규 심볼), TypeScript(Node-API v9), C++20(`math_engines.hpp`), C#/.NET/Unity(`MathEngines.cs`), Java 23 Panama FFM(`NativeMathEngines.java`)에 일관되게 노출됩니다.
+핵심 수학 공리와 도메인 제어 불변량은 **Lean 4 v4.33.1**로 기계 검증되었습니다(`0 sorry`, `0 custom axiom`):
+
+| 검증 파일 | 검증 범위 | 정리 수 |
+| :--- | :--- | :---: |
+| `AlgebraProofs.lean` | $\mathbb{Z}/m\mathbb{Z}$ 가환환·역원, CRT 유일성, $\mathfrak{so}(3)$ `hat` 반대칭성·고정축 | 9 |
+| `GeometryProofs.lean` | 외적 반대칭·교대성, 3D 호지 쌍대 $\star(u \wedge v) = u \times v$ 및 직교성, 4-인덱스 리만 곡률 반대칭성, 구면 접공간 직교성 | 7 |
+| `AnalysisProofs.lean` | 구간 사영 소속·멱등성, $L_1$ 거리 공간 공리(삼각부등식), 이차함수 1·2차 중앙차분 정확성 | 10 |
+| `ProbabilityProofs.lean` | 확률 심플렉스 단순 덧셈 공리 위반(`raw_add_violates_simplex`), 볼록 결합 닫힘, JS 대칭성·KL/JS 비음성 | 7 |
+| `MathDomainProofs.lean` | 단방향 DAG 비순환성(`architecture_dag_acyclic`), `Geometry`의 `Analysis` 비의존성, 대수 영역 미분 차단, `MathTensor`/`MathBridge` 공리 보존 | 8 |
+
+---
+
+## 6. 6개 호스트 언어 동일 지원
+
+핵심 대수·기하·해석 연산은 Rust 코어(`synop-math`, `#![forbid(unsafe_code)]`)를 단일 소스로 하여 Python(PyO3), C99 ABI(`synop-ffi`, 17개 신규 심볼), TypeScript(Node-API v9), C++20(`math_engines.hpp`), C#/.NET/Unity(`MathEngines.cs`), Java 23 Panama FFM(`NativeMathEngines.java`)에 일관되게 노출됩니다.
 
 ---
 

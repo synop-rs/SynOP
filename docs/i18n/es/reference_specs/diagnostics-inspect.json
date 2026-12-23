@@ -53,7 +53,7 @@
     "params": [
       "Sobremuestreo de subespacio y pasos de iteración de potencia reenviados a `RandomizedSpectralEngine`.",
       "Número de sondas de traza de Hutchinson y semilla RNG determinista.",
-      "Operador Hessiano simétrico sin matrices (p. ej., `DenseLinearOperator` o `synop_autograd::HvpLinearOperator`).",
+      "Operador Hessiano simétrico sin matrices (p. ej., `DenseLinearOperator` o `synop_math::HvpLinearOperator`).",
       "Número de valores propios principales solicitados a `randomized_eigh`."
     ],
     "returns": "Devuelve `top_eigenvalues: Vec<f64>`, `sharpness_lambda_max: f64`, `hutchinson_trace: f64` y `negative_curvature_count: usize` (`lambda < -1e-6`).",

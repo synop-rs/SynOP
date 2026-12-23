@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "ForwardDualGuard / DualTensor",
   "kind": "struct",
-  "module": "synop_autograd::forward_dual",
+  "module": "synop_math::forward_dual",
   "safety": "#![forbid(unsafe_code)] · 12B repr(C) align(4) !Send + !Sync",
   "pytorch_equiv": "torch.autograd.forward_ad.dual_level / make_dual",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -60,7 +60,7 @@
     "cpp": "auto res = synop::autograd::jvp(fn, x, v);"
   },
   "examples": {
-    "rs": "use synop_autograd::{ForwardDualGuard, jvp};\nuse synop_compute::DenseTensor;\n\nlet x = DenseTensor::from_f32_slice(&ctx, &[2], &[0.0, 1.0])?;\nlet v = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 1.0])?;\nlet (primal, tangent) = jvp(&ctx, x, v, |ctx, d| d.sin(ctx))?;\nlet _g = ForwardDualGuard::enter()?; // auto-popped on drop",
+    "rs": "use synop_math::{ForwardDualGuard, jvp};\nuse synop_compute::DenseTensor;\n\nlet x = DenseTensor::from_f32_slice(&ctx, &[2], &[0.0, 1.0])?;\nlet v = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 1.0])?;\nlet (primal, tangent) = jvp(&ctx, x, v, |ctx, d| d.sin(ctx))?;\nlet _g = ForwardDualGuard::enter()?; // auto-popped on drop",
     "ts": "import { ForwardDualGuard, jvp, Tensor } from \"synop\";\nconsole.log(ForwardDualGuard.maxNestingDepth()); // 32\nconst x = Tensor.fromList([0, 1], [2]);\nconst v = Tensor.fromList([1, 1], [2]);\nconst { primal, tangent } = jvp((d) => d.sin(), x, v);"
   },
   "compare": {

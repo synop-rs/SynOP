@@ -38,8 +38,8 @@
       "name": "hessian_op",
       "type": "&dyn LinearOperator",
       "default": "required",
-      "desc_en": "Symmetric matrix-free Hessian operator (e.g., `DenseLinearOperator` or `synop_autograd::HvpLinearOperator`).",
-      "desc_ko": "대칭 행렬 없는 Hessian 연산자입니다(예: `DenseLinearOperator` 또는 `synop_autograd::HvpLinearOperator`)."
+      "desc_en": "Symmetric matrix-free Hessian operator (e.g., `DenseLinearOperator` or `synop_math::HvpLinearOperator`).",
+      "desc_ko": "대칭 행렬 없는 Hessian 연산자입니다(예: `DenseLinearOperator` 또는 `synop_math::HvpLinearOperator`)."
     },
     {
       "name": "top_k",

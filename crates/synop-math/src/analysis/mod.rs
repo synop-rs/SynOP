@@ -1,0 +1,40 @@
+//! Layer 3 Mathematical Analysis module for [`crate::engine::AnalysisEngine`].
+//!
+//! Organized by mathematical concept:
+//! - [`domain`]: `Domain` (`Interval`, `Box`, `Ball`, `Simplex`, `PositiveCone`) and `SpaceSpec`
+//! - [`norms`]: `NormKind`, `vector_norm`, `vector_distance`, `lp_norm`, `inner_product_f64`, `cosine_similarity_f64`
+//! - [`measure`]: `Measure`, `AnalysisEngine::expectation`, `AnalysisEngine::monte_carlo_integrate`
+//! - [`pde_ops`]: `gradient_fd`, `jacobian_fd`, `hessian_fd`, `curl_3d`, `laplacian_fd`, `divergence_fd`
+//! - [`solvers`]: `fixed_point`, `newton_1d`, `bisection_1d`, `secant_1d`, `adaptive_simpson_1d`
+//!
+//! Re-exports [`crate::geometry::Manifold`] for seamless backward compatibility.
+
+pub mod domain;
+pub mod measure;
+pub mod norms;
+pub mod pde_ops;
+pub mod solvers;
+
+pub use crate::geometry::Manifold;
+pub use domain::{Domain, SpaceSpec};
+pub use measure::Measure;
+pub use norms::{NormKind, cosine_similarity_f64, inner_product_f64, lp_norm, vector_distance, vector_norm};
+pub use pde_ops::{curl_3d, gradient_fd, hessian_fd, jacobian_fd};
+pub use solvers::{adaptive_simpson_1d, bisection_1d, secant_1d};
+
+use synop_compute::{ComputeError, ComputeResult};
+use synop_dtype::NonFiniteError;
+
+pub(crate) fn check_finite_f64(v: f64, op: &'static str, index: usize) -> ComputeResult<f64> {
+    if let Some(kind) = NonFiniteError::classify_f64(v) {
+        return Err(ComputeError::NonFinite { op, index, kind });
+    }
+    Ok(v)
+}
+
+pub(crate) fn check_finite_slice_f64(xs: &[f64], op: &'static str) -> ComputeResult<()> {
+    for (i, &v) in xs.iter().enumerate() {
+        check_finite_f64(v, op, i)?;
+    }
+    Ok(())
+}

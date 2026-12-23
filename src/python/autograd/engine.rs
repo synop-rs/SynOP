@@ -1,11 +1,11 @@
-//! PyO3 bindings for `synop_autograd::AnalysisEngine`, `GradPolicy`, `ParamId`, `GradMap`,
+//! PyO3 bindings for `synop_math::AnalysisEngine`, `GradPolicy`, `ParamId`, `GradMap`,
 //! and numerical quadrature rules.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use synop_autograd::{
+use synop_math::{
     AnalysisEngine, ClipPolicy, GradMap, GradMode, GradPolicy, NodeId, NonFinitePolicy, ParamId,
     QuadratureRule, VerifiedGrads, quadrature_nodes_weights as rust_quadrature_nodes_weights,
 };

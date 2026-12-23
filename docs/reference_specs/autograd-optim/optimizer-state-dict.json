@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "OptimizerStateDict",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.Optimizer.state_dict / load_state_dict",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -55,8 +55,8 @@
     }
   ],
   "internals": {
-    "en": "Current persistence coverage in `crates/synop-autograd/src/optim.rs`: `AdamW` saves `p{i}.m`, `p{i}.v`, and `p{i}.v_max` (when `amsgrad = true`). `Adam` saves `p{i}.m` and `p{i}.v` (not `v_max`). `Sgd` saves `p{i}.vel`. `Rmsprop` saves `p{i}.v` (not `buf`/`g_avg`). `Adagrad` saves `p{i}.ss`. `Adadelta`, `NAdam`, `RAdam`, `Lion`, and `Adafactor` currently persist only `optimizer_type` and `step_count` with an empty `tensors` map. `Muon` and `Lbfgs` do not implement `Optimizer`.",
-    "ko": "`crates/synop-autograd/src/optim.rs`의 현재 저장 범위는 다음과 같습니다. `AdamW`는 `p{i}.m`, `p{i}.v`, 및 AMSGrad 활성 시 `p{i}.v_max`를 저장합니다. `Adam`은 `p{i}.m`/`p{i}.v`(`v_max` 제외), `Sgd`는 `p{i}.vel`, `Rmsprop`은 `p{i}.v`(`buf`/`g_avg` 제외), `Adagrad`는 `p{i}.ss`를 저장합니다. `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`는 현재 `optimizer_type`과 `step_count`만 저장하고 `tensors`는 비워 둡니다. `Muon`과 `Lbfgs`는 `Optimizer` 트레이트를 구현하지 않습니다."
+    "en": "Current persistence coverage in `crates/synop-math/src/optim.rs`: `AdamW` saves `p{i}.m`, `p{i}.v`, and `p{i}.v_max` (when `amsgrad = true`). `Adam` saves `p{i}.m` and `p{i}.v` (not `v_max`). `Sgd` saves `p{i}.vel`. `Rmsprop` saves `p{i}.v` (not `buf`/`g_avg`). `Adagrad` saves `p{i}.ss`. `Adadelta`, `NAdam`, `RAdam`, `Lion`, and `Adafactor` currently persist only `optimizer_type` and `step_count` with an empty `tensors` map. `Muon` and `Lbfgs` do not implement `Optimizer`.",
+    "ko": "`crates/synop-math/src/optim.rs`의 현재 저장 범위는 다음과 같습니다. `AdamW`는 `p{i}.m`, `p{i}.v`, 및 AMSGrad 활성 시 `p{i}.v_max`를 저장합니다. `Adam`은 `p{i}.m`/`p{i}.v`(`v_max` 제외), `Sgd`는 `p{i}.vel`, `Rmsprop`은 `p{i}.v`(`buf`/`g_avg` 제외), `Adagrad`는 `p{i}.ss`를 저장합니다. `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`는 현재 `optimizer_type`과 `step_count`만 저장하고 `tensors`는 비워 둡니다. `Muon`과 `Lbfgs`는 `Optimizer` 트레이트를 구현하지 않습니다."
   },
   "formula": "",
   "diagram": "",
@@ -67,7 +67,7 @@
     "cpp": "auto sd = synop::autograd::OptimizerStateDict::create(\"AdamW\", 0).value();"
   },
   "examples": {
-    "rs": "use synop_autograd::{AdamW, AdamWConfig, Optimizer};\n\nlet sd = opt.state_dict()?;\nassert_eq!(sd.optimizer_type, \"AdamW\");\nlet mut opt2 = AdamW::new(ctx, &[&w], AdamWConfig::default())?;\nopt2.load_state_dict(&sd)?;",
+    "rs": "use synop_math::{AdamW, AdamWConfig, Optimizer};\n\nlet sd = opt.state_dict()?;\nassert_eq!(sd.optimizer_type, \"AdamW\");\nlet mut opt2 = AdamW::new(ctx, &[&w], AdamWConfig::default())?;\nopt2.load_state_dict(&sd)?;",
     "ts": "const sd = opt.stateDict();\nconsole.log(sd.optimizerType, sd.stepCount, sd.tensorKeys());\nopt2.loadStateDict(sd);"
   },
   "compare": {

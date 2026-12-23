@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{
+use synop_math::{
     Adadelta, AdadeltaConfig, Adafactor, AdafactorConfig, Adagrad, AdagradConfig, Adam, AdamConfig,
     AdamW, AdamWConfig, CosineAnnealingWarmRestarts, CosineWarmupScheduler, ExponentialLR,
     GradScaler, LinearLR, Lion, LionConfig, LrScheduler, MultiStepLR, NAdam, NAdamConfig,

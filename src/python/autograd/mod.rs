@@ -1,4 +1,4 @@
-//! Layer 3a (`synop-autograd`) PyO3 bindings exposed as `synop._core.autograd`:
+//! Layer 3a (`synop-math`) PyO3 bindings exposed as `synop._core.autograd`:
 //! - Reverse-mode `Tape`, `TrackedTensor`, `GradStore` (elementwise, norm, conv, pool, SDPA, SNN, SSM, losses)
 //! - Complete 12-Optimizer Suite (`AdamW`, `Adam`, `Sgd`, `Rmsprop`, `Adagrad`, `Adadelta`,
 //!   `NAdam`, `RAdam`, `Lion`, `Adafactor`, `Muon` + `muon_newton_schulz_5`, `Lbfgs`)
@@ -18,7 +18,7 @@ mod tape;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
-use synop_autograd::Optimizer;
+use synop_math::Optimizer;
 use synop_compute::{ComputeError, DenseTensor, LossReduction};
 
 use super::PyTensor;

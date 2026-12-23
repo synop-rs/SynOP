@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use synop_autograd::{AnalysisEngine, GradStore, ParamId, Tape};
+use synop_math::{AnalysisEngine, GradStore, ParamId, Tape};
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dist::{
     CollectiveBackend, InProcessCollectiveBackend, ReduceOp, all_reduce_on_tapes,

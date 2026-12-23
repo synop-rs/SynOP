@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{AdamW, AdamWConfig, Tape};
+use synop_math::{AdamW, AdamWConfig, Tape};
 use synop_compute::{
     ComputeContext, DenseTensor, InterpolateMode, PadMode, interpolate_2d, pad_2d,
 };

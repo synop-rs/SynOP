@@ -117,7 +117,7 @@ $$
 SynOP 将保留梯度的训练态与纯推理态严格隔离，使推理二进制零优化器负担并平滑路由至六种硬件后端。
 
 :::compare
-@col a 训练引擎（`synop-autograd`）
+@col a 训练引擎（`synop-math`）
 - **状态管理**：在 `Tape` 上保留前向激活以支持 VJP/JVP/IFT/ODE 反向传播，并分配 1×–2× 优化器动量（`AdamW`、`Muon`、`Lion`）。
 - **权重变更**：严格经由 `VerifiedGrads` 有限性校验更新分片权重（`synop-dist` FSDP2/TP/CP/EP/PP）。
 - **服务交接**：通过无饥饿 `WeightHotSwapCoordinator`（`WeightSwapReceipt`）将新权重热发布到在线推理服务。

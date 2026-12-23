@@ -1,4 +1,4 @@
-//! Layer 3a (`synop-autograd`) Node-API v9 bindings:
+//! Layer 3a (`synop-math`) Node-API v9 bindings:
 //! - Reverse-mode `NativeTape`, `NativeTrackedTensor`, `NativeGradStore`
 //! - Complete 12-Optimizer Suite (`NativeAdamW`, `NativeAdam`, `NativeSgd`, `NativeRmsprop`,
 //!   `NativeAdagrad`, `NativeAdadelta`, `NativeNAdam`, `NativeRAdam`, `NativeLion`,

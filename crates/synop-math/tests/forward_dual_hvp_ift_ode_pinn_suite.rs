@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{
+use synop_math::{
     jvp, kth_directional_derivative, pinn_pde_derivatives, DualTensor, ForwardDualGuard,
     HvpLinearOperator, ImplicitIftSolver, NeuralOdeAdjoint,
 };

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_autograd::{
+use synop_math::{
     Adadelta, AdadeltaConfig, Adagrad, AdagradConfig, Adam, AdamConfig, AdamW, AdamWConfig,
     Optimizer, OptimizerStateDict, ParamGroup, Rmsprop, RmspropConfig, Sgd, SgdConfig,
 };
@@ -15,7 +15,7 @@ use super::common::{optimizer_load_state_dict, optimizer_state_dict, step_optimi
 // ParamGroup, OptimizerStateDict & Complete 12-Optimizer Suite
 // ============================================================================
 
-/// Per-parameter-group LR / weight-decay specification (`synop_autograd::ParamGroup`).
+/// Per-parameter-group LR / weight-decay specification (`synop_math::ParamGroup`).
 #[napi]
 pub struct NativeParamGroup {
     pub(crate) inner: ParamGroup,
@@ -57,7 +57,7 @@ pub struct OptimizerStateTensorEntry {
     pub values: Float32Array,
 }
 
-/// Serializable optimizer state dictionary (`synop_autograd::OptimizerStateDict`).
+/// Serializable optimizer state dictionary (`synop_math::OptimizerStateDict`).
 #[napi]
 pub struct NativeOptimizerStateDict {
     pub(crate) inner: OptimizerStateDict,

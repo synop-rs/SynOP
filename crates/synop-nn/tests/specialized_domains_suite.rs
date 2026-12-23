@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{AdamW, AdamWConfig, Tape};
+use synop_math::{AdamW, AdamWConfig, Tape};
 use synop_compute::{
     ComputeContext, DenseTensor, VoxelRulebook, conv3d, conv3d_bwd, conv_transpose2d,
     ctc_loss_fwd_bwd, deform_conv2d, e3_cg_tp, mse_loss_fwd_bwd, sparse_conv3d_rulebook,
@@ -562,7 +562,7 @@ fn test_live_lstm_ssm_ctc_speech_and_triplet_metric_training_cpu_vs_gpu() {
             let nl = tape.leaf(n_in.clone(), false);
             let w = tape.leaf(enc.weight.clone(), true);
             let b = tape.leaf(enc.bias.as_ref().unwrap().clone(), true);
-            let enc_fn = |tape: &mut Tape, x: &synop_autograd::TrackedTensor| {
+            let enc_fn = |tape: &mut Tape, x: &synop_math::TrackedTensor| {
                 let m = tape.matmul(x, &w, true).unwrap();
                 let mb = tape.add_bias(&m, &b, 1).unwrap();
                 tape.relu(&mb).unwrap()

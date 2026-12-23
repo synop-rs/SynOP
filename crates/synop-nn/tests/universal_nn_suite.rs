@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{AdamW, AdamWConfig, Sgd, SgdConfig, Tape};
+use synop_math::{AdamW, AdamWConfig, Sgd, SgdConfig, Tape};
 use synop_compute::{
     ActivationOp, ComputeContext, DenseTensor, activation, adaptive_avg_pool2d, avg_pool2d,
     batchnorm2d, bce_with_logits_fwd_bwd, conv1d, conv2d, dropout, gcn_aggregate, groupnorm,
@@ -576,7 +576,7 @@ fn test_moe_gcn_snn_and_cross_attention_cpu_and_gpu() {
             let mut leaves = Vec::new();
             let cur = snn_in.forward_train(&mut tape, &xl, &mut leaves).unwrap();
             let mut v = tape.leaf(v0.clone(), false);
-            let mut spike_sum: Option<synop_autograd::TrackedTensor> = None;
+            let mut spike_sum: Option<synop_math::TrackedTensor> = None;
             for _t in 0..4 {
                 let (s, vn) = lif.step_train(&mut tape, &cur, &v).unwrap();
                 v = vn;

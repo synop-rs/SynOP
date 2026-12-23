@@ -17,7 +17,7 @@ Unity 환경은 일반 .NET 서버 앱과 달리 **4가지 엄격한 제약**을
    - 데스크톱/서버/Android (`Windows x64`, `Linux x64/arm64`, `macOS arm64/x64`, `Android arm64`): `DllImport("synop_ffi")` → `Plugins/<Platform>/`의 `synop_ffi.dll` / `libsynop_ffi.so` / `libsynop_ffi.dylib`.
    - Unity **iOS / tvOS / visionOS / WebGL**: IL2CPP AOT 정적 링크 필수 → `#if (UNITY_IOS || UNITY_TVOS || UNITY_VISIONOS || UNITY_WEBGL) && !UNITY_EDITOR` 분기에서 `const string NativeLib = "__Internal";`로 `libsynop_ffi.a`와 직접 링크한다.
 3. **IL2CPP AOT 안전 역방향 콜백 (Reverse P/Invoke)**
-   - `synop-autograd`(JVP/L-BFGS/IFT/Neural ODE)와 `synop-framework::rl`(`CompositeReward`/`SyncVecEnv`/20종 라이브 RL 트레이너 전체: `Grpo`/`Ppo`/`Dpo`/`Sft`/`Opd`/`Reward`/`EnvPpo`/`Sac`/`Dqn`/`Dreamer`/`FlowGrpo`/`DiffusionDpo`/`Refl`/`VideoGrpo`/`SelfForcingVideo`/`AudioLmGrpo`/`AudioLmDpo`/`AudioLmOpd`/`Dmd`/`Scm`)은 C99 함수 포인터 + `void* user_data` + `SynopRlDropFn`으로 설계되어 있다.
+   - `synop-math`(JVP/L-BFGS/IFT/Neural ODE)와 `synop-framework::rl`(`CompositeReward`/`SyncVecEnv`/20종 라이브 RL 트레이너 전체: `Grpo`/`Ppo`/`Dpo`/`Sft`/`Opd`/`Reward`/`EnvPpo`/`Sac`/`Dqn`/`Dreamer`/`FlowGrpo`/`DiffusionDpo`/`Refl`/`VideoGrpo`/`SelfForcingVideo`/`AudioLmGrpo`/`AudioLmDpo`/`AudioLmOpd`/`Dmd`/`Scm`)은 C99 함수 포인터 + `void* user_data` + `SynopRlDropFn`으로 설계되어 있다.
    - Unity IL2CPP AOT는 인스턴스 델리게이트나 클로저 캡처 람다를 네이티브 함수 포인터로 직접 마샬링할 수 없다.
    - 따라서 모든 C#→Rust 콜백은 **정적 트램펄린 메서드**(`[AOT.MonoPInvokeCallback(typeof(...))]` under `#if UNITY_5_3_OR_NEWER`, `[UnmanagedCallersOnly]` under `.NET 8+`)로 고정하고, 관리 객체/람다는 `GCHandle.Alloc(state)`로 생성한 `IntPtr userData`로 전달하며, `SynopRlDropFn` 정적 트램펄린이 `GCHandle.FromIntPtr(userData).Free()`를 호출해 누수 없이 해제한다.
 4. **프레임 루프 Zero-GC Allocation (`Update` / `FixedUpdate` / 실시간 RL)**

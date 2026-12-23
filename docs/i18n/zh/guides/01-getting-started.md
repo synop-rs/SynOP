@@ -76,7 +76,7 @@ FP8/GGUF 量化、BLIS GEMM、自动微分、神经网络层、推理服务、�
 | **Layer 2** | `synop-tensor` | 独立矩阵数学、einsum、缩放/分组 BLAS、精确/迭代/随机线性代数（cuSOLVER + CPU）、稀疏 CSR/COO 与空间 kNN | 在不引入神经网络依赖的情况下执行数值线性代数或稀疏/空间算子 |
 | **Layer 2** | `synop-graph` | 静态 SSA Graph IR、编译 Pass（DCE/CSE/融合）、静态内存规划器与 CUDA Graph 捕获/重放 | 编译静态执行图或降低内核启动开销 |
 | **Layer 2** | `synop-io` | 零依赖 Safetensors v1 与 GGUF v3 检查点读写器 | 加载 HuggingFace `.safetensors` 或量化 `.gguf` 权重 |
-| **Layer 3a** | `synop-autograd` | 反向模式 Tape/VJP 引擎、10 种融合优化器（`AdamW`、`Lion`、`Adafactor` 等）、`VerifiedGrads<'a>` 与 `GradScaler` | 编写自定义反向传播、优化器或混合精度训练循环 |
+| **Layer 3a** | `synop-math` | 反向模式 Tape/VJP 引擎、10 种融合优化器（`AdamW`、`Lion`、`Adafactor` 等）、`VerifiedGrads<'a>` 与 `GradScaler` | 编写自定义反向传播、优化器或混合精度训练循环 |
 | **Layer 3a** | `synop-nn` | 核心层（`Linear`、`RmsNorm`、`Embedding`、`Conv`）、KV-cache、`LlamaForCausalLM`、MoE、SSM、DiT、DLM 与投机草稿器 | 构建模型架构或训练神经网络模块 |
 | **Layer 3a** | `synop-vision` | `RoIAlign`、`GridSample`、NMS、GIoU、Swin 窗口、Mixup/CutMix 与 ConvNeXt/Swin/ViT/MBConv/FPN 骨干网络 | 计算机视觉预处理、检测或骨干模型 |
 | **Layer 3a** | `synop-audio` | STFT、Mel、MFCC、Griffin-Lim、SincResample、SpecAugment 与 Conformer/RNN-T/RVQ/FSQ 语音模块 | 音频 DSP 前端或语音/声学建模 |
@@ -206,7 +206,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 
 提交 PR 或发布版本前，按需执行对应的工作区门禁。
 
-- [ ] **Rust 核心与安全**：`CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd`
+- [ ] **Rust 核心与安全**：`CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math`
 - [ ] **诊断与转译器**：`CUDA_VISIBLE_DEVICES= RUSTFLAGS="-D warnings" cargo test -p synop-inspect -p synop-translate`
 - [ ] **SSOT 6 语言代码生成**：`CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
 - [ ] **Python 测试套件**：`CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv && CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/`

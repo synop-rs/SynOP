@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use synop_autograd::{AdamW, AdamWConfig, Tape};
+use synop_math::{AdamW, AdamWConfig, Tape};
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_hal::CudaDevice;
 

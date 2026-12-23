@@ -1,5 +1,5 @@
 use core::ptr::NonNull;
-use synop_autograd::{
+use synop_math::{
     CosineAnnealingWarmRestarts, CosineWarmupScheduler, ExponentialLR, GradAccumulator,
     GradScaler, LinearLR, LrScheduler, MultiStepLR, OneCycleLR, PolynomialLR, ReduceLROnPlateau,
     StepLR, VerifiedGrads, clip_grad_norm_ as rust_clip_grad_norm,
@@ -23,7 +23,7 @@ use super::types::{
 
 /// Clips global L2 gradient norm in-place over `grads[0..count]` (`clip_grad_norm_`).
 #[no_mangle]
-pub extern "C" fn synop_autograd_clip_grad_norm(
+pub extern "C" fn synop_math_clip_grad_norm(
     grads: *const *mut SynopTensorHandle,
     count: usize,
     max_norm: f32,
@@ -46,7 +46,7 @@ pub extern "C" fn synop_autograd_clip_grad_norm(
 
 /// Fused single-pass finite verification + global L2 norm computation (`VerifiedGrads::verify`).
 #[no_mangle]
-pub extern "C" fn synop_autograd_verify_grads(
+pub extern "C" fn synop_math_verify_grads(
     grads: *const *const SynopTensorHandle,
     count: usize,
     out_total_norm: *mut f32,
@@ -67,7 +67,7 @@ pub extern "C" fn synop_autograd_verify_grads(
 
 /// Creates a `SynopGradScalerHandle`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_scaler_new(
+pub extern "C" fn synop_math_grad_scaler_new(
     init_scale: f32,
     growth_factor: f32,
     backoff_factor: f32,
@@ -88,7 +88,7 @@ pub extern "C" fn synop_autograd_grad_scaler_new(
 
 /// Frees a `SynopGradScalerHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_scaler_free(handle: *mut SynopGradScalerHandle) {
+pub extern "C" fn synop_math_grad_scaler_free(handle: *mut SynopGradScalerHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopGradScalerHandle::into_raw`.
         unsafe {
@@ -98,7 +98,7 @@ pub extern "C" fn synop_autograd_grad_scaler_free(handle: *mut SynopGradScalerHa
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_scaler_scale(
+pub extern "C" fn synop_math_grad_scaler_scale(
     handle: *const SynopGradScalerHandle,
     out_scale: *mut f32,
 ) -> SynopStatus {
@@ -111,7 +111,7 @@ pub extern "C" fn synop_autograd_grad_scaler_scale(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_scaler_skipped_steps(
+pub extern "C" fn synop_math_grad_scaler_skipped_steps(
     handle: *const SynopGradScalerHandle,
     out_skipped: *mut usize,
 ) -> SynopStatus {
@@ -125,7 +125,7 @@ pub extern "C" fn synop_autograd_grad_scaler_skipped_steps(
 
 /// Scales `grads[0..count]` in-place by the current loss scale factor.
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_scaler_scale_grads_inplace(
+pub extern "C" fn synop_math_grad_scaler_scale_grads_inplace(
     handle: *const SynopGradScalerHandle,
     grads: *const *mut SynopTensorHandle,
     count: usize,
@@ -144,7 +144,7 @@ pub extern "C" fn synop_autograd_grad_scaler_scale_grads_inplace(
 
 /// Unscales `grads`, checks finiteness, applies `opt.step()` iff all finite, and updates scale.
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_scaler_step_and_update(
+pub extern "C" fn synop_math_grad_scaler_step_and_update(
     handle: *mut SynopGradScalerHandle,
     opt: *mut SynopOptimizerHandle,
     params: *const *mut SynopTensorHandle,
@@ -174,7 +174,7 @@ pub extern "C" fn synop_autograd_grad_scaler_step_and_update(
 
 /// Creates a `SynopGradAccumulatorHandle`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_accumulator_new(
+pub extern "C" fn synop_math_grad_accumulator_new(
     out_handle: *mut *mut SynopGradAccumulatorHandle,
 ) -> SynopStatus {
     ffi_guard(|| {
@@ -186,7 +186,7 @@ pub extern "C" fn synop_autograd_grad_accumulator_new(
 
 /// Frees a `SynopGradAccumulatorHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_accumulator_free(handle: *mut SynopGradAccumulatorHandle) {
+pub extern "C" fn synop_math_grad_accumulator_free(handle: *mut SynopGradAccumulatorHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopGradAccumulatorHandle::into_raw`.
         unsafe {
@@ -196,7 +196,7 @@ pub extern "C" fn synop_autograd_grad_accumulator_free(handle: *mut SynopGradAcc
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_accumulator_micro_steps(
+pub extern "C" fn synop_math_grad_accumulator_micro_steps(
     handle: *const SynopGradAccumulatorHandle,
     out_steps: *mut usize,
 ) -> SynopStatus {
@@ -209,7 +209,7 @@ pub extern "C" fn synop_autograd_grad_accumulator_micro_steps(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_accumulator_tensor_count(
+pub extern "C" fn synop_math_grad_accumulator_tensor_count(
     handle: *const SynopGradAccumulatorHandle,
     out_count: *mut usize,
 ) -> SynopStatus {
@@ -222,7 +222,7 @@ pub extern "C" fn synop_autograd_grad_accumulator_tensor_count(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_accumulator_add_micro_grads(
+pub extern "C" fn synop_math_grad_accumulator_add_micro_grads(
     handle: *mut SynopGradAccumulatorHandle,
     grads: *const *const SynopTensorHandle,
     count: usize,
@@ -241,7 +241,7 @@ pub extern "C" fn synop_autograd_grad_accumulator_add_micro_grads(
 
 /// Finalizes and drains accumulated gradients into `out_grads[0..cap]` (mean over micro-steps).
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_accumulator_finish_mean(
+pub extern "C" fn synop_math_grad_accumulator_finish_mean(
     handle: *mut SynopGradAccumulatorHandle,
     out_grads: *mut *mut SynopTensorHandle,
     cap: usize,
@@ -281,7 +281,7 @@ pub extern "C" fn synop_autograd_grad_accumulator_finish_mean(
 // ============================================================================
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_cosine_warmup_lr(
+pub extern "C" fn synop_math_cosine_warmup_lr(
     base_lr: f32,
     min_lr: f32,
     warmup_steps: usize,
@@ -303,7 +303,7 @@ pub extern "C" fn synop_autograd_cosine_warmup_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_step_lr(
+pub extern "C" fn synop_math_step_lr(
     base_lr: f32,
     step_size: usize,
     gamma: f32,
@@ -323,7 +323,7 @@ pub extern "C" fn synop_autograd_step_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_multi_step_lr(
+pub extern "C" fn synop_math_multi_step_lr(
     base_lr: f32,
     milestones: *const usize,
     milestone_count: usize,
@@ -345,7 +345,7 @@ pub extern "C" fn synop_autograd_multi_step_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_exponential_lr(
+pub extern "C" fn synop_math_exponential_lr(
     base_lr: f32,
     gamma: f32,
     step: usize,
@@ -360,7 +360,7 @@ pub extern "C" fn synop_autograd_exponential_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_linear_lr(
+pub extern "C" fn synop_math_linear_lr(
     base_lr: f32,
     start_factor: f32,
     end_factor: f32,
@@ -382,7 +382,7 @@ pub extern "C" fn synop_autograd_linear_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_polynomial_lr(
+pub extern "C" fn synop_math_polynomial_lr(
     base_lr: f32,
     end_lr: f32,
     total_iters: usize,
@@ -404,7 +404,7 @@ pub extern "C" fn synop_autograd_polynomial_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_one_cycle_lr(
+pub extern "C" fn synop_math_one_cycle_lr(
     max_lr: f32,
     total_steps: usize,
     pct_start: f32,
@@ -428,7 +428,7 @@ pub extern "C" fn synop_autograd_one_cycle_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_cosine_warm_restarts_lr(
+pub extern "C" fn synop_math_cosine_warm_restarts_lr(
     base_lr: f32,
     t_0: usize,
     t_mult: usize,
@@ -450,7 +450,7 @@ pub extern "C" fn synop_autograd_cosine_warm_restarts_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_reduce_lr_on_plateau_new(
+pub extern "C" fn synop_math_reduce_lr_on_plateau_new(
     initial_lr: f32,
     factor: f32,
     patience: usize,
@@ -468,7 +468,7 @@ pub extern "C" fn synop_autograd_reduce_lr_on_plateau_new(
 
 /// Frees a `SynopReduceLrOnPlateauHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_reduce_lr_on_plateau_free(
+pub extern "C" fn synop_math_reduce_lr_on_plateau_free(
     handle: *mut SynopReduceLrOnPlateauHandle,
 ) {
     if let Some(nn) = NonNull::new(handle) {
@@ -480,7 +480,7 @@ pub extern "C" fn synop_autograd_reduce_lr_on_plateau_free(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_reduce_lr_on_plateau_lr(
+pub extern "C" fn synop_math_reduce_lr_on_plateau_lr(
     handle: *const SynopReduceLrOnPlateauHandle,
     out_lr: *mut f32,
 ) -> SynopStatus {
@@ -493,7 +493,7 @@ pub extern "C" fn synop_autograd_reduce_lr_on_plateau_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_reduce_lr_on_plateau_step_metric(
+pub extern "C" fn synop_math_reduce_lr_on_plateau_step_metric(
     handle: *mut SynopReduceLrOnPlateauHandle,
     metric: f32,
     out_lr: *mut f32,

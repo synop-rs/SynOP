@@ -9,7 +9,7 @@ members = [
     "crates/synop-dist",
     "crates/synop-tensor",
     "crates/synop-graph",
-    "crates/synop-autograd",
+    "crates/synop-math",
     "crates/synop-io",
     "crates/synop-nn",
     "crates/synop-vision",
@@ -65,7 +65,7 @@ synop-compute = { path = "crates/synop-compute" }
 synop-dist = { path = "crates/synop-dist" }
 synop-tensor = { path = "crates/synop-tensor" }
 synop-graph = { path = "crates/synop-graph" }
-synop-autograd = { path = "crates/synop-autograd" }
+synop-math = { path = "crates/synop-math" }
 synop-io = { path = "crates/synop-io" }
 synop-nn = { path = "crates/synop-nn" }
 synop-vision = { path = "crates/synop-vision" }

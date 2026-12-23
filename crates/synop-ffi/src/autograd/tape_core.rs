@@ -1,5 +1,5 @@
 use core::ptr::NonNull;
-use synop_autograd::{NodeId, Tape};
+use synop_math::{NodeId, Tape};
 use crate::{SynopTensorHandle, cpu_ctx};
 use crate::firewall::{
     SynopStatus, ffi_guard, map_compute_err, require_non_null, require_non_null_mut,
@@ -14,7 +14,7 @@ use super::types::{SynopGradStoreHandle, SynopTapeHandle, SynopTrackedTensorHand
 
 /// Frees a `SynopTrackedTensorHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_tracked_free(handle: *mut SynopTrackedTensorHandle) {
+pub extern "C" fn synop_math_tracked_free(handle: *mut SynopTrackedTensorHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopTrackedTensorHandle::into_raw` and is freed at most once.
         unsafe {
@@ -25,7 +25,7 @@ pub extern "C" fn synop_autograd_tracked_free(handle: *mut SynopTrackedTensorHan
 
 /// Queries the tape `NodeId` of a tracked tensor.
 #[no_mangle]
-pub extern "C" fn synop_autograd_tracked_id(
+pub extern "C" fn synop_math_tracked_id(
     handle: *const SynopTrackedTensorHandle,
     out_id: *mut u32,
 ) -> SynopStatus {
@@ -39,7 +39,7 @@ pub extern "C" fn synop_autograd_tracked_id(
 
 /// Queries whether a tracked tensor requires gradients.
 #[no_mangle]
-pub extern "C" fn synop_autograd_tracked_requires_grad(
+pub extern "C" fn synop_math_tracked_requires_grad(
     handle: *const SynopTrackedTensorHandle,
     out_req: *mut bool,
 ) -> SynopStatus {
@@ -53,7 +53,7 @@ pub extern "C" fn synop_autograd_tracked_requires_grad(
 
 /// Clones the underlying `DenseTensor` of a tracked tensor into a new `SynopTensorHandle`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_tracked_tensor(
+pub extern "C" fn synop_math_tracked_tensor(
     handle: *const SynopTrackedTensorHandle,
     out_tensor: *mut *mut SynopTensorHandle,
 ) -> SynopStatus {
@@ -67,7 +67,7 @@ pub extern "C" fn synop_autograd_tracked_tensor(
 
 /// Frees a `SynopGradStoreHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_store_free(handle: *mut SynopGradStoreHandle) {
+pub extern "C" fn synop_math_grad_store_free(handle: *mut SynopGradStoreHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopGradStoreHandle::into_raw` and is freed at most once.
         unsafe {
@@ -78,7 +78,7 @@ pub extern "C" fn synop_autograd_grad_store_free(handle: *mut SynopGradStoreHand
 
 /// Looks up the gradient for `tracked`; sets `*out_found = true` and `*out_grad` if present.
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_store_get(
+pub extern "C" fn synop_math_grad_store_get(
     store: *const SynopGradStoreHandle,
     tracked: *const SynopTrackedTensorHandle,
     out_grad: *mut *mut SynopTensorHandle,
@@ -105,7 +105,7 @@ pub extern "C" fn synop_autograd_grad_store_get(
 
 /// Looks up the gradient by raw `NodeId`; sets `*out_found = true` and `*out_grad` if present.
 #[no_mangle]
-pub extern "C" fn synop_autograd_grad_store_get_by_id(
+pub extern "C" fn synop_math_grad_store_get_by_id(
     store: *const SynopGradStoreHandle,
     node_id: u32,
     out_grad: *mut *mut SynopTensorHandle,
@@ -131,7 +131,7 @@ pub extern "C" fn synop_autograd_grad_store_get_by_id(
 
 /// Creates a new reverse-mode `Tape` bound to the shared CPU compute context.
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_new(out_handle: *mut *mut SynopTapeHandle) -> SynopStatus {
+pub extern "C" fn synop_math_tape_new(out_handle: *mut *mut SynopTapeHandle) -> SynopStatus {
     ffi_guard(|| {
         let out_slot = require_non_null_mut(out_handle, "out_handle")?;
         let ctx = cpu_ctx()?;
@@ -142,7 +142,7 @@ pub extern "C" fn synop_autograd_tape_new(out_handle: *mut *mut SynopTapeHandle)
 
 /// Frees a `SynopTapeHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_free(handle: *mut SynopTapeHandle) {
+pub extern "C" fn synop_math_tape_free(handle: *mut SynopTapeHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopTapeHandle::into_raw` and is freed at most once.
         unsafe {
@@ -153,7 +153,7 @@ pub extern "C" fn synop_autograd_tape_free(handle: *mut SynopTapeHandle) {
 
 /// Registers a leaf tensor on the tape.
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_leaf(
+pub extern "C" fn synop_math_tape_leaf(
     tape: *mut SynopTapeHandle,
     tensor: *const SynopTensorHandle,
     requires_grad: bool,
@@ -211,29 +211,29 @@ macro_rules! tape_unary_op {
     };
 }
 
-tape_binary_op!(synop_autograd_tape_add, add);
-tape_binary_op!(synop_autograd_tape_sub, sub);
-tape_binary_op!(synop_autograd_tape_mul, mul);
-tape_binary_op!(synop_autograd_tape_div, div);
-tape_binary_op!(synop_autograd_tape_swiglu, swiglu);
+tape_binary_op!(synop_math_tape_add, add);
+tape_binary_op!(synop_math_tape_sub, sub);
+tape_binary_op!(synop_math_tape_mul, mul);
+tape_binary_op!(synop_math_tape_div, div);
+tape_binary_op!(synop_math_tape_swiglu, swiglu);
 
-tape_unary_op!(synop_autograd_tape_softmax, softmax);
-tape_unary_op!(synop_autograd_tape_log_softmax, log_softmax);
-tape_unary_op!(synop_autograd_tape_relu, relu);
-tape_unary_op!(synop_autograd_tape_gelu, gelu);
-tape_unary_op!(synop_autograd_tape_silu, silu);
-tape_unary_op!(synop_autograd_tape_sigmoid, sigmoid);
-tape_unary_op!(synop_autograd_tape_tanh, tanh);
-tape_unary_op!(synop_autograd_tape_exp, exp);
-tape_unary_op!(synop_autograd_tape_log, log);
-tape_unary_op!(synop_autograd_tape_sqrt, sqrt);
-tape_unary_op!(synop_autograd_tape_abs, abs);
-tape_unary_op!(synop_autograd_tape_neg, neg);
-tape_unary_op!(synop_autograd_tape_sin, sin);
-tape_unary_op!(synop_autograd_tape_cos, cos);
+tape_unary_op!(synop_math_tape_softmax, softmax);
+tape_unary_op!(synop_math_tape_log_softmax, log_softmax);
+tape_unary_op!(synop_math_tape_relu, relu);
+tape_unary_op!(synop_math_tape_gelu, gelu);
+tape_unary_op!(synop_math_tape_silu, silu);
+tape_unary_op!(synop_math_tape_sigmoid, sigmoid);
+tape_unary_op!(synop_math_tape_tanh, tanh);
+tape_unary_op!(synop_math_tape_exp, exp);
+tape_unary_op!(synop_math_tape_log, log);
+tape_unary_op!(synop_math_tape_sqrt, sqrt);
+tape_unary_op!(synop_math_tape_abs, abs);
+tape_unary_op!(synop_math_tape_neg, neg);
+tape_unary_op!(synop_math_tape_sin, sin);
+tape_unary_op!(synop_math_tape_cos, cos);
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_scale(
+pub extern "C" fn synop_math_tape_scale(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     factor: f32,
@@ -250,7 +250,7 @@ pub extern "C" fn synop_autograd_tape_scale(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_matmul(
+pub extern "C" fn synop_math_tape_matmul(
     tape: *mut SynopTapeHandle,
     a: *const SynopTrackedTensorHandle,
     b: *const SynopTrackedTensorHandle,
@@ -272,7 +272,7 @@ pub extern "C" fn synop_autograd_tape_matmul(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_add_bias(
+pub extern "C" fn synop_math_tape_add_bias(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     bias: *const SynopTrackedTensorHandle,
@@ -294,7 +294,7 @@ pub extern "C" fn synop_autograd_tape_add_bias(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_reshape(
+pub extern "C" fn synop_math_tape_reshape(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     dims: *const i64,
@@ -313,7 +313,7 @@ pub extern "C" fn synop_autograd_tape_reshape(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_permute(
+pub extern "C" fn synop_math_tape_permute(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     perm: *const usize,
@@ -332,7 +332,7 @@ pub extern "C" fn synop_autograd_tape_permute(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_cat(
+pub extern "C" fn synop_math_tape_cat(
     tape: *mut SynopTapeHandle,
     tensors: *const *const SynopTrackedTensorHandle,
     count: usize,
@@ -355,7 +355,7 @@ pub extern "C" fn synop_autograd_tape_cat(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_stack(
+pub extern "C" fn synop_math_tape_stack(
     tape: *mut SynopTapeHandle,
     tensors: *const *const SynopTrackedTensorHandle,
     count: usize,
@@ -378,7 +378,7 @@ pub extern "C" fn synop_autograd_tape_stack(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_sum_dim(
+pub extern "C" fn synop_math_tape_sum_dim(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     dim: usize,
@@ -399,7 +399,7 @@ pub extern "C" fn synop_autograd_tape_sum_dim(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_mean_dim(
+pub extern "C" fn synop_math_tape_mean_dim(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     dim: usize,
@@ -420,7 +420,7 @@ pub extern "C" fn synop_autograd_tape_mean_dim(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_rmsnorm(
+pub extern "C" fn synop_math_tape_rmsnorm(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     w: *const SynopTrackedTensorHandle,
@@ -442,7 +442,7 @@ pub extern "C" fn synop_autograd_tape_rmsnorm(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_layernorm(
+pub extern "C" fn synop_math_tape_layernorm(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     gamma: *const SynopTrackedTensorHandle,
@@ -466,7 +466,7 @@ pub extern "C" fn synop_autograd_tape_layernorm(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_groupnorm(
+pub extern "C" fn synop_math_tape_groupnorm(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     gamma: *const SynopTrackedTensorHandle,
@@ -491,7 +491,7 @@ pub extern "C" fn synop_autograd_tape_groupnorm(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_tape_sdpa(
+pub extern "C" fn synop_math_tape_sdpa(
     tape: *mut SynopTapeHandle,
     q: *const SynopTrackedTensorHandle,
     k: *const SynopTrackedTensorHandle,
@@ -516,7 +516,7 @@ pub extern "C" fn synop_autograd_tape_sdpa(
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_autograd_tape_conv1d(
+pub extern "C" fn synop_math_tape_conv1d(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     w: *const SynopTrackedTensorHandle,

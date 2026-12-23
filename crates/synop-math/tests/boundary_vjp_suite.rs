@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{QuadratureRule, Tape, quadrature_nodes_weights};
+use synop_math::{QuadratureRule, Tape, quadrature_nodes_weights};
 use synop_compute::{ActivationOp, ComputeContext, DenseTensor, activation, matmul};
 
 fn max_abs_diff(a: &[f32], b: &[f32]) -> f32 {
@@ -462,7 +462,7 @@ fn cow_inplace_guard_preserves_tape_saved_tensors_and_stays_zero_alloc_when_uniq
 
 #[test]
 fn immutable_tensor_blocks_all_mutable_ops_and_multi_dtype_inplace_works() {
-    use synop_autograd::GradAccumulator;
+    use synop_math::GradAccumulator;
     use synop_compute::{
         MutKey, MutabilityError, TensorMutAssign, adamw_step, kv_cache_update, l2_norm_sq,
     };

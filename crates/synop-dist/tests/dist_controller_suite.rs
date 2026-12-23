@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{Manifold, ParamId, SpaceSpec};
+use synop_math::{Manifold, ParamId, SpaceSpec};
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dist::{
     CollectiveBackend, DistributedTensorController, InProcessCollectiveBackend, ShardedParamSpec,
@@ -123,4 +123,54 @@ fn distributed_controller_detects_single_rank_nan_globally() {
 
     // Attempting to project a NaN-contaminated shard is rejected cleanly.
     assert!(controller.enforce_sharded_spaces(&mut all, 1e-4).is_err());
+}
+
+#[test]
+fn distributed_controller_audits_and_repairs_sharded_stiefel_and_poincare() {
+    use synop_math::{PoincareBall, StiefelManifold};
+
+    let world = 4;
+    let ctxs: Vec<Arc<ComputeContext>> = (0..world)
+        .map(|_| ComputeContext::cpu(2).expect("cpu ctx"))
+        .collect();
+    let backend: Arc<dyn CollectiveBackend> = InProcessCollectiveBackend::new(world);
+
+    let specs = vec![
+        ShardedParamSpec::with_riemannian(
+            "attn.stiefel",
+            ParamId::next(),
+            StiefelManifold::new(4, 2).unwrap(),
+        ),
+        ShardedParamSpec::with_riemannian(
+            "embed.poincare",
+            ParamId::next(),
+            PoincareBall::new(1.0).unwrap(),
+        ),
+    ];
+    let controller =
+        DistributedTensorController::new(ctxs.clone(), backend, specs).expect("controller");
+
+    // Stiefel(4, 2) = 8 elements split 2 per rank (drifted non-orthonormal matrix)
+    let stiefel_rows = [[1.0f32, 2.0], [0.5, -1.0], [-0.5, 1.5], [2.0, 0.3]];
+    let stiefel_shards: Vec<DenseTensor> = (0..world)
+        .map(|r| DenseTensor::from_f32_slice(&ctxs[r], &[1, 2], &stiefel_rows[r]).unwrap())
+        .collect();
+
+    // PoincareBall(1.0) = 4 elements split 1 per rank (drifted outside open ball: ||x||^2 = 4 > 1)
+    let poincare_shards: Vec<DenseTensor> = (0..world)
+        .map(|r| DenseTensor::from_f32_slice(&ctxs[r], &[1], &[1.0f32]).unwrap())
+        .collect();
+
+    let mut shards_per_param = vec![stiefel_shards, poincare_shards];
+    let report = controller.audit_sharded(&shards_per_param, 1e-4).unwrap();
+    assert!(!report.healthy);
+    assert_eq!(report.drift_params, vec!["attn.stiefel", "embed.poincare"]);
+
+    let repaired = controller
+        .enforce_sharded_spaces(&mut shards_per_param, 1e-4)
+        .unwrap();
+    assert_eq!(repaired, vec!["attn.stiefel", "embed.poincare"]);
+
+    let post = controller.audit_sharded(&shards_per_param, 1e-4).unwrap();
+    assert!(post.healthy);
 }

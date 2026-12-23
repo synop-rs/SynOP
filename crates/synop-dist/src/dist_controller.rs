@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{Manifold, ParamId, SpaceSpec};
+use synop_math::{Manifold, ParamId, RiemannianSpace, SpaceSpec};
 use synop_compute::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, MutKey, TensorMutAssign,
 };
@@ -20,11 +20,27 @@ use synop_dtype::ScalarDType;
 use crate::backend::{CollectiveBackend, ReduceOp};
 
 /// Metadata describing a single sharded parameter managed by [`DistributedTensorController`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ShardedParamSpec {
     pub name: String,
     pub param_id: ParamId,
     pub space: SpaceSpec,
+    /// Optional general [`RiemannianSpace`] (e.g. `PoincareBall`, `StiefelManifold`) overriding `space`.
+    pub custom_riemannian: Option<Arc<dyn RiemannianSpace + Send + Sync>>,
+}
+
+impl core::fmt::Debug for ShardedParamSpec {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ShardedParamSpec")
+            .field("name", &self.name)
+            .field("param_id", &self.param_id)
+            .field("space", &self.space)
+            .field(
+                "custom_riemannian",
+                &self.custom_riemannian.as_ref().map(|r| r.space_name()),
+            )
+            .finish()
+    }
 }
 
 impl ShardedParamSpec {
@@ -33,6 +49,21 @@ impl ShardedParamSpec {
             name: name.into(),
             param_id,
             space,
+            custom_riemannian: None,
+        }
+    }
+
+    /// Declares a sharded parameter governed by any L3 [`RiemannianSpace`]
+    /// (e.g. `PoincareBall`, `StiefelManifold`, or custom user manifolds).
+    pub fn with_riemannian<S>(name: impl Into<String>, param_id: ParamId, space: S) -> Self
+    where
+        S: RiemannianSpace + Send + Sync + 'static,
+    {
+        Self {
+            name: name.into(),
+            param_id,
+            space: SpaceSpec::Free,
+            custom_riemannian: Some(Arc::new(space)),
         }
     }
 }
@@ -124,14 +155,19 @@ impl DistributedTensorController {
                 continue;
             }
 
-            let (in_space, fast_path) = match &spec.space {
-                SpaceSpec::Free | SpaceSpec::Intrinsic(Manifold::Euclidean) => (true, true),
-                SpaceSpec::Intrinsic(Manifold::Sphere) => {
-                    ((global_l2 - 1.0).abs() <= tol, true)
-                }
-                _ => {
-                    let full = self.gather_global_f64(shards)?;
-                    (spec.space.contains(&full, tol)?, false)
+            let (in_space, fast_path) = if let Some(rspace) = spec.custom_riemannian.as_ref() {
+                let full = self.gather_global_f64(shards)?;
+                (rspace.contains_point(&full, tol)?, false)
+            } else {
+                match &spec.space {
+                    SpaceSpec::Free | SpaceSpec::Intrinsic(Manifold::Euclidean) => (true, true),
+                    SpaceSpec::Intrinsic(Manifold::Sphere) => {
+                        ((global_l2 - 1.0).abs() <= tol, true)
+                    }
+                    _ => {
+                        let full = self.gather_global_f64(shards)?;
+                        (spec.space.contains(&full, tol)?, false)
+                    }
                 }
             };
 
@@ -173,10 +209,12 @@ impl DistributedTensorController {
         let world = self.ctxs.len();
 
         for (p_idx, spec) in self.specs.iter().enumerate() {
-            if matches!(
-                spec.space,
-                SpaceSpec::Free | SpaceSpec::Intrinsic(Manifold::Euclidean)
-            ) {
+            if spec.custom_riemannian.is_none()
+                && matches!(
+                    spec.space,
+                    SpaceSpec::Free | SpaceSpec::Intrinsic(Manifold::Euclidean)
+                )
+            {
                 continue;
             }
 
@@ -186,6 +224,31 @@ impl DistributedTensorController {
                 return Err(ComputeError::InvalidArgument(
                     "DistributedTensorController::enforce_sharded_spaces: non-finite shard cannot be projected",
                 ));
+            }
+
+            if let Some(rspace) = spec.custom_riemannian.as_ref() {
+                let full = self.gather_global_f64(shards)?;
+                if !rspace.contains_point(&full, tol)? {
+                    let projected = rspace.project_point(&full)?;
+                    let shard_len = projected.len() / world;
+                    if shard_len * world != projected.len() {
+                        return Err(ComputeError::InvalidArgument(
+                            "DistributedTensorController::enforce_sharded_spaces: uneven shard partition",
+                        ));
+                    }
+                    for r in 0..world {
+                        let slice_f32: Vec<f32> = projected[r * shard_len..(r + 1) * shard_len]
+                            .iter()
+                            .map(|&v| v as f32)
+                            .collect();
+                        let dims: Vec<i64> = (0..shards[r].rank())
+                            .map(|i| shards[r].dims()[i] as i64)
+                            .collect();
+                        shards[r] = DenseTensor::from_f32_slice(&self.ctxs[r], &dims, &slice_f32)?;
+                    }
+                    repaired.push(spec.name.clone());
+                }
+                continue;
             }
 
             match &spec.space {

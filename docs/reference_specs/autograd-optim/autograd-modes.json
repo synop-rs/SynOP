@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "ExecMode / ForwardCtx / PrecisionPolicy",
   "kind": "enum",
-  "module": "synop_nn::module · synop_autograd::tape",
+  "module": "synop_nn::module · synop_math::tape",
   "safety": "#![forbid(unsafe_code)] · zero TLS grad-mode races",
   "pytorch_equiv": "torch.no_grad() / inference_mode() / model.eval() / autocast",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -55,8 +55,8 @@
     }
   ],
   "internals": {
-    "en": "Note the honest distinction: `ForwardDualGuard` (forward-mode AD) is the only thread-local stack in `synop-autograd`. Reverse-mode tracking (`Tape`), train/eval behavior (`ExecMode` / `ForwardCtx`), and mixed precision (`PrecisionPolicy`) are all passed explicitly as values.",
-    "ko": "참고로 `synop-autograd`에서 스레드 로컬 스택을 사용하는 것은 순방향 AD용 `ForwardDualGuard`뿐입니다. 역방향 기록(`Tape`), 학습/평가 모드(`ExecMode`/`ForwardCtx`), 혼합 정밀도(`PrecisionPolicy`)는 모두 명시적 값으로 전달됩니다."
+    "en": "Note the honest distinction: `ForwardDualGuard` (forward-mode AD) is the only thread-local stack in `synop-math`. Reverse-mode tracking (`Tape`), train/eval behavior (`ExecMode` / `ForwardCtx`), and mixed precision (`PrecisionPolicy`) are all passed explicitly as values.",
+    "ko": "참고로 `synop-math`에서 스레드 로컬 스택을 사용하는 것은 순방향 AD용 `ForwardDualGuard`뿐입니다. 역방향 기록(`Tape`), 학습/평가 모드(`ExecMode`/`ForwardCtx`), 혼합 정밀도(`PrecisionPolicy`)는 모두 명시적 값으로 전달됩니다."
   },
   "formula": "",
   "diagram": "",
@@ -66,7 +66,7 @@
     "ts": "// No global noGrad(): use Tensor ops for inference, Tape for training"
   },
   "examples": {
-    "rs": "use synop_autograd::Tape;\nuse synop_nn::{ForwardCtx, Linear, SplitMix64, UnaryModule};\nuse synop_opschema::PrecisionPolicy;\n\nlet mut rng = SplitMix64::new(7);\nlet mut layer = Linear::new(&ctx, 16, 16, &mut rng)?;\n// Inference: zero tape allocation\nlet _y_eval = layer.forward_infer(&ctx, &x)?;\n// Training: explicit Tape + ForwardCtx\nlet mut tape = Tape::with_precision(Arc::clone(&ctx), PrecisionPolicy::Fp32Strict);\nlet tx = tape.leaf(x, true);\nlet mut leaves = Vec::new();\nlet _y_train = layer.forward_train(&mut tape, &tx, ForwardCtx::train(42), &mut leaves)?;",
+    "rs": "use synop_math::Tape;\nuse synop_nn::{ForwardCtx, Linear, SplitMix64, UnaryModule};\nuse synop_opschema::PrecisionPolicy;\n\nlet mut rng = SplitMix64::new(7);\nlet mut layer = Linear::new(&ctx, 16, 16, &mut rng)?;\n// Inference: zero tape allocation\nlet _y_eval = layer.forward_infer(&ctx, &x)?;\n// Training: explicit Tape + ForwardCtx\nlet mut tape = Tape::with_precision(Arc::clone(&ctx), PrecisionPolicy::Fp32Strict);\nlet tx = tape.leaf(x, true);\nlet mut leaves = Vec::new();\nlet _y_train = layer.forward_train(&mut tape, &tx, ForwardCtx::train(42), &mut leaves)?;",
     "ts": "import { Tape, Tensor } from \"synop\";\n// Inference: plain Tensor ops do not record on any tape\nconst yEval = x.add(b);\n// Training: construct a Tape explicitly\nconst tape = new Tape();\nconst yTrain = tape.add(tape.leaf(x, true), tape.leaf(b, true));"
   },
   "compare": {

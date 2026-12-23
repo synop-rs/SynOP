@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "TrackedTensor / NodeId",
   "kind": "struct",
-  "module": "synop_autograd::tape",
+  "module": "synop_math::tape",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.Tensor (requires_grad=True)",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -60,7 +60,7 @@
     "cpp": "auto id = leaf.id().value();\nauto raw = leaf.tensor().value();"
   },
   "examples": {
-    "rs": "use std::sync::Arc;\nuse synop_autograd::Tape;\nuse synop_compute::{ComputeContext, DenseTensor};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet mut tape = Tape::new(Arc::clone(&ctx));\nlet x = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 2.0])?;\nlet tx = tape.leaf(x, true);\nassert!(tx.requires_grad());\nassert_eq!(tx.id().0, 0);",
+    "rs": "use std::sync::Arc;\nuse synop_math::Tape;\nuse synop_compute::{ComputeContext, DenseTensor};\n\nlet ctx = ComputeContext::cpu(2)?;\nlet mut tape = Tape::new(Arc::clone(&ctx));\nlet x = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 2.0])?;\nlet tx = tape.leaf(x, true);\nassert!(tx.requires_grad());\nassert_eq!(tx.id().0, 0);",
     "ts": "import { Tape, Tensor } from \"synop\";\nconst tape = new Tape();\nconst tx = tape.leaf(Tensor.fromList([1, 2], [2]), true);\nconsole.log(tx.id, tx.requiresGrad, tx.shape);"
   },
   "compare": {

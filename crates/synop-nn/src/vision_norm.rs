@@ -2,7 +2,7 @@
 //! with `RunningNormStats`) and Vision/Signal Convolutions & Pooling (`Conv2d`, `Conv1d`,
 //! `MaxPool2d`, `AvgPool2d`, `AdaptiveAvgPool2d`) implementing `Module` + `UnaryModule`.
 
-use synop_autograd::{Tape, TrackedTensor};
+use synop_math::{Tape, TrackedTensor};
 use synop_compute::{
     ComputeContext, ComputeResult, DenseTensor, adaptive_avg_pool2d, avg_pool2d, batchnorm2d,
     conv1d, conv2d, groupnorm, layernorm, max_pool2d,

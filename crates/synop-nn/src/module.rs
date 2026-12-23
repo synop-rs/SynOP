@@ -1,7 +1,7 @@
 //! Part 6 (`106`–`108`, `112`): Dyn-compatible (`0 E0191`) `Module` & `UnaryModule` traits,
 //! `ExecMode`, `ForwardCtx`, `Sequential`, `ResidualBlock`, `Flatten`, `Activation`, and `Dropout`.
 
-use synop_autograd::{Tape, TrackedTensor};
+use synop_math::{RiemannianSpace, Tape, TrackedTensor};
 use synop_compute::{ActivationOp, ComputeContext, ComputeResult, DenseTensor, activation, add, embedding};
 
 use crate::layers::{Embedding, Linear, RmsNorm};
@@ -80,6 +80,14 @@ pub trait Module: Send + Sync {
     fn param_refs(&self) -> Vec<&DenseTensor>;
     fn param_muts(&mut self) -> Vec<&mut DenseTensor>;
     fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)>;
+    /// Optional layer-declared mathematical space contracts (`(param_path, RiemannianSpace)`),
+    /// automatically collected by `Sequential`, `ResidualBlock`, and `BoundModule::new_with_module_domains`.
+    fn default_domain_specs(
+        &self,
+        _prefix: &str,
+    ) -> Vec<(String, Box<dyn RiemannianSpace + Send + Sync>)> {
+        Vec::new()
+    }
     fn as_any(&self) -> Option<&dyn core::any::Any> {
         None
     }
@@ -306,6 +314,21 @@ impl Module for Sequential {
         }
         out
     }
+    fn default_domain_specs(
+        &self,
+        prefix: &str,
+    ) -> Vec<(String, Box<dyn RiemannianSpace + Send + Sync>)> {
+        let mut out = Vec::new();
+        for (i, l) in self.layers.iter().enumerate() {
+            let sub = if prefix.is_empty() {
+                format!("{i}")
+            } else {
+                format!("{prefix}.{i}")
+            };
+            out.extend(l.default_domain_specs(&sub));
+        }
+        out
+    }
 }
 
 impl UnaryModule for Sequential {
@@ -373,6 +396,12 @@ impl Module for ResidualBlock {
     }
     fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
         self.inner.named_parameters(prefix)
+    }
+    fn default_domain_specs(
+        &self,
+        prefix: &str,
+    ) -> Vec<(String, Box<dyn RiemannianSpace + Send + Sync>)> {
+        self.inner.default_domain_specs(prefix)
     }
 }
 

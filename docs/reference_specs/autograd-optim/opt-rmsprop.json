@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "Rmsprop / RmspropConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.RMSprop",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -87,7 +87,7 @@
     "ts": "const opt = new Rmsprop([w], { lr: 1e-2, alpha: 0.99, centered: false });\n[w] = opt.step([w], [dw]);"
   },
   "examples": {
-    "rs": "use synop_autograd::{Optimizer, Rmsprop, RmspropConfig};\nlet mut opt = Rmsprop::new(ctx, &[&w], RmspropConfig { centered: true, momentum: 0.9, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "rs": "use synop_math::{Optimizer, Rmsprop, RmspropConfig};\nlet mut opt = Rmsprop::new(ctx, &[&w], RmspropConfig { centered: true, momentum: 0.9, ..Default::default() })?;\nopt.step(&mut [&mut w], &[&dw])?;",
     "ts": "import { Rmsprop } from \"synop\";\nconst opt = new Rmsprop([w], { lr: 1e-2, alpha: 0.99, momentum: 0.9, centered: true });\n[w] = opt.step([w], [dw]);"
   },
   "compare": {

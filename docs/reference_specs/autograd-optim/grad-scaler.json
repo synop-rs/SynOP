@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "GradScaler",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.amp.GradScaler",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -74,7 +74,7 @@
     "cpp": "auto scaler = synop::autograd::GradScaler::create(65536.0f).value();"
   },
   "examples": {
-    "rs": "use synop_autograd::{GradScaler, Optimizer};\n\nlet mut scaler = GradScaler::default();\nscaler.scale_grads_inplace(&ctx, &mut grads)?;\nif let Some(verified) = scaler.try_unscale_and_verify(&ctx, &mut grads)? {\n    opt.step_verified(&mut [&mut w], verified)?;\n}",
+    "rs": "use synop_math::{GradScaler, Optimizer};\n\nlet mut scaler = GradScaler::default();\nscaler.scale_grads_inplace(&ctx, &mut grads)?;\nif let Some(verified) = scaler.try_unscale_and_verify(&ctx, &mut grads)? {\n    opt.step_verified(&mut [&mut w], verified)?;\n}",
     "ts": "import { AdamW, GradScaler } from \"synop\";\nconst scaler = new GradScaler({ initScale: 65536, growthInterval: 2000 });\nconst res = scaler.stepAdamw(opt, [w], [dw]);\nif (res.applied) { w = res.params[0]; }"
   },
   "compare": {

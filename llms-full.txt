@@ -1,30 +1,30 @@
 # SynOP — Complete AI Reference (`llms-full.txt`)
 
-Generated UTC: 2026-12-23T10:18:01Z | Workspace Crates: 22 | C99 FFI Symbols: 1817 | PODs: 180 | Core Ops: 63 | Live RL Trainers: 20
+Generated UTC: 2026-12-23T12:03:42Z | Workspace Crates: 22 | C99 FFI Symbols: 1817 | PODs: 180 | Core Ops: 63 | Live RL Trainers: 20
 
 ## 22-Crate Workspace Inventory
-- `synop` (.): Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework | internal_deps=[synop-3d, synop-audio, synop-autograd, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
+- `synop` (.): Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
 - `synop-dtype` (crates/synop-dtype) [forbid(unsafe_code)]: SynOP v1.3 #![no_std] zero-dependency storage formats, pure-integer SoftFloat, FP8, BitPacked1, and block quantization codecs | internal_deps=[none]
 - `synop-opschema` (crates/synop-opschema) [forbid(unsafe_code)]: SynOP v1.3 L0 operator schema, 64B OpDescriptor, symbolic shape inference, and 14 domain op specs (no_std, zero external deps) | internal_deps=[synop-dtype]
 - `synop-hal` (crates/synop-hal): SynOP v1.3 L0 Hardware Abstraction Layer — zero-external-dep PAL dynamic loader, dyn-compatible device traits, and runtime-loaded CUDA Driver/NVRTC backend. | internal_deps=[synop-dtype, synop-opschema]
 - `synop-xtask` (crates/synop-xtask): Deterministic single-AST 4-language ABI codegen (C99/C++20, Python ctypes, TypeScript) from synop-opschema (zero external deps) | internal_deps=[synop-dtype, synop-opschema]
 - `synop-compute` (crates/synop-compute): SynOP v1.3 L1 compute engine — caching block allocator, DenseTensor, and fused CPU (AVX2+FMA) & GPU (CUDA NVRTC/cuBLASLt) deep learning kernels (zero external deps) | internal_deps=[synop-dtype, synop-hal, synop-opschema]
-- `synop-dist` (crates/synop-dist): SynOP L1.5 Multi-GPU Distributed Collectives (Runtime libnccl.so.2, Pluggable CollectiveBackend SPI, DDP, FSDP ZeRO-3) | internal_deps=[synop-autograd, synop-compute, synop-dtype, synop-hal, synop-opschema]
+- `synop-dist` (crates/synop-dist): SynOP L1.5 Multi-GPU Distributed Collectives (Runtime libnccl.so.2, Pluggable CollectiveBackend SPI, DDP, FSDP ZeRO-3) | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-opschema]
 - `synop-tensor` (crates/synop-tensor): SynOP Layer 2: Standalone Matrix, Einsum, ScaledBlas/GroupedMM, Exact/Iterative/Randomized Linear Algebra (cuSOLVER + CPU), Sparse CSR/COO & Spatial kNN (Zero-NN-Dep) | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-opschema]
-- `synop-graph` (crates/synop-graph) [forbid(unsafe_code)]: SynOP v1.3 L2 Static SSA Graph IR, Compiler Passes (DCE/CSE/Fusion), Static Memory Planner & CUDA Graph Capture/Replay | internal_deps=[synop-autograd, synop-compute, synop-dtype, synop-hal, synop-opschema]
-- `synop-autograd` (crates/synop-autograd) [forbid(unsafe_code)]: SynOP v1.3 L2/L3a reverse-mode automatic differentiation Tape/VJP engine and fused AdamW optimizer (zero external deps) | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-opschema, synop-tensor]
+- `synop-graph` (crates/synop-graph) [forbid(unsafe_code)]: SynOP v1.3 L2 Static SSA Graph IR, Compiler Passes (DCE/CSE/Fusion), Static Memory Planner & CUDA Graph Capture/Replay | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-opschema]
+- `synop-math` (crates/synop-math) [forbid(unsafe_code)]: SynOP v1.3 L2/L3a reverse-mode automatic differentiation Tape/VJP engine and fused AdamW optimizer (zero external deps) | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-opschema, synop-tensor]
 - `synop-io` (crates/synop-io): SynOP v1.3 native zero-dependency Safetensors v1 and GGUF v3 checkpoint/weight I/O | internal_deps=[synop-compute, synop-dtype]
-- `synop-nn` (crates/synop-nn) [forbid(unsafe_code)]: SynOP v1.3 L4 Neural Network Modules, KV-Cache, and LlamaForCausalLM (zero external crates) | internal_deps=[synop-3d, synop-audio, synop-autograd, synop-compute, synop-dtype, synop-hal, synop-io, synop-opschema, synop-tensor]
+- `synop-nn` (crates/synop-nn) [forbid(unsafe_code)]: SynOP v1.3 L4 Neural Network Modules, KV-Cache, and LlamaForCausalLM (zero external crates) | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dtype, synop-hal, synop-io, synop-math, synop-opschema, synop-tensor]
 - `synop-vision` (crates/synop-vision) [forbid(unsafe_code)]: SynOP Vision Ecosystem (torchvision & timm): RoIAlign/GridSample/NMS/GIoU/SwinWindow ops, VisionTransforms (Mixup/CutMix/Augment), and ConvNeXt/Swin/ViT/MBConv/FPN/SE backbones — zero external crates | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-nn]
-- `synop-audio` (crates/synop-audio) [forbid(unsafe_code)]: SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/SincResample/MuLaw/SpecAugment/RNN-T DSP kernels, acoustic frontends, and Conformer/RNN-T/RVQ/FSQ speech models — zero external crates | internal_deps=[synop-autograd, synop-compute, synop-dtype, synop-hal, synop-nn]
-- `synop-3d` (crates/synop-3d) [forbid(unsafe_code)]: SynOP 3D & Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF volume rendering, and PointNet++ 3D spatial layers — zero external crates | internal_deps=[synop-autograd, synop-compute, synop-dtype, synop-hal, synop-nn, synop-tensor]
-- `synop-inspect` (crates/synop-inspect) [forbid(unsafe_code)]: SynOP Layer 3b: Zero-Overhead Introspection, ActiveSessionRegistry, Online Welford, Param Geometry, Pre/Post-Sync GradTap, Higher-Order Curvature, CKA/Procrustes, N-Shadow SQNR & Domain Forensics | internal_deps=[synop-autograd, synop-compute, synop-dtype, synop-hal, synop-nn, synop-tensor]
+- `synop-audio` (crates/synop-audio) [forbid(unsafe_code)]: SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/SincResample/MuLaw/SpecAugment/RNN-T DSP kernels, acoustic frontends, and Conformer/RNN-T/RVQ/FSQ speech models — zero external crates | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-nn]
+- `synop-3d` (crates/synop-3d) [forbid(unsafe_code)]: SynOP 3D & Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF volume rendering, and PointNet++ 3D spatial layers — zero external crates | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-nn, synop-tensor]
+- `synop-inspect` (crates/synop-inspect) [forbid(unsafe_code)]: SynOP Layer 3b: Zero-Overhead Introspection, ActiveSessionRegistry, Online Welford, Param Geometry, Pre/Post-Sync GradTap, Higher-Order Curvature, CKA/Procrustes, N-Shadow SQNR & Domain Forensics | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-nn, synop-tensor]
 - `synop-model` (crates/synop-model) [forbid(unsafe_code)]: SynOP Layer 4: Model Organization, Frozen Multi-Net Topology, Zero-Copy WeightBank, CoW StateBank, 4-Domain PrecisionMap, Orthogonal AdapterBank & 6-Family ModalityRouter | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dtype, synop-graph, synop-hal, synop-inspect, synop-io, synop-nn, synop-vision]
 - `synop-serve` (crates/synop-serve): SynOP Layer 5: Pure Inference Serving Engine (Continuous Batching, Paged KV/State Pool, Collision-Proof Prefix Radix Cache, Stateless Philox Decode, Disaggregated KV Transfer, Speculative + Multi-LoRA SGMV, Zero-Stall Telemetry & Governance — Zero Training / Zero External Crates) | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-graph, synop-hal, synop-inspect, synop-io, synop-model, synop-nn, synop-tensor, synop-vision]
-- `synop-framework` (crates/synop-framework) [forbid(unsafe_code)]: SynOP Layer 6: Thin composable training and universal RL framework (LLM RLHF/TRL, Image/Video Diffusion & Flow RL, General On/Off-Policy Control RL) | internal_deps=[synop-compute, synop-dist, synop-dtype, synop-hal, synop-inspect, synop-model, synop-nn, synop-serve, synop-tensor]
-- `synop-translate` (crates/synop-translate) [forbid(unsafe_code)]: SynOP Interop Axis 1: Central Hub Canonical Model IR, DialectVerifier, Bidirectional Weight/Layout Translator, Multi-Target Code Emitter (PyTorch / HF / JAX-Flax / SynOP), and Live Numerical Equivalence Oracle | internal_deps=[synop-autograd, synop-compute, synop-dtype, synop-inspect, synop-io, synop-model, synop-nn, synop-opschema]
-- `synop-ffi` (crates/synop-ffi): Pure C99 ABI + PanicFirewall + C++20 RAII bridge for SynOP | internal_deps=[synop, synop-3d, synop-audio, synop-autograd, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
-- `synop-node` (crates/synop-node): Pure C Node-API v9 (napi-rs) native addon for SynOP TypeScript/JavaScript (@synop-rs/synop) | internal_deps=[synop, synop-3d, synop-audio, synop-autograd, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
+- `synop-framework` (crates/synop-framework) [forbid(unsafe_code)]: SynOP Layer 6: Thin composable training and universal RL framework (LLM RLHF/TRL, Image/Video Diffusion & Flow RL, General On/Off-Policy Control RL) | internal_deps=[synop-compute, synop-dist, synop-dtype, synop-hal, synop-inspect, synop-math, synop-model, synop-nn, synop-serve, synop-tensor]
+- `synop-translate` (crates/synop-translate) [forbid(unsafe_code)]: SynOP Interop Axis 1: Central Hub Canonical Model IR, DialectVerifier, Bidirectional Weight/Layout Translator, Multi-Target Code Emitter (PyTorch / HF / JAX-Flax / SynOP), and Live Numerical Equivalence Oracle | internal_deps=[synop-compute, synop-dtype, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema]
+- `synop-ffi` (crates/synop-ffi): Pure C99 ABI + PanicFirewall + C++20 RAII bridge for SynOP | internal_deps=[synop, synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
+- `synop-node` (crates/synop-node): Pure C Node-API v9 (napi-rs) native addon for SynOP TypeScript/JavaScript (@synop-rs/synop) | internal_deps=[synop, synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
 
 ## 20 Live RL & Distillation Trainers
 - `AudioLmDpoTrainer` (family: `audio_lm`)
@@ -131,7 +131,7 @@ Numeric finiteness (`TypedTensor<S>`), physical NULL exclusion (`DeviceBacking`)
 | **Layer 2** | `synop-tensor` | Standalone matrix math, einsum, scaled/grouped BLAS, exact/iterative/randomized linear algebra (cuSOLVER + CPU), sparse CSR/COO, and spatial kNN | Running numerical linear algebra or sparse/spatial ops without neural-net deps |
 | **Layer 2** | `synop-graph` | Static SSA Graph IR, compiler passes (DCE/CSE/fusion), static memory planner, and CUDA Graph capture/replay | Compiling static execution graphs or reducing kernel launch overhead |
 | **Layer 2** | `synop-io` | Zero-dependency Safetensors v1 and GGUF v3 checkpoint readers/writers | Loading HuggingFace `.safetensors` or quantized `.gguf` weights |
-| **Layer 3a** | `synop-autograd` | Reverse-mode Tape/VJP engine, 10 fused optimizers (`AdamW`, `Lion`, `Adafactor`, etc.), `VerifiedGrads<'a>`, and `GradScaler` | Writing custom backward passes, optimizers, or mixed-precision training loops |
+| **Layer 3a** | `synop-math` | Reverse-mode Tape/VJP engine, 10 fused optimizers (`AdamW`, `Lion`, `Adafactor`, etc.), `VerifiedGrads<'a>`, and `GradScaler` | Writing custom backward passes, optimizers, or mixed-precision training loops |
 | **Layer 3a** | `synop-nn` | Core layers (`Linear`, `RmsNorm`, `Embedding`, `Conv`), KV-cache, `LlamaForCausalLM`, MoE, SSM, DiT, DLM, and speculative drafters | Building model architectures or training neural network modules |
 | **Layer 3a** | `synop-vision` | `RoIAlign`, `GridSample`, NMS, GIoU, Swin windows, Mixup/CutMix, and ConvNeXt/Swin/ViT/MBConv/FPN backbones | Computer vision preprocessing, detection, or backbone models |
 | **Layer 3a** | `synop-audio` | STFT, Mel, MFCC, Griffin-Lim, SincResample, SpecAugment, and Conformer/RNN-T/RVQ/FSQ speech modules | Audio DSP frontends or speech/acoustic modeling |
@@ -257,7 +257,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 
 Execute the relevant workspace gates before opening a pull request or cutting a release.
 
-- [ ] **Rust Core & Safety**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd`
+- [ ] **Rust Core & Safety**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math`
 - [ ] **Diagnostics & Transpiler**: `CUDA_VISIBLE_DEVICES= RUSTFLAGS="-D warnings" cargo test -p synop-inspect -p synop-translate`
 - [ ] **SSOT 6-Language Codegen**: `CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
 - [ ] **Python Suite**: `CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv && CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/`
@@ -544,7 +544,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **NULL / zero-byte device deref** | OOM or empty view (`[0, 768]`) passes `0x0` into C/CUDA kernels | **L2**: `DeviceAddr(NonZeroU64)` + `DeviceBacking::{Empty, Allocated}` | `synop-hal` |
 | **Causal `-Inf` leak / all-`-Inf` NaN** | Masked logits enter linear layers or `exp(-Inf)/0 = NaN` | **L4**: `TypedTensor<MaskSafe>` purified via `softmax_mask_safe` -> `Finite` | `synop-compute`, `cpp`, `csharp`, `jvm` |
-| **NaN-poisoned optimizer moments** | Unchecked `optimizer.step()` latches AdamW `(m, v)` to `NaN` | **L5**: 4B `DeviceNumericStatus` + affine `VerifiedGrads<'a>` + `GradScaler` | `synop-compute`, `synop-autograd` |
+| **NaN-poisoned optimizer moments** | Unchecked `optimizer.step()` latches AdamW `(m, v)` to `NaN` | **L5**: 4B `DeviceNumericStatus` + affine `VerifiedGrads<'a>` + `GradScaler` | `synop-compute`, `synop-math` |
 | **Global mutable RNG drift** | `torch.manual_seed` couples dropout, logging, and rank sharding | **PRNG**: `PhiloxRng` + 13 `RngDomain` tags + cryptographic `fork()` | `synop-dtype`, `synop-translate` |
 | **NaN-silent sort & `.unwrap()` panics** | `partial_cmp` returns `None` on `NaN`, corrupting top-$k$ routing | **L1**: `#![forbid(unsafe_code)]`, zero `.unwrap()`, `clippy.toml` `partial_cmp` ban | 12 core crates + `clippy.toml` |
 
@@ -598,7 +598,7 @@ sequenceDiagram
 
 #### 1. Enforce Crate Boundaries & Total Ordering
 
-Twelve pure-Rust crates (`synop-dtype`, `synop-opschema`, `synop-graph`, `synop-autograd`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d`, `synop-inspect`, `synop-model`, `synop-framework`, `synop-translate`) and `synop-compute`'s safety modules (`typed_tensor.rs`, `rng.rs`, `optim_ops.rs`, `kernels/`, `domains/`) enforce `#![forbid(unsafe_code)]`. Production code returns typed errors (`ComputeError`, `HalError`, `NonFiniteError`, `DomainScalarError`, `InspectError`, `TranslateError`) with zero `.unwrap()`, and workspace `clippy.toml` forbids `core::cmp::PartialOrd::partial_cmp`.
+Twelve pure-Rust crates (`synop-dtype`, `synop-opschema`, `synop-graph`, `synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d`, `synop-inspect`, `synop-model`, `synop-framework`, `synop-translate`) and `synop-compute`'s safety modules (`typed_tensor.rs`, `rng.rs`, `optim_ops.rs`, `kernels/`, `domains/`) enforce `#![forbid(unsafe_code)]`. Production code returns typed errors (`ComputeError`, `HalError`, `NonFiniteError`, `DomainScalarError`, `InspectError`, `TranslateError`) with zero `.unwrap()`, and workspace `clippy.toml` forbids `core::cmp::PartialOrd::partial_cmp`.
 
 #### 2. Wrap Device Memory in `DeviceBacking`
 
@@ -642,7 +642,7 @@ Every transition is checked at compile time in Rust, C++20 (`requires std::is_sa
 `DeviceNumericStatus` packs fault flags into one 4-byte `AtomicU32` (or GPU `atomicOr`): Bit 31 (`0x8000_0000`, `FLAG_NAN`), Bit 30 (`0x4000_0000`, `FLAG_POS_INF`), Bit 29 (`0x2000_0000`, `FLAG_NEG_INF`), and Bits 0..=28 (`0x1FFF_FFFF`, `OP_TAG_MASK` preserving the first offending `OpCode`). Construct the non-`Copy`, non-`Clone` affine token via `VerifiedGrads::verify`, `VerifiedGrads::clip_and_verify` (single fused L2-norm + finiteness pass), or `GradScaler::try_unscale_and_verify` (AMP).
 
 ```rust
-use synop_autograd::{GradScaler, Optimizer};
+use synop_math::{GradScaler, Optimizer};
 use synop_compute::{ComputeContext, ComputeResult, DenseTensor};
 use synop_inspect::NormChecker;
 
@@ -863,7 +863,7 @@ init_rng.shuffle(&mut indices);       // unbiased Lemire Fisher-Yates
 | **L2 (FFI)** | `PanicFirewall` (`ffi_guard`) + 1032B `Copy` TLS `ErrorSlot` | Runtime boundary | 1 TLS cell clear per FFI call | `synop-ffi` |
 | **L3** | `FiniteF32`, `FiniteF64`, `PositiveF32`, `NonNegativeF32`, `UnitIntervalF32`, `LogProbF32` | Construction + compile time | `0` (`#[repr(transparent)]`, 4B/8B) | `synop-dtype` |
 | **L4** | `TypedTensor<Unverified / MaskSafe / Finite>` (`PhantomData`) | Compile time + ingress | `0` bytes (`size_of == DenseTensor`) | `synop-compute`, `cpp`, `csharp`, `jvm` |
-| **L5** | 4B `DeviceNumericStatus` + affine `VerifiedGrads<'a>` + `step_verified` | Single fused pass + compile time | `0` extra memory pass | `synop-compute`, `synop-autograd` |
+| **L5** | 4B `DeviceNumericStatus` + affine `VerifiedGrads<'a>` + `step_verified` | Single fused pass + compile time | `0` extra memory pass | `synop-compute`, `synop-math` |
 | **PRNG** | `PhiloxRng` + `RngDomain` + `fork()` + Lemire rejection | Construction + explicit key | 4-word block cache (4x fewer rounds) | `synop-dtype` |
 
 ### Domain Scalar Newtypes, C99 Status Codes & FAQ
@@ -901,10 +901,10 @@ All 13 `RngDomain` tags: `WEIGHT_INIT`, `DROPOUT`, `DIFFUSION_INIT`, `DIFFUSION_
 ### Verification Commands
 ```bash
 # 1. Core safety layers: Domain scalars, DeviceBacking, TypedTensor<S>, DeviceNumericStatus, VerifiedGrads
-CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd
+CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math
 
 # 2. Enforce workspace clippy.toml ban on partial_cmp
-CUDA_VISIBLE_DEVICES= cargo clippy -p synop-dtype -p synop-compute -p synop-autograd -- -D warnings
+CUDA_VISIBLE_DEVICES= cargo clippy -p synop-dtype -p synop-compute -p synop-math -- -D warnings
 
 # 3. FFI PanicFirewall, C++20 (-fno-exceptions -fno-rtti) TypedTensor, C#, and Java 23 parity
 CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi
@@ -920,7 +920,7 @@ SOURCE: docs/guides/03-core-stack-compute-nn-domains.md — 03. Core Stack: HAL,
 # 03 — Core Stack: HAL, Compute, Autograd, NN & Domains
 
 - **Goal** | Navigate SynOP's pure-Rust numerical core from `synop-dtype` through hardware PAL, compute kernels, distributed sharding, SSA JIT, autograd, and domain crates.
-- **Order** | Acyclic DAG: Foundation (`synop-dtype`, `synop-opschema`) → Layer 0 (`synop-hal`) → Layer 1/1.5 (`synop-compute`, `synop-dist`, `synop-graph`) → Layer 2 (`synop-tensor`, `synop-io`) → Layer 3 (`synop-autograd`, `synop-nn`, `vision`/`audio`/`3d`).
+- **Order** | Acyclic DAG: Foundation (`synop-dtype`, `synop-opschema`) → Layer 0 (`synop-hal`) → Layer 1/1.5 (`synop-compute`, `synop-dist`, `synop-graph`) → Layer 2 (`synop-tensor`, `synop-io`) → Layer 3 (`synop-math`, `synop-nn`, `vision`/`audio`/`3d`).
 - **Guarantee** | Zero external runtime crates, `#![forbid(unsafe_code)]` above hardware boundaries, and zero circular rebuilds.
 
 ---
@@ -943,7 +943,7 @@ flowchart TD
         COMP["synop-compute<br/>Allocator, FlashAttn, Scans"]
         DIST["synop-dist &amp; synop-graph<br/>DTensor/FSDP2 &amp; SSA JIT"]
         TIO["synop-tensor &amp; synop-io<br/>Linalg/Sparse &amp; Mmap IO"]
-        AUTO["synop-autograd<br/>4 Diff Modes &amp; 12 Optims"]
+        AUTO["synop-math<br/>4 Diff Modes &amp; 12 Optims"]
         COMP --> TIO
         COMP --> AUTO
         DIST --> AUTO
@@ -1041,9 +1041,9 @@ for step in range(10):
     w, b = opt.step([w, b], clipped)
 ```
 
-#### Rust (synop_autograd + synop_nn)
+#### Rust (synop_math + synop_nn)
 ```rust
-use synop_autograd::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
+use synop_math::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
 use synop_compute::ComputeContext;
 use synop_nn::Linear;
 
@@ -1066,7 +1066,7 @@ fn train_step(ctx: &ComputeContext, layer: &mut Linear, opt: &mut AdamW, x: &Den
 
 Choose eager tape execution for dynamic control flow and debugging, or lower hot traces through `synop-graph` for fused kernels, hazard-free static memory planning, and zero-warmup AOT bundles.
 
-#### Eager Tape (`synop-autograd`)
+#### Eager Tape (`synop-math`)
 - **Execution**: Direct `Tier 0` dispatch via `ComputeContext`; handles dynamic branching, ragged batches, and H-Net routing with zero guard misses.
 - **4 Differentiation Modes**: Reverse `Tape`/`TrackedTensor`, Forward `DualTensor`/`jvp`/`HvpLinearOperator`/`kth_directional_derivative`, Implicit `ImplicitIftSolver` ($O(1)$ memory for DEQs/QPs), and `NeuralOdeAdjoint`/`pinn_pde_derivatives`.
 - **Memory Control**: Pairs with Binomial Revolve activation checkpointing ($O(\log T)$ memory on long sequential scans).
@@ -1169,7 +1169,7 @@ Differentiable neural rendering, point-cloud processing, and sparse LiDAR convol
 | **Weight-Only & Ternary (7)** | `Nf4`, `AwqInt4`, `GptqInt4`, `BitNet158`, `BnbFp4`, `HqqInt4`, `HqqInt2` | `NF4`: 64 → 32B (2-level scale)<br>`AWQ`/`GPTQ`: 128 → 64B + `F16`<br>`BitNet158`: 128 → 32B (ternary) | `NF4`: ~4.13<br>`AWQ/GPTQ`: ~4.25<br>`BitNet158`: ~2.25 | 3.61 GB<br>3.72 GB<br>1.97 GB | 36.1 GB<br>37.2 GB<br>19.7 GB |
 
 ### 12 Fused Optimizers, 4 Autograd Modes & Distributed (`synop-dist`)
-### 4 Differentiation Modes (`synop-autograd`)
+### 4 Differentiation Modes (`synop-math`)
 
 | Mode | API Entrypoint | Cost Profile | When to Pick It |
 | :--- | :--- | :--- | :--- |
@@ -1298,7 +1298,7 @@ CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check
 CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-opschema
 
 # 2. Verify HAL PAL, compute kernels, graph JIT/SYNPAOT3, and autograd/NN
-CUDA_VISIBLE_DEVICES= cargo test -p synop-hal -p synop-compute -p synop-graph -p synop-autograd -p synop-nn
+CUDA_VISIBLE_DEVICES= cargo test -p synop-hal -p synop-compute -p synop-graph -p synop-math -p synop-nn
 
 # 3. Verify Python E2E parity for Layers 0–3
 CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_foundation.py tests/python/test_hal.py \
@@ -1425,7 +1425,7 @@ At the first rejection $j$, draw a residual correction token from $\text{norm}(\
 
 SynOP isolates gradient-retaining training state from pure inference serving so serving binaries carry zero optimizer overhead and route cleanly across six hardware backends.
 
-#### Training Engine (`synop-autograd`)
+#### Training Engine (`synop-math`)
 - **State**: Retains forward activations on `Tape` for VJP/JVP/IFT/ODE backward passes and allocates 1×–2× optimizer moments (`AdamW`, `Muon`, `Lion`).
 - **Mutation**: Updates sharded weights (`synop-dist` FSDP2/TP/CP/EP/PP) strictly through `VerifiedGrads` finiteness checks.
 - **Handoff**: Publishes trained weights into live serving via starvation-free `WeightHotSwapCoordinator` (`WeightSwapReceipt`).
@@ -1824,7 +1824,7 @@ Every binding executes the same Rust training step while enforcing host memory s
 #### Rust
 ```rust
 use std::sync::Arc;
-use synop_autograd::{Optimizer, VerifiedGrads};
+use synop_math::{Optimizer, VerifiedGrads};
 use synop_dtype::{LogProbF32, PositiveF32};
 use synop_framework::{
     DiagnosticsCallback, DiagnosticsCallbackConfig,

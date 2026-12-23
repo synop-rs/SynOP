@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_autograd::{
+use synop_math::{
     DiffLevelId, DualTensor, ForwardDualGuard, HvpLinearOperator, jvp as rust_jvp,
     kth_directional_derivative as rust_kth_directional_derivative,
     pinn_pde_derivatives as rust_pinn_pde_derivatives,
@@ -244,7 +244,7 @@ impl NativeDualTensor {
     }
 }
 
-/// Forward-mode nesting guard metadata & lifecycle verifier (`synop_autograd::ForwardDualGuard`).
+/// Forward-mode nesting guard metadata & lifecycle verifier (`synop_math::ForwardDualGuard`).
 #[napi]
 pub struct NativeForwardDualGuard {
     max_depth: u32,
@@ -442,7 +442,7 @@ pub fn autograd_hvp(
     Ok(NativeTensor::from_inner(hv))
 }
 
-/// Matrix-free Hessian-vector product `H(x) @ v` backed directly by `synop_autograd::HvpLinearOperator`
+/// Matrix-free Hessian-vector product `H(x) @ v` backed directly by `synop_math::HvpLinearOperator`
 /// (`impl synop_tensor::LinearOperator`) for a symmetric quadratic gradient `grad(x) = H @ x`.
 #[napi]
 pub fn autograd_hvp_quadratic(

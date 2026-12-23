@@ -12,6 +12,7 @@ pub mod rl;
 pub use crate::core::{
     clip_grad_norm_l2, Callback, CallbackAction, CallbackChain, CheckpointMeta, CheckpointPort,
     CheckpointSnapshot, DiagnosticsCallback, DiagnosticsCallbackConfig, DiagnosticsProbeFn,
+    DomainAuditFn, DomainGuardCallback, DomainGuardConfig, DomainGuardRecord, DomainRepairFn,
     FrameworkError, FrameworkResult, GradAccumController, HistoryCallback,
     InMemoryCheckpointStore, MetricMap, StepSummary, TrainConfig, TrainEvent, TrainRunSummary,
 };

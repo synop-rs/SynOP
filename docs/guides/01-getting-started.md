@@ -76,7 +76,7 @@ Numeric finiteness (`TypedTensor<S>`), physical NULL exclusion (`DeviceBacking`)
 | **Layer 2** | `synop-tensor` | Standalone matrix math, einsum, scaled/grouped BLAS, exact/iterative/randomized linear algebra (cuSOLVER + CPU), sparse CSR/COO, and spatial kNN | Running numerical linear algebra or sparse/spatial ops without neural-net deps |
 | **Layer 2** | `synop-graph` | Static SSA Graph IR, compiler passes (DCE/CSE/fusion), static memory planner, and CUDA Graph capture/replay | Compiling static execution graphs or reducing kernel launch overhead |
 | **Layer 2** | `synop-io` | Zero-dependency Safetensors v1 and GGUF v3 checkpoint readers/writers | Loading HuggingFace `.safetensors` or quantized `.gguf` weights |
-| **Layer 3a** | `synop-autograd` | Reverse-mode Tape/VJP engine, 10 fused optimizers (`AdamW`, `Lion`, `Adafactor`, etc.), `VerifiedGrads<'a>`, and `GradScaler` | Writing custom backward passes, optimizers, or mixed-precision training loops |
+| **Layer 3a** | `synop-math` | Reverse-mode Tape/VJP engine, 10 fused optimizers (`AdamW`, `Lion`, `Adafactor`, etc.), `VerifiedGrads<'a>`, and `GradScaler` | Writing custom backward passes, optimizers, or mixed-precision training loops |
 | **Layer 3a** | `synop-nn` | Core layers (`Linear`, `RmsNorm`, `Embedding`, `Conv`), KV-cache, `LlamaForCausalLM`, MoE, SSM, DiT, DLM, and speculative drafters | Building model architectures or training neural network modules |
 | **Layer 3a** | `synop-vision` | `RoIAlign`, `GridSample`, NMS, GIoU, Swin windows, Mixup/CutMix, and ConvNeXt/Swin/ViT/MBConv/FPN backbones | Computer vision preprocessing, detection, or backbone models |
 | **Layer 3a** | `synop-audio` | STFT, Mel, MFCC, Griffin-Lim, SincResample, SpecAugment, and Conformer/RNN-T/RVQ/FSQ speech modules | Audio DSP frontends or speech/acoustic modeling |
@@ -206,7 +206,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 
 Execute the relevant workspace gates before opening a pull request or cutting a release.
 
-- [ ] **Rust Core & Safety**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd`
+- [ ] **Rust Core & Safety**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math`
 - [ ] **Diagnostics & Transpiler**: `CUDA_VISIBLE_DEVICES= RUSTFLAGS="-D warnings" cargo test -p synop-inspect -p synop-translate`
 - [ ] **SSOT 6-Language Codegen**: `CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
 - [ ] **Python Suite**: `CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv && CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/`

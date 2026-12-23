@@ -1,9 +1,9 @@
-//! PyO3 bindings for `synop_autograd::analysis`: `Domain`, `Manifold`, `vector_norm`, `vector_distance`.
+//! PyO3 bindings for `synop_math::analysis`: `Domain`, `Manifold`, `vector_norm`, `vector_distance`.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use synop_autograd::{Domain, Manifold, NormKind, vector_distance, vector_norm};
+use synop_math::{Domain, Manifold, NormKind, vector_distance, vector_norm};
 use synop_dtype::{PhiloxRng, RngDomain};
 
 use super::compute_err;

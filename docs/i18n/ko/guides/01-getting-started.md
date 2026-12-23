@@ -76,7 +76,7 @@ FP8/GGUF 양자화, BLIS GEMM, 자동미분, 신경망 레이어, 서빙, 진단
 | **Layer 2** | `synop-tensor` | 독립 행렬 연산, einsum, 스케일·그룹 BLAS, 정확·반복·랜덤화 선형대수(cuSOLVER + CPU), 희소 CSR/COO, 공간 kNN | 신경망 의존성 없이 수치 선형대수나 희소·공간 연산을 실행할 때 |
 | **Layer 2** | `synop-graph` | 정적 SSA Graph IR, 컴파일러 패스(DCE/CSE/융합), 정적 메모리 플래너, CUDA Graph 캡처/재생 | 정적 실행 그래프를 컴파일하거나 커널 런치 오버헤드를 줄일 때 |
 | **Layer 2** | `synop-io` | 무의존성 Safetensors v1 및 GGUF v3 체크포인트 리더/라이터 | HuggingFace `.safetensors` 또는 양자화 `.gguf` 가중치를 로드할 때 |
-| **Layer 3a** | `synop-autograd` | 역방향 Tape/VJP·순방향 듀얼·IFT·Neural ODE 미분 4모드, 융합 옵티마이저 12종(`AdamW`, `Muon`, `Lbfgs`, `Lion`, `Adafactor` 등), `VerifiedGrads<'a>`, `GradScaler` | 커스텀 역전파, 옵티마이저, 혼합 정밀도 학습 루프를 작성할 때 |
+| **Layer 3a** | `synop-math` | 역방향 Tape/VJP·순방향 듀얼·IFT·Neural ODE 미분 4모드, 융합 옵티마이저 12종(`AdamW`, `Muon`, `Lbfgs`, `Lion`, `Adafactor` 등), `VerifiedGrads<'a>`, `GradScaler` | 커스텀 역전파, 옵티마이저, 혼합 정밀도 학습 루프를 작성할 때 |
 | **Layer 3a** | `synop-nn` | 핵심 레이어(`Linear`, `RmsNorm`, `Embedding`, `Conv`), KV 캐시, `LlamaForCausalLM`, MoE, SSM, DiT, DLM, 투기적 드래프터 | 모델 아키텍처를 구성하거나 신경망 모듈을 학습할 때 |
 | **Layer 3a** | `synop-vision` | `RoIAlign`, `GridSample`, NMS, GIoU, Swin 윈도우, Mixup/CutMix, ConvNeXt/Swin/ViT/MBConv/FPN 백본 | 컴퓨터 비전 전처리, 객체 탐지, 백본 모델 구축 시 |
 | **Layer 3a** | `synop-audio` | STFT, Mel, MFCC, Griffin-Lim, SincResample, SpecAugment, Conformer/RNN-T/RVQ/FSQ 음성 모듈 | 오디오 DSP 프론트엔드나 음성·음향 모델링 시 |
@@ -206,7 +206,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 
 PR을 열거나 릴리스를 자르기 전에 해당하는 워크스페이스 검증 게이트를 실행합니다.
 
-- [ ] **Rust 코어 및 안전성**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd`
+- [ ] **Rust 코어 및 안전성**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math`
 - [ ] **진단 및 트랜스파일러**: `CUDA_VISIBLE_DEVICES= RUSTFLAGS="-D warnings" cargo test -p synop-inspect -p synop-translate`
 - [ ] **SSOT 6개 언어 코드 생성**: `CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
 - [ ] **Python 테스트 스위트**: `CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv && CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/`

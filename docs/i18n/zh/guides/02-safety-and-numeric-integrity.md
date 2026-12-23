@@ -27,7 +27,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **NULL / 零字节设备解引用** | OOM 或空视图（`[0, 768]`）将 `0x0` 传入 C/CUDA 内核 | **L2**：`DeviceAddr(NonZeroU64)` + `DeviceBacking::{Empty, Allocated}` | `synop-hal` |
 | **因果 `-Inf` 泄漏 / 全 `-Inf` NaN** | 掩码 logits 进入线性层或 `exp(-Inf)/0 = NaN` | **L4**：`TypedTensor<MaskSafe>` 经 `softmax_mask_safe` 净化为 `Finite` | `synop-compute`, `cpp`, `csharp`, `jvm` |
-| **NaN 污染优化器动量** | 未校验的 `optimizer.step()` 将 AdamW `(m, v)` 锁死为 `NaN` | **L5**：4B `DeviceNumericStatus` + 仿射令牌 `VerifiedGrads<'a>` + `GradScaler` | `synop-compute`, `synop-autograd` |
+| **NaN 污染优化器动量** | 未校验的 `optimizer.step()` 将 AdamW `(m, v)` 锁死为 `NaN` | **L5**：4B `DeviceNumericStatus` + 仿射令牌 `VerifiedGrads<'a>` + `GradScaler` | `synop-compute`, `synop-math` |
 | **全局可变 RNG 漂移** | `torch.manual_seed` 耦合 dropout、日志与 rank 分片 | **PRNG**：`PhiloxRng` + 13 个 `RngDomain` 标签 + 密码学 `fork()` | `synop-dtype`, `synop-translate` |
 | **NaN 静默排序与 `.unwrap()` panic** | `partial_cmp` 遇 `NaN` 返回 `None`，破坏 top-$k$ 路由 | **L1**：`#![forbid(unsafe_code)]`、零 `.unwrap()`、`clippy.toml` 禁用 `partial_cmp` | 12 个核心 Crate + `clippy.toml` |
 
@@ -82,7 +82,7 @@ sequenceDiagram
 :::steps
 #### 1. 强制 Crate 边界与全序比较
 
-12 个纯 Rust Crate（`synop-dtype`、`synop-opschema`、`synop-graph`、`synop-autograd`、`synop-nn`、`synop-vision`、`synop-audio`、`synop-3d`、`synop-inspect`、`synop-model`、`synop-framework`、`synop-translate`）及 `synop-compute` 的安全模块（`typed_tensor.rs`、`rng.rs`、`optim_ops.rs`、`kernels/`、`domains/`）均强制启用 `#![forbid(unsafe_code)]`。生产代码统一返回类型化错误（`ComputeError`、`HalError`、`NonFiniteError`、`DomainScalarError`、`InspectError`、`TranslateError`），零 `.unwrap()`，且工作区 `clippy.toml` 禁止 `core::cmp::PartialOrd::partial_cmp`。
+12 个纯 Rust Crate（`synop-dtype`、`synop-opschema`、`synop-graph`、`synop-math`、`synop-nn`、`synop-vision`、`synop-audio`、`synop-3d`、`synop-inspect`、`synop-model`、`synop-framework`、`synop-translate`）及 `synop-compute` 的安全模块（`typed_tensor.rs`、`rng.rs`、`optim_ops.rs`、`kernels/`、`domains/`）均强制启用 `#![forbid(unsafe_code)]`。生产代码统一返回类型化错误（`ComputeError`、`HalError`、`NonFiniteError`、`DomainScalarError`、`InspectError`、`TranslateError`），零 `.unwrap()`，且工作区 `clippy.toml` 禁止 `core::cmp::PartialOrd::partial_cmp`。
 
 #### 2. 用 `DeviceBacking` 封装设备内存
 
@@ -126,7 +126,7 @@ fn configure_rl_step(eps: f32, dropout: f32, token_lp: f32) -> Result<(), Domain
 `DeviceNumericStatus` 将故障标志压缩进单个 4 字节 `AtomicU32`（或 GPU `atomicOr`）：Bit 31（`0x8000_0000`，`FLAG_NAN`）、Bit 30（`0x4000_0000`，`FLAG_POS_INF`）、Bit 29（`0x2000_0000`，`FLAG_NEG_INF`）及 Bits 0..=28（`0x1FFF_FFFF`，`OP_TAG_MASK` 保留首个触发故障的 `OpCode`）。通过 `VerifiedGrads::verify`、`VerifiedGrads::clip_and_verify`（单次融合 L2 范数 + 有限性遍历）或 `GradScaler::try_unscale_and_verify`（AMP）构造不可 `Copy`、不可 `Clone` 的仿射令牌。
 
 ```rust
-use synop_autograd::{GradScaler, Optimizer};
+use synop_math::{GradScaler, Optimizer};
 use synop_compute::{ComputeContext, ComputeResult, DenseTensor};
 use synop_inspect::NormChecker;
 
@@ -359,7 +359,7 @@ init_rng.shuffle(&mut indices);       // unbiased Lemire Fisher-Yates
 | **L2 (FFI)** | `PanicFirewall`（`ffi_guard`）+ 1032B `Copy` TLS `ErrorSlot` | 运行时边界 | 每次 FFI 调用 1 次 TLS 单元清零 | `synop-ffi` |
 | **L3** | `FiniteF32`、`FiniteF64`、`PositiveF32`、`NonNegativeF32`、`UnitIntervalF32`、`LogProbF32` | 构造期 + 编译期 | `0`（`#[repr(transparent)]`，4B/8B） | `synop-dtype` |
 | **L4** | `TypedTensor<Unverified / MaskSafe / Finite>`（`PhantomData`） | 编译期 + 入口 | `0` 字节（`size_of == DenseTensor`） | `synop-compute`, `cpp`, `csharp`, `jvm` |
-| **L5** | 4B `DeviceNumericStatus` + 仿射 `VerifiedGrads<'a>` + `step_verified` | 单次融合遍历 + 编译期 | `0` 额外内存遍历 | `synop-compute`, `synop-autograd` |
+| **L5** | 4B `DeviceNumericStatus` + 仿射 `VerifiedGrads<'a>` + `step_verified` | 单次融合遍历 + 编译期 | `0` 额外内存遍历 | `synop-compute`, `synop-math` |
 | **PRNG** | `PhiloxRng` + `RngDomain` + `fork()` + Lemire 拒绝采样 | 构造期 + 显式密钥 | 4 字块缓存（轮数减少 4x） | `synop-dtype` |
 :::
 
@@ -399,10 +399,10 @@ init_rng.shuffle(&mut indices);       // unbiased Lemire Fisher-Yates
 :::details 验证命令
 ```bash
 # 1. Core safety layers: Domain scalars, DeviceBacking, TypedTensor<S>, DeviceNumericStatus, VerifiedGrads
-CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd
+CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math
 
 # 2. Enforce workspace clippy.toml ban on partial_cmp
-CUDA_VISIBLE_DEVICES= cargo clippy -p synop-dtype -p synop-compute -p synop-autograd -- -D warnings
+CUDA_VISIBLE_DEVICES= cargo clippy -p synop-dtype -p synop-compute -p synop-math -- -D warnings
 
 # 3. FFI PanicFirewall, C++20 (-fno-exceptions -fno-rtti) TypedTensor, C#, and Java 23 parity
 CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi

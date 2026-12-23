@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_autograd::{
+use synop_math::{
     DiffLevelId, ForwardDualGuard, ImplicitIftSolver, NeuralOdeAdjoint,
 };
 use synop_compute::{ComputeError, DenseTensor};
@@ -394,7 +394,7 @@ pub fn autograd_clip_and_verify_grads(grads: Vec<&NativeTensor>, max_norm: f64) 
     for g in &grads {
         owned.push(g.tensor_ref()?.clone());
     }
-    let verified = synop_autograd::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
+    let verified = synop_math::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
         .map_err(compute_err)?;
     Ok(verified.total_norm().get() as f64)
 }

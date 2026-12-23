@@ -114,7 +114,7 @@
     ]
   },
   "non-finite-error": {
-    "summary": "Énumération feuille de classification `#![no_std]` distinguant `Nan`, `PosInfinity` et `NegInfinity` IEEE-754, partagée par `synop-dtype`, `synop-compute`, `synop-autograd` et `synop-ffi`.",
+    "summary": "Énumération feuille de classification `#![no_std]` distinguant `Nan`, `PosInfinity` et `NegInfinity` IEEE-754, partagée par `synop-dtype`, `synop-compute`, `synop-math` et `synop-ffi`.",
     "why": "Déboguer un `NaN`, un débordement `+Inf` ou une fuite de masque `-Inf` exige des correctifs distincts (QK-Norm/vérification de division vs mise à l'échelle FP16 vs typage `MaskSafe`). `NonFiniteError` préserve le type exact de faute de la validation scalaire feuille jusqu'à l'ABI C99.",
     "internals": "Énumération `#![no_std]` à variantes unitaires implémentant `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash` et `Display`. Transportée dans `ComputeError::NonFinite { op, index, kind }` et `DomainScalarError::NonFinite(kind)`, et encodée dans les 3 bits de drapeau supérieurs de `DeviceNumericStatus`.",
     "returns": "`classify_f32(v)` / `classify_f64(v)` retournent `None` si finie, ou `Some(NonFiniteError)` avec le type exact de faute.",

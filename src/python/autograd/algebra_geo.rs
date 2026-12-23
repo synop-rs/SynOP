@@ -4,7 +4,7 @@
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use synop_autograd::{
+use synop_math::{
     AlgebraEngine, MetricTensor, ModRing, MorphismSpec, PrimeField, SE3, SO3, SpaceSpec,
     wedge_product,
 };

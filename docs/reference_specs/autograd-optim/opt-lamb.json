@@ -6,13 +6,13 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "Lbfgs / LbfgsConfig (No built-in LAMB)",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.LBFGS (LAMB is not built in)",
   "guide_slug": "03-core-stack-compute-nn-domains",
   "summary": {
-    "en": "SynOP does NOT ship a `LAMB` optimizer; the 12th built-in optimizer in `synop_autograd::optim` is `Lbfgs` (`LbfgsConfig`), a quasi-Newton second-order optimizer with Nocedal-Wright Two-Loop Recursion and Armijo backtracking line search.",
-    "ko": "SynOP에는 `LAMB` 옵티마이저가 내장되어 있지 않습니다. `synop_autograd::optim`의 12번째 내장 옵티마이저는 Nocedal-Wright 2-루프 재귀와 Armijo 역추적 선 탐색을 사용하는 준뉴턴 2차 옵티마이저 `Lbfgs`(`LbfgsConfig`)입니다."
+    "en": "SynOP does NOT ship a `LAMB` optimizer; the 12th built-in optimizer in `synop_math::optim` is `Lbfgs` (`LbfgsConfig`), a quasi-Newton second-order optimizer with Nocedal-Wright Two-Loop Recursion and Armijo backtracking line search.",
+    "ko": "SynOP에는 `LAMB` 옵티마이저가 내장되어 있지 않습니다. `synop_math::optim`의 12번째 내장 옵티마이저는 Nocedal-Wright 2-루프 재귀와 Armijo 역추적 선 탐색을 사용하는 준뉴턴 2차 옵티마이저 `Lbfgs`(`LbfgsConfig`)입니다."
   },
   "why": {
     "en": "This page keeps the `opt-lamb` URL slot for catalog completeness while documenting the real 12th optimizer (`Lbfgs`). `Lbfgs` operates in `f64` precision for PINNs, neural ODEs, and scientific PDEs where superlinear curvature convergence beats first-order SGD/Adam.",
@@ -74,8 +74,8 @@
     }
   ],
   "internals": {
-    "en": "Note: SynOP's 12 real optimizers in `synop_autograd::optim` are `Sgd`, `Adam`, `AdamW`, `Rmsprop`, `Adagrad`, `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`, `Muon`, and `Lbfgs`. There is no `Lamb` struct. `Lbfgs` does NOT implement the `Optimizer` trait; it updates host `f64` slices via `step_closure` / `try_step_closure` and skips curvature insertion when `s · y <= 1e-14`.",
-    "ko": "`synop_autograd::optim`의 실제 12종 옵티마이저는 `Sgd`, `Adam`, `AdamW`, `Rmsprop`, `Adagrad`, `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`, `Muon`, `Lbfgs`이며 `Lamb` 구조체는 없습니다. `Lbfgs`는 `Optimizer` 트레이트를 구현하지 않고 호스트 `f64` 슬라이스를 `step_closure` / `try_step_closure`로 갱신하며, `s · y <= 1e-14`이면 곡률 이력 추가를 건너뜁니다."
+    "en": "Note: SynOP's 12 real optimizers in `synop_math::optim` are `Sgd`, `Adam`, `AdamW`, `Rmsprop`, `Adagrad`, `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`, `Muon`, and `Lbfgs`. There is no `Lamb` struct. `Lbfgs` does NOT implement the `Optimizer` trait; it updates host `f64` slices via `step_closure` / `try_step_closure` and skips curvature insertion when `s · y <= 1e-14`.",
+    "ko": "`synop_math::optim`의 실제 12종 옵티마이저는 `Sgd`, `Adam`, `AdamW`, `Rmsprop`, `Adagrad`, `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`, `Muon`, `Lbfgs`이며 `Lamb` 구조체는 없습니다. `Lbfgs`는 `Optimizer` 트레이트를 구현하지 않고 호스트 `f64` 슬라이스를 `step_closure` / `try_step_closure`로 갱신하며, `s · y <= 1e-14`이면 곡률 이력 추가를 건너뜁니다."
   },
   "formula": "p_k = -H_k g_k, \\qquad f(x_k + \\alpha p_k) \\le f(x_k) + c_1 \\alpha\\, g_k^\\top p_k, \\qquad \\rho_k = \\frac{1}{s_k^\\top y_k}",
   "diagram": "",
@@ -86,7 +86,7 @@
     "cpp": "auto opt = synop::autograd::Lbfgs::create(1.0, 10).value();"
   },
   "examples": {
-    "rs": "use synop_autograd::{Lbfgs, LbfgsConfig};\n\nlet mut opt = Lbfgs::new(LbfgsConfig::default());\nlet mut x = vec![3.0f64, -4.0];\nfor _ in 0..20 {\n    let (_f, gn) = opt.try_step_closure(&mut x, |v| {\n        let f = v[0] * v[0] + v[1] * v[1];\n        (f, vec![2.0 * v[0], 2.0 * v[1]])\n    })?;\n    if gn < 1e-7 { break; }\n}",
+    "rs": "use synop_math::{Lbfgs, LbfgsConfig};\n\nlet mut opt = Lbfgs::new(LbfgsConfig::default());\nlet mut x = vec![3.0f64, -4.0];\nfor _ in 0..20 {\n    let (_f, gn) = opt.try_step_closure(&mut x, |v| {\n        let f = v[0] * v[0] + v[1] * v[1];\n        (f, vec![2.0 * v[0], 2.0 * v[1]])\n    })?;\n    if gn < 1e-7 { break; }\n}",
     "ts": "import { Lbfgs } from \"synop\";\nconst opt = new Lbfgs({ lr: 1.0, historySize: 10, maxLineSearch: 20 });\nconst res = opt.stepClosure([3, -4], (v) => ({\n  loss: v[0] * v[0] + v[1] * v[1],\n  grad: [2 * v[0], 2 * v[1]],\n}));"
   },
   "compare": {
@@ -94,8 +94,8 @@
     "bad_title_ko": "SynOP에 Lamb 옵티마이저가 내장되어 있다고 가정",
     "good_title_en": "Use the actual 12th optimizer (Lbfgs) or AdamW / Muon for large-batch LLM training",
     "good_title_ko": "실제 12번째 옵티마이저(Lbfgs) 또는 대형 배치용 AdamW / Muon 사용",
-    "bad_code": "use synop_autograd::Lamb; // does not exist in synop-autograd",
-    "good_code": "use synop_autograd::{Lbfgs, LbfgsConfig}; // real 12th built-in optimizer"
+    "bad_code": "use synop_math::Lamb; // does not exist in synop-math",
+    "good_code": "use synop_math::{Lbfgs, LbfgsConfig}; // real 12th built-in optimizer"
   },
   "related": [
     "opt-adamw",

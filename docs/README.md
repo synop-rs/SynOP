@@ -31,7 +31,7 @@ Regenerate all developer site pages and zero-drift AI artifacts directly from so
 | :--- | :--- | :--- |
 | [01 — Getting Started & Build Matrix](guides/01-getting-started.md) | Toolchains, quickstart examples, build/test/packaging commands across all 6 languages & engines | All 22 crates, `maturin`, `npm`, `CMake`, `dotnet`, `Gradle` |
 | [02 — Safety & Numeric Integrity](guides/02-safety-and-numeric-integrity.md) | Physical NULL exclusion, NaN/Inf type-level prevention, `TypedTensor<S>`, `DeviceNumericStatus`, `VerifiedGrads` | `synop-dtype`, `synop-hal`, `synop-compute`, `synop-nn` |
-| [03 — Core Stack: HAL, Compute, NN & Domains](guides/03-core-stack-compute-nn-domains.md) | 13-row OS PAL, FlashAttention 1–4, Quantization, Distributed Mesh/FSDP2, Tiered JIT, Autograd, NN, SNN, GNN, Vision, Audio, 3D | `synop-hal`, `synop-compute`, `synop-dist`, `synop-graph`, `synop-tensor`, `synop-io`, `synop-autograd`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d` |
+| [03 — Core Stack: HAL, Compute, NN & Domains](guides/03-core-stack-compute-nn-domains.md) | 13-row OS PAL, FlashAttention 1–4, Quantization, Distributed Mesh/FSDP2, Tiered JIT, Autograd, NN, SNN, GNN, Vision, Audio, 3D | `synop-hal`, `synop-compute`, `synop-dist`, `synop-graph`, `synop-tensor`, `synop-io`, `synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d` |
 | [04 — Models & High-Throughput Serving](guides/04-models-and-serving.md) | 31+ built-in model families, tokenizers, Safetensors/GGUF v3 mmap, Continuous Batching, Paged KV, Prefix Radix Cache, Multi-LoRA, Speculative Decoding | `synop-model`, `synop-serve`, `synop-io` |
 | [05 — Universal RL & Post-Training](guides/05-universal-rl-and-post-training.md) | All 20 live RL/distillation trainers (LLM, Distillation, Diffusion/Flow, Video, Audio-LM, Control, World Models) and callback bridges | `synop-framework::rl` |
 | [06 — Deep Diagnostics Suite](guides/06-deep-diagnostics-suite.md) | `JacobianLens` (exact Jacobi SVD + Hutchinson/Rayleigh-Ritz), 4-mode `GradientChecker` (incl. Richardson 4th & $O(1)$ Adjoint), `NormChecker`, `DiagnosticsSuite` (JSON/Markdown/SVG-HTML/Jupyter) | `synop-inspect` |
@@ -86,7 +86,7 @@ flowchart TD
     end
 
     subgraph L3["Layer 3 — Autograd, NN, Domains & Deep Diagnostics"]
-        AG["synop-autograd"]
+        AG["synop-math"]
         NN["synop-nn"]
         VIS["synop-vision"]
         AUD["synop-audio"]

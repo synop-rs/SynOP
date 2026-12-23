@@ -27,7 +27,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **NULL- / Zero-Byte-Device-Deref** | OOM oder leere View (`[0, 768]`) übergibt `0x0` an C/CUDA-Kernel | **L2**: `DeviceAddr(NonZeroU64)` + `DeviceBacking::{Empty, Allocated}` | `synop-hal` |
 | **Kausaler `-Inf`-Leak / All-`-Inf`-NaN** | Maskierte Logits gelangen in Linear-Layer oder `exp(-Inf)/0 = NaN` | **L4**: `TypedTensor<MaskSafe>` bereinigt über `softmax_mask_safe` -> `Finite` | `synop-compute`, `cpp`, `csharp`, `jvm` |
-| **NaN-vergiftete Optimierer-Momente** | Ungeprüftes `optimizer.step()` kippt AdamW `(m, v)` dauerhaft auf `NaN` | **L5**: 4B `DeviceNumericStatus` + affines `VerifiedGrads<'a>` + `GradScaler` | `synop-compute`, `synop-autograd` |
+| **NaN-vergiftete Optimierer-Momente** | Ungeprüftes `optimizer.step()` kippt AdamW `(m, v)` dauerhaft auf `NaN` | **L5**: 4B `DeviceNumericStatus` + affines `VerifiedGrads<'a>` + `GradScaler` | `synop-compute`, `synop-math` |
 | **Globaler veränderlicher RNG-Drift** | `torch.manual_seed` koppelt Dropout, Logging und Rank-Sharding | **PRNG**: `PhiloxRng` + 13 `RngDomain`-Tags + kryptografisches `fork()` | `synop-dtype`, `synop-translate` |
 | **NaN-stille Sortierung & `.unwrap()`-Panics** | `partial_cmp` liefert `None` bei `NaN` und verfälscht Top-$k$-Routing | **L1**: `#![forbid(unsafe_code)]`, null `.unwrap()`, `clippy.toml`-Verbot für `partial_cmp` | 12 Kern-Crates + `clippy.toml` |
 
@@ -82,7 +82,7 @@ sequenceDiagram
 :::steps
 #### 1. Crate-Grenzen & Totalordnung erzwingen
 
-Zwölf reine Rust-Crates (`synop-dtype`, `synop-opschema`, `synop-graph`, `synop-autograd`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d`, `synop-inspect`, `synop-model`, `synop-framework`, `synop-translate`) sowie die Sicherheitsmodule von `synop-compute` (`typed_tensor.rs`, `rng.rs`, `optim_ops.rs`, `kernels/`, `domains/`) erzwingen `#![forbid(unsafe_code)]`. Produktivcode liefert typisierte Fehler (`ComputeError`, `HalError`, `NonFiniteError`, `DomainScalarError`, `InspectError`, `TranslateError`) ohne `.unwrap()`, und `clippy.toml` untersagt `core::cmp::PartialOrd::partial_cmp` workspace-weit.
+Zwölf reine Rust-Crates (`synop-dtype`, `synop-opschema`, `synop-graph`, `synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d`, `synop-inspect`, `synop-model`, `synop-framework`, `synop-translate`) sowie die Sicherheitsmodule von `synop-compute` (`typed_tensor.rs`, `rng.rs`, `optim_ops.rs`, `kernels/`, `domains/`) erzwingen `#![forbid(unsafe_code)]`. Produktivcode liefert typisierte Fehler (`ComputeError`, `HalError`, `NonFiniteError`, `DomainScalarError`, `InspectError`, `TranslateError`) ohne `.unwrap()`, und `clippy.toml` untersagt `core::cmp::PartialOrd::partial_cmp` workspace-weit.
 
 #### 2. Gerätespeicher in `DeviceBacking` kapseln
 
@@ -126,7 +126,7 @@ Jeder Übergang wird zur Compile-Zeit in Rust, C++20 (`requires std::is_same_v<S
 `DeviceNumericStatus` packt Fehlerflags in ein 4-Byte-`AtomicU32` (oder GPU-`atomicOr`): Bit 31 (`0x8000_0000`, `FLAG_NAN`), Bit 30 (`0x4000_0000`, `FLAG_POS_INF`), Bit 29 (`0x2000_0000`, `FLAG_NEG_INF`) und Bits 0..=28 (`0x1FFF_FFFF`, `OP_TAG_MASK` für den ersten auslösenden `OpCode`). Das nicht-`Copy`, nicht-`Clone` affine Token entsteht über `VerifiedGrads::verify`, `VerifiedGrads::clip_and_verify` (fusionierter L2-Norm- + Endlichkeitspass) oder `GradScaler::try_unscale_and_verify` (AMP).
 
 ```rust
-use synop_autograd::{GradScaler, Optimizer};
+use synop_math::{GradScaler, Optimizer};
 use synop_compute::{ComputeContext, ComputeResult, DenseTensor};
 use synop_inspect::NormChecker;
 
@@ -359,7 +359,7 @@ init_rng.shuffle(&mut indices);       // unbiased Lemire Fisher-Yates
 | **L2 (FFI)** | `PanicFirewall` (`ffi_guard`) + 1032B `Copy`-TLS-`ErrorSlot` | Laufzeitgrenze | 1 TLS-Zell-Clear pro FFI-Aufruf | `synop-ffi` |
 | **L3** | `FiniteF32`, `FiniteF64`, `PositiveF32`, `NonNegativeF32`, `UnitIntervalF32`, `LogProbF32` | Konstruktion + Compile-Zeit | `0` (`#[repr(transparent)]`, 4B/8B) | `synop-dtype` |
 | **L4** | `TypedTensor<Unverified / MaskSafe / Finite>` (`PhantomData`) | Compile-Zeit + Eingang | `0` Byte (`size_of == DenseTensor`) | `synop-compute`, `cpp`, `csharp`, `jvm` |
-| **L5** | 4B `DeviceNumericStatus` + affines `VerifiedGrads<'a>` + `step_verified` | Ein fusionierter Pass + Compile-Zeit | `0` extra Speicherpass | `synop-compute`, `synop-autograd` |
+| **L5** | 4B `DeviceNumericStatus` + affines `VerifiedGrads<'a>` + `step_verified` | Ein fusionierter Pass + Compile-Zeit | `0` extra Speicherpass | `synop-compute`, `synop-math` |
 | **PRNG** | `PhiloxRng` + `RngDomain` + `fork()` + Lemire-Rejection | Konstruktion + expliziter Key | 4-Word-Block-Cache (4x weniger Runden) | `synop-dtype` |
 :::
 
@@ -399,10 +399,10 @@ Alle 13 `RngDomain`-Tags: `WEIGHT_INIT`, `DROPOUT`, `DIFFUSION_INIT`, `DIFFUSION
 :::details Verifikationsbefehle
 ```bash
 # 1. Core safety layers: Domain scalars, DeviceBacking, TypedTensor<S>, DeviceNumericStatus, VerifiedGrads
-CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd
+CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math
 
 # 2. Enforce workspace clippy.toml ban on partial_cmp
-CUDA_VISIBLE_DEVICES= cargo clippy -p synop-dtype -p synop-compute -p synop-autograd -- -D warnings
+CUDA_VISIBLE_DEVICES= cargo clippy -p synop-dtype -p synop-compute -p synop-math -- -D warnings
 
 # 3. FFI PanicFirewall, C++20 (-fno-exceptions -fno-rtti) TypedTensor, C#, and Java 23 parity
 CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi

@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "GradStore",
   "kind": "struct",
-  "module": "synop_autograd::tape",
+  "module": "synop_math::tape",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "param.grad (returned map instead of in-place field)",
   "guide_slug": "03-core-stack-compute-nn-domains",

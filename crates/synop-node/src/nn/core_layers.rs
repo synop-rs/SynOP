@@ -18,8 +18,8 @@ use crate::foundation::parse_quant_scheme;
 
 #[napi]
 pub struct NativeLinearTrainOutput {
-    pub(super) output: synop_autograd::TrackedTensor,
-    pub(super) leaves: Vec<synop_autograd::TrackedTensor>,
+    pub(super) output: synop_math::TrackedTensor,
+    pub(super) leaves: Vec<synop_math::TrackedTensor>,
 }
 
 #[napi]

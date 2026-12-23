@@ -114,7 +114,7 @@
     ]
   },
   "non-finite-error": {
-    "summary": "Blatt-`#![no_std]`-Klassifizierungs-Enum zur Unterscheidung von IEEE-754-`Nan`, `PosInfinity` und `NegInfinity`, geteilt von `synop-dtype`, `synop-compute`, `synop-autograd` und `synop-ffi`.",
+    "summary": "Blatt-`#![no_std]`-Klassifizierungs-Enum zur Unterscheidung von IEEE-754-`Nan`, `PosInfinity` und `NegInfinity`, geteilt von `synop-dtype`, `synop-compute`, `synop-math` und `synop-ffi`.",
     "why": "Das Debuggen von `NaN` vs. `+Inf`-Überlauf vs. `-Inf`-Maskenleck erfordert unterschiedliche Korrekturen (QK-Norm/Divisionsprüfung vs. FP16-Skalierung vs. `MaskSafe`-Typisierung). `NonFiniteError` bewahrt die exakte Fehlerart von der Skalarprüfung bis zur C99-ABI.",
     "internals": "Unit-Variant-`#![no_std]`-Enum mit `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash` und `Display`. Eingebettet in `ComputeError::NonFinite { op, index, kind }` und `DomainScalarError::NonFinite(kind)` sowie codiert in den oberen 3 Flag-Bits von `DeviceNumericStatus`.",
     "returns": "`classify_f32(v)` / `classify_f64(v)` geben bei Endlichkeit `None` zurück oder `Some(NonFiniteError)` mit der exakten Fehlerart.",

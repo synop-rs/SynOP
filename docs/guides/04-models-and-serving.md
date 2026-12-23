@@ -117,7 +117,7 @@ At the first rejection $j$, draw a residual correction token from $\text{norm}(\
 SynOP isolates gradient-retaining training state from pure inference serving so serving binaries carry zero optimizer overhead and route cleanly across six hardware backends.
 
 :::compare
-@col a Training Engine (`synop-autograd`)
+@col a Training Engine (`synop-math`)
 - **State**: Retains forward activations on `Tape` for VJP/JVP/IFT/ODE backward passes and allocates 1×–2× optimizer moments (`AdamW`, `Muon`, `Lion`).
 - **Mutation**: Updates sharded weights (`synop-dist` FSDP2/TP/CP/EP/PP) strictly through `VerifiedGrads` finiteness checks.
 - **Handoff**: Publishes trained weights into live serving via starvation-free `WeightHotSwapCoordinator` (`WeightSwapReceipt`).

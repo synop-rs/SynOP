@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "Muon / MuonConfig / muon_newton_schulz_5",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "Muon (Jordan / Kimi 2025; no built-in torch.optim.Muon)",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -95,7 +95,7 @@
     "cpp": "auto opt = synop::autograd::Muon::create(2e-2f, 0.95f, true, 5).value();"
   },
   "examples": {
-    "rs": "use synop_autograd::{Muon, MuonConfig, muon_newton_schulz_5};\n\nlet orth = muon_newton_schulz_5(&g_vec, 16, 8, 5, 1e-7);\nlet mut opt = Muon::new(MuonConfig::default());\nopt.step_params(&ctx, &mut [&mut w], &[&dw])?;\nassert_eq!(opt.step_count(), 1);",
+    "rs": "use synop_math::{Muon, MuonConfig, muon_newton_schulz_5};\n\nlet orth = muon_newton_schulz_5(&g_vec, 16, 8, 5, 1e-7);\nlet mut opt = Muon::new(MuonConfig::default());\nopt.step_params(&ctx, &mut [&mut w], &[&dw])?;\nassert_eq!(opt.step_count(), 1);",
     "ts": "import { Muon, muonNewtonSchulz5 } from \"synop\";\nconst opt = new Muon({ lr: 0.02, momentum: 0.95, nesterov: true, nsSteps: 5, matchRmsScale: true });\n[w] = opt.step([w], [dw]);\nconst polar = muonNewtonSchulz5([1, 2, 3, 4], 2, 2, 5, 1e-7);"
   },
   "compare": {

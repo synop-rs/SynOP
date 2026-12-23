@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "ParamGroup",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim param_groups dict",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -55,8 +55,8 @@
     }
   ],
   "internals": {
-    "en": "Helper `resolve_param_lr_wd` scans `groups` linearly on each parameter index. `AdamW::set_group_lr(group_idx, lr)` updates a specific group's LR in place for cosine/warmup schedules. Note that only `AdamW`, `Adam`, and `Sgd` currently store `param_groups` in `synop_autograd::optim`.",
-    "ko": "내부 `resolve_param_lr_wd`가 파라미터 인덱스마다 `groups`를 순회해 `(lr, wd)`를 결정합니다. `AdamW::set_group_lr(group_idx, lr)`로 특정 그룹의 학습률을 갱신할 수 있습니다. 현재 `synop_autograd::optim`에서 `param_groups`를 지원하는 옵티마이저는 `AdamW`, `Adam`, `Sgd`입니다."
+    "en": "Helper `resolve_param_lr_wd` scans `groups` linearly on each parameter index. `AdamW::set_group_lr(group_idx, lr)` updates a specific group's LR in place for cosine/warmup schedules. Note that only `AdamW`, `Adam`, and `Sgd` currently store `param_groups` in `synop_math::optim`.",
+    "ko": "내부 `resolve_param_lr_wd`가 파라미터 인덱스마다 `groups`를 순회해 `(lr, wd)`를 결정합니다. `AdamW::set_group_lr(group_idx, lr)`로 특정 그룹의 학습률을 갱신할 수 있습니다. 현재 `synop_math::optim`에서 `param_groups`를 지원하는 옵티마이저는 `AdamW`, `Adam`, `Sgd`입니다."
   },
   "formula": "",
   "diagram": "",
@@ -67,7 +67,7 @@
     "cpp": "auto g = synop::autograd::ParamGroup::create(indices, 3e-4f, 0.01f).value();"
   },
   "examples": {
-    "rs": "use std::sync::Arc;\nuse synop_autograd::{AdamW, AdamWConfig, ParamGroup};\n\nlet groups = vec![\n    ParamGroup { param_indices: vec![0], lr: 3e-4, weight_decay: 0.01 },\n    ParamGroup { param_indices: vec![1], lr: 3e-4, weight_decay: 0.0 },\n];\nlet mut opt = AdamW::new_ex(Arc::clone(&ctx), &[&w, &norm_w], AdamWConfig::default(), false, groups)?;\nopt.set_group_lr(0, 1.5e-4);",
+    "rs": "use std::sync::Arc;\nuse synop_math::{AdamW, AdamWConfig, ParamGroup};\n\nlet groups = vec![\n    ParamGroup { param_indices: vec![0], lr: 3e-4, weight_decay: 0.01 },\n    ParamGroup { param_indices: vec![1], lr: 3e-4, weight_decay: 0.0 },\n];\nlet mut opt = AdamW::new_ex(Arc::clone(&ctx), &[&w, &norm_w], AdamWConfig::default(), false, groups)?;\nopt.set_group_lr(0, 1.5e-4);",
     "ts": "import { AdamW, ParamGroup } from \"synop\";\nconst decay = new ParamGroup([0], 3e-4, 0.01);\nconst noDecay = new ParamGroup([1], 3e-4, 0.0);\nconst opt = AdamW.withParamGroups([w, normW], [decay, noDecay]);\nopt.setGroupLr(0, 1.5e-4);"
   },
   "compare": {

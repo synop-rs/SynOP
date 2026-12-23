@@ -53,7 +53,7 @@
     "params": [
       "Unterraum-Oversampling und Power-Iterationsschritte, weitergeleitet an `RandomizedSpectralEngine`.",
       "Anzahl der Hutchinson-Spursonden und deterministischer RNG-Seed.",
-      "Symmetrischer matrixfreier Hesse-Operator (z. B. `DenseLinearOperator` oder `synop_autograd::HvpLinearOperator`).",
+      "Symmetrischer matrixfreier Hesse-Operator (z. B. `DenseLinearOperator` oder `synop_math::HvpLinearOperator`).",
       "Anzahl der führenden Eigenwerte, die von `randomized_eigh` angefordert werden."
     ],
     "returns": "Liefert `top_eigenvalues: Vec<f64>`, `sharpness_lambda_max: f64`, `hutchinson_trace: f64` und `negative_curvature_count: usize` (`lambda < -1e-6`).",

@@ -26,9 +26,9 @@ use super::helpers::parse_linear_attn_variant;
 
 #[napi]
 pub struct NativeMoeLayerTrainOutput {
-    output: synop_autograd::TrackedTensor,
-    probs: synop_autograd::TrackedTensor,
-    leaves: Vec<synop_autograd::TrackedTensor>,
+    output: synop_math::TrackedTensor,
+    probs: synop_math::TrackedTensor,
+    leaves: Vec<synop_math::TrackedTensor>,
 }
 
 #[napi]

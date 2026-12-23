@@ -5,7 +5,7 @@
 //! - `ReflectionPad2d`, `ReplicationPad2d`, `ZeroPad2d`
 //! - `Dropout2d` (Spatial channel dropout), `DropPath` (StochasticDepth)
 
-use synop_autograd::{Tape, TrackedTensor};
+use synop_math::{Tape, TrackedTensor};
 use synop_compute::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, InterpolateMode, PadMode,
     grouped_dropout, interpolate_2d, pad_2d, permute_nd,

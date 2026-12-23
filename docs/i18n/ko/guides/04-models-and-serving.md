@@ -119,7 +119,7 @@ $$
 SynOP은 그래디언트를 유지하는 학습 상태와 순수 추론 서빙을 격리해 서빙 바이너리에 옵티마이저 오버헤드를 없애고 6개 하드웨어 백엔드로 일관되게 라우팅합니다.
 
 :::compare
-@col a 학습 엔진 (`synop-autograd`)
+@col a 학습 엔진 (`synop-math`)
 - **상태**: VJP/JVP/IFT/ODE 역전파용 순전파 활성화를 `Tape`에 보관하고 1×–2× 옵티마이저 모멘트(`AdamW`, `Muon`, `Lion`)를 할당합니다.
 - **갱신**: 샤딩 가중치(`synop-dist` FSDP2/TP/CP/EP/PP)를 반드시 `VerifiedGrads` 유한성 검증을 거쳐 갱신합니다.
 - **인계**: 기아 없는 `WeightHotSwapCoordinator`(`WeightSwapReceipt`)로 학습된 가중치를 라이브 서빙에 반영합니다.

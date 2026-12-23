@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{AdamW, AdamWConfig, CosineWarmupScheduler, GradEngine, GradPolicy};
+use synop_math::{AdamW, AdamWConfig, CosineWarmupScheduler, GradEngine, GradPolicy};
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dtype::{PhiloxRng, RngDomain};
 use synop_nn::{Activation, BoundModule, Linear, Sequential, SplitMix64};

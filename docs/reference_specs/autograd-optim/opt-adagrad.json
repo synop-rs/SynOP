@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "Adagrad / AdagradConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.Adagrad",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -73,7 +73,7 @@
     "ts": "const opt = new Adagrad([w], { lr: 1e-2, lrDecay: 0.0 });\n[w] = opt.step([w], [dw]);"
   },
   "examples": {
-    "rs": "use synop_autograd::{Adagrad, AdagradConfig, Optimizer};\nlet mut opt = Adagrad::new(ctx, &[&w], AdagradConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "rs": "use synop_math::{Adagrad, AdagradConfig, Optimizer};\nlet mut opt = Adagrad::new(ctx, &[&w], AdagradConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
     "ts": "import { Adagrad } from \"synop\";\nconst opt = new Adagrad([w], { lr: 1e-2, lrDecay: 0.0, eps: 1e-10 });\n[w] = opt.step([w], [dw]);"
   },
   "compare": {

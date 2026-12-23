@@ -138,7 +138,7 @@ Every binding executes the same Rust training step while enforcing host memory s
 @tab [rs] Rust
 ```rust
 use std::sync::Arc;
-use synop_autograd::{Optimizer, VerifiedGrads};
+use synop_math::{Optimizer, VerifiedGrads};
 use synop_dtype::{LogProbF32, PositiveF32};
 use synop_framework::{
     DiagnosticsCallback, DiagnosticsCallbackConfig,

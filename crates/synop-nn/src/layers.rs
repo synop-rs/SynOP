@@ -1,7 +1,7 @@
 //! Core L4 neural network layers (`Embedding`, `Linear`, `RmsNorm`) with deterministic
 //! cross-device initialization and unified autograd training / zero-tape inference paths.
 
-use synop_autograd::{Tape, TrackedTensor};
+use synop_math::{Tape, TrackedTensor};
 use synop_compute::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, add_bias, embedding, matmul,
     matmul_typed, quant_matmul, rmsnorm,

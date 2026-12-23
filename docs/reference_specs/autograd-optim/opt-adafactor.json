@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "Adafactor / AdafactorConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "Adafactor (Shazeer & Stern, 2018)",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -80,7 +80,7 @@
     "ts": "const opt = new Adafactor([w], { lr: 1e-2, decayRate: -0.8 });\nconsole.log(opt.stateNumel);"
   },
   "examples": {
-    "rs": "use synop_autograd::{Adafactor, AdafactorConfig, Optimizer};\n// For [512, 1024] matrix, state_numel() == 1536 instead of 1048576 (AdamW)\nlet mut opt = Adafactor::new(ctx, &[&w], AdafactorConfig::default())?;\nassert_eq!(opt.state_numel(), 512 + 1024);\nopt.step(&mut [&mut w], &[&dw])?;",
+    "rs": "use synop_math::{Adafactor, AdafactorConfig, Optimizer};\n// For [512, 1024] matrix, state_numel() == 1536 instead of 1048576 (AdamW)\nlet mut opt = Adafactor::new(ctx, &[&w], AdafactorConfig::default())?;\nassert_eq!(opt.state_numel(), 512 + 1024);\nopt.step(&mut [&mut w], &[&dw])?;",
     "ts": "import { Adafactor } from \"synop\";\nconst opt = new Adafactor([w], { lr: 1e-2, decayRate: -0.8, clipThreshold: 1.0 });\n[w] = opt.step([w], [dw]);"
   },
   "compare": {

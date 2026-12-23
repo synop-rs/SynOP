@@ -18,7 +18,7 @@
 
 ---
 
-## 2. SynOP 옵티마이저 계보 (`crates/synop-autograd/src/optim/`)
+## 2. SynOP 옵티마이저 계보 (`crates/synop-math/src/optim/`)
 
 | 분류 | 옵티마이저 / 구성체 | 특징 및 적합한 상황 |
 | :--- | :--- | :--- |

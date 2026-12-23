@@ -5,7 +5,7 @@
 //! - `LifNeuron` & `SpikingLinearLayer` (`117`): Pure-Functional Leaky Integrate-and-Fire SNN with BPTT Surrogates
 //! - `GcnConv` (`118`): Graph Convolutional Network Message Passing Layer
 
-use synop_autograd::{Tape, TrackedTensor};
+use synop_math::{Tape, TrackedTensor};
 use synop_compute::{
     ComputeContext, ComputeResult, DenseTensor, gcn_aggregate, lif_step, sdpa, transpose_12,
 };

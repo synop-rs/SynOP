@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{AnalysisEngine, Domain, QuadratureRule};
+use synop_math::{AnalysisEngine, Domain, QuadratureRule};
 use synop_compute::{ComputeContext, DenseTensor};
 
 fn main() {

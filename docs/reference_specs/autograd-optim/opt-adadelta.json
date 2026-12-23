@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "Adadelta / AdadeltaConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.Adadelta",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -73,7 +73,7 @@
     "ts": "const opt = new Adadelta([w], { lr: 1.0, rho: 0.9, eps: 1e-6 });\n[w] = opt.step([w], [dw]);"
   },
   "examples": {
-    "rs": "use synop_autograd::{Adadelta, AdadeltaConfig, Optimizer};\nlet mut opt = Adadelta::new(ctx, &[&w], AdadeltaConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "rs": "use synop_math::{Adadelta, AdadeltaConfig, Optimizer};\nlet mut opt = Adadelta::new(ctx, &[&w], AdadeltaConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
     "ts": "import { Adadelta } from \"synop\";\nconst opt = new Adadelta([w], { lr: 1.0, rho: 0.9, eps: 1e-6 });\n[w] = opt.step([w], [dw]);"
   },
   "compare": {

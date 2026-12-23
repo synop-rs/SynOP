@@ -1,5 +1,5 @@
 use core::ptr::NonNull;
-use synop_autograd::Tape;
+use synop_math::Tape;
 use synop_nn::{
     AffinityKind, AuxLossFreeBiasState, LatentBottleneckProjector, MoeBalancePolicy,
     MoeDispatchPolicy, MoeLayer, MoeRoutingPlan, MoeRoutingTelemetry, MoeTokenProjector,

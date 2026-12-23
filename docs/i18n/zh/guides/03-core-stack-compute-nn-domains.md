@@ -2,7 +2,7 @@
 
 :::tldr
 - **目标** | 从 `synop-dtype` 出发，沿硬件 PAL、计算内核、分布式分片、SSA JIT、自动微分到各领域 Crate，全面掌握 SynOP 纯 Rust 数值内核。
-- **路径** | 无环 DAG：基础层（`synop-dtype`、`synop-opschema`）→ Layer 0（`synop-hal`）→ Layer 1/1.5（`synop-compute`、`synop-dist`、`synop-graph`）→ Layer 2（`synop-tensor`、`synop-io`）→ Layer 3（`synop-autograd`、`synop-nn`、`vision`/`audio`/`3d`）。
+- **路径** | 无环 DAG：基础层（`synop-dtype`、`synop-opschema`）→ Layer 0（`synop-hal`）→ Layer 1/1.5（`synop-compute`、`synop-dist`、`synop-graph`）→ Layer 2（`synop-tensor`、`synop-io`）→ Layer 3（`synop-math`、`synop-nn`、`vision`/`audio`/`3d`）。
 - **保证** | 零外部运行时 Crate、硬件边界之上全面 `#![forbid(unsafe_code)]`，以及零循环重编译。
 :::
 
@@ -26,7 +26,7 @@ flowchart TD
         COMP["synop-compute<br/>分配器、FlashAttn、扫描"]
         DIST["synop-dist &amp; synop-graph<br/>DTensor/FSDP2 与 SSA JIT"]
         TIO["synop-tensor &amp; synop-io<br/>线性代数/稀疏与 Mmap IO"]
-        AUTO["synop-autograd<br/>4 种微分模式与 12 优化器"]
+        AUTO["synop-math<br/>4 种微分模式与 12 优化器"]
         COMP --> TIO
         COMP --> AUTO
         DIST --> AUTO
@@ -129,9 +129,9 @@ for step in range(10):
     w, b = opt.step([w, b], clipped)
 ```
 
-@tab [rs] Rust (synop_autograd + synop_nn)
+@tab [rs] Rust (synop_math + synop_nn)
 ```rust
-use synop_autograd::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
+use synop_math::{AdamW, AdamWConfig, Optimizer, Tape, VerifiedGrads};
 use synop_compute::ComputeContext;
 use synop_nn::Linear;
 
@@ -156,7 +156,7 @@ fn train_step(ctx: &ComputeContext, layer: &mut Linear, opt: &mut AdamW, x: &Den
 动态控制流与调试场景选用即时 Tape 执行；热路径则下沉至 `synop-graph`，获得算子融合、无冒险静态内存规划与零预热 AOT 产物。
 
 :::compare
-@col a 即时 Tape（`synop-autograd`）
+@col a 即时 Tape（`synop-math`）
 - **执行方式**：经 `ComputeContext` 直接 `Tier 0` 分发；处理动态分支、变长批次与 H-Net 路由，零 Guard 未命中开销。
 - **4 种微分模式**：反向 `Tape`/`TrackedTensor`、前向 `DualTensor`/`jvp`/`HvpLinearOperator`/`kth_directional_derivative`、隐式 `ImplicitIftSolver`（DEQ/QP $O(1)$ 内存），以及 `NeuralOdeAdjoint`/`pinn_pde_derivatives`。
 - **内存控制**：搭配二项 Revolve 激活重计算（长序列扫描 $O(\log T)$ 内存）。
@@ -263,7 +263,7 @@ assert spikes.tolist() == [1.0, 0.0, 1.0, 0.0]
 :::
 
 :::details 12 种融合优化器、4 种自动微分模式与分布式（`synop-dist`）
-### 4 种微分模式（`synop-autograd`）
+### 4 种微分模式（`synop-math`）
 
 | 模式 | API 入口 | 开销特性 | 适用场景 |
 | :--- | :--- | :--- | :--- |
@@ -395,7 +395,7 @@ CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check
 CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-opschema
 
 # 2. Verify HAL PAL, compute kernels, graph JIT/SYNPAOT3, and autograd/NN
-CUDA_VISIBLE_DEVICES= cargo test -p synop-hal -p synop-compute -p synop-graph -p synop-autograd -p synop-nn
+CUDA_VISIBLE_DEVICES= cargo test -p synop-hal -p synop-compute -p synop-graph -p synop-math -p synop-nn
 
 # 3. Verify Python E2E parity for Layers 0–3
 CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_foundation.py tests/python/test_hal.py \

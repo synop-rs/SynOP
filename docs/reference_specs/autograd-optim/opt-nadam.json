@@ -6,7 +6,7 @@
   "group_ko": "2. 12종 내장 융합 옵티마이저",
   "name": "NAdam / NAdamConfig",
   "kind": "struct",
-  "module": "synop_autograd::optim",
+  "module": "synop_math::optim",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.NAdam",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -87,7 +87,7 @@
     "ts": "const opt = new NAdam([w], { lr: 2e-3, momentumDecay: 4e-3 });\n[w] = opt.step([w], [dw]);"
   },
   "examples": {
-    "rs": "use synop_autograd::{NAdam, NAdamConfig, Optimizer};\nlet mut opt = NAdam::new(ctx, &[&w], NAdamConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
+    "rs": "use synop_math::{NAdam, NAdamConfig, Optimizer};\nlet mut opt = NAdam::new(ctx, &[&w], NAdamConfig::default())?;\nopt.step(&mut [&mut w], &[&dw])?;",
     "ts": "import { NAdam } from \"synop\";\nconst opt = new NAdam([w], { lr: 2e-3, beta1: 0.9, beta2: 0.999, momentumDecay: 4e-3 });\n[w] = opt.step([w], [dw]);"
   },
   "compare": {

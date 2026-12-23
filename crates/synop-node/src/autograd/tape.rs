@@ -1,7 +1,7 @@
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_autograd::{NodeId, Tape, TrackedTensor};
+use synop_math::{NodeId, Tape, TrackedTensor};
 use synop_compute::DenseTensor;
 
 use crate::{NativeTensor, compute_err, cpu_ctx};

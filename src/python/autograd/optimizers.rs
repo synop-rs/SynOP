@@ -1,7 +1,7 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use synop_autograd::{
+use synop_math::{
     Adadelta, AdadeltaConfig, Adafactor, AdafactorConfig, Adagrad, AdagradConfig, Adam,
     AdamConfig, AdamW, AdamWConfig, GradAccumulator, GradScaler, Lbfgs, LbfgsConfig, Lion,
     LionConfig, Muon, MuonConfig, NAdam, NAdamConfig, Optimizer, RAdam, RAdamConfig, Rmsprop,

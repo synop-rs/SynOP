@@ -1,7 +1,7 @@
 use core::cell::RefCell;
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::NonNull;
-use synop_autograd::{
+use synop_math::{
     Adadelta, Adafactor, Adagrad, Adam, AdamW, DualTensor, ForwardDualGuard, GradAccumulator,
     GradScaler, GradStore, ImplicitIftSolver, Lbfgs, Lion, Muon, NAdam, NeuralOdeAdjoint,
     Optimizer, OptimizerStateDict, ParamGroup, RAdam, ReduceLROnPlateau, Rmsprop, Sgd, Tape,
@@ -469,7 +469,7 @@ const _: () = {
 // Opaque 8-Byte RAII Handles
 // ============================================================================
 
-/// Opaque 8-byte C handle owning a reverse-mode `synop_autograd::Tape`.
+/// Opaque 8-byte C handle owning a reverse-mode `synop_math::Tape`.
 pub struct SynopTapeHandle {
     pub(super) inner: Tape,
 }
@@ -480,7 +480,7 @@ impl SynopTapeHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::TrackedTensor`.
+/// Opaque 8-byte C handle owning a `synop_math::TrackedTensor`.
 pub struct SynopTrackedTensorHandle {
     pub(super) inner: TrackedTensor,
 }
@@ -491,7 +491,7 @@ impl SynopTrackedTensorHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::GradStore`.
+/// Opaque 8-byte C handle owning a `synop_math::GradStore`.
 pub struct SynopGradStoreHandle {
     pub(super) inner: GradStore,
 }
@@ -502,7 +502,7 @@ impl SynopGradStoreHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::ParamGroup`.
+/// Opaque 8-byte C handle owning a `synop_math::ParamGroup`.
 pub struct SynopParamGroupHandle {
     pub(super) inner: ParamGroup,
 }
@@ -513,7 +513,7 @@ impl SynopParamGroupHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::OptimizerStateDict`.
+/// Opaque 8-byte C handle owning a `synop_math::OptimizerStateDict`.
 pub struct SynopOptimizerStateDictHandle {
     pub(super) inner: OptimizerStateDict,
 }
@@ -618,7 +618,7 @@ impl Optimizer for OptimizerInner {
     }
 }
 
-/// Opaque 8-byte C handle owning any of the 10 fused `synop_autograd::Optimizer` implementations.
+/// Opaque 8-byte C handle owning any of the 10 fused `synop_math::Optimizer` implementations.
 pub struct SynopOptimizerHandle {
     pub(super) inner: OptimizerInner,
 }
@@ -629,7 +629,7 @@ impl SynopOptimizerHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::Muon` optimizer.
+/// Opaque 8-byte C handle owning a `synop_math::Muon` optimizer.
 pub struct SynopMuonHandle {
     pub(super) inner: Muon,
 }
@@ -640,7 +640,7 @@ impl SynopMuonHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::Lbfgs` optimizer.
+/// Opaque 8-byte C handle owning a `synop_math::Lbfgs` optimizer.
 pub struct SynopLbfgsHandle {
     pub(super) inner: Lbfgs,
 }
@@ -651,7 +651,7 @@ impl SynopLbfgsHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::GradScaler`.
+/// Opaque 8-byte C handle owning a `synop_math::GradScaler`.
 pub struct SynopGradScalerHandle {
     pub(super) inner: GradScaler,
 }
@@ -662,7 +662,7 @@ impl SynopGradScalerHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::GradAccumulator`.
+/// Opaque 8-byte C handle owning a `synop_math::GradAccumulator`.
 pub struct SynopGradAccumulatorHandle {
     pub(super) inner: GradAccumulator,
     pub(super) tensor_count: usize,
@@ -677,7 +677,7 @@ impl SynopGradAccumulatorHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::ReduceLROnPlateau` scheduler.
+/// Opaque 8-byte C handle owning a `synop_math::ReduceLROnPlateau` scheduler.
 pub struct SynopReduceLrOnPlateauHandle {
     pub(super) inner: ReduceLROnPlateau,
 }
@@ -688,7 +688,7 @@ impl SynopReduceLrOnPlateauHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::DualTensor`.
+/// Opaque 8-byte C handle owning a `synop_math::DualTensor`.
 pub struct SynopDualTensorHandle {
     pub(super) inner: DualTensor,
 }
@@ -699,7 +699,7 @@ impl SynopDualTensorHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a thread-local `synop_autograd::ForwardDualGuard` scope token.
+/// Opaque 8-byte C handle owning a thread-local `synop_math::ForwardDualGuard` scope token.
 pub struct SynopForwardDualGuardHandle {
     pub(super) inner: ForwardDualGuard,
 }
@@ -710,7 +710,7 @@ impl SynopForwardDualGuardHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::ImplicitIftSolver`.
+/// Opaque 8-byte C handle owning a `synop_math::ImplicitIftSolver`.
 pub struct SynopImplicitIftSolverHandle {
     pub(super) inner: ImplicitIftSolver,
 }
@@ -721,7 +721,7 @@ impl SynopImplicitIftSolverHandle {
     }
 }
 
-/// Opaque 8-byte C handle owning a `synop_autograd::NeuralOdeAdjoint`.
+/// Opaque 8-byte C handle owning a `synop_math::NeuralOdeAdjoint`.
 pub struct SynopNeuralOdeAdjointHandle {
     pub(super) inner: NeuralOdeAdjoint,
 }

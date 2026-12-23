@@ -1,6 +1,6 @@
 use core::ffi::c_void;
 use core::ptr::NonNull;
-use synop_autograd::{
+use synop_math::{
     Adadelta, AdadeltaConfig, Adafactor, AdafactorConfig, Adagrad, AdagradConfig, Adam,
     AdamConfig, AdamW, AdamWConfig, Lbfgs, LbfgsConfig, Lion, LionConfig, Muon, MuonConfig,
     NAdam, NAdamConfig, Optimizer, RAdam, RAdamConfig, Rmsprop, RmspropConfig, Sgd, SgdConfig,
@@ -29,7 +29,7 @@ use super::types::{
 
 /// Creates a fused `AdamW` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_adamw_new(
+pub extern "C" fn synop_math_adamw_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopAdamWConfig,
@@ -57,7 +57,7 @@ pub extern "C" fn synop_autograd_adamw_new(
 
 /// Creates a fused `AdamW` optimizer with explicit `ParamGroup` overrides.
 #[no_mangle]
-pub extern "C" fn synop_autograd_adamw_with_param_groups(
+pub extern "C" fn synop_math_adamw_with_param_groups(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     groups: *const *const SynopParamGroupHandle,
@@ -93,7 +93,7 @@ pub extern "C" fn synop_autograd_adamw_with_param_groups(
 
 /// Creates a fused `Adam` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_adam_new(
+pub extern "C" fn synop_math_adam_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopAdamConfig,
@@ -121,7 +121,7 @@ pub extern "C" fn synop_autograd_adam_new(
 
 /// Creates a fused `Sgd` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_sgd_new(
+pub extern "C" fn synop_math_sgd_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopSgdConfig,
@@ -147,7 +147,7 @@ pub extern "C" fn synop_autograd_sgd_new(
 
 /// Creates a fused `Rmsprop` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_rmsprop_new(
+pub extern "C" fn synop_math_rmsprop_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopRmspropConfig,
@@ -175,7 +175,7 @@ pub extern "C" fn synop_autograd_rmsprop_new(
 
 /// Creates a fused `Adagrad` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_adagrad_new(
+pub extern "C" fn synop_math_adagrad_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopAdagradConfig,
@@ -201,7 +201,7 @@ pub extern "C" fn synop_autograd_adagrad_new(
 
 /// Creates a fused `Adadelta` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_adadelta_new(
+pub extern "C" fn synop_math_adadelta_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopAdadeltaConfig,
@@ -227,7 +227,7 @@ pub extern "C" fn synop_autograd_adadelta_new(
 
 /// Creates a fused `NAdam` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_nadam_new(
+pub extern "C" fn synop_math_nadam_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopNAdamConfig,
@@ -255,7 +255,7 @@ pub extern "C" fn synop_autograd_nadam_new(
 
 /// Creates a fused `RAdam` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_radam_new(
+pub extern "C" fn synop_math_radam_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopRAdamConfig,
@@ -282,7 +282,7 @@ pub extern "C" fn synop_autograd_radam_new(
 
 /// Creates a fused `Lion` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_lion_new(
+pub extern "C" fn synop_math_lion_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopLionConfig,
@@ -308,7 +308,7 @@ pub extern "C" fn synop_autograd_lion_new(
 
 /// Creates a sublinear-memory `Adafactor` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_adafactor_new(
+pub extern "C" fn synop_math_adafactor_new(
     params: *const *const SynopTensorHandle,
     param_count: usize,
     cfg: *const SynopAdafactorConfig,
@@ -335,7 +335,7 @@ pub extern "C" fn synop_autograd_adafactor_new(
 
 /// Frees a `SynopOptimizerHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_free(handle: *mut SynopOptimizerHandle) {
+pub extern "C" fn synop_math_optimizer_free(handle: *mut SynopOptimizerHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopOptimizerHandle::into_raw`.
         unsafe {
@@ -345,7 +345,7 @@ pub extern "C" fn synop_autograd_optimizer_free(handle: *mut SynopOptimizerHandl
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_lr(
+pub extern "C" fn synop_math_optimizer_lr(
     handle: *const SynopOptimizerHandle,
     out_lr: *mut f32,
 ) -> SynopStatus {
@@ -358,7 +358,7 @@ pub extern "C" fn synop_autograd_optimizer_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_set_lr(
+pub extern "C" fn synop_math_optimizer_set_lr(
     handle: *mut SynopOptimizerHandle,
     lr: f32,
 ) -> SynopStatus {
@@ -371,7 +371,7 @@ pub extern "C" fn synop_autograd_optimizer_set_lr(
 
 /// Sets per-group learning rate on an `AdamW` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_set_group_lr(
+pub extern "C" fn synop_math_optimizer_set_group_lr(
     handle: *mut SynopOptimizerHandle,
     group_idx: usize,
     lr: f32,
@@ -393,7 +393,7 @@ pub extern "C" fn synop_autograd_optimizer_set_group_lr(
 
 /// Queries the completed step count of an optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_step_count(
+pub extern "C" fn synop_math_optimizer_step_count(
     handle: *const SynopOptimizerHandle,
     out_step_count: *mut u32,
 ) -> SynopStatus {
@@ -410,7 +410,7 @@ pub extern "C" fn synop_autograd_optimizer_step_count(
 
 /// Queries the factored state element count on an `Adafactor` optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_state_numel(
+pub extern "C" fn synop_math_optimizer_state_numel(
     handle: *const SynopOptimizerHandle,
     out_numel: *mut usize,
 ) -> SynopStatus {
@@ -432,7 +432,7 @@ pub extern "C" fn synop_autograd_optimizer_state_numel(
 
 /// Executes an in-place optimizer step over `params[0..count]` using `grads[0..count]`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_step(
+pub extern "C" fn synop_math_optimizer_step(
     handle: *mut SynopOptimizerHandle,
     params: *const *mut SynopTensorHandle,
     grads: *const *const SynopTensorHandle,
@@ -455,7 +455,7 @@ pub extern "C" fn synop_autograd_optimizer_step(
 /// Executes a verified in-place optimizer step: fused `VerifiedGrads::clip_and_verify` (if
 /// `clip_max_norm > 0.0`) or `VerifiedGrads::verify` followed by `Optimizer::step_verified`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_step_verified(
+pub extern "C" fn synop_math_optimizer_step_verified(
     handle: *mut SynopOptimizerHandle,
     params: *const *mut SynopTensorHandle,
     grads: *const *mut SynopTensorHandle,
@@ -502,7 +502,7 @@ pub extern "C" fn synop_autograd_optimizer_step_verified(
 
 /// Captures an exact `OptimizerStateDict` snapshot from an optimizer.
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_state_dict(
+pub extern "C" fn synop_math_optimizer_state_dict(
     handle: *const SynopOptimizerHandle,
     out_state: *mut *mut SynopOptimizerStateDictHandle,
 ) -> SynopStatus {
@@ -517,7 +517,7 @@ pub extern "C" fn synop_autograd_optimizer_state_dict(
 
 /// Restores optimizer state from a previously captured `OptimizerStateDict`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_optimizer_load_state_dict(
+pub extern "C" fn synop_math_optimizer_load_state_dict(
     handle: *mut SynopOptimizerHandle,
     state: *const SynopOptimizerStateDictHandle,
 ) -> SynopStatus {
@@ -530,7 +530,7 @@ pub extern "C" fn synop_autograd_optimizer_load_state_dict(
 
 /// 5th-order Newton-Schulz matrix orthogonalization used by `Muon`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_muon_newton_schulz_5(
+pub extern "C" fn synop_math_muon_newton_schulz_5(
     g: *const f32,
     rows: usize,
     cols: usize,
@@ -559,7 +559,7 @@ pub extern "C" fn synop_autograd_muon_newton_schulz_5(
 
 /// Creates a `SynopMuonHandle`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_muon_new(
+pub extern "C" fn synop_math_muon_new(
     cfg: *const SynopMuonConfig,
     out_handle: *mut *mut SynopMuonHandle,
 ) -> SynopStatus {
@@ -582,7 +582,7 @@ pub extern "C" fn synop_autograd_muon_new(
 
 /// Frees a `SynopMuonHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_muon_free(handle: *mut SynopMuonHandle) {
+pub extern "C" fn synop_math_muon_free(handle: *mut SynopMuonHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopMuonHandle::into_raw`.
         unsafe {
@@ -592,7 +592,7 @@ pub extern "C" fn synop_autograd_muon_free(handle: *mut SynopMuonHandle) {
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_muon_step_count(
+pub extern "C" fn synop_math_muon_step_count(
     handle: *const SynopMuonHandle,
     out_step_count: *mut u64,
 ) -> SynopStatus {
@@ -606,7 +606,7 @@ pub extern "C" fn synop_autograd_muon_step_count(
 
 /// Applies an in-place `Muon` step over `params[0..count]` with `grads[0..count]`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_muon_step(
+pub extern "C" fn synop_math_muon_step(
     handle: *mut SynopMuonHandle,
     params: *const *mut SynopTensorHandle,
     grads: *const *const SynopTensorHandle,
@@ -631,7 +631,7 @@ pub extern "C" fn synop_autograd_muon_step(
 
 /// Creates a `SynopLbfgsHandle`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_lbfgs_new(
+pub extern "C" fn synop_math_lbfgs_new(
     cfg: *const SynopLbfgsConfig,
     out_handle: *mut *mut SynopLbfgsHandle,
 ) -> SynopStatus {
@@ -652,7 +652,7 @@ pub extern "C" fn synop_autograd_lbfgs_new(
 
 /// Frees a `SynopLbfgsHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_lbfgs_free(handle: *mut SynopLbfgsHandle) {
+pub extern "C" fn synop_math_lbfgs_free(handle: *mut SynopLbfgsHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopLbfgsHandle::into_raw`.
         unsafe {
@@ -663,7 +663,7 @@ pub extern "C" fn synop_autograd_lbfgs_free(handle: *mut SynopLbfgsHandle) {
 
 /// Resets L-BFGS curvature history buffers.
 #[no_mangle]
-pub extern "C" fn synop_autograd_lbfgs_reset(handle: *mut SynopLbfgsHandle) -> SynopStatus {
+pub extern "C" fn synop_math_lbfgs_reset(handle: *mut SynopLbfgsHandle) -> SynopStatus {
     ffi_guard(|| {
         let h = require_non_null_mut(handle, "handle")?;
         h.inner.reset();
@@ -673,7 +673,7 @@ pub extern "C" fn synop_autograd_lbfgs_reset(handle: *mut SynopLbfgsHandle) -> S
 
 /// Runs one Armijo backtracking L-BFGS step in-place on `x[0..len]` using a C99 `SynopLbfgsEvalFn`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_lbfgs_step_closure(
+pub extern "C" fn synop_math_lbfgs_step_closure(
     handle: *mut SynopLbfgsHandle,
     x: *mut f64,
     len: usize,

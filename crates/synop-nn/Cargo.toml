@@ -12,7 +12,7 @@ synop-opschema = { path = "../synop-opschema" }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
 synop-tensor = { path = "../synop-tensor" }
-synop-autograd = { path = "../synop-autograd" }
+synop-math = { path = "../synop-math" }
 synop-io = { path = "../synop-io" }
 
 [dev-dependencies]

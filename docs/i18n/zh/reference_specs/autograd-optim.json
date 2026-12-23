@@ -6,7 +6,7 @@
   "autograd-modes": {
     "summary": "显式按值传递的执行与精度控制，取代 PyTorch 依赖线程局部状态的 `torch.no_grad()`、`inference_mode()` 以及可变的 `model.training` 标志。",
     "why": "SynOP 没有全局的 `no_grad()` 或 `set_grad_enabled()` 开关。由于普通 `DenseTensor` 算子从不向 tape 记录计算图，推理默认即为零开销（`UnaryModule::forward_infer`），而训练则显式传入 `&mut Tape` 与 `ForwardCtx::train(seed)`。",
-    "internals": "需注意这一如实区分：`ForwardDualGuard`（前向模式 AD）是 `synop-autograd` 中唯一的线程局部栈。反向模式跟踪（`Tape`）、训练/评估行为（`ExecMode` / `ForwardCtx`）与混合精度（`PrecisionPolicy`）均作为值显式传递。",
+    "internals": "需注意这一如实区分：`ForwardDualGuard`（前向模式 AD）是 `synop-math` 中唯一的线程局部栈。反向模式跟踪（`Tape`）、训练/评估行为（`ExecMode` / `ForwardCtx`）与混合精度（`PrecisionPolicy`）均作为值显式传递。",
     "params": [
       "按值传递的显式 `ExecMode::Train` 或 `ExecMode::Eval`。",
       "用于在 `ForwardCtx::train(seed)` 期间实现确定性 Dropout 的无状态 Philox RNG 种子。",
@@ -213,9 +213,9 @@
     }
   },
   "opt-lamb": {
-    "summary": "SynOP 并未提供 `LAMB` 优化器；`synop_autograd::optim` 中的第 12 个内置优化器是 `Lbfgs`（`LbfgsConfig`），一种带 Nocedal-Wright 双循环递归与 Armijo 回溯线搜索的拟牛顿二阶优化器。",
+    "summary": "SynOP 并未提供 `LAMB` 优化器；`synop_math::optim` 中的第 12 个内置优化器是 `Lbfgs`（`LbfgsConfig`），一种带 Nocedal-Wright 双循环递归与 Armijo 回溯线搜索的拟牛顿二阶优化器。",
     "why": "本页保留 `opt-lamb` 的 URL 槽位以维持目录完整性，同时记录真实的第 12 个优化器（`Lbfgs`）。`Lbfgs` 以 `f64` 精度运行，适用于超线性曲率收敛优于一阶 SGD/Adam 的 PINN、神经常微分方程与科学 PDE 问题。",
-    "internals": "注意：`synop_autograd::optim` 中的 12 个真实优化器为 `Sgd`、`Adam`、`AdamW`、`Rmsprop`、`Adagrad`、`Adadelta`、`NAdam`、`RAdam`、`Lion`、`Adafactor`、`Muon` 和 `Lbfgs`，并不存在 `Lamb` 结构体。`Lbfgs` 不实现 `Optimizer` trait；它通过 `step_closure` / `try_step_closure` 更新主机 `f64` 切片，并在 `s · y <= 1e-14` 时跳过曲率对插入。",
+    "internals": "注意：`synop_math::optim` 中的 12 个真实优化器为 `Sgd`、`Adam`、`AdamW`、`Rmsprop`、`Adagrad`、`Adadelta`、`NAdam`、`RAdam`、`Lion`、`Adafactor`、`Muon` 和 `Lbfgs`，并不存在 `Lamb` 结构体。`Lbfgs` 不实现 `Optimizer` trait；它通过 `step_closure` / `try_step_closure` 更新主机 `f64` 切片，并在 `s · y <= 1e-14` 时跳过曲率对插入。",
     "params": [
       "Armijo 回溯线搜索的初始步长乘子。",
       "保留的曲率对 `(s_k, y_k)` 最大数量。",
@@ -358,7 +358,7 @@
   "optimizer-state-dict": {
     "summary": "驻留主机端的快照结构体（`optimizer_type`、`step_count`、`tensors`），用于通过 `Optimizer` trait 检查点保存和恢复优化器矩状态。",
     "why": "恢复自适应优化器训练时若未恢复步数与动量缓冲区，会引发损失尖峰。`OptimizerStateDict` 将设备端矩张量拷贝至主机端 `Vec<f32>` 条目，并以 `p{i}.<name>` 为键以便跨平台序列化。",
-    "internals": "`crates/synop-autograd/src/optim.rs` 中的当前持久化覆盖范围：`AdamW` 保存 `p{i}.m`、`p{i}.v`，并在 `amsgrad = true` 时保存 `p{i}.v_max`。`Adam` 保存 `p{i}.m` 和 `p{i}.v`（不含 `v_max`）。`Sgd` 保存 `p{i}.vel`。`Rmsprop` 保存 `p{i}.v`（不含 `buf`/`g_avg`）。`Adagrad` 保存 `p{i}.ss`。`Adadelta`、`NAdam`、`RAdam`、`Lion` 与 `Adafactor` 当前仅持久化 `optimizer_type` 和 `step_count`，`tensors` 映射为空。`Muon` 和 `Lbfgs` 未实现 `Optimizer`。",
+    "internals": "`crates/synop-math/src/optim.rs` 中的当前持久化覆盖范围：`AdamW` 保存 `p{i}.m`、`p{i}.v`，并在 `amsgrad = true` 时保存 `p{i}.v_max`。`Adam` 保存 `p{i}.m` 和 `p{i}.v`（不含 `v_max`）。`Sgd` 保存 `p{i}.vel`。`Rmsprop` 保存 `p{i}.v`（不含 `buf`/`g_avg`）。`Adagrad` 保存 `p{i}.ss`。`Adadelta`、`NAdam`、`RAdam`、`Lion` 与 `Adafactor` 当前仅持久化 `optimizer_type` 和 `step_count`，`tensors` 映射为空。`Muon` 和 `Lbfgs` 未实现 `Optimizer`。",
     "params": [
       "优化器标签名称（例如 `\"AdamW\"`、`\"Adam\"`、`\"Sgd\"`）。",
       "用于偏差修正的已完成优化器步数计数器。",
@@ -376,7 +376,7 @@
   "param-group": {
     "summary": "按参数组覆盖配置，将参数切片索引（`param_indices`）与专属的 `lr` 和 `weight_decay` 值绑定。",
     "why": "Transformer 训练通常对二维线性矩阵应用权重衰减，而对归一化层与偏置保持 `weight_decay = 0.0`。`ParamGroup` 可在不拆分优化器实例的前提下清晰表达此规则。",
-    "internals": "辅助函数 `resolve_param_lr_wd` 对每个参数索引线性扫描 `groups`。`AdamW::set_group_lr(group_idx, lr)` 原地更新指定参数组的学习率以适配余弦/预热调度。注意在 `synop_autograd::optim` 中，当前仅 `AdamW`、`Adam` 和 `Sgd` 存储 `param_groups`。",
+    "internals": "辅助函数 `resolve_param_lr_wd` 对每个参数索引线性扫描 `groups`。`AdamW::set_group_lr(group_idx, lr)` 原地更新指定参数组的学习率以适配余弦/预热调度。注意在 `synop_math::optim` 中，当前仅 `AdamW`、`Adam` 和 `Sgd` 存储 `param_groups`。",
     "params": [
       "指向传入优化器的 `params` 切片的从零开始的索引。",
       "该参数组内参数的学习率覆盖值。",

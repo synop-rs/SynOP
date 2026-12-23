@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use synop_autograd::{DualTensor, ForwardDualGuard, Tape};
+use synop_math::{DualTensor, ForwardDualGuard, Tape};
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_inspect::{
     DiagnosticsSuite, FiniteDiffMethod, GradCheckConfig, GradCheckSummary, GradientChecker,
@@ -12,7 +12,7 @@ fn make_ctx() -> Arc<ComputeContext> {
     ComputeContext::cpu(1).expect("cpu context")
 }
 
-/// End-to-end verification connecting REAL `synop-autograd` Reverse `Tape` (VJP) +
+/// End-to-end verification connecting REAL `synop-math` Reverse `Tape` (VJP) +
 /// Forward `DualTensor` (JVP) on nonlinear `y = silu(x @ W)` into `GradientChecker`,
 /// `JacobianLens`, `NormChecker`, and `DiagnosticsSuite` (JSON + Markdown + HTML dashboard).
 #[test]

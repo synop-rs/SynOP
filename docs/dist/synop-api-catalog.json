@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-23T10:18:01Z",
+  "generated_utc": "2026-12-23T12:03:42Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -34,10 +34,10 @@
       "C# / .NET / Unity (netstandard2.1 + IL2CPP)",
       "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop"
     ],
-    "multi_lang_commands_and_symbols": 8927,
+    "multi_lang_commands_and_symbols": 8832,
     "symbols_by_language": {
       "cli": 19,
-      "rust": 1927,
+      "rust": 1832,
       "python": 984,
       "ts": 973,
       "cpp": 503,
@@ -57,7 +57,6 @@
       "internal_deps": [
         "synop-3d",
         "synop-audio",
-        "synop-autograd",
         "synop-compute",
         "synop-dist",
         "synop-dtype",
@@ -66,6 +65,7 @@
         "synop-hal",
         "synop-inspect",
         "synop-io",
+        "synop-math",
         "synop-model",
         "synop-nn",
         "synop-opschema",
@@ -128,10 +128,10 @@
       "path": "crates/synop-dist",
       "description": "SynOP L1.5 Multi-GPU Distributed Collectives (Runtime libnccl.so.2, Pluggable CollectiveBackend SPI, DDP, FSDP ZeRO-3)",
       "internal_deps": [
-        "synop-autograd",
         "synop-compute",
         "synop-dtype",
         "synop-hal",
+        "synop-math",
         "synop-opschema"
       ],
       "forbids_unsafe": false
@@ -153,17 +153,17 @@
       "path": "crates/synop-graph",
       "description": "SynOP v1.3 L2 Static SSA Graph IR, Compiler Passes (DCE/CSE/Fusion), Static Memory Planner & CUDA Graph Capture/Replay",
       "internal_deps": [
-        "synop-autograd",
         "synop-compute",
         "synop-dtype",
         "synop-hal",
+        "synop-math",
         "synop-opschema"
       ],
       "forbids_unsafe": true
     },
     {
-      "name": "synop-autograd",
-      "path": "crates/synop-autograd",
+      "name": "synop-math",
+      "path": "crates/synop-math",
       "description": "SynOP v1.3 L2/L3a reverse-mode automatic differentiation Tape/VJP engine and fused AdamW optimizer (zero external deps)",
       "internal_deps": [
         "synop-compute",
@@ -191,11 +191,11 @@
       "internal_deps": [
         "synop-3d",
         "synop-audio",
-        "synop-autograd",
         "synop-compute",
         "synop-dtype",
         "synop-hal",
         "synop-io",
+        "synop-math",
         "synop-opschema",
         "synop-tensor"
       ],
@@ -218,10 +218,10 @@
       "path": "crates/synop-audio",
       "description": "SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/SincResample/MuLaw/SpecAugment/RNN-T DSP kernels, acoustic frontends, and Conformer/RNN-T/RVQ/FSQ speech models \u2014 zero external crates",
       "internal_deps": [
-        "synop-autograd",
         "synop-compute",
         "synop-dtype",
         "synop-hal",
+        "synop-math",
         "synop-nn"
       ],
       "forbids_unsafe": true
@@ -231,10 +231,10 @@
       "path": "crates/synop-3d",
       "description": "SynOP 3D & Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF volume rendering, and PointNet++ 3D spatial layers \u2014 zero external crates",
       "internal_deps": [
-        "synop-autograd",
         "synop-compute",
         "synop-dtype",
         "synop-hal",
+        "synop-math",
         "synop-nn",
         "synop-tensor"
       ],
@@ -245,10 +245,10 @@
       "path": "crates/synop-inspect",
       "description": "SynOP Layer 3b: Zero-Overhead Introspection, ActiveSessionRegistry, Online Welford, Param Geometry, Pre/Post-Sync GradTap, Higher-Order Curvature, CKA/Procrustes, N-Shadow SQNR & Domain Forensics",
       "internal_deps": [
-        "synop-autograd",
         "synop-compute",
         "synop-dtype",
         "synop-hal",
+        "synop-math",
         "synop-nn",
         "synop-tensor"
       ],
@@ -303,6 +303,7 @@
         "synop-dtype",
         "synop-hal",
         "synop-inspect",
+        "synop-math",
         "synop-model",
         "synop-nn",
         "synop-serve",
@@ -315,11 +316,11 @@
       "path": "crates/synop-translate",
       "description": "SynOP Interop Axis 1: Central Hub Canonical Model IR, DialectVerifier, Bidirectional Weight/Layout Translator, Multi-Target Code Emitter (PyTorch / HF / JAX-Flax / SynOP), and Live Numerical Equivalence Oracle",
       "internal_deps": [
-        "synop-autograd",
         "synop-compute",
         "synop-dtype",
         "synop-inspect",
         "synop-io",
+        "synop-math",
         "synop-model",
         "synop-nn",
         "synop-opschema"
@@ -334,7 +335,6 @@
         "synop",
         "synop-3d",
         "synop-audio",
-        "synop-autograd",
         "synop-compute",
         "synop-dist",
         "synop-dtype",
@@ -343,6 +343,7 @@
         "synop-hal",
         "synop-inspect",
         "synop-io",
+        "synop-math",
         "synop-model",
         "synop-nn",
         "synop-opschema",
@@ -361,7 +362,6 @@
         "synop",
         "synop-3d",
         "synop-audio",
-        "synop-autograd",
         "synop-compute",
         "synop-dist",
         "synop-dtype",
@@ -370,6 +370,7 @@
         "synop-hal",
         "synop-inspect",
         "synop-io",
+        "synop-math",
         "synop-model",
         "synop-nn",
         "synop-opschema",

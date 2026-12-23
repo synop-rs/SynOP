@@ -2,7 +2,7 @@
 
 :::tldr
 - **해결하는 문제** | PyTorch 스타일의 즉시 실행(Eager) 자동미분은 동적 분기와 디버깅에 강하지만, 매 스텝 커널 런치 지연·임시 버퍼 재할당·커널 간 메모리 왕복(HBM 병목)이 반복됩니다. 반대로 순수 정적 그래프는 동적 형상(가변 시퀀스 길이·분기)에 취약합니다.
-- **통합 설계** | SynOP은 `synop-autograd`의 즉시 실행 엔진(역모드 `Tape` · 순모드 `DualTensor` · 암묵적 미분 `ImplicitIftSolver` · `NeuralOdeAdjoint`)과 `synop-graph`의 정적 SSA 컴파일러(`IrGraph` → `DCE`/`CSE`/`Fusion` → `MemoryPlanner` → `SymbolicJitExecutor` · `TieredJitEngine` · `CudaGraphExec`)를 단일 `DenseTensor` 위에 공존시킵니다.
+- **통합 설계** | SynOP은 `synop-math`의 즉시 실행 엔진(역모드 `Tape` · 순모드 `DualTensor` · 암묵적 미분 `ImplicitIftSolver` · `NeuralOdeAdjoint`)과 `synop-graph`의 정적 SSA 컴파일러(`IrGraph` → `DCE`/`CSE`/`Fusion` → `MemoryPlanner` → `SymbolicJitExecutor` · `TieredJitEngine` · `CudaGraphExec`)를 단일 `DenseTensor` 위에 공존시킵니다.
 - **런타임·언어 지원** | `synop-graph` IR·패스·메모리 플래너 전역 `#![forbid(unsafe_code)]`, 스텝별 동적 할당 0회의 정적 슬롯 재사용, `GuardKey7Layer` 기반 가변 형상 캐시, **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23** 6개 개발용 언어 동등 지원.
 :::
 
@@ -100,7 +100,7 @@ flowchart LR
    - 조건부 분기, 가변 시퀀스 길이, 고정점 반복(DEQ/Neural ODE) 모델에서 형상이 바뀔 때마다 그래프를 매번 재컴파일하는 컴파일 폭풍(recompilation storm)이 발생합니다.
 
 SynOP은 이를 **이원 실행 + 심볼릭 가드 계층**으로 해결합니다.
-- **탐색·동적 제어 흐름·과학 ML 미분**에는 `synop-autograd`의 `Tape`(역모드), `DualTensor`(순모드·고차 미분), `ImplicitIftSolver`(고정점 암묵적 미분), `NeuralOdeAdjoint`(연속시간 역전파)를 바로 씁니다.
+- **탐색·동적 제어 흐름·과학 ML 미분**에는 `synop-math`의 `Tape`(역모드), `DualTensor`(순모드·고차 미분), `ImplicitIftSolver`(고정점 암묵적 미분), `NeuralOdeAdjoint`(연속시간 역전파)를 바로 씁니다.
 - **반복 학습·고처리량 추론 루프**는 `GraphTracer` 또는 `GraphBuilder`로 SSA `IrGraph`를 고정한 뒤, `optimize_graph` → `MemoryPlanner` → `GraphExecutor`로 컴파일해 **스텝당 할당 0회 + 퓨전 커널 + 인그래프 `AdamW` + 단일 `CUgraphExec` 재생**으로 실행합니다.
 - **가변 시퀀스 길이·정밀도 전환·LoRA 어댑터 교체**가 필요한 구간은 `SymEngine` + `GuardKey7Layer`(`SymbolicGuardCache`) + `SymbolicJitExecutor`가 심볼릭 차원과 정밀도 에포크·어댑터 태그를 키로 캐시해 불필요한 재컴파일을 차단합니다.
 
@@ -110,7 +110,7 @@ SynOP은 이를 **이원 실행 + 심볼릭 가드 계층**으로 해결합니�
 
 두 엔진은 같은 연쇄 법칙(Chain Rule)을 구현하지만, **그레디언트를 계산·누적·보관하는 시점과 자료구조**가 근본적으로 다릅니다.
 
-### 4-1. 동적 `Tape`의 런타임 역전파 (`synop-autograd/src/tape.rs`)
+### 4-1. 동적 `Tape`의 런타임 역전파 (`synop-math/src/tape.rs`)
 1. **순전파 기록 (`OpRecord`)**: `tape.matmul(&a, &b)`나 `tape.sdpa(...)`를 호출하면 커널을 즉시 실행한 뒤, `Tape.nodes: Vec<TapeNode>` 뒤에 `(requires_grad, OpRecord)`를 추가합니다. 이때 `OpRecord`는 전체 그래프가 아니라 역전파 공식에 꼭 필요한 최소 입력(`NodeId`)과 보조 통계(`RmsNorm`의 `rstd`, `SDPA`의 `lse`와 `o`)만 보관합니다.
 2. **역순 1-패스 VJP 순회**: `backward_from_loss(loss_id)`가 호출되면 노드 수와 같은 길이의 `GradStore { grads: Vec<Option<DenseTensor>> }`를 만들고, 손실 노드 자리에 상류 그레디언트 `1.0`을 넣은 뒤 `nodes`를 뒤에서 앞으로(`(0..len).rev()`) 단 한 번 훑습니다.
 3. **국소 VJP 실행 & 다중 소비자 합산 (Fan-out Accumulation)**:
@@ -135,7 +135,7 @@ SynOP은 이를 **이원 실행 + 심볼릭 가드 계층**으로 해결합니�
 ## 5. 핵심 구조
 
 :::cards
-- **즉시 실행 자동미분 (`synop-autograd`)** | 역모드 `Tape`·`TrackedTensor`·`GradStore`·`VerifiedGrads`, 순모드 `DualTensor`(`DiffLevelId` 중첩), 암묵적 미분 `ImplicitIftSolver`·`NeuralOdeAdjoint`·`pinn_pde_derivatives` 제공
+- **즉시 실행 자동미분 (`synop-math`)** | 역모드 `Tape`·`TrackedTensor`·`GradStore`·`VerifiedGrads`, 순모드 `DualTensor`(`DiffLevelId` 중첩), 암묵적 미분 `ImplicitIftSolver`·`NeuralOdeAdjoint`·`pinn_pde_derivatives` 제공
 - **정적 SSA IR & 패스 (`synop-graph`)** | 조밀 아레나 `IrGraph`(`ValueId`·`NodeId`·`IrOp`), 정적 역전파(`build_ce_backward_graph`·`build_mse_backward_graph`), `DCE → CSE(에포크 범위) → Fusion → DCE`, 정책 기반 `general_fusion_pass`(`FusedRegionIr`)
 - **메모리 플래너 & 에일리어싱 검증** | `MemoryPlanner::plan`이 `[def_step, last_use_step]` 선형 스캔 최선 적합 컬러링으로 스텝당 동적 할당 0회 달성; `PointsToAliasDb::verify_hazard_free`로 버퍼 덮어쓰기 위험 사전 차단
 - **티어드 JIT · AOT · CUDA Graph** | `SymbolicJitExecutor` + `GuardKey7Layer`(심볼릭 형상·정밀도 에포크·LoRA 태그), `TieredJitEngine`(`x86_64` AVX2+FMA JIT / PTX·SPIR-V 코드생성 / `SynopModelContainer` AOT v3), `GraphExecutor::capture_cuda_graph` + `InGraphAdamWState`
@@ -143,7 +143,7 @@ SynOP은 이를 **이원 실행 + 심볼릭 가드 계층**으로 해결합니�
 
 ```mermaid
 flowchart TD
-    subgraph EAGER["즉시 실행 엔진 (synop-autograd)"]
+    subgraph EAGER["즉시 실행 엔진 (synop-math)"]
         FWD["순전파 실행<br/>TrackedTensor / DualTensor"]:::copper
         TAPE["동적 기록<br/>Tape(VJP) · ForwardDual(JVP) · IFT/ODE"]:::copper
         BWD["역전파 & 검증<br/>GradStore -> VerifiedGrads"]:::copper
@@ -176,7 +176,7 @@ flowchart TD
 ## 7. 실행 흐름과 6개 개발용 언어 매핑
 
 :::steps
-1. **실행 모드 선택**: 데이터 의존적 제어 흐름·고차 미분·PINN/ODE 연구 단계는 `synop-autograd`의 `Tape`/`DualTensor`/`ImplicitIftSolver`로 즉시 실행합니다.
+1. **실행 모드 선택**: 데이터 의존적 제어 흐름·고차 미분·PINN/ODE 연구 단계는 `synop-math`의 `Tape`/`DualTensor`/`ImplicitIftSolver`로 즉시 실행합니다.
 2. **SSA 그래프 캡처 및 정적 역전파 생성**: 고정 패턴의 학습·추론 블록은 `GraphTracer`(또는 `GraphBuilder`)로 `IrGraph`를 만들고, 필요 시 `checkpoint` 경계와 `build_ce_backward_graph`/`build_mse_backward_graph`를 붙입니다.
 3. **패스 최적화 및 정적 슬롯 계획**: `GraphExecutor::compile()`(또는 CPU 퓨전용 `compile_jit()`)이 `DCE → CSE → Fusion → DCE`와 `MemoryPlanner::plan`을 실행해 `input_buffers`·`slot_buffers`·`output_buffers`를 1회 사전 할당하고 `PointsToAliasDb`로 메모리 해저드를 검증합니다.
 4. **인그래프 옵티마이저 & CUDA Graph 재생**: 학습 루프에서는 `enable_in_graph_adamw()`로 옵티마이저 스텝까지 그래프 안에 넣고, `capture_cuda_graph()` → `replay_cuda_graph()`를 반복합니다. 배포 시에는 `TieredJitEngine::freeze_to_aot_v3_bytes()`로 `SynopModelContainer`에 동결할 수 있습니다.
@@ -187,19 +187,19 @@ flowchart TD
 
 ## 8. 현재 제약과 주의점
 
-- **정적 역전파 빌더 범위**: `IrGraph` 내부 정적 역전파 생성기(`autodiff.rs`)는 현재 `build_ce_backward_graph`와 `build_mse_backward_graph`를 제공합니다. 임의의 사용자 정의 손실 함수나 데이터 의존적 분기(`if loss > threshold`)는 `synop-autograd`의 `Tape` 경로를 사용해야 합니다.
+- **정적 역전파 빌더 범위**: `IrGraph` 내부 정적 역전파 생성기(`autodiff.rs`)는 현재 `build_ce_backward_graph`와 `build_mse_backward_graph`를 제공합니다. 임의의 사용자 정의 손실 함수나 데이터 의존적 분기(`if loss > threshold`)는 `synop-math`의 `Tape` 경로를 사용해야 합니다.
 - **네이티브 CPU JIT 아키텍처 조건**: `x86_jit.rs`의 AVX2+FMA W^X 네이티브 JIT 컴파일러는 `x86_64` 호스트에서만 활성화되며, `aarch64` 등 비-x86 CPU에서는 `FusedRegionIr::eval_cpu_tensors` 안전 인터프리터 경로로 자동 폴백합니다.
 - **CUDA Graph 캡처 제약**: `capture_cuda_graph()`는 캡처 구간 안에 호스트 동기화(D2H 복사나 동적 메모리 할당)가 없어야 하며, 입력 형상이 변경될 때는 `SymbolicJitExecutor`의 `slot_capacity_rows` 상한 안에서 패딩하거나 `GuardKey7Layer`로 재캡처해야 합니다.
 
 ---
 
-:::details 구현 명세 (`synop-autograd` 및 `synop-graph` 핵심 심볼 매트릭스)
+:::details 구현 명세 (`synop-math` 및 `synop-graph` 핵심 심볼 매트릭스)
 
 | 심볼 | 크레이트 / 모듈 | 역할 및 핵심 불변식 |
 | :--- | :--- | :--- |
-| `Tape` / `TrackedTensor` / `GradStore` | `synop-autograd/src/tape.rs` | 동적 역모드 자동미분 테이프; `VerifiedGrads`로 NaN/Inf 전파 차단 |
-| `DualTensor` / `ForwardDualGuard` | `synop-autograd/src/forward_dual.rs` | `DiffLevelId` 중첩 지원 순모드 JVP 및 고차 미분 엔진 |
-| `ImplicitIftSolver` / `NeuralOdeAdjoint` | `synop-autograd/src/implicit.rs` | 고정점 암묵적 미분(IFT VJP), RK4 연속시간 Adjoint, PINN 편미분 |
+| `Tape` / `TrackedTensor` / `GradStore` | `synop-math/src/tape.rs` | 동적 역모드 자동미분 테이프; `VerifiedGrads`로 NaN/Inf 전파 차단 |
+| `DualTensor` / `ForwardDualGuard` | `synop-math/src/forward_dual.rs` | `DiffLevelId` 중첩 지원 순모드 JVP 및 고차 미분 엔진 |
+| `ImplicitIftSolver` / `NeuralOdeAdjoint` | `synop-math/src/implicit.rs` | 고정점 암묵적 미분(IFT VJP), RK4 연속시간 Adjoint, PINN 편미분 |
 | `IrGraph` / `GraphBuilder` / `GraphTracer` | `synop-graph/src/ir.rs`, `tracer.rs` | `ValueId(u32)`·`NodeId(u32)` 조밀 아레나 SSA IR 및 체크포인트 에포크 |
 | `dce_pass` / `cse_pass` / `fusion_pass` | `synop-graph/src/passes.rs` | 역방향 DFS 죽은 코드 제거, 에포크 범위 교환법칙 CSE, `FusedAddRmsNorm`/`FusedBiasAct` |
 | `general_fusion_pass` / `FusedRegionIr` | `synop-graph/src/fusion.rs` | `FusionPolicy` 기반 일반 DAG 서브그래프 퓨전 및 구조 지문(`structural_fingerprint`) |

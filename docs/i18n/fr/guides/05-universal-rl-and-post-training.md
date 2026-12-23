@@ -138,7 +138,7 @@ Chaque binding exécute la même étape d'entraînement Rust tout en garantissan
 @tab [rs] Rust
 ```rust
 use std::sync::Arc;
-use synop_autograd::{Optimizer, VerifiedGrads};
+use synop_math::{Optimizer, VerifiedGrads};
 use synop_dtype::{LogProbF32, PositiveF32};
 use synop_framework::{
     DiagnosticsCallback, DiagnosticsCallbackConfig,

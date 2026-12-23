@@ -79,7 +79,7 @@ pub struct HessianSpectrumReport {
 }
 
 /// Computes top-k Hessian eigenvalues, sharpness, and Hutchinson trace directly over any
-/// matrix-free [`LinearOperator`] (including `synop_autograd::HvpLinearOperator`)!
+/// matrix-free [`LinearOperator`] (including `synop_math::HvpLinearOperator`)!
 pub struct HessianSpectrumProbe {
     pub oversampling: usize,
     pub power_iterations: usize,

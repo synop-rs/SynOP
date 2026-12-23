@@ -1,7 +1,7 @@
 use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
-use synop_autograd::{
+use synop_math::{
     DiffLevelId, ForwardDualGuard, ImplicitIftSolver, NeuralOdeAdjoint,
 };
 use synop_compute::ComputeError;
@@ -23,7 +23,7 @@ use super::types::{
 
 /// Creates a `SynopImplicitIftSolverHandle`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_ift_solver_new(
+pub extern "C" fn synop_math_ift_solver_new(
     max_fwd_iters: usize,
     fwd_tol: f64,
     out_handle: *mut *mut SynopImplicitIftSolverHandle,
@@ -42,7 +42,7 @@ pub extern "C" fn synop_autograd_ift_solver_new(
 
 /// Frees a `SynopImplicitIftSolverHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_ift_solver_free(handle: *mut SynopImplicitIftSolverHandle) {
+pub extern "C" fn synop_math_ift_solver_free(handle: *mut SynopImplicitIftSolverHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopImplicitIftSolverHandle::into_raw`.
         unsafe {
@@ -53,7 +53,7 @@ pub extern "C" fn synop_autograd_ift_solver_free(handle: *mut SynopImplicitIftSo
 
 /// Finds fixed point `z* = g(z*)` via C99 callback `g_fn`.
 #[no_mangle]
-pub extern "C" fn synop_autograd_ift_solve_fixed_point(
+pub extern "C" fn synop_math_ift_solve_fixed_point(
     solver: *const SynopImplicitIftSolverHandle,
     z0: *const SynopTensorHandle,
     g_fn: SynopTensorUnaryFn,
@@ -110,7 +110,7 @@ pub extern "C" fn synop_autograd_ift_solve_fixed_point(
 /// Solves exact O(1)-memory implicit gradient `(I - J_z^T) w = dl_dz`, `grad_theta = J_theta^T w` via GMRES.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_autograd_ift_implicit_vjp_linear(
+pub extern "C" fn synop_math_ift_implicit_vjp_linear(
     solver: *const SynopImplicitIftSolverHandle,
     z_star: *const SynopTensorHandle,
     dl_dz: *const SynopTensorHandle,
@@ -152,7 +152,7 @@ pub extern "C" fn synop_autograd_ift_implicit_vjp_linear(
 
 /// Creates a `SynopNeuralOdeAdjointHandle` with `num_steps` RK4 substeps.
 #[no_mangle]
-pub extern "C" fn synop_autograd_ode_adjoint_new(
+pub extern "C" fn synop_math_ode_adjoint_new(
     num_steps: usize,
     out_handle: *mut *mut SynopNeuralOdeAdjointHandle,
 ) -> SynopStatus {
@@ -165,7 +165,7 @@ pub extern "C" fn synop_autograd_ode_adjoint_new(
 
 /// Frees a `SynopNeuralOdeAdjointHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_autograd_ode_adjoint_free(handle: *mut SynopNeuralOdeAdjointHandle) {
+pub extern "C" fn synop_math_ode_adjoint_free(handle: *mut SynopNeuralOdeAdjointHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopNeuralOdeAdjointHandle::into_raw`.
         unsafe {
@@ -175,7 +175,7 @@ pub extern "C" fn synop_autograd_ode_adjoint_free(handle: *mut SynopNeuralOdeAdj
 }
 
 #[no_mangle]
-pub extern "C" fn synop_autograd_ode_adjoint_num_steps(
+pub extern "C" fn synop_math_ode_adjoint_num_steps(
     handle: *const SynopNeuralOdeAdjointHandle,
     out_steps: *mut usize,
 ) -> SynopStatus {
@@ -190,7 +190,7 @@ pub extern "C" fn synop_autograd_ode_adjoint_num_steps(
 /// Integrates `dz/dt = f(z, t)` from `t0` to `t1` using RK4 with C99 callback `f_fn`.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_autograd_ode_integrate_rk4(
+pub extern "C" fn synop_math_ode_integrate_rk4(
     ode: *const SynopNeuralOdeAdjointHandle,
     z0: *const SynopTensorHandle,
     t0: f32,
@@ -241,7 +241,7 @@ pub extern "C" fn synop_autograd_ode_integrate_rk4(
 /// O(1)-memory backward augmented adjoint ODE (`t1 -> t0`) via C99 callbacks.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_autograd_ode_backward_adjoint(
+pub extern "C" fn synop_math_ode_backward_adjoint(
     ode: *const SynopNeuralOdeAdjointHandle,
     z1: *const SynopTensorHandle,
     dl_dz1: *const SynopTensorHandle,
@@ -372,11 +372,11 @@ pub extern "C" fn synop_autograd_ode_backward_adjoint(
 // 8. Live 55-Symbol Runtime Capability Catalog
 // ============================================================================
 
-/// Populates `SynopAutogradRuntimeCatalog` over all 55 `synop-autograd`
+/// Populates `SynopAutogradRuntimeCatalog` over all 55 `synop-math`
 /// `pub use` symbols.
 #[no_mangle]
 #[allow(clippy::type_complexity)]
-pub extern "C" fn synop_autograd_runtime_catalog(
+pub extern "C" fn synop_math_runtime_catalog(
     out: *mut SynopAutogradRuntimeCatalog,
 ) -> SynopStatus {
     ffi_guard(|| {

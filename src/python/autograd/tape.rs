@@ -1,4 +1,4 @@
-use synop_autograd::{GradStore, NodeId, Tape, TrackedTensor};
+use synop_math::{GradStore, NodeId, Tape, TrackedTensor};
 use synop_compute::DenseTensor;
 
 use pyo3::prelude::*;

@@ -2,7 +2,7 @@
 
 :::tldr
 - **解决的问题** | PyTorch 风格的即时执行（Eager）自动微分擅长动态分支与调试，但每步都会重复内核启动延迟、临时缓冲区重分配以及内核间的显存往返（HBM 瓶颈）；相反，纯静态图又难以应对动态形状（可变序列长度、条件分支）。
-- **统一设计** | SynOP 在同一个 `DenseTensor` 上让 `synop-autograd` 的即时执行引擎（反向模式 `Tape`·前向模式 `DualTensor`·隐式微分 `ImplicitIftSolver`·`NeuralOdeAdjoint`）与 `synop-graph` 的静态 SSA 编译器（`IrGraph` → `DCE`/`CSE`/`Fusion` → `MemoryPlanner` → `SymbolicJitExecutor`·`TieredJitEngine`·`CudaGraphExec`）并存。
+- **统一设计** | SynOP 在同一个 `DenseTensor` 上让 `synop-math` 的即时执行引擎（反向模式 `Tape`·前向模式 `DualTensor`·隐式微分 `ImplicitIftSolver`·`NeuralOdeAdjoint`）与 `synop-graph` 的静态 SSA 编译器（`IrGraph` → `DCE`/`CSE`/`Fusion` → `MemoryPlanner` → `SymbolicJitExecutor`·`TieredJitEngine`·`CudaGraphExec`）并存。
 - **运行时与语言支持** | `synop-graph` 的 IR、优化 Pass 与内存规划器全局启用 `#![forbid(unsafe_code)]`，静态槽位复用实现每步 0 次动态分配，内置基于 `GuardKey7Layer` 的可变形状缓存，并在 **Rust · Python · TypeScript · C99/C++20 · C#/Unity · Java 23** 6 种开发语言间对等支持。
 :::
 
@@ -123,7 +123,7 @@ flowchart LR
    - 在条件分支、可变序列长度、不动点迭代（DEQ/Neural ODE）等模型中，每次形状变化都会触发重编译风暴（recompilation storm）。
 
 SynOP 通过**双模执行 + 符号守卫层**化解这一矛盾：
-- **探索、动态控制流与科学机器学习微分**：直接使用 `synop-autograd` 的 `Tape`（反向模式）、`DualTensor`（前向模式·高阶微分）、`ImplicitIftSolver`（不动点隐式微分）与 `NeuralOdeAdjoint`（连续时间伴随反向传播）。
+- **探索、动态控制流与科学机器学习微分**：直接使用 `synop-math` 的 `Tape`（反向模式）、`DualTensor`（前向模式·高阶微分）、`ImplicitIftSolver`（不动点隐式微分）与 `NeuralOdeAdjoint`（连续时间伴随反向传播）。
 - **重复训练与高吞吐推理循环**：通过 `GraphTracer` 或 `GraphBuilder` 将计算固化为 SSA `IrGraph`，再经 `optimize_graph` → `MemoryPlanner` → `GraphExecutor` 编译，实现**每步 0 次分配 + 内核融合 + 图内 `AdamW` + 单次 `CUgraphExec` 重放**。
 - **可变序列长度、精度切换与 LoRA 适配器热更换区间**：由 `SymEngine` + `GuardKey7Layer`（`SymbolicGuardCache`）+ `SymbolicJitExecutor` 以符号维度、精度纪元和适配器标签为键进行缓存，阻止无谓的重编译。
 
@@ -133,7 +133,7 @@ SynOP 通过**双模执行 + 符号守卫层**化解这一矛盾：
 
 两套引擎都实现相同的链式法则（Chain Rule），但**计算、累加和保存梯度的时机与数据结构**存在本质差异。
 
-### 4-1. 动态 `Tape` 的运行时反向传播（`synop-autograd/src/tape.rs`）
+### 4-1. 动态 `Tape` 的运行时反向传播（`synop-math/src/tape.rs`）
 1. **前向记录（`OpRecord`）**：调用 `tape.matmul(&a, &b)` 或 `tape.sdpa(...)` 时，内核立刻执行，并在 `Tape.nodes: Vec<TapeNode>` 末尾追加 `(requires_grad, OpRecord)`。`OpRecord` 不保存整张计算图，仅保留反向公式必需的最小输入引用（`NodeId`）和辅助统计量（如 `RmsNorm` 的 `rstd`、`SDPA` 的 `lse` 与 `o`）。
 2. **逆序单遍 VJP 遍历**：调用 `backward_from_loss(loss_id)` 时，创建长度等于节点数的 `GradStore { grads: Vec<Option<DenseTensor>> }`，在损失节点位置写入上游梯度 `1.0`，随后从后向前（`(0..len).rev()`）单遍扫描 `nodes`。
 3. **局部 VJP 执行与多消费者累加（Fan-out Accumulation）**：
@@ -158,7 +158,7 @@ SynOP 通过**双模执行 + 符号守卫层**化解这一矛盾：
 ## 5. 核心架构
 
 :::cards
-- **即时执行自动微分（`synop-autograd`）** | 提供反向模式 `Tape`·`TrackedTensor`·`GradStore`·`VerifiedGrads`，前向模式 `DualTensor`（支持 `DiffLevelId` 嵌套），以及隐式微分 `ImplicitIftSolver`·`NeuralOdeAdjoint`·`pinn_pde_derivatives`
+- **即时执行自动微分（`synop-math`）** | 提供反向模式 `Tape`·`TrackedTensor`·`GradStore`·`VerifiedGrads`，前向模式 `DualTensor`（支持 `DiffLevelId` 嵌套），以及隐式微分 `ImplicitIftSolver`·`NeuralOdeAdjoint`·`pinn_pde_derivatives`
 - **静态 SSA IR 与优化 Pass（`synop-graph`）** | 紧凑竞技场 `IrGraph`（`ValueId`·`NodeId`·`IrOp`）、静态反向生成（`build_ce_backward_graph`·`build_mse_backward_graph`）、`DCE → CSE(纪元作用域) → Fusion → DCE` 以及策略驱动的 `general_fusion_pass`（`FusedRegionIr`）
 - **内存规划器与别名安全验证** | `MemoryPlanner::plan` 基于 `[def_step, last_use_step]` 线性扫描最优适配着色实现每步 0 次动态分配；`PointsToAliasDb::verify_hazard_free` 提前拦截缓冲区覆写冒险
 - **分层 JIT · AOT · CUDA Graph** | `SymbolicJitExecutor` + `GuardKey7Layer`（符号形状·精度纪元·LoRA 标签）、`TieredJitEngine`（`x86_64` AVX2+FMA JIT / PTX·SPIR-V 代码生成 / `SynopModelContainer` AOT v3）、`GraphExecutor::capture_cuda_graph` + `InGraphAdamWState`
@@ -166,7 +166,7 @@ SynOP 通过**双模执行 + 符号守卫层**化解这一矛盾：
 
 ```mermaid
 flowchart TD
-    subgraph EAGER["即时执行引擎 (synop-autograd)"]
+    subgraph EAGER["即时执行引擎 (synop-math)"]
         FWD["前向执行<br/>TrackedTensor / DualTensor"]:::copper
         TAPE["动态记录<br/>Tape(VJP) · ForwardDual(JVP) · IFT/ODE"]:::copper
         BWD["反向传播与校验<br/>GradStore -> VerifiedGrads"]:::copper
@@ -203,7 +203,7 @@ flowchart TD
 ## 7. 执行流程与 6 种开发语言映射
 
 :::steps
-1. **选择执行模式**：对于依赖数据的控制流、高阶微分及 PINN/ODE 研究场景，直接使用 `synop-autograd` 的 `Tape`/`DualTensor`/`ImplicitIftSolver` 即时执行。
+1. **选择执行模式**：对于依赖数据的控制流、高阶微分及 PINN/ODE 研究场景，直接使用 `synop-math` 的 `Tape`/`DualTensor`/`ImplicitIftSolver` 即时执行。
 2. **捕获 SSA 图并生成静态反向图**：对结构固定的训练/推理模块，通过 `GraphTracer`（或 `GraphBuilder`）构造 `IrGraph`，按需设置 `checkpoint` 边界并调用 `build_ce_backward_graph`/`build_mse_backward_graph`。
 3. **Pass 优化与静态槽位规划**：`GraphExecutor::compile()`（或 CPU 融合专用的 `compile_jit()`）依次执行 `DCE → CSE → Fusion → DCE` 与 `MemoryPlanner::plan`，一次性预分配 `input_buffers`·`slot_buffers`·`output_buffers`，并由 `PointsToAliasDb` 完成内存冒险校验。
 4. **图内优化器与 CUDA Graph 重放**：训练循环中调用 `enable_in_graph_adamw()` 将优化器步骤一并纳入图内，然后循环执行 `capture_cuda_graph()` → `replay_cuda_graph()`。部署时可通过 `TieredJitEngine::freeze_to_aot_v3_bytes()` 冻结为 `SynopModelContainer`。
@@ -214,19 +214,19 @@ flowchart TD
 
 ## 8. 当前限制与注意事项
 
-- **静态反向构建器范围**：`IrGraph` 内置的静态反向生成器（`autodiff.rs`）当前提供 `build_ce_backward_graph` 与 `build_mse_backward_graph`。任意自定义损失函数或数据依赖分支（如 `if loss > threshold`）仍需使用 `synop-autograd` 的 `Tape` 路径。
+- **静态反向构建器范围**：`IrGraph` 内置的静态反向生成器（`autodiff.rs`）当前提供 `build_ce_backward_graph` 与 `build_mse_backward_graph`。任意自定义损失函数或数据依赖分支（如 `if loss > threshold`）仍需使用 `synop-math` 的 `Tape` 路径。
 - **原生 CPU JIT 架构限制**：`x86_jit.rs` 中的 AVX2+FMA W^X 原生 JIT 编译器仅在 `x86_64` 宿主机启用；在 `aarch64` 等非 x86 CPU 上会自动回退至 `FusedRegionIr::eval_cpu_tensors` 安全解释器路径。
 - **CUDA Graph 捕获约束**：`capture_cuda_graph()` 捕获区间内不得存在宿主机同步（如 D2H 拷贝或动态内存分配）；当输入形状变化时，需在 `SymbolicJitExecutor` 的 `slot_capacity_rows` 上限内填充（padding），或经 `GuardKey7Layer` 触发重新捕获。
 
 ---
 
-:::details 实现规范（`synop-autograd` 与 `synop-graph` 核心符号矩阵）
+:::details 实现规范（`synop-math` 与 `synop-graph` 核心符号矩阵）
 
 | 符号 | Crate / 模块 | 职责与核心不变量 |
 | :--- | :--- | :--- |
-| `Tape` / `TrackedTensor` / `GradStore` | `synop-autograd/src/tape.rs` | 动态反向模式自动微分磁带；`VerifiedGrads` 阻断 NaN/Inf 传播 |
-| `DualTensor` / `ForwardDualGuard` | `synop-autograd/src/forward_dual.rs` | 支持 `DiffLevelId` 嵌套的前向模式 JVP 与高阶微分引擎 |
-| `ImplicitIftSolver` / `NeuralOdeAdjoint` | `synop-autograd/src/implicit.rs` | 不动点隐式微分（IFT VJP）、RK4 连续时间伴随法、PINN 偏导数 |
+| `Tape` / `TrackedTensor` / `GradStore` | `synop-math/src/tape.rs` | 动态反向模式自动微分磁带；`VerifiedGrads` 阻断 NaN/Inf 传播 |
+| `DualTensor` / `ForwardDualGuard` | `synop-math/src/forward_dual.rs` | 支持 `DiffLevelId` 嵌套的前向模式 JVP 与高阶微分引擎 |
+| `ImplicitIftSolver` / `NeuralOdeAdjoint` | `synop-math/src/implicit.rs` | 不动点隐式微分（IFT VJP）、RK4 连续时间伴随法、PINN 偏导数 |
 | `IrGraph` / `GraphBuilder` / `GraphTracer` | `synop-graph/src/ir.rs`, `tracer.rs` | 基于 `ValueId(u32)`·`NodeId(u32)` 紧凑竞技场的 SSA IR 与检查点纪元 |
 | `dce_pass` / `cse_pass` / `fusion_pass` | `synop-graph/src/passes.rs` | 逆向 DFS 死代码消除、纪元内交换律 CSE、`FusedAddRmsNorm`/`FusedBiasAct` |
 | `general_fusion_pass` / `FusedRegionIr` | `synop-graph/src/fusion.rs` | 基于 `FusionPolicy` 的通用 DAG 子图融合与结构指纹（`structural_fingerprint`） |

@@ -1,7 +1,7 @@
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_autograd::{
+use synop_math::{
     CosineAnnealingWarmRestarts, CosineWarmupScheduler, ExponentialLR, GradAccumulator,
     GradScaler, LinearLR, LrScheduler, MultiStepLR, OneCycleLR, PolynomialLR, ReduceLROnPlateau,
     StepLR, clip_grad_norm_ as rust_clip_grad_norm,

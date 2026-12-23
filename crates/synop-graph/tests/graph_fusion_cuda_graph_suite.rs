@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use synop_autograd::{AdamW, AdamWConfig, Tape};
+use synop_math::{AdamW, AdamWConfig, Tape};
 use synop_compute::{ActivationOp, ComputeContext, DenseTensor};
 use synop_dtype::ScalarDType;
 use synop_graph::{
@@ -416,7 +416,7 @@ fn test_graph_tracer_autodiff_matches_dynamic_tape_and_checkpoint_vram_savings()
     let run_autodiff_verify = |ctx: &Arc<ComputeContext>, label: &str| -> (f32, Vec<Vec<f32>>) {
         let layers = make_layer_weights(ctx, n_layers, d, h);
 
-        // 1. Dynamic eager `synop-autograd::Tape` reference pass
+        // 1. Dynamic eager `synop-math::Tape` reference pass
         let mut tape = Tape::new(Arc::clone(ctx));
         let x_leaf = tape.leaf(DenseTensor::from_f32_slice(ctx, &[rows as i64, d as i64], &x_v).unwrap(), true);
         let y_ref = DenseTensor::from_f32_slice(ctx, &[rows as i64, d as i64], &y_v).unwrap();

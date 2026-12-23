@@ -6,7 +6,7 @@
   "autograd-modes": {
     "summary": "Explizite, per Wert übergebene Ausführungs- und Präzisionssteuerungen als Ersatz für PyTorchs Thread-lokales `torch.no_grad()`, `inference_mode()` und veränderliche `model.training`-Flags.",
     "why": "SynOP besitzt KEINEN globalen `no_grad()`- oder `set_grad_enabled()`-Schalter. Da gewöhnliche `DenseTensor`-Operationen niemals auf ein Tape aufzeichnen, ist die Inferenz standardmäßig ohne Zusatzaufwand (`UnaryModule::forward_infer`), während das Training explizit `&mut Tape` und `ForwardCtx::train(seed)` übergibt.",
-    "internals": "Wichtige Unterscheidung: `ForwardDualGuard` (Forward-Mode-AD) ist der einzige Thread-lokale Stack in `synop-autograd`. Reverse-Mode-Verfolgung (`Tape`), Train/Eval-Verhalten (`ExecMode` / `ForwardCtx`) und Mixed Precision (`PrecisionPolicy`) werden sämtlich explizit als Werte übergeben.",
+    "internals": "Wichtige Unterscheidung: `ForwardDualGuard` (Forward-Mode-AD) ist der einzige Thread-lokale Stack in `synop-math`. Reverse-Mode-Verfolgung (`Tape`), Train/Eval-Verhalten (`ExecMode` / `ForwardCtx`) und Mixed Precision (`PrecisionPolicy`) werden sämtlich explizit als Werte übergeben.",
     "params": [
       "Explizites `ExecMode::Train` oder `ExecMode::Eval`, per Wert übergeben.",
       "Zustandsloser Philox-RNG-Seed für deterministisches Dropout während `ForwardCtx::train(seed)`.",
@@ -213,9 +213,9 @@
     }
   },
   "opt-lamb": {
-    "summary": "SynOP enthält KEINEN `LAMB`-Optimizer; der 12. integrierte Optimizer in `synop_autograd::optim` ist `Lbfgs` (`LbfgsConfig`), ein Quasi-Newton-Optimizer zweiter Ordnung mit Nocedal-Wright-Two-Loop-Rekursion und Armijo-Backtracking-Liniensuche.",
+    "summary": "SynOP enthält KEINEN `LAMB`-Optimizer; der 12. integrierte Optimizer in `synop_math::optim` ist `Lbfgs` (`LbfgsConfig`), ein Quasi-Newton-Optimizer zweiter Ordnung mit Nocedal-Wright-Two-Loop-Rekursion und Armijo-Backtracking-Liniensuche.",
     "why": "Diese Seite behält den URL-Slot `opt-lamb` zur Katalogvollständigkeit bei und dokumentiert den echten 12. Optimizer (`Lbfgs`). `Lbfgs` arbeitet in `f64`-Präzision für PINNs, neurale ODEs und wissenschaftliche PDEs, bei denen superlineare Krümmungskonvergenz SGD/Adam erster Ordnung übertrifft.",
-    "internals": "Hinweis: SynOPs 12 echte Optimizer in `synop_autograd::optim` sind `Sgd`, `Adam`, `AdamW`, `Rmsprop`, `Adagrad`, `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`, `Muon` und `Lbfgs`. Eine Struktur `Lamb` existiert nicht. `Lbfgs` implementiert NICHT das `Optimizer`-Trait; es aktualisiert Host-Slices vom Typ `f64` über `step_closure` / `try_step_closure` und überspringt Krümmungsaufnahmen, wenn `s · y <= 1e-14`.",
+    "internals": "Hinweis: SynOPs 12 echte Optimizer in `synop_math::optim` sind `Sgd`, `Adam`, `AdamW`, `Rmsprop`, `Adagrad`, `Adadelta`, `NAdam`, `RAdam`, `Lion`, `Adafactor`, `Muon` und `Lbfgs`. Eine Struktur `Lamb` existiert nicht. `Lbfgs` implementiert NICHT das `Optimizer`-Trait; es aktualisiert Host-Slices vom Typ `f64` über `step_closure` / `try_step_closure` und überspringt Krümmungsaufnahmen, wenn `s · y <= 1e-14`.",
     "params": [
       "Anfänglicher Schrittmultiplikator für das Armijo-Backtracking.",
       "Maximale Anzahl gespeicherter Krümmungspaare `(s_k, y_k)`.",
@@ -358,7 +358,7 @@
   "optimizer-state-dict": {
     "summary": "Host-residente Schnappschuss-Struktur (`optimizer_type`, `step_count`, `tensors`) zum Checkpointing und Wiederherstellen von Optimizer-Momenten über das `Optimizer`-Trait.",
     "why": "Das Fortsetzen adaptiven Trainings ohne Wiederherstellung von Schrittzählern und Momentpuffern verursacht Loss-Spikes. `OptimizerStateDict` kopiert Momenttensoren des Geräts in Host-Einträge vom Typ `Vec<f32>` unter dem Schlüssel `p{i}.<name>` für eine portable Serialisierung.",
-    "internals": "Aktuelle Persistenzabdeckung in `crates/synop-autograd/src/optim.rs`: `AdamW` speichert `p{i}.m`, `p{i}.v` und `p{i}.v_max` (bei `amsgrad = true`). `Adam` speichert `p{i}.m` und `p{i}.v` (nicht `v_max`). `Sgd` speichert `p{i}.vel`. `Rmsprop` speichert `p{i}.v` (nicht `buf`/`g_avg`). `Adagrad` speichert `p{i}.ss`. `Adadelta`, `NAdam`, `RAdam`, `Lion` und `Adafactor` speichern derzeit nur `optimizer_type` und `step_count` mit einer leeren `tensors`-Map. `Muon` und `Lbfgs` implementieren `Optimizer` nicht.",
+    "internals": "Aktuelle Persistenzabdeckung in `crates/synop-math/src/optim.rs`: `AdamW` speichert `p{i}.m`, `p{i}.v` und `p{i}.v_max` (bei `amsgrad = true`). `Adam` speichert `p{i}.m` und `p{i}.v` (nicht `v_max`). `Sgd` speichert `p{i}.vel`. `Rmsprop` speichert `p{i}.v` (nicht `buf`/`g_avg`). `Adagrad` speichert `p{i}.ss`. `Adadelta`, `NAdam`, `RAdam`, `Lion` und `Adafactor` speichern derzeit nur `optimizer_type` und `step_count` mit einer leeren `tensors`-Map. `Muon` und `Lbfgs` implementieren `Optimizer` nicht.",
     "params": [
       "Optimizer-Kennungsname (z. B. `\"AdamW\"`, `\"Adam\"`, `\"Sgd\"`).",
       "Zähler abgeschlossener Optimizer-Schritte für die Bias-Korrektur.",
@@ -376,7 +376,7 @@
   "param-group": {
     "summary": "Parametergruppen-Überschreibung, die Parameter-Slice-Indizes (`param_indices`) mit eigenen `lr`- und `weight_decay`-Werten koppelt.",
     "why": "Beim Transformer-Training wird Weight-Decay typischerweise auf lineare 2D-Matrizen angewendet, während Normalisierungs- und Bias-Parameter `weight_decay = 0.0` behalten. `ParamGroup` bildet dies sauber ab, ohne Optimizer-Instanzen aufzuteilen.",
-    "internals": "Die Hilfsfunktion `resolve_param_lr_wd` durchsucht `groups` linear für jeden Parameterindex. `AdamW::set_group_lr(group_idx, lr)` aktualisiert die LR einer bestimmten Gruppe direkt vor Ort für Kosinus-/Warmup-Zeitpläne. Hinweis: Derzeit speichern nur `AdamW`, `Adam` und `Sgd` in `synop_autograd::optim` `param_groups`.",
+    "internals": "Die Hilfsfunktion `resolve_param_lr_wd` durchsucht `groups` linear für jeden Parameterindex. `AdamW::set_group_lr(group_idx, lr)` aktualisiert die LR einer bestimmten Gruppe direkt vor Ort für Kosinus-/Warmup-Zeitpläne. Hinweis: Derzeit speichern nur `AdamW`, `Adam` und `Sgd` in `synop_math::optim` `param_groups`.",
     "params": [
       "Nullbasierte Indizes in den an den Optimizer übergebenen `params`-Slice.",
       "Lernraten-Überschreibung für die Parameter dieser Gruppe.",

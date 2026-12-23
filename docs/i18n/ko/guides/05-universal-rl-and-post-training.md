@@ -140,7 +140,7 @@ $$A_t = w_{\text{rl}} A_{\text{RL}} + w_{\text{opd}}(\ell_t - \ell_s)$$
 @tab [rs] Rust
 ```rust
 use std::sync::Arc;
-use synop_autograd::{Optimizer, VerifiedGrads};
+use synop_math::{Optimizer, VerifiedGrads};
 use synop_dtype::{LogProbF32, PositiveF32};
 use synop_framework::{
     DiagnosticsCallback, DiagnosticsCallbackConfig,

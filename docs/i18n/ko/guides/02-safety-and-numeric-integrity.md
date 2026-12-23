@@ -29,7 +29,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **NULL / 0바이트 디바이스 역참조** | OOM 또는 빈 뷰(`[0, 768]`)가 `0x0`을 C/CUDA 커널로 전달함 | **L2**: `DeviceAddr(NonZeroU64)` + `DeviceBacking::{Empty, Allocated}` | `synop-hal` |
 | **인과 `-Inf` 유출 / 전체 `-Inf` NaN** | 마스킹된 로짓이 선형 레이어로 유입되거나 `exp(-Inf)/0 = NaN` 발생 | **L4**: `TypedTensor<MaskSafe>`를 `softmax_mask_safe`로 정화 -> `Finite` | `synop-compute`, `cpp`, `csharp`, `jvm` |
-| **NaN 오염 옵티마이저 모멘트** | 미검증 `optimizer.step()`이 AdamW `(m, v)`를 `NaN`으로 영구 고착 | **L5**: 4B `DeviceNumericStatus` + 아핀 `VerifiedGrads<'a>` + `GradScaler` | `synop-compute`, `synop-autograd` |
+| **NaN 오염 옵티마이저 모멘트** | 미검증 `optimizer.step()`이 AdamW `(m, v)`를 `NaN`으로 영구 고착 | **L5**: 4B `DeviceNumericStatus` + 아핀 `VerifiedGrads<'a>` + `GradScaler` | `synop-compute`, `synop-math` |
 | **전역 가변 RNG 드리프트** | `torch.manual_seed`가 드롭아웃, 로깅, 랭크 샤딩을 서로 결합시킴 | **PRNG**: `PhiloxRng` + 13개 `RngDomain` 태그 + 암호학적 `fork()` | `synop-dtype`, `synop-translate` |
 | **NaN 무음 정렬 및 `.unwrap()` 패닉** | `partial_cmp`가 `NaN`에서 `None`을 반환해 top-$k$ 라우팅을 손상 | **L1**: `#![forbid(unsafe_code)]`, `.unwrap()` 금지, `clippy.toml` `partial_cmp` 금지 | 핵심 크레이트 12개 + `clippy.toml` |
 
@@ -84,7 +84,7 @@ sequenceDiagram
 :::steps
 #### 1. 크레이트 경계 및 전순서 강제
 
-순수 Rust 크레이트 12개(`synop-dtype`, `synop-opschema`, `synop-graph`, `synop-autograd`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d`, `synop-inspect`, `synop-model`, `synop-framework`, `synop-translate`)와 `synop-compute`의 안전성 모듈(`typed_tensor.rs`, `rng.rs`, `optim_ops.rs`, `kernels/`, `domains/`)은 `#![forbid(unsafe_code)]`를 강제합니다. 프로덕션 코드는 `.unwrap()` 없이 타입 오류(`ComputeError`, `HalError`, `NonFiniteError`, `DomainScalarError`, `InspectError`, `TranslateError`)를 반환하며, 워크스페이스 `clippy.toml`은 `core::cmp::PartialOrd::partial_cmp` 호출을 금지합니다.
+순수 Rust 크레이트 12개(`synop-dtype`, `synop-opschema`, `synop-graph`, `synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d`, `synop-inspect`, `synop-model`, `synop-framework`, `synop-translate`)와 `synop-compute`의 안전성 모듈(`typed_tensor.rs`, `rng.rs`, `optim_ops.rs`, `kernels/`, `domains/`)은 `#![forbid(unsafe_code)]`를 강제합니다. 프로덕션 코드는 `.unwrap()` 없이 타입 오류(`ComputeError`, `HalError`, `NonFiniteError`, `DomainScalarError`, `InspectError`, `TranslateError`)를 반환하며, 워크스페이스 `clippy.toml`은 `core::cmp::PartialOrd::partial_cmp` 호출을 금지합니다.
 
 #### 2. 디바이스 메모리를 `DeviceBacking`으로 감싸기
 
@@ -128,7 +128,7 @@ fn configure_rl_step(eps: f32, dropout: f32, token_lp: f32) -> Result<(), Domain
 `DeviceNumericStatus`는 결함 플래그를 4바이트 `AtomicU32`(또는 GPU `atomicOr`) 하나에 패킹합니다: Bit 31(`0x8000_0000`, `FLAG_NAN`), Bit 30(`0x4000_0000`, `FLAG_POS_INF`), Bit 29(`0x2000_0000`, `FLAG_NEG_INF`), Bits 0..=28(`0x1FFF_FFFF`, 최초 위반 `OpCode`를 보존하는 `OP_TAG_MASK`). 복사·복제 불가 아핀 토큰은 `VerifiedGrads::verify`, `VerifiedGrads::clip_and_verify`(단일 융합 L2 노름 + 유한성 패스), `GradScaler::try_unscale_and_verify`(AMP)로 생성합니다.
 
 ```rust
-use synop_autograd::{GradScaler, Optimizer};
+use synop_math::{GradScaler, Optimizer};
 use synop_compute::{ComputeContext, ComputeResult, DenseTensor};
 use synop_inspect::NormChecker;
 
@@ -486,7 +486,7 @@ init_rng.shuffle(&mut indices);       // unbiased Lemire Fisher-Yates
 | **L2 (FFI)** | `PanicFirewall` (`ffi_guard`) + 1032B `Copy` TLS `ErrorSlot` | 런타임 경계 | FFI 호출당 TLS 셀 1회 초기화 | `synop-ffi` |
 | **L3** | `FiniteF32`, `FiniteF64`, `PositiveF32`, `NonNegativeF32`, `UnitIntervalF32`, `LogProbF32` | 생성 시점 + 컴파일 타임 | `0` (`#[repr(transparent)]`, 4B/8B) | `synop-dtype` |
 | **L4** | `TypedTensor<Unverified / MaskSafe / Finite>` (`PhantomData`) | 컴파일 타임 + 유입 시점 | `0`바이트 (`size_of == DenseTensor`) | `synop-compute`, `cpp`, `csharp`, `jvm` |
-| **L5** | 4B `DeviceNumericStatus` + 아핀 `VerifiedGrads<'a>` + `step_verified` | 단일 융합 패스 + 컴파일 타임 | 추가 메모리 패스 `0` | `synop-compute`, `synop-autograd` |
+| **L5** | 4B `DeviceNumericStatus` + 아핀 `VerifiedGrads<'a>` + `step_verified` | 단일 융합 패스 + 컴파일 타임 | 추가 메모리 패스 `0` | `synop-compute`, `synop-math` |
 | **PRNG** | `PhiloxRng` + `RngDomain` + `fork()` + Lemire 기각 샘플링 | 생성 시점 + 명시적 키 | 4워드 블록 캐시 (라운드 4배 절감) | `synop-dtype` |
 :::
 
@@ -526,10 +526,10 @@ init_rng.shuffle(&mut indices);       // unbiased Lemire Fisher-Yates
 :::details 검증 명령
 ```bash
 # 1. Core safety layers: Domain scalars, DeviceBacking, TypedTensor<S>, DeviceNumericStatus, VerifiedGrads
-CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd
+CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math
 
 # 2. Enforce workspace clippy.toml ban on partial_cmp
-CUDA_VISIBLE_DEVICES= cargo clippy -p synop-dtype -p synop-compute -p synop-autograd -- -D warnings
+CUDA_VISIBLE_DEVICES= cargo clippy -p synop-dtype -p synop-compute -p synop-math -- -D warnings
 
 # 3. FFI PanicFirewall, C++20 (-fno-exceptions -fno-rtti) TypedTensor, C#, and Java 23 parity
 CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi

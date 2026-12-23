@@ -6,7 +6,7 @@
   "group_ko": "1. 오토그래드 엔진 및 테이프 수명 주기",
   "name": "LrScheduler (9 Built-In Schedulers)",
   "kind": "trait",
-  "module": "synop_autograd::scheduler",
+  "module": "synop_math::scheduler",
   "safety": "#![forbid(unsafe_code)] · zero external crates",
   "pytorch_equiv": "torch.optim.lr_scheduler.*",
   "guide_slug": "03-core-stack-compute-nn-domains",
@@ -60,7 +60,7 @@
     "cpp": "auto lr = synop::autograd::cosine_warmup_lr(3e-4f, 3e-5f, 100, 1000, step);"
   },
   "examples": {
-    "rs": "use synop_autograd::{CosineWarmupScheduler, LrScheduler, ReduceLROnPlateau};\n\nlet cosine = CosineWarmupScheduler { base_lr: 3e-4, min_lr: 3e-5, warmup_steps: 10, total_steps: 100 };\nassert!(cosine.lr_at(0) < cosine.lr_at(9));\nlet mut plateau = ReduceLROnPlateau::new(1e-3, 0.5, 3, 1e-6);\nlet _lr = plateau.step_metric(0.42);",
+    "rs": "use synop_math::{CosineWarmupScheduler, LrScheduler, ReduceLROnPlateau};\n\nlet cosine = CosineWarmupScheduler { base_lr: 3e-4, min_lr: 3e-5, warmup_steps: 10, total_steps: 100 };\nassert!(cosine.lr_at(0) < cosine.lr_at(9));\nlet mut plateau = ReduceLROnPlateau::new(1e-3, 0.5, 3, 1e-6);\nlet _lr = plateau.step_metric(0.42);",
     "ts": "import { CosineWarmupScheduler, ReduceLROnPlateau, OneCycleLR } from \"synop\";\nconst cos = new CosineWarmupScheduler(3e-4, 3e-5, 10, 100);\nconst one = new OneCycleLR(1e-3, 100, { pctStart: 0.3 });\nconst plateau = new ReduceLROnPlateau(1e-3, { factor: 0.5, patience: 3, minLr: 1e-6 });\nconsole.log(cos.lrAt(50), one.lrAt(50), plateau.stepMetric(0.42));"
   },
   "compare": {

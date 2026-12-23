@@ -13,7 +13,7 @@ SynOP 코어는 외부 C 라이브러리 SDK 없이 순수 Rust 워크스페이�
 | 기초 | `synop-dtype`, `synop-opschema` | 자료형, 양자화 코덱, `Philox` 난수, 연산 스키마 |
 | 하드웨어 | `synop-hal` | OS 드라이버 동적 로드, CPU/CUDA/ROCm/Metal/Vulkan/TPU |
 | 연산 · 그래프 · 분산 | `synop-compute`, `synop-graph`, `synop-dist` | 텐서 연산, `TieredJitEngine`, `DeviceMesh`, DType 가드 |
-| 학습 · 계층 | `synop-autograd`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d` | 자동미분 테이프, 옵티마이저, 도메인 계층 |
+| 학습 · 계층 | `synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d` | 자동미분 테이프, 옵티마이저, 도메인 계층 |
 | 모델 · 서빙 · 진단 | `synop-model`, `synop-serve`, `synop-inspect`, `synop-translate`, `synop-framework` | 추론 서빙, `CompiledModelGraph`, 진단, 변환, RL |
 
 ---
@@ -31,7 +31,7 @@ CUDA_VISIBLE_DEVICES= cargo run -p synop --example mnist_train
 ```bash
 CUDA_VISIBLE_DEVICES= cargo test -p synop-hal --lib
 CUDA_VISIBLE_DEVICES= cargo test -p synop-compute --lib
-CUDA_VISIBLE_DEVICES= cargo test -p synop-autograd --lib
+CUDA_VISIBLE_DEVICES= cargo test -p synop-math --lib
 CUDA_VISIBLE_DEVICES= cargo test -p synop-serve --lib
 ```
 
