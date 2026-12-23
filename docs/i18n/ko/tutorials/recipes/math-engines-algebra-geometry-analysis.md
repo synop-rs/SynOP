@@ -1,0 +1,119 @@
+# 수학 엔진으로 신경망 텐서 통제하기 (`Algebra` · `Geometry` · `Analysis`)
+
+SynOP은 `Tensor`(다차원 배열) 위에 **대수학(`AlgebraEngine`) · 텐서 기하학(`geometry`) · 해석학(`AnalysisEngine`)** 을 단방향 계층으로 분리해 제공합니다. 일반 학습 루프뿐 아니라 리 군 회전(`SO(3)`/`SE(3)`), 리만 계량·곡률, 수치 적분·ODE, 연속 선형층 폴딩, 등변성 검증을 같은 모델 위에서 바로 사용할 수 있습니다.
+
+---
+
+## 1. 실행 전 대수 통제 (`AlgebraEngine`)
+
+`AlgebraEngine`은 신경망을 실행하기 전에 **사상(Morphism)의 합성 호환성**을 검증하고, 동치 식을 미리 축약하며, 군 등변성을 확인합니다.
+
+:::tabs group=lang
+@tab [py] Python
+```python
+import synop
+from synop import AlgebraEngine, MorphismSpec, algebra, nn
+
+# 1) 사상 합성 호환성 검증 (Softmax -> KL Head)
+simplex = synop.SpaceSpec.intrinsic(synop.Manifold.simplex())
+report = AlgebraEngine.verify_composition([
+    MorphismSpec("softmax", synop.SpaceSpec.free(), simplex),
+    MorphismSpec("kl_head", simplex, synop.SpaceSpec.free()),
+])
+print("composition valid:", report["valid"])
+
+# 2) 연속 Linear 층 대수적 아핀 폴딩: W2(W1 x + b1) + b2 -> 단일 Linear
+seq = nn.Sequential(nn.Linear(4, 6, seed=7), nn.Linear(6, 3, seed=13), nn.ReLU())
+folded = AlgebraEngine.fold_sequential_linears(seq)
+print("layers:", len(seq), "->", len(folded))  # 3 -> 2
+
+# 3) 리 군 SO(3) 합성 폴딩 & 등변성 검증
+r1 = algebra.SO3.exp_map([0.2, 0.0, 0.0])
+r2 = algebra.SO3.exp_map([0.0, -0.4, 0.3])
+r_total = AlgebraEngine.fold_so3_chain([r1, r2])
+eq = AlgebraEngine.check_so3_equivariance(
+    lambda p: [2.5 * p[0], 2.5 * p[1], 2.5 * p[2]],
+    [1.0, 2.0, -1.5],
+    [[0.4, -0.2, 0.1]],
+)
+print("SO(3) equivariant:", eq["is_equivariant"])
+```
+
+@tab [rs] Rust
+```rust
+use synop_autograd::{AlgebraEngine, Manifold, MorphismSpec, SO3, SpaceSpec};
+
+let simplex = SpaceSpec::Intrinsic(Manifold::Simplex);
+let report = AlgebraEngine::verify_composition(&[
+    MorphismSpec::new("softmax", SpaceSpec::Free, simplex.clone()),
+    MorphismSpec::new("kl_head", simplex, SpaceSpec::Free),
+]);
+assert!(report.valid);
+
+let r1 = SO3::exp_map([0.2, 0.0, 0.0])?;
+let r2 = SO3::exp_map([0.0, -0.4, 0.3])?;
+let folded = AlgebraEngine::fold_so3_chain(&[r1, r2]);
+```
+:::
+
+---
+
+## 2. 텐서 기하학 (`MetricTensor` · `Christoffel` · 스칼라 곡률 · 외적)
+
+리만 계량 $g_{ij}$를 정의하면 공변/반변 인덱스 변환(`lower_index`, `raise_index`), Christoffel 기호 $\Gamma^k_{ij}$, 리치·스칼라 곡률 $R$, 외적 $u \wedge v$를 바로 계산합니다.
+
+```python
+import math
+from synop import geometry
+
+# 단위 2차원 구면 계량: g(theta, phi) = diag(1, sin^2(theta))
+def sphere_metric(pt: list[float]) -> geometry.MetricTensor:
+    s = math.sin(pt[0])
+    return geometry.MetricTensor(2, [1.0, 0.0, 0.0, s * s])
+
+m = sphere_metric([1.0, 0.5])
+v_cov = m.lower_index([2.0, 3.0])
+v_contra = m.raise_index(v_cov)  # [2.0, 3.0] 복원
+
+gamma = geometry.christoffel_symbols(sphere_metric, [1.0, 0.5])
+_ricci, scalar_r = geometry.ricci_and_scalar_curvature(sphere_metric, [1.0, 0.5])
+print(f"unit sphere scalar curvature R = {scalar_r:.4f}")  # 2.0000
+```
+
+---
+
+## 3. 해석학 엔진 (`AnalysisEngine`: 정적분 · 몬테카를로 · RK4 ODE · 라플라시안 · 해법기)
+
+`AnalysisEngine`은 1계 역전파(VJP)뿐만 아니라 전방·고계 미분(`jvp`, `kth_derivative`), 수치 정적분(`integrate_1d`, `integrate_tensor`), 다차원 몬테카를로 적분, RK4 ODE 적분, 라플라시안($\Delta f$)·발산($\nabla \cdot F$), Banach 부동점 및 Newton-Raphson 해법기를 하나의 인터페이스에서 제공합니다.
+
+```python
+import math
+import synop
+
+with synop.analysis_engine() as eng:
+    # 1D 4점 Gauss-Legendre 정적분: ∫_0^π sin(x) dx = 2.0
+    area = eng.integrate_1d(math.sin, 0.0, math.pi, n_panels=8, rule="gauss_legendre4")
+
+    # 다차원 몬테카를로 적분: ∫_[0,1]^2 (x + y) dx dy = 1.0 (Philox 결정론 시드)
+    box2 = synop.Domain.box_domain([0.0, 0.0], [1.0, 1.0])
+    mc = eng.monte_carlo_integrate(box2, lambda p: p[0] + p[1], n_samples=4096, seed=7)
+
+    # 텐서 ODE 적분: dy/dt = -y, y(0) = [1, 2] -> y(1) ≈ [e^-1, 2e^-1]
+    y0 = synop.Tensor.from_list([1.0, 2.0], [2])
+    y1 = eng.ode_solve_rk4(
+        lambda _t, s: synop.Tensor.from_list([-v for v in s.tolist()], [2]),
+        y0, 0.0, 1.0, steps=20,
+    )
+
+    # 라플라시안 & Newton 근 찾기
+    lap = eng.laplacian(lambda p: p[0] ** 2 + 3.0 * p[1] ** 2, [1.0, -2.0])  # 8.0
+    root, _ = eng.newton_1d(lambda x: x * x - 2.0, lambda x: 2.0 * x, 1.5)   # sqrt(2)
+    print(f"area={area:.6f}, mc={mc:.3f}, lap={lap:.2f}, root={root:.6f}")
+```
+
+---
+
+## 관련 문서
+
+- [다양체 제약 학습(mHC)과 TensorController 실시간 통제](space-aware-mhc-and-tensor-controller.html)
+- [대수 · 기하 · 해석학 단방향 DAG와 텐서 컨트롤 아키텍처](../../concepts/mathematical-tensor-control-architecture.html)

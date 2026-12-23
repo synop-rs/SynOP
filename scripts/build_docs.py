@@ -3459,6 +3459,8 @@ KO_TUTORIALS_RECIPES: list[dict[str, str]] = [
     {"slug": "gnn-and-snn-workflows", "title": "GNN · 스파이킹 신경망", "desc": "GraphBatch 분류와 LIF/Spikformer 학습"},
     {"slug": "migrate-from-pytorch", "title": "PyTorch 모델 변환", "desc": "가중치 재배열, 중앙 허브 변환, 오차 검증"},
     {"slug": "migrate-from-jax-flax", "title": "JAX / Flax 상호 변환", "desc": "Linen · NNX 모델 변환과 정합성 확인"},
+    {"slug": "math-engines-algebra-geometry-analysis", "title": "대수 · 기하 · 해석 수학 엔진", "desc": "AlgebraEngine, MetricTensor, 적분 · ODE · 등변성 실습"},
+    {"slug": "space-aware-mhc-and-tensor-controller", "title": "다양체 제약(mHC) · TensorController", "desc": "Birkhoff · Simplex · Box 동시 학습과 실시간 이탈 복구"},
 ]
 
 
@@ -3481,6 +3483,7 @@ KO_EXTRA_CONCEPTS: list[dict[str, str]] = [
     {"slug": "speculative-decoding-internals", "title": "추측 디코딩 내부 원리", "desc": "MTP · DFlash · DSpark와 검증 스케줄러 구조"},
     {"slug": "rl-algorithms-and-advantages", "title": "강화학습 알고리즘과 어드밴티지", "desc": "GRPO · Dr. GRPO · RLOO · GAE 및 20개 트레이너"},
     {"slug": "quantization-codecs-deep-dive", "title": "양자화 코덱 심층 구조", "desc": "GGUF · NF4 · MXFP4 · NVFP4 · TurboQuant 레이아웃"},
+    {"slug": "mathematical-tensor-control-architecture", "title": "수학적 텐서 컨트롤 아키텍처", "desc": "대수 · 기하 · 해석 단방향 DAG와 SpaceSpec · TensorController"},
 ]
 
 

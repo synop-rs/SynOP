@@ -54,6 +54,8 @@
 - [x] `gnn-and-snn-workflows.md` — `GraphBatch` GNN 분류 및 스파이킹 신경망(LIF/Spikformer)
 - [x] `migrate-from-pytorch.md` — PyTorch 모델 변환, 가중치 재배열, 오차 비교
 - [x] `migrate-from-jax-flax.md` — JAX/Flax Linen·NNX 모델 상호 변환과 검증
+- [x] `math-engines-algebra-geometry-analysis.md` — `AlgebraEngine` · `MetricTensor` · `AnalysisEngine` 실전 튜토리얼
+- [x] `space-aware-mhc-and-tensor-controller.md` — 다양체 제약 학습(mHC)과 `TensorController` 실시간 통제
 
 ---
 
@@ -80,3 +82,4 @@
 - [x] `speculative-decoding-internals.md` — `MtpModuleChain`, `DFlash`, `DSpark`, `SpeculativeDecodeCoordinator`
 - [x] `rl-algorithms-and-advantages.md` — GRPO/Dr. GRPO, RLOO, GAE 어드밴티지 추정 및 20개 라이브 트레이너
 - [x] `quantization-codecs-deep-dive.md` — GGUF/NF4/MXFP4/NVFP4/TurboQuant 코덱 바이트 레이아웃과 트레이드오프
+- [x] `mathematical-tensor-control-architecture.md` — 대수 · 기하 · 해석학 단방향 DAG와 `SpaceSpec` · `TensorController` 아키텍처
