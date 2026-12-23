@@ -73,7 +73,8 @@ pub use optim::{
     AdamW, AdamWConfig, AsyncGradOffloader, GradAccumulator, GradScaler, Lbfgs, LbfgsConfig, Lion,
     LionConfig, Muon, MuonConfig, NAdam, NAdamConfig, OffloadAdamWConfig, OffloadOptimizerKind,
     OffloadStepStats, Optimizer, OptimizerStateDict, ParamGroup, RAdam, RAdamConfig, Rmsprop,
-    RmspropConfig, Sgd, SgdConfig, VerifiedGrads, clip_grad_norm_, muon_newton_schulz_5,
+    RmspropConfig, Sam, SamConfig, Sgd, SgdConfig, VerifiedGrads, clip_grad_norm_,
+    muon_newton_schulz_5,
 };
 pub use scheduler::{
     CosineAnnealingWarmRestarts, CosineWarmupScheduler, ExponentialLR, LinearLR, LrScheduler,

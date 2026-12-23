@@ -5,7 +5,7 @@ use synop_math::{
     Adadelta, AdadeltaConfig, Adafactor, AdafactorConfig, Adagrad, AdagradConfig, Adam,
     AdamConfig, AdamW, AdamWConfig, AsyncGradOffloader, GradAccumulator, GradScaler, Lbfgs,
     LbfgsConfig, Lion, LionConfig, Muon, MuonConfig, NAdam, NAdamConfig, OffloadOptimizerKind,
-    Optimizer, RAdam, RAdamConfig, Rmsprop, RmspropConfig, Sgd, SgdConfig,
+    Optimizer, RAdam, RAdamConfig, Rmsprop, RmspropConfig, Sam, SamConfig, Sgd, SgdConfig,
     clip_grad_norm_ as rust_clip_grad_norm, muon_newton_schulz_5 as rust_muon_newton_schulz_5,
 };
 use synop_compute::DenseTensor;
@@ -720,5 +720,82 @@ impl PyAsyncGradOffloader {
             stats.step,
             stats.host_optimizer_state_bytes,
         ))
+    }
+}
+
+/// Sharpness-Aware Minimization (`SAM` / Adaptive `ASAM`) 1:1 Python wrapper.
+#[pyclass(name = "Sam")]
+pub struct PySam {
+    inner: Sam,
+}
+
+#[pymethods]
+impl PySam {
+    #[new]
+    #[pyo3(signature = (num_params, rho=0.05, adaptive=false, eps=1e-12))]
+    fn new(num_params: usize, rho: f32, adaptive: bool, eps: f32) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let cfg = SamConfig { rho, adaptive, eps };
+        let inner = Sam::new(ctx, num_params, cfg).map_err(compute_err)?;
+        Ok(Self { inner })
+    }
+
+    #[getter]
+    fn rho(&self) -> f32 {
+        self.inner.config().rho
+    }
+
+    #[getter]
+    fn adaptive(&self) -> bool {
+        self.inner.config().adaptive
+    }
+
+    #[getter]
+    fn is_perturbed(&self) -> bool {
+        self.inner.is_perturbed()
+    }
+
+    /// Step 1: returns `(perturbed_params, grad_norm)` after moving `w <- w + ε(w)`.
+    fn first_step(
+        &mut self,
+        params: Vec<PyRef<'_, PyTensor>>,
+        grads: Vec<PyRef<'_, PyTensor>>,
+    ) -> PyResult<(Vec<PyTensor>, f64)> {
+        let mut owned: Vec<DenseTensor> = params.iter().map(|p| p.inner.clone()).collect();
+        let mut p_muts: Vec<&mut DenseTensor> = owned.iter_mut().collect();
+        let g_refs: Vec<&DenseTensor> = grads.iter().map(|g| &g.inner).collect();
+        let norm = self
+            .inner
+            .first_step(&mut p_muts, &g_refs)
+            .map_err(compute_err)?;
+        Ok((
+            owned.into_iter().map(|inner| PyTensor { inner }).collect(),
+            norm,
+        ))
+    }
+
+    /// Restores `w + ε(w) -> w` and returns the restored parameter tensors.
+    fn restore(&mut self, params: Vec<PyRef<'_, PyTensor>>) -> PyResult<Vec<PyTensor>> {
+        let mut owned: Vec<DenseTensor> = params.iter().map(|p| p.inner.clone()).collect();
+        let mut p_muts: Vec<&mut DenseTensor> = owned.iter_mut().collect();
+        self.inner.restore(&mut p_muts).map_err(compute_err)?;
+        Ok(owned.into_iter().map(|inner| PyTensor { inner }).collect())
+    }
+
+    /// Step 2: restores `w <- w - ε(w)` and delegates the update to any Python base optimizer
+    /// (`AdamW`, `Sgd`, `Lion`, `Muon`, etc.) via `.step(restored_params, adv_grads)`.
+    fn second_step(
+        &mut self,
+        py: Python<'_>,
+        params: Vec<PyRef<'_, PyTensor>>,
+        adv_grads: Py<PyAny>,
+        base_optimizer: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let restored = self.restore(params)?;
+        let py_restored: Vec<Py<PyTensor>> = restored
+            .into_iter()
+            .map(|t| Py::new(py, t))
+            .collect::<PyResult<_>>()?;
+        base_optimizer.call_method1(py, "step", (py_restored, adv_grads))
     }
 }

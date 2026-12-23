@@ -44,6 +44,7 @@ Lbfgs = _ag.Lbfgs
 GradScaler = _ag.GradScaler
 GradAccumulator = _ag.GradAccumulator
 AsyncGradOffloader = _ag.AsyncGradOffloader
+Sam = _ag.Sam
 clip_grad_norm = _ag.clip_grad_norm
 muon_newton_schulz_5 = _ag.muon_newton_schulz_5
 CosineWarmupScheduler = _ag.CosineWarmupScheduler
@@ -105,6 +106,7 @@ __all__ = [
     "GradScaler",
     "GradAccumulator",
     "AsyncGradOffloader",
+    "Sam",
     "clip_grad_norm",
     "muon_newton_schulz_5",
     "CosineWarmupScheduler",

@@ -12,7 +12,7 @@ use synop_compute::{ComputeContext, DenseTensor};
 use synop_hal::CudaDevice;
 use synop_math::{
     AdamW, AdamWConfig, AsyncGradOffloader, Lion, LionConfig, OffloadAdamWConfig,
-    OffloadOptimizerKind, Optimizer, Sgd, SgdConfig, Tape,
+    OffloadOptimizerKind, Optimizer, Sam, SamConfig, Sgd, SgdConfig, Tape,
 };
 
 fn run_offload_vs_on_device_parity(ctx: Arc<ComputeContext>, label: &str) {
@@ -325,4 +325,90 @@ fn async_grad_offloader_rejects_nan_without_mutating_weights() {
 
     let stats = off.step_host(&mut [&mut w]).unwrap();
     assert_eq!(stats.step, 1);
+}
+
+#[test]
+fn sam_and_asam_perturb_restore_and_converge_on_cpu_and_cuda_gpu() {
+    let run_sam = |ctx: Arc<ComputeContext>, adaptive: bool, label: &str| {
+        // Minimize f(w) = 0.5 * sum((w - target)^2) using SAM/ASAM + AdamW
+        let w_init = [2.0f32, -1.5, 1.0, -0.5];
+        let target = [0.2f32, 0.4, -0.3, 0.1];
+        let mut w = DenseTensor::from_f32_slice(&ctx, &[4], &w_init).unwrap();
+        let t_tensor = DenseTensor::from_f32_slice(&ctx, &[4], &target).unwrap();
+
+        let mut sam = Sam::new(
+            Arc::clone(&ctx),
+            1,
+            SamConfig {
+                rho: 0.05,
+                adaptive,
+                eps: 1e-12,
+            },
+        )
+        .unwrap();
+        let mut base = AdamW::new(
+            Arc::clone(&ctx),
+            &[&w],
+            AdamWConfig {
+                lr: 0.1,
+                weight_decay: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // 1. Verify first_step -> restore returns exact original weights
+        let g_probe = synop_compute::sub(&ctx, &w, &t_tensor).unwrap();
+        let norm = sam.first_step(&mut [&mut w], &[&g_probe]).unwrap();
+        assert!(norm > 0.0 && sam.is_perturbed());
+        sam.restore(&mut [&mut w]).unwrap();
+        assert!(!sam.is_perturbed());
+        let restored = w.to_f32_vec(&ctx).unwrap();
+        for (a, b) in restored.iter().zip(w_init.iter()) {
+            assert!((a - b).abs() < 1e-5, "{label} restore drift: {a} vs {b}");
+        }
+
+        // 2. Run 25 full two-step SAM/ASAM updates and verify sharp convergence
+        let init_loss: f32 = w_init
+            .iter()
+            .zip(target.iter())
+            .map(|(a, b)| 0.5 * (a - b) * (a - b))
+            .sum();
+        for _ in 0..25 {
+            let g1 = synop_compute::sub(&ctx, &w, &t_tensor).unwrap();
+            sam.first_step(&mut [&mut w], &[&g1]).unwrap();
+            let g_adv = synop_compute::sub(&ctx, &w, &t_tensor).unwrap();
+            sam.second_step(&mut [&mut w], &[&g_adv], &mut base).unwrap();
+        }
+        let final_w = w.to_f32_vec(&ctx).unwrap();
+        let final_loss: f32 = final_w
+            .iter()
+            .zip(target.iter())
+            .map(|(a, b)| 0.5 * (a - b) * (a - b))
+            .sum();
+        assert!(
+            final_loss < init_loss * 0.05,
+            "{label} (adaptive={adaptive}) failed to converge: {init_loss} -> {final_loss}"
+        );
+
+        // 3. NaN in adv_grads must restore weights cleanly and return Err
+        let snap = w.to_f32_vec(&ctx).unwrap();
+        let g1 = synop_compute::sub(&ctx, &w, &t_tensor).unwrap();
+        sam.first_step(&mut [&mut w], &[&g1]).unwrap();
+        let nan_g = DenseTensor::from_f32_slice(&ctx, &[4], &[f32::NAN, 0.0, 0.0, 0.0]).unwrap();
+        assert!(sam.second_step(&mut [&mut w], &[&nan_g], &mut base).is_err());
+        let after_nan = w.to_f32_vec(&ctx).unwrap();
+        for (a, b) in after_nan.iter().zip(snap.iter()) {
+            assert!((a - b).abs() < 1e-5, "{label} NaN guard failed to restore weight");
+        }
+    };
+
+    run_sam(ComputeContext::cpu(2).unwrap(), false, "CPU-SAM");
+    run_sam(ComputeContext::cpu(2).unwrap(), true, "CPU-ASAM");
+    if let Ok(dev) = CudaDevice::open_device(0) {
+        if let Ok(gpu) = ComputeContext::cuda(dev, 4 * 1024 * 1024) {
+            run_sam(Arc::clone(&gpu), false, "CUDA-SAM");
+            run_sam(gpu, true, "CUDA-ASAM");
+        }
+    }
 }

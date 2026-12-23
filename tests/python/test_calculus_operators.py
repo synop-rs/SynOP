@@ -174,3 +174,24 @@ def test_python_async_grad_offloader_all_7_optimizers():
         if opt_name == "lion":
             # Lion stores 1 moment + grad (8B/param) vs AdamW (12B/param)
             assert host_bytes == 4 * 8
+
+
+def test_python_sam_and_asam_with_adamw_and_lion():
+    from synop.autograd import AdamW, Lion, Sam
+
+    for adaptive, base_ctor in [(False, AdamW), (True, Lion)]:
+        w = synop.Tensor.from_list([2.0, -1.5, 1.0, -0.5], [4])
+        target = synop.Tensor.from_list([0.2, 0.4, -0.3, 0.1], [4])
+        sam = Sam(1, rho=0.05, adaptive=adaptive)
+        base = base_ctor([w], lr=0.05)
+
+        for _ in range(35):
+            g1 = synop.compute.sub(w, target)
+            (w_pert,), norm = sam.first_step([w], [g1])
+            assert norm > 0.0 and sam.is_perturbed
+            g_adv = synop.compute.sub(w_pert, target)
+            (w,) = sam.second_step([w_pert], [g_adv], base)
+            assert not sam.is_perturbed
+
+        err = sum((a - b) ** 2 for a, b in zip(w.tolist(), target.tolist()))
+        assert err < 1.0
