@@ -1,6 +1,6 @@
 use synop_compute::{
-    ComputeContext, ComputeError, ComputeResult, DenseTensor, add, l2_norm_sq_f32,
-    add_inplace_f32, scale_inplace_f32, unscale_and_check_finite,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, l2_norm_sq_f32,
+    add_inplace, scale_inplace, scale_inplace_f32, unscale_and_check_finite,
 };
 use synop_dtype::{FiniteF32, NonFiniteError, PositiveF32};
 
@@ -346,13 +346,7 @@ impl GradAccumulator {
                 ));
             }
             for (acc, g) in self.accum.iter_mut().zip(micro_grads.iter()) {
-                if acc.dtype() == synop_dtype::ScalarDType::F32
-                    && g.dtype() == synop_dtype::ScalarDType::F32
-                {
-                    add_inplace_f32(ctx, acc, g)?;
-                } else {
-                    *acc = add(ctx, acc, g)?;
-                }
+                add_inplace(ctx, acc, g)?;
             }
         }
         self.count += 1;
@@ -363,9 +357,9 @@ impl GradAccumulator {
         let c = self.count;
         self.count = 0;
         if c > 1 {
-            let inv = 1.0f32 / (c as f32);
+            let inv = 1.0f64 / (c as f64);
             for g in &mut out {
-                scale_inplace_f32(ctx, g, inv)?;
+                scale_inplace(ctx, g, inv)?;
             }
         }
         Ok(out)

@@ -237,6 +237,7 @@ impl DenseTensor {
             quant_scales: self.quant_scales.clone(),
             quant_scale_count: self.quant_scale_count,
             quant_tensor_scale: self.quant_tensor_scale,
+            immutable: self.immutable,
         })
     }
 
@@ -281,6 +282,11 @@ impl DenseTensor {
     }
 
     pub(crate) fn as_host_bytes_mut(&mut self) -> ComputeResult<&mut [u8]> {
+        if self.immutable {
+            return Err(ComputeError::InvalidArgument(
+                "cannot obtain mutable host bytes from immutable tensor",
+            ));
+        }
         let len = self.byte_len;
         let host_len = self
             .storage
@@ -379,6 +385,11 @@ impl DenseTensor {
 
     /// Direct zero-copy `&mut [f32]` host view for CPU/UMA output/in-place tensors.
     pub(crate) fn as_host_f32_mut(&mut self) -> ComputeResult<&mut [f32]> {
+        if self.immutable {
+            return Err(ComputeError::InvalidArgument(
+                "cannot obtain mutable f32 slice from immutable tensor",
+            ));
+        }
         if self.dtype != ScalarDType::F32 {
             return Err(ComputeError::InvalidArgument("expected F32 tensor"));
         }
@@ -445,6 +456,11 @@ impl DenseTensor {
     }
 
     pub(crate) fn as_host_u16_mut(&mut self) -> ComputeResult<&mut [u16]> {
+        if self.immutable {
+            return Err(ComputeError::InvalidArgument(
+                "cannot obtain mutable u16 slice from immutable tensor",
+            ));
+        }
         if self.dtype != ScalarDType::BF16 {
             return Err(ComputeError::InvalidArgument("expected BF16 tensor"));
         }
@@ -511,6 +527,11 @@ impl DenseTensor {
     }
 
     pub(crate) fn as_host_u32_mut(&mut self) -> ComputeResult<&mut [u32]> {
+        if self.immutable {
+            return Err(ComputeError::InvalidArgument(
+                "cannot obtain mutable u32 slice from immutable tensor",
+            ));
+        }
         if self.dtype != ScalarDType::U32 {
             return Err(ComputeError::InvalidArgument("expected U32 tensor"));
         }

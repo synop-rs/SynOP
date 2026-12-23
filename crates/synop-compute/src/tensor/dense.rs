@@ -33,6 +33,9 @@ pub struct DenseTensor {
     pub(super) quant_scales: Option<Arc<PooledBuffer>>,
     pub(super) quant_scale_count: usize,
     pub(super) quant_tensor_scale: Option<f32>,
+    /// When `true`, this tensor is locked as an immutable constant (`tf.constant` semantics) and
+    /// every mutable/in-place operation is rejected immediately.
+    pub(super) immutable: bool,
 }
 
 impl DenseTensor {
@@ -64,6 +67,7 @@ impl DenseTensor {
             quant_scales: None,
             quant_scale_count: 0,
             quant_tensor_scale: None,
+            immutable: false,
         })
     }
 
@@ -103,6 +107,7 @@ impl DenseTensor {
             quant_scales: None,
             quant_scale_count: 0,
             quant_tensor_scale: None,
+            immutable: false,
         })
     }
 
@@ -304,6 +309,90 @@ impl DenseTensor {
             dst.quant_tensor_scale = self.quant_tensor_scale;
         }
         Ok(dst)
+    }
+
+    /// Locks this tensor as an immutable constant (rejecting any subsequent in-place mutation).
+    #[inline]
+    pub fn freeze(&mut self) -> &mut Self {
+        self.immutable = true;
+        self
+    }
+
+    /// Consumes and returns this tensor locked as an immutable constant.
+    #[inline]
+    pub fn into_immutable(mut self) -> Self {
+        self.immutable = true;
+        self
+    }
+
+    /// Returns `true` if this tensor is locked as immutable.
+    #[inline]
+    pub const fn is_immutable(&self) -> bool {
+        self.immutable
+    }
+
+    /// Wraps this tensor in a compile-time [`synop_dtype::Access<DenseTensor, Immutable>`] handle.
+    /// If `self.is_immutable()`, the returned wrapper is permanently locked (`Access::constant`).
+    #[inline]
+    pub fn into_access(self) -> synop_dtype::Access<Self, synop_dtype::Immutable> {
+        if self.immutable {
+            synop_dtype::Access::constant(self)
+        } else {
+            synop_dtype::Access::new(self)
+        }
+    }
+
+    /// Executes `f` inside an authorized mutable compute region (`synop_dtype::MutKey`),
+    /// enforcing immutability and Copy-on-Write isolation on entry and returning `self` to its
+    /// immutable state automatically on exit.
+    pub fn with_mut<R>(
+        &mut self,
+        ctx: &ComputeContext,
+        f: impl FnOnce(&synop_dtype::MutKey, &mut Self) -> ComputeResult<R>,
+    ) -> ComputeResult<R> {
+        self.ensure_mutable(ctx)?;
+        synop_dtype::MutKey::enter_region(|key| f(key, self))
+    }
+
+    /// Returns the number of live [`DenseTensor`] handles sharing this underlying device buffer.
+    #[inline]
+    pub fn storage_ref_count(&self) -> usize {
+        Arc::strong_count(&self.storage)
+    }
+
+    /// Unified mutable-region gate enforcing both immutability and Copy-on-Write isolation.
+    ///
+    /// 1. Rejects any mutation if `self.is_immutable()` is `true`.
+    /// 2. If uniquely owned (`Arc::strong_count == 1`), zero-cost no-op (true in-place).
+    /// 3. If shared (`strong_count > 1`, e.g. with a `Tape`), detaches via device Copy-on-Write.
+    pub fn ensure_mutable(&mut self, ctx: &ComputeContext) -> ComputeResult<()> {
+        if self.immutable {
+            return Err(ComputeError::InvalidArgument(
+                "DenseTensor::ensure_mutable: cannot mutate immutable tensor in-place",
+            ));
+        }
+        self.ensure_unique_storage(ctx)
+    }
+
+    /// Copy-on-Write guard detaching shared storage into a fresh device buffer if `strong_count > 1`.
+    pub fn ensure_unique_storage(&mut self, ctx: &ComputeContext) -> ComputeResult<()> {
+        if Arc::strong_count(&self.storage) <= 1 {
+            return Ok(());
+        }
+        let fresh = ctx.allocator().allocate(self.byte_len, 256)?;
+        if self.byte_len > 0 {
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
+                CopyEndpoint::device_buf(fresh.inner_buf(), 0),
+                self.byte_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+        }
+        self.storage = fresh;
+        Ok(())
     }
 
     /// Casts a dense tensor to ANY of the 33 [`ScalarDType`]s via `BackendRegistry` (native GPU cast or exact 33×33 bridge).

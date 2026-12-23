@@ -421,3 +421,127 @@ fn tape_grad_multi_output_partial_input_and_dead_branch_pruning() {
         "into_grad must also prune dead branches"
     );
 }
+
+#[test]
+fn cow_inplace_guard_preserves_tape_saved_tensors_and_stays_zero_alloc_when_unique() {
+    use synop_compute::scale_inplace_f32;
+
+    let ctx = ComputeContext::cpu(2).expect("cpu ctx");
+    let mut x = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[2.0, -3.0, 4.0, 1.0]).unwrap();
+    let dy = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 1.0, 1.0, 1.0]).unwrap();
+
+    // 1. Unique owner: storage_ref_count == 1 -> zero-alloc in-place mutation
+    assert_eq!(x.storage_ref_count(), 1);
+    let mut solo = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0]).unwrap();
+    assert_eq!(solo.storage_ref_count(), 1);
+    scale_inplace_f32(&ctx, &mut solo, 2.0).unwrap();
+    assert_eq!(solo.storage_ref_count(), 1);
+    assert!(max_abs_diff(&solo.to_f32_vec(&ctx).unwrap(), &[2.0, 4.0, 6.0, 8.0]) < 1e-6);
+
+    // 2. Shared with Tape: y = x * x => dy/dx = 2 * x = [4.0, -6.0, 8.0, 2.0]
+    let mut tape = Tape::new(Arc::clone(&ctx));
+    let tx = tape.leaf(x.clone(), true);
+    let ty = tape.mul(&tx, &tx).unwrap();
+    assert!(x.storage_ref_count() > 1, "x buffer is shared with Tape");
+
+    // Mutate `x` in-place to zero BEFORE backward: CoW detaches `x`, leaving Tape's saved buffer untouched!
+    scale_inplace_f32(&ctx, &mut x, 0.0).unwrap();
+    assert_eq!(x.storage_ref_count(), 1, "x detached into its own buffer");
+    assert!(max_abs_diff(&x.to_f32_vec(&ctx).unwrap(), &[0.0, 0.0, 0.0, 0.0]) < 1e-6);
+
+    let grads = tape.into_backward(&ty, dy).expect("backward");
+    let dx = grads.get(&tx).unwrap().to_f32_vec(&ctx).unwrap();
+    assert!(
+        max_abs_diff(&dx, &[4.0, -6.0, 8.0, 2.0]) < 1e-6,
+        "Tape backward must see original uncorrupted x: got={dx:?}"
+    );
+}
+
+#[test]
+fn immutable_tensor_blocks_all_mutable_ops_and_multi_dtype_inplace_works() {
+    use synop_autograd::GradAccumulator;
+    use synop_compute::{
+        adamw_step, add_inplace, kv_cache_update, l2_norm_sq, scale_inplace, zero_inplace,
+    };
+    use synop_dtype::ScalarDType;
+
+    let ctx = ComputeContext::cpu(2).expect("cpu ctx");
+
+    // 1. Immutable constant tensor blocks every mutable op (`zero`, `scale`, `add`, `adamw_step`, `kv_cache_update`)
+    let mut frozen = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 3.0, 4.0])
+        .unwrap()
+        .into_immutable();
+    assert!(frozen.is_immutable());
+    let delta = DenseTensor::from_f32_slice(&ctx, &[2, 2], &[0.5, 0.5, 0.5, 0.5]).unwrap();
+    let mut m = DenseTensor::zeros_f32(&ctx, &[2, 2]).unwrap();
+    let mut v = DenseTensor::zeros_f32(&ctx, &[2, 2]).unwrap();
+
+    assert!(zero_inplace(&ctx, &mut frozen).is_err());
+    assert!(scale_inplace(&ctx, &mut frozen, 2.0).is_err());
+    assert!(add_inplace(&ctx, &mut frozen, &delta).is_err());
+    assert!(adamw_step(&ctx, &mut frozen, &delta, &mut m, &mut v, 0.01, 0.9, 0.999, 1e-8, 0.0, 1).is_err());
+
+    let mut frozen_cache = DenseTensor::zeros_f32(&ctx, &[1, 1, 4, 2]).unwrap().into_immutable();
+    let new_kv = DenseTensor::from_f32_slice(&ctx, &[1, 1, 1, 2], &[1.0, 2.0]).unwrap();
+    assert!(kv_cache_update(&ctx, &mut frozen_cache, &new_kv, 0).is_err());
+    // Original values remain untouched
+    assert!(max_abs_diff(&frozen.to_f32_vec(&ctx).unwrap(), &[1.0, 2.0, 3.0, 4.0]) < 1e-6);
+
+    // 2. Multi-dtype (`F64`, `BF16`, `F16`) support for `add_inplace`, `scale_inplace`, `l2_norm_sq`, `zero_inplace`
+    // 2a. Exact F64
+    let mut a64 = DenseTensor::from_slice(&ctx, &[2], &[1.25_f64, -2.5_f64]).unwrap();
+    let b64 = DenseTensor::from_slice(&ctx, &[2], &[0.75_f64, 0.5_f64]).unwrap();
+    add_inplace(&ctx, &mut a64, &b64).unwrap(); // [2.0, -2.0]
+    scale_inplace(&ctx, &mut a64, 0.5).unwrap(); // [1.0, -1.0]
+    assert!((l2_norm_sq(&ctx, &a64).unwrap() - 2.0).abs() < 1e-12);
+    zero_inplace(&ctx, &mut a64).unwrap();
+    assert!((l2_norm_sq(&ctx, &a64).unwrap()).abs() < 1e-12);
+
+    // 2b. BF16 & F16 via GradAccumulator (no FP32 hardcoding!)
+    for dt in [ScalarDType::BF16, ScalarDType::F16] {
+        let g1 = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 3.0])
+            .unwrap()
+            .cast(&ctx, dt)
+            .unwrap();
+        let g2 = DenseTensor::from_f32_slice(&ctx, &[2], &[3.0, 5.0])
+            .unwrap()
+            .cast(&ctx, dt)
+            .unwrap();
+        let mut acc = GradAccumulator::new();
+        acc.add_micro_grads(&ctx, vec![g1]).unwrap();
+        acc.add_micro_grads(&ctx, vec![g2]).unwrap();
+        let mean = acc.finish_mean(&ctx).unwrap();
+        assert_eq!(mean[0].dtype(), dt);
+        let mean_f32 = mean[0].cast(&ctx, ScalarDType::F32).unwrap().to_f32_vec(&ctx).unwrap();
+        assert!(max_abs_diff(&mean_f32, &[2.0, 4.0]) < 2e-2, "dtype={dt:?} mean={mean_f32:?}");
+        let nsq = l2_norm_sq(&ctx, &mean[0]).unwrap();
+        assert!((nsq - 20.0).abs() < 0.2, "dtype={dt:?} l2_norm_sq={nsq}");
+    }
+
+    // 3. Lowest-level `synop_dtype::Access<DenseTensor, Immutable>` <-> `Mutable` scoped transition
+    let acc_t = DenseTensor::from_f32_slice(&ctx, &[2], &[2.0, 4.0])
+        .unwrap()
+        .into_access();
+    assert!(!acc_t.is_mutable_state());
+    let (acc_t, nsq_after) = synop_compute::MutKey::enter_region(|key| {
+        acc_t.in_mut_scope(key, |m| {
+            assert!(m.is_mutable_state());
+            scale_inplace(&ctx, m.as_mut(), 0.5)?;
+            l2_norm_sq(&ctx, m.as_ref())
+        })
+    })
+    .expect("mutability region transition");
+    assert!(!acc_t.is_mutable_state());
+    assert!((nsq_after - 5.0).abs() < 1e-6);
+
+    // Locked constant via `into_immutable().into_access()` cannot enter `in_mut_scope`
+    let const_access = DenseTensor::from_f32_slice(&ctx, &[2], &[1.0, 1.0])
+        .unwrap()
+        .into_immutable()
+        .into_access();
+    assert!(const_access.is_locked_constant());
+    let blocked = synop_compute::MutKey::enter_region(|key| {
+        const_access.in_mut_scope(key, |m| zero_inplace(&ctx, m.as_mut()))
+    });
+    assert!(matches!(blocked, Err(synop_compute::MutabilityError::LockedConstant)));
+}

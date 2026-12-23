@@ -85,8 +85,8 @@ pub use optim_ops::{
 pub use ops::{
     adamw_step, add, cast_bf16_to_f32, cast_f32_to_bf16, cross_entropy_fwd_bwd, embedding,
     embedding_bwd, kv_cache_slice, kv_cache_update, l2_norm_sq_f32, matmul, matmul_ex,
-    add_inplace_f32, quantized_linear_q4_0, rmsnorm, rmsnorm_bwd, rope, rope_bwd,
-    scale_inplace_f32, sdpa,
+    add_inplace, add_inplace_f32, l2_norm_sq, quantized_linear_q4_0, rmsnorm, rmsnorm_bwd, rope,
+    rope_bwd, scale_inplace, scale_inplace_f32, sdpa, zero_inplace,
     sdpa_bwd, sdpa_cached, softmax, softmax_bwd, swiglu, swiglu_bwd, transpose_12, zero_f32,
 };
 pub use serving_attn::{
@@ -109,6 +109,7 @@ pub use specialized_ops::{
     spectral_conv1d, spectral_conv1d_bwd, spherical_harmonics_l012, ssm_scan, ssm_scan_bwd,
     triplet_margin_loss_fwd_bwd,
 };
+pub use synop_dtype::{Access, AccessMode, Immutable, MutKey, MutabilityError, Mutable};
 pub use tensor::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, DeviceNumericStatus,
     FiniteGuardPolicy, NumericStatusSnapshot, QuantizedTensorQ4_0, ServiceInitMap,

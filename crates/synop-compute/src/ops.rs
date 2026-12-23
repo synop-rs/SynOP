@@ -641,6 +641,9 @@ pub fn adamw_step(
     step: u32,
 ) -> ComputeResult<()> {
     grad.assert_finite_if_strict(ctx, "adamw_step")?;
+    param.ensure_mutable(ctx)?;
+    m.ensure_mutable(ctx)?;
+    v.ensure_mutable(ctx)?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => cpu::cpu_adamw_step_f32(
             ctx.require_cpu_device()?, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step,
@@ -730,6 +733,7 @@ pub fn kv_cache_update(
     new_kv: &DenseTensor,
     pos_offset: usize,
 ) -> ComputeResult<()> {
+    cache.ensure_mutable(ctx)?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             cpu::cpu_kv_cache_update_f32(ctx.require_cpu_device()?, cache, new_kv, pos_offset)
@@ -777,70 +781,161 @@ pub fn kv_cache_slice(
     }
 }
 
-/// Async device-side zero fill (`dst = 0.0`).
+/// Dtype-agnostic in-place zero fill (`dst = 0`), enforcing immutability and CoW isolation.
+pub fn zero_inplace(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
+    dst.ensure_mutable(ctx)?;
+    if dst.dtype() == ScalarDType::F32 {
+        return match resolve_dispatch_mode(ctx)? {
+            DomainDispatchMode::NativeCpu => cpu::cpu_zero_f32(ctx.require_cpu_device()?, dst),
+            DomainDispatchMode::NativeCuda => cuda::cuda_zero_f32(ctx, dst),
+            DomainDispatchMode::HostBridged => {
+                let cpu = shared_cpu_bridge_ctx()?;
+                let mut dh = dst.to_device(ctx, &cpu)?;
+                zero_inplace(&cpu, &mut dh)?;
+                copy_back_inplace(&cpu, &dh, ctx, dst)
+            }
+        };
+    }
+    let dims: Vec<i64> = dst.dims()[..dst.rank()].iter().map(|&d| d as i64).collect();
+    let zeros = DenseTensor::zeros(ctx, &dims, dst.dtype())?;
+    copy_back_inplace(ctx, &zeros, ctx, dst)
+}
+
+/// Async device-side zero fill (`dst = 0.0`), detaching via CoW if storage is shared.
 pub fn zero_f32(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
-    match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => cpu::cpu_zero_f32(ctx.require_cpu_device()?, dst),
-        DomainDispatchMode::NativeCuda => cuda::cuda_zero_f32(ctx, dst),
-        DomainDispatchMode::HostBridged => {
-            let cpu = shared_cpu_bridge_ctx()?;
-            let mut dh = dst.to_device(ctx, &cpu)?;
-            zero_f32(&cpu, &mut dh)?;
-            copy_back_inplace(&cpu, &dh, ctx, dst)
+    zero_inplace(ctx, dst)
+}
+
+/// Dtype-agnostic in-place scalar multiply (`dst *= scale`), supporting `F32`, `F64`, `BF16`,
+/// `F16`, and other floating-point dtypes with immutability and CoW isolation.
+pub fn scale_inplace(ctx: &ComputeContext, dst: &mut DenseTensor, scale: f64) -> ComputeResult<()> {
+    dst.ensure_mutable(ctx)?;
+    match dst.dtype() {
+        ScalarDType::F32 => {
+            let s = scale as f32;
+            match resolve_dispatch_mode(ctx)? {
+                DomainDispatchMode::NativeCpu => {
+                    cpu::cpu_scale_inplace_f32(ctx.require_cpu_device()?, dst, s)
+                }
+                DomainDispatchMode::NativeCuda => cuda::cuda_scale_inplace_f32(ctx, dst, s),
+                DomainDispatchMode::HostBridged => {
+                    let cpu = shared_cpu_bridge_ctx()?;
+                    let mut dh = dst.to_device(ctx, &cpu)?;
+                    scale_inplace(&cpu, &mut dh, scale)?;
+                    copy_back_inplace(&cpu, &dh, ctx, dst)
+                }
+            }
+        }
+        ScalarDType::F64 => {
+            let mut vals = dst.to_vec::<f64>(ctx)?;
+            for v in &mut vals {
+                *v *= scale;
+            }
+            let dims: Vec<i64> = dst.dims()[..dst.rank()].iter().map(|&d| d as i64).collect();
+            let updated = DenseTensor::from_slice(ctx, &dims, &vals)?;
+            copy_back_inplace(ctx, &updated, ctx, dst)
+        }
+        other => {
+            let mut f32_t = dst.cast(ctx, ScalarDType::F32)?;
+            scale_inplace(ctx, &mut f32_t, scale)?;
+            let back = f32_t.cast(ctx, other)?;
+            copy_back_inplace(ctx, &back, ctx, dst)
         }
     }
 }
 
-/// In-place scalar multiply (`dst *= scale`).
+/// In-place scalar multiply (`dst *= scale`), detaching via CoW if storage is shared.
 pub fn scale_inplace_f32(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
     scale: f32,
 ) -> ComputeResult<()> {
-    match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => cpu::cpu_scale_inplace_f32(ctx.require_cpu_device()?, dst, scale),
-        DomainDispatchMode::NativeCuda => cuda::cuda_scale_inplace_f32(ctx, dst, scale),
-        DomainDispatchMode::HostBridged => {
-            let cpu = shared_cpu_bridge_ctx()?;
-            let mut dh = dst.to_device(ctx, &cpu)?;
-            scale_inplace_f32(&cpu, &mut dh, scale)?;
-            copy_back_inplace(&cpu, &dh, ctx, dst)
-        }
-    }
+    scale_inplace(ctx, dst, scale as f64)
 }
 
-/// Device-resident in-place elementwise addition (`dst += src`, FP32) with zero temporary allocation.
-pub fn add_inplace_f32(
+/// Dtype-agnostic in-place elementwise addition (`dst += src`), supporting `F32`, `F64`, `BF16`,
+/// `F16`, and other floating-point dtypes with immutability and CoW isolation.
+pub fn add_inplace(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
     src: &DenseTensor,
 ) -> ComputeResult<()> {
     if dst.numel() != src.numel() {
-        return Err(ComputeError::InvalidArgument("add_inplace_f32: numel mismatch"));
+        return Err(ComputeError::InvalidArgument("add_inplace: numel mismatch"));
     }
-    match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => cpu::cpu_add_inplace_f32(ctx.require_cpu_device()?, dst, src),
-        DomainDispatchMode::NativeCuda => cuda::cuda_add_inplace_f32(ctx, dst, src),
-        DomainDispatchMode::HostBridged => {
-            let cpu = shared_cpu_bridge_ctx()?;
-            let mut dh = dst.to_device(ctx, &cpu)?;
-            let sh = src.to_device(ctx, &cpu)?;
-            add_inplace_f32(&cpu, &mut dh, &sh)?;
-            copy_back_inplace(&cpu, &dh, ctx, dst)
+    if dst.dtype() != src.dtype() {
+        return Err(ComputeError::InvalidArgument("add_inplace: dtype mismatch"));
+    }
+    dst.ensure_mutable(ctx)?;
+    match dst.dtype() {
+        ScalarDType::F32 => match resolve_dispatch_mode(ctx)? {
+            DomainDispatchMode::NativeCpu => {
+                cpu::cpu_add_inplace_f32(ctx.require_cpu_device()?, dst, src)
+            }
+            DomainDispatchMode::NativeCuda => cuda::cuda_add_inplace_f32(ctx, dst, src),
+            DomainDispatchMode::HostBridged => {
+                let cpu = shared_cpu_bridge_ctx()?;
+                let mut dh = dst.to_device(ctx, &cpu)?;
+                let sh = src.to_device(ctx, &cpu)?;
+                add_inplace(&cpu, &mut dh, &sh)?;
+                copy_back_inplace(&cpu, &dh, ctx, dst)
+            }
+        },
+        ScalarDType::F64 => {
+            let mut dvals = dst.to_vec::<f64>(ctx)?;
+            let svals = src.to_vec::<f64>(ctx)?;
+            for (d, s) in dvals.iter_mut().zip(svals.iter()) {
+                *d += *s;
+            }
+            let dims: Vec<i64> = dst.dims()[..dst.rank()].iter().map(|&d| d as i64).collect();
+            let updated = DenseTensor::from_slice(ctx, &dims, &dvals)?;
+            copy_back_inplace(ctx, &updated, ctx, dst)
+        }
+        other => {
+            let mut df32 = dst.cast(ctx, ScalarDType::F32)?;
+            let sf32 = src.cast(ctx, ScalarDType::F32)?;
+            add_inplace(ctx, &mut df32, &sf32)?;
+            let back = df32.cast(ctx, other)?;
+            copy_back_inplace(ctx, &back, ctx, dst)
+        }
+    }
+}
+
+/// Device-resident in-place elementwise addition (`dst += src`, FP32), detaching via CoW if shared.
+pub fn add_inplace_f32(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    src: &DenseTensor,
+) -> ComputeResult<()> {
+    add_inplace(ctx, dst, src)
+}
+
+/// Dtype-agnostic sum-of-squares (`sum(x^2)`) returning FP64 scalar across `F32`, `F64`, `BF16`,
+/// `F16`, and other floating-point dtypes.
+pub fn l2_norm_sq(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
+    match x.dtype() {
+        ScalarDType::F32 => match resolve_dispatch_mode(ctx)? {
+            DomainDispatchMode::NativeCpu => cpu::cpu_l2_norm_sq_f32(ctx.require_cpu_device()?, x),
+            DomainDispatchMode::NativeCuda => cuda::cuda_l2_norm_sq_f32(ctx, x),
+            DomainDispatchMode::HostBridged => {
+                let cpu = shared_cpu_bridge_ctx()?;
+                l2_norm_sq(&cpu, &x.to_device(ctx, &cpu)?)
+            }
+        },
+        ScalarDType::F64 => {
+            let vals = x.to_vec::<f64>(ctx)?;
+            Ok(vals.iter().map(|&v| v * v).sum())
+        }
+        _ => {
+            let f32_t = x.cast(ctx, ScalarDType::F32)?;
+            l2_norm_sq(ctx, &f32_t)
         }
     }
 }
 
 /// Device-resident sum-of-squares (`sum(x^2)`) returning FP64 scalar for `clip_grad_norm_`.
 pub fn l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
-    match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => cpu::cpu_l2_norm_sq_f32(ctx.require_cpu_device()?, x),
-        DomainDispatchMode::NativeCuda => cuda::cuda_l2_norm_sq_f32(ctx, x),
-        DomainDispatchMode::HostBridged => {
-            let cpu = shared_cpu_bridge_ctx()?;
-            l2_norm_sq_f32(&cpu, &x.to_device(ctx, &cpu)?)
-        }
-    }
+    l2_norm_sq(ctx, x)
 }
 
 /// Weight-Only GGUF `Q4_0` Quantized Linear (`x[..., K] @ W_q4[N, K]^T -> y[..., N]`).

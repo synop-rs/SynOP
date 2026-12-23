@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use synop_autograd::{Manifold, ParamId, SpaceSpec};
-use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor, scale_inplace_f32};
+use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor, scale_inplace};
 use synop_dtype::ScalarDType;
 
 use crate::backend::{CollectiveBackend, ReduceOp};
@@ -195,9 +195,9 @@ impl DistributedTensorController {
                                 "DistributedTensorController::enforce_sharded_spaces: zero-norm sphere parameter",
                             ));
                         }
-                        let inv_norm = (1.0 / global_l2) as f32;
+                        let inv_norm = 1.0 / global_l2;
                         for r in 0..world {
-                            scale_inplace_f32(&self.ctxs[r], &mut shards[r], inv_norm)?;
+                            scale_inplace(&self.ctxs[r], &mut shards[r], inv_norm)?;
                         }
                         repaired.push(spec.name.clone());
                     }
