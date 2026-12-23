@@ -57,6 +57,8 @@ type CuCtxSynchronizeFn = unsafe extern "C" fn() -> c_int;
 type CuMemGetInfoV2Fn = unsafe extern "C" fn(*mut usize, *mut usize) -> c_int;
 type CuMemAllocV2Fn = unsafe extern "C" fn(*mut u64, usize) -> c_int;
 type CuMemFreeV2Fn = unsafe extern "C" fn(u64) -> c_int;
+type CuMemHostAllocFn = unsafe extern "C" fn(*mut *mut c_void, usize, u32) -> c_int;
+type CuMemFreeHostFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type CuMemsetD8AsyncFn = unsafe extern "C" fn(u64, u8, usize, usize) -> c_int;
 type CuMemcpyHtoDAsyncV2Fn = unsafe extern "C" fn(u64, *const c_void, usize, usize) -> c_int;
 type CuMemcpyDtoHAsyncV2Fn = unsafe extern "C" fn(*mut c_void, u64, usize, usize) -> c_int;
@@ -281,6 +283,8 @@ pub struct CudaDriverApiVTable {
     pub(super) cu_mem_get_info_v2: CuMemGetInfoV2Fn,
     pub(super) cu_mem_alloc_v2: CuMemAllocV2Fn,
     pub(super) cu_mem_free_v2: CuMemFreeV2Fn,
+    pub(super) cu_mem_host_alloc: CuMemHostAllocFn,
+    pub(super) cu_mem_free_host: CuMemFreeHostFn,
     pub(super) cu_memset_d8_async: CuMemsetD8AsyncFn,
     pub(super) cu_memcpy_htod_async_v2: CuMemcpyHtoDAsyncV2Fn,
     pub(super) cu_memcpy_dtoh_async_v2: CuMemcpyDtoHAsyncV2Fn,
@@ -431,6 +435,8 @@ impl CudaDriverApiVTable {
             cu_mem_get_info_v2: load_fn!(c"cuMemGetInfo", c"cuMemGetInfo_v2", CuMemGetInfoV2Fn),
             cu_mem_alloc_v2: load_fn!(c"cuMemAlloc", c"cuMemAlloc_v2", CuMemAllocV2Fn),
             cu_mem_free_v2: load_fn!(c"cuMemFree", c"cuMemFree_v2", CuMemFreeV2Fn),
+            cu_mem_host_alloc: load_fn!(c"cuMemHostAlloc", c"cuMemHostAlloc", CuMemHostAllocFn),
+            cu_mem_free_host: load_fn!(c"cuMemFreeHost", c"cuMemFreeHost", CuMemFreeHostFn),
             cu_memset_d8_async: load_fn!(c"cuMemsetD8Async", c"cuMemsetD8Async", CuMemsetD8AsyncFn),
             cu_memcpy_htod_async_v2: load_fn!(c"cuMemcpyHtoDAsync", c"cuMemcpyHtoDAsync_v2", CuMemcpyHtoDAsyncV2Fn),
             cu_memcpy_dtoh_async_v2: load_fn!(c"cuMemcpyDtoHAsync", c"cuMemcpyDtoHAsync_v2", CuMemcpyDtoHAsyncV2Fn),

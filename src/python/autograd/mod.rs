@@ -128,6 +128,7 @@ pub fn register_autograd_module(py: Python<'_>, parent: &Bound<'_, PyModule>) ->
     m.add_class::<PyLbfgs>()?;
     m.add_class::<PyGradScaler>()?;
     m.add_class::<PyGradAccumulator>()?;
+    m.add_class::<optimizers::PyAsyncGradOffloader>()?;
     m.add_class::<PyCosineWarmupScheduler>()?;
     m.add_class::<PyStepLR>()?;
     m.add_class::<PyMultiStepLR>()?;

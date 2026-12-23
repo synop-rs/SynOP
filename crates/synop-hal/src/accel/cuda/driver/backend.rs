@@ -306,6 +306,34 @@ impl HardwareDevice for CudaDevice {
     ) -> HalResult<Box<dyn DeviceBuffer>> {
         self.check_ready()?;
         let effective_bytes = bytes.max(1);
+        if hint.has_flag(AllocHint::HOST_PINNED) {
+            let mut host_ptr: *mut c_void = core::ptr::null_mut();
+            // SAFETY: primary context is bound; `cuMemHostAlloc` returns page-locked DMA-capable host memory.
+            let rc = unsafe { (self.vtable.cu_mem_host_alloc)(&mut host_ptr, effective_bytes, 0) };
+            if rc == CUDA_ERROR_OUT_OF_MEMORY {
+                return Err(HalError::OutOfMemory {
+                    device: self.handle,
+                    requested_bytes: bytes,
+                    available_bytes: None,
+                });
+            }
+            self.vtable
+                .check_rc(rc, "cuMemHostAlloc")
+                .map_err(|e| e.into_hal(self.handle))?;
+            if hint.has_flag(AllocHint::ZERO_INIT) && bytes > 0 {
+                // SAFETY: `host_ptr` is valid for `effective_bytes` writable bytes.
+                unsafe { core::ptr::write_bytes(host_ptr as *mut u8, 0, bytes) };
+            }
+            return Ok(Box::new(CudaPinnedHostBuffer {
+                device: self.handle,
+                host_ptr: host_ptr as usize,
+                byte_len: bytes,
+                align: align.max(256),
+                fork_epoch: self.fork_epoch,
+                primary_ctx: Arc::clone(&self.primary_ctx),
+                vtable: Arc::clone(&self.vtable),
+            }));
+        }
         let mut dev_ptr: u64 = 0;
         // SAFETY: primary context is bound; `cuMemAlloc_v2` returns 256B-aligned device memory.
         let rc = unsafe { (self.vtable.cu_mem_alloc_v2)(&mut dev_ptr, effective_bytes) };
@@ -704,5 +732,63 @@ impl HardwareDevice for CudaDevice {
         let _ = self.primary_ctx.synchronize();
         self.events.write().expect("events rwlock poisoned").clear();
         Ok(())
+    }
+}
+
+/// Page-locked (`cuMemHostAlloc`) host buffer enabling true async PCIe DMA (`cuMemcpyDtoHAsync_v2`).
+pub struct CudaPinnedHostBuffer {
+    device: DeviceHandle,
+    host_ptr: usize,
+    byte_len: usize,
+    align: usize,
+    fork_epoch: ForkEpochStamp,
+    primary_ctx: Arc<CudaPrimaryContext>,
+    vtable: Arc<CudaDriverApiVTable>,
+}
+
+// SAFETY: page-locked host memory address is valid across threads in the same process.
+unsafe impl Send for CudaPinnedHostBuffer {}
+unsafe impl Sync for CudaPinnedHostBuffer {}
+
+impl DeviceBuffer for CudaPinnedHostBuffer {
+    fn device(&self) -> DeviceHandle {
+        self.device
+    }
+    fn byte_len(&self) -> usize {
+        self.byte_len
+    }
+    fn align(&self) -> usize {
+        self.align
+    }
+    fn raw_ptr(&self) -> usize {
+        self.host_ptr
+    }
+    fn as_host_slice(&self) -> Option<&[u8]> {
+        if self.host_ptr == 0 {
+            return None;
+        }
+        // SAFETY: `host_ptr` is valid page-locked memory for `byte_len` bytes while `self` is alive.
+        Some(unsafe { core::slice::from_raw_parts(self.host_ptr as *const u8, self.byte_len) })
+    }
+    fn as_host_slice_mut(&mut self) -> Option<&mut [u8]> {
+        if self.host_ptr == 0 {
+            return None;
+        }
+        // SAFETY: `&mut self` guarantees exclusive access to `byte_len` page-locked bytes.
+        Some(unsafe { core::slice::from_raw_parts_mut(self.host_ptr as *mut u8, self.byte_len) })
+    }
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+}
+
+impl Drop for CudaPinnedHostBuffer {
+    fn drop(&mut self) {
+        if self.host_ptr != 0 && ForkEpochStamp::current() == self.fork_epoch {
+            if self.primary_ctx.bind_current().is_ok() {
+                // SAFETY: `host_ptr` was allocated via `cuMemHostAlloc` in this process.
+                let _ = unsafe { (self.vtable.cu_mem_free_host)(self.host_ptr as *mut c_void) };
+            }
+        }
     }
 }

@@ -3,10 +3,10 @@ use pyo3::prelude::*;
 
 use synop_math::{
     Adadelta, AdadeltaConfig, Adafactor, AdafactorConfig, Adagrad, AdagradConfig, Adam,
-    AdamConfig, AdamW, AdamWConfig, GradAccumulator, GradScaler, Lbfgs, LbfgsConfig, Lion,
-    LionConfig, Muon, MuonConfig, NAdam, NAdamConfig, Optimizer, RAdam, RAdamConfig, Rmsprop,
-    RmspropConfig, Sgd, SgdConfig, clip_grad_norm_ as rust_clip_grad_norm,
-    muon_newton_schulz_5 as rust_muon_newton_schulz_5,
+    AdamConfig, AdamW, AdamWConfig, AsyncGradOffloader, GradAccumulator, GradScaler, Lbfgs,
+    LbfgsConfig, Lion, LionConfig, Muon, MuonConfig, NAdam, NAdamConfig, OffloadOptimizerKind,
+    Optimizer, RAdam, RAdamConfig, Rmsprop, RmspropConfig, Sgd, SgdConfig,
+    clip_grad_norm_ as rust_clip_grad_norm, muon_newton_schulz_5 as rust_muon_newton_schulz_5,
 };
 use synop_compute::DenseTensor;
 
@@ -609,4 +609,116 @@ pub(super) fn clip_grad_norm(grads: Vec<PyRef<'_, PyTensor>>, max_norm: f32) -> 
         total_norm,
         owned.into_iter().map(|inner| PyTensor { inner }).collect(),
     ))
+}
+
+/// Asynchronous Gradient Offloader & Multi-Optimizer Host-RAM engine exposed to Python.
+#[pyclass(name = "AsyncGradOffloader")]
+pub struct PyAsyncGradOffloader {
+    inner: AsyncGradOffloader,
+}
+
+#[pymethods]
+impl PyAsyncGradOffloader {
+    #[new]
+    #[pyo3(signature = (params, optimizer="adamw", lr=1e-3, beta1=0.9, beta2=0.999, eps=1e-8, weight_decay=0.01, momentum=0.9, alpha=0.99, ns_steps=5))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        params: Vec<PyRef<'_, PyTensor>>,
+        optimizer: &str,
+        lr: f32,
+        beta1: f32,
+        beta2: f32,
+        eps: f32,
+        weight_decay: f32,
+        momentum: f32,
+        alpha: f32,
+        ns_steps: usize,
+    ) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let refs: Vec<&DenseTensor> = params.iter().map(|p| &p.inner).collect();
+        let kind = match optimizer {
+            "sgd" => OffloadOptimizerKind::Sgd {
+                lr,
+                momentum,
+                weight_decay,
+            },
+            "adam" => OffloadOptimizerKind::Adam {
+                lr,
+                beta1,
+                beta2,
+                eps,
+                weight_decay,
+            },
+            "adamw" => OffloadOptimizerKind::AdamW {
+                lr,
+                beta1,
+                beta2,
+                eps,
+                weight_decay,
+            },
+            "lion" => OffloadOptimizerKind::Lion {
+                lr,
+                beta1,
+                beta2,
+                weight_decay,
+            },
+            "rmsprop" => OffloadOptimizerKind::Rmsprop {
+                lr,
+                alpha,
+                eps,
+                momentum,
+                weight_decay,
+            },
+            "adagrad" => OffloadOptimizerKind::Adagrad {
+                lr,
+                eps,
+                weight_decay,
+            },
+            "muon" => OffloadOptimizerKind::Muon {
+                lr,
+                momentum,
+                weight_decay,
+                ns_steps,
+            },
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown offload optimizer '{optimizer}' (expected sgd/adam/adamw/lion/rmsprop/adagrad/muon)"
+                )))
+            }
+        };
+        let inner =
+            AsyncGradOffloader::with_optimizer(ctx, &refs, kind).map_err(compute_err)?;
+        Ok(Self { inner })
+    }
+
+    #[getter]
+    fn optimizer(&self) -> &'static str {
+        self.inner.optimizer_kind().name()
+    }
+
+    #[getter]
+    fn host_optimizer_state_bytes(&self) -> usize {
+        self.inner.host_optimizer_state_bytes()
+    }
+
+    fn enqueue_grad(&mut self, param_idx: usize, grad: &PyTensor) -> PyResult<()> {
+        self.inner
+            .enqueue_grad(param_idx, grad.inner.clone())
+            .map_err(compute_err)
+    }
+
+    fn finish_micro_batch(&mut self) {
+        self.inner.finish_micro_batch();
+    }
+
+    fn step_host(&mut self, params: Vec<PyRef<'_, PyTensor>>) -> PyResult<(Vec<PyTensor>, u64, usize)> {
+        let mut owned: Vec<DenseTensor> = params.iter().map(|p| p.inner.clone()).collect();
+        let mut muts: Vec<&mut DenseTensor> = owned.iter_mut().collect();
+        let stats = self.inner.step_host(&mut muts).map_err(compute_err)?;
+        Ok((
+            owned.into_iter().map(|inner| PyTensor { inner }).collect(),
+            stats.step,
+            stats.host_optimizer_state_bytes,
+        ))
+    }
 }

@@ -155,3 +155,22 @@ def test_python_ode_solve_rk4_adjoint_o1_and_audit():
         assert abs(z1_out[i] - z0_vals[i] * e_th) < 1e-4
         assert abs(dz0[i] - e_th) < 1e-4
         assert abs(dth[i] - z0_vals[i] * e_th) < 1e-4
+
+
+def test_python_async_grad_offloader_all_7_optimizers():
+    from synop.autograd import AsyncGradOffloader
+
+    w0 = synop.Tensor.from_list([0.5, -0.5, 0.25, -0.25], [2, 2])
+    g0 = synop.Tensor.from_list([0.1, -0.2, 0.3, -0.1], [2, 2])
+    for opt_name in ["sgd", "adam", "adamw", "lion", "rmsprop", "adagrad", "muon"]:
+        off = AsyncGradOffloader([w0], optimizer=opt_name, lr=1e-2)
+        assert off.optimizer == opt_name
+        off.enqueue_grad(0, g0)
+        off.finish_micro_batch()
+        updated, step, host_bytes = off.step_host([w0])
+        assert step == 1
+        assert host_bytes > 0
+        assert updated[0].tolist() != w0.tolist()
+        if opt_name == "lion":
+            # Lion stores 1 moment + grad (8B/param) vs AdamW (12B/param)
+            assert host_bytes == 4 * 8
