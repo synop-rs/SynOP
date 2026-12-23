@@ -1,6 +1,17 @@
 """SynOP Layer 3a (`synop-autograd`): Reverse/Forward-Mode AD, 12 Optimizers, 9 LR Schedulers & Implicit/ODE."""
 
 from synop._core import autograd as _ag
+from synop.engine import (
+    GradEngineSession,
+    GradMap,
+    GradPolicy,
+    LossValue,
+    ParamId,
+    RustGradEngine as GradEngine,
+    get_active_engine,
+    grad_engine,
+    no_grad,
+)
 
 Tape = _ag.Tape
 TrackedTensor = _ag.TrackedTensor
@@ -42,6 +53,15 @@ ImplicitIftSolver = _ag.ImplicitIftSolver
 NeuralOdeAdjoint = _ag.NeuralOdeAdjoint
 
 __all__ = [
+    "ParamId",
+    "GradPolicy",
+    "GradMap",
+    "GradEngine",
+    "GradEngineSession",
+    "LossValue",
+    "get_active_engine",
+    "grad_engine",
+    "no_grad",
     "Tape",
     "TrackedTensor",
     "GradStore",

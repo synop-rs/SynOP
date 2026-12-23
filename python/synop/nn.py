@@ -1,9 +1,20 @@
 """SynOP Layer 3 (`synop-nn`): Neural Layers, Frontier Sequence/MoE/DLM/Speculative/GNN/SNN/World Blocks."""
 
 from synop._core import nn as _nn
+from synop._nn_module import (
+    GELU,
+    Linear,
+    Module,
+    Parameter,
+    ReLU,
+    Sequential,
+    Sigmoid,
+    SiLU,
+    Tanh,
+    functional,
+)
 
 # Core & spatial layers
-Linear = _nn.Linear
 Embedding = _nn.Embedding
 RmsNorm = _nn.RmsNorm
 LayerNorm = _nn.LayerNorm
@@ -154,6 +165,7 @@ cfg_combine = _nn.cfg_combine
 fape_loss = _nn.fape_loss
 
 __all__ = [
+    "Parameter", "Module", "Sequential", "ReLU", "GELU", "SiLU", "Sigmoid", "Tanh", "functional",
     "Linear", "Embedding", "RmsNorm", "LayerNorm", "GroupNorm", "BatchNorm1d",
     "BatchNorm2d", "InstanceNorm2d", "Conv1d", "Conv2d", "Conv3d", "ConvTranspose2d",
     "MaxPool2d", "AvgPool2d", "AdaptiveAvgPool2d", "Upsample2d", "PixelShuffle",

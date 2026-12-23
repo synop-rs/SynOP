@@ -7,11 +7,17 @@
 
 #![forbid(unsafe_code)]
 
+pub mod engine;
 pub mod forward_dual;
 pub mod implicit;
 pub mod optim;
 pub mod scheduler;
 pub mod tape;
+
+pub use engine::{
+    ClipPolicy, GradEngine, GradHook, GradMap, GradMode, GradPolicy, NonFinitePolicy, ParamId,
+    StepOutcome,
+};
 
 pub use forward_dual::{
     jvp, kth_directional_derivative, DiffLevelId, DualTensor, ForwardDualGuard, HvpLinearOperator,

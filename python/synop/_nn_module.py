@@ -1,0 +1,345 @@
+"""PyTorch-style `Parameter`, `Module`, `Sequential`, activations, and `functional` backed by Rust `GradEngine`."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any, Callable, Iterator
+
+from synop._core import Tensor, autograd as _ag, compute as _compute, nn as _nn
+from synop.engine import LossValue, ParamId, get_active_engine, has_active_engine
+
+_TrackedTensor = _ag.TrackedTensor
+
+
+class Parameter:
+    """Trainable tensor bound to a stable Rust `ParamId`."""
+
+    def __init__(
+        self,
+        data: Tensor,
+        requires_grad: bool = True,
+        *,
+        on_update: Callable[[Tensor], None] | None = None,
+    ) -> None:
+        self.id = ParamId.next()
+        self._data = data
+        self.requires_grad = bool(requires_grad)
+        self.grad: Tensor | None = None
+        self._on_update = on_update
+
+    @property
+    def data(self) -> Tensor:
+        return self._data
+
+    def set_data(self, tensor: Tensor) -> None:
+        self._data = tensor
+        if self._on_update is not None:
+            self._on_update(tensor)
+
+    @property
+    def shape(self) -> list[int]:
+        return list(self._data.shape)
+
+    def freeze(self) -> None:
+        self.requires_grad = False
+
+    def unfreeze(self) -> None:
+        self.requires_grad = True
+
+    def __repr__(self) -> str:
+        return (
+            f"Parameter(id={int(self.id)}, shape={self.shape}, "
+            f"requires_grad={self.requires_grad})"
+        )
+
+
+class Module:
+    """Base class for composable neural network modules with automatic `GradEngine` integration."""
+
+    def __init__(self) -> None:
+        # None = follow scoped `with synop.grad_engine(...)`; True = explicit train; False = eval
+        object.__setattr__(self, "_training", None)
+        object.__setattr__(self, "_parameters", {})
+        object.__setattr__(self, "_modules", {})
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+            return
+        params: dict[str, Parameter] = object.__getattribute__(self, "_parameters")
+        mods: dict[str, Module] = object.__getattribute__(self, "_modules")
+        if isinstance(value, Parameter):
+            mods.pop(name, None)
+            params[name] = value
+        elif isinstance(value, Module):
+            params.pop(name, None)
+            mods[name] = value
+        else:
+            params.pop(name, None)
+            mods.pop(name, None)
+        object.__setattr__(self, name, value)
+
+    @property
+    def training(self) -> bool:
+        mode = object.__getattribute__(self, "_training")
+        if mode is None:
+            return has_active_engine() and get_active_engine().is_grad_enabled
+        return bool(mode)
+
+    def _should_track(self, x: Any) -> bool:
+        if isinstance(x, _TrackedTensor):
+            return True
+        mode = object.__getattribute__(self, "_training")
+        if mode is False:
+            return False
+        if mode is True:
+            return get_active_engine().is_grad_enabled
+        return has_active_engine() and get_active_engine().is_grad_enabled
+
+    def train(self, mode: bool = True) -> "Module":
+        object.__setattr__(self, "_training", bool(mode))
+        for m in object.__getattribute__(self, "_modules").values():
+            m.train(mode)
+        return self
+
+    def eval(self) -> "Module":
+        return self.train(False)
+
+    def named_parameters(self, prefix: str = "") -> list[tuple[str, Parameter]]:
+        out: list[tuple[str, Parameter]] = []
+        seen: set[int] = set()
+        for name, p in object.__getattribute__(self, "_parameters").items():
+            full = f"{prefix}.{name}" if prefix else name
+            pid = int(p.id)
+            if pid not in seen:
+                seen.add(pid)
+                out.append((full, p))
+        for name, m in object.__getattribute__(self, "_modules").items():
+            sub_prefix = f"{prefix}.{name}" if prefix else name
+            for full, p in m.named_parameters(sub_prefix):
+                pid = int(p.id)
+                if pid not in seen:
+                    seen.add(pid)
+                    out.append((full, p))
+        return out
+
+    def parameters(self) -> list[Parameter]:
+        return [p for _, p in self.named_parameters()]
+
+    def freeze(self) -> "Module":
+        for p in self.parameters():
+            p.freeze()
+        return self
+
+    def unfreeze(self) -> "Module":
+        for p in self.parameters():
+            p.unfreeze()
+        return self
+
+    def state_dict(self) -> dict[str, Tensor]:
+        return {name: p.data for name, p in self.named_parameters()}
+
+    def forward(self, *args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self.forward(*args, **kwargs)
+
+
+class Linear(Module):
+    """PyTorch-style `Linear` backed by Rust `synop_nn::Linear` and `GradEngine`.
+
+    Preserves 100% compatibility with low-level `forward_train(tape, tx)`, `weight`, `bias`,
+    `set_weight`, `set_bias`, and `quantize_block`.
+    """
+
+    def __init__(
+        self,
+        in_features: int,
+        out_features: int,
+        bias: bool = True,
+        seed: int = 42,
+    ) -> None:
+        super().__init__()
+        self._inner = _nn.Linear(in_features, out_features, bias=bias, seed=seed)
+        self._weight_param = Parameter(
+            self._inner.weight,
+            requires_grad=True,
+            on_update=self._inner.set_weight,
+        )
+        self._parameters["weight"] = self._weight_param
+        if self._inner.bias is not None:
+            self._bias_param: Parameter | None = Parameter(
+                self._inner.bias,
+                requires_grad=True,
+                on_update=self._inner.set_bias,
+            )
+            self._parameters["bias"] = self._bias_param
+        else:
+            self._bias_param = None
+
+    @property
+    def in_features(self) -> int:
+        return int(self._inner.in_features)
+
+    @property
+    def out_features(self) -> int:
+        return int(self._inner.out_features)
+
+    @property
+    def weight(self) -> Tensor:
+        return self._inner.weight
+
+    @property
+    def bias(self) -> Tensor | None:
+        return self._inner.bias
+
+    @property
+    def weight_param(self) -> Parameter:
+        return self._weight_param
+
+    @property
+    def bias_param(self) -> Parameter | None:
+        return self._bias_param
+
+    def set_weight(self, weight: Tensor) -> None:
+        self._weight_param.set_data(weight)
+
+    def set_bias(self, bias: Tensor | None = None) -> None:
+        self._inner.set_bias(bias)
+        if bias is not None and self._bias_param is not None:
+            self._bias_param._data = bias
+
+    def forward_train(self, tape: Any, x: Any) -> tuple[Any, list[Any]]:
+        return self._inner.forward_train(tape, x)
+
+    def quantize_block(self, scheme: Any) -> Any:
+        return self._inner.quantize_block(scheme)
+
+    def forward(self, x: Any) -> Any:
+        if self._should_track(x):
+            eng = get_active_engine()
+            tape = eng.ensure_tape()
+            tx = x if isinstance(x, _TrackedTensor) else tape.leaf(x, requires_grad=False)
+            y, leaves = self._inner.forward_train(tape, tx)
+            eng.record_param_leaf(self._weight_param, leaves[0])
+            if self._bias_param is not None and len(leaves) > 1:
+                eng.record_param_leaf(self._bias_param, leaves[1])
+            return y
+        raw_x = x.tensor() if isinstance(x, _TrackedTensor) else x
+        return self._inner.forward(raw_x)
+
+    def __repr__(self) -> str:
+        return (
+            f"Linear(in_features={self.in_features}, out_features={self.out_features}, "
+            f"bias={self._bias_param is not None})"
+        )
+
+
+def _apply_activation(x: Any, op_name: str, track: bool) -> Any:
+    if isinstance(x, _TrackedTensor) or track:
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        tx = x if isinstance(x, _TrackedTensor) else tape.leaf(x, requires_grad=False)
+        return getattr(tape, op_name)(tx)
+    raw_x = x.tensor() if isinstance(x, _TrackedTensor) else x
+    return _compute.activation(raw_x, op_name)
+
+
+class ReLU(Module):
+    def forward(self, x: Any) -> Any:
+        return _apply_activation(x, "relu", self._should_track(x))
+
+
+class GELU(Module):
+    def forward(self, x: Any) -> Any:
+        return _apply_activation(x, "gelu", self._should_track(x))
+
+
+class SiLU(Module):
+    def forward(self, x: Any) -> Any:
+        return _apply_activation(x, "silu", self._should_track(x))
+
+
+class Sigmoid(Module):
+    def forward(self, x: Any) -> Any:
+        return _apply_activation(x, "sigmoid", self._should_track(x))
+
+
+class Tanh(Module):
+    def forward(self, x: Any) -> Any:
+        return _apply_activation(x, "tanh", self._should_track(x))
+
+
+class Sequential(Module):
+    """Composable sequential container (`nn.Sequential`)."""
+
+    def __init__(self, *layers: Module) -> None:
+        super().__init__()
+        self._layer_list: list[Module] = []
+        for idx, layer in enumerate(layers):
+            self._layer_list.append(layer)
+            self._modules[str(idx)] = layer
+
+    def __len__(self) -> int:
+        return len(self._layer_list)
+
+    def __iter__(self) -> Iterator[Module]:
+        return iter(self._layer_list)
+
+    def __getitem__(self, idx: int) -> Module:
+        return self._layer_list[idx]
+
+    def forward(self, x: Any) -> Any:
+        cur = x
+        for layer in self._layer_list:
+            cur = layer(cur)
+        return cur
+
+
+def _cross_entropy(logits: Any, targets: Tensor) -> LossValue:
+    eng = get_active_engine()
+    if isinstance(logits, _TrackedTensor):
+        tape = eng.ensure_tape()
+        loss_val, loss_id = tape.cross_entropy_loss(logits, targets)
+        return LossValue(loss_val, loss_id, eng)
+    tape = eng.new_tape() if hasattr(eng, "new_tape") else _ag.Tape()
+    tl = tape.leaf(logits, requires_grad=False)
+    loss_val, loss_id = tape.cross_entropy_loss(tl, targets)
+    return LossValue(loss_val, loss_id, eng)
+
+
+def _mse_loss(pred: Any, target: Tensor) -> LossValue:
+    eng = get_active_engine()
+    if isinstance(pred, _TrackedTensor):
+        tape = eng.ensure_tape()
+        loss_val, loss_id = tape.mse_loss(pred, target)
+        return LossValue(loss_val, loss_id, eng)
+    tape = _ag.Tape()
+    tp = tape.leaf(pred, requires_grad=False)
+    loss_val, loss_id = tape.mse_loss(tp, target)
+    return LossValue(loss_val, loss_id, eng)
+
+
+functional = SimpleNamespace(
+    cross_entropy=_cross_entropy,
+    mse_loss=_mse_loss,
+    relu=lambda x: _apply_activation(x, "relu", True),
+    gelu=lambda x: _apply_activation(x, "gelu", True),
+    silu=lambda x: _apply_activation(x, "silu", True),
+    sigmoid=lambda x: _apply_activation(x, "sigmoid", True),
+    tanh=lambda x: _apply_activation(x, "tanh", True),
+)
+
+__all__ = [
+    "Parameter",
+    "Module",
+    "Sequential",
+    "Linear",
+    "ReLU",
+    "GELU",
+    "SiLU",
+    "Sigmoid",
+    "Tanh",
+    "functional",
+]

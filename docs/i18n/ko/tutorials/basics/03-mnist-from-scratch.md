@@ -42,32 +42,49 @@ CUDA_VISIBLE_DEVICES= cargo run -p synop --example mnist_train
 
 ## 핵심 코드 흐름
 
-1. **모델 초기화**: `Philox` 결정론적 시드로 `784 → 64 → 10` 선형 계층을 생성합니다.
-2. **순전파 + 손실**: `autograd.Tape()` 위에서 `fc1 → ReLU → fc2 → cross_entropy_loss`를 기록합니다.
-3. **역전파 + 클리핑 + 갱신**: 기울기를 구하고 노름 클리핑 후 `AdamW`로 가중치를 업데이트합니다.
-4. **평가**: `Tape` 없이 `fc1.forward → compute.activation(..., "relu") → fc2.forward`만 실행합니다.
-5. **저장·복원**: `io.save_safetensors`로 피클 없이 안전하게 저장하고 다시 읽습니다.
+1. **모델 구성**: `nn.Sequential`로 `784 → 64(ReLU) → 10` 2층 MLP를 구성합니다. 각 파라미터는 안정적 `ParamId`에 자동 바인딩됩니다.
+2. **엔진 정책 설정**: `with synop.grad_engine(clip_max_norm=5.0, non_finite="reject"):` 안에서 Rust `GradEngine`이 기울기 클리핑·누적·`NaN`/`Inf` 차단을 일관되게 통제합니다.
+3. **순전파 · 역전파 · 갱신**: `logits = model(xb)` → `loss = nn.functional.cross_entropy(logits, yb)` → `loss.backward()` → `optimizer.step()`.
+4. **평가**: `model.eval()` + `with synop.no_grad():`로 `Tape` 없이 순전파만 실행합니다.
+5. **저장·복원**: `io.save_safetensors(path, model.state_dict())`로 피클 없이 안전하게 저장하고 다시 읽습니다.
 
+:::tabs group=lang
+@tab [py] Python
 ```python
 import synop
-from synop import autograd, nn
+from synop import nn, optim
 
-fc1 = nn.Linear(784, 64, bias=True, seed=7)
-fc2 = nn.Linear(64, 10, bias=True, seed=13)
-w1, b1, w2, b2 = fc1.weight, fc1.bias, fc2.weight, fc2.bias
-optimizer = autograd.AdamW([w1, b1, w2, b2], lr=0.01, weight_decay=0.0)
+model = nn.Sequential(
+    nn.Linear(784, 64, bias=True, seed=7),
+    nn.ReLU(),
+    nn.Linear(64, 10, bias=True, seed=13),
+)
+optimizer = optim.AdamW(model.parameters(), lr=0.01, weight_decay=0.0)
 
-tape = autograd.Tape()
-tx = tape.leaf(x_batch, requires_grad=False)
-h, leaves1 = fc1.forward_train(tape, tx)
-logits, leaves2 = fc2.forward_train(tape, tape.relu(h))
-loss, loss_id = tape.cross_entropy_loss(logits, y_u32_batch)
-grads = tape.backward_from_loss(loss_id)
-
-raw_grads = [grads.get(leaves1[0]), grads.get(leaves1[1]), grads.get(leaves2[0]), grads.get(leaves2[1])]
-_, clipped = autograd.clip_grad_norm(raw_grads, max_norm=5.0)
-w1, b1, w2, b2 = optimizer.step([w1, b1, w2, b2], clipped)
+with synop.grad_engine(clip_max_norm=5.0, non_finite="reject") as eng:
+    optimizer.zero_grad()
+    logits = model(x_batch)
+    loss = nn.functional.cross_entropy(logits, y_u32_batch)
+    loss.backward()
+    optimizer.step()
 ```
+
+@tab [rs] Rust
+```rust
+let mut model = BoundModule::new(
+    Sequential::new(vec![])
+        .push(Linear::new_with_bias(&ctx, 784, 64, &mut rng1)?)
+        .push(Activation::relu())
+        .push(Linear::new_with_bias(&ctx, 64, 10, &mut rng2)?),
+);
+let mut opt = AdamW::new(Arc::clone(&ctx), &model.param_refs(), AdamWConfig { lr: 0.01, weight_decay: 0.0, ..Default::default() })?;
+let mut engine = GradEngine::with_policy(Arc::clone(&ctx), GradPolicy::default().with_clip_l2(5.0)?);
+
+let (loss, outcome) = model.train_step(&mut engine, &mut opt, &xb, |tape, logits| {
+    tape.cross_entropy_loss(logits, &yb)
+})?;
+```
+:::
 
 ---
 

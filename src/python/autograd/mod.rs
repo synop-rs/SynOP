@@ -8,6 +8,7 @@
 //! - Forward-mode AD (`DualTensor`, `jvp`, `kth_directional_derivative`)
 //! - Implicit / Scientific AD (`ImplicitIftSolver`, `NeuralOdeAdjoint`)
 
+mod engine;
 mod optimizers;
 mod schedulers_ad;
 mod tape;
@@ -25,6 +26,7 @@ use schedulers_ad::{
     clip_and_verify_grads, hvp, jvp, kth_directional_derivative, pinn_pde_derivatives,
 };
 
+pub use engine::{PyGradEngine, PyGradMap, PyGradPolicy, PyParamId};
 pub use optimizers::{
     PyAdadelta, PyAdafactor, PyAdagrad, PyAdam, PyAdamW, PyGradAccumulator, PyGradScaler,
     PyLbfgs, PyLion, PyMuon, PyNAdam, PyRAdam, PyRmsprop, PySgd,
@@ -74,6 +76,10 @@ fn step_optimizer<O: Optimizer>(
 
 pub fn register_autograd_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "autograd")?;
+    m.add_class::<PyParamId>()?;
+    m.add_class::<PyGradPolicy>()?;
+    m.add_class::<PyGradMap>()?;
+    m.add_class::<PyGradEngine>()?;
     m.add_class::<PyTrackedTensor>()?;
     m.add_class::<PyGradStore>()?;
     m.add_class::<PyTape>()?;

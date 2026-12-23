@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
-use synop_autograd::{AdamW, AdamWConfig, CosineWarmupScheduler, Tape, VerifiedGrads};
-use synop_compute::{ComputeContext, DenseTensor, activation, ActivationOp};
-use synop_dtype::{PhiloxRng, PositiveF32, RngDomain};
-use synop_nn::{Linear, SplitMix64};
+use synop_autograd::{AdamW, AdamWConfig, CosineWarmupScheduler, GradEngine, GradPolicy};
+use synop_compute::{ComputeContext, DenseTensor};
+use synop_dtype::{PhiloxRng, RngDomain};
+use synop_nn::{Activation, BoundModule, Linear, Sequential, SplitMix64};
 
 const INPUT_DIM: usize = 28 * 28;
 const HIDDEN_DIM: usize = 64;
@@ -53,17 +53,14 @@ fn flatten_batch(ctx: &ComputeContext, samples: &[Vec<f32>]) -> DenseTensor {
 
 fn evaluate(
     ctx: &ComputeContext,
-    fc1: &Linear,
-    fc2: &Linear,
+    model: &BoundModule<Sequential>,
     images: &[Vec<f32>],
     labels: &[u32],
 ) -> f32 {
     let x = flatten_batch(ctx, images);
-    let h = fc1.forward_infer(ctx, &x).expect("fc1 forward");
-    let h_relu = activation(ctx, &h, ActivationOp::Relu).expect("relu");
-    let logits = fc2
-        .forward_infer(ctx, &h_relu)
-        .expect("fc2 forward")
+    let logits = model
+        .forward_infer(ctx, &x)
+        .expect("model infer")
         .to_f32_vec(ctx)
         .expect("logits to host");
 
@@ -90,13 +87,12 @@ fn main() {
 
     let mut rng1 = SplitMix64::new(7);
     let mut rng2 = SplitMix64::new(13);
-    let mut fc1 = Linear::new_with_bias(&ctx, INPUT_DIM, HIDDEN_DIM, &mut rng1).expect("fc1");
-    let mut fc2 = Linear::new_with_bias(&ctx, HIDDEN_DIM, NUM_CLASSES, &mut rng2).expect("fc2");
-
-    let mut w1 = fc1.weight.clone();
-    let mut b1 = fc1.bias.clone().expect("fc1 bias");
-    let mut w2 = fc2.weight.clone();
-    let mut b2 = fc2.bias.clone().expect("fc2 bias");
+    let mut model = BoundModule::new(
+        Sequential::new(vec![])
+            .push(Linear::new_with_bias(&ctx, INPUT_DIM, HIDDEN_DIM, &mut rng1).expect("fc1"))
+            .push(Activation::relu())
+            .push(Linear::new_with_bias(&ctx, HIDDEN_DIM, NUM_CLASSES, &mut rng2).expect("fc2")),
+    );
 
     let epochs = 6usize;
     let batch_size = 40usize;
@@ -104,7 +100,7 @@ fn main() {
     let total_steps = epochs * steps_per_epoch;
     let mut opt = AdamW::new(
         Arc::clone(&ctx),
-        &[&w1, &b1, &w2, &b2],
+        &model.param_refs(),
         AdamWConfig {
             lr: 0.01,
             weight_decay: 0.0,
@@ -118,7 +114,10 @@ fn main() {
         warmup_steps: 5,
         total_steps,
     };
-    let max_norm = PositiveF32::try_new(5.0).expect("positive max_norm");
+    let policy = GradPolicy::default()
+        .with_clip_l2(5.0)
+        .expect("positive max_norm");
+    let mut engine = GradEngine::with_policy(Arc::clone(&ctx), policy);
 
     let mut global_step = 0usize;
     for epoch in 1..=epochs {
@@ -135,41 +134,17 @@ fn main() {
             .expect("labels");
 
             opt.set_lr(sched.lr_at(global_step));
-            fc1.weight = w1.clone();
-            fc1.bias = Some(b1.clone());
-            fc2.weight = w2.clone();
-            fc2.bias = Some(b2.clone());
-
-            let mut tape = Tape::new(Arc::clone(&ctx));
-            let tx = tape.leaf(xb, false);
-            let mut leaves1 = Vec::new();
-            let mut leaves2 = Vec::new();
-            let h = fc1.forward_train(&mut tape, &tx, &mut leaves1).expect("fc1 train");
-            let h_relu = tape.relu(&h).expect("relu");
-            let logits = fc2.forward_train(&mut tape, &h_relu, &mut leaves2).expect("fc2 train");
-            let (loss, loss_id) = tape.cross_entropy_loss(&logits, &yb).expect("ce loss");
-            let grads = tape.backward_from_loss(loss_id).expect("backward");
-
-            let mut g_vec = vec![
-                grads.get(&leaves1[0]).expect("gw1").clone(),
-                grads.get(&leaves1[1]).expect("gb1").clone(),
-                grads.get(&leaves2[0]).expect("gw2").clone(),
-                grads.get(&leaves2[1]).expect("gb2").clone(),
-            ];
-            let verified = VerifiedGrads::clip_and_verify(&ctx, &mut g_vec, max_norm)
-                .expect("finite gradients");
-            opt.step(&mut [&mut w1, &mut b1, &mut w2, &mut b2], &verified.as_slice().iter().collect::<Vec<_>>())
-                .expect("adamw step");
+            let (loss, _outcome) = model
+                .train_step(&mut engine, &mut opt, &xb, |tape, logits| {
+                    tape.cross_entropy_loss(logits, &yb)
+                })
+                .expect("train_step");
 
             epoch_loss += loss;
             batches += 1;
             global_step += 1;
         }
-        fc1.weight = w1.clone();
-        fc1.bias = Some(b1.clone());
-        fc2.weight = w2.clone();
-        fc2.bias = Some(b2.clone());
-        let acc = evaluate(&ctx, &fc1, &fc2, &eval_x, &eval_y);
+        let acc = evaluate(&ctx, &model, &eval_x, &eval_y);
         println!(
             "[epoch {epoch}/{epochs}] loss={:.4} eval_acc={:.1}% lr={:.5}",
             epoch_loss / batches as f32,

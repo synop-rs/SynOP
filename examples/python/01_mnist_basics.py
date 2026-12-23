@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 import synop
-from synop import autograd, io, nn
+from synop import io, nn, optim
 
 INPUT_DIM = 28 * 28
 HIDDEN_DIM = 64
@@ -101,25 +101,25 @@ def flatten_batch(samples: list[list[float]]) -> synop.Tensor:
 
 
 def evaluate(
-    fc1: nn.Linear,
-    fc2: nn.Linear,
+    model: nn.Module,
     images: list[list[float]],
     labels: list[int],
     batch_size: int = 50,
 ) -> float:
     correct = 0
-    for start in range(0, len(images), batch_size):
-        xb = flatten_batch(images[start : start + batch_size])
-        yb = labels[start : start + batch_size]
-        # 추론 경로: Tape를 만들지 않고 순전파만 수행합니다.
-        h_relu = synop.compute.activation(fc1.forward(xb), "relu")
-        logits = fc2.forward(h_relu).tolist()
-        bs = len(yb)
-        for row_idx in range(bs):
-            row = logits[row_idx * NUM_CLASSES : (row_idx + 1) * NUM_CLASSES]
-            pred = max(range(NUM_CLASSES), key=lambda k: row[k])
-            if pred == yb[row_idx]:
-                correct += 1
+    model.eval()
+    with synop.no_grad():
+        for start in range(0, len(images), batch_size):
+            xb = flatten_batch(images[start : start + batch_size])
+            yb = labels[start : start + batch_size]
+            logits = model(xb).tolist()
+            bs = len(yb)
+            for row_idx in range(bs):
+                row = logits[row_idx * NUM_CLASSES : (row_idx + 1) * NUM_CLASSES]
+                pred = max(range(NUM_CLASSES), key=lambda k: row[k])
+                if pred == yb[row_idx]:
+                    correct += 1
+    model.train()
     return correct / max(1, len(images))
 
 
@@ -130,91 +130,65 @@ def main() -> None:
     )
     print(f"[dataset] source={source}, train={len(train_x)}, eval={len(eval_x)}")
 
-    # 1. 2층 MLP 모델 초기화 (Philox 결정론적 시드)
-    fc1 = nn.Linear(INPUT_DIM, HIDDEN_DIM, bias=True, seed=7)
-    fc2 = nn.Linear(HIDDEN_DIM, NUM_CLASSES, bias=True, seed=13)
-    w1, b1 = fc1.weight, fc1.bias
-    w2, b2 = fc2.weight, fc2.bias
-    assert b1 is not None and b2 is not None
+    # 1. 2층 MLP 모델 구성 (nn.Sequential + Rust GradEngine 자동 연결)
+    model = nn.Sequential(
+        nn.Linear(INPUT_DIM, HIDDEN_DIM, bias=True, seed=7),
+        nn.ReLU(),
+        nn.Linear(HIDDEN_DIM, NUM_CLASSES, bias=True, seed=13),
+    )
 
     # 2. 옵티마이저 & 코사인 워밍업 학습률 스케줄러
     epochs = 6
     batch_size = 40
     steps_per_epoch = math.ceil(len(train_x) / batch_size)
     total_steps = epochs * steps_per_epoch
-    optimizer = autograd.AdamW([w1, b1, w2, b2], lr=0.01, weight_decay=0.0)
-    scheduler = autograd.CosineWarmupScheduler(
+    optimizer = optim.AdamW(model.parameters(), lr=0.01, weight_decay=0.0)
+    scheduler = optim.CosineWarmupScheduler(
         base_lr=0.01, min_lr=0.001, warmup_steps=5, total_steps=total_steps
     )
 
-    # 3. 학습 루프
+    # 3. GradEngine 정책 제어 하에 학습 루프 실행
     global_step = 0
     t0 = time.perf_counter()
-    for epoch in range(1, epochs + 1):
-        indices = io.build_sample_indices(len(train_x), shuffle=True, seed=100 + epoch)
-        epoch_loss = 0.0
-        n_batches = 0
+    with synop.grad_engine(clip_max_norm=5.0, non_finite="reject") as eng:
+        for epoch in range(1, epochs + 1):
+            indices = io.build_sample_indices(len(train_x), shuffle=True, seed=100 + epoch)
+            epoch_loss = 0.0
+            n_batches = 0
 
-        for start in range(0, len(indices), batch_size):
-            batch_ids = indices[start : start + batch_size]
-            xb = flatten_batch([train_x[i] for i in batch_ids])
-            yb = synop.Tensor.from_u32_list(
-                [train_y[i] for i in batch_ids], [len(batch_ids)]
+            for start in range(0, len(indices), batch_size):
+                batch_ids = indices[start : start + batch_size]
+                xb = flatten_batch([train_x[i] for i in batch_ids])
+                yb = synop.Tensor.from_u32_list(
+                    [train_y[i] for i in batch_ids], [len(batch_ids)]
+                )
+
+                optimizer.set_lr(scheduler.lr_at(global_step))
+                optimizer.zero_grad()
+                logits = model(xb)
+                loss = nn.functional.cross_entropy(logits, yb)
+                loss.backward()
+                optimizer.step()
+
+                epoch_loss += loss.item()
+                n_batches += 1
+                global_step += 1
+
+            acc = evaluate(model, eval_x, eval_y)
+            print(
+                f"[epoch {epoch}/{epochs}] loss={epoch_loss / n_batches:.4f} "
+                f"eval_acc={acc * 100:.1f}% lr={scheduler.lr_at(global_step - 1):.5f}"
             )
 
-            optimizer.set_lr(scheduler.lr_at(global_step))
-            fc1.set_weight(w1)
-            fc1.set_bias(b1)
-            fc2.set_weight(w2)
-            fc2.set_bias(b2)
-
-            tape = autograd.Tape()
-            tx = tape.leaf(xb, requires_grad=False)
-            h, leaves1 = fc1.forward_train(tape, tx)
-            h_relu = tape.relu(h)
-            logits, leaves2 = fc2.forward_train(tape, h_relu)
-            loss, loss_id = tape.cross_entropy_loss(logits, yb)
-            grads = tape.backward_from_loss(loss_id)
-
-            raw_grads = [
-                grads.get(leaves1[0]),
-                grads.get(leaves1[1]),
-                grads.get(leaves2[0]),
-                grads.get(leaves2[1]),
-            ]
-            if any(g is None for g in raw_grads):
-                raise RuntimeError("Missing gradient on one or more parameters")
-            _, clipped = autograd.clip_grad_norm(raw_grads, max_norm=5.0)
-            w1, b1, w2, b2 = optimizer.step([w1, b1, w2, b2], clipped)
-
-            epoch_loss += loss
-            n_batches += 1
-            global_step += 1
-
-        fc1.set_weight(w1)
-        fc1.set_bias(b1)
-        fc2.set_weight(w2)
-        fc2.set_bias(b2)
-        acc = evaluate(fc1, fc2, eval_x, eval_y)
+        elapsed = time.perf_counter() - t0
         print(
-            f"[epoch {epoch}/{epochs}] loss={epoch_loss / n_batches:.4f} "
-            f"eval_acc={acc * 100:.1f}% lr={scheduler.lr_at(global_step - 1):.5f}"
+            f"[done] elapsed={elapsed:.2f}s, steps={eng.step_count}, "
+            f"skipped_non_finite={eng.skipped_non_finite}"
         )
-
-    elapsed = time.perf_counter() - t0
-    print(f"[done] elapsed={elapsed:.2f}s, steps={optimizer.step_count}")
 
     # 4. Safetensors 포맷으로 안전하게 가중치 저장 & 복원 검증 (무피클)
     ckpt_path = Path("examples/python/_mnist_mlp_demo.safetensors")
-    io.save_safetensors(
-        str(ckpt_path),
-        {
-            "fc1.weight": w1,
-            "fc1.bias": b1,
-            "fc2.weight": w2,
-            "fc2.bias": b2,
-        },
-    )
+    io.save_safetensors(str(ckpt_path), model.state_dict())
     loaded = io.load_safetensors(str(ckpt_path))
     print(f"[checkpoint] saved={ckpt_path}, loaded_keys={sorted(loaded.keys())}")
     ckpt_path.unlink(missing_ok=True)

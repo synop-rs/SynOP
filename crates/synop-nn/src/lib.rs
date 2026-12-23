@@ -12,6 +12,7 @@ pub mod data;
 pub mod diffusion_flow;
 pub mod discrete_diffusion;
 pub mod domains;
+pub mod engine_bridge;
 pub mod engram;
 pub mod gnn;
 pub mod hnet;
@@ -58,6 +59,7 @@ pub use discrete_diffusion::{
     TiDarJointLossReport, UnmaskStepOutcome,
 };
 pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
+pub use engine_bridge::{BoundModule, Parameter};
 pub use engram::{
     EngramConfig, EngramMemoryBlock, LutTokenCanonicalizer, MemoryTableResidency,
     MultiHeadNgramHasher, TokenCanonicalizer,
