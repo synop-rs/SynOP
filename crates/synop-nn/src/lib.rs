@@ -18,6 +18,7 @@ pub mod gnn;
 pub mod hnet;
 pub mod init;
 pub mod kv_cache;
+pub mod layer;
 pub mod layers;
 pub mod linear_attn;
 pub mod llama;
@@ -70,6 +71,7 @@ pub use gnn::{
 };
 pub use hnet::{DynamicChunkRouter, HNetBlock, HNetConfig, HNetRaggedBackbone};
 pub use kv_cache::{KvCache, LayerKvCache};
+pub use layer::{ExecCtx, ExecTensor, Layer, LayerBackwardFn, LayerGrads, LayerSeq, dispatch_layer};
 pub use layers::{Embedding, Linear, RmsNorm, SplitMix64};
 pub use linear_attn::{
     HybridSequenceBlock, LinearAttention, LinearAttentionConfig, LinearAttentionVariant,

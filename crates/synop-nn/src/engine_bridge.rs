@@ -6,6 +6,7 @@
 //! `train_step` with zero manual `leaves` matching or weight cloning.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use synop_math::{
     Differential, DomainAuditReport, GradEngine, GradMode, MathDomainController, MathSpace,
@@ -13,14 +14,17 @@ use synop_math::{
 };
 use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
-use crate::module::{ExecMode, ForwardCtx, UnaryModule};
+use crate::layer::{ExecCtx, ExecTensor, Layer, dispatch_layer};
+use crate::module::{ExecMode, ParamOverlay, UnaryModule};
 
-/// Trainable parameter bundling a stable [`ParamId`], backing [`DenseTensor`], and freeze flag.
+/// Trainable parameter bundling a stable [`ParamId`], backing [`DenseTensor`], freeze flag,
+/// and an optional intrinsic mathematical space (`RiemannianSpace`).
 #[derive(Clone)]
 pub struct Parameter {
     pub id: ParamId,
     pub tensor: DenseTensor,
     pub requires_grad: bool,
+    pub space: Option<Arc<dyn RiemannianSpace + Send + Sync>>,
 }
 
 impl Parameter {
@@ -29,6 +33,7 @@ impl Parameter {
             id: ParamId::next(),
             tensor,
             requires_grad: true,
+            space: None,
         }
     }
 
@@ -37,7 +42,21 @@ impl Parameter {
             id: ParamId::next(),
             tensor,
             requires_grad: false,
+            space: None,
         }
+    }
+
+    /// Declares the mathematical space this parameter lives on (default: `None` = Euclidean).
+    pub fn on_space<S>(mut self, space: S) -> Self
+    where
+        S: RiemannianSpace + Send + Sync + 'static,
+    {
+        self.space = Some(Arc::new(space));
+        self
+    }
+
+    pub fn space(&self) -> Option<&Arc<dyn RiemannianSpace + Send + Sync>> {
+        self.space.as_ref()
     }
 
     pub const fn id(&self) -> ParamId {
@@ -53,10 +72,10 @@ impl Parameter {
     }
 }
 
-/// Wraps any [`UnaryModule`] (e.g. `Sequential`, `Linear`, `ResidualBlock`) with stable
-/// [`ParamId`] bindings so [`GradEngine`] can drive forward, backward, hooks, accumulation,
-/// finite verification, and in-place optimizer updates without manual leaf indexing.
-pub struct BoundModule<M: UnaryModule> {
+/// Wraps any [`Layer`] (including `Sequential`, `LayerSeq`, `InSpace<L>`, `Linear`, `ResidualBlock`)
+/// with stable [`ParamId`] bindings so [`GradEngine`] and [`MathDomainController`] can drive
+/// unified `forward`, backward, hooks, accumulation, finite verification, and Riemannian updates.
+pub struct BoundModule<M: Layer> {
     module: M,
     param_ids: Vec<ParamId>,
     named_ids: Vec<(String, ParamId)>,
@@ -65,7 +84,7 @@ pub struct BoundModule<M: UnaryModule> {
     domain_controller: Option<MathDomainController>,
 }
 
-impl<M: UnaryModule> BoundModule<M> {
+impl<M: Layer> BoundModule<M> {
     pub fn new(module: M) -> Self {
         let named = module.named_parameters("");
         let param_count = module.param_refs().len();
@@ -86,20 +105,43 @@ impl<M: UnaryModule> BoundModule<M> {
     }
 
     /// Constructs a `BoundModule` and automatically binds any mathematical domain contracts
-    /// declared by the module tree via `Module::default_domain_specs("")`.
+    /// declared by the layer tree via `Layer::domain_specs("")` (e.g. `InSpace<L>`).
     pub fn new_with_module_domains(module: M, tol: f64) -> ComputeResult<Self> {
-        let specs = module.default_domain_specs("");
+        let specs = module.domain_specs("");
         let mut bm = Self::new(module);
         if !specs.is_empty() {
             let mut ctrl = MathDomainController::new(tol)?;
             for (path, rspace) in specs {
                 if let Some(pid) = bm.param_id_by_name(&path) {
-                    ctrl.register_riemannian_boxed(pid, path, rspace, tol);
+                    ctrl.register_riemannian_arc(pid, path, rspace, tol);
                 }
             }
             bm.domain_controller = Some(ctrl);
         }
         Ok(bm)
+    }
+
+    /// Unified single-entry forward pass (`ExecCtx::infer`, `ExecCtx::infer_with_overlay`, `ExecCtx::train`),
+    /// auto-dispatching layer-level custom backwards when present.
+    pub fn forward(&mut self, ctx: &mut ExecCtx<'_>, x: ExecTensor) -> ComputeResult<ExecTensor> {
+        dispatch_layer(&mut self.module, ctx, x)
+    }
+
+    /// Convenience zero-tape inference through the unified `Layer::forward` path.
+    pub fn infer(&mut self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+        let mut ectx = ExecCtx::infer(ctx);
+        Ok(dispatch_layer(&mut self.module, &mut ectx, ExecTensor::Raw(x.clone()))?.into_raw())
+    }
+
+    /// Convenience adapter/LoRA inference through the unified `Layer::forward` path.
+    pub fn infer_with_overlay(
+        &mut self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let mut ectx = ExecCtx::infer_with_overlay(ctx, overlay);
+        Ok(dispatch_layer(&mut self.module, &mut ectx, ExecTensor::Raw(x.clone()))?.into_raw())
     }
 
     /// Attaches a pre-configured [`MathDomainController`] governing parameter space contracts.
@@ -248,14 +290,7 @@ impl<M: UnaryModule> BoundModule<M> {
         self.frozen_ids.contains(&id)
     }
 
-    /// Zero-tape inference forward pass.
-    pub fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        self.module.forward_infer(ctx, x)
-    }
-
-    /// Runs a full [`GradEngine`]-controlled training step:
-    /// `forward_train` → `loss_fn` → `backward_and_accumulate` → hooks → frozen-param masking →
-    /// `VerifiedGrads` verification/clipping → in-place `opt.step_verified`.
+    /// Runs a full [`GradEngine`]-controlled training step through the unified [`Layer::forward`] path.
     pub fn train_step<O, F>(
         &mut self,
         engine: &mut GradEngine,
@@ -272,13 +307,14 @@ impl<M: UnaryModule> BoundModule<M> {
         let mut tape = engine.new_tape();
         let tx = tape.leaf(x.clone(), false);
         let mut leaves = Vec::with_capacity(self.param_ids.len());
-        let fctx = ForwardCtx {
-            mode: if is_train { ExecMode::Train } else { ExecMode::Eval },
-            rng_seed: self.rng_seed,
-        };
+        let seed = self.rng_seed;
         self.rng_seed = self.rng_seed.wrapping_add(1);
 
-        let logits = self.module.forward_train(&mut tape, &tx, fctx, &mut leaves)?;
+        let logits = {
+            let mut ectx = ExecCtx::train(engine.ctx(), &mut tape, &mut leaves, seed);
+            ectx.mode = if is_train { ExecMode::Train } else { ExecMode::Eval };
+            dispatch_layer(&mut self.module, &mut ectx, ExecTensor::Tracked(tx))?.into_tracked()?
+        };
         let (loss_val, loss_id) = loss_fn(&mut tape, &logits)?;
 
         if !is_train {
@@ -361,13 +397,14 @@ impl<M: UnaryModule> BoundModule<M> {
         let mut tape = engine.new_tape();
         let tx = tape.leaf(x.clone(), false);
         let mut leaves = Vec::with_capacity(self.param_ids.len());
-        let fctx = ForwardCtx {
-            mode: if is_train { ExecMode::Train } else { ExecMode::Eval },
-            rng_seed: self.rng_seed,
-        };
+        let seed = self.rng_seed;
         self.rng_seed = self.rng_seed.wrapping_add(1);
 
-        let logits = self.module.forward_train(&mut tape, &tx, fctx, &mut leaves)?;
+        let logits = {
+            let mut ectx = ExecCtx::train(engine.ctx(), &mut tape, &mut leaves, seed);
+            ectx.mode = if is_train { ExecMode::Train } else { ExecMode::Eval };
+            dispatch_layer(&mut self.module, &mut ectx, ExecTensor::Tracked(tx))?.into_tracked()?
+        };
         let (loss_val, loss_id) = loss_fn(&mut tape, &logits)?;
         if !is_train {
             let report = self.audit_domains(engine.ctx())?;
@@ -407,6 +444,13 @@ impl<M: UnaryModule> BoundModule<M> {
 
         let report = self.audit_domains(engine.ctx())?;
         Ok((loss_val, report))
+    }
+}
+
+impl<M: UnaryModule> BoundModule<M> {
+    /// Backward-compatible immutable zero-tape inference helper for [`UnaryModule`]s.
+    pub fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+        self.module.forward_infer(ctx, x)
     }
 }
 
@@ -525,5 +569,160 @@ mod tests {
             .expect("riemannian step 2");
         assert!(rep2.all_valid, "post-step 2 manifold violation: {:?}", rep2.violations());
         assert!(loss2 < loss1, "expected Riemannian loss decrease: {loss1} -> {loss2}");
+    }
+
+    #[test]
+    fn custom_backward_layer_and_parameter_space_work_end_to_end() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use synop_math::{Manifold, PoincareBall, StiefelManifold};
+
+        use crate::layer::{LayerBackwardFn, LayerGrads, LayerSeq};
+        use crate::module::{NoopParamOverlay, join_param_path};
+
+        /// Single-class Layer owning a `Parameter` (with intrinsic space) AND custom `backward_fn`
+        /// (no PyTorch `autograd.Function` split required!).
+        struct CustomGainLayer {
+            gain: Parameter,
+            bwd_calls: Arc<AtomicUsize>,
+        }
+
+        impl Layer for CustomGainLayer {
+            fn forward(&mut self, ctx: &mut ExecCtx<'_>, x: ExecTensor) -> ComputeResult<ExecTensor> {
+                let x_vals = x.as_raw().to_f32_vec(ctx.compute)?;
+                let g_vals = self.gain.tensor.to_f32_vec(ctx.compute)?;
+                let cols = g_vals.len();
+                let out: Vec<f32> = x_vals
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| v * g_vals[i % cols])
+                    .collect();
+                let dims: Vec<i64> = (0..x.as_raw().rank())
+                    .map(|i| x.as_raw().dims()[i] as i64)
+                    .collect();
+                Ok(ExecTensor::Raw(DenseTensor::from_f32_slice(
+                    ctx.compute,
+                    &dims,
+                    &out,
+                )?))
+            }
+
+            fn forward_and_save(
+                &mut self,
+                ctx: &ComputeContext,
+                x: &DenseTensor,
+            ) -> ComputeResult<(DenseTensor, Vec<DenseTensor>)> {
+                let mut ectx = ExecCtx::infer(ctx);
+                let out = self.forward(&mut ectx, ExecTensor::Raw(x.clone()))?.into_raw();
+                Ok((out, vec![x.clone(), self.gain.tensor.clone()]))
+            }
+
+            fn backward_fn(&self) -> Option<LayerBackwardFn> {
+                let counter = Arc::clone(&self.bwd_calls);
+                Some(Arc::new(move |ctx, saved, grad_out| {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                    let x = saved[0].to_f32_vec(ctx)?;
+                    let g = saved[1].to_f32_vec(ctx)?;
+                    let go = grad_out.to_f32_vec(ctx)?;
+                    let cols = g.len();
+                    let dx: Vec<f32> = go
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &d)| d * g[i % cols])
+                        .collect();
+                    let mut dg = vec![0.0f32; cols];
+                    for (i, (&xi, &di)) in x.iter().zip(go.iter()).enumerate() {
+                        dg[i % cols] += xi * di;
+                    }
+                    let x_dims: Vec<i64> = (0..saved[0].rank())
+                        .map(|i| saved[0].dims()[i] as i64)
+                        .collect();
+                    Ok(LayerGrads {
+                        grad_input: DenseTensor::from_f32_slice(ctx, &x_dims, &dx)?,
+                        param_grads: vec![DenseTensor::from_f32_slice(ctx, &[cols as i64], &dg)?],
+                    })
+                }))
+            }
+
+            fn param_refs(&self) -> Vec<&DenseTensor> {
+                vec![&self.gain.tensor]
+            }
+            fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
+                vec![&mut self.gain.tensor]
+            }
+            fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+                vec![(join_param_path(prefix, "gain"), &self.gain.tensor)]
+            }
+            fn domain_specs(
+                &self,
+                prefix: &str,
+            ) -> Vec<(String, Arc<dyn RiemannianSpace + Send + Sync>)> {
+                match self.gain.space() {
+                    Some(sp) => vec![(join_param_path(prefix, "gain"), Arc::clone(sp))],
+                    None => Vec::new(),
+                }
+            }
+        }
+
+        let ctx = ComputeContext::cpu(2).expect("ctx");
+        let mut r1 = SplitMix64::new(303);
+        let mut r2 = SplitMix64::new(404);
+        let bwd_calls = Arc::new(AtomicUsize::new(0));
+
+        // Parameter itself carries its intrinsic mathematical space (Manifold::Sphere)!
+        let gain_param = Parameter::new(
+            DenseTensor::from_f32_slice(&ctx, &[8], &[1.0; 8]).unwrap(),
+        )
+        .on_space(Manifold::Sphere);
+
+        let net = LayerSeq::new()
+            .push(Linear::new_with_bias(&ctx, 4, 8, &mut r1).expect("fc1"))
+            .push(CustomGainLayer {
+                gain: gain_param,
+                bwd_calls: Arc::clone(&bwd_calls),
+            })
+            .push(Activation::relu())
+            .push(Linear::new_with_bias(&ctx, 8, 3, &mut r2).expect("fc2"));
+
+        // Auto-binds `1.gain` (Manifold::Sphere) from Parameter.space, plus additional bindings
+        let mut model = BoundModule::new_with_module_domains(net, 1e-4).expect("auto bind");
+        model
+            .bind_param_riemannian("0.weight", StiefelManifold::new(8, 4).unwrap(), 1e-4)
+            .expect("stiefel");
+        model
+            .bind_param_riemannian("0.bias", PoincareBall::new(1.0).unwrap(), 1e-4)
+            .expect("poincare");
+        assert_eq!(model.repair_domains(&ctx).expect("repair"), 3);
+        assert!(model.audit_domains(&ctx).expect("audit").all_valid);
+
+        let xb = DenseTensor::from_f32_slice(&ctx, &[2, 4], &[0.5, -0.2, 0.8, 0.1, -0.3, 0.7, 0.2, 0.9])
+            .expect("xb");
+        let yb = DenseTensor::from_u32_slice(&ctx, &[2], &[0, 2]).expect("yb");
+
+        // Single Layer::forward serves inference and overlay without invoking backward_fn
+        let y_infer = model.infer(&ctx, &xb).expect("infer").to_f32_vec(&ctx).unwrap();
+        let y_ov = model
+            .infer_with_overlay(&ctx, &xb, &NoopParamOverlay)
+            .expect("overlay")
+            .to_f32_vec(&ctx)
+            .unwrap();
+        assert_eq!(y_infer, y_ov);
+        assert_eq!(bwd_calls.load(Ordering::Relaxed), 0);
+
+        // Training invokes CustomGainLayer::backward_fn via Tape::register_boundary!
+        let mut engine = GradEngine::new(Arc::clone(&ctx));
+        let (loss1, rep1) = model
+            .train_step_riemannian(&mut engine, &xb, 0.2, |tape, logits| {
+                tape.cross_entropy_loss(logits, &yb)
+            })
+            .expect("step 1");
+        let (loss2, rep2) = model
+            .train_step_riemannian(&mut engine, &xb, 0.2, |tape, logits| {
+                tape.cross_entropy_loss(logits, &yb)
+            })
+            .expect("step 2");
+        assert_eq!(bwd_calls.load(Ordering::Relaxed), 2);
+        assert!(rep1.all_valid && rep2.all_valid);
+        assert!(loss2 < loss1, "expected loss decrease: {loss1} -> {loss2}");
     }
 }

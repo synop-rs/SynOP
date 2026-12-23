@@ -156,6 +156,32 @@ ctrl.register_riemannian(ParamId::next(), "attn.stiefel", StiefelManifold::new(4
 ctrl.register_riemannian(ParamId::next(), "head.sphere", Manifold::Sphere);
 ```
 
+### L4 `synop-nn`: 단일 `Layer::forward` + 선택적 커스텀 `backward_fn` + `Parameter::on_space`
+
+`synop-nn`에서는 별도 `autograd.Function` 클래스나 수학 전용 래퍼 없이, 하나의 `Layer`가 `Parameter::on_space(...)`로 수학 공간을 직접 품고, 필요할 때 `backward_fn()`만 오버라이드하면 `dispatch_layer`가 자동으로 `Tape::register_boundary`(`CustomVjp`) 경계 노드로 연결합니다.
+
+```rust
+use synop_nn::{BoundModule, ExecCtx, ExecTensor, Layer, LayerBackwardFn, LayerGrads, LayerSeq, Linear, Parameter};
+use synop_math::{Manifold, PoincareBall, StiefelManifold};
+
+// 1) Parameter 자체가 수학 공간을 직접 소유
+let gain = Parameter::new(weight_tensor).on_space(Manifold::Sphere);
+
+// 2) LayerSeq로 일반 Linear와 커스텀 backward_fn 보유 Layer를 자유롭게 조합
+let net = LayerSeq::new()
+    .push(Linear::new_with_bias(&ctx, 4, 8, &mut r1)?)
+    .push(custom_gain_layer) // forward_and_save + backward_fn 구현
+    .push(Linear::new_with_bias(&ctx, 8, 3, &mut r2)?);
+
+// 3) BoundModule이 하위 Layer::domain_specs()를 자동 수집해 추론/오버레이/리만 학습을 단일 forward로 구동
+let mut model = BoundModule::new_with_module_domains(net, 1e-4)?;
+let y_infer = model.infer(&ctx, &x)?;                          // Zero-tape 추론
+let (loss, report) = model.train_step_riemannian(&mut engine, &x, 0.2, |tape, logits| {
+    tape.cross_entropy_loss(logits, &targets)
+})?;
+assert!(report.all_valid);
+```
+
 ---
 
 ## 관련 문서

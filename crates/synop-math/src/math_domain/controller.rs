@@ -5,6 +5,7 @@
 //! repairs manifold drift via exact projection, and executes space-aware updates from [`Differential`].
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
@@ -40,7 +41,7 @@ impl DomainAuditReport {
 
 enum RegisteredSpace {
     AxiomOnly(Box<dyn MathSpace + Send + Sync>),
-    Riemannian(Box<dyn RiemannianSpace + Send + Sync>),
+    Riemannian(Arc<dyn RiemannianSpace + Send + Sync>),
 }
 
 impl RegisteredSpace {
@@ -147,7 +148,7 @@ impl MathDomainController {
             param_id,
             ControlledParam {
                 name: name.into(),
-                space: RegisteredSpace::Riemannian(Box::new(space)),
+                space: RegisteredSpace::Riemannian(Arc::new(space)),
                 tol,
             },
         );
@@ -159,6 +160,17 @@ impl MathDomainController {
         param_id: ParamId,
         name: impl Into<String>,
         space: Box<dyn RiemannianSpace + Send + Sync>,
+        tol: f64,
+    ) {
+        self.register_riemannian_arc(param_id, name, Arc::from(space), tol);
+    }
+
+    /// Registers a shared `Arc<dyn RiemannianSpace>` without cloning or moving ownership.
+    pub fn register_riemannian_arc(
+        &mut self,
+        param_id: ParamId,
+        name: impl Into<String>,
+        space: Arc<dyn RiemannianSpace + Send + Sync>,
         tol: f64,
     ) {
         if !self.registry.contains_key(&param_id) {

@@ -52,12 +52,25 @@ Layer 3 크레이트 **`synop-math`**(`#![forbid(unsafe_code)]`, 외부 수학 �
 3. **해석학 스코프 × 기하 업데이트 루프 (`AnalyticScope` ↔ `RiemannianSpace`)**: 일반 `DenseTensor` 밖에서는 `Differential`이 꺼져 있으며, `AnalyticScope` 안에서만 VJP/JVP/$k$차 도함수가 활성화됩니다. 이산 대수(`MathBranch::Algebra`)는 `AnalyticScope` 진입 시 즉시 차단되며, 연속 다양체 텐서는 추출된 `Differential`을 `riemannian_step_from_diff`로 넘겨 다양체 위에서 갱신됩니다.
 4. **이기종 다중 공간 제어 (`MathDomainController` → L1.5 / L4 / L6)**:
    - **L1.5 (`synop-dist`)**: `ShardedParamSpec::with_riemannian`으로 `PoincareBall`·`StiefelManifold` 등 모든 `RiemannianSpace`를 멀티-GPU 샤드 단위로 감사·복구합니다.
-   - **L4 (`synop-nn`)**: `Module::default_domain_specs`로 레이어별 공간 계약을 재귀 수집하고, `BoundModule::train_step_riemannian`으로 매 스텝 리만 업데이트와 사후 공리 감사를 완결합니다.
+   - **L4 (`synop-nn`)**: 통합 `Layer`(단일 `forward(&mut self, ctx: &mut ExecCtx, x)` + 선택적 커스텀 `backward_fn`)와 `Parameter::on_space`로 파라미터별 수학 공간을 내재하고, `BoundModule::new_with_module_domains` · `train_step_riemannian`으로 매 스텝 리만 업데이트와 사후 공리 감사를 완결합니다.
    - **L6 (`synop-framework`)**: `DomainGuardCallback`이 학습 루프 `StepEnd`마다 `DomainAuditReport`를 검사해 자동 사영 복구 또는 복구 불가 시 조기 중단(`StopTraining`)을 실행합니다.
 
 ---
 
-## 3. 영역 간 4대 충돌 방지 규칙
+## 3. L4 `Layer` vs `Module`: 단일 `forward`, 선택적 커스텀 `backward_fn`, `Parameter.space`
+
+SynOP L4(`synop-nn`)는 PyTorch처럼 파라미터를 소유하는 `nn.Module`과 순전파·역전파를 통제하는 `autograd.Function`을 두 클래스로 분리하지 않고, 또한 "일반 레이어"와 "수학인식 레이어"를 별도 클래스로 중복 증식시키지 않습니다.
+
+| 구분 | **`Layer` (원자적 사상 $f_\theta : \mathcal{X} \to \mathcal{Y}$)** | **`Module` (조합 · 통제 경계)** |
+| :--- | :--- | :--- |
+| **본질** | 단일 연산 단위 (`Linear`, `Embedding`, `RmsNorm`, 커스텀 레이어) | `Layer`·자식 `Module` 합성(`LayerSeq`/`Sequential`) + 실행·공리 경계(`BoundModule`) |
+| **순전파 통일** | **`forward(&mut self, ctx: &mut ExecCtx, x: ExecTensor)` 단 1개** — 추론(`infer`), LoRA 어댑터(`infer_with_overlay`), 학습(`train`)을 `ExecCtx` 하나로 통합 | `ExecCtx`를 열어 하위 `Layer`에 전파 |
+| **역전파 통제** | 기본값(`backward_fn() == None`)은 `Tape` 자동미분; **`backward_fn()` + `forward_and_save()` 오버라이드 시** `dispatch_layer`가 레이어 전체를 단일 `Tape::register_boundary`(`CustomVjp`)로 자동 등록 | `into_backward` 소비형 역전파 실행, 부모–자식 경계(적분/ODE/체크포인팅/파이프라인) 연결 |
+| **수학 공간 위치** | 내부 **`Parameter::on_space(space)`** 가 직접 소유 (기본값: 유클리드 자유 공간, 별도 래퍼 불필요) | 하위 `Layer::domain_specs()`를 자동 수집해 `MathDomainController`로 공리 감사·리만 스텝 집행 |
+
+---
+
+## 4. 영역 간 4대 충돌 방지 규칙
 
 | 충돌 지점 | SynOP의 해결 규칙 |
 | :--- | :--- |
@@ -68,7 +81,7 @@ Layer 3 크레이트 **`synop-math`**(`#![forbid(unsafe_code)]`, 외부 수학 �
 
 ---
 
-## 4. 5대 수학 엔진 체계 (`MathEngine`)
+## 5. 5대 수학 엔진 체계 (`MathEngine`)
 
 - **`AlgebraEngine` (`Algebra`, `supports_differential = false`)**: `MorphismSpec` 합성 호환성 검증, `SO(3)`/`SE(3)`·선형층 아핀 폴딩, 군 등변성 검증
 - **`GeometryEngine` (`Geometry`, `supports_differential = false`)**: 리만·리치·단면 곡률 계산 및 다양체(`Sphere`, `Simplex`, `Birkhoff`, `PoincareBall`, `StiefelManifold`) 사영
@@ -78,7 +91,7 @@ Layer 3 크레이트 **`synop-math`**(`#![forbid(unsafe_code)]`, 외부 수학 �
 
 ---
 
-## 5. Lean 4 형식 검증 (`verification/math_domains/`, 41개 정리 · `0 sorry`)
+## 6. Lean 4 형식 검증 (`verification/math_domains/`, 41개 정리 · `0 sorry`)
 
 핵심 수학 공리와 도메인 제어 불변량은 **Lean 4 v4.33.1**로 기계 검증되었습니다(`0 sorry`, `0 custom axiom`):
 
@@ -92,7 +105,7 @@ Layer 3 크레이트 **`synop-math`**(`#![forbid(unsafe_code)]`, 외부 수학 �
 
 ---
 
-## 6. 6개 호스트 언어 동일 지원
+## 7. 6개 호스트 언어 동일 지원
 
 핵심 대수·기하·해석 연산은 Rust 코어(`synop-math`, `#![forbid(unsafe_code)]`)를 단일 소스로 하여 Python(PyO3), C99 ABI(`synop-ffi`, 17개 신규 심볼), TypeScript(Node-API v9), C++20(`math_engines.hpp`), C#/.NET/Unity(`MathEngines.cs`), Java 23 Panama FFM(`NativeMathEngines.java`)에 일관되게 노출됩니다.
 
