@@ -280,6 +280,55 @@ __global__ void synop_sdpa_masked_softmax_f32(
         ? ((qi + 1ULL + causal_offset < s_kv) ? (qi + 1ULL + causal_offset) : s_kv)
         : s_kv;
 
+    // Fast 1-pass register-cached path for s_kv <= 2048 (8 floats/thread -> 1 HBM read + 1 HBM write!)
+    if (s_kv <= 2048ULL) {
+        float vals[8];
+        int count = 0;
+        float local_max = -3.402823466e+38f;
+        for (unsigned long long j = (unsigned long long)tid; j < valid_cols; j += 256ULL) {
+            float v = row[j];
+            vals[count++] = v;
+            if (v > local_max) local_max = v;
+        }
+        local_max = warp_reduce_max(local_max);
+        if (lane == 0) smem[warp_id] = local_max;
+        __syncthreads();
+        if (warp_id == 0) {
+            float m = (lane < 8) ? smem[lane] : -3.402823466e+38f;
+            m = warp_reduce_max(m);
+            if (lane == 0) smem[0] = m;
+        }
+        __syncthreads();
+        float row_max = smem[0];
+
+        float local_sum = 0.0f;
+        for (int c = 0; c < count; c++) {
+            float e = expf(vals[c] - row_max);
+            vals[c] = e;
+            local_sum += e;
+        }
+        local_sum = warp_reduce_sum(local_sum);
+        if (lane == 0) smem[warp_id] = local_sum;
+        __syncthreads();
+        if (warp_id == 0) {
+            float s = (lane < 8) ? smem[lane] : 0.0f;
+            s = warp_reduce_sum(s);
+            if (lane == 0) smem[0] = s;
+        }
+        __syncthreads();
+        float row_sum = smem[0];
+        float inv_sum = (row_sum > 0.0f) ? (1.0f / row_sum) : 0.0f;
+
+        int c = 0;
+        for (unsigned long long j = (unsigned long long)tid; j < s_kv; j += 256ULL) {
+            row[j] = (j < valid_cols) ? (vals[c++] * inv_sum) : 0.0f;
+        }
+        if (has_lse && tid == 0) {
+            LSE[lse_row_offset + qi] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
+        }
+        return;
+    }
+
     // Pass 1: row max over valid_cols
     float local_max = -3.402823466e+38f;
     for (unsigned long long j = (unsigned long long)tid; j < valid_cols; j += 256ULL) {

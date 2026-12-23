@@ -266,6 +266,45 @@ impl Linear {
         weight: &DenseTensor,
         bias: Option<&DenseTensor>,
     ) -> ComputeResult<DenseTensor> {
+        // Fast path: fuse GEMM + Bias into a single hardware BLAS epilogue kernel (0 intermediate VRAM!).
+        let can_fuse_bias = bias.is_some()
+            && weight.is_dense()
+            && ctx.blas_epilogue_service().is_some()
+            && x.dtype() == weight.dtype()
+            && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16);
+        if can_fuse_bias {
+            return match x.rank() {
+                2 => synop_compute::matmul_epilogue(
+                    ctx,
+                    x,
+                    weight,
+                    true,
+                    bias,
+                    synop_compute::MatmulEpilogue::None,
+                ),
+                3 => {
+                    let d = x.dims();
+                    let (b, s, k) = (d[0], d[1], d[2]);
+                    if k != self.in_features {
+                        return Err(ComputeError::InvalidArgument("Linear in_features mismatch"));
+                    }
+                    let x2d = x.reshape(&[(b * s) as i64, k as i64])?;
+                    let y2d = synop_compute::matmul_epilogue(
+                        ctx,
+                        &x2d,
+                        weight,
+                        true,
+                        bias,
+                        synop_compute::MatmulEpilogue::None,
+                    )?;
+                    y2d.reshape(&[b as i64, s as i64, self.out_features as i64])
+                }
+                _ => Err(ComputeError::InvalidArgument(
+                    "Linear expects 2D [N, D] or 3D [B, S, D] input",
+                )),
+            };
+        }
+
         let y = match x.rank() {
             2 => Self::linear_mm_with_weight(ctx, x, weight)?,
             3 => {

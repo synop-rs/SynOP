@@ -391,8 +391,34 @@ class Sequential(Module):
 
     def forward(self, x: Any) -> Any:
         cur = x
-        for layer in self._layer_list:
+        layers = self._layer_list
+        n = len(layers)
+        i = 0
+        while i < n:
+            layer = layers[i]
+            # Auto-fuse `Linear -> ReLU / GELU` into a single hardware BLAS epilogue kernel
+            # during inference (zero intermediate activation VRAM!).
+            if (
+                i + 1 < n
+                and isinstance(layer, Linear)
+                and isinstance(layers[i + 1], (ReLU, GELU))
+                and not layer._should_track(cur)
+                and isinstance(cur, Tensor)
+                and len(cur.shape) >= 2
+            ):
+                epi = "relu" if isinstance(layers[i + 1], ReLU) else "gelu"
+                cur = _compute.matmul_epilogue(
+                    cur,
+                    layer.weight,
+                    True,
+                    layer.bias,
+                    epi,
+                    None,
+                )
+                i += 2
+                continue
             cur = layer(cur)
+            i += 1
         return cur
 
 __all__ = [
