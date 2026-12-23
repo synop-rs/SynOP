@@ -2,15 +2,15 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use synop_compute::{
-    Generator, GeneratorArg, activation, adaptive_avg_pool2d, add, argmax_dim, avg_pool2d,
-    batchnorm2d, bernoulli_tensor, cat_dim, conv1d, conv2d, conv3d, conv_transpose2d, geglu,
-    groupnorm, layernorm, log_softmax, matmul, max_pool2d, mean_dim, mul, permute_nd, prelu,
-    promote_dtypes, rand_tensor, randn_tensor, resolve_flash_attention_version, rmsnorm, rope,
-    sdpa, softmax, sub, sum_dim, swiglu, unary_math,
+    Generator, GeneratorArg, MatmulEpilogue, activation, adaptive_avg_pool2d, add, argmax_dim,
+    avg_pool2d, batchnorm2d, bernoulli_tensor, cat_dim, conv1d, conv2d, conv3d, conv_transpose2d,
+    geglu, groupnorm, layernorm, log_softmax, matmul, matmul_epilogue, max_pool2d, mean_dim, mul,
+    permute_nd, prelu, promote_dtypes, rand_tensor, randn_tensor, resolve_flash_attention_version,
+    rmsnorm, rope, sdpa, softmax, sub, sum_dim, swiglu, unary_math,
 };
 use synop_hal::GpuArchProfile;
 
-use crate::python::{PyTensor, cpu_ctx};
+use crate::python::{PyTensor, cpu_ctx, ctx_for_device};
 use crate::python::foundation::PyDType;
 
 use super::{compute_err, parse_activation, parse_unary_op};
@@ -97,6 +97,59 @@ pub(super) fn py_matmul(a: &PyTensor, b: &PyTensor, transpose_b: bool) -> PyResu
     Ok(PyTensor {
         inner: matmul(&ctx, &a.inner, &b.inner, transpose_b).map_err(compute_err)?,
     })
+}
+
+#[pyfunction]
+#[pyo3(signature = (a, b, transpose_b=false, bias=None, epilogue="none", device="cpu"))]
+pub(super) fn py_matmul_epilogue(
+    a: &PyTensor,
+    b: &PyTensor,
+    transpose_b: bool,
+    bias: Option<&PyTensor>,
+    epilogue: &str,
+    device: &str,
+) -> PyResult<PyTensor> {
+    let epi = match epilogue.trim().to_ascii_lowercase().as_str() {
+        "" | "none" | "default" => MatmulEpilogue::None,
+        "relu" => MatmulEpilogue::Relu,
+        "gelu" => MatmulEpilogue::Gelu,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown matmul epilogue '{other}' (expected 'none', 'relu', or 'gelu')"
+            )));
+        }
+    };
+    let cpu = cpu_ctx()?;
+    let target = ctx_for_device(device)?;
+    if target.device_kind() == synop_opschema::DeviceKind::CPU {
+        let out = matmul_epilogue(
+            &cpu,
+            &a.inner,
+            &b.inner,
+            transpose_b,
+            bias.map(|t| &t.inner),
+            epi,
+        )
+        .map_err(compute_err)?;
+        return Ok(PyTensor { inner: out });
+    }
+    let a_dev = a.inner.to_device(&cpu, &target).map_err(compute_err)?;
+    let b_dev = b.inner.to_device(&cpu, &target).map_err(compute_err)?;
+    let bias_dev = match bias {
+        Some(bv) => Some(bv.inner.to_device(&cpu, &target).map_err(compute_err)?),
+        None => None,
+    };
+    let out_dev = matmul_epilogue(
+        &target,
+        &a_dev,
+        &b_dev,
+        transpose_b,
+        bias_dev.as_ref(),
+        epi,
+    )
+    .map_err(compute_err)?;
+    let out_cpu = out_dev.to_device(&target, &cpu).map_err(compute_err)?;
+    Ok(PyTensor { inner: out_cpu })
 }
 
 #[pyfunction]

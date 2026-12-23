@@ -25,7 +25,7 @@ use synop_graph::{
     optimize_graph_general as rust_optimize_graph_general,
 };
 
-use crate::python::{PyTensor, cpu_ctx};
+use crate::python::PyTensor;
 use crate::python::foundation::PyDType;
 
 use super::{graph_err, parse_act};
@@ -348,9 +348,9 @@ pub struct PyGraphExecutor {
 #[pymethods]
 impl PyGraphExecutor {
     #[staticmethod]
-    #[pyo3(signature = (graph, optimize=true, jit=false))]
-    fn compile(graph: &PyIrGraph, optimize: bool, jit: bool) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+    #[pyo3(signature = (graph, optimize=true, jit=false, device="cpu"))]
+    fn compile(graph: &PyIrGraph, optimize: bool, jit: bool, device: &str) -> PyResult<Self> {
+        let ctx = crate::python::ctx_for_device(device)?;
         let exec = if jit {
             GraphExecutor::compile_jit(ctx, graph.inner.clone(), FusionPolicy::default())
                 .map_err(graph_err)?
@@ -358,6 +358,14 @@ impl PyGraphExecutor {
             GraphExecutor::compile(ctx, graph.inner.clone(), optimize).map_err(graph_err)?
         };
         Ok(Self { inner: exec })
+    }
+
+    fn capture_cuda_graph(&mut self) -> PyResult<()> {
+        self.inner.capture_cuda_graph().map_err(graph_err)
+    }
+
+    fn replay_cuda_graph(&self) -> PyResult<()> {
+        self.inner.replay_cuda_graph().map_err(graph_err)
     }
 
     #[getter]

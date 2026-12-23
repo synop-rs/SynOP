@@ -135,6 +135,46 @@ def matmul(a: Any, b: Any) -> Any:
     return _compute.matmul(_to_raw(a), _to_raw(b))
 
 
+def matmul_epilogue(
+    a: Any,
+    b: Any,
+    transpose_b: bool = False,
+    bias: Any | None = None,
+    epilogue: str = "none",
+    device: str = "cpu",
+) -> Any:
+    """Fused Linear + Bias + Activation (`D = epilogue(A @ op(B) + bias)`).
+
+    Uses hardware cuBLASLt epilogue (`BIAS` / `RELU_BIAS` / `GELU_BIAS`) when
+    `device="cuda"`, or portable CPU fallback; inside a tracked `GradEngine`
+    context, falls back to differentiable tape ops.
+    """
+    if _should_track(a, b) or (bias is not None and _should_track(bias)):
+        if transpose_b:
+            raise ValueError(
+                "functional.matmul_epilogue with transpose_b=True is only supported in inference/untracked mode"
+            )
+        y = matmul(a, b)
+        if bias is not None:
+            y = add(y, bias)
+        epi = epilogue.strip().lower()
+        if epi in ("", "none", "default"):
+            return y
+        if epi == "relu":
+            return relu(y)
+        if epi == "gelu":
+            return gelu(y)
+        raise ValueError(f"unknown matmul epilogue '{epilogue}'")
+    return _compute.matmul_epilogue(
+        _to_raw(a),
+        _to_raw(b),
+        transpose_b,
+        _to_raw(bias) if bias is not None else None,
+        epilogue,
+        device,
+    )
+
+
 def softmax(x: Any) -> Any:
     if _should_track(x):
         eng = get_active_engine()
@@ -191,6 +231,7 @@ __all__ = [
     "mul",
     "div",
     "matmul",
+    "matmul_epilogue",
     "softmax",
     "rmsnorm",
     "cross_entropy",

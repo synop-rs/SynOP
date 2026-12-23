@@ -48,6 +48,46 @@ pub(crate) fn cpu_ctx() -> PyResult<Arc<ComputeContext>> {
     Ok(Arc::clone(CTX.get_or_init(|| created)))
 }
 
+pub(crate) fn cuda_ctx(device_id: u32) -> PyResult<Arc<ComputeContext>> {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    static CUDA_CTXS: OnceLock<Mutex<BTreeMap<u32, Arc<ComputeContext>>>> = OnceLock::new();
+    let cache = CUDA_CTXS.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let mut guard = cache
+        .lock()
+        .map_err(|_| PyRuntimeError::new_err("CUDA context cache mutex poisoned"))?;
+    if let Some(existing) = guard.get(&device_id) {
+        return Ok(Arc::clone(existing));
+    }
+    let dev = synop_hal::CudaDevice::open_device(device_id).map_err(|e| {
+        PyRuntimeError::new_err(format!("CudaDevice::open_device({device_id}) failed: {e:?}"))
+    })?;
+    let created = ComputeContext::cuda(dev, 8 * 1024 * 1024).map_err(|e| {
+        PyRuntimeError::new_err(format!("ComputeContext::cuda({device_id}) failed: {e:?}"))
+    })?;
+    guard.insert(device_id, Arc::clone(&created));
+    Ok(created)
+}
+
+pub(crate) fn ctx_for_device(device: &str) -> PyResult<Arc<ComputeContext>> {
+    let lower = device.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower == "cpu" {
+        return cpu_ctx();
+    }
+    if lower == "cuda" {
+        return cuda_ctx(0);
+    }
+    if let Some(idx_str) = lower.strip_prefix("cuda:") {
+        let idx: u32 = idx_str
+            .parse()
+            .map_err(|_| PyValueError::new_err(format!("invalid CUDA device index '{device}'")))?;
+        return cuda_ctx(idx);
+    }
+    Err(PyValueError::new_err(format!(
+        "unsupported device '{device}' (expected 'cpu', 'cuda', or 'cuda:<index>')"
+    )))
+}
+
 /// Python-facing target compute device (`synop.Device`).
 #[pyclass(name = "Device", frozen)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

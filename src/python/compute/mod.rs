@@ -42,7 +42,8 @@ use backward_optim::{
 use core_ops::{
     py_activation, py_adaptive_avg_pool2d, py_add, py_argmax_dim, py_avg_pool2d, py_batchnorm2d,
     py_cat_dim, py_conv1d, py_conv2d, py_conv3d, py_conv_transpose2d, py_geglu, py_groupnorm,
-    py_layernorm, py_log_softmax, py_matmul, py_max_pool2d, py_mean_dim, py_mul, py_permute_nd,
+    py_layernorm, py_log_softmax, py_matmul, py_matmul_epilogue, py_max_pool2d, py_mean_dim,
+    py_mul, py_permute_nd,
     py_prelu, py_promote_dtypes, py_resolve_flash_attention_version, py_rmsnorm, py_rope,
     py_sdpa, py_softmax, py_sub, py_sum_dim, py_swiglu, py_unary_math,
 };
@@ -145,6 +146,7 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(py_sub, &m)?)?;
     m.add_function(wrap_pyfunction!(py_mul, &m)?)?;
     m.add_function(wrap_pyfunction!(py_matmul, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_matmul_epilogue, &m)?)?;
     m.add_function(wrap_pyfunction!(py_softmax, &m)?)?;
     m.add_function(wrap_pyfunction!(py_log_softmax, &m)?)?;
     m.add_function(wrap_pyfunction!(py_rmsnorm, &m)?)?;
@@ -349,6 +351,7 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
         ("sub", "py_sub"),
         ("mul", "py_mul"),
         ("matmul", "py_matmul"),
+        ("matmul_epilogue", "py_matmul_epilogue"),
         ("softmax", "py_softmax"),
         ("log_softmax", "py_log_softmax"),
         ("rmsnorm", "py_rmsnorm"),
