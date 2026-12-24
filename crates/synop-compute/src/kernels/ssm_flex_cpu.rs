@@ -290,9 +290,25 @@ pub fn cpu_flex_attention_fwd(
     let kd = k.dims();
     let vd = v.dims();
     let (b, h, s_q, d, s_kv, dv) = (qd[0], qd[1], qd[2], qd[3], kd[2], vd[3]);
-    let q_f = q.to_f32_vec(ctx)?;
-    let k_f = k.to_f32_vec(ctx)?;
-    let v_f = v.to_f32_vec(ctx)?;
+    let (q_b, k_b, v_b): (Vec<f32>, Vec<f32>, Vec<f32>);
+    let q_f: &[f32] = if q.dtype() == ScalarDType::F32 {
+        if let Ok(s) = q.as_host_f32() { q_b = Vec::new(); s } else { q_b = q.to_f32_vec(ctx)?; &q_b }
+    } else {
+        q_b = q.to_f32_vec(ctx)?;
+        &q_b
+    };
+    let k_f: &[f32] = if k.dtype() == ScalarDType::F32 {
+        if let Ok(s) = k.as_host_f32() { k_b = Vec::new(); s } else { k_b = k.to_f32_vec(ctx)?; &k_b }
+    } else {
+        k_b = k.to_f32_vec(ctx)?;
+        &k_b
+    };
+    let v_f: &[f32] = if v.dtype() == ScalarDType::F32 {
+        if let Ok(s) = v.as_host_f32() { v_b = Vec::new(); s } else { v_b = v.to_f32_vec(ctx)?; &v_b }
+    } else {
+        v_b = v.to_f32_vec(ctx)?;
+        &v_b
+    };
     let slopes = match alibi_slopes { Some(x) => Some(x.to_f32_vec(ctx)?), None => None };
     let docs = match doc_ids { Some(x) => Some(x.to_vec::<i32>(ctx)?), None => None };
     let bmask = match block_mask { Some(x) => Some(x.to_vec::<u8>(ctx)?), None => None };
@@ -302,81 +318,70 @@ pub fn cpu_flex_attention_fwd(
     let is_win = matches!(score_mod, FlexScoreMod::SlidingWindow | FlexScoreMod::SlidingWindowSoftcap);
     let is_cap = matches!(score_mod, FlexScoreMod::Softcap | FlexScoreMod::CausalSoftcap | FlexScoreMod::SlidingWindowSoftcap);
 
-    let mut out = vec![0.0f32; b * h * s_q * dv];
-    let total_bh = b * h;
-    let bh_stride = s_q * dv;
-    let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(total_bh.max(1));
-    let chunk_bh = total_bh.div_ceil(n_threads);
-    std::thread::scope(|scope| {
-        for (tid, out_chunk) in out.chunks_mut(chunk_bh * bh_stride).enumerate() {
-            let bh_start = tid * chunk_bh;
-            let q_ref = &q_f;
-            let k_ref = &k_f;
-            let v_ref = &v_f;
-            let slopes_ref = &slopes;
-            let docs_ref = &docs;
-            let bmask_ref = &bmask;
-            scope.spawn(move || {
-                let mut scores = vec![f32::NEG_INFINITY; s_kv];
-                let count = out_chunk.len() / bh_stride;
-                for local_bh in 0..count {
-                    let bh = bh_start + local_bh;
-                    let bi = bh / h;
-                    let hi = bh % h;
-                    let slope = slopes_ref.as_ref().map_or(0.0, |s| s[hi]);
-                    for qi in 0..s_q {
-                        let valid_end = if is_causal { (qi + 1).min(s_kv) } else { s_kv };
-                        let valid_beg = if is_win && qi >= window_size { qi - window_size + 1 } else { 0 };
-                        let q_doc = docs_ref.as_ref().map_or(0, |dd| dd[bi * s_kv + qi]);
-                        scores.fill(f32::NEG_INFINITY);
-                        let mut max_s = f32::NEG_INFINITY;
-                        let q_slice = &q_ref[(bh * s_q + qi) * d..(bh * s_q + qi + 1) * d];
-                        for ki in valid_beg..valid_end {
-                            if let Some(bm) = bmask_ref {
-                                if bm[(qi / 64) * n_kb + (ki / 32)] == 0 { continue; }
-                            }
-                            if score_mod == FlexScoreMod::DocumentMask {
-                                if let Some(dd) = docs_ref {
-                                    if dd[bi * s_kv + ki] != q_doc { continue; }
-                                }
-                            }
-                            let k_slice = &k_ref[(bh * s_kv + ki) * d..(bh * s_kv + ki + 1) * d];
-                            let dot: f32 = q_slice.iter().zip(k_slice.iter()).map(|(&a, &b)| a * b).sum();
-                            let mut sc = dot * scale;
-                            if score_mod == FlexScoreMod::Alibi {
-                                sc += slope * ((ki as isize - qi as isize) as f32);
-                            }
-                            if is_cap {
-                                sc = softcap * (sc / softcap).tanh();
-                            }
-                            scores[ki] = sc;
-                            if sc > max_s { max_s = sc; }
-                        }
-                        let mut sum_e = 0.0f32;
-                        for s in &mut scores[valid_beg..valid_end] {
-                            if s.is_finite() {
-                                *s = (*s - max_s).exp();
-                                sum_e += *s;
-                            } else {
-                                *s = 0.0;
-                            }
-                        }
-                        let inv = if sum_e > 0.0 { 1.0 / sum_e } else { 0.0 };
-                        let out_row = &mut out_chunk[(local_bh * s_q + qi) * dv..(local_bh * s_q + qi + 1) * dv];
-                        for ki in valid_beg..valid_end {
-                            let w = scores[ki] * inv;
-                            if w != 0.0 {
-                                let v_slice = &v_ref[(bh * s_kv + ki) * dv..(bh * s_kv + ki + 1) * dv];
-                                for (dst, &vv) in out_row.iter_mut().zip(v_slice.iter()) {
-                                    *dst += w * vv;
-                                }
-                            }
-                        }
+    let mut out_t = DenseTensor::allocate(ctx, &[b as i64, h as i64, s_q as i64, dv as i64], ScalarDType::F32)?;
+    let out_s = out_t.as_host_f32_mut()?;
+    let slopes_ref = &slopes;
+    let docs_ref = &docs;
+    let bmask_ref = &bmask;
+    crate::kernels::cpu_pool::cpu_parallel_rows_mut(out_s, dv, 16, |row_global0, out_chunk| {
+        let mut scores = vec![f32::NEG_INFINITY; s_kv];
+        let n_rows = out_chunk.len() / dv;
+        for local in 0..n_rows {
+            let row_g = row_global0 + local;
+            let bh = row_g / s_q;
+            let qi = row_g - bh * s_q;
+            let bi = bh / h;
+            let hi = bh % h;
+            let slope = slopes_ref.as_ref().map_or(0.0, |s| s[hi]);
+            let valid_end = if is_causal { (qi + 1).min(s_kv) } else { s_kv };
+            let valid_beg = if is_win && qi >= window_size { qi - window_size + 1 } else { 0 };
+            let q_doc = docs_ref.as_ref().map_or(0, |dd| dd[bi * s_kv + qi]);
+            scores[valid_beg..valid_end].fill(f32::NEG_INFINITY);
+            let mut max_s = f32::NEG_INFINITY;
+            let q_slice = &q_f[(bh * s_q + qi) * d..(bh * s_q + qi + 1) * d];
+            for ki in valid_beg..valid_end {
+                if let Some(bm) = bmask_ref {
+                    if bm[(qi / 64) * n_kb + (ki / 32)] == 0 { continue; }
+                }
+                if score_mod == FlexScoreMod::DocumentMask {
+                    if let Some(dd) = docs_ref {
+                        if dd[bi * s_kv + ki] != q_doc { continue; }
                     }
                 }
-            });
+                let k_slice = &k_f[(bh * s_kv + ki) * d..(bh * s_kv + ki + 1) * d];
+                let dot: f32 = q_slice.iter().zip(k_slice.iter()).map(|(&a, &b)| a * b).sum();
+                let mut sc = dot * scale;
+                if score_mod == FlexScoreMod::Alibi {
+                    sc += slope * ((ki as isize - qi as isize) as f32);
+                }
+                if is_cap {
+                    sc = softcap * (sc / softcap).tanh();
+                }
+                scores[ki] = sc;
+                if sc > max_s { max_s = sc; }
+            }
+            let mut sum_e = 0.0f32;
+            for s in &mut scores[valid_beg..valid_end] {
+                if s.is_finite() {
+                    *s = (*s - max_s).exp();
+                    sum_e += *s;
+                } else {
+                    *s = 0.0;
+                }
+            }
+            let inv = if sum_e > 0.0 { 1.0 / sum_e } else { 0.0 };
+            let out_row = &mut out_chunk[local * dv..(local + 1) * dv];
+            out_row.fill(0.0);
+            for ki in valid_beg..valid_end {
+                let w = scores[ki] * inv;
+                if w != 0.0 {
+                    let v_slice = &v_f[(bh * s_kv + ki) * dv..(bh * s_kv + ki + 1) * dv];
+                    for (dst, &vv) in out_row.iter_mut().zip(v_slice.iter()) {
+                        *dst += w * vv;
+                    }
+                }
+            }
         }
     });
-    let out_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, s_q as i64, dv as i64], &out)?;
     if q.dtype() == ScalarDType::F32 { Ok(out_t) } else { out_t.cast(ctx, q.dtype()) }
 }

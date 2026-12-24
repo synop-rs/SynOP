@@ -376,7 +376,7 @@ pub fn cuda_flash_sdpa_f32_strided(
             let o_part = DenseTensor::allocate(
                 ctx,
                 &[(bh_total * num_splits * s_q * d) as i64],
-                ScalarDType::F32,
+                io_dtype,
             )?;
             let lse_part = DenseTensor::allocate(
                 ctx,

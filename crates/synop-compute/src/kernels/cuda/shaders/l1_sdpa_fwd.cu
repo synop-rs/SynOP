@@ -573,15 +573,15 @@ __device__ void synop_fa2_mma_bf16_impl(
     const float LN2 = 0.6931471805599453f;
     if (SPLIT_KV) {
         unsigned long long sp = (unsigned long long)blockIdx.z;
-        float* op_head = O_part + (bh * num_splits + sp) * s_q * d_stride;
+        unsigned short* op_head = ((unsigned short*)O_part) + (bh * num_splits + sp) * s_q * d_stride;
         float* lp_head = LSE + (bh * num_splits + sp) * s_q;
         if (row0 < s_q) {
-            float* out0 = op_head + row0 * d_stride;
+            unsigned short* out0 = op_head + row0 * d_stride;
             #pragma unroll
             for (int dt = 0; dt < D_TILES; ++dt) {
                 int c = dt * 8 + t_in_g * 2;
                 if (EXACT_D || c < actual_d_i) {
-                    *(float2*)(out0 + c) = make_float2(o_acc[dt][0] * inv_l0, o_acc[dt][1] * inv_l0);
+                    *(unsigned int*)(out0 + c) = synop_pack_half2_t<IS_F16>(o_acc[dt][0] * inv_l0, o_acc[dt][1] * inv_l0);
                 }
             }
             if (t_in_g == 0) {
@@ -589,12 +589,12 @@ __device__ void synop_fa2_mma_bf16_impl(
             }
         }
         if (row1 < s_q) {
-            float* out1 = op_head + row1 * d_stride;
+            unsigned short* out1 = op_head + row1 * d_stride;
             #pragma unroll
             for (int dt = 0; dt < D_TILES; ++dt) {
                 int c = dt * 8 + t_in_g * 2;
                 if (EXACT_D || c < actual_d_i) {
-                    *(float2*)(out1 + c) = make_float2(o_acc[dt][2] * inv_l1, o_acc[dt][3] * inv_l1);
+                    *(unsigned int*)(out1 + c) = synop_pack_half2_t<IS_F16>(o_acc[dt][2] * inv_l1, o_acc[dt][3] * inv_l1);
                 }
             }
             if (t_in_g == 0) {
@@ -753,9 +753,13 @@ __global__ void synop_fa2_splitkv_combine_fwd(
         float lv = LSE_part[(bh * num_splits + sp) * s_q + r];
         float w = (lv > -1.0e30f) ? __expf(lv - max_lse) : 0.0f;
         sum_w += w;
-        float2 ov = *(const float2*)(O_part + ((bh * num_splits + sp) * s_q + r) * d + c);
-        acc0 = fmaf(w, ov.x, acc0);
-        acc1 = fmaf(w, ov.y, acc1);
+        unsigned int raw = *(const unsigned int*)(((const unsigned short*)O_part) + ((bh * num_splits + sp) * s_q + r) * d + c);
+        unsigned short h0 = (unsigned short)(raw & 0xFFFFu);
+        unsigned short h1 = (unsigned short)(raw >> 16);
+        float ox = is_f16 ? synop_f16_to_f32(h0) : synop_bf16_to_f32(h0);
+        float oy = is_f16 ? synop_f16_to_f32(h1) : synop_bf16_to_f32(h1);
+        acc0 = fmaf(w, ox, acc0);
+        acc1 = fmaf(w, oy, acc1);
     }
     float inv_w = (sum_w > 0.0f) ? (1.0f / sum_w) : 0.0f;
     unsigned int packed = is_f16

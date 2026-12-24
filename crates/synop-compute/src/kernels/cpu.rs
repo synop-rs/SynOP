@@ -316,7 +316,8 @@ pub fn cpu_flash_sdpa_f32_strided(
         let q_blocks = s_q.div_ceil(block_q);
         let total_heads = b * h_q;
         let total_kv_heads = b * h_kv;
-        let pretranspose_k = s_kv > 256 && q_blocks >= 4;
+        // Cap pre-transposed K^T pool to <= 1 MiB to avoid multi-MB RAM spikes on large KV banks (e.g. SAM memory).
+        let pretranspose_k = s_kv > 256 && q_blocks >= 4 && (total_kv_heads * s_kv * d * 4) <= 1024 * 1024;
 
         let mut k_t_all = if pretranspose_k {
             let kt_head_len = d * s_kv;
