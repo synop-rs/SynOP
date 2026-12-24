@@ -11,6 +11,8 @@ pub mod backend;
 pub mod dlm_and_device_ops;
 pub mod domains;
 pub mod dtype_ops;
+pub mod fft_ops;
+pub mod sparse_ops;
 pub mod flash_attn_port;
 pub mod frontier_ops;
 pub mod kernels;
@@ -34,7 +36,7 @@ pub use domains::{
     cmvn_normalize, compute_deltas, cyclic_shift_2d, cyclic_shift_2d_tensor, dct_ii_matrix,
     flip_nchw_tensor, gaussian_3d_project_splats, gaussian_splat_rasterize_bwd,
     gaussian_splat_rasterize_bwd_tensor, gaussian_splat_rasterize_fwd, giou_loss_boxes,
-    grid_sample_2d, griffin_lim, hash_grid_encode_bwd, hash_grid_encode_fwd, istft_batch, istft_ex,
+    grid_sample_2d, grid_sample_2d_bwd, griffin_lim, hash_grid_encode_bwd, hash_grid_encode_fwd, istft_batch, istft_ex,
     mel_filterbank_ex, mfcc, mu_law_decode, mu_law_encode, nerf_volume_render_bwd,
     nerf_volume_render_bwd_tensor, nerf_volume_render_fwd, nerf_volume_render_fwd_tensor, nms_2d,
     normalize_nchw_tensor, parallel_for_ctx, parallel_for_range, pitch_shift_waveform, preemphasis,
@@ -55,6 +57,11 @@ pub use dlm_and_device_ops::{
     partial_rope_fwd, row_sigmoid_scale_fwd, BlockDiffMaskTag,
 };
 pub use dtype_ops::promote_dtypes;
+pub use fft_ops::{
+    fft_1d_bwd, fft_1d_tensor, fft_2d_tensor, irfft_1d_bwd, irfft_1d_tensor, irfft_2d_tensor,
+    rfft_1d_bwd, rfft_1d_tensor, rfft_2d_tensor,
+};
+pub use sparse_ops::{coo_spmm, csr_spmm};
 pub use kernels::dtype_cuda::{
     cuda_fp8_gemm_f32_native, cuda_fp8_tensorcore_gemm_raw, cuda_fp8_tensorcore_linear_f32,
     cuda_nvfp4_tensorcore_gemm_raw, cuda_quant_matmul_f32_native,
@@ -129,9 +136,10 @@ pub use rng::{
     sample_gumbel_max_logits, sample_logit_normal_timesteps, sample_lossless_residual_f64,
 };
 pub use tensor_core_ops::{
-    argmax_dim, binary_broadcast, binary_broadcast_bwd, cat_dim, cmp_broadcast, cumsum_dim,
+    argmax_dim, argmin_dim, binary_broadcast, binary_broadcast_bwd, cat_dim, cmp_broadcast, cumsum_dim,
     flip, gather_dim, index_select, index_select_bwd, logsumexp_dim, logsumexp_dim_bwd, masked_fill,
-    max_min_dim, max_min_dim_bwd, mean_dim, pad_nd, permute_nd, roll, scatter_add_dim, slice_dim, slice_dim_bwd,
+    max_min_dim, max_min_dim_bwd, mean_dim, pad_nd, permute_nd, prod_dim, repeat_nd, roll, scalar_op,
+    scatter_add_dim, slice_dim, slice_dim_bwd, sort_dim,
     stack_dim, sum_dim, sum_mean_dim_bwd, topk_dim, tril_triu, unary_math, unary_math_bwd,
     unbroadcast_grad, var_dim, var_dim_bwd, where_select, where_select_bwd,
 };

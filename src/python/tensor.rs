@@ -27,7 +27,7 @@ use synop_tensor::{
 };
 
 use super::foundation::PyDType;
-use super::{cpu_ctx, PyTensor};
+use super::{cpu_ctx, ctx_for_tensor, PyTensor};
 
 fn tensor_err(e: TensorError) -> PyErr {
     match e {
@@ -54,7 +54,11 @@ fn from_l2(t: L2Tensor) -> PyTensor {
 
 #[pyfunction]
 fn einsum(equation: &str, operands: Vec<PyRef<'_, PyTensor>>) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = if let Some(first) = operands.first() {
+        ctx_for_tensor(&first.inner)?
+    } else {
+        cpu_ctx()?
+    };
     let owned: Vec<L2Tensor> = operands.iter().map(|t| to_l2(t)).collect();
     let refs: Vec<&L2Tensor> = owned.iter().collect();
     let out = rust_einsum(&ctx, equation, &refs).map_err(tensor_err)?;
@@ -68,7 +72,7 @@ fn einsum(equation: &str, operands: Vec<PyRef<'_, PyTensor>>) -> PyResult<PyTens
 #[pyfunction]
 #[pyo3(signature = (a, upper=false))]
 fn cholesky(a: &PyTensor, upper: bool) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let out = eng.cholesky(&ctx, &to_l2(a), upper).map_err(tensor_err)?;
     Ok(from_l2(out))
@@ -76,7 +80,7 @@ fn cholesky(a: &PyTensor, upper: bool) -> PyResult<PyTensor> {
 
 #[pyfunction]
 fn lu(a: &PyTensor) -> PyResult<(Vec<usize>, PyTensor, PyTensor, f64)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let res = eng.lu(&ctx, &to_l2(a)).map_err(tensor_err)?;
     Ok((res.p, from_l2(res.l), from_l2(res.u), res.sign))
@@ -85,7 +89,7 @@ fn lu(a: &PyTensor) -> PyResult<(Vec<usize>, PyTensor, PyTensor, f64)> {
 #[pyfunction]
 #[pyo3(signature = (a, full_matrices=false))]
 fn qr(a: &PyTensor, full_matrices: bool) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let res = eng.qr(&ctx, &to_l2(a), full_matrices).map_err(tensor_err)?;
     Ok((from_l2(res.q), from_l2(res.r)))
@@ -93,7 +97,7 @@ fn qr(a: &PyTensor, full_matrices: bool) -> PyResult<(PyTensor, PyTensor)> {
 
 #[pyfunction]
 fn eigh(a: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let res = eng.eigh(&ctx, &to_l2(a)).map_err(tensor_err)?;
     Ok((from_l2(res.eigenvalues), from_l2(res.eigenvectors)))
@@ -102,7 +106,7 @@ fn eigh(a: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
 #[pyfunction]
 #[pyo3(signature = (a, full_matrices=false))]
 fn svd(a: &PyTensor, full_matrices: bool) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let res = eng.svd(&ctx, &to_l2(a), full_matrices).map_err(tensor_err)?;
     Ok((from_l2(res.u), from_l2(res.s), from_l2(res.vt)))
@@ -110,7 +114,7 @@ fn svd(a: &PyTensor, full_matrices: bool) -> PyResult<(PyTensor, PyTensor, PyTen
 
 #[pyfunction]
 fn solve(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let out = eng.solve(&ctx, &to_l2(a), &to_l2(b)).map_err(tensor_err)?;
     Ok(from_l2(out))
@@ -124,7 +128,7 @@ fn triangular_solve(
     upper: bool,
     unit_diagonal: bool,
 ) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let out = eng
         .triangular_solve(&ctx, &to_l2(a), &to_l2(b), upper, unit_diagonal)
@@ -134,7 +138,7 @@ fn triangular_solve(
 
 #[pyfunction]
 fn inv(a: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let out = eng.inv(&ctx, &to_l2(a)).map_err(tensor_err)?;
     Ok(from_l2(out))
@@ -143,7 +147,7 @@ fn inv(a: &PyTensor) -> PyResult<PyTensor> {
 #[pyfunction]
 #[pyo3(signature = (a, rcond=1e-6))]
 fn pinv(a: &PyTensor, rcond: f64) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let out = eng.pinv(&ctx, &to_l2(a), rcond).map_err(tensor_err)?;
     Ok(from_l2(out))
@@ -151,14 +155,14 @@ fn pinv(a: &PyTensor, rcond: f64) -> PyResult<PyTensor> {
 
 #[pyfunction]
 fn det(a: &PyTensor) -> PyResult<f64> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     eng.det(&ctx, &to_l2(a)).map_err(tensor_err)
 }
 
 #[pyfunction]
 fn slogdet(a: &PyTensor) -> PyResult<(f64, f64)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     eng.slogdet(&ctx, &to_l2(a)).map_err(tensor_err)
 }
@@ -166,28 +170,28 @@ fn slogdet(a: &PyTensor) -> PyResult<(f64, f64)> {
 #[pyfunction]
 #[pyo3(signature = (a, ord=None))]
 fn matrix_norm(a: &PyTensor, ord: Option<f64>) -> PyResult<f64> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     eng.matrix_norm(&ctx, &to_l2(a), ord).map_err(tensor_err)
 }
 
 #[pyfunction]
 fn nuclear_norm(a: &PyTensor) -> PyResult<f64> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     eng.nuclear_norm(&ctx, &to_l2(a)).map_err(tensor_err)
 }
 
 #[pyfunction]
 fn cond(a: &PyTensor) -> PyResult<f64> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     eng.cond(&ctx, &to_l2(a)).map_err(tensor_err)
 }
 
 #[pyfunction]
 fn matrix_exp(a: &PyTensor) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let out = eng.matrix_exp(&ctx, &to_l2(a)).map_err(tensor_err)?;
     Ok(from_l2(out))
@@ -196,7 +200,7 @@ fn matrix_exp(a: &PyTensor) -> PyResult<PyTensor> {
 #[pyfunction]
 #[pyo3(signature = (a, eps=1e-12))]
 fn matrix_sqrt_spd(a: &PyTensor, eps: f64) -> PyResult<(PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let eng = ExactDecompositionEngine::new();
     let (s, is) = eng.matrix_sqrt_spd(&ctx, &to_l2(a), eps).map_err(tensor_err)?;
     Ok((from_l2(s), from_l2(is)))
@@ -205,7 +209,7 @@ fn matrix_sqrt_spd(a: &PyTensor, eps: f64) -> PyResult<(PyTensor, PyTensor)> {
 #[pyfunction]
 #[pyo3(signature = (g, steps=5, eps=1e-7))]
 fn newton_schulz_orthogonalize(g: &PyTensor, steps: usize, eps: f64) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&g.inner)?;
     let out = ExactDecompositionEngine::newton_schulz_orthogonalize_tensor(
         &ctx,
         &to_l2(g),
@@ -229,7 +233,7 @@ fn solve_cg(
     rtol: f64,
     atol: f64,
 ) -> PyResult<(PyTensor, u32, f64)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let op = DenseLinearOperator::new(to_l2(a), true, true).map_err(tensor_err)?;
     let solver = KrylovIterativeSolver::new(max_iters, rtol, atol);
     let (x, iters, rel_res) = solver
@@ -247,7 +251,7 @@ fn solve_gmres(
     max_iters: u32,
     rtol: f64,
 ) -> PyResult<(PyTensor, u32, f64)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let op = DenseLinearOperator::new(to_l2(a), false, false).map_err(tensor_err)?;
     let solver = KrylovIterativeSolver::for_deq_gmres(restart_m, max_iters, rtol);
     let (x, iters, rel_res) = solver
@@ -265,7 +269,7 @@ fn randomized_svd(
     power_iterations: usize,
     seed: u64,
 ) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let op = DenseLinearOperator::new(to_l2(a), false, false).map_err(tensor_err)?;
     let eng = RandomizedSpectralEngine::new(oversampling, power_iterations, seed);
     let res = eng
@@ -277,7 +281,7 @@ fn randomized_svd(
 #[pyfunction]
 #[pyo3(signature = (a, num_samples=64, seed=42))]
 fn hutchinson_trace(a: &PyTensor, num_samples: usize, seed: u64) -> PyResult<f64> {
-    let ctx = cpu_ctx()?;
+    let ctx = ctx_for_tensor(&a.inner)?;
     let op = DenseLinearOperator::new(to_l2(a), false, false).map_err(tensor_err)?;
     let eng = RandomizedSpectralEngine::new(8, 2, seed);
     eng.hutchinson_trace(&ctx, &op, num_samples)

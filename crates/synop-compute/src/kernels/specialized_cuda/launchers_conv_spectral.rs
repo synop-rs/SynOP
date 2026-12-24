@@ -6,6 +6,7 @@ use crate::kernels::cuda::cuda_zero_f32;
 use crate::kernels::universal_cuda::cuda_bias_bwd_f32;
 use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
 
+use super::conv_bwd_gemm::{cuda_conv3d_bwd_fast, cuda_conv_transpose2d_bwd_fast};
 use super::conv_implicit_gemm::{cuda_conv3d_fwd_fast, cuda_conv_transpose2d_fwd_fast};
 use super::cuda_src::compile_s_fn;
 
@@ -37,6 +38,12 @@ pub fn cuda_conv3d_bwd_f32(
     let xd = x.dims();
     let wd = w.dims();
     let od = dy.dims();
+    let col_bytes = (xd[0] * od[2] * od[3] * od[4])
+        .saturating_mul(xd[1] * wd[2] * wd[3] * wd[4])
+        .saturating_mul(4);
+    if col_bytes <= 512 * 1024 * 1024 {
+        return cuda_conv3d_bwd_fast(ctx, dy, x, w, stride, padding, dx, dw, dbias);
+    }
     let scalars = [
         xd[0] as u64, xd[1] as u64, xd[2] as u64, xd[3] as u64, xd[4] as u64,
         wd[0] as u64, wd[2] as u64, wd[3] as u64, wd[4] as u64,
@@ -88,6 +95,12 @@ pub fn cuda_conv_transpose2d_bwd_f32(
     let xd = x.dims();
     let wd = w.dims();
     let od = dy.dims();
+    let col_bytes = (xd[0] * xd[2] * xd[3])
+        .saturating_mul(wd[1] * wd[2] * wd[3])
+        .saturating_mul(4);
+    if col_bytes <= 512 * 1024 * 1024 {
+        return cuda_conv_transpose2d_bwd_fast(ctx, dy, x, w, stride, padding, dx, dw, dbias);
+    }
     let scalars = [
         xd[0] as u64, xd[1] as u64, xd[2] as u64, xd[3] as u64,
         wd[1] as u64, wd[2] as u64, wd[3] as u64,

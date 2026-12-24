@@ -247,6 +247,144 @@ __global__ void synop_grid_sample_2d_f32(
     out[idx] = wy0 * (wx0 * v00 + wx1 * v01) + wy1 * (wx0 * v10 + wx1 * v11);
 }
 
+__device__ __forceinline__ int synop_map_coord(int c, int size, int pad_mode) {
+    if (pad_mode == 0) {
+        return (c >= 0 && c < size) ? c : -1;
+    } else if (pad_mode == 1) {
+        return (c < 0) ? 0 : ((c >= size) ? (size - 1) : c);
+    } else {
+        int r = (int)floorf(synop_reflect_coord((float)c, 0.0f, (float)(size - 1)) + 0.5f);
+        if (r < 0) r = 0; if (r >= size) r = size - 1;
+        return r;
+    }
+}
+
+// 3b. GridSample 2D Backward (exact bilinear/nearest d_input + d_grid)
+// Grid: one thread per (b, oh, ow) spatial position, looping over channels c -> zero atomics on d_grid!
+__global__ void synop_grid_sample_2d_bwd_f32(
+    const float* __restrict__ grad_out,
+    const float* __restrict__ input,
+    const float* __restrict__ grid,
+    float* __restrict__ d_input,
+    float* __restrict__ d_grid,
+    unsigned long long n_batch,
+    unsigned long long channels,
+    unsigned long long in_h,
+    unsigned long long in_w,
+    unsigned long long out_h,
+    unsigned long long out_w,
+    unsigned long long nearest_u64,
+    unsigned long long pad_mode_u64,
+    unsigned long long align_corners_u64
+) {
+    unsigned long long sp_idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long total_sp = n_batch * out_h * out_w;
+    if (sp_idx >= total_sp) return;
+
+    int nearest = (int)nearest_u64;
+    int pad_mode = (int)pad_mode_u64;
+    int align_corners = (int)align_corners_u64;
+    int ih = (int)in_h;
+    int iw = (int)in_w;
+
+    unsigned long long ow = sp_idx % out_w;
+    unsigned long long tmp = sp_idx / out_w;
+    unsigned long long oh = tmp % out_h;
+    unsigned long long b = tmp / out_h;
+
+    unsigned long long g_off = sp_idx * 2ULL;
+    float gx = grid[g_off];
+    float gy = grid[g_off + 1ULL];
+
+    float ix, iy, gix_mult, giy_mult;
+    if (align_corners) {
+        gix_mult = 0.5f * (float)(in_w - 1ULL);
+        giy_mult = 0.5f * (float)(in_h - 1ULL);
+        ix = (gx + 1.0f) * gix_mult;
+        iy = (gy + 1.0f) * giy_mult;
+    } else {
+        gix_mult = 0.5f * (float)in_w;
+        giy_mult = 0.5f * (float)in_h;
+        ix = ((gx + 1.0f) * (float)in_w - 1.0f) * 0.5f;
+        iy = ((gy + 1.0f) * (float)in_h - 1.0f) * 0.5f;
+    }
+
+    if (nearest) {
+        int x0 = synop_map_coord((int)nearbyintf(ix), iw, pad_mode);
+        int y0 = synop_map_coord((int)nearbyintf(iy), ih, pad_mode);
+        if (x0 >= 0 && y0 >= 0) {
+            unsigned long long in_off = (unsigned long long)y0 * in_w + (unsigned long long)x0;
+            unsigned long long out_off = oh * out_w + ow;
+            for (unsigned long long c = 0ULL; c < channels; ++c) {
+                float go = grad_out[((b * channels + c) * out_h * out_w) + out_off];
+                atomicAdd(d_input + ((b * channels + c) * in_h * in_w) + in_off, go);
+            }
+        }
+        d_grid[g_off] = 0.0f;
+        d_grid[g_off + 1ULL] = 0.0f;
+        return;
+    }
+
+    int x0 = (int)floorf(ix);
+    int y0 = (int)floorf(iy);
+    int x1 = x0 + 1;
+    int y1 = y0 + 1;
+    float wx1 = ix - (float)x0;
+    float wy1 = iy - (float)y0;
+    float wx0 = 1.0f - wx1;
+    float wy0 = 1.0f - wy1;
+
+    int mx0 = synop_map_coord(x0, iw, pad_mode);
+    int mx1 = synop_map_coord(x1, iw, pad_mode);
+    int my0 = synop_map_coord(y0, ih, pad_mode);
+    int my1 = synop_map_coord(y1, ih, pad_mode);
+
+    float w00 = wy0 * wx0;
+    float w01 = wy0 * wx1;
+    float w10 = wy1 * wx0;
+    float w11 = wy1 * wx1;
+
+    float gix = 0.0f;
+    float giy = 0.0f;
+    unsigned long long out_off = oh * out_w + ow;
+    unsigned long long plane_in_sz = in_h * in_w;
+    unsigned long long plane_out_sz = out_h * out_w;
+
+    for (unsigned long long c = 0ULL; c < channels; ++c) {
+        unsigned long long bc = b * channels + c;
+        float go = grad_out[bc * plane_out_sz + out_off];
+        const float* in_p = input + bc * plane_in_sz;
+        float* din_p = d_input + bc * plane_in_sz;
+
+        float v00 = 0.0f, v01 = 0.0f, v10 = 0.0f, v11 = 0.0f;
+        if (my0 >= 0 && mx0 >= 0) {
+            unsigned long long o = (unsigned long long)my0 * in_w + (unsigned long long)mx0;
+            v00 = in_p[o];
+            atomicAdd(din_p + o, go * w00);
+        }
+        if (my0 >= 0 && mx1 >= 0) {
+            unsigned long long o = (unsigned long long)my0 * in_w + (unsigned long long)mx1;
+            v01 = in_p[o];
+            atomicAdd(din_p + o, go * w01);
+        }
+        if (my1 >= 0 && mx0 >= 0) {
+            unsigned long long o = (unsigned long long)my1 * in_w + (unsigned long long)mx0;
+            v10 = in_p[o];
+            atomicAdd(din_p + o, go * w10);
+        }
+        if (my1 >= 0 && mx1 >= 0) {
+            unsigned long long o = (unsigned long long)my1 * in_w + (unsigned long long)mx1;
+            v11 = in_p[o];
+            atomicAdd(din_p + o, go * w11);
+        }
+        gix += go * (wy0 * (v01 - v00) + wy1 * (v11 - v10));
+        giy += go * (wx0 * (v10 - v00) + wx1 * (v11 - v01));
+    }
+
+    d_grid[g_off] = gix * gix_mult;
+    d_grid[g_off + 1ULL] = giy * giy_mult;
+}
+
 // 4. 3D Gaussian Splatting Front-to-Back Alpha-Compositing Rasterizer Forward on GPU VRAM
 __global__ void synop_gaussian_splat_rasterize_fwd_f32(
     const float* __restrict__ means2d,   // [N, 2]

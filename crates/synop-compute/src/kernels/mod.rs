@@ -5,6 +5,8 @@ pub mod cpu;
 pub mod cuda;
 pub mod cuda_common;
 pub mod dtype_cuda;
+pub mod fft_cuda;
+pub mod sparse_cuda;
 #[forbid(unsafe_code)]
 pub mod optim_cpu;
 pub mod optim_cuda;

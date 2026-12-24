@@ -8,6 +8,7 @@ mod compute;
 mod diagnostics;
 mod dist;
 mod dlpack;
+mod fft;
 mod foundation;
 mod framework;
 mod graph;
@@ -19,6 +20,7 @@ mod nn;
 mod rl;
 mod rl_trainers;
 mod serve;
+mod sparse;
 mod tensor;
 mod three_d;
 mod translate;
@@ -29,7 +31,7 @@ use std::sync::{Arc, OnceLock};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
-use synop_compute::ops::{add as compute_add, matmul as compute_matmul, softmax as compute_softmax};
+use synop_compute::ops::{add as compute_add, softmax as compute_softmax};
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dtype::ScalarDType;
 use synop_opschema::{CoreOpTableView, SCHEMA_ABI_VERSION};
@@ -706,7 +708,7 @@ impl PyTensor {
     #[pyo3(signature = (other, transpose_b=false))]
     fn matmul(&self, other: &Self, transpose_b: bool) -> PyResult<Self> {
         let ctx = ctx_for_tensor(&self.inner)?;
-        let out = compute_matmul(&ctx, &self.inner, &other.inner, transpose_b)
+        let out = synop_compute::matmul_ex(&ctx, &self.inner, &other.inner, false, transpose_b)
             .map_err(|e| PyRuntimeError::new_err(format!("matmul: {e:?}")))?;
         Ok(Self { inner: out })
     }
@@ -920,40 +922,138 @@ impl PyTensor {
         Ok(Self { inner: out })
     }
 
-    fn __add__(&self, other: &Self) -> PyResult<Self> {
-        self.add(other)
+    fn __add__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(rhs) = other.extract::<PyRef<'_, Self>>() {
+            return self.add(&rhs);
+        }
+        if let Ok(s) = other.extract::<f32>() {
+            let ctx = ctx_for_tensor(&self.inner)?;
+            let out = synop_compute::scalar_op(&ctx, &self.inner, 0, s)
+                .map_err(|e| PyRuntimeError::new_err(format!("scalar add: {e:?}")))?;
+            return Ok(Self { inner: out });
+        }
+        Err(PyValueError::new_err("Tensor.__add__ expects Tensor or float/int"))
     }
 
-    fn __sub__(&self, other: &Self) -> PyResult<Self> {
-        self.sub(other)
+    fn __radd__(&self, other: f32) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::scalar_op(&ctx, &self.inner, 0, other)
+            .map_err(|e| PyRuntimeError::new_err(format!("scalar radd: {e:?}")))?;
+        Ok(Self { inner: out })
     }
 
-    fn __mul__(&self, other: &Self) -> PyResult<Self> {
-        self.mul(other)
+    fn __sub__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(rhs) = other.extract::<PyRef<'_, Self>>() {
+            return self.sub(&rhs);
+        }
+        if let Ok(s) = other.extract::<f32>() {
+            let ctx = ctx_for_tensor(&self.inner)?;
+            let out = synop_compute::scalar_op(&ctx, &self.inner, 1, s)
+                .map_err(|e| PyRuntimeError::new_err(format!("scalar sub: {e:?}")))?;
+            return Ok(Self { inner: out });
+        }
+        Err(PyValueError::new_err("Tensor.__sub__ expects Tensor or float/int"))
+    }
+
+    fn __rsub__(&self, other: f32) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::scalar_op(&ctx, &self.inner, 2, other)
+            .map_err(|e| PyRuntimeError::new_err(format!("scalar rsub: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn __mul__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(rhs) = other.extract::<PyRef<'_, Self>>() {
+            return self.mul(&rhs);
+        }
+        if let Ok(s) = other.extract::<f32>() {
+            let ctx = ctx_for_tensor(&self.inner)?;
+            let out = synop_compute::scalar_op(&ctx, &self.inner, 3, s)
+                .map_err(|e| PyRuntimeError::new_err(format!("scalar mul: {e:?}")))?;
+            return Ok(Self { inner: out });
+        }
+        Err(PyValueError::new_err("Tensor.__mul__ expects Tensor or float/int"))
+    }
+
+    fn __rmul__(&self, other: f32) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::scalar_op(&ctx, &self.inner, 3, other)
+            .map_err(|e| PyRuntimeError::new_err(format!("scalar rmul: {e:?}")))?;
+        Ok(Self { inner: out })
     }
 
     fn __matmul__(&self, other: &Self) -> PyResult<Self> {
         self.matmul(other, false)
     }
 
-    fn __truediv__(&self, other: &Self) -> PyResult<Self> {
+    fn __truediv__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
         let ctx = ctx_for_tensor(&self.inner)?;
-        if (!self.inner.is_contiguous() || !other.inner.is_contiguous())
-            && self.inner.rank() == other.inner.rank()
-            && self.inner.dims()[..self.inner.rank()] == other.inner.dims()[..other.inner.rank()]
-            && self.inner.dtype() == other.inner.dtype()
-        {
-            let out = synop_compute::strided_binary_op(&ctx, &self.inner, &other.inner, 3)
-                .map_err(|e| PyRuntimeError::new_err(format!("truediv: {e:?}")))?;
+        if let Ok(rhs) = other.extract::<PyRef<'_, Self>>() {
+            if (!self.inner.is_contiguous() || !rhs.inner.is_contiguous())
+                && self.inner.rank() == rhs.inner.rank()
+                && self.inner.dims()[..self.inner.rank()] == rhs.inner.dims()[..rhs.inner.rank()]
+                && self.inner.dtype() == rhs.inner.dtype()
+            {
+                let out = synop_compute::strided_binary_op(&ctx, &self.inner, &rhs.inner, 3)
+                    .map_err(|e| PyRuntimeError::new_err(format!("truediv: {e:?}")))?;
+                return Ok(Self { inner: out });
+            }
+            let out = synop_compute::binary_broadcast(
+                &ctx,
+                &self.inner,
+                &rhs.inner,
+                synop_compute::BinaryBroadcastOp::Div,
+            )
+            .map_err(|e| PyRuntimeError::new_err(format!("truediv: {e:?}")))?;
             return Ok(Self { inner: out });
         }
-        let out = synop_compute::binary_broadcast(
-            &ctx,
-            &self.inner,
-            &other.inner,
-            synop_compute::BinaryBroadcastOp::Div,
-        )
-        .map_err(|e| PyRuntimeError::new_err(format!("truediv: {e:?}")))?;
+        if let Ok(s) = other.extract::<f32>() {
+            let out = synop_compute::scalar_op(&ctx, &self.inner, 4, s)
+                .map_err(|e| PyRuntimeError::new_err(format!("scalar div: {e:?}")))?;
+            return Ok(Self { inner: out });
+        }
+        Err(PyValueError::new_err("Tensor.__truediv__ expects Tensor or float/int"))
+    }
+
+    fn __rtruediv__(&self, other: f32) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::scalar_op(&ctx, &self.inner, 5, other)
+            .map_err(|e| PyRuntimeError::new_err(format!("scalar rdiv: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn __pow__(&self, exponent: f32, modulo: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        if modulo.is_some() {
+            return Err(PyValueError::new_err("Tensor.__pow__ does not support modulo"));
+        }
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::scalar_op(&ctx, &self.inner, 6, exponent)
+            .map_err(|e| PyRuntimeError::new_err(format!("scalar pow: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn __richcmp__(&self, other: &Bound<'_, PyAny>, op: pyo3::basic::CompareOp) -> PyResult<Self> {
+        use pyo3::basic::CompareOp;
+        use synop_compute::tensor_core_ops::CmpOp;
+        let cmp_op = match op {
+            CompareOp::Eq => CmpOp::Eq,
+            CompareOp::Ne => CmpOp::Ne,
+            CompareOp::Lt => CmpOp::Lt,
+            CompareOp::Le => CmpOp::Le,
+            CompareOp::Gt => CmpOp::Gt,
+            CompareOp::Ge => CmpOp::Ge,
+        };
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let rhs_tensor = if let Ok(rhs) = other.extract::<PyRef<'_, Self>>() {
+            rhs.inner.clone()
+        } else if let Ok(s) = other.extract::<f32>() {
+            DenseTensor::from_f32_slice(&ctx, &[1], &[s])
+                .map_err(|e| PyRuntimeError::new_err(format!("cmp scalar: {e:?}")))?
+        } else {
+            return Err(PyValueError::new_err("Tensor comparison expects Tensor or float/int"));
+        };
+        let out = synop_compute::tensor_core_ops::cmp_broadcast(&ctx, &self.inner, &rhs_tensor, cmp_op)
+            .map_err(|e| PyRuntimeError::new_err(format!("cmp_broadcast: {e:?}")))?;
         Ok(Self { inner: out })
     }
 
@@ -961,6 +1061,62 @@ impl PyTensor {
         let ctx = ctx_for_tensor(&self.inner)?;
         let out = synop_compute::unary_math(&ctx, &self.inner, synop_compute::UnaryMathOp::Neg)
             .map_err(|e| PyRuntimeError::new_err(format!("neg: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn exp(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::unary_math(&ctx, &self.inner, synop_compute::UnaryMathOp::Exp)
+            .map_err(|e| PyRuntimeError::new_err(format!("exp: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn log(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::unary_math(&ctx, &self.inner, synop_compute::UnaryMathOp::Log)
+            .map_err(|e| PyRuntimeError::new_err(format!("log: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn sqrt(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::unary_math(&ctx, &self.inner, synop_compute::UnaryMathOp::Sqrt)
+            .map_err(|e| PyRuntimeError::new_err(format!("sqrt: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn abs(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::unary_math(&ctx, &self.inner, synop_compute::UnaryMathOp::Abs)
+            .map_err(|e| PyRuntimeError::new_err(format!("abs: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn sin(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::unary_math(&ctx, &self.inner, synop_compute::UnaryMathOp::Sin)
+            .map_err(|e| PyRuntimeError::new_err(format!("sin: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn cos(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::unary_math(&ctx, &self.inner, synop_compute::UnaryMathOp::Cos)
+            .map_err(|e| PyRuntimeError::new_err(format!("cos: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn tanh(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::activation(&ctx, &self.inner, synop_compute::ActivationOp::Tanh)
+            .map_err(|e| PyRuntimeError::new_err(format!("tanh: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn sigmoid(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::activation(&ctx, &self.inner, synop_compute::ActivationOp::Sigmoid)
+            .map_err(|e| PyRuntimeError::new_err(format!("sigmoid: {e:?}")))?;
         Ok(Self { inner: out })
     }
 
@@ -1052,6 +1208,307 @@ impl PyTensor {
         let ctx = device_ctx(self.inner.device())?;
         let out = synop_compute::tensor_core_ops::argmax_dim(&ctx, &self.inner, d)
             .map_err(|e| PyRuntimeError::new_err(format!("argmax failed: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    /// Returns indices (`U32`) of minimum values along `dim` (CPU & CUDA native).
+    #[pyo3(signature = (dim=-1))]
+    fn argmin(&self, dim: isize) -> PyResult<Self> {
+        let d = norm_dim(dim, self.inner.rank())?;
+        let ctx = device_ctx(self.inner.device())?;
+        let out = synop_compute::argmin_dim(&ctx, &self.inner, d)
+            .map_err(|e| PyRuntimeError::new_err(format!("argmin failed: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    /// Sorts elements along `dim`, returning `(values, indices)` (CPU & CUDA native).
+    #[pyo3(signature = (dim=-1, descending=false))]
+    fn sort(&self, dim: isize, descending: bool) -> PyResult<(Self, Self)> {
+        let d = norm_dim(dim, self.inner.rank())?;
+        let ctx = device_ctx(self.inner.device())?;
+        let (vals, idxs) = synop_compute::sort_dim(&ctx, &self.inner, d, descending)
+            .map_err(|e| PyRuntimeError::new_err(format!("sort failed: {e:?}")))?;
+        Ok((Self { inner: vals }, Self { inner: idxs }))
+    }
+
+    /// Returns indices (`U32`) that sort elements along `dim` (CPU & CUDA native).
+    #[pyo3(signature = (dim=-1, descending=false))]
+    fn argsort(&self, dim: isize, descending: bool) -> PyResult<Self> {
+        let (_, idxs) = self.sort(dim, descending)?;
+        Ok(idxs)
+    }
+
+    /// Batched 3D matrix multiplication (`[B, M, K] @ [B, K, N] -> [B, M, N]`).
+    fn bmm(&self, other: &Self) -> PyResult<Self> {
+        if self.inner.rank() != 3 || other.inner.rank() != 3 {
+            return Err(PyValueError::new_err("bmm expects 3D tensors [B, M, K] and [B, K, N]"));
+        }
+        self.matmul(other, false)
+    }
+
+    /// Repeats tensor along each dimension (`repeats.len() == rank`).
+    fn repeat(&self, repeats: Vec<usize>) -> PyResult<Self> {
+        let ctx = device_ctx(self.inner.device())?;
+        let out = synop_compute::repeat_nd(&ctx, &self.inner, &repeats)
+            .map_err(|e| PyRuntimeError::new_err(format!("repeat failed: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    /// Removes dimensions of size 1 (all if `dim=None`, or specific `dim`).
+    #[pyo3(signature = (dim=None))]
+    fn squeeze(&self, dim: Option<isize>) -> PyResult<Self> {
+        let rank = self.inner.rank();
+        let dims = &self.inner.dims()[..rank];
+        let mut new_shape: Vec<i64> = Vec::with_capacity(rank);
+        match dim {
+            Some(d_raw) => {
+                let d = norm_dim(d_raw, rank)?;
+                for (i, &sz) in dims.iter().enumerate() {
+                    if i == d && sz == 1 {
+                        continue;
+                    }
+                    new_shape.push(sz as i64);
+                }
+            }
+            None => {
+                for &sz in dims {
+                    if sz != 1 {
+                        new_shape.push(sz as i64);
+                    }
+                }
+            }
+        }
+        if new_shape.is_empty() {
+            new_shape.push(1);
+        }
+        self.reshape(new_shape)
+    }
+
+    /// Inserts a dimension of size 1 at `dim`.
+    fn unsqueeze(&self, dim: isize) -> PyResult<Self> {
+        let rank = self.inner.rank();
+        let d = norm_dim(dim, rank + 1)?;
+        let mut new_shape: Vec<i64> = self.inner.dims()[..rank].iter().map(|&x| x as i64).collect();
+        new_shape.insert(d, 1);
+        self.reshape(new_shape)
+    }
+
+    /// Splits tensor along `dim` into chunks of `split_size` (int) or section sizes (list[int]).
+    #[pyo3(signature = (split_size_or_sections, dim=0))]
+    fn split(&self, split_size_or_sections: &Bound<'_, PyAny>, dim: isize) -> PyResult<Vec<Self>> {
+        let d = norm_dim(dim, self.inner.rank())?;
+        let dim_len = self.inner.dims()[d];
+        let sections: Vec<usize> = if let Ok(sz) = split_size_or_sections.extract::<usize>() {
+            if sz == 0 {
+                return Err(PyValueError::new_err("split_size must be > 0"));
+            }
+            let mut v = Vec::new();
+            let mut rem = dim_len;
+            while rem > 0 {
+                let take = rem.min(sz);
+                v.push(take);
+                rem -= take;
+            }
+            v
+        } else if let Ok(secs) = split_size_or_sections.extract::<Vec<usize>>() {
+            if secs.iter().sum::<usize>() != dim_len {
+                return Err(PyValueError::new_err(format!(
+                    "split sections sum {} != dim size {dim_len}",
+                    secs.iter().sum::<usize>()
+                )));
+            }
+            secs
+        } else {
+            return Err(PyValueError::new_err("split expects int or list[int]"));
+        };
+        let mut out = Vec::with_capacity(sections.len());
+        let mut start = 0usize;
+        for len in sections {
+            let sliced = self
+                .inner
+                .slice_view(d, start, start + len, 1)
+                .map_err(|e| PyRuntimeError::new_err(format!("split slice_view: {e:?}")))?;
+            out.push(Self { inner: sliced });
+            start += len;
+        }
+        Ok(out)
+    }
+
+    /// Splits tensor into `chunks` approximately equal pieces along `dim`.
+    #[pyo3(signature = (chunks, dim=0))]
+    fn chunk(&self, chunks: usize, dim: isize) -> PyResult<Vec<Self>> {
+        if chunks == 0 {
+            return Err(PyValueError::new_err("chunk requires chunks > 0"));
+        }
+        let d = norm_dim(dim, self.inner.rank())?;
+        let dim_len = self.inner.dims()[d];
+        let chunk_size = dim_len.div_ceil(chunks).max(1);
+        let mut out = Vec::new();
+        let mut start = 0usize;
+        while start < dim_len {
+            let end = (start + chunk_size).min(dim_len);
+            let sliced = self
+                .inner
+                .slice_view(d, start, end, 1)
+                .map_err(|e| PyRuntimeError::new_err(format!("chunk slice_view: {e:?}")))?;
+            out.push(Self { inner: sliced });
+            start = end;
+        }
+        Ok(out)
+    }
+
+    /// Product reduction along `dim` (or all elements if `dim=None`).
+    #[pyo3(signature = (dim=None, keepdim=false))]
+    fn prod(&self, dim: Option<isize>, keepdim: bool) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = match dim {
+            Some(d_raw) => {
+                let d = norm_dim(d_raw, self.inner.rank())?;
+                synop_compute::prod_dim(&ctx, &self.inner, d, keepdim)
+            }
+            None => {
+                let flat = self.inner.contiguous(&ctx)
+                    .and_then(|c| c.reshape(&[self.inner.numel() as i64]))
+                    .map_err(|e| PyRuntimeError::new_err(format!("prod flatten: {e:?}")))?;
+                synop_compute::prod_dim(&ctx, &flat, 0, keepdim)
+            }
+        }
+        .map_err(|e| PyRuntimeError::new_err(format!("prod: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    /// Maximum along `dim` (returns `(values, indices)` when `dim` is specified, or scalar Tensor when `dim=None`).
+    #[pyo3(signature = (dim=None, keepdim=false))]
+    fn max(&self, py: Python<'_>, dim: Option<isize>, keepdim: bool) -> PyResult<PyObject> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        match dim {
+            Some(d_raw) => {
+                let d = norm_dim(d_raw, self.inner.rank())?;
+                let (vals, idxs) = synop_compute::tensor_core_ops::max_min_dim(&ctx, &self.inner, d, true, keepdim)
+                    .map_err(|e| PyRuntimeError::new_err(format!("max: {e:?}")))?;
+                Ok((Self { inner: vals }, Self { inner: idxs }).into_pyobject(py)?.into_any().unbind())
+            }
+            None => {
+                let flat = self.inner.contiguous(&ctx)
+                    .and_then(|c| c.reshape(&[self.inner.numel() as i64]))
+                    .map_err(|e| PyRuntimeError::new_err(format!("max flatten: {e:?}")))?;
+                let (vals, _) = synop_compute::tensor_core_ops::max_min_dim(&ctx, &flat, 0, true, keepdim)
+                    .map_err(|e| PyRuntimeError::new_err(format!("max: {e:?}")))?;
+                Ok(Self { inner: vals }.into_pyobject(py)?.into_any().unbind())
+            }
+        }
+    }
+
+    /// Minimum along `dim` (returns `(values, indices)` when `dim` is specified, or scalar Tensor when `dim=None`).
+    #[pyo3(signature = (dim=None, keepdim=false))]
+    fn min(&self, py: Python<'_>, dim: Option<isize>, keepdim: bool) -> PyResult<PyObject> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        match dim {
+            Some(d_raw) => {
+                let d = norm_dim(d_raw, self.inner.rank())?;
+                let (vals, idxs) = synop_compute::tensor_core_ops::max_min_dim(&ctx, &self.inner, d, false, keepdim)
+                    .map_err(|e| PyRuntimeError::new_err(format!("min: {e:?}")))?;
+                Ok((Self { inner: vals }, Self { inner: idxs }).into_pyobject(py)?.into_any().unbind())
+            }
+            None => {
+                let flat = self.inner.contiguous(&ctx)
+                    .and_then(|c| c.reshape(&[self.inner.numel() as i64]))
+                    .map_err(|e| PyRuntimeError::new_err(format!("min flatten: {e:?}")))?;
+                let (vals, _) = synop_compute::tensor_core_ops::max_min_dim(&ctx, &flat, 0, false, keepdim)
+                    .map_err(|e| PyRuntimeError::new_err(format!("min: {e:?}")))?;
+                Ok(Self { inner: vals }.into_pyobject(py)?.into_any().unbind())
+            }
+        }
+    }
+
+    /// Variance along `dim` (or all elements if `dim=None`).
+    #[pyo3(signature = (dim=None, unbiased=true, keepdim=false))]
+    fn var(&self, dim: Option<isize>, unbiased: bool, keepdim: bool) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = match dim {
+            Some(d_raw) => {
+                let d = norm_dim(d_raw, self.inner.rank())?;
+                synop_compute::tensor_core_ops::var_dim(&ctx, &self.inner, d, unbiased, keepdim)
+            }
+            None => {
+                let flat = self.inner.contiguous(&ctx)
+                    .and_then(|c| c.reshape(&[self.inner.numel() as i64]))
+                    .map_err(|e| PyRuntimeError::new_err(format!("var flatten: {e:?}")))?;
+                synop_compute::tensor_core_ops::var_dim(&ctx, &flat, 0, unbiased, keepdim)
+            }
+        }
+        .map_err(|e| PyRuntimeError::new_err(format!("var: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    /// Standard deviation along `dim` (or all elements if `dim=None`).
+    #[pyo3(signature = (dim=None, unbiased=true, keepdim=false))]
+    fn std(&self, dim: Option<isize>, unbiased: bool, keepdim: bool) -> PyResult<Self> {
+        let v = self.var(dim, unbiased, keepdim)?;
+        v.sqrt()
+    }
+
+    /// Returns True if all elements are non-zero.
+    fn all(&self) -> PyResult<bool> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let vals = self.inner.contiguous(&ctx)
+            .and_then(|c| c.to_f32_vec(&ctx))
+            .map_err(|e| PyRuntimeError::new_err(format!("all: {e:?}")))?;
+        Ok(vals.iter().all(|&v| v != 0.0))
+    }
+
+    /// Returns True if any element is non-zero.
+    fn any(&self) -> PyResult<bool> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let vals = self.inner.contiguous(&ctx)
+            .and_then(|c| c.to_f32_vec(&ctx))
+            .map_err(|e| PyRuntimeError::new_err(format!("any: {e:?}")))?;
+        Ok(vals.iter().any(|&v| v != 0.0))
+    }
+
+    /// Returns a 2D `U32` tensor `[K, rank]` of multi-dimensional indices where elements are non-zero.
+    fn nonzero(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let rank = self.inner.rank();
+        let dims = self.inner.dims()[..rank].to_vec();
+        let vals = self.inner.contiguous(&ctx)
+            .and_then(|c| c.to_f32_vec(&ctx))
+            .map_err(|e| PyRuntimeError::new_err(format!("nonzero: {e:?}")))?;
+        let mut coords: Vec<u32> = Vec::new();
+        let mut count = 0usize;
+        for (flat, &v) in vals.iter().enumerate() {
+            if v != 0.0 {
+                let mut rem = flat;
+                let base = coords.len();
+                coords.resize(base + rank, 0);
+                for d in (0..rank).rev() {
+                    coords[base + d] = (rem % dims[d]) as u32;
+                    rem /= dims[d];
+                }
+                count += 1;
+            }
+        }
+        let out = DenseTensor::from_slice::<u32>(&ctx, &[count as i64, rank as i64], &coords)
+            .map_err(|e| PyRuntimeError::new_err(format!("nonzero tensor: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    /// Returns unique elements of the tensor (1D, sorted by default).
+    #[pyo3(signature = (sorted=true))]
+    fn unique(&self, sorted: bool) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let mut vals = self.inner.contiguous(&ctx)
+            .and_then(|c| c.to_f32_vec(&ctx))
+            .map_err(|e| PyRuntimeError::new_err(format!("unique: {e:?}")))?;
+        if sorted {
+            vals.sort_by(|a, b| a.total_cmp(b));
+            vals.dedup_by(|a, b| a.to_bits() == b.to_bits());
+        } else {
+            let mut seen = std::collections::HashSet::new();
+            vals.retain(|v| seen.insert(v.to_bits()));
+        }
+        let out = DenseTensor::from_f32_slice(&ctx, &[vals.len() as i64], &vals)
+            .map_err(|e| PyRuntimeError::new_err(format!("unique tensor: {e:?}")))?;
         Ok(Self { inner: out })
     }
 
@@ -1234,6 +1691,69 @@ fn argmax(x: &PyTensor, dim: isize) -> PyResult<PyTensor> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (x, dim=-1))]
+fn argmin(x: &PyTensor, dim: isize) -> PyResult<PyTensor> {
+    x.argmin(dim)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, dim=-1, descending=false))]
+fn sort(x: &PyTensor, dim: isize, descending: bool) -> PyResult<(PyTensor, PyTensor)> {
+    x.sort(dim, descending)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, dim=-1, descending=false))]
+fn argsort(x: &PyTensor, dim: isize, descending: bool) -> PyResult<PyTensor> {
+    x.argsort(dim, descending)
+}
+
+#[pyfunction]
+fn bmm(a: &PyTensor, b: &PyTensor) -> PyResult<PyTensor> {
+    a.bmm(b)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, split_size_or_sections, dim=0))]
+fn split(x: &PyTensor, split_size_or_sections: &Bound<'_, PyAny>, dim: isize) -> PyResult<Vec<PyTensor>> {
+    x.split(split_size_or_sections, dim)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, chunks, dim=0))]
+fn chunk(x: &PyTensor, chunks: usize, dim: isize) -> PyResult<Vec<PyTensor>> {
+    x.chunk(chunks, dim)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, dim=None))]
+fn squeeze(x: &PyTensor, dim: Option<isize>) -> PyResult<PyTensor> {
+    x.squeeze(dim)
+}
+
+#[pyfunction]
+fn unsqueeze(x: &PyTensor, dim: isize) -> PyResult<PyTensor> {
+    x.unsqueeze(dim)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, dim=None, keepdim=false))]
+fn prod(x: &PyTensor, dim: Option<isize>, keepdim: bool) -> PyResult<PyTensor> {
+    x.prod(dim, keepdim)
+}
+
+#[pyfunction]
+fn nonzero(x: &PyTensor) -> PyResult<PyTensor> {
+    x.nonzero()
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, sorted=true))]
+fn unique(x: &PyTensor, sorted: bool) -> PyResult<PyTensor> {
+    x.unique(sorted)
+}
+
+#[pyfunction]
 #[pyo3(signature = (x, diagonal=0))]
 fn tril(x: &PyTensor, diagonal: i32) -> PyResult<PyTensor> {
     x.tril(diagonal)
@@ -1269,6 +1789,89 @@ fn grid_sample(
     let out = synop_compute::grid_sample_2d(&ctx, &input.inner, &grid.inner, nearest, p, align_corners)
         .map_err(|e| PyRuntimeError::new_err(format!("grid_sample: {e:?}")))?;
     Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (grad_out, input, grid, mode="bilinear", padding_mode="zeros", align_corners=false))]
+fn grid_sample_bwd(
+    grad_out: &PyTensor,
+    input: &PyTensor,
+    grid: &PyTensor,
+    mode: &str,
+    padding_mode: &str,
+    align_corners: bool,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let nearest = match mode {
+        "bilinear" => false,
+        "nearest" => true,
+        other => return Err(PyValueError::new_err(format!("grid_sample_bwd unsupported mode '{other}'"))),
+    };
+    let p = match padding_mode {
+        "zeros" => synop_compute::GridPaddingMode::Zeros,
+        "border" => synop_compute::GridPaddingMode::Border,
+        "reflection" => synop_compute::GridPaddingMode::Reflection,
+        other => return Err(PyValueError::new_err(format!("grid_sample_bwd unsupported padding_mode '{other}'"))),
+    };
+    let ctx = ctx_for_tensor(&input.inner)?;
+    let (di, dg) = synop_compute::grid_sample_2d_bwd(&ctx, &grad_out.inner, &input.inner, &grid.inner, nearest, p, align_corners)
+        .map_err(|e| PyRuntimeError::new_err(format!("grid_sample_bwd: {e:?}")))?;
+    Ok((PyTensor { inner: di }, PyTensor { inner: dg }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (dy, input, weight, has_bias=false, stride=(1, 1), padding=(0, 0)))]
+fn conv_transpose2d_bwd(
+    dy: &PyTensor,
+    input: &PyTensor,
+    weight: &PyTensor,
+    has_bias: bool,
+    stride: (usize, usize),
+    padding: (usize, usize),
+) -> PyResult<(PyTensor, PyTensor, Option<PyTensor>)> {
+    let ctx = ctx_for_tensor(&input.inner)?;
+    let (dx, dw, db) = synop_compute::conv_transpose2d_bwd(
+        &ctx,
+        &dy.inner,
+        &input.inner,
+        &weight.inner,
+        has_bias,
+        [stride.0, stride.1],
+        [padding.0, padding.1],
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("conv_transpose2d_bwd: {e:?}")))?;
+    Ok((
+        PyTensor { inner: dx },
+        PyTensor { inner: dw },
+        db.map(|t| PyTensor { inner: t }),
+    ))
+}
+
+#[pyfunction]
+#[pyo3(signature = (dy, input, weight, has_bias=false, stride=(1, 1, 1), padding=(0, 0, 0)))]
+fn conv3d_bwd(
+    dy: &PyTensor,
+    input: &PyTensor,
+    weight: &PyTensor,
+    has_bias: bool,
+    stride: (usize, usize, usize),
+    padding: (usize, usize, usize),
+) -> PyResult<(PyTensor, PyTensor, Option<PyTensor>)> {
+    let ctx = ctx_for_tensor(&input.inner)?;
+    let (dx, dw, db) = synop_compute::conv3d_bwd(
+        &ctx,
+        &dy.inner,
+        &input.inner,
+        &weight.inner,
+        has_bias,
+        [stride.0, stride.1, stride.2],
+        [padding.0, padding.1, padding.2],
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("conv3d_bwd: {e:?}")))?;
+    Ok((
+        PyTensor { inner: dx },
+        PyTensor { inner: dw },
+        db.map(|t| PyTensor { inner: t }),
+    ))
 }
 
 #[pyfunction]
@@ -1400,11 +2003,25 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(scatter_add, m)?)?;
     m.add_function(wrap_pyfunction!(cumsum, m)?)?;
     m.add_function(wrap_pyfunction!(argmax, m)?)?;
+    m.add_function(wrap_pyfunction!(argmin, m)?)?;
+    m.add_function(wrap_pyfunction!(sort, m)?)?;
+    m.add_function(wrap_pyfunction!(argsort, m)?)?;
+    m.add_function(wrap_pyfunction!(bmm, m)?)?;
+    m.add_function(wrap_pyfunction!(split, m)?)?;
+    m.add_function(wrap_pyfunction!(chunk, m)?)?;
+    m.add_function(wrap_pyfunction!(squeeze, m)?)?;
+    m.add_function(wrap_pyfunction!(unsqueeze, m)?)?;
+    m.add_function(wrap_pyfunction!(prod, m)?)?;
+    m.add_function(wrap_pyfunction!(nonzero, m)?)?;
+    m.add_function(wrap_pyfunction!(unique, m)?)?;
     m.add_function(wrap_pyfunction!(tril, m)?)?;
     m.add_function(wrap_pyfunction!(triu, m)?)?;
     m.add_function(wrap_pyfunction!(grid_sample, m)?)?;
+    m.add_function(wrap_pyfunction!(grid_sample_bwd, m)?)?;
     m.add_function(wrap_pyfunction!(conv_transpose2d, m)?)?;
+    m.add_function(wrap_pyfunction!(conv_transpose2d_bwd, m)?)?;
     m.add_function(wrap_pyfunction!(conv3d, m)?)?;
+    m.add_function(wrap_pyfunction!(conv3d_bwd, m)?)?;
     m.add_function(wrap_pyfunction!(flip, m)?)?;
     m.add_function(wrap_pyfunction!(roll, m)?)?;
     m.add_function(wrap_pyfunction!(pad, m)?)?;
@@ -1413,6 +2030,8 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     foundation::register_opschema_module(py, m)?;
     hal::register_hal_module(py, m)?;
     compute::register_compute_module(py, m)?;
+    fft::register_fft_module(py, m)?;
+    sparse::register_sparse_module(py, m)?;
     dist::register_dist_module(py, m)?;
     graph::register_graph_module(py, m)?;
     tensor::register_tensor_module(py, m)?;

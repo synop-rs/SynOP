@@ -315,6 +315,190 @@ pub fn grid_sample_2d(
     DenseTensor::from_f32_slice(ctx, &out_shape, &out)
 }
 
+#[inline]
+fn map_coord_cpu(c: isize, size: usize, mode: GridPaddingMode) -> Option<usize> {
+    match mode {
+        GridPaddingMode::Zeros => {
+            if c >= 0 && c < size as isize {
+                Some(c as usize)
+            } else {
+                None
+            }
+        }
+        GridPaddingMode::Border => Some(c.clamp(0, (size - 1) as isize) as usize),
+        GridPaddingMode::Reflection => {
+            let r = (reflect_coord(c as f32, 0.0, (size - 1) as f32).round() as isize)
+                .clamp(0, (size - 1) as isize);
+            Some(r as usize)
+        }
+    }
+}
+
+/// Backward pass for `grid_sample_2d` returning `(d_input, d_grid)`.
+pub fn grid_sample_2d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    input: &DenseTensor,
+    grid: &DenseTensor,
+    nearest: bool,
+    pad_mode: GridPaddingMode,
+    align_corners: bool,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if input.rank() != 4 || grid.rank() != 4 || grad_out.rank() != 4 || grid.dims()[3] != 2 {
+        return Err(ComputeError::InvalidArgument(
+            "grid_sample_2d_bwd: expect grad_out [N,C,Ho,Wo], input [N,C,H,W], grid [N,Ho,Wo,2]",
+        ));
+    }
+    let go_c = grad_out.contiguous(ctx)?;
+    let inp_c = input.contiguous(ctx)?;
+    let grd_c = grid.contiguous(ctx)?;
+    let io_dtype = inp_c.dtype();
+    if io_dtype != ScalarDType::F32 || grd_c.dtype() != ScalarDType::F32 || go_c.dtype() != ScalarDType::F32 {
+        let g32 = go_c.cast(ctx, ScalarDType::F32)?;
+        let i32 = inp_c.cast(ctx, ScalarDType::F32)?;
+        let gr32 = grd_c.cast(ctx, ScalarDType::F32)?;
+        let (di, dg) = grid_sample_2d_bwd(ctx, &g32, &i32, &gr32, nearest, pad_mode, align_corners)?;
+        return Ok((di.cast(ctx, io_dtype)?, dg.cast(ctx, grd_c.dtype())?));
+    }
+    let id = inp_c.dims();
+    let gd = grd_c.dims();
+    let (n, c, in_h, in_w) = (id[0], id[1], id[2], id[3]);
+    let (out_h, out_w) = (gd[1], gd[2]);
+    let in_shape = [n as i64, c as i64, in_h as i64, in_w as i64];
+    let grid_shape = [n as i64, out_h as i64, out_w as i64, 2i64];
+
+    if is_cuda_ctx(ctx) {
+        let d_input = DenseTensor::zeros(ctx, &in_shape, ScalarDType::F32)?;
+        let d_grid = DenseTensor::allocate(ctx, &grid_shape, ScalarDType::F32)?;
+        let total_sp = n * out_h * out_w;
+        if total_sp == 0 {
+            return Ok((d_input, d_grid));
+        }
+        let kern = ctx.get_or_compile_source(
+            "synop_grid_sample_2d_bwd_f32",
+            "synop_grid_sample_2d_bwd_f32",
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            AUDIO_VISION_3D_CUDA_SRC.as_bytes(),
+        )?;
+        let bufs: [&dyn DeviceBuffer; 5] = [
+            go_c.buffer(),
+            inp_c.buffer(),
+            grd_c.buffer(),
+            d_input.buffer(),
+            d_grid.buffer(),
+        ];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(total_sp.div_ceil(256) as u32, 256),
+                &bufs,
+                &[
+                    n as u64,
+                    c as u64,
+                    in_h as u64,
+                    in_w as u64,
+                    out_h as u64,
+                    out_w as u64,
+                    u64::from(nearest),
+                    pad_mode as u64,
+                    u64::from(align_corners),
+                ],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok((d_input, d_grid));
+    }
+
+    let goh = go_c.to_vec::<f32>(ctx)?;
+    let ih = inp_c.to_vec::<f32>(ctx)?;
+    let gh = grd_c.to_vec::<f32>(ctx)?;
+    let mut din = vec![0.0f32; n * c * in_h * in_w];
+    let mut dgrd = vec![0.0f32; n * out_h * out_w * 2];
+    let plane_in = in_h * in_w;
+    let plane_out = out_h * out_w;
+
+    for b in 0..n {
+        for oh in 0..out_h {
+            for ow in 0..out_w {
+                let sp = (b * out_h + oh) * out_w + ow;
+                let gx = gh[sp * 2];
+                let gy = gh[sp * 2 + 1];
+                let (ix, iy, gix_m, giy_m) = if align_corners {
+                    let mx = 0.5 * ((in_w - 1) as f32);
+                    let my = 0.5 * ((in_h - 1) as f32);
+                    ((gx + 1.0) * mx, (gy + 1.0) * my, mx, my)
+                } else {
+                    let mx = 0.5 * (in_w as f32);
+                    let my = 0.5 * (in_h as f32);
+                    (((gx + 1.0) * (in_w as f32) - 1.0) * 0.5, ((gy + 1.0) * (in_h as f32) - 1.0) * 0.5, mx, my)
+                };
+                if nearest {
+                    let mx0 = map_coord_cpu(ix.round_ties_even() as isize, in_w, pad_mode);
+                    let my0 = map_coord_cpu(iy.round_ties_even() as isize, in_h, pad_mode);
+                    if let (Some(y0), Some(x0)) = (my0, mx0) {
+                        for ch in 0..c {
+                            let bc = b * c + ch;
+                            let go = goh[bc * plane_out + oh * out_w + ow];
+                            din[bc * plane_in + y0 * in_w + x0] += go;
+                        }
+                    }
+                    continue;
+                }
+                let x0 = ix.floor() as isize;
+                let y0 = iy.floor() as isize;
+                let wx1 = ix - (x0 as f32);
+                let wy1 = iy - (y0 as f32);
+                let wx0 = 1.0 - wx1;
+                let wy0 = 1.0 - wy1;
+                let mx0 = map_coord_cpu(x0, in_w, pad_mode);
+                let mx1 = map_coord_cpu(x0 + 1, in_w, pad_mode);
+                let my0 = map_coord_cpu(y0, in_h, pad_mode);
+                let my1 = map_coord_cpu(y0 + 1, in_h, pad_mode);
+                let mut gix = 0.0f32;
+                let mut giy = 0.0f32;
+                for ch in 0..c {
+                    let bc = b * c + ch;
+                    let go = goh[bc * plane_out + oh * out_w + ow];
+                    let in_base = bc * plane_in;
+                    let mut v00 = 0.0f32;
+                    let mut v01 = 0.0f32;
+                    let mut v10 = 0.0f32;
+                    let mut v11 = 0.0f32;
+                    if let (Some(y), Some(x)) = (my0, mx0) {
+                        let o = in_base + y * in_w + x;
+                        v00 = ih[o];
+                        din[o] += go * wy0 * wx0;
+                    }
+                    if let (Some(y), Some(x)) = (my0, mx1) {
+                        let o = in_base + y * in_w + x;
+                        v01 = ih[o];
+                        din[o] += go * wy0 * wx1;
+                    }
+                    if let (Some(y), Some(x)) = (my1, mx0) {
+                        let o = in_base + y * in_w + x;
+                        v10 = ih[o];
+                        din[o] += go * wy1 * wx0;
+                    }
+                    if let (Some(y), Some(x)) = (my1, mx1) {
+                        let o = in_base + y * in_w + x;
+                        v11 = ih[o];
+                        din[o] += go * wy1 * wx1;
+                    }
+                    gix += go * (wy0 * (v01 - v00) + wy1 * (v11 - v10));
+                    giy += go * (wx0 * (v10 - v00) + wx1 * (v11 - v01));
+                }
+                dgrd[sp * 2] = gix * gix_m;
+                dgrd[sp * 2 + 1] = giy * giy_m;
+            }
+        }
+    }
+    Ok((
+        DenseTensor::from_f32_slice(ctx, &in_shape, &din)?,
+        DenseTensor::from_f32_slice(ctx, &grid_shape, &dgrd)?,
+    ))
+}
+
 /// Pairwise Intersection-over-Union (`torchvision.ops.box_iou`) for `[N, 4]` and `[M, 4]` xyxy boxes.
 pub fn box_iou_matrix(boxes1: &[[f32; 4]], boxes2: &[[f32; 4]]) -> Vec<Vec<f32>> {
     let mut out = vec![vec![0.0f32; boxes2.len()]; boxes1.len()];

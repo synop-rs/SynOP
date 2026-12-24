@@ -119,6 +119,170 @@ __global__ void synop_pad_4d_f32(
     dst[idx] = in_bounds ? src[src_idx] : __uint_as_float((unsigned int)val_bits);
 }
 
+// 4. Scalar elementwise op (op: 0=add, 1=sub, 2=rsub, 3=mul, 4=div, 5=rdiv, 6=pow)
+__global__ void synop_scalar_op_f32(
+    const float* __restrict__ src,
+    float* __restrict__ dst,
+    unsigned long long numel_u,
+    unsigned long long op_code,
+    unsigned long long scalar_bits
+) {
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= (unsigned int)numel_u) return;
+    float x = src[idx];
+    float s = __uint_as_float((unsigned int)scalar_bits);
+    float r = x;
+    if (op_code == 0ULL) r = x + s;
+    else if (op_code == 1ULL) r = x - s;
+    else if (op_code == 2ULL) r = s - x;
+    else if (op_code == 3ULL) r = x * s;
+    else if (op_code == 4ULL) r = x / s;
+    else if (op_code == 5ULL) r = s / x;
+    else r = powf(x, s);
+    dst[idx] = r;
+}
+
+// 5. Repeat N-D (up to 6D, 32-bit div/mod)
+__global__ void synop_repeat_nd_f32(
+    const float* __restrict__ src,
+    float* __restrict__ dst,
+    unsigned long long rank_u,
+    unsigned long long out_numel_u,
+    unsigned long long id0, unsigned long long id1, unsigned long long id2,
+    unsigned long long id3, unsigned long long id4, unsigned long long id5,
+    unsigned long long od0, unsigned long long od1, unsigned long long od2,
+    unsigned long long od3, unsigned long long od4, unsigned long long od5
+) {
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= (unsigned int)out_numel_u) return;
+    unsigned int in_d[6] = {(unsigned int)id0, (unsigned int)id1, (unsigned int)id2, (unsigned int)id3, (unsigned int)id4, (unsigned int)id5};
+    unsigned int out_d[6] = {(unsigned int)od0, (unsigned int)od1, (unsigned int)od2, (unsigned int)od3, (unsigned int)od4, (unsigned int)od5};
+    unsigned int rem = idx;
+    unsigned int src_idx = 0U;
+    unsigned int src_stride = 1U;
+    for (int i = (int)rank_u - 1; i >= 0; --i) {
+        unsigned int q = rem / out_d[i];
+        unsigned int c = rem - q * out_d[i];
+        rem = q;
+        unsigned int sc = c % in_d[i];
+        src_idx += sc * src_stride;
+        src_stride *= in_d[i];
+    }
+    dst[idx] = src[src_idx];
+}
+
+// 6. Prod reduction along dim
+__global__ void synop_prod_dim_f32(
+    const float* __restrict__ src,
+    float* __restrict__ dst,
+    unsigned long long outer_u,
+    unsigned long long dim_len_u,
+    unsigned long long inner_u
+) {
+    unsigned int inner = (unsigned int)inner_u;
+    unsigned int total = (unsigned int)outer_u * inner;
+    unsigned int gid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (gid >= total) return;
+    unsigned int o = gid / inner;
+    unsigned int in_i = gid - o * inner;
+    unsigned int dl = (unsigned int)dim_len_u;
+    unsigned long long base = (unsigned long long)o * (unsigned long long)dl * (unsigned long long)inner + (unsigned long long)in_i;
+    float p = 1.0f;
+    for (unsigned int k = 0U; k < dl; ++k) {
+        p *= src[base + (unsigned long long)k * (unsigned long long)inner];
+    }
+    dst[gid] = p;
+}
+
+// 7. Argmin along dim (outputs f32 index for consistency with argmax_dim)
+__global__ void synop_argmin_dim_f32(
+    const float* __restrict__ src,
+    float* __restrict__ dst,
+    unsigned long long outer_u,
+    unsigned long long dim_len_u,
+    unsigned long long inner_u
+) {
+    unsigned int inner = (unsigned int)inner_u;
+    unsigned int total = (unsigned int)outer_u * inner;
+    unsigned int gid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (gid >= total) return;
+    unsigned int o = gid / inner;
+    unsigned int in_i = gid - o * inner;
+    unsigned int dl = (unsigned int)dim_len_u;
+    unsigned long long base = (unsigned long long)o * (unsigned long long)dl * (unsigned long long)inner + (unsigned long long)in_i;
+    float best_v = src[base];
+    unsigned int best_k = 0U;
+    for (unsigned int k = 1U; k < dl; ++k) {
+        float v = src[base + (unsigned long long)k * (unsigned long long)inner];
+        if (v < best_v) { best_v = v; best_k = k; }
+    }
+    dst[gid] = (float)best_k;
+}
+
+// 8. Shared-memory bitonic sort along dim (supports dim_len <= 2048, 1 block per slice)
+__global__ void synop_sort_bitonic_f32(
+    const float* __restrict__ src,
+    float* __restrict__ dst_vals,
+    float* __restrict__ dst_idxs,
+    unsigned long long outer_u,
+    unsigned long long dim_len_u,
+    unsigned long long inner_u,
+    unsigned long long pad_n_u,
+    unsigned long long descending_u
+) {
+    extern __shared__ unsigned char sm_raw[];
+    unsigned int pad_n = (unsigned int)pad_n_u;
+    float* s_val = (float*)sm_raw;
+    unsigned int* s_idx = (unsigned int*)(s_val + pad_n);
+
+    unsigned int inner = (unsigned int)inner_u;
+    unsigned int slice_id = blockIdx.x;
+    unsigned int total_slices = (unsigned int)outer_u * inner;
+    if (slice_id >= total_slices) return;
+    unsigned int o = slice_id / inner;
+    unsigned int in_i = slice_id - o * inner;
+    unsigned int dl = (unsigned int)dim_len_u;
+    unsigned long long base = (unsigned long long)o * (unsigned long long)dl * (unsigned long long)inner + (unsigned long long)in_i;
+
+    float pad_val = descending_u ? -3.402823466e+38f : 3.402823466e+38f;
+    for (unsigned int i = threadIdx.x; i < pad_n; i += blockDim.x) {
+        if (i < dl) {
+            s_val[i] = src[base + (unsigned long long)i * (unsigned long long)inner];
+            s_idx[i] = i;
+        } else {
+            s_val[i] = pad_val;
+            s_idx[i] = dl;
+        }
+    }
+    __syncthreads();
+
+    for (unsigned int k = 2U; k <= pad_n; k <<= 1) {
+        for (unsigned int j = k >> 1; j > 0U; j >>= 1) {
+            for (unsigned int i = threadIdx.x; i < pad_n; i += blockDim.x) {
+                unsigned int ixj = i ^ j;
+                if (ixj > i) {
+                    bool asc = ((i & k) == 0U);
+                    if (descending_u) asc = !asc;
+                    float vi = s_val[i];
+                    float vj = s_val[ixj];
+                    bool swap = asc ? (vi > vj) : (vi < vj);
+                    if (swap) {
+                        s_val[i] = vj; s_val[ixj] = vi;
+                        unsigned int ti = s_idx[i]; s_idx[i] = s_idx[ixj]; s_idx[ixj] = ti;
+                    }
+                }
+            }
+            __syncthreads();
+        }
+    }
+
+    for (unsigned int i = threadIdx.x; i < dl; i += blockDim.x) {
+        unsigned long long out_off = base + (unsigned long long)i * (unsigned long long)inner;
+        dst_vals[out_off] = s_val[i];
+        dst_idxs[out_off] = (float)s_idx[i];
+    }
+}
+
 } // extern "C"
 "#;
 
@@ -224,6 +388,136 @@ pub fn cuda_pad_nd_f32(
         ctx.stream().as_ref(),
         kern.as_ref(),
         &KernelArgs::new(LaunchGrid::new_1d(out_numel.div_ceil(256) as u32, 256), &bufs, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(())
+}
+
+pub fn cuda_scalar_op_f32(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    dst: &DenseTensor,
+    op_code: u64,
+    scalar: f32,
+) -> ComputeResult<()> {
+    let numel = src.numel();
+    if numel == 0 {
+        return Ok(());
+    }
+    let kern = compile_manip_fn(ctx, "synop_scalar_op_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
+    let scalars = [numel as u64, op_code, scalar.to_bits() as u64];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d(numel.div_ceil(256) as u32, 256), &bufs, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(())
+}
+
+pub fn cuda_repeat_nd_f32(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    dst: &DenseTensor,
+    in_d: [usize; 6],
+    out_d: [usize; 6],
+) -> ComputeResult<()> {
+    let out_numel = dst.numel();
+    if out_numel == 0 {
+        return Ok(());
+    }
+    let kern = compile_manip_fn(ctx, "synop_repeat_nd_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
+    let scalars = [
+        src.rank() as u64, out_numel as u64,
+        in_d[0] as u64, in_d[1] as u64, in_d[2] as u64, in_d[3] as u64, in_d[4] as u64, in_d[5] as u64,
+        out_d[0] as u64, out_d[1] as u64, out_d[2] as u64, out_d[3] as u64, out_d[4] as u64, out_d[5] as u64,
+    ];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d(out_numel.div_ceil(256) as u32, 256), &bufs, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(())
+}
+
+pub fn cuda_prod_dim_f32(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    dst: &DenseTensor,
+    outer: usize,
+    dim_len: usize,
+    inner: usize,
+) -> ComputeResult<()> {
+    let total = outer * inner;
+    if total == 0 {
+        return Ok(());
+    }
+    let kern = compile_manip_fn(ctx, "synop_prod_dim_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
+    let scalars = [outer as u64, dim_len as u64, inner as u64];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d(total.div_ceil(256) as u32, 256), &bufs, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(())
+}
+
+pub fn cuda_argmin_dim_f32(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    dst: &DenseTensor,
+    outer: usize,
+    dim_len: usize,
+    inner: usize,
+) -> ComputeResult<()> {
+    let total = outer * inner;
+    if total == 0 {
+        return Ok(());
+    }
+    let kern = compile_manip_fn(ctx, "synop_argmin_dim_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
+    let scalars = [outer as u64, dim_len as u64, inner as u64];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d(total.div_ceil(256) as u32, 256), &bufs, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(())
+}
+
+pub fn cuda_sort_bitonic_f32(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    dst_vals: &DenseTensor,
+    dst_idxs: &DenseTensor,
+    outer: usize,
+    dim_len: usize,
+    inner: usize,
+    descending: bool,
+) -> ComputeResult<()> {
+    let total_slices = outer * inner;
+    if total_slices == 0 || dim_len == 0 {
+        return Ok(());
+    }
+    let pad_n = dim_len.next_power_of_two().max(2);
+    let threads = pad_n.min(512) as u32;
+    let smem = (pad_n * 8) as u32;
+    let kern = compile_manip_fn(ctx, "synop_sort_bitonic_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [src.buffer(), dst_vals.buffer(), dst_idxs.buffer()];
+    let scalars = [
+        outer as u64, dim_len as u64, inner as u64, pad_n as u64, u64::from(descending),
+    ];
+    let grid = LaunchGrid::new_3d([total_slices as u32, 1, 1], [threads, 1, 1], smem);
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(grid, &bufs, &scalars),
         &ctx.exec_ctx(),
     )?;
     Ok(())
