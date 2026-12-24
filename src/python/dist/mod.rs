@@ -12,6 +12,7 @@ mod mesh;
 mod nccl_group;
 mod parallel;
 mod fsdp_comm;
+mod spmd_group;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -38,6 +39,7 @@ pub use parallel::{
     PyUlyssesAllToAllCp,
 };
 pub use nccl_group::PyNcclProcessGroup;
+pub use spmd_group::{PySpmdProcessGroup, PySpmdWorkHandle};
 pub use fsdp_comm::{PyCommStreamPool, PyFsdpShardedParam, PyFullyShardedModel};
 pub use dtype_compat::{PyDTypeResolutionReport, PyRuntimeSystemProfile};
 pub use advanced_parallel::{
@@ -95,6 +97,8 @@ pub fn register_dist_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyR
     m.add_class::<PyLatentMoEAllToAllDispatcher>()?;
     m.add_class::<PyDdpGroup>()?;
     m.add_class::<PyNcclProcessGroup>()?;
+    m.add_class::<PySpmdProcessGroup>()?;
+    m.add_class::<PySpmdWorkHandle>()?;
     m.add_class::<PyRuntimeSystemProfile>()?;
     m.add_class::<PyDTypeResolutionReport>()?;
     m.add_function(wrap_pyfunction!(resolve_dtype_rank, &m)?)?;

@@ -226,6 +226,50 @@ impl PyNcclProcessGroup {
         Ok(())
     }
 
+    /// Zero-copy uniform NCCL All-to-All across all in-process GPUs (`send_bufs[r]` -> `recv_bufs[r]`).
+    #[pyo3(signature = (send_bufs, recv_bufs))]
+    fn all_to_all(
+        &self,
+        send_bufs: Vec<PyRef<'_, PyTensor>>,
+        recv_bufs: Vec<PyRef<'_, PyTensor>>,
+    ) -> PyResult<()> {
+        let send_clones: Vec<_> = send_bufs.iter().map(|t| t.inner.clone()).collect();
+        let mut recv_clones: Vec<_> = recv_bufs.iter().map(|t| t.inner.clone()).collect();
+        self.backend
+            .all_to_all(&self.ctxs, &send_clones, &mut recv_clones)
+            .map_err(dist_err)
+    }
+
+    /// Zero-copy variable-length NCCL All-to-All (`all_to_all_v`) for imbalanced MoE EP.
+    #[pyo3(signature = (send_bufs, recv_bufs, send_splits, recv_splits, async_op=false))]
+    fn all_to_all_v(
+        &self,
+        send_bufs: Vec<PyRef<'_, PyTensor>>,
+        recv_bufs: Vec<PyRef<'_, PyTensor>>,
+        send_splits: Vec<Vec<usize>>,
+        recv_splits: Vec<Vec<usize>>,
+        async_op: bool,
+    ) -> PyResult<()> {
+        let send_clones: Vec<_> = send_bufs.iter().map(|t| t.inner.clone()).collect();
+        let mut recv_clones: Vec<_> = recv_bufs.iter().map(|t| t.inner.clone()).collect();
+        let handle = self
+            .backend
+            .all_to_all_v_async(
+                &self.ctxs,
+                self.comm_pool.all_gather_streams(),
+                &send_clones,
+                &mut recv_clones,
+                &send_splits,
+                &recv_splits,
+            )
+            .map_err(dist_err)?;
+        handle.wait_on_compute_streams(&self.ctxs).map_err(dist_err)?;
+        if !async_op {
+            handle.synchronize_host(&self.ctxs).map_err(dist_err)?;
+        }
+        Ok(())
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "NcclProcessGroup(world_size={}, device_ids={:?}, nccl_version={})",

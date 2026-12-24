@@ -23,14 +23,28 @@ pub fn activation(
     x: &DenseTensor,
     op: ActivationOp,
 ) -> ComputeResult<DenseTensor> {
+    let dt = x.dtype();
+    if dt == ScalarDType::BF16
+        && x.numel() % 8 == 0
+        && resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+    {
+        let mut y = DenseTensor::allocate(ctx, &dims_vec(x), ScalarDType::BF16)?;
+        ucuda::cuda_activation_fwd_bf16_vec8(ctx, x, op, &mut y)?;
+        return Ok(y);
+    }
+    if dt != ScalarDType::F32 {
+        let x32 = x.cast(ctx, ScalarDType::F32)?;
+        let y32 = activation(ctx, &x32, op)?;
+        return y32.cast(ctx, dt);
+    }
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
-            let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            let mut y = DenseTensor::allocate(ctx, &dims_vec(x), ScalarDType::F32)?;
             ucpu::cpu_activation_fwd_f32(ctx.require_cpu_device()?, x, op, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
-            let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            let mut y = DenseTensor::allocate(ctx, &dims_vec(x), ScalarDType::F32)?;
             ucuda::cuda_activation_fwd_f32(ctx, x, op, &mut y)?;
             Ok(y)
         }
@@ -47,14 +61,21 @@ pub fn activation_bwd(
     x: &DenseTensor,
     op: ActivationOp,
 ) -> ComputeResult<DenseTensor> {
+    let dt = x.dtype();
+    if dt != ScalarDType::F32 || dy.dtype() != ScalarDType::F32 {
+        let dy32 = if dy.dtype() == ScalarDType::F32 { dy.clone() } else { dy.cast(ctx, ScalarDType::F32)? };
+        let x32 = if dt == ScalarDType::F32 { x.clone() } else { x.cast(ctx, ScalarDType::F32)? };
+        let dx32 = activation_bwd(ctx, &dy32, &x32, op)?;
+        return if dt == ScalarDType::F32 { Ok(dx32) } else { dx32.cast(ctx, dt) };
+    }
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
-            let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), ScalarDType::F32)?;
             ucpu::cpu_activation_bwd_f32(ctx.require_cpu_device()?, dy, x, op, &mut dx)?;
             Ok(dx)
         }
         DomainDispatchMode::NativeCuda => {
-            let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), ScalarDType::F32)?;
             ucuda::cuda_activation_bwd_f32(ctx, dy, x, op, &mut dx)?;
             Ok(dx)
         }

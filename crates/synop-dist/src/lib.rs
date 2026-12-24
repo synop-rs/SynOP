@@ -41,7 +41,7 @@ pub use auto_parallel::{
 };
 pub use backend::{
     CollectiveBackend, CommStreamPool, CommWorkHandle, InProcessCollectiveBackend,
-    NcclCollectiveBackend, ReduceOp,
+    NcclCollectiveBackend, NcclSpmdCommunicator, ReduceOp, SpmdWorkHandle,
 };
 pub use ddp::DdpGroup;
 pub use dist_controller::{

@@ -189,6 +189,108 @@ impl NcclCollectiveBackend {
         }
         Self::record_comm_events(ctxs, comm_streams)
     }
+
+    /// Variable-length NCCL All-to-All (`all_to_all_v`) across all in-process GPUs via grouped
+    /// `ncclSend`/`ncclRecv` for imbalanced MoE Expert Parallelism token routing.
+    pub fn all_to_all_v_async(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        comm_streams: &[Arc<dyn ExecutionStream>],
+        send_bufs: &[DenseTensor],
+        recv_bufs: &mut [DenseTensor],
+        send_splits: &[Vec<usize>],
+        recv_splits: &[Vec<usize>],
+    ) -> ComputeResult<CommWorkHandle> {
+        let w = self.comms.len();
+        if ctxs.len() != w
+            || comm_streams.len() != w
+            || send_bufs.len() != w
+            || recv_bufs.len() != w
+            || send_splits.len() != w
+            || recv_splits.len() != w
+        {
+            return Err(ComputeError::InvalidArgument(
+                "all_to_all_v rank count mismatch",
+            ));
+        }
+        let send_fn = self.api.nccl_send.ok_or(ComputeError::InvalidArgument(
+            "ncclSend unavailable in loaded libnccl.so.2",
+        ))?;
+        let recv_fn = self.api.nccl_recv.ok_or(ComputeError::InvalidArgument(
+            "ncclRecv unavailable in loaded libnccl.so.2",
+        ))?;
+        let dt = send_bufs[0].dtype();
+        let bsz = dt.byte_size();
+        let nccl_dt = NcclDataType::for_raw_transfer(dt)
+            .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL all_to_all_v"))?;
+        for r in 0..w {
+            if send_bufs[r].dtype() != dt || recv_bufs[r].dtype() != dt {
+                return Err(ComputeError::InvalidArgument(
+                    "all_to_all_v dtype mismatch across ranks",
+                ));
+            }
+            if send_splits[r].len() != w || recv_splits[r].len() != w {
+                return Err(ComputeError::InvalidArgument(
+                    "all_to_all_v split length must equal world_size",
+                ));
+            }
+            let stot: usize = send_splits[r].iter().sum();
+            let rtot: usize = recv_splits[r].iter().sum();
+            if stot > send_bufs[r].numel() || rtot > recv_bufs[r].numel() {
+                return Err(ComputeError::InvalidArgument(
+                    "all_to_all_v split sum exceeds tensor numel",
+                ));
+            }
+        }
+        CommStreamPool::handshake_compute_to_comm(ctxs, comm_streams)?;
+        unsafe {
+            let group = NcclGroupGuard::start(&self.api)?;
+            for r in 0..w {
+                ctxs[r].require_cuda_device()?.bind_current_ctx()?;
+                let stream = Self::raw_cuda_stream_from_exec(comm_streams[r].as_ref())?;
+                let sbase = send_bufs[r].buffer().raw_ptr() as *const u8;
+                let rbase = recv_bufs[r].buffer().raw_ptr() as *mut u8;
+                let mut soff = 0usize;
+                let mut roff = 0usize;
+                for peer in 0..w {
+                    let sc = send_splits[r][peer];
+                    let rc_len = recv_splits[r][peer];
+                    if sc > 0 {
+                        let sptr = sbase.add(soff * bsz) as *const c_void;
+                        let rc1 = (send_fn)(
+                            sptr,
+                            sc,
+                            nccl_dt as c_int,
+                            peer as c_int,
+                            self.comms[r],
+                            stream,
+                        );
+                        self.api
+                            .check_rc(rc1, "ncclSend(all_to_all_v)")
+                            .map_err(|_| ComputeError::InvalidArgument("ncclSend failed"))?;
+                        soff += sc;
+                    }
+                    if rc_len > 0 {
+                        let rptr = rbase.add(roff * bsz) as *mut c_void;
+                        let rc2 = (recv_fn)(
+                            rptr,
+                            rc_len,
+                            nccl_dt as c_int,
+                            peer as c_int,
+                            self.comms[r],
+                            stream,
+                        );
+                        self.api
+                            .check_rc(rc2, "ncclRecv(all_to_all_v)")
+                            .map_err(|_| ComputeError::InvalidArgument("ncclRecv failed"))?;
+                        roff += rc_len;
+                    }
+                }
+            }
+            group.finish()?;
+        }
+        Self::record_comm_events(ctxs, comm_streams)
+    }
 }
 
 impl Drop for NcclCollectiveBackend {

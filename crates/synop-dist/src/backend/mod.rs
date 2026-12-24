@@ -11,9 +11,11 @@
 
 mod in_process;
 mod nccl;
+mod nccl_spmd;
 mod spi;
 
 pub use in_process::InProcessCollectiveBackend;
 pub use nccl::NcclCollectiveBackend;
+pub use nccl_spmd::{NcclSpmdCommunicator, SpmdWorkHandle};
 pub(crate) use spi::{clone_device_tensor, copy_d2d_on_stream, upload_raw_bytes};
 pub use spi::{CollectiveBackend, CommStreamPool, CommWorkHandle, ReduceOp};

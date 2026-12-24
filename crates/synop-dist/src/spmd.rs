@@ -253,9 +253,26 @@ impl TcpStoreClient {
         }
     }
 
+    fn connect_with_retry(&self, timeout: Duration) -> Result<TcpStream, String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match TcpStream::connect(&self.addr) {
+                Ok(s) => {
+                    let _ = s.set_nodelay(true);
+                    return Ok(s);
+                }
+                Err(e) => {
+                    if Instant::now() >= deadline {
+                        return Err(format!("TcpStoreClient connect({}) failed: {e}", self.addr));
+                    }
+                    thread::sleep(Duration::from_millis(15));
+                }
+            }
+        }
+    }
+
     pub fn set(&self, key: &str, value: &[u8]) -> Result<(), String> {
-        let mut s = TcpStream::connect(&self.addr)
-            .map_err(|e| format!("TcpStoreClient connect failed: {e}"))?;
+        let mut s = self.connect_with_retry(self.default_timeout)?;
         let kb = key.as_bytes();
         s.write_all(&[OP_SET])
             .and_then(|_| s.write_all(&(kb.len() as u32).to_le_bytes()))
@@ -277,8 +294,7 @@ impl TcpStoreClient {
     }
 
     pub fn get_with_timeout(&self, key: &str, timeout: Duration) -> Result<Vec<u8>, String> {
-        let mut s = TcpStream::connect(&self.addr)
-            .map_err(|e| format!("TcpStoreClient connect failed: {e}"))?;
+        let mut s = self.connect_with_retry(timeout)?;
         let kb = key.as_bytes();
         let ms = timeout.as_millis().min(u64::MAX as u128) as u64;
         s.write_all(&[OP_GET])
@@ -300,8 +316,7 @@ impl TcpStoreClient {
     }
 
     pub fn add(&self, key: &str, delta: i64) -> Result<i64, String> {
-        let mut s = TcpStream::connect(&self.addr)
-            .map_err(|e| format!("TcpStoreClient connect failed: {e}"))?;
+        let mut s = self.connect_with_retry(self.default_timeout)?;
         let kb = key.as_bytes();
         s.write_all(&[OP_ADD])
             .and_then(|_| s.write_all(&(kb.len() as u32).to_le_bytes()))

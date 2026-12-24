@@ -24,6 +24,8 @@ MoEAllToAllDispatcher = _dist.MoEAllToAllDispatcher
 LatentMoEAllToAllDispatcher = _dist.LatentMoEAllToAllDispatcher
 DdpGroup = _dist.DdpGroup
 NcclProcessGroup = _dist.NcclProcessGroup
+SpmdProcessGroup = _dist.SpmdProcessGroup
+SpmdWorkHandle = _dist.SpmdWorkHandle
 distribute_tensor = _dist.distribute_tensor
 plan_magisparse_cp = _dist.plan_magisparse_cp
 analyze_hierarchical_kv_exchange = _dist.analyze_hierarchical_kv_exchange
@@ -65,6 +67,25 @@ __all__ = [
     "LatentMoEAllToAllDispatcher",
     "DdpGroup",
     "NcclProcessGroup",
+    "SpmdProcessGroup",
+    "SpmdWorkHandle",
+    "init_process_group",
+    "destroy_process_group",
+    "is_initialized",
+    "get_rank",
+    "get_local_rank",
+    "get_world_size",
+    "all_reduce",
+    "all_reduce_coalesced",
+    "broadcast",
+    "all_gather",
+    "reduce_scatter",
+    "all_to_all",
+    "all_to_all_v",
+    "send_recv",
+    "barrier",
+    "SpmdDDP",
+    "SpmdFSDP2",
     "DistributedDataParallel",
     "FullyShardedDataParallel",
     "PipelineParallel1F1B",
@@ -404,5 +425,275 @@ class PipelineParallel1F1B:
                     p.grad = g * st
 
         return total_loss * inv_mb, peak_in_flight
+
+
+# ============================================================================
+# Multi-Process / Multi-Node SPMD ProcessGroup API (`torchrun` / SLURM)
+# ============================================================================
+
+_DEFAULT_SPMD_PG: SpmdProcessGroup | None = None
+
+
+def init_process_group(
+    backend: str = "nccl",
+    *,
+    rank: int | None = None,
+    world_size: int | None = None,
+    local_rank: int | None = None,
+    master_addr: str | None = None,
+    master_port: int | None = None,
+    group_name: str = "default",
+    timeout_secs: float = 60.0,
+) -> SpmdProcessGroup:
+    """Initializes the global multi-process / multi-node SPMD NCCL ProcessGroup.
+
+    Reads `RANK`, `LOCAL_RANK`, `WORLD_SIZE`, `MASTER_ADDR`, `MASTER_PORT` (or SLURM
+    `SLURM_PROCID`, `SLURM_LOCALID`, `SLURM_NTASKS`) when explicit arguments are omitted.
+    """
+    global _DEFAULT_SPMD_PG
+    if backend.lower() != "nccl":
+        raise ValueError(f"unsupported SPMD backend '{backend}' (expected 'nccl')")
+    if rank is None and world_size is None:
+        pg = SpmdProcessGroup.init_from_env(group_name=group_name, timeout_secs=timeout_secs)
+    else:
+        if rank is None or world_size is None:
+            raise ValueError("both rank and world_size must be provided together")
+        pg = SpmdProcessGroup.init(
+            rank=int(rank),
+            world_size=int(world_size),
+            local_rank=local_rank,
+            master_addr=master_addr or "127.0.0.1",
+            master_port=int(master_port or 29500),
+            group_name=group_name,
+            timeout_secs=timeout_secs,
+        )
+    _DEFAULT_SPMD_PG = pg
+    return pg
+
+
+def destroy_process_group() -> None:
+    """Releases the default SPMD NCCL ProcessGroup."""
+    global _DEFAULT_SPMD_PG
+    if _DEFAULT_SPMD_PG is not None:
+        _DEFAULT_SPMD_PG.synchronize()
+        _DEFAULT_SPMD_PG = None
+
+
+def is_initialized() -> bool:
+    return _DEFAULT_SPMD_PG is not None
+
+
+def _require_pg(group: SpmdProcessGroup | None = None) -> SpmdProcessGroup:
+    pg = group if group is not None else _DEFAULT_SPMD_PG
+    if pg is None:
+        raise RuntimeError(
+            "Default SPMD process group is not initialized; call synop.dist.init_process_group() first"
+        )
+    return pg
+
+
+def get_rank(group: SpmdProcessGroup | None = None) -> int:
+    return _require_pg(group).rank
+
+
+def get_local_rank(group: SpmdProcessGroup | None = None) -> int:
+    return _require_pg(group).local_rank
+
+
+def get_world_size(group: SpmdProcessGroup | None = None) -> int:
+    return _require_pg(group).world_size
+
+
+def all_reduce(tensor, op: str = "avg", group: SpmdProcessGroup | None = None, async_op: bool = False):
+    return _require_pg(group).all_reduce(tensor, op=op, async_op=async_op)
+
+
+def all_reduce_coalesced(tensors, op: str = "avg", group: SpmdProcessGroup | None = None, async_op: bool = False):
+    return _require_pg(group).all_reduce_coalesced(tensors, op=op, async_op=async_op)
+
+
+def broadcast(tensor, src: int = 0, group: SpmdProcessGroup | None = None, async_op: bool = False):
+    return _require_pg(group).broadcast(tensor, root=src, async_op=async_op)
+
+
+def all_gather(send_shard, recv_full, group: SpmdProcessGroup | None = None, async_op: bool = False):
+    return _require_pg(group).all_gather(send_shard, recv_full, async_op=async_op)
+
+
+def reduce_scatter(send_full, recv_shard, op: str = "avg", group: SpmdProcessGroup | None = None, async_op: bool = False):
+    return _require_pg(group).reduce_scatter(send_full, recv_shard, op=op, async_op=async_op)
+
+
+def all_to_all(send_buf, recv_buf, group: SpmdProcessGroup | None = None, async_op: bool = False):
+    return _require_pg(group).all_to_all(send_buf, recv_buf, async_op=async_op)
+
+
+def all_to_all_v(
+    send_buf,
+    recv_buf,
+    send_splits: list[int],
+    recv_splits: list[int],
+    group: SpmdProcessGroup | None = None,
+    async_op: bool = False,
+):
+    return _require_pg(group).all_to_all_v(
+        send_buf, recv_buf, send_splits, recv_splits, async_op=async_op
+    )
+
+
+def send_recv(
+    send_tensor=None,
+    send_peer: int | None = None,
+    recv_tensor=None,
+    recv_peer: int | None = None,
+    group: SpmdProcessGroup | None = None,
+    async_op: bool = False,
+):
+    return _require_pg(group).send_recv(
+        send_tensor=send_tensor,
+        send_peer=send_peer,
+        recv_tensor=recv_tensor,
+        recv_peer=recv_peer,
+        async_op=async_op,
+    )
+
+
+def barrier(group: SpmdProcessGroup | None = None) -> None:
+    _require_pg(group).barrier()
+
+
+class SpmdDDP:
+    """Multi-Process SPMD DistributedDataParallel (`1 GPU = 1 process`, zero GIL contention).
+
+    Broadcasts rank-0 parameters on init and synchronizes parameter gradients in size-bounded
+    coalesced buckets (`bucket_cap_mb`) on a dedicated NCCL communication stream.
+    """
+
+    def __init__(
+        self,
+        module,
+        *,
+        group: SpmdProcessGroup | None = None,
+        bucket_cap_mb: float = 25.0,
+        broadcast_init: bool = True,
+    ) -> None:
+        self.pg = _require_pg(group)
+        self.module = module.to(self.pg.device)
+        self.bucket_cap_bytes = max(1, int(bucket_cap_mb * 1024 * 1024))
+        self._params = list(self.module.parameters())
+        if broadcast_init and self.pg.world_size > 1:
+            self.sync_parameters(src=0)
+
+    def __call__(self, *args, **kwargs):
+        return self.module(*args, **kwargs)
+
+    def parameters(self):
+        return self._params
+
+    def sync_parameters(self, src: int = 0) -> None:
+        if self.pg.world_size <= 1:
+            return
+        for p in self._params:
+            self.pg.broadcast(p.data, root=src, async_op=False)
+
+    def sync_gradients(self, op: str = "avg", async_op: bool = False) -> list:
+        """Flushes all non-None parameter gradients in size-bounded coalesced NCCL buckets."""
+        if self.pg.world_size <= 1:
+            return []
+        handles = []
+        bucket = []
+        bucket_bytes = 0
+        # Reverse parameter order (matches backward pass completion order)
+        for p in reversed(self._params):
+            g = p.grad
+            if g is None:
+                continue
+            bpe = 2 if ("bf16" in str(g.dtype).lower() or "f16" in str(g.dtype).lower()) else 4
+            gbytes = g.numel * bpe
+            if bucket and bucket_bytes + gbytes > self.bucket_cap_bytes:
+                handles.append(self.pg.all_reduce_coalesced(bucket, op=op, async_op=True))
+                bucket = []
+                bucket_bytes = 0
+            bucket.append(g)
+            bucket_bytes += gbytes
+        if bucket:
+            handles.append(self.pg.all_reduce_coalesced(bucket, op=op, async_op=True))
+        for h in handles:
+            if h is not None:
+                h.wait_on_compute()
+                if not async_op:
+                    h.wait()
+        return handles
+
+
+class SpmdFSDP2:
+    """Multi-Process SPMD ZeRO-3 Sharded Parameter Manager (`1 GPU = 1 process`).
+
+    Permanently holds `1 / world_size` of each parameter on the local GPU, supports async
+    `AllGather` prefetching on `comm_stream`, and `ReduceScatter` gradient synchronization.
+    """
+
+    def __init__(
+        self,
+        full_tensors: list,
+        *,
+        group: SpmdProcessGroup | None = None,
+    ) -> None:
+        import synop
+
+        self.pg = _require_pg(group)
+        self.world_size = self.pg.world_size
+        self.rank = self.pg.rank
+        self.device = self.pg.device
+        self.param_shapes: list[list[int]] = []
+        self.param_dtypes: list[str] = []
+        self.shards: list = []
+
+        for t in full_tensors:
+            shape = list(t.shape)
+            numel = 1
+            for d in shape:
+                numel *= d
+            if numel % self.world_size != 0:
+                raise ValueError(
+                    f"SpmdFSDP2 parameter numel ({numel}) must be divisible by world_size ({self.world_size})"
+                )
+            shard_len = numel // self.world_size
+            dt_raw = str(t.dtype).lower().replace("scalardtype.", "")
+            dt_arg = "bf16" if "bf16" in dt_raw else ("f16" if "f16" in dt_raw else "f32")
+            vals = t.to("cpu").reshape([numel]).tolist()
+            chunk = vals[self.rank * shard_len : (self.rank + 1) * shard_len]
+            st = synop.Tensor.from_list(chunk, [shard_len]).to(self.device)
+            if dt_arg != "f32":
+                st = st.cast(dt_arg)
+            self.param_shapes.append(shape)
+            self.param_dtypes.append(dt_arg)
+            self.shards.append(st)
+
+    def permanent_bytes(self) -> int:
+        total = 0
+        for s, dt in zip(self.shards, self.param_dtypes):
+            bpe = 2 if dt in ("bf16", "f16") else 4
+            total += s.numel * bpe
+        return total
+
+    def all_gather_async(self, p_idx: int):
+        import synop
+
+        out_full = synop.Tensor.zeros(
+            self.param_shapes[p_idx], device=self.device, dtype=self.param_dtypes[p_idx]
+        )
+        handle = self.pg.all_gather(self.shards[p_idx], out_full, async_op=True)
+        return out_full, handle
+
+    def reduce_scatter_async(self, p_idx: int, full_grad, op: str = "avg"):
+        import synop
+
+        out_shard = synop.Tensor.zeros(
+            [self.shards[p_idx].numel], device=self.device, dtype=self.param_dtypes[p_idx]
+        )
+        handle = self.pg.reduce_scatter(full_grad, out_shard, op=op, async_op=True)
+        return out_shard, handle
+
 
 

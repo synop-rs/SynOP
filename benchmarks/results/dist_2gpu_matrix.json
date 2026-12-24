@@ -1,0 +1,49 @@
+{
+  "timestamp": "2026-12-24T11:33:29.013978+00:00",
+  "gpu": "NVIDIA GeForce RTX 5060 Ti",
+  "synop_nccl": 23207,
+  "torch_version": "2.11.0+cu128",
+  "parity": {
+    "all_reduce_sum": true,
+    "all_gather": true,
+    "reduce_scatter": true,
+    "all_to_all_v": true,
+    "send_recv": true
+  },
+  "synop_ms": {
+    "all_reduce_f32_4mb": 2.7827864978462458,
+    "all_reduce_f32_32mb": 11.202413006685674,
+    "all_reduce_bf16_4mb": 2.778328489512205,
+    "all_reduce_bf16_32mb": 11.181432026205584,
+    "all_gather_f32_16mb": 3.5178909893147647,
+    "all_gather_bf16_16mb": 3.51682398468256,
+    "reduce_scatter_f32_16mb": 3.5157465026713908,
+    "reduce_scatter_bf16_16mb": 3.513653005938977,
+    "broadcast_f32_16mb": 3.509745467454195,
+    "all_to_all_bf16_16mb": 3.4514944709371775,
+    "all_to_all_v_moe_bf16": 3.3649200049694628,
+    "ring_p2p_bf16_16mb": 6.699666992062703,
+    "tp2_megatron_mlp_bf16": 7.086513476679102,
+    "fsdp2_zero3_layer_bf16": 7.425588526530191,
+    "ep2_moe_a2av_step_bf16": 7.309858483495191,
+    "ddp2_coalesced_32mb_bf16": 11.409857484977692
+  },
+  "pytorch_ms": {
+    "all_reduce_f32_4mb": 2.8049089887645096,
+    "all_reduce_f32_32mb": 11.349061998771504,
+    "all_reduce_bf16_4mb": 2.780321490718052,
+    "all_reduce_bf16_32mb": 11.15948602091521,
+    "all_gather_f32_16mb": 3.5112530167680234,
+    "all_gather_bf16_16mb": 3.51282098563388,
+    "reduce_scatter_f32_16mb": 3.5396979947108775,
+    "reduce_scatter_bf16_16mb": 3.5137780068907887,
+    "broadcast_f32_16mb": 3.517936507705599,
+    "all_to_all_bf16_16mb": 3.4548659750726074,
+    "all_to_all_v_moe_bf16": 3.3457685203757137,
+    "ring_p2p_bf16_16mb": 6.706185027724132,
+    "tp2_megatron_mlp_bf16": 7.085883000399917,
+    "fsdp2_zero3_layer_bf16": 7.453271507984027,
+    "ep2_moe_a2av_step_bf16": 7.544966007117182,
+    "ddp2_coalesced_32mb_bf16": 11.490015516756102
+  }
+}

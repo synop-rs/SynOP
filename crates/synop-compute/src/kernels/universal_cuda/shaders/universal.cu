@@ -26,6 +26,46 @@ __device__ __forceinline__ float block_sum(float v) {
 }
 
 // 1. Universal 18-Activation Family Forward
+__device__ __forceinline__ float synop_u_act_eval(float v, unsigned long long op, float p1, float p2) {
+    if (op == 0ULL) return (v > 0.0f) ? v : 0.0f;
+    if (op == 1ULL) {
+        const float K = 0.7978845608f;
+        return 0.5f * v * (1.0f + tanhf(K * (v + 0.044715f * v * v * v)));
+    }
+    if (op == 2ULL) return v / (1.0f + __expf(-v));
+    if (op == 3ULL) return 1.0f / (1.0f + __expf(-v));
+    if (op == 4ULL) return tanhf(v);
+    if (op == 5ULL) return 0.5f * v * (1.0f + erff(v * 0.7071067811865475f));
+    if (op == 6ULL) return (v >= 0.0f) ? v : p1 * v;
+    if (op == 7ULL) return (v > 0.0f) ? v : p1 * (__expf(v) - 1.0f);
+    if (op == 8ULL) return 1.050700987f * ((v > 0.0f) ? v : 1.673263242f * (__expf(v) - 1.0f));
+    if (op == 9ULL) return (v > 0.0f) ? v : p1 * (__expf(v / p1) - 1.0f);
+    if (op == 10ULL) return fminf(fmaxf(v, 0.0f), 6.0f);
+    if (op == 11ULL) return (v <= -3.0f) ? 0.0f : ((v >= 3.0f) ? v : v * (v + 3.0f) / 6.0f);
+    if (op == 12ULL) return fminf(fmaxf((v + 3.0f) / 6.0f, 0.0f), 1.0f);
+    if (op == 13ULL) return fminf(fmaxf(v, p1), p2);
+    if (op == 14ULL) {
+        float sp = (v > 20.0f) ? v : logf(1.0f + __expf(v));
+        return v * tanhf(sp);
+    }
+    if (op == 15ULL) {
+        float bx = p1 * v;
+        return (bx > p2) ? v : logf(1.0f + __expf(bx)) / p1;
+    }
+    if (op == 16ULL) return v / (1.0f + fabsf(v));
+    return (v >= 0.0f) ? -logf(1.0f + __expf(-v)) : (v - logf(1.0f + __expf(v)));
+}
+
+__device__ __forceinline__ float bf16_bits_to_f32_u(unsigned short h) {
+    return __uint_as_float(((unsigned int)h) << 16);
+}
+
+__device__ __forceinline__ unsigned short f32_to_bf16_bits_u(float v) {
+    unsigned int u = __float_as_uint(v);
+    unsigned int lsb = (u >> 16) & 1u;
+    return (unsigned short)((u + 0x7FFFu + lsb) >> 16);
+}
+
 __global__ void synop_u_act_fwd(
     const float* __restrict__ x,
     float* __restrict__ y,
@@ -36,33 +76,38 @@ __global__ void synop_u_act_fwd(
 ) {
     unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
-    float v = x[i];
     float p1 = __uint_as_float((unsigned int)p1_bits);
     float p2 = __uint_as_float((unsigned int)p2_bits);
-    if (op == 0ULL) { y[i] = (v > 0.0f) ? v : 0.0f; }
-    else if (op == 1ULL) {
-        const float K = 0.7978845608f;
-        y[i] = 0.5f * v * (1.0f + tanhf(K * (v + 0.044715f * v * v * v)));
-    } else if (op == 2ULL) { y[i] = v / (1.0f + expf(-v)); }
-    else if (op == 3ULL) { y[i] = 1.0f / (1.0f + expf(-v)); }
-    else if (op == 4ULL) { y[i] = tanhf(v); }
-    else if (op == 5ULL) { y[i] = 0.5f * v * (1.0f + erff(v * 0.7071067811865475f)); }
-    else if (op == 6ULL) { y[i] = (v >= 0.0f) ? v : p1 * v; }
-    else if (op == 7ULL) { y[i] = (v > 0.0f) ? v : p1 * (expf(v) - 1.0f); }
-    else if (op == 8ULL) { y[i] = 1.050700987f * ((v > 0.0f) ? v : 1.673263242f * (expf(v) - 1.0f)); }
-    else if (op == 9ULL) { y[i] = (v > 0.0f) ? v : p1 * (expf(v / p1) - 1.0f); }
-    else if (op == 10ULL) { y[i] = fminf(fmaxf(v, 0.0f), 6.0f); }
-    else if (op == 11ULL) { y[i] = (v <= -3.0f) ? 0.0f : ((v >= 3.0f) ? v : v * (v + 3.0f) / 6.0f); }
-    else if (op == 12ULL) { y[i] = fminf(fmaxf((v + 3.0f) / 6.0f, 0.0f), 1.0f); }
-    else if (op == 13ULL) { y[i] = fminf(fmaxf(v, p1), p2); }
-    else if (op == 14ULL) {
-        float sp = (v > 20.0f) ? v : logf(1.0f + expf(v));
-        y[i] = v * tanhf(sp);
-    } else if (op == 15ULL) {
-        float bx = p1 * v;
-        y[i] = (bx > p2) ? v : logf(1.0f + expf(bx)) / p1;
-    } else if (op == 16ULL) { y[i] = v / (1.0f + fabsf(v)); }
-    else { y[i] = (v >= 0.0f) ? -logf(1.0f + expf(-v)) : (v - logf(1.0f + expf(v))); }
+    y[i] = synop_u_act_eval(x[i], op, p1, p2);
+}
+
+// Native BF16 16B-vectorized (8 elems/thread) Universal Activation Forward (zero F32 cast traffic)
+__global__ void synop_u_act_fwd_bf16_vec8(
+    const unsigned short* __restrict__ x,
+    unsigned short* __restrict__ y,
+    unsigned long long n8,
+    unsigned long long op,
+    unsigned long long p1_bits,
+    unsigned long long p2_bits
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n8) return;
+    float p1 = __uint_as_float((unsigned int)p1_bits);
+    float p2 = __uint_as_float((unsigned int)p2_bits);
+    uint4 in4 = reinterpret_cast<const uint4*>(x)[i];
+    uint4 out4;
+    unsigned int ws[4] = {in4.x, in4.y, in4.z, in4.w};
+    unsigned int os[4];
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        unsigned short h0 = (unsigned short)(ws[k] & 0xFFFFu);
+        unsigned short h1 = (unsigned short)(ws[k] >> 16);
+        unsigned short r0 = f32_to_bf16_bits_u(synop_u_act_eval(bf16_bits_to_f32_u(h0), op, p1, p2));
+        unsigned short r1 = f32_to_bf16_bits_u(synop_u_act_eval(bf16_bits_to_f32_u(h1), op, p1, p2));
+        os[k] = (unsigned int)r0 | (((unsigned int)r1) << 16);
+    }
+    out4.x = os[0]; out4.y = os[1]; out4.z = os[2]; out4.w = os[3];
+    reinterpret_cast<uint4*>(y)[i] = out4;
 }
 
 // 2. Universal 18-Activation Family Backward

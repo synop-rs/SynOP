@@ -36,6 +36,26 @@ pub fn cuda_activation_fwd_f32(
     Ok(())
 }
 
+pub fn cuda_activation_fwd_bf16_vec8(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    op: ActivationOp,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n8 = x.numel() / 8;
+    if n8 == 0 {
+        return Ok(());
+    }
+    let (tag, p1, p2) = op.tag_and_params();
+    let kern = compile_u_fn(ctx, "synop_u_act_fwd_bf16_vec8")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
+    let scalars = [n8 as u64, tag as u64, p1.to_bits() as u64, p2.to_bits() as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n8.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
 pub fn cuda_activation_bwd_f32(
     ctx: &ComputeContext,
     dy: &DenseTensor,
