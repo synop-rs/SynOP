@@ -1037,5 +1037,178 @@ __global__ void synop_u_add_channel_bias_inplace_f32(
     dst[idx] += bias[co];
 }
 
+// Winograd F(2x2, 3x3) Filter Transform: U = G * g * G^T -> U[16, C_out, C_in]
+__global__ void synop_u_winograd_filter_3x3_f32(
+    const float* __restrict__ w,
+    float* __restrict__ u,
+    unsigned long long c_out,
+    unsigned long long c_in
+) {
+    unsigned long long total = c_out * c_in;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+    const float* g = w + idx * 9ULL;
+    float g00 = g[0], g01 = g[1], g02 = g[2];
+    float g10 = g[3], g11 = g[4], g12 = g[5];
+    float g20 = g[6], g21 = g[7], g22 = g[8];
+
+    // t = G * g (4x3)
+    float t00 = g00, t01 = g01, t02 = g02;
+    float t10 = 0.5f * (g00 + g10 + g20);
+    float t11 = 0.5f * (g01 + g11 + g21);
+    float t12 = 0.5f * (g02 + g12 + g22);
+    float t20 = 0.5f * (g00 - g10 + g20);
+    float t21 = 0.5f * (g01 - g11 + g21);
+    float t22 = 0.5f * (g02 - g12 + g22);
+    float t30 = g20, t31 = g21, t32 = g22;
+
+    // u = t * G^T (4x4), stored as U[alpha * total + idx]
+    float out_v[16];
+    out_v[0]  = t00; out_v[1]  = 0.5f * (t00 + t01 + t02); out_v[2]  = 0.5f * (t00 - t01 + t02); out_v[3]  = t02;
+    out_v[4]  = t10; out_v[5]  = 0.5f * (t10 + t11 + t12); out_v[6]  = 0.5f * (t10 - t11 + t12); out_v[7]  = t12;
+    out_v[8]  = t20; out_v[9]  = 0.5f * (t20 + t21 + t22); out_v[10] = 0.5f * (t20 - t21 + t22); out_v[11] = t22;
+    out_v[12] = t30; out_v[13] = 0.5f * (t30 + t31 + t32); out_v[14] = 0.5f * (t30 - t31 + t32); out_v[15] = t32;
+
+    #pragma unroll
+    for (int a = 0; a < 16; ++a) {
+        u[(unsigned long long)a * total + idx] = out_v[a];
+    }
+}
+
+// Winograd F(2x2, 3x3) Input Tile Transform: V = B^T * d * B -> V[16, C_in, P_chunk]
+// Thread mapping: (n_local, ci, ty, tx) with tx fastest -> coalesced reads & coalesced writes.
+__global__ void synop_u_winograd_input_4x4_f32(
+    const float* __restrict__ x_chunk,
+    float* __restrict__ v_chunk,
+    unsigned long long chunk,
+    unsigned long long c_in,
+    unsigned long long h_in,
+    unsigned long long w_in,
+    unsigned long long pad_h,
+    unsigned long long pad_w,
+    unsigned long long n_ty,
+    unsigned long long n_tx
+) {
+    unsigned long long tiles_per_img = n_ty * n_tx;
+    unsigned long long p_chunk = chunk * tiles_per_img;
+    unsigned long long total = c_in * p_chunk;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    unsigned long long tx = idx % n_tx;
+    unsigned long long tmp = idx / n_tx;
+    unsigned long long ty = tmp % n_ty;
+    tmp /= n_ty;
+    unsigned long long n_local = tmp % chunk;
+    unsigned long long ci = tmp / chunk;
+
+    unsigned long long p = (n_local * n_ty + ty) * n_tx + tx;
+    const float* x_plane = x_chunk + (n_local * c_in + ci) * (h_in * w_in);
+    long long r0 = (long long)(ty * 2ULL) - (long long)pad_h;
+    long long c0 = (long long)(tx * 2ULL) - (long long)pad_w;
+
+    float d[4][4];
+    #pragma unroll
+    for (int r = 0; r < 4; ++r) {
+        long long ih = r0 + r;
+        bool rok = (ih >= 0 && ih < (long long)h_in);
+        const float* x_row = rok ? (x_plane + (unsigned long long)ih * w_in) : x_plane;
+        #pragma unroll
+        for (int c = 0; c < 4; ++c) {
+            long long iw = c0 + c;
+            d[r][c] = (rok && iw >= 0 && iw < (long long)w_in) ? x_row[(unsigned long long)iw] : 0.0f;
+        }
+    }
+
+    // t = B^T * d
+    float t[4][4];
+    #pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        t[0][j] = d[0][j] - d[2][j];
+        t[1][j] = d[1][j] + d[2][j];
+        t[2][j] = d[2][j] - d[1][j];
+        t[3][j] = d[1][j] - d[3][j];
+    }
+
+    // v = t * B, stored at V[alpha * (c_in * p_chunk) + ci * p_chunk + p]
+    unsigned long long base = ci * p_chunk + p;
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        float v0 = t[i][0] - t[i][2];
+        float v1 = t[i][1] + t[i][2];
+        float v2 = t[i][2] - t[i][1];
+        float v3 = t[i][1] - t[i][3];
+        v_chunk[(unsigned long long)(i * 4 + 0) * total + base] = v0;
+        v_chunk[(unsigned long long)(i * 4 + 1) * total + base] = v1;
+        v_chunk[(unsigned long long)(i * 4 + 2) * total + base] = v2;
+        v_chunk[(unsigned long long)(i * 4 + 3) * total + base] = v3;
+    }
+}
+
+// Winograd F(2x2, 3x3) Output Inverse Transform (+ fused optional bias): Y = A^T * M * A -> Out[chunk, C_out, H_out, W_out]
+__global__ void synop_u_winograd_output_2x2_f32(
+    const float* __restrict__ m_chunk,
+    const float* __restrict__ bias,
+    float* __restrict__ out_chunk,
+    unsigned long long chunk,
+    unsigned long long c_out,
+    unsigned long long h_out,
+    unsigned long long w_out,
+    unsigned long long n_ty,
+    unsigned long long n_tx,
+    unsigned long long has_bias
+) {
+    unsigned long long tiles_per_img = n_ty * n_tx;
+    unsigned long long p_chunk = chunk * tiles_per_img;
+    unsigned long long total = c_out * p_chunk;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    unsigned long long tx = idx % n_tx;
+    unsigned long long tmp = idx / n_tx;
+    unsigned long long ty = tmp % n_ty;
+    tmp /= n_ty;
+    unsigned long long n_local = tmp % chunk;
+    unsigned long long co = tmp / chunk;
+
+    unsigned long long p = (n_local * n_ty + ty) * n_tx + tx;
+    unsigned long long base = co * p_chunk + p;
+
+    float m[4][4];
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            m[i][j] = m_chunk[(unsigned long long)(i * 4 + j) * total + base];
+        }
+    }
+
+    // t = A^T * m (2x4)
+    float t0[4], t1[4];
+    #pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        t0[j] = m[0][j] + m[1][j] + m[2][j];
+        t1[j] = m[1][j] - m[2][j] - m[3][j];
+    }
+
+    float bval = has_bias ? bias[co] : 0.0f;
+    float y00 = t0[0] + t0[1] + t0[2] + bval;
+    float y01 = t0[1] - t0[2] - t0[3] + bval;
+    float y10 = t1[0] + t1[1] + t1[2] + bval;
+    float y11 = t1[1] - t1[2] - t1[3] + bval;
+
+    unsigned long long oh0 = ty * 2ULL;
+    unsigned long long ow0 = tx * 2ULL;
+    float* out_plane = out_chunk + (n_local * c_out + co) * (h_out * w_out);
+    if (oh0 < h_out) {
+        if (ow0 < w_out) out_plane[oh0 * w_out + ow0] = y00;
+        if (ow0 + 1ULL < w_out) out_plane[oh0 * w_out + ow0 + 1ULL] = y01;
+    }
+    if (oh0 + 1ULL < h_out) {
+        if (ow0 < w_out) out_plane[(oh0 + 1ULL) * w_out + ow0] = y10;
+        if (ow0 + 1ULL < w_out) out_plane[(oh0 + 1ULL) * w_out + ow0 + 1ULL] = y11;
+    }
+}
+
 } // extern "C"
 "#;

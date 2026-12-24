@@ -378,20 +378,45 @@ pub fn cuda_batchnorm2d_bwd_f32(
 /// Declarative Conv2d algorithm selector (separates dispatch policy from kernel execution).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Conv2dAlgorithm {
-    /// 1-batch streaming `im2col` + direct-to-NCHW hardware BLAS GEMM (1/N scratch VRAM).
+    /// Winograd F(2x2, 3x3) minimal-filtering transform + 16-batch hardware BLAS GEMM (2.25x fewer FLOPs, L2-resident).
+    WinogradF2x3,
+    /// L2-chunked batched `im2col` + direct-to-NCHW hardware BLAS GEMM.
     StreamingIm2colBlas,
     /// Direct spatial nested kernel (depthwise/grouped or small spatial outputs).
     Direct,
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub fn select_conv2d_algorithm(
     ctx: &ComputeContext,
     groups: usize,
-    hw_out: usize,
+    kh: usize,
+    kw: usize,
+    stride: [usize; 2],
+    dilation: [usize; 2],
+    c_in: usize,
+    c_out: usize,
+    h_out: usize,
+    w_out: usize,
 ) -> Conv2dAlgorithm {
-    if groups == 1 && hw_out >= 16 && ctx.blas_epilogue_service().is_some() {
-        Conv2dAlgorithm::StreamingIm2colBlas
+    let hw_out = h_out * w_out;
+    if groups == 1 && ctx.blas_epilogue_service().is_some() {
+        if kh == 3
+            && kw == 3
+            && stride == [1, 1]
+            && dilation == [1, 1]
+            && h_out >= 4
+            && w_out >= 4
+            && c_in >= 16
+            && c_out >= 16
+        {
+            Conv2dAlgorithm::WinogradF2x3
+        } else if hw_out >= 16 {
+            Conv2dAlgorithm::StreamingIm2colBlas
+        } else {
+            Conv2dAlgorithm::Direct
+        }
     } else {
         Conv2dAlgorithm::Direct
     }
@@ -417,7 +442,142 @@ pub fn cuda_conv2d_fwd_f32(
     let (h_out, w_out) = (od[2], od[3]);
     let hw_out = h_out * w_out;
 
-    if select_conv2d_algorithm(ctx, groups, hw_out) == Conv2dAlgorithm::StreamingIm2colBlas {
+    let algo = select_conv2d_algorithm(
+        ctx, groups, kh, kw, stride, dilation, c_in, c_out, h_out, w_out,
+    );
+
+    if algo == Conv2dAlgorithm::WinogradF2x3 {
+        let blas = ctx
+            .blas_epilogue_service()
+            .expect("WinogradF2x3 requires BlasEpilogueService");
+        let n_ty = h_out.div_ceil(2);
+        let n_tx = w_out.div_ceil(2);
+        let tiles_per_img = n_ty * n_tx;
+
+        // 1. Transform 3x3 weights once: U[16, C_out, C_in]
+        let u_buf = DenseTensor::allocate(
+            ctx,
+            &[16, c_out as i64, c_in as i64],
+            synop_dtype::ScalarDType::F32,
+        )?;
+        let k_flt = compile_u_fn(ctx, "synop_u_winograd_filter_3x3_f32")?;
+        let bufs_f: [&dyn DeviceBuffer; 2] = [w.buffer(), u_buf.buffer()];
+        let sc_f = [c_out as u64, c_in as u64];
+        let grid_f = (c_out * c_in).div_ceil(256) as u32;
+        let args_f = KernelArgs::new(LaunchGrid::new_1d(grid_f, 256), &bufs_f, &sc_f);
+        ctx.device().launch(ctx.stream().as_ref(), k_flt.as_ref(), &args_f, &ctx.exec_ctx())?;
+
+        // 2. Cap V + M scratch to <= 24 MiB (L2-cache resident on modern GPUs)
+        let per_img_vm_bytes = (16 * (c_in + c_out) * tiles_per_img * 4).max(1);
+        let max_chunk = (24 * 1024 * 1024 / per_img_vm_bytes).clamp(1, n_batch);
+        let max_p = max_chunk * tiles_per_img;
+        let v_buf = DenseTensor::allocate(
+            ctx,
+            &[16, c_in as i64, max_p as i64],
+            synop_dtype::ScalarDType::F32,
+        )?;
+        let m_buf = DenseTensor::allocate(
+            ctx,
+            &[16, c_out as i64, max_p as i64],
+            synop_dtype::ScalarDType::F32,
+        )?;
+
+        let k_in = compile_u_fn(ctx, "synop_u_winograd_input_4x4_f32")?;
+        let k_out = compile_u_fn(ctx, "synop_u_winograd_output_2x2_f32")?;
+        let (bias_buf, has_bias): (&dyn DeviceBuffer, u64) = match bias {
+            Some(b) => (b.buffer(), 1),
+            None => (w.buffer(), 0),
+        };
+        let x_batch_bytes = c_in * h_in * w_in * 4;
+        let out_batch_bytes = c_out * hw_out * 4;
+        let u_stride = c_out * c_in;
+        let allow_tf32 = ctx.exec_ctx().allow_tf32();
+
+        let mut ni = 0usize;
+        while ni < n_batch {
+            let chunk = (n_batch - ni).min(max_chunk);
+            let p_chunk = chunk * tiles_per_img;
+            let x_view = synop_hal::SubBufferView::from_buffer(
+                x.buffer(),
+                ni * x_batch_bytes,
+                chunk * x_batch_bytes,
+            )?;
+            let v_view = synop_hal::SubBufferView::from_buffer(
+                v_buf.buffer(),
+                0,
+                16 * c_in * p_chunk * 4,
+            )?;
+            let m_view = synop_hal::SubBufferView::from_buffer(
+                m_buf.buffer(),
+                0,
+                16 * c_out * p_chunk * 4,
+            )?;
+            let out_view = synop_hal::SubBufferView::from_buffer(
+                out.buffer(),
+                ni * out_batch_bytes,
+                chunk * out_batch_bytes,
+            )?;
+
+            // 2a. Input tile transform: V[16, C_in, P_chunk]
+            let bufs_in: [&dyn DeviceBuffer; 2] = [&x_view, &v_view];
+            let sc_in = [
+                chunk as u64,
+                c_in as u64,
+                h_in as u64,
+                w_in as u64,
+                padding[0] as u64,
+                padding[1] as u64,
+                n_ty as u64,
+                n_tx as u64,
+            ];
+            let grid_in = (c_in * p_chunk).div_ceil(256) as u32;
+            let args_in = KernelArgs::new(LaunchGrid::new_1d(grid_in, 256), &bufs_in, &sc_in);
+            ctx.device().launch(ctx.stream().as_ref(), k_in.as_ref(), &args_in, &ctx.exec_ctx())?;
+
+            // 2b. Single-launch 16-batch hardware BLAS GEMM: M[alpha] = U[alpha] @ V[alpha]
+            blas.gemm_strided_batched(
+                ctx.stream().as_ref(),
+                16,
+                c_out,
+                p_chunk,
+                c_in,
+                synop_dtype::ScalarDType::F32,
+                synop_dtype::ScalarDType::F32,
+                synop_dtype::ScalarDType::F32,
+                false,
+                false,
+                allow_tf32,
+                1.0,
+                u_buf.buffer(),
+                u_stride,
+                &v_view,
+                c_in * p_chunk,
+                0.0,
+                &m_view,
+                c_out * p_chunk,
+            )?;
+
+            // 2c. Output inverse transform (+ fused optional bias): Out[chunk, C_out, H_out, W_out]
+            let bufs_out: [&dyn DeviceBuffer; 3] = [&m_view, bias_buf, &out_view];
+            let sc_out = [
+                chunk as u64,
+                c_out as u64,
+                h_out as u64,
+                w_out as u64,
+                n_ty as u64,
+                n_tx as u64,
+                has_bias,
+            ];
+            let grid_out = (c_out * p_chunk).div_ceil(256) as u32;
+            let args_out = KernelArgs::new(LaunchGrid::new_1d(grid_out, 256), &bufs_out, &sc_out);
+            ctx.device().launch(ctx.stream().as_ref(), k_out.as_ref(), &args_out, &ctx.exec_ctx())?;
+
+            ni += chunk;
+        }
+        return Ok(());
+    }
+
+    if algo == Conv2dAlgorithm::StreamingIm2colBlas {
         let blas = ctx
             .blas_epilogue_service()
             .expect("StreamingIm2colBlas requires BlasEpilogueService");

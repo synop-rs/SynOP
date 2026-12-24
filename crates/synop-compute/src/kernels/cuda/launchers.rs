@@ -178,7 +178,10 @@ pub fn cuda_matmul_f32(
 /// Declarative SDPA algorithm selection (separates dispatch policy from kernel execution).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SdpaAlgorithm {
-    /// Hardware BLAS GEMM (`Q@K^T -> masked softmax -> P@V`) reusing a single `[s_q, s_kv]` scratch.
+    /// Causal Q-block tiled BLAS GEMM: skips upper-triangle masked KV tiles (~44% less FLOPs)
+    /// while dynamically batching multiple heads inside L2-resident scratch.
+    BlasCausalTiled,
+    /// Hardware BLAS GEMM (`Q@K^T -> masked softmax -> P@V`) reusing an L2-capped score scratch.
     BlasChunked,
     /// Low-latency warp-cooperative Flash SDPA (optimal for decode / long sequences `> 2048`).
     WarpFlash,
@@ -190,6 +193,8 @@ pub fn select_sdpa_algorithm(
     s_q: usize,
     valid_kv_len: usize,
     kv_stride: usize,
+    is_causal: bool,
+    gqa: usize,
 ) -> SdpaAlgorithm {
     if s_q >= 64
         && valid_kv_len >= 64
@@ -197,7 +202,11 @@ pub fn select_sdpa_algorithm(
         && valid_kv_len == kv_stride
         && ctx.blas_epilogue_service().is_some()
     {
-        SdpaAlgorithm::BlasChunked
+        if is_causal && gqa == 1 && s_q >= 256 {
+            SdpaAlgorithm::BlasCausalTiled
+        } else {
+            SdpaAlgorithm::BlasChunked
+        }
     } else {
         SdpaAlgorithm::WarpFlash
     }
@@ -227,13 +236,141 @@ pub fn cuda_flash_sdpa_f32_strided(
         ));
     }
 
-    if select_sdpa_algorithm(ctx, s_q, valid_kv_len, kv_stride) == SdpaAlgorithm::BlasChunked {
+    let gqa = h_q / h_kv;
+    let algo = select_sdpa_algorithm(ctx, s_q, valid_kv_len, kv_stride, is_causal, gqa);
+
+    if algo == SdpaAlgorithm::BlasCausalTiled {
+        let blas = ctx
+            .blas_epilogue_service()
+            .expect("selected BlasCausalTiled requires BlasEpilogueService");
+        let s_kv = valid_kv_len;
+        let total_heads = b * h_q;
+        let block_q = 256usize;
+        // 16 MiB L2-resident scratch pool (4M floats), dynamically shared across as many heads as fit per Q-block!
+        let max_s_elems = (16 * 1024 * 1024 / 4).max(block_q * s_kv);
+        let s_buf = DenseTensor::allocate(ctx, &[max_s_elems as i64], ScalarDType::F32)?;
+        let k_sm = compile_cuda_fn(ctx, "synop_sdpa_masked_softmax_f32")?;
+        let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
+            Some(lt) => (lt.buffer(), 1),
+            None => (out.buffer(), 0),
+        };
+        let causal_offset = s_kv.saturating_sub(s_q);
+        let q_head_elems = s_q * d;
+        let kv_head_elems = kv_stride * d;
+        let allow_tf32 = ctx.exec_ctx().allow_tf32();
+
+        let mut q_start = 0usize;
+        while q_start < s_q {
+            let q_len = (s_q - q_start).min(block_q);
+            let k_end = (causal_offset + q_start + q_len).min(s_kv);
+            if k_end == 0 {
+                q_start += q_len;
+                continue;
+            }
+            let block_score_elems = q_len * k_end;
+            let block_max_chunk = (max_s_elems / block_score_elems).clamp(1, total_heads);
+
+            let mut bh = 0usize;
+            while bh < total_heads {
+                let chunk = (total_heads - bh).min(block_max_chunk);
+                let q_byte_off = (bh * q_head_elems + q_start * d) * 4;
+                let q_byte_len = ((chunk - 1) * q_head_elems + q_len * d) * 4;
+                let kv_byte_off = (bh * kv_head_elems) * 4;
+                let kv_byte_len = ((chunk - 1) * kv_head_elems + k_end * d) * 4;
+
+                let q_view = synop_hal::SubBufferView::from_buffer(q.buffer(), q_byte_off, q_byte_len)?;
+                let k_view = synop_hal::SubBufferView::from_buffer(k.buffer(), kv_byte_off, kv_byte_len)?;
+                let v_view = synop_hal::SubBufferView::from_buffer(v.buffer(), kv_byte_off, kv_byte_len)?;
+                let o_view = synop_hal::SubBufferView::from_buffer(out.buffer(), q_byte_off, q_byte_len)?;
+                let s_view = synop_hal::SubBufferView::from_buffer(
+                    s_buf.buffer(),
+                    0,
+                    chunk * block_score_elems * 4,
+                )?;
+
+                // 1. Batched S[chunk, q_len, k_end] = scale * Q[chunk, q_start..q_end, d] @ K[chunk, 0..k_end, d]^T
+                blas.gemm_strided_batched(
+                    ctx.stream().as_ref(),
+                    chunk,
+                    q_len,
+                    k_end,
+                    d,
+                    ScalarDType::F32,
+                    ScalarDType::F32,
+                    ScalarDType::F32,
+                    false,
+                    true,
+                    allow_tf32,
+                    scale,
+                    &q_view,
+                    q_head_elems,
+                    &k_view,
+                    kv_head_elems,
+                    0.0,
+                    &s_view,
+                    block_score_elems,
+                )?;
+
+                // 2. Single-launch batched causal masked softmax + strided LSE over `chunk * q_len` rows
+                let sm_bufs: [&dyn DeviceBuffer; 2] = [&s_view, lse_buf];
+                let sm_scalars = [
+                    q_len as u64,
+                    k_end as u64,
+                    (causal_offset + q_start) as u64,
+                    1u64,
+                    has_lse,
+                    (bh * s_q + q_start) as u64,
+                    chunk as u64,
+                    s_q as u64,
+                ];
+                let sm_args = KernelArgs::new(
+                    LaunchGrid::new_1d((chunk * q_len) as u32, 256),
+                    &sm_bufs,
+                    &sm_scalars,
+                );
+                ctx.device().launch(
+                    ctx.stream().as_ref(),
+                    k_sm.as_ref(),
+                    &sm_args,
+                    &ctx.exec_ctx(),
+                )?;
+
+                // 3. Batched O[chunk, q_start..q_end, d] = P[chunk, q_len, k_end] @ V[chunk, 0..k_end, d]
+                blas.gemm_strided_batched(
+                    ctx.stream().as_ref(),
+                    chunk,
+                    q_len,
+                    d,
+                    k_end,
+                    ScalarDType::F32,
+                    ScalarDType::F32,
+                    ScalarDType::F32,
+                    false,
+                    false,
+                    allow_tf32,
+                    1.0,
+                    &s_view,
+                    block_score_elems,
+                    &v_view,
+                    kv_head_elems,
+                    0.0,
+                    &o_view,
+                    q_head_elems,
+                )?;
+
+                bh += chunk;
+            }
+            q_start += q_len;
+        }
+        return Ok(());
+    }
+
+    if algo == SdpaAlgorithm::BlasChunked {
         let blas = ctx
             .blas_epilogue_service()
             .expect("selected BlasChunked requires BlasEpilogueService");
         let s_kv = valid_kv_len;
         let total_heads = b * h_q;
-        let gqa = h_q / h_kv;
         // Cap scratch score buffer to <= 16 MiB (L2-cache resident) while batching heads per cuBLASLt call!
         let head_score_bytes = (s_q * s_kv * 4).max(1);
         let max_chunk = if gqa == 1 {
@@ -321,6 +458,7 @@ pub fn cuda_flash_sdpa_f32_strided(
                 has_lse,
                 (bh * s_q) as u64,
                 chunk as u64,
+                s_q as u64,
             ];
             let sm_args = KernelArgs::new(
                 LaunchGrid::new_1d((chunk * s_q) as u32, 256),

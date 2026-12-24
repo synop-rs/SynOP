@@ -266,10 +266,12 @@ __global__ void synop_sdpa_masked_softmax_f32(
     unsigned long long is_causal,
     unsigned long long has_lse,
     unsigned long long lse_row_offset,
-    unsigned long long batch_h
+    unsigned long long batch_h,
+    unsigned long long lse_head_stride
 ) {
     unsigned long long global_row = (unsigned long long)blockIdx.x;
     if (global_row >= batch_h * s_q) return;
+    unsigned long long h_local = global_row / s_q;
     unsigned long long qi = global_row % s_q;
     int tid = threadIdx.x;
     int warp_id = tid >> 5;
@@ -326,7 +328,7 @@ __global__ void synop_sdpa_masked_softmax_f32(
             row[j] = (j < valid_cols) ? (vals[c++] * inv_sum) : 0.0f;
         }
         if (has_lse && tid == 0) {
-            LSE[lse_row_offset + global_row] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
+            LSE[lse_row_offset + h_local * lse_head_stride + qi] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
         }
         return;
     }
@@ -376,7 +378,7 @@ __global__ void synop_sdpa_masked_softmax_f32(
         row[j] *= inv_sum;
     }
     if (has_lse && tid == 0) {
-        LSE[lse_row_offset + global_row] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
+        LSE[lse_row_offset + h_local * lse_head_stride + qi] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
     }
 }
 
