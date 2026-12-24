@@ -1142,23 +1142,26 @@ __global__ void synop_u_winograd_input_4x4_f32(
     unsigned long long n_ty,
     unsigned long long n_tx
 ) {
-    unsigned long long tiles_per_img = n_ty * n_tx;
-    unsigned long long p_chunk = chunk * tiles_per_img;
-    unsigned long long total = c_in * p_chunk;
-    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= total) return;
+    unsigned int n_ty32 = (unsigned int)n_ty;
+    unsigned int n_tx32 = (unsigned int)n_tx;
+    unsigned int chunk32 = (unsigned int)chunk;
+    unsigned int tiles_per_img = n_ty32 * n_tx32;
+    unsigned int p_chunk = chunk32 * tiles_per_img;
+    unsigned long long total = c_in * (unsigned long long)p_chunk;
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if ((unsigned long long)idx >= total) return;
 
-    unsigned long long tx = idx % n_tx;
-    unsigned long long tmp = idx / n_tx;
-    unsigned long long ty = tmp % n_ty;
-    tmp /= n_ty;
-    unsigned long long n_local = tmp % chunk;
-    unsigned long long ci = tmp / chunk;
+    unsigned int tx = idx % n_tx32;
+    unsigned int tmp = idx / n_tx32;
+    unsigned int ty = tmp % n_ty32;
+    tmp /= n_ty32;
+    unsigned int n_local = tmp % chunk32;
+    unsigned int ci = tmp / chunk32;
 
-    unsigned long long p = (n_local * n_ty + ty) * n_tx + tx;
-    const float* x_plane = x_chunk + (n_local * c_in + ci) * (h_in * w_in);
-    long long r0 = (long long)(ty * 2ULL) - (long long)pad_h;
-    long long c0 = (long long)(tx * 2ULL) - (long long)pad_w;
+    unsigned long long p = (unsigned long long)((n_local * n_ty32 + ty) * n_tx32 + tx);
+    const float* x_plane = x_chunk + ((unsigned long long)n_local * c_in + (unsigned long long)ci) * (h_in * w_in);
+    int r0 = (int)(ty * 2U) - (int)pad_h;
+    int c0 = (int)(tx * 2U) - (int)pad_w;
 
     float d[4][4];
     if (r0 >= 0 && r0 + 3 < (long long)h_in && c0 >= 0 && c0 + 3 < (long long)w_in) {
@@ -1219,21 +1222,24 @@ __global__ void synop_u_winograd_output_2x2_f32(
     unsigned long long n_tx,
     unsigned long long has_bias
 ) {
-    unsigned long long tiles_per_img = n_ty * n_tx;
-    unsigned long long p_chunk = chunk * tiles_per_img;
-    unsigned long long total = c_out * p_chunk;
-    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= total) return;
+    unsigned int n_ty32 = (unsigned int)n_ty;
+    unsigned int n_tx32 = (unsigned int)n_tx;
+    unsigned int chunk32 = (unsigned int)chunk;
+    unsigned int tiles_per_img = n_ty32 * n_tx32;
+    unsigned int p_chunk = chunk32 * tiles_per_img;
+    unsigned long long total = c_out * (unsigned long long)p_chunk;
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if ((unsigned long long)idx >= total) return;
 
-    unsigned long long tx = idx % n_tx;
-    unsigned long long tmp = idx / n_tx;
-    unsigned long long ty = tmp % n_ty;
-    tmp /= n_ty;
-    unsigned long long n_local = tmp % chunk;
-    unsigned long long co = tmp / chunk;
+    unsigned int tx = idx % n_tx32;
+    unsigned int tmp = idx / n_tx32;
+    unsigned int ty = tmp % n_ty32;
+    tmp /= n_ty32;
+    unsigned int n_local = tmp % chunk32;
+    unsigned int co = tmp / chunk32;
 
-    unsigned long long p = (n_local * n_ty + ty) * n_tx + tx;
-    unsigned long long base = co * p_chunk + p;
+    unsigned long long p = (unsigned long long)((n_local * n_ty32 + ty) * n_tx32 + tx);
+    unsigned long long base = (unsigned long long)co * (unsigned long long)p_chunk + p;
 
     float m[4][4];
     #pragma unroll
