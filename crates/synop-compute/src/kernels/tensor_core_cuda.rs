@@ -600,6 +600,19 @@ __global__ void synop_tc_permute_nd_u8(
     out[idx] = x[src];
 }
 
+// Single-launch 128-bit vectorized float4 cat for 2 contiguous tensors (outer == 1, dim == 0).
+__global__ void synop_tc_cat2_contig_f4(
+    const float4* __restrict__ a,
+    const float4* __restrict__ b,
+    float4* __restrict__ out,
+    unsigned long long n4_a,
+    unsigned long long n4_total
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n4_total) return;
+    out[idx] = (idx < n4_a) ? a[idx] : b[idx - n4_a];
+}
+
 __global__ void synop_tc_cat_copy(
     const float* __restrict__ src,
     float* __restrict__ dst,
@@ -1289,6 +1302,28 @@ pub fn cuda_cat_dim_f32(
     dim: usize,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
+    // Fast single-launch 128-bit vectorized path for 2 contiguous F32 tensors along dim 0 (outer == 1).
+    if outer == 1 && tensors.len() == 2 && out.dtype().byte_size() == 4 {
+        let n0 = tensors[0].numel();
+        let n1 = tensors[1].numel();
+        if n0 % 4 == 0 && n1 % 4 == 0 {
+            let n4_a = n0 / 4;
+            let n4_tot = (n0 + n1) / 4;
+            let k = compile_tc_fn(ctx, "synop_tc_cat2_contig_f4")?;
+            let bufs: [&dyn DeviceBuffer; 3] = [tensors[0].buffer(), tensors[1].buffer(), out.buffer()];
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k.as_ref(),
+                &KernelArgs::new(
+                    LaunchGrid::new_1d(n4_tot.div_ceil(256) as u32, 256),
+                    &bufs,
+                    &[n4_a as u64, n4_tot as u64],
+                ),
+                &ctx.exec_ctx(),
+            )?;
+            return Ok(());
+        }
+    }
     let k = compile_tc_fn(ctx, "synop_tc_cat_copy")?;
     let mut offset = 0usize;
     for t in tensors {
