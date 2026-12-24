@@ -311,6 +311,7 @@ pub fn cuda_rfft_bwd_weight(
 }
 
 /// 2D Real-to-Complex FFT (`rfft2`) via cuFFT 1D RFFT + C2C + shared-memory transpose.
+/// Uses 2 ping-pong buffers (33% less peak VRAM than 3 separate intermediates).
 /// `src`: `[batch, h, w]` (F32), `dst`: `[batch, h, w/2+1, 2]` (F32 interleaved complex).
 pub fn cuda_rfft_2d(
     ctx: &ComputeContext,
@@ -324,17 +325,17 @@ pub fn cuda_rfft_2d(
         return Ok(());
     }
     let w_f = w / 2 + 1;
-    let row_ft = DenseTensor::allocate(ctx, &[batch as i64, h as i64, w_f as i64, 2], ScalarDType::F32)?;
-    let row_ft_t = DenseTensor::allocate(ctx, &[batch as i64, w_f as i64, h as i64, 2], ScalarDType::F32)?;
-    let col_ft_t = DenseTensor::allocate(ctx, &[batch as i64, w_f as i64, h as i64, 2], ScalarDType::F32)?;
-    cuda_rfft_1d(ctx, src, &row_ft, batch * h, w)?;
-    cuda_transpose_c64_hw(ctx, &row_ft, &row_ft_t, batch, h, w_f)?;
-    cuda_fft_1d_c64(ctx, &row_ft_t, &col_ft_t, batch * w_f, h, false)?;
-    cuda_transpose_c64_hw(ctx, &col_ft_t, dst, batch, w_f, h)?;
+    let buf_a = DenseTensor::allocate(ctx, &[batch as i64, h as i64, w_f as i64, 2], ScalarDType::F32)?;
+    let buf_b = DenseTensor::allocate(ctx, &[batch as i64, w_f as i64, h as i64, 2], ScalarDType::F32)?;
+    cuda_rfft_1d(ctx, src, &buf_a, batch * h, w)?;
+    cuda_transpose_c64_hw(ctx, &buf_a, &buf_b, batch, h, w_f)?;
+    cuda_fft_1d_c64(ctx, &buf_b, &buf_a, batch * w_f, h, false)?;
+    cuda_transpose_c64_hw(ctx, &buf_a, dst, batch, w_f, h)?;
     Ok(())
 }
 
 /// 2D Complex-to-Real Inverse FFT (`irfft2`) via cuFFT 1D IFFT + IRFFT + shared-memory transpose.
+/// Uses 2 ping-pong buffers (33% less peak VRAM than 3 separate intermediates).
 /// `src`: `[batch, h, w/2+1, 2]` (F32), `dst`: `[batch, h, w]` (F32).
 pub fn cuda_irfft_2d(
     ctx: &ComputeContext,
@@ -348,12 +349,11 @@ pub fn cuda_irfft_2d(
         return Ok(());
     }
     let w_f = w / 2 + 1;
-    let src_t = DenseTensor::allocate(ctx, &[batch as i64, w_f as i64, h as i64, 2], ScalarDType::F32)?;
-    let col_inv_t = DenseTensor::allocate(ctx, &[batch as i64, w_f as i64, h as i64, 2], ScalarDType::F32)?;
-    let col_inv = DenseTensor::allocate(ctx, &[batch as i64, h as i64, w_f as i64, 2], ScalarDType::F32)?;
-    cuda_transpose_c64_hw(ctx, src, &src_t, batch, h, w_f)?;
-    cuda_fft_1d_c64(ctx, &src_t, &col_inv_t, batch * w_f, h, true)?;
-    cuda_transpose_c64_hw(ctx, &col_inv_t, &col_inv, batch, w_f, h)?;
-    cuda_irfft_1d(ctx, &col_inv, dst, batch * h, w)?;
+    let buf_a = DenseTensor::allocate(ctx, &[batch as i64, w_f as i64, h as i64, 2], ScalarDType::F32)?;
+    let buf_b = DenseTensor::allocate(ctx, &[batch as i64, h as i64, w_f as i64, 2], ScalarDType::F32)?;
+    cuda_transpose_c64_hw(ctx, src, &buf_a, batch, h, w_f)?;
+    cuda_fft_1d_c64(ctx, &buf_a, &buf_b, batch * w_f, h, true)?;
+    cuda_transpose_c64_hw(ctx, &buf_b, &buf_a, batch, w_f, h)?;
+    cuda_irfft_1d(ctx, &buf_a, dst, batch * h, w)?;
     Ok(())
 }

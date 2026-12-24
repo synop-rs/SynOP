@@ -1,0 +1,191 @@
+//! Reference CPU implementations for 3D PointCloud / GNN / SciML architectures:
+//! `knn_3d`, `fps_3d`, `ball_query_3d`, `scatter_add`, `gnn_segment_softmax`, `fno2d_spectral_conv`.
+
+use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
+
+pub fn cpu_knn_3d(ctx: &ComputeContext, query: &DenseTensor, support: &DenseTensor, k: usize) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let (b, n, d, m) = (query.dims()[0], query.dims()[1], query.dims()[2], support.dims()[1]);
+    let q_f = query.to_f32_vec(ctx)?;
+    let s_f = support.to_f32_vec(ctx)?;
+    let mut out_i = vec![0i32; b * n * k];
+    let mut out_d = vec![0.0f32; b * n * k];
+    for bi in 0..b {
+        for ni in 0..n {
+            let qo = (bi * n + ni) * d;
+            let mut dists: Vec<(f32, usize)> = (0..m)
+                .map(|mi| {
+                    let so = (bi * m + mi) * d;
+                    let d2: f32 = (0..d).map(|di| { let df = q_f[qo + di] - s_f[so + di]; df * df }).sum();
+                    (d2, mi)
+                })
+                .collect();
+            dists.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let oo = (bi * n + ni) * k;
+            for ki in 0..k {
+                out_i[oo + ki] = dists[ki].1 as i32;
+                out_d[oo + ki] = dists[ki].0;
+            }
+        }
+    }
+    Ok((
+        DenseTensor::from_slice(ctx, &[b as i64, n as i64, k as i64], &out_i)?,
+        DenseTensor::from_f32_slice(ctx, &[b as i64, n as i64, k as i64], &out_d)?,
+    ))
+}
+
+pub fn cpu_fps_3d(ctx: &ComputeContext, points: &DenseTensor, n_samples: usize) -> ComputeResult<DenseTensor> {
+    let (b, n) = (points.dims()[0], points.dims()[1]);
+    let pf = points.to_f32_vec(ctx)?;
+    let mut out = vec![0i32; b * n_samples];
+    for bi in 0..b {
+        let pts = &pf[bi * n * 3..(bi + 1) * n * 3];
+        let mut md = vec![f32::INFINITY; n];
+        let mut last = 0usize;
+        out[bi * n_samples] = 0;
+        for step in 1..n_samples {
+            let (lx, ly, lz) = (pts[last * 3], pts[last * 3 + 1], pts[last * 3 + 2]);
+            let (mut best_v, mut best_i) = (-1.0f32, 0usize);
+            for i in 0..n {
+                let (dx, dy, dz) = (pts[i * 3] - lx, pts[i * 3 + 1] - ly, pts[i * 3 + 2] - lz);
+                let d2 = dx * dx + dy * dy + dz * dz;
+                if d2 < md[i] { md[i] = d2; }
+                if md[i] > best_v { best_v = md[i]; best_i = i; }
+            }
+            last = best_i;
+            out[bi * n_samples + step] = best_i as i32;
+        }
+    }
+    DenseTensor::from_slice(ctx, &[b as i64, n_samples as i64], &out)
+}
+
+pub fn cpu_ball_query_3d(ctx: &ComputeContext, query: &DenseTensor, support: &DenseTensor, radius: f32, max_k: usize) -> ComputeResult<DenseTensor> {
+    let (b, n, m) = (query.dims()[0], query.dims()[1], support.dims()[1]);
+    let qf = query.to_f32_vec(ctx)?;
+    let sf = support.to_f32_vec(ctx)?;
+    let r2 = radius * radius;
+    let mut out = vec![0i32; b * n * max_k];
+    for bi in 0..b {
+        for ni in 0..n {
+            let qo = (bi * n + ni) * 3;
+            let (mut cnt, mut first) = (0usize, 0i32);
+            for mi in 0..m {
+                if cnt >= max_k { break; }
+                let so = (bi * m + mi) * 3;
+                let d2 = (qf[qo] - sf[so]).powi(2) + (qf[qo + 1] - sf[so + 1]).powi(2) + (qf[qo + 2] - sf[so + 2]).powi(2);
+                if d2 <= r2 {
+                    if cnt == 0 { first = mi as i32; }
+                    out[(bi * n + ni) * max_k + cnt] = mi as i32;
+                    cnt += 1;
+                }
+            }
+            while cnt < max_k { out[(bi * n + ni) * max_k + cnt] = first; cnt += 1; }
+        }
+    }
+    DenseTensor::from_slice(ctx, &[b as i64, n as i64, max_k as i64], &out)
+}
+
+pub fn cpu_scatter_add(ctx: &ComputeContext, src: &DenseTensor, index: &DenseTensor, dim_size: usize) -> ComputeResult<DenseTensor> {
+    let (e, d) = (src.dims()[0], src.dims()[1]);
+    let s_f = src.to_f32_vec(ctx)?;
+    let idx = index.to_vec::<i32>(ctx)?;
+    let mut out = vec![0.0f32; dim_size * d];
+    for ei in 0..e {
+        let r = idx[ei];
+        if r >= 0 && (r as usize) < dim_size {
+            for di in 0..d { out[(r as usize) * d + di] += s_f[ei * d + di]; }
+        }
+    }
+    DenseTensor::from_f32_slice(ctx, &[dim_size as i64, d as i64], &out)
+}
+
+pub fn cpu_gnn_segment_softmax(ctx: &ComputeContext, src: &DenseTensor, index: &DenseTensor, num_segments: usize) -> ComputeResult<DenseTensor> {
+    let e = src.dims()[0];
+    let sf = src.to_f32_vec(ctx)?;
+    let idx = index.to_vec::<i32>(ctx)?;
+    let mut seg_max = vec![f32::NEG_INFINITY; num_segments];
+    for i in 0..e {
+        let s = idx[i] as usize;
+        if s < num_segments && sf[i] > seg_max[s] { seg_max[s] = sf[i]; }
+    }
+    let mut exp_v = vec![0.0f32; e];
+    let mut seg_sum = vec![0.0f32; num_segments];
+    for i in 0..e {
+        let s = idx[i] as usize;
+        if s < num_segments {
+            let ev = (sf[i] - seg_max[s]).exp();
+            exp_v[i] = ev;
+            seg_sum[s] += ev;
+        }
+    }
+    let mut out = vec![0.0f32; e];
+    for i in 0..e {
+        let s = idx[i] as usize;
+        if s < num_segments && seg_sum[s] > 1e-12 { out[i] = exp_v[i] / seg_sum[s]; }
+    }
+    DenseTensor::from_f32_slice(ctx, &[e as i64], &out)
+}
+
+pub fn cpu_fno2d_spectral_conv(ctx: &ComputeContext, x: &DenseTensor, w_re: &DenseTensor, w_im: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let (b, cin, h, w) = (x.dims()[0], x.dims()[1], x.dims()[2], x.dims()[3]);
+    let (cout, m1, m2) = (w_re.dims()[0], w_re.dims()[2], w_re.dims()[3]);
+    let xf = x.to_f32_vec(ctx)?;
+    let wrf = w_re.to_f32_vec(ctx)?;
+    let wif = w_im.to_f32_vec(ctx)?;
+    let mut out = vec![0.0f32; b * cout * h * w];
+    let norm = 1.0 / ((h * w) as f32);
+    for bi in 0..b {
+        let mut x_re = vec![0.0f32; cin * m1 * m2];
+        let mut x_im = vec![0.0f32; cin * m1 * m2];
+        for ci in 0..cin {
+            for u in 0..m1 {
+                for v in 0..m2 {
+                    let (mut ar, mut ai) = (0.0f32, 0.0f32);
+                    for y in 0..h {
+                        for x_i in 0..w {
+                            let ang = -2.0 * std::f32::consts::PI * ((u * y) as f32 / h as f32 + (v * x_i) as f32 / w as f32);
+                            let (sn, cs) = ang.sin_cos();
+                            let val = xf[((bi * cin + ci) * h + y) * w + x_i];
+                            ar += val * cs;
+                            ai += val * sn;
+                        }
+                    }
+                    x_re[(ci * m1 + u) * m2 + v] = ar;
+                    x_im[(ci * m1 + u) * m2 + v] = ai;
+                }
+            }
+        }
+        for co in 0..cout {
+            let mut y_re = vec![0.0f32; m1 * m2];
+            let mut y_im = vec![0.0f32; m1 * m2];
+            for u in 0..m1 {
+                for v in 0..m2 {
+                    let (mut ar, mut ai) = (0.0f32, 0.0f32);
+                    for ci in 0..cin {
+                        let xo = (ci * m1 + u) * m2 + v;
+                        let wo = ((co * cin + ci) * m1 + u) * m2 + v;
+                        ar += x_re[xo] * wrf[wo] - x_im[xo] * wif[wo];
+                        ai += x_re[xo] * wif[wo] + x_im[xo] * wrf[wo];
+                    }
+                    y_re[u * m2 + v] = ar;
+                    y_im[u * m2 + v] = ai;
+                }
+            }
+            for y in 0..h {
+                for x_i in 0..w {
+                    let mut sum = 0.0f32;
+                    for u in 0..m1 {
+                        for v in 0..m2 {
+                            let ang = 2.0 * std::f32::consts::PI * ((u * y) as f32 / h as f32 + (v * x_i) as f32 / w as f32);
+                            let (sn, cs) = ang.sin_cos();
+                            let term = y_re[u * m2 + v] * cs - y_im[u * m2 + v] * sn;
+                            let mult = if v == 0 || (w % 2 == 0 && v == w / 2) { 1.0 } else { 2.0 };
+                            sum += mult * term;
+                        }
+                    }
+                    out[((bi * cout + co) * h + y) * w + x_i] = sum * norm;
+                }
+            }
+        }
+    }
+    DenseTensor::from_f32_slice(ctx, &[b as i64, cout as i64, h as i64, w as i64], &out)
+}

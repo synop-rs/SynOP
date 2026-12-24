@@ -1,20 +1,20 @@
 //! Hardware-specialized compute kernels (CPU multi-core AVX2+FMA & GPU CUDA NVRTC+cuBLASLt).
 
 #[forbid(unsafe_code)]
+pub mod audio_arch_cpu;
+pub mod audio_arch_cuda;
+#[forbid(unsafe_code)]
 pub mod cpu;
 pub mod cuda;
 pub mod cuda_common;
 pub mod dtype_cuda;
-#[forbid(unsafe_code)]
-pub mod ext_arch_cpu;
-pub mod ext_arch_cuda;
 pub mod fft_cuda;
+#[forbid(unsafe_code)]
+pub mod geo_graph_arch_cpu;
+pub mod geo_graph_arch_cuda;
 #[forbid(unsafe_code)]
 pub mod moe_sparse_cpu;
 pub mod moe_sparse_cuda;
-#[forbid(unsafe_code)]
-pub mod multimodal_cpu;
-pub mod multimodal_cuda;
 pub mod portable_shaders;
 #[forbid(unsafe_code)]
 pub mod seq_arch_cpu;
@@ -40,5 +40,11 @@ pub mod tensor_manip_cuda;
 #[forbid(unsafe_code)]
 pub mod universal_cpu;
 pub mod universal_cuda;
+#[forbid(unsafe_code)]
+pub mod video_arch_cpu;
+pub mod video_arch_cuda;
+#[forbid(unsafe_code)]
+pub mod vision_arch_cpu;
+pub mod vision_arch_cuda;
 pub mod vision_ext_cpu;
 pub mod vision_ext_cuda;

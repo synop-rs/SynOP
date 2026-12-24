@@ -1,0 +1,273 @@
+// 3D PointCloud / GNN / SciML GPU Kernels (PointNet++ / PyG / FNO2D):
+//   - 3D/N-D K-Nearest Neighbors (kNN)
+//   - 3D Farthest Point Sampling (FPS)
+//   - 3D Ball Query
+//   - GNN Message-Passing Scatter-Add
+//   - GNN Segment-Softmax (in-place exp/div, zero extra edge buffer)
+//   - 2D FNO Spectral Mode Complex Multiply
+//
+// Requires `common_ptx.cuh` to be prepended.
+
+extern "C" {
+
+// 1. 3D/N-D PointCloud K-Nearest Neighbors (kNN, K <= 32 in registers)
+__global__ void synop_knn_nd(
+    const float* __restrict__ query,
+    const float* __restrict__ support,
+    int* __restrict__ out_idx,
+    float* __restrict__ out_dist,
+    unsigned long long B_sz,
+    unsigned long long N,
+    unsigned long long M,
+    unsigned long long D,
+    unsigned long long K
+) {
+    unsigned long long bi = (unsigned long long)blockIdx.x;
+    unsigned long long ni = (unsigned long long)blockIdx.y * 64ULL + (unsigned long long)threadIdx.x;
+    if (bi >= B_sz || ni >= N) return;
+
+    float best_d[32];
+    int best_i[32];
+    for (unsigned long long ki = 0ULL; ki < K; ++ki) {
+        best_d[ki] = 3.402823466e+38f;
+        best_i[ki] = -1;
+    }
+
+    const float* q_ptr = query + (bi * N + ni) * D;
+    const float* s_base = support + bi * M * D;
+
+    for (unsigned long long mi = 0ULL; mi < M; ++mi) {
+        const float* s_ptr = s_base + mi * D;
+        float d2 = 0.0f;
+        for (unsigned long long d = 0ULL; d < D; ++d) {
+            float diff = q_ptr[d] - s_ptr[d];
+            d2 = fmaf(diff, diff, d2);
+        }
+        if (d2 < best_d[K - 1ULL]) {
+            unsigned long long pos = K - 1ULL;
+            while (pos > 0ULL && d2 < best_d[pos - 1ULL]) {
+                best_d[pos] = best_d[pos - 1ULL];
+                best_i[pos] = best_i[pos - 1ULL];
+                --pos;
+            }
+            best_d[pos] = d2;
+            best_i[pos] = (int)mi;
+        }
+    }
+
+    unsigned long long o_base = (bi * N + ni) * K;
+    for (unsigned long long ki = 0ULL; ki < K; ++ki) {
+        out_idx[o_base + ki] = best_i[ki];
+        out_dist[o_base + ki] = best_d[ki];
+    }
+}
+
+// 2. 3D PointCloud Farthest Point Sampling (FPS)
+__global__ void synop_fps_3d(
+    const float* __restrict__ points,
+    int* __restrict__ out_idx,
+    float* __restrict__ min_dists,
+    unsigned long long B_sz,
+    unsigned long long N,
+    unsigned long long M
+) {
+    unsigned long long bi = (unsigned long long)blockIdx.x;
+    if (bi >= B_sz) return;
+    unsigned int tid = threadIdx.x, wid = tid >> 5, lane = tid & 31u;
+    const float* pts = points + bi * N * 3ULL;
+    float* md = min_dists + bi * N;
+
+    for (unsigned long long i = tid; i < N; i += 256ULL) md[i] = 3.402823466e+38f;
+    __syncthreads();
+
+    __shared__ int cur_best;
+    __shared__ float sm_val[8];
+    __shared__ int sm_idx[8];
+    if (tid == 0u) { cur_best = 0; out_idx[bi * M] = 0; }
+    __syncthreads();
+
+    for (unsigned long long step = 1ULL; step < M; ++step) {
+        int last = cur_best;
+        float lx = pts[(unsigned long long)last * 3ULL + 0ULL];
+        float ly = pts[(unsigned long long)last * 3ULL + 1ULL];
+        float lz = pts[(unsigned long long)last * 3ULL + 2ULL];
+
+        float bv = -1.0f;
+        int bi_idx = 0;
+        for (unsigned long long i = tid; i < N; i += 256ULL) {
+            float dx = pts[i * 3ULL + 0ULL] - lx;
+            float dy = pts[i * 3ULL + 1ULL] - ly;
+            float dz = pts[i * 3ULL + 2ULL] - lz;
+            float cur = fminf(md[i], dx * dx + dy * dy + dz * dz);
+            md[i] = cur;
+            if (cur > bv) { bv = cur; bi_idx = (int)i; }
+        }
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            float ov = __shfl_xor_sync(0xFFFFFFFFu, bv, off);
+            int oi   = __shfl_xor_sync(0xFFFFFFFFu, bi_idx, off);
+            if (ov > bv || (ov == bv && oi < bi_idx)) { bv = ov; bi_idx = oi; }
+        }
+        if (lane == 0u) { sm_val[wid] = bv; sm_idx[wid] = bi_idx; }
+        __syncthreads();
+        if (tid == 0u) {
+            float best_v = -1.0f;
+            int best_i = 0;
+            for (int w = 0; w < 8; ++w) {
+                if (sm_val[w] > best_v || (sm_val[w] == best_v && sm_idx[w] < best_i)) {
+                    best_v = sm_val[w]; best_i = sm_idx[w];
+                }
+            }
+            cur_best = best_i;
+            out_idx[bi * M + step] = best_i;
+        }
+        __syncthreads();
+    }
+}
+
+// 3. 3D Ball Query
+__global__ void synop_ball_query_3d(
+    const float* __restrict__ query,
+    const float* __restrict__ support,
+    int* __restrict__ out_idx,
+    unsigned long long B_sz,
+    unsigned long long N,
+    unsigned long long M,
+    unsigned long long radius_sq_bits,
+    unsigned long long max_k
+) {
+    unsigned long long bi = (unsigned long long)blockIdx.x;
+    unsigned long long ni = (unsigned long long)blockIdx.y * 64ULL + (unsigned long long)threadIdx.x;
+    if (bi >= B_sz || ni >= N) return;
+    float r2 = __uint_as_float((unsigned int)radius_sq_bits);
+    const float* q = query + (bi * N + ni) * 3ULL;
+    const float* s = support + bi * M * 3ULL;
+    int* o = out_idx + (bi * N + ni) * max_k;
+
+    unsigned long long cnt = 0ULL;
+    int first = 0;
+    for (unsigned long long mi = 0ULL; mi < M && cnt < max_k; ++mi) {
+        float dx = q[0] - s[mi * 3ULL + 0ULL];
+        float dy = q[1] - s[mi * 3ULL + 1ULL];
+        float dz = q[2] - s[mi * 3ULL + 2ULL];
+        if (dx * dx + dy * dy + dz * dz <= r2) {
+            if (cnt == 0ULL) first = (int)mi;
+            o[cnt++] = (int)mi;
+        }
+    }
+    while (cnt < max_k) o[cnt++] = first;
+}
+
+// 4. GNN Message-Passing Scatter-Add
+__global__ void synop_scatter_add_f32(
+    const float* __restrict__ src,
+    const int* __restrict__ index,
+    float* __restrict__ out,
+    unsigned long long E,
+    unsigned long long D,
+    unsigned long long dim_size
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= E * D) return;
+    unsigned long long e = idx / D;
+    unsigned long long d = idx % D;
+    int dst_row = index[e];
+    if (dst_row >= 0 && (unsigned long long)dst_row < dim_size) {
+        atomicAdd(&out[(unsigned long long)dst_row * D + d], src[idx]);
+    }
+}
+
+// 5. GNN Segment-Softmax (in-place exp -> div on `out`, eliminating extra edge buffer)
+__global__ void synop_seg_max_f32(
+    const float* __restrict__ src,
+    const int* __restrict__ idx,
+    int* __restrict__ seg_max_bits,
+    unsigned long long E,
+    unsigned long long S
+) {
+    unsigned long long e = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (e >= E) return;
+    int seg = idx[e];
+    if (seg < 0 || (unsigned long long)seg >= S) return;
+    float v = src[e];
+    int* addr = &seg_max_bits[seg];
+    int old = *addr, assumed;
+    do {
+        assumed = old;
+        if (__int_as_float(assumed) >= v) break;
+        old = atomicCAS(addr, assumed, __float_as_int(v));
+    } while (assumed != old);
+}
+
+__global__ void synop_seg_exp_sum_f32(
+    const float* __restrict__ src,
+    const int* __restrict__ idx,
+    const int* __restrict__ seg_max_bits,
+    float* __restrict__ out_exp,
+    float* __restrict__ seg_sum,
+    unsigned long long E,
+    unsigned long long S
+) {
+    unsigned long long e = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (e >= E) return;
+    int seg = idx[e];
+    if (seg < 0 || (unsigned long long)seg >= S) { out_exp[e] = 0.0f; return; }
+    float ev = __expf(src[e] - __int_as_float(seg_max_bits[seg]));
+    out_exp[e] = ev;
+    atomicAdd(&seg_sum[seg], ev);
+}
+
+__global__ void synop_seg_div_inplace_f32(
+    float* __restrict__ out_exp,
+    const int* __restrict__ idx,
+    const float* __restrict__ seg_sum,
+    unsigned long long E,
+    unsigned long long S
+) {
+    unsigned long long e = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (e >= E) return;
+    int seg = idx[e];
+    if (seg < 0 || (unsigned long long)seg >= S) { out_exp[e] = 0.0f; return; }
+    float s = seg_sum[seg];
+    out_exp[e] = (s > 1e-12f) ? (out_exp[e] / s) : 0.0f;
+}
+
+// 6. 2D FNO Spectral Mode Complex Multiply
+__global__ void synop_fno2d_spectral_mul(
+    const float* __restrict__ x_ft,
+    const float* __restrict__ w_re,
+    const float* __restrict__ w_im,
+    float* __restrict__ y_ft,
+    unsigned long long B_sz,
+    unsigned long long Cin,
+    unsigned long long Cout,
+    unsigned long long H,
+    unsigned long long W_f,
+    unsigned long long M1,
+    unsigned long long M2
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    unsigned long long total = B_sz * Cout * M1 * M2;
+    if (idx >= total) return;
+    unsigned long long m2 = idx % M2;
+    unsigned long long tmp = idx / M2;
+    unsigned long long m1 = tmp % M1;
+    tmp /= M1;
+    unsigned long long co = tmp % Cout;
+    unsigned long long bi = tmp / Cout;
+
+    float ar = 0.0f, ai = 0.0f;
+    for (unsigned long long ci = 0ULL; ci < Cin; ++ci) {
+        unsigned long long x_off = (((bi * Cin + ci) * H + m1) * W_f + m2) * 2ULL;
+        unsigned long long w_off = (((co * Cin + ci) * M1 + m1) * M2 + m2);
+        float xr = x_ft[x_off], xi = x_ft[x_off + 1ULL];
+        float wr = w_re[w_off], wi = w_im[w_off];
+        ar = fmaf(xr, wr, fmaf(-xi, wi, ar));
+        ai = fmaf(xr, wi, fmaf(xi, wr, ai));
+    }
+    unsigned long long y_off = (((bi * Cout + co) * H + m1) * W_f + m2) * 2ULL;
+    y_ft[y_off] = ar;
+    y_ft[y_off + 1ULL] = ai;
+}
+
+} // extern "C"

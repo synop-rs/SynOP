@@ -1,0 +1,177 @@
+//! Reference CPU implementations for Audio / Speech / Tokenizer architectures:
+//! `stft_log_mel`, `rvq_quantize`, `fsq_quantize`, `conformer_conv_module`, `ctc_loss`.
+
+use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
+
+pub fn cpu_stft_log_mel(
+    ctx: &ComputeContext,
+    wav: &DenseTensor,
+    mel_fb: &DenseTensor,
+    n_fft: usize,
+    hop_length: usize,
+    win_length: usize,
+) -> ComputeResult<DenseTensor> {
+    let (b, l, n_mels) = (wav.dims()[0], wav.dims()[1], mel_fb.dims()[0]);
+    let n_frames = if l >= win_length { (l - win_length) / hop_length + 1 } else { 1 };
+    let f_bins = n_fft / 2 + 1;
+    let w_f = wav.to_f32_vec(ctx)?;
+    let m_f = mel_fb.to_f32_vec(ctx)?;
+    let mut out = vec![0.0f32; b * n_frames * n_mels];
+    let hann: Vec<f32> = (0..win_length)
+        .map(|j| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * j as f32 / win_length as f32).cos()))
+        .collect();
+    for bi in 0..b {
+        for fi in 0..n_frames {
+            let mut power = vec![0.0f32; f_bins];
+            for k in 0..f_bins {
+                let (mut re, mut im) = (0.0f32, 0.0f32);
+                let ang_step = -2.0 * std::f32::consts::PI * (k as f32) / (n_fft as f32);
+                for j in 0..win_length {
+                    let pos = fi * hop_length + j;
+                    let s = if pos < l { w_f[bi * l + pos] * hann[j] } else { 0.0 };
+                    let (sn, cs) = (ang_step * j as f32).sin_cos();
+                    re += s * cs;
+                    im += s * sn;
+                }
+                power[k] = re * re + im * im;
+            }
+            for mi in 0..n_mels {
+                let acc: f32 = (0..f_bins).map(|k| power[k] * m_f[mi * f_bins + k]).sum();
+                out[(bi * n_frames + fi) * n_mels + mi] = acc.max(1e-6).ln();
+            }
+        }
+    }
+    DenseTensor::from_f32_slice(ctx, &[b as i64, n_frames as i64, n_mels as i64], &out)
+}
+
+pub fn cpu_rvq_quantize(ctx: &ComputeContext, x: &DenseTensor, codebooks: &DenseTensor) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let (n, d, l, c) = (x.dims()[0], x.dims()[1], codebooks.dims()[0], codebooks.dims()[1]);
+    let x_f = x.to_f32_vec(ctx)?;
+    let cb_f = codebooks.to_f32_vec(ctx)?;
+    let mut out_q = vec![0.0f32; n * d];
+    let mut out_ids = vec![0i32; n * l];
+    for ni in 0..n {
+        let mut res = x_f[ni * d..(ni + 1) * d].to_vec();
+        for li in 0..l {
+            let mut best_d = f32::INFINITY;
+            let mut best_c = 0usize;
+            for ci in 0..c {
+                let off = (li * c + ci) * d;
+                let d2: f32 = (0..d).map(|di| { let df = res[di] - cb_f[off + di]; df * df }).sum();
+                if d2 < best_d { best_d = d2; best_c = ci; }
+            }
+            out_ids[ni * l + li] = best_c as i32;
+            let off = (li * c + best_c) * d;
+            for di in 0..d {
+                res[di] -= cb_f[off + di];
+                out_q[ni * d + di] += cb_f[off + di];
+            }
+        }
+    }
+    Ok((
+        DenseTensor::from_f32_slice(ctx, &[n as i64, d as i64], &out_q)?,
+        DenseTensor::from_slice(ctx, &[n as i64, l as i64], &out_ids)?,
+    ))
+}
+
+pub fn cpu_fsq_quantize(ctx: &ComputeContext, x: &DenseTensor, levels: &DenseTensor) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let (n, d) = (x.dims()[0], x.dims()[1]);
+    let x_f = x.to_f32_vec(ctx)?;
+    let lv = levels.to_vec::<i32>(ctx)?;
+    let mut out_q = vec![0.0f32; n * d];
+    let mut out_idx = vec![0i32; n];
+    for ni in 0..n {
+        let (mut code, mut stride) = (0i32, 1i32);
+        for di in 0..d {
+            let l_d = lv[di];
+            let hw = ((l_d as f32) * 0.5).floor();
+            let q_int = (x_f[ni * d + di].tanh() * hw).round().clamp(-hw, (l_d - 1) as f32 - hw);
+            out_q[ni * d + di] = if hw > 0.0 { q_int / hw } else { 0.0 };
+            code += ((q_int + hw) as i32) * stride;
+            stride *= l_d;
+        }
+        out_idx[ni] = code;
+    }
+    Ok((
+        DenseTensor::from_f32_slice(ctx, &[n as i64, d as i64], &out_q)?,
+        DenseTensor::from_slice(ctx, &[n as i64], &out_idx)?,
+    ))
+}
+
+pub fn cpu_conformer_conv_module(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    pw1_w: &DenseTensor,
+    dw_w: &DenseTensor,
+    pw2_w: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    let (b, t, d) = (x.dims()[0], x.dims()[1], x.dims()[2]);
+    let k = dw_w.dims()[1];
+    let x_2d = x.reshape(&[(b * t) as i64, d as i64])?;
+    let h1 = crate::ops::matmul_ex(ctx, &x_2d, pw1_w, false, true)?;
+    let h1_f = h1.to_f32_vec(ctx)?;
+    let dw_f = dw_w.to_f32_vec(ctx)?;
+    let hk = (k / 2) as isize;
+    let mut h_dw = vec![0.0f32; b * t * d];
+    for bi in 0..b {
+        for ti in 0..t {
+            for di in 0..d {
+                let mut acc = 0.0f32;
+                for ki in 0..k {
+                    let ts = ti as isize + ki as isize - hk;
+                    if ts >= 0 && ts < t as isize {
+                        let base = (bi * t + ts as usize) * (2 * d);
+                        let (a, g) = (h1_f[base + di], h1_f[base + d + di]);
+                        acc += (a / (1.0 + (-g).exp())) * dw_f[di * k + ki];
+                    }
+                }
+                h_dw[(bi * t + ti) * d + di] = acc / (1.0 + (-acc).exp());
+            }
+        }
+    }
+    let h_t = DenseTensor::from_f32_slice(ctx, &[(b * t) as i64, d as i64], &h_dw)?;
+    let y = crate::ops::matmul_ex(ctx, &h_t, pw2_w, false, true)?;
+    y.reshape(&[b as i64, t as i64, d as i64])
+}
+
+pub fn cpu_ctc_loss(
+    ctx: &ComputeContext,
+    log_probs: &DenseTensor,
+    targets: &DenseTensor,
+    input_lengths: &DenseTensor,
+    target_lengths: &DenseTensor,
+    blank: usize,
+) -> ComputeResult<DenseTensor> {
+    let (_, b, v, l_max) = (log_probs.dims()[0], log_probs.dims()[1], log_probs.dims()[2], targets.dims()[1]);
+    let lp = log_probs.to_f32_vec(ctx)?;
+    let tgt = targets.to_vec::<i32>(ctx)?;
+    let in_l = input_lengths.to_vec::<i32>(ctx)?;
+    let tg_l = target_lengths.to_vec::<i32>(ctx)?;
+    let log_add = |x: f32, y: f32| -> f32 {
+        if x <= -1e29 { return y; }
+        if y <= -1e29 { return x; }
+        let m = x.max(y);
+        m + ((x - m).exp() + (y - m).exp()).ln()
+    };
+    let mut losses = vec![0.0f32; b];
+    for bi in 0..b {
+        let (t_len, l_len) = (in_l[bi] as usize, tg_l[bi] as usize);
+        let s_len = 2 * l_len + 1;
+        let ext: Vec<usize> = (0..s_len).map(|i| if i % 2 == 0 { blank } else { tgt[bi * l_max + i / 2] as usize }).collect();
+        let mut prev = vec![-1e30f32; s_len];
+        prev[0] = lp[bi * v + ext[0]];
+        if s_len > 1 { prev[1] = lp[bi * v + ext[1]]; }
+        for t in 1..t_len {
+            let mut curr = vec![-1e30f32; s_len];
+            for s in 0..s_len {
+                let mut val = prev[s];
+                if s >= 1 { val = log_add(val, prev[s - 1]); }
+                if s >= 2 && ext[s] != blank && ext[s] != ext[s - 2] { val = log_add(val, prev[s - 2]); }
+                curr[s] = val + lp[(t * b + bi) * v + ext[s]];
+            }
+            prev = curr;
+        }
+        losses[bi] = -(if s_len > 1 { log_add(prev[s_len - 1], prev[s_len - 2]) } else { prev[0] });
+    }
+    DenseTensor::from_f32_slice(ctx, &[b as i64], &losses)
+}

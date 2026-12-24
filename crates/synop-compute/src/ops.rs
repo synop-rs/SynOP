@@ -2112,9 +2112,9 @@ pub fn adaln_zero(
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
-        return crate::kernels::multimodal_cuda::cuda_adaln_zero(ctx, x, shift, scale, gate, residual, eps);
+        return crate::kernels::vision_arch_cuda::cuda_adaln_zero(ctx, x, shift, scale, gate, residual, eps);
     }
-    crate::kernels::multimodal_cpu::cpu_adaln_zero(ctx, x, shift, scale, gate, residual, eps)
+    crate::kernels::vision_arch_cpu::cpu_adaln_zero(ctx, x, shift, scale, gate, residual, eps)
 }
 
 /// Qwen2.5-VL / Flux / Wan2.1 3D Axial Multi-Modal RoPE (`pos_t, pos_h, pos_w`).
@@ -2129,9 +2129,9 @@ pub fn mrope_3d(
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
-        return crate::kernels::multimodal_cuda::cuda_mrope_3d(ctx, x, pos_t, pos_h, pos_w, theta_base);
+        return crate::kernels::vision_arch_cuda::cuda_mrope_3d(ctx, x, pos_t, pos_h, pos_w, theta_base);
     }
-    crate::kernels::multimodal_cpu::cpu_mrope_3d(ctx, x, pos_t, pos_h, pos_w, theta_base)
+    crate::kernels::vision_arch_cpu::cpu_mrope_3d(ctx, x, pos_t, pos_h, pos_w, theta_base)
 }
 
 /// 2D Neighborhood Attention (NATTEN / Swin Local Window).
@@ -2146,9 +2146,9 @@ pub fn natten_2d(
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
-        return crate::kernels::multimodal_cuda::cuda_natten_2d(ctx, q, k, v, kernel_size, scale);
+        return crate::kernels::vision_arch_cuda::cuda_natten_2d(ctx, q, k, v, kernel_size, scale);
     }
-    crate::kernels::multimodal_cpu::cpu_natten_2d(ctx, q, k, v, kernel_size, scale)
+    crate::kernels::vision_arch_cpu::cpu_natten_2d(ctx, q, k, v, kernel_size, scale)
 }
 
 /// GPU STFT + Log-Mel Spectrogram via cuFFT + cuBLASLt.
@@ -2161,9 +2161,9 @@ pub fn stft_log_mel(
     win_length: usize,
 ) -> ComputeResult<DenseTensor> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::multimodal_cuda::cuda_stft_log_mel(ctx, wav, mel_fb, n_fft, hop_length, win_length);
+        return crate::kernels::audio_arch_cuda::cuda_stft_log_mel(ctx, wav, mel_fb, n_fft, hop_length, win_length);
     }
-    crate::kernels::multimodal_cpu::cpu_stft_log_mel(ctx, wav, mel_fb, n_fft, hop_length, win_length)
+    crate::kernels::audio_arch_cpu::cpu_stft_log_mel(ctx, wav, mel_fb, n_fft, hop_length, win_length)
 }
 
 /// Residual Vector Quantization (RVQ — EnCodec / Mimi / DAC).
@@ -2173,9 +2173,9 @@ pub fn rvq_quantize(
     codebooks: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::multimodal_cuda::cuda_rvq_quantize(ctx, x, codebooks);
+        return crate::kernels::audio_arch_cuda::cuda_rvq_quantize(ctx, x, codebooks);
     }
-    crate::kernels::multimodal_cpu::cpu_rvq_quantize(ctx, x, codebooks)
+    crate::kernels::audio_arch_cpu::cpu_rvq_quantize(ctx, x, codebooks)
 }
 
 /// Finite Scalar Quantization (FSQ — MagViT-2 / Cosmos).
@@ -2185,9 +2185,9 @@ pub fn fsq_quantize(
     levels: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::multimodal_cuda::cuda_fsq_quantize(ctx, x, levels);
+        return crate::kernels::audio_arch_cuda::cuda_fsq_quantize(ctx, x, levels);
     }
-    crate::kernels::multimodal_cpu::cpu_fsq_quantize(ctx, x, levels)
+    crate::kernels::audio_arch_cpu::cpu_fsq_quantize(ctx, x, levels)
 }
 
 /// 3D/N-D PointCloud K-Nearest Neighbors (kNN — PointNet++ / PointTransformer).
@@ -2198,9 +2198,9 @@ pub fn knn_3d(
     k: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::multimodal_cuda::cuda_knn_3d(ctx, query, support, k);
+        return crate::kernels::geo_graph_arch_cuda::cuda_knn_3d(ctx, query, support, k);
     }
-    crate::kernels::multimodal_cpu::cpu_knn_3d(ctx, query, support, k)
+    crate::kernels::geo_graph_arch_cpu::cpu_knn_3d(ctx, query, support, k)
 }
 
 /// GNN Message-Passing Scatter-Add (`out[index[e], d] += src[e, d]`).
@@ -2211,9 +2211,9 @@ pub fn scatter_add(
     dim_size: usize,
 ) -> ComputeResult<DenseTensor> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::multimodal_cuda::cuda_scatter_add(ctx, src, index, dim_size);
+        return crate::kernels::geo_graph_arch_cuda::cuda_scatter_add(ctx, src, index, dim_size);
     }
-    crate::kernels::multimodal_cpu::cpu_scatter_add(ctx, src, index, dim_size)
+    crate::kernels::geo_graph_arch_cpu::cpu_scatter_add(ctx, src, index, dim_size)
 }
 
 /// 2D RoIAlign (Faster R-CNN / Mask R-CNN / SAM 2-3 Mask Decoder).
@@ -2228,9 +2228,9 @@ pub fn roi_align_2d(
     sampling_ratio: usize,
 ) -> ComputeResult<DenseTensor> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::ext_arch_cuda::cuda_roi_align_2d(ctx, input, rois, output_h, output_w, spatial_scale, sampling_ratio);
+        return crate::kernels::vision_arch_cuda::cuda_roi_align_2d(ctx, input, rois, output_h, output_w, spatial_scale, sampling_ratio);
     }
-    crate::kernels::ext_arch_cpu::cpu_roi_align_2d(ctx, input, rois, output_h, output_w, spatial_scale, sampling_ratio)
+    crate::kernels::vision_arch_cpu::cpu_roi_align_2d(ctx, input, rois, output_h, output_w, spatial_scale, sampling_ratio)
 }
 
 /// 2D Non-Maximum Suppression (NMS) returning kept box indices (`[K]`, I32).
@@ -2240,7 +2240,7 @@ pub fn nms_2d(
     scores: &DenseTensor,
     iou_threshold: f32,
 ) -> ComputeResult<DenseTensor> {
-    crate::kernels::ext_arch_cpu::nms_2d(ctx, boxes, scores, iou_threshold)
+    crate::kernels::vision_arch_cpu::nms_2d(ctx, boxes, scores, iou_threshold)
 }
 
 /// SAM 2 / SAM 3 Memory Bank Cross-Attention (`q_curr: [B,H,S_q,D]`, `k_mem/v_mem: [B,H_kv,S_mem,D]`).
@@ -2268,9 +2268,9 @@ pub fn sam_two_way_attention(
 /// DINOv2 / DINOv3 KoLeo Regularization Loss (nearest-neighbor uniform hypersphere spread).
 pub fn dino_koleo_loss(ctx: &ComputeContext, x: &DenseTensor, eps: f32) -> ComputeResult<f32> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::ext_arch_cuda::cuda_dino_koleo_loss(ctx, x, eps);
+        return crate::kernels::vision_arch_cuda::cuda_dino_koleo_loss(ctx, x, eps);
     }
-    crate::kernels::ext_arch_cpu::cpu_dino_koleo_loss(ctx, x, eps)
+    crate::kernels::vision_arch_cpu::cpu_dino_koleo_loss(ctx, x, eps)
 }
 
 /// DINOv2 / DINOv3 Sinkhorn-Knopp Balanced Prototype Assignment.
@@ -2281,9 +2281,9 @@ pub fn dino_sinkhorn_knopp(
     iters: usize,
 ) -> ComputeResult<DenseTensor> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::ext_arch_cuda::cuda_dino_sinkhorn_knopp(ctx, logits, temp, iters);
+        return crate::kernels::vision_arch_cuda::cuda_dino_sinkhorn_knopp(ctx, logits, temp, iters);
     }
-    crate::kernels::ext_arch_cpu::cpu_dino_sinkhorn_knopp(ctx, logits, temp, iters)
+    crate::kernels::vision_arch_cpu::cpu_dino_sinkhorn_knopp(ctx, logits, temp, iters)
 }
 
 /// Causal 3D Convolution (left temporal pad `kt - 1` + symmetric spatial pad) for Video VAEs.
@@ -2299,9 +2299,9 @@ pub fn causal_conv3d(
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
-        return crate::kernels::ext_arch_cuda::cuda_causal_conv3d(ctx, x, weight, bias, stride, spatial_pad);
+        return crate::kernels::video_arch_cuda::cuda_causal_conv3d(ctx, x, weight, bias, stride, spatial_pad);
     }
-    crate::kernels::ext_arch_cpu::cpu_causal_conv3d(ctx, x, weight, bias, stride, spatial_pad)
+    crate::kernels::video_arch_cpu::cpu_causal_conv3d(ctx, x, weight, bias, stride, spatial_pad)
 }
 
 /// 3D Video Patchify (`[N, C, T, H, W]` -> `[N, (T/pt)*(H/ph)*(W/pw), C*pt*ph*pw]`).
@@ -2315,9 +2315,9 @@ pub fn patchify_3d(
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
-        return crate::kernels::ext_arch_cuda::cuda_patchify_3d(ctx, x, pt, ph, pw);
+        return crate::kernels::video_arch_cuda::cuda_patchify_3d(ctx, x, pt, ph, pw);
     }
-    crate::kernels::ext_arch_cpu::cpu_patchify_3d(ctx, x, pt, ph, pw)
+    crate::kernels::video_arch_cpu::cpu_patchify_3d(ctx, x, pt, ph, pw)
 }
 
 /// 3D Video Unpatchify (`[N, N_tok, C*pt*ph*pw]` -> `[N, C, T, H, W]`).
@@ -2335,9 +2335,9 @@ pub fn unpatchify_3d(
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(tokens.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
-        return crate::kernels::ext_arch_cuda::cuda_unpatchify_3d(ctx, tokens, t, h, w, pt, ph, pw);
+        return crate::kernels::video_arch_cuda::cuda_unpatchify_3d(ctx, tokens, t, h, w, pt, ph, pw);
     }
-    crate::kernels::ext_arch_cpu::cpu_unpatchify_3d(ctx, tokens, t, h, w, pt, ph, pw)
+    crate::kernels::video_arch_cpu::cpu_unpatchify_3d(ctx, tokens, t, h, w, pt, ph, pw)
 }
 
 /// 3D Video Sliding Tile Attention (STA — Sora / Wan2.1 / CogVideoX).
@@ -2355,9 +2355,9 @@ pub fn video_sta_3d(
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
-        return crate::kernels::ext_arch_cuda::cuda_video_sta_3d(ctx, q, k, v, wt, wh, ww, scale);
+        return crate::kernels::video_arch_cuda::cuda_video_sta_3d(ctx, q, k, v, wt, wh, ww, scale);
     }
-    crate::kernels::ext_arch_cpu::cpu_video_sta_3d(ctx, q, k, v, wt, wh, ww, scale)
+    crate::kernels::video_arch_cpu::cpu_video_sta_3d(ctx, q, k, v, wt, wh, ww, scale)
 }
 
 /// Conformer Convolution Module (`PW1 -> GLU -> DWConv1d -> SiLU -> PW2`).
@@ -2371,9 +2371,9 @@ pub fn conformer_conv_module(
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
-        return crate::kernels::ext_arch_cuda::cuda_conformer_conv_module(ctx, x, pw1_w, dw_w, pw2_w);
+        return crate::kernels::audio_arch_cuda::cuda_conformer_conv_module(ctx, x, pw1_w, dw_w, pw2_w);
     }
-    crate::kernels::ext_arch_cpu::cpu_conformer_conv_module(ctx, x, pw1_w, dw_w, pw2_w)
+    crate::kernels::audio_arch_cpu::cpu_conformer_conv_module(ctx, x, pw1_w, dw_w, pw2_w)
 }
 
 /// GPU/CPU CTC Loss (log-domain forward DP, per-sample NLL `[B]`).
@@ -2386,17 +2386,17 @@ pub fn ctc_loss_gpu(
     blank: usize,
 ) -> ComputeResult<DenseTensor> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::ext_arch_cuda::cuda_ctc_loss_gpu(ctx, log_probs, targets, input_lengths, target_lengths, blank);
+        return crate::kernels::audio_arch_cuda::cuda_ctc_loss_gpu(ctx, log_probs, targets, input_lengths, target_lengths, blank);
     }
-    crate::kernels::ext_arch_cpu::cpu_ctc_loss(ctx, log_probs, targets, input_lengths, target_lengths, blank)
+    crate::kernels::audio_arch_cpu::cpu_ctc_loss(ctx, log_probs, targets, input_lengths, target_lengths, blank)
 }
 
 /// 3D Farthest Point Sampling (FPS — PointNet++ / PointTransformer).
 pub fn fps_3d(ctx: &ComputeContext, points: &DenseTensor, n_samples: usize) -> ComputeResult<DenseTensor> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::ext_arch_cuda::cuda_fps_3d(ctx, points, n_samples);
+        return crate::kernels::geo_graph_arch_cuda::cuda_fps_3d(ctx, points, n_samples);
     }
-    crate::kernels::ext_arch_cpu::cpu_fps_3d(ctx, points, n_samples)
+    crate::kernels::geo_graph_arch_cpu::cpu_fps_3d(ctx, points, n_samples)
 }
 
 /// 3D Ball-Query (`[B, N, 3]` vs `[B, M, 3]` -> neighbor indices `[B, N, max_k]`).
@@ -2408,9 +2408,9 @@ pub fn ball_query_3d(
     max_neighbors: usize,
 ) -> ComputeResult<DenseTensor> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::ext_arch_cuda::cuda_ball_query_3d(ctx, query, support, radius, max_neighbors);
+        return crate::kernels::geo_graph_arch_cuda::cuda_ball_query_3d(ctx, query, support, radius, max_neighbors);
     }
-    crate::kernels::ext_arch_cpu::cpu_ball_query_3d(ctx, query, support, radius, max_neighbors)
+    crate::kernels::geo_graph_arch_cpu::cpu_ball_query_3d(ctx, query, support, radius, max_neighbors)
 }
 
 /// GNN Segment Softmax (`softmax` grouped by `index[e]` in `0..num_segments`).
@@ -2421,9 +2421,9 @@ pub fn gnn_segment_softmax(
     num_segments: usize,
 ) -> ComputeResult<DenseTensor> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::ext_arch_cuda::cuda_gnn_segment_softmax(ctx, src, index, num_segments);
+        return crate::kernels::geo_graph_arch_cuda::cuda_gnn_segment_softmax(ctx, src, index, num_segments);
     }
-    crate::kernels::ext_arch_cpu::cpu_gnn_segment_softmax(ctx, src, index, num_segments)
+    crate::kernels::geo_graph_arch_cpu::cpu_gnn_segment_softmax(ctx, src, index, num_segments)
 }
 
 /// 2D Fourier Neural Operator (FNO2D) Spectral Convolution via cuFFT 2D.
@@ -2434,7 +2434,7 @@ pub fn fno2d_spectral_conv(
     w_im: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
-        return crate::kernels::ext_arch_cuda::cuda_fno2d_spectral_conv(ctx, x, w_re, w_im);
+        return crate::kernels::geo_graph_arch_cuda::cuda_fno2d_spectral_conv(ctx, x, w_re, w_im);
     }
-    crate::kernels::ext_arch_cpu::cpu_fno2d_spectral_conv(ctx, x, w_re, w_im)
+    crate::kernels::geo_graph_arch_cpu::cpu_fno2d_spectral_conv(ctx, x, w_re, w_im)
 }
