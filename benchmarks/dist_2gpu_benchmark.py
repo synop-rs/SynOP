@@ -130,31 +130,40 @@ def _synop_worker(rank: int, world_size: int, port: int, out_q: mp.Queue) -> Non
         t = synop.Tensor.zeros(shape, device=dev)
         return t.cast(dt) if dt != "f32" else t
 
-    # AllReduce F32 4MB (1M elems), F32 32MB (8M elems), BF16 4MB (2M elems), BF16 32MB (16M elems)
+    # AllReduce across F32, BF16, F16, F64, I32, I64
     for label, n_elems, dt in [
         ("all_reduce_f32_4mb", 1_048_576, "f32"),
         ("all_reduce_f32_32mb", 8_388_608, "f32"),
         ("all_reduce_bf16_4mb", 2_097_152, "bf16"),
         ("all_reduce_bf16_32mb", 16_777_216, "bf16"),
+        ("all_reduce_f16_16mb", 8_388_608, "f16"),
+        ("all_reduce_f64_16mb", 2_097_152, "f64"),
+        ("all_reduce_i32_16mb", 4_194_304, "i32"),
+        ("all_reduce_i64_16mb", 2_097_152, "i64"),
     ]:
         t = _ones([n_elems], dt)
         sdist.barrier()
         timings[label] = _bench_fn(lambda t=t: sdist.all_reduce(t, op="sum"), sync)
 
-    # AllGather F32 16MB total (2M shard -> 4M full), BF16 16MB total (4M shard -> 8M full)
+    # AllGather across F32, BF16, F16, FP8 (e4m3fn), U8
     for label, shard_elems, dt in [
         ("all_gather_f32_16mb", 2_097_152, "f32"),
         ("all_gather_bf16_16mb", 4_194_304, "bf16"),
+        ("all_gather_f16_16mb", 4_194_304, "f16"),
+        ("all_gather_fp8_16mb", 8_388_608, "f8_e4m3fn"),
+        ("all_gather_u8_16mb", 8_388_608, "u8"),
     ]:
         sh = _ones([shard_elems], dt)
         full = _zeros([shard_elems * world_size], dt)
         sdist.barrier()
         timings[label] = _bench_fn(lambda sh=sh, full=full: sdist.all_gather(sh, full), sync)
 
-    # ReduceScatter F32 16MB, BF16 16MB
+    # ReduceScatter across F32, BF16, F16, F64
     for label, shard_elems, dt in [
         ("reduce_scatter_f32_16mb", 2_097_152, "f32"),
         ("reduce_scatter_bf16_16mb", 4_194_304, "bf16"),
+        ("reduce_scatter_f16_16mb", 4_194_304, "f16"),
+        ("reduce_scatter_f64_16mb", 1_048_576, "f64"),
     ]:
         full = _ones([shard_elems * world_size], dt)
         sh = _zeros([shard_elems], dt)
@@ -281,21 +290,28 @@ def _pytorch_worker(rank: int, world_size: int, port: int, out_q: mp.Queue) -> N
     def sync():
         torch.cuda.synchronize(dev)
 
-    # AllReduce
+    # AllReduce across F32, BF16, F16, F64, I32, I64
     for label, n_elems, dt in [
         ("all_reduce_f32_4mb", 1_048_576, torch.float32),
         ("all_reduce_f32_32mb", 8_388_608, torch.float32),
         ("all_reduce_bf16_4mb", 2_097_152, torch.bfloat16),
         ("all_reduce_bf16_32mb", 16_777_216, torch.bfloat16),
+        ("all_reduce_f16_16mb", 8_388_608, torch.float16),
+        ("all_reduce_f64_16mb", 2_097_152, torch.float64),
+        ("all_reduce_i32_16mb", 4_194_304, torch.int32),
+        ("all_reduce_i64_16mb", 2_097_152, torch.int64),
     ]:
         t = torch.ones(n_elems, device=dev, dtype=dt)
         dist.barrier()
         timings[label] = _bench_fn(lambda t=t: dist.all_reduce(t, op=dist.ReduceOp.SUM), sync)
 
-    # AllGather
+    # AllGather across F32, BF16, F16, FP8 (e4m3fn via uint8 raw transfer matching PyTorch), U8
     for label, shard_elems, dt in [
         ("all_gather_f32_16mb", 2_097_152, torch.float32),
         ("all_gather_bf16_16mb", 4_194_304, torch.bfloat16),
+        ("all_gather_f16_16mb", 4_194_304, torch.float16),
+        ("all_gather_fp8_16mb", 8_388_608, torch.uint8),
+        ("all_gather_u8_16mb", 8_388_608, torch.uint8),
     ]:
         sh = torch.ones(shard_elems, device=dev, dtype=dt)
         full = torch.zeros(shard_elems * world_size, device=dev, dtype=dt)
@@ -304,10 +320,12 @@ def _pytorch_worker(rank: int, world_size: int, port: int, out_q: mp.Queue) -> N
             lambda sh=sh, full=full: dist.all_gather_into_tensor(full, sh), sync
         )
 
-    # ReduceScatter
+    # ReduceScatter across F32, BF16, F16, F64
     for label, shard_elems, dt in [
         ("reduce_scatter_f32_16mb", 2_097_152, torch.float32),
         ("reduce_scatter_bf16_16mb", 4_194_304, torch.bfloat16),
+        ("reduce_scatter_f16_16mb", 4_194_304, torch.float16),
+        ("reduce_scatter_f64_16mb", 1_048_576, torch.float64),
     ]:
         full = torch.ones(shard_elems * world_size, device=dev, dtype=dt)
         sh = torch.zeros(shard_elems, device=dev, dtype=dt)
@@ -478,10 +496,19 @@ def main() -> None:
         ("Collective", "all_reduce_f32_32mb", "32 MB", "F32"),
         ("Collective", "all_reduce_bf16_4mb", "4 MB", "BF16"),
         ("Collective", "all_reduce_bf16_32mb", "32 MB", "BF16"),
+        ("Collective", "all_reduce_f16_16mb", "16 MB", "F16"),
+        ("Collective", "all_reduce_f64_16mb", "16 MB", "F64"),
+        ("Collective", "all_reduce_i32_16mb", "16 MB", "I32"),
+        ("Collective", "all_reduce_i64_16mb", "16 MB", "I64"),
         ("Collective", "all_gather_f32_16mb", "16 MB", "F32"),
         ("Collective", "all_gather_bf16_16mb", "16 MB", "BF16"),
+        ("Collective", "all_gather_f16_16mb", "16 MB", "F16"),
+        ("Collective", "all_gather_fp8_16mb", "16 MB", "FP8"),
+        ("Collective", "all_gather_u8_16mb", "16 MB", "U8"),
         ("Collective", "reduce_scatter_f32_16mb", "16 MB", "F32"),
         ("Collective", "reduce_scatter_bf16_16mb", "16 MB", "BF16"),
+        ("Collective", "reduce_scatter_f16_16mb", "16 MB", "F16"),
+        ("Collective", "reduce_scatter_f64_16mb", "16 MB", "F64"),
         ("Collective", "broadcast_f32_16mb", "16 MB", "F32"),
         ("Collective", "all_to_all_bf16_16mb", "16 MB", "BF16"),
         ("Collective/EP", "all_to_all_v_moe_bf16", "16 MB (65/35)", "BF16"),

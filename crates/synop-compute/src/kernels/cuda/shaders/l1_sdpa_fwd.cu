@@ -1173,4 +1173,153 @@ SYNOP_FA2_FLEX_KERNEL(synop_fa2_flex_f16_d64_fwd, 64, true)
 SYNOP_FA2_FLEX_KERNEL(synop_fa2_flex_f16_d128_fwd, 128, true)
 #undef SYNOP_FA2_FLEX_KERNEL
 
+// Single-pass shared-memory tiled IEEE-754 F32 FlashAttention-2 (D=64, BR=32, BC=32, 128 threads).
+// Zero global HBM score buffer; 4 threads per Q-row (16 floats/thread = 4x float4); online softmax
+// rescaling once per BC=32 KV tile; causal upper-triangle tile skip.
+__global__ void synop_fa2_f32_d64_fwd(
+    const float* __restrict__ Q,
+    const float* __restrict__ K,
+    const float* __restrict__ V,
+    float* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits
+) {
+    const int tid = (int)threadIdx.x;        // 0..127
+    const int row_local = tid >> 2;          // 0..31 (32 Q rows per CTA)
+    const int sub = tid & 3;                 // 0..3  (4 threads per Q row, 16 dims each)
+    const int d_off = sub * 16;
+
+    const unsigned long long bh = (unsigned long long)blockIdx.y;
+    const unsigned long long bi = bh / h_q;
+    const unsigned long long hq = bh % h_q;
+    const unsigned long long gqa = h_q / h_kv;
+    const unsigned long long bh_kv = bi * h_kv + (hq / gqa);
+
+    const unsigned long long q_block_start = (unsigned long long)blockIdx.x * 32ULL;
+    const unsigned long long q_idx = q_block_start + (unsigned long long)row_local;
+    const bool q_valid = q_idx < s_q;
+
+    const float scale = __uint_as_float((unsigned int)scale_bits);
+    const unsigned long long causal_offset = (valid_kv_len >= s_q) ? (valid_kv_len - s_q) : 0ULL;
+    const unsigned long long max_kv_for_block = is_causal
+        ? ((q_block_start + 31ULL + causal_offset + 1ULL < valid_kv_len)
+            ? (q_block_start + 31ULL + causal_offset + 1ULL)
+            : valid_kv_len)
+        : valid_kv_len;
+    const unsigned long long max_kv_for_row = is_causal
+        ? (q_idx + causal_offset + 1ULL)
+        : valid_kv_len;
+
+    const float* q_base = Q + (bh * s_q + q_idx) * 64ULL;
+    const float* k_head = K + (bh_kv * kv_stride) * 64ULL;
+    const float* v_head = V + (bh_kv * kv_stride) * 64ULL;
+
+    float q_reg[16];
+    float o_reg[16];
+    #pragma unroll
+    for (int i = 0; i < 16; ++i) o_reg[i] = 0.0f;
+
+    if (q_valid) {
+        const float4* q4 = reinterpret_cast<const float4*>(q_base + d_off);
+        float4 a0 = q4[0], a1 = q4[1], a2 = q4[2], a3 = q4[3];
+        q_reg[0]  = a0.x * scale; q_reg[1]  = a0.y * scale; q_reg[2]  = a0.z * scale; q_reg[3]  = a0.w * scale;
+        q_reg[4]  = a1.x * scale; q_reg[5]  = a1.y * scale; q_reg[6]  = a1.z * scale; q_reg[7]  = a1.w * scale;
+        q_reg[8]  = a2.x * scale; q_reg[9]  = a2.y * scale; q_reg[10] = a2.z * scale; q_reg[11] = a2.w * scale;
+        q_reg[12] = a3.x * scale; q_reg[13] = a3.y * scale; q_reg[14] = a3.z * scale; q_reg[15] = a3.w * scale;
+    } else {
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) q_reg[i] = 0.0f;
+    }
+
+    // Shared memory: K_smem[32][68] + V_smem[32][68] + S_smem[32][33] (~21.6 KB, 0 local-mem spill)
+    __shared__ float k_smem[32][68];
+    __shared__ float v_smem[32][68];
+    __shared__ float s_smem[32][33];
+
+    float m_i = -1e30f;
+    float l_i = 0.0f;
+
+    for (unsigned long long kv_start = 0ULL; kv_start < max_kv_for_block; kv_start += 32ULL) {
+        // Coalesced float4 load of 32x64 K and V tiles (4 float4s per thread)
+        #pragma unroll
+        for (int iter = 0; iter < 4; ++iter) {
+            int vec_idx = tid + iter * 128; // 0..511
+            int r = vec_idx >> 4;           // 0..31
+            int c4 = (vec_idx & 15) * 4;    // 0,4,..,60
+            unsigned long long g_kv = kv_start + (unsigned long long)r;
+            if (g_kv < valid_kv_len) {
+                float4 kv = *reinterpret_cast<const float4*>(k_head + g_kv * 64ULL + c4);
+                float4 vv = *reinterpret_cast<const float4*>(v_head + g_kv * 64ULL + c4);
+                *reinterpret_cast<float4*>(&k_smem[r][c4]) = kv;
+                *reinterpret_cast<float4*>(&v_smem[r][c4]) = vv;
+            } else {
+                float4 z = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+                *reinterpret_cast<float4*>(&k_smem[r][c4]) = z;
+                *reinterpret_cast<float4*>(&v_smem[r][c4]) = z;
+            }
+        }
+        __syncthreads();
+
+        const int tile_len = (kv_start + 32ULL <= valid_kv_len) ? 32 : (int)(valid_kv_len - kv_start);
+        float tile_max = -1e30f;
+
+        #pragma unroll 4
+        for (int j = 0; j < 32; ++j) {
+            const float* kp = &k_smem[j][d_off];
+            float dot = 0.0f;
+            #pragma unroll
+            for (int k = 0; k < 16; ++k) {
+                dot = fmaf(q_reg[k], kp[k], dot);
+            }
+            // Unconditional full-warp 4-lane reduction (zero warp divergence / zero deadlock)
+            dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 1);
+            dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 2);
+            bool active = (j < tile_len) && (!is_causal || (kv_start + (unsigned long long)j) < max_kv_for_row);
+            float sv = active ? dot : -1e30f;
+            if (sub == 0) s_smem[row_local][j] = sv;
+            tile_max = fmaxf(tile_max, sv);
+        }
+        __syncwarp();
+
+        if (tile_max > -1e29f) {
+            float m_new = fmaxf(m_i, tile_max);
+            float alpha = __expf(m_i - m_new);
+            #pragma unroll
+            for (int k = 0; k < 16; ++k) o_reg[k] *= alpha;
+            float l_tile = 0.0f;
+
+            #pragma unroll 4
+            for (int j = 0; j < 32; ++j) {
+                float sv = s_smem[row_local][j];
+                if (sv > -1e29f) {
+                    float p = __expf(sv - m_new);
+                    l_tile += p;
+                    const float* vp = &v_smem[j][d_off];
+                    #pragma unroll
+                    for (int k = 0; k < 16; ++k) {
+                        o_reg[k] = fmaf(p, vp[k], o_reg[k]);
+                    }
+                }
+            }
+            l_i = l_i * alpha + l_tile;
+            m_i = m_new;
+        }
+        __syncthreads();
+    }
+
+    if (q_valid) {
+        float inv_l = (l_i > 0.0f) ? (1.0f / l_i) : 0.0f;
+        float4* o4 = reinterpret_cast<float4*>(O + (bh * s_q + q_idx) * 64ULL + d_off);
+        o4[0] = make_float4(o_reg[0] * inv_l, o_reg[1] * inv_l, o_reg[2] * inv_l, o_reg[3] * inv_l);
+        o4[1] = make_float4(o_reg[4] * inv_l, o_reg[5] * inv_l, o_reg[6] * inv_l, o_reg[7] * inv_l);
+        o4[2] = make_float4(o_reg[8] * inv_l, o_reg[9] * inv_l, o_reg[10] * inv_l, o_reg[11] * inv_l);
+        o4[3] = make_float4(o_reg[12] * inv_l, o_reg[13] * inv_l, o_reg[14] * inv_l, o_reg[15] * inv_l);
+        if (has_lse && sub == 0) {
+            LSE[bh * s_q + q_idx] = (l_i > 0.0f) ? (m_i + logf(l_i)) : -1e30f;
+        }
+    }
+}
+
 } // extern "C"

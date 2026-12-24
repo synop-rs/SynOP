@@ -228,6 +228,8 @@ pub enum SdpaAlgorithm {
     BlasCausalTiled,
     /// Hardware BLAS GEMM (`Q@K^T -> masked softmax -> P@V`) reusing an L2-capped score scratch.
     BlasChunked,
+    /// Single-pass shared-memory tiled IEEE-754 F32 FlashAttention-2 (D=64, 0-byte HBM score scratch).
+    FlashTiledF32,
     /// Low-latency warp-cooperative Flash SDPA (optimal for decode / long sequences `> 2048`).
     WarpFlash,
 }
@@ -254,6 +256,9 @@ pub fn select_sdpa_algorithm(
         if io_dtype == ScalarDType::F8E4M3FN && sm >= 89 {
             return SdpaAlgorithm::FlashAttn3Fp8;
         }
+    }
+    if io_dtype == ScalarDType::F32 && head_dim == 64 && s_q >= 64 && valid_kv_len > 2048 {
+        return SdpaAlgorithm::FlashTiledF32;
     }
     let use_blas_shape = (s_q >= 64 && valid_kv_len >= 64)
         || (!is_causal && s_q.max(valid_kv_len) >= 128 && s_q.saturating_mul(valid_kv_len) >= 4096);
@@ -374,6 +379,45 @@ pub fn cuda_flash_sdpa_f32_strided(
             [s_q.div_ceil(64) as u32, (b * h_q) as u32, 1],
             [128, 1, 1],
             fwd_smem_bytes,
+        );
+        let args = KernelArgs::new(grid, &bufs, &scalars);
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &args,
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
+    }
+
+    if algo == SdpaAlgorithm::FlashTiledF32 {
+        let kern = compile_cuda_fn(ctx, "synop_fa2_f32_d64_fwd")?;
+        let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
+            Some(lt) => (lt.buffer(), 1),
+            None => (out.buffer(), 0),
+        };
+        let bufs: [&dyn DeviceBuffer; 5] = [
+            q.buffer(),
+            k.buffer(),
+            v.buffer(),
+            out.buffer(),
+            lse_buf,
+        ];
+        let scalars = [
+            b as u64,
+            h_q as u64,
+            h_kv as u64,
+            s_q as u64,
+            kv_stride as u64,
+            valid_kv_len as u64,
+            if is_causal { 1u64 } else { 0u64 },
+            has_lse,
+            scale.to_bits() as u64,
+        ];
+        let grid = LaunchGrid::new_3d(
+            [s_q.div_ceil(32) as u32, (b * h_q) as u32, 1],
+            [128, 1, 1],
+            0,
         );
         let args = KernelArgs::new(grid, &bufs, &scalars);
         ctx.device().launch(
