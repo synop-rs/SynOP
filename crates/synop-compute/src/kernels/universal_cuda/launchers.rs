@@ -737,6 +737,168 @@ pub fn cuda_conv2d_bwd_f32(
     let xd = x.dims();
     let wd = w.dims();
     let od = dy.dims();
+    let (n_batch, c_in, h_in, w_in) = (xd[0], xd[1], xd[2], xd[3]);
+    let (c_out, kh, kw) = (wd[0], wd[2], wd[3]);
+    let (h_out, w_out) = (od[2], od[3]);
+    let hw_out = h_out * w_out;
+    if n_batch == 0 || c_out == 0 || hw_out == 0 {
+        return Ok(());
+    }
+
+    if groups == 1 && hw_out >= 16 {
+        if let Some(blas) = ctx.blas_epilogue_service() {
+            let k_rows = c_in * kh * kw;
+            let col_batch_elems = k_rows * hw_out;
+            let col_batch_bytes = (col_batch_elems * 4).max(1);
+            let max_chunk = (16 * 1024 * 1024 / col_batch_bytes).clamp(1, n_batch);
+            let col_buf = DenseTensor::allocate(
+                ctx,
+                &[max_chunk as i64, k_rows as i64, hw_out as i64],
+                synop_dtype::ScalarDType::F32,
+            )?;
+            let k_im2col = compile_u_fn(ctx, "synop_u_im2col_batched_f32")?;
+            let k_col2im = compile_u_fn(ctx, "synop_u_col2im_batched_f32")?;
+            let x_batch_bytes = c_in * h_in * w_in * 4;
+            let dy_batch_elems = c_out * hw_out;
+            let dy_batch_bytes = dy_batch_elems * 4;
+            let allow_tf32 = ctx.exec_ctx().allow_tf32();
+
+            let mut ni = 0usize;
+            while ni < n_batch {
+                let chunk = (n_batch - ni).min(max_chunk);
+                let x_view = synop_hal::SubBufferView::from_buffer(
+                    x.buffer(),
+                    ni * x_batch_bytes,
+                    chunk * x_batch_bytes,
+                )?;
+                let dy_view = synop_hal::SubBufferView::from_buffer(
+                    dy.buffer(),
+                    ni * dy_batch_bytes,
+                    chunk * dy_batch_bytes,
+                )?;
+                let dx_view = synop_hal::SubBufferView::from_buffer(
+                    dx.buffer(),
+                    ni * x_batch_bytes,
+                    chunk * x_batch_bytes,
+                )?;
+                let col_view = synop_hal::SubBufferView::from_buffer(
+                    col_buf.buffer(),
+                    0,
+                    chunk * col_batch_elems * 4,
+                )?;
+
+                // 1. dW += sum_b dY[b] @ im2col(X[b])^T via Hardware BLAS GEMM
+                let sc_spatial = [
+                    chunk as u64,
+                    c_in as u64,
+                    h_in as u64,
+                    w_in as u64,
+                    kh as u64,
+                    kw as u64,
+                    h_out as u64,
+                    w_out as u64,
+                    stride[0] as u64,
+                    stride[1] as u64,
+                    padding[0] as u64,
+                    padding[1] as u64,
+                    dilation[0] as u64,
+                    dilation[1] as u64,
+                ];
+                let grid_im2col = (chunk * col_batch_elems).div_ceil(256) as u32;
+                let bufs_im2col: [&dyn DeviceBuffer; 2] = [&x_view, &col_view];
+                let args_im2col = KernelArgs::new(
+                    LaunchGrid::new_1d(grid_im2col, 256),
+                    &bufs_im2col,
+                    &sc_spatial,
+                );
+                ctx.device().launch(
+                    ctx.stream().as_ref(),
+                    k_im2col.as_ref(),
+                    &args_im2col,
+                    &ctx.exec_ctx(),
+                )?;
+
+                for b_local in 0..chunk {
+                    let dy_b = synop_hal::SubBufferView::from_buffer(
+                        dy.buffer(),
+                        (ni + b_local) * dy_batch_bytes,
+                        dy_batch_bytes,
+                    )?;
+                    let col_b = synop_hal::SubBufferView::from_buffer(
+                        col_buf.buffer(),
+                        b_local * col_batch_elems * 4,
+                        col_batch_elems * 4,
+                    )?;
+                    let beta = if ni == 0 && b_local == 0 { 0.0 } else { 1.0 };
+                    blas.gemm_row_major_epilogue(
+                        ctx.stream().as_ref(),
+                        c_out,
+                        k_rows,
+                        hw_out,
+                        synop_dtype::ScalarDType::F32,
+                        synop_dtype::ScalarDType::F32,
+                        synop_dtype::ScalarDType::F32,
+                        false,
+                        true,
+                        allow_tf32,
+                        1.0,
+                        &dy_b,
+                        &col_b,
+                        beta,
+                        dw.buffer(),
+                        synop_hal::GemmEpilogue::Default,
+                        None,
+                    )?;
+                }
+
+                // 2. dCol[chunk] = W^T @ dY[chunk] (single-launch W-broadcast batched GEMM, reuses col_buf!)
+                blas.gemm_strided_batched(
+                    ctx.stream().as_ref(),
+                    chunk,
+                    k_rows,
+                    hw_out,
+                    c_out,
+                    synop_dtype::ScalarDType::F32,
+                    synop_dtype::ScalarDType::F32,
+                    synop_dtype::ScalarDType::F32,
+                    true,
+                    false,
+                    allow_tf32,
+                    1.0,
+                    w.buffer(),
+                    0,
+                    &dy_view,
+                    dy_batch_elems,
+                    0.0,
+                    &col_view,
+                    col_batch_elems,
+                )?;
+
+                // 3. Deterministic atomic-free col2im gather -> dX[chunk]
+                let grid_col2im = (chunk * c_in * h_in * w_in).div_ceil(256) as u32;
+                let bufs_col2im: [&dyn DeviceBuffer; 2] = [&col_view, &dx_view];
+                let args_col2im = KernelArgs::new(
+                    LaunchGrid::new_1d(grid_col2im, 256),
+                    &bufs_col2im,
+                    &sc_spatial,
+                );
+                ctx.device().launch(
+                    ctx.stream().as_ref(),
+                    k_col2im.as_ref(),
+                    &args_col2im,
+                    &ctx.exec_ctx(),
+                )?;
+
+                ni += chunk;
+            }
+
+            if let Some(db) = dbias {
+                cuda_bias_bwd_f32(ctx, dy, c_out, hw_out, db)?;
+            }
+            return Ok(());
+        }
+    }
+
     let scalars = [
         xd[0] as u64,
         xd[1] as u64,

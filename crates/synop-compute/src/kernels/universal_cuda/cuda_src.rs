@@ -1023,6 +1023,59 @@ __global__ void synop_u_im2col_batched_f32(
     col_chunk[idx] = val;
 }
 
+// Atomic-free deterministic batched col2im gather: dCol[chunk, C_in*KH*KW, H_out*W_out] -> dX[chunk, C_in, H_in, W_in]
+__global__ void synop_u_col2im_batched_f32(
+    const float* __restrict__ col_chunk,
+    float* __restrict__ dx_chunk,
+    unsigned long long batch_chunk,
+    unsigned long long c_in,
+    unsigned long long h_in,
+    unsigned long long w_in,
+    unsigned long long kh,
+    unsigned long long kw,
+    unsigned long long h_out,
+    unsigned long long w_out,
+    unsigned long long sh,
+    unsigned long long sw,
+    unsigned long long ph,
+    unsigned long long pw,
+    unsigned long long dh,
+    unsigned long long dw
+) {
+    unsigned long long hw_in = h_in * w_in;
+    unsigned long long total = batch_chunk * c_in * hw_in;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    unsigned long long iw = idx % w_in;
+    unsigned long long tmp = idx / w_in;
+    unsigned long long ih = tmp % h_in;
+    tmp /= h_in;
+    unsigned long long ci = tmp % c_in;
+    unsigned long long bi = tmp / c_in;
+
+    unsigned long long hw_out = h_out * w_out;
+    unsigned long long k_rows = c_in * kh * kw;
+    const float* col_b = col_chunk + bi * (k_rows * hw_out);
+
+    float acc = 0.0f;
+    for (unsigned long long kh_i = 0; kh_i < kh; ++kh_i) {
+        long long num_h = (long long)ih + (long long)ph - (long long)(kh_i * dh);
+        if (num_h < 0 || (num_h % (long long)sh) != 0) continue;
+        unsigned long long oh = (unsigned long long)(num_h / (long long)sh);
+        if (oh >= h_out) continue;
+        for (unsigned long long kw_i = 0; kw_i < kw; ++kw_i) {
+            long long num_w = (long long)iw + (long long)pw - (long long)(kw_i * dw);
+            if (num_w < 0 || (num_w % (long long)sw) != 0) continue;
+            unsigned long long ow = (unsigned long long)(num_w / (long long)sw);
+            if (ow >= w_out) continue;
+            unsigned long long k_idx = (ci * kh + kh_i) * kw + kw_i;
+            acc += col_b[k_idx * hw_out + oh * w_out + ow];
+        }
+    }
+    dx_chunk[idx] = acc;
+}
+
 __global__ void synop_u_add_channel_bias_inplace_f32(
     float* __restrict__ dst,
     const float* __restrict__ bias,

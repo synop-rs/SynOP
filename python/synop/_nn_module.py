@@ -422,6 +422,90 @@ class Sequential(Module):
             i += 1
         return cur
 
+
+class MultiheadAttention(Module):
+    """PyTorch-compatible MultiheadAttention backed by SynOP FlashAttention-2 BF16 / Causal SDPA."""
+
+    def __init__(
+        self,
+        embed_dim: int,
+        num_heads: int,
+        bias: bool = True,
+        is_causal: bool = False,
+        seed: int = 42,
+    ) -> None:
+        super().__init__()
+        if embed_dim % num_heads != 0:
+            raise ValueError(f"embed_dim ({embed_dim}) must be divisible by num_heads ({num_heads})")
+        self.embed_dim = embed_dim
+        self.num_heads = num_heads
+        self.head_dim = embed_dim // num_heads
+        self.is_causal = is_causal
+        self.q_proj = Linear(embed_dim, embed_dim, bias=bias, seed=seed)
+        self.k_proj = Linear(embed_dim, embed_dim, bias=bias, seed=seed + 1)
+        self.v_proj = Linear(embed_dim, embed_dim, bias=bias, seed=seed + 2)
+        self.out_proj = Linear(embed_dim, embed_dim, bias=bias, seed=seed + 3)
+
+    def forward(
+        self,
+        query: Tensor,
+        key: Optional[Tensor] = None,
+        value: Optional[Tensor] = None,
+        is_causal: Optional[bool] = None,
+    ) -> Tensor:
+        from synop import compute as _syn_compute
+
+        k_in = query if key is None else key
+        v_in = query if value is None else value
+        causal = self.is_causal if is_causal is None else is_causal
+        b, s_q, e = query.shape
+        s_k = k_in.shape[1]
+
+        q = self.q_proj(query.reshape([b * s_q, e])).reshape([b, s_q, self.num_heads, self.head_dim]).transpose(1, 2)
+        k = self.k_proj(k_in.reshape([b * s_k, e])).reshape([b, s_k, self.num_heads, self.head_dim]).transpose(1, 2)
+        v = self.v_proj(v_in.reshape([b * s_k, e])).reshape([b, s_k, self.num_heads, self.head_dim]).transpose(1, 2)
+
+        attn_out, _ = _syn_compute.sdpa(q, k, v, causal)
+        # Cast back to query dtype if autocast promoted SDPA to bf16 while weights are f32
+        if str(attn_out.dtype) != str(query.dtype):
+            attn_out = attn_out.cast(str(query.dtype))
+        merged = attn_out.transpose(1, 2).reshape([b * s_q, e])
+        return self.out_proj(merged).reshape([b, s_q, e])
+
+
+class TransformerEncoderLayer(Module):
+    """Pre-Norm Transformer Encoder Block (MultiheadAttention + Fused FFN + Residuals)."""
+
+    def __init__(
+        self,
+        d_model: int,
+        nhead: int,
+        dim_feedforward: int = 2048,
+        activation: str = "gelu",
+        is_causal: bool = False,
+        seed: int = 42,
+    ) -> None:
+        super().__init__()
+        self.d_model = d_model
+        self.self_attn = MultiheadAttention(d_model, nhead, is_causal=is_causal, seed=seed)
+        act_layer: Module = GELU() if activation.lower() == "gelu" else ReLU()
+        self.ffn = Sequential(
+            Linear(d_model, dim_feedforward, seed=seed + 10),
+            act_layer,
+            Linear(dim_feedforward, d_model, seed=seed + 11),
+        )
+        self.norm1_gamma = Parameter(Tensor.ones([d_model]))
+        self.norm2_gamma = Parameter(Tensor.ones([d_model]))
+
+    def forward(self, src: Tensor, is_causal: Optional[bool] = None) -> Tensor:
+        b, s, d = src.shape
+        x1 = _compute.rmsnorm(src.reshape([b * s, d]), self.norm1_gamma, 1e-5).reshape([b, s, d])
+        h = src + self.self_attn(x1, is_causal=is_causal)
+        x2 = _compute.rmsnorm(h.reshape([b * s, d]), self.norm2_gamma, 1e-5)
+        ffn_out = self.ffn(x2).reshape([b, s, d])
+        return h + ffn_out
+
+
 __all__ = [
     "Parameter",
     "Module",
@@ -432,5 +516,7 @@ __all__ = [
     "SiLU",
     "Sigmoid",
     "Tanh",
+    "MultiheadAttention",
+    "TransformerEncoderLayer",
     "functional",
 ]

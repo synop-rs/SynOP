@@ -5,12 +5,14 @@ from synop._nn_module import (
     GELU,
     Linear,
     Module,
+    MultiheadAttention,
     Parameter,
     ReLU,
     Sequential,
     Sigmoid,
     SiLU,
     Tanh,
+    TransformerEncoderLayer,
     functional,
 )
 
@@ -165,7 +167,8 @@ cfg_combine = _nn.cfg_combine
 fape_loss = _nn.fape_loss
 
 __all__ = [
-    "Parameter", "Module", "Sequential", "ReLU", "GELU", "SiLU", "Sigmoid", "Tanh", "functional",
+    "Parameter", "Module", "Sequential", "ReLU", "GELU", "SiLU", "Sigmoid", "Tanh",
+    "MultiheadAttention", "TransformerEncoderLayer", "functional",
     "Linear", "Embedding", "RmsNorm", "LayerNorm", "GroupNorm", "BatchNorm1d",
     "BatchNorm2d", "InstanceNorm2d", "Conv1d", "Conv2d", "Conv3d", "ConvTranspose2d",
     "MaxPool2d", "AvgPool2d", "AdaptiveAvgPool2d", "Upsample2d", "PixelShuffle",

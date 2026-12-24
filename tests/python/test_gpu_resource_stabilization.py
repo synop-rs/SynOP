@@ -191,3 +191,56 @@ def test_autocast_bf16_context_manager():
             assert str(out_f32.dtype).lower() in ("f32", "float32")
     assert not synop.amp.is_autocast_enabled()
 
+
+
+@pytest.mark.skipif(not _has_cuda(), reason="CUDA GPU required")
+def test_conv2d_bwd_gpu_blas_parity():
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as F
+
+    prev_cudnn = torch.backends.cudnn.allow_tf32
+    prev_mm = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cudnn.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_tf32 = False
+    try:
+        torch.manual_seed(99)
+        x_pt = torch.randn(4, 16, 16, 16, device="cuda", requires_grad=True)
+        w_pt = torch.randn(24, 16, 3, 3, device="cuda", requires_grad=True)
+        b_pt = torch.randn(24, device="cuda", requires_grad=True)
+        dy_pt = torch.randn(4, 24, 16, 16, device="cuda")
+        y_pt = F.conv2d(x_pt, w_pt, b_pt, stride=1, padding=1)
+        y_pt.backward(dy_pt)
+
+        x_sy = synop.from_dlpack(x_pt.detach())
+        w_sy = synop.from_dlpack(w_pt.detach())
+        dy_sy = synop.from_dlpack(dy_pt)
+        dx_sy, dw_sy, db_sy = compute.conv2d_bwd(
+            dy_sy, x_sy, w_sy, has_bias=True, stride=[1, 1], padding=[1, 1], dilation=[1, 1], groups=1
+        )
+
+        assert torch.allclose(torch.from_dlpack(dx_sy), x_pt.grad, atol=1e-3, rtol=1e-3)
+        assert torch.allclose(torch.from_dlpack(dw_sy), w_pt.grad, atol=1e-3, rtol=1e-3)
+        assert torch.allclose(torch.from_dlpack(db_sy), b_pt.grad, atol=1e-3, rtol=1e-3)
+    finally:
+        torch.backends.cudnn.allow_tf32 = prev_cudnn
+        torch.backends.cuda.matmul.allow_tf32 = prev_mm
+
+
+@pytest.mark.skipif(not _has_cuda(), reason="CUDA GPU required")
+def test_compile_decorator_and_transformer_encoder_layer():
+    torch = pytest.importorskip("torch")
+
+    block = nn.TransformerEncoderLayer(d_model=256, nhead=4, dim_feedforward=512, is_causal=True).to("auto")
+    compiled = synop.compile(block, dtype="bf16", allow_tf32=True)
+    assert len(list(compiled.parameters())) > 0
+
+    x_pt = torch.randn(2, 128, 256, device="cuda", dtype=torch.float32)
+    x_sy = synop.from_dlpack(x_pt)
+
+    y1 = compiled(x_sy)
+    y2 = compiled(x_sy)
+    assert y1.shape == [2, 128, 256]
+    assert compiled.cache_misses == 1
+    assert compiled.cache_hits == 1
+    y_pt = torch.from_dlpack(y2)
+    assert torch.isfinite(y_pt).all()
