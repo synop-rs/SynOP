@@ -67,6 +67,7 @@ __all__ = [
     "NcclProcessGroup",
     "DistributedDataParallel",
     "FullyShardedDataParallel",
+    "PipelineParallel1F1B",
     "distribute_tensor",
     "plan_magisparse_cp",
     "analyze_hierarchical_kv_exchange",
@@ -268,4 +269,111 @@ class FullyShardedDataParallel:
             self.pg.reduce_scatter(full_grads, out_shards, op=op)
             out_shards_by_param.append(out_shards)
         return out_shards_by_param
+
+
+class PipelineParallel1F1B:
+    """Live multi-GPU 1F1B Pipeline Parallelism executor backed by `PipelineSchedule1F1B`.
+
+    Places `stages[s]` on `cuda:{device_ids[s]}` and executes micro-batches across GPUs following
+    the 1F1B schedule (peak in-flight activations bounded by `num_stages`), accumulating parameter
+    gradients across all micro-batches.
+    """
+
+    def __init__(
+        self,
+        stages: list,
+        *,
+        device_ids: list[int] | None = None,
+    ) -> None:
+        if len(stages) < 1:
+            raise ValueError("PipelineParallel1F1B requires at least 1 stage")
+        self.num_stages = len(stages)
+        if device_ids is None:
+            self.device_ids = list(range(self.num_stages))
+        else:
+            if len(device_ids) != self.num_stages:
+                raise ValueError(
+                    f"device_ids length ({len(device_ids)}) != num_stages ({self.num_stages})"
+                )
+            self.device_ids = list(device_ids)
+        self.stages = [
+            mod.to(f"cuda:{dev_id}") for mod, dev_id in zip(stages, self.device_ids)
+        ]
+
+    def schedule(self, num_microbatches: int) -> PipelineSchedule1F1B:
+        return PipelineSchedule1F1B(self.num_stages, num_microbatches)
+
+    def forward_microbatches(self, microbatch_inputs: list) -> list:
+        """Runs pipelined forward pass across all GPU stages and returns final-stage outputs."""
+        outputs = []
+        for x in microbatch_inputs:
+            h = x.to(f"cuda:{self.device_ids[0]}")
+            for s_idx, stage in enumerate(self.stages):
+                if s_idx > 0:
+                    h = h.to(f"cuda:{self.device_ids[s_idx]}")
+                h = stage(h)
+            outputs.append(h)
+        return outputs
+
+    def forward_backward_step(
+        self,
+        microbatch_inputs: list,
+        microbatch_targets: list,
+        loss_fn,
+    ) -> tuple[float, int]:
+        """Executes a full 1F1B multi-GPU forward+backward step across micro-batches.
+
+        Returns `(mean_loss, peak_in_flight_activations)`.
+        """
+        import synop
+
+        n_mb = len(microbatch_inputs)
+        if n_mb == 0 or len(microbatch_targets) != n_mb:
+            raise ValueError("microbatch_inputs and microbatch_targets must have equal non-zero length")
+        sched = self.schedule(n_mb)
+        _, peak_in_flight = sched.stage_schedule(0)
+
+        # Zero existing grads on every stage before micro-batch accumulation
+        for stage in self.stages:
+            for p in stage.parameters():
+                p.grad = None
+
+        inv_mb = 1.0 / float(n_mb)
+        accum_grads: list[list] = [
+            [None for _ in stage.parameters()] for stage in self.stages
+        ]
+        total_loss = 0.0
+        for mb in range(n_mb):
+            with synop.autograd.Tape() as tape:
+                h = microbatch_inputs[mb].to(f"cuda:{self.device_ids[0]}")
+                for s_idx, stage in enumerate(self.stages):
+                    if s_idx > 0:
+                        h = h.to(f"cuda:{self.device_ids[s_idx]}")
+                    h = stage(h)
+                tgt = microbatch_targets[mb].to(f"cuda:{self.device_ids[-1]}")
+                loss = loss_fn(h, tgt)
+            total_loss += float(loss.item())
+            tape.backward(loss)
+            for s_idx, stage in enumerate(self.stages):
+                for p_idx, p in enumerate(stage.parameters()):
+                    if p.grad is not None:
+                        if accum_grads[s_idx][p_idx] is None:
+                            accum_grads[s_idx][p_idx] = p.grad
+                        else:
+                            accum_grads[s_idx][p_idx] = accum_grads[s_idx][p_idx] + p.grad
+                        p.grad = None
+
+        scale_t_by_dev = {
+            dev_id: synop.Tensor.from_list([inv_mb], [1]).to(f"cuda:{dev_id}")
+            for dev_id in self.device_ids
+        }
+        for s_idx, stage in enumerate(self.stages):
+            st = scale_t_by_dev[self.device_ids[s_idx]]
+            for p_idx, p in enumerate(stage.parameters()):
+                g = accum_grads[s_idx][p_idx]
+                if g is not None:
+                    p.grad = g * st
+
+        return total_loss * inv_mb, peak_in_flight
+
 

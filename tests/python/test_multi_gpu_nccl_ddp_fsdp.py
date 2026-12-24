@@ -177,3 +177,135 @@ def test_fsdp_zero3_live_multi_gpu_all_gather_and_reduce_scatter():
         got = out_shards[0][r].to("cpu").tolist()
         assert len(got) == 32
         assert all(abs(v - 2.0) < 1e-5 for v in got), f"FSDP reduce_scatter mismatch on rank {r}"
+
+
+def test_tensor_parallel_mlp_live_2gpu_nccl_matches_single_gpu():
+    pg = _require_multi_gpu_nccl()
+    devs = pg.device_ids[:2]
+    mesh = synop.dist.DeviceMesh.cuda_nccl([2], ["tp"], device_ids=devs)
+    assert mesh.is_cuda is True
+
+    hidden, ffn = 16, 32
+    w1 = [((i * 13 + 7) % 23 - 11) * 0.05 for i in range(ffn * hidden)]
+    w2 = [((i * 19 + 3) % 29 - 14) * 0.05 for i in range(hidden * ffn)]
+    tp_mlp = synop.dist.TensorParallelMlp.from_full_weights(
+        mesh, "tp", w1, w2, hidden, ffn, sequence_parallel=False
+    )
+
+    x_vals = [((i * 7 + 1) % 17 - 8) * 0.1 for i in range(4 * hidden)]
+    x_gpu0 = synop.Tensor.from_list(x_vals, [4, hidden]).to(f"cuda:{devs[0]}")
+    x_gpu1 = synop.Tensor.from_list(x_vals, [4, hidden]).to(f"cuda:{devs[1]}")
+    outs = tp_mlp.forward([x_gpu0, x_gpu1])
+    assert len(outs) == 2
+
+    # Both ranks must receive the exact AllReduced output on their own GPU
+    o0 = outs[0].to("cpu").tolist()
+    o1 = outs[1].to("cpu").tolist()
+    assert max(abs(a - b) for a, b in zip(o0, o1)) < 1e-4
+
+    # Verify against single-GPU reference: SiLU/ReLU-free or exact TP MLP equivalence via CPU in_process ref
+    cpu_mesh = synop.dist.DeviceMesh.in_process([2], ["tp"])
+    tp_ref = synop.dist.TensorParallelMlp.from_full_weights(
+        cpu_mesh, "tp", w1, w2, hidden, ffn, sequence_parallel=False
+    )
+    x_cpu = synop.Tensor.from_list(x_vals, [4, hidden])
+    o_ref = tp_ref.forward([x_cpu, x_cpu])[0].tolist()
+    assert max(abs(a - b) for a, b in zip(o0, o_ref)) < 1e-3
+
+
+def test_context_parallel_ring_and_ulysses_live_2gpu_nccl():
+    pg = _require_multi_gpu_nccl()
+    devs = pg.device_ids[:2]
+    mesh = synop.dist.DeviceMesh.cuda_nccl([2], ["cp"], device_ids=devs)
+
+    # RingAttentionCp: 2 GPUs, each holds half the sequence (B=1, H=2, S_local=16, D=16)
+    ring_cp = synop.dist.RingAttentionCp(mesh, "cp", causal=True)
+    q0 = synop.Tensor.from_list([((i * 3 + 1) % 11 - 5) * 0.1 for i in range(1 * 2 * 16 * 16)], [1, 2, 16, 16]).to(f"cuda:{devs[0]}")
+    q1 = synop.Tensor.from_list([((i * 5 + 2) % 11 - 5) * 0.1 for i in range(1 * 2 * 16 * 16)], [1, 2, 16, 16]).to(f"cuda:{devs[1]}")
+    k0 = synop.Tensor.from_list([((i * 7 + 3) % 11 - 5) * 0.1 for i in range(1 * 2 * 16 * 16)], [1, 2, 16, 16]).to(f"cuda:{devs[0]}")
+    k1 = synop.Tensor.from_list([((i * 9 + 4) % 11 - 5) * 0.1 for i in range(1 * 2 * 16 * 16)], [1, 2, 16, 16]).to(f"cuda:{devs[1]}")
+    v0 = synop.Tensor.from_list([((i * 11 + 5) % 11 - 5) * 0.1 for i in range(1 * 2 * 16 * 16)], [1, 2, 16, 16]).to(f"cuda:{devs[0]}")
+    v1 = synop.Tensor.from_list([((i * 13 + 6) % 11 - 5) * 0.1 for i in range(1 * 2 * 16 * 16)], [1, 2, 16, 16]).to(f"cuda:{devs[1]}")
+    ring_outs = ring_cp.forward([q0, q1], [k0, k1], [v0, v1])
+    assert len(ring_outs) == 2
+    assert ring_outs[0].shape == [1, 2, 16, 16]
+    assert ring_outs[1].shape == [1, 2, 16, 16]
+
+    # Compare Ring CP live 2-GPU NCCL against CPU reference Ring CP
+    cpu_mesh = synop.dist.DeviceMesh.in_process([2], ["cp"])
+    ring_ref = synop.dist.RingAttentionCp(cpu_mesh, "cp", causal=True)
+    ref_outs = ring_ref.forward(
+        [q0.to("cpu"), q1.to("cpu")],
+        [k0.to("cpu"), k1.to("cpu")],
+        [v0.to("cpu"), v1.to("cpu")],
+    )
+    for r in range(2):
+        got = ring_outs[r].to("cpu").tolist()
+        exp = ref_outs[r].tolist()
+        assert max(abs(a - b) for a, b in zip(got, exp)) < 1e-3
+
+    # UlyssesAllToAllCp live 2-GPU NCCL
+    ulysses_cp = synop.dist.UlyssesAllToAllCp(mesh, "cp", causal=True)
+    u_outs = ulysses_cp.forward([q0, q1], [k0, k1], [v0, v1])
+    assert len(u_outs) == 2
+    for r in range(2):
+        got = u_outs[r].to("cpu").tolist()
+        exp = ref_outs[r].tolist()
+        assert max(abs(a - b) for a, b in zip(got, exp)) < 1e-3
+
+
+def test_expert_parallel_moe_live_2gpu_nccl():
+    pg = _require_multi_gpu_nccl()
+    devs = pg.device_ids[:2]
+    mesh = synop.dist.DeviceMesh.cuda_nccl([2], ["ep"], device_ids=devs)
+
+    # 2 GPUs, 1 expert per GPU (2 experts total), d_model=8, 2 tokens per rank
+    d = 8
+    w_e0 = [1.0 if (i // d) == (i % d) else 0.0 for i in range(d * d)]  # Identity
+    w_e1 = [2.0 if (i // d) == (i % d) else 0.0 for i in range(d * d)]  # 2x Identity
+    moe = synop.dist.MoEAllToAllDispatcher(mesh, "ep", d, [w_e0, w_e1])
+
+    tok0 = synop.Tensor.from_list([1.0] * (2 * d), [2, d]).to(f"cuda:{devs[0]}")
+    tok1 = synop.Tensor.from_list([3.0] * (2 * d), [2, d]).to(f"cuda:{devs[1]}")
+    # Rank 0 sends token 0 -> expert 0 (weight 1.0), token 1 -> expert 1 (weight 1.0)
+    # Rank 1 sends token 0 -> expert 1 (weight 1.0), token 1 -> expert 0 (weight 1.0)
+    routes = [
+        [[(0, 1.0)], [(1, 1.0)]],
+        [[(1, 1.0)], [(0, 1.0)]],
+    ]
+    outs = moe.forward([tok0, tok1], routes)
+    assert len(outs) == 2
+    o0 = outs[0].to("cpu").tolist()
+    o1 = outs[1].to("cpu").tolist()
+    # Rank 0: tok0*1 = 1.0, tok1*2 = 2.0
+    assert all(abs(v - 1.0) < 1e-4 for v in o0[:d])
+    assert all(abs(v - 2.0) < 1e-4 for v in o0[d:])
+    # Rank 1: tok0*2 = 6.0, tok1*1 = 3.0
+    assert all(abs(v - 6.0) < 1e-4 for v in o1[:d])
+    assert all(abs(v - 3.0) < 1e-4 for v in o1[d:])
+
+
+def test_pipeline_parallel_1f1b_live_2gpu():
+    pg = _require_multi_gpu_nccl()
+    devs = pg.device_ids[:2]
+
+    stage0 = synop.nn.Sequential(synop.nn.Linear(16, 32), synop.nn.ReLU())
+    stage1 = synop.nn.Linear(32, 8)
+    pp = synop.dist.PipelineParallel1F1B([stage0, stage1], device_ids=devs)
+
+    xs = [
+        synop.Tensor.from_list([((mb * 100 + i) % 13 - 6) * 0.1 for i in range(4 * 16)], [4, 16])
+        for mb in range(4)
+    ]
+    ys = [
+        synop.Tensor.from_list([((mb * 50 + i) % 9 - 4) * 0.1 for i in range(4 * 8)], [4, 8])
+        for mb in range(4)
+    ]
+    mean_loss, peak_in_flight = pp.forward_backward_step(xs, ys, synop.functional.mse_loss)
+    assert mean_loss > 0.0
+    assert peak_in_flight <= 2
+    # Every stage on cuda:0 and cuda:1 must have populated gradients
+    for stage in pp.stages:
+        for p in stage.parameters():
+            assert p.grad is not None
+

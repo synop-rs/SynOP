@@ -95,6 +95,7 @@ impl PyPlacement {
 #[derive(Clone)]
 pub struct PyDeviceMesh {
     pub(super) inner: Arc<DeviceMesh>,
+    pub(super) ctxs: Vec<Arc<ComputeContext>>,
 }
 
 #[pymethods]
@@ -116,7 +117,7 @@ impl PyDeviceMesh {
         let backend = InProcessCollectiveBackend::new(world_size);
         let name_refs: Vec<&str> = dim_names.iter().map(String::as_str).collect();
         let mesh = DeviceMesh::init(&ctxs, &mesh_shape, &name_refs, backend).map_err(dist_err)?;
-        Ok(Self { inner: mesh })
+        Ok(Self { inner: mesh, ctxs })
     }
 
     /// Initializes an N-D live multi-GPU CUDA `DeviceMesh` backed by `NcclCollectiveBackend`.
@@ -141,7 +142,7 @@ impl PyDeviceMesh {
         let backend = NcclCollectiveBackend::from_cuda_contexts(&ctxs).map_err(dist_err)?;
         let name_refs: Vec<&str> = dim_names.iter().map(String::as_str).collect();
         let mesh = DeviceMesh::init(&ctxs, &mesh_shape, &name_refs, backend).map_err(dist_err)?;
-        Ok(Self { inner: mesh })
+        Ok(Self { inner: mesh, ctxs })
     }
 
     #[getter]
@@ -184,7 +185,15 @@ impl PyDeviceMesh {
     fn flatten(&self, dim_names: Vec<String>, merged_name: &str) -> PyResult<Self> {
         let refs: Vec<&str> = dim_names.iter().map(String::as_str).collect();
         let flat = self.inner.flatten(&refs, merged_name).map_err(dist_err)?;
-        Ok(Self { inner: flat })
+        Ok(Self {
+            inner: flat,
+            ctxs: self.ctxs.clone(),
+        })
+    }
+
+    #[getter]
+    fn is_cuda(&self) -> bool {
+        self.ctxs.first().is_some_and(|c| c.cuda_device().is_some())
     }
 
     fn __repr__(&self) -> String {

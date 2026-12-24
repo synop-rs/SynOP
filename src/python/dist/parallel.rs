@@ -45,9 +45,7 @@ impl PyColwiseParallelLinear {
         in_features: usize,
         sequence_parallel_input: bool,
     ) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs: Vec<Arc<ComputeContext>> =
-            (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner = ColwiseParallelLinear::from_full_weight(
             Arc::clone(&mesh.inner),
             tp_dim_name,
@@ -86,9 +84,7 @@ impl PyRowwiseParallelLinear {
         in_features: usize,
         sequence_parallel_output: bool,
     ) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs: Vec<Arc<ComputeContext>> =
-            (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner = RowwiseParallelLinear::from_full_weight(
             Arc::clone(&mesh.inner),
             tp_dim_name,
@@ -129,9 +125,7 @@ impl PyTensorParallelMlp {
         ffn_dim: usize,
         sequence_parallel: bool,
     ) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs: Vec<Arc<ComputeContext>> =
-            (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner = TensorParallelMlp::from_full_weights(
             Arc::clone(&mesh.inner),
             tp_dim_name,
@@ -165,6 +159,16 @@ impl PyDdpGroup {
         let base = cpu_ctx()?;
         let ctxs: Vec<Arc<ComputeContext>> = (0..world_size).map(|_| Arc::clone(&base)).collect();
         let backend: Arc<dyn CollectiveBackend> = InProcessCollectiveBackend::new(world_size);
+        let inner = DdpGroup::new(ctxs, backend).map_err(dist_err)?;
+        Ok(Self { inner })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (device_ids=None))]
+    fn cuda_nccl(device_ids: Option<Vec<u32>>) -> PyResult<Self> {
+        let (_, ctxs) = super::nccl_group::PyNcclProcessGroup::resolve_cuda_contexts(device_ids)?;
+        let backend: Arc<dyn CollectiveBackend> =
+            synop_dist::NcclCollectiveBackend::from_cuda_contexts(&ctxs).map_err(dist_err)?;
         let inner = DdpGroup::new(ctxs, backend).map_err(dist_err)?;
         Ok(Self { inner })
     }
@@ -216,9 +220,7 @@ pub(super) fn distribute_tensor(
     global_tensor: &PyTensor,
     placements: Vec<PyRef<'_, PyPlacement>>,
 ) -> PyResult<PyDTensor> {
-    let base = cpu_ctx()?;
-    let ctxs: Vec<Arc<ComputeContext>> =
-        (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+    let ctxs = mesh.ctxs.clone();
     let ps: Vec<Placement> = placements.iter().map(|p| p.inner).collect();
     let dt = rust_distribute_tensor(Arc::clone(&mesh.inner), &ctxs, &global_tensor.inner, &ps)
         .map_err(dist_err)?;
@@ -236,9 +238,7 @@ impl PyRingAttentionCp {
     #[new]
     #[pyo3(signature = (mesh, cp_dim_name, causal=true))]
     fn new(mesh: &PyDeviceMesh, cp_dim_name: &str, causal: bool) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs: Vec<Arc<ComputeContext>> =
-            (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner = RingAttentionCp::new(Arc::clone(&mesh.inner), cp_dim_name, causal)
             .map_err(dist_err)?;
         Ok(Self { ctxs, inner })
@@ -269,9 +269,7 @@ impl PyUlyssesAllToAllCp {
     #[new]
     #[pyo3(signature = (mesh, cp_dim_name, causal=true))]
     fn new(mesh: &PyDeviceMesh, cp_dim_name: &str, causal: bool) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs: Vec<Arc<ComputeContext>> =
-            (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner = UlyssesAllToAllCp::new(Arc::clone(&mesh.inner), cp_dim_name, causal)
             .map_err(dist_err)?;
         Ok(Self { ctxs, inner })
@@ -338,9 +336,7 @@ impl PyMoEAllToAllDispatcher {
         expert_weights: Vec<Vec<f32>>,
         hidden_dim: usize,
     ) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs: Vec<Arc<ComputeContext>> =
-            (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner = MoEAllToAllDispatcher::from_all_expert_weights(
             Arc::clone(&mesh.inner),
             ep_dim_name,
@@ -384,9 +380,7 @@ impl PyLatentMoEAllToAllDispatcher {
         w_up: Vec<f32>,
         latent_expert_weights: Vec<Vec<f32>>,
     ) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs: Vec<Arc<ComputeContext>> =
-            (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner = LatentMoEAllToAllDispatcher::new(
             Arc::clone(&mesh.inner),
             ep_dim_name,

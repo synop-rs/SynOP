@@ -86,8 +86,7 @@ pub struct PyCfgParallelExecutor {
 impl PyCfgParallelExecutor {
     #[new]
     fn new(mesh: &PyDeviceMesh, cfg_dim_name: &str) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs = (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner = CfgParallelExecutor::new(Arc::clone(&mesh.inner), cfg_dim_name).map_err(dist_err)?;
         Ok(Self { inner, ctxs })
     }
@@ -115,8 +114,7 @@ impl PyHybridUlyssesRingCp {
         cp_ulysses_dim: &str,
         causal: bool,
     ) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs = (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner =
             HybridUlyssesRingCp::new(Arc::clone(&mesh.inner), cp_ring_dim, cp_ulysses_dim, causal)
                 .map_err(dist_err)?;

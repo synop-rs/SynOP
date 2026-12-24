@@ -37,9 +37,7 @@ pub struct PyFullyShardedModel {
 impl PyFullyShardedModel {
     #[new]
     fn new(mesh: &PyDeviceMesh, root_cfg: &PyFullyShardConfig) -> PyResult<Self> {
-        let base = cpu_ctx()?;
-        let ctxs: Vec<Arc<ComputeContext>> =
-            (0..mesh.inner.world_size()).map(|_| Arc::clone(&base)).collect();
+        let ctxs = mesh.ctxs.clone();
         let inner = FullyShardedModel::new(Arc::clone(&mesh.inner), root_cfg.inner)
             .map_err(dist_err)?;
         Ok(Self { ctxs, inner })
