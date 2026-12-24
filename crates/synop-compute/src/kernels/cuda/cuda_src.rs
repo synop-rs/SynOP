@@ -538,6 +538,7 @@ __device__ __forceinline__ void synop_mma_m16n8k16_bf16(
 
 // 3e. Fused Single-Kernel FlashAttention-2 BF16 Warp-MMA (SM80/SM89/SM120, zero S/P HBM traffic!).
 //     CTA = 4 warps (128 threads), Br = 64 Q rows (16/warp), Bc = 32 KV rows, Q resident in registers.
+} // extern "C" (C++ template helper)
 template <int HEAD_DIM>
 __device__ void synop_fa2_mma_bf16_impl(
     const unsigned short* __restrict__ Q,
@@ -813,6 +814,7 @@ __device__ void synop_fa2_mma_bf16_impl(
     }
 }
 
+extern "C" {
 __global__ void synop_fa2_mma_bf16_d64_fwd(
     const unsigned short* __restrict__ Q,
     const unsigned short* __restrict__ K,
