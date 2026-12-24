@@ -662,14 +662,19 @@ __device__ void synop_fa2_mma_bf16_impl(
     int actual_d_i = EXACT_D ? HEAD_DIM : (int)actual_d;
     int actual_vecs = EXACT_D ? (HEAD_DIM / 8) : (int)(actual_d >> 3);
 
-    __shared__ unsigned short sm_k[2][32 * D_PAD];
-    __shared__ unsigned short sm_v[2][32 * D_PAD];
+    extern __shared__ unsigned short smem[];
+    unsigned short* sm_k0 = smem;
+    unsigned short* sm_k1 = sm_k0 + 32 * D_PAD;
+    unsigned short* sm_v0 = sm_k1 + 32 * D_PAD;
+    unsigned short* sm_v1 = sm_v0 + 32 * D_PAD;
 
     int tid = threadIdx.x;
     int warp_id = tid >> 5;
     int lane = tid & 31;
     int group_id = lane >> 2;
     int t_in_g = lane & 3;
+    int ld_row = lane & 15;
+    int ld_col = (lane >> 4) * 8;
 
     unsigned long long q_block_idx = is_causal
         ? ((unsigned long long)(gridDim.x - 1U) - (unsigned long long)blockIdx.x)
@@ -747,6 +752,8 @@ __device__ void synop_fa2_mma_bf16_impl(
     constexpr int TOTAL_VECS = 32 * VEC_PER_ROW;
 
     auto issue_kv_tile = [&](unsigned long long tile_kv_start, int stg) {
+        unsigned short* sm_k_stg = (stg == 0) ? sm_k0 : sm_k1;
+        unsigned short* sm_v_stg = (stg == 0) ? sm_v0 : sm_v1;
         #pragma unroll
         for (int v = tid; v < TOTAL_VECS; v += 128) {
             int r = v / VEC_PER_ROW;
@@ -755,8 +762,8 @@ __device__ void synop_fa2_mma_bf16_impl(
             bool ok = (g_kv < valid_kv_len) && (EXACT_D || cv < actual_vecs);
             const uint4* kp = (const uint4*)(k_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
             const uint4* vp = (const uint4*)(v_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
-            synop_cp_async_cg_16(((uint4*)(sm_k[stg] + r * D_PAD)) + cv, kp, ok);
-            synop_cp_async_cg_16(((uint4*)(sm_v[stg] + r * D_PAD)) + cv, vp, ok);
+            synop_cp_async_cg_16(((uint4*)(sm_k_stg + r * D_PAD)) + cv, kp, ok);
+            synop_cp_async_cg_16(((uint4*)(sm_v_stg + r * D_PAD)) + cv, vp, ok);
         }
         synop_cp_async_commit();
     };
@@ -775,7 +782,9 @@ __device__ void synop_fa2_mma_bf16_impl(
             issue_kv_tile(next_kv, next_stage);
         }
 
-        // 2b. Score GEMM: S[16, 32] = Q_reg[16, HEAD_DIM] @ sm_k[stage]^T via 32-bit LDS + mma.sync.m16n8k16
+        // 2b. Score GEMM: S[16, 32] = Q_reg[16, HEAD_DIM] @ sm_k[stage]^T via vectorized ldmatrix.x4!
+        unsigned short* sm_k_cur = (stage == 0) ? sm_k0 : sm_k1;
+        unsigned short* sm_v_cur = (stage == 0) ? sm_v0 : sm_v1;
         float s_acc[4][4];
         #pragma unroll
         for (int nt = 0; nt < 4; ++nt) {
@@ -786,19 +795,25 @@ __device__ void synop_fa2_mma_bf16_impl(
         }
         #pragma unroll
         for (int ks = 0; ks < K_STEPS; ++ks) {
-            int c0 = ks * 16 + t_in_g * 2;
-            int c8 = c0 + 8;
+            int col_off = ks * 16 + ld_col;
             #pragma unroll
-            for (int nt = 0; nt < 4; ++nt) {
-                int kr = nt * 8 + group_id;
-                const unsigned short* krow = sm_k[stage] + kr * D_PAD;
-                unsigned int b0 = *(const unsigned int*)(krow + c0);
-                unsigned int b1 = *(const unsigned int*)(krow + c8);
+            for (int pair = 0; pair < 2; ++pair) {
+                int kr = pair * 16 + ld_row;
+                int nt0 = pair * 2;
+                int nt1 = nt0 + 1;
+                unsigned int kb0, kb1, kb2, kb3;
+                synop_ldmatrix_x4(kb0, kb1, kb2, kb3, &sm_k_cur[kr * D_PAD + col_off]);
                 synop_mma_m16n8k16_bf16(
-                    s_acc[nt][0], s_acc[nt][1], s_acc[nt][2], s_acc[nt][3],
+                    s_acc[nt0][0], s_acc[nt0][1], s_acc[nt0][2], s_acc[nt0][3],
                     q_reg[ks][0], q_reg[ks][1], q_reg[ks][2], q_reg[ks][3],
-                    b0, b1,
-                    s_acc[nt][0], s_acc[nt][1], s_acc[nt][2], s_acc[nt][3]
+                    kb0, kb2,
+                    s_acc[nt0][0], s_acc[nt0][1], s_acc[nt0][2], s_acc[nt0][3]
+                );
+                synop_mma_m16n8k16_bf16(
+                    s_acc[nt1][0], s_acc[nt1][1], s_acc[nt1][2], s_acc[nt1][3],
+                    q_reg[ks][0], q_reg[ks][1], q_reg[ks][2], q_reg[ks][3],
+                    kb1, kb3,
+                    s_acc[nt1][0], s_acc[nt1][1], s_acc[nt1][2], s_acc[nt1][3]
                 );
             }
         }
@@ -930,20 +945,25 @@ __device__ void synop_fa2_mma_bf16_impl(
         l0 += p_sum0;
         l1 += p_sum1;
 
-        // 2e. Output GEMM: O_acc[16, HEAD_DIM] += P_reg[16, 32] @ sm_v[stage] via ldmatrix.x2.trans + mma.sync!
-        int ld_row_off = lane & 15;
+        // 2e. Output GEMM: O_acc[16, HEAD_DIM] += P_reg[16, 32] @ sm_v[stage] via ldmatrix.x4.trans + mma.sync!
         #pragma unroll
         for (int step = 0; step < 2; ++step) {
-            int sm_v_row = step * 16 + ld_row_off;
+            int sm_v_row = step * 16 + ld_row;
             #pragma unroll
-            for (int dt = 0; dt < D_TILES; ++dt) {
-                unsigned int b0, b1;
-                synop_ldmatrix_x2_trans(b0, b1, &sm_v[stage][sm_v_row * D_PAD + dt * 8]);
+            for (int dt = 0; dt < D_TILES; dt += 2) {
+                unsigned int b0, b1, b2, b3;
+                synop_ldmatrix_x4_trans(b0, b1, b2, b3, &sm_v_cur[sm_v_row * D_PAD + dt * 8 + ld_col]);
                 synop_mma_m16n8k16_bf16(
                     o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3],
                     p_reg[step][0], p_reg[step][1], p_reg[step][2], p_reg[step][3],
                     b0, b1,
                     o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3]
+                );
+                synop_mma_m16n8k16_bf16(
+                    o_acc[dt + 1][0], o_acc[dt + 1][1], o_acc[dt + 1][2], o_acc[dt + 1][3],
+                    p_reg[step][0], p_reg[step][1], p_reg[step][2], p_reg[step][3],
+                    b2, b3,
+                    o_acc[dt + 1][0], o_acc[dt + 1][1], o_acc[dt + 1][2], o_acc[dt + 1][3]
                 );
             }
         }
@@ -989,6 +1009,34 @@ __device__ void synop_fa2_mma_bf16_impl(
 }
 
 extern "C" {
+__global__ void synop_fa2_mma_bf16_d32_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    unsigned short* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits,
+    unsigned long long actual_d
+) {
+    synop_fa2_mma_bf16_impl<32, true>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
+}
+
+__global__ void synop_fa2_mma_bf16_d32_pad_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    unsigned short* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits,
+    unsigned long long actual_d
+) {
+    synop_fa2_mma_bf16_impl<32, false>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
+}
+
 __global__ void synop_fa2_mma_bf16_d64_fwd(
     const unsigned short* __restrict__ Q,
     const unsigned short* __restrict__ K,
@@ -1001,6 +1049,34 @@ __global__ void synop_fa2_mma_bf16_d64_fwd(
     unsigned long long actual_d
 ) {
     synop_fa2_mma_bf16_impl<64, true>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
+}
+
+__global__ void synop_fa2_mma_bf16_d96_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    unsigned short* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits,
+    unsigned long long actual_d
+) {
+    synop_fa2_mma_bf16_impl<96, true>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
+}
+
+__global__ void synop_fa2_mma_bf16_d96_pad_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    unsigned short* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits,
+    unsigned long long actual_d
+) {
+    synop_fa2_mma_bf16_impl<96, false>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
 }
 
 __global__ void synop_fa2_mma_bf16_d128_fwd(
@@ -1043,6 +1119,34 @@ __global__ void synop_fa2_mma_bf16_d128_pad_fwd(
     unsigned long long actual_d
 ) {
     synop_fa2_mma_bf16_impl<128, false>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
+}
+
+__global__ void synop_fa2_mma_bf16_d256_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    unsigned short* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits,
+    unsigned long long actual_d
+) {
+    synop_fa2_mma_bf16_impl<256, true>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
+}
+
+__global__ void synop_fa2_mma_bf16_d256_pad_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    unsigned short* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits,
+    unsigned long long actual_d
+) {
+    synop_fa2_mma_bf16_impl<256, false>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
 }
 
 // 3e-bwd. Fused Single-Kernel FlashAttention-2 BF16 Warp-MMA Backward (0 B O(N^2) HBM scratch!)
@@ -1128,11 +1232,11 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
     constexpr int D_PAD = HEAD_DIM + 8;
     constexpr int K_STEPS = HEAD_DIM / 16;
     constexpr int D_TILES = HEAD_DIM / 8;
-    constexpr int BC = (HEAD_DIM <= 64) ? 64 : 128;
-    constexpr int BR = (HEAD_DIM <= 64) ? 64 : 32;
-    constexpr int DS_T_PAD = BR + 8; // 72 (D=64) or 40 (D=128): both 0-conflict for ldmatrix.x4.trans!
+    constexpr int BC = (HEAD_DIM <= 96) ? 64 : 128;
+    constexpr int BR = (HEAD_DIM <= 96) ? 64 : 32;
+    constexpr int DS_T_PAD = BR + 8; // 72 (D<=96) or 40 (D=128): both 0-conflict for ldmatrix.x4.trans!
     constexpr int DS_K_STEPS = BC / 16;
-    constexpr int DQ_D_TILES = (HEAD_DIM <= 64) ? (D_TILES / 2) : (D_TILES / 4); // 4 tiles (32 cols) for both D=64 and D=128!
+    constexpr int DQ_D_TILES = (HEAD_DIM <= 96) ? (D_TILES / 2) : (D_TILES / 4); // D=32:2, D=64:4, D=96:6, D=128:4 (all even!)
     unsigned long long d_stride = EXACT_D ? (unsigned long long)HEAD_DIM : actual_d;
     int actual_d_i = EXACT_D ? HEAD_DIM : (int)actual_d;
     int actual_vecs = EXACT_D ? (HEAD_DIM / 8) : (int)(actual_d >> 3);
@@ -1207,8 +1311,8 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
         dv_acc[dt][0] = 0.0f; dv_acc[dt][1] = 0.0f; dv_acc[dt][2] = 0.0f; dv_acc[dt][3] = 0.0f;
     }
 
-    int kv_w = (HEAD_DIM <= 64) ? (warp_id & 3) : warp_id;
-    int q_w = (HEAD_DIM <= 64) ? (warp_id >> 2) : 0;
+    int kv_w = (HEAD_DIM <= 96) ? (warp_id & 3) : warp_id;
+    int q_w = (HEAD_DIM <= 96) ? (warp_id >> 2) : 0;
     int kv_warp_local = kv_w * 16;
     int q_sub = q_w * 32;
     unsigned long long kv_r0 = kv_block_start + (unsigned long long)(kv_warp_local + group_id);
@@ -1220,8 +1324,8 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
     }
 
     constexpr int Q_TOTAL_VECS = BR * VEC_PER_ROW;
-    int dq_q_row_base = (HEAD_DIM <= 64) ? ((warp_id & 3) * 16) : ((warp_id & 1) * 16);
-    int dq_d_tile_base = (HEAD_DIM <= 64) ? ((warp_id >> 2) * DQ_D_TILES) : ((warp_id >> 1) * DQ_D_TILES);
+    int dq_q_row_base = (HEAD_DIM <= 96) ? ((warp_id & 3) * 16) : ((warp_id & 1) * 16);
+    int dq_d_tile_base = (HEAD_DIM <= 96) ? ((warp_id >> 2) * DQ_D_TILES) : ((warp_id >> 1) * DQ_D_TILES);
     unsigned long long n_q_tiles = (s_q > q_loop_start) ? ((s_q - q_loop_start + (unsigned long long)(BR - 1)) / (unsigned long long)BR) : 0ULL;
 
     unsigned long long gqa = IS_GQA ? (h_q / h_kv) : 1ULL;
@@ -1567,7 +1671,7 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
     //    - D=128 (8 KV warps): direct store, ZERO SMEM reduction!
     unsigned short* dk_head = dK + bh_kv * s_kv * d_stride;
     unsigned short* dv_head = dV + bh_kv * s_kv * d_stride;
-    if (HEAD_DIM <= 64) {
+    if (HEAD_DIM <= 96) {
         float* sm_red = (float*)sm_q;
         int r0_loc = kv_warp_local + group_id;
         int r1_loc = r0_loc + 8;
@@ -1675,6 +1779,23 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
 }
 
 extern "C" {
+__global__ void __launch_bounds__(256, 2) synop_fa2_mma_bf16_d32_gen_bwd(
+    const unsigned short* __restrict__ dO,
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    const float* __restrict__ LSE,
+    const float* __restrict__ D_vec,
+    float* __restrict__ dQ_f32,
+    unsigned short* __restrict__ dK,
+    unsigned short* __restrict__ dV,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long s_kv,
+    unsigned long long is_causal, unsigned long long scale_bits, unsigned long long actual_d
+) {
+    synop_fa2_mma_bf16_bwd_impl<32, false, true>(dO, Q, K, V, LSE, D_vec, dQ_f32, dK, dV, b, h_q, h_kv, s_q, s_kv, is_causal, scale_bits, actual_d);
+}
+
 __global__ void __launch_bounds__(256, 2) synop_fa2_mma_bf16_d64_bwd(
     const unsigned short* __restrict__ dO,
     const unsigned short* __restrict__ Q,
@@ -1724,6 +1845,23 @@ __global__ void __launch_bounds__(256, 2) synop_fa2_mma_bf16_d64_gen_bwd(
     unsigned long long is_causal, unsigned long long scale_bits, unsigned long long actual_d
 ) {
     synop_fa2_mma_bf16_bwd_impl<64, false, true>(dO, Q, K, V, LSE, D_vec, dQ_f32, dK, dV, b, h_q, h_kv, s_q, s_kv, is_causal, scale_bits, actual_d);
+}
+
+__global__ void synop_fa2_mma_bf16_d96_gen_bwd(
+    const unsigned short* __restrict__ dO,
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    const float* __restrict__ LSE,
+    const float* __restrict__ D_vec,
+    float* __restrict__ dQ_f32,
+    unsigned short* __restrict__ dK,
+    unsigned short* __restrict__ dV,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long s_kv,
+    unsigned long long is_causal, unsigned long long scale_bits, unsigned long long actual_d
+) {
+    synop_fa2_mma_bf16_bwd_impl<96, false, true>(dO, Q, K, V, LSE, D_vec, dQ_f32, dK, dV, b, h_q, h_kv, s_q, s_kv, is_causal, scale_bits, actual_d);
 }
 
 __global__ void synop_fa2_mma_bf16_d128_gen_bwd(

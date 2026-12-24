@@ -240,7 +240,7 @@ pub fn select_sdpa_algorithm(
 ) -> SdpaAlgorithm {
     if io_dtype == ScalarDType::BF16
         && head_dim > 0
-        && head_dim <= 128
+        && head_dim <= 256
         && head_dim % 8 == 0
         && ctx.device().capabilities().arch_profile().sm_arch >= 80
     {
@@ -296,11 +296,17 @@ pub fn cuda_flash_sdpa_f32_strided(
     let algo = select_sdpa_algorithm(ctx, io_dtype, s_q, valid_kv_len, kv_stride, d, is_causal, gqa);
 
     if algo == SdpaAlgorithm::FlashMmaBf16 {
-        let entry = match d {
-            64 => "synop_fa2_mma_bf16_d64_fwd",
-            128 => "synop_fa2_mma_bf16_d128_fwd",
-            1..=64 => "synop_fa2_mma_bf16_d64_pad_fwd",
-            _ => "synop_fa2_mma_bf16_d128_pad_fwd",
+        let (entry, fwd_smem_bytes): (&str, u32) = match d {
+            32 => ("synop_fa2_mma_bf16_d32_fwd", 10_240),
+            1..=31 => ("synop_fa2_mma_bf16_d32_pad_fwd", 10_240),
+            64 => ("synop_fa2_mma_bf16_d64_fwd", 18_432),
+            33..=63 => ("synop_fa2_mma_bf16_d64_pad_fwd", 18_432),
+            96 => ("synop_fa2_mma_bf16_d96_fwd", 26_624),
+            65..=95 => ("synop_fa2_mma_bf16_d96_pad_fwd", 26_624),
+            128 => ("synop_fa2_mma_bf16_d128_fwd", 34_816),
+            97..=127 => ("synop_fa2_mma_bf16_d128_pad_fwd", 34_816),
+            256 => ("synop_fa2_mma_bf16_d256_fwd", 67_584),
+            _ => ("synop_fa2_mma_bf16_d256_pad_fwd", 67_584),
         };
         let kern = compile_cuda_fn(ctx, entry)?;
         let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
@@ -326,8 +332,11 @@ pub fn cuda_flash_sdpa_f32_strided(
             scale.to_bits() as u64,
             d as u64,
         ];
-        let mut grid = LaunchGrid::new_1d(s_q.div_ceil(64) as u32, 128);
-        grid.grid[1] = (b * h_q) as u32;
+        let grid = LaunchGrid::new_3d(
+            [s_q.div_ceil(64) as u32, (b * h_q) as u32, 1],
+            [128, 1, 1],
+            fwd_smem_bytes,
+        );
         let args = KernelArgs::new(grid, &bufs, &scalars);
         ctx.device().launch(
             ctx.stream().as_ref(),
@@ -1027,11 +1036,17 @@ pub fn cuda_flash_sdpa_bwd_bf16(
     } else if d == 128 && !is_gqa {
         // D=128 MHA fast path: BC=128, BR=32 -> 97,536 B
         ("synop_fa2_mma_bf16_d128_bwd", 128, 97_536)
+    } else if d <= 32 {
+        // Dedicated D<=32 (d % 8 == 0) &/or GQA path: (4*64*40 + 64*72)*2 + 512 = 30,208 B
+        ("synop_fa2_mma_bf16_d32_gen_bwd", 64, 30_208)
     } else if d <= 64 {
-        // General D<=64 (d % 8 == 0) &/or GQA path
+        // General 32<D<=64 (d % 8 == 0) &/or GQA path
         ("synop_fa2_mma_bf16_d64_gen_bwd", 64, 46_592)
+    } else if d <= 96 {
+        // Dedicated 64<D<=96 (d % 8 == 0) &/or GQA path: (4*64*104 + 64*72)*2 + 512 = 62,976 B
+        ("synop_fa2_mma_bf16_d96_gen_bwd", 64, 62_976)
     } else {
-        // General 64<D<=128 (d % 8 == 0) &/or GQA path
+        // General 96<D<=128 (d % 8 == 0) &/or GQA path
         ("synop_fa2_mma_bf16_d128_gen_bwd", 128, 97_536)
     };
     let k_bwd = compile_cuda_fn(ctx, k_name)?;
