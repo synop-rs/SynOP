@@ -121,7 +121,65 @@ __global__ void synop_pad_4d_f32(
     dst[idx] = in_bounds ? src[src_idx] : __uint_as_float((unsigned int)val_bits);
 }
 
-// 4. Native typed scalar elementwise op (dtype_code: 0=F32, 1=BF16, 2=F16)
+// 4a. 16-byte vectorized scalar elementwise op (`uint4`: 4×F32, 8×BF16, 8×F16, 16×FP8_E4M3)
+__device__ __forceinline__ float synop_apply_scalar(float x, float s, unsigned long long op_code) {
+    if (op_code == 0ULL) return x + s;
+    if (op_code == 1ULL) return x - s;
+    if (op_code == 2ULL) return s - x;
+    if (op_code == 3ULL) return x * s;
+    if (op_code == 4ULL) return x / s;
+    if (op_code == 5ULL) return s / x;
+    return powf(x, s);
+}
+
+__global__ void synop_scalar_op_vec16(
+    const uint4* __restrict__ src,
+    uint4* __restrict__ dst,
+    unsigned long long n_vec_u,
+    unsigned long long op_code,
+    unsigned long long scalar_bits,
+    unsigned long long dtype_code_u
+) {
+    unsigned int vid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (vid >= (unsigned int)n_vec_u) return;
+    unsigned int dt = (unsigned int)dtype_code_u;
+    float s = __uint_as_float((unsigned int)scalar_bits);
+    uint4 v = src[vid];
+    uint4 o;
+    if (dt == 0U) {
+        float4 f = *reinterpret_cast<const float4*>(&v);
+        float4 r;
+        r.x = synop_apply_scalar(f.x, s, op_code);
+        r.y = synop_apply_scalar(f.y, s, op_code);
+        r.z = synop_apply_scalar(f.z, s, op_code);
+        r.w = synop_apply_scalar(f.w, s, op_code);
+        o = *reinterpret_cast<const uint4*>(&r);
+    } else if (dt == 1U || dt == 2U) {
+        unsigned short in_h[8];
+        unsigned short out_h[8];
+        *reinterpret_cast<uint4*>(in_h) = v;
+        #pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            float x = (dt == 1U) ? synop_bf16_to_f32(in_h[i]) : synop_f16_to_f32(in_h[i]);
+            float r = synop_apply_scalar(x, s, op_code);
+            out_h[i] = (dt == 1U) ? synop_f32_to_bf16_rn(r) : synop_f32_to_f16_rn(r);
+        }
+        o = *reinterpret_cast<const uint4*>(out_h);
+    } else {
+        unsigned char in_b[16];
+        unsigned char out_b[16];
+        *reinterpret_cast<uint4*>(in_b) = v;
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) {
+            float r = synop_apply_scalar(synop_fp8_e4m3_to_f32(in_b[i]), s, op_code);
+            out_b[i] = synop_f32_to_fp8_e4m3_rn(r);
+        }
+        o = *reinterpret_cast<const uint4*>(out_b);
+    }
+    dst[vid] = o;
+}
+
+// 4b. Native typed scalar elementwise op tail / unaligned (dtype_code: 0=F32, 1=BF16, 2=F16, 3=FP8_E4M3)
 __global__ void synop_scalar_op_typed(
     const void* __restrict__ src,
     void* __restrict__ dst,
@@ -135,15 +193,27 @@ __global__ void synop_scalar_op_typed(
     unsigned int dt = (unsigned int)dtype_code_u;
     float x = synop_load_typed(src, (unsigned long long)idx, dt);
     float s = __uint_as_float((unsigned int)scalar_bits);
-    float r = x;
-    if (op_code == 0ULL) r = x + s;
-    else if (op_code == 1ULL) r = x - s;
-    else if (op_code == 2ULL) r = s - x;
-    else if (op_code == 3ULL) r = x * s;
-    else if (op_code == 4ULL) r = x / s;
-    else if (op_code == 5ULL) r = s / x;
-    else r = powf(x, s);
+    float r = synop_apply_scalar(x, s, op_code);
     synop_store_typed(dst, (unsigned long long)idx, r, dt);
+}
+
+// 5a. Fast 2D repeat with 16-byte `uint4` vectorized copies (when row byte size % 16 == 0)
+__global__ void synop_repeat_2d_vec16(
+    const uint4* __restrict__ src,
+    uint4* __restrict__ dst,
+    unsigned long long in_h_u,
+    unsigned long long in_w_vec_u,
+    unsigned long long out_h_u,
+    unsigned long long out_w_vec_u
+) {
+    unsigned int col = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned int row = blockIdx.y * blockDim.y + threadIdx.y;
+    unsigned int out_w = (unsigned int)out_w_vec_u;
+    unsigned int out_h = (unsigned int)out_h_u;
+    if (col >= out_w || row >= out_h) return;
+    unsigned int sr = row % (unsigned int)in_h_u;
+    unsigned int sc = col % (unsigned int)in_w_vec_u;
+    dst[(unsigned long long)row * out_w + col] = src[(unsigned long long)sr * (unsigned int)in_w_vec_u + sc];
 }
 
 // 5. Repeat N-D (up to 6D, 32-bit div/mod, elem_bytes = 2 for BF16/F16 or 4 for F32/U32/I32)
@@ -173,7 +243,9 @@ __global__ void synop_repeat_nd_typed(
         src_idx += sc * src_stride;
         src_stride *= in_d[i];
     }
-    if (elem_bytes_u == 2ULL) {
+    if (elem_bytes_u == 1ULL) {
+        ((unsigned char*)dst)[idx] = ((const unsigned char*)src)[src_idx];
+    } else if (elem_bytes_u == 2ULL) {
         ((unsigned short*)dst)[idx] = ((const unsigned short*)src)[src_idx];
     } else {
         ((unsigned int*)dst)[idx] = ((const unsigned int*)src)[src_idx];
@@ -312,7 +384,8 @@ fn dtype_code(dt: ScalarDType) -> ComputeResult<u64> {
         ScalarDType::F32 => Ok(0),
         ScalarDType::BF16 => Ok(1),
         ScalarDType::F16 => Ok(2),
-        _ => Err(ComputeError::InvalidArgument("tensor_manip_cuda: expected F32, BF16, or F16")),
+        ScalarDType::F8E4M3FN => Ok(3),
+        _ => Err(ComputeError::InvalidArgument("tensor_manip_cuda: expected F32, BF16, F16, or F8E4M3FN")),
     }
 }
 
@@ -435,6 +508,21 @@ pub fn cuda_scalar_op_typed(
         return Ok(());
     }
     let dt = dtype_code(src.dtype())?;
+    let elem_bytes = src.dtype().byte_size();
+    let total_bytes = numel * elem_bytes;
+    if total_bytes % 16 == 0 && total_bytes >= 1024 {
+        let n_vec = total_bytes / 16;
+        let kern = compile_manip_fn(ctx, "synop_scalar_op_vec16")?;
+        let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
+        let scalars = [n_vec as u64, op_code, scalar.to_bits() as u64, dt];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(LaunchGrid::new_1d(n_vec.div_ceil(256) as u32, 256), &bufs, &scalars),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
+    }
     let kern = compile_manip_fn(ctx, "synop_scalar_op_typed")?;
     let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
     let scalars = [numel as u64, op_code, scalar.to_bits() as u64, dt];
@@ -459,8 +547,25 @@ pub fn cuda_repeat_nd_typed(
         return Ok(());
     }
     let elem_bytes = src.dtype().byte_size() as u64;
-    if elem_bytes != 2 && elem_bytes != 4 {
-        return Err(ComputeError::InvalidArgument("cuda_repeat_nd_typed: expected 2-byte or 4-byte dtype"));
+    if elem_bytes != 1 && elem_bytes != 2 && elem_bytes != 4 {
+        return Err(ComputeError::InvalidArgument("cuda_repeat_nd_typed: expected 1-, 2-, or 4-byte dtype"));
+    }
+    if src.rank() == 2 && (in_d[1] * elem_bytes as usize) % 16 == 0 {
+        let in_w_vec = (in_d[1] * elem_bytes as usize) / 16;
+        let out_w_vec = (out_d[1] * elem_bytes as usize) / 16;
+        let kern = compile_manip_fn(ctx, "synop_repeat_2d_vec16")?;
+        let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
+        let scalars = [in_d[0] as u64, in_w_vec as u64, out_d[0] as u64, out_w_vec as u64];
+        let mut grid = LaunchGrid::new_1d(1, 1);
+        grid.grid = [out_w_vec.div_ceil(32) as u32, out_d[0].div_ceil(8) as u32, 1];
+        grid.block = [32, 8, 1];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(grid, &bufs, &scalars),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
     }
     let kern = compile_manip_fn(ctx, "synop_repeat_nd_typed")?;
     let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];

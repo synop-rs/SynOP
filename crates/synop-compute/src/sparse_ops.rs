@@ -31,7 +31,7 @@ pub fn csr_spmm(
         vals.contiguous(ctx)?.cast(ctx, io_dtype)?
     };
     let n = rhs_c.dims()[1];
-    let out_dt = if matches!(io_dtype, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16) {
+    let out_dt = if matches!(io_dtype, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16 | ScalarDType::F8E4M3FN) {
         io_dtype
     } else {
         ScalarDType::F32
@@ -43,7 +43,7 @@ pub fn csr_spmm(
 
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCuda => {
-            if matches!(io_dtype, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16) {
+            if matches!(io_dtype, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16 | ScalarDType::F8E4M3FN) {
                 crate::kernels::sparse_cuda::cuda_csr_spmm_typed(
                     ctx, &crow_c, &col_c, &val_c, &rhs_c, &out, num_rows, n,
                 )?;
@@ -135,7 +135,7 @@ pub fn coo_spmm(
 
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCuda => {
-            let (v_use, r_use) = if matches!(io_dtype, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16) {
+            let (v_use, r_use) = if matches!(io_dtype, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16 | ScalarDType::F8E4M3FN) {
                 (val_c, rhs_c)
             } else {
                 (val_c.cast(ctx, ScalarDType::F32)?, rhs_c.cast(ctx, ScalarDType::F32)?)

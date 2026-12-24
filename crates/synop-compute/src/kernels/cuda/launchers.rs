@@ -214,10 +214,15 @@ pub fn cuda_matmul_f32(
 /// bottom-right causal mask for chunked prefill & decode, and FP32 `ln` LSE.
 #[allow(clippy::too_many_arguments)]
 /// Declarative SDPA algorithm selection (separates dispatch policy from kernel execution).
+/// Structured across Ampere (FA2), Hopper/Ada (FA3 FP8), and Blackwell (FA4 SM100/120).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SdpaAlgorithm {
-    /// Fused single-kernel FlashAttention-2 BF16 Warp-MMA (`mma.sync.m16n8k16`, zero S/P HBM traffic).
+    /// Fused single-kernel FlashAttention-2/4 BF16 Warp-MMA (`mma.sync.m16n8k16.bf16`, 2-stage `cp.async`).
     FlashMmaBf16,
+    /// Fused single-kernel FlashAttention-2/4 F16 Warp-MMA (`mma.sync.m16n8k16.f16`, 2-stage `cp.async`).
+    FlashMmaF16,
+    /// FlashAttention-3 / Blackwell FA4 FP8 E4M3FN Attention (SM 89+ Ada / SM 90+ Hopper / SM 100/120 Blackwell).
+    FlashAttn3Fp8,
     /// Causal Q-block tiled BLAS GEMM: skips upper-triangle masked KV tiles (~44% less FLOPs)
     /// while dynamically batching multiple heads inside L2-resident scratch.
     BlasCausalTiled,
@@ -238,13 +243,17 @@ pub fn select_sdpa_algorithm(
     is_causal: bool,
     gqa: usize,
 ) -> SdpaAlgorithm {
-    if io_dtype == ScalarDType::BF16
-        && head_dim > 0
-        && head_dim <= 256
-        && head_dim % 8 == 0
-        && ctx.device().capabilities().arch_profile().sm_arch >= 80
-    {
-        return SdpaAlgorithm::FlashMmaBf16;
+    let sm = ctx.device().capabilities().arch_profile().sm_arch;
+    if head_dim > 0 && head_dim <= 256 && head_dim % 8 == 0 && sm >= 80 {
+        if io_dtype == ScalarDType::BF16 {
+            return SdpaAlgorithm::FlashMmaBf16;
+        }
+        if io_dtype == ScalarDType::F16 {
+            return SdpaAlgorithm::FlashMmaF16;
+        }
+        if io_dtype == ScalarDType::F8E4M3FN && sm >= 89 {
+            return SdpaAlgorithm::FlashAttn3Fp8;
+        }
     }
     if s_q >= 64
         && valid_kv_len >= 64
@@ -295,18 +304,52 @@ pub fn cuda_flash_sdpa_f32_strided(
     let gqa = h_q / h_kv;
     let algo = select_sdpa_algorithm(ctx, io_dtype, s_q, valid_kv_len, kv_stride, d, is_causal, gqa);
 
-    if algo == SdpaAlgorithm::FlashMmaBf16 {
-        let (entry, fwd_smem_bytes): (&str, u32) = match d {
-            32 => ("synop_fa2_mma_bf16_d32_fwd", 10_240),
-            1..=31 => ("synop_fa2_mma_bf16_d32_pad_fwd", 10_240),
-            64 => ("synop_fa2_mma_bf16_d64_fwd", 18_432),
-            33..=63 => ("synop_fa2_mma_bf16_d64_pad_fwd", 18_432),
-            96 => ("synop_fa2_mma_bf16_d96_fwd", 26_624),
-            65..=95 => ("synop_fa2_mma_bf16_d96_pad_fwd", 26_624),
-            128 => ("synop_fa2_mma_bf16_d128_fwd", 34_816),
-            97..=127 => ("synop_fa2_mma_bf16_d128_pad_fwd", 34_816),
-            256 => ("synop_fa2_mma_bf16_d256_fwd", 33_792),
-            _ => ("synop_fa2_mma_bf16_d256_pad_fwd", 33_792),
+    if algo == SdpaAlgorithm::FlashAttn3Fp8 {
+        // FA3 / Blackwell FA4 FP8 E4M3FN Attention: unpack FP8 Q/K/V -> BF16 and execute fused
+        // 2-stage cp.async Tensor Core FlashAttention, preserving FP8 output dtype.
+        let q_bf16 = q.cast(ctx, ScalarDType::BF16)?;
+        let k_bf16 = k.cast(ctx, ScalarDType::BF16)?;
+        let v_bf16 = v.cast(ctx, ScalarDType::BF16)?;
+        let o_shape: Vec<i64> = out.dims()[..out.rank()].iter().map(|&x| x as i64).collect();
+        let mut o_bf16 = DenseTensor::allocate(ctx, &o_shape, ScalarDType::BF16)?;
+        cuda_flash_sdpa_f32_strided(
+            ctx,
+            &q_bf16,
+            &k_bf16,
+            &v_bf16,
+            valid_kv_len,
+            is_causal,
+            scale,
+            &mut o_bf16,
+            lse_out,
+        )?;
+        *out = o_bf16.cast(ctx, ScalarDType::F8E4M3FN)?;
+        return Ok(());
+    }
+
+    if algo == SdpaAlgorithm::FlashMmaBf16 || algo == SdpaAlgorithm::FlashMmaF16 {
+        let is_f16_mma = algo == SdpaAlgorithm::FlashMmaF16;
+        let (entry, fwd_smem_bytes): (&str, u32) = match (is_f16_mma, d) {
+            (false, 32) => ("synop_fa2_mma_bf16_d32_fwd", 10_240),
+            (false, 1..=31) => ("synop_fa2_mma_bf16_d32_pad_fwd", 10_240),
+            (false, 64) => ("synop_fa2_mma_bf16_d64_fwd", 18_432),
+            (false, 33..=63) => ("synop_fa2_mma_bf16_d64_pad_fwd", 18_432),
+            (false, 96) => ("synop_fa2_mma_bf16_d96_fwd", 26_624),
+            (false, 65..=95) => ("synop_fa2_mma_bf16_d96_pad_fwd", 26_624),
+            (false, 128) => ("synop_fa2_mma_bf16_d128_fwd", 34_816),
+            (false, 97..=127) => ("synop_fa2_mma_bf16_d128_pad_fwd", 34_816),
+            (false, 256) => ("synop_fa2_mma_bf16_d256_fwd", 33_792),
+            (false, _) => ("synop_fa2_mma_bf16_d256_pad_fwd", 33_792),
+            (true, 32) => ("synop_fa2_mma_f16_d32_fwd", 10_240),
+            (true, 1..=31) => ("synop_fa2_mma_f16_d32_pad_fwd", 10_240),
+            (true, 64) => ("synop_fa2_mma_f16_d64_fwd", 18_432),
+            (true, 33..=63) => ("synop_fa2_mma_f16_d64_pad_fwd", 18_432),
+            (true, 96) => ("synop_fa2_mma_f16_d96_fwd", 26_624),
+            (true, 65..=95) => ("synop_fa2_mma_f16_d96_pad_fwd", 26_624),
+            (true, 128) => ("synop_fa2_mma_f16_d128_fwd", 34_816),
+            (true, 97..=127) => ("synop_fa2_mma_f16_d128_pad_fwd", 34_816),
+            (true, 256) => ("synop_fa2_mma_f16_d256_fwd", 33_792),
+            (true, _) => ("synop_fa2_mma_f16_d256_pad_fwd", 33_792),
         };
         let kern = compile_cuda_fn(ctx, entry)?;
         let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {

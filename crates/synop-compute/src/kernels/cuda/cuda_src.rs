@@ -522,6 +522,19 @@ __device__ __forceinline__ unsigned int synop_pack_bf16x2(float a, float b) {
 #endif
 }
 
+__device__ __forceinline__ unsigned int synop_pack_f16x2(float a, float b) {
+#if __CUDA_ARCH__ >= 530
+    unsigned int out;
+    asm("cvt.rn.f16x2.f32 %0, %2, %1;" : "=r"(out) : "f"(a), "f"(b));
+    return out;
+#else
+    unsigned short lo, hi;
+    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(lo) : "f"(a));
+    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(hi) : "f"(b));
+    return ((unsigned int)lo) | (((unsigned int)hi) << 16);
+#endif
+}
+
 __device__ __forceinline__ float synop_ex2_approx(float x) {
 #if __CUDA_ARCH__ >= 800
     float y;
@@ -599,6 +612,26 @@ __device__ __forceinline__ void synop_mma_m16n8k16_bf16(
 #endif
 }
 
+__device__ __forceinline__ void synop_mma_m16n8k16_f16(
+    float& d0, float& d1, float& d2, float& d3,
+    unsigned int a0, unsigned int a1, unsigned int a2, unsigned int a3,
+    unsigned int b0, unsigned int b1,
+    float c0, float c1, float c2, float c3
+) {
+#if __CUDA_ARCH__ >= 800
+    asm volatile(
+        "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 "
+        "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13};\n"
+        : "=f"(d0), "=f"(d1), "=f"(d2), "=f"(d3)
+        : "r"(a0), "r"(a1), "r"(a2), "r"(a3),
+          "r"(b0), "r"(b1),
+          "f"(c0), "f"(c1), "f"(c2), "f"(c3)
+    );
+#else
+    d0 = c0; d1 = c1; d2 = c2; d3 = c3;
+#endif
+}
+
 __device__ __forceinline__ void synop_cp_async_cg_16(void* smem_dst, const void* gmem_src, bool valid) {
 #if __CUDA_ARCH__ >= 800
     unsigned int smem_addr = static_cast<unsigned int>(__cvta_generic_to_shared(smem_dst));
@@ -634,10 +667,29 @@ __device__ __forceinline__ void synop_cp_async_wait1() {
 #endif
 }
 
-// 3e. Fused Single-Kernel FlashAttention-2 BF16 Warp-MMA with 2-Stage cp.async.cg Double Buffering!
+// 3e. Fused Single-Kernel FlashAttention-2/FA4 BF16 & F16 Warp-MMA with 2-Stage cp.async.cg Double Buffering!
 //     CTA = 4 warps (128 threads), Br = 64 Q rows (16/warp), Bc = 32 KV rows, Q resident in registers.
 } // extern "C" (C++ template helper)
-template <int HEAD_DIM, bool EXACT_D>
+template <bool IS_F16>
+__device__ __forceinline__ unsigned int synop_pack_half2_t(float a, float b) {
+    return IS_F16 ? synop_pack_f16x2(a, b) : synop_pack_bf16x2(a, b);
+}
+
+template <bool IS_F16>
+__device__ __forceinline__ void synop_mma_m16n8k16_t(
+    float& d0, float& d1, float& d2, float& d3,
+    unsigned int a0, unsigned int a1, unsigned int a2, unsigned int a3,
+    unsigned int b0, unsigned int b1,
+    float c0, float c1, float c2, float c3
+) {
+    if (IS_F16) {
+        synop_mma_m16n8k16_f16(d0, d1, d2, d3, a0, a1, a2, a3, b0, b1, c0, c1, c2, c3);
+    } else {
+        synop_mma_m16n8k16_bf16(d0, d1, d2, d3, a0, a1, a2, a3, b0, b1, c0, c1, c2, c3);
+    }
+}
+
+template <int HEAD_DIM, bool EXACT_D, bool IS_F16 = false>
 __device__ void synop_fa2_mma_bf16_impl(
     const unsigned short* __restrict__ Q,
     const unsigned short* __restrict__ K,
@@ -839,13 +891,13 @@ __device__ void synop_fa2_mma_bf16_impl(
                 int nt1 = nt0 + 1;
                 unsigned int kb0, kb1, kb2, kb3;
                 synop_ldmatrix_x4(kb0, kb1, kb2, kb3, &sm_k_cur[kr * D_PAD + col_off]);
-                synop_mma_m16n8k16_bf16(
+                synop_mma_m16n8k16_t<IS_F16>(
                     s_acc[nt0][0], s_acc[nt0][1], s_acc[nt0][2], s_acc[nt0][3],
                     q_reg[ks][0], q_reg[ks][1], q_reg[ks][2], q_reg[ks][3],
                     kb0, kb2,
                     s_acc[nt0][0], s_acc[nt0][1], s_acc[nt0][2], s_acc[nt0][3]
                 );
-                synop_mma_m16n8k16_bf16(
+                synop_mma_m16n8k16_t<IS_F16>(
                     s_acc[nt1][0], s_acc[nt1][1], s_acc[nt1][2], s_acc[nt1][3],
                     q_reg[ks][0], q_reg[ks][1], q_reg[ks][2], q_reg[ks][3],
                     kb1, kb3,
@@ -945,10 +997,10 @@ __device__ void synop_fa2_mma_bf16_impl(
                 p_sum0 += (e00 + e01 + f00 + f01);
                 p_sum1 += (e10 + e11 + f10 + f11);
 
-                p_reg[step][0] = synop_pack_bf16x2(e00, e01);
-                p_reg[step][1] = synop_pack_bf16x2(e10, e11);
-                p_reg[step][2] = synop_pack_bf16x2(f00, f01);
-                p_reg[step][3] = synop_pack_bf16x2(f10, f11);
+                p_reg[step][0] = synop_pack_half2_t<IS_F16>(e00, e01);
+                p_reg[step][1] = synop_pack_half2_t<IS_F16>(e10, e11);
+                p_reg[step][2] = synop_pack_half2_t<IS_F16>(f00, f01);
+                p_reg[step][3] = synop_pack_half2_t<IS_F16>(f10, f11);
             }
         } else {
             #pragma unroll
@@ -968,10 +1020,10 @@ __device__ void synop_fa2_mma_bf16_impl(
                 p_sum0 += (e00 + e01 + f00 + f01);
                 p_sum1 += (e10 + e11 + f10 + f11);
 
-                p_reg[step][0] = synop_pack_bf16x2(e00, e01);
-                p_reg[step][1] = synop_pack_bf16x2(e10, e11);
-                p_reg[step][2] = synop_pack_bf16x2(f00, f01);
-                p_reg[step][3] = synop_pack_bf16x2(f10, f11);
+                p_reg[step][0] = synop_pack_half2_t<IS_F16>(e00, e01);
+                p_reg[step][1] = synop_pack_half2_t<IS_F16>(e10, e11);
+                p_reg[step][2] = synop_pack_half2_t<IS_F16>(f00, f01);
+                p_reg[step][3] = synop_pack_half2_t<IS_F16>(f10, f11);
             }
         }
         p_sum0 += __shfl_xor_sync(0xffffffffU, p_sum0, 1);
@@ -998,13 +1050,13 @@ __device__ void synop_fa2_mma_bf16_impl(
             for (int dt = 0; dt < D_TILES; dt += 2) {
                 unsigned int b0, b1, b2, b3;
                 synop_ldmatrix_x4_trans(b0, b1, b2, b3, &sm_v_cur[sm_v_row * D_PAD + dt * 8 + ld_col]);
-                synop_mma_m16n8k16_bf16(
+                synop_mma_m16n8k16_t<IS_F16>(
                     o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3],
                     p_reg[step][0], p_reg[step][1], p_reg[step][2], p_reg[step][3],
                     b0, b1,
                     o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3]
                 );
-                synop_mma_m16n8k16_bf16(
+                synop_mma_m16n8k16_t<IS_F16>(
                     o_acc[dt + 1][0], o_acc[dt + 1][1], o_acc[dt + 1][2], o_acc[dt + 1][3],
                     p_reg[step][0], p_reg[step][1], p_reg[step][2], p_reg[step][3],
                     b2, b3,
@@ -1031,7 +1083,7 @@ __device__ void synop_fa2_mma_bf16_impl(
         for (int dt = 0; dt < D_TILES; ++dt) {
             int c = dt * 8 + t_in_g * 2;
             if (EXACT_D || c < actual_d_i) {
-                unsigned int packed = synop_pack_bf16x2(o_acc[dt][0] * inv_l0, o_acc[dt][1] * inv_l0);
+                unsigned int packed = synop_pack_half2_t<IS_F16>(o_acc[dt][0] * inv_l0, o_acc[dt][1] * inv_l0);
                 *(unsigned int*)(out0 + c) = packed;
             }
         }
@@ -1045,7 +1097,7 @@ __device__ void synop_fa2_mma_bf16_impl(
         for (int dt = 0; dt < D_TILES; ++dt) {
             int c = dt * 8 + t_in_g * 2;
             if (EXACT_D || c < actual_d_i) {
-                unsigned int packed = synop_pack_bf16x2(o_acc[dt][2] * inv_l1, o_acc[dt][3] * inv_l1);
+                unsigned int packed = synop_pack_half2_t<IS_F16>(o_acc[dt][2] * inv_l1, o_acc[dt][3] * inv_l1);
                 *(unsigned int*)(out1 + c) = packed;
             }
         }
@@ -1193,8 +1245,36 @@ __global__ void synop_fa2_mma_bf16_d256_pad_fwd(
     unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits,
     unsigned long long actual_d
 ) {
-    synop_fa2_mma_bf16_impl<256, false>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
+    synop_fa2_mma_bf16_impl<256, false, false>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
 }
+
+// Native F16 Tensor Core FlashAttention instantiations (`mma.sync.m16n8k16.f32.f16.f16.f32`)
+#define SYNOP_FA2_F16_KERNEL(NAME, HD, EXACT) \
+__global__ void NAME( \
+    const unsigned short* __restrict__ Q, \
+    const unsigned short* __restrict__ K, \
+    const unsigned short* __restrict__ V, \
+    unsigned short* __restrict__ O, \
+    float* __restrict__ LSE, \
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv, \
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len, \
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits, \
+    unsigned long long actual_d \
+) { \
+    synop_fa2_mma_bf16_impl<HD, EXACT, true>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d); \
+}
+
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d32_fwd, 32, true)
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d32_pad_fwd, 32, false)
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d64_fwd, 64, true)
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d64_pad_fwd, 64, false)
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d96_fwd, 96, true)
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d96_pad_fwd, 96, false)
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d128_fwd, 128, true)
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d128_pad_fwd, 128, false)
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d256_fwd, 256, true)
+SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d256_pad_fwd, 256, false)
+#undef SYNOP_FA2_F16_KERNEL
 
 // 3e-bwd. Fused Single-Kernel FlashAttention-2 BF16 Warp-MMA Backward (0 B O(N^2) HBM scratch!)
 //         Preprocess: D[row] = sum_d (bf16_to_f32(dO[row, d]) * bf16_to_f32(O[row, d]))

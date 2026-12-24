@@ -68,8 +68,43 @@ __device__ __forceinline__ unsigned short d_f32_to_f16(float x) {
     return (unsigned short)(s | ((unsigned int)e << 10) | q);
 }
 
+__device__ __forceinline__ float d_fp8_e4m3_to_f32(unsigned char v) {
+    unsigned int sign = ((unsigned int)(v & 0x80u)) << 24;
+    unsigned int exp = (v >> 3) & 0x0Fu;
+    unsigned int mant = v & 0x07u;
+    if (exp == 0u) {
+        if (mant == 0u) return __uint_as_float(sign);
+        float f = (float)mant * (1.0f / 512.0f);
+        return sign ? -f : f;
+    }
+    if (exp == 15u && mant == 7u) return __uint_as_float(sign | 0x7FC00000u);
+    return __uint_as_float(sign | ((exp + 120u) << 23) | (mant << 20));
+}
+__device__ __forceinline__ unsigned char d_f32_to_fp8_e4m3(float x) {
+    unsigned int bits = __float_as_uint(x);
+    unsigned char sign = (unsigned char)((bits >> 24) & 0x80u);
+    float ax = fabsf(x);
+    if (ax != ax) return (unsigned char)(sign | 0x7Fu);
+    if (ax >= 448.0f) return (unsigned char)(sign | 0x7Eu);
+    if (ax < (1.0f / 512.0f)) {
+        return (unsigned char)(sign | ((unsigned int)rintf(ax * 512.0f) & 0x07u));
+    }
+    unsigned int abs_bits = __float_as_uint(ax);
+    int exp = (int)((abs_bits >> 23) & 0xFFu) - 120;
+    if (exp <= 0) {
+        unsigned int q = (unsigned int)rintf(ax * 512.0f);
+        return (q >= 8u) ? (unsigned char)(sign | (1u << 3)) : (unsigned char)(sign | (q & 0x07u));
+    }
+    unsigned int mant = (abs_bits >> 20) & 0x07u;
+    unsigned int rem = abs_bits & 0xFFFFFu;
+    unsigned int code = ((unsigned int)exp << 3) | mant;
+    if (rem > 0x80000u || (rem == 0x80000u && (code & 1u))) code += 1u;
+    if (code > 0x7Eu) code = 0x7Eu;
+    return (unsigned char)(sign | code);
+}
+
 // Type code mapping for generic device read/write:
-// 0=Bool, 1=U8, 2=I8, 3=U16, 4=I16, 5=U32, 6=I32, 7=U64, 8=I64, 9=F16, 10=BF16, 11=F32, 12=F64
+// 0=Bool, 1=U8, 2=I8, 3=U16, 4=I16, 5=U32, 6=I32, 7=U64, 8=I64, 9=F16, 10=BF16, 11=F32, 12=F64, 13=F8E4M3FN
 __device__ __forceinline__ double d_read_as_f64(const unsigned char* buf, unsigned long long idx, unsigned int tc) {
     switch (tc) {
         case 0: return buf[idx] != 0 ? 1.0 : 0.0;
@@ -84,7 +119,8 @@ __device__ __forceinline__ double d_read_as_f64(const unsigned char* buf, unsign
         case 9: return (double)d_f16_to_f32(((const unsigned short*)buf)[idx]);
         case 10: return (double)d_bf16_to_f32(((const unsigned short*)buf)[idx]);
         case 11: return (double)((const float*)buf)[idx];
-        default: return ((const double*)buf)[idx];
+        case 12: return ((const double*)buf)[idx];
+        default: return (double)d_fp8_e4m3_to_f32(buf[idx]);
     }
 }
 
@@ -102,7 +138,8 @@ __device__ __forceinline__ void d_write_from_f64(unsigned char* buf, unsigned lo
         case 9: ((unsigned short*)buf)[idx] = d_f32_to_f16((float)v); break;
         case 10: ((unsigned short*)buf)[idx] = d_f32_to_bf16((float)v); break;
         case 11: ((float*)buf)[idx] = (float)v; break;
-        default: ((double*)buf)[idx] = v; break;
+        case 12: ((double*)buf)[idx] = v; break;
+        default: buf[idx] = d_f32_to_fp8_e4m3((float)v); break;
     }
 }
 
@@ -343,20 +380,6 @@ __global__ void synop_dt_quant_matmul_f32(
     y[row * n + col] = acc;
 }
 
-__device__ __forceinline__ float d_fp8_e4m3_to_f32(unsigned char bits) {
-    unsigned int s = (bits >> 7) & 1u;
-    unsigned int e = (bits >> 3) & 0xFu;
-    unsigned int m = bits & 0x7u;
-    if (e == 15u && m == 7u) return 0.0f; // NaN -> 0 safe guard
-    float val;
-    if (e == 0u) {
-        val = ldexpf((float)m, -9); // subnormal: 2^-6 * (m / 8)
-    } else {
-        val = ldexpf(1.0f + (float)m * 0.125f, (int)e - 7);
-    }
-    return s ? -val : val;
-}
-
 __device__ __forceinline__ float d_fp8_e5m2_to_f32(unsigned char bits) {
     unsigned int s = (bits >> 7) & 1u;
     unsigned int e = (bits >> 2) & 0x1Fu;
@@ -502,6 +525,7 @@ pub fn gpu_native_type_code(dt: ScalarDType) -> Option<u64> {
         ScalarDType::BF16 => Some(10),
         ScalarDType::F32 => Some(11),
         ScalarDType::F64 => Some(12),
+        ScalarDType::F8E4M3FN => Some(13),
         _ => None,
     }
 }

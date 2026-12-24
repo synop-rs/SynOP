@@ -481,6 +481,29 @@ pub fn matmul_ex(
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
+            if a.rank() == 2
+                && b.rank() == 2
+                && !transpose_a
+                && matches!(a.dtype(), ScalarDType::F8E4M3FN | ScalarDType::F8E5M2)
+                && matches!(b.dtype(), ScalarDType::F8E4M3FN | ScalarDType::F8E5M2)
+            {
+                let b_nk = if transpose_b {
+                    b.contiguous(ctx)?
+                } else {
+                    b.transpose_view(0, 1)?.contiguous(ctx)?
+                };
+                return crate::kernels::dtype_cuda::cuda_fp8_tensorcore_gemm_raw(
+                    ctx,
+                    a,
+                    &b_nk,
+                    a.dtype(),
+                    b.dtype(),
+                    ScalarDType::BF16,
+                    None,
+                    None,
+                    true,
+                );
+            }
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
             cuda::cuda_matmul_general(ctx, a, b, transpose_a, transpose_b, &mut y)?;
             Ok(y)

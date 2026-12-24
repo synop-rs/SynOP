@@ -14,8 +14,14 @@ __device__ __forceinline__ unsigned short synop_f32_to_bf16_rn(float x) {
     return (unsigned short)(bits >> 16);
 }
 
-// IEEE-754 binary16 (F16) <-> F32 conversion (pure bit-ops, portable across CUDA NVRTC & ROCm HIPRTC).
+// IEEE-754 binary16 (F16) <-> F32 conversion:
+// 1-cycle hardware PTX `cvt.f32.f16`/`cvt.rn.f16.f32` on CUDA SM 5.3+, portable bit-ops fallback for HIP/older.
 __device__ __forceinline__ float synop_f16_to_f32(unsigned short h) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 530
+    float out;
+    asm("cvt.f32.f16 %0, %1;" : "=f"(out) : "h"(h));
+    return out;
+#else
     unsigned int sign = ((unsigned int)(h & 0x8000U)) << 16;
     unsigned int exp = (h >> 10) & 0x1FU;
     unsigned int mant = h & 0x03FFU;
@@ -24,7 +30,6 @@ __device__ __forceinline__ float synop_f16_to_f32(unsigned short h) {
         if (mant == 0U) {
             out = sign;
         } else {
-            // Subnormal half -> normal f32
             unsigned int e = 127U - 14U;
             while ((mant & 0x0400U) == 0U) {
                 mant <<= 1;
@@ -39,19 +44,23 @@ __device__ __forceinline__ float synop_f16_to_f32(unsigned short h) {
         out = sign | ((exp + (127U - 15U)) << 23) | (mant << 13);
     }
     return __uint_as_float(out);
+#endif
 }
 
 __device__ __forceinline__ unsigned short synop_f32_to_f16_rn(float x) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 530
+    unsigned short out;
+    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(out) : "f"(x));
+    return out;
+#else
     unsigned int bits = __float_as_uint(x);
     unsigned int sign = (bits >> 16) & 0x8000U;
     unsigned int abs_bits = bits & 0x7FFFFFFFU;
     if (abs_bits >= 0x47800000U) {
-        // Inf / NaN / overflow
         if (abs_bits > 0x7F800000U) return (unsigned short)(sign | 0x7E00U);
         return (unsigned short)(sign | 0x7C00U);
     }
     if (abs_bits < 0x38800000U) {
-        // Subnormal or underflow to zero
         if (abs_bits < 0x33000000U) return (unsigned short)sign;
         unsigned int exp = (abs_bits >> 23);
         unsigned int mant = (abs_bits & 0x007FFFFFU) | 0x00800000U;
@@ -69,16 +78,66 @@ __device__ __forceinline__ unsigned short synop_f32_to_f16_rn(float x) {
         res += 1U;
     }
     return (unsigned short)(sign | res);
+#endif
 }
 
-// Unified native typed load/store (`dtype_code`: 0 = F32, 1 = BF16, 2 = F16).
+// FP8 E4M3FN <-> F32 (IEEE/OCP E4M3FN: 1 sign, 4 exp bias=7, 3 mant, max=448.0, NaN=0x7F/0xFF)
+__device__ __forceinline__ float synop_fp8_e4m3_to_f32(unsigned char v) {
+    unsigned int sign = ((unsigned int)(v & 0x80U)) << 24;
+    unsigned int exp = (v >> 3) & 0x0FU;
+    unsigned int mant = v & 0x07U;
+    if (exp == 0U) {
+        if (mant == 0U) return __uint_as_float(sign);
+        float f = (float)mant * (1.0f / 512.0f);
+        return sign ? -f : f;
+    }
+    if (exp == 15U && mant == 7U) return __uint_as_float(sign | 0x7FC00000U);
+    unsigned int f32_bits = sign | ((exp + 120U) << 23) | (mant << 20);
+    return __uint_as_float(f32_bits);
+}
+
+__device__ __forceinline__ unsigned char synop_f32_to_fp8_e4m3_rn(float x) {
+    unsigned int bits = __float_as_uint(x);
+    unsigned char sign = (unsigned char)((bits >> 24) & 0x80U);
+    float ax = fabsf(x);
+    if (ax != ax) return (unsigned char)(sign | 0x7FU);
+    if (ax >= 448.0f) return (unsigned char)(sign | 0x7EU);
+    if (ax < (1.0f / 512.0f)) {
+        unsigned int q = (unsigned int)rintf(ax * 512.0f);
+        return (unsigned char)(sign | (q & 0x07U));
+    }
+    unsigned int abs_bits = __float_as_uint(ax);
+    int exp = (int)((abs_bits >> 23) & 0xFFU) - 120;
+    if (exp <= 0) {
+        unsigned int q = (unsigned int)rintf(ax * 512.0f);
+        if (q >= 8U) return (unsigned char)(sign | (1U << 3));
+        return (unsigned char)(sign | (q & 0x07U));
+    }
+    unsigned int mant = (abs_bits >> 20) & 0x07U;
+    unsigned int rem = abs_bits & 0xFFFFFU;
+    unsigned int code = ((unsigned int)exp << 3) | mant;
+    if (rem > 0x80000U || (rem == 0x80000U && (code & 1U))) code += 1U;
+    if (code > 0x7EU) code = 0x7EU;
+    return (unsigned char)(sign | code);
+}
+
+// NVFP4 (OCP E2M1 4-bit signed float) LUT decode: nibble in [0..15] -> exact f32 value.
+__device__ __forceinline__ float synop_nvfp4_e2m1_to_f32(unsigned int nib) {
+    const float mag_lut[8] = {0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f};
+    float v = mag_lut[nib & 7U];
+    return (nib & 8U) ? -v : v;
+}
+
+// Unified native typed load/store (`dtype_code`: 0 = F32, 1 = BF16, 2 = F16, 3 = FP8_E4M3FN).
 __device__ __forceinline__ float synop_load_typed(const void* ptr, unsigned long long idx, unsigned int dtype_code) {
     if (dtype_code == 0U) {
         return ((const float*)ptr)[idx];
     } else if (dtype_code == 1U) {
         return synop_bf16_to_f32(((const unsigned short*)ptr)[idx]);
-    } else {
+    } else if (dtype_code == 2U) {
         return synop_f16_to_f32(((const unsigned short*)ptr)[idx]);
+    } else {
+        return synop_fp8_e4m3_to_f32(((const unsigned char*)ptr)[idx]);
     }
 }
 
@@ -87,8 +146,10 @@ __device__ __forceinline__ void synop_store_typed(void* ptr, unsigned long long 
         ((float*)ptr)[idx] = val;
     } else if (dtype_code == 1U) {
         ((unsigned short*)ptr)[idx] = synop_f32_to_bf16_rn(val);
-    } else {
+    } else if (dtype_code == 2U) {
         ((unsigned short*)ptr)[idx] = synop_f32_to_f16_rn(val);
+    } else {
+        ((unsigned char*)ptr)[idx] = synop_f32_to_fp8_e4m3_rn(val);
     }
 }
 
