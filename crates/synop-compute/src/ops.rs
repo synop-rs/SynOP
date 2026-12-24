@@ -913,7 +913,7 @@ pub fn matmul_epilogue(
                 out.dtype(),
                 false,
                 transpose_b,
-                false,
+                ctx.exec_ctx().allow_tf32(),
                 1.0,
                 a.buffer(),
                 b.buffer(),

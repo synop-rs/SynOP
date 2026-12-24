@@ -336,6 +336,19 @@ impl ExecutionContext {
         self.probe_mask = mask;
         self
     }
+    pub const fn with_tf32(mut self, allow: bool) -> Self {
+        if allow {
+            self.flags |= Self::FLAG_ALLOW_TF32;
+        } else {
+            self.flags &= !Self::FLAG_ALLOW_TF32;
+        }
+        self
+    }
+    #[inline]
+    pub const fn allow_tf32(&self) -> bool {
+        matches!(self.precision, PrecisionPolicy::Fp32Tf32)
+            || (self.flags & Self::FLAG_ALLOW_TF32) != 0
+    }
 }
 
 /// 6/9 — Graph recording vs immediate execution mode.

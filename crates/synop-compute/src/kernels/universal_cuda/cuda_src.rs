@@ -976,9 +976,10 @@ __global__ void synop_u_lif_bwd(
     dv_prev[i] = du * beta;
 }
 
-__global__ void synop_u_im2col_1batch_f32(
-    const float* __restrict__ x_batch,
-    float* __restrict__ col,
+__global__ void synop_u_im2col_batched_f32(
+    const float* __restrict__ x_chunk,
+    float* __restrict__ col_chunk,
+    unsigned long long batch_chunk,
     unsigned long long c_in,
     unsigned long long h_in,
     unsigned long long w_in,
@@ -995,12 +996,15 @@ __global__ void synop_u_im2col_1batch_f32(
 ) {
     unsigned long long hw_out = h_out * w_out;
     unsigned long long k_rows = c_in * kh * kw;
-    unsigned long long total = k_rows * hw_out;
+    unsigned long long elems_per_batch = k_rows * hw_out;
+    unsigned long long total = batch_chunk * elems_per_batch;
     unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= total) return;
 
-    unsigned long long hw_i = idx % hw_out;
-    unsigned long long k_idx = idx / hw_out;
+    unsigned long long bi = idx / elems_per_batch;
+    unsigned long long rem = idx % elems_per_batch;
+    unsigned long long hw_i = rem % hw_out;
+    unsigned long long k_idx = rem / hw_out;
 
     unsigned long long oh = hw_i / w_out;
     unsigned long long ow = hw_i % w_out;
@@ -1014,9 +1018,9 @@ __global__ void synop_u_im2col_1batch_f32(
     long long iw = (long long)(ow * sw + kw_i * dw) - (long long)pw;
     float val = 0.0f;
     if (ih >= 0 && ih < (long long)h_in && iw >= 0 && iw < (long long)w_in) {
-        val = x_batch[(ci * h_in + (unsigned long long)ih) * w_in + (unsigned long long)iw];
+        val = x_chunk[((bi * c_in + ci) * h_in + (unsigned long long)ih) * w_in + (unsigned long long)iw];
     }
-    col[idx] = val;
+    col_chunk[idx] = val;
 }
 
 __global__ void synop_u_add_channel_bias_inplace_f32(

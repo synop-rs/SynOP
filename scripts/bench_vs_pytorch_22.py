@@ -106,6 +106,46 @@ def main() -> None:
     print(f"  Conv2d: PyTorch={pt_ms:6.2f} ms | SynOP={sy_ms:6.2f} ms | ratio={pt_ms/sy_ms:.2f}x")
 
     # ========================================================================
+    # V5D: TF32 Tensor Core Mode (SynOP set_allow_tf32(True) vs PyTorch allow_tf32=True)
+    # ========================================================================
+    print("\n=== V5D: TF32 Tensor Core Mode (SynOP vs PyTorch) ===")
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+    synop._core.set_allow_tf32(True)
+    try:
+        # 4096x4096 TF32 GEMM+Bias+GELU
+        a_pt = torch.randn(4096, 4096, device="cuda", dtype=torch.float32)
+        b_pt = torch.randn(4096, 4096, device="cuda", dtype=torch.float32)
+        bias_pt = torch.randn(4096, device="cuda", dtype=torch.float32)
+        a_sy = compute.randn_philox([4096, 4096], 0.0, 1.0, 11, device="auto")
+        b_sy = compute.randn_philox([4096, 4096], 0.0, 1.0, 22, device="auto")
+        bias_sy = compute.randn_philox([4096], 0.0, 1.0, 33, device="auto")
+        pt_ms = _bench_ms(lambda: F.gelu(a_pt @ b_pt + bias_pt, approximate="tanh"), 5, 15)
+        sy_ms = _bench_ms(lambda: compute.matmul_epilogue(a_sy, b_sy, bias=bias_sy, epilogue="gelu"), 5, 15)
+        print(
+            f"  GEMM+Bias+GELU TF32 4096x4096: PyTorch={pt_ms:6.2f} ms ({(2*4096**3)/(pt_ms*1e9):5.1f} TFLOPS) | "
+            f"SynOP={sy_ms:6.2f} ms ({(2*4096**3)/(sy_ms*1e9):5.1f} TFLOPS) | ratio={pt_ms/sy_ms:.2f}x"
+        )
+
+        # SDPA seq=2048 TF32
+        q_pt = torch.randn(2, 8, 2048, 64, device="cuda")
+        k_pt = torch.randn(2, 8, 2048, 64, device="cuda")
+        v_pt = torch.randn(2, 8, 2048, 64, device="cuda")
+        q_sy = compute.randn_philox([2, 8, 2048, 64], 0.0, 1.0, 41, device="auto")
+        k_sy = compute.randn_philox([2, 8, 2048, 64], 0.0, 1.0, 42, device="auto")
+        v_sy = compute.randn_philox([2, 8, 2048, 64], 0.0, 1.0, 43, device="auto")
+        pt_ms = _bench_ms(lambda: F.scaled_dot_product_attention(q_pt, k_pt, v_pt, is_causal=True), 3, 10)
+        sy_ms = _bench_ms(lambda: compute.sdpa(q_sy, k_sy, v_sy, True), 3, 10)
+        print(f"  SDPA TF32 seq=2048: PyTorch={pt_ms:6.2f} ms | SynOP={sy_ms:6.2f} ms | ratio={pt_ms/sy_ms:.2f}x")
+
+        # Conv2d TF32
+        pt_ms = _bench_ms(lambda: F.conv2d(img_pt, ker_pt, stride=1, padding=1), 3, 10)
+        sy_ms = _bench_ms(lambda: compute.conv2d(img_sy, ker_sy, None, [1, 1], [1, 1], [1, 1], 1), 3, 10)
+        print(f"  Conv2d TF32: PyTorch={pt_ms:6.2f} ms | SynOP={sy_ms:6.2f} ms | ratio={pt_ms/sy_ms:.2f}x")
+    finally:
+        synop._core.set_allow_tf32(False)
+
+    # ========================================================================
     # V7: Python Eager GPU-Resident MLP Training Step (SynOP vs PyTorch)
     # ========================================================================
     print("\n=== V7: Python Eager GPU-Resident MLP Training Step (B=64, 256->512->128) ===")

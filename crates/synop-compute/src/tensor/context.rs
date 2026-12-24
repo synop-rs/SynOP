@@ -1,7 +1,7 @@
 //! Compute error types, numeric finiteness latch, and device-agnostic `ComputeContext`.
 
 use core::any::{Any, TypeId};
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -304,6 +304,8 @@ pub struct ComputeContext {
     kernel_cache: RwLock<HashMap<(&'static str, u8), Arc<dyn CompiledKernel>>>,
     /// Guard policy controlling finite-value enforcement (`StrictFinite` by default).
     finite_guard: AtomicU8,
+    /// Lock-free runtime TF32 Tensor Core toggle (`false` = strict IEEE-754 FP32 by default).
+    allow_tf32: AtomicBool,
     /// Zero-sync 4-byte lock-free non-finite status latch checked at step boundaries.
     numeric_status: DeviceNumericStatus,
 }
@@ -348,6 +350,7 @@ impl ComputeContext {
             exec: ExecutionContext::DEFAULT,
             kernel_cache: RwLock::new(HashMap::new()),
             finite_guard: AtomicU8::new(FiniteGuardPolicy::StrictFinite as u8),
+            allow_tf32: AtomicBool::new(false),
             numeric_status: DeviceNumericStatus::new(),
         }))
     }
@@ -570,7 +573,19 @@ impl ComputeContext {
     }
 
     pub fn exec_ctx(&self) -> ExecutionContext {
-        self.exec
+        self.exec.with_tf32(self.allow_tf32.load(Ordering::Relaxed))
+    }
+
+    /// Enables or disables TF32 Tensor Core acceleration for FP32 GEMM/Conv/SDPA on this context.
+    #[inline]
+    pub fn set_allow_tf32(&self, allow: bool) {
+        self.allow_tf32.store(allow, Ordering::Relaxed);
+    }
+
+    /// Returns whether TF32 Tensor Core acceleration is currently enabled on this context.
+    #[inline]
+    pub fn allow_tf32(&self) -> bool {
+        self.exec_ctx().allow_tf32()
     }
 
     /// Returns the active [`FiniteGuardPolicy`] for this compute context.

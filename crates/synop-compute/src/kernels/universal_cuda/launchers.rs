@@ -422,44 +422,58 @@ pub fn cuda_conv2d_fwd_f32(
             .blas_epilogue_service()
             .expect("StreamingIm2colBlas requires BlasEpilogueService");
         let k_rows = c_in * kh * kw;
-        let col_1 = DenseTensor::allocate(
+        let col_batch_elems = k_rows * hw_out;
+        let col_batch_bytes = (col_batch_elems * 4).max(1);
+        // Cap im2col scratch to <= 16 MiB (L2-cache resident) while batching multiple N via W broadcast!
+        let max_chunk = (16 * 1024 * 1024 / col_batch_bytes).clamp(1, n_batch);
+        let col_buf = DenseTensor::allocate(
             ctx,
-            &[k_rows as i64, hw_out as i64],
+            &[max_chunk as i64, k_rows as i64, hw_out as i64],
             synop_dtype::ScalarDType::F32,
         )?;
-        let k_im2col = compile_u_fn(ctx, "synop_u_im2col_1batch_f32")?;
-        let sc_im2col = [
-            c_in as u64,
-            h_in as u64,
-            w_in as u64,
-            kh as u64,
-            kw as u64,
-            h_out as u64,
-            w_out as u64,
-            stride[0] as u64,
-            stride[1] as u64,
-            padding[0] as u64,
-            padding[1] as u64,
-            dilation[0] as u64,
-            dilation[1] as u64,
-        ];
-        let grid_im2col = (k_rows * hw_out).div_ceil(256) as u32;
+        let k_im2col = compile_u_fn(ctx, "synop_u_im2col_batched_f32")?;
         let x_batch_bytes = c_in * h_in * w_in * 4;
-        let out_batch_bytes = c_out * hw_out * 4;
+        let out_batch_elems = c_out * hw_out;
+        let out_batch_bytes = out_batch_elems * 4;
+        let allow_tf32 = ctx.exec_ctx().allow_tf32();
 
-        for ni in 0..n_batch {
+        let mut ni = 0usize;
+        while ni < n_batch {
+            let chunk = (n_batch - ni).min(max_chunk);
             let x_view = synop_hal::SubBufferView::from_buffer(
                 x.buffer(),
                 ni * x_batch_bytes,
-                x_batch_bytes,
+                chunk * x_batch_bytes,
+            )?;
+            let col_view = synop_hal::SubBufferView::from_buffer(
+                col_buf.buffer(),
+                0,
+                chunk * col_batch_elems * 4,
             )?;
             let out_view = synop_hal::SubBufferView::from_buffer(
                 out.buffer(),
                 ni * out_batch_bytes,
-                out_batch_bytes,
+                chunk * out_batch_bytes,
             )?;
 
-            let bufs_im2col: [&dyn DeviceBuffer; 2] = [&x_view, col_1.buffer()];
+            let sc_im2col = [
+                chunk as u64,
+                c_in as u64,
+                h_in as u64,
+                w_in as u64,
+                kh as u64,
+                kw as u64,
+                h_out as u64,
+                w_out as u64,
+                stride[0] as u64,
+                stride[1] as u64,
+                padding[0] as u64,
+                padding[1] as u64,
+                dilation[0] as u64,
+                dilation[1] as u64,
+            ];
+            let grid_im2col = (chunk * col_batch_elems).div_ceil(256) as u32;
+            let bufs_im2col: [&dyn DeviceBuffer; 2] = [&x_view, &col_view];
             let args_im2col =
                 KernelArgs::new(LaunchGrid::new_1d(grid_im2col, 256), &bufs_im2col, &sc_im2col);
             ctx.device().launch(
@@ -469,8 +483,10 @@ pub fn cuda_conv2d_fwd_f32(
                 &ctx.exec_ctx(),
             )?;
 
-            blas.gemm_row_major_epilogue(
+            // Batched direct-to-NCHW GEMM with W broadcast (stride_a = 0)!
+            blas.gemm_strided_batched(
                 ctx.stream().as_ref(),
+                chunk,
                 c_out,
                 hw_out,
                 k_rows,
@@ -479,15 +495,18 @@ pub fn cuda_conv2d_fwd_f32(
                 synop_dtype::ScalarDType::F32,
                 false,
                 false,
-                false,
+                allow_tf32,
                 1.0,
                 w.buffer(),
-                col_1.buffer(),
+                0,
+                &col_view,
+                col_batch_elems,
                 0.0,
                 &out_view,
-                synop_hal::GemmEpilogue::Default,
-                None,
+                out_batch_elems,
             )?;
+
+            ni += chunk;
         }
 
         if let Some(b) = bias {

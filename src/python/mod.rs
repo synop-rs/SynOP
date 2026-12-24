@@ -48,14 +48,17 @@ pub(crate) fn cpu_ctx() -> PyResult<Arc<ComputeContext>> {
     Ok(Arc::clone(CTX.get_or_init(|| created)))
 }
 
+static GLOBAL_ALLOW_TF32: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static DEV_CTXS: OnceLock<
+    std::sync::Mutex<std::collections::BTreeMap<(u32, u32), Arc<ComputeContext>>>,
+> = OnceLock::new();
+
 pub(crate) fn device_ctx(handle: synop_opschema::DeviceHandle) -> PyResult<Arc<ComputeContext>> {
-    use std::collections::BTreeMap;
-    use std::sync::Mutex;
     if handle.kind == synop_opschema::DeviceKind::CPU && handle.id.0 == 0 {
         return cpu_ctx();
     }
-    static DEV_CTXS: OnceLock<Mutex<BTreeMap<(u32, u32), Arc<ComputeContext>>>> = OnceLock::new();
-    let cache = DEV_CTXS.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let cache = DEV_CTXS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()));
     let key = (handle.kind.0, handle.id.0);
     let mut guard = cache
         .lock()
@@ -66,6 +69,7 @@ pub(crate) fn device_ctx(handle: synop_opschema::DeviceHandle) -> PyResult<Arc<C
     let created = ComputeContext::open(handle).map_err(|e| {
         PyRuntimeError::new_err(format!("ComputeContext::open({handle:?}) failed: {e:?}"))
     })?;
+    created.set_allow_tf32(GLOBAL_ALLOW_TF32.load(std::sync::atomic::Ordering::Relaxed));
     guard.insert(key, Arc::clone(&created));
     Ok(created)
 }
@@ -764,6 +768,27 @@ fn core_op_count() -> usize {
     CoreOpTableView::pin_core_op_table().len()
 }
 
+/// Enables or disables TF32 Tensor Core acceleration globally across all cached/future device contexts.
+#[pyfunction]
+fn set_allow_tf32(allow: bool) -> PyResult<()> {
+    GLOBAL_ALLOW_TF32.store(allow, std::sync::atomic::Ordering::Relaxed);
+    if let Some(cache) = DEV_CTXS.get() {
+        let guard = cache
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("device context cache mutex poisoned"))?;
+        for ctx in guard.values() {
+            ctx.set_allow_tf32(allow);
+        }
+    }
+    Ok(())
+}
+
+/// Returns whether TF32 Tensor Core acceleration is currently enabled globally.
+#[pyfunction]
+fn get_allow_tf32() -> bool {
+    GLOBAL_ALLOW_TF32.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Native PyO3 extension module loaded as `synop._core`.
 #[pymodule]
 fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -774,6 +799,8 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(target_backends, m)?)?;
     m.add_function(wrap_pyfunction!(abi_version, m)?)?;
     m.add_function(wrap_pyfunction!(core_op_count, m)?)?;
+    m.add_function(wrap_pyfunction!(set_allow_tf32, m)?)?;
+    m.add_function(wrap_pyfunction!(get_allow_tf32, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

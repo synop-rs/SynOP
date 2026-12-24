@@ -234,10 +234,10 @@ pub fn cuda_flash_sdpa_f32_strided(
         let s_kv = valid_kv_len;
         let total_heads = b * h_q;
         let gqa = h_q / h_kv;
-        // Cap scratch score buffer to <= 64 MiB while batching multiple heads per cuBLASLt call!
+        // Cap scratch score buffer to <= 16 MiB (L2-cache resident) while batching heads per cuBLASLt call!
         let head_score_bytes = (s_q * s_kv * 4).max(1);
         let max_chunk = if gqa == 1 {
-            (64 * 1024 * 1024 / head_score_bytes).clamp(1, total_heads)
+            (16 * 1024 * 1024 / head_score_bytes).clamp(1, total_heads)
         } else {
             1
         };
@@ -300,7 +300,7 @@ pub fn cuda_flash_sdpa_f32_strided(
                 ScalarDType::F32,
                 false,
                 true,
-                false,
+                ctx.exec_ctx().allow_tf32(),
                 scale,
                 &q_view,
                 q_head_elems,
@@ -346,7 +346,7 @@ pub fn cuda_flash_sdpa_f32_strided(
                 ScalarDType::F32,
                 false,
                 false,
-                false,
+                ctx.exec_ctx().allow_tf32(),
                 1.0,
                 &s_view,
                 score_head_elems,
@@ -478,7 +478,7 @@ pub fn cuda_matmul_general(
                 out.dtype(),
                 transpose_a,
                 transpose_b,
-                false,
+                ctx.exec_ctx().allow_tf32(),
                 1.0,
                 a.buffer(),
                 b.buffer(),
@@ -515,7 +515,7 @@ pub fn cuda_matmul_general(
                 out.dtype(),
                 transpose_a,
                 transpose_b,
-                false,
+                ctx.exec_ctx().allow_tf32(),
                 1.0,
                 a.buffer(),
                 stride_a,
