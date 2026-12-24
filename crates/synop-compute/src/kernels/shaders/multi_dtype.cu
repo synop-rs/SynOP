@@ -506,4 +506,42 @@ __global__ void synop_dt_scale_cols_f32(
     }
 }
 
+// Fast 16B-vectorized contiguous integer & F64 add kernels (zero meta H2D copy / sync!)
+__global__ void synop_dt_add_i32_vec4(const int4* __restrict__ a, const int4* __restrict__ b, int4* __restrict__ out, unsigned long long n4) {
+    unsigned long long i = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (i < n4) {
+        int4 av = a[i], bv = b[i];
+        out[i] = make_int4(av.x + bv.x, av.y + bv.y, av.z + bv.z, av.w + bv.w);
+    }
+}
+
+__global__ void synop_dt_add_i64_vec2(const longlong2* __restrict__ a, const longlong2* __restrict__ b, longlong2* __restrict__ out, unsigned long long n2) {
+    unsigned long long i = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (i < n2) {
+        longlong2 av = a[i], bv = b[i];
+        out[i] = make_longlong2(av.x + bv.x, av.y + bv.y);
+    }
+}
+
+__global__ void synop_dt_add_u8_vec16(const uint4* __restrict__ a, const uint4* __restrict__ b, uint4* __restrict__ out, unsigned long long n16) {
+    unsigned long long i = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (i < n16) {
+        uint4 av = a[i], bv = b[i];
+        out[i] = make_uint4(
+            __vadd4(av.x, bv.x),
+            __vadd4(av.y, bv.y),
+            __vadd4(av.z, bv.z),
+            __vadd4(av.w, bv.w)
+        );
+    }
+}
+
+__global__ void synop_dt_add_f64_vec2(const double2* __restrict__ a, const double2* __restrict__ b, double2* __restrict__ out, unsigned long long n2) {
+    unsigned long long i = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (i < n2) {
+        double2 av = a[i], bv = b[i];
+        out[i] = make_double2(av.x + bv.x, av.y + bv.y);
+    }
+}
+
 } // extern "C"

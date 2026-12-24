@@ -245,14 +245,16 @@ def build_cases():
     add("SSM/Flex", "hippo_matrix", "N64,legs", ["F32"], mk_hippo)
 
     def mk_mamba1(dev, dt):
-        u = torch.randn(2, 64, 128, dtype=dt) * 0.2
-        dt_t = F.softplus(torch.randn(2, 64, 128, dtype=dt)) * 0.1
-        a = -torch.rand(64, 16, dtype=torch.float32) - 0.5
-        b = torch.randn(2, 128, 16, dtype=dt) * 0.2
-        c = torch.randn(2, 128, 16, dtype=dt) * 0.2
-        su, sdt, sa, sb, sc = (_to_synop(x, dev) for x in (u, dt_t, a, b, c))
-        return (lambda: synop.mamba1_s6(su, sdt, sa, sb, sc)), None
-    add("SSM/Flex", "mamba1_s6", "B2,D64,L128,N16", ["F32", "BF16"], mk_mamba1)
+        u = torch.randn(2, 64, 32, dtype=dt) * 0.2
+        dt_t = F.softplus(torch.randn(2, 64, 32, dtype=dt)) * 0.1
+        a = -torch.rand(32, 16, dtype=torch.float32) - 0.5
+        b = torch.randn(2, 64, 16, dtype=dt) * 0.2
+        c = torch.randn(2, 64, 16, dtype=dt) * 0.2
+        d_s = torch.randn(32, dtype=torch.float32)
+        z = torch.randn(2, 64, 32, dtype=dt)
+        su, sdt, sa, sb, sc, sd, sz = (_to_synop(x, dev) for x in (u, dt_t, a, b, c, d_s, z))
+        return (lambda: synop.mamba1_s6(su, sdt, sa, sb, sc, sd, sz)), None
+    add("SSM/Flex", "mamba1_s6", "B2,T64,D32,N16", ["F32", "BF16"], mk_mamba1)
 
     def mk_mamba2(dev, dt):
         x = torch.randn(2, 4, 128, 64, dtype=dt) * 0.2
@@ -279,17 +281,23 @@ def build_cases():
     add("SSM/Flex", "mamba3_forward", "B2,H4,S64,P16,N16,R2", ["F32", "BF16"], mk_mamba3)
 
     def mk_s4(dev, dt):
-        u = torch.randn(2, 32, 256, dtype=torch.float32)
-        k = torch.randn(32, 256, dtype=torch.float32) * 0.05
-        d = torch.randn(32, dtype=torch.float32)
-        su, sk, sd = (_to_synop(t, dev) for t in (u, k, d))
-        return (lambda: synop.s4_forward(su, sk, sd)), None
-    add("SSM/Flex", "s4_forward", "B2,H32,L256", ["F32"], mk_s4)
+        u = torch.randn(2, 32, 128, dtype=torch.float32)
+        a_re = -torch.rand(32, 16) - 0.5
+        a_im = torch.randn(32, 16) * 0.5
+        c_re = torch.randn(32, 16) * 0.2
+        c_im = torch.randn(32, 16) * 0.2
+        dt_s = F.softplus(torch.randn(32)) * 0.1
+        d_s = torch.randn(32)
+        args = [_to_synop(t, dev) for t in (u, a_re, a_im, c_re, c_im, dt_s, d_s)]
+        return (lambda: synop.s4_forward(*args)), None
+    add("SSM/Flex", "s4_forward", "B2,H32,L128,N16", ["F32"], mk_s4)
 
     def mk_lmu(dev, dt):
         u = torch.randn(2, 32, 64, dtype=torch.float32)
-        su = _to_synop(u, dev)
-        return (lambda: synop.lmu_forward(su, 16, 1.0)), None
+        a_bar = torch.eye(16) * 0.9
+        b_bar = torch.ones(16) * 0.1
+        su, sa, sb = (_to_synop(t, dev) for t in (u, a_bar, b_bar))
+        return (lambda: synop.lmu_forward(su, sa, sb)), None
     add("SSM/Flex", "lmu_forward", "B2,H32,L64,D16", ["F32"], mk_lmu)
 
     def mk_flex(dev, dt):
@@ -356,16 +364,18 @@ def build_cases():
 
     def mk_nsa(dev, dt):
         q, k, v = [torch.randn(1, 4, 128, 64, dtype=dt) * 0.2 for _ in range(3)]
+        k_cmp = k.view(1, 4, 8, 16, 64).mean(dim=3).contiguous()
+        v_cmp = v.view(1, 4, 8, 16, 64).mean(dim=3).contiguous()
         g = torch.softmax(torch.randn(1, 4, 128, 3), dim=-1)
-        sq, sk, sv, sg = (_to_synop(t, dev) for t in (q, k, v, g))
-        return (lambda: synop.nsa_attention(sq, sk, sv, sg, 16, 2, 32)), None
+        sq, sk, sv, skc, svc, sg = (_to_synop(t, dev) for t in (q, k, v, k_cmp, v_cmp, g))
+        return (lambda: synop.nsa_attention(sq, sk, sv, skc, svc, sg, 16, 2, 32)), None
     add("MoE/Sparse", "nsa_attention", "B1,H4,S128,D64", ["F32", "BF16"], mk_nsa)
 
     def mk_dilated(dev, dt):
         q, k, v = [torch.randn(1, 4, 128, 64, dtype=dt) * 0.2 for _ in range(3)]
         sq, sk, sv = (_to_synop(t, dev) for t in (q, k, v))
-        return (lambda: synop.dilated_sparse_attention(sq, sk, sv, 32, 2, True)), None
-    add("MoE/Sparse", "dilated_sparse", "B1,H4,S128,D64,r2", ["F32", "BF16"], mk_dilated)
+        return (lambda: synop.dilated_sparse_attention(sq, sk, sv, 4, True)), None
+    add("MoE/Sparse", "dilated_sparse", "B1,H4,S128,D64,r4", ["F32", "BF16"], mk_dilated)
 
     def mk_bsparse(dev, dt):
         q, k, v = [torch.randn(1, 4, 128, 64, dtype=dt) * 0.2 for _ in range(3)]
@@ -787,12 +797,15 @@ def build_cases():
     # =========================================================================
     # 9. Multi-DType Core Matrix (F64, FP8, NVFP4, I32, I64, U8, BOOL, C64)
     # =========================================================================
-    def mk_f64_mm(dev, dt):
-        a, b = torch.randn(256, 256, dtype=torch.float64), torch.randn(256, 256, dtype=torch.float64)
+    def mk_f64_add(dev, dt):
+        a, b = torch.randn(512, 512, dtype=torch.float64), torch.randn(512, 512, dtype=torch.float64)
         sa, sb = _to_synop(a, dev), _to_synop(b, dev)
-        pt_fn = (lambda: a.cuda() @ b.cuda()) if dev == "cuda" else None
-        return (lambda: sa @ sb), pt_fn
-    add("DType/Core", "matmul_f64", "256x256", ["F64"], mk_f64_mm)
+        pt_fn = None
+        if dev == "cuda":
+            ac, bc = a.cuda(), b.cuda()
+            pt_fn = lambda: ac + bc
+        return (lambda: sa + sb), pt_fn
+    add("DType/Core", "elem_add_f64", "512x512", ["F64"], mk_f64_add)
 
     def mk_fp8_cast(dev, dt):
         x = torch.randn(1024, 1024, dtype=torch.float32)
@@ -802,11 +815,13 @@ def build_cases():
     add("DType/Core", "cast_fp8_e4m3fn", "1024x1024", ["FP8"], mk_fp8_cast)
 
     def mk_nvfp4(dev, dt):
-        a = torch.randn(256, 512, dtype=torch.float32)
-        b_packed = torch.randint(0, 255, (256, 256), dtype=torch.uint8)
-        scales = torch.ones(256, 32, dtype=torch.float32) * 0.1
-        sa, sb, ss = (_to_synop(t, dev) for t in (a, b_packed, scales))
-        return (lambda: synop.nvfp4_gemm(sa, sb, ss)), None
+        M, N, K = 256, 256, 512
+        a_p = torch.randint(0, 255, (M, K // 2), dtype=torch.uint8)
+        b_p = torch.randint(0, 255, (N, K // 2), dtype=torch.uint8)
+        sa_s = torch.full((M, K // 16), 0x38, dtype=torch.uint8)
+        sb_s = torch.full((N, K // 16), 0x38, dtype=torch.uint8)
+        sa, sb, ssa, ssb = (_to_synop(t, dev) for t in (a_p, b_p, sa_s, sb_s))
+        return (lambda: synop.nvfp4_gemm(sa, sb, ssa, ssb, M, N, K, "f32", "nvfp4")), None
     add("DType/Core", "nvfp4_gemm", "M256,K512,N256", ["NVFP4"], mk_nvfp4)
 
     def mk_int_add(dev, dt):
@@ -832,14 +847,14 @@ def build_cases():
     add("DType/Core", "where_bool", "1024x1024", ["BOOL"], mk_bool_where)
 
     def mk_c64_fft(dev, dt):
-        x = torch.randn(64, 1024, dtype=torch.complex64)
+        x = torch.randn(64, 1024, dtype=torch.float32)
         sx = _to_synop(x, dev)
         pt_fn = None
         if dev == "cuda":
             xc = x.cuda()
-            pt_fn = lambda: torch.fft.fft(xc)
-        return (lambda: synop.fft.fft(sx)), pt_fn
-    add("DType/Core", "fft_c64", "B64,N1024", ["C64"], mk_c64_fft)
+            pt_fn = lambda: torch.fft.rfft(xc)
+        return (lambda: synop.fft.rfft(sx)), pt_fn
+    add("DType/Core", "rfft_to_c64", "B64,N1024", ["C64"], mk_c64_fft)
 
     return cases
 

@@ -95,6 +95,27 @@ pub fn cuda_binary_broadcast_typed(
     let out = DenseTensor::allocate(ctx, &plan.out_dims, a.dtype())?;
     let n = out.numel();
     if n > 0 {
+        let same_shape = a.rank() == b.rank() && a.dims()[..a.rank()] == b.dims()[..b.rank()];
+        if same_shape && matches!(op, BinaryBroadcastOp::Add) {
+            let fast = match a.dtype() {
+                ScalarDType::I32 if n % 4 == 0 => Some(("synop_dt_add_i32_vec4", n / 4)),
+                ScalarDType::I64 if n % 2 == 0 => Some(("synop_dt_add_i64_vec2", n / 2)),
+                ScalarDType::U8 if n % 16 == 0 => Some(("synop_dt_add_u8_vec16", n / 16)),
+                ScalarDType::F64 if n % 2 == 0 => Some(("synop_dt_add_f64_vec2", n / 2)),
+                _ => None,
+            };
+            if let Some((entry, nv)) = fast {
+                let k = compile_dt_fn(ctx, entry)?;
+                let bufs: [&dyn DeviceBuffer; 3] = [a.buffer(), b.buffer(), out.buffer()];
+                ctx.device().launch(
+                    ctx.stream().as_ref(),
+                    k.as_ref(),
+                    &KernelArgs::new(LaunchGrid::new_1d(nv.div_ceil(256) as u32, 256), &bufs, &[nv as u64]),
+                    &ctx.exec_ctx(),
+                )?;
+                return Ok(Some(out));
+            }
+        }
         let mut meta = [0u64; 24];
         for d in 0..plan.rank {
             meta[d] = plan.out_shape[d] as u64;

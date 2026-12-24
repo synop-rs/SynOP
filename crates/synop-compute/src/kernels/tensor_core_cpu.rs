@@ -343,10 +343,17 @@ pub fn cpu_where_select_f32(
     y: &DenseTensor,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let ms = mask.as_host_f32()?;
     let xs = x.as_host_f32()?;
     let ys = y.as_host_f32()?;
     let os = out.as_host_f32_mut()?;
+    if matches!(mask.dtype(), synop_dtype::ScalarDType::Bool | synop_dtype::ScalarDType::U8) {
+        let mb = mask.as_host_bytes()?;
+        for i in 0..os.len() {
+            os[i] = if mb[i] != 0 { xs[i] } else { ys[i] };
+        }
+        return Ok(());
+    }
+    let ms = mask.as_host_f32()?;
     for i in 0..os.len() {
         os[i] = if ms[i] != 0.0 { xs[i] } else { ys[i] };
     }
