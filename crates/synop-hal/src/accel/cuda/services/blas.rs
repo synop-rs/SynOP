@@ -38,6 +38,8 @@ const CUBLASLT_MATMUL_DESC_FAST_ACCUM: c_int = 25;
 const CUBLASLT_MATMUL_DESC_A_SCALE_MODE: c_int = 31;
 const CUBLASLT_MATMUL_DESC_B_SCALE_MODE: c_int = 32;
 const CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES: c_int = 1;
+const CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT: c_int = 4;
+const CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET: c_int = 5;
 
 /// Epilogue fusion mode for `cuBLASLt` GEMM (`D = act(alpha * op(A) * op(B) + bias)` in 1 kernel!).
 #[repr(u32)]
@@ -94,6 +96,8 @@ type CublasLtMatmulDescSetAttributeFn =
 type CublasLtMatrixLayoutCreateFn =
     unsafe extern "C" fn(*mut usize, c_int, u64, u64, i64) -> c_int;
 type CublasLtMatrixLayoutDestroyFn = unsafe extern "C" fn(usize) -> c_int;
+type CublasLtMatrixLayoutSetAttributeFn =
+    unsafe extern "C" fn(usize, c_int, *const c_void, usize) -> c_int;
 type CublasLtMatmulPreferenceCreateFn = unsafe extern "C" fn(*mut usize) -> c_int;
 type CublasLtMatmulPreferenceDestroyFn = unsafe extern "C" fn(usize) -> c_int;
 type CublasLtMatmulPreferenceSetAttributeFn =
@@ -142,6 +146,7 @@ pub struct CublasLtApiVTable {
     matmul_desc_set_attr: CublasLtMatmulDescSetAttributeFn,
     matrix_layout_create: CublasLtMatrixLayoutCreateFn,
     matrix_layout_destroy: CublasLtMatrixLayoutDestroyFn,
+    matrix_layout_set_attr: CublasLtMatrixLayoutSetAttributeFn,
     pref_create: CublasLtMatmulPreferenceCreateFn,
     pref_destroy: CublasLtMatmulPreferenceDestroyFn,
     pref_set_attr: CublasLtMatmulPreferenceSetAttributeFn,
@@ -216,6 +221,9 @@ impl CublasLtApiVTable {
                     .map_err(CudaError::DriverNotFound)?,
                 matrix_layout_destroy: r
                     .resolve_fn(c"cublasLtMatrixLayoutDestroy")
+                    .map_err(CudaError::DriverNotFound)?,
+                matrix_layout_set_attr: r
+                    .resolve_fn(c"cublasLtMatrixLayoutSetAttribute")
                     .map_err(CudaError::DriverNotFound)?,
                 pref_create: r
                     .resolve_fn(c"cublasLtMatmulPreferenceCreate")
@@ -591,6 +599,66 @@ impl CudaBlasService {
         epilogue: CublasLtEpilogue,
         bias_dev: Option<&dyn DeviceBuffer>,
     ) -> HalResult<()> {
+        self.gemm_row_major_batched_ex(
+            stream,
+            1,
+            0,
+            0,
+            0,
+            m,
+            n,
+            k,
+            ta,
+            tb,
+            td,
+            a_row_major_transposed,
+            b_row_major_transposed,
+            use_fast_tf32,
+            fast_accum,
+            alpha,
+            a,
+            b,
+            beta,
+            d,
+            a_scale_dev,
+            b_scale_dev,
+            a_scale_mode,
+            b_scale_mode,
+            epilogue,
+            bias_dev,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn gemm_row_major_batched_ex(
+        &self,
+        stream: &dyn ExecutionStream,
+        batch_count: i32,
+        stride_a_elems: i64,
+        stride_b_elems: i64,
+        stride_d_elems: i64,
+        m: usize,
+        n: usize,
+        k: usize,
+        ta: c_int,
+        tb: c_int,
+        td: c_int,
+        a_row_major_transposed: bool,
+        b_row_major_transposed: bool,
+        use_fast_tf32: bool,
+        fast_accum: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        b: &dyn DeviceBuffer,
+        beta: f32,
+        d: &dyn DeviceBuffer,
+        a_scale_dev: Option<&dyn DeviceBuffer>,
+        b_scale_dev: Option<&dyn DeviceBuffer>,
+        a_scale_mode: CublasLtScaleMode,
+        b_scale_mode: CublasLtScaleMode,
+        epilogue: CublasLtEpilogue,
+        bias_dev: Option<&dyn DeviceBuffer>,
+    ) -> HalResult<()> {
         self.primary_ctx
             .bind_current()
             .map_err(|e| e.into_hal(self.device))?;
@@ -766,10 +834,39 @@ impl CudaBlasService {
                     "MatrixLayoutCreate(D)",
                 )?;
 
+                if batch_count > 1 {
+                    // Remember: cuBLASLt A-operand = B_col (stride_b), B-operand = A_col (stride_a), D = D_col (stride_d).
+                    for (lay, stride_val) in [
+                        (lay_a, stride_b_elems),
+                        (lay_b, stride_a_elems),
+                        (lay_d, stride_d_elems),
+                    ] {
+                        self.lt_vtable.check_status(
+                            (self.lt_vtable.matrix_layout_set_attr)(
+                                lay,
+                                CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT,
+                                (&batch_count as *const i32) as *const c_void,
+                                core::mem::size_of::<i32>(),
+                            ),
+                            "MatrixLayoutSetAttr(BATCH_COUNT)",
+                        )?;
+                        self.lt_vtable.check_status(
+                            (self.lt_vtable.matrix_layout_set_attr)(
+                                lay,
+                                CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET,
+                                (&stride_val as *const i64) as *const c_void,
+                                core::mem::size_of::<i64>(),
+                            ),
+                            "MatrixLayoutSetAttr(STRIDED_BATCH_OFFSET)",
+                        )?;
+                    }
+                }
+
                 // Lookup cached heuristic algorithm key.
                 let key = ((m as u64) << 42)
                     ^ ((n as u64) << 21)
                     ^ (k as u64)
+                    ^ ((batch_count as u64).wrapping_mul(0x517c_c1b7_2722_0a95))
                     ^ ((ta as u64) << 56)
                     ^ ((tb as u64) << 51)
                     ^ ((td as u64) << 46)
@@ -933,6 +1030,62 @@ impl crate::core::BlasEpilogueService for CudaBlasService {
             c,
             cu_epi,
             bias,
+        )
+    }
+
+    fn gemm_strided_batched(
+        &self,
+        stream: &dyn ExecutionStream,
+        batch_count: usize,
+        m: usize,
+        n: usize,
+        k: usize,
+        a_dtype: ScalarDType,
+        b_dtype: ScalarDType,
+        c_dtype: ScalarDType,
+        transpose_a: bool,
+        transpose_b: bool,
+        allow_tf32: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        stride_a_elems: usize,
+        b: &dyn DeviceBuffer,
+        stride_b_elems: usize,
+        beta: f32,
+        c: &dyn DeviceBuffer,
+        stride_c_elems: usize,
+    ) -> HalResult<()> {
+        let ta = scalar_dtype_to_cuda_data_type(a_dtype)?;
+        let tb = scalar_dtype_to_cuda_data_type(b_dtype)?;
+        let td = scalar_dtype_to_cuda_data_type(c_dtype)?;
+        let use_fast_tf32 = allow_tf32 && ta == CUDA_R_32F && tb == CUDA_R_32F && td == CUDA_R_32F;
+        self.gemm_row_major_batched_ex(
+            stream,
+            batch_count as i32,
+            stride_a_elems as i64,
+            stride_b_elems as i64,
+            stride_c_elems as i64,
+            m,
+            n,
+            k,
+            ta,
+            tb,
+            td,
+            transpose_a,
+            transpose_b,
+            use_fast_tf32,
+            false,
+            alpha,
+            a,
+            b,
+            beta,
+            c,
+            None,
+            None,
+            CublasLtScaleMode::Scalar32F,
+            CublasLtScaleMode::Scalar32F,
+            CublasLtEpilogue::Default,
+            None,
         )
     }
 }

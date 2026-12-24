@@ -610,6 +610,65 @@ pub trait BlasEpilogueService: Send + Sync {
         epilogue: GemmEpilogue,
         bias: Option<&dyn DeviceBuffer>,
     ) -> HalResult<()>;
+
+    /// Strided batched row-major GEMM (`batch_count` independent GEMMs in a single hardware call).
+    /// `stride_a`, `stride_b`, `stride_c` are element strides between consecutive matrices (`0` broadcasts).
+    /// Backends that do not override this fall back cleanly to `SubBufferView` iteration.
+    #[allow(clippy::too_many_arguments)]
+    fn gemm_strided_batched(
+        &self,
+        stream: &dyn ExecutionStream,
+        batch_count: usize,
+        m: usize,
+        n: usize,
+        k: usize,
+        a_dtype: synop_dtype::ScalarDType,
+        b_dtype: synop_dtype::ScalarDType,
+        c_dtype: synop_dtype::ScalarDType,
+        transpose_a: bool,
+        transpose_b: bool,
+        allow_tf32: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        stride_a_elems: usize,
+        b: &dyn DeviceBuffer,
+        stride_b_elems: usize,
+        beta: f32,
+        c: &dyn DeviceBuffer,
+        stride_c_elems: usize,
+    ) -> HalResult<()> {
+        let a_es = a_dtype.byte_size();
+        let b_es = b_dtype.byte_size();
+        let c_es = c_dtype.byte_size();
+        let a_mat_bytes = m * k * a_es;
+        let b_mat_bytes = k * n * b_es;
+        let c_mat_bytes = m * n * c_es;
+        for bi in 0..batch_count {
+            let av = SubBufferView::from_buffer(a, bi * stride_a_elems * a_es, a_mat_bytes)?;
+            let bv = SubBufferView::from_buffer(b, bi * stride_b_elems * b_es, b_mat_bytes)?;
+            let cv = SubBufferView::from_buffer(c, bi * stride_c_elems * c_es, c_mat_bytes)?;
+            self.gemm_row_major_epilogue(
+                stream,
+                m,
+                n,
+                k,
+                a_dtype,
+                b_dtype,
+                c_dtype,
+                transpose_a,
+                transpose_b,
+                allow_tf32,
+                alpha,
+                &av,
+                &bv,
+                beta,
+                &cv,
+                GemmEpilogue::Default,
+                None,
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// Device-agnostic handle to a captured single-launch execution graph (CUDA Graph, HIP Graph, Metal CB, etc.).

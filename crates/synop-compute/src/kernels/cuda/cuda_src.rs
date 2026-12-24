@@ -255,8 +255,8 @@ __global__ void synop_flash_sdpa_f32(
     }
 }
 
-// 3c. In-place row-wise Causal-Masked Softmax + LSE for BLAS-backed SDPA scores S[s_q, s_kv].
-//     1 block (256 threads) per query row `qi`; writes probabilities in-place into S and ln-LSE into LSE_head.
+// 3c. In-place row-wise Causal-Masked Softmax + LSE for Batched BLAS SDPA scores S[batch_h, s_q, s_kv].
+//     1 block (256 threads) per (head_in_chunk, qi) row; writes probabilities in-place into S and ln-LSE into LSE.
 __global__ void synop_sdpa_masked_softmax_f32(
     float* __restrict__ S,
     float* __restrict__ LSE,
@@ -265,17 +265,19 @@ __global__ void synop_sdpa_masked_softmax_f32(
     unsigned long long causal_offset,
     unsigned long long is_causal,
     unsigned long long has_lse,
-    unsigned long long lse_row_offset
+    unsigned long long lse_row_offset,
+    unsigned long long batch_h
 ) {
-    unsigned long long qi = (unsigned long long)blockIdx.x;
-    if (qi >= s_q) return;
+    unsigned long long global_row = (unsigned long long)blockIdx.x;
+    if (global_row >= batch_h * s_q) return;
+    unsigned long long qi = global_row % s_q;
     int tid = threadIdx.x;
     int warp_id = tid >> 5;
     int lane = tid & 31;
 
     __shared__ float smem[8];
 
-    float* row = S + qi * s_kv;
+    float* row = S + global_row * s_kv;
     unsigned long long valid_cols = is_causal
         ? ((qi + 1ULL + causal_offset < s_kv) ? (qi + 1ULL + causal_offset) : s_kv)
         : s_kv;
@@ -324,7 +326,7 @@ __global__ void synop_sdpa_masked_softmax_f32(
             row[j] = (j < valid_cols) ? (vals[c++] * inv_sum) : 0.0f;
         }
         if (has_lse && tid == 0) {
-            LSE[lse_row_offset + qi] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
+            LSE[lse_row_offset + global_row] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
         }
         return;
     }
@@ -374,7 +376,7 @@ __global__ void synop_sdpa_masked_softmax_f32(
         row[j] *= inv_sum;
     }
     if (has_lse && tid == 0) {
-        LSE[lse_row_offset + qi] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
+        LSE[lse_row_offset + global_row] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
     }
 }
 
