@@ -739,4 +739,37 @@ __global__ void synop_tc_index_select_bwd(
     atomicAdd(&dx[(o * x_dim + dst_d) * inner + i], dy[idx]);
 }
 
+// Fast 16B-vectorized Bool/U8-mask where_select for F32 (4 elements/thread)
+__global__ void synop_tc_where_bool_f32_vec4(
+    const uchar4* __restrict__ mask,
+    const float4* __restrict__ x,
+    const float4* __restrict__ y,
+    float4* __restrict__ out,
+    unsigned long long n4
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (i < n4) {
+        uchar4 m = mask[i];
+        float4 xv = x[i];
+        float4 yv = y[i];
+        out[i] = make_float4(
+            m.x ? xv.x : yv.x,
+            m.y ? xv.y : yv.y,
+            m.z ? xv.z : yv.z,
+            m.w ? xv.w : yv.w
+        );
+    }
+}
+
+__global__ void synop_tc_where_bool_f32_scalar(
+    const unsigned char* __restrict__ mask,
+    const float* __restrict__ x,
+    const float* __restrict__ y,
+    float* __restrict__ out,
+    unsigned long long n
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (i < n) out[i] = mask[i] ? x[i] : y[i];
+}
+
 } // extern "C"

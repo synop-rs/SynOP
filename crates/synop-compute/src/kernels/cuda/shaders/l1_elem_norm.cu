@@ -293,7 +293,7 @@ __global__ void synop_sdpa_masked_softmax_f32(
 
         float local_sum = 0.0f;
         for (int c = 0; c < count; c++) {
-            float e = expf(vals[c] - row_max);
+            float e = __expf(vals[c] - row_max);
             vals[c] = e;
             local_sum += e;
         }
@@ -471,7 +471,7 @@ __global__ void synop_sdpa_masked_softmax_f32_to_bf16(
 
         float local_sum = 0.0f;
         for (int c = 0; c < count; c++) {
-            float e = expf(vals[c] - row_max);
+            float e = __expf(vals[c] - row_max);
             vals[c] = e;
             local_sum += e;
         }

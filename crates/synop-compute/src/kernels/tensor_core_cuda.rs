@@ -167,12 +167,34 @@ pub fn cuda_where_select_f32(
     y: &DenseTensor,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let k = compile_tc_fn(ctx, "synop_tc_where_fwd")?;
+    let n = out.numel();
     let bufs: [&dyn DeviceBuffer; 4] = [mask.buffer(), x.buffer(), y.buffer(), out.buffer()];
+    if matches!(mask.dtype(), synop_dtype::ScalarDType::Bool | synop_dtype::ScalarDType::U8) {
+        if n % 4 == 0 {
+            let n4 = n / 4;
+            let k = compile_tc_fn(ctx, "synop_tc_where_bool_f32_vec4")?;
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k.as_ref(),
+                &KernelArgs::new(LaunchGrid::new_1d(n4.div_ceil(256) as u32, 256), &bufs, &[n4 as u64]),
+                &ctx.exec_ctx(),
+            )?;
+            return Ok(());
+        }
+        let k = compile_tc_fn(ctx, "synop_tc_where_bool_f32_scalar")?;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k.as_ref(),
+            &KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &[n as u64]),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
+    }
+    let k = compile_tc_fn(ctx, "synop_tc_where_fwd")?;
     ctx.device().launch(
         ctx.stream().as_ref(),
         k.as_ref(),
-        &KernelArgs::new(LaunchGrid::new_1d(out.numel().div_ceil(256) as u32, 256), &bufs, &[out.numel() as u64]),
+        &KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &[n as u64]),
         &ctx.exec_ctx(),
     )?;
     Ok(())

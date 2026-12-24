@@ -1965,6 +1965,62 @@ fn nvfp4_gemm(
             )));
         }
     };
+    if ctx.device_kind() == synop_opschema::DeviceKind::CPU {
+        // Clean-room CPU reference for NVFP4/MXFP4 block-scaled GEMM
+        const E2M1_LUT: [f32; 16] = [
+            0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0,
+            -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0,
+        ];
+        let decode_scale = |b: u8| -> f32 {
+            match scale_mode {
+                synop_hal::CublasLtScaleMode::Vec16Ue4m3 => {
+                    let e = ((b >> 3) & 0x0F) as i32;
+                    let mant = (b & 0x07) as f32;
+                    if e == 0 { (mant / 8.0) * 2.0f32.powi(-6) } else { (1.0 + mant / 8.0) * 2.0f32.powi(e - 7) }
+                }
+                synop_hal::CublasLtScaleMode::Vec32Ue8m0 => 2.0f32.powi((b as i32) - 127),
+                _ => 1.0,
+            }
+        };
+        let blk = match scale_mode {
+            synop_hal::CublasLtScaleMode::Vec16Ue4m3 => 16usize,
+            synop_hal::CublasLtScaleMode::Vec32Ue8m0 => 32usize,
+            _ => 16usize,
+        };
+        let ab = a_fp4.inner.to_vec::<u8>(&ctx).map_err(|e| PyRuntimeError::new_err(format!("nvfp4_gemm: {e:?}")))?;
+        let bb = b_fp4_t.inner.to_vec::<u8>(&ctx).map_err(|e| PyRuntimeError::new_err(format!("nvfp4_gemm: {e:?}")))?;
+        let sab = a_scales.inner.to_vec::<u8>(&ctx).map_err(|e| PyRuntimeError::new_err(format!("nvfp4_gemm: {e:?}")))?;
+        let sbb = b_scales.inner.to_vec::<u8>(&ctx).map_err(|e| PyRuntimeError::new_err(format!("nvfp4_gemm: {e:?}")))?;
+        let mut af = vec![0.0f32; m * k];
+        let mut bf = vec![0.0f32; n * k];
+        let k_blks = k / blk;
+        for r in 0..m {
+            for c in 0..k {
+                let byte = ab[r * (k / 2) + c / 2];
+                let nib = if c % 2 == 0 { byte & 0x0F } else { (byte >> 4) & 0x0F };
+                af[r * k + c] = E2M1_LUT[nib as usize] * decode_scale(sab[r * k_blks + c / blk]);
+            }
+        }
+        for r in 0..n {
+            for c in 0..k {
+                let byte = bb[r * (k / 2) + c / 2];
+                let nib = if c % 2 == 0 { byte & 0x0F } else { (byte >> 4) & 0x0F };
+                bf[r * k + c] = E2M1_LUT[nib as usize] * decode_scale(sbb[r * k_blks + c / blk]);
+            }
+        }
+        let at = synop_compute::DenseTensor::from_f32_slice(&ctx, &[m as i64, k as i64], &af)
+            .map_err(|e| PyRuntimeError::new_err(format!("nvfp4_gemm: {e:?}")))?;
+        let bt = synop_compute::DenseTensor::from_f32_slice(&ctx, &[n as i64, k as i64], &bf)
+            .map_err(|e| PyRuntimeError::new_err(format!("nvfp4_gemm: {e:?}")))?;
+        let out_f32 = synop_compute::ops::matmul_ex(&ctx, &at, &bt, false, true)
+            .map_err(|e| PyRuntimeError::new_err(format!("nvfp4_gemm: {e:?}")))?;
+        let out = if out_dt == ScalarDType::F32 {
+            out_f32
+        } else {
+            out_f32.cast(&ctx, out_dt).map_err(|e| PyRuntimeError::new_err(format!("nvfp4_gemm: {e:?}")))?
+        };
+        return Ok(PyTensor { inner: out });
+    }
     let out = synop_compute::kernels::dtype_cuda::cuda_nvfp4_tensorcore_gemm_raw(
         &ctx,
         &a_fp4.inner,

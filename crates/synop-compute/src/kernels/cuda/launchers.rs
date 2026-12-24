@@ -392,8 +392,8 @@ pub fn cuda_flash_sdpa_f32_strided(
         let s_kv = valid_kv_len;
         let total_heads = b * h_q;
         let block_q = 256usize;
-        // 16 MiB L2-resident scratch pool (4M floats), dynamically shared across as many heads as fit per Q-block!
-        let max_s_elems = (16 * 1024 * 1024 / 4).max(block_q * s_kv);
+        // Cap scratch pool to min(16 MiB, actual needed) so small causal shapes avoid excess allocation
+        let max_s_elems = (16 * 1024 * 1024 / 4).min(total_heads * block_q * s_kv).max(block_q * s_kv);
         let s_buf = DenseTensor::allocate(ctx, &[max_s_elems as i64], ScalarDType::F32)?;
         let p_bf16_buf = if is_bf16 {
             Some(DenseTensor::allocate(ctx, &[max_s_elems as i64], ScalarDType::BF16)?)
