@@ -86,6 +86,8 @@ __all__ = [
     "barrier",
     "SpmdDDP",
     "SpmdFSDP2",
+    "SpmdPipeline1F1B",
+    "new_subgroups_by_mesh",
     "save_sharded_checkpoint",
     "load_sharded_checkpoint",
     "DistributedDataParallel",
@@ -691,6 +693,145 @@ class SpmdFSDP2:
         )
         handle = self.pg.reduce_scatter(full_grad, out_shard, op=op, async_op=True)
         return out_shard, handle
+
+
+def new_subgroups_by_mesh(
+    mesh_shape: tuple[int, ...] | list[int],
+    *,
+    group: SpmdProcessGroup | None = None,
+) -> list[SpmdProcessGroup]:
+    """Splits an SPMD `ProcessGroup` into per-axis subgroups for N-D hybrid parallelism.
+
+    Example on 8× H100 (`world_size=8`) with `mesh_shape=(2, 4)` (`DP=2, TP=4`):
+      - `dp_pg, tp_pg = synop.dist.new_subgroups_by_mesh((2, 4))`
+      - Every rank receives its exact `dp_pg` (size 2) and `tp_pg` (size 4) via `ncclCommSplit`.
+    """
+    pg = _require_pg(group)
+    dims = [int(d) for d in mesh_shape]
+    prod = 1
+    for d in dims:
+        if d < 1:
+            raise ValueError(f"mesh_shape dims must be >= 1, got {dims}")
+        prod *= d
+    if prod != pg.world_size:
+        raise ValueError(
+            f"product of mesh_shape {dims} ({prod}) != world_size ({pg.world_size})"
+        )
+
+    # Decompose global rank into N-D coordinates (row-major)
+    rank = pg.rank
+    coords = [0] * len(dims)
+    rem = rank
+    for i in range(len(dims) - 1, -1, -1):
+        coords[i] = rem % dims[i]
+        rem //= dims[i]
+
+    subgroups: list[SpmdProcessGroup] = []
+    for axis, axis_size in enumerate(dims):
+        # Color encodes all coordinates EXCEPT `axis`
+        color = 0
+        for i, d in enumerate(dims):
+            if i == axis:
+                continue
+            color = color * d + coords[i]
+        key = coords[axis]
+        sub = pg.split(color=color, key=key, new_rank=key, new_world_size=axis_size)
+        if sub is None:
+            raise RuntimeError(f"ncclCommSplit returned None for axis {axis}")
+        subgroups.append(sub)
+    return subgroups
+
+
+class SpmdPipeline1F1B:
+    """Multi-Process / Multi-Node Pipeline Parallelism executor backed by NCCL P2P `send_recv`.
+
+    Each rank owns a single pipeline stage (`stage_idx = pg.rank`, `num_stages = pg.world_size`),
+    communicating activations forward (`rank -> rank + 1`) and gradients backward
+    (`rank -> rank - 1`) over NVLink / InfiniBand / RoCE with zero CPU round-trips.
+    """
+
+    def __init__(
+        self,
+        stage_module,
+        *,
+        group: SpmdProcessGroup | None = None,
+    ) -> None:
+        self.pg = _require_pg(group)
+        self.rank = self.pg.rank
+        self.world_size = self.pg.world_size
+        self.device = self.pg.device
+        self.stage = stage_module.to(self.device)
+
+    def forward_backward_step(
+        self,
+        microbatch_inputs: list | None,
+        microbatch_targets: list | None,
+        loss_fn,
+        *,
+        activation_shape: list[int],
+        dtype: str = "f32",
+        num_microbatches: int,
+    ) -> float:
+        import synop
+
+        is_first = self.rank == 0
+        is_last = self.rank == self.world_size - 1
+        inv_mb = 1.0 / float(num_microbatches)
+        for p in self.stage.parameters():
+            p.grad = None
+
+        accum_grads = [None for _ in self.stage.parameters()]
+        saved_inputs = []
+        total_loss = 0.0
+
+        # 1. Forward pass across microbatches via NCCL P2P
+        for mb in range(num_microbatches):
+            if is_first:
+                h_in = microbatch_inputs[mb].to(self.device)
+            else:
+                h_in = synop.Tensor.zeros(activation_shape, device=self.device, dtype=dtype)
+                self.pg.send_recv(recv_tensor=h_in, recv_peer=self.rank - 1, async_op=False)
+            saved_inputs.append(h_in)
+            if not is_last:
+                h_out = self.stage(h_in)
+                self.pg.send_recv(send_tensor=h_out, send_peer=self.rank + 1, async_op=False)
+
+        # 2. Backward pass across microbatches via NCCL P2P
+        for mb in range(num_microbatches):
+            for p in self.stage.parameters():
+                p.grad = None
+            if is_last:
+                upstream = None
+                tgt = microbatch_targets[mb].to(self.device)
+            else:
+                upstream = synop.Tensor.zeros(activation_shape, device=self.device, dtype=dtype)
+                self.pg.send_recv(recv_tensor=upstream, recv_peer=self.rank + 1, async_op=False)
+                tgt = None
+
+            in_grad, mb_loss = synop.analysis._run_stage_vjp_backward(
+                self.stage,
+                saved_inputs[mb],
+                need_input_grad=(not is_first),
+                device=self.device,
+                loss_fn=loss_fn if is_last else None,
+                target=tgt,
+                upstream_grad=upstream,
+            )
+            if is_last:
+                total_loss += mb_loss
+            if not is_first:
+                self.pg.send_recv(send_tensor=in_grad, send_peer=self.rank - 1, async_op=False)
+
+            for p_idx, p in enumerate(self.stage.parameters()):
+                if p.grad is not None:
+                    accum_grads[p_idx] = p.grad if accum_grads[p_idx] is None else (accum_grads[p_idx] + p.grad)
+                    p.grad = None
+
+        for p_idx, p in enumerate(self.stage.parameters()):
+            if accum_grads[p_idx] is not None:
+                p.grad = accum_grads[p_idx] * inv_mb
+
+        return total_loss * inv_mb if is_last else 0.0
 
 
 # ============================================================================

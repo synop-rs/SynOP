@@ -16,7 +16,7 @@ use synop_hal::{
 };
 
 use crate::nccl_sys::{
-    CudaStreamRaw, NcclApiVTable, NcclComm, NcclDataType, NcclUniqueId,
+    CudaStreamRaw, NcclApiVTable, NcclComm, NcclDataType, NcclUniqueId, NCCL_SPLIT_NOCOLOR,
 };
 use crate::spmd::{SpmdEnv, TcpStoreClient, TcpStoreServer};
 
@@ -231,6 +231,110 @@ impl NcclSpmdCommunicator {
         self.ctx.synchronize()?;
         self.ctx.device().synchronize(self.comm_stream.as_ref())?;
         Ok(())
+    }
+
+    /// Splits this SPMD communicator into disjoint subgroups for 2D/3D hybrid parallelism
+    /// (`TP × DP × PP × CP × EP`) using zero-reinit `ncclCommSplit` (NCCL 2.18+), with automatic
+    /// `TcpStore` + `ncclCommInitRank` fallback on older NCCL versions.
+    ///
+    /// Pass `color == NCCL_SPLIT_NOCOLOR (-1)` to exclude this rank from any new subgroup
+    /// (returns `Ok(None)` while still participating in the collective split).
+    pub fn split(
+        &self,
+        color: i32,
+        key: i32,
+        new_rank: usize,
+        new_world_size: usize,
+    ) -> ComputeResult<Option<Arc<Self>>> {
+        if color != NCCL_SPLIT_NOCOLOR && (new_world_size == 0 || new_rank >= new_world_size) {
+            return Err(ComputeError::InvalidArgument(
+                "NcclSpmdCommunicator::split requires 0 <= new_rank < new_world_size",
+            ));
+        }
+        self.ctx.require_cuda_device()?.bind_current_ctx()?;
+
+        if let Some(comm_split) = self.api.nccl_comm_split {
+            let mut new_comm: NcclComm = core::ptr::null_mut();
+            // SAFETY: `self.comm` is a live NCCL communicator; `ncclCommSplit` is collective across
+            // all ranks of `self.comm`.
+            let rc = unsafe {
+                (comm_split)(
+                    self.comm,
+                    color as c_int,
+                    key as c_int,
+                    &mut new_comm,
+                    core::ptr::null(),
+                )
+            };
+            self.api
+                .check_rc(rc, "ncclCommSplit(spmd)")
+                .map_err(|_| ComputeError::InvalidArgument("ncclCommSplit(spmd) failed"))?;
+            if color == NCCL_SPLIT_NOCOLOR || new_comm.is_null() {
+                return Ok(None);
+            }
+            let comm_stream = self.ctx.device().create_stream(
+                StreamPriority::High,
+                StreamLeaseKind::Dedicated,
+                None,
+            )?;
+            return Ok(Some(Arc::new(Self {
+                comm: new_comm,
+                rank: new_rank,
+                local_rank: self.local_rank,
+                world_size: new_world_size,
+                ctx: Arc::clone(&self.ctx),
+                comm_stream,
+                store: self.store.clone(),
+                barrier_seq: AtomicU64::new(0),
+                _store_server: None,
+                api: Arc::clone(&self.api),
+            })));
+        }
+
+        // Fallback for NCCL < 2.18: exchange subgroup NcclUniqueId via shared TcpStore
+        if color == NCCL_SPLIT_NOCOLOR {
+            return Ok(None);
+        }
+        let seq = self.barrier_seq.fetch_add(1, Ordering::Relaxed);
+        let sub_name = format!("split_{seq}_c{color}");
+        let root_uid = if new_rank == 0 {
+            let mut uid = NcclUniqueId::default();
+            let rc = unsafe { (self.api.nccl_get_unique_id)(&mut uid) };
+            self.api
+                .check_rc(rc, "ncclGetUniqueId(split)")
+                .map_err(|_| ComputeError::InvalidArgument("ncclGetUniqueId(split) failed"))?;
+            Some(uid)
+        } else {
+            None
+        };
+        let uid = self
+            .store
+            .exchange_nccl_unique_id(&sub_name, new_rank, root_uid)
+            .map_err(|_| ComputeError::InvalidArgument("TcpStore split NcclUniqueId failed"))?;
+        let mut new_comm: NcclComm = core::ptr::null_mut();
+        let rc = unsafe {
+            (self.api.nccl_comm_init_rank)(&mut new_comm, new_world_size as c_int, uid, new_rank as c_int)
+        };
+        self.api
+            .check_rc(rc, "ncclCommInitRank(split)")
+            .map_err(|_| ComputeError::InvalidArgument("ncclCommInitRank(split) failed"))?;
+        let comm_stream = self.ctx.device().create_stream(
+            StreamPriority::High,
+            StreamLeaseKind::Dedicated,
+            None,
+        )?;
+        Ok(Some(Arc::new(Self {
+            comm: new_comm,
+            rank: new_rank,
+            local_rank: self.local_rank,
+            world_size: new_world_size,
+            ctx: Arc::clone(&self.ctx),
+            comm_stream,
+            store: self.store.clone(),
+            barrier_seq: AtomicU64::new(0),
+            _store_server: None,
+            api: Arc::clone(&self.api),
+        })))
     }
 
     /// Global barrier across all SPMD processes (flushes local streams + TCP rendezvous barrier).

@@ -134,6 +134,23 @@ impl PySpmdProcessGroup {
         self.comm.barrier().map_err(dist_err)
     }
 
+    /// Splits this SPMD communicator into a subgroup via `ncclCommSplit` (for 2D/3D TP×DP×PP meshes).
+    /// Pass `color = NCCL_SPLIT_NOCOLOR (-1)` to opt out while participating collectively.
+    #[pyo3(signature = (color, key, new_rank, new_world_size))]
+    fn split(
+        &self,
+        color: i32,
+        key: i32,
+        new_rank: usize,
+        new_world_size: usize,
+    ) -> PyResult<Option<Self>> {
+        let sub = self
+            .comm
+            .split(color, key, new_rank, new_world_size)
+            .map_err(dist_err)?;
+        Ok(sub.map(|comm| Self { comm }))
+    }
+
     #[pyo3(signature = (tensor, op="avg", async_op=false))]
     fn all_reduce(
         &self,
