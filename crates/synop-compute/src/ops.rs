@@ -1540,3 +1540,138 @@ pub fn quantized_linear_q4_0(
     }
     Ok(out)
 }
+
+/// Unified Next-Gen Gated Delta Sequence forward (`GLA`, `GatedDeltaNet`, `KDA`, `ComplexKDA`,
+/// `SolarDelta` / FlashSDA, `Muir`). Returns `(output [B,H,T,DV], final_state [B,H,DK,DV] F32)`.
+#[allow(clippy::too_many_arguments)]
+pub fn delta_seq_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta_erase: Option<&DenseTensor>,
+    beta_write: Option<&DenseTensor>,
+    readout: Option<&DenseTensor>,
+    init_state: Option<&DenseTensor>,
+    mode: crate::kernels::seq_arch_cuda::DeltaSeqMode,
+    group_size: usize,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let qd = q.dims();
+    let vd = v.dims();
+    if q.rank() != 4 || v.rank() != 4 {
+        return Err(ComputeError::InvalidArgument("delta_seq_fwd expects 4D [B, H, T, D] tensors"));
+    }
+    let (b, h, t, dk, dv) = (qd[0], qd[1], qd[2], qd[3], vd[3]);
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && dk <= 256
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let out = DenseTensor::allocate(ctx, &[b as i64, h as i64, t as i64, dv as i64], q.dtype())?;
+        let final_state = DenseTensor::allocate(ctx, &[b as i64, h as i64, dk as i64, dv as i64], ScalarDType::F32)?;
+        crate::kernels::seq_arch_cuda::cuda_delta_seq_fwd(
+            ctx,
+            q,
+            k,
+            v,
+            alpha,
+            beta_erase,
+            beta_write,
+            readout,
+            init_state,
+            &out,
+            &final_state,
+            mode,
+            group_size,
+        )?;
+        return Ok((out, final_state));
+    }
+    crate::kernels::seq_arch_cpu::cpu_delta_seq_fwd(
+        ctx,
+        q,
+        k,
+        v,
+        alpha,
+        beta_erase,
+        beta_write,
+        readout,
+        init_state,
+        mode,
+        group_size,
+    )
+}
+
+/// Mamba-2 Structured State-Space Duality (SSD) forward.
+/// Returns `(output [B,H,T,P], final_state [B,H,N,P] F32)`.
+#[allow(clippy::too_many_arguments)]
+pub fn mamba2_ssd_fwd(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    dt_in: &DenseTensor,
+    a_vec: &DenseTensor,
+    b_in: &DenseTensor,
+    c_in: &DenseTensor,
+    d_vec: Option<&DenseTensor>,
+    init_state: Option<&DenseTensor>,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let xd = x.dims();
+    let bd = b_in.dims();
+    if x.rank() != 4 || b_in.rank() != 4 {
+        return Err(ComputeError::InvalidArgument("mamba2_ssd_fwd expects 4D X and B/C"));
+    }
+    let (b, h, t, p, n) = (xd[0], xd[1], xd[2], xd[3], bd[3]);
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && n <= 256
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let out = DenseTensor::allocate(ctx, &[b as i64, h as i64, t as i64, p as i64], x.dtype())?;
+        let final_state = DenseTensor::allocate(ctx, &[b as i64, h as i64, n as i64, p as i64], ScalarDType::F32)?;
+        crate::kernels::seq_arch_cuda::cuda_mamba2_ssd_fwd(
+            ctx,
+            x,
+            dt_in,
+            a_vec,
+            b_in,
+            c_in,
+            d_vec,
+            init_state,
+            &out,
+            &final_state,
+        )?;
+        return Ok((out, final_state));
+    }
+    crate::kernels::seq_arch_cpu::cpu_mamba2_ssd_fwd(ctx, x, dt_in, a_vec, b_in, c_in, d_vec, init_state)
+}
+
+/// DeepSeek Multi-Head Latent Attention (MLA) Dense Absorbed forward.
+/// Attends directly over compressed latent `c_kv [B, S_kv, D_c]` + decoupled RoPE `k_pe [B, S_kv, D_r]`.
+#[allow(clippy::too_many_arguments)]
+pub fn mla_dense_fwd(
+    ctx: &ComputeContext,
+    q_nope: &DenseTensor,
+    q_pe: &DenseTensor,
+    c_kv: &DenseTensor,
+    k_pe: &DenseTensor,
+    is_causal: bool,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    let qnd = q_nope.dims();
+    let qpd = q_pe.dims();
+    if q_nope.rank() != 4 || q_pe.rank() != 4 {
+        return Err(ComputeError::InvalidArgument("mla_dense_fwd expects 4D q_nope/q_pe"));
+    }
+    let (b, h, s_q, d_c) = (qnd[0], qnd[1], qnd[2], qnd[3]);
+    let d_r = qpd[3];
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && d_c <= 512
+        && d_r <= 128
+        && matches!(q_nope.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let out = DenseTensor::allocate(ctx, &[b as i64, h as i64, s_q as i64, d_c as i64], q_nope.dtype())?;
+        crate::kernels::seq_arch_cuda::cuda_mla_dense_fwd(
+            ctx, q_nope, q_pe, c_kv, k_pe, &out, is_causal, scale,
+        )?;
+        return Ok(out);
+    }
+    crate::kernels::seq_arch_cpu::cpu_mla_dense_fwd(ctx, q_nope, q_pe, c_kv, k_pe, is_causal, scale)
+}

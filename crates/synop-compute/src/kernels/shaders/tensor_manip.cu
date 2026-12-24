@@ -293,19 +293,38 @@ __global__ void synop_scalar_op_vec16(
         out_u[0] = (unsigned long long)synop_apply_scalar_i64((long long)in_u[0], si, op_code);
         out_u[1] = (unsigned long long)synop_apply_scalar_i64((long long)in_u[1], si, op_code);
         o = *reinterpret_cast<const uint4*>(out_u);
-    } else if (dt == 19U || dt == 20U) {
-        // C32 (2x F16) or BC32 (2x BF16): 4 complex elements = 8 halves per uint4
+    } else if (dt == 19U) {
+        // C32 (2x F16): 4 complex elements = 8 halves per uint4
         unsigned short in_h[8], out_h[8];
         *reinterpret_cast<uint4*>(in_h) = v;
-        bool is_bf = (dt == 20U);
-        #pragma unroll
-        for (int i = 0; i < 4; ++i) {
-            float re = is_bf ? synop_bf16_to_f32(in_h[2 * i]) : synop_f16_to_f32(in_h[2 * i]);
-            float im = is_bf ? synop_bf16_to_f32(in_h[2 * i + 1]) : synop_f16_to_f32(in_h[2 * i + 1]);
-            float ore = synop_apply_scalar(re, s, op_code);
-            float oim = (op_code == 3ULL || op_code == 4ULL) ? synop_apply_scalar(im, s, op_code) : im;
-            out_h[2 * i] = is_bf ? synop_f32_to_bf16_rn(ore) : synop_f32_to_f16_rn(ore);
-            out_h[2 * i + 1] = is_bf ? synop_f32_to_bf16_rn(oim) : synop_f32_to_f16_rn(oim);
+        if (op_code == 3ULL) {
+            #pragma unroll
+            for (int i = 0; i < 8; ++i) out_h[i] = synop_f32_to_f16_rn(synop_f16_to_f32(in_h[i]) * s);
+        } else {
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                float re = synop_f16_to_f32(in_h[2 * i]);
+                float im = synop_f16_to_f32(in_h[2 * i + 1]);
+                out_h[2 * i] = synop_f32_to_f16_rn(synop_apply_scalar(re, s, op_code));
+                out_h[2 * i + 1] = (op_code == 4ULL) ? synop_f32_to_f16_rn(synop_apply_scalar(im, s, op_code)) : in_h[2 * i + 1];
+            }
+        }
+        o = *reinterpret_cast<const uint4*>(out_h);
+    } else if (dt == 20U) {
+        // BC32 (2x BF16): 4 complex elements = 8 bf16 per uint4
+        unsigned short in_h[8], out_h[8];
+        *reinterpret_cast<uint4*>(in_h) = v;
+        if (op_code == 3ULL) {
+            #pragma unroll
+            for (int i = 0; i < 8; ++i) out_h[i] = synop_f32_to_bf16_rn(synop_bf16_to_f32(in_h[i]) * s);
+        } else {
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                float re = synop_bf16_to_f32(in_h[2 * i]);
+                float im = synop_bf16_to_f32(in_h[2 * i + 1]);
+                out_h[2 * i] = synop_f32_to_bf16_rn(synop_apply_scalar(re, s, op_code));
+                out_h[2 * i + 1] = (op_code == 4ULL) ? synop_f32_to_bf16_rn(synop_apply_scalar(im, s, op_code)) : in_h[2 * i + 1];
+            }
         }
         o = *reinterpret_cast<const uint4*>(out_h);
     } else if (dt == 21U) {

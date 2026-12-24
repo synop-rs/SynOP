@@ -1982,6 +1982,231 @@ fn nvfp4_gemm(
 }
 
 #[pyfunction]
+#[pyo3(signature = (q, k, v, g, initial_state=None))]
+fn gla(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    g: &PyTensor,
+    initial_state: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let (out, st) = synop_compute::ops::delta_seq_fwd(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        &g.inner,
+        None,
+        None,
+        None,
+        initial_state.map(|s| &s.inner),
+        synop_compute::kernels::seq_arch_cuda::DeltaSeqMode::Gla,
+        1,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("gla: {e:?}")))?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: st }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, alpha, beta, initial_state=None))]
+fn gated_deltanet(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    alpha: &PyTensor,
+    beta: &PyTensor,
+    initial_state: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let (out, st) = synop_compute::ops::delta_seq_fwd(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        &alpha.inner,
+        Some(&beta.inner),
+        None,
+        None,
+        initial_state.map(|s| &s.inner),
+        synop_compute::kernels::seq_arch_cuda::DeltaSeqMode::GatedDeltaNet,
+        1,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("gated_deltanet: {e:?}")))?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: st }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, alpha, beta, initial_state=None))]
+fn kimi_delta_attention(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    alpha: &PyTensor,
+    beta: &PyTensor,
+    initial_state: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let (out, st) = synop_compute::ops::delta_seq_fwd(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        &alpha.inner,
+        Some(&beta.inner),
+        None,
+        None,
+        initial_state.map(|s| &s.inner),
+        synop_compute::kernels::seq_arch_cuda::DeltaSeqMode::KimiDelta,
+        1,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("kimi_delta_attention: {e:?}")))?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: st }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, alpha, beta, initial_state=None))]
+fn complex_kda(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    alpha: &PyTensor,
+    beta: &PyTensor,
+    initial_state: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let (out, st) = synop_compute::ops::delta_seq_fwd(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        &alpha.inner,
+        Some(&beta.inner),
+        None,
+        None,
+        initial_state.map(|s| &s.inner),
+        synop_compute::kernels::seq_arch_cuda::DeltaSeqMode::ComplexKda,
+        1,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("complex_kda: {e:?}")))?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: st }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, alpha_grp, beta, group_size=16, initial_state=None))]
+#[allow(clippy::too_many_arguments)]
+fn solar_delta_attention(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    alpha_grp: &PyTensor,
+    beta: &PyTensor,
+    group_size: usize,
+    initial_state: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let (out, st) = synop_compute::ops::delta_seq_fwd(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        &alpha_grp.inner,
+        Some(&beta.inner),
+        None,
+        None,
+        initial_state.map(|s| &s.inner),
+        synop_compute::kernels::seq_arch_cuda::DeltaSeqMode::SolarDelta,
+        group_size,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("solar_delta_attention: {e:?}")))?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: st }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, alpha, beta_erase, beta_write, readout_gate, initial_state=None))]
+#[allow(clippy::too_many_arguments)]
+fn muir_attention(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    alpha: &PyTensor,
+    beta_erase: &PyTensor,
+    beta_write: &PyTensor,
+    readout_gate: &PyTensor,
+    initial_state: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let (out, st) = synop_compute::ops::delta_seq_fwd(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        &alpha.inner,
+        Some(&beta_erase.inner),
+        Some(&beta_write.inner),
+        Some(&readout_gate.inner),
+        initial_state.map(|s| &s.inner),
+        synop_compute::kernels::seq_arch_cuda::DeltaSeqMode::Muir,
+        1,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("muir_attention: {e:?}")))?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: st }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, dt, a, b, c, d=None, initial_state=None))]
+#[allow(clippy::too_many_arguments)]
+fn mamba2_ssd(
+    x: &PyTensor,
+    dt: &PyTensor,
+    a: &PyTensor,
+    b: &PyTensor,
+    c: &PyTensor,
+    d: Option<&PyTensor>,
+    initial_state: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let (out, st) = synop_compute::ops::mamba2_ssd_fwd(
+        &ctx,
+        &x.inner,
+        &dt.inner,
+        &a.inner,
+        &b.inner,
+        &c.inner,
+        d.map(|t| &t.inner),
+        initial_state.map(|s| &s.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("mamba2_ssd: {e:?}")))?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: st }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (q_nope, q_pe, c_kv, k_pe, is_causal=true, scale=None))]
+fn mla_attention(
+    q_nope: &PyTensor,
+    q_pe: &PyTensor,
+    c_kv: &PyTensor,
+    k_pe: &PyTensor,
+    is_causal: bool,
+    scale: Option<f32>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q_nope.inner)?;
+    let d_eff = q_nope.inner.dims()[3] + q_pe.inner.dims()[3];
+    let sc = scale.unwrap_or_else(|| 1.0 / (d_eff as f32).sqrt());
+    let out = synop_compute::ops::mla_dense_fwd(
+        &ctx,
+        &q_nope.inner,
+        &q_pe.inner,
+        &c_kv.inner,
+        &k_pe.inner,
+        is_causal,
+        sc,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("mla_attention: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -2067,6 +2292,14 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(roll, m)?)?;
     m.add_function(wrap_pyfunction!(pad, m)?)?;
     m.add_function(wrap_pyfunction!(nvfp4_gemm, m)?)?;
+    m.add_function(wrap_pyfunction!(gla, m)?)?;
+    m.add_function(wrap_pyfunction!(gated_deltanet, m)?)?;
+    m.add_function(wrap_pyfunction!(kimi_delta_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(complex_kda, m)?)?;
+    m.add_function(wrap_pyfunction!(solar_delta_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(muir_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(mamba2_ssd, m)?)?;
+    m.add_function(wrap_pyfunction!(mla_attention, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

@@ -7,6 +7,9 @@ pub mod cuda_common;
 pub mod dtype_cuda;
 pub mod fft_cuda;
 pub mod portable_shaders;
+#[forbid(unsafe_code)]
+pub mod seq_arch_cpu;
+pub mod seq_arch_cuda;
 pub mod sparse_cuda;
 #[forbid(unsafe_code)]
 pub mod optim_cpu;

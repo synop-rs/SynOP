@@ -15,6 +15,53 @@ use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 const SPARSE_CUDA_BODY: &str = r#"
 extern "C" {
 
+// Vectorized 4-col-per-lane warp-cooperative CSR SpMM for F32 (N % 4 == 0):
+// Each lane loads float4 (16B) -> 128 cols per warp, 4x fewer CSR index broadcasts!
+__global__ void synop_csr_spmm_f32_vec4(
+    const int* __restrict__ crow,
+    const int* __restrict__ col_idx,
+    const float* __restrict__ vals,
+    const float4* __restrict__ b_f4,
+    float4* __restrict__ c_f4,
+    unsigned long long m_u64,
+    unsigned long long n4_u64
+) {
+    unsigned int M = (unsigned int)m_u64;
+    unsigned int N4 = (unsigned int)n4_u64;
+    unsigned int lane = threadIdx.x;
+    unsigned int row = blockIdx.y * blockDim.y + threadIdx.y;
+    if (row >= M) return;
+    unsigned int col4 = blockIdx.x * 32u + lane;
+
+    int row_start = crow[row];
+    int row_end = crow[row + 1];
+
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    for (int base = row_start; base < row_end; base += 32) {
+        int p = base + (int)lane;
+        int c_i = (p < row_end) ? col_idx[p] : 0;
+        float v_i = (p < row_end) ? vals[p] : 0.0f;
+        int limit = row_end - base;
+        if (limit > 32) limit = 32;
+
+        #pragma unroll 4
+        for (int k = 0; k < limit; ++k) {
+            int k_col = __shfl_sync(0xFFFFFFFFu, c_i, k);
+            float k_val = __shfl_sync(0xFFFFFFFFu, v_i, k);
+            if (col4 < N4) {
+                float4 bv = b_f4[(unsigned long long)k_col * N4 + col4];
+                a0 = fmaf(k_val, bv.x, a0);
+                a1 = fmaf(k_val, bv.y, a1);
+                a2 = fmaf(k_val, bv.z, a2);
+                a3 = fmaf(k_val, bv.w, a3);
+            }
+        }
+    }
+    if (col4 < N4) {
+        c_f4[(unsigned long long)row * N4 + col4] = make_float4(a0, a1, a2, a3);
+    }
+}
+
 // Vectorized 2-col-per-lane warp-cooperative CSR SpMM for BF16/F16 (N % 2 == 0):
 // Each lane loads 32-bit packed pair (2x bf16 or 2x f16) -> 128B coalesced per warp, 2x bandwidth!
 __global__ void synop_csr_spmm_half2(
@@ -188,6 +235,20 @@ pub fn cuda_csr_spmm_typed(
         rhs.buffer(),
         out.buffer(),
     ];
+    if dt_code == 0 && n % 4 == 0 {
+        let n4 = n / 4;
+        let kern = compile_sparse_fn(ctx, "synop_csr_spmm_f32_vec4")?;
+        let mut grid = LaunchGrid::new_1d(1, 1);
+        grid.grid = [n4.div_ceil(32) as u32, m.div_ceil(4) as u32, 1];
+        grid.block = [32, 4, 1];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(grid, &bufs, &[m as u64, n4 as u64]),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
+    }
     if (dt_code == 1 || dt_code == 2) && n % 2 == 0 {
         let n2 = n / 2;
         let kern = compile_sparse_fn(ctx, "synop_csr_spmm_half2")?;
