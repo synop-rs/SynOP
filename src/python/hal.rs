@@ -673,6 +673,142 @@ fn hal_abi_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
     Ok(d)
 }
 
+/// Driver-level CUDA Graph stream capture & zero-overhead replay (`synop.CudaGraph`).
+///
+/// Supports both context-manager (`with synop.CudaGraph() as g:`) and closure (`g.capture(fn)`)
+/// capture on the active `ComputeContext` CUDA stream, eliminating host CPU kernel-launch overhead.
+#[pyclass(name = "CudaGraph")]
+pub struct PyCudaGraph {
+    ctx: Arc<synop_compute::ComputeContext>,
+    service: Arc<synop_hal::CudaGraphService>,
+    exec: Option<synop_hal::CudaGraphExec>,
+    capturing: bool,
+}
+
+#[pymethods]
+impl PyCudaGraph {
+    #[new]
+    #[pyo3(signature = (device="cuda:0"))]
+    fn new(device: &str) -> PyResult<Self> {
+        let ord: u32 = if let Some(rest) = device.strip_prefix("cuda:") {
+            rest.parse::<u32>()
+                .map_err(|_| PyValueError::new_err(format!("invalid CUDA device '{device}'")))?
+        } else if device == "cuda" {
+            0
+        } else {
+            return Err(PyValueError::new_err(format!(
+                "CudaGraph requires a CUDA device (e.g. 'cuda:0'), got '{device}'"
+            )));
+        };
+        let handle = synop_opschema::DeviceHandle::new(
+            synop_opschema::DeviceKind::CUDA,
+            synop_opschema::DeviceId(ord),
+        );
+        let ctx = crate::python::device_ctx(handle)?;
+        let cdev = ctx
+            .cuda_device()
+            .ok_or_else(|| PyRuntimeError::new_err("CudaGraph requires an active CUDA device"))?;
+        let service = synop_hal::CudaGraphService::new(cdev);
+        Ok(Self {
+            ctx,
+            service,
+            exec: None,
+            capturing: false,
+        })
+    }
+
+    fn capture_begin(&mut self) -> PyResult<()> {
+        if self.capturing {
+            return Err(PyRuntimeError::new_err("CudaGraph capture is already active"));
+        }
+        self.ctx
+            .synchronize()
+            .map_err(|e| PyRuntimeError::new_err(format!("CudaGraph sync before capture failed: {e:?}")))?;
+        self.service
+            .begin_capture(self.ctx.stream().as_ref())
+            .map_err(|e| PyRuntimeError::new_err(format!("CudaGraph begin_capture failed: {e:?}")))?;
+        self.capturing = true;
+        Ok(())
+    }
+
+    fn capture_end(&mut self) -> PyResult<()> {
+        if !self.capturing {
+            return Err(PyRuntimeError::new_err("CudaGraph capture is not active"));
+        }
+        self.capturing = false;
+        let exec = self
+            .service
+            .end_capture(self.ctx.stream().as_ref())
+            .map_err(|e| PyRuntimeError::new_err(format!("CudaGraph end_capture failed: {e:?}")))?;
+        self.exec = Some(exec);
+        Ok(())
+    }
+
+    fn __enter__(mut slf: PyRefMut<'_, Self>) -> PyResult<PyRefMut<'_, Self>> {
+        slf.capture_begin()?;
+        Ok(slf)
+    }
+
+    #[pyo3(signature = (exc_type=None, _exc_val=None, _exc_tb=None))]
+    fn __exit__(
+        &mut self,
+        exc_type: Option<&Bound<'_, PyAny>>,
+        _exc_val: Option<&Bound<'_, PyAny>>,
+        _exc_tb: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<bool> {
+        if self.capturing {
+            let res = self.capture_end();
+            if exc_type.is_none() {
+                res?;
+            }
+        }
+        Ok(false)
+    }
+
+    /// Captures all CUDA kernels enqueued by Python callable `fn()` into an executable CUDA Graph.
+    fn capture(&mut self, py: Python<'_>, f: PyObject) -> PyResult<PyObject> {
+        self.capture_begin()?;
+        let out = f.call0(py);
+        let end_res = self.capture_end();
+        let val = out?;
+        end_res?;
+        Ok(val)
+    }
+
+    /// Replays the captured CUDA Graph in a single `cuGraphLaunch` call (zero CPU kernel-launch overhead).
+    fn replay(&self) -> PyResult<()> {
+        let exec = self.exec.as_ref().ok_or_else(|| {
+            PyRuntimeError::new_err("CudaGraph has not been captured yet; call capture() or use `with g:`")
+        })?;
+        exec.launch_on(self.ctx.stream().as_ref())
+            .map_err(|e| PyRuntimeError::new_err(format!("CudaGraph replay failed: {e:?}")))
+    }
+
+    fn synchronize(&self) -> PyResult<()> {
+        self.ctx
+            .synchronize()
+            .map_err(|e| PyRuntimeError::new_err(format!("CudaGraph synchronize failed: {e:?}")))
+    }
+
+    #[getter]
+    fn replay_count(&self) -> u64 {
+        self.exec.as_ref().map(|e| e.replay_count()).unwrap_or(0)
+    }
+
+    #[getter]
+    fn is_captured(&self) -> bool {
+        self.exec.is_some()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "CudaGraph(captured={}, replay_count={})",
+            self.exec.is_some(),
+            self.replay_count()
+        )
+    }
+}
+
 /// Registers `synop._core.hal` submodule.
 pub fn register_hal_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "hal")?;
@@ -689,6 +825,7 @@ pub fn register_hal_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRe
     m.add_class::<PyDeviceInfo>()?;
     m.add_class::<PyWorkStealingDeque>()?;
     m.add_class::<PyNumaSlabAllocator>()?;
+    m.add_class::<PyCudaGraph>()?;
     m.add_function(wrap_pyfunction!(resolve_nvrtc_target, &m)?)?;
     m.add_function(wrap_pyfunction!(probe_cpu_isa, &m)?)?;
     m.add_function(wrap_pyfunction!(os_page_size, &m)?)?;

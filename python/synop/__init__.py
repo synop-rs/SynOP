@@ -53,9 +53,12 @@ from synop.analysis import (
     Tape,
     TapeSession,
     analytic,
+    checkpoint,
     checkpoint_sequential,
+    custom_vjp,
     tape,
 )
+CudaGraph = _core.hal.CudaGraph
 from synop.controller import TensorController
 from synop.mutability import Access, MutKey, MutabilityError, MutableAccess, mut_region
 from synop.engine import (
@@ -357,7 +360,10 @@ __all__ = [
     "Tape",
     "TapeSession",
     "tape",
+    "checkpoint",
     "checkpoint_sequential",
+    "custom_vjp",
+    "CudaGraph",
     "analysis_engine",
     "no_grad",
     "GradPolicy",

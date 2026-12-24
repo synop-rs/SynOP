@@ -250,6 +250,102 @@ def _run_stage_vjp_backward(
     return (in_param.grad if need_input_grad else None), loss_val
 
 
+def custom_vjp(
+    inputs: Iterable[Any],
+    output: Tensor,
+    vjp_fn: Callable[[Tensor], Iterable[Tensor | None]],
+) -> Any:
+    """Registers a custom reverse-mode VJP boundary on the active `AnalysisEngine` `Tape`.
+
+    Equivalent to PyTorch `torch.autograd.Function`, backed directly by Rust `Tape::register_boundary`.
+    When no tape/grad context is active, returns `output` directly with zero overhead.
+    """
+    from synop.engine import has_active_engine
+
+    in_list = list(inputs)
+    if not has_active_engine() or not get_active_engine().is_grad_enabled:
+        return output
+    eng = get_active_engine()
+    tape_obj = eng.ensure_tape(device=output.device)
+    tracked_inputs = []
+    for x in in_list:
+        u = x._value if (hasattr(x, "_value") and hasattr(x, "is_locked_constant")) else x
+        if isinstance(u, TrackedTensor):
+            tracked_inputs.append(u)
+        elif hasattr(u, "data") and hasattr(u, "requires_grad"):
+            leaf = tape_obj.leaf(u.data, requires_grad=bool(u.requires_grad))
+            eng.record_param_leaf(u, leaf)
+            tracked_inputs.append(leaf)
+        else:
+            tracked_inputs.append(tape_obj.leaf(u, requires_grad=False))
+    return tape_obj.record_custom_vjp(tracked_inputs, output, vjp_fn)
+
+
+def checkpoint(fn: Callable[..., Any], *args: Any) -> Any:
+    """Arbitrary-function Activation Checkpointing (`O(1)` intermediate activation VRAM).
+
+    Executes `fn(*args)` under `no_grad()` during the forward pass so intermediate activations
+    are discarded immediately, then recomputes `fn` inside a local sub-tape during `backward()`
+    to produce exact gradients for both `args` and any `nn.Parameter`s closed over by `fn`.
+    """
+    import synop
+    from synop.engine import has_active_engine
+
+    raw_args = []
+    for a in args:
+        u = a._value if (hasattr(a, "_value") and hasattr(a, "is_locked_constant")) else a
+        if isinstance(u, TrackedTensor):
+            raw_args.append(u.tensor())
+        elif hasattr(u, "data") and hasattr(u, "requires_grad"):
+            raw_args.append(u.data)
+        else:
+            raw_args.append(u)
+
+    with no_grad():
+        out = fn(*raw_args)
+    out_raw = out.tensor() if isinstance(out, TrackedTensor) else out
+
+    if not has_active_engine() or not get_active_engine().is_grad_enabled:
+        return out_raw
+
+    dev_spec = out_raw.device
+
+    def _recompute_vjp(grad_out: Tensor) -> list[Tensor | None]:
+        with analysis_engine(device=dev_spec) as sub_eng:
+            sub_tape = sub_eng.ensure_tape(device=dev_spec)
+            in_params = []
+            sub_inputs = []
+            for raw_a in raw_args:
+                if isinstance(raw_a, Tensor):
+                    p = synop.nn.Parameter(raw_a, requires_grad=True)
+                    leaf = sub_tape.leaf(p.data, requires_grad=True)
+                    sub_eng.record_param_leaf(p, leaf)
+                    in_params.append(p)
+                    sub_inputs.append(leaf)
+                else:
+                    in_params.append(None)
+                    sub_inputs.append(raw_a)
+
+            re_out = fn(*sub_inputs)
+            re_raw = re_out.tensor() if isinstance(re_out, TrackedTensor) else re_out
+            g_local = grad_out.to(dev_spec)
+            half_n = 0.5 * float(g_local.numel)
+            scaled_g = (
+                g_local.scale(half_n)
+                if hasattr(g_local, "scale")
+                else synop.Tensor.from_list(
+                    [v * half_n for v in g_local.to("cpu").tolist()], list(g_local.shape)
+                ).to(dev_spec)
+            )
+            surrogate = synop.functional.mse_loss(re_out, re_raw - scaled_g)
+            surrogate.backward()
+
+            # Preserve gradients on any nn.Parameters closed over by `fn`
+            return [p.grad if p is not None else None for p in in_params]
+
+    return custom_vjp(args, out_raw, _recompute_vjp)
+
+
 def checkpoint_sequential(
     modules: Iterable[Any],
     segments: int,
@@ -398,5 +494,7 @@ __all__ = [
     "quadrature_nodes_weights",
     "vector_norm",
     "vector_distance",
+    "checkpoint",
     "checkpoint_sequential",
+    "custom_vjp",
 ]

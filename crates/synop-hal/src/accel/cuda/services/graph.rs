@@ -92,21 +92,18 @@ impl CudaGraphService {
         })
     }
 
-    /// Captures all CUDA launches/copies enqueued by `f` on `stream` into an executable [`CudaGraphExec`].
-    pub fn capture<F>(&self, stream: &dyn ExecutionStream, f: F) -> HalResult<CudaGraphExec>
-    where
-        F: FnOnce() -> HalResult<()>,
-    {
+    /// Begins thread-local CUDA stream capture on `stream`. Must be paired with [`Self::end_capture`].
+    pub fn begin_capture(&self, stream: &dyn ExecutionStream) -> HalResult<()> {
         self.primary_ctx
             .bind_current()
             .map_err(|e| e.into_hal(self.device))?;
         let cu_stream = stream
             .downcast_ref::<CudaStream>()
             .ok_or(HalError::InvalidArgument {
-                op: "CudaGraphService::capture",
+                op: "CudaGraphService::begin_capture",
                 reason: "stream is not a CudaStream",
             })?;
-        // SAFETY: begins thread-local stream capture on a non-blocking stream.
+        // SAFETY: begins thread-local stream capture on a live CUDA stream.
         let b_rc = unsafe {
             (self.vtable.cu_stream_begin_capture_v2)(
                 cu_stream.raw_stream(),
@@ -115,13 +112,23 @@ impl CudaGraphService {
         };
         self.vtable
             .check_rc(b_rc, "cuStreamBeginCapture_v2")
-            .map_err(|e| e.into_hal(self.device))?;
+            .map_err(|e| e.into_hal(self.device))
+    }
 
-        let body_res = f();
+    /// Ends CUDA stream capture on `stream` and instantiates an executable [`CudaGraphExec`].
+    pub fn end_capture(&self, stream: &dyn ExecutionStream) -> HalResult<CudaGraphExec> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let cu_stream = stream
+            .downcast_ref::<CudaStream>()
+            .ok_or(HalError::InvalidArgument {
+                op: "CudaGraphService::end_capture",
+                reason: "stream is not a CudaStream",
+            })?;
         let mut raw_graph: usize = 0;
-        // SAFETY: always end capture even if `f` returned an error so stream is not left capturing.
+        // SAFETY: ends stream capture initiated by `begin_capture`.
         let e_rc = unsafe { (self.vtable.cu_stream_end_capture)(cu_stream.raw_stream(), &mut raw_graph) };
-        body_res?;
         self.vtable
             .check_rc(e_rc, "cuStreamEndCapture")
             .map_err(|e| e.into_hal(self.device))?;
@@ -146,6 +153,18 @@ impl CudaGraphService {
             primary_ctx: Arc::clone(&self.primary_ctx),
             vtable: Arc::clone(&self.vtable),
         })
+    }
+
+    /// Captures all CUDA launches/copies enqueued by `f` on `stream` into an executable [`CudaGraphExec`].
+    pub fn capture<F>(&self, stream: &dyn ExecutionStream, f: F) -> HalResult<CudaGraphExec>
+    where
+        F: FnOnce() -> HalResult<()>,
+    {
+        self.begin_capture(stream)?;
+        let body_res = f();
+        let end_res = self.end_capture(stream);
+        body_res?;
+        end_res
     }
 }
 

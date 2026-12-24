@@ -496,6 +496,69 @@ impl PyTape {
         Ok((loss, id.0))
     }
 
+    /// Registers a Python-supplied custom VJP boundary node on this Rust `Tape`.
+    ///
+    /// `vjp_fn(grad_out: Tensor) -> list[Tensor | None]` is invoked during `Tape::backward()`
+    /// with the upstream cotangent `grad_out` and must return one gradient tensor (or `None`,
+    /// which maps to zeros) per registered input in matching order and shape.
+    fn record_custom_vjp(
+        &mut self,
+        inputs: Vec<PyRef<'_, PyTrackedTensor>>,
+        output: &PyTensor,
+        vjp_fn: PyObject,
+    ) -> PyResult<PyTrackedTensor> {
+        let refs: Vec<&synop_math::TrackedTensor> = inputs.iter().map(|t| &t.inner).collect();
+        let in_metas: Vec<(Vec<i64>, synop_dtype::ScalarDType)> = inputs
+            .iter()
+            .map(|t| {
+                let d = t.inner.data();
+                let shape = (0..d.rank()).map(|i| d.dims()[i] as i64).collect();
+                (shape, d.dtype())
+            })
+            .collect();
+        let expected = inputs.len();
+        let vjp_cb: synop_math::BoundaryVjpFn =
+            Box::new(move |ctx: &synop_compute::ComputeContext, grad_out: &synop_compute::DenseTensor| {
+                Python::with_gil(|py| {
+                    let g_py = PyTensor {
+                        inner: grad_out.clone(),
+                    };
+                    let res = vjp_fn.call1(py, (g_py,)).map_err(|_| {
+                        synop_compute::ComputeError::InvalidArgument(
+                            "Python custom VJP callback raised an exception",
+                        )
+                    })?;
+                    let items: Vec<Option<PyRef<'_, PyTensor>>> =
+                        res.extract(py).map_err(|_| {
+                            synop_compute::ComputeError::InvalidArgument(
+                                "Python custom VJP callback must return a sequence of Optional[Tensor]",
+                            )
+                        })?;
+                    if items.len() != expected {
+                        return Err(synop_compute::ComputeError::InvalidArgument(
+                            "Python custom VJP returned wrong number of gradients",
+                        ));
+                    }
+                    let mut out_grads = Vec::with_capacity(expected);
+                    for (idx, opt_g) in items.into_iter().enumerate() {
+                        match opt_g {
+                            Some(t) => out_grads.push(t.inner.clone()),
+                            None => {
+                                let (ref shp, dt) = in_metas[idx];
+                                out_grads.push(synop_compute::DenseTensor::zeros(ctx, shp, dt)?);
+                            }
+                        }
+                    }
+                    Ok(out_grads)
+                })
+            });
+        let tracked = self
+            .inner
+            .register_boundary(&refs, output.inner.clone(), "py_custom_vjp", vjp_cb)
+            .map_err(compute_err)?;
+        Ok(PyTrackedTensor { inner: tracked })
+    }
+
     fn l1_loss(&mut self, pred: &PyTrackedTensor, target: &PyTensor) -> PyResult<(f32, usize)> {
         let (loss, id) = self.inner.l1_loss(&pred.inner, &target.inner).map_err(compute_err)?;
         Ok((loss, id.0))

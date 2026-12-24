@@ -35,12 +35,23 @@ def _should_track(*args: Any) -> bool:
 
 def _to_tracked(tape: Any, x: Any) -> Any:
     u = _unwrap(x)
-    return u if isinstance(u, _TrackedTensor) else tape.leaf(u, requires_grad=False)
+    if isinstance(u, _TrackedTensor):
+        return u
+    if hasattr(u, "data") and hasattr(u, "requires_grad"):
+        leaf = tape.leaf(u.data, requires_grad=bool(u.requires_grad))
+        if has_active_engine():
+            get_active_engine().record_param_leaf(u, leaf)
+        return leaf
+    return tape.leaf(u, requires_grad=False)
 
 
 def _to_raw(x: Any) -> Tensor:
     u = _unwrap(x)
-    return u.tensor() if isinstance(u, _TrackedTensor) else u
+    if isinstance(u, _TrackedTensor):
+        return u.tensor()
+    if hasattr(u, "data") and hasattr(u, "requires_grad"):
+        return u.data
+    return u
 
 
 def _activation(x: Any, op_name: str) -> Any:
@@ -221,6 +232,23 @@ def mse_loss(pred: Any, target: Tensor) -> LossValue:
     return LossValue(loss_val, loss_id, eng)
 
 
+from synop.functional_ext import (
+    adaln_zero,
+    causal_conv3d,
+    conformer_conv_module,
+    ctc_loss,
+    fno2d_spectral_conv,
+    gated_deltanet,
+    gla,
+    gnn_segment_softmax,
+    mamba2_ssd,
+    mrope_3d,
+    natten_2d,
+    patchify_3d,
+    roi_align_2d,
+    video_sta_3d,
+)
+
 __all__ = [
     "relu",
     "gelu",
@@ -238,4 +266,18 @@ __all__ = [
     "rmsnorm",
     "cross_entropy",
     "mse_loss",
+    "adaln_zero",
+    "mrope_3d",
+    "roi_align_2d",
+    "causal_conv3d",
+    "patchify_3d",
+    "conformer_conv_module",
+    "ctc_loss",
+    "gnn_segment_softmax",
+    "fno2d_spectral_conv",
+    "gla",
+    "gated_deltanet",
+    "mamba2_ssd",
+    "natten_2d",
+    "video_sta_3d",
 ]
