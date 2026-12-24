@@ -533,12 +533,8 @@ pub fn cuda_conv2d_fwd_f32(
                 n_ty as u64,
                 n_tx as u64,
             ];
-            let grid_in = LaunchGrid::new_3d(
-                [tiles_per_img.div_ceil(256) as u32, c_in as u32, chunk as u32],
-                [256, 1, 1],
-                0,
-            );
-            let args_in = KernelArgs::new(grid_in, &bufs_in, &sc_in);
+            let grid_in = (c_in * p_chunk).div_ceil(256) as u32;
+            let args_in = KernelArgs::new(LaunchGrid::new_1d(grid_in, 256), &bufs_in, &sc_in);
             ctx.device().launch(ctx.stream().as_ref(), k_in.as_ref(), &args_in, &ctx.exec_ctx())?;
 
             // 2b. Single-launch 16-batch hardware BLAS GEMM: M[alpha] = U[alpha] @ V[alpha]
@@ -575,12 +571,8 @@ pub fn cuda_conv2d_fwd_f32(
                 n_tx as u64,
                 has_bias,
             ];
-            let grid_out = LaunchGrid::new_3d(
-                [tiles_per_img.div_ceil(256) as u32, c_out as u32, chunk as u32],
-                [256, 1, 1],
-                0,
-            );
-            let args_out = KernelArgs::new(grid_out, &bufs_out, &sc_out);
+            let grid_out = (c_out * p_chunk).div_ceil(256) as u32;
+            let args_out = KernelArgs::new(LaunchGrid::new_1d(grid_out, 256), &bufs_out, &sc_out);
             ctx.device().launch(ctx.stream().as_ref(), k_out.as_ref(), &args_out, &ctx.exec_ctx())?;
 
             ni += chunk;
@@ -837,15 +829,7 @@ pub fn cuda_conv2d_bwd_f32(
             ctx.device().launch(
                 ctx.stream().as_ref(),
                 k_in.as_ref(),
-                &KernelArgs::new(
-                    LaunchGrid::new_3d(
-                        [tiles_per_img.div_ceil(256) as u32, c_in as u32, chunk as u32],
-                        [256, 1, 1],
-                        0,
-                    ),
-                    &bufs_in,
-                    &sc_in,
-                ),
+                &KernelArgs::new(LaunchGrid::new_1d((c_in * p_chunk).div_ceil(256) as u32, 256), &bufs_in, &sc_in),
                 &ctx.exec_ctx(),
             )?;
 

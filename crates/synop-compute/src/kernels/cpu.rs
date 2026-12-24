@@ -268,6 +268,86 @@ pub fn cpu_flash_sdpa_f32_strided(
         let q_blocks = s_q.div_ceil(block_q);
         let total_heads = b * h_q;
         let total_kv_heads = b * h_kv;
+        // For short sequences (s_kv <= 256), a single parallel barrier with thread-local K transpose
+        // avoids the second barrier overhead while staying L1/L2-resident.
+        if s_q % block_q == 0 && s_kv <= 256 {
+            let chunk_o = block_q * d;
+            cpu.pool().parallel_for_opt_2_chunks_mut(
+                &mut os[..total_rows * d],
+                chunk_o,
+                lse_s,
+                block_q,
+                1,
+                |task_id, o_blk, mut lse_blk| {
+                    let bh = task_id / q_blocks;
+                    let qb = task_id % q_blocks;
+                    let bi = bh / h_q;
+                    let hq = bh % h_q;
+                    let hkv = hq / gqa_ratio;
+                    let q_start = qb * block_q;
+                    let k_end = if is_causal {
+                        (causal_offset + q_start + block_q).min(s_kv)
+                    } else {
+                        s_kv
+                    };
+                    if k_end == 0 {
+                        o_blk.fill(0.0);
+                        if let Some(lb) = lse_blk {
+                            lb.fill(f32::NEG_INFINITY);
+                        }
+                        return;
+                    }
+                    let q_off = (bh * s_q + q_start) * d;
+                    let kv_off = (bi * h_kv + hkv) * kv_stride * d;
+                    let q_blk = &qs[q_off..q_off + block_q * d];
+                    let k_head = &ks[kv_off..kv_off + k_end * d];
+                    let v_head = &vs[kv_off..kv_off + k_end * d];
+
+                    SDPA_SCRATCH.with(|cell| {
+                        let mut guard = cell.borrow_mut();
+                        let (ref mut k_t_vec, ref mut scores_vec) = *guard;
+                        let kt_len = d * k_end;
+                        let sc_len = block_q * k_end;
+                        if k_t_vec.len() < kt_len {
+                            k_t_vec.resize(kt_len, 0.0);
+                        }
+                        if scores_vec.len() < sc_len {
+                            scores_vec.resize(sc_len, 0.0);
+                        }
+                        let k_t = &mut k_t_vec[..kt_len];
+                        let scores = &mut scores_vec[..sc_len];
+
+                        for kj in 0..k_end {
+                            let row = &k_head[kj * d..(kj + 1) * d];
+                            for di in 0..d {
+                                k_t[di * k_end + kj] = row[di];
+                            }
+                        }
+                        cpu.gemm_f32(block_q, k_end, d, scale, q_blk, k_t, 0.0, scores);
+
+                        for qi_local in 0..block_q {
+                            let qi = q_start + qi_local;
+                            let valid_cols = if is_causal {
+                                (qi + 1 + causal_offset).min(k_end)
+                            } else {
+                                k_end
+                            };
+                            let row = &mut scores[qi_local * k_end..(qi_local + 1) * k_end];
+                            let lse_val = cpu.softmax_row_f32(&mut row[..valid_cols]);
+                            if valid_cols < k_end {
+                                row[valid_cols..].fill(0.0);
+                            }
+                            if let Some(ref mut lb) = lse_blk {
+                                lb[qi_local] = lse_val;
+                            }
+                        }
+                        cpu.gemm_f32(block_q, d, k_end, 1.0, scores, v_head, 0.0, o_blk);
+                    });
+                },
+            );
+            let _ = (total_heads, total_kv_heads);
+            return Ok(());
+        }
         if s_q % block_q == 0 {
             let kt_head_len = d * s_kv;
             let kt_total_len = total_kv_heads * kt_head_len;

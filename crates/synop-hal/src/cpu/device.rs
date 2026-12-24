@@ -15,7 +15,7 @@ use crate::core::{
 use crate::cpu::allocator::{NumaSlabAllocator, SlabAllocation};
 use crate::cpu::jit::{CpuCompiledKernel, CpuJitEntryFn};
 use crate::cpu::pool::CpuWorkStealingPool;
-use crate::cpu::simd::{blis_gemm_f32, IsaCapabilityProbe, SimdKernelVTable};
+use crate::cpu::simd::{blis_gemm_f32, blis_gemm_f32_parallel, IsaCapabilityProbe, SimdKernelVTable};
 use crate::pal::NumaNodeId;
 
 /// 64-byte cache-line aligned host buffer implementing [`DeviceBuffer`].
@@ -285,7 +285,7 @@ impl CpuDevice {
         unsafe { (self.vtable.softmax_row_f32)(row.as_mut_ptr(), row.len()) }
     }
 
-    /// Multi-core work-stealing BLIS 6x16 AVX2+FMA GEMM across `self.pool`.
+    /// Multi-core work-stealing shared-B-panel BLIS SIMD GEMM across `self.pool` (AVX2/NEON/Scalar).
     pub fn gemm_f32_parallel(
         &self,
         m: usize,
@@ -297,23 +297,7 @@ impl CpuDevice {
         beta: f32,
         c: &mut [f32],
     ) {
-        let mr = self.vtable.preferred_mr as usize;
-        let row_blocks = m.div_ceil(mr);
-        let c_base = c.as_mut_ptr() as usize;
-        self.pool.parallel_for(row_blocks, 2, |rb_start, rb_end| {
-            let r0 = rb_start * mr;
-            let r1 = (rb_end * mr).min(m);
-            let m_sub = r1 - r0;
-            if m_sub == 0 {
-                return;
-            }
-            let a_sub = &a[r0 * k..r1 * k];
-            // SAFETY: disjoint row slices `[r0..r1)` of `c` across workers.
-            let c_sub = unsafe {
-                core::slice::from_raw_parts_mut((c_base as *mut f32).add(r0 * n), m_sub * n)
-            };
-            blis_gemm_f32(m_sub, n, k, alpha, a_sub, k, b, n, beta, c_sub, n);
-        });
+        blis_gemm_f32_parallel(self.pool.as_ref(), m, n, k, alpha, a, k, b, n, beta, c, n);
     }
 
     /// Multi-core work-stealing AVX2+FMA fused GGUF Q4_0 GEMV (`y[m] = W_q4[m, k] * x[k]`).

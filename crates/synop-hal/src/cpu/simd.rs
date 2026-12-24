@@ -1513,3 +1513,193 @@ pub fn blis_gemm_f32(
         }
     });
 }
+
+/// Multi-core shared-B-panel BLIS GEMM across any CPU ISA (`AVX2`/`NEON`/`Scalar`).
+///
+/// Packs each `B[pc..pc+kc, jc..jc+nc]` L3-resident macro-panel ONCE (in parallel across `jr`
+/// micro-panels into a pooled buffer) and shares it read-only across all worker threads computing
+/// disjoint `M` row blocks with thread-local L2-resident `A` panels.
+#[allow(clippy::too_many_arguments)]
+pub fn blis_gemm_f32_parallel(
+    pool: &crate::cpu::pool::CpuWorkStealingPool,
+    m: usize,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    a: &[f32],
+    lda: usize,
+    b: &[f32],
+    ldb: usize,
+    beta: f32,
+    c: &mut [f32],
+    ldc: usize,
+) {
+    if m == 0 || n == 0 {
+        return;
+    }
+    let vt = SimdKernelVTable::global();
+    let mr = vt.preferred_mr as usize;
+    let nr = vt.preferred_nr as usize;
+    let n_threads = pool.num_threads();
+
+    // Small matrices: single-threaded avoids barrier overhead completely.
+    if n_threads <= 1 || m * n * k < 65_536 {
+        blis_gemm_f32(m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+        return;
+    }
+
+    let kc_max = 256usize;
+    let nc_max = ((512 / nr).max(1)) * nr;
+    let mc_max = ((72 / mr).max(1)) * mr;
+
+    static SHARED_B_PACK: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
+    std::thread_local! {
+        static WORKER_A_SCRATCH: core::cell::RefCell<(Vec<f32>, Vec<f32>)> =
+            const { core::cell::RefCell::new((Vec::new(), Vec::new())) };
+    }
+
+    let mut b_pack = SHARED_B_PACK
+        .lock()
+        .map(|mut g| core::mem::take(&mut *g))
+        .unwrap_or_default();
+    let b_need = n.min(nc_max).div_ceil(nr) * nr * k.min(kc_max);
+    if b_pack.len() < b_need {
+        b_pack.resize(b_need, 0.0f32);
+    }
+
+    let row_blocks = m.div_ceil(mr);
+    let c_base = c.as_mut_ptr() as usize;
+
+    for jc in (0..n).step_by(nc_max) {
+        let nc = (n - jc).min(nc_max);
+        let n_b_panels = nc.div_ceil(nr);
+        for pc in (0..k).step_by(kc_max) {
+            let kc = (k - pc).min(kc_max);
+            let cur_beta = if pc == 0 { beta } else { 1.0 };
+
+            // 1. Pack B[pc..pc+kc, jc..jc+nc] ONCE in parallel across `n_b_panels` micro-panels.
+            let panel_len = kc * nr;
+            pool.parallel_for_chunks_mut(
+                &mut b_pack[..n_b_panels * panel_len],
+                panel_len,
+                1,
+                |b_panel_idx, dst_panel| {
+                    let jr = b_panel_idx * nr;
+                    let nr_eff = (nc - jr).min(nr);
+                    for p in 0..kc {
+                        let src_row = (pc + p) * ldb + jc + jr;
+                        let dst_off = p * nr;
+                        dst_panel[dst_off..dst_off + nr_eff]
+                            .copy_from_slice(&b[src_row..src_row + nr_eff]);
+                        if nr_eff < nr {
+                            dst_panel[dst_off + nr_eff..dst_off + nr].fill(0.0);
+                        }
+                    }
+                },
+            );
+
+            // 2. Parallel M-dimension macro-kernel sharing read-only `b_pack` in L3!
+            let b_pack_ref = &b_pack[..n_b_panels * panel_len];
+            pool.parallel_for(row_blocks, 1, |rb_start, rb_end| {
+                let r0 = rb_start * mr;
+                let r1 = (rb_end * mr).min(m);
+                let m_sub = r1 - r0;
+                if m_sub == 0 {
+                    return;
+                }
+                WORKER_A_SCRATCH.with(|cell| {
+                    let mut guard = cell.borrow_mut();
+                    let (ref mut a_pack, ref mut c_tile) = *guard;
+                    let a_need = m_sub.min(mc_max).div_ceil(mr) * mr * kc;
+                    if a_pack.len() < a_need {
+                        a_pack.resize(a_need, 0.0f32);
+                    }
+                    if c_tile.len() < mr * nr {
+                        c_tile.resize(mr * nr, 0.0f32);
+                    }
+
+                    for ic_rel in (0..m_sub).step_by(mc_max) {
+                        let ic = r0 + ic_rel;
+                        let mc = (m_sub - ic_rel).min(mc_max);
+
+                        let mut a_off = 0usize;
+                        for ir in (0..mc).step_by(mr) {
+                            let mr_eff = (mc - ir).min(mr);
+                            for p in 0..kc {
+                                for r in 0..mr_eff {
+                                    a_pack[a_off + r] = a[(ic + ir + r) * lda + pc + p];
+                                }
+                                for r in mr_eff..mr {
+                                    a_pack[a_off + r] = 0.0;
+                                }
+                                a_off += mr;
+                            }
+                        }
+
+                        for b_panel_idx in 0..n_b_panels {
+                            let jr = b_panel_idx * nr;
+                            let nr_eff = (nc - jr).min(nr);
+                            // SAFETY: `b_panel_idx < n_b_panels` and `b_pack_ref.len() == n_b_panels * kc * nr`.
+                            let bp_ptr = unsafe { b_pack_ref.as_ptr().add(b_panel_idx * panel_len) };
+                            let mut a_panel_idx = 0usize;
+                            for ir in (0..mc).step_by(mr) {
+                                let mr_eff = (mc - ir).min(mr);
+                                // SAFETY: `a_pack` has capacity `>= a_need` for this `mc` block.
+                                let ap_ptr = unsafe { a_pack.as_ptr().add(a_panel_idx * kc * mr) };
+                                if mr_eff == mr && nr_eff == nr {
+                                    // SAFETY: workers own disjoint row ranges `[r0..r1)` of `c`.
+                                    unsafe {
+                                        let c_ptr = (c_base as *mut f32)
+                                            .add((ic + ir) * ldc + jc + jr);
+                                        (vt.gemm_ukernel_f32)(
+                                            kc, alpha, ap_ptr, bp_ptr, cur_beta, c_ptr, ldc,
+                                        );
+                                    }
+                                } else {
+                                    // SAFETY: workers own disjoint row ranges `[r0..r1)` of `c`.
+                                    unsafe {
+                                        let c_raw = c_base as *mut f32;
+                                        if cur_beta != 0.0 {
+                                            for r in 0..mr_eff {
+                                                let src = c_raw.add((ic + ir + r) * ldc + jc + jr);
+                                                core::ptr::copy_nonoverlapping(
+                                                    src,
+                                                    c_tile.as_mut_ptr().add(r * nr),
+                                                    nr_eff,
+                                                );
+                                            }
+                                        }
+                                        (vt.gemm_ukernel_f32)(
+                                            kc,
+                                            alpha,
+                                            ap_ptr,
+                                            bp_ptr,
+                                            cur_beta,
+                                            c_tile.as_mut_ptr(),
+                                            nr,
+                                        );
+                                        for r in 0..mr_eff {
+                                            let dst = c_raw.add((ic + ir + r) * ldc + jc + jr);
+                                            core::ptr::copy_nonoverlapping(
+                                                c_tile.as_ptr().add(r * nr),
+                                                dst,
+                                                nr_eff,
+                                            );
+                                        }
+                                    }
+                                }
+                                a_panel_idx += 1;
+                            }
+                        }
+                    }
+                });
+            });
+        }
+    }
+
+    if let Ok(mut g) = SHARED_B_PACK.lock() {
+        if b_pack.capacity() > g.capacity() {
+            *g = b_pack;
+        }
+    }
+}
