@@ -254,18 +254,48 @@ pub fn cpu_flash_sdpa_f32_strided(
         None => None,
     };
 
-    // Fast safe-Rust 1-barrier parallel (Head x Q-Block) AVX2/FMA GEMM + Causal Upper-Triangle Skip!
-    // Uses thread-local scratch buffers to eliminate per-call `mmap`/`munmap` TLB shootdowns (>=128 KB).
+    // Fast safe-Rust ISA-dispatched (AVX2/NEON/Scalar) parallel (Head x Q-Block) GEMM + Causal Skip!
+    // Pre-transposes K once per KV-head into a reusable pool buffer and uses thread-local score scratch
+    // to achieve ZERO per-call `mmap`/`munmap` TLB shootdowns across all CPU architectures.
     if s_q >= 32 && s_kv >= 32 && s_kv <= 2048 {
         thread_local! {
             static SDPA_SCRATCH: std::cell::RefCell<(Vec<f32>, Vec<f32>)> =
                 const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
         }
+        static SDPA_KT_POOL: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
+
         let block_q = 64usize;
         let q_blocks = s_q.div_ceil(block_q);
         let total_heads = b * h_q;
-        let total_tasks = total_heads * q_blocks;
+        let total_kv_heads = b * h_kv;
         if s_q % block_q == 0 {
+            let kt_head_len = d * s_kv;
+            let kt_total_len = total_kv_heads * kt_head_len;
+            let mut k_t_all = SDPA_KT_POOL
+                .lock()
+                .map(|mut g| core::mem::take(&mut *g))
+                .unwrap_or_default();
+            if k_t_all.len() < kt_total_len {
+                k_t_all.resize(kt_total_len, 0.0f32);
+            }
+            // Pre-transpose K ONCE per KV-head in parallel: [B*H_kv, S_kv, D] -> [B*H_kv, D, S_kv]
+            cpu.pool().parallel_for_chunks_mut(
+                &mut k_t_all[..kt_total_len],
+                kt_head_len,
+                1,
+                |bhkv, kt_head| {
+                    let kv_off = bhkv * kv_stride * d;
+                    let k_head = &ks[kv_off..kv_off + s_kv * d];
+                    for kj in 0..s_kv {
+                        let row = &k_head[kj * d..(kj + 1) * d];
+                        for di in 0..d {
+                            kt_head[di * s_kv + kj] = row[di];
+                        }
+                    }
+                },
+            );
+
+            let k_t_ref = &k_t_all[..kt_total_len];
             let chunk_o = block_q * d;
             cpu.pool().parallel_for_opt_2_chunks_mut(
                 &mut os[..total_rows * d],
@@ -293,32 +323,25 @@ pub fn cpu_flash_sdpa_f32_strided(
                         return;
                     }
                     let q_off = (bh * s_q + q_start) * d;
-                    let kv_off = (bi * h_kv + hkv) * kv_stride * d;
+                    let bhkv = bi * h_kv + hkv;
+                    let kv_off = bhkv * kv_stride * d;
                     let q_blk = &qs[q_off..q_off + block_q * d];
-                    let k_head = &ks[kv_off..kv_off + k_end * d];
+                    let k_t_head = &k_t_ref[bhkv * kt_head_len..(bhkv + 1) * kt_head_len];
                     let v_head = &vs[kv_off..kv_off + k_end * d];
 
                     SDPA_SCRATCH.with(|cell| {
                         let mut guard = cell.borrow_mut();
-                        let (ref mut k_t_vec, ref mut scores_vec) = *guard;
-                        let kt_len = d * k_end;
+                        let (_, ref mut scores_vec) = *guard;
                         let sc_len = block_q * k_end;
-                        if k_t_vec.len() < kt_len {
-                            k_t_vec.resize(kt_len, 0.0);
-                        }
                         if scores_vec.len() < sc_len {
                             scores_vec.resize(sc_len, 0.0);
                         }
-                        let k_t = &mut k_t_vec[..kt_len];
                         let scores = &mut scores_vec[..sc_len];
 
-                        for kj in 0..k_end {
-                            let row = &k_head[kj * d..(kj + 1) * d];
-                            for di in 0..d {
-                                k_t[di * k_end + kj] = row[di];
-                            }
-                        }
-                        cpu.gemm_f32(block_q, k_end, d, scale, q_blk, k_t, 0.0, scores);
+                        // Strided GEMM reads K^T[0..d, 0..k_end] directly with ldb = s_kv (zero copy!)
+                        cpu.gemm_f32_strided(
+                            block_q, k_end, d, scale, q_blk, d, k_t_head, s_kv, 0.0, scores, k_end,
+                        );
 
                         for qi_local in 0..block_q {
                             let qi = q_start + qi_local;
@@ -328,27 +351,12 @@ pub fn cpu_flash_sdpa_f32_strided(
                                 k_end
                             };
                             let row = &mut scores[qi_local * k_end..(qi_local + 1) * k_end];
-                            let mut m = f32::NEG_INFINITY;
-                            for &val in &row[..valid_cols] {
-                                if val > m {
-                                    m = val;
-                                }
-                            }
-                            let mut sum = 0.0f32;
-                            for val in &mut row[..valid_cols] {
-                                let e = (*val - m).exp();
-                                *val = e;
-                                sum += e;
-                            }
-                            for val in &mut row[valid_cols..] {
-                                *val = 0.0;
-                            }
-                            let inv = if sum > 0.0 { 1.0 / sum } else { 0.0 };
-                            for val in &mut row[..valid_cols] {
-                                *val *= inv;
+                            let lse_val = cpu.softmax_row_f32(&mut row[..valid_cols]);
+                            if valid_cols < k_end {
+                                row[valid_cols..].fill(0.0);
                             }
                             if let Some(ref mut lb) = lse_blk {
-                                lb[qi_local] = if sum > 0.0 { m + sum.ln() } else { f32::NEG_INFINITY };
+                                lb[qi_local] = lse_val;
                             }
                         }
 
@@ -356,11 +364,16 @@ pub fn cpu_flash_sdpa_f32_strided(
                     });
                 },
             );
-            let _ = total_tasks;
+            if let Ok(mut g) = SDPA_KT_POOL.lock() {
+                if k_t_all.capacity() > g.capacity() {
+                    *g = k_t_all;
+                }
+            }
+            let _ = total_heads;
             return Ok(());
         }
 
-        // General non-multiple-of-64 s_q: 1-barrier head-parallel AVX2 GEMM with thread-local scratch
+        // General non-multiple-of-64 s_q: 1-barrier head-parallel SIMD GEMM + SIMD softmax
         cpu.pool().parallel_for_opt_2_chunks_mut(
             &mut os[..total_rows * d],
             s_q * d,
@@ -406,27 +419,12 @@ pub fn cpu_flash_sdpa_f32_strided(
                             s_kv
                         };
                         let row = &mut scores[qi * s_kv..(qi + 1) * s_kv];
-                        let mut m = f32::NEG_INFINITY;
-                        for &val in &row[..valid_cols] {
-                            if val > m {
-                                m = val;
-                            }
-                        }
-                        let mut sum = 0.0f32;
-                        for val in &mut row[..valid_cols] {
-                            let e = (*val - m).exp();
-                            *val = e;
-                            sum += e;
-                        }
-                        for val in &mut row[valid_cols..] {
-                            *val = 0.0;
-                        }
-                        let inv = if sum > 0.0 { 1.0 / sum } else { 0.0 };
-                        for val in &mut row[..valid_cols] {
-                            *val *= inv;
+                        let lse_val = cpu.softmax_row_f32(&mut row[..valid_cols]);
+                        if valid_cols < s_kv {
+                            row[valid_cols..].fill(0.0);
                         }
                         if let Some(ref mut lh) = lse_head {
-                            lh[qi] = if sum > 0.0 { m + sum.ln() } else { f32::NEG_INFINITY };
+                            lh[qi] = lse_val;
                         }
                     }
                     cpu.gemm_f32(s_q, d, s_kv, 1.0, scores, v_head, 0.0, o_head);

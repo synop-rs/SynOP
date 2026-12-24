@@ -243,7 +243,7 @@ impl CpuDevice {
             })
     }
 
-    /// Single-threaded BLIS 6x16 AVX2+FMA GEMM.
+    /// Single-threaded BLIS SIMD GEMM (dispatched via `SimdKernelVTable` for AVX2/NEON/Scalar).
     pub fn gemm_f32(
         &self,
         m: usize,
@@ -256,6 +256,33 @@ impl CpuDevice {
         c: &mut [f32],
     ) {
         blis_gemm_f32(m, n, k, alpha, a, k, b, n, beta, c, n);
+    }
+
+    /// Single-threaded BLIS SIMD GEMM with explicit leading dimensions `(lda, ldb, ldc)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gemm_f32_strided(
+        &self,
+        m: usize,
+        n: usize,
+        k: usize,
+        alpha: f32,
+        a: &[f32],
+        lda: usize,
+        b: &[f32],
+        ldb: usize,
+        beta: f32,
+        c: &mut [f32],
+        ldc: usize,
+    ) {
+        blis_gemm_f32(m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    }
+
+    /// Numerically stable in-place row softmax dispatched via `SimdKernelVTable` (AVX2/NEON/Scalar).
+    /// Returns `lse = max + ln(sum)`.
+    #[inline]
+    pub fn softmax_row_f32(&self, row: &mut [f32]) -> f32 {
+        // SAFETY: `row` is a valid mutable slice of `row.len()` f32s matching the active ISA vtable.
+        unsafe { (self.vtable.softmax_row_f32)(row.as_mut_ptr(), row.len()) }
     }
 
     /// Multi-core work-stealing BLIS 6x16 AVX2+FMA GEMM across `self.pool`.
