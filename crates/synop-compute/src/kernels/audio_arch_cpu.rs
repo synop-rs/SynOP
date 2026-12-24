@@ -20,27 +20,42 @@ pub fn cpu_stft_log_mel(
     let hann: Vec<f32> = (0..win_length)
         .map(|j| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * j as f32 / win_length as f32).cos()))
         .collect();
-    for bi in 0..b {
-        for fi in 0..n_frames {
-            let mut power = vec![0.0f32; f_bins];
-            for k in 0..f_bins {
-                let (mut re, mut im) = (0.0f32, 0.0f32);
-                let ang_step = -2.0 * std::f32::consts::PI * (k as f32) / (n_fft as f32);
-                for j in 0..win_length {
-                    let pos = fi * hop_length + j;
-                    let s = if pos < l { w_f[bi * l + pos] * hann[j] } else { 0.0 };
-                    let (sn, cs) = (ang_step * j as f32).sin_cos();
-                    re += s * cs;
-                    im += s * sn;
+    let total_frames = b * n_frames;
+    let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(total_frames.max(1));
+    let chunk_frames = total_frames.div_ceil(n_threads);
+    std::thread::scope(|s| {
+        for (tid, out_chunk) in out.chunks_mut(chunk_frames * n_mels).enumerate() {
+            let f_start = tid * chunk_frames;
+            let w_ref = &w_f;
+            let m_ref = &m_f;
+            let h_ref = &hann;
+            s.spawn(move || {
+                let mut power = vec![0.0f32; f_bins];
+                let count = out_chunk.len() / n_mels;
+                for local_f in 0..count {
+                    let gf = f_start + local_f;
+                    let bi = gf / n_frames;
+                    let fi = gf % n_frames;
+                    for k in 0..f_bins {
+                        let (mut re, mut im) = (0.0f32, 0.0f32);
+                        let ang_step = -2.0 * std::f32::consts::PI * (k as f32) / (n_fft as f32);
+                        for j in 0..win_length {
+                            let pos = fi * hop_length + j;
+                            let sv = if pos < l { w_ref[bi * l + pos] * h_ref[j] } else { 0.0 };
+                            let (sn, cs) = (ang_step * j as f32).sin_cos();
+                            re += sv * cs;
+                            im += sv * sn;
+                        }
+                        power[k] = re * re + im * im;
+                    }
+                    for mi in 0..n_mels {
+                        let acc: f32 = (0..f_bins).map(|k| power[k] * m_ref[mi * f_bins + k]).sum();
+                        out_chunk[local_f * n_mels + mi] = acc.max(1e-6).ln();
+                    }
                 }
-                power[k] = re * re + im * im;
-            }
-            for mi in 0..n_mels {
-                let acc: f32 = (0..f_bins).map(|k| power[k] * m_f[mi * f_bins + k]).sum();
-                out[(bi * n_frames + fi) * n_mels + mi] = acc.max(1e-6).ln();
-            }
+            });
         }
-    }
+    });
     DenseTensor::from_f32_slice(ctx, &[b as i64, n_frames as i64, n_mels as i64], &out)
 }
 

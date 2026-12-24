@@ -10,8 +10,83 @@
 
 extern "C" {
 
-// 1. 3D/N-D PointCloud K-Nearest Neighbors (kNN, K <= 32 in registers)
-//    Fast shared-memory tiled path for D == 3 (64x less global memory traffic) + general N-D fallback.
+// 1a. Warp-Parallel 3D/N-D kNN (1 warp = 32 lanes per query point, M <= 1024, K <= 32)
+//     Grid: (B, ceil(N / 4)), Block: (32, 4) — saturates all SMs + 32-way parallel distance & warp-argmin!
+__global__ void synop_knn_warp_fast(
+    const float* __restrict__ query,
+    const float* __restrict__ support,
+    int* __restrict__ out_idx,
+    float* __restrict__ out_dist,
+    unsigned long long B_sz,
+    unsigned long long N,
+    unsigned long long M,
+    unsigned long long D,
+    unsigned long long K
+) {
+    unsigned long long bi = (unsigned long long)blockIdx.x;
+    unsigned int lane = threadIdx.x;
+    unsigned int wid  = threadIdx.y;
+    unsigned long long ni = (unsigned long long)blockIdx.y * 4ULL + (unsigned long long)wid;
+    if (bi >= B_sz || ni >= N) return;
+
+    const float* q_ptr = query + (bi * N + ni) * D;
+    const float* s_base = support + bi * M * D;
+
+    float d_reg[32];
+    int n_local = 0;
+    if (D == 3ULL) {
+        float qx = q_ptr[0], qy = q_ptr[1], qz = q_ptr[2];
+        for (unsigned long long mi = (unsigned long long)lane; mi < M; mi += 32ULL) {
+            float dx = qx - s_base[mi * 3ULL + 0ULL];
+            float dy = qy - s_base[mi * 3ULL + 1ULL];
+            float dz = qz - s_base[mi * 3ULL + 2ULL];
+            d_reg[n_local++] = fmaf(dz, dz, fmaf(dy, dy, dx * dx));
+        }
+    } else {
+        for (unsigned long long mi = (unsigned long long)lane; mi < M; mi += 32ULL) {
+            const float* s_ptr = s_base + mi * D;
+            float d2 = 0.0f;
+            for (unsigned long long d = 0ULL; d < D; ++d) {
+                float diff = q_ptr[d] - s_ptr[d];
+                d2 = fmaf(diff, diff, d2);
+            }
+            d_reg[n_local++] = d2;
+        }
+    }
+
+    unsigned long long o_base = (bi * N + ni) * K;
+    for (unsigned long long ki = 0ULL; ki < K; ++ki) {
+        float best_d = 3.402823466e+38f;
+        int best_slot = -1;
+        for (int s = 0; s < n_local; ++s) {
+            if (d_reg[s] < best_d) {
+                best_d = d_reg[s];
+                best_slot = s;
+            }
+        }
+        int best_mi = (best_slot >= 0) ? (best_slot * 32 + (int)lane) : 2147483647;
+        float wd = best_d;
+        int wmi = best_mi;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            float od = __shfl_xor_sync(0xFFFFFFFFu, wd, off);
+            int omi  = __shfl_xor_sync(0xFFFFFFFFu, wmi, off);
+            if (od < wd || (od == wd && omi < wmi)) {
+                wd = od;
+                wmi = omi;
+            }
+        }
+        if (lane == 0u) {
+            out_idx[o_base + ki] = wmi;
+            out_dist[o_base + ki] = wd;
+        }
+        if (best_mi == wmi && best_slot >= 0) {
+            d_reg[best_slot] = 3.402823466e+38f;
+        }
+    }
+}
+
+// 1b. General 3D/N-D PointCloud K-Nearest Neighbors (fallback for M > 1024, K <= 32)
 __global__ void synop_knn_nd(
     const float* __restrict__ query,
     const float* __restrict__ support,

@@ -28,6 +28,20 @@ pub fn cuda_knn_3d(
     let (b, n, d, m) = (query.dims()[0], query.dims()[1], query.dims()[2], support.dims()[1]);
     let out_idx = DenseTensor::allocate(ctx, &[b as i64, n as i64, k as i64], ScalarDType::I32)?;
     let out_dist = DenseTensor::allocate(ctx, &[b as i64, n as i64, k as i64], ScalarDType::F32)?;
+    if m <= 1024 {
+        let kern = compile_geo(ctx, "synop_knn_warp_fast")?;
+        let mut grid = LaunchGrid::new_1d(1, 1);
+        grid.grid = [b as u32, n.div_ceil(4) as u32, 1];
+        grid.block = [32, 4, 1];
+        launch_grid(
+            ctx,
+            &kern,
+            grid,
+            &[query.buffer(), support.buffer(), out_idx.buffer(), out_dist.buffer()],
+            &[b as u64, n as u64, m as u64, d as u64, k as u64],
+        )?;
+        return Ok((out_idx, out_dist));
+    }
     let kern = compile_geo(ctx, "synop_knn_nd")?;
     let mut grid = LaunchGrid::new_1d(1, 1);
     grid.grid = [b as u32, n.div_ceil(64) as u32, 1];

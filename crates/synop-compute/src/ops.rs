@@ -2044,6 +2044,21 @@ pub fn latent_moe_ffn(
             ctx, x, w_lat_down, w_lat_up, w_gate, w_up, w_down, topk_weights, topk_ids, norm_weight,
         );
     }
+    let orig_dt = x.dtype();
+    if orig_dt != ScalarDType::F32 {
+        let x32 = x.cast(ctx, ScalarDType::F32)?;
+        let wld = w_lat_down.cast(ctx, ScalarDType::F32)?;
+        let wlu = w_lat_up.cast(ctx, ScalarDType::F32)?;
+        let wg = w_gate.cast(ctx, ScalarDType::F32)?;
+        let wu = w_up.cast(ctx, ScalarDType::F32)?;
+        let wd = w_down.cast(ctx, ScalarDType::F32)?;
+        let nw32 = match norm_weight {
+            Some(nw) => Some(nw.cast(ctx, ScalarDType::F32)?),
+            None => None,
+        };
+        let y32 = latent_moe_ffn(ctx, &x32, &wld, &wlu, &wg, &wu, &wd, topk_weights, topk_ids, nw32.as_ref())?;
+        return y32.cast(ctx, orig_dt);
+    }
     let z = matmul_ex(ctx, x, w_lat_down, false, true)?;
     let mut z_out = crate::kernels::moe_sparse_cpu::cpu_moe_swiglu_ffn(
         ctx, &z, w_gate, w_up, w_down, topk_weights, topk_ids,

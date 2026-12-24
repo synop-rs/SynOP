@@ -230,17 +230,31 @@ pub fn cpu_dino_koleo_loss(ctx: &ComputeContext, x: &DenseTensor, eps: f32) -> C
         let inv = 1.0 / (ns + 1e-12).sqrt();
         for j in 0..d { xn[i * d + j] = x_f[i * d + j] * inv; }
     }
-    let mut sum = 0.0f32;
-    for i in 0..n {
-        let mut min_d2 = f32::INFINITY;
-        for j in 0..n {
-            if i == j { continue; }
-            let dot: f32 = (0..d).map(|k| xn[i * d + k] * xn[j * d + k]).sum();
-            let d2 = (2.0 - 2.0 * dot).max(0.0);
-            if d2 < min_d2 { min_d2 = d2; }
+    let mut row_losses = vec![0.0f32; n];
+    let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(n.max(1));
+    let chunk = n.div_ceil(n_threads);
+    std::thread::scope(|s| {
+        for (tid, out_c) in row_losses.chunks_mut(chunk).enumerate() {
+            let i_start = tid * chunk;
+            let xn_ref = &xn;
+            s.spawn(move || {
+                for (off, dst) in out_c.iter_mut().enumerate() {
+                    let i = i_start + off;
+                    let mut min_d2 = f32::INFINITY;
+                    let xi = &xn_ref[i * d..(i + 1) * d];
+                    for j in 0..n {
+                        if i == j { continue; }
+                        let xj = &xn_ref[j * d..(j + 1) * d];
+                        let dot: f32 = xi.iter().zip(xj.iter()).map(|(&a, &b)| a * b).sum();
+                        let d2 = (2.0 - 2.0 * dot).max(0.0);
+                        if d2 < min_d2 { min_d2 = d2; }
+                    }
+                    *dst = -(min_d2.sqrt() + eps).ln();
+                }
+            });
         }
-        sum += -(min_d2.sqrt() + eps).ln();
-    }
+    });
+    let sum: f32 = row_losses.iter().sum();
     Ok(sum / (n.max(1) as f32))
 }
 

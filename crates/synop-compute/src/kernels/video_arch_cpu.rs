@@ -32,7 +32,13 @@ pub fn cpu_causal_conv3d(
         }
     }
     let x_pad = DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64, ot as i64, oh as i64, ow as i64], &padded)?;
-    crate::specialized_ops::conv3d(ctx, &x_pad, weight, bias, stride, [0, 0, 0])
+    let w32 = if weight.dtype() == ScalarDType::F32 { weight.clone() } else { weight.cast(ctx, ScalarDType::F32)? };
+    let b32 = match bias {
+        Some(b) => Some(if b.dtype() == ScalarDType::F32 { b.clone() } else { b.cast(ctx, ScalarDType::F32)? }),
+        None => None,
+    };
+    let out = crate::specialized_ops::conv3d(ctx, &x_pad, &w32, b32.as_ref(), stride, [0, 0, 0])?;
+    if x.dtype() == ScalarDType::F32 { Ok(out) } else { out.cast(ctx, x.dtype()) }
 }
 
 pub fn cpu_patchify_3d(ctx: &ComputeContext, x: &DenseTensor, pt: usize, ph: usize, pw: usize) -> ComputeResult<DenseTensor> {
