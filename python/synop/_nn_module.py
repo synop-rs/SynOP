@@ -499,9 +499,9 @@ class TransformerEncoderLayer(Module):
 
     def forward(self, src: Tensor, is_causal: Optional[bool] = None) -> Tensor:
         b, s, d = src.shape
-        x1 = _compute.rmsnorm(src.reshape([b * s, d]), self.norm1_gamma, 1e-5).reshape([b, s, d])
+        x1 = _compute.rmsnorm(src.reshape([b * s, d]), self.norm1_gamma.data, 1e-5).reshape([b, s, d])
         h = src + self.self_attn(x1, is_causal=is_causal)
-        x2 = _compute.rmsnorm(h.reshape([b * s, d]), self.norm2_gamma, 1e-5)
+        x2 = _compute.rmsnorm(h.reshape([b * s, d]), self.norm2_gamma.data, 1e-5)
         ffn_out = self.ffn(x2).reshape([b, s, d])
         return h + ffn_out
 
