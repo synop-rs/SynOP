@@ -98,6 +98,12 @@ impl DenseTensor {
 
     pub fn to_f32_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<f32>> {
         if self.dtype != ScalarDType::F32 {
+            if matches!(
+                self.dtype,
+                ScalarDType::BF16 | ScalarDType::F16 | ScalarDType::F64
+            ) {
+                return self.cast(ctx, ScalarDType::F32)?.to_f32_vec(ctx);
+            }
             return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::F32"));
         }
         let byte_len = self.numel * 4;

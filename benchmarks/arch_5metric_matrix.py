@@ -162,13 +162,14 @@ def build_cases():
     add("Seq/Delta", "kimi_delta_attn", "B2,H4,S128,D64", ["F32", "BF16"], mk_kda)
 
     def mk_gdla(dev, dt):
-        q1 = torch.randn(2, 4, 128, 64, dtype=dt)
-        q2 = torch.randn(2, 4, 128, 64, dtype=dt)
-        c_kv = torch.randn(2, 4, 128, 64, dtype=dt)
-        sq1, sq2, sckv = (_to_synop(x, dev) for x in (q1, q2, c_kv))
-        return (lambda: synop.gdla_attention(sq1, sq2, sckv, 0.5, None, True)), None
+        q1 = torch.randn(2, 4, 128, 64, dtype=dt) * 0.2
+        q2 = torch.randn(2, 4, 128, 64, dtype=dt) * 0.2
+        c_kv = torch.randn(2, 128, 64, dtype=dt) * 0.2
+        ogate = torch.sigmoid(torch.randn(2, 4, 128, 64, dtype=dt))
+        sq1, sq2, sckv, sog = (_to_synop(x, dev) for x in (q1, q2, c_kv, ogate))
+        return (lambda: synop.gdla_attention(sq1, sq2, sckv, 0.4, sog, True, 1.0 / 8.0)), None
 
-    add("Seq/Delta", "gdla_attention", "B2,H4,S128,D64", ["F32", "BF16"], mk_gdla)
+    add("Seq/Delta", "gdla_attention", "B2,H4,S128,Dc64", ["F32", "BF16"], mk_gdla)
 
     # --- 2. SSM / Flex / MLA ---
     def mk_mamba2(dev, dt):
@@ -183,16 +184,21 @@ def build_cases():
     add("SSM/Flex", "mamba2_ssd", "B2,H4,S128,P64,N16", ["F32", "BF16"], mk_mamba2)
 
     def mk_mamba3(dev, dt):
-        x = torch.randn(2, 4, 128, 32, dtype=dt)
-        dt_t = F.softplus(torch.randn(2, 4, 128, dtype=dt))
-        a = -torch.rand(4, dtype=torch.float32) - 0.1
-        b = torch.randn(2, 4, 128, 16, dtype=dt)
-        c = torch.randn(2, 4, 128, 16, dtype=dt)
-        theta = torch.randn(2, 4, 128, 8, dtype=dt) * 0.1
-        sx, sdt, sa, sb, sc, st = (_to_synop(t, dev) for t in (x, dt_t, a, b, c, theta))
-        return (lambda: synop.mamba3_forward(sx, sdt, sa, sb, sc, st)), None
+        x = torch.randn(2, 4, 64, 16, 2, dtype=dt) * 0.2
+        dt_t = F.softplus(torch.randn(2, 4, 64, dtype=dt)) * 0.1
+        a = -torch.rand(4, dtype=torch.float32) - 0.5
+        b = torch.randn(2, 2, 64, 16, 2, dtype=dt) * 0.2
+        c = torch.randn(2, 2, 64, 16, 2, dtype=dt) * 0.2
+        theta = torch.randn(2, 4, 64, 8, dtype=dt) * 0.2
+        beta = torch.sigmoid(torch.randn(2, 4, 64, dtype=dt)) * 0.5
+        gamma = torch.sigmoid(torch.randn(2, 4, 64, dtype=dt)) * 0.5
+        d_skip = torch.randn(4, dtype=torch.float32)
+        sx, sdt, sa, sb, sc, st, sbe, sga, sd = (
+            _to_synop(t, dev) for t in (x, dt_t, a, b, c, theta, beta, gamma, d_skip)
+        )
+        return (lambda: synop.mamba3_forward(sx, sdt, sa, sb, sc, st, sbe, sga, sd)), None
 
-    add("SSM/Flex", "mamba3_forward", "B2,H4,S128,P32,N16", ["F32", "BF16"], mk_mamba3)
+    add("SSM/Flex", "mamba3_forward", "B2,H4,S64,P16,N16,R2", ["F32", "BF16"], mk_mamba3)
 
     def mk_flex(dev, dt):
         q = torch.randn(2, 8, 512, 64, dtype=dt)
@@ -220,28 +226,29 @@ def build_cases():
     add("MoE/Sparse", "moe_topk_router", "T512,E64,K8", ["F32", "BF16"], mk_moe_router)
 
     def mk_latent_moe(dev, dt):
-        x = torch.randn(256, 256, dtype=dt)
+        x = torch.randn(256, 256, dtype=dt) * 0.2
         w_down = torch.randn(64, 256, dtype=dt) * 0.05
         w_up = torch.randn(256, 64, dtype=dt) * 0.05
         w_gate = torch.randn(8, 128, 64, dtype=dt) * 0.05
         w_u = torch.randn(8, 128, 64, dtype=dt) * 0.05
         w_d = torch.randn(8, 64, 128, dtype=dt) * 0.05
+        norm_w = torch.ones(64, dtype=dt)
         ids = torch.randint(0, 8, (256, 2), dtype=torch.int32)
         wts = torch.softmax(torch.randn(256, 2, dtype=torch.float32), dim=-1)
-        sx, swd, swu, swg, swup, swdn, sids, swts = (
-            _to_synop(t, dev) for t in (x, w_down, w_up, w_gate, w_u, w_d, ids, wts)
+        sx, swd, swu, swg, swup, swdn, swts, sids, snw = (
+            _to_synop(t, dev) for t in (x, w_down, w_up, w_gate, w_u, w_d, wts, ids, norm_w)
         )
-        return (lambda: synop.latent_moe_ffn(sx, swd, swu, swg, swup, swdn, sids, swts)), None
+        return (lambda: synop.latent_moe_ffn(sx, swd, swu, swg, swup, swdn, swts, sids, snw)), None
 
     add("MoE/Sparse", "latent_moe_ffn", "T256,D256,L64,E8", ["F32", "BF16"], mk_latent_moe)
 
     def mk_mhc(dev, dt):
-        streams = torch.randn(4, 512, 256, dtype=dt)
-        h_raw = torch.randn(4, 4, dtype=torch.float32)
+        streams = torch.randn(512, 4, 256, dtype=dt)
+        h_raw = torch.randn(4, 4, dtype=torch.float32) * 0.5
         ss, sh = _to_synop(streams, dev), _to_synop(h_raw, dev)
         return (lambda: synop.mhc_sinkhorn_residual(ss, sh, 10)), None
 
-    add("MoE/Sparse", "mhc_sinkhorn", "M4,N512,D256", ["F32", "BF16", "F16"], mk_mhc)
+    add("MoE/Sparse", "mhc_sinkhorn", "N512,M4,D256", ["F32", "BF16", "F16"], mk_mhc)
 
     # --- 4. Vision / SAM 2-3 / DINOv2-3 ---
     def mk_adaln(dev, dt):

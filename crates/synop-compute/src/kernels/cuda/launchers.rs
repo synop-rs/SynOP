@@ -255,8 +255,9 @@ pub fn select_sdpa_algorithm(
             return SdpaAlgorithm::FlashAttn3Fp8;
         }
     }
-    if s_q >= 64
-        && valid_kv_len >= 64
+    let use_blas_shape = (s_q >= 64 && valid_kv_len >= 64)
+        || (!is_causal && s_q.max(valid_kv_len) >= 128 && s_q.saturating_mul(valid_kv_len) >= 4096);
+    if use_blas_shape
         && valid_kv_len <= 2048
         && valid_kv_len == kv_stride
         && ctx.blas_epilogue_service().is_some()

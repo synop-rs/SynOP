@@ -11,6 +11,7 @@
 extern "C" {
 
 // 1. 3D/N-D PointCloud K-Nearest Neighbors (kNN, K <= 32 in registers)
+//    Fast shared-memory tiled path for D == 3 (64x less global memory traffic) + general N-D fallback.
 __global__ void synop_knn_nd(
     const float* __restrict__ query,
     const float* __restrict__ support,
@@ -23,19 +24,79 @@ __global__ void synop_knn_nd(
     unsigned long long K
 ) {
     unsigned long long bi = (unsigned long long)blockIdx.x;
-    unsigned long long ni = (unsigned long long)blockIdx.y * 64ULL + (unsigned long long)threadIdx.x;
-    if (bi >= B_sz || ni >= N) return;
+    unsigned int tid = threadIdx.x;
+    unsigned long long ni = (unsigned long long)blockIdx.y * 64ULL + (unsigned long long)tid;
+    if (bi >= B_sz) return;
 
+    const float* s_base = support + bi * M * D;
+
+    if (D == 3ULL) {
+        __shared__ float sm_x[64];
+        __shared__ float sm_y[64];
+        __shared__ float sm_z[64];
+
+        float qx = 0.0f, qy = 0.0f, qz = 0.0f;
+        bool active = (ni < N);
+        if (active) {
+            const float* q_ptr = query + (bi * N + ni) * 3ULL;
+            qx = q_ptr[0]; qy = q_ptr[1]; qz = q_ptr[2];
+        }
+
+        float best_d[32];
+        int best_i[32];
+        for (unsigned long long ki = 0ULL; ki < K; ++ki) {
+            best_d[ki] = 3.402823466e+38f;
+            best_i[ki] = -1;
+        }
+        unsigned long long k_last = K - 1ULL;
+
+        for (unsigned long long m0 = 0ULL; m0 < M; m0 += 64ULL) {
+            unsigned long long m_idx = m0 + (unsigned long long)tid;
+            if (m_idx < M) {
+                sm_x[tid] = s_base[m_idx * 3ULL + 0ULL];
+                sm_y[tid] = s_base[m_idx * 3ULL + 1ULL];
+                sm_z[tid] = s_base[m_idx * 3ULL + 2ULL];
+            }
+            __syncthreads();
+            if (active) {
+                unsigned long long tile_len = (M - m0 < 64ULL) ? (M - m0) : 64ULL;
+                for (unsigned long long t = 0ULL; t < tile_len; ++t) {
+                    float dx = qx - sm_x[t];
+                    float dy = qy - sm_y[t];
+                    float dz = qz - sm_z[t];
+                    float d2 = fmaf(dz, dz, fmaf(dy, dy, dx * dx));
+                    if (d2 < best_d[k_last]) {
+                        unsigned long long pos = k_last;
+                        while (pos > 0ULL && d2 < best_d[pos - 1ULL]) {
+                            best_d[pos] = best_d[pos - 1ULL];
+                            best_i[pos] = best_i[pos - 1ULL];
+                            --pos;
+                        }
+                        best_d[pos] = d2;
+                        best_i[pos] = (int)(m0 + t);
+                    }
+                }
+            }
+            __syncthreads();
+        }
+        if (active) {
+            unsigned long long o_base = (bi * N + ni) * K;
+            for (unsigned long long ki = 0ULL; ki < K; ++ki) {
+                out_idx[o_base + ki] = best_i[ki];
+                out_dist[o_base + ki] = best_d[ki];
+            }
+        }
+        return;
+    }
+
+    if (ni >= N) return;
     float best_d[32];
     int best_i[32];
     for (unsigned long long ki = 0ULL; ki < K; ++ki) {
         best_d[ki] = 3.402823466e+38f;
         best_i[ki] = -1;
     }
-
     const float* q_ptr = query + (bi * N + ni) * D;
-    const float* s_base = support + bi * M * D;
-
     for (unsigned long long mi = 0ULL; mi < M; ++mi) {
         const float* s_ptr = s_base + mi * D;
         float d2 = 0.0f;
@@ -54,7 +115,6 @@ __global__ void synop_knn_nd(
             best_i[pos] = (int)mi;
         }
     }
-
     unsigned long long o_base = (bi * N + ni) * K;
     for (unsigned long long ki = 0ULL; ki < K; ++ki) {
         out_idx[o_base + ki] = best_i[ki];
