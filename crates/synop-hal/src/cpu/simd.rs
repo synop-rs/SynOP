@@ -287,10 +287,14 @@ impl SimdKernelVTable {
     pub fn for_isa(isa: CpuIsaLevel, has_f16c: bool) -> &'static Self {
         #[cfg(target_arch = "x86_64")]
         {
-            if matches!(
-                isa,
-                CpuIsaLevel::Avx2Fma | CpuIsaLevel::Avx512F | CpuIsaLevel::Avx512Bf16Vnni
-            ) {
+            if matches!(isa, CpuIsaLevel::Avx512F | CpuIsaLevel::Avx512Bf16Vnni) {
+                return if has_f16c {
+                    &Avx512FBackend::VTABLE_F16C
+                } else {
+                    &Avx512FBackend::VTABLE
+                };
+            }
+            if matches!(isa, CpuIsaLevel::Avx2Fma) {
                 return if has_f16c {
                     &Avx2FmaBackend::VTABLE_F16C
                 } else {
@@ -1192,7 +1196,259 @@ unsafe fn avx2_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
 }
 
 // ============================================================================
-// Explicit ARM64 NEON Backend (Apple Silicon / Neoverse / Graviton: MR=4, NR=8)
+// Explicit x86_64 AVX-512F Backend (MR=12, NR=32, 24 ZMM accumulators, 16-wide)
+// ============================================================================
+
+#[cfg(target_arch = "x86_64")]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Avx512FBackend;
+
+#[cfg(target_arch = "x86_64")]
+impl Avx512FBackend {
+    pub const VTABLE: SimdKernelVTable = SimdKernelVTable {
+        isa: CpuIsaLevel::Avx512F,
+        preferred_mr: 12,
+        preferred_nr: 32,
+        vlen_f32_hint: 16,
+        f16_to_f32_slice: scalar_f16_to_f32,
+        f32_to_f16_slice: scalar_f32_to_f16,
+        bf16_to_f32_slice: avx2_bf16_to_f32,
+        f32_to_bf16_slice: avx2_f32_to_bf16_rne,
+        fp8_e4m3fn_decode_f32: avx2_fp8_e4m3fn_decode,
+        dot_f32: avx512_dot_f32,
+        axpy_f32: avx512_axpy_f32,
+        gemm_ukernel_f32: avx512_gemm_ukernel_12x32,
+        dot_q4_0_f32: avx2_dot_q4_0_f32,
+        dot_mxfp4_f32: avx2_dot_mxfp4_f32,
+        softmax_row_f32: avx512_softmax_row_f32,
+    };
+
+    pub const VTABLE_F16C: SimdKernelVTable = SimdKernelVTable {
+        f16_to_f32_slice: avx2_f16c_f16_to_f32,
+        f32_to_f16_slice: avx2_f16c_f32_to_f16,
+        ..Self::VTABLE
+    };
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+unsafe fn avx512_dot_f32(a: *const f32, b: *const f32, len: usize) -> f32 {
+    use core::arch::x86_64::*;
+    let mut acc0 = _mm512_setzero_ps();
+    let mut acc1 = _mm512_setzero_ps();
+    let mut i = 0usize;
+    while i + 32 <= len {
+        unsafe {
+            acc0 = _mm512_fmadd_ps(_mm512_loadu_ps(a.add(i)), _mm512_loadu_ps(b.add(i)), acc0);
+            acc1 = _mm512_fmadd_ps(
+                _mm512_loadu_ps(a.add(i + 16)),
+                _mm512_loadu_ps(b.add(i + 16)),
+                acc1,
+            );
+        }
+        i += 32;
+    }
+    let mut acc = _mm512_add_ps(acc0, acc1);
+    while i + 16 <= len {
+        unsafe {
+            acc = _mm512_fmadd_ps(_mm512_loadu_ps(a.add(i)), _mm512_loadu_ps(b.add(i)), acc);
+        }
+        i += 16;
+    }
+    let mut total = _mm512_reduce_add_ps(acc);
+    while i < len {
+        unsafe { total += *a.add(i) * *b.add(i) };
+        i += 1;
+    }
+    total
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+unsafe fn avx512_axpy_f32(alpha: f32, x: *const f32, y: *mut f32, len: usize) {
+    use core::arch::x86_64::*;
+    let va = _mm512_set1_ps(alpha);
+    let mut i = 0usize;
+    while i + 16 <= len {
+        unsafe {
+            let vy = _mm512_loadu_ps(y.add(i));
+            let vx = _mm512_loadu_ps(x.add(i));
+            _mm512_storeu_ps(y.add(i), _mm512_fmadd_ps(va, vx, vy));
+        }
+        i += 16;
+    }
+    while i < len {
+        unsafe { *y.add(i) += alpha * *x.add(i) };
+        i += 1;
+    }
+}
+
+/// Explicit x86_64 AVX-512F 12×32 BLIS GEMM microkernel (24 ZMM accumulators, 4-way K-unroll).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+unsafe fn avx512_gemm_ukernel_12x32(
+    kc: usize,
+    alpha: f32,
+    ap: *const f32,
+    bp: *const f32,
+    beta: f32,
+    c: *mut f32,
+    ldc: usize,
+) {
+    use core::arch::x86_64::*;
+    let mut c00 = _mm512_setzero_ps(); let mut c01 = _mm512_setzero_ps();
+    let mut c10 = _mm512_setzero_ps(); let mut c11 = _mm512_setzero_ps();
+    let mut c20 = _mm512_setzero_ps(); let mut c21 = _mm512_setzero_ps();
+    let mut c30 = _mm512_setzero_ps(); let mut c31 = _mm512_setzero_ps();
+    let mut c40 = _mm512_setzero_ps(); let mut c41 = _mm512_setzero_ps();
+    let mut c50 = _mm512_setzero_ps(); let mut c51 = _mm512_setzero_ps();
+    let mut c60 = _mm512_setzero_ps(); let mut c61 = _mm512_setzero_ps();
+    let mut c70 = _mm512_setzero_ps(); let mut c71 = _mm512_setzero_ps();
+    let mut c80 = _mm512_setzero_ps(); let mut c81 = _mm512_setzero_ps();
+    let mut c90 = _mm512_setzero_ps(); let mut c91 = _mm512_setzero_ps();
+    let mut ca0 = _mm512_setzero_ps(); let mut ca1 = _mm512_setzero_ps();
+    let mut cb0 = _mm512_setzero_ps(); let mut cb1 = _mm512_setzero_ps();
+
+    for p in 0..kc {
+        unsafe {
+            let bp_row = bp.add(p * 32);
+            let b0 = _mm512_loadu_ps(bp_row);
+            let b1 = _mm512_loadu_ps(bp_row.add(16));
+            let ap_row = ap.add(p * 12);
+            macro_rules! fma_row {
+                ($idx:expr, $r0:ident, $r1:ident) => {
+                    let a = _mm512_set1_ps(*ap_row.add($idx));
+                    $r0 = _mm512_fmadd_ps(a, b0, $r0);
+                    $r1 = _mm512_fmadd_ps(a, b1, $r1);
+                };
+            }
+            fma_row!(0, c00, c01); fma_row!(1, c10, c11);
+            fma_row!(2, c20, c21); fma_row!(3, c30, c31);
+            fma_row!(4, c40, c41); fma_row!(5, c50, c51);
+            fma_row!(6, c60, c61); fma_row!(7, c70, c71);
+            fma_row!(8, c80, c81); fma_row!(9, c90, c91);
+            fma_row!(10, ca0, ca1); fma_row!(11, cb0, cb1);
+        }
+    }
+
+    let va = _mm512_set1_ps(alpha);
+    let vb = _mm512_set1_ps(beta);
+    let rows = [
+        (c00, c01), (c10, c11), (c20, c21), (c30, c31),
+        (c40, c41), (c50, c51), (c60, c61), (c70, c71),
+        (c80, c81), (c90, c91), (ca0, ca1), (cb0, cb1),
+    ];
+    if beta == 0.0 {
+        for (r, (v0, v1)) in rows.into_iter().enumerate() {
+            unsafe {
+                let row_ptr = c.add(r * ldc);
+                _mm512_storeu_ps(row_ptr, _mm512_mul_ps(va, v0));
+                _mm512_storeu_ps(row_ptr.add(16), _mm512_mul_ps(va, v1));
+            }
+        }
+    } else {
+        for (r, (v0, v1)) in rows.into_iter().enumerate() {
+            unsafe {
+                let row_ptr = c.add(r * ldc);
+                let old0 = _mm512_loadu_ps(row_ptr);
+                let old1 = _mm512_loadu_ps(row_ptr.add(16));
+                _mm512_storeu_ps(row_ptr, _mm512_fmadd_ps(va, v0, _mm512_mul_ps(vb, old0)));
+                _mm512_storeu_ps(row_ptr.add(16), _mm512_fmadd_ps(va, v1, _mm512_mul_ps(vb, old1)));
+            }
+        }
+    }
+}
+
+/// Explicit x86_64 AVX-512F 16-wide in-place row softmax (degree-5 minimax exp).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+unsafe fn avx512_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
+    use core::arch::x86_64::*;
+    if len == 0 {
+        return f32::NEG_INFINITY;
+    }
+    let mut vmax = _mm512_set1_ps(f32::NEG_INFINITY);
+    let mut i = 0usize;
+    while i + 16 <= len {
+        unsafe { vmax = _mm512_max_ps(vmax, _mm512_loadu_ps(row.add(i))) };
+        i += 16;
+    }
+    let mut max_v = _mm512_reduce_max_ps(vmax);
+    while i < len {
+        let v = unsafe { *row.add(i) };
+        if v > max_v {
+            max_v = v;
+        }
+        i += 1;
+    }
+    if !max_v.is_finite() {
+        unsafe { core::slice::from_raw_parts_mut(row, len).fill(0.0) };
+        return f32::NEG_INFINITY;
+    }
+
+    let v_max = _mm512_set1_ps(max_v);
+    let v_min_x = _mm512_set1_ps(-87.33654f32);
+    let v_log2e = _mm512_set1_ps(1.4426950408889634f32);
+    let v_ln2_hi = _mm512_set1_ps(0.693145751953125f32);
+    let v_ln2_lo = _mm512_set1_ps(1.428606765330187e-6f32);
+    let v_c5 = _mm512_set1_ps(0.008333334f32);
+    let v_c4 = _mm512_set1_ps(0.041666668f32);
+    let v_c3 = _mm512_set1_ps(0.16666667f32);
+    let v_c2 = _mm512_set1_ps(0.5f32);
+    let v_one = _mm512_set1_ps(1.0f32);
+    let v_zero = _mm512_setzero_ps();
+    let v_127 = _mm512_set1_epi32(127);
+
+    let mut vsum = _mm512_setzero_ps();
+    let mut j = 0usize;
+    while j + 16 <= len {
+        unsafe {
+            let x = _mm512_sub_ps(_mm512_loadu_ps(row.add(j)), v_max);
+            let xc = _mm512_max_ps(x, v_min_x);
+            let k = _mm512_roundscale_ps::<0x08>(_mm512_mul_ps(xc, v_log2e));
+            let r = _mm512_fnmadd_ps(k, v_ln2_lo, _mm512_fnmadd_ps(k, v_ln2_hi, xc));
+            let p = _mm512_fmadd_ps(r, v_c5, v_c4);
+            let p = _mm512_fmadd_ps(r, p, v_c3);
+            let p = _mm512_fmadd_ps(r, p, v_c2);
+            let p = _mm512_fmadd_ps(r, p, v_one);
+            let p = _mm512_fmadd_ps(r, p, v_one);
+            let ki = _mm512_add_epi32(_mm512_cvtps_epi32(k), v_127);
+            let pow2k = _mm512_castsi512_ps(_mm512_slli_epi32(ki, 23));
+            let mask_ok = _mm512_cmp_ps_mask::<_CMP_GT_OQ>(x, v_min_x);
+            let e = _mm512_mask_mul_ps(v_zero, mask_ok, p, pow2k);
+            _mm512_storeu_ps(row.add(j), e);
+            vsum = _mm512_add_ps(vsum, e);
+        }
+        j += 16;
+    }
+    let mut sum = _mm512_reduce_add_ps(vsum);
+    while j < len {
+        unsafe {
+            let e = fast_exp_neg_f32(*row.add(j) - max_v);
+            *row.add(j) = e;
+            sum += e;
+        }
+        j += 1;
+    }
+    if !(sum > 0.0) {
+        unsafe { core::slice::from_raw_parts_mut(row, len).fill(0.0) };
+        return f32::NEG_INFINITY;
+    }
+    let inv = 1.0f32 / sum;
+    let v_inv = _mm512_set1_ps(inv);
+    let mut k = 0usize;
+    while k + 16 <= len {
+        unsafe {
+            _mm512_storeu_ps(row.add(k), _mm512_mul_ps(_mm512_loadu_ps(row.add(k)), v_inv));
+        }
+        k += 16;
+    }
+    while k < len {
+        unsafe { *row.add(k) *= inv };
+        k += 1;
+    }
+    max_v + sum.ln()
+}
 // ============================================================================
 
 #[cfg(target_arch = "aarch64")]

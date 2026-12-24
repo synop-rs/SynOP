@@ -4,7 +4,7 @@
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering, fence};
+use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering, fence};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -231,44 +231,43 @@ impl<T> Drop for DequeState<T> {
 }
 
 #[derive(Clone, Copy)]
-struct TaskSlice {
-    start: usize,
-    end: usize,
+struct ParallelJob {
     fn_ptr: unsafe fn(*const c_void, usize, usize),
     env_ptr: *const c_void,
-    done_counter: *const AtomicUsize,
+    total: usize,
+    chunk_sz: usize,
+    num_chunks: usize,
 }
 
-// SAFETY: `TaskSlice` is executed synchronously inside `parallel_for`, which blocks until
-// `done_counter` reaches 0 before returning to the caller.
-unsafe impl Send for TaskSlice {}
+unsafe fn noop_job(_: *const c_void, _: usize, _: usize) {}
 
 struct PoolShared {
-    deques: Vec<WorkStealingDeque<TaskSlice>>,
+    num_threads: usize,
+    job: UnsafeCell<ParallelJob>,
+    /// Incremented by caller (Release/SeqCst) when a new job is published.
+    job_epoch: CachePadded<AtomicU64>,
+    /// Set `true` by caller once all chunks finish so late workers exit immediately before reuse.
+    job_closed: CachePadded<AtomicBool>,
+    /// Lock-free dynamic chunk cursor shared by all threads.
+    next_chunk: CachePadded<AtomicUsize>,
+    /// Completed chunk count for the current job.
+    done_chunks: CachePadded<AtomicUsize>,
+    /// Number of background workers currently inside the active job scope.
+    active_workers: CachePadded<AtomicUsize>,
     shutdown: AtomicBool,
-    epoch: Mutex<u64>,
+    sleep_lock: Mutex<()>,
     wake_cv: Condvar,
-    active_tasks: AtomicUsize,
     sleeping_workers: AtomicUsize,
 }
 
-impl PoolShared {
-    fn try_fetch(&self, worker_id: usize) -> Option<TaskSlice> {
-        if let Some(t) = self.deques[worker_id].pop_local() {
-            return Some(t);
-        }
-        let n = self.deques.len();
-        for offset in 1..n {
-            let victim = (worker_id + offset) % n;
-            if let Some(t) = self.deques[victim].steal() {
-                return Some(t);
-            }
-        }
-        None
-    }
-}
+// SAFETY: `PoolShared::job` is written only by the thread holding `dispatch_lock` while
+// `active_workers == 0`, and read by workers only between `job_epoch` Acquire load and
+// `active_workers` Release decrement.
+unsafe impl Send for PoolShared {}
+unsafe impl Sync for PoolShared {}
 
-/// Persistent work-stealing thread pool (`044`) with zero-overhead scoped `parallel_for`.
+/// Persistent ultra-low-latency parallel thread pool (`044`) with lock-free atomic broadcast
+/// `parallel_for` dispatch (inspired by OpenMP / PyTorch ATen intraop pool).
 pub struct CpuWorkStealingPool {
     shared: Arc<PoolShared>,
     workers: Vec<JoinHandle<()>>,
@@ -279,16 +278,23 @@ pub struct CpuWorkStealingPool {
 impl CpuWorkStealingPool {
     pub fn new(num_threads: usize) -> Arc<Self> {
         let count = num_threads.max(1);
-        let mut deques = Vec::with_capacity(count);
-        for _ in 0..count {
-            deques.push(WorkStealingDeque::with_capacity(64));
-        }
         let shared = Arc::new(PoolShared {
-            deques,
+            num_threads: count,
+            job: UnsafeCell::new(ParallelJob {
+                fn_ptr: noop_job,
+                env_ptr: core::ptr::null(),
+                total: 0,
+                chunk_sz: 1,
+                num_chunks: 0,
+            }),
+            job_epoch: CachePadded(AtomicU64::new(0)),
+            job_closed: CachePadded(AtomicBool::new(true)),
+            next_chunk: CachePadded(AtomicUsize::new(0)),
+            done_chunks: CachePadded(AtomicUsize::new(0)),
+            active_workers: CachePadded(AtomicUsize::new(0)),
             shutdown: AtomicBool::new(false),
-            epoch: Mutex::new(0),
+            sleep_lock: Mutex::new(()),
             wake_cv: Condvar::new(),
-            active_tasks: AtomicUsize::new(0),
             sleeping_workers: AtomicUsize::new(0),
         });
 
@@ -301,23 +307,41 @@ impl CpuWorkStealingPool {
                 .spawn(move || {
                     let mut seen_epoch = 0u64;
                     loop {
-                        if let Some(task) = sh.try_fetch(wid) {
-                            // SAFETY: `parallel_for` guarantees `env_ptr` & `done_counter` outlive execution.
-                            unsafe {
-                                (task.fn_ptr)(task.env_ptr, task.start, task.end);
-                                (*task.done_counter).fetch_sub(1, Ordering::Release);
+                        let cur = sh.job_epoch.0.load(Ordering::Acquire);
+                        if cur != seen_epoch {
+                            seen_epoch = cur;
+                            sh.active_workers.0.fetch_add(1, Ordering::AcqRel);
+                            // Re-check `job_closed` after incrementing `active_workers` to guarantee
+                            // caller never mutates `sh.job` while we read it.
+                            if !sh.job_closed.0.load(Ordering::Acquire) {
+                                // SAFETY: caller keeps `job` immutable until `job_closed == true && active_workers == 0`.
+                                let job = unsafe { *sh.job.get() };
+                                loop {
+                                    let c = sh.next_chunk.0.fetch_add(1, Ordering::Relaxed);
+                                    if c >= job.num_chunks {
+                                        break;
+                                    }
+                                    let start = c * job.chunk_sz;
+                                    let end = (start + job.chunk_sz).min(job.total);
+                                    // SAFETY: `parallel_for` guarantees `env_ptr` outlives execution.
+                                    unsafe {
+                                        (job.fn_ptr)(job.env_ptr, start, end);
+                                    }
+                                    sh.done_chunks.0.fetch_add(1, Ordering::Release);
+                                }
                             }
-                            sh.active_tasks.fetch_sub(1, Ordering::AcqRel);
+                            sh.active_workers.0.fetch_sub(1, Ordering::Release);
                             continue;
                         }
                         if sh.shutdown.load(Ordering::Acquire) {
                             break;
                         }
-                        // Adaptive spin before parking so back-to-back micro-dispatches avoid futex wakeups.
+                        // Adaptive spin (~0.4ms) before parking so back-to-back layers / benchmark
+                        // iterations incur ZERO futex wakeup latency while idle threads still sleep.
                         let mut found = false;
-                        for _ in 0..4096 {
+                        for _ in 0..65_536 {
                             core::hint::spin_loop();
-                            if sh.active_tasks.load(Ordering::Acquire) > 0
+                            if sh.job_epoch.0.load(Ordering::Acquire) != seen_epoch
                                 || sh.shutdown.load(Ordering::Acquire)
                             {
                                 found = true;
@@ -327,18 +351,16 @@ impl CpuWorkStealingPool {
                         if found {
                             continue;
                         }
-                        let mut g = sh.epoch.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut g = sh.sleep_lock.lock().unwrap_or_else(|e| e.into_inner());
                         sh.sleeping_workers.fetch_add(1, Ordering::SeqCst);
-                        while *g == seen_epoch
-                            && sh.active_tasks.load(Ordering::SeqCst) == 0
+                        while sh.job_epoch.0.load(Ordering::SeqCst) == seen_epoch
                             && !sh.shutdown.load(Ordering::SeqCst)
                         {
                             g = sh.wake_cv.wait(g).unwrap_or_else(|e| e.into_inner());
                         }
                         sh.sleeping_workers.fetch_sub(1, Ordering::SeqCst);
-                        seen_epoch = *g;
                         if sh.shutdown.load(Ordering::Acquire)
-                            && sh.active_tasks.load(Ordering::Acquire) == 0
+                            && sh.job_epoch.0.load(Ordering::Acquire) == seen_epoch
                         {
                             break;
                         }
@@ -356,13 +378,13 @@ impl CpuWorkStealingPool {
     }
 
     pub fn num_threads(&self) -> usize {
-        self.shared.deques.len()
+        self.shared.num_threads
     }
 
     /// Executes `f(start, end)` in parallel across `[0, total)` in chunks of at least `grain`.
     ///
-    /// Uses work-stealing across all worker threads + the calling thread (worker 0) and blocks
-    /// until every chunk finishes.
+    /// Uses single-atomic-broadcast dynamic chunking across all worker threads + the calling
+    /// thread (worker 0) and blocks until every chunk finishes.
     pub fn parallel_for<F>(&self, total: usize, grain: usize, f: F)
     where
         F: Fn(usize, usize) + Sync,
@@ -370,7 +392,7 @@ impl CpuWorkStealingPool {
         if total == 0 {
             return;
         }
-        let n_threads = self.shared.deques.len();
+        let n_threads = self.shared.num_threads;
         let eff_grain = grain.max(1);
         if n_threads <= 1 || total <= eff_grain {
             f(0, total);
@@ -382,7 +404,7 @@ impl CpuWorkStealingPool {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
 
-        // Split into up to `2 * n_threads` chunks for fine work-stealing load balance.
+        // Split into up to `2 * n_threads` chunks for fine dynamic load balance.
         let max_chunks = (n_threads * 2).min(total.div_ceil(eff_grain));
         let chunk_sz = total.div_ceil(max_chunks).max(eff_grain);
         let num_chunks = total.div_ceil(chunk_sz);
@@ -397,46 +419,51 @@ impl CpuWorkStealingPool {
             func(start, end);
         }
 
-        let remaining = AtomicUsize::new(num_chunks);
-        let env_ptr = (&f as *const F) as *const c_void;
-        let done_ptr = &remaining as *const AtomicUsize;
-
-        for c in 0..num_chunks {
-            let start = c * chunk_sz;
-            let end = (start + chunk_sz).min(total);
-            let target_q = c % n_threads;
-            self.shared.deques[target_q].push_local(TaskSlice {
-                start,
-                end,
-                fn_ptr: trampoline::<F>,
-                env_ptr,
-                done_counter: done_ptr,
-            });
+        // Wait for any straggler worker from a prior epoch to leave the job scope (normally already 0).
+        while self.shared.active_workers.0.load(Ordering::Acquire) > 0 {
+            core::hint::spin_loop();
         }
-        // Dekker SeqCst fence pair with worker's `sleeping_workers.fetch_add(SeqCst)` + `active_tasks.load(SeqCst)`:
-        // guarantees zero lost wakeups while avoiding futex syscalls when workers are already spinning.
-        self.shared
-            .active_tasks
-            .fetch_add(num_chunks, Ordering::SeqCst);
+
+        // SAFETY: `dispatch_lock` held and `active_workers == 0`, so we have exclusive access to `job`.
+        unsafe {
+            *self.shared.job.get() = ParallelJob {
+                fn_ptr: trampoline::<F>,
+                env_ptr: (&f as *const F) as *const c_void,
+                total,
+                chunk_sz,
+                num_chunks,
+            };
+        }
+        self.shared.next_chunk.0.store(0, Ordering::Relaxed);
+        self.shared.done_chunks.0.store(0, Ordering::Relaxed);
+        self.shared.job_closed.0.store(false, Ordering::Release);
+
+        // Dekker SeqCst pair with worker's `sleeping_workers.fetch_add(SeqCst)` + `job_epoch.load(SeqCst)`.
+        self.shared.job_epoch.0.fetch_add(1, Ordering::SeqCst);
 
         if self.shared.sleeping_workers.load(Ordering::SeqCst) > 0 {
-            let mut ep = self.shared.epoch.lock().unwrap_or_else(|e| e.into_inner());
-            *ep = ep.wrapping_add(1);
+            let _g = self.shared.sleep_lock.lock().unwrap_or_else(|e| e.into_inner());
             self.shared.wake_cv.notify_all();
         }
 
-        // Caller participates as worker 0 until all chunks complete.
-        while remaining.load(Ordering::Acquire) > 0 {
-            if let Some(task) = self.shared.try_fetch(0) {
-                // SAFETY: `parallel_for` keeps `f` and `remaining` alive until `remaining == 0`.
-                unsafe {
-                    (task.fn_ptr)(task.env_ptr, task.start, task.end);
-                    (*task.done_counter).fetch_sub(1, Ordering::Release);
-                }
-                self.shared.active_tasks.fetch_sub(1, Ordering::AcqRel);
-            } else {
-                core::hint::spin_loop();
+        // Caller participates as worker 0 until all chunks are claimed.
+        loop {
+            let c = self.shared.next_chunk.0.fetch_add(1, Ordering::Relaxed);
+            if c >= num_chunks {
+                break;
             }
+            let start = c * chunk_sz;
+            let end = (start + chunk_sz).min(total);
+            f(start, end);
+            self.shared.done_chunks.0.fetch_add(1, Ordering::Release);
+        }
+
+        while self.shared.done_chunks.0.load(Ordering::Acquire) < num_chunks {
+            core::hint::spin_loop();
+        }
+        self.shared.job_closed.0.store(true, Ordering::Release);
+        while self.shared.active_workers.0.load(Ordering::Acquire) > 0 {
+            core::hint::spin_loop();
         }
     }
 
@@ -634,10 +661,13 @@ impl CpuWorkStealingPool {
 
 impl Drop for CpuWorkStealingPool {
     fn drop(&mut self) {
-        self.shared.shutdown.store(true, Ordering::Release);
+        self.shared.shutdown.store(true, Ordering::SeqCst);
         {
-            let mut ep = self.shared.epoch.lock().unwrap_or_else(|e| e.into_inner());
-            *ep = ep.wrapping_add(1);
+            let _g = self
+                .shared
+                .sleep_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             self.shared.wake_cv.notify_all();
         }
         for h in self.workers.drain(..) {
