@@ -1016,11 +1016,11 @@ pub fn cuda_flash_sdpa_bwd_bf16(
     )?;
 
     let (k_name, smem_bytes): (&str, u32) = if d == 64 {
-        // D=64: BC=64, BR=64, D_PAD=72 (sm_ds_t aliased on sm_do) -> (4*64*72)*2 + 128*4 = 37,376 B (2 blocks/SM!)
-        ("synop_fa2_mma_bf16_d64_bwd", 37_376)
+        // D=64: BC=64, BR=64, D_PAD=72, dedicated sm_ds_t[64*72] -> (5*64*72)*2 + 128*4 = 46,592 B (still 2 blocks/SM!)
+        ("synop_fa2_mma_bf16_d64_bwd", 46_592)
     } else {
-        // D=128: BC=64, BR=64, D_PAD=136 (sm_ds_t aliased on sm_do) -> (4*64*136)*2 + 128*4 = 70,144 B
-        ("synop_fa2_mma_bf16_d128_bwd", 70_144)
+        // D=128: BC=64, BR=64, D_PAD=136, dedicated sm_ds_t[64*72] -> (4*64*136 + 64*72)*2 + 128*4 = 79,360 B
+        ("synop_fa2_mma_bf16_d128_bwd", 79_360)
     };
     let k_bwd = compile_cuda_fn(ctx, k_name)?;
     let lse_f32 = if lse.dtype() == ScalarDType::F32 {

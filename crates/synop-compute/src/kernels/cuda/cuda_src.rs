@@ -1097,9 +1097,10 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
     unsigned short* sm_v = sm_k + BC * D_PAD;
     unsigned short* sm_q = sm_v + BC * D_PAD;
     unsigned short* sm_do = sm_q + BR * D_PAD;
-    // sm_ds_t[64 * 72] (9,216 B) aliases sm_do (9,216 B for D=64, 17,408 B for D=128)!
-    unsigned short* sm_ds_t = sm_do;
-    float* sm_lse = (float*)(sm_do + BR * D_PAD);
+    // Dedicated sm_ds_t[64 * 72] (9,216 B): eliminates 3 of 5 barriers/tile & overlaps BOTH Q+dO loads with MMA 5!
+    // Total SMEM: D=64 -> 46,592 B (still 2 blocks/SM = 93 KiB < 100 KiB!), D=128 -> 79,360 B (< 100 KiB).
+    unsigned short* sm_ds_t = sm_do + BR * D_PAD;
+    float* sm_lse = (float*)(sm_ds_t + BC * DS_T_PAD);
     float* sm_d = sm_lse + BR;
 
     int tid = threadIdx.x;
@@ -1186,7 +1187,7 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
 
     unsigned long long n_q_tiles = (s_q > q_loop_start) ? ((s_q - q_loop_start + 63ULL) / 64ULL) : 0ULL;
 
-    // Prologue: prefetch Q + LSE + D for first Q-tile (step_idx = 0)
+    // Prologue: prefetch BOTH Q and dO (+ LSE, D) for first Q-tile (step_idx = 0)
     if (n_q_tiles > 0ULL) {
         unsigned long long t0 = kv_block_idx % n_q_tiles;
         unsigned long long q0_start = q_loop_start + t0 * 64ULL;
@@ -1197,7 +1198,9 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
             unsigned long long g_q = q0_start + (unsigned long long)r;
             bool ok = g_q < s_q;
             const uint4* qp = (const uint4*)(q_head + (ok ? g_q : 0ULL) * (unsigned long long)HEAD_DIM) + cv;
+            const uint4* dop = (const uint4*)(do_head + (ok ? g_q : 0ULL) * (unsigned long long)HEAD_DIM) + cv;
             synop_cp_async_cg_16(((uint4*)(sm_q + r * D_PAD)) + cv, qp, ok);
+            synop_cp_async_cg_16(((uint4*)(sm_do + r * D_PAD)) + cv, dop, ok);
         }
         if (tid < BR) {
             unsigned long long g_q = q0_start + (unsigned long long)tid;
@@ -1205,26 +1208,16 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
             sm_d[tid] = (g_q < s_q) ? d_head[g_q] : 0.0f;
         }
         synop_cp_async_commit();
+        synop_cp_async_wait0();
+        __syncthreads();
     }
 
-    // 3. Main Q-Tile Loop (BR = 64) with zero-SMEM-overhead cp.async pipelining of BOTH Q and dO!
+    // 3. Main Q-Tile Loop (BR = 64): ONLY 2 __syncthreads() per tile with full Q+dO prefetch overlapped with MMA 5!
+    int k_loc0 = kv_warp_local + group_id;
+    int k_loc1 = k_loc0 + 8;
     for (unsigned long long step_idx = 0ULL; step_idx < n_q_tiles; ++step_idx) {
         unsigned long long t_cur = (step_idx + kv_block_idx) % n_q_tiles;
         unsigned long long q_tile_start = q_loop_start + t_cur * 64ULL;
-
-        // Issue async dO load for t_cur (overlaps with MMA 1 + P!), then wait ONLY for sm_q (wait_group 1)
-        #pragma unroll
-        for (int v = tid; v < Q_TOTAL_VECS; v += 256) {
-            int r = v / VEC_PER_ROW;
-            int cv = v % VEC_PER_ROW;
-            unsigned long long g_q = q_tile_start + (unsigned long long)r;
-            bool ok = g_q < s_q;
-            const uint4* dop = (const uint4*)(do_head + (ok ? g_q : 0ULL) * (unsigned long long)HEAD_DIM) + cv;
-            synop_cp_async_cg_16(((uint4*)(sm_do + r * D_PAD)) + cv, dop, ok);
-        }
-        synop_cp_async_commit();
-        synop_cp_async_wait1();
-        __syncthreads();
 
         unsigned long long q_start = q_tile_start + (unsigned long long)q_sub;
         bool need_mask = (kv_block_start + 64ULL > s_kv) || (q_start + 32ULL > s_q) ||
@@ -1316,11 +1309,7 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
             }
         }
 
-        // Wait for sm_do of t_cur (already loaded in background during MMA 1 + P!)
-        synop_cp_async_wait0();
-        __syncthreads();
-
-        // 3b. MMA 2: dV += P^T @ dO (done before MMA 3 so p_reg stays hot and sm_do is reused!)
+        // 3b. MMA 2: dV += P^T @ dO (sm_do is already resident!)
         #pragma unroll
         for (int step = 0; step < 2; ++step) {
             int sm_row = q_sub + step * 16 + ld_row;
@@ -1404,10 +1393,16 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
                 ds_reg[step][1] = synop_pack_bf16x2(scale * p10 * (dp_t[n0][2] - d0), scale * p11 * (dp_t[n0][3] - d1));
                 ds_reg[step][2] = synop_pack_bf16x2(scale * p02 * (dp_t[n1][0] - d2), scale * p03 * (dp_t[n1][1] - d3));
                 ds_reg[step][3] = synop_pack_bf16x2(scale * p12 * (dp_t[n1][2] - d2), scale * p13 * (dp_t[n1][3] - d3));
+
+                // Immediately store ds_reg -> dedicated sm_ds_t (overlaps with MMA 4, no barrier needed!)
+                *(unsigned int*)(sm_ds_t + k_loc0 * DS_T_PAD + qc0) = ds_reg[step][0];
+                *(unsigned int*)(sm_ds_t + k_loc1 * DS_T_PAD + qc0) = ds_reg[step][1];
+                *(unsigned int*)(sm_ds_t + k_loc0 * DS_T_PAD + qc2) = ds_reg[step][2];
+                *(unsigned int*)(sm_ds_t + k_loc1 * DS_T_PAD + qc2) = ds_reg[step][3];
             }
         }
 
-        // 3d. MMA 4: dK += dS^T @ Q (sm_do is now DEAD across all warps after this sync!)
+        // 3d. MMA 4: dK += dS^T @ Q
         #pragma unroll
         for (int step = 0; step < 2; ++step) {
             int sm_row = q_sub + step * 16 + ld_row;
@@ -1430,9 +1425,10 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
                 );
             }
         }
+        // Barrier #1: sm_q, sm_do, sm_lse, sm_d are dead AND sm_ds_t is complete!
         __syncthreads();
 
-        // Prefetch NEXT Q-tile's sm_q + sm_lse + sm_d (overlaps with sm_ds_t store + MMA 5 + dQ atomics!)
+        // Prefetch BOTH Q_next and dO_next (+ LSE, D) — overlaps 100% with MMA 5 + dQ atomics!
         if (step_idx + 1ULL < n_q_tiles) {
             unsigned long long t_next = (step_idx + 1ULL + kv_block_idx) % n_q_tiles;
             unsigned long long q_next_start = q_loop_start + t_next * 64ULL;
@@ -1443,7 +1439,9 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
                 unsigned long long g_q = q_next_start + (unsigned long long)r;
                 bool ok = g_q < s_q;
                 const uint4* qp = (const uint4*)(q_head + (ok ? g_q : 0ULL) * (unsigned long long)HEAD_DIM) + cv;
+                const uint4* dop = (const uint4*)(do_head + (ok ? g_q : 0ULL) * (unsigned long long)HEAD_DIM) + cv;
                 synop_cp_async_cg_16(((uint4*)(sm_q + r * D_PAD)) + cv, qp, ok);
+                synop_cp_async_cg_16(((uint4*)(sm_do + r * D_PAD)) + cv, dop, ok);
             }
             if (tid < BR) {
                 unsigned long long g_q = q_next_start + (unsigned long long)tid;
@@ -1452,20 +1450,6 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
             }
             synop_cp_async_commit();
         }
-
-        // Store ds_reg[2][4] -> sm_ds_t[64 x 72] (K-major, aliased onto sm_do) via vectorized 32-bit zero-conflict stores!
-        int k_loc0 = kv_warp_local + group_id;
-        int k_loc1 = k_loc0 + 8;
-        #pragma unroll
-        for (int step = 0; step < 2; ++step) {
-            int qc0 = q_sub + step * 16 + t_in_g * 2;
-            int qc2 = qc0 + 8;
-            *(unsigned int*)(sm_ds_t + k_loc0 * DS_T_PAD + qc0) = ds_reg[step][0];
-            *(unsigned int*)(sm_ds_t + k_loc1 * DS_T_PAD + qc0) = ds_reg[step][1];
-            *(unsigned int*)(sm_ds_t + k_loc0 * DS_T_PAD + qc2) = ds_reg[step][2];
-            *(unsigned int*)(sm_ds_t + k_loc1 * DS_T_PAD + qc2) = ds_reg[step][3];
-        }
-        __syncthreads();
 
         // 3e. MMA 5: dQ_tile[64, D] += dS[64, 64] @ K[64, D] via ldmatrix.x4.trans on sm_ds_t and sm_k!
         float dq_acc[DQ_D_TILES][4];
@@ -1516,6 +1500,10 @@ __device__ void synop_fa2_mma_bf16_bwd_impl(
                 atomicAdd(dst1 + c, dq_acc[dt][2]);
                 atomicAdd(dst1 + c + 1, dq_acc[dt][3]);
             }
+        }
+        // Barrier #2: wait for Q_next + dO_next prefetch (already arrived during MMA 5 + atomics!)
+        if (step_idx + 1ULL < n_q_tiles) {
+            synop_cp_async_wait0();
         }
         __syncthreads();
     }
