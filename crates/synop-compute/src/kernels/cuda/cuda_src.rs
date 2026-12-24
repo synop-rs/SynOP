@@ -983,7 +983,7 @@ __global__ void synop_sdpa_bwd_row_dot_bf16(
     const unsigned short* o_r = O + row * d;
     float sum = 0.0f;
     for (unsigned long long j = (unsigned long long)lane; j < d; j += 32ULL) {
-        sum += synop_bf16_bits_to_f32(do_r[j]) * synop_bf16_bits_to_f32(o_r[j]);
+        sum += __uint_as_float(((unsigned int)do_r[j]) << 16) * __uint_as_float(((unsigned int)o_r[j]) << 16);
     }
     sum = warp_reduce_sum(sum);
     if (lane == 0) D_out[row] = sum;
