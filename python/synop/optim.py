@@ -35,9 +35,27 @@ class _ManagedOptimizer:
         if eng.current_micro_step == 0:
             eng.zero_grad()
 
-    def step(self, max_norm: float | None = None) -> dict[str, Any]:
+    def step(
+        self,
+        grads: Iterable[Any] | None = None,
+        *,
+        max_norm: float | None = None,
+    ) -> dict[str, Any]:
         """Verifies gradients through Rust `AnalysisEngine` (`VerifiedGrads`) and applies
-        space-aware updates according to each `Parameter.space` (`Free` / `Projected` / `Intrinsic`)."""
+        space-aware updates according to each `Parameter.space` (`Free` / `Projected` / `Intrinsic`).
+
+        Accepts either:
+        - `opt.step()` (uses gradients populated by `loss.backward()` / `tape.grad(loss)`), or
+        - `opt.step(grads)` (explicit `list[Tensor]` returned by `tape.grad(loss, model.parameters())`).
+        """
+        if grads is not None:
+            grad_list = list(grads)
+            if len(grad_list) != len(self._params):
+                raise ValueError(
+                    f"opt.step(grads): expected {len(self._params)} gradients, got {len(grad_list)}"
+                )
+            for p, g in zip(self._params, grad_list):
+                p.grad = g
         eng = get_active_engine()
         ver = eng.verify_for_step(self._params, clip_max_norm_override=max_norm)
         status = ver["status"]
@@ -181,6 +199,23 @@ class Lion(_ManagedOptimizer):
         super().__init__(plist, rust_opt)
 
 
+# Low-level Rust optimizers, gradient utilities, and LR schedulers
+Adagrad = _ag.Adagrad
+Adadelta = _ag.Adadelta
+NAdam = _ag.NAdam
+RAdam = _ag.RAdam
+Adafactor = _ag.Adafactor
+Muon = _ag.Muon
+Lbfgs = _ag.Lbfgs
+Sam = _ag.Sam
+ParamGroup = _ag.ParamGroup
+OptimizerStateDict = _ag.OptimizerStateDict
+GradScaler = _ag.GradScaler
+GradAccumulator = _ag.GradAccumulator
+AsyncGradOffloader = _ag.AsyncGradOffloader
+clip_grad_norm = _ag.clip_grad_norm
+muon_newton_schulz_5 = _ag.muon_newton_schulz_5
+
 CosineWarmupScheduler = _ag.CosineWarmupScheduler
 StepLR = _ag.StepLR
 MultiStepLR = _ag.MultiStepLR
@@ -197,6 +232,21 @@ __all__ = [
     "Sgd",
     "Rmsprop",
     "Lion",
+    "Adagrad",
+    "Adadelta",
+    "NAdam",
+    "RAdam",
+    "Adafactor",
+    "Muon",
+    "Lbfgs",
+    "Sam",
+    "ParamGroup",
+    "OptimizerStateDict",
+    "GradScaler",
+    "GradAccumulator",
+    "AsyncGradOffloader",
+    "clip_grad_norm",
+    "muon_newton_schulz_5",
     "CosineWarmupScheduler",
     "StepLR",
     "MultiStepLR",

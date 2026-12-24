@@ -1,32 +1,51 @@
-"""SynOP Mathematical Analysis module (`Domain`, `Manifold`, `Differential`, `@analytic`,
-`AnalysisEngine`, norms, and operators).
+"""SynOP Mathematical Analysis & Taping module (`synop.analysis`).
 
-Analysis / `Differential` activation rule:
-  - Plain `Tensor` operations outside a model or `@analytic` function run with analysis OFF
-    (pure `compute`, zero graph overhead).
-  - Analysis (`Differential` / `Tape`) is active ONLY inside:
-      1. an `nn.Module` bound to / running under `AnalysisEngine`, OR
-      2. a Python function decorated with `@synop.analytic` (or `@synop.analytic(...)`).
+Canonical home for SynOP's unified mathematical analysis engine:
+  - Explicit Taping (`Tape`, `TrackedTensor`, `TapeSession`, `synop.tape()`)
+  - Reverse-mode VJP, Forward-mode JVP (`DualTensor`, `jvp`), Higher-order (`hvp`, `kth_directional_derivative`, `pinn_pde_derivatives`)
+  - Numerical Integration & Quadrature (`QuadratureRule`, `quadrature_nodes_weights`)
+  - Implicit Function Theorem (`ImplicitIftSolver`) & Neural ODE Adjoint (`NeuralOdeAdjoint`)
+  - Activation Checkpointing (`checkpoint_sequential`)
+  - Differential Geometry (`Domain`, `Manifold`, `SpaceSpec`, `Differential`, `@analytic`)
 """
 
 from __future__ import annotations
 
 import functools
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, TypeVar, overload
+from typing import Any, Callable, Iterable, Iterator, TypeVar, overload
 
 from synop._core import Tensor, autograd as _ag
 from synop.engine import (
     AnalysisEngineSession,
+    GradMap,
     GradPolicy,
+    LossValue,
     ParamId,
+    RustAnalysisEngine as AnalysisEngine,
     analysis_engine,
+    get_active_engine,
     no_grad,
     quadrature_nodes_weights,
 )
 
 F = TypeVar("F", bound=Callable[..., Any])
 
+# Core Rust Taping & Calculus Primitives
+Tape = _ag.Tape
+TrackedTensor = _ag.TrackedTensor
+GradStore = _ag.GradStore
+ForwardDualGuard = _ag.ForwardDualGuard
+DualTensor = _ag.DualTensor
+jvp = _ag.jvp
+hvp = _ag.hvp
+kth_directional_derivative = _ag.kth_directional_derivative
+pinn_pde_derivatives = _ag.pinn_pde_derivatives
+ImplicitIftSolver = _ag.ImplicitIftSolver
+NeuralOdeAdjoint = _ag.NeuralOdeAdjoint
+
+# Differential Geometry & Metric Spaces
 Domain = _ag.Domain
 Manifold = _ag.Manifold
 SpaceSpec = _ag.SpaceSpec
@@ -81,6 +100,221 @@ class Differential:
         return self.vjp
 
 
+class TapeSession:
+    """Ergonomic Python wrapper over Rust `AnalysisEngineSession` + `Tape`.
+
+    Enables a concise, explicit-tape workflow without manual `ParamId` plumbing:
+
+        with synop.tape() as t:
+            loss = synop.functional.mse_loss(model(x), y)
+        grads = t.grad(loss, model.parameters())
+        opt.step(grads)
+    """
+
+    def __init__(self, session: AnalysisEngineSession) -> None:
+        self._session = session
+
+    @property
+    def engine(self) -> AnalysisEngineSession:
+        return self._session
+
+    @property
+    def raw_tape(self) -> Any:
+        return self._session.ensure_tape()
+
+    @property
+    def last_status(self) -> str:
+        return self._session.last_status
+
+    def watch(self, tensor: Tensor) -> Any:
+        """Registers a plain `Tensor` as a differentiable leaf on this tape."""
+        return self._session.ensure_tape(device=tensor.device).leaf(tensor, requires_grad=True)
+
+    def grad(
+        self,
+        loss: Any,
+        params: Iterable[Any] | None = None,
+    ) -> list[Tensor | None] | dict[int, Tensor | None]:
+        """Runs reverse-mode VJP for `loss` and returns gradients.
+
+        - If `params` is provided, returns `list[Tensor | None]` aligned 1:1 with `params`.
+        - If `params` is omitted, returns `{param_id: grad}` for all parameters recorded on this tape.
+        """
+        if isinstance(loss, LossValue):
+            if not getattr(loss, "_backward_done", False):
+                loss.backward()
+        elif hasattr(loss, "backward"):
+            loss.backward()
+        else:
+            raise TypeError(
+                f"tape.grad() expects a LossValue or backward-capable loss handle, got {type(loss).__name__}"
+            )
+        if params is not None:
+            return [getattr(p, "grad", None) for p in params]
+        return {pid: getattr(p, "grad", None) for pid, p in self._session._params.items()}
+
+    def jvp(self, fn: Callable[[Any], Any], primal: Tensor, tangent: Tensor) -> tuple[Tensor, Tensor]:
+        return self._session.jvp(fn, primal, tangent)
+
+    def kth_derivative(self, fn: Callable[[Any], Any], x: Tensor, v: Tensor, order: int) -> Tensor:
+        return self._session.kth_derivative(fn, x, v, order)
+
+    def integrate_1d(self, *args: Any, **kwargs: Any) -> float:
+        return self._session.integrate_1d(*args, **kwargs)
+
+    def integrate_tensor(self, *args: Any, **kwargs: Any) -> Tensor:
+        return self._session.integrate_tensor(*args, **kwargs)
+
+    def ode_solve_rk4(self, *args: Any, **kwargs: Any) -> list[Tensor]:
+        return self._session.ode_solve_rk4(*args, **kwargs)
+
+
+@contextmanager
+def tape(
+    *,
+    non_finite: str = "reject",
+    clip_max_norm: float | None = None,
+    accum_steps: int = 1,
+    use_grad_scaler: bool = False,
+    init_loss_scale: float = 65536.0,
+    policy: GradPolicy | None = None,
+    device: Any = None,
+) -> Iterator[TapeSession]:
+    """Ergonomic scoped taping context backed directly by Rust `AnalysisEngine`.
+
+    Usage:
+        with synop.tape() as t:
+            loss = synop.functional.mse_loss(model(x), y)
+        grads = t.grad(loss, model.parameters())
+        opt.step(grads)
+    """
+    with analysis_engine(
+        mode="train",
+        non_finite=non_finite,
+        clip_max_norm=clip_max_norm,
+        accum_steps=accum_steps,
+        use_grad_scaler=use_grad_scaler,
+        init_loss_scale=init_loss_scale,
+        policy=policy,
+        device=device,
+    ) as session:
+        yield TapeSession(session)
+
+
+def _run_stage_vjp_backward(
+    stage_fn: Callable[[Any], Any],
+    stage_input: Any,
+    *,
+    need_input_grad: bool,
+    device: Any,
+    loss_fn: Callable[[Any, Any], Any] | None = None,
+    target: Any = None,
+    upstream_grad: Any = None,
+) -> tuple[Any, float]:
+    """Shared exact GPU-native VJP backward helper for Activation Checkpointing & PP 1F1B.
+
+    Runs `stage_fn(stage_input)` inside `analysis_engine(device=device)`, either computing `loss_fn`
+    at the terminal stage or injecting `upstream_grad` via exact MSE surrogate
+    `d/dy MSE(y, stop(y) - (N/2) * g) == g`, and returns `(input_grad_or_None, scalar_loss)`.
+    """
+    import synop
+
+    loss_val = 0.0
+    with analysis_engine(device=device) as eng:
+        in_param = synop.nn.Parameter(stage_input, requires_grad=need_input_grad)
+        if need_input_grad:
+            raw_tape = eng.ensure_tape()
+            cur = raw_tape.leaf(in_param.data, requires_grad=True)
+            eng.record_param_leaf(in_param, cur)
+        else:
+            cur = stage_input
+
+        out = stage_fn(cur)
+        if loss_fn is not None:
+            loss = loss_fn(out, target)
+            loss_val = float(loss.item())
+        else:
+            g_local = upstream_grad.to(device)
+            out_raw = out.tensor() if callable(getattr(out, "tensor", None)) else out
+            scaled_g = (
+                synop.Tensor.from_list(
+                    [v * (0.5 * float(g_local.numel)) for v in g_local.to("cpu").tolist()],
+                    list(g_local.shape),
+                ).to(device)
+                if not hasattr(g_local, "scale")
+                else g_local.scale(0.5 * float(g_local.numel))
+            )
+            loss = synop.functional.mse_loss(out, out_raw - scaled_g)
+        loss.backward()
+
+    return (in_param.grad if need_input_grad else None), loss_val
+
+
+def checkpoint_sequential(
+    modules: Iterable[Any],
+    segments: int,
+    x: Any,
+    target: Any,
+    loss_fn: Callable[[Any, Any], Any],
+    *,
+    device: Any = None,
+) -> float:
+    """Activation Checkpointing (`O(sqrt(L))` VRAM) for sequential layer stacks.
+
+    Runs forward pass saving ONLY segment boundary tensors (discarding all intermediate layer
+    activations), then recomputes each segment in reverse order during backward and propagates
+    exact GPU-native activation gradients across segment boundaries.
+
+    Returns the scalar loss value as `float`, with exact `.grad` populated on all parameters.
+    """
+    mods = list(modules)
+    n = len(mods)
+    if n == 0:
+        raise ValueError("checkpoint_sequential requires at least 1 module")
+    n_seg = max(1, min(int(segments), n))
+    seg_size = (n + n_seg - 1) // n_seg
+    seg_groups = [mods[i : i + seg_size] for i in range(0, n, seg_size)]
+
+    dev_spec = device if device is not None else x.device
+
+    boundaries = []
+    h = x
+    for s_idx, group in enumerate(seg_groups):
+        boundaries.append(h)
+        if s_idx < len(seg_groups) - 1:
+            for mod in group:
+                h = mod(h)
+
+    upstream_grad = None
+    loss_val = 0.0
+    for s_idx in range(len(seg_groups) - 1, -1, -1):
+        group = seg_groups[s_idx]
+        for mod in group:
+            for p in mod.parameters():
+                p.grad = None
+
+        def _run_group(inp: Any, _grp: list[Any] = group) -> Any:
+            cur = inp
+            for m in _grp:
+                cur = m(cur)
+            return cur
+
+        is_last = s_idx == len(seg_groups) - 1
+        upstream_grad, seg_loss = _run_stage_vjp_backward(
+            _run_group,
+            boundaries[s_idx],
+            need_input_grad=(s_idx > 0),
+            device=dev_spec,
+            loss_fn=loss_fn if is_last else None,
+            target=target if is_last else None,
+            upstream_grad=None if is_last else upstream_grad,
+        )
+        if is_last:
+            loss_val = seg_loss
+
+    return loss_val
+
+
 @overload
 def analytic(fn: F) -> F: ...
 
@@ -107,18 +341,7 @@ def analytic(
     policy: GradPolicy | None = None,
 ) -> Any:
     """Decorator activating the `AnalysisEngine` (`Differential` tracking) for a standalone
-    Python function outside an `nn.Module`.
-
-    Usage:
-        @synop.analytic
-        def loss_fn(x): ...
-
-        @synop.analytic(non_finite="strict", clip_max_norm=5.0)
-        def step_fn(x): ...
-
-    Functions without `@synop.analytic` (and outside an `AnalysisEngine`-bound `nn.Module`) run
-    with analysis OFF (zero graph overhead).
-    """
+    Python function outside an `nn.Module`."""
 
     def _decorate(target: F) -> F:
         @functools.wraps(target)
@@ -141,6 +364,24 @@ def analytic(
 
 
 __all__ = [
+    "AnalysisEngine",
+    "AnalysisEngineSession",
+    "Tape",
+    "TapeSession",
+    "TrackedTensor",
+    "GradStore",
+    "GradMap",
+    "GradPolicy",
+    "ParamId",
+    "LossValue",
+    "ForwardDualGuard",
+    "DualTensor",
+    "jvp",
+    "hvp",
+    "kth_directional_derivative",
+    "pinn_pde_derivatives",
+    "ImplicitIftSolver",
+    "NeuralOdeAdjoint",
     "Domain",
     "Manifold",
     "SpaceSpec",
@@ -150,12 +391,12 @@ __all__ = [
     "DifferentialTransform",
     "Differential",
     "analytic",
-    "vector_norm",
-    "vector_distance",
-    "AnalysisEngineSession",
-    "GradPolicy",
-    "ParamId",
+    "tape",
     "analysis_engine",
+    "get_active_engine",
     "no_grad",
     "quadrature_nodes_weights",
+    "vector_norm",
+    "vector_distance",
+    "checkpoint_sequential",
 ]

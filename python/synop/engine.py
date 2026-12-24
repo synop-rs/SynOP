@@ -120,8 +120,14 @@ class AnalysisEngineSession:
         self._param_hooks.clear()
         self._global_hooks.clear()
 
-    def ensure_tape(self) -> Any:
+    def _bind_device_if_unset(self, device: Any) -> None:
+        if self._device is None and device is not None:
+            self._device = device
+            self._rust = RustAnalysisEngine(self._rust.policy, device)
+
+    def ensure_tape(self, device: Any = None) -> Any:
         if self._tape is None:
+            self._bind_device_if_unset(device)
             self._tape = self._rust.new_tape()
             self._bindings = []
         return self._tape
@@ -228,6 +234,8 @@ class AnalysisEngineSession:
             gmap = self._ready_grad_map
             self._ready_grad_map = None
 
+        if params and self._device is None:
+            self._bind_device_if_unset(getattr(params[0], "device", None))
         param_ids = [int(p.id) for p in params]
         res = self._rust.verify_grads(param_ids, gmap, clip_max_norm_override)
         status = res["status"]

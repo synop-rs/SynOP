@@ -280,6 +280,8 @@ class Linear(Module):
         out_features: int,
         bias: bool = True,
         seed: int = 42,
+        *,
+        device: Any = None,
     ) -> None:
         super().__init__()
         self._inner = _nn.Linear(in_features, out_features, bias=bias, seed=seed)
@@ -298,6 +300,8 @@ class Linear(Module):
             self._parameters["bias"] = self._bias_param
         else:
             self._bias_param = None
+        if device is not None:
+            self.to(device)
 
     @property
     def in_features(self) -> int:
@@ -340,7 +344,7 @@ class Linear(Module):
     def forward(self, x: Any) -> Any:
         if self._should_track(x):
             eng = self.engine
-            tape = eng.ensure_tape()
+            tape = eng.ensure_tape(device=self._weight_param.device)
             tx = x if isinstance(x, _TrackedTensor) else tape.leaf(x, requires_grad=False)
             y, leaves = self._inner.forward_train(tape, tx)
             eng.record_param_leaf(self._weight_param, leaves[0])

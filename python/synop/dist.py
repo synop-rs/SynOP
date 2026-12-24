@@ -373,7 +373,7 @@ class PipelineParallel1F1B:
                     p.grad = None
 
                 is_last = s_idx == self.num_stages - 1
-                upstream_grad, mb_loss = synop.autograd._run_stage_vjp_backward(
+                upstream_grad, mb_loss = synop.analysis._run_stage_vjp_backward(
                     stage,
                     stage_inputs_raw[s_idx],
                     need_input_grad=(s_idx > 0),

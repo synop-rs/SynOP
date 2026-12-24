@@ -38,6 +38,7 @@ from synop.amp import autocast
 from synop.compile_api import CompiledCallable, compile
 from synop.data import AsyncPrefetchDataLoader
 from synop.analysis import (
+    AnalysisEngine,
     CalculusNodeInfo,
     CalculusPolicy,
     Differential,
@@ -46,7 +47,11 @@ from synop.analysis import (
     Manifold,
     QuadratureRule,
     SpaceSpec,
+    Tape,
+    TapeSession,
     analytic,
+    checkpoint_sequential,
+    tape,
 )
 from synop.controller import TensorController
 from synop.mutability import Access, MutKey, MutabilityError, MutableAccess, mut_region
@@ -180,8 +185,13 @@ __all__ = [
     "engine",
     "framework",
     "functional",
+    "AnalysisEngine",
     "AnalysisEngineSession",
     "CalculusEngineSession",
+    "Tape",
+    "TapeSession",
+    "tape",
+    "checkpoint_sequential",
     "analysis_engine",
     "calculus_engine",
     "grad_engine",

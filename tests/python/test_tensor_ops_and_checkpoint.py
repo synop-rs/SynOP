@@ -109,3 +109,33 @@ def test_sdpa_bwd_bf16_gpu_native():
     assert dq.dtype == synop.bfloat16
     assert dk.dtype == synop.bfloat16
     assert dv.dtype == synop.bfloat16
+
+
+def test_ergonomic_tape_and_analysis_optim_namespace():
+    # Canonical namespaces: synop.analysis (taping/calculus) + synop.optim (optimizers/schedulers)
+    assert synop.analysis.Tape is synop.Tape
+    assert synop.analysis.checkpoint_sequential is synop.checkpoint_sequential
+    assert hasattr(synop.optim, "Muon") and hasattr(synop.optim, "Sam") and hasattr(synop.optim, "GradScaler")
+
+    # 3-line ergonomic training loop via `with synop.tape() as t:` + `opt.step(grads)`
+    model = synop.nn.Sequential(
+        synop.nn.Linear(8, 16, device="auto"),
+        synop.nn.ReLU(),
+        synop.nn.Linear(16, 4, device="auto"),
+    )
+    opt = synop.optim.AdamW(model.parameters(), lr=1e-2)
+    x = synop.Tensor.from_list([((i * 7 + 3) % 13 - 6) * 0.1 for i in range(4 * 8)], [4, 8]).to("auto")
+    y = synop.Tensor.from_list([((i * 5 + 1) % 7 - 3) * 0.1 for i in range(4 * 4)], [4, 4]).to("auto")
+
+    losses = []
+    for _ in range(5):
+        with synop.tape() as t:
+            loss = synop.functional.mse_loss(model(x), y)
+        grads = t.grad(loss, model.parameters())
+        assert len(grads) == len(list(model.parameters()))
+        assert all(g is not None for g in grads)
+        res = opt.step(grads)
+        assert res["status"] == "applied"
+        losses.append(float(loss.item()))
+
+    assert losses[-1] < losses[0], f"expected loss to decrease under synop.tape(), got {losses}"
