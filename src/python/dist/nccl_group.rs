@@ -117,7 +117,12 @@ impl PyNcclProcessGroup {
         let mut clones: Vec<_> = tensors.iter().map(|t| t.inner.clone()).collect();
         let handle = self
             .backend
-            .all_reduce_async(&self.ctxs, self.comm_pool.streams(), &mut clones, reduce_op)
+            .all_reduce_async(
+                &self.ctxs,
+                self.comm_pool.reduce_scatter_streams(),
+                &mut clones,
+                reduce_op,
+            )
             .map_err(dist_err)?;
         handle.wait_on_compute_streams(&self.ctxs).map_err(dist_err)?;
         if !async_op {
@@ -143,7 +148,12 @@ impl PyNcclProcessGroup {
             .collect();
         let handle = self
             .backend
-            .all_reduce_coalesced_async(&self.ctxs, self.comm_pool.streams(), &groups, reduce_op)
+            .all_reduce_coalesced_async(
+                &self.ctxs,
+                self.comm_pool.reduce_scatter_streams(),
+                &groups,
+                reduce_op,
+            )
             .map_err(dist_err)?;
         handle.wait_on_compute_streams(&self.ctxs).map_err(dist_err)?;
         if !async_op {
@@ -175,7 +185,7 @@ impl PyNcclProcessGroup {
             .backend
             .all_gather_async(
                 &self.ctxs,
-                self.comm_pool.streams(),
+                self.comm_pool.all_gather_streams(),
                 &shard_clones,
                 &mut out_clones,
             )
@@ -203,7 +213,7 @@ impl PyNcclProcessGroup {
             .backend
             .reduce_scatter_async(
                 &self.ctxs,
-                self.comm_pool.streams(),
+                self.comm_pool.reduce_scatter_streams(),
                 &full_clones,
                 &mut out_clones,
                 reduce_op,
