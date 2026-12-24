@@ -1322,4 +1322,260 @@ __global__ void synop_fa2_f32_d64_fwd(
     }
 }
 
+// TF32 Tensor-Core helper: round F32 -> TF32 bits (`cvt.rna.tf32.f32`, SM80+)
+// Note: `synop_mma_m16n8k8_tf32` is already provided by `common_ptx.cuh`.
+__device__ __forceinline__ unsigned int synop_f32_to_tf32(float v) {
+    unsigned int out;
+    asm("cvt.rna.tf32.f32 %0, %1;" : "=r"(out) : "f"(v));
+    return out;
+}
+
+// Single-pass TF32 Tensor-Core FlashAttention-2 (D=64, BR=64, BC=32, 128 threads, 4 warps).
+// Zero global HBM score scratch; 1 kernel launch; SM80..SM120 Ampere/Ada/Hopper/Blackwell.
+__global__ void synop_fa2_tf32_d64_fwd(
+    const float* __restrict__ Q,
+    const float* __restrict__ K,
+    const float* __restrict__ V,
+    float* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits
+) {
+    const int tid = (int)threadIdx.x;     // 0..127
+    const int warp_id = tid >> 5;         // 0..3 (each warp owns 16 Q rows)
+    const int lane = tid & 31;            // 0..31
+    const int g_id = lane >> 2;           // 0..7
+    const int t_in_g = lane & 3;          // 0..3
+
+    const unsigned long long bh = (unsigned long long)blockIdx.y;
+    const unsigned long long bi = bh / h_q;
+    const unsigned long long hq = bh % h_q;
+    const unsigned long long gqa = h_q / h_kv;
+    const unsigned long long bh_kv = bi * h_kv + (hq / gqa);
+
+    const unsigned long long q_block_start = (unsigned long long)blockIdx.x * 64ULL;
+    const unsigned long long row0 = q_block_start + (unsigned long long)(warp_id * 16 + g_id);
+    const unsigned long long row1 = row0 + 8ULL;
+
+    const float scale = __uint_as_float((unsigned int)scale_bits);
+    const float scale_log2 = scale * 1.4426950408889634f;
+    const unsigned long long causal_offset = (valid_kv_len >= s_q) ? (valid_kv_len - s_q) : 0ULL;
+
+    unsigned long long max_kv = valid_kv_len;
+    if (is_causal) {
+        unsigned long long lim = q_block_start + 64ULL + causal_offset;
+        if (lim < max_kv) max_kv = lim;
+    }
+
+    const float* q_head = Q + (bh * s_q) * 64ULL;
+    const float* k_head = K + (bh_kv * kv_stride) * 64ULL;
+    const float* v_head = V + (bh_kv * kv_stride) * 64ULL;
+
+    // Pre-load Q[16, 64] per warp into TF32 registers (8 k-steps of 8 dims each)
+    unsigned int q_reg[8][4];
+    #pragma unroll
+    for (int ks = 0; ks < 8; ++ks) {
+        int c0 = ks * 8 + t_in_g;
+        int c4 = c0 + 4;
+        if (row0 < s_q) {
+            const float* qr0 = q_head + row0 * 64ULL;
+            q_reg[ks][0] = synop_f32_to_tf32(qr0[c0]);
+            q_reg[ks][2] = synop_f32_to_tf32(qr0[c4]);
+        } else {
+            q_reg[ks][0] = 0U;
+            q_reg[ks][2] = 0U;
+        }
+        if (row1 < s_q) {
+            const float* qr1 = q_head + row1 * 64ULL;
+            q_reg[ks][1] = synop_f32_to_tf32(qr1[c0]);
+            q_reg[ks][3] = synop_f32_to_tf32(qr1[c4]);
+        } else {
+            q_reg[ks][1] = 0U;
+            q_reg[ks][3] = 0U;
+        }
+    }
+
+    float o_acc[8][4];
+    #pragma unroll
+    for (int dt = 0; dt < 8; ++dt) {
+        o_acc[dt][0] = 0.0f; o_acc[dt][1] = 0.0f; o_acc[dt][2] = 0.0f; o_acc[dt][3] = 0.0f;
+    }
+    float m0 = -1e30f, l0 = 0.0f;
+    float m1 = -1e30f, l1 = 0.0f;
+
+    // Shared memory: K_smem[32][68] + V_smem[32][68] + P_smem[64][36] (~26.6 KB)
+    __shared__ unsigned int k_smem[32][68];
+    __shared__ unsigned int v_smem[32][68];
+    __shared__ unsigned int p_smem[64][36];
+
+    for (unsigned long long kv_start = 0ULL; kv_start < max_kv; kv_start += 32ULL) {
+        // Coalesced float4 load + TF32 conversion into shared memory (4 float4s per thread)
+        #pragma unroll
+        for (int iter = 0; iter < 4; ++iter) {
+            int vec_idx = tid + iter * 128; // 0..511
+            int r = vec_idx >> 4;           // 0..31
+            int c4 = (vec_idx & 15) * 4;    // 0,4,..,60
+            unsigned long long g_kv = kv_start + (unsigned long long)r;
+            if (g_kv < valid_kv_len) {
+                float4 kv = *reinterpret_cast<const float4*>(k_head + g_kv * 64ULL + c4);
+                float4 vv = *reinterpret_cast<const float4*>(v_head + g_kv * 64ULL + c4);
+                k_smem[r][c4 + 0] = synop_f32_to_tf32(kv.x);
+                k_smem[r][c4 + 1] = synop_f32_to_tf32(kv.y);
+                k_smem[r][c4 + 2] = synop_f32_to_tf32(kv.z);
+                k_smem[r][c4 + 3] = synop_f32_to_tf32(kv.w);
+                v_smem[r][c4 + 0] = synop_f32_to_tf32(vv.x);
+                v_smem[r][c4 + 1] = synop_f32_to_tf32(vv.y);
+                v_smem[r][c4 + 2] = synop_f32_to_tf32(vv.z);
+                v_smem[r][c4 + 3] = synop_f32_to_tf32(vv.w);
+            } else {
+                k_smem[r][c4 + 0] = 0U; k_smem[r][c4 + 1] = 0U; k_smem[r][c4 + 2] = 0U; k_smem[r][c4 + 3] = 0U;
+                v_smem[r][c4 + 0] = 0U; v_smem[r][c4 + 1] = 0U; v_smem[r][c4 + 2] = 0U; v_smem[r][c4 + 3] = 0U;
+            }
+        }
+        __syncthreads();
+
+        // 1. S[16, 32] = Q[16, 64] @ K[32, 64]^T via 4 n-tiles x 8 k-steps of TF32 MMA
+        float s_acc[4][4];
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            float c0 = 0.0f, c1 = 0.0f, c2 = 0.0f, c3 = 0.0f;
+            int kr = nt * 8 + g_id;
+            #pragma unroll
+            for (int ks = 0; ks < 8; ++ks) {
+                int kc = ks * 8 + t_in_g;
+                unsigned int b0 = k_smem[kr][kc];
+                unsigned int b1 = k_smem[kr][kc + 4];
+                synop_mma_m16n8k8_tf32(
+                    c0, c1, c2, c3,
+                    q_reg[ks][0], q_reg[ks][1], q_reg[ks][2], q_reg[ks][3],
+                    b0, b1,
+                    c0, c1, c2, c3
+                );
+            }
+            s_acc[nt][0] = c0 * scale_log2;
+            s_acc[nt][1] = c1 * scale_log2;
+            s_acc[nt][2] = c2 * scale_log2;
+            s_acc[nt][3] = c3 * scale_log2;
+        }
+
+        // 2. Causal / valid_kv_len masking + online softmax in log2 domain
+        float row0_max = -1e30f;
+        float row1_max = -1e30f;
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            unsigned long long col0 = kv_start + (unsigned long long)(nt * 8 + t_in_g * 2);
+            unsigned long long col1 = col0 + 1ULL;
+            bool ok00 = (col0 < valid_kv_len) && (!is_causal || col0 <= row0 + causal_offset);
+            bool ok01 = (col1 < valid_kv_len) && (!is_causal || col1 <= row0 + causal_offset);
+            bool ok10 = (col0 < valid_kv_len) && (!is_causal || col0 <= row1 + causal_offset);
+            bool ok11 = (col1 < valid_kv_len) && (!is_causal || col1 <= row1 + causal_offset);
+            if (!ok00) s_acc[nt][0] = -1e30f;
+            if (!ok01) s_acc[nt][1] = -1e30f;
+            if (!ok10) s_acc[nt][2] = -1e30f;
+            if (!ok11) s_acc[nt][3] = -1e30f;
+            row0_max = fmaxf(row0_max, fmaxf(s_acc[nt][0], s_acc[nt][1]));
+            row1_max = fmaxf(row1_max, fmaxf(s_acc[nt][2], s_acc[nt][3]));
+        }
+        row0_max = fmaxf(row0_max, __shfl_xor_sync(0xFFFFFFFFu, row0_max, 1));
+        row0_max = fmaxf(row0_max, __shfl_xor_sync(0xFFFFFFFFu, row0_max, 2));
+        row1_max = fmaxf(row1_max, __shfl_xor_sync(0xFFFFFFFFu, row1_max, 1));
+        row1_max = fmaxf(row1_max, __shfl_xor_sync(0xFFFFFFFFu, row1_max, 2));
+
+        float m0_new = fmaxf(m0, row0_max);
+        float m1_new = fmaxf(m1, row1_max);
+        float alpha0 = (m0 > -1e29f) ? exp2f(m0 - m0_new) : 0.0f;
+        float alpha1 = (m1 > -1e29f) ? exp2f(m1 - m1_new) : 0.0f;
+
+        #pragma unroll
+        for (int dt = 0; dt < 8; ++dt) {
+            o_acc[dt][0] *= alpha0;
+            o_acc[dt][1] *= alpha0;
+            o_acc[dt][2] *= alpha1;
+            o_acc[dt][3] *= alpha1;
+        }
+
+        float l0_tile = 0.0f, l1_tile = 0.0f;
+        int p_r0 = warp_id * 16 + g_id;
+        int p_r1 = p_r0 + 8;
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            float p00 = (s_acc[nt][0] > -1e29f) ? exp2f(s_acc[nt][0] - m0_new) : 0.0f;
+            float p01 = (s_acc[nt][1] > -1e29f) ? exp2f(s_acc[nt][1] - m0_new) : 0.0f;
+            float p10 = (s_acc[nt][2] > -1e29f) ? exp2f(s_acc[nt][2] - m1_new) : 0.0f;
+            float p11 = (s_acc[nt][3] > -1e29f) ? exp2f(s_acc[nt][3] - m1_new) : 0.0f;
+            l0_tile += p00 + p01;
+            l1_tile += p10 + p11;
+            int pc = nt * 8 + t_in_g * 2;
+            p_smem[p_r0][pc + 0] = synop_f32_to_tf32(p00);
+            p_smem[p_r0][pc + 1] = synop_f32_to_tf32(p01);
+            p_smem[p_r1][pc + 0] = synop_f32_to_tf32(p10);
+            p_smem[p_r1][pc + 1] = synop_f32_to_tf32(p11);
+        }
+        l0_tile += __shfl_xor_sync(0xFFFFFFFFu, l0_tile, 1);
+        l0_tile += __shfl_xor_sync(0xFFFFFFFFu, l0_tile, 2);
+        l1_tile += __shfl_xor_sync(0xFFFFFFFFu, l1_tile, 1);
+        l1_tile += __shfl_xor_sync(0xFFFFFFFFu, l1_tile, 2);
+        l0 = l0 * alpha0 + l0_tile;
+        l1 = l1 * alpha1 + l1_tile;
+        m0 = m0_new;
+        m1 = m1_new;
+        __syncwarp();
+
+        // 3. O[16, 64] += P[16, 32] @ V[32, 64] via 4 k-steps x 8 d-tiles of TF32 MMA
+        #pragma unroll
+        for (int ks = 0; ks < 4; ++ks) {
+            int pk = ks * 8 + t_in_g;
+            unsigned int a0 = p_smem[p_r0][pk];
+            unsigned int a1 = p_smem[p_r1][pk];
+            unsigned int a2 = p_smem[p_r0][pk + 4];
+            unsigned int a3 = p_smem[p_r1][pk + 4];
+            int vr0 = ks * 8 + t_in_g;
+            int vr1 = vr0 + 4;
+            #pragma unroll
+            for (int dt = 0; dt < 8; ++dt) {
+                int vc = dt * 8 + g_id;
+                unsigned int b0 = v_smem[vr0][vc];
+                unsigned int b1 = v_smem[vr1][vc];
+                synop_mma_m16n8k8_tf32(
+                    o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3],
+                    a0, a1, a2, a3,
+                    b0, b1,
+                    o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3]
+                );
+            }
+        }
+        __syncthreads();
+    }
+
+    // 4. Normalize and store O[16, 64]
+    float inv_l0 = (l0 > 0.0f) ? (1.0f / l0) : 0.0f;
+    float inv_l1 = (l1 > 0.0f) ? (1.0f / l1) : 0.0f;
+    float* o_head = O + (bh * s_q) * 64ULL;
+    if (row0 < s_q) {
+        float* or0 = o_head + row0 * 64ULL;
+        #pragma unroll
+        for (int dt = 0; dt < 8; ++dt) {
+            int c = dt * 8 + t_in_g * 2;
+            or0[c + 0] = o_acc[dt][0] * inv_l0;
+            or0[c + 1] = o_acc[dt][1] * inv_l0;
+        }
+        if (has_lse && t_in_g == 0) {
+            LSE[bh * s_q + row0] = (l0 > 0.0f) ? (m0 * 0.6931471805599453f + logf(l0)) : -1e30f;
+        }
+    }
+    if (row1 < s_q) {
+        float* or1 = o_head + row1 * 64ULL;
+        #pragma unroll
+        for (int dt = 0; dt < 8; ++dt) {
+            int c = dt * 8 + t_in_g * 2;
+            or1[c + 0] = o_acc[dt][2] * inv_l1;
+            or1[c + 1] = o_acc[dt][3] * inv_l1;
+        }
+        if (has_lse && t_in_g == 0) {
+            LSE[bh * s_q + row1] = (l1 > 0.0f) ? (m1 * 0.6931471805599453f + logf(l1)) : -1e30f;
+        }
+    }
+}
+
 } // extern "C"

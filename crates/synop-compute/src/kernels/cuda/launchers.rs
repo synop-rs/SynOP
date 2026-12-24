@@ -228,6 +228,8 @@ pub enum SdpaAlgorithm {
     BlasCausalTiled,
     /// Hardware BLAS GEMM (`Q@K^T -> masked softmax -> P@V`) reusing an L2-capped score scratch.
     BlasChunked,
+    /// Single-pass TF32 Tensor-Core FlashAttention-2 (`mma.sync.m16n8k8.tf32`, SM80..SM120, 0-scratch).
+    FlashMmaTf32,
     /// Single-pass shared-memory tiled IEEE-754 F32 FlashAttention-2 (D=64, 0-byte HBM score scratch).
     FlashTiledF32,
     /// Low-latency warp-cooperative Flash SDPA (optimal for decode / long sequences `> 2048`).
@@ -257,8 +259,13 @@ pub fn select_sdpa_algorithm(
             return SdpaAlgorithm::FlashAttn3Fp8;
         }
     }
-    if io_dtype == ScalarDType::F32 && head_dim == 64 && s_q >= 64 && valid_kv_len > 2048 {
-        return SdpaAlgorithm::FlashTiledF32;
+    if io_dtype == ScalarDType::F32 && head_dim == 64 && s_q >= 64 && valid_kv_len >= 64 {
+        if sm >= 80 {
+            return SdpaAlgorithm::FlashMmaTf32;
+        }
+        if valid_kv_len > 2048 {
+            return SdpaAlgorithm::FlashTiledF32;
+        }
     }
     let use_blas_shape = (s_q >= 64 && valid_kv_len >= 64)
         || (!is_causal && s_q.max(valid_kv_len) >= 128 && s_q.saturating_mul(valid_kv_len) >= 4096);
@@ -390,8 +397,16 @@ pub fn cuda_flash_sdpa_f32_strided(
         return Ok(());
     }
 
-    if algo == SdpaAlgorithm::FlashTiledF32 {
-        let kern = compile_cuda_fn(ctx, "synop_fa2_f32_d64_fwd")?;
+    if algo == SdpaAlgorithm::FlashMmaTf32 || algo == SdpaAlgorithm::FlashTiledF32 {
+        let is_tf32 = algo == SdpaAlgorithm::FlashMmaTf32;
+        let kern = compile_cuda_fn(
+            ctx,
+            if is_tf32 {
+                "synop_fa2_tf32_d64_fwd"
+            } else {
+                "synop_fa2_f32_d64_fwd"
+            },
+        )?;
         let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
             Some(lt) => (lt.buffer(), 1),
             None => (out.buffer(), 0),
@@ -414,8 +429,9 @@ pub fn cuda_flash_sdpa_f32_strided(
             has_lse,
             scale.to_bits() as u64,
         ];
+        let q_tile = if is_tf32 { 64 } else { 32 };
         let grid = LaunchGrid::new_3d(
-            [s_q.div_ceil(32) as u32, (b * h_q) as u32, 1],
+            [s_q.div_ceil(q_tile) as u32, (b * h_q) as u32, 1],
             [128, 1, 1],
             0,
         );

@@ -33,8 +33,49 @@ pub fn cpu_cast_dense(
     }
     let dims: Vec<i64> = src.dims()[..src.rank()].iter().map(|&d| d as i64).collect();
     let mut out = DenseTensor::allocate(ctx, &dims, target)?;
-    cast_dense_bytes(src.as_host_bytes()?, src_dt, target, out.as_host_bytes_mut()?)
-        .map_err(|_| ComputeError::InvalidArgument("cast_dense_bytes failed"))?;
+    let numel = src.numel();
+    let src_bytes = src.as_host_bytes()?;
+    let dst_bytes = out.as_host_bytes_mut()?;
+    let sb = src_dt.byte_size();
+    let db = target.byte_size();
+    let n_threads = if numel >= 32_768 && sb > 0 && db > 0 {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 8)
+    } else {
+        1
+    };
+    if n_threads > 1 {
+        let chunk_elems = numel.div_ceil(n_threads);
+        let mut first_err: Option<()> = None;
+        std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(n_threads);
+            let mut rem_src = src_bytes;
+            let mut rem_dst = dst_bytes;
+            let mut rem_elems = numel;
+            while rem_elems > 0 {
+                let take = rem_elems.min(chunk_elems);
+                let (cs, rs) = rem_src.split_at(take * sb);
+                let (cd, rd) = rem_dst.split_at_mut(take * db);
+                rem_src = rs;
+                rem_dst = rd;
+                rem_elems -= take;
+                handles.push(s.spawn(move || cast_dense_bytes(cs, src_dt, target, cd)));
+            }
+            for h in handles {
+                if h.join().ok().and_then(|r| r.ok()).is_none() {
+                    first_err = Some(());
+                }
+            }
+        });
+        if first_err.is_some() {
+            return Err(ComputeError::InvalidArgument("cast_dense_bytes failed"));
+        }
+    } else {
+        cast_dense_bytes(src_bytes, src_dt, target, dst_bytes)
+            .map_err(|_| ComputeError::InvalidArgument("cast_dense_bytes failed"))?;
+    }
     Ok(out)
 }
 
