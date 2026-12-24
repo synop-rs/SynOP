@@ -1998,3 +1998,102 @@ pub fn csa_attention_fwd(
         ctx, q, k, v, compress_ratio, Some(top_k), window_size, local_gate, scale,
     )
 }
+
+/// Motif 3 GDLA (Grouped Differential Latent Attention).
+#[allow(clippy::too_many_arguments)]
+pub fn gdla_attention_fwd(
+    ctx: &ComputeContext,
+    q1: &DenseTensor,
+    q2: &DenseTensor,
+    c_kv: &DenseTensor,
+    lambda_val: f32,
+    out_gate: Option<&DenseTensor>,
+    is_causal: bool,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q1.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::moe_sparse_cuda::cuda_gdla_attention_fwd(
+            ctx, q1, q2, c_kv, lambda_val, out_gate, is_causal, scale,
+        );
+    }
+    crate::kernels::moe_sparse_cpu::cpu_gdla_attention_fwd(
+        ctx, q1, q2, c_kv, lambda_val, out_gate, is_causal, scale,
+    )
+}
+
+/// NVIDIA Nemotron-3 / Kimi K3 LatentMoE FFN (with optional Stable LatentMoE RMSNorm).
+#[allow(clippy::too_many_arguments)]
+pub fn latent_moe_ffn(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w_lat_down: &DenseTensor,
+    w_lat_up: &DenseTensor,
+    w_gate: &DenseTensor,
+    w_up: &DenseTensor,
+    w_down: &DenseTensor,
+    topk_weights: &DenseTensor,
+    topk_ids: &DenseTensor,
+    norm_weight: Option<&DenseTensor>,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::moe_sparse_cuda::cuda_latent_moe_ffn(
+            ctx, x, w_lat_down, w_lat_up, w_gate, w_up, w_down, topk_weights, topk_ids, norm_weight,
+        );
+    }
+    let z = matmul_ex(ctx, x, w_lat_down, false, true)?;
+    let mut z_out = crate::kernels::moe_sparse_cpu::cpu_moe_swiglu_ffn(
+        ctx, &z, w_gate, w_up, w_down, topk_weights, topk_ids,
+    )?;
+    if let Some(nw) = norm_weight {
+        z_out = rmsnorm(ctx, &z_out, nw, 1e-5)?.0;
+    }
+    matmul_ex(ctx, &z_out, w_lat_up, false, true)
+}
+
+/// Switch Transformer Auxiliary Load-Balancing Loss (`alpha * E * sum_e f_e * P_e`).
+pub fn moe_load_balance_loss(
+    ctx: &ComputeContext,
+    router_probs: &DenseTensor,
+    topk_ids: &DenseTensor,
+    num_experts: usize,
+    alpha: f32,
+) -> ComputeResult<(f32, DenseTensor)> {
+    crate::kernels::moe_sparse_cpu::moe_load_balance_loss(ctx, router_probs, topk_ids, num_experts, alpha)
+}
+
+/// DeepSeek-V3 Aux-Loss-Free Dynamic Router Bias Update (`bias[e] += gamma * sign(mean - count[e])`).
+/// Returns `(updated_bias [E] F32, counts [E] I32)`.
+pub fn moe_update_router_bias(
+    ctx: &ComputeContext,
+    router_bias: &DenseTensor,
+    topk_ids: &DenseTensor,
+    num_experts: usize,
+    gamma: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        let counts = crate::kernels::moe_sparse_cuda::cuda_moe_update_router_bias(
+            ctx, router_bias, topk_ids, num_experts, gamma,
+        )?;
+        return Ok((router_bias.clone(), counts));
+    }
+    crate::kernels::moe_sparse_cpu::cpu_moe_update_router_bias(ctx, router_bias, topk_ids, num_experts, gamma)
+}
+
+/// DeepSeek-V4 mHC (Manifold-Constrained Hyper-Connections: Sinkhorn-Knopp Doubly Stochastic Stream Mixing).
+pub fn mhc_sinkhorn_residual(
+    ctx: &ComputeContext,
+    streams: &DenseTensor,
+    h_raw: &DenseTensor,
+    sinkhorn_iters: usize,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(streams.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::moe_sparse_cuda::cuda_mhc_sinkhorn_residual(ctx, streams, h_raw, sinkhorn_iters);
+    }
+    crate::kernels::moe_sparse_cpu::cpu_mhc_sinkhorn_residual(ctx, streams, h_raw, sinkhorn_iters)
+}

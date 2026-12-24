@@ -487,9 +487,9 @@ __global__ void synop_seq_compress_mean(
     synop_store_typed(dst, idx, sum * inv, dt);
 }
 
-// 10. DeepSeek-V4 CSA In-Place Causal Top-K Softmax over Compressed Scores S_csa [BH*S_q, S_cmp]:
-//     Keeps only the top-K causal compressed blocks per query row (zeros all others), then softmaxes!
-// Grid: (BH * S_q), Block: 256
+// 10. DeepSeek-V4 CSA Fast 1-Warp Zero-Barrier Causal Top-K Softmax over S_csa [BH*S_q, S_cmp]:
+//     1 warp = 1 query row (supports S_cmp <= 256 purely in registers, ZERO __syncthreads!)
+// Grid: (BH * S_q), Block: 32
 __global__ void synop_csa_topk_softmax_inplace(
     void* __restrict__ S_inout,
     unsigned long long total_rows,
@@ -505,107 +505,82 @@ __global__ void synop_csa_topk_softmax_inplace(
     unsigned long long qi = row % S_q;
     unsigned long long valid = (qi / R) + 1ULL;
     if (valid > S_cmp) valid = S_cmp;
-    unsigned int tid = threadIdx.x;
-    unsigned int wid = tid >> 5;
-    unsigned int lane = tid & 31u;
+    unsigned int lane = threadIdx.x;
     unsigned int dt = (unsigned int)dt_u64;
     float scale = __uint_as_float((unsigned int)scale_bits);
     unsigned long long base = row * S_cmp;
 
-    __shared__ float sm_scores[512];
-    __shared__ float sm_red[8];
-
-    // Load & scale valid compressed scores into SMEM (supports S_cmp <= 512)
-    float lmax = -3.402823466e+38f;
-    for (unsigned long long j = tid; j < S_cmp; j += 256ULL) {
-        float v = (j < valid) ? (synop_load_typed(S_inout, base + j, dt) * scale) : -3.402823466e+38f;
-        if (j < 512ULL) sm_scores[j] = v;
-        lmax = fmaxf(lmax, v);
+    float vals[8];
+    unsigned char kept[8];
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        unsigned long long j = (unsigned long long)lane + (unsigned long long)(i * 32);
+        if (j < valid) {
+            vals[i] = synop_load_typed(S_inout, base + j, dt) * scale;
+            kept[i] = (top_k >= valid) ? 1u : 0u;
+        } else {
+            vals[i] = -3.402823466e+38f;
+            kept[i] = 0u;
+        }
     }
-    __syncthreads();
 
-    // Find top-K threshold if top_k < valid (fast threshold estimation via iterative max on warp 0 or full if small)
-    if (top_k < valid && S_cmp <= 512ULL) {
-        // Mark selected entries in-place: negate/keep selected, zero others via simple K-pass argmax
-        __shared__ unsigned char keep_mask[512];
-        for (unsigned long long j = tid; j < S_cmp; j += 256ULL) keep_mask[j] = 0u;
-        __syncthreads();
-
+    if (top_k < valid) {
         for (unsigned long long ki = 0ULL; ki < top_k; ++ki) {
-            float best_v = -3.402823466e+38f;
-            int best_j = -1;
-            for (unsigned long long j = tid; j < valid; j += 256ULL) {
-                if (!keep_mask[j] && sm_scores[j] > best_v) {
-                    best_v = sm_scores[j];
-                    best_j = (int)j;
+            float bv = -3.402823466e+38f;
+            int bj = -1;
+            #pragma unroll
+            for (int i = 0; i < 8; ++i) {
+                unsigned int j = lane + (unsigned int)(i * 32);
+                if (j < (unsigned int)valid && !kept[i] && vals[i] > bv) {
+                    bv = vals[i];
+                    bj = (int)j;
                 }
             }
-            // Warp reduce
             #pragma unroll
             for (int off = 16; off > 0; off >>= 1) {
-                float ov = __shfl_xor_sync(0xFFFFFFFFu, best_v, off);
-                int oj   = __shfl_xor_sync(0xFFFFFFFFu, best_j, off);
-                if (ov > best_v || (ov == best_v && oj >= 0 && (best_j < 0 || oj < best_j))) {
-                    best_v = ov; best_j = oj;
+                float ov = __shfl_xor_sync(0xFFFFFFFFu, bv, off);
+                int oj   = __shfl_xor_sync(0xFFFFFFFFu, bj, off);
+                if (ov > bv || (ov == bv && oj >= 0 && (bj < 0 || oj < bj))) {
+                    bv = ov; bj = oj;
                 }
             }
-            __shared__ float w_best_v[8];
-            __shared__ int w_best_j[8];
-            if (lane == 0u) { w_best_v[wid] = best_v; w_best_j[wid] = best_j; }
-            __syncthreads();
-            if (tid == 0u) {
-                float bv = -3.402823466e+38f;
-                int bj = -1;
-                for (int w = 0; w < 8; ++w) {
-                    if (w_best_v[w] > bv || (w_best_v[w] == bv && w_best_j[w] >= 0 && (bj < 0 || w_best_j[w] < bj))) {
-                        bv = w_best_v[w]; bj = w_best_j[w];
-                    }
-                }
-                if (bj >= 0) keep_mask[bj] = 1u;
+            #pragma unroll
+            for (int i = 0; i < 8; ++i) {
+                unsigned int j = lane + (unsigned int)(i * 32);
+                if ((int)j == bj) kept[i] = 1u;
             }
-            __syncthreads();
         }
-        for (unsigned long long j = tid; j < S_cmp; j += 256ULL) {
-            if (!keep_mask[j]) sm_scores[j] = -3.402823466e+38f;
-        }
-        __syncthreads();
     }
 
-    // Softmax over kept entries
-    lmax = -3.402823466e+38f;
-    for (unsigned long long j = tid; j < S_cmp; j += 256ULL) {
-        if (j < 512ULL) lmax = fmaxf(lmax, sm_scores[j]);
+    float lmax = -3.402823466e+38f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        if (kept[i]) lmax = fmaxf(lmax, vals[i]);
     }
-    lmax = warp_reduce_max(lmax);
-    if (lane == 0u) sm_red[wid] = lmax;
-    __syncthreads();
-    if (wid == 0u) {
-        float m = (lane < 8u) ? sm_red[lane] : -3.402823466e+38f;
-        m = warp_reduce_max(m);
-        if (lane == 0u) sm_red[0] = m;
-    }
-    __syncthreads();
-    float rmax = sm_red[0];
+    float rmax = warp_reduce_max(lmax);
+    rmax = __shfl_sync(0xFFFFFFFFu, rmax, 0);
 
     float lsum = 0.0f;
-    for (unsigned long long j = tid; j < S_cmp; j += 256ULL) {
-        float e = (j < 512ULL && sm_scores[j] > -3.0e+38f) ? __expf(sm_scores[j] - rmax) : 0.0f;
-        if (j < 512ULL) sm_scores[j] = e;
-        lsum += e;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        if (kept[i]) {
+            float e = __expf(vals[i] - rmax);
+            vals[i] = e;
+            lsum += e;
+        } else {
+            vals[i] = 0.0f;
+        }
     }
-    lsum = warp_reduce_sum(lsum);
-    if (lane == 0u) sm_red[wid] = lsum;
-    __syncthreads();
-    if (wid == 0u) {
-        float s = (lane < 8u) ? sm_red[lane] : 0.0f;
-        s = warp_reduce_sum(s);
-        if (lane == 0u) sm_red[0] = s;
-    }
-    __syncthreads();
-    float inv = (sm_red[0] > 0.0f) ? (1.0f / sm_red[0]) : 0.0f;
-    for (unsigned long long j = tid; j < S_cmp; j += 256ULL) {
-        float p = (j < 512ULL) ? (sm_scores[j] * inv) : 0.0f;
-        synop_store_typed(S_inout, base + j, p, dt);
+    float rsum = warp_reduce_sum(lsum);
+    rsum = __shfl_sync(0xFFFFFFFFu, rsum, 0);
+    float inv = (rsum > 0.0f) ? (1.0f / rsum) : 0.0f;
+
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        unsigned long long j = (unsigned long long)lane + (unsigned long long)(i * 32);
+        if (j < S_cmp) {
+            synop_store_typed(S_inout, base + j, vals[i] * inv, dt);
+        }
     }
 }
 
@@ -712,6 +687,190 @@ __global__ void synop_dilated_causal_softmax_inplace(
     for (unsigned long long j = tid; j < S_sub; j += 256ULL) {
         float p = (j < valid && idx < cnt) ? (vals[idx++] * inv) : 0.0f;
         synop_store_typed(S_inout, base + j, p, dt);
+    }
+}
+
+// 14. Motif 3 GDLA (Grouped Differential Latent Attention) Fused Differential Softmax:
+//     P_diff = softmax(scale * S1 + causal) - lambda * softmax(scale * S2 + causal) -> stored into S1 in-place!
+// Grid: (BH * S_q), Block: 256
+__global__ void synop_gdla_diff_softmax_inplace(
+    void* __restrict__ S1_inout,
+    const void* __restrict__ S2_in,
+    unsigned long long total_rows,
+    unsigned long long S_q,
+    unsigned long long S_kv,
+    unsigned long long is_causal,
+    unsigned long long scale_bits,
+    unsigned long long lambda_bits,
+    unsigned long long dt_u64
+) {
+    unsigned long long row = (unsigned long long)blockIdx.x;
+    if (row >= total_rows) return;
+    unsigned long long qi = row % S_q;
+    unsigned long long valid = is_causal ? ((qi + 1ULL < S_kv) ? (qi + 1ULL) : S_kv) : S_kv;
+    unsigned int tid = threadIdx.x;
+    unsigned int wid = tid >> 5;
+    unsigned int lane = tid & 31u;
+    unsigned int dt = (unsigned int)dt_u64;
+    float scale = __uint_as_float((unsigned int)scale_bits);
+    float lam   = __uint_as_float((unsigned int)lambda_bits);
+    unsigned long long base = row * S_kv;
+
+    __shared__ float sm1[8], sm2[8];
+    float v1[8], v2[8];
+    int cnt = 0;
+    float m1 = -3.402823466e+38f, m2 = -3.402823466e+38f;
+    for (unsigned long long j = tid; j < valid; j += 256ULL) {
+        float a = synop_load_typed(S1_inout, base + j, dt) * scale;
+        float b = synop_load_typed(S2_in, base + j, dt) * scale;
+        if (cnt < 8) { v1[cnt] = a; v2[cnt] = b; cnt++; }
+        m1 = fmaxf(m1, a);
+        m2 = fmaxf(m2, b);
+    }
+    m1 = warp_reduce_max(m1); m2 = warp_reduce_max(m2);
+    if (lane == 0u) { sm1[wid] = m1; sm2[wid] = m2; }
+    __syncthreads();
+    if (wid == 0u) {
+        float r1 = warp_reduce_max((lane < 8u) ? sm1[lane] : -3.402823466e+38f);
+        float r2 = warp_reduce_max((lane < 8u) ? sm2[lane] : -3.402823466e+38f);
+        if (lane == 0u) { sm1[0] = r1; sm2[0] = r2; }
+    }
+    __syncthreads();
+    float rm1 = sm1[0], rm2 = sm2[0];
+    float s1 = 0.0f, s2 = 0.0f;
+    for (int i = 0; i < cnt; ++i) {
+        v1[i] = __expf(v1[i] - rm1);
+        v2[i] = __expf(v2[i] - rm2);
+        s1 += v1[i];
+        s2 += v2[i];
+    }
+    s1 = warp_reduce_sum(s1); s2 = warp_reduce_sum(s2);
+    if (lane == 0u) { sm1[wid] = s1; sm2[wid] = s2; }
+    __syncthreads();
+    if (wid == 0u) {
+        float t1 = warp_reduce_sum((lane < 8u) ? sm1[lane] : 0.0f);
+        float t2 = warp_reduce_sum((lane < 8u) ? sm2[lane] : 0.0f);
+        if (lane == 0u) { sm1[0] = t1; sm2[0] = t2; }
+    }
+    __syncthreads();
+    float inv1 = (sm1[0] > 0.0f) ? (1.0f / sm1[0]) : 0.0f;
+    float inv2 = (sm2[0] > 0.0f) ? (1.0f / sm2[0]) : 0.0f;
+    int idx = 0;
+    for (unsigned long long j = tid; j < S_kv; j += 256ULL) {
+        float p = (j < valid && idx < cnt) ? (v1[idx] * inv1 - lam * v2[idx] * inv2) : 0.0f;
+        if (j < valid) idx++;
+        synop_store_typed(S1_inout, base + j, p, dt);
+    }
+}
+
+// 15. In-place Elementwise Output Gate: out[i] *= gate[i]
+__global__ void synop_mul_gate_inplace(
+    void* __restrict__ inout,
+    const void* __restrict__ gate,
+    unsigned long long n_elems,
+    unsigned long long dt_u64
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= n_elems) return;
+    unsigned int dt = (unsigned int)dt_u64;
+    float v = synop_load_typed(inout, idx, dt) * synop_load_typed(gate, idx, dt);
+    synop_store_typed(inout, idx, v, dt);
+}
+
+// 16. DeepSeek-V3 Aux-Loss-Free Dynamic Router Bias Update:
+//     counts[e] = count(topk_ids == e); bias[e] += gamma * sign(mean_count - counts[e])
+__global__ void synop_moe_count_experts(
+    const int* __restrict__ topk_ids,
+    int* __restrict__ counts,
+    unsigned long long total_ids,
+    unsigned long long E
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= total_ids) return;
+    int ei = topk_ids[idx];
+    if (ei >= 0 && (unsigned long long)ei < E) {
+        atomicAdd(&counts[ei], 1);
+    }
+}
+
+__global__ void synop_moe_update_bias_sign(
+    float* __restrict__ bias,
+    const int* __restrict__ counts,
+    unsigned long long E,
+    unsigned long long mean_bits,
+    unsigned long long gamma_bits
+) {
+    unsigned long long ei = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (ei >= E) return;
+    float mean_c = __uint_as_float((unsigned int)mean_bits);
+    float gamma  = __uint_as_float((unsigned int)gamma_bits);
+    float diff = mean_c - (float)counts[ei];
+    float sgn = (diff > 0.0f) ? 1.0f : ((diff < 0.0f) ? -1.0f : 0.0f);
+    bias[ei] += gamma * sgn;
+}
+
+// 17. DeepSeek-V4 mHC (Manifold-Constrained Hyper-Connections):
+//     Projects H_raw [M, M] onto Birkhoff polytope (doubly stochastic matrix via Sinkhorn-Knopp)
+//     and mixes M residual streams X [N, M, D] -> Y [N, M, D] in a single fused kernel!
+// Grid: (N, ceil(D / 64)), Block: (64, 1), supports M <= 16
+__global__ void synop_mhc_sinkhorn_mix(
+    const void* __restrict__ streams,
+    const float* __restrict__ h_raw,
+    void* __restrict__ out,
+    unsigned long long N,
+    unsigned long long M,
+    unsigned long long D,
+    unsigned long long sinkhorn_iters,
+    unsigned long long dt_u64
+) {
+    unsigned long long n_idx = (unsigned long long)blockIdx.x;
+    unsigned long long d_idx = (unsigned long long)blockIdx.y * 64ULL + (unsigned long long)threadIdx.x;
+    if (n_idx >= N) return;
+    unsigned int m_dim = (unsigned int)M;
+    unsigned int dt = (unsigned int)dt_u64;
+
+    // Compute Sinkhorn-Knopp doubly stochastic matrix H_ds [M, M] in shared memory
+    __shared__ float sm_h[16][16];
+    if (threadIdx.x < m_dim * m_dim) {
+        unsigned int r = threadIdx.x / m_dim;
+        unsigned int c = threadIdx.x % m_dim;
+        sm_h[r][c] = __expf(h_raw[r * m_dim + c]);
+    }
+    __syncthreads();
+
+    for (unsigned long long it = 0ULL; it < sinkhorn_iters; ++it) {
+        // Row normalize
+        if (threadIdx.x < m_dim) {
+            unsigned int r = threadIdx.x;
+            float s = 0.0f;
+            for (unsigned int c = 0u; c < m_dim; ++c) s += sm_h[r][c];
+            float inv = (s > 1e-12f) ? (1.0f / s) : 0.0f;
+            for (unsigned int c = 0u; c < m_dim; ++c) sm_h[r][c] *= inv;
+        }
+        __syncthreads();
+        // Column normalize
+        if (threadIdx.x < m_dim) {
+            unsigned int c = threadIdx.x;
+            float s = 0.0f;
+            for (unsigned int r = 0u; r < m_dim; ++r) s += sm_h[r][c];
+            float inv = (s > 1e-12f) ? (1.0f / s) : 0.0f;
+            for (unsigned int r = 0u; r < m_dim; ++r) sm_h[r][c] *= inv;
+        }
+        __syncthreads();
+    }
+
+    if (d_idx >= D) return;
+    float x_reg[16];
+    unsigned long long base = n_idx * M * D + d_idx;
+    for (unsigned int i = 0u; i < m_dim; ++i) {
+        x_reg[i] = synop_load_typed(streams, base + (unsigned long long)i * D, dt);
+    }
+    for (unsigned int i = 0u; i < m_dim; ++i) {
+        float acc = 0.0f;
+        for (unsigned int j = 0u; j < m_dim; ++j) {
+            acc = fmaf(sm_h[i][j], x_reg[j], acc);
+        }
+        synop_store_typed(out, base + (unsigned long long)i * D, acc, dt);
     }
 }
 

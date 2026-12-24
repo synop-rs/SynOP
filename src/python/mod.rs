@@ -2548,6 +2548,110 @@ fn csa_attention(
 }
 
 #[pyfunction]
+#[pyo3(signature = (q1, q2, c_kv, lambda_val=0.5, out_gate=None, is_causal=true, scale=None))]
+#[allow(clippy::too_many_arguments)]
+fn gdla_attention(
+    q1: &PyTensor,
+    q2: &PyTensor,
+    c_kv: &PyTensor,
+    lambda_val: f32,
+    out_gate: Option<&PyTensor>,
+    is_causal: bool,
+    scale: Option<f32>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q1.inner)?;
+    let sc = scale.unwrap_or_else(|| 1.0 / (q1.inner.dims()[3] as f32).sqrt());
+    let out = synop_compute::ops::gdla_attention_fwd(
+        &ctx,
+        &q1.inner,
+        &q2.inner,
+        &c_kv.inner,
+        lambda_val,
+        out_gate.map(|g| &g.inner),
+        is_causal,
+        sc,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("gdla_attention: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, w_lat_down, w_lat_up, w_gate, w_up, w_down, topk_weights, topk_ids, norm_weight=None))]
+#[allow(clippy::too_many_arguments)]
+fn latent_moe_ffn(
+    x: &PyTensor,
+    w_lat_down: &PyTensor,
+    w_lat_up: &PyTensor,
+    w_gate: &PyTensor,
+    w_up: &PyTensor,
+    w_down: &PyTensor,
+    topk_weights: &PyTensor,
+    topk_ids: &PyTensor,
+    norm_weight: Option<&PyTensor>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::ops::latent_moe_ffn(
+        &ctx,
+        &x.inner,
+        &w_lat_down.inner,
+        &w_lat_up.inner,
+        &w_gate.inner,
+        &w_up.inner,
+        &w_down.inner,
+        &topk_weights.inner,
+        &topk_ids.inner,
+        norm_weight.map(|w| &w.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("latent_moe_ffn: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (router_probs, topk_ids, num_experts, alpha=0.01))]
+fn moe_load_balance_loss(
+    router_probs: &PyTensor,
+    topk_ids: &PyTensor,
+    num_experts: usize,
+    alpha: f32,
+) -> PyResult<(f32, PyTensor)> {
+    let ctx = ctx_for_tensor(&router_probs.inner)?;
+    let (loss, cnt) = synop_compute::ops::moe_load_balance_loss(
+        &ctx, &router_probs.inner, &topk_ids.inner, num_experts, alpha,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("moe_load_balance_loss: {e:?}")))?;
+    Ok((loss, PyTensor { inner: cnt }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (router_bias, topk_ids, num_experts, gamma=0.001))]
+fn moe_update_router_bias(
+    router_bias: &PyTensor,
+    topk_ids: &PyTensor,
+    num_experts: usize,
+    gamma: f32,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&router_bias.inner)?;
+    let (new_b, cnt) = synop_compute::ops::moe_update_router_bias(
+        &ctx, &router_bias.inner, &topk_ids.inner, num_experts, gamma,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("moe_update_router_bias: {e:?}")))?;
+    Ok((PyTensor { inner: new_b }, PyTensor { inner: cnt }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (streams, h_raw, sinkhorn_iters=5))]
+fn mhc_sinkhorn_residual(
+    streams: &PyTensor,
+    h_raw: &PyTensor,
+    sinkhorn_iters: usize,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&streams.inner)?;
+    let out = synop_compute::ops::mhc_sinkhorn_residual(&ctx, &streams.inner, &h_raw.inner, sinkhorn_iters)
+        .map_err(|e| PyRuntimeError::new_err(format!("mhc_sinkhorn_residual: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -2655,6 +2759,11 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(block_sparse_attention, m)?)?;
     m.add_function(wrap_pyfunction!(hca_attention, m)?)?;
     m.add_function(wrap_pyfunction!(csa_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(gdla_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(latent_moe_ffn, m)?)?;
+    m.add_function(wrap_pyfunction!(moe_load_balance_loss, m)?)?;
+    m.add_function(wrap_pyfunction!(moe_update_router_bias, m)?)?;
+    m.add_function(wrap_pyfunction!(mhc_sinkhorn_residual, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

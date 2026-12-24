@@ -401,3 +401,56 @@ def test_gdp_moe_and_sparse_attention_suite(device):
         assert torch.allclose(o_hca.cpu(), o_hca_cpu, atol=1e-4, rtol=1e-4)
         assert torch.allclose(o_csa.cpu(), o_csa_cpu, atol=1e-4, rtol=1e-4)
 
+    # 5. Motif 3 GDLA (Grouped Differential Latent Attention)
+    B, H, Sq, Dc = 2, 4, 32, 64
+    q1 = torch.randn(B, H, Sq, Dc, device=device) * 0.2
+    q2 = torch.randn(B, H, Sq, Dc, device=device) * 0.2
+    c_kv = torch.randn(B, Sq, Dc, device=device) * 0.2
+    ogate = torch.sigmoid(torch.randn(B, H, Sq, Dc, device=device))
+    lam = 0.4
+    sc_g = 1.0 / math.sqrt(Dc)
+    o_gdla = torch.from_dlpack(synop.gdla_attention(_to_synop(q1), _to_synop(q2), _to_synop(c_kv), lam, _to_synop(ogate), True, sc_g))
+    mask_g = torch.triu(torch.ones(Sq, Sq, device=device, dtype=torch.bool), diagonal=1)
+    s1 = (torch.einsum("bhqd,bkd->bhqk", q1, c_kv) * sc_g).masked_fill(mask_g, float("-inf"))
+    s2 = (torch.einsum("bhqd,bkd->bhqk", q2, c_kv) * sc_g).masked_fill(mask_g, float("-inf"))
+    ref_gdla = torch.einsum("bhqk,bkd->bhqd", torch.softmax(s1, -1) - lam * torch.softmax(s2, -1), c_kv) * ogate
+    assert torch.allclose(o_gdla, ref_gdla, atol=1e-4, rtol=1e-4)
+
+    # 6. LatentMoE + Load Balancing (Switch Aux Loss + DeepSeek-V3 Dynamic Bias Update)
+    N_l, D_l, L_lat, I_l, E_l, K_l = 32, 64, 16, 32, 8, 2
+    x_l = torch.randn(N_l, D_l, device=device) * 0.2
+    w_ld = torch.randn(L_lat, D_l, device=device) * 0.15
+    w_lu = torch.randn(D_l, L_lat, device=device) * 0.15
+    wg_l = torch.randn(E_l, I_l, L_lat, device=device) * 0.15
+    wu_l = torch.randn(E_l, I_l, L_lat, device=device) * 0.15
+    wd_l = torch.randn(E_l, L_lat, I_l, device=device) * 0.15
+    nw_l = torch.ones(L_lat, device=device)
+    lg_l = torch.randn(N_l, E_l, device=device)
+    tw_l, tids_l = synop.moe_topk_router(_to_synop(lg_l), K_l, True, False)
+    y_lmoe = torch.from_dlpack(synop.latent_moe_ffn(
+        _to_synop(x_l), _to_synop(w_ld), _to_synop(w_lu),
+        _to_synop(wg_l), _to_synop(wu_l), _to_synop(wd_l),
+        tw_l, tids_l, _to_synop(nw_l),
+    ))
+    assert y_lmoe.shape == (N_l, D_l) and torch.isfinite(y_lmoe).all()
+
+    probs_l = torch.softmax(lg_l, dim=-1)
+    aux_loss, cnt_l = synop.moe_load_balance_loss(_to_synop(probs_l), tids_l, E_l, 0.01)
+    assert aux_loss > 0.0 and torch.from_dlpack(cnt_l).sum().item() == N_l * K_l
+    rb = torch.zeros(E_l, device=device)
+    new_rb, cnt_b = synop.moe_update_router_bias(_to_synop(rb), tids_l, E_l, 0.01)
+    assert torch.from_dlpack(cnt_b).sum().item() == N_l * K_l
+    assert tuple(new_rb.shape) == (E_l,)
+
+    # 7. DeepSeek-V4 mHC (Manifold-Constrained Hyper-Connections via Sinkhorn-Knopp)
+    streams = torch.randn(16, 4, 64, device=device)
+    h_raw = torch.randn(4, 4, device=device) * 0.5
+    y_mhc = torch.from_dlpack(synop.mhc_sinkhorn_residual(_to_synop(streams), _to_synop(h_raw), 10))
+    # Reference Sinkhorn-Knopp
+    H_ds = torch.exp(h_raw)
+    for _ in range(10):
+        H_ds = H_ds / H_ds.sum(dim=-1, keepdim=True)
+        H_ds = H_ds / H_ds.sum(dim=-2, keepdim=True)
+    ref_mhc = torch.einsum("ij,njd->nid", H_ds, streams)
+    assert torch.allclose(y_mhc, ref_mhc, atol=1e-4, rtol=1e-4)
+

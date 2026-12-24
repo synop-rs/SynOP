@@ -222,7 +222,32 @@ def main():
     print(f"{'DeepSeek-V4 HCA (R=64,W=128 [4,16,1024,128])':48s} | {ms_hca:10.4f} | {'0.8622 (Flex)':>12s} | {0.8622/ms_hca:7.2f}x")
 
     ms_csa = bench_ms(lambda: synop.csa_attention(sq, sk, sv, 4, 32, 64, 0.5, scale), warmup=3, iters=15)
-    print(f"{'DeepSeek-V4 CSA (R=4,K=32,W=64 [4,16,1024,128])':48s} | {ms_csa:10.4f} | {'0.8622 (Flex)':>12s} | {0.8622/ms_csa:7.2f}x")
+    print(f"{'DeepSeek-V4 CSA (1-Warp K=32 [4,16,1024,128])':48s} | {ms_csa:10.4f} | {'0.8622 (Flex)':>12s} | {0.8622/ms_csa:7.2f}x")
+
+    # 9. Motif 3 GDLA, LatentMoE (L=D/4), DeepSeek-V4 mHC
+    q2_m = torch.randn(B_m, H_m, Sq, Dc, device=dev, dtype=dt) * 0.2
+    og_m = torch.sigmoid(torch.randn(B_m, H_m, Sq, Dc, device=dev)).to(dt)
+    ms_gdla = bench_ms(lambda: synop.gdla_attention(sqn, to_s(q2_m), sckv, 0.5, to_s(og_m), True, sc_mla), warmup=3, iters=15)
+    print(f"{'Motif 3 GDLA (Diff Latent [4,8,512,Dc=256])':48s} | {ms_gdla:10.4f} | {'0.4899 (MLA)':>12s} | {0.4899/ms_gdla:7.2f}x")
+
+    L_lat = D_m // 4
+    w_ld = torch.randn(L_lat, D_m, device=dev, dtype=dt) * 0.05
+    w_lu = torch.randn(D_m, L_lat, device=dev, dtype=dt) * 0.05
+    wg_l = torch.randn(E_m, I_m // 2, L_lat, device=dev, dtype=dt) * 0.05
+    wu_l = torch.randn(E_m, I_m // 2, L_lat, device=dev, dtype=dt) * 0.05
+    wd_l = torch.randn(E_m, L_lat, I_m // 2, device=dev, dtype=dt) * 0.05
+    nw_l = torch.ones(L_lat, device=dev, dtype=dt)
+    sw_ld, sw_lu, swg_l, swu_l, swd_l, snw_l = to_s(w_ld), to_s(w_lu), to_s(wg_l), to_s(wu_l), to_s(wd_l), to_s(nw_l)
+    def syn_lmoe():
+        tw, tids = synop.moe_topk_router(slg_m, K_m, True, True)
+        return synop.latent_moe_ffn(sx_m, sw_ld, sw_lu, swg_l, swu_l, swd_l, tw, tids, snw_l)
+    ms_lmoe = bench_ms(syn_lmoe, warmup=3, iters=15)
+    print(f"{'LatentMoE (L=256 vs Std MoE 2.58ms [N=2048])':48s} | {ms_lmoe:10.4f} | {ms_mp:12.4f} | {ms_mp/ms_lmoe:7.2f}x")
+
+    st_mhc = torch.randn(2048, 4, 1024, device=dev, dtype=dt)
+    hr_mhc = torch.randn(4, 4, device=dev, dtype=torch.float32) * 0.5
+    ms_mhc = bench_ms(lambda: synop.mhc_sinkhorn_residual(to_s(st_mhc), to_s(hr_mhc), 5), warmup=3, iters=15)
+    print(f"{'DeepSeek-V4 mHC Sinkhorn [N=2048, M=4, D=1024]':48s} | {ms_mhc:10.4f} | {'(fused)':>12s} | {'--':>8s}")
 
 
 if __name__ == "__main__":

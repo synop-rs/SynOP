@@ -327,3 +327,168 @@ pub fn cpu_hca_csa_attention_fwd(
     let out_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, s_q as i64, d as i64], &out)?;
     if q.dtype() == ScalarDType::F32 { Ok(out_t) } else { out_t.cast(ctx, q.dtype()) }
 }
+
+/// CPU reference for Motif 3 GDLA (Grouped Differential Latent Attention).
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_gdla_attention_fwd(
+    ctx: &ComputeContext,
+    q1: &DenseTensor,
+    q2: &DenseTensor,
+    c_kv: &DenseTensor,
+    lambda_val: f32,
+    out_gate: Option<&DenseTensor>,
+    is_causal: bool,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    let qd = q1.dims();
+    let cd = c_kv.dims();
+    let (b, h, s_q, d_c, s_kv) = (qd[0], qd[1], qd[2], qd[3], cd[1]);
+    let q1_f = q1.to_f32_vec(ctx)?;
+    let q2_f = q2.to_f32_vec(ctx)?;
+    let c_f = c_kv.to_f32_vec(ctx)?;
+    let g_f = match out_gate { Some(g) => Some(g.to_f32_vec(ctx)?), None => None };
+    let mut out = vec![0.0f32; b * h * s_q * d_c];
+
+    for bi in 0..b {
+        for hi in 0..h {
+            let bh = bi * h + hi;
+            for qi in 0..s_q {
+                let lim = if is_causal { (qi + 1).min(s_kv) } else { s_kv };
+                let q_off = (bh * s_q + qi) * d_c;
+                let mut sc1 = vec![0.0f32; lim];
+                let mut sc2 = vec![0.0f32; lim];
+                let (mut m1, mut m2) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+                for ki in 0..lim {
+                    let c_off = (bi * s_kv + ki) * d_c;
+                    let (mut d1, mut d2) = (0.0f32, 0.0f32);
+                    for d in 0..d_c {
+                        let cv = c_f[c_off + d];
+                        d1 += q1_f[q_off + d] * cv;
+                        d2 += q2_f[q_off + d] * cv;
+                    }
+                    sc1[ki] = d1 * scale;
+                    sc2[ki] = d2 * scale;
+                    if sc1[ki] > m1 { m1 = sc1[ki]; }
+                    if sc2[ki] > m2 { m2 = sc2[ki]; }
+                }
+                let (mut s1, mut s2) = (0.0f32, 0.0f32);
+                for ki in 0..lim {
+                    sc1[ki] = (sc1[ki] - m1).exp(); s1 += sc1[ki];
+                    sc2[ki] = (sc2[ki] - m2).exp(); s2 += sc2[ki];
+                }
+                for ki in 0..lim {
+                    let w = sc1[ki] / s1 - lambda_val * (sc2[ki] / s2);
+                    let c_off = (bi * s_kv + ki) * d_c;
+                    for d in 0..d_c { out[q_off + d] += w * c_f[c_off + d]; }
+                }
+                if let Some(gf) = &g_f {
+                    for d in 0..d_c { out[q_off + d] *= gf[q_off + d]; }
+                }
+            }
+        }
+    }
+    let out_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, s_q as i64, d_c as i64], &out)?;
+    if q1.dtype() == ScalarDType::F32 { Ok(out_t) } else { out_t.cast(ctx, q1.dtype()) }
+}
+
+/// Switch Transformer Auxiliary Load-Balancing Loss: `alpha * E * sum_e (f_e * P_e)`.
+/// Returns `(aux_loss_scalar, expert_counts [E] I32)`.
+pub fn moe_load_balance_loss(
+    ctx: &ComputeContext,
+    router_probs: &DenseTensor,
+    topk_ids: &DenseTensor,
+    num_experts: usize,
+    alpha: f32,
+) -> ComputeResult<(f32, DenseTensor)> {
+    let pd = router_probs.dims();
+    let (n, e) = (pd[0], num_experts);
+    let probs_f = router_probs.to_f32_vec(ctx)?;
+    let ids = topk_ids.to_vec::<i32>(ctx)?;
+    let total_assignments = ids.len().max(1) as f32;
+    let mut counts = vec![0i32; e];
+    for &ei in &ids {
+        if ei >= 0 && (ei as usize) < e {
+            counts[ei as usize] += 1;
+        }
+    }
+    let mut p_mean = vec![0.0f32; e];
+    for tok in 0..n {
+        for ei in 0..e {
+            p_mean[ei] += probs_f[tok * e + ei];
+        }
+    }
+    let inv_n = 1.0 / (n.max(1) as f32);
+    let mut loss = 0.0f32;
+    for ei in 0..e {
+        let f_e = (counts[ei] as f32) / total_assignments;
+        let p_e = p_mean[ei] * inv_n;
+        loss += f_e * p_e;
+    }
+    loss *= alpha * (e as f32);
+    let cnt_t = DenseTensor::from_slice(ctx, &[e as i64], &counts)?;
+    Ok((loss, cnt_t))
+}
+
+/// CPU reference for DeepSeek-V3 Aux-Loss-Free Dynamic Router Bias Update.
+pub fn cpu_moe_update_router_bias(
+    ctx: &ComputeContext,
+    router_bias: &DenseTensor,
+    topk_ids: &DenseTensor,
+    num_experts: usize,
+    gamma: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let mut b = router_bias.to_f32_vec(ctx)?;
+    let ids = topk_ids.to_vec::<i32>(ctx)?;
+    let mut counts = vec![0i32; num_experts];
+    for &ei in &ids {
+        if ei >= 0 && (ei as usize) < num_experts {
+            counts[ei as usize] += 1;
+        }
+    }
+    let mean_c = (ids.len() as f32) / (num_experts.max(1) as f32);
+    for ei in 0..num_experts {
+        let diff = mean_c - (counts[ei] as f32);
+        let sgn = if diff > 0.0 { 1.0 } else if diff < 0.0 { -1.0 } else { 0.0 };
+        b[ei] += gamma * sgn;
+    }
+    let new_b = DenseTensor::from_f32_slice(ctx, &[num_experts as i64], &b)?;
+    let cnt_t = DenseTensor::from_slice(ctx, &[num_experts as i64], &counts)?;
+    Ok((new_b, cnt_t))
+}
+
+/// CPU reference for DeepSeek-V4 mHC (Sinkhorn-Knopp Doubly Stochastic Hyper-Connections).
+pub fn cpu_mhc_sinkhorn_residual(
+    ctx: &ComputeContext,
+    streams: &DenseTensor,
+    h_raw: &DenseTensor,
+    sinkhorn_iters: usize,
+) -> ComputeResult<DenseTensor> {
+    let sd = streams.dims();
+    let (n, m, d) = (sd[0], sd[1], sd[2]);
+    let x_f = streams.to_f32_vec(ctx)?;
+    let h_f = h_raw.to_f32_vec(ctx)?;
+    let mut h: Vec<f32> = h_f.iter().map(|&v| v.exp()).collect();
+    for _ in 0..sinkhorn_iters {
+        for r in 0..m {
+            let s: f32 = (0..m).map(|c| h[r * m + c]).sum();
+            if s > 1e-12 { for c in 0..m { h[r * m + c] /= s; } }
+        }
+        for c in 0..m {
+            let s: f32 = (0..m).map(|r| h[r * m + c]).sum();
+            if s > 1e-12 { for r in 0..m { h[r * m + c] /= s; } }
+        }
+    }
+    let mut out = vec![0.0f32; n * m * d];
+    for ni in 0..n {
+        for i in 0..m {
+            for j in 0..m {
+                let hij = h[i * m + j];
+                for di in 0..d {
+                    out[(ni * m + i) * d + di] += hij * x_f[(ni * m + j) * d + di];
+                }
+            }
+        }
+    }
+    let out_t = DenseTensor::from_f32_slice(ctx, &[n as i64, m as i64, d as i64], &out)?;
+    if streams.dtype() == ScalarDType::F32 { Ok(out_t) } else { out_t.cast(ctx, streams.dtype()) }
+}

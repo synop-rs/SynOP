@@ -571,7 +571,7 @@ pub fn cuda_csa_attention_fwd(
         ctx.stream().as_ref(),
         kern_tk.as_ref(),
         &KernelArgs::new(
-            LaunchGrid::new_1d(total_rows as u32, 256),
+            LaunchGrid::new_1d(total_rows as u32, 32),
             &[s_mat.buffer()],
             &[total_rows, s_q as u64, s_cmp as u64, r as u64, top_k as u64, scale.to_bits() as u64, dt_code],
         ),
@@ -595,6 +595,167 @@ pub fn cuda_csa_attention_fwd(
             LaunchGrid::new_1d(n_elems.div_ceil(256) as u32, 256),
             &[o_csa.buffer(), o_local.buffer(), out.buffer()],
             &[n_elems, local_gate.to_bits() as u64, dt_code],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(out)
+}
+
+/// Motif 3 GDLA (Grouped Differential Latent Attention):
+///   P_diff = softmax(scale * Q1 @ C_kv^T) - lambda * softmax(scale * Q2 @ C_kv^T)
+///   O = (P_diff @ C_kv) * out_gate (optional query-dependent gate)
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_gdla_attention_fwd(
+    ctx: &ComputeContext,
+    q1: &DenseTensor,
+    q2: &DenseTensor,
+    c_kv: &DenseTensor,
+    lambda_val: f32,
+    out_gate: Option<&DenseTensor>,
+    is_causal: bool,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    let qd = q1.dims();
+    let cd = c_kv.dims();
+    let (b, h, s_q, d_c) = (qd[0], qd[1], qd[2], qd[3]);
+    let s_kv = cd[1];
+    let dt = q1.dtype();
+    let dt_code = ms_dtype_code(dt)?;
+    let q1_3d = q1.reshape(&[b as i64, (h * s_q) as i64, d_c as i64])?;
+    let q2_3d = q2.reshape(&[b as i64, (h * s_q) as i64, d_c as i64])?;
+    let s1 = crate::ops::matmul_ex(ctx, &q1_3d, c_kv, false, true)?;
+    let s2 = crate::ops::matmul_ex(ctx, &q2_3d, c_kv, false, true)?;
+
+    let total_rows = (b * h * s_q) as u64;
+    let kern_diff = compile_ms_fn(ctx, "synop_gdla_diff_softmax_inplace")?;
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern_diff.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d(total_rows as u32, 256),
+            &[s1.buffer(), s2.buffer()],
+            &[
+                total_rows,
+                s_q as u64,
+                s_kv as u64,
+                u64::from(is_causal),
+                scale.to_bits() as u64,
+                lambda_val.to_bits() as u64,
+                dt_code,
+            ],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    let out_3d = crate::ops::matmul_ex(ctx, &s1, c_kv, false, false)?;
+    let out = out_3d.reshape(&[b as i64, h as i64, s_q as i64, d_c as i64])?;
+    if let Some(gate) = out_gate {
+        let kern_g = compile_ms_fn(ctx, "synop_mul_gate_inplace")?;
+        let n_elems = (b * h * s_q * d_c) as u64;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern_g.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n_elems.div_ceil(256) as u32, 256),
+                &[out.buffer(), gate.buffer()],
+                &[n_elems, dt_code],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+    }
+    Ok(out)
+}
+
+/// NVIDIA Nemotron-3 / Kimi K3 LatentMoE FFN:
+///   z = x @ W_lat_down^T  ([N, D] -> [N, L])
+///   z_out = moe_swiglu_ffn(z, w_gate, w_up, w_down, topk_weights, topk_ids)
+///   if norm_weight: z_out = rmsnorm(z_out, norm_weight)   (Stable LatentMoE)
+///   y = z_out @ W_lat_up^T ([N, L] -> [N, D])
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_latent_moe_ffn(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w_lat_down: &DenseTensor,
+    w_lat_up: &DenseTensor,
+    w_gate: &DenseTensor,
+    w_up: &DenseTensor,
+    w_down: &DenseTensor,
+    topk_weights: &DenseTensor,
+    topk_ids: &DenseTensor,
+    norm_weight: Option<&DenseTensor>,
+) -> ComputeResult<DenseTensor> {
+    let z = crate::ops::matmul_ex(ctx, x, w_lat_down, false, true)?;
+    let mut z_out = cuda_moe_swiglu_ffn(ctx, &z, w_gate, w_up, w_down, topk_weights, topk_ids)?;
+    if let Some(nw) = norm_weight {
+        z_out = crate::ops::rmsnorm(ctx, &z_out, nw, 1e-5)?.0;
+    }
+    crate::ops::matmul_ex(ctx, &z_out, w_lat_up, false, true)
+}
+
+/// DeepSeek-V3 Aux-Loss-Free Dynamic Router Bias Update on GPU:
+///   counts[e] = count(topk_ids == e); bias[e] += gamma * sign(mean_count - counts[e])
+pub fn cuda_moe_update_router_bias(
+    ctx: &ComputeContext,
+    router_bias: &DenseTensor,
+    topk_ids: &DenseTensor,
+    num_experts: usize,
+    gamma: f32,
+) -> ComputeResult<DenseTensor> {
+    let counts = DenseTensor::zeros(ctx, &[num_experts as i64], ScalarDType::I32)?;
+    let total_ids = topk_ids.numel() as u64;
+    let kern_cnt = compile_ms_fn(ctx, "synop_moe_count_experts")?;
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern_cnt.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d(total_ids.div_ceil(256) as u32, 256),
+            &[topk_ids.buffer(), counts.buffer()],
+            &[total_ids, num_experts as u64],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    let mean_c = (total_ids as f32) / (num_experts.max(1) as f32);
+    let kern_upd = compile_ms_fn(ctx, "synop_moe_update_bias_sign")?;
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern_upd.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d((num_experts as u64).div_ceil(256) as u32, 256),
+            &[router_bias.buffer(), counts.buffer()],
+            &[num_experts as u64, mean_c.to_bits() as u64, gamma.to_bits() as u64],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(counts)
+}
+
+/// DeepSeek-V4 mHC (Manifold-Constrained Hyper-Connections) CUDA forward.
+pub fn cuda_mhc_sinkhorn_residual(
+    ctx: &ComputeContext,
+    streams: &DenseTensor,
+    h_raw: &DenseTensor,
+    sinkhorn_iters: usize,
+) -> ComputeResult<DenseTensor> {
+    let sd = streams.dims();
+    if streams.rank() != 3 || h_raw.rank() != 2 {
+        return Err(ComputeError::InvalidArgument("mhc_sinkhorn_residual expects streams [N,M,D] and h_raw [M,M]"));
+    }
+    let (n, m, d) = (sd[0], sd[1], sd[2]);
+    if m > 16 {
+        return Err(ComputeError::InvalidArgument("mhc_sinkhorn_residual supports M <= 16 streams"));
+    }
+    let dt_code = ms_dtype_code(streams.dtype())?;
+    let out = DenseTensor::allocate(ctx, &[n as i64, m as i64, d as i64], streams.dtype())?;
+    let kern = compile_ms_fn(ctx, "synop_mhc_sinkhorn_mix")?;
+    let mut grid = LaunchGrid::new_1d(1, 1);
+    grid.grid = [n as u32, d.div_ceil(64) as u32, 1];
+    grid.block = [64, 1, 1];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(
+            grid,
+            &[streams.buffer(), h_raw.buffer(), out.buffer()],
+            &[n as u64, m as u64, d as u64, sinkhorn_iters as u64, dt_code],
         ),
         &ctx.exec_ctx(),
     )?;
