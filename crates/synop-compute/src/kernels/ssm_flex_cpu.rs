@@ -290,25 +290,21 @@ pub fn cpu_flex_attention_fwd(
     let kd = k.dims();
     let vd = v.dims();
     let (b, h, s_q, d, s_kv, dv) = (qd[0], qd[1], qd[2], qd[3], kd[2], vd[3]);
-    let (q_b, k_b, v_b): (Vec<f32>, Vec<f32>, Vec<f32>);
-    let q_f: &[f32] = if q.dtype() == ScalarDType::F32 {
-        if let Ok(s) = q.as_host_f32() { q_b = Vec::new(); s } else { q_b = q.to_f32_vec(ctx)?; &q_b }
-    } else {
-        q_b = q.to_f32_vec(ctx)?;
-        &q_b
-    };
-    let k_f: &[f32] = if k.dtype() == ScalarDType::F32 {
-        if let Ok(s) = k.as_host_f32() { k_b = Vec::new(); s } else { k_b = k.to_f32_vec(ctx)?; &k_b }
-    } else {
-        k_b = k.to_f32_vec(ctx)?;
-        &k_b
-    };
-    let v_f: &[f32] = if v.dtype() == ScalarDType::F32 {
-        if let Ok(s) = v.as_host_f32() { v_b = Vec::new(); s } else { v_b = v.to_f32_vec(ctx)?; &v_b }
-    } else {
-        v_b = v.to_f32_vec(ctx)?;
-        &v_b
-    };
+    // Fast path: standard None/Causal without block_mask -> GEMM-backed L1-tiled CPU FlashAttention-2!
+    if matches!(score_mod, FlexScoreMod::None | FlexScoreMod::Causal)
+        && block_mask.is_none()
+        && d == dv
+        && (scale - 1.0 / (d as f32).sqrt()).abs() < 1e-6
+    {
+        let (out, _lse) = crate::ops::sdpa_cached(ctx, q, k, v, s_kv, score_mod == FlexScoreMod::Causal)?;
+        return Ok(out);
+    }
+    let q_b: Vec<f32>;
+    let k_b: Vec<f32>;
+    let v_b: Vec<f32>;
+    let q_f: &[f32] = if let Ok(s) = q.as_host_f32() { s } else { q_b = q.to_f32_vec(ctx)?; &q_b };
+    let k_f: &[f32] = if let Ok(s) = k.as_host_f32() { s } else { k_b = k.to_f32_vec(ctx)?; &k_b };
+    let v_f: &[f32] = if let Ok(s) = v.as_host_f32() { s } else { v_b = v.to_f32_vec(ctx)?; &v_b };
     let slopes = match alibi_slopes { Some(x) => Some(x.to_f32_vec(ctx)?), None => None };
     let docs = match doc_ids { Some(x) => Some(x.to_vec::<i32>(ctx)?), None => None };
     let bmask = match block_mask { Some(x) => Some(x.to_vec::<u8>(ctx)?), None => None };

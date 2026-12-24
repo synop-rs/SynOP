@@ -124,27 +124,51 @@ pub fn cpu_conformer_conv_module(
     let k = dw_w.dims()[1];
     let x_2d = x.reshape(&[(b * t) as i64, d as i64])?;
     let h1 = crate::ops::matmul_ex(ctx, &x_2d, pw1_w, false, true)?;
-    let h1_f = h1.to_f32_vec(ctx)?;
+    let h1_own: Vec<f32>;
+    let h1_f: &[f32] = if let Ok(s) = h1.as_host_f32() { s } else { h1_own = h1.to_f32_vec(ctx)?; &h1_own };
     let dw_f = dw_w.to_f32_vec(ctx)?;
     let hk = (k / 2) as isize;
-    let mut h_dw = vec![0.0f32; b * t * d];
-    for bi in 0..b {
-        for ti in 0..t {
+    // 1. Precompute GLU once in parallel (cuts exp() calls by k = 31x!)
+    let mut glu = vec![0.0f32; b * t * d];
+    crate::kernels::cpu_pool::cpu_parallel_rows_mut(&mut glu, d, 8, |row0, chunk| {
+        let n_rows = chunk.len() / d;
+        for r in 0..n_rows {
+            let src = (row0 + r) * (2 * d);
+            let dst = &mut chunk[r * d..(r + 1) * d];
             for di in 0..d {
-                let mut acc = 0.0f32;
+                let a = h1_f[src + di];
+                let g = h1_f[src + d + di];
+                dst[di] = a / (1.0 + (-g).exp());
+            }
+        }
+    });
+    // 2. Parallel depthwise conv1d + SiLU over (b, t) rows
+    let mut h_t = DenseTensor::allocate(ctx, &[(b * t) as i64, d as i64], synop_dtype::ScalarDType::F32)?;
+    {
+        let h_dw = h_t.as_host_f32_mut()?;
+        crate::kernels::cpu_pool::cpu_parallel_rows_mut(h_dw, d, 8, |row0, chunk| {
+            let n_rows = chunk.len() / d;
+            for r in 0..n_rows {
+                let rg = row0 + r;
+                let bi = rg / t;
+                let ti = rg - bi * t;
+                let dst = &mut chunk[r * d..(r + 1) * d];
+                dst.fill(0.0);
                 for ki in 0..k {
                     let ts = ti as isize + ki as isize - hk;
                     if ts >= 0 && ts < t as isize {
-                        let base = (bi * t + ts as usize) * (2 * d);
-                        let (a, g) = (h1_f[base + di], h1_f[base + d + di]);
-                        acc += (a / (1.0 + (-g).exp())) * dw_f[di * k + ki];
+                        let g_row = &glu[(bi * t + ts as usize) * d..(bi * t + ts as usize + 1) * d];
+                        for di in 0..d {
+                            dst[di] += g_row[di] * dw_f[di * k + ki];
+                        }
                     }
                 }
-                h_dw[(bi * t + ti) * d + di] = acc / (1.0 + (-acc).exp());
+                for v in dst.iter_mut() {
+                    *v = *v / (1.0 + (-*v).exp());
+                }
             }
-        }
+        });
     }
-    let h_t = DenseTensor::from_f32_slice(ctx, &[(b * t) as i64, d as i64], &h_dw)?;
     let y = crate::ops::matmul_ex(ctx, &h_t, pw2_w, false, true)?;
     y.reshape(&[b as i64, t as i64, d as i64])
 }
