@@ -178,6 +178,41 @@ def main() -> None:
         print(f"  [V5E skipped on this GPU/driver]: {e}")
 
     # ========================================================================
+    # V5E-2: Blackwell NVFP4 (E2M1, Vec16Ue4m3) Hardware Tensor Core GEMM 4096x4096
+    # ========================================================================
+    print("\n=== V5E-2: Blackwell NVFP4 (E2M1, Vec16Ue4m3) Tensor Core GEMM 4096x4096 ===")
+    try:
+        a_p4 = synop.Tensor.zeros([4096, 2048], device="auto", dtype="u8")
+        b_p4 = synop.Tensor.zeros([4096, 2048], device="auto", dtype="u8")
+        sa_p4 = synop.Tensor.zeros([4096, 256], device="auto", dtype="f8_e4m3fn")
+        sb_p4 = synop.Tensor.zeros([4096, 256], device="auto", dtype="f8_e4m3fn")
+        sy_fp4_ms = _bench_ms(
+            lambda: compute.matmul_fp4(a_p4, b_p4, sa_p4, sb_p4, 4096, 4096, 4096, out_dtype="bf16", scale_mode="nvfp4"),
+            5, 20,
+        )
+        print(
+            f"  GEMM NVFP4-E2M1 4096x4096 (Blackwell Native): SynOP={sy_fp4_ms:6.2f} ms "
+            f"({(2*4096**3)/(sy_fp4_ms*1e9):5.1f} TFLOPS)"
+        )
+    except Exception as e:
+        print(f"  [V5E-2 NVFP4 skipped on this GPU/driver]: {e}")
+
+    # ========================================================================
+    # V5F: SDPA Causal BF16 Tensor Core Mode (B=2, H=8, D=64)
+    # ========================================================================
+    print("\n=== V5F: SDPA Causal BF16 Tensor Core Mode (B=2, H=8, D=64) ===")
+    for seq in (512, 2048):
+        q_pt = torch.randn(2, 8, seq, 64, device="cuda", dtype=torch.bfloat16)
+        k_pt = torch.randn(2, 8, seq, 64, device="cuda", dtype=torch.bfloat16)
+        v_pt = torch.randn(2, 8, seq, 64, device="cuda", dtype=torch.bfloat16)
+        q_sy = synop.Tensor.zeros([2, 8, seq, 64], device="auto", dtype="bf16")
+        k_sy = synop.Tensor.zeros([2, 8, seq, 64], device="auto", dtype="bf16")
+        v_sy = synop.Tensor.zeros([2, 8, seq, 64], device="auto", dtype="bf16")
+        pt_ms = _bench_ms(lambda: F.scaled_dot_product_attention(q_pt, k_pt, v_pt, is_causal=True), 3, 15)
+        sy_ms = _bench_ms(lambda: compute.sdpa(q_sy, k_sy, v_sy, True), 3, 15)
+        print(f"  SDPA BF16 seq={seq:4d}: PyTorch={pt_ms:6.2f} ms | SynOP={sy_ms:6.2f} ms | ratio={pt_ms/sy_ms:.2f}x")
+
+    # ========================================================================
     # V7: Python Eager GPU-Resident MLP Training Step (SynOP vs PyTorch)
     # ========================================================================
     print("\n=== V7: Python Eager GPU-Resident MLP Training Step (B=64, 256->512->128) ===")

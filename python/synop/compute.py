@@ -12,6 +12,7 @@ mul = _compute.mul
 matmul = _compute.matmul
 matmul_epilogue = _compute.matmul_epilogue
 matmul_fp8 = _compute.matmul_fp8
+matmul_fp4 = _compute.matmul_fp4
 quant_matmul = _compute.quant_matmul
 softmax = _compute.softmax
 log_softmax = _compute.log_softmax
@@ -216,6 +217,7 @@ __all__ = [
     "matmul",
     "matmul_epilogue",
     "matmul_fp8",
+    "matmul_fp4",
     "quant_matmul",
     "softmax",
     "log_softmax",

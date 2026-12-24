@@ -204,6 +204,56 @@ pub(super) fn py_matmul_fp8(
 }
 
 #[pyfunction]
+#[pyo3(signature = (a_fp4, b_fp4_t, a_scales, b_scales, m, n, k, out_dtype="bf16", scale_mode="nvfp4"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn py_matmul_fp4(
+    a_fp4: &PyTensor,
+    b_fp4_t: &PyTensor,
+    a_scales: &PyTensor,
+    b_scales: &PyTensor,
+    m: usize,
+    n: usize,
+    k: usize,
+    out_dtype: &str,
+    scale_mode: &str,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&a_fp4.inner)?;
+    let out_dt = match out_dtype.trim().to_ascii_lowercase().as_str() {
+        "bf16" | "bfloat16" => synop_dtype::ScalarDType::BF16,
+        "f16" | "fp16" | "float16" => synop_dtype::ScalarDType::F16,
+        "f32" | "fp32" | "float32" => synop_dtype::ScalarDType::F32,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unsupported matmul_fp4 out_dtype '{other}' (expected 'bf16', 'f16', or 'f32')"
+            )));
+        }
+    };
+    let mode = match scale_mode.trim().to_ascii_lowercase().as_str() {
+        "nvfp4" | "vec16_ue4m3" => synop_hal::CublasLtScaleMode::Vec16Ue4m3,
+        "mxfp4" | "vec32_ue8m0" => synop_hal::CublasLtScaleMode::Vec32Ue8m0,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unsupported matmul_fp4 scale_mode '{other}' (expected 'nvfp4' or 'mxfp4')"
+            )));
+        }
+    };
+    let out_dev = synop_compute::cuda_nvfp4_tensorcore_gemm_raw(
+        &ctx,
+        &a_fp4.inner,
+        &b_fp4_t.inner,
+        &a_scales.inner,
+        &b_scales.inner,
+        m,
+        n,
+        k,
+        out_dt,
+        mode,
+    )
+    .map_err(compute_err)?;
+    Ok(PyTensor { inner: out_dev })
+}
+
+#[pyfunction]
 pub(super) fn py_softmax(x: &PyTensor) -> PyResult<PyTensor> {
     let ctx = ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {

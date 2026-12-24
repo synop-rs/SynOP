@@ -236,10 +236,13 @@ pub fn cuda_flash_sdpa_f32_strided(
         ));
     }
 
+    let io_dtype = q.dtype();
+    let is_bf16 = io_dtype == ScalarDType::BF16;
+    let elem_bytes = if is_bf16 { 2usize } else { 4usize };
     let gqa = h_q / h_kv;
     let algo = select_sdpa_algorithm(ctx, s_q, valid_kv_len, kv_stride, is_causal, gqa);
 
-    if algo == SdpaAlgorithm::BlasCausalTiled {
+    if algo == SdpaAlgorithm::BlasCausalTiled && (io_dtype == ScalarDType::F32 || is_bf16) {
         let blas = ctx
             .blas_epilogue_service()
             .expect("selected BlasCausalTiled requires BlasEpilogueService");
@@ -249,7 +252,19 @@ pub fn cuda_flash_sdpa_f32_strided(
         // 16 MiB L2-resident scratch pool (4M floats), dynamically shared across as many heads as fit per Q-block!
         let max_s_elems = (16 * 1024 * 1024 / 4).max(block_q * s_kv);
         let s_buf = DenseTensor::allocate(ctx, &[max_s_elems as i64], ScalarDType::F32)?;
-        let k_sm = compile_cuda_fn(ctx, "synop_sdpa_masked_softmax_f32")?;
+        let p_bf16_buf = if is_bf16 {
+            Some(DenseTensor::allocate(ctx, &[max_s_elems as i64], ScalarDType::BF16)?)
+        } else {
+            None
+        };
+        let k_sm = compile_cuda_fn(
+            ctx,
+            if is_bf16 {
+                "synop_sdpa_masked_softmax_f32_to_bf16"
+            } else {
+                "synop_sdpa_masked_softmax_f32"
+            },
+        )?;
         let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
             Some(lt) => (lt.buffer(), 1),
             None => (out.buffer(), 0),
@@ -273,10 +288,10 @@ pub fn cuda_flash_sdpa_f32_strided(
             let mut bh = 0usize;
             while bh < total_heads {
                 let chunk = (total_heads - bh).min(block_max_chunk);
-                let q_byte_off = (bh * q_head_elems + q_start * d) * 4;
-                let q_byte_len = ((chunk - 1) * q_head_elems + q_len * d) * 4;
-                let kv_byte_off = (bh * kv_head_elems) * 4;
-                let kv_byte_len = ((chunk - 1) * kv_head_elems + k_end * d) * 4;
+                let q_byte_off = (bh * q_head_elems + q_start * d) * elem_bytes;
+                let q_byte_len = ((chunk - 1) * q_head_elems + q_len * d) * elem_bytes;
+                let kv_byte_off = (bh * kv_head_elems) * elem_bytes;
+                let kv_byte_len = ((chunk - 1) * kv_head_elems + k_end * d) * elem_bytes;
 
                 let q_view = synop_hal::SubBufferView::from_buffer(q.buffer(), q_byte_off, q_byte_len)?;
                 let k_view = synop_hal::SubBufferView::from_buffer(k.buffer(), kv_byte_off, kv_byte_len)?;
@@ -288,15 +303,15 @@ pub fn cuda_flash_sdpa_f32_strided(
                     chunk * block_score_elems * 4,
                 )?;
 
-                // 1. Batched S[chunk, q_len, k_end] = scale * Q[chunk, q_start..q_end, d] @ K[chunk, 0..k_end, d]^T
+                // 1. Batched S[chunk, q_len, k_end] (F32) = scale * Q @ K^T (F32 or BF16 Tensor Cores!)
                 blas.gemm_strided_batched(
                     ctx.stream().as_ref(),
                     chunk,
                     q_len,
                     k_end,
                     d,
-                    ScalarDType::F32,
-                    ScalarDType::F32,
+                    io_dtype,
+                    io_dtype,
                     ScalarDType::F32,
                     false,
                     true,
@@ -312,7 +327,6 @@ pub fn cuda_flash_sdpa_f32_strided(
                 )?;
 
                 // 2. Single-launch batched causal masked softmax + strided LSE over `chunk * q_len` rows
-                let sm_bufs: [&dyn DeviceBuffer; 2] = [&s_view, lse_buf];
                 let sm_scalars = [
                     q_len as u64,
                     k_end as u64,
@@ -323,40 +337,84 @@ pub fn cuda_flash_sdpa_f32_strided(
                     chunk as u64,
                     s_q as u64,
                 ];
-                let sm_args = KernelArgs::new(
-                    LaunchGrid::new_1d((chunk * q_len) as u32, 256),
-                    &sm_bufs,
-                    &sm_scalars,
-                );
-                ctx.device().launch(
-                    ctx.stream().as_ref(),
-                    k_sm.as_ref(),
-                    &sm_args,
-                    &ctx.exec_ctx(),
-                )?;
+                if let Some(ref pb) = p_bf16_buf {
+                    let p_view = synop_hal::SubBufferView::from_buffer(
+                        pb.buffer(),
+                        0,
+                        chunk * block_score_elems * 2,
+                    )?;
+                    let sm_bufs: [&dyn DeviceBuffer; 3] = [&s_view, &p_view, lse_buf];
+                    let sm_args = KernelArgs::new(
+                        LaunchGrid::new_1d((chunk * q_len) as u32, 256),
+                        &sm_bufs,
+                        &sm_scalars,
+                    );
+                    ctx.device().launch(
+                        ctx.stream().as_ref(),
+                        k_sm.as_ref(),
+                        &sm_args,
+                        &ctx.exec_ctx(),
+                    )?;
 
-                // 3. Batched O[chunk, q_start..q_end, d] = P[chunk, q_len, k_end] @ V[chunk, 0..k_end, d]
-                blas.gemm_strided_batched(
-                    ctx.stream().as_ref(),
-                    chunk,
-                    q_len,
-                    d,
-                    k_end,
-                    ScalarDType::F32,
-                    ScalarDType::F32,
-                    ScalarDType::F32,
-                    false,
-                    false,
-                    allow_tf32,
-                    1.0,
-                    &s_view,
-                    block_score_elems,
-                    &v_view,
-                    kv_head_elems,
-                    0.0,
-                    &o_view,
-                    q_head_elems,
-                )?;
+                    // 3. Batched O (BF16) = P (BF16) @ V (BF16) on 48+ TFLOPS BF16 Tensor Cores!
+                    blas.gemm_strided_batched(
+                        ctx.stream().as_ref(),
+                        chunk,
+                        q_len,
+                        d,
+                        k_end,
+                        ScalarDType::BF16,
+                        ScalarDType::BF16,
+                        ScalarDType::BF16,
+                        false,
+                        false,
+                        allow_tf32,
+                        1.0,
+                        &p_view,
+                        block_score_elems,
+                        &v_view,
+                        kv_head_elems,
+                        0.0,
+                        &o_view,
+                        q_head_elems,
+                    )?;
+                } else {
+                    let sm_bufs: [&dyn DeviceBuffer; 2] = [&s_view, lse_buf];
+                    let sm_args = KernelArgs::new(
+                        LaunchGrid::new_1d((chunk * q_len) as u32, 256),
+                        &sm_bufs,
+                        &sm_scalars,
+                    );
+                    ctx.device().launch(
+                        ctx.stream().as_ref(),
+                        k_sm.as_ref(),
+                        &sm_args,
+                        &ctx.exec_ctx(),
+                    )?;
+
+                    // 3. Batched O (F32) = P (F32) @ V (F32)
+                    blas.gemm_strided_batched(
+                        ctx.stream().as_ref(),
+                        chunk,
+                        q_len,
+                        d,
+                        k_end,
+                        ScalarDType::F32,
+                        ScalarDType::F32,
+                        ScalarDType::F32,
+                        false,
+                        false,
+                        allow_tf32,
+                        1.0,
+                        &s_view,
+                        block_score_elems,
+                        &v_view,
+                        kv_head_elems,
+                        0.0,
+                        &o_view,
+                        q_head_elems,
+                    )?;
+                }
 
                 bh += chunk;
             }
@@ -365,7 +423,7 @@ pub fn cuda_flash_sdpa_f32_strided(
         return Ok(());
     }
 
-    if algo == SdpaAlgorithm::BlasChunked {
+    if algo == SdpaAlgorithm::BlasChunked && io_dtype == ScalarDType::F32 {
         let blas = ctx
             .blas_epilogue_service()
             .expect("selected BlasChunked requires BlasEpilogueService");

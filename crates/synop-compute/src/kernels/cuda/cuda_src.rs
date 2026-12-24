@@ -382,6 +382,134 @@ __global__ void synop_sdpa_masked_softmax_f32(
     }
 }
 
+__device__ __forceinline__ unsigned short synop_f32_to_bf16_rn(float v) {
+    unsigned int u = __float_as_uint(v);
+    unsigned int lsb = (u >> 16) & 1U;
+    u += 0x7FFFU + lsb;
+    return (unsigned short)(u >> 16);
+}
+
+// 3d. Causal-Masked Softmax (F32 scores -> exact F32 softmax in registers -> BF16 P output + F32 LSE).
+//     Cuts P HBM write traffic in half and feeds 48+ TFLOPS BF16 Tensor Cores directly for P@V!
+__global__ void synop_sdpa_masked_softmax_f32_to_bf16(
+    const float* __restrict__ S,
+    unsigned short* __restrict__ P_bf16,
+    float* __restrict__ LSE,
+    unsigned long long s_q,
+    unsigned long long s_kv,
+    unsigned long long causal_offset,
+    unsigned long long is_causal,
+    unsigned long long has_lse,
+    unsigned long long lse_row_offset,
+    unsigned long long batch_h,
+    unsigned long long lse_head_stride
+) {
+    unsigned long long global_row = (unsigned long long)blockIdx.x;
+    if (global_row >= batch_h * s_q) return;
+    unsigned long long h_local = global_row / s_q;
+    unsigned long long qi = global_row % s_q;
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;
+    int lane = tid & 31;
+
+    __shared__ float smem[8];
+
+    const float* row = S + global_row * s_kv;
+    unsigned short* out_row = P_bf16 + global_row * s_kv;
+    unsigned long long valid_cols = is_causal
+        ? ((qi + 1ULL + causal_offset < s_kv) ? (qi + 1ULL + causal_offset) : s_kv)
+        : s_kv;
+
+    // Fast 1-pass register-cached path for s_kv <= 2048
+    if (s_kv <= 2048ULL) {
+        float vals[8];
+        int count = 0;
+        float local_max = -3.402823466e+38f;
+        for (unsigned long long j = (unsigned long long)tid; j < valid_cols; j += 256ULL) {
+            float v = row[j];
+            vals[count++] = v;
+            if (v > local_max) local_max = v;
+        }
+        local_max = warp_reduce_max(local_max);
+        if (lane == 0) smem[warp_id] = local_max;
+        __syncthreads();
+        if (warp_id == 0) {
+            float m = (lane < 8) ? smem[lane] : -3.402823466e+38f;
+            m = warp_reduce_max(m);
+            if (lane == 0) smem[0] = m;
+        }
+        __syncthreads();
+        float row_max = smem[0];
+
+        float local_sum = 0.0f;
+        for (int c = 0; c < count; c++) {
+            float e = expf(vals[c] - row_max);
+            vals[c] = e;
+            local_sum += e;
+        }
+        local_sum = warp_reduce_sum(local_sum);
+        if (lane == 0) smem[warp_id] = local_sum;
+        __syncthreads();
+        if (warp_id == 0) {
+            float s = (lane < 8) ? smem[lane] : 0.0f;
+            s = warp_reduce_sum(s);
+            if (lane == 0) smem[0] = s;
+        }
+        __syncthreads();
+        float row_sum = smem[0];
+        float inv_sum = (row_sum > 0.0f) ? (1.0f / row_sum) : 0.0f;
+
+        int c = 0;
+        for (unsigned long long j = (unsigned long long)tid; j < s_kv; j += 256ULL) {
+            out_row[j] = (j < valid_cols) ? synop_f32_to_bf16_rn(vals[c++] * inv_sum) : (unsigned short)0;
+        }
+        if (has_lse && tid == 0) {
+            LSE[lse_row_offset + h_local * lse_head_stride + qi] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
+        }
+        return;
+    }
+
+    // Fallback for s_kv > 2048
+    float local_max = -3.402823466e+38f;
+    for (unsigned long long j = (unsigned long long)tid; j < valid_cols; j += 256ULL) {
+        float v = row[j];
+        if (v > local_max) local_max = v;
+    }
+    local_max = warp_reduce_max(local_max);
+    if (lane == 0) smem[warp_id] = local_max;
+    __syncthreads();
+    if (warp_id == 0) {
+        float m = (lane < 8) ? smem[lane] : -3.402823466e+38f;
+        m = warp_reduce_max(m);
+        if (lane == 0) smem[0] = m;
+    }
+    __syncthreads();
+    float row_max = smem[0];
+
+    float local_sum = 0.0f;
+    for (unsigned long long j = (unsigned long long)tid; j < valid_cols; j += 256ULL) {
+        local_sum += expf(row[j] - row_max);
+    }
+    local_sum = warp_reduce_sum(local_sum);
+    if (lane == 0) smem[warp_id] = local_sum;
+    __syncthreads();
+    if (warp_id == 0) {
+        float s = (lane < 8) ? smem[lane] : 0.0f;
+        s = warp_reduce_sum(s);
+        if (lane == 0) smem[0] = s;
+    }
+    __syncthreads();
+    float row_sum = smem[0];
+    float inv_sum = (row_sum > 0.0f) ? (1.0f / row_sum) : 0.0f;
+
+    for (unsigned long long j = (unsigned long long)tid; j < s_kv; j += 256ULL) {
+        out_row[j] = (j < valid_cols) ? synop_f32_to_bf16_rn(expf(row[j] - row_max) * inv_sum) : (unsigned short)0;
+    }
+    if (has_lse && tid == 0) {
+        LSE[lse_row_offset + h_local * lse_head_stride + qi] = (row_sum > 0.0f) ? (row_max + logf(row_sum)) : -3.402823466e+38f;
+    }
+}
+
 // 3b. Shared-Memory Tiled FlashAttention-2 Forward (BQ=8 warps = 256 threads, BK=32 KV tile, D<=128).
 //     8 warps share each 32xD K/V tile in SMEM (8x HBM traffic reduction) and rescale online softmax
 //     only ONCE per 32-key tile instead of every key!
