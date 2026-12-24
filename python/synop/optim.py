@@ -26,7 +26,7 @@ class _ManagedOptimizer:
 
     @property
     def step_count(self) -> int:
-        return int(self._rust_opt.step_count)
+        return int(getattr(self._rust_opt, "step_count", getattr(self, "_local_step_count", 0)))
 
     def zero_grad(self) -> None:
         for p in self._params:

@@ -378,7 +378,7 @@ class PipelineParallel1F1B:
                     else:
                         # Exact VJP injection via MSE surrogate: d/dy MSE(y, stop(y) - (N/2)*g) == g
                         g_local = upstream_grad.to(dev_str)
-                        out_raw = out_s.tensor if hasattr(out_s, "tensor") else out_s
+                        out_raw = out_s.tensor() if callable(getattr(out_s, "tensor", None)) else out_s
                         half_n = synop.Tensor.from_list([0.5 * float(g_local.numel)], [1]).to(dev_str)
                         surrogate_tgt = out_raw - (g_local * half_n)
                         loss = synop.functional.mse_loss(out_s, surrogate_tgt)
