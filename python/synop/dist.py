@@ -344,16 +344,15 @@ class PipelineParallel1F1B:
         ]
         total_loss = 0.0
         for mb in range(n_mb):
-            with synop.autograd.Tape() as tape:
-                h = microbatch_inputs[mb].to(f"cuda:{self.device_ids[0]}")
-                for s_idx, stage in enumerate(self.stages):
-                    if s_idx > 0:
-                        h = h.to(f"cuda:{self.device_ids[s_idx]}")
-                    h = stage(h)
-                tgt = microbatch_targets[mb].to(f"cuda:{self.device_ids[-1]}")
-                loss = loss_fn(h, tgt)
-            total_loss += float(loss.item())
-            tape.backward(loss)
+            h = microbatch_inputs[mb].to(f"cuda:{self.device_ids[0]}")
+            for s_idx, stage in enumerate(self.stages):
+                if s_idx > 0:
+                    h = h.to(f"cuda:{self.device_ids[s_idx]}")
+                h = stage(h)
+            tgt = microbatch_targets[mb].to(f"cuda:{self.device_ids[-1]}")
+            loss = loss_fn(h, tgt)
+            total_loss += float(loss.value) if hasattr(loss, "value") else float(loss.item())
+            loss.backward()
             for s_idx, stage in enumerate(self.stages):
                 for p_idx, p in enumerate(stage.parameters()):
                     if p.grad is not None:

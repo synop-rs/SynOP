@@ -96,8 +96,8 @@ def test_ddp_live_multi_gpu_training_matches_single_gpu():
     for pr, p0 in zip(ref_model.parameters(), ddp.replicas[0].parameters()):
         pr.set_data(synop.Tensor.from_list(p0.data.to("cpu").tolist(), p0.shape).to(f"cuda:{devs[0]}"))
 
-    opt_ref = synop.optim.SGD(ref_model.parameters(), lr=0.05)
-    opts_ddp = [synop.optim.SGD(m.parameters(), lr=0.05) for m in ddp.replicas]
+    opt_ref = synop.optim.Sgd(ref_model.parameters(), lr=0.05)
+    opts_ddp = [synop.optim.Sgd(m.parameters(), lr=0.05) for m in ddp.replicas]
 
     # Deterministic global batch of 8 samples split 4 + 4 across GPU 0 and GPU 1
     x_all = [((i * 17 + 3) % 29 - 14) * 0.05 for i in range(8 * 32)]
@@ -118,20 +118,18 @@ def test_ddp_live_multi_gpu_training_matches_single_gpu():
     for _step in range(3):
         # Single-GPU reference step
         opt_ref.zero_grad()
-        with synop.autograd.Tape() as tape:
-            pred_ref = ref_model(x_ref)
-            loss_ref = synop.functional.mse_loss(pred_ref, y_ref)
-        tape.backward(loss_ref)
+        pred_ref = ref_model(x_ref)
+        loss_ref = synop.functional.mse_loss(pred_ref, y_ref)
+        loss_ref.backward()
         opt_ref.step()
 
         # 2-GPU NCCL DDP step
         for opt in opts_ddp:
             opt.zero_grad()
         for r in range(2):
-            with synop.autograd.Tape() as tape:
-                pred = ddp.replicas[r](x_shards[r])
-                loss = synop.functional.mse_loss(pred, y_shards[r])
-            tape.backward(loss)
+            pred = ddp.replicas[r](x_shards[r])
+            loss = synop.functional.mse_loss(pred, y_shards[r])
+            loss.backward()
         n_synced = ddp.sync_gradients(op="avg")
         assert n_synced == len(ddp.replicas[0].parameters())
         for opt in opts_ddp:
@@ -263,7 +261,7 @@ def test_expert_parallel_moe_live_2gpu_nccl():
     d = 8
     w_e0 = [1.0 if (i // d) == (i % d) else 0.0 for i in range(d * d)]  # Identity
     w_e1 = [2.0 if (i // d) == (i % d) else 0.0 for i in range(d * d)]  # 2x Identity
-    moe = synop.dist.MoEAllToAllDispatcher(mesh, "ep", d, [w_e0, w_e1])
+    moe = synop.dist.MoEAllToAllDispatcher.from_all_expert_weights(mesh, "ep", [w_e0, w_e1], d)
 
     tok0 = synop.Tensor.from_list([1.0] * (2 * d), [2, d]).to(f"cuda:{devs[0]}")
     tok1 = synop.Tensor.from_list([3.0] * (2 * d), [2, d]).to(f"cuda:{devs[1]}")
