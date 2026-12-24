@@ -144,6 +144,8 @@ def main() -> None:
         print(f"  Conv2d TF32: PyTorch={pt_ms:6.2f} ms | SynOP={sy_ms:6.2f} ms | ratio={pt_ms/sy_ms:.2f}x")
     finally:
         synop._core.set_allow_tf32(False)
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
 
     # ========================================================================
     # V7: Python Eager GPU-Resident MLP Training Step (SynOP vs PyTorch)

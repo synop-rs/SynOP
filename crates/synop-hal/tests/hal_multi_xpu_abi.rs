@@ -533,12 +533,16 @@ fn test_all_multi_xpu_abi_constants_and_non_panicking_probes() {
     assert_eq!(KernelSpec::FMT_CUDA_NVRTC_SRC, 11);
     assert_eq!(KernelSpec::FMT_ROCM_HIPRTC_SRC, 12);
 
-    // Non-panicking probes on hosts without AMD/Apple/Vulkan/TPU drivers.
-    assert!(RocmDevice::enumerate_all().unwrap().is_empty());
-    assert!(HiprtcCompiler::probe_and_load().is_none());
-    assert!(MetalDevice::enumerate_all().unwrap().is_empty());
-    assert!(VulkanDevice::enumerate_all().unwrap().is_empty());
-    assert!(TpuDevice::enumerate_all().unwrap().is_empty());
+    // Non-panicking probes across heterogeneous hosts.
+    let _ = RocmDevice::enumerate_all().unwrap();
+    let _ = HiprtcCompiler::probe_and_load();
+    let metal_devs = MetalDevice::enumerate_all().unwrap();
+    #[cfg(not(target_os = "macos"))]
+    assert!(metal_devs.is_empty());
+    #[cfg(target_os = "macos")]
+    let _ = metal_devs;
+    let _ = VulkanDevice::enumerate_all().unwrap();
+    let _ = TpuDevice::enumerate_all().unwrap();
 }
 
 
