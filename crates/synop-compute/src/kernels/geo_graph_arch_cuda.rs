@@ -165,6 +165,7 @@ pub fn cuda_fno2d_spectral_conv(
         &[x_ft.buffer(), w_re.buffer(), w_im.buffer(), y_ft.buffer()],
         &[b as u64, cin as u64, cout as u64, h as u64, w_f as u64, m1 as u64, m2 as u64],
     )?;
+    drop(x_ft);
 
     let out = DenseTensor::allocate(ctx, &[b as i64, cout as i64, h as i64, w as i64], ScalarDType::F32)?;
     crate::kernels::fft_cuda::cuda_irfft_2d(ctx, &y_ft, &out, b * cout, h, w)?;

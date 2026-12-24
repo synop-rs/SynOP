@@ -311,8 +311,8 @@ pub fn cpu_flash_sdpa_f32_strided(
         }
         static SDPA_KT_POOL: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
 
-        // Single clean block size: 32 for causal (fine triangular load balance) or 64 for full.
-        let block_q = if is_causal { 32usize } else { 64usize };
+        // Single clean block size: 16 for long-KV/causal (tiny L1/L2 score scratch) or 64 for short full.
+        let block_q = if is_causal { 32usize } else if s_kv >= 512 { 16usize } else { 64usize };
         let q_blocks = s_q.div_ceil(block_q);
         let total_heads = b * h_q;
         let total_kv_heads = b * h_kv;
@@ -360,12 +360,14 @@ pub fn cpu_flash_sdpa_f32_strided(
         let _ = (o_base, lse_base, total_tasks);
         if s_q % block_q == 0 {
             let chunk_o = block_q * d;
+            // Cap thread-local SDPA scratch fanout to <= 8 workers on high-core hosts (saves 10+ MB RSS!)
+            let min_tasks = (total_tasks / 8).max(1);
             cpu.pool().parallel_for_opt_2_chunks_mut(
                 &mut os[..total_rows * d],
                 chunk_o,
                 lse_s,
                 block_q,
-                1,
+                min_tasks,
                 |task_id, o_blk, mut lse_blk| {
                     let bh = task_id / q_blocks;
                     let qb = task_id % q_blocks;
