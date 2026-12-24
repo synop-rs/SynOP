@@ -249,52 +249,71 @@ pub fn cpu_flash_sdpa_f32_strided(
     let vs = v.as_host_f32()?;
     let os = out.as_host_f32_mut()?;
     let total_rows = b * h_q * s_q;
-    let mut lse_s = match lse_out {
+    let lse_s = match lse_out {
         Some(lt) => Some(&mut lt.as_host_f32_mut()?[..total_rows]),
         None => None,
     };
 
-    // Fast safe-Rust AVX2/FMA GEMM path via `synop-hal` `CpuDevice::gemm_f32_parallel`!
+    // Fast safe-Rust 1-barrier parallel (Head x Q-Block) AVX2/FMA GEMM + Causal Upper-Triangle Skip!
     if s_q >= 32 && s_kv >= 32 && s_kv <= 2048 {
-        let mut k_t = vec![0.0f32; d * s_kv];
-        let mut scores = vec![0.0f32; s_q * s_kv];
-        for bi in 0..b {
-            for hq in 0..h_q {
-                let bh = bi * h_q + hq;
-                let hkv = hq / gqa_ratio;
-                let q_off = bh * s_q * d;
-                let kv_off = (bi * h_kv + hkv) * kv_stride * d;
-                let q_head = &qs[q_off..q_off + s_q * d];
-                let k_head = &ks[kv_off..kv_off + s_kv * d];
-                let v_head = &vs[kv_off..kv_off + s_kv * d];
-
-                // Transpose K[s_kv, d] -> K_t[d, s_kv]
-                for kj in 0..s_kv {
-                    let row = &k_head[kj * d..(kj + 1) * d];
-                    for di in 0..d {
-                        k_t[di * s_kv + kj] = row[di];
+        let block_q = 64usize;
+        let q_blocks = s_q.div_ceil(block_q);
+        let total_heads = b * h_q;
+        let total_tasks = total_heads * q_blocks;
+        // Pad output chunks per task? Each Q-block may have variable tail length, so when s_q % block_q == 0
+        // we can split `os` directly into exact `[block_q * d]` mutable slices with ZERO barriers and ZERO copies!
+        if s_q % block_q == 0 {
+            let chunk_o = block_q * d;
+            cpu.pool().parallel_for_opt_2_chunks_mut(
+                &mut os[..total_rows * d],
+                chunk_o,
+                lse_s,
+                block_q,
+                1,
+                |task_id, o_blk, mut lse_blk| {
+                    let bh = task_id / q_blocks;
+                    let qb = task_id % q_blocks;
+                    let bi = bh / h_q;
+                    let hq = bh % h_q;
+                    let hkv = hq / gqa_ratio;
+                    let q_start = qb * block_q;
+                    let k_end = if is_causal {
+                        (causal_offset + q_start + block_q).min(s_kv)
+                    } else {
+                        s_kv
+                    };
+                    if k_end == 0 {
+                        o_blk.fill(0.0);
+                        if let Some(lb) = lse_blk {
+                            lb.fill(f32::NEG_INFINITY);
+                        }
+                        return;
                     }
-                }
+                    let q_off = (bh * s_q + q_start) * d;
+                    let kv_off = (bi * h_kv + hkv) * kv_stride * d;
+                    let q_blk = &qs[q_off..q_off + block_q * d];
+                    let k_head = &ks[kv_off..kv_off + k_end * d];
+                    let v_head = &vs[kv_off..kv_off + k_end * d];
 
-                // 1. S[s_q, s_kv] = scale * Q[s_q, d] @ K_t[d, s_kv] (AVX2/FMA parallel GEMM)
-                cpu.gemm_f32_parallel(s_q, s_kv, d, scale, q_head, &k_t, 0.0, &mut scores);
+                    // L2-resident thread-local K_t[d, k_end] & scores[block_q, k_end]
+                    let mut k_t = vec![0.0f32; d * k_end];
+                    for kj in 0..k_end {
+                        let row = &k_head[kj * d..(kj + 1) * d];
+                        for di in 0..d {
+                            k_t[di * k_end + kj] = row[di];
+                        }
+                    }
+                    let mut scores = vec![0.0f32; block_q * k_end];
+                    cpu.gemm_f32(block_q, k_end, d, scale, q_blk, &k_t, 0.0, &mut scores);
 
-                // 2. Parallel row-wise causal masked softmax + LSE
-                let lse_head = lse_s
-                    .as_deref_mut()
-                    .map(|sl| &mut sl[bh * s_q..(bh + 1) * s_q]);
-                cpu.pool().parallel_for_opt_2_chunks_mut(
-                    &mut scores,
-                    s_kv,
-                    lse_head,
-                    1,
-                    8,
-                    |qi, row, lse_slot| {
+                    for qi_local in 0..block_q {
+                        let qi = q_start + qi_local;
                         let valid_cols = if is_causal {
-                            (qi + 1 + causal_offset).min(s_kv)
+                            (qi + 1 + causal_offset).min(k_end)
                         } else {
-                            s_kv
+                            k_end
                         };
+                        let row = &mut scores[qi_local * k_end..(qi_local + 1) * k_end];
                         let mut m = f32::NEG_INFINITY;
                         for &val in &row[..valid_cols] {
                             if val > m {
@@ -314,17 +333,78 @@ pub fn cpu_flash_sdpa_f32_strided(
                         for val in &mut row[..valid_cols] {
                             *val *= inv;
                         }
-                        if let Some(slot) = lse_slot {
-                            slot[0] = if sum > 0.0 { m + sum.ln() } else { f32::NEG_INFINITY };
+                        if let Some(ref mut lb) = lse_blk {
+                            lb[qi_local] = if sum > 0.0 { m + sum.ln() } else { f32::NEG_INFINITY };
                         }
-                    },
-                );
+                    }
 
-                // 3. O[s_q, d] = P[s_q, s_kv] @ V[s_kv, d] (AVX2/FMA parallel GEMM)
-                let o_head = &mut os[q_off..q_off + s_q * d];
-                cpu.gemm_f32_parallel(s_q, d, s_kv, 1.0, &scores, v_head, 0.0, o_head);
-            }
+                    cpu.gemm_f32(block_q, d, k_end, 1.0, &scores, v_head, 0.0, o_blk);
+                },
+            );
+            let _ = total_tasks;
+            return Ok(());
         }
+
+        // General non-multiple-of-64 s_q: 1-barrier head-parallel AVX2 GEMM
+        cpu.pool().parallel_for_opt_2_chunks_mut(
+            &mut os[..total_rows * d],
+            s_q * d,
+            lse_s,
+            s_q,
+            1,
+            |bh, o_head, mut lse_head| {
+                let bi = bh / h_q;
+                let hq = bh % h_q;
+                let hkv = hq / gqa_ratio;
+                let q_off = bh * s_q * d;
+                let kv_off = (bi * h_kv + hkv) * kv_stride * d;
+                let q_head = &qs[q_off..q_off + s_q * d];
+                let k_head = &ks[kv_off..kv_off + s_kv * d];
+                let v_head = &vs[kv_off..kv_off + s_kv * d];
+
+                let mut k_t = vec![0.0f32; d * s_kv];
+                for kj in 0..s_kv {
+                    let row = &k_head[kj * d..(kj + 1) * d];
+                    for di in 0..d {
+                        k_t[di * s_kv + kj] = row[di];
+                    }
+                }
+                let mut scores = vec![0.0f32; s_q * s_kv];
+                cpu.gemm_f32(s_q, s_kv, d, scale, q_head, &k_t, 0.0, &mut scores);
+
+                for qi in 0..s_q {
+                    let valid_cols = if is_causal {
+                        (qi + 1 + causal_offset).min(s_kv)
+                    } else {
+                        s_kv
+                    };
+                    let row = &mut scores[qi * s_kv..(qi + 1) * s_kv];
+                    let mut m = f32::NEG_INFINITY;
+                    for &val in &row[..valid_cols] {
+                        if val > m {
+                            m = val;
+                        }
+                    }
+                    let mut sum = 0.0f32;
+                    for val in &mut row[..valid_cols] {
+                        let e = (*val - m).exp();
+                        *val = e;
+                        sum += e;
+                    }
+                    for val in &mut row[valid_cols..] {
+                        *val = 0.0;
+                    }
+                    let inv = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+                    for val in &mut row[..valid_cols] {
+                        *val *= inv;
+                    }
+                    if let Some(ref mut lh) = lse_head {
+                        lh[qi] = if sum > 0.0 { m + sum.ln() } else { f32::NEG_INFINITY };
+                    }
+                }
+                cpu.gemm_f32(s_q, d, s_kv, 1.0, &scores, v_head, 0.0, o_head);
+            },
+        );
         return Ok(());
     }
 
