@@ -41,9 +41,7 @@ pub(crate) fn cpu_ctx() -> PyResult<Arc<ComputeContext>> {
     if let Some(c) = CTX.get() {
         return Ok(Arc::clone(c));
     }
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get().min(8))
-        .unwrap_or(1);
+    let threads = synop_hal::CpuDevice::detect_physical_cores();
     let created = ComputeContext::cpu(threads)
         .map_err(|e| PyRuntimeError::new_err(format!("ComputeContext::cpu failed: {e:?}")))?;
     Ok(Arc::clone(CTX.get_or_init(|| created)))

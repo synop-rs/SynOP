@@ -187,6 +187,12 @@ fn detect_physical_cores() -> usize {
 }
 
 impl CpuDevice {
+    /// Detects the number of physical CPU cores across OSes & architectures (x86_64/ARM64/RISC-V).
+    /// Respects `SYNOP_NUM_THREADS` env override when set to a positive integer.
+    pub fn detect_physical_cores() -> usize {
+        detect_physical_cores()
+    }
+
     pub fn new(ordinal: u32) -> Arc<Self> {
         // Use exact physical core count (avoiding SMT FMA contention while utilizing 100% of cores).
         let phys_cores = detect_physical_cores();
