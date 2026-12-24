@@ -631,4 +631,164 @@ __global__ void synop_mla_scale_masked_softmax_inplace(
     }
 }
 
+// 4. GDP Linear-Attention (Gated Delta Product — Householder Product Rank-n_h Update):
+//    For each token t:
+//      S <- alpha_t * S
+//      for j in 0..NH:
+//        S <- S + beta_{t,j} * k_{t,j} * (v_{t,j} - k_{t,j}^T S)^T
+//      o_t = q_t^T S
+// Shapes:
+//   Q: [B, H, T, DK], K: [B, H, T, NH, DK], V: [B, H, T, NH, DV]
+//   alpha: [B, H, T] (scalar) or [B, H, T, DK] (per-channel, is_ch_alpha=1)
+//   beta: [B, H, T, NH], init_state: [B, H, DK, DV] (F32, optional)
+//   O: [B, H, T, DV], final_state: [B, H, DK, DV] (F32)
+// Grid: (B * H, ceil(DV / 4)), Block: (32, 1) — Zero-Barrier 4-V-col/warp register-resident (DK <= 128)!
+__global__ void synop_gdp_fwd(
+    const void* __restrict__ Q,
+    const void* __restrict__ K,
+    const void* __restrict__ V,
+    const void* __restrict__ alpha,
+    const void* __restrict__ beta,
+    const float* __restrict__ init_state,
+    void* __restrict__ O,
+    float* __restrict__ final_state,
+    unsigned long long bh_total,
+    unsigned long long T,
+    unsigned long long NH,
+    unsigned long long DK,
+    unsigned long long DV,
+    unsigned long long is_ch_alpha,
+    unsigned long long has_init,
+    unsigned long long dt_u64
+) {
+    unsigned long long bh = (unsigned long long)blockIdx.x;
+    if (bh >= bh_total) return;
+    unsigned int lane = threadIdx.x;
+    unsigned long long dv0 = (unsigned long long)blockIdx.y * 4ULL;
+    if (dv0 >= DV) return;
+    unsigned int dt = (unsigned int)dt_u64;
+    unsigned int dk = (unsigned int)DK;
+
+    bool v1_ok = (dv0 + 1ULL) < DV;
+    bool v2_ok = (dv0 + 2ULL) < DV;
+    bool v3_ok = (dv0 + 3ULL) < DV;
+
+    float s0[4], s1[4], s2[4], s3[4];
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) { s0[e] = 0.0f; s1[e] = 0.0f; s2[e] = 0.0f; s3[e] = 0.0f; }
+
+    unsigned long long state_base = bh * DK * DV;
+    if (has_init) {
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int k_idx = lane + (unsigned int)(e * 32);
+            if (k_idx < dk) {
+                unsigned long long base = state_base + (unsigned long long)k_idx * DV + dv0;
+                s0[e] = init_state[base];
+                if (v1_ok) s1[e] = init_state[base + 1ULL];
+                if (v2_ok) s2[e] = init_state[base + 2ULL];
+                if (v3_ok) s3[e] = init_state[base + 3ULL];
+            }
+        }
+    }
+
+    for (unsigned long long t = 0ULL; t < T; ++t) {
+        // 1. Apply scalar or per-channel decay: S <- alpha_t * S
+        float a_sc = is_ch_alpha ? 1.0f : synop_load_typed(alpha, bh * T + t, dt);
+        unsigned long long a_ch_off = (bh * T + t) * DK;
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int k_idx = lane + (unsigned int)(e * 32);
+            if (k_idx < dk) {
+                float g = is_ch_alpha ? synop_load_typed(alpha, a_ch_off + k_idx, dt) : a_sc;
+                s0[e] *= g; s1[e] *= g; s2[e] *= g; s3[e] *= g;
+            }
+        }
+
+        // 2. Apply NH sequential generalized Householder delta updates
+        for (unsigned long long j = 0ULL; j < NH; ++j) {
+            unsigned long long step_idx = (bh * T + t) * NH + j;
+            unsigned long long k_off = step_idx * DK;
+            unsigned long long v_off = step_idx * DV + dv0;
+            float b_tj = synop_load_typed(beta, step_idx, dt);
+            float v0 = synop_load_typed(V, v_off, dt);
+            float v1 = v1_ok ? synop_load_typed(V, v_off + 1ULL, dt) : 0.0f;
+            float v2 = v2_ok ? synop_load_typed(V, v_off + 2ULL, dt) : 0.0f;
+            float v3 = v3_ok ? synop_load_typed(V, v_off + 3ULL, dt) : 0.0f;
+
+            float kv[4];
+            float ks0 = 0.0f, ks1 = 0.0f, ks2 = 0.0f, ks3 = 0.0f;
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int k_idx = lane + (unsigned int)(e * 32);
+                if (k_idx < dk) {
+                    kv[e] = synop_load_typed(K, k_off + k_idx, dt);
+                    ks0 = fmaf(kv[e], s0[e], ks0);
+                    ks1 = fmaf(kv[e], s1[e], ks1);
+                    ks2 = fmaf(kv[e], s2[e], ks2);
+                    ks3 = fmaf(kv[e], s3[e], ks3);
+                } else {
+                    kv[e] = 0.0f;
+                }
+            }
+            #pragma unroll
+            for (int off = 16; off > 0; off >>= 1) {
+                ks0 += __shfl_xor_sync(0xFFFFFFFFu, ks0, off);
+                ks1 += __shfl_xor_sync(0xFFFFFFFFu, ks1, off);
+                ks2 += __shfl_xor_sync(0xFFFFFFFFu, ks2, off);
+                ks3 += __shfl_xor_sync(0xFFFFFFFFu, ks3, off);
+            }
+            float d0 = b_tj * (v0 - ks0);
+            float d1 = b_tj * (v1 - ks1);
+            float d2 = b_tj * (v2 - ks2);
+            float d3 = b_tj * (v3 - ks3);
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                s0[e] = fmaf(kv[e], d0, s0[e]);
+                s1[e] = fmaf(kv[e], d1, s1[e]);
+                s2[e] = fmaf(kv[e], d2, s2[e]);
+                s3[e] = fmaf(kv[e], d3, s3[e]);
+            }
+        }
+
+        // 3. Query readout: o_t = q_t^T S
+        unsigned long long q_off = (bh * T + t) * DK;
+        unsigned long long o_off = (bh * T + t) * DV + dv0;
+        float o0 = 0.0f, o1 = 0.0f, o2 = 0.0f, o3 = 0.0f;
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int k_idx = lane + (unsigned int)(e * 32);
+            if (k_idx < dk) {
+                float qv = synop_load_typed(Q, q_off + k_idx, dt);
+                o0 = fmaf(qv, s0[e], o0);
+                o1 = fmaf(qv, s1[e], o1);
+                o2 = fmaf(qv, s2[e], o2);
+                o3 = fmaf(qv, s3[e], o3);
+            }
+        }
+        o0 = warp_reduce_sum(o0);
+        o1 = warp_reduce_sum(o1);
+        o2 = warp_reduce_sum(o2);
+        o3 = warp_reduce_sum(o3);
+        if (lane == 0u) {
+            synop_store_typed(O, o_off, o0, dt);
+            if (v1_ok) synop_store_typed(O, o_off + 1ULL, o1, dt);
+            if (v2_ok) synop_store_typed(O, o_off + 2ULL, o2, dt);
+            if (v3_ok) synop_store_typed(O, o_off + 3ULL, o3, dt);
+        }
+    }
+
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+        unsigned int k_idx = lane + (unsigned int)(e * 32);
+        if (k_idx < dk) {
+            unsigned long long base = state_base + (unsigned long long)k_idx * DV + dv0;
+            final_state[base] = s0[e];
+            if (v1_ok) final_state[base + 1ULL] = s1[e];
+            if (v2_ok) final_state[base + 2ULL] = s2[e];
+            if (v3_ok) final_state[base + 3ULL] = s3[e];
+        }
+    }
+}
+
 } // extern "C"

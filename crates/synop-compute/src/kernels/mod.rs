@@ -6,6 +6,9 @@ pub mod cuda;
 pub mod cuda_common;
 pub mod dtype_cuda;
 pub mod fft_cuda;
+#[forbid(unsafe_code)]
+pub mod moe_sparse_cpu;
+pub mod moe_sparse_cuda;
 pub mod portable_shaders;
 #[forbid(unsafe_code)]
 pub mod seq_arch_cpu;

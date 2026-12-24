@@ -294,8 +294,8 @@ pub fn cpu_flex_attention_fwd(
     let k_f = k.to_f32_vec(ctx)?;
     let v_f = v.to_f32_vec(ctx)?;
     let slopes = match alibi_slopes { Some(x) => Some(x.to_f32_vec(ctx)?), None => None };
-    let docs = match doc_ids { Some(x) => Some(x.to_f32_vec(ctx)?), None => None };
-    let bmask = match block_mask { Some(x) => Some(x.to_f32_vec(ctx)?), None => None };
+    let docs = match doc_ids { Some(x) => Some(x.to_vec::<i32>(ctx)?), None => None };
+    let bmask = match block_mask { Some(x) => Some(x.to_vec::<u8>(ctx)?), None => None };
     let n_kb = s_kv.div_ceil(32);
 
     let is_causal = !matches!(score_mod, FlexScoreMod::None | FlexScoreMod::Softcap);
@@ -310,16 +310,16 @@ pub fn cpu_flex_attention_fwd(
             for qi in 0..s_q {
                 let valid_end = if is_causal { (qi + 1).min(s_kv) } else { s_kv };
                 let valid_beg = if is_win && qi >= window_size { qi - window_size + 1 } else { 0 };
-                let q_doc = docs.as_ref().map_or(0.0, |dd| dd[bi * s_kv + qi]);
+                let q_doc = docs.as_ref().map_or(0, |dd| dd[bi * s_kv + qi]);
                 let mut scores = vec![f32::NEG_INFINITY; s_kv];
                 let mut max_s = f32::NEG_INFINITY;
                 for ki in valid_beg..valid_end {
                     if let Some(bm) = &bmask {
-                        if bm[(qi / 64) * n_kb + (ki / 32)] == 0.0 { continue; }
+                        if bm[(qi / 64) * n_kb + (ki / 32)] == 0 { continue; }
                     }
                     if score_mod == FlexScoreMod::DocumentMask {
                         if let Some(dd) = &docs {
-                            if (dd[bi * s_kv + ki] - q_doc).abs() > 0.5 { continue; }
+                            if dd[bi * s_kv + ki] != q_doc { continue; }
                         }
                     }
                     let mut dot = 0.0f32;

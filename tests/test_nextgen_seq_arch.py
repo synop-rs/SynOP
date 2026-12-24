@@ -307,3 +307,85 @@ def test_hippo_lmu_s4_mamba1_mamba3_and_flex_attention(device):
         o_al_bf = torch.from_dlpack(synop.flex_attention(_to_synop(qb), _to_synop(kb), _to_synop(vb), "alibi", 0, scale, 50.0, _to_synop(slopes))).float()
         assert torch.allclose(o_al_bf, ref_al, atol=2e-2, rtol=2e-2)
 
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_gdp_moe_and_sparse_attention_suite(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    torch.manual_seed(99)
+
+    # 1. GDP Linear-Attention (Gated Delta Product, n_h = 3 Householder steps per token)
+    B, H, T, NH, DK, DV = 2, 4, 16, 3, 32, 32
+    q = torch.randn(B, H, T, DK, device=device) * 0.2
+    k = torch.nn.functional.normalize(torch.randn(B, H, T, NH, DK, device=device), dim=-1) * 0.5
+    v = torch.randn(B, H, T, NH, DV, device=device) * 0.2
+    alpha = torch.sigmoid(torch.randn(B, H, T, DK, device=device))
+    beta = torch.sigmoid(torch.randn(B, H, T, NH, device=device))
+    o_gdp, st_gdp = synop.gated_delta_product(_to_synop(q), _to_synop(k), _to_synop(v), _to_synop(alpha), _to_synop(beta))
+    S = torch.zeros(B, H, DK, DV, device=device)
+    ref_gdp = torch.zeros(B, H, T, DV, device=device)
+    for t in range(T):
+        S = S * alpha[:, :, t].unsqueeze(-1)
+        for j in range(NH):
+            kt, vt = k[:, :, t, j], v[:, :, t, j]
+            ks = torch.einsum("bhk,bhkv->bhv", kt, S)
+            delta = beta[:, :, t, j].unsqueeze(-1) * (vt - ks)
+            S = S + kt.unsqueeze(-1) * delta.unsqueeze(-2)
+        ref_gdp[:, :, t] = torch.einsum("bhk,bhkv->bhv", q[:, :, t], S)
+    assert torch.allclose(torch.from_dlpack(o_gdp), ref_gdp, atol=1e-4, rtol=1e-4)
+    assert torch.allclose(torch.from_dlpack(st_gdp), S, atol=1e-4, rtol=1e-4)
+
+    # 2. Fused MoE Top-K Router (DeepSeek-V3 Sigmoid + Aux-loss-free Router Bias) + MoE SwiGLU FFN
+    N_tok, D, Inter, E, K = 32, 64, 128, 8, 2
+    logits = torch.randn(N_tok, E, device=device)
+    rbias = torch.randn(E, device=device) * 0.1
+    tw, tids = synop.moe_topk_router(_to_synop(logits), K, True, True, _to_synop(rbias))
+    probs = torch.sigmoid(logits)
+    sel = probs + rbias.unsqueeze(0)
+    _, ref_ids = torch.topk(sel, K, dim=-1)
+    ref_w = torch.gather(probs, -1, ref_ids)
+    ref_w = ref_w / ref_w.sum(dim=-1, keepdim=True)
+    assert torch.equal(torch.from_dlpack(tids).to(torch.int64), ref_ids)
+    assert torch.allclose(torch.from_dlpack(tw), ref_w, atol=1e-5, rtol=1e-5)
+
+    x_moe = torch.randn(N_tok, D, device=device) * 0.2
+    wg = torch.randn(E, Inter, D, device=device) * 0.15
+    wu = torch.randn(E, Inter, D, device=device) * 0.15
+    wd = torch.randn(E, D, Inter, device=device) * 0.15
+    y_moe = torch.from_dlpack(synop.moe_swiglu_ffn(_to_synop(x_moe), _to_synop(wg), _to_synop(wu), _to_synop(wd), tw, tids))
+    ref_moe = torch.zeros_like(x_moe)
+    for t in range(N_tok):
+        for ki in range(K):
+            ei = ref_ids[t, ki].item()
+            w = ref_w[t, ki]
+            g_v = x_moe[t] @ wg[ei].T
+            u_v = x_moe[t] @ wu[ei].T
+            h_v = torch.nn.functional.silu(g_v) * u_v
+            ref_moe[t] += w * (h_v @ wd[ei].T)
+    assert torch.allclose(y_moe, ref_moe, atol=1e-4, rtol=1e-4)
+
+    # 3. DeepSeek NSA (Native Sparse Attention) + Dilated Sparse + Block-Sparse
+    B, H, Sq, D = 2, 4, 64, 32
+    q_s = torch.randn(B, H, Sq, D, device=device) * 0.2
+    k_s = torch.randn(B, H, Sq, D, device=device) * 0.2
+    v_s = torch.randn(B, H, Sq, D, device=device) * 0.2
+    blk = 16
+    k_cmp = k_s.view(B, H, Sq // blk, blk, D).mean(dim=3).contiguous()
+    v_cmp = v_s.view(B, H, Sq // blk, blk, D).mean(dim=3).contiguous()
+    gates = torch.sigmoid(torch.randn(B, H, Sq, 3, device=device))
+    o_nsa = torch.from_dlpack(synop.nsa_attention(_to_synop(q_s), _to_synop(k_s), _to_synop(v_s), _to_synop(k_cmp), _to_synop(v_cmp), _to_synop(gates), blk, 2, 16))
+    assert o_nsa.shape == (B, H, Sq, D) and torch.isfinite(o_nsa).all()
+
+    # Dilated Sparse Attention (dilation = 4)
+    o_dil = torch.from_dlpack(synop.dilated_sparse_attention(_to_synop(q_s), _to_synop(k_s), _to_synop(v_s), 4, True))
+    sc_d = torch.einsum("bhqd,bhkd->bhqk", q_s, k_s) / math.sqrt(D)
+    idx = torch.arange(Sq, device=device)
+    m_dil = (idx.unsqueeze(0) <= idx.unsqueeze(1)) & ((idx.unsqueeze(0) % 4) == 0)
+    ref_dil = torch.einsum("bhqk,bhkd->bhqd", torch.softmax(sc_d.masked_fill(~m_dil, float("-inf")), dim=-1), v_s)
+    assert torch.allclose(o_dil, ref_dil, atol=1e-4, rtol=1e-4)
+
+    # Block-Sparse Attention
+    bm = torch.ones(Sq // 64, Sq // 32, device=device, dtype=torch.uint8)
+    o_bs = torch.from_dlpack(synop.block_sparse_attention(_to_synop(q_s), _to_synop(k_s), _to_synop(v_s), _to_synop(bm), True))
+    assert o_bs.shape == (B, H, Sq, D) and torch.isfinite(o_bs).all()
+

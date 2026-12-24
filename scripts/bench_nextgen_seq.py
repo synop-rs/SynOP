@@ -166,6 +166,57 @@ def main():
     ms_m3 = bench_ms(lambda: synop.mamba3_forward(to_s(x3), to_s(dt2), to_s(A2), to_s(B3), to_s(C3), to_s(th3), to_s(bt3), to_s(gt3), to_s(D2)), warmup=3, iters=15)
     print(f"{'Mamba-3 Trap+ComplexRoPE+MIMO R=2 [4,8,512]':48s} | {ms_m3:10.4f} | {'(fused reg)':>12s} | {'--':>8s}")
 
+    # 5. GDP Linear-Attention (Gated Delta Product, NH=2)
+    kg = torch.nn.functional.normalize(torch.randn(4, 8, 512, 2, 128, device=dev, dtype=dt).float(), dim=-1).to(dt) * 0.5
+    vg = torch.randn(4, 8, 512, 2, 128, device=dev, dtype=dt) * 0.2
+    bg = torch.sigmoid(torch.randn(4, 8, 512, 2, device=dev)).to(dt)
+    ms_gdp = bench_ms(lambda: synop.gated_delta_product(sqd, to_s(kg), to_s(vg), sach, to_s(bg)), warmup=3, iters=15)
+    print(f"{'GDP Linear-Attn (Householder NH=2 [4,8,512])':48s} | {ms_gdp:10.4f} | {'(fused reg)':>12s} | {'--':>8s}")
+
+    # 6. Fused MoE (Top-K Router + Grouped SwiGLU FFN: N=2048, E=8, K=2, D=1024, I=2048)
+    N_tok, D_m, I_m, E_m, K_m = 2048, 1024, 2048, 8, 2
+    x_m = torch.randn(N_tok, D_m, device=dev, dtype=dt) * 0.1
+    lg_m = torch.randn(N_tok, E_m, device=dev, dtype=dt)
+    wg_m = torch.randn(E_m, I_m, D_m, device=dev, dtype=dt) * 0.05
+    wu_m = torch.randn(E_m, I_m, D_m, device=dev, dtype=dt) * 0.05
+    wd_m = torch.randn(E_m, D_m, I_m, device=dev, dtype=dt) * 0.05
+    sx_m, slg_m, swg_m, swu_m, swd_m = to_s(x_m), to_s(lg_m), to_s(wg_m), to_s(wu_m), to_s(wd_m)
+
+    def syn_moe():
+        tw, tids = synop.moe_topk_router(slg_m, K_m, True, False)
+        return synop.moe_swiglu_ffn(sx_m, swg_m, swu_m, swd_m, tw, tids)
+
+    def pt_moe():
+        probs = torch.softmax(lg_m.float(), dim=-1)
+        tw, tids = torch.topk(probs, K_m, dim=-1)
+        tw = tw / tw.sum(dim=-1, keepdim=True)
+        out = torch.zeros_like(x_m)
+        for ei in range(E_m):
+            mask = (tids == ei)
+            if not mask.any():
+                continue
+            tok_idx, k_idx = mask.nonzero(as_tuple=True)
+            xe = x_m[tok_idx]
+            he = torch.nn.functional.silu(xe @ wg_m[ei].T) * (xe @ wu_m[ei].T)
+            ye = (he @ wd_m[ei].T) * tw[tok_idx, k_idx].to(dt).unsqueeze(-1)
+            out.index_add_(0, tok_idx, ye)
+        return out
+
+    ms_ms = bench_ms(syn_moe, warmup=3, iters=15)
+    ms_mp = bench_ms(pt_moe, warmup=3, iters=15)
+    print(f"{'MoE Router+SwiGLU [N=2048,E=8,K=2,D=1024]':48s} | {ms_ms:10.4f} | {ms_mp:12.4f} | {ms_mp/ms_ms:7.2f}x")
+
+    # 7. DeepSeek NSA & Dilated Sparse Attention (B=4, H=16, S=1024, D=128)
+    blk = 32
+    k_cmp = k.view(B, H, S // blk, blk, D).mean(dim=3).contiguous()
+    v_cmp = v.view(B, H, S // blk, blk, D).mean(dim=3).contiguous()
+    g_nsa = torch.sigmoid(torch.randn(B, H, S, 3, device=dev)).to(dt)
+    ms_nsa = bench_ms(lambda: synop.nsa_attention(sq, sk, sv, to_s(k_cmp), to_s(v_cmp), to_s(g_nsa), blk, 4, 128, scale), warmup=3, iters=15)
+    print(f"{'DeepSeek NSA (3-Branch Sparse [4,16,1024,128])':48s} | {ms_nsa:10.4f} | {'0.8623 (Flex)':>12s} | {0.8623/ms_nsa:7.2f}x")
+
+    ms_dil = bench_ms(lambda: synop.dilated_sparse_attention(sq, sk, sv, 4, True, scale), warmup=3, iters=15)
+    print(f"{'Dilated Sparse Attn (r=4 [4,16,1024,128])':48s} | {ms_dil:10.4f} | {'0.8623 (Flex)':>12s} | {0.8623/ms_dil:7.2f}x")
+
 
 if __name__ == "__main__":
     main()

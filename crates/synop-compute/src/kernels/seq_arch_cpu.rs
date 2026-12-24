@@ -266,3 +266,85 @@ pub fn cpu_mla_dense_fwd(
         out_t.cast(ctx, q_nope.dtype())
     }
 }
+
+/// CPU reference for Gated Delta Product (GDP Linear-Attention):
+///   S <- alpha_t * S; for j in 0..NH: S <- S + beta_{t,j} * k_{t,j} * (v_{t,j} - k_{t,j}^T S)^T; o_t = q_t^T S
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_gdp_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta: &DenseTensor,
+    init_state: Option<&DenseTensor>,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let qd = q.dims();
+    let kd = k.dims();
+    let vd = v.dims();
+    if q.rank() != 4 || k.rank() != 5 || v.rank() != 5 {
+        return Err(ComputeError::InvalidArgument("gdp_fwd expects Q [B,H,T,DK] and K/V [B,H,T,NH,D]"));
+    }
+    let (b, h, t, dk, nh, dv) = (qd[0], qd[1], qd[2], qd[3], kd[3], vd[4]);
+    let is_ch_alpha = alpha.rank() == 4;
+    let q_f = q.to_f32_vec(ctx)?;
+    let k_f = k.to_f32_vec(ctx)?;
+    let v_f = v.to_f32_vec(ctx)?;
+    let a_f = alpha.to_f32_vec(ctx)?;
+    let b_f = beta.to_f32_vec(ctx)?;
+    let mut state = match init_state {
+        Some(s) => s.to_f32_vec(ctx)?,
+        None => vec![0.0f32; b * h * dk * dv],
+    };
+    let mut out = vec![0.0f32; b * h * t * dv];
+
+    for bh in 0..(b * h) {
+        let s_base = bh * dk * dv;
+        for step in 0..t {
+            if is_ch_alpha {
+                let a_off = (bh * t + step) * dk;
+                for i in 0..dk {
+                    let g = a_f[a_off + i];
+                    for d in 0..dv {
+                        state[s_base + i * dv + d] *= g;
+                    }
+                }
+            } else {
+                let g = a_f[bh * t + step];
+                for x in &mut state[s_base..s_base + dk * dv] {
+                    *x *= g;
+                }
+            }
+            for j in 0..nh {
+                let s_idx = (bh * t + step) * nh + j;
+                let k_off = s_idx * dk;
+                let v_off = s_idx * dv;
+                let b_tj = b_f[s_idx];
+                for d in 0..dv {
+                    let mut ks = 0.0f32;
+                    for i in 0..dk {
+                        ks += k_f[k_off + i] * state[s_base + i * dv + d];
+                    }
+                    let delta = b_tj * (v_f[v_off + d] - ks);
+                    for i in 0..dk {
+                        state[s_base + i * dv + d] += k_f[k_off + i] * delta;
+                    }
+                }
+            }
+            let q_off = (bh * t + step) * dk;
+            let o_off = (bh * t + step) * dv;
+            for d in 0..dv {
+                let mut acc = 0.0f32;
+                for i in 0..dk {
+                    acc += q_f[q_off + i] * state[s_base + i * dv + d];
+                }
+                out[o_off + d] = acc;
+            }
+        }
+    }
+
+    let out_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, dv as i64], &out)?;
+    let out_typed = if q.dtype() == synop_dtype::ScalarDType::F32 { out_t } else { out_t.cast(ctx, q.dtype())? };
+    let st_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, dk as i64, dv as i64], &state)?;
+    Ok((out_typed, st_t))
+}

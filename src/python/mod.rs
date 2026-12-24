@@ -2362,6 +2362,150 @@ fn flex_attention(
 }
 
 #[pyfunction]
+#[pyo3(signature = (q, k, v, alpha, beta, initial_state=None))]
+fn gated_delta_product(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    alpha: &PyTensor,
+    beta: &PyTensor,
+    initial_state: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let (out, st) = synop_compute::ops::gdp_fwd(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        &alpha.inner,
+        &beta.inner,
+        initial_state.map(|s| &s.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("gated_delta_product: {e:?}")))?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: st }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (logits, k, norm_weights=true, use_sigmoid=false, router_bias=None))]
+fn moe_topk_router(
+    logits: &PyTensor,
+    k: usize,
+    norm_weights: bool,
+    use_sigmoid: bool,
+    router_bias: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&logits.inner)?;
+    let (w, ids) = synop_compute::ops::moe_topk_router(
+        &ctx,
+        &logits.inner,
+        k,
+        norm_weights,
+        use_sigmoid,
+        router_bias.map(|b| &b.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("moe_topk_router: {e:?}")))?;
+    Ok((PyTensor { inner: w }, PyTensor { inner: ids }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, w_gate, w_up, w_down, topk_weights, topk_ids))]
+fn moe_swiglu_ffn(
+    x: &PyTensor,
+    w_gate: &PyTensor,
+    w_up: &PyTensor,
+    w_down: &PyTensor,
+    topk_weights: &PyTensor,
+    topk_ids: &PyTensor,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::ops::moe_swiglu_ffn(
+        &ctx,
+        &x.inner,
+        &w_gate.inner,
+        &w_up.inner,
+        &w_down.inner,
+        &topk_weights.inner,
+        &topk_ids.inner,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("moe_swiglu_ffn: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, k_cmp, v_cmp, branch_gates, block_size=32, top_n=4, window_size=128, scale=None))]
+#[allow(clippy::too_many_arguments)]
+fn nsa_attention(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    k_cmp: &PyTensor,
+    v_cmp: &PyTensor,
+    branch_gates: &PyTensor,
+    block_size: usize,
+    top_n: usize,
+    window_size: usize,
+    scale: Option<f32>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let sc = scale.unwrap_or_else(|| 1.0 / (q.inner.dims()[3] as f32).sqrt());
+    let out = synop_compute::ops::nsa_attention_fwd(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        &k_cmp.inner,
+        &v_cmp.inner,
+        &branch_gates.inner,
+        block_size,
+        top_n,
+        window_size,
+        sc,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("nsa_attention: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, dilation=2, is_causal=true, scale=None))]
+fn dilated_sparse_attention(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    dilation: usize,
+    is_causal: bool,
+    scale: Option<f32>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let sc = scale.unwrap_or_else(|| 1.0 / (q.inner.dims()[3] as f32).sqrt());
+    let out = synop_compute::ops::dilated_sparse_attn_fwd(
+        &ctx, &q.inner, &k.inner, &v.inner, dilation, is_causal, sc,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("dilated_sparse_attention: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, block_mask, is_causal=true, scale=None))]
+fn block_sparse_attention(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    block_mask: &PyTensor,
+    is_causal: bool,
+    scale: Option<f32>,
+) -> PyResult<PyTensor> {
+    use synop_compute::kernels::ssm_flex_cuda::FlexScoreMod;
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let sc = scale.unwrap_or_else(|| 1.0 / (q.inner.dims()[3] as f32).sqrt());
+    let sm = if is_causal { FlexScoreMod::Causal } else { FlexScoreMod::None };
+    let out = synop_compute::ops::flex_attention_fwd(
+        &ctx, &q.inner, &k.inner, &v.inner, sm, 0, sc, 50.0, None, None, Some(&block_mask.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("block_sparse_attention: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -2461,6 +2605,12 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(s4_forward, m)?)?;
     m.add_function(wrap_pyfunction!(lmu_forward, m)?)?;
     m.add_function(wrap_pyfunction!(flex_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(gated_delta_product, m)?)?;
+    m.add_function(wrap_pyfunction!(moe_topk_router, m)?)?;
+    m.add_function(wrap_pyfunction!(moe_swiglu_ffn, m)?)?;
+    m.add_function(wrap_pyfunction!(nsa_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(dilated_sparse_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(block_sparse_attention, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

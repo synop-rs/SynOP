@@ -1829,3 +1829,123 @@ pub fn flex_attention_fwd(
         ctx, q, k, v, score_mod, window_size, scale, softcap, alibi_slopes, doc_ids, block_mask,
     )
 }
+
+/// Gated Delta Product (GDP Linear-Attention: rank-n_h Householder product per token).
+#[allow(clippy::too_many_arguments)]
+pub fn gdp_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta: &DenseTensor,
+    init_state: Option<&DenseTensor>,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if q.rank() != 4 || k.rank() != 5 || v.rank() != 5 {
+        return Err(ComputeError::InvalidArgument("gdp_fwd expects Q [B,H,T,DK] and K/V [B,H,T,NH,D]"));
+    }
+    let qd = q.dims();
+    let vd = v.dims();
+    let (b, h, t, dk, dv) = (qd[0], qd[1], qd[2], qd[3], vd[4]);
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && dk <= 128
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let out = DenseTensor::allocate(ctx, &[b as i64, h as i64, t as i64, dv as i64], q.dtype())?;
+        let st = DenseTensor::allocate(ctx, &[b as i64, h as i64, dk as i64, dv as i64], ScalarDType::F32)?;
+        crate::kernels::seq_arch_cuda::cuda_gdp_fwd(ctx, q, k, v, alpha, beta, init_state, &out, &st)?;
+        return Ok((out, st));
+    }
+    crate::kernels::seq_arch_cpu::cpu_gdp_fwd(ctx, q, k, v, alpha, beta, init_state)
+}
+
+/// Fused MoE Top-K Router (Softmax or DeepSeek-V3 Sigmoid + optional aux-loss-free router bias).
+pub fn moe_topk_router(
+    ctx: &ComputeContext,
+    logits: &DenseTensor,
+    k: usize,
+    norm_weights: bool,
+    use_sigmoid: bool,
+    router_bias: Option<&DenseTensor>,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(logits.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::moe_sparse_cuda::cuda_moe_topk_router(
+            ctx, logits, k, norm_weights, use_sigmoid, router_bias,
+        );
+    }
+    crate::kernels::moe_sparse_cpu::cpu_moe_topk_router(
+        ctx, logits, k, norm_weights, use_sigmoid, router_bias,
+    )
+}
+
+/// Fused Grouped MoE SwiGLU FFN (`x [N,D]`, `w_gate/w_up [E,I,D]`, `w_down [E,D,I]`).
+#[allow(clippy::too_many_arguments)]
+pub fn moe_swiglu_ffn(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w_gate: &DenseTensor,
+    w_up: &DenseTensor,
+    w_down: &DenseTensor,
+    topk_weights: &DenseTensor,
+    topk_ids: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::moe_sparse_cuda::cuda_moe_swiglu_ffn(
+            ctx, x, w_gate, w_up, w_down, topk_weights, topk_ids,
+        );
+    }
+    crate::kernels::moe_sparse_cpu::cpu_moe_swiglu_ffn(
+        ctx, x, w_gate, w_up, w_down, topk_weights, topk_ids,
+    )
+}
+
+/// DeepSeek Native Sparse Attention (NSA): 3-branch (Compressed + Selected Top-N + Sliding Window).
+#[allow(clippy::too_many_arguments)]
+pub fn nsa_attention_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    k_cmp: &DenseTensor,
+    v_cmp: &DenseTensor,
+    branch_gates: &DenseTensor,
+    block_size: usize,
+    top_n: usize,
+    window_size: usize,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::moe_sparse_cuda::cuda_nsa_attention_fwd(
+            ctx, q, k, v, k_cmp, v_cmp, branch_gates, block_size, top_n, window_size, scale,
+        );
+    }
+    crate::kernels::moe_sparse_cpu::cpu_nsa_attention_fwd(
+        ctx, q, k, v, k_cmp, v_cmp, branch_gates, block_size, top_n, window_size, scale,
+    )
+}
+
+/// Dilated / Strided Sparse Attention (LongNet-style).
+pub fn dilated_sparse_attn_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    dilation: usize,
+    is_causal: bool,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::moe_sparse_cuda::cuda_dilated_sparse_attn_fwd(
+            ctx, q, k, v, dilation, is_causal, scale,
+        );
+    }
+    crate::kernels::moe_sparse_cpu::cpu_dilated_sparse_attn_fwd(ctx, q, k, v, dilation, is_causal, scale)
+}

@@ -1,0 +1,395 @@
+//! CUDA launchers for Fused MoE (`moe_topk_router`, `moe_swiglu_ffn`) and
+//! Sparse Attention (`block_sparse_attention` via FA2 MMA tile-skip, `DeepSeek NSA`, `dilated_sparse_attention`).
+
+use std::sync::{Arc, OnceLock};
+
+use synop_dtype::ScalarDType;
+use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
+
+use crate::kernels::cuda_common::CUDA_COMMON_PTX_HELPERS;
+use crate::kernels::ssm_flex_cuda::FlexScoreMod;
+use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+
+const MOE_SPARSE_CUDA_BODY: &str = include_str!("shaders/moe_sparse.cu");
+
+fn compile_ms_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
+    static FULL_SRC: OnceLock<String> = OnceLock::new();
+    let src = FULL_SRC.get_or_init(|| format!("{CUDA_COMMON_PTX_HELPERS}\n{MOE_SPARSE_CUDA_BODY}"));
+    ctx.get_or_compile_source(entry, entry, KernelSpec::FMT_CUDA_NVRTC_SRC, src.as_bytes())
+}
+
+#[inline]
+fn ms_dtype_code(dt: ScalarDType) -> ComputeResult<u64> {
+    match dt {
+        ScalarDType::F32 => Ok(0),
+        ScalarDType::BF16 => Ok(1),
+        ScalarDType::F16 => Ok(2),
+        _ => Err(ComputeError::InvalidArgument("moe_sparse CUDA kernel supports F32, BF16, F16")),
+    }
+}
+
+/// Fused MoE Top-K Router (Softmax or DeepSeek-V3 Sigmoid + optional aux-loss-free router bias).
+/// Returns `(topk_weights [N, K] F32, topk_ids [N, K] I32)`.
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_moe_topk_router(
+    ctx: &ComputeContext,
+    logits: &DenseTensor,
+    k: usize,
+    norm_weights: bool,
+    use_sigmoid: bool,
+    router_bias: Option<&DenseTensor>,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let ld = logits.dims();
+    if logits.rank() != 2 {
+        return Err(ComputeError::InvalidArgument("moe_topk_router expects 2D logits [N, E]"));
+    }
+    let (n, e) = (ld[0], ld[1]);
+    if e > 256 || k == 0 || k > 16 || k > e {
+        return Err(ComputeError::InvalidArgument("moe_topk_router supports E <= 256 and 1 <= K <= min(16, E)"));
+    }
+    let dt_code = ms_dtype_code(logits.dtype())?;
+    let out_w = DenseTensor::allocate(ctx, &[n as i64, k as i64], ScalarDType::F32)?;
+    let out_ids = DenseTensor::allocate(ctx, &[n as i64, k as i64], ScalarDType::I32)?;
+    let kern = compile_ms_fn(ctx, "synop_moe_topk_router")?;
+    let bufs: [&dyn DeviceBuffer; 4] = [
+        logits.buffer(),
+        router_bias.map_or(out_w.buffer(), |b| b.buffer()),
+        out_w.buffer(),
+        out_ids.buffer(),
+    ];
+    let scalars = [
+        n as u64,
+        e as u64,
+        k as u64,
+        u64::from(use_sigmoid),
+        u64::from(norm_weights),
+        u64::from(router_bias.is_some()),
+        dt_code,
+    ];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d(n as u32, 32), &bufs, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+    Ok((out_w, out_ids))
+}
+
+/// Fused Grouped MoE SwiGLU FFN:
+/// Scatters tokens by expert -> runs cuBLASLt Tensor Core GEMM per active expert -> deterministic weighted combine.
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_moe_swiglu_ffn(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w_gate: &DenseTensor,
+    w_up: &DenseTensor,
+    w_down: &DenseTensor,
+    topk_weights: &DenseTensor,
+    topk_ids: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    let xd = x.dims();
+    let wgd = w_gate.dims();
+    let tid_d = topk_ids.dims();
+    if x.rank() != 2 || w_gate.rank() != 3 || topk_ids.rank() != 2 {
+        return Err(ComputeError::InvalidArgument("moe_swiglu_ffn expects x [N,D], weights [E,I,D], topk_ids [N,K]"));
+    }
+    let (n, d) = (xd[0], xd[1]);
+    let (e_cnt, inter) = (wgd[0], wgd[1]);
+    let k = tid_d[1];
+    let dt = x.dtype();
+    let dt_code = ms_dtype_code(dt)?;
+
+    // Build padded expert-batched permutation map [E, max_cnt] so ALL experts execute in 1 batched GEMM!
+    let ids_i32 = topk_ids.to_vec::<i32>(ctx)?;
+    let mut counts = vec![0usize; e_cnt];
+    for &v in &ids_i32 {
+        let ei = v as usize;
+        if ei < e_cnt {
+            counts[ei] += 1;
+        }
+    }
+    let max_cnt = counts.iter().copied().max().unwrap_or(0).max(1);
+    let total_slots = e_cnt * max_cnt;
+    let mut cursor = vec![0usize; e_cnt];
+    let mut slot_to_tok = vec![0i32; total_slots];
+    let mut tok_k_to_slot = vec![0i32; n * k];
+    for tok in 0..n {
+        for ki in 0..k {
+            let ei = ids_i32[tok * k + ki] as usize;
+            let local = cursor[ei];
+            cursor[ei] += 1;
+            let slot = ei * max_cnt + local;
+            slot_to_tok[slot] = tok as i32;
+            tok_k_to_slot[tok * k + ki] = slot as i32;
+        }
+    }
+
+    let slot_to_tok_t = DenseTensor::from_slice(ctx, &[total_slots as i64], &slot_to_tok)?;
+    let tok_k_to_slot_t = DenseTensor::from_slice(ctx, &[n as i64, k as i64], &tok_k_to_slot)?;
+
+    // 1. Scatter tokens into expert-batched buffer x_perm [E, max_cnt, D]
+    let x_perm = DenseTensor::allocate(ctx, &[e_cnt as i64, max_cnt as i64, d as i64], dt)?;
+    let kern_sc = compile_ms_fn(ctx, "synop_moe_scatter_tokens")?;
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern_sc.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d(((total_slots * d) as u64).div_ceil(256) as u32, 256),
+            &[x.buffer(), slot_to_tok_t.buffer(), x_perm.buffer()],
+            &[total_slots as u64, d as u64, dt_code],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+
+    // 2. Single strided-batched cuBLASLt Tensor Core GEMM across ALL E experts simultaneously!
+    let gate_buf = DenseTensor::allocate(ctx, &[e_cnt as i64, max_cnt as i64, inter as i64], dt)?;
+    let up_buf = DenseTensor::allocate(ctx, &[e_cnt as i64, max_cnt as i64, inter as i64], dt)?;
+    let y_perm = DenseTensor::allocate(ctx, &[e_cnt as i64, max_cnt as i64, d as i64], dt)?;
+    let blas = ctx
+        .blas_epilogue_service()
+        .ok_or(ComputeError::InvalidArgument("moe_swiglu_ffn requires CUDA BLAS"))?;
+    let allow_tf32 = ctx.allow_tf32();
+    let kern_sw = compile_ms_fn(ctx, "synop_moe_swiglu_typed")?;
+
+    blas.gemm_strided_batched(
+        ctx.stream().as_ref(),
+        e_cnt,
+        max_cnt,
+        inter,
+        d,
+        dt,
+        dt,
+        dt,
+        false,
+        true,
+        allow_tf32,
+        1.0,
+        x_perm.buffer(),
+        max_cnt * d,
+        w_gate.buffer(),
+        inter * d,
+        0.0,
+        gate_buf.buffer(),
+        max_cnt * inter,
+    )?;
+    blas.gemm_strided_batched(
+        ctx.stream().as_ref(),
+        e_cnt,
+        max_cnt,
+        inter,
+        d,
+        dt,
+        dt,
+        dt,
+        false,
+        true,
+        allow_tf32,
+        1.0,
+        x_perm.buffer(),
+        max_cnt * d,
+        w_up.buffer(),
+        inter * d,
+        0.0,
+        up_buf.buffer(),
+        max_cnt * inter,
+    )?;
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern_sw.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d(((total_slots * inter) as u64).div_ceil(256) as u32, 256),
+            &[gate_buf.buffer(), up_buf.buffer(), gate_buf.buffer()],
+            &[(total_slots * inter) as u64, dt_code],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    blas.gemm_strided_batched(
+        ctx.stream().as_ref(),
+        e_cnt,
+        max_cnt,
+        d,
+        inter,
+        dt,
+        dt,
+        dt,
+        false,
+        true,
+        allow_tf32,
+        1.0,
+        gate_buf.buffer(),
+        max_cnt * inter,
+        w_down.buffer(),
+        d * inter,
+        0.0,
+        y_perm.buffer(),
+        max_cnt * d,
+    )?;
+
+    // 3. Deterministic zero-atomic weighted combine -> out [N, D]
+    let out = DenseTensor::allocate(ctx, &[n as i64, d as i64], dt)?;
+    let kern_cb = compile_ms_fn(ctx, "synop_moe_combine_weighted")?;
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern_cb.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d(((n * d) as u64).div_ceil(256) as u32, 256),
+            &[y_perm.buffer(), topk_weights.buffer(), tok_k_to_slot_t.buffer(), out.buffer()],
+            &[n as u64, k as u64, d as u64, dt_code],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(out)
+}
+
+/// DeepSeek Native Sparse Attention (NSA) 3-Branch CUDA Forward:
+///   Branch 1 (Compressed): coarse SDPA over `(k_cmp, v_cmp)` + Top-N block selection
+///   Branch 2 (Selected):   fine-grained online softmax over selected `top_n` blocks of `(k, v)`
+///   Branch 3 (Window):     FA2 MMA SlidingWindow local attention (`3.66x` vs Triton!)
+///   Combine:               `O = g_cmp * O_cmp + g_slc * O_slc + g_win * O_win`
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_nsa_attention_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    k_cmp: &DenseTensor,
+    v_cmp: &DenseTensor,
+    branch_gates: &DenseTensor,
+    block_size: usize,
+    top_n: usize,
+    window_size: usize,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    let qd = q.dims();
+    let kd = k.dims();
+    let kcd = k_cmp.dims();
+    let (b, h, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
+    let s_kv = kd[2];
+    let n_blk = kcd[2];
+    let dt = q.dtype();
+    let dt_code = ms_dtype_code(dt)?;
+    let bh = b * h;
+
+    // Branch 1: Compressed scores S_cmp = Q @ K_cmp^T -> select top_n blocks + O_cmp
+    let q_3d = q.reshape(&[bh as i64, s_q as i64, d as i64])?;
+    let kc_3d = k_cmp.reshape(&[bh as i64, n_blk as i64, d as i64])?;
+    let vc_3d = v_cmp.reshape(&[bh as i64, n_blk as i64, d as i64])?;
+    let s_cmp = crate::ops::matmul_ex(ctx, &q_3d, &kc_3d, false, true)?;
+
+    let sel_blocks = DenseTensor::allocate(ctx, &[b as i64, h as i64, s_q as i64, top_n as i64], ScalarDType::I32)?;
+    let kern_sel = compile_ms_fn(ctx, "synop_nsa_select_topk_blocks")?;
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern_sel.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d((bh * s_q) as u32, 32),
+            &[s_cmp.buffer(), sel_blocks.buffer()],
+            &[(bh * s_q) as u64, s_q as u64, n_blk as u64, block_size as u64, top_n as u64, dt_code],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+
+    // Softmax on s_cmp (causal by block_id <= qi / block_size -> use standard non-causal or causal softmax)
+    let o_cmp_3d = {
+        let p_cmp = DenseTensor::allocate(ctx, &[bh as i64, s_q as i64, n_blk as i64], dt)?;
+        let kern_sm = crate::kernels::seq_arch_cuda::compile_seq_fn_pub(ctx, "synop_mla_scale_masked_softmax_inplace")?;
+        // Copy s_cmp -> p_cmp via matmul/in-place: simply run in-place on s_cmp (no longer needed!)
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern_sm.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d((bh * s_q) as u32, 256),
+                &[s_cmp.buffer()],
+                &[(bh * s_q) as u64, s_q as u64, n_blk as u64, 0u64, scale.to_bits() as u64, dt_code],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+        let _ = p_cmp;
+        crate::ops::matmul_ex(ctx, &s_cmp, &vc_3d, false, false)?
+    };
+
+    // Branch 2: Selected fine-grained blocks attention
+    let o_slc = DenseTensor::allocate(ctx, &[b as i64, h as i64, s_q as i64, d as i64], dt)?;
+    let kern_slc = compile_ms_fn(ctx, "synop_nsa_selected_attn_fwd")?;
+    let mut g_slc = LaunchGrid::new_1d(1, 1);
+    g_slc.grid = [bh as u32, s_q.div_ceil(4) as u32, 1];
+    g_slc.block = [32, 4, 1];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern_slc.as_ref(),
+        &KernelArgs::new(
+            g_slc,
+            &[q.buffer(), k.buffer(), v.buffer(), sel_blocks.buffer(), o_slc.buffer()],
+            &[bh as u64, s_q as u64, s_kv as u64, d as u64, block_size as u64, top_n as u64, scale.to_bits() as u64, dt_code],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+
+    // Branch 3: Sliding Window via FA2 MMA FlexAttention!
+    let o_win = crate::kernels::ssm_flex_cuda::cuda_flex_attention_fwd(
+        ctx,
+        q,
+        k,
+        v,
+        FlexScoreMod::SlidingWindow,
+        window_size,
+        scale,
+        50.0,
+        None,
+        None,
+        None,
+    )?;
+
+    // 4. Fused 3-Branch Gated Combine
+    let out = DenseTensor::allocate(ctx, &[b as i64, h as i64, s_q as i64, d as i64], dt)?;
+    let kern_cb = compile_ms_fn(ctx, "synop_nsa_gate_combine")?;
+    let total_rows = (bh * s_q) as u64;
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern_cb.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d((total_rows * (d as u64)).div_ceil(256) as u32, 256),
+            &[o_cmp_3d.buffer(), o_slc.buffer(), o_win.buffer(), branch_gates.buffer(), out.buffer()],
+            &[total_rows, d as u64, dt_code],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(out)
+}
+
+/// Dilated / Strided Sparse Attention CUDA Forward (LongNet-style).
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_dilated_sparse_attn_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    dilation: usize,
+    is_causal: bool,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    let qd = q.dims();
+    let kd = k.dims();
+    let (b, h, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
+    let s_kv = kd[2];
+    if d > 128 || dilation == 0 {
+        return Err(ComputeError::InvalidArgument("dilated_sparse_attn_fwd requires D <= 128 and dilation >= 1"));
+    }
+    let dt_code = ms_dtype_code(q.dtype())?;
+    let out = DenseTensor::allocate(ctx, &[b as i64, h as i64, s_q as i64, d as i64], q.dtype())?;
+    let kern = compile_ms_fn(ctx, "synop_dilated_sparse_attn_fwd")?;
+    let mut grid = LaunchGrid::new_1d(1, 1);
+    grid.grid = [(b * h) as u32, s_q.div_ceil(4) as u32, 1];
+    grid.block = [32, 4, 1];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(
+            grid,
+            &[q.buffer(), k.buffer(), v.buffer(), out.buffer()],
+            &[(b * h) as u64, s_q as u64, s_kv as u64, d as u64, dilation as u64, u64::from(is_causal), scale.to_bits() as u64, dt_code],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(out)
+}

@@ -25,6 +25,10 @@ pub enum DeltaSeqMode {
     Muir = 5,
 }
 
+pub(crate) fn compile_seq_fn_pub(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
+    compile_seq_fn(ctx, entry)
+}
+
 fn compile_seq_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
     static FULL_SRC: OnceLock<String> = OnceLock::new();
     let src = FULL_SRC.get_or_init(|| format!("{CUDA_COMMON_PTX_HELPERS}\n{SEQ_ARCH_CUDA_BODY}"));
@@ -192,53 +196,99 @@ pub fn cuda_mla_dense_fwd(
     let d_r = qpd[3];
     let dt_code = seq_dtype_code(q_nope.dtype())?;
 
-    // Fast 1-GEMM Tensor Core Prefill path: Q_cat @ K_cat^T + in-place masked softmax + P @ c_kv!
+    // Fast 0-copy Tensor Core Prefill path: cuBLASLt beta=1.0 in-place accumulate + in-place softmax!
     if s_q >= 32 && s_kv <= 4096 {
-        let d_tot = d_c + d_r;
-        let elem_u16: u64 = if q_nope.dtype() == ScalarDType::F32 { 2 } else { 1 };
-        let q_cat = DenseTensor::allocate(ctx, &[b as i64, (h * s_q) as i64, d_tot as i64], q_nope.dtype())?;
-        let k_cat = DenseTensor::allocate(ctx, &[b as i64, s_kv as i64, d_tot as i64], q_nope.dtype())?;
-        let kern_cat = compile_seq_fn(ctx, "synop_mla_concat_last")?;
-        let q_rows = (b * h * s_q) as u64;
-        let k_rows = (b * s_kv) as u64;
-        ctx.device().launch(
-            ctx.stream().as_ref(),
-            kern_cat.as_ref(),
-            &KernelArgs::new(
-                LaunchGrid::new_1d((q_rows * (d_tot as u64) * elem_u16).div_ceil(256) as u32, 256),
-                &[q_nope.buffer(), q_pe.buffer(), q_cat.buffer()],
-                &[q_rows, d_c as u64, d_r as u64, elem_u16],
-            ),
-            &ctx.exec_ctx(),
-        )?;
-        ctx.device().launch(
-            ctx.stream().as_ref(),
-            kern_cat.as_ref(),
-            &KernelArgs::new(
-                LaunchGrid::new_1d((k_rows * (d_tot as u64) * elem_u16).div_ceil(256) as u32, 256),
-                &[c_kv.buffer(), k_pe.buffer(), k_cat.buffer()],
-                &[k_rows, d_c as u64, d_r as u64, elem_u16],
-            ),
-            &ctx.exec_ctx(),
-        )?;
-        let s_mat = crate::ops::matmul_ex(ctx, &q_cat, &k_cat, false, true)?;
-        let kern_sm = compile_seq_fn(ctx, "synop_mla_scale_masked_softmax_inplace")?;
-        let scalars = [
-            q_rows,
-            s_q as u64,
-            s_kv as u64,
-            u64::from(is_causal),
-            scale.to_bits() as u64,
-            dt_code,
-        ];
-        ctx.device().launch(
-            ctx.stream().as_ref(),
-            kern_sm.as_ref(),
-            &KernelArgs::new(LaunchGrid::new_1d(q_rows as u32, 256), &[s_mat.buffer()], &scalars),
-            &ctx.exec_ctx(),
-        )?;
-        let out_3d = crate::ops::matmul_ex(ctx, &s_mat, c_kv, false, false)?;
-        return out_3d.reshape(&[b as i64, h as i64, s_q as i64, d_c as i64]);
+        if let Some(blas) = ctx.blas_epilogue_service() {
+            let m = h * s_q;
+            let s_mat = DenseTensor::allocate(ctx, &[b as i64, m as i64, s_kv as i64], q_nope.dtype())?;
+            let out = DenseTensor::allocate(ctx, &[b as i64, m as i64, d_c as i64], q_nope.dtype())?;
+            let dt = q_nope.dtype();
+            let allow_tf32 = ctx.allow_tf32();
+            // 1. S = scale * (Q_nope @ C_kv^T)
+            blas.gemm_strided_batched(
+                ctx.stream().as_ref(),
+                b,
+                m,
+                s_kv,
+                d_c,
+                dt,
+                dt,
+                dt,
+                false,
+                true,
+                allow_tf32,
+                scale,
+                q_nope.buffer(),
+                m * d_c,
+                c_kv.buffer(),
+                s_kv * d_c,
+                0.0,
+                s_mat.buffer(),
+                m * s_kv,
+            )?;
+            // 2. S += scale * (Q_pe @ K_pe^T)  [beta = 1.0 in-place accumulate -> 0 copy, 0 extra scratch!]
+            blas.gemm_strided_batched(
+                ctx.stream().as_ref(),
+                b,
+                m,
+                s_kv,
+                d_r,
+                dt,
+                dt,
+                dt,
+                false,
+                true,
+                allow_tf32,
+                scale,
+                q_pe.buffer(),
+                m * d_r,
+                k_pe.buffer(),
+                s_kv * d_r,
+                1.0,
+                s_mat.buffer(),
+                m * s_kv,
+            )?;
+            // 3. In-place causal softmax (scale already applied by cuBLASLt -> scale = 1.0)
+            let q_rows = (b * m) as u64;
+            let kern_sm = compile_seq_fn(ctx, "synop_mla_scale_masked_softmax_inplace")?;
+            let scalars = [
+                q_rows,
+                s_q as u64,
+                s_kv as u64,
+                u64::from(is_causal),
+                1.0f32.to_bits() as u64,
+                dt_code,
+            ];
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                kern_sm.as_ref(),
+                &KernelArgs::new(LaunchGrid::new_1d(q_rows as u32, 256), &[s_mat.buffer()], &scalars),
+                &ctx.exec_ctx(),
+            )?;
+            // 4. O = P @ C_kv
+            blas.gemm_strided_batched(
+                ctx.stream().as_ref(),
+                b,
+                m,
+                d_c,
+                s_kv,
+                dt,
+                dt,
+                dt,
+                false,
+                false,
+                allow_tf32,
+                1.0,
+                s_mat.buffer(),
+                m * s_kv,
+                c_kv.buffer(),
+                s_kv * d_c,
+                0.0,
+                out.buffer(),
+                m * d_c,
+            )?;
+            return out.reshape(&[b as i64, h as i64, s_q as i64, d_c as i64]);
+        }
     }
 
     if d_c > 512 || d_r > 128 {
@@ -275,4 +325,63 @@ pub fn cuda_mla_dense_fwd(
         &ctx.exec_ctx(),
     )?;
     Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_gdp_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta: &DenseTensor,
+    init_state: Option<&DenseTensor>,
+    out: &DenseTensor,
+    final_state: &DenseTensor,
+) -> ComputeResult<()> {
+    let qd = q.dims();
+    let kd = k.dims();
+    let vd = v.dims();
+    if q.rank() != 4 || k.rank() != 5 || v.rank() != 5 {
+        return Err(ComputeError::InvalidArgument("gdp_fwd expects Q [B,H,T,DK] and K/V [B,H,T,NH,D]"));
+    }
+    let (b, h, t, dk) = (qd[0], qd[1], qd[2], qd[3]);
+    let nh = kd[3];
+    let dv = vd[4];
+    if dk > 128 {
+        return Err(ComputeError::InvalidArgument("gdp_fwd CUDA kernel supports DK <= 128"));
+    }
+    let is_ch_alpha = u64::from(alpha.rank() == 4);
+    let dt_code = seq_dtype_code(q.dtype())?;
+    let kern = compile_seq_fn(ctx, "synop_gdp_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 8] = [
+        q.buffer(),
+        k.buffer(),
+        v.buffer(),
+        alpha.buffer(),
+        beta.buffer(),
+        init_state.map_or(final_state.buffer(), |s| s.buffer()),
+        out.buffer(),
+        final_state.buffer(),
+    ];
+    let scalars = [
+        (b * h) as u64,
+        t as u64,
+        nh as u64,
+        dk as u64,
+        dv as u64,
+        is_ch_alpha,
+        u64::from(init_state.is_some()),
+        dt_code,
+    ];
+    let mut grid = LaunchGrid::new_1d(1, 1);
+    grid.grid = [(b * h) as u32, dv.div_ceil(4) as u32, 1];
+    grid.block = [32, 1, 1];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(grid, &bufs, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(())
 }
