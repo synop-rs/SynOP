@@ -239,7 +239,9 @@ pub fn select_sdpa_algorithm(
     gqa: usize,
 ) -> SdpaAlgorithm {
     if io_dtype == ScalarDType::BF16
-        && (head_dim == 64 || head_dim == 128)
+        && head_dim > 0
+        && head_dim <= 128
+        && head_dim % 8 == 0
         && ctx.device().capabilities().arch_profile().sm_arch >= 80
     {
         return SdpaAlgorithm::FlashMmaBf16;
@@ -294,10 +296,11 @@ pub fn cuda_flash_sdpa_f32_strided(
     let algo = select_sdpa_algorithm(ctx, io_dtype, s_q, valid_kv_len, kv_stride, d, is_causal, gqa);
 
     if algo == SdpaAlgorithm::FlashMmaBf16 {
-        let entry = if d == 64 {
-            "synop_fa2_mma_bf16_d64_fwd"
-        } else {
-            "synop_fa2_mma_bf16_d128_fwd"
+        let entry = match d {
+            64 => "synop_fa2_mma_bf16_d64_fwd",
+            128 => "synop_fa2_mma_bf16_d128_fwd",
+            1..=64 => "synop_fa2_mma_bf16_d64_pad_fwd",
+            _ => "synop_fa2_mma_bf16_d128_pad_fwd",
         };
         let kern = compile_cuda_fn(ctx, entry)?;
         let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
@@ -321,6 +324,7 @@ pub fn cuda_flash_sdpa_f32_strided(
             if is_causal { 1u64 } else { 0u64 },
             has_lse,
             scale.to_bits() as u64,
+            d as u64,
         ];
         let mut grid = LaunchGrid::new_1d(s_q.div_ceil(64) as u32, 128);
         grid.grid[1] = (b * h_q) as u32;
@@ -991,11 +995,12 @@ pub fn cuda_flash_sdpa_bwd_bf16(
     let qd = q.dims();
     let kd = k.dims();
     let (b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
-    let s_kv = kd[2];
-    if b == 0 || h_q == 0 || s_q == 0 || s_kv == 0 || d == 0 {
+    let (h_kv, s_kv) = (kd[1], kd[2]);
+    if b == 0 || h_q == 0 || h_kv == 0 || s_q == 0 || s_kv == 0 || d == 0 {
         return Ok(());
     }
     let total_heads = b * h_q;
+    let total_kv_heads = b * h_kv;
     let total_rows = total_heads * s_q;
 
     // 1. Allocate F32 accumulation buffer for dQ and fuse its zero-init into D[row] = sum_d (dO * O)
@@ -1015,12 +1020,19 @@ pub fn cuda_flash_sdpa_bwd_bf16(
         &ctx.exec_ctx(),
     )?;
 
-    let (k_name, smem_bytes): (&str, u32) = if d == 64 {
-        // D=64: BC=64, BR=64, D_PAD=72, dedicated sm_ds_t[64*72] -> (5*64*72)*2 + 128*4 = 46,592 B (still 2 blocks/SM!)
-        ("synop_fa2_mma_bf16_d64_bwd", 46_592)
+    let is_gqa = h_q != h_kv;
+    let (k_name, bc, smem_bytes): (&str, usize, u32) = if d == 64 && !is_gqa {
+        // D=64 MHA fast path: BC=64, BR=64 -> 46,592 B (2 blocks/SM!)
+        ("synop_fa2_mma_bf16_d64_bwd", 64, 46_592)
+    } else if d == 128 && !is_gqa {
+        // D=128 MHA fast path: BC=128, BR=32 -> 97,536 B
+        ("synop_fa2_mma_bf16_d128_bwd", 128, 97_536)
+    } else if d <= 64 {
+        // General D<=64 (d % 8 == 0) &/or GQA path
+        ("synop_fa2_mma_bf16_d64_gen_bwd", 64, 46_592)
     } else {
-        // D=128: BC=64, BR=64, D_PAD=136, dedicated sm_ds_t[64*72] -> (4*64*136 + 64*72)*2 + 128*4 = 79,360 B
-        ("synop_fa2_mma_bf16_d128_bwd", 79_360)
+        // General 64<D<=128 (d % 8 == 0) &/or GQA path
+        ("synop_fa2_mma_bf16_d128_gen_bwd", 128, 97_536)
     };
     let k_bwd = compile_cuda_fn(ctx, k_name)?;
     let lse_f32 = if lse.dtype() == ScalarDType::F32 {
@@ -1042,15 +1054,17 @@ pub fn cuda_flash_sdpa_bwd_bf16(
     let scalars = [
         b as u64,
         h_q as u64,
+        h_kv as u64,
         s_q as u64,
         s_kv as u64,
         if is_causal { 1u64 } else { 0u64 },
         scale.to_bits() as u64,
+        d as u64,
     ];
-    // L2-swizzled LPT 1D grid: groups of 8 heads keep Q/dO/dQ_f32 L2-resident while running longest causal KV blocks first!
-    let n_kv_blocks = s_kv.div_ceil(64);
+    // L2-swizzled LPT 1D grid over KV heads (each KV block loops over its GQA query heads with 0 dK/dV atomics!)
+    let n_kv_blocks = s_kv.div_ceil(bc);
     let grid = LaunchGrid::new_3d(
-        [(total_heads * n_kv_blocks) as u32, 1, 1],
+        [(total_kv_heads * n_kv_blocks) as u32, 1, 1],
         [256, 1, 1],
         smem_bytes,
     );
