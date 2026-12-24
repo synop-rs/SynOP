@@ -1007,7 +1007,7 @@ __global__ void synop_sdpa_bwd_ds_f32(
 }
 
 // 3g. Native BF16 RMSNorm (exact FP32 variance in registers, BF16 I/O -> 0 cast overhead, 2x less HBM!)
-__device__ __forceinline__ float synop_bf16_to_f32(unsigned short bits) {
+__device__ __forceinline__ float synop_bf16_bits_to_f32(unsigned short bits) {
     return __uint_as_float(((unsigned int)bits) << 16);
 }
 
@@ -1032,7 +1032,7 @@ __global__ void synop_rmsnorm_bf16(
     unsigned short* yr = out + row * hidden;
     float local_ss = 0.0f;
     for (unsigned long long j = (unsigned long long)tid; j < hidden; j += 256ULL) {
-        float v = synop_bf16_to_f32(xr[j]);
+        float v = synop_bf16_bits_to_f32(xr[j]);
         local_ss += v * v;
     }
     local_ss = warp_reduce_sum(local_ss);
@@ -1048,7 +1048,7 @@ __global__ void synop_rmsnorm_bf16(
     float inv_rms = rsqrtf(smem[0] / (float)hidden + eps);
     if (has_rstd && tid == 0) rstd_out[row] = inv_rms;
     for (unsigned long long j = (unsigned long long)tid; j < hidden; j += 256ULL) {
-        float v = synop_bf16_to_f32(xr[j]) * inv_rms * synop_bf16_to_f32(w[j]);
+        float v = synop_bf16_bits_to_f32(xr[j]) * inv_rms * synop_bf16_bits_to_f32(w[j]);
         yr[j] = synop_f32_to_bf16_rn(v);
     }
 }
