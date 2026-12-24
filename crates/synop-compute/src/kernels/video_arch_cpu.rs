@@ -97,8 +97,48 @@ pub fn cpu_patchify_3d(ctx: &ComputeContext, x: &DenseTensor, pt: usize, ph: usi
     let (n, c, t, h, w) = (xd[0], xd[1], xd[2], xd[3], xd[4]);
     let (nt, nh, nw) = (t / pt, h / ph, w / pw);
     let p_dim = c * pt * ph * pw;
+    let dt = x.dtype();
+    let elem_b = dt.byte_size();
+    let mut out = DenseTensor::allocate(ctx, &[n as i64, (nt * nh * nw) as i64, p_dim as i64], dt)?;
+    if elem_b > 0 {
+        if let (Ok(src), Ok(dst)) = (x.as_host_bytes(), out.as_host_bytes_mut()) {
+            let n_toks = nt * nh * nw;
+            let tok_bytes = p_dim * elem_b;
+            let row_stride_w = w * elem_b;
+            crate::kernels::cpu_pool::cpu_parallel_rows_mut(dst, tok_bytes, 16, |tok_global0, dst_c| {
+                let n_here = dst_c.len() / tok_bytes;
+                for local in 0..n_here {
+                    let gtok = tok_global0 + local;
+                    let ni = gtok / n_toks;
+                    let tok = gtok - ni * n_toks;
+                    let t_blk = tok / (nh * nw);
+                    let rem = tok - t_blk * (nh * nw);
+                    let h_blk = rem / nw;
+                    let w_blk = rem - h_blk * nw;
+                    let out_tok = &mut dst_c[local * tok_bytes..(local + 1) * tok_bytes];
+                    let mut out_off = 0usize;
+                    for ci in 0..c {
+                        let nc_base = (ni * c + ci) * t;
+                        for dt_i in 0..pt {
+                            let ti = t_blk * pt + dt_i;
+                            let nct_base = (nc_base + ti) * h;
+                            for dh_i in 0..ph {
+                                let hi = h_blk * ph + dh_i;
+                                let src_off = ((nct_base + hi) * w + w_blk * pw) * elem_b;
+                                let copy_len = pw * elem_b;
+                                out_tok[out_off..out_off + copy_len].copy_from_slice(&src[src_off..src_off + copy_len]);
+                                out_off += copy_len;
+                            }
+                        }
+                    }
+                }
+            });
+            let _ = row_stride_w;
+            return Ok(out);
+        }
+    }
     let xf = x.to_f32_vec(ctx)?;
-    let mut out = vec![0.0f32; xf.len()];
+    let mut out_v = vec![0.0f32; xf.len()];
     for ni in 0..n {
         for ci in 0..c {
             for ti in 0..t {
@@ -106,14 +146,14 @@ pub fn cpu_patchify_3d(ctx: &ComputeContext, x: &DenseTensor, pt: usize, ph: usi
                     for wi in 0..w {
                         let tok = ((ti / pt) * nh + (hi / ph)) * nw + (wi / pw);
                         let inp = ((ci * pt + ti % pt) * ph + hi % ph) * pw + wi % pw;
-                        out[(ni * nt * nh * nw + tok) * p_dim + inp] = xf[(((ni * c + ci) * t + ti) * h + hi) * w + wi];
+                        out_v[(ni * nt * nh * nw + tok) * p_dim + inp] = xf[(((ni * c + ci) * t + ti) * h + hi) * w + wi];
                     }
                 }
             }
         }
     }
-    let t_out = DenseTensor::from_f32_slice(ctx, &[n as i64, (nt * nh * nw) as i64, p_dim as i64], &out)?;
-    if x.dtype() == ScalarDType::F32 { Ok(t_out) } else { t_out.cast(ctx, x.dtype()) }
+    let t_out = DenseTensor::from_f32_slice(ctx, &[n as i64, (nt * nh * nw) as i64, p_dim as i64], &out_v)?;
+    if dt == ScalarDType::F32 { Ok(t_out) } else { t_out.cast(ctx, dt) }
 }
 
 #[allow(clippy::too_many_arguments)]

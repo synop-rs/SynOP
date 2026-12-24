@@ -75,7 +75,7 @@ def main():
     ms_tr1 = _bench(lambda: tilert_nvfp4_decode(sx1))
 
     # Capture TileRT NVFP4 in synop.CudaGraph
-    g1 = synop.CudaGraph(device=0)
+    g1 = synop.CudaGraph(device="cuda:0")
     g1.capture_begin()
     _ = tilert_nvfp4_decode(sx1)
     g1.capture_end()
@@ -85,7 +85,12 @@ def main():
     xb = torch.randn(args.dflash_block, args.hidden, device=dev, dtype=torch.bfloat16)
     sxb = synop.from_dlpack(xb)
     ms_ptb = _bench(lambda: pt_decode(xb))
-    gb = synop.CudaGraph(device=0)
+    # Warm up allocator pool for M=B before CudaGraph capture
+    for _ in range(3):
+        _tmp = tilert_nvfp4_decode(sxb)
+        del _tmp
+    torch.cuda.synchronize()
+    gb = synop.CudaGraph(device="cuda:0")
     gb.capture_begin()
     _ = tilert_nvfp4_decode(sxb)
     gb.capture_end()

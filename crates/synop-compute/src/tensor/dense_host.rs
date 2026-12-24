@@ -109,19 +109,38 @@ impl DenseTensor {
             } else if self.dtype == ScalarDType::BF16 {
                 if let Ok(bytes) = self.as_host_bytes() {
                     let mut out = vec![0.0f32; self.numel];
-                    let n_threads = if self.numel >= 32_768 {
-                        std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).clamp(1, 16)
-                    } else {
-                        1
-                    };
-                    let chunk = self.numel.div_ceil(n_threads).max(1);
-                    std::thread::scope(|s| {
-                        for (sc, dc) in bytes.chunks(chunk * 2).zip(out.chunks_mut(chunk)) {
-                            s.spawn(move || {
-                                for (b2, dst) in sc.chunks_exact(2).zip(dc.iter_mut()) {
-                                    *dst = f32::from_bits((u16::from_ne_bytes([b2[0], b2[1]]) as u32) << 16);
+                    crate::kernels::cpu_pool::cpu_parallel_slice_mut(&mut out, 16_384, |start, dc| {
+                        let sc = &bytes[start * 2..(start + dc.len()) * 2];
+                        for (b2, dst) in sc.chunks_exact(2).zip(dc.iter_mut()) {
+                            *dst = f32::from_bits((u16::from_ne_bytes([b2[0], b2[1]]) as u32) << 16);
+                        }
+                    });
+                    return Ok(out);
+                }
+            } else if self.dtype == ScalarDType::F16 {
+                if let Ok(bytes) = self.as_host_bytes() {
+                    let mut out = vec![0.0f32; self.numel];
+                    crate::kernels::cpu_pool::cpu_parallel_slice_mut(&mut out, 16_384, |start, dc| {
+                        let sc = &bytes[start * 2..(start + dc.len()) * 2];
+                        for (b2, dst) in sc.chunks_exact(2).zip(dc.iter_mut()) {
+                            let h = u16::from_ne_bytes([b2[0], b2[1]]);
+                            let sign = ((h as u32) & 0x8000) << 16;
+                            let exp = ((h >> 10) & 0x1F) as u32;
+                            let mant = (h & 0x03FF) as u32;
+                            *dst = if exp == 0 {
+                                if mant == 0 {
+                                    f32::from_bits(sign)
+                                } else {
+                                    let mut m = mant;
+                                    let mut e: i32 = -14;
+                                    while (m & 0x0400) == 0 { m <<= 1; e -= 1; }
+                                    f32::from_bits(sign | (((e + 127) as u32) << 23) | ((m & 0x03FF) << 13))
                                 }
-                            });
+                            } else if exp == 31 {
+                                f32::from_bits(sign | 0x7F80_0000 | (mant << 13))
+                            } else {
+                                f32::from_bits(sign | ((exp + 112) << 23) | (mant << 13))
+                            };
                         }
                     });
                     return Ok(out);

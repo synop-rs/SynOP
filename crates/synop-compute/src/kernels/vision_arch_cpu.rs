@@ -17,7 +17,7 @@ pub fn cpu_adaln_zero(
 ) -> ComputeResult<DenseTensor> {
     let xd = x.dims();
     let d = xd[x.rank() - 1];
-    let n = x.numel() / d;
+    let _n = x.numel() / d;
     let out_dims: Vec<i64> = (0..x.rank()).map(|i| xd[i] as i64).collect();
     let bcast = shift.numel() == d;
 
@@ -30,37 +30,30 @@ pub fn cpu_adaln_zero(
 
     let mut out_t = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
     let out = out_t.as_host_f32_mut()?;
-    let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(n.max(1)).min(16);
-    let row_chunk = n.div_ceil(n_threads).max(1);
-    std::thread::scope(|s| {
-        for (tid, out_c) in out.chunks_mut(row_chunk * d).enumerate() {
-            let row0 = tid * row_chunk;
-            s.spawn(move || {
-                let rows_here = out_c.len() / d;
-                for r in 0..rows_here {
-                    let base = (row0 + r) * d;
-                    let cbase = if bcast { 0 } else { base };
-                    let loc = r * d;
-                    let xr = &x_f[base..base + d];
-                    let shr = &sh_f[cbase..cbase + d];
-                    let scr = &sc_f[cbase..cbase + d];
-                    let mean = xr.iter().sum::<f32>() / (d as f32);
-                    let var = xr.iter().map(|&v| { let t = v - mean; t * t }).sum::<f32>() / (d as f32);
-                    let inv = 1.0 / (var + eps).sqrt();
-                    if let (Some(gf), Some(rf)) = (g_f, r_f) {
-                        let gr = &gf[cbase..cbase + d];
-                        let rr = &rf[base..base + d];
-                        for i in 0..d {
-                            let y = (xr[i] - mean) * inv * (1.0 + scr[i]) + shr[i];
-                            out_c[loc + i] = rr[i] + gr[i] * y;
-                        }
-                    } else {
-                        for i in 0..d {
-                            out_c[loc + i] = (xr[i] - mean) * inv * (1.0 + scr[i]) + shr[i];
-                        }
-                    }
+    crate::kernels::cpu_pool::cpu_parallel_rows_mut(out, d, 32, |row0, out_c| {
+        let rows_here = out_c.len() / d;
+        for r in 0..rows_here {
+            let base = (row0 + r) * d;
+            let cbase = if bcast { 0 } else { base };
+            let loc = r * d;
+            let xr = &x_f[base..base + d];
+            let shr = &sh_f[cbase..cbase + d];
+            let scr = &sc_f[cbase..cbase + d];
+            let mean = xr.iter().sum::<f32>() / (d as f32);
+            let var = xr.iter().map(|&v| { let t = v - mean; t * t }).sum::<f32>() / (d as f32);
+            let inv = 1.0 / (var + eps).sqrt();
+            if let (Some(gf), Some(rf)) = (g_f, r_f) {
+                let gr = &gf[cbase..cbase + d];
+                let rr = &rf[base..base + d];
+                for i in 0..d {
+                    let y = (xr[i] - mean) * inv * (1.0 + scr[i]) + shr[i];
+                    out_c[loc + i] = rr[i] + gr[i] * y;
                 }
-            });
+            } else {
+                for i in 0..d {
+                    out_c[loc + i] = (xr[i] - mean) * inv * (1.0 + scr[i]) + shr[i];
+                }
+            }
         }
     });
     if x.dtype() == ScalarDType::F32 { Ok(out_t) } else { out_t.cast(ctx, x.dtype()) }

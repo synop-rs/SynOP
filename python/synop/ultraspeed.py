@@ -108,10 +108,10 @@ class TileRTNvfp4FfnLayer:
         )
 
     def forward(self, x: synop.Tensor) -> synop.Tensor:
-        act = synop._synop_core.tilert_rmsnorm_swiglu_nvfp4(
+        act = synop._core.tilert_rmsnorm_swiglu_nvfp4(
             x, self.w_norm, self.wg_fp4, self.wg_scales, self.wu_fp4, self.wu_scales, self.inter_size, self.eps
         )
-        return synop._synop_core.tilert_rmsnorm_gemv_nvfp4(
+        return synop._core.tilert_rmsnorm_gemv_nvfp4(
             act, self.wd_norm_ones, self.wd_fp4, self.wd_scales, self.hidden_size, x, self.eps
         )
 
