@@ -361,10 +361,29 @@ impl PyTensor {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (shape, device=None))]
-    fn zeros(shape: Vec<i64>, device: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+    #[pyo3(signature = (shape, device=None, dtype=None))]
+    fn zeros(
+        shape: Vec<i64>,
+        device: Option<&Bound<'_, PyAny>>,
+        dtype: Option<&str>,
+    ) -> PyResult<Self> {
         let ctx = ctx_for_py_device(device)?;
-        let t = DenseTensor::zeros(&ctx, &shape, ScalarDType::F32)
+        let dt = match dtype.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("f32") | Some("fp32") | Some("float32") => ScalarDType::F32,
+            Some("bf16") | Some("bfloat16") => ScalarDType::BF16,
+            Some("f16") | Some("fp16") | Some("float16") => ScalarDType::F16,
+            Some("f8_e4m3fn") | Some("fp8_e4m3") | Some("f8e4m3") => ScalarDType::F8E4M3FN,
+            Some("f8_e5m2") | Some("fp8_e5m2") | Some("f8e5m2") => ScalarDType::F8E5M2,
+            Some("u8") | Some("uint8") => ScalarDType::U8,
+            Some("u32") | Some("uint32") => ScalarDType::U32,
+            Some("i32") | Some("int32") => ScalarDType::I32,
+            Some(other) => {
+                return Err(PyValueError::new_err(format!(
+                    "unsupported zeros dtype '{other}'"
+                )));
+            }
+        };
+        let t = DenseTensor::zeros(&ctx, &shape, dt)
             .map_err(|e| PyRuntimeError::new_err(format!("DenseTensor::zeros: {e:?}")))?;
         Ok(Self { inner: t })
     }
