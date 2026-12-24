@@ -178,6 +178,8 @@ pub fn cuda_matmul_f32(
 /// Declarative SDPA algorithm selection (separates dispatch policy from kernel execution).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SdpaAlgorithm {
+    /// Fused single-kernel FlashAttention-2 BF16 Warp-MMA (`mma.sync.m16n8k16`, zero S/P HBM traffic).
+    FlashMmaBf16,
     /// Causal Q-block tiled BLAS GEMM: skips upper-triangle masked KV tiles (~44% less FLOPs)
     /// while dynamically batching multiple heads inside L2-resident scratch.
     BlasCausalTiled,
@@ -190,12 +192,20 @@ pub enum SdpaAlgorithm {
 #[inline]
 pub fn select_sdpa_algorithm(
     ctx: &ComputeContext,
+    io_dtype: ScalarDType,
     s_q: usize,
     valid_kv_len: usize,
     kv_stride: usize,
+    head_dim: usize,
     is_causal: bool,
     gqa: usize,
 ) -> SdpaAlgorithm {
+    if io_dtype == ScalarDType::BF16
+        && (head_dim == 64 || head_dim == 128)
+        && ctx.device().capabilities().arch_profile().sm_arch >= 80
+    {
+        return SdpaAlgorithm::FlashMmaBf16;
+    }
     if s_q >= 64
         && valid_kv_len >= 64
         && valid_kv_len <= 2048
@@ -240,7 +250,48 @@ pub fn cuda_flash_sdpa_f32_strided(
     let is_bf16 = io_dtype == ScalarDType::BF16;
     let elem_bytes = if is_bf16 { 2usize } else { 4usize };
     let gqa = h_q / h_kv;
-    let algo = select_sdpa_algorithm(ctx, s_q, valid_kv_len, kv_stride, is_causal, gqa);
+    let algo = select_sdpa_algorithm(ctx, io_dtype, s_q, valid_kv_len, kv_stride, d, is_causal, gqa);
+
+    if algo == SdpaAlgorithm::FlashMmaBf16 {
+        let entry = if d == 64 {
+            "synop_fa2_mma_bf16_d64_fwd"
+        } else {
+            "synop_fa2_mma_bf16_d128_fwd"
+        };
+        let kern = compile_cuda_fn(ctx, entry)?;
+        let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
+            Some(lt) => (lt.buffer(), 1),
+            None => (out.buffer(), 0),
+        };
+        let bufs: [&dyn DeviceBuffer; 5] = [
+            q.buffer(),
+            k.buffer(),
+            v.buffer(),
+            out.buffer(),
+            lse_buf,
+        ];
+        let scalars = [
+            b as u64,
+            h_q as u64,
+            h_kv as u64,
+            s_q as u64,
+            kv_stride as u64,
+            valid_kv_len as u64,
+            if is_causal { 1u64 } else { 0u64 },
+            has_lse,
+            scale.to_bits() as u64,
+        ];
+        let mut grid = LaunchGrid::new_1d(s_q.div_ceil(64) as u32, 128);
+        grid.grid[1] = (b * h_q) as u32;
+        let args = KernelArgs::new(grid, &bufs, &scalars);
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &args,
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
+    }
 
     if algo == SdpaAlgorithm::BlasCausalTiled && (io_dtype == ScalarDType::F32 || is_bf16) {
         let blas = ctx

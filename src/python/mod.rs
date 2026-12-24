@@ -455,6 +455,35 @@ impl PyTensor {
         Ok(Self { inner: moved })
     }
 
+    /// Casts this tensor to another scalar dtype (`"f32"`, `"bf16"`, `"f16"`, `"f8_e4m3fn"`, `"u8"`, etc.)
+    /// on its resident device.
+    fn cast(&self, dtype: &str) -> PyResult<Self> {
+        let dt = match dtype.trim().to_ascii_lowercase().as_str() {
+            "f32" | "fp32" | "float32" => ScalarDType::F32,
+            "bf16" | "bfloat16" => ScalarDType::BF16,
+            "f16" | "fp16" | "float16" => ScalarDType::F16,
+            "f8_e4m3fn" | "fp8_e4m3" | "f8e4m3" => ScalarDType::F8E4M3FN,
+            "f8_e5m2" | "fp8_e5m2" | "f8e5m2" => ScalarDType::F8E5M2,
+            "u8" | "uint8" => ScalarDType::U8,
+            "u32" | "uint32" => ScalarDType::U32,
+            "i32" | "int32" => ScalarDType::I32,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unsupported cast dtype '{other}'"
+                )));
+            }
+        };
+        if self.inner.dtype() == dt {
+            return Ok(self.clone());
+        }
+        let ctx = device_ctx(self.inner.buffer().device())?;
+        let out = self
+            .inner
+            .cast(&ctx, dt)
+            .map_err(|e| PyRuntimeError::new_err(format!("Tensor.cast: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
     fn tolist(&self, py: Python<'_>) -> PyResult<PyObject> {
         let ctx = ctx_for_tensor(&self.inner)?;
         let to_err = |e: synop_compute::ComputeError| PyRuntimeError::new_err(format!("tolist: {e:?}"));

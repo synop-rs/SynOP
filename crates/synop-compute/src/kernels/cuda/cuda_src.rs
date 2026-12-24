@@ -510,6 +510,335 @@ __global__ void synop_sdpa_masked_softmax_f32_to_bf16(
     }
 }
 
+__device__ __forceinline__ unsigned int synop_pack_bf16x2(float a, float b) {
+    unsigned int lo = (unsigned int)synop_f32_to_bf16_rn(a);
+    unsigned int hi = (unsigned int)synop_f32_to_bf16_rn(b);
+    return lo | (hi << 16);
+}
+
+__device__ __forceinline__ void synop_mma_m16n8k16_bf16(
+    float& d0, float& d1, float& d2, float& d3,
+    unsigned int a0, unsigned int a1, unsigned int a2, unsigned int a3,
+    unsigned int b0, unsigned int b1,
+    float c0, float c1, float c2, float c3
+) {
+#if __CUDA_ARCH__ >= 800
+    asm volatile(
+        "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
+        "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13};\n"
+        : "=f"(d0), "=f"(d1), "=f"(d2), "=f"(d3)
+        : "r"(a0), "r"(a1), "r"(a2), "r"(a3),
+          "r"(b0), "r"(b1),
+          "f"(c0), "f"(c1), "f"(c2), "f"(c3)
+    );
+#else
+    d0 = c0; d1 = c1; d2 = c2; d3 = c3;
+#endif
+}
+
+// 3e. Fused Single-Kernel FlashAttention-2 BF16 Warp-MMA (SM80/SM89/SM120, zero S/P HBM traffic!).
+//     CTA = 4 warps (128 threads), Br = 64 Q rows (16/warp), Bc = 32 KV rows, Q resident in registers.
+template <int HEAD_DIM>
+__device__ void synop_fa2_mma_bf16_impl(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    unsigned short* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b,
+    unsigned long long h_q,
+    unsigned long long h_kv,
+    unsigned long long s_q,
+    unsigned long long kv_stride,
+    unsigned long long valid_kv_len,
+    unsigned long long is_causal,
+    unsigned long long has_lse,
+    unsigned long long scale_bits
+) {
+    constexpr int D_PAD = HEAD_DIM + 8;
+    constexpr int K_STEPS = HEAD_DIM / 16;
+    constexpr int D_TILES = HEAD_DIM / 8;
+
+    __shared__ unsigned short sm_k[32 * D_PAD];
+    __shared__ unsigned short sm_v[32 * D_PAD];
+
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;
+    int lane = tid & 31;
+    int group_id = lane >> 2;
+    int t_in_g = lane & 3;
+
+    unsigned long long q_block_start = (unsigned long long)blockIdx.x * 64ULL;
+    unsigned long long bh = (unsigned long long)blockIdx.y;
+    if (bh >= b * h_q || q_block_start >= s_q) return;
+
+    unsigned long long bi = bh / h_q;
+    unsigned long long hq = bh % h_q;
+    unsigned long long gqa = h_q / h_kv;
+    unsigned long long bh_kv = bi * h_kv + (hq / gqa);
+
+    const unsigned short* q_head = Q + bh * s_q * (unsigned long long)HEAD_DIM;
+    const unsigned short* k_head = K + bh_kv * kv_stride * (unsigned long long)HEAD_DIM;
+    const unsigned short* v_head = V + bh_kv * kv_stride * (unsigned long long)HEAD_DIM;
+    unsigned short* o_head = O + bh * s_q * (unsigned long long)HEAD_DIM;
+    float* lse_head = LSE + bh * s_q;
+
+    float scale = __uint_as_float((unsigned int)scale_bits);
+    unsigned long long causal_offset = (valid_kv_len > s_q) ? (valid_kv_len - s_q) : 0ULL;
+
+    unsigned long long q_warp_base = q_block_start + (unsigned long long)(warp_id * 16);
+    unsigned long long row0 = q_warp_base + (unsigned long long)group_id;
+    unsigned long long row1 = row0 + 8ULL;
+
+    // 1. Load Q[16, HEAD_DIM] directly into registers once (never reloaded!)
+    unsigned int q_reg[K_STEPS][4];
+    #pragma unroll
+    for (int ks = 0; ks < K_STEPS; ++ks) {
+        int c0 = ks * 16 + t_in_g * 2;
+        int c8 = c0 + 8;
+        if (row0 < s_q) {
+            const unsigned short* qr0 = q_head + row0 * (unsigned long long)HEAD_DIM;
+            q_reg[ks][0] = (unsigned int)qr0[c0] | ((unsigned int)qr0[c0 + 1] << 16);
+            q_reg[ks][2] = (unsigned int)qr0[c8] | ((unsigned int)qr0[c8 + 1] << 16);
+        } else {
+            q_reg[ks][0] = 0U;
+            q_reg[ks][2] = 0U;
+        }
+        if (row1 < s_q) {
+            const unsigned short* qr1 = q_head + row1 * (unsigned long long)HEAD_DIM;
+            q_reg[ks][1] = (unsigned int)qr1[c0] | ((unsigned int)qr1[c0 + 1] << 16);
+            q_reg[ks][3] = (unsigned int)qr1[c8] | ((unsigned int)qr1[c8 + 1] << 16);
+        } else {
+            q_reg[ks][1] = 0U;
+            q_reg[ks][3] = 0U;
+        }
+    }
+
+    float o_acc[D_TILES][4];
+    #pragma unroll
+    for (int dt = 0; dt < D_TILES; ++dt) {
+        o_acc[dt][0] = 0.0f;
+        o_acc[dt][1] = 0.0f;
+        o_acc[dt][2] = 0.0f;
+        o_acc[dt][3] = 0.0f;
+    }
+    float m0 = -3.402823466e+38f;
+    float l0 = 0.0f;
+    float m1 = -3.402823466e+38f;
+    float l1 = 0.0f;
+
+    unsigned long long max_kv = valid_kv_len;
+    if (is_causal) {
+        unsigned long long causal_lim = causal_offset + q_block_start + 64ULL;
+        if (causal_lim < max_kv) max_kv = causal_lim;
+    }
+
+    constexpr int VEC_PER_ROW = HEAD_DIM / 8; // 8 shorts = 16 bytes = uint4
+    constexpr int TOTAL_VECS = 32 * VEC_PER_ROW;
+
+    // 2. Main FlashAttention-2 KV Tile Loop (Bc = 32)
+    for (unsigned long long kv_start = 0ULL; kv_start < max_kv; kv_start += 32ULL) {
+        // 2a. Cooperative 128-bit vectorized load of K[32, HEAD_DIM] and V[32, HEAD_DIM] into SMEM
+        #pragma unroll
+        for (int v = tid; v < TOTAL_VECS; v += 128) {
+            int r = v / VEC_PER_ROW;
+            int cv = v % VEC_PER_ROW;
+            unsigned long long g_kv = kv_start + (unsigned long long)r;
+            uint4 kv_val = make_uint4(0U, 0U, 0U, 0U);
+            uint4 vv_val = make_uint4(0U, 0U, 0U, 0U);
+            if (g_kv < valid_kv_len) {
+                const uint4* kp = (const uint4*)(k_head + g_kv * (unsigned long long)HEAD_DIM);
+                const uint4* vp = (const uint4*)(v_head + g_kv * (unsigned long long)HEAD_DIM);
+                kv_val = kp[cv];
+                vv_val = vp[cv];
+            }
+            ((uint4*)(sm_k + r * D_PAD))[cv] = kv_val;
+            ((uint4*)(sm_v + r * D_PAD))[cv] = vv_val;
+        }
+        __syncthreads();
+
+        // 2b. Score GEMM: S[16, 32] = Q_reg[16, HEAD_DIM] @ sm_k[32, HEAD_DIM]^T via 4x mma.sync.m16n8k16
+        float s_acc[4][4];
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            s_acc[nt][0] = 0.0f;
+            s_acc[nt][1] = 0.0f;
+            s_acc[nt][2] = 0.0f;
+            s_acc[nt][3] = 0.0f;
+        }
+        #pragma unroll
+        for (int ks = 0; ks < K_STEPS; ++ks) {
+            int c0 = ks * 16 + t_in_g * 2;
+            int c8 = c0 + 8;
+            #pragma unroll
+            for (int nt = 0; nt < 4; ++nt) {
+                int kr = nt * 8 + group_id;
+                const unsigned short* krow = sm_k + kr * D_PAD;
+                unsigned int b0 = (unsigned int)krow[c0] | ((unsigned int)krow[c0 + 1] << 16);
+                unsigned int b1 = (unsigned int)krow[c8] | ((unsigned int)krow[c8 + 1] << 16);
+                synop_mma_m16n8k16_bf16(
+                    s_acc[nt][0], s_acc[nt][1], s_acc[nt][2], s_acc[nt][3],
+                    q_reg[ks][0], q_reg[ks][1], q_reg[ks][2], q_reg[ks][3],
+                    b0, b1,
+                    s_acc[nt][0], s_acc[nt][1], s_acc[nt][2], s_acc[nt][3]
+                );
+            }
+        }
+
+        // 2c. Scale + Causal/Bounds Mask + Online Softmax Max (only 2 warp shuffles, ZERO SMEM!)
+        float tile_m0 = -3.402823466e+38f;
+        float tile_m1 = -3.402823466e+38f;
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            unsigned long long col0 = kv_start + (unsigned long long)(nt * 8 + t_in_g * 2);
+            unsigned long long col1 = col0 + 1ULL;
+            float v00 = s_acc[nt][0] * scale;
+            float v01 = s_acc[nt][1] * scale;
+            float v10 = s_acc[nt][2] * scale;
+            float v11 = s_acc[nt][3] * scale;
+            if (col0 >= valid_kv_len || (is_causal && col0 > row0 + causal_offset)) v00 = -3.402823466e+38f;
+            if (col1 >= valid_kv_len || (is_causal && col1 > row0 + causal_offset)) v01 = -3.402823466e+38f;
+            if (col0 >= valid_kv_len || (is_causal && col0 > row1 + causal_offset)) v10 = -3.402823466e+38f;
+            if (col1 >= valid_kv_len || (is_causal && col1 > row1 + causal_offset)) v11 = -3.402823466e+38f;
+            s_acc[nt][0] = v00;
+            s_acc[nt][1] = v01;
+            s_acc[nt][2] = v10;
+            s_acc[nt][3] = v11;
+            tile_m0 = fmaxf(tile_m0, fmaxf(v00, v01));
+            tile_m1 = fmaxf(tile_m1, fmaxf(v10, v11));
+        }
+        tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 1));
+        tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 2));
+        tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 1));
+        tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 2));
+
+        float m0_new = fmaxf(m0, tile_m0);
+        float m1_new = fmaxf(m1, tile_m1);
+        float alpha0 = (m0_new > -3.0e+38f && m0 > -3.0e+38f) ? expf(m0 - m0_new) : 0.0f;
+        float alpha1 = (m1_new > -3.0e+38f && m1 > -3.0e+38f) ? expf(m1 - m1_new) : 0.0f;
+
+        // Rescale running O accumulators
+        #pragma unroll
+        for (int dt = 0; dt < D_TILES; ++dt) {
+            o_acc[dt][0] *= alpha0;
+            o_acc[dt][1] *= alpha0;
+            o_acc[dt][2] *= alpha1;
+            o_acc[dt][3] *= alpha1;
+        }
+        l0 *= alpha0;
+        l1 *= alpha1;
+        m0 = m0_new;
+        m1 = m1_new;
+
+        // 2d. Compute exp(S - m_new), accumulate l, and pack P directly into BF16 MMA A-fragments in registers!
+        float p_sum0 = 0.0f;
+        float p_sum1 = 0.0f;
+        unsigned int p_reg[2][4]; // 2 k-steps (cols 0..15 and 16..31)
+        #pragma unroll
+        for (int step = 0; step < 2; ++step) {
+            int n0 = step * 2;
+            int n1 = n0 + 1;
+            float e00 = (s_acc[n0][0] > -3.0e+38f) ? expf(s_acc[n0][0] - m0) : 0.0f;
+            float e01 = (s_acc[n0][1] > -3.0e+38f) ? expf(s_acc[n0][1] - m0) : 0.0f;
+            float e10 = (s_acc[n0][2] > -3.0e+38f) ? expf(s_acc[n0][2] - m1) : 0.0f;
+            float e11 = (s_acc[n0][3] > -3.0e+38f) ? expf(s_acc[n0][3] - m1) : 0.0f;
+
+            float f00 = (s_acc[n1][0] > -3.0e+38f) ? expf(s_acc[n1][0] - m0) : 0.0f;
+            float f01 = (s_acc[n1][1] > -3.0e+38f) ? expf(s_acc[n1][1] - m0) : 0.0f;
+            float f10 = (s_acc[n1][2] > -3.0e+38f) ? expf(s_acc[n1][2] - m1) : 0.0f;
+            float f11 = (s_acc[n1][3] > -3.0e+38f) ? expf(s_acc[n1][3] - m1) : 0.0f;
+
+            p_sum0 += (e00 + e01 + f00 + f01);
+            p_sum1 += (e10 + e11 + f10 + f11);
+
+            p_reg[step][0] = synop_pack_bf16x2(e00, e01);
+            p_reg[step][1] = synop_pack_bf16x2(e10, e11);
+            p_reg[step][2] = synop_pack_bf16x2(f00, f01);
+            p_reg[step][3] = synop_pack_bf16x2(f10, f11);
+        }
+        p_sum0 += __shfl_xor_sync(0xffffffffU, p_sum0, 1);
+        p_sum0 += __shfl_xor_sync(0xffffffffU, p_sum0, 2);
+        p_sum1 += __shfl_xor_sync(0xffffffffU, p_sum1, 1);
+        p_sum1 += __shfl_xor_sync(0xffffffffU, p_sum1, 2);
+        l0 += p_sum0;
+        l1 += p_sum1;
+
+        // 2e. Output GEMM: O_acc[16, HEAD_DIM] += P_reg[16, 32] @ sm_v[32, HEAD_DIM] via mma.sync.m16n8k16
+        #pragma unroll
+        for (int step = 0; step < 2; ++step) {
+            int r0 = step * 16 + t_in_g * 2;
+            int r8 = r0 + 8;
+            #pragma unroll
+            for (int dt = 0; dt < D_TILES; ++dt) {
+                int col = dt * 8 + group_id;
+                unsigned int b0 = (unsigned int)sm_v[r0 * D_PAD + col] | ((unsigned int)sm_v[(r0 + 1) * D_PAD + col] << 16);
+                unsigned int b1 = (unsigned int)sm_v[r8 * D_PAD + col] | ((unsigned int)sm_v[(r8 + 1) * D_PAD + col] << 16);
+                synop_mma_m16n8k16_bf16(
+                    o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3],
+                    p_reg[step][0], p_reg[step][1], p_reg[step][2], p_reg[step][3],
+                    b0, b1,
+                    o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3]
+                );
+            }
+        }
+        __syncthreads();
+    }
+
+    // 3. Normalize O and store BF16 output + F32 LSE
+    float inv_l0 = (l0 > 0.0f) ? (1.0f / l0) : 0.0f;
+    float inv_l1 = (l1 > 0.0f) ? (1.0f / l1) : 0.0f;
+    if (row0 < s_q) {
+        unsigned short* out0 = o_head + row0 * (unsigned long long)HEAD_DIM;
+        #pragma unroll
+        for (int dt = 0; dt < D_TILES; ++dt) {
+            int c = dt * 8 + t_in_g * 2;
+            unsigned int packed = synop_pack_bf16x2(o_acc[dt][0] * inv_l0, o_acc[dt][1] * inv_l0);
+            *(unsigned int*)(out0 + c) = packed;
+        }
+        if (has_lse && t_in_g == 0) {
+            lse_head[row0] = (l0 > 0.0f) ? (m0 + logf(l0)) : -3.402823466e+38f;
+        }
+    }
+    if (row1 < s_q) {
+        unsigned short* out1 = o_head + row1 * (unsigned long long)HEAD_DIM;
+        #pragma unroll
+        for (int dt = 0; dt < D_TILES; ++dt) {
+            int c = dt * 8 + t_in_g * 2;
+            unsigned int packed = synop_pack_bf16x2(o_acc[dt][2] * inv_l1, o_acc[dt][3] * inv_l1);
+            *(unsigned int*)(out1 + c) = packed;
+        }
+        if (has_lse && t_in_g == 0) {
+            lse_head[row1] = (l1 > 0.0f) ? (m1 + logf(l1)) : -3.402823466e+38f;
+        }
+    }
+}
+
+__global__ void synop_fa2_mma_bf16_d64_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    unsigned short* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits
+) {
+    synop_fa2_mma_bf16_impl<64>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits);
+}
+
+__global__ void synop_fa2_mma_bf16_d128_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    unsigned short* __restrict__ O,
+    float* __restrict__ LSE,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits
+) {
+    synop_fa2_mma_bf16_impl<128>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits);
+}
+
 // 3b. Shared-Memory Tiled FlashAttention-2 Forward (BQ=8 warps = 256 threads, BK=32 KV tile, D<=128).
 //     8 warps share each 32xD K/V tile in SMEM (8x HBM traffic reduction) and rescale online softmax
 //     only ONCE per 32-key tile instead of every key!
