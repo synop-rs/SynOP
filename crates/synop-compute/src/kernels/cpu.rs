@@ -295,19 +295,19 @@ pub fn cpu_flash_sdpa_f32_strided(
                     let (mut s4, mut s5, mut s6, mut s7) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
                     let mut x = 0usize;
                     while x < d8 {
-                        s0 = q_row[x].mul_add(k_row[x], s0);
-                        s1 = q_row[x + 1].mul_add(k_row[x + 1], s1);
-                        s2 = q_row[x + 2].mul_add(k_row[x + 2], s2);
-                        s3 = q_row[x + 3].mul_add(k_row[x + 3], s3);
-                        s4 = q_row[x + 4].mul_add(k_row[x + 4], s4);
-                        s5 = q_row[x + 5].mul_add(k_row[x + 5], s5);
-                        s6 = q_row[x + 6].mul_add(k_row[x + 6], s6);
-                        s7 = q_row[x + 7].mul_add(k_row[x + 7], s7);
+                        s0 += q_row[x] * k_row[x];
+                        s1 += q_row[x + 1] * k_row[x + 1];
+                        s2 += q_row[x + 2] * k_row[x + 2];
+                        s3 += q_row[x + 3] * k_row[x + 3];
+                        s4 += q_row[x + 4] * k_row[x + 4];
+                        s5 += q_row[x + 5] * k_row[x + 5];
+                        s6 += q_row[x + 6] * k_row[x + 6];
+                        s7 += q_row[x + 7] * k_row[x + 7];
                         x += 8;
                     }
                     let mut dot = ((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7));
                     while x < d {
-                        dot = q_row[x].mul_add(k_row[x], dot);
+                        dot += q_row[x] * k_row[x];
                         x += 1;
                     }
                     let sc = dot * scale;
@@ -338,18 +338,18 @@ pub fn cpu_flash_sdpa_f32_strided(
                     let v_row = &vs[kv_head_base + (k_start + j) * d..kv_head_base + (k_start + j + 1) * d];
                     let mut x = 0usize;
                     while x < d8 {
-                        out_row[x] = p.mul_add(v_row[x], out_row[x]);
-                        out_row[x + 1] = p.mul_add(v_row[x + 1], out_row[x + 1]);
-                        out_row[x + 2] = p.mul_add(v_row[x + 2], out_row[x + 2]);
-                        out_row[x + 3] = p.mul_add(v_row[x + 3], out_row[x + 3]);
-                        out_row[x + 4] = p.mul_add(v_row[x + 4], out_row[x + 4]);
-                        out_row[x + 5] = p.mul_add(v_row[x + 5], out_row[x + 5]);
-                        out_row[x + 6] = p.mul_add(v_row[x + 6], out_row[x + 6]);
-                        out_row[x + 7] = p.mul_add(v_row[x + 7], out_row[x + 7]);
+                        out_row[x] += p * v_row[x];
+                        out_row[x + 1] += p * v_row[x + 1];
+                        out_row[x + 2] += p * v_row[x + 2];
+                        out_row[x + 3] += p * v_row[x + 3];
+                        out_row[x + 4] += p * v_row[x + 4];
+                        out_row[x + 5] += p * v_row[x + 5];
+                        out_row[x + 6] += p * v_row[x + 6];
+                        out_row[x + 7] += p * v_row[x + 7];
                         x += 8;
                     }
                     while x < d {
-                        out_row[x] = p.mul_add(v_row[x], out_row[x]);
+                        out_row[x] += p * v_row[x];
                         x += 1;
                     }
                 }
