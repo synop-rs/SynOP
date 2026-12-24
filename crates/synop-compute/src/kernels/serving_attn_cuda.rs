@@ -6,53 +6,16 @@
 //! - `synop_cascade_merge_lse` (Exact 2-Stage Shared-Prefix Cascade LSE Merge)
 //! - `synop_absorbed_mla_paged_fwd` (DeepSeek Absorbed MLA directly over compressed `c_KV` pages)
 
+use std::sync::OnceLock;
+
 use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
+use crate::kernels::cuda_common::CUDA_COMMON_PTX_HELPERS;
 use crate::serving_attn::{KvCacheStorageMode, PagedAttentionParams, VarlenFlashAttnParams};
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
 pub const SERVING_ATTN_CUDA_SRC: &str = r#"
 extern "C" {
-
-// Exact IEEE-like FP8 E4M3FN decode (bias 7, subnormals, matching synop_dtype::F8E4M3FN)
-__device__ __forceinline__ float synop_f8e4m3fn_to_f32(unsigned char b) {
-    unsigned int sign = (b >> 7) & 1U;
-    unsigned int exp  = (b >> 3) & 0xFU;
-    unsigned int mant = b & 0x7U;
-    float val;
-    if (exp == 0U) {
-        val = ldexpf((float)mant, -9);
-    } else if (exp == 15U && mant == 7U) {
-        val = 0.0f;
-    } else {
-        val = ldexpf(1.0f + ((float)mant) * 0.125f, (int)exp - 7);
-    }
-    return sign ? -val : val;
-}
-
-// Fast RNE FP8 E4M3FN encode for on-the-fly KV page compression
-__device__ __forceinline__ unsigned char synop_f32_to_f8e4m3fn(float x) {
-    unsigned char sign = (x < 0.0f) ? 0x80U : 0x00U;
-    float ax = fabsf(x);
-    if (ax >= 448.0f) return sign | 0x7EU;
-    if (ax < 1.953125e-3f) return sign;
-    int e;
-    float m = frexpf(ax, &e); // ax = m * 2^e, m in [0.5, 1.0)
-    int exp_unbiased = e - 1;
-    int exp_biased = exp_unbiased + 7;
-    if (exp_biased <= 0) {
-        int sub = (int)rintf(ldexpf(ax, 9));
-        if (sub > 7) return sign | 0x08U;
-        return sign | (unsigned char)(sub & 7);
-    }
-    int mant = (int)rintf((m * 2.0f - 1.0f) * 8.0f);
-    if (mant >= 8) {
-        mant = 0;
-        exp_biased += 1;
-    }
-    if (exp_biased >= 15 && mant >= 7) return sign | 0x7EU;
-    return sign | (unsigned char)((exp_biased << 3) | (mant & 7));
-}
 
 // 1. Paged KV Scatter (F32)
 __global__ void synop_paged_kv_scatter_f32(
@@ -126,8 +89,8 @@ __global__ void synop_paged_kv_scatter_quant(
             k_cache[dst_off + d] = (unsigned char)((signed char)qk);
             v_cache[dst_off + d] = (unsigned char)((signed char)qv);
         } else {
-            k_cache[dst_off + d] = synop_f32_to_f8e4m3fn(kv);
-            v_cache[dst_off + d] = synop_f32_to_f8e4m3fn(vv);
+            k_cache[dst_off + d] = synop_f32_to_fp8_e4m3_rn(kv);
+            v_cache[dst_off + d] = synop_f32_to_fp8_e4m3_rn(vv);
         }
     }
 }
@@ -221,7 +184,7 @@ __global__ void synop_paged_attn_splitk_stage1(
         } else {
             float sc = k_scales[sc_idx];
             for (unsigned long long d = 0; d < head_dim; ++d) {
-                float kv = synop_f8e4m3fn_to_f32(k_cache_raw[kv_base + d]) * sc;
+                float kv = synop_fp8_e4m3_to_f32(k_cache_raw[kv_base + d]) * sc;
                 dot = fmaf(q_reg[d], kv, dot);
             }
         }
@@ -246,7 +209,7 @@ __global__ void synop_paged_attn_splitk_stage1(
         } else {
             float sc = v_scales[sc_idx];
             for (unsigned long long d = 0; d < head_dim; ++d) {
-                float vv = synop_f8e4m3fn_to_f32(v_cache_raw[kv_base + d]) * sc;
+                float vv = synop_fp8_e4m3_to_f32(v_cache_raw[kv_base + d]) * sc;
                 acc[d] = fmaf(p, vv, acc[d] * alpha);
             }
         }
@@ -467,11 +430,13 @@ fn compile_srv_fn(
     ctx: &ComputeContext,
     entry: &'static str,
 ) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
+    static FULL_SRC: OnceLock<String> = OnceLock::new();
+    let src = FULL_SRC.get_or_init(|| format!("{}\n{}", CUDA_COMMON_PTX_HELPERS, SERVING_ATTN_CUDA_SRC));
     ctx.get_or_compile_source(
         entry,
         entry,
         KernelSpec::FMT_CUDA_NVRTC_SRC,
-        SERVING_ATTN_CUDA_SRC.as_bytes(),
+        src.as_bytes(),
     )
 }
 

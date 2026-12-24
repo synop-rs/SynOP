@@ -5,104 +5,19 @@
 //! - Native GPU typed axis `sum` reduction (`F64`, `F16`, `BF16`, `I64`, `I32`)
 //! - Native GPU fused dequant-GEMM for `NVFP4` (`16e + E4M3/F32 scale`), `MXFP4` (`32e + E8M0/F32 scale`), `NF4`, `BnbFp4`, and `HqqInt4`!
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use synop_dtype::{QuantScheme, ScalarDType};
 use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
+use crate::kernels::cuda_common::CUDA_COMMON_PTX_HELPERS;
 use crate::kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan};
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
 const CUDA_MULTI_DTYPE_SRC: &str = r#"
 extern "C" {
 
-// Exact IEEE-754 F16 <-> F32 & BF16 <-> F32 pure-integer device helpers (no headers needed)
-__device__ __forceinline__ float d_bf16_to_f32(unsigned short bits) {
-    return __uint_as_float(((unsigned int)bits) << 16);
-}
-__device__ __forceinline__ unsigned short d_f32_to_bf16(float x) {
-    unsigned int u = __float_as_uint(x);
-    if ((u & 0x7FFFFFFFu) > 0x7F800000u) return (unsigned short)((u >> 16) | 0x0040u);
-    unsigned int lsb = (u >> 16) & 1u;
-    return (unsigned short)((u + 0x7FFFu + lsb) >> 16);
-}
-__device__ __forceinline__ float d_f16_to_f32(unsigned short h) {
-    unsigned int s = ((unsigned int)(h & 0x8000u)) << 16;
-    unsigned int e = (h >> 10) & 0x1Fu;
-    unsigned int m = h & 0x03FFu;
-    if (e == 0u) {
-        if (m == 0u) return __uint_as_float(s);
-        float v = ldexpf((float)m, -24);
-        return (s != 0u) ? -v : v;
-    }
-    if (e == 31u) {
-        return __uint_as_float(s | 0x7F800000u | (m << 13));
-    }
-    return __uint_as_float(s | ((e + 112u) << 23) | (m << 13));
-}
-__device__ __forceinline__ unsigned short d_f32_to_f16(float x) {
-    unsigned int u = __float_as_uint(x);
-    unsigned int s = (u >> 16) & 0x8000u;
-    int e = (int)((u >> 23) & 0xFFu) - 127 + 15;
-    unsigned int m = u & 0x007FFFFFu;
-    if (((u >> 23) & 0xFFu) == 0xFFu) {
-        return (unsigned short)(s | 0x7C00u | (m != 0u ? 0x0200u : 0u));
-    }
-    if (e <= 0) {
-        if (e < -10) return (unsigned short)s;
-        m |= 0x00800000u;
-        int sh = 14 - e;
-        unsigned int half = 1u << (sh - 1);
-        unsigned int q = m >> sh;
-        unsigned int rem = m & ((1u << sh) - 1u);
-        if (rem > half || (rem == half && (q & 1u))) q += 1u;
-        return (unsigned short)(s | q);
-    }
-    if (e >= 31) return (unsigned short)(s | 0x7C00u);
-    unsigned int q = m >> 13;
-    unsigned int rem = m & 0x1FFFu;
-    if (rem > 0x1000u || (rem == 0x1000u && (q & 1u))) {
-        q += 1u;
-        if (q == 0x0400u) { q = 0u; e += 1; if (e >= 31) return (unsigned short)(s | 0x7C00u); }
-    }
-    return (unsigned short)(s | ((unsigned int)e << 10) | q);
-}
-
-__device__ __forceinline__ float d_fp8_e4m3_to_f32(unsigned char v) {
-    unsigned int sign = ((unsigned int)(v & 0x80u)) << 24;
-    unsigned int exp = (v >> 3) & 0x0Fu;
-    unsigned int mant = v & 0x07u;
-    if (exp == 0u) {
-        if (mant == 0u) return __uint_as_float(sign);
-        float f = (float)mant * (1.0f / 512.0f);
-        return sign ? -f : f;
-    }
-    if (exp == 15u && mant == 7u) return __uint_as_float(sign | 0x7FC00000u);
-    return __uint_as_float(sign | ((exp + 120u) << 23) | (mant << 20));
-}
-__device__ __forceinline__ unsigned char d_f32_to_fp8_e4m3(float x) {
-    unsigned int bits = __float_as_uint(x);
-    unsigned char sign = (unsigned char)((bits >> 24) & 0x80u);
-    float ax = fabsf(x);
-    if (ax != ax) return (unsigned char)(sign | 0x7Fu);
-    if (ax >= 448.0f) return (unsigned char)(sign | 0x7Eu);
-    if (ax < (1.0f / 512.0f)) {
-        return (unsigned char)(sign | ((unsigned int)rintf(ax * 512.0f) & 0x07u));
-    }
-    unsigned int abs_bits = __float_as_uint(ax);
-    int exp = (int)((abs_bits >> 23) & 0xFFu) - 120;
-    if (exp <= 0) {
-        unsigned int q = (unsigned int)rintf(ax * 512.0f);
-        return (q >= 8u) ? (unsigned char)(sign | (1u << 3)) : (unsigned char)(sign | (q & 0x07u));
-    }
-    unsigned int mant = (abs_bits >> 20) & 0x07u;
-    unsigned int rem = abs_bits & 0xFFFFFu;
-    unsigned int code = ((unsigned int)exp << 3) | mant;
-    if (rem > 0x80000u || (rem == 0x80000u && (code & 1u))) code += 1u;
-    if (code > 0x7Eu) code = 0x7Eu;
-    return (unsigned char)(sign | code);
-}
-
+// Extended FP8 variants (E5M2 / FNUZ / E8M0 / E5M3); BF16/F16/E4M3FN come from `common_ptx.cuh`.
 __device__ __forceinline__ float d_fp8_e5m2_to_f32_fast(unsigned char v) {
     unsigned int sign = ((unsigned int)(v & 0x80u)) << 24;
     unsigned int exp = (v >> 2) & 0x1Fu;
@@ -245,18 +160,18 @@ __device__ __forceinline__ double d_read_as_f64(const unsigned char* buf, unsign
         case 6: return (double)((const int*)buf)[idx];
         case 7: return (double)((const unsigned long long*)buf)[idx];
         case 8: return (double)((const long long*)buf)[idx];
-        case 9: return (double)d_f16_to_f32(((const unsigned short*)buf)[idx]);
-        case 10: return (double)d_bf16_to_f32(((const unsigned short*)buf)[idx]);
+        case 9: return (double)synop_f16_to_f32(((const unsigned short*)buf)[idx]);
+        case 10: return (double)synop_bf16_to_f32(((const unsigned short*)buf)[idx]);
         case 11: return (double)((const float*)buf)[idx];
         case 12: return ((const double*)buf)[idx];
-        case 13: return (double)d_fp8_e4m3_to_f32(buf[idx]);
+        case 13: return (double)synop_fp8_e4m3_to_f32(buf[idx]);
         case 14: return (double)d_fp8_e5m2_to_f32_fast(buf[idx]);
         case 15: return (double)d_fp8_e4m3fnuz_to_f32(buf[idx]);
         case 16: return (double)d_fp8_e5m2fnuz_to_f32(buf[idx]);
         case 17: return (double)d_fp8_e8m0_to_f32(buf[idx]);
         case 18: return (double)d_fp8_e5m3_to_f32(buf[idx]);
-        case 19: return (double)d_f16_to_f32(((const unsigned short*)buf)[idx * 2ULL]);
-        case 20: return (double)d_bf16_to_f32(((const unsigned short*)buf)[idx * 2ULL]);
+        case 19: return (double)synop_f16_to_f32(((const unsigned short*)buf)[idx * 2ULL]);
+        case 20: return (double)synop_bf16_to_f32(((const unsigned short*)buf)[idx * 2ULL]);
         case 21: return (double)((const float*)buf)[idx * 2ULL];
         default: return ((const double*)buf)[idx * 2ULL];
     }
@@ -273,11 +188,11 @@ __device__ __forceinline__ void d_write_from_f64(unsigned char* buf, unsigned lo
         case 6: ((int*)buf)[idx] = (int)v; break;
         case 7: ((unsigned long long*)buf)[idx] = (unsigned long long)v; break;
         case 8: ((long long*)buf)[idx] = (long long)v; break;
-        case 9: ((unsigned short*)buf)[idx] = d_f32_to_f16((float)v); break;
-        case 10: ((unsigned short*)buf)[idx] = d_f32_to_bf16((float)v); break;
+        case 9: ((unsigned short*)buf)[idx] = synop_f32_to_f16_rn((float)v); break;
+        case 10: ((unsigned short*)buf)[idx] = synop_f32_to_bf16_rn((float)v); break;
         case 11: ((float*)buf)[idx] = (float)v; break;
         case 12: ((double*)buf)[idx] = v; break;
-        case 13: buf[idx] = d_f32_to_fp8_e4m3((float)v); break;
+        case 13: buf[idx] = synop_f32_to_fp8_e4m3_rn((float)v); break;
         case 14: buf[idx] = d_f32_to_fp8_e5m2((float)v); break;
         case 15: buf[idx] = d_f32_to_fp8_e4m3fnuz((float)v); break;
         case 16: buf[idx] = d_f32_to_fp8_e5m2fnuz((float)v); break;
@@ -285,11 +200,11 @@ __device__ __forceinline__ void d_write_from_f64(unsigned char* buf, unsigned lo
         case 18: buf[idx] = d_f32_to_fp8_e5m3((float)v); break;
         case 19: {
             unsigned short* p = ((unsigned short*)buf) + idx * 2ULL;
-            p[0] = d_f32_to_f16((float)v); p[1] = 0u; break;
+            p[0] = synop_f32_to_f16_rn((float)v); p[1] = 0u; break;
         }
         case 20: {
             unsigned short* p = ((unsigned short*)buf) + idx * 2ULL;
-            p[0] = d_f32_to_bf16((float)v); p[1] = 0u; break;
+            p[0] = synop_f32_to_bf16_rn((float)v); p[1] = 0u; break;
         }
         case 21: {
             float* p = ((float*)buf) + idx * 2ULL;
@@ -539,20 +454,6 @@ __global__ void synop_dt_quant_matmul_f32(
     y[row * n + col] = acc;
 }
 
-__device__ __forceinline__ float d_fp8_e5m2_to_f32(unsigned char bits) {
-    unsigned int s = (bits >> 7) & 1u;
-    unsigned int e = (bits >> 2) & 0x1Fu;
-    unsigned int m = bits & 0x3u;
-    if (e == 31u) return 0.0f;
-    float val;
-    if (e == 0u) {
-        val = ldexpf((float)m, -16);
-    } else {
-        val = ldexpf(1.0f + (float)m * 0.25f, (int)e - 15);
-    }
-    return s ? -val : val;
-}
-
 // 16x16 shared-memory tiled fused FP8 (E4M3 or E5M2) dequant-GEMM: Y[M, N] = X[M, K] @ (scale * dequant(W_fp8[N, K]))^T
 __global__ void synop_dt_fp8_gemm_f32(
     const float* __restrict__ x,
@@ -576,7 +477,7 @@ __global__ void synop_dt_fp8_gemm_f32(
         sx[threadIdx.y][threadIdx.x] = (row < m && kx < k) ? x[row * k + kx] : 0.0f;
         if (col < n && kw < k) {
             unsigned char b = w_fp8[col * k + kw];
-            sw[threadIdx.y][threadIdx.x] = is_e5m2 ? d_fp8_e5m2_to_f32(b) : d_fp8_e4m3_to_f32(b);
+            sw[threadIdx.y][threadIdx.x] = is_e5m2 ? d_fp8_e5m2_to_f32_fast(b) : synop_fp8_e4m3_to_f32(b);
         } else {
             sw[threadIdx.y][threadIdx.x] = 0.0f;
         }
@@ -593,40 +494,6 @@ __global__ void synop_dt_fp8_gemm_f32(
     }
 }
 
-__device__ __forceinline__ unsigned char d_f32_to_fp8_e4m3fn(float v) {
-    unsigned int bits = __float_as_uint(v);
-    unsigned char sign = (unsigned char)((bits >> 24) & 0x80U);
-    float av = fabsf(v);
-    if (isnan(av)) return sign | 0x7FU;
-    if (av >= 448.0f) return sign | 0x7EU; // max finite E4M3FN = 448.0
-    if (av < 0.0009765625f) return sign;   // < 2^-10 rounds to 0
-    // Subnormal range: [2^-9, 2^-6) = [1/512, 1/64)
-    if (av < 0.015625f) {
-        int m = __float2int_rn(av * 512.0f);
-        if (m <= 0) return sign;
-        if (m >= 8) return sign | 0x08U;
-        return sign | (unsigned char)(m & 7);
-    }
-    unsigned int ab = __float_as_uint(av);
-    int exp_unbiased = (int)((ab >> 23) & 0xFFU) - 127;
-    int e_fp8 = exp_unbiased + 7; // in [1..15]
-    unsigned int mant23 = ab & 0x7FFFFFU;
-    // Round-to-nearest-even from 23-bit mantissa to 3-bit mantissa (shift 20)
-    unsigned int m3 = mant23 >> 20;
-    unsigned int rem = mant23 & 0xFFFFFU;
-    if (rem > 0x80000U || (rem == 0x80000U && (m3 & 1U))) {
-        m3 += 1U;
-        if (m3 == 8U) {
-            m3 = 0U;
-            e_fp8 += 1;
-        }
-    }
-    if (e_fp8 > 15 || (e_fp8 == 15 && m3 == 7U)) {
-        return sign | 0x7EU;
-    }
-    return sign | (unsigned char)((e_fp8 << 3) | (int)m3);
-}
-
 // Fast GPU F32 -> FP8 E4M3FN quantization with scalar inv_scale (x_fp8 = quant(x * inv_scale))
 __global__ void synop_dt_f32_to_fp8_e4m3_scaled(
     const float* __restrict__ src,
@@ -637,7 +504,7 @@ __global__ void synop_dt_f32_to_fp8_e4m3_scaled(
     unsigned long long idx = (unsigned long long)blockIdx.x * (unsigned long long)blockDim.x + (unsigned long long)threadIdx.x;
     if (idx < n) {
         float inv_scale = __uint_as_float((unsigned int)inv_scale_bits);
-        dst[idx] = d_f32_to_fp8_e4m3fn(src[idx] * inv_scale);
+        dst[idx] = synop_f32_to_fp8_e4m3_rn(src[idx] * inv_scale);
     }
 }
 
@@ -660,11 +527,13 @@ __global__ void synop_dt_scale_cols_f32(
 "#;
 
 fn compile_dt_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
+    static FULL_SRC: OnceLock<String> = OnceLock::new();
+    let src = FULL_SRC.get_or_init(|| format!("{}\n{}", CUDA_COMMON_PTX_HELPERS, CUDA_MULTI_DTYPE_SRC));
     ctx.get_or_compile_source(
         entry,
         entry,
         KernelSpec::FMT_CUDA_NVRTC_SRC,
-        CUDA_MULTI_DTYPE_SRC.as_bytes(),
+        src.as_bytes(),
     )
 }
 

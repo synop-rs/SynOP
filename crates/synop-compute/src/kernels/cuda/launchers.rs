@@ -5,7 +5,7 @@ use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
-use super::cuda_src::CUDA_L1_KERNELS_SRC;
+use super::cuda_src::l1_kernel_source_for;
 
 fn compile_cuda_fn(
     ctx: &ComputeContext,
@@ -15,7 +15,7 @@ fn compile_cuda_fn(
         entry,
         entry,
         KernelSpec::FMT_CUDA_NVRTC_SRC,
-        CUDA_L1_KERNELS_SRC.as_bytes(),
+        l1_kernel_source_for(entry),
     )
 }
 
