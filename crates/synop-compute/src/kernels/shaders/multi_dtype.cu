@@ -544,4 +544,56 @@ __global__ void synop_dt_add_f64_vec2(const double2* __restrict__ a, const doubl
     }
 }
 
+// GPU FP4 (E2M1x2 packed) + Block Scale (UE4M3 blk=16 or UE8M0 blk=32) -> BF16 dequantizer
+// Used on SM < 100 GPUs (Hopper H100 SM90 / Ada SM89 / Ampere SM80) to feed BF16 Tensor Core GEMM!
+__device__ __forceinline__ float synop_e2m1_lut(unsigned int nib) {
+    float mag;
+    unsigned int m = nib & 7u;
+    if (m == 0u) mag = 0.0f;
+    else if (m == 1u) mag = 0.5f;
+    else if (m == 2u) mag = 1.0f;
+    else if (m == 3u) mag = 1.5f;
+    else if (m == 4u) mag = 2.0f;
+    else if (m == 5u) mag = 3.0f;
+    else if (m == 6u) mag = 4.0f;
+    else mag = 6.0f;
+    return (nib & 8u) ? -mag : mag;
+}
+
+__device__ __forceinline__ float synop_decode_fp4_scale(unsigned char b, unsigned int is_ue8m0) {
+    if (is_ue8m0) {
+        unsigned int bits = ((unsigned int)b) << 23;
+        return __uint_as_float(bits);
+    }
+    unsigned int e = (b >> 3) & 0x0Fu;
+    float mant = (float)(b & 0x07u) * 0.125f;
+    if (e == 0u) return ldexpf(mant, -6);
+    return ldexpf(1.0f + mant, (int)e - 7);
+}
+
+__global__ void synop_dequant_fp4_to_bf16(
+    const unsigned char* __restrict__ packed,
+    const unsigned char* __restrict__ scales,
+    unsigned short* __restrict__ out_bf16,
+    unsigned long long rows,
+    unsigned long long k,
+    unsigned long long blk,
+    unsigned long long is_ue8m0
+) {
+    unsigned long long pair_idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    unsigned long long half_k = k >> 1;
+    unsigned long long total_pairs = rows * half_k;
+    if (pair_idx >= total_pairs) return;
+    unsigned long long r = pair_idx / half_k;
+    unsigned long long c2 = (pair_idx - r * half_k) << 1;
+    unsigned long long k_blks = k / blk;
+    unsigned char byte_val = packed[pair_idx];
+    float sc = synop_decode_fp4_scale(scales[r * k_blks + (c2 / blk)], (unsigned int)is_ue8m0);
+    float v0 = synop_e2m1_lut(byte_val & 0x0Fu) * sc;
+    float v1 = synop_e2m1_lut((byte_val >> 4) & 0x0Fu) * sc;
+    unsigned long long out_off = r * k + c2;
+    out_bf16[out_off] = synop_f32_to_bf16_rn(v0);
+    out_bf16[out_off + 1ULL] = synop_f32_to_bf16_rn(v1);
+}
+
 } // extern "C"

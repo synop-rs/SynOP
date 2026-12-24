@@ -258,23 +258,74 @@ pub fn cpu_dino_koleo_loss(ctx: &ComputeContext, x: &DenseTensor, eps: f32) -> C
     Ok(sum / (n.max(1) as f32))
 }
 
+#[inline]
+fn borrow_or_convert_f32<'a>(
+    ctx: &ComputeContext,
+    t: &'a DenseTensor,
+    storage: &'a mut Vec<f32>,
+) -> ComputeResult<&'a [f32]> {
+    if t.dtype() == ScalarDType::F32 {
+        if let Ok(s) = t.as_host_f32() {
+            return Ok(s);
+        }
+    }
+    *storage = t.to_f32_vec(ctx)?;
+    Ok(storage.as_slice())
+}
+
 pub fn cpu_dino_sinkhorn_knopp(ctx: &ComputeContext, logits: &DenseTensor, temp: f32, iters: usize) -> ComputeResult<DenseTensor> {
     let (n, k) = (logits.dims()[0], logits.dims()[1]);
-    let l_f = logits.to_f32_vec(ctx)?;
+    let mut l_buf = Vec::new();
+    let l_f = borrow_or_convert_f32(ctx, logits, &mut l_buf)?;
     let mx = l_f.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let inv_t = 1.0 / temp.max(1e-6);
-    let mut q: Vec<f32> = l_f.iter().map(|&v| ((v - mx) * inv_t).exp()).collect();
+    let mut q = vec![0.0f32; n * k];
+    let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(n.max(1)).min(16);
+    let row_chunk = n.div_ceil(n_threads).max(1);
+    std::thread::scope(|s| {
+        for (tid, q_c) in q.chunks_mut(row_chunk * k).enumerate() {
+            let l_c = &l_f[tid * row_chunk * k..tid * row_chunk * k + q_c.len()];
+            s.spawn(move || {
+                for (dst, &v) in q_c.iter_mut().zip(l_c.iter()) {
+                    *dst = ((v - mx) * inv_t).exp();
+                }
+            });
+        }
+    });
+    let mut col_scales = vec![0.0f32; k];
+    let col_chunk = k.div_ceil(n_threads).max(1);
     for _ in 0..iters {
-        for c in 0..k {
-            let s: f32 = (0..n).map(|r| q[r * k + c]).sum();
-            let sc = if s > 1e-12 { (n as f32) / ((k as f32) * s) } else { 0.0 };
-            for r in 0..n { q[r * k + c] *= sc; }
-        }
-        for r in 0..n {
-            let s: f32 = (0..k).map(|c| q[r * k + c]).sum();
-            let sc = if s > 1e-12 { 1.0 / s } else { 0.0 };
-            for c in 0..k { q[r * k + c] *= sc; }
-        }
+        let q_ref: &[f32] = &q;
+        std::thread::scope(|s| {
+            for (tid, cs_c) in col_scales.chunks_mut(col_chunk).enumerate() {
+                let c0 = tid * col_chunk;
+                s.spawn(move || {
+                    for (off, dst) in cs_c.iter_mut().enumerate() {
+                        let c = c0 + off;
+                        let mut sum = 0.0f32;
+                        for r in 0..n { sum += q_ref[r * k + c]; }
+                        *dst = if sum > 1e-12 { (n as f32) / ((k as f32) * sum) } else { 0.0 };
+                    }
+                });
+            }
+        });
+        let cs_ref: &[f32] = &col_scales;
+        std::thread::scope(|s| {
+            for q_c in q.chunks_mut(row_chunk * k) {
+                s.spawn(move || {
+                    for row in q_c.chunks_mut(k) {
+                        let mut rsum = 0.0f32;
+                        for c in 0..k {
+                            let v = row[c] * cs_ref[c];
+                            row[c] = v;
+                            rsum += v;
+                        }
+                        let rsc = if rsum > 1e-12 { 1.0 / rsum } else { 0.0 };
+                        for c in 0..k { row[c] *= rsc; }
+                    }
+                });
+            }
+        });
     }
     DenseTensor::from_f32_slice(ctx, &[n as i64, k as i64], &q)
 }
@@ -292,60 +343,151 @@ pub fn cpu_adaln_zero_bwd(
     let xd = x.dims();
     let d = xd[x.rank() - 1];
     let n = x.numel() / d;
-    let go = grad_out.to_f32_vec(ctx)?;
-    let xf = x.to_f32_vec(ctx)?;
-    let shf = shift.to_f32_vec(ctx)?;
-    let scf = scale.to_f32_vec(ctx)?;
-    let gf = match gate { Some(g) => Some(g.to_f32_vec(ctx)?), None => None };
-    let bcast = shift.numel() == d;
-    let c_len = if bcast { d } else { n * d };
-    let mut dx = vec![0.0f32; n * d];
-    let mut dsh = vec![0.0f32; c_len];
-    let mut dsc = vec![0.0f32; c_len];
-    let mut dg = if gate.is_some() { Some(vec![0.0f32; c_len]) } else { None };
-
-    for row in 0..n {
-        let base = row * d;
-        let cbase = if bcast { 0 } else { base };
-        let mean = xf[base..base + d].iter().sum::<f32>() / (d as f32);
-        let var = xf[base..base + d].iter().map(|&v| (v - mean) * (v - mean)).sum::<f32>() / (d as f32);
-        let inv = 1.0 / (var + eps).sqrt();
-        let (mut m_dxn, mut m_dxn_xn) = (0.0f32, 0.0f32);
-        for i in 0..d {
-            let xn = (xf[base + i] - mean) * inv;
-            let y = xn * (1.0 + scf[cbase + i]) + shf[cbase + i];
-            let dy = if let Some(ref gfv) = gf {
-                if let Some(ref mut dgv) = dg { dgv[cbase + i] += go[base + i] * y; }
-                go[base + i] * gfv[cbase + i]
-            } else {
-                go[base + i]
-            };
-            dsh[cbase + i] += dy;
-            dsc[cbase + i] += dy * xn;
-            let dxn = dy * (1.0 + scf[cbase + i]);
-            m_dxn += dxn;
-            m_dxn_xn += dxn * xn;
-        }
-        m_dxn /= d as f32;
-        m_dxn_xn /= d as f32;
-        for i in 0..d {
-            let xn = (xf[base + i] - mean) * inv;
-            let dy = if let Some(ref gfv) = gf { go[base + i] * gfv[cbase + i] } else { go[base + i] };
-            let dxn = dy * (1.0 + scf[cbase + i]);
-            dx[base + i] = (dxn - m_dxn - xn * m_dxn_xn) * inv;
-        }
-    }
     let out_dims: Vec<i64> = (0..x.rank()).map(|i| xd[i] as i64).collect();
     let cond_dims: Vec<i64> = (0..shift.rank()).map(|i| shift.dims()[i] as i64).collect();
+    let bcast = shift.numel() == d;
+    let c_len = if bcast { d } else { n * d };
+
+    // Zero-copy slice borrow when input is already F32 on CPU (saves 15 MB+ RAM!)
+    let (mut go_b, mut x_b, mut sh_b, mut sc_b, mut g_b) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let go = borrow_or_convert_f32(ctx, grad_out, &mut go_b)?;
+    let xf = borrow_or_convert_f32(ctx, x, &mut x_b)?;
+    let shf = borrow_or_convert_f32(ctx, shift, &mut sh_b)?;
+    let scf = borrow_or_convert_f32(ctx, scale, &mut sc_b)?;
+    let gf = match gate {
+        Some(g) => Some(borrow_or_convert_f32(ctx, g, &mut g_b)?),
+        None => None,
+    };
+
+    let mut dx_t = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
+    let mut dsh_t = DenseTensor::allocate(ctx, &cond_dims, ScalarDType::F32)?;
+    let mut dsc_t = DenseTensor::allocate(ctx, &cond_dims, ScalarDType::F32)?;
+    let mut dg_t = if gate.is_some() { Some(DenseTensor::allocate(ctx, &cond_dims, ScalarDType::F32)?) } else { None };
+    let dx = dx_t.as_host_f32_mut()?;
+    let dsh = dsh_t.as_host_f32_mut()?;
+    let dsc = dsc_t.as_host_f32_mut()?;
+    let mut dg = match dg_t {
+        Some(ref mut t) => Some(t.as_host_f32_mut()?),
+        None => None,
+    };
+
+    if !bcast {
+        let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(n.max(1)).min(16);
+        let row_chunk = n.div_ceil(n_threads).max(1);
+        let elem_chunk = row_chunk * d;
+        std::thread::scope(|s| {
+            let mut dx_it = dx.chunks_mut(elem_chunk);
+            let mut dsh_it = dsh.chunks_mut(elem_chunk);
+            let mut dsc_it = dsc.chunks_mut(elem_chunk);
+            let mut dg_it = dg.as_mut().map(|v| v.chunks_mut(elem_chunk));
+            let mut tid = 0usize;
+            while let (Some(dx_c), Some(dsh_c), Some(dsc_c)) = (dx_it.next(), dsh_it.next(), dsc_it.next()) {
+                let dg_c = dg_it.as_mut().and_then(|it| it.next());
+                let row0 = tid * row_chunk;
+                tid += 1;
+                s.spawn(move || {
+                    let rows_here = dx_c.len() / d;
+                    let mut dg_c = dg_c;
+                    for r in 0..rows_here {
+                        let base = (row0 + r) * d;
+                        let loc = r * d;
+                        let xr = &xf[base..base + d];
+                        let gor = &go[base..base + d];
+                        let shr = &shf[base..base + d];
+                        let scr = &scf[base..base + d];
+                        let mean = xr.iter().sum::<f32>() / (d as f32);
+                        let var = xr.iter().map(|&v| { let t = v - mean; t * t }).sum::<f32>() / (d as f32);
+                        let inv = 1.0 / (var + eps).sqrt();
+                        let (mut m_dxn, mut m_dxn_xn) = (0.0f32, 0.0f32);
+                        if let Some(gfv) = gf {
+                            let gr = &gfv[base..base + d];
+                            let dgr = dg_c.as_deref_mut().unwrap();
+                            for i in 0..d {
+                                let xn = (xr[i] - mean) * inv;
+                                let y = xn * (1.0 + scr[i]) + shr[i];
+                                dgr[loc + i] = gor[i] * y;
+                                let dy = gor[i] * gr[i];
+                                dsh_c[loc + i] = dy;
+                                dsc_c[loc + i] = dy * xn;
+                                let dxn = dy * (1.0 + scr[i]);
+                                m_dxn += dxn;
+                                m_dxn_xn += dxn * xn;
+                            }
+                            m_dxn /= d as f32;
+                            m_dxn_xn /= d as f32;
+                            for i in 0..d {
+                                let xn = (xr[i] - mean) * inv;
+                                let dxn = gor[i] * gr[i] * (1.0 + scr[i]);
+                                dx_c[loc + i] = (dxn - m_dxn - xn * m_dxn_xn) * inv;
+                            }
+                        } else {
+                            for i in 0..d {
+                                let xn = (xr[i] - mean) * inv;
+                                let dy = gor[i];
+                                dsh_c[loc + i] = dy;
+                                dsc_c[loc + i] = dy * xn;
+                                let dxn = dy * (1.0 + scr[i]);
+                                m_dxn += dxn;
+                                m_dxn_xn += dxn * xn;
+                            }
+                            m_dxn /= d as f32;
+                            m_dxn_xn /= d as f32;
+                            for i in 0..d {
+                                let xn = (xr[i] - mean) * inv;
+                                let dxn = gor[i] * (1.0 + scr[i]);
+                                dx_c[loc + i] = (dxn - m_dxn - xn * m_dxn_xn) * inv;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    } else {
+        dsh.fill(0.0);
+        dsc.fill(0.0);
+        if let Some(ref mut dgv) = dg { dgv.fill(0.0); }
+        for row in 0..n {
+            let base = row * d;
+            let mean = xf[base..base + d].iter().sum::<f32>() / (d as f32);
+            let var = xf[base..base + d].iter().map(|&v| (v - mean) * (v - mean)).sum::<f32>() / (d as f32);
+            let inv = 1.0 / (var + eps).sqrt();
+            let (mut m_dxn, mut m_dxn_xn) = (0.0f32, 0.0f32);
+            for i in 0..d {
+                let xn = (xf[base + i] - mean) * inv;
+                let y = xn * (1.0 + scf[i]) + shf[i];
+                let dy = if let Some(gfv) = gf {
+                    if let Some(ref mut dgv) = dg { dgv[i] += go[base + i] * y; }
+                    go[base + i] * gfv[i]
+                } else {
+                    go[base + i]
+                };
+                dsh[i] += dy;
+                dsc[i] += dy * xn;
+                let dxn = dy * (1.0 + scf[i]);
+                m_dxn += dxn;
+                m_dxn_xn += dxn * xn;
+            }
+            m_dxn /= d as f32;
+            m_dxn_xn /= d as f32;
+            for i in 0..d {
+                let xn = (xf[base + i] - mean) * inv;
+                let dy = if let Some(gfv) = gf { go[base + i] * gfv[i] } else { go[base + i] };
+                let dxn = dy * (1.0 + scf[i]);
+                dx[base + i] = (dxn - m_dxn - xn * m_dxn_xn) * inv;
+            }
+        }
+    }
+
+    let _ = c_len;
     let to_dt = |t: DenseTensor, dt: ScalarDType| if dt == ScalarDType::F32 { Ok(t) } else { t.cast(ctx, dt) };
-    let dx_t = to_dt(DenseTensor::from_f32_slice(ctx, &out_dims, &dx)?, x.dtype())?;
-    let dsh_t = to_dt(DenseTensor::from_f32_slice(ctx, &cond_dims, &dsh)?, shift.dtype())?;
-    let dsc_t = to_dt(DenseTensor::from_f32_slice(ctx, &cond_dims, &dsc)?, scale.dtype())?;
-    let dg_t = match (dg, gate) {
-        (Some(v), Some(g)) => Some(to_dt(DenseTensor::from_f32_slice(ctx, &cond_dims, &v)?, g.dtype())?),
+    let dx_out = to_dt(dx_t, x.dtype())?;
+    let dsh_out = to_dt(dsh_t, shift.dtype())?;
+    let dsc_out = to_dt(dsc_t, scale.dtype())?;
+    let dg_out = match (dg_t, gate) {
+        (Some(t), Some(g)) => Some(to_dt(t, g.dtype())?),
         _ => None,
     };
-    Ok((dx_t, dsh_t, dsc_t, dg_t))
+    Ok((dx_out, dsh_out, dsc_out, dg_out))
 }
 
 pub fn cpu_mrope_3d_bwd(

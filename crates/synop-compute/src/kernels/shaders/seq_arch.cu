@@ -8,13 +8,24 @@
 //
 // Requires `common_ptx.cuh` to be prepended.
 
-extern "C" {
+template <int DT>
+__device__ __forceinline__ float synop_load_ct(const void* __restrict__ ptr, unsigned long long idx) {
+    if (DT == 0) return ((const float*)ptr)[idx];
+    if (DT == 1) return synop_bf16_to_f32(((const unsigned short*)ptr)[idx]);
+    return synop_f16_to_f32(((const unsigned short*)ptr)[idx]);
+}
+
+template <int DT>
+__device__ __forceinline__ void synop_store_ct(void* __restrict__ ptr, unsigned long long idx, float val) {
+    if (DT == 0) ((float*)ptr)[idx] = val;
+    else if (DT == 1) ((unsigned short*)ptr)[idx] = synop_f32_to_bf16_rn(val);
+    else ((unsigned short*)ptr)[idx] = synop_f32_to_f16_rn(val);
+}
 
 // 1a. Zero-Barrier Warp-Resident Gated Delta Kernel (DK <= 128, 4 V-cols per warp -> ZERO __syncthreads!)
-// Grid: (B * H, ceil(DV / 4)), Block: (32, 1) — each warp owns 4 consecutive V columns and holds
-// S[DK, 4] purely in registers (16 floats/lane for DK=128). Q/K/alpha/readout are loaded directly
-// into registers with 100% coalesced 32-lane transactions and reused across all 4 V columns!
-__global__ void synop_delta_seq_fwd_fast(
+// Compile-time DT specialization eliminates all runtime dtype branches inside the t=0..T recurrence loop.
+template <int DT>
+__device__ __forceinline__ void synop_delta_seq_fwd_fast_impl(
     const void* __restrict__ Q,
     const void* __restrict__ K,
     const void* __restrict__ V,
@@ -31,8 +42,7 @@ __global__ void synop_delta_seq_fwd_fast(
     unsigned long long DV,
     unsigned long long mode,
     unsigned long long group_size,
-    unsigned long long has_init,
-    unsigned long long dt_u64
+    unsigned long long has_init
 ) {
     unsigned long long bh = (unsigned long long)blockIdx.x;
     if (bh >= bh_total) return;
@@ -40,12 +50,10 @@ __global__ void synop_delta_seq_fwd_fast(
     unsigned long long dv0 = (unsigned long long)blockIdx.y * 4ULL;
     if (dv0 >= DV) return;
 
-    unsigned int dt = (unsigned int)dt_u64;
     unsigned int dk = (unsigned int)DK;
     unsigned int grp = (unsigned int)group_size;
     unsigned int n_grp = (mode == 4ULL) ? (unsigned int)((DK + group_size - 1ULL) / group_size) : dk;
 
-    // 4 V columns x 4 K-chunks (DK <= 128) = 16 floats in registers per lane
     float s0[4], s1[4], s2[4], s3[4];
     #pragma unroll
     for (int e = 0; e < 4; ++e) {
@@ -82,14 +90,14 @@ __global__ void synop_delta_seq_fwd_fast(
         unsigned long long a_off  = a_bh_off + t * a_stride;
         unsigned long long vo_off = vo_bh_off + t * DV + dv0;
 
-        float v0 = synop_load_typed(V, vo_off, dt);
-        float v1 = v1_ok ? synop_load_typed(V, vo_off + 1ULL, dt) : 0.0f;
-        float v2 = v2_ok ? synop_load_typed(V, vo_off + 2ULL, dt) : 0.0f;
-        float v3 = v3_ok ? synop_load_typed(V, vo_off + 3ULL, dt) : 0.0f;
+        float v0 = synop_load_ct<DT>(V, vo_off);
+        float v1 = v1_ok ? synop_load_ct<DT>(V, vo_off + 1ULL) : 0.0f;
+        float v2 = v2_ok ? synop_load_ct<DT>(V, vo_off + 2ULL) : 0.0f;
+        float v3 = v3_ok ? synop_load_ct<DT>(V, vo_off + 3ULL) : 0.0f;
 
-        float a_sc   = (mode == 1ULL) ? synop_load_typed(alpha, a_off, dt) : 1.0f;
-        float beta_e = (mode != 0ULL) ? synop_load_typed(beta_erase, sc_bh_off + t, dt) : 0.0f;
-        float beta_w = (mode == 5ULL) ? synop_load_typed(beta_write, sc_bh_off + t, dt) : beta_e;
+        float a_sc   = (mode == 1ULL) ? synop_load_ct<DT>(alpha, a_off) : 1.0f;
+        float beta_e = (mode != 0ULL) ? synop_load_ct<DT>(beta_erase, sc_bh_off + t) : 0.0f;
+        float beta_w = (mode == 5ULL) ? synop_load_ct<DT>(beta_write, sc_bh_off + t) : beta_e;
 
         float qv[4], kv[4];
         float ks0 = 0.0f, ks1 = 0.0f, ks2 = 0.0f, ks3 = 0.0f;
@@ -98,13 +106,13 @@ __global__ void synop_delta_seq_fwd_fast(
         for (int e = 0; e < 4; ++e) {
             unsigned int k_idx = lane + (unsigned int)(e * 32);
             if (k_idx < dk) {
-                float q_tmp = synop_load_typed(Q, qk_off + k_idx, dt);
-                if (mode == 5ULL) q_tmp *= synop_load_typed(readout, qk_off + k_idx, dt);
+                float q_tmp = synop_load_ct<DT>(Q, qk_off + k_idx);
+                if (mode == 5ULL) q_tmp *= synop_load_ct<DT>(readout, qk_off + k_idx);
                 qv[e] = q_tmp;
-                kv[e] = synop_load_typed(K, qk_off + k_idx, dt);
+                kv[e] = synop_load_ct<DT>(K, qk_off + k_idx);
                 float g = (mode == 1ULL) ? a_sc
-                        : (mode == 4ULL) ? synop_load_typed(alpha, a_off + (k_idx / grp), dt)
-                        : synop_load_typed(alpha, a_off + k_idx, dt);
+                        : (mode == 4ULL) ? synop_load_ct<DT>(alpha, a_off + (k_idx / grp))
+                        : synop_load_ct<DT>(alpha, a_off + k_idx);
                 s0[e] *= g; s1[e] *= g; s2[e] *= g; s3[e] *= g;
                 if (mode != 0ULL) {
                     ks0 = fmaf(kv[e], s0[e], ks0);
@@ -158,10 +166,10 @@ __global__ void synop_delta_seq_fwd_fast(
         o2 = warp_reduce_sum(o2);
         o3 = warp_reduce_sum(o3);
         if (lane == 0u) {
-            synop_store_typed(O, vo_off, o0, dt);
-            if (v1_ok) synop_store_typed(O, vo_off + 1ULL, o1, dt);
-            if (v2_ok) synop_store_typed(O, vo_off + 2ULL, o2, dt);
-            if (v3_ok) synop_store_typed(O, vo_off + 3ULL, o3, dt);
+            synop_store_ct<DT>(O, vo_off, o0);
+            if (v1_ok) synop_store_ct<DT>(O, vo_off + 1ULL, o1);
+            if (v2_ok) synop_store_ct<DT>(O, vo_off + 2ULL, o2);
+            if (v3_ok) synop_store_ct<DT>(O, vo_off + 3ULL, o3);
         }
     }
 
@@ -176,6 +184,54 @@ __global__ void synop_delta_seq_fwd_fast(
             if (v3_ok) final_state[base + 3ULL] = s3[e];
         }
     }
+}
+
+extern "C" {
+
+__global__ void synop_delta_seq_fwd_fast_f32(
+    const void* __restrict__ Q, const void* __restrict__ K, const void* __restrict__ V,
+    const void* __restrict__ alpha, const void* __restrict__ beta_erase, const void* __restrict__ beta_write,
+    const void* __restrict__ readout, const float* __restrict__ init_state,
+    void* __restrict__ O, float* __restrict__ final_state,
+    unsigned long long bh_total, unsigned long long T, unsigned long long DK, unsigned long long DV,
+    unsigned long long mode, unsigned long long group_size, unsigned long long has_init, unsigned long long _dt
+) {
+    synop_delta_seq_fwd_fast_impl<0>(Q, K, V, alpha, beta_erase, beta_write, readout, init_state, O, final_state, bh_total, T, DK, DV, mode, group_size, has_init);
+}
+
+__global__ void synop_delta_seq_fwd_fast_bf16(
+    const void* __restrict__ Q, const void* __restrict__ K, const void* __restrict__ V,
+    const void* __restrict__ alpha, const void* __restrict__ beta_erase, const void* __restrict__ beta_write,
+    const void* __restrict__ readout, const float* __restrict__ init_state,
+    void* __restrict__ O, float* __restrict__ final_state,
+    unsigned long long bh_total, unsigned long long T, unsigned long long DK, unsigned long long DV,
+    unsigned long long mode, unsigned long long group_size, unsigned long long has_init, unsigned long long _dt
+) {
+    synop_delta_seq_fwd_fast_impl<1>(Q, K, V, alpha, beta_erase, beta_write, readout, init_state, O, final_state, bh_total, T, DK, DV, mode, group_size, has_init);
+}
+
+__global__ void synop_delta_seq_fwd_fast_f16(
+    const void* __restrict__ Q, const void* __restrict__ K, const void* __restrict__ V,
+    const void* __restrict__ alpha, const void* __restrict__ beta_erase, const void* __restrict__ beta_write,
+    const void* __restrict__ readout, const float* __restrict__ init_state,
+    void* __restrict__ O, float* __restrict__ final_state,
+    unsigned long long bh_total, unsigned long long T, unsigned long long DK, unsigned long long DV,
+    unsigned long long mode, unsigned long long group_size, unsigned long long has_init, unsigned long long _dt
+) {
+    synop_delta_seq_fwd_fast_impl<2>(Q, K, V, alpha, beta_erase, beta_write, readout, init_state, O, final_state, bh_total, T, DK, DV, mode, group_size, has_init);
+}
+
+__global__ void synop_delta_seq_fwd_fast(
+    const void* __restrict__ Q, const void* __restrict__ K, const void* __restrict__ V,
+    const void* __restrict__ alpha, const void* __restrict__ beta_erase, const void* __restrict__ beta_write,
+    const void* __restrict__ readout, const float* __restrict__ init_state,
+    void* __restrict__ O, float* __restrict__ final_state,
+    unsigned long long bh_total, unsigned long long T, unsigned long long DK, unsigned long long DV,
+    unsigned long long mode, unsigned long long group_size, unsigned long long has_init, unsigned long long dt_u64
+) {
+    if (dt_u64 == 0ULL) synop_delta_seq_fwd_fast_impl<0>(Q, K, V, alpha, beta_erase, beta_write, readout, init_state, O, final_state, bh_total, T, DK, DV, mode, group_size, has_init);
+    else if (dt_u64 == 1ULL) synop_delta_seq_fwd_fast_impl<1>(Q, K, V, alpha, beta_erase, beta_write, readout, init_state, O, final_state, bh_total, T, DK, DV, mode, group_size, has_init);
+    else synop_delta_seq_fwd_fast_impl<2>(Q, K, V, alpha, beta_erase, beta_write, readout, init_state, O, final_state, bh_total, T, DK, DV, mode, group_size, has_init);
 }
 
 // 1b. General fallback for 128 < DK <= 256 (SMEM-shared 4 warps/CTA)
@@ -797,13 +853,16 @@ __global__ void synop_gdp_fwd(
 
 // B1. GLA Backward: Grid (BH, Dv), Block 32 (supports Dk <= 128)
 //     S_hist scratch: [BH, Dv, T, Dk] (F32)
+// B1. Chunked-Checkpointed GLA Backward: Grid (BH, Dv), Block 32 (supports Dk <= 128)
+// Saves 16x VRAM by checkpointing S only every 16 steps in S_ckpt[BH, Dv, ceil(T/16), Dk]
+// and recomputing each 16-step chunk in 8.7 KB shared memory!
 __global__ void synop_gla_bwd(
     const void* __restrict__ Q,
     const void* __restrict__ K,
     const void* __restrict__ V,
     const void* __restrict__ G,
     const void* __restrict__ dO,
-    float* __restrict__ S_hist,
+    float* __restrict__ S_ckpt,
     float* __restrict__ dQ,
     float* __restrict__ dK,
     void* __restrict__ dV,
@@ -820,11 +879,23 @@ __global__ void synop_gla_bwd(
     unsigned int lane = threadIdx.x;
     unsigned int dk = (unsigned int)Dk;
     unsigned int dt = (unsigned int)dt_u64;
-    unsigned long long hist_base = (bh * Dv + j) * T * Dk;
+    const unsigned long long CHUNK = 16ULL;
+    unsigned long long n_chunks = (T + CHUNK - 1ULL) / CHUNK;
+    unsigned long long ckpt_base = (bh * Dv + j) * n_chunks * Dk;
 
-    // Forward pass: record S_t[:, j]
+    __shared__ float sm_s[17 * 128];
+
+    // Forward pass: record S at chunk boundaries only (16x less HBM traffic & VRAM!)
     float s[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     for (unsigned long long t = 0ULL; t < T; ++t) {
+        if ((t & 15ULL) == 0ULL) {
+            unsigned long long c = t >> 4;
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int i = lane + (unsigned int)(e * 32);
+                if (i < dk) S_ckpt[ckpt_base + c * Dk + i] = s[e];
+            }
+        }
         unsigned long long qk_off = (bh * T + t) * Dk;
         float vv = synop_load_typed(V, (bh * T + t) * Dv + j, dt);
         #pragma unroll
@@ -834,45 +905,75 @@ __global__ void synop_gla_bwd(
                 float gv = synop_load_typed(G, qk_off + i, dt);
                 float kv = synop_load_typed(K, qk_off + i, dt);
                 s[e] = fmaf(kv, vv, s[e] * gv);
-                S_hist[hist_base + t * Dk + i] = s[e];
             }
         }
     }
 
-    // Backward pass: reverse recurrence
+    // Backward pass: chunk-by-chunk recompute in SMEM -> reverse recurrence
     float ds[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    for (long long t = (long long)T - 1; t >= 0; --t) {
-        unsigned long long tu = (unsigned long long)t;
-        unsigned long long qk_off = (bh * T + tu) * Dk;
-        unsigned long long vo_off = (bh * T + tu) * Dv + j;
-        float dov = synop_load_typed(dO, vo_off, dt);
-        float vv  = synop_load_typed(V, vo_off, dt);
-        float dv_acc = 0.0f;
-
+    for (long long c = (long long)n_chunks - 1; c >= 0; --c) {
+        unsigned long long t0 = (unsigned long long)c * CHUNK;
+        unsigned long long clen = (t0 + CHUNK <= T) ? CHUNK : (T - t0);
+        // Load chunk start state into sm_s[0]
         #pragma unroll
         for (int e = 0; e < 4; ++e) {
             unsigned int i = lane + (unsigned int)(e * 32);
             if (i < dk) {
-                float qv = synop_load_typed(Q, qk_off + i, dt);
-                float kv = synop_load_typed(K, qk_off + i, dt);
-                float gv = synop_load_typed(G, qk_off + i, dt);
-                float st = S_hist[hist_base + tu * Dk + i];
-                float s_prev = (t > 0) ? S_hist[hist_base + (tu - 1ULL) * Dk + i] : 0.0f;
-
-                float ds_cur = fmaf(qv, dov, ds[e]);
-                atomicAdd(&dQ[qk_off + i], st * dov);
-                atomicAdd(&dK[qk_off + i], ds_cur * vv);
-                atomicAdd(&dG[qk_off + i], ds_cur * s_prev);
-                dv_acc = fmaf(ds_cur, kv, dv_acc);
-                ds[e] = ds_cur * gv;
+                s[e] = S_ckpt[ckpt_base + (unsigned long long)c * Dk + i];
+                sm_s[i] = s[e];
             }
         }
-        dv_acc = warp_reduce_sum(dv_acc);
-        if (lane == 0u) synop_store_typed(dV, vo_off, dv_acc, dt);
+        // Recompute forward states for this chunk into sm_s[1..clen]
+        for (unsigned long long k_step = 0ULL; k_step < clen; ++k_step) {
+            unsigned long long tu = t0 + k_step;
+            unsigned long long qk_off = (bh * T + tu) * Dk;
+            float vv = synop_load_typed(V, (bh * T + tu) * Dv + j, dt);
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int i = lane + (unsigned int)(e * 32);
+                if (i < dk) {
+                    float gv = synop_load_typed(G, qk_off + i, dt);
+                    float kv = synop_load_typed(K, qk_off + i, dt);
+                    s[e] = fmaf(kv, vv, s[e] * gv);
+                    sm_s[(k_step + 1ULL) * 128ULL + i] = s[e];
+                }
+            }
+        }
+        // Reverse recurrence within chunk using SMEM (0 HBM state reads!)
+        for (long long k_step = (long long)clen - 1; k_step >= 0; --k_step) {
+            unsigned long long ku = (unsigned long long)k_step;
+            unsigned long long tu = t0 + ku;
+            unsigned long long qk_off = (bh * T + tu) * Dk;
+            unsigned long long vo_off = (bh * T + tu) * Dv + j;
+            float dov = synop_load_typed(dO, vo_off, dt);
+            float vv  = synop_load_typed(V, vo_off, dt);
+            float dv_acc = 0.0f;
+
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int i = lane + (unsigned int)(e * 32);
+                if (i < dk) {
+                    float qv = synop_load_typed(Q, qk_off + i, dt);
+                    float kv = synop_load_typed(K, qk_off + i, dt);
+                    float gv = synop_load_typed(G, qk_off + i, dt);
+                    float st = sm_s[(ku + 1ULL) * 128ULL + i];
+                    float s_prev = sm_s[ku * 128ULL + i];
+
+                    float ds_cur = fmaf(qv, dov, ds[e]);
+                    atomicAdd(&dQ[qk_off + i], st * dov);
+                    atomicAdd(&dK[qk_off + i], ds_cur * vv);
+                    atomicAdd(&dG[qk_off + i], ds_cur * s_prev);
+                    dv_acc = fmaf(ds_cur, kv, dv_acc);
+                    ds[e] = ds_cur * gv;
+                }
+            }
+            dv_acc = warp_reduce_sum(dv_acc);
+            if (lane == 0u) synop_store_typed(dV, vo_off, dv_acc, dt);
+        }
     }
 }
 
-// B2. Gated DeltaNet Backward: Grid (BH, Dv), Block 32 (supports Dk <= 128)
+// B2. Chunked-Checkpointed Gated DeltaNet Backward: Grid (BH, Dv), Block 32 (supports Dk <= 128)
 __global__ void synop_gated_deltanet_bwd(
     const void* __restrict__ Q,
     const void* __restrict__ K,
@@ -880,7 +981,7 @@ __global__ void synop_gated_deltanet_bwd(
     const void* __restrict__ Alpha,
     const void* __restrict__ Beta,
     const void* __restrict__ dO,
-    float* __restrict__ S_hist,
+    float* __restrict__ S_ckpt,
     float* __restrict__ dQ,
     float* __restrict__ dK,
     void* __restrict__ dV,
@@ -898,10 +999,22 @@ __global__ void synop_gated_deltanet_bwd(
     unsigned int lane = threadIdx.x;
     unsigned int dk = (unsigned int)Dk;
     unsigned int dt = (unsigned int)dt_u64;
-    unsigned long long hist_base = (bh * Dv + j) * T * Dk;
+    const unsigned long long CHUNK = 16ULL;
+    unsigned long long n_chunks = (T + CHUNK - 1ULL) / CHUNK;
+    unsigned long long ckpt_base = (bh * Dv + j) * n_chunks * Dk;
+
+    __shared__ float sm_s[17 * 128];
 
     float s[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     for (unsigned long long t = 0ULL; t < T; ++t) {
+        if ((t & 15ULL) == 0ULL) {
+            unsigned long long c = t >> 4;
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int i = lane + (unsigned int)(e * 32);
+                if (i < dk) S_ckpt[ckpt_base + c * Dk + i] = s[e];
+            }
+        }
         unsigned long long qk_off = (bh * T + t) * Dk;
         unsigned long long sc_off = bh * T + t;
         float av = synop_load_typed(Alpha, sc_off, dt);
@@ -924,63 +1037,103 @@ __global__ void synop_gated_deltanet_bwd(
             unsigned int i = lane + (unsigned int)(e * 32);
             if (i < dk) {
                 s[e] = fmaf(synop_load_typed(K, qk_off + i, dt), delta, s[e]);
-                S_hist[hist_base + t * Dk + i] = s[e];
             }
         }
     }
 
     float ds[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    for (long long t = (long long)T - 1; t >= 0; --t) {
-        unsigned long long tu = (unsigned long long)t;
-        unsigned long long qk_off = (bh * T + tu) * Dk;
-        unsigned long long sc_off = bh * T + tu;
-        unsigned long long vo_off = (bh * T + tu) * Dv + j;
-        float av = synop_load_typed(Alpha, sc_off, dt);
-        float bv = synop_load_typed(Beta, sc_off, dt);
-        float vv = synop_load_typed(V, vo_off, dt);
-        float dov = synop_load_typed(dO, vo_off, dt);
-
-        float kv[4], sp[4], stilde[4], ds_cur[4];
-        float ks = 0.0f, c_val = 0.0f;
+    for (long long c = (long long)n_chunks - 1; c >= 0; --c) {
+        unsigned long long t0 = (unsigned long long)c * CHUNK;
+        unsigned long long clen = (t0 + CHUNK <= T) ? CHUNK : (T - t0);
         #pragma unroll
         for (int e = 0; e < 4; ++e) {
             unsigned int i = lane + (unsigned int)(e * 32);
             if (i < dk) {
-                float qv = synop_load_typed(Q, qk_off + i, dt);
-                kv[e] = synop_load_typed(K, qk_off + i, dt);
-                float st = S_hist[hist_base + tu * Dk + i];
-                sp[e] = (t > 0) ? S_hist[hist_base + (tu - 1ULL) * Dk + i] : 0.0f;
-                stilde[e] = av * sp[e];
-                ks = fmaf(kv[e], stilde[e], ks);
-                ds_cur[e] = fmaf(qv, dov, ds[e]);
-                c_val = fmaf(ds_cur[e], kv[e], c_val);
-                atomicAdd(&dQ[qk_off + i], st * dov);
-            } else {
-                kv[e] = 0.0f; sp[e] = 0.0f; stilde[e] = 0.0f; ds_cur[e] = 0.0f;
+                s[e] = S_ckpt[ckpt_base + (unsigned long long)c * Dk + i];
+                sm_s[i] = s[e];
             }
         }
-        ks = warp_reduce_sum(ks); ks = __shfl_sync(0xFFFFFFFFu, ks, 0);
-        c_val = warp_reduce_sum(c_val); c_val = __shfl_sync(0xFFFFFFFFu, c_val, 0);
+        for (unsigned long long k_step = 0ULL; k_step < clen; ++k_step) {
+            unsigned long long tu = t0 + k_step;
+            unsigned long long qk_off = (bh * T + tu) * Dk;
+            unsigned long long sc_off = bh * T + tu;
+            float av = synop_load_typed(Alpha, sc_off, dt);
+            float bv = synop_load_typed(Beta, sc_off, dt);
+            float vv = synop_load_typed(V, (bh * T + tu) * Dv + j, dt);
+            float ks = 0.0f;
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int i = lane + (unsigned int)(e * 32);
+                if (i < dk) {
+                    s[e] *= av;
+                    ks = fmaf(synop_load_typed(K, qk_off + i, dt), s[e], ks);
+                }
+            }
+            ks = warp_reduce_sum(ks);
+            ks = __shfl_sync(0xFFFFFFFFu, ks, 0);
+            float delta = bv * (vv - ks);
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int i = lane + (unsigned int)(e * 32);
+                if (i < dk) {
+                    s[e] = fmaf(synop_load_typed(K, qk_off + i, dt), delta, s[e]);
+                    sm_s[(k_step + 1ULL) * 128ULL + i] = s[e];
+                }
+            }
+        }
+        for (long long k_step = (long long)clen - 1; k_step >= 0; --k_step) {
+            unsigned long long ku = (unsigned long long)k_step;
+            unsigned long long tu = t0 + ku;
+            unsigned long long qk_off = (bh * T + tu) * Dk;
+            unsigned long long sc_off = bh * T + tu;
+            unsigned long long vo_off = (bh * T + tu) * Dv + j;
+            float av = synop_load_typed(Alpha, sc_off, dt);
+            float bv = synop_load_typed(Beta, sc_off, dt);
+            float vv = synop_load_typed(V, vo_off, dt);
+            float dov = synop_load_typed(dO, vo_off, dt);
 
-        float delta = bv * (vv - ks);
-        float dp = -bv * c_val;
-        float da_acc = 0.0f;
-        #pragma unroll
-        for (int e = 0; e < 4; ++e) {
-            unsigned int i = lane + (unsigned int)(e * 32);
-            if (i < dk) {
-                float dk_val = fmaf(ds_cur[e], delta, dp * stilde[e]);
-                atomicAdd(&dK[qk_off + i], dk_val);
-                float d_stilde = fmaf(dp, kv[e], ds_cur[e]);
-                da_acc = fmaf(d_stilde, sp[e], da_acc);
-                ds[e] = av * d_stilde;
+            float kv[4], sp[4], stilde[4], ds_cur[4];
+            float ks = 0.0f, c_val = 0.0f;
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int i = lane + (unsigned int)(e * 32);
+                if (i < dk) {
+                    float qv = synop_load_typed(Q, qk_off + i, dt);
+                    kv[e] = synop_load_typed(K, qk_off + i, dt);
+                    float st = sm_s[(ku + 1ULL) * 128ULL + i];
+                    sp[e] = sm_s[ku * 128ULL + i];
+                    stilde[e] = av * sp[e];
+                    ks = fmaf(kv[e], stilde[e], ks);
+                    ds_cur[e] = fmaf(qv, dov, ds[e]);
+                    c_val = fmaf(ds_cur[e], kv[e], c_val);
+                    atomicAdd(&dQ[qk_off + i], st * dov);
+                } else {
+                    kv[e] = 0.0f; sp[e] = 0.0f; stilde[e] = 0.0f; ds_cur[e] = 0.0f;
+                }
             }
-        }
-        da_acc = warp_reduce_sum(da_acc);
-        if (lane == 0u) {
-            synop_store_typed(dV, vo_off, bv * c_val, dt);
-            atomicAdd(&dBeta[sc_off], c_val * (vv - ks));
-            atomicAdd(&dAlpha[sc_off], da_acc);
+            ks = warp_reduce_sum(ks); ks = __shfl_sync(0xFFFFFFFFu, ks, 0);
+            c_val = warp_reduce_sum(c_val); c_val = __shfl_sync(0xFFFFFFFFu, c_val, 0);
+
+            float delta = bv * (vv - ks);
+            float dp = -bv * c_val;
+            float da_acc = 0.0f;
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int i = lane + (unsigned int)(e * 32);
+                if (i < dk) {
+                    float dk_val = fmaf(ds_cur[e], delta, dp * stilde[e]);
+                    atomicAdd(&dK[qk_off + i], dk_val);
+                    float d_stilde = fmaf(dp, kv[e], ds_cur[e]);
+                    da_acc = fmaf(d_stilde, sp[e], da_acc);
+                    ds[e] = av * d_stilde;
+                }
+            }
+            da_acc = warp_reduce_sum(da_acc);
+            if (lane == 0u) {
+                synop_store_typed(dV, vo_off, bv * c_val, dt);
+                atomicAdd(&dBeta[sc_off], c_val * (vv - ks));
+                atomicAdd(&dAlpha[sc_off], da_acc);
+            }
         }
     }
 }

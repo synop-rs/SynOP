@@ -1,0 +1,40 @@
+{
+  "timestamp": "2026-12-24T12:54:05.150116+00:00",
+  "slug": "nvidia_h100_80gb_hbm3_sm90_2gpu",
+  "n_gpus": 2,
+  "gpu_name": "NVIDIA H100 80GB HBM3",
+  "sm": 90,
+  "vram_gb": 79.19,
+  "profile": {
+    "family": "CudaHopperSm90",
+    "preferred_fa": "fa3_hopper_wgmma_tma",
+    "supports_bf16": true,
+    "supports_cp_async": true,
+    "supports_tma": true,
+    "supports_wgmma": true,
+    "tmem_bytes_per_sm": 0
+  },
+  "torch_version": "2.11.0+cu128",
+  "checks": [
+    {
+      "name": "SDPA F32 & F16 (SM75..SM120)",
+      "status": "PASS",
+      "detail": "F32 0.0564ms vs PT 0.0709ms (1.26x, err=1.08e-03) | F16 0.0356ms vs PT 0.0286ms (0.80x, err=4.88e-04)"
+    },
+    {
+      "name": "BF16 SDPA & GEMM (SM80+)",
+      "status": "PASS",
+      "detail": "BF16 SDPA 0.0360ms vs PT 0.0285ms (0.79x, err=3.91e-03) | GEMM 2Kx4Kx4K 0.094ms (734.9 TFLOPS)"
+    },
+    {
+      "name": "FP8 e4m3fn Cast & Roundtrip",
+      "status": "PASS",
+      "detail": "cast F32->FP8(e4m3fn)->F32 ok (0.0259ms, native_fp8=True)"
+    },
+    {
+      "name": "Driver-Level CudaGraph Capture/Replay",
+      "status": "PASS",
+      "detail": "Eager 0.1258ms -> CudaGraph 0.0562ms (2.24x, err=0.00e+00)"
+    }
+  ]
+}

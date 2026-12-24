@@ -18,6 +18,8 @@ use crate::pal::{
 // ============================================================================
 
 const CUFFT_SUCCESS: c_int = 0;
+const CUFFT_R2C: c_int = 0x2a;
+const CUFFT_C2R: c_int = 0x2c;
 const CUFFT_C2C: c_int = 0x29;
 const CUFFT_FORWARD: c_int = -1;
 const CUFFT_INVERSE: c_int = 1;
@@ -26,6 +28,8 @@ type CufftPlan1dFn = unsafe extern "C" fn(*mut c_int, c_int, c_int, c_int) -> c_
 type CufftDestroyFn = unsafe extern "C" fn(c_int) -> c_int;
 type CufftSetStreamFn = unsafe extern "C" fn(c_int, usize) -> c_int;
 type CufftExecC2CFn = unsafe extern "C" fn(c_int, *mut c_void, *mut c_void, c_int) -> c_int;
+type CufftExecR2CFn = unsafe extern "C" fn(c_int, *mut c_void, *mut c_void) -> c_int;
+type CufftExecC2RFn = unsafe extern "C" fn(c_int, *mut c_void, *mut c_void) -> c_int;
 type CufftGetVersionFn = unsafe extern "C" fn(*mut c_int) -> c_int;
 
 pub struct CufftApiVTable {
@@ -34,6 +38,8 @@ pub struct CufftApiVTable {
     destroy: CufftDestroyFn,
     set_stream: CufftSetStreamFn,
     exec_c2c: CufftExecC2CFn,
+    exec_r2c: Option<CufftExecR2CFn>,
+    exec_c2r: Option<CufftExecC2RFn>,
     _lib: Arc<DynamicLib>,
 }
 
@@ -92,6 +98,8 @@ impl CufftApiVTable {
                 destroy: r.resolve_fn(c"cufftDestroy").map_err(CudaError::DriverNotFound)?,
                 set_stream: r.resolve_fn(c"cufftSetStream").map_err(CudaError::DriverNotFound)?,
                 exec_c2c: r.resolve_fn(c"cufftExecC2C").map_err(CudaError::DriverNotFound)?,
+                exec_r2c: r.resolve_optional_fn(c"cufftExecR2C"),
+                exec_c2r: r.resolve_optional_fn(c"cufftExecC2R"),
                 _lib: lib,
             })))
         }
@@ -223,6 +231,152 @@ impl CudaFftService {
                         dir,
                     ),
                     "cufftExecC2C",
+                )
+                .map_err(|e| e.into_hal(self.device))
+        }
+    }
+
+    /// Executes batched 1D Real-to-Complex (`F32 -> C64[nx/2+1]`) FFT directly via `cufftExecR2C` (zero scratch).
+    pub fn exec_r2c_1d(
+        &self,
+        stream: &dyn ExecutionStream,
+        nx: usize,
+        batch: usize,
+        input: &dyn DeviceBuffer,
+        output: &dyn DeviceBuffer,
+    ) -> HalResult<()> {
+        let Some(exec_r2c) = self.cufft_vtable.exec_r2c else {
+            return Err(HalError::InvalidArgument {
+                op: "CudaFftService::exec_r2c_1d",
+                reason: "cufftExecR2C symbol unavailable in libcufft",
+            });
+        };
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let cu_stream = stream
+            .downcast_ref::<CudaStream>()
+            .ok_or(HalError::InvalidArgument {
+                op: "CudaFftService::exec_r2c_1d",
+                reason: "stream is not a CudaStream",
+            })?;
+        let key = (nx, batch, CUFFT_R2C);
+        let mut cache = self.plan_cache.lock().expect("cufft plan_cache poisoned");
+        let plan = if let Some(entry) = cache
+            .iter()
+            .position(|(k, _)| *k == key)
+            .and_then(|pos| cache.remove(pos))
+        {
+            cache.push_front(entry);
+            self.cache_hits.fetch_add(1, Ordering::Relaxed);
+            entry.1
+        } else {
+            let mut new_plan: c_int = 0;
+            unsafe {
+                self.cufft_vtable
+                    .check_result(
+                        (self.cufft_vtable.plan_1d)(
+                            &mut new_plan,
+                            nx as c_int,
+                            CUFFT_R2C,
+                            batch as c_int,
+                        ),
+                        "cufftPlan1d(R2C)",
+                    )
+                    .map_err(|e| e.into_hal(self.device))?;
+            }
+            if cache.len() >= Self::MAX_CACHED_PLANS {
+                if let Some((_, evicted)) = cache.pop_back() {
+                    let _ = unsafe { (self.cufft_vtable.destroy)(evicted) };
+                }
+            }
+            cache.push_front((key, new_plan));
+            new_plan
+        };
+        unsafe {
+            self.cufft_vtable
+                .check_result(
+                    (self.cufft_vtable.set_stream)(plan, cu_stream.raw_stream()),
+                    "cufftSetStream",
+                )
+                .map_err(|e| e.into_hal(self.device))?;
+            self.cufft_vtable
+                .check_result(
+                    exec_r2c(plan, input.raw_ptr() as *mut c_void, output.raw_ptr() as *mut c_void),
+                    "cufftExecR2C",
+                )
+                .map_err(|e| e.into_hal(self.device))
+        }
+    }
+
+    /// Executes batched 1D Complex-to-Real (`C64[nx/2+1] -> F32[nx]`, unnormalized) FFT via `cufftExecC2R`.
+    pub fn exec_c2r_1d(
+        &self,
+        stream: &dyn ExecutionStream,
+        nx: usize,
+        batch: usize,
+        input: &dyn DeviceBuffer,
+        output: &dyn DeviceBuffer,
+    ) -> HalResult<()> {
+        let Some(exec_c2r) = self.cufft_vtable.exec_c2r else {
+            return Err(HalError::InvalidArgument {
+                op: "CudaFftService::exec_c2r_1d",
+                reason: "cufftExecC2R symbol unavailable in libcufft",
+            });
+        };
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let cu_stream = stream
+            .downcast_ref::<CudaStream>()
+            .ok_or(HalError::InvalidArgument {
+                op: "CudaFftService::exec_c2r_1d",
+                reason: "stream is not a CudaStream",
+            })?;
+        let key = (nx, batch, CUFFT_C2R);
+        let mut cache = self.plan_cache.lock().expect("cufft plan_cache poisoned");
+        let plan = if let Some(entry) = cache
+            .iter()
+            .position(|(k, _)| *k == key)
+            .and_then(|pos| cache.remove(pos))
+        {
+            cache.push_front(entry);
+            self.cache_hits.fetch_add(1, Ordering::Relaxed);
+            entry.1
+        } else {
+            let mut new_plan: c_int = 0;
+            unsafe {
+                self.cufft_vtable
+                    .check_result(
+                        (self.cufft_vtable.plan_1d)(
+                            &mut new_plan,
+                            nx as c_int,
+                            CUFFT_C2R,
+                            batch as c_int,
+                        ),
+                        "cufftPlan1d(C2R)",
+                    )
+                    .map_err(|e| e.into_hal(self.device))?;
+            }
+            if cache.len() >= Self::MAX_CACHED_PLANS {
+                if let Some((_, evicted)) = cache.pop_back() {
+                    let _ = unsafe { (self.cufft_vtable.destroy)(evicted) };
+                }
+            }
+            cache.push_front((key, new_plan));
+            new_plan
+        };
+        unsafe {
+            self.cufft_vtable
+                .check_result(
+                    (self.cufft_vtable.set_stream)(plan, cu_stream.raw_stream()),
+                    "cufftSetStream",
+                )
+                .map_err(|e| e.into_hal(self.device))?;
+            self.cufft_vtable
+                .check_result(
+                    exec_c2r(plan, input.raw_ptr() as *mut c_void, output.raw_ptr() as *mut c_void),
+                    "cufftExecC2R",
                 )
                 .map_err(|e| e.into_hal(self.device))
         }

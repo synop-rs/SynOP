@@ -90,7 +90,12 @@ pub fn cuda_delta_seq_fwd(
         dt_code,
     ];
     let (entry, block_y) = if dk <= 128 {
-        ("synop_delta_seq_fwd_fast", 1u32)
+        let e = match dt_code {
+            0 => "synop_delta_seq_fwd_fast_f32",
+            1 => "synop_delta_seq_fwd_fast_bf16",
+            _ => "synop_delta_seq_fwd_fast_f16",
+        };
+        (e, 1u32)
     } else {
         ("synop_delta_seq_fwd", 4u32)
     };
@@ -391,7 +396,8 @@ pub fn cuda_gla_bwd(
     let bh = b * h;
     let dt = q.dtype();
     let dt_code = seq_dtype_code(dt)?;
-    let s_hist = DenseTensor::allocate(ctx, &[bh as i64, dv as i64, t as i64, dk as i64], ScalarDType::F32)?;
+    let n_chunks = t.div_ceil(16).max(1);
+    let s_hist = DenseTensor::allocate(ctx, &[bh as i64, dv as i64, n_chunks as i64, dk as i64], ScalarDType::F32)?;
     let dq = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64, dk as i64], ScalarDType::F32)?;
     let dk_t = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64, dk as i64], ScalarDType::F32)?;
     let dv_t = DenseTensor::allocate(ctx, &[b as i64, h as i64, t as i64, dv as i64], dt)?;
@@ -430,7 +436,8 @@ pub fn cuda_gated_deltanet_bwd(
     let bh = b * h;
     let dt = q.dtype();
     let dt_code = seq_dtype_code(dt)?;
-    let s_hist = DenseTensor::allocate(ctx, &[bh as i64, dv as i64, t as i64, dk as i64], ScalarDType::F32)?;
+    let n_chunks = t.div_ceil(16).max(1);
+    let s_hist = DenseTensor::allocate(ctx, &[bh as i64, dv as i64, n_chunks as i64, dk as i64], ScalarDType::F32)?;
     let dq = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64, dk as i64], ScalarDType::F32)?;
     let dk_t = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64, dk as i64], ScalarDType::F32)?;
     let dv_t = DenseTensor::allocate(ctx, &[b as i64, h as i64, t as i64, dv as i64], dt)?;

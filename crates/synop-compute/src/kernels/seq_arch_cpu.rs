@@ -59,61 +59,82 @@ pub fn cpu_delta_seq_fwd(
         _ => dk,
     };
 
-    for bh in 0..(b * h) {
-        let s_base = bh * dk * dv;
-        for step in 0..t {
-            let qk_off = (bh * t + step) * dk;
-            let vo_off = (bh * t + step) * dv;
-            let a_off = (bh * t + step) * a_stride;
-            let sc_off = bh * t + step;
+    let s_stride = dk * dv;
+    let o_stride = t * dv;
+    let bh_total = b * h;
+    let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(bh_total.max(1)).min(16);
+    let bh_chunk = bh_total.div_ceil(n_threads).max(1);
+    let (q_ref, k_ref, v_ref, a_ref, be_ref, bw_ref, r_ref) = (&q_f, &k_f, &v_f, &a_f, &be_f, &bw_f, &r_f);
+    std::thread::scope(|s| {
+        for (tid, (st_chunk, out_chunk)) in state
+            .chunks_mut(bh_chunk * s_stride)
+            .zip(out.chunks_mut(bh_chunk * o_stride))
+            .enumerate()
+        {
+            let bh0 = tid * bh_chunk;
+            s.spawn(move || {
+                let bh_cnt = st_chunk.len() / s_stride;
+                for local in 0..bh_cnt {
+                    let bh = bh0 + local;
+                    let st_bh = &mut st_chunk[local * s_stride..(local + 1) * s_stride];
+                    let out_bh = &mut out_chunk[local * o_stride..(local + 1) * o_stride];
+                    for step in 0..t {
+                        let qk_off = (bh * t + step) * dk;
+                        let vo_off = (bh * t + step) * dv;
+                        let out_step = step * dv;
+                        let a_off = (bh * t + step) * a_stride;
+                        let sc_off = bh * t + step;
 
-            let a_sc = if mode == DeltaSeqMode::GatedDeltaNet { a_f[a_off] } else { 1.0 };
-            let beta_e = if mode != DeltaSeqMode::Gla { be_f[sc_off] } else { 0.0 };
-            let beta_w = if mode == DeltaSeqMode::Muir { bw_f[sc_off] } else { beta_e };
+                        let a_sc = if mode == DeltaSeqMode::GatedDeltaNet { a_ref[a_off] } else { 1.0 };
+                        let beta_e = if mode != DeltaSeqMode::Gla { be_ref[sc_off] } else { 0.0 };
+                        let beta_w = if mode == DeltaSeqMode::Muir { bw_ref[sc_off] } else { beta_e };
 
-            for j in 0..dv {
-                let v_val = v_f[vo_off + j];
-                let mut ks_dot = 0.0f32;
-                for i in 0..dk {
-                    let g = match mode {
-                        DeltaSeqMode::GatedDeltaNet => a_sc,
-                        DeltaSeqMode::SolarDelta => a_f[a_off + i / grp],
-                        _ => a_f[a_off + i],
-                    };
-                    let sv = state[s_base + i * dv + j] * g;
-                    state[s_base + i * dv + j] = sv;
-                    if mode != DeltaSeqMode::Gla {
-                        ks_dot += k_f[qk_off + i] * sv;
+                        for j in 0..dv {
+                            let v_val = v_ref[vo_off + j];
+                            let mut ks_dot = 0.0f32;
+                            for i in 0..dk {
+                                let g = match mode {
+                                    DeltaSeqMode::GatedDeltaNet => a_sc,
+                                    DeltaSeqMode::SolarDelta => a_ref[a_off + i / grp],
+                                    _ => a_ref[a_off + i],
+                                };
+                                let sv = st_bh[i * dv + j] * g;
+                                st_bh[i * dv + j] = sv;
+                                if mode != DeltaSeqMode::Gla {
+                                    ks_dot += k_ref[qk_off + i] * sv;
+                                }
+                            }
+                            let mut o_acc = 0.0f32;
+                            if mode == DeltaSeqMode::Gla {
+                                for i in 0..dk {
+                                    let sv = st_bh[i * dv + j] + k_ref[qk_off + i] * v_val;
+                                    st_bh[i * dv + j] = sv;
+                                    o_acc += q_ref[qk_off + i] * sv;
+                                }
+                            } else {
+                                let delta = if mode == DeltaSeqMode::Muir {
+                                    beta_w * v_val - beta_e * ks_dot
+                                } else {
+                                    beta_e * (v_val - ks_dot)
+                                };
+                                for i in 0..dk {
+                                    let sv = st_bh[i * dv + j] + k_ref[qk_off + i] * delta;
+                                    st_bh[i * dv + j] = sv;
+                                    let qv = if mode == DeltaSeqMode::Muir {
+                                        q_ref[qk_off + i] * r_ref[qk_off + i]
+                                    } else {
+                                        q_ref[qk_off + i]
+                                    };
+                                    o_acc += qv * sv;
+                                }
+                            }
+                            out_bh[out_step + j] = o_acc;
+                        }
                     }
                 }
-                let mut o_acc = 0.0f32;
-                if mode == DeltaSeqMode::Gla {
-                    for i in 0..dk {
-                        let sv = state[s_base + i * dv + j] + k_f[qk_off + i] * v_val;
-                        state[s_base + i * dv + j] = sv;
-                        o_acc += q_f[qk_off + i] * sv;
-                    }
-                } else {
-                    let delta = if mode == DeltaSeqMode::Muir {
-                        beta_w * v_val - beta_e * ks_dot
-                    } else {
-                        beta_e * (v_val - ks_dot)
-                    };
-                    for i in 0..dk {
-                        let sv = state[s_base + i * dv + j] + k_f[qk_off + i] * delta;
-                        state[s_base + i * dv + j] = sv;
-                        let qv = if mode == DeltaSeqMode::Muir {
-                            q_f[qk_off + i] * r_f[qk_off + i]
-                        } else {
-                            q_f[qk_off + i]
-                        };
-                        o_acc += qv * sv;
-                    }
-                }
-                out[vo_off + j] = o_acc;
-            }
+            });
         }
-    }
+    });
 
     let out_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, dv as i64], &out)?;
     let out_typed = if q.dtype() == synop_dtype::ScalarDType::F32 {

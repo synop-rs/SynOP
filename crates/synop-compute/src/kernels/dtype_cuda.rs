@@ -532,6 +532,43 @@ pub fn cuda_nvfp4_tensorcore_gemm_raw(
             "cuda_nvfp4_tensorcore_gemm_raw packed data or scale buffer too small for M,N,K",
         ));
     }
+    // Hopper (SM90) / Ada (SM89) / Ampere (SM80) lack hardware FP4 Tensor Cores:
+    // dequantize FP4 blocks directly on GPU -> BF16 and execute cuBLASLt BF16 Tensor Core GEMM!
+    let sm_arch = ctx.device().capabilities().arch_profile().sm_arch;
+    if sm_arch < 100 {
+        let is_ue8m0 = u64::from(matches!(scale_mode, synop_hal::CublasLtScaleMode::Vec32Ue8m0));
+        let kern = compile_dt_fn(ctx, "synop_dequant_fp4_to_bf16")?;
+        let a_bf16 = DenseTensor::allocate(ctx, &[m as i64, k as i64], ScalarDType::BF16)?;
+        let b_bf16 = DenseTensor::allocate(ctx, &[n as i64, k as i64], ScalarDType::BF16)?;
+        let a_pairs = m * (k / 2);
+        let b_pairs = n * (k / 2);
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(a_pairs.div_ceil(256) as u32, 256),
+                &[a_fp4_packed.buffer(), a_scales_block.buffer(), a_bf16.buffer()],
+                &[m as u64, k as u64, block as u64, is_ue8m0],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(b_pairs.div_ceil(256) as u32, 256),
+                &[b_fp4_packed_t.buffer(), b_scales_block.buffer(), b_bf16.buffer()],
+                &[n as u64, k as u64, block as u64, is_ue8m0],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+        let out_bf16 = crate::ops::matmul_ex(ctx, &a_bf16, &b_bf16, false, true)?;
+        return if out_dtype == ScalarDType::BF16 {
+            Ok(out_bf16)
+        } else {
+            out_bf16.cast(ctx, out_dtype)
+        };
+    }
     let blas = ctx
         .cuda_blas()
         .ok_or(ComputeError::InvalidArgument("cuBLASLt unavailable on CUDA context"))?;

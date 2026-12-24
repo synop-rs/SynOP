@@ -155,6 +155,10 @@ pub fn cuda_rfft_1d(
         return Ok(());
     }
     let fft = require_cufft(ctx)?;
+    // Fast zero-scratch native R2C cuFFT path (1 kernel launch, 0 intermediate VRAM)
+    if fft.exec_r2c_1d(ctx.stream().as_ref(), n, batch, src.buffer(), dst.buffer()).is_ok() {
+        return Ok(());
+    }
     let total = batch * n;
     let freq_n = n / 2 + 1;
     let c_in = DenseTensor::allocate(ctx, &[(total * 2) as i64], ScalarDType::F32)?;
