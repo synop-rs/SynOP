@@ -6,7 +6,6 @@
 //! - `TripletMarginLoss`.
 
 mod conv_bwd_gemm;
-mod conv_implicit_gemm;
 mod cuda_src;
 mod launchers_conv_spectral;
 mod launchers_ssm_geom;

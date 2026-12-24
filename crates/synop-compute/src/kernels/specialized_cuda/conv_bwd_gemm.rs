@@ -35,13 +35,15 @@ __global__ void synop_ncs_to_cns_f32(
     dst[idx] = src[(n * C + c) * S + s];
 }
 
-// Permute [C, N * S] -> [N, C, S]
+// Permute [C, N * S] -> [N, C, S] with optional per-channel bias
 __global__ void synop_cns_to_ncs_f32(
     const float* __restrict__ src,
+    const float* __restrict__ bias,
     float* __restrict__ dst,
     unsigned long long n_u64,
     unsigned long long c_u64,
-    unsigned long long s_u64
+    unsigned long long s_u64,
+    unsigned long long has_bias_u64
 ) {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     unsigned int N = (unsigned int)n_u64;
@@ -54,7 +56,62 @@ __global__ void synop_cns_to_ncs_f32(
     unsigned int tmp = idx / S;
     unsigned int c = tmp % C;
     unsigned int n = tmp / C;
-    dst[idx] = src[c * NS + n * S + s];
+    float v = src[c * NS + n * S + s];
+    if (has_bias_u64) v += bias[c];
+    dst[idx] = v;
+}
+
+// 2D gather col2im for ConvTranspose2d forward (ZERO atomicAdd) with optional per-channel bias
+__global__ void synop_col2im_2d_convt_fwd_f32(
+    const float* __restrict__ col,
+    const float* __restrict__ bias,
+    float* __restrict__ out,
+    unsigned long long N_u, unsigned long long Cout_u,
+    unsigned long long Hi_u, unsigned long long Wi_u,
+    unsigned long long Kh_u, unsigned long long Kw_u,
+    unsigned long long Ho_u, unsigned long long Wo_u,
+    unsigned long long Sh_u, unsigned long long Sw_u,
+    unsigned long long Ph_u, unsigned long long Pw_u,
+    unsigned long long has_bias_u
+) {
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned int N = (unsigned int)N_u, Cout = (unsigned int)Cout_u;
+    unsigned int Hi = (unsigned int)Hi_u, Wi = (unsigned int)Wi_u;
+    unsigned int Kh = (unsigned int)Kh_u, Kw = (unsigned int)Kw_u;
+    unsigned int Ho = (unsigned int)Ho_u, Wo = (unsigned int)Wo_u;
+    int Sh = (int)Sh_u, Sw = (int)Sw_u, Ph = (int)Ph_u, Pw = (int)Pw_u;
+
+    unsigned int total = N * Cout * Ho * Wo;
+    if (idx >= total) return;
+    unsigned int ow = idx % Wo; unsigned int t = idx / Wo;
+    unsigned int oh = t % Ho; t /= Ho;
+    unsigned int oc = t % Cout;
+    unsigned int n = t / Cout;
+
+    unsigned int S_in = Hi * Wi;
+    unsigned int NS = N * S_in;
+    unsigned int n_off = n * S_in;
+    unsigned int oc_base = oc * Kh * Kw;
+    int oh_p = (int)oh + Ph;
+    int ow_p = (int)ow + Pw;
+
+    float acc = has_bias_u ? bias[oc] : 0.0f;
+    for (unsigned int kh = 0; kh < Kh; ++kh) {
+        int nh = oh_p - (int)kh;
+        if (nh < 0 || (nh % Sh) != 0) continue;
+        unsigned int ih = (unsigned int)(nh / Sh);
+        if (ih >= Hi) continue;
+        unsigned int k_h = oc_base + kh * Kw;
+        unsigned int s_h = n_off + ih * Wi;
+        for (unsigned int kw = 0; kw < Kw; ++kw) {
+            int nw = ow_p - (int)kw;
+            if (nw < 0 || (nw % Sw) != 0) continue;
+            unsigned int iw = (unsigned int)(nw / Sw);
+            if (iw >= Wi) continue;
+            acc += col[(k_h + kw) * NS + (s_h + iw)];
+        }
+    }
+    out[idx] = acc;
 }
 
 // 3D im2col: x[N, Cin, D, H, W] -> col[Cin * Kd * Kh * Kw, N * Od * Oh * Ow]
@@ -225,6 +282,122 @@ fn compile_bwd_fn(ctx: &ComputeContext, name: &'static str) -> ComputeResult<std
     ctx.get_or_compile_source(name, name, KernelSpec::FMT_CUDA_NVRTC_SRC, CONV_BWD_GEMM_CUDA_SRC.as_bytes())
 }
 
+/// Clean cuBLASLt GEMM-backed `Conv3d` forward (replaces 1,850-line hand-rolled PTX).
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_conv3d_fwd_fast(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w: &DenseTensor,
+    bias: Option<&DenseTensor>,
+    stride: [usize; 3],
+    padding: [usize; 3],
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let wd = w.dims();
+    let od = out.dims();
+    let (n, c_in, d, h, w_in) = (xd[0], xd[1], xd[2], xd[3], xd[4]);
+    let (c_out, kd, kh, kw) = (wd[0], wd[2], wd[3], wd[4]);
+    let (od_sz, oh_sz, ow_sz) = (od[2], od[3], od[4]);
+    let k_col = c_in * kd * kh * kw;
+    let s_out = od_sz * oh_sz * ow_sz;
+    let ns = n * s_out;
+
+    let col = DenseTensor::allocate(ctx, &[k_col as i64, ns as i64], ScalarDType::F32)?;
+    let k_im2col = compile_bwd_fn(ctx, "synop_im2col_3d_f32")?;
+    let im2col_scalars = [
+        n as u64, c_in as u64, d as u64, h as u64, w_in as u64,
+        kd as u64, kh as u64, kw as u64,
+        od_sz as u64, oh_sz as u64, ow_sz as u64,
+        stride[0] as u64, stride[1] as u64, stride[2] as u64,
+        padding[0] as u64, padding[1] as u64, padding[2] as u64,
+    ];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_im2col.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d((k_col * ns).div_ceil(256) as u32, 256),
+            &[x.buffer(), col.buffer()],
+            &im2col_scalars,
+        ),
+        &ctx.exec_ctx(),
+    )?;
+
+    let w_mat = w.reshape(&[c_out as i64, k_col as i64])?;
+    let y_cns = matmul_ex(ctx, &w_mat, &col, false, false)?;
+
+    let k_unperm = compile_bwd_fn(ctx, "synop_cns_to_ncs_f32")?;
+    let bias_buf = bias.map_or(out.buffer(), |b| b.buffer());
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_unperm.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d(out.numel().div_ceil(256) as u32, 256),
+            &[y_cns.buffer(), bias_buf, out.buffer()],
+            &[n as u64, c_out as u64, s_out as u64, u64::from(bias.is_some())],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(())
+}
+
+/// Clean cuBLASLt GEMM-backed `ConvTranspose2d` forward (replaces hand-rolled PTX).
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_conv_transpose2d_fwd_fast(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w: &DenseTensor,
+    bias: Option<&DenseTensor>,
+    stride: [usize; 2],
+    padding: [usize; 2],
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let xd = x.dims();
+    let wd = w.dims();
+    let od = out.dims();
+    let (n, c_in, hi, wi) = (xd[0], xd[1], xd[2], xd[3]);
+    let (c_out, kh, kw) = (wd[1], wd[2], wd[3]);
+    let (ho, wo) = (od[2], od[3]);
+    let k_col = c_out * kh * kw;
+    let s_in = hi * wi;
+    let ns = n * s_in;
+
+    let x_cns = DenseTensor::allocate(ctx, &[c_in as i64, ns as i64], ScalarDType::F32)?;
+    let k_perm = compile_bwd_fn(ctx, "synop_ncs_to_cns_f32")?;
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_perm.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d((c_in * ns).div_ceil(256) as u32, 256),
+            &[x.buffer(), x_cns.buffer()],
+            &[n as u64, c_in as u64, s_in as u64],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+
+    let w_mat = w.reshape(&[c_in as i64, k_col as i64])?;
+    let col = matmul_ex(ctx, &w_mat, &x_cns, true, false)?;
+
+    let k_col2im = compile_bwd_fn(ctx, "synop_col2im_2d_convt_fwd_f32")?;
+    let bias_buf = bias.map_or(out.buffer(), |b| b.buffer());
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_col2im.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d(out.numel().div_ceil(256) as u32, 256),
+            &[col.buffer(), bias_buf, out.buffer()],
+            &[
+                n as u64, c_out as u64, hi as u64, wi as u64,
+                kh as u64, kw as u64, ho as u64, wo as u64,
+                stride[0] as u64, stride[1] as u64, padding[0] as u64, padding[1] as u64,
+                u64::from(bias.is_some()),
+            ],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(())
+}
+
 /// High-speed cuBLAS GEMM-backed `Conv3d` backward (`dx`, `dw`, optional `dbias`).
 #[allow(clippy::too_many_arguments)]
 pub fn cuda_conv3d_bwd_fast(
@@ -362,8 +535,8 @@ pub fn cuda_conv_transpose2d_bwd_fast(
         k_unperm.as_ref(),
         &KernelArgs::new(
             LaunchGrid::new_1d(dx.numel().div_ceil(256) as u32, 256),
-            &[dx_cns.buffer(), dx.buffer()],
-            &[n as u64, c_in as u64, s_in as u64],
+            &[dx_cns.buffer(), dx.buffer(), dx.buffer()],
+            &[n as u64, c_in as u64, s_in as u64, 0u64],
         ),
         &ctx.exec_ctx(),
     )?;

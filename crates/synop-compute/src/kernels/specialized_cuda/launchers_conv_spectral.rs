@@ -6,8 +6,10 @@ use crate::kernels::cuda::cuda_zero_f32;
 use crate::kernels::universal_cuda::cuda_bias_bwd_f32;
 use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
 
-use super::conv_bwd_gemm::{cuda_conv3d_bwd_fast, cuda_conv_transpose2d_bwd_fast};
-use super::conv_implicit_gemm::{cuda_conv3d_fwd_fast, cuda_conv_transpose2d_fwd_fast};
+use super::conv_bwd_gemm::{
+    cuda_conv3d_bwd_fast, cuda_conv3d_fwd_fast, cuda_conv_transpose2d_bwd_fast,
+    cuda_conv_transpose2d_fwd_fast,
+};
 use super::cuda_src::compile_s_fn;
 
 #[allow(clippy::too_many_arguments)]
