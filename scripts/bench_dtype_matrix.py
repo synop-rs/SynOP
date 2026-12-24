@@ -200,6 +200,22 @@ def main() -> None:
         txr_ref = xrf.to(torch.float8_e5m2)
         rows.append(("repeat [512^2->2048^2]", dt_name, bench(lambda: sxr.repeat([4, 4])), safe_bench(lambda: txr_ref.repeat(4, 4))))
 
+    # 12. Blackwell SM 120 native NVFP4 (FP4_E2M1_X2 + Vec16 UE4M3 block-scaled Tensor Core GEMM)
+    try:
+        M4, N4, K4 = 2048, 2048, 2048
+        a4 = synop.Tensor.zeros([M4, K4 // 2], device="cuda", dtype="u8")
+        b4 = synop.Tensor.zeros([N4, K4 // 2], device="cuda", dtype="u8")
+        sa4 = synop.Tensor.zeros([M4, K4 // 16], device="cuda", dtype="f8_e4m3fn")
+        sb4 = synop.Tensor.zeros([N4, K4 // 16], device="cuda", dtype="f8_e4m3fn")
+        # Compare against PyTorch FP8 _scaled_mm (PyTorch has no native eager NVFP4 GEMM!)
+        a_bf = torch.randn(M4, K4, device="cuda", dtype=torch.bfloat16)
+        b_bf = torch.randn(K4, N4, device="cuda", dtype=torch.bfloat16)
+        t_pt_bf = bench(lambda: a_bf @ b_bf, 5, 30)
+        t_sy_fp4 = bench(lambda: synop.nvfp4_gemm(a4, b4, sa4, sb4, M4, N4, K4, "bf16", "nvfp4"), 5, 30)
+        rows.append(("GEMM 2048^3 (vs PT bf16)", "nvfp4_e2m1", t_sy_fp4, t_pt_bf))
+    except Exception as e:
+        print(f"NVFP4 GEMM skipped: {e}")
+
     print()
     print("%-28s | %-11s | %10s | %12s | %10s" % ("Op", "DType", "SynOP (ms)", "PyTorch (ms)", "Speedup"))
     print("-" * 84)

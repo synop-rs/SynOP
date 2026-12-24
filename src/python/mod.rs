@@ -1941,6 +1941,47 @@ fn pad(x: &PyTensor, pad: Vec<usize>, value: f32) -> PyResult<PyTensor> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (a_fp4, b_fp4_t, a_scales, b_scales, m, n, k, out_dtype="bf16", mode="nvfp4"))]
+#[allow(clippy::too_many_arguments)]
+fn nvfp4_gemm(
+    a_fp4: &PyTensor,
+    b_fp4_t: &PyTensor,
+    a_scales: &PyTensor,
+    b_scales: &PyTensor,
+    m: usize,
+    n: usize,
+    k: usize,
+    out_dtype: &str,
+    mode: &str,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&a_fp4.inner)?;
+    let out_dt = parse_scalar_dtype(out_dtype)?;
+    let scale_mode = match mode.trim().to_ascii_lowercase().as_str() {
+        "nvfp4" | "vec16" | "ue4m3" => synop_hal::CublasLtScaleMode::Vec16Ue4m3,
+        "mxfp4" | "vec32" | "ue8m0" => synop_hal::CublasLtScaleMode::Vec32Ue8m0,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "nvfp4_gemm unsupported mode '{other}' (expected 'nvfp4' or 'mxfp4')"
+            )));
+        }
+    };
+    let out = synop_compute::kernels::dtype_cuda::cuda_nvfp4_tensorcore_gemm_raw(
+        &ctx,
+        &a_fp4.inner,
+        &b_fp4_t.inner,
+        &a_scales.inner,
+        &b_scales.inner,
+        m,
+        n,
+        k,
+        out_dt,
+        scale_mode,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("nvfp4_gemm: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -2025,6 +2066,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(flip, m)?)?;
     m.add_function(wrap_pyfunction!(roll, m)?)?;
     m.add_function(wrap_pyfunction!(pad, m)?)?;
+    m.add_function(wrap_pyfunction!(nvfp4_gemm, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;
