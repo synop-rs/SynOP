@@ -268,6 +268,24 @@ pub(super) fn py_matmul_fp4(
 }
 
 #[pyfunction]
+pub(super) fn py_qkv_split_transpose(
+    qkv: &PyTensor,
+    b: usize,
+    s: usize,
+    h: usize,
+    d: usize,
+) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&qkv.inner)?;
+    let (q, k, v) = synop_compute::ops::qkv_split_transpose(&ctx, &qkv.inner, b, s, h, d)
+        .map_err(compute_err)?;
+    Ok((
+        PyTensor { inner: q },
+        PyTensor { inner: k },
+        PyTensor { inner: v },
+    ))
+}
+
+#[pyfunction]
 pub(super) fn py_softmax(x: &PyTensor) -> PyResult<PyTensor> {
     let ctx = ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {

@@ -745,6 +745,144 @@ pub fn cuda_conv2d_bwd_f32(
         return Ok(());
     }
 
+    // Winograd F(2x2, 3x3) Backward (2.25x fewer FLOPs for both dX & dW, L2-resident!)
+    if select_conv2d_algorithm(
+        ctx, groups, kh, kw, stride, dilation, c_in, c_out, h_out, w_out,
+    ) == Conv2dAlgorithm::WinogradF2x3
+        && padding[0] <= 2
+        && padding[1] <= 2
+    {
+        let blas = ctx
+            .blas_epilogue_service()
+            .expect("WinogradF2x3 backward requires BlasEpilogueService");
+        let allow_tf32 = ctx.exec_ctx().allow_tf32();
+
+        // 1. dX = WinogradF2x3(dY, flip180_transpose(W), padding = 2 - pad)
+        let w_flip = DenseTensor::allocate(
+            ctx,
+            &[c_in as i64, c_out as i64, 3, 3],
+            synop_dtype::ScalarDType::F32,
+        )?;
+        let k_flip = compile_u_fn(ctx, "synop_u_flip180_transpose_3x3_f32")?;
+        let bufs_flip: [&dyn DeviceBuffer; 2] = [w.buffer(), w_flip.buffer()];
+        let sc_flip = [c_out as u64, c_in as u64];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_flip.as_ref(),
+            &KernelArgs::new(LaunchGrid::new_1d((c_out * c_in).div_ceil(256) as u32, 256), &bufs_flip, &sc_flip),
+            &ctx.exec_ctx(),
+        )?;
+        cuda_conv2d_fwd_f32(
+            ctx,
+            dy,
+            &w_flip,
+            None,
+            [1, 1],
+            [2 - padding[0], 2 - padding[1]],
+            [1, 1],
+            1,
+            dx,
+        )?;
+
+        // 2. dW = G^T (sum_chunks dM @ V^T) G via L2-resident 16-batch BLAS GEMM!
+        let n_ty = h_out.div_ceil(2);
+        let n_tx = w_out.div_ceil(2);
+        let tiles_per_img = n_ty * n_tx;
+        let per_img_bytes = (16 * (c_in + c_out) * tiles_per_img * 4).max(1);
+        let max_chunk = (24 * 1024 * 1024 / per_img_bytes).clamp(1, n_batch);
+        let max_p = max_chunk * tiles_per_img;
+
+        let du_buf = DenseTensor::allocate(
+            ctx,
+            &[16, c_out as i64, c_in as i64],
+            synop_dtype::ScalarDType::F32,
+        )?;
+        let v_buf = DenseTensor::allocate(
+            ctx,
+            &[16, c_in as i64, max_p as i64],
+            synop_dtype::ScalarDType::F32,
+        )?;
+        let dm_buf = DenseTensor::allocate(
+            ctx,
+            &[16, c_out as i64, max_p as i64],
+            synop_dtype::ScalarDType::F32,
+        )?;
+        let k_in = compile_u_fn(ctx, "synop_u_winograd_input_4x4_f32")?;
+        let k_dy = compile_u_fn(ctx, "synop_u_winograd_dy_2x2_f32")?;
+        let k_dw = compile_u_fn(ctx, "synop_u_winograd_dw_3x3_f32")?;
+
+        let x_batch_bytes = c_in * h_in * w_in * 4;
+        let dy_batch_bytes = c_out * hw_out * 4;
+        let du_stride = c_out * c_in;
+
+        let mut ni = 0usize;
+        while ni < n_batch {
+            let chunk = (n_batch - ni).min(max_chunk);
+            let p_chunk = chunk * tiles_per_img;
+            let x_view = synop_hal::SubBufferView::from_buffer(x.buffer(), ni * x_batch_bytes, chunk * x_batch_bytes)?;
+            let dy_view = synop_hal::SubBufferView::from_buffer(dy.buffer(), ni * dy_batch_bytes, chunk * dy_batch_bytes)?;
+            let v_view = synop_hal::SubBufferView::from_buffer(v_buf.buffer(), 0, 16 * c_in * p_chunk * 4)?;
+            let dm_view = synop_hal::SubBufferView::from_buffer(dm_buf.buffer(), 0, 16 * c_out * p_chunk * 4)?;
+
+            let sc_in = [chunk as u64, c_in as u64, h_in as u64, w_in as u64, padding[0] as u64, padding[1] as u64, n_ty as u64, n_tx as u64];
+            let bufs_in: [&dyn DeviceBuffer; 2] = [&x_view, &v_view];
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k_in.as_ref(),
+                &KernelArgs::new(LaunchGrid::new_1d((c_in * p_chunk).div_ceil(256) as u32, 256), &bufs_in, &sc_in),
+                &ctx.exec_ctx(),
+            )?;
+
+            let sc_dy = [chunk as u64, c_out as u64, h_out as u64, w_out as u64, n_ty as u64, n_tx as u64];
+            let bufs_dy: [&dyn DeviceBuffer; 2] = [&dy_view, &dm_view];
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k_dy.as_ref(),
+                &KernelArgs::new(LaunchGrid::new_1d((c_out * p_chunk).div_ceil(256) as u32, 256), &bufs_dy, &sc_dy),
+                &ctx.exec_ctx(),
+            )?;
+
+            // Single-launch 16-batch GEMM: dU[alpha] += dM[alpha] @ V[alpha]^T
+            let beta = if ni == 0 { 0.0 } else { 1.0 };
+            blas.gemm_strided_batched(
+                ctx.stream().as_ref(),
+                16,
+                c_out,
+                c_in,
+                p_chunk,
+                synop_dtype::ScalarDType::F32,
+                synop_dtype::ScalarDType::F32,
+                synop_dtype::ScalarDType::F32,
+                false,
+                true,
+                allow_tf32,
+                1.0,
+                &dm_view,
+                c_out * p_chunk,
+                &v_view,
+                c_in * p_chunk,
+                beta,
+                du_buf.buffer(),
+                du_stride,
+            )?;
+
+            ni += chunk;
+        }
+
+        let bufs_dw: [&dyn DeviceBuffer; 2] = [du_buf.buffer(), dw.buffer()];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_dw.as_ref(),
+            &KernelArgs::new(LaunchGrid::new_1d((c_out * c_in).div_ceil(256) as u32, 256), &bufs_dw, &sc_flip),
+            &ctx.exec_ctx(),
+        )?;
+
+        if let Some(db) = dbias {
+            cuda_bias_bwd_f32(ctx, dy, c_out, hw_out, db)?;
+        }
+        return Ok(());
+    }
+
     if groups == 1 && hw_out >= 16 {
         if let Some(blas) = ctx.blas_epilogue_service() {
             let k_rows = c_in * kh * kw;

@@ -1263,5 +1263,118 @@ __global__ void synop_u_winograd_output_2x2_f32(
     }
 }
 
+// Winograd F(2x2, 3x3) Backward Helper 1: Flip 3x3 filter 180° and transpose (C_out, C_in) -> (C_in, C_out) for dX
+__global__ void synop_u_flip180_transpose_3x3_f32(
+    const float* __restrict__ w,
+    float* __restrict__ w_flip,
+    unsigned long long c_out,
+    unsigned long long c_in
+) {
+    unsigned long long total = c_out * c_in;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+    unsigned long long ci = idx % c_in;
+    unsigned long long co = idx / c_in;
+    const float* src = w + idx * 9ULL;
+    float* dst = w_flip + (ci * c_out + co) * 9ULL;
+    #pragma unroll
+    for (int k = 0; k < 9; ++k) {
+        dst[k] = src[8 - k];
+    }
+}
+
+// Winograd F(2x2, 3x3) Backward Helper 2: Transform dY 2x2 tiles -> dM = A * dY * A^T -> dM[16, C_out, P_chunk]
+__global__ void synop_u_winograd_dy_2x2_f32(
+    const float* __restrict__ dy_chunk,
+    float* __restrict__ dm_chunk,
+    unsigned long long chunk,
+    unsigned long long c_out,
+    unsigned long long h_out,
+    unsigned long long w_out,
+    unsigned long long n_ty,
+    unsigned long long n_tx
+) {
+    unsigned long long tiles_per_img = n_ty * n_tx;
+    unsigned long long p_chunk = chunk * tiles_per_img;
+    unsigned long long total = c_out * p_chunk;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    unsigned long long tx = idx % n_tx;
+    unsigned long long tmp = idx / n_tx;
+    unsigned long long ty = tmp % n_ty;
+    tmp /= n_ty;
+    unsigned long long n_local = tmp % chunk;
+    unsigned long long co = tmp / chunk;
+
+    unsigned long long p = (n_local * n_ty + ty) * n_tx + tx;
+    unsigned long long oh0 = ty * 2ULL;
+    unsigned long long ow0 = tx * 2ULL;
+    const float* dy_plane = dy_chunk + (n_local * c_out + co) * (h_out * w_out);
+
+    float y00 = (oh0 < h_out && ow0 < w_out) ? dy_plane[oh0 * w_out + ow0] : 0.0f;
+    float y01 = (oh0 < h_out && ow0 + 1ULL < w_out) ? dy_plane[oh0 * w_out + ow0 + 1ULL] : 0.0f;
+    float y10 = (oh0 + 1ULL < h_out && ow0 < w_out) ? dy_plane[(oh0 + 1ULL) * w_out + ow0] : 0.0f;
+    float y11 = (oh0 + 1ULL < h_out && ow0 + 1ULL < w_out) ? dy_plane[(oh0 + 1ULL) * w_out + ow0 + 1ULL] : 0.0f;
+
+    // t = A * dY (4x2)
+    float t[4][2];
+    t[0][0] = y00;        t[0][1] = y01;
+    t[1][0] = y00 + y10;  t[1][1] = y01 + y11;
+    t[2][0] = y00 - y10;  t[2][1] = y01 - y11;
+    t[3][0] = -y10;       t[3][1] = -y11;
+
+    // dm = t * A^T (4x4), stored as dM[alpha * total + co * p_chunk + p]
+    unsigned long long base = co * p_chunk + p;
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        dm_chunk[(unsigned long long)(i * 4 + 0) * total + base] = t[i][0];
+        dm_chunk[(unsigned long long)(i * 4 + 1) * total + base] = t[i][0] + t[i][1];
+        dm_chunk[(unsigned long long)(i * 4 + 2) * total + base] = t[i][0] - t[i][1];
+        dm_chunk[(unsigned long long)(i * 4 + 3) * total + base] = -t[i][1];
+    }
+}
+
+// Winograd F(2x2, 3x3) Backward Helper 3: Inverse Filter Transform dW = G^T * dU * G -> dW[C_out, C_in, 3, 3]
+__global__ void synop_u_winograd_dw_3x3_f32(
+    const float* __restrict__ du,
+    float* __restrict__ dw,
+    unsigned long long c_out,
+    unsigned long long c_in
+) {
+    unsigned long long total = c_out * c_in;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    float m[4][4];
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            m[i][j] = du[(unsigned long long)(i * 4 + j) * total + idx];
+        }
+    }
+
+    // t = G^T * dU (3x4)
+    float t[3][4];
+    #pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        float s12 = 0.5f * (m[1][j] + m[2][j]);
+        t[0][j] = m[0][j] + s12;
+        t[1][j] = 0.5f * (m[1][j] - m[2][j]);
+        t[2][j] = s12 + m[3][j];
+    }
+
+    // dg = t * G (3x3)
+    float* out_g = dw + idx * 9ULL;
+    #pragma unroll
+    for (int i = 0; i < 3; ++i) {
+        float s12 = 0.5f * (t[i][1] + t[i][2]);
+        out_g[i * 3 + 0] = t[i][0] + s12;
+        out_g[i * 3 + 1] = 0.5f * (t[i][1] - t[i][2]);
+        out_g[i * 3 + 2] = s12 + t[i][3];
+    }
+}
+
 } // extern "C"
 "#;

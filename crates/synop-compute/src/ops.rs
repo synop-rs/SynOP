@@ -224,6 +224,45 @@ pub fn matmul(
     }
 }
 
+/// Fused 1-launch QKV split + head transpose: `qkv[B*S, 3*H*D]` -> `(Q, K, V)` each `[B, H, S, D]`.
+pub fn qkv_split_transpose(
+    ctx: &ComputeContext,
+    qkv: &DenseTensor,
+    b: usize,
+    s: usize,
+    h: usize,
+    d: usize,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let expected = b * s * 3 * h * d;
+    if qkv.numel() != expected {
+        return Err(ComputeError::InvalidArgument(
+            "qkv_split_transpose numel mismatch with B*S*3*H*D",
+        ));
+    }
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCuda => cuda::cuda_qkv_split_transpose(ctx, qkv, b, s, h, d),
+        _ => {
+            let r = qkv.reshape(&[b as i64, s as i64, 3, h as i64, d as i64])?;
+            let q = crate::permute_nd(
+                ctx,
+                &crate::slice_dim(ctx, &r, 2, 0, 1)?.reshape(&[b as i64, s as i64, h as i64, d as i64])?,
+                &[0, 2, 1, 3],
+            )?;
+            let k = crate::permute_nd(
+                ctx,
+                &crate::slice_dim(ctx, &r, 2, 1, 2)?.reshape(&[b as i64, s as i64, h as i64, d as i64])?,
+                &[0, 2, 1, 3],
+            )?;
+            let v = crate::permute_nd(
+                ctx,
+                &crate::slice_dim(ctx, &r, 2, 2, 3)?.reshape(&[b as i64, s as i64, h as i64, d as i64])?,
+                &[0, 2, 1, 3],
+            )?;
+            Ok((q, k, v))
+        }
+    }
+}
+
 /// Zero-copy GQA Causal Flash SDPA validated against `core::sdpa` (`0x0203`).
 pub fn sdpa(
     ctx: &ComputeContext,

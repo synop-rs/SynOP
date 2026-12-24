@@ -1006,6 +1006,106 @@ __global__ void synop_sdpa_bwd_ds_f32(
     dP[idx] = scale * P[idx] * (dP[idx] - D_vec[d_row_offset + row]);
 }
 
+// 3g. Native BF16 RMSNorm (exact FP32 variance in registers, BF16 I/O -> 0 cast overhead, 2x less HBM!)
+__device__ __forceinline__ float synop_bf16_to_f32(unsigned short bits) {
+    return __uint_as_float(((unsigned int)bits) << 16);
+}
+
+__global__ void synop_rmsnorm_bf16(
+    const unsigned short* __restrict__ x,
+    const unsigned short* __restrict__ w,
+    unsigned short* __restrict__ out,
+    float* __restrict__ rstd_out,
+    unsigned long long rows,
+    unsigned long long hidden,
+    unsigned long long eps_bits,
+    unsigned long long has_rstd
+) {
+    unsigned long long row = (unsigned long long)blockIdx.x;
+    if (row >= rows) return;
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;
+    int lane = tid & 31;
+    __shared__ float smem[8];
+
+    const unsigned short* xr = x + row * hidden;
+    unsigned short* yr = out + row * hidden;
+    float local_ss = 0.0f;
+    for (unsigned long long j = (unsigned long long)tid; j < hidden; j += 256ULL) {
+        float v = synop_bf16_to_f32(xr[j]);
+        local_ss += v * v;
+    }
+    local_ss = warp_reduce_sum(local_ss);
+    if (lane == 0) smem[warp_id] = local_ss;
+    __syncthreads();
+    if (warp_id == 0) {
+        float s = (lane < 8) ? smem[lane] : 0.0f;
+        s = warp_reduce_sum(s);
+        if (lane == 0) smem[0] = s;
+    }
+    __syncthreads();
+    float eps = __uint_as_float((unsigned int)eps_bits);
+    float inv_rms = rsqrtf(smem[0] / (float)hidden + eps);
+    if (has_rstd && tid == 0) rstd_out[row] = inv_rms;
+    for (unsigned long long j = (unsigned long long)tid; j < hidden; j += 256ULL) {
+        float v = synop_bf16_to_f32(xr[j]) * inv_rms * synop_bf16_to_f32(w[j]);
+        yr[j] = synop_f32_to_bf16_rn(v);
+    }
+}
+
+// 3h. Fused 1-Launch QKV Split + Head Transpose: [B, S, 3, H, D] -> Q, K, V each [B, H, S, D]
+__global__ void synop_qkv_split_transpose_u16(
+    const unsigned short* __restrict__ qkv,
+    unsigned short* __restrict__ q_out,
+    unsigned short* __restrict__ k_out,
+    unsigned short* __restrict__ v_out,
+    unsigned long long b,
+    unsigned long long s,
+    unsigned long long h,
+    unsigned long long d
+) {
+    unsigned long long e = h * d;
+    unsigned long long total = b * h * s * d;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+    unsigned long long di = idx % d;
+    unsigned long long tmp = idx / d;
+    unsigned long long si = tmp % s;
+    tmp /= s;
+    unsigned long long hi = tmp % h;
+    unsigned long long bi = tmp / h;
+    unsigned long long base = ((bi * s + si) * 3ULL) * e + hi * d + di;
+    q_out[idx] = qkv[base];
+    k_out[idx] = qkv[base + e];
+    v_out[idx] = qkv[base + 2ULL * e];
+}
+
+__global__ void synop_qkv_split_transpose_f32(
+    const float* __restrict__ qkv,
+    float* __restrict__ q_out,
+    float* __restrict__ k_out,
+    float* __restrict__ v_out,
+    unsigned long long b,
+    unsigned long long s,
+    unsigned long long h,
+    unsigned long long d
+) {
+    unsigned long long e = h * d;
+    unsigned long long total = b * h * s * d;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+    unsigned long long di = idx % d;
+    unsigned long long tmp = idx / d;
+    unsigned long long si = tmp % s;
+    tmp /= s;
+    unsigned long long hi = tmp % h;
+    unsigned long long bi = tmp / h;
+    unsigned long long base = ((bi * s + si) * 3ULL) * e + hi * d + di;
+    q_out[idx] = qkv[base];
+    k_out[idx] = qkv[base + e];
+    v_out[idx] = qkv[base + 2ULL * e];
+}
+
 // 3b. Shared-Memory Tiled FlashAttention-2 Forward (BQ=8 warps = 256 threads, BK=32 KV tile, D<=128).
 //     8 warps share each 32xD K/V tile in SMEM (8x HBM traffic reduction) and rescale online softmax
 //     only ONCE per 32-key tile instead of every key!

@@ -481,12 +481,9 @@ class MultiheadAttention(Module):
         h, d = self.num_heads, self.head_dim
 
         if key is None and value is None:
-            # Fast fused 1-GEMM self-attention QKV projection -> [B, S, 3, H, D]
+            # Fast fused 1-GEMM QKV projection + single-launch split-transpose -> (Q, K, V) [B, H, S, D]!
             qkv = self.qkv_proj(query.reshape([b * s_q, e]))
-            qkv = qkv.reshape([b, s_q, 3, h, d])
-            q = qkv.slice(2, 0, 1).reshape([b, s_q, h, d]).transpose(1, 2)
-            k = qkv.slice(2, 1, 2).reshape([b, s_q, h, d]).transpose(1, 2)
-            v = qkv.slice(2, 2, 3).reshape([b, s_q, h, d]).transpose(1, 2)
+            q, k, v = _syn_compute.qkv_split_transpose(qkv, b, s_q, h, d)
         else:
             k_in = query if key is None else key
             v_in = query if value is None else value
@@ -535,10 +532,10 @@ class TransformerEncoderLayer(Module):
 
     def _norm(self, x: Tensor, gamma: Tensor) -> Tensor:
         x_dt = str(x.dtype)
-        if x_dt not in ("f32", "float32"):
-            g32 = gamma if str(gamma.dtype) in ("f32", "float32") else gamma.cast("f32")
-            return _compute.rmsnorm(x.cast("f32"), g32, 1e-5).cast(x_dt)
-        return _compute.rmsnorm(x, gamma, 1e-5)
+        g = gamma if str(gamma.dtype) == x_dt else gamma.cast(x_dt)
+        if x_dt in ("f32", "float32", "bf16", "bfloat16"):
+            return _compute.rmsnorm(x, g, 1e-5)
+        return _compute.rmsnorm(x.cast("f32"), gamma.cast("f32"), 1e-5).cast(x_dt)
 
     def forward(self, src: Tensor, is_causal: Optional[bool] = None) -> Tensor:
         b, s, d = src.shape

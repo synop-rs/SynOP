@@ -29,7 +29,12 @@ pub fn cuda_rmsnorm_f32(
 ) -> ComputeResult<()> {
     let hidden = x.dims()[x.rank() - 1];
     let rows = x.numel() / hidden;
-    let kern = compile_cuda_fn(ctx, "synop_rmsnorm_f32")?;
+    let entry = if x.dtype() == ScalarDType::BF16 && weight.dtype() == ScalarDType::BF16 {
+        "synop_rmsnorm_bf16"
+    } else {
+        "synop_rmsnorm_f32"
+    };
+    let kern = compile_cuda_fn(ctx, entry)?;
     let (rstd_buf, has_rstd): (&dyn DeviceBuffer, u64) = match rstd_out {
         Some(rt) => (rt.buffer(), 1),
         None => (out.buffer(), 0),
@@ -45,6 +50,39 @@ pub fn cuda_rmsnorm_f32(
     ctx.device()
         .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
     Ok(())
+}
+
+/// Fused 1-launch QKV split + head transpose: `qkv[B*S, 3*H*D]` -> `(Q, K, V)` each `[B, H, S, D]`.
+pub fn cuda_qkv_split_transpose(
+    ctx: &ComputeContext,
+    qkv: &DenseTensor,
+    b: usize,
+    s: usize,
+    h: usize,
+    d: usize,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let dt = qkv.dtype();
+    let entry = match dt.byte_size() {
+        2 => "synop_qkv_split_transpose_u16",
+        4 => "synop_qkv_split_transpose_f32",
+        _ => {
+            return Err(ComputeError::InvalidArgument(
+                "cuda_qkv_split_transpose supports 2-byte (BF16/F16) or 4-byte (F32) tensors",
+            ));
+        }
+    };
+    let shape = [b as i64, h as i64, s as i64, d as i64];
+    let q = DenseTensor::allocate(ctx, &shape, dt)?;
+    let k = DenseTensor::allocate(ctx, &shape, dt)?;
+    let v = DenseTensor::allocate(ctx, &shape, dt)?;
+    let kern = compile_cuda_fn(ctx, entry)?;
+    let total = b * h * s * d;
+    let bufs: [&dyn DeviceBuffer; 4] = [qkv.buffer(), q.buffer(), k.buffer(), v.buffer()];
+    let scalars = [b as u64, s as u64, h as u64, d as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(total.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok((q, k, v))
 }
 
 pub fn cuda_rope_f32(
