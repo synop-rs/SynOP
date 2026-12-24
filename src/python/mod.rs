@@ -2749,6 +2749,188 @@ fn gnn_scatter_add(src: &PyTensor, index: &PyTensor, dim_size: usize) -> PyResul
 }
 
 #[pyfunction]
+#[pyo3(signature = (input, rois, output_h, output_w, spatial_scale=1.0, sampling_ratio=0))]
+fn roi_align_2d(
+    input: &PyTensor,
+    rois: &PyTensor,
+    output_h: usize,
+    output_w: usize,
+    spatial_scale: f32,
+    sampling_ratio: usize,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&input.inner)?;
+    let out = synop_compute::ops::roi_align_2d(&ctx, &input.inner, &rois.inner, output_h, output_w, spatial_scale, sampling_ratio)
+        .map_err(|e| PyRuntimeError::new_err(format!("roi_align_2d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (boxes, scores, iou_threshold=0.5))]
+fn nms_2d(boxes: &PyTensor, scores: &PyTensor, iou_threshold: f32) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&boxes.inner)?;
+    let out = synop_compute::ops::nms_2d(&ctx, &boxes.inner, &scores.inner, iou_threshold)
+        .map_err(|e| PyRuntimeError::new_err(format!("nms_2d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn sam_memory_attention(q_curr: &PyTensor, k_mem: &PyTensor, v_mem: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q_curr.inner)?;
+    let out = synop_compute::ops::sam_memory_attention(&ctx, &q_curr.inner, &k_mem.inner, &v_mem.inner)
+        .map_err(|e| PyRuntimeError::new_err(format!("sam_memory_attention: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn sam_two_way_attention(queries: &PyTensor, keys: &PyTensor, vals: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&queries.inner)?;
+    let (qo, ko) = synop_compute::ops::sam_two_way_attention(&ctx, &queries.inner, &keys.inner, &vals.inner)
+        .map_err(|e| PyRuntimeError::new_err(format!("sam_two_way_attention: {e:?}")))?;
+    Ok((PyTensor { inner: qo }, PyTensor { inner: ko }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, eps=1e-8))]
+fn dino_koleo_loss(x: &PyTensor, eps: f32) -> PyResult<f32> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    synop_compute::ops::dino_koleo_loss(&ctx, &x.inner, eps)
+        .map_err(|e| PyRuntimeError::new_err(format!("dino_koleo_loss: {e:?}")))
+}
+
+#[pyfunction]
+#[pyo3(signature = (logits, temp=0.05, iters=3))]
+fn dino_sinkhorn_knopp(logits: &PyTensor, temp: f32, iters: usize) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&logits.inner)?;
+    let out = synop_compute::ops::dino_sinkhorn_knopp(&ctx, &logits.inner, temp, iters)
+        .map_err(|e| PyRuntimeError::new_err(format!("dino_sinkhorn_knopp: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, weight, bias=None, stride=(1,1,1), spatial_pad=(0,0)))]
+fn causal_conv3d(
+    x: &PyTensor,
+    weight: &PyTensor,
+    bias: Option<&PyTensor>,
+    stride: (usize, usize, usize),
+    spatial_pad: (usize, usize),
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::ops::causal_conv3d(
+        &ctx,
+        &x.inner,
+        &weight.inner,
+        bias.map(|b| &b.inner),
+        [stride.0, stride.1, stride.2],
+        [spatial_pad.0, spatial_pad.1],
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("causal_conv3d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn patchify_3d(x: &PyTensor, pt: usize, ph: usize, pw: usize) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::ops::patchify_3d(&ctx, &x.inner, pt, ph, pw)
+        .map_err(|e| PyRuntimeError::new_err(format!("patchify_3d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn unpatchify_3d(
+    tokens: &PyTensor,
+    t: usize,
+    h: usize,
+    w: usize,
+    pt: usize,
+    ph: usize,
+    pw: usize,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&tokens.inner)?;
+    let out = synop_compute::ops::unpatchify_3d(&ctx, &tokens.inner, t, h, w, pt, ph, pw)
+        .map_err(|e| PyRuntimeError::new_err(format!("unpatchify_3d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, wt=3, wh=3, ww=3, scale=None))]
+fn video_sta_3d(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    wt: usize,
+    wh: usize,
+    ww: usize,
+    scale: Option<f32>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let s = scale.unwrap_or_else(|| 1.0f32 / (q.inner.dims()[5].max(1) as f32).sqrt());
+    let out = synop_compute::ops::video_sta_3d(&ctx, &q.inner, &k.inner, &v.inner, wt, wh, ww, s)
+        .map_err(|e| PyRuntimeError::new_err(format!("video_sta_3d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn conformer_conv_module(
+    x: &PyTensor,
+    pw1_w: &PyTensor,
+    dw_w: &PyTensor,
+    pw2_w: &PyTensor,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::ops::conformer_conv_module(&ctx, &x.inner, &pw1_w.inner, &dw_w.inner, &pw2_w.inner)
+        .map_err(|e| PyRuntimeError::new_err(format!("conformer_conv_module: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (log_probs, targets, input_lengths, target_lengths, blank=0))]
+fn ctc_loss_gpu(
+    log_probs: &PyTensor,
+    targets: &PyTensor,
+    input_lengths: &PyTensor,
+    target_lengths: &PyTensor,
+    blank: usize,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&log_probs.inner)?;
+    let out = synop_compute::ops::ctc_loss_gpu(&ctx, &log_probs.inner, &targets.inner, &input_lengths.inner, &target_lengths.inner, blank)
+        .map_err(|e| PyRuntimeError::new_err(format!("ctc_loss_gpu: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn fps_3d(points: &PyTensor, n_samples: usize) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&points.inner)?;
+    let out = synop_compute::ops::fps_3d(&ctx, &points.inner, n_samples)
+        .map_err(|e| PyRuntimeError::new_err(format!("fps_3d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn ball_query_3d(query: &PyTensor, support: &PyTensor, radius: f32, max_neighbors: usize) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&query.inner)?;
+    let out = synop_compute::ops::ball_query_3d(&ctx, &query.inner, &support.inner, radius, max_neighbors)
+        .map_err(|e| PyRuntimeError::new_err(format!("ball_query_3d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn gnn_segment_softmax(src: &PyTensor, index: &PyTensor, num_segments: usize) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&src.inner)?;
+    let out = synop_compute::ops::gnn_segment_softmax(&ctx, &src.inner, &index.inner, num_segments)
+        .map_err(|e| PyRuntimeError::new_err(format!("gnn_segment_softmax: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn fno2d_spectral_conv(x: &PyTensor, w_re: &PyTensor, w_im: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::ops::fno2d_spectral_conv(&ctx, &x.inner, &w_re.inner, &w_im.inner)
+        .map_err(|e| PyRuntimeError::new_err(format!("fno2d_spectral_conv: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -2869,8 +3051,22 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rvq_quantize, m)?)?;
     m.add_function(wrap_pyfunction!(fsq_quantize, m)?)?;
     m.add_function(wrap_pyfunction!(knn_3d, m)?)?;
-    m.add_function(wrap_pyfunction!(scatter_add, m)?)?;
-    m.add_function(wrap_pyfunction!(gnn_scatter_add, m)?)?;
+    m.add_function(wrap_pyfunction!(roi_align_2d, m)?)?;
+    m.add_function(wrap_pyfunction!(nms_2d, m)?)?;
+    m.add_function(wrap_pyfunction!(sam_memory_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(sam_two_way_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(dino_koleo_loss, m)?)?;
+    m.add_function(wrap_pyfunction!(dino_sinkhorn_knopp, m)?)?;
+    m.add_function(wrap_pyfunction!(causal_conv3d, m)?)?;
+    m.add_function(wrap_pyfunction!(patchify_3d, m)?)?;
+    m.add_function(wrap_pyfunction!(unpatchify_3d, m)?)?;
+    m.add_function(wrap_pyfunction!(video_sta_3d, m)?)?;
+    m.add_function(wrap_pyfunction!(conformer_conv_module, m)?)?;
+    m.add_function(wrap_pyfunction!(ctc_loss_gpu, m)?)?;
+    m.add_function(wrap_pyfunction!(fps_3d, m)?)?;
+    m.add_function(wrap_pyfunction!(ball_query_3d, m)?)?;
+    m.add_function(wrap_pyfunction!(gnn_segment_softmax, m)?)?;
+    m.add_function(wrap_pyfunction!(fno2d_spectral_conv, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;
