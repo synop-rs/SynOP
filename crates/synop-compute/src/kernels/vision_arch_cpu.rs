@@ -278,3 +278,175 @@ pub fn cpu_dino_sinkhorn_knopp(ctx: &ComputeContext, logits: &DenseTensor, temp:
     }
     DenseTensor::from_f32_slice(ctx, &[n as i64, k as i64], &q)
 }
+
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_adaln_zero_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    shift: &DenseTensor,
+    scale: &DenseTensor,
+    gate: Option<&DenseTensor>,
+    eps: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    let xd = x.dims();
+    let d = xd[x.rank() - 1];
+    let n = x.numel() / d;
+    let go = grad_out.to_f32_vec(ctx)?;
+    let xf = x.to_f32_vec(ctx)?;
+    let shf = shift.to_f32_vec(ctx)?;
+    let scf = scale.to_f32_vec(ctx)?;
+    let gf = match gate { Some(g) => Some(g.to_f32_vec(ctx)?), None => None };
+    let bcast = shift.numel() == d;
+    let c_len = if bcast { d } else { n * d };
+    let mut dx = vec![0.0f32; n * d];
+    let mut dsh = vec![0.0f32; c_len];
+    let mut dsc = vec![0.0f32; c_len];
+    let mut dg = if gate.is_some() { Some(vec![0.0f32; c_len]) } else { None };
+
+    for row in 0..n {
+        let base = row * d;
+        let cbase = if bcast { 0 } else { base };
+        let mean = xf[base..base + d].iter().sum::<f32>() / (d as f32);
+        let var = xf[base..base + d].iter().map(|&v| (v - mean) * (v - mean)).sum::<f32>() / (d as f32);
+        let inv = 1.0 / (var + eps).sqrt();
+        let (mut m_dxn, mut m_dxn_xn) = (0.0f32, 0.0f32);
+        for i in 0..d {
+            let xn = (xf[base + i] - mean) * inv;
+            let y = xn * (1.0 + scf[cbase + i]) + shf[cbase + i];
+            let dy = if let Some(ref gfv) = gf {
+                if let Some(ref mut dgv) = dg { dgv[cbase + i] += go[base + i] * y; }
+                go[base + i] * gfv[cbase + i]
+            } else {
+                go[base + i]
+            };
+            dsh[cbase + i] += dy;
+            dsc[cbase + i] += dy * xn;
+            let dxn = dy * (1.0 + scf[cbase + i]);
+            m_dxn += dxn;
+            m_dxn_xn += dxn * xn;
+        }
+        m_dxn /= d as f32;
+        m_dxn_xn /= d as f32;
+        for i in 0..d {
+            let xn = (xf[base + i] - mean) * inv;
+            let dy = if let Some(ref gfv) = gf { go[base + i] * gfv[cbase + i] } else { go[base + i] };
+            let dxn = dy * (1.0 + scf[cbase + i]);
+            dx[base + i] = (dxn - m_dxn - xn * m_dxn_xn) * inv;
+        }
+    }
+    let out_dims: Vec<i64> = (0..x.rank()).map(|i| xd[i] as i64).collect();
+    let cond_dims: Vec<i64> = (0..shift.rank()).map(|i| shift.dims()[i] as i64).collect();
+    let to_dt = |t: DenseTensor, dt: ScalarDType| if dt == ScalarDType::F32 { Ok(t) } else { t.cast(ctx, dt) };
+    let dx_t = to_dt(DenseTensor::from_f32_slice(ctx, &out_dims, &dx)?, x.dtype())?;
+    let dsh_t = to_dt(DenseTensor::from_f32_slice(ctx, &cond_dims, &dsh)?, shift.dtype())?;
+    let dsc_t = to_dt(DenseTensor::from_f32_slice(ctx, &cond_dims, &dsc)?, scale.dtype())?;
+    let dg_t = match (dg, gate) {
+        (Some(v), Some(g)) => Some(to_dt(DenseTensor::from_f32_slice(ctx, &cond_dims, &v)?, g.dtype())?),
+        _ => None,
+    };
+    Ok((dx_t, dsh_t, dsc_t, dg_t))
+}
+
+pub fn cpu_mrope_3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    pos_t: &DenseTensor,
+    pos_h: &DenseTensor,
+    pos_w: &DenseTensor,
+    theta_base: f32,
+) -> ComputeResult<DenseTensor> {
+    let xd = grad_out.dims();
+    let (b, h, s, d) = (xd[0], xd[1], xd[2], xd[3]);
+    let half_d = d / 2;
+    let (pt, ph) = (half_d / 3, half_d / 3);
+    let gf = grad_out.to_f32_vec(ctx)?;
+    let t_f = pos_t.to_f32_vec(ctx)?;
+    let h_f = pos_h.to_f32_vec(ctx)?;
+    let w_f = pos_w.to_f32_vec(ctx)?;
+    let mut dx = vec![0.0f32; gf.len()];
+    for bi in 0..b {
+        for hi in 0..h {
+            for si in 0..s {
+                let bh = bi * h + hi;
+                for p in 0..half_d {
+                    let (pos, lp, sp) = if p < pt {
+                        (t_f[bi * s + si], p, pt)
+                    } else if p < pt + ph {
+                        (h_f[bi * s + si], p - pt, ph)
+                    } else {
+                        (w_f[bi * s + si], p - (pt + ph), half_d - (pt + ph))
+                    };
+                    let freq = theta_base.powf(-(lp as f32) / (sp.max(1) as f32));
+                    let (sa, ca) = (pos * freq).sin_cos();
+                    let off = (bh * s + si) * d + 2 * p;
+                    let (g0, g1) = (gf[off], gf[off + 1]);
+                    dx[off] = g0 * ca + g1 * sa;
+                    dx[off + 1] = -g0 * sa + g1 * ca;
+                }
+            }
+        }
+    }
+    let t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, s as i64, d as i64], &dx)?;
+    if grad_out.dtype() == ScalarDType::F32 { Ok(t) } else { t.cast(ctx, grad_out.dtype()) }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_roi_align_2d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    rois: &DenseTensor,
+    n: usize,
+    c: usize,
+    h: usize,
+    w: usize,
+    spatial_scale: f32,
+    sampling_ratio: usize,
+) -> ComputeResult<DenseTensor> {
+    let gd = grad_out.dims();
+    let (m, oh, ow) = (gd[0], gd[2], gd[3]);
+    let gf = grad_out.to_f32_vec(ctx)?;
+    let rf = rois.to_f32_vec(ctx)?;
+    let mut dx = vec![0.0f32; n * c * h * w];
+    for mi in 0..m {
+        let bi = rf[mi * 5] as usize;
+        let x1 = rf[mi * 5 + 1] * spatial_scale - 0.5;
+        let y1 = rf[mi * 5 + 2] * spatial_scale - 0.5;
+        let x2 = rf[mi * 5 + 3] * spatial_scale - 0.5;
+        let y2 = rf[mi * 5 + 4] * spatial_scale - 0.5;
+        let bin_w = (x2 - x1).max(0.0) / (ow as f32);
+        let bin_h = (y2 - y1).max(0.0) / (oh as f32);
+        let sr_h = if sampling_ratio > 0 { sampling_ratio } else { (bin_h.ceil() as usize).max(1) };
+        let sr_w = if sampling_ratio > 0 { sampling_ratio } else { (bin_w.ceil() as usize).max(1) };
+        let inv_sr = 1.0 / ((sr_h * sr_w) as f32);
+        for ci in 0..c {
+            let feat_off = (bi * c + ci) * h * w;
+            for ph in 0..oh {
+                for pw in 0..ow {
+                    let gv = gf[((mi * c + ci) * oh + ph) * ow + pw] * inv_sr;
+                    for iy in 0..sr_h {
+                        let mut y = y1 + ph as f32 * bin_h + (iy as f32 + 0.5) * bin_h / sr_h as f32;
+                        if y < -1.0 || y > h as f32 { continue; }
+                        if y <= 0.0 { y = 0.0; }
+                        let (mut y_lo, mut y_hi) = (y as usize, y as usize + 1);
+                        if y_lo >= h - 1 { y_lo = h - 1; y_hi = h - 1; y = y_lo as f32; }
+                        let (ly, hy) = (y - y_lo as f32, 1.0 - (y - y_lo as f32));
+                        for ix in 0..sr_w {
+                            let mut x = x1 + pw as f32 * bin_w + (ix as f32 + 0.5) * bin_w / sr_w as f32;
+                            if x < -1.0 || x > w as f32 { continue; }
+                            if x <= 0.0 { x = 0.0; }
+                            let (mut x_lo, mut x_hi) = (x as usize, x as usize + 1);
+                            if x_lo >= w - 1 { x_lo = w - 1; x_hi = w - 1; x = x_lo as f32; }
+                            let (lx, hx) = (x - x_lo as f32, 1.0 - (x - x_lo as f32));
+                            dx[feat_off + y_lo * w + x_lo] += gv * hy * hx;
+                            dx[feat_off + y_lo * w + x_hi] += gv * hy * lx;
+                            dx[feat_off + y_hi * w + x_lo] += gv * ly * hx;
+                            dx[feat_off + y_hi * w + x_hi] += gv * ly * lx;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64, h as i64, w as i64], &dx)
+}

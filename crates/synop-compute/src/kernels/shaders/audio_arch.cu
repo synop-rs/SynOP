@@ -239,4 +239,227 @@ __global__ void synop_ctc_loss_fwd(
     }
 }
 
+// ============================================================================
+// Backward Kernels (Audio / Conformer / CTC)
+// ============================================================================
+
+// B1a. Conformer SiLU Backward: given h1 [B, T, 2D], dw_w [D, K], d_hdw [B, T, D] -> d_conv_out [B, T, D]
+__global__ void synop_conformer_silu_bwd(
+    const void* __restrict__ h1,
+    const void* __restrict__ dw_w,
+    const void* __restrict__ d_hdw,
+    float* __restrict__ d_conv_out,
+    unsigned long long B_sz,
+    unsigned long long T,
+    unsigned long long D,
+    unsigned long long K,
+    unsigned long long dt_u64
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= B_sz * T * D) return;
+    unsigned int dt = (unsigned int)dt_u64;
+    unsigned long long d = idx % D;
+    unsigned long long tmp = idx / D;
+    unsigned long long t = tmp % T;
+    unsigned long long bi = tmp / T;
+    long long half_k = (long long)(K >> 1);
+
+    float acc = 0.0f;
+    for (unsigned long long ki = 0ULL; ki < K; ++ki) {
+        long long ts = (long long)t + (long long)ki - half_k;
+        if (ts >= 0 && ts < (long long)T) {
+            unsigned long long base = (bi * T + (unsigned long long)ts) * (2ULL * D);
+            float a = synop_load_typed(h1, base + d, dt);
+            float g = synop_load_typed(h1, base + D + d, dt);
+            float glu = a / (1.0f + __expf(-g));
+            acc = fmaf(glu, synop_load_typed(dw_w, d * K + ki, dt), acc);
+        }
+    }
+    float sig = 1.0f / (1.0f + __expf(-acc));
+    float silu_grad = sig * (1.0f + acc * (1.0f - sig));
+    d_conv_out[idx] = synop_load_typed(d_hdw, idx, dt) * silu_grad;
+}
+
+// B1b. Conformer DWConv1d + GLU Backward: produces d_h1 [B, T, 2D]
+__global__ void synop_conformer_dw_glu_bwd_dh1(
+    const void* __restrict__ h1,
+    const void* __restrict__ dw_w,
+    const float* __restrict__ d_conv_out,
+    void* __restrict__ d_h1,
+    unsigned long long B_sz,
+    unsigned long long T,
+    unsigned long long D,
+    unsigned long long K,
+    unsigned long long dt_u64
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= B_sz * T * D) return;
+    unsigned int dt = (unsigned int)dt_u64;
+    unsigned long long d = idx % D;
+    unsigned long long tmp = idx / D;
+    unsigned long long t = tmp % T;
+    unsigned long long bi = tmp / T;
+    long long half_k = (long long)(K >> 1);
+
+    float d_glu = 0.0f;
+    for (unsigned long long ki = 0ULL; ki < K; ++ki) {
+        long long to = (long long)t - (long long)ki + half_k;
+        if (to >= 0 && to < (long long)T) {
+            d_glu = fmaf(d_conv_out[(bi * T + (unsigned long long)to) * D + d], synop_load_typed(dw_w, d * K + ki, dt), d_glu);
+        }
+    }
+    unsigned long long base = (bi * T + t) * (2ULL * D);
+    float a = synop_load_typed(h1, base + d, dt);
+    float g = synop_load_typed(h1, base + D + d, dt);
+    float sig = 1.0f / (1.0f + __expf(-g));
+    synop_store_typed(d_h1, base + d,     d_glu * sig, dt);
+    synop_store_typed(d_h1, base + D + d, d_glu * a * sig * (1.0f - sig), dt);
+}
+
+// B1c. Conformer DWConv1d Weight Gradient: d_dw_w [D, K]
+__global__ void synop_conformer_dw_bwd_dw(
+    const void* __restrict__ h1,
+    const float* __restrict__ d_conv_out,
+    void* __restrict__ d_dw_w,
+    unsigned long long B_sz,
+    unsigned long long T,
+    unsigned long long D,
+    unsigned long long K,
+    unsigned long long dt_u64
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= D * K) return;
+    unsigned int dt = (unsigned int)dt_u64;
+    unsigned long long d = idx / K;
+    unsigned long long ki = idx % K;
+    long long half_k = (long long)(K >> 1);
+
+    float acc = 0.0f;
+    for (unsigned long long bi = 0ULL; bi < B_sz; ++bi) {
+        for (unsigned long long t = 0ULL; t < T; ++t) {
+            long long ts = (long long)t + (long long)ki - half_k;
+            if (ts >= 0 && ts < (long long)T) {
+                unsigned long long base = (bi * T + (unsigned long long)ts) * (2ULL * D);
+                float a = synop_load_typed(h1, base + d, dt);
+                float g = synop_load_typed(h1, base + D + d, dt);
+                float glu = a / (1.0f + __expf(-g));
+                acc = fmaf(d_conv_out[(bi * T + t) * D + d], glu, acc);
+            }
+        }
+    }
+    synop_store_typed(d_dw_w, idx, acc, dt);
+}
+
+// B2. GPU CTC Forward-Backward Loss & Gradient w.r.t. log_probs [T_max, B, V]
+//     Stores alpha [B, T_max, S_max] in scratch buffer; runs backward beta DP to compute exact d_log_probs!
+__global__ void synop_ctc_loss_fwd_bwd(
+    const float* __restrict__ log_probs,
+    const int* __restrict__ targets,
+    const int* __restrict__ in_lens,
+    const int* __restrict__ tgt_lens,
+    float* __restrict__ alpha_buf,
+    float* __restrict__ out_losses,
+    float* __restrict__ d_log_probs,
+    unsigned long long T_max,
+    unsigned long long B_sz,
+    unsigned long long V,
+    unsigned long long L_max,
+    unsigned long long blank_id
+) {
+    unsigned long long bi = (unsigned long long)blockIdx.x;
+    if (bi >= B_sz) return;
+    unsigned int tid = threadIdx.x;
+
+    int T = in_lens[bi], L = tgt_lens[bi], S = 2 * L + 1;
+    unsigned long long S_max = 2ULL * L_max + 1ULL;
+    const float NEG_INF = -1e30f;
+
+    __shared__ float a_prev[256];
+    __shared__ float a_curr[256];
+    __shared__ int ext_lbl[256];
+    __shared__ float sh_total_lp;
+
+    if (tid < (unsigned int)S) {
+        ext_lbl[tid] = ((tid & 1u) == 0u) ? (int)blank_id : targets[bi * L_max + (unsigned long long)(tid >> 1)];
+        a_prev[tid] = NEG_INF;
+    }
+    __syncthreads();
+    if (tid == 0u) {
+        a_prev[0] = log_probs[(0ULL * B_sz + bi) * V + (unsigned long long)ext_lbl[0]];
+        if (S > 1) a_prev[1] = log_probs[(0ULL * B_sz + bi) * V + (unsigned long long)ext_lbl[1]];
+    }
+    __syncthreads();
+    if (tid < (unsigned int)S) {
+        alpha_buf[(bi * T_max + 0ULL) * S_max + (unsigned long long)tid] = a_prev[tid];
+    }
+    __syncthreads();
+
+    for (int t = 1; t < T; ++t) {
+        if (tid < (unsigned int)S) {
+            float v = a_prev[tid];
+            if (tid >= 1u) v = synop_ctc_log_add(v, a_prev[tid - 1u]);
+            if (tid >= 2u && ext_lbl[tid] != (int)blank_id && ext_lbl[tid] != ext_lbl[tid - 2u]) {
+                v = synop_ctc_log_add(v, a_prev[tid - 2u]);
+            }
+            float lp = log_probs[((unsigned long long)t * B_sz + bi) * V + (unsigned long long)ext_lbl[tid]];
+            a_curr[tid] = v + lp;
+            alpha_buf[(bi * T_max + (unsigned long long)t) * S_max + (unsigned long long)tid] = a_curr[tid];
+        }
+        __syncthreads();
+        if (tid < (unsigned int)S) a_prev[tid] = a_curr[tid];
+        __syncthreads();
+    }
+
+    if (tid == 0u) {
+        float total_lp = (S > 1) ? synop_ctc_log_add(a_prev[S - 1], a_prev[S - 2]) : a_prev[0];
+        sh_total_lp = total_lp;
+        out_losses[bi] = -total_lp;
+    }
+    __syncthreads();
+    float total_lp = sh_total_lp;
+
+    // Backward pass: b_next holds beta(t+1, s) WITHOUT emission at t+1 (i.e. already includes log_probs[t+1])
+    if (tid < (unsigned int)S) {
+        a_prev[tid] = (tid == (unsigned int)(S - 1) || (S > 1 && tid == (unsigned int)(S - 2))) ? 0.0f : NEG_INF;
+    }
+    __syncthreads();
+
+    for (int t = T - 1; t >= 0; --t) {
+        // Initialize d_log_probs[t, bi, v] = exp(log_probs[t, bi, v])
+        for (unsigned long long v = tid; v < V; v += 256ULL) {
+            unsigned long long off = ((unsigned long long)t * B_sz + bi) * V + v;
+            d_log_probs[off] = __expf(log_probs[off]);
+        }
+        __syncthreads();
+
+        // Subtract posterior prob for each active state s
+        if (tid < (unsigned int)S) {
+            float ab = alpha_buf[(bi * T_max + (unsigned long long)t) * S_max + (unsigned long long)tid] + a_prev[tid];
+            if (ab > -1e25f) {
+                float post = __expf(ab - total_lp);
+                unsigned long long off = ((unsigned long long)t * B_sz + bi) * V + (unsigned long long)ext_lbl[tid];
+                atomicAdd(&d_log_probs[off], -post);
+            }
+        }
+        __syncthreads();
+
+        if (t > 0) {
+            if (tid < (unsigned int)S) {
+                float b_emit = a_prev[tid] + log_probs[((unsigned long long)t * B_sz + bi) * V + (unsigned long long)ext_lbl[tid]];
+                a_curr[tid] = b_emit;
+            }
+            __syncthreads();
+            if (tid < (unsigned int)S) {
+                float v = a_curr[tid];
+                if ((int)tid + 1 < S) v = synop_ctc_log_add(v, a_curr[tid + 1u]);
+                if ((int)tid + 2 < S && ext_lbl[tid] != ext_lbl[tid + 2u]) {
+                    v = synop_ctc_log_add(v, a_curr[tid + 2u]);
+                }
+                a_prev[tid] = v;
+            }
+            __syncthreads();
+        }
+    }
+}
+
 } // extern "C"

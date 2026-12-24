@@ -189,3 +189,135 @@ pub fn cpu_fno2d_spectral_conv(ctx: &ComputeContext, x: &DenseTensor, w_re: &Den
     }
     DenseTensor::from_f32_slice(ctx, &[b as i64, cout as i64, h as i64, w as i64], &out)
 }
+
+pub fn cpu_gnn_segment_softmax_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    softmax_out: &DenseTensor,
+    index: &DenseTensor,
+    num_segments: usize,
+) -> ComputeResult<DenseTensor> {
+    let e = grad_out.dims()[0];
+    let gf = grad_out.to_f32_vec(ctx)?;
+    let yf = softmax_out.to_f32_vec(ctx)?;
+    let idx = index.to_vec::<i32>(ctx)?;
+    let mut seg_dot = vec![0.0f32; num_segments];
+    for i in 0..e {
+        let s = idx[i] as usize;
+        if s < num_segments { seg_dot[s] += gf[i] * yf[i]; }
+    }
+    let mut out = vec![0.0f32; e];
+    for i in 0..e {
+        let s = idx[i] as usize;
+        if s < num_segments { out[i] = yf[i] * (gf[i] - seg_dot[s]); }
+    }
+    DenseTensor::from_f32_slice(ctx, &[e as i64], &out)
+}
+
+pub fn cpu_fno2d_spectral_conv_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    w_re: &DenseTensor,
+    w_im: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let (b, cin, h, w) = (x.dims()[0], x.dims()[1], x.dims()[2], x.dims()[3]);
+    let (cout, m1, m2) = (w_re.dims()[0], w_re.dims()[2], w_re.dims()[3]);
+    let xf = x.to_f32_vec(ctx)?;
+    let gf = grad_out.to_f32_vec(ctx)?;
+    let wrf = w_re.to_f32_vec(ctx)?;
+    let wif = w_im.to_f32_vec(ctx)?;
+    let mut dx = vec![0.0f32; b * cin * h * w];
+    let mut dwr = vec![0.0f32; cout * cin * m1 * m2];
+    let mut dwi = vec![0.0f32; cout * cin * m1 * m2];
+    let norm = 1.0 / ((h * w) as f32);
+
+    for bi in 0..b {
+        let mut x_re = vec![0.0f32; cin * m1 * m2];
+        let mut x_im = vec![0.0f32; cin * m1 * m2];
+        for ci in 0..cin {
+            for u in 0..m1 {
+                for v in 0..m2 {
+                    let (mut ar, mut ai) = (0.0f32, 0.0f32);
+                    for y in 0..h {
+                        for xi in 0..w {
+                            let (sn, cs) = (-2.0 * std::f32::consts::PI * ((u * y) as f32 / h as f32 + (v * xi) as f32 / w as f32)).sin_cos();
+                            let val = xf[((bi * cin + ci) * h + y) * w + xi];
+                            ar += val * cs; ai += val * sn;
+                        }
+                    }
+                    x_re[(ci * m1 + u) * m2 + v] = ar;
+                    x_im[(ci * m1 + u) * m2 + v] = ai;
+                }
+            }
+        }
+        let mut g_re = vec![0.0f32; cout * m1 * m2];
+        let mut g_im = vec![0.0f32; cout * m1 * m2];
+        for co in 0..cout {
+            for u in 0..m1 {
+                for v in 0..m2 {
+                    let (mut ar, mut ai) = (0.0f32, 0.0f32);
+                    for y in 0..h {
+                        for xi in 0..w {
+                            let (sn, cs) = (-2.0 * std::f32::consts::PI * ((u * y) as f32 / h as f32 + (v * xi) as f32 / w as f32)).sin_cos();
+                            let val = gf[((bi * cout + co) * h + y) * w + xi];
+                            ar += val * cs; ai += val * sn;
+                        }
+                    }
+                    g_re[(co * m1 + u) * m2 + v] = ar;
+                    g_im[(co * m1 + u) * m2 + v] = ai;
+                }
+            }
+        }
+        for co in 0..cout {
+            for ci in 0..cin {
+                for u in 0..m1 {
+                    for v in 0..m2 {
+                        let mult = if v == 0 || (w % 2 == 0 && v == w / 2) { 1.0 } else { 2.0 };
+                        let sc = mult * norm;
+                        let xo = (ci * m1 + u) * m2 + v;
+                        let go = (co * m1 + u) * m2 + v;
+                        let wo = ((co * cin + ci) * m1 + u) * m2 + v;
+                        dwr[wo] += sc * (g_re[go] * x_re[xo] + g_im[go] * x_im[xo]);
+                        dwi[wo] += sc * (g_im[go] * x_re[xo] - g_re[go] * x_im[xo]);
+                    }
+                }
+            }
+        }
+        for ci in 0..cin {
+            let mut dx_re = vec![0.0f32; m1 * m2];
+            let mut dx_im = vec![0.0f32; m1 * m2];
+            for u in 0..m1 {
+                for v in 0..m2 {
+                    let (mut ar, mut ai) = (0.0f32, 0.0f32);
+                    for co in 0..cout {
+                        let go = (co * m1 + u) * m2 + v;
+                        let wo = ((co * cin + ci) * m1 + u) * m2 + v;
+                        ar += g_re[go] * wrf[wo] + g_im[go] * wif[wo];
+                        ai += g_im[go] * wrf[wo] - g_re[go] * wif[wo];
+                    }
+                    dx_re[u * m2 + v] = ar;
+                    dx_im[u * m2 + v] = ai;
+                }
+            }
+            for y in 0..h {
+                for xi in 0..w {
+                    let mut sum = 0.0f32;
+                    for u in 0..m1 {
+                        for v in 0..m2 {
+                            let (sn, cs) = (2.0 * std::f32::consts::PI * ((u * y) as f32 / h as f32 + (v * xi) as f32 / w as f32)).sin_cos();
+                            let mult = if v == 0 || (w % 2 == 0 && v == w / 2) { 1.0 } else { 2.0 };
+                            sum += mult * (dx_re[u * m2 + v] * cs - dx_im[u * m2 + v] * sn);
+                        }
+                    }
+                    dx[((bi * cin + ci) * h + y) * w + xi] = sum * norm;
+                }
+            }
+        }
+    }
+    Ok((
+        DenseTensor::from_f32_slice(ctx, &[b as i64, cin as i64, h as i64, w as i64], &dx)?,
+        DenseTensor::from_f32_slice(ctx, &[cout as i64, cin as i64, m1 as i64, m2 as i64], &dwr)?,
+        DenseTensor::from_f32_slice(ctx, &[cout as i64, cin as i64, m1 as i64, m2 as i64], &dwi)?,
+    ))
+}

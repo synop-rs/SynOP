@@ -420,4 +420,232 @@ __global__ void synop_dino_sk_norm_cols(float* __restrict__ q_mat, unsigned long
     for (unsigned long long r = tid; r < N; r += 256ULL) q_mat[r * K + c] *= scale;
 }
 
+// ============================================================================
+// Backward Kernels (Vision / DiT / SAM / Detection)
+// ============================================================================
+
+// B1. AdaLN-Zero Backward:
+//     y = LN(x) * (1 + scale) + shift; out = has_gate ? (res + gate * y) : y
+//     Grid: (N), Block: 256. Accumulates dshift/dscale/dgate via atomicAdd when bcast_cond=1.
+__global__ void synop_adaln_zero_bwd(
+    const void* __restrict__ grad_out,
+    const void* __restrict__ x,
+    const void* __restrict__ shift,
+    const void* __restrict__ scale,
+    const void* __restrict__ gate,
+    void* __restrict__ dx,
+    void* __restrict__ dshift,
+    void* __restrict__ dscale,
+    void* __restrict__ dgate,
+    unsigned long long N,
+    unsigned long long D,
+    unsigned long long eps_bits,
+    unsigned long long has_gate,
+    unsigned long long bcast_cond,
+    unsigned long long dt_u64
+) {
+    unsigned long long row = (unsigned long long)blockIdx.x;
+    if (row >= N) return;
+    unsigned int tid = threadIdx.x, wid = tid >> 5, lane = tid & 31u;
+    unsigned int dt = (unsigned int)dt_u64;
+    float eps = __uint_as_float((unsigned int)eps_bits);
+    unsigned long long base = row * D;
+    unsigned long long cbase = bcast_cond ? 0ULL : base;
+
+    __shared__ float sm[8];
+    float sum = 0.0f;
+    for (unsigned long long d = tid; d < D; d += 256ULL) sum += synop_load_typed(x, base + d, dt);
+    sum = warp_reduce_sum(sum);
+    if (lane == 0u) sm[wid] = sum;
+    __syncthreads();
+    if (wid == 0u) {
+        float t = warp_reduce_sum((lane < 8u) ? sm[lane] : 0.0f);
+        if (lane == 0u) sm[0] = t / (float)D;
+    }
+    __syncthreads();
+    float mean = sm[0];
+
+    float var = 0.0f;
+    for (unsigned long long d = tid; d < D; d += 256ULL) {
+        float df = synop_load_typed(x, base + d, dt) - mean;
+        var = fmaf(df, df, var);
+    }
+    var = warp_reduce_sum(var);
+    if (lane == 0u) sm[wid] = var;
+    __syncthreads();
+    if (wid == 0u) {
+        float t = warp_reduce_sum((lane < 8u) ? sm[lane] : 0.0f);
+        if (lane == 0u) sm[0] = rsqrtf(t / (float)D + eps);
+    }
+    __syncthreads();
+    float inv_std = sm[0];
+
+    float sum_dxn = 0.0f, sum_dxn_xn = 0.0f;
+    for (unsigned long long d = tid; d < D; d += 256ULL) {
+        float go = synop_load_typed(grad_out, base + d, dt);
+        float xn = (synop_load_typed(x, base + d, dt) - mean) * inv_std;
+        float sc = synop_load_typed(scale, cbase + d, dt);
+        float sh = synop_load_typed(shift, cbase + d, dt);
+        float y = fmaf(xn, 1.0f + sc, sh);
+        float dy = go;
+        if (has_gate) {
+            float g = synop_load_typed(gate, cbase + d, dt);
+            dy = go * g;
+            float dg = go * y;
+            if (bcast_cond) atomicAdd(&((float*)dgate)[d], dg);
+            else synop_store_typed(dgate, base + d, dg, dt);
+        }
+        if (bcast_cond) {
+            atomicAdd(&((float*)dshift)[d], dy);
+            atomicAdd(&((float*)dscale)[d], dy * xn);
+        } else {
+            synop_store_typed(dshift, base + d, dy, dt);
+            synop_store_typed(dscale, base + d, dy * xn, dt);
+        }
+        float dxn = dy * (1.0f + sc);
+        sum_dxn += dxn;
+        sum_dxn_xn = fmaf(dxn, xn, sum_dxn_xn);
+    }
+    sum_dxn = warp_reduce_sum(sum_dxn);
+    if (lane == 0u) sm[wid] = sum_dxn;
+    __syncthreads();
+    if (wid == 0u) {
+        float t = warp_reduce_sum((lane < 8u) ? sm[lane] : 0.0f);
+        if (lane == 0u) sm[0] = t / (float)D;
+    }
+    __syncthreads();
+    float m_dxn = sm[0];
+
+    sum_dxn_xn = warp_reduce_sum(sum_dxn_xn);
+    if (lane == 0u) sm[wid] = sum_dxn_xn;
+    __syncthreads();
+    if (wid == 0u) {
+        float t = warp_reduce_sum((lane < 8u) ? sm[lane] : 0.0f);
+        if (lane == 0u) sm[0] = t / (float)D;
+    }
+    __syncthreads();
+    float m_dxn_xn = sm[0];
+
+    for (unsigned long long d = tid; d < D; d += 256ULL) {
+        float go = synop_load_typed(grad_out, base + d, dt);
+        float xn = (synop_load_typed(x, base + d, dt) - mean) * inv_std;
+        float sc = synop_load_typed(scale, cbase + d, dt);
+        float dy = has_gate ? (go * synop_load_typed(gate, cbase + d, dt)) : go;
+        float dxn = dy * (1.0f + sc);
+        float dx_val = (dxn - m_dxn - xn * m_dxn_xn) * inv_std;
+        synop_store_typed(dx, base + d, dx_val, dt);
+    }
+}
+
+// B2. 3D mRoPE Backward (inverse rotation R(-theta) = R(theta)^T)
+__global__ void synop_mrope_3d_bwd(
+    const void* __restrict__ grad_out,
+    const float* __restrict__ pos_t,
+    const float* __restrict__ pos_h,
+    const float* __restrict__ pos_w,
+    void* __restrict__ dx,
+    unsigned long long B_sz,
+    unsigned long long H,
+    unsigned long long S,
+    unsigned long long D,
+    unsigned long long pairs_t,
+    unsigned long long pairs_h,
+    unsigned long long theta_bits,
+    unsigned long long dt_u64
+) {
+    unsigned long long half_d = D >> 1;
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= B_sz * H * S * half_d) return;
+
+    unsigned long long p = idx % half_d;
+    unsigned long long tmp = idx / half_d;
+    unsigned long long s = tmp % S;
+    unsigned long long bh = tmp / S;
+    unsigned long long bi = bh / H;
+    unsigned int dt = (unsigned int)dt_u64;
+    float theta_base = __uint_as_float((unsigned int)theta_bits);
+
+    float pos;
+    unsigned long long local_p, sec_pairs;
+    if (p < pairs_t) {
+        pos = pos_t[bi * S + s]; local_p = p; sec_pairs = pairs_t;
+    } else if (p < pairs_t + pairs_h) {
+        pos = pos_h[bi * S + s]; local_p = p - pairs_t; sec_pairs = pairs_h;
+    } else {
+        pos = pos_w[bi * S + s]; local_p = p - (pairs_t + pairs_h); sec_pairs = half_d - (pairs_t + pairs_h);
+    }
+    float freq = powf(theta_base, -((float)local_p / (float)(sec_pairs > 0ULL ? sec_pairs : 1ULL)));
+    float s_a, c_a;
+    __sincosf(pos * freq, &s_a, &c_a);
+
+    unsigned long long elem0 = (bh * S + s) * D + (p << 1);
+    float g0 = synop_load_typed(grad_out, elem0, dt);
+    float g1 = synop_load_typed(grad_out, elem0 + 1ULL, dt);
+    synop_store_typed(dx, elem0,        g0 * c_a + g1 * s_a, dt);
+    synop_store_typed(dx, elem0 + 1ULL, -g0 * s_a + g1 * c_a, dt);
+}
+
+// B3. RoIAlign 2D Backward (atomicAdd bilinear scatter to grad_input)
+__global__ void synop_roi_align_2d_bwd(
+    const float* __restrict__ grad_out,
+    const float* __restrict__ rois,
+    float* __restrict__ grad_in,
+    unsigned long long M,
+    unsigned long long C,
+    unsigned long long H,
+    unsigned long long W,
+    unsigned long long OH,
+    unsigned long long OW,
+    unsigned long long spatial_scale_bits,
+    unsigned long long sampling_ratio
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= M * C * OH * OW) return;
+
+    unsigned long long pw = idx % OW;
+    unsigned long long tmp = idx / OW;
+    unsigned long long ph = tmp % OH;
+    tmp /= OH;
+    unsigned long long c = tmp % C;
+    unsigned long long m = tmp / C;
+
+    float sc = __uint_as_float((unsigned int)spatial_scale_bits);
+    const float* roi = rois + m * 5ULL;
+    int bi = (int)roi[0];
+    float x1 = roi[1] * sc - 0.5f;
+    float y1 = roi[2] * sc - 0.5f;
+    float x2 = roi[3] * sc - 0.5f;
+    float y2 = roi[4] * sc - 0.5f;
+
+    float bin_w = fmaxf(x2 - x1, 0.0f) / (float)OW;
+    float bin_h = fmaxf(y2 - y1, 0.0f) / (float)OH;
+    int sr_h = (sampling_ratio > 0ULL) ? (int)sampling_ratio : (int)ceilf(bin_h);
+    int sr_w = (sampling_ratio > 0ULL) ? (int)sampling_ratio : (int)ceilf(bin_w);
+    if (sr_h < 1) sr_h = 1;
+    if (sr_w < 1) sr_w = 1;
+
+    float g_val = grad_out[idx] / (float)(sr_h * sr_w);
+    float* g_feat = grad_in + ((unsigned long long)bi * C + c) * H * W;
+    for (int iy = 0; iy < sr_h; ++iy) {
+        float y = y1 + (float)ph * bin_h + ((float)iy + 0.5f) * bin_h / (float)sr_h;
+        if (y < -1.0f || y > (float)H) continue;
+        if (y <= 0.0f) y = 0.0f;
+        int y_lo = (int)y, y_hi = y_lo + 1;
+        if (y_lo >= (int)H - 1) { y_lo = y_hi = (int)H - 1; y = (float)y_lo; }
+        float ly = y - (float)y_lo, hy = 1.0f - ly;
+        for (int ix = 0; ix < sr_w; ++ix) {
+            float x = x1 + (float)pw * bin_w + ((float)ix + 0.5f) * bin_w / (float)sr_w;
+            if (x < -1.0f || x > (float)W) continue;
+            if (x <= 0.0f) x = 0.0f;
+            int x_lo = (int)x, x_hi = x_lo + 1;
+            if (x_lo >= (int)W - 1) { x_lo = x_hi = (int)W - 1; x = (float)x_lo; }
+            float lx = x - (float)x_lo, hx = 1.0f - lx;
+            atomicAdd(&g_feat[(unsigned long long)y_lo * W + (unsigned long long)x_lo], g_val * hy * hx);
+            atomicAdd(&g_feat[(unsigned long long)y_lo * W + (unsigned long long)x_hi], g_val * hy * lx);
+            atomicAdd(&g_feat[(unsigned long long)y_hi * W + (unsigned long long)x_lo], g_val * ly * hx);
+            atomicAdd(&g_feat[(unsigned long long)y_hi * W + (unsigned long long)x_hi], g_val * ly * lx);
+        }
+    }
+}
+
 } // extern "C"

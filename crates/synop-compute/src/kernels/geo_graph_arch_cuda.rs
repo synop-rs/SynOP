@@ -170,3 +170,66 @@ pub fn cuda_fno2d_spectral_conv(
     crate::kernels::fft_cuda::cuda_irfft_2d(ctx, &y_ft, &out, b * cout, h, w)?;
     Ok(out)
 }
+
+pub fn cuda_gnn_segment_softmax_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    softmax_out: &DenseTensor,
+    index: &DenseTensor,
+    num_segments: usize,
+) -> ComputeResult<DenseTensor> {
+    let e = grad_out.dims()[0];
+    let seg_dot = DenseTensor::zeros(ctx, &[num_segments as i64], ScalarDType::F32)?;
+    let d_src = DenseTensor::allocate(ctx, &[e as i64], ScalarDType::F32)?;
+    let k_dot = compile_geo(ctx, "synop_seg_sm_bwd_dot_f32")?;
+    let k_out = compile_geo(ctx, "synop_seg_sm_bwd_out_f32")?;
+    let sc = [e as u64, num_segments as u64];
+    launch_1d(ctx, &k_dot, e as u64, 256, &[grad_out.buffer(), softmax_out.buffer(), index.buffer(), seg_dot.buffer()], &sc)?;
+    launch_1d(ctx, &k_out, e as u64, 256, &[grad_out.buffer(), softmax_out.buffer(), index.buffer(), seg_dot.buffer(), d_src.buffer()], &sc)?;
+    Ok(d_src)
+}
+
+pub fn cuda_fno2d_spectral_conv_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    w_re: &DenseTensor,
+    w_im: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let (b, cin, h, w) = (x.dims()[0], x.dims()[1], x.dims()[2], x.dims()[3]);
+    let (cout, m1, m2) = (w_re.dims()[0], w_re.dims()[2], w_re.dims()[3]);
+    let w_f = w / 2 + 1;
+
+    let x_ft = DenseTensor::allocate(ctx, &[b as i64, cin as i64, h as i64, w_f as i64, 2], ScalarDType::F32)?;
+    crate::kernels::fft_cuda::cuda_rfft_2d(ctx, x, &x_ft, b * cin, h, w)?;
+
+    let g_ft = DenseTensor::allocate(ctx, &[b as i64, cout as i64, h as i64, w_f as i64, 2], ScalarDType::F32)?;
+    crate::kernels::fft_cuda::cuda_rfft_2d(ctx, grad_out, &g_ft, b * cout, h, w)?;
+
+    let dx_ft = DenseTensor::zeros(ctx, &[b as i64, cin as i64, h as i64, w_f as i64, 2], ScalarDType::F32)?;
+    let k_dx = compile_geo(ctx, "synop_fno2d_bwd_dx_ft")?;
+    launch_1d(
+        ctx,
+        &k_dx,
+        (b * cin * m1 * m2) as u64,
+        256,
+        &[g_ft.buffer(), w_re.buffer(), w_im.buffer(), dx_ft.buffer()],
+        &[b as u64, cin as u64, cout as u64, h as u64, w_f as u64, m1 as u64, m2 as u64],
+    )?;
+
+    let dx = DenseTensor::allocate(ctx, &[b as i64, cin as i64, h as i64, w as i64], ScalarDType::F32)?;
+    crate::kernels::fft_cuda::cuda_irfft_2d(ctx, &dx_ft, &dx, b * cin, h, w)?;
+
+    let dw_re = DenseTensor::allocate(ctx, &[cout as i64, cin as i64, m1 as i64, m2 as i64], ScalarDType::F32)?;
+    let dw_im = DenseTensor::allocate(ctx, &[cout as i64, cin as i64, m1 as i64, m2 as i64], ScalarDType::F32)?;
+    let k_dw = compile_geo(ctx, "synop_fno2d_bwd_dw")?;
+    launch_1d(
+        ctx,
+        &k_dw,
+        (cout * cin * m1 * m2) as u64,
+        256,
+        &[x_ft.buffer(), g_ft.buffer(), dw_re.buffer(), dw_im.buffer()],
+        &[b as u64, cin as u64, cout as u64, h as u64, w as u64, w_f as u64, m1 as u64, m2 as u64],
+    )?;
+    Ok((dx, dw_re, dw_im))
+}

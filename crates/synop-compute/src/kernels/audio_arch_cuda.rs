@@ -158,3 +158,84 @@ pub fn cuda_ctc_loss_gpu(
     )?;
     Ok(out)
 }
+
+pub fn cuda_conformer_conv_module_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    pw1_w: &DenseTensor,
+    dw_w: &DenseTensor,
+    pw2_w: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    let xd = x.dims();
+    let (b, t, d) = (xd[0], xd[1], xd[2]);
+    let k = dw_w.dims()[1];
+    let bt = b * t;
+    let dt = x.dtype();
+    let dt_code = float_dtype_code(dt)?;
+
+    // Recompute h1 & h_dw for activation-light backward
+    let x_2d = x.reshape(&[bt as i64, d as i64])?;
+    let h1 = crate::ops::matmul_ex(ctx, &x_2d, pw1_w, false, true)?;
+    let h_dw = DenseTensor::allocate(ctx, &[b as i64, t as i64, d as i64], dt)?;
+    let k_fwd = compile_audio(ctx, "synop_conformer_glu_dwconv_silu")?;
+    launch_1d(ctx, &k_fwd, (bt * d) as u64, 256, &[h1.buffer(), dw_w.buffer(), h_dw.buffer()], &[b as u64, t as u64, d as u64, k as u64, dt_code])?;
+
+    // PW2 backward: y = h_dw2 @ pw2_w^T
+    let go_2d = grad_out.reshape(&[bt as i64, d as i64])?;
+    let h_dw2 = h_dw.reshape(&[bt as i64, d as i64])?;
+    let d_pw2 = crate::ops::matmul_ex(ctx, &go_2d, &h_dw2, true, false)?;
+    let d_hdw = crate::ops::matmul_ex(ctx, &go_2d, pw2_w, false, false)?;
+
+    // SiLU backward -> d_conv_out (F32)
+    let d_conv_out = DenseTensor::allocate(ctx, &[b as i64, t as i64, d as i64], ScalarDType::F32)?;
+    let k_silu = compile_audio(ctx, "synop_conformer_silu_bwd")?;
+    launch_1d(ctx, &k_silu, (bt * d) as u64, 256, &[h1.buffer(), dw_w.buffer(), d_hdw.buffer(), d_conv_out.buffer()], &[b as u64, t as u64, d as u64, k as u64, dt_code])?;
+
+    // DWConv1d + GLU backward -> d_h1 [bt, 2d] & d_dw_w [d, k]
+    let d_h1 = DenseTensor::allocate(ctx, &[bt as i64, (2 * d) as i64], dt)?;
+    let k_dh1 = compile_audio(ctx, "synop_conformer_dw_glu_bwd_dh1")?;
+    launch_1d(ctx, &k_dh1, (bt * d) as u64, 256, &[h1.buffer(), dw_w.buffer(), d_conv_out.buffer(), d_h1.buffer()], &[b as u64, t as u64, d as u64, k as u64, dt_code])?;
+
+    let d_dw = DenseTensor::allocate(ctx, &[d as i64, k as i64], dt)?;
+    let k_ddw = compile_audio(ctx, "synop_conformer_dw_bwd_dw")?;
+    launch_1d(ctx, &k_ddw, (d * k) as u64, 256, &[h1.buffer(), d_conv_out.buffer(), d_dw.buffer()], &[b as u64, t as u64, d as u64, k as u64, dt_code])?;
+
+    // PW1 backward: h1 = x_2d @ pw1_w^T
+    let d_pw1 = crate::ops::matmul_ex(ctx, &d_h1, &x_2d, true, false)?;
+    let dx_2d = crate::ops::matmul_ex(ctx, &d_h1, pw1_w, false, false)?;
+    let dx = dx_2d.reshape(&[b as i64, t as i64, d as i64])?;
+    Ok((dx, d_pw1, d_dw, d_pw2))
+}
+
+pub fn cuda_ctc_loss_bwd(
+    ctx: &ComputeContext,
+    log_probs: &DenseTensor,
+    targets: &DenseTensor,
+    input_lengths: &DenseTensor,
+    target_lengths: &DenseTensor,
+    blank: usize,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let (t_max, b, v, l_max) = (log_probs.dims()[0], log_probs.dims()[1], log_probs.dims()[2], targets.dims()[1]);
+    let s_max = 2 * l_max + 1;
+    let alpha_buf = DenseTensor::allocate(ctx, &[b as i64, t_max as i64, s_max as i64], ScalarDType::F32)?;
+    let out_loss = DenseTensor::allocate(ctx, &[b as i64], ScalarDType::F32)?;
+    let d_lp = DenseTensor::zeros(ctx, &[t_max as i64, b as i64, v as i64], ScalarDType::F32)?;
+    let kern = compile_audio(ctx, "synop_ctc_loss_fwd_bwd")?;
+    launch_grid(
+        ctx,
+        &kern,
+        LaunchGrid::new_1d(b as u32, 256),
+        &[
+            log_probs.buffer(),
+            targets.buffer(),
+            input_lengths.buffer(),
+            target_lengths.buffer(),
+            alpha_buf.buffer(),
+            out_loss.buffer(),
+            d_lp.buffer(),
+        ],
+        &[t_max as u64, b as u64, v as u64, l_max as u64, blank as u64],
+    )?;
+    Ok((out_loss, d_lp))
+}

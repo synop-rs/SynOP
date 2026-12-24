@@ -2931,6 +2931,193 @@ fn fno2d_spectral_conv(x: &PyTensor, w_re: &PyTensor, w_im: &PyTensor) -> PyResu
 }
 
 #[pyfunction]
+#[pyo3(signature = (grad_out, x, shift, scale, gate=None, eps=1e-6))]
+fn adaln_zero_bwd(
+    grad_out: &PyTensor,
+    x: &PyTensor,
+    shift: &PyTensor,
+    scale: &PyTensor,
+    gate: Option<&PyTensor>,
+    eps: f32,
+) -> PyResult<(PyTensor, PyTensor, PyTensor, Option<PyTensor>)> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let (dx, dsh, dsc, dg) = synop_compute::ops::adaln_zero_bwd(
+        &ctx,
+        &grad_out.inner,
+        &x.inner,
+        &shift.inner,
+        &scale.inner,
+        gate.map(|g| &g.inner),
+        eps,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("adaln_zero_bwd: {e:?}")))?;
+    Ok((
+        PyTensor { inner: dx },
+        PyTensor { inner: dsh },
+        PyTensor { inner: dsc },
+        dg.map(|t| PyTensor { inner: t }),
+    ))
+}
+
+#[pyfunction]
+#[pyo3(signature = (grad_out, pos_t, pos_h, pos_w, theta_base=10000.0))]
+fn mrope_3d_bwd(
+    grad_out: &PyTensor,
+    pos_t: &PyTensor,
+    pos_h: &PyTensor,
+    pos_w: &PyTensor,
+    theta_base: f32,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&grad_out.inner)?;
+    let dx = synop_compute::ops::mrope_3d_bwd(&ctx, &grad_out.inner, &pos_t.inner, &pos_h.inner, &pos_w.inner, theta_base)
+        .map_err(|e| PyRuntimeError::new_err(format!("mrope_3d_bwd: {e:?}")))?;
+    Ok(PyTensor { inner: dx })
+}
+
+#[pyfunction]
+#[pyo3(signature = (grad_out, rois, n, c, h, w, spatial_scale=1.0, sampling_ratio=0))]
+#[allow(clippy::too_many_arguments)]
+fn roi_align_2d_bwd(
+    grad_out: &PyTensor,
+    rois: &PyTensor,
+    n: usize,
+    c: usize,
+    h: usize,
+    w: usize,
+    spatial_scale: f32,
+    sampling_ratio: usize,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&grad_out.inner)?;
+    let dx = synop_compute::ops::roi_align_2d_bwd(&ctx, &grad_out.inner, &rois.inner, n, c, h, w, spatial_scale, sampling_ratio)
+        .map_err(|e| PyRuntimeError::new_err(format!("roi_align_2d_bwd: {e:?}")))?;
+    Ok(PyTensor { inner: dx })
+}
+
+#[pyfunction]
+#[pyo3(signature = (grad_out, x, weight, has_bias=false, stride=(1,1,1), spatial_pad=(0,0)))]
+fn causal_conv3d_bwd(
+    grad_out: &PyTensor,
+    x: &PyTensor,
+    weight: &PyTensor,
+    has_bias: bool,
+    stride: (usize, usize, usize),
+    spatial_pad: (usize, usize),
+) -> PyResult<(PyTensor, PyTensor, Option<PyTensor>)> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let (dx, dw, db) = synop_compute::ops::causal_conv3d_bwd(
+        &ctx,
+        &grad_out.inner,
+        &x.inner,
+        &weight.inner,
+        has_bias,
+        [stride.0, stride.1, stride.2],
+        [spatial_pad.0, spatial_pad.1],
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("causal_conv3d_bwd: {e:?}")))?;
+    Ok((
+        PyTensor { inner: dx },
+        PyTensor { inner: dw },
+        db.map(|t| PyTensor { inner: t }),
+    ))
+}
+
+#[pyfunction]
+fn patchify_3d_bwd(
+    grad_out: &PyTensor,
+    t: usize,
+    h: usize,
+    w: usize,
+    pt: usize,
+    ph: usize,
+    pw: usize,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&grad_out.inner)?;
+    let dx = synop_compute::ops::patchify_3d_bwd(&ctx, &grad_out.inner, t, h, w, pt, ph, pw)
+        .map_err(|e| PyRuntimeError::new_err(format!("patchify_3d_bwd: {e:?}")))?;
+    Ok(PyTensor { inner: dx })
+}
+
+#[pyfunction]
+fn conformer_conv_module_bwd(
+    grad_out: &PyTensor,
+    x: &PyTensor,
+    pw1_w: &PyTensor,
+    dw_w: &PyTensor,
+    pw2_w: &PyTensor,
+) -> PyResult<(PyTensor, PyTensor, PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let (dx, dp1, ddw, dp2) = synop_compute::ops::conformer_conv_module_bwd(
+        &ctx,
+        &grad_out.inner,
+        &x.inner,
+        &pw1_w.inner,
+        &dw_w.inner,
+        &pw2_w.inner,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("conformer_conv_module_bwd: {e:?}")))?;
+    Ok((
+        PyTensor { inner: dx },
+        PyTensor { inner: dp1 },
+        PyTensor { inner: ddw },
+        PyTensor { inner: dp2 },
+    ))
+}
+
+#[pyfunction]
+#[pyo3(signature = (log_probs, targets, input_lengths, target_lengths, blank=0))]
+fn ctc_loss_bwd(
+    log_probs: &PyTensor,
+    targets: &PyTensor,
+    input_lengths: &PyTensor,
+    target_lengths: &PyTensor,
+    blank: usize,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&log_probs.inner)?;
+    let (loss, dlp) = synop_compute::ops::ctc_loss_bwd(
+        &ctx,
+        &log_probs.inner,
+        &targets.inner,
+        &input_lengths.inner,
+        &target_lengths.inner,
+        blank,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("ctc_loss_bwd: {e:?}")))?;
+    Ok((PyTensor { inner: loss }, PyTensor { inner: dlp }))
+}
+
+#[pyfunction]
+fn gnn_segment_softmax_bwd(
+    grad_out: &PyTensor,
+    softmax_out: &PyTensor,
+    index: &PyTensor,
+    num_segments: usize,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&grad_out.inner)?;
+    let dsrc = synop_compute::ops::gnn_segment_softmax_bwd(
+        &ctx,
+        &grad_out.inner,
+        &softmax_out.inner,
+        &index.inner,
+        num_segments,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("gnn_segment_softmax_bwd: {e:?}")))?;
+    Ok(PyTensor { inner: dsrc })
+}
+
+#[pyfunction]
+fn fno2d_spectral_conv_bwd(
+    grad_out: &PyTensor,
+    x: &PyTensor,
+    w_re: &PyTensor,
+    w_im: &PyTensor,
+) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let (dx, dwr, dwi) = synop_compute::ops::fno2d_spectral_conv_bwd(&ctx, &grad_out.inner, &x.inner, &w_re.inner, &w_im.inner)
+        .map_err(|e| PyRuntimeError::new_err(format!("fno2d_spectral_conv_bwd: {e:?}")))?;
+    Ok((PyTensor { inner: dx }, PyTensor { inner: dwr }, PyTensor { inner: dwi }))
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -3067,6 +3254,15 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ball_query_3d, m)?)?;
     m.add_function(wrap_pyfunction!(gnn_segment_softmax, m)?)?;
     m.add_function(wrap_pyfunction!(fno2d_spectral_conv, m)?)?;
+    m.add_function(wrap_pyfunction!(adaln_zero_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(mrope_3d_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(roi_align_2d_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(causal_conv3d_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(patchify_3d_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(conformer_conv_module_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(ctc_loss_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(gnn_segment_softmax_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(fno2d_spectral_conv_bwd, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

@@ -44,6 +44,47 @@ pub fn cuda_causal_conv3d(
     crate::specialized_ops::conv3d(ctx, &x_pad, weight, bias, stride, [0, 0, 0])
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_causal_conv3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    weight: &DenseTensor,
+    has_bias: bool,
+    stride: [usize; 3],
+    spatial_pad: [usize; 2],
+) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    let xd = x.dims();
+    let wd = weight.dims();
+    let (n, c, t, h, w) = (xd[0], xd[1], xd[2], xd[3], xd[4]);
+    let pad_t = wd[2].saturating_sub(1);
+    let (pad_h, pad_w) = (spatial_pad[0], spatial_pad[1]);
+    let dt_code = float_dtype_code(x.dtype())?;
+    let (ot, oh, ow) = (t + pad_t, h + 2 * pad_h, w + 2 * pad_w);
+    let x_pad = DenseTensor::allocate(ctx, &[n as i64, c as i64, ot as i64, oh as i64, ow as i64], x.dtype())?;
+    let k_pad = compile_video(ctx, "synop_causal_pad_3d")?;
+    launch_1d(
+        ctx,
+        &k_pad,
+        (n * c * ot * oh * ow) as u64,
+        256,
+        &[x.buffer(), x_pad.buffer()],
+        &[n as u64, c as u64, t as u64, h as u64, w as u64, pad_t as u64, pad_h as u64, pad_w as u64, dt_code],
+    )?;
+    let (dx_pad, dw, db) = crate::specialized_ops::conv3d_bwd(ctx, grad_out, &x_pad, weight, has_bias, stride, [0, 0, 0])?;
+    let dx = DenseTensor::allocate(ctx, &[n as i64, c as i64, t as i64, h as i64, w as i64], x.dtype())?;
+    let k_unpad = compile_video(ctx, "synop_causal_unpad_3d")?;
+    launch_1d(
+        ctx,
+        &k_unpad,
+        (n * c * t * h * w) as u64,
+        256,
+        &[dx_pad.buffer(), dx.buffer()],
+        &[n as u64, c as u64, t as u64, h as u64, w as u64, pad_t as u64, pad_h as u64, pad_w as u64, dt_code],
+    )?;
+    Ok((dx, dw, db))
+}
+
 pub fn cuda_patchify_3d(
     ctx: &ComputeContext,
     x: &DenseTensor,

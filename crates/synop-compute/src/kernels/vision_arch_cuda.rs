@@ -196,3 +196,126 @@ pub fn cuda_dino_sinkhorn_knopp(
     }
     Ok(q)
 }
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_adaln_zero_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    shift: &DenseTensor,
+    scale: &DenseTensor,
+    gate: Option<&DenseTensor>,
+    eps: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    let xd = x.dims();
+    let d = xd[x.rank() - 1];
+    let n = x.numel() / d;
+    let dt_code = float_dtype_code(x.dtype())?;
+    let bcast_cond = u64::from(shift.numel() == d);
+    let has_gate = u64::from(gate.is_some());
+    let out_dims: Vec<i64> = (0..x.rank()).map(|i| xd[i] as i64).collect();
+    let cond_dims: Vec<i64> = (0..shift.rank()).map(|i| shift.dims()[i] as i64).collect();
+
+    let dx = DenseTensor::allocate(ctx, &out_dims, x.dtype())?;
+    let is_bcast = bcast_cond != 0;
+    let dshift = if is_bcast {
+        DenseTensor::zeros(ctx, &cond_dims, ScalarDType::F32)?
+    } else {
+        DenseTensor::allocate(ctx, &cond_dims, shift.dtype())?
+    };
+    let dscale = if is_bcast {
+        DenseTensor::zeros(ctx, &cond_dims, ScalarDType::F32)?
+    } else {
+        DenseTensor::allocate(ctx, &cond_dims, scale.dtype())?
+    };
+    let dgate = match gate {
+        Some(g) => Some(if is_bcast {
+            DenseTensor::zeros(ctx, &cond_dims, ScalarDType::F32)?
+        } else {
+            DenseTensor::allocate(ctx, &cond_dims, g.dtype())?
+        }),
+        None => None,
+    };
+    let kern = compile_vision(ctx, "synop_adaln_zero_bwd")?;
+    let bufs: [&dyn DeviceBuffer; 9] = [
+        grad_out.buffer(),
+        x.buffer(),
+        shift.buffer(),
+        scale.buffer(),
+        gate.map_or(x.buffer(), |t| t.buffer()),
+        dx.buffer(),
+        dshift.buffer(),
+        dscale.buffer(),
+        dgate.as_ref().map_or(dshift.buffer(), |t| t.buffer()),
+    ];
+    launch_grid(
+        ctx,
+        &kern,
+        LaunchGrid::new_1d(n as u32, 256),
+        &bufs,
+        &[n as u64, d as u64, eps.to_bits() as u64, has_gate, bcast_cond, dt_code],
+    )?;
+    if !is_bcast {
+        return Ok((dx, dshift, dscale, dgate));
+    }
+    let dsh = if shift.dtype() == ScalarDType::F32 { dshift } else { dshift.cast(ctx, shift.dtype())? };
+    let dsc = if scale.dtype() == ScalarDType::F32 { dscale } else { dscale.cast(ctx, scale.dtype())? };
+    let dg = match (dgate, gate) {
+        (Some(t), Some(g)) => Some(if g.dtype() == ScalarDType::F32 { t } else { t.cast(ctx, g.dtype())? }),
+        _ => None,
+    };
+    Ok((dx, dsh, dsc, dg))
+}
+
+pub fn cuda_mrope_3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    pos_t: &DenseTensor,
+    pos_h: &DenseTensor,
+    pos_w: &DenseTensor,
+    theta_base: f32,
+) -> ComputeResult<DenseTensor> {
+    let xd = grad_out.dims();
+    let (b, h, s, d) = (xd[0], xd[1], xd[2], xd[3]);
+    let half_d = d / 2;
+    let (pairs_t, pairs_h) = (half_d / 3, half_d / 3);
+    let dt_code = float_dtype_code(grad_out.dtype())?;
+    let dx = DenseTensor::allocate(ctx, &[b as i64, h as i64, s as i64, d as i64], grad_out.dtype())?;
+    let kern = compile_vision(ctx, "synop_mrope_3d_bwd")?;
+    launch_1d(
+        ctx,
+        &kern,
+        (b * h * s * half_d) as u64,
+        256,
+        &[grad_out.buffer(), pos_t.buffer(), pos_h.buffer(), pos_w.buffer(), dx.buffer()],
+        &[b as u64, h as u64, s as u64, d as u64, pairs_t as u64, pairs_h as u64, theta_base.to_bits() as u64, dt_code],
+    )?;
+    Ok(dx)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_roi_align_2d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    rois: &DenseTensor,
+    n: usize,
+    c: usize,
+    h: usize,
+    w: usize,
+    spatial_scale: f32,
+    sampling_ratio: usize,
+) -> ComputeResult<DenseTensor> {
+    let gd = grad_out.dims();
+    let (m, oh, ow) = (gd[0], gd[2], gd[3]);
+    let dx = DenseTensor::zeros(ctx, &[n as i64, c as i64, h as i64, w as i64], ScalarDType::F32)?;
+    let kern = compile_vision(ctx, "synop_roi_align_2d_bwd")?;
+    launch_1d(
+        ctx,
+        &kern,
+        (m * c * oh * ow) as u64,
+        256,
+        &[grad_out.buffer(), rois.buffer(), dx.buffer()],
+        &[m as u64, c as u64, h as u64, w as u64, oh as u64, ow as u64, spatial_scale.to_bits() as u64, sampling_ratio as u64],
+    )?;
+    Ok(dx)
+}

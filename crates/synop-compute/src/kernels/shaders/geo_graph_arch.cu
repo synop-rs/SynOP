@@ -405,4 +405,128 @@ __global__ void synop_fno2d_spectral_mul(
     y_ft[y_off + 1ULL] = ai;
 }
 
+// ============================================================================
+// Backward Kernels (GNN Segment-Softmax & FNO2D Spectral Conv)
+// ============================================================================
+
+// B1a. GNN Segment-Softmax Backward pass 1: seg_dot[seg] = sum_{e in seg} grad_out[e] * y[e]
+__global__ void synop_seg_sm_bwd_dot_f32(
+    const float* __restrict__ grad_out,
+    const float* __restrict__ y,
+    const int* __restrict__ idx,
+    float* __restrict__ seg_dot,
+    unsigned long long E,
+    unsigned long long S
+) {
+    unsigned long long e = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (e >= E) return;
+    int seg = idx[e];
+    if (seg >= 0 && (unsigned long long)seg < S) {
+        atomicAdd(&seg_dot[seg], grad_out[e] * y[e]);
+    }
+}
+
+// B1b. GNN Segment-Softmax Backward pass 2: d_src[e] = y[e] * (grad_out[e] - seg_dot[idx[e]])
+__global__ void synop_seg_sm_bwd_out_f32(
+    const float* __restrict__ grad_out,
+    const float* __restrict__ y,
+    const int* __restrict__ idx,
+    const float* __restrict__ seg_dot,
+    float* __restrict__ d_src,
+    unsigned long long E,
+    unsigned long long S
+) {
+    unsigned long long e = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (e >= E) return;
+    int seg = idx[e];
+    if (seg < 0 || (unsigned long long)seg >= S) { d_src[e] = 0.0f; return; }
+    d_src[e] = y[e] * (grad_out[e] - seg_dot[seg]);
+}
+
+// B2a. FNO2D Spectral Backward w.r.t. x_ft:
+//      d_x_ft[b, ci, m1, m2] = sum_co g_ft[b, co, m1, m2] * conj(w[co, ci, m1, m2])
+//      (irfft2 adjoint scaling: non-DC/Nyquist v-modes are weighted by 1/2 in rfft2->irfft2 pair,
+//       handled cleanly by scaling g_ft with (v==0 || (even_w && v==w/2) ? 1 : 0.5) before conj mul!)
+__global__ void synop_fno2d_bwd_dx_ft(
+    const float* __restrict__ g_ft,
+    const float* __restrict__ w_re,
+    const float* __restrict__ w_im,
+    float* __restrict__ dx_ft,
+    unsigned long long B_sz,
+    unsigned long long Cin,
+    unsigned long long Cout,
+    unsigned long long H,
+    unsigned long long W_f,
+    unsigned long long M1,
+    unsigned long long M2
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= B_sz * Cin * M1 * M2) return;
+    unsigned long long m2 = idx % M2;
+    unsigned long long tmp = idx / M2;
+    unsigned long long m1 = tmp % M1;
+    tmp /= M1;
+    unsigned long long ci = tmp % Cin;
+    unsigned long long bi = tmp / Cin;
+
+    float ar = 0.0f, ai = 0.0f;
+    for (unsigned long long co = 0ULL; co < Cout; ++co) {
+        unsigned long long g_off = (((bi * Cout + co) * H + m1) * W_f + m2) * 2ULL;
+        unsigned long long w_off = (((co * Cin + ci) * M1 + m1) * M2 + m2);
+        float gr = g_ft[g_off], gi = g_ft[g_off + 1ULL];
+        float wr = w_re[w_off], wi = w_im[w_off];
+        // g * conj(w) = (gr + i*gi)(wr - i*wi) = (gr*wr + gi*wi) + i*(gi*wr - gr*wi)
+        ar = fmaf(gr, wr, fmaf(gi, wi, ar));
+        ai = fmaf(gi, wr, fmaf(-gr, wi, ai));
+    }
+    unsigned long long x_off = (((bi * Cin + ci) * H + m1) * W_f + m2) * 2ULL;
+    dx_ft[x_off] = ar;
+    dx_ft[x_off + 1ULL] = ai;
+}
+
+// B2b. FNO2D Spectral Backward w.r.t. weights w_re, w_im [Cout, Cin, M1, M2]:
+//      For real loss L = sum g_out * irfft2(y_ft):
+//      dL/dw_re = mult * Re(conj(x_ft) * g_ft) / (H*W)
+//      dL/dw_im = mult * Im(conj(x_ft) * g_ft) / (H*W)  (Wait: y = x*w -> dy/dw_re = x, dy/dw_im = i*x)
+//      With Hermitian symmetry weight `mult` (1 for DC/Nyquist v, 2 for interior v):
+//      dL/dw_re = sum_b (mult / (H*W)) * (gr*xr + gi*xi)
+//      dL/dw_im = sum_b (mult / (H*W)) * (gi*xr - gr*xi)
+__global__ void synop_fno2d_bwd_dw(
+    const float* __restrict__ x_ft,
+    const float* __restrict__ g_ft,
+    float* __restrict__ dw_re,
+    float* __restrict__ dw_im,
+    unsigned long long B_sz,
+    unsigned long long Cin,
+    unsigned long long Cout,
+    unsigned long long H,
+    unsigned long long W,
+    unsigned long long W_f,
+    unsigned long long M1,
+    unsigned long long M2
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= Cout * Cin * M1 * M2) return;
+    unsigned long long m2 = idx % M2;
+    unsigned long long tmp = idx / M2;
+    unsigned long long m1 = tmp % M1;
+    tmp /= M1;
+    unsigned long long ci = tmp % Cin;
+    unsigned long long co = tmp / Cin;
+
+    float mult = (m2 == 0ULL || ((W & 1ULL) == 0ULL && m2 == (W >> 1))) ? 1.0f : 2.0f;
+    float sc = mult / (float)(H * W);
+    float ar = 0.0f, ai = 0.0f;
+    for (unsigned long long bi = 0ULL; bi < B_sz; ++bi) {
+        unsigned long long x_off = (((bi * Cin + ci) * H + m1) * W_f + m2) * 2ULL;
+        unsigned long long g_off = (((bi * Cout + co) * H + m1) * W_f + m2) * 2ULL;
+        float xr = x_ft[x_off], xi = x_ft[x_off + 1ULL];
+        float gr = g_ft[g_off], gi = g_ft[g_off + 1ULL];
+        ar = fmaf(gr, xr, fmaf(gi, xi, ar));
+        ai = fmaf(gi, xr, fmaf(-gr, xi, ai));
+    }
+    dw_re[idx] = ar * sc;
+    dw_im[idx] = ai * sc;
+}
+
 } // extern "C"

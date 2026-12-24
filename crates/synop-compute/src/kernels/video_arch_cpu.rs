@@ -41,6 +41,57 @@ pub fn cpu_causal_conv3d(
     if x.dtype() == ScalarDType::F32 { Ok(out) } else { out.cast(ctx, x.dtype()) }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_causal_conv3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    weight: &DenseTensor,
+    has_bias: bool,
+    stride: [usize; 3],
+    spatial_pad: [usize; 2],
+) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    let xd = x.dims();
+    let (n, c, t, h, w) = (xd[0], xd[1], xd[2], xd[3], xd[4]);
+    let pad_t = weight.dims()[2].saturating_sub(1);
+    let (pad_h, pad_w) = (spatial_pad[0], spatial_pad[1]);
+    let (ot, oh, ow) = (t + pad_t, h + 2 * pad_h, w + 2 * pad_w);
+    let xf = x.to_f32_vec(ctx)?;
+    let mut padded = vec![0.0f32; n * c * ot * oh * ow];
+    for nc in 0..(n * c) {
+        for ti in 0..t {
+            for hi in 0..h {
+                for wi in 0..w {
+                    padded[((nc * ot + ti + pad_t) * oh + hi + pad_h) * ow + wi + pad_w] =
+                        xf[((nc * t + ti) * h + hi) * w + wi];
+                }
+            }
+        }
+    }
+    let x_pad = DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64, ot as i64, oh as i64, ow as i64], &padded)?;
+    let go32 = if grad_out.dtype() == ScalarDType::F32 { grad_out.clone() } else { grad_out.cast(ctx, ScalarDType::F32)? };
+    let w32 = if weight.dtype() == ScalarDType::F32 { weight.clone() } else { weight.cast(ctx, ScalarDType::F32)? };
+    let (dx_pad, dw, db) = crate::specialized_ops::conv3d_bwd(ctx, &go32, &x_pad, &w32, has_bias, stride, [0, 0, 0])?;
+    let dxpf = dx_pad.to_f32_vec(ctx)?;
+    let mut dx = vec![0.0f32; n * c * t * h * w];
+    for nc in 0..(n * c) {
+        for ti in 0..t {
+            for hi in 0..h {
+                for wi in 0..w {
+                    dx[((nc * t + ti) * h + hi) * w + wi] =
+                        dxpf[((nc * ot + ti + pad_t) * oh + hi + pad_h) * ow + wi + pad_w];
+                }
+            }
+        }
+    }
+    let dt = x.dtype();
+    let to_dt = |tens: DenseTensor| if dt == ScalarDType::F32 { Ok(tens) } else { tens.cast(ctx, dt) };
+    let dx_t = to_dt(DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64, t as i64, h as i64, w as i64], &dx)?)?;
+    let dw_t = to_dt(dw)?;
+    let db_t = match db { Some(b) => Some(to_dt(b)?), None => None };
+    Ok((dx_t, dw_t, db_t))
+}
+
 pub fn cpu_patchify_3d(ctx: &ComputeContext, x: &DenseTensor, pt: usize, ph: usize, pw: usize) -> ComputeResult<DenseTensor> {
     let xd = x.dims();
     let (n, c, t, h, w) = (xd[0], xd[1], xd[2], xd[3], xd[4]);

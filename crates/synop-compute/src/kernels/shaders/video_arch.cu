@@ -43,6 +43,36 @@ __global__ void synop_causal_pad_3d(
     }
 }
 
+// 1b. Causal 3D Unpad (Backward adjoint of causal_pad_3d):
+//     src [N, C, T + pad_t, H + 2*pad_h, W + 2*pad_w] -> dst [N, C, T, H, W]
+__global__ void synop_causal_unpad_3d(
+    const void* __restrict__ src,
+    void* __restrict__ dst,
+    unsigned long long N,
+    unsigned long long C,
+    unsigned long long T,
+    unsigned long long H,
+    unsigned long long W,
+    unsigned long long pad_t,
+    unsigned long long pad_h,
+    unsigned long long pad_w,
+    unsigned long long dt_u64
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (idx >= N * C * T * H * W) return;
+    unsigned int dt = (unsigned int)dt_u64;
+    unsigned long long OT = T + pad_t, OH = H + 2ULL * pad_h, OW = W + 2ULL * pad_w;
+
+    unsigned long long w = idx % W;
+    unsigned long long tmp = idx / W;
+    unsigned long long h = tmp % H;
+    tmp /= H;
+    unsigned long long t = tmp % T;
+    unsigned long long nc = tmp / T;
+    unsigned long long s_idx = (((nc * OT + (t + pad_t)) * OH + (h + pad_h)) * OW + (w + pad_w));
+    synop_store_typed(dst, idx, synop_load_typed(src, s_idx, dt), dt);
+}
+
 // 2. 3D Video Patchify / Unpatchify
 __global__ void synop_patchify_3d(
     const void* __restrict__ src,

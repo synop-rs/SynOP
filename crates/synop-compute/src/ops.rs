@@ -2453,3 +2453,156 @@ pub fn fno2d_spectral_conv(
     }
     crate::kernels::geo_graph_arch_cpu::cpu_fno2d_spectral_conv(ctx, x, w_re, w_im)
 }
+
+// ============================================================================
+// Extended Architecture Backward Ops (Vision / Video / Audio / GNN / FNO2D)
+// ============================================================================
+
+/// AdaLN-Zero Backward (`dx, dshift, dscale, dgate`).
+#[allow(clippy::too_many_arguments)]
+pub fn adaln_zero_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    shift: &DenseTensor,
+    scale: &DenseTensor,
+    gate: Option<&DenseTensor>,
+    eps: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::vision_arch_cuda::cuda_adaln_zero_bwd(ctx, grad_out, x, shift, scale, gate, eps);
+    }
+    crate::kernels::vision_arch_cpu::cpu_adaln_zero_bwd(ctx, grad_out, x, shift, scale, gate, eps)
+}
+
+/// 3D Axial mRoPE Backward (inverse rotation).
+pub fn mrope_3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    pos_t: &DenseTensor,
+    pos_h: &DenseTensor,
+    pos_w: &DenseTensor,
+    theta_base: f32,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(grad_out.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::vision_arch_cuda::cuda_mrope_3d_bwd(ctx, grad_out, pos_t, pos_h, pos_w, theta_base);
+    }
+    crate::kernels::vision_arch_cpu::cpu_mrope_3d_bwd(ctx, grad_out, pos_t, pos_h, pos_w, theta_base)
+}
+
+/// RoIAlign 2D Backward (`grad_input [N, C, H, W]`).
+#[allow(clippy::too_many_arguments)]
+pub fn roi_align_2d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    rois: &DenseTensor,
+    n: usize,
+    c: usize,
+    h: usize,
+    w: usize,
+    spatial_scale: f32,
+    sampling_ratio: usize,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        return crate::kernels::vision_arch_cuda::cuda_roi_align_2d_bwd(ctx, grad_out, rois, n, c, h, w, spatial_scale, sampling_ratio);
+    }
+    crate::kernels::vision_arch_cpu::cpu_roi_align_2d_bwd(ctx, grad_out, rois, n, c, h, w, spatial_scale, sampling_ratio)
+}
+
+/// Causal 3D Conv Backward (`dx, dw, db`).
+#[allow(clippy::too_many_arguments)]
+pub fn causal_conv3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    weight: &DenseTensor,
+    has_bias: bool,
+    stride: [usize; 3],
+    spatial_pad: [usize; 2],
+) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::video_arch_cuda::cuda_causal_conv3d_bwd(ctx, grad_out, x, weight, has_bias, stride, spatial_pad);
+    }
+    crate::kernels::video_arch_cpu::cpu_causal_conv3d_bwd(ctx, grad_out, x, weight, has_bias, stride, spatial_pad)
+}
+
+/// 3D Patchify Backward (exact adjoint = `unpatchify_3d`).
+#[allow(clippy::too_many_arguments)]
+pub fn patchify_3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    t: usize,
+    h: usize,
+    w: usize,
+    pt: usize,
+    ph: usize,
+    pw: usize,
+) -> ComputeResult<DenseTensor> {
+    unpatchify_3d(ctx, grad_out, t, h, w, pt, ph, pw)
+}
+
+/// Conformer Conv Module Backward (`dx, d_pw1_w, d_dw_w, d_pw2_w`).
+pub fn conformer_conv_module_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    pw1_w: &DenseTensor,
+    dw_w: &DenseTensor,
+    pw2_w: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::audio_arch_cuda::cuda_conformer_conv_module_bwd(ctx, grad_out, x, pw1_w, dw_w, pw2_w);
+    }
+    crate::kernels::audio_arch_cpu::cpu_conformer_conv_module_bwd(ctx, grad_out, x, pw1_w, dw_w, pw2_w)
+}
+
+/// GPU/CPU CTC Loss Forward-Backward (`loss [B], d_log_probs [T, B, V]`).
+pub fn ctc_loss_bwd(
+    ctx: &ComputeContext,
+    log_probs: &DenseTensor,
+    targets: &DenseTensor,
+    input_lengths: &DenseTensor,
+    target_lengths: &DenseTensor,
+    blank: usize,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        return crate::kernels::audio_arch_cuda::cuda_ctc_loss_bwd(ctx, log_probs, targets, input_lengths, target_lengths, blank);
+    }
+    crate::kernels::audio_arch_cpu::cpu_ctc_loss_bwd(ctx, log_probs, targets, input_lengths, target_lengths, blank)
+}
+
+/// GNN Segment Softmax Backward (`d_src [E]`).
+pub fn gnn_segment_softmax_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    softmax_out: &DenseTensor,
+    index: &DenseTensor,
+    num_segments: usize,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        return crate::kernels::geo_graph_arch_cuda::cuda_gnn_segment_softmax_bwd(ctx, grad_out, softmax_out, index, num_segments);
+    }
+    crate::kernels::geo_graph_arch_cpu::cpu_gnn_segment_softmax_bwd(ctx, grad_out, softmax_out, index, num_segments)
+}
+
+/// FNO2D Spectral Convolution Backward (`dx, dw_re, dw_im`).
+pub fn fno2d_spectral_conv_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    w_re: &DenseTensor,
+    w_im: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        return crate::kernels::geo_graph_arch_cuda::cuda_fno2d_spectral_conv_bwd(ctx, grad_out, x, w_re, w_im);
+    }
+    crate::kernels::geo_graph_arch_cpu::cpu_fno2d_spectral_conv_bwd(ctx, grad_out, x, w_re, w_im)
+}
