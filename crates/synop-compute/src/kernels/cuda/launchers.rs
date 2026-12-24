@@ -584,7 +584,15 @@ pub fn cuda_flash_sdpa_f32_strided(
             &[max_chunk as i64, s_q as i64, s_kv as i64],
             ScalarDType::F32,
         )?;
-        let k_sm = compile_cuda_fn(ctx, "synop_sdpa_masked_softmax_f32")?;
+        let use_warp_sm = s_kv <= 64;
+        let k_sm = compile_cuda_fn(
+            ctx,
+            if use_warp_sm {
+                "synop_sdpa_masked_softmax_warp_f32"
+            } else {
+                "synop_sdpa_masked_softmax_f32"
+            },
+        )?;
         let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
             Some(lt) => (lt.buffer(), 1),
             None => (out.buffer(), 0),
@@ -661,8 +669,16 @@ pub fn cuda_flash_sdpa_f32_strided(
                 chunk as u64,
                 s_q as u64,
             ];
+            let sm_grid = if use_warp_sm {
+                let mut g = LaunchGrid::new_1d(1, 1);
+                g.grid = [(chunk * s_q).div_ceil(8) as u32, 1, 1];
+                g.block = [32, 8, 1];
+                g
+            } else {
+                LaunchGrid::new_1d((chunk * s_q) as u32, 256)
+            };
             let sm_args = KernelArgs::new(
-                LaunchGrid::new_1d((chunk * s_q) as u32, 256),
+                sm_grid,
                 &sm_bufs,
                 &sm_scalars,
             );

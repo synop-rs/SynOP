@@ -368,6 +368,54 @@ __global__ void synop_sdpa_masked_softmax_f32(
     }
 }
 
+// 3c-fast. Zero-barrier Warp-per-Row Causal-Masked Softmax for s_kv <= 64 (8 rows/block, 0 __syncthreads!).
+__global__ void synop_sdpa_masked_softmax_warp_f32(
+    float* __restrict__ S,
+    float* __restrict__ LSE,
+    unsigned long long s_q,
+    unsigned long long s_kv,
+    unsigned long long causal_offset,
+    unsigned long long is_causal,
+    unsigned long long has_lse,
+    unsigned long long lse_row_offset,
+    unsigned long long batch_h,
+    unsigned long long lse_head_stride
+) {
+    unsigned int lane = threadIdx.x;
+    unsigned int wid  = threadIdx.y;
+    unsigned long long global_row = (unsigned long long)blockIdx.x * 8ULL + (unsigned long long)wid;
+    if (global_row >= batch_h * s_q) return;
+    unsigned long long h_local = global_row / s_q;
+    unsigned long long qi = global_row % s_q;
+
+    float* row = S + global_row * s_kv;
+    unsigned long long valid_cols = is_causal
+        ? ((qi + 1ULL + causal_offset < s_kv) ? (qi + 1ULL + causal_offset) : s_kv)
+        : s_kv;
+
+    float v0 = ((unsigned long long)lane < valid_cols) ? row[lane] : -3.402823466e+38f;
+    float v1 = ((unsigned long long)(lane + 32u) < valid_cols) ? row[lane + 32u] : -3.402823466e+38f;
+    float mx = fmaxf(v0, v1);
+    mx = warp_reduce_max(mx);
+    mx = __shfl_sync(0xFFFFFFFFu, mx, 0);
+
+    float e0 = ((unsigned long long)lane < valid_cols) ? __expf(v0 - mx) : 0.0f;
+    float e1 = ((unsigned long long)(lane + 32u) < valid_cols) ? __expf(v1 - mx) : 0.0f;
+    float sum = warp_reduce_sum(e0 + e1);
+    sum = __shfl_sync(0xFFFFFFFFu, sum, 0);
+    float inv = (sum > 0.0f) ? (1.0f / sum) : 0.0f;
+
+    if ((unsigned long long)lane < s_kv) {
+        row[lane] = ((unsigned long long)lane < valid_cols) ? (e0 * inv) : 0.0f;
+    }
+    if ((unsigned long long)(lane + 32u) < s_kv) {
+        row[lane + 32u] = ((unsigned long long)(lane + 32u) < valid_cols) ? (e1 * inv) : 0.0f;
+    }
+    if (has_lse && lane == 0u) {
+        LSE[lse_row_offset + h_local * lse_head_stride + qi] = (sum > 0.0f) ? (mx + logf(sum)) : -3.402823466e+38f;
+    }
+}
+
 
 // 3d. Causal-Masked Softmax (F32 scores -> exact F32 softmax in registers -> BF16 P output + F32 LSE).
 //     Cuts P HBM write traffic in half and feeds 48+ TFLOPS BF16 Tensor Cores directly for P@V!
