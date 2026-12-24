@@ -248,3 +248,45 @@ def test_distributions_sparse_and_linalg(dev: str) -> None:
     b_vec = Tensor.from_list([5.0, 4.0], [2, 1], device=dev)
     sol = synop.linalg.solve(spd, b_vec)
     _close(sol.cpu().tolist(), [1.0, 1.0], tol=1e-4)
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+@pytest.mark.parametrize("dt", ["bf16", "f16"])
+def test_native_bf16_f16_kernels(dev: str, dt: str) -> None:
+    expected_dt = synop.bfloat16 if dt == "bf16" else synop.float16
+    x = Tensor.from_list([3.0, 1.0, 4.0, 1.5, 5.0, 2.0], [2, 3], device=dev).cast(dt)
+    assert x.dtype == expected_dt
+
+    # Native scalar op preserves dtype
+    y = x * 2.0 + 1.0
+    assert y.dtype == expected_dt
+    _close(y.cast("f32").cpu().tolist(), [7.0, 3.0, 9.0, 4.0, 11.0, 5.0], tol=5e-2)
+
+    # Native repeat preserves dtype
+    rep = x.repeat([1, 2])
+    assert rep.dtype == expected_dt and rep.shape == [2, 6]
+
+    # Native prod & argmin & sort preserve dtype
+    pr = x.prod(dim=-1)
+    assert pr.dtype == expected_dt
+    _close(pr.cast("f32").cpu().tolist(), [12.0, 15.0], tol=2e-1)
+    assert x.argmin(dim=-1).cpu().tolist() == [1, 0]
+
+    sv, si = x.sort(dim=-1, descending=False)
+    assert sv.dtype == expected_dt
+    _close(sv.cast("f32").cpu().tolist(), [1.0, 3.0, 4.0, 1.5, 2.0, 5.0], tol=5e-2)
+    assert si.cpu().tolist() == [1, 0, 2, 0, 2, 1]
+
+    # Native BF16/F16 CSR & COO SpMM
+    crow = Tensor.from_i32_list([0, 2, 3, 4], [4], device=dev)
+    ridx = Tensor.from_i32_list([0, 0, 1, 2], [4], device=dev)
+    cidx = Tensor.from_i32_list([0, 3, 2, 1], [4], device=dev)
+    vals = Tensor.from_list([2.0, 3.0, 4.0, 5.0], [4], device=dev).cast(dt)
+    rhs = Tensor.from_list([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], [4, 2], device=dev).cast(dt)
+    out_csr = synop.sparse.csr_spmm(crow, cidx, vals, rhs, 3)
+    out_coo = synop.sparse.coo_spmm(ridx, cidx, vals, rhs, 3)
+    assert out_csr.dtype == expected_dt
+    assert out_coo.dtype == expected_dt
+    expected = [23.0, 28.0, 20.0, 24.0, 15.0, 20.0]
+    _close(out_csr.cast("f32").cpu().tolist(), expected, tol=2e-1)
+    _close(out_coo.cast("f32").cpu().tolist(), expected, tol=2e-1)

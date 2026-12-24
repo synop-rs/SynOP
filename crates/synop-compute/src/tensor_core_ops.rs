@@ -843,28 +843,33 @@ pub fn pad_nd(
 }
 
 /// Scalar elementwise op (`op_code`: `0=add, 1=sub, 2=rsub, 3=mul, 4=div, 5=rdiv, 6=pow`).
+/// Natively executes `F32`, `BF16`, and `F16` on GPU with zero F32-cast scratch.
 pub fn scalar_op(ctx: &ComputeContext, x: &DenseTensor, op_code: u64, scalar: f32) -> ComputeResult<DenseTensor> {
     let xc = x.contiguous(ctx)?;
     let io_dtype = xc.dtype();
-    if io_dtype != synop_dtype::ScalarDType::F32 {
-        return scalar_op(ctx, &xc.cast(ctx, synop_dtype::ScalarDType::F32)?, op_code, scalar)?.cast(ctx, io_dtype);
+    let mode = resolve_dispatch_mode(ctx)?;
+    if mode == DomainDispatchMode::NativeCuda
+        && matches!(io_dtype, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let out_dims = dims_i64(&xc);
+        let out = DenseTensor::allocate(ctx, &out_dims, io_dtype)?;
+        if out.numel() > 0 {
+            crate::kernels::tensor_manip_cuda::cuda_scalar_op_typed(ctx, &xc, &out, op_code, scalar)?;
+        }
+        return Ok(out);
+    }
+    if io_dtype != ScalarDType::F32 {
+        return scalar_op(ctx, &xc.cast(ctx, ScalarDType::F32)?, op_code, scalar)?.cast(ctx, io_dtype);
     }
     let out_dims = dims_i64(&xc);
-    let out = DenseTensor::allocate(ctx, &out_dims, synop_dtype::ScalarDType::F32)?;
+    let out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
     if out.numel() == 0 {
         return Ok(out);
     }
-    match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCuda => {
-            crate::kernels::tensor_manip_cuda::cuda_scalar_op_f32(ctx, &xc, &out, op_code, scalar)?;
-            return Ok(out);
-        }
-        DomainDispatchMode::HostBridged => {
-            let cpu = crate::backend::shared_cpu_bridge_ctx()?;
-            let xh = xc.to_device(ctx, &cpu)?;
-            return scalar_op(&cpu, &xh, op_code, scalar)?.to_device(&cpu, ctx);
-        }
-        DomainDispatchMode::NativeCpu => {}
+    if mode == DomainDispatchMode::HostBridged {
+        let cpu = crate::backend::shared_cpu_bridge_ctx()?;
+        let xh = xc.to_device(ctx, &cpu)?;
+        return scalar_op(&cpu, &xh, op_code, scalar)?.to_device(&cpu, ctx);
     }
     let s_ptr = xc.buffer().raw_ptr() as usize;
     let d_ptr = out.buffer().raw_ptr() as usize;
@@ -887,6 +892,7 @@ pub fn scalar_op(ctx: &ComputeContext, x: &DenseTensor, op_code: u64, scalar: f3
 }
 
 /// Repeats tensor along each dimension (`repeats.len() == x.rank()`).
+/// Natively executes 2-byte (`BF16`/`F16`/`U16`/`I16`) and 4-byte (`F32`/`U32`/`I32`) dtypes on GPU.
 pub fn repeat_nd(ctx: &ComputeContext, x: &DenseTensor, repeats: &[usize]) -> ComputeResult<DenseTensor> {
     let xc = x.contiguous(ctx)?;
     let rank = xc.rank();
@@ -894,9 +900,6 @@ pub fn repeat_nd(ctx: &ComputeContext, x: &DenseTensor, repeats: &[usize]) -> Co
         return Err(ComputeError::InvalidArgument("repeat_nd: repeats.len() must match rank (<= 6)"));
     }
     let io_dtype = xc.dtype();
-    if io_dtype != synop_dtype::ScalarDType::F32 {
-        return repeat_nd(ctx, &xc.cast(ctx, synop_dtype::ScalarDType::F32)?, repeats)?.cast(ctx, io_dtype);
-    }
     let dims = xc.dims();
     let mut in_d = [1usize; 6];
     let mut out_d = [1usize; 6];
@@ -906,21 +909,25 @@ pub fn repeat_nd(ctx: &ComputeContext, x: &DenseTensor, repeats: &[usize]) -> Co
         out_d[i] = dims[i] * repeats[i];
         out_dims.push(out_d[i] as i64);
     }
-    let out = DenseTensor::allocate(ctx, &out_dims, synop_dtype::ScalarDType::F32)?;
+    let mode = resolve_dispatch_mode(ctx)?;
+    if mode == DomainDispatchMode::NativeCuda && matches!(io_dtype.byte_size(), 2 | 4) {
+        let out = DenseTensor::allocate(ctx, &out_dims, io_dtype)?;
+        if out.numel() > 0 {
+            crate::kernels::tensor_manip_cuda::cuda_repeat_nd_typed(ctx, &xc, &out, in_d, out_d)?;
+        }
+        return Ok(out);
+    }
+    if io_dtype != ScalarDType::F32 {
+        return repeat_nd(ctx, &xc.cast(ctx, ScalarDType::F32)?, repeats)?.cast(ctx, io_dtype);
+    }
+    let out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
     if out.numel() == 0 {
         return Ok(out);
     }
-    match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCuda => {
-            crate::kernels::tensor_manip_cuda::cuda_repeat_nd_f32(ctx, &xc, &out, in_d, out_d)?;
-            return Ok(out);
-        }
-        DomainDispatchMode::HostBridged => {
-            let cpu = crate::backend::shared_cpu_bridge_ctx()?;
-            let xh = xc.to_device(ctx, &cpu)?;
-            return repeat_nd(&cpu, &xh, repeats)?.to_device(&cpu, ctx);
-        }
-        DomainDispatchMode::NativeCpu => {}
+    if mode == DomainDispatchMode::HostBridged {
+        let cpu = crate::backend::shared_cpu_bridge_ctx()?;
+        let xh = xc.to_device(ctx, &cpu)?;
+        return repeat_nd(&cpu, &xh, repeats)?.to_device(&cpu, ctx);
     }
     let s_ptr = xc.buffer().raw_ptr() as usize;
     let d_ptr = out.buffer().raw_ptr() as usize;
@@ -941,30 +948,35 @@ pub fn repeat_nd(ctx: &ComputeContext, x: &DenseTensor, repeats: &[usize]) -> Co
     Ok(out)
 }
 
-/// Product reduction along `dim`.
+/// Product reduction along `dim` (`F32`, `BF16`, `F16` native on GPU with FP32 accumulation).
 pub fn prod_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize, keepdim: bool) -> ComputeResult<DenseTensor> {
     let xc = x.contiguous(ctx)?;
     let io_dtype = xc.dtype();
-    if io_dtype != synop_dtype::ScalarDType::F32 {
-        return prod_dim(ctx, &xc.cast(ctx, synop_dtype::ScalarDType::F32)?, dim, keepdim)?.cast(ctx, io_dtype);
+    let mode = resolve_dispatch_mode(ctx)?;
+    if mode == DomainDispatchMode::NativeCuda
+        && matches!(io_dtype, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let (outer, dim_len, inner) = outer_dim_inner(&xc, dim)?;
+        let out_dims = reduced_dims(&xc, dim, keepdim);
+        let out = DenseTensor::allocate(ctx, &out_dims, io_dtype)?;
+        if out.numel() > 0 {
+            crate::kernels::tensor_manip_cuda::cuda_prod_dim_typed(ctx, &xc, &out, outer, dim_len, inner)?;
+        }
+        return Ok(out);
+    }
+    if io_dtype != ScalarDType::F32 {
+        return prod_dim(ctx, &xc.cast(ctx, ScalarDType::F32)?, dim, keepdim)?.cast(ctx, io_dtype);
     }
     let (outer, dim_len, inner) = outer_dim_inner(&xc, dim)?;
     let out_dims = reduced_dims(&xc, dim, keepdim);
-    let out = DenseTensor::allocate(ctx, &out_dims, synop_dtype::ScalarDType::F32)?;
+    let out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
     if out.numel() == 0 {
         return Ok(out);
     }
-    match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCuda => {
-            crate::kernels::tensor_manip_cuda::cuda_prod_dim_f32(ctx, &xc, &out, outer, dim_len, inner)?;
-            return Ok(out);
-        }
-        DomainDispatchMode::HostBridged => {
-            let cpu = crate::backend::shared_cpu_bridge_ctx()?;
-            let xh = xc.to_device(ctx, &cpu)?;
-            return prod_dim(&cpu, &xh, dim, keepdim)?.to_device(&cpu, ctx);
-        }
-        DomainDispatchMode::NativeCpu => {}
+    if mode == DomainDispatchMode::HostBridged {
+        let cpu = crate::backend::shared_cpu_bridge_ctx()?;
+        let xh = xc.to_device(ctx, &cpu)?;
+        return prod_dim(&cpu, &xh, dim, keepdim)?.to_device(&cpu, ctx);
     }
     let s_ptr = xc.buffer().raw_ptr() as usize;
     let d_ptr = out.buffer().raw_ptr() as usize;
@@ -983,31 +995,36 @@ pub fn prod_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize, keepdim: bool
     Ok(out)
 }
 
-/// Argmin along `dim`.
+/// Argmin along `dim` (`F32`, `BF16`, `F16` native on GPU).
 pub fn argmin_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize) -> ComputeResult<DenseTensor> {
     let xc = x.contiguous(ctx)?;
-    let x32 = if xc.dtype() != synop_dtype::ScalarDType::F32 {
-        xc.cast(ctx, synop_dtype::ScalarDType::F32)?
+    let mode = resolve_dispatch_mode(ctx)?;
+    if mode == DomainDispatchMode::NativeCuda
+        && matches!(xc.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let (outer, dim_len, inner) = outer_dim_inner(&xc, dim)?;
+        let out_dims = reduced_dims(&xc, dim, false);
+        let out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
+        if out.numel() > 0 {
+            crate::kernels::tensor_manip_cuda::cuda_argmin_dim_typed(ctx, &xc, &out, outer, dim_len, inner)?;
+        }
+        return Ok(out);
+    }
+    let x32 = if xc.dtype() != ScalarDType::F32 {
+        xc.cast(ctx, ScalarDType::F32)?
     } else {
         xc
     };
     let (outer, dim_len, inner) = outer_dim_inner(&x32, dim)?;
     let out_dims = reduced_dims(&x32, dim, false);
-    let out = DenseTensor::allocate(ctx, &out_dims, synop_dtype::ScalarDType::F32)?;
+    let out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
     if out.numel() == 0 {
         return Ok(out);
     }
-    match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCuda => {
-            crate::kernels::tensor_manip_cuda::cuda_argmin_dim_f32(ctx, &x32, &out, outer, dim_len, inner)?;
-            return Ok(out);
-        }
-        DomainDispatchMode::HostBridged => {
-            let cpu = crate::backend::shared_cpu_bridge_ctx()?;
-            let xh = x32.to_device(ctx, &cpu)?;
-            return argmin_dim(&cpu, &xh, dim)?.to_device(&cpu, ctx);
-        }
-        DomainDispatchMode::NativeCpu => {}
+    if mode == DomainDispatchMode::HostBridged {
+        let cpu = crate::backend::shared_cpu_bridge_ctx()?;
+        let xh = x32.to_device(ctx, &cpu)?;
+        return argmin_dim(&cpu, &xh, dim)?.to_device(&cpu, ctx);
     }
     let s_ptr = x32.buffer().raw_ptr() as usize;
     let d_ptr = out.buffer().raw_ptr() as usize;
@@ -1032,7 +1049,7 @@ pub fn argmin_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize) -> ComputeR
 }
 
 /// Sorts elements along `dim`, returning `(sorted_values, indices)`.
-/// Uses GPU SMEM bitonic sort for `dim_len <= 2048` and parallel CPU sort otherwise.
+/// Uses native `F32`/`BF16`/`F16` GPU SMEM bitonic sort for `dim_len <= 2048` and parallel CPU sort otherwise.
 pub fn sort_dim(
     ctx: &ComputeContext,
     x: &DenseTensor,
@@ -1041,31 +1058,37 @@ pub fn sort_dim(
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
     let xc = x.contiguous(ctx)?;
     let io_dtype = xc.dtype();
-    if io_dtype != synop_dtype::ScalarDType::F32 {
-        let (v, i) = sort_dim(ctx, &xc.cast(ctx, synop_dtype::ScalarDType::F32)?, dim, descending)?;
+    let (outer, dim_len, inner) = outer_dim_inner(&xc, dim)?;
+    let mode = resolve_dispatch_mode(ctx)?;
+    if mode == DomainDispatchMode::NativeCuda
+        && dim_len <= 2048
+        && matches!(io_dtype, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let out_dims = dims_i64(&xc);
+        let out_vals = DenseTensor::allocate(ctx, &out_dims, io_dtype)?;
+        let out_idxs = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
+        if out_vals.numel() > 0 {
+            crate::kernels::tensor_manip_cuda::cuda_sort_bitonic_typed(
+                ctx, &xc, &out_vals, &out_idxs, outer, dim_len, inner, descending,
+            )?;
+        }
+        return Ok((out_vals, out_idxs));
+    }
+    if io_dtype != ScalarDType::F32 {
+        let (v, i) = sort_dim(ctx, &xc.cast(ctx, ScalarDType::F32)?, dim, descending)?;
         return Ok((v.cast(ctx, io_dtype)?, i));
     }
-    let (outer, dim_len, inner) = outer_dim_inner(&xc, dim)?;
     let out_dims = dims_i64(&xc);
-    let out_vals = DenseTensor::allocate(ctx, &out_dims, synop_dtype::ScalarDType::F32)?;
-    let out_idxs = DenseTensor::allocate(ctx, &out_dims, synop_dtype::ScalarDType::F32)?;
+    let out_vals = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
+    let out_idxs = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
     if out_vals.numel() == 0 {
         return Ok((out_vals, out_idxs));
     }
-    match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCuda if dim_len <= 2048 => {
-            crate::kernels::tensor_manip_cuda::cuda_sort_bitonic_f32(
-                ctx, &xc, &out_vals, &out_idxs, outer, dim_len, inner, descending,
-            )?;
-            return Ok((out_vals, out_idxs));
-        }
-        DomainDispatchMode::NativeCuda | DomainDispatchMode::HostBridged => {
-            let cpu = crate::backend::shared_cpu_bridge_ctx()?;
-            let xh = xc.to_device(ctx, &cpu)?;
-            let (vh, ih) = sort_dim(&cpu, &xh, dim, descending)?;
-            return Ok((vh.to_device(&cpu, ctx)?, ih.to_device(&cpu, ctx)?));
-        }
-        DomainDispatchMode::NativeCpu => {}
+    if mode != DomainDispatchMode::NativeCpu {
+        let cpu = crate::backend::shared_cpu_bridge_ctx()?;
+        let xh = xc.to_device(ctx, &cpu)?;
+        let (vh, ih) = sort_dim(&cpu, &xh, dim, descending)?;
+        return Ok((vh.to_device(&cpu, ctx)?, ih.to_device(&cpu, ctx)?));
     }
     let s_ptr = xc.buffer().raw_ptr() as usize;
     let dv_ptr = out_vals.buffer().raw_ptr() as usize;

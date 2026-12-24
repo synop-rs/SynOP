@@ -1,10 +1,12 @@
 //! CUDA NVRTC kernels and launchers for general N-D tensor manipulation (`flip`, `roll`, `pad_nd`).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use synop_dtype::ScalarDType;
 use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
-use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
+use crate::kernels::cuda_common::CUDA_COMMON_PTX_HELPERS;
+use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
 const TENSOR_MANIP_CUDA_SRC: &str = r#"
 extern "C" {
@@ -119,17 +121,19 @@ __global__ void synop_pad_4d_f32(
     dst[idx] = in_bounds ? src[src_idx] : __uint_as_float((unsigned int)val_bits);
 }
 
-// 4. Scalar elementwise op (op: 0=add, 1=sub, 2=rsub, 3=mul, 4=div, 5=rdiv, 6=pow)
-__global__ void synop_scalar_op_f32(
-    const float* __restrict__ src,
-    float* __restrict__ dst,
+// 4. Native typed scalar elementwise op (dtype_code: 0=F32, 1=BF16, 2=F16)
+__global__ void synop_scalar_op_typed(
+    const void* __restrict__ src,
+    void* __restrict__ dst,
     unsigned long long numel_u,
     unsigned long long op_code,
-    unsigned long long scalar_bits
+    unsigned long long scalar_bits,
+    unsigned long long dtype_code_u
 ) {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= (unsigned int)numel_u) return;
-    float x = src[idx];
+    unsigned int dt = (unsigned int)dtype_code_u;
+    float x = synop_load_typed(src, (unsigned long long)idx, dt);
     float s = __uint_as_float((unsigned int)scalar_bits);
     float r = x;
     if (op_code == 0ULL) r = x + s;
@@ -139,19 +143,20 @@ __global__ void synop_scalar_op_f32(
     else if (op_code == 4ULL) r = x / s;
     else if (op_code == 5ULL) r = s / x;
     else r = powf(x, s);
-    dst[idx] = r;
+    synop_store_typed(dst, (unsigned long long)idx, r, dt);
 }
 
-// 5. Repeat N-D (up to 6D, 32-bit div/mod)
-__global__ void synop_repeat_nd_f32(
-    const float* __restrict__ src,
-    float* __restrict__ dst,
+// 5. Repeat N-D (up to 6D, 32-bit div/mod, elem_bytes = 2 for BF16/F16 or 4 for F32/U32/I32)
+__global__ void synop_repeat_nd_typed(
+    const void* __restrict__ src,
+    void* __restrict__ dst,
     unsigned long long rank_u,
     unsigned long long out_numel_u,
     unsigned long long id0, unsigned long long id1, unsigned long long id2,
     unsigned long long id3, unsigned long long id4, unsigned long long id5,
     unsigned long long od0, unsigned long long od1, unsigned long long od2,
-    unsigned long long od3, unsigned long long od4, unsigned long long od5
+    unsigned long long od3, unsigned long long od4, unsigned long long od5,
+    unsigned long long elem_bytes_u
 ) {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= (unsigned int)out_numel_u) return;
@@ -168,70 +173,80 @@ __global__ void synop_repeat_nd_f32(
         src_idx += sc * src_stride;
         src_stride *= in_d[i];
     }
-    dst[idx] = src[src_idx];
+    if (elem_bytes_u == 2ULL) {
+        ((unsigned short*)dst)[idx] = ((const unsigned short*)src)[src_idx];
+    } else {
+        ((unsigned int*)dst)[idx] = ((const unsigned int*)src)[src_idx];
+    }
 }
 
-// 6. Prod reduction along dim
-__global__ void synop_prod_dim_f32(
-    const float* __restrict__ src,
-    float* __restrict__ dst,
+// 6. Native typed prod reduction along dim (FP32 accumulation)
+__global__ void synop_prod_dim_typed(
+    const void* __restrict__ src,
+    void* __restrict__ dst,
     unsigned long long outer_u,
     unsigned long long dim_len_u,
-    unsigned long long inner_u
+    unsigned long long inner_u,
+    unsigned long long dtype_code_u
 ) {
     unsigned int inner = (unsigned int)inner_u;
     unsigned int total = (unsigned int)outer_u * inner;
     unsigned int gid = blockIdx.x * blockDim.x + threadIdx.x;
     if (gid >= total) return;
+    unsigned int dt = (unsigned int)dtype_code_u;
     unsigned int o = gid / inner;
     unsigned int in_i = gid - o * inner;
     unsigned int dl = (unsigned int)dim_len_u;
     unsigned long long base = (unsigned long long)o * (unsigned long long)dl * (unsigned long long)inner + (unsigned long long)in_i;
     float p = 1.0f;
     for (unsigned int k = 0U; k < dl; ++k) {
-        p *= src[base + (unsigned long long)k * (unsigned long long)inner];
+        p *= synop_load_typed(src, base + (unsigned long long)k * (unsigned long long)inner, dt);
     }
-    dst[gid] = p;
+    synop_store_typed(dst, (unsigned long long)gid, p, dt);
 }
 
-// 7. Argmin along dim (outputs f32 index for consistency with argmax_dim)
-__global__ void synop_argmin_dim_f32(
-    const float* __restrict__ src,
+// 7. Native typed argmin along dim
+__global__ void synop_argmin_dim_typed(
+    const void* __restrict__ src,
     float* __restrict__ dst,
     unsigned long long outer_u,
     unsigned long long dim_len_u,
-    unsigned long long inner_u
+    unsigned long long inner_u,
+    unsigned long long dtype_code_u
 ) {
     unsigned int inner = (unsigned int)inner_u;
     unsigned int total = (unsigned int)outer_u * inner;
     unsigned int gid = blockIdx.x * blockDim.x + threadIdx.x;
     if (gid >= total) return;
+    unsigned int dt = (unsigned int)dtype_code_u;
     unsigned int o = gid / inner;
     unsigned int in_i = gid - o * inner;
     unsigned int dl = (unsigned int)dim_len_u;
     unsigned long long base = (unsigned long long)o * (unsigned long long)dl * (unsigned long long)inner + (unsigned long long)in_i;
-    float best_v = src[base];
+    float best_v = synop_load_typed(src, base, dt);
     unsigned int best_k = 0U;
     for (unsigned int k = 1U; k < dl; ++k) {
-        float v = src[base + (unsigned long long)k * (unsigned long long)inner];
+        float v = synop_load_typed(src, base + (unsigned long long)k * (unsigned long long)inner, dt);
         if (v < best_v) { best_v = v; best_k = k; }
     }
     dst[gid] = (float)best_k;
 }
 
-// 8. Shared-memory bitonic sort along dim (supports dim_len <= 2048, 1 block per slice)
-__global__ void synop_sort_bitonic_f32(
-    const float* __restrict__ src,
-    float* __restrict__ dst_vals,
+// 8. Native typed shared-memory bitonic sort along dim (dim_len <= 2048, 1 block per slice)
+__global__ void synop_sort_bitonic_typed(
+    const void* __restrict__ src,
+    void* __restrict__ dst_vals,
     float* __restrict__ dst_idxs,
     unsigned long long outer_u,
     unsigned long long dim_len_u,
     unsigned long long inner_u,
     unsigned long long pad_n_u,
-    unsigned long long descending_u
+    unsigned long long descending_u,
+    unsigned long long dtype_code_u
 ) {
     extern __shared__ unsigned char sm_raw[];
     unsigned int pad_n = (unsigned int)pad_n_u;
+    unsigned int dt = (unsigned int)dtype_code_u;
     float* s_val = (float*)sm_raw;
     unsigned int* s_idx = (unsigned int*)(s_val + pad_n);
 
@@ -247,7 +262,7 @@ __global__ void synop_sort_bitonic_f32(
     float pad_val = descending_u ? -3.402823466e+38f : 3.402823466e+38f;
     for (unsigned int i = threadIdx.x; i < pad_n; i += blockDim.x) {
         if (i < dl) {
-            s_val[i] = src[base + (unsigned long long)i * (unsigned long long)inner];
+            s_val[i] = synop_load_typed(src, base + (unsigned long long)i * (unsigned long long)inner, dt);
             s_idx[i] = i;
         } else {
             s_val[i] = pad_val;
@@ -278,7 +293,7 @@ __global__ void synop_sort_bitonic_f32(
 
     for (unsigned int i = threadIdx.x; i < dl; i += blockDim.x) {
         unsigned long long out_off = base + (unsigned long long)i * (unsigned long long)inner;
-        dst_vals[out_off] = s_val[i];
+        synop_store_typed(dst_vals, out_off, s_val[i], dt);
         dst_idxs[out_off] = (float)s_idx[i];
     }
 }
@@ -286,12 +301,27 @@ __global__ void synop_sort_bitonic_f32(
 } // extern "C"
 "#;
 
+fn manip_cuda_src() -> &'static str {
+    static SRC: OnceLock<String> = OnceLock::new();
+    SRC.get_or_init(|| format!("{CUDA_COMMON_PTX_HELPERS}\n{TENSOR_MANIP_CUDA_SRC}"))
+}
+
+#[inline]
+fn dtype_code(dt: ScalarDType) -> ComputeResult<u64> {
+    match dt {
+        ScalarDType::F32 => Ok(0),
+        ScalarDType::BF16 => Ok(1),
+        ScalarDType::F16 => Ok(2),
+        _ => Err(ComputeError::InvalidArgument("tensor_manip_cuda: expected F32, BF16, or F16")),
+    }
+}
+
 fn compile_manip_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
     ctx.get_or_compile_source(
         entry,
         entry,
         KernelSpec::FMT_CUDA_NVRTC_SRC,
-        TENSOR_MANIP_CUDA_SRC.as_bytes(),
+        manip_cuda_src().as_bytes(),
     )
 }
 
@@ -393,7 +423,7 @@ pub fn cuda_pad_nd_f32(
     Ok(())
 }
 
-pub fn cuda_scalar_op_f32(
+pub fn cuda_scalar_op_typed(
     ctx: &ComputeContext,
     src: &DenseTensor,
     dst: &DenseTensor,
@@ -404,9 +434,10 @@ pub fn cuda_scalar_op_f32(
     if numel == 0 {
         return Ok(());
     }
-    let kern = compile_manip_fn(ctx, "synop_scalar_op_f32")?;
+    let dt = dtype_code(src.dtype())?;
+    let kern = compile_manip_fn(ctx, "synop_scalar_op_typed")?;
     let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
-    let scalars = [numel as u64, op_code, scalar.to_bits() as u64];
+    let scalars = [numel as u64, op_code, scalar.to_bits() as u64, dt];
     ctx.device().launch(
         ctx.stream().as_ref(),
         kern.as_ref(),
@@ -416,7 +447,7 @@ pub fn cuda_scalar_op_f32(
     Ok(())
 }
 
-pub fn cuda_repeat_nd_f32(
+pub fn cuda_repeat_nd_typed(
     ctx: &ComputeContext,
     src: &DenseTensor,
     dst: &DenseTensor,
@@ -427,12 +458,17 @@ pub fn cuda_repeat_nd_f32(
     if out_numel == 0 {
         return Ok(());
     }
-    let kern = compile_manip_fn(ctx, "synop_repeat_nd_f32")?;
+    let elem_bytes = src.dtype().byte_size() as u64;
+    if elem_bytes != 2 && elem_bytes != 4 {
+        return Err(ComputeError::InvalidArgument("cuda_repeat_nd_typed: expected 2-byte or 4-byte dtype"));
+    }
+    let kern = compile_manip_fn(ctx, "synop_repeat_nd_typed")?;
     let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
     let scalars = [
         src.rank() as u64, out_numel as u64,
         in_d[0] as u64, in_d[1] as u64, in_d[2] as u64, in_d[3] as u64, in_d[4] as u64, in_d[5] as u64,
         out_d[0] as u64, out_d[1] as u64, out_d[2] as u64, out_d[3] as u64, out_d[4] as u64, out_d[5] as u64,
+        elem_bytes,
     ];
     ctx.device().launch(
         ctx.stream().as_ref(),
@@ -443,7 +479,7 @@ pub fn cuda_repeat_nd_f32(
     Ok(())
 }
 
-pub fn cuda_prod_dim_f32(
+pub fn cuda_prod_dim_typed(
     ctx: &ComputeContext,
     src: &DenseTensor,
     dst: &DenseTensor,
@@ -455,9 +491,10 @@ pub fn cuda_prod_dim_f32(
     if total == 0 {
         return Ok(());
     }
-    let kern = compile_manip_fn(ctx, "synop_prod_dim_f32")?;
+    let dt = dtype_code(src.dtype())?;
+    let kern = compile_manip_fn(ctx, "synop_prod_dim_typed")?;
     let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
-    let scalars = [outer as u64, dim_len as u64, inner as u64];
+    let scalars = [outer as u64, dim_len as u64, inner as u64, dt];
     ctx.device().launch(
         ctx.stream().as_ref(),
         kern.as_ref(),
@@ -467,7 +504,7 @@ pub fn cuda_prod_dim_f32(
     Ok(())
 }
 
-pub fn cuda_argmin_dim_f32(
+pub fn cuda_argmin_dim_typed(
     ctx: &ComputeContext,
     src: &DenseTensor,
     dst: &DenseTensor,
@@ -479,9 +516,10 @@ pub fn cuda_argmin_dim_f32(
     if total == 0 {
         return Ok(());
     }
-    let kern = compile_manip_fn(ctx, "synop_argmin_dim_f32")?;
+    let dt = dtype_code(src.dtype())?;
+    let kern = compile_manip_fn(ctx, "synop_argmin_dim_typed")?;
     let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), dst.buffer()];
-    let scalars = [outer as u64, dim_len as u64, inner as u64];
+    let scalars = [outer as u64, dim_len as u64, inner as u64, dt];
     ctx.device().launch(
         ctx.stream().as_ref(),
         kern.as_ref(),
@@ -491,7 +529,7 @@ pub fn cuda_argmin_dim_f32(
     Ok(())
 }
 
-pub fn cuda_sort_bitonic_f32(
+pub fn cuda_sort_bitonic_typed(
     ctx: &ComputeContext,
     src: &DenseTensor,
     dst_vals: &DenseTensor,
@@ -505,13 +543,14 @@ pub fn cuda_sort_bitonic_f32(
     if total_slices == 0 || dim_len == 0 {
         return Ok(());
     }
+    let dt = dtype_code(src.dtype())?;
     let pad_n = dim_len.next_power_of_two().max(2);
     let threads = pad_n.min(512) as u32;
     let smem = (pad_n * 8) as u32;
-    let kern = compile_manip_fn(ctx, "synop_sort_bitonic_f32")?;
+    let kern = compile_manip_fn(ctx, "synop_sort_bitonic_typed")?;
     let bufs: [&dyn DeviceBuffer; 3] = [src.buffer(), dst_vals.buffer(), dst_idxs.buffer()];
     let scalars = [
-        outer as u64, dim_len as u64, inner as u64, pad_n as u64, u64::from(descending),
+        outer as u64, dim_len as u64, inner as u64, pad_n as u64, u64::from(descending), dt,
     ];
     let grid = LaunchGrid::new_3d([total_slices as u32, 1, 1], [threads, 1, 1], smem);
     ctx.device().launch(

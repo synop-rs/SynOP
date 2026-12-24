@@ -573,7 +573,8 @@ impl ComputeBackend for CudaBackend {
 }
 
 /// Built-in AMD ROCm / HIP compute backend plugin (`DeviceKind::ROCM`).
-/// Inherits full 120+ op coverage via Host-Bridge fallback while advertising ROCm CDNA capabilities.
+/// Dispatches native HIPRTC kernels (`F32`/`BF16`/`F16`) via `portable_shaders`, falling back
+/// transparently to Host-Bridge for unimplemented op/dtype combinations.
 pub struct RocmBackend;
 
 impl ComputeBackend for RocmBackend {
@@ -598,9 +599,62 @@ impl ComputeBackend for RocmBackend {
             supports_custom_quant: false,
         }
     }
+    fn binary_broadcast_typed(
+        &self,
+        ctx: &ComputeContext,
+        a: &DenseTensor,
+        b: &DenseTensor,
+        op: BinaryBroadcastOp,
+    ) -> ComputeResult<DenseTensor> {
+        let code = match op {
+            BinaryBroadcastOp::Add => 0,
+            BinaryBroadcastOp::Sub => 1,
+            BinaryBroadcastOp::Mul => 2,
+            BinaryBroadcastOp::Div => 3,
+            BinaryBroadcastOp::Max => 4,
+            BinaryBroadcastOp::Min => 5,
+        };
+        if let Some(out) = crate::kernels::portable_shaders::try_portable_binary_elem(ctx, a, b, code)? {
+            return Ok(out);
+        }
+        let cpu = shared_cpu_bridge_ctx()?;
+        cpu_binary_broadcast_typed(&cpu, &a.to_device(ctx, &cpu)?, &b.to_device(ctx, &cpu)?, op)?
+            .to_device(&cpu, ctx)
+    }
+    fn matmul_typed(
+        &self,
+        ctx: &ComputeContext,
+        a: &DenseTensor,
+        b: &DenseTensor,
+        trans_b: bool,
+    ) -> ComputeResult<DenseTensor> {
+        if let Some(out) = crate::kernels::portable_shaders::try_portable_matmul_2d(ctx, a, b, trans_b)? {
+            return Ok(out);
+        }
+        let cpu = shared_cpu_bridge_ctx()?;
+        cpu_matmul_typed(&cpu, &a.to_device(ctx, &cpu)?, &b.to_device(ctx, &cpu)?, trans_b)?
+            .to_device(&cpu, ctx)
+    }
+    fn reduce_axis_typed(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        dim: usize,
+        keepdim: bool,
+        is_mean: bool,
+    ) -> ComputeResult<DenseTensor> {
+        if let Some(out) = crate::kernels::portable_shaders::try_portable_reduce_axis(ctx, x, dim, keepdim, is_mean)? {
+            return Ok(out);
+        }
+        let cpu = shared_cpu_bridge_ctx()?;
+        cpu_reduce_axis_typed(&cpu, &x.to_device(ctx, &cpu)?, dim, keepdim, is_mean)?
+            .to_device(&cpu, ctx)
+    }
 }
 
 /// Built-in Apple Metal compute backend plugin (`DeviceKind::METAL`).
+/// Dispatches native MSL 3.0 kernels (`F32`/`BF16`/`F16`) via `portable_shaders`, falling back
+/// transparently to Host-Bridge when needed.
 pub struct MetalBackend;
 
 impl ComputeBackend for MetalBackend {
@@ -622,6 +676,57 @@ impl ComputeBackend for MetalBackend {
             supports_tensor_cores: false,
             supports_custom_quant: false,
         }
+    }
+    fn binary_broadcast_typed(
+        &self,
+        ctx: &ComputeContext,
+        a: &DenseTensor,
+        b: &DenseTensor,
+        op: BinaryBroadcastOp,
+    ) -> ComputeResult<DenseTensor> {
+        let code = match op {
+            BinaryBroadcastOp::Add => 0,
+            BinaryBroadcastOp::Sub => 1,
+            BinaryBroadcastOp::Mul => 2,
+            BinaryBroadcastOp::Div => 3,
+            BinaryBroadcastOp::Max => 4,
+            BinaryBroadcastOp::Min => 5,
+        };
+        if let Some(out) = crate::kernels::portable_shaders::try_portable_binary_elem(ctx, a, b, code)? {
+            return Ok(out);
+        }
+        let cpu = shared_cpu_bridge_ctx()?;
+        cpu_binary_broadcast_typed(&cpu, &a.to_device(ctx, &cpu)?, &b.to_device(ctx, &cpu)?, op)?
+            .to_device(&cpu, ctx)
+    }
+    fn matmul_typed(
+        &self,
+        ctx: &ComputeContext,
+        a: &DenseTensor,
+        b: &DenseTensor,
+        trans_b: bool,
+    ) -> ComputeResult<DenseTensor> {
+        if let Some(out) = crate::kernels::portable_shaders::try_portable_matmul_2d(ctx, a, b, trans_b)? {
+            return Ok(out);
+        }
+        let cpu = shared_cpu_bridge_ctx()?;
+        cpu_matmul_typed(&cpu, &a.to_device(ctx, &cpu)?, &b.to_device(ctx, &cpu)?, trans_b)?
+            .to_device(&cpu, ctx)
+    }
+    fn reduce_axis_typed(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        dim: usize,
+        keepdim: bool,
+        is_mean: bool,
+    ) -> ComputeResult<DenseTensor> {
+        if let Some(out) = crate::kernels::portable_shaders::try_portable_reduce_axis(ctx, x, dim, keepdim, is_mean)? {
+            return Ok(out);
+        }
+        let cpu = shared_cpu_bridge_ctx()?;
+        cpu_reduce_axis_typed(&cpu, &x.to_device(ctx, &cpu)?, dim, keepdim, is_mean)?
+            .to_device(&cpu, ctx)
     }
 }
 
