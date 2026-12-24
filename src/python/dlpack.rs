@@ -192,7 +192,7 @@ pub(super) fn export_dlpack(py: Python<'_>, t: &DenseTensor) -> PyResult<PyObjec
     let dl_dt = dtype_to_dl(t.dtype())?;
 
     let rank = t.rank();
-    let mut shape: Vec<i64> = t.dims()[..rank].iter().map(|&d| d as i64).collect();
+    let shape: Vec<i64> = t.dims()[..rank].iter().map(|&d| d as i64).collect();
     let mut strides = vec![1i64; rank];
     for i in (0..rank.saturating_sub(1)).rev() {
         strides[i] = strides[i + 1] * shape[i + 1].max(1);
