@@ -370,6 +370,13 @@ class Tanh(Module):
         return _apply_activation(x, "tanh", self._should_track(x))
 
 
+# Declarative inference epilogue fusion rule table: `(producer_type, consumer_type) -> epilogue_name`.
+_INFERENCE_EPILOGUE_RULES: dict[tuple[type[Module], type[Module]], str] = {
+    (Linear, ReLU): "relu",
+    (Linear, GELU): "gelu",
+}
+
+
 class Sequential(Module):
     """Composable sequential container (`nn.Sequential`)."""
 
@@ -396,25 +403,19 @@ class Sequential(Module):
         i = 0
         while i < n:
             layer = layers[i]
-            # Auto-fuse `Linear -> ReLU / GELU` into a single hardware BLAS epilogue kernel
-            # during inference (zero intermediate activation VRAM!).
+            epi = (
+                _INFERENCE_EPILOGUE_RULES.get((type(layer), type(layers[i + 1])))
+                if i + 1 < n
+                else None
+            )
             if (
-                i + 1 < n
+                epi is not None
                 and isinstance(layer, Linear)
-                and isinstance(layers[i + 1], (ReLU, GELU))
                 and not layer._should_track(cur)
                 and isinstance(cur, Tensor)
                 and len(cur.shape) >= 2
             ):
-                epi = "relu" if isinstance(layers[i + 1], ReLU) else "gelu"
-                cur = _compute.matmul_epilogue(
-                    cur,
-                    layer.weight,
-                    True,
-                    layer.bias,
-                    epi,
-                    None,
-                )
+                cur = _compute.matmul_epilogue(cur, layer.weight, True, layer.bias, epi, None)
                 i += 2
                 continue
             cur = layer(cur)

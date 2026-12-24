@@ -7,6 +7,7 @@ pub use device::{
     BlasEpilogueService, CapturedGraphExec, CompiledKernel, CopyEndpoint, DeviceBufMut,
     DeviceBufRef, DeviceBuffer, DeviceExtensionSet, ExecutionStream, GemmEpilogue,
     GraphCaptureService, HardwareDevice, KernelArgs, KernelSpec, LaunchGrid, MemoryCopyKind,
+    SubBufferView,
 };
 pub use types::{
     AllocHint, DeviceAddr, DeviceBacking, DeviceCapabilitiesSummary, DeviceCapabilitiesTable,

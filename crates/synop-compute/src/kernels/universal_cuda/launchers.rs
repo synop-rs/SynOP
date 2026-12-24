@@ -375,6 +375,28 @@ pub fn cuda_batchnorm2d_bwd_f32(
     Ok(())
 }
 
+/// Declarative Conv2d algorithm selector (separates dispatch policy from kernel execution).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conv2dAlgorithm {
+    /// 1-batch streaming `im2col` + direct-to-NCHW hardware BLAS GEMM (1/N scratch VRAM).
+    StreamingIm2colBlas,
+    /// Direct spatial nested kernel (depthwise/grouped or small spatial outputs).
+    Direct,
+}
+
+#[inline]
+pub fn select_conv2d_algorithm(
+    ctx: &ComputeContext,
+    groups: usize,
+    hw_out: usize,
+) -> Conv2dAlgorithm {
+    if groups == 1 && hw_out >= 16 && ctx.blas_epilogue_service().is_some() {
+        Conv2dAlgorithm::StreamingIm2colBlas
+    } else {
+        Conv2dAlgorithm::Direct
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn cuda_conv2d_fwd_f32(
     ctx: &ComputeContext,
@@ -395,114 +417,93 @@ pub fn cuda_conv2d_fwd_f32(
     let (h_out, w_out) = (od[2], od[3]);
     let hw_out = h_out * w_out;
 
-    // Fast path: 1-batch streaming im2col + direct-to-NCHW hardware BLAS GEMM (zero y_cnhw scratch,
-    // zero transpose kernel, 1/N scratch VRAM vs full-batch im2col!).
-    if groups == 1 && hw_out >= 16 {
-        if let Some(blas) = ctx.blas_epilogue_service() {
-            struct BatchView {
-                device: synop_hal::DeviceHandle,
-                ptr: usize,
-                len: usize,
-            }
-            impl DeviceBuffer for BatchView {
-                fn device(&self) -> synop_hal::DeviceHandle { self.device }
-                fn byte_len(&self) -> usize { self.len }
-                fn align(&self) -> usize { 256 }
-                fn raw_ptr(&self) -> usize { self.ptr }
-                fn as_host_slice(&self) -> Option<&[u8]> { None }
-                fn as_host_slice_mut(&mut self) -> Option<&mut [u8]> { None }
-                fn as_any(&self) -> &dyn core::any::Any { self }
-            }
+    if select_conv2d_algorithm(ctx, groups, hw_out) == Conv2dAlgorithm::StreamingIm2colBlas {
+        let blas = ctx
+            .blas_epilogue_service()
+            .expect("StreamingIm2colBlas requires BlasEpilogueService");
+        let k_rows = c_in * kh * kw;
+        let col_1 = DenseTensor::allocate(
+            ctx,
+            &[k_rows as i64, hw_out as i64],
+            synop_dtype::ScalarDType::F32,
+        )?;
+        let k_im2col = compile_u_fn(ctx, "synop_u_im2col_1batch_f32")?;
+        let sc_im2col = [
+            c_in as u64,
+            h_in as u64,
+            w_in as u64,
+            kh as u64,
+            kw as u64,
+            h_out as u64,
+            w_out as u64,
+            stride[0] as u64,
+            stride[1] as u64,
+            padding[0] as u64,
+            padding[1] as u64,
+            dilation[0] as u64,
+            dilation[1] as u64,
+        ];
+        let grid_im2col = (k_rows * hw_out).div_ceil(256) as u32;
+        let x_batch_bytes = c_in * h_in * w_in * 4;
+        let out_batch_bytes = c_out * hw_out * 4;
 
-            let k_rows = c_in * kh * kw;
-            let col_1 = DenseTensor::allocate(
-                ctx,
-                &[k_rows as i64, hw_out as i64],
-                synop_dtype::ScalarDType::F32,
+        for ni in 0..n_batch {
+            let x_view = synop_hal::SubBufferView::from_buffer(
+                x.buffer(),
+                ni * x_batch_bytes,
+                x_batch_bytes,
             )?;
-            let k_im2col = compile_u_fn(ctx, "synop_u_im2col_1batch_f32")?;
-            let sc_im2col = [
-                c_in as u64,
-                h_in as u64,
-                w_in as u64,
-                kh as u64,
-                kw as u64,
-                h_out as u64,
-                w_out as u64,
-                stride[0] as u64,
-                stride[1] as u64,
-                padding[0] as u64,
-                padding[1] as u64,
-                dilation[0] as u64,
-                dilation[1] as u64,
-            ];
-            let grid_im2col = (k_rows * hw_out).div_ceil(256) as u32;
-            let dev_h = x.buffer().device();
-            let x_base = x.buffer().raw_ptr();
-            let out_base = out.buffer().raw_ptr();
-            let x_batch_bytes = c_in * h_in * w_in * 4;
-            let out_batch_bytes = c_out * hw_out * 4;
+            let out_view = synop_hal::SubBufferView::from_buffer(
+                out.buffer(),
+                ni * out_batch_bytes,
+                out_batch_bytes,
+            )?;
 
-            for ni in 0..n_batch {
-                let x_view = BatchView {
-                    device: dev_h,
-                    ptr: x_base + ni * x_batch_bytes,
-                    len: x_batch_bytes,
-                };
-                let out_view = BatchView {
-                    device: dev_h,
-                    ptr: out_base + ni * out_batch_bytes,
-                    len: out_batch_bytes,
-                };
+            let bufs_im2col: [&dyn DeviceBuffer; 2] = [&x_view, col_1.buffer()];
+            let args_im2col =
+                KernelArgs::new(LaunchGrid::new_1d(grid_im2col, 256), &bufs_im2col, &sc_im2col);
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k_im2col.as_ref(),
+                &args_im2col,
+                &ctx.exec_ctx(),
+            )?;
 
-                // 1. 1-batch im2col: X[ni, C_in, H, W] -> Col_1[K, HW_out] (fits in L2 cache!)
-                let bufs_im2col: [&dyn DeviceBuffer; 2] = [&x_view, col_1.buffer()];
-                let args_im2col =
-                    KernelArgs::new(LaunchGrid::new_1d(grid_im2col, 256), &bufs_im2col, &sc_im2col);
-                ctx.device().launch(
-                    ctx.stream().as_ref(),
-                    k_im2col.as_ref(),
-                    &args_im2col,
-                    &ctx.exec_ctx(),
-                )?;
-
-                // 2. Direct-to-NCHW GEMM: W[C_out, K] @ Col_1[K, HW_out] -> Out[ni, C_out, HW_out]
-                blas.gemm_row_major_epilogue(
-                    ctx.stream().as_ref(),
-                    c_out,
-                    hw_out,
-                    k_rows,
-                    synop_dtype::ScalarDType::F32,
-                    synop_dtype::ScalarDType::F32,
-                    synop_dtype::ScalarDType::F32,
-                    false,
-                    false,
-                    false,
-                    1.0,
-                    w.buffer(),
-                    col_1.buffer(),
-                    0.0,
-                    &out_view,
-                    synop_hal::GemmEpilogue::Default,
-                    None,
-                )?;
-            }
-
-            if let Some(b) = bias {
-                let k_bias = compile_u_fn(ctx, "synop_u_add_channel_bias_inplace_f32")?;
-                let bufs_b: [&dyn DeviceBuffer; 2] = [out.buffer(), b.buffer()];
-                let sc_b = [n_batch as u64, c_out as u64, hw_out as u64];
-                let grid_b = out.numel().div_ceil(256) as u32;
-                let args_b = KernelArgs::new(LaunchGrid::new_1d(grid_b, 256), &bufs_b, &sc_b);
-                ctx.device().launch(
-                    ctx.stream().as_ref(),
-                    k_bias.as_ref(),
-                    &args_b,
-                    &ctx.exec_ctx(),
-                )?;
-            }
-            return Ok(());
+            blas.gemm_row_major_epilogue(
+                ctx.stream().as_ref(),
+                c_out,
+                hw_out,
+                k_rows,
+                synop_dtype::ScalarDType::F32,
+                synop_dtype::ScalarDType::F32,
+                synop_dtype::ScalarDType::F32,
+                false,
+                false,
+                false,
+                1.0,
+                w.buffer(),
+                col_1.buffer(),
+                0.0,
+                &out_view,
+                synop_hal::GemmEpilogue::Default,
+                None,
+            )?;
         }
+
+        if let Some(b) = bias {
+            let k_bias = compile_u_fn(ctx, "synop_u_add_channel_bias_inplace_f32")?;
+            let bufs_b: [&dyn DeviceBuffer; 2] = [out.buffer(), b.buffer()];
+            let sc_b = [n_batch as u64, c_out as u64, hw_out as u64];
+            let grid_b = out.numel().div_ceil(256) as u32;
+            let args_b = KernelArgs::new(LaunchGrid::new_1d(grid_b, 256), &bufs_b, &sc_b);
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k_bias.as_ref(),
+                &args_b,
+                &ctx.exec_ctx(),
+            )?;
+        }
+        return Ok(());
     }
 
     let (b_buf, has_bias): (&dyn DeviceBuffer, u64) = match bias {

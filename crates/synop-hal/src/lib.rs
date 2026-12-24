@@ -48,7 +48,7 @@ pub use core::{
     ExecutionContext, ExecutionStream, FlashAttentionVersion, GemmEpilogue, GpuArchFamily,
     GpuArchProfile, GraphCaptureService, HalError, HalEventToken, HalResult, HardwareDevice,
     KernelArgs, KernelSpec, LaunchGrid, MemoryCopyKind, NvrtcTargetResolution, NvrtcTargetResolver,
-    PartitionId, StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
+    PartitionId, StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority, SubBufferView,
 };
 pub use cpu::{
     blis_gemm_f32, Avx2FmaBackend, CpuBuffer, CpuCompiledKernel, CpuDevice, CpuIsaLevel,

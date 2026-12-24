@@ -124,6 +124,69 @@ impl dyn DeviceBuffer {
     }
 }
 
+/// Zero-copy, bounds-checked byte-offset view into an existing [`DeviceBuffer`].
+///
+/// Replaces ad-hoc per-kernel pointer-offset structs across `synop-compute` / `synop-graph`
+/// with a single device-agnostic HAL primitive (analogous to PyTorch ATen `storage_offset`).
+/// The caller must ensure the backing [`DeviceBuffer`] outlives this view.
+#[derive(Debug, Clone, Copy)]
+pub struct SubBufferView {
+    device: DeviceHandle,
+    ptr: usize,
+    len: usize,
+    align: usize,
+}
+
+impl SubBufferView {
+    /// Creates a bounds-checked sub-view at `byte_offset..byte_offset + byte_len` inside `base`.
+    pub fn from_buffer(
+        base: &dyn DeviceBuffer,
+        byte_offset: usize,
+        byte_len: usize,
+    ) -> HalResult<Self> {
+        let end = byte_offset.checked_add(byte_len).ok_or(HalError::InvalidArgument {
+            op: "SubBufferView::from_buffer",
+            reason: "byte_offset + byte_len overflow",
+        })?;
+        if end > base.byte_len() {
+            return Err(HalError::InvalidArgument {
+                op: "SubBufferView::from_buffer",
+                reason: "sub-view exceeds backing DeviceBuffer length",
+            });
+        }
+        Ok(Self {
+            device: base.device(),
+            ptr: base.raw_ptr().wrapping_add(byte_offset),
+            len: byte_len,
+            align: base.align(),
+        })
+    }
+}
+
+impl DeviceBuffer for SubBufferView {
+    fn device(&self) -> DeviceHandle {
+        self.device
+    }
+    fn byte_len(&self) -> usize {
+        self.len
+    }
+    fn align(&self) -> usize {
+        self.align
+    }
+    fn raw_ptr(&self) -> usize {
+        self.ptr
+    }
+    fn as_host_slice(&self) -> Option<&[u8]> {
+        None
+    }
+    fn as_host_slice_mut(&mut self) -> Option<&mut [u8]> {
+        None
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// Zero-allocation DMA copy endpoint (`Copy`).
 #[derive(Clone, Copy)]
 pub enum CopyEndpoint<'a> {
