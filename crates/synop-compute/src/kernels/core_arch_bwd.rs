@@ -4,11 +4,25 @@
 //! 3. `mhc_sinkhorn_residual_bwd` (exact unrolled Sinkhorn-Knopp doubly-stochastic VJP)
 //! 4. `dino_koleo_loss_bwd` (exact nearest-neighbor L2-normalized KoLeo regularizer VJP)
 
+use std::sync::OnceLock;
+
 use synop_dtype::ScalarDType;
+use synop_hal::{DeviceBuffer, LaunchGrid};
 
 use crate::backend::{resolve_dispatch_mode, DomainDispatchMode};
+use crate::kernels::cuda_common::{compile_cuda_with_common, launch_1d, launch_grid};
 use crate::kernels::ssm_flex_cuda::FlexScoreMod;
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+
+const CORE_ARCH_BWD_CU: &str = include_str!("shaders/core_arch_bwd.cu");
+static CORE_ARCH_BWD_SRC: OnceLock<String> = OnceLock::new();
+
+fn compile_bwd(
+    ctx: &ComputeContext,
+    entry: &'static str,
+) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
+    compile_cuda_with_common(ctx, &CORE_ARCH_BWD_SRC, CORE_ARCH_BWD_CU, entry)
+}
 
 /// 1. FlexAttention Backward (`dQ, dK, dV`).
 #[allow(clippy::too_many_arguments)]
@@ -205,6 +219,52 @@ pub fn moe_swiglu_ffn_bwd(
     let (n, d, num_experts, inter, k) = (xd[0], xd[1], wgd[0], wgd[1], topk_ids.dims()[1]);
     let io_dt = x.dtype();
 
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda && (inter * 4 * 4) <= 49_152 {
+        let go32 = if go.dtype() == ScalarDType::F32 { go.clone() } else { go.cast(ctx, ScalarDType::F32)? };
+        let x32 = if io_dt == ScalarDType::F32 { x.clone() } else { x.cast(ctx, ScalarDType::F32)? };
+        let wg32 = if w_gate.dtype() == ScalarDType::F32 { w_gate.clone() } else { w_gate.cast(ctx, ScalarDType::F32)? };
+        let wu32 = if w_up.dtype() == ScalarDType::F32 { w_up.clone() } else { w_up.cast(ctx, ScalarDType::F32)? };
+        let wd32 = if w_down.dtype() == ScalarDType::F32 { w_down.clone() } else { w_down.cast(ctx, ScalarDType::F32)? };
+        let tw32 = if topk_weights.dtype() == ScalarDType::F32 { topk_weights.clone() } else { topk_weights.cast(ctx, ScalarDType::F32)? };
+
+        let dx_t = DenseTensor::zeros(ctx, &[n as i64, d as i64], ScalarDType::F32)?;
+        let dwg_t = DenseTensor::zeros(ctx, &[num_experts as i64, inter as i64, d as i64], ScalarDType::F32)?;
+        let dwu_t = DenseTensor::zeros(ctx, &[num_experts as i64, inter as i64, d as i64], ScalarDType::F32)?;
+        let dwd_t = DenseTensor::zeros(ctx, &[num_experts as i64, d as i64, inter as i64], ScalarDType::F32)?;
+        let dtw_t = DenseTensor::zeros(ctx, &[n as i64, k as i64], ScalarDType::F32)?;
+
+        let kern = compile_bwd(ctx, "synop_moe_swiglu_bwd_f32")?;
+        let bufs: [&dyn DeviceBuffer; 12] = [
+            go32.buffer(),
+            x32.buffer(),
+            wg32.buffer(),
+            wu32.buffer(),
+            wd32.buffer(),
+            tw32.buffer(),
+            topk_ids.buffer(),
+            dx_t.buffer(),
+            dwg_t.buffer(),
+            dwu_t.buffer(),
+            dwd_t.buffer(),
+            dtw_t.buffer(),
+        ];
+        let scalars = [n as u64, d as u64, inter as u64, k as u64];
+        let smem = (inter * 4 * 4) as u32;
+        let grid = LaunchGrid::new_3d([(n * k) as u32, 1, 1], [128, 1, 1], smem);
+        launch_grid(ctx, &kern, grid, &bufs, &scalars)?;
+        return if io_dt == ScalarDType::F32 {
+            Ok((dx_t, dwg_t, dwu_t, dwd_t, dtw_t))
+        } else {
+            Ok((
+                dx_t.cast(ctx, io_dt)?,
+                dwg_t.cast(ctx, io_dt)?,
+                dwu_t.cast(ctx, io_dt)?,
+                dwd_t.cast(ctx, io_dt)?,
+                dtw_t.cast(ctx, topk_weights.dtype())?,
+            ))
+        };
+    }
+
     let go_f = go.to_f32_vec(ctx)?;
     let x_f = x.to_f32_vec(ctx)?;
     let wg_f = w_gate.to_f32_vec(ctx)?;
@@ -311,8 +371,6 @@ pub fn mhc_sinkhorn_residual_bwd(
     let (n, m, d) = (sd[0], sd[1], sd[2]);
     let io_dt = streams.dtype();
 
-    let x_f = streams.to_f32_vec(ctx)?;
-    let go_f = go.to_f32_vec(ctx)?;
     let h_f = h_raw.to_f32_vec(ctx)?;
 
     // Forward Sinkhorn trajectory (tiny M x M, e.g. 4x4)
@@ -341,25 +399,51 @@ pub fn mhc_sinkhorn_residual_bwd(
         }
     }
 
-    // dstreams[n, j, d] = sum_i H[i, j] * go[n, i, d]; dH[i, j] = sum_{n,d} go[n, i, d] * x[n, j, d]
-    let mut dx = vec![0.0f32; n * m * d];
-    let mut dh = vec![0.0f32; m * m];
-    for ni in 0..n {
-        for i in 0..m {
-            for j in 0..m {
-                let hij = h[i * m + j];
-                let mut acc = 0.0f32;
-                let go_off = (ni * m + i) * d;
-                let x_off = (ni * m + j) * d;
-                for di in 0..d {
-                    let gv = go_f[go_off + di];
-                    dx[x_off + di] += hij * gv;
-                    acc += gv * x_f[x_off + di];
+    let (dx_t_gpu, mut dh) = if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        let go32 = if go.dtype() == ScalarDType::F32 { go.clone() } else { go.cast(ctx, ScalarDType::F32)? };
+        let st32 = if io_dt == ScalarDType::F32 { streams.clone() } else { streams.cast(ctx, ScalarDType::F32)? };
+        let h_dev = DenseTensor::from_f32_slice(ctx, &[m as i64, m as i64], &h)?;
+        let dx_dev = DenseTensor::allocate(ctx, &[n as i64, m as i64, d as i64], ScalarDType::F32)?;
+        let dh_dev = DenseTensor::allocate(ctx, &[m as i64, m as i64], ScalarDType::F32)?;
+
+        let k_dx = compile_bwd(ctx, "synop_mhc_bwd_dx_f32")?;
+        let bufs_dx: [&dyn DeviceBuffer; 3] = [go32.buffer(), h_dev.buffer(), dx_dev.buffer()];
+        launch_1d(ctx, &k_dx, (n * m * d) as u64, 256, &bufs_dx, &[n as u64, m as u64, d as u64])?;
+
+        let k_dh = compile_bwd(ctx, "synop_mhc_bwd_dh_f32")?;
+        let bufs_dh: [&dyn DeviceBuffer; 3] = [go32.buffer(), st32.buffer(), dh_dev.buffer()];
+        launch_grid(
+            ctx,
+            &k_dh,
+            LaunchGrid::new_1d((m * m) as u32, 256),
+            &bufs_dh,
+            &[n as u64, m as u64, d as u64],
+        )?;
+        let dh_host = dh_dev.to_f32_vec(ctx)?;
+        (Some(dx_dev), dh_host)
+    } else {
+        let x_f = streams.to_f32_vec(ctx)?;
+        let go_f = go.to_f32_vec(ctx)?;
+        let mut dx = vec![0.0f32; n * m * d];
+        let mut dh = vec![0.0f32; m * m];
+        for ni in 0..n {
+            for i in 0..m {
+                for j in 0..m {
+                    let hij = h[i * m + j];
+                    let mut acc = 0.0f32;
+                    let go_off = (ni * m + i) * d;
+                    let x_off = (ni * m + j) * d;
+                    for di in 0..d {
+                        let gv = go_f[go_off + di];
+                        dx[x_off + di] += hij * gv;
+                        acc += gv * x_f[x_off + di];
+                    }
+                    dh[i * m + j] += acc;
                 }
-                dh[i * m + j] += acc;
             }
         }
-    }
+        (Some(DenseTensor::from_f32_slice(ctx, &[n as i64, m as i64, d as i64], &dx)?), dh)
+    };
 
     // Reverse Sinkhorn VJP through `sinkhorn_iters`
     for it in (0..sinkhorn_iters).rev() {
@@ -402,7 +486,7 @@ pub fn mhc_sinkhorn_residual_bwd(
 
     // exp VJP: dh_raw = dh * exp(h_raw)
     let dh_raw: Vec<f32> = dh.iter().zip(h0.iter()).map(|(&g, &e)| g * e).collect();
-    let dx_t = DenseTensor::from_f32_slice(ctx, &[n as i64, m as i64, d as i64], &dx)?;
+    let dx_t = dx_t_gpu.expect("dx_t_gpu always populated");
     let dh_t = DenseTensor::from_f32_slice(ctx, &[m as i64, m as i64], &dh_raw)?;
     if io_dt == ScalarDType::F32 {
         Ok((dx_t, dh_t))
@@ -422,6 +506,46 @@ pub fn dino_koleo_loss_bwd(
         return Err(ComputeError::InvalidArgument("dino_koleo_loss_bwd requires N >= 2"));
     }
     let io_dt = x.dtype();
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        let x32 = if io_dt == ScalarDType::F32 { x.clone() } else { x.cast(ctx, ScalarDType::F32)? };
+        let u = DenseTensor::allocate(ctx, &[n as i64, d as i64], ScalarDType::F32)?;
+        let inv_norm = DenseTensor::allocate(ctx, &[n as i64], ScalarDType::F32)?;
+        let du = DenseTensor::zeros(ctx, &[n as i64, d as i64], ScalarDType::F32)?;
+        let loss_rows = DenseTensor::allocate(ctx, &[n as i64], ScalarDType::F32)?;
+        let dx_t = DenseTensor::allocate(ctx, &[n as i64, d as i64], ScalarDType::F32)?;
+
+        let k_norm = compile_bwd(ctx, "synop_koleo_norm_f32")?;
+        launch_grid(
+            ctx,
+            &k_norm,
+            LaunchGrid::new_1d(n as u32, 256),
+            &[x32.buffer(), u.buffer(), inv_norm.buffer()],
+            &[n as u64, d as u64],
+        )?;
+
+        let k_du = compile_bwd(ctx, "synop_koleo_bwd_du_f32")?;
+        launch_grid(
+            ctx,
+            &k_du,
+            LaunchGrid::new_1d(n as u32, 256),
+            &[u.buffer(), du.buffer(), loss_rows.buffer()],
+            &[n as u64, d as u64, eps.to_bits() as u64],
+        )?;
+
+        let k_dx = compile_bwd(ctx, "synop_koleo_bwd_dx_f32")?;
+        launch_grid(
+            ctx,
+            &k_dx,
+            LaunchGrid::new_1d(n as u32, 256),
+            &[u.buffer(), du.buffer(), inv_norm.buffer(), dx_t.buffer()],
+            &[n as u64, d as u64],
+        )?;
+
+        let l_sum: f32 = loss_rows.to_f32_vec(ctx)?.into_iter().sum();
+        let dx_out = if io_dt == ScalarDType::F32 { dx_t } else { dx_t.cast(ctx, io_dt)? };
+        return Ok((l_sum, dx_out));
+    }
+
     let x_f = x.to_f32_vec(ctx)?;
     let mut u = vec![0.0f32; n * d];
     let mut inv_norm = vec![0.0f32; n];

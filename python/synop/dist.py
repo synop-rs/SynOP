@@ -86,6 +86,8 @@ __all__ = [
     "barrier",
     "SpmdDDP",
     "SpmdFSDP2",
+    "save_sharded_checkpoint",
+    "load_sharded_checkpoint",
     "DistributedDataParallel",
     "FullyShardedDataParallel",
     "PipelineParallel1F1B",
@@ -413,16 +415,11 @@ class PipelineParallel1F1B:
                             accum_grads[s_idx][p_idx] = accum_grads[s_idx][p_idx] + p.grad
                         p.grad = None
 
-        scale_t_by_dev = {
-            dev_id: synop.Tensor.from_list([inv_mb], [1]).to(f"cuda:{dev_id}")
-            for dev_id in self.device_ids
-        }
         for s_idx, stage in enumerate(self.stages):
-            st = scale_t_by_dev[self.device_ids[s_idx]]
             for p_idx, p in enumerate(stage.parameters()):
                 g = accum_grads[s_idx][p_idx]
                 if g is not None:
-                    p.grad = g * st
+                    p.grad = g * inv_mb
 
         return total_loss * inv_mb, peak_in_flight
 
@@ -694,6 +691,134 @@ class SpmdFSDP2:
         )
         handle = self.pg.reduce_scatter(full_grad, out_shard, op=op, async_op=True)
         return out_shard, handle
+
+
+# ============================================================================
+# Distributed Sharded Checkpoint (DCP) — Save & Topology-Independent Reshard Load
+# ============================================================================
+
+def save_sharded_checkpoint(
+    ckpt_dir: str,
+    named_shards: dict[str, tuple[Any, list[int], str]],
+    *,
+    group: SpmdProcessGroup | None = None,
+) -> str:
+    """Saves per-rank FSDP2/TP sharded parameters in parallel to `ckpt_dir`.
+
+    `named_shards`: `{param_name: (local_shard_tensor, full_shape, dtype_str)}`
+    Rank 0 also writes `manifest.json` describing full shapes, dtypes, and world_size so
+    `load_sharded_checkpoint` can later restore onto ANY target `world_size` (e.g. 2-GPU -> 1-GPU).
+    """
+    import json
+    import os
+    import struct
+
+    pg = _require_pg(group)
+    rank = pg.rank
+    world_size = pg.world_size
+    os.makedirs(ckpt_dir, exist_ok=True)
+
+    shard_path = os.path.join(ckpt_dir, f"rank_{rank:05d}.bin")
+    manifest_entries = []
+    offset = 0
+    with open(shard_path, "wb") as f:
+        for name in sorted(named_shards.keys()):
+            tensor, full_shape, dt_str = named_shards[name]
+            vals = tensor.to("cpu").reshape([tensor.numel]).tolist()
+            raw = struct.pack(f"<{len(vals)}f", *vals)
+            f.write(raw)
+            manifest_entries.append(
+                {
+                    "name": name,
+                    "full_shape": list(full_shape),
+                    "dtype": dt_str,
+                    "shard_numel": len(vals),
+                    "byte_offset": offset,
+                    "byte_len": len(raw),
+                }
+            )
+            offset += len(raw)
+
+    if rank == 0:
+        manifest_path = os.path.join(ckpt_dir, "manifest.json")
+        with open(manifest_path, "w") as mf:
+            json.dump(
+                {
+                    "format": "synop-dcp-v1",
+                    "world_size": world_size,
+                    "params": manifest_entries,
+                },
+                mf,
+                indent=2,
+            )
+
+    pg.barrier()
+    return ckpt_dir
+
+
+def load_sharded_checkpoint(
+    ckpt_dir: str,
+    *,
+    target_world_size: int = 1,
+    target_rank: int = 0,
+    device: str = "cpu",
+) -> dict[str, Any]:
+    """Loads a distributed sharded checkpoint with automatic topology resharding.
+
+    Supports loading a `saved_world_size` checkpoint into ANY `target_world_size`
+    (e.g., 2-GPU FSDP2 checkpoint -> 1-GPU consolidated full tensors, or 2-GPU -> 4-GPU).
+    """
+    import json
+    import os
+    import struct
+    import synop
+
+    if target_rank < 0 or target_rank >= target_world_size:
+        raise ValueError(f"Invalid target_rank={target_rank} for target_world_size={target_world_size}")
+
+    manifest_path = os.path.join(ckpt_dir, "manifest.json")
+    with open(manifest_path, "r") as mf:
+        manifest = json.load(mf)
+    saved_ws = int(manifest["world_size"])
+
+    rank_files = [
+        open(os.path.join(ckpt_dir, f"rank_{r:05d}.bin"), "rb")
+        for r in range(saved_ws)
+    ]
+    out: dict[str, Any] = {}
+    try:
+        for entry in manifest["params"]:
+            name = entry["name"]
+            full_shape = list(entry["full_shape"])
+            dt_str = entry["dtype"]
+            shard_numel = int(entry["shard_numel"])
+            byte_off = int(entry["byte_offset"])
+            byte_len = int(entry["byte_len"])
+
+            full_vals: list[float] = []
+            for rf in rank_files:
+                rf.seek(byte_off)
+                raw = rf.read(byte_len)
+                full_vals.extend(struct.unpack(f"<{shard_numel}f", raw))
+
+            if target_world_size == 1:
+                t = synop.Tensor.from_list(full_vals, full_shape).to(device)
+            else:
+                total_numel = len(full_vals)
+                if total_numel % target_world_size != 0:
+                    raise ValueError(
+                        f"Param '{name}' numel ({total_numel}) not divisible by target_world_size={target_world_size}"
+                    )
+                new_shard = total_numel // target_world_size
+                chunk = full_vals[target_rank * new_shard : (target_rank + 1) * new_shard]
+                t = synop.Tensor.from_list(chunk, [new_shard]).to(device)
+            if dt_str in ("bf16", "f16"):
+                t = t.cast(dt_str)
+            out[name] = t
+    finally:
+        for rf in rank_files:
+            rf.close()
+    return out
 
 
 
