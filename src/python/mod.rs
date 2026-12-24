@@ -2207,6 +2207,161 @@ fn mla_attention(
 }
 
 #[pyfunction]
+#[pyo3(signature = (n, mode="legs", theta=1.0, device="cpu"))]
+fn hippo_matrix(n: usize, mode: &str, theta: f32, device: &str) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = if device.eq_ignore_ascii_case("cuda") {
+        device_ctx(synop_opschema::DeviceHandle::cuda(0))?
+    } else {
+        cpu_ctx()?
+    };
+    let (a, b) = synop_compute::ops::hippo_matrix(&ctx, n, mode, theta)
+        .map_err(|e| PyRuntimeError::new_err(format!("hippo_matrix: {e:?}")))?;
+    Ok((PyTensor { inner: a }, PyTensor { inner: b }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (u, dt, a, b, c, d=None, z=None))]
+#[allow(clippy::too_many_arguments)]
+fn mamba1_s6(
+    u: &PyTensor,
+    dt: &PyTensor,
+    a: &PyTensor,
+    b: &PyTensor,
+    c: &PyTensor,
+    d: Option<&PyTensor>,
+    z: Option<&PyTensor>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&u.inner)?;
+    let out = synop_compute::ops::mamba1_s6_fwd(
+        &ctx,
+        &u.inner,
+        &dt.inner,
+        &a.inner,
+        &b.inner,
+        &c.inner,
+        d.map(|t| &t.inner),
+        z.map(|t| &t.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("mamba1_s6: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, dt, a, b, c, theta, beta_trap, gamma_trap, d=None, initial_state=None))]
+#[allow(clippy::too_many_arguments)]
+fn mamba3_forward(
+    x: &PyTensor,
+    dt: &PyTensor,
+    a: &PyTensor,
+    b: &PyTensor,
+    c: &PyTensor,
+    theta: &PyTensor,
+    beta_trap: &PyTensor,
+    gamma_trap: &PyTensor,
+    d: Option<&PyTensor>,
+    initial_state: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let (out, st) = synop_compute::ops::mamba3_fwd(
+        &ctx,
+        &x.inner,
+        &dt.inner,
+        &a.inner,
+        &b.inner,
+        &c.inner,
+        &theta.inner,
+        &beta_trap.inner,
+        &gamma_trap.inner,
+        d.map(|t| &t.inner),
+        initial_state.map(|s| &s.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("mamba3_forward: {e:?}")))?;
+    Ok((PyTensor { inner: out }, PyTensor { inner: st }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (u, a_re, a_im, c_re, c_im, dt, d=None))]
+#[allow(clippy::too_many_arguments)]
+fn s4_forward(
+    u: &PyTensor,
+    a_re: &PyTensor,
+    a_im: &PyTensor,
+    c_re: &PyTensor,
+    c_im: &PyTensor,
+    dt: &PyTensor,
+    d: Option<&PyTensor>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&u.inner)?;
+    let out = synop_compute::ops::s4_fwd(
+        &ctx,
+        &u.inner,
+        &a_re.inner,
+        &a_im.inner,
+        &c_re.inner,
+        &c_im.inner,
+        &dt.inner,
+        d.map(|t| &t.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("s4_forward: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (u, a_bar, b_bar))]
+fn lmu_forward(u: &PyTensor, a_bar: &PyTensor, b_bar: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&u.inner)?;
+    let out = synop_compute::ops::lmu_fwd(&ctx, &u.inner, &a_bar.inner, &b_bar.inner)
+        .map_err(|e| PyRuntimeError::new_err(format!("lmu_forward: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, score_mod="causal", window_size=256, scale=None, softcap=50.0, alibi_slopes=None, doc_ids=None, block_mask=None))]
+#[allow(clippy::too_many_arguments)]
+fn flex_attention(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    score_mod: &str,
+    window_size: usize,
+    scale: Option<f32>,
+    softcap: f32,
+    alibi_slopes: Option<&PyTensor>,
+    doc_ids: Option<&PyTensor>,
+    block_mask: Option<&PyTensor>,
+) -> PyResult<PyTensor> {
+    use synop_compute::kernels::ssm_flex_cuda::FlexScoreMod;
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let sm = match score_mod.trim().to_ascii_lowercase().as_str() {
+        "none" => FlexScoreMod::None,
+        "causal" => FlexScoreMod::Causal,
+        "sliding_window" | "window" => FlexScoreMod::SlidingWindow,
+        "alibi" => FlexScoreMod::Alibi,
+        "softcap" => FlexScoreMod::Softcap,
+        "causal_softcap" => FlexScoreMod::CausalSoftcap,
+        "sliding_window_softcap" => FlexScoreMod::SlidingWindowSoftcap,
+        "document_mask" | "doc_mask" => FlexScoreMod::DocumentMask,
+        other => return Err(PyValueError::new_err(format!("flex_attention unknown score_mod '{other}'"))),
+    };
+    let sc = scale.unwrap_or_else(|| 1.0 / (q.inner.dims()[3] as f32).sqrt());
+    let out = synop_compute::ops::flex_attention_fwd(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        sm,
+        window_size,
+        sc,
+        softcap,
+        alibi_slopes.map(|t| &t.inner),
+        doc_ids.map(|t| &t.inner),
+        block_mask.map(|t| &t.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("flex_attention: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -2300,6 +2455,12 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(muir_attention, m)?)?;
     m.add_function(wrap_pyfunction!(mamba2_ssd, m)?)?;
     m.add_function(wrap_pyfunction!(mla_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(hippo_matrix, m)?)?;
+    m.add_function(wrap_pyfunction!(mamba1_s6, m)?)?;
+    m.add_function(wrap_pyfunction!(mamba3_forward, m)?)?;
+    m.add_function(wrap_pyfunction!(s4_forward, m)?)?;
+    m.add_function(wrap_pyfunction!(lmu_forward, m)?)?;
+    m.add_function(wrap_pyfunction!(flex_attention, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

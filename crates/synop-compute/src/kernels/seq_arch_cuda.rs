@@ -70,8 +70,6 @@ pub fn cuda_delta_seq_fwd(
         return Err(ComputeError::InvalidArgument("delta_seq_fwd CUDA kernel supports dk <= 256"));
     }
     let dt_code = seq_dtype_code(q.dtype())?;
-    let kern = compile_seq_fn(ctx, "synop_delta_seq_fwd")?;
-
     let dummy = q.buffer();
     let bufs: [&dyn DeviceBuffer; 10] = [
         q.buffer(),
@@ -95,9 +93,15 @@ pub fn cuda_delta_seq_fwd(
         u64::from(init_state.is_some()),
         dt_code,
     ];
+    let (entry, block_y) = if dk <= 128 {
+        ("synop_delta_seq_fwd_fast", 1u32)
+    } else {
+        ("synop_delta_seq_fwd", 4u32)
+    };
+    let kern = compile_seq_fn(ctx, entry)?;
     let mut grid = LaunchGrid::new_1d(1, 1);
     grid.grid = [(b * h) as u32, dv.div_ceil(4) as u32, 1];
-    grid.block = [32, 4, 1];
+    grid.block = [32, block_y, 1];
     ctx.device().launch(
         ctx.stream().as_ref(),
         kern.as_ref(),
@@ -127,8 +131,8 @@ pub fn cuda_mamba2_ssd_fwd(
     }
     let (b, h, t, p) = (xd[0], xd[1], xd[2], xd[3]);
     let (g, n) = (bd[1], bd[3]);
-    if n > 256 || g == 0 || h % g != 0 {
-        return Err(ComputeError::InvalidArgument("mamba2_ssd_fwd requires N <= 256 and H % G == 0"));
+    if n > 128 || g == 0 || h % g != 0 {
+        return Err(ComputeError::InvalidArgument("mamba2_ssd_fwd requires N <= 128 and H % G == 0"));
     }
     let dt_code = seq_dtype_code(x.dtype())?;
     let kern = compile_seq_fn(ctx, "synop_mamba2_ssd_fwd")?;
@@ -157,7 +161,7 @@ pub fn cuda_mamba2_ssd_fwd(
     ];
     let mut grid = LaunchGrid::new_1d(1, 1);
     grid.grid = [(b * h) as u32, p.div_ceil(4) as u32, 1];
-    grid.block = [32, 4, 1];
+    grid.block = [32, 1, 1];
     ctx.device().launch(
         ctx.stream().as_ref(),
         kern.as_ref(),
@@ -174,10 +178,9 @@ pub fn cuda_mla_dense_fwd(
     q_pe: &DenseTensor,
     c_kv: &DenseTensor,
     k_pe: &DenseTensor,
-    out: &DenseTensor,
     is_causal: bool,
     scale: f32,
-) -> ComputeResult<()> {
+) -> ComputeResult<DenseTensor> {
     let qnd = q_nope.dims();
     let qpd = q_pe.dims();
     let ckvd = c_kv.dims();
@@ -187,10 +190,42 @@ pub fn cuda_mla_dense_fwd(
     let (b, h, s_q, d_c) = (qnd[0], qnd[1], qnd[2], qnd[3]);
     let s_kv = ckvd[1];
     let d_r = qpd[3];
+    let dt_code = seq_dtype_code(q_nope.dtype())?;
+
+    // Fast Tensor Core Prefill path (cuBLASLt Batched GEMM + fused masked softmax) for S_q >= 32!
+    // Keeps K/V compressed in c_kv [B, S_kv, D_c] (0 full KV expansion) while saturating Tensor Cores.
+    if s_q >= 32 && s_kv <= 4096 {
+        let qn_3d = q_nope.reshape(&[b as i64, (h * s_q) as i64, d_c as i64])?;
+        let qp_3d = q_pe.reshape(&[b as i64, (h * s_q) as i64, d_r as i64])?;
+        let s_nope = crate::ops::matmul_ex(ctx, &qn_3d, c_kv, false, true)?;
+        let s_pe = crate::ops::matmul_ex(ctx, &qp_3d, k_pe, false, true)?;
+        let p_buf = DenseTensor::allocate(ctx, &[b as i64, (h * s_q) as i64, s_kv as i64], q_nope.dtype())?;
+
+        let kern = compile_seq_fn(ctx, "synop_mla_add_scale_masked_softmax")?;
+        let bufs: [&dyn DeviceBuffer; 3] = [s_nope.buffer(), s_pe.buffer(), p_buf.buffer()];
+        let total_rows = (b * h * s_q) as u64;
+        let scalars = [
+            total_rows,
+            s_q as u64,
+            s_kv as u64,
+            u64::from(is_causal),
+            scale.to_bits() as u64,
+            dt_code,
+        ];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(LaunchGrid::new_1d(total_rows as u32, 256), &bufs, &scalars),
+            &ctx.exec_ctx(),
+        )?;
+        let out_3d = crate::ops::matmul_ex(ctx, &p_buf, c_kv, false, false)?;
+        return out_3d.reshape(&[b as i64, h as i64, s_q as i64, d_c as i64]);
+    }
+
     if d_c > 512 || d_r > 128 {
         return Err(ComputeError::InvalidArgument("mla_dense_fwd CUDA kernel supports d_c <= 512, d_r <= 128"));
     }
-    let dt_code = seq_dtype_code(q_nope.dtype())?;
+    let out = DenseTensor::allocate(ctx, &[b as i64, h as i64, s_q as i64, d_c as i64], q_nope.dtype())?;
     let kern = compile_seq_fn(ctx, "synop_mla_dense_fwd")?;
 
     let bufs: [&dyn DeviceBuffer; 5] = [
@@ -220,5 +255,5 @@ pub fn cuda_mla_dense_fwd(
         &KernelArgs::new(grid, &bufs, &scalars),
         &ctx.exec_ctx(),
     )?;
-    Ok(())
+    Ok(out)
 }

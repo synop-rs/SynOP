@@ -1660,18 +1660,172 @@ pub fn mla_dense_fwd(
     if q_nope.rank() != 4 || q_pe.rank() != 4 {
         return Err(ComputeError::InvalidArgument("mla_dense_fwd expects 4D q_nope/q_pe"));
     }
-    let (b, h, s_q, d_c) = (qnd[0], qnd[1], qnd[2], qnd[3]);
+    let d_c = qnd[3];
     let d_r = qpd[3];
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && d_c <= 512
         && d_r <= 128
         && matches!(q_nope.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
-        let out = DenseTensor::allocate(ctx, &[b as i64, h as i64, s_q as i64, d_c as i64], q_nope.dtype())?;
-        crate::kernels::seq_arch_cuda::cuda_mla_dense_fwd(
-            ctx, q_nope, q_pe, c_kv, k_pe, &out, is_causal, scale,
-        )?;
-        return Ok(out);
+        return crate::kernels::seq_arch_cuda::cuda_mla_dense_fwd(
+            ctx, q_nope, q_pe, c_kv, k_pe, is_causal, scale,
+        );
     }
     crate::kernels::seq_arch_cpu::cpu_mla_dense_fwd(ctx, q_nope, q_pe, c_kv, k_pe, is_causal, scale)
+}
+
+/// Canonical HiPPO / LMU state-space matrix generator (`"legs"` or `"legt"` / `"lmu"`).
+pub fn hippo_matrix(ctx: &ComputeContext, n: usize, mode: &str, theta: f32) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    crate::kernels::ssm_flex_cpu::hippo_matrix(ctx, n, mode, theta)
+}
+
+/// Mamba-1 (S6) Selective Scan forward (`u [B,T,D]`, `dt [B,T,D]`, `A [D,N]`, `B [B,T,N]`, `C [B,T,N]`).
+#[allow(clippy::too_many_arguments)]
+pub fn mamba1_s6_fwd(
+    ctx: &ComputeContext,
+    u: &DenseTensor,
+    dt_in: &DenseTensor,
+    a_mat: &DenseTensor,
+    b_in: &DenseTensor,
+    c_in: &DenseTensor,
+    d_skip: Option<&DenseTensor>,
+    z_gate: Option<&DenseTensor>,
+) -> ComputeResult<DenseTensor> {
+    if u.rank() != 3 || a_mat.rank() != 2 {
+        return Err(ComputeError::InvalidArgument("mamba1_s6_fwd expects u [B,T,D] and A [D,N]"));
+    }
+    let ud = u.dims();
+    let ad = a_mat.dims();
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && ad[1] <= 64
+        && matches!(u.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let out = DenseTensor::allocate(ctx, &[ud[0] as i64, ud[1] as i64, ud[2] as i64], u.dtype())?;
+        crate::kernels::ssm_flex_cuda::cuda_mamba1_s6_fwd(ctx, u, dt_in, a_mat, b_in, c_in, d_skip, z_gate, &out)?;
+        return Ok(out);
+    }
+    crate::kernels::ssm_flex_cpu::cpu_mamba1_s6_fwd(ctx, u, dt_in, a_mat, b_in, c_in, d_skip, z_gate)
+}
+
+/// Mamba-3 (ICLR 2026: Exponential-Trapezoidal + Complex RoPE State + MIMO) forward.
+#[allow(clippy::too_many_arguments)]
+pub fn mamba3_fwd(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    dt_in: &DenseTensor,
+    a_vec: &DenseTensor,
+    b_in: &DenseTensor,
+    c_in: &DenseTensor,
+    theta: &DenseTensor,
+    beta_trap: &DenseTensor,
+    gamma_trap: &DenseTensor,
+    d_vec: Option<&DenseTensor>,
+    init_state: Option<&DenseTensor>,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if x.rank() != 5 || b_in.rank() != 5 {
+        return Err(ComputeError::InvalidArgument("mamba3_fwd expects 5D X [B,H,T,P,R] and B/C [B,G,T,N,R]"));
+    }
+    let xd = x.dims();
+    let bd = b_in.dims();
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && bd[3] <= 128
+        && bd[3] % 2 == 0
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let out = DenseTensor::allocate(
+            ctx,
+            &[xd[0] as i64, xd[1] as i64, xd[2] as i64, xd[3] as i64, xd[4] as i64],
+            x.dtype(),
+        )?;
+        let st = DenseTensor::allocate(
+            ctx,
+            &[xd[0] as i64, xd[1] as i64, bd[3] as i64, xd[3] as i64],
+            ScalarDType::F32,
+        )?;
+        crate::kernels::ssm_flex_cuda::cuda_mamba3_fwd(
+            ctx, x, dt_in, a_vec, b_in, c_in, theta, beta_trap, gamma_trap, d_vec, init_state, &out, &st,
+        )?;
+        return Ok((out, st));
+    }
+    crate::kernels::ssm_flex_cpu::cpu_mamba3_fwd(
+        ctx, x, dt_in, a_vec, b_in, c_in, theta, beta_trap, gamma_trap, d_vec, init_state,
+    )
+}
+
+/// S4 Diagonal Complex SSM Global Convolution (`cuFFT O(T log T)` on CUDA, direct reference on CPU).
+#[allow(clippy::too_many_arguments)]
+pub fn s4_fwd(
+    ctx: &ComputeContext,
+    u: &DenseTensor,
+    a_re: &DenseTensor,
+    a_im: &DenseTensor,
+    c_re: &DenseTensor,
+    c_im: &DenseTensor,
+    dt_vec: &DenseTensor,
+    d_skip: Option<&DenseTensor>,
+) -> ComputeResult<DenseTensor> {
+    if u.rank() != 3 || a_re.rank() != 2 {
+        return Err(ComputeError::InvalidArgument("s4_fwd expects u [B,H,T] and A [H,N]"));
+    }
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(u.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::ssm_flex_cuda::cuda_s4_fft_fwd(ctx, u, a_re, a_im, c_re, c_im, dt_vec, d_skip);
+    }
+    crate::kernels::ssm_flex_cpu::cpu_s4_fwd(ctx, u, a_re, a_im, c_re, c_im, dt_vec, d_skip)
+}
+
+/// LMU (Legendre Memory Unit) forward (`u [B,T,D]`, `A_bar [N,N]`, `B_bar [N]` -> `m [B,T,D,N]`).
+pub fn lmu_fwd(
+    ctx: &ComputeContext,
+    u: &DenseTensor,
+    a_bar: &DenseTensor,
+    b_bar: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    if u.rank() != 3 || a_bar.rank() != 2 {
+        return Err(ComputeError::InvalidArgument("lmu_fwd expects u [B,T,D] and A_bar [N,N]"));
+    }
+    let ud = u.dims();
+    let ad = a_bar.dims();
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && ad[0] <= 128
+        && u.dtype() == ScalarDType::F32
+    {
+        let out = DenseTensor::allocate(ctx, &[ud[0] as i64, ud[1] as i64, ud[2] as i64, ad[0] as i64], ScalarDType::F32)?;
+        crate::kernels::ssm_flex_cuda::cuda_lmu_fwd(ctx, u, a_bar, b_bar, &out)?;
+        return Ok(out);
+    }
+    crate::kernels::ssm_flex_cpu::cpu_lmu_fwd(ctx, u, a_bar, b_bar)
+}
+
+/// SynOP `FlexAttention`: Tensor Core attention with programmable `score_mod`
+/// (`none`, `causal`, `sliding_window`, `alibi`, `softcap`, `causal_softcap`,
+/// `sliding_window_softcap`, `document_mask`) + optional `block_mask`.
+#[allow(clippy::too_many_arguments)]
+pub fn flex_attention_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    score_mod: crate::kernels::ssm_flex_cuda::FlexScoreMod,
+    window_size: usize,
+    scale: f32,
+    softcap: f32,
+    alibi_slopes: Option<&DenseTensor>,
+    doc_ids: Option<&DenseTensor>,
+    block_mask: Option<&DenseTensor>,
+) -> ComputeResult<DenseTensor> {
+    if q.rank() != 4 || k.rank() != 4 || v.rank() != 4 {
+        return Err(ComputeError::InvalidArgument("flex_attention_fwd expects 4D Q, K, V [B,H,S,D]"));
+    }
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::ssm_flex_cuda::cuda_flex_attention_fwd(
+            ctx, q, k, v, score_mod, window_size, scale, softcap, alibi_slopes, doc_ids, block_mask,
+        );
+    }
+    crate::kernels::ssm_flex_cpu::cpu_flex_attention_fwd(
+        ctx, q, k, v, score_mod, window_size, scale, softcap, alibi_slopes, doc_ids, block_mask,
+    )
 }

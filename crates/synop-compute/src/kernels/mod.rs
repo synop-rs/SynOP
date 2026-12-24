@@ -10,6 +10,9 @@ pub mod portable_shaders;
 #[forbid(unsafe_code)]
 pub mod seq_arch_cpu;
 pub mod seq_arch_cuda;
+#[forbid(unsafe_code)]
+pub mod ssm_flex_cpu;
+pub mod ssm_flex_cuda;
 pub mod sparse_cuda;
 #[forbid(unsafe_code)]
 pub mod optim_cpu;

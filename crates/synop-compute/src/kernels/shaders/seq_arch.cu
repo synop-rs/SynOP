@@ -1,31 +1,184 @@
 // Next-Generation Sequence Architecture Fused CUDA Kernels:
-//   1. `synop_delta_seq_fwd`: Unified register-resident warp-cooperative kernel for
-//      - mode 0: GLA (Gated Linear Attention)
-//      - mode 1: Gated DeltaNet (GDN)
-//      - mode 2: Kimi Delta Attention (KDA)
-//      - mode 3: Complex-KDA (CKDA: signed alpha in [-1, 1], extended beta in [0, 2], H_t D_t)
-//      - mode 4: Solar Delta Attention (FlashSDA: channel-grouped decay alpha_grp[k / group_size])
-//      - mode 5: Muir (decoupled erase/write gating + matched-filter readout gate)
-//   2. `synop_mamba2_ssd_fwd`: Mamba-2 Structured State-Space Duality (register-resident state)
-//   3. `synop_mla_dense_fwd`: DeepSeek Multi-Head Latent Attention (absorbed latent + decoupled RoPE)
+//   1. `synop_delta_seq_fwd_fast`: Zero-barrier warp-resident register kernel (4 V-cols/warp, DK <= 128)
+//      + `synop_delta_seq_fwd`: general fallback for 128 < DK <= 256.
+//      Supports GLA (0), GatedDeltaNet (1), KDA (2), Complex-KDA (3), SolarDelta/FlashSDA (4), Muir (5).
+//   2. `synop_mamba2_ssd_fwd`: Zero-barrier warp-resident Mamba-2 SSD (4 P-cols/warp, N <= 128)
+//   3. `synop_mla_dense_fwd`: Single-token / short-Q fused absorbed MLA (0 HBM score scratch)
+//   4. `synop_mla_add_scale_masked_softmax_to_bf16`: Epilogue for cuBLASLt Tensor Core MLA Prefill!
 //
 // Requires `common_ptx.cuh` to be prepended.
 
 extern "C" {
 
-// 1. Unified Gated Delta Family Forward Kernel
-// Shapes:
-//   Q: [B, H, T, DK], K: [B, H, T, DK], V: [B, H, T, DV], O: [B, H, T, DV]
-//   alpha:
-//     mode 1 (GDN):        [B, H, T]          (1 scalar/step)
-//     mode 4 (SolarDelta): [B, H, T, N_GRP]   (N_GRP = ceil(DK / group_size))
-//     modes 0,2,3,5:       [B, H, T, DK]      (per-channel)
-//   beta_erase: [B, H, T] (unused for mode 0 GLA; shared beta for modes 1..4; erase gate for mode 5 Muir)
-//   beta_write: [B, H, T] (used only for mode 5 Muir)
-//   readout:    [B, H, T, DK] (used only for mode 5 Muir matched-filter readout)
-//   init_state: [B, H, DK, DV] (F32, optional; pass dummy + has_init=0 if absent)
-//   final_state:[B, H, DK, DV] (F32)
-// Grid: (B * H, ceil(DV / 4)), Block: (32, 4) — 4 warps share Q/K/alpha/readout in SMEM!
+// 1a. Zero-Barrier Warp-Resident Gated Delta Kernel (DK <= 128, 4 V-cols per warp -> ZERO __syncthreads!)
+// Grid: (B * H, ceil(DV / 4)), Block: (32, 1) — each warp owns 4 consecutive V columns and holds
+// S[DK, 4] purely in registers (16 floats/lane for DK=128). Q/K/alpha/readout are loaded directly
+// into registers with 100% coalesced 32-lane transactions and reused across all 4 V columns!
+__global__ void synop_delta_seq_fwd_fast(
+    const void* __restrict__ Q,
+    const void* __restrict__ K,
+    const void* __restrict__ V,
+    const void* __restrict__ alpha,
+    const void* __restrict__ beta_erase,
+    const void* __restrict__ beta_write,
+    const void* __restrict__ readout,
+    const float* __restrict__ init_state,
+    void* __restrict__ O,
+    float* __restrict__ final_state,
+    unsigned long long bh_total,
+    unsigned long long T,
+    unsigned long long DK,
+    unsigned long long DV,
+    unsigned long long mode,
+    unsigned long long group_size,
+    unsigned long long has_init,
+    unsigned long long dt_u64
+) {
+    unsigned long long bh = (unsigned long long)blockIdx.x;
+    if (bh >= bh_total) return;
+    unsigned int lane = threadIdx.x; // 0..31
+    unsigned long long dv0 = (unsigned long long)blockIdx.y * 4ULL;
+    if (dv0 >= DV) return;
+
+    unsigned int dt = (unsigned int)dt_u64;
+    unsigned int dk = (unsigned int)DK;
+    unsigned int grp = (unsigned int)group_size;
+    unsigned int n_grp = (mode == 4ULL) ? (unsigned int)((DK + group_size - 1ULL) / group_size) : dk;
+
+    // 4 V columns x 4 K-chunks (DK <= 128) = 16 floats in registers per lane
+    float s0[4], s1[4], s2[4], s3[4];
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+        s0[e] = 0.0f; s1[e] = 0.0f; s2[e] = 0.0f; s3[e] = 0.0f;
+    }
+
+    unsigned long long state_base = bh * DK * DV;
+    bool v1_ok = (dv0 + 1ULL) < DV;
+    bool v2_ok = (dv0 + 2ULL) < DV;
+    bool v3_ok = (dv0 + 3ULL) < DV;
+
+    if (has_init) {
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int k_idx = lane + (unsigned int)(e * 32);
+            if (k_idx < dk) {
+                unsigned long long base = state_base + (unsigned long long)k_idx * DV + dv0;
+                s0[e] = init_state[base];
+                if (v1_ok) s1[e] = init_state[base + 1ULL];
+                if (v2_ok) s2[e] = init_state[base + 2ULL];
+                if (v3_ok) s3[e] = init_state[base + 3ULL];
+            }
+        }
+    }
+
+    unsigned long long qk_bh_off = bh * T * DK;
+    unsigned long long vo_bh_off = bh * T * DV;
+    unsigned long long sc_bh_off = bh * T;
+    unsigned long long a_stride  = (mode == 1ULL) ? 1ULL : ((mode == 4ULL) ? (unsigned long long)n_grp : DK);
+    unsigned long long a_bh_off  = bh * T * a_stride;
+
+    for (unsigned long long t = 0ULL; t < T; ++t) {
+        unsigned long long qk_off = qk_bh_off + t * DK;
+        unsigned long long a_off  = a_bh_off + t * a_stride;
+        unsigned long long vo_off = vo_bh_off + t * DV + dv0;
+
+        float v0 = synop_load_typed(V, vo_off, dt);
+        float v1 = v1_ok ? synop_load_typed(V, vo_off + 1ULL, dt) : 0.0f;
+        float v2 = v2_ok ? synop_load_typed(V, vo_off + 2ULL, dt) : 0.0f;
+        float v3 = v3_ok ? synop_load_typed(V, vo_off + 3ULL, dt) : 0.0f;
+
+        float a_sc   = (mode == 1ULL) ? synop_load_typed(alpha, a_off, dt) : 1.0f;
+        float beta_e = (mode != 0ULL) ? synop_load_typed(beta_erase, sc_bh_off + t, dt) : 0.0f;
+        float beta_w = (mode == 5ULL) ? synop_load_typed(beta_write, sc_bh_off + t, dt) : beta_e;
+
+        float qv[4], kv[4];
+        float ks0 = 0.0f, ks1 = 0.0f, ks2 = 0.0f, ks3 = 0.0f;
+
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int k_idx = lane + (unsigned int)(e * 32);
+            if (k_idx < dk) {
+                float q_tmp = synop_load_typed(Q, qk_off + k_idx, dt);
+                if (mode == 5ULL) q_tmp *= synop_load_typed(readout, qk_off + k_idx, dt);
+                qv[e] = q_tmp;
+                kv[e] = synop_load_typed(K, qk_off + k_idx, dt);
+                float g = (mode == 1ULL) ? a_sc
+                        : (mode == 4ULL) ? synop_load_typed(alpha, a_off + (k_idx / grp), dt)
+                        : synop_load_typed(alpha, a_off + k_idx, dt);
+                s0[e] *= g; s1[e] *= g; s2[e] *= g; s3[e] *= g;
+                if (mode != 0ULL) {
+                    ks0 = fmaf(kv[e], s0[e], ks0);
+                    ks1 = fmaf(kv[e], s1[e], ks1);
+                    ks2 = fmaf(kv[e], s2[e], ks2);
+                    ks3 = fmaf(kv[e], s3[e], ks3);
+                }
+            } else {
+                qv[e] = 0.0f; kv[e] = 0.0f;
+            }
+        }
+
+        float d0, d1, d2, d3;
+        if (mode == 0ULL) {
+            d0 = v0; d1 = v1; d2 = v2; d3 = v3;
+        } else {
+            #pragma unroll
+            for (int off = 16; off > 0; off >>= 1) {
+                ks0 += __shfl_xor_sync(0xFFFFFFFFu, ks0, off);
+                ks1 += __shfl_xor_sync(0xFFFFFFFFu, ks1, off);
+                ks2 += __shfl_xor_sync(0xFFFFFFFFu, ks2, off);
+                ks3 += __shfl_xor_sync(0xFFFFFFFFu, ks3, off);
+            }
+            if (mode == 5ULL) {
+                d0 = beta_w * v0 - beta_e * ks0;
+                d1 = beta_w * v1 - beta_e * ks1;
+                d2 = beta_w * v2 - beta_e * ks2;
+                d3 = beta_w * v3 - beta_e * ks3;
+            } else {
+                d0 = beta_e * (v0 - ks0);
+                d1 = beta_e * (v1 - ks1);
+                d2 = beta_e * (v2 - ks2);
+                d3 = beta_e * (v3 - ks3);
+            }
+        }
+
+        float o0 = 0.0f, o1 = 0.0f, o2 = 0.0f, o3 = 0.0f;
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            s0[e] = fmaf(kv[e], d0, s0[e]);
+            s1[e] = fmaf(kv[e], d1, s1[e]);
+            s2[e] = fmaf(kv[e], d2, s2[e]);
+            s3[e] = fmaf(kv[e], d3, s3[e]);
+            o0 = fmaf(qv[e], s0[e], o0);
+            o1 = fmaf(qv[e], s1[e], o1);
+            o2 = fmaf(qv[e], s2[e], o2);
+            o3 = fmaf(qv[e], s3[e], o3);
+        }
+        o0 = warp_reduce_sum(o0);
+        o1 = warp_reduce_sum(o1);
+        o2 = warp_reduce_sum(o2);
+        o3 = warp_reduce_sum(o3);
+        if (lane == 0u) {
+            synop_store_typed(O, vo_off, o0, dt);
+            if (v1_ok) synop_store_typed(O, vo_off + 1ULL, o1, dt);
+            if (v2_ok) synop_store_typed(O, vo_off + 2ULL, o2, dt);
+            if (v3_ok) synop_store_typed(O, vo_off + 3ULL, o3, dt);
+        }
+    }
+
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+        unsigned int k_idx = lane + (unsigned int)(e * 32);
+        if (k_idx < dk) {
+            unsigned long long base = state_base + (unsigned long long)k_idx * DV + dv0;
+            final_state[base] = s0[e];
+            if (v1_ok) final_state[base + 1ULL] = s1[e];
+            if (v2_ok) final_state[base + 2ULL] = s2[e];
+            if (v3_ok) final_state[base + 3ULL] = s3[e];
+        }
+    }
+}
+
+// 1b. General fallback for 128 < DK <= 256 (SMEM-shared 4 warps/CTA)
 __global__ void synop_delta_seq_fwd(
     const void* __restrict__ Q,
     const void* __restrict__ K,
@@ -48,22 +201,20 @@ __global__ void synop_delta_seq_fwd(
 ) {
     unsigned long long bh = (unsigned long long)blockIdx.x;
     if (bh >= bh_total) return;
-    unsigned int lane = threadIdx.x;       // 0..31 (partitions DK)
-    unsigned int wid  = threadIdx.y;       // 0..3  (4 V columns per CTA)
-    unsigned int tid  = wid * 32u + lane;  // 0..127
+    unsigned int lane = threadIdx.x;
+    unsigned int wid  = threadIdx.y;
+    unsigned int tid  = wid * 32u + lane;
     unsigned long long dv_col = (unsigned long long)blockIdx.y * 4ULL + (unsigned long long)wid;
     unsigned int dt = (unsigned int)dt_u64;
     unsigned int dk = (unsigned int)DK;
     unsigned int n_grp = (mode == 4ULL) ? (unsigned int)((DK + group_size - 1ULL) / group_size) : dk;
 
-    // Shared memory caches for Q_t, K_t, alpha_t, readout_t (shared across all 4 warps -> 4x HBM savings)
     __shared__ float sm_q[256];
     __shared__ float sm_k[256];
     __shared__ float sm_a[256];
     __shared__ float sm_r[256];
-    __shared__ float sm_scalars[3]; // [0]=alpha_scalar (GDN), [1]=beta_e, [2]=beta_w
+    __shared__ float sm_scalars[3];
 
-    // Register-resident state column s[0..7] for this warp's dv_col (supports DK <= 256)
     float s[8];
     #pragma unroll
     for (int e = 0; e < 8; ++e) s[e] = 0.0f;
@@ -73,9 +224,7 @@ __global__ void synop_delta_seq_fwd(
         #pragma unroll
         for (int e = 0; e < 8; ++e) {
             unsigned int k_idx = lane + (unsigned int)(e * 32);
-            if (k_idx < dk) {
-                s[e] = init_state[state_base + (unsigned long long)k_idx * DV + dv_col];
-            }
+            if (k_idx < dk) s[e] = init_state[state_base + (unsigned long long)k_idx * DV + dv_col];
         }
     }
 
@@ -88,22 +237,14 @@ __global__ void synop_delta_seq_fwd(
     for (unsigned long long t = 0ULL; t < T; ++t) {
         unsigned long long qk_off = qk_bh_off + t * DK;
         unsigned long long a_off  = a_bh_off + t * a_stride;
-
-        // Cooperative coalesced load of Q_t, K_t, alpha_t, readout_t into SMEM
         for (unsigned int idx = tid; idx < dk; idx += 128u) {
             sm_q[idx] = synop_load_typed(Q, qk_off + idx, dt);
             sm_k[idx] = synop_load_typed(K, qk_off + idx, dt);
-            if (mode == 0ULL || mode == 2ULL || mode == 3ULL || mode == 5ULL) {
-                sm_a[idx] = synop_load_typed(alpha, a_off + idx, dt);
-            }
-            if (mode == 5ULL) {
-                sm_r[idx] = synop_load_typed(readout, qk_off + idx, dt);
-            }
+            if (mode == 0ULL || mode == 2ULL || mode == 3ULL || mode == 5ULL) sm_a[idx] = synop_load_typed(alpha, a_off + idx, dt);
+            if (mode == 5ULL) sm_r[idx] = synop_load_typed(readout, qk_off + idx, dt);
         }
         if (mode == 4ULL) {
-            for (unsigned int idx = tid; idx < n_grp; idx += 128u) {
-                sm_a[idx] = synop_load_typed(alpha, a_off + idx, dt);
-            }
+            for (unsigned int idx = tid; idx < n_grp; idx += 128u) sm_a[idx] = synop_load_typed(alpha, a_off + idx, dt);
         }
         if (tid == 0u) {
             sm_scalars[0] = (mode == 1ULL) ? synop_load_typed(alpha, a_off, dt) : 1.0f;
@@ -114,95 +255,50 @@ __global__ void synop_delta_seq_fwd(
 
         if (dv_col < DV) {
             float v_val = synop_load_typed(V, vo_bh_off + t * DV + dv_col, dt);
-            float beta_e = sm_scalars[1];
-            float beta_w = sm_scalars[2];
-            float a_sc   = sm_scalars[0];
-
-            // Step A: Apply diagonal / scalar / grouped decay: s <- D_t * s
-            // and accumulate k_t^T * (D_t * s) for delta-rule modes (modes 1..5).
             float ks_dot = 0.0f;
             #pragma unroll
             for (int e = 0; e < 8; ++e) {
                 unsigned int k_idx = lane + (unsigned int)(e * 32);
                 if (k_idx < dk) {
-                    float g = (mode == 1ULL) ? a_sc
+                    float g = (mode == 1ULL) ? sm_scalars[0]
                             : (mode == 4ULL) ? sm_a[k_idx / (unsigned int)group_size]
                             : sm_a[k_idx];
-                    float sv = s[e] * g;
-                    s[e] = sv;
-                    if (mode != 0ULL) {
-                        ks_dot = fmaf(sm_k[k_idx], sv, ks_dot);
-                    }
+                    s[e] *= g;
+                    if (mode != 0ULL) ks_dot = fmaf(sm_k[k_idx], s[e], ks_dot);
                 }
             }
-
-            if (mode == 0ULL) {
-                // GLA: s_i += k_i * v_j; o_j = sum_i q_i * s_i
-                float o_acc = 0.0f;
+            float delta = v_val;
+            if (mode != 0ULL) {
                 #pragma unroll
-                for (int e = 0; e < 8; ++e) {
-                    unsigned int k_idx = lane + (unsigned int)(e * 32);
-                    if (k_idx < dk) {
-                        float sv = fmaf(sm_k[k_idx], v_val, s[e]);
-                        s[e] = sv;
-                        o_acc = fmaf(sm_q[k_idx], sv, o_acc);
-                    }
-                }
-                o_acc = warp_reduce_sum(o_acc);
-                if (lane == 0u) {
-                    synop_store_typed(O, vo_bh_off + t * DV + dv_col, o_acc, dt);
-                }
-            } else {
-                // Warp-wide sum for k_t^T (D_t s) broadcast to all 32 lanes
-                ks_dot += __shfl_xor_sync(0xFFFFFFFFu, ks_dot, 16);
-                ks_dot += __shfl_xor_sync(0xFFFFFFFFu, ks_dot, 8);
-                ks_dot += __shfl_xor_sync(0xFFFFFFFFu, ks_dot, 4);
-                ks_dot += __shfl_xor_sync(0xFFFFFFFFu, ks_dot, 2);
-                ks_dot += __shfl_xor_sync(0xFFFFFFFFu, ks_dot, 1);
-
-                // Delta / Householder / Muir rank-1 update:
-                //   Modes 1..4: delta = beta * (v_j - ks_dot)
-                //   Mode 5 (Muir): delta = beta_write * v_j - beta_erase * ks_dot
-                float delta = (mode == 5ULL)
-                    ? (beta_w * v_val - beta_e * ks_dot)
-                    : (beta_e * (v_val - ks_dot));
-
-                float o_acc = 0.0f;
-                #pragma unroll
-                for (int e = 0; e < 8; ++e) {
-                    unsigned int k_idx = lane + (unsigned int)(e * 32);
-                    if (k_idx < dk) {
-                        float sv = fmaf(sm_k[k_idx], delta, s[e]);
-                        s[e] = sv;
-                        float qv = (mode == 5ULL) ? (sm_q[k_idx] * sm_r[k_idx]) : sm_q[k_idx];
-                        o_acc = fmaf(qv, sv, o_acc);
-                    }
-                }
-                o_acc = warp_reduce_sum(o_acc);
-                if (lane == 0u) {
-                    synop_store_typed(O, vo_bh_off + t * DV + dv_col, o_acc, dt);
+                for (int off = 16; off > 0; off >>= 1) ks_dot += __shfl_xor_sync(0xFFFFFFFFu, ks_dot, off);
+                delta = (mode == 5ULL) ? (sm_scalars[2] * v_val - sm_scalars[1] * ks_dot)
+                                       : (sm_scalars[1] * (v_val - ks_dot));
+            }
+            float o_acc = 0.0f;
+            #pragma unroll
+            for (int e = 0; e < 8; ++e) {
+                unsigned int k_idx = lane + (unsigned int)(e * 32);
+                if (k_idx < dk) {
+                    s[e] = fmaf(sm_k[k_idx], delta, s[e]);
+                    float qv = (mode == 5ULL) ? (sm_q[k_idx] * sm_r[k_idx]) : sm_q[k_idx];
+                    o_acc = fmaf(qv, s[e], o_acc);
                 }
             }
+            o_acc = warp_reduce_sum(o_acc);
+            if (lane == 0u) synop_store_typed(O, vo_bh_off + t * DV + dv_col, o_acc, dt);
         }
         __syncthreads();
     }
-
     if (dv_col < DV) {
         #pragma unroll
         for (int e = 0; e < 8; ++e) {
             unsigned int k_idx = lane + (unsigned int)(e * 32);
-            if (k_idx < dk) {
-                final_state[state_base + (unsigned long long)k_idx * DV + dv_col] = s[e];
-            }
+            if (k_idx < dk) final_state[state_base + (unsigned long long)k_idx * DV + dv_col] = s[e];
         }
     }
 }
 
-// 2. Mamba-2 Structured State-Space Duality (SSD) Forward Kernel
-// Shapes:
-//   X: [B, H, T, P], dt: [B, H, T], A: [H], B_in: [B, G, T, N], C_in: [B, G, T, N], D: [H] (optional)
-//   O: [B, H, T, P], final_state: [B, H, N, P] (F32)
-// Grid: (B * H, ceil(P / 4)), Block: (32, 4) — supports N <= 256 purely in registers!
+// 2. Zero-Barrier Warp-Resident Mamba-2 SSD Forward Kernel (4 P-cols per warp, N <= 128)
 __global__ void synop_mamba2_ssd_fwd(
     const void* __restrict__ X,
     const void* __restrict__ dt_in,
@@ -229,31 +325,33 @@ __global__ void synop_mamba2_ssd_fwd(
     unsigned long long h_idx = bh % H;
     unsigned long long g_idx = h_idx / (H / G);
     unsigned int lane = threadIdx.x;
-    unsigned int wid  = threadIdx.y;
-    unsigned int tid  = wid * 32u + lane;
-    unsigned long long p_col = (unsigned long long)blockIdx.y * 4ULL + (unsigned long long)wid;
+    unsigned long long p0 = (unsigned long long)blockIdx.y * 4ULL;
+    if (p0 >= P) return;
+
     unsigned int dt = (unsigned int)dt_u64;
     unsigned int n_dim = (unsigned int)N;
-
-    __shared__ float sm_b[256];
-    __shared__ float sm_c[256];
-    __shared__ float sm_decay;
-    __shared__ float sm_dt;
-
     float a_h = A_vec[h_idx];
     float d_h = has_d ? D_vec[h_idx] : 0.0f;
 
-    float s[8];
+    bool p1_ok = (p0 + 1ULL) < P;
+    bool p2_ok = (p0 + 2ULL) < P;
+    bool p3_ok = (p0 + 3ULL) < P;
+
+    float s0[4], s1[4], s2[4], s3[4];
     #pragma unroll
-    for (int e = 0; e < 8; ++e) s[e] = 0.0f;
+    for (int e = 0; e < 4; ++e) { s0[e] = 0.0f; s1[e] = 0.0f; s2[e] = 0.0f; s3[e] = 0.0f; }
 
     unsigned long long state_base = bh * N * P;
-    if (has_init && p_col < P) {
+    if (has_init) {
         #pragma unroll
-        for (int e = 0; e < 8; ++e) {
+        for (int e = 0; e < 4; ++e) {
             unsigned int n_i = lane + (unsigned int)(e * 32);
             if (n_i < n_dim) {
-                s[e] = init_state[state_base + (unsigned long long)n_i * P + p_col];
+                unsigned long long base = state_base + (unsigned long long)n_i * P + p0;
+                s0[e] = init_state[base];
+                if (p1_ok) s1[e] = init_state[base + 1ULL];
+                if (p2_ok) s2[e] = init_state[base + 2ULL];
+                if (p3_ok) s3[e] = init_state[base + 3ULL];
             }
         }
     }
@@ -264,60 +362,58 @@ __global__ void synop_mamba2_ssd_fwd(
 
     for (unsigned long long t = 0ULL; t < T; ++t) {
         unsigned long long bc_off = bc_bg_off + t * N;
-        for (unsigned int idx = tid; idx < n_dim; idx += 128u) {
-            sm_b[idx] = synop_load_typed(B_in, bc_off + idx, dt);
-            sm_c[idx] = synop_load_typed(C_in, bc_off + idx, dt);
-        }
-        if (tid == 0u) {
-            float dt_val = synop_load_typed(dt_in, dt_bh_off + t, dt);
-            sm_dt = dt_val;
-            sm_decay = __expf(dt_val * a_h);
-        }
-        __syncthreads();
+        unsigned long long xo_off = x_bh_off + t * P + p0;
+        float dt_val = synop_load_typed(dt_in, dt_bh_off + t, dt);
+        float decay = __expf(dt_val * a_h);
+        float x0 = synop_load_typed(X, xo_off, dt);
+        float x1 = p1_ok ? synop_load_typed(X, xo_off + 1ULL, dt) : 0.0f;
+        float x2 = p2_ok ? synop_load_typed(X, xo_off + 2ULL, dt) : 0.0f;
+        float x3 = p3_ok ? synop_load_typed(X, xo_off + 3ULL, dt) : 0.0f;
+        float dx0 = dt_val * x0, dx1 = dt_val * x1, dx2 = dt_val * x2, dx3 = dt_val * x3;
 
-        if (p_col < P) {
-            float x_val = synop_load_typed(X, x_bh_off + t * P + p_col, dt);
-            float dx = sm_dt * x_val;
-            float decay = sm_decay;
-            float y_acc = 0.0f;
-            #pragma unroll
-            for (int e = 0; e < 8; ++e) {
-                unsigned int n_i = lane + (unsigned int)(e * 32);
-                if (n_i < n_dim) {
-                    float sv = fmaf(sm_b[n_i], dx, s[e] * decay);
-                    s[e] = sv;
-                    y_acc = fmaf(sm_c[n_i], sv, y_acc);
-                }
-            }
-            y_acc = warp_reduce_sum(y_acc);
-            if (lane == 0u) {
-                float out_v = has_d ? fmaf(d_h, x_val, y_acc) : y_acc;
-                synop_store_typed(O, x_bh_off + t * P + p_col, out_v, dt);
-            }
-        }
-        __syncthreads();
-    }
-
-    if (p_col < P) {
+        float y0 = 0.0f, y1 = 0.0f, y2 = 0.0f, y3 = 0.0f;
         #pragma unroll
-        for (int e = 0; e < 8; ++e) {
+        for (int e = 0; e < 4; ++e) {
             unsigned int n_i = lane + (unsigned int)(e * 32);
             if (n_i < n_dim) {
-                final_state[state_base + (unsigned long long)n_i * P + p_col] = s[e];
+                float bv = synop_load_typed(B_in, bc_off + n_i, dt);
+                float cv = synop_load_typed(C_in, bc_off + n_i, dt);
+                s0[e] = fmaf(bv, dx0, s0[e] * decay);
+                s1[e] = fmaf(bv, dx1, s1[e] * decay);
+                s2[e] = fmaf(bv, dx2, s2[e] * decay);
+                s3[e] = fmaf(bv, dx3, s3[e] * decay);
+                y0 = fmaf(cv, s0[e], y0);
+                y1 = fmaf(cv, s1[e], y1);
+                y2 = fmaf(cv, s2[e], y2);
+                y3 = fmaf(cv, s3[e], y3);
             }
+        }
+        y0 = warp_reduce_sum(y0);
+        y1 = warp_reduce_sum(y1);
+        y2 = warp_reduce_sum(y2);
+        y3 = warp_reduce_sum(y3);
+        if (lane == 0u) {
+            synop_store_typed(O, xo_off, has_d ? fmaf(d_h, x0, y0) : y0, dt);
+            if (p1_ok) synop_store_typed(O, xo_off + 1ULL, has_d ? fmaf(d_h, x1, y1) : y1, dt);
+            if (p2_ok) synop_store_typed(O, xo_off + 2ULL, has_d ? fmaf(d_h, x2, y2) : y2, dt);
+            if (p3_ok) synop_store_typed(O, xo_off + 3ULL, has_d ? fmaf(d_h, x3, y3) : y3, dt);
+        }
+    }
+
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+        unsigned int n_i = lane + (unsigned int)(e * 32);
+        if (n_i < n_dim) {
+            unsigned long long base = state_base + (unsigned long long)n_i * P + p0;
+            final_state[base] = s0[e];
+            if (p1_ok) final_state[base + 1ULL] = s1[e];
+            if (p2_ok) final_state[base + 2ULL] = s2[e];
+            if (p3_ok) final_state[base + 3ULL] = s3[e];
         }
     }
 }
 
-// 3. DeepSeek Multi-Head Latent Attention (MLA) Dense Absorbed Forward Kernel
-// Zero K/V expansion in HBM! Directly attends over compressed latent `c_kv` + decoupled RoPE `k_pe`.
-// Shapes:
-//   q_nope: [B, H, S_q, D_c] (already absorbed with W_UK^T)
-//   q_pe:   [B, H, S_q, D_r]
-//   c_kv:   [B, S_kv, D_c]   (shared across all H heads!)
-//   k_pe:   [B, S_kv, D_r]   (shared across all H heads!)
-//   out:    [B, H, S_q, D_c] (latent output before W_UV)
-// Grid: (B * H, ceil(S_q / 4)), Block: (32, 4) — 1 warp per query token, D_c <= 512, D_r <= 128!
+// 3a. DeepSeek MLA Fused Decode / Short-Q Kernel (0 HBM score scratch)
 __global__ void synop_mla_dense_fwd(
     const void* __restrict__ q_nope,
     const void* __restrict__ q_pe,
@@ -347,9 +443,7 @@ __global__ void synop_mla_dense_fwd(
     unsigned int dc = (unsigned int)D_c;
     unsigned int dr = (unsigned int)D_r;
 
-    // Load q_nope (up to 512 = 16 per lane) and q_pe (up to 128 = 4 per lane) into registers
-    float qn[16];
-    float acc[16];
+    float qn[16], acc[16];
     #pragma unroll
     for (int e = 0; e < 16; ++e) {
         unsigned int d = lane + (unsigned int)(e * 32);
@@ -389,16 +483,10 @@ __global__ void synop_mla_dense_fwd(
         #pragma unroll
         for (int e = 0; e < 4; ++e) {
             unsigned int d = lane + (unsigned int)(e * 32);
-            if (d < dr) {
-                dot = fmaf(qp[e], synop_load_typed(k_pe, r_off + d, dt), dot);
-            }
+            if (d < dr) dot = fmaf(qp[e], synop_load_typed(k_pe, r_off + d, dt), dot);
         }
-        // Warp-wide dot product broadcast
-        dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 16);
-        dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 8);
-        dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 4);
-        dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 2);
-        dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 1);
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) dot += __shfl_xor_sync(0xFFFFFFFFu, dot, off);
 
         float score = dot * scale;
         float m_new = fmaxf(m_i, score);
@@ -408,9 +496,7 @@ __global__ void synop_mla_dense_fwd(
         m_i = m_new;
 
         #pragma unroll
-        for (int e = 0; e < 16; ++e) {
-            acc[e] = fmaf(p_val, cv[e], acc[e] * alpha_m);
-        }
+        for (int e = 0; e < 16; ++e) acc[e] = fmaf(p_val, cv[e], acc[e] * alpha_m);
     }
 
     float inv_l = (l_i > 0.0f) ? (1.0f / l_i) : 0.0f;
@@ -418,8 +504,114 @@ __global__ void synop_mla_dense_fwd(
     #pragma unroll
     for (int e = 0; e < 16; ++e) {
         unsigned int d = lane + (unsigned int)(e * 32);
-        if (d < dc) {
-            synop_store_typed(out, o_off + d, acc[e] * inv_l, dt);
+        if (d < dc) synop_store_typed(out, o_off + d, acc[e] * inv_l, dt);
+    }
+}
+
+// 3b. Fused MLA Prefill Epilogue: P = softmax(scale * (S_nope + S_pe) + causal_mask) -> typed out (BF16/F16/F32)
+// Grid: (B * H * S_q), Block: 256 (1-pass register-cached for S_kv <= 2048!)
+__global__ void synop_mla_add_scale_masked_softmax(
+    const void* __restrict__ S_nope,
+    const void* __restrict__ S_pe,
+    void* __restrict__ P_out,
+    unsigned long long total_rows,
+    unsigned long long S_q,
+    unsigned long long S_kv,
+    unsigned long long is_causal,
+    unsigned long long scale_bits,
+    unsigned long long dt_u64
+) {
+    unsigned long long row = (unsigned long long)blockIdx.x;
+    if (row >= total_rows) return;
+    unsigned long long qi = row % S_q;
+    unsigned long long valid = is_causal ? ((qi + 1ULL < S_kv) ? (qi + 1ULL) : S_kv) : S_kv;
+    unsigned int tid = threadIdx.x;
+    unsigned int wid = tid >> 5;
+    unsigned int lane = tid & 31u;
+    unsigned int dt = (unsigned int)dt_u64;
+    float scale = __uint_as_float((unsigned int)scale_bits);
+
+    __shared__ float sm[8];
+    unsigned long long base = row * S_kv;
+
+    if (S_kv <= 2048ULL) {
+        float vals[8];
+        int cnt = 0;
+        float lmax = -3.402823466e+38f;
+        for (unsigned long long j = tid; j < valid; j += 256ULL) {
+            float v = (synop_load_typed(S_nope, base + j, dt) + synop_load_typed(S_pe, base + j, dt)) * scale;
+            vals[cnt++] = v;
+            lmax = fmaxf(lmax, v);
+        }
+        lmax = warp_reduce_max(lmax);
+        if (lane == 0u) sm[wid] = lmax;
+        __syncthreads();
+        if (wid == 0u) {
+            float m = (lane < 8u) ? sm[lane] : -3.402823466e+38f;
+            m = warp_reduce_max(m);
+            if (lane == 0u) sm[0] = m;
+        }
+        __syncthreads();
+        float rmax = sm[0];
+        float lsum = 0.0f;
+        for (int i = 0; i < cnt; ++i) {
+            float e = __expf(vals[i] - rmax);
+            vals[i] = e;
+            lsum += e;
+        }
+        lsum = warp_reduce_sum(lsum);
+        if (lane == 0u) sm[wid] = lsum;
+        __syncthreads();
+        if (wid == 0u) {
+            float s = (lane < 8u) ? sm[lane] : 0.0f;
+            s = warp_reduce_sum(s);
+            if (lane == 0u) sm[0] = s;
+        }
+        __syncthreads();
+        float inv = (sm[0] > 0.0f) ? (1.0f / sm[0]) : 0.0f;
+        int idx = 0;
+        for (unsigned long long j = tid; j < S_kv; j += 256ULL) {
+            float p = (j < valid) ? (vals[idx++] * inv) : 0.0f;
+            synop_store_typed(P_out, base + j, p, dt);
+        }
+    } else {
+        float lmax = -3.402823466e+38f;
+        for (unsigned long long j = tid; j < valid; j += 256ULL) {
+            float v = (synop_load_typed(S_nope, base + j, dt) + synop_load_typed(S_pe, base + j, dt)) * scale;
+            lmax = fmaxf(lmax, v);
+        }
+        lmax = warp_reduce_max(lmax);
+        if (lane == 0u) sm[wid] = lmax;
+        __syncthreads();
+        if (wid == 0u) {
+            float m = (lane < 8u) ? sm[lane] : -3.402823466e+38f;
+            m = warp_reduce_max(m);
+            if (lane == 0u) sm[0] = m;
+        }
+        __syncthreads();
+        float rmax = sm[0];
+        float lsum = 0.0f;
+        for (unsigned long long j = tid; j < valid; j += 256ULL) {
+            float v = (synop_load_typed(S_nope, base + j, dt) + synop_load_typed(S_pe, base + j, dt)) * scale;
+            lsum += __expf(v - rmax);
+        }
+        lsum = warp_reduce_sum(lsum);
+        if (lane == 0u) sm[wid] = lsum;
+        __syncthreads();
+        if (wid == 0u) {
+            float s = (lane < 8u) ? sm[lane] : 0.0f;
+            s = warp_reduce_sum(s);
+            if (lane == 0u) sm[0] = s;
+        }
+        __syncthreads();
+        float inv = (sm[0] > 0.0f) ? (1.0f / sm[0]) : 0.0f;
+        for (unsigned long long j = tid; j < S_kv; j += 256ULL) {
+            float p = 0.0f;
+            if (j < valid) {
+                float v = (synop_load_typed(S_nope, base + j, dt) + synop_load_typed(S_pe, base + j, dt)) * scale;
+                p = __expf(v - rmax) * inv;
+            }
+            synop_store_typed(P_out, base + j, p, dt);
         }
     }
 }
