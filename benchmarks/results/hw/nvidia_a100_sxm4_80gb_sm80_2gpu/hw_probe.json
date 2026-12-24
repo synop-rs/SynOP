@@ -1,0 +1,40 @@
+{
+  "timestamp": "2026-12-24T15:33:54.797659+00:00",
+  "slug": "nvidia_a100_sxm4_80gb_sm80_2gpu",
+  "n_gpus": 2,
+  "gpu_name": "NVIDIA A100-SXM4-80GB",
+  "sm": 80,
+  "vram_gb": 79.27,
+  "profile": {
+    "family": "CudaAmpereDcSm80",
+    "preferred_fa": "fa2_warp_mma",
+    "supports_bf16": true,
+    "supports_cp_async": true,
+    "supports_tma": false,
+    "supports_wgmma": false,
+    "tmem_bytes_per_sm": 0
+  },
+  "torch_version": "2.11.0+cu128",
+  "checks": [
+    {
+      "name": "SDPA F32 & F16 (SM75..SM120)",
+      "status": "PASS",
+      "detail": "F32 0.0850ms vs PT 0.1240ms (1.46x, err=1.09e-03) | F16 0.0547ms vs PT 0.0462ms (0.84x, err=9.77e-04)"
+    },
+    {
+      "name": "BF16 SDPA & GEMM (SM80+)",
+      "status": "PASS",
+      "detail": "BF16 SDPA 0.0549ms vs PT 0.0462ms (0.84x, err=3.91e-03) | GEMM 2Kx4Kx4K 0.386ms (178.3 TFLOPS)"
+    },
+    {
+      "name": "FP8 e4m3fn Cast & Roundtrip",
+      "status": "PASS",
+      "detail": "cast F32->FP8(e4m3fn)->F32 ok (0.0557ms, native_fp8=False)"
+    },
+    {
+      "name": "Driver-Level CudaGraph Capture/Replay",
+      "status": "PASS",
+      "detail": "Eager 0.1807ms -> CudaGraph 0.1052ms (1.72x, err=0.00e+00)"
+    }
+  ]
+}

@@ -360,10 +360,10 @@ pub fn cuda_flash_sdpa_f32_strided(
         };
         let sm_arch = ctx.device().capabilities().arch_profile().sm_arch;
         let blocks_br64 = (b * h_q) * s_q.div_ceil(64);
-        // FlashDecoding Split-KV on high-SM GPUs (H100 132 SMs / B200 148 SMs):
-        // When Q blocks under-utilize the GPU and KV length >= 512, split KV into 4 chunks
-        // to cut serial loop iterations 4x and saturate all SMs!
-        if sm_arch >= 90 && d == 64 && mode_id <= 1 && blocks_br64 < 128 && valid_kv_len >= 512 {
+        // FlashDecoding Split-KV on high-SM datacenter GPUs (A100 SM80 108 SMs / H100 SM90 132 SMs / B200 SM100 148 SMs):
+        // When Q blocks under-utilize the GPU and KV length >= 512, split KV into 4..8 chunks
+        // to cut serial loop iterations and saturate all SMs!
+        if (sm_arch == 80 || sm_arch >= 90) && d == 64 && mode_id <= 1 && blocks_br64 < 128 && valid_kv_len >= 512 {
             let num_splits: usize = if blocks_br64 <= 32 { 8 } else { 4 };
             let split_entry = if mode_id == 0 {
                 "synop_fa2_mma_bf16_d64_splitkv_fwd"
