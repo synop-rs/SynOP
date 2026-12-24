@@ -845,7 +845,46 @@ unsafe fn avx2_gemm_ukernel_6x16(
     let mut c50 = _mm256_setzero_ps();
     let mut c51 = _mm256_setzero_ps();
 
-    for p in 0..kc {
+    let mut p = 0usize;
+    while p + 4 <= kc {
+        // SAFETY: caller guarantees packed panels `ap` (`kc * 6` f32s) and `bp` (`kc * 16` f32s) are valid.
+        unsafe {
+            _mm_prefetch(bp.add((p + 8) * 16) as *const i8, _MM_HINT_T0);
+            _mm_prefetch(ap.add((p + 8) * 6) as *const i8, _MM_HINT_T0);
+            for u in 0..4 {
+                let bp_row = bp.add((p + u) * 16);
+                let b0 = _mm256_loadu_ps(bp_row);
+                let b1 = _mm256_loadu_ps(bp_row.add(8));
+                let ap_row = ap.add((p + u) * 6);
+
+                let a0 = _mm256_broadcast_ss(&*ap_row);
+                c00 = _mm256_fmadd_ps(a0, b0, c00);
+                c01 = _mm256_fmadd_ps(a0, b1, c01);
+
+                let a1 = _mm256_broadcast_ss(&*ap_row.add(1));
+                c10 = _mm256_fmadd_ps(a1, b0, c10);
+                c11 = _mm256_fmadd_ps(a1, b1, c11);
+
+                let a2 = _mm256_broadcast_ss(&*ap_row.add(2));
+                c20 = _mm256_fmadd_ps(a2, b0, c20);
+                c21 = _mm256_fmadd_ps(a2, b1, c21);
+
+                let a3 = _mm256_broadcast_ss(&*ap_row.add(3));
+                c30 = _mm256_fmadd_ps(a3, b0, c30);
+                c31 = _mm256_fmadd_ps(a3, b1, c31);
+
+                let a4 = _mm256_broadcast_ss(&*ap_row.add(4));
+                c40 = _mm256_fmadd_ps(a4, b0, c40);
+                c41 = _mm256_fmadd_ps(a4, b1, c41);
+
+                let a5 = _mm256_broadcast_ss(&*ap_row.add(5));
+                c50 = _mm256_fmadd_ps(a5, b0, c50);
+                c51 = _mm256_fmadd_ps(a5, b1, c51);
+            }
+        }
+        p += 4;
+    }
+    while p < kc {
         // SAFETY: caller guarantees packed panels `ap` (`kc * 6` f32s) and `bp` (`kc * 16` f32s) are valid.
         unsafe {
             let bp_row = bp.add(p * 16);
@@ -877,6 +916,7 @@ unsafe fn avx2_gemm_ukernel_6x16(
             c50 = _mm256_fmadd_ps(a5, b0, c50);
             c51 = _mm256_fmadd_ps(a5, b1, c51);
         }
+        p += 1;
     }
 
     let va = _mm256_set1_ps(alpha);
@@ -1548,8 +1588,30 @@ pub fn blis_gemm_f32_parallel(
         return;
     }
 
+    // Medium matrices (e.g. 512x512): 1-barrier row-block parallel dispatch avoids multi-barrier overhead.
+    if m * n <= 262_144 {
+        let row_blocks = m.div_ceil(mr);
+        let grain = (row_blocks / n_threads).max(1);
+        let c_base = c.as_mut_ptr() as usize;
+        pool.parallel_for(row_blocks, grain, |rb_start, rb_end| {
+            let r0 = rb_start * mr;
+            let r1 = (rb_end * mr).min(m);
+            let m_sub = r1 - r0;
+            if m_sub == 0 {
+                return;
+            }
+            let a_sub = &a[r0 * lda..];
+            // SAFETY: disjoint row slices `[r0..r1)` of `c` across workers.
+            let c_sub = unsafe {
+                core::slice::from_raw_parts_mut((c_base as *mut f32).add(r0 * ldc), m_sub * ldc)
+            };
+            blis_gemm_f32(m_sub, n, k, alpha, a_sub, lda, b, ldb, beta, c_sub, ldc);
+        });
+        return;
+    }
+
     let kc_max = 256usize;
-    let nc_max = ((512 / nr).max(1)) * nr;
+    let nc_max = ((1024 / nr).max(1)) * nr;
     let mc_max = ((72 / mr).max(1)) * mr;
 
     static SHARED_B_PACK: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());

@@ -147,13 +147,50 @@ pub struct CpuDevice {
     is_shutdown: AtomicBool,
 }
 
+/// Detects the number of physical CPU cores across OSes & architectures (x86_64/ARM64/RISC-V).
+/// Respects `SYNOP_NUM_THREADS` env override when set to a positive integer.
+fn detect_physical_cores() -> usize {
+    if let Ok(raw) = std::env::var("SYNOP_NUM_THREADS") {
+        if let Ok(n) = raw.trim().parse::<usize>() {
+            if n > 0 {
+                return n;
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(entries) = std::fs::read_dir("/sys/devices/system/cpu") {
+            let mut pairs = std::collections::HashSet::<(String, String)>::new();
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if let Some(rest) = name_str.strip_prefix("cpu") {
+                    if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+                        let topo = entry.path().join("topology");
+                        if let (Ok(pkg), Ok(core)) = (
+                            std::fs::read_to_string(topo.join("physical_package_id")),
+                            std::fs::read_to_string(topo.join("core_id")),
+                        ) {
+                            pairs.insert((pkg.trim().to_string(), core.trim().to_string()));
+                        }
+                    }
+                }
+            }
+            if !pairs.is_empty() {
+                return pairs.len();
+            }
+        }
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+}
+
 impl CpuDevice {
     pub fn new(ordinal: u32) -> Arc<Self> {
-        let cores = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1);
-        // Default intraop pool capped at 16 workers so small/medium workloads avoid contention.
-        Self::with_threads(ordinal, cores.min(16))
+        // Use exact physical core count (avoiding SMT FMA contention while utilizing 100% of cores).
+        let phys_cores = detect_physical_cores();
+        Self::with_threads(ordinal, phys_cores)
     }
 
     pub fn with_threads(ordinal: u32, num_threads: usize) -> Arc<Self> {
