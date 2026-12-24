@@ -253,105 +253,6 @@ impl PyDevice {
     fn __str__(&self) -> String {
         self.inner.to_string()
     }
-    /// Elementwise masked fill: replaces elements where `mask != 0` with `value` (CPU & CUDA native).
-    fn masked_fill(&self, mask: &PyTensor, value: f32) -> PyResult<Self> {
-        let ctx = device_ctx(self.inner.device())?;
-        let out = synop_compute::tensor_core_ops::masked_fill(&ctx, &self.inner, &mask.inner, value)
-            .map_err(|e| PyRuntimeError::new_err(format!("masked_fill failed: {e:?}")))?;
-        Ok(Self { inner: out })
-    }
-
-    /// Returns indices (`U32`) of maximum values along `dim` (CPU & CUDA native).
-    #[pyo3(signature = (dim=-1))]
-    fn argmax(&self, dim: isize) -> PyResult<Self> {
-        let d = norm_dim(dim, self.inner.rank())?;
-        let ctx = device_ctx(self.inner.device())?;
-        let out = synop_compute::tensor_core_ops::argmax_dim(&ctx, &self.inner, d)
-            .map_err(|e| PyRuntimeError::new_err(format!("argmax failed: {e:?}")))?;
-        Ok(Self { inner: out })
-    }
-
-    /// Returns `(values, indices)` of the `k` largest/smallest elements along `dim` (CPU & CUDA native).
-    #[pyo3(signature = (k, dim=-1, largest=true))]
-    fn topk(&self, k: usize, dim: isize, largest: bool) -> PyResult<(Self, Self)> {
-        let d = norm_dim(dim, self.inner.rank())?;
-        let ctx = device_ctx(self.inner.device())?;
-        let (vals, idxs) = synop_compute::tensor_core_ops::topk_dim(&ctx, &self.inner, k, d, largest)
-            .map_err(|e| PyRuntimeError::new_err(format!("topk failed: {e:?}")))?;
-        Ok((Self { inner: vals }, Self { inner: idxs }))
-    }
-
-    /// Cumulative sum along `dim` (CPU & CUDA native).
-    #[pyo3(signature = (dim=-1, reverse=false))]
-    fn cumsum(&self, dim: isize, reverse: bool) -> PyResult<Self> {
-        let d = norm_dim(dim, self.inner.rank())?;
-        let ctx = device_ctx(self.inner.device())?;
-        let out = synop_compute::tensor_core_ops::cumsum_dim(&ctx, &self.inner, d, reverse)
-            .map_err(|e| PyRuntimeError::new_err(format!("cumsum failed: {e:?}")))?;
-        Ok(Self { inner: out })
-    }
-
-    /// Lower triangular part of a 2D+ tensor (CPU & CUDA native).
-    #[pyo3(signature = (diagonal=0))]
-    fn tril(&self, diagonal: i32) -> PyResult<Self> {
-        let ctx = device_ctx(self.inner.device())?;
-        let out = synop_compute::tensor_core_ops::tril_triu(&ctx, &self.inner, diagonal, false)
-            .map_err(|e| PyRuntimeError::new_err(format!("tril failed: {e:?}")))?;
-        Ok(Self { inner: out })
-    }
-
-    /// Upper triangular part of a 2D+ tensor (CPU & CUDA native).
-    #[pyo3(signature = (diagonal=0))]
-    fn triu(&self, diagonal: i32) -> PyResult<Self> {
-        let ctx = device_ctx(self.inner.device())?;
-        let out = synop_compute::tensor_core_ops::tril_triu(&ctx, &self.inner, diagonal, true)
-            .map_err(|e| PyRuntimeError::new_err(format!("triu failed: {e:?}")))?;
-        Ok(Self { inner: out })
-    }
-
-    /// Gathers values along `dim` specified by `index` (`U32`) (CPU & CUDA native).
-    fn gather(&self, dim: isize, index: &PyTensor) -> PyResult<Self> {
-        let d = norm_dim(dim, self.inner.rank())?;
-        let ctx = device_ctx(self.inner.device())?;
-        let out = synop_compute::tensor_core_ops::gather_dim(&ctx, &self.inner, d, &index.inner)
-            .map_err(|e| PyRuntimeError::new_err(format!("gather failed: {e:?}")))?;
-        Ok(Self { inner: out })
-    }
-
-    /// Clamps all elements into `[min, max]` (CPU & CUDA native).
-    #[pyo3(signature = (min=None, max=None))]
-    fn clamp(&self, min: Option<f32>, max: Option<f32>) -> PyResult<Self> {
-        let ctx = device_ctx(self.inner.device())?;
-        let mut cur = self.inner.clone();
-        if let Some(lo) = min {
-            let lo_t = DenseTensor::from_f32_slice(&ctx, &[1], &[lo])
-                .map_err(|e| PyRuntimeError::new_err(format!("clamp min scalar failed: {e:?}")))?;
-            let mask = synop_compute::tensor_core_ops::cmp_broadcast(
-                &ctx,
-                &cur,
-                &lo_t,
-                synop_compute::tensor_core_ops::CmpOpKind::Lt,
-            )
-            .map_err(|e| PyRuntimeError::new_err(format!("clamp min cmp failed: {e:?}")))?;
-            cur = synop_compute::tensor_core_ops::masked_fill(&ctx, &cur, &mask, lo)
-                .map_err(|e| PyRuntimeError::new_err(format!("clamp min fill failed: {e:?}")))?;
-        }
-        if let Some(hi) = max {
-            let hi_t = DenseTensor::from_f32_slice(&ctx, &[1], &[hi])
-                .map_err(|e| PyRuntimeError::new_err(format!("clamp max scalar failed: {e:?}")))?;
-            let mask = synop_compute::tensor_core_ops::cmp_broadcast(
-                &ctx,
-                &cur,
-                &hi_t,
-                synop_compute::tensor_core_ops::CmpOpKind::Gt,
-            )
-            .map_err(|e| PyRuntimeError::new_err(format!("clamp max cmp failed: {e:?}")))?;
-            cur = synop_compute::tensor_core_ops::masked_fill(&ctx, &cur, &mask, hi)
-                .map_err(|e| PyRuntimeError::new_err(format!("clamp max fill failed: {e:?}")))?;
-        }
-        Ok(Self { inner: cur })
-    }
-
     fn __repr__(&self) -> String {
         format!("Device('{}')", self.inner)
     }
@@ -1127,7 +1028,7 @@ impl PyTensor {
                 &ctx,
                 &cur,
                 &lo_t,
-                synop_compute::tensor_core_ops::CmpOpKind::Lt,
+                synop_compute::tensor_core_ops::CmpOp::Lt,
             )
             .map_err(|e| PyRuntimeError::new_err(format!("clamp min cmp failed: {e:?}")))?;
             cur = synop_compute::tensor_core_ops::masked_fill(&ctx, &cur, &mask, lo)
@@ -1140,7 +1041,7 @@ impl PyTensor {
                 &ctx,
                 &cur,
                 &hi_t,
-                synop_compute::tensor_core_ops::CmpOpKind::Gt,
+                synop_compute::tensor_core_ops::CmpOp::Gt,
             )
             .map_err(|e| PyRuntimeError::new_err(format!("clamp max cmp failed: {e:?}")))?;
             cur = synop_compute::tensor_core_ops::masked_fill(&ctx, &cur, &mask, hi)
