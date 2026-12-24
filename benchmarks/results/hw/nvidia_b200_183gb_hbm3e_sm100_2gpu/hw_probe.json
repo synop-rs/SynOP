@@ -1,0 +1,45 @@
+{
+  "timestamp": "2026-12-24T15:13:01.663455+00:00",
+  "slug": "nvidia_b200_sm100_2gpu",
+  "n_gpus": 2,
+  "gpu_name": "NVIDIA B200",
+  "sm": 100,
+  "vram_gb": 178.34,
+  "profile": {
+    "family": "CudaBlackwellDcSm100",
+    "preferred_fa": "fa4_blackwell_tcgen05_tmem",
+    "supports_bf16": true,
+    "supports_cp_async": true,
+    "supports_tma": true,
+    "supports_wgmma": false,
+    "tmem_bytes_per_sm": 262144
+  },
+  "torch_version": "2.11.0+cu128",
+  "checks": [
+    {
+      "name": "SDPA F32 & F16 (SM75..SM120)",
+      "status": "PASS",
+      "detail": "F32 0.0542ms vs PT 0.0611ms (1.13x, err=1.08e-03) | F16 0.0318ms vs PT 0.0256ms (0.81x, err=9.77e-04)"
+    },
+    {
+      "name": "BF16 SDPA & GEMM (SM80+)",
+      "status": "PASS",
+      "detail": "BF16 SDPA 0.0318ms vs PT 0.0259ms (0.81x, err=3.91e-03) | GEMM 2Kx4Kx4K 0.055ms (1255.7 TFLOPS)"
+    },
+    {
+      "name": "FP8 e4m3fn Cast & Roundtrip",
+      "status": "PASS",
+      "detail": "cast F32->FP8(e4m3fn)->F32 ok (0.0255ms, native_fp8=True)"
+    },
+    {
+      "name": "NVFP4 Tensor-Core GEMM (SM100+)",
+      "status": "PASS",
+      "detail": "NVFP4 2Kx4Kx4K 0.032ms (2117.0 TFLOPS)"
+    },
+    {
+      "name": "Driver-Level CudaGraph Capture/Replay",
+      "status": "PASS",
+      "detail": "Eager 0.1130ms -> CudaGraph 0.0740ms (1.53x, err=0.00e+00)"
+    }
+  ]
+}

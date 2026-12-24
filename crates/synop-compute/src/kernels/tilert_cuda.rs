@@ -76,12 +76,11 @@ pub fn cuda_tilert_rmsnorm_gemv_nvfp4(
         return Err(ComputeError::InvalidArgument("tilert_rmsnorm_gemv_nvfp4 requires K multiple of 16"));
     }
     let out = DenseTensor::allocate(ctx, &[m as i64, n as i64], ScalarDType::BF16)?;
-    let kern = compile_tilert_fn(ctx, "synop_tilert_rmsnorm_gemv_nvfp4")?;
-    let m_tile = m.min(8);
+    let kern = compile_tilert_fn(ctx, "synop_tilert_rmsnorm_gemv_nvfp4_m1")?;
     let mut grid = LaunchGrid::new_1d(1, 1);
-    grid.grid = [m.div_ceil(8) as u32, n.div_ceil(4) as u32, 1];
+    grid.grid = [m as u32, n.div_ceil(4) as u32, 1];
     grid.block = [32, 4, 1];
-    grid.shared_mem_bytes = (m_tile * k * 4) as u32;
+    grid.shared_mem_bytes = (k * 4) as u32;
     let bufs: [&dyn DeviceBuffer; 6] = [
         x.buffer(),
         w_norm.buffer(),
@@ -122,12 +121,11 @@ pub fn cuda_tilert_rmsnorm_swiglu_nvfp4(
         return Err(ComputeError::InvalidArgument("tilert_rmsnorm_swiglu_nvfp4 requires K multiple of 16"));
     }
     let out = DenseTensor::allocate(ctx, &[m as i64, n as i64], ScalarDType::BF16)?;
-    let kern = compile_tilert_fn(ctx, "synop_tilert_rmsnorm_swiglu_nvfp4")?;
-    let m_tile = m.min(8);
+    let kern = compile_tilert_fn(ctx, "synop_tilert_rmsnorm_swiglu_nvfp4_m1")?;
     let mut grid = LaunchGrid::new_1d(1, 1);
-    grid.grid = [m.div_ceil(8) as u32, n.div_ceil(4) as u32, 1];
+    grid.grid = [m as u32, n.div_ceil(4) as u32, 1];
     grid.block = [32, 4, 1];
-    grid.shared_mem_bytes = (m_tile * k * 4) as u32;
+    grid.shared_mem_bytes = (k * 4) as u32;
     let bufs: [&dyn DeviceBuffer; 7] = [
         x.buffer(),
         w_norm.buffer(),
