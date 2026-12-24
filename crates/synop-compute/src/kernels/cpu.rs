@@ -249,10 +249,84 @@ pub fn cpu_flash_sdpa_f32_strided(
     let vs = v.as_host_f32()?;
     let os = out.as_host_f32_mut()?;
     let total_rows = b * h_q * s_q;
-    let lse_s = match lse_out {
+    let mut lse_s = match lse_out {
         Some(lt) => Some(&mut lt.as_host_f32_mut()?[..total_rows]),
         None => None,
     };
+
+    // Fast safe-Rust AVX2/FMA GEMM path via `synop-hal` `CpuDevice::gemm_f32_parallel`!
+    if s_q >= 32 && s_kv >= 32 && s_kv <= 2048 {
+        let mut k_t = vec![0.0f32; d * s_kv];
+        let mut scores = vec![0.0f32; s_q * s_kv];
+        for bi in 0..b {
+            for hq in 0..h_q {
+                let bh = bi * h_q + hq;
+                let hkv = hq / gqa_ratio;
+                let q_off = bh * s_q * d;
+                let kv_off = (bi * h_kv + hkv) * kv_stride * d;
+                let q_head = &qs[q_off..q_off + s_q * d];
+                let k_head = &ks[kv_off..kv_off + s_kv * d];
+                let v_head = &vs[kv_off..kv_off + s_kv * d];
+
+                // Transpose K[s_kv, d] -> K_t[d, s_kv]
+                for kj in 0..s_kv {
+                    let row = &k_head[kj * d..(kj + 1) * d];
+                    for di in 0..d {
+                        k_t[di * s_kv + kj] = row[di];
+                    }
+                }
+
+                // 1. S[s_q, s_kv] = scale * Q[s_q, d] @ K_t[d, s_kv] (AVX2/FMA parallel GEMM)
+                cpu.gemm_f32_parallel(s_q, s_kv, d, scale, q_head, &k_t, 0.0, &mut scores);
+
+                // 2. Parallel row-wise causal masked softmax + LSE
+                let lse_head = lse_s
+                    .as_deref_mut()
+                    .map(|sl| &mut sl[bh * s_q..(bh + 1) * s_q]);
+                cpu.pool().parallel_for_opt_2_chunks_mut(
+                    &mut scores,
+                    s_kv,
+                    lse_head,
+                    1,
+                    8,
+                    |qi, row, lse_slot| {
+                        let valid_cols = if is_causal {
+                            (qi + 1 + causal_offset).min(s_kv)
+                        } else {
+                            s_kv
+                        };
+                        let mut m = f32::NEG_INFINITY;
+                        for &val in &row[..valid_cols] {
+                            if val > m {
+                                m = val;
+                            }
+                        }
+                        let mut sum = 0.0f32;
+                        for val in &mut row[..valid_cols] {
+                            let e = (*val - m).exp();
+                            *val = e;
+                            sum += e;
+                        }
+                        for val in &mut row[valid_cols..] {
+                            *val = 0.0;
+                        }
+                        let inv = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+                        for val in &mut row[..valid_cols] {
+                            *val *= inv;
+                        }
+                        if let Some(slot) = lse_slot {
+                            slot[0] = if sum > 0.0 { m + sum.ln() } else { f32::NEG_INFINITY };
+                        }
+                    },
+                );
+
+                // 3. O[s_q, d] = P[s_q, s_kv] @ V[s_kv, d] (AVX2/FMA parallel GEMM)
+                let o_head = &mut os[q_off..q_off + s_q * d];
+                cpu.gemm_f32_parallel(s_q, d, s_kv, 1.0, &scores, v_head, 0.0, o_head);
+            }
+        }
+        return Ok(());
+    }
 
     cpu.pool().parallel_for_opt_2_chunks_mut(
         &mut os[..total_rows * d],
@@ -280,35 +354,17 @@ pub fn cpu_flash_sdpa_f32_strided(
             let mut m_i = f32::NEG_INFINITY;
             let mut l_i = 0.0f32;
             out_row.fill(0.0f32);
-
-            // 64-key L1-tiled Online Softmax: 64x fewer out_row rescalings + 8-wide AVX2-friendly FMA loops!
             const BLOCK_K: usize = 64;
             let mut scores = [0.0f32; BLOCK_K];
-            let d8 = d & !7;
             let mut k_start = 0usize;
             while k_start < max_kv {
                 let blen = (max_kv - k_start).min(BLOCK_K);
                 let mut tile_max = f32::NEG_INFINITY;
                 for j in 0..blen {
                     let k_row = &ks[kv_head_base + (k_start + j) * d..kv_head_base + (k_start + j + 1) * d];
-                    let (mut s0, mut s1, mut s2, mut s3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-                    let (mut s4, mut s5, mut s6, mut s7) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-                    let mut x = 0usize;
-                    while x < d8 {
-                        s0 += q_row[x] * k_row[x];
-                        s1 += q_row[x + 1] * k_row[x + 1];
-                        s2 += q_row[x + 2] * k_row[x + 2];
-                        s3 += q_row[x + 3] * k_row[x + 3];
-                        s4 += q_row[x + 4] * k_row[x + 4];
-                        s5 += q_row[x + 5] * k_row[x + 5];
-                        s6 += q_row[x + 6] * k_row[x + 6];
-                        s7 += q_row[x + 7] * k_row[x + 7];
-                        x += 8;
-                    }
-                    let mut dot = ((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7));
-                    while x < d {
+                    let mut dot = 0.0f32;
+                    for x in 0..d {
                         dot += q_row[x] * k_row[x];
-                        x += 1;
                     }
                     let sc = dot * scale;
                     scores[j] = sc;
@@ -316,7 +372,6 @@ pub fn cpu_flash_sdpa_f32_strided(
                         tile_max = sc;
                     }
                 }
-
                 if tile_max == f32::NEG_INFINITY {
                     k_start += blen;
                     continue;
@@ -330,27 +385,13 @@ pub fn cpu_flash_sdpa_f32_strided(
                     l_i *= alpha;
                 }
                 m_i = m_new;
-
                 let mut tile_sum = 0.0f32;
                 for j in 0..blen {
                     let p = (scores[j] - m_i).exp();
                     tile_sum += p;
                     let v_row = &vs[kv_head_base + (k_start + j) * d..kv_head_base + (k_start + j + 1) * d];
-                    let mut x = 0usize;
-                    while x < d8 {
+                    for x in 0..d {
                         out_row[x] += p * v_row[x];
-                        out_row[x + 1] += p * v_row[x + 1];
-                        out_row[x + 2] += p * v_row[x + 2];
-                        out_row[x + 3] += p * v_row[x + 3];
-                        out_row[x + 4] += p * v_row[x + 4];
-                        out_row[x + 5] += p * v_row[x + 5];
-                        out_row[x + 6] += p * v_row[x + 6];
-                        out_row[x + 7] += p * v_row[x + 7];
-                        x += 8;
-                    }
-                    while x < d {
-                        out_row[x] += p * v_row[x];
-                        x += 1;
                     }
                 }
                 l_i += tile_sum;
