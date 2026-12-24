@@ -3118,6 +3118,108 @@ fn fno2d_spectral_conv_bwd(
 }
 
 #[pyfunction]
+fn gla_bwd(
+    grad_out: &PyTensor,
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    g: &PyTensor,
+) -> PyResult<(PyTensor, PyTensor, PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let (dq, dk, dv, dg) = synop_compute::ops::gla_bwd(&ctx, &grad_out.inner, &q.inner, &k.inner, &v.inner, &g.inner)
+        .map_err(|e| PyRuntimeError::new_err(format!("gla_bwd: {e:?}")))?;
+    Ok((PyTensor { inner: dq }, PyTensor { inner: dk }, PyTensor { inner: dv }, PyTensor { inner: dg }))
+}
+
+#[pyfunction]
+fn gated_deltanet_bwd(
+    grad_out: &PyTensor,
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    alpha: &PyTensor,
+    beta: &PyTensor,
+) -> PyResult<(PyTensor, PyTensor, PyTensor, PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let (dq, dk, dv, da, db) = synop_compute::ops::gated_deltanet_bwd(
+        &ctx, &grad_out.inner, &q.inner, &k.inner, &v.inner, &alpha.inner, &beta.inner,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("gated_deltanet_bwd: {e:?}")))?;
+    Ok((
+        PyTensor { inner: dq },
+        PyTensor { inner: dk },
+        PyTensor { inner: dv },
+        PyTensor { inner: da },
+        PyTensor { inner: db },
+    ))
+}
+
+#[pyfunction]
+#[pyo3(signature = (grad_out, x, dt, a, b, c, d=None))]
+fn mamba2_ssd_bwd(
+    grad_out: &PyTensor,
+    x: &PyTensor,
+    dt: &PyTensor,
+    a: &PyTensor,
+    b: &PyTensor,
+    c: &PyTensor,
+    d: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor, PyTensor, PyTensor, PyTensor, Option<PyTensor>)> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let (dx, ddt, da, db, dc, dd) = synop_compute::ops::mamba2_ssd_bwd(
+        &ctx, &grad_out.inner, &x.inner, &dt.inner, &a.inner, &b.inner, &c.inner, d.map(|t| &t.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("mamba2_ssd_bwd: {e:?}")))?;
+    Ok((
+        PyTensor { inner: dx },
+        PyTensor { inner: ddt },
+        PyTensor { inner: da },
+        PyTensor { inner: db },
+        PyTensor { inner: dc },
+        dd.map(|t| PyTensor { inner: t }),
+    ))
+}
+
+#[pyfunction]
+#[pyo3(signature = (grad_out, q, k, v, out, kernel_size=3, scale=None))]
+fn natten_2d_bwd(
+    grad_out: &PyTensor,
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    out: &PyTensor,
+    kernel_size: usize,
+    scale: Option<f32>,
+) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let s = scale.unwrap_or_else(|| 1.0f32 / (q.inner.dims()[4].max(1) as f32).sqrt());
+    let (dq, dk, dv) = synop_compute::ops::natten_2d_bwd(&ctx, &grad_out.inner, &q.inner, &k.inner, &v.inner, &out.inner, kernel_size, s)
+        .map_err(|e| PyRuntimeError::new_err(format!("natten_2d_bwd: {e:?}")))?;
+    Ok((PyTensor { inner: dq }, PyTensor { inner: dk }, PyTensor { inner: dv }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (grad_out, q, k, v, out, wt=3, wh=3, ww=3, scale=None))]
+#[allow(clippy::too_many_arguments)]
+fn video_sta_3d_bwd(
+    grad_out: &PyTensor,
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    out: &PyTensor,
+    wt: usize,
+    wh: usize,
+    ww: usize,
+    scale: Option<f32>,
+) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let s = scale.unwrap_or_else(|| 1.0f32 / (q.inner.dims()[5].max(1) as f32).sqrt());
+    let (dq, dk, dv) = synop_compute::ops::video_sta_3d_bwd(&ctx, &grad_out.inner, &q.inner, &k.inner, &v.inner, &out.inner, wt, wh, ww, s)
+        .map_err(|e| PyRuntimeError::new_err(format!("video_sta_3d_bwd: {e:?}")))?;
+    Ok((PyTensor { inner: dq }, PyTensor { inner: dk }, PyTensor { inner: dv }))
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -3263,6 +3365,11 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ctc_loss_bwd, m)?)?;
     m.add_function(wrap_pyfunction!(gnn_segment_softmax_bwd, m)?)?;
     m.add_function(wrap_pyfunction!(fno2d_spectral_conv_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(gla_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(gated_deltanet_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(mamba2_ssd_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(natten_2d_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(video_sta_3d_bwd, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

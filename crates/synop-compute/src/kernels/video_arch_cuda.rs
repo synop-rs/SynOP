@@ -167,3 +167,41 @@ pub fn cuda_video_sta_3d(
     )?;
     Ok(out)
 }
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_video_sta_3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    out: &DenseTensor,
+    wt: usize,
+    wh: usize,
+    ww: usize,
+    scale: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let qd = q.dims();
+    let (b, hh, t, h, w, d) = (qd[0], qd[1], qd[2], qd[3], qd[4], qd[5]);
+    let bh = b * hh;
+    let thw = t * h * w;
+    let dt_code = float_dtype_code(q.dtype())?;
+    let shape = [b as i64, hh as i64, t as i64, h as i64, w as i64, d as i64];
+    let dq = DenseTensor::allocate(ctx, &shape, q.dtype())?;
+    let dk = DenseTensor::allocate(ctx, &shape, q.dtype())?;
+    let dv = DenseTensor::allocate(ctx, &shape, q.dtype())?;
+    let lse = DenseTensor::allocate(ctx, &[bh as i64, thw as i64], synop_dtype::ScalarDType::F32)?;
+    let d_dot = DenseTensor::allocate(ctx, &[bh as i64, thw as i64], synop_dtype::ScalarDType::F32)?;
+
+    let mut grid = LaunchGrid::new_1d(1, 1);
+    grid.grid = [bh as u32, thw.div_ceil(4) as u32, 1];
+    grid.block = [32, 4, 1];
+    let sc = [bh as u64, t as u64, h as u64, w as u64, d as u64, wt as u64, wh as u64, ww as u64, scale.to_bits() as u64, dt_code];
+
+    let k_dq = compile_video(ctx, "synop_video_sta_3d_bwd_dq")?;
+    launch_grid(ctx, &k_dq, grid, &[q.buffer(), k.buffer(), v.buffer(), out.buffer(), grad_out.buffer(), dq.buffer(), lse.buffer(), d_dot.buffer()], &sc)?;
+
+    let k_dkv = compile_video(ctx, "synop_video_sta_3d_bwd_dkv")?;
+    launch_grid(ctx, &k_dkv, grid, &[q.buffer(), k.buffer(), v.buffer(), grad_out.buffer(), lse.buffer(), d_dot.buffer(), dk.buffer(), dv.buffer()], &sc)?;
+    Ok((dq, dk, dv))
+}

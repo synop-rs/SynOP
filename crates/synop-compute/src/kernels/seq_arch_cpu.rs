@@ -348,3 +348,241 @@ pub fn cpu_gdp_fwd(
     let st_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, dk as i64, dv as i64], &state)?;
     Ok((out_typed, st_t))
 }
+
+pub fn cpu_gla_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    g: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    let (b, h, t, dk) = (q.dims()[0], q.dims()[1], q.dims()[2], q.dims()[3]);
+    let dv = v.dims()[3];
+    let qf = q.to_f32_vec(ctx)?;
+    let kf = k.to_f32_vec(ctx)?;
+    let vf = v.to_f32_vec(ctx)?;
+    let gf = g.to_f32_vec(ctx)?;
+    let dof = grad_out.to_f32_vec(ctx)?;
+    let mut dq = vec![0.0f32; qf.len()];
+    let mut dk_v = vec![0.0f32; kf.len()];
+    let mut dv_v = vec![0.0f32; vf.len()];
+    let mut dg = vec![0.0f32; gf.len()];
+
+    for bh in 0..(b * h) {
+        let mut s_hist = vec![0.0f32; t * dk * dv];
+        for step in 0..t {
+            let qk_off = (bh * t + step) * dk;
+            let vo_off = (bh * t + step) * dv;
+            for i in 0..dk {
+                let gv = gf[qk_off + i];
+                let kv = kf[qk_off + i];
+                for j in 0..dv {
+                    let prev = if step > 0 { s_hist[((step - 1) * dk + i) * dv + j] } else { 0.0 };
+                    s_hist[(step * dk + i) * dv + j] = prev * gv + kv * vf[vo_off + j];
+                }
+            }
+        }
+        let mut ds = vec![0.0f32; dk * dv];
+        for step in (0..t).rev() {
+            let qk_off = (bh * t + step) * dk;
+            let vo_off = (bh * t + step) * dv;
+            for i in 0..dk {
+                let (qv, kv, gv) = (qf[qk_off + i], kf[qk_off + i], gf[qk_off + i]);
+                for j in 0..dv {
+                    let dov = dof[vo_off + j];
+                    let st = s_hist[(step * dk + i) * dv + j];
+                    let sp = if step > 0 { s_hist[((step - 1) * dk + i) * dv + j] } else { 0.0 };
+                    let ds_cur = ds[i * dv + j] + qv * dov;
+                    dq[qk_off + i] += st * dov;
+                    dk_v[qk_off + i] += ds_cur * vf[vo_off + j];
+                    dg[qk_off + i] += ds_cur * sp;
+                    dv_v[vo_off + j] += ds_cur * kv;
+                    ds[i * dv + j] = ds_cur * gv;
+                }
+            }
+        }
+    }
+    let dt = q.dtype();
+    let to_dt = |t_in: DenseTensor| if dt == synop_dtype::ScalarDType::F32 { Ok(t_in) } else { t_in.cast(ctx, dt) };
+    Ok((
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, dk as i64], &dq)?)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, dk as i64], &dk_v)?)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, dv as i64], &dv_v)?)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, dk as i64], &dg)?)?,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_gated_deltanet_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    let (b, h, t, dk) = (q.dims()[0], q.dims()[1], q.dims()[2], q.dims()[3]);
+    let dv = v.dims()[3];
+    let qf = q.to_f32_vec(ctx)?;
+    let kf = k.to_f32_vec(ctx)?;
+    let vf = v.to_f32_vec(ctx)?;
+    let af = alpha.to_f32_vec(ctx)?;
+    let bf = beta.to_f32_vec(ctx)?;
+    let dof = grad_out.to_f32_vec(ctx)?;
+    let mut dq = vec![0.0f32; qf.len()];
+    let mut dk_v = vec![0.0f32; kf.len()];
+    let mut dv_v = vec![0.0f32; vf.len()];
+    let mut da = vec![0.0f32; af.len()];
+    let mut db = vec![0.0f32; bf.len()];
+
+    for bh in 0..(b * h) {
+        let mut s_hist = vec![0.0f32; t * dk * dv];
+        for step in 0..t {
+            let qk_off = (bh * t + step) * dk;
+            let vo_off = (bh * t + step) * dv;
+            let (av, bv) = (af[bh * t + step], bf[bh * t + step]);
+            for j in 0..dv {
+                let mut ks = 0.0f32;
+                for i in 0..dk {
+                    let prev = if step > 0 { s_hist[((step - 1) * dk + i) * dv + j] } else { 0.0 };
+                    let st = prev * av;
+                    s_hist[(step * dk + i) * dv + j] = st;
+                    ks += kf[qk_off + i] * st;
+                }
+                let delta = bv * (vf[vo_off + j] - ks);
+                for i in 0..dk {
+                    s_hist[(step * dk + i) * dv + j] += kf[qk_off + i] * delta;
+                }
+            }
+        }
+        let mut ds = vec![0.0f32; dk * dv];
+        for step in (0..t).rev() {
+            let qk_off = (bh * t + step) * dk;
+            let vo_off = (bh * t + step) * dv;
+            let sc_off = bh * t + step;
+            let (av, bv) = (af[sc_off], bf[sc_off]);
+            for j in 0..dv {
+                let (vv, dov) = (vf[vo_off + j], dof[vo_off + j]);
+                let (mut ks, mut c_val) = (0.0f32, 0.0f32);
+                let mut ds_cur = vec![0.0f32; dk];
+                for i in 0..dk {
+                    let sp = if step > 0 { s_hist[((step - 1) * dk + i) * dv + j] } else { 0.0 };
+                    let st = s_hist[(step * dk + i) * dv + j];
+                    ks += kf[qk_off + i] * (av * sp);
+                    ds_cur[i] = ds[i * dv + j] + qf[qk_off + i] * dov;
+                    c_val += ds_cur[i] * kf[qk_off + i];
+                    dq[qk_off + i] += st * dov;
+                }
+                let delta = bv * (vv - ks);
+                let dp = -bv * c_val;
+                dv_v[vo_off + j] = bv * c_val;
+                db[sc_off] += c_val * (vv - ks);
+                for i in 0..dk {
+                    let sp = if step > 0 { s_hist[((step - 1) * dk + i) * dv + j] } else { 0.0 };
+                    dk_v[qk_off + i] += ds_cur[i] * delta + dp * (av * sp);
+                    let d_stilde = ds_cur[i] + dp * kf[qk_off + i];
+                    da[sc_off] += d_stilde * sp;
+                    ds[i * dv + j] = av * d_stilde;
+                }
+            }
+        }
+    }
+    let dt = q.dtype();
+    let to_dt = |t_in: DenseTensor| if dt == synop_dtype::ScalarDType::F32 { Ok(t_in) } else { t_in.cast(ctx, dt) };
+    Ok((
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, dk as i64], &dq)?)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, dk as i64], &dk_v)?)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, dv as i64], &dv_v)?)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64], &da)?)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64], &db)?)?,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_mamba2_ssd_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    dt_in: &DenseTensor,
+    a_vec: &DenseTensor,
+    b_in: &DenseTensor,
+    c_in: &DenseTensor,
+    d_vec: Option<&DenseTensor>,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    let (b, h, t, p) = (x.dims()[0], x.dims()[1], x.dims()[2], x.dims()[3]);
+    let (g, n) = (b_in.dims()[1], b_in.dims()[3]);
+    let xf = x.to_f32_vec(ctx)?;
+    let dtf = dt_in.to_f32_vec(ctx)?;
+    let af = a_vec.to_f32_vec(ctx)?;
+    let bf = b_in.to_f32_vec(ctx)?;
+    let cf = c_in.to_f32_vec(ctx)?;
+    let df = match d_vec { Some(d) => Some(d.to_f32_vec(ctx)?), None => None };
+    let dyf = grad_out.to_f32_vec(ctx)?;
+
+    let mut dx = vec![0.0f32; xf.len()];
+    let mut ddt = vec![0.0f32; dtf.len()];
+    let mut da = vec![0.0f32; h];
+    let mut db = vec![0.0f32; bf.len()];
+    let mut dc = vec![0.0f32; cf.len()];
+    let mut dd = df.as_ref().map(|_| vec![0.0f32; h]);
+
+    for bi in 0..b {
+        for hi in 0..h {
+            let bh = bi * h + hi;
+            let gi = hi / (h / g);
+            let a_h = af[hi];
+            let d_h = df.as_ref().map_or(0.0, |v| v[hi]);
+            let mut s_hist = vec![0.0f32; t * n * p];
+            for step in 0..t {
+                let dtv = dtf[bh * t + step];
+                let decay = (dtv * a_h).exp();
+                let bc_off = ((bi * g + gi) * t + step) * n;
+                let xo_off = (bh * t + step) * p;
+                for ni in 0..n {
+                    for pj in 0..p {
+                        let prev = if step > 0 { s_hist[((step - 1) * n + ni) * p + pj] } else { 0.0 };
+                        s_hist[(step * n + ni) * p + pj] = prev * decay + bf[bc_off + ni] * (dtv * xf[xo_off + pj]);
+                    }
+                }
+            }
+            let mut ds = vec![0.0f32; n * p];
+            for step in (0..t).rev() {
+                let dtv = dtf[bh * t + step];
+                let decay = (dtv * a_h).exp();
+                let bc_off = ((bi * g + gi) * t + step) * n;
+                let xo_off = (bh * t + step) * p;
+                for pj in 0..p {
+                    let (xv, dyv) = (xf[xo_off + pj], dyf[xo_off + pj]);
+                    if let Some(ref mut ddv) = dd { ddv[hi] += xv * dyv; }
+                    let (mut u_acc, mut dgam_acc) = (0.0f32, 0.0f32);
+                    for ni in 0..n {
+                        let st = s_hist[(step * n + ni) * p + pj];
+                        let sp = if step > 0 { s_hist[((step - 1) * n + ni) * p + pj] } else { 0.0 };
+                        let ds_cur = ds[ni * p + pj] + cf[bc_off + ni] * dyv;
+                        dc[bc_off + ni] += st * dyv;
+                        db[bc_off + ni] += ds_cur * dtv * xv;
+                        u_acc += ds_cur * bf[bc_off + ni];
+                        dgam_acc += ds_cur * sp;
+                        ds[ni * p + pj] = ds_cur * decay;
+                    }
+                    dx[xo_off + pj] = dtv * u_acc + if df.is_some() { d_h * dyv } else { 0.0 };
+                    ddt[bh * t + step] += xv * u_acc + dgam_acc * decay * a_h;
+                    da[hi] += dgam_acc * decay * dtv;
+                }
+            }
+        }
+    }
+    let dt = x.dtype();
+    let to_dt = |t_in: DenseTensor| if dt == synop_dtype::ScalarDType::F32 { Ok(t_in) } else { t_in.cast(ctx, dt) };
+    let dd_t = match dd { Some(v) => Some(DenseTensor::from_f32_slice(ctx, &[h as i64], &v)?), None => None };
+    Ok((
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64, p as i64], &dx)?)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, t as i64], &ddt)?)?,
+        DenseTensor::from_f32_slice(ctx, &[h as i64], &da)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, g as i64, t as i64, n as i64], &db)?)?,
+        to_dt(DenseTensor::from_f32_slice(ctx, &[b as i64, g as i64, t as i64, n as i64], &dc)?)?,
+        dd_t,
+    ))
+}

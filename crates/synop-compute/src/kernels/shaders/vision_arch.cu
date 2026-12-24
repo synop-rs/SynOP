@@ -648,4 +648,197 @@ __global__ void synop_roi_align_2d_bwd(
     }
 }
 
+// B4a. 2D NATTEN Backward Pass 1: computes dQ [BH, Ht, Wt, D], LSE [BH, HW], D_dot [BH, HW]
+//      Grid: (BH, ceil(HW / 4)), Block: (32, 4)
+__global__ void synop_natten_2d_bwd_dq(
+    const void* __restrict__ Q,
+    const void* __restrict__ K,
+    const void* __restrict__ V,
+    const void* __restrict__ O,
+    const void* __restrict__ dO,
+    void* __restrict__ dQ,
+    float* __restrict__ LSE,
+    float* __restrict__ D_dot,
+    unsigned long long bh_total,
+    unsigned long long Ht,
+    unsigned long long Wt,
+    unsigned long long D,
+    unsigned long long kernel_size,
+    unsigned long long scale_bits,
+    unsigned long long dt_u64
+) {
+    unsigned long long bh = (unsigned long long)blockIdx.x;
+    if (bh >= bh_total) return;
+    unsigned int lane = threadIdx.x, wid = threadIdx.y;
+    unsigned long long pix = (unsigned long long)blockIdx.y * 4ULL + (unsigned long long)wid;
+    unsigned long long hw = Ht * Wt;
+    if (pix >= hw) return;
+
+    long long y = (long long)(pix / Wt), x = (long long)(pix % Wt);
+    long long rad = (long long)(kernel_size >> 1);
+    unsigned int dt = (unsigned int)dt_u64, d_dim = (unsigned int)D;
+    float scale = __uint_as_float((unsigned int)scale_bits);
+    unsigned long long q_off = (bh * hw + pix) * D;
+
+    float qv[4], dov[4], dq_acc[4];
+    float di_dot = 0.0f;
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+        unsigned int di = lane + (unsigned int)(e * 32);
+        qv[e] = (di < d_dim) ? synop_load_typed(Q, q_off + di, dt) : 0.0f;
+        dov[e] = (di < d_dim) ? synop_load_typed(dO, q_off + di, dt) : 0.0f;
+        float ov = (di < d_dim) ? synop_load_typed(O, q_off + di, dt) : 0.0f;
+        di_dot = fmaf(ov, dov[e], di_dot);
+        dq_acc[e] = 0.0f;
+    }
+    di_dot = warp_reduce_sum(di_dot);
+    di_dot = __shfl_sync(0xFFFFFFFFu, di_dot, 0);
+
+    long long y0 = (y - rad < 0) ? 0 : (y - rad);
+    long long y1 = (y + rad >= (long long)Ht) ? ((long long)Ht - 1) : (y + rad);
+    long long x0 = (x - rad < 0) ? 0 : (x - rad);
+    long long x1 = (x + rad >= (long long)Wt) ? ((long long)Wt - 1) : (x + rad);
+    unsigned long long bh_off = bh * hw * D;
+
+    // Pass 1: compute LSE
+    float m_i = -3.402823466e+38f, l_i = 0.0f;
+    for (long long ny = y0; ny <= y1; ++ny) {
+        for (long long nx = x0; nx <= x1; ++nx) {
+            unsigned long long k_off = bh_off + ((unsigned long long)ny * Wt + (unsigned long long)nx) * D;
+            float dot = 0.0f;
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int di = lane + (unsigned int)(e * 32);
+                if (di < d_dim) dot = fmaf(qv[e], synop_load_typed(K, k_off + di, dt), dot);
+            }
+            dot = warp_reduce_sum(dot);
+            dot = __shfl_sync(0xFFFFFFFFu, dot, 0);
+            float sc = dot * scale;
+            float m_new = fmaxf(m_i, sc);
+            l_i = l_i * __expf(m_i - m_new) + __expf(sc - m_new);
+            m_i = m_new;
+        }
+    }
+    float lse = m_i + logf(fmaxf(l_i, 1e-20f));
+    if (lane == 0u) {
+        LSE[bh * hw + pix] = lse;
+        D_dot[bh * hw + pix] = di_dot;
+    }
+
+    // Pass 2: accumulate dQ
+    for (long long ny = y0; ny <= y1; ++ny) {
+        for (long long nx = x0; nx <= x1; ++nx) {
+            unsigned long long k_off = bh_off + ((unsigned long long)ny * Wt + (unsigned long long)nx) * D;
+            float qk = 0.0f, dp = 0.0f;
+            float kv[4];
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int di = lane + (unsigned int)(e * 32);
+                if (di < d_dim) {
+                    kv[e] = synop_load_typed(K, k_off + di, dt);
+                    qk = fmaf(qv[e], kv[e], qk);
+                    dp = fmaf(dov[e], synop_load_typed(V, k_off + di, dt), dp);
+                } else { kv[e] = 0.0f; }
+            }
+            qk = warp_reduce_sum(qk); dp = warp_reduce_sum(dp);
+            qk = __shfl_sync(0xFFFFFFFFu, qk, 0);
+            dp = __shfl_sync(0xFFFFFFFFu, dp, 0);
+            float p_val = __expf(qk * scale - lse);
+            float ds = p_val * (dp - di_dot) * scale;
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) dq_acc[e] = fmaf(ds, kv[e], dq_acc[e]);
+        }
+    }
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+        unsigned int di = lane + (unsigned int)(e * 32);
+        if (di < d_dim) synop_store_typed(dQ, q_off + di, dq_acc[e], dt);
+    }
+}
+
+// B4b. 2D NATTEN Backward Pass 2 (Zero-atomicAdd symmetric reverse window): computes dK, dV
+__global__ void synop_natten_2d_bwd_dkv(
+    const void* __restrict__ Q,
+    const void* __restrict__ K,
+    const void* __restrict__ V,
+    const void* __restrict__ dO,
+    const float* __restrict__ LSE,
+    const float* __restrict__ D_dot,
+    void* __restrict__ dK,
+    void* __restrict__ dV,
+    unsigned long long bh_total,
+    unsigned long long Ht,
+    unsigned long long Wt,
+    unsigned long long D,
+    unsigned long long kernel_size,
+    unsigned long long scale_bits,
+    unsigned long long dt_u64
+) {
+    unsigned long long bh = (unsigned long long)blockIdx.x;
+    if (bh >= bh_total) return;
+    unsigned int lane = threadIdx.x, wid = threadIdx.y;
+    unsigned long long kpix = (unsigned long long)blockIdx.y * 4ULL + (unsigned long long)wid;
+    unsigned long long hw = Ht * Wt;
+    if (kpix >= hw) return;
+
+    long long ky = (long long)(kpix / Wt), kx = (long long)(kpix % Wt);
+    long long rad = (long long)(kernel_size >> 1);
+    unsigned int dt = (unsigned int)dt_u64, d_dim = (unsigned int)D;
+    float scale = __uint_as_float((unsigned int)scale_bits);
+    unsigned long long k_off = (bh * hw + kpix) * D;
+
+    float kv[4], vv[4], dk_acc[4], dv_acc[4];
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+        unsigned int di = lane + (unsigned int)(e * 32);
+        kv[e] = (di < d_dim) ? synop_load_typed(K, k_off + di, dt) : 0.0f;
+        vv[e] = (di < d_dim) ? synop_load_typed(V, k_off + di, dt) : 0.0f;
+        dk_acc[e] = 0.0f;
+        dv_acc[e] = 0.0f;
+    }
+
+    long long y0 = (ky - rad < 0) ? 0 : (ky - rad);
+    long long y1 = (ky + rad >= (long long)Ht) ? ((long long)Ht - 1) : (ky + rad);
+    long long x0 = (kx - rad < 0) ? 0 : (kx - rad);
+    long long x1 = (kx + rad >= (long long)Wt) ? ((long long)Wt - 1) : (kx + rad);
+    unsigned long long bh_off = bh * hw * D;
+
+    for (long long qy = y0; qy <= y1; ++qy) {
+        for (long long qx = x0; qx <= x1; ++qx) {
+            unsigned long long qpix = (unsigned long long)qy * Wt + (unsigned long long)qx;
+            unsigned long long q_off = bh_off + qpix * D;
+            float qk = 0.0f, dp = 0.0f;
+            float qv[4], dov[4];
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                unsigned int di = lane + (unsigned int)(e * 32);
+                if (di < d_dim) {
+                    qv[e] = synop_load_typed(Q, q_off + di, dt);
+                    dov[e] = synop_load_typed(dO, q_off + di, dt);
+                    qk = fmaf(qv[e], kv[e], qk);
+                    dp = fmaf(dov[e], vv[e], dp);
+                } else { qv[e] = 0.0f; dov[e] = 0.0f; }
+            }
+            qk = warp_reduce_sum(qk); dp = warp_reduce_sum(dp);
+            qk = __shfl_sync(0xFFFFFFFFu, qk, 0);
+            dp = __shfl_sync(0xFFFFFFFFu, dp, 0);
+            float p_val = __expf(qk * scale - LSE[bh * hw + qpix]);
+            float ds = p_val * (dp - D_dot[bh * hw + qpix]) * scale;
+            #pragma unroll
+            for (int e = 0; e < 4; ++e) {
+                dv_acc[e] = fmaf(p_val, dov[e], dv_acc[e]);
+                dk_acc[e] = fmaf(ds, qv[e], dk_acc[e]);
+            }
+        }
+    }
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+        unsigned int di = lane + (unsigned int)(e * 32);
+        if (di < d_dim) {
+            synop_store_typed(dK, k_off + di, dk_acc[e], dt);
+            synop_store_typed(dV, k_off + di, dv_acc[e], dt);
+        }
+    }
+}
+
 } // extern "C"

@@ -791,4 +791,296 @@ __global__ void synop_gdp_fwd(
     }
 }
 
+// ============================================================================
+// Backward Kernels: GLA, Gated DeltaNet, Mamba-2 SSD
+// ============================================================================
+
+// B1. GLA Backward: Grid (BH, Dv), Block 32 (supports Dk <= 128)
+//     S_hist scratch: [BH, Dv, T, Dk] (F32)
+__global__ void synop_gla_bwd(
+    const void* __restrict__ Q,
+    const void* __restrict__ K,
+    const void* __restrict__ V,
+    const void* __restrict__ G,
+    const void* __restrict__ dO,
+    float* __restrict__ S_hist,
+    float* __restrict__ dQ,
+    float* __restrict__ dK,
+    void* __restrict__ dV,
+    float* __restrict__ dG,
+    unsigned long long bh_total,
+    unsigned long long T,
+    unsigned long long Dk,
+    unsigned long long Dv,
+    unsigned long long dt_u64
+) {
+    unsigned long long bh = (unsigned long long)blockIdx.x;
+    unsigned long long j  = (unsigned long long)blockIdx.y;
+    if (bh >= bh_total || j >= Dv) return;
+    unsigned int lane = threadIdx.x;
+    unsigned int dk = (unsigned int)Dk;
+    unsigned int dt = (unsigned int)dt_u64;
+    unsigned long long hist_base = (bh * Dv + j) * T * Dk;
+
+    // Forward pass: record S_t[:, j]
+    float s[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (unsigned long long t = 0ULL; t < T; ++t) {
+        unsigned long long qk_off = (bh * T + t) * Dk;
+        float vv = synop_load_typed(V, (bh * T + t) * Dv + j, dt);
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int i = lane + (unsigned int)(e * 32);
+            if (i < dk) {
+                float gv = synop_load_typed(G, qk_off + i, dt);
+                float kv = synop_load_typed(K, qk_off + i, dt);
+                s[e] = fmaf(kv, vv, s[e] * gv);
+                S_hist[hist_base + t * Dk + i] = s[e];
+            }
+        }
+    }
+
+    // Backward pass: reverse recurrence
+    float ds[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (long long t = (long long)T - 1; t >= 0; --t) {
+        unsigned long long tu = (unsigned long long)t;
+        unsigned long long qk_off = (bh * T + tu) * Dk;
+        unsigned long long vo_off = (bh * T + tu) * Dv + j;
+        float dov = synop_load_typed(dO, vo_off, dt);
+        float vv  = synop_load_typed(V, vo_off, dt);
+        float dv_acc = 0.0f;
+
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int i = lane + (unsigned int)(e * 32);
+            if (i < dk) {
+                float qv = synop_load_typed(Q, qk_off + i, dt);
+                float kv = synop_load_typed(K, qk_off + i, dt);
+                float gv = synop_load_typed(G, qk_off + i, dt);
+                float st = S_hist[hist_base + tu * Dk + i];
+                float s_prev = (t > 0) ? S_hist[hist_base + (tu - 1ULL) * Dk + i] : 0.0f;
+
+                float ds_cur = fmaf(qv, dov, ds[e]);
+                atomicAdd(&dQ[qk_off + i], st * dov);
+                atomicAdd(&dK[qk_off + i], ds_cur * vv);
+                atomicAdd(&dG[qk_off + i], ds_cur * s_prev);
+                dv_acc = fmaf(ds_cur, kv, dv_acc);
+                ds[e] = ds_cur * gv;
+            }
+        }
+        dv_acc = warp_reduce_sum(dv_acc);
+        if (lane == 0u) synop_store_typed(dV, vo_off, dv_acc, dt);
+    }
+}
+
+// B2. Gated DeltaNet Backward: Grid (BH, Dv), Block 32 (supports Dk <= 128)
+__global__ void synop_gated_deltanet_bwd(
+    const void* __restrict__ Q,
+    const void* __restrict__ K,
+    const void* __restrict__ V,
+    const void* __restrict__ Alpha,
+    const void* __restrict__ Beta,
+    const void* __restrict__ dO,
+    float* __restrict__ S_hist,
+    float* __restrict__ dQ,
+    float* __restrict__ dK,
+    void* __restrict__ dV,
+    float* __restrict__ dAlpha,
+    float* __restrict__ dBeta,
+    unsigned long long bh_total,
+    unsigned long long T,
+    unsigned long long Dk,
+    unsigned long long Dv,
+    unsigned long long dt_u64
+) {
+    unsigned long long bh = (unsigned long long)blockIdx.x;
+    unsigned long long j  = (unsigned long long)blockIdx.y;
+    if (bh >= bh_total || j >= Dv) return;
+    unsigned int lane = threadIdx.x;
+    unsigned int dk = (unsigned int)Dk;
+    unsigned int dt = (unsigned int)dt_u64;
+    unsigned long long hist_base = (bh * Dv + j) * T * Dk;
+
+    float s[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (unsigned long long t = 0ULL; t < T; ++t) {
+        unsigned long long qk_off = (bh * T + t) * Dk;
+        unsigned long long sc_off = bh * T + t;
+        float av = synop_load_typed(Alpha, sc_off, dt);
+        float bv = synop_load_typed(Beta, sc_off, dt);
+        float vv = synop_load_typed(V, (bh * T + t) * Dv + j, dt);
+        float ks = 0.0f;
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int i = lane + (unsigned int)(e * 32);
+            if (i < dk) {
+                s[e] *= av;
+                ks = fmaf(synop_load_typed(K, qk_off + i, dt), s[e], ks);
+            }
+        }
+        ks = warp_reduce_sum(ks);
+        ks = __shfl_sync(0xFFFFFFFFu, ks, 0);
+        float delta = bv * (vv - ks);
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int i = lane + (unsigned int)(e * 32);
+            if (i < dk) {
+                s[e] = fmaf(synop_load_typed(K, qk_off + i, dt), delta, s[e]);
+                S_hist[hist_base + t * Dk + i] = s[e];
+            }
+        }
+    }
+
+    float ds[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (long long t = (long long)T - 1; t >= 0; --t) {
+        unsigned long long tu = (unsigned long long)t;
+        unsigned long long qk_off = (bh * T + tu) * Dk;
+        unsigned long long sc_off = bh * T + tu;
+        unsigned long long vo_off = (bh * T + tu) * Dv + j;
+        float av = synop_load_typed(Alpha, sc_off, dt);
+        float bv = synop_load_typed(Beta, sc_off, dt);
+        float vv = synop_load_typed(V, vo_off, dt);
+        float dov = synop_load_typed(dO, vo_off, dt);
+
+        float kv[4], sp[4], stilde[4], ds_cur[4];
+        float ks = 0.0f, c_val = 0.0f;
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int i = lane + (unsigned int)(e * 32);
+            if (i < dk) {
+                float qv = synop_load_typed(Q, qk_off + i, dt);
+                kv[e] = synop_load_typed(K, qk_off + i, dt);
+                float st = S_hist[hist_base + tu * Dk + i];
+                sp[e] = (t > 0) ? S_hist[hist_base + (tu - 1ULL) * Dk + i] : 0.0f;
+                stilde[e] = av * sp[e];
+                ks = fmaf(kv[e], stilde[e], ks);
+                ds_cur[e] = fmaf(qv, dov, ds[e]);
+                c_val = fmaf(ds_cur[e], kv[e], c_val);
+                atomicAdd(&dQ[qk_off + i], st * dov);
+            } else {
+                kv[e] = 0.0f; sp[e] = 0.0f; stilde[e] = 0.0f; ds_cur[e] = 0.0f;
+            }
+        }
+        ks = warp_reduce_sum(ks); ks = __shfl_sync(0xFFFFFFFFu, ks, 0);
+        c_val = warp_reduce_sum(c_val); c_val = __shfl_sync(0xFFFFFFFFu, c_val, 0);
+
+        float delta = bv * (vv - ks);
+        float dp = -bv * c_val;
+        float da_acc = 0.0f;
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int i = lane + (unsigned int)(e * 32);
+            if (i < dk) {
+                float dk_val = fmaf(ds_cur[e], delta, dp * stilde[e]);
+                atomicAdd(&dK[qk_off + i], dk_val);
+                float d_stilde = fmaf(dp, kv[e], ds_cur[e]);
+                da_acc = fmaf(d_stilde, sp[e], da_acc);
+                ds[e] = av * d_stilde;
+            }
+        }
+        da_acc = warp_reduce_sum(da_acc);
+        if (lane == 0u) {
+            synop_store_typed(dV, vo_off, bv * c_val, dt);
+            atomicAdd(&dBeta[sc_off], c_val * (vv - ks));
+            atomicAdd(&dAlpha[sc_off], da_acc);
+        }
+    }
+}
+
+// B3. Mamba-2 SSD Backward: Grid (BH, P), Block 32 (supports N <= 128)
+__global__ void synop_mamba2_ssd_bwd(
+    const void* __restrict__ X,
+    const void* __restrict__ DT,
+    const float* __restrict__ A,
+    const void* __restrict__ B_in,
+    const void* __restrict__ C_in,
+    const float* __restrict__ D_in,
+    const void* __restrict__ dY,
+    float* __restrict__ S_hist,
+    void* __restrict__ dX,
+    float* __restrict__ dDT,
+    float* __restrict__ dA,
+    float* __restrict__ dB,
+    float* __restrict__ dC,
+    float* __restrict__ dD,
+    unsigned long long B_sz,
+    unsigned long long H,
+    unsigned long long G,
+    unsigned long long T,
+    unsigned long long P,
+    unsigned long long N,
+    unsigned long long has_d,
+    unsigned long long dt_u64
+) {
+    unsigned long long bh = (unsigned long long)blockIdx.x;
+    unsigned long long pj = (unsigned long long)blockIdx.y;
+    if (bh >= B_sz * H || pj >= P) return;
+    unsigned int lane = threadIdx.x;
+    unsigned int n_dim = (unsigned int)N;
+    unsigned int dt = (unsigned int)dt_u64;
+    unsigned long long bi = bh / H, hi = bh % H;
+    unsigned long long gi = hi / (H / G);
+    float a_h = A[hi];
+    float d_h = has_d ? D_in[hi] : 0.0f;
+    unsigned long long hist_base = (bh * P + pj) * T * N;
+
+    float s[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (unsigned long long t = 0ULL; t < T; ++t) {
+        float dtv = synop_load_typed(DT, bh * T + t, dt);
+        float xv  = synop_load_typed(X, (bh * T + t) * P + pj, dt);
+        float decay = __expf(dtv * a_h);
+        float dx_in = dtv * xv;
+        unsigned long long bc_off = ((bi * G + gi) * T + t) * N;
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int ni = lane + (unsigned int)(e * 32);
+            if (ni < n_dim) {
+                s[e] = fmaf(synop_load_typed(B_in, bc_off + ni, dt), dx_in, s[e] * decay);
+                S_hist[hist_base + t * N + ni] = s[e];
+            }
+        }
+    }
+
+    float ds[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float da_total = 0.0f, dd_total = 0.0f;
+    for (long long t = (long long)T - 1; t >= 0; --t) {
+        unsigned long long tu = (unsigned long long)t;
+        float dtv = synop_load_typed(DT, bh * T + tu, dt);
+        float xv  = synop_load_typed(X, (bh * T + tu) * P + pj, dt);
+        float dyv = synop_load_typed(dY, (bh * T + tu) * P + pj, dt);
+        float decay = __expf(dtv * a_h);
+        unsigned long long bc_off = ((bi * G + gi) * T + tu) * N;
+        if (has_d && lane == 0u) dd_total = fmaf(xv, dyv, dd_total);
+
+        float u_acc = 0.0f, dgam_acc = 0.0f;
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            unsigned int ni = lane + (unsigned int)(e * 32);
+            if (ni < n_dim) {
+                float bv = synop_load_typed(B_in, bc_off + ni, dt);
+                float cv = synop_load_typed(C_in, bc_off + ni, dt);
+                float st = S_hist[hist_base + tu * N + ni];
+                float sp = (t > 0) ? S_hist[hist_base + (tu - 1ULL) * N + ni] : 0.0f;
+                float ds_cur = fmaf(cv, dyv, ds[e]);
+                atomicAdd(&dC[bc_off + ni], st * dyv);
+                atomicAdd(&dB[bc_off + ni], ds_cur * dtv * xv);
+                u_acc = fmaf(ds_cur, bv, u_acc);
+                dgam_acc = fmaf(ds_cur, sp, dgam_acc);
+                ds[e] = ds_cur * decay;
+            }
+        }
+        u_acc = warp_reduce_sum(u_acc);
+        dgam_acc = warp_reduce_sum(dgam_acc);
+        if (lane == 0u) {
+            float dx_out = fmaf(dtv, u_acc, has_d ? (d_h * dyv) : 0.0f);
+            synop_store_typed(dX, (bh * T + tu) * P + pj, dx_out, dt);
+            float ddt_val = fmaf(xv, u_acc, dgam_acc * decay * a_h);
+            atomicAdd(&dDT[bh * T + tu], ddt_val);
+            da_total = fmaf(dgam_acc * decay, dtv, da_total);
+        }
+    }
+    if (lane == 0u) {
+        atomicAdd(&dA[hi], da_total);
+        if (has_d) atomicAdd(&dD[hi], dd_total);
+    }
+}
+
 } // extern "C"

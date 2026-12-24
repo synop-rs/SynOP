@@ -319,3 +319,39 @@ pub fn cuda_roi_align_2d_bwd(
     )?;
     Ok(dx)
 }
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_natten_2d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    out: &DenseTensor,
+    kernel_size: usize,
+    scale: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let qd = q.dims();
+    let (b, h, ht, wt, d) = (qd[0], qd[1], qd[2], qd[3], qd[4]);
+    let bh = b * h;
+    let hw = ht * wt;
+    let dt_code = float_dtype_code(q.dtype())?;
+    let shape = [b as i64, h as i64, ht as i64, wt as i64, d as i64];
+    let dq = DenseTensor::allocate(ctx, &shape, q.dtype())?;
+    let dk = DenseTensor::allocate(ctx, &shape, q.dtype())?;
+    let dv = DenseTensor::allocate(ctx, &shape, q.dtype())?;
+    let lse = DenseTensor::allocate(ctx, &[bh as i64, hw as i64], ScalarDType::F32)?;
+    let d_dot = DenseTensor::allocate(ctx, &[bh as i64, hw as i64], ScalarDType::F32)?;
+
+    let mut grid = LaunchGrid::new_1d(1, 1);
+    grid.grid = [bh as u32, hw.div_ceil(4) as u32, 1];
+    grid.block = [32, 4, 1];
+    let sc = [bh as u64, ht as u64, wt as u64, d as u64, kernel_size as u64, scale.to_bits() as u64, dt_code];
+
+    let k_dq = compile_vision(ctx, "synop_natten_2d_bwd_dq")?;
+    launch_grid(ctx, &k_dq, grid, &[q.buffer(), k.buffer(), v.buffer(), out.buffer(), grad_out.buffer(), dq.buffer(), lse.buffer(), d_dot.buffer()], &sc)?;
+
+    let k_dkv = compile_vision(ctx, "synop_natten_2d_bwd_dkv")?;
+    launch_grid(ctx, &k_dkv, grid, &[q.buffer(), k.buffer(), v.buffer(), grad_out.buffer(), lse.buffer(), d_dot.buffer(), dk.buffer(), dv.buffer()], &sc)?;
+    Ok((dq, dk, dv))
+}

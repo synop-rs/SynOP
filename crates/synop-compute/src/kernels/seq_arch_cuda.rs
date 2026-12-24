@@ -385,3 +385,124 @@ pub fn cuda_gdp_fwd(
     )?;
     Ok(())
 }
+
+pub fn cuda_gla_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    g: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    let (b, h, t, dk) = (q.dims()[0], q.dims()[1], q.dims()[2], q.dims()[3]);
+    let dv = v.dims()[3];
+    let bh = b * h;
+    let dt = q.dtype();
+    let dt_code = seq_dtype_code(dt)?;
+    let s_hist = DenseTensor::allocate(ctx, &[bh as i64, dv as i64, t as i64, dk as i64], ScalarDType::F32)?;
+    let dq = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64, dk as i64], ScalarDType::F32)?;
+    let dk_t = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64, dk as i64], ScalarDType::F32)?;
+    let dv_t = DenseTensor::allocate(ctx, &[b as i64, h as i64, t as i64, dv as i64], dt)?;
+    let dg = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64, dk as i64], ScalarDType::F32)?;
+
+    let kern = compile_seq_fn(ctx, "synop_gla_bwd")?;
+    let mut grid = LaunchGrid::new_1d(1, 1);
+    grid.grid = [bh as u32, dv as u32, 1];
+    grid.block = [32, 1, 1];
+    let bufs: [&dyn DeviceBuffer; 10] = [
+        q.buffer(), k.buffer(), v.buffer(), g.buffer(), grad_out.buffer(),
+        s_hist.buffer(), dq.buffer(), dk_t.buffer(), dv_t.buffer(), dg.buffer(),
+    ];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(grid, &bufs, &[bh as u64, t as u64, dk as u64, dv as u64, dt_code]),
+        &ctx.exec_ctx(),
+    )?;
+    let to_dt = |x: DenseTensor| if dt == ScalarDType::F32 { Ok(x) } else { x.cast(ctx, dt) };
+    Ok((to_dt(dq)?, to_dt(dk_t)?, dv_t, to_dt(dg)?))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_gated_deltanet_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    let (b, h, t, dk) = (q.dims()[0], q.dims()[1], q.dims()[2], q.dims()[3]);
+    let dv = v.dims()[3];
+    let bh = b * h;
+    let dt = q.dtype();
+    let dt_code = seq_dtype_code(dt)?;
+    let s_hist = DenseTensor::allocate(ctx, &[bh as i64, dv as i64, t as i64, dk as i64], ScalarDType::F32)?;
+    let dq = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64, dk as i64], ScalarDType::F32)?;
+    let dk_t = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64, dk as i64], ScalarDType::F32)?;
+    let dv_t = DenseTensor::allocate(ctx, &[b as i64, h as i64, t as i64, dv as i64], dt)?;
+    let da = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64], ScalarDType::F32)?;
+    let db = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64], ScalarDType::F32)?;
+
+    let kern = compile_seq_fn(ctx, "synop_gated_deltanet_bwd")?;
+    let mut grid = LaunchGrid::new_1d(1, 1);
+    grid.grid = [bh as u32, dv as u32, 1];
+    grid.block = [32, 1, 1];
+    let bufs: [&dyn DeviceBuffer; 12] = [
+        q.buffer(), k.buffer(), v.buffer(), alpha.buffer(), beta.buffer(), grad_out.buffer(),
+        s_hist.buffer(), dq.buffer(), dk_t.buffer(), dv_t.buffer(), da.buffer(), db.buffer(),
+    ];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(grid, &bufs, &[bh as u64, t as u64, dk as u64, dv as u64, dt_code]),
+        &ctx.exec_ctx(),
+    )?;
+    let to_dt = |x: DenseTensor| if dt == ScalarDType::F32 { Ok(x) } else { x.cast(ctx, dt) };
+    Ok((to_dt(dq)?, to_dt(dk_t)?, dv_t, to_dt(da)?, to_dt(db)?))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_mamba2_ssd_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    dt_in: &DenseTensor,
+    a_vec: &DenseTensor,
+    b_in: &DenseTensor,
+    c_in: &DenseTensor,
+    d_vec: Option<&DenseTensor>,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    let (b, h, t, p) = (x.dims()[0], x.dims()[1], x.dims()[2], x.dims()[3]);
+    let (g, n) = (b_in.dims()[1], b_in.dims()[3]);
+    let bh = b * h;
+    let dt = x.dtype();
+    let dt_code = seq_dtype_code(dt)?;
+    let s_hist = DenseTensor::allocate(ctx, &[bh as i64, p as i64, t as i64, n as i64], ScalarDType::F32)?;
+    let dx = DenseTensor::allocate(ctx, &[b as i64, h as i64, t as i64, p as i64], dt)?;
+    let ddt = DenseTensor::zeros(ctx, &[b as i64, h as i64, t as i64], ScalarDType::F32)?;
+    let da = DenseTensor::zeros(ctx, &[h as i64], ScalarDType::F32)?;
+    let db = DenseTensor::zeros(ctx, &[b as i64, g as i64, t as i64, n as i64], ScalarDType::F32)?;
+    let dc = DenseTensor::zeros(ctx, &[b as i64, g as i64, t as i64, n as i64], ScalarDType::F32)?;
+    let dd = if d_vec.is_some() { Some(DenseTensor::zeros(ctx, &[h as i64], ScalarDType::F32)?) } else { None };
+
+    let kern = compile_seq_fn(ctx, "synop_mamba2_ssd_bwd")?;
+    let mut grid = LaunchGrid::new_1d(1, 1);
+    grid.grid = [bh as u32, p as u32, 1];
+    grid.block = [32, 1, 1];
+    let bufs: [&dyn DeviceBuffer; 14] = [
+        x.buffer(), dt_in.buffer(), a_vec.buffer(), b_in.buffer(), c_in.buffer(),
+        d_vec.map_or(a_vec.buffer(), |d| d.buffer()), grad_out.buffer(),
+        s_hist.buffer(), dx.buffer(), ddt.buffer(), da.buffer(), db.buffer(), dc.buffer(),
+        dd.as_ref().map_or(da.buffer(), |d| d.buffer()),
+    ];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(grid, &bufs, &[b as u64, h as u64, g as u64, t as u64, p as u64, n as u64, u64::from(d_vec.is_some()), dt_code]),
+        &ctx.exec_ctx(),
+    )?;
+    let to_dt = |t_in: DenseTensor| if dt == ScalarDType::F32 { Ok(t_in) } else { t_in.cast(ctx, dt) };
+    Ok((dx, to_dt(ddt)?, da, to_dt(db)?, to_dt(dc)?, dd))
+}

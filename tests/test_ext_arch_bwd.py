@@ -143,3 +143,124 @@ def test_ext_arch_backward_suite(device: str):
     torch.testing.assert_close(_to_t(dxf), dxf_r, atol=1e-4, rtol=1e-4)
     torch.testing.assert_close(_to_t(dwr), dwr_r, atol=1e-4, rtol=1e-4)
     torch.testing.assert_close(_to_t(dwi), dwi_r, atol=1e-4, rtol=1e-4)
+
+    # 10. GLA Backward
+    B, H, T, Dk, Dv = 2, 2, 10, 12, 10
+    qg = (torch.randn(B, H, T, Dk) * 0.2).requires_grad_(True)
+    kg = (torch.randn(B, H, T, Dk) * 0.2).requires_grad_(True)
+    vg = (torch.randn(B, H, T, Dv) * 0.2).requires_grad_(True)
+    gg = torch.sigmoid(torch.randn(B, H, T, Dk)).detach().requires_grad_(True)
+    S = torch.zeros(B, H, Dk, Dv)
+    outs = []
+    for t in range(T):
+        S = S * gg[:, :, t].unsqueeze(-1) + torch.einsum("bhi,bhj->bhij", kg[:, :, t], vg[:, :, t])
+        outs.append(torch.einsum("bhi,bhij->bhj", qg[:, :, t], S))
+    og_ref = torch.stack(outs, dim=2)
+    go_g = torch.randn_like(og_ref)
+    dqg_r, dkg_r, dvg_r, dgg_r = torch.autograd.grad(og_ref, (qg, kg, vg, gg), go_g)
+    dqg, dkg, dvg, dgg = synop.gla_bwd(_to_s(go_g, device), _to_s(qg, device), _to_s(kg, device), _to_s(vg, device), _to_s(gg, device))
+    torch.testing.assert_close(_to_t(dqg), dqg_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dkg), dkg_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dvg), dvg_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dgg), dgg_r, atol=1e-4, rtol=1e-4)
+
+    # 11. Gated DeltaNet Backward
+    qd = (torch.randn(B, H, T, Dk) * 0.2).requires_grad_(True)
+    kd = F.normalize(torch.randn(B, H, T, Dk), dim=-1).detach().requires_grad_(True)
+    vd = (torch.randn(B, H, T, Dv) * 0.2).requires_grad_(True)
+    ad = torch.sigmoid(torch.randn(B, H, T)).detach().requires_grad_(True)
+    bd = torch.sigmoid(torch.randn(B, H, T)).detach().requires_grad_(True)
+    S = torch.zeros(B, H, Dk, Dv)
+    outs = []
+    for t in range(T):
+        S = S * ad[:, :, t].view(B, H, 1, 1)
+        ks = torch.einsum("bhi,bhij->bhj", kd[:, :, t], S)
+        delta = bd[:, :, t].unsqueeze(-1) * (vd[:, :, t] - ks)
+        S = S + torch.einsum("bhi,bhj->bhij", kd[:, :, t], delta)
+        outs.append(torch.einsum("bhi,bhij->bhj", qd[:, :, t], S))
+    od_ref = torch.stack(outs, dim=2)
+    go_d = torch.randn_like(od_ref)
+    dqd_r, dkd_r, dvd_r, dad_r, dbd_r = torch.autograd.grad(od_ref, (qd, kd, vd, ad, bd), go_d)
+    dqd, dkd, dvd, dad, dbd = synop.gated_deltanet_bwd(
+        _to_s(go_d, device), _to_s(qd, device), _to_s(kd, device), _to_s(vd, device), _to_s(ad, device), _to_s(bd, device)
+    )
+    torch.testing.assert_close(_to_t(dqd), dqd_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dkd), dkd_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dvd), dvd_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dad), dad_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dbd), dbd_r, atol=1e-4, rtol=1e-4)
+
+    # 12. Mamba-2 SSD Backward
+    Bm, Hm, Gm, Tm, Pm, Nm = 2, 4, 2, 10, 8, 8
+    xm = (torch.randn(Bm, Hm, Tm, Pm) * 0.2).requires_grad_(True)
+    dtm = (F.softplus(torch.randn(Bm, Hm, Tm)) * 0.1).detach().requires_grad_(True)
+    am = (-torch.rand(Hm) - 0.2).detach().requires_grad_(True)
+    bm = (torch.randn(Bm, Gm, Tm, Nm) * 0.2).requires_grad_(True)
+    cm = (torch.randn(Bm, Gm, Tm, Nm) * 0.2).requires_grad_(True)
+    dm = torch.randn(Hm, requires_grad=True)
+    S = torch.zeros(Bm, Hm, Nm, Pm)
+    outs = []
+    for t in range(Tm):
+        dec = torch.exp(dtm[:, :, t] * am.view(1, Hm)).view(Bm, Hm, 1, 1)
+        b_e = bm[:, :, t].repeat_interleave(Hm // Gm, dim=1)
+        c_e = cm[:, :, t].repeat_interleave(Hm // Gm, dim=1)
+        S = S * dec + torch.einsum("bhn,bhp->bhnp", b_e, dtm[:, :, t].unsqueeze(-1) * xm[:, :, t])
+        y = torch.einsum("bhn,bhnp->bhp", c_e, S) + dm.view(1, Hm, 1) * xm[:, :, t]
+        outs.append(y)
+    om_ref = torch.stack(outs, dim=2)
+    go_m = torch.randn_like(om_ref)
+    dxm_r, ddtm_r, dam_r, dbm_r, dcm_r, ddm_r = torch.autograd.grad(om_ref, (xm, dtm, am, bm, cm, dm), go_m)
+    dxm, ddtm, dam, dbm, dcm, ddm = synop.mamba2_ssd_bwd(
+        _to_s(go_m, device), _to_s(xm, device), _to_s(dtm, device), _to_s(am, device), _to_s(bm, device), _to_s(cm, device), _to_s(dm, device)
+    )
+    torch.testing.assert_close(_to_t(dxm), dxm_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(ddtm), ddtm_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dam), dam_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dbm), dbm_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dcm), dcm_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(ddm), ddm_r, atol=1e-4, rtol=1e-4)
+
+    # 13. 2D NATTEN Backward (finite-difference / exact autograd parity)
+    qn = (torch.randn(1, 2, 4, 4, 16) * 0.3).requires_grad_(True)
+    kn = (torch.randn(1, 2, 4, 4, 16) * 0.3).requires_grad_(True)
+    vn = (torch.randn(1, 2, 4, 4, 16) * 0.3).requires_grad_(True)
+    sc_n = 1.0 / 4.0
+    out_n = torch.zeros_like(qn)
+    for y in range(4):
+        for x_i in range(4):
+            y0, y1 = max(0, y - 1), min(3, y + 1)
+            x0, x1 = max(0, x_i - 1), min(3, x_i + 1)
+            k_win = kn[:, :, y0 : y1 + 1, x0 : x1 + 1, :].reshape(1, 2, -1, 16)
+            v_win = vn[:, :, y0 : y1 + 1, x0 : x1 + 1, :].reshape(1, 2, -1, 16)
+            att = torch.softmax(torch.einsum("bhd,bhkd->bhk", qn[:, :, y, x_i], k_win) * sc_n, dim=-1)
+            out_n[:, :, y, x_i] = torch.einsum("bhk,bhkd->bhd", att, v_win)
+    go_n = torch.randn_like(out_n)
+    dqn_r, dkn_r, dvn_r = torch.autograd.grad(out_n, (qn, kn, vn), go_n)
+    on_s = synop.natten_2d(_to_s(qn, device), _to_s(kn, device), _to_s(vn, device), 3, sc_n)
+    dqn, dkn, dvn = synop.natten_2d_bwd(_to_s(go_n, device), _to_s(qn, device), _to_s(kn, device), _to_s(vn, device), on_s, 3, sc_n)
+    torch.testing.assert_close(_to_t(dqn), dqn_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dkn), dkn_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dvn), dvn_r, atol=1e-4, rtol=1e-4)
+
+    # 14. 3D Video STA Backward
+    qv = (torch.randn(1, 2, 3, 3, 3, 16) * 0.3).requires_grad_(True)
+    kv = (torch.randn(1, 2, 3, 3, 3, 16) * 0.3).requires_grad_(True)
+    vv = (torch.randn(1, 2, 3, 3, 3, 16) * 0.3).requires_grad_(True)
+    out_v = torch.zeros_like(qv)
+    for ti in range(3):
+        for yi in range(3):
+            for xi in range(3):
+                t0, t1 = max(0, ti - 1), min(2, ti + 1)
+                y0, y1 = max(0, yi - 1), min(2, yi + 1)
+                x0, x1 = max(0, xi - 1), min(2, xi + 1)
+                kw = kv[:, :, t0 : t1 + 1, y0 : y1 + 1, x0 : x1 + 1, :].reshape(1, 2, -1, 16)
+                vw = vv[:, :, t0 : t1 + 1, y0 : y1 + 1, x0 : x1 + 1, :].reshape(1, 2, -1, 16)
+                att = torch.softmax(torch.einsum("bhd,bhkd->bhk", qv[:, :, ti, yi, xi], kw) * sc_n, dim=-1)
+                out_v[:, :, ti, yi, xi] = torch.einsum("bhk,bhkd->bhd", att, vw)
+    go_sta = torch.randn_like(out_v)
+    dqv_r, dkv_r, dvv_r = torch.autograd.grad(out_v, (qv, kv, vv), go_sta)
+    ov_s = synop.video_sta_3d(_to_s(qv, device), _to_s(kv, device), _to_s(vv, device), 3, 3, 3, sc_n)
+    dqv, dkv, dvv = synop.video_sta_3d_bwd(_to_s(go_sta, device), _to_s(qv, device), _to_s(kv, device), _to_s(vv, device), ov_s, 3, 3, 3, sc_n)
+    torch.testing.assert_close(_to_t(dqv), dqv_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dkv), dkv_r, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(_to_t(dvv), dvv_r, atol=1e-4, rtol=1e-4)

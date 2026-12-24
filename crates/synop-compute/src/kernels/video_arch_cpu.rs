@@ -209,3 +209,79 @@ pub fn cpu_video_sta_3d(
     let t_out = DenseTensor::from_f32_slice(ctx, &[b as i64, hh as i64, t as i64, h as i64, w as i64, d as i64], &out)?;
     if q.dtype() == ScalarDType::F32 { Ok(t_out) } else { t_out.cast(ctx, q.dtype()) }
 }
+
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_video_sta_3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    out: &DenseTensor,
+    wt: usize,
+    wh: usize,
+    ww: usize,
+    scale: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let qd = q.dims();
+    let (b, hh, t, h, w, d) = (qd[0], qd[1], qd[2], qd[3], qd[4], qd[5]);
+    let thw = t * h * w;
+    let (rt, rh, rw) = ((wt / 2) as isize, (wh / 2) as isize, (ww / 2) as isize);
+    let qf = q.to_f32_vec(ctx)?;
+    let kf = k.to_f32_vec(ctx)?;
+    let vf = v.to_f32_vec(ctx)?;
+    let of = out.to_f32_vec(ctx)?;
+    let dof = grad_out.to_f32_vec(ctx)?;
+    let mut dq = vec![0.0f32; qf.len()];
+    let mut dk = vec![0.0f32; kf.len()];
+    let mut dv = vec![0.0f32; vf.len()];
+
+    for bh in 0..(b * hh) {
+        for ti in 0..t {
+            for hi in 0..h {
+                for wi in 0..w {
+                    let q_off = (bh * thw + (ti * h + hi) * w + wi) * d;
+                    let di_dot: f32 = (0..d).map(|di| of[q_off + di] * dof[q_off + di]).sum();
+                    let t0 = (ti as isize - rt).max(0) as usize;
+                    let t1 = (ti as isize + rt).min(t as isize - 1) as usize;
+                    let h0 = (hi as isize - rh).max(0) as usize;
+                    let h1 = (hi as isize + rh).min(h as isize - 1) as usize;
+                    let w0 = (wi as isize - rw).max(0) as usize;
+                    let w1 = (wi as isize + rw).min(w as isize - 1) as usize;
+                    let mut sc = Vec::new();
+                    let mut offs = Vec::new();
+                    let mut mx = f32::NEG_INFINITY;
+                    for nt in t0..=t1 {
+                        for nh in h0..=h1 {
+                            for nw in w0..=w1 {
+                                let k_off = (bh * thw + (nt * h + nh) * w + nw) * d;
+                                let s = (0..d).map(|di| qf[q_off + di] * kf[k_off + di]).sum::<f32>() * scale;
+                                if s > mx { mx = s; }
+                                sc.push(s);
+                                offs.push(k_off);
+                            }
+                        }
+                    }
+                    let mut se = 0.0f32;
+                    for s in &mut sc { *s = (*s - mx).exp(); se += *s; }
+                    for (m, &k_off) in offs.iter().enumerate() {
+                        let p = sc[m] / se;
+                        let dp: f32 = (0..d).map(|di| dof[q_off + di] * vf[k_off + di]).sum();
+                        let ds = p * (dp - di_dot) * scale;
+                        for di in 0..d {
+                            dq[q_off + di] += ds * kf[k_off + di];
+                            dk[k_off + di] += ds * qf[q_off + di];
+                            dv[k_off + di] += p * dof[q_off + di];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let sh = [b as i64, hh as i64, t as i64, h as i64, w as i64, d as i64];
+    let to_dt = |v_in: Vec<f32>| -> ComputeResult<DenseTensor> {
+        let t_out = DenseTensor::from_f32_slice(ctx, &sh, &v_in)?;
+        if q.dtype() == ScalarDType::F32 { Ok(t_out) } else { t_out.cast(ctx, q.dtype()) }
+    };
+    Ok((to_dt(dq)?, to_dt(dk)?, to_dt(dv)?))
+}

@@ -2606,3 +2606,101 @@ pub fn fno2d_spectral_conv_bwd(
     }
     crate::kernels::geo_graph_arch_cpu::cpu_fno2d_spectral_conv_bwd(ctx, grad_out, x, w_re, w_im)
 }
+
+/// GLA Backward (`dq, dk, dv, dg`).
+pub fn gla_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    g: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::seq_arch_cuda::cuda_gla_bwd(ctx, grad_out, q, k, v, g);
+    }
+    crate::kernels::seq_arch_cpu::cpu_gla_bwd(ctx, grad_out, q, k, v, g)
+}
+
+/// Gated DeltaNet Backward (`dq, dk, dv, dalpha, dbeta`).
+#[allow(clippy::too_many_arguments)]
+pub fn gated_deltanet_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::seq_arch_cuda::cuda_gated_deltanet_bwd(ctx, grad_out, q, k, v, alpha, beta);
+    }
+    crate::kernels::seq_arch_cpu::cpu_gated_deltanet_bwd(ctx, grad_out, q, k, v, alpha, beta)
+}
+
+/// Mamba-2 SSD Backward (`dx, ddt, dA, dB, dC, dD`).
+#[allow(clippy::too_many_arguments)]
+pub fn mamba2_ssd_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    x: &DenseTensor,
+    dt_in: &DenseTensor,
+    a_vec: &DenseTensor,
+    b_in: &DenseTensor,
+    c_in: &DenseTensor,
+    d_vec: Option<&DenseTensor>,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::seq_arch_cuda::cuda_mamba2_ssd_bwd(ctx, grad_out, x, dt_in, a_vec, b_in, c_in, d_vec);
+    }
+    crate::kernels::seq_arch_cpu::cpu_mamba2_ssd_bwd(ctx, grad_out, x, dt_in, a_vec, b_in, c_in, d_vec)
+}
+
+/// 2D Neighborhood Attention (NATTEN) Backward (`dq, dk, dv`).
+#[allow(clippy::too_many_arguments)]
+pub fn natten_2d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    out: &DenseTensor,
+    kernel_size: usize,
+    scale: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::vision_arch_cuda::cuda_natten_2d_bwd(ctx, grad_out, q, k, v, out, kernel_size, scale);
+    }
+    crate::kernels::vision_arch_cpu::cpu_natten_2d_bwd(ctx, grad_out, q, k, v, out, kernel_size, scale)
+}
+
+/// 3D Video Sliding Tile Attention (STA) Backward (`dq, dk, dv`).
+#[allow(clippy::too_many_arguments)]
+pub fn video_sta_3d_bwd(
+    ctx: &ComputeContext,
+    grad_out: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    out: &DenseTensor,
+    wt: usize,
+    wh: usize,
+    ww: usize,
+    scale: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::video_arch_cuda::cuda_video_sta_3d_bwd(ctx, grad_out, q, k, v, out, wt, wh, ww, scale);
+    }
+    crate::kernels::video_arch_cpu::cpu_video_sta_3d_bwd(ctx, grad_out, q, k, v, out, wt, wh, ww, scale)
+}
