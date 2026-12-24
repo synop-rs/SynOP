@@ -244,3 +244,55 @@ def test_compile_decorator_and_transformer_encoder_layer():
     assert compiled.cache_hits == 1
     y_pt = torch.from_dlpack(y2)
     assert torch.isfinite(y_pt).all()
+
+
+@pytest.mark.skipif(not _has_cuda(), reason="CUDA GPU required")
+def test_tensor_getitem_div_neg_and_prefetch_dataloader():
+    torch = pytest.importorskip("torch")
+
+    pt = torch.randn(4, 6, 8, device="cuda", dtype=torch.float32)
+    sy = synop.from_dlpack(pt)
+    assert torch.allclose(torch.from_dlpack(sy[1, 2:5, 1:7]), pt[1, 2:5, 1:7], atol=1e-6)
+    assert torch.allclose(torch.from_dlpack(-sy), -pt, atol=1e-6)
+    denom = synop.Tensor.ones([4, 6, 8], device="auto") + synop.Tensor.ones([4, 6, 8], device="auto")
+    assert torch.allclose(torch.from_dlpack(sy / denom), pt / 2.0, atol=1e-6)
+
+    # AsyncPrefetchDataLoader stages CPU batches to GPU asynchronously
+    cpu_batches = [
+        (synop.Tensor.ones([8, 16], device="cpu"), synop.Tensor.zeros([8], device="cpu"))
+        for _ in range(4)
+    ]
+    loader = synop.AsyncPrefetchDataLoader(cpu_batches, device="auto", prefetch_factor=2)
+    out_batches = list(loader)
+    assert len(out_batches) == 4
+    assert str(out_batches[0][0].device).lower().startswith("cuda")
+
+
+@pytest.mark.skipif(not _has_cuda(), reason="CUDA GPU required")
+def test_sdpa_bwd_gpu_blas_parity():
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as F
+
+    prev_mm = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = False
+    try:
+        torch.manual_seed(17)
+        q_pt = torch.randn(2, 4, 128, 64, device="cuda", requires_grad=True)
+        k_pt = torch.randn(2, 4, 128, 64, device="cuda", requires_grad=True)
+        v_pt = torch.randn(2, 4, 128, 64, device="cuda", requires_grad=True)
+        do_pt = torch.randn(2, 4, 128, 64, device="cuda")
+        o_pt = F.scaled_dot_product_attention(q_pt, k_pt, v_pt, is_causal=True)
+        o_pt.backward(do_pt)
+
+        q_sy = synop.from_dlpack(q_pt.detach())
+        k_sy = synop.from_dlpack(k_pt.detach())
+        v_sy = synop.from_dlpack(v_pt.detach())
+        do_sy = synop.from_dlpack(do_pt)
+        o_sy, lse_sy = compute.sdpa(q_sy, k_sy, v_sy, True)
+        dq_sy, dk_sy, dv_sy = compute.sdpa_bwd(do_sy, q_sy, k_sy, v_sy, o_sy, lse_sy, True)
+
+        assert torch.allclose(torch.from_dlpack(dq_sy), q_pt.grad, atol=1e-3, rtol=1e-3)
+        assert torch.allclose(torch.from_dlpack(dk_sy), k_pt.grad, atol=1e-3, rtol=1e-3)
+        assert torch.allclose(torch.from_dlpack(dv_sy), v_pt.grad, atol=1e-3, rtol=1e-3)
+    finally:
+        torch.backends.cuda.matmul.allow_tf32 = prev_mm

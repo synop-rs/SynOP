@@ -943,6 +943,69 @@ __global__ void synop_fa2_mma_bf16_d128_fwd(
     synop_fa2_mma_bf16_impl<128>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits);
 }
 
+// 3f. Hardware-BLAS SDPA Backward helpers:
+//     (1) D[row] = sum_d (dO[row, d] * O[row, d])
+//     (2) P[idx] = masked expf(S[idx] - LSE[row])
+//     (3) dS[idx] = scale * P[idx] * (dP[idx] - D[row])
+__global__ void synop_sdpa_bwd_row_dot_f32(
+    const float* __restrict__ dO,
+    const float* __restrict__ O,
+    float* __restrict__ D_out,
+    unsigned long long total_rows,
+    unsigned long long d
+) {
+    unsigned long long row = (unsigned long long)blockIdx.x;
+    if (row >= total_rows) return;
+    int lane = threadIdx.x & 31;
+    const float* do_r = dO + row * d;
+    const float* o_r = O + row * d;
+    float sum = 0.0f;
+    for (unsigned long long j = (unsigned long long)lane; j < d; j += 32ULL) {
+        sum += do_r[j] * o_r[j];
+    }
+    sum = warp_reduce_sum(sum);
+    if (lane == 0) D_out[row] = sum;
+}
+
+__global__ void synop_sdpa_bwd_exp_mask_f32(
+    float* __restrict__ S,
+    const float* __restrict__ LSE,
+    unsigned long long s_q,
+    unsigned long long s_kv,
+    unsigned long long causal_offset,
+    unsigned long long is_causal,
+    unsigned long long lse_row_offset,
+    unsigned long long batch_h
+) {
+    unsigned long long total = batch_h * s_q * s_kv;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+    unsigned long long row = idx / s_kv;
+    unsigned long long col = idx % s_kv;
+    unsigned long long qi = row % s_q;
+    if (is_causal && col > qi + causal_offset) {
+        S[idx] = 0.0f;
+    } else {
+        S[idx] = expf(S[idx] - LSE[lse_row_offset + row]);
+    }
+}
+
+__global__ void synop_sdpa_bwd_ds_f32(
+    const float* __restrict__ P,
+    float* __restrict__ dP,
+    const float* __restrict__ D_vec,
+    unsigned long long s_kv,
+    unsigned long long scale_bits,
+    unsigned long long d_row_offset,
+    unsigned long long total_elems
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total_elems) return;
+    unsigned long long row = idx / s_kv;
+    float scale = __uint_as_float((unsigned int)scale_bits);
+    dP[idx] = scale * P[idx] * (dP[idx] - D_vec[d_row_offset + row]);
+}
+
 // 3b. Shared-Memory Tiled FlashAttention-2 Forward (BQ=8 warps = 256 threads, BK=32 KV tile, D<=128).
 //     8 warps share each 32xD K/V tile in SMEM (8x HBM traffic reduction) and rescale online softmax
 //     only ONCE per 32-key tile instead of every key!

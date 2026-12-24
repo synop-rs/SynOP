@@ -867,6 +867,92 @@ impl PyTensor {
         self.matmul(other, false)
     }
 
+    fn __truediv__(&self, other: &Self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::binary_broadcast(
+            &ctx,
+            &self.inner,
+            &other.inner,
+            synop_compute::BinaryBroadcastOp::Div,
+        )
+        .map_err(|e| PyRuntimeError::new_err(format!("truediv: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn __neg__(&self) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::unary_math(&ctx, &self.inner, synop_compute::UnaryMathOp::Neg)
+            .map_err(|e| PyRuntimeError::new_err(format!("neg: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    /// PyTorch-compatible indexing & slicing (`x[0]`, `x[1:4]`, `x[0, :, 2:6]`).
+    fn __getitem__(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
+        use pyo3::types::{PySlice, PyTuple};
+
+        let items: Vec<Bound<'_, PyAny>> = if let Ok(tup) = key.downcast::<PyTuple>() {
+            tup.iter().collect()
+        } else {
+            vec![key.clone()]
+        };
+
+        let mut cur = self.inner.clone();
+        let ctx = ctx_for_tensor(&cur)?;
+        let mut dim_idx = 0usize;
+
+        for item in items {
+            if dim_idx >= cur.rank() {
+                return Err(PyValueError::new_err("too many indices for tensor"));
+            }
+            let dim_len = cur.dims()[dim_idx] as isize;
+            if let Ok(sl) = item.downcast::<PySlice>() {
+                let idx = sl.indices(dim_len)?;
+                if idx.step != 1 {
+                    return Err(PyValueError::new_err(
+                        "Tensor slicing currently supports step=1 only",
+                    ));
+                }
+                let start = idx.start.max(0) as usize;
+                let stop = idx.stop.max(0) as usize;
+                if start != 0 || stop != dim_len as usize {
+                    cur = synop_compute::slice_dim(&ctx, &cur, dim_idx, start, stop)
+                        .map_err(|e| PyValueError::new_err(format!("slice: {e:?}")))?;
+                }
+                dim_idx += 1;
+            } else if let Ok(mut i) = item.extract::<isize>() {
+                if i < 0 {
+                    i += dim_len;
+                }
+                if i < 0 || i >= dim_len {
+                    return Err(PyValueError::new_err(format!(
+                        "index {i} out of bounds for dim {dim_idx} of size {dim_len}"
+                    )));
+                }
+                cur = synop_compute::slice_dim(&ctx, &cur, dim_idx, i as usize, (i + 1) as usize)
+                    .map_err(|e| PyValueError::new_err(format!("index slice: {e:?}")))?;
+                // Squeeze this integer-indexed dimension (keep rank >= 1 for scalar-like 1-elem)
+                if cur.rank() > 1 {
+                    let mut new_shape: Vec<i64> = Vec::with_capacity(cur.rank() - 1);
+                    for d in 0..cur.rank() {
+                        if d != dim_idx {
+                            new_shape.push(cur.dims()[d] as i64);
+                        }
+                    }
+                    cur = cur
+                        .reshape(&new_shape)
+                        .map_err(|e| PyValueError::new_err(format!("squeeze: {e:?}")))?;
+                } else {
+                    dim_idx += 1;
+                }
+            } else {
+                return Err(PyValueError::new_err(
+                    "Tensor.__getitem__ supports int, slice, or tuple of int/slice",
+                ));
+            }
+        }
+        Ok(Self { inner: cur })
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Tensor(shape={:?}, dtype={})",

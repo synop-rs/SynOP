@@ -36,6 +36,7 @@ from synop import (
 from synop.algebra import AlgebraEngine, MorphismSpec
 from synop.amp import autocast
 from synop.compile_api import CompiledCallable, compile
+from synop.data import AsyncPrefetchDataLoader
 from synop.analysis import (
     CalculusNodeInfo,
     CalculusPolicy,

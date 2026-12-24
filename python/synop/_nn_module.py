@@ -61,12 +61,28 @@ class Parameter:
     def device(self) -> Any:
         return self._data.device
 
-    def to(self, device: Any) -> "Parameter":
-        """Moves this parameter's tensor (and attached grad, if any) to `device`."""
-        self.set_data(self._data.to(device))
+    def to(self, device: Any = None, dtype: Optional[str] = None) -> "Parameter":
+        """Moves this parameter's tensor (and attached grad, if any) to `device` and/or casts to `dtype`."""
+        t = self._data
+        if device is not None:
+            t = t.to(device)
+        if dtype is not None:
+            t = t.cast(dtype)
+        self.set_data(t)
         if self.grad is not None:
-            self.grad = self.grad.to(device)
+            g = self.grad
+            if device is not None:
+                g = g.to(device)
+            if dtype is not None:
+                g = g.cast(dtype)
+            self.grad = g
         return self
+
+    def bfloat16(self) -> "Parameter":
+        return self.to(dtype="bf16")
+
+    def float(self) -> "Parameter":
+        return self.to(dtype="f32")
 
     def cpu(self) -> "Parameter":
         return self.to("cpu")
@@ -226,11 +242,17 @@ class Module:
             p.unfreeze()
         return self
 
-    def to(self, device: Any) -> "Module":
-        """Moves all parameters in this module (recursively) to `device` (`"auto"`, `"cpu"`, `synop.Device`, etc.)."""
+    def to(self, device: Any = None, dtype: Optional[str] = None) -> "Module":
+        """Moves all parameters in this module to `device` and/or casts them to `dtype`."""
         for p in self.parameters():
-            p.to(device)
+            p.to(device=device, dtype=dtype)
         return self
+
+    def bfloat16(self) -> "Module":
+        return self.to(dtype="bf16")
+
+    def float(self) -> "Module":
+        return self.to(dtype="f32")
 
     def cpu(self) -> "Module":
         return self.to("cpu")
@@ -424,7 +446,7 @@ class Sequential(Module):
 
 
 class MultiheadAttention(Module):
-    """PyTorch-compatible MultiheadAttention backed by SynOP FlashAttention-2 BF16 / Causal SDPA."""
+    """PyTorch-compatible MultiheadAttention with fused single-GEMM QKV projection & FlashAttention-2 BF16."""
 
     def __init__(
         self,
@@ -441,9 +463,8 @@ class MultiheadAttention(Module):
         self.num_heads = num_heads
         self.head_dim = embed_dim // num_heads
         self.is_causal = is_causal
-        self.q_proj = Linear(embed_dim, embed_dim, bias=bias, seed=seed)
-        self.k_proj = Linear(embed_dim, embed_dim, bias=bias, seed=seed + 1)
-        self.v_proj = Linear(embed_dim, embed_dim, bias=bias, seed=seed + 2)
+        # Single fused QKV projection (3x fewer GEMM launches for self-attention!)
+        self.qkv_proj = Linear(embed_dim, 3 * embed_dim, bias=bias, seed=seed)
         self.out_proj = Linear(embed_dim, embed_dim, bias=bias, seed=seed + 3)
 
     def forward(
@@ -455,26 +476,41 @@ class MultiheadAttention(Module):
     ) -> Tensor:
         from synop import compute as _syn_compute
 
-        k_in = query if key is None else key
-        v_in = query if value is None else value
         causal = self.is_causal if is_causal is None else is_causal
         b, s_q, e = query.shape
-        s_k = k_in.shape[1]
+        h, d = self.num_heads, self.head_dim
 
-        q = self.q_proj(query.reshape([b * s_q, e])).reshape([b, s_q, self.num_heads, self.head_dim]).transpose(1, 2)
-        k = self.k_proj(k_in.reshape([b * s_k, e])).reshape([b, s_k, self.num_heads, self.head_dim]).transpose(1, 2)
-        v = self.v_proj(v_in.reshape([b * s_k, e])).reshape([b, s_k, self.num_heads, self.head_dim]).transpose(1, 2)
+        if key is None and value is None:
+            # Fast fused 1-GEMM self-attention QKV projection -> [B, S, 3, H, D]
+            qkv = self.qkv_proj(query.reshape([b * s_q, e]))
+            qkv = qkv.reshape([b, s_q, 3, h, d])
+            q = qkv.slice(2, 0, 1).reshape([b, s_q, h, d]).transpose(1, 2)
+            k = qkv.slice(2, 1, 2).reshape([b, s_q, h, d]).transpose(1, 2)
+            v = qkv.slice(2, 2, 3).reshape([b, s_q, h, d]).transpose(1, 2)
+        else:
+            k_in = query if key is None else key
+            v_in = query if value is None else value
+            s_k = k_in.shape[1]
+            wq = self.qkv_proj.weight.slice(0, 0, e)
+            wk = self.qkv_proj.weight.slice(0, e, 2 * e)
+            wv = self.qkv_proj.weight.slice(0, 2 * e, 3 * e)
+            bq = self.qkv_proj.bias.slice(0, 0, e) if self.qkv_proj.bias is not None else None
+            bk = self.qkv_proj.bias.slice(0, e, 2 * e) if self.qkv_proj.bias is not None else None
+            bv = self.qkv_proj.bias.slice(0, 2 * e, 3 * e) if self.qkv_proj.bias is not None else None
+            q = _syn_compute.matmul_epilogue(query.reshape([b * s_q, e]), wq, True, bq, "none").reshape([b, s_q, h, d]).transpose(1, 2)
+            k = _syn_compute.matmul_epilogue(k_in.reshape([b * s_k, e]), wk, True, bk, "none").reshape([b, s_k, h, d]).transpose(1, 2)
+            v = _syn_compute.matmul_epilogue(v_in.reshape([b * s_k, e]), wv, True, bv, "none").reshape([b, s_k, h, d]).transpose(1, 2)
 
         attn_out, _ = _syn_compute.sdpa(q, k, v, causal)
-        # Cast back to query dtype if autocast promoted SDPA to bf16 while weights are f32
-        if str(attn_out.dtype) != str(query.dtype):
-            attn_out = attn_out.cast(str(query.dtype))
+        w_dt = str(self.out_proj.weight.dtype)
+        if str(attn_out.dtype) != w_dt:
+            attn_out = attn_out.cast(w_dt)
         merged = attn_out.transpose(1, 2).reshape([b * s_q, e])
         return self.out_proj(merged).reshape([b, s_q, e])
 
 
 class TransformerEncoderLayer(Module):
-    """Pre-Norm Transformer Encoder Block (MultiheadAttention + Fused FFN + Residuals)."""
+    """Pre-Norm Transformer Encoder Block (Fused QKV MultiheadAttention + Fused FFN + Residuals)."""
 
     def __init__(
         self,
@@ -497,11 +533,18 @@ class TransformerEncoderLayer(Module):
         self.norm1_gamma = Parameter(Tensor.ones([d_model]))
         self.norm2_gamma = Parameter(Tensor.ones([d_model]))
 
+    def _norm(self, x: Tensor, gamma: Tensor) -> Tensor:
+        x_dt = str(x.dtype)
+        if x_dt not in ("f32", "float32"):
+            g32 = gamma if str(gamma.dtype) in ("f32", "float32") else gamma.cast("f32")
+            return _compute.rmsnorm(x.cast("f32"), g32, 1e-5).cast(x_dt)
+        return _compute.rmsnorm(x, gamma, 1e-5)
+
     def forward(self, src: Tensor, is_causal: Optional[bool] = None) -> Tensor:
         b, s, d = src.shape
-        x1 = _compute.rmsnorm(src.reshape([b * s, d]), self.norm1_gamma.data, 1e-5).reshape([b, s, d])
+        x1 = self._norm(src.reshape([b * s, d]), self.norm1_gamma.data).reshape([b, s, d])
         h = src + self.self_attn(x1, is_causal=is_causal)
-        x2 = _compute.rmsnorm(h.reshape([b * s, d]), self.norm2_gamma.data, 1e-5)
+        x2 = self._norm(h.reshape([b * s, d]), self.norm2_gamma.data)
         ffn_out = self.ffn(x2).reshape([b, s, d])
         return h + ffn_out
 
