@@ -668,9 +668,17 @@ pub fn flip(ctx: &ComputeContext, x: &DenseTensor, dims: &[usize]) -> ComputeRes
         return Ok(out);
     }
 
-    if ctx.device_kind() == synop_hal::DeviceKind::CUDA {
-        crate::kernels::tensor_manip_cuda::cuda_flip_nd_f32(ctx, &xc, &out, flip_mask)?;
-        return Ok(out);
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCuda => {
+            crate::kernels::tensor_manip_cuda::cuda_flip_nd_f32(ctx, &xc, &out, flip_mask)?;
+            return Ok(out);
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = crate::backend::shared_cpu_bridge_ctx()?;
+            let xh = xc.to_device(ctx, &cpu)?;
+            return flip(&cpu, &xh, dims)?.to_device(&cpu, ctx);
+        }
+        DomainDispatchMode::NativeCpu => {}
     }
 
     let s_ptr = xc.buffer().raw_ptr() as usize;
@@ -722,9 +730,17 @@ pub fn roll(ctx: &ComputeContext, x: &DenseTensor, shift: isize, dim: usize) -> 
     let inner: usize = shape[dim + 1..rank].iter().product();
     let shift_pos = shift.rem_euclid(dim_len as isize) as usize;
 
-    if ctx.device_kind() == synop_hal::DeviceKind::CUDA {
-        crate::kernels::tensor_manip_cuda::cuda_roll_dim_f32(ctx, &xc, &out, inner, dim_len, shift_pos)?;
-        return Ok(out);
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCuda => {
+            crate::kernels::tensor_manip_cuda::cuda_roll_dim_f32(ctx, &xc, &out, inner, dim_len, shift_pos)?;
+            return Ok(out);
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = crate::backend::shared_cpu_bridge_ctx()?;
+            let xh = xc.to_device(ctx, &cpu)?;
+            return roll(&cpu, &xh, shift, dim)?.to_device(&cpu, ctx);
+        }
+        DomainDispatchMode::NativeCpu => {}
     }
 
     let s_ptr = xc.buffer().raw_ptr() as usize;
@@ -784,9 +800,17 @@ pub fn pad_nd(
         return Ok(out);
     }
 
-    if ctx.device_kind() == synop_hal::DeviceKind::CUDA {
-        crate::kernels::tensor_manip_cuda::cuda_pad_nd_f32(ctx, &xc, &out, id, od, pb, value)?;
-        return Ok(out);
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCuda => {
+            crate::kernels::tensor_manip_cuda::cuda_pad_nd_f32(ctx, &xc, &out, id, od, pb, value)?;
+            return Ok(out);
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = crate::backend::shared_cpu_bridge_ctx()?;
+            let xh = xc.to_device(ctx, &cpu)?;
+            return pad_nd(&cpu, &xh, pad, value)?.to_device(&cpu, ctx);
+        }
+        DomainDispatchMode::NativeCpu => {}
     }
 
     let s_ptr = xc.buffer().raw_ptr() as usize;

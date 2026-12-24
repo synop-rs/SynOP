@@ -1,27 +1,15 @@
 //! CUDA NVRTC kernels and launchers for non-contiguous strided views
 //! (`make_contiguous` and zero-copy `strided_binary_op`).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use synop_dtype::ScalarDType;
 use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
+use crate::kernels::cuda_common::CUDA_COMMON_PTX_HELPERS;
 use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
 
-const STRIDED_CUDA_SRC: &str = r#"
-extern "C" {
-
-__device__ __forceinline__ float st_bf16_to_f32(unsigned short bits) {
-    return __uint_as_float(((unsigned int)bits) << 16);
-}
-
-__device__ __forceinline__ unsigned short st_f32_to_bf16_rn(float x) {
-    unsigned int bits = __float_as_uint(x);
-    unsigned int lsb = (bits >> 16) & 1U;
-    bits += 0x7FFFU + lsb;
-    return (unsigned short)(bits >> 16);
-}
-
+const STRIDED_CUDA_BODY_SRC: &str = r#"
 // 1. General N-D strided-to-contiguous copy (rank 1..8, supports 0-stride expand & arbitrary offset)
 __global__ void synop_strided_copy_nd_f32(
     const float* __restrict__ src,
@@ -223,21 +211,27 @@ __global__ void synop_strided_binary_4d_bf16(
         ia += (long long)c * sa[i];
         ib += (long long)c * sb[i];
     }
-    float va = st_bf16_to_f32(a[ia]);
-    float vb = st_bf16_to_f32(b[ib]);
+    float va = synop_bf16_to_f32(a[ia]);
+    float vb = synop_bf16_to_f32(b[ib]);
     float res = (op_code == 0ULL) ? (va + vb) : (op_code == 1ULL) ? (va - vb) : (op_code == 2ULL) ? (va * vb) : (va / vb);
-    out[idx] = st_f32_to_bf16_rn(res);
+    out[idx] = synop_f32_to_bf16_rn(res);
 }
-
-} // extern "C"
 "#;
+
+fn strided_cuda_source() -> &'static [u8] {
+    static SRC: OnceLock<String> = OnceLock::new();
+    SRC.get_or_init(|| {
+        format!("extern \"C\" {{\n{CUDA_COMMON_PTX_HELPERS}\n{STRIDED_CUDA_BODY_SRC}\n}}\n")
+    })
+    .as_bytes()
+}
 
 fn compile_strided_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
     ctx.get_or_compile_source(
         entry,
         entry,
         KernelSpec::FMT_CUDA_NVRTC_SRC,
-        STRIDED_CUDA_SRC.as_bytes(),
+        strided_cuda_source(),
     )
 }
 

@@ -2,8 +2,8 @@
 //! zero-copy strided binary elementwise dispatch (`strided_binary_op`).
 
 use synop_dtype::ScalarDType;
-use synop_hal::DeviceKind;
 
+use crate::backend::{resolve_dispatch_mode, shared_cpu_bridge_ctx, DomainDispatchMode};
 use crate::domains::parallel_for_ctx;
 use crate::kernels::strided_cuda;
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
@@ -22,9 +22,17 @@ pub fn make_contiguous(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<D
         return Ok(out);
     }
 
-    if ctx.device_kind() == DeviceKind::CUDA && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16) {
-        strided_cuda::cuda_strided_copy_nd(ctx, x, &out)?;
-        return Ok(out);
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCuda if matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16) => {
+            strided_cuda::cuda_strided_copy_nd(ctx, x, &out)?;
+            return Ok(out);
+        }
+        DomainDispatchMode::HostBridged | DomainDispatchMode::NativeCuda => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let xh = x.to_device(ctx, &cpu)?;
+            return make_contiguous(&cpu, &xh)?.to_device(&cpu, ctx);
+        }
+        DomainDispatchMode::NativeCpu => {}
     }
 
     let bsz = x.dtype().byte_size();
@@ -85,55 +93,62 @@ pub fn strided_binary_op(
         return Ok(out);
     }
 
-    if ctx.device_kind() == DeviceKind::CUDA
-        && rank <= 4
-        && matches!(a.dtype(), ScalarDType::F32 | ScalarDType::BF16)
-    {
-        strided_cuda::cuda_strided_binary_op(ctx, a, b, &out, op_code)?;
-        return Ok(out);
-    }
-
-    if ctx.device_kind() == DeviceKind::CPU && a.dtype() == ScalarDType::F32 {
-        let a_ptr = a.buffer().raw_ptr() as usize;
-        let b_ptr = b.buffer().raw_ptr() as usize;
-        let o_ptr = out.buffer().raw_ptr() as usize;
-        let mut d_arr = [1usize; 8];
-        let mut sa = [0isize; 8];
-        let mut sb = [0isize; 8];
-        let a_st = a.strides_slice();
-        let b_st = b.strides_slice();
-        for i in 0..rank {
-            d_arr[i] = dims[i];
-            sa[i] = a_st[i] as isize;
-            sb[i] = b_st[i] as isize;
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCuda
+            if rank <= 4 && matches!(a.dtype(), ScalarDType::F32 | ScalarDType::BF16) =>
+        {
+            strided_cuda::cuda_strided_binary_op(ctx, a, b, &out, op_code)?;
+            return Ok(out);
         }
-        let oa = a.storage_offset() as isize;
-        let ob = b.storage_offset() as isize;
-        parallel_for_ctx(ctx, numel, 256, move |start, end| {
-            for idx in start..end {
-                let mut rem = idx;
-                let mut ia = oa;
-                let mut ib = ob;
-                for i in (0..rank).rev() {
-                    let c = rem % d_arr[i];
-                    rem /= d_arr[i];
-                    ia += (c as isize) * sa[i];
-                    ib += (c as isize) * sb[i];
-                }
-                unsafe {
-                    let va = *(a_ptr as *const f32).add(ia as usize);
-                    let vb = *(b_ptr as *const f32).add(ib as usize);
-                    let res = match op_code {
-                        0 => va + vb,
-                        1 => va - vb,
-                        2 => va * vb,
-                        _ => va / vb,
-                    };
-                    *(o_ptr as *mut f32).add(idx) = res;
-                }
+        DomainDispatchMode::NativeCpu if a.dtype() == ScalarDType::F32 => {
+            let a_ptr = a.buffer().raw_ptr() as usize;
+            let b_ptr = b.buffer().raw_ptr() as usize;
+            let o_ptr = out.buffer().raw_ptr() as usize;
+            let mut d_arr = [1usize; 8];
+            let mut sa = [0isize; 8];
+            let mut sb = [0isize; 8];
+            let a_st = a.strides_slice();
+            let b_st = b.strides_slice();
+            for i in 0..rank {
+                d_arr[i] = dims[i];
+                sa[i] = a_st[i] as isize;
+                sb[i] = b_st[i] as isize;
             }
-        });
-        return Ok(out);
+            let oa = a.storage_offset() as isize;
+            let ob = b.storage_offset() as isize;
+            parallel_for_ctx(ctx, numel, 256, move |start, end| {
+                for idx in start..end {
+                    let mut rem = idx;
+                    let mut ia = oa;
+                    let mut ib = ob;
+                    for i in (0..rank).rev() {
+                        let c = rem % d_arr[i];
+                        rem /= d_arr[i];
+                        ia += (c as isize) * sa[i];
+                        ib += (c as isize) * sb[i];
+                    }
+                    unsafe {
+                        let va = *(a_ptr as *const f32).add(ia as usize);
+                        let vb = *(b_ptr as *const f32).add(ib as usize);
+                        let res = match op_code {
+                            0 => va + vb,
+                            1 => va - vb,
+                            2 => va * vb,
+                            _ => va / vb,
+                        };
+                        *(o_ptr as *mut f32).add(idx) = res;
+                    }
+                }
+            });
+            return Ok(out);
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let ah = a.to_device(ctx, &cpu)?;
+            let bh = b.to_device(ctx, &cpu)?;
+            return strided_binary_op(&cpu, &ah, &bh, op_code)?.to_device(&cpu, ctx);
+        }
+        _ => {}
     }
 
     let ac = a.contiguous(ctx)?;

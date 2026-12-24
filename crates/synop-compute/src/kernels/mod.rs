@@ -3,6 +3,7 @@
 #[forbid(unsafe_code)]
 pub mod cpu;
 pub mod cuda;
+pub mod cuda_common;
 pub mod dtype_cuda;
 #[forbid(unsafe_code)]
 pub mod optim_cpu;
