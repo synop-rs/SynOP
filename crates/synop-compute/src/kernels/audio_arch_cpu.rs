@@ -158,7 +158,13 @@ pub fn cpu_ctc_loss(
     blank: usize,
 ) -> ComputeResult<DenseTensor> {
     let (_, b, v, l_max) = (log_probs.dims()[0], log_probs.dims()[1], log_probs.dims()[2], targets.dims()[1]);
-    let lp = log_probs.to_f32_vec(ctx)?;
+    let lp_own: Vec<f32>;
+    let lp: &[f32] = if let Ok(s) = log_probs.as_host_f32() {
+        s
+    } else {
+        lp_own = log_probs.to_f32_vec(ctx)?;
+        &lp_own
+    };
     let tgt = targets.to_vec::<i32>(ctx)?;
     let in_l = input_lengths.to_vec::<i32>(ctx)?;
     let tg_l = target_lengths.to_vec::<i32>(ctx)?;
@@ -168,27 +174,33 @@ pub fn cpu_ctc_loss(
         let m = x.max(y);
         m + ((x - m).exp() + (y - m).exp()).ln()
     };
-    let mut losses = vec![0.0f32; b];
+    let mut losses = DenseTensor::allocate(ctx, &[b as i64], synop_dtype::ScalarDType::F32)?;
+    let losses_s = losses.as_host_f32_mut()?;
+    let mut prev = Vec::new();
+    let mut curr = Vec::new();
+    let mut ext = Vec::new();
     for bi in 0..b {
         let (t_len, l_len) = (in_l[bi] as usize, tg_l[bi] as usize);
         let s_len = 2 * l_len + 1;
-        let ext: Vec<usize> = (0..s_len).map(|i| if i % 2 == 0 { blank } else { tgt[bi * l_max + i / 2] as usize }).collect();
-        let mut prev = vec![-1e30f32; s_len];
+        ext.clear();
+        ext.extend((0..s_len).map(|i| if i % 2 == 0 { blank } else { tgt[bi * l_max + i / 2] as usize }));
+        prev.clear();
+        prev.resize(s_len, -1e30f32);
+        curr.resize(s_len, -1e30f32);
         prev[0] = lp[bi * v + ext[0]];
         if s_len > 1 { prev[1] = lp[bi * v + ext[1]]; }
         for t in 1..t_len {
-            let mut curr = vec![-1e30f32; s_len];
             for s in 0..s_len {
                 let mut val = prev[s];
                 if s >= 1 { val = log_add(val, prev[s - 1]); }
                 if s >= 2 && ext[s] != blank && ext[s] != ext[s - 2] { val = log_add(val, prev[s - 2]); }
                 curr[s] = val + lp[(t * b + bi) * v + ext[s]];
             }
-            prev = curr;
+            core::mem::swap(&mut prev, &mut curr);
         }
-        losses[bi] = -(if s_len > 1 { log_add(prev[s_len - 1], prev[s_len - 2]) } else { prev[0] });
+        losses_s[bi] = -(if s_len > 1 { log_add(prev[s_len - 1], prev[s_len - 2]) } else { prev[0] });
     }
-    DenseTensor::from_f32_slice(ctx, &[b as i64], &losses)
+    Ok(losses)
 }
 
 pub fn cpu_conformer_conv_module_bwd(
@@ -203,82 +215,95 @@ pub fn cpu_conformer_conv_module_bwd(
     let k = dw_w.dims()[1];
     let bt = b * t;
     let dt = x.dtype();
-    let xf = x.to_f32_vec(ctx)?;
-    let p1f = pw1_w.to_f32_vec(ctx)?;
-    let dwf = dw_w.to_f32_vec(ctx)?;
-    let p2f = pw2_w.to_f32_vec(ctx)?;
-    let gof = grad_out.to_f32_vec(ctx)?;
+    let to_dt = |tens: DenseTensor| if dt == synop_dtype::ScalarDType::F32 { Ok(tens) } else { tens.cast(ctx, dt) };
 
-    let x_t = DenseTensor::from_f32_slice(ctx, &[bt as i64, d as i64], &xf)?;
-    let p1_t = DenseTensor::from_f32_slice(ctx, &[(2 * d) as i64, d as i64], &p1f)?;
-    let p2_t = DenseTensor::from_f32_slice(ctx, &[d as i64, d as i64], &p2f)?;
-    let go_t = DenseTensor::from_f32_slice(ctx, &[bt as i64, d as i64], &gof)?;
+    let x_t = x.cast(ctx, synop_dtype::ScalarDType::F32)?.reshape(&[bt as i64, d as i64])?;
+    let p1_t = pw1_w.cast(ctx, synop_dtype::ScalarDType::F32)?;
+    let dwf = dw_w.to_f32_vec(ctx)?;
+    let p2_t = pw2_w.cast(ctx, synop_dtype::ScalarDType::F32)?;
+    let go_t = grad_out.cast(ctx, synop_dtype::ScalarDType::F32)?.reshape(&[bt as i64, d as i64])?;
 
     let h1 = crate::ops::matmul_ex(ctx, &x_t, &p1_t, false, true)?;
-    let h1f = h1.to_f32_vec(ctx)?;
     let hk = (k / 2) as isize;
     let mut conv_out = vec![0.0f32; bt * d];
-    let mut h_dw = vec![0.0f32; bt * d];
-    for bi in 0..b {
-        for ti in 0..t {
-            for di in 0..d {
-                let mut acc = 0.0f32;
-                for ki in 0..k {
-                    let ts = ti as isize + ki as isize - hk;
-                    if ts >= 0 && ts < t as isize {
-                        let base = (bi * t + ts as usize) * (2 * d);
-                        let (a, g) = (h1f[base + di], h1f[base + d + di]);
-                        acc += (a / (1.0 + (-g).exp())) * dwf[di * k + ki];
+    let mut h_dw_t = DenseTensor::allocate(ctx, &[bt as i64, d as i64], synop_dtype::ScalarDType::F32)?;
+    {
+        let h1f = h1.as_host_f32()?;
+        let h_dw = h_dw_t.as_host_f32_mut()?;
+        for bi in 0..b {
+            for ti in 0..t {
+                for di in 0..d {
+                    let mut acc = 0.0f32;
+                    for ki in 0..k {
+                        let ts = ti as isize + ki as isize - hk;
+                        if ts >= 0 && ts < t as isize {
+                            let base = (bi * t + ts as usize) * (2 * d);
+                            let (a, g) = (h1f[base + di], h1f[base + d + di]);
+                            acc += (a / (1.0 + (-g).exp())) * dwf[di * k + ki];
+                        }
                     }
+                    let idx = (bi * t + ti) * d + di;
+                    conv_out[idx] = acc;
+                    h_dw[idx] = acc / (1.0 + (-acc).exp());
                 }
-                let idx = (bi * t + ti) * d + di;
-                conv_out[idx] = acc;
-                h_dw[idx] = acc / (1.0 + (-acc).exp());
             }
         }
     }
-    let h_dw_t = DenseTensor::from_f32_slice(ctx, &[bt as i64, d as i64], &h_dw)?;
-    let d_pw2 = crate::ops::matmul_ex(ctx, &go_t, &h_dw_t, true, false)?;
-    let d_hdw = crate::ops::matmul_ex(ctx, &go_t, &p2_t, false, false)?.to_f32_vec(ctx)?;
-
-    let mut d_conv = vec![0.0f32; bt * d];
-    for i in 0..(bt * d) {
-        let sig = 1.0 / (1.0 + (-conv_out[i]).exp());
-        d_conv[i] = d_hdw[i] * sig * (1.0 + conv_out[i] * (1.0 - sig));
+    let d_pw2 = to_dt(crate::ops::matmul_ex(ctx, &go_t, &h_dw_t, true, false)?)?;
+    drop(h_dw_t);
+    let mut d_conv_t = crate::ops::matmul_ex(ctx, &go_t, &p2_t, false, false)?;
+    drop(go_t);
+    drop(p2_t);
+    {
+        let d_conv = d_conv_t.as_host_f32_mut()?;
+        for i in 0..(bt * d) {
+            let sig = 1.0 / (1.0 + (-conv_out[i]).exp());
+            d_conv[i] *= sig * (1.0 + conv_out[i] * (1.0 - sig));
+        }
     }
+    drop(conv_out);
 
-    let mut d_h1 = vec![0.0f32; bt * 2 * d];
-    let mut d_dw = vec![0.0f32; d * k];
-    for bi in 0..b {
-        for ti in 0..t {
-            for di in 0..d {
-                let mut d_glu = 0.0f32;
-                for ki in 0..k {
-                    let to = ti as isize - ki as isize + hk;
-                    if to >= 0 && to < t as isize {
-                        d_glu += d_conv[(bi * t + to as usize) * d + di] * dwf[di * k + ki];
+    let mut dh1_t = DenseTensor::allocate(ctx, &[bt as i64, (2 * d) as i64], synop_dtype::ScalarDType::F32)?;
+    let mut ddw_t = DenseTensor::allocate(ctx, &[d as i64, k as i64], synop_dtype::ScalarDType::F32)?;
+    {
+        let h1f = h1.as_host_f32()?;
+        let d_conv = d_conv_t.as_host_f32()?;
+        let d_h1 = dh1_t.as_host_f32_mut()?;
+        let d_dw = ddw_t.as_host_f32_mut()?;
+        d_dw.fill(0.0);
+        for bi in 0..b {
+            for ti in 0..t {
+                for di in 0..d {
+                    let mut d_glu = 0.0f32;
+                    for ki in 0..k {
+                        let to = ti as isize - ki as isize + hk;
+                        if to >= 0 && to < t as isize {
+                            d_glu += d_conv[(bi * t + to as usize) * d + di] * dwf[di * k + ki];
+                        }
+                        let ts = ti as isize + ki as isize - hk;
+                        if ts >= 0 && ts < t as isize {
+                            let base = (bi * t + ts as usize) * (2 * d);
+                            let (a, g) = (h1f[base + di], h1f[base + d + di]);
+                            d_dw[di * k + ki] += d_conv[(bi * t + ti) * d + di] * (a / (1.0 + (-g).exp()));
+                        }
                     }
-                    let ts = ti as isize + ki as isize - hk;
-                    if ts >= 0 && ts < t as isize {
-                        let base = (bi * t + ts as usize) * (2 * d);
-                        let (a, g) = (h1f[base + di], h1f[base + d + di]);
-                        d_dw[di * k + ki] += d_conv[(bi * t + ti) * d + di] * (a / (1.0 + (-g).exp()));
-                    }
+                    let base = (bi * t + ti) * (2 * d);
+                    let (a, g) = (h1f[base + di], h1f[base + d + di]);
+                    let sig = 1.0 / (1.0 + (-g).exp());
+                    d_h1[base + di] = d_glu * sig;
+                    d_h1[base + d + di] = d_glu * a * sig * (1.0 - sig);
                 }
-                let base = (bi * t + ti) * (2 * d);
-                let (a, g) = (h1f[base + di], h1f[base + d + di]);
-                let sig = 1.0 / (1.0 + (-g).exp());
-                d_h1[base + di] = d_glu * sig;
-                d_h1[base + d + di] = d_glu * a * sig * (1.0 - sig);
             }
         }
     }
-    let dh1_t = DenseTensor::from_f32_slice(ctx, &[bt as i64, (2 * d) as i64], &d_h1)?;
-    let d_pw1 = crate::ops::matmul_ex(ctx, &dh1_t, &x_t, true, false)?;
-    let dx = crate::ops::matmul_ex(ctx, &dh1_t, &p1_t, false, false)?.reshape(&[b as i64, t as i64, d as i64])?;
-    let ddw_t = DenseTensor::from_f32_slice(ctx, &[d as i64, k as i64], &d_dw)?;
-    let to_dt = |tens: DenseTensor| if dt == synop_dtype::ScalarDType::F32 { Ok(tens) } else { tens.cast(ctx, dt) };
-    Ok((to_dt(dx)?, to_dt(d_pw1)?, to_dt(ddw_t)?, to_dt(d_pw2)?))
+    drop(h1);
+    drop(d_conv_t);
+    drop(dwf);
+    let d_dw_out = to_dt(ddw_t)?;
+    let d_pw1 = to_dt(crate::ops::matmul_ex(ctx, &dh1_t, &x_t, true, false)?)?;
+    drop(x_t);
+    let dx = to_dt(crate::ops::matmul_ex(ctx, &dh1_t, &p1_t, false, false)?.reshape(&[b as i64, t as i64, d as i64])?)?;
+    Ok((dx, d_pw1, d_dw_out, d_pw2))
 }
 
 pub fn cpu_ctc_loss_bwd(
@@ -290,7 +315,13 @@ pub fn cpu_ctc_loss_bwd(
     blank: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
     let (t_max, b, v, l_max) = (log_probs.dims()[0], log_probs.dims()[1], log_probs.dims()[2], targets.dims()[1]);
-    let lp = log_probs.to_f32_vec(ctx)?;
+    let lp_own: Vec<f32>;
+    let lp: &[f32] = if let Ok(s) = log_probs.as_host_f32() {
+        s
+    } else {
+        lp_own = log_probs.to_f32_vec(ctx)?;
+        &lp_own
+    };
     let tgt = targets.to_vec::<i32>(ctx)?;
     let in_l = input_lengths.to_vec::<i32>(ctx)?;
     let tg_l = target_lengths.to_vec::<i32>(ctx)?;
@@ -300,55 +331,64 @@ pub fn cpu_ctc_loss_bwd(
         let m = x.max(y);
         m + ((x - m).exp() + (y - m).exp()).ln()
     };
-    let mut losses = vec![0.0f32; b];
-    let mut dlp = vec![0.0f32; t_max * b * v];
-    for bi in 0..b {
-        let (t_len, l_len) = (in_l[bi] as usize, tg_l[bi] as usize);
-        let s_len = 2 * l_len + 1;
-        let ext: Vec<usize> = (0..s_len).map(|i| if i % 2 == 0 { blank } else { tgt[bi * l_max + i / 2] as usize }).collect();
-        let mut alpha = vec![vec![-1e30f32; s_len]; t_len];
-        alpha[0][0] = lp[bi * v + ext[0]];
-        if s_len > 1 { alpha[0][1] = lp[bi * v + ext[1]]; }
-        for t in 1..t_len {
-            for s in 0..s_len {
-                let mut val = alpha[t - 1][s];
-                if s >= 1 { val = log_add(val, alpha[t - 1][s - 1]); }
-                if s >= 2 && ext[s] != blank && ext[s] != ext[s - 2] { val = log_add(val, alpha[t - 1][s - 2]); }
-                alpha[t][s] = val + lp[(t * b + bi) * v + ext[s]];
-            }
-        }
-        let total_lp = if s_len > 1 { log_add(alpha[t_len - 1][s_len - 1], alpha[t_len - 1][s_len - 2]) } else { alpha[t_len - 1][0] };
-        losses[bi] = -total_lp;
-
-        let mut beta = vec![-1e30f32; s_len];
-        beta[s_len - 1] = 0.0;
-        if s_len > 1 { beta[s_len - 2] = 0.0; }
-        for t in (0..t_len).rev() {
-            for vi in 0..v {
-                let off = (t * b + bi) * v + vi;
-                dlp[off] = lp[off].exp();
-            }
-            for s in 0..s_len {
-                let ab = alpha[t][s] + beta[s];
-                if ab > -1e25 {
-                    dlp[(t * b + bi) * v + ext[s]] -= (ab - total_lp).exp();
-                }
-            }
-            if t > 0 {
-                let b_emit: Vec<f32> = (0..s_len).map(|s| beta[s] + lp[(t * b + bi) * v + ext[s]]).collect();
-                let mut b_prev = vec![-1e30f32; s_len];
+    let mut losses_t = DenseTensor::allocate(ctx, &[b as i64], synop_dtype::ScalarDType::F32)?;
+    let mut dlp_t = DenseTensor::allocate(ctx, &[t_max as i64, b as i64, v as i64], synop_dtype::ScalarDType::F32)?;
+    {
+        let losses = losses_t.as_host_f32_mut()?;
+        let dlp = dlp_t.as_host_f32_mut()?;
+        dlp.fill(0.0);
+        for bi in 0..b {
+            let (t_len, l_len) = (in_l[bi] as usize, tg_l[bi] as usize);
+            let s_len = 2 * l_len + 1;
+            let ext: Vec<usize> = (0..s_len).map(|i| if i % 2 == 0 { blank } else { tgt[bi * l_max + i / 2] as usize }).collect();
+            let mut alpha = vec![-1e30f32; t_len * s_len];
+            alpha[0] = lp[bi * v + ext[0]];
+            if s_len > 1 { alpha[1] = lp[bi * v + ext[1]]; }
+            for t in 1..t_len {
                 for s in 0..s_len {
-                    let mut val = b_emit[s];
-                    if s + 1 < s_len { val = log_add(val, b_emit[s + 1]); }
-                    if s + 2 < s_len && ext[s] != ext[s + 2] { val = log_add(val, b_emit[s + 2]); }
-                    b_prev[s] = val;
+                    let mut val = alpha[(t - 1) * s_len + s];
+                    if s >= 1 { val = log_add(val, alpha[(t - 1) * s_len + s - 1]); }
+                    if s >= 2 && ext[s] != blank && ext[s] != ext[s - 2] { val = log_add(val, alpha[(t - 1) * s_len + s - 2]); }
+                    alpha[t * s_len + s] = val + lp[(t * b + bi) * v + ext[s]];
                 }
-                beta = b_prev;
+            }
+            let total_lp = if s_len > 1 {
+                log_add(alpha[(t_len - 1) * s_len + s_len - 1], alpha[(t_len - 1) * s_len + s_len - 2])
+            } else {
+                alpha[(t_len - 1) * s_len]
+            };
+            losses[bi] = -total_lp;
+
+            let mut beta = vec![-1e30f32; s_len];
+            let mut b_emit = vec![0.0f32; s_len];
+            let mut b_prev = vec![-1e30f32; s_len];
+            beta[s_len - 1] = 0.0;
+            if s_len > 1 { beta[s_len - 2] = 0.0; }
+            for t in (0..t_len).rev() {
+                for vi in 0..v {
+                    let off = (t * b + bi) * v + vi;
+                    dlp[off] = lp[off].exp();
+                }
+                for s in 0..s_len {
+                    let ab = alpha[t * s_len + s] + beta[s];
+                    if ab > -1e25 {
+                        dlp[(t * b + bi) * v + ext[s]] -= (ab - total_lp).exp();
+                    }
+                }
+                if t > 0 {
+                    for s in 0..s_len {
+                        b_emit[s] = beta[s] + lp[(t * b + bi) * v + ext[s]];
+                    }
+                    for s in 0..s_len {
+                        let mut val = b_emit[s];
+                        if s + 1 < s_len { val = log_add(val, b_emit[s + 1]); }
+                        if s + 2 < s_len && ext[s] != ext[s + 2] { val = log_add(val, b_emit[s + 2]); }
+                        b_prev[s] = val;
+                    }
+                    core::mem::swap(&mut beta, &mut b_prev);
+                }
             }
         }
     }
-    Ok((
-        DenseTensor::from_f32_slice(ctx, &[b as i64], &losses)?,
-        DenseTensor::from_f32_slice(ctx, &[t_max as i64, b as i64, v as i64], &dlp)?,
-    ))
+    Ok((losses_t, dlp_t))
 }

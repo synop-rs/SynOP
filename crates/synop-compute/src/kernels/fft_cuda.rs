@@ -51,6 +51,17 @@ __global__ void synop_fft_hermitian_expand(
     }
 }
 
+__global__ void synop_fft_scale_inplace_f32(
+    float* __restrict__ data,
+    unsigned long long total,
+    unsigned long long scale_bits
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    if (i < total) {
+        data[i] *= __uint_as_float((unsigned int)scale_bits);
+    }
+}
+
 __global__ void synop_fft_unpack_c2r_scale(
     const float2* __restrict__ src,
     float* __restrict__ dst,
@@ -201,6 +212,22 @@ pub fn cuda_irfft_1d(
     let fft = require_cufft(ctx)?;
     let freq_n = full_n / 2 + 1;
     let total = batch * full_n;
+    // Fast zero-scratch native C2R cuFFT path (eliminates 4x C2C scratch buffers!)
+    if fft.exec_c2r_1d(ctx.stream().as_ref(), full_n, batch, src.buffer(), dst.buffer()).is_ok() {
+        let k_sc = compile_fft_helper(ctx, "synop_fft_scale_inplace_f32")?;
+        let inv_n = 1.0f32 / (full_n as f32);
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_sc.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(total.div_ceil(256) as u32, 256),
+                &[dst.buffer()],
+                &[total as u64, inv_n.to_bits() as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
+    }
     let c_in = DenseTensor::allocate(ctx, &[(total * 2) as i64], ScalarDType::F32)?;
     let c_out = DenseTensor::allocate(ctx, &[(total * 2) as i64], ScalarDType::F32)?;
 

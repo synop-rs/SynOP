@@ -396,31 +396,115 @@ pub fn cpu_flash_sdpa_f32_strided(
                     SDPA_SCRATCH.with(|cell| {
                         let mut guard = cell.borrow_mut();
                         let (ref mut k_t_vec, ref mut scores_vec) = *guard;
-                        let sc_len = block_q * k_end;
-                        if scores_vec.len() < sc_len {
-                            scores_vec.resize(sc_len, 0.0);
-                        }
-                        let scores = &mut scores_vec[..sc_len];
 
                         if pretranspose_k {
+                            let sc_len = block_q * k_end;
+                            if scores_vec.len() < sc_len {
+                                scores_vec.resize(sc_len, 0.0);
+                            }
+                            let scores = &mut scores_vec[..sc_len];
                             let k_t_head = &k_t_ref[bhkv * kt_head_len..(bhkv + 1) * kt_head_len];
                             cpu.gemm_f32_strided(
                                 block_q, k_end, d, scale, q_blk, d, k_t_head, s_kv, 0.0, scores, k_end,
                             );
+                            apply_causal_softmax_block(
+                                cpu, scores, &mut lse_blk, block_q, k_end, q_start, causal_offset, is_causal,
+                            );
+                            cpu.gemm_f32(block_q, d, k_end, 1.0, scores, v_head, 0.0, o_blk);
                         } else {
-                            let kt_len = d * k_end;
+                            // L1-tiled FlashAttention-2 online softmax: keeps per-thread scratch <= 40 KB
+                            // instead of allocating full d*k_end + block_q*k_end buffers per worker.
+                            const BLOCK_K: usize = 128;
+                            let bk_cap = k_end.min(BLOCK_K);
+                            let kt_len = d * bk_cap;
+                            let sc_len = block_q * bk_cap;
                             if k_t_vec.len() < kt_len {
                                 k_t_vec.resize(kt_len, 0.0);
                             }
-                            let k_t = &mut k_t_vec[..kt_len];
-                            transpose_k_rows(&ks[kv_off..kv_off + k_end * d], k_t, k_end, d, 0, d);
-                            cpu.gemm_f32(block_q, k_end, d, scale, q_blk, k_t, 0.0, scores);
+                            if scores_vec.len() < sc_len {
+                                scores_vec.resize(sc_len, 0.0);
+                            }
+                            o_blk.fill(0.0);
+                            let mut row_m = [f32::NEG_INFINITY; 64];
+                            let mut row_l = [0.0f32; 64];
+                            let mut k0 = 0usize;
+                            while k0 < k_end {
+                                let bk = (k_end - k0).min(BLOCK_K);
+                                let k_t = &mut k_t_vec[..d * bk];
+                                let scores = &mut scores_vec[..block_q * bk];
+                                transpose_k_rows(
+                                    &ks[kv_off + k0 * d..kv_off + (k0 + bk) * d],
+                                    k_t,
+                                    bk,
+                                    d,
+                                    0,
+                                    d,
+                                );
+                                cpu.gemm_f32(block_q, bk, d, scale, q_blk, k_t, 0.0, scores);
+                                for r in 0..block_q {
+                                    let row_s = &mut scores[r * bk..(r + 1) * bk];
+                                    let mut tile_max = f32::NEG_INFINITY;
+                                    if is_causal {
+                                        let q_pos = q_start + r + causal_offset;
+                                        for c in 0..bk {
+                                            if k0 + c > q_pos {
+                                                row_s[c] = f32::NEG_INFINITY;
+                                            } else if row_s[c] > tile_max {
+                                                tile_max = row_s[c];
+                                            }
+                                        }
+                                    } else {
+                                        for &v in row_s.iter() {
+                                            if v > tile_max {
+                                                tile_max = v;
+                                            }
+                                        }
+                                    }
+                                    let m_old = row_m[r];
+                                    let m_new = m_old.max(tile_max);
+                                    let alpha = if m_old.is_finite() { (m_old - m_new).exp() } else { 0.0 };
+                                    if alpha != 1.0 {
+                                        let o_row = &mut o_blk[r * d..(r + 1) * d];
+                                        for ov in o_row.iter_mut() {
+                                            *ov *= alpha;
+                                        }
+                                    }
+                                    let mut p_sum = 0.0f32;
+                                    for v in row_s.iter_mut() {
+                                        let p = if v.is_finite() { (*v - m_new).exp() } else { 0.0 };
+                                        *v = p;
+                                        p_sum += p;
+                                    }
+                                    row_l[r] = row_l[r] * alpha + p_sum;
+                                    row_m[r] = m_new;
+                                }
+                                cpu.gemm_f32(
+                                    block_q,
+                                    d,
+                                    bk,
+                                    1.0,
+                                    scores,
+                                    &v_head[k0 * d..(k0 + bk) * d],
+                                    1.0,
+                                    o_blk,
+                                );
+                                k0 += bk;
+                            }
+                            for r in 0..block_q {
+                                let inv_l = if row_l[r] > 0.0 { 1.0 / row_l[r] } else { 0.0 };
+                                let o_row = &mut o_blk[r * d..(r + 1) * d];
+                                for ov in o_row.iter_mut() {
+                                    *ov *= inv_l;
+                                }
+                                if let Some(ref mut lb) = lse_blk {
+                                    lb[r] = if row_l[r] > 0.0 {
+                                        row_m[r] + row_l[r].ln()
+                                    } else {
+                                        f32::NEG_INFINITY
+                                    };
+                                }
+                            }
                         }
-
-                        apply_causal_softmax_block(
-                            cpu, scores, &mut lse_blk, block_q, k_end, q_start, causal_offset, is_causal,
-                        );
-                        cpu.gemm_f32(block_q, d, k_end, 1.0, scores, v_head, 0.0, o_blk);
                     });
                 },
             );
