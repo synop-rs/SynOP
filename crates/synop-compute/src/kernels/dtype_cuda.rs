@@ -786,10 +786,35 @@ pub fn cuda_fp8_tensorcore_gemm_raw(
     }
     let (m, k) = (x_fp8.dims()[0], x_fp8.dims()[1]);
     let (n, kw) = (w_fp8_t.dims()[0], w_fp8_t.dims()[1]);
-    if k != kw || (m % 16 != 0) || (n % 16 != 0) || (k % 16 != 0) {
+    if m == 0 || n == 0 || k == 0 || k != kw || (m % 16 != 0) || (n % 16 != 0) || (k % 16 != 0) {
         return Err(ComputeError::InvalidArgument(
-            "cuda_fp8_tensorcore_gemm_raw requires matching K and M,N,K multiples of 16",
+            "cuda_fp8_tensorcore_gemm_raw requires non-empty matching K and M,N,K multiples of 16",
         ));
+    }
+    let dev = ctx.device_handle();
+    if x_fp8.buffer().device() != dev || w_fp8_t.buffer().device() != dev {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_fp8_tensorcore_gemm_raw requires X and W on the same device",
+        ));
+    }
+    if x_fp8.buffer().byte_len() < m * k || w_fp8_t.buffer().byte_len() < n * k {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_fp8_tensorcore_gemm_raw buffer byte length smaller than M*K or N*K",
+        ));
+    }
+    if let Some(xs) = x_scale_dev {
+        if xs.buffer().device() != dev || xs.buffer().byte_len() < 4 {
+            return Err(ComputeError::InvalidArgument(
+                "cuda_fp8_tensorcore_gemm_raw x_scale must be an f32 tensor on the same device",
+            ));
+        }
+    }
+    if let Some(ws) = w_scale_dev {
+        if ws.buffer().device() != dev || ws.buffer().byte_len() < 4 {
+            return Err(ComputeError::InvalidArgument(
+                "cuda_fp8_tensorcore_gemm_raw w_scale must be an f32 tensor on the same device",
+            ));
+        }
     }
     let blas = ctx
         .cuda_blas()
@@ -908,6 +933,39 @@ pub fn cuda_nvfp4_tensorcore_gemm_raw(
     out_dtype: ScalarDType,
     scale_mode: synop_hal::CublasLtScaleMode,
 ) -> ComputeResult<DenseTensor> {
+    let block = match scale_mode {
+        synop_hal::CublasLtScaleMode::Vec16Ue4m3 => 16usize,
+        synop_hal::CublasLtScaleMode::Vec32Ue8m0 => 32usize,
+        _ => {
+            return Err(ComputeError::InvalidArgument(
+                "cuda_nvfp4_tensorcore_gemm_raw requires Vec16Ue4m3 or Vec32Ue8m0 scale mode",
+            ));
+        }
+    };
+    if m == 0 || n == 0 || k == 0 || (m % 16 != 0) || (n % 16 != 0) || (k % block != 0) {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_nvfp4_tensorcore_gemm_raw requires non-empty M,N multiples of 16 and K multiple of scale block",
+        ));
+    }
+    let dev = ctx.device_handle();
+    if a_fp4_packed.buffer().device() != dev
+        || b_fp4_packed_t.buffer().device() != dev
+        || a_scales_block.buffer().device() != dev
+        || b_scales_block.buffer().device() != dev
+    {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_nvfp4_tensorcore_gemm_raw requires all tensors on the same device",
+        ));
+    }
+    if a_fp4_packed.buffer().byte_len() < m * (k / 2)
+        || b_fp4_packed_t.buffer().byte_len() < n * (k / 2)
+        || a_scales_block.buffer().byte_len() < m * (k / block)
+        || b_scales_block.buffer().byte_len() < n * (k / block)
+    {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_nvfp4_tensorcore_gemm_raw packed data or scale buffer too small for M,N,K",
+        ));
+    }
     let blas = ctx
         .cuda_blas()
         .ok_or(ComputeError::InvalidArgument("cuBLASLt unavailable on CUDA context"))?;

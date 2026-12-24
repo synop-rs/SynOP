@@ -441,6 +441,9 @@ pub fn cuda_conv2d_fwd_f32(
     let (c_out, kh, kw) = (wd[0], wd[2], wd[3]);
     let (h_out, w_out) = (od[2], od[3]);
     let hw_out = h_out * w_out;
+    if n_batch == 0 || c_out == 0 || hw_out == 0 {
+        return Ok(());
+    }
 
     let algo = select_conv2d_algorithm(
         ctx, groups, kh, kw, stride, dilation, c_in, c_out, h_out, w_out,

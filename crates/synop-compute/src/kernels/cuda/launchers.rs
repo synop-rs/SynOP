@@ -237,6 +237,9 @@ pub fn cuda_flash_sdpa_f32_strided(
     let kd = k.dims();
     let (b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
     let (h_kv, kv_stride) = (kd[1], kd[2]);
+    if b == 0 || h_q == 0 || s_q == 0 || valid_kv_len == 0 || d == 0 {
+        return Ok(());
+    }
     if valid_kv_len > kv_stride {
         return Err(ComputeError::InvalidArgument("valid_kv_len exceeds KV cache stride"));
     }
@@ -606,6 +609,29 @@ pub fn cuda_flash_sdpa_f32_strided(
 
             bh += chunk;
         }
+        return Ok(());
+    }
+
+    // Safe dtype fallback: if a non-F32 tensor (e.g. BF16 with d != 64/128 or F16) reaches
+    // the F32-only WarpFlash / BlasChunked path, cast to F32, execute safely, and cast back.
+    if io_dtype != ScalarDType::F32 {
+        let q32 = q.cast(ctx, ScalarDType::F32)?;
+        let k32 = k.cast(ctx, ScalarDType::F32)?;
+        let v32 = v.cast(ctx, ScalarDType::F32)?;
+        let out_shape: Vec<i64> = out.dims()[..out.rank()].iter().map(|&x| x as i64).collect();
+        let mut o32 = DenseTensor::allocate(ctx, &out_shape, ScalarDType::F32)?;
+        cuda_flash_sdpa_f32_strided(
+            ctx,
+            &q32,
+            &k32,
+            &v32,
+            valid_kv_len,
+            is_causal,
+            scale,
+            &mut o32,
+            lse_out,
+        )?;
+        *out = o32.cast(ctx, io_dtype)?;
         return Ok(());
     }
 

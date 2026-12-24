@@ -182,11 +182,25 @@ pub(super) fn py_matmul_fp8(
     };
     let a_dt = match a_fp8.inner.dtype() {
         synop_dtype::ScalarDType::F8E5M2 => synop_dtype::ScalarDType::F8E5M2,
-        _ => synop_dtype::ScalarDType::F8E4M3FN,
+        synop_dtype::ScalarDType::F8E4M3FN | synop_dtype::ScalarDType::U8 => {
+            synop_dtype::ScalarDType::F8E4M3FN
+        }
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "matmul_fp8 expects 1-byte FP8/U8 input for a_fp8, got {other:?}"
+            )));
+        }
     };
     let b_dt = match b_fp8_t.inner.dtype() {
         synop_dtype::ScalarDType::F8E5M2 => synop_dtype::ScalarDType::F8E5M2,
-        _ => synop_dtype::ScalarDType::F8E4M3FN,
+        synop_dtype::ScalarDType::F8E4M3FN | synop_dtype::ScalarDType::U8 => {
+            synop_dtype::ScalarDType::F8E4M3FN
+        }
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "matmul_fp8 expects 1-byte FP8/U8 input for b_fp8_t, got {other:?}"
+            )));
+        }
     };
     let out_dev = synop_compute::cuda_fp8_tensorcore_gemm_raw(
         &ctx,
