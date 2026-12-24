@@ -32,55 +32,7 @@ __device__ __forceinline__ float block_sum_s(float v) {
     return smem[0];
 }
 
-// 1. Conv3d Forward & Backward (dX, dW)
-__global__ void synop_s_conv3d_fwd(
-    const float* __restrict__ x,
-    const float* __restrict__ w,
-    const float* __restrict__ bias,
-    float* __restrict__ out,
-    unsigned long long n, unsigned long long c_in,
-    unsigned long long d_in, unsigned long long h_in, unsigned long long w_in,
-    unsigned long long c_out,
-    unsigned long long kd, unsigned long long kh, unsigned long long kw,
-    unsigned long long d_out, unsigned long long h_out, unsigned long long w_out,
-    unsigned long long sd, unsigned long long sh, unsigned long long sw,
-    unsigned long long pd, unsigned long long ph, unsigned long long pw,
-    unsigned long long has_bias
-) {
-    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
-    unsigned long long total = n * c_out * d_out * h_out * w_out;
-    if (idx >= total) return;
-    unsigned long long owi = idx % w_out; unsigned long long t = idx / w_out;
-    unsigned long long ohi = t % h_out;   t /= h_out;
-    unsigned long long odi = t % d_out;   t /= d_out;
-    unsigned long long oc  = t % c_out;
-    unsigned long long ni  = t / c_out;
-
-    float acc = has_bias ? bias[oc] : 0.0f;
-    for (unsigned long long ic = 0; ic < c_in; ++ic) {
-        unsigned long long x_ic = (ni * c_in + ic) * d_in * h_in * w_in;
-        unsigned long long w_ic = (oc * c_in + ic) * kd * kh * kw;
-        for (unsigned long long r0 = 0; r0 < kd; ++r0) {
-            long long id = (long long)(odi * sd + r0) - (long long)pd;
-            if (id < 0 || id >= (long long)d_in) continue;
-            for (unsigned long long r1 = 0; r1 < kh; ++r1) {
-                long long ih = (long long)(ohi * sh + r1) - (long long)ph;
-                if (ih < 0 || ih >= (long long)h_in) continue;
-                for (unsigned long long r2 = 0; r2 < kw; ++r2) {
-                    long long iw = (long long)(owi * sw + r2) - (long long)pw;
-                    if (iw < 0 || iw >= (long long)w_in) continue;
-                    acc = fmaf(
-                        x[x_ic + ((unsigned long long)id * h_in + (unsigned long long)ih) * w_in + (unsigned long long)iw],
-                        w[w_ic + (r0 * kh + r1) * kw + r2],
-                        acc
-                    );
-                }
-            }
-        }
-    }
-    out[idx] = acc;
-}
-
+// 1. Conv3d Backward (dX, dW) — Forward is in conv_implicit_gemm.rs
 __global__ void synop_s_conv3d_bwd_dx(
     const float* __restrict__ dy,
     const float* __restrict__ w,
@@ -169,45 +121,7 @@ __global__ void synop_s_conv3d_bwd_dw(
     if (threadIdx.x == 0) dw[w_idx] = tot;
 }
 
-// 2. ConvTranspose2d Forward & Backward
-__global__ void synop_s_convt2d_fwd(
-    const float* __restrict__ x,
-    const float* __restrict__ w,
-    const float* __restrict__ bias,
-    float* __restrict__ out,
-    unsigned long long n, unsigned long long c_in, unsigned long long h_in, unsigned long long w_in,
-    unsigned long long c_out, unsigned long long kh, unsigned long long kw,
-    unsigned long long h_out, unsigned long long w_out,
-    unsigned long long sh, unsigned long long sw, unsigned long long ph, unsigned long long pw,
-    unsigned long long has_bias
-) {
-    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= n * c_out * h_out * w_out) return;
-    unsigned long long ow = idx % w_out; unsigned long long t = idx / w_out;
-    unsigned long long oh = t % h_out;   t /= h_out;
-    unsigned long long oc = t % c_out;
-    unsigned long long ni = t / c_out;
-    float acc = has_bias ? bias[oc] : 0.0f;
-    for (unsigned long long ic = 0; ic < c_in; ++ic) {
-        unsigned long long x_b = (ni * c_in + ic) * h_in * w_in;
-        unsigned long long w_b = (ic * c_out + oc) * kh * kw;
-        for (unsigned long long r = 0; r < kh; ++r) {
-            long long nh = (long long)oh + (long long)ph - (long long)r;
-            if (nh < 0 || (nh % (long long)sh) != 0) continue;
-            unsigned long long ih = (unsigned long long)(nh / (long long)sh);
-            if (ih >= h_in) continue;
-            for (unsigned long long s = 0; s < kw; ++s) {
-                long long nw = (long long)ow + (long long)pw - (long long)s;
-                if (nw < 0 || (nw % (long long)sw) != 0) continue;
-                unsigned long long iw = (unsigned long long)(nw / (long long)sw);
-                if (iw >= w_in) continue;
-                acc = fmaf(x[x_b + ih * w_in + iw], w[w_b + r * kw + s], acc);
-            }
-        }
-    }
-    out[idx] = acc;
-}
-
+// 2. ConvTranspose2d Backward (dX, dW) — Forward is in conv_implicit_gemm.rs
 __global__ void synop_s_convt2d_bwd_dx(
     const float* __restrict__ dy,
     const float* __restrict__ w,

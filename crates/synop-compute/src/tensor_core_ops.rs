@@ -644,3 +644,176 @@ pub fn index_select_bwd(
     }
     Ok(dx)
 }
+
+/// Reverses the order of elements along the specified `dims` (native CUDA + parallel CPU).
+pub fn flip(ctx: &ComputeContext, x: &DenseTensor, dims: &[usize]) -> ComputeResult<DenseTensor> {
+    let xc = x.contiguous(ctx)?;
+    let io_dtype = xc.dtype();
+    if io_dtype != synop_dtype::ScalarDType::F32 {
+        return flip(ctx, &xc.cast(ctx, synop_dtype::ScalarDType::F32)?, dims)?.cast(ctx, io_dtype);
+    }
+    let rank = xc.rank();
+    let mut flip_mask = 0u64;
+    for &d in dims {
+        if d >= rank {
+            return Err(ComputeError::InvalidArgument("flip: dim out of range"));
+        }
+        flip_mask ^= 1u64 << d;
+    }
+    let shape = xc.dims();
+    let out_dims: Vec<i64> = (0..rank).map(|i| shape[i] as i64).collect();
+    let out = DenseTensor::allocate(ctx, &out_dims, synop_dtype::ScalarDType::F32)?;
+    let numel = xc.numel();
+    if numel == 0 {
+        return Ok(out);
+    }
+
+    if ctx.device_kind() == synop_hal::DeviceKind::CUDA {
+        crate::kernels::tensor_manip_cuda::cuda_flip_nd_f32(ctx, &xc, &out, flip_mask)?;
+        return Ok(out);
+    }
+
+    let s_ptr = xc.buffer().raw_ptr() as usize;
+    let d_ptr = out.buffer().raw_ptr() as usize;
+    let mut d_arr = [1usize; 8];
+    for i in 0..rank {
+        d_arr[i] = shape[i];
+    }
+    crate::domains::parallel_for_ctx(ctx, numel, 256, move |start, end| {
+        for idx in start..end {
+            let mut rem = idx;
+            let mut src_idx = 0usize;
+            let mut stride = 1usize;
+            for i in (0..rank).rev() {
+                let dim = d_arr[i];
+                let mut c = rem % dim;
+                rem /= dim;
+                if ((flip_mask >> i) & 1) != 0 {
+                    c = (dim - 1) - c;
+                }
+                src_idx += c * stride;
+                stride *= dim;
+            }
+            unsafe { *(d_ptr as *mut f32).add(idx) = *(s_ptr as *const f32).add(src_idx) };
+        }
+    });
+    Ok(out)
+}
+
+/// Cyclically shifts elements along `dim` by `shift` (positive or negative).
+pub fn roll(ctx: &ComputeContext, x: &DenseTensor, shift: isize, dim: usize) -> ComputeResult<DenseTensor> {
+    let xc = x.contiguous(ctx)?;
+    let io_dtype = xc.dtype();
+    if io_dtype != synop_dtype::ScalarDType::F32 {
+        return roll(ctx, &xc.cast(ctx, synop_dtype::ScalarDType::F32)?, shift, dim)?.cast(ctx, io_dtype);
+    }
+    let rank = xc.rank();
+    if dim >= rank {
+        return Err(ComputeError::InvalidArgument("roll: dim out of range"));
+    }
+    let shape = xc.dims();
+    let out_dims: Vec<i64> = (0..rank).map(|i| shape[i] as i64).collect();
+    let out = DenseTensor::allocate(ctx, &out_dims, synop_dtype::ScalarDType::F32)?;
+    let numel = xc.numel();
+    let dim_len = shape[dim];
+    if numel == 0 || dim_len == 0 {
+        return Ok(out);
+    }
+    let inner: usize = shape[dim + 1..rank].iter().product();
+    let shift_pos = shift.rem_euclid(dim_len as isize) as usize;
+
+    if ctx.device_kind() == synop_hal::DeviceKind::CUDA {
+        crate::kernels::tensor_manip_cuda::cuda_roll_dim_f32(ctx, &xc, &out, inner, dim_len, shift_pos)?;
+        return Ok(out);
+    }
+
+    let s_ptr = xc.buffer().raw_ptr() as usize;
+    let d_ptr = out.buffer().raw_ptr() as usize;
+    crate::domains::parallel_for_ctx(ctx, numel, 256, move |start, end| {
+        for idx in start..end {
+            let in_off = idx % inner;
+            let tmp = idx / inner;
+            let c = tmp % dim_len;
+            let outer = tmp / dim_len;
+            let src_c = (c + dim_len - shift_pos) % dim_len;
+            unsafe { *(d_ptr as *mut f32).add(idx) = *(s_ptr as *const f32).add((outer * dim_len + src_c) * inner + in_off) };
+        }
+    });
+    Ok(out)
+}
+
+/// Constant N-D padding (PyTorch `F.pad` convention: `pad` pairs from last dim backwards).
+pub fn pad_nd(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    pad: &[usize],
+    value: f32,
+) -> ComputeResult<DenseTensor> {
+    if pad.len() % 2 != 0 {
+        return Err(ComputeError::InvalidArgument("pad_nd: pad length must be even"));
+    }
+    let xc = x.contiguous(ctx)?;
+    let io_dtype = xc.dtype();
+    if io_dtype != synop_dtype::ScalarDType::F32 {
+        return pad_nd(ctx, &xc.cast(ctx, synop_dtype::ScalarDType::F32)?, pad, value)?.cast(ctx, io_dtype);
+    }
+    let rank = xc.rank();
+    let n_pad_dims = pad.len() / 2;
+    if n_pad_dims > rank || rank > 4 {
+        return Err(ComputeError::InvalidArgument("pad_nd: supports rank <= 4 and pad pairs <= rank"));
+    }
+    let in_dims = xc.dims();
+    let mut pb = [0usize; 4];
+    let mut od = [1usize; 4];
+    let mut id = [1usize; 4];
+    for i in 0..rank {
+        id[i] = in_dims[i];
+        od[i] = in_dims[i];
+    }
+    for p in 0..n_pad_dims {
+        let d = rank - 1 - p;
+        let left = pad[p * 2];
+        let right = pad[p * 2 + 1];
+        pb[d] = left;
+        od[d] = in_dims[d] + left + right;
+    }
+    let out_dims: Vec<i64> = (0..rank).map(|i| od[i] as i64).collect();
+    let out = DenseTensor::allocate(ctx, &out_dims, synop_dtype::ScalarDType::F32)?;
+    let out_numel = out.numel();
+    if out_numel == 0 {
+        return Ok(out);
+    }
+
+    if ctx.device_kind() == synop_hal::DeviceKind::CUDA {
+        crate::kernels::tensor_manip_cuda::cuda_pad_nd_f32(ctx, &xc, &out, id, od, pb, value)?;
+        return Ok(out);
+    }
+
+    let s_ptr = xc.buffer().raw_ptr() as usize;
+    let d_ptr = out.buffer().raw_ptr() as usize;
+    crate::domains::parallel_for_ctx(ctx, out_numel, 256, move |start, end| {
+        for idx in start..end {
+            let mut rem = idx;
+            let mut src_idx = 0usize;
+            let mut src_stride = 1usize;
+            let mut in_bounds = true;
+            for i in (0..rank).rev() {
+                let c = rem % od[i];
+                rem /= od[i];
+                if c < pb[i] || c >= pb[i] + id[i] {
+                    in_bounds = false;
+                } else {
+                    src_idx += (c - pb[i]) * src_stride;
+                }
+                src_stride *= id[i];
+            }
+            let v = if in_bounds {
+                unsafe { *(s_ptr as *const f32).add(src_idx) }
+            } else {
+                value
+            };
+            unsafe { *(d_ptr as *mut f32).add(idx) = v };
+        }
+    });
+    Ok(out)
+}

@@ -6,9 +6,11 @@
 mod context;
 mod dense;
 mod dense_host;
+pub mod strided;
 
 pub use context::{
     ComputeContext, ComputeError, ComputeResult, DeviceNumericStatus, FiniteGuardPolicy,
     HalErrorOrKernel, NumericStatusSnapshot, ServiceInitMap,
 };
 pub use dense::{DenseTensor, QuantizedTensorQ4_0};
+pub use strided::{make_contiguous, strided_binary_op};

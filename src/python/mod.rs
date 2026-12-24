@@ -786,7 +786,7 @@ impl PyTensor {
         let rank = self.inner.rank();
         let norm_dims: Vec<usize> = dims.into_iter().map(|d| norm_dim(d, rank)).collect::<PyResult<_>>()?;
         let ctx = ctx_for_tensor(&self.inner)?;
-        let out = synop_compute::longtail_ops::flip(&ctx, &self.inner, &norm_dims)
+        let out = synop_compute::flip(&ctx, &self.inner, &norm_dims)
             .map_err(|e| PyRuntimeError::new_err(format!("flip: {e:?}")))?;
         Ok(Self { inner: out })
     }
@@ -795,7 +795,7 @@ impl PyTensor {
     fn roll(&self, shift: isize, dim: isize) -> PyResult<Self> {
         let d = norm_dim(dim, self.inner.rank())?;
         let ctx = ctx_for_tensor(&self.inner)?;
-        let out = synop_compute::longtail_ops::roll(&ctx, &self.inner, shift, d)
+        let out = synop_compute::roll(&ctx, &self.inner, shift, d)
             .map_err(|e| PyRuntimeError::new_err(format!("roll: {e:?}")))?;
         Ok(Self { inner: out })
     }
@@ -943,7 +943,7 @@ impl PyTensor {
             && self.inner.dims()[..self.inner.rank()] == other.inner.dims()[..other.inner.rank()]
             && self.inner.dtype() == other.inner.dtype()
         {
-            let out = synop_compute::longtail_ops::strided_binary_op(&ctx, &self.inner, &other.inner, 3)
+            let out = synop_compute::strided_binary_op(&ctx, &self.inner, &other.inner, 3)
                 .map_err(|e| PyRuntimeError::new_err(format!("truediv: {e:?}")))?;
             return Ok(Self { inner: out });
         }
@@ -1254,18 +1254,19 @@ fn grid_sample(
     padding_mode: &str,
     align_corners: bool,
 ) -> PyResult<PyTensor> {
-    let m = match mode {
-        "bilinear" => 0u64,
-        "nearest" => 1u64,
+    let nearest = match mode {
+        "bilinear" => false,
+        "nearest" => true,
         other => return Err(PyValueError::new_err(format!("grid_sample unsupported mode '{other}'"))),
     };
     let p = match padding_mode {
-        "zeros" => 0u64,
-        "border" => 1u64,
+        "zeros" => synop_compute::GridPaddingMode::Zeros,
+        "border" => synop_compute::GridPaddingMode::Border,
+        "reflection" => synop_compute::GridPaddingMode::Reflection,
         other => return Err(PyValueError::new_err(format!("grid_sample unsupported padding_mode '{other}'"))),
     };
     let ctx = ctx_for_tensor(&input.inner)?;
-    let out = synop_compute::longtail_ops::grid_sample_2d(&ctx, &input.inner, &grid.inner, m, p, align_corners)
+    let out = synop_compute::grid_sample_2d(&ctx, &input.inner, &grid.inner, nearest, p, align_corners)
         .map_err(|e| PyRuntimeError::new_err(format!("grid_sample: {e:?}")))?;
     Ok(PyTensor { inner: out })
 }
@@ -1281,14 +1282,14 @@ fn conv_transpose2d(
     output_padding: (usize, usize),
 ) -> PyResult<PyTensor> {
     let ctx = ctx_for_tensor(&input.inner)?;
-    let out = synop_compute::longtail_ops::conv_transpose2d(
+    let out = synop_compute::conv_transpose2d_ex(
         &ctx,
         &input.inner,
         &weight.inner,
         bias.map(|b| &b.inner),
-        stride,
-        padding,
-        output_padding,
+        [stride.0, stride.1],
+        [padding.0, padding.1],
+        [output_padding.0, output_padding.1],
     )
     .map_err(|e| PyRuntimeError::new_err(format!("conv_transpose2d: {e:?}")))?;
     Ok(PyTensor { inner: out })
@@ -1304,13 +1305,13 @@ fn conv3d(
     padding: (usize, usize, usize),
 ) -> PyResult<PyTensor> {
     let ctx = ctx_for_tensor(&input.inner)?;
-    let out = synop_compute::longtail_ops::conv3d(
+    let out = synop_compute::conv3d(
         &ctx,
         &input.inner,
         &weight.inner,
         bias.map(|b| &b.inner),
-        stride,
-        padding,
+        [stride.0, stride.1, stride.2],
+        [padding.0, padding.1, padding.2],
     )
     .map_err(|e| PyRuntimeError::new_err(format!("conv3d: {e:?}")))?;
     Ok(PyTensor { inner: out })
@@ -1331,7 +1332,7 @@ fn roll(x: &PyTensor, shift: isize, dim: isize) -> PyResult<PyTensor> {
 #[pyo3(signature = (x, pad, value=0.0))]
 fn pad(x: &PyTensor, pad: Vec<usize>, value: f32) -> PyResult<PyTensor> {
     let ctx = ctx_for_tensor(&x.inner)?;
-    let out = synop_compute::longtail_ops::pad_nd(&ctx, &x.inner, &pad, value)
+    let out = synop_compute::pad_nd(&ctx, &x.inner, &pad, value)
         .map_err(|e| PyRuntimeError::new_err(format!("pad: {e:?}")))?;
     Ok(PyTensor { inner: out })
 }

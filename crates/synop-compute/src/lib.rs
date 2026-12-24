@@ -14,7 +14,6 @@ pub mod dtype_ops;
 pub mod flash_attn_port;
 pub mod frontier_ops;
 pub mod kernels;
-pub mod longtail_ops;
 pub mod ops;
 pub mod optim_ops;
 pub mod rng;
@@ -108,7 +107,7 @@ pub use special_domain_ops::{
 };
 pub use specialized_ops::{
     LinearAttnRecurrenceMode, VoxelRulebook, conv3d, conv3d_bwd, conv_transpose2d,
-    conv_transpose2d_bwd, ctc_loss_fwd_bwd, deform_conv2d, deform_conv2d_bwd, e3_cg_tp,
+    conv_transpose2d_bwd, conv_transpose2d_ex, ctc_loss_fwd_bwd, deform_conv2d, deform_conv2d_bwd, e3_cg_tp,
     e3_cg_tp_bwd, linear_attention_recurrence, sparse_conv3d_rulebook, sparse_conv3d_rulebook_bwd,
     spectral_conv1d, spectral_conv1d_bwd, spherical_harmonics_l012, ssm_scan, ssm_scan_bwd,
     triplet_margin_loss_fwd_bwd,
@@ -117,6 +116,7 @@ pub use synop_dtype::{Access, AccessMode, Immutable, MutKey, MutabilityError, Mu
 pub use tensor::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, DeviceNumericStatus,
     FiniteGuardPolicy, NumericStatusSnapshot, QuantizedTensorQ4_0, ServiceInitMap,
+    make_contiguous, strided_binary_op,
 };
 pub use typed_tensor::{
     add_finite, apply_additive_mask, log_softmax_mask_safe, softmax_mask_safe, Finite, MaskSafe,
@@ -130,8 +130,8 @@ pub use rng::{
 };
 pub use tensor_core_ops::{
     argmax_dim, binary_broadcast, binary_broadcast_bwd, cat_dim, cmp_broadcast, cumsum_dim,
-    gather_dim, index_select, index_select_bwd, logsumexp_dim, logsumexp_dim_bwd, masked_fill,
-    max_min_dim, max_min_dim_bwd, mean_dim, permute_nd, scatter_add_dim, slice_dim, slice_dim_bwd,
+    flip, gather_dim, index_select, index_select_bwd, logsumexp_dim, logsumexp_dim_bwd, masked_fill,
+    max_min_dim, max_min_dim_bwd, mean_dim, pad_nd, permute_nd, roll, scatter_add_dim, slice_dim, slice_dim_bwd,
     stack_dim, sum_dim, sum_mean_dim_bwd, topk_dim, tril_triu, unary_math, unary_math_bwd,
     unbroadcast_grad, var_dim, var_dim_bwd, where_select, where_select_bwd,
 };

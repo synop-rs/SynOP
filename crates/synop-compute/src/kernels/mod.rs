@@ -13,9 +13,11 @@ pub mod serving_attn_cuda;
 #[forbid(unsafe_code)]
 pub mod specialized_cpu;
 pub mod specialized_cuda;
+pub mod strided_cuda;
 #[forbid(unsafe_code)]
 pub mod tensor_core_cpu;
 pub mod tensor_core_cuda;
+pub mod tensor_manip_cuda;
 #[forbid(unsafe_code)]
 pub mod universal_cpu;
 pub mod universal_cuda;

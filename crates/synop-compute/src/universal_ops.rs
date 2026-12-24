@@ -72,7 +72,7 @@ pub fn sub(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeRes
         && a.dims()[..a.rank()] == b.dims()[..b.rank()]
         && a.dtype() == b.dtype()
     {
-        return crate::longtail_ops::strided_binary_op(ctx, a, b, 1);
+        return crate::tensor::strided_binary_op(ctx, a, b, 1);
     }
     if a.storage_format() != StorageFormat::Dense(ScalarDType::F32)
         || b.storage_format() != StorageFormat::Dense(ScalarDType::F32)
@@ -97,7 +97,7 @@ pub fn mul(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeRes
         && a.dims()[..a.rank()] == b.dims()[..b.rank()]
         && a.dtype() == b.dtype()
     {
-        return crate::longtail_ops::strided_binary_op(ctx, a, b, 2);
+        return crate::tensor::strided_binary_op(ctx, a, b, 2);
     }
     if a.storage_format() != StorageFormat::Dense(ScalarDType::F32)
         || b.storage_format() != StorageFormat::Dense(ScalarDType::F32)

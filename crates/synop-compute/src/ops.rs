@@ -173,7 +173,7 @@ pub fn add(
         && a.dims()[..a.rank()] == b.dims()[..b.rank()]
         && a.dtype() == b.dtype()
     {
-        return crate::longtail_ops::strided_binary_op(ctx, a, b, 0);
+        return crate::tensor::strided_binary_op(ctx, a, b, 0);
     }
     if a.storage_format() != StorageFormat::Dense(ScalarDType::F32)
         || b.storage_format() != StorageFormat::Dense(ScalarDType::F32)

@@ -225,8 +225,8 @@ __global__ void synop_grid_sample_2d_f32(
 
     const float* plane = input + ((b * channels + c) * in_h) * in_w;
     if (nearest) {
-        int x0 = (int)floorf(ix + 0.5f);
-        int y0 = (int)floorf(iy + 0.5f);
+        int x0 = (int)nearbyintf(ix);
+        int y0 = (int)nearbyintf(iy);
         out[idx] = synop_sample_plane(plane, (int)in_h, (int)in_w, y0, x0, pad_mode);
         return;
     }

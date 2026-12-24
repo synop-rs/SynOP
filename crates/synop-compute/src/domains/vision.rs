@@ -214,8 +214,16 @@ pub fn grid_sample_2d(
     if input.rank() != 4 || grid.rank() != 4 || grid.dims()[3] != 2 {
         return Err(ComputeError::InvalidArgument("grid_sample_2d: expect input [N,C,H,W] & grid [N,Ho,Wo,2]"));
     }
-    let id = input.dims();
-    let gd = grid.dims();
+    let inp_c = input.contiguous(ctx)?;
+    let grd_c = grid.contiguous(ctx)?;
+    let io_dtype = inp_c.dtype();
+    if io_dtype != ScalarDType::F32 || grd_c.dtype() != ScalarDType::F32 {
+        let i32 = inp_c.cast(ctx, ScalarDType::F32)?;
+        let g32 = grd_c.cast(ctx, ScalarDType::F32)?;
+        return grid_sample_2d(ctx, &i32, &g32, nearest, pad_mode, align_corners)?.cast(ctx, io_dtype);
+    }
+    let id = inp_c.dims();
+    let gd = grd_c.dims();
     if id[0] != gd[0] {
         return Err(ComputeError::InvalidArgument("grid_sample_2d: batch size mismatch"));
     }
@@ -225,13 +233,16 @@ pub fn grid_sample_2d(
 
     if is_cuda_ctx(ctx) {
         let out = DenseTensor::allocate(ctx, &out_shape, ScalarDType::F32)?;
+        if out.numel() == 0 {
+            return Ok(out);
+        }
         let kern = ctx.get_or_compile_source(
             "synop_grid_sample_2d_f32",
             "synop_grid_sample_2d_f32",
             KernelSpec::FMT_CUDA_NVRTC_SRC,
             AUDIO_VISION_3D_CUDA_SRC.as_bytes(),
         )?;
-        let bufs: [&dyn DeviceBuffer; 3] = [input.buffer(), grid.buffer(), out.buffer()];
+        let bufs: [&dyn DeviceBuffer; 3] = [inp_c.buffer(), grd_c.buffer(), out.buffer()];
         let total = (n * c * out_h * out_w).max(1);
         ctx.device().launch(
             ctx.stream().as_ref(),
@@ -256,8 +267,8 @@ pub fn grid_sample_2d(
         return Ok(out);
     }
 
-    let ih = input.to_vec::<f32>(ctx)?;
-    let gh = grid.to_vec::<f32>(ctx)?;
+    let ih = inp_c.to_vec::<f32>(ctx)?;
+    let gh = grd_c.to_vec::<f32>(ctx)?;
     let plane_out = out_h * out_w;
     let mut out = vec![0.0f32; n * c * plane_out];
 
@@ -281,8 +292,8 @@ pub fn grid_sample_2d(
                     )
                 };
                 let val = if nearest {
-                    let x0 = (ix + 0.5).floor() as isize;
-                    let y0 = (iy + 0.5).floor() as isize;
+                    let x0 = ix.round_ties_even() as isize;
+                    let y0 = iy.round_ties_even() as isize;
                     sample_plane_cpu(plane, in_h, in_w, y0, x0, pad_mode)
                 } else {
                     let x0 = ix.floor() as isize;

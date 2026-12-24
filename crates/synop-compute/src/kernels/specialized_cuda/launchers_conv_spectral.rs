@@ -6,6 +6,7 @@ use crate::kernels::cuda::cuda_zero_f32;
 use crate::kernels::universal_cuda::cuda_bias_bwd_f32;
 use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
 
+use super::conv_implicit_gemm::{cuda_conv3d_fwd_fast, cuda_conv_transpose2d_fwd_fast};
 use super::cuda_src::compile_s_fn;
 
 #[allow(clippy::too_many_arguments)]
@@ -18,26 +19,7 @@ pub fn cuda_conv3d_fwd_f32(
     padding: [usize; 3],
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let xd = x.dims();
-    let wd = w.dims();
-    let od = out.dims();
-    let (b_buf, hb): (&dyn DeviceBuffer, u64) = match bias {
-        Some(b) => (b.buffer(), 1),
-        None => (w.buffer(), 0),
-    };
-    let kern = compile_s_fn(ctx, "synop_s_conv3d_fwd")?;
-    let bufs: [&dyn DeviceBuffer; 4] = [x.buffer(), w.buffer(), b_buf, out.buffer()];
-    let scalars = [
-        xd[0] as u64, xd[1] as u64, xd[2] as u64, xd[3] as u64, xd[4] as u64,
-        wd[0] as u64, wd[2] as u64, wd[3] as u64, wd[4] as u64,
-        od[2] as u64, od[3] as u64, od[4] as u64,
-        stride[0] as u64, stride[1] as u64, stride[2] as u64,
-        padding[0] as u64, padding[1] as u64, padding[2] as u64,
-        hb,
-    ];
-    let args = KernelArgs::new(LaunchGrid::new_1d(out.numel().div_ceil(256) as u32, 256), &bufs, &scalars);
-    ctx.device().launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
-    Ok(())
+    cuda_conv3d_fwd_fast(ctx, x, w, bias, stride, padding, out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -88,25 +70,7 @@ pub fn cuda_conv_transpose2d_fwd_f32(
     padding: [usize; 2],
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let xd = x.dims();
-    let wd = w.dims();
-    let od = out.dims();
-    let (b_buf, hb): (&dyn DeviceBuffer, u64) = match bias {
-        Some(b) => (b.buffer(), 1),
-        None => (w.buffer(), 0),
-    };
-    let kern = compile_s_fn(ctx, "synop_s_convt2d_fwd")?;
-    let bufs: [&dyn DeviceBuffer; 4] = [x.buffer(), w.buffer(), b_buf, out.buffer()];
-    let scalars = [
-        xd[0] as u64, xd[1] as u64, xd[2] as u64, xd[3] as u64,
-        wd[1] as u64, wd[2] as u64, wd[3] as u64,
-        od[2] as u64, od[3] as u64,
-        stride[0] as u64, stride[1] as u64, padding[0] as u64, padding[1] as u64,
-        hb,
-    ];
-    let args = KernelArgs::new(LaunchGrid::new_1d(out.numel().div_ceil(256) as u32, 256), &bufs, &scalars);
-    ctx.device().launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
-    Ok(())
+    cuda_conv_transpose2d_fwd_fast(ctx, x, w, bias, stride, padding, out)
 }
 
 #[allow(clippy::too_many_arguments)]

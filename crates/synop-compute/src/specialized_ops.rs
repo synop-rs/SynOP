@@ -21,21 +21,42 @@ pub fn conv3d(
     stride: [usize; 3],
     padding: [usize; 3],
 ) -> ComputeResult<DenseTensor> {
-    let xd = x.dims();
-    let wd = w.dims();
+    if x.rank() != 5 || w.rank() != 5 || x.dims()[1] != w.dims()[1] {
+        return Err(ComputeError::InvalidArgument(
+            "conv3d expects input [N,Ci,D,H,W] and weight [Co,Ci,Kd,Kh,Kw]",
+        ));
+    }
+    let io_dtype = x.dtype();
+    if io_dtype != synop_dtype::ScalarDType::F32 {
+        let x32 = x.contiguous(ctx)?.cast(ctx, synop_dtype::ScalarDType::F32)?;
+        let w32 = w.contiguous(ctx)?.cast(ctx, synop_dtype::ScalarDType::F32)?;
+        let b32 = match bias {
+            Some(b) => Some(b.contiguous(ctx)?.cast(ctx, synop_dtype::ScalarDType::F32)?),
+            None => None,
+        };
+        return conv3d(ctx, &x32, &w32, b32.as_ref(), stride, padding)?.cast(ctx, io_dtype);
+    }
+    let xc = x.contiguous(ctx)?;
+    let wc = w.contiguous(ctx)?;
+    let bc = match bias {
+        Some(b) => Some(b.contiguous(ctx)?),
+        None => None,
+    };
+    let xd = xc.dims();
+    let wd = wc.dims();
     let d_out = (xd[2] + 2 * padding[0] - wd[2]) / stride[0] + 1;
     let h_out = (xd[3] + 2 * padding[1] - wd[3]) / stride[1] + 1;
     let w_out = (xd[4] + 2 * padding[2] - wd[4]) / stride[2] + 1;
     let mut out = DenseTensor::allocate(
         ctx,
         &[xd[0] as i64, wd[0] as i64, d_out as i64, h_out as i64, w_out as i64],
-        x.dtype(),
+        synop_dtype::ScalarDType::F32,
     )?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
-            scpu::cpu_conv3d_fwd_f32(ctx.require_cpu_device()?, x, w, bias, stride, padding, &mut out)?
+            scpu::cpu_conv3d_fwd_f32(ctx.require_cpu_device()?, &xc, &wc, bc.as_ref(), stride, padding, &mut out)?
         }
-        DomainDispatchMode::NativeCuda => scuda::cuda_conv3d_fwd_f32(ctx, x, w, bias, stride, padding, &mut out)?,
+        DomainDispatchMode::NativeCuda => scuda::cuda_conv3d_fwd_f32(ctx, &xc, &wc, bc.as_ref(), stride, padding, &mut out)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for conv3d")),
     }
     Ok(out)
@@ -94,27 +115,65 @@ pub fn conv_transpose2d(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> ComputeResult<DenseTensor> {
-    let xd = x.dims();
-    let wd = w.dims();
-    let h_out = (xd[2] - 1) * stride[0] + wd[2] - 2 * padding[0];
-    let w_out = (xd[3] - 1) * stride[1] + wd[3] - 2 * padding[1];
+    conv_transpose2d_ex(ctx, x, w, bias, stride, padding, [0, 0])
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn conv_transpose2d_ex(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w: &DenseTensor,
+    bias: Option<&DenseTensor>,
+    stride: [usize; 2],
+    padding: [usize; 2],
+    output_padding: [usize; 2],
+) -> ComputeResult<DenseTensor> {
+    if x.rank() != 4 || w.rank() != 4 || x.dims()[1] != w.dims()[0] {
+        return Err(ComputeError::InvalidArgument(
+            "conv_transpose2d expects input [N,Ci,Hi,Wi] and weight [Ci,Co,Kh,Kw]",
+        ));
+    }
+    if stride[0] == 0 || stride[1] == 0 {
+        return Err(ComputeError::InvalidArgument("conv_transpose2d: stride must be >= 1"));
+    }
+    let io_dtype = x.dtype();
+    if io_dtype != synop_dtype::ScalarDType::F32 {
+        let x32 = x.contiguous(ctx)?.cast(ctx, synop_dtype::ScalarDType::F32)?;
+        let w32 = w.contiguous(ctx)?.cast(ctx, synop_dtype::ScalarDType::F32)?;
+        let b32 = match bias {
+            Some(b) => Some(b.contiguous(ctx)?.cast(ctx, synop_dtype::ScalarDType::F32)?),
+            None => None,
+        };
+        return conv_transpose2d_ex(ctx, &x32, &w32, b32.as_ref(), stride, padding, output_padding)?
+            .cast(ctx, io_dtype);
+    }
+    let xc = x.contiguous(ctx)?;
+    let wc = w.contiguous(ctx)?;
+    let bc = match bias {
+        Some(b) => Some(b.contiguous(ctx)?),
+        None => None,
+    };
+    let xd = xc.dims();
+    let wd = wc.dims();
+    let h_out = (xd[2] - 1) * stride[0] + wd[2] + output_padding[0] - 2 * padding[0];
+    let w_out = (xd[3] - 1) * stride[1] + wd[3] + output_padding[1] - 2 * padding[1];
     let mut out = DenseTensor::allocate(
         ctx,
         &[xd[0] as i64, wd[1] as i64, h_out as i64, w_out as i64],
-        x.dtype(),
+        synop_dtype::ScalarDType::F32,
     )?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_conv_transpose2d_fwd_f32(
             ctx.require_cpu_device()?,
-            x,
-            w,
-            bias,
+            &xc,
+            &wc,
+            bc.as_ref(),
             stride,
             padding,
             &mut out,
         )?,
         DomainDispatchMode::NativeCuda => {
-            scuda::cuda_conv_transpose2d_fwd_f32(ctx, x, w, bias, stride, padding, &mut out)?
+            scuda::cuda_conv_transpose2d_fwd_f32(ctx, &xc, &wc, bc.as_ref(), stride, padding, &mut out)?
         }
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for conv_transpose2d")),
     }

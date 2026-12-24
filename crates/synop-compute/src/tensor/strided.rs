@@ -1,0 +1,147 @@
+//! Non-contiguous strided view materialization (`make_contiguous`) and
+//! zero-copy strided binary elementwise dispatch (`strided_binary_op`).
+
+use synop_dtype::ScalarDType;
+use synop_hal::DeviceKind;
+
+use crate::domains::parallel_for_ctx;
+use crate::kernels::strided_cuda;
+use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+
+/// Materializes a non-contiguous strided `DenseTensor` into a contiguous `DenseTensor`.
+pub fn make_contiguous(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    if x.is_contiguous() {
+        return Ok(x.clone());
+    }
+    let rank = x.rank();
+    let dims = x.dims();
+    let out_dims: Vec<i64> = (0..rank).map(|i| dims[i] as i64).collect();
+    let numel = x.numel();
+    let out = DenseTensor::allocate(ctx, &out_dims, x.dtype())?;
+    if numel == 0 {
+        return Ok(out);
+    }
+
+    if ctx.device_kind() == DeviceKind::CUDA && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16) {
+        strided_cuda::cuda_strided_copy_nd(ctx, x, &out)?;
+        return Ok(out);
+    }
+
+    let bsz = x.dtype().byte_size();
+    let src_addr = x.buffer().raw_ptr() as usize;
+    let dst_addr = out.buffer().raw_ptr() as usize;
+    let strides = x.strides_slice();
+    let mut d_arr = [1usize; 8];
+    let mut s_arr = [0isize; 8];
+    for i in 0..rank {
+        d_arr[i] = dims[i];
+        s_arr[i] = strides[i] as isize;
+    }
+    let off_i = x.storage_offset() as isize;
+    parallel_for_ctx(ctx, numel, 256, move |start, end| {
+        for idx in start..end {
+            let mut rem = idx;
+            let mut src_off = off_i;
+            for i in (0..rank).rev() {
+                let c = rem % d_arr[i];
+                rem /= d_arr[i];
+                src_off += (c as isize) * s_arr[i];
+            }
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    (src_addr as *const u8).add((src_off as usize) * bsz),
+                    (dst_addr as *mut u8).add(idx * bsz),
+                    bsz,
+                );
+            }
+        }
+    });
+    Ok(out)
+}
+
+/// Zero-copy strided binary elementwise op (`op_code`: `0=add, 1=sub, 2=mul, 3=div`).
+pub fn strided_binary_op(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    op_code: u64,
+) -> ComputeResult<DenseTensor> {
+    if a.rank() != b.rank() || a.dims()[..a.rank()] != b.dims()[..b.rank()] {
+        return Err(ComputeError::InvalidArgument(
+            "strided_binary_op requires matching tensor shapes",
+        ));
+    }
+    if a.dtype() != b.dtype() {
+        return Err(ComputeError::InvalidArgument(
+            "strided_binary_op requires matching dtypes",
+        ));
+    }
+    let rank = a.rank();
+    let dims = a.dims();
+    let out_dims: Vec<i64> = (0..rank).map(|i| dims[i] as i64).collect();
+    let numel = a.numel();
+    let out = DenseTensor::allocate(ctx, &out_dims, a.dtype())?;
+    if numel == 0 {
+        return Ok(out);
+    }
+
+    if ctx.device_kind() == DeviceKind::CUDA
+        && rank <= 4
+        && matches!(a.dtype(), ScalarDType::F32 | ScalarDType::BF16)
+    {
+        strided_cuda::cuda_strided_binary_op(ctx, a, b, &out, op_code)?;
+        return Ok(out);
+    }
+
+    if ctx.device_kind() == DeviceKind::CPU && a.dtype() == ScalarDType::F32 {
+        let a_ptr = a.buffer().raw_ptr() as usize;
+        let b_ptr = b.buffer().raw_ptr() as usize;
+        let o_ptr = out.buffer().raw_ptr() as usize;
+        let mut d_arr = [1usize; 8];
+        let mut sa = [0isize; 8];
+        let mut sb = [0isize; 8];
+        let a_st = a.strides_slice();
+        let b_st = b.strides_slice();
+        for i in 0..rank {
+            d_arr[i] = dims[i];
+            sa[i] = a_st[i] as isize;
+            sb[i] = b_st[i] as isize;
+        }
+        let oa = a.storage_offset() as isize;
+        let ob = b.storage_offset() as isize;
+        parallel_for_ctx(ctx, numel, 256, move |start, end| {
+            for idx in start..end {
+                let mut rem = idx;
+                let mut ia = oa;
+                let mut ib = ob;
+                for i in (0..rank).rev() {
+                    let c = rem % d_arr[i];
+                    rem /= d_arr[i];
+                    ia += (c as isize) * sa[i];
+                    ib += (c as isize) * sb[i];
+                }
+                unsafe {
+                    let va = *(a_ptr as *const f32).add(ia as usize);
+                    let vb = *(b_ptr as *const f32).add(ib as usize);
+                    let res = match op_code {
+                        0 => va + vb,
+                        1 => va - vb,
+                        2 => va * vb,
+                        _ => va / vb,
+                    };
+                    *(o_ptr as *mut f32).add(idx) = res;
+                }
+            }
+        });
+        return Ok(out);
+    }
+
+    let ac = a.contiguous(ctx)?;
+    let bc = b.contiguous(ctx)?;
+    match op_code {
+        0 => crate::ops::add(ctx, &ac, &bc),
+        1 => crate::universal_ops::sub(ctx, &ac, &bc),
+        2 => crate::universal_ops::mul(ctx, &ac, &bc),
+        _ => crate::tensor_core_ops::binary_broadcast(ctx, &ac, &bc, crate::BinaryBroadcastOp::Div),
+    }
+}

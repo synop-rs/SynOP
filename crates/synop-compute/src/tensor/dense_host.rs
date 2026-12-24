@@ -498,7 +498,7 @@ impl DenseTensor {
         if self.is_contiguous() {
             return Ok(self.clone());
         }
-        crate::longtail_ops::make_contiguous(ctx, self)
+        crate::tensor::make_contiguous(ctx, self)
     }
 
     pub const fn meta(&self) -> TensorMetaSpec {
