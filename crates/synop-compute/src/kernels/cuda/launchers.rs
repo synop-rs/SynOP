@@ -305,8 +305,8 @@ pub fn cuda_flash_sdpa_f32_strided(
             65..=95 => ("synop_fa2_mma_bf16_d96_pad_fwd", 26_624),
             128 => ("synop_fa2_mma_bf16_d128_fwd", 34_816),
             97..=127 => ("synop_fa2_mma_bf16_d128_pad_fwd", 34_816),
-            256 => ("synop_fa2_mma_bf16_d256_fwd", 67_584),
-            _ => ("synop_fa2_mma_bf16_d256_pad_fwd", 67_584),
+            256 => ("synop_fa2_mma_bf16_d256_fwd", 33_792),
+            _ => ("synop_fa2_mma_bf16_d256_pad_fwd", 33_792),
         };
         let kern = compile_cuda_fn(ctx, entry)?;
         let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
@@ -1030,24 +1030,30 @@ pub fn cuda_flash_sdpa_bwd_bf16(
     )?;
 
     let is_gqa = h_q != h_kv;
-    let (k_name, bc, smem_bytes): (&str, usize, u32) = if d == 64 && !is_gqa {
+    let (k_name, bc, block_threads, smem_bytes): (&str, usize, u32, u32) = if d == 64 && !is_gqa {
         // D=64 MHA fast path: BC=64, BR=64 -> 46,592 B (2 blocks/SM!)
-        ("synop_fa2_mma_bf16_d64_bwd", 64, 46_592)
+        ("synop_fa2_mma_bf16_d64_bwd", 64, 256, 46_592)
     } else if d == 128 && !is_gqa {
         // D=128 MHA fast path: BC=128, BR=32 -> 97,536 B
-        ("synop_fa2_mma_bf16_d128_bwd", 128, 97_536)
+        ("synop_fa2_mma_bf16_d128_bwd", 128, 256, 97_536)
+    } else if d == 256 && !is_gqa {
+        // D=256 MHA fast path: BC=32, BR=32, 4 warps (2 KV x 2 D-half) -> 77,056 B
+        ("synop_fa2_mma_bf16_d256_bwd", 32, 128, 77_056)
     } else if d <= 32 {
         // Dedicated D<=32 (d % 8 == 0) &/or GQA path: (4*64*40 + 64*72)*2 + 512 = 30,208 B
-        ("synop_fa2_mma_bf16_d32_gen_bwd", 64, 30_208)
+        ("synop_fa2_mma_bf16_d32_gen_bwd", 64, 256, 30_208)
     } else if d <= 64 {
         // General 32<D<=64 (d % 8 == 0) &/or GQA path
-        ("synop_fa2_mma_bf16_d64_gen_bwd", 64, 46_592)
+        ("synop_fa2_mma_bf16_d64_gen_bwd", 64, 256, 46_592)
     } else if d <= 96 {
         // Dedicated 64<D<=96 (d % 8 == 0) &/or GQA path: (4*64*104 + 64*72)*2 + 512 = 62,976 B
-        ("synop_fa2_mma_bf16_d96_gen_bwd", 64, 62_976)
-    } else {
+        ("synop_fa2_mma_bf16_d96_gen_bwd", 64, 256, 62_976)
+    } else if d <= 128 {
         // General 96<D<=128 (d % 8 == 0) &/or GQA path
-        ("synop_fa2_mma_bf16_d128_gen_bwd", 128, 97_536)
+        ("synop_fa2_mma_bf16_d128_gen_bwd", 128, 256, 97_536)
+    } else {
+        // General 128<D<=256 (d % 8 == 0) &/or GQA path (Gemma-2!)
+        ("synop_fa2_mma_bf16_d256_gen_bwd", 32, 128, 77_056)
     };
     let k_bwd = compile_cuda_fn(ctx, k_name)?;
     let lse_f32 = if lse.dtype() == ScalarDType::F32 {
@@ -1080,7 +1086,7 @@ pub fn cuda_flash_sdpa_bwd_bf16(
     let n_kv_blocks = s_kv.div_ceil(bc);
     let grid = LaunchGrid::new_3d(
         [(total_kv_heads * n_kv_blocks) as u32, 1, 1],
-        [256, 1, 1],
+        [block_threads, 1, 1],
         smem_bytes,
     );
     ctx.device().launch(
