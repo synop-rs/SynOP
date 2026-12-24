@@ -849,6 +849,33 @@ unsafe fn avx2_gemm_ukernel_6x16(
     let mut c50 = _mm256_setzero_ps();
     let mut c51 = _mm256_setzero_ps();
 
+    #[inline(always)]
+    unsafe fn fma_step_6x16(
+        ap_row: *const f32,
+        bp_row: *const f32,
+        c00: &mut __m256, c01: &mut __m256,
+        c10: &mut __m256, c11: &mut __m256,
+        c20: &mut __m256, c21: &mut __m256,
+        c30: &mut __m256, c31: &mut __m256,
+        c40: &mut __m256, c41: &mut __m256,
+        c50: &mut __m256, c51: &mut __m256,
+    ) {
+        let b0 = _mm256_loadu_ps(bp_row);
+        let b1 = _mm256_loadu_ps(bp_row.add(8));
+        let a0 = _mm256_broadcast_ss(&*ap_row);
+        *c00 = _mm256_fmadd_ps(a0, b0, *c00); *c01 = _mm256_fmadd_ps(a0, b1, *c01);
+        let a1 = _mm256_broadcast_ss(&*ap_row.add(1));
+        *c10 = _mm256_fmadd_ps(a1, b0, *c10); *c11 = _mm256_fmadd_ps(a1, b1, *c11);
+        let a2 = _mm256_broadcast_ss(&*ap_row.add(2));
+        *c20 = _mm256_fmadd_ps(a2, b0, *c20); *c21 = _mm256_fmadd_ps(a2, b1, *c21);
+        let a3 = _mm256_broadcast_ss(&*ap_row.add(3));
+        *c30 = _mm256_fmadd_ps(a3, b0, *c30); *c31 = _mm256_fmadd_ps(a3, b1, *c31);
+        let a4 = _mm256_broadcast_ss(&*ap_row.add(4));
+        *c40 = _mm256_fmadd_ps(a4, b0, *c40); *c41 = _mm256_fmadd_ps(a4, b1, *c41);
+        let a5 = _mm256_broadcast_ss(&*ap_row.add(5));
+        *c50 = _mm256_fmadd_ps(a5, b0, *c50); *c51 = _mm256_fmadd_ps(a5, b1, *c51);
+    }
+
     let mut p = 0usize;
     while p + 4 <= kc {
         // SAFETY: caller guarantees packed panels `ap` (`kc * 6` f32s) and `bp` (`kc * 16` f32s) are valid.
@@ -856,34 +883,12 @@ unsafe fn avx2_gemm_ukernel_6x16(
             _mm_prefetch(bp.add((p + 8) * 16) as *const i8, _MM_HINT_T0);
             _mm_prefetch(ap.add((p + 8) * 6) as *const i8, _MM_HINT_T0);
             for u in 0..4 {
-                let bp_row = bp.add((p + u) * 16);
-                let b0 = _mm256_loadu_ps(bp_row);
-                let b1 = _mm256_loadu_ps(bp_row.add(8));
-                let ap_row = ap.add((p + u) * 6);
-
-                let a0 = _mm256_broadcast_ss(&*ap_row);
-                c00 = _mm256_fmadd_ps(a0, b0, c00);
-                c01 = _mm256_fmadd_ps(a0, b1, c01);
-
-                let a1 = _mm256_broadcast_ss(&*ap_row.add(1));
-                c10 = _mm256_fmadd_ps(a1, b0, c10);
-                c11 = _mm256_fmadd_ps(a1, b1, c11);
-
-                let a2 = _mm256_broadcast_ss(&*ap_row.add(2));
-                c20 = _mm256_fmadd_ps(a2, b0, c20);
-                c21 = _mm256_fmadd_ps(a2, b1, c21);
-
-                let a3 = _mm256_broadcast_ss(&*ap_row.add(3));
-                c30 = _mm256_fmadd_ps(a3, b0, c30);
-                c31 = _mm256_fmadd_ps(a3, b1, c31);
-
-                let a4 = _mm256_broadcast_ss(&*ap_row.add(4));
-                c40 = _mm256_fmadd_ps(a4, b0, c40);
-                c41 = _mm256_fmadd_ps(a4, b1, c41);
-
-                let a5 = _mm256_broadcast_ss(&*ap_row.add(5));
-                c50 = _mm256_fmadd_ps(a5, b0, c50);
-                c51 = _mm256_fmadd_ps(a5, b1, c51);
+                fma_step_6x16(
+                    ap.add((p + u) * 6),
+                    bp.add((p + u) * 16),
+                    &mut c00, &mut c01, &mut c10, &mut c11, &mut c20, &mut c21,
+                    &mut c30, &mut c31, &mut c40, &mut c41, &mut c50, &mut c51,
+                );
             }
         }
         p += 4;
@@ -891,34 +896,12 @@ unsafe fn avx2_gemm_ukernel_6x16(
     while p < kc {
         // SAFETY: caller guarantees packed panels `ap` (`kc * 6` f32s) and `bp` (`kc * 16` f32s) are valid.
         unsafe {
-            let bp_row = bp.add(p * 16);
-            let b0 = _mm256_loadu_ps(bp_row);
-            let b1 = _mm256_loadu_ps(bp_row.add(8));
-            let ap_row = ap.add(p * 6);
-
-            let a0 = _mm256_broadcast_ss(&*ap_row);
-            c00 = _mm256_fmadd_ps(a0, b0, c00);
-            c01 = _mm256_fmadd_ps(a0, b1, c01);
-
-            let a1 = _mm256_broadcast_ss(&*ap_row.add(1));
-            c10 = _mm256_fmadd_ps(a1, b0, c10);
-            c11 = _mm256_fmadd_ps(a1, b1, c11);
-
-            let a2 = _mm256_broadcast_ss(&*ap_row.add(2));
-            c20 = _mm256_fmadd_ps(a2, b0, c20);
-            c21 = _mm256_fmadd_ps(a2, b1, c21);
-
-            let a3 = _mm256_broadcast_ss(&*ap_row.add(3));
-            c30 = _mm256_fmadd_ps(a3, b0, c30);
-            c31 = _mm256_fmadd_ps(a3, b1, c31);
-
-            let a4 = _mm256_broadcast_ss(&*ap_row.add(4));
-            c40 = _mm256_fmadd_ps(a4, b0, c40);
-            c41 = _mm256_fmadd_ps(a4, b1, c41);
-
-            let a5 = _mm256_broadcast_ss(&*ap_row.add(5));
-            c50 = _mm256_fmadd_ps(a5, b0, c50);
-            c51 = _mm256_fmadd_ps(a5, b1, c51);
+            fma_step_6x16(
+                ap.add(p * 6),
+                bp.add(p * 16),
+                &mut c00, &mut c01, &mut c10, &mut c11, &mut c20, &mut c21,
+                &mut c30, &mut c31, &mut c40, &mut c41, &mut c50, &mut c51,
+            );
         }
         p += 1;
     }
@@ -1676,7 +1659,127 @@ unsafe fn neon_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
 // BLIS Cache-Blocked GEMM (row-major C[m x n] = alpha * A[m x k] * B[k x n] + beta * C)
 // ============================================================================
 
+/// Centralized cache-blocking parameters for BLIS GEMM across all CPU ISAs.
+struct BlisTileConfig {
+    mr: usize,
+    nr: usize,
+    mc_max: usize,
+    nc_max: usize,
+    kc_max: usize,
+}
+
+impl BlisTileConfig {
+    #[inline]
+    fn for_vtable(vt: &SimdKernelVTable, k: usize, parallel: bool) -> Self {
+        let mr = vt.preferred_mr as usize;
+        let nr = vt.preferred_nr as usize;
+        let mc_max = ((72 / mr).max(1)) * mr;
+        let nc_target = if parallel { 1024 } else { 256 };
+        let nc_max = ((nc_target / nr).max(1)) * nr;
+        let kc_max = if parallel && k <= 512 { 512 } else { 256 };
+        Self { mr, nr, mc_max, nc_max, kc_max }
+    }
+}
+
+#[inline]
+fn pack_b_micro_panel(
+    b: &[f32],
+    ldb: usize,
+    pc: usize,
+    kc: usize,
+    col0: usize,
+    nr: usize,
+    nr_eff: usize,
+    dst: &mut [f32],
+) {
+    for p in 0..kc {
+        let src_row = (pc + p) * ldb + col0;
+        let dst_off = p * nr;
+        dst[dst_off..dst_off + nr_eff].copy_from_slice(&b[src_row..src_row + nr_eff]);
+        if nr_eff < nr {
+            dst[dst_off + nr_eff..dst_off + nr].fill(0.0);
+        }
+    }
+}
+
+#[inline]
+fn pack_a_micro_panels(
+    a: &[f32],
+    lda: usize,
+    ic: usize,
+    mc: usize,
+    pc: usize,
+    kc: usize,
+    mr: usize,
+    a_pack: &mut [f32],
+) {
+    let mut a_off = 0usize;
+    for ir in (0..mc).step_by(mr) {
+        let mr_eff = (mc - ir).min(mr);
+        for p in 0..kc {
+            for r in 0..mr_eff {
+                a_pack[a_off + r] = a[(ic + ir + r) * lda + pc + p];
+            }
+            for r in mr_eff..mr {
+                a_pack[a_off + r] = 0.0;
+            }
+            a_off += mr;
+        }
+    }
+}
+
+/// Executes a single `(mr_eff x nr_eff)` BLIS micro-tile into `c_base` (handling both interior and edge tiles).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe fn exec_blis_micro_tile(
+    vt: &SimdKernelVTable,
+    mr: usize,
+    nr: usize,
+    mr_eff: usize,
+    nr_eff: usize,
+    kc: usize,
+    alpha: f32,
+    ap_ptr: *const f32,
+    bp_ptr: *const f32,
+    beta: f32,
+    c_raw: *mut f32,
+    row0: usize,
+    col0: usize,
+    ldc: usize,
+    c_tile: &mut [f32],
+) {
+    if mr_eff == mr && nr_eff == nr {
+        // SAFETY: caller guarantees `[row0..row0+mr, col0..col0+nr]` is disjoint & writable in `c_raw`.
+        unsafe {
+            let c_ptr = c_raw.add(row0 * ldc + col0);
+            (vt.gemm_ukernel_f32)(kc, alpha, ap_ptr, bp_ptr, beta, c_ptr, ldc);
+        }
+    } else {
+        // SAFETY: caller guarantees `[row0..row0+mr_eff, col0..col0+nr_eff]` is disjoint & writable in `c_raw`.
+        unsafe {
+            if beta != 0.0 {
+                for r in 0..mr_eff {
+                    core::ptr::copy_nonoverlapping(
+                        c_raw.add((row0 + r) * ldc + col0),
+                        c_tile.as_mut_ptr().add(r * nr),
+                        nr_eff,
+                    );
+                }
+            }
+            (vt.gemm_ukernel_f32)(kc, alpha, ap_ptr, bp_ptr, beta, c_tile.as_mut_ptr(), nr);
+            for r in 0..mr_eff {
+                core::ptr::copy_nonoverlapping(
+                    c_tile.as_ptr().add(r * nr),
+                    c_raw.add((row0 + r) * ldc + col0),
+                    nr_eff,
+                );
+            }
+        }
+    }
+}
+
 /// High-throughput cache-blocked BLIS GEMM dispatching through `SimdKernelVTable::global()`.
+#[allow(clippy::too_many_arguments)]
 pub fn blis_gemm_f32(
     m: usize,
     n: usize,
@@ -1691,11 +1794,8 @@ pub fn blis_gemm_f32(
     ldc: usize,
 ) {
     let vt = SimdKernelVTable::global();
-    let mr = vt.preferred_mr as usize;
-    let nr = vt.preferred_nr as usize;
-    let kc_max = 256usize;
-    let mc_max = ((72 / mr).max(1)) * mr;
-    let nc_max = ((256 / nr).max(1)) * nr;
+    let cfg = BlisTileConfig::for_vtable(vt, k, false);
+    let (mr, nr) = (cfg.mr, cfg.nr);
 
     std::thread_local! {
         static BLIS_PACK_SCRATCH: core::cell::RefCell<(Vec<f32>, Vec<f32>, Vec<f32>)> =
@@ -1705,104 +1805,53 @@ pub fn blis_gemm_f32(
     BLIS_PACK_SCRATCH.with(|cell| {
         let mut guard = cell.borrow_mut();
         let (ref mut a_pack, ref mut b_pack, ref mut c_tile) = *guard;
-        let a_need = m.min(mc_max).div_ceil(mr) * mr * k.min(kc_max);
-        let b_need = n.min(nc_max).div_ceil(nr) * nr * k.min(kc_max);
-        let c_need = mr * nr;
-        if a_pack.len() < a_need {
-            a_pack.resize(a_need, 0.0f32);
-        }
-        if b_pack.len() < b_need {
-            b_pack.resize(b_need, 0.0f32);
-        }
-        if c_tile.len() < c_need {
-            c_tile.resize(c_need, 0.0f32);
-        }
+        let a_need = m.min(cfg.mc_max).div_ceil(mr) * mr * k.min(cfg.kc_max);
+        let b_need = n.min(cfg.nc_max).div_ceil(nr) * nr * k.min(cfg.kc_max);
+        if a_pack.len() < a_need { a_pack.resize(a_need, 0.0f32); }
+        if b_pack.len() < b_need { b_pack.resize(b_need, 0.0f32); }
+        if c_tile.len() < mr * nr { c_tile.resize(mr * nr, 0.0f32); }
+        let c_raw = c.as_mut_ptr();
 
-        for jc in (0..n).step_by(nc_max) {
-            let nc = (n - jc).min(nc_max);
-            for pc in (0..k).step_by(kc_max) {
-                let kc = (k - pc).min(kc_max);
+        for jc in (0..n).step_by(cfg.nc_max) {
+            let nc = (n - jc).min(cfg.nc_max);
+            let n_b_panels = nc.div_ceil(nr);
+            for pc in (0..k).step_by(cfg.kc_max) {
+                let kc = (k - pc).min(cfg.kc_max);
                 let cur_beta = if pc == 0 { beta } else { 1.0 };
+                let panel_len = kc * nr;
 
-                // Pack B[pc..pc+kc, jc..jc+nc] into micro-panels of width `nr`.
-                let mut b_off = 0usize;
-                for jr in (0..nc).step_by(nr) {
+                for b_panel_idx in 0..n_b_panels {
+                    let jr = b_panel_idx * nr;
                     let nr_eff = (nc - jr).min(nr);
-                    for p in 0..kc {
-                        let src_row = (pc + p) * ldb + jc + jr;
-                        b_pack[b_off..b_off + nr_eff].copy_from_slice(&b[src_row..src_row + nr_eff]);
-                        if nr_eff < nr {
-                            b_pack[b_off + nr_eff..b_off + nr].fill(0.0);
-                        }
-                        b_off += nr;
-                    }
+                    pack_b_micro_panel(
+                        b, ldb, pc, kc, jc + jr, nr, nr_eff,
+                        &mut b_pack[b_panel_idx * panel_len..(b_panel_idx + 1) * panel_len],
+                    );
                 }
 
-                for ic in (0..m).step_by(mc_max) {
-                    let mc = (m - ic).min(mc_max);
+                for ic in (0..m).step_by(cfg.mc_max) {
+                    let mc = (m - ic).min(cfg.mc_max);
+                    pack_a_micro_panels(a, lda, ic, mc, pc, kc, mr, a_pack);
 
-                    // Pack A[ic..ic+mc, pc..pc+kc] into micro-panels of height `mr`.
-                    let mut a_off = 0usize;
-                    for ir in (0..mc).step_by(mr) {
-                        let mr_eff = (mc - ir).min(mr);
-                        for p in 0..kc {
-                            for r in 0..mr_eff {
-                                a_pack[a_off + r] = a[(ic + ir + r) * lda + pc + p];
-                            }
-                            for r in mr_eff..mr {
-                                a_pack[a_off + r] = 0.0;
-                            }
-                            a_off += mr;
-                        }
-                    }
-
-                    // Macro-kernel loop over micro-tiles (ir, jr).
-                    let mut b_panel_idx = 0usize;
-                    for jr in (0..nc).step_by(nr) {
+                    for b_panel_idx in 0..n_b_panels {
+                        let jr = b_panel_idx * nr;
                         let nr_eff = (nc - jr).min(nr);
-                        // SAFETY: `b_pack` has capacity `>= b_need` and `b_panel_idx * kc * nr` is in-bounds for the packed B micro-panel.
-                        let bp_ptr = unsafe { b_pack.as_ptr().add(b_panel_idx * kc * nr) };
+                        // SAFETY: `b_panel_idx < n_b_panels` and `b_pack.len() >= n_b_panels * panel_len`.
+                        let bp_ptr = unsafe { b_pack.as_ptr().add(b_panel_idx * panel_len) };
                         let mut a_panel_idx = 0usize;
                         for ir in (0..mc).step_by(mr) {
                             let mr_eff = (mc - ir).min(mr);
-                            // SAFETY: `a_pack` has capacity `>= a_need` and `a_panel_idx * kc * mr` is in-bounds for the packed A micro-panel.
+                            // SAFETY: `a_pack` holds `mc.div_ceil(mr)` packed panels of size `kc * mr`.
                             let ap_ptr = unsafe { a_pack.as_ptr().add(a_panel_idx * kc * mr) };
-                            if mr_eff == mr && nr_eff == nr {
-                                // SAFETY: full `(mr x nr)` interior tile fits inside `c[ic+ir..ic+ir+mr, jc+jr..jc+jr+nr]` with packed panels of `kc` depth.
-                                unsafe {
-                                    let c_ptr = c.as_mut_ptr().add((ic + ir) * ldc + jc + jr);
-                                    (vt.gemm_ukernel_f32)(kc, alpha, ap_ptr, bp_ptr, cur_beta, c_ptr, ldc);
-                                }
-                            } else {
-                                // Edge tile via scratch `c_tile`.
-                                if cur_beta != 0.0 {
-                                    for r in 0..mr_eff {
-                                        let src_row = (ic + ir + r) * ldc + jc + jr;
-                                        c_tile[r * nr..r * nr + nr_eff]
-                                            .copy_from_slice(&c[src_row..src_row + nr_eff]);
-                                    }
-                                }
-                                // SAFETY: `c_tile` has `mr * nr` f32s with row stride `nr`, matching `vt.gemm_ukernel_f32` micro-tile bounds.
-                                unsafe {
-                                    (vt.gemm_ukernel_f32)(
-                                        kc,
-                                        alpha,
-                                        ap_ptr,
-                                        bp_ptr,
-                                        cur_beta,
-                                        c_tile.as_mut_ptr(),
-                                        nr,
-                                    );
-                                }
-                                for r in 0..mr_eff {
-                                    let dst_row = (ic + ir + r) * ldc + jc + jr;
-                                    c[dst_row..dst_row + nr_eff]
-                                        .copy_from_slice(&c_tile[r * nr..r * nr + nr_eff]);
-                                }
+                            // SAFETY: `c_raw` exclusively owned by this thread for `[0..m, 0..n]`.
+                            unsafe {
+                                exec_blis_micro_tile(
+                                    vt, mr, nr, mr_eff, nr_eff, kc, alpha, ap_ptr, bp_ptr,
+                                    cur_beta, c_raw, ic + ir, jc + jr, ldc, c_tile,
+                                );
                             }
                             a_panel_idx += 1;
                         }
-                        b_panel_idx += 1;
                     }
                 }
             }
@@ -1810,11 +1859,7 @@ pub fn blis_gemm_f32(
     });
 }
 
-/// Multi-core shared-B-panel BLIS GEMM across any CPU ISA (`AVX2`/`NEON`/`Scalar`).
-///
-/// Packs each `B[pc..pc+kc, jc..jc+nc]` L3-resident macro-panel ONCE (in parallel across `jr`
-/// micro-panels into a pooled buffer) and shares it read-only across all worker threads computing
-/// disjoint `M` row blocks with thread-local L2-resident `A` panels.
+/// Multi-core shared-B-panel BLIS GEMM across any CPU ISA (`AVX-512`/`AVX2`/`NEON`/`Scalar`).
 #[allow(clippy::too_many_arguments)]
 pub fn blis_gemm_f32_parallel(
     pool: &crate::cpu::pool::CpuWorkStealingPool,
@@ -1834,21 +1879,12 @@ pub fn blis_gemm_f32_parallel(
         return;
     }
     let vt = SimdKernelVTable::global();
-    let mr = vt.preferred_mr as usize;
-    let nr = vt.preferred_nr as usize;
-    let n_threads = pool.num_threads();
-
-    // Small matrices: single-threaded avoids barrier overhead completely.
-    if n_threads <= 1 || m * n * k < 65_536 {
+    let cfg = BlisTileConfig::for_vtable(vt, k, true);
+    let (mr, nr) = (cfg.mr, cfg.nr);
+    if pool.num_threads() <= 1 || m * n * k < 65_536 {
         blis_gemm_f32(m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
         return;
     }
-
-    // Use kc_max = 512 for medium K (<= 512) so 512x512 runs in a single K-pass (only 1 shared B-pack!),
-    // and kc_max = 256 for large K (> 512) to keep A micro-panels L2-resident across all CPU ISAs.
-    let kc_max = if k <= 512 { 512usize } else { 256usize };
-    let nc_max = ((1024 / nr).max(1)) * nr;
-    let mc_max = ((72 / mr).max(1)) * mr;
 
     static SHARED_B_PACK: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
     std::thread_local! {
@@ -1860,7 +1896,7 @@ pub fn blis_gemm_f32_parallel(
         .lock()
         .map(|mut g| core::mem::take(&mut *g))
         .unwrap_or_default();
-    let b_need = n.min(nc_max).div_ceil(nr) * nr * k.min(kc_max);
+    let b_need = n.min(cfg.nc_max).div_ceil(nr) * nr * k.min(cfg.kc_max);
     if b_pack.len() < b_need {
         b_pack.resize(b_need, 0.0f32);
     }
@@ -1868,15 +1904,14 @@ pub fn blis_gemm_f32_parallel(
     let row_blocks = m.div_ceil(mr);
     let c_base = c.as_mut_ptr() as usize;
 
-    for jc in (0..n).step_by(nc_max) {
-        let nc = (n - jc).min(nc_max);
+    for jc in (0..n).step_by(cfg.nc_max) {
+        let nc = (n - jc).min(cfg.nc_max);
         let n_b_panels = nc.div_ceil(nr);
-        for pc in (0..k).step_by(kc_max) {
-            let kc = (k - pc).min(kc_max);
+        for pc in (0..k).step_by(cfg.kc_max) {
+            let kc = (k - pc).min(cfg.kc_max);
             let cur_beta = if pc == 0 { beta } else { 1.0 };
-
-            // 1. Pack B[pc..pc+kc, jc..jc+nc] ONCE in parallel across `n_b_panels` micro-panels.
             let panel_len = kc * nr;
+
             pool.parallel_for_chunks_mut(
                 &mut b_pack[..n_b_panels * panel_len],
                 panel_len,
@@ -1884,19 +1919,10 @@ pub fn blis_gemm_f32_parallel(
                 |b_panel_idx, dst_panel| {
                     let jr = b_panel_idx * nr;
                     let nr_eff = (nc - jr).min(nr);
-                    for p in 0..kc {
-                        let src_row = (pc + p) * ldb + jc + jr;
-                        let dst_off = p * nr;
-                        dst_panel[dst_off..dst_off + nr_eff]
-                            .copy_from_slice(&b[src_row..src_row + nr_eff]);
-                        if nr_eff < nr {
-                            dst_panel[dst_off + nr_eff..dst_off + nr].fill(0.0);
-                        }
-                    }
+                    pack_b_micro_panel(b, ldb, pc, kc, jc + jr, nr, nr_eff, dst_panel);
                 },
             );
 
-            // 2. Parallel M-dimension macro-kernel sharing read-only `b_pack` in L3!
             let b_pack_ref = &b_pack[..n_b_panels * panel_len];
             pool.parallel_for(row_blocks, 1, |rb_start, rb_end| {
                 let r0 = rb_start * mr;
@@ -1908,83 +1934,32 @@ pub fn blis_gemm_f32_parallel(
                 WORKER_A_SCRATCH.with(|cell| {
                     let mut guard = cell.borrow_mut();
                     let (ref mut a_pack, ref mut c_tile) = *guard;
-                    let a_need = m_sub.min(mc_max).div_ceil(mr) * mr * kc;
-                    if a_pack.len() < a_need {
-                        a_pack.resize(a_need, 0.0f32);
-                    }
-                    if c_tile.len() < mr * nr {
-                        c_tile.resize(mr * nr, 0.0f32);
-                    }
+                    let a_need = m_sub.min(cfg.mc_max).div_ceil(mr) * mr * kc;
+                    if a_pack.len() < a_need { a_pack.resize(a_need, 0.0f32); }
+                    if c_tile.len() < mr * nr { c_tile.resize(mr * nr, 0.0f32); }
+                    let c_raw = c_base as *mut f32;
 
-                    for ic_rel in (0..m_sub).step_by(mc_max) {
+                    for ic_rel in (0..m_sub).step_by(cfg.mc_max) {
                         let ic = r0 + ic_rel;
-                        let mc = (m_sub - ic_rel).min(mc_max);
-
-                        let mut a_off = 0usize;
-                        for ir in (0..mc).step_by(mr) {
-                            let mr_eff = (mc - ir).min(mr);
-                            for p in 0..kc {
-                                for r in 0..mr_eff {
-                                    a_pack[a_off + r] = a[(ic + ir + r) * lda + pc + p];
-                                }
-                                for r in mr_eff..mr {
-                                    a_pack[a_off + r] = 0.0;
-                                }
-                                a_off += mr;
-                            }
-                        }
+                        let mc = (m_sub - ic_rel).min(cfg.mc_max);
+                        pack_a_micro_panels(a, lda, ic, mc, pc, kc, mr, a_pack);
 
                         for b_panel_idx in 0..n_b_panels {
                             let jr = b_panel_idx * nr;
                             let nr_eff = (nc - jr).min(nr);
-                            // SAFETY: `b_panel_idx < n_b_panels` and `b_pack_ref.len() == n_b_panels * kc * nr`.
+                            // SAFETY: `b_panel_idx < n_b_panels` and `b_pack_ref` is read-only shared.
                             let bp_ptr = unsafe { b_pack_ref.as_ptr().add(b_panel_idx * panel_len) };
                             let mut a_panel_idx = 0usize;
                             for ir in (0..mc).step_by(mr) {
                                 let mr_eff = (mc - ir).min(mr);
-                                // SAFETY: `a_pack` has capacity `>= a_need` for this `mc` block.
+                                // SAFETY: `a_pack` holds `mc.div_ceil(mr)` packed panels of size `kc * mr`.
                                 let ap_ptr = unsafe { a_pack.as_ptr().add(a_panel_idx * kc * mr) };
-                                if mr_eff == mr && nr_eff == nr {
-                                    // SAFETY: workers own disjoint row ranges `[r0..r1)` of `c`.
-                                    unsafe {
-                                        let c_ptr = (c_base as *mut f32)
-                                            .add((ic + ir) * ldc + jc + jr);
-                                        (vt.gemm_ukernel_f32)(
-                                            kc, alpha, ap_ptr, bp_ptr, cur_beta, c_ptr, ldc,
-                                        );
-                                    }
-                                } else {
-                                    // SAFETY: workers own disjoint row ranges `[r0..r1)` of `c`.
-                                    unsafe {
-                                        let c_raw = c_base as *mut f32;
-                                        if cur_beta != 0.0 {
-                                            for r in 0..mr_eff {
-                                                let src = c_raw.add((ic + ir + r) * ldc + jc + jr);
-                                                core::ptr::copy_nonoverlapping(
-                                                    src,
-                                                    c_tile.as_mut_ptr().add(r * nr),
-                                                    nr_eff,
-                                                );
-                                            }
-                                        }
-                                        (vt.gemm_ukernel_f32)(
-                                            kc,
-                                            alpha,
-                                            ap_ptr,
-                                            bp_ptr,
-                                            cur_beta,
-                                            c_tile.as_mut_ptr(),
-                                            nr,
-                                        );
-                                        for r in 0..mr_eff {
-                                            let dst = c_raw.add((ic + ir + r) * ldc + jc + jr);
-                                            core::ptr::copy_nonoverlapping(
-                                                c_tile.as_ptr().add(r * nr),
-                                                dst,
-                                                nr_eff,
-                                            );
-                                        }
-                                    }
+                                // SAFETY: workers own strictly disjoint row ranges `[r0..r1)` of `c`.
+                                unsafe {
+                                    exec_blis_micro_tile(
+                                        vt, mr, nr, mr_eff, nr_eff, kc, alpha, ap_ptr, bp_ptr,
+                                        cur_beta, c_raw, ic + ir, jc + jr, ldc, c_tile,
+                                    );
                                 }
                                 a_panel_idx += 1;
                             }

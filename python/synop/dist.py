@@ -364,7 +364,7 @@ class PipelineParallel1F1B:
                 if s_idx < self.num_stages - 1:
                     h_raw = stage(h_raw)
 
-            # 2. Reverse-stage backward (stage S-1 -> stage 0) with exact cross-GPU activation VJP handoff
+            # 2. Reverse-stage backward (stage S-1 -> stage 0) via shared exact VJP helper
             upstream_grad = None
             for s_idx in range(self.num_stages - 1, -1, -1):
                 dev_str = f"cuda:{self.device_ids[s_idx]}"
@@ -372,29 +372,18 @@ class PipelineParallel1F1B:
                 for p in stage.parameters():
                     p.grad = None
 
-                with synop.grad_engine(device=dev_str) as eng:
-                    in_param = synop.nn.Parameter(stage_inputs_raw[s_idx], requires_grad=(s_idx > 0))
-                    if s_idx > 0:
-                        tape = eng.ensure_tape()
-                        in_tracked = tape.leaf(in_param.data, requires_grad=True)
-                        eng.record_param_leaf(in_param, in_tracked)
-                    else:
-                        in_tracked = stage_inputs_raw[s_idx]
-                    out_s = stage(in_tracked)
-                    if s_idx == self.num_stages - 1:
-                        tgt = microbatch_targets[mb].to(dev_str)
-                        loss = loss_fn(out_s, tgt)
-                        total_loss += float(loss.item())
-                    else:
-                        # Exact VJP injection via MSE surrogate: d/dy MSE(y, stop(y) - (N/2)*g) == g
-                        g_local = upstream_grad.to(dev_str)
-                        out_raw = out_s.tensor() if callable(getattr(out_s, "tensor", None)) else out_s
-                        half_n = synop.Tensor.from_list([0.5 * float(g_local.numel)], [1]).to(dev_str)
-                        surrogate_tgt = out_raw - (g_local * half_n)
-                        loss = synop.functional.mse_loss(out_s, surrogate_tgt)
-                    loss.backward()
-
-                upstream_grad = in_param.grad if s_idx > 0 else None
+                is_last = s_idx == self.num_stages - 1
+                upstream_grad, mb_loss = synop.autograd._run_stage_vjp_backward(
+                    stage,
+                    stage_inputs_raw[s_idx],
+                    need_input_grad=(s_idx > 0),
+                    device=dev_str,
+                    loss_fn=loss_fn if is_last else None,
+                    target=microbatch_targets[mb].to(dev_str) if is_last else None,
+                    upstream_grad=None if is_last else upstream_grad,
+                )
+                if is_last:
+                    total_loss += mb_loss
                 for p_idx, p in enumerate(stage.parameters()):
                     if p.grad is not None:
                         if accum_grads[s_idx][p_idx] is None:

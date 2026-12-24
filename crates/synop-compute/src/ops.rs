@@ -579,6 +579,7 @@ pub fn swiglu_bwd(
 }
 
 /// FlashAttention-2 GQA Causal SDPA Backward: `(dO, Q, K, V, O, LSE, is_causal) -> (dQ, dK, dV)`.
+/// Supports F32, BF16, and F16 inputs (promotes BF16/F16 to F32/TF32 BLAS backward and casts grads back).
 pub fn sdpa_bwd(
     ctx: &ComputeContext,
     do_t: &DenseTensor,
@@ -589,6 +590,25 @@ pub fn sdpa_bwd(
     lse: &DenseTensor,
     is_causal: bool,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let io_dtype = q.dtype();
+    if io_dtype != ScalarDType::F32 {
+        let do32 = do_t.cast(ctx, ScalarDType::F32)?;
+        let q32 = q.cast(ctx, ScalarDType::F32)?;
+        let k32 = k.cast(ctx, ScalarDType::F32)?;
+        let v32 = v.cast(ctx, ScalarDType::F32)?;
+        let o32 = o.cast(ctx, ScalarDType::F32)?;
+        let lse32 = if lse.dtype() == ScalarDType::F32 {
+            lse.clone()
+        } else {
+            lse.cast(ctx, ScalarDType::F32)?
+        };
+        let (dq32, dk32, dv32) = sdpa_bwd(ctx, &do32, &q32, &k32, &v32, &o32, &lse32, is_causal)?;
+        return Ok((
+            dq32.cast(ctx, io_dtype)?,
+            dk32.cast(ctx, io_dtype)?,
+            dv32.cast(ctx, io_dtype)?,
+        ));
+    }
     let scale = 1.0f32 / (q.dims()[3] as f32).sqrt();
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {

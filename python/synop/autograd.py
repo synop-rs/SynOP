@@ -124,4 +124,114 @@ __all__ = [
     "pinn_pde_derivatives",
     "ImplicitIftSolver",
     "NeuralOdeAdjoint",
+    "checkpoint_sequential",
 ]
+
+
+def _run_stage_vjp_backward(
+    stage_fn,
+    stage_input,
+    *,
+    need_input_grad: bool,
+    device,
+    loss_fn=None,
+    target=None,
+    upstream_grad=None,
+):
+    """Shared exact GPU-native VJP backward helper for Activation Checkpointing & PP 1F1B.
+
+    Runs `stage_fn(stage_input)` inside `grad_engine(device=device)`, either computing `loss_fn`
+    at the terminal stage or injecting `upstream_grad` via exact MSE surrogate
+    `d/dy MSE(y, stop(y) - (N/2) * g) == g`, and returns `(input_grad_or_None, scalar_loss)`.
+    """
+    import synop
+
+    loss_val = 0.0
+    with synop.grad_engine(device=device) as eng:
+        in_param = synop.nn.Parameter(stage_input, requires_grad=need_input_grad)
+        if need_input_grad:
+            tape = eng.ensure_tape()
+            cur = tape.leaf(in_param.data, requires_grad=True)
+            eng.record_param_leaf(in_param, cur)
+        else:
+            cur = stage_input
+
+        out = stage_fn(cur)
+        if loss_fn is not None:
+            loss = loss_fn(out, target)
+            loss_val = float(loss.item())
+        else:
+            g_local = upstream_grad.to(device)
+            out_raw = out.tensor() if callable(getattr(out, "tensor", None)) else out
+            half_n = synop.Tensor.from_list([0.5 * float(g_local.numel)], [1]).to(device)
+            loss = synop.functional.mse_loss(out, out_raw - (g_local * half_n))
+        loss.backward()
+
+    return (in_param.grad if need_input_grad else None), loss_val
+
+
+def checkpoint_sequential(
+    modules,
+    segments: int,
+    x,
+    target,
+    loss_fn,
+    *,
+    device=None,
+) -> float:
+    """Activation Checkpointing (`O(sqrt(L))` VRAM) for sequential layer stacks.
+
+    Runs forward pass saving ONLY segment boundary tensors (discarding all intermediate layer
+    activations), then recomputes each segment in reverse order during backward and propagates
+    exact GPU-native activation gradients across segment boundaries.
+
+    Returns the scalar loss value as `float`, with exact `.grad` populated on all parameters.
+    """
+    mods = list(modules)
+    n = len(mods)
+    if n == 0:
+        raise ValueError("checkpoint_sequential requires at least 1 module")
+    n_seg = max(1, min(int(segments), n))
+    seg_size = (n + n_seg - 1) // n_seg
+    seg_groups = [mods[i : i + seg_size] for i in range(0, n, seg_size)]
+
+    dev_spec = device if device is not None else x.device
+
+    # 1. Forward pass without recording autograd tape: store ONLY segment boundary inputs.
+    boundaries = []
+    h = x
+    for s_idx, group in enumerate(seg_groups):
+        boundaries.append(h)
+        if s_idx < len(seg_groups) - 1:
+            for mod in group:
+                h = mod(h)
+
+    # 2. Reverse-segment recompute + exact VJP handoff via shared `_run_stage_vjp_backward`.
+    upstream_grad = None
+    loss_val = 0.0
+    for s_idx in range(len(seg_groups) - 1, -1, -1):
+        group = seg_groups[s_idx]
+        for mod in group:
+            for p in mod.parameters():
+                p.grad = None
+
+        def _run_group(inp, _grp=group):
+            cur = inp
+            for m in _grp:
+                cur = m(cur)
+            return cur
+
+        is_last = s_idx == len(seg_groups) - 1
+        upstream_grad, seg_loss = _run_stage_vjp_backward(
+            _run_group,
+            boundaries[s_idx],
+            need_input_grad=(s_idx > 0),
+            device=dev_spec,
+            loss_fn=loss_fn if is_last else None,
+            target=target if is_last else None,
+            upstream_grad=None if is_last else upstream_grad,
+        )
+        if is_last:
+            loss_val = seg_loss
+
+    return loss_val

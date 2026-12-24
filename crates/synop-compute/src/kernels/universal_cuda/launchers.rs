@@ -422,6 +422,14 @@ pub fn select_conv2d_algorithm(
     }
 }
 
+const WINOGRAD_L2_SCRATCH_BYTES: usize = 24 * 1024 * 1024;
+const IM2COL_L2_SCRATCH_BYTES: usize = 16 * 1024 * 1024;
+
+#[inline]
+fn compute_l2_batch_chunk(per_img_bytes: usize, budget_bytes: usize, n_batch: usize) -> usize {
+    (budget_bytes / per_img_bytes.max(1)).clamp(1, n_batch)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn cuda_conv2d_fwd_f32(
     ctx: &ComputeContext,
@@ -472,7 +480,7 @@ pub fn cuda_conv2d_fwd_f32(
 
         // 2. Cap V + M scratch to <= 24 MiB (keeps working set strictly inside 32 MiB L2 with room for U/X/Out)
         let per_img_vm_bytes = (16 * (c_in + c_out) * tiles_per_img * 4).max(1);
-        let max_chunk = (24 * 1024 * 1024 / per_img_vm_bytes).clamp(1, n_batch);
+        let max_chunk = compute_l2_batch_chunk(per_img_vm_bytes, WINOGRAD_L2_SCRATCH_BYTES, n_batch);
         let max_p = max_chunk * tiles_per_img;
         let v_buf = DenseTensor::allocate(
             ctx,
@@ -588,7 +596,7 @@ pub fn cuda_conv2d_fwd_f32(
         let col_batch_elems = k_rows * hw_out;
         let col_batch_bytes = (col_batch_elems * 4).max(1);
         // Cap im2col scratch to <= 16 MiB (L2-cache resident) while batching multiple N via W broadcast!
-        let max_chunk = (16 * 1024 * 1024 / col_batch_bytes).clamp(1, n_batch);
+        let max_chunk = compute_l2_batch_chunk(col_batch_bytes, IM2COL_L2_SCRATCH_BYTES, n_batch);
         let col_buf = DenseTensor::allocate(
             ctx,
             &[max_chunk as i64, k_rows as i64, hw_out as i64],
@@ -789,7 +797,7 @@ pub fn cuda_conv2d_bwd_f32(
         let n_tx = w_out.div_ceil(2);
         let tiles_per_img = n_ty * n_tx;
         let per_img_bytes = (16 * (c_in + c_out) * tiles_per_img * 4).max(1);
-        let max_chunk = (24 * 1024 * 1024 / per_img_bytes).clamp(1, n_batch);
+        let max_chunk = compute_l2_batch_chunk(per_img_bytes, WINOGRAD_L2_SCRATCH_BYTES, n_batch);
         let max_p = max_chunk * tiles_per_img;
 
         let du_buf = DenseTensor::allocate(
@@ -888,7 +896,7 @@ pub fn cuda_conv2d_bwd_f32(
             let k_rows = c_in * kh * kw;
             let col_batch_elems = k_rows * hw_out;
             let col_batch_bytes = (col_batch_elems * 4).max(1);
-            let max_chunk = (16 * 1024 * 1024 / col_batch_bytes).clamp(1, n_batch);
+            let max_chunk = compute_l2_batch_chunk(col_batch_bytes, IM2COL_L2_SCRATCH_BYTES, n_batch);
             let col_buf = DenseTensor::allocate(
                 ctx,
                 &[max_chunk as i64, k_rows as i64, hw_out as i64],
