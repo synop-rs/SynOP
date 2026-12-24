@@ -160,6 +160,16 @@ class DistributedDataParallel:
             self.pg.all_reduce_coalesced(grad_groups, op=op, async_op=async_op)
         return len(grad_groups)
 
+    def step(self, optimizers: list, **kwargs) -> list:
+        """Executes each replica's optimizer step inside its matching CUDA `grad_engine` context."""
+        import synop
+
+        results = []
+        for dev_id, opt in zip(self.device_ids, optimizers):
+            with synop.grad_engine(device=f"cuda:{dev_id}"):
+                results.append(opt.step(**kwargs))
+        return results
+
     def synchronize(self) -> None:
         self.pg.synchronize()
 

@@ -134,8 +134,7 @@ def test_ddp_live_multi_gpu_training_matches_single_gpu():
                 loss.backward()
         n_synced = ddp.sync_gradients(op="avg")
         assert n_synced == len(ddp.replicas[0].parameters())
-        for opt in opts_ddp:
-            opt.step()
+        ddp.step(opts_ddp)
 
     # Check rank-0 vs rank-1 bit/numeric agreement and single-GPU global-batch equivalence
     for pr, p0, p1 in zip(
