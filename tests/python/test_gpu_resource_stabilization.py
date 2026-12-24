@@ -17,7 +17,7 @@ def _has_cuda() -> bool:
 def test_tensor_zeros_dtype_and_cast_cpu():
     z = synop.Tensor.zeros([4, 8], device="cpu", dtype="bf16")
     assert z.shape == [4, 8]
-    assert "bf16" in str(z.dtype).lower()
+    assert str(z.dtype).lower() in ("bf16", "bfloat16")
     z32 = z.cast("f32")
     assert z32.shape == [4, 8]
     assert all(v == 0.0 for v in z32.tolist())
