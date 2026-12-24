@@ -344,16 +344,47 @@ class PipelineParallel1F1B:
         ]
         total_loss = 0.0
         for mb in range(n_mb):
-            h = microbatch_inputs[mb].to(f"cuda:{self.device_ids[0]}")
+            # 1. Forward across all GPU stages, saving per-stage activation boundary tensors
+            stage_inputs_raw: list = []
+            h_raw = microbatch_inputs[mb].to(f"cuda:{self.device_ids[0]}")
             for s_idx, stage in enumerate(self.stages):
                 if s_idx > 0:
-                    h = h.to(f"cuda:{self.device_ids[s_idx]}")
-                h = stage(h)
-            tgt = microbatch_targets[mb].to(f"cuda:{self.device_ids[-1]}")
-            loss = loss_fn(h, tgt)
-            total_loss += float(loss.value) if hasattr(loss, "value") else float(loss.item())
-            loss.backward()
-            for s_idx, stage in enumerate(self.stages):
+                    h_raw = h_raw.to(f"cuda:{self.device_ids[s_idx]}")
+                stage_inputs_raw.append(h_raw)
+                if s_idx < self.num_stages - 1:
+                    h_raw = stage(h_raw)
+
+            # 2. Reverse-stage backward (stage S-1 -> stage 0) with exact cross-GPU activation VJP handoff
+            upstream_grad = None
+            for s_idx in range(self.num_stages - 1, -1, -1):
+                dev_str = f"cuda:{self.device_ids[s_idx]}"
+                stage = self.stages[s_idx]
+                for p in stage.parameters():
+                    p.grad = None
+
+                with synop.grad_engine(device=dev_str) as eng:
+                    in_param = synop.nn.Parameter(stage_inputs_raw[s_idx], requires_grad=(s_idx > 0))
+                    if s_idx > 0:
+                        tape = eng.ensure_tape()
+                        in_tracked = tape.leaf(in_param.data, requires_grad=True)
+                        eng.record_param_leaf(in_param, in_tracked)
+                    else:
+                        in_tracked = stage_inputs_raw[s_idx]
+                    out_s = stage(in_tracked)
+                    if s_idx == self.num_stages - 1:
+                        tgt = microbatch_targets[mb].to(dev_str)
+                        loss = loss_fn(out_s, tgt)
+                        total_loss += float(loss.item())
+                    else:
+                        # Exact VJP injection via MSE surrogate: d/dy MSE(y, stop(y) - (N/2)*g) == g
+                        g_local = upstream_grad.to(dev_str)
+                        out_raw = out_s.tensor if hasattr(out_s, "tensor") else out_s
+                        half_n = synop.Tensor.from_list([0.5 * float(g_local.numel)], [1]).to(dev_str)
+                        surrogate_tgt = out_raw - (g_local * half_n)
+                        loss = synop.functional.mse_loss(out_s, surrogate_tgt)
+                    loss.backward()
+
+                upstream_grad = in_param.grad if s_idx > 0 else None
                 for p_idx, p in enumerate(stage.parameters()):
                     if p.grad is not None:
                         if accum_grads[s_idx][p_idx] is None:

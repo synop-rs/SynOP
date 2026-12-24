@@ -117,19 +117,21 @@ def test_ddp_live_multi_gpu_training_matches_single_gpu():
 
     for _step in range(3):
         # Single-GPU reference step
-        opt_ref.zero_grad()
-        pred_ref = ref_model(x_ref)
-        loss_ref = synop.functional.mse_loss(pred_ref, y_ref)
-        loss_ref.backward()
-        opt_ref.step()
+        with synop.grad_engine(device=f"cuda:{devs[0]}"):
+            opt_ref.zero_grad()
+            pred_ref = ref_model(x_ref)
+            loss_ref = synop.functional.mse_loss(pred_ref, y_ref)
+            loss_ref.backward()
+            opt_ref.step()
 
         # 2-GPU NCCL DDP step
         for opt in opts_ddp:
             opt.zero_grad()
         for r in range(2):
-            pred = ddp.replicas[r](x_shards[r])
-            loss = synop.functional.mse_loss(pred, y_shards[r])
-            loss.backward()
+            with synop.grad_engine(device=f"cuda:{devs[r]}"):
+                pred = ddp.replicas[r](x_shards[r])
+                loss = synop.functional.mse_loss(pred, y_shards[r])
+                loss.backward()
         n_synced = ddp.sync_gradients(op="avg")
         assert n_synced == len(ddp.replicas[0].parameters())
         for opt in opts_ddp:
