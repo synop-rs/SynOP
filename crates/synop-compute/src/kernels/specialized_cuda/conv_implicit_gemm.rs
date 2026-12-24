@@ -891,8 +891,8 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
 
     union {
         struct {
-            float in_buf[2][8][4][44]; // 22,528 B (16B aligned + 176%32==16 -> 0 bank conflicts across slices!)
-            float b_buf[2][32][28];    //  7,168 B (stride 28 = 16B aligned + 0 bank conflicts!)
+            float in_buf[3][8][4][44]; // 33,792 B (3-stage cp.async, 0 bank conflicts!)
+            float b_buf[3][32][28];    // 10,752 B -> Total 44,544 B (43.5 KiB, 2 blocks/SM!)
         } ab;
         float epi[32][128];            // 16,384 B (16B aligned for float4 STG.128 epilogue!)
     } __shared__ sm;
@@ -963,6 +963,13 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
         h_dk = t - h_ci * kd;
     }
 
+    bool all_zero_halo = (ow == 32U) && (iw == 32U);
+    if (all_zero_halo && tid < 128) {
+        sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = 0.0f;
+        sm.ab.in_buf[1][h_s][h_r][h_sm_idx] = 0.0f;
+        sm.ab.in_buf[2][h_s][h_r][h_sm_idx] = 0.0f;
+    }
+
     auto issue_stage = [&](unsigned int s_base, int stage, float& halo_reg) {
         // 1. Interior 32 W pixels via 16B cp.async (1 instruction per thread)
         {
@@ -995,8 +1002,8 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
             synop_cp_async_16b_zero(&sm.ab.b_buf[stage][b_n][b_cg * 4], gptr, ok);
         }
         synop_cp_async_commit();
-        // 3. Prefetch halo into register only (defer STS until after MMA to avoid stalling LSU!)
-        if (tid < 128) {
+        // 3. Halo prefetch (skipped completely when ow==32 && iw==32!)
+        if (!all_zero_halo && tid < 128) {
             float hv = 0.0f;
             if (h_slice_cur < s_end && r_bi[h_r] < n) {
                 int d_i = r_bd[h_r] + (int)h_dk;
@@ -1026,6 +1033,10 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
         koff1[sub] = 4 + (k1 - ks1[sub] * 3) - pw;
     }
 
+    // Precompute ldmatrix.x4 B row/col indices for this lane (N=16 per warp)
+    int b_ldm_n = wn * 16 + ((lane >> 4) << 3) + (lane & 7);
+    int b_ldm_k4 = ((lane >> 3) & 1) << 2;
+
     float acc[2][2][4];
     #pragma unroll
     for (int mt = 0; mt < 2; ++mt)
@@ -1033,25 +1044,27 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
         for (int nt = 0; nt < 2; ++nt)
             acc[mt][nt][0] = acc[mt][nt][1] = acc[mt][nt][2] = acc[mt][nt][3] = 0.0f;
 
-    float next_hv = 0.0f;
-    issue_stage(s_start, 0, next_hv);
-    if (tid < 128) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = next_hv;
-    synop_cp_async_wait_0();
+    unsigned int total_iters = (s_end - s_start + 7U) >> 3;
+    float hv_cur = 0.0f, hv_nxt = 0.0f;
+    issue_stage(s_start, 0, hv_cur);
+    if (!all_zero_halo && tid < 128) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = hv_cur;
+    if (total_iters > 1U) {
+        issue_stage(s_start + 8U, 1, hv_cur);
+        synop_cp_async_wait_1();
+    } else {
+        synop_cp_async_wait_0();
+    }
     __syncthreads();
 
-    int cur_stage = 0;
-    for (unsigned int s_base = s_start; s_base < s_end; s_base += 8U) {
-        int next_stage = cur_stage ^ 1;
-        unsigned int next_s = s_base + 8U;
-        if (next_s < s_end) {
-            issue_stage(next_s, next_stage, next_hv);
+    int st0 = 0, st1 = 1, st2 = 2;
+    for (unsigned int it = 0U; it < total_iters; ++it) {
+        if (it + 2U < total_iters) {
+            issue_stage(s_start + (it + 2U) * 8U, st2, hv_nxt);
         }
 
-        // 3 MMA k-substeps (BK = 24 = 3 * 8, zero division, zero bank conflict!)
+        // 3 MMA k-substeps using ldmatrix.x4 for B (1 instruction loads both nt=0,1!)
         #pragma unroll
         for (int sub = 0; sub < 3; ++sub) {
-            int k0 = sub * 8 + t_in_g;
-            int k1 = k0 + 4;
             int s0 = ks0[sub], off0 = koff0[sub];
             int s1 = ks1[sub], off1 = koff1[sub];
 
@@ -1060,33 +1073,42 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
             for (int mt = 0; mt < 2; ++mt) {
                 int w0 = mt * 16 + group_id;
                 int w1 = w0 + 8;
-                a_f[mt][0] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w0 + off0]);
-                a_f[mt][1] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w1 + off0]);
-                a_f[mt][2] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w0 + off1]);
-                a_f[mt][3] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w1 + off1]);
+                a_f[mt][0] = __float_as_uint(sm.ab.in_buf[st0][s0][wm][w0 + off0]);
+                a_f[mt][1] = __float_as_uint(sm.ab.in_buf[st0][s0][wm][w1 + off0]);
+                a_f[mt][2] = __float_as_uint(sm.ab.in_buf[st0][s1][wm][w0 + off1]);
+                a_f[mt][3] = __float_as_uint(sm.ab.in_buf[st0][s1][wm][w1 + off1]);
             }
+            unsigned int b0_0, b1_0, b0_1, b1_1;
+            synop_ldmatrix_x4(b0_0, b1_0, b0_1, b1_1, &sm.ab.b_buf[st0][b_ldm_n][sub * 8 + b_ldm_k4]);
             #pragma unroll
-            for (int nt = 0; nt < 2; ++nt) {
-                int n_row = wn * 16 + nt * 8 + group_id;
-                unsigned int b0 = __float_as_uint(sm.ab.b_buf[cur_stage][n_row][k0]);
-                unsigned int b1 = __float_as_uint(sm.ab.b_buf[cur_stage][n_row][k1]);
-                #pragma unroll
-                for (int mt = 0; mt < 2; ++mt) {
-                    synop_mma_m16n8k8_tf32(
-                        acc[mt][nt][0], acc[mt][nt][1], acc[mt][nt][2], acc[mt][nt][3],
-                        a_f[mt][0], a_f[mt][1], a_f[mt][2], a_f[mt][3],
-                        b0, b1,
-                        acc[mt][nt][0], acc[mt][nt][1], acc[mt][nt][2], acc[mt][nt][3]
-                    );
-                }
+            for (int mt = 0; mt < 2; ++mt) {
+                synop_mma_m16n8k8_tf32(
+                    acc[mt][0][0], acc[mt][0][1], acc[mt][0][2], acc[mt][0][3],
+                    a_f[mt][0], a_f[mt][1], a_f[mt][2], a_f[mt][3],
+                    b0_0, b1_0,
+                    acc[mt][0][0], acc[mt][0][1], acc[mt][0][2], acc[mt][0][3]
+                );
+                synop_mma_m16n8k8_tf32(
+                    acc[mt][1][0], acc[mt][1][1], acc[mt][1][2], acc[mt][1][3],
+                    a_f[mt][0], a_f[mt][1], a_f[mt][2], a_f[mt][3],
+                    b0_1, b1_1,
+                    acc[mt][1][0], acc[mt][1][1], acc[mt][1][2], acc[mt][1][3]
+                );
             }
         }
 
-        if (next_s < s_end) {
-            if (tid < 128) sm.ab.in_buf[next_stage][h_s][h_r][h_sm_idx] = next_hv;
-            synop_cp_async_wait_0();
+        if (it + 1U < total_iters) {
+            if (!all_zero_halo && tid < 128) {
+                sm.ab.in_buf[st1][h_s][h_r][h_sm_idx] = hv_cur;
+                hv_cur = hv_nxt;
+            }
+            if (it + 2U < total_iters) {
+                synop_cp_async_wait_1();
+            } else {
+                synop_cp_async_wait_0();
+            }
             __syncthreads();
-            cur_stage = next_stage;
+            int tmp = st0; st0 = st1; st1 = st2; st2 = tmp;
         }
     }
 
@@ -1245,6 +1267,12 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
         h_dk = t - h_ci * kd;
     }
 
+    bool all_zero_halo = (ow == 32U) && (iw == 32U);
+    if (all_zero_halo && tid < 128) {
+        sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = 0.0f;
+        sm.ab.in_buf[1][h_s][h_r][h_sm_idx] = 0.0f;
+    }
+
     auto issue_stage = [&](unsigned int s_base, int stage, float& halo_reg) {
         {
             bool ok = false;
@@ -1280,7 +1308,7 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
             }
         }
         synop_cp_async_commit();
-        if (tid < 128) {
+        if (!all_zero_halo && tid < 128) {
             float hv = 0.0f;
             if (h_slice_cur < s_end && r_bi[h_r] < n) {
                 int d_i = r_bd[h_r] + (int)h_dk;
@@ -1309,6 +1337,9 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
         koff1[sub] = 4 + (k1 - ks1[sub] * 3) - pw;
     }
 
+    int b_ldm_n0 = wn * 32 + ((lane >> 4) << 3) + (lane & 7);
+    int b_ldm_k4 = ((lane >> 3) & 1) << 2;
+
     float acc[2][4][4];
     #pragma unroll
     for (int mt = 0; mt < 2; ++mt)
@@ -1318,7 +1349,7 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
 
     float next_hv = 0.0f;
     issue_stage(s_start, 0, next_hv);
-    if (tid < 128) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = next_hv;
+    if (!all_zero_halo && tid < 128) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = next_hv;
     synop_cp_async_wait_0();
     __syncthreads();
 
@@ -1332,8 +1363,6 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
 
         #pragma unroll
         for (int sub = 0; sub < 3; ++sub) {
-            int k0 = sub * 8 + t_in_g;
-            int k1 = k0 + 4;
             int s0 = ks0[sub], off0 = koff0[sub];
             int s1 = ks1[sub], off1 = koff1[sub];
 
@@ -1347,17 +1376,17 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
                 a_f[mt][2] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w0 + off1]);
                 a_f[mt][3] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w1 + off1]);
             }
+            unsigned int b_f[4][2];
+            synop_ldmatrix_x4(b_f[0][0], b_f[0][1], b_f[1][0], b_f[1][1], &sm.ab.b_buf[cur_stage][b_ldm_n0][sub * 8 + b_ldm_k4]);
+            synop_ldmatrix_x4(b_f[2][0], b_f[2][1], b_f[3][0], b_f[3][1], &sm.ab.b_buf[cur_stage][b_ldm_n0 + 16][sub * 8 + b_ldm_k4]);
             #pragma unroll
             for (int nt = 0; nt < 4; ++nt) {
-                int n_row = wn * 32 + nt * 8 + group_id;
-                unsigned int b0 = __float_as_uint(sm.ab.b_buf[cur_stage][n_row][k0]);
-                unsigned int b1 = __float_as_uint(sm.ab.b_buf[cur_stage][n_row][k1]);
                 #pragma unroll
                 for (int mt = 0; mt < 2; ++mt) {
                     synop_mma_m16n8k8_tf32(
                         acc[mt][nt][0], acc[mt][nt][1], acc[mt][nt][2], acc[mt][nt][3],
                         a_f[mt][0], a_f[mt][1], a_f[mt][2], a_f[mt][3],
-                        b0, b1,
+                        b_f[nt][0], b_f[nt][1],
                         acc[mt][nt][0], acc[mt][nt][1], acc[mt][nt][2], acc[mt][nt][3]
                     );
                 }
@@ -1365,7 +1394,7 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
         }
 
         if (next_s < s_end) {
-            if (tid < 128) sm.ab.in_buf[next_stage][h_s][h_r][h_sm_idx] = next_hv;
+            if (!all_zero_halo && tid < 128) sm.ab.in_buf[next_stage][h_s][h_r][h_sm_idx] = next_hv;
             synop_cp_async_wait_0();
             __syncthreads();
             cur_stage = next_stage;
