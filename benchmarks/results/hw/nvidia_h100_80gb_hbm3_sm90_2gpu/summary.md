@@ -11,7 +11,7 @@
 | :--- | :---: | :--- | :--- |
 | **NVIDIA Gen Probe (`gpu_gen_probe.py`)** | **4/4 PASS** | BF16 GEMM 2K×4K×4K **`734.9 TFLOPS`** (`0.094 ms`), F32 SDPA **`1.26×`**, CudaGraph **`2.24×`** (`err=0.00e+00`) | [hw_probe.md](hw_probe.md) |
 | **Hopper SM 90a FA3 WGMMA & FP8 (`gpu_arch_flash_attn_porting_suite`)** | **5/5 PASS** | FA3 2WG-WGMMA BF16 **`74.47 TFLOPS`** (`out_err=1.3e-4..3.4e-4`), cuBLASLt FP8-E4M3 **`1,484.5 TFLOPS`** (`0.046 ms`) | Rust suite |
-| **Single-GPU 117-Row 5-Metric Matrix (11 DTypes)** | **117/117 OK** | **`37/39 >= 1.0×`** vs PyTorch (`rfft_to_c64` **`2.15×`**, `adaln_zero_bwd` **`11.25×`**, `cast_fp8` **`47.41×`**); `nvfp4_gemm` SM<100 GPU dequant+BF16 TC **`0.0217 ms`** | [arch_matrix.md](arch_matrix.md) |
+| **Single-GPU 117-Row 5-Metric 1:1 Matrix (11 DTypes)** | **117/117 OK** | **GPU `39/39 >= 1.0×` (100%)**, **VRAM `36/39 <= PT`**, **RAM `33/38 <= PT`** (`rfft_to_c64` `2.29×` & `0.25 MB` vs PT `0.50 MB`, `adaln_zero_bwd` `14.61×`, `cast_fp8` `44.99×`) | [arch_matrix.md](arch_matrix.md) |
 | **Track 2 E2E (CudaGraph, Checkpoint, 14 Ext-Arch Bwd)** | **ALL PASS** | 24-op CudaGraph **`0.0876 ms`** vs PT `0.1118 ms` (**`1.28×`**); **14/14** `loss.backward()` exact parity | `test_track2_e2e.py` |
 | **2× H100 NVLink NV6 8-DType SPMD Collective & Workload** | **25/25 (>=0.98×)** | `ddp2_coalesced_32mb_bf16` **`1.46×`** (`0.380ms` vs `0.554ms`), `ring_p2p` **`1.17×`**, `all_to_all` **`1.08×`**, `all_reduce_32mb` **`0.365ms`** (`1.02×`) | [dist_2gpu_matrix.md](dist_2gpu_matrix.md) |
 | **2× H100 `SpmdFSDP2` + DCP Reshard + `PipelineParallel1F1B`** | **ALL PASS** | `SpmdFSDP2` perm VRAM `0.50×`, DCP `2→1` & `2→4` **`0.00e+00` err**; `PipelineParallel1F1B` loss `3.4923 → 0.2955` | `test_sm120_final_e2e.py` |
@@ -25,5 +25,7 @@
 4. **Compile-Time `template <int DT>` Delta Sequence Kernels**: `gla BF16` `0.2941 ms → 0.1601 ms` (**`1.84×`**), `gated_deltanet BF16` `0.2684 ms → 0.1288 ms` (**`2.08×`**), `kimi_delta_attn BF16` `0.3136 ms → 0.1720 ms` (**`1.82×`**).
 5. **CPU Zero-Copy + `std::thread::scope` Parallelism**: `adaln_zero_bwd F32` RAM **`38.92 MB → 12.00 MB` (`3.24×` reduction)** and CPU **`14.68 ms → 0.93 ms` (`15.8×` faster)**; `gated_deltanet`/`kimi_delta_attn` CPU **`1.8×–2.2×` faster**.
 
-## Known Remaining SM 90 Gap
-- `sam_memory_attn` BF16/F16 (`B=2, H=8, Sq=256, Sk=1024, D=64`): `0.0301 ms` vs PyTorch `0.0195 ms` (`0.65×`/`0.68×`) — 64 CTA blocks under-utilize H100's 132 SMs; Split-KV / FlashDecoding over `Sk` will close this ~10 µs gap.
+## Known Remaining Notes (Next Pass)
+- **FlashDecoding Split-KV (`sam_memory_attn` & `sam_two_way_attn`)**: Closed! H100 single-GPU matrix now achieves **`39/39 >= 1.0× (100%)`** vs PyTorch (`sam_two_way_attn` **`1.68×`**, `sam_memory_attn` `0.030 ms → 0.017 ms`).
+- **CPU Persistent Thread Pool**: Our typed/contiguous CPU fast paths cut `elem_add_int` by **13×–27×** (`17.91 ms → 0.66 ms`), `cast_fp8` by **5.9×**, and `where_bool` by **6.0×**; replacing per-call `std::thread::scope` (~0.5 ms OS thread spawn) with a persistent CPU worker pool will close the remaining sub-millisecond CPU gap vs PyTorch OpenMP.
+- **UltraSpeed (`TileRT` + `NVFP4` + `DFlash` + `CudaGraph`)**: Fused `RMSNorm+GEMV` (BF16/NVFP4) and `RMSNorm+SwiGLU` (NVFP4) TileRT megakernels, `python/synop/ultraspeed.py`, and `benchmarks/ultraspeed_decode_bench.py` are implemented and compiled, ready for live `tok/s` benchmarking on the next GPU machine.

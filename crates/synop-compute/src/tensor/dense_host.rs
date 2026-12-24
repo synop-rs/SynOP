@@ -97,6 +97,37 @@ impl DenseTensor {
     }
 
     pub fn to_f32_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<f32>> {
+        if self.numel == 0 {
+            return Ok(Vec::new());
+        }
+        // Fast host-direct single-allocation path on CPU (avoids 3x copy + sync!)
+        if ctx.device_kind() == DeviceKind::CPU {
+            if self.dtype == ScalarDType::F32 {
+                if let Ok(s) = self.as_host_f32() {
+                    return Ok(s.to_vec());
+                }
+            } else if self.dtype == ScalarDType::BF16 {
+                if let Ok(bytes) = self.as_host_bytes() {
+                    let mut out = vec![0.0f32; self.numel];
+                    let n_threads = if self.numel >= 32_768 {
+                        std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).clamp(1, 16)
+                    } else {
+                        1
+                    };
+                    let chunk = self.numel.div_ceil(n_threads).max(1);
+                    std::thread::scope(|s| {
+                        for (sc, dc) in bytes.chunks(chunk * 2).zip(out.chunks_mut(chunk)) {
+                            s.spawn(move || {
+                                for (b2, dst) in sc.chunks_exact(2).zip(dc.iter_mut()) {
+                                    *dst = f32::from_bits((u16::from_ne_bytes([b2[0], b2[1]]) as u32) << 16);
+                                }
+                            });
+                        }
+                    });
+                    return Ok(out);
+                }
+            }
+        }
         if self.dtype != ScalarDType::F32 {
             if matches!(
                 self.dtype,
@@ -107,9 +138,6 @@ impl DenseTensor {
             return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::F32"));
         }
         let byte_len = self.numel * 4;
-        if byte_len == 0 {
-            return Ok(Vec::new());
-        }
         let mut raw = vec![0u8; byte_len];
         ctx.device().copy_async(
             ctx.stream().as_ref(),

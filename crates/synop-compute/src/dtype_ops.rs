@@ -19,7 +19,96 @@ pub fn promote_dtypes(a: ScalarDType, b: ScalarDType) -> ComputeResult<ScalarDTy
         .map_err(|_| ComputeError::InvalidArgument("unsupported dense DType promotion pair"))
 }
 
-/// CPU universal cast across ALL 33×33 `ScalarDType` pairs using `#![no_std]` `cast_dense_bytes`.
+#[inline]
+fn f16_bits_to_f32_fast(h: u16) -> f32 {
+    let sign = ((h as u32) & 0x8000) << 16;
+    let exp = ((h >> 10) & 0x1F) as u32;
+    let mant = (h & 0x03FF) as u32;
+    if exp == 0 {
+        if mant == 0 {
+            return f32::from_bits(sign);
+        }
+        let mut m = mant;
+        let mut e: i32 = -14;
+        while (m & 0x0400) == 0 {
+            m <<= 1;
+            e -= 1;
+        }
+        m &= 0x03FF;
+        return f32::from_bits(sign | (((e + 127) as u32) << 23) | (m << 13));
+    }
+    if exp == 31 {
+        return f32::from_bits(sign | 0x7F80_0000 | (mant << 13));
+    }
+    f32::from_bits(sign | ((exp + 112) << 23) | (mant << 13))
+}
+
+#[inline]
+fn f32_to_f16_bits_fast(x: f32) -> u16 {
+    let bits = x.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xFF) as i32;
+    let mant = bits & 0x007F_FFFF;
+    if exp == 255 {
+        return sign | 0x7C00 | if mant != 0 { 0x0200 } else { 0 };
+    }
+    let e = exp - 112;
+    if e <= 0 {
+        if e < -10 {
+            return sign;
+        }
+        let m = (mant | 0x0080_0000) >> (1 - e);
+        return sign | ((m + 0x1000) >> 13) as u16;
+    }
+    if e >= 31 {
+        return sign | 0x7C00;
+    }
+    let r = mant + 0x0FFF + ((mant >> 13) & 1);
+    if (r & 0x0080_0000) != 0 {
+        return sign | (((e + 1) as u16) << 10);
+    }
+    sign | ((e as u16) << 10) | ((r >> 13) as u16)
+}
+
+#[inline]
+fn f32_to_e4m3fn_fast(x: f32) -> u8 {
+    let bits = x.to_bits();
+    let sign = ((bits >> 24) & 0x80) as u8;
+    let abs_bits = bits & 0x7FFF_FFFF;
+    if abs_bits >= 0x7F80_0000 {
+        return sign | 0x7F; // NaN/Inf -> E4M3FN NaN
+    }
+    // Max finite E4M3FN is 448.0 (0x43E0_0000)
+    if abs_bits >= 0x43E0_0000 {
+        return sign | 0x7E;
+    }
+    let exp = ((abs_bits >> 23) & 0xFF) as i32 - 127;
+    let mant = abs_bits & 0x007F_FFFF;
+    if exp < -9 {
+        return sign;
+    }
+    if exp < -6 {
+        // Subnormal: value = m * 2^-9, m in 0..7
+        let shift = (-6 - exp) as u32;
+        let full_m = (0x0080_0000u32 | mant) >> shift;
+        let q = (full_m + 0x0008_0000) >> 20;
+        return sign | (q.min(7) as u8);
+    }
+    let biased_e = (exp + 7) as u32;
+    let r = mant + 0x0007_FFFF + ((mant >> 20) & 1);
+    let (fe, fm) = if (r & 0x0080_0000) != 0 {
+        (biased_e + 1, 0u32)
+    } else {
+        (biased_e, (r >> 20) & 7)
+    };
+    if fe > 15 || (fe == 15 && fm == 7) {
+        return sign | 0x7E;
+    }
+    sign | ((fe as u8) << 3) | (fm as u8)
+}
+
+/// CPU universal cast across ALL 33×33 `ScalarDType` pairs using `#![no_std]` `cast_dense_bytes`
+/// with multi-threaded SIMD-friendly fast paths for hot float/FP8 pairs.
 pub fn cpu_cast_dense(
     ctx: &ComputeContext,
     src: &DenseTensor,
@@ -42,10 +131,74 @@ pub fn cpu_cast_dense(
         std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1)
-            .clamp(1, 8)
+            .clamp(1, 16)
     } else {
         1
     };
+
+    // Fast specialized typed paths (eliminates per-element dynamic match in cast_dense_bytes)
+    let handled = match (src_dt, target) {
+        (ScalarDType::BF16, ScalarDType::F32)
+        | (ScalarDType::F32, ScalarDType::BF16)
+        | (ScalarDType::F16, ScalarDType::F32)
+        | (ScalarDType::F32, ScalarDType::F16)
+        | (ScalarDType::F32, ScalarDType::F8E4M3FN) => {
+            let chunk_elems = numel.div_ceil(n_threads).max(1);
+            std::thread::scope(|s| {
+                let mut rem_src = src_bytes;
+                let mut rem_dst: &mut [u8] = &mut *dst_bytes;
+                let mut rem_elems = numel;
+                while rem_elems > 0 {
+                    let take = rem_elems.min(chunk_elems);
+                    let (cs, rs) = rem_src.split_at(take * sb);
+                    let (cd, rd) = rem_dst.split_at_mut(take * db);
+                    rem_src = rs;
+                    rem_dst = rd;
+                    rem_elems -= take;
+                    s.spawn(move || match (src_dt, target) {
+                        (ScalarDType::BF16, ScalarDType::F32) => {
+                            for (sc, dc) in cs.chunks_exact(2).zip(cd.chunks_exact_mut(4)) {
+                                let u = u16::from_ne_bytes([sc[0], sc[1]]);
+                                dc.copy_from_slice(&((u as u32) << 16).to_ne_bytes());
+                            }
+                        }
+                        (ScalarDType::F32, ScalarDType::BF16) => {
+                            for (sc, dc) in cs.chunks_exact(4).zip(cd.chunks_exact_mut(2)) {
+                                let bits = u32::from_ne_bytes([sc[0], sc[1], sc[2], sc[3]]);
+                                let rne = bits.wrapping_add(0x7FFF + ((bits >> 16) & 1));
+                                dc.copy_from_slice(&((rne >> 16) as u16).to_ne_bytes());
+                            }
+                        }
+                        (ScalarDType::F16, ScalarDType::F32) => {
+                            for (sc, dc) in cs.chunks_exact(2).zip(cd.chunks_exact_mut(4)) {
+                                let h = u16::from_ne_bytes([sc[0], sc[1]]);
+                                dc.copy_from_slice(&f16_bits_to_f32_fast(h).to_ne_bytes());
+                            }
+                        }
+                        (ScalarDType::F32, ScalarDType::F16) => {
+                            for (sc, dc) in cs.chunks_exact(4).zip(cd.chunks_exact_mut(2)) {
+                                let f = f32::from_ne_bytes([sc[0], sc[1], sc[2], sc[3]]);
+                                dc.copy_from_slice(&f32_to_f16_bits_fast(f).to_ne_bytes());
+                            }
+                        }
+                        (ScalarDType::F32, ScalarDType::F8E4M3FN) => {
+                            for (sc, d) in cs.chunks_exact(4).zip(cd.iter_mut()) {
+                                let f = f32::from_ne_bytes([sc[0], sc[1], sc[2], sc[3]]);
+                                *d = f32_to_e4m3fn_fast(f);
+                            }
+                        }
+                        _ => unreachable!(),
+                    });
+                }
+            });
+            true
+        }
+        _ => false,
+    };
+    if handled {
+        return Ok(out);
+    }
+
     if n_threads > 1 {
         let chunk_elems = numel.div_ceil(n_threads);
         let mut first_err: Option<()> = None;
@@ -96,6 +249,101 @@ pub fn cpu_binary_broadcast_typed(
     let ab = ap.as_host_bytes()?;
     let bb = bp.as_host_bytes()?;
     let ob = out.as_host_bytes_mut()?;
+
+    // Fast multi-threaded SIMD-friendly contiguous same-shape path (zero N-D modulo/div per elem!)
+    if ap.rank() == bp.rank() && ap.dims()[..ap.rank()] == bp.dims()[..bp.rank()] {
+        let fast_done = match dt {
+            ScalarDType::U8 | ScalarDType::I32 | ScalarDType::I64 | ScalarDType::F64 | ScalarDType::F32 => {
+                let elem_b = dt.byte_size();
+                let n_threads = if n >= 32_768 {
+                    std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).clamp(1, 16)
+                } else {
+                    1
+                };
+                let chunk = n.div_ceil(n_threads).max(1) * elem_b;
+                std::thread::scope(|s| {
+                    for ((ac, bc), oc) in ab.chunks(chunk).zip(bb.chunks(chunk)).zip(ob.chunks_mut(chunk)) {
+                        s.spawn(move || match dt {
+                            ScalarDType::U8 => match op {
+                                BinaryBroadcastOp::Add => { for i in 0..oc.len() { oc[i] = ac[i].wrapping_add(bc[i]); } }
+                                BinaryBroadcastOp::Sub => { for i in 0..oc.len() { oc[i] = ac[i].wrapping_sub(bc[i]); } }
+                                BinaryBroadcastOp::Mul => { for i in 0..oc.len() { oc[i] = ac[i].wrapping_mul(bc[i]); } }
+                                BinaryBroadcastOp::Div => { for i in 0..oc.len() { oc[i] = if bc[i] != 0 { ac[i] / bc[i] } else { 0 }; } }
+                                BinaryBroadcastOp::Max => { for i in 0..oc.len() { oc[i] = ac[i].max(bc[i]); } }
+                                BinaryBroadcastOp::Min => { for i in 0..oc.len() { oc[i] = ac[i].min(bc[i]); } }
+                            },
+                            ScalarDType::I32 => {
+                                for ((a4, b4), o4) in ac.chunks_exact(4).zip(bc.chunks_exact(4)).zip(oc.chunks_exact_mut(4)) {
+                                    let x = i32::from_ne_bytes([a4[0], a4[1], a4[2], a4[3]]);
+                                    let y = i32::from_ne_bytes([b4[0], b4[1], b4[2], b4[3]]);
+                                    let r = match op {
+                                        BinaryBroadcastOp::Add => x.wrapping_add(y),
+                                        BinaryBroadcastOp::Sub => x.wrapping_sub(y),
+                                        BinaryBroadcastOp::Mul => x.wrapping_mul(y),
+                                        BinaryBroadcastOp::Div => if y != 0 { x.wrapping_div(y) } else { 0 },
+                                        BinaryBroadcastOp::Max => x.max(y),
+                                        BinaryBroadcastOp::Min => x.min(y),
+                                    };
+                                    o4.copy_from_slice(&r.to_ne_bytes());
+                                }
+                            }
+                            ScalarDType::I64 => {
+                                for ((a8, b8), o8) in ac.chunks_exact(8).zip(bc.chunks_exact(8)).zip(oc.chunks_exact_mut(8)) {
+                                    let x = i64::from_ne_bytes([a8[0], a8[1], a8[2], a8[3], a8[4], a8[5], a8[6], a8[7]]);
+                                    let y = i64::from_ne_bytes([b8[0], b8[1], b8[2], b8[3], b8[4], b8[5], b8[6], b8[7]]);
+                                    let r = match op {
+                                        BinaryBroadcastOp::Add => x.wrapping_add(y),
+                                        BinaryBroadcastOp::Sub => x.wrapping_sub(y),
+                                        BinaryBroadcastOp::Mul => x.wrapping_mul(y),
+                                        BinaryBroadcastOp::Div => if y != 0 { x.wrapping_div(y) } else { 0 },
+                                        BinaryBroadcastOp::Max => x.max(y),
+                                        BinaryBroadcastOp::Min => x.min(y),
+                                    };
+                                    o8.copy_from_slice(&r.to_ne_bytes());
+                                }
+                            }
+                            ScalarDType::F64 => {
+                                for ((a8, b8), o8) in ac.chunks_exact(8).zip(bc.chunks_exact(8)).zip(oc.chunks_exact_mut(8)) {
+                                    let x = f64::from_ne_bytes([a8[0], a8[1], a8[2], a8[3], a8[4], a8[5], a8[6], a8[7]]);
+                                    let y = f64::from_ne_bytes([b8[0], b8[1], b8[2], b8[3], b8[4], b8[5], b8[6], b8[7]]);
+                                    let r = match op {
+                                        BinaryBroadcastOp::Add => x + y,
+                                        BinaryBroadcastOp::Sub => x - y,
+                                        BinaryBroadcastOp::Mul => x * y,
+                                        BinaryBroadcastOp::Div => x / y,
+                                        BinaryBroadcastOp::Max => x.max(y),
+                                        BinaryBroadcastOp::Min => x.min(y),
+                                    };
+                                    o8.copy_from_slice(&r.to_ne_bytes());
+                                }
+                            }
+                            ScalarDType::F32 => {
+                                for ((a4, b4), o4) in ac.chunks_exact(4).zip(bc.chunks_exact(4)).zip(oc.chunks_exact_mut(4)) {
+                                    let x = f32::from_ne_bytes([a4[0], a4[1], a4[2], a4[3]]);
+                                    let y = f32::from_ne_bytes([b4[0], b4[1], b4[2], b4[3]]);
+                                    let r = match op {
+                                        BinaryBroadcastOp::Add => x + y,
+                                        BinaryBroadcastOp::Sub => x - y,
+                                        BinaryBroadcastOp::Mul => x * y,
+                                        BinaryBroadcastOp::Div => x / y,
+                                        BinaryBroadcastOp::Max => x.max(y),
+                                        BinaryBroadcastOp::Min => x.min(y),
+                                    };
+                                    o4.copy_from_slice(&r.to_ne_bytes());
+                                }
+                            }
+                            _ => unreachable!(),
+                        });
+                    }
+                });
+                true
+            }
+            _ => false,
+        };
+        if fast_done {
+            return Ok(out);
+        }
+    }
 
     let mut coords = [0usize; 8];
     for idx in 0..n {

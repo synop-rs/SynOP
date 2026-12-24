@@ -346,17 +346,36 @@ pub fn cpu_where_select_f32(
     let xs = x.as_host_f32()?;
     let ys = y.as_host_f32()?;
     let os = out.as_host_f32_mut()?;
+    let n = os.len();
+    let n_threads = if n >= 32_768 {
+        std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).clamp(1, 16)
+    } else {
+        1
+    };
+    let chunk = n.div_ceil(n_threads).max(1);
     if matches!(mask.dtype(), synop_dtype::ScalarDType::Bool | synop_dtype::ScalarDType::U8) {
         let mb = mask.as_host_bytes()?;
-        for i in 0..os.len() {
-            os[i] = if mb[i] != 0 { xs[i] } else { ys[i] };
-        }
+        std::thread::scope(|s| {
+            for (((mc, xc), yc), oc) in mb.chunks(chunk).zip(xs.chunks(chunk)).zip(ys.chunks(chunk)).zip(os.chunks_mut(chunk)) {
+                s.spawn(move || {
+                    for i in 0..oc.len() {
+                        oc[i] = if mc[i] != 0 { xc[i] } else { yc[i] };
+                    }
+                });
+            }
+        });
         return Ok(());
     }
     let ms = mask.as_host_f32()?;
-    for i in 0..os.len() {
-        os[i] = if ms[i] != 0.0 { xs[i] } else { ys[i] };
-    }
+    std::thread::scope(|s| {
+        for (((mc, xc), yc), oc) in ms.chunks(chunk).zip(xs.chunks(chunk)).zip(ys.chunks(chunk)).zip(os.chunks_mut(chunk)) {
+            s.spawn(move || {
+                for i in 0..oc.len() {
+                    oc[i] = if mc[i] != 0.0 { xc[i] } else { yc[i] };
+                }
+            });
+        }
+    });
     Ok(())
 }
 

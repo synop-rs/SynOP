@@ -358,6 +358,92 @@ pub fn cuda_flash_sdpa_f32_strided(
             (_, 256) => ("synop_fa3_e4m3_tc_d256_fwd", 36_864),
             (_, _) => ("synop_fa3_mma_fp8_d256_pad_fwd", 33_792),
         };
+        let sm_arch = ctx.device().capabilities().arch_profile().sm_arch;
+        let blocks_br64 = (b * h_q) * s_q.div_ceil(64);
+        // FlashDecoding Split-KV on high-SM GPUs (H100 132 SMs / B200 148 SMs):
+        // When Q blocks under-utilize the GPU and KV length >= 512, split KV into 4 chunks
+        // to cut serial loop iterations 4x and saturate all SMs!
+        if sm_arch >= 90 && d == 64 && mode_id <= 1 && blocks_br64 < 128 && valid_kv_len >= 512 {
+            let num_splits: usize = if blocks_br64 <= 32 { 8 } else { 4 };
+            let split_entry = if mode_id == 0 {
+                "synop_fa2_mma_bf16_d64_splitkv_fwd"
+            } else {
+                "synop_fa2_mma_f16_d64_splitkv_fwd"
+            };
+            let k_split = compile_cuda_fn(ctx, split_entry)?;
+            let k_comb = compile_cuda_fn(ctx, "synop_fa2_splitkv_combine_fwd")?;
+            let bh_total = b * h_q;
+            let o_part = DenseTensor::allocate(
+                ctx,
+                &[(bh_total * num_splits * s_q * d) as i64],
+                ScalarDType::F32,
+            )?;
+            let lse_part = DenseTensor::allocate(
+                ctx,
+                &[(bh_total * num_splits * s_q) as i64],
+                ScalarDType::F32,
+            )?;
+            let bufs_sp: [&dyn DeviceBuffer; 5] = [
+                q.buffer(),
+                k.buffer(),
+                v.buffer(),
+                o_part.buffer(),
+                lse_part.buffer(),
+            ];
+            let scalars_sp = [
+                b as u64,
+                h_q as u64,
+                h_kv as u64,
+                s_q as u64,
+                kv_stride as u64,
+                valid_kv_len as u64,
+                if is_causal { 1u64 } else { 0u64 },
+                1u64,
+                scale.to_bits() as u64,
+                d as u64,
+                num_splits as u64,
+            ];
+            let grid_sp = LaunchGrid::new_3d(
+                [s_q.div_ceil(64) as u32, bh_total as u32, num_splits as u32],
+                [128, 1, 1],
+                fwd_smem_bytes,
+            );
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k_split.as_ref(),
+                &KernelArgs::new(grid_sp, &bufs_sp, &scalars_sp),
+                &ctx.exec_ctx(),
+            )?;
+            let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
+                Some(lt) => (lt.buffer(), 1),
+                None => (out.buffer(), 0),
+            };
+            let bufs_cb: [&dyn DeviceBuffer; 4] = [
+                o_part.buffer(),
+                lse_part.buffer(),
+                out.buffer(),
+                lse_buf,
+            ];
+            let scalars_cb = [
+                bh_total as u64,
+                s_q as u64,
+                d as u64,
+                num_splits as u64,
+                has_lse,
+                u64::from(mode_id == 1),
+            ];
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                k_comb.as_ref(),
+                &KernelArgs::new(
+                    LaunchGrid::new_1d((bh_total * s_q) as u32, (d / 2) as u32),
+                    &bufs_cb,
+                    &scalars_cb,
+                ),
+                &ctx.exec_ctx(),
+            )?;
+            return Ok(());
+        }
         let kern = compile_cuda_fn(ctx, entry)?;
         let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
             Some(lt) => (lt.buffer(), 1),

@@ -42,6 +42,7 @@ pub mod tensor_manip_cuda;
 #[forbid(unsafe_code)]
 pub mod universal_cpu;
 pub mod universal_cuda;
+pub mod tilert_cuda;
 #[forbid(unsafe_code)]
 pub mod video_arch_cpu;
 pub mod video_arch_cuda;

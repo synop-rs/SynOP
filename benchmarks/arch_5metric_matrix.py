@@ -56,6 +56,8 @@ def _to_synop(t: torch.Tensor, device: str) -> synop.Tensor:
 
 
 def _output_bytes(obj) -> int:
+    if isinstance(obj, torch.Tensor):
+        return obj.numel() * obj.element_size()
     if isinstance(obj, synop.Tensor):
         n = 1
         for d in obj.shape:
@@ -68,13 +70,19 @@ def _output_bytes(obj) -> int:
     return 0
 
 
-def _bench_gpu(fn: Callable[[], object], warmup: int = 5, iters: int = 25) -> tuple[float, float]:
-    """Returns (latency_ms, cold_vram_or_footprint_mb)."""
+def _bench_gpu(fn: Callable[[], object], warmup: int = 5, iters: int = 25, is_pytorch: bool = False) -> tuple[float, float]:
+    """Returns (latency_ms, peak_vram_or_footprint_mb)."""
     torch.cuda.synchronize()
     v0 = _vram_used_mb()
+    if is_pytorch:
+        torch.cuda.reset_peak_memory_stats()
+        a0 = torch.cuda.memory_allocated()
     first_out = fn()
     torch.cuda.synchronize()
     v_cold = max(0.0, _vram_used_mb() - v0)
+    v_peak = 0.0
+    if is_pytorch:
+        v_peak = max(0.0, (torch.cuda.max_memory_allocated() - a0) / (1024.0 * 1024.0))
     out_mb = _output_bytes(first_out) / (1024.0 * 1024.0)
     del first_out
     for _ in range(max(0, warmup - 1)):
@@ -85,7 +93,7 @@ def _bench_gpu(fn: Callable[[], object], warmup: int = 5, iters: int = 25) -> tu
         _ = fn()
     torch.cuda.synchronize()
     ms = (time.perf_counter() - t0) * 1000.0 / iters
-    return ms, max(v_cold, out_mb)
+    return ms, max(v_cold, v_peak, out_mb)
 
 
 def _bench_cpu(fn: Callable[[], object], warmup: int = 1, iters: int = 3) -> tuple[float, float, float]:
@@ -116,9 +124,13 @@ class BenchRow:
     shape: str
     dtype: str
     cpu_ms: Optional[float]
+    pt_cpu_ms: Optional[float]
+    cpu_speedup: Optional[float]
     cpu_pct: Optional[float]
     ram_mb: float
+    pt_ram_mb: Optional[float]
     vram_mb: float
+    pt_vram_mb: Optional[float]
     gpu_ms: Optional[float]
     pt_gpu_ms: Optional[float]
     speedup: Optional[float]
@@ -304,8 +316,8 @@ def build_cases():
         q, k, v = [torch.randn(2, 8, 512, 64, dtype=dt) for _ in range(3)]
         sq, sk, sv = (_to_synop(t, dev) for t in (q, k, v))
         pt_fn = None
-        if dev == "cuda":
-            qc, kc, vc = q.cuda(), k.cuda(), v.cuda()
+        if dev in ("cpu", "cuda"):
+            qc, kc, vc = q.to(dev), k.to(dev), v.to(dev)
             pt_fn = lambda: F.scaled_dot_product_attention(qc, kc, vc, is_causal=True)
         return (lambda: synop.flex_attention(sq, sk, sv, "causal", 0, None)), pt_fn
     add("SSM/Flex", "flex_attention", "B2,H8,S512,D64", ["F32", "BF16", "F16"], mk_flex)
@@ -317,8 +329,8 @@ def build_cases():
         lg = torch.randn(512, 64, dtype=dt)
         sl = _to_synop(lg, dev)
         pt_fn = None
-        if dev == "cuda":
-            lc = lg.cuda()
+        if dev in ("cpu", "cuda"):
+            lc = lg.to(dev)
             pt_fn = lambda: torch.topk(torch.softmax(lc.float(), dim=-1), 8, dim=-1)
         return (lambda: synop.moe_topk_router(sl, 8)), pt_fn
     add("MoE/Sparse", "moe_topk_router", "T512,E64,K8", ["F32", "BF16"], mk_moe_router)
@@ -410,8 +422,8 @@ def build_cases():
         x, sh, sc, gt, rs = [torch.randn(1024, 768, dtype=dt) for _ in range(5)]
         sx, ssh, ssc, sgt, srs = (_to_synop(t, dev) for t in (x, sh, sc, gt, rs))
         pt_fn = None
-        if dev == "cuda":
-            xc, shc, scc, gtc, rsc = (t.cuda() for t in (x, sh, sc, gt, rs))
+        if dev in ("cpu", "cuda"):
+            xc, shc, scc, gtc, rsc = (t.to(dev) for t in (x, sh, sc, gt, rs))
             pt_fn = lambda: rsc + gtc * (F.layer_norm(xc, (768,)) * (1.0 + scc) + shc)
         return (lambda: synop.adaln_zero(sx, ssh, ssc, sgt, srs, 1e-6)), pt_fn
     add("Vision/SAM/DINO", "adaln_zero", "N1024,D768", ["F32", "BF16", "F16"], mk_adaln)
@@ -449,8 +461,8 @@ def build_cases():
         v = torch.randn(2, 8, 1024, 64, dtype=dt)
         sq, sk, sv = (_to_synop(t, dev) for t in (q, k, v))
         pt_fn = None
-        if dev == "cuda":
-            qc, kc, vc = q.cuda(), k.cuda(), v.cuda()
+        if dev in ("cpu", "cuda"):
+            qc, kc, vc = q.to(dev), k.to(dev), v.to(dev)
             pt_fn = lambda: F.scaled_dot_product_attention(qc, kc, vc)
         return (lambda: synop.sam_memory_attention(sq, sk, sv)), pt_fn
     add("Vision/SAM/DINO", "sam_memory_attn", "B2,H8,Sq256,Sm1024", ["F32", "BF16", "F16"], mk_sam_mem)
@@ -461,8 +473,8 @@ def build_cases():
         vi = torch.randn(2, 8, 1024, 64, dtype=dt)
         sqp, ski, svi = (_to_synop(t, dev) for t in (qp, ki, vi))
         pt_fn = None
-        if dev == "cuda":
-            qpc, kic, vic = qp.cuda(), ki.cuda(), vi.cuda()
+        if dev in ("cpu", "cuda"):
+            qpc, kic, vic = qp.to(dev), ki.to(dev), vi.to(dev)
             def pt_tw():
                 qo = F.scaled_dot_product_attention(qpc, kic, vic)
                 return qo, F.scaled_dot_product_attention(kic, qo, qo)
@@ -474,8 +486,8 @@ def build_cases():
         x = torch.randn(256, 384)
         sx = _to_synop(x, dev)
         pt_fn = None
-        if dev == "cuda":
-            xc = x.cuda()
+        if dev in ("cpu", "cuda"):
+            xc = x.to(dev)
             def pt_kl():
                 xn = F.normalize(xc, dim=-1)
                 d = xn @ xn.T
@@ -489,8 +501,8 @@ def build_cases():
         lg = torch.randn(256, 1024)
         slg = _to_synop(lg, dev)
         pt_fn = None
-        if dev == "cuda":
-            lc = lg.cuda()
+        if dev in ("cpu", "cuda"):
+            lc = lg.to(dev)
             def pt_sk():
                 Q = torch.exp((lc - lc.max()) / 0.05)
                 for _ in range(3):
@@ -509,8 +521,8 @@ def build_cases():
         w = torch.randn(16, 16, 3, 3, 3, dtype=dt)
         sx, sw = _to_synop(x, dev), _to_synop(w, dev)
         pt_fn = None
-        if dev == "cuda":
-            xc, wc = x.cuda(), w.cuda()
+        if dev in ("cpu", "cuda"):
+            xc, wc = x.to(dev), w.to(dev)
             pt_fn = lambda: F.conv3d(F.pad(xc, (1, 1, 1, 1, 2, 0)), wc)
         return (lambda: synop.causal_conv3d(sx, sw, None, (1, 1, 1), (1, 1))), pt_fn
     add("Video/World", "causal_conv3d", "1x16x6x16x16,k3", ["F32", "BF16"], mk_c3d)
@@ -519,8 +531,8 @@ def build_cases():
         x = torch.randn(2, 16, 8, 32, 32, dtype=dt)
         sx = _to_synop(x, dev)
         pt_fn = None
-        if dev == "cuda":
-            xc = x.cuda()
+        if dev in ("cpu", "cuda"):
+            xc = x.to(dev)
             pt_fn = lambda: xc.view(2, 16, 4, 2, 16, 2, 16, 2).permute(0, 2, 4, 6, 1, 3, 5, 7).reshape(2, 1024, 128).contiguous()
         return (lambda: synop.patchify_3d(sx, 2, 2, 2)), pt_fn
     add("Video/World", "patchify_3d", "2x16x8x32x32,p2", ["F32", "BF16", "F16"], mk_patch3d)
@@ -568,8 +580,8 @@ def build_cases():
         p2 = torch.randn(256, 256, dtype=dt) * 0.05
         sx, sp1, sdw, sp2 = (_to_synop(t, dev) for t in (x, p1, dw, p2))
         pt_fn = None
-        if dev == "cuda":
-            xc, p1c, dwc, p2c = (t.cuda() for t in (x, p1, dw, p2))
+        if dev in ("cpu", "cuda"):
+            xc, p1c, dwc, p2c = (t.to(dev) for t in (x, p1, dw, p2))
             def pt_cf():
                 h = F.glu(F.linear(xc, p1c), dim=-1).transpose(1, 2)
                 h = F.conv1d(h, dwc.unsqueeze(1), padding=7, groups=256).transpose(1, 2)
@@ -585,8 +597,8 @@ def build_cases():
         tl = torch.full((16,), 32, dtype=torch.int32)
         slp, stg, sil, stl = (_to_synop(t, dev) for t in (lp, tg, il, tl))
         pt_fn = None
-        if dev == "cuda":
-            lpc, tgc, ilc, tlc = (t.cuda() for t in (lp, tg, il, tl))
+        if dev in ("cpu", "cuda"):
+            lpc, tgc, ilc, tlc = (t.to(dev) for t in (lp, tg, il, tl))
             pt_fn = lambda: F.ctc_loss(lpc, tgc, ilc, tlc, blank=0, reduction="none")
         return (lambda: synop.ctc_loss_gpu(slp, stg, sil, stl, 0)), pt_fn
     add("Audio/Speech", "ctc_loss_gpu", "T100,B16,V64,L32", ["F32"], mk_ctc)
@@ -599,8 +611,8 @@ def build_cases():
         s = torch.randn(2, 512, 3)
         sq, ss = _to_synop(q, dev), _to_synop(s, dev)
         pt_fn = None
-        if dev == "cuda":
-            qc, sc = q.cuda(), s.cuda()
+        if dev in ("cpu", "cuda"):
+            qc, sc = q.to(dev), s.to(dev)
             pt_fn = lambda: torch.topk(torch.cdist(qc, sc), 16, largest=False)
         return (lambda: synop.knn_3d(sq, ss, 16)), pt_fn
     add("3D/GNN/SciML", "knn_3d", "B2,N256,M512,K16", ["F32"], mk_knn)
@@ -637,8 +649,8 @@ def build_cases():
         wi = torch.randn(16, 16, md, md) * 0.05
         sx, swr, swi = _to_synop(x, dev), _to_synop(wr, dev), _to_synop(wi, dev)
         pt_fn = None
-        if dev == "cuda":
-            xc, wc = x.cuda(), torch.complex(wr.cuda(), wi.cuda())
+        if dev in ("cpu", "cuda"):
+            xc, wc = x.to(dev), torch.complex(wr.to(dev), wi.to(dev))
             def pt_fno():
                 xf = torch.fft.rfft2(xc)
                 of = torch.zeros(2, 16, sz, sz // 2 + 1, device="cuda", dtype=torch.complex64)
@@ -655,9 +667,9 @@ def build_cases():
         x, sh, sc, gt, go = [torch.randn(1024, 768, dtype=dt) for _ in range(5)]
         sx, ssh, ssc, sgt, sgo = (_to_synop(t, dev) for t in (x, sh, sc, gt, go))
         pt_fn = None
-        if dev == "cuda":
-            xc, shc, scc, gtc = (t.cuda().requires_grad_(True) for t in (x, sh, sc, gt))
-            goc = go.cuda()
+        if dev in ("cpu", "cuda"):
+            xc, shc, scc, gtc = (t.to(dev).requires_grad_(True) for t in (x, sh, sc, gt))
+            goc = go.to(dev)
             yr = gtc * (F.layer_norm(xc, (768,), eps=1e-6) * (1.0 + scc) + shc)
             pt_fn = lambda: torch.autograd.grad(yr, (xc, shc, scc, gtc), goc, retain_graph=True)
         return (lambda: synop.adaln_zero_bwd(sgo, sx, ssh, ssc, sgt, 1e-6)), pt_fn
@@ -683,9 +695,9 @@ def build_cases():
         go = torch.randn(1, 16, 6, 16, 16, dtype=dt)
         sx, sw, sgo = (_to_synop(t, dev) for t in (x, w, go))
         pt_fn = None
-        if dev == "cuda":
-            xc, wc = x.cuda().requires_grad_(True), w.cuda().requires_grad_(True)
-            goc = go.cuda()
+        if dev in ("cpu", "cuda"):
+            xc, wc = x.to(dev).requires_grad_(True), w.to(dev).requires_grad_(True)
+            goc = go.to(dev)
             yr = F.conv3d(F.pad(xc, (1, 1, 1, 1, 2, 0)), wc)
             pt_fn = lambda: torch.autograd.grad(yr, (xc, wc), goc, retain_graph=True)
         return (lambda: synop.causal_conv3d_bwd(sgo, sx, sw, False, (1, 1, 1), (1, 1))), pt_fn
@@ -704,9 +716,9 @@ def build_cases():
         go = torch.randn_like(x)
         sx, sp1, sdw, sp2, sgo = (_to_synop(t, dev) for t in (x, p1, dw, p2, go))
         pt_fn = None
-        if dev == "cuda":
-            xc, p1c, dwc, p2c = (t.cuda().requires_grad_(True) for t in (x, p1, dw, p2))
-            goc = go.cuda()
+        if dev in ("cpu", "cuda"):
+            xc, p1c, dwc, p2c = (t.to(dev).requires_grad_(True) for t in (x, p1, dw, p2))
+            goc = go.to(dev)
             yc = F.linear(F.silu(F.conv1d(F.glu(F.linear(xc, p1c), dim=-1).transpose(1, 2), dwc.unsqueeze(1), padding=7, groups=256).transpose(1, 2)), p2c)
             pt_fn = lambda: torch.autograd.grad(yc, (xc, p1c, dwc, p2c), goc, retain_graph=True)
         return (lambda: synop.conformer_conv_module_bwd(sgo, sx, sp1, sdw, sp2)), pt_fn
@@ -719,9 +731,9 @@ def build_cases():
         tl = torch.full((16,), 32, dtype=torch.int32)
         slp, stg, sil, stl = (_to_synop(t, dev) for t in (lp, tg, il, tl))
         pt_fn = None
-        if dev == "cuda":
-            lpc = lp.cuda().requires_grad_(True)
-            tgc, ilc, tlc = tg.cuda(), il.cuda(), tl.cuda()
+        if dev in ("cpu", "cuda"):
+            lpc = lp.to(dev).requires_grad_(True)
+            tgc, ilc, tlc = tg.to(dev), il.to(dev), tl.to(dev)
             def pt_cb():
                 l = F.ctc_loss(lpc, tgc, ilc, tlc, blank=0, reduction="sum")
                 return torch.autograd.grad(l, (lpc,))
@@ -742,9 +754,9 @@ def build_cases():
         wr, wi = torch.randn(16, 16, md, md) * 0.05, torch.randn(16, 16, md, md) * 0.05
         sx, sgo, swr, swi = (_to_synop(t, dev) for t in (x, go, wr, wi))
         pt_fn = None
-        if dev == "cuda":
-            xc, wrc, wic = x.cuda().requires_grad_(True), wr.cuda().requires_grad_(True), wi.cuda().requires_grad_(True)
-            goc = go.cuda()
+        if dev in ("cpu", "cuda"):
+            xc, wrc, wic = x.to(dev).requires_grad_(True), wr.to(dev).requires_grad_(True), wi.to(dev).requires_grad_(True)
+            goc = go.to(dev)
             xft = torch.fft.rfft2(xc)
             oft = torch.zeros(2, 16, sz, sz // 2 + 1, device="cuda", dtype=torch.complex64)
             oft[:, :, :md, :md] = torch.einsum("bixy,oixy->boxy", xft[:, :, :md, :md], torch.complex(wrc, wic))
@@ -801,8 +813,8 @@ def build_cases():
         a, b = torch.randn(512, 512, dtype=torch.float64), torch.randn(512, 512, dtype=torch.float64)
         sa, sb = _to_synop(a, dev), _to_synop(b, dev)
         pt_fn = None
-        if dev == "cuda":
-            ac, bc = a.cuda(), b.cuda()
+        if dev in ("cpu", "cuda"):
+            ac, bc = a.to(dev), b.to(dev)
             pt_fn = lambda: ac + bc
         return (lambda: sa + sb), pt_fn
     add("DType/Core", "elem_add_f64", "512x512", ["F64"], mk_f64_add)
@@ -810,7 +822,7 @@ def build_cases():
     def mk_fp8_cast(dev, dt):
         x = torch.randn(1024, 1024, dtype=torch.float32)
         sx = _to_synop(x, dev)
-        pt_fn = (lambda: x.cuda().to(torch.float8_e4m3fn)) if dev == "cuda" else None
+        pt_fn = (lambda: x.to(dev).to(torch.float8_e4m3fn)) if dev in ("cpu", "cuda") else None
         return (lambda: sx.cast("f8e4m3fn")), pt_fn
     add("DType/Core", "cast_fp8_e4m3fn", "1024x1024", ["FP8"], mk_fp8_cast)
 
@@ -829,8 +841,8 @@ def build_cases():
         b = torch.randint(0, 100, (1024, 1024), dtype=dt)
         sa, sb = _to_synop(a, dev), _to_synop(b, dev)
         pt_fn = None
-        if dev == "cuda":
-            ac, bc = a.cuda(), b.cuda()
+        if dev in ("cpu", "cuda"):
+            ac, bc = a.to(dev), b.to(dev)
             pt_fn = lambda: ac + bc
         return (lambda: sa + sb), pt_fn
     add("DType/Core", "elem_add_int", "1024x1024", ["I32", "I64", "U8"], mk_int_add)
@@ -840,8 +852,8 @@ def build_cases():
         x, y = torch.randn(1024, 1024), torch.randn(1024, 1024)
         sc, sx, sy = (_to_synop(t, dev) for t in (cond, x, y))
         pt_fn = None
-        if dev == "cuda":
-            cc, xc, yc = cond.cuda(), x.cuda(), y.cuda()
+        if dev in ("cpu", "cuda"):
+            cc, xc, yc = cond.to(dev), x.to(dev), y.to(dev)
             pt_fn = lambda: torch.where(cc, xc, yc)
         return (lambda: synop.where(sc, sx, sy)), pt_fn
     add("DType/Core", "where_bool", "1024x1024", ["BOOL"], mk_bool_where)
@@ -850,8 +862,8 @@ def build_cases():
         x = torch.randn(64, 1024, dtype=torch.float32)
         sx = _to_synop(x, dev)
         pt_fn = None
-        if dev == "cuda":
-            xc = x.cuda()
+        if dev in ("cpu", "cuda"):
+            xc = x.to(dev)
             pt_fn = lambda: torch.fft.rfft(xc)
         return (lambda: synop.fft.rfft(sx)), pt_fn
     add("DType/Core", "rfft_to_c64", "B64,N1024", ["C64"], mk_c64_fft)
@@ -861,26 +873,36 @@ def build_cases():
 
 def format_markdown(rows: list[BenchRow], meta: dict) -> str:
     ok_cnt = sum(1 for r in rows if r.status == "OK")
-    pt_rows = [r for r in rows if r.speedup is not None]
-    ge1 = sum(1 for r in pt_rows if r.speedup >= 1.0)
+    pt_gpu_rows = [r for r in rows if r.speedup is not None]
+    gpu_ge1 = sum(1 for r in pt_gpu_rows if r.speedup >= 1.0)
+    pt_cpu_rows = [r for r in rows if r.cpu_speedup is not None]
+    cpu_ge1 = sum(1 for r in pt_cpu_rows if r.cpu_speedup >= 1.0)
+    pt_vram_rows = [r for r in rows if r.pt_vram_mb is not None]
+    vram_ok = sum(1 for r in pt_vram_rows if r.vram_mb <= r.pt_vram_mb * 1.05 + 0.05)
+    pt_ram_rows = [r for r in rows if r.pt_ram_mb is not None]
+    ram_ok = sum(1 for r in pt_ram_rows if r.ram_mb <= r.pt_ram_mb * 1.05 + 0.05)
     lines = [
-        "# SynOP Complete All-Architecture & Multi-DType 5-Metric Benchmark Matrix",
+        "# SynOP Complete All-Architecture & Multi-DType 5-Metric 1:1 Benchmark Matrix",
         "",
         f"- **Timestamp (UTC)**: `{meta['timestamp']}`",
         f"- **GPU**: `{meta['gpu']}` | **PyTorch**: `{meta['pytorch']}` | **CPU**: `{meta['cpu']}`",
-        f"- **Coverage**: `{len(rows)}` rows (`{ok_cnt}/{len(rows)} OK`), PyTorch comparisons: `{ge1}/{len(pt_rows)} >= 1.0x`",
-        "- **5 Core Metrics**: `CPU (ms)`, `CPU (%)`, `RAM (MB)` (cold delta / output footprint), `VRAM (MB)` (driver cold delta / output footprint), `GPU (ms)` (+ `PT GPU (ms)` & `Speedup`)",
+        f"- **Coverage**: `{len(rows)}` rows (`{ok_cnt}/{len(rows)} OK`)",
+        f"- **1:1 vs PyTorch Summary**: GPU Speed `>=1.0x`: **`{gpu_ge1}/{len(pt_gpu_rows)}`** | CPU Speed `>=1.0x`: **`{cpu_ge1}/{len(pt_cpu_rows)}`** | VRAM `<=PT`: **`{vram_ok}/{len(pt_vram_rows)}`** | RAM `<=PT`: **`{ram_ok}/{len(pt_ram_rows)}`**",
+        "- **5 Core Metrics**: `CPU (ms)` vs `PT CPU`, `CPU (%)`, `RAM (MB)` vs `PT RAM`, `VRAM (MB)` vs `PT VRAM`, `GPU (ms)` vs `PT GPU`",
         "",
-        "| Domain | Op | Shape | DType | CPU (ms) | CPU (%) | RAM (MB) | VRAM (MB) | GPU (ms) | PT GPU (ms) | Speedup | Status |",
-        "| :--- | :--- | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
+        "| Domain | Op | Shape | DType | CPU (ms) | PT CPU | CPU Sp | CPU (%) | RAM (MB) | PT RAM | VRAM (MB) | PT VRAM | GPU (ms) | PT GPU | GPU Sp | Status |",
+        "| :--- | :--- | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
     ]
     for r in rows:
         fmt = lambda v, s=".3f": f"{v:{s}}" if v is not None else "—"
-        sp = f"**{r.speedup:.2f}×**" if r.speedup is not None else "—"
+        gsp = f"**{r.speedup:.2f}×**" if r.speedup is not None else "—"
+        csp = f"**{r.cpu_speedup:.2f}×**" if r.cpu_speedup is not None else "—"
         lines.append(
             f"| {r.domain} | `{r.op}` | `{r.shape}` | `{r.dtype}` | "
-            f"{fmt(r.cpu_ms, '.2f')} | {fmt(r.cpu_pct, '.0f')}% | {r.ram_mb:.2f} | "
-            f"{r.vram_mb:.2f} | {fmt(r.gpu_ms, '.4f')} | {fmt(r.pt_gpu_ms, '.4f')} | {sp} | {r.status} |"
+            f"{fmt(r.cpu_ms, '.2f')} | {fmt(r.pt_cpu_ms, '.2f')} | {csp} | {fmt(r.cpu_pct, '.0f')}% | "
+            f"{r.ram_mb:.2f} | {fmt(r.pt_ram_mb, '.2f')} | "
+            f"{r.vram_mb:.2f} | {fmt(r.pt_vram_mb, '.2f')} | "
+            f"{fmt(r.gpu_ms, '.4f')} | {fmt(r.pt_gpu_ms, '.4f')} | {gsp} | {r.status} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -904,32 +926,47 @@ def main():
     for domain, op, shape, dtypes, factory in build_cases():
         for dt_name in dtypes:
             dt = DTYPE_MAP[dt_name]
-            cpu_ms = cpu_pct = gpu_ms = pt_ms = speedup = None
+            cpu_ms = pt_cpu_ms = cpu_speedup = cpu_pct = gpu_ms = pt_ms = speedup = None
+            pt_ram_mb = pt_vram_mb = None
             ram_mb = vram_mb = 0.0
             status_parts = []
             if not args.skip_cpu:
                 try:
-                    s_cpu_fn, _ = factory("cpu", dt)
+                    s_cpu_fn, pt_cpu_fn = factory("cpu", dt)
                     cpu_ms, cpu_pct, ram_mb = _bench_cpu(s_cpu_fn)
+                    if pt_cpu_fn is not None:
+                        try:
+                            pt_cpu_ms, _, pt_ram_mb = _bench_cpu(pt_cpu_fn)
+                            cpu_speedup = pt_cpu_ms / max(cpu_ms, 1e-6)
+                        except BaseException:
+                            pt_cpu_ms = pt_ram_mb = cpu_speedup = None
                 except BaseException as e:
                     status_parts.append(f"CPU:{type(e).__name__}")
             if has_cuda:
                 try:
                     s_gpu_fn, pt_gpu_fn = factory("cuda", dt)
-                    gpu_ms, vram_mb = _bench_gpu(s_gpu_fn)
+                    gpu_ms, vram_mb = _bench_gpu(s_gpu_fn, is_pytorch=False)
                     if pt_gpu_fn is not None:
-                        pt_ms, _ = _bench_gpu(pt_gpu_fn)
+                        pt_ms, pt_vram_mb = _bench_gpu(pt_gpu_fn, is_pytorch=True)
                         speedup = pt_ms / max(gpu_ms, 1e-6)
                 except BaseException as e:
                     status_parts.append(f"GPU:{type(e).__name__}")
             status = "OK" if not status_parts else ",".join(status_parts)
 
-            row = BenchRow(domain, op, shape, dt_name, cpu_ms, cpu_pct, ram_mb, vram_mb, gpu_ms, pt_ms, speedup, status)
+            row = BenchRow(
+                domain, op, shape, dt_name,
+                cpu_ms, pt_cpu_ms, cpu_speedup, cpu_pct,
+                ram_mb, pt_ram_mb, vram_mb, pt_vram_mb,
+                gpu_ms, pt_ms, speedup, status,
+            )
             rows.append(row)
             sp_s = f"{speedup:.2f}x" if speedup is not None else "-"
+            csp_s = f"{cpu_speedup:.2f}x" if cpu_speedup is not None else "-"
             gm_s = f"{gpu_ms:.4f}" if gpu_ms is not None else "-"
             cm_s = f"{cpu_ms:.2f}" if cpu_ms is not None else "-"
-            print(f"{domain:<15} {op:<18} {dt_name:<5} | CPU {cm_s:>8}ms | GPU {gm_s:>8}ms | Sp {sp_s:>6} | RAM {ram_mb:5.2f}MB | VRAM {vram_mb:5.2f}MB | {status}")
+            pv_s = f"/{pt_vram_mb:.2f}" if pt_vram_mb is not None else ""
+            pr_s = f"/{pt_ram_mb:.2f}" if pt_ram_mb is not None else ""
+            print(f"{domain:<15} {op:<18} {dt_name:<5} | CPU {cm_s:>7}ms ({csp_s:>6}) | GPU {gm_s:>7}ms ({sp_s:>6}) | RAM {ram_mb:5.2f}{pr_s}MB | VRAM {vram_mb:5.2f}{pv_s}MB | {status}")
 
     md = format_markdown(rows, meta)
     out_md = Path(args.out_md)

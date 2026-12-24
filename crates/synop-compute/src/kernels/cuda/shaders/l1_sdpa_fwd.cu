@@ -77,7 +77,7 @@ __device__ __forceinline__ void synop_unpack_fp8x8_to_smem_bf16(uint4* smem_dst,
     *smem_dst = out;
 }
 
-template <int HEAD_DIM, bool EXACT_D, bool IS_F16 = false, bool IS_FP8 = false, bool HAS_FLEX = false>
+template <int HEAD_DIM, bool EXACT_D, bool IS_F16 = false, bool IS_FP8 = false, bool HAS_FLEX = false, bool SPLIT_KV = false>
 __device__ void synop_fa2_mma_bf16_impl(
     const unsigned short* __restrict__ Q,
     const unsigned short* __restrict__ K,
@@ -98,7 +98,9 @@ __device__ void synop_fa2_mma_bf16_impl(
     unsigned long long window_size = 0ULL,
     unsigned long long softcap_bits = 0ULL,
     const float* __restrict__ alibi_slopes = nullptr,
-    const int* __restrict__ doc_ids = nullptr
+    const int* __restrict__ doc_ids = nullptr,
+    unsigned long long num_splits = 1ULL,
+    float* __restrict__ O_part = nullptr
 ) {
     constexpr int D_PAD = HEAD_DIM + 8;
     constexpr int K_STEPS = HEAD_DIM / 16;
@@ -278,6 +280,14 @@ __device__ void synop_fa2_mma_bf16_impl(
     unsigned long long kv_begin = 0ULL;
     if (HAS_FLEX && (flex_mode == 2ULL || flex_mode == 6ULL) && window_size > 0ULL && q_block_start >= window_size) {
         kv_begin = ((q_block_start - window_size + 1ULL) >> 5) << 5;
+    }
+    if (SPLIT_KV) {
+        unsigned long long sp = (unsigned long long)blockIdx.z;
+        unsigned long long total_tiles = (max_kv + 31ULL) >> 5;
+        unsigned long long tiles_per_sp = (total_tiles + num_splits - 1ULL) / num_splits;
+        kv_begin = sp * tiles_per_sp * 32ULL;
+        unsigned long long sp_end = (sp + 1ULL) * tiles_per_sp * 32ULL;
+        if (sp_end < max_kv) max_kv = sp_end;
     }
     int stage = 0;
     if (kv_begin < max_kv) {
@@ -557,10 +567,42 @@ __device__ void synop_fa2_mma_bf16_impl(
         }
     }
 
-    // 3. Normalize O and store BF16 output + F32 ln-LSE (convert m from log2 back to ln!)
+    // 3. Normalize O and store output + F32 ln-LSE (convert m from log2 back to ln!)
     float inv_l0 = (l0 > 0.0f) ? (1.0f / l0) : 0.0f;
     float inv_l1 = (l1 > 0.0f) ? (1.0f / l1) : 0.0f;
     const float LN2 = 0.6931471805599453f;
+    if (SPLIT_KV) {
+        unsigned long long sp = (unsigned long long)blockIdx.z;
+        float* op_head = O_part + (bh * num_splits + sp) * s_q * d_stride;
+        float* lp_head = LSE + (bh * num_splits + sp) * s_q;
+        if (row0 < s_q) {
+            float* out0 = op_head + row0 * d_stride;
+            #pragma unroll
+            for (int dt = 0; dt < D_TILES; ++dt) {
+                int c = dt * 8 + t_in_g * 2;
+                if (EXACT_D || c < actual_d_i) {
+                    *(float2*)(out0 + c) = make_float2(o_acc[dt][0] * inv_l0, o_acc[dt][1] * inv_l0);
+                }
+            }
+            if (t_in_g == 0) {
+                lp_head[row0] = (l0 > 0.0f) ? (m0 * LN2 + logf(l0)) : -3.402823466e+38f;
+            }
+        }
+        if (row1 < s_q) {
+            float* out1 = op_head + row1 * d_stride;
+            #pragma unroll
+            for (int dt = 0; dt < D_TILES; ++dt) {
+                int c = dt * 8 + t_in_g * 2;
+                if (EXACT_D || c < actual_d_i) {
+                    *(float2*)(out1 + c) = make_float2(o_acc[dt][2] * inv_l1, o_acc[dt][3] * inv_l1);
+                }
+            }
+            if (t_in_g == 0) {
+                lp_head[row1] = (l1 > 0.0f) ? (m1 * LN2 + logf(l1)) : -3.402823466e+38f;
+            }
+        }
+        return;
+    }
     if (row0 < s_q) {
         unsigned short* out0 = o_head + row0 * d_stride;
         unsigned char* out0_fp8 = o_head_fp8 + row0 * d_stride;
@@ -642,6 +684,87 @@ __global__ void synop_fa2_mma_bf16_d64_fwd(
     unsigned long long actual_d
 ) {
     synop_fa2_mma_bf16_impl<64, true>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d);
+}
+
+__global__ void synop_fa2_mma_bf16_d64_splitkv_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    float* __restrict__ O_part,
+    float* __restrict__ LSE_part,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits,
+    unsigned long long actual_d, unsigned long long num_splits
+) {
+    synop_fa2_mma_bf16_impl<64, true, false, false, false, true>(
+        Q, K, V, nullptr, LSE_part, b, h_q, h_kv, s_q, kv_stride, valid_kv_len,
+        is_causal, has_lse, scale_bits, actual_d, 0ULL, 0ULL, 0ULL, nullptr, nullptr, num_splits, O_part
+    );
+}
+
+__global__ void synop_fa2_mma_f16_d64_splitkv_fwd(
+    const unsigned short* __restrict__ Q,
+    const unsigned short* __restrict__ K,
+    const unsigned short* __restrict__ V,
+    float* __restrict__ O_part,
+    float* __restrict__ LSE_part,
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv,
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len,
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits,
+    unsigned long long actual_d, unsigned long long num_splits
+) {
+    synop_fa2_mma_bf16_impl<64, true, true, false, false, true>(
+        Q, K, V, nullptr, LSE_part, b, h_q, h_kv, s_q, kv_stride, valid_kv_len,
+        is_causal, has_lse, scale_bits, actual_d, 0ULL, 0ULL, 0ULL, nullptr, nullptr, num_splits, O_part
+    );
+}
+
+// Fast FlashDecoding Split-KV combine kernel: Grid = (BH * s_q), Block = (D/2 = 32 threads for D=64)
+__global__ void synop_fa2_splitkv_combine_fwd(
+    const float* __restrict__ O_part,
+    const float* __restrict__ LSE_part,
+    unsigned short* __restrict__ O_out,
+    float* __restrict__ LSE_out,
+    unsigned long long bh_total,
+    unsigned long long s_q,
+    unsigned long long d,
+    unsigned long long num_splits,
+    unsigned long long has_lse,
+    unsigned long long is_f16
+) {
+    unsigned long long row_global = (unsigned long long)blockIdx.x;
+    unsigned long long total_rows = bh_total * s_q;
+    if (row_global >= total_rows) return;
+    unsigned long long bh = row_global / s_q;
+    unsigned long long r = row_global - bh * s_q;
+    unsigned int tid = threadIdx.x;
+    unsigned long long c = (unsigned long long)(tid * 2U);
+    if (c >= d) return;
+
+    float max_lse = -3.402823466e+38f;
+    for (unsigned long long sp = 0ULL; sp < num_splits; ++sp) {
+        float lv = LSE_part[(bh * num_splits + sp) * s_q + r];
+        if (lv > max_lse) max_lse = lv;
+    }
+    float sum_w = 0.0f;
+    float acc0 = 0.0f, acc1 = 0.0f;
+    for (unsigned long long sp = 0ULL; sp < num_splits; ++sp) {
+        float lv = LSE_part[(bh * num_splits + sp) * s_q + r];
+        float w = (lv > -1.0e30f) ? __expf(lv - max_lse) : 0.0f;
+        sum_w += w;
+        float2 ov = *(const float2*)(O_part + ((bh * num_splits + sp) * s_q + r) * d + c);
+        acc0 = fmaf(w, ov.x, acc0);
+        acc1 = fmaf(w, ov.y, acc1);
+    }
+    float inv_w = (sum_w > 0.0f) ? (1.0f / sum_w) : 0.0f;
+    unsigned int packed = is_f16
+        ? synop_pack_half2_t<true>(acc0 * inv_w, acc1 * inv_w)
+        : synop_pack_half2_t<false>(acc0 * inv_w, acc1 * inv_w);
+    *(unsigned int*)(O_out + row_global * d + c) = packed;
+    if (has_lse && tid == 0U) {
+        LSE_out[row_global] = (sum_w > 0.0f) ? (max_lse + logf(sum_w)) : -3.402823466e+38f;
+    }
 }
 
 __global__ void synop_fa2_mma_bf16_d96_fwd(

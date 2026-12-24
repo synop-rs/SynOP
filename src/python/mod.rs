@@ -2038,6 +2038,84 @@ fn nvfp4_gemm(
 }
 
 #[pyfunction]
+#[pyo3(signature = (x, w_norm, w_proj, residual=None, eps=1e-6))]
+fn tilert_rmsnorm_gemv_bf16(
+    x: &PyTensor,
+    w_norm: &PyTensor,
+    w_proj: &PyTensor,
+    residual: Option<&PyTensor>,
+    eps: f32,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::kernels::tilert_cuda::cuda_tilert_rmsnorm_gemv_bf16(
+        &ctx,
+        &x.inner,
+        &w_norm.inner,
+        &w_proj.inner,
+        residual.map(|r| &r.inner),
+        eps,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("tilert_rmsnorm_gemv_bf16: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, w_norm, w_fp4, w_scales, n, residual=None, eps=1e-6))]
+#[allow(clippy::too_many_arguments)]
+fn tilert_rmsnorm_gemv_nvfp4(
+    x: &PyTensor,
+    w_norm: &PyTensor,
+    w_fp4: &PyTensor,
+    w_scales: &PyTensor,
+    n: usize,
+    residual: Option<&PyTensor>,
+    eps: f32,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::kernels::tilert_cuda::cuda_tilert_rmsnorm_gemv_nvfp4(
+        &ctx,
+        &x.inner,
+        &w_norm.inner,
+        &w_fp4.inner,
+        &w_scales.inner,
+        residual.map(|r| &r.inner),
+        n,
+        eps,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("tilert_rmsnorm_gemv_nvfp4: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, w_norm, wg_fp4, wg_scales, wu_fp4, wu_scales, n, eps=1e-6))]
+#[allow(clippy::too_many_arguments)]
+fn tilert_rmsnorm_swiglu_nvfp4(
+    x: &PyTensor,
+    w_norm: &PyTensor,
+    wg_fp4: &PyTensor,
+    wg_scales: &PyTensor,
+    wu_fp4: &PyTensor,
+    wu_scales: &PyTensor,
+    n: usize,
+    eps: f32,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::kernels::tilert_cuda::cuda_tilert_rmsnorm_swiglu_nvfp4(
+        &ctx,
+        &x.inner,
+        &w_norm.inner,
+        &wg_fp4.inner,
+        &wg_scales.inner,
+        &wu_fp4.inner,
+        &wu_scales.inner,
+        n,
+        eps,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("tilert_rmsnorm_swiglu_nvfp4: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 #[pyo3(signature = (q, k, v, g, initial_state=None))]
 fn gla(
     q: &PyTensor,
@@ -3538,6 +3616,9 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(moe_swiglu_ffn_bwd, m)?)?;
     m.add_function(wrap_pyfunction!(mhc_sinkhorn_residual_bwd, m)?)?;
     m.add_function(wrap_pyfunction!(dino_koleo_loss_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(tilert_rmsnorm_gemv_bf16, m)?)?;
+    m.add_function(wrap_pyfunction!(tilert_rmsnorm_gemv_nvfp4, m)?)?;
+    m.add_function(wrap_pyfunction!(tilert_rmsnorm_swiglu_nvfp4, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;
