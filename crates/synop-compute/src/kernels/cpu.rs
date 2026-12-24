@@ -281,29 +281,80 @@ pub fn cpu_flash_sdpa_f32_strided(
             let mut l_i = 0.0f32;
             out_row.fill(0.0f32);
 
-            for kj in 0..max_kv {
-                let k_row = &ks[kv_head_base + kj * d..kv_head_base + (kj + 1) * d];
-                let mut dot = 0.0f32;
-                for x in 0..d {
-                    dot += q_row[x] * k_row[x];
+            // 64-key L1-tiled Online Softmax: 64x fewer out_row rescalings + 8-wide AVX2-friendly FMA loops!
+            const BLOCK_K: usize = 64;
+            let mut scores = [0.0f32; BLOCK_K];
+            let d8 = d & !7;
+            let mut k_start = 0usize;
+            while k_start < max_kv {
+                let blen = (max_kv - k_start).min(BLOCK_K);
+                let mut tile_max = f32::NEG_INFINITY;
+                for j in 0..blen {
+                    let k_row = &ks[kv_head_base + (k_start + j) * d..kv_head_base + (k_start + j + 1) * d];
+                    let (mut s0, mut s1, mut s2, mut s3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                    let (mut s4, mut s5, mut s6, mut s7) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                    let mut x = 0usize;
+                    while x < d8 {
+                        s0 = q_row[x].mul_add(k_row[x], s0);
+                        s1 = q_row[x + 1].mul_add(k_row[x + 1], s1);
+                        s2 = q_row[x + 2].mul_add(k_row[x + 2], s2);
+                        s3 = q_row[x + 3].mul_add(k_row[x + 3], s3);
+                        s4 = q_row[x + 4].mul_add(k_row[x + 4], s4);
+                        s5 = q_row[x + 5].mul_add(k_row[x + 5], s5);
+                        s6 = q_row[x + 6].mul_add(k_row[x + 6], s6);
+                        s7 = q_row[x + 7].mul_add(k_row[x + 7], s7);
+                        x += 8;
+                    }
+                    let mut dot = ((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7));
+                    while x < d {
+                        dot = q_row[x].mul_add(k_row[x], dot);
+                        x += 1;
+                    }
+                    let sc = dot * scale;
+                    scores[j] = sc;
+                    if sc > tile_max {
+                        tile_max = sc;
+                    }
                 }
-                let score = dot * scale;
-                if score == f32::NEG_INFINITY {
+
+                if tile_max == f32::NEG_INFINITY {
+                    k_start += blen;
                     continue;
                 }
-                let m_new = m_i.max(score);
-                let alpha = if m_i.is_finite() {
-                    (m_i - m_new).exp()
-                } else {
-                    0.0f32
-                };
-                let p = (score - m_new).exp();
-                let v_row = &vs[kv_head_base + kj * d..kv_head_base + (kj + 1) * d];
-                for x in 0..d {
-                    out_row[x] = out_row[x] * alpha + p * v_row[x];
+                let m_new = m_i.max(tile_max);
+                if m_i.is_finite() && m_new > m_i {
+                    let alpha = (m_i - m_new).exp();
+                    for v in out_row.iter_mut() {
+                        *v *= alpha;
+                    }
+                    l_i *= alpha;
                 }
-                l_i = l_i * alpha + p;
                 m_i = m_new;
+
+                let mut tile_sum = 0.0f32;
+                for j in 0..blen {
+                    let p = (scores[j] - m_i).exp();
+                    tile_sum += p;
+                    let v_row = &vs[kv_head_base + (k_start + j) * d..kv_head_base + (k_start + j + 1) * d];
+                    let mut x = 0usize;
+                    while x < d8 {
+                        out_row[x] = p.mul_add(v_row[x], out_row[x]);
+                        out_row[x + 1] = p.mul_add(v_row[x + 1], out_row[x + 1]);
+                        out_row[x + 2] = p.mul_add(v_row[x + 2], out_row[x + 2]);
+                        out_row[x + 3] = p.mul_add(v_row[x + 3], out_row[x + 3]);
+                        out_row[x + 4] = p.mul_add(v_row[x + 4], out_row[x + 4]);
+                        out_row[x + 5] = p.mul_add(v_row[x + 5], out_row[x + 5]);
+                        out_row[x + 6] = p.mul_add(v_row[x + 6], out_row[x + 6]);
+                        out_row[x + 7] = p.mul_add(v_row[x + 7], out_row[x + 7]);
+                        x += 8;
+                    }
+                    while x < d {
+                        out_row[x] = p.mul_add(v_row[x], out_row[x]);
+                        x += 1;
+                    }
+                }
+                l_i += tile_sum;
+                k_start += blen;
             }
 
             if l_i > 0.0 && l_i.is_finite() {
