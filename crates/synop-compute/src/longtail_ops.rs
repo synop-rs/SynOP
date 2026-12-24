@@ -317,6 +317,388 @@ __global__ void synop_grid_sample_2d_f32(
     }
 }
 
+__device__ __forceinline__ void lt_mma_m16n8k8_tf32(
+    float& d0, float& d1, float& d2, float& d3,
+    unsigned int a0, unsigned int a1, unsigned int a2, unsigned int a3,
+    unsigned int b0, unsigned int b1,
+    float c0, float c1, float c2, float c3
+) {
+#if __CUDA_ARCH__ >= 800
+    asm volatile(
+        "mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32 "
+        "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13};\n"
+        : "=f"(d0), "=f"(d1), "=f"(d2), "=f"(d3)
+        : "r"(a0), "r"(a1), "r"(a2), "r"(a3),
+          "r"(b0), "r"(b1),
+          "f"(c0), "f"(c1), "f"(c2), "f"(c3)
+    );
+#else
+    d0 = c0; d1 = c1; d2 = c2; d3 = c3;
+#endif
+}
+
+// 4b. Zero-Scratch TF32 Implicit-GEMM ConvTranspose2d (phase-grouped: 0 B col buffer, 0 permute, fused bias!)
+//     grid = (ceil(M_phase / 64), ceil(Co / 32), sh * sw), block = 128 (4 warps)
+__global__ void synop_conv_transpose2d_implicit_tf32(
+    const float* __restrict__ input,
+    const float* __restrict__ weight,
+    const float* __restrict__ bias,
+    float* __restrict__ out,
+    unsigned long long n_u, unsigned long long ci_u, unsigned long long co_u,
+    unsigned long long hi_u, unsigned long long wi_u,
+    unsigned long long ho_u, unsigned long long wo_u,
+    unsigned long long kh_u, unsigned long long kw_u,
+    unsigned long long sh_u, unsigned long long sw_u,
+    unsigned long long ph_u, unsigned long long pw_u,
+    unsigned long long has_bias
+) {
+    unsigned int n = (unsigned int)n_u, ci = (unsigned int)ci_u, co = (unsigned int)co_u;
+    unsigned int hi = (unsigned int)hi_u, wi = (unsigned int)wi_u;
+    unsigned int ho = (unsigned int)ho_u, wo = (unsigned int)wo_u;
+    unsigned int kh = (unsigned int)kh_u, kw = (unsigned int)kw_u;
+    unsigned int sh = (unsigned int)sh_u, sw = (unsigned int)sw_u;
+    int ph = (int)ph_u, pw = (int)pw_u;
+
+    unsigned int phase = blockIdx.z;
+    unsigned int ph_y = phase / sw;
+    unsigned int ph_x = phase - ph_y * sw;
+
+    unsigned int ho_cnt = (ho > ph_y) ? ((ho - 1U - ph_y) / sh + 1U) : 0U;
+    unsigned int wo_cnt = (wo > ph_x) ? ((wo - 1U - ph_x) / sw + 1U) : 0U;
+    unsigned int m_total = n * ho_cnt * wo_cnt;
+    unsigned int m_base = blockIdx.x * 64U;
+    unsigned int co_base = blockIdx.y * 32U;
+    if (m_base >= m_total || co_base >= co) return;
+
+    // Valid filter taps (r, s) for this output phase: (ph_y + ph - r) % sh == 0
+    unsigned int r_start = (unsigned int)(((int)ph_y + ph) % (int)sh + (int)sh) % sh;
+    unsigned int s_start = (unsigned int)(((int)ph_x + pw) % (int)sw + (int)sw) % sw;
+    unsigned int nr = (kh > r_start) ? ((kh - 1U - r_start) / sh + 1U) : 0U;
+    unsigned int ns = (kw > s_start) ? ((kw - 1U - s_start) / sw + 1U) : 0U;
+    unsigned int n_taps = nr * ns;
+    unsigned int k_total = ci * n_taps;
+
+    __shared__ float sm_a[64 * 9];
+    __shared__ float sm_b[32 * 9];
+
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;
+    int lane = tid & 31;
+    int group_id = lane >> 2;
+    int t_in_g = lane & 3;
+
+    // Precompute (bi, oh, ow) for this thread's 4 loader rows (64 rows / 16 threads = 4 rows/lane, 8 cols)
+    int load_m = tid >> 3;      // 0..15 (16 rows per pass, 4 passes = 64 rows)
+    int load_k = tid & 7;       // 0..7
+    unsigned int row_bi[4], row_oh[4], row_ow[4];
+    #pragma unroll
+    for (int p = 0; p < 4; ++p) {
+        unsigned int m_idx = m_base + (unsigned int)(p * 16 + load_m);
+        if (m_idx < m_total) {
+            unsigned int t1 = m_idx / wo_cnt;
+            unsigned int wx = m_idx - t1 * wo_cnt;
+            unsigned int bi = t1 / ho_cnt;
+            unsigned int wy = t1 - bi * ho_cnt;
+            row_bi[p] = bi;
+            row_oh[p] = wy * sh + ph_y;
+            row_ow[p] = wx * sw + ph_x;
+        } else {
+            row_bi[p] = n;
+            row_oh[p] = 0U;
+            row_ow[p] = 0U;
+        }
+    }
+
+    float acc[4][4];
+    #pragma unroll
+    for (int nt = 0; nt < 4; ++nt) {
+        acc[nt][0] = 0.0f; acc[nt][1] = 0.0f; acc[nt][2] = 0.0f; acc[nt][3] = 0.0f;
+    }
+
+    unsigned int hi_wi = hi * wi;
+    unsigned int kh_kw = kh * kw;
+    for (unsigned int k_base = 0U; k_base < k_total; k_base += 8U) {
+        unsigned int k_idx = k_base + (unsigned int)load_k;
+        bool k_ok = k_idx < k_total;
+        unsigned int c_in = 0U, r_tap = 0U, s_tap = 0U;
+        if (k_ok) {
+            c_in = k_idx / n_taps;
+            unsigned int tap = k_idx - c_in * n_taps;
+            unsigned int ir = tap / ns;
+            unsigned int is = tap - ir * ns;
+            r_tap = r_start + ir * sh;
+            s_tap = s_start + is * sw;
+        }
+
+        // Load sm_a[64][9]
+        #pragma unroll
+        for (int p = 0; p < 4; ++p) {
+            int mr = p * 16 + load_m;
+            float val = 0.0f;
+            if (k_ok && row_bi[p] < n) {
+                int h_num = (int)row_oh[p] + ph - (int)r_tap;
+                int w_num = (int)row_ow[p] + pw - (int)s_tap;
+                if (h_num >= 0 && w_num >= 0) {
+                    unsigned int ih = (unsigned int)h_num / sh;
+                    unsigned int iw = (unsigned int)w_num / sw;
+                    if (ih < hi && iw < wi) {
+                        val = input[((row_bi[p] * ci + c_in) * hi + ih) * wi + iw];
+                    }
+                }
+            }
+            sm_a[mr * 9 + load_k] = val;
+        }
+
+        // Load sm_b[32][9] from weight[Ci, Co, Kh, Kw]
+        #pragma unroll
+        for (int p = 0; p < 2; ++p) {
+            int nr_loc = p * 16 + load_m;
+            unsigned int c_out = co_base + (unsigned int)nr_loc;
+            float wv = 0.0f;
+            if (k_ok && c_out < co) {
+                wv = weight[((c_in * co + c_out) * kh + r_tap) * kw + s_tap];
+            }
+            sm_b[nr_loc * 9 + load_k] = wv;
+        }
+        __syncthreads();
+
+        int a_r0 = warp_id * 16 + group_id;
+        int a_r1 = a_r0 + 8;
+        unsigned int a0 = __float_as_uint(sm_a[a_r0 * 9 + t_in_g]);
+        unsigned int a1 = __float_as_uint(sm_a[a_r1 * 9 + t_in_g]);
+        unsigned int a2 = __float_as_uint(sm_a[a_r0 * 9 + t_in_g + 4]);
+        unsigned int a3 = __float_as_uint(sm_a[a_r1 * 9 + t_in_g + 4]);
+
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            int b_r = nt * 8 + group_id;
+            unsigned int b0 = __float_as_uint(sm_b[b_r * 9 + t_in_g]);
+            unsigned int b1 = __float_as_uint(sm_b[b_r * 9 + t_in_g + 4]);
+            lt_mma_m16n8k8_tf32(
+                acc[nt][0], acc[nt][1], acc[nt][2], acc[nt][3],
+                a0, a1, a2, a3, b0, b1,
+                acc[nt][0], acc[nt][1], acc[nt][2], acc[nt][3]
+            );
+        }
+        __syncthreads();
+    }
+
+    // Store directly to out[N, Co, Ho, Wo] with fused bias!
+    unsigned int out_m0 = m_base + (unsigned int)(warp_id * 16 + group_id);
+    unsigned int out_m1 = out_m0 + 8U;
+    if (out_m0 < m_total) {
+        unsigned int t1 = out_m0 / wo_cnt;
+        unsigned int wx = out_m0 - t1 * wo_cnt;
+        unsigned int bi = t1 / ho_cnt;
+        unsigned int wy = t1 - bi * ho_cnt;
+        unsigned int oh = wy * sh + ph_y;
+        unsigned int ow = wx * sw + ph_x;
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            unsigned int c0 = co_base + (unsigned int)(nt * 8 + t_in_g * 2);
+            if (c0 < co) {
+                float v0 = acc[nt][0] + (has_bias ? bias[c0] : 0.0f);
+                out[((bi * co + c0) * ho + oh) * wo + ow] = v0;
+            }
+            if (c0 + 1U < co) {
+                float v1 = acc[nt][1] + (has_bias ? bias[c0 + 1U] : 0.0f);
+                out[((bi * co + c0 + 1U) * ho + oh) * wo + ow] = v1;
+            }
+        }
+    }
+    if (out_m1 < m_total) {
+        unsigned int t1 = out_m1 / wo_cnt;
+        unsigned int wx = out_m1 - t1 * wo_cnt;
+        unsigned int bi = t1 / ho_cnt;
+        unsigned int wy = t1 - bi * ho_cnt;
+        unsigned int oh = wy * sh + ph_y;
+        unsigned int ow = wx * sw + ph_x;
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            unsigned int c0 = co_base + (unsigned int)(nt * 8 + t_in_g * 2);
+            if (c0 < co) {
+                float v2 = acc[nt][2] + (has_bias ? bias[c0] : 0.0f);
+                out[((bi * co + c0) * ho + oh) * wo + ow] = v2;
+            }
+            if (c0 + 1U < co) {
+                float v3 = acc[nt][3] + (has_bias ? bias[c0 + 1U] : 0.0f);
+                out[((bi * co + c0 + 1U) * ho + oh) * wo + ow] = v3;
+            }
+        }
+    }
+}
+
+// 5c. Zero-Scratch TF32 Implicit-GEMM Conv3d (0 B im2col buffer, 0 epilogue transpose, fused bias!)
+//     grid = (ceil(N*Od*Oh*Ow / 64), ceil(Co / 32), 1), block = 128 (4 warps)
+__global__ void synop_conv3d_implicit_tf32(
+    const float* __restrict__ input,
+    const float* __restrict__ weight,
+    const float* __restrict__ bias,
+    float* __restrict__ out,
+    unsigned long long n_u, unsigned long long ci_u, unsigned long long co_u,
+    unsigned long long id_u, unsigned long long ih_u, unsigned long long iw_u,
+    unsigned long long od_u, unsigned long long oh_u, unsigned long long ow_u,
+    unsigned long long kd_u, unsigned long long kh_u, unsigned long long kw_u,
+    unsigned long long sd_u, unsigned long long sh_u, unsigned long long sw_u,
+    unsigned long long pd_u, unsigned long long ph_u, unsigned long long pw_u,
+    unsigned long long has_bias
+) {
+    unsigned int n = (unsigned int)n_u, ci = (unsigned int)ci_u, co = (unsigned int)co_u;
+    unsigned int id = (unsigned int)id_u, ih = (unsigned int)ih_u, iw = (unsigned int)iw_u;
+    unsigned int od = (unsigned int)od_u, oh = (unsigned int)oh_u, ow = (unsigned int)ow_u;
+    unsigned int kd = (unsigned int)kd_u, kh = (unsigned int)kh_u, kw = (unsigned int)kw_u;
+    unsigned int sd = (unsigned int)sd_u, sh = (unsigned int)sh_u, sw = (unsigned int)sw_u;
+    int pd = (int)pd_u, ph = (int)ph_u, pw = (int)pw_u;
+
+    unsigned int spatial = od * oh * ow;
+    unsigned int m_total = n * spatial;
+    unsigned int m_base = blockIdx.x * 64U;
+    unsigned int co_base = blockIdx.y * 32U;
+    if (m_base >= m_total || co_base >= co) return;
+
+    unsigned int k_vol = kd * kh * kw;
+    unsigned int k_total = ci * k_vol;
+
+    __shared__ float sm_a[64 * 9];
+    __shared__ float sm_b[32 * 9];
+
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;
+    int lane = tid & 31;
+    int group_id = lane >> 2;
+    int t_in_g = lane & 3;
+
+    int load_m = tid >> 3; // 0..15
+    int load_k = tid & 7;  // 0..7
+    unsigned int row_bi[4], row_od[4], row_oh[4], row_ow[4];
+    #pragma unroll
+    for (int p = 0; p < 4; ++p) {
+        unsigned int m_idx = m_base + (unsigned int)(p * 16 + load_m);
+        if (m_idx < m_total) {
+            unsigned int t1 = m_idx / ow;
+            unsigned int w_o = m_idx - t1 * ow;
+            unsigned int t2 = t1 / oh;
+            unsigned int h_o = t1 - t2 * oh;
+            unsigned int bi = t2 / od;
+            unsigned int d_o = t2 - bi * od;
+            row_bi[p] = bi; row_od[p] = d_o; row_oh[p] = h_o; row_ow[p] = w_o;
+        } else {
+            row_bi[p] = n; row_od[p] = 0U; row_oh[p] = 0U; row_ow[p] = 0U;
+        }
+    }
+
+    float acc[4][4];
+    #pragma unroll
+    for (int nt = 0; nt < 4; ++nt) {
+        acc[nt][0] = 0.0f; acc[nt][1] = 0.0f; acc[nt][2] = 0.0f; acc[nt][3] = 0.0f;
+    }
+
+    for (unsigned int k_base = 0U; k_base < k_total; k_base += 8U) {
+        unsigned int k_idx = k_base + (unsigned int)load_k;
+        bool k_ok = k_idx < k_total;
+        unsigned int c_in = 0U, dk = 0U, hk = 0U, wk = 0U;
+        if (k_ok) {
+            unsigned int tc = k_idx / kw;
+            wk = k_idx - tc * kw;
+            unsigned int tc2 = tc / kh;
+            hk = tc - tc2 * kh;
+            c_in = tc2 / kd;
+            dk = tc2 - c_in * kd;
+        }
+
+        #pragma unroll
+        for (int p = 0; p < 4; ++p) {
+            int mr = p * 16 + load_m;
+            float val = 0.0f;
+            if (k_ok && row_bi[p] < n) {
+                int d_i = (int)(row_od[p] * sd + dk) - pd;
+                int h_i = (int)(row_oh[p] * sh + hk) - ph;
+                int w_i = (int)(row_ow[p] * sw + wk) - pw;
+                if ((unsigned int)d_i < id && (unsigned int)h_i < ih && (unsigned int)w_i < iw) {
+                    val = input[(((row_bi[p] * ci + c_in) * id + (unsigned int)d_i) * ih + (unsigned int)h_i) * iw + (unsigned int)w_i];
+                }
+            }
+            sm_a[mr * 9 + load_k] = val;
+        }
+
+        #pragma unroll
+        for (int p = 0; p < 2; ++p) {
+            int nr_loc = p * 16 + load_m;
+            unsigned int c_out = co_base + (unsigned int)nr_loc;
+            sm_b[nr_loc * 9 + load_k] = (k_ok && c_out < co) ? weight[(unsigned long long)c_out * (unsigned long long)k_total + (unsigned long long)k_idx] : 0.0f;
+        }
+        __syncthreads();
+
+        int a_r0 = warp_id * 16 + group_id;
+        int a_r1 = a_r0 + 8;
+        unsigned int a0 = __float_as_uint(sm_a[a_r0 * 9 + t_in_g]);
+        unsigned int a1 = __float_as_uint(sm_a[a_r1 * 9 + t_in_g]);
+        unsigned int a2 = __float_as_uint(sm_a[a_r0 * 9 + t_in_g + 4]);
+        unsigned int a3 = __float_as_uint(sm_a[a_r1 * 9 + t_in_g + 4]);
+
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            int b_r = nt * 8 + group_id;
+            unsigned int b0 = __float_as_uint(sm_b[b_r * 9 + t_in_g]);
+            unsigned int b1 = __float_as_uint(sm_b[b_r * 9 + t_in_g + 4]);
+            lt_mma_m16n8k8_tf32(
+                acc[nt][0], acc[nt][1], acc[nt][2], acc[nt][3],
+                a0, a1, a2, a3, b0, b1,
+                acc[nt][0], acc[nt][1], acc[nt][2], acc[nt][3]
+            );
+        }
+        __syncthreads();
+    }
+
+    unsigned int out_m0 = m_base + (unsigned int)(warp_id * 16 + group_id);
+    unsigned int out_m1 = out_m0 + 8U;
+    if (out_m0 < m_total) {
+        unsigned int bi = out_m0 / spatial;
+        unsigned int s_idx = out_m0 - bi * spatial;
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            unsigned int c0 = co_base + (unsigned int)(nt * 8 + t_in_g * 2);
+            if (c0 < co) out[(bi * co + c0) * spatial + s_idx] = acc[nt][0] + (has_bias ? bias[c0] : 0.0f);
+            if (c0 + 1U < co) out[(bi * co + c0 + 1U) * spatial + s_idx] = acc[nt][1] + (has_bias ? bias[c0 + 1U] : 0.0f);
+        }
+    }
+    if (out_m1 < m_total) {
+        unsigned int bi = out_m1 / spatial;
+        unsigned int s_idx = out_m1 - bi * spatial;
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt) {
+            unsigned int c0 = co_base + (unsigned int)(nt * 8 + t_in_g * 2);
+            if (c0 < co) out[(bi * co + c0) * spatial + s_idx] = acc[nt][2] + (has_bias ? bias[c0] : 0.0f);
+            if (c0 + 1U < co) out[(bi * co + c0 + 1U) * spatial + s_idx] = acc[nt][3] + (has_bias ? bias[c0 + 1U] : 0.0f);
+        }
+    }
+}
+
+// 8b. Zero-division 3D-grid spatial NCHW pad (pad = [left, right, top, bottom])
+__global__ void synop_pad_nchw_3d_f32(
+    const float* __restrict__ src,
+    float* __restrict__ dst,
+    unsigned long long nc_u,
+    unsigned long long ih_u, unsigned long long iw_u,
+    unsigned long long oh_u, unsigned long long ow_u,
+    unsigned long long pt_u, unsigned long long pl_u,
+    unsigned long long val_bits
+) {
+    unsigned int ow = (unsigned int)ow_u, oh = (unsigned int)oh_u;
+    unsigned int ox = blockIdx.x * 32U + threadIdx.x;
+    unsigned int oy = blockIdx.y * 8U + threadIdx.y;
+    unsigned int ch = blockIdx.z;
+    if (ox >= ow || oy >= oh || ch >= (unsigned int)nc_u) return;
+    unsigned int iw = (unsigned int)iw_u, ih = (unsigned int)ih_u;
+    unsigned int pl = (unsigned int)pl_u, pt = (unsigned int)pt_u;
+    unsigned int rx = ox - pl;
+    unsigned int ry = oy - pt;
+    float v = (ox >= pl && rx < iw && oy >= pt && ry < ih)
+        ? src[((unsigned long long)ch * (unsigned long long)ih + (unsigned long long)ry) * (unsigned long long)iw + (unsigned long long)rx]
+        : __uint_as_float((unsigned int)val_bits);
+    dst[((unsigned long long)ch * (unsigned long long)oh + (unsigned long long)oy) * (unsigned long long)ow + (unsigned long long)ox] = v;
+}
+
 // 4. Gather-style col2im for ConvTranspose2d (32-bit div/mod, ZERO atomicAdds, coalesced output writes + fused bias!)
 __global__ void synop_col2im_2d_gather_f32(
     const float* __restrict__ col,
@@ -934,6 +1316,43 @@ pub fn conv_transpose2d(
     let ho = (hi - 1) * sh + kh + oph - 2 * ph;
     let wo = (wi - 1) * sw + kw + opw - 2 * pw;
 
+    // Fast path: Zero-Scratch TF32 Implicit-GEMM ConvTranspose2d (0 B col buffer, 0 permute, fused bias!)
+    if ctx.device_kind() == DeviceKind::CUDA
+        && ctx.allow_tf32()
+        && ctx.device().capabilities().arch_profile().sm_arch >= 80
+    {
+        let out = DenseTensor::allocate(ctx, &[n as i64, co as i64, ho as i64, wo as i64], ScalarDType::F32)?;
+        if out.numel() == 0 {
+            return Ok(out);
+        }
+        let max_ho_cnt = ho.div_ceil(sh);
+        let max_wo_cnt = wo.div_ceil(sw);
+        let max_m = n * max_ho_cnt * max_wo_cnt;
+        let kern = compile_lt_fn(ctx, "synop_conv_transpose2d_implicit_tf32")?;
+        let bias_buf: &dyn DeviceBuffer = match bias {
+            Some(b) => b.buffer(),
+            None => out.buffer(),
+        };
+        let bufs: [&dyn DeviceBuffer; 4] = [inp.buffer(), w.buffer(), bias_buf, out.buffer()];
+        let scalars = [
+            n as u64, ci as u64, co as u64, hi as u64, wi as u64, ho as u64, wo as u64,
+            kh as u64, kw as u64, sh as u64, sw as u64, ph as u64, pw as u64,
+            if bias.is_some() { 1u64 } else { 0u64 },
+        ];
+        let grid = LaunchGrid::new_3d(
+            [max_m.div_ceil(64) as u32, co.div_ceil(32) as u32, (sh * sw) as u32],
+            [128, 1, 1],
+            0,
+        );
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(grid, &bufs, &scalars),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(out);
+    }
+
     // 1. Hardware BLAS GEMM: inp_nhwc [N*Hi*Wi, Ci] @ w_2d [Ci, Co*Kh*Kw] -> col [N*Hi*Wi, Co*Kh*Kw]
     let inp_nhwc = inp.permute_view(&[0, 2, 3, 1])?.contiguous(ctx)?;
     let inp_2d = inp_nhwc.reshape(&[(n * hi * wi) as i64, ci as i64])?;
@@ -1050,6 +1469,44 @@ pub fn conv3d(
     let spatial = od * oh * ow;
     let rows = n * spatial;
     let k_dim = ci * kd * kh * kw;
+
+    // Fast path: Zero-Scratch TF32 Implicit-GEMM Conv3d (0 B im2col buffer, 0 epilogue transpose, fused bias!)
+    if ctx.device_kind() == DeviceKind::CUDA
+        && ctx.allow_tf32()
+        && ctx.device().capabilities().arch_profile().sm_arch >= 80
+    {
+        let out = DenseTensor::allocate(ctx, &[n as i64, co as i64, od as i64, oh as i64, ow as i64], ScalarDType::F32)?;
+        if out.numel() == 0 {
+            return Ok(out);
+        }
+        let kern = compile_lt_fn(ctx, "synop_conv3d_implicit_tf32")?;
+        let bias_buf: &dyn DeviceBuffer = match bias {
+            Some(b) => b.buffer(),
+            None => out.buffer(),
+        };
+        let bufs: [&dyn DeviceBuffer; 4] = [inp.buffer(), w.buffer(), bias_buf, out.buffer()];
+        let scalars = [
+            n as u64, ci as u64, co as u64,
+            id as u64, ih as u64, iw as u64,
+            od as u64, oh as u64, ow as u64,
+            kd as u64, kh as u64, kw as u64,
+            sd as u64, sh as u64, sw as u64,
+            pd as u64, ph as u64, pw as u64,
+            if bias.is_some() { 1u64 } else { 0u64 },
+        ];
+        let grid = LaunchGrid::new_3d(
+            [rows.div_ceil(64) as u32, co.div_ceil(32) as u32, 1],
+            [128, 1, 1],
+            0,
+        );
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(grid, &bufs, &scalars),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(out);
+    }
 
     let col = DenseTensor::allocate(ctx, &[rows as i64, k_dim as i64], ScalarDType::F32)?;
     if ctx.device_kind() == DeviceKind::CUDA {
@@ -1306,6 +1763,28 @@ pub fn pad_nd(
     }
 
     if ctx.device_kind() == DeviceKind::CUDA {
+        // Fast path: 4D spatial NCHW pad with 0 integer divisions!
+        if rank == 4 && pb[0] == 0 && pb[1] == 0 && od[0] == id[0] && od[1] == id[1] {
+            let nc = id[0] * id[1];
+            let kern = compile_lt_fn(ctx, "synop_pad_nchw_3d_f32")?;
+            let bufs: [&dyn DeviceBuffer; 2] = [xc.buffer(), out.buffer()];
+            let scalars = [
+                nc as u64, id[2] as u64, id[3] as u64, od[2] as u64, od[3] as u64,
+                pb[2] as u64, pb[3] as u64, value.to_bits() as u64,
+            ];
+            let grid = LaunchGrid::new_3d(
+                [od[3].div_ceil(32) as u32, od[2].div_ceil(8) as u32, nc as u32],
+                [32, 8, 1],
+                0,
+            );
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                kern.as_ref(),
+                &KernelArgs::new(grid, &bufs, &scalars),
+                &ctx.exec_ctx(),
+            )?;
+            return Ok(out);
+        }
         let kern = compile_lt_fn(ctx, "synop_pad_4d_f32")?;
         let bufs: [&dyn DeviceBuffer; 2] = [xc.buffer(), out.buffer()];
         let scalars = [
