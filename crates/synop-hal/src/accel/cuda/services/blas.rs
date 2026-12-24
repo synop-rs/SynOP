@@ -38,8 +38,8 @@ const CUBLASLT_MATMUL_DESC_FAST_ACCUM: c_int = 25;
 const CUBLASLT_MATMUL_DESC_A_SCALE_MODE: c_int = 31;
 const CUBLASLT_MATMUL_DESC_B_SCALE_MODE: c_int = 32;
 const CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES: c_int = 1;
-const CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT: c_int = 4;
-const CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET: c_int = 5;
+const CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT: c_int = 5;
+const CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET: c_int = 6;
 
 /// Epilogue fusion mode for `cuBLASLt` GEMM (`D = act(alpha * op(A) * op(B) + bias)` in 1 kernel!).
 #[repr(u32)]
