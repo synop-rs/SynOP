@@ -4,9 +4,9 @@
 use std::sync::{Arc, OnceLock};
 
 use synop_dtype::ScalarDType;
-use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, LaunchGrid};
 
-use crate::kernels::cuda_common::CUDA_COMMON_PTX_HELPERS;
+use crate::kernels::cuda_common::{compile_cuda_with_common, float_dtype_code};
 use crate::kernels::ssm_flex_cuda::FlexScoreMod;
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
@@ -14,18 +14,12 @@ const MOE_SPARSE_CUDA_BODY: &str = include_str!("shaders/moe_sparse.cu");
 
 fn compile_ms_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
     static FULL_SRC: OnceLock<String> = OnceLock::new();
-    let src = FULL_SRC.get_or_init(|| format!("{CUDA_COMMON_PTX_HELPERS}\n{MOE_SPARSE_CUDA_BODY}"));
-    ctx.get_or_compile_source(entry, entry, KernelSpec::FMT_CUDA_NVRTC_SRC, src.as_bytes())
+    compile_cuda_with_common(ctx, &FULL_SRC, MOE_SPARSE_CUDA_BODY, entry)
 }
 
 #[inline]
 fn ms_dtype_code(dt: ScalarDType) -> ComputeResult<u64> {
-    match dt {
-        ScalarDType::F32 => Ok(0),
-        ScalarDType::BF16 => Ok(1),
-        ScalarDType::F16 => Ok(2),
-        _ => Err(ComputeError::InvalidArgument("moe_sparse CUDA kernel supports F32, BF16, F16")),
-    }
+    float_dtype_code(dt)
 }
 
 /// Fused MoE Top-K Router (Softmax or DeepSeek-V3 Sigmoid + optional aux-loss-free router bias).

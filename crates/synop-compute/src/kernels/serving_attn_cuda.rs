@@ -8,9 +8,9 @@
 
 use std::sync::OnceLock;
 
-use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{DeviceBuffer, KernelArgs, LaunchGrid};
 
-use crate::kernels::cuda_common::CUDA_COMMON_PTX_HELPERS;
+use crate::kernels::cuda_common::compile_cuda_with_common;
 use crate::serving_attn::{KvCacheStorageMode, PagedAttentionParams, VarlenFlashAttnParams};
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
@@ -21,13 +21,7 @@ fn compile_srv_fn(
     entry: &'static str,
 ) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
     static FULL_SRC: OnceLock<String> = OnceLock::new();
-    let src = FULL_SRC.get_or_init(|| format!("{}\n{}", CUDA_COMMON_PTX_HELPERS, SERVING_ATTN_CUDA_SRC));
-    ctx.get_or_compile_source(
-        entry,
-        entry,
-        KernelSpec::FMT_CUDA_NVRTC_SRC,
-        src.as_bytes(),
-    )
+    compile_cuda_with_common(ctx, &FULL_SRC, SERVING_ATTN_CUDA_SRC, entry)
 }
 
 #[allow(clippy::too_many_arguments)]

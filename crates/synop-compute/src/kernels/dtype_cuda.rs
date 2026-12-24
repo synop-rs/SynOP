@@ -8,9 +8,9 @@
 use std::sync::{Arc, OnceLock};
 
 use synop_dtype::{QuantScheme, ScalarDType};
-use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, LaunchGrid};
 
-use crate::kernels::cuda_common::CUDA_COMMON_PTX_HELPERS;
+use crate::kernels::cuda_common::compile_cuda_with_common;
 use crate::kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan};
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
@@ -18,13 +18,7 @@ const CUDA_MULTI_DTYPE_SRC: &str = include_str!("shaders/multi_dtype.cu");
 
 fn compile_dt_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
     static FULL_SRC: OnceLock<String> = OnceLock::new();
-    let src = FULL_SRC.get_or_init(|| format!("{}\n{}", CUDA_COMMON_PTX_HELPERS, CUDA_MULTI_DTYPE_SRC));
-    ctx.get_or_compile_source(
-        entry,
-        entry,
-        KernelSpec::FMT_CUDA_NVRTC_SRC,
-        src.as_bytes(),
-    )
+    compile_cuda_with_common(ctx, &FULL_SRC, CUDA_MULTI_DTYPE_SRC, entry)
 }
 
 /// Maps GPU-native scalar types to the NVRTC kernel type code (`0..=12`).

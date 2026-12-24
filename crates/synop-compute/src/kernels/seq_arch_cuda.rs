@@ -6,9 +6,9 @@
 use std::sync::{Arc, OnceLock};
 
 use synop_dtype::ScalarDType;
-use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, LaunchGrid};
 
-use crate::kernels::cuda_common::CUDA_COMMON_PTX_HELPERS;
+use crate::kernels::cuda_common::{compile_cuda_with_common, float_dtype_code};
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
 const SEQ_ARCH_CUDA_BODY: &str = include_str!("shaders/seq_arch.cu");
@@ -31,20 +31,12 @@ pub(crate) fn compile_seq_fn_pub(ctx: &ComputeContext, entry: &'static str) -> C
 
 fn compile_seq_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
     static FULL_SRC: OnceLock<String> = OnceLock::new();
-    let src = FULL_SRC.get_or_init(|| format!("{CUDA_COMMON_PTX_HELPERS}\n{SEQ_ARCH_CUDA_BODY}"));
-    ctx.get_or_compile_source(entry, entry, KernelSpec::FMT_CUDA_NVRTC_SRC, src.as_bytes())
+    compile_cuda_with_common(ctx, &FULL_SRC, SEQ_ARCH_CUDA_BODY, entry)
 }
 
 #[inline]
 fn seq_dtype_code(dt: ScalarDType) -> ComputeResult<u64> {
-    match dt {
-        ScalarDType::F32 => Ok(0),
-        ScalarDType::BF16 => Ok(1),
-        ScalarDType::F16 => Ok(2),
-        _ => Err(ComputeError::InvalidArgument(
-            "seq_arch CUDA kernel supports F32, BF16, and F16",
-        )),
-    }
+    float_dtype_code(dt)
 }
 
 #[allow(clippy::too_many_arguments)]
