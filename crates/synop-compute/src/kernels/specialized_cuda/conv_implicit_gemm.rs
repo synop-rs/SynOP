@@ -850,6 +850,578 @@ __global__ void synop_conv3d_implicit_tf32_128x64(
     }
 }
 
+// 2c. Ultra-fast NCDHW W-contiguous cp.async 16B (Input + Weight) BK=24 Conv3d (kw==3, sw==1, ow%32==0, iw%4==0, pw<=2)
+//     BM=128, BN=32 (8 warps=256 threads, 4x2 warp tile), 10 KiB sm_in + 7 KiB sm_b = 17 KiB SMEM!
+__global__ void synop_conv3d_kw3_cpasync_128x32(
+    const float* __restrict__ input,
+    const float* __restrict__ weight,
+    const float* __restrict__ bias,
+    float* __restrict__ out,
+    unsigned long long n_u, unsigned long long ci_u, unsigned long long co_u,
+    unsigned long long id_u, unsigned long long ih_u, unsigned long long iw_u,
+    unsigned long long od_u, unsigned long long oh_u, unsigned long long ow_u,
+    unsigned long long kd_u, unsigned long long kh_u,
+    unsigned long long sd_u, unsigned long long sh_u,
+    unsigned long long pd_u, unsigned long long ph_u, unsigned long long pw_u,
+    unsigned long long has_bias,
+    unsigned long long split_k_u
+) {
+    unsigned int n = (unsigned int)n_u, ci = (unsigned int)ci_u, co = (unsigned int)co_u;
+    unsigned int id = (unsigned int)id_u, ih = (unsigned int)ih_u, iw = (unsigned int)iw_u;
+    unsigned int od = (unsigned int)od_u, oh = (unsigned int)oh_u, ow = (unsigned int)ow_u;
+    unsigned int kd = (unsigned int)kd_u, kh = (unsigned int)kh_u;
+    unsigned int sd = (unsigned int)sd_u, sh = (unsigned int)sh_u;
+    int pd = (int)pd_u, ph = (int)ph_u, pw = (int)pw_u;
+    unsigned int split_k = (unsigned int)split_k_u;
+
+    unsigned int spatial = od * oh * ow;
+    unsigned int m_total = n * spatial;
+    unsigned int m_base = blockIdx.x * 128U;
+    unsigned int co_base = blockIdx.y * 32U;
+    if (m_base >= m_total || co_base >= co) return;
+
+    unsigned int total_slices = ci * kd * kh;
+    unsigned int k_total = total_slices * 3U;
+    unsigned int slice_tiles = (total_slices + 7U) >> 3;
+    unsigned int tiles_per_split = (slice_tiles + split_k - 1U) / split_k;
+    unsigned int s_start = (blockIdx.z * tiles_per_split) << 3;
+    unsigned int s_end = ((blockIdx.z + 1U) * tiles_per_split) << 3;
+    if (s_end > total_slices) s_end = total_slices;
+    if (s_start >= s_end) return;
+
+    union {
+        struct {
+            float in_buf[2][8][4][44]; // 22,528 B (16B aligned + 176%32==16 -> 0 bank conflicts across slices!)
+            float b_buf[2][32][28];    //  7,168 B (stride 28 = 16B aligned + 0 bank conflicts!)
+        } ab;
+        float epi[32][128];            // 16,384 B (16B aligned for float4 STG.128 epilogue!)
+    } __shared__ sm;
+
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;   // 0..7
+    int lane = tid & 31;
+    int wm = warp_id >> 1;    // 0..3 (row-group 0..3 -> 32 W pixels each)
+    int wn = warp_id & 1;     // 0..1 (16 N cols/warp)
+    int group_id = lane >> 2;
+    int t_in_g = lane & 3;
+
+    unsigned int in_hw = ih * iw;
+    unsigned int in_dhw = id * in_hw;
+
+    // Precompute the 4 uniform row-group descriptors (each owns 32 consecutive W pixels!)
+    unsigned int r_bi[4], r_bi_off[4], r_wbase[4];
+    int r_bd[4], r_bh[4];
+    #pragma unroll
+    for (int r = 0; r < 4; ++r) {
+        unsigned int m_row = m_base + (unsigned int)(r * 32);
+        if (m_row < m_total) {
+            unsigned int t1 = m_row / ow;
+            r_wbase[r] = m_row - t1 * ow;
+            unsigned int t2 = t1 / oh;
+            unsigned int h_o = t1 - t2 * oh;
+            unsigned int bi = t2 / od;
+            unsigned int d_o = t2 - bi * od;
+            r_bi[r] = bi;
+            r_bi_off[r] = bi * ci * in_dhw;
+            r_bd[r] = (int)(d_o * sd) - pd;
+            r_bh[r] = (int)(h_o * sh) - ph;
+        } else {
+            r_bi[r] = n; r_bi_off[r] = 0U; r_wbase[r] = 0U; r_bd[r] = 0; r_bh[r] = 0;
+        }
+    }
+
+    // Zero-division slice coordinate iterator for warp_id (step by 8 slices)
+    unsigned int s8_t = 8U / kh;
+    unsigned int s8_hk = 8U - s8_t * kh;
+    unsigned int s8_ci = s8_t / kd;
+    unsigned int s8_dk = s8_t - s8_ci * kd;
+
+    unsigned int w_slice = s_start + (unsigned int)warp_id;
+    unsigned int w_ci = 0U, w_dk = 0U, w_hk = 0U;
+    if (w_slice < s_end) {
+        unsigned int t = w_slice / kh;
+        w_hk = w_slice - t * kh;
+        w_ci = t / kd;
+        w_dk = t - w_ci * kd;
+    }
+
+    int load_r = lane >> 3;      // 0..3
+    int load_j = lane & 7;       // 0..7 (8 float4s = 32 W pixels)
+
+    // Halo loader indices (tid < 128 -> 8 slices * 4 rows * 4 halo slots [-2, -1, +32, +33])
+    int h_s = tid >> 4;
+    int h_r = (tid >> 2) & 3;
+    int h_slot = tid & 3;
+    int h_woff = (h_slot == 0) ? -2 : (h_slot == 1) ? -1 : (h_slot == 2) ? 32 : 33;
+    int h_sm_idx = (h_slot == 0) ? 2 : (h_slot == 1) ? 3 : (h_slot == 2) ? 36 : 37;
+    unsigned int h_slice_cur = s_start + (unsigned int)h_s;
+    unsigned int h_ci = 0U, h_dk = 0U, h_hk = 0U;
+    if (tid < 128 && h_slice_cur < s_end) {
+        unsigned int t = h_slice_cur / kh;
+        h_hk = h_slice_cur - t * kh;
+        h_ci = t / kd;
+        h_dk = t - h_ci * kd;
+    }
+
+    auto issue_stage = [&](unsigned int s_base, int stage, float& halo_reg) {
+        // 1. Interior 32 W pixels via 16B cp.async (1 instruction per thread)
+        {
+            bool ok = false;
+            const float* gptr = input;
+            if (w_slice < s_end && r_bi[load_r] < n) {
+                int d_i = r_bd[load_r] + (int)w_dk;
+                int h_i = r_bh[load_r] + (int)w_hk;
+                unsigned int w_col = r_wbase[load_r] + (unsigned int)(load_j * 4);
+                if ((unsigned int)d_i < id && (unsigned int)h_i < ih && w_col < iw) {
+                    ok = true;
+                    gptr = input + r_bi_off[load_r] + w_ci * in_dhw + (unsigned int)d_i * in_hw + (unsigned int)h_i * iw + w_col;
+                }
+            }
+            synop_cp_async_16b_zero(&sm.ab.in_buf[stage][warp_id][load_r][4 + load_j * 4], gptr, ok);
+            w_slice += 8U;
+            w_hk += s8_hk; if (w_hk >= kh) { w_hk -= kh; w_dk += 1U; }
+            w_dk += s8_dk; if (w_dk >= kd) { w_dk -= kd; w_ci += 1U; }
+            w_ci += s8_ci;
+        }
+        // 2. Weight [32, 24] via 16B cp.async (192 threads = 32 rows * 6 float4s)
+        if (tid < 192) {
+            int b_n = tid / 6;
+            int b_cg = tid - b_n * 6;
+            unsigned int c_out = co_base + (unsigned int)b_n;
+            unsigned int k_col = s_base * 3U + (unsigned int)(b_cg * 4);
+            unsigned int k_lim = s_end * 3U;
+            bool ok = (c_out < co) && (k_col < k_lim);
+            const float* gptr = weight + (unsigned long long)(ok ? c_out : 0U) * (unsigned long long)k_total + (unsigned long long)(ok ? k_col : 0U);
+            synop_cp_async_16b_zero(&sm.ab.b_buf[stage][b_n][b_cg * 4], gptr, ok);
+        }
+        synop_cp_async_commit();
+        // 3. Prefetch halo into register only (defer STS until after MMA to avoid stalling LSU!)
+        if (tid < 128) {
+            float hv = 0.0f;
+            if (h_slice_cur < s_end && r_bi[h_r] < n) {
+                int d_i = r_bd[h_r] + (int)h_dk;
+                int h_i = r_bh[h_r] + (int)h_hk;
+                int w_i = (int)r_wbase[h_r] + h_woff;
+                if ((unsigned int)d_i < id && (unsigned int)h_i < ih && (unsigned int)w_i < iw) {
+                    hv = input[r_bi_off[h_r] + h_ci * in_dhw + (unsigned int)d_i * in_hw + (unsigned int)h_i * iw + (unsigned int)w_i];
+                }
+            }
+            halo_reg = hv;
+            h_slice_cur += 8U;
+            h_hk += s8_hk; if (h_hk >= kh) { h_hk -= kh; h_dk += 1U; }
+            h_dk += s8_dk; if (h_dk >= kd) { h_dk -= kd; h_ci += 1U; }
+            h_ci += s8_ci;
+        }
+    };
+
+    // Hoist k_sub / 3 index math completely out of the K-loop
+    int ks0[3], koff0[3], ks1[3], koff1[3];
+    #pragma unroll
+    for (int sub = 0; sub < 3; ++sub) {
+        int k0 = sub * 8 + t_in_g;
+        int k1 = k0 + 4;
+        ks0[sub] = k0 / 3;
+        koff0[sub] = 4 + (k0 - ks0[sub] * 3) - pw;
+        ks1[sub] = k1 / 3;
+        koff1[sub] = 4 + (k1 - ks1[sub] * 3) - pw;
+    }
+
+    float acc[2][2][4];
+    #pragma unroll
+    for (int mt = 0; mt < 2; ++mt)
+        #pragma unroll
+        for (int nt = 0; nt < 2; ++nt)
+            acc[mt][nt][0] = acc[mt][nt][1] = acc[mt][nt][2] = acc[mt][nt][3] = 0.0f;
+
+    float next_hv = 0.0f;
+    issue_stage(s_start, 0, next_hv);
+    if (tid < 128) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = next_hv;
+    synop_cp_async_wait_0();
+    __syncthreads();
+
+    int cur_stage = 0;
+    for (unsigned int s_base = s_start; s_base < s_end; s_base += 8U) {
+        int next_stage = cur_stage ^ 1;
+        unsigned int next_s = s_base + 8U;
+        if (next_s < s_end) {
+            issue_stage(next_s, next_stage, next_hv);
+        }
+
+        // 3 MMA k-substeps (BK = 24 = 3 * 8, zero division, zero bank conflict!)
+        #pragma unroll
+        for (int sub = 0; sub < 3; ++sub) {
+            int k0 = sub * 8 + t_in_g;
+            int k1 = k0 + 4;
+            int s0 = ks0[sub], off0 = koff0[sub];
+            int s1 = ks1[sub], off1 = koff1[sub];
+
+            unsigned int a_f[2][4];
+            #pragma unroll
+            for (int mt = 0; mt < 2; ++mt) {
+                int w0 = mt * 16 + group_id;
+                int w1 = w0 + 8;
+                a_f[mt][0] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w0 + off0]);
+                a_f[mt][1] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w1 + off0]);
+                a_f[mt][2] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w0 + off1]);
+                a_f[mt][3] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w1 + off1]);
+            }
+            #pragma unroll
+            for (int nt = 0; nt < 2; ++nt) {
+                int n_row = wn * 16 + nt * 8 + group_id;
+                unsigned int b0 = __float_as_uint(sm.ab.b_buf[cur_stage][n_row][k0]);
+                unsigned int b1 = __float_as_uint(sm.ab.b_buf[cur_stage][n_row][k1]);
+                #pragma unroll
+                for (int mt = 0; mt < 2; ++mt) {
+                    synop_mma_m16n8k8_tf32(
+                        acc[mt][nt][0], acc[mt][nt][1], acc[mt][nt][2], acc[mt][nt][3],
+                        a_f[mt][0], a_f[mt][1], a_f[mt][2], a_f[mt][3],
+                        b0, b1,
+                        acc[mt][nt][0], acc[mt][nt][1], acc[mt][nt][2], acc[mt][nt][3]
+                    );
+                }
+            }
+        }
+
+        if (next_s < s_end) {
+            if (tid < 128) sm.ab.in_buf[next_stage][h_s][h_r][h_sm_idx] = next_hv;
+            synop_cp_async_wait_0();
+            __syncthreads();
+            cur_stage = next_stage;
+        }
+    }
+
+    __syncthreads();
+    #pragma unroll
+    for (int mt = 0; mt < 2; ++mt) {
+        int m0 = wm * 32 + mt * 16 + group_id;
+        int m1 = m0 + 8;
+        #pragma unroll
+        for (int nt = 0; nt < 2; ++nt) {
+            int c0 = wn * 16 + nt * 8 + t_in_g * 2;
+            sm.epi[c0][m0] = acc[mt][nt][0];
+            sm.epi[c0 + 1][m0] = acc[mt][nt][1];
+            sm.epi[c0][m1] = acc[mt][nt][2];
+            sm.epi[c0 + 1][m1] = acc[mt][nt][3];
+        }
+    }
+    __syncthreads();
+
+    // Vectorized float4 (STG.128) epilogue: 32 channels x 32 float4s = 1024 float4s / 256 threads = 4 STG.128/thread!
+    int epi_m4 = lane; // 0..31 (each lane owns 4 consecutive W floats = 1 float4!)
+    unsigned int m_abs4 = m_base + (unsigned int)(epi_m4 * 4);
+    bool epi_ok = m_abs4 < m_total;
+    unsigned int epi_base = 0U;
+    if (epi_ok) {
+        unsigned int bi = m_abs4 / spatial;
+        unsigned int s_idx = m_abs4 - bi * spatial;
+        epi_base = bi * co * spatial + s_idx;
+    }
+    bool add_b = (has_bias != 0ULL) && (blockIdx.z == 0U);
+    #pragma unroll
+    for (int ch_off = warp_id; ch_off < 32; ch_off += 8) {
+        unsigned int c_abs = co_base + (unsigned int)ch_off;
+        if (c_abs >= co || !epi_ok) continue;
+        float bv = add_b ? bias[c_abs] : 0.0f;
+        float4 v4 = ((const float4*)&sm.epi[ch_off][0])[epi_m4];
+        v4.x += bv; v4.y += bv; v4.z += bv; v4.w += bv;
+        unsigned int dst_off = epi_base + c_abs * spatial;
+        if (split_k == 1U) {
+            *(float4*)(out + dst_off) = v4;
+        } else {
+            atomicAdd(&out[dst_off + 0U], v4.x);
+            atomicAdd(&out[dst_off + 1U], v4.y);
+            atomicAdd(&out[dst_off + 2U], v4.z);
+            atomicAdd(&out[dst_off + 3U], v4.w);
+        }
+    }
+}
+
+// 2d. Ultra-fast NCDHW W-contiguous cp.async 16B (Input + Weight) BK=24 Conv3d (BM=128, BN=64, 8 warps=256 threads)
+__global__ void synop_conv3d_kw3_cpasync_128x64(
+    const float* __restrict__ input,
+    const float* __restrict__ weight,
+    const float* __restrict__ bias,
+    float* __restrict__ out,
+    unsigned long long n_u, unsigned long long ci_u, unsigned long long co_u,
+    unsigned long long id_u, unsigned long long ih_u, unsigned long long iw_u,
+    unsigned long long od_u, unsigned long long oh_u, unsigned long long ow_u,
+    unsigned long long kd_u, unsigned long long kh_u,
+    unsigned long long sd_u, unsigned long long sh_u,
+    unsigned long long pd_u, unsigned long long ph_u, unsigned long long pw_u,
+    unsigned long long has_bias,
+    unsigned long long split_k_u
+) {
+    unsigned int n = (unsigned int)n_u, ci = (unsigned int)ci_u, co = (unsigned int)co_u;
+    unsigned int id = (unsigned int)id_u, ih = (unsigned int)ih_u, iw = (unsigned int)iw_u;
+    unsigned int od = (unsigned int)od_u, oh = (unsigned int)oh_u, ow = (unsigned int)ow_u;
+    unsigned int kd = (unsigned int)kd_u, kh = (unsigned int)kh_u;
+    unsigned int sd = (unsigned int)sd_u, sh = (unsigned int)sh_u;
+    int pd = (int)pd_u, ph = (int)ph_u, pw = (int)pw_u;
+    unsigned int split_k = (unsigned int)split_k_u;
+
+    unsigned int spatial = od * oh * ow;
+    unsigned int m_total = n * spatial;
+    unsigned int m_base = blockIdx.x * 128U;
+    unsigned int co_base = blockIdx.y * 64U;
+    if (m_base >= m_total || co_base >= co) return;
+
+    unsigned int total_slices = ci * kd * kh;
+    unsigned int k_total = total_slices * 3U;
+    unsigned int slice_tiles = (total_slices + 7U) >> 3;
+    unsigned int tiles_per_split = (slice_tiles + split_k - 1U) / split_k;
+    unsigned int s_start = (blockIdx.z * tiles_per_split) << 3;
+    unsigned int s_end = ((blockIdx.z + 1U) * tiles_per_split) << 3;
+    if (s_end > total_slices) s_end = total_slices;
+    if (s_start >= s_end) return;
+
+    union {
+        struct {
+            float in_buf[2][8][4][44]; // 22,528 B (0 bank conflicts!)
+            float b_buf[2][64][28];    // 14,336 B -> Total 36,864 B (36 KiB)
+        } ab;
+        float epi[32][128];
+    } __shared__ sm;
+
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;
+    int lane = tid & 31;
+    int wm = warp_id >> 1;    // 0..3
+    int wn = warp_id & 1;     // 0..1 (32 N cols/warp)
+    int group_id = lane >> 2;
+    int t_in_g = lane & 3;
+
+    unsigned int in_hw = ih * iw;
+    unsigned int in_dhw = id * in_hw;
+
+    unsigned int r_bi[4], r_bi_off[4], r_wbase[4];
+    int r_bd[4], r_bh[4];
+    #pragma unroll
+    for (int r = 0; r < 4; ++r) {
+        unsigned int m_row = m_base + (unsigned int)(r * 32);
+        if (m_row < m_total) {
+            unsigned int t1 = m_row / ow;
+            r_wbase[r] = m_row - t1 * ow;
+            unsigned int t2 = t1 / oh;
+            unsigned int h_o = t1 - t2 * oh;
+            unsigned int bi = t2 / od;
+            unsigned int d_o = t2 - bi * od;
+            r_bi[r] = bi;
+            r_bi_off[r] = bi * ci * in_dhw;
+            r_bd[r] = (int)(d_o * sd) - pd;
+            r_bh[r] = (int)(h_o * sh) - ph;
+        } else {
+            r_bi[r] = n; r_bi_off[r] = 0U; r_wbase[r] = 0U; r_bd[r] = 0; r_bh[r] = 0;
+        }
+    }
+
+    unsigned int s8_t = 8U / kh;
+    unsigned int s8_hk = 8U - s8_t * kh;
+    unsigned int s8_ci = s8_t / kd;
+    unsigned int s8_dk = s8_t - s8_ci * kd;
+
+    unsigned int w_slice = s_start + (unsigned int)warp_id;
+    unsigned int w_ci = 0U, w_dk = 0U, w_hk = 0U;
+    if (w_slice < s_end) {
+        unsigned int t = w_slice / kh;
+        w_hk = w_slice - t * kh;
+        w_ci = t / kd;
+        w_dk = t - w_ci * kd;
+    }
+
+    int load_r = lane >> 3;
+    int load_j = lane & 7;
+
+    int h_s = tid >> 4;
+    int h_r = (tid >> 2) & 3;
+    int h_slot = tid & 3;
+    int h_woff = (h_slot == 0) ? -2 : (h_slot == 1) ? -1 : (h_slot == 2) ? 32 : 33;
+    int h_sm_idx = (h_slot == 0) ? 2 : (h_slot == 1) ? 3 : (h_slot == 2) ? 36 : 37;
+    unsigned int h_slice_cur = s_start + (unsigned int)h_s;
+    unsigned int h_ci = 0U, h_dk = 0U, h_hk = 0U;
+    if (tid < 128 && h_slice_cur < s_end) {
+        unsigned int t = h_slice_cur / kh;
+        h_hk = h_slice_cur - t * kh;
+        h_ci = t / kd;
+        h_dk = t - h_ci * kd;
+    }
+
+    auto issue_stage = [&](unsigned int s_base, int stage, float& halo_reg) {
+        {
+            bool ok = false;
+            const float* gptr = input;
+            if (w_slice < s_end && r_bi[load_r] < n) {
+                int d_i = r_bd[load_r] + (int)w_dk;
+                int h_i = r_bh[load_r] + (int)w_hk;
+                unsigned int w_col = r_wbase[load_r] + (unsigned int)(load_j * 4);
+                if ((unsigned int)d_i < id && (unsigned int)h_i < ih && w_col < iw) {
+                    ok = true;
+                    gptr = input + r_bi_off[load_r] + w_ci * in_dhw + (unsigned int)d_i * in_hw + (unsigned int)h_i * iw + w_col;
+                }
+            }
+            synop_cp_async_16b_zero(&sm.ab.in_buf[stage][warp_id][load_r][4 + load_j * 4], gptr, ok);
+            w_slice += 8U;
+            w_hk += s8_hk; if (w_hk >= kh) { w_hk -= kh; w_dk += 1U; }
+            w_dk += s8_dk; if (w_dk >= kd) { w_dk -= kd; w_ci += 1U; }
+            w_ci += s8_ci;
+        }
+        // Weight [64, 24] = 384 float4s -> 192 threads x 2 passes
+        if (tid < 192) {
+            int b_n0 = tid / 6;
+            int b_cg = tid - b_n0 * 6;
+            unsigned int k_col = s_base * 3U + (unsigned int)(b_cg * 4);
+            unsigned int k_lim = s_end * 3U;
+            #pragma unroll
+            for (int p = 0; p < 2; ++p) {
+                int b_n = p * 32 + b_n0;
+                unsigned int c_out = co_base + (unsigned int)b_n;
+                bool ok = (c_out < co) && (k_col < k_lim);
+                const float* gptr = weight + (unsigned long long)(ok ? c_out : 0U) * (unsigned long long)k_total + (unsigned long long)(ok ? k_col : 0U);
+                synop_cp_async_16b_zero(&sm.ab.b_buf[stage][b_n][b_cg * 4], gptr, ok);
+            }
+        }
+        synop_cp_async_commit();
+        if (tid < 128) {
+            float hv = 0.0f;
+            if (h_slice_cur < s_end && r_bi[h_r] < n) {
+                int d_i = r_bd[h_r] + (int)h_dk;
+                int h_i = r_bh[h_r] + (int)h_hk;
+                int w_i = (int)r_wbase[h_r] + h_woff;
+                if ((unsigned int)d_i < id && (unsigned int)h_i < ih && (unsigned int)w_i < iw) {
+                    hv = input[r_bi_off[h_r] + h_ci * in_dhw + (unsigned int)d_i * in_hw + (unsigned int)h_i * iw + (unsigned int)w_i];
+                }
+            }
+            halo_reg = hv;
+            h_slice_cur += 8U;
+            h_hk += s8_hk; if (h_hk >= kh) { h_hk -= kh; h_dk += 1U; }
+            h_dk += s8_dk; if (h_dk >= kd) { h_dk -= kd; h_ci += 1U; }
+            h_ci += s8_ci;
+        }
+    };
+
+    int ks0[3], koff0[3], ks1[3], koff1[3];
+    #pragma unroll
+    for (int sub = 0; sub < 3; ++sub) {
+        int k0 = sub * 8 + t_in_g;
+        int k1 = k0 + 4;
+        ks0[sub] = k0 / 3;
+        koff0[sub] = 4 + (k0 - ks0[sub] * 3) - pw;
+        ks1[sub] = k1 / 3;
+        koff1[sub] = 4 + (k1 - ks1[sub] * 3) - pw;
+    }
+
+    float acc[2][4][4];
+    #pragma unroll
+    for (int mt = 0; mt < 2; ++mt)
+        #pragma unroll
+        for (int nt = 0; nt < 4; ++nt)
+            acc[mt][nt][0] = acc[mt][nt][1] = acc[mt][nt][2] = acc[mt][nt][3] = 0.0f;
+
+    float next_hv = 0.0f;
+    issue_stage(s_start, 0, next_hv);
+    if (tid < 128) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = next_hv;
+    synop_cp_async_wait_0();
+    __syncthreads();
+
+    int cur_stage = 0;
+    for (unsigned int s_base = s_start; s_base < s_end; s_base += 8U) {
+        int next_stage = cur_stage ^ 1;
+        unsigned int next_s = s_base + 8U;
+        if (next_s < s_end) {
+            issue_stage(next_s, next_stage, next_hv);
+        }
+
+        #pragma unroll
+        for (int sub = 0; sub < 3; ++sub) {
+            int k0 = sub * 8 + t_in_g;
+            int k1 = k0 + 4;
+            int s0 = ks0[sub], off0 = koff0[sub];
+            int s1 = ks1[sub], off1 = koff1[sub];
+
+            unsigned int a_f[2][4];
+            #pragma unroll
+            for (int mt = 0; mt < 2; ++mt) {
+                int w0 = mt * 16 + group_id;
+                int w1 = w0 + 8;
+                a_f[mt][0] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w0 + off0]);
+                a_f[mt][1] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w1 + off0]);
+                a_f[mt][2] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w0 + off1]);
+                a_f[mt][3] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w1 + off1]);
+            }
+            #pragma unroll
+            for (int nt = 0; nt < 4; ++nt) {
+                int n_row = wn * 32 + nt * 8 + group_id;
+                unsigned int b0 = __float_as_uint(sm.ab.b_buf[cur_stage][n_row][k0]);
+                unsigned int b1 = __float_as_uint(sm.ab.b_buf[cur_stage][n_row][k1]);
+                #pragma unroll
+                for (int mt = 0; mt < 2; ++mt) {
+                    synop_mma_m16n8k8_tf32(
+                        acc[mt][nt][0], acc[mt][nt][1], acc[mt][nt][2], acc[mt][nt][3],
+                        a_f[mt][0], a_f[mt][1], a_f[mt][2], a_f[mt][3],
+                        b0, b1,
+                        acc[mt][nt][0], acc[mt][nt][1], acc[mt][nt][2], acc[mt][nt][3]
+                    );
+                }
+            }
+        }
+
+        if (next_s < s_end) {
+            if (tid < 128) sm.ab.in_buf[next_stage][h_s][h_r][h_sm_idx] = next_hv;
+            synop_cp_async_wait_0();
+            __syncthreads();
+            cur_stage = next_stage;
+        }
+    }
+
+    // 2-pass vectorized float4 (STG.128) epilogue
+    int epi_m4 = lane;
+    unsigned int m_abs4 = m_base + (unsigned int)(epi_m4 * 4);
+    bool epi_ok = m_abs4 < m_total;
+    unsigned int epi_base = 0U;
+    if (epi_ok) {
+        unsigned int bi = m_abs4 / spatial;
+        unsigned int s_idx = m_abs4 - bi * spatial;
+        epi_base = bi * co * spatial + s_idx;
+    }
+    bool add_b = (has_bias != 0ULL) && (blockIdx.z == 0U);
+    #pragma unroll
+    for (int n_half = 0; n_half < 2; ++n_half) {
+        __syncthreads();
+        if (wn == n_half) {
+            #pragma unroll
+            for (int mt = 0; mt < 2; ++mt) {
+                int m0 = wm * 32 + mt * 16 + group_id;
+                int m1 = m0 + 8;
+                #pragma unroll
+                for (int nt = 0; nt < 4; ++nt) {
+                    int c0 = nt * 8 + t_in_g * 2;
+                    sm.epi[c0][m0] = acc[mt][nt][0];
+                    sm.epi[c0 + 1][m0] = acc[mt][nt][1];
+                    sm.epi[c0][m1] = acc[mt][nt][2];
+                    sm.epi[c0 + 1][m1] = acc[mt][nt][3];
+                }
+            }
+        }
+        __syncthreads();
+        #pragma unroll
+        for (int ch_off = warp_id; ch_off < 32; ch_off += 8) {
+            unsigned int c_abs = co_base + (unsigned int)(n_half * 32 + ch_off);
+            if (c_abs >= co || !epi_ok) continue;
+            float bv = add_b ? bias[c_abs] : 0.0f;
+            float4 v4 = ((const float4*)&sm.epi[ch_off][0])[epi_m4];
+            v4.x += bv; v4.y += bv; v4.z += bv; v4.w += bv;
+            unsigned int dst_off = epi_base + c_abs * spatial;
+            if (split_k == 1U) {
+                *(float4*)(out + dst_off) = v4;
+            } else {
+                atomicAdd(&out[dst_off + 0U], v4.x);
+                atomicAdd(&out[dst_off + 1U], v4.y);
+                atomicAdd(&out[dst_off + 2U], v4.z);
+                atomicAdd(&out[dst_off + 3U], v4.w);
+            }
+        }
+    }
+}
+
 // 3. Fallback gather-style col2im for strict FP32 (TF32=OFF) ConvTranspose2d
 __global__ void synop_col2im_2d_gather_f32(
     const float* __restrict__ col,
@@ -1090,16 +1662,60 @@ pub fn cuda_conv3d_fwd_fast(
 
     if ctx.allow_tf32() && ctx.device().capabilities().arch_profile().sm_arch >= 80 {
         let use_128x32 = co <= 32;
+        let gx = rows.div_ceil(128) as u32;
+        let gy = if use_128x32 { co.div_ceil(32) as u32 } else { co.div_ceil(64) as u32 };
+        let k_total = ci * kd * kh * kw;
+        let xy_blocks = gx.saturating_mul(gy).max(1);
+
+        // Fast path: W-contiguous 16B cp.async (Input + Weight) BK=24 for kw==3, sw==1, pw<=2, ow%32==0, iw%4==0, k_total%4==0
+        if kw == 3 && sw == 1 && pw <= 2 && (ow_s & 31) == 0 && (iw & 3) == 0 && (k_total & 3) == 0 {
+            let total_slices = ci * kd * kh;
+            let slice_tiles = total_slices.div_ceil(8) as u32;
+            let split_k: u32 = if xy_blocks < 64 && slice_tiles >= 6 {
+                (128 / xy_blocks).clamp(2, 8).min(slice_tiles)
+            } else {
+                1
+            };
+            if split_k > 1 {
+                crate::kernels::cuda::cuda_zero_f32(ctx, out)?;
+            }
+            let entry = if use_128x32 {
+                "synop_conv3d_kw3_cpasync_128x32"
+            } else {
+                "synop_conv3d_kw3_cpasync_128x64"
+            };
+            let kern = compile_conv_fn(ctx, entry)?;
+            let bias_buf: &dyn DeviceBuffer = match bias {
+                Some(b) => b.buffer(),
+                None => out.buffer(),
+            };
+            let bufs: [&dyn DeviceBuffer; 4] = [x.buffer(), w.buffer(), bias_buf, out.buffer()];
+            let scalars = [
+                n as u64, ci as u64, co as u64,
+                id as u64, ih as u64, iw as u64,
+                od_s as u64, oh_s as u64, ow_s as u64,
+                kd as u64, kh as u64,
+                sd as u64, sh as u64,
+                pd as u64, ph as u64, pw as u64,
+                if bias.is_some() { 1u64 } else { 0u64 },
+                split_k as u64,
+            ];
+            let grid = LaunchGrid::new_3d([gx, gy, split_k], [256, 1, 1], 0);
+            ctx.device().launch(
+                ctx.stream().as_ref(),
+                kern.as_ref(),
+                &KernelArgs::new(grid, &bufs, &scalars),
+                &ctx.exec_ctx(),
+            )?;
+            return Ok(());
+        }
+
         let entry = if use_128x32 {
             "synop_conv3d_implicit_tf32_128x32"
         } else {
             "synop_conv3d_implicit_tf32_128x64"
         };
-        let gx = rows.div_ceil(128) as u32;
-        let gy = if use_128x32 { co.div_ceil(32) as u32 } else { co.div_ceil(64) as u32 };
-        let k_total = ci * kd * kh * kw;
         let k_tiles = k_total.div_ceil(16) as u32;
-        let xy_blocks = gx.saturating_mul(gy).max(1);
         let split_k: u32 = if xy_blocks < 64 && k_tiles >= 8 {
             (128 / xy_blocks).clamp(2, 8).min(k_tiles)
         } else {
