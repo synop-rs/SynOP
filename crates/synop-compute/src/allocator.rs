@@ -287,6 +287,23 @@ pub struct PooledBuffer {
 }
 
 impl PooledBuffer {
+    /// Wraps an externally-owned [`DeviceBuffer`] (e.g. a zero-copy DLPack import) in a
+    /// [`PooledBuffer`] with `bucket_len = 0` so dropping it releases the external handle
+    /// directly without recycling into `CachingAllocator`.
+    pub fn from_external(
+        allocator: Arc<CachingAllocator>,
+        buf: Box<dyn DeviceBuffer>,
+        logical_len: usize,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Some(buf),
+            logical_len,
+            bucket_len: 0,
+            allocator,
+            recorded_events: Mutex::new(Vec::new()),
+        })
+    }
+
     pub fn inner_buf(&self) -> &dyn DeviceBuffer {
         self.inner.as_deref().expect("PooledBuffer already dropped")
     }
@@ -343,6 +360,11 @@ impl DeviceBuffer for PooledBuffer {
 impl Drop for PooledBuffer {
     fn drop(&mut self) {
         if let Some(buf) = self.inner.take() {
+            if self.bucket_len == 0 {
+                // External zero-copy buffer (e.g. DLPack): drop directly to invoke owner deleter.
+                drop(buf);
+                return;
+            }
             let events = std::mem::take(
                 &mut *self
                     .recorded_events

@@ -7,6 +7,7 @@ mod autograd;
 mod compute;
 mod diagnostics;
 mod dist;
+mod dlpack;
 mod foundation;
 mod framework;
 mod graph;
@@ -731,14 +732,93 @@ impl PyTensor {
     }
 
     fn slice(&self, dim: usize, start: usize, end: usize) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let out = synop_compute::slice_dim(&ctx, &self.inner, dim, start, end)
             .map_err(|e| PyValueError::new_err(format!("slice: {e:?}")))?;
         Ok(Self { inner: out })
     }
 
+    fn view(&self, new_shape: Vec<i64>) -> PyResult<Self> {
+        self.reshape(new_shape)
+    }
+
+    fn transpose(&self, dim0: isize, dim1: isize) -> PyResult<Self> {
+        let rank = self.inner.rank() as isize;
+        let norm = |d: isize| -> PyResult<usize> {
+            let v = if d < 0 { rank + d } else { d };
+            if v < 0 || v >= rank {
+                return Err(PyValueError::new_err(format!(
+                    "transpose dim {d} out of range for rank {rank}"
+                )));
+            }
+            Ok(v as usize)
+        };
+        let d0 = norm(dim0)?;
+        let d1 = norm(dim1)?;
+        let mut perm: Vec<usize> = (0..self.inner.rank()).collect();
+        perm.swap(d0, d1);
+        self.permute(perm)
+    }
+
+    fn item(&self) -> PyResult<f64> {
+        if self.inner.numel() != 1 {
+            return Err(PyValueError::new_err(format!(
+                "item() requires a 1-element tensor, got {} elements",
+                self.inner.numel()
+            )));
+        }
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let vals = self
+            .inner
+            .to_f32_vec(&ctx)
+            .map_err(|e| PyRuntimeError::new_err(format!("item: {e:?}")))?;
+        Ok(vals[0] as f64)
+    }
+
+    #[pyo3(signature = (dim=None, keepdim=false))]
+    fn sum(&self, dim: Option<usize>, keepdim: bool) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = match dim {
+            Some(d) => synop_compute::sum_dim(&ctx, &self.inner, d, keepdim),
+            None => {
+                let flat = self.inner.reshape(&[self.inner.numel() as i64]).map_err(|e| {
+                    PyRuntimeError::new_err(format!("sum reshape: {e:?}"))
+                })?;
+                synop_compute::sum_dim(&ctx, &flat, 0, keepdim)
+            }
+        }
+        .map_err(|e| PyRuntimeError::new_err(format!("sum: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    #[pyo3(signature = (dim=None, keepdim=false))]
+    fn mean(&self, dim: Option<usize>, keepdim: bool) -> PyResult<Self> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = match dim {
+            Some(d) => synop_compute::mean_dim(&ctx, &self.inner, d, keepdim),
+            None => {
+                let flat = self.inner.reshape(&[self.inner.numel() as i64]).map_err(|e| {
+                    PyRuntimeError::new_err(format!("mean reshape: {e:?}"))
+                })?;
+                synop_compute::mean_dim(&ctx, &flat, 0, keepdim)
+            }
+        }
+        .map_err(|e| PyRuntimeError::new_err(format!("mean: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    #[pyo3(signature = (stream=None))]
+    fn __dlpack__(&self, py: Python<'_>, stream: Option<&Bound<'_, PyAny>>) -> PyResult<PyObject> {
+        let _ = stream;
+        dlpack::export_dlpack(py, &self.inner)
+    }
+
+    fn __dlpack_device__(&self) -> PyResult<(i32, i32)> {
+        dlpack::dlpack_device_tuple(&self.inner)
+    }
+
     fn quantize(&self, scheme: &foundation::PyQuantScheme) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let out = self
             .inner
             .quantize(&ctx, scheme.inner)
@@ -748,7 +828,7 @@ impl PyTensor {
 
     #[pyo3(signature = (dtype=None))]
     fn dequantize(&self, dtype: Option<&foundation::PyDType>) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let dt = dtype.map_or(ScalarDType::F32, |d| d.inner);
         let out = self
             .inner
@@ -758,14 +838,14 @@ impl PyTensor {
     }
 
     fn sub(&self, other: &Self) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let out = synop_compute::sub(&ctx, &self.inner, &other.inner)
             .map_err(|e| PyRuntimeError::new_err(format!("sub: {e:?}")))?;
         Ok(Self { inner: out })
     }
 
     fn mul(&self, other: &Self) -> PyResult<Self> {
-        let ctx = cpu_ctx()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
         let out = synop_compute::mul(&ctx, &self.inner, &other.inner)
             .map_err(|e| PyRuntimeError::new_err(format!("mul: {e:?}")))?;
         Ok(Self { inner: out })
@@ -849,6 +929,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(core_op_count, m)?)?;
     m.add_function(wrap_pyfunction!(set_allow_tf32, m)?)?;
     m.add_function(wrap_pyfunction!(get_allow_tf32, m)?)?;
+    m.add_function(wrap_pyfunction!(dlpack::from_dlpack, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

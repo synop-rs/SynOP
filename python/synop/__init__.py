@@ -5,6 +5,7 @@ from __future__ import annotations
 from synop import (
     _core,
     algebra,
+    amp,
     analysis,
     audio,
     autograd,
@@ -33,6 +34,7 @@ from synop import (
     vision,
 )
 from synop.algebra import AlgebraEngine, MorphismSpec
+from synop.amp import autocast
 from synop.analysis import (
     CalculusNodeInfo,
     CalculusPolicy,
@@ -63,6 +65,9 @@ from synop._core import (
     __version__,
     abi_version,
     core_op_count,
+    from_dlpack,
+    get_allow_tf32,
+    set_allow_tf32,
     target_backends,
     version,
 )

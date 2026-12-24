@@ -71,6 +71,45 @@ impl DenseTensor {
         })
     }
 
+    /// Zero-copy wraps an externally-owned contiguous [`DeviceBuffer`] (such as a DLPack GPU/CPU
+    /// tensor from PyTorch or NumPy) without copying device memory.
+    pub fn from_external_buffer(
+        ctx: &ComputeContext,
+        buf: Box<dyn DeviceBuffer>,
+        dims: &[i64],
+        dtype: ScalarDType,
+    ) -> ComputeResult<Self> {
+        let shape = TensorShapeSpec::from_concrete(dims)?;
+        let numel = shape
+            .checked_concrete_numel()
+            .ok_or(ComputeError::InvalidArgument("shape numel overflow"))? as usize;
+        let strides = shape
+            .contiguous_strides()
+            .ok_or(ComputeError::InvalidArgument("symbolic shape unsupported"))?;
+        let byte_len = numel
+            .checked_mul(dtype.byte_size())
+            .ok_or(ComputeError::InvalidArgument("byte_len overflow"))?;
+        if buf.byte_len() < byte_len {
+            return Err(ComputeError::InvalidArgument(
+                "external buffer byte_len smaller than tensor shape * dtype",
+            ));
+        }
+        let storage = PooledBuffer::from_external(ctx.allocator().clone(), buf, byte_len);
+        Ok(Self {
+            meta: TensorMetaSpec::dense(shape, dtype, LayoutContract::Contiguous),
+            strides,
+            numel,
+            dtype,
+            format: StorageFormat::Dense(dtype),
+            byte_len,
+            storage,
+            quant_scales: None,
+            quant_scale_count: 0,
+            quant_tensor_scale: None,
+            immutable: false,
+        })
+    }
+
     /// Allocates a tensor for ANY [`StorageFormat`] (`Dense`, `BlockQuantized`, `PackedSubByte`, `BitPacked1`, `CustomFloat`).
     pub fn allocate_format(
         ctx: &ComputeContext,

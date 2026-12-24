@@ -3,14 +3,46 @@
 from __future__ import annotations
 
 from synop._core import compute as _compute
+from synop.amp import get_autocast_dtype as _get_autocast_dtype
+
+
+def _amp_cast(t):
+    dt = _get_autocast_dtype()
+    if dt is None or t is None:
+        return t
+    if str(t.dtype).lower() in ("f32", "float32") and not str(t.device).lower().startswith("cpu"):
+        return t.cast(dt)
+    return t
+
+
+def matmul(a, b, transpose_b=False):
+    if _get_autocast_dtype() is not None:
+        a = _amp_cast(a)
+        b = _amp_cast(b)
+    return _compute.matmul(a, b, transpose_b)
+
+
+def matmul_epilogue(a, b, transpose_b=False, bias=None, epilogue="none", device=None):
+    if _get_autocast_dtype() is not None:
+        a = _amp_cast(a)
+        b = _amp_cast(b)
+        if bias is not None:
+            bias = _amp_cast(bias)
+    return _compute.matmul_epilogue(a, b, transpose_b, bias, epilogue, device)
+
+
+def sdpa(q, k, v, is_causal=False):
+    if _get_autocast_dtype() is not None:
+        q = _amp_cast(q)
+        k = _amp_cast(k)
+        v = _amp_cast(v)
+    return _compute.sdpa(q, k, v, is_causal)
 
 Generator = _compute.Generator
 promote_dtypes = _compute.promote_dtypes
 add = _compute.add
 sub = _compute.sub
 mul = _compute.mul
-matmul = _compute.matmul
-matmul_epilogue = _compute.matmul_epilogue
 matmul_fp8 = _compute.matmul_fp8
 matmul_fp4 = _compute.matmul_fp4
 quant_matmul = _compute.quant_matmul
@@ -37,7 +69,6 @@ slice_dim = _compute.slice_dim
 permute_nd = _compute.permute_nd
 where_select = _compute.where_select
 tril_triu = _compute.tril_triu
-sdpa = _compute.sdpa
 rope = _compute.rope
 conv1d = _compute.conv1d
 conv2d = _compute.conv2d

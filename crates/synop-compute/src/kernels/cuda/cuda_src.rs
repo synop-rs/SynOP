@@ -536,7 +536,36 @@ __device__ __forceinline__ void synop_mma_m16n8k16_bf16(
 #endif
 }
 
-// 3e. Fused Single-Kernel FlashAttention-2 BF16 Warp-MMA (SM80/SM89/SM120, zero S/P HBM traffic!).
+__device__ __forceinline__ void synop_cp_async_cg_16(void* smem_dst, const void* gmem_src, bool valid) {
+#if __CUDA_ARCH__ >= 800
+    unsigned int smem_addr = static_cast<unsigned int>(__cvta_generic_to_shared(smem_dst));
+    int src_bytes = valid ? 16 : 0;
+    asm volatile(
+        "cp.async.cg.shared.global [%0], [%1], 16, %2;\n"
+        :: "r"(smem_addr), "l"(gmem_src), "r"(src_bytes) : "memory"
+    );
+#else
+    if (valid) {
+        *(uint4*)smem_dst = *(const uint4*)gmem_src;
+    } else {
+        *(uint4*)smem_dst = make_uint4(0U, 0U, 0U, 0U);
+    }
+#endif
+}
+
+__device__ __forceinline__ void synop_cp_async_commit() {
+#if __CUDA_ARCH__ >= 800
+    asm volatile("cp.async.commit_group;\n" ::: "memory");
+#endif
+}
+
+__device__ __forceinline__ void synop_cp_async_wait0() {
+#if __CUDA_ARCH__ >= 800
+    asm volatile("cp.async.wait_group 0;\n" ::: "memory");
+#endif
+}
+
+// 3e. Fused Single-Kernel FlashAttention-2 BF16 Warp-MMA with 2-Stage cp.async.cg Double Buffering!
 //     CTA = 4 warps (128 threads), Br = 64 Q rows (16/warp), Bc = 32 KV rows, Q resident in registers.
 } // extern "C" (C++ template helper)
 template <int HEAD_DIM>
@@ -560,8 +589,8 @@ __device__ void synop_fa2_mma_bf16_impl(
     constexpr int K_STEPS = HEAD_DIM / 16;
     constexpr int D_TILES = HEAD_DIM / 8;
 
-    __shared__ unsigned short sm_k[32 * D_PAD];
-    __shared__ unsigned short sm_v[32 * D_PAD];
+    __shared__ unsigned short sm_k[2][32 * D_PAD];
+    __shared__ unsigned short sm_v[2][32 * D_PAD];
 
     int tid = threadIdx.x;
     int warp_id = tid >> 5;
@@ -637,28 +666,37 @@ __device__ void synop_fa2_mma_bf16_impl(
     constexpr int VEC_PER_ROW = HEAD_DIM / 8; // 8 shorts = 16 bytes = uint4
     constexpr int TOTAL_VECS = 32 * VEC_PER_ROW;
 
-    // 2. Main FlashAttention-2 KV Tile Loop (Bc = 32)
-    for (unsigned long long kv_start = 0ULL; kv_start < max_kv; kv_start += 32ULL) {
-        // 2a. Cooperative 128-bit vectorized load of K[32, HEAD_DIM] and V[32, HEAD_DIM] into SMEM
+    auto issue_kv_tile = [&](unsigned long long tile_kv_start, int stg) {
         #pragma unroll
         for (int v = tid; v < TOTAL_VECS; v += 128) {
             int r = v / VEC_PER_ROW;
             int cv = v % VEC_PER_ROW;
-            unsigned long long g_kv = kv_start + (unsigned long long)r;
-            uint4 kv_val = make_uint4(0U, 0U, 0U, 0U);
-            uint4 vv_val = make_uint4(0U, 0U, 0U, 0U);
-            if (g_kv < valid_kv_len) {
-                const uint4* kp = (const uint4*)(k_head + g_kv * (unsigned long long)HEAD_DIM);
-                const uint4* vp = (const uint4*)(v_head + g_kv * (unsigned long long)HEAD_DIM);
-                kv_val = kp[cv];
-                vv_val = vp[cv];
-            }
-            ((uint4*)(sm_k + r * D_PAD))[cv] = kv_val;
-            ((uint4*)(sm_v + r * D_PAD))[cv] = vv_val;
+            unsigned long long g_kv = tile_kv_start + (unsigned long long)r;
+            bool ok = g_kv < valid_kv_len;
+            const uint4* kp = (const uint4*)(k_head + (ok ? g_kv : 0ULL) * (unsigned long long)HEAD_DIM) + cv;
+            const uint4* vp = (const uint4*)(v_head + (ok ? g_kv : 0ULL) * (unsigned long long)HEAD_DIM) + cv;
+            synop_cp_async_cg_16(((uint4*)(sm_k[stg] + r * D_PAD)) + cv, kp, ok);
+            synop_cp_async_cg_16(((uint4*)(sm_v[stg] + r * D_PAD)) + cv, vp, ok);
         }
-        __syncthreads();
+        synop_cp_async_commit();
+    };
 
-        // 2b. Score GEMM: S[16, 32] = Q_reg[16, HEAD_DIM] @ sm_k[32, HEAD_DIM]^T via 4x mma.sync.m16n8k16
+    // 2. Main FlashAttention-2 KV Tile Loop (Bc = 32) with 2-Stage cp.async Double Buffering
+    int stage = 0;
+    if (max_kv > 0ULL) {
+        issue_kv_tile(0ULL, 0);
+        synop_cp_async_wait0();
+        __syncthreads();
+    }
+    for (unsigned long long kv_start = 0ULL; kv_start < max_kv; kv_start += 32ULL) {
+        unsigned long long next_kv = kv_start + 32ULL;
+        int next_stage = stage ^ 1;
+        if (next_kv < max_kv) {
+            // Overlap next KV tile HBM/L2 transfer with current Tensor Core MMA!
+            issue_kv_tile(next_kv, next_stage);
+        }
+
+        // 2b. Score GEMM: S[16, 32] = Q_reg[16, HEAD_DIM] @ sm_k[stage]^T via 4x mma.sync.m16n8k16
         float s_acc[4][4];
         #pragma unroll
         for (int nt = 0; nt < 4; ++nt) {
@@ -674,7 +712,7 @@ __device__ void synop_fa2_mma_bf16_impl(
             #pragma unroll
             for (int nt = 0; nt < 4; ++nt) {
                 int kr = nt * 8 + group_id;
-                const unsigned short* krow = sm_k + kr * D_PAD;
+                const unsigned short* krow = sm_k[stage] + kr * D_PAD;
                 unsigned int b0 = (unsigned int)krow[c0] | ((unsigned int)krow[c0 + 1] << 16);
                 unsigned int b1 = (unsigned int)krow[c8] | ((unsigned int)krow[c8 + 1] << 16);
                 synop_mma_m16n8k16_bf16(
@@ -764,7 +802,7 @@ __device__ void synop_fa2_mma_bf16_impl(
         l0 += p_sum0;
         l1 += p_sum1;
 
-        // 2e. Output GEMM: O_acc[16, HEAD_DIM] += P_reg[16, 32] @ sm_v[32, HEAD_DIM] via mma.sync.m16n8k16
+        // 2e. Output GEMM: O_acc[16, HEAD_DIM] += P_reg[16, 32] @ sm_v[stage] via mma.sync.m16n8k16
         #pragma unroll
         for (int step = 0; step < 2; ++step) {
             int r0 = step * 16 + t_in_g * 2;
@@ -772,8 +810,8 @@ __device__ void synop_fa2_mma_bf16_impl(
             #pragma unroll
             for (int dt = 0; dt < D_TILES; ++dt) {
                 int col = dt * 8 + group_id;
-                unsigned int b0 = (unsigned int)sm_v[r0 * D_PAD + col] | ((unsigned int)sm_v[(r0 + 1) * D_PAD + col] << 16);
-                unsigned int b1 = (unsigned int)sm_v[r8 * D_PAD + col] | ((unsigned int)sm_v[(r8 + 1) * D_PAD + col] << 16);
+                unsigned int b0 = (unsigned int)sm_v[stage][r0 * D_PAD + col] | ((unsigned int)sm_v[stage][(r0 + 1) * D_PAD + col] << 16);
+                unsigned int b1 = (unsigned int)sm_v[stage][r8 * D_PAD + col] | ((unsigned int)sm_v[stage][(r8 + 1) * D_PAD + col] << 16);
                 synop_mma_m16n8k16_bf16(
                     o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3],
                     p_reg[step][0], p_reg[step][1], p_reg[step][2], p_reg[step][3],
@@ -782,7 +820,11 @@ __device__ void synop_fa2_mma_bf16_impl(
                 );
             }
         }
-        __syncthreads();
+        if (next_kv < max_kv) {
+            synop_cp_async_wait0();
+            __syncthreads();
+            stage = next_stage;
+        }
     }
 
     // 3. Normalize O and store BF16 output + F32 LSE

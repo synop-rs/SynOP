@@ -139,3 +139,55 @@ def test_vram_stability_zero_leak_150_iters():
 
     leaked_mb = (free_before - free_after) / (1024 * 1024)
     assert leaked_mb < 8.0, f"Detected GPU VRAM drift over 150 cycles: {leaked_mb:.2f} MiB"
+
+
+@pytest.mark.skipif(not _has_cuda(), reason="CUDA GPU required")
+def test_dlpack_zero_copy_gpu_interop_and_tensor_ops():
+    torch = pytest.importorskip("torch")
+
+    # 1. PyTorch CUDA -> SynOP (zero-copy via DLPack)
+    pt_a = torch.randn(32, 64, device="cuda", dtype=torch.float32)
+    pt_b = torch.randn(32, 64, device="cuda", dtype=torch.float32)
+    sy_a = synop.from_dlpack(pt_a)
+    sy_b = synop.from_dlpack(pt_b)
+    assert str(sy_a.device).lower().startswith("cuda")
+    assert sy_a.shape == [32, 64]
+
+    # GPU Tensor operators (sub, mul, transpose, matmul, mean, item)
+    sy_diff = (sy_a - sy_b) * sy_a
+    pt_diff = (pt_a - pt_b) * pt_a
+    # 2. SynOP CUDA -> PyTorch CUDA (zero-copy via __dlpack__)
+    pt_roundtrip = torch.from_dlpack(sy_diff)
+    assert pt_roundtrip.is_cuda
+    assert torch.allclose(pt_roundtrip, pt_diff, atol=1e-5)
+
+    # Transpose + matmul + mean + item on GPU
+    sy_mm = sy_a @ sy_b.transpose(0, 1)
+    pt_mm = pt_a @ pt_b.transpose(0, 1)
+    assert torch.allclose(torch.from_dlpack(sy_mm), pt_mm, atol=1e-4)
+    assert abs(sy_mm.mean().item() - pt_mm.mean().item()) < 1e-4
+
+
+@pytest.mark.skipif(not _has_cuda(), reason="CUDA GPU required")
+def test_autocast_bf16_context_manager():
+    a = compute.randn_philox([64, 64], 0.0, 1.0, 10, device="auto")
+    b = compute.randn_philox([64, 64], 0.0, 1.0, 20, device="auto")
+    q = compute.randn_philox([1, 4, 256, 64], 0.0, 1.0, 30, device="auto")
+    k = compute.randn_philox([1, 4, 256, 64], 0.0, 1.0, 40, device="auto")
+    v = compute.randn_philox([1, 4, 256, 64], 0.0, 1.0, 50, device="auto")
+
+    assert not synop.amp.is_autocast_enabled()
+    with synop.autocast("bf16"):
+        assert synop.amp.is_autocast_enabled()
+        assert synop.amp.get_autocast_dtype() == "bf16"
+        out_mm = compute.matmul_epilogue(a, b, epilogue="gelu")
+        assert str(out_mm.dtype).lower() in ("bf16", "bfloat16")
+        out_sdpa, _ = compute.sdpa(q, k, v, True)
+        assert str(out_sdpa.dtype).lower() in ("bf16", "bfloat16")
+        # Nested disable restores FP32
+        with synop.autocast(enabled=False):
+            assert not synop.amp.is_autocast_enabled()
+            out_f32 = compute.matmul_epilogue(a, b, epilogue="gelu")
+            assert str(out_f32.dtype).lower() in ("f32", "float32")
+    assert not synop.amp.is_autocast_enabled()
+
