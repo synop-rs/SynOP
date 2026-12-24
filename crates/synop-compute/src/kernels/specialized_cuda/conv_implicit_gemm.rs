@@ -948,15 +948,17 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
     int load_r = lane >> 3;      // 0..3
     int load_j = lane & 7;       // 0..7 (8 float4s = 32 W pixels)
 
-    // Halo loader indices (tid < 128 -> 8 slices * 4 rows * 4 halo slots [-2, -1, +32, +33])
-    int h_s = tid >> 4;
-    int h_r = (tid >> 2) & 3;
-    int h_slot = tid & 3;
-    int h_woff = (h_slot == 0) ? -2 : (h_slot == 1) ? -1 : (h_slot == 2) ? 32 : 33;
-    int h_sm_idx = (h_slot == 0) ? 2 : (h_slot == 1) ? 3 : (h_slot == 2) ? 36 : 37;
+    // Halo loader: when pw <= 1, only 2 slots (-1, +32 -> indices 3, 36) are ever read (tid < 64)!
+    bool halo_2slot = (pw <= 1);
+    int halo_threads = halo_2slot ? 64 : 128;
+    int h_s = halo_2slot ? (tid >> 3) : (tid >> 4);
+    int h_r = halo_2slot ? ((tid >> 1) & 3) : ((tid >> 2) & 3);
+    int h_slot = halo_2slot ? (tid & 1) : (tid & 3);
+    int h_woff = halo_2slot ? ((h_slot == 0) ? -1 : 32) : ((h_slot == 0) ? -2 : (h_slot == 1) ? -1 : (h_slot == 2) ? 32 : 33);
+    int h_sm_idx = halo_2slot ? ((h_slot == 0) ? 3 : 36) : ((h_slot == 0) ? 2 : (h_slot == 1) ? 3 : (h_slot == 2) ? 36 : 37);
     unsigned int h_slice_cur = s_start + (unsigned int)h_s;
     unsigned int h_ci = 0U, h_dk = 0U, h_hk = 0U;
-    if (tid < 128 && h_slice_cur < s_end) {
+    if (tid < halo_threads && h_slice_cur < s_end) {
         unsigned int t = h_slice_cur / kh;
         h_hk = h_slice_cur - t * kh;
         h_ci = t / kd;
@@ -964,7 +966,7 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
     }
 
     bool all_zero_halo = (ow == 32U) && (iw == 32U);
-    if (all_zero_halo && tid < 128) {
+    if (all_zero_halo && tid < halo_threads) {
         sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = 0.0f;
         sm.ab.in_buf[1][h_s][h_r][h_sm_idx] = 0.0f;
         sm.ab.in_buf[2][h_s][h_r][h_sm_idx] = 0.0f;
@@ -1003,7 +1005,7 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
         }
         synop_cp_async_commit();
         // 3. Halo prefetch (skipped completely when ow==32 && iw==32!)
-        if (!all_zero_halo && tid < 128) {
+        if (!all_zero_halo && tid < halo_threads) {
             float hv = 0.0f;
             if (h_slice_cur < s_end && r_bi[h_r] < n) {
                 int d_i = r_bd[h_r] + (int)h_dk;
@@ -1047,7 +1049,7 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
     unsigned int total_iters = (s_end - s_start + 7U) >> 3;
     float hv_cur = 0.0f, hv_nxt = 0.0f;
     issue_stage(s_start, 0, hv_cur);
-    if (!all_zero_halo && tid < 128) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = hv_cur;
+    if (!all_zero_halo && tid < halo_threads) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = hv_cur;
     if (total_iters > 1U) {
         issue_stage(s_start + 8U, 1, hv_cur);
         synop_cp_async_wait_1();
@@ -1098,7 +1100,7 @@ __global__ void synop_conv3d_kw3_cpasync_128x32(
         }
 
         if (it + 1U < total_iters) {
-            if (!all_zero_halo && tid < 128) {
+            if (!all_zero_halo && tid < halo_threads) {
                 sm.ab.in_buf[st1][h_s][h_r][h_sm_idx] = hv_cur;
                 hv_cur = hv_nxt;
             }
@@ -1198,9 +1200,14 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
 
     union {
         struct {
-            float in_buf[2][8][4][44]; // 22,528 B (0 bank conflicts!)
-            float b_buf[2][64][28];    // 14,336 B -> Total 36,864 B (36 KiB)
+            float in_buf[2][8][4][44];   // 22,528 B (general 4x32 rows, 0 bank conflicts)
+            float b_buf[2][64][28];      // 14,336 B (stride 28 = 16B aligned + 0 bank conflicts!)
         } ab;
+        struct {
+            float in64[2][8][2][76];     // 19,456 B (ow==64 && iw==64 contiguous 64-wide rows -> 0 halo loads!)
+            float _pad[768];             // align b_buf at exact same offset (22,528 B)
+            float b64[2][64][28];        // 14,336 B
+        } ab64;
         float epi[32][128];
     } __shared__ sm;
 
@@ -1253,14 +1260,16 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
     int load_r = lane >> 3;
     int load_j = lane & 7;
 
-    int h_s = tid >> 4;
-    int h_r = (tid >> 2) & 3;
-    int h_slot = tid & 3;
-    int h_woff = (h_slot == 0) ? -2 : (h_slot == 1) ? -1 : (h_slot == 2) ? 32 : 33;
-    int h_sm_idx = (h_slot == 0) ? 2 : (h_slot == 1) ? 3 : (h_slot == 2) ? 36 : 37;
+    bool halo_2slot = (pw <= 1);
+    int halo_threads = halo_2slot ? 64 : 128;
+    int h_s = halo_2slot ? (tid >> 3) : (tid >> 4);
+    int h_r = halo_2slot ? ((tid >> 1) & 3) : ((tid >> 2) & 3);
+    int h_slot = halo_2slot ? (tid & 1) : (tid & 3);
+    int h_woff = halo_2slot ? ((h_slot == 0) ? -1 : 32) : ((h_slot == 0) ? -2 : (h_slot == 1) ? -1 : (h_slot == 2) ? 32 : 33);
+    int h_sm_idx = halo_2slot ? ((h_slot == 0) ? 3 : 36) : ((h_slot == 0) ? 2 : (h_slot == 1) ? 3 : (h_slot == 2) ? 36 : 37);
     unsigned int h_slice_cur = s_start + (unsigned int)h_s;
     unsigned int h_ci = 0U, h_dk = 0U, h_hk = 0U;
-    if (tid < 128 && h_slice_cur < s_end) {
+    if (tid < halo_threads && h_slice_cur < s_end) {
         unsigned int t = h_slice_cur / kh;
         h_hk = h_slice_cur - t * kh;
         h_ci = t / kd;
@@ -1268,9 +1277,17 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
     }
 
     bool all_zero_halo = (ow == 32U) && (iw == 32U);
-    if (all_zero_halo && tid < 128) {
+    bool pair64_zero_halo = (ow == 64U) && (iw == 64U) && (pw <= 1);
+    if (all_zero_halo && tid < halo_threads) {
         sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = 0.0f;
         sm.ab.in_buf[1][h_s][h_r][h_sm_idx] = 0.0f;
+    }
+    if (pair64_zero_halo && tid < 32) {
+        int s64 = tid >> 2;          // 0..7
+        int p64 = (tid >> 1) & 1;    // 0..1 (row pair)
+        int edge = (tid & 1) ? 68 : 3;
+        sm.ab64.in64[0][s64][p64][edge] = 0.0f;
+        sm.ab64.in64[1][s64][p64][edge] = 0.0f;
     }
 
     auto issue_stage = [&](unsigned int s_base, int stage, float& halo_reg) {
@@ -1286,7 +1303,11 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
                     gptr = input + r_bi_off[load_r] + w_ci * in_dhw + (unsigned int)d_i * in_hw + (unsigned int)h_i * iw + w_col;
                 }
             }
-            synop_cp_async_16b_zero(&sm.ab.in_buf[stage][warp_id][load_r][4 + load_j * 4], gptr, ok);
+            if (pair64_zero_halo) {
+                synop_cp_async_16b_zero(&sm.ab64.in64[stage][warp_id][load_r >> 1][4 + (load_r & 1) * 32 + load_j * 4], gptr, ok);
+            } else {
+                synop_cp_async_16b_zero(&sm.ab.in_buf[stage][warp_id][load_r][4 + load_j * 4], gptr, ok);
+            }
             w_slice += 8U;
             w_hk += s8_hk; if (w_hk >= kh) { w_hk -= kh; w_dk += 1U; }
             w_dk += s8_dk; if (w_dk >= kd) { w_dk -= kd; w_ci += 1U; }
@@ -1308,7 +1329,7 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
             }
         }
         synop_cp_async_commit();
-        if (!all_zero_halo && tid < 128) {
+        if (!all_zero_halo && !pair64_zero_halo && tid < halo_threads) {
             float hv = 0.0f;
             if (h_slice_cur < s_end && r_bi[h_r] < n) {
                 int d_i = r_bd[h_r] + (int)h_dk;
@@ -1349,11 +1370,13 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
 
     float next_hv = 0.0f;
     issue_stage(s_start, 0, next_hv);
-    if (!all_zero_halo && tid < 128) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = next_hv;
+    if (!all_zero_halo && !pair64_zero_halo && tid < halo_threads) sm.ab.in_buf[0][h_s][h_r][h_sm_idx] = next_hv;
     synop_cp_async_wait_0();
     __syncthreads();
 
     int cur_stage = 0;
+    int wm_p64 = wm >> 1;
+    int wm_w64 = (wm & 1) * 32;
     for (unsigned int s_base = s_start; s_base < s_end; s_base += 8U) {
         int next_stage = cur_stage ^ 1;
         unsigned int next_s = s_base + 8U;
@@ -1367,14 +1390,26 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
             int s1 = ks1[sub], off1 = koff1[sub];
 
             unsigned int a_f[2][4];
-            #pragma unroll
-            for (int mt = 0; mt < 2; ++mt) {
-                int w0 = mt * 16 + group_id;
-                int w1 = w0 + 8;
-                a_f[mt][0] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w0 + off0]);
-                a_f[mt][1] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w1 + off0]);
-                a_f[mt][2] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w0 + off1]);
-                a_f[mt][3] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w1 + off1]);
+            if (pair64_zero_halo) {
+                #pragma unroll
+                for (int mt = 0; mt < 2; ++mt) {
+                    int w0 = wm_w64 + mt * 16 + group_id;
+                    int w1 = w0 + 8;
+                    a_f[mt][0] = __float_as_uint(sm.ab64.in64[cur_stage][s0][wm_p64][w0 + off0]);
+                    a_f[mt][1] = __float_as_uint(sm.ab64.in64[cur_stage][s0][wm_p64][w1 + off0]);
+                    a_f[mt][2] = __float_as_uint(sm.ab64.in64[cur_stage][s1][wm_p64][w0 + off1]);
+                    a_f[mt][3] = __float_as_uint(sm.ab64.in64[cur_stage][s1][wm_p64][w1 + off1]);
+                }
+            } else {
+                #pragma unroll
+                for (int mt = 0; mt < 2; ++mt) {
+                    int w0 = mt * 16 + group_id;
+                    int w1 = w0 + 8;
+                    a_f[mt][0] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w0 + off0]);
+                    a_f[mt][1] = __float_as_uint(sm.ab.in_buf[cur_stage][s0][wm][w1 + off0]);
+                    a_f[mt][2] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w0 + off1]);
+                    a_f[mt][3] = __float_as_uint(sm.ab.in_buf[cur_stage][s1][wm][w1 + off1]);
+                }
             }
             unsigned int b_f[4][2];
             synop_ldmatrix_x4(b_f[0][0], b_f[0][1], b_f[1][0], b_f[1][1], &sm.ab.b_buf[cur_stage][b_ldm_n0][sub * 8 + b_ldm_k4]);
@@ -1394,7 +1429,7 @@ __global__ void synop_conv3d_kw3_cpasync_128x64(
         }
 
         if (next_s < s_end) {
-            if (!all_zero_halo && tid < 128) sm.ab.in_buf[next_stage][h_s][h_r][h_sm_idx] = next_hv;
+            if (!all_zero_halo && !pair64_zero_halo && tid < halo_threads) sm.ab.in_buf[next_stage][h_s][h_r][h_sm_idx] = next_hv;
             synop_cp_async_wait_0();
             __syncthreads();
             cur_stage = next_stage;
