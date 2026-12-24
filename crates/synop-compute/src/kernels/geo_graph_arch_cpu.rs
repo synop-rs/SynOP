@@ -5,27 +5,53 @@ use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
 
 pub fn cpu_knn_3d(ctx: &ComputeContext, query: &DenseTensor, support: &DenseTensor, k: usize) -> ComputeResult<(DenseTensor, DenseTensor)> {
     let (b, n, d, m) = (query.dims()[0], query.dims()[1], query.dims()[2], support.dims()[1]);
-    let q_f = query.to_f32_vec(ctx)?;
-    let s_f = support.to_f32_vec(ctx)?;
-    let mut out_i = vec![0i32; b * n * k];
-    let mut out_d = vec![0.0f32; b * n * k];
-    for bi in 0..b {
-        for ni in 0..n {
-            let qo = (bi * n + ni) * d;
-            let mut dists: Vec<(f32, usize)> = (0..m)
-                .map(|mi| {
+    let q_owned: Vec<f32>;
+    let q_f: &[f32] = if let Ok(s) = query.as_host_f32() { s } else { q_owned = query.to_f32_vec(ctx)?; &q_owned };
+    let s_owned: Vec<f32>;
+    let s_f: &[f32] = if let Ok(s) = support.as_host_f32() { s } else { s_owned = support.to_f32_vec(ctx)?; &s_owned };
+    let mut out_pairs = vec![(0.0f32, 0i32); b * n * k];
+    crate::kernels::cpu_pool::cpu_parallel_rows_mut(&mut out_pairs, k, 16, |q_global0, chunk| {
+        let mut dists = vec![(0.0f32, 0usize); m];
+        let n_here = chunk.len() / k;
+        for local in 0..n_here {
+            let qg = q_global0 + local;
+            let bi = qg / n;
+            let qo = qg * d;
+            if d == 3 {
+                let (qx, qy, qz) = (q_f[qo], q_f[qo + 1], q_f[qo + 2]);
+                let sb = bi * m * 3;
+                for mi in 0..m {
+                    let dx = qx - s_f[sb + mi * 3];
+                    let dy = qy - s_f[sb + mi * 3 + 1];
+                    let dz = qz - s_f[sb + mi * 3 + 2];
+                    dists[mi] = (dx * dx + dy * dy + dz * dz, mi);
+                }
+            } else {
+                for mi in 0..m {
                     let so = (bi * m + mi) * d;
-                    let d2: f32 = (0..d).map(|di| { let df = q_f[qo + di] - s_f[so + di]; df * df }).sum();
-                    (d2, mi)
-                })
-                .collect();
-            dists.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            let oo = (bi * n + ni) * k;
+                    let mut d2 = 0.0f32;
+                    for di in 0..d {
+                        let df = q_f[qo + di] - s_f[so + di];
+                        d2 += df * df;
+                    }
+                    dists[mi] = (d2, mi);
+                }
+            }
+            if k < m {
+                dists.select_nth_unstable_by(k, |a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            }
+            dists[..k].sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let dst = &mut chunk[local * k..(local + 1) * k];
             for ki in 0..k {
-                out_i[oo + ki] = dists[ki].1 as i32;
-                out_d[oo + ki] = dists[ki].0;
+                dst[ki] = (dists[ki].0, dists[ki].1 as i32);
             }
         }
+    });
+    let mut out_i = vec![0i32; b * n * k];
+    let mut out_d = vec![0.0f32; b * n * k];
+    for (idx, &(dist, id)) in out_pairs.iter().enumerate() {
+        out_d[idx] = dist;
+        out_i[idx] = id;
     }
     Ok((
         DenseTensor::from_slice(ctx, &[b as i64, n as i64, k as i64], &out_i)?,

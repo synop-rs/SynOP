@@ -246,27 +246,20 @@ pub fn cpu_dino_koleo_loss(ctx: &ComputeContext, x: &DenseTensor, eps: f32) -> C
         for j in 0..d { xn[i * d + j] = x_f[i * d + j] * inv; }
     }
     let mut row_losses = vec![0.0f32; n];
-    let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(n.max(1));
-    let chunk = n.div_ceil(n_threads);
-    std::thread::scope(|s| {
-        for (tid, out_c) in row_losses.chunks_mut(chunk).enumerate() {
-            let i_start = tid * chunk;
-            let xn_ref = &xn;
-            s.spawn(move || {
-                for (off, dst) in out_c.iter_mut().enumerate() {
-                    let i = i_start + off;
-                    let mut min_d2 = f32::INFINITY;
-                    let xi = &xn_ref[i * d..(i + 1) * d];
-                    for j in 0..n {
-                        if i == j { continue; }
-                        let xj = &xn_ref[j * d..(j + 1) * d];
-                        let dot: f32 = xi.iter().zip(xj.iter()).map(|(&a, &b)| a * b).sum();
-                        let d2 = (2.0 - 2.0 * dot).max(0.0);
-                        if d2 < min_d2 { min_d2 = d2; }
-                    }
-                    *dst = -(min_d2.sqrt() + eps).ln();
-                }
-            });
+    let xn_ref = &xn;
+    crate::kernels::cpu_pool::cpu_parallel_slice_mut(&mut row_losses, 16, |i_start, out_c| {
+        for (off, dst) in out_c.iter_mut().enumerate() {
+            let i = i_start + off;
+            let mut min_d2 = f32::INFINITY;
+            let xi = &xn_ref[i * d..(i + 1) * d];
+            for j in 0..n {
+                if i == j { continue; }
+                let xj = &xn_ref[j * d..(j + 1) * d];
+                let dot: f32 = xi.iter().zip(xj.iter()).map(|(&a, &b)| a * b).sum();
+                let d2 = (2.0 - 2.0 * dot).max(0.0);
+                if d2 < min_d2 { min_d2 = d2; }
+            }
+            *dst = -(min_d2.sqrt() + eps).ln();
         }
     });
     let sum: f32 = row_losses.iter().sum();
@@ -294,55 +287,40 @@ pub fn cpu_dino_sinkhorn_knopp(ctx: &ComputeContext, logits: &DenseTensor, temp:
     let l_f = borrow_or_convert_f32(ctx, logits, &mut l_buf)?;
     let mx = l_f.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let inv_t = 1.0 / temp.max(1e-6);
-    let mut q = vec![0.0f32; n * k];
-    let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(n.max(1)).min(16);
-    let row_chunk = n.div_ceil(n_threads).max(1);
-    std::thread::scope(|s| {
-        for (tid, q_c) in q.chunks_mut(row_chunk * k).enumerate() {
-            let l_c = &l_f[tid * row_chunk * k..tid * row_chunk * k + q_c.len()];
-            s.spawn(move || {
-                for (dst, &v) in q_c.iter_mut().zip(l_c.iter()) {
-                    *dst = ((v - mx) * inv_t).exp();
-                }
-            });
+    let mut q_t = DenseTensor::allocate(ctx, &[n as i64, k as i64], ScalarDType::F32)?;
+    let q = q_t.as_host_f32_mut()?;
+    crate::kernels::cpu_pool::cpu_parallel_slice_mut(q, 16_384, |start, q_c| {
+        let l_c = &l_f[start..start + q_c.len()];
+        for (dst, &v) in q_c.iter_mut().zip(l_c.iter()) {
+            *dst = ((v - mx) * inv_t).exp();
         }
     });
     let mut col_scales = vec![0.0f32; k];
-    let col_chunk = k.div_ceil(n_threads).max(1);
     for _ in 0..iters {
-        let q_ref: &[f32] = &q;
-        std::thread::scope(|s| {
-            for (tid, cs_c) in col_scales.chunks_mut(col_chunk).enumerate() {
-                let c0 = tid * col_chunk;
-                s.spawn(move || {
-                    for (off, dst) in cs_c.iter_mut().enumerate() {
-                        let c = c0 + off;
-                        let mut sum = 0.0f32;
-                        for r in 0..n { sum += q_ref[r * k + c]; }
-                        *dst = if sum > 1e-12 { (n as f32) / ((k as f32) * sum) } else { 0.0 };
-                    }
-                });
+        let q_ref: &[f32] = q;
+        crate::kernels::cpu_pool::cpu_parallel_slice_mut(&mut col_scales, 64, |c0, cs_c| {
+            for (off, dst) in cs_c.iter_mut().enumerate() {
+                let c = c0 + off;
+                let mut sum = 0.0f32;
+                for r in 0..n { sum += q_ref[r * k + c]; }
+                *dst = if sum > 1e-12 { (n as f32) / ((k as f32) * sum) } else { 0.0 };
             }
         });
         let cs_ref: &[f32] = &col_scales;
-        std::thread::scope(|s| {
-            for q_c in q.chunks_mut(row_chunk * k) {
-                s.spawn(move || {
-                    for row in q_c.chunks_mut(k) {
-                        let mut rsum = 0.0f32;
-                        for c in 0..k {
-                            let v = row[c] * cs_ref[c];
-                            row[c] = v;
-                            rsum += v;
-                        }
-                        let rsc = if rsum > 1e-12 { 1.0 / rsum } else { 0.0 };
-                        for c in 0..k { row[c] *= rsc; }
-                    }
-                });
+        crate::kernels::cpu_pool::cpu_parallel_rows_mut(q, k, 16, |_, q_c| {
+            for row in q_c.chunks_mut(k) {
+                let mut rsum = 0.0f32;
+                for c in 0..k {
+                    let v = row[c] * cs_ref[c];
+                    row[c] = v;
+                    rsum += v;
+                }
+                let rsc = if rsum > 1e-12 { 1.0 / rsum } else { 0.0 };
+                for c in 0..k { row[c] *= rsc; }
             }
         });
     }
-    DenseTensor::from_f32_slice(ctx, &[n as i64, k as i64], &q)
+    Ok(q_t)
 }
 
 #[allow(clippy::too_many_arguments)]

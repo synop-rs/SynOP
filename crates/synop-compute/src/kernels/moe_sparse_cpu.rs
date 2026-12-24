@@ -16,42 +16,70 @@ pub fn cpu_moe_topk_router(
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
     let ld = logits.dims();
     let (n, e) = (ld[0], ld[1]);
-    let l_f = logits.to_f32_vec(ctx)?;
+    let l_owned: Vec<f32>;
+    let l_f: &[f32] = if logits.dtype() == ScalarDType::F32 {
+        if let Ok(s) = logits.as_host_f32() { s } else { l_owned = logits.to_f32_vec(ctx)?; &l_owned }
+    } else {
+        l_owned = logits.to_f32_vec(ctx)?;
+        &l_owned
+    };
     let b_f = match router_bias { Some(x) => Some(x.to_f32_vec(ctx)?), None => None };
-    let mut out_w = vec![0.0f32; n * k];
-    let mut out_id = vec![0i32; n * k];
+    let mut w_t = DenseTensor::allocate(ctx, &[n as i64, k as i64], ScalarDType::F32)?;
+    let mut id_t = DenseTensor::allocate(ctx, &[n as i64, k as i64], ScalarDType::I32)?;
+    let out_w = w_t.as_host_f32_mut()?;
+    let out_id_bytes = id_t.as_host_bytes_mut()?;
+    let b_ref = b_f.as_deref();
 
-    for tok in 0..n {
-        let row = &l_f[tok * e..(tok + 1) * e];
-        let probs: Vec<f32> = if use_sigmoid {
-            row.iter().map(|&v| 1.0 / (1.0 + (-v).exp())).collect()
-        } else {
-            let mx = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let exps: Vec<f32> = row.iter().map(|&v| (v - mx).exp()).collect();
-            let s: f32 = exps.iter().sum();
-            exps.into_iter().map(|v| v / s).collect()
-        };
-        let mut pairs: Vec<(f32, usize)> = probs
-            .iter()
-            .enumerate()
-            .map(|(i, &p)| (b_f.as_ref().map_or(p, |bf| p + bf[i]), i))
-            .collect();
-        pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let mut w_sum = 0.0f32;
-        for ki in 0..k {
-            let idx = pairs[ki].1;
-            out_id[tok * k + ki] = idx as i32;
-            out_w[tok * k + ki] = probs[idx];
-            w_sum += probs[idx];
-        }
-        if norm_weights && w_sum > 1e-12 {
+    // Parallel over tokens using persistent CPU pool (0 per-token heap allocs!)
+    let mut out_pairs = vec![(0.0f32, 0i32); n * k];
+    crate::kernels::cpu_pool::cpu_parallel_rows_mut(&mut out_pairs, k, 32, |tok0, chunk| {
+        let mut probs = vec![0.0f32; e];
+        let mut pairs = vec![(0.0f32, 0usize); e];
+        let n_toks = chunk.len() / k;
+        for local in 0..n_toks {
+            let tok = tok0 + local;
+            let row = &l_f[tok * e..(tok + 1) * e];
+            if use_sigmoid {
+                for i in 0..e { probs[i] = 1.0 / (1.0 + (-row[i]).exp()); }
+            } else {
+                let mut mx = f32::NEG_INFINITY;
+                for &v in row { if v > mx { mx = v; } }
+                let mut s = 0.0f32;
+                for i in 0..e {
+                    let ev = (row[i] - mx).exp();
+                    probs[i] = ev;
+                    s += ev;
+                }
+                let inv_s = if s > 0.0 { 1.0 / s } else { 0.0 };
+                for i in 0..e { probs[i] *= inv_s; }
+            }
+            if let Some(bf) = b_ref {
+                for i in 0..e { pairs[i] = (probs[i] + bf[i], i); }
+            } else {
+                for i in 0..e { pairs[i] = (probs[i], i); }
+            }
+            if k < e {
+                pairs.select_nth_unstable_by(k, |a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            }
+            pairs[..k].sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            let mut w_sum = 0.0f32;
+            let dst = &mut chunk[local * k..(local + 1) * k];
             for ki in 0..k {
-                out_w[tok * k + ki] /= w_sum;
+                let idx = pairs[ki].1;
+                let w = probs[idx];
+                dst[ki] = (w, idx as i32);
+                w_sum += w;
+            }
+            if norm_weights && w_sum > 1e-12 {
+                let inv_w = 1.0 / w_sum;
+                for ki in 0..k { dst[ki].0 *= inv_w; }
             }
         }
+    });
+    for (i, &(w, id)) in out_pairs.iter().enumerate() {
+        out_w[i] = w;
+        out_id_bytes[i * 4..(i + 1) * 4].copy_from_slice(&id.to_ne_bytes());
     }
-    let w_t = DenseTensor::from_f32_slice(ctx, &[n as i64, k as i64], &out_w)?;
-    let id_t = DenseTensor::from_slice(ctx, &[n as i64, k as i64], &out_id)?;
     Ok((w_t, id_t))
 }
 
