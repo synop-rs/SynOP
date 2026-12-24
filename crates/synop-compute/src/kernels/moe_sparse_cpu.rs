@@ -250,3 +250,80 @@ pub fn cpu_dilated_sparse_attn_fwd(
     let out_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, s_q as i64, d as i64], &out)?;
     if q.dtype() == ScalarDType::F32 { Ok(out_t) } else { out_t.cast(ctx, q.dtype()) }
 }
+
+/// CPU reference for DeepSeek-V4 HCA (Heavily Compressed Attention) & CSA (Compressed Sparse Attention).
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_hca_csa_attention_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    compress_ratio: usize,
+    top_k: Option<usize>,
+    window_size: usize,
+    local_gate: f32,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    let qd = q.dims();
+    let kd = k.dims();
+    let (b, h, s_q, d, s_kv) = (qd[0], qd[1], qd[2], qd[3], kd[2]);
+    let r = compress_ratio.max(1);
+    let s_cmp = s_kv.div_ceil(r);
+    let q_f = q.to_f32_vec(ctx)?;
+    let k_f = k.to_f32_vec(ctx)?;
+    let v_f = v.to_f32_vec(ctx)?;
+
+    let o_loc_t = crate::kernels::ssm_flex_cpu::cpu_flex_attention_fwd(
+        ctx, q, k, v, FlexScoreMod::SlidingWindow, window_size, scale, 50.0, None, None, None,
+    )?;
+    let o_loc = o_loc_t.to_f32_vec(ctx)?;
+
+    let mut out = vec![0.0f32; b * h * s_q * d];
+    for bh in 0..(b * h) {
+        let mut kc = vec![0.0f32; s_cmp * d];
+        let mut vc = vec![0.0f32; s_cmp * d];
+        for c in 0..s_cmp {
+            let s0 = c * r;
+            let s1 = (s0 + r).min(s_kv);
+            let inv = 1.0 / ((s1 - s0) as f32);
+            for s in s0..s1 {
+                for di in 0..d {
+                    kc[c * d + di] += k_f[(bh * s_kv + s) * d + di] * inv;
+                    vc[c * d + di] += v_f[(bh * s_kv + s) * d + di] * inv;
+                }
+            }
+        }
+        for qi in 0..s_q {
+            let valid = (qi / r + 1).min(s_cmp);
+            let q_off = (bh * s_q + qi) * d;
+            let mut pairs: Vec<(f32, usize)> = (0..valid)
+                .map(|c| {
+                    let mut dot = 0.0f32;
+                    for di in 0..d { dot += q_f[q_off + di] * kc[c * d + di]; }
+                    (dot * scale, c)
+                })
+                .collect();
+            if let Some(tk) = top_k {
+                if tk < pairs.len() {
+                    pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                    pairs.truncate(tk);
+                }
+            }
+            let max_s = pairs.iter().map(|x| x.0).fold(f32::NEG_INFINITY, f32::max);
+            let exps: Vec<f32> = pairs.iter().map(|x| (x.0 - max_s).exp()).collect();
+            let sum_e: f32 = exps.iter().sum();
+            let inv_e = if sum_e > 0.0 { 1.0 / sum_e } else { 0.0 };
+            let mut o_g = vec![0.0f32; d];
+            for (m, &(_, c)) in pairs.iter().enumerate() {
+                let w = exps[m] * inv_e;
+                for di in 0..d { o_g[di] += w * vc[c * d + di]; }
+            }
+            let wg = 1.0 - local_gate;
+            for di in 0..d {
+                out[q_off + di] = wg * o_g[di] + local_gate * o_loc[q_off + di];
+            }
+        }
+    }
+    let out_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, s_q as i64, d as i64], &out)?;
+    if q.dtype() == ScalarDType::F32 { Ok(out_t) } else { out_t.cast(ctx, q.dtype()) }
+}

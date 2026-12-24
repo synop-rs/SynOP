@@ -2506,6 +2506,48 @@ fn block_sparse_attention(
 }
 
 #[pyfunction]
+#[pyo3(signature = (q, k, v, compress_ratio=64, window_size=128, local_gate=0.5, scale=None))]
+fn hca_attention(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    compress_ratio: usize,
+    window_size: usize,
+    local_gate: f32,
+    scale: Option<f32>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let sc = scale.unwrap_or_else(|| 1.0 / (q.inner.dims()[3] as f32).sqrt());
+    let out = synop_compute::ops::hca_attention_fwd(
+        &ctx, &q.inner, &k.inner, &v.inner, compress_ratio, window_size, local_gate, sc,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("hca_attention: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, compress_ratio=4, top_k=32, window_size=64, local_gate=0.5, scale=None))]
+#[allow(clippy::too_many_arguments)]
+fn csa_attention(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    compress_ratio: usize,
+    top_k: usize,
+    window_size: usize,
+    local_gate: f32,
+    scale: Option<f32>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let sc = scale.unwrap_or_else(|| 1.0 / (q.inner.dims()[3] as f32).sqrt());
+    let out = synop_compute::ops::csa_attention_fwd(
+        &ctx, &q.inner, &k.inner, &v.inner, compress_ratio, top_k, window_size, local_gate, sc,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("csa_attention: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -2611,6 +2653,8 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(nsa_attention, m)?)?;
     m.add_function(wrap_pyfunction!(dilated_sparse_attention, m)?)?;
     m.add_function(wrap_pyfunction!(block_sparse_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(hca_attention, m)?)?;
+    m.add_function(wrap_pyfunction!(csa_attention, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

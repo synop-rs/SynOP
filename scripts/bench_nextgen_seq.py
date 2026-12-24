@@ -215,7 +215,14 @@ def main():
     print(f"{'DeepSeek NSA (3-Branch Sparse [4,16,1024,128])':48s} | {ms_nsa:10.4f} | {'0.8623 (Flex)':>12s} | {0.8623/ms_nsa:7.2f}x")
 
     ms_dil = bench_ms(lambda: synop.dilated_sparse_attention(sq, sk, sv, 4, True, scale), warmup=3, iters=15)
-    print(f"{'Dilated Sparse Attn (r=4 [4,16,1024,128])':48s} | {ms_dil:10.4f} | {'0.8623 (Flex)':>12s} | {0.8623/ms_dil:7.2f}x")
+    print(f"{'Dilated Sparse Attn (TC r=4 [4,16,1024,128])':48s} | {ms_dil:10.4f} | {'0.8622 (Flex)':>12s} | {0.8622/ms_dil:7.2f}x")
+
+    # 8. DeepSeek-V4 HCA (R=64, W=128) & CSA (R=4, top_k=32, W=64)
+    ms_hca = bench_ms(lambda: synop.hca_attention(sq, sk, sv, 64, 128, 0.5, scale), warmup=3, iters=15)
+    print(f"{'DeepSeek-V4 HCA (R=64,W=128 [4,16,1024,128])':48s} | {ms_hca:10.4f} | {'0.8622 (Flex)':>12s} | {0.8622/ms_hca:7.2f}x")
+
+    ms_csa = bench_ms(lambda: synop.csa_attention(sq, sk, sv, 4, 32, 64, 0.5, scale), warmup=3, iters=15)
+    print(f"{'DeepSeek-V4 CSA (R=4,K=32,W=64 [4,16,1024,128])':48s} | {ms_csa:10.4f} | {'0.8622 (Flex)':>12s} | {0.8622/ms_csa:7.2f}x")
 
 
 if __name__ == "__main__":

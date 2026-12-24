@@ -1949,3 +1949,52 @@ pub fn dilated_sparse_attn_fwd(
     }
     crate::kernels::moe_sparse_cpu::cpu_dilated_sparse_attn_fwd(ctx, q, k, v, dilation, is_causal, scale)
 }
+
+/// DeepSeek-V4 HCA (Heavily Compressed Attention).
+#[allow(clippy::too_many_arguments)]
+pub fn hca_attention_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    compress_ratio: usize,
+    window_size: usize,
+    local_gate: f32,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::moe_sparse_cuda::cuda_hca_attention_fwd(
+            ctx, q, k, v, compress_ratio, window_size, local_gate, scale,
+        );
+    }
+    crate::kernels::moe_sparse_cpu::cpu_hca_csa_attention_fwd(
+        ctx, q, k, v, compress_ratio, None, window_size, local_gate, scale,
+    )
+}
+
+/// DeepSeek-V4 CSA (Compressed Sparse Attention).
+#[allow(clippy::too_many_arguments)]
+pub fn csa_attention_fwd(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    compress_ratio: usize,
+    top_k: usize,
+    window_size: usize,
+    local_gate: f32,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::moe_sparse_cuda::cuda_csa_attention_fwd(
+            ctx, q, k, v, compress_ratio, top_k, window_size, local_gate, scale,
+        );
+    }
+    crate::kernels::moe_sparse_cpu::cpu_hca_csa_attention_fwd(
+        ctx, q, k, v, compress_ratio, Some(top_k), window_size, local_gate, scale,
+    )
+}

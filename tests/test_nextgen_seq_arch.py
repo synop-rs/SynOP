@@ -389,3 +389,15 @@ def test_gdp_moe_and_sparse_attention_suite(device):
     o_bs = torch.from_dlpack(synop.block_sparse_attention(_to_synop(q_s), _to_synop(k_s), _to_synop(v_s), _to_synop(bm), True))
     assert o_bs.shape == (B, H, Sq, D) and torch.isfinite(o_bs).all()
 
+    # 4. DeepSeek-V4 HCA (Heavily Compressed Attention) & CSA (Compressed Sparse Attention)
+    o_hca = torch.from_dlpack(synop.hca_attention(_to_synop(q_s), _to_synop(k_s), _to_synop(v_s), 16, 16, 0.5))
+    o_csa = torch.from_dlpack(synop.csa_attention(_to_synop(q_s), _to_synop(k_s), _to_synop(v_s), 4, 4, 16, 0.5))
+    assert o_hca.shape == (B, H, Sq, D) and torch.isfinite(o_hca).all()
+    assert o_csa.shape == (B, H, Sq, D) and torch.isfinite(o_csa).all()
+    # Cross-check CPU vs CUDA parity on CUDA device
+    if device == "cuda":
+        o_hca_cpu = torch.from_dlpack(synop.hca_attention(_to_synop(q_s.cpu()), _to_synop(k_s.cpu()), _to_synop(v_s.cpu()), 16, 16, 0.5))
+        o_csa_cpu = torch.from_dlpack(synop.csa_attention(_to_synop(q_s.cpu()), _to_synop(k_s.cpu()), _to_synop(v_s.cpu()), 4, 4, 16, 0.5))
+        assert torch.allclose(o_hca.cpu(), o_hca_cpu, atol=1e-4, rtol=1e-4)
+        assert torch.allclose(o_csa.cpu(), o_csa_cpu, atol=1e-4, rtol=1e-4)
+
