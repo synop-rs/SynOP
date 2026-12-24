@@ -163,8 +163,11 @@ def _run_stage_vjp_backward(
         else:
             g_local = upstream_grad.to(device)
             out_raw = out.tensor() if callable(getattr(out, "tensor", None)) else out
-            half_n = synop.Tensor.from_list([0.5 * float(g_local.numel)], [1]).to(device)
-            loss = synop.functional.mse_loss(out, out_raw - (g_local * half_n))
+            scaled_g = synop.Tensor.from_list(
+                [v * (0.5 * float(g_local.numel)) for v in g_local.to("cpu").tolist()],
+                list(g_local.shape),
+            ).to(device) if not hasattr(g_local, "scale") else g_local.scale(0.5 * float(g_local.numel))
+            loss = synop.functional.mse_loss(out, out_raw - scaled_g)
         loss.backward()
 
     return (in_param.grad if need_input_grad else None), loss_val

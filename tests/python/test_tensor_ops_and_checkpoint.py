@@ -106,6 +106,6 @@ def test_sdpa_bwd_bf16_gpu_native():
     do = synop.Tensor.from_list([0.1] * (1 * 2 * 32 * 32), [1, 2, 32, 32]).to("auto").cast("bf16")
     dq, dk, dv = synop.compute.sdpa_bwd(do, q, k, v, o, lse, is_causal=True)
     assert dq.shape == [1, 2, 32, 32]
-    assert "bf16" in str(dq.dtype).lower()
-    assert "bf16" in str(dk.dtype).lower()
-    assert "bf16" in str(dv.dtype).lower()
+    assert dq.dtype == synop.bfloat16
+    assert dk.dtype == synop.bfloat16
+    assert dv.dtype == synop.bfloat16
