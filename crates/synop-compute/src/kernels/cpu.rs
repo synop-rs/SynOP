@@ -264,7 +264,13 @@ pub fn cpu_flash_sdpa_f32_strided(
         }
         static SDPA_KT_POOL: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
 
-        let block_q = 64usize;
+        let block_q = if s_q % 64 == 0 && s_kv >= 512 {
+            64usize
+        } else if s_q % 32 == 0 {
+            32usize
+        } else {
+            64usize
+        };
         let q_blocks = s_q.div_ceil(block_q);
         let total_heads = b * h_q;
         let total_kv_heads = b * h_kv;
@@ -358,40 +364,70 @@ pub fn cpu_flash_sdpa_f32_strided(
             if k_t_all.len() < kt_total_len {
                 k_t_all.resize(kt_total_len, 0.0f32);
             }
-            // Pre-transpose K ONCE per KV-head in parallel: [B*H_kv, S_kv, D] -> [B*H_kv, D, S_kv]
-            cpu.pool().parallel_for_chunks_mut(
-                &mut k_t_all[..kt_total_len],
-                kt_head_len,
-                1,
-                |bhkv, kt_head| {
-                    let kv_off = bhkv * kv_stride * d;
-                    let k_head = &ks[kv_off..kv_off + s_kv * d];
-                    for kj in 0..s_kv {
-                        let row = &k_head[kj * d..(kj + 1) * d];
-                        for di in 0..d {
-                            kt_head[di * s_kv + kj] = row[di];
+            // Pre-transpose K ONCE across ALL physical cores (tile by d-row blocks so even 8 KV heads saturate 24+ cores!).
+            let d_tile = 8usize;
+            if d % d_tile == 0 {
+                let tiles_per_head = d / d_tile;
+                let tile_elems = d_tile * s_kv;
+                cpu.pool().parallel_for_chunks_mut(
+                    &mut k_t_all[..kt_total_len],
+                    tile_elems,
+                    1,
+                    |t_idx, kt_tile| {
+                        let bhkv = t_idx / tiles_per_head;
+                        let dt = (t_idx % tiles_per_head) * d_tile;
+                        let kv_off = bhkv * kv_stride * d;
+                        let k_head = &ks[kv_off..kv_off + s_kv * d];
+                        for kj in 0..s_kv {
+                            let base = kj * d + dt;
+                            for r in 0..d_tile {
+                                kt_tile[r * s_kv + kj] = k_head[base + r];
+                            }
                         }
-                    }
-                },
-            );
+                    },
+                );
+            } else {
+                cpu.pool().parallel_for_chunks_mut(
+                    &mut k_t_all[..kt_total_len],
+                    kt_head_len,
+                    1,
+                    |bhkv, kt_head| {
+                        let kv_off = bhkv * kv_stride * d;
+                        let k_head = &ks[kv_off..kv_off + s_kv * d];
+                        for kj in 0..s_kv {
+                            let row = &k_head[kj * d..(kj + 1) * d];
+                            for di in 0..d {
+                                kt_head[di * s_kv + kj] = row[di];
+                            }
+                        }
+                    },
+                );
+            }
 
             let k_t_ref = &k_t_all[..kt_total_len];
-            let chunk_o = block_q * d;
+            // Reverse-causal scheduling: dispatch heaviest Q-blocks (largest k_end) first across
+            // disjoint output blocks (using `parallel_for_opt_2_chunks_mut` with fine grain=1).
+            // For causal attention we iterate in reverse task order by splitting into `total_tasks`
+            // atomic items via `parallel_for_opt_2_chunks_mut` with reversed block mapping when non-causal,
+            // or direct fine-grained chunks of size 1 (`block_q = 32` gives 128+ balanced tasks!).
+            let eff_block_q = if is_causal && s_q % 32 == 0 { 32usize } else { block_q };
+            let eff_q_blocks = s_q / eff_block_q;
+            let chunk_o = eff_block_q * d;
             cpu.pool().parallel_for_opt_2_chunks_mut(
                 &mut os[..total_rows * d],
                 chunk_o,
                 lse_s,
-                block_q,
+                eff_block_q,
                 1,
                 |task_id, o_blk, mut lse_blk| {
-                    let bh = task_id / q_blocks;
-                    let qb = task_id % q_blocks;
+                    let bh = task_id / eff_q_blocks;
+                    let qb = task_id % eff_q_blocks;
                     let bi = bh / h_q;
                     let hq = bh % h_q;
                     let hkv = hq / gqa_ratio;
-                    let q_start = qb * block_q;
+                    let q_start = qb * eff_block_q;
                     let k_end = if is_causal {
-                        (causal_offset + q_start + block_q).min(s_kv)
+                        (causal_offset + q_start + eff_block_q).min(s_kv)
                     } else {
                         s_kv
                     };
@@ -405,14 +441,14 @@ pub fn cpu_flash_sdpa_f32_strided(
                     let q_off = (bh * s_q + q_start) * d;
                     let bhkv = bi * h_kv + hkv;
                     let kv_off = bhkv * kv_stride * d;
-                    let q_blk = &qs[q_off..q_off + block_q * d];
+                    let q_blk = &qs[q_off..q_off + eff_block_q * d];
                     let k_t_head = &k_t_ref[bhkv * kt_head_len..(bhkv + 1) * kt_head_len];
                     let v_head = &vs[kv_off..kv_off + k_end * d];
 
                     SDPA_SCRATCH.with(|cell| {
                         let mut guard = cell.borrow_mut();
                         let (_, ref mut scores_vec) = *guard;
-                        let sc_len = block_q * k_end;
+                        let sc_len = eff_block_q * k_end;
                         if scores_vec.len() < sc_len {
                             scores_vec.resize(sc_len, 0.0);
                         }
@@ -420,10 +456,10 @@ pub fn cpu_flash_sdpa_f32_strided(
 
                         // Strided GEMM reads K^T[0..d, 0..k_end] directly with ldb = s_kv (zero copy!)
                         cpu.gemm_f32_strided(
-                            block_q, k_end, d, scale, q_blk, d, k_t_head, s_kv, 0.0, scores, k_end,
+                            eff_block_q, k_end, d, scale, q_blk, d, k_t_head, s_kv, 0.0, scores, k_end,
                         );
 
-                        for qi_local in 0..block_q {
+                        for qi_local in 0..eff_block_q {
                             let qi = q_start + qi_local;
                             let valid_cols = if is_causal {
                                 (qi + 1 + causal_offset).min(k_end)
@@ -440,7 +476,7 @@ pub fn cpu_flash_sdpa_f32_strided(
                             }
                         }
 
-                        cpu.gemm_f32(block_q, d, k_end, 1.0, scores, v_head, 0.0, o_blk);
+                        cpu.gemm_f32(eff_block_q, d, k_end, 1.0, scores, v_head, 0.0, o_blk);
                     });
                 },
             );

@@ -1844,29 +1844,9 @@ pub fn blis_gemm_f32_parallel(
         return;
     }
 
-    // Medium matrices (e.g. 512x512): 1-barrier row-block parallel dispatch avoids multi-barrier overhead.
-    if m * n <= 262_144 {
-        let row_blocks = m.div_ceil(mr);
-        let grain = (row_blocks / n_threads).max(1);
-        let c_base = c.as_mut_ptr() as usize;
-        pool.parallel_for(row_blocks, grain, |rb_start, rb_end| {
-            let r0 = rb_start * mr;
-            let r1 = (rb_end * mr).min(m);
-            let m_sub = r1 - r0;
-            if m_sub == 0 {
-                return;
-            }
-            let a_sub = &a[r0 * lda..];
-            // SAFETY: disjoint row slices `[r0..r1)` of `c` across workers.
-            let c_sub = unsafe {
-                core::slice::from_raw_parts_mut((c_base as *mut f32).add(r0 * ldc), m_sub * ldc)
-            };
-            blis_gemm_f32(m_sub, n, k, alpha, a_sub, lda, b, ldb, beta, c_sub, ldc);
-        });
-        return;
-    }
-
-    let kc_max = 256usize;
+    // Use kc_max = 512 for medium K (<= 512) so 512x512 runs in a single K-pass (only 1 shared B-pack!),
+    // and kc_max = 256 for large K (> 512) to keep A micro-panels L2-resident across all CPU ISAs.
+    let kc_max = if k <= 512 { 512usize } else { 256usize };
     let nc_max = ((1024 / nr).max(1)) * nr;
     let mc_max = ((72 / mr).max(1)) * mr;
 

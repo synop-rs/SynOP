@@ -404,8 +404,8 @@ impl CpuWorkStealingPool {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
 
-        // Split into up to `2 * n_threads` chunks for fine dynamic load balance.
-        let max_chunks = (n_threads * 2).min(total.div_ceil(eff_grain));
+        // Split into up to `4 * n_threads` chunks for fine dynamic load balance (critical for triangular/causal workloads).
+        let max_chunks = (n_threads * 4).min(total.div_ceil(eff_grain));
         let chunk_sz = total.div_ceil(max_chunks).max(eff_grain);
         let num_chunks = total.div_ceil(chunk_sz);
 
