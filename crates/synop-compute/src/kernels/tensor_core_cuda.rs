@@ -477,6 +477,46 @@ __global__ void synop_tc_permute_nd(
     out[idx] = x[src];
 }
 
+__global__ void synop_tc_permute_nd_u16(
+    const unsigned short* __restrict__ x,
+    const unsigned int* __restrict__ meta,
+    unsigned short* __restrict__ out,
+    unsigned long long numel,
+    unsigned long long rank
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= numel) return;
+    unsigned long long rem = idx;
+    unsigned long long src = 0;
+    for (int d = (int)rank - 1; d >= 0; --d) {
+        unsigned long long dim = meta[d];
+        unsigned long long c = rem % dim;
+        rem /= dim;
+        src += c * (unsigned long long)meta[8 + d];
+    }
+    out[idx] = x[src];
+}
+
+__global__ void synop_tc_permute_nd_u8(
+    const unsigned char* __restrict__ x,
+    const unsigned int* __restrict__ meta,
+    unsigned char* __restrict__ out,
+    unsigned long long numel,
+    unsigned long long rank
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= numel) return;
+    unsigned long long rem = idx;
+    unsigned long long src = 0;
+    for (int d = (int)rank - 1; d >= 0; --d) {
+        unsigned long long dim = meta[d];
+        unsigned long long c = rem % dim;
+        rem /= dim;
+        src += c * (unsigned long long)meta[8 + d];
+    }
+    out[idx] = x[src];
+}
+
 __global__ void synop_tc_cat_copy(
     const float* __restrict__ src,
     float* __restrict__ dst,
@@ -497,6 +537,40 @@ __global__ void synop_tc_cat_copy(
 __global__ void synop_tc_slice_fwd(
     const float* __restrict__ x,
     float* __restrict__ out,
+    unsigned long long outer,
+    unsigned long long in_dim,
+    unsigned long long len,
+    unsigned long long start,
+    unsigned long long inner
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= outer * len * inner) return;
+    unsigned long long i = idx % inner;
+    unsigned long long d = (idx / inner) % len;
+    unsigned long long o = idx / (len * inner);
+    out[idx] = x[(o * in_dim + start + d) * inner + i];
+}
+
+__global__ void synop_tc_slice_fwd_u16(
+    const unsigned short* __restrict__ x,
+    unsigned short* __restrict__ out,
+    unsigned long long outer,
+    unsigned long long in_dim,
+    unsigned long long len,
+    unsigned long long start,
+    unsigned long long inner
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= outer * len * inner) return;
+    unsigned long long i = idx % inner;
+    unsigned long long d = (idx / inner) % len;
+    unsigned long long o = idx / (len * inner);
+    out[idx] = x[(o * in_dim + start + d) * inner + i];
+}
+
+__global__ void synop_tc_slice_fwd_u8(
+    const unsigned char* __restrict__ x,
+    unsigned char* __restrict__ out,
     unsigned long long outer,
     unsigned long long in_dim,
     unsigned long long len,
@@ -1087,7 +1161,12 @@ pub fn cuda_permute_nd_f32(
         meta[8 + d] = in_strides[perm[d]] as u32;
     }
     let meta_t = DenseTensor::from_u32_slice(ctx, &[16], &meta)?;
-    let k = compile_tc_fn(ctx, "synop_tc_permute_nd")?;
+    let entry = match x.dtype().byte_size() {
+        1 => "synop_tc_permute_nd_u8",
+        2 => "synop_tc_permute_nd_u16",
+        _ => "synop_tc_permute_nd",
+    };
+    let k = compile_tc_fn(ctx, entry)?;
     let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), meta_t.buffer(), out.buffer()];
     ctx.device().launch(
         ctx.stream().as_ref(),
@@ -1143,7 +1222,12 @@ pub fn cuda_slice_dim_f32(
     len: usize,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let k = compile_tc_fn(ctx, "synop_tc_slice_fwd")?;
+    let entry = match x.dtype().byte_size() {
+        1 => "synop_tc_slice_fwd_u8",
+        2 => "synop_tc_slice_fwd_u16",
+        _ => "synop_tc_slice_fwd",
+    };
+    let k = compile_tc_fn(ctx, entry)?;
     let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
     ctx.device().launch(
         ctx.stream().as_ref(),
