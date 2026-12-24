@@ -219,6 +219,87 @@ def video_sta_3d(q: Any, k: Any, v: Any, wt: int, wh: int, ww: int, scale: float
     )
 
 
+def flex_attention(
+    q: Any,
+    k: Any,
+    v: Any,
+    score_mod: str = "causal",
+    window_size: int = 0,
+    scale: float | None = None,
+    softcap: float = 0.0,
+    alibi_slopes: Any = None,
+) -> Any:
+    """Differentiable FlexAttention (Causal / Full / SlidingWindow / ALiBi / Softcap)."""
+    qr, kr, vr = _to_raw(q), _to_raw(k), _to_raw(v)
+    alr = _to_raw(alibi_slopes) if alibi_slopes is not None else None
+    out = _core.flex_attention(qr, kr, vr, score_mod, window_size, scale, softcap, alr)
+    if not _should_track(q, k, v):
+        return out
+    return custom_vjp(
+        [q, k, v],
+        out,
+        lambda go: list(_core.flex_attention_bwd(go, qr, kr, vr, score_mod, window_size, scale, softcap, alr)),
+    )
+
+
+def moe_swiglu_ffn(
+    x: Any,
+    w_gate: Any,
+    w_up: Any,
+    w_down: Any,
+    topk_weights: Any,
+    topk_ids: Any,
+) -> Any:
+    """Differentiable MoE SwiGLU FFN (Top-K routed experts)."""
+    xr, wg, wu, wd, tw, tids = (
+        _to_raw(x),
+        _to_raw(w_gate),
+        _to_raw(w_up),
+        _to_raw(w_down),
+        _to_raw(topk_weights),
+        _to_raw(topk_ids),
+    )
+    out = _core.moe_swiglu_ffn(xr, wg, wu, wd, tw, tids)
+    if not _should_track(x, w_gate, w_up, w_down, topk_weights):
+        return out
+    return custom_vjp(
+        [x, w_gate, w_up, w_down, topk_weights],
+        out,
+        lambda go: list(_core.moe_swiglu_ffn_bwd(go, xr, wg, wu, wd, tw, tids)),
+    )
+
+
+def mhc_sinkhorn_residual(streams: Any, h_raw: Any, sinkhorn_iters: int = 5) -> Any:
+    """Differentiable DeepSeek-V4 mHC Sinkhorn-Knopp Doubly-Stochastic Residual Mixing."""
+    sr, hr = _to_raw(streams), _to_raw(h_raw)
+    out = _core.mhc_sinkhorn_residual(sr, hr, sinkhorn_iters)
+    if not _should_track(streams, h_raw):
+        return out
+    return custom_vjp(
+        [streams, h_raw],
+        out,
+        lambda go: list(_core.mhc_sinkhorn_residual_bwd(go, sr, hr, sinkhorn_iters)),
+    )
+
+
+def dino_koleo_loss(x: Any, eps: float = 1e-8) -> Any:
+    """Differentiable DINOv2 / DINOv3 KoLeo Regularization Loss (returns 1-element Tensor tracked on Tape)."""
+    import synop
+
+    xr = _to_raw(x)
+    if not _should_track(x):
+        val = _core.dino_koleo_loss(xr, eps)
+        return synop.Tensor.from_list([val], [1]).to(xr.device)
+    val, dx = _core.dino_koleo_loss_bwd(xr, eps)
+    out = synop.Tensor.from_list([val], [1]).to(xr.device)
+
+    def _vjp(go):
+        g_val = float(go.to("cpu").tolist()[0])
+        return [dx * g_val]
+
+    return custom_vjp([x], out, _vjp)
+
+
 __all__ = [
     "adaln_zero",
     "mrope_3d",
@@ -234,4 +315,8 @@ __all__ = [
     "mamba2_ssd",
     "natten_2d",
     "video_sta_3d",
+    "flex_attention",
+    "moe_swiglu_ffn",
+    "mhc_sinkhorn_residual",
+    "dino_koleo_loss",
 ]

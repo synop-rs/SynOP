@@ -3317,6 +3317,114 @@ fn get_allow_tf32() -> bool {
 }
 
 /// Native PyO3 extension module loaded as `synop._core`.
+#[pyfunction]
+#[pyo3(signature = (go, q, k, v, score_mod="causal", window_size=0, scale=None, softcap=0.0, alibi_slopes=None))]
+fn flex_attention_bwd(
+    go: &PyTensor,
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    score_mod: &str,
+    window_size: usize,
+    scale: Option<f32>,
+    softcap: f32,
+    alibi_slopes: Option<&PyTensor>,
+) -> PyResult<(PyTensor, PyTensor, PyTensor)> {
+    let ctx = device_ctx(q.inner.device())?;
+    let sm = match score_mod {
+        "none" | "full" => synop_compute::kernels::ssm_flex_cuda::FlexScoreMod::None,
+        "causal" => synop_compute::kernels::ssm_flex_cuda::FlexScoreMod::Causal,
+        "sliding_window" | "window" => synop_compute::kernels::ssm_flex_cuda::FlexScoreMod::SlidingWindow,
+        "alibi" => synop_compute::kernels::ssm_flex_cuda::FlexScoreMod::Alibi,
+        "softcap" | "tanh_softcap" => synop_compute::kernels::ssm_flex_cuda::FlexScoreMod::Softcap,
+        "doc_mask" | "document" => synop_compute::kernels::ssm_flex_cuda::FlexScoreMod::DocumentMask,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "flex_attention_bwd unknown score_mod '{other}'"
+            )));
+        }
+    };
+    let sc = scale.unwrap_or_else(|| 1.0f32 / (q.inner.dims()[3] as f32).sqrt());
+    let (dq, dk, dv) = synop_compute::kernels::core_arch_bwd::flex_attention_bwd(
+        &ctx,
+        &go.inner,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        sm,
+        window_size,
+        sc,
+        softcap,
+        alibi_slopes.map(|t| &t.inner),
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("flex_attention_bwd: {e:?}")))?;
+    Ok((
+        PyTensor { inner: dq },
+        PyTensor { inner: dk },
+        PyTensor { inner: dv },
+    ))
+}
+
+#[pyfunction]
+fn moe_swiglu_ffn_bwd(
+    go: &PyTensor,
+    x: &PyTensor,
+    w_gate: &PyTensor,
+    w_up: &PyTensor,
+    w_down: &PyTensor,
+    topk_weights: &PyTensor,
+    topk_ids: &PyTensor,
+) -> PyResult<(PyTensor, PyTensor, PyTensor, PyTensor, PyTensor)> {
+    let ctx = device_ctx(x.inner.device())?;
+    let (dx, dwg, dwu, dwd, dtw) = synop_compute::kernels::core_arch_bwd::moe_swiglu_ffn_bwd(
+        &ctx,
+        &go.inner,
+        &x.inner,
+        &w_gate.inner,
+        &w_up.inner,
+        &w_down.inner,
+        &topk_weights.inner,
+        &topk_ids.inner,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("moe_swiglu_ffn_bwd: {e:?}")))?;
+    Ok((
+        PyTensor { inner: dx },
+        PyTensor { inner: dwg },
+        PyTensor { inner: dwu },
+        PyTensor { inner: dwd },
+        PyTensor { inner: dtw },
+    ))
+}
+
+#[pyfunction]
+#[pyo3(signature = (go, streams, h_raw, sinkhorn_iters=5))]
+fn mhc_sinkhorn_residual_bwd(
+    go: &PyTensor,
+    streams: &PyTensor,
+    h_raw: &PyTensor,
+    sinkhorn_iters: usize,
+) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = device_ctx(streams.inner.device())?;
+    let (dx, dh) = synop_compute::kernels::core_arch_bwd::mhc_sinkhorn_residual_bwd(
+        &ctx,
+        &go.inner,
+        &streams.inner,
+        &h_raw.inner,
+        sinkhorn_iters,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("mhc_sinkhorn_residual_bwd: {e:?}")))?;
+    Ok((PyTensor { inner: dx }, PyTensor { inner: dh }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, eps=1e-8))]
+fn dino_koleo_loss_bwd(x: &PyTensor, eps: f32) -> PyResult<(f32, PyTensor)> {
+    let ctx = device_ctx(x.inner.device())?;
+    let (loss, dx) = synop_compute::kernels::core_arch_bwd::dino_koleo_loss_bwd(&ctx, &x.inner, eps)
+        .map_err(|e| PyRuntimeError::new_err(format!("dino_koleo_loss_bwd: {e:?}")))?;
+    Ok((loss, PyTensor { inner: dx }))
+}
+
 #[pymodule]
 fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", crate::VERSION)?;
@@ -3426,6 +3534,10 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mamba2_ssd_bwd, m)?)?;
     m.add_function(wrap_pyfunction!(natten_2d_bwd, m)?)?;
     m.add_function(wrap_pyfunction!(video_sta_3d_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(flex_attention_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(moe_swiglu_ffn_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(mhc_sinkhorn_residual_bwd, m)?)?;
+    m.add_function(wrap_pyfunction!(dino_koleo_loss_bwd, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

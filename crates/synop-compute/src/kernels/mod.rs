@@ -4,6 +4,8 @@
 pub mod audio_arch_cpu;
 pub mod audio_arch_cuda;
 #[forbid(unsafe_code)]
+pub mod core_arch_bwd;
+#[forbid(unsafe_code)]
 pub mod cpu;
 pub mod cuda;
 pub mod cuda_common;
