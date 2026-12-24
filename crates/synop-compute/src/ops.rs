@@ -591,6 +591,22 @@ pub fn sdpa_bwd(
     is_causal: bool,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
     let io_dtype = q.dtype();
+    let scale = 1.0f32 / (q.dims()[3] as f32).sqrt();
+    // Native single-kernel FlashAttention-2 BF16 Warp-MMA Backward (0 B O(N^2) scratch, D=64/128, SM>=80)
+    if io_dtype == ScalarDType::BF16
+        && matches!(resolve_dispatch_mode(ctx)?, DomainDispatchMode::NativeCuda)
+        && q.dims()[1] == k.dims()[1]
+        && (q.dims()[3] == 64 || q.dims()[3] == 128)
+        && ctx.device().capabilities().summary.compute_major >= 8
+    {
+        let mut dq = DenseTensor::allocate(ctx, &shape_to_i64_vec(&q.meta()), ScalarDType::BF16)?;
+        let mut dk = DenseTensor::allocate(ctx, &shape_to_i64_vec(&k.meta()), ScalarDType::BF16)?;
+        let mut dv = DenseTensor::allocate(ctx, &shape_to_i64_vec(&v.meta()), ScalarDType::BF16)?;
+        cuda::cuda_flash_sdpa_bwd_bf16(
+            ctx, do_t, q, k, v, o, lse, is_causal, scale, &mut dq, &mut dk, &mut dv,
+        )?;
+        return Ok((dq, dk, dv));
+    }
     if io_dtype != ScalarDType::F32 {
         let do32 = do_t.cast(ctx, ScalarDType::F32)?;
         let q32 = q.cast(ctx, ScalarDType::F32)?;
@@ -609,7 +625,6 @@ pub fn sdpa_bwd(
             dv32.cast(ctx, io_dtype)?,
         ));
     }
-    let scale = 1.0f32 / (q.dims()[3] as f32).sqrt();
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dq = DenseTensor::allocate(ctx, &shape_to_i64_vec(&q.meta()), q.dtype())?;

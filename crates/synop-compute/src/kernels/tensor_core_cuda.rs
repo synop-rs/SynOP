@@ -424,6 +424,89 @@ __global__ void synop_tc_cumsum(
     }
 }
 
+// Fast block-parallel SMEM warp-reduce Top-K for inner==1, dim_size<=4096, k<=128 (1 block = 128 threads / row).
+__global__ void synop_tc_topk_block_smem(
+    const float* __restrict__ x,
+    float* __restrict__ vals,
+    unsigned int* __restrict__ indices,
+    unsigned long long outer,
+    unsigned long long dim_size,
+    unsigned long long k,
+    unsigned long long largest
+) {
+    unsigned long long o = (unsigned long long)blockIdx.x;
+    if (o >= outer) return;
+    int tid = threadIdx.x;
+    int warp = tid >> 5;
+    int lane = tid & 31;
+    unsigned int n = (unsigned int)dim_size;
+    float sentinel = largest ? -3.402823466e+38f : 3.402823466e+38f;
+
+    extern __shared__ float sm_row[];
+    __shared__ float sm_val[4];
+    __shared__ unsigned int sm_idx[4];
+
+    const float* x_row = x + o * dim_size;
+    for (unsigned int d = (unsigned int)tid; d < n; d += 128U) {
+        sm_row[d] = x_row[d];
+    }
+    __syncthreads();
+
+    float* v_out = vals + o * k;
+    unsigned int* i_out = indices + o * k;
+
+    for (unsigned long long j = 0; j < k; ++j) {
+        float best_v = sentinel;
+        unsigned int best_d = 0xFFFFFFFFU;
+        for (unsigned int d = (unsigned int)tid; d < n; d += 128U) {
+            float v = sm_row[d];
+            bool better = largest ? (v > best_v || (v == best_v && d < best_d))
+                                  : (v < best_v || (v == best_v && d < best_d));
+            if (better) {
+                best_v = v;
+                best_d = d;
+            }
+        }
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            float ov = __shfl_down_sync(0xFFFFFFFFU, best_v, off);
+            unsigned int od = __shfl_down_sync(0xFFFFFFFFU, best_d, off);
+            bool better = largest ? (ov > best_v || (ov == best_v && od < best_d))
+                                  : (ov < best_v || (ov == best_v && od < best_d));
+            if (better) {
+                best_v = ov;
+                best_d = od;
+            }
+        }
+        if (lane == 0) {
+            sm_val[warp] = best_v;
+            sm_idx[warp] = best_d;
+        }
+        __syncthreads();
+        if (tid == 0) {
+            float fv = sm_val[0];
+            unsigned int fd = sm_idx[0];
+            #pragma unroll
+            for (int w = 1; w < 4; ++w) {
+                float ov = sm_val[w];
+                unsigned int od = sm_idx[w];
+                bool better = largest ? (ov > fv || (ov == fv && od < fd))
+                                      : (ov < fv || (ov == fv && od < fd));
+                if (better) {
+                    fv = ov;
+                    fd = od;
+                }
+            }
+            v_out[j] = fv;
+            i_out[j] = fd;
+            if (fd < n) {
+                sm_row[fd] = sentinel;
+            }
+        }
+        __syncthreads();
+    }
+}
+
 __global__ void synop_tc_topk(
     const float* __restrict__ x,
     float* __restrict__ vals,
@@ -1125,8 +1208,24 @@ pub fn cuda_topk_dim_f32(
     vals: &mut DenseTensor,
     indices: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let k = compile_tc_fn(ctx, "synop_tc_topk")?;
     let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), vals.buffer(), indices.buffer()];
+    // Fast 128-thread/row SMEM warp-reduce path for inner == 1 and SMEM-resident rows (<= 4096 floats = 16 KiB).
+    if inner == 1 && dim_size >= 32 && dim_size <= 4096 && k_val <= 128 {
+        let k = compile_tc_fn(ctx, "synop_tc_topk_block_smem")?;
+        let smem_bytes = (dim_size * 4) as u32;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_3d([outer as u32, 1, 1], [128, 1, 1], smem_bytes),
+                &bufs,
+                &[outer as u64, dim_size as u64, k_val as u64, largest as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
+    }
+    let k = compile_tc_fn(ctx, "synop_tc_topk")?;
     ctx.device().launch(
         ctx.stream().as_ref(),
         k.as_ref(),

@@ -972,6 +972,99 @@ pub fn cuda_swiglu_bwd_f32(
     Ok(())
 }
 
+/// Native single-kernel FlashAttention-2 BF16 Warp-MMA Backward (`D=64` or `D=128`, 0 B O(N^2) scratch).
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_flash_sdpa_bwd_bf16(
+    ctx: &ComputeContext,
+    do_t: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    o: &DenseTensor,
+    lse: &DenseTensor,
+    is_causal: bool,
+    scale: f32,
+    dq: &mut DenseTensor,
+    dk: &mut DenseTensor,
+    dv: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let qd = q.dims();
+    let kd = k.dims();
+    let (b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
+    let s_kv = kd[2];
+    if b == 0 || h_q == 0 || s_q == 0 || s_kv == 0 || d == 0 {
+        return Ok(());
+    }
+    let total_heads = b * h_q;
+    let total_rows = total_heads * s_q;
+
+    // 1. Preprocess D[row] = sum_d (dO * O) directly on BF16 inputs
+    let d_vec = DenseTensor::allocate(ctx, &[total_rows as i64], ScalarDType::F32)?;
+    let k_dot = compile_cuda_fn(ctx, "synop_sdpa_bwd_row_dot_bf16")?;
+    let dot_bufs: [&dyn DeviceBuffer; 3] = [do_t.buffer(), o.buffer(), d_vec.buffer()];
+    let dot_sc = [total_rows as u64, d as u64];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_dot.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d(total_rows as u32, 32), &dot_bufs, &dot_sc),
+        &ctx.exec_ctx(),
+    )?;
+
+    // 2. Zero-init F32 accumulation buffer for dQ (0 B O(N^2) HBM scratch!)
+    let mut dq_f32 = DenseTensor::allocate(
+        ctx,
+        &[b as i64, h_q as i64, s_q as i64, d as i64],
+        ScalarDType::F32,
+    )?;
+    cuda_zero_f32(ctx, &mut dq_f32)?;
+
+    let k_name = if d == 64 {
+        "synop_fa2_mma_bf16_d64_bwd"
+    } else {
+        "synop_fa2_mma_bf16_d128_bwd"
+    };
+    let k_bwd = compile_cuda_fn(ctx, k_name)?;
+    let lse_f32 = if lse.dtype() == ScalarDType::F32 {
+        lse.clone()
+    } else {
+        lse.cast(ctx, ScalarDType::F32)?
+    };
+    let bufs: [&dyn DeviceBuffer; 9] = [
+        do_t.buffer(),
+        q.buffer(),
+        k.buffer(),
+        v.buffer(),
+        lse_f32.buffer(),
+        d_vec.buffer(),
+        dq_f32.buffer(),
+        dk.buffer(),
+        dv.buffer(),
+    ];
+    let scalars = [
+        b as u64,
+        h_q as u64,
+        s_q as u64,
+        s_kv as u64,
+        if is_causal { 1u64 } else { 0u64 },
+        scale.to_bits() as u64,
+    ];
+    let grid = LaunchGrid::new_3d(
+        [s_kv.div_ceil(64) as u32, total_heads as u32, 1],
+        [128, 1, 1],
+        0,
+    );
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_bwd.as_ref(),
+        &KernelArgs::new(grid, &bufs, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+
+    // 3. Cast accumulated F32 dQ -> BF16 dQ
+    *dq = dq_f32.cast(ctx, ScalarDType::BF16)?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn cuda_flash_sdpa_bwd_f32(
     ctx: &ComputeContext,
