@@ -156,7 +156,7 @@ pub const fn promote_scalar_dtype(a: ScalarDType, b: ScalarDType) -> ScalarDType
             ScalarDType::TF32 | ScalarDType::F32 => 8,
             ScalarDType::F64 => 9,
             ScalarDType::F128 => 10,
-            ScalarDType::C32 => 11,
+            ScalarDType::BC32 | ScalarDType::C32 => 11,
             ScalarDType::C64 => 12,
             ScalarDType::C128 => 13,
             ScalarDType::C256 => 14,

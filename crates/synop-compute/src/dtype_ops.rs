@@ -101,7 +101,7 @@ pub fn cpu_binary_broadcast_typed(
                 };
                 r.encode_le_bytes(&mut ob[idx * 32..(idx + 1) * 32]);
             }
-            ScalarDType::C32 | ScalarDType::C64 | ScalarDType::C128 => {
+            ScalarDType::BC32 | ScalarDType::C32 | ScalarDType::C64 | ScalarDType::C128 => {
                 let (ar, ai) = read_dense_elem_c128(ab, dt, oa);
                 let (br, bi) = read_dense_elem_c128(bb, dt, ob_idx);
                 let (rr, ri) = match op {
@@ -235,7 +235,7 @@ pub fn cpu_matmul_typed(
                     }
                     acc.encode_le_bytes(&mut ob[(i * n + j) * 32..(i * n + j + 1) * 32]);
                 }
-                ScalarDType::C32 | ScalarDType::C64 | ScalarDType::C128 => {
+                ScalarDType::BC32 | ScalarDType::C32 | ScalarDType::C64 | ScalarDType::C128 => {
                     let (mut ar, mut ai) = (0.0f64, 0.0f64);
                     for p in 0..k {
                         let (xr, xi) = read_dense_elem_c128(ab, dt, i * k + p);

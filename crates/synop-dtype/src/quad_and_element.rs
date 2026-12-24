@@ -845,6 +845,11 @@ pub fn read_dense_elem_c128(buf: &[u8], dt: ScalarDType, idx: usize) -> (f64, f6
         ScalarDType::F8E3M4 => (F8E3M4::decode_le_bytes(s).to_f64_lossy(), 0.0),
         ScalarDType::F8E4M3 => (F8E4M3::decode_le_bytes(s).to_f64_lossy(), 0.0),
         ScalarDType::F8E4M3B11FNUZ => (F8E4M3B11FNUZ::decode_le_bytes(s).to_f64_lossy(), 0.0),
+        ScalarDType::BC32 => {
+            let re = BF16::from_bits(u16::from_le_bytes([s[0], s[1]])).to_f32() as f64;
+            let im = BF16::from_bits(u16::from_le_bytes([s[2], s[3]])).to_f32() as f64;
+            (re, im)
+        }
         ScalarDType::C32 => {
             let c = Complex32::decode_le_bytes(s);
             (c.re.to_f32() as f64, c.im.to_f32() as f64)
@@ -899,6 +904,14 @@ pub fn write_dense_elem_c128(buf: &mut [u8], dt: ScalarDType, idx: usize, re: f6
         ScalarDType::F8E3M4 => F8E3M4::from_f64_lossy(re).encode_le_bytes(d),
         ScalarDType::F8E4M3 => F8E4M3::from_f64_lossy(re).encode_le_bytes(d),
         ScalarDType::F8E4M3B11FNUZ => F8E4M3B11FNUZ::from_f64_lossy(re).encode_le_bytes(d),
+        ScalarDType::BC32 => {
+            let rb = BF16::from_f32(re as f32).to_bits().to_le_bytes();
+            let ib = BF16::from_f32(im as f32).to_bits().to_le_bytes();
+            d[0] = rb[0];
+            d[1] = rb[1];
+            d[2] = ib[0];
+            d[3] = ib[1];
+        }
         ScalarDType::C32 => Complex32::from_f32(re as f32, im as f32).encode_le_bytes(d),
         ScalarDType::C64 => Complex64 { re: re as f32, im: im as f32 }.encode_le_bytes(d),
         ScalarDType::C128 => Complex128 { re, im }.encode_le_bytes(d),

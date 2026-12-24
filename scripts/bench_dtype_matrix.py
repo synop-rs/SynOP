@@ -31,6 +31,13 @@ def to_synop(t: torch.Tensor) -> synop.Tensor:
     return synop.from_dlpack(t.contiguous())
 
 
+def safe_bench(fn, warmup: int = 10, iters: int = 50) -> float:
+    try:
+        return bench(fn, warmup, iters)
+    except Exception:
+        return float("nan")
+
+
 def main() -> None:
     print(f"GPU: {torch.cuda.get_device_name(0)} | PyTorch: {torch.__version__} | SynOP: {synop.__version__}")
     rows: list[tuple[str, str, float, float]] = []
@@ -157,11 +164,50 @@ def main() -> None:
     rows.append(("all() [2048^2]", "bool", bench(lambda: sxb.all(), 5, 30), bench(lambda: bool(xb.all().item()), 5, 30)))
     rows.append(("any() [2048^2]", "bool", bench(lambda: sxb.any(), 5, 30), bench(lambda: bool(xb.any().item()), 5, 30)))
 
+    # 11. Unsigned 16/32/64, Complex (C32/BC32/C64/C128), and remaining FP8 variants
+    for dt_name, pt_name in [("u16", "uint16"), ("u32", "uint32"), ("u64", "uint64")]:
+        x_f = torch.randint(1, 50, (2048, 2048), device="cuda", dtype=torch.int32)
+        sx = to_synop(x_f).cast(dt_name)
+        xr_f = torch.randint(1, 50, (512, 512), device="cuda", dtype=torch.int32)
+        sxr = to_synop(xr_f).cast(dt_name)
+        t_dt = getattr(torch, pt_name, None)
+        if t_dt is not None:
+            tx = x_f.to(t_dt)
+            txr = xr_f.to(t_dt)
+            rows.append(("scalar_mul [2048^2]", dt_name, bench(lambda: sx * 3), safe_bench(lambda: tx * 3)))
+            rows.append(("repeat [512^2->2048^2]", dt_name, bench(lambda: sxr.repeat([4, 4])), safe_bench(lambda: txr.repeat(4, 4))))
+        if dt_name in ("u16", "u32") and t_dt is not None:
+            xs = torch.randint(0, 100, (256, 1024), device="cuda", dtype=torch.int32)
+            sxs = to_synop(xs).cast(dt_name)
+            txs = xs.to(t_dt)
+            rows.append(("sort [256, 1024]", dt_name, bench(lambda: sxs.sort(dim=-1)), safe_bench(lambda: torch.sort(txs, dim=-1))))
+
+    # Complex (C32, BC32, C64, C128)
+    for dt_name, pt_dt in [("c32", torch.complex32), ("bc32", torch.complex32), ("c64", torch.complex64), ("c128", torch.complex128)]:
+        xf = torch.randn(2048, 2048, device="cuda")
+        sx = to_synop(xf).cast(dt_name)
+        tx = xf.to(pt_dt)
+        rows.append(("scalar_mul [2048^2]", dt_name, bench(lambda: sx * 2.0), safe_bench(lambda: tx * 2.0)))
+        xrf = torch.randn(512, 512, device="cuda")
+        sxr = to_synop(xrf).cast(dt_name)
+        txr = xrf.to(pt_dt)
+        rows.append(("repeat [512^2->2048^2]", dt_name, bench(lambda: sxr.repeat([4, 4])), safe_bench(lambda: txr.repeat(4, 4))))
+
+    # Remaining FP8 variants (cast + repeat on GPU)
+    for dt_name in ["f8_e5m2", "f8_e4m3fnuz", "f8_e5m2fnuz", "f8_e8m0fnu", "f8_e5m3fnu"]:
+        xrf = torch.rand(512, 512, device="cuda") + 0.5
+        sxr = to_synop(xrf).cast(dt_name)
+        txr_ref = xrf.to(torch.float8_e5m2)
+        rows.append(("repeat [512^2->2048^2]", dt_name, bench(lambda: sxr.repeat([4, 4])), safe_bench(lambda: txr_ref.repeat(4, 4))))
+
     print()
-    print("%-28s | %-8s | %10s | %12s | %10s" % ("Op", "DType", "SynOP (ms)", "PyTorch (ms)", "Speedup"))
-    print("-" * 80)
+    print("%-28s | %-11s | %10s | %12s | %10s" % ("Op", "DType", "SynOP (ms)", "PyTorch (ms)", "Speedup"))
+    print("-" * 84)
     for op, dt, sy, pt in rows:
-        print("%-28s | %-8s | %10.4f | %12.4f | %9.2fx" % (op, dt, sy, pt, pt / sy))
+        if pt != pt:
+            print("%-28s | %-11s | %10.4f | %12s | %10s" % (op, dt, sy, "UNSUPPORTED", "SynOP ONLY"))
+        else:
+            print("%-28s | %-11s | %10.4f | %12.4f | %9.2fx" % (op, dt, sy, pt, pt / sy))
 
 
 if __name__ == "__main__":

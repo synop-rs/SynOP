@@ -244,7 +244,7 @@ __global__ void synop_scalar_op_vec16(
         #pragma unroll
         for (int i = 0; i < 16; ++i) out_i[i] = (unsigned char)synop_apply_scalar_i64((long long)in_i[i], si, op_code);
         o = *reinterpret_cast<const uint4*>(out_i);
-    } else {
+    } else if (dt == 10U) {
         unsigned char in_b[16];
         unsigned char out_b[16];
         *reinterpret_cast<uint4*>(in_b) = v;
@@ -255,6 +255,59 @@ __global__ void synop_scalar_op_vec16(
             out_b[i] = (op_code == 3ULL) ? (b & sb) : ((op_code == 0ULL) ? (b | sb) : (b ^ sb));
         }
         o = *reinterpret_cast<const uint4*>(out_b);
+    } else if (dt == 11U) {
+        unsigned short in_u[8], out_u[8];
+        *reinterpret_cast<uint4*>(in_u) = v;
+        long long si = (long long)s;
+        #pragma unroll
+        for (int i = 0; i < 8; ++i) out_u[i] = (unsigned short)synop_apply_scalar_i64((long long)in_u[i], si, op_code);
+        o = *reinterpret_cast<const uint4*>(out_u);
+    } else if (dt == 12U) {
+        unsigned int in_u[4], out_u[4];
+        *reinterpret_cast<uint4*>(in_u) = v;
+        long long si = (long long)s;
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) out_u[i] = (unsigned int)synop_apply_scalar_i64((long long)in_u[i], si, op_code);
+        o = *reinterpret_cast<const uint4*>(out_u);
+    } else if (dt == 13U) {
+        unsigned long long in_u[2], out_u[2];
+        *reinterpret_cast<uint4*>(in_u) = v;
+        long long si = (long long)s;
+        out_u[0] = (unsigned long long)synop_apply_scalar_i64((long long)in_u[0], si, op_code);
+        out_u[1] = (unsigned long long)synop_apply_scalar_i64((long long)in_u[1], si, op_code);
+        o = *reinterpret_cast<const uint4*>(out_u);
+    } else if (dt == 19U || dt == 20U) {
+        // C32 (2x F16) or BC32 (2x BF16): 4 complex elements = 8 halves per uint4
+        unsigned short in_h[8], out_h[8];
+        *reinterpret_cast<uint4*>(in_h) = v;
+        bool is_bf = (dt == 20U);
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            float re = is_bf ? synop_bf16_to_f32(in_h[2 * i]) : synop_f16_to_f32(in_h[2 * i]);
+            float im = is_bf ? synop_bf16_to_f32(in_h[2 * i + 1]) : synop_f16_to_f32(in_h[2 * i + 1]);
+            float ore = synop_apply_scalar(re, s, op_code);
+            float oim = (op_code == 3ULL || op_code == 4ULL) ? synop_apply_scalar(im, s, op_code) : im;
+            out_h[2 * i] = is_bf ? synop_f32_to_bf16_rn(ore) : synop_f32_to_f16_rn(ore);
+            out_h[2 * i + 1] = is_bf ? synop_f32_to_bf16_rn(oim) : synop_f32_to_f16_rn(oim);
+        }
+        o = *reinterpret_cast<const uint4*>(out_h);
+    } else if (dt == 21U) {
+        // C64 (2x F32): 2 complex elements per uint4
+        float4 f = *reinterpret_cast<const float4*>(&v);
+        float4 r;
+        r.x = synop_apply_scalar(f.x, s, op_code);
+        r.y = (op_code == 3ULL || op_code == 4ULL) ? synop_apply_scalar(f.y, s, op_code) : f.y;
+        r.z = synop_apply_scalar(f.z, s, op_code);
+        r.w = (op_code == 3ULL || op_code == 4ULL) ? synop_apply_scalar(f.w, s, op_code) : f.w;
+        o = *reinterpret_cast<const uint4*>(&r);
+    } else {
+        // C128 (2x F64): 1 complex element per uint4
+        double d[2], od[2];
+        *reinterpret_cast<uint4*>(d) = v;
+        double sd = (double)s;
+        od[0] = synop_apply_scalar_f64(d[0], sd, op_code);
+        od[1] = (op_code == 3ULL || op_code == 4ULL) ? synop_apply_scalar_f64(d[1], sd, op_code) : d[1];
+        o = *reinterpret_cast<const uint4*>(od);
     }
     dst[vid] = o;
 }
@@ -287,10 +340,37 @@ __global__ void synop_scalar_op_typed(
         ((signed char*)dst)[idx] = (signed char)synop_apply_scalar_i64((long long)((const signed char*)src)[idx], (long long)s, op_code);
     } else if (dt == 9U) {
         ((unsigned char*)dst)[idx] = (unsigned char)synop_apply_scalar_i64((long long)((const unsigned char*)src)[idx], (long long)s, op_code);
-    } else {
+    } else if (dt == 10U) {
         unsigned char b = (((const unsigned char*)src)[idx] != 0U) ? 1U : 0U;
         unsigned char sb = (s != 0.0f) ? 1U : 0U;
         ((unsigned char*)dst)[idx] = (op_code == 3ULL) ? (b & sb) : ((op_code == 0ULL) ? (b | sb) : (b ^ sb));
+    } else if (dt == 11U) {
+        ((unsigned short*)dst)[idx] = (unsigned short)synop_apply_scalar_i64((long long)((const unsigned short*)src)[idx], (long long)s, op_code);
+    } else if (dt == 12U) {
+        ((unsigned int*)dst)[idx] = (unsigned int)synop_apply_scalar_i64((long long)((const unsigned int*)src)[idx], (long long)s, op_code);
+    } else if (dt == 13U) {
+        ((unsigned long long*)dst)[idx] = (unsigned long long)synop_apply_scalar_i64((long long)((const unsigned long long*)src)[idx], (long long)s, op_code);
+    } else if (dt == 19U || dt == 20U) {
+        const unsigned short* sp = ((const unsigned short*)src) + idx * 2ULL;
+        unsigned short* dp = ((unsigned short*)dst) + idx * 2ULL;
+        bool is_bf = (dt == 20U);
+        float re = is_bf ? synop_bf16_to_f32(sp[0]) : synop_f16_to_f32(sp[0]);
+        float im = is_bf ? synop_bf16_to_f32(sp[1]) : synop_f16_to_f32(sp[1]);
+        float ore = synop_apply_scalar(re, s, op_code);
+        float oim = (op_code == 3ULL || op_code == 4ULL) ? synop_apply_scalar(im, s, op_code) : im;
+        dp[0] = is_bf ? synop_f32_to_bf16_rn(ore) : synop_f32_to_f16_rn(ore);
+        dp[1] = is_bf ? synop_f32_to_bf16_rn(oim) : synop_f32_to_f16_rn(oim);
+    } else if (dt == 21U) {
+        const float* sp = ((const float*)src) + idx * 2ULL;
+        float* dp = ((float*)dst) + idx * 2ULL;
+        dp[0] = synop_apply_scalar(sp[0], s, op_code);
+        dp[1] = (op_code == 3ULL || op_code == 4ULL) ? synop_apply_scalar(sp[1], s, op_code) : sp[1];
+    } else {
+        const double* sp = ((const double*)src) + idx * 2ULL;
+        double* dp = ((double*)dst) + idx * 2ULL;
+        double sd = (double)s;
+        dp[0] = synop_apply_scalar_f64(sp[0], sd, op_code);
+        dp[1] = (op_code == 3ULL || op_code == 4ULL) ? synop_apply_scalar_f64(sp[1], sd, op_code) : sp[1];
     }
 }
 
@@ -378,8 +458,10 @@ __global__ void synop_repeat_nd_typed(
         ((unsigned short*)dst)[idx] = ((const unsigned short*)src)[src_idx];
     } else if (elem_bytes_u == 4ULL) {
         ((unsigned int*)dst)[idx] = ((const unsigned int*)src)[src_idx];
-    } else {
+    } else if (elem_bytes_u == 8ULL) {
         ((unsigned long long*)dst)[idx] = ((const unsigned long long*)src)[src_idx];
+    } else {
+        ((uint4*)dst)[idx] = ((const uint4*)src)[src_idx];
     }
 }
 
@@ -456,6 +538,10 @@ __device__ __forceinline__ unsigned int synop_load_sort_key(const void* src, uns
         return (unsigned int)((int)((const short*)src)[off]) ^ 0x80000000U;
     } else if (dt == 8U) {
         return (unsigned int)((int)((const signed char*)src)[off]) ^ 0x80000000U;
+    } else if (dt == 11U) {
+        return (unsigned int)((const unsigned short*)src)[off];
+    } else if (dt == 12U) {
+        return ((const unsigned int*)src)[off];
     } else {
         return (unsigned int)((const unsigned char*)src)[off];
     }
@@ -470,6 +556,10 @@ __device__ __forceinline__ void synop_store_sort_key(void* dst, unsigned long lo
         ((short*)dst)[off] = (short)((int)(key ^ 0x80000000U));
     } else if (dt == 8U) {
         ((signed char*)dst)[off] = (signed char)((int)(key ^ 0x80000000U));
+    } else if (dt == 11U) {
+        ((unsigned short*)dst)[off] = (unsigned short)key;
+    } else if (dt == 12U) {
+        ((unsigned int*)dst)[off] = key;
     } else {
         ((unsigned char*)dst)[off] = (unsigned char)key;
     }
@@ -626,6 +716,13 @@ fn dtype_code(dt: ScalarDType) -> ComputeResult<u64> {
         ScalarDType::I8 => Ok(8),
         ScalarDType::U8 => Ok(9),
         ScalarDType::Bool => Ok(10),
+        ScalarDType::U16 => Ok(11),
+        ScalarDType::U32 => Ok(12),
+        ScalarDType::U64 => Ok(13),
+        ScalarDType::C32 => Ok(19),
+        ScalarDType::BC32 => Ok(20),
+        ScalarDType::C64 => Ok(21),
+        ScalarDType::C128 => Ok(22),
         _ => Err(ComputeError::InvalidArgument("tensor_manip_cuda: unsupported dtype")),
     }
 }
@@ -817,8 +914,8 @@ pub fn cuda_repeat_nd_typed(
         return Ok(());
     }
     let elem_bytes = src.dtype().byte_size() as u64;
-    if !matches!(elem_bytes, 1 | 2 | 4 | 8) {
-        return Err(ComputeError::InvalidArgument("cuda_repeat_nd_typed: expected 1-, 2-, 4-, or 8-byte dtype"));
+    if !matches!(elem_bytes, 1 | 2 | 4 | 8 | 16) {
+        return Err(ComputeError::InvalidArgument("cuda_repeat_nd_typed: expected 1-, 2-, 4-, 8-, or 16-byte dtype"));
     }
     if src.rank() == 2 && (in_d[1] * elem_bytes as usize) % 16 == 0 {
         let in_w_vec = (in_d[1] * elem_bytes as usize) / 16;

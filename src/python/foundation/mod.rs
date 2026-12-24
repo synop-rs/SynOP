@@ -194,6 +194,7 @@ pub fn register_dtype_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> Py
             ScalarDType::F8E3M4 => "f8_e3m4",
             ScalarDType::F8E4M3 => "f8_e4m3",
             ScalarDType::F8E4M3B11FNUZ => "f8_e4m3b11fnuz",
+            ScalarDType::BC32 => "bc32",
             ScalarDType::C32 => "c32",
             ScalarDType::C64 => "c64",
             ScalarDType::C128 => "c128",

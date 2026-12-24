@@ -279,6 +279,7 @@ pub enum ScalarDType {
     F8E3M4 = 38,
     F8E4M3 = 39,
     F8E4M3B11FNUZ = 40,
+    BC32 = 46,
     C32 = 47,
     C64 = 48,
     C128 = 49,
@@ -317,6 +318,7 @@ impl ScalarDType {
         Self::F8E3M4,
         Self::F8E4M3,
         Self::F8E4M3B11FNUZ,
+        Self::BC32,
         Self::C32,
         Self::C64,
         Self::C128,
@@ -344,7 +346,7 @@ impl ScalarDType {
             | Self::F8E4M3
             | Self::F8E4M3B11FNUZ => 1,
             Self::U16 | Self::I16 | Self::F16 | Self::BF16 => 2,
-            Self::U32 | Self::I32 | Self::QInt32 | Self::TF32 | Self::F32 | Self::C32 => 4,
+            Self::U32 | Self::I32 | Self::QInt32 | Self::TF32 | Self::F32 | Self::BC32 | Self::C32 => 4,
             Self::U64 | Self::I64 | Self::F64 | Self::C64 => 8,
             Self::U128 | Self::I128 | Self::F128 | Self::C128 => 16,
             Self::C256 => 32,
@@ -353,7 +355,7 @@ impl ScalarDType {
 
     pub const fn align_bytes(self) -> usize {
         match self {
-            Self::C32 => 2,
+            Self::BC32 | Self::C32 => 2,
             Self::C64 => 4,
             Self::C128 => 8,
             Self::C256 => 16,
@@ -379,7 +381,7 @@ impl ScalarDType {
             | Self::F8E3M4
             | Self::F8E4M3
             | Self::F8E4M3B11FNUZ => DTypeCategory::Float8,
-            Self::C32 | Self::C64 | Self::C128 | Self::C256 => DTypeCategory::Complex,
+            Self::BC32 | Self::C32 | Self::C64 | Self::C128 | Self::C256 => DTypeCategory::Complex,
         }
     }
 
@@ -430,6 +432,7 @@ impl ScalarDType {
 
     pub const fn real_component_dtype(self) -> ScalarDType {
         match self {
+            Self::BC32 => Self::BF16,
             Self::C32 => Self::F16,
             Self::C64 => Self::F32,
             Self::C128 => Self::F64,
@@ -618,6 +621,7 @@ impl SynopDTypeTag {
     pub const F8E3M4: u32 = 38;
     pub const F8E4M3: u32 = 39;
     pub const F8E4M3B11FNUZ: u32 = 40;
+    pub const BC32: u32 = 46;
     pub const C32: u32 = 47;
     pub const C64: u32 = 48;
     pub const C128: u32 = 49;
@@ -662,6 +666,7 @@ impl SynopDTypeTag {
             Self::F8E3M4 => Ok(ScalarDType::F8E3M4),
             Self::F8E4M3 => Ok(ScalarDType::F8E4M3),
             Self::F8E4M3B11FNUZ => Ok(ScalarDType::F8E4M3B11FNUZ),
+            Self::BC32 => Ok(ScalarDType::BC32),
             Self::C32 => Ok(ScalarDType::C32),
             Self::C64 => Ok(ScalarDType::C64),
             Self::C128 => Ok(ScalarDType::C128),
@@ -725,7 +730,7 @@ impl AccumulationPolicyTable {
         match input {
             ScalarDType::F128 => ScalarDType::F128,
             ScalarDType::F64 => ScalarDType::F64,
-            ScalarDType::C32 | ScalarDType::C64 => ScalarDType::C64,
+            ScalarDType::BC32 | ScalarDType::C32 | ScalarDType::C64 => ScalarDType::C64,
             ScalarDType::C128 => ScalarDType::C128,
             ScalarDType::C256 => ScalarDType::C256,
             ScalarDType::I8
@@ -761,7 +766,7 @@ impl AccumulationPolicyTable {
             ScalarDType::I128 => ScalarDType::I128,
             ScalarDType::F64 => ScalarDType::F64,
             ScalarDType::F128 => ScalarDType::F128,
-            ScalarDType::C32 | ScalarDType::C64 => ScalarDType::C64,
+            ScalarDType::BC32 | ScalarDType::C32 | ScalarDType::C64 => ScalarDType::C64,
             ScalarDType::C128 => ScalarDType::C128,
             ScalarDType::C256 => ScalarDType::C256,
             _ => ScalarDType::F32,
@@ -812,12 +817,22 @@ impl AccumulationPolicyTable {
             }
             return Ok(ScalarDType::C64);
         }
-        if matches!(lhs, ScalarDType::C32) || matches!(rhs, ScalarDType::C32) {
+        if matches!(lhs, ScalarDType::C32 | ScalarDType::BC32)
+            || matches!(rhs, ScalarDType::C32 | ScalarDType::BC32)
+        {
             if matches!(lhs, ScalarDType::F128) || matches!(rhs, ScalarDType::F128) {
                 return Ok(ScalarDType::C256);
             }
             if matches!(lhs, ScalarDType::F64) || matches!(rhs, ScalarDType::F64) {
                 return Ok(ScalarDType::C128);
+            }
+            if matches!(lhs, ScalarDType::BC32) || matches!(rhs, ScalarDType::BC32) {
+                if matches!(lhs, ScalarDType::F32 | ScalarDType::F16 | ScalarDType::C32 | ScalarDType::TF32)
+                    || matches!(rhs, ScalarDType::F32 | ScalarDType::F16 | ScalarDType::C32 | ScalarDType::TF32)
+                {
+                    return Ok(ScalarDType::C64);
+                }
+                return Ok(ScalarDType::BC32);
             }
             if matches!(lhs, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::TF32)
                 || matches!(rhs, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::TF32)
@@ -942,12 +957,13 @@ impl AccumulationPolicyTable {
                 ScalarDType::F32
                 | ScalarDType::F64
                 | ScalarDType::F128
+                | ScalarDType::BC32
                 | ScalarDType::C64
                 | ScalarDType::C128
                 | ScalarDType::C256,
             ) => CastKind::Lossless,
             (
-                ScalarDType::F32 | ScalarDType::C32,
+                ScalarDType::F32 | ScalarDType::C32 | ScalarDType::BC32,
                 ScalarDType::F64 | ScalarDType::F128 | ScalarDType::C64 | ScalarDType::C128 | ScalarDType::C256,
             ) => CastKind::Lossless,
             (
@@ -993,6 +1009,7 @@ impl AccumulationPolicyTable {
             "f8e3m4" | "float8_e3m4" => Some(ScalarDType::F8E3M4),
             "f8e4m3" | "float8_e4m3" => Some(ScalarDType::F8E4M3),
             "f8e4m3b11fnuz" | "float8_e4m3b11fnuz" => Some(ScalarDType::F8E4M3B11FNUZ),
+            "bc32" | "bcomplex32" | "c32_bf16" => Some(ScalarDType::BC32),
             "c32" | "complex32" | "chalf" => Some(ScalarDType::C32),
             "c64" | "complex64" | "cfloat" => Some(ScalarDType::C64),
             "c128" | "complex128" | "cdouble" => Some(ScalarDType::C128),
@@ -1032,6 +1049,7 @@ impl AccumulationPolicyTable {
             ScalarDType::F8E3M4 => "float8_e3m4",
             ScalarDType::F8E4M3 => "float8_e4m3",
             ScalarDType::F8E4M3B11FNUZ => "float8_e4m3b11fnuz",
+            ScalarDType::BC32 => "bcomplex32",
             ScalarDType::C32 => "complex32",
             ScalarDType::C64 => "complex64",
             ScalarDType::C128 => "complex128",

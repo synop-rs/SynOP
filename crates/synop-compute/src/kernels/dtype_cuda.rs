@@ -103,8 +103,137 @@ __device__ __forceinline__ unsigned char d_f32_to_fp8_e4m3(float x) {
     return (unsigned char)(sign | code);
 }
 
+__device__ __forceinline__ float d_fp8_e5m2_to_f32_fast(unsigned char v) {
+    unsigned int sign = ((unsigned int)(v & 0x80u)) << 24;
+    unsigned int exp = (v >> 2) & 0x1Fu;
+    unsigned int mant = v & 0x03u;
+    if (exp == 0u) {
+        if (mant == 0u) return __uint_as_float(sign);
+        float f = (float)mant * (1.0f / 65536.0f);
+        return sign ? -f : f;
+    }
+    if (exp == 31u) return __uint_as_float(sign | 0x7F800000u | (mant << 21));
+    return __uint_as_float(sign | ((exp + 112u) << 23) | (mant << 21));
+}
+__device__ __forceinline__ unsigned char d_f32_to_fp8_e5m2(float x) {
+    unsigned int bits = __float_as_uint(x);
+    unsigned char sign = (unsigned char)((bits >> 24) & 0x80u);
+    unsigned int abs_bits = bits & 0x7FFFFFFFu;
+    if (abs_bits > 0x7F800000u) return (unsigned char)(sign | 0x7Fu);
+    if (abs_bits >= 0x47700000u) return (unsigned char)(sign | 0x7Cu);
+    if (abs_bits < 0x38800000u) {
+        float ax = fabsf(x);
+        unsigned int q = (unsigned int)rintf(ax * 65536.0f);
+        return (q >= 4u) ? (unsigned char)(sign | (1u << 2)) : (unsigned char)(sign | (q & 0x03u));
+    }
+    unsigned int exp = ((abs_bits >> 23) - 112u) << 2;
+    unsigned int mant = (abs_bits >> 21) & 0x03u;
+    unsigned int rem = abs_bits & 0x1FFFFFu;
+    unsigned int code = exp | mant;
+    if (rem > 0x100000u || (rem == 0x100000u && (code & 1u))) code += 1u;
+    return (unsigned char)(sign | (code > 0x7Bu ? 0x7Bu : code));
+}
+__device__ __forceinline__ float d_fp8_e4m3fnuz_to_f32(unsigned char v) {
+    if (v == 0x80u) return __uint_as_float(0x7FC00000u);
+    unsigned int sign = ((unsigned int)(v & 0x80u)) << 24;
+    unsigned int exp = (v >> 3) & 0x0Fu;
+    unsigned int mant = v & 0x07u;
+    if (exp == 0u) {
+        if (mant == 0u) return 0.0f;
+        float f = (float)mant * (1.0f / 1024.0f);
+        return sign ? -f : f;
+    }
+    return __uint_as_float(sign | ((exp + 119u) << 23) | (mant << 20));
+}
+__device__ __forceinline__ unsigned char d_f32_to_fp8_e4m3fnuz(float x) {
+    if (x != x) return 0x80u;
+    float ax = fabsf(x);
+    if (ax == 0.0f) return 0u;
+    unsigned char sign = (x < 0.0f) ? 0x80u : 0u;
+    if (ax >= 240.0f) return (unsigned char)(sign | 0x7Fu);
+    if (ax < (1.0f / 128.0f)) {
+        unsigned int q = (unsigned int)rintf(ax * 1024.0f);
+        if (q == 0u) return 0u;
+        return (q >= 8u) ? (unsigned char)(sign | (1u << 3)) : (unsigned char)(sign | (q & 0x07u));
+    }
+    unsigned int ab = __float_as_uint(ax);
+    int exp = (int)((ab >> 23) & 0xFFu) - 119;
+    unsigned int mant = (ab >> 20) & 0x07u;
+    unsigned int rem = ab & 0xFFFFFu;
+    unsigned int code = ((unsigned int)exp << 3) | mant;
+    if (rem > 0x80000u || (rem == 0x80000u && (code & 1u))) code += 1u;
+    if (code > 0x7Fu) code = 0x7Fu;
+    return (unsigned char)(sign | code);
+}
+__device__ __forceinline__ float d_fp8_e5m2fnuz_to_f32(unsigned char v) {
+    if (v == 0x80u) return __uint_as_float(0x7FC00000u);
+    unsigned int sign = ((unsigned int)(v & 0x80u)) << 24;
+    unsigned int exp = (v >> 2) & 0x1Fu;
+    unsigned int mant = v & 0x03u;
+    if (exp == 0u) {
+        if (mant == 0u) return 0.0f;
+        float f = (float)mant * (1.0f / 131072.0f);
+        return sign ? -f : f;
+    }
+    return __uint_as_float(sign | ((exp + 111u) << 23) | (mant << 21));
+}
+__device__ __forceinline__ unsigned char d_f32_to_fp8_e5m2fnuz(float x) {
+    if (x != x) return 0x80u;
+    float ax = fabsf(x);
+    if (ax == 0.0f) return 0u;
+    unsigned char sign = (x < 0.0f) ? 0x80u : 0u;
+    if (ax >= 57344.0f) return (unsigned char)(sign | 0x7Fu);
+    if (ax < (1.0f / 32768.0f)) {
+        unsigned int q = (unsigned int)rintf(ax * 131072.0f);
+        if (q == 0u) return 0u;
+        return (q >= 4u) ? (unsigned char)(sign | (1u << 2)) : (unsigned char)(sign | (q & 0x03u));
+    }
+    unsigned int ab = __float_as_uint(ax);
+    int exp = (int)((ab >> 23) & 0xFFu) - 111;
+    unsigned int mant = (ab >> 21) & 0x03u;
+    unsigned int rem = ab & 0x1FFFFFu;
+    unsigned int code = ((unsigned int)exp << 2) | mant;
+    if (rem > 0x100000u || (rem == 0x100000u && (code & 1u))) code += 1u;
+    if (code > 0x7Fu) code = 0x7Fu;
+    return (unsigned char)(sign | code);
+}
+__device__ __forceinline__ float d_fp8_e8m0_to_f32(unsigned char v) {
+    if (v == 0xFFu) return __uint_as_float(0x7FC00000u);
+    if (v == 0u) return ldexpf(1.0f, -127);
+    return __uint_as_float(((unsigned int)v) << 23);
+}
+__device__ __forceinline__ unsigned char d_f32_to_fp8_e8m0(float x) {
+    if (x != x || x <= 0.0f) return 0xFFu;
+    unsigned int ab = __float_as_uint(x);
+    unsigned int e = (ab >> 23) & 0xFFu;
+    return (e >= 0xFFu) ? 0xFEu : (unsigned char)e;
+}
+__device__ __forceinline__ float d_fp8_e5m3_to_f32(unsigned char v) {
+    unsigned int exp = (v >> 3) & 0x1Fu;
+    unsigned int mant = v & 0x07u;
+    if (exp == 0u) return (float)mant * (1.0f / 131072.0f);
+    if (exp == 31u && mant == 7u) return __uint_as_float(0x7FC00000u);
+    return __uint_as_float(((exp + 112u) << 23) | (mant << 20));
+}
+__device__ __forceinline__ unsigned char d_f32_to_fp8_e5m3(float x) {
+    if (x != x) return 0xFFu;
+    if (x <= 0.0f) return 0u;
+    if (x >= 114688.0f) return 0xFEu;
+    unsigned int ab = __float_as_uint(x);
+    int exp = (int)((ab >> 23) & 0xFFu) - 112;
+    if (exp <= 0) {
+        unsigned int q = (unsigned int)rintf(x * 131072.0f);
+        return (q >= 8u) ? (unsigned char)(1u << 3) : (unsigned char)(q & 0x07u);
+    }
+    unsigned int mant = (ab >> 20) & 0x07u;
+    unsigned int code = ((unsigned int)exp << 3) | mant;
+    return (code > 0xFEu) ? 0xFEu : (unsigned char)code;
+}
+
 // Type code mapping for generic device read/write:
-// 0=Bool, 1=U8, 2=I8, 3=U16, 4=I16, 5=U32, 6=I32, 7=U64, 8=I64, 9=F16, 10=BF16, 11=F32, 12=F64, 13=F8E4M3FN
+// 0=Bool, 1=U8, 2=I8, 3=U16, 4=I16, 5=U32, 6=I32, 7=U64, 8=I64, 9=F16, 10=BF16, 11=F32, 12=F64,
+// 13=F8E4M3FN, 14=F8E5M2, 15=F8E4M3FNUZ, 16=F8E5M2FNUZ, 17=F8E8M0FNU, 18=F8E5M3FNU,
+// 19=C32, 20=BC32, 21=C64, 22=C128
 __device__ __forceinline__ double d_read_as_f64(const unsigned char* buf, unsigned long long idx, unsigned int tc) {
     switch (tc) {
         case 0: return buf[idx] != 0 ? 1.0 : 0.0;
@@ -120,7 +249,16 @@ __device__ __forceinline__ double d_read_as_f64(const unsigned char* buf, unsign
         case 10: return (double)d_bf16_to_f32(((const unsigned short*)buf)[idx]);
         case 11: return (double)((const float*)buf)[idx];
         case 12: return ((const double*)buf)[idx];
-        default: return (double)d_fp8_e4m3_to_f32(buf[idx]);
+        case 13: return (double)d_fp8_e4m3_to_f32(buf[idx]);
+        case 14: return (double)d_fp8_e5m2_to_f32_fast(buf[idx]);
+        case 15: return (double)d_fp8_e4m3fnuz_to_f32(buf[idx]);
+        case 16: return (double)d_fp8_e5m2fnuz_to_f32(buf[idx]);
+        case 17: return (double)d_fp8_e8m0_to_f32(buf[idx]);
+        case 18: return (double)d_fp8_e5m3_to_f32(buf[idx]);
+        case 19: return (double)d_f16_to_f32(((const unsigned short*)buf)[idx * 2ULL]);
+        case 20: return (double)d_bf16_to_f32(((const unsigned short*)buf)[idx * 2ULL]);
+        case 21: return (double)((const float*)buf)[idx * 2ULL];
+        default: return ((const double*)buf)[idx * 2ULL];
     }
 }
 
@@ -139,7 +277,28 @@ __device__ __forceinline__ void d_write_from_f64(unsigned char* buf, unsigned lo
         case 10: ((unsigned short*)buf)[idx] = d_f32_to_bf16((float)v); break;
         case 11: ((float*)buf)[idx] = (float)v; break;
         case 12: ((double*)buf)[idx] = v; break;
-        default: buf[idx] = d_f32_to_fp8_e4m3((float)v); break;
+        case 13: buf[idx] = d_f32_to_fp8_e4m3((float)v); break;
+        case 14: buf[idx] = d_f32_to_fp8_e5m2((float)v); break;
+        case 15: buf[idx] = d_f32_to_fp8_e4m3fnuz((float)v); break;
+        case 16: buf[idx] = d_f32_to_fp8_e5m2fnuz((float)v); break;
+        case 17: buf[idx] = d_f32_to_fp8_e8m0((float)v); break;
+        case 18: buf[idx] = d_f32_to_fp8_e5m3((float)v); break;
+        case 19: {
+            unsigned short* p = ((unsigned short*)buf) + idx * 2ULL;
+            p[0] = d_f32_to_f16((float)v); p[1] = 0u; break;
+        }
+        case 20: {
+            unsigned short* p = ((unsigned short*)buf) + idx * 2ULL;
+            p[0] = d_f32_to_bf16((float)v); p[1] = 0u; break;
+        }
+        case 21: {
+            float* p = ((float*)buf) + idx * 2ULL;
+            p[0] = (float)v; p[1] = 0.0f; break;
+        }
+        default: {
+            double* p = ((double*)buf) + idx * 2ULL;
+            p[0] = v; p[1] = 0.0; break;
+        }
     }
 }
 
@@ -526,6 +685,15 @@ pub fn gpu_native_type_code(dt: ScalarDType) -> Option<u64> {
         ScalarDType::F32 => Some(11),
         ScalarDType::F64 => Some(12),
         ScalarDType::F8E4M3FN => Some(13),
+        ScalarDType::F8E5M2 => Some(14),
+        ScalarDType::F8E4M3FNUZ => Some(15),
+        ScalarDType::F8E5M2FNUZ => Some(16),
+        ScalarDType::F8E8M0FNU => Some(17),
+        ScalarDType::F8E5M3FNU => Some(18),
+        ScalarDType::C32 => Some(19),
+        ScalarDType::BC32 => Some(20),
+        ScalarDType::C64 => Some(21),
+        ScalarDType::C128 => Some(22),
         _ => None,
     }
 }

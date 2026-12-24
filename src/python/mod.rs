@@ -369,25 +369,9 @@ impl PyTensor {
         dtype: Option<&str>,
     ) -> PyResult<Self> {
         let ctx = ctx_for_py_device(device)?;
-        let dt = match dtype.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-            None | Some("f32") | Some("fp32") | Some("float32") => ScalarDType::F32,
-            Some("f64") | Some("fp64") | Some("float64") => ScalarDType::F64,
-            Some("bf16") | Some("bfloat16") => ScalarDType::BF16,
-            Some("f16") | Some("fp16") | Some("float16") => ScalarDType::F16,
-            Some("f8_e4m3fn") | Some("fp8_e4m3") | Some("f8e4m3") => ScalarDType::F8E4M3FN,
-            Some("f8_e5m2") | Some("fp8_e5m2") | Some("f8e5m2") => ScalarDType::F8E5M2,
-            Some("bool") => ScalarDType::Bool,
-            Some("u8") | Some("uint8") => ScalarDType::U8,
-            Some("i8") | Some("int8") => ScalarDType::I8,
-            Some("i16") | Some("int16") => ScalarDType::I16,
-            Some("u32") | Some("uint32") => ScalarDType::U32,
-            Some("i32") | Some("int32") => ScalarDType::I32,
-            Some("i64") | Some("int64") => ScalarDType::I64,
-            Some(other) => {
-                return Err(PyValueError::new_err(format!(
-                    "unsupported zeros dtype '{other}'"
-                )));
-            }
+        let dt = match dtype {
+            None => ScalarDType::F32,
+            Some(s) => parse_scalar_dtype(s)?,
         };
         let t = DenseTensor::zeros(&ctx, &shape, dt)
             .map_err(|e| PyRuntimeError::new_err(format!("DenseTensor::zeros: {e:?}")))?;
@@ -461,29 +445,10 @@ impl PyTensor {
         Ok(Self { inner: moved })
     }
 
-    /// Casts this tensor to another scalar dtype (`"f32"`, `"bf16"`, `"f16"`, `"f8_e4m3fn"`, `"u8"`, etc.)
-    /// on its resident device.
+    /// Casts this tensor to any of the 34 `ScalarDType`s (including F32/F64/BF16/F16,
+    /// all FP8 variants, I8..I64, U8..U64, Bool, C32/BC32/C64/C128) on its resident device.
     fn cast(&self, dtype: &str) -> PyResult<Self> {
-        let dt = match dtype.trim().to_ascii_lowercase().as_str() {
-            "f32" | "fp32" | "float32" => ScalarDType::F32,
-            "f64" | "fp64" | "float64" => ScalarDType::F64,
-            "bf16" | "bfloat16" => ScalarDType::BF16,
-            "f16" | "fp16" | "float16" => ScalarDType::F16,
-            "f8_e4m3fn" | "fp8_e4m3" | "f8e4m3" => ScalarDType::F8E4M3FN,
-            "f8_e5m2" | "fp8_e5m2" | "f8e5m2" => ScalarDType::F8E5M2,
-            "bool" => ScalarDType::Bool,
-            "u8" | "uint8" => ScalarDType::U8,
-            "i8" | "int8" => ScalarDType::I8,
-            "i16" | "int16" => ScalarDType::I16,
-            "u32" | "uint32" => ScalarDType::U32,
-            "i32" | "int32" => ScalarDType::I32,
-            "i64" | "int64" => ScalarDType::I64,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "unsupported cast dtype '{other}'"
-                )));
-            }
-        };
+        let dt = parse_scalar_dtype(dtype)?;
         if self.inner.dtype() == dt {
             return Ok(self.clone());
         }
@@ -641,6 +606,16 @@ impl PyTensor {
                     vals.push(v);
                 }
                 Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::BC32 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let list = pyo3::types::PyList::empty(py);
+                for c in raw.chunks_exact(4) {
+                    let re = synop_dtype::ScalarCodec::to_f32(synop_dtype::BF16::from_bits(u16::from_le_bytes([c[0], c[1]])));
+                    let im = synop_dtype::ScalarCodec::to_f32(synop_dtype::BF16::from_bits(u16::from_le_bytes([c[2], c[3]])));
+                    list.append(pyo3::types::PyComplex::from_doubles(py, f64::from(re), f64::from(im)))?;
+                }
+                Ok(list.into_any().unbind())
             }
             ScalarDType::C32 => {
                 let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
@@ -1605,6 +1580,25 @@ impl PyTensor {
             self.shape(),
             self.inner.dtype().canonical_name()
         )
+    }
+}
+
+fn parse_scalar_dtype(spec: &str) -> PyResult<ScalarDType> {
+    let norm = spec.trim().to_ascii_lowercase().replace('-', "_");
+    if let Some(dt) = synop_dtype::AccumulationPolicyTable::from_name(&norm) {
+        return Ok(dt);
+    }
+    match norm.as_str() {
+        "fp32" => Ok(ScalarDType::F32),
+        "fp64" => Ok(ScalarDType::F64),
+        "fp16" => Ok(ScalarDType::F16),
+        "f8_e4m3fn" | "fp8_e4m3" | "fp8_e4m3fn" => Ok(ScalarDType::F8E4M3FN),
+        "f8_e5m2" | "fp8_e5m2" => Ok(ScalarDType::F8E5M2),
+        "f8_e4m3fnuz" | "fp8_e4m3fnuz" => Ok(ScalarDType::F8E4M3FNUZ),
+        "f8_e5m2fnuz" | "fp8_e5m2fnuz" => Ok(ScalarDType::F8E5M2FNUZ),
+        "f8_e8m0fnu" | "fp8_e8m0fnu" => Ok(ScalarDType::F8E8M0FNU),
+        "f8_e5m3fnu" | "fp8_e5m3fnu" => Ok(ScalarDType::F8E5M3FNU),
+        other => Err(PyValueError::new_err(format!("unsupported dtype '{other}'"))),
     }
 }
 

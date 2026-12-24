@@ -861,7 +861,14 @@ pub fn scalar_op(ctx: &ComputeContext, x: &DenseTensor, op_code: u64, scalar: f3
                 | ScalarDType::I16
                 | ScalarDType::I8
                 | ScalarDType::U8
+                | ScalarDType::U16
+                | ScalarDType::U32
+                | ScalarDType::U64
                 | ScalarDType::Bool
+                | ScalarDType::C32
+                | ScalarDType::BC32
+                | ScalarDType::C64
+                | ScalarDType::C128
         )
     {
         let out_dims = dims_i64(&xc);
@@ -923,7 +930,7 @@ pub fn repeat_nd(ctx: &ComputeContext, x: &DenseTensor, repeats: &[usize]) -> Co
         out_dims.push(out_d[i] as i64);
     }
     let mode = resolve_dispatch_mode(ctx)?;
-    if mode == DomainDispatchMode::NativeCuda && matches!(io_dtype.byte_size(), 1 | 2 | 4 | 8) {
+    if mode == DomainDispatchMode::NativeCuda && matches!(io_dtype.byte_size(), 1 | 2 | 4 | 8 | 16) {
         let out = DenseTensor::allocate(ctx, &out_dims, io_dtype)?;
         if out.numel() > 0 {
             crate::kernels::tensor_manip_cuda::cuda_repeat_nd_typed(ctx, &xc, &out, in_d, out_d)?;
@@ -979,7 +986,14 @@ pub fn prod_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize, keepdim: bool
                 | ScalarDType::I16
                 | ScalarDType::I8
                 | ScalarDType::U8
+                | ScalarDType::U16
+                | ScalarDType::U32
+                | ScalarDType::U64
                 | ScalarDType::Bool
+                | ScalarDType::C32
+                | ScalarDType::BC32
+                | ScalarDType::C64
+                | ScalarDType::C128
         )
     {
         let (outer, dim_len, inner) = outer_dim_inner(&xc, dim)?;
@@ -1098,6 +1112,8 @@ pub fn sort_dim(
                 | ScalarDType::I16
                 | ScalarDType::I8
                 | ScalarDType::U8
+                | ScalarDType::U16
+                | ScalarDType::U32
                 | ScalarDType::Bool
         )
     {
