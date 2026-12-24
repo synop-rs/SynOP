@@ -1011,14 +1011,16 @@ pub fn cuda_flash_sdpa_bwd_bf16(
     ctx.device().launch(
         ctx.stream().as_ref(),
         k_dot.as_ref(),
-        &KernelArgs::new(LaunchGrid::new_1d(total_rows as u32, 32), &dot_bufs, &dot_sc),
+        &KernelArgs::new(LaunchGrid::new_1d(total_rows.div_ceil(4) as u32, 128), &dot_bufs, &dot_sc),
         &ctx.exec_ctx(),
     )?;
 
-    let k_name = if d == 64 {
-        "synop_fa2_mma_bf16_d64_bwd"
+    let (k_name, smem_bytes): (&str, u32) = if d == 64 {
+        // D=64: BC=64, BR=64, D_PAD=72 (sm_ds_t aliased on sm_do) -> (4*64*72)*2 + 128*4 = 37,376 B (2 blocks/SM!)
+        ("synop_fa2_mma_bf16_d64_bwd", 37_376)
     } else {
-        "synop_fa2_mma_bf16_d128_bwd"
+        // D=128: BC=64, BR=64, D_PAD=136 (sm_ds_t aliased on sm_do) -> (4*64*136)*2 + 128*4 = 70,144 B
+        ("synop_fa2_mma_bf16_d128_bwd", 70_144)
     };
     let k_bwd = compile_cuda_fn(ctx, k_name)?;
     let lse_f32 = if lse.dtype() == ScalarDType::F32 {
@@ -1045,10 +1047,12 @@ pub fn cuda_flash_sdpa_bwd_bf16(
         if is_causal { 1u64 } else { 0u64 },
         scale.to_bits() as u64,
     ];
+    // L2-swizzled LPT 1D grid: groups of 8 heads keep Q/dO/dQ_f32 L2-resident while running longest causal KV blocks first!
+    let n_kv_blocks = s_kv.div_ceil(64);
     let grid = LaunchGrid::new_3d(
-        [s_kv.div_ceil(64) as u32, total_heads as u32, 1],
-        [128, 1, 1],
-        0,
+        [(total_heads * n_kv_blocks) as u32, 1, 1],
+        [256, 1, 1],
+        smem_bytes,
     );
     ctx.device().launch(
         ctx.stream().as_ref(),
@@ -1057,8 +1061,22 @@ pub fn cuda_flash_sdpa_bwd_bf16(
         &ctx.exec_ctx(),
     )?;
 
-    // 3. Cast accumulated F32 dQ -> BF16 dQ
-    *dq = dq_f32.cast(ctx, ScalarDType::BF16)?;
+    // 3. Vectorized float4 -> uint2 BF16 cast directly into pre-allocated dq buffer (0 extra alloc!)
+    let total_elems = total_rows * d;
+    if total_elems % 4 == 0 && dq.dtype() == ScalarDType::BF16 {
+        let n_vec4 = total_elems / 4;
+        let k_cast = compile_cuda_fn(ctx, "synop_cast_f32_to_bf16_vec4")?;
+        let cast_bufs: [&dyn DeviceBuffer; 2] = [dq_f32.buffer(), dq.buffer()];
+        let cast_sc = [n_vec4 as u64];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_cast.as_ref(),
+            &KernelArgs::new(LaunchGrid::new_1d(n_vec4.div_ceil(256) as u32, 256), &cast_bufs, &cast_sc),
+            &ctx.exec_ctx(),
+        )?;
+    } else {
+        *dq = dq_f32.cast(ctx, ScalarDType::BF16)?;
+    }
     Ok(())
 }
 
