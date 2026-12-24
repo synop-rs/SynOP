@@ -8,7 +8,7 @@ from synop.analysis import (
     DifferentialTransform,
     QuadratureRule,
 )
-from synop.autograd import Tape
+from synop.analysis import Tape
 
 
 def test_python_ftc_variable_upper_bound_and_audit():
@@ -158,7 +158,7 @@ def test_python_ode_solve_rk4_adjoint_o1_and_audit():
 
 
 def test_python_async_grad_offloader_all_7_optimizers():
-    from synop.autograd import AsyncGradOffloader
+    from synop.optim import AsyncGradOffloader
 
     w0 = synop.Tensor.from_list([0.5, -0.5, 0.25, -0.25], [2, 2])
     g0 = synop.Tensor.from_list([0.1, -0.2, 0.3, -0.1], [2, 2])
@@ -177,7 +177,7 @@ def test_python_async_grad_offloader_all_7_optimizers():
 
 
 def test_python_sam_and_asam_with_adamw_and_lion():
-    from synop.autograd import AdamW, Lion, Sam
+    from synop.optim import AdamW, Lion, Sam
 
     for adaptive, base_ctor in [(False, AdamW), (True, Lion)]:
         w = synop.Tensor.from_list([2.0, -1.5, 1.0, -0.5], [4])

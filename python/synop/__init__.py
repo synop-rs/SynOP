@@ -8,7 +8,6 @@ from synop import (
     amp,
     analysis,
     audio,
-    autograd,
     compute,
     controller,
     dist,
@@ -57,12 +56,9 @@ from synop.controller import TensorController
 from synop.mutability import Access, MutKey, MutabilityError, MutableAccess, mut_region
 from synop.engine import (
     AnalysisEngineSession,
-    CalculusEngineSession,
     GradPolicy,
     ParamId,
     analysis_engine,
-    calculus_engine,
-    grad_engine,
     no_grad,
 )
 from synop.tensor import TensorDescriptor, TensorType, tensor_type
@@ -178,7 +174,6 @@ __all__ = [
     "Differential",
     "analytic",
     "audio",
-    "autograd",
     "compute",
     "dist",
     "dtype",
@@ -187,14 +182,11 @@ __all__ = [
     "functional",
     "AnalysisEngine",
     "AnalysisEngineSession",
-    "CalculusEngineSession",
     "Tape",
     "TapeSession",
     "tape",
     "checkpoint_sequential",
     "analysis_engine",
-    "calculus_engine",
-    "grad_engine",
     "no_grad",
     "GradPolicy",
     "ParamId",
@@ -217,3 +209,28 @@ __all__ = [
     "vision",
     "_core",
 ]
+
+_MIGRATION_GUIDES: dict[str, str] = {
+    "autograd": (
+        "SynOP does not provide `synop.autograd`. Use:\n"
+        "  - `with synop.tape() as t:` or `synop.analysis` for taping, VJP/JVP/HVP, integration, ODE, and checkpointing\n"
+        "  - `synop.optim` for optimizers (`AdamW`, `Muon`, `Sam`, ...) and LR schedulers"
+    ),
+    "grad_engine": (
+        "`synop.grad_engine` has been unified into `synop.analysis_engine` (or `with synop.tape() as t:` for training loops)."
+    ),
+    "calculus_engine": (
+        "`synop.calculus_engine` has been unified into `synop.analysis_engine` (or `with synop.tape() as t:`)."
+    ),
+    "GradEngine": "`synop.GradEngine` has been unified into `synop.AnalysisEngine` (in `synop.analysis`).",
+    "CalculusEngine": "`synop.CalculusEngine` has been unified into `synop.AnalysisEngine` (in `synop.analysis`).",
+    "GradEngineSession": "`synop.GradEngineSession` has been unified into `synop.AnalysisEngineSession`.",
+    "CalculusEngineSession": "`synop.CalculusEngineSession` has been unified into `synop.AnalysisEngineSession`.",
+}
+
+
+def __getattr__(name: str):
+    guide = _MIGRATION_GUIDES.get(name)
+    if guide is not None:
+        raise AttributeError(guide)
+    raise AttributeError(f"module 'synop' has no attribute {name!r}")

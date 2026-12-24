@@ -10,7 +10,8 @@ from synop import (
     dist,
     graph,
     io as sio,
-    autograd,
+    analysis,
+    optim,
     nn,
     inspect as sinspect,
     model,
@@ -32,23 +33,23 @@ def test_wave5_batch5a_io_autograd_nn_inspect():
         pathlib.Path(tmp_path).unlink(missing_ok=True)
 
     # Autograd 100% pub use parity: ParamGroup, OptimizerStateDict, ForwardDualGuard, hvp
-    pg = autograd.ParamGroup([0, 1], lr=1e-3, weight_decay=0.01)
+    pg = optim.ParamGroup([0, 1], lr=1e-3, weight_decay=0.01)
     assert pg.param_indices == [0, 1] and abs(pg.lr - 1e-3) < 1e-7
-    sd = autograd.OptimizerStateDict("AdamW", step_count=5)
+    sd = optim.OptimizerStateDict("AdamW", step_count=5)
     assert sd.optimizer_type == "AdamW" and sd.step_count == 5 and sd.to_dict()["step_count"] == 5
-    assert autograd.ForwardDualGuard.max_nesting_depth() == 32
-    assert autograd.ForwardDualGuard.verify_nested_enter(3) == 3
+    assert analysis.ForwardDualGuard.max_nesting_depth() == 32
+    assert analysis.ForwardDualGuard.verify_nested_enter(3) == 3
 
     # Exact HVP: f(x) = 0.5 * sum(3*x^2) => grad(x) = 3*x => H(x) @ v = 3*v
     pt = synop.Tensor.from_list([2.0, -1.0], [2])
     vec = synop.Tensor.from_list([1.0, 4.0], [2])
-    hv = autograd.hvp(lambda d: d.scale(3.0), pt, vec)
+    hv = analysis.hvp(lambda d: d.scale(3.0), pt, vec)
     assert abs(hv.tolist()[0] - 3.0) < 1e-4 and abs(hv.tolist()[1] - 12.0) < 1e-4
 
     # NN: GruCell, LstmCell, LoopedTransformerBlock, QuantizedLinearQ4_0, SwiGluExpert, LatentBottleneckProjector,
     # AuxLossFreeBiasState, Compressors, StandardResidual, TensorDataset, DataLoader, join_param_path
     assert nn.join_param_path("layers.0", "weight") == "layers.0.weight"
-    tape = autograd.Tape()
+    tape = analysis.Tape()
     x0 = tape.leaf(synop.Tensor.from_list([0.2] * 8, [2, 4]), requires_grad=True)
     h0 = tape.leaf(synop.Tensor.from_list([0.0] * 12, [2, 6]), requires_grad=False)
     c0 = tape.leaf(synop.Tensor.from_list([0.0] * 12, [2, 6]), requires_grad=False)

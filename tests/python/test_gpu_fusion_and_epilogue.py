@@ -84,7 +84,7 @@ def test_functional_matmul_epilogue_tracked_and_untracked() -> None:
         assert abs(g - r) < 1e-5
 
     # Tracked autograd path
-    with synop.grad_engine() as eng:
+    with synop.analysis_engine() as eng:
         tape = eng.ensure_tape()
         ta = tape.leaf(a, requires_grad=True)
         tb = tape.leaf(b, requires_grad=True)
@@ -218,7 +218,7 @@ def test_device_resident_nn_sequential_training_loop() -> None:
 
     optimizer = optim.AdamW(model.parameters(), lr=0.05, weight_decay=0.0)
     losses: list[float] = []
-    with synop.grad_engine(clip_max_norm=5.0, non_finite="reject", device="auto") as eng:
+    with synop.analysis_engine(clip_max_norm=5.0, non_finite="reject", device="auto") as eng:
         for _ in range(8):
             optimizer.zero_grad()
             logits = model(x)

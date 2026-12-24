@@ -2,12 +2,12 @@
 
 import math
 import synop
-from synop import autograd, nn, vision, audio, three_d, inspect as sinspect
+from synop import analysis, optim, nn, vision, audio, three_d, inspect as sinspect
 
 
 def test_wave2_autograd_all_optimizers_schedulers_forward_ad_and_ode():
     # Expanded Tape ops (conv2d, sdpa, cross_entropy, lif_step, unary math)
-    tape = autograd.Tape()
+    tape = analysis.Tape()
     x = tape.leaf(synop.Tensor.from_list([2.0, -1.0, 0.5, 3.0], [2, 2]))
     y = tape.exp(tape.clamp(x, -1.0, 2.0))
     gs = tape.backward(y)
@@ -17,26 +17,26 @@ def test_wave2_autograd_all_optimizers_schedulers_forward_ad_and_ode():
     p = synop.Tensor.from_list([1.0, -2.0, 0.5, 1.5], [2, 2])
     g = synop.Tensor.from_list([0.2, -0.3, 0.1, 0.4], [2, 2])
     for opt in [
-        autograd.Adam([p], lr=0.05),
-        autograd.Rmsprop([p], lr=0.05),
-        autograd.Adagrad([p], lr=0.05),
-        autograd.Adadelta([p], lr=0.5),
-        autograd.NAdam([p], lr=0.05),
-        autograd.RAdam([p], lr=0.05),
-        autograd.Adafactor([p], lr=0.05),
+        optim.Adam([p], lr=0.05),
+        optim.Rmsprop([p], lr=0.05),
+        optim.Adagrad([p], lr=0.05),
+        optim.Adadelta([p], lr=0.5),
+        optim.NAdam([p], lr=0.05),
+        optim.RAdam([p], lr=0.05),
+        optim.Adafactor([p], lr=0.05),
     ]:
         before = p.tolist()
         upd = opt.step([p], [g])
         assert len(upd) == 1 and upd[0].tolist() != before
 
     # Muon & L-BFGS & GradScaler & GradAccumulator
-    muon = autograd.Muon(lr=0.02)
+    muon = optim.Muon(lr=0.02)
     upd_m = muon.step([p], [g])
     assert muon.step_count == 1 and len(upd_m) == 1
-    ns = autograd.muon_newton_schulz_5([1.0, 0.2, -0.1, 1.0], 2, 2, steps=5)
+    ns = optim.muon_newton_schulz_5([1.0, 0.2, -0.1, 1.0], 2, 2, steps=5)
     assert len(ns) == 4
 
-    lbfgs = autograd.Lbfgs(lr=1.0)
+    lbfgs = optim.Lbfgs(lr=1.0)
     # Minimize f(x) = (x0 - 3)^2 + (x1 + 1)^2
     x_vec = [0.0, 0.0]
     for _ in range(5):
@@ -45,13 +45,13 @@ def test_wave2_autograd_all_optimizers_schedulers_forward_ad_and_ode():
         )
     assert abs(x_vec[0] - 3.0) < 1e-3 and abs(x_vec[1] + 1.0) < 1e-3
 
-    scaler = autograd.GradScaler(init_scale=64.0)
-    adamw = autograd.AdamW([p], lr=0.01)
+    scaler = optim.GradScaler(init_scale=64.0)
+    adamw = optim.AdamW([p], lr=0.01)
     scaled_g = scaler.scale_grads([g])
     applied, _ = scaler.step_adamw(adamw, [p], scaled_g)
     assert applied is True
 
-    acc = autograd.GradAccumulator()
+    acc = optim.GradAccumulator()
     acc.add_micro_grads([g])
     acc.add_micro_grads([g])
     assert acc.micro_steps == 2
@@ -59,12 +59,12 @@ def test_wave2_autograd_all_optimizers_schedulers_forward_ad_and_ode():
     assert abs(mean_g[0].tolist()[0] - 0.2) < 1e-5
 
     # All 9 LR schedulers
-    assert autograd.MultiStepLR(0.1, [5, 10], 0.5).lr_at(6) < 0.06
-    assert autograd.ExponentialLR(0.1, 0.9).lr_at(2) < 0.085
-    assert autograd.LinearLR(0.1, 0.1, 1.0, 10).lr_at(5) > 0.05
-    assert abs(autograd.PolynomialLR(0.1, 0.0, 10, 2.0).lr_at(5) - 0.025) < 1e-6
-    assert autograd.CosineAnnealingWarmRestarts(0.1, 4).lr_at(4) > 0.099
-    plat = autograd.ReduceLROnPlateau(0.1, factor=0.5, patience=1)
+    assert optim.MultiStepLR(0.1, [5, 10], 0.5).lr_at(6) < 0.06
+    assert optim.ExponentialLR(0.1, 0.9).lr_at(2) < 0.085
+    assert optim.LinearLR(0.1, 0.1, 1.0, 10).lr_at(5) > 0.05
+    assert abs(optim.PolynomialLR(0.1, 0.0, 10, 2.0).lr_at(5) - 0.025) < 1e-6
+    assert optim.CosineAnnealingWarmRestarts(0.1, 4).lr_at(4) > 0.099
+    plat = optim.ReduceLROnPlateau(0.1, factor=0.5, patience=1)
     plat.step_metric(1.0)
     plat.step_metric(1.1)
     assert plat.step_metric(1.2) < 0.06
@@ -73,21 +73,21 @@ def test_wave2_autograd_all_optimizers_schedulers_forward_ad_and_ode():
     x0 = synop.Tensor.from_list([2.0], [1])
     v0 = synop.Tensor.from_list([1.0], [1])
     # f(x) = x^3 => f(2)=8, f'(2)=12, f''(2)=12
-    p_out, t_out = autograd.jvp(lambda d: d.pow_u32(3), x0, v0)
+    p_out, t_out = analysis.jvp(lambda d: d.pow_u32(3), x0, v0)
     assert abs(p_out.tolist()[0] - 8.0) < 1e-4
     assert abs(t_out.tolist()[0] - 12.0) < 1e-4
-    d2 = autograd.kth_directional_derivative(lambda d: d.pow_u32(3), x0, v0, order=2)
+    d2 = analysis.kth_directional_derivative(lambda d: d.pow_u32(3), x0, v0, order=2)
     assert abs(d2.tolist()[0] - 12.0) < 1e-4
 
     # Implicit Fixed-Point IFT & RK4 Neural ODE
-    ift = autograd.ImplicitIftSolver(max_fwd_iters=100, fwd_tol=1e-5)
+    ift = analysis.ImplicitIftSolver(max_fwd_iters=100, fwd_tol=1e-5)
     z_star, iters, diff = ift.solve_fixed_point(
         synop.Tensor.from_list([0.0], [1]),
         lambda z: synop.Tensor.from_list([0.5 * z.tolist()[0] + 1.0], [1]),
     )
     assert abs(z_star.tolist()[0] - 2.0) < 1e-4 and iters > 0 and diff <= 1e-5
 
-    ode = autograd.NeuralOdeAdjoint(num_steps=16)
+    ode = analysis.NeuralOdeAdjoint(num_steps=16)
     # dz/dt = z, z(0) = 1 => z(1) = e
     z1 = ode.integrate_rk4(synop.Tensor.from_list([1.0], [1]), 0.0, 1.0, lambda z, _t: z)
     assert abs(z1.tolist()[0] - math.e) < 1e-3

@@ -27,7 +27,7 @@ def test_pytorch_style_sequential_training_reduces_loss() -> None:
     optimizer = optim.AdamW(model.parameters(), lr=0.05, weight_decay=0.0)
 
     losses: list[float] = []
-    with synop.grad_engine(clip_max_norm=5.0, non_finite="reject") as eng:
+    with synop.analysis_engine(clip_max_norm=5.0, non_finite="reject") as eng:
         for _ in range(6):
             optimizer.zero_grad()
             logits = model(x)
@@ -55,7 +55,7 @@ def test_grad_engine_accumulation_hook_and_freeze() -> None:
     optimizer = optim.AdamW(model.parameters(), lr=0.05, weight_decay=0.0)
     hook_calls: list[int] = []
 
-    with synop.grad_engine(clip_max_norm=5.0, accum_steps=2, non_finite="reject") as eng:
+    with synop.analysis_engine(clip_max_norm=5.0, accum_steps=2, non_finite="reject") as eng:
         eng.register_grad_hook(fc2.weight_param, lambda pid, g: hook_calls.append(pid) or g)
 
         # Micro-step 1: accumulating
@@ -93,7 +93,7 @@ def test_grad_engine_rejects_nan_injected_by_hook() -> None:
         vals[0] = float("nan")
         return synop.Tensor.from_list(vals, list(grad.shape))
 
-    with synop.grad_engine(non_finite="reject") as eng:
+    with synop.analysis_engine(non_finite="reject") as eng:
         eng.register_grad_hook(fc2.weight_param, inject_nan)
         logits = model(x)
         loss = nn.functional.cross_entropy(logits, y)
@@ -116,7 +116,7 @@ def test_grad_engine_strict_error_raises_on_nan() -> None:
         vals[0] = float("inf")
         return synop.Tensor.from_list(vals, list(grad.shape))
 
-    with synop.grad_engine(non_finite="strict") as eng:
+    with synop.analysis_engine(non_finite="strict") as eng:
         eng.register_grad_hook(fc1.weight_param, inject_inf)
         logits = model(x)
         loss = nn.functional.cross_entropy(logits, y)

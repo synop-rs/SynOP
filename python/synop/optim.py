@@ -1,4 +1,4 @@
-"""PyTorch-style optimizers backed by Rust `synop_math::GradEngine` and fused optimizers."""
+"""PyTorch-style optimizers backed by Rust `synop_math::AnalysisEngine` and fused optimizers."""
 
 from __future__ import annotations
 
@@ -8,13 +8,18 @@ from synop._core import Tensor, autograd as _ag
 from synop.engine import get_active_engine
 
 
+def _unwrap_param_data(params: list[Any]) -> list[Tensor]:
+    return [p.data if hasattr(p, "data") and not isinstance(p, Tensor) else p for p in params]
+
+
 class _ManagedOptimizer:
-    """Base wrapper connecting `Parameter` objects, Rust `GradEngine`, and Rust optimizers."""
+    """Base wrapper connecting `Parameter` (or raw `Tensor`) objects, Rust `AnalysisEngine`, and Rust optimizers."""
 
     def __init__(self, params: Iterable[Any], rust_opt: Any) -> None:
         self._params: list[Any] = list(params)
         if not self._params:
-            raise ValueError("Optimizer requires at least one Parameter")
+            raise ValueError("Optimizer requires at least one Parameter or Tensor")
+        self._raw_mode: bool = isinstance(self._params[0], Tensor)
         self._rust_opt = rust_opt
 
     @property
@@ -37,19 +42,23 @@ class _ManagedOptimizer:
 
     def step(
         self,
-        grads: Iterable[Any] | None = None,
+        grads_or_params: Iterable[Any] | None = None,
+        raw_grads: Iterable[Any] | None = None,
         *,
         max_norm: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> Any:
         """Verifies gradients through Rust `AnalysisEngine` (`VerifiedGrads`) and applies
         space-aware updates according to each `Parameter.space` (`Free` / `Projected` / `Intrinsic`).
 
-        Accepts either:
-        - `opt.step()` (uses gradients populated by `loss.backward()` / `tape.grad(loss)`), or
-        - `opt.step(grads)` (explicit `list[Tensor]` returned by `tape.grad(loss, model.parameters())`).
+        Accepts:
+        - `opt.step()` (managed `Parameter` mode after `loss.backward()` / `tape.grad(loss)`)
+        - `opt.step(grads)` (managed `Parameter` mode with explicit `list[Tensor]` from `tape.grad(loss, params)`)
+        - `opt.step(params, grads)` (raw functional `Tensor` mode delegating directly to the Rust optimizer)
         """
-        if grads is not None:
-            grad_list = list(grads)
+        if raw_grads is not None:
+            return self._rust_opt.step(list(grads_or_params), list(raw_grads))
+        if grads_or_params is not None:
+            grad_list = list(grads_or_params)
             if len(grad_list) != len(self._params):
                 raise ValueError(
                     f"opt.step(grads): expected {len(self._params)} gradients, got {len(grad_list)}"
@@ -100,7 +109,7 @@ class AdamW(_ManagedOptimizer):
     ) -> None:
         plist = list(params)
         rust_opt = _ag.AdamW(
-            [p.data for p in plist],
+            _unwrap_param_data(plist),
             lr=lr,
             beta1=beta1,
             beta2=beta2,
@@ -124,7 +133,7 @@ class Adam(_ManagedOptimizer):
     ) -> None:
         plist = list(params)
         rust_opt = _ag.Adam(
-            [p.data for p in plist],
+            _unwrap_param_data(plist),
             lr=lr,
             beta1=beta1,
             beta2=beta2,
@@ -146,7 +155,7 @@ class Sgd(_ManagedOptimizer):
     ) -> None:
         plist = list(params)
         rust_opt = _ag.Sgd(
-            [p.data for p in plist],
+            _unwrap_param_data(plist),
             lr=lr,
             momentum=momentum,
             weight_decay=weight_decay,
@@ -168,7 +177,7 @@ class Rmsprop(_ManagedOptimizer):
     ) -> None:
         plist = list(params)
         rust_opt = _ag.Rmsprop(
-            [p.data for p in plist],
+            _unwrap_param_data(plist),
             lr=lr,
             alpha=alpha,
             eps=eps,
@@ -190,7 +199,7 @@ class Lion(_ManagedOptimizer):
     ) -> None:
         plist = list(params)
         rust_opt = _ag.Lion(
-            [p.data for p in plist],
+            _unwrap_param_data(plist),
             lr=lr,
             beta1=beta1,
             beta2=beta2,
@@ -210,7 +219,20 @@ Lbfgs = _ag.Lbfgs
 Sam = _ag.Sam
 ParamGroup = _ag.ParamGroup
 OptimizerStateDict = _ag.OptimizerStateDict
-GradScaler = _ag.GradScaler
+class GradScaler:
+    """Mixed-precision dynamic loss scaler accepting either `synop.optim.AdamW` or raw Rust handles."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._inner = _ag.GradScaler(*args, **kwargs)
+
+    def step_adamw(self, adamw: Any, params: Any, grads: Any) -> Any:
+        raw_opt = getattr(adamw, "_rust_opt", adamw)
+        return self._inner.step_adamw(raw_opt, params, grads)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 GradAccumulator = _ag.GradAccumulator
 AsyncGradOffloader = _ag.AsyncGradOffloader
 clip_grad_norm = _ag.clip_grad_norm

@@ -77,7 +77,7 @@ def test_activation_checkpointing_matches_standard_backward():
     y = synop.Tensor.from_list([((i * 5 + 1) % 13 - 6) * 0.1 for i in range(4 * 8)], [4, 8]).to(dev)
 
     # Standard forward+backward
-    with synop.grad_engine(device=dev):
+    with synop.analysis_engine(device=dev):
         h = x
         for m in layers_ref:
             h = m(h)
@@ -85,7 +85,7 @@ def test_activation_checkpointing_matches_standard_backward():
         loss_ref.backward()
 
     # Checkpointed forward+backward (3 segments)
-    loss_ckpt = synop.autograd.checkpoint_sequential(
+    loss_ckpt = synop.analysis.checkpoint_sequential(
         layers_ckpt, segments=3, x=x, target=y, loss_fn=synop.functional.mse_loss, device=dev
     )
     assert abs(float(loss_ref.item()) - loss_ckpt) < 1e-5
@@ -139,3 +139,15 @@ def test_ergonomic_tape_and_analysis_optim_namespace():
         losses.append(float(loss.item()))
 
     assert losses[-1] < losses[0], f"expected loss to decrease under synop.tape(), got {losses}"
+
+    # Verify legacy PyTorch/duplicate aliases fail loudly with an actionable SynOP migration guide
+    import importlib, pytest
+
+    with pytest.raises(AttributeError, match="synop.analysis"):
+        _ = synop.autograd
+    with pytest.raises(AttributeError, match="synop.analysis_engine"):
+        _ = synop.grad_engine
+    with pytest.raises(AttributeError, match="synop.analysis_engine"):
+        _ = synop.calculus_engine
+    with pytest.raises(ImportError, match="synop.tape"):
+        importlib.import_module("synop.autograd")

@@ -19,8 +19,6 @@ ParamId = _ag.ParamId
 GradPolicy = _ag.GradPolicy
 GradMap = _ag.GradMap
 RustAnalysisEngine = _ag.AnalysisEngine
-RustCalculusEngine = RustAnalysisEngine
-RustGradEngine = RustAnalysisEngine
 quadrature_nodes_weights = _ag.quadrature_nodes_weights
 
 GradHookFn = Callable[[int, Tensor], Tensor | None]
@@ -57,7 +55,7 @@ class LossValue:
         return f"LossValue({self._value:.6f})"
 
     def backward(self) -> dict[str, Any]:
-        """Runs reverse-mode backward through the active Rust `GradEngine`."""
+        """Runs reverse-mode backward through the active Rust `AnalysisEngine`."""
         if self._backward_done:
             raise RuntimeError("LossValue.backward() has already been called for this graph")
         self._backward_done = True
@@ -162,7 +160,7 @@ class AnalysisEngineSession:
             return {"status": "no_grad"}
 
         if self._tape is None:
-            raise RuntimeError("GradEngineSession.backward() called with no active forward graph")
+            raise RuntimeError("AnalysisEngineSession.backward() called with no active forward graph")
 
         tape = self._tape
         bindings = self._bindings
@@ -455,10 +453,6 @@ class AnalysisEngineSession:
         return x, int(max_iters)
 
 
-CalculusEngineSession = AnalysisEngineSession
-GradEngineSession = AnalysisEngineSession
-
-
 def has_active_engine() -> bool:
     """Returns True if execution is currently inside a `with synop.analysis_engine(...)` block."""
     return _ACTIVE_ENGINE.get() is not None
@@ -509,10 +503,6 @@ def analysis_engine(
         _ACTIVE_ENGINE.reset(token)
 
 
-calculus_engine = analysis_engine
-grad_engine = analysis_engine
-
-
 @contextmanager
 def no_grad() -> Iterator[AnalysisEngineSession]:
     """Disables gradient tracking within the scoped block."""
@@ -525,17 +515,11 @@ __all__ = [
     "GradPolicy",
     "GradMap",
     "RustAnalysisEngine",
-    "RustCalculusEngine",
-    "RustGradEngine",
     "quadrature_nodes_weights",
     "LossValue",
     "AnalysisEngineSession",
-    "CalculusEngineSession",
-    "GradEngineSession",
     "has_active_engine",
     "get_active_engine",
     "analysis_engine",
-    "calculus_engine",
-    "grad_engine",
     "no_grad",
 ]

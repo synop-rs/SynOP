@@ -14,7 +14,8 @@ import pytest
 
 import synop
 from synop import DType, compute, functional, nn, optim
-from synop.autograd import AsyncGradOffloader, Sam, Tape
+from synop.analysis import Tape
+from synop.optim import AsyncGradOffloader, Sam
 from synop.graph import GraphExecutor, GraphTracer
 
 
@@ -157,7 +158,7 @@ def test_v2_bf16_amp_and_grad_scaler_stability() -> None:
     model = nn.Sequential(nn.Linear(4, 8, seed=3), nn.ReLU(), nn.Linear(8, 3, seed=5)).to("auto")
     opt = optim.AdamW(model.parameters(), lr=0.03)
     losses = []
-    with synop.grad_engine(use_grad_scaler=True, init_loss_scale=1024.0, non_finite="reject", device="auto") as eng:
+    with synop.analysis_engine(use_grad_scaler=True, init_loss_scale=1024.0, non_finite="reject", device="auto") as eng:
         for _ in range(10):
             opt.zero_grad()
             loss = nn.functional.cross_entropy(model(x), y)
@@ -197,7 +198,7 @@ def test_v8_v9_long_loop_and_variable_seqlen_stability() -> None:
     model = nn.Sequential(nn.Linear(8, 16, seed=11), nn.ReLU(), nn.Linear(16, 4, seed=19)).to("auto")
     opt = optim.AdamW(model.parameters(), lr=0.01)
 
-    with synop.grad_engine(clip_max_norm=5.0, non_finite="reject", device="auto"):
+    with synop.analysis_engine(clip_max_norm=5.0, non_finite="reject", device="auto"):
         for step in range(120):
             # Vary batch size dynamically every step (4..24) to stress CachingAllocator sub-buckets
             bs = 4 + (step * 7) % 21

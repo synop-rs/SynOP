@@ -118,7 +118,7 @@ def test_vram_stability_zero_leak_150_iters():
         _ = compute.conv2d(x_conv, w_conv, None, [1, 1], [1, 1], [1, 1], 1)
         _ = compute.sdpa(q_bf16, k_bf16, v_bf16, True)
         _ = compute.matmul_epilogue(a_gemm, b_gemm, epilogue="gelu")
-        with synop.grad_engine(clip_max_norm=None, non_finite="reject", device="auto"):
+        with synop.analysis_engine(clip_max_norm=None, non_finite="reject", device="auto"):
             opt.zero_grad()
             loss = nn.functional.cross_entropy(m(x_mlp), y_mlp)
             loss.backward()

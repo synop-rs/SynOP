@@ -161,12 +161,12 @@ class DistributedDataParallel:
         return len(grad_groups)
 
     def step(self, optimizers: list, **kwargs) -> list:
-        """Executes each replica's optimizer step inside its matching CUDA `grad_engine` context."""
+        """Executes each replica's optimizer step inside its matching CUDA `analysis_engine` context."""
         import synop
 
         results = []
         for dev_id, opt in zip(self.device_ids, optimizers):
-            with synop.grad_engine(device=f"cuda:{dev_id}"):
+            with synop.analysis_engine(device=f"cuda:{dev_id}"):
                 results.append(opt.step(**kwargs))
         return results
 

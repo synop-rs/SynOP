@@ -117,7 +117,7 @@ def test_ddp_live_multi_gpu_training_matches_single_gpu():
 
     for _step in range(3):
         # Single-GPU reference step
-        with synop.grad_engine(device=f"cuda:{devs[0]}"):
+        with synop.analysis_engine(device=f"cuda:{devs[0]}"):
             opt_ref.zero_grad()
             pred_ref = ref_model(x_ref)
             loss_ref = synop.functional.mse_loss(pred_ref, y_ref)
@@ -128,7 +128,7 @@ def test_ddp_live_multi_gpu_training_matches_single_gpu():
         for opt in opts_ddp:
             opt.zero_grad()
         for r in range(2):
-            with synop.grad_engine(device=f"cuda:{devs[r]}"):
+            with synop.analysis_engine(device=f"cuda:{devs[r]}"):
                 pred = ddp.replicas[r](x_shards[r])
                 loss = synop.functional.mse_loss(pred, y_shards[r])
                 loss.backward()

@@ -9,7 +9,7 @@ from synop import (
     compute,
     dist,
     graph,
-    autograd,
+    analysis,
     nn,
     vision,
     audio,
@@ -102,7 +102,7 @@ def test_wave4_batch4b_autograd_nn_vision_audio_inspect():
     # Autograd PINN exact PDE derivatives: u(x) = x^2 => u(3)=9, u'(3)=6, u''(3)=2
     x = synop.Tensor.from_list([3.0], [1])
     e = synop.Tensor.from_list([1.0], [1])
-    u, du, d2u = autograd.pinn_pde_derivatives(lambda d: d.pow_u32(2), x, e)
+    u, du, d2u = analysis.pinn_pde_derivatives(lambda d: d.pow_u32(2), x, e)
     assert abs(u.tolist()[0] - 9.0) < 1e-4
     assert abs(du.tolist()[0] - 6.0) < 1e-4
     assert abs(d2u.tolist()[0] - 2.0) < 1e-4

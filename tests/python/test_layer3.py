@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 import synop
-from synop import audio, autograd, inspect, nn, three_d, vision
+from synop import analysis, audio, inspect, nn, optim, three_d, vision
 
 
 def _assert_close(a: list[float], b: list[float], tol: float = 1e-4) -> None:
@@ -22,8 +22,8 @@ def test_autograd_tape_and_fused_adamw_reduces_loss() -> None:
     b = layer.bias
     assert b is not None
 
-    opt = autograd.AdamW([w, b], lr=0.05, weight_decay=0.0)
-    sched = autograd.CosineWarmupScheduler(base_lr=0.05, min_lr=0.005, warmup_steps=2, total_steps=10)
+    opt = optim.AdamW([w, b], lr=0.05, weight_decay=0.0)
+    sched = optim.CosineWarmupScheduler(base_lr=0.05, min_lr=0.005, warmup_steps=2, total_steps=10)
     assert math.isclose(sched.lr_at(0), 0.025, rel_tol=1e-5)
     assert math.isclose(sched.lr_at(10), 0.005, rel_tol=1e-5)
 
@@ -32,7 +32,7 @@ def test_autograd_tape_and_fused_adamw_reduces_loss() -> None:
         opt.set_lr(sched.lr_at(step))
         layer.set_weight(w)
         layer.set_bias(b)
-        tape = autograd.Tape()
+        tape = analysis.Tape()
         tx = tape.leaf(x, requires_grad=False)
         ty, leaves = layer.forward_train(tape, tx)
         loss, loss_id = tape.mse_loss(ty, target)
@@ -41,7 +41,7 @@ def test_autograd_tape_and_fused_adamw_reduces_loss() -> None:
         gw = grads.get(leaves[0])
         gb = grads.get(leaves[1])
         assert gw is not None and gb is not None
-        norm, clipped = autograd.clip_grad_norm([gw, gb], max_norm=10.0)
+        norm, clipped = optim.clip_grad_norm([gw, gb], max_norm=10.0)
         assert norm > 0.0
         w, b = opt.step([w, b], clipped)
 

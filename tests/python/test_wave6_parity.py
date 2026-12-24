@@ -7,7 +7,7 @@ from synop import (
     dist,
     graph,
     io as sio,
-    autograd,
+    analysis,
     nn,
     model,
     serve,
@@ -177,7 +177,7 @@ def test_wave6_batch6c_dist_graph_and_nn_remaining_engines():
     sconv = nn.SubmanifoldSparseConv3d(4, 6, [3, 3, 3])
     assert sconv.forward(synop.Tensor.from_list([0.2] * (3 * 4), [3, 4]), rb).shape == [3, 6]
 
-    tape = autograd.Tape()
+    tape = analysis.Tape()
     mx = tape.leaf(synop.Tensor.from_list([0.2] * (2 * 4), [2, 4]), requires_grad=True)
     mo_out, mo_probs, mo_leaves = nn.MoeLayer(4, 8, 2).forward_train(tape, mx)
     assert mo_out.shape == [2, 4] and mo_probs.shape == [2, 2] and len(mo_leaves) > 0
