@@ -1161,15 +1161,23 @@ __global__ void synop_u_winograd_input_4x4_f32(
     long long c0 = (long long)(tx * 2ULL) - (long long)pad_w;
 
     float d[4][4];
-    #pragma unroll
-    for (int r = 0; r < 4; ++r) {
-        long long ih = r0 + r;
-        bool rok = (ih >= 0 && ih < (long long)h_in);
-        const float* x_row = rok ? (x_plane + (unsigned long long)ih * w_in) : x_plane;
+    if (r0 >= 0 && r0 + 3 < (long long)h_in && c0 >= 0 && c0 + 3 < (long long)w_in) {
         #pragma unroll
-        for (int c = 0; c < 4; ++c) {
-            long long iw = c0 + c;
-            d[r][c] = (rok && iw >= 0 && iw < (long long)w_in) ? x_row[(unsigned long long)iw] : 0.0f;
+        for (int r = 0; r < 4; ++r) {
+            const float* x_row = x_plane + (unsigned long long)(r0 + r) * w_in + (unsigned long long)c0;
+            d[r][0] = x_row[0]; d[r][1] = x_row[1]; d[r][2] = x_row[2]; d[r][3] = x_row[3];
+        }
+    } else {
+        #pragma unroll
+        for (int r = 0; r < 4; ++r) {
+            long long ih = r0 + r;
+            bool rok = (ih >= 0 && ih < (long long)h_in);
+            const float* x_row = rok ? (x_plane + (unsigned long long)ih * w_in) : x_plane;
+            #pragma unroll
+            for (int c = 0; c < 4; ++c) {
+                long long iw = c0 + c;
+                d[r][c] = (rok && iw >= 0 && iw < (long long)w_in) ? x_row[(unsigned long long)iw] : 0.0f;
+            }
         }
     }
 
@@ -1253,13 +1261,18 @@ __global__ void synop_u_winograd_output_2x2_f32(
     unsigned long long oh0 = ty * 2ULL;
     unsigned long long ow0 = tx * 2ULL;
     float* out_plane = out_chunk + (n_local * c_out + co) * (h_out * w_out);
-    if (oh0 < h_out) {
-        if (ow0 < w_out) out_plane[oh0 * w_out + ow0] = y00;
-        if (ow0 + 1ULL < w_out) out_plane[oh0 * w_out + ow0 + 1ULL] = y01;
-    }
-    if (oh0 + 1ULL < h_out) {
-        if (ow0 < w_out) out_plane[(oh0 + 1ULL) * w_out + ow0] = y10;
-        if (ow0 + 1ULL < w_out) out_plane[(oh0 + 1ULL) * w_out + ow0 + 1ULL] = y11;
+    if (oh0 + 1ULL < h_out && ow0 + 1ULL < w_out && ((w_out & 1ULL) == 0ULL)) {
+        *(float2*)(out_plane + oh0 * w_out + ow0) = make_float2(y00, y01);
+        *(float2*)(out_plane + (oh0 + 1ULL) * w_out + ow0) = make_float2(y10, y11);
+    } else {
+        if (oh0 < h_out) {
+            if (ow0 < w_out) out_plane[oh0 * w_out + ow0] = y00;
+            if (ow0 + 1ULL < w_out) out_plane[oh0 * w_out + ow0 + 1ULL] = y01;
+        }
+        if (oh0 + 1ULL < h_out) {
+            if (ow0 < w_out) out_plane[(oh0 + 1ULL) * w_out + ow0] = y10;
+            if (ow0 + 1ULL < w_out) out_plane[(oh0 + 1ULL) * w_out + ow0 + 1ULL] = y11;
+        }
     }
 }
 

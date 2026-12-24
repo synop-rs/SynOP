@@ -522,6 +522,31 @@ __device__ __forceinline__ unsigned int synop_pack_bf16x2(float a, float b) {
 #endif
 }
 
+__device__ __forceinline__ float synop_ex2_approx(float x) {
+#if __CUDA_ARCH__ >= 800
+    float y;
+    asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x));
+    return y;
+#else
+    return exp2f(x);
+#endif
+}
+
+__device__ __forceinline__ void synop_ldmatrix_x2_trans(
+    unsigned int& r0, unsigned int& r1, const void* smem_ptr
+) {
+#if __CUDA_ARCH__ >= 800
+    unsigned int addr = static_cast<unsigned int>(__cvta_generic_to_shared(smem_ptr));
+    asm volatile(
+        "ldmatrix.sync.aligned.m8n8.x2.trans.shared.b16 {%0, %1}, [%2];\n"
+        : "=r"(r0), "=r"(r1)
+        : "r"(addr)
+    );
+#else
+    r0 = 0U; r1 = 0U;
+#endif
+}
+
 __device__ __forceinline__ void synop_mma_m16n8k16_bf16(
     float& d0, float& d1, float& d2, float& d3,
     unsigned int a0, unsigned int a1, unsigned int a2, unsigned int a3,
@@ -779,8 +804,8 @@ __device__ void synop_fa2_mma_bf16_impl(
 
         float m0_new = fmaxf(m0, tile_m0);
         float m1_new = fmaxf(m1, tile_m1);
-        float alpha0 = (m0_new > -3.0e+38f && m0 > -3.0e+38f) ? exp2f(m0 - m0_new) : 0.0f;
-        float alpha1 = (m1_new > -3.0e+38f && m1 > -3.0e+38f) ? exp2f(m1 - m1_new) : 0.0f;
+        float alpha0 = (m0_new > -3.0e+38f && m0 > -3.0e+38f) ? synop_ex2_approx(m0 - m0_new) : 0.0f;
+        float alpha1 = (m1_new > -3.0e+38f && m1 > -3.0e+38f) ? synop_ex2_approx(m1 - m1_new) : 0.0f;
 
         if (alpha0 != 1.0f) {
             #pragma unroll
@@ -801,7 +826,7 @@ __device__ void synop_fa2_mma_bf16_impl(
         m0 = m0_new;
         m1 = m1_new;
 
-        // 2d. Fast exp2f + fused FFMA (s * scale_log2 - m) and register BF16 packing!
+        // 2d. Single-cycle PTX ex2.approx.ftz.f32 + fused FFMA + cvt.rn.bf16x2 packing!
         float p_sum0 = 0.0f;
         float p_sum1 = 0.0f;
         unsigned int p_reg[2][4];
@@ -812,15 +837,15 @@ __device__ void synop_fa2_mma_bf16_impl(
             for (int step = 0; step < 2; ++step) {
                 int n0 = step * 2;
                 int n1 = n0 + 1;
-                float e00 = exp2f(fmaf(s_acc[n0][0], scale_log2, neg_m0));
-                float e01 = exp2f(fmaf(s_acc[n0][1], scale_log2, neg_m0));
-                float e10 = exp2f(fmaf(s_acc[n0][2], scale_log2, neg_m1));
-                float e11 = exp2f(fmaf(s_acc[n0][3], scale_log2, neg_m1));
+                float e00 = synop_ex2_approx(fmaf(s_acc[n0][0], scale_log2, neg_m0));
+                float e01 = synop_ex2_approx(fmaf(s_acc[n0][1], scale_log2, neg_m0));
+                float e10 = synop_ex2_approx(fmaf(s_acc[n0][2], scale_log2, neg_m1));
+                float e11 = synop_ex2_approx(fmaf(s_acc[n0][3], scale_log2, neg_m1));
 
-                float f00 = exp2f(fmaf(s_acc[n1][0], scale_log2, neg_m0));
-                float f01 = exp2f(fmaf(s_acc[n1][1], scale_log2, neg_m0));
-                float f10 = exp2f(fmaf(s_acc[n1][2], scale_log2, neg_m1));
-                float f11 = exp2f(fmaf(s_acc[n1][3], scale_log2, neg_m1));
+                float f00 = synop_ex2_approx(fmaf(s_acc[n1][0], scale_log2, neg_m0));
+                float f01 = synop_ex2_approx(fmaf(s_acc[n1][1], scale_log2, neg_m0));
+                float f10 = synop_ex2_approx(fmaf(s_acc[n1][2], scale_log2, neg_m1));
+                float f11 = synop_ex2_approx(fmaf(s_acc[n1][3], scale_log2, neg_m1));
 
                 p_sum0 += (e00 + e01 + f00 + f01);
                 p_sum1 += (e10 + e11 + f10 + f11);
@@ -835,15 +860,15 @@ __device__ void synop_fa2_mma_bf16_impl(
             for (int step = 0; step < 2; ++step) {
                 int n0 = step * 2;
                 int n1 = n0 + 1;
-                float e00 = (s_acc[n0][0] > -3.0e+38f) ? exp2f(s_acc[n0][0] - m0) : 0.0f;
-                float e01 = (s_acc[n0][1] > -3.0e+38f) ? exp2f(s_acc[n0][1] - m0) : 0.0f;
-                float e10 = (s_acc[n0][2] > -3.0e+38f) ? exp2f(s_acc[n0][2] - m1) : 0.0f;
-                float e11 = (s_acc[n0][3] > -3.0e+38f) ? exp2f(s_acc[n0][3] - m1) : 0.0f;
+                float e00 = (s_acc[n0][0] > -3.0e+38f) ? synop_ex2_approx(s_acc[n0][0] - m0) : 0.0f;
+                float e01 = (s_acc[n0][1] > -3.0e+38f) ? synop_ex2_approx(s_acc[n0][1] - m0) : 0.0f;
+                float e10 = (s_acc[n0][2] > -3.0e+38f) ? synop_ex2_approx(s_acc[n0][2] - m1) : 0.0f;
+                float e11 = (s_acc[n0][3] > -3.0e+38f) ? synop_ex2_approx(s_acc[n0][3] - m1) : 0.0f;
 
-                float f00 = (s_acc[n1][0] > -3.0e+38f) ? exp2f(s_acc[n1][0] - m0) : 0.0f;
-                float f01 = (s_acc[n1][1] > -3.0e+38f) ? exp2f(s_acc[n1][1] - m0) : 0.0f;
-                float f10 = (s_acc[n1][2] > -3.0e+38f) ? exp2f(s_acc[n1][2] - m1) : 0.0f;
-                float f11 = (s_acc[n1][3] > -3.0e+38f) ? exp2f(s_acc[n1][3] - m1) : 0.0f;
+                float f00 = (s_acc[n1][0] > -3.0e+38f) ? synop_ex2_approx(s_acc[n1][0] - m0) : 0.0f;
+                float f01 = (s_acc[n1][1] > -3.0e+38f) ? synop_ex2_approx(s_acc[n1][1] - m0) : 0.0f;
+                float f10 = (s_acc[n1][2] > -3.0e+38f) ? synop_ex2_approx(s_acc[n1][2] - m1) : 0.0f;
+                float f11 = (s_acc[n1][3] > -3.0e+38f) ? synop_ex2_approx(s_acc[n1][3] - m1) : 0.0f;
 
                 p_sum0 += (e00 + e01 + f00 + f01);
                 p_sum1 += (e10 + e11 + f10 + f11);
@@ -861,16 +886,15 @@ __device__ void synop_fa2_mma_bf16_impl(
         l0 += p_sum0;
         l1 += p_sum1;
 
-        // 2e. Output GEMM: O_acc[16, HEAD_DIM] += P_reg[16, 32] @ sm_v[stage] via mma.sync.m16n8k16
+        // 2e. Output GEMM: O_acc[16, HEAD_DIM] += P_reg[16, 32] @ sm_v[stage] via ldmatrix.x2.trans + mma.sync!
+        int ld_row_off = lane & 15;
         #pragma unroll
         for (int step = 0; step < 2; ++step) {
-            int r0 = step * 16 + t_in_g * 2;
-            int r8 = r0 + 8;
+            int sm_v_row = step * 16 + ld_row_off;
             #pragma unroll
             for (int dt = 0; dt < D_TILES; ++dt) {
-                int col = dt * 8 + group_id;
-                unsigned int b0 = (unsigned int)sm_v[stage][r0 * D_PAD + col] | ((unsigned int)sm_v[stage][(r0 + 1) * D_PAD + col] << 16);
-                unsigned int b1 = (unsigned int)sm_v[stage][r8 * D_PAD + col] | ((unsigned int)sm_v[stage][(r8 + 1) * D_PAD + col] << 16);
+                unsigned int b0, b1;
+                synop_ldmatrix_x2_trans(b0, b1, &sm_v[stage][sm_v_row * D_PAD + dt * 8]);
                 synop_mma_m16n8k16_bf16(
                     o_acc[dt][0], o_acc[dt][1], o_acc[dt][2], o_acc[dt][3],
                     p_reg[step][0], p_reg[step][1], p_reg[step][2], p_reg[step][3],
@@ -975,18 +999,20 @@ __global__ void synop_sdpa_bwd_exp_mask_f32(
     unsigned long long causal_offset,
     unsigned long long is_causal,
     unsigned long long lse_row_offset,
-    unsigned long long batch_h
+    unsigned long long batch_h,
+    unsigned long long lse_head_stride
 ) {
     unsigned long long total = batch_h * s_q * s_kv;
     unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= total) return;
     unsigned long long row = idx / s_kv;
     unsigned long long col = idx % s_kv;
+    unsigned long long h_local = row / s_q;
     unsigned long long qi = row % s_q;
     if (is_causal && col > qi + causal_offset) {
         S[idx] = 0.0f;
     } else {
-        S[idx] = expf(S[idx] - LSE[lse_row_offset + row]);
+        S[idx] = expf(S[idx] - LSE[lse_row_offset + h_local * lse_head_stride + qi]);
     }
 }
 
@@ -994,16 +1020,20 @@ __global__ void synop_sdpa_bwd_ds_f32(
     const float* __restrict__ P,
     float* __restrict__ dP,
     const float* __restrict__ D_vec,
+    unsigned long long s_q,
     unsigned long long s_kv,
     unsigned long long scale_bits,
     unsigned long long d_row_offset,
-    unsigned long long total_elems
+    unsigned long long total_elems,
+    unsigned long long d_head_stride
 ) {
     unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= total_elems) return;
     unsigned long long row = idx / s_kv;
+    unsigned long long h_local = row / s_q;
+    unsigned long long qi = row % s_q;
     float scale = __uint_as_float((unsigned int)scale_bits);
-    dP[idx] = scale * P[idx] * (dP[idx] - D_vec[d_row_offset + row]);
+    dP[idx] = scale * P[idx] * (dP[idx] - D_vec[d_row_offset + h_local * d_head_stride + qi]);
 }
 
 // 3g. Native BF16 RMSNorm (exact FP32 variance in registers, BF16 I/O -> 0 cast overhead, 2x less HBM!)

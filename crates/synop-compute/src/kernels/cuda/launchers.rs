@@ -1027,10 +1027,114 @@ pub fn cuda_flash_sdpa_bwd_f32(
 
             let k_exp = compile_cuda_fn(ctx, "synop_sdpa_bwd_exp_mask_f32")?;
             let k_ds = compile_cuda_fn(ctx, "synop_sdpa_bwd_ds_f32")?;
-            let causal_offset = s_kv.saturating_sub(s_q) as u64;
+            let causal_offset = s_kv.saturating_sub(s_q);
             let q_head_elems = s_q * d;
             let kv_head_elems = s_kv * d;
             let allow_tf32 = ctx.exec_ctx().allow_tf32();
+
+            // Causal Q-Block Tiling: skips ~44% upper-triangle FLOPs across ALL 5 backward GEMMs!
+            if is_causal && s_q >= 256 {
+                cuda_zero_f32(ctx, dk)?;
+                cuda_zero_f32(ctx, dv)?;
+                let block_q = 256usize;
+                let max_s_elems = (8 * 1024 * 1024 / 4).max(block_q * s_kv); // 8 MiB P + 8 MiB dP = 16 MiB L2
+                let p_pool = DenseTensor::allocate(ctx, &[max_s_elems as i64], ScalarDType::F32)?;
+                let dp_pool = DenseTensor::allocate(ctx, &[max_s_elems as i64], ScalarDType::F32)?;
+
+                let mut q_start = 0usize;
+                while q_start < s_q {
+                    let q_len = (s_q - q_start).min(block_q);
+                    let k_end = (causal_offset + q_start + q_len).min(s_kv);
+                    if k_end == 0 {
+                        q_start += q_len;
+                        continue;
+                    }
+                    let block_score_elems = q_len * k_end;
+                    let block_max_chunk = (max_s_elems / block_score_elems).clamp(1, total_heads);
+
+                    let mut bh = 0usize;
+                    while bh < total_heads {
+                        let chunk = (total_heads - bh).min(block_max_chunk);
+                        let q_off = (bh * q_head_elems + q_start * d) * 4;
+                        let q_len_b = ((chunk - 1) * q_head_elems + q_len * d) * 4;
+                        let kv_off = (bh * kv_head_elems) * 4;
+                        let kv_len_b = ((chunk - 1) * kv_head_elems + k_end * d) * 4;
+
+                        let q_view = synop_hal::SubBufferView::from_buffer(q.buffer(), q_off, q_len_b)?;
+                        let do_view = synop_hal::SubBufferView::from_buffer(do_t.buffer(), q_off, q_len_b)?;
+                        let dq_view = synop_hal::SubBufferView::from_buffer(dq.buffer(), q_off, q_len_b)?;
+                        let k_view = synop_hal::SubBufferView::from_buffer(k.buffer(), kv_off, kv_len_b)?;
+                        let v_view = synop_hal::SubBufferView::from_buffer(v.buffer(), kv_off, kv_len_b)?;
+                        let dk_view = synop_hal::SubBufferView::from_buffer(dk.buffer(), kv_off, kv_len_b)?;
+                        let dv_view = synop_hal::SubBufferView::from_buffer(dv.buffer(), kv_off, kv_len_b)?;
+                        let p_view = synop_hal::SubBufferView::from_buffer(p_pool.buffer(), 0, chunk * block_score_elems * 4)?;
+                        let dp_view = synop_hal::SubBufferView::from_buffer(dp_pool.buffer(), 0, chunk * block_score_elems * 4)?;
+
+                        // 1. S = scale * Q_blk @ K[0..k_end]^T
+                        blas.gemm_strided_batched(
+                            ctx.stream().as_ref(), chunk, q_len, k_end, d,
+                            ScalarDType::F32, ScalarDType::F32, ScalarDType::F32,
+                            false, true, allow_tf32, scale,
+                            &q_view, q_head_elems, &k_view, kv_head_elems, 0.0, &p_view, block_score_elems,
+                        )?;
+                        // 2. P = masked exp(S - LSE)
+                        let chunk_scores = chunk * block_score_elems;
+                        let exp_bufs: [&dyn DeviceBuffer; 2] = [&p_view, lse.buffer()];
+                        let exp_sc = [
+                            q_len as u64, k_end as u64, (causal_offset + q_start) as u64,
+                            1u64, (bh * s_q + q_start) as u64, chunk as u64, s_q as u64,
+                        ];
+                        ctx.device().launch(
+                            ctx.stream().as_ref(), k_exp.as_ref(),
+                            &KernelArgs::new(LaunchGrid::new_1d(chunk_scores.div_ceil(256) as u32, 256), &exp_bufs, &exp_sc),
+                            &ctx.exec_ctx(),
+                        )?;
+                        // 3. dV[0..k_end] += P^T @ dO_blk
+                        blas.gemm_strided_batched(
+                            ctx.stream().as_ref(), chunk, k_end, d, q_len,
+                            ScalarDType::F32, ScalarDType::F32, ScalarDType::F32,
+                            true, false, allow_tf32, 1.0,
+                            &p_view, block_score_elems, &do_view, q_head_elems, 1.0, &dv_view, kv_head_elems,
+                        )?;
+                        // 4. dP = dO_blk @ V[0..k_end]^T
+                        blas.gemm_strided_batched(
+                            ctx.stream().as_ref(), chunk, q_len, k_end, d,
+                            ScalarDType::F32, ScalarDType::F32, ScalarDType::F32,
+                            false, true, allow_tf32, 1.0,
+                            &do_view, q_head_elems, &v_view, kv_head_elems, 0.0, &dp_view, block_score_elems,
+                        )?;
+                        // 5. dS = scale * P * (dP - D)
+                        let ds_bufs: [&dyn DeviceBuffer; 3] = [&p_view, &dp_view, d_vec.buffer()];
+                        let ds_sc = [
+                            q_len as u64, k_end as u64, scale.to_bits() as u64,
+                            (bh * s_q + q_start) as u64, chunk_scores as u64, s_q as u64,
+                        ];
+                        ctx.device().launch(
+                            ctx.stream().as_ref(), k_ds.as_ref(),
+                            &KernelArgs::new(LaunchGrid::new_1d(chunk_scores.div_ceil(256) as u32, 256), &ds_bufs, &ds_sc),
+                            &ctx.exec_ctx(),
+                        )?;
+                        // 6. dQ_blk = dS @ K[0..k_end]
+                        blas.gemm_strided_batched(
+                            ctx.stream().as_ref(), chunk, q_len, d, k_end,
+                            ScalarDType::F32, ScalarDType::F32, ScalarDType::F32,
+                            false, false, allow_tf32, 1.0,
+                            &dp_view, block_score_elems, &k_view, kv_head_elems, 0.0, &dq_view, q_head_elems,
+                        )?;
+                        // 7. dK[0..k_end] += dS^T @ Q_blk
+                        blas.gemm_strided_batched(
+                            ctx.stream().as_ref(), chunk, k_end, d, q_len,
+                            ScalarDType::F32, ScalarDType::F32, ScalarDType::F32,
+                            true, false, allow_tf32, 1.0,
+                            &dp_view, block_score_elems, &q_view, q_head_elems, 1.0, &dk_view, kv_head_elems,
+                        )?;
+
+                        bh += chunk;
+                    }
+                    q_start += q_len;
+                }
+                return Ok(());
+            }
 
             let mut bh = 0usize;
             while bh < total_heads {
@@ -1056,8 +1160,8 @@ pub fn cuda_flash_sdpa_bwd_f32(
                 let chunk_scores = chunk * score_head_elems;
                 let exp_bufs: [&dyn DeviceBuffer; 2] = [&p_view, lse.buffer()];
                 let exp_sc = [
-                    s_q as u64, s_kv as u64, causal_offset,
-                    if is_causal { 1 } else { 0 }, (bh * s_q) as u64, chunk as u64,
+                    s_q as u64, s_kv as u64, causal_offset as u64,
+                    if is_causal { 1 } else { 0 }, (bh * s_q) as u64, chunk as u64, s_q as u64,
                 ];
                 ctx.device().launch(
                     ctx.stream().as_ref(), k_exp.as_ref(),
@@ -1081,7 +1185,7 @@ pub fn cuda_flash_sdpa_bwd_f32(
                 // 5. dS = scale * P * (dP - D)
                 let ds_bufs: [&dyn DeviceBuffer; 3] = [&p_view, &dp_view, d_vec.buffer()];
                 let ds_sc = [
-                    s_kv as u64, scale.to_bits() as u64, (bh * s_q) as u64, chunk_scores as u64,
+                    s_q as u64, s_kv as u64, scale.to_bits() as u64, (bh * s_q) as u64, chunk_scores as u64, s_q as u64,
                 ];
                 ctx.device().launch(
                     ctx.stream().as_ref(), k_ds.as_ref(),
