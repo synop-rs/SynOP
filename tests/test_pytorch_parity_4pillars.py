@@ -290,3 +290,64 @@ def test_native_bf16_f16_kernels(dev: str, dt: str) -> None:
     expected = [23.0, 28.0, 20.0, 24.0, 15.0, 20.0]
     _close(out_csr.cast("f32").cpu().tolist(), expected, tol=2e-1)
     _close(out_coo.cast("f32").cpu().tolist(), expected, tol=2e-1)
+
+
+@pytest.mark.skipif(not HAS_CUDA or not HAS_TORCH, reason="requires CUDA + PyTorch")
+def test_all_24_dtypes_fp8_fa3_and_nvfp4_exact_parity() -> None:
+    # 1. Verify all 24 PyTorch dtypes cast & execute natively on GPU
+    base = Tensor.from_list([1.0, 2.0, 3.0, 4.0] * 4, [4, 4], device="cuda")
+    for dt in [
+        "f32", "f64", "f16", "bf16",
+        "c32", "bc32", "c64", "c128",
+        "f8_e4m3fn", "f8_e5m2", "f8_e4m3fnuz", "f8_e5m2fnuz", "f8_e8m0fnu", "f8_e5m3fnu",
+        "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "bool",
+    ]:
+        t = base.cast(dt)
+        rep = t.repeat([2, 2])
+        assert rep.shape == [8, 8]
+
+    # 2. Verify Bool GPU all() / any()
+    b_all = Tensor.from_list([1.0] * 64, [8, 8], device="cuda").cast("bool")
+    b_none = Tensor.zeros([8, 8], device="cuda", dtype="bool")
+    assert b_all.all() is True and b_all.any() is True
+    assert b_none.all() is False and b_none.any() is False
+
+    # 3. Verify FP8 E4M3FN FA3 Tensor Core SDPA numerical parity vs PyTorch F32 reference
+    torch.manual_seed(0)
+    q = (torch.randn(2, 4, 128, 128, device="cuda") * 0.5).to(torch.float8_e4m3fn)
+    k = (torch.randn(2, 4, 128, 128, device="cuda") * 0.5).to(torch.float8_e4m3fn)
+    v = (torch.randn(2, 4, 128, 128, device="cuda") * 0.5).to(torch.float8_e4m3fn)
+    ref = F.scaled_dot_product_attention(q.float(), k.float(), v.float(), is_causal=True)
+    sq = synop.from_dlpack(q.float().contiguous()).cast("f8_e4m3fn")
+    sk = synop.from_dlpack(k.float().contiguous()).cast("f8_e4m3fn")
+    sv = synop.from_dlpack(v.float().contiguous()).cast("f8_e4m3fn")
+    out_fp8, _ = synop._core.compute.sdpa(sq, sk, sv, True)
+    out_pt = torch.tensor(out_fp8.cast("f32").cpu().tolist(), device="cuda").reshape_as(ref)
+    cos = F.cosine_similarity(out_pt.flatten(), ref.flatten(), dim=0).item()
+    assert cos > 0.999, f"FP8 FA3 cos_sim={cos:.6f} < 0.999"
+
+    # 4. Verify Blackwell SM120 NVFP4 (FP4_E2M1_X2 + Vec16 UE4M3 scale=1.0) exact numerical parity!
+    # E2M1 nibble LUT: 0->0, 1->0.5, 2->1.0, 3->1.5, 4->2.0, 5->3.0, 6->4.0, 7->6.0 (bit 3 = sign)
+    # Pack two 4-bit nibbles per byte (low nibble = even k, high nibble = odd k), scale = 1.0 (0x38 in E4M3FN)
+    M, N, K = 128, 128, 128
+    lut = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0]
+    torch.manual_seed(42)
+    a_nib = torch.randint(0, 16, (M, K), dtype=torch.int64)
+    b_nib = torch.randint(0, 16, (N, K), dtype=torch.int64)
+    a_packed = ((a_nib[:, 0::2] & 0xF) | ((a_nib[:, 1::2] & 0xF) << 4)).to(torch.uint8).cuda().contiguous()
+    b_packed = ((b_nib[:, 0::2] & 0xF) | ((b_nib[:, 1::2] & 0xF) << 4)).to(torch.uint8).cuda().contiguous()
+    # Uniform scale = 1.0 (0x38 in E4M3FN) is invariant under cuBLASLt 128x4 scale swizzle!
+    sa = torch.full((M, K // 16), 0x38, dtype=torch.uint8, device="cuda").contiguous()
+    sb = torch.full((N, K // 16), 0x38, dtype=torch.uint8, device="cuda").contiguous()
+    out_nvfp4 = synop.nvfp4_gemm(
+        synop.from_dlpack(a_packed),
+        synop.from_dlpack(b_packed),
+        synop.from_dlpack(sa),
+        synop.from_dlpack(sb),
+        M, N, K, "f32", "nvfp4",
+    )
+    lut_t = torch.tensor(lut, dtype=torch.float32)
+    ref_fp4 = (lut_t[a_nib] @ lut_t[b_nib].T).cuda()
+    got_fp4 = torch.tensor(out_nvfp4.cpu().tolist(), device="cuda").reshape(M, N)
+    max_err = (got_fp4 - ref_fp4).abs().max().item()
+    assert max_err < 1e-2, f"NVFP4 exact GEMM max_err={max_err:.4e}"

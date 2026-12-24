@@ -17,6 +17,7 @@ pub mod flash_attn_port;
 pub mod frontier_ops;
 pub mod kernels;
 pub mod ops;
+pub mod sdpa_plugin;
 pub mod optim_ops;
 pub mod rng;
 pub mod serving_attn;
@@ -61,6 +62,7 @@ pub use fft_ops::{
     fft_1d_bwd, fft_1d_tensor, fft_2d_tensor, irfft_1d_bwd, irfft_1d_tensor, irfft_2d_tensor,
     rfft_1d_bwd, rfft_1d_tensor, rfft_2d_tensor,
 };
+pub use sdpa_plugin::{SdpaBackendPlugin, SdpaDispatchQuery, SdpaPluginRegistry};
 pub use sparse_ops::{coo_spmm, csr_spmm};
 pub use kernels::dtype_cuda::{
     cuda_fp8_gemm_f32_native, cuda_fp8_tensorcore_gemm_raw, cuda_fp8_tensorcore_linear_f32,

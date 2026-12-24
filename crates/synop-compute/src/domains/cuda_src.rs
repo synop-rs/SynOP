@@ -259,8 +259,8 @@ __device__ __forceinline__ int synop_map_coord(int c, int size, int pad_mode) {
     }
 }
 
-// 3b. GridSample 2D Backward (exact bilinear/nearest d_input + d_grid)
-// Grid: one thread per (b, oh, ow) spatial position, looping over channels c -> zero atomics on d_grid!
+// 3b. GridSample 2D Backward (channel-parallel warp-cooperative: 1 warp per spatial pos (b, oh, ow)
+//     when channels >= 8 -> 32x channel parallelism + __shfl_down_sync for d_grid, ZERO d_grid atomics!)
 __global__ void synop_grid_sample_2d_bwd_f32(
     const float* __restrict__ grad_out,
     const float* __restrict__ input,
@@ -277,9 +277,12 @@ __global__ void synop_grid_sample_2d_bwd_f32(
     unsigned long long pad_mode_u64,
     unsigned long long align_corners_u64
 ) {
-    unsigned long long sp_idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    // 1 warp (32 lanes) collaborates on 1 spatial pixel sp_idx across channels c = lane, lane+32, ...
+    unsigned long long warp_global = ((unsigned long long)blockIdx.x * (unsigned long long)blockDim.x + (unsigned long long)threadIdx.x) >> 5;
+    unsigned int lane = threadIdx.x & 31U;
     unsigned long long total_sp = n_batch * out_h * out_w;
-    if (sp_idx >= total_sp) return;
+    if (warp_global >= total_sp) return;
+    unsigned long long sp_idx = warp_global;
 
     int nearest = (int)nearest_u64;
     int pad_mode = (int)pad_mode_u64;
@@ -315,13 +318,15 @@ __global__ void synop_grid_sample_2d_bwd_f32(
         if (x0 >= 0 && y0 >= 0) {
             unsigned long long in_off = (unsigned long long)y0 * in_w + (unsigned long long)x0;
             unsigned long long out_off = oh * out_w + ow;
-            for (unsigned long long c = 0ULL; c < channels; ++c) {
+            for (unsigned long long c = lane; c < channels; c += 32ULL) {
                 float go = grad_out[((b * channels + c) * out_h * out_w) + out_off];
                 atomicAdd(d_input + ((b * channels + c) * in_h * in_w) + in_off, go);
             }
         }
-        d_grid[g_off] = 0.0f;
-        d_grid[g_off + 1ULL] = 0.0f;
+        if (lane == 0U) {
+            d_grid[g_off] = 0.0f;
+            d_grid[g_off + 1ULL] = 0.0f;
+        }
         return;
     }
 
@@ -350,7 +355,7 @@ __global__ void synop_grid_sample_2d_bwd_f32(
     unsigned long long plane_in_sz = in_h * in_w;
     unsigned long long plane_out_sz = out_h * out_w;
 
-    for (unsigned long long c = 0ULL; c < channels; ++c) {
+    for (unsigned long long c = lane; c < channels; c += 32ULL) {
         unsigned long long bc = b * channels + c;
         float go = grad_out[bc * plane_out_sz + out_off];
         const float* in_p = input + bc * plane_in_sz;
@@ -381,8 +386,15 @@ __global__ void synop_grid_sample_2d_bwd_f32(
         giy += go * (wx0 * (v10 - v00) + wx1 * (v11 - v01));
     }
 
-    d_grid[g_off] = gix * gix_mult;
-    d_grid[g_off + 1ULL] = giy * giy_mult;
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        gix += __shfl_down_sync(0xFFFFFFFFU, gix, off);
+        giy += __shfl_down_sync(0xFFFFFFFFU, giy, off);
+    }
+    if (lane == 0U) {
+        d_grid[g_off] = gix * gix_mult;
+        d_grid[g_off + 1ULL] = giy * giy_mult;
+    }
 }
 
 // 4. 3D Gaussian Splatting Front-to-Back Alpha-Compositing Rasterizer Forward on GPU VRAM

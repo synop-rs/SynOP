@@ -213,36 +213,64 @@ __global__ void synop_scalar_op_vec16(
         out_i[1] = synop_apply_scalar_i64(in_i[1], si, op_code);
         o = *reinterpret_cast<const uint4*>(out_i);
     } else if (dt == 6U) {
-        int in_i[4];
-        int out_i[4];
+        int in_i[4], out_i[4];
         *reinterpret_cast<uint4*>(in_i) = v;
-        long long si = (long long)s;
-        #pragma unroll
-        for (int i = 0; i < 4; ++i) out_i[i] = (int)synop_apply_scalar_i64((long long)in_i[i], si, op_code);
+        int si = (int)s;
+        if (op_code == 3ULL) {
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) out_i[i] = in_i[i] * si;
+        } else if (op_code == 0ULL) {
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) out_i[i] = in_i[i] + si;
+        } else {
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) out_i[i] = (int)synop_apply_scalar_i64((long long)in_i[i], (long long)si, op_code);
+        }
         o = *reinterpret_cast<const uint4*>(out_i);
     } else if (dt == 7U) {
-        short in_i[8];
-        short out_i[8];
+        short in_i[8], out_i[8];
         *reinterpret_cast<uint4*>(in_i) = v;
-        long long si = (long long)s;
-        #pragma unroll
-        for (int i = 0; i < 8; ++i) out_i[i] = (short)synop_apply_scalar_i64((long long)in_i[i], si, op_code);
+        int si = (int)s;
+        if (op_code == 3ULL) {
+            #pragma unroll
+            for (int i = 0; i < 8; ++i) out_i[i] = (short)(in_i[i] * si);
+        } else if (op_code == 0ULL) {
+            #pragma unroll
+            for (int i = 0; i < 8; ++i) out_i[i] = (short)(in_i[i] + si);
+        } else {
+            #pragma unroll
+            for (int i = 0; i < 8; ++i) out_i[i] = (short)synop_apply_scalar_i64((long long)in_i[i], (long long)si, op_code);
+        }
         o = *reinterpret_cast<const uint4*>(out_i);
     } else if (dt == 8U) {
-        signed char in_i[16];
-        signed char out_i[16];
+        signed char in_i[16], out_i[16];
         *reinterpret_cast<uint4*>(in_i) = v;
-        long long si = (long long)s;
-        #pragma unroll
-        for (int i = 0; i < 16; ++i) out_i[i] = (signed char)synop_apply_scalar_i64((long long)in_i[i], si, op_code);
+        int si = (int)s;
+        if (op_code == 3ULL) {
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) out_i[i] = (signed char)((int)in_i[i] * si);
+        } else if (op_code == 0ULL) {
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) out_i[i] = (signed char)((int)in_i[i] + si);
+        } else {
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) out_i[i] = (signed char)synop_apply_scalar_i64((long long)in_i[i], (long long)si, op_code);
+        }
         o = *reinterpret_cast<const uint4*>(out_i);
     } else if (dt == 9U) {
-        unsigned char in_i[16];
-        unsigned char out_i[16];
+        unsigned char in_i[16], out_i[16];
         *reinterpret_cast<uint4*>(in_i) = v;
-        long long si = (long long)s;
-        #pragma unroll
-        for (int i = 0; i < 16; ++i) out_i[i] = (unsigned char)synop_apply_scalar_i64((long long)in_i[i], si, op_code);
+        int si = (int)s;
+        if (op_code == 3ULL) {
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) out_i[i] = (unsigned char)((int)in_i[i] * si);
+        } else if (op_code == 0ULL) {
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) out_i[i] = (unsigned char)((int)in_i[i] + si);
+        } else {
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) out_i[i] = (unsigned char)synop_apply_scalar_i64((long long)in_i[i], (long long)si, op_code);
+        }
         o = *reinterpret_cast<const uint4*>(out_i);
     } else if (dt == 10U) {
         unsigned char in_b[16];
@@ -374,7 +402,7 @@ __global__ void synop_scalar_op_typed(
     }
 }
 
-// 4c. GPU-native all() / any() reduction across any 1B/2B/4B/8B dtype (16B vectorized, early-exit)
+// 4c. GPU-native all() / any() reduction across any 1B/2B/4B/8B dtype (16B uint4 vectorized fast path!)
 __global__ void synop_reduce_all_any_gpu(
     const unsigned char* __restrict__ src,
     unsigned int* __restrict__ out_flag,
@@ -388,15 +416,35 @@ __global__ void synop_reduce_all_any_gpu(
     int is_all = (int)is_all_u;
     unsigned int local_hit = 0U;
 
-    for (unsigned long long i = tid; i < numel_u; i += stride) {
-        bool nz = false;
-        if (eb == 1U) nz = (src[i] != 0U);
-        else if (eb == 2U) nz = ((((const unsigned short*)src)[i] & 0x7FFFU) != 0U);
-        else if (eb == 4U) nz = (((const unsigned int*)src)[i] != 0U);
-        else nz = (((const unsigned long long*)src)[i] != 0ULL);
-        if (is_all ? !nz : nz) {
-            local_hit = 1U;
-            break;
+    // 16-byte uint4 vectorized fast path for 1-byte (Bool/U8/I8) aligned buffers
+    if (eb == 1U && (numel_u & 15ULL) == 0ULL) {
+        unsigned long long n_vec = numel_u >> 4;
+        const uint4* vsrc = (const uint4*)src;
+        for (unsigned long long vi = tid; vi < n_vec; vi += stride) {
+            uint4 v = vsrc[vi];
+            if (!is_all) {
+                if ((v.x | v.y | v.z | v.w) != 0U) { local_hit = 1U; break; }
+            } else {
+                // Check if any of the 16 bytes is 0 using SWAR zero-byte detection!
+                auto has_zero = [](unsigned int x) -> bool {
+                    return (((x - 0x01010101U) & ~x) & 0x80808080U) != 0U;
+                };
+                if (has_zero(v.x) || has_zero(v.y) || has_zero(v.z) || has_zero(v.w)) {
+                    local_hit = 1U; break;
+                }
+            }
+        }
+    } else {
+        for (unsigned long long i = tid; i < numel_u; i += stride) {
+            bool nz = false;
+            if (eb == 1U) nz = (src[i] != 0U);
+            else if (eb == 2U) nz = ((((const unsigned short*)src)[i] & 0x7FFFU) != 0U);
+            else if (eb == 4U) nz = (((const unsigned int*)src)[i] != 0U);
+            else nz = (((const unsigned long long*)src)[i] != 0ULL);
+            if (is_all ? !nz : nz) {
+                local_hit = 1U;
+                break;
+            }
         }
     }
     if (__any_sync(0xFFFFFFFFU, local_hit != 0U)) {

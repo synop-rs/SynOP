@@ -309,6 +309,33 @@ pub fn sdpa_cached(
     )?;
     let head_dim = q.dims()[3] as f32;
     let scale = 1.0f32 / head_dim.sqrt();
+    // Optional external FA3/FA4/cuDNN/CK/MPSGraph plugin hook (zero-cost when empty)
+    let qd = q.dims();
+    let kd = k_cache.dims();
+    let query = crate::sdpa_plugin::SdpaDispatchQuery {
+        device_kind: ctx.device_kind(),
+        dtype: q.dtype(),
+        batch: qd[0],
+        heads_q: qd[1],
+        heads_kv: kd[1],
+        seq_q: qd[2],
+        valid_kv_len,
+        kv_stride: kd[2],
+        head_dim: qd[3],
+        is_causal,
+    };
+    if let Some(res) = crate::sdpa_plugin::SdpaPluginRegistry::global().try_forward(
+        ctx,
+        &query,
+        q,
+        k_cache,
+        v_cache,
+        valid_kv_len,
+        is_causal,
+        scale,
+    )? {
+        return Ok(res);
+    }
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let orig_dtype = q.dtype();

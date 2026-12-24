@@ -391,7 +391,7 @@ pub fn grid_sample_2d_bwd(
             ctx.stream().as_ref(),
             kern.as_ref(),
             &KernelArgs::new(
-                LaunchGrid::new_1d(total_sp.div_ceil(256) as u32, 256),
+                LaunchGrid::new_1d((total_sp * 32).div_ceil(256) as u32, 256),
                 &bufs,
                 &[
                     n as u64,
