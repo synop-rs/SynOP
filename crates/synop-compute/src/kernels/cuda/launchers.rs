@@ -998,10 +998,15 @@ pub fn cuda_flash_sdpa_bwd_bf16(
     let total_heads = b * h_q;
     let total_rows = total_heads * s_q;
 
-    // 1. Preprocess D[row] = sum_d (dO * O) directly on BF16 inputs
+    // 1. Allocate F32 accumulation buffer for dQ and fuse its zero-init into D[row] = sum_d (dO * O)
     let d_vec = DenseTensor::allocate(ctx, &[total_rows as i64], ScalarDType::F32)?;
+    let dq_f32 = DenseTensor::allocate(
+        ctx,
+        &[b as i64, h_q as i64, s_q as i64, d as i64],
+        ScalarDType::F32,
+    )?;
     let k_dot = compile_cuda_fn(ctx, "synop_sdpa_bwd_row_dot_bf16")?;
-    let dot_bufs: [&dyn DeviceBuffer; 3] = [do_t.buffer(), o.buffer(), d_vec.buffer()];
+    let dot_bufs: [&dyn DeviceBuffer; 4] = [do_t.buffer(), o.buffer(), d_vec.buffer(), dq_f32.buffer()];
     let dot_sc = [total_rows as u64, d as u64];
     ctx.device().launch(
         ctx.stream().as_ref(),
@@ -1009,14 +1014,6 @@ pub fn cuda_flash_sdpa_bwd_bf16(
         &KernelArgs::new(LaunchGrid::new_1d(total_rows as u32, 32), &dot_bufs, &dot_sc),
         &ctx.exec_ctx(),
     )?;
-
-    // 2. Zero-init F32 accumulation buffer for dQ (0 B O(N^2) HBM scratch!)
-    let mut dq_f32 = DenseTensor::allocate(
-        ctx,
-        &[b as i64, h_q as i64, s_q as i64, d as i64],
-        ScalarDType::F32,
-    )?;
-    cuda_zero_f32(ctx, &mut dq_f32)?;
 
     let k_name = if d == 64 {
         "synop_fa2_mma_bf16_d64_bwd"
