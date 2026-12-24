@@ -511,9 +511,15 @@ __global__ void synop_sdpa_masked_softmax_f32_to_bf16(
 }
 
 __device__ __forceinline__ unsigned int synop_pack_bf16x2(float a, float b) {
+#if __CUDA_ARCH__ >= 800
+    unsigned int out;
+    asm("cvt.rn.bf16x2.f32 %0, %2, %1;" : "=r"(out) : "f"(a), "f"(b));
+    return out;
+#else
     unsigned int lo = (unsigned int)synop_f32_to_bf16_rn(a);
     unsigned int hi = (unsigned int)synop_f32_to_bf16_rn(b);
     return lo | (hi << 16);
+#endif
 }
 
 __device__ __forceinline__ void synop_mma_m16n8k16_bf16(
@@ -598,7 +604,10 @@ __device__ void synop_fa2_mma_bf16_impl(
     int group_id = lane >> 2;
     int t_in_g = lane & 3;
 
-    unsigned long long q_block_start = (unsigned long long)blockIdx.x * 64ULL;
+    unsigned long long q_block_idx = is_causal
+        ? ((unsigned long long)(gridDim.x - 1U) - (unsigned long long)blockIdx.x)
+        : (unsigned long long)blockIdx.x;
+    unsigned long long q_block_start = q_block_idx * 64ULL;
     unsigned long long bh = (unsigned long long)blockIdx.y;
     if (bh >= b * h_q || q_block_start >= s_q) return;
 
@@ -614,13 +623,14 @@ __device__ void synop_fa2_mma_bf16_impl(
     float* lse_head = LSE + bh * s_q;
 
     float scale = __uint_as_float((unsigned int)scale_bits);
+    float scale_log2 = scale * 1.4426950408889634f; // 1 / ln(2) for single-instruction exp2f!
     unsigned long long causal_offset = (valid_kv_len > s_q) ? (valid_kv_len - s_q) : 0ULL;
 
     unsigned long long q_warp_base = q_block_start + (unsigned long long)(warp_id * 16);
     unsigned long long row0 = q_warp_base + (unsigned long long)group_id;
     unsigned long long row1 = row0 + 8ULL;
 
-    // 1. Load Q[16, HEAD_DIM] directly into registers once (never reloaded!)
+    // 1. Load Q[16, HEAD_DIM] directly into registers once via 32-bit aligned loads (never reloaded!)
     unsigned int q_reg[K_STEPS][4];
     #pragma unroll
     for (int ks = 0; ks < K_STEPS; ++ks) {
@@ -628,16 +638,16 @@ __device__ void synop_fa2_mma_bf16_impl(
         int c8 = c0 + 8;
         if (row0 < s_q) {
             const unsigned short* qr0 = q_head + row0 * (unsigned long long)HEAD_DIM;
-            q_reg[ks][0] = (unsigned int)qr0[c0] | ((unsigned int)qr0[c0 + 1] << 16);
-            q_reg[ks][2] = (unsigned int)qr0[c8] | ((unsigned int)qr0[c8 + 1] << 16);
+            q_reg[ks][0] = *(const unsigned int*)(qr0 + c0);
+            q_reg[ks][2] = *(const unsigned int*)(qr0 + c8);
         } else {
             q_reg[ks][0] = 0U;
             q_reg[ks][2] = 0U;
         }
         if (row1 < s_q) {
             const unsigned short* qr1 = q_head + row1 * (unsigned long long)HEAD_DIM;
-            q_reg[ks][1] = (unsigned int)qr1[c0] | ((unsigned int)qr1[c0 + 1] << 16);
-            q_reg[ks][3] = (unsigned int)qr1[c8] | ((unsigned int)qr1[c8 + 1] << 16);
+            q_reg[ks][1] = *(const unsigned int*)(qr1 + c0);
+            q_reg[ks][3] = *(const unsigned int*)(qr1 + c8);
         } else {
             q_reg[ks][1] = 0U;
             q_reg[ks][3] = 0U;
@@ -652,6 +662,7 @@ __device__ void synop_fa2_mma_bf16_impl(
         o_acc[dt][2] = 0.0f;
         o_acc[dt][3] = 0.0f;
     }
+    // Track running max in log2 domain (scaled by scale_log2) for single-instruction exp2f!
     float m0 = -3.402823466e+38f;
     float l0 = 0.0f;
     float m1 = -3.402823466e+38f;
@@ -692,11 +703,10 @@ __device__ void synop_fa2_mma_bf16_impl(
         unsigned long long next_kv = kv_start + 32ULL;
         int next_stage = stage ^ 1;
         if (next_kv < max_kv) {
-            // Overlap next KV tile HBM/L2 transfer with current Tensor Core MMA!
             issue_kv_tile(next_kv, next_stage);
         }
 
-        // 2b. Score GEMM: S[16, 32] = Q_reg[16, HEAD_DIM] @ sm_k[stage]^T via 4x mma.sync.m16n8k16
+        // 2b. Score GEMM: S[16, 32] = Q_reg[16, HEAD_DIM] @ sm_k[stage]^T via 32-bit LDS + mma.sync.m16n8k16
         float s_acc[4][4];
         #pragma unroll
         for (int nt = 0; nt < 4; ++nt) {
@@ -713,8 +723,8 @@ __device__ void synop_fa2_mma_bf16_impl(
             for (int nt = 0; nt < 4; ++nt) {
                 int kr = nt * 8 + group_id;
                 const unsigned short* krow = sm_k[stage] + kr * D_PAD;
-                unsigned int b0 = (unsigned int)krow[c0] | ((unsigned int)krow[c0 + 1] << 16);
-                unsigned int b1 = (unsigned int)krow[c8] | ((unsigned int)krow[c8 + 1] << 16);
+                unsigned int b0 = *(const unsigned int*)(krow + c0);
+                unsigned int b1 = *(const unsigned int*)(krow + c8);
                 synop_mma_m16n8k16_bf16(
                     s_acc[nt][0], s_acc[nt][1], s_acc[nt][2], s_acc[nt][3],
                     q_reg[ks][0], q_reg[ks][1], q_reg[ks][2], q_reg[ks][3],
@@ -724,76 +734,125 @@ __device__ void synop_fa2_mma_bf16_impl(
             }
         }
 
-        // 2c. Scale + Causal/Bounds Mask + Online Softmax Max (only 2 warp shuffles, ZERO SMEM!)
+        // 2c. Online Softmax in log2 domain: branchless fast path for ~95% interior unmasked tiles!
+        bool need_mask = (kv_start + 32ULL > valid_kv_len) ||
+                         (is_causal && (kv_start + 32ULL > q_warp_base + causal_offset));
         float tile_m0 = -3.402823466e+38f;
         float tile_m1 = -3.402823466e+38f;
-        #pragma unroll
-        for (int nt = 0; nt < 4; ++nt) {
-            unsigned long long col0 = kv_start + (unsigned long long)(nt * 8 + t_in_g * 2);
-            unsigned long long col1 = col0 + 1ULL;
-            float v00 = s_acc[nt][0] * scale;
-            float v01 = s_acc[nt][1] * scale;
-            float v10 = s_acc[nt][2] * scale;
-            float v11 = s_acc[nt][3] * scale;
-            if (col0 >= valid_kv_len || (is_causal && col0 > row0 + causal_offset)) v00 = -3.402823466e+38f;
-            if (col1 >= valid_kv_len || (is_causal && col1 > row0 + causal_offset)) v01 = -3.402823466e+38f;
-            if (col0 >= valid_kv_len || (is_causal && col0 > row1 + causal_offset)) v10 = -3.402823466e+38f;
-            if (col1 >= valid_kv_len || (is_causal && col1 > row1 + causal_offset)) v11 = -3.402823466e+38f;
-            s_acc[nt][0] = v00;
-            s_acc[nt][1] = v01;
-            s_acc[nt][2] = v10;
-            s_acc[nt][3] = v11;
-            tile_m0 = fmaxf(tile_m0, fmaxf(v00, v01));
-            tile_m1 = fmaxf(tile_m1, fmaxf(v10, v11));
+        if (!need_mask) {
+            #pragma unroll
+            for (int nt = 0; nt < 4; ++nt) {
+                tile_m0 = fmaxf(tile_m0, fmaxf(s_acc[nt][0], s_acc[nt][1]));
+                tile_m1 = fmaxf(tile_m1, fmaxf(s_acc[nt][2], s_acc[nt][3]));
+            }
+            tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 1));
+            tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 2));
+            tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 1));
+            tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 2));
+            tile_m0 *= scale_log2;
+            tile_m1 *= scale_log2;
+        } else {
+            #pragma unroll
+            for (int nt = 0; nt < 4; ++nt) {
+                unsigned long long col0 = kv_start + (unsigned long long)(nt * 8 + t_in_g * 2);
+                unsigned long long col1 = col0 + 1ULL;
+                float v00 = s_acc[nt][0] * scale_log2;
+                float v01 = s_acc[nt][1] * scale_log2;
+                float v10 = s_acc[nt][2] * scale_log2;
+                float v11 = s_acc[nt][3] * scale_log2;
+                if (col0 >= valid_kv_len || (is_causal && col0 > row0 + causal_offset)) v00 = -3.402823466e+38f;
+                if (col1 >= valid_kv_len || (is_causal && col1 > row0 + causal_offset)) v01 = -3.402823466e+38f;
+                if (col0 >= valid_kv_len || (is_causal && col0 > row1 + causal_offset)) v10 = -3.402823466e+38f;
+                if (col1 >= valid_kv_len || (is_causal && col1 > row1 + causal_offset)) v11 = -3.402823466e+38f;
+                s_acc[nt][0] = v00;
+                s_acc[nt][1] = v01;
+                s_acc[nt][2] = v10;
+                s_acc[nt][3] = v11;
+                tile_m0 = fmaxf(tile_m0, fmaxf(v00, v01));
+                tile_m1 = fmaxf(tile_m1, fmaxf(v10, v11));
+            }
+            tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 1));
+            tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 2));
+            tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 1));
+            tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 2));
         }
-        tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 1));
-        tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 2));
-        tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 1));
-        tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 2));
 
         float m0_new = fmaxf(m0, tile_m0);
         float m1_new = fmaxf(m1, tile_m1);
-        float alpha0 = (m0_new > -3.0e+38f && m0 > -3.0e+38f) ? expf(m0 - m0_new) : 0.0f;
-        float alpha1 = (m1_new > -3.0e+38f && m1 > -3.0e+38f) ? expf(m1 - m1_new) : 0.0f;
+        float alpha0 = (m0_new > -3.0e+38f && m0 > -3.0e+38f) ? exp2f(m0 - m0_new) : 0.0f;
+        float alpha1 = (m1_new > -3.0e+38f && m1 > -3.0e+38f) ? exp2f(m1 - m1_new) : 0.0f;
 
-        // Rescale running O accumulators
-        #pragma unroll
-        for (int dt = 0; dt < D_TILES; ++dt) {
-            o_acc[dt][0] *= alpha0;
-            o_acc[dt][1] *= alpha0;
-            o_acc[dt][2] *= alpha1;
-            o_acc[dt][3] *= alpha1;
+        if (alpha0 != 1.0f) {
+            #pragma unroll
+            for (int dt = 0; dt < D_TILES; ++dt) {
+                o_acc[dt][0] *= alpha0;
+                o_acc[dt][1] *= alpha0;
+            }
+            l0 *= alpha0;
         }
-        l0 *= alpha0;
-        l1 *= alpha1;
+        if (alpha1 != 1.0f) {
+            #pragma unroll
+            for (int dt = 0; dt < D_TILES; ++dt) {
+                o_acc[dt][2] *= alpha1;
+                o_acc[dt][3] *= alpha1;
+            }
+            l1 *= alpha1;
+        }
         m0 = m0_new;
         m1 = m1_new;
 
-        // 2d. Compute exp(S - m_new), accumulate l, and pack P directly into BF16 MMA A-fragments in registers!
+        // 2d. Fast exp2f + fused FFMA (s * scale_log2 - m) and register BF16 packing!
         float p_sum0 = 0.0f;
         float p_sum1 = 0.0f;
-        unsigned int p_reg[2][4]; // 2 k-steps (cols 0..15 and 16..31)
-        #pragma unroll
-        for (int step = 0; step < 2; ++step) {
-            int n0 = step * 2;
-            int n1 = n0 + 1;
-            float e00 = (s_acc[n0][0] > -3.0e+38f) ? expf(s_acc[n0][0] - m0) : 0.0f;
-            float e01 = (s_acc[n0][1] > -3.0e+38f) ? expf(s_acc[n0][1] - m0) : 0.0f;
-            float e10 = (s_acc[n0][2] > -3.0e+38f) ? expf(s_acc[n0][2] - m1) : 0.0f;
-            float e11 = (s_acc[n0][3] > -3.0e+38f) ? expf(s_acc[n0][3] - m1) : 0.0f;
+        unsigned int p_reg[2][4];
+        if (!need_mask) {
+            float neg_m0 = -m0;
+            float neg_m1 = -m1;
+            #pragma unroll
+            for (int step = 0; step < 2; ++step) {
+                int n0 = step * 2;
+                int n1 = n0 + 1;
+                float e00 = exp2f(fmaf(s_acc[n0][0], scale_log2, neg_m0));
+                float e01 = exp2f(fmaf(s_acc[n0][1], scale_log2, neg_m0));
+                float e10 = exp2f(fmaf(s_acc[n0][2], scale_log2, neg_m1));
+                float e11 = exp2f(fmaf(s_acc[n0][3], scale_log2, neg_m1));
 
-            float f00 = (s_acc[n1][0] > -3.0e+38f) ? expf(s_acc[n1][0] - m0) : 0.0f;
-            float f01 = (s_acc[n1][1] > -3.0e+38f) ? expf(s_acc[n1][1] - m0) : 0.0f;
-            float f10 = (s_acc[n1][2] > -3.0e+38f) ? expf(s_acc[n1][2] - m1) : 0.0f;
-            float f11 = (s_acc[n1][3] > -3.0e+38f) ? expf(s_acc[n1][3] - m1) : 0.0f;
+                float f00 = exp2f(fmaf(s_acc[n1][0], scale_log2, neg_m0));
+                float f01 = exp2f(fmaf(s_acc[n1][1], scale_log2, neg_m0));
+                float f10 = exp2f(fmaf(s_acc[n1][2], scale_log2, neg_m1));
+                float f11 = exp2f(fmaf(s_acc[n1][3], scale_log2, neg_m1));
 
-            p_sum0 += (e00 + e01 + f00 + f01);
-            p_sum1 += (e10 + e11 + f10 + f11);
+                p_sum0 += (e00 + e01 + f00 + f01);
+                p_sum1 += (e10 + e11 + f10 + f11);
 
-            p_reg[step][0] = synop_pack_bf16x2(e00, e01);
-            p_reg[step][1] = synop_pack_bf16x2(e10, e11);
-            p_reg[step][2] = synop_pack_bf16x2(f00, f01);
-            p_reg[step][3] = synop_pack_bf16x2(f10, f11);
+                p_reg[step][0] = synop_pack_bf16x2(e00, e01);
+                p_reg[step][1] = synop_pack_bf16x2(e10, e11);
+                p_reg[step][2] = synop_pack_bf16x2(f00, f01);
+                p_reg[step][3] = synop_pack_bf16x2(f10, f11);
+            }
+        } else {
+            #pragma unroll
+            for (int step = 0; step < 2; ++step) {
+                int n0 = step * 2;
+                int n1 = n0 + 1;
+                float e00 = (s_acc[n0][0] > -3.0e+38f) ? exp2f(s_acc[n0][0] - m0) : 0.0f;
+                float e01 = (s_acc[n0][1] > -3.0e+38f) ? exp2f(s_acc[n0][1] - m0) : 0.0f;
+                float e10 = (s_acc[n0][2] > -3.0e+38f) ? exp2f(s_acc[n0][2] - m1) : 0.0f;
+                float e11 = (s_acc[n0][3] > -3.0e+38f) ? exp2f(s_acc[n0][3] - m1) : 0.0f;
+
+                float f00 = (s_acc[n1][0] > -3.0e+38f) ? exp2f(s_acc[n1][0] - m0) : 0.0f;
+                float f01 = (s_acc[n1][1] > -3.0e+38f) ? exp2f(s_acc[n1][1] - m0) : 0.0f;
+                float f10 = (s_acc[n1][2] > -3.0e+38f) ? exp2f(s_acc[n1][2] - m1) : 0.0f;
+                float f11 = (s_acc[n1][3] > -3.0e+38f) ? exp2f(s_acc[n1][3] - m1) : 0.0f;
+
+                p_sum0 += (e00 + e01 + f00 + f01);
+                p_sum1 += (e10 + e11 + f10 + f11);
+
+                p_reg[step][0] = synop_pack_bf16x2(e00, e01);
+                p_reg[step][1] = synop_pack_bf16x2(e10, e11);
+                p_reg[step][2] = synop_pack_bf16x2(f00, f01);
+                p_reg[step][3] = synop_pack_bf16x2(f10, f11);
+            }
         }
         p_sum0 += __shfl_xor_sync(0xffffffffU, p_sum0, 1);
         p_sum0 += __shfl_xor_sync(0xffffffffU, p_sum0, 2);
@@ -827,9 +886,10 @@ __device__ void synop_fa2_mma_bf16_impl(
         }
     }
 
-    // 3. Normalize O and store BF16 output + F32 LSE
+    // 3. Normalize O and store BF16 output + F32 ln-LSE (convert m from log2 back to ln!)
     float inv_l0 = (l0 > 0.0f) ? (1.0f / l0) : 0.0f;
     float inv_l1 = (l1 > 0.0f) ? (1.0f / l1) : 0.0f;
+    const float LN2 = 0.6931471805599453f;
     if (row0 < s_q) {
         unsigned short* out0 = o_head + row0 * (unsigned long long)HEAD_DIM;
         #pragma unroll
@@ -839,7 +899,7 @@ __device__ void synop_fa2_mma_bf16_impl(
             *(unsigned int*)(out0 + c) = packed;
         }
         if (has_lse && t_in_g == 0) {
-            lse_head[row0] = (l0 > 0.0f) ? (m0 + logf(l0)) : -3.402823466e+38f;
+            lse_head[row0] = (l0 > 0.0f) ? (m0 * LN2 + logf(l0)) : -3.402823466e+38f;
         }
     }
     if (row1 < s_q) {
@@ -851,7 +911,7 @@ __device__ void synop_fa2_mma_bf16_impl(
             *(unsigned int*)(out1 + c) = packed;
         }
         if (has_lse && t_in_g == 0) {
-            lse_head[row1] = (l1 > 0.0f) ? (m1 + logf(l1)) : -3.402823466e+38f;
+            lse_head[row1] = (l1 > 0.0f) ? (m1 * LN2 + logf(l1)) : -3.402823466e+38f;
         }
     }
 }
