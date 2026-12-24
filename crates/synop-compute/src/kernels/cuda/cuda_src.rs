@@ -14,7 +14,7 @@ const L1_SDPA_FWD_CU: &str = include_str!("shaders/l1_sdpa_fwd.cu");
 const L1_SDPA_BWD_CU: &str = include_str!("shaders/l1_sdpa_bwd.cu");
 
 /// Returns the minimal concatenated CUDA NVRTC source containing `entry`.
-pub(super) fn l1_kernel_source_for(entry: &str) -> &'static [u8] {
+pub(crate) fn l1_kernel_source_for(entry: &str) -> &'static [u8] {
     if (entry.starts_with("synop_fa2_") || entry.starts_with("synop_fa3_"))
         && entry.ends_with("_fwd")
     {

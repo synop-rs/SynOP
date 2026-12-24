@@ -327,13 +327,70 @@ pub fn cuda_flex_attention_fwd(
     let s_kv = kd[2];
     let dv = vd[3];
 
-    // Fast path: standard None/Causal without block_mask -> built-in FA2 Tensor Core kernel!
+    // Fast path 1: standard None/Causal without block_mask -> built-in FA2 Tensor Core kernel!
     if matches!(score_mod, FlexScoreMod::None | FlexScoreMod::Causal)
         && block_mask.is_none()
         && d == dv
         && (scale - 1.0 / (d as f32).sqrt()).abs() < 1e-6
     {
         let (out, _lse) = crate::ops::sdpa_cached(ctx, q, k, v, s_kv, score_mod == FlexScoreMod::Causal)?;
+        return Ok(out);
+    }
+
+    // Fast path 2: Fused FA2 Warp-MMA FlexAttention (0-byte HBM score scratch + SlidingWindow tile-skip!)
+    if block_mask.is_none()
+        && d == dv
+        && (d == 64 || d == 128)
+        && matches!(q.dtype(), ScalarDType::BF16 | ScalarDType::F16)
+    {
+        let entry = match (q.dtype(), d) {
+            (ScalarDType::BF16, 64) => "synop_fa2_flex_bf16_d64_fwd",
+            (ScalarDType::BF16, 128) => "synop_fa2_flex_bf16_d128_fwd",
+            (ScalarDType::F16, 64) => "synop_fa2_flex_f16_d64_fwd",
+            _ => "synop_fa2_flex_f16_d128_fwd",
+        };
+        let kern = ctx.get_or_compile_source(
+            entry,
+            entry,
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            crate::kernels::cuda::cuda_src::l1_kernel_source_for(entry),
+        )?;
+        let out = DenseTensor::allocate(ctx, &[b as i64, h as i64, s_q as i64, d as i64], q.dtype())?;
+        let is_causal = !matches!(score_mod, FlexScoreMod::None | FlexScoreMod::Softcap);
+        let dummy = q.buffer();
+        let bufs: [&dyn DeviceBuffer; 6] = [
+            q.buffer(),
+            k.buffer(),
+            v.buffer(),
+            out.buffer(),
+            alibi_slopes.map_or(dummy, |x| x.buffer()),
+            doc_ids.map_or(dummy, |x| x.buffer()),
+        ];
+        let scalars = [
+            b as u64,
+            h as u64,
+            k.dims()[1] as u64,
+            s_q as u64,
+            s_kv as u64,
+            s_kv as u64,
+            u64::from(is_causal),
+            scale.to_bits() as u64,
+            score_mod as u64,
+            window_size as u64,
+            softcap.to_bits() as u64,
+        ];
+        let d_pad = d + 8;
+        let smem_bytes = (4 * 32 * d_pad * 2) as u32; // 2-stage K + 2-stage V double buffering
+        let mut grid = LaunchGrid::new_1d(1, 1);
+        grid.grid = [s_q.div_ceil(64) as u32, (b * h) as u32, 1];
+        grid.block = [128, 1, 1];
+        grid.shared_mem_bytes = smem_bytes;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(grid, &bufs, &scalars),
+            &ctx.exec_ctx(),
+        )?;
         return Ok(out);
     }
 

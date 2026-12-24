@@ -508,12 +508,33 @@ __global__ void synop_mla_dense_fwd(
     }
 }
 
-// 3b. Fused MLA Prefill Epilogue: P = softmax(scale * (S_nope + S_pe) + causal_mask) -> typed out (BF16/F16/F32)
-// Grid: (B * H * S_q), Block: 256 (1-pass register-cached for S_kv <= 2048!)
-__global__ void synop_mla_add_scale_masked_softmax(
-    const void* __restrict__ S_nope,
-    const void* __restrict__ S_pe,
-    void* __restrict__ P_out,
+// 3b. Fast Last-Dim Concat [rows, d1] + [rows, d2] -> [rows, d1 + d2] for 1-GEMM MLA Prefill!
+__global__ void synop_mla_concat_last(
+    const unsigned short* __restrict__ a,
+    const unsigned short* __restrict__ b,
+    unsigned short* __restrict__ out,
+    unsigned long long rows,
+    unsigned long long d1,
+    unsigned long long d2,
+    unsigned long long elem_u16
+) {
+    unsigned long long d_tot = d1 + d2;
+    unsigned long long idx = (unsigned long long)blockIdx.x * 256ULL + (unsigned long long)threadIdx.x;
+    unsigned long long total = rows * d_tot * elem_u16;
+    if (idx >= total) return;
+    unsigned long long r = idx / (d_tot * elem_u16);
+    unsigned long long c = idx % (d_tot * elem_u16);
+    unsigned long long d1_u = d1 * elem_u16;
+    if (c < d1_u) {
+        out[idx] = a[r * d1_u + c];
+    } else {
+        out[idx] = b[r * (d2 * elem_u16) + (c - d1_u)];
+    }
+}
+
+// 3c. In-Place MLA Prefill Softmax: S = softmax(scale * S + causal_mask) -> overwrites S in-place!
+__global__ void synop_mla_scale_masked_softmax_inplace(
+    void* __restrict__ S_inout,
     unsigned long long total_rows,
     unsigned long long S_q,
     unsigned long long S_kv,
@@ -539,7 +560,7 @@ __global__ void synop_mla_add_scale_masked_softmax(
         int cnt = 0;
         float lmax = -3.402823466e+38f;
         for (unsigned long long j = tid; j < valid; j += 256ULL) {
-            float v = (synop_load_typed(S_nope, base + j, dt) + synop_load_typed(S_pe, base + j, dt)) * scale;
+            float v = synop_load_typed(S_inout, base + j, dt) * scale;
             vals[cnt++] = v;
             lmax = fmaxf(lmax, v);
         }
@@ -572,13 +593,12 @@ __global__ void synop_mla_add_scale_masked_softmax(
         int idx = 0;
         for (unsigned long long j = tid; j < S_kv; j += 256ULL) {
             float p = (j < valid) ? (vals[idx++] * inv) : 0.0f;
-            synop_store_typed(P_out, base + j, p, dt);
+            synop_store_typed(S_inout, base + j, p, dt);
         }
     } else {
         float lmax = -3.402823466e+38f;
         for (unsigned long long j = tid; j < valid; j += 256ULL) {
-            float v = (synop_load_typed(S_nope, base + j, dt) + synop_load_typed(S_pe, base + j, dt)) * scale;
-            lmax = fmaxf(lmax, v);
+            lmax = fmaxf(lmax, synop_load_typed(S_inout, base + j, dt) * scale);
         }
         lmax = warp_reduce_max(lmax);
         if (lane == 0u) sm[wid] = lmax;
@@ -592,8 +612,7 @@ __global__ void synop_mla_add_scale_masked_softmax(
         float rmax = sm[0];
         float lsum = 0.0f;
         for (unsigned long long j = tid; j < valid; j += 256ULL) {
-            float v = (synop_load_typed(S_nope, base + j, dt) + synop_load_typed(S_pe, base + j, dt)) * scale;
-            lsum += __expf(v - rmax);
+            lsum += __expf(synop_load_typed(S_inout, base + j, dt) * scale - rmax);
         }
         lsum = warp_reduce_sum(lsum);
         if (lane == 0u) sm[wid] = lsum;
@@ -606,12 +625,8 @@ __global__ void synop_mla_add_scale_masked_softmax(
         __syncthreads();
         float inv = (sm[0] > 0.0f) ? (1.0f / sm[0]) : 0.0f;
         for (unsigned long long j = tid; j < S_kv; j += 256ULL) {
-            float p = 0.0f;
-            if (j < valid) {
-                float v = (synop_load_typed(S_nope, base + j, dt) + synop_load_typed(S_pe, base + j, dt)) * scale;
-                p = __expf(v - rmax) * inv;
-            }
-            synop_store_typed(P_out, base + j, p, dt);
+            float p = (j < valid) ? (__expf(synop_load_typed(S_inout, base + j, dt) * scale - rmax) * inv) : 0.0f;
+            synop_store_typed(S_inout, base + j, p, dt);
         }
     }
 }

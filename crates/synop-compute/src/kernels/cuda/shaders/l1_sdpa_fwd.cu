@@ -77,7 +77,7 @@ __device__ __forceinline__ void synop_unpack_fp8x8_to_smem_bf16(uint4* smem_dst,
     *smem_dst = out;
 }
 
-template <int HEAD_DIM, bool EXACT_D, bool IS_F16 = false, bool IS_FP8 = false>
+template <int HEAD_DIM, bool EXACT_D, bool IS_F16 = false, bool IS_FP8 = false, bool HAS_FLEX = false>
 __device__ void synop_fa2_mma_bf16_impl(
     const unsigned short* __restrict__ Q,
     const unsigned short* __restrict__ K,
@@ -93,7 +93,12 @@ __device__ void synop_fa2_mma_bf16_impl(
     unsigned long long is_causal,
     unsigned long long has_lse,
     unsigned long long scale_bits,
-    unsigned long long actual_d
+    unsigned long long actual_d,
+    unsigned long long flex_mode = 0ULL,
+    unsigned long long window_size = 0ULL,
+    unsigned long long softcap_bits = 0ULL,
+    const float* __restrict__ alibi_slopes = nullptr,
+    const int* __restrict__ doc_ids = nullptr
 ) {
     constexpr int D_PAD = HEAD_DIM + 8;
     constexpr int K_STEPS = HEAD_DIM / 16;
@@ -269,17 +274,22 @@ __device__ void synop_fa2_mma_bf16_impl(
     };
 
     // 2. Main FlashAttention-2 KV Tile Loop (Bc = 32)
+    // For FlexAttention SlidingWindow (flex_mode 2 or 6), skip all KV tiles strictly before the window!
+    unsigned long long kv_begin = 0ULL;
+    if (HAS_FLEX && (flex_mode == 2ULL || flex_mode == 6ULL) && window_size > 0ULL && q_block_start >= window_size) {
+        kv_begin = ((q_block_start - window_size + 1ULL) >> 5) << 5;
+    }
     int stage = 0;
-    if (max_kv > 0ULL) {
+    if (kv_begin < max_kv) {
         if (TWO_STAGE_KV) {
-            issue_kv_tile(0ULL, 0);
+            issue_kv_tile(kv_begin, 0);
         } else {
-            issue_k_tile(0ULL, sm_k0);
+            issue_k_tile(kv_begin, sm_k0);
         }
         synop_cp_async_wait0();
         __syncthreads();
     }
-    for (unsigned long long kv_start = 0ULL; kv_start < max_kv; kv_start += 32ULL) {
+    for (unsigned long long kv_start = kv_begin; kv_start < max_kv; kv_start += 32ULL) {
         unsigned long long next_kv = kv_start + 32ULL;
         int next_stage = stage ^ 1;
         if (TWO_STAGE_KV) {
@@ -328,7 +338,8 @@ __device__ void synop_fa2_mma_bf16_impl(
         }
 
         // 2c. Online Softmax in log2 domain: branchless fast path for ~95% interior unmasked tiles!
-        bool need_mask = (kv_start + 32ULL > valid_kv_len) ||
+        bool need_mask = HAS_FLEX ||
+                         (kv_start + 32ULL > valid_kv_len) ||
                          (is_causal && (kv_start + 32ULL > q_warp_base + causal_offset));
         float tile_m0 = -3.402823466e+38f;
         float tile_m1 = -3.402823466e+38f;
@@ -344,6 +355,58 @@ __device__ void synop_fa2_mma_bf16_impl(
             tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 2));
             tile_m0 *= scale_log2;
             tile_m1 *= scale_log2;
+        } else if (HAS_FLEX) {
+            float flex_cap = __uint_as_float((unsigned int)softcap_bits);
+            float inv_cap = (flex_cap > 0.0f) ? (1.0f / flex_cap) : 0.0f;
+            float slope = (flex_mode == 3ULL) ? alibi_slopes[hq] : 0.0f;
+            int doc_r0 = (flex_mode == 7ULL && row0 < s_q) ? doc_ids[bi * valid_kv_len + row0] : 0;
+            int doc_r1 = (flex_mode == 7ULL && row1 < s_q) ? doc_ids[bi * valid_kv_len + row1] : 0;
+            bool is_win = (flex_mode == 2ULL || flex_mode == 6ULL);
+            bool is_cap = (flex_mode == 4ULL || flex_mode == 5ULL || flex_mode == 6ULL);
+            const float LOG2E = 1.4426950408889634f;
+            #pragma unroll
+            for (int nt = 0; nt < 4; ++nt) {
+                unsigned long long col0 = kv_start + (unsigned long long)(nt * 8 + t_in_g * 2);
+                unsigned long long col1 = col0 + 1ULL;
+                float v00 = s_acc[nt][0] * scale;
+                float v01 = s_acc[nt][1] * scale;
+                float v10 = s_acc[nt][2] * scale;
+                float v11 = s_acc[nt][3] * scale;
+                if (flex_mode == 3ULL) {
+                    v00 += slope * (float)((long long)col0 - (long long)row0);
+                    v01 += slope * (float)((long long)col1 - (long long)row0);
+                    v10 += slope * (float)((long long)col0 - (long long)row1);
+                    v11 += slope * (float)((long long)col1 - (long long)row1);
+                }
+                if (is_cap) {
+                    v00 = flex_cap * tanhf(v00 * inv_cap);
+                    v01 = flex_cap * tanhf(v01 * inv_cap);
+                    v10 = flex_cap * tanhf(v10 * inv_cap);
+                    v11 = flex_cap * tanhf(v11 * inv_cap);
+                }
+                v00 *= LOG2E; v01 *= LOG2E; v10 *= LOG2E; v11 *= LOG2E;
+                bool m00 = (col0 >= valid_kv_len) || (is_causal && col0 > row0 + causal_offset) || (is_win && row0 >= window_size && col0 + window_size <= row0);
+                bool m01 = (col1 >= valid_kv_len) || (is_causal && col1 > row0 + causal_offset) || (is_win && row0 >= window_size && col1 + window_size <= row0);
+                bool m10 = (col0 >= valid_kv_len) || (is_causal && col0 > row1 + causal_offset) || (is_win && row1 >= window_size && col0 + window_size <= row1);
+                bool m11 = (col1 >= valid_kv_len) || (is_causal && col1 > row1 + causal_offset) || (is_win && row1 >= window_size && col1 + window_size <= row1);
+                if (flex_mode == 7ULL) {
+                    if (!m00 && doc_ids[bi * valid_kv_len + col0] != doc_r0) m00 = true;
+                    if (!m01 && doc_ids[bi * valid_kv_len + col1] != doc_r0) m01 = true;
+                    if (!m10 && doc_ids[bi * valid_kv_len + col0] != doc_r1) m10 = true;
+                    if (!m11 && doc_ids[bi * valid_kv_len + col1] != doc_r1) m11 = true;
+                }
+                if (m00) v00 = -3.402823466e+38f;
+                if (m01) v01 = -3.402823466e+38f;
+                if (m10) v10 = -3.402823466e+38f;
+                if (m11) v11 = -3.402823466e+38f;
+                s_acc[nt][0] = v00; s_acc[nt][1] = v01; s_acc[nt][2] = v10; s_acc[nt][3] = v11;
+                tile_m0 = fmaxf(tile_m0, fmaxf(v00, v01));
+                tile_m1 = fmaxf(tile_m1, fmaxf(v10, v11));
+            }
+            tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 1));
+            tile_m0 = fmaxf(tile_m0, __shfl_xor_sync(0xffffffffU, tile_m0, 2));
+            tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 1));
+            tile_m1 = fmaxf(tile_m1, __shfl_xor_sync(0xffffffffU, tile_m1, 2));
         } else {
             #pragma unroll
             for (int nt = 0; nt < 4; ++nt) {
@@ -1084,5 +1147,30 @@ SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d96_pad_fwd, 96, false)
 SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d128_pad_fwd, 128, false)
 SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d256_pad_fwd, 256, false)
 #undef SYNOP_FA3_FP8_KERNEL
+
+// Fused FA2 Warp-MMA FlexAttention (0-byte HBM score scratch + SlidingWindow tile-skip + inline ALiBi/Softcap/DocMask!)
+#define SYNOP_FA2_FLEX_KERNEL(NAME, HD, IS_F16_FLAG) \
+__global__ void NAME( \
+    const unsigned short* __restrict__ Q, \
+    const unsigned short* __restrict__ K, \
+    const unsigned short* __restrict__ V, \
+    unsigned short* __restrict__ O, \
+    const float* __restrict__ alibi_slopes, \
+    const int* __restrict__ doc_ids, \
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv, \
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len, \
+    unsigned long long is_causal, unsigned long long scale_bits, \
+    unsigned long long flex_mode, unsigned long long window_size, unsigned long long softcap_bits \
+) { \
+    synop_fa2_mma_bf16_impl<HD, true, IS_F16_FLAG, false, true>( \
+        Q, K, V, O, nullptr, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, 0ULL, scale_bits, (unsigned long long)HD, \
+        flex_mode, window_size, softcap_bits, alibi_slopes, doc_ids); \
+}
+
+SYNOP_FA2_FLEX_KERNEL(synop_fa2_flex_bf16_d64_fwd, 64, false)
+SYNOP_FA2_FLEX_KERNEL(synop_fa2_flex_bf16_d128_fwd, 128, false)
+SYNOP_FA2_FLEX_KERNEL(synop_fa2_flex_f16_d64_fwd, 64, true)
+SYNOP_FA2_FLEX_KERNEL(synop_fa2_flex_f16_d128_fwd, 128, true)
+#undef SYNOP_FA2_FLEX_KERNEL
 
 } // extern "C"

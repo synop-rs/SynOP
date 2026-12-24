@@ -299,3 +299,11 @@ def test_hippo_lmu_s4_mamba1_mamba3_and_flex_attention(device):
     ref_al = torch.einsum("bhqk,bhkd->bhqd", torch.softmax(sc_al, dim=-1), v)
     assert torch.allclose(o_al, ref_al, atol=1e-4, rtol=1e-4)
 
+    # Also verify BF16 FA2 MMA FlexAttention fast path on CUDA
+    if device == "cuda":
+        qb, kb, vb = q.to(torch.bfloat16), k.to(torch.bfloat16), v.to(torch.bfloat16)
+        o_sw_bf = torch.from_dlpack(synop.flex_attention(_to_synop(qb), _to_synop(kb), _to_synop(vb), "sliding_window_softcap", win, scale, cap)).float()
+        assert torch.allclose(o_sw_bf, ref_sw, atol=2e-2, rtol=2e-2)
+        o_al_bf = torch.from_dlpack(synop.flex_attention(_to_synop(qb), _to_synop(kb), _to_synop(vb), "alibi", 0, scale, 50.0, _to_synop(slopes))).float()
+        assert torch.allclose(o_al_bf, ref_al, atol=2e-2, rtol=2e-2)
+

@@ -1,7 +1,7 @@
 //! Fused NVIDIA CUDA C++ kernels compiled via NVRTC (`libnvrtc.so.12`) for exact target SM
 //! + `cuBLASLt` Tensor Core GEMM dispatch.
 
-mod cuda_src;
+pub(crate) mod cuda_src;
 mod launchers;
 
 pub use launchers::{
