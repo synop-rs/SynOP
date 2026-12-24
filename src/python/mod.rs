@@ -371,13 +371,18 @@ impl PyTensor {
         let ctx = ctx_for_py_device(device)?;
         let dt = match dtype.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
             None | Some("f32") | Some("fp32") | Some("float32") => ScalarDType::F32,
+            Some("f64") | Some("fp64") | Some("float64") => ScalarDType::F64,
             Some("bf16") | Some("bfloat16") => ScalarDType::BF16,
             Some("f16") | Some("fp16") | Some("float16") => ScalarDType::F16,
             Some("f8_e4m3fn") | Some("fp8_e4m3") | Some("f8e4m3") => ScalarDType::F8E4M3FN,
             Some("f8_e5m2") | Some("fp8_e5m2") | Some("f8e5m2") => ScalarDType::F8E5M2,
+            Some("bool") => ScalarDType::Bool,
             Some("u8") | Some("uint8") => ScalarDType::U8,
+            Some("i8") | Some("int8") => ScalarDType::I8,
+            Some("i16") | Some("int16") => ScalarDType::I16,
             Some("u32") | Some("uint32") => ScalarDType::U32,
             Some("i32") | Some("int32") => ScalarDType::I32,
+            Some("i64") | Some("int64") => ScalarDType::I64,
             Some(other) => {
                 return Err(PyValueError::new_err(format!(
                     "unsupported zeros dtype '{other}'"
@@ -461,13 +466,18 @@ impl PyTensor {
     fn cast(&self, dtype: &str) -> PyResult<Self> {
         let dt = match dtype.trim().to_ascii_lowercase().as_str() {
             "f32" | "fp32" | "float32" => ScalarDType::F32,
+            "f64" | "fp64" | "float64" => ScalarDType::F64,
             "bf16" | "bfloat16" => ScalarDType::BF16,
             "f16" | "fp16" | "float16" => ScalarDType::F16,
             "f8_e4m3fn" | "fp8_e4m3" | "f8e4m3" => ScalarDType::F8E4M3FN,
             "f8_e5m2" | "fp8_e5m2" | "f8e5m2" => ScalarDType::F8E5M2,
+            "bool" => ScalarDType::Bool,
             "u8" | "uint8" => ScalarDType::U8,
+            "i8" | "int8" => ScalarDType::I8,
+            "i16" | "int16" => ScalarDType::I16,
             "u32" | "uint32" => ScalarDType::U32,
             "i32" | "int32" => ScalarDType::I32,
+            "i64" | "int64" => ScalarDType::I64,
             other => {
                 return Err(PyValueError::new_err(format!(
                     "unsupported cast dtype '{other}'"
@@ -1448,22 +1458,18 @@ impl PyTensor {
         v.sqrt()
     }
 
-    /// Returns True if all elements are non-zero.
+    /// Returns True if all elements are non-zero (GPU-native fast reduction on CUDA).
     fn all(&self) -> PyResult<bool> {
         let ctx = ctx_for_tensor(&self.inner)?;
-        let vals = self.inner.contiguous(&ctx)
-            .and_then(|c| c.to_f32_vec(&ctx))
-            .map_err(|e| PyRuntimeError::new_err(format!("all: {e:?}")))?;
-        Ok(vals.iter().all(|&v| v != 0.0))
+        synop_compute::tensor_core_ops::reduce_all_any(&ctx, &self.inner, true)
+            .map_err(|e| PyRuntimeError::new_err(format!("all: {e:?}")))
     }
 
-    /// Returns True if any element is non-zero.
+    /// Returns True if any element is non-zero (GPU-native fast reduction on CUDA).
     fn any(&self) -> PyResult<bool> {
         let ctx = ctx_for_tensor(&self.inner)?;
-        let vals = self.inner.contiguous(&ctx)
-            .and_then(|c| c.to_f32_vec(&ctx))
-            .map_err(|e| PyRuntimeError::new_err(format!("any: {e:?}")))?;
-        Ok(vals.iter().any(|&v| v != 0.0))
+        synop_compute::tensor_core_ops::reduce_all_any(&ctx, &self.inner, false)
+            .map_err(|e| PyRuntimeError::new_err(format!("any: {e:?}")))
     }
 
     /// Returns a 2D `U32` tensor `[K, rank]` of multi-dimensional indices where elements are non-zero.

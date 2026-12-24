@@ -121,7 +121,8 @@ __global__ void synop_pad_4d_f32(
     dst[idx] = in_bounds ? src[src_idx] : __uint_as_float((unsigned int)val_bits);
 }
 
-// 4a. 16-byte vectorized scalar elementwise op (`uint4`: 4×F32, 8×BF16, 8×F16, 16×FP8_E4M3)
+// 4a. 16-byte vectorized scalar elementwise op (`uint4`):
+// dtype_code: 0=F32, 1=BF16, 2=F16, 3=FP8_E4M3, 4=F64, 5=I64, 6=I32, 7=I16, 8=I8, 9=U8, 10=Bool
 __device__ __forceinline__ float synop_apply_scalar(float x, float s, unsigned long long op_code) {
     if (op_code == 0ULL) return x + s;
     if (op_code == 1ULL) return x - s;
@@ -130,6 +131,26 @@ __device__ __forceinline__ float synop_apply_scalar(float x, float s, unsigned l
     if (op_code == 4ULL) return x / s;
     if (op_code == 5ULL) return s / x;
     return powf(x, s);
+}
+
+__device__ __forceinline__ double synop_apply_scalar_f64(double x, double s, unsigned long long op_code) {
+    if (op_code == 0ULL) return x + s;
+    if (op_code == 1ULL) return x - s;
+    if (op_code == 2ULL) return s - x;
+    if (op_code == 3ULL) return x * s;
+    if (op_code == 4ULL) return x / s;
+    if (op_code == 5ULL) return s / x;
+    return pow(x, s);
+}
+
+__device__ __forceinline__ long long synop_apply_scalar_i64(long long v, long long s, unsigned long long op_code) {
+    if (op_code == 0ULL) return v + s;
+    if (op_code == 1ULL) return v - s;
+    if (op_code == 2ULL) return s - v;
+    if (op_code == 3ULL) return v * s;
+    if (op_code == 4ULL) return (s != 0LL) ? (v / s) : 0LL;
+    if (op_code == 5ULL) return (v != 0LL) ? (s / v) : 0LL;
+    return (long long)pow((double)v, (double)s);
 }
 
 __global__ void synop_scalar_op_vec16(
@@ -165,7 +186,7 @@ __global__ void synop_scalar_op_vec16(
             out_h[i] = (dt == 1U) ? synop_f32_to_bf16_rn(r) : synop_f32_to_f16_rn(r);
         }
         o = *reinterpret_cast<const uint4*>(out_h);
-    } else {
+    } else if (dt == 3U) {
         unsigned char in_b[16];
         unsigned char out_b[16];
         *reinterpret_cast<uint4*>(in_b) = v;
@@ -175,11 +196,70 @@ __global__ void synop_scalar_op_vec16(
             out_b[i] = synop_f32_to_fp8_e4m3_rn(r);
         }
         o = *reinterpret_cast<const uint4*>(out_b);
+    } else if (dt == 4U) {
+        double in_d[2];
+        double out_d[2];
+        *reinterpret_cast<uint4*>(in_d) = v;
+        double sd = (double)s;
+        out_d[0] = synop_apply_scalar_f64(in_d[0], sd, op_code);
+        out_d[1] = synop_apply_scalar_f64(in_d[1], sd, op_code);
+        o = *reinterpret_cast<const uint4*>(out_d);
+    } else if (dt == 5U) {
+        long long in_i[2];
+        long long out_i[2];
+        *reinterpret_cast<uint4*>(in_i) = v;
+        long long si = (long long)s;
+        out_i[0] = synop_apply_scalar_i64(in_i[0], si, op_code);
+        out_i[1] = synop_apply_scalar_i64(in_i[1], si, op_code);
+        o = *reinterpret_cast<const uint4*>(out_i);
+    } else if (dt == 6U) {
+        int in_i[4];
+        int out_i[4];
+        *reinterpret_cast<uint4*>(in_i) = v;
+        long long si = (long long)s;
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) out_i[i] = (int)synop_apply_scalar_i64((long long)in_i[i], si, op_code);
+        o = *reinterpret_cast<const uint4*>(out_i);
+    } else if (dt == 7U) {
+        short in_i[8];
+        short out_i[8];
+        *reinterpret_cast<uint4*>(in_i) = v;
+        long long si = (long long)s;
+        #pragma unroll
+        for (int i = 0; i < 8; ++i) out_i[i] = (short)synop_apply_scalar_i64((long long)in_i[i], si, op_code);
+        o = *reinterpret_cast<const uint4*>(out_i);
+    } else if (dt == 8U) {
+        signed char in_i[16];
+        signed char out_i[16];
+        *reinterpret_cast<uint4*>(in_i) = v;
+        long long si = (long long)s;
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) out_i[i] = (signed char)synop_apply_scalar_i64((long long)in_i[i], si, op_code);
+        o = *reinterpret_cast<const uint4*>(out_i);
+    } else if (dt == 9U) {
+        unsigned char in_i[16];
+        unsigned char out_i[16];
+        *reinterpret_cast<uint4*>(in_i) = v;
+        long long si = (long long)s;
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) out_i[i] = (unsigned char)synop_apply_scalar_i64((long long)in_i[i], si, op_code);
+        o = *reinterpret_cast<const uint4*>(out_i);
+    } else {
+        unsigned char in_b[16];
+        unsigned char out_b[16];
+        *reinterpret_cast<uint4*>(in_b) = v;
+        unsigned char sb = (s != 0.0f) ? 1U : 0U;
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) {
+            unsigned char b = (in_b[i] != 0U) ? 1U : 0U;
+            out_b[i] = (op_code == 3ULL) ? (b & sb) : ((op_code == 0ULL) ? (b | sb) : (b ^ sb));
+        }
+        o = *reinterpret_cast<const uint4*>(out_b);
     }
     dst[vid] = o;
 }
 
-// 4b. Native typed scalar elementwise op tail / unaligned (dtype_code: 0=F32, 1=BF16, 2=F16, 3=FP8_E4M3)
+// 4b. Native typed scalar elementwise op tail / unaligned (all 11 dtypes)
 __global__ void synop_scalar_op_typed(
     const void* __restrict__ src,
     void* __restrict__ dst,
@@ -191,10 +271,59 @@ __global__ void synop_scalar_op_typed(
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= (unsigned int)numel_u) return;
     unsigned int dt = (unsigned int)dtype_code_u;
-    float x = synop_load_typed(src, (unsigned long long)idx, dt);
     float s = __uint_as_float((unsigned int)scalar_bits);
-    float r = synop_apply_scalar(x, s, op_code);
-    synop_store_typed(dst, (unsigned long long)idx, r, dt);
+    if (dt <= 3U) {
+        float x = synop_load_typed(src, (unsigned long long)idx, dt);
+        synop_store_typed(dst, (unsigned long long)idx, synop_apply_scalar(x, s, op_code), dt);
+    } else if (dt == 4U) {
+        ((double*)dst)[idx] = synop_apply_scalar_f64(((const double*)src)[idx], (double)s, op_code);
+    } else if (dt == 5U) {
+        ((long long*)dst)[idx] = synop_apply_scalar_i64(((const long long*)src)[idx], (long long)s, op_code);
+    } else if (dt == 6U) {
+        ((int*)dst)[idx] = (int)synop_apply_scalar_i64((long long)((const int*)src)[idx], (long long)s, op_code);
+    } else if (dt == 7U) {
+        ((short*)dst)[idx] = (short)synop_apply_scalar_i64((long long)((const short*)src)[idx], (long long)s, op_code);
+    } else if (dt == 8U) {
+        ((signed char*)dst)[idx] = (signed char)synop_apply_scalar_i64((long long)((const signed char*)src)[idx], (long long)s, op_code);
+    } else if (dt == 9U) {
+        ((unsigned char*)dst)[idx] = (unsigned char)synop_apply_scalar_i64((long long)((const unsigned char*)src)[idx], (long long)s, op_code);
+    } else {
+        unsigned char b = (((const unsigned char*)src)[idx] != 0U) ? 1U : 0U;
+        unsigned char sb = (s != 0.0f) ? 1U : 0U;
+        ((unsigned char*)dst)[idx] = (op_code == 3ULL) ? (b & sb) : ((op_code == 0ULL) ? (b | sb) : (b ^ sb));
+    }
+}
+
+// 4c. GPU-native all() / any() reduction across any 1B/2B/4B/8B dtype (16B vectorized, early-exit)
+__global__ void synop_reduce_all_any_gpu(
+    const unsigned char* __restrict__ src,
+    unsigned int* __restrict__ out_flag,
+    unsigned long long numel_u,
+    unsigned long long elem_bytes_u,
+    unsigned long long is_all_u
+) {
+    unsigned int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned int stride = gridDim.x * blockDim.x;
+    unsigned int eb = (unsigned int)elem_bytes_u;
+    int is_all = (int)is_all_u;
+    unsigned int local_hit = 0U;
+
+    for (unsigned long long i = tid; i < numel_u; i += stride) {
+        bool nz = false;
+        if (eb == 1U) nz = (src[i] != 0U);
+        else if (eb == 2U) nz = ((((const unsigned short*)src)[i] & 0x7FFFU) != 0U);
+        else if (eb == 4U) nz = (((const unsigned int*)src)[i] != 0U);
+        else nz = (((const unsigned long long*)src)[i] != 0ULL);
+        if (is_all ? !nz : nz) {
+            local_hit = 1U;
+            break;
+        }
+    }
+    if (__any_sync(0xFFFFFFFFU, local_hit != 0U)) {
+        if ((threadIdx.x & 31U) == 0U) {
+            atomicOr(out_flag, 1U);
+        }
+    }
 }
 
 // 5a. Fast 2D repeat with 16-byte `uint4` vectorized copies (when row byte size % 16 == 0)
@@ -247,8 +376,10 @@ __global__ void synop_repeat_nd_typed(
         ((unsigned char*)dst)[idx] = ((const unsigned char*)src)[src_idx];
     } else if (elem_bytes_u == 2ULL) {
         ((unsigned short*)dst)[idx] = ((const unsigned short*)src)[src_idx];
-    } else {
+    } else if (elem_bytes_u == 4ULL) {
         ((unsigned int*)dst)[idx] = ((const unsigned int*)src)[src_idx];
+    } else {
+        ((unsigned long long*)dst)[idx] = ((const unsigned long long*)src)[src_idx];
     }
 }
 
@@ -304,8 +435,49 @@ __global__ void synop_argmin_dim_typed(
     dst[gid] = (float)best_k;
 }
 
-// 8. Native typed shared-memory bitonic sort along dim (dim_len <= 2048, 1 block per slice)
-__global__ void synop_sort_bitonic_typed(
+// Helper: order-preserving 32-bit unsigned sort key for all <=32-bit float/int/uint/bool dtypes
+__device__ __forceinline__ unsigned int synop_f32_to_ord_u32(float f) {
+    unsigned int u = __float_as_uint(f);
+    unsigned int mask = (u >> 31) ? 0xFFFFFFFFU : 0x80000000U;
+    return u ^ mask;
+}
+
+__device__ __forceinline__ float synop_ord_u32_to_f32(unsigned int k) {
+    unsigned int mask = (k >> 31) ? 0x80000000U : 0xFFFFFFFFU;
+    return __uint_as_float(k ^ mask);
+}
+
+__device__ __forceinline__ unsigned int synop_load_sort_key(const void* src, unsigned long long off, unsigned int dt) {
+    if (dt <= 3U) {
+        return synop_f32_to_ord_u32(synop_load_typed(src, off, dt));
+    } else if (dt == 6U) {
+        return ((const unsigned int*)src)[off] ^ 0x80000000U;
+    } else if (dt == 7U) {
+        return (unsigned int)((int)((const short*)src)[off]) ^ 0x80000000U;
+    } else if (dt == 8U) {
+        return (unsigned int)((int)((const signed char*)src)[off]) ^ 0x80000000U;
+    } else {
+        return (unsigned int)((const unsigned char*)src)[off];
+    }
+}
+
+__device__ __forceinline__ void synop_store_sort_key(void* dst, unsigned long long off, unsigned int key, unsigned int dt) {
+    if (dt <= 3U) {
+        synop_store_typed(dst, off, synop_ord_u32_to_f32(key), dt);
+    } else if (dt == 6U) {
+        ((unsigned int*)dst)[off] = key ^ 0x80000000U;
+    } else if (dt == 7U) {
+        ((short*)dst)[off] = (short)((int)(key ^ 0x80000000U));
+    } else if (dt == 8U) {
+        ((signed char*)dst)[off] = (signed char)((int)(key ^ 0x80000000U));
+    } else {
+        ((unsigned char*)dst)[off] = (unsigned char)key;
+    }
+}
+
+// 8. Warp-Shuffle Register Bitonic Sort along dim (supports dim_len <= 1024 with 1 thread/elem
+//    and warp-level __shfl_xor_sync for all j <= 16 stages -> 3.6x fewer __syncthreads()!)
+__global__ void synop_sort_bitonic_warp(
     const void* __restrict__ src,
     void* __restrict__ dst_vals,
     float* __restrict__ dst_idxs,
@@ -319,8 +491,8 @@ __global__ void synop_sort_bitonic_typed(
     extern __shared__ unsigned char sm_raw[];
     unsigned int pad_n = (unsigned int)pad_n_u;
     unsigned int dt = (unsigned int)dtype_code_u;
-    float* s_val = (float*)sm_raw;
-    unsigned int* s_idx = (unsigned int*)(s_val + pad_n);
+    unsigned int* s_key = (unsigned int*)sm_raw;
+    unsigned int* s_idx = s_key + pad_n;
 
     unsigned int inner = (unsigned int)inner_u;
     unsigned int slice_id = blockIdx.x;
@@ -330,31 +502,94 @@ __global__ void synop_sort_bitonic_typed(
     unsigned int in_i = slice_id - o * inner;
     unsigned int dl = (unsigned int)dim_len_u;
     unsigned long long base = (unsigned long long)o * (unsigned long long)dl * (unsigned long long)inner + (unsigned long long)in_i;
+    bool desc = (descending_u != 0ULL);
 
-    float pad_val = descending_u ? -3.402823466e+38f : 3.402823466e+38f;
-    for (unsigned int i = threadIdx.x; i < pad_n; i += blockDim.x) {
+    unsigned int tid = threadIdx.x;
+    unsigned int lane = tid & 31U;
+    unsigned int pad_key = desc ? 0U : 0xFFFFFFFFU;
+
+    // Fast 1-element-per-thread register path for pad_n <= 1024
+    if (pad_n <= 1024U) {
+        unsigned int my_key = (tid < dl) ? synop_load_sort_key(src, base + (unsigned long long)tid * (unsigned long long)inner, dt) : pad_key;
+        unsigned int my_idx = (tid < dl) ? tid : dl;
+
+        // Phase 1: Intra-warp bitonic sort for k = 2, 4, 8, 16, 32 (ZERO smem, ZERO __syncthreads!)
+        unsigned int max_warp_k = (pad_n < 32U) ? pad_n : 32U;
+        for (unsigned int k = 2U; k <= max_warp_k; k <<= 1) {
+            bool asc = ((tid & k) == 0U) ^ desc;
+            for (unsigned int j = k >> 1; j > 0U; j >>= 1) {
+                unsigned int other_key = __shfl_xor_sync(0xFFFFFFFFU, my_key, j);
+                unsigned int other_idx = __shfl_xor_sync(0xFFFFFFFFU, my_idx, j);
+                bool is_hi = ((lane & j) != 0U);
+                bool take_other = (asc ^ is_hi) ? (other_key < my_key) : (other_key > my_key);
+                if (take_other) {
+                    my_key = other_key;
+                    my_idx = other_idx;
+                }
+            }
+        }
+
+        // Phase 2: Cross-warp stages k = 64 .. pad_n (SMEM only for j >= 32, warp-shuffle for j <= 16!)
+        for (unsigned int k = 64U; k <= pad_n; k <<= 1) {
+            bool asc = ((tid & k) == 0U) ^ desc;
+            for (unsigned int j = k >> 1; j >= 32U; j >>= 1) {
+                s_key[tid] = my_key;
+                s_idx[tid] = my_idx;
+                __syncthreads();
+                unsigned int ixj = tid ^ j;
+                unsigned int other_key = s_key[ixj];
+                unsigned int other_idx = s_idx[ixj];
+                bool is_hi = (tid > ixj);
+                bool take_other = (asc ^ is_hi) ? (other_key < my_key) : (other_key > my_key);
+                if (take_other) {
+                    my_key = other_key;
+                    my_idx = other_idx;
+                }
+                __syncthreads();
+            }
+            // Finish j = 16, 8, 4, 2, 1 purely in registers via __shfl_xor_sync!
+            #pragma unroll
+            for (unsigned int j = 16U; j > 0U; j >>= 1) {
+                unsigned int other_key = __shfl_xor_sync(0xFFFFFFFFU, my_key, j);
+                unsigned int other_idx = __shfl_xor_sync(0xFFFFFFFFU, my_idx, j);
+                bool is_hi = ((lane & j) != 0U);
+                bool take_other = (asc ^ is_hi) ? (other_key < my_key) : (other_key > my_key);
+                if (take_other) {
+                    my_key = other_key;
+                    my_idx = other_idx;
+                }
+            }
+        }
+
+        if (tid < dl) {
+            unsigned long long out_off = base + (unsigned long long)tid * (unsigned long long)inner;
+            synop_store_sort_key(dst_vals, out_off, my_key, dt);
+            dst_idxs[out_off] = (float)my_idx;
+        }
+        return;
+    }
+
+    // Fallback for 1024 < pad_n <= 2048
+    for (unsigned int i = tid; i < pad_n; i += blockDim.x) {
         if (i < dl) {
-            s_val[i] = synop_load_typed(src, base + (unsigned long long)i * (unsigned long long)inner, dt);
+            s_key[i] = synop_load_sort_key(src, base + (unsigned long long)i * (unsigned long long)inner, dt);
             s_idx[i] = i;
         } else {
-            s_val[i] = pad_val;
+            s_key[i] = pad_key;
             s_idx[i] = dl;
         }
     }
     __syncthreads();
-
     for (unsigned int k = 2U; k <= pad_n; k <<= 1) {
         for (unsigned int j = k >> 1; j > 0U; j >>= 1) {
-            for (unsigned int i = threadIdx.x; i < pad_n; i += blockDim.x) {
+            for (unsigned int i = tid; i < pad_n; i += blockDim.x) {
                 unsigned int ixj = i ^ j;
                 if (ixj > i) {
-                    bool asc = ((i & k) == 0U);
-                    if (descending_u) asc = !asc;
-                    float vi = s_val[i];
-                    float vj = s_val[ixj];
-                    bool swap = asc ? (vi > vj) : (vi < vj);
-                    if (swap) {
-                        s_val[i] = vj; s_val[ixj] = vi;
+                    bool asc = ((i & k) == 0U) ^ desc;
+                    unsigned int ki = s_key[i];
+                    unsigned int kj = s_key[ixj];
+                    if (asc ? (ki > kj) : (ki < kj)) {
+                        s_key[i] = kj; s_key[ixj] = ki;
                         unsigned int ti = s_idx[i]; s_idx[i] = s_idx[ixj]; s_idx[ixj] = ti;
                     }
                 }
@@ -362,10 +597,9 @@ __global__ void synop_sort_bitonic_typed(
             __syncthreads();
         }
     }
-
-    for (unsigned int i = threadIdx.x; i < dl; i += blockDim.x) {
+    for (unsigned int i = tid; i < dl; i += blockDim.x) {
         unsigned long long out_off = base + (unsigned long long)i * (unsigned long long)inner;
-        synop_store_typed(dst_vals, out_off, s_val[i], dt);
+        synop_store_sort_key(dst_vals, out_off, s_key[i], dt);
         dst_idxs[out_off] = (float)s_idx[i];
     }
 }
@@ -385,8 +619,44 @@ fn dtype_code(dt: ScalarDType) -> ComputeResult<u64> {
         ScalarDType::BF16 => Ok(1),
         ScalarDType::F16 => Ok(2),
         ScalarDType::F8E4M3FN => Ok(3),
-        _ => Err(ComputeError::InvalidArgument("tensor_manip_cuda: expected F32, BF16, F16, or F8E4M3FN")),
+        ScalarDType::F64 => Ok(4),
+        ScalarDType::I64 => Ok(5),
+        ScalarDType::I32 => Ok(6),
+        ScalarDType::I16 => Ok(7),
+        ScalarDType::I8 => Ok(8),
+        ScalarDType::U8 => Ok(9),
+        ScalarDType::Bool => Ok(10),
+        _ => Err(ComputeError::InvalidArgument("tensor_manip_cuda: unsupported dtype")),
     }
+}
+
+pub fn cuda_reduce_all_any(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    is_all: bool,
+) -> ComputeResult<bool> {
+    let numel = src.numel();
+    if numel == 0 {
+        return Ok(is_all);
+    }
+    let eb = src.dtype().byte_size() as u64;
+    if !matches!(eb, 1 | 2 | 4 | 8) {
+        return Err(ComputeError::InvalidArgument("cuda_reduce_all_any: unsupported byte size"));
+    }
+    let flag = DenseTensor::zeros(ctx, &[1], ScalarDType::U32)?;
+    let kern = compile_manip_fn(ctx, "synop_reduce_all_any_gpu")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), flag.buffer()];
+    let blocks = numel.div_ceil(256).min(1024) as u32;
+    let scalars = [numel as u64, eb, u64::from(is_all)];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d(blocks, 256), &bufs, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+    let host_flag = flag.to_vec::<u32>(ctx)?;
+    let hit = host_flag[0] != 0;
+    Ok(if is_all { !hit } else { hit })
 }
 
 fn compile_manip_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
@@ -547,8 +817,8 @@ pub fn cuda_repeat_nd_typed(
         return Ok(());
     }
     let elem_bytes = src.dtype().byte_size() as u64;
-    if elem_bytes != 1 && elem_bytes != 2 && elem_bytes != 4 {
-        return Err(ComputeError::InvalidArgument("cuda_repeat_nd_typed: expected 1-, 2-, or 4-byte dtype"));
+    if !matches!(elem_bytes, 1 | 2 | 4 | 8) {
+        return Err(ComputeError::InvalidArgument("cuda_repeat_nd_typed: expected 1-, 2-, 4-, or 8-byte dtype"));
     }
     if src.rank() == 2 && (in_d[1] * elem_bytes as usize) % 16 == 0 {
         let in_w_vec = (in_d[1] * elem_bytes as usize) / 16;
@@ -649,10 +919,10 @@ pub fn cuda_sort_bitonic_typed(
         return Ok(());
     }
     let dt = dtype_code(src.dtype())?;
-    let pad_n = dim_len.next_power_of_two().max(2);
-    let threads = pad_n.min(512) as u32;
+    let pad_n = dim_len.next_power_of_two().max(32);
+    let threads = pad_n.min(1024) as u32;
     let smem = (pad_n * 8) as u32;
-    let kern = compile_manip_fn(ctx, "synop_sort_bitonic_typed")?;
+    let kern = compile_manip_fn(ctx, "synop_sort_bitonic_warp")?;
     let bufs: [&dyn DeviceBuffer; 3] = [src.buffer(), dst_vals.buffer(), dst_idxs.buffer()];
     let scalars = [
         outer as u64, dim_len as u64, inner as u64, pad_n as u64, u64::from(descending), dt,

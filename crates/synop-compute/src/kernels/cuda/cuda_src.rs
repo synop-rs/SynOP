@@ -689,7 +689,64 @@ __device__ __forceinline__ void synop_mma_m16n8k16_t(
     }
 }
 
-template <int HEAD_DIM, bool EXACT_D, bool IS_F16 = false>
+__device__ __forceinline__ unsigned int synop_fp8x2_to_bf16x2(unsigned short packed_fp8) {
+    unsigned char b0 = (unsigned char)(packed_fp8 & 0xFFU);
+    unsigned char b1 = (unsigned char)(packed_fp8 >> 8);
+    auto dec_bf16 = [](unsigned char v) -> unsigned int {
+        unsigned int sign = ((unsigned int)(v & 0x80U)) << 8;
+        unsigned int exp = (v >> 3) & 0x0FU;
+        unsigned int mant = v & 0x07U;
+        if (exp == 0U) {
+            if (mant == 0U) return sign;
+            float f = (float)mant * (1.0f / 512.0f);
+            unsigned int u = __float_as_uint(sign ? -f : f);
+            return (u >> 16) & 0xFFFFU;
+        }
+        if (exp == 15U && mant == 7U) return sign | 0x7FC0U;
+        return sign | ((exp + 120U) << 7) | (mant << 4);
+    };
+    return dec_bf16(b0) | (dec_bf16(b1) << 16);
+}
+
+__device__ __forceinline__ unsigned short synop_pack_fp8x2(float a, float b) {
+    auto enc = [](float x) -> unsigned char {
+        unsigned int bits = __float_as_uint(x);
+        unsigned char sign = (unsigned char)((bits >> 24) & 0x80U);
+        float ax = fabsf(x);
+        if (ax != ax) return (unsigned char)(sign | 0x7FU);
+        if (ax >= 448.0f) return (unsigned char)(sign | 0x7EU);
+        if (ax < (1.0f / 512.0f)) return (unsigned char)(sign | ((unsigned int)rintf(ax * 512.0f) & 0x07U));
+        unsigned int ab = __float_as_uint(ax);
+        int exp = (int)((ab >> 23) & 0xFFU) - 120;
+        if (exp <= 0) {
+            unsigned int q = (unsigned int)rintf(ax * 512.0f);
+            return (q >= 8U) ? (unsigned char)(sign | (1U << 3)) : (unsigned char)(sign | (q & 0x07U));
+        }
+        unsigned int mant = (ab >> 20) & 0x07U;
+        unsigned int rem = ab & 0xFFFFFU;
+        unsigned int code = ((unsigned int)exp << 3) | mant;
+        if (rem > 0x80000U || (rem == 0x80000U && (code & 1U))) code += 1U;
+        if (code > 0x7EU) code = 0x7EU;
+        return (unsigned char)(sign | code);
+    };
+    return (unsigned short)enc(a) | ((unsigned short)enc(b) << 8);
+}
+
+__device__ __forceinline__ void synop_unpack_fp8x8_to_smem_bf16(uint4* smem_dst, const uint2* gmem_src, bool ok) {
+    if (!ok) {
+        *smem_dst = make_uint4(0U, 0U, 0U, 0U);
+        return;
+    }
+    uint2 raw = *gmem_src;
+    uint4 out;
+    out.x = synop_fp8x2_to_bf16x2((unsigned short)(raw.x & 0xFFFFU));
+    out.y = synop_fp8x2_to_bf16x2((unsigned short)(raw.x >> 16));
+    out.z = synop_fp8x2_to_bf16x2((unsigned short)(raw.y & 0xFFFFU));
+    out.w = synop_fp8x2_to_bf16x2((unsigned short)(raw.y >> 16));
+    *smem_dst = out;
+}
+
+template <int HEAD_DIM, bool EXACT_D, bool IS_F16 = false, bool IS_FP8 = false>
 __device__ void synop_fa2_mma_bf16_impl(
     const unsigned short* __restrict__ Q,
     const unsigned short* __restrict__ K,
@@ -747,6 +804,10 @@ __device__ void synop_fa2_mma_bf16_impl(
     const unsigned short* k_head = K + bh_kv * kv_stride * d_stride;
     const unsigned short* v_head = V + bh_kv * kv_stride * d_stride;
     unsigned short* o_head = O + bh * s_q * d_stride;
+    const unsigned char* q_head_fp8 = ((const unsigned char*)Q) + bh * s_q * d_stride;
+    const unsigned char* k_head_fp8 = ((const unsigned char*)K) + bh_kv * kv_stride * d_stride;
+    const unsigned char* v_head_fp8 = ((const unsigned char*)V) + bh_kv * kv_stride * d_stride;
+    unsigned char* o_head_fp8 = ((unsigned char*)O) + bh * s_q * d_stride;
     float* lse_head = LSE + bh * s_q;
 
     float scale = __uint_as_float((unsigned int)scale_bits);
@@ -757,7 +818,7 @@ __device__ void synop_fa2_mma_bf16_impl(
     unsigned long long row0 = q_warp_base + (unsigned long long)group_id;
     unsigned long long row1 = row0 + 8ULL;
 
-    // 1. Load Q[16, HEAD_DIM] directly into registers once via 32-bit aligned loads (never reloaded!)
+    // 1. Load Q[16, HEAD_DIM] directly into registers once (never reloaded!)
     unsigned int q_reg[K_STEPS][4];
     #pragma unroll
     for (int ks = 0; ks < K_STEPS; ++ks) {
@@ -766,17 +827,29 @@ __device__ void synop_fa2_mma_bf16_impl(
         bool ok_c0 = EXACT_D || (c0 < actual_d_i);
         bool ok_c8 = EXACT_D || (c8 < actual_d_i);
         if (row0 < s_q) {
-            const unsigned short* qr0 = q_head + row0 * d_stride;
-            q_reg[ks][0] = ok_c0 ? *(const unsigned int*)(qr0 + c0) : 0U;
-            q_reg[ks][2] = ok_c8 ? *(const unsigned int*)(qr0 + c8) : 0U;
+            if (IS_FP8) {
+                const unsigned char* qr0 = q_head_fp8 + row0 * d_stride;
+                q_reg[ks][0] = ok_c0 ? synop_fp8x2_to_bf16x2(*(const unsigned short*)(qr0 + c0)) : 0U;
+                q_reg[ks][2] = ok_c8 ? synop_fp8x2_to_bf16x2(*(const unsigned short*)(qr0 + c8)) : 0U;
+            } else {
+                const unsigned short* qr0 = q_head + row0 * d_stride;
+                q_reg[ks][0] = ok_c0 ? *(const unsigned int*)(qr0 + c0) : 0U;
+                q_reg[ks][2] = ok_c8 ? *(const unsigned int*)(qr0 + c8) : 0U;
+            }
         } else {
             q_reg[ks][0] = 0U;
             q_reg[ks][2] = 0U;
         }
         if (row1 < s_q) {
-            const unsigned short* qr1 = q_head + row1 * d_stride;
-            q_reg[ks][1] = ok_c0 ? *(const unsigned int*)(qr1 + c0) : 0U;
-            q_reg[ks][3] = ok_c8 ? *(const unsigned int*)(qr1 + c8) : 0U;
+            if (IS_FP8) {
+                const unsigned char* qr1 = q_head_fp8 + row1 * d_stride;
+                q_reg[ks][1] = ok_c0 ? synop_fp8x2_to_bf16x2(*(const unsigned short*)(qr1 + c0)) : 0U;
+                q_reg[ks][3] = ok_c8 ? synop_fp8x2_to_bf16x2(*(const unsigned short*)(qr1 + c8)) : 0U;
+            } else {
+                const unsigned short* qr1 = q_head + row1 * d_stride;
+                q_reg[ks][1] = ok_c0 ? *(const unsigned int*)(qr1 + c0) : 0U;
+                q_reg[ks][3] = ok_c8 ? *(const unsigned int*)(qr1 + c8) : 0U;
+            }
         } else {
             q_reg[ks][1] = 0U;
             q_reg[ks][3] = 0U;
@@ -813,10 +886,15 @@ __device__ void synop_fa2_mma_bf16_impl(
             int cv = v % VEC_PER_ROW;
             unsigned long long g_kv = tile_kv_start + (unsigned long long)r;
             bool ok = (g_kv < valid_kv_len) && (EXACT_D || cv < actual_vecs);
-            const uint4* kp = (const uint4*)(k_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
-            synop_cp_async_cg_16(((uint4*)(dst_k + r * D_PAD)) + cv, kp, ok);
+            if (IS_FP8) {
+                const uint2* kp8 = (const uint2*)(k_head_fp8 + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
+                synop_unpack_fp8x8_to_smem_bf16(((uint4*)(dst_k + r * D_PAD)) + cv, kp8, ok);
+            } else {
+                const uint4* kp = (const uint4*)(k_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
+                synop_cp_async_cg_16(((uint4*)(dst_k + r * D_PAD)) + cv, kp, ok);
+            }
         }
-        synop_cp_async_commit();
+        if (!IS_FP8) synop_cp_async_commit();
     };
     auto issue_v_tile = [&](unsigned long long tile_kv_start, unsigned short* dst_v) {
         #pragma unroll
@@ -825,10 +903,15 @@ __device__ void synop_fa2_mma_bf16_impl(
             int cv = v % VEC_PER_ROW;
             unsigned long long g_kv = tile_kv_start + (unsigned long long)r;
             bool ok = (g_kv < valid_kv_len) && (EXACT_D || cv < actual_vecs);
-            const uint4* vp = (const uint4*)(v_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
-            synop_cp_async_cg_16(((uint4*)(dst_v + r * D_PAD)) + cv, vp, ok);
+            if (IS_FP8) {
+                const uint2* vp8 = (const uint2*)(v_head_fp8 + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
+                synop_unpack_fp8x8_to_smem_bf16(((uint4*)(dst_v + r * D_PAD)) + cv, vp8, ok);
+            } else {
+                const uint4* vp = (const uint4*)(v_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
+                synop_cp_async_cg_16(((uint4*)(dst_v + r * D_PAD)) + cv, vp, ok);
+            }
         }
-        synop_cp_async_commit();
+        if (!IS_FP8) synop_cp_async_commit();
     };
     auto issue_kv_tile = [&](unsigned long long tile_kv_start, int stg) {
         unsigned short* sm_k_stg = (stg == 0) ? sm_k0 : sm_k1;
@@ -839,12 +922,19 @@ __device__ void synop_fa2_mma_bf16_impl(
             int cv = v % VEC_PER_ROW;
             unsigned long long g_kv = tile_kv_start + (unsigned long long)r;
             bool ok = (g_kv < valid_kv_len) && (EXACT_D || cv < actual_vecs);
-            const uint4* kp = (const uint4*)(k_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
-            const uint4* vp = (const uint4*)(v_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
-            synop_cp_async_cg_16(((uint4*)(sm_k_stg + r * D_PAD)) + cv, kp, ok);
-            synop_cp_async_cg_16(((uint4*)(sm_v_stg + r * D_PAD)) + cv, vp, ok);
+            if (IS_FP8) {
+                const uint2* kp8 = (const uint2*)(k_head_fp8 + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
+                const uint2* vp8 = (const uint2*)(v_head_fp8 + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
+                synop_unpack_fp8x8_to_smem_bf16(((uint4*)(sm_k_stg + r * D_PAD)) + cv, kp8, ok);
+                synop_unpack_fp8x8_to_smem_bf16(((uint4*)(sm_v_stg + r * D_PAD)) + cv, vp8, ok);
+            } else {
+                const uint4* kp = (const uint4*)(k_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
+                const uint4* vp = (const uint4*)(v_head + (ok ? g_kv : 0ULL) * d_stride) + (ok ? cv : 0);
+                synop_cp_async_cg_16(((uint4*)(sm_k_stg + r * D_PAD)) + cv, kp, ok);
+                synop_cp_async_cg_16(((uint4*)(sm_v_stg + r * D_PAD)) + cv, vp, ok);
+            }
         }
-        synop_cp_async_commit();
+        if (!IS_FP8) synop_cp_async_commit();
     };
 
     // 2. Main FlashAttention-2 KV Tile Loop (Bc = 32)
@@ -1079,12 +1169,17 @@ __device__ void synop_fa2_mma_bf16_impl(
     const float LN2 = 0.6931471805599453f;
     if (row0 < s_q) {
         unsigned short* out0 = o_head + row0 * d_stride;
+        unsigned char* out0_fp8 = o_head_fp8 + row0 * d_stride;
         #pragma unroll
         for (int dt = 0; dt < D_TILES; ++dt) {
             int c = dt * 8 + t_in_g * 2;
             if (EXACT_D || c < actual_d_i) {
-                unsigned int packed = synop_pack_half2_t<IS_F16>(o_acc[dt][0] * inv_l0, o_acc[dt][1] * inv_l0);
-                *(unsigned int*)(out0 + c) = packed;
+                if (IS_FP8) {
+                    *(unsigned short*)(out0_fp8 + c) = synop_pack_fp8x2(o_acc[dt][0] * inv_l0, o_acc[dt][1] * inv_l0);
+                } else {
+                    unsigned int packed = synop_pack_half2_t<IS_F16>(o_acc[dt][0] * inv_l0, o_acc[dt][1] * inv_l0);
+                    *(unsigned int*)(out0 + c) = packed;
+                }
             }
         }
         if (has_lse && t_in_g == 0) {
@@ -1093,12 +1188,17 @@ __device__ void synop_fa2_mma_bf16_impl(
     }
     if (row1 < s_q) {
         unsigned short* out1 = o_head + row1 * d_stride;
+        unsigned char* out1_fp8 = o_head_fp8 + row1 * d_stride;
         #pragma unroll
         for (int dt = 0; dt < D_TILES; ++dt) {
             int c = dt * 8 + t_in_g * 2;
             if (EXACT_D || c < actual_d_i) {
-                unsigned int packed = synop_pack_half2_t<IS_F16>(o_acc[dt][2] * inv_l1, o_acc[dt][3] * inv_l1);
-                *(unsigned int*)(out1 + c) = packed;
+                if (IS_FP8) {
+                    *(unsigned short*)(out1_fp8 + c) = synop_pack_fp8x2(o_acc[dt][2] * inv_l1, o_acc[dt][3] * inv_l1);
+                } else {
+                    unsigned int packed = synop_pack_half2_t<IS_F16>(o_acc[dt][2] * inv_l1, o_acc[dt][3] * inv_l1);
+                    *(unsigned int*)(out1 + c) = packed;
+                }
             }
         }
         if (has_lse && t_in_g == 0) {
@@ -1275,6 +1375,34 @@ SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d128_pad_fwd, 128, false)
 SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d256_fwd, 256, true)
 SYNOP_FA2_F16_KERNEL(synop_fa2_mma_f16_d256_pad_fwd, 256, false)
 #undef SYNOP_FA2_F16_KERNEL
+
+// Fused FP8 E4M3FN FA3/FA4 FlashAttention instantiations (zero HBM cast buffers!)
+#define SYNOP_FA3_FP8_KERNEL(NAME, HD, EXACT) \
+__global__ void NAME( \
+    const unsigned short* __restrict__ Q, \
+    const unsigned short* __restrict__ K, \
+    const unsigned short* __restrict__ V, \
+    unsigned short* __restrict__ O, \
+    float* __restrict__ LSE, \
+    unsigned long long b, unsigned long long h_q, unsigned long long h_kv, \
+    unsigned long long s_q, unsigned long long kv_stride, unsigned long long valid_kv_len, \
+    unsigned long long is_causal, unsigned long long has_lse, unsigned long long scale_bits, \
+    unsigned long long actual_d \
+) { \
+    synop_fa2_mma_bf16_impl<HD, EXACT, false, true>(Q, K, V, O, LSE, b, h_q, h_kv, s_q, kv_stride, valid_kv_len, is_causal, has_lse, scale_bits, actual_d); \
+}
+
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d32_fwd, 32, true)
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d32_pad_fwd, 32, false)
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d64_fwd, 64, true)
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d64_pad_fwd, 64, false)
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d96_fwd, 96, true)
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d96_pad_fwd, 96, false)
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d128_fwd, 128, true)
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d128_pad_fwd, 128, false)
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d256_fwd, 256, true)
+SYNOP_FA3_FP8_KERNEL(synop_fa3_mma_fp8_d256_pad_fwd, 256, false)
+#undef SYNOP_FA3_FP8_KERNEL
 
 // 3e-bwd. Fused Single-Kernel FlashAttention-2 BF16 Warp-MMA Backward (0 B O(N^2) HBM scratch!)
 //         Preprocess: D[row] = sum_d (bf16_to_f32(dO[row, d]) * bf16_to_f32(O[row, d]))

@@ -104,7 +104,7 @@ def main() -> None:
     except Exception as e:
         print(f"FP8 GEMM skipped: {e}")
 
-    # 8. FP8 E4M3FN SDPA (FA3/FA4 path), scalar_mul, and csr_spmm
+    # 8. FP8 E4M3FN SDPA (Fused FA3/FA4 kernel!) & scalar_mul
     try:
         qf = torch.randn(4, 16, 1024, 128, device="cuda")
         kf = torch.randn(4, 16, 1024, 128, device="cuda")
@@ -123,6 +123,39 @@ def main() -> None:
         rows.append(("scalar_mul [4096^2]", "fp8_e4m3", bench(lambda: sx8 * 2.5), bench(lambda: x_bf16 * 2.5)))
     except Exception as e:
         print(f"FP8 ops skipped: {e}")
+
+    # 9. Integer, Unsigned, F64, and Boolean full-dtype matrix
+    int_specs = [
+        ("f64", torch.float64),
+        ("i64", torch.int64),
+        ("i32", torch.int32),
+        ("i16", torch.int16),
+        ("i8", torch.int8),
+        ("u8", torch.uint8),
+    ]
+    for dt_name, t_dt in int_specs:
+        if t_dt == torch.float64:
+            x = torch.randn(2048, 2048, device="cuda", dtype=t_dt)
+            xr = torch.randn(512, 512, device="cuda", dtype=t_dt)
+        else:
+            x = torch.randint(1, 50, (2048, 2048), device="cuda", dtype=t_dt)
+            xr = torch.randint(1, 50, (512, 512), device="cuda", dtype=t_dt)
+        sx = to_synop(x)
+        sxr = to_synop(xr)
+        rows.append(("scalar_mul [2048^2]", dt_name, bench(lambda: sx * 3), bench(lambda: x * 3)))
+        rows.append(("repeat [512^2->2048^2]", dt_name, bench(lambda: sxr.repeat([4, 4])), bench(lambda: xr.repeat(4, 4))))
+        if dt_name in ("i32", "i16", "i8", "u8"):
+            xs = torch.randint(0, 100, (256, 1024), device="cuda", dtype=t_dt)
+            sxs = to_synop(xs)
+            rows.append(("sort [256, 1024]", dt_name, bench(lambda: sxs.sort(dim=-1)), bench(lambda: torch.sort(xs, dim=-1))))
+
+    # 10. Boolean ops (repeat, all, any)
+    xb = torch.ones(2048, 2048, device="cuda", dtype=torch.bool)
+    xbr = torch.ones(512, 512, device="cuda", dtype=torch.bool)
+    sxb, sxbr = to_synop(xb), to_synop(xbr)
+    rows.append(("repeat [512^2->2048^2]", "bool", bench(lambda: sxbr.repeat([4, 4])), bench(lambda: xbr.repeat(4, 4))))
+    rows.append(("all() [2048^2]", "bool", bench(lambda: sxb.all(), 5, 30), bench(lambda: bool(xb.all().item()), 5, 30)))
+    rows.append(("any() [2048^2]", "bool", bench(lambda: sxb.any(), 5, 30), bench(lambda: bool(xb.any().item()), 5, 30)))
 
     print()
     print("%-28s | %-8s | %10s | %12s | %10s" % ("Op", "DType", "SynOP (ms)", "PyTorch (ms)", "Speedup"))

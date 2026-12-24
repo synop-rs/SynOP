@@ -304,52 +304,46 @@ pub fn cuda_flash_sdpa_f32_strided(
     let gqa = h_q / h_kv;
     let algo = select_sdpa_algorithm(ctx, io_dtype, s_q, valid_kv_len, kv_stride, d, is_causal, gqa);
 
-    if algo == SdpaAlgorithm::FlashAttn3Fp8 {
-        // FA3 / Blackwell FA4 FP8 E4M3FN Attention: unpack FP8 Q/K/V -> BF16 and execute fused
-        // 2-stage cp.async Tensor Core FlashAttention, preserving FP8 output dtype.
-        let q_bf16 = q.cast(ctx, ScalarDType::BF16)?;
-        let k_bf16 = k.cast(ctx, ScalarDType::BF16)?;
-        let v_bf16 = v.cast(ctx, ScalarDType::BF16)?;
-        let o_shape: Vec<i64> = out.dims()[..out.rank()].iter().map(|&x| x as i64).collect();
-        let mut o_bf16 = DenseTensor::allocate(ctx, &o_shape, ScalarDType::BF16)?;
-        cuda_flash_sdpa_f32_strided(
-            ctx,
-            &q_bf16,
-            &k_bf16,
-            &v_bf16,
-            valid_kv_len,
-            is_causal,
-            scale,
-            &mut o_bf16,
-            lse_out,
-        )?;
-        *out = o_bf16.cast(ctx, ScalarDType::F8E4M3FN)?;
-        return Ok(());
-    }
-
-    if algo == SdpaAlgorithm::FlashMmaBf16 || algo == SdpaAlgorithm::FlashMmaF16 {
-        let is_f16_mma = algo == SdpaAlgorithm::FlashMmaF16;
-        let (entry, fwd_smem_bytes): (&str, u32) = match (is_f16_mma, d) {
-            (false, 32) => ("synop_fa2_mma_bf16_d32_fwd", 10_240),
-            (false, 1..=31) => ("synop_fa2_mma_bf16_d32_pad_fwd", 10_240),
-            (false, 64) => ("synop_fa2_mma_bf16_d64_fwd", 18_432),
-            (false, 33..=63) => ("synop_fa2_mma_bf16_d64_pad_fwd", 18_432),
-            (false, 96) => ("synop_fa2_mma_bf16_d96_fwd", 26_624),
-            (false, 65..=95) => ("synop_fa2_mma_bf16_d96_pad_fwd", 26_624),
-            (false, 128) => ("synop_fa2_mma_bf16_d128_fwd", 34_816),
-            (false, 97..=127) => ("synop_fa2_mma_bf16_d128_pad_fwd", 34_816),
-            (false, 256) => ("synop_fa2_mma_bf16_d256_fwd", 33_792),
-            (false, _) => ("synop_fa2_mma_bf16_d256_pad_fwd", 33_792),
-            (true, 32) => ("synop_fa2_mma_f16_d32_fwd", 10_240),
-            (true, 1..=31) => ("synop_fa2_mma_f16_d32_pad_fwd", 10_240),
-            (true, 64) => ("synop_fa2_mma_f16_d64_fwd", 18_432),
-            (true, 33..=63) => ("synop_fa2_mma_f16_d64_pad_fwd", 18_432),
-            (true, 96) => ("synop_fa2_mma_f16_d96_fwd", 26_624),
-            (true, 65..=95) => ("synop_fa2_mma_f16_d96_pad_fwd", 26_624),
-            (true, 128) => ("synop_fa2_mma_f16_d128_fwd", 34_816),
-            (true, 97..=127) => ("synop_fa2_mma_f16_d128_pad_fwd", 34_816),
-            (true, 256) => ("synop_fa2_mma_f16_d256_fwd", 33_792),
-            (true, _) => ("synop_fa2_mma_f16_d256_pad_fwd", 33_792),
+    if algo == SdpaAlgorithm::FlashMmaBf16
+        || algo == SdpaAlgorithm::FlashMmaF16
+        || algo == SdpaAlgorithm::FlashAttn3Fp8
+    {
+        let mode_id: u8 = match algo {
+            SdpaAlgorithm::FlashMmaBf16 => 0,
+            SdpaAlgorithm::FlashMmaF16 => 1,
+            _ => 2,
+        };
+        let (entry, fwd_smem_bytes): (&str, u32) = match (mode_id, d) {
+            (0, 32) => ("synop_fa2_mma_bf16_d32_fwd", 10_240),
+            (0, 1..=31) => ("synop_fa2_mma_bf16_d32_pad_fwd", 10_240),
+            (0, 64) => ("synop_fa2_mma_bf16_d64_fwd", 18_432),
+            (0, 33..=63) => ("synop_fa2_mma_bf16_d64_pad_fwd", 18_432),
+            (0, 96) => ("synop_fa2_mma_bf16_d96_fwd", 26_624),
+            (0, 65..=95) => ("synop_fa2_mma_bf16_d96_pad_fwd", 26_624),
+            (0, 128) => ("synop_fa2_mma_bf16_d128_fwd", 34_816),
+            (0, 97..=127) => ("synop_fa2_mma_bf16_d128_pad_fwd", 34_816),
+            (0, 256) => ("synop_fa2_mma_bf16_d256_fwd", 33_792),
+            (0, _) => ("synop_fa2_mma_bf16_d256_pad_fwd", 33_792),
+            (1, 32) => ("synop_fa2_mma_f16_d32_fwd", 10_240),
+            (1, 1..=31) => ("synop_fa2_mma_f16_d32_pad_fwd", 10_240),
+            (1, 64) => ("synop_fa2_mma_f16_d64_fwd", 18_432),
+            (1, 33..=63) => ("synop_fa2_mma_f16_d64_pad_fwd", 18_432),
+            (1, 96) => ("synop_fa2_mma_f16_d96_fwd", 26_624),
+            (1, 65..=95) => ("synop_fa2_mma_f16_d96_pad_fwd", 26_624),
+            (1, 128) => ("synop_fa2_mma_f16_d128_fwd", 34_816),
+            (1, 97..=127) => ("synop_fa2_mma_f16_d128_pad_fwd", 34_816),
+            (1, 256) => ("synop_fa2_mma_f16_d256_fwd", 33_792),
+            (1, _) => ("synop_fa2_mma_f16_d256_pad_fwd", 33_792),
+            (_, 32) => ("synop_fa3_mma_fp8_d32_fwd", 10_240),
+            (_, 1..=31) => ("synop_fa3_mma_fp8_d32_pad_fwd", 10_240),
+            (_, 64) => ("synop_fa3_mma_fp8_d64_fwd", 18_432),
+            (_, 33..=63) => ("synop_fa3_mma_fp8_d64_pad_fwd", 18_432),
+            (_, 96) => ("synop_fa3_mma_fp8_d96_fwd", 26_624),
+            (_, 65..=95) => ("synop_fa3_mma_fp8_d96_pad_fwd", 26_624),
+            (_, 128) => ("synop_fa3_mma_fp8_d128_fwd", 34_816),
+            (_, 97..=127) => ("synop_fa3_mma_fp8_d128_pad_fwd", 34_816),
+            (_, 256) => ("synop_fa3_mma_fp8_d256_fwd", 33_792),
+            (_, _) => ("synop_fa3_mma_fp8_d256_pad_fwd", 33_792),
         };
         let kern = compile_cuda_fn(ctx, entry)?;
         let (lse_buf, has_lse): (&dyn DeviceBuffer, u64) = match lse_out {
