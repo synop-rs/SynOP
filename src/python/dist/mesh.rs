@@ -23,6 +23,7 @@ use synop_dist::{
     MaskAwareKvClipper,
     MixedPrecisionPolicy,
     NcclApiVTable,
+    NcclCollectiveBackend,
     PipelineAction,
     PipelineSchedule1F1B,
     Placement,
@@ -113,6 +114,31 @@ impl PyDeviceMesh {
             ctxs.push(ComputeContext::cpu(1).map_err(dist_err)?);
         }
         let backend = InProcessCollectiveBackend::new(world_size);
+        let name_refs: Vec<&str> = dim_names.iter().map(String::as_str).collect();
+        let mesh = DeviceMesh::init(&ctxs, &mesh_shape, &name_refs, backend).map_err(dist_err)?;
+        Ok(Self { inner: mesh })
+    }
+
+    /// Initializes an N-D live multi-GPU CUDA `DeviceMesh` backed by `NcclCollectiveBackend`.
+    #[staticmethod]
+    #[pyo3(signature = (mesh_shape, dim_names, device_ids=None))]
+    fn cuda_nccl(
+        mesh_shape: Vec<usize>,
+        dim_names: Vec<String>,
+        device_ids: Option<Vec<u32>>,
+    ) -> PyResult<Self> {
+        let world_size: usize = mesh_shape
+            .iter()
+            .try_fold(1usize, |acc, &d| if d == 0 { None } else { acc.checked_mul(d) })
+            .ok_or_else(|| PyValueError::new_err("invalid mesh_shape"))?;
+        let (ids, ctxs) = super::nccl_group::PyNcclProcessGroup::resolve_cuda_contexts(device_ids)?;
+        if ids.len() != world_size {
+            return Err(PyValueError::new_err(format!(
+                "mesh_shape product ({world_size}) != CUDA device count ({})",
+                ids.len()
+            )));
+        }
+        let backend = NcclCollectiveBackend::from_cuda_contexts(&ctxs).map_err(dist_err)?;
         let name_refs: Vec<&str> = dim_names.iter().map(String::as_str).collect();
         let mesh = DeviceMesh::init(&ctxs, &mesh_shape, &name_refs, backend).map_err(dist_err)?;
         Ok(Self { inner: mesh })

@@ -113,6 +113,82 @@ impl NcclCollectiveBackend {
             comm_streams.to_vec(),
         ))
     }
+
+    /// Coalesced multi-tensor NCCL AllReduce across all ranks in a SINGLE `ncclGroupStart/End`
+    /// launch on dedicated `comm_streams`, eliminating per-parameter group launch overhead in DDP.
+    ///
+    /// `param_tensors`: slice of length `num_params`, where `param_tensors[p]` has length `world_size`
+    /// holding each rank's GPU tensor for parameter `p`.
+    pub fn all_reduce_coalesced_async(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        comm_streams: &[Arc<dyn ExecutionStream>],
+        param_tensors: &[Vec<DenseTensor>],
+        op: ReduceOp,
+    ) -> ComputeResult<CommWorkHandle> {
+        let w = self.comms.len();
+        if ctxs.len() != w || comm_streams.len() != w {
+            return Err(ComputeError::InvalidArgument(
+                "all_reduce_coalesced_async rank count mismatch",
+            ));
+        }
+        if param_tensors.is_empty() {
+            return Self::record_comm_events(ctxs, comm_streams);
+        }
+        let nccl_op = op.to_nccl();
+        // Validate every parameter group before opening the NCCL group.
+        let mut meta = Vec::with_capacity(param_tensors.len());
+        for group in param_tensors {
+            if group.len() != w {
+                return Err(ComputeError::InvalidArgument(
+                    "all_reduce_coalesced param rank count mismatch",
+                ));
+            }
+            let count = group[0].numel();
+            let dt = group[0].dtype();
+            for t in &group[1..] {
+                if t.numel() != count || t.dtype() != dt {
+                    return Err(ComputeError::InvalidArgument(
+                        "all_reduce_coalesced rank tensor numel or dtype mismatch",
+                    ));
+                }
+            }
+            let nccl_dt = NcclDataType::from_scalar_dtype(dt)
+                .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL"))?;
+            meta.push((count, nccl_dt));
+        }
+
+        CommStreamPool::handshake_compute_to_comm(ctxs, comm_streams)?;
+        // SAFETY: All `w` communicators, streams, and device pointers in `param_tensors` have been
+        // validated for matching `count` and `nccl_dt`; `NcclGroupGuard` guarantees `ncclGroupEnd`.
+        unsafe {
+            let group = NcclGroupGuard::start(&self.api)?;
+            for (tensors, &(count, nccl_dt)) in param_tensors.iter().zip(meta.iter()) {
+                if count == 0 {
+                    continue;
+                }
+                for r in 0..w {
+                    ctxs[r].require_cuda_device()?.bind_current_ctx()?;
+                    let ptr = tensors[r].buffer().raw_ptr() as *mut c_void;
+                    let stream = Self::raw_cuda_stream_from_exec(comm_streams[r].as_ref())?;
+                    let rc = (self.api.nccl_all_reduce)(
+                        ptr as *const c_void,
+                        ptr,
+                        count,
+                        nccl_dt as c_int,
+                        nccl_op as c_int,
+                        self.comms[r],
+                        stream,
+                    );
+                    self.api
+                        .check_rc(rc, "ncclAllReduce(coalesced)")
+                        .map_err(|_| ComputeError::InvalidArgument("ncclAllReduce(coalesced) failed"))?;
+                }
+            }
+            group.finish()?;
+        }
+        Self::record_comm_events(ctxs, comm_streams)
+    }
 }
 
 impl Drop for NcclCollectiveBackend {

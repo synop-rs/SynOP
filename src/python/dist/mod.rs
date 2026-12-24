@@ -9,6 +9,7 @@
 mod advanced_parallel;
 mod dtype_compat;
 mod mesh;
+mod nccl_group;
 mod parallel;
 mod fsdp_comm;
 
@@ -36,6 +37,7 @@ pub use parallel::{
     PyTensorParallelMlp,
     PyUlyssesAllToAllCp,
 };
+pub use nccl_group::PyNcclProcessGroup;
 pub use fsdp_comm::{PyCommStreamPool, PyFsdpShardedParam, PyFullyShardedModel};
 pub use dtype_compat::{PyDTypeResolutionReport, PyRuntimeSystemProfile};
 pub use advanced_parallel::{
@@ -92,6 +94,7 @@ pub fn register_dist_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyR
     m.add_class::<PyMoEAllToAllDispatcher>()?;
     m.add_class::<PyLatentMoEAllToAllDispatcher>()?;
     m.add_class::<PyDdpGroup>()?;
+    m.add_class::<PyNcclProcessGroup>()?;
     m.add_class::<PyRuntimeSystemProfile>()?;
     m.add_class::<PyDTypeResolutionReport>()?;
     m.add_function(wrap_pyfunction!(resolve_dtype_rank, &m)?)?;
