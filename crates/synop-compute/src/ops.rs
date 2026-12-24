@@ -168,6 +168,13 @@ pub fn add(
     a: &DenseTensor,
     b: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    if (!a.is_contiguous() || !b.is_contiguous())
+        && a.rank() == b.rank()
+        && a.dims()[..a.rank()] == b.dims()[..b.rank()]
+        && a.dtype() == b.dtype()
+    {
+        return crate::longtail_ops::strided_binary_op(ctx, a, b, 0);
+    }
     if a.storage_format() != StorageFormat::Dense(ScalarDType::F32)
         || b.storage_format() != StorageFormat::Dense(ScalarDType::F32)
         || a.dims()[..a.rank()] != b.dims()[..b.rank()]
@@ -194,6 +201,17 @@ pub fn matmul(
     b: &DenseTensor,
     transpose_b: bool,
 ) -> ComputeResult<DenseTensor> {
+    if !b.is_contiguous() {
+        if let Some(b_base) = b.as_contiguous_last2_transposed() {
+            return matmul(ctx, a, &b_base, !transpose_b);
+        }
+        let bc = b.contiguous(ctx)?;
+        return matmul(ctx, a, &bc, transpose_b);
+    }
+    if !a.is_contiguous() {
+        let ac = a.contiguous(ctx)?;
+        return matmul(ctx, &ac, b, transpose_b);
+    }
     if a.rank() == 2 && b.rank() == 2 {
         return BackendRegistry::global()
             .get(ctx.device_kind())?
@@ -428,6 +446,20 @@ pub fn matmul_ex(
     transpose_a: bool,
     transpose_b: bool,
 ) -> ComputeResult<DenseTensor> {
+    if !b.is_contiguous() {
+        if let Some(b_base) = b.as_contiguous_last2_transposed() {
+            return matmul_ex(ctx, a, &b_base, transpose_a, !transpose_b);
+        }
+        let bc = b.contiguous(ctx)?;
+        return matmul_ex(ctx, a, &bc, transpose_a, transpose_b);
+    }
+    if !a.is_contiguous() {
+        if let Some(a_base) = a.as_contiguous_last2_transposed() {
+            return matmul_ex(ctx, &a_base, b, !transpose_a, transpose_b);
+        }
+        let ac = a.contiguous(ctx)?;
+        return matmul_ex(ctx, &ac, b, transpose_a, transpose_b);
+    }
     if !transpose_a && a.rank() == 2 && b.rank() == 2 && resolve_dispatch_mode(ctx)? == DomainDispatchMode::HostBridged {
         return BackendRegistry::global()
             .get(ctx.device_kind())?

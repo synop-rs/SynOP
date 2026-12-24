@@ -23,6 +23,7 @@ use super::context::{
 pub struct DenseTensor {
     pub(super) meta: TensorMetaSpec,
     pub(super) strides: [i64; 8],
+    pub(super) storage_offset: usize,
     pub(super) numel: usize,
     pub(super) dtype: ScalarDType,
     pub(super) format: StorageFormat,
@@ -59,6 +60,7 @@ impl DenseTensor {
         Ok(Self {
             meta: TensorMetaSpec::dense(shape, dtype, LayoutContract::Contiguous),
             strides,
+            storage_offset: 0,
             numel,
             dtype,
             format: StorageFormat::Dense(dtype),
@@ -98,6 +100,7 @@ impl DenseTensor {
         Ok(Self {
             meta: TensorMetaSpec::dense(shape, dtype, LayoutContract::Contiguous),
             strides,
+            storage_offset: 0,
             numel,
             dtype,
             format: StorageFormat::Dense(dtype),
@@ -138,6 +141,7 @@ impl DenseTensor {
                 layout: LayoutContract::Contiguous,
             },
             strides,
+            storage_offset: 0,
             numel,
             dtype: ScalarDType::U8,
             format,

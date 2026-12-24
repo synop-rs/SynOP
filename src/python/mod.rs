@@ -476,8 +476,11 @@ impl PyTensor {
             return Ok(self.clone());
         }
         let ctx = device_ctx(self.inner.buffer().device())?;
-        let out = self
+        let src = self
             .inner
+            .contiguous(&ctx)
+            .map_err(|e| PyRuntimeError::new_err(format!("Tensor.cast contiguous: {e:?}")))?;
+        let out = src
             .cast(&ctx, dt)
             .map_err(|e| PyRuntimeError::new_err(format!("Tensor.cast: {e:?}")))?;
         Ok(Self { inner: out })
@@ -486,22 +489,23 @@ impl PyTensor {
     fn tolist(&self, py: Python<'_>) -> PyResult<PyObject> {
         let ctx = ctx_for_tensor(&self.inner)?;
         let to_err = |e: synop_compute::ComputeError| PyRuntimeError::new_err(format!("tolist: {e:?}"));
-        match self.inner.dtype() {
-            ScalarDType::F32 => Ok(self.inner.to_f32_vec(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
-            ScalarDType::F64 => Ok(self.inner.to_vec::<f64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
-            ScalarDType::I64 => Ok(self.inner.to_vec::<i64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+        let t = self.inner.contiguous(&ctx).map_err(to_err)?;
+        match t.dtype() {
+            ScalarDType::F32 => Ok(t.to_f32_vec(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::F64 => Ok(t.to_vec::<f64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::I64 => Ok(t.to_vec::<i64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
             ScalarDType::I32 | ScalarDType::QInt32 => {
-                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let raw = t.to_raw_bytes(&ctx).map_err(to_err)?;
                 let vals: Vec<i32> = raw
                     .chunks_exact(4)
                     .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                     .collect();
                 Ok(vals.into_pyobject(py)?.into_any().unbind())
             }
-            ScalarDType::U32 => Ok(self.inner.to_vec::<u32>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
-            ScalarDType::U64 => Ok(self.inner.to_vec::<u64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::U32 => Ok(t.to_vec::<u32>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::U64 => Ok(t.to_vec::<u64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
             ScalarDType::U16 => {
-                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let raw = t.to_raw_bytes(&ctx).map_err(to_err)?;
                 let vals: Vec<u16> = raw
                     .chunks_exact(2)
                     .map(|c| u16::from_le_bytes([c[0], c[1]]))
@@ -715,47 +719,105 @@ impl PyTensor {
     }
 
     fn reshape(&self, new_shape: Vec<i64>) -> PyResult<Self> {
-        let out = self
-            .inner
+        let src = if self.inner.is_contiguous() {
+            self.inner.clone()
+        } else {
+            let ctx = ctx_for_tensor(&self.inner)?;
+            self.inner
+                .contiguous(&ctx)
+                .map_err(|e| PyRuntimeError::new_err(format!("reshape contiguous: {e:?}")))?
+        };
+        let out = src
             .reshape(&new_shape)
             .map_err(|e| PyValueError::new_err(format!("reshape: {e:?}")))?;
         Ok(Self { inner: out })
     }
 
+    /// O(1) zero-copy strided permutation view (no memory allocation or kernel launch!).
     fn permute(&self, perm: Vec<usize>) -> PyResult<Self> {
-        let ctx = ctx_for_tensor(&self.inner)?;
-        let out = synop_compute::permute_nd(&ctx, &self.inner, &perm)
+        let out = self
+            .inner
+            .permute_view(&perm)
             .map_err(|e| PyValueError::new_err(format!("permute: {e:?}")))?;
         Ok(Self { inner: out })
     }
 
-    fn slice(&self, dim: usize, start: usize, end: usize) -> PyResult<Self> {
-        let ctx = ctx_for_tensor(&self.inner)?;
-        let out = synop_compute::slice_dim(&ctx, &self.inner, dim, start, end)
+    /// O(1) zero-copy strided slice view along `dim` (`[start:end:step]`, default `step=1`).
+    #[pyo3(signature = (dim, start, end, step=1))]
+    fn slice(&self, dim: usize, start: usize, end: usize, step: usize) -> PyResult<Self> {
+        let out = self
+            .inner
+            .slice_view(dim, start, end, step)
             .map_err(|e| PyValueError::new_err(format!("slice: {e:?}")))?;
         Ok(Self { inner: out })
     }
 
-    fn view(&self, new_shape: Vec<i64>) -> PyResult<Self> {
-        self.reshape(new_shape)
+    /// O(1) zero-copy broadcast view (`expand`) with 0-stride singleton dimensions.
+    fn expand(&self, new_shape: Vec<i64>) -> PyResult<Self> {
+        let out = self
+            .inner
+            .expand_view(&new_shape)
+            .map_err(|e| PyValueError::new_err(format!("expand: {e:?}")))?;
+        Ok(Self { inner: out })
     }
 
+    fn is_contiguous(&self) -> bool {
+        self.inner.is_contiguous()
+    }
+
+    fn contiguous(&self) -> PyResult<Self> {
+        if self.inner.is_contiguous() {
+            return Ok(self.clone());
+        }
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = self
+            .inner
+            .contiguous(&ctx)
+            .map_err(|e| PyRuntimeError::new_err(format!("contiguous: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    #[getter]
+    fn strides(&self) -> Vec<i64> {
+        self.inner.strides_slice().to_vec()
+    }
+
+    fn flip(&self, dims: Vec<isize>) -> PyResult<Self> {
+        let rank = self.inner.rank();
+        let norm_dims: Vec<usize> = dims.into_iter().map(|d| norm_dim(d, rank)).collect::<PyResult<_>>()?;
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::longtail_ops::flip(&ctx, &self.inner, &norm_dims)
+            .map_err(|e| PyRuntimeError::new_err(format!("flip: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    #[pyo3(signature = (shift, dim=-1))]
+    fn roll(&self, shift: isize, dim: isize) -> PyResult<Self> {
+        let d = norm_dim(dim, self.inner.rank())?;
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let out = synop_compute::longtail_ops::roll(&ctx, &self.inner, shift, d)
+            .map_err(|e| PyRuntimeError::new_err(format!("roll: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn view(&self, new_shape: Vec<i64>) -> PyResult<Self> {
+        let out = self
+            .inner
+            .reshape(&new_shape)
+            .map_err(|e| PyValueError::new_err(format!("view: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    /// O(1) zero-copy strided transpose view swapping `dim0` and `dim1`.
     fn transpose(&self, dim0: isize, dim1: isize) -> PyResult<Self> {
-        let rank = self.inner.rank() as isize;
-        let norm = |d: isize| -> PyResult<usize> {
-            let v = if d < 0 { rank + d } else { d };
-            if v < 0 || v >= rank {
-                return Err(PyValueError::new_err(format!(
-                    "transpose dim {d} out of range for rank {rank}"
-                )));
-            }
-            Ok(v as usize)
-        };
-        let d0 = norm(dim0)?;
-        let d1 = norm(dim1)?;
-        let mut perm: Vec<usize> = (0..self.inner.rank()).collect();
-        perm.swap(d0, d1);
-        self.permute(perm)
+        let rank = self.inner.rank();
+        let d0 = norm_dim(dim0, rank)?;
+        let d1 = norm_dim(dim1, rank)?;
+        let out = self
+            .inner
+            .transpose_view(d0, d1)
+            .map_err(|e| PyValueError::new_err(format!("transpose: {e:?}")))?;
+        Ok(Self { inner: out })
     }
 
     fn item(&self) -> PyResult<f64> {
@@ -808,7 +870,16 @@ impl PyTensor {
     #[pyo3(signature = (stream=None))]
     fn __dlpack__(&self, py: Python<'_>, stream: Option<&Bound<'_, PyAny>>) -> PyResult<PyObject> {
         let _ = stream;
-        dlpack::export_dlpack(py, &self.inner)
+        if self.inner.is_contiguous() {
+            dlpack::export_dlpack(py, &self.inner)
+        } else {
+            let ctx = ctx_for_tensor(&self.inner)?;
+            let c = self
+                .inner
+                .contiguous(&ctx)
+                .map_err(|e| PyRuntimeError::new_err(format!("__dlpack__ contiguous: {e:?}")))?;
+            dlpack::export_dlpack(py, &c)
+        }
     }
 
     fn __dlpack_device__(&self) -> PyResult<(i32, i32)> {
@@ -867,6 +938,15 @@ impl PyTensor {
 
     fn __truediv__(&self, other: &Self) -> PyResult<Self> {
         let ctx = ctx_for_tensor(&self.inner)?;
+        if (!self.inner.is_contiguous() || !other.inner.is_contiguous())
+            && self.inner.rank() == other.inner.rank()
+            && self.inner.dims()[..self.inner.rank()] == other.inner.dims()[..other.inner.rank()]
+            && self.inner.dtype() == other.inner.dtype()
+        {
+            let out = synop_compute::longtail_ops::strided_binary_op(&ctx, &self.inner, &other.inner, 3)
+                .map_err(|e| PyRuntimeError::new_err(format!("truediv: {e:?}")))?;
+            return Ok(Self { inner: out });
+        }
         let out = synop_compute::binary_broadcast(
             &ctx,
             &self.inner,
@@ -905,15 +985,17 @@ impl PyTensor {
             let dim_len = cur.dims()[dim_idx] as isize;
             if let Ok(sl) = item.downcast::<PySlice>() {
                 let idx = sl.indices(dim_len)?;
-                if idx.step != 1 {
+                if idx.step <= 0 {
                     return Err(PyValueError::new_err(
-                        "Tensor slicing currently supports step=1 only",
+                        "Tensor slicing requires positive step >= 1 (use flip() for negative step)",
                     ));
                 }
                 let start = idx.start.max(0) as usize;
                 let stop = idx.stop.max(0) as usize;
-                if start != 0 || stop != dim_len as usize {
-                    cur = synop_compute::slice_dim(&ctx, &cur, dim_idx, start, stop)
+                let step = idx.step as usize;
+                if start != 0 || stop != dim_len as usize || step != 1 {
+                    cur = cur
+                        .slice_view(dim_idx, start, stop, step)
                         .map_err(|e| PyValueError::new_err(format!("slice: {e:?}")))?;
                 }
                 dim_idx += 1;
@@ -926,17 +1008,21 @@ impl PyTensor {
                         "index {i} out of bounds for dim {dim_idx} of size {dim_len}"
                     )));
                 }
-                cur = synop_compute::slice_dim(&ctx, &cur, dim_idx, i as usize, (i + 1) as usize)
+                cur = cur
+                    .slice_view(dim_idx, i as usize, (i + 1) as usize, 1)
                     .map_err(|e| PyValueError::new_err(format!("index slice: {e:?}")))?;
                 // Squeeze this integer-indexed dimension (keep rank >= 1 for scalar-like 1-elem)
                 if cur.rank() > 1 {
-                    let mut new_shape: Vec<i64> = Vec::with_capacity(cur.rank() - 1);
-                    for d in 0..cur.rank() {
+                    let c = cur
+                        .contiguous(&ctx)
+                        .map_err(|e| PyRuntimeError::new_err(format!("index contiguous: {e:?}")))?;
+                    let mut new_shape: Vec<i64> = Vec::with_capacity(c.rank() - 1);
+                    for d in 0..c.rank() {
                         if d != dim_idx {
-                            new_shape.push(cur.dims()[d] as i64);
+                            new_shape.push(c.dims()[d] as i64);
                         }
                     }
-                    cur = cur
+                    cur = c
                         .reshape(&new_shape)
                         .map_err(|e| PyValueError::new_err(format!("squeeze: {e:?}")))?;
                 } else {
@@ -1160,6 +1246,97 @@ fn triu(x: &PyTensor, diagonal: i32) -> PyResult<PyTensor> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (input, grid, mode="bilinear", padding_mode="zeros", align_corners=false))]
+fn grid_sample(
+    input: &PyTensor,
+    grid: &PyTensor,
+    mode: &str,
+    padding_mode: &str,
+    align_corners: bool,
+) -> PyResult<PyTensor> {
+    let m = match mode {
+        "bilinear" => 0u64,
+        "nearest" => 1u64,
+        other => return Err(PyValueError::new_err(format!("grid_sample unsupported mode '{other}'"))),
+    };
+    let p = match padding_mode {
+        "zeros" => 0u64,
+        "border" => 1u64,
+        other => return Err(PyValueError::new_err(format!("grid_sample unsupported padding_mode '{other}'"))),
+    };
+    let ctx = ctx_for_tensor(&input.inner)?;
+    let out = synop_compute::longtail_ops::grid_sample_2d(&ctx, &input.inner, &grid.inner, m, p, align_corners)
+        .map_err(|e| PyRuntimeError::new_err(format!("grid_sample: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (input, weight, bias=None, stride=(1, 1), padding=(0, 0), output_padding=(0, 0)))]
+fn conv_transpose2d(
+    input: &PyTensor,
+    weight: &PyTensor,
+    bias: Option<&PyTensor>,
+    stride: (usize, usize),
+    padding: (usize, usize),
+    output_padding: (usize, usize),
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&input.inner)?;
+    let out = synop_compute::longtail_ops::conv_transpose2d(
+        &ctx,
+        &input.inner,
+        &weight.inner,
+        bias.map(|b| &b.inner),
+        stride,
+        padding,
+        output_padding,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("conv_transpose2d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (input, weight, bias=None, stride=(1, 1, 1), padding=(0, 0, 0)))]
+fn conv3d(
+    input: &PyTensor,
+    weight: &PyTensor,
+    bias: Option<&PyTensor>,
+    stride: (usize, usize, usize),
+    padding: (usize, usize, usize),
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&input.inner)?;
+    let out = synop_compute::longtail_ops::conv3d(
+        &ctx,
+        &input.inner,
+        &weight.inner,
+        bias.map(|b| &b.inner),
+        stride,
+        padding,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("conv3d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn flip(x: &PyTensor, dims: Vec<isize>) -> PyResult<PyTensor> {
+    x.flip(dims)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, shift, dim=-1))]
+fn roll(x: &PyTensor, shift: isize, dim: isize) -> PyResult<PyTensor> {
+    x.roll(shift, dim)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, pad, value=0.0))]
+fn pad(x: &PyTensor, pad: Vec<usize>, value: f32) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::longtail_ops::pad_nd(&ctx, &x.inner, &pad, value)
+        .map_err(|e| PyRuntimeError::new_err(format!("pad: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -1224,6 +1401,12 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(argmax, m)?)?;
     m.add_function(wrap_pyfunction!(tril, m)?)?;
     m.add_function(wrap_pyfunction!(triu, m)?)?;
+    m.add_function(wrap_pyfunction!(grid_sample, m)?)?;
+    m.add_function(wrap_pyfunction!(conv_transpose2d, m)?)?;
+    m.add_function(wrap_pyfunction!(conv3d, m)?)?;
+    m.add_function(wrap_pyfunction!(flip, m)?)?;
+    m.add_function(wrap_pyfunction!(roll, m)?)?;
+    m.add_function(wrap_pyfunction!(pad, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

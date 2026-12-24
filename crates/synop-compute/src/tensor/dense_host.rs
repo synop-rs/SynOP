@@ -7,7 +7,7 @@ use synop_dtype::{
     validate_slice_f32, validate_slice_f64, QuantScheme, ScalarDType, StorageFormat,
 };
 use synop_hal::{CopyEndpoint, DeviceBuffer, DeviceHandle, DeviceKind};
-use synop_opschema::{TensorMetaSpec, TensorShapeSpec};
+use synop_opschema::{LayoutContract, TensorMetaSpec, TensorShapeSpec};
 
 use super::context::{
     f32_slice_to_ne_bytes, f32_vec_from_ne_bytes, u16_slice_to_ne_bytes, u16_vec_from_ne_bytes,
@@ -211,6 +211,11 @@ impl DenseTensor {
 
     /// Zero-copy view reshape sharing the exact underlying `Arc<PooledBuffer>`.
     pub fn reshape(&self, new_dims: &[i64]) -> ComputeResult<Self> {
+        if !self.is_contiguous() {
+            return Err(ComputeError::InvalidArgument(
+                "reshape/view requires a contiguous tensor; call contiguous() first",
+            ));
+        }
         let shape = TensorShapeSpec::from_concrete(new_dims)?;
         let numel = shape
             .checked_concrete_numel()
@@ -226,9 +231,10 @@ impl DenseTensor {
             meta: TensorMetaSpec {
                 shape,
                 format: self.format,
-                layout: self.meta.layout,
+                layout: LayoutContract::Contiguous,
             },
             strides,
+            storage_offset: self.storage_offset,
             numel,
             dtype: self.dtype,
             format: self.format,
@@ -239,6 +245,260 @@ impl DenseTensor {
             quant_tensor_scale: self.quant_tensor_scale,
             immutable: self.immutable,
         })
+    }
+
+    /// Returns `true` if this tensor has zero storage offset and standard row-major contiguous strides.
+    pub fn is_contiguous(&self) -> bool {
+        if self.storage_offset != 0 {
+            return false;
+        }
+        if self.numel <= 1 {
+            return true;
+        }
+        let rank = self.rank();
+        let dims = self.dims();
+        let mut expected = 1i64;
+        for d in (0..rank).rev() {
+            let dim = dims[d];
+            if dim > 1 {
+                if self.strides[d] != expected {
+                    return false;
+                }
+                expected *= dim as i64;
+            }
+        }
+        true
+    }
+
+    pub const fn storage_offset(&self) -> usize {
+        self.storage_offset
+    }
+
+    pub fn strides_slice(&self) -> &[i64] {
+        &self.strides[..self.rank()]
+    }
+
+    /// Detects if this tensor is a zero-copy transpose of the last 2 dimensions of a contiguous tensor
+    /// (`storage_offset == 0`, batch dims contiguous, `strides[rank-1] == dims[rank-2]`, `strides[rank-2] == 1`).
+    /// Returns the underlying contiguous untransposed view in O(1) so `matmul` can pass `transpose_b = true` with 0 copy!
+    pub fn as_contiguous_last2_transposed(&self) -> Option<Self> {
+        let rank = self.rank();
+        if rank < 2 || self.storage_offset != 0 || !self.is_dense() {
+            return None;
+        }
+        let dims = self.dims();
+        let m = dims[rank - 2];
+        let n = dims[rank - 1];
+        if m == 0 || n == 0 {
+            return None;
+        }
+        if self.strides[rank - 2] != 1 || (n > 1 && self.strides[rank - 1] != m as i64) {
+            return None;
+        }
+        let mut expected = (m * n) as i64;
+        for d in (0..rank - 2).rev() {
+            if dims[d] > 1 {
+                if self.strides[d] != expected {
+                    return None;
+                }
+                expected *= dims[d] as i64;
+            }
+        }
+        let mut base_dims = Vec::with_capacity(rank);
+        for d in 0..rank - 2 {
+            base_dims.push(dims[d] as i64);
+        }
+        base_dims.push(n as i64);
+        base_dims.push(m as i64);
+        let shape = TensorShapeSpec::from_concrete(&base_dims).ok()?;
+        let strides = shape.contiguous_strides()?;
+        Some(Self {
+            meta: TensorMetaSpec {
+                shape,
+                format: self.format,
+                layout: LayoutContract::Contiguous,
+            },
+            strides,
+            storage_offset: 0,
+            numel: self.numel,
+            dtype: self.dtype,
+            format: self.format,
+            byte_len: self.byte_len,
+            storage: Arc::clone(&self.storage),
+            quant_scales: self.quant_scales.clone(),
+            quant_scale_count: self.quant_scale_count,
+            quant_tensor_scale: self.quant_tensor_scale,
+            immutable: self.immutable,
+        })
+    }
+
+    /// O(1) zero-copy strided transpose view swapping `dim0` and `dim1`.
+    pub fn transpose_view(&self, dim0: usize, dim1: usize) -> ComputeResult<Self> {
+        let rank = self.rank();
+        if dim0 >= rank || dim1 >= rank {
+            return Err(ComputeError::InvalidArgument("transpose_view: dim out of range"));
+        }
+        let mut perm: Vec<usize> = (0..rank).collect();
+        perm.swap(dim0, dim1);
+        self.permute_view(&perm)
+    }
+
+    /// O(1) zero-copy strided permutation view sharing the underlying `Arc<PooledBuffer>`.
+    pub fn permute_view(&self, perm: &[usize]) -> ComputeResult<Self> {
+        let rank = self.rank();
+        if perm.len() != rank {
+            return Err(ComputeError::InvalidArgument("permute_view: perm length mismatch"));
+        }
+        let mut seen = [false; 8];
+        let dims = self.dims();
+        let mut new_dims = Vec::with_capacity(rank);
+        let mut new_strides = [0i64; 8];
+        for (i, &p) in perm.iter().enumerate() {
+            if p >= rank || seen[p] {
+                return Err(ComputeError::InvalidArgument("permute_view: invalid permutation"));
+            }
+            seen[p] = true;
+            new_dims.push(dims[p] as i64);
+            new_strides[i] = self.strides[p];
+        }
+        let shape = TensorShapeSpec::from_concrete(&new_dims)?;
+        let mut view = Self {
+            meta: TensorMetaSpec {
+                shape,
+                format: self.format,
+                layout: LayoutContract::AnyStrided,
+            },
+            strides: new_strides,
+            storage_offset: self.storage_offset,
+            numel: self.numel,
+            dtype: self.dtype,
+            format: self.format,
+            byte_len: self.byte_len,
+            storage: Arc::clone(&self.storage),
+            quant_scales: self.quant_scales.clone(),
+            quant_scale_count: self.quant_scale_count,
+            quant_tensor_scale: self.quant_tensor_scale,
+            immutable: self.immutable,
+        };
+        if view.is_contiguous() {
+            view.meta.layout = LayoutContract::Contiguous;
+        }
+        Ok(view)
+    }
+
+    /// O(1) zero-copy strided slice view along `dim` with `[start, end)` and `step >= 1`.
+    pub fn slice_view(&self, dim: usize, start: usize, end: usize, step: usize) -> ComputeResult<Self> {
+        let rank = self.rank();
+        if dim >= rank || step == 0 {
+            return Err(ComputeError::InvalidArgument("slice_view: invalid dim or step=0"));
+        }
+        let dims = self.dims();
+        let d_len = dims[dim];
+        let s = start.min(d_len);
+        let e = end.min(d_len);
+        let new_len = if e > s { (e - s).div_ceil(step) } else { 0 };
+        let mut new_dims: Vec<i64> = (0..rank).map(|i| dims[i] as i64).collect();
+        new_dims[dim] = new_len as i64;
+        let mut new_strides = self.strides;
+        new_strides[dim] = self.strides[dim] * (step as i64);
+        let new_offset = self.storage_offset + (s as i64 * self.strides[dim]) as usize;
+        let shape = TensorShapeSpec::from_concrete(&new_dims)?;
+        let numel = shape
+            .checked_concrete_numel()
+            .ok_or(ComputeError::InvalidArgument("slice_view numel overflow"))? as usize;
+        let mut view = Self {
+            meta: TensorMetaSpec {
+                shape,
+                format: self.format,
+                layout: LayoutContract::AnyStrided,
+            },
+            strides: new_strides,
+            storage_offset: new_offset,
+            numel,
+            dtype: self.dtype,
+            format: self.format,
+            byte_len: self.byte_len,
+            storage: Arc::clone(&self.storage),
+            quant_scales: self.quant_scales.clone(),
+            quant_scale_count: self.quant_scale_count,
+            quant_tensor_scale: self.quant_tensor_scale,
+            immutable: self.immutable,
+        };
+        if view.is_contiguous() {
+            view.meta.layout = LayoutContract::Contiguous;
+        }
+        Ok(view)
+    }
+
+    /// O(1) zero-copy broadcast view (`expand`) setting stride=0 on broadcast dimensions!
+    pub fn expand_view(&self, new_dims: &[i64]) -> ComputeResult<Self> {
+        let old_rank = self.rank();
+        let new_rank = new_dims.len();
+        if new_rank < old_rank || new_rank > 8 {
+            return Err(ComputeError::InvalidArgument("expand_view: invalid target rank"));
+        }
+        let old_dims = self.dims();
+        let pad = new_rank - old_rank;
+        let mut resolved_dims = Vec::with_capacity(new_rank);
+        let mut new_strides = [0i64; 8];
+        for i in 0..new_rank {
+            let req = new_dims[i];
+            if i < pad {
+                if req < 0 {
+                    return Err(ComputeError::InvalidArgument("expand_view: -1 invalid on new leading dim"));
+                }
+                resolved_dims.push(req);
+                new_strides[i] = 0;
+            } else {
+                let od = old_dims[i - pad] as i64;
+                let target = if req == -1 { od } else { req };
+                if target == od {
+                    resolved_dims.push(target);
+                    new_strides[i] = self.strides[i - pad];
+                } else if od == 1 {
+                    resolved_dims.push(target);
+                    new_strides[i] = 0;
+                } else {
+                    return Err(ComputeError::InvalidArgument(
+                        "expand_view: can only expand singleton dimensions",
+                    ));
+                }
+            }
+        }
+        let shape = TensorShapeSpec::from_concrete(&resolved_dims)?;
+        let numel = shape
+            .checked_concrete_numel()
+            .ok_or(ComputeError::InvalidArgument("expand_view numel overflow"))? as usize;
+        let mut view = Self {
+            meta: TensorMetaSpec {
+                shape,
+                format: self.format,
+                layout: LayoutContract::AnyStrided,
+            },
+            strides: new_strides,
+            storage_offset: self.storage_offset,
+            numel,
+            dtype: self.dtype,
+            format: self.format,
+            byte_len: self.byte_len,
+            storage: Arc::clone(&self.storage),
+            quant_scales: self.quant_scales.clone(),
+            quant_scale_count: self.quant_scale_count,
+            quant_tensor_scale: self.quant_tensor_scale,
+            immutable: self.immutable,
+        };
+        if view.is_contiguous() {
+            view.meta.layout = LayoutContract::Contiguous;
+        }
+        Ok(view)
+    }
+
+    /// Materializes a contiguous copy if non-contiguous; O(1) clone if already contiguous.
+    pub fn contiguous(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        if self.is_contiguous() {
+            return Ok(self.clone());
+        }
+        crate::longtail_ops::make_contiguous(ctx, self)
     }
 
     pub const fn meta(&self) -> TensorMetaSpec {

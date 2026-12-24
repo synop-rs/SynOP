@@ -67,6 +67,13 @@ pub fn activation_bwd(
 }
 
 pub fn sub(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeResult<DenseTensor> {
+    if (!a.is_contiguous() || !b.is_contiguous())
+        && a.rank() == b.rank()
+        && a.dims()[..a.rank()] == b.dims()[..b.rank()]
+        && a.dtype() == b.dtype()
+    {
+        return crate::longtail_ops::strided_binary_op(ctx, a, b, 1);
+    }
     if a.storage_format() != StorageFormat::Dense(ScalarDType::F32)
         || b.storage_format() != StorageFormat::Dense(ScalarDType::F32)
         || resolve_dispatch_mode(ctx)? == DomainDispatchMode::HostBridged
@@ -85,6 +92,13 @@ pub fn sub(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeRes
 }
 
 pub fn mul(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeResult<DenseTensor> {
+    if (!a.is_contiguous() || !b.is_contiguous())
+        && a.rank() == b.rank()
+        && a.dims()[..a.rank()] == b.dims()[..b.rank()]
+        && a.dtype() == b.dtype()
+    {
+        return crate::longtail_ops::strided_binary_op(ctx, a, b, 2);
+    }
     if a.storage_format() != StorageFormat::Dense(ScalarDType::F32)
         || b.storage_format() != StorageFormat::Dense(ScalarDType::F32)
         || resolve_dispatch_mode(ctx)? == DomainDispatchMode::HostBridged

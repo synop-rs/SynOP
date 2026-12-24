@@ -14,6 +14,7 @@ pub mod dtype_ops;
 pub mod flash_attn_port;
 pub mod frontier_ops;
 pub mod kernels;
+pub mod longtail_ops;
 pub mod ops;
 pub mod optim_ops;
 pub mod rng;

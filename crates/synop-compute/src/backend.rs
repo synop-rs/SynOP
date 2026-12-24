@@ -497,14 +497,18 @@ impl ComputeBackend for CudaBackend {
         let dt = promote_dtypes(a.dtype(), b.dtype())?;
         let ap = if a.dtype() == dt { a.clone() } else { self.cast_dense(ctx, a, dt)? };
         let bp = if b.dtype() == dt { b.clone() } else { self.cast_dense(ctx, b, dt)? };
-        if dt == ScalarDType::F32 && ap.rank() == 2 && bp.rank() == 2 {
+        if matches!(dt, ScalarDType::F32 | ScalarDType::BF16) && ap.rank() == 2 && bp.rank() == 2 {
             let (m, k) = (ap.dims()[0], ap.dims()[1]);
             let (n, kb) = if trans_b { (bp.dims()[0], bp.dims()[1]) } else { (bp.dims()[1], bp.dims()[0]) };
             if k != kb {
                 return Err(ComputeError::InvalidArgument("matmul K mismatch"));
             }
-            let mut out = DenseTensor::allocate(ctx, &[m as i64, n as i64], ScalarDType::F32)?;
-            cuda_matmul_f32(ctx, &ap, &bp, trans_b, &mut out)?;
+            let mut out = DenseTensor::allocate(ctx, &[m as i64, n as i64], dt)?;
+            if dt == ScalarDType::F32 {
+                cuda_matmul_f32(ctx, &ap, &bp, trans_b, &mut out)?;
+            } else {
+                crate::kernels::cuda::cuda_matmul_general(ctx, &ap, &bp, false, trans_b, &mut out)?;
+            }
             return Ok(out);
         }
         if let Some(native) = cuda_matmul_typed(ctx, &ap, &bp, trans_b)? {
