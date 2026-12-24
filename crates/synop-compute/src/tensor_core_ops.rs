@@ -7,8 +7,9 @@ use crate::backend::{
     resolve_dispatch_mode, shared_cpu_bridge_ctx, BackendRegistry, DomainDispatchMode,
 };
 
+pub use crate::kernels::tensor_core_cpu::CmpOp;
 use crate::kernels::tensor_core_cpu::{
-    self as tcpu, BinaryBroadcastOp, BroadcastPlan, CmpOp, UnaryMathOp,
+    self as tcpu, BinaryBroadcastOp, BroadcastPlan, UnaryMathOp,
 };
 use crate::kernels::tensor_core_cuda as tcuda;
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
