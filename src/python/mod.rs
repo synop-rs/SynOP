@@ -2652,6 +2652,103 @@ fn mhc_sinkhorn_residual(
 }
 
 #[pyfunction]
+#[pyo3(signature = (x, shift, scale, gate=None, residual=None, eps=1e-6))]
+#[allow(clippy::too_many_arguments)]
+fn adaln_zero(
+    x: &PyTensor,
+    shift: &PyTensor,
+    scale: &PyTensor,
+    gate: Option<&PyTensor>,
+    residual: Option<&PyTensor>,
+    eps: f32,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::ops::adaln_zero(
+        &ctx, &x.inner, &shift.inner, &scale.inner, gate.map(|t| &t.inner), residual.map(|t| &t.inner), eps,
+    )
+    .map_err(|e| PyRuntimeError::new_err(format!("adaln_zero: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, pos_t, pos_h, pos_w, theta_base=10000.0))]
+fn mrope_3d(
+    x: &PyTensor,
+    pos_t: &PyTensor,
+    pos_h: &PyTensor,
+    pos_w: &PyTensor,
+    theta_base: f32,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = synop_compute::ops::mrope_3d(&ctx, &x.inner, &pos_t.inner, &pos_h.inner, &pos_w.inner, theta_base)
+        .map_err(|e| PyRuntimeError::new_err(format!("mrope_3d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (q, k, v, kernel_size=7, scale=None))]
+fn natten_2d(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    kernel_size: usize,
+    scale: Option<f32>,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let sc = scale.unwrap_or_else(|| 1.0 / (q.inner.dims()[4] as f32).sqrt());
+    let out = synop_compute::ops::natten_2d(&ctx, &q.inner, &k.inner, &v.inner, kernel_size, sc)
+        .map_err(|e| PyRuntimeError::new_err(format!("natten_2d: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+#[pyo3(signature = (wav, mel_fb, n_fft=512, hop_length=160, win_length=400))]
+fn stft_log_mel(
+    wav: &PyTensor,
+    mel_fb: &PyTensor,
+    n_fft: usize,
+    hop_length: usize,
+    win_length: usize,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&wav.inner)?;
+    let out = synop_compute::ops::stft_log_mel(&ctx, &wav.inner, &mel_fb.inner, n_fft, hop_length, win_length)
+        .map_err(|e| PyRuntimeError::new_err(format!("stft_log_mel: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
+fn rvq_quantize(x: &PyTensor, codebooks: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let (q, ids) = synop_compute::ops::rvq_quantize(&ctx, &x.inner, &codebooks.inner)
+        .map_err(|e| PyRuntimeError::new_err(format!("rvq_quantize: {e:?}")))?;
+    Ok((PyTensor { inner: q }, PyTensor { inner: ids }))
+}
+
+#[pyfunction]
+fn fsq_quantize(x: &PyTensor, levels: &PyTensor) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let (q, idx) = synop_compute::ops::fsq_quantize(&ctx, &x.inner, &levels.inner)
+        .map_err(|e| PyRuntimeError::new_err(format!("fsq_quantize: {e:?}")))?;
+    Ok((PyTensor { inner: q }, PyTensor { inner: idx }))
+}
+
+#[pyfunction]
+fn knn_3d(query: &PyTensor, support: &PyTensor, k: usize) -> PyResult<(PyTensor, PyTensor)> {
+    let ctx = ctx_for_tensor(&query.inner)?;
+    let (idx, dist) = synop_compute::ops::knn_3d(&ctx, &query.inner, &support.inner, k)
+        .map_err(|e| PyRuntimeError::new_err(format!("knn_3d: {e:?}")))?;
+    Ok((PyTensor { inner: idx }, PyTensor { inner: dist }))
+}
+
+#[pyfunction]
+fn gnn_scatter_add(src: &PyTensor, index: &PyTensor, dim_size: usize) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&src.inner)?;
+    let out = synop_compute::ops::scatter_add(&ctx, &src.inner, &index.inner, dim_size)
+        .map_err(|e| PyRuntimeError::new_err(format!("gnn_scatter_add: {e:?}")))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     crate::version()
 }
@@ -2712,6 +2809,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gather, m)?)?;
     m.add_function(wrap_pyfunction!(index_select, m)?)?;
     m.add_function(wrap_pyfunction!(scatter_add, m)?)?;
+    m.add_function(wrap_pyfunction!(gnn_scatter_add, m)?)?;
     m.add_function(wrap_pyfunction!(cumsum, m)?)?;
     m.add_function(wrap_pyfunction!(argmax, m)?)?;
     m.add_function(wrap_pyfunction!(argmin, m)?)?;
@@ -2764,6 +2862,15 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(moe_load_balance_loss, m)?)?;
     m.add_function(wrap_pyfunction!(moe_update_router_bias, m)?)?;
     m.add_function(wrap_pyfunction!(mhc_sinkhorn_residual, m)?)?;
+    m.add_function(wrap_pyfunction!(adaln_zero, m)?)?;
+    m.add_function(wrap_pyfunction!(mrope_3d, m)?)?;
+    m.add_function(wrap_pyfunction!(natten_2d, m)?)?;
+    m.add_function(wrap_pyfunction!(stft_log_mel, m)?)?;
+    m.add_function(wrap_pyfunction!(rvq_quantize, m)?)?;
+    m.add_function(wrap_pyfunction!(fsq_quantize, m)?)?;
+    m.add_function(wrap_pyfunction!(knn_3d, m)?)?;
+    m.add_function(wrap_pyfunction!(scatter_add, m)?)?;
+    m.add_function(wrap_pyfunction!(gnn_scatter_add, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

@@ -9,6 +9,9 @@ pub mod fft_cuda;
 #[forbid(unsafe_code)]
 pub mod moe_sparse_cpu;
 pub mod moe_sparse_cuda;
+#[forbid(unsafe_code)]
+pub mod multimodal_cpu;
+pub mod multimodal_cuda;
 pub mod portable_shaders;
 #[forbid(unsafe_code)]
 pub mod seq_arch_cpu;

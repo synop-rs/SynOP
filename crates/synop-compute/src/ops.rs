@@ -2097,3 +2097,121 @@ pub fn mhc_sinkhorn_residual(
     }
     crate::kernels::moe_sparse_cpu::cpu_mhc_sinkhorn_residual(ctx, streams, h_raw, sinkhorn_iters)
 }
+
+/// DiT / Flux / SD3 AdaLN-Zero (`LayerNorm(x) * (1 + scale) + shift`, optional `residual + gate * y`).
+#[allow(clippy::too_many_arguments)]
+pub fn adaln_zero(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    shift: &DenseTensor,
+    scale: &DenseTensor,
+    gate: Option<&DenseTensor>,
+    residual: Option<&DenseTensor>,
+    eps: f32,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::multimodal_cuda::cuda_adaln_zero(ctx, x, shift, scale, gate, residual, eps);
+    }
+    crate::kernels::multimodal_cpu::cpu_adaln_zero(ctx, x, shift, scale, gate, residual, eps)
+}
+
+/// Qwen2.5-VL / Flux / Wan2.1 3D Axial Multi-Modal RoPE (`pos_t, pos_h, pos_w`).
+pub fn mrope_3d(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    pos_t: &DenseTensor,
+    pos_h: &DenseTensor,
+    pos_w: &DenseTensor,
+    theta_base: f32,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::multimodal_cuda::cuda_mrope_3d(ctx, x, pos_t, pos_h, pos_w, theta_base);
+    }
+    crate::kernels::multimodal_cpu::cpu_mrope_3d(ctx, x, pos_t, pos_h, pos_w, theta_base)
+}
+
+/// 2D Neighborhood Attention (NATTEN / Swin Local Window).
+pub fn natten_2d(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    kernel_size: usize,
+    scale: f32,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
+        && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
+    {
+        return crate::kernels::multimodal_cuda::cuda_natten_2d(ctx, q, k, v, kernel_size, scale);
+    }
+    crate::kernels::multimodal_cpu::cpu_natten_2d(ctx, q, k, v, kernel_size, scale)
+}
+
+/// GPU STFT + Log-Mel Spectrogram via cuFFT + cuBLASLt.
+pub fn stft_log_mel(
+    ctx: &ComputeContext,
+    wav: &DenseTensor,
+    mel_fb: &DenseTensor,
+    n_fft: usize,
+    hop_length: usize,
+    win_length: usize,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        return crate::kernels::multimodal_cuda::cuda_stft_log_mel(ctx, wav, mel_fb, n_fft, hop_length, win_length);
+    }
+    crate::kernels::multimodal_cpu::cpu_stft_log_mel(ctx, wav, mel_fb, n_fft, hop_length, win_length)
+}
+
+/// Residual Vector Quantization (RVQ — EnCodec / Mimi / DAC).
+pub fn rvq_quantize(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    codebooks: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        return crate::kernels::multimodal_cuda::cuda_rvq_quantize(ctx, x, codebooks);
+    }
+    crate::kernels::multimodal_cpu::cpu_rvq_quantize(ctx, x, codebooks)
+}
+
+/// Finite Scalar Quantization (FSQ — MagViT-2 / Cosmos).
+pub fn fsq_quantize(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    levels: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        return crate::kernels::multimodal_cuda::cuda_fsq_quantize(ctx, x, levels);
+    }
+    crate::kernels::multimodal_cpu::cpu_fsq_quantize(ctx, x, levels)
+}
+
+/// 3D/N-D PointCloud K-Nearest Neighbors (kNN — PointNet++ / PointTransformer).
+pub fn knn_3d(
+    ctx: &ComputeContext,
+    query: &DenseTensor,
+    support: &DenseTensor,
+    k: usize,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        return crate::kernels::multimodal_cuda::cuda_knn_3d(ctx, query, support, k);
+    }
+    crate::kernels::multimodal_cpu::cpu_knn_3d(ctx, query, support, k)
+}
+
+/// GNN Message-Passing Scatter-Add (`out[index[e], d] += src[e, d]`).
+pub fn scatter_add(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    index: &DenseTensor,
+    dim_size: usize,
+) -> ComputeResult<DenseTensor> {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        return crate::kernels::multimodal_cuda::cuda_scatter_add(ctx, src, index, dim_size);
+    }
+    crate::kernels::multimodal_cpu::cpu_scatter_add(ctx, src, index, dim_size)
+}
