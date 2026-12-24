@@ -122,6 +122,63 @@ impl SdpaPluginRegistry {
     }
 }
 
+/// Clean-room dynamic runtime probe for vendor cuDNN shared libraries (`libcudnn.so.9` / `libcudnn.so`).
+///
+/// Uses `dlopen` + `cudnnGetVersion` only (zero compile-time linking, zero binary inspection) so
+/// external [`SdpaBackendPlugin`] implementations or diagnostics can detect cuDNN availability at runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CudnnRuntimeInfo {
+    pub library_name: &'static str,
+    pub version: usize,
+}
+
+#[cfg(target_os = "linux")]
+pub fn probe_cudnn_runtime() -> Option<CudnnRuntimeInfo> {
+    use std::ffi::c_void;
+
+    unsafe extern "C" {
+        fn dlopen(filename: *const i8, flags: i32) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const i8) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> i32;
+    }
+
+    const RTLD_LAZY: i32 = 1;
+    const CANDIDATES: &[(&str, &[u8])] = &[
+        ("libcudnn.so.9", b"libcudnn.so.9\0"),
+        ("libcudnn_graph.so.9", b"libcudnn_graph.so.9\0"),
+        ("libcudnn.so", b"libcudnn.so\0"),
+    ];
+
+    for &(label, c_name) in CANDIDATES {
+        unsafe {
+            let handle = dlopen(c_name.as_ptr() as *const i8, RTLD_LAZY);
+            if handle.is_null() {
+                continue;
+            }
+            let sym = dlsym(handle, b"cudnnGetVersion\0".as_ptr() as *const i8);
+            let ver = if !sym.is_null() {
+                let f: extern "C" fn() -> usize = std::mem::transmute(sym);
+                f()
+            } else {
+                0
+            };
+            dlclose(handle);
+            if ver > 0 {
+                return Some(CudnnRuntimeInfo {
+                    library_name: label,
+                    version: ver,
+                });
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn probe_cudnn_runtime() -> Option<CudnnRuntimeInfo> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +234,13 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 1);
 
         assert!(reg.unregister("mock-fa4-test"));
+    }
+
+    #[test]
+    fn cudnn_runtime_probe_is_safe() {
+        let info = probe_cudnn_runtime();
+        if let Some(ci) = info {
+            assert!(ci.version >= 8000);
+        }
     }
 }

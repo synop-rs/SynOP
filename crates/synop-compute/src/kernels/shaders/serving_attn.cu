@@ -1,0 +1,409 @@
+extern "C" {
+
+// 1. Paged KV Scatter (F32)
+__global__ void synop_paged_kv_scatter_f32(
+    const float* __restrict__ k_new,
+    const float* __restrict__ v_new,
+    const int* __restrict__ slot_mapping,
+    float* __restrict__ k_cache,
+    float* __restrict__ v_cache,
+    unsigned long long num_tokens,
+    unsigned long long h_kv,
+    unsigned long long head_dim,
+    unsigned long long max_slots
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long stride = h_kv * head_dim;
+    if (idx >= num_tokens * stride) return;
+    unsigned long long tok = idx / stride;
+    unsigned long long rem = idx % stride;
+    int slot = slot_mapping[tok];
+    if (slot < 0 || (unsigned long long)slot >= max_slots) return;
+    unsigned long long dst = (unsigned long long)slot * stride + rem;
+    k_cache[dst] = k_new[idx];
+    v_cache[dst] = v_new[idx];
+}
+
+// 2. Paged KV Scatter with On-The-Fly Quantization (quant_mode: 1 = INT8, 2 = FP8_E4M3FN)
+__global__ void synop_paged_kv_scatter_quant(
+    const float* __restrict__ k_new,
+    const float* __restrict__ v_new,
+    const int* __restrict__ slot_mapping,
+    unsigned char* __restrict__ k_cache,
+    unsigned char* __restrict__ v_cache,
+    float* __restrict__ k_scales,
+    float* __restrict__ v_scales,
+    unsigned long long num_tokens,
+    unsigned long long h_kv,
+    unsigned long long head_dim,
+    unsigned long long max_slots,
+    unsigned long long quant_mode
+) {
+    unsigned long long th = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (th >= num_tokens * h_kv) return;
+    unsigned long long tok = th / h_kv;
+    unsigned long long hi  = th % h_kv;
+    int slot = slot_mapping[tok];
+    if (slot < 0 || (unsigned long long)slot >= max_slots) return;
+
+    unsigned long long src_off = th * head_dim;
+    unsigned long long sc_idx  = (unsigned long long)slot * h_kv + hi;
+    unsigned long long dst_off = sc_idx * head_dim;
+
+    float amax_k = 0.0f, amax_v = 0.0f;
+    for (unsigned long long d = 0; d < head_dim; ++d) {
+        amax_k = fmaxf(amax_k, fabsf(k_new[src_off + d]));
+        amax_v = fmaxf(amax_v, fabsf(v_new[src_off + d]));
+    }
+    float max_code = (quant_mode == 1ULL) ? 127.0f : 448.0f;
+    float sc_k = fmaxf(amax_k / max_code, 1e-8f);
+    float sc_v = fmaxf(amax_v / max_code, 1e-8f);
+    k_scales[sc_idx] = sc_k;
+    v_scales[sc_idx] = sc_v;
+    float inv_k = 1.0f / sc_k;
+    float inv_v = 1.0f / sc_v;
+
+    for (unsigned long long d = 0; d < head_dim; ++d) {
+        float kv = k_new[src_off + d] * inv_k;
+        float vv = v_new[src_off + d] * inv_v;
+        if (quant_mode == 1ULL) {
+            int qk = (int)rintf(fminf(fmaxf(kv, -127.0f), 127.0f));
+            int qv = (int)rintf(fminf(fmaxf(vv, -127.0f), 127.0f));
+            k_cache[dst_off + d] = (unsigned char)((signed char)qk);
+            v_cache[dst_off + d] = (unsigned char)((signed char)qv);
+        } else {
+            k_cache[dst_off + d] = synop_f32_to_fp8_e4m3_rn(kv);
+            v_cache[dst_off + d] = synop_f32_to_fp8_e4m3_rn(vv);
+        }
+    }
+}
+
+// 3. PagedAttention + FlashDecoding Split-K Stage 1 (supports F32=0 / INT8=1 / FP8_E4M3FN=2 KV)
+__global__ void synop_paged_attn_splitk_stage1(
+    const float* __restrict__ q,
+    const unsigned char* __restrict__ k_cache_raw,
+    const unsigned char* __restrict__ v_cache_raw,
+    const float* __restrict__ k_scales,
+    const float* __restrict__ v_scales,
+    const int* __restrict__ block_tables,
+    const int* __restrict__ context_lens,
+    float* __restrict__ partial_o,
+    float* __restrict__ partial_lse,
+    unsigned long long b,
+    unsigned long long h_q,
+    unsigned long long h_kv,
+    unsigned long long head_dim,
+    unsigned long long block_size,
+    unsigned long long max_blocks,
+    unsigned long long num_splits,
+    unsigned long long kv_mode,
+    unsigned long long sliding_window,
+    unsigned long long scale_bits,
+    unsigned long long softcap_bits
+) {
+    unsigned long long tid = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long total = b * h_q * num_splits;
+    if (tid >= total) return;
+
+    unsigned long long sp = tid % num_splits;
+    unsigned long long bh = tid / num_splits;
+    unsigned long long bi = bh / h_q;
+    unsigned long long hi = bh % h_q;
+    unsigned long long kv_hi = hi / (h_q / h_kv);
+
+    float scale = __uint_as_float((unsigned int)scale_bits);
+    float softcap = __uint_as_float((unsigned int)softcap_bits);
+    const float* k_f32 = (const float*)k_cache_raw;
+    const float* v_f32 = (const float*)v_cache_raw;
+
+    int clen_i = context_lens[bi];
+    unsigned long long ctx_len = (clen_i > 0) ? (unsigned long long)clen_i : 0ULL;
+    unsigned long long po_base = tid * head_dim;
+    if (ctx_len == 0ULL) {
+        for (unsigned long long d = 0; d < head_dim; ++d) partial_o[po_base + d] = 0.0f;
+        partial_lse[tid] = -1.0e38f;
+        return;
+    }
+
+    unsigned long long win_start = (sliding_window > 0ULL && ctx_len > sliding_window) ? (ctx_len - sliding_window) : 0ULL;
+    unsigned long long active_len = ctx_len - win_start;
+    unsigned long long chunk = (active_len + num_splits - 1ULL) / num_splits;
+    unsigned long long t_start = win_start + sp * chunk;
+    unsigned long long t_end   = t_start + chunk;
+    if (t_end > ctx_len) t_end = ctx_len;
+    if (t_start >= t_end) {
+        for (unsigned long long d = 0; d < head_dim; ++d) partial_o[po_base + d] = 0.0f;
+        partial_lse[tid] = -1.0e38f;
+        return;
+    }
+
+    float q_reg[256];
+    unsigned long long q_off = bh * head_dim;
+    for (unsigned long long d = 0; d < head_dim; ++d) q_reg[d] = q[q_off + d];
+
+    float acc[256];
+    for (unsigned long long d = 0; d < head_dim; ++d) acc[d] = 0.0f;
+    float m_val = -1.0e38f;
+    float l_val = 0.0f;
+
+    for (unsigned long long pos = t_start; pos < t_end; ++pos) {
+        unsigned long long l_blk = pos / block_size;
+        unsigned long long b_off = pos % block_size;
+        unsigned long long p_blk = (unsigned long long)block_tables[bi * max_blocks + l_blk];
+        unsigned long long sc_idx = (p_blk * block_size + b_off) * h_kv + kv_hi;
+        unsigned long long kv_base = sc_idx * head_dim;
+
+        float dot = 0.0f;
+        if (kv_mode == 0ULL) {
+            for (unsigned long long d = 0; d < head_dim; ++d) {
+                dot = fmaf(q_reg[d], k_f32[kv_base + d], dot);
+            }
+        } else if (kv_mode == 1ULL) {
+            float sc = k_scales[sc_idx];
+            for (unsigned long long d = 0; d < head_dim; ++d) {
+                float kv = ((float)((signed char)k_cache_raw[kv_base + d])) * sc;
+                dot = fmaf(q_reg[d], kv, dot);
+            }
+        } else {
+            float sc = k_scales[sc_idx];
+            for (unsigned long long d = 0; d < head_dim; ++d) {
+                float kv = synop_fp8_e4m3_to_f32(k_cache_raw[kv_base + d]) * sc;
+                dot = fmaf(q_reg[d], kv, dot);
+            }
+        }
+
+        float score = dot * scale;
+        if (softcap > 0.0f) score = softcap * tanhf(score / softcap);
+        float m_new = fmaxf(m_val, score);
+        float alpha = (l_val > 0.0f) ? expf(m_val - m_new) : 0.0f;
+        float p = expf(score - m_new);
+        l_val = l_val * alpha + p;
+
+        if (kv_mode == 0ULL) {
+            for (unsigned long long d = 0; d < head_dim; ++d) {
+                acc[d] = fmaf(p, v_f32[kv_base + d], acc[d] * alpha);
+            }
+        } else if (kv_mode == 1ULL) {
+            float sc = v_scales[sc_idx];
+            for (unsigned long long d = 0; d < head_dim; ++d) {
+                float vv = ((float)((signed char)v_cache_raw[kv_base + d])) * sc;
+                acc[d] = fmaf(p, vv, acc[d] * alpha);
+            }
+        } else {
+            float sc = v_scales[sc_idx];
+            for (unsigned long long d = 0; d < head_dim; ++d) {
+                float vv = synop_fp8_e4m3_to_f32(v_cache_raw[kv_base + d]) * sc;
+                acc[d] = fmaf(p, vv, acc[d] * alpha);
+            }
+        }
+        m_val = m_new;
+    }
+
+    float inv_l = (l_val > 0.0f) ? (1.0f / l_val) : 0.0f;
+    for (unsigned long long d = 0; d < head_dim; ++d) partial_o[po_base + d] = acc[d] * inv_l;
+    partial_lse[tid] = (l_val > 0.0f) ? (m_val + logf(l_val)) : -1.0e38f;
+}
+
+// 4. FlashDecoding Split-K Stage 2 Exact LSE Reduction
+__global__ void synop_paged_attn_splitk_reduce(
+    const float* __restrict__ partial_o,
+    const float* __restrict__ partial_lse,
+    float* __restrict__ out,
+    float* __restrict__ lse_out,
+    unsigned long long bh_total,
+    unsigned long long num_splits,
+    unsigned long long head_dim
+) {
+    unsigned long long bh = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (bh >= bh_total) return;
+
+    float max_lse = -1.0e38f;
+    for (unsigned long long sp = 0; sp < num_splits; ++sp) {
+        float l = partial_lse[bh * num_splits + sp];
+        if (l > max_lse) max_lse = l;
+    }
+    unsigned long long o_base = bh * head_dim;
+    if (max_lse <= -1.0e37f) {
+        for (unsigned long long d = 0; d < head_dim; ++d) out[o_base + d] = 0.0f;
+        lse_out[bh] = -1.0e38f;
+        return;
+    }
+
+    float sum_w = 0.0f;
+    for (unsigned long long d = 0; d < head_dim; ++d) out[o_base + d] = 0.0f;
+    for (unsigned long long sp = 0; sp < num_splits; ++sp) {
+        float l = partial_lse[bh * num_splits + sp];
+        if (l <= -1.0e37f) continue;
+        float w = expf(l - max_lse);
+        sum_w += w;
+        unsigned long long po_base = (bh * num_splits + sp) * head_dim;
+        for (unsigned long long d = 0; d < head_dim; ++d) {
+            out[o_base + d] = fmaf(w, partial_o[po_base + d], out[o_base + d]);
+        }
+    }
+    float inv_w = (sum_w > 0.0f) ? (1.0f / sum_w) : 0.0f;
+    for (unsigned long long d = 0; d < head_dim; ++d) out[o_base + d] *= inv_w;
+    lse_out[bh] = (sum_w > 0.0f) ? (max_lse + logf(sum_w)) : -1.0e38f;
+}
+
+// 5. Zero-Padding Ragged / Varlen FlashAttention (Continuous Batching & H-Net Dynamic Chunks)
+__global__ void synop_flash_attn_varlen_fwd(
+    const float* __restrict__ q,
+    const float* __restrict__ k,
+    const float* __restrict__ v,
+    const int* __restrict__ cu_seqlens_q,
+    const int* __restrict__ cu_seqlens_k,
+    float* __restrict__ out,
+    float* __restrict__ lse_out,
+    unsigned long long batch,
+    unsigned long long total_q,
+    unsigned long long h_q,
+    unsigned long long h_kv,
+    unsigned long long head_dim,
+    unsigned long long is_causal,
+    unsigned long long sliding_window,
+    unsigned long long scale_bits,
+    unsigned long long softcap_bits
+) {
+    unsigned long long th = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (th >= total_q * h_q) return;
+
+    unsigned long long tok = th / h_q;
+    unsigned long long hi  = th % h_q;
+    unsigned long long kv_hi = hi / (h_q / h_kv);
+
+    // Binary search batch index from cu_seqlens_q[0..=batch]
+    unsigned long long lo = 0ULL, hi_b = batch;
+    while (lo + 1ULL < hi_b) {
+        unsigned long long mid = (lo + hi_b) >> 1;
+        if ((unsigned long long)cu_seqlens_q[mid] <= tok) lo = mid;
+        else hi_b = mid;
+    }
+    unsigned long long bi = lo;
+    unsigned long long q0 = (unsigned long long)cu_seqlens_q[bi];
+    unsigned long long q_len = (unsigned long long)(cu_seqlens_q[bi + 1] - cu_seqlens_q[bi]);
+    unsigned long long local_q = tok - q0;
+    unsigned long long k_start = (unsigned long long)cu_seqlens_k[bi];
+    unsigned long long k_len   = (unsigned long long)(cu_seqlens_k[bi + 1] - cu_seqlens_k[bi]);
+
+    unsigned long long max_k = k_len;
+    if (is_causal != 0ULL) {
+        unsigned long long shift = (k_len > q_len) ? (k_len - q_len) : 0ULL;
+        unsigned long long lim = local_q + shift + 1ULL;
+        if (lim < max_k) max_k = lim;
+    }
+    unsigned long long min_k = (sliding_window > 0ULL && max_k > sliding_window) ? (max_k - sliding_window) : 0ULL;
+
+    float scale = __uint_as_float((unsigned int)scale_bits);
+    float softcap = __uint_as_float((unsigned int)softcap_bits);
+    unsigned long long q_off = th * head_dim;
+    float q_reg[256], acc[256];
+    for (unsigned long long d = 0; d < head_dim; ++d) {
+        q_reg[d] = q[q_off + d];
+        acc[d] = 0.0f;
+    }
+    float m_val = -1.0e38f;
+    float l_val = 0.0f;
+
+    for (unsigned long long lk = min_k; lk < max_k; ++lk) {
+        unsigned long long k_off = ((k_start + lk) * h_kv + kv_hi) * head_dim;
+        float dot = 0.0f;
+        for (unsigned long long d = 0; d < head_dim; ++d) dot = fmaf(q_reg[d], k[k_off + d], dot);
+        float score = dot * scale;
+        if (softcap > 0.0f) score = softcap * tanhf(score / softcap);
+        float m_new = fmaxf(m_val, score);
+        float alpha = (l_val > 0.0f) ? expf(m_val - m_new) : 0.0f;
+        float p = expf(score - m_new);
+        l_val = l_val * alpha + p;
+        for (unsigned long long d = 0; d < head_dim; ++d) acc[d] = fmaf(p, v[k_off + d], acc[d] * alpha);
+        m_val = m_new;
+    }
+    float inv_l = (l_val > 0.0f) ? (1.0f / l_val) : 0.0f;
+    for (unsigned long long d = 0; d < head_dim; ++d) out[q_off + d] = acc[d] * inv_l;
+    lse_out[th] = (l_val > 0.0f) ? (m_val + logf(l_val)) : -1.0e38f;
+}
+
+// 6. Cascade / Shared-Prefix Exact 2-Stage LSE Merge
+__global__ void synop_cascade_merge_lse(
+    const float* __restrict__ o1,
+    const float* __restrict__ lse1,
+    const float* __restrict__ o2,
+    const float* __restrict__ lse2,
+    float* __restrict__ o_out,
+    float* __restrict__ lse_out,
+    unsigned long long n,
+    unsigned long long d
+) {
+    unsigned long long r = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= n) return;
+    float a = lse1[r];
+    float b = lse2[r];
+    unsigned long long base = r * d;
+    if (a <= -1.0e37f && b <= -1.0e37f) {
+        for (unsigned long long di = 0; di < d; ++di) o_out[base + di] = 0.0f;
+        lse_out[r] = -1.0e38f;
+        return;
+    }
+    float m = fmaxf(a, b);
+    float wa = (a > -1.0e37f) ? expf(a - m) : 0.0f;
+    float wb = (b > -1.0e37f) ? expf(b - m) : 0.0f;
+    float denom = wa + wb;
+    float fa = wa / denom;
+    float fb = wb / denom;
+    for (unsigned long long di = 0; di < d; ++di) {
+        o_out[base + di] = fa * o1[base + di] + fb * o2[base + di];
+    }
+    lse_out[r] = m + logf(denom);
+}
+
+// 7. DeepSeek Absorbed MLA PagedAttention over compressed c_KV pages
+__global__ void synop_absorbed_mla_paged_fwd(
+    const float* __restrict__ q_absorbed,
+    const float* __restrict__ c_kv_cache,
+    const int* __restrict__ block_tables,
+    const int* __restrict__ context_lens,
+    float* __restrict__ out_latent,
+    float* __restrict__ lse_out,
+    unsigned long long b,
+    unsigned long long h,
+    unsigned long long kv_lora_rank,
+    unsigned long long block_size,
+    unsigned long long max_blocks,
+    unsigned long long scale_bits
+) {
+    unsigned long long bh = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (bh >= b * h) return;
+    unsigned long long bi = bh / h;
+    int clen_i = context_lens[bi];
+    unsigned long long ctx_len = (clen_i > 0) ? (unsigned long long)clen_i : 0ULL;
+    unsigned long long q_off = bh * kv_lora_rank;
+    float scale = __uint_as_float((unsigned int)scale_bits);
+
+    float q_reg[512], acc[512];
+    for (unsigned long long d = 0; d < kv_lora_rank; ++d) {
+        q_reg[d] = q_absorbed[q_off + d];
+        acc[d] = 0.0f;
+    }
+    float m_val = -1.0e38f;
+    float l_val = 0.0f;
+    for (unsigned long long pos = 0; pos < ctx_len; ++pos) {
+        unsigned long long l_blk = pos / block_size;
+        unsigned long long b_off = pos % block_size;
+        unsigned long long p_blk = (unsigned long long)block_tables[bi * max_blocks + l_blk];
+        unsigned long long c_off = (p_blk * block_size + b_off) * kv_lora_rank;
+        float dot = 0.0f;
+        for (unsigned long long d = 0; d < kv_lora_rank; ++d) dot = fmaf(q_reg[d], c_kv_cache[c_off + d], dot);
+        float score = dot * scale;
+        float m_new = fmaxf(m_val, score);
+        float alpha = (l_val > 0.0f) ? expf(m_val - m_new) : 0.0f;
+        float p = expf(score - m_new);
+        l_val = l_val * alpha + p;
+        for (unsigned long long d = 0; d < kv_lora_rank; ++d) acc[d] = fmaf(p, c_kv_cache[c_off + d], acc[d] * alpha);
+        m_val = m_new;
+    }
+    float inv_l = (l_val > 0.0f) ? (1.0f / l_val) : 0.0f;
+    for (unsigned long long d = 0; d < kv_lora_rank; ++d) out_latent[q_off + d] = acc[d] * inv_l;
+    lse_out[bh] = (l_val > 0.0f) ? (m_val + logf(l_val)) : -1.0e38f;
+}
+
+} // extern "C"
