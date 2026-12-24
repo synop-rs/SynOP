@@ -245,7 +245,7 @@ pub fn cuda_flash_sdpa_f32_strided(
             .expect("selected BlasCausalTiled requires BlasEpilogueService");
         let s_kv = valid_kv_len;
         let total_heads = b * h_q;
-        let block_q = 256usize;
+        let block_q = if s_q <= 512 { 128usize } else { 256usize };
         // 16 MiB L2-resident scratch pool (4M floats), dynamically shared across as many heads as fit per Q-block!
         let max_s_elems = (16 * 1024 * 1024 / 4).max(block_q * s_kv);
         let s_buf = DenseTensor::allocate(ctx, &[max_s_elems as i64], ScalarDType::F32)?;

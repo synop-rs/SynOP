@@ -148,6 +148,36 @@ def main() -> None:
         torch.backends.cudnn.allow_tf32 = False
 
     # ========================================================================
+    # V5E: FP8 E4M3 Hardware Tensor Core GEMM (Blackwell / Hopper, 4096x4096)
+    # ========================================================================
+    print("\n=== V5E: FP8 E4M3 Tensor Core GEMM 4096x4096 (SynOP vs PyTorch _scaled_mm) ===")
+    try:
+        a_f8_pt = torch.randn(4096, 4096, device="cuda", dtype=torch.bfloat16).to(torch.float8_e4m3fn)
+        b_f8_pt = torch.randn(4096, 4096, device="cuda", dtype=torch.bfloat16).to(torch.float8_e4m3fn).t()
+        sa_pt = torch.tensor(1.0, device="cuda", dtype=torch.float32)
+        sb_pt = torch.tensor(1.0, device="cuda", dtype=torch.float32)
+
+        a_f8_sy = synop.Tensor.zeros([4096, 4096], dtype="f8_e4m3fn", device="auto")
+        b_f8_sy = synop.Tensor.zeros([4096, 4096], dtype="f8_e4m3fn", device="auto")
+        sa_sy = synop.Tensor.ones([1], device="auto")
+        sb_sy = synop.Tensor.ones([1], device="auto")
+
+        pt_ms = _bench_ms(
+            lambda: torch._scaled_mm(a_f8_pt, b_f8_pt, scale_a=sa_pt, scale_b=sb_pt, out_dtype=torch.bfloat16, use_fast_accum=True),
+            5, 20,
+        )
+        sy_ms = _bench_ms(
+            lambda: compute.matmul_fp8(a_f8_sy, b_f8_sy, sa_sy, sb_sy, out_dtype="bf16", fast_accum=True),
+            5, 20,
+        )
+        print(
+            f"  GEMM FP8-E4M3 4096x4096: PyTorch={pt_ms:6.2f} ms ({(2*4096**3)/(pt_ms*1e9):5.1f} TFLOPS) | "
+            f"SynOP={sy_ms:6.2f} ms ({(2*4096**3)/(sy_ms*1e9):5.1f} TFLOPS) | ratio={pt_ms/sy_ms:.2f}x"
+        )
+    except Exception as e:
+        print(f"  [V5E skipped on this GPU/driver]: {e}")
+
+    # ========================================================================
     # V7: Python Eager GPU-Resident MLP Training Step (SynOP vs PyTorch)
     # ========================================================================
     print("\n=== V7: Python Eager GPU-Resident MLP Training Step (B=64, 256->512->128) ===")

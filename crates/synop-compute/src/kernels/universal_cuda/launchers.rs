@@ -467,9 +467,9 @@ pub fn cuda_conv2d_fwd_f32(
         let args_f = KernelArgs::new(LaunchGrid::new_1d(grid_f, 256), &bufs_f, &sc_f);
         ctx.device().launch(ctx.stream().as_ref(), k_flt.as_ref(), &args_f, &ctx.exec_ctx())?;
 
-        // 2. Cap V + M scratch to <= 24 MiB (L2-cache resident on modern GPUs)
+        // 2. Cap V + M scratch to <= 32 MiB (L2-cache resident on modern RTX GPUs, even batch division)
         let per_img_vm_bytes = (16 * (c_in + c_out) * tiles_per_img * 4).max(1);
-        let max_chunk = (24 * 1024 * 1024 / per_img_vm_bytes).clamp(1, n_batch);
+        let max_chunk = (32 * 1024 * 1024 / per_img_vm_bytes).clamp(1, n_batch);
         let max_p = max_chunk * tiles_per_img;
         let v_buf = DenseTensor::allocate(
             ctx,

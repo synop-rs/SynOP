@@ -160,6 +160,50 @@ pub(super) fn py_matmul_epilogue(
 }
 
 #[pyfunction]
+#[pyo3(signature = (a_fp8, b_fp8_t, a_scale=None, b_scale=None, out_dtype="bf16", fast_accum=true))]
+pub(super) fn py_matmul_fp8(
+    a_fp8: &PyTensor,
+    b_fp8_t: &PyTensor,
+    a_scale: Option<&PyTensor>,
+    b_scale: Option<&PyTensor>,
+    out_dtype: &str,
+    fast_accum: bool,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&a_fp8.inner)?;
+    let out_dt = match out_dtype.trim().to_ascii_lowercase().as_str() {
+        "bf16" | "bfloat16" => synop_dtype::ScalarDType::BF16,
+        "f16" | "fp16" | "float16" => synop_dtype::ScalarDType::F16,
+        "f32" | "fp32" | "float32" => synop_dtype::ScalarDType::F32,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unsupported matmul_fp8 out_dtype '{other}' (expected 'bf16', 'f16', or 'f32')"
+            )));
+        }
+    };
+    let a_dt = match a_fp8.inner.dtype() {
+        synop_dtype::ScalarDType::F8E5M2 => synop_dtype::ScalarDType::F8E5M2,
+        _ => synop_dtype::ScalarDType::F8E4M3FN,
+    };
+    let b_dt = match b_fp8_t.inner.dtype() {
+        synop_dtype::ScalarDType::F8E5M2 => synop_dtype::ScalarDType::F8E5M2,
+        _ => synop_dtype::ScalarDType::F8E4M3FN,
+    };
+    let out_dev = synop_compute::cuda_fp8_tensorcore_gemm_raw(
+        &ctx,
+        &a_fp8.inner,
+        &b_fp8_t.inner,
+        a_dt,
+        b_dt,
+        out_dt,
+        a_scale.map(|t| &t.inner),
+        b_scale.map(|t| &t.inner),
+        fast_accum,
+    )
+    .map_err(compute_err)?;
+    Ok(PyTensor { inner: out_dev })
+}
+
+#[pyfunction]
 pub(super) fn py_softmax(x: &PyTensor) -> PyResult<PyTensor> {
     let ctx = ctx_for_tensor(&x.inner)?;
     Ok(PyTensor {
