@@ -234,6 +234,36 @@ impl DuoSplitRuntime {
         }
     }
 
+    pub(crate) fn fork_sequence(
+        &mut self,
+        ctx: &ComputeContext,
+        src_seq_id: u64,
+        dst_seq_id: u64,
+    ) -> ServeResult<()> {
+        let Some(&src_seen) = self.seq_seen_lens.get(&src_seq_id) else {
+            return Err(ServeError::InvalidConfig {
+                reason: "unknown src_seq_id in fork_sequence",
+            });
+        };
+        if src_seq_id == dst_seq_id {
+            return Ok(());
+        }
+        self.free_sequence(dst_seq_id);
+        if let Some(ret) = self.ret_cache.as_mut() {
+            ret.fork_sequence(ctx, src_seq_id, dst_seq_id)?;
+        }
+        if let Some(str_c) = self.str_cache.as_mut() {
+            if let Err(err) = str_c.fork_sequence(ctx, src_seq_id, dst_seq_id) {
+                if let Some(ret) = self.ret_cache.as_mut() {
+                    ret.free_sequence(dst_seq_id);
+                }
+                return Err(err);
+            }
+        }
+        self.seq_seen_lens.insert(dst_seq_id, src_seen);
+        Ok(())
+    }
+
     pub(crate) fn begin_append(&mut self, seq_id: u64, num_new_tokens: usize) -> ServeResult<()> {
         if !self.seq_seen_lens.contains_key(&seq_id) {
             return Err(ServeError::InvalidConfig {
@@ -439,6 +469,131 @@ impl DuoSplitRuntime {
             .as_mut()
             .unwrap()
             .prefill_layer(ctx, sl, seq_id, &q_str, &k_str, &v_str)?;
+        Ok(cat_dim(ctx, &[&out_ret, &out_str], 1)?)
+    }
+
+    pub(crate) fn append_prefill_layer(
+        &mut self,
+        ctx: &ComputeContext,
+        layer_idx: usize,
+        seq_id: u64,
+        q_shd: &DenseTensor,
+        k_shd: &DenseTensor,
+        v_shd: &DenseTensor,
+    ) -> ServeResult<DenseTensor> {
+        let (h_q, h_kv, r_kv) = self.check_layer_and_heads(layer_idx, q_shd, k_shd, v_shd)?;
+        if r_kv == h_kv {
+            let rl = self.ret_layer_map[layer_idx].unwrap();
+            return self
+                .ret_cache
+                .as_mut()
+                .unwrap()
+                .append_prefill_layer(ctx, rl, seq_id, q_shd, k_shd, v_shd);
+        }
+        if r_kv == 0 {
+            let sl = self.str_layer_map[layer_idx].unwrap();
+            return self
+                .str_cache
+                .as_mut()
+                .unwrap()
+                .append_prefill_layer(ctx, sl, seq_id, q_shd, k_shd, v_shd);
+        }
+
+        let group = h_q / h_kv;
+        let r_q = r_kv * group;
+        let q_ret = slice_dim(ctx, q_shd, 1, 0, r_q)?;
+        let q_str = slice_dim(ctx, q_shd, 1, r_q, h_q)?;
+        let k_ret = slice_dim(ctx, k_shd, 1, 0, r_kv)?;
+        let k_str = slice_dim(ctx, k_shd, 1, r_kv, h_kv)?;
+        let v_ret = slice_dim(ctx, v_shd, 1, 0, r_kv)?;
+        let v_str = slice_dim(ctx, v_shd, 1, r_kv, h_kv)?;
+
+        let rl = self.ret_layer_map[layer_idx].unwrap();
+        let sl = self.str_layer_map[layer_idx].unwrap();
+        let out_ret = self
+            .ret_cache
+            .as_mut()
+            .unwrap()
+            .append_prefill_layer(ctx, rl, seq_id, &q_ret, &k_ret, &v_ret)?;
+        let out_str = self
+            .str_cache
+            .as_mut()
+            .unwrap()
+            .append_prefill_layer(ctx, sl, seq_id, &q_str, &k_str, &v_str)?;
+        Ok(cat_dim(ctx, &[&out_ret, &out_str], 1)?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn attend_cascade_prefix_batch(
+        &mut self,
+        ctx: &ComputeContext,
+        layer_idx: usize,
+        prefix_seq_id: u64,
+        suffix_seq_ids: &[u64],
+        q_bhd: &DenseTensor,
+        k_bhd: &DenseTensor,
+        v_bhd: &DenseTensor,
+    ) -> ServeResult<DenseTensor> {
+        if !self.retrieval_spec.mode.is_paged() {
+            return Err(ServeError::InvalidConfig {
+                reason: "attend_cascade_prefix_batch requires a paged execution mode",
+            });
+        }
+        let (h_q, h_kv, r_kv) = self.check_layer_and_heads(layer_idx, q_bhd, k_bhd, v_bhd)?;
+        if r_kv == h_kv {
+            let rl = self.ret_layer_map[layer_idx].unwrap();
+            return self.ret_cache.as_mut().unwrap().attend_cascade_prefix_batch(
+                ctx,
+                rl,
+                prefix_seq_id,
+                suffix_seq_ids,
+                q_bhd,
+                k_bhd,
+                v_bhd,
+            );
+        }
+        if r_kv == 0 {
+            let sl = self.str_layer_map[layer_idx].unwrap();
+            return self.str_cache.as_mut().unwrap().attend_cascade_prefix_batch(
+                ctx,
+                sl,
+                prefix_seq_id,
+                suffix_seq_ids,
+                q_bhd,
+                k_bhd,
+                v_bhd,
+            );
+        }
+
+        let group = h_q / h_kv;
+        let r_q = r_kv * group;
+        let q_ret = slice_dim(ctx, q_bhd, 1, 0, r_q)?;
+        let q_str = slice_dim(ctx, q_bhd, 1, r_q, h_q)?;
+        let k_ret = slice_dim(ctx, k_bhd, 1, 0, r_kv)?;
+        let k_str = slice_dim(ctx, k_bhd, 1, r_kv, h_kv)?;
+        let v_ret = slice_dim(ctx, v_bhd, 1, 0, r_kv)?;
+        let v_str = slice_dim(ctx, v_bhd, 1, r_kv, h_kv)?;
+
+        let rl = self.ret_layer_map[layer_idx].unwrap();
+        let sl = self.str_layer_map[layer_idx].unwrap();
+        let out_ret = self.ret_cache.as_mut().unwrap().attend_cascade_prefix_batch(
+            ctx,
+            rl,
+            prefix_seq_id,
+            suffix_seq_ids,
+            &q_ret,
+            &k_ret,
+            &v_ret,
+        )?;
+        let out_str = self.str_cache.as_mut().unwrap().attend_cascade_prefix_batch(
+            ctx,
+            sl,
+            prefix_seq_id,
+            suffix_seq_ids,
+            &q_str,
+            &k_str,
+            &v_str,
+        )?;
         Ok(cat_dim(ctx, &[&out_ret, &out_str], 1)?)
     }
 

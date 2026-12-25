@@ -201,8 +201,8 @@ where
         f(0, total_items);
         return;
     }
-    let chunk = total_items.div_ceil(n);
-    cpu_parallel_for(n, |wid, _| {
+    cpu_parallel_for(n, |wid, actual_n| {
+        let chunk = total_items.div_ceil(actual_n.max(1));
         let start = wid * chunk;
         if start < total_items {
             let end = (start + chunk).min(total_items);
@@ -227,9 +227,9 @@ where
         f(0, slice);
         return;
     }
-    let chunk = total.div_ceil(n);
     let base_addr = slice.as_mut_ptr() as usize;
-    cpu_parallel_for(n, |wid, _| {
+    cpu_parallel_for(n, |wid, actual_n| {
+        let chunk = total.div_ceil(actual_n.max(1));
         let start = wid * chunk;
         if start < total {
             let len = (total - start).min(chunk);
@@ -260,9 +260,9 @@ where
         f(0, slice);
         return;
     }
-    let rows_per_w = n_rows.div_ceil(n);
     let base_addr = slice.as_mut_ptr() as usize;
-    cpu_parallel_for(n, |wid, _| {
+    cpu_parallel_for(n, |wid, actual_n| {
+        let rows_per_w = n_rows.div_ceil(actual_n.max(1));
         let r0 = wid * rows_per_w;
         if r0 < n_rows {
             let rc = (n_rows - r0).min(rows_per_w);

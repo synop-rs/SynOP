@@ -24,6 +24,7 @@ use synop_compute::{
 use synop_dtype::ScalarDType;
 
 use crate::core::sched::{ServeError, ServeResult};
+use crate::exec::composable_kv::cache::copy_tensor_block_d2d;
 use crate::exec::composable_kv::spec::KvCompressionCodec;
 
 /// Live memory and compression telemetry for [`MlaLatentKvCache`].
@@ -67,6 +68,35 @@ impl LatentLayerPool {
             Self::TurboQuantLatent { tq, k_pe, .. } => {
                 // Only K buffers store c_kv latents (V slot mirrors K in shared API).
                 tq.total_bytes() + k_pe.as_ref().map_or(0, |t| t.numel() * 4)
+            }
+        }
+    }
+
+    fn copy_block(&self, ctx: &ComputeContext, src_block: i32, dst_block: i32) -> ServeResult<()> {
+        match self {
+            Self::FusedF32 { buf } => copy_tensor_block_d2d(ctx, buf, src_block, dst_block),
+            Self::SplitF32 { c_kv, k_pe } => {
+                copy_tensor_block_d2d(ctx, c_kv, src_block, dst_block)?;
+                if let Some(pe) = k_pe {
+                    copy_tensor_block_d2d(ctx, pe, src_block, dst_block)?;
+                }
+                Ok(())
+            }
+            Self::TurboQuantLatent { tq, k_pe, .. } => {
+                copy_tensor_block_d2d(ctx, &tq.k_packed, src_block, dst_block)?;
+                copy_tensor_block_d2d(ctx, &tq.v_packed, src_block, dst_block)?;
+                copy_tensor_block_d2d(ctx, &tq.k_norms, src_block, dst_block)?;
+                copy_tensor_block_d2d(ctx, &tq.v_norms, src_block, dst_block)?;
+                if let Some(s) = &tq.k_qjl_signs {
+                    copy_tensor_block_d2d(ctx, s, src_block, dst_block)?;
+                }
+                if let Some(g) = &tq.k_qjl_gammas {
+                    copy_tensor_block_d2d(ctx, g, src_block, dst_block)?;
+                }
+                if let Some(pe) = k_pe {
+                    copy_tensor_block_d2d(ctx, pe, src_block, dst_block)?;
+                }
+                Ok(())
             }
         }
     }
@@ -195,6 +225,66 @@ impl MlaLatentKvCache {
         }
     }
 
+    /// Forks `src_seq_id`'s paged latent KV state into `dst_seq_id` (freeing any previous
+    /// `dst_seq_id` first) via on-device D2D page copies so both sequences can diverge cleanly.
+    pub fn fork_sequence(
+        &mut self,
+        ctx: &ComputeContext,
+        src_seq_id: u64,
+        dst_seq_id: u64,
+    ) -> ServeResult<()> {
+        let Some(src_meta) = self.sequences.get(&src_seq_id) else {
+            return Err(ServeError::InvalidConfig {
+                reason: "unknown src_seq_id in MlaLatentKvCache::fork_sequence",
+            });
+        };
+        if src_seq_id == dst_seq_id {
+            return Ok(());
+        }
+        let src_block_table = src_meta.block_table.clone();
+        let src_kv_len = src_meta.kv_len;
+
+        self.free_sequence(dst_seq_id);
+
+        let needed = src_block_table.len();
+        let avail = self.free_blocks.len();
+        if avail < needed {
+            return Err(ServeError::KvPoolExhausted {
+                requested: needed as u32,
+                free: avail as u32,
+            });
+        }
+        let mut dst_block_table = Vec::with_capacity(needed);
+        for _ in 0..needed {
+            dst_block_table.push(
+                self.free_blocks
+                    .pop_front()
+                    .expect("checked free_blocks.len() >= needed"),
+            );
+        }
+
+        for pool in &self.pools {
+            for (&src_bid, &dst_bid) in src_block_table.iter().zip(dst_block_table.iter()) {
+                if let Err(err) = pool.copy_block(ctx, src_bid, dst_bid) {
+                    for bid in dst_block_table {
+                        self.free_blocks.push_back(bid);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+
+        self.sequences.insert(
+            dst_seq_id,
+            MlaSeqMeta {
+                block_table: dst_block_table,
+                kv_len: src_kv_len,
+                pending_slots: Vec::new(),
+            },
+        );
+        Ok(())
+    }
+
     pub fn kv_seq_len(&self, seq_id: u64) -> usize {
         self.sequences.get(&seq_id).map_or(0, |s| s.kv_len)
     }
@@ -210,11 +300,19 @@ impl MlaLatentKvCache {
         let start = seq.kv_len;
         let end = start + num_new_tokens;
         let needed = end.div_ceil(blk);
-        while seq.block_table.len() < needed {
-            let bid = self.free_blocks.pop_front().ok_or(ServeError::KvPoolExhausted {
-                requested: 1,
-                free: 0,
-            })?;
+        let extra = needed.saturating_sub(seq.block_table.len());
+        let avail = self.free_blocks.len();
+        if avail < extra {
+            return Err(ServeError::KvPoolExhausted {
+                requested: extra as u32,
+                free: avail as u32,
+            });
+        }
+        for _ in 0..extra {
+            let bid = self
+                .free_blocks
+                .pop_front()
+                .expect("checked free_blocks.len() >= extra");
             seq.block_table.push(bid);
         }
         let mut slots = Vec::with_capacity(num_new_tokens);
@@ -582,6 +680,221 @@ impl MlaLatentKvCache {
                     outs.push(oi.reshape(&[1, h_q as i64, r as i64])?);
                 }
                 if b == 1 {
+                    Ok(outs.pop().unwrap())
+                } else {
+                    let refs: Vec<&DenseTensor> = outs.iter().collect();
+                    Ok(cat_dim(ctx, &refs, 0)?)
+                }
+            }
+        }
+    }
+
+    /// Incremental chunked prefill for multi-turn Absorbed MLA (`q_absorbed: [C, H_q, kv_lora_rank]`,
+    /// optional `q_pe: [C, H_q, qk_rope_head_dim]`, `c_kv_new: [C, kv_lora_rank]`, optional
+    /// `k_pe_new: [C, qk_rope_head_dim]`).
+    ///
+    /// Expects `begin_append(seq_id, C)` to have been called for the current turn. Scatters the
+    /// `C` new latent/RoPE rows into the sequence's pending slots and executes exact causal
+    /// absorbed attention for each new token `qi` over `[0 .. P + qi + 1)` without recomputing
+    /// the `P` cached prefix tokens. Returns `[C, H_q, kv_lora_rank]` (F32).
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_prefill_layer(
+        &mut self,
+        ctx: &ComputeContext,
+        layer_idx: usize,
+        seq_id: u64,
+        q_absorbed: &DenseTensor,
+        q_pe: Option<&DenseTensor>,
+        c_kv_new: &DenseTensor,
+        k_pe_new: Option<&DenseTensor>,
+        scale: f32,
+    ) -> ServeResult<DenseTensor> {
+        if layer_idx >= self.num_layers {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            });
+        }
+        if q_absorbed.rank() != 3 || q_absorbed.dims()[2] != self.kv_lora_rank {
+            return Err(ServeError::InvalidConfig {
+                reason: "MlaLatentKvCache::append_prefill_layer expects q_absorbed [C, H_q, kv_lora_rank]",
+            });
+        }
+        let c_len = q_absorbed.dims()[0];
+        let h_q = q_absorbed.dims()[1];
+        if c_len == 0 || c_kv_new.dims()[0] != c_len {
+            return Err(ServeError::InvalidConfig {
+                reason: "MlaLatentKvCache::append_prefill_layer requires C > 0 matching c_kv_new",
+            });
+        }
+        let r = self.kv_lora_rank;
+        let d_pe = self.qk_rope_head_dim;
+        let (slots, block_table, end_len) = {
+            let seq = self
+                .sequences
+                .get(&seq_id)
+                .ok_or(ServeError::InvalidConfig {
+                    reason: "unknown seq_id in MlaLatentKvCache::append_prefill_layer",
+                })?;
+            if seq.pending_slots.len() != c_len || seq.kv_len < c_len {
+                return Err(ServeError::InvalidConfig {
+                    reason: "pending_slots length mismatch; call begin_append(seq_id, C) before append_prefill_layer",
+                });
+            }
+            (seq.pending_slots.clone(), seq.block_table.clone(), seq.kv_len)
+        };
+        let start_len = end_len - c_len;
+
+        Self::scatter_with_slots(
+            ctx,
+            &mut self.pools[layer_idx],
+            &slots,
+            r,
+            d_pe,
+            c_kv_new,
+            k_pe_new,
+        )?;
+
+        let q_abs_f32 = if q_absorbed.dtype() == ScalarDType::F32 {
+            q_absorbed.clone()
+        } else {
+            q_absorbed.cast(ctx, ScalarDType::F32)?
+        };
+        let q_pe_f32 = match (d_pe > 0, q_pe) {
+            (true, Some(qp)) => Some(if qp.dtype() == ScalarDType::F32 {
+                qp.clone()
+            } else {
+                qp.cast(ctx, ScalarDType::F32)?
+            }),
+            _ => None,
+        };
+
+        match &self.pools[layer_idx] {
+            LatentLayerPool::FusedF32 { buf } => {
+                let q_in = if d_pe > 0 {
+                    if let Some(qp) = q_pe_f32.as_ref() {
+                        cat_dim(ctx, &[&q_abs_f32, qp], 2)?
+                    } else {
+                        let z = DenseTensor::zeros(
+                            ctx,
+                            &[c_len as i64, h_q as i64, d_pe as i64],
+                            ScalarDType::F32,
+                        )?;
+                        cat_dim(ctx, &[&q_abs_f32, &z], 2)?
+                    }
+                } else {
+                    q_abs_f32
+                };
+                let max_blocks = block_table.len().max(1);
+                let mut bt = vec![0i32; c_len * max_blocks];
+                let mut cl = Vec::with_capacity(c_len);
+                for qi in 0..c_len {
+                    for (j, &bid) in block_table.iter().enumerate() {
+                        bt[qi * max_blocks + j] = bid;
+                    }
+                    cl.push((start_len + qi + 1) as i32);
+                }
+                let bt_t = i32_tensor_from_slice(ctx, &[c_len as i64, max_blocks as i64], &bt)?;
+                let cl_t = i32_tensor_from_slice(ctx, &[c_len as i64], &cl)?;
+                let (out_full, _) =
+                    absorbed_mla_paged_attention(ctx, &q_in, buf, &bt_t, &cl_t, scale)?;
+                if d_pe == 0 {
+                    Ok(out_full)
+                } else {
+                    Ok(slice_dim(ctx, &out_full, 2, 0, r)?)
+                }
+            }
+            LatentLayerPool::SplitF32 { c_kv, k_pe } => {
+                let c_all = gather_paged_rows(ctx, c_kv, &block_table, self.block_size, end_len)?;
+                let p_all = match (k_pe.as_ref(), q_pe_f32.as_ref()) {
+                    (Some(pe_cache), Some(_)) => Some(gather_paged_rows(
+                        ctx,
+                        pe_cache,
+                        &block_table,
+                        self.block_size,
+                        end_len,
+                    )?),
+                    _ => None,
+                };
+                let mut outs = Vec::with_capacity(c_len);
+                for qi in 0..c_len {
+                    let ctx_len = start_len + qi + 1;
+                    let c_sub = slice_dim(ctx, &c_all, 0, 0, ctx_len)?;
+                    let qa = slice_dim(ctx, &q_abs_f32, 0, qi, qi + 1)?
+                        .reshape(&[h_q as i64, r as i64])?;
+                    let mut scores = matmul(ctx, &qa, &c_sub, true)?;
+                    if let (Some(p_seq), Some(qp_all)) = (p_all.as_ref(), q_pe_f32.as_ref()) {
+                        let p_sub = slice_dim(ctx, p_seq, 0, 0, ctx_len)?;
+                        let qp = slice_dim(ctx, qp_all, 0, qi, qi + 1)?
+                            .reshape(&[h_q as i64, d_pe as i64])?;
+                        let pe_sc = matmul(ctx, &qp, &p_sub, true)?;
+                        scores = synop_compute::add(ctx, &scores, &pe_sc)?;
+                    }
+                    let scaled = scalar_op(ctx, &scores, 3, scale)?;
+                    let probs = softmax(ctx, &scaled)?;
+                    let oi = matmul(ctx, &probs, &c_sub, false)?;
+                    outs.push(oi.reshape(&[1, h_q as i64, r as i64])?);
+                }
+                if c_len == 1 {
+                    Ok(outs.pop().unwrap())
+                } else {
+                    let refs: Vec<&DenseTensor> = outs.iter().collect();
+                    Ok(cat_dim(ctx, &refs, 0)?)
+                }
+            }
+            LatentLayerPool::TurboQuantLatent {
+                tq,
+                k_pe,
+                storage_r,
+            } => {
+                let all_slots = seq_slots(&block_table, self.block_size, end_len);
+                let slot_t = i32_tensor_from_slice(ctx, &[end_len as i64], &all_slots)?;
+                let (c_deq_3d, _) = turboquant_dequantize_slots(
+                    ctx,
+                    &slot_t,
+                    &tq.k_packed,
+                    &tq.v_packed,
+                    &tq.k_norms,
+                    &tq.v_norms,
+                    *storage_r,
+                    &tq.config,
+                )?;
+                let c_full = c_deq_3d.reshape(&[end_len as i64, *storage_r as i64])?;
+                let c_all = if *storage_r > r {
+                    slice_dim(ctx, &c_full, 1, 0, r)?
+                } else {
+                    c_full
+                };
+                let p_all = match (k_pe.as_ref(), q_pe_f32.as_ref()) {
+                    (Some(pe_cache), Some(_)) => Some(gather_paged_rows(
+                        ctx,
+                        pe_cache,
+                        &block_table,
+                        self.block_size,
+                        end_len,
+                    )?),
+                    _ => None,
+                };
+                let mut outs = Vec::with_capacity(c_len);
+                for qi in 0..c_len {
+                    let ctx_len = start_len + qi + 1;
+                    let c_sub = slice_dim(ctx, &c_all, 0, 0, ctx_len)?;
+                    let qa = slice_dim(ctx, &q_abs_f32, 0, qi, qi + 1)?
+                        .reshape(&[h_q as i64, r as i64])?;
+                    let mut scores = matmul(ctx, &qa, &c_sub, true)?;
+                    if let (Some(p_seq), Some(qp_all)) = (p_all.as_ref(), q_pe_f32.as_ref()) {
+                        let p_sub = slice_dim(ctx, p_seq, 0, 0, ctx_len)?;
+                        let qp = slice_dim(ctx, qp_all, 0, qi, qi + 1)?
+                            .reshape(&[h_q as i64, d_pe as i64])?;
+                        let pe_sc = matmul(ctx, &qp, &p_sub, true)?;
+                        scores = synop_compute::add(ctx, &scores, &pe_sc)?;
+                    }
+                    let scaled = scalar_op(ctx, &scores, 3, scale)?;
+                    let probs = softmax(ctx, &scaled)?;
+                    let oi = matmul(ctx, &probs, &c_sub, false)?;
+                    outs.push(oi.reshape(&[1, h_q as i64, r as i64])?);
+                }
+                if c_len == 1 {
                     Ok(outs.pop().unwrap())
                 } else {
                     let refs: Vec<&DenseTensor> = outs.iter().collect();

@@ -14,15 +14,16 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
 use synop_compute::{
-    attention_sink_decode_ex, cat_dim, compute_head_retrieval_scores, flash_attn_varlen,
-    gather_kv_by_head_indices, i32_tensor_from_slice, paged_attention_splitk, paged_kv_scatter,
-    select_obs_window_indices, slice_dim, turboquant_flash_attention_ex,
+    attention_sink_decode_ex, cascade_merge_lse, cat_dim, compute_head_retrieval_scores,
+    flash_attn_varlen, gather_kv_by_head_indices, i32_tensor_from_slice, paged_attention_splitk,
+    paged_kv_scatter, select_obs_window_indices, slice_dim, turboquant_flash_attention_ex,
     turboquant_paged_attention_splitk, turboquant_paged_kv_scatter, turboquant_quantize_kv,
-    turboquant_sink_attention_ex, ComputeContext, DenseTensor, KvCacheStorageMode, KvPoolKind,
-    ObsWindowSelectParams, PagedAttentionParams, TurboQuantConfig, TurboQuantPagedKvBuffers,
-    VarlenFlashAttnParams,
+    turboquant_sink_attention_ex, ComputeContext, ComputeError, DenseTensor, KvCacheStorageMode,
+    KvPoolKind, ObsWindowSelectParams, PagedAttentionParams, TurboQuantConfig,
+    TurboQuantPagedKvBuffers, VarlenFlashAttnParams,
 };
 use synop_dtype::ScalarDType;
+use synop_hal::CopyEndpoint;
 
 use crate::core::sched::{ServeError, ServeResult};
 use crate::exec::composable_kv::duo_cache::DuoSplitRuntime;
@@ -125,6 +126,50 @@ struct DuoCalibrationTap {
     recent_window: usize,
     layer_sums: Vec<Vec<f32>>,
     layer_counts: Vec<usize>,
+}
+
+/// Stream-ordered on-device D2D copy of a single physical page (`src_block -> dst_block`)
+/// inside a contiguous `[num_blocks, ...]` KV pool tensor with zero host roundtrip.
+pub(crate) fn copy_tensor_block_d2d(
+    ctx: &ComputeContext,
+    tensor: &DenseTensor,
+    src_block: i32,
+    dst_block: i32,
+) -> ServeResult<()> {
+    if src_block == dst_block {
+        return Ok(());
+    }
+    if !tensor.is_contiguous() || tensor.rank() == 0 {
+        return Err(ServeError::InvalidConfig {
+            reason: "paged KV block buffer must be contiguous with rank >= 1",
+        });
+    }
+    let num_blocks = tensor.dims()[0];
+    if num_blocks == 0
+        || src_block < 0
+        || dst_block < 0
+        || (src_block as usize) >= num_blocks
+        || (dst_block as usize) >= num_blocks
+    {
+        return Err(ServeError::InvalidPageRange(
+            "physical block index out of bounds in D2D block copy",
+        ));
+    }
+    let block_bytes = tensor.byte_len() / num_blocks;
+    if block_bytes == 0 {
+        return Ok(());
+    }
+    let src_off = (src_block as usize) * block_bytes;
+    let dst_off = (dst_block as usize) * block_bytes;
+    ctx.device()
+        .copy_async(
+            ctx.stream().as_ref(),
+            CopyEndpoint::device_buf(tensor.buffer(), src_off),
+            CopyEndpoint::device_buf(tensor.buffer(), dst_off),
+            block_bytes,
+        )
+        .map_err(|e| ServeError::Compute(ComputeError::Hal(e)))?;
+    Ok(())
 }
 
 enum PagedPoolStorage {
@@ -359,10 +404,45 @@ impl PagedPoolLayer {
             }
         }
     }
+
+    fn copy_block(&self, ctx: &ComputeContext, src_block: i32, dst_block: i32) -> ServeResult<()> {
+        match &self.storage {
+            PagedPoolStorage::TurboQuant(tq) => {
+                copy_tensor_block_d2d(ctx, &tq.k_packed, src_block, dst_block)?;
+                copy_tensor_block_d2d(ctx, &tq.v_packed, src_block, dst_block)?;
+                copy_tensor_block_d2d(ctx, &tq.k_norms, src_block, dst_block)?;
+                copy_tensor_block_d2d(ctx, &tq.v_norms, src_block, dst_block)?;
+                if let Some(s) = &tq.k_qjl_signs {
+                    copy_tensor_block_d2d(ctx, s, src_block, dst_block)?;
+                }
+                if let Some(g) = &tq.k_qjl_gammas {
+                    copy_tensor_block_d2d(ctx, g, src_block, dst_block)?;
+                }
+                Ok(())
+            }
+            PagedPoolStorage::Standard {
+                k_cache,
+                v_cache,
+                k_scales,
+                v_scales,
+                ..
+            } => {
+                copy_tensor_block_d2d(ctx, k_cache, src_block, dst_block)?;
+                copy_tensor_block_d2d(ctx, v_cache, src_block, dst_block)?;
+                if let Some(ks) = k_scales {
+                    copy_tensor_block_d2d(ctx, ks, src_block, dst_block)?;
+                }
+                if let Some(vs) = v_scales {
+                    copy_tensor_block_d2d(ctx, vs, src_block, dst_block)?;
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Per-sequence, per-layer contiguous KV buffer used by `FlashAttention` and `AttentionSink` modes.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SeqLayerLinearKv {
     k_sink: Option<DenseTensor>,
     v_sink: Option<DenseTensor>,
@@ -764,6 +844,114 @@ impl ComposableKvCache {
                 }
             }
         }
+    }
+
+    /// Forks `src_seq_id`'s cached KV state into `dst_seq_id` (freeing any previous `dst_seq_id`
+    /// first) so both sequences start identically and can diverge independently.
+    ///
+    /// - Linear modes (`FlashAttention`, `AttentionSink`): O(1) Copy-on-Write `DenseTensor` handle
+    ///   clone per layer plus sequence metadata.
+    /// - Paged modes (`PagedAttention`, `PagedAttentionSink`, `CascadePrefixPaged` across all
+    ///   codecs including TurboQuant): transactional physical block allocation across all layers
+    ///   with zero-host-roundtrip D2D block copies and full rollback on `KvPoolExhausted` or error.
+    pub fn fork_sequence(
+        &mut self,
+        ctx: &ComputeContext,
+        src_seq_id: u64,
+        dst_seq_id: u64,
+    ) -> ServeResult<()> {
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.fork_sequence(ctx, src_seq_id, dst_seq_id);
+        }
+        if !self.sequences.contains_key(&src_seq_id) {
+            return Err(ServeError::InvalidConfig {
+                reason: "unknown src_seq_id in fork_sequence",
+            });
+        }
+        if src_seq_id == dst_seq_id {
+            return Ok(());
+        }
+        self.free_sequence(dst_seq_id);
+
+        let (src_block_tables, src_kv_lens, src_evictions, src_seen_len, src_linear_layers) = {
+            let src = &self.sequences[&src_seq_id];
+            (
+                src.layer_block_tables.clone(),
+                src.layer_kv_lens.clone(),
+                src.layer_evictions.clone(),
+                src.seen_len,
+                src.linear_layers.clone(),
+            )
+        };
+
+        if self.spec.mode.is_paged() {
+            // Verify capacity across ALL layers before mutating any pool's free list.
+            for li in 0..self.num_layers {
+                let needed = src_block_tables[li].len();
+                let avail = self.paged_pools[li].free_blocks.len();
+                if avail < needed {
+                    return Err(ServeError::KvPoolExhausted {
+                        requested: needed as u32,
+                        free: avail as u32,
+                    });
+                }
+            }
+            let mut dst_block_tables = Vec::with_capacity(self.num_layers);
+            for li in 0..self.num_layers {
+                let needed = src_block_tables[li].len();
+                let mut bt = Vec::with_capacity(needed);
+                for _ in 0..needed {
+                    bt.push(
+                        self.paged_pools[li]
+                            .free_blocks
+                            .pop_front()
+                            .expect("checked free_blocks.len() >= needed"),
+                    );
+                }
+                dst_block_tables.push(bt);
+            }
+            for li in 0..self.num_layers {
+                for (&src_bid, &dst_bid) in src_block_tables[li]
+                    .iter()
+                    .zip(dst_block_tables[li].iter())
+                {
+                    if let Err(err) = self.paged_pools[li].copy_block(ctx, src_bid, dst_bid) {
+                        for (r_li, r_bt) in dst_block_tables.into_iter().enumerate() {
+                            for bid in r_bt {
+                                self.paged_pools[r_li].free_blocks.push_back(bid);
+                            }
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+            self.sequences.insert(
+                dst_seq_id,
+                SeqMeta {
+                    layer_block_tables: dst_block_tables,
+                    layer_kv_lens: src_kv_lens,
+                    layer_pending_slots: vec![Vec::new(); self.num_layers],
+                    layer_pending_start_lens: vec![0; self.num_layers],
+                    layer_evictions: src_evictions,
+                    seen_len: src_seen_len,
+                    linear_layers: Vec::new(),
+                },
+            );
+        } else {
+            self.sequences.insert(
+                dst_seq_id,
+                SeqMeta {
+                    layer_block_tables: vec![Vec::new(); self.num_layers],
+                    layer_kv_lens: src_kv_lens,
+                    layer_pending_slots: vec![Vec::new(); self.num_layers],
+                    layer_pending_start_lens: vec![0; self.num_layers],
+                    layer_evictions: src_evictions,
+                    seen_len: src_seen_len,
+                    linear_layers: src_linear_layers,
+                },
+            );
+        }
+        Ok(())
     }
 
     pub fn kv_seq_len(&self, seq_id: u64) -> usize {
@@ -1304,6 +1492,55 @@ impl ComposableKvCache {
         }
     }
 
+    /// Incremental chunked prefill for multi-turn / streaming / multimodal serving.
+    ///
+    /// - When `seq_id`'s cached KV length at `layer_idx` is `0`: delegates directly to
+    ///   [`Self::prefill_layer`], preserving full-causal FlashAttention, SnapKV pruning,
+    ///   DuoAttention calibration taps, and initial StreamingLLM compaction.
+    /// - When `seq_id`'s cached KV length `P > 0`: appends `C` new tokens and executes exact
+    ///   causal attention for each new token over `[0 .. P + C)` without recomputing the `P`
+    ///   cached prefix tokens. Under `PagedAttentionSink` with `physical_evict == true`, runs
+    ///   zero-copy middle block reclamation after attending (respecting `evict_rollback_margin_blocks`)
+    ///   so long multi-turn sessions remain bounded at `O(sink + window)`.
+    pub fn append_prefill_layer(
+        &mut self,
+        ctx: &ComputeContext,
+        layer_idx: usize,
+        seq_id: u64,
+        q_shd: &DenseTensor,
+        k_shd: &DenseTensor,
+        v_shd: &DenseTensor,
+    ) -> ServeResult<DenseTensor> {
+        if layer_idx >= self.num_layers {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            });
+        }
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.append_prefill_layer(ctx, layer_idx, seq_id, q_shd, k_shd, v_shd);
+        }
+        let cur_len = self
+            .sequences
+            .get(&seq_id)
+            .ok_or(ServeError::InvalidConfig {
+                reason: "unknown seq_id in append_prefill_layer",
+            })?
+            .layer_kv_lens[layer_idx];
+        if cur_len == 0 {
+            return self.prefill_layer(ctx, layer_idx, seq_id, q_shd, k_shd, v_shd);
+        }
+        if q_shd.dims()[0] == 0 {
+            return Err(ServeError::InvalidConfig {
+                reason: "append_prefill_layer requires at least 1 token",
+            });
+        }
+        let out = self.verify_layer_causal(ctx, layer_idx, seq_id, q_shd, k_shd, v_shd)?;
+        let eff_win = merge_sliding_window(self.window_size, self.layer_configs[layer_idx].sliding_window);
+        self.maybe_evict_paged_sink_blocks(layer_idx, seq_id, eff_win);
+        Ok(out)
+    }
+
     /// Executes batched 1-token decode across `seq_ids` at `layer_idx`.
     /// `q_bhd: [B, H_q, qk_head_dim]`, `k_bhd`/`v_bhd` -> returns `[B, H_q, v_head_dim]`.
     pub fn decode_layer_batch(
@@ -1503,6 +1740,322 @@ impl ComposableKvCache {
                 let refs: Vec<&DenseTensor> = outs.iter().collect();
                 cat_dim(ctx, &refs, 0)?
             }
+        };
+
+        if storage_d > lcfg.v_head_dim {
+            Ok(slice_dim(ctx, &out, 2, 0, lcfg.v_head_dim)?)
+        } else {
+            Ok(out)
+        }
+    }
+
+    /// Zero-copy shared-prefix Cascade LSE batched 1-token decode across `suffix_seq_ids` at
+    /// `layer_idx`, sharing `prefix_seq_id`'s physical KV pages without duplicating prefix KV!
+    ///
+    /// Scatters the new `(k_bhd, v_bhd)` decode token into each `suffix_seq_id`'s own suffix
+    /// pages, attends `q_bhd` against `prefix_seq_id`'s shared pages (`o_pref, lse_pref`),
+    /// attends `q_bhd` against each `suffix_seq_id`'s suffix pages (`o_suff, lse_suff`), and
+    /// merges both stages with exact FP32 online-softmax `synop_compute::cascade_merge_lse`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attend_cascade_prefix_batch(
+        &mut self,
+        ctx: &ComputeContext,
+        layer_idx: usize,
+        prefix_seq_id: u64,
+        suffix_seq_ids: &[u64],
+        q_bhd: &DenseTensor,
+        k_bhd: &DenseTensor,
+        v_bhd: &DenseTensor,
+    ) -> ServeResult<DenseTensor> {
+        if layer_idx >= self.num_layers {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            });
+        }
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.attend_cascade_prefix_batch(
+                ctx,
+                layer_idx,
+                prefix_seq_id,
+                suffix_seq_ids,
+                q_bhd,
+                k_bhd,
+                v_bhd,
+            );
+        }
+        if !self.spec.mode.is_paged() {
+            return Err(ServeError::InvalidConfig {
+                reason: "attend_cascade_prefix_batch requires a paged execution mode",
+            });
+        }
+        let b = suffix_seq_ids.len();
+        if b == 0 {
+            return Err(ServeError::InvalidConfig {
+                reason: "attend_cascade_prefix_batch requires non-empty suffix_seq_ids",
+            });
+        }
+        if q_bhd.rank() != 3 || k_bhd.rank() != 3 || v_bhd.rank() != 3 {
+            return Err(ServeError::InvalidConfig {
+                reason: "attend_cascade_prefix_batch expects 3D Q/K/V tensors [B, H, D]",
+            });
+        }
+        if q_bhd.dims()[0] != b || k_bhd.dims()[0] != b || v_bhd.dims()[0] != b {
+            return Err(ServeError::InvalidConfig {
+                reason: "attend_cascade_prefix_batch batch dim must match suffix_seq_ids.len()",
+            });
+        }
+        if !self.sequences.contains_key(&prefix_seq_id) {
+            return Err(ServeError::InvalidConfig {
+                reason: "unknown prefix_seq_id in attend_cascade_prefix_batch",
+            });
+        }
+        for i in 0..b {
+            if suffix_seq_ids[i] == prefix_seq_id {
+                return Err(ServeError::InvalidConfig {
+                    reason: "prefix_seq_id must be distinct from suffix_seq_ids",
+                });
+            }
+            for j in (i + 1)..b {
+                if suffix_seq_ids[i] == suffix_seq_ids[j] {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "duplicate suffix_seq_id in attend_cascade_prefix_batch",
+                    });
+                }
+            }
+        }
+
+        let lcfg = self.layer_configs[layer_idx];
+        let storage_d = self.layer_storage_dims[layer_idx];
+        let h_q = q_bhd.dims()[1];
+        let scale = lcfg.effective_scale();
+        let eff_win = merge_sliding_window(self.window_size, lcfg.sliding_window);
+        let softcap = lcfg.logit_softcap;
+        let blk = self.block_size;
+
+        // Pre-verify all suffix sequences exist and combined pool capacity fits before mutating.
+        let mut total_extra = 0usize;
+        for &sid in suffix_seq_ids {
+            let seq = self.sequences.get(&sid).ok_or(ServeError::InvalidConfig {
+                reason: "unknown suffix seq_id in attend_cascade_prefix_batch",
+            })?;
+            let end = seq.layer_kv_lens[layer_idx] + 1;
+            let needed = end.div_ceil(blk);
+            total_extra += needed.saturating_sub(seq.layer_block_tables[layer_idx].len());
+        }
+        let avail = self.paged_pools[layer_idx].free_blocks.len();
+        if avail < total_extra {
+            return Err(ServeError::KvPoolExhausted {
+                requested: total_extra as u32,
+                free: avail as u32,
+            });
+        }
+
+        let q_p = pad_last_dim_if_needed(ctx, q_bhd, storage_d)?;
+        let k_p = pad_last_dim_if_needed(ctx, k_bhd, storage_d)?;
+        let v_p = pad_last_dim_if_needed(ctx, v_bhd, storage_d)?;
+
+        // Scatter the new decode token into each suffix sequence's own pages.
+        let mut slots = Vec::with_capacity(b);
+        for &sid in suffix_seq_ids {
+            let (s_slots, _) = self.allocate_layer_slots(layer_idx, sid, 1)?;
+            slots.push(s_slots[0]);
+        }
+        let slot_t = i32_tensor_from_slice(ctx, &[b as i64], &slots)?;
+        self.paged_pools[layer_idx].scatter(ctx, k_p.as_ref(), v_p.as_ref(), &slot_t)?;
+
+        let (pref_bt, pref_len) = {
+            let pseq = &self.sequences[&prefix_seq_id];
+            (
+                pseq.layer_block_tables[layer_idx].clone(),
+                pseq.layer_kv_lens[layer_idx],
+            )
+        };
+
+        // Stage 2: attend `q_p` against each suffix sequence's suffix pages.
+        let mut max_suff_blocks = 1usize;
+        let mut max_suff_ctx = 0usize;
+        let mut suff_lens = Vec::with_capacity(b);
+        for &sid in suffix_seq_ids {
+            let seq = &self.sequences[&sid];
+            max_suff_blocks = max_suff_blocks.max(seq.layer_block_tables[layer_idx].len());
+            let slen = seq.layer_kv_lens[layer_idx];
+            max_suff_ctx = max_suff_ctx.max(slen);
+            suff_lens.push(slen);
+        }
+        let mut bt_suff = vec![0i32; b * max_suff_blocks];
+        let mut cl_suff = Vec::with_capacity(b);
+        for (bi, &sid) in suffix_seq_ids.iter().enumerate() {
+            let seq = &self.sequences[&sid];
+            for (j, &bid) in seq.layer_block_tables[layer_idx].iter().enumerate() {
+                bt_suff[bi * max_suff_blocks + j] = bid;
+            }
+            cl_suff.push(suff_lens[bi] as i32);
+        }
+        let bt_suff_t = i32_tensor_from_slice(ctx, &[b as i64, max_suff_blocks as i64], &bt_suff)?;
+        let cl_suff_t = i32_tensor_from_slice(ctx, &[b as i64], &cl_suff)?;
+        let suff_sink = if eff_win.is_some() {
+            self.num_sink_tokens.saturating_sub(pref_len)
+        } else {
+            0
+        };
+        let suff_splits = self.resolve_splits(max_suff_ctx);
+        let (o_suff, lse_suff) = self.paged_pools[layer_idx].attend(
+            ctx,
+            q_p.as_ref(),
+            &bt_suff_t,
+            &cl_suff_t,
+            suff_splits,
+            scale,
+            eff_win,
+            suff_sink,
+            softcap,
+        )?;
+
+        // Stage 1 (shared prefix) + Stage 3 (exact FP32 online-softmax Cascade LSE merge).
+        let out = if pref_len == 0 {
+            o_suff
+        } else if let Some(w) = eff_win {
+            let pref_wins: Vec<usize> = suff_lens.iter().map(|&sl| w.saturating_sub(sl)).collect();
+            let uniform_pw = pref_wins.iter().all(|&pw| pw == pref_wins[0]);
+            let pref_blocks = pref_bt.len().max(1);
+            if uniform_pw {
+                let pw = pref_wins[0];
+                if pw == 0 {
+                    let sink_in_pref = self.num_sink_tokens.min(pref_len);
+                    if sink_in_pref == 0 {
+                        o_suff
+                    } else {
+                        let mut bt_pref = vec![0i32; b * pref_blocks];
+                        for bi in 0..b {
+                            for (j, &bid) in pref_bt.iter().enumerate() {
+                                bt_pref[bi * pref_blocks + j] = bid;
+                            }
+                        }
+                        let bt_pref_t =
+                            i32_tensor_from_slice(ctx, &[b as i64, pref_blocks as i64], &bt_pref)?;
+                        let cl_pref_t =
+                            i32_tensor_from_slice(ctx, &[b as i64], &vec![sink_in_pref as i32; b])?;
+                        let pref_splits = self.resolve_splits(sink_in_pref);
+                        let (o_pref, lse_pref) = self.paged_pools[layer_idx].attend(
+                            ctx,
+                            q_p.as_ref(),
+                            &bt_pref_t,
+                            &cl_pref_t,
+                            pref_splits,
+                            scale,
+                            None,
+                            0,
+                            softcap,
+                        )?;
+                        cascade_merge_lse(ctx, &o_pref, &lse_pref, &o_suff, &lse_suff)?.0
+                    }
+                } else {
+                    let mut bt_pref = vec![0i32; b * pref_blocks];
+                    for bi in 0..b {
+                        for (j, &bid) in pref_bt.iter().enumerate() {
+                            bt_pref[bi * pref_blocks + j] = bid;
+                        }
+                    }
+                    let bt_pref_t =
+                        i32_tensor_from_slice(ctx, &[b as i64, pref_blocks as i64], &bt_pref)?;
+                    let cl_pref_t =
+                        i32_tensor_from_slice(ctx, &[b as i64], &vec![pref_len as i32; b])?;
+                    let eff_pref_ctx = pref_len.min(self.num_sink_tokens + pw);
+                    let pref_splits = self.resolve_splits(eff_pref_ctx);
+                    let (o_pref, lse_pref) = self.paged_pools[layer_idx].attend(
+                        ctx,
+                        q_p.as_ref(),
+                        &bt_pref_t,
+                        &cl_pref_t,
+                        pref_splits,
+                        scale,
+                        Some(pw),
+                        self.num_sink_tokens,
+                        softcap,
+                    )?;
+                    cascade_merge_lse(ctx, &o_pref, &lse_pref, &o_suff, &lse_suff)?.0
+                }
+            } else {
+                let mut bt_one = vec![0i32; pref_blocks];
+                for (j, &bid) in pref_bt.iter().enumerate() {
+                    bt_one[j] = bid;
+                }
+                let bt_pref_1 = i32_tensor_from_slice(ctx, &[1, pref_blocks as i64], &bt_one)?;
+                let mut o_prefs = Vec::with_capacity(b);
+                let mut lse_prefs = Vec::with_capacity(b);
+                for (bi, &pw) in pref_wins.iter().enumerate() {
+                    let qi = slice_dim(ctx, q_p.as_ref(), 0, bi, bi + 1)?;
+                    let (op, lp) = if pw == 0 {
+                        let sink_in_pref = self.num_sink_tokens.min(pref_len);
+                        if sink_in_pref == 0 {
+                            (
+                                DenseTensor::zeros(
+                                    ctx,
+                                    &[1, h_q as i64, storage_d as i64],
+                                    ScalarDType::F32,
+                                )?,
+                                DenseTensor::from_f32_slice(
+                                    ctx,
+                                    &[1, h_q as i64],
+                                    &vec![f32::NEG_INFINITY; h_q],
+                                )?,
+                            )
+                        } else {
+                            let cl_1 = i32_tensor_from_slice(ctx, &[1], &[sink_in_pref as i32])?;
+                            let sp = self.resolve_splits(sink_in_pref);
+                            self.paged_pools[layer_idx].attend(
+                                ctx, &qi, &bt_pref_1, &cl_1, sp, scale, None, 0, softcap,
+                            )?
+                        }
+                    } else {
+                        let cl_1 = i32_tensor_from_slice(ctx, &[1], &[pref_len as i32])?;
+                        let sp = self.resolve_splits(pref_len.min(self.num_sink_tokens + pw));
+                        self.paged_pools[layer_idx].attend(
+                            ctx,
+                            &qi,
+                            &bt_pref_1,
+                            &cl_1,
+                            sp,
+                            scale,
+                            Some(pw),
+                            self.num_sink_tokens,
+                            softcap,
+                        )?
+                    };
+                    o_prefs.push(op);
+                    lse_prefs.push(lp);
+                }
+                let o_refs: Vec<&DenseTensor> = o_prefs.iter().collect();
+                let l_refs: Vec<&DenseTensor> = lse_prefs.iter().collect();
+                let o_pref = cat_dim(ctx, &o_refs, 0)?;
+                let lse_pref = cat_dim(ctx, &l_refs, 0)?;
+                cascade_merge_lse(ctx, &o_pref, &lse_pref, &o_suff, &lse_suff)?.0
+            }
+        } else {
+            // Fast path: full-context CascadePrefixPaged / PagedAttention (zero prefix duplication!).
+            let pref_blocks = pref_bt.len().max(1);
+            let mut bt_pref = vec![0i32; b * pref_blocks];
+            for bi in 0..b {
+                for (j, &bid) in pref_bt.iter().enumerate() {
+                    bt_pref[bi * pref_blocks + j] = bid;
+                }
+            }
+            let bt_pref_t = i32_tensor_from_slice(ctx, &[b as i64, pref_blocks as i64], &bt_pref)?;
+            let cl_pref_t = i32_tensor_from_slice(ctx, &[b as i64], &vec![pref_len as i32; b])?;
+            let pref_splits = self.resolve_splits(pref_len);
+            let (o_pref, lse_pref) = self.paged_pools[layer_idx].attend(
+                ctx,
+                q_p.as_ref(),
+                &bt_pref_t,
+                &cl_pref_t,
+                pref_splits,
+                scale,
+                None,
+                0,
+                softcap,
+            )?;
+            cascade_merge_lse(ctx, &o_pref, &lse_pref, &o_suff, &lse_suff)?.0
         };
 
         if storage_d > lcfg.v_head_dim {
