@@ -4242,6 +4242,9 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     serve::register_serve_module(py, m)?;
     framework::register_framework_module(py, m)?;
     rl::register_rl_module(py, m)?;
+    rl::register_supervised_module(py, m)?;
+    rl::register_alignment_module(py, m)?;
+    rl::register_distill_module(py, m)?;
     translate::register_translate_module(py, m)?;
     Ok(())
 }

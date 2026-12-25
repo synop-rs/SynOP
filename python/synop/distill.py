@@ -7,29 +7,29 @@ from __future__ import annotations
 
 from typing import Any, Protocol, Sequence, runtime_checkable
 
-from synop._core import rl as _rl_core
+from synop._core import distill as _distill_core
 from synop.runtime import PolicyBackend, RolloutBackend
 
 # Native Rust distillation & differentiable fine-tuning trainers
-OpdTrainer = _rl_core.OpdTrainer
-DmdTrainer = _rl_core.DmdTrainer
-ScmTrainer = _rl_core.ScmTrainer
-AudioLmOpdTrainer = _rl_core.AudioLmOpdTrainer
-SelfForcingVideoTrainer = _rl_core.SelfForcingVideoTrainer
-ReflTrainer = _rl_core.ReflTrainer
+OpdTrainer = _distill_core.OpdTrainer
+DmdTrainer = _distill_core.DmdTrainer
+ScmTrainer = _distill_core.ScmTrainer
+AudioLmOpdTrainer = _distill_core.AudioLmOpdTrainer
+SelfForcingVideoTrainer = _distill_core.SelfForcingVideoTrainer
+ReflTrainer = _distill_core.ReflTrainer
 
 # Native Rust distillation & auxiliary modality losses
-opd_divergence_loss = _rl_core.opd_divergence_loss
-opd_hybrid_advantage = _rl_core.opd_hybrid_advantage
-dmd_score_matching_grad = _rl_core.dmd_score_matching_grad
-fake_score_denoising_loss = _rl_core.fake_score_denoising_loss
-dmd2_gan_critic_loss = _rl_core.dmd2_gan_critic_loss
-dmd2_gan_generator_loss = _rl_core.dmd2_gan_generator_loss
-dmd_regression_anchor_loss = _rl_core.dmd_regression_anchor_loss
-scm_consistency_loss = _rl_core.scm_consistency_loss
-refl_direct_reward_loss = _rl_core.refl_direct_reward_loss
-video_temporal_consistency_loss = _rl_core.video_temporal_consistency_loss
-audio_text_alignment_loss = _rl_core.audio_text_alignment_loss
+opd_divergence_loss = _distill_core.opd_divergence_loss
+opd_hybrid_advantage = _distill_core.opd_hybrid_advantage
+dmd_score_matching_grad = _distill_core.dmd_score_matching_grad
+fake_score_denoising_loss = _distill_core.fake_score_denoising_loss
+dmd2_gan_critic_loss = _distill_core.dmd2_gan_critic_loss
+dmd2_gan_generator_loss = _distill_core.dmd2_gan_generator_loss
+dmd_regression_anchor_loss = _distill_core.dmd_regression_anchor_loss
+scm_consistency_loss = _distill_core.scm_consistency_loss
+refl_direct_reward_loss = _distill_core.refl_direct_reward_loss
+video_temporal_consistency_loss = _distill_core.video_temporal_consistency_loss
+audio_text_alignment_loss = _distill_core.audio_text_alignment_loss
 
 
 @runtime_checkable

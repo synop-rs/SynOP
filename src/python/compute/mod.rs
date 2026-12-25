@@ -460,10 +460,14 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(special_math::py_erfc_tensor, &m)?)?;
     m.add_function(wrap_pyfunction!(special_math::py_lgamma_tensor, &m)?)?;
     m.add_function(wrap_pyfunction!(special_math::py_digamma_tensor, &m)?)?;
+    m.add_function(wrap_pyfunction!(special_math::py_symlog, &m)?)?;
+    m.add_function(wrap_pyfunction!(special_math::py_symexp, &m)?)?;
     m.add("erf_tensor", m.getattr("py_erf_tensor")?)?;
     m.add("erfc_tensor", m.getattr("py_erfc_tensor")?)?;
     m.add("lgamma_tensor", m.getattr("py_lgamma_tensor")?)?;
     m.add("digamma_tensor", m.getattr("py_digamma_tensor")?)?;
+    m.add("symlog", m.getattr("py_symlog")?)?;
+    m.add("symexp", m.getattr("py_symexp")?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

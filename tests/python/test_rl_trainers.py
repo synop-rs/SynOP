@@ -495,16 +495,18 @@ def test_all_20_rl_trainers_exported_on_synop_rl() -> None:
         assert hasattr(_core.rl, name), f"synop._core.rl missing {name}"
         assert getattr(rl, name) is getattr(_core.rl, name)
 
-    # 11 non-RL trainers live in their proper sibling modules and MUST NOT leak into `synop.rl`
-    for mod, names in (
-        (supervised, SUPERVISED_1_TRAINER),
-        (alignment, ALIGNMENT_4_TRAINERS),
-        (distill, DISTILL_6_TRAINERS),
+    # 11 non-RL trainers live in their proper sibling modules (both Python and PyO3 `_core`) and MUST NOT leak into `rl`
+    for mod, core_mod, names in (
+        (supervised, _core.supervised, SUPERVISED_1_TRAINER),
+        (alignment, _core.alignment, ALIGNMENT_4_TRAINERS),
+        (distill, _core.distill, DISTILL_6_TRAINERS),
     ):
         for name in names:
             assert hasattr(mod, name), f"{mod.__name__} missing {name}"
+            assert hasattr(core_mod, name), f"{core_mod.__name__} missing {name}"
             assert not hasattr(rl, name), f"non-RL trainer {name} must not leak into synop.rl"
-            assert getattr(mod, name) is getattr(_core.rl, name)
+            assert not hasattr(_core.rl, name), f"non-RL trainer {name} must not leak into synop._core.rl"
+            assert getattr(mod, name) is getattr(core_mod, name)
 
 
 # ============================================================================

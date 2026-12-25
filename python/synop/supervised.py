@@ -7,11 +7,11 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from synop._core import rl as _rl_core
+from synop._core import supervised as _sup_core
 from synop.runtime import PolicyBackend
 
-SftTrainer = _rl_core.SftTrainer
-sft_masked_ce_loss = _rl_core.sft_masked_ce_loss
+SftTrainer = _sup_core.SftTrainer
+sft_masked_ce_loss = _sup_core.sft_masked_ce_loss
 
 
 class SftStepRunner:

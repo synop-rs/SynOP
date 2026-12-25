@@ -7,21 +7,21 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from synop._core import rl as _rl_core
+from synop._core import alignment as _align_core
 from synop.runtime import PolicyBackend
 
 # Native Rust offline alignment & reward-modeling trainers
-DpoTrainer = _rl_core.DpoTrainer
-RewardTrainer = _rl_core.RewardTrainer
-DiffusionDpoTrainer = _rl_core.DiffusionDpoTrainer
-AudioLmDpoTrainer = _rl_core.AudioLmDpoTrainer
+DpoTrainer = _align_core.DpoTrainer
+RewardTrainer = _align_core.RewardTrainer
+DiffusionDpoTrainer = _align_core.DiffusionDpoTrainer
+AudioLmDpoTrainer = _align_core.AudioLmDpoTrainer
 
 # Native Rust offline preference & reward losses
-dpo_loss = _rl_core.dpo_loss
-kto_loss = _rl_core.kto_loss
-orpo_loss = _rl_core.orpo_loss
-bradley_terry_reward_loss = _rl_core.bradley_terry_reward_loss
-diffusion_dpo_loss = _rl_core.diffusion_dpo_loss
+dpo_loss = _align_core.dpo_loss
+kto_loss = _align_core.kto_loss
+orpo_loss = _align_core.orpo_loss
+bradley_terry_reward_loss = _align_core.bradley_terry_reward_loss
+diffusion_dpo_loss = _align_core.diffusion_dpo_loss
 
 
 class DpoStepRunner:

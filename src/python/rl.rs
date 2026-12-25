@@ -10,7 +10,6 @@ use synop_framework::distill::{audio_text_alignment_loss, dmd2_gan_critic_loss, 
 use synop_framework::alignment::{bradley_terry_reward_loss, diffusion_dpo_loss, dpo_loss, kto_loss, orpo_loss, DpoLossKind};
 use synop_framework::rl::{cql_conservative_penalty, ddpo_flow_grpo_loss, double_dqn_huber_loss, dreamer_lambda_returns, grpo_loss, iql_expectile_loss, kl_divergence, monte_carlo_returns, n_step_td_targets, ppo_clip_loss, rvq_multi_codebook_grpo_loss, sac_actor_loss, sac_alpha_loss, sac_critic_loss, td3_actor_loss, world_dynamics_kl_loss, Action, AlignmentSpan, EnvTransition, GaeEstimator, GrpoGroupNormalizer, KlEstimator, PrioritizedReplayBuffer, ReplayBuffer, RlooEstimator, UniformReplayBuffer};
 use synop_framework::supervised::sft_masked_ce_loss;
-use synop_math::{symexp, symlog};
 
 fn to_py_err<E: std::fmt::Display>(e: E) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -284,16 +283,6 @@ fn py_dreamer_lambda_returns(
     gae_lambda: f64,
 ) -> PyResult<Vec<f32>> {
     dreamer_lambda_returns(&rewards, &values, &continues, gamma, gae_lambda).map_err(to_py_err)
-}
-
-#[pyfunction]
-fn py_symlog(x: f64) -> f64 {
-    symlog(x)
-}
-
-#[pyfunction]
-fn py_symexp(x: f64) -> f64 {
-    symexp(x)
 }
 
 #[pyfunction]
@@ -836,6 +825,7 @@ fn py_world_dynamics_kl_loss(
     world_dynamics_kl_loss(&post_log_probs, &prior_log_probs, free_bits).map_err(to_py_err)
 }
 
+/// Registers pure RL bindings (`synop._core.rl`).
 pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "rl")?;
     m.add_class::<PyUniformReplayBuffer>()?;
@@ -849,25 +839,8 @@ pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
     m.add_function(wrap_pyfunction!(py_kl_divergence, &m)?)?;
     m.add_function(wrap_pyfunction!(py_ppo_clip_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_grpo_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_sft_masked_ce_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_dpo_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_kto_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_orpo_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_bradley_terry_reward_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_opd_divergence_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_opd_hybrid_advantage, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_dmd_score_matching_grad, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_fake_score_denoising_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_dmd2_gan_critic_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_dmd2_gan_generator_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_dmd_regression_anchor_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_scm_consistency_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_ddpo_flow_grpo_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_diffusion_dpo_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_refl_direct_reward_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_video_temporal_consistency_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_rvq_multi_codebook_grpo_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_audio_text_alignment_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_sac_critic_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_sac_actor_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_sac_alpha_loss, &m)?)?;
@@ -877,8 +850,6 @@ pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
     m.add_function(wrap_pyfunction!(py_iql_expectile_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_dreamer_lambda_returns, &m)?)?;
     m.add_function(wrap_pyfunction!(py_world_dynamics_kl_loss, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_symlog, &m)?)?;
-    m.add_function(wrap_pyfunction!(py_symexp, &m)?)?;
 
     for (alias, py_fn) in [
         ("monte_carlo_returns", "py_monte_carlo_returns"),
@@ -886,25 +857,8 @@ pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
         ("kl_divergence", "py_kl_divergence"),
         ("ppo_clip_loss", "py_ppo_clip_loss"),
         ("grpo_loss", "py_grpo_loss"),
-        ("sft_masked_ce_loss", "py_sft_masked_ce_loss"),
-        ("dpo_loss", "py_dpo_loss"),
-        ("kto_loss", "py_kto_loss"),
-        ("orpo_loss", "py_orpo_loss"),
-        ("bradley_terry_reward_loss", "py_bradley_terry_reward_loss"),
-        ("opd_divergence_loss", "py_opd_divergence_loss"),
-        ("opd_hybrid_advantage", "py_opd_hybrid_advantage"),
-        ("dmd_score_matching_grad", "py_dmd_score_matching_grad"),
-        ("fake_score_denoising_loss", "py_fake_score_denoising_loss"),
-        ("dmd2_gan_critic_loss", "py_dmd2_gan_critic_loss"),
-        ("dmd2_gan_generator_loss", "py_dmd2_gan_generator_loss"),
-        ("dmd_regression_anchor_loss", "py_dmd_regression_anchor_loss"),
-        ("scm_consistency_loss", "py_scm_consistency_loss"),
         ("ddpo_flow_grpo_loss", "py_ddpo_flow_grpo_loss"),
-        ("diffusion_dpo_loss", "py_diffusion_dpo_loss"),
-        ("refl_direct_reward_loss", "py_refl_direct_reward_loss"),
-        ("video_temporal_consistency_loss", "py_video_temporal_consistency_loss"),
         ("rvq_multi_codebook_grpo_loss", "py_rvq_multi_codebook_grpo_loss"),
-        ("audio_text_alignment_loss", "py_audio_text_alignment_loss"),
         ("sac_critic_loss", "py_sac_critic_loss"),
         ("sac_actor_loss", "py_sac_actor_loss"),
         ("sac_alpha_loss", "py_sac_alpha_loss"),
@@ -914,12 +868,76 @@ pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
         ("iql_expectile_loss", "py_iql_expectile_loss"),
         ("dreamer_lambda_returns", "py_dreamer_lambda_returns"),
         ("world_dynamics_kl_loss", "py_world_dynamics_kl_loss"),
-        ("symlog", "py_symlog"),
-        ("symexp", "py_symexp"),
     ] {
         m.add(alias, m.getattr(py_fn)?)?;
     }
-    super::rl_trainers::register_rl_trainers(&m)?;
+    super::rl_trainers::register_pure_rl_trainers(&m)?;
+    parent.add_submodule(&m)?;
+    Ok(())
+}
+
+/// Registers supervised fine-tuning bindings (`synop._core.supervised`).
+pub fn register_supervised_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
+    let m = PyModule::new(py, "supervised")?;
+    m.add_function(wrap_pyfunction!(py_sft_masked_ce_loss, &m)?)?;
+    m.add("sft_masked_ce_loss", m.getattr("py_sft_masked_ce_loss")?)?;
+    super::rl_trainers::register_supervised_trainers(&m)?;
+    parent.add_submodule(&m)?;
+    Ok(())
+}
+
+/// Registers offline preference alignment & reward-modeling bindings (`synop._core.alignment`).
+pub fn register_alignment_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
+    let m = PyModule::new(py, "alignment")?;
+    m.add_function(wrap_pyfunction!(py_dpo_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_kto_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_orpo_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_bradley_terry_reward_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_diffusion_dpo_loss, &m)?)?;
+    for (alias, py_fn) in [
+        ("dpo_loss", "py_dpo_loss"),
+        ("kto_loss", "py_kto_loss"),
+        ("orpo_loss", "py_orpo_loss"),
+        ("bradley_terry_reward_loss", "py_bradley_terry_reward_loss"),
+        ("diffusion_dpo_loss", "py_diffusion_dpo_loss"),
+    ] {
+        m.add(alias, m.getattr(py_fn)?)?;
+    }
+    super::rl_trainers::register_alignment_trainers(&m)?;
+    parent.add_submodule(&m)?;
+    Ok(())
+}
+
+/// Registers knowledge/diffusion/video/audio distillation bindings (`synop._core.distill`).
+pub fn register_distill_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
+    let m = PyModule::new(py, "distill")?;
+    m.add_function(wrap_pyfunction!(py_opd_divergence_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_opd_hybrid_advantage, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_dmd_score_matching_grad, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_fake_score_denoising_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_dmd2_gan_critic_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_dmd2_gan_generator_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_dmd_regression_anchor_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_scm_consistency_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_refl_direct_reward_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_video_temporal_consistency_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_audio_text_alignment_loss, &m)?)?;
+    for (alias, py_fn) in [
+        ("opd_divergence_loss", "py_opd_divergence_loss"),
+        ("opd_hybrid_advantage", "py_opd_hybrid_advantage"),
+        ("dmd_score_matching_grad", "py_dmd_score_matching_grad"),
+        ("fake_score_denoising_loss", "py_fake_score_denoising_loss"),
+        ("dmd2_gan_critic_loss", "py_dmd2_gan_critic_loss"),
+        ("dmd2_gan_generator_loss", "py_dmd2_gan_generator_loss"),
+        ("dmd_regression_anchor_loss", "py_dmd_regression_anchor_loss"),
+        ("scm_consistency_loss", "py_scm_consistency_loss"),
+        ("refl_direct_reward_loss", "py_refl_direct_reward_loss"),
+        ("video_temporal_consistency_loss", "py_video_temporal_consistency_loss"),
+        ("audio_text_alignment_loss", "py_audio_text_alignment_loss"),
+    ] {
+        m.add(alias, m.getattr(py_fn)?)?;
+    }
+    super::rl_trainers::register_distill_trainers(&m)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

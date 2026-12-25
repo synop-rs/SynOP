@@ -33,29 +33,41 @@ pub use trainers_llm::{
 };
 
 // ============================================================================
-// Registration (All 20 Real RL Trainers)
+// Layer-Separated Registration (9 Pure RL + 1 Supervised + 4 Alignment + 6 Distill)
 // ============================================================================
 
-pub fn register_rl_trainers(m: &Bound<'_, PyModule>) -> PyResult<()> {
+pub fn register_pure_rl_trainers(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyGrpoTrainer>()?;
     m.add_class::<PyPpoTrainer>()?;
-    m.add_class::<PyDpoTrainer>()?;
-    m.add_class::<PySftTrainer>()?;
-    m.add_class::<PyOpdTrainer>()?;
-    m.add_class::<PyRewardTrainer>()?;
     m.add_class::<PyEnvPpoTrainer>()?;
     m.add_class::<PySacTrainer>()?;
     m.add_class::<PyDqnTrainer>()?;
     m.add_class::<PyDreamerTrainer>()?;
     m.add_class::<PyFlowGrpoTrainer>()?;
-    m.add_class::<PyDiffusionDpoTrainer>()?;
-    m.add_class::<PyReflTrainer>()?;
     m.add_class::<PyVideoGrpoTrainer>()?;
-    m.add_class::<PySelfForcingVideoTrainer>()?;
     m.add_class::<PyAudioLmGrpoTrainer>()?;
+    Ok(())
+}
+
+pub fn register_supervised_trainers(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PySftTrainer>()?;
+    Ok(())
+}
+
+pub fn register_alignment_trainers(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyDpoTrainer>()?;
+    m.add_class::<PyRewardTrainer>()?;
+    m.add_class::<PyDiffusionDpoTrainer>()?;
     m.add_class::<PyAudioLmDpoTrainer>()?;
-    m.add_class::<PyAudioLmOpdTrainer>()?;
+    Ok(())
+}
+
+pub fn register_distill_trainers(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyOpdTrainer>()?;
     m.add_class::<PyDmdTrainer>()?;
     m.add_class::<PyScmTrainer>()?;
+    m.add_class::<PyAudioLmOpdTrainer>()?;
+    m.add_class::<PySelfForcingVideoTrainer>()?;
+    m.add_class::<PyReflTrainer>()?;
     Ok(())
 }

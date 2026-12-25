@@ -1,10 +1,11 @@
-//! Native Rust special mathematical tensor ops backed directly by `synop_math::probability`
-//! (`erf_f64`, `ln_gamma`, `digamma`).
+//! Native Rust special mathematical ops backed directly by `synop_math`
+//! (`erf_f64`, `ln_gamma`, `digamma`, `symlog`, `symexp`).
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use synop_compute::DenseTensor;
 use synop_math::probability::{digamma, erf_f64, ln_gamma};
+use synop_math::{symexp, symlog};
 
 use crate::python::{ctx_for_tensor, PyTensor};
 
@@ -39,4 +40,14 @@ pub(super) fn py_lgamma_tensor(x: &PyTensor) -> PyResult<PyTensor> {
 #[pyfunction]
 pub(super) fn py_digamma_tensor(x: &PyTensor) -> PyResult<PyTensor> {
     map_f64_tensor(x, "digamma", |v| digamma(v).unwrap_or(f64::NAN))
+}
+
+#[pyfunction]
+pub(super) fn py_symlog(x: f64) -> f64 {
+    symlog(x)
+}
+
+#[pyfunction]
+pub(super) fn py_symexp(x: f64) -> f64 {
+    symexp(x)
 }
