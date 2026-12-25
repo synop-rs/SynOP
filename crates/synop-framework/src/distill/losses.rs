@@ -1,8 +1,12 @@
-use crate::core::config::{FrameworkError, FrameworkResult};
+use synop_math::log_sigmoid_f64 as log_sigmoid;
 
-use super::policy::{
-    clamped_exp, ensure_finite_f32, ensure_finite_f64, ensure_finite_scalar, log_sigmoid,
-};
+use crate::core::config::{FrameworkError, FrameworkResult};
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_f64, ensure_finite_scalar};
+
+#[inline]
+fn clamped_exp(x: f64) -> f64 {
+    x.clamp(-40.0, 40.0).exp()
+}
 
 // ============================================================================
 // On-Policy Distillation (OPD / GKD), DMD / DMD2, sCM, Video, Audio LM & World
@@ -369,4 +373,141 @@ pub fn scm_consistency_loss(
     let loss = ensure_finite_f64("scm_consistency_loss::loss", loss)?;
     ensure_finite_f32("scm_consistency_loss::grads", &grads)?;
     Ok((loss, grads))
+}
+
+/// ReFL / DRaFT direct differentiable reward loss with optional anchor MSE regularization
+/// against the pretrained diffusion/flow prediction.
+pub fn refl_direct_reward_loss(
+    reward_score: f32,
+    reward_scale: f64,
+    model_pred: &[f32],
+    anchor_pred: Option<&[f32]>,
+    anchor_weight: f64,
+) -> FrameworkResult<(f64, Vec<f32>)> {
+    ensure_finite_scalar("refl_direct_reward_loss::reward_score", reward_score)?;
+    ensure_finite_f64("refl_direct_reward_loss::reward_scale", reward_scale)?;
+    ensure_finite_f64("refl_direct_reward_loss::anchor_weight", anchor_weight)?;
+    ensure_finite_f32("refl_direct_reward_loss::model_pred", model_pred)?;
+    let n = model_pred.len();
+    let mut reg_loss = 0.0;
+    let mut anchor_grads = vec![0.0f32; n];
+
+    if let Some(anchor) = anchor_pred {
+        if anchor.len() != n {
+            return Err(FrameworkError::ShapeMismatch {
+                expected: format!("{n} anchor_pred elements"),
+                actual: format!("{}", anchor.len()),
+            });
+        }
+        ensure_finite_f32("refl_direct_reward_loss::anchor_pred", anchor)?;
+        if n > 0 {
+            let inv_n = 1.0 / (n as f64);
+            for i in 0..n {
+                let d = (model_pred[i] as f64) - (anchor[i] as f64);
+                reg_loss += d * d * inv_n;
+                anchor_grads[i] = (anchor_weight * 2.0 * d * inv_n) as f32;
+            }
+        }
+    }
+
+    let total = ensure_finite_f64(
+        "refl_direct_reward_loss::total",
+        -reward_scale * (reward_score as f64) + anchor_weight * reg_loss,
+    )?;
+    ensure_finite_f32("refl_direct_reward_loss::anchor_grads", &anchor_grads)?;
+    Ok((total, anchor_grads))
+}
+
+/// Video temporal consistency & anti-flicker regularization over frame latents `[T][D]`:
+/// `first_order_weight * mean(||z_{t+1} - z_t||^2) + flicker_weight * mean(||z_{t+1} - 2 z_t + z_{t-1}||^2)`.
+pub fn video_temporal_consistency_loss(
+    frame_latents: &[Vec<f32>],
+    first_order_weight: f64,
+    flicker_weight: f64,
+) -> FrameworkResult<f64> {
+    ensure_finite_f64(
+        "video_temporal_consistency_loss::first_order_weight",
+        first_order_weight,
+    )?;
+    ensure_finite_f64(
+        "video_temporal_consistency_loss::flicker_weight",
+        flicker_weight,
+    )?;
+    for f in frame_latents {
+        ensure_finite_f32("video_temporal_consistency_loss::frame_latents", f)?;
+    }
+    let t = frame_latents.len();
+    if t < 2 {
+        return Ok(0.0);
+    }
+    let d = frame_latents[0].len();
+    if d == 0 {
+        return Ok(0.0);
+    }
+    for f in frame_latents {
+        if f.len() != d {
+            return Err(FrameworkError::ShapeMismatch {
+                expected: format!("all frames dim {d}"),
+                actual: format!("{}", f.len()),
+            });
+        }
+    }
+
+    let mut first_sum = 0.0;
+    for k in 0..(t - 1) {
+        let mut s = 0.0;
+        for j in 0..d {
+            let diff = (frame_latents[k + 1][j] as f64) - (frame_latents[k][j] as f64);
+            s += diff * diff;
+        }
+        first_sum += s / (d as f64);
+    }
+    let first_mean = first_sum / ((t - 1) as f64);
+
+    let mut flicker_mean = 0.0;
+    if t >= 3 {
+        let mut second_sum = 0.0;
+        for k in 1..(t - 1) {
+            let mut s = 0.0;
+            for j in 0..d {
+                let acc = (frame_latents[k + 1][j] as f64)
+                    - 2.0 * (frame_latents[k][j] as f64)
+                    + (frame_latents[k - 1][j] as f64);
+                s += acc * acc;
+            }
+            second_sum += s / (d as f64);
+        }
+        flicker_mean = second_sum / ((t - 2) as f64);
+    }
+
+    ensure_finite_f64(
+        "video_temporal_consistency_loss::loss",
+        first_order_weight * first_mean + flicker_weight * flicker_mean,
+    )
+}
+
+/// Duplex audio-text alignment regularization penalty (penalizes speech-rate drift
+/// outside expected `[min_frames_per_tok, max_frames_per_tok]` ratio across alignment spans).
+pub fn audio_text_alignment_loss(
+    spans: &[crate::rl::space::AlignmentSpan],
+    min_frames_per_tok: f64,
+    max_frames_per_tok: f64,
+) -> f64 {
+    if spans.is_empty() {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for sp in spans {
+        let tok_len = sp.text_end.saturating_sub(sp.text_start).max(1) as f64;
+        let aud_len = sp.audio_frame_end.saturating_sub(sp.audio_frame_start) as f64;
+        let ratio = aud_len / tok_len;
+        if ratio < min_frames_per_tok {
+            let d = min_frames_per_tok - ratio;
+            sum += d * d;
+        } else if ratio > max_frames_per_tok {
+            let d = ratio - max_frames_per_tok;
+            sum += d * d;
+        }
+    }
+    sum / (spans.len() as f64)
 }

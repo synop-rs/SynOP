@@ -5,12 +5,7 @@ use napi::{JsObject, JsUnknown, NapiRaw, ValueType};
 use napi::bindgen_prelude::*;
 
 use synop_framework::{FrameworkError, FrameworkResult};
-use synop_framework::rl::{
-    Action, ActionSpace, DenoisingTrajectory, Env as RlEnv, EnvStep, EnvTransition,
-    ObservationSpace, PolicyBackend, PrioritizedReplayBuffer, ReferencePolicy, ReplayBatch,
-    ReplayBuffer, RewardFn, RewardOutcome, RolloutBackend, RolloutPrompt, RolloutSample,
-    TeacherPolicy, UniformReplayBuffer,
-};
+use synop_framework::rl::{Action, ActionSpace, DenoisingTrajectory, Env as RlEnv, EnvStep, EnvTransition, ObservationSpace, PolicyBackend, PrioritizedReplayBuffer, ReferencePolicy, ReplayBatch, ReplayBuffer, RewardFn, RewardOutcome, RolloutBackend, RolloutPrompt, RolloutSample, TeacherPolicy, UniformReplayBuffer};
 
 use super::bridge::{
     JsCallback, action_to_f32_vec, js_unknown_to_f32_vec, js_unknown_to_step_update,

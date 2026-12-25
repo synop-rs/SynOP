@@ -4,10 +4,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyList};
 
-use synop_framework::rl::{
-    Action, AlignmentSpan, AudioLmRollout, DenoisingTrajectory, EnvTransition, RolloutPrompt,
-    RolloutSample, SamplePayload, TokenRollout, VideoTrajectory, WorldImaginationRollout,
-};
+use synop_framework::rl::{Action, AlignmentSpan, AudioLmRollout, DenoisingTrajectory, EnvTransition, RolloutPrompt, RolloutSample, SamplePayload, TokenRollout, VideoTrajectory, WorldImaginationRollout};
 
 // ============================================================================
 // Python <-> Rust Data Conversions (Prompts, Rollouts, Transitions, Batches)

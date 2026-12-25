@@ -7,10 +7,8 @@ use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::GaeEstimator;
-use crate::rl::losses::{
-    ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar,
-    kl_divergence, ppo_clip_loss, KlEstimator,
-};
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar};
+use crate::rl::losses::{kl_divergence, ppo_clip_loss, KlEstimator};
 use crate::rl::space::RolloutPrompt;
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RewardFn, RolloutBackend, WeightSyncPort};
 

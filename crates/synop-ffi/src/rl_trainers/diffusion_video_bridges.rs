@@ -3,10 +3,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use synop_framework::{FrameworkError, FrameworkResult};
-use synop_framework::rl::{
-    DenoisingTrajectory, DifferentiableReward, FnReward, PolicyBackend, ReferencePolicy,
-    RewardFn, RewardOutcome, RolloutBackend, RolloutPrompt, RolloutSample, VideoTrajectory,
-};
+use synop_framework::rl::{DenoisingTrajectory, FnReward, PolicyBackend, ReferencePolicy, RewardFn, RewardOutcome, RolloutBackend, RolloutPrompt, RolloutSample, VideoTrajectory};
+use synop_framework::distill::DifferentiableReward;
 use crate::firewall::SYNOP_OK;
 use crate::rl::{CxxCallbackOwner, SynopRlApplyStepFn, cb_status_to_framework_err};
 

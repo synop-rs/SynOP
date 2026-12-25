@@ -11,10 +11,9 @@ use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::{GrpoGroupNormalizer, RlooEstimator};
-use crate::rl::losses::{
-    audio_text_alignment_loss, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar,
-    rvq_multi_codebook_grpo_loss, KlEstimator,
-};
+use crate::distill::losses::audio_text_alignment_loss;
+use crate::core::numeric::{ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar};
+use crate::rl::losses::{rvq_multi_codebook_grpo_loss, KlEstimator};
 use crate::rl::space::{AudioLmRollout, RolloutPrompt};
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RewardFn, RolloutBackend, WeightSyncPort};
 use crate::rl::trainers::llm::GrpoAdvantageKind;

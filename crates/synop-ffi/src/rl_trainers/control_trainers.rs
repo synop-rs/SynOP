@@ -1,12 +1,9 @@
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use std::sync::Arc;
-use synop_framework::rl::{
-    AudioLmDpoTrainer, AudioLmGrpoTrainer, AudioLmOpdTrainer, DiffusionDpoTrainer, DmdTrainer,
-    DqnConfig, DqnTrainer, DreamerConfig, DreamerTrainer, Env, EnvPpoConfig, EnvPpoTrainer,
-    FlowGrpoTrainer, ReflTrainer, SacConfig, SacTrainer, ScmTrainer, SelfForcingVideoTrainer,
-    SyncVecEnv, VideoGrpoTrainer,
-};
+use synop_framework::alignment::{AudioLmDpoTrainer, DiffusionDpoTrainer};
+use synop_framework::rl::{AudioLmGrpoTrainer, DqnConfig, DqnTrainer, DreamerConfig, DreamerTrainer, Env, EnvPpoConfig, EnvPpoTrainer, FlowGrpoTrainer, SacConfig, SacTrainer, SyncVecEnv, VideoGrpoTrainer};
+use synop_framework::distill::{AudioLmOpdTrainer, DmdTrainer, ReflTrainer, ScmTrainer, SelfForcingVideoTrainer};
 use crate::firewall::{
     SYNOP_ERR_INVALID_ARG, SynopStatus, ffi_guard, require_non_null, require_non_null_mut,
 };

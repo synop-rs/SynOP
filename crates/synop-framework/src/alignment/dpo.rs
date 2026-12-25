@@ -6,7 +6,8 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{dpo_loss, ensure_finite_metrics, kto_loss, orpo_loss, DpoLossKind};
+use crate::alignment::losses::{dpo_loss, kto_loss, orpo_loss, DpoLossKind};
+use crate::core::numeric::ensure_finite_metrics;
 use crate::rl::space::{KtoSample, PreferencePair, RolloutSample, TokenRollout};
 use crate::rl::spi::{PolicyBackend, ReferencePolicy};
 

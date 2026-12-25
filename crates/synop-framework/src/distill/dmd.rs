@@ -11,11 +11,8 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{
-    dmd2_gan_critic_loss, dmd2_gan_generator_loss, dmd_regression_anchor_loss,
-    dmd_score_matching_grad, ensure_finite_f32, ensure_finite_metrics, ensure_finite_scalar,
-    fake_score_denoising_loss,
-};
+use crate::distill::losses::{dmd2_gan_critic_loss, dmd2_gan_generator_loss, dmd_regression_anchor_loss, dmd_score_matching_grad, fake_score_denoising_loss};
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_metrics, ensure_finite_scalar};
 use crate::rl::spi::{GeneratorBackend, ScoreCriticBackend, WeightSyncPort};
 
 /// Single training item for DMD / DMD2.

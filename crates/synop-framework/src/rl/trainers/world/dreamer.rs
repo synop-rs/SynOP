@@ -10,10 +10,8 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{
-    dreamer_lambda_returns, ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics,
-    ensure_finite_scalar,
-};
+use crate::rl::losses::dreamer_lambda_returns;
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar};
 use crate::rl::space::EnvTransition;
 use crate::rl::spi::{Env, ReplayBuffer, WorldModelBackend};
 

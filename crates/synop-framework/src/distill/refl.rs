@@ -6,7 +6,8 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{ensure_finite_f32, ensure_finite_metrics, refl_direct_reward_loss};
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_metrics};
+use crate::distill::losses::refl_direct_reward_loss;
 use crate::rl::space::{DenoisingTrajectory, RolloutSample};
 use crate::rl::spi::PolicyBackend;
 

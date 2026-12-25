@@ -4,11 +4,9 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use synop_framework::rl::{
-    AudioLmDpoConfig, AudioLmDpoTrainer, AudioLmGrpoConfig, AudioLmGrpoTrainer, AudioLmOpdConfig,
-    AudioLmOpdTrainer, DmdBatchItem, DmdConfig, DmdTrainer, PreferencePair, ScmBatchItem,
-    ScmConfig, ScmTrainer,
-};
+use synop_framework::alignment::{AudioLmDpoConfig, AudioLmDpoTrainer, PreferencePair};
+use synop_framework::rl::{AudioLmGrpoConfig, AudioLmGrpoTrainer};
+use synop_framework::distill::{AudioLmOpdConfig, AudioLmOpdTrainer, DmdBatchItem, DmdConfig, DmdTrainer, ScmBatchItem, ScmConfig, ScmTrainer};
 
 use super::bridges_llm::{
     PyPolicyBackend, PyRewardFn, PyRolloutBackend, PyTeacherPolicy, resolve_ref_policy,

@@ -2,12 +2,10 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
-use synop_framework::rl::{
-    AudioLmDpoConfig, AudioLmDpoTrainer, AudioLmGrpoConfig, AudioLmGrpoTrainer,
-    AudioLmOpdConfig, AudioLmOpdMode, AudioLmOpdTrainer, AudioLmRollout, CachedRefPolicy,
-    DmdBatchItem, DmdConfig, DmdTrainer, NoOpWeightSync, PreferencePair, ReferencePolicy,
-    RolloutBackend, ScmBatchItem, ScmConfig, ScmTrainer, TeacherPolicy,
-};
+use synop_framework::alignment::{AudioLmDpoConfig, AudioLmDpoTrainer, PreferencePair};
+use synop_framework::rl::{AudioLmGrpoConfig, AudioLmGrpoTrainer, AudioLmRollout, ReferencePolicy, RolloutBackend, TeacherPolicy};
+use synop_framework::distill::{AudioLmOpdConfig, AudioLmOpdMode, AudioLmOpdTrainer, DmdBatchItem, DmdConfig, DmdTrainer, ScmBatchItem, ScmConfig, ScmTrainer};
+use synop_framework::runtime::{CachedRefPolicy, NoOpWeightSync};
 use crate::firewall::{
     SYNOP_ERR_INVALID_ARG, SynopStatus, ffi_guard, require_non_null, require_non_null_mut,
     require_slice,

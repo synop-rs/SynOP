@@ -7,11 +7,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use synop_framework::{FrameworkError, FrameworkResult};
-use synop_framework::rl::{
-    CachedRefPolicy, DenoisingTrajectory, DifferentiableReward, PolicyBackend, ReferencePolicy,
-    RewardFn, RewardOutcome, RolloutBackend, RolloutPrompt, RolloutSample, TeacherPolicy,
-    WeightSyncPort, WeightSyncReceipt,
-};
+use synop_framework::runtime::CachedRefPolicy;
+use synop_framework::rl::{DenoisingTrajectory, PolicyBackend, ReferencePolicy, RewardFn, RewardOutcome, RolloutBackend, RolloutPrompt, RolloutSample, TeacherPolicy, WeightSyncPort, WeightSyncReceipt};
+use synop_framework::distill::DifferentiableReward;
 
 use super::convert::{
     DefaultPayloadKind, denoising_trajectory_to_py, dict_get, parse_rollout_sample, prompt_to_py,

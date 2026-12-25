@@ -5,10 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
 use synop_framework::{FrameworkError, FrameworkResult, MetricMap};
-use synop_framework::rl::{
-    Action, ActionSpace, ActorCriticAction, ActorCriticEval, ControlActorCritic, DqnAgentBackend,
-    Env, EnvStep, EnvTransition, ObservationSpace, SacActorSample, SacAgentBackend,
-};
+use synop_framework::rl::{Action, ActionSpace, ActorCriticAction, ActorCriticEval, ControlActorCritic, DqnAgentBackend, Env, EnvStep, EnvTransition, ObservationSpace, SacActorSample, SacAgentBackend};
 
 use super::convert::{action_to_py, dict_get, env_transitions_to_py, py_to_action};
 use super::helpers::{

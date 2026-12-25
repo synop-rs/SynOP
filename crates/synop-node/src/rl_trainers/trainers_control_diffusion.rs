@@ -4,12 +4,10 @@ use napi::{Env, JsObject};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_framework::rl::{
-    CachedRefPolicy, DenoisingTrajectory, DiffusionDpoConfig, DiffusionDpoTrainer, DqnConfig,
-    DqnTrainer, DreamerConfig, DreamerTrainer, Env as RlEnv, EnvPpoConfig, EnvPpoTrainer,
-    FlowGrpoConfig, FlowGrpoTrainer, NoOpWeightSync, PreferencePair, ReflConfig, ReflTrainer,
-    RolloutPrompt, SacConfig, SacTrainer, SyncVecEnv,
-};
+use synop_framework::runtime::{CachedRefPolicy, NoOpWeightSync};
+use synop_framework::rl::{DenoisingTrajectory, DqnConfig, DqnTrainer, DreamerConfig, DreamerTrainer, Env as RlEnv, EnvPpoConfig, EnvPpoTrainer, FlowGrpoConfig, FlowGrpoTrainer, RolloutPrompt, SacConfig, SacTrainer, SyncVecEnv};
+use synop_framework::alignment::{DiffusionDpoConfig, DiffusionDpoTrainer, PreferencePair};
+use synop_framework::distill::{ReflConfig, ReflTrainer};
 
 use super::adapters_agents::{
     JsControlActorCritic, JsDifferentiableReward, JsDqnAgentBackend, JsSacAgentBackend,

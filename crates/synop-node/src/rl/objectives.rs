@@ -1,24 +1,9 @@
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use synop_framework::rl::{
-    bradley_terry_reward_loss,
-    dpo_loss,
-    kl_divergence,
-    kto_loss,
-    monte_carlo_returns,
-    n_step_td_targets,
-    opd_divergence_loss,
-    opd_hybrid_advantage,
-    orpo_loss,
-    ppo_clip_loss,
-    sft_masked_ce_loss,
-    DpoLossKind,
-    GaeEstimator,
-    GrpoGroupNormalizer,
-    KlEstimator,
-    OpdDivergenceKind,
-    RlooEstimator,
-};
+use synop_framework::alignment::{bradley_terry_reward_loss, dpo_loss, kto_loss, orpo_loss, DpoLossKind};
+use synop_framework::rl::{kl_divergence, monte_carlo_returns, n_step_td_targets, ppo_clip_loss, GaeEstimator, GrpoGroupNormalizer, KlEstimator, RlooEstimator};
+use synop_framework::distill::{opd_divergence_loss, opd_hybrid_advantage, OpdDivergenceKind};
+use synop_framework::supervised::sft_masked_ce_loss;
 
 pub(super) fn rl_err<E: std::fmt::Display>(e: E) -> Error {
     Error::new(Status::InvalidArg, e.to_string())

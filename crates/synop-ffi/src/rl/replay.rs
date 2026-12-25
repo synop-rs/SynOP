@@ -1,7 +1,5 @@
 use core::ptr::NonNull;
-use synop_framework::rl::{
-    Action, EnvTransition, PrioritizedReplayBuffer, ReplayBuffer, UniformReplayBuffer,
-};
+use synop_framework::rl::{Action, EnvTransition, PrioritizedReplayBuffer, ReplayBuffer, UniformReplayBuffer};
 use crate::firewall::{
     SYNOP_ERR_INVALID_ARG, SYNOP_ERR_NON_FINITE, SynopStatus, ffi_guard, require_non_null,
     require_non_null_mut, require_slice, require_slice_mut,

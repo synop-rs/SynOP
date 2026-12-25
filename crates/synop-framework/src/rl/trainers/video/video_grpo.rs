@@ -10,10 +10,9 @@ use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::{GrpoGroupNormalizer, RlooEstimator};
-use crate::rl::losses::{
-    ddpo_flow_grpo_loss, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar,
-    video_temporal_consistency_loss, KlEstimator,
-};
+use crate::rl::losses::{ddpo_flow_grpo_loss, KlEstimator};
+use crate::core::numeric::{ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar};
+use crate::distill::losses::video_temporal_consistency_loss;
 use crate::rl::space::RolloutPrompt;
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RewardFn, RolloutBackend, WeightSyncPort};
 use crate::rl::trainers::llm::GrpoAdvantageKind;

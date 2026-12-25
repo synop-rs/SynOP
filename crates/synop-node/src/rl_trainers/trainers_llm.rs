@@ -4,12 +4,11 @@ use napi::{Env, JsObject};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_framework::rl::{
-    CachedRefPolicy, DpoConfig, DpoLossKind, DpoTrainer, GrpoConfig, GrpoTrainer, KtoSample,
-    NoOpWeightSync, OpdConfig, OpdTrainer, PpoConfig, PpoTrainer, PreferenceAlgorithm,
-    PreferencePair, ReferencePolicy, RewardConfig, RewardTrainer, RolloutPrompt, SftConfig,
-    SftSample, SftTrainer, TokenRollout,
-};
+use synop_framework::runtime::{CachedRefPolicy, NoOpWeightSync};
+use synop_framework::alignment::{DpoConfig, DpoLossKind, DpoTrainer, KtoSample, PreferenceAlgorithm, PreferencePair, RewardConfig, RewardTrainer};
+use synop_framework::rl::{GrpoConfig, GrpoTrainer, PpoConfig, PpoTrainer, ReferencePolicy, RolloutPrompt, TokenRollout};
+use synop_framework::distill::{OpdConfig, OpdTrainer};
+use synop_framework::supervised::{SftConfig, SftSample, SftTrainer};
 
 use super::adapters_core::{
     JsPolicyBackend, JsReferencePolicy, JsRewardFn, JsRolloutBackend, JsTeacherPolicy,

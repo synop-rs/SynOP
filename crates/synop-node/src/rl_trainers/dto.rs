@@ -3,10 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_framework::rl::{
-    AlignmentSpan, AudioLmRollout, DenoisingTrajectory, RolloutPrompt, TokenRollout,
-    VideoTrajectory,
-};
+use synop_framework::rl::{AlignmentSpan, AudioLmRollout, DenoisingTrajectory, RolloutPrompt, TokenRollout, VideoTrajectory};
 
 use crate::rl::AlignmentSpanInput;
 

@@ -33,7 +33,7 @@ pub use algebra_engine::{AlgebraEngine, CompositionReport, EquivarianceReport, M
 pub use analysis::{
     Domain, Manifold, Measure, NormKind, SpaceSpec, adaptive_simpson_1d, bisection_1d,
     cosine_similarity_f64, curl_3d, gradient_fd, hessian_fd, inner_product_f64, jacobian_fd,
-    lp_norm, secant_1d, vector_distance, vector_norm,
+    log_sigmoid_f64, lp_norm, secant_1d, sigmoid_f64, symexp, symlog, vector_distance, vector_norm,
 };
 pub use calculus::{QuadratureRule, quadrature_nodes_weights};
 pub use calculus_op::{

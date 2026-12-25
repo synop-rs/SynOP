@@ -4,11 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use synop_framework::{FrameworkError, FrameworkResult, StepSummary, TrainConfig};
-use synop_framework::rl::{
-    Action, ActionSpace, Env, EnvStep, FnReward, ObservationSpace, PolicyBackend,
-    PreferencePair, ReferencePolicy, RewardFn, RewardOutcome, RolloutBackend, RolloutPrompt,
-    RolloutSample, TeacherPolicy, TokenRollout,
-};
+use synop_framework::rl::{Action, ActionSpace, Env, EnvStep, FnReward, ObservationSpace, PolicyBackend, ReferencePolicy, RewardFn, RewardOutcome, RolloutBackend, RolloutPrompt, RolloutSample, TeacherPolicy, TokenRollout};
+use synop_framework::alignment::PreferencePair;
 use crate::firewall::{
     FfiResult, SYNOP_ERR_INVALID_ARG, SYNOP_ERR_NON_FINITE, SYNOP_ERR_NULL_POINTER, SYNOP_OK,
     SynopStatus, require_slice,

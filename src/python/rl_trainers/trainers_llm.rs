@@ -4,10 +4,10 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use synop_framework::rl::{
-    DpoConfig, DpoTrainer, GrpoConfig, GrpoTrainer, KtoSample, OpdConfig, OpdTrainer, PpoConfig,
-    PpoTrainer, PreferencePair, RewardConfig, RewardTrainer, SftConfig, SftSample, SftTrainer,
-};
+use synop_framework::alignment::{DpoConfig, DpoTrainer, KtoSample, PreferencePair, RewardConfig, RewardTrainer};
+use synop_framework::rl::{GrpoConfig, GrpoTrainer, PpoConfig, PpoTrainer};
+use synop_framework::distill::{OpdConfig, OpdTrainer};
+use synop_framework::supervised::{SftConfig, SftSample, SftTrainer};
 
 use super::bridges_llm::{
     PyPolicyBackend, PyRewardFn, PyRolloutBackend, PyTeacherPolicy, resolve_ref_policy,

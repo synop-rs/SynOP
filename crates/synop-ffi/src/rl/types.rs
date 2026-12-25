@@ -1,12 +1,11 @@
 use core::ffi::{c_char, c_void};
 use std::collections::BTreeMap;
 use synop_framework::FrameworkError;
-use synop_framework::rl::{
-    CachedRefPolicy, CompositeReward, DpoTrainer, GaeEstimator, GrpoGroupNormalizer,
-    GrpoTrainer, KlEstimator, NoOpWeightSync, OpdTrainer, PolicyLossOutput, PpoTrainer,
-    PreferenceLossOutput, PrioritizedReplayBuffer, ReplayBatch, RewardTrainer, RlooEstimator,
-    RolloutSample, SftTrainer, SyncVecEnv, UniformReplayBuffer,
-};
+use synop_framework::runtime::{CachedRefPolicy, NoOpWeightSync};
+use synop_framework::rl::{CompositeReward, GaeEstimator, GrpoGroupNormalizer, GrpoTrainer, KlEstimator, PolicyLossOutput, PpoTrainer, PrioritizedReplayBuffer, ReplayBatch, RlooEstimator, RolloutSample, SyncVecEnv, UniformReplayBuffer};
+use synop_framework::alignment::{DpoTrainer, PreferenceLossOutput, RewardTrainer};
+use synop_framework::distill::OpdTrainer;
+use synop_framework::supervised::SftTrainer;
 use crate::firewall::{
     FfiResult, SYNOP_ERR_INVALID_ARG, SYNOP_ERR_NON_FINITE, SYNOP_ERR_RL, SynopStatus,
     require_slice, require_slice_mut,

@@ -1,4 +1,6 @@
-use synop_framework::rl::{Action, DpoLossKind, GrpoAdvantageKind, OpdDivergenceKind, RolloutPrompt};
+use synop_framework::rl::{Action, GrpoAdvantageKind, RolloutPrompt};
+use synop_framework::alignment::DpoLossKind;
+use synop_framework::distill::OpdDivergenceKind;
 use crate::firewall::{FfiResult, SYNOP_ERR_INVALID_ARG, SYNOP_ERR_NULL_POINTER, require_slice};
 use crate::rl::{
     SYNOP_RL_DPO_CDPO, SYNOP_RL_DPO_IPO, SYNOP_RL_DPO_SIGMOID, SYNOP_RL_DPO_SIMPO,

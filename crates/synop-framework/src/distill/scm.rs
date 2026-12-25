@@ -8,9 +8,8 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{
-    ensure_finite_f32, ensure_finite_metrics, ensure_finite_scalar, scm_consistency_loss,
-};
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_metrics, ensure_finite_scalar};
+use crate::distill::losses::scm_consistency_loss;
 use crate::rl::spi::GeneratorBackend;
 
 #[derive(Debug, Clone, PartialEq)]

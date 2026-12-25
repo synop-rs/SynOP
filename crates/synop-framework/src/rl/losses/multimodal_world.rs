@@ -1,77 +1,9 @@
 use crate::core::config::{FrameworkError, FrameworkResult};
-
-use super::policy::{
+use crate::core::numeric::{
     ensure_finite_f32, ensure_finite_f64, ensure_finite_f64_slice, ensure_finite_scalar,
-    grpo_loss, validate_policy_loss_output, KlEstimator, PolicyLossOutput,
 };
 
-/// Video temporal consistency & anti-flicker regularization over frame latents `[T][D]`:
-/// `first_order_weight * mean(||z_{t+1} - z_t||^2) + flicker_weight * mean(||z_{t+1} - 2 z_t + z_{t-1}||^2)`.
-pub fn video_temporal_consistency_loss(
-    frame_latents: &[Vec<f32>],
-    first_order_weight: f64,
-    flicker_weight: f64,
-) -> FrameworkResult<f64> {
-    ensure_finite_f64(
-        "video_temporal_consistency_loss::first_order_weight",
-        first_order_weight,
-    )?;
-    ensure_finite_f64(
-        "video_temporal_consistency_loss::flicker_weight",
-        flicker_weight,
-    )?;
-    for f in frame_latents {
-        ensure_finite_f32("video_temporal_consistency_loss::frame_latents", f)?;
-    }
-    let t = frame_latents.len();
-    if t < 2 {
-        return Ok(0.0);
-    }
-    let d = frame_latents[0].len();
-    if d == 0 {
-        return Ok(0.0);
-    }
-    for f in frame_latents {
-        if f.len() != d {
-            return Err(FrameworkError::ShapeMismatch {
-                expected: format!("all frames dim {d}"),
-                actual: format!("{}", f.len()),
-            });
-        }
-    }
-
-    let mut first_sum = 0.0;
-    for k in 0..(t - 1) {
-        let mut s = 0.0;
-        for j in 0..d {
-            let diff = (frame_latents[k + 1][j] as f64) - (frame_latents[k][j] as f64);
-            s += diff * diff;
-        }
-        first_sum += s / (d as f64);
-    }
-    let first_mean = first_sum / ((t - 1) as f64);
-
-    let mut flicker_mean = 0.0;
-    if t >= 3 {
-        let mut second_sum = 0.0;
-        for k in 1..(t - 1) {
-            let mut s = 0.0;
-            for j in 0..d {
-                let acc = (frame_latents[k + 1][j] as f64)
-                    - 2.0 * (frame_latents[k][j] as f64)
-                    + (frame_latents[k - 1][j] as f64);
-                s += acc * acc;
-            }
-            second_sum += s / (d as f64);
-        }
-        flicker_mean = second_sum / ((t - 2) as f64);
-    }
-
-    ensure_finite_f64(
-        "video_temporal_consistency_loss::loss",
-        first_order_weight * first_mean + flicker_weight * flicker_mean,
-    )
-}
+use super::policy::{grpo_loss, validate_policy_loss_output, KlEstimator, PolicyLossOutput};
 
 /// Multi-codebook RVQ + Text GRPO loss for Audio Language Models (Speech Codec-LM / Omni).
 ///
@@ -201,44 +133,6 @@ pub fn rvq_multi_codebook_grpo_loss(
             log_prob_grads: flat_grads,
         },
     )
-}
-
-/// Duplex audio-text alignment regularization penalty (penalizes speech-rate drift
-/// outside expected `[min_frames_per_tok, max_frames_per_tok]` ratio across alignment spans).
-pub fn audio_text_alignment_loss(
-    spans: &[crate::rl::space::AlignmentSpan],
-    min_frames_per_tok: f64,
-    max_frames_per_tok: f64,
-) -> f64 {
-    if spans.is_empty() {
-        return 0.0;
-    }
-    let mut sum = 0.0;
-    for sp in spans {
-        let tok_len = sp.text_end.saturating_sub(sp.text_start).max(1) as f64;
-        let aud_len = sp.audio_frame_end.saturating_sub(sp.audio_frame_start) as f64;
-        let ratio = aud_len / tok_len;
-        if ratio < min_frames_per_tok {
-            let d = min_frames_per_tok - ratio;
-            sum += d * d;
-        } else if ratio > max_frames_per_tok {
-            let d = ratio - max_frames_per_tok;
-            sum += d * d;
-        }
-    }
-    sum / (spans.len() as f64)
-}
-
-/// DreamerV3 `symlog(x) = sign(x) * ln(|x| + 1)` for scale-invariant rewards/values.
-#[inline]
-pub fn symlog(x: f64) -> f64 {
-    x.signum() * x.abs().ln_1p()
-}
-
-/// Inverse of `symlog`: `symexp(x) = sign(x) * (exp(|x|) - 1)`.
-#[inline]
-pub fn symexp(x: f64) -> f64 {
-    x.signum() * (x.abs().clamp(0.0, 20.0).exp_m1())
 }
 
 /// DreamerV3 / Dyna lambda-return calculation over imagined trajectories:

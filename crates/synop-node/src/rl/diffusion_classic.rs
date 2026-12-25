@@ -1,37 +1,9 @@
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use synop_framework::rl::{
-    audio_text_alignment_loss,
-    cql_conservative_penalty,
-    ddpo_flow_grpo_loss,
-    diffusion_dpo_loss,
-    dmd2_gan_critic_loss,
-    dmd2_gan_generator_loss,
-    dmd_regression_anchor_loss,
-    dmd_score_matching_grad,
-    double_dqn_huber_loss,
-    dreamer_lambda_returns,
-    fake_score_denoising_loss,
-    iql_expectile_loss,
-    refl_direct_reward_loss,
-    rvq_multi_codebook_grpo_loss,
-    sac_actor_loss,
-    sac_alpha_loss,
-    sac_critic_loss,
-    scm_consistency_loss,
-    symexp,
-    symlog,
-    td3_actor_loss,
-    video_temporal_consistency_loss,
-    world_dynamics_kl_loss,
-    Action,
-    AlignmentSpan,
-    EnvTransition,
-    PrioritizedReplayBuffer,
-    ReplayBatch,
-    ReplayBuffer,
-    UniformReplayBuffer,
-};
+use synop_framework::distill::{audio_text_alignment_loss, dmd2_gan_critic_loss, dmd2_gan_generator_loss, dmd_regression_anchor_loss, dmd_score_matching_grad, fake_score_denoising_loss, refl_direct_reward_loss, scm_consistency_loss, video_temporal_consistency_loss};
+use synop_framework::rl::{cql_conservative_penalty, ddpo_flow_grpo_loss, double_dqn_huber_loss, dreamer_lambda_returns, iql_expectile_loss, rvq_multi_codebook_grpo_loss, sac_actor_loss, sac_alpha_loss, sac_critic_loss, td3_actor_loss, world_dynamics_kl_loss, Action, AlignmentSpan, EnvTransition, PrioritizedReplayBuffer, ReplayBatch, ReplayBuffer, UniformReplayBuffer};
+use synop_framework::alignment::diffusion_dpo_loss;
+use synop_math::{symexp, symlog};
 
 use super::objectives::{ScalarGradResult, parse_kl_kind, rl_err};
 

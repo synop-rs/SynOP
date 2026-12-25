@@ -283,11 +283,11 @@ pub fn rl_opd_divergence_loss(
     student_log_probs: Float32Array,
     teacher_log_probs: Float32Array,
 ) -> Result<f64> {
-    let out = synop_rl::opd_divergence_loss(
+    let out = synop_framework::distill::opd_divergence_loss(
         student_log_probs.as_ref(),
         teacher_log_probs.as_ref(),
         None,
-        synop_rl::OpdDivergenceKind::ReverseKl,
+        synop_framework::distill::OpdDivergenceKind::ReverseKl,
     )
     .map_err(rl_err)?;
     Ok(out.loss)

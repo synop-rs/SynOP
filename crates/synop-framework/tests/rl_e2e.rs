@@ -9,7 +9,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use synop_compute::{ComputeContext, DenseTensor};
+use synop_framework::alignment::*;
+use synop_framework::distill::*;
 use synop_framework::rl::*;
+use synop_framework::runtime::*;
+use synop_framework::supervised::*;
 use synop_framework::{
     clip_grad_norm_l2, CheckpointPort, FrameworkResult, GradAccumController, HistoryCallback,
     InMemoryCheckpointStore, MetricMap,

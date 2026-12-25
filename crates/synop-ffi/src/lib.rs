@@ -1024,9 +1024,9 @@ pub extern "C" fn synop_rl_opd_divergence_loss(
         let s = require_slice(student_log_probs, len, "student_log_probs")?;
         let t = require_slice(teacher_log_probs, len, "teacher_log_probs")?;
         let div_mode = match mode {
-            0 => synop_framework::rl::OpdDivergenceKind::ReverseKl,
-            1 => synop_framework::rl::OpdDivergenceKind::ForwardKl,
-            2 => synop_framework::rl::OpdDivergenceKind::GeneralizedJsd { beta: 0.5 },
+            0 => synop_framework::distill::OpdDivergenceKind::ReverseKl,
+            1 => synop_framework::distill::OpdDivergenceKind::ForwardKl,
+            2 => synop_framework::distill::OpdDivergenceKind::GeneralizedJsd { beta: 0.5 },
             _ => {
                 return Err((
                     SYNOP_ERR_INVALID_ARG,
@@ -1034,7 +1034,7 @@ pub extern "C" fn synop_rl_opd_divergence_loss(
                 ))
             }
         };
-        let out = synop_framework::rl::opd_divergence_loss(s, t, None, div_mode)
+        let out = synop_framework::distill::opd_divergence_loss(s, t, None, div_mode)
             .map_err(|e| (SYNOP_ERR_RL, format!("{e}")))?;
         *out_ref = out.loss;
         Ok(())

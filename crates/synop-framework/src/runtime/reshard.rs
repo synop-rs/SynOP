@@ -1,16 +1,16 @@
-//! Layer 6 RLVR Weight-Sync Resharding Bridge (`RlWeightSyncResharder`), connecting
-//! `synop-framework::rl` directly to `synop-dist::RolloutLearnerResharder` for zero-host-copy
-//! Learner -> Rollout DTensor redistribution.
+//! Layer 6 Weight-Sync Resharding Bridge (`WeightSyncResharder`), connecting
+//! `synop-framework::runtime` directly to L4 `synop-dist::RolloutLearnerResharder`
+//! for zero-host-copy Learner -> Rollout DTensor redistribution.
 
 use std::sync::Arc;
 
 use synop_compute::{ComputeContext, ComputeResult};
 use synop_dist::{DTensor, Placement, RolloutLearnerResharder};
 
-/// Transitions sharded RL learner parameter `DTensor`s into rollout-engine placements.
-pub struct RlWeightSyncResharder;
+/// Transitions sharded learner parameter `DTensor`s into rollout-engine placements.
+pub struct WeightSyncResharder;
 
-impl RlWeightSyncResharder {
+impl WeightSyncResharder {
     pub fn reshard_for_rollout(
         ctxs: &[Arc<ComputeContext>],
         learner_param: &DTensor,
@@ -38,7 +38,7 @@ mod tests {
         let learner_dt = distribute_tensor(mesh, &ctxs, &full, &[Placement::Shard(0)]).unwrap();
 
         let rollout_dt =
-            RlWeightSyncResharder::reshard_for_rollout(&ctxs, &learner_dt, &[Placement::Replicate])
+            WeightSyncResharder::reshard_for_rollout(&ctxs, &learner_dt, &[Placement::Replicate])
                 .unwrap();
         assert_eq!(
             rollout_dt.local_shards()[0].to_f32_vec(&base).unwrap(),

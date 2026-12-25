@@ -22,6 +22,39 @@ pub use norms::{NormKind, cosine_similarity_f64, inner_product_f64, lp_norm, vec
 pub use pde_ops::{curl_3d, gradient_fd, hessian_fd, jacobian_fd};
 pub use solvers::{adaptive_simpson_1d, bisection_1d, secant_1d};
 
+/// Symmetric logarithmic compression `symlog(x) = sign(x) * ln(1 + |x|)`.
+#[inline]
+pub fn symlog(x: f64) -> f64 {
+    x.signum() * x.abs().ln_1p()
+}
+
+/// Inverse of [`symlog`]: `symexp(y) = sign(y) * (exp(|y|.clamp(0, 20)) - 1)`.
+#[inline]
+pub fn symexp(y: f64) -> f64 {
+    y.signum() * y.abs().clamp(0.0, 20.0).exp_m1()
+}
+
+/// Numerically stable logistic sigmoid `1 / (1 + exp(-x))` in `f64`.
+#[inline]
+pub fn sigmoid_f64(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0 / (1.0 + (-x).exp())
+    } else {
+        let e = x.exp();
+        e / (1.0 + e)
+    }
+}
+
+/// Numerically stable `ln(sigmoid(x)) = -ln(1 + exp(-x))` in `f64`.
+#[inline]
+pub fn log_sigmoid_f64(x: f64) -> f64 {
+    if x >= 0.0 {
+        -((-x).exp().ln_1p())
+    } else {
+        x - (x.exp().ln_1p())
+    }
+}
+
 use synop_compute::{ComputeError, ComputeResult};
 use synop_dtype::NonFiniteError;
 

@@ -4,12 +4,8 @@ use napi::{JsObject, JsUnknown, NapiRaw, ValueType};
 use napi::bindgen_prelude::*;
 
 use synop_framework::{FrameworkError, FrameworkResult};
-use synop_framework::rl::{
-    Action, ActorCriticAction, ActorCriticEval, ControlActorCritic, DenoisingTrajectory,
-    DifferentiableReward, DqnAgentBackend, EnvTransition, GeneratorBackend, SacActorSample,
-    SacAgentBackend, ScoreCriticBackend, WorldImaginationRollout, WorldModelBackend,
-    WorldModelUpdateStats,
-};
+use synop_framework::rl::{Action, ActorCriticAction, ActorCriticEval, ControlActorCritic, DenoisingTrajectory, DqnAgentBackend, EnvTransition, GeneratorBackend, SacActorSample, SacAgentBackend, ScoreCriticBackend, WorldImaginationRollout, WorldModelBackend, WorldModelUpdateStats};
+use synop_framework::distill::DifferentiableReward;
 
 use super::adapters_core::denoising_to_view;
 use super::bridge::{

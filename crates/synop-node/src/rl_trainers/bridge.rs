@@ -8,7 +8,9 @@ use napi::{Env, JsFunction, JsObject, JsUnknown, NapiRaw, ValueType};
 use napi::bindgen_prelude::*;
 
 use synop_framework::{FrameworkError, FrameworkResult, StepSummary, TrainConfig};
-use synop_framework::rl::{Action, DpoLossKind, GrpoAdvantageKind, KlEstimator, OpdDivergenceKind};
+use synop_framework::rl::{Action, GrpoAdvantageKind, KlEstimator};
+use synop_framework::alignment::DpoLossKind;
+use synop_framework::distill::OpdDivergenceKind;
 
 use super::dto::RlStepSummaryObj;
 

@@ -6,10 +6,8 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{
-    ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar, sac_actor_loss, sac_alpha_loss,
-    sac_critic_loss,
-};
+use crate::core::numeric::{ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar};
+use crate::rl::losses::{sac_actor_loss, sac_alpha_loss, sac_critic_loss};
 use crate::rl::space::{Action, EnvTransition};
 use crate::rl::spi::{Env, ReplayBuffer};
 

@@ -10,10 +10,8 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{
-    dmd_score_matching_grad, ensure_finite_f32, ensure_finite_metrics, ensure_finite_scalar,
-    fake_score_denoising_loss, video_temporal_consistency_loss,
-};
+use crate::distill::losses::{dmd_score_matching_grad, fake_score_denoising_loss, video_temporal_consistency_loss};
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_metrics, ensure_finite_scalar};
 use crate::rl::spi::{GeneratorBackend, ScoreCriticBackend, WeightSyncPort};
 
 /// Single autoregressive video self-forcing training item consisting of `K` causal chunks.

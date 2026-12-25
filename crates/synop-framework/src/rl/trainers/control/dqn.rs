@@ -7,10 +7,8 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{
-    double_dqn_huber_loss, ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics,
-    ensure_finite_scalar,
-};
+use crate::rl::losses::double_dqn_huber_loss;
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar};
 use crate::rl::space::{Action, ActionSpace, EnvTransition};
 use crate::rl::spi::{DeterministicRng, Env, ReplayBuffer};
 

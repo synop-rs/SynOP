@@ -658,3 +658,37 @@ pub trait WorldModelBackend: Send + Sync {
 
     fn weight_generation(&self) -> u64;
 }
+
+/// Closure-backed `RewardFn` for rapid custom verifier / heuristic / API integration.
+pub struct FnReward<F>
+where
+    F: Fn(&[RolloutSample]) -> FrameworkResult<Vec<RewardOutcome>> + Send + Sync,
+{
+    name: String,
+    func: F,
+}
+
+impl<F> FnReward<F>
+where
+    F: Fn(&[RolloutSample]) -> FrameworkResult<Vec<RewardOutcome>> + Send + Sync,
+{
+    pub fn new(name: impl Into<String>, func: F) -> Self {
+        Self {
+            name: name.into(),
+            func,
+        }
+    }
+}
+
+impl<F> RewardFn for FnReward<F>
+where
+    F: Fn(&[RolloutSample]) -> FrameworkResult<Vec<RewardOutcome>> + Send + Sync,
+{
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn score(&self, samples: &[RolloutSample]) -> FrameworkResult<Vec<RewardOutcome>> {
+        (self.func)(samples)
+    }
+}

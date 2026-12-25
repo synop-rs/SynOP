@@ -9,8 +9,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use synop_framework::alignment::*;
+use synop_framework::distill::*;
 use synop_framework::rl::*;
+use synop_framework::runtime::*;
 use synop_framework::{clip_grad_norm_l2, FrameworkResult, MetricMap};
+use synop_math::{symexp, symlog};
 
 // ============================================================================
 // 1. OPD / GKD + Hybrid OPD+RLVR E2E Test

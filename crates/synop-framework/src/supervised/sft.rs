@@ -6,7 +6,8 @@ use crate::core::callback::{Callback, CallbackAction, CallbackChain, TrainEvent}
 use crate::core::checkpoint::{CheckpointMeta, CheckpointPort, CheckpointSnapshot};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::{StepSummary, TrainRunSummary};
-use crate::rl::losses::{ensure_finite_metrics, sft_masked_ce_loss};
+use crate::core::numeric::ensure_finite_metrics;
+use crate::supervised::losses::sft_masked_ce_loss;
 use crate::rl::space::{RolloutSample, SftSample, TokenRollout};
 use crate::rl::spi::PolicyBackend;
 

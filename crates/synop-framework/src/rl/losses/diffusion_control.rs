@@ -1,8 +1,8 @@
 use crate::core::config::{FrameworkError, FrameworkResult};
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_f64, ensure_finite_scalar};
 
 use super::policy::{
-    clamped_exp, ensure_finite_f32, ensure_finite_f64, ensure_finite_scalar, kl_divergence,
-    log_sigmoid, sigmoid, validate_policy_loss_output, KlEstimator, PolicyLossOutput,
+    clamped_exp, kl_divergence, validate_policy_loss_output, KlEstimator, PolicyLossOutput,
 };
 
 /// Per-denoising-step DDPO / Flow-GRPO / DanceGRPO clipped surrogate loss for
@@ -113,138 +113,6 @@ pub fn ddpo_flow_grpo_loss(
             log_prob_grads: grads,
         },
     )
-}
-
-/// Diffusion-DPO / Flow-DPO loss comparing velocity/noise MSE of preferred (`w`)
-/// vs dispreferred (`l`) latents relative to a frozen reference model.
-///
-/// `margin = -0.5 * beta * ((mse_w - mse_ref_w) - (mse_l - mse_ref_l))`
-/// `loss = -log sigmoid(margin)`
-pub fn diffusion_dpo_loss(
-    model_pred_w: &[f32],
-    target_w: &[f32],
-    ref_pred_w: &[f32],
-    model_pred_l: &[f32],
-    target_l: &[f32],
-    ref_pred_l: &[f32],
-    beta: f64,
-) -> FrameworkResult<(f64, f64, Vec<f32>, Vec<f32>)> {
-    let n = model_pred_w.len();
-    if n == 0 {
-        return Err(FrameworkError::EmptyBatch("diffusion_dpo_loss"));
-    }
-    if target_w.len() != n
-        || ref_pred_w.len() != n
-        || model_pred_l.len() != n
-        || target_l.len() != n
-        || ref_pred_l.len() != n
-    {
-        return Err(FrameworkError::ShapeMismatch {
-            expected: format!("all latent prediction slices length {n}"),
-            actual: format!(
-                "tw={}, rw={}, ml={}, tl={}, rl={}",
-                target_w.len(),
-                ref_pred_w.len(),
-                model_pred_l.len(),
-                target_l.len(),
-                ref_pred_l.len()
-            ),
-        });
-    }
-    ensure_finite_f32("diffusion_dpo_loss::model_pred_w", model_pred_w)?;
-    ensure_finite_f32("diffusion_dpo_loss::target_w", target_w)?;
-    ensure_finite_f32("diffusion_dpo_loss::ref_pred_w", ref_pred_w)?;
-    ensure_finite_f32("diffusion_dpo_loss::model_pred_l", model_pred_l)?;
-    ensure_finite_f32("diffusion_dpo_loss::target_l", target_l)?;
-    ensure_finite_f32("diffusion_dpo_loss::ref_pred_l", ref_pred_l)?;
-    ensure_finite_f64("diffusion_dpo_loss::beta", beta)?;
-
-    let inv_n = 1.0 / (n as f64);
-    let mse = |a: &[f32], b: &[f32]| -> f64 {
-        a.iter()
-            .zip(b.iter())
-            .map(|(&x, &y)| {
-                let d = (x as f64) - (y as f64);
-                d * d
-            })
-            .sum::<f64>()
-            * inv_n
-    };
-
-    let mse_w = mse(model_pred_w, target_w);
-    let mse_ref_w = mse(ref_pred_w, target_w);
-    let mse_l = mse(model_pred_l, target_l);
-    let mse_ref_l = mse(ref_pred_l, target_l);
-
-    let delta_w = mse_w - mse_ref_w;
-    let delta_l = mse_l - mse_ref_l;
-    let margin = -0.5 * beta * (delta_w - delta_l);
-    let loss = -log_sigmoid(margin);
-
-    // dL / d(margin) = -(1 - sigmoid(margin))
-    let d_loss_d_margin = -(1.0 - sigmoid(margin));
-    let scale_w = d_loss_d_margin * (-0.5 * beta) * (2.0 * inv_n);
-    let scale_l = -scale_w;
-
-    let grad_w: Vec<f32> = model_pred_w
-        .iter()
-        .zip(target_w.iter())
-        .map(|(&p, &t)| (scale_w * ((p as f64) - (t as f64))) as f32)
-        .collect();
-    let grad_l: Vec<f32> = model_pred_l
-        .iter()
-        .zip(target_l.iter())
-        .map(|(&p, &t)| (scale_l * ((p as f64) - (t as f64))) as f32)
-        .collect();
-
-    ensure_finite_f64("diffusion_dpo_loss::loss", loss)?;
-    ensure_finite_f64("diffusion_dpo_loss::margin", margin)?;
-    ensure_finite_f32("diffusion_dpo_loss::grad_w", &grad_w)?;
-    ensure_finite_f32("diffusion_dpo_loss::grad_l", &grad_l)?;
-    Ok((loss, margin, grad_w, grad_l))
-}
-
-/// ReFL / DRaFT direct differentiable reward loss with optional anchor MSE regularization
-/// against the pretrained diffusion/flow prediction to prevent reward hacking.
-pub fn refl_direct_reward_loss(
-    reward_score: f32,
-    reward_scale: f64,
-    model_pred: &[f32],
-    anchor_pred: Option<&[f32]>,
-    anchor_weight: f64,
-) -> FrameworkResult<(f64, Vec<f32>)> {
-    ensure_finite_scalar("refl_direct_reward_loss::reward_score", reward_score)?;
-    ensure_finite_f64("refl_direct_reward_loss::reward_scale", reward_scale)?;
-    ensure_finite_f64("refl_direct_reward_loss::anchor_weight", anchor_weight)?;
-    ensure_finite_f32("refl_direct_reward_loss::model_pred", model_pred)?;
-    let n = model_pred.len();
-    let mut reg_loss = 0.0;
-    let mut anchor_grads = vec![0.0f32; n];
-
-    if let Some(anchor) = anchor_pred {
-        if anchor.len() != n {
-            return Err(FrameworkError::ShapeMismatch {
-                expected: format!("{n} anchor_pred elements"),
-                actual: format!("{}", anchor.len()),
-            });
-        }
-        ensure_finite_f32("refl_direct_reward_loss::anchor_pred", anchor)?;
-        if n > 0 {
-            let inv_n = 1.0 / (n as f64);
-            for i in 0..n {
-                let d = (model_pred[i] as f64) - (anchor[i] as f64);
-                reg_loss += d * d * inv_n;
-                anchor_grads[i] = (anchor_weight * 2.0 * d * inv_n) as f32;
-            }
-        }
-    }
-
-    let total = ensure_finite_f64(
-        "refl_direct_reward_loss::total",
-        -reward_scale * (reward_score as f64) + anchor_weight * reg_loss,
-    )?;
-    ensure_finite_f32("refl_direct_reward_loss::anchor_grads", &anchor_grads)?;
-    Ok((total, anchor_grads))
 }
 
 /// SAC / TD3 critic Bellman MSE loss with optional importance-sampling weights.

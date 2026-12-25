@@ -10,10 +10,9 @@ use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::GrpoGroupNormalizer;
-use crate::rl::losses::{
-    ensure_finite_metrics, grpo_loss, opd_divergence_loss, opd_hybrid_advantage, KlEstimator,
-    OpdDivergenceKind,
-};
+use crate::core::numeric::ensure_finite_metrics;
+use crate::rl::losses::{grpo_loss, KlEstimator};
+use crate::distill::losses::{opd_divergence_loss, opd_hybrid_advantage, OpdDivergenceKind};
 use crate::rl::space::{RolloutPrompt, SamplePayload};
 use crate::rl::spi::{PolicyBackend, RewardFn, RolloutBackend, TeacherPolicy, WeightSyncPort};
 

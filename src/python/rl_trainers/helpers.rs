@@ -6,11 +6,9 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use synop_framework::{FrameworkError, FrameworkResult, StepSummary, TrainConfig};
-use synop_framework::rl::{
-    AudioLmOpdMode, DpoLossKind, EnvTransition, GrpoAdvantageKind, KlEstimator,
-    OpdDivergenceKind, PreferenceAlgorithm, PrioritizedReplayBuffer, ReplayBatch, ReplayBuffer,
-    UniformReplayBuffer,
-};
+use synop_framework::distill::{AudioLmOpdMode, OpdDivergenceKind};
+use synop_framework::alignment::{DpoLossKind, PreferenceAlgorithm};
+use synop_framework::rl::{EnvTransition, GrpoAdvantageKind, KlEstimator, PrioritizedReplayBuffer, ReplayBatch, ReplayBuffer, UniformReplayBuffer};
 
 use crate::python::rl::{PyPrioritizedReplayBuffer, PyUniformReplayBuffer};
 

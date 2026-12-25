@@ -2,12 +2,10 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
-use synop_framework::rl::{
-    CachedRefPolicy, DenoisingTrajectory, DifferentiableReward, DiffusionDpoConfig,
-    DiffusionDpoTrainer, FlowGrpoConfig, FlowGrpoTrainer, NoOpWeightSync, PreferencePair,
-    ReflConfig, ReflTrainer, RolloutBackend, SelfForcingConfig, SelfForcingVideoItem,
-    SelfForcingVideoTrainer, VideoGrpoConfig, VideoGrpoTrainer,
-};
+use synop_framework::runtime::{CachedRefPolicy, NoOpWeightSync};
+use synop_framework::rl::{DenoisingTrajectory, FlowGrpoConfig, FlowGrpoTrainer, RolloutBackend, VideoGrpoConfig, VideoGrpoTrainer};
+use synop_framework::distill::{DifferentiableReward, ReflConfig, ReflTrainer, SelfForcingConfig, SelfForcingVideoItem, SelfForcingVideoTrainer};
+use synop_framework::alignment::{DiffusionDpoConfig, DiffusionDpoTrainer, PreferencePair};
 use crate::firewall::{
     SYNOP_ERR_INVALID_ARG, SynopStatus, ffi_guard, require_non_null, require_non_null_mut,
     require_slice,

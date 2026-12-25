@@ -2,12 +2,11 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
-use synop_framework::rl::{
-    CachedRefPolicy, DpoConfig, DpoLossKind, DpoTrainer, GrpoAdvantageKind, GrpoConfig,
-    GrpoTrainer, KtoSample, NoOpWeightSync, OpdConfig, OpdDivergenceKind, OpdTrainer, PpoConfig,
-    PpoTrainer, PreferenceAlgorithm, ReferencePolicy, RewardConfig, RewardTrainer,
-    RolloutBackend, SftConfig, SftSample, SftTrainer, TeacherPolicy, TokenRollout,
-};
+use synop_framework::runtime::{CachedRefPolicy, NoOpWeightSync};
+use synop_framework::alignment::{DpoConfig, DpoLossKind, DpoTrainer, KtoSample, PreferenceAlgorithm, RewardConfig, RewardTrainer};
+use synop_framework::rl::{GrpoAdvantageKind, GrpoConfig, GrpoTrainer, PpoConfig, PpoTrainer, ReferencePolicy, RolloutBackend, TeacherPolicy, TokenRollout};
+use synop_framework::distill::{OpdConfig, OpdDivergenceKind, OpdTrainer};
+use synop_framework::supervised::{SftConfig, SftSample, SftTrainer};
 use crate::firewall::{
     SYNOP_ERR_INVALID_ARG, SynopStatus, ffi_guard, require_non_null, require_non_null_mut,
     require_slice,

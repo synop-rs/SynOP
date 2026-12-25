@@ -5,7 +5,8 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{bradley_terry_reward_loss, ensure_finite_metrics};
+use crate::alignment::losses::bradley_terry_reward_loss;
+use crate::core::numeric::ensure_finite_metrics;
 use crate::rl::space::{PreferencePair, RolloutSample, TokenRollout};
 use crate::rl::spi::PolicyBackend;
 

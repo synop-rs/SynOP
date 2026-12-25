@@ -9,7 +9,8 @@ use crate::core::checkpoint::{CheckpointMeta, CheckpointPort, CheckpointSnapshot
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::{StepSummary, TrainRunSummary};
 use crate::rl::advantage::{GrpoGroupNormalizer, RlooEstimator};
-use crate::rl::losses::{ensure_finite_f64, ensure_finite_metrics, grpo_loss, KlEstimator};
+use crate::core::numeric::{ensure_finite_f64, ensure_finite_metrics};
+use crate::rl::losses::{grpo_loss, KlEstimator};
 use crate::rl::space::{RolloutPrompt, SamplePayload};
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RewardFn, RolloutBackend, WeightSyncPort};
 

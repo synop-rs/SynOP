@@ -4,11 +4,9 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use synop_framework::rl::{
-    DiffusionDpoConfig, DiffusionDpoTrainer, FlowGrpoConfig, FlowGrpoTrainer, PreferencePair,
-    ReflConfig, ReflTrainer, SelfForcingConfig, SelfForcingVideoItem, SelfForcingVideoTrainer,
-    VideoGrpoConfig, VideoGrpoTrainer,
-};
+use synop_framework::alignment::{DiffusionDpoConfig, DiffusionDpoTrainer, PreferencePair};
+use synop_framework::rl::{FlowGrpoConfig, FlowGrpoTrainer, VideoGrpoConfig, VideoGrpoTrainer};
+use synop_framework::distill::{ReflConfig, ReflTrainer, SelfForcingConfig, SelfForcingVideoItem, SelfForcingVideoTrainer};
 
 use super::bridges_llm::{
     PyDifferentiableReward, PyPolicyBackend, PyRewardFn, PyRolloutBackend, resolve_ref_policy,

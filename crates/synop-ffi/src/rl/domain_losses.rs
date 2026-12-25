@@ -1,11 +1,8 @@
 use core::ptr::NonNull;
-use synop_framework::rl::{
-    AlignmentSpan, audio_text_alignment_loss, cql_conservative_penalty, ddpo_flow_grpo_loss,
-    diffusion_dpo_loss, double_dqn_huber_loss, dreamer_lambda_returns, iql_expectile_loss,
-    refl_direct_reward_loss, rvq_multi_codebook_grpo_loss, sac_actor_loss, sac_alpha_loss,
-    sac_critic_loss, symexp, symlog, td3_actor_loss, video_temporal_consistency_loss,
-    world_dynamics_kl_loss,
-};
+use synop_framework::rl::{AlignmentSpan, cql_conservative_penalty, ddpo_flow_grpo_loss, double_dqn_huber_loss, dreamer_lambda_returns, iql_expectile_loss, rvq_multi_codebook_grpo_loss, sac_actor_loss, sac_alpha_loss, sac_critic_loss, td3_actor_loss, world_dynamics_kl_loss};
+use synop_framework::distill::{audio_text_alignment_loss, refl_direct_reward_loss, video_temporal_consistency_loss};
+use synop_framework::alignment::diffusion_dpo_loss;
+use synop_math::{symexp, symlog};
 use crate::firewall::{
     SYNOP_ERR_INVALID_ARG, SYNOP_ERR_NON_FINITE, SynopStatus, ffi_guard, require_non_null_mut,
     require_slice, require_slice_mut,

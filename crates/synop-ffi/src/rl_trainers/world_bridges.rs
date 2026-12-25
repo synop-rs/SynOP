@@ -1,9 +1,6 @@
 use std::sync::Arc;
 use synop_framework::{FrameworkError, FrameworkResult};
-use synop_framework::rl::{
-    Action, DqnAgentBackend, EnvTransition, WorldImaginationRollout, WorldModelBackend,
-    WorldModelUpdateStats,
-};
+use synop_framework::rl::{Action, DqnAgentBackend, EnvTransition, WorldImaginationRollout, WorldModelBackend, WorldModelUpdateStats};
 use crate::firewall::SYNOP_OK;
 use crate::rl::{CxxCallbackOwner, cb_status_to_framework_err};
 

@@ -4,10 +4,7 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
-use synop_framework::rl::{
-    ActionSpace, DqnConfig, DqnTrainer, DreamerConfig, DreamerTrainer, Env, EnvPpoConfig,
-    EnvPpoTrainer, SacConfig, SacTrainer, SyncVecEnv,
-};
+use synop_framework::rl::{ActionSpace, DqnConfig, DqnTrainer, DreamerConfig, DreamerTrainer, Env, EnvPpoConfig, EnvPpoTrainer, SacConfig, SacTrainer, SyncVecEnv};
 
 use super::bridges_control::{PyControlActorCritic, PyDqnAgentBackend, PyEnv, PySacAgentBackend};
 use super::bridges_world_gen::PyWorldModelBackend;

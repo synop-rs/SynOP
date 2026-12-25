@@ -5,10 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 
 use synop_framework::{FrameworkError, FrameworkResult};
-use synop_framework::rl::{
-    Action, EnvTransition, GeneratorBackend, ScoreCriticBackend, WorldImaginationRollout,
-    WorldModelBackend, WorldModelUpdateStats,
-};
+use synop_framework::rl::{Action, EnvTransition, GeneratorBackend, ScoreCriticBackend, WorldImaginationRollout, WorldModelBackend, WorldModelUpdateStats};
 
 use super::convert::{
     dict_get, env_transitions_to_py, parse_world_imagination, py_to_action,

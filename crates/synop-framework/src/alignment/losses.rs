@@ -1,6 +1,7 @@
-use crate::core::config::{FrameworkError, FrameworkResult};
+use synop_math::{log_sigmoid_f64 as log_sigmoid, sigmoid_f64 as sigmoid};
 
-use super::policy::{ensure_finite_f32, ensure_finite_f64, log_sigmoid, sigmoid};
+use crate::core::config::{FrameworkError, FrameworkResult};
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_f64};
 
 #[inline]
 fn validate_preference_loss_output(
@@ -341,4 +342,90 @@ pub fn bradley_terry_reward_loss(
             rejected_grads: r_grads,
         },
     )
+}
+
+/// Diffusion-DPO / Flow-DPO velocity/noise MSE preference margin loss:
+/// `margin = -0.5 * beta * ((mse_w - mse_ref_w) - (mse_l - mse_ref_l))`
+/// `loss = -log sigmoid(margin)`
+pub fn diffusion_dpo_loss(
+    model_pred_w: &[f32],
+    target_w: &[f32],
+    ref_pred_w: &[f32],
+    model_pred_l: &[f32],
+    target_l: &[f32],
+    ref_pred_l: &[f32],
+    beta: f64,
+) -> FrameworkResult<(f64, f64, Vec<f32>, Vec<f32>)> {
+    let n = model_pred_w.len();
+    if n == 0 {
+        return Err(FrameworkError::EmptyBatch("diffusion_dpo_loss"));
+    }
+    if target_w.len() != n
+        || ref_pred_w.len() != n
+        || model_pred_l.len() != n
+        || target_l.len() != n
+        || ref_pred_l.len() != n
+    {
+        return Err(FrameworkError::ShapeMismatch {
+            expected: format!("all latent prediction slices length {n}"),
+            actual: format!(
+                "tw={}, rw={}, ml={}, tl={}, rl={}",
+                target_w.len(),
+                ref_pred_w.len(),
+                model_pred_l.len(),
+                target_l.len(),
+                ref_pred_l.len()
+            ),
+        });
+    }
+    ensure_finite_f32("diffusion_dpo_loss::model_pred_w", model_pred_w)?;
+    ensure_finite_f32("diffusion_dpo_loss::target_w", target_w)?;
+    ensure_finite_f32("diffusion_dpo_loss::ref_pred_w", ref_pred_w)?;
+    ensure_finite_f32("diffusion_dpo_loss::model_pred_l", model_pred_l)?;
+    ensure_finite_f32("diffusion_dpo_loss::target_l", target_l)?;
+    ensure_finite_f32("diffusion_dpo_loss::ref_pred_l", ref_pred_l)?;
+    ensure_finite_f64("diffusion_dpo_loss::beta", beta)?;
+
+    let inv_n = 1.0 / (n as f64);
+    let mse = |a: &[f32], b: &[f32]| -> f64 {
+        a.iter()
+            .zip(b.iter())
+            .map(|(&x, &y)| {
+                let d = (x as f64) - (y as f64);
+                d * d
+            })
+            .sum::<f64>()
+            * inv_n
+    };
+
+    let mse_w = mse(model_pred_w, target_w);
+    let mse_ref_w = mse(ref_pred_w, target_w);
+    let mse_l = mse(model_pred_l, target_l);
+    let mse_ref_l = mse(ref_pred_l, target_l);
+
+    let delta_w = mse_w - mse_ref_w;
+    let delta_l = mse_l - mse_ref_l;
+    let margin = -0.5 * beta * (delta_w - delta_l);
+    let loss = -log_sigmoid(margin);
+
+    let d_loss_d_margin = -(1.0 - sigmoid(margin));
+    let scale_w = d_loss_d_margin * (-0.5 * beta) * (2.0 * inv_n);
+    let scale_l = -scale_w;
+
+    let grad_w: Vec<f32> = model_pred_w
+        .iter()
+        .zip(target_w.iter())
+        .map(|(&p, &t)| (scale_w * ((p as f64) - (t as f64))) as f32)
+        .collect();
+    let grad_l: Vec<f32> = model_pred_l
+        .iter()
+        .zip(target_l.iter())
+        .map(|(&p, &t)| (scale_l * ((p as f64) - (t as f64))) as f32)
+        .collect();
+
+    ensure_finite_f64("diffusion_dpo_loss::loss", loss)?;
+    ensure_finite_f64("diffusion_dpo_loss::margin", margin)?;
+    ensure_finite_f32("diffusion_dpo_loss::grad_w", &grad_w)?;
+    ensure_finite_f32("diffusion_dpo_loss::grad_l", &grad_l)?;
+    Ok((loss, margin, grad_w, grad_l))
 }

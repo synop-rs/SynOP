@@ -4,13 +4,10 @@ use napi::{Env, JsObject};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use synop_framework::rl::{
-    AudioLmDpoConfig, AudioLmDpoTrainer, AudioLmGrpoConfig, AudioLmGrpoTrainer, AudioLmOpdConfig,
-    AudioLmOpdMode, AudioLmOpdTrainer, AudioLmRollout, CachedRefPolicy, DmdBatchItem, DmdConfig,
-    DmdTrainer, NoOpWeightSync, PreferencePair, ReferencePolicy, RolloutPrompt, ScmBatchItem,
-    ScmConfig, ScmTrainer, SelfForcingConfig, SelfForcingVideoItem, SelfForcingVideoTrainer,
-    VideoGrpoConfig, VideoGrpoTrainer,
-};
+use synop_framework::alignment::{AudioLmDpoConfig, AudioLmDpoTrainer, PreferencePair};
+use synop_framework::rl::{AudioLmGrpoConfig, AudioLmGrpoTrainer, AudioLmRollout, ReferencePolicy, RolloutPrompt, VideoGrpoConfig, VideoGrpoTrainer};
+use synop_framework::distill::{AudioLmOpdConfig, AudioLmOpdMode, AudioLmOpdTrainer, DmdBatchItem, DmdConfig, DmdTrainer, ScmBatchItem, ScmConfig, ScmTrainer, SelfForcingConfig, SelfForcingVideoItem, SelfForcingVideoTrainer};
+use synop_framework::runtime::{CachedRefPolicy, NoOpWeightSync};
 
 use super::adapters_agents::{JsGeneratorBackend, JsScoreCriticBackend};
 use super::adapters_core::{

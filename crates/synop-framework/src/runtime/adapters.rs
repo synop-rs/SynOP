@@ -1,6 +1,6 @@
-//! First-party adapters bridging SynOP Layer 4 (`synop-model`) and Layer 5 (`synop-serve`)
-//! to Layer 6 `synop::rl` SPIs, plus lightweight ergonomic helpers (`FnReward`, `NoOpWeightSync`,
-//! `CachedRefPolicy`).
+//! Shared adapters bridging Layer 4 (`synop-model`) and Layer 5 (`synop-serve`)
+//! to Layer 6 weight-sync, reference-policy, and rollout SPIs (`NoOpWeightSync`,
+//! `CachedRefPolicy`, `LoraDisableRef`, `LocalServeRollout`, `HotSwapWeightSync`).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,43 +15,7 @@ use synop_serve::{
 
 use crate::core::config::{FrameworkError, FrameworkResult};
 use crate::rl::space::{RolloutPrompt, RolloutSample, SamplePayload, TokenRollout};
-use crate::rl::spi::{
-    ReferencePolicy, RewardFn, RewardOutcome, RolloutBackend, WeightSyncPort, WeightSyncReceipt,
-};
-
-/// Closure-backed `RewardFn` for rapid custom verifier / heuristic / API integration.
-pub struct FnReward<F>
-where
-    F: Fn(&[RolloutSample]) -> FrameworkResult<Vec<RewardOutcome>> + Send + Sync,
-{
-    name: String,
-    func: F,
-}
-
-impl<F> FnReward<F>
-where
-    F: Fn(&[RolloutSample]) -> FrameworkResult<Vec<RewardOutcome>> + Send + Sync,
-{
-    pub fn new(name: impl Into<String>, func: F) -> Self {
-        Self {
-            name: name.into(),
-            func,
-        }
-    }
-}
-
-impl<F> RewardFn for FnReward<F>
-where
-    F: Fn(&[RolloutSample]) -> FrameworkResult<Vec<RewardOutcome>> + Send + Sync,
-{
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn score(&self, samples: &[RolloutSample]) -> FrameworkResult<Vec<RewardOutcome>> {
-        (self.func)(samples)
-    }
-}
+use crate::rl::spi::{ReferencePolicy, RolloutBackend, WeightSyncPort, WeightSyncReceipt};
 
 /// Zero-overhead no-op `WeightSyncPort` for offline or single-process runs.
 #[derive(Debug, Default, Clone, Copy)]

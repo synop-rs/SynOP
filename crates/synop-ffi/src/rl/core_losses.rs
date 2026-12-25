@@ -1,11 +1,7 @@
-use synop_framework::rl::{
-    DpoLossKind, GaeEstimator, GrpoGroupNormalizer, OpdDivergenceKind, RlooEstimator,
-    bradley_terry_reward_loss, dmd2_gan_critic_loss, dmd2_gan_generator_loss,
-    dmd_regression_anchor_loss, dmd_score_matching_grad, dpo_loss, fake_score_denoising_loss,
-    grpo_loss, kl_divergence, kto_loss, monte_carlo_returns, n_step_td_targets,
-    opd_divergence_loss, opd_hybrid_advantage, orpo_loss, ppo_clip_loss, scm_consistency_loss,
-    sft_masked_ce_loss,
-};
+use synop_framework::alignment::{DpoLossKind, bradley_terry_reward_loss, dpo_loss, kto_loss, orpo_loss};
+use synop_framework::rl::{GaeEstimator, GrpoGroupNormalizer, RlooEstimator, grpo_loss, kl_divergence, monte_carlo_returns, n_step_td_targets, ppo_clip_loss};
+use synop_framework::distill::{OpdDivergenceKind, dmd2_gan_critic_loss, dmd2_gan_generator_loss, dmd_regression_anchor_loss, dmd_score_matching_grad, fake_score_denoising_loss, opd_divergence_loss, opd_hybrid_advantage, scm_consistency_loss};
+use synop_framework::supervised::sft_masked_ce_loss;
 use crate::firewall::{
     SYNOP_ERR_INVALID_ARG, SYNOP_ERR_NON_FINITE, SynopStatus, ffi_guard, require_non_null_mut,
     require_slice, require_slice_mut,

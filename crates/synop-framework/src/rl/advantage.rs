@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::core::config::{FrameworkError, FrameworkResult};
-use crate::rl::losses::{ensure_finite_f32, ensure_finite_f64, ensure_finite_scalar};
+use crate::core::numeric::{ensure_finite_f32, ensure_finite_f64, ensure_finite_scalar};
 
 /// Group-relative advantage normalizer supporting both standard GRPO and Dr.GRPO.
 ///
