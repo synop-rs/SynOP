@@ -41,10 +41,10 @@ impl GradAccumController {
     }
 }
 
-/// In-place global L2 gradient norm clipping; returns the pre-clip L2 norm.
+/// In-place global L2 gradient norm clipping delegating to overflow-safe `synop_math::vector_norm`.
 pub fn clip_grad_norm_l2(grads: &mut [f32], max_norm: f64) -> f64 {
-    let sq_sum: f64 = grads.iter().map(|&g| (g as f64) * (g as f64)).sum();
-    let norm = sq_sum.sqrt();
+    let grads_f64: Vec<f64> = grads.iter().map(|&g| g as f64).collect();
+    let norm = synop_math::vector_norm(&grads_f64, synop_math::NormKind::L2).unwrap_or(0.0);
     if norm > max_norm && norm > 0.0 {
         let scale = (max_norm / norm) as f32;
         for g in grads.iter_mut() {

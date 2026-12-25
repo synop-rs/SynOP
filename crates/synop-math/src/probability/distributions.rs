@@ -284,12 +284,9 @@ impl Normal {
         check_finite_f64(res, "Normal::kl_to", 0)
     }
 
-    /// Deterministic Box-Muller sampling using [`PhiloxRng`].
+    /// Deterministic Box-Muller sampling using L0 [`PhiloxRng::next_normal_f64`].
     pub fn sample(&self, rng: &mut PhiloxRng) -> f64 {
-        let u1 = rng.next_open01_f64();
-        let u2 = rng.next_open01_f64();
-        let z = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
-        self.mean + self.std * z
+        self.mean + self.std * rng.next_normal_f64()
     }
 }
 

@@ -499,12 +499,7 @@ pub(super) fn eval_transpose(
 
 #[inline]
 pub(super) fn sigmoid_f64(x: f64) -> f64 {
-    if x.total_cmp(&0.0).is_ge() {
-        1.0 / (1.0 + (-x).exp())
-    } else {
-        let e = x.exp();
-        e / (1.0 + e)
-    }
+    synop_math::sigmoid_f64(x)
 }
 
 #[inline]
@@ -521,12 +516,9 @@ pub(super) fn gelu_tanh_f64(x: f64) -> f64 {
 }
 
 pub(super) fn check_runtime_finite(label: &str, data: &[f64]) -> TranslateResult<()> {
-    for (idx, &v) in data.iter().enumerate() {
-        if !v.is_finite() {
-            return Err(TranslateError::ExecutionError(format!(
-                "non-finite activation ({v}) produced by `{label}` at index {idx}"
-            )));
-        }
-    }
-    Ok(())
+    synop_dtype::validate_slice_f64(data).map_err(|(idx, kind)| {
+        TranslateError::ExecutionError(format!(
+            "non-finite activation ({kind:?}) produced by `{label}` at index {idx}"
+        ))
+    })
 }

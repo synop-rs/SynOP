@@ -112,7 +112,7 @@ impl DenseTensor {
                     crate::kernels::cpu_pool::cpu_parallel_slice_mut(&mut out, 16_384, |start, dc| {
                         let sc = &bytes[start * 2..(start + dc.len()) * 2];
                         for (b2, dst) in sc.chunks_exact(2).zip(dc.iter_mut()) {
-                            *dst = f32::from_bits((u16::from_ne_bytes([b2[0], b2[1]]) as u32) << 16);
+                            *dst = synop_dtype::bf16_bits_to_f32_fast(u16::from_ne_bytes([b2[0], b2[1]]));
                         }
                     });
                     return Ok(out);
@@ -123,24 +123,7 @@ impl DenseTensor {
                     crate::kernels::cpu_pool::cpu_parallel_slice_mut(&mut out, 16_384, |start, dc| {
                         let sc = &bytes[start * 2..(start + dc.len()) * 2];
                         for (b2, dst) in sc.chunks_exact(2).zip(dc.iter_mut()) {
-                            let h = u16::from_ne_bytes([b2[0], b2[1]]);
-                            let sign = ((h as u32) & 0x8000) << 16;
-                            let exp = ((h >> 10) & 0x1F) as u32;
-                            let mant = (h & 0x03FF) as u32;
-                            *dst = if exp == 0 {
-                                if mant == 0 {
-                                    f32::from_bits(sign)
-                                } else {
-                                    let mut m = mant;
-                                    let mut e: i32 = -14;
-                                    while (m & 0x0400) == 0 { m <<= 1; e -= 1; }
-                                    f32::from_bits(sign | (((e + 127) as u32) << 23) | ((m & 0x03FF) << 13))
-                                }
-                            } else if exp == 31 {
-                                f32::from_bits(sign | 0x7F80_0000 | (mant << 13))
-                            } else {
-                                f32::from_bits(sign | ((exp + 112) << 23) | (mant << 13))
-                            };
+                            *dst = synop_dtype::f16_bits_to_f32_fast(u16::from_ne_bytes([b2[0], b2[1]]));
                         }
                     });
                     return Ok(out);

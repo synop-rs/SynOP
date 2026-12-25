@@ -15,17 +15,29 @@ Combines three orthogonal decode accelerations into a unified serving engine:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
-import torch
 import synop
 
+_E2M1_VALS: Any = None
 
-_E2M1_VALS = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0], dtype=torch.float32)
+
+def _get_torch():
+    import torch
+    return torch
 
 
-def _encode_ue4m3(scale: torch.Tensor) -> torch.Tensor:
+def _get_e2m1_vals():
+    global _E2M1_VALS
+    if _E2M1_VALS is None:
+        torch = _get_torch()
+        _E2M1_VALS = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0], dtype=torch.float32)
+    return _E2M1_VALS
+
+
+def _encode_ue4m3(scale: Any) -> Any:
     """Encodes positive float32 block scales into UE4M3 (4-bit exp bias=7, 3-bit mantissa) uint8."""
+    torch = _get_torch()
     s = scale.clamp(min=2.0**-9, max=448.0)
     exp = torch.floor(torch.log2(s)).to(torch.int32)
     # Normal range: exp in [-6, 8] -> biased e in [1, 15]
@@ -37,8 +49,9 @@ def _encode_ue4m3(scale: torch.Tensor) -> torch.Tensor:
     return ((e << 3) | mant).to(torch.uint8)
 
 
-def pack_nvfp4_weights(weight: torch.Tensor) -> tuple[synop.Tensor, synop.Tensor]:
+def pack_nvfp4_weights(weight: Any) -> tuple[synop.Tensor, synop.Tensor]:
     """Quantizes a 2D `[N, K]` (K % 16 == 0) tensor into CUDA NVFP4 `(packed_u8, scales_u8)`."""
+    torch = _get_torch()
     assert weight.ndim == 2 and weight.shape[1] % 16 == 0, "K must be multiple of 16"
     dev = weight.device
     n, k = weight.shape
@@ -53,7 +66,7 @@ def pack_nvfp4_weights(weight: torch.Tensor) -> tuple[synop.Tensor, synop.Tensor
     norm = (w / q_scale.unsqueeze(-1)).clamp(-6.0, 6.0)
     sign = (norm < 0).to(torch.uint8) << 3
     mag = norm.abs()
-    lut = _E2M1_VALS.to(dev)
+    lut = _get_e2m1_vals().to(dev)
     idx = (mag.unsqueeze(-1) - lut).abs().argmin(dim=-1).to(torch.uint8)
     nib = (sign | idx).view(n, k // 2, 2)
     packed = (nib[..., 0] | (nib[..., 1] << 4)).contiguous()

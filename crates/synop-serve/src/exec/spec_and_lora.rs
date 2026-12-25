@@ -238,19 +238,7 @@ impl SpecVerifyOutcome {
 }
 
 fn softmax_f32(logits: &[f32]) -> Vec<f32> {
-    let max_v = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let mut probs = Vec::with_capacity(logits.len());
-    let mut sum = 0.0f64;
-    for &l in logits {
-        let e = ((l - max_v) as f64).exp();
-        sum += e;
-        probs.push(e as f32);
-    }
-    let inv = if sum > 0.0 { 1.0 / (sum as f32) } else { 0.0 };
-    for p in &mut probs {
-        *p *= inv;
-    }
-    probs
+    synop_math::softmax_slice_f32(logits)
 }
 
 pub struct SpeculativeDecodeCoordinator {

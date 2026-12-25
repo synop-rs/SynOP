@@ -339,12 +339,7 @@ pub enum JitTier {
 const AOT3_MAGIC: &[u8; 8] = b"SYNPAOT3";
 
 fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for &b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
+    synop_dtype::fnv1a_64(bytes)
 }
 
 /// 4-Tier adaptive JIT runtime (`Tier 0 -> Tier 1 -> Tier 2 -> Tier 3 AOT Frozen`).

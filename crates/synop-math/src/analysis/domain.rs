@@ -223,14 +223,11 @@ impl Domain {
                 .collect()),
             Self::Ball { center, radius } => {
                 let d = center.len();
-                let mut dir = Vec::with_capacity(d);
-                for _ in 0..d {
-                    let u1 = rng.next_open01_f64();
-                    let u2 = rng.next_open01_f64();
-                    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * core::f64::consts::PI * u2).cos();
-                    dir.push(z);
-                }
-                let nrm = dir.iter().map(|&v| v * v).sum::<f64>().sqrt().max(1e-12);
+                let mut dir = vec![0.0f64; d];
+                rng.fill_normal_f64(&mut dir);
+                let nrm = crate::analysis::vector_norm(&dir, crate::analysis::NormKind::L2)
+                    .unwrap_or(0.0)
+                    .max(1e-12);
                 let r = radius * rng.next_open01_f64().powf(1.0 / (d as f64));
                 Ok(center
                     .iter()

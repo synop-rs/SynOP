@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-use core::f32::consts::PI;
+use synop_dtype::{PhiloxRng, RngDomain};
 use synop_math::analysis::{cosine_similarity_f64, inner_product_f64, vector_norm, NormKind};
 
 /// Thresholds governing numeric auditing and deterministic weight edits.
@@ -64,35 +64,6 @@ pub struct WeightEditReceipt {
     pub post_max_abs: f32,
     pub max_delta: f32,
     pub post_all_finite: bool,
-}
-
-struct SplitMixRng {
-    state: u64,
-}
-
-impl SplitMixRng {
-    fn new(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn next_unit_f32(&mut self) -> f32 {
-        ((self.next_u64() >> 40) as f32 / ((1u32 << 24) as f32)).clamp(1e-7, 1.0 - 1e-7)
-    }
-
-    fn next_normal(&mut self, mean: f32, std: f32) -> f32 {
-        let u1 = self.next_unit_f32();
-        let u2 = self.next_unit_f32();
-        let z0 = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
-        mean + std * z0
-    }
 }
 
 fn matrix_dims(shape: &[usize], len: usize) -> (usize, usize) {
@@ -346,7 +317,7 @@ impl WeightEditor {
     ) -> WeightEditReceipt {
         let (pre_max_abs, _) = max_abs_and_finite(data);
         let (rows, cols) = matrix_dims(shape, data.len());
-        let mut rng = SplitMixRng::new(seed);
+        let mut rng = PhiloxRng::from_seed(seed, RngDomain::WEIGHT_INIT);
         let mut modified = 0usize;
         let mut max_delta = 0.0f32;
         for &r in rows_to_init {
@@ -354,7 +325,7 @@ impl WeightEditor {
                 let row = &mut data[r * cols..(r + 1) * cols];
                 for v in row.iter_mut() {
                     let prev = *v;
-                    let nxt = rng.next_normal(0.0, std);
+                    let nxt = std * rng.next_normal_f32();
                     *v = nxt;
                     if prev.is_finite() {
                         let d = (nxt - prev).abs();

@@ -323,12 +323,7 @@ fn current_thread_key() -> u64 {
         static THREAD_KEY: u64 = {
             let tid = std::thread::current().id();
             let s = format!("{tid:?}");
-            let mut h = 0xcbf2_9ce4_8422_2325u64;
-            for &b in s.as_bytes() {
-                h ^= b as u64;
-                h = h.wrapping_mul(0x0100_0000_01b3);
-            }
-            h
+            synop_dtype::fnv1a_64(s.as_bytes())
         };
     }
     THREAD_KEY.with(|&k| k)

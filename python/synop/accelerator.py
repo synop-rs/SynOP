@@ -56,6 +56,13 @@ def synchronize(device: Optional[str] = None) -> None:
         pass
 
 
+def resolve_device(device: Optional[str] = "cpu") -> str:
+    """Resolves `'auto'` or `None` to the active accelerator (or `'cpu'`)."""
+    if not device or device == "auto":
+        return current_accelerator() or "cpu"
+    return str(device)
+
+
 def empty_cache() -> None:
     try:
         if hasattr(_hal, "empty_cache"):
@@ -71,6 +78,7 @@ __all__ = [
     "current_accelerator",
     "current_device_index",
     "set_device_index",
+    "resolve_device",
     "synchronize",
     "empty_cache",
 ]

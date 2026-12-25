@@ -343,8 +343,8 @@ def accelerate(model: Any, *, device: Optional[str] = None) -> Module:
     """
     target_dev = device
     if target_dev == "auto":
-        from synop.accelerator import current_accelerator
-        target_dev = current_accelerator() or "cpu"
+        from synop.accelerator import resolve_device
+        target_dev = resolve_device(target_dev)
 
     report = ConversionReport()
     converted = _convert_recursive(model, "", target_dev, report)

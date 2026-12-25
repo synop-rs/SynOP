@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from synop import _core
-from synop.io_pytorch import _bf16_bytes_to_f32, is_pytorch_zip_checkpoint, load_pytorch_checkpoint
-from synop.ops._common import _from_np
+from synop.accelerator import resolve_device
+from synop.io_pytorch import is_pytorch_zip_checkpoint, load_pytorch_checkpoint
 
 _SAFETENSORS_DTYPES = {
     "F32": "float32",
@@ -34,9 +34,7 @@ _SAFETENSORS_DTYPES = {
 
 def load_safetensors_file(path: str, device: str = "cpu") -> Dict[str, Any]:
     """Pure-SynOP zero-dependency `.safetensors` reader supporting F32/F64/F16/BF16/I64/I32/I16/I8/U8/BOOL."""
-    if device == "auto":
-        from synop.accelerator import current_accelerator
-        device = current_accelerator() or "cpu"
+    device = resolve_device(device)
     dev_arg = None if (not device or device == "cpu") else device
     with open(path, "rb") as fp:
         header_len = struct.unpack("<Q", fp.read(8))[0]
@@ -53,11 +51,7 @@ def load_safetensors_file(path: str, device: str = "cpu") -> Dict[str, Any]:
             raw = fp.read(end - start)
             dt_spec = _SAFETENSORS_DTYPES.get(dt_key, "float32")
             t_shape = list(shape) if shape else [1]
-            if dt_spec == "bf16":
-                t = _core.Tensor.from_bytes(raw, t_shape, "bf16", dev_arg)
-            else:
-                t = _core.Tensor.from_bytes(raw, t_shape, dt_spec, dev_arg)
-            out[name] = t
+            out[name] = _core.Tensor.from_bytes(raw, t_shape, dt_spec, dev_arg)
         return out
 
 

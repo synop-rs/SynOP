@@ -41,6 +41,8 @@ class DpoStepRunner:
         self.learning_rate = learning_rate
 
     def step(self, pairs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        if not pairs:
+            raise ValueError("DpoStepRunner.step: pairs must be non-empty")
         chosen_samples = [p["chosen"] for p in pairs]
         rejected_samples = [p["rejected"] for p in pairs]
         c_lps = [sum(lp) for lp in self.policy.compute_log_probs(chosen_samples)]

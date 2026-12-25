@@ -23,6 +23,8 @@ def _assign_tensor(target: Any, arr: _syn.ndarray) -> Any:
 
 def _shape_of(tensor: Any) -> Tuple[int, ...]:
     t = tensor.data if hasattr(tensor, "data") and hasattr(tensor, "set_data") else tensor
+    if hasattr(t, "shape"):
+        return tuple(int(s) for s in t.shape)
     return tuple(int(s) for s in _to_np(t).shape)
 
 

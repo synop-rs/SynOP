@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from typing import Any, Optional, Sequence, Tuple, Union
-from synop import _nd as _syn
+from synop import _core, _nd as _syn
 
 from synop._core import Tensor, autograd as _ag, compute as _compute
 from synop.engine import get_active_engine
@@ -58,6 +58,12 @@ def linear(input: Any, weight: Any, bias: Any = None):
             b_t = bias if isinstance(bias, _TrackedTensor) else tape.leaf(bias, requires_grad=False)
             out = tape.add_bias(out, b_t, len(out.tensor().shape) - 1)
         return out
+    if isinstance(input, Tensor) and isinstance(weight, Tensor) and len(input.shape) >= 2 and len(weight.shape) == 2:
+        if bias is None or isinstance(bias, Tensor):
+            try:
+                return _compute.matmul_epilogue(input, weight, True, bias, "none")
+            except Exception:
+                pass
     x = _to_np(input, dtype=_syn.float64)
     w = _to_np(weight, dtype=_syn.float64)
     out = x @ w.T
@@ -190,13 +196,24 @@ def conv2d(input: Any, weight: Any, bias: Any = None, stride: Any = 1, padding: 
 
 
 def conv3d(input: Any, weight: Any, bias: Any = None, stride: Any = 1, padding: Any = 0, dilation: Any = 1, groups: int = 1):
+    sd, sh, sw = (stride,) * 3 if isinstance(stride, int) else tuple(stride)
+    pd, ph, pw = (padding,) * 3 if isinstance(padding, int) else tuple(padding)
+    dd, dh, dw = (dilation,) * 3 if isinstance(dilation, int) else tuple(dilation)
+    if (
+        isinstance(input, Tensor)
+        and isinstance(weight, Tensor)
+        and (bias is None or isinstance(bias, Tensor))
+        and groups == 1
+        and (dd, dh, dw) == (1, 1, 1)
+    ):
+        try:
+            return _core.conv3d(input, weight, bias, [sd, sh, sw], [pd, ph, pw])
+        except Exception:
+            pass
     x = _to_np(input, dtype=_syn.float64)
     w = _to_np(weight, dtype=_syn.float64)
     n, ci, d_in, h, wd = x.shape
     co, ci_g, kd, kh, kw = w.shape
-    sd, sh, sw = (stride,) * 3 if isinstance(stride, int) else tuple(stride)
-    pd, ph, pw = (padding,) * 3 if isinstance(padding, int) else tuple(padding)
-    dd, dh, dw = (dilation,) * 3 if isinstance(dilation, int) else tuple(dilation)
     if pd > 0 or ph > 0 or pw > 0:
         x = _syn.pad(x, ((0, 0), (0, 0), (pd, pd), (ph, ph), (pw, pw)), mode="constant")
     od = (x.shape[2] - dd * (kd - 1) - 1) // sd + 1
@@ -218,15 +235,26 @@ def conv3d(input: Any, weight: Any, bias: Any = None, stride: Any = 1, padding: 
 
 
 def conv_transpose2d(input: Any, weight: Any, bias: Any = None, stride: Any = 1, padding: Any = 0, output_padding: Any = 0, groups: int = 1, dilation: Any = 1):
+    sh, sw = (stride, stride) if isinstance(stride, int) else tuple(stride)
+    ph, pw = (padding, padding) if isinstance(padding, int) else tuple(padding)
+    oph, opw = (output_padding, output_padding) if isinstance(output_padding, int) else tuple(output_padding)
+    dh, dw = (dilation, dilation) if isinstance(dilation, int) else tuple(dilation)
+    if (
+        isinstance(input, Tensor)
+        and isinstance(weight, Tensor)
+        and (bias is None or isinstance(bias, Tensor))
+        and groups == 1
+        and (dh, dw) == (1, 1)
+    ):
+        try:
+            return _core.conv_transpose2d(input, weight, bias, [sh, sw], [ph, pw], [oph, opw])
+        except Exception:
+            pass
     x = _to_np(input, dtype=_syn.float64)
     w = _to_np(weight, dtype=_syn.float64)
     n, ci, h, wd = x.shape
     _, co_g, kh, kw = w.shape
     co = co_g * groups
-    sh, sw = (stride, stride) if isinstance(stride, int) else tuple(stride)
-    ph, pw = (padding, padding) if isinstance(padding, int) else tuple(padding)
-    oph, opw = (output_padding, output_padding) if isinstance(output_padding, int) else tuple(output_padding)
-    dh, dw = (dilation, dilation) if isinstance(dilation, int) else tuple(dilation)
     oh = (h - 1) * sh - 2 * ph + dh * (kh - 1) + oph + 1
     ow = (wd - 1) * sw - 2 * pw + dw * (kw - 1) + opw + 1
     out = _syn.zeros((n, co, oh, ow), dtype=_syn.float64)
@@ -464,6 +492,11 @@ def dropout(input: Any, p: float = 0.5, training: bool = True, inplace: bool = F
 
 
 def pad(input: Any, pad: Sequence[int], mode: str = "constant", value: Optional[float] = None):
+    if isinstance(input, Tensor) and mode == "constant":
+        try:
+            return _core.pad(input, [int(p) for p in pad], 0.0 if value is None else float(value))
+        except Exception:
+            pass
     arr = _to_np(input)
     pw = [(0, 0)] * arr.ndim
     n_pairs = len(pad) // 2
@@ -485,6 +518,11 @@ def interpolate(input: Any, size: Any = None, scale_factor: Any = None, mode: st
 
 
 def grid_sample(input: Any, grid: Any, mode: str = "bilinear", padding_mode: str = "zeros", align_corners: bool = False):
+    if isinstance(input, Tensor) and isinstance(grid, Tensor):
+        try:
+            return _core.grid_sample(input, grid, mode, padding_mode, bool(align_corners))
+        except Exception:
+            pass
     x = _to_np(input, dtype=_syn.float64)  # [N, C, H, W]
     g = _to_np(grid, dtype=_syn.float64)   # [N, oH, oW, 2]
     n, c, h, w = x.shape

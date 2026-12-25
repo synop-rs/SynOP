@@ -8,7 +8,7 @@ repository.workspace = true
 description = "SynOP Layer 6: Thin composable training and universal RL framework (LLM RLHF/TRL, Image/Video Diffusion & Flow RL, General On/Off-Policy Control RL)"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype" }
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
 synop-compute = { path = "../synop-compute" }
 synop-math = { path = "../synop-math" }
 synop-dist = { path = "../synop-dist" }

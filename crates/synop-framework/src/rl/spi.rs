@@ -299,36 +299,28 @@ pub trait ReplayBuffer: Send + Sync {
     }
 }
 
-/// Minimal deterministic SplitMix64 PRNG (zero external crates).
+/// Deterministic PRNG backed by L0 [`synop_dtype::PhiloxRng`].
 #[derive(Debug, Clone)]
 pub(crate) struct DeterministicRng {
-    state: u64,
+    inner: synop_dtype::PhiloxRng,
 }
 
 impl DeterministicRng {
     pub fn new(seed: u64) -> Self {
         Self {
-            state: seed ^ 0x9E37_79B9_7F4A_7C15,
+            inner: synop_dtype::PhiloxRng::from_seed(seed, synop_dtype::RngDomain::DATA_SHUFFLE),
         }
     }
 
-    pub fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
     pub fn next_f64(&mut self) -> f64 {
-        (self.next_u64() >> 11) as f64 * (1.0 / ((1u64 << 53) as f64))
+        self.inner.next_unit_f64()
     }
 
     pub fn next_usize(&mut self, upper: usize) -> usize {
         if upper <= 1 {
             return 0;
         }
-        (self.next_u64() as usize) % upper
+        self.inner.next_bounded_u64(upper as u64) as usize
     }
 }
 

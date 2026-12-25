@@ -97,52 +97,28 @@ fn compute_xavier_std(model: &SynopCanonicalModel, spec: &ParamSpec) -> f64 {
 }
 
 fn sample_normal_f32(rng: &mut PhiloxRng, len: usize, std_dev: f64) -> Vec<f32> {
-    let mut out = Vec::with_capacity(len);
-    let mut i = 0usize;
-    while i < len {
-        let u1 = rng.next_open01_f64();
-        let u2 = rng.next_open01_f64();
-        let radius = (-2.0 * u1.ln()).sqrt();
-        let theta = core::f64::consts::TAU * u2;
-        let z0 = (radius * theta.cos() * std_dev) as f32;
-        out.push(if z0.is_finite() { z0 } else { 0.0 });
-        i += 1;
-        if i < len {
-            let z1 = (radius * theta.sin() * std_dev) as f32;
-            out.push(if z1.is_finite() { z1 } else { 0.0 });
-            i += 1;
-        }
-    }
-    out
+    let mut tmp = vec![0.0f64; len];
+    rng.fill_normal_f64(&mut tmp);
+    tmp.into_iter()
+        .map(|z| {
+            let v = (z * std_dev) as f32;
+            if v.is_finite() { v } else { 0.0 }
+        })
+        .collect()
 }
 
 pub(super) fn sample_normal_f64(rng: &mut PhiloxRng, len: usize, std_dev: f64) -> Vec<f64> {
-    let mut out = Vec::with_capacity(len);
-    let mut i = 0usize;
-    while i < len {
-        let u1 = rng.next_open01_f64();
-        let u2 = rng.next_open01_f64();
-        let radius = (-2.0 * u1.ln()).sqrt();
-        let theta = core::f64::consts::TAU * u2;
-        let z0 = radius * theta.cos() * std_dev;
-        out.push(if z0.is_finite() { z0 } else { 0.0 });
-        i += 1;
-        if i < len {
-            let z1 = radius * theta.sin() * std_dev;
-            out.push(if z1.is_finite() { z1 } else { 0.0 });
-            i += 1;
-        }
+    let mut out = vec![0.0f64; len];
+    rng.fill_normal_f64(&mut out);
+    for v in &mut out {
+        let scaled = *v * std_dev;
+        *v = if scaled.is_finite() { scaled } else { 0.0 };
     }
     out
 }
 
 fn fnv1a_u64(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for &b in bytes {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3u64);
-    }
-    hash
+    synop_dtype::fnv1a_64(bytes)
 }
 
 fn is_norm_weight_param(model: &SynopCanonicalModel, spec: &ParamSpec) -> bool {

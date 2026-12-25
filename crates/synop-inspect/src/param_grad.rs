@@ -162,16 +162,10 @@ impl ParamMatrixSpectralAnalyzer {
         } else {
             0.0
         };
-        // Effective rank = exp(Shannon entropy of normalized singular values)
+        // Effective rank = exp(Shannon entropy of normalized singular values) via L3 `synop-math`.
         let s_sum: f64 = sv.iter().sum::<f64>().max(1e-30);
-        let entropy: f64 = sv
-            .iter()
-            .filter(|&&s| s > 1e-15)
-            .map(|&s| {
-                let p = s / s_sum;
-                -p * p.ln()
-            })
-            .sum();
+        let probs: Vec<f64> = sv.iter().map(|&s| (s / s_sum).max(0.0)).collect();
+        let entropy = synop_math::shannon_entropy(&probs).unwrap_or(0.0);
         let effective_rank = entropy.exp();
 
         // Orthogonality error ||W^T W - I||_F (for m >= n) or ||W W^T - I||_F (for m < n)

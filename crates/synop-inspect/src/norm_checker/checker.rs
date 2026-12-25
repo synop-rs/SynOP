@@ -601,17 +601,6 @@ impl NormChecker {
 // Deterministic Power Iteration for 2D Spectral Norm & Stable Rank
 // ============================================================================
 
-/// Deterministic SplitMix64 generator used to initialize the power-iteration vector
-/// so it is never trivially orthogonal to symmetric/constant singular subspaces.
-#[inline]
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
 fn power_iteration_spectral(
     data: &[f32],
     rows: usize,
@@ -624,17 +613,15 @@ fn power_iteration_spectral(
         return (0.0, 0.0);
     }
 
-    // Initialize deterministic unit vector v in R^cols.
-    let mut seed = 0x51A7_C0DE_1234_5678u64
+    // Initialize deterministic unit vector v in R^cols via L0 PhiloxRng.
+    let seed = 0x51A7_C0DE_1234_5678u64
         ^ (rows as u64).rotate_left(19)
         ^ (cols as u64).rotate_left(7);
+    let mut rng = synop_dtype::PhiloxRng::from_seed(seed, synop_dtype::RngDomain::SKETCH_LINALG);
     let mut v = vec![0.0f64; cols];
     let mut v_sq = 0.0f64;
     for slot in &mut v {
-        let bits = splitmix64(&mut seed);
-        // Map top 53 bits to [-1.0, 1.0].
-        let unit = ((bits >> 11) as f64) * (1.0 / ((1u64 << 53) as f64));
-        let val = 2.0 * unit - 1.0;
+        let val = 2.0 * rng.next_unit_f64() - 1.0;
         *slot = val;
         v_sq += val * val;
     }

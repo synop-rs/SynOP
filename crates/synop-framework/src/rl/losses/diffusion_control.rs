@@ -293,15 +293,7 @@ pub fn cql_conservative_penalty(
             return Err(FrameworkError::EmptyBatch("cql_conservative_penalty row"));
         }
         ensure_finite_f32("cql_conservative_penalty::q_all_actions", qs)?;
-        let max_q = qs
-            .iter()
-            .copied()
-            .fold(f32::NEG_INFINITY, f32::max) as f64;
-        let lse = max_q
-            + qs.iter()
-                .map(|&q| ((q as f64) - max_q).exp())
-                .sum::<f64>()
-                .ln();
+        let lse = synop_math::logsumexp_f32(qs);
         sum += lse - (q_data as f64);
     }
     ensure_finite_f64("cql_conservative_penalty::loss", cql_alpha * sum / (n as f64))

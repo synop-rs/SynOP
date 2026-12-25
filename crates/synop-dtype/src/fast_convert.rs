@@ -284,6 +284,43 @@ pub fn e5m2_slice_to_f32(src: &[u8], dst: &mut [f32]) -> Result<(), SoftFloatErr
     Ok(())
 }
 
+/// Pure-integer IEEE 754 binary32 -> FP8 E4M3FN RNE encode (saturation at ±448.0, NaN/Inf -> 0x7F).
+#[inline(always)]
+pub const fn f32_to_e4m3fn_rne_fast(x: f32) -> u8 {
+    let bits = x.to_bits();
+    let sign = ((bits >> 24) & 0x80) as u8;
+    let abs_bits = bits & 0x7FFF_FFFF;
+    if abs_bits >= 0x7F80_0000 {
+        return sign | 0x7F; // NaN/Inf -> E4M3FN NaN
+    }
+    if abs_bits >= 0x43E0_0000 {
+        return sign | 0x7E; // Saturate at max finite 448.0
+    }
+    let exp = ((abs_bits >> 23) & 0xFF) as i32 - 127;
+    let mant = abs_bits & 0x007F_FFFF;
+    if exp < -9 {
+        return sign;
+    }
+    if exp < -6 {
+        let shift = (-6 - exp) as u32;
+        let full_m = (0x0080_0000u32 | mant) >> shift;
+        let q = (full_m + 0x0008_0000) >> 20;
+        let clamped = if q > 7 { 7 } else { q };
+        return sign | (clamped as u8);
+    }
+    let biased_e = (exp + 7) as u32;
+    let r = mant + 0x0007_FFFF + ((mant >> 20) & 1);
+    let (fe, fm) = if (r & 0x0080_0000) != 0 {
+        (biased_e + 1, 0u32)
+    } else {
+        (biased_e, (r >> 20) & 7)
+    };
+    if fe > 15 || (fe == 15 && fm == 7) {
+        return sign | 0x7E;
+    }
+    sign | ((fe as u8) << 3) | (fm as u8)
+}
+
 /// 8-lane chunked `F32 -> FP8 E4M3FN (u8)` RNE slice encode.
 pub fn f32_slice_to_e4m3fn_rne(src: &[f32], dst: &mut [u8]) -> Result<(), SoftFloatError> {
     check_same_len(src.len(), dst.len())?;

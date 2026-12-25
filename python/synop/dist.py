@@ -257,7 +257,9 @@ class FullyShardedDataParallel:
         total = 0
         for rank_shards in self.shards:
             s0 = rank_shards[0]
-            bpe = 2 if ("bf16" in str(s0.dtype).lower() or "f16" in str(s0.dtype).lower()) else 4
+            bpe = int(s0.element_size()) if hasattr(s0, "element_size") else (
+                2 if ("bf16" in str(s0.dtype).lower() or "f16" in str(s0.dtype).lower()) else 4
+            )
             total += s0.numel * bpe
         return total
 

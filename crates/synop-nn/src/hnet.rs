@@ -108,17 +108,9 @@ impl DynamicChunkRouter {
             for t in 1..s {
                 let q_off = (bi * s + t) * d;
                 let k_off = (bi * s + (t - 1)) * d;
-                let mut dot = 0.0f32;
-                let mut nq = 0.0f32;
-                let mut nk = 0.0f32;
-                for di in 0..d {
-                    let qi = qv[q_off + di];
-                    let ki = kv[k_off + di];
-                    dot += qi * ki;
-                    nq += qi * qi;
-                    nk += ki * ki;
-                }
-                let cos = dot / ((nq.sqrt() * nk.sqrt()) + 1e-6);
+                let q_f64: Vec<f64> = qv[q_off..q_off + d].iter().map(|&v| v as f64).collect();
+                let k_f64: Vec<f64> = kv[k_off..k_off + d].iter().map(|&v| v as f64).collect();
+                let cos = synop_math::cosine_similarity_f64(&q_f64, &k_f64).unwrap_or(0.0) as f32;
                 let p = (0.5 * (1.0 - cos)).clamp(0.0, 1.0);
                 probs[bi * s + t] = p;
                 mask[bi * s + t] = p >= self.threshold;

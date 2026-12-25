@@ -37,7 +37,8 @@ pub use fast_convert::{
     bf16_bits_to_f32_fast, bf16_slice_to_f32, e4m3fn_slice_to_f32, e5m2_slice_to_f32,
     f16_bits_to_f32_fast, f16_slice_to_f32, f32_slice_to_bf16_rne, f32_slice_to_e4m3fn_rne,
     f32_slice_to_e5m2_rne, f32_slice_to_f16_rne, f32_slice_to_f64, f32_slice_to_i8_sym,
-    f32_to_bf16_rne_fast, f32_to_f16_rne_fast, f64_slice_to_f32, i8_slice_to_f32_sym,
+    f32_to_bf16_rne_fast, f32_to_e4m3fn_rne_fast, f32_to_f16_rne_fast, f64_slice_to_f32,
+    i8_slice_to_f32_sym,
 };
 pub use finite::{
     validate_slice_f32, validate_slice_f64, DomainScalarError, FiniteF32, FiniteF64, LogProbF32,
@@ -70,7 +71,7 @@ pub use quant::{
     QuantSpecError, QuantizedDotF32, ScaleGranularity, ScaleStorageMode, SliceAlignmentVerdict,
     SliceFallbackPolicy,
 };
-pub use rng::{PhiloxRng, RngDomain};
+pub use rng::{fnv1a_64, fnv1a_64_update, PhiloxRng, RngDomain};
 pub use scalar::{Complex128, Complex64, ComplexScalar, ScalarCastError, ScalarCodec, BF16, F16, TF32};
 pub use softfloat::{
     FloatSpec, FloatSpecLimits, GenericSoftFloatEngine, NanEncoding, OverflowPolicy, Philox4x32,

@@ -236,14 +236,7 @@ def _run_stage_vjp_backward(
         else:
             g_local = upstream_grad.to(device)
             out_raw = out.tensor() if callable(getattr(out, "tensor", None)) else out
-            scaled_g = (
-                synop.Tensor.from_list(
-                    [v * (0.5 * float(g_local.numel)) for v in g_local.to("cpu").tolist()],
-                    list(g_local.shape),
-                ).to(device)
-                if not hasattr(g_local, "scale")
-                else g_local.scale(0.5 * float(g_local.numel))
-            )
+            scaled_g = g_local * (0.5 * float(g_local.numel))
             loss = synop.functional.mse_loss(out, out_raw - scaled_g)
         loss.backward()
 
@@ -330,13 +323,7 @@ def checkpoint(fn: Callable[..., Any], *args: Any) -> Any:
             re_raw = re_out.tensor() if isinstance(re_out, TrackedTensor) else re_out
             g_local = grad_out.to(dev_spec)
             half_n = 0.5 * float(g_local.numel)
-            scaled_g = (
-                g_local.scale(half_n)
-                if hasattr(g_local, "scale")
-                else synop.Tensor.from_list(
-                    [v * half_n for v in g_local.to("cpu").tolist()], list(g_local.shape)
-                ).to(dev_spec)
-            )
+            scaled_g = g_local * half_n
             surrogate = synop.functional.mse_loss(re_out, re_raw - scaled_g)
             surrogate.backward()
 

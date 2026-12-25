@@ -1,44 +1,12 @@
 //! Reference CPU implementations for Vision / Detection / SAM 2-3 / DINOv2-3:
 //! `adaln_zero`, `mrope_3d`, `natten_2d`, `roi_align_2d`, `nms_2d`, `dino_koleo_loss`, `dino_sinkhorn_knopp`.
 
-use synop_dtype::ScalarDType;
+use synop_dtype::{
+    bf16_bits_to_f32_fast, f16_bits_to_f32_fast, f32_to_bf16_rne_fast, f32_to_f16_rne_fast,
+    ScalarDType,
+};
 
 use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
-
-#[inline]
-fn f16_u16_to_f32(h: u16) -> f32 {
-    let sign = ((h as u32) & 0x8000) << 16;
-    let exp = ((h >> 10) & 0x1F) as u32;
-    let mant = (h & 0x03FF) as u32;
-    if exp == 0 {
-        if mant == 0 { return f32::from_bits(sign); }
-        let mut m = mant;
-        let mut e: i32 = -14;
-        while (m & 0x0400) == 0 { m <<= 1; e -= 1; }
-        return f32::from_bits(sign | (((e + 127) as u32) << 23) | ((m & 0x03FF) << 13));
-    }
-    if exp == 31 { return f32::from_bits(sign | 0x7F80_0000 | (mant << 13)); }
-    f32::from_bits(sign | ((exp + 112) << 23) | (mant << 13))
-}
-
-#[inline]
-fn f32_to_f16_u16(x: f32) -> u16 {
-    let bits = x.to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exp = ((bits >> 23) & 0xFF) as i32;
-    let mant = bits & 0x007F_FFFF;
-    if exp == 255 { return sign | 0x7C00 | if mant != 0 { 0x0200 } else { 0 }; }
-    let e = exp - 112;
-    if e <= 0 {
-        if e < -10 { return sign; }
-        let m = (mant | 0x0080_0000) >> (1 - e);
-        return sign | ((m + 0x1000) >> 13) as u16;
-    }
-    if e >= 31 { return sign | 0x7C00; }
-    let r = mant + 0x0FFF + ((mant >> 13) & 1);
-    if (r & 0x0080_0000) != 0 { return sign | (((e + 1) as u16) << 10); }
-    sign | ((e as u16) << 10) | ((r >> 13) as u16)
-}
 
 #[allow(clippy::too_many_arguments)]
 pub fn cpu_adaln_zero(
@@ -82,7 +50,7 @@ pub fn cpu_adaln_zero(
                         let mut sum = 0.0f32;
                         for i in 0..d {
                             let u = u16::from_ne_bytes([xb[base + i * 2], xb[base + i * 2 + 1]]);
-                            let v = if is_bf16 { f32::from_bits((u as u32) << 16) } else { f16_u16_to_f32(u) };
+                            let v = if is_bf16 { bf16_bits_to_f32_fast(u) } else { f16_bits_to_f32_fast(u) };
                             xrow[i] = v;
                             sum += v;
                         }
@@ -93,21 +61,20 @@ pub fn cpu_adaln_zero(
                         for i in 0..d {
                             let sh_u = u16::from_ne_bytes([shb[cbase + i * 2], shb[cbase + i * 2 + 1]]);
                             let sc_u = u16::from_ne_bytes([scb[cbase + i * 2], scb[cbase + i * 2 + 1]]);
-                            let sh = if is_bf16 { f32::from_bits((sh_u as u32) << 16) } else { f16_u16_to_f32(sh_u) };
-                            let sc = if is_bf16 { f32::from_bits((sc_u as u32) << 16) } else { f16_u16_to_f32(sc_u) };
+                            let sh = if is_bf16 { bf16_bits_to_f32_fast(sh_u) } else { f16_bits_to_f32_fast(sh_u) };
+                            let sc = if is_bf16 { bf16_bits_to_f32_fast(sc_u) } else { f16_bits_to_f32_fast(sc_u) };
                             let mut y = (xrow[i] - mean) * inv * (1.0 + sc) + sh;
                             if let (Some(g_bytes), Some(r_bytes)) = (gb, rb) {
                                 let g_u = u16::from_ne_bytes([g_bytes[cbase + i * 2], g_bytes[cbase + i * 2 + 1]]);
                                 let r_u = u16::from_ne_bytes([r_bytes[base + i * 2], r_bytes[base + i * 2 + 1]]);
-                                let gv = if is_bf16 { f32::from_bits((g_u as u32) << 16) } else { f16_u16_to_f32(g_u) };
-                                let rv = if is_bf16 { f32::from_bits((r_u as u32) << 16) } else { f16_u16_to_f32(r_u) };
+                                let gv = if is_bf16 { bf16_bits_to_f32_fast(g_u) } else { f16_bits_to_f32_fast(g_u) };
+                                let rv = if is_bf16 { bf16_bits_to_f32_fast(r_u) } else { f16_bits_to_f32_fast(r_u) };
                                 y = rv + gv * y;
                             }
                             let enc = if is_bf16 {
-                                let bits = y.to_bits();
-                                (bits.wrapping_add(0x7FFF + ((bits >> 16) & 1)) >> 16) as u16
+                                f32_to_bf16_rne_fast(y)
                             } else {
-                                f32_to_f16_u16(y)
+                                f32_to_f16_rne_fast(y)
                             };
                             out_c[loc + i * 2..loc + i * 2 + 2].copy_from_slice(&enc.to_ne_bytes());
                         }
@@ -469,13 +436,11 @@ pub fn cpu_adaln_zero_bwd(
                 let mut dg_b = match dg_t { Some(ref mut t) => Some(t.as_host_bytes_mut()?), None => None };
                 #[inline(always)]
                 fn rd_bf16(b: &[u8], off: usize) -> f32 {
-                    f32::from_bits((u16::from_ne_bytes([b[off], b[off + 1]]) as u32) << 16)
+                    bf16_bits_to_f32_fast(u16::from_ne_bytes([b[off], b[off + 1]]))
                 }
                 #[inline(always)]
                 fn wr_bf16(b: &mut [u8], off: usize, v: f32) {
-                    let bits = v.to_bits();
-                    let u = (bits.wrapping_add(0x7FFF + ((bits >> 16) & 1)) >> 16) as u16;
-                    let ne = u.to_ne_bytes();
+                    let ne = f32_to_bf16_rne_fast(v).to_ne_bytes();
                     b[off] = ne[0];
                     b[off + 1] = ne[1];
                 }

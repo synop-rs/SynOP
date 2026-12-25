@@ -43,8 +43,9 @@ def default_collate(batch: list[Any]) -> Any:
     if not batch:
         return batch
     elem = batch[0]
+    if isinstance(elem, synop.Tensor):
+        return synop.stack(batch, dim=0)
     if hasattr(elem, "shape") and hasattr(elem, "tolist"):
-        # Stack CPU SynOP tensors along a new leading batch dimension
         first_shape = list(elem.shape)
         flat_vals: list[float] = []
         for item in batch:

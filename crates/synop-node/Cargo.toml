@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 napi = { version = "2.16", default-features = false, features = ["napi9", "async", "error_anyhow"] }
 napi-derive = "2.16"
 synop = { path = "../.." }
-synop-dtype = { path = "../synop-dtype" }
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
 synop-opschema = { path = "../synop-opschema" }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }

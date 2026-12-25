@@ -75,7 +75,10 @@ class TensorController:
             vals = param.data.tolist()
             if not param.space.contains(vals, tol):
                 proj = param.space.project_if_needed(vals)
-                param.set_data(Tensor.from_list(proj, list(param.data.shape)))
+                repaired_t = Tensor.from_list(proj, list(param.data.shape))
+                if str(param.data.device) != "cpu":
+                    repaired_t = repaired_t.to(param.data.device)
+                param.set_data(repaired_t)
                 repaired.append(name)
         return repaired
 

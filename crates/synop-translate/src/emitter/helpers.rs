@@ -448,12 +448,7 @@ pub(super) fn py_args_i64(xs: &[i64]) -> String {
 }
 
 pub(super) fn fnv1a_u64(s: &str) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in s.as_bytes() {
-        hash ^= *b as u64;
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
+    synop_dtype::fnv1a_64(s.as_bytes())
 }
 
 pub(super) fn format_attrs_inline(attrs: &BTreeMap<String, String>) -> String {

@@ -57,12 +57,7 @@ impl AnalysisEngine {
                 let mut sum = 0.0f64;
                 let mut pt = vec![0.0f64; *dim];
                 for i in 0..n_samples {
-                    for slot in pt.iter_mut() {
-                        let u1 = rng.next_open01_f64();
-                        let u2 = rng.next_open01_f64();
-                        *slot =
-                            (-2.0 * u1.ln()).sqrt() * (2.0 * core::f64::consts::PI * u2).cos();
-                    }
+                    rng.fill_normal_f64(&mut pt);
                     let v = check_finite_f64(f(&pt)?, "AnalysisEngine::expectation", i)?;
                     sum += v;
                 }

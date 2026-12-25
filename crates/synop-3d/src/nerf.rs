@@ -1,24 +1,15 @@
 //! Instant-NGP Multi-Resolution HashGrid NeRF Module (`synop-3d::nerf`).
 
-#![allow(unused_imports)]
 use synop_compute::{
-    activation, compute_deltas, gaussian_3d_project_splats, gaussian_splat_rasterize_bwd,
-    gaussian_splat_rasterize_fwd, griffin_lim, hash_grid_encode_bwd, hash_grid_encode_fwd, mfcc,
-    mu_law_decode, mu_law_encode, nerf_volume_render_bwd, nerf_volume_render_fwd,
-    nerf_volume_render_fwd_tensor, preemphasis,
-    resample_sinc, rnnt_loss_fwd_bwd, spec_augment, ActivationOp, CameraIntrinsics, ComputeContext,
-    ComputeError, ComputeResult, DenseTensor, HashGridConfig, MelScaleKind, ProjectedSplatSet,
+    activation, hash_grid_encode_bwd, hash_grid_encode_fwd, nerf_volume_render_bwd,
+    nerf_volume_render_fwd_tensor, ActivationOp, ComputeContext, ComputeError, ComputeResult,
+    DenseTensor, HashGridConfig,
 };
-
-use synop_nn::layers::{Embedding, Linear, SplitMix64};
+use synop_math::{sigmoid_f32, softplus_f32};
+use synop_nn::layers::{Linear, SplitMix64};
 use synop_nn::module::{
     join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket, UnaryModule,
 };
-
-#[inline]
-fn sigmoid_f32(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
 
 
 // ============================================================================
@@ -92,7 +83,7 @@ impl InstantNgpNerfModel {
         let mut rgbs = Vec::with_capacity(n * 3);
         for i in 0..n {
             let s_raw = raw[i * 4];
-            let sigma = if s_raw > 20.0 { s_raw } else { (1.0 + s_raw.exp()).ln() };
+            let sigma = softplus_f32(s_raw);
             sigmas.push(sigma);
             rgbs.push(sigmoid_f32(raw[i * 4 + 1]));
             rgbs.push(sigmoid_f32(raw[i * 4 + 2]));

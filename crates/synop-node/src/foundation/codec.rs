@@ -46,20 +46,8 @@ impl NativePhiloxRng {
 
     #[napi]
     pub fn next_normal_f32(&mut self, count: u32) -> Float32Array {
-        let mut out = Vec::with_capacity(count as usize);
-        let mut i = 0u32;
-        while i < count {
-            let u1 = self.inner.next_open01_f32();
-            let u2 = self.inner.next_unit_f32();
-            let r = (-2.0f32 * u1.ln()).sqrt();
-            let theta = 2.0f32 * std::f32::consts::PI * u2;
-            out.push(r * theta.cos());
-            i += 1;
-            if i < count {
-                out.push(r * theta.sin());
-                i += 1;
-            }
-        }
+        let mut out = vec![0.0f32; count as usize];
+        self.inner.fill_normal_f32(&mut out);
         Float32Array::new(out)
     }
 

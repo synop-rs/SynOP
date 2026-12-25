@@ -114,19 +114,29 @@ def ctc_loss(
     input_lengths: Any,
     target_lengths: Any,
     blank: int = 0,
+    reduction: str = "mean",
+    zero_infinity: bool = False,
 ) -> Any:
-    """Differentiable GPU/CPU CTC Loss (returns per-batch loss tensor `[B]` tracked on Tape)."""
+    """Differentiable GPU/CPU CTC Loss (tracked on Tape; supports `none`/`mean`/`sum` reduction)."""
     lp, tg, il, tl = _to_raw(log_probs), _to_raw(targets), _to_raw(input_lengths), _to_raw(target_lengths)
     if not _should_track(log_probs):
-        return _core.ctc_loss_gpu(lp, tg, il, tl, blank)
-    loss_vec, dlp = _core.ctc_loss_bwd(lp, tg, il, tl, blank)
+        loss_vec = _core.ctc_loss_gpu(lp, tg, il, tl, blank)
+    else:
+        loss_vec_raw, dlp = _core.ctc_loss_bwd(lp, tg, il, tl, blank)
 
-    def _vjp(go):
-        # go has shape [B]; broadcast across [T, B, V] cleanly via repeat
-        t_dim, b, v_dim = [int(d) for d in dlp.shape]
-        return [dlp * go.reshape([1, b, 1]).repeat([t_dim, 1, v_dim])]
+        def _vjp(go):
+            t_dim, b, v_dim = [int(d) for d in dlp.shape]
+            return [dlp * go.reshape([1, b, 1]).repeat([t_dim, 1, v_dim])]
 
-    return custom_vjp([log_probs], loss_vec, _vjp)
+        loss_vec = custom_vjp([log_probs], loss_vec_raw, _vjp)
+    if zero_infinity and isinstance(loss_vec, _core.Tensor):
+        is_inf = loss_vec.isinf()
+        loss_vec = _core.where(is_inf, _core.Tensor.zeros(list(loss_vec.shape), device=loss_vec.device), loss_vec)
+    if reduction == "sum":
+        return loss_vec.sum()
+    if reduction == "mean":
+        return loss_vec.mean()
+    return loss_vec
 
 
 def gnn_segment_softmax(scores: Any, seg_ids: Any, num_segments: int) -> Any:

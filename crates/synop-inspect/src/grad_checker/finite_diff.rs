@@ -311,22 +311,10 @@ pub(super) fn kahan_dot(a: &[f64], b: &[f64]) -> f64 {
     sum
 }
 
-/// Deterministic isotropic `N(0, 1)` probe vector generated via Box-Muller on L0 [`PhiloxRng`].
+/// Deterministic isotropic `N(0, 1)` probe vector generated via L0 [`PhiloxRng::fill_normal_f64`].
 pub(super) fn sample_gaussian_vec(rng: &mut PhiloxRng, len: usize) -> Vec<f64> {
-    let mut out = Vec::with_capacity(len);
-    let mut i = 0usize;
-    while i < len {
-        let u1 = rng.next_open01_f64();
-        let u2 = rng.next_open01_f64();
-        let r = (-2.0 * u1.ln()).sqrt();
-        let theta = core::f64::consts::TAU * u2;
-        out.push(r * theta.cos());
-        i += 1;
-        if i < len {
-            out.push(r * theta.sin());
-            i += 1;
-        }
-    }
+    let mut out = vec![0.0f64; len];
+    rng.fill_normal_f64(&mut out);
     out
 }
 

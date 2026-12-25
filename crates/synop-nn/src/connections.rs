@@ -919,10 +919,7 @@ fn clone_tensor(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTen
 }
 
 fn softmax_vec(logits: &[f32]) -> Vec<f32> {
-    let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let exps: Vec<f32> = logits.iter().map(|&x| (x - m).exp()).collect();
-    let s: f32 = exps.iter().sum();
-    exps.into_iter().map(|e| e / s).collect()
+    synop_math::softmax_slice_f32(logits)
 }
 
 fn weighted_reduce_branches(

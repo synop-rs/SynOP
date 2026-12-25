@@ -61,10 +61,9 @@ def entr(x: Any):
 
 def ndtr(x: Any):
     """Standard normal CDF backed by Rust `synop_math::probability::erf_f64` via `erf`."""
-    a = _to_np(x, dtype=_syn.float32)
-    scaled = _from_np((a * (1.0 / math.sqrt(2.0))).astype(_syn.float32), device=_tensor_device(x))
-    e = _to_np(erf(scaled), dtype=_syn.float32)
-    return _check_finite(_from_np((0.5 * (1.0 + e)).astype(_syn.float32), device=_tensor_device(x)), "special.ndtr")
+    t = x if isinstance(x, Tensor) else _from_np(_to_np(x, dtype=_syn.float32), device=_tensor_device(x))
+    e = erf(t * (1.0 / math.sqrt(2.0)))
+    return _check_finite((e + 1.0) * 0.5, "special.ndtr")
 
 
 __all__ = [

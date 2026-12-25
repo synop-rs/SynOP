@@ -451,20 +451,17 @@ impl UniversalMoeRouter {
         // 1. Compute affinities (`Softmax` or `Sigmoid`) and Router Z-Loss (`mean(logsumexp(logits)^2)`).
         for t in 0..n_tok {
             let row = &logits[t * e_cnt..(t + 1) * e_cnt];
-            let max_l = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let sum_exp: f32 = row.iter().map(|&x| (x - max_l).exp()).sum();
-            let lse = max_l + sum_exp.ln();
+            let lse = synop_math::logsumexp_f32(row) as f32;
             z_loss_sum += lse * lse;
 
             match self.affinity {
                 AffinityKind::Softmax => {
-                    for e in 0..e_cnt {
-                        affinities[t * e_cnt + e] = (row[e] - max_l).exp() / sum_exp;
-                    }
+                    let probs = synop_math::softmax_slice_f32(row);
+                    affinities[t * e_cnt..(t + 1) * e_cnt].copy_from_slice(&probs);
                 }
                 AffinityKind::Sigmoid => {
                     for e in 0..e_cnt {
-                        affinities[t * e_cnt + e] = 1.0f32 / (1.0f32 + (-row[e]).exp());
+                        affinities[t * e_cnt + e] = synop_math::sigmoid_f32(row[e]);
                     }
                 }
             }

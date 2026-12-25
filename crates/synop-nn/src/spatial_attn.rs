@@ -582,22 +582,13 @@ impl MultiScaleDeformableAttention {
         let ref_vec = reference_points.to_f32_vec(ctx)?;
         let attn_raw_vec = attn_raw.to_f32_vec(ctx)?;
 
-        // Softmax across `L * P` for each `(b, q, h)`
+        // Softmax across `L * P` for each `(b, q, h)` via L3 `synop-math`.
         let lp = l * p;
         let mut attn_probs = vec![0.0f32; b * len_q * h * lp];
         for i in 0..(b * len_q * h) {
             let row = &attn_raw_vec[i * lp..(i + 1) * lp];
-            let max_v = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let mut sum_e = 0.0f32;
-            for j in 0..lp {
-                let e = (row[j] - max_v).exp();
-                attn_probs[i * lp + j] = e;
-                sum_e += e;
-            }
-            let inv = if sum_e > 0.0 { 1.0 / sum_e } else { 0.0 };
-            for j in 0..lp {
-                attn_probs[i * lp + j] *= inv;
-            }
+            let probs = synop_math::softmax_slice_f32(row);
+            attn_probs[i * lp..(i + 1) * lp].copy_from_slice(&probs);
         }
 
         // Compute sampling_locations = reference_points + offsets / (W_l, H_l)

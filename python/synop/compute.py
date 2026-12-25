@@ -98,6 +98,13 @@ kl_div_fwd_bwd = _compute.kl_div_fwd_bwd
 ctc_loss_fwd_bwd = _compute.ctc_loss_fwd_bwd
 triplet_margin_loss_fwd_bwd = _compute.triplet_margin_loss_fwd_bwd
 multinomial_rows = _compute.multinomial_rows
+assert_finite = _compute.assert_finite
+erf_tensor = _compute.erf_tensor
+erfc_tensor = _compute.erfc_tensor
+lgamma_tensor = _compute.lgamma_tensor
+digamma_tensor = _compute.digamma_tensor
+symlog = _compute.symlog
+symexp = _compute.symexp
 add_gumbel_noise = _compute.add_gumbel_noise
 resolve_flash_attention_version = _compute.resolve_flash_attention_version
 binary_broadcast = _compute.binary_broadcast
@@ -445,4 +452,11 @@ __all__ = [
     "scatter_sum_gpu",
     "parallel_sum_squares",
     "compute_kernel_catalog",
+    "assert_finite",
+    "erf_tensor",
+    "erfc_tensor",
+    "lgamma_tensor",
+    "digamma_tensor",
+    "symlog",
+    "symexp",
 ]

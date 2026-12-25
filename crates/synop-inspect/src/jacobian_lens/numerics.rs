@@ -66,14 +66,8 @@ pub(super) fn build_spectrum_report(
 
     let sv_sq_sum: f64 = singular_values.iter().map(|&s| s * s).sum();
     let effective_rank = if sv_sq_sum > 0.0 {
-        let mut entropy = 0.0f64;
-        for &s in &singular_values {
-            let p = (s * s) / sv_sq_sum;
-            if p > 0.0 {
-                entropy -= p * p.ln();
-            }
-        }
-        entropy.exp()
+        let probs: Vec<f64> = singular_values.iter().map(|&s| (s * s) / sv_sq_sum).collect();
+        synop_math::shannon_entropy(&probs).unwrap_or(0.0).exp()
     } else {
         0.0
     };
@@ -94,42 +88,20 @@ pub(super) fn build_spectrum_report(
     }
 }
 
-/// Overflow/underflow-safe Euclidean $L_2$ norm of a finite slice.
+/// Overflow/underflow-safe Euclidean $L_2$ norm delegating to L3 `synop-math`.
 pub(super) fn safe_l2_norm(v: &[f64]) -> f64 {
-    let mut max_abs = 0.0f64;
-    for &x in v {
-        let a = x.abs();
-        if a > max_abs {
-            max_abs = a;
-        }
-    }
-    if max_abs == 0.0 {
-        return 0.0;
-    }
-    let inv = 1.0 / max_abs;
-    let mut sum_sq = 0.0f64;
-    for &x in v {
-        let s = x * inv;
-        sum_sq += s * s;
-    }
-    max_abs * sum_sq.sqrt()
+    synop_math::analysis::vector_norm(v, synop_math::analysis::NormKind::L2).unwrap_or(0.0)
 }
 
 #[inline]
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    let mut acc = 0.0f64;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        acc += x * y;
-    }
-    acc
+    synop_math::analysis::inner_product_f64(a, b).unwrap_or(0.0)
 }
 
-/// Standard normal draw via Box-Muller transform backed by 53-bit open `(0, 1)` [`PhiloxRng`].
+/// Standard normal draw backed by L0 [`PhiloxRng::next_normal_f64`].
 #[inline]
 pub(super) fn next_standard_normal(rng: &mut PhiloxRng) -> f64 {
-    let u1 = rng.next_open01_f64();
-    let u2 = rng.next_open01_f64();
-    (-2.0 * u1.ln()).sqrt() * (core::f64::consts::TAU * u2).cos()
+    rng.next_normal_f64()
 }
 
 /// Two-pass Modified Gram-Schmidt orthonormalization maintaining orthogonality to machine

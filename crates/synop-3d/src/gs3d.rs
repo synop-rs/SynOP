@@ -1,23 +1,14 @@
 //! 3D Gaussian Splatting Scene Module (`synop-3d::gs3d`).
 
-#![allow(unused_imports)]
 use synop_compute::{
-    activation, compute_deltas, gaussian_3d_project_splats, gaussian_splat_rasterize_bwd,
-    gaussian_splat_rasterize_fwd, griffin_lim, hash_grid_encode_bwd, hash_grid_encode_fwd, mfcc,
-    mu_law_decode, mu_law_encode, nerf_volume_render_bwd, nerf_volume_render_fwd, preemphasis,
-    resample_sinc, rnnt_loss_fwd_bwd, spec_augment, ActivationOp, CameraIntrinsics, ComputeContext,
-    ComputeError, ComputeResult, DenseTensor, HashGridConfig, MelScaleKind, ProjectedSplatSet,
+    gaussian_3d_project_splats, gaussian_splat_rasterize_bwd, gaussian_splat_rasterize_fwd,
+    CameraIntrinsics, ComputeContext, ComputeResult, DenseTensor, ProjectedSplatSet,
 };
-
-use synop_nn::layers::{Embedding, Linear, SplitMix64};
+use synop_math::sigmoid_f32;
+use synop_nn::layers::SplitMix64;
 use synop_nn::module::{
-    join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket, UnaryModule,
+    join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket,
 };
-
-#[inline]
-fn sigmoid_f32(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
 
 
 // ============================================================================

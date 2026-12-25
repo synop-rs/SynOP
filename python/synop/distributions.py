@@ -7,10 +7,8 @@ and analytical `kl_divergence()` on both CPU and CUDA `synop.Tensor`s.
 from __future__ import annotations
 
 import math
-import random
 from typing import Sequence
 
-import synop
 from synop._core import Tensor
 
 _LOG_2PI = math.log(2.0 * math.pi)
@@ -22,28 +20,17 @@ def _as_tensor(val: Tensor | float | int, ref: Tensor | None = None) -> Tensor:
         return val
     dev = ref.device if ref is not None else "cpu"
     shape = list(ref.shape) if ref is not None else [1]
-    n = 1
-    for d in shape:
-        n *= int(d)
-    return Tensor.from_list([float(val)] * n, shape, device=dev)
+    return Tensor.zeros(shape, device=dev).fill_(float(val))
 
 
 def _randn_like(ref: Tensor, sample_shape: Sequence[int] = ()) -> Tensor:
     shape = list(sample_shape) + list(ref.shape)
-    n = 1
-    for d in shape:
-        n *= int(d)
-    data = [random.gauss(0.0, 1.0) for _ in range(n)]
-    return Tensor.from_list(data, shape, device=ref.device)
+    return Tensor.zeros(shape, device=ref.device).normal_(0.0, 1.0)
 
 
 def _rand_like(ref: Tensor, sample_shape: Sequence[int] = ()) -> Tensor:
     shape = list(sample_shape) + list(ref.shape)
-    n = 1
-    for d in shape:
-        n *= int(d)
-    data = [random.random() for _ in range(n)]
-    return Tensor.from_list(data, shape, device=ref.device)
+    return Tensor.zeros(shape, device=ref.device).uniform_(0.0, 1.0)
 
 
 class Distribution:

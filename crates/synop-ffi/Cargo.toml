@@ -16,7 +16,7 @@ framework = ["dep:synop-framework"]
 
 [dependencies]
 synop = { path = "../.." }
-synop-dtype = { path = "../synop-dtype" }
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
 synop-opschema = { path = "../synop-opschema" }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }

@@ -290,16 +290,7 @@ impl InvariantPointAttention {
         let z_vec = z.to_f32_vec(ctx)?;
         let hw_raw = self.head_weights.to_f32_vec(ctx)?;
 
-        let gamma: Vec<f32> = hw_raw
-            .iter()
-            .map(|&w| {
-                if w > 20.0 {
-                    w
-                } else {
-                    (1.0 + w.exp()).ln()
-                }
-            })
-            .collect();
+        let gamma: Vec<f32> = hw_raw.iter().map(|&w| synop_math::softplus_f32(w)).collect();
 
         // Transform local query/key/value points into global coordinates via T_i.
         let mut qp_glob = vec![[0.0f32; 3]; n * h * nq];

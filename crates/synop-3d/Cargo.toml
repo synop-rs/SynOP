@@ -10,4 +10,5 @@ description = "SynOP 3D & Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA
 [dependencies]
 synop-compute = { path = "../synop-compute" }
 synop-tensor = { path = "../synop-tensor" }
+synop-math = { path = "../synop-math" }
 synop-nn = { path = "../synop-nn" }

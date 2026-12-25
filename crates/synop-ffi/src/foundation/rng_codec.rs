@@ -199,7 +199,7 @@ pub extern "C" fn synop_philox_rng_next_uniform_f32_fill(
     })
 }
 
-/// Fills `out[0..count]` with standard normal `N(0, 1)` `f32` samples via Box-Muller.
+/// Fills `out[0..count]` with standard normal `N(0, 1)` `f32` samples via L0 [`PhiloxRng::fill_normal_f32`].
 #[no_mangle]
 pub extern "C" fn synop_philox_rng_next_normal_f32_fill(
     handle: *mut SynopPhiloxRngHandle,
@@ -209,19 +209,7 @@ pub extern "C" fn synop_philox_rng_next_normal_f32_fill(
     ffi_guard(|| {
         let h = require_non_null_mut(handle, "handle")?;
         let dst = require_slice_mut(out, count, "out")?;
-        let mut i = 0usize;
-        while i < count {
-            let u1 = h.inner.next_open01_f32();
-            let u2 = h.inner.next_unit_f32();
-            let r = (-2.0f32 * u1.ln()).sqrt();
-            let theta = 2.0f32 * core::f32::consts::PI * u2;
-            dst[i] = r * theta.cos();
-            i += 1;
-            if i < count {
-                dst[i] = r * theta.sin();
-                i += 1;
-            }
-        }
+        h.inner.fill_normal_f32(dst);
         Ok(())
     })
 }

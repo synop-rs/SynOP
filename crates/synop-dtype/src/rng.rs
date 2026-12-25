@@ -274,4 +274,79 @@ impl PhiloxRng {
             slice.swap(i, j);
         }
     }
+
+    /// Draws a standard normal `N(0, 1)` `f64` via exact open `(0, 1)` Box-Muller transform.
+    #[cfg(any(test, feature = "std"))]
+    #[inline]
+    pub fn next_normal_f64(&mut self) -> f64 {
+        let u1 = self.next_open01_f64();
+        let u2 = self.next_open01_f64();
+        (-2.0 * u1.ln()).sqrt() * (core::f64::consts::TAU * u2).cos()
+    }
+
+    /// Draws a standard normal `N(0, 1)` `f32` via exact open `(0, 1)` Box-Muller transform.
+    #[cfg(any(test, feature = "std"))]
+    #[inline]
+    pub fn next_normal_f32(&mut self) -> f32 {
+        self.next_normal_f64() as f32
+    }
+
+    /// Fills `dst` with independent standard normal `N(0, 1)` `f64` samples using paired Box-Muller.
+    #[cfg(any(test, feature = "std"))]
+    pub fn fill_normal_f64(&mut self, dst: &mut [f64]) {
+        let mut i = 0;
+        while i < dst.len() {
+            let u1 = self.next_open01_f64();
+            let u2 = self.next_open01_f64();
+            let r = (-2.0 * u1.ln()).sqrt();
+            let theta = core::f64::consts::TAU * u2;
+            dst[i] = r * theta.cos();
+            if i + 1 < dst.len() {
+                dst[i + 1] = r * theta.sin();
+            }
+            i += 2;
+        }
+    }
+
+    /// Fills `dst` with independent standard normal `N(0, 1)` `f32` samples using paired Box-Muller.
+    #[cfg(any(test, feature = "std"))]
+    pub fn fill_normal_f32(&mut self, dst: &mut [f32]) {
+        let mut i = 0;
+        while i < dst.len() {
+            let u1 = self.next_open01_f64();
+            let u2 = self.next_open01_f64();
+            let r = (-2.0 * u1.ln()).sqrt();
+            let theta = core::f64::consts::TAU * u2;
+            dst[i] = (r * theta.cos()) as f32;
+            if i + 1 < dst.len() {
+                dst[i + 1] = (r * theta.sin()) as f32;
+            }
+            i += 2;
+        }
+    }
+}
+
+/// Deterministic `#![no_std]` 64-bit FNV-1a hash (canonical L0 SSOT across all SynOP crates).
+#[inline]
+pub const fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        h ^= bytes[i] as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    h
+}
+
+/// Extends an existing FNV-1a-64 hash state with additional bytes.
+#[inline]
+pub const fn fnv1a_64_update(mut h: u64, bytes: &[u8]) -> u64 {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        h ^= bytes[i] as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    h
 }

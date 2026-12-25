@@ -13,7 +13,8 @@ import pickle
 import zipfile
 from typing import Any, Dict, Optional, Tuple
 
-from synop import _nd as _syn
+from synop import _core, _nd as _syn
+from synop.accelerator import resolve_device
 from synop.ops._common import _from_np
 
 # Map PyTorch storage class names -> (SynOP dtype or bf16 sentinel, bytes_per_element)
@@ -62,29 +63,49 @@ def _rebuild_tensor_v2(
     _device: str,
 ):
     raw = _archive.read(f"{_prefix}data/{storage.key}")
+    shape = tuple(int(s) for s in size)
+    expected_contig_strides: list[int] = []
+    acc = 1
+    for s in reversed(shape):
+        expected_contig_strides.append(acc)
+        acc *= max(s, 1)
+    expected_contig_strides.reverse()
+
+    # Fast native Rust zero-copy-parse path for contiguous storages (including BF16/F16/F32/F64/I64)
+    is_contiguous = (not shape) or (tuple(int(x) for x in stride) == tuple(expected_contig_strides))
+    if is_contiguous:
+        dt_name = str(storage.dtype_spec) if isinstance(storage.dtype_spec, str) else getattr(storage.dtype_spec, "name", "")
+        bpe_map = {
+            "bf16": 2, "float16": 2, "f16": 2, "float32": 4, "f32": 4, "float64": 8, "f64": 8,
+            "int64": 8, "i64": 8, "int32": 4, "i32": 4, "int16": 2, "i16": 2, "int8": 1, "i8": 1,
+            "uint8": 1, "u8": 1, "bool": 1,
+        }
+        bpe = bpe_map.get(dt_name)
+        if bpe is not None:
+            t_shape = list(shape) if shape else [1]
+            n_elems = 1
+            for d in t_shape:
+                n_elems *= d
+            byte_start = int(storage_offset) * bpe
+            byte_end = byte_start + n_elems * bpe
+            if byte_end <= len(raw):
+                dev_arg = None if (not _device or _device == "cpu") else _device
+                return _core.Tensor.from_bytes(raw[byte_start:byte_end], t_shape, dt_name, dev_arg)
+
     if isinstance(storage.dtype_spec, str) and storage.dtype_spec == "bf16":
         flat = _bf16_bytes_to_f32(raw, storage.numel)
     else:
         flat = _syn.frombuffer(raw, dtype=storage.dtype_spec, count=storage.numel)
 
-    shape = tuple(int(s) for s in size)
     if not shape:
         arr = _syn.array([flat[int(storage_offset)]], dtype=flat.dtype)
+    elif is_contiguous:
+        n = int(_syn.prod(shape))
+        arr = flat[int(storage_offset) : int(storage_offset) + n].reshape(shape).copy()
     else:
-        # Handle contiguous or strided views cleanly
-        expected_contig_strides = []
-        acc = 1
-        for s in reversed(shape):
-            expected_contig_strides.append(acc)
-            acc *= max(s, 1)
-        expected_contig_strides.reverse()
-        if tuple(int(x) for x in stride) == tuple(expected_contig_strides):
-            n = int(_syn.prod(shape))
-            arr = flat[int(storage_offset) : int(storage_offset) + n].reshape(shape).copy()
-        else:
-            byte_strides = tuple(int(st) * flat.itemsize for st in stride)
-            base = flat[int(storage_offset) :]
-            arr = _syn.lib.stride_tricks.as_strided(base, shape=shape, strides=byte_strides).copy()
+        byte_strides = tuple(int(st) * flat.itemsize for st in stride)
+        base = flat[int(storage_offset) :]
+        arr = _syn.lib.stride_tricks.as_strided(base, shape=shape, strides=byte_strides).copy()
 
     t = _from_np(arr, device=_device)
     if isinstance(storage.dtype_spec, str) and storage.dtype_spec == "bf16" and hasattr(t, "cast"):
@@ -123,10 +144,7 @@ def is_pytorch_zip_checkpoint(f: Any) -> bool:
 
 def load_pytorch_checkpoint(f: Any, map_location: Optional[str] = None) -> Any:
     """Loads a PyTorch `.pt`/`.pth` ZIP checkpoint directly into `synop.Tensor` objects without importing `torch`."""
-    device = str(map_location) if map_location is not None else "cpu"
-    if device == "auto":
-        from synop.accelerator import current_accelerator
-        device = current_accelerator() or "cpu"
+    device = resolve_device(str(map_location) if map_location is not None else "cpu")
 
     with zipfile.ZipFile(f, "r") as zf:
         pkl_entries = [n for n in zf.namelist() if n.endswith("data.pkl")]
@@ -160,7 +178,7 @@ def load_pytorch_checkpoint(f: Any, map_location: Optional[str] = None) -> Any:
                 if module == "torch._utils" and name == "_rebuild_parameter_with_state":
                     return lambda data, rg, hooks, state: data
                 if module == "builtins" and name in ("set", "frozenset", "slice", "complex", "bytearray"):
-                    return getattr(__builtins__, name) if isinstance(__builtins__, dict) else getattr(__builtins__, name)
+                    return __builtins__[name] if isinstance(__builtins__, dict) else getattr(__builtins__, name)
                 raise pickle.UnpicklingError(f"Unsupported global in checkpoint: {module}.{name}")
 
             def persistent_load(self, saved_id: Any) -> Any:

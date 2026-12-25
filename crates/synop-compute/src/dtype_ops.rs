@@ -5,9 +5,10 @@
 //! - Automatic PyTorch/NumPy type promotion via [`AccumulationPolicyTable::promote_dense`].
 
 use synop_dtype::{
-    cast_dense_bytes, decode_fp4_e2m1_x2, read_dense_elem_c128, write_dense_elem_c128,
-    AccumulationPolicyTable, Complex256, QuantBlockRegistry, ScalarDType, ScalarElement,
-    StorageFormat, F128,
+    bf16_bits_to_f32_fast, cast_dense_bytes, decode_fp4_e2m1_x2, f16_bits_to_f32_fast,
+    f32_to_bf16_rne_fast, f32_to_e4m3fn_rne_fast, f32_to_f16_rne_fast, read_dense_elem_c128,
+    write_dense_elem_c128, AccumulationPolicyTable, Complex256, QuantBlockRegistry, ScalarDType,
+    ScalarElement, StorageFormat, F128,
 };
 
 use crate::kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan};
@@ -17,94 +18,6 @@ use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 pub fn promote_dtypes(a: ScalarDType, b: ScalarDType) -> ComputeResult<ScalarDType> {
     AccumulationPolicyTable::promote_dense(a, b)
         .map_err(|_| ComputeError::InvalidArgument("unsupported dense DType promotion pair"))
-}
-
-#[inline]
-fn f16_bits_to_f32_fast(h: u16) -> f32 {
-    let sign = ((h as u32) & 0x8000) << 16;
-    let exp = ((h >> 10) & 0x1F) as u32;
-    let mant = (h & 0x03FF) as u32;
-    if exp == 0 {
-        if mant == 0 {
-            return f32::from_bits(sign);
-        }
-        let mut m = mant;
-        let mut e: i32 = -14;
-        while (m & 0x0400) == 0 {
-            m <<= 1;
-            e -= 1;
-        }
-        m &= 0x03FF;
-        return f32::from_bits(sign | (((e + 127) as u32) << 23) | (m << 13));
-    }
-    if exp == 31 {
-        return f32::from_bits(sign | 0x7F80_0000 | (mant << 13));
-    }
-    f32::from_bits(sign | ((exp + 112) << 23) | (mant << 13))
-}
-
-#[inline]
-fn f32_to_f16_bits_fast(x: f32) -> u16 {
-    let bits = x.to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exp = ((bits >> 23) & 0xFF) as i32;
-    let mant = bits & 0x007F_FFFF;
-    if exp == 255 {
-        return sign | 0x7C00 | if mant != 0 { 0x0200 } else { 0 };
-    }
-    let e = exp - 112;
-    if e <= 0 {
-        if e < -10 {
-            return sign;
-        }
-        let m = (mant | 0x0080_0000) >> (1 - e);
-        return sign | ((m + 0x1000) >> 13) as u16;
-    }
-    if e >= 31 {
-        return sign | 0x7C00;
-    }
-    let r = mant + 0x0FFF + ((mant >> 13) & 1);
-    if (r & 0x0080_0000) != 0 {
-        return sign | (((e + 1) as u16) << 10);
-    }
-    sign | ((e as u16) << 10) | ((r >> 13) as u16)
-}
-
-#[inline]
-fn f32_to_e4m3fn_fast(x: f32) -> u8 {
-    let bits = x.to_bits();
-    let sign = ((bits >> 24) & 0x80) as u8;
-    let abs_bits = bits & 0x7FFF_FFFF;
-    if abs_bits >= 0x7F80_0000 {
-        return sign | 0x7F; // NaN/Inf -> E4M3FN NaN
-    }
-    // Max finite E4M3FN is 448.0 (0x43E0_0000)
-    if abs_bits >= 0x43E0_0000 {
-        return sign | 0x7E;
-    }
-    let exp = ((abs_bits >> 23) & 0xFF) as i32 - 127;
-    let mant = abs_bits & 0x007F_FFFF;
-    if exp < -9 {
-        return sign;
-    }
-    if exp < -6 {
-        // Subnormal: value = m * 2^-9, m in 0..7
-        let shift = (-6 - exp) as u32;
-        let full_m = (0x0080_0000u32 | mant) >> shift;
-        let q = (full_m + 0x0008_0000) >> 20;
-        return sign | (q.min(7) as u8);
-    }
-    let biased_e = (exp + 7) as u32;
-    let r = mant + 0x0007_FFFF + ((mant >> 20) & 1);
-    let (fe, fm) = if (r & 0x0080_0000) != 0 {
-        (biased_e + 1, 0u32)
-    } else {
-        (biased_e, (r >> 20) & 7)
-    };
-    if fe > 15 || (fe == 15 && fm == 7) {
-        return sign | 0x7E;
-    }
-    sign | ((fe as u8) << 3) | (fm as u8)
 }
 
 /// CPU universal cast across ALL 33×33 `ScalarDType` pairs using `#![no_std]` `cast_dense_bytes`
@@ -150,14 +63,13 @@ pub fn cpu_cast_dense(
                     (ScalarDType::BF16, ScalarDType::F32) => {
                         for (sc, dc) in cs.chunks_exact(2).zip(cd.chunks_exact_mut(4)) {
                             let u = u16::from_ne_bytes([sc[0], sc[1]]);
-                            dc.copy_from_slice(&((u as u32) << 16).to_ne_bytes());
+                            dc.copy_from_slice(&bf16_bits_to_f32_fast(u).to_ne_bytes());
                         }
                     }
                     (ScalarDType::F32, ScalarDType::BF16) => {
                         for (sc, dc) in cs.chunks_exact(4).zip(cd.chunks_exact_mut(2)) {
-                            let bits = u32::from_ne_bytes([sc[0], sc[1], sc[2], sc[3]]);
-                            let rne = bits.wrapping_add(0x7FFF + ((bits >> 16) & 1));
-                            dc.copy_from_slice(&((rne >> 16) as u16).to_ne_bytes());
+                            let f = f32::from_ne_bytes([sc[0], sc[1], sc[2], sc[3]]);
+                            dc.copy_from_slice(&f32_to_bf16_rne_fast(f).to_ne_bytes());
                         }
                     }
                     (ScalarDType::F16, ScalarDType::F32) => {
@@ -169,13 +81,13 @@ pub fn cpu_cast_dense(
                     (ScalarDType::F32, ScalarDType::F16) => {
                         for (sc, dc) in cs.chunks_exact(4).zip(cd.chunks_exact_mut(2)) {
                             let f = f32::from_ne_bytes([sc[0], sc[1], sc[2], sc[3]]);
-                            dc.copy_from_slice(&f32_to_f16_bits_fast(f).to_ne_bytes());
+                            dc.copy_from_slice(&f32_to_f16_rne_fast(f).to_ne_bytes());
                         }
                     }
                     (ScalarDType::F32, ScalarDType::F8E4M3FN) => {
                         for (sc, d) in cs.chunks_exact(4).zip(cd.iter_mut()) {
                             let f = f32::from_ne_bytes([sc[0], sc[1], sc[2], sc[3]]);
-                            *d = f32_to_e4m3fn_fast(f);
+                            *d = f32_to_e4m3fn_rne_fast(f);
                         }
                     }
                     _ => unreachable!(),

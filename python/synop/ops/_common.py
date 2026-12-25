@@ -35,7 +35,17 @@ def strict_finite(enabled: bool = True) -> Iterator[None]:
 
 
 def verify_finite(tensor: Any, name: str = "tensor") -> Any:
-    """Verifies a CPU or accelerator `synop.Tensor` contains zero NaN/Inf values via SynOP native scan."""
+    """Verifies a CPU or accelerator `synop.Tensor` contains zero NaN/Inf values via native Rust scan."""
+    if isinstance(tensor, _core.Tensor):
+        dt = str(tensor.dtype).lower()
+        if any(k in dt for k in ("f16", "f32", "f64", "bf16", "float", "fp8", "complex")):
+            try:
+                _core.compute.assert_finite(tensor, name)
+                return tensor
+            except RuntimeError as exc:
+                raise FloatingPointError(str(exc)) from exc
+            except Exception:
+                pass
     arr = _to_np(tensor)
     if _syn.issubdtype(arr.dtype, _syn.floating) or _syn.issubdtype(arr.dtype, _syn.complexfloating):
         bad = int(arr.size - int(_syn.count_nonzero(_syn.isfinite(arr))))

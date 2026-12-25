@@ -10,12 +10,7 @@ use crate::ir::ValueId;
 pub(super) const AOT_MAGIC: &[u8; 8] = b"SYNPAOT1";
 
 pub(super) fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for &b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
+    synop_dtype::fnv1a_64(bytes)
 }
 
 pub(super) fn push_u32(out: &mut Vec<u8>, v: u32) {

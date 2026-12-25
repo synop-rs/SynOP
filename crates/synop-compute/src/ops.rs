@@ -359,22 +359,7 @@ pub fn sdpa_cached(
                         Some(F16_TO_F32_LUT.get_or_init(|| {
                             let mut tbl = Box::new([0.0f32; 65536]);
                             for u in 0u32..65536 {
-                                let sign = (u & 0x8000) << 16;
-                                let exp = (u >> 10) & 0x1F;
-                                let mant = u & 0x03FF;
-                                tbl[u as usize] = if exp == 0 {
-                                    if mant == 0 {
-                                        f32::from_bits(sign)
-                                    } else {
-                                        let (mut m, mut e) = (mant, -14i32);
-                                        while (m & 0x0400) == 0 { m <<= 1; e -= 1; }
-                                        f32::from_bits(sign | (((e + 127) as u32) << 23) | ((m & 0x03FF) << 13))
-                                    }
-                                } else if exp == 31 {
-                                    f32::from_bits(sign | 0x7F80_0000 | (mant << 13))
-                                } else {
-                                    f32::from_bits(sign | ((exp + 112) << 23) | (mant << 13))
-                                };
+                                tbl[u as usize] = synop_dtype::f16_bits_to_f32_fast(u as u16);
                             }
                             tbl
                         }))
@@ -383,8 +368,7 @@ pub fn sdpa_cached(
                     };
                     #[inline(always)]
                     fn dec_bf16(b: &[u8], off: usize) -> f32 {
-                        let u = u16::from_ne_bytes([b[off], b[off + 1]]);
-                        f32::from_bits((u as u32) << 16)
+                        synop_dtype::bf16_bits_to_f32_fast(u16::from_ne_bytes([b[off], b[off + 1]]))
                     }
                     #[inline(always)]
                     fn dec_f16(b: &[u8], off: usize, lut: &[f32; 65536]) -> f32 {
@@ -394,24 +378,10 @@ pub fn sdpa_cached(
                     #[inline]
                     fn enc_half(x: f32, is_bf16: bool) -> u16 {
                         if is_bf16 {
-                            let bits = x.to_bits();
-                            return (bits.wrapping_add(0x7FFF + ((bits >> 16) & 1)) >> 16) as u16;
+                            synop_dtype::f32_to_bf16_rne_fast(x)
+                        } else {
+                            synop_dtype::f32_to_f16_rne_fast(x)
                         }
-                        let bits = x.to_bits();
-                        let sign = ((bits >> 16) & 0x8000) as u16;
-                        let exp = ((bits >> 23) & 0xFF) as i32;
-                        let mant = bits & 0x007F_FFFF;
-                        if exp == 255 { return sign | 0x7C00 | if mant != 0 { 0x0200 } else { 0 }; }
-                        let e = exp - 112;
-                        if e <= 0 {
-                            if e < -10 { return sign; }
-                            let m = (mant | 0x0080_0000) >> (1 - e);
-                            return sign | ((m + 0x1000) >> 13) as u16;
-                        }
-                        if e >= 31 { return sign | 0x7C00; }
-                        let r = mant + 0x0FFF + ((mant >> 13) & 1);
-                        if (r & 0x0080_0000) != 0 { return sign | (((e + 1) as u16) << 10); }
-                        sign | ((e as u16) << 10) | ((r >> 13) as u16)
                     }
                     // BQ=16, BK=64 L1-tiled AVX2+FMA BLIS GEMM FlashAttention-2 for BF16/F16:
                     // Zero full-tensor F32 cast (<= 44 KB per worker) + 16-wide AVX2+FMA GEMM!

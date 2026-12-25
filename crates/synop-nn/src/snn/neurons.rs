@@ -3,12 +3,8 @@ use synop_compute::{
     ComputeError, ComputeResult, DenseTensor, SpikeResetMode, SurrogateGradKind,
 };
 
+use synop_math::sigmoid_f32;
 use crate::module::{join_param_path, Module};
-
-#[inline]
-fn sigmoid_f32(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
 
 // ============================================================================
 // 1. Parametric LIF (`PlifNeuron`) — Learnable Per-Neuron Membrane Decay

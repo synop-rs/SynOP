@@ -262,7 +262,7 @@ impl Lbfgs {
 
     #[inline]
     fn dot(a: &[f64], b: &[f64]) -> f64 {
-        a.iter().zip(b.iter()).map(|(&x, &y)| x * y).sum()
+        crate::analysis::inner_product_f64(a, b).unwrap_or(0.0)
     }
 
     /// Computes search direction `p = -H_k * g` via Two-Loop Recursion.

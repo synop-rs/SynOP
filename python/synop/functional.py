@@ -105,8 +105,7 @@ def scale(a: Any, factor: float) -> Any:
         tape = eng.ensure_tape()
         return tape.scale(_to_tracked(tape, a), f)
     raw = _to_raw(a)
-    scaled = [v * f for v in raw.tolist()]
-    return Tensor.from_list(scaled, list(raw.shape))
+    return raw * f
 
 
 def mul(a: Any, b: Any) -> Any:
@@ -128,14 +127,15 @@ def div(a: Any, b: Any) -> Any:
             raise ValueError("functional.div: zero or non-finite scalar divisor")
         return scale(a, 1.0 / fb)
     raw_b = _to_raw(ub)
-    b_vals = raw_b.tolist()
-    inv_vals: list[float] = []
-    for v in b_vals:
-        if not math.isfinite(v) or v == 0.0:
-            raise ValueError("functional.div: zero or non-finite tensor divisor")
-        inv_vals.append(1.0 / v)
-    inv_t = Tensor.from_list(inv_vals, list(raw_b.shape))
-    return mul(a, inv_t)
+    try:
+        _compute.assert_finite(raw_b, "functional.div")
+    except Exception as exc:
+        raise ValueError("functional.div: zero or non-finite tensor divisor") from exc
+    if float(raw_b.abs().min().item()) == 0.0:
+        raise ValueError("functional.div: zero or non-finite tensor divisor")
+    if _should_track(a, b):
+        return mul(a, raw_b.reciprocal())
+    return _to_raw(a) / raw_b
 
 
 def matmul(a: Any, b: Any) -> Any:
