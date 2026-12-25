@@ -10,8 +10,16 @@ import math
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
+from synop import analysis as _sanalysis, linalg as _slinalg
 from synop._core import Tensor, inspect as _rinspect
 from synop.ops._common import _from_np, _tensor_device, _to_np, strict_finite
+
+
+def _l2_norm(arr: np.ndarray) -> float:
+    flat = np.asarray(arr, dtype=np.float64).reshape(-1)
+    if flat.size == 0:
+        return 0.0
+    return float(_sanalysis.vector_norm(flat.tolist(), "l2"))
 
 
 @dataclass
@@ -144,10 +152,11 @@ def _spectral_and_rank(mat: np.ndarray) -> Tuple[float, float, float]:
         return 0.0, 0.0, 0.0
     clean = np.where(np.isfinite(mat), mat, 0.0)
     if rows == 1 or cols == 1:
-        nrm = float(np.linalg.norm(clean))
+        nrm = _l2_norm(clean)
         return nrm, 1.0 if nrm > 0 else 0.0, 1.0 if nrm > 0 else float("inf")
     if min(rows, cols) <= 256:
-        s = np.linalg.svd(clean, compute_uv=False)
+        _, s_t, _ = _slinalg.svd(_from_np(clean.astype(np.float32)), full_matrices=False)
+        s = _to_np(s_t, dtype=np.float64).reshape(-1)
         smax = float(s[0]) if s.size else 0.0
         smin = float(s[-1]) if s.size else 0.0
         cond = (smax / smin) if smin > 1e-12 else (float("inf") if smax > 0 else 0.0)
@@ -158,17 +167,17 @@ def _spectral_and_rank(mat: np.ndarray) -> Tuple[float, float, float]:
         else:
             eff_rank = 0.0
         return smax, eff_rank, cond
-    # Fast power iteration for very wide matrices
+    # Fast power iteration for very wide matrices backed by synop.analysis.vector_norm
     u = np.full((rows,), 1.0 / math.sqrt(rows), dtype=np.float64)
     sigma = 0.0
     for _ in range(10):
         v = clean.T @ u
-        vn = float(np.linalg.norm(v))
+        vn = _l2_norm(v)
         if vn <= 1e-12:
             return 0.0, 0.0, 0.0
         v /= vn
         u = clean @ v
-        sigma = float(np.linalg.norm(u))
+        sigma = _l2_norm(u)
         if sigma <= 1e-12:
             return 0.0, 0.0, 0.0
         u /= sigma
@@ -245,7 +254,7 @@ def audit_tensor(
     collapsed_rows: List[int] = []
     if rows >= 2 and cols >= 2:
         clean_mat = np.where(np.isfinite(mat), mat, 0.0)
-        row_norms = np.linalg.norm(clean_mat, axis=1)
+        row_norms = np.array([_l2_norm(clean_mat[r]) for r in range(rows)], dtype=np.float64)
         dead_rows = [int(r) for r in np.flatnonzero(row_norms < cfg.dead_row_eps)]
         if rows <= 256:
             alive = row_norms >= cfg.dead_row_eps
@@ -372,7 +381,7 @@ def audit_grads(
     audits: List[GradParamAudit] = []
     for name, param in model.named_parameters():
         w_arr = _to_np(param.data, dtype=np.float64)
-        w_norm = float(np.linalg.norm(np.where(np.isfinite(w_arr), w_arr, 0.0)))
+        w_norm = _l2_norm(np.where(np.isfinite(w_arr), w_arr, 0.0))
         g = getattr(param, "grad", None)
         if g is None:
             audits.append(
@@ -391,7 +400,7 @@ def audit_grads(
             continue
         g_arr = _to_np(g, dtype=np.float64)
         nf = int(g_arr.size - np.count_nonzero(np.isfinite(g_arr)))
-        g_norm = float(np.linalg.norm(np.where(np.isfinite(g_arr), g_arr, 0.0)))
+        g_norm = _l2_norm(np.where(np.isfinite(g_arr), g_arr, 0.0))
         ratio = (g_norm / w_norm) if w_norm > 1e-4 else 0.0
         vanish = g_norm < cfg.vanishing_grad_norm
         explode = (w_norm > 1e-4 and ratio > cfg.exploding_grad_ratio) or (g_norm > cfg.max_abs_threshold)
@@ -554,8 +563,9 @@ def reinit_rows(
     elif method == "orthogonal":
         k = len(row_list)
         if k > 0:
-            raw = rng.normal(0.0, 1.0, size=(max(k, cols), cols))
-            q, _ = np.linalg.qr(raw)
+            raw = rng.normal(0.0, 1.0, size=(max(k, cols), cols)).astype(np.float32)
+            q_t, _ = _slinalg.qr(_from_np(raw), full_matrices=False)
+            q = _to_np(q_t, dtype=np.float64)
             for idx, r in enumerate(row_list):
                 mat[r, :] = q[idx % q.shape[0], :cols]
     else:
@@ -594,7 +604,7 @@ def project_out_direction(
     """Orthogonally removes unit vector `u` from `W`: `W(I - u u^T)` (`axis='input'`, Rust native) or `(I - u u^T)W`."""
     param = _get_param(model, param_name)
     u = _to_np(direction, dtype=np.float64).reshape(-1)
-    nrm = float(np.linalg.norm(u))
+    nrm = _l2_norm(u)
     if nrm <= 1e-12:
         raise ValueError("Direction vector must have non-zero norm")
     if axis == "input" and isinstance(param.data, Tensor) and hasattr(_rinspect, "edit_project_out_direction"):
@@ -649,9 +659,11 @@ def rank1_update(
         k0 = _to_np(preserve_keys, dtype=np.float64)
         if k0.ndim == 1:
             k0 = k0[None, :]
-        # Orthonormal basis Q of row-space(K_0) via SVD, then project k onto null(K_0)
-        _, s, vt = np.linalg.svd(k0, full_matrices=False)
-        basis = vt[s > 1e-8]
+        # Orthonormal basis Q of row-space(K_0) via SynOP Rust SVD, then project k onto null(K_0)
+        _, s_t, vt_t = _slinalg.svd(_from_np(k0.astype(np.float32)), full_matrices=False)
+        s = _to_np(s_t, dtype=np.float64).reshape(-1)
+        vt = _to_np(vt_t, dtype=np.float64)
+        basis = vt[s > 1e-6]
         if basis.size > 0:
             k_eff = k - basis.T @ (basis @ k)
     denom = float(np.dot(k_eff, k))
@@ -682,7 +694,7 @@ def blend_weights(
             out = (1.0 - t) * a + t * b
         elif mode == "slerp":
             fa, fb = a.reshape(-1), b.reshape(-1)
-            na, nb = float(np.linalg.norm(fa)), float(np.linalg.norm(fb))
+            na, nb = _l2_norm(fa), _l2_norm(fb)
             if na <= 1e-12 or nb <= 1e-12:
                 out = (1.0 - t) * a + t * b
             else:

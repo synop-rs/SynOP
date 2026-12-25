@@ -12,6 +12,4 @@ synop-dtype = { path = "../synop-dtype", features = ["std"] }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
 synop-tensor = { path = "../synop-tensor" }
-
-[dev-dependencies]
 synop-math = { path = "../synop-math" }

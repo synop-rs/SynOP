@@ -8,7 +8,6 @@ description = "SynOP L1.5 Multi-GPU Distributed Collectives (Runtime libnccl.so.
 
 [dependencies]
 synop-dtype = { path = "../synop-dtype" }
-synop-opschema = { path = "../synop-opschema" }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
 synop-math = { path = "../synop-math" }

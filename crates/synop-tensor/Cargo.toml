@@ -9,6 +9,5 @@ description = "SynOP Layer 2: Standalone Matrix, Einsum, ScaledBlas/GroupedMM, E
 
 [dependencies]
 synop-dtype = { path = "../synop-dtype" }
-synop-opschema = { path = "../synop-opschema" }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }

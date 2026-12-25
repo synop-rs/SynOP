@@ -1,4 +1,5 @@
 use synop_compute::ComputeContext;
+use synop_math::probability::shannon_entropy;
 use synop_tensor::Tensor;
 
 use crate::session::{InspectError, InspectResult};
@@ -33,12 +34,15 @@ pub fn analyze_attention_weights(
         for qi in 0..q {
             let row = &v[(hi * q + qi) * k..(hi * q + qi + 1) * k];
             total_sink += row[0];
-            let mut ent = 0.0f64;
-            for &p in row {
-                if p > 1e-12 {
-                    ent -= p * p.ln();
+            let ent = shannon_entropy(row).unwrap_or_else(|_| {
+                let mut h = 0.0f64;
+                for &p in row {
+                    if p > 1e-12 {
+                        h -= p * p.ln();
+                    }
                 }
-            }
+                h
+            });
             head_ent += ent;
             total_ent += ent;
         }

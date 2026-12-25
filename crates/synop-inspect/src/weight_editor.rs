@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 use core::f32::consts::PI;
+use synop_math::analysis::{cosine_similarity_f64, inner_product_f64, vector_norm, NormKind};
 
 /// Thresholds governing numeric auditing and deterministic weight edits.
 #[derive(Debug, Clone, Copy)]
@@ -110,12 +111,11 @@ fn estimate_spectral_norm(data: &[f32], rows: usize, cols: usize, iters: usize) 
         return 0.0;
     }
     if rows == 1 {
-        let sq: f64 = data
+        let clean: Vec<f64> = data
             .iter()
-            .filter(|v| v.is_finite())
-            .map(|&v| (v as f64) * (v as f64))
-            .sum();
-        return sq.sqrt() as f32;
+            .map(|&v| if v.is_finite() { v as f64 } else { 0.0 })
+            .collect();
+        return vector_norm(&clean, NormKind::L2).unwrap_or(0.0) as f32;
     }
     let mut u = vec![1.0 / (rows as f64).sqrt(); rows];
     let mut v = vec![0.0f64; cols];
@@ -131,7 +131,7 @@ fn estimate_spectral_norm(data: &[f32], rows: usize, cols: usize, iters: usize) 
                 }
             }
         }
-        let vnorm = v.iter().map(|&x| x * x).sum::<f64>().sqrt();
+        let vnorm = vector_norm(&v, NormKind::L2).unwrap_or(0.0);
         if vnorm <= 1e-12 {
             return 0.0;
         }
@@ -148,7 +148,7 @@ fn estimate_spectral_norm(data: &[f32], rows: usize, cols: usize, iters: usize) 
             }
             u[r] = acc;
         }
-        sigma = u.iter().map(|&x| x * x).sum::<f64>().sqrt();
+        sigma = vector_norm(&u, NormKind::L2).unwrap_or(0.0);
         if sigma <= 1e-12 {
             return 0.0;
         }
@@ -226,19 +226,21 @@ impl WeightAuditor {
         let (rows, cols) = matrix_dims(shape, data.len());
         let mut dead_rows = Vec::new();
         let mut row_norms = vec![0.0f64; rows];
+        let mut rows_f64: Vec<Vec<f64>> = Vec::new();
         if rows >= 2 && cols >= 2 {
+            rows_f64.reserve(rows);
             for r in 0..rows {
                 let row = &data[r * cols..(r + 1) * cols];
-                let sq: f64 = row
+                let rf64: Vec<f64> = row
                     .iter()
-                    .filter(|v| v.is_finite())
-                    .map(|&v| (v as f64) * (v as f64))
-                    .sum();
-                let nrm = sq.sqrt();
+                    .map(|&v| if v.is_finite() { v as f64 } else { 0.0 })
+                    .collect();
+                let nrm = vector_norm(&rf64, NormKind::L2).unwrap_or(0.0);
                 row_norms[r] = nrm;
                 if nrm < cfg.dead_row_eps as f64 {
                     dead_rows.push(r);
                 }
+                rows_f64.push(rf64);
             }
         }
 
@@ -249,21 +251,15 @@ impl WeightAuditor {
                 if marked[i] || row_norms[i] < cfg.dead_row_eps as f64 {
                     continue;
                 }
-                let ri = &data[i * cols..(i + 1) * cols];
                 for j in (i + 1)..rows {
                     if marked[j] || row_norms[j] < cfg.dead_row_eps as f64 {
                         continue;
                     }
-                    let rj = &data[j * cols..(j + 1) * cols];
-                    let mut dot = 0.0f64;
-                    for c in 0..cols {
-                        if ri[c].is_finite() && rj[c].is_finite() {
-                            dot += (ri[c] as f64) * (rj[c] as f64);
+                    if let Ok(cos) = cosine_similarity_f64(&rows_f64[i], &rows_f64[j]) {
+                        if cos > cfg.collapse_cos_threshold as f64 {
+                            marked[j] = true;
+                            collapsed_rows.push(j);
                         }
-                    }
-                    if dot / (row_norms[i] * row_norms[j]) > cfg.collapse_cos_threshold as f64 {
-                        marked[j] = true;
-                        collapsed_rows.push(j);
                     }
                 }
             }
@@ -430,22 +426,16 @@ impl WeightEditor {
     ) -> WeightEditReceipt {
         let (pre_max_abs, _) = max_abs_and_finite(data);
         let (rows, cols) = matrix_dims(shape, data.len());
-        let d_norm = direction
-            .iter()
-            .map(|&x| (x as f64) * (x as f64))
-            .sum::<f64>()
-            .sqrt();
+        let dir_f64: Vec<f64> = direction.iter().map(|&x| x as f64).collect();
+        let d_norm = vector_norm(&dir_f64, NormKind::L2).unwrap_or(0.0);
         let mut modified = 0usize;
         let mut max_delta = 0.0f32;
         if direction.len() == cols && d_norm > 1e-12 {
-            let u: Vec<f64> = direction.iter().map(|&x| (x as f64) / d_norm).collect();
+            let u: Vec<f64> = dir_f64.iter().map(|&x| x / d_norm).collect();
             for r in 0..rows {
                 let row = &mut data[r * cols..(r + 1) * cols];
-                let dot: f64 = row
-                    .iter()
-                    .zip(u.iter())
-                    .map(|(&w, &ui)| (w as f64) * ui)
-                    .sum();
+                let row_f64: Vec<f64> = row.iter().map(|&w| w as f64).collect();
+                let dot = inner_product_f64(&row_f64, &u).unwrap_or(0.0);
                 for (w, &ui) in row.iter_mut().zip(u.iter()) {
                     let prev = *w;
                     let nxt = ((prev as f64) - dot * ui) as f32;

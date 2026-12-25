@@ -9,6 +9,5 @@ description = "SynOP Interop Axis 1: Central Hub Canonical Model IR, DialectVeri
 
 [dependencies]
 synop-dtype = { path = "../synop-dtype" }
-synop-opschema = { path = "../synop-opschema" }
 synop-compute = { path = "../synop-compute" }
 synop-inspect = { path = "../synop-inspect" }

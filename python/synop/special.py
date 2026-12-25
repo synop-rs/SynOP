@@ -6,7 +6,8 @@ import math
 from typing import Any, Optional
 import numpy as np
 
-from synop.ops._common import _from_np, _normalize_dim, _tensor_device, _to_np
+from synop._core import Tensor, compute as _compute
+from synop.ops._common import _from_np, _normalize_dim, _tensor_device, _to_np, is_strict_finite, verify_finite
 from synop.ops.math_special import bessel, digamma, erf, erfc, lgamma
 
 gammaln = lgamma
@@ -24,9 +25,16 @@ def i0(x: Any):
     return bessel(x, kind="i0")
 
 
+def _check_finite(t: Any, op: str) -> Any:
+    if is_strict_finite():
+        verify_finite(t, op)
+    return t
+
+
 def expit(x: Any):
-    a = _to_np(x, dtype=np.float64)
-    return _from_np((1.0 / (1.0 + np.exp(-np.clip(a, -60.0, 60.0)))).astype(np.float32), device=_tensor_device(x))
+    """Logistic sigmoid backed by Rust `_core.compute.activation(..., 'sigmoid')`."""
+    t = x if isinstance(x, Tensor) else _from_np(_to_np(x, dtype=np.float32), device=_tensor_device(x))
+    return _check_finite(_compute.activation(t, "sigmoid"), "special.expit")
 
 
 def logit(x: Any, eps: Optional[float] = None):
@@ -37,13 +45,10 @@ def logit(x: Any, eps: Optional[float] = None):
 
 
 def logsumexp(x: Any, dim: int = -1, keepdim: bool = False):
-    a = _to_np(x, dtype=np.float64)
-    d = _normalize_dim(dim, a.ndim)
-    m = np.max(a, axis=d, keepdims=True)
-    res = m + np.log(np.sum(np.exp(a - m), axis=d, keepdims=True))
-    if not keepdim:
-        res = np.squeeze(res, axis=d)
-    return _from_np(res.astype(np.float32), device=_tensor_device(x))
+    """Stable log-sum-exp backed by Rust `_core.compute.logsumexp_dim`."""
+    t = x if isinstance(x, Tensor) else _from_np(_to_np(x, dtype=np.float32), device=_tensor_device(x))
+    d = _normalize_dim(dim, len(t.shape))
+    return _check_finite(_compute.logsumexp_dim(t, int(d), bool(keepdim)), "special.logsumexp")
 
 
 def entr(x: Any):
@@ -53,10 +58,11 @@ def entr(x: Any):
 
 
 def ndtr(x: Any):
-    a = _to_np(x, dtype=np.float64)
-    inv_sqrt2 = 1.0 / math.sqrt(2.0)
-    vec_erf = np.vectorize(math.erf, otypes=[np.float64])
-    return _from_np((0.5 * (1.0 + vec_erf(a * inv_sqrt2))).astype(np.float32), device=_tensor_device(x))
+    """Standard normal CDF backed by Rust `synop_math::probability::erf_f64` via `erf`."""
+    a = _to_np(x, dtype=np.float32)
+    scaled = _from_np((a * (1.0 / math.sqrt(2.0))).astype(np.float32), device=_tensor_device(x))
+    e = _to_np(erf(scaled), dtype=np.float32)
+    return _check_finite(_from_np((0.5 * (1.0 + e)).astype(np.float32), device=_tensor_device(x)), "special.ndtr")
 
 
 __all__ = [

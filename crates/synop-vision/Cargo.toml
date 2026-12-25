@@ -9,6 +9,5 @@ description = "SynOP Vision Ecosystem (torchvision & timm): RoIAlign/GridSample/
 
 [dependencies]
 synop-dtype = { path = "../synop-dtype", features = ["std"] }
-synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
 synop-nn = { path = "../synop-nn" }

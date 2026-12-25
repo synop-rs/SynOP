@@ -295,15 +295,34 @@ def kl_div(input: Any, target: Any, reduction: str = "mean", log_target: bool = 
 def cosine_embedding_loss(
     input1: Any, input2: Any, target: Any, margin: float = 0.0, reduction: str = "mean"
 ):
+    if reduction == "mean" and hasattr(_compute, "cosine_embedding_loss_fwd_bwd"):
+        x1_np = _to_np(input1, dtype=np.float32)
+        x2_np = _to_np(input2, dtype=np.float32)
+        y_np = _to_np(target, dtype=np.float32).reshape(-1)
+        if x1_np.ndim == 1:
+            x1_np = x1_np[None, :]
+            x2_np = x2_np[None, :]
+        if x1_np.ndim == 2 and x1_np.shape == x2_np.shape and y_np.size == x1_np.shape[0]:
+            dev = _tensor_device(input1)
+            loss_val, _, _ = _compute.cosine_embedding_loss_fwd_bwd(
+                _from_np(np.ascontiguousarray(x1_np), device=dev),
+                _from_np(np.ascontiguousarray(x2_np), device=dev),
+                _from_np(np.ascontiguousarray(y_np), device=dev),
+                float(margin),
+                1e-12,
+            )
+            return _from_np(np.array([loss_val], dtype=np.float32), device=dev)
+    from synop import analysis as _sanalysis
+
     x1 = _to_np(input1, dtype=np.float64)
     x2 = _to_np(input2, dtype=np.float64)
     y = _to_np(target, dtype=np.float64)
     if x1.ndim == 1:
         x1 = x1[None, :]
         x2 = x2[None, :]
-    cos = np.sum(x1 * x2, axis=-1) / (
-        np.maximum(np.linalg.norm(x1, axis=-1) * np.linalg.norm(x2, axis=-1), 1e-12)
-    )
+    n1 = np.array([_sanalysis.vector_norm(r.tolist(), "l2") for r in x1], dtype=np.float64)
+    n2 = np.array([_sanalysis.vector_norm(r.tolist(), "l2") for r in x2], dtype=np.float64)
+    cos = np.sum(x1 * x2, axis=-1) / np.maximum(n1 * n2, 1e-12)
     loss = np.where(y == 1, 1.0 - cos, np.maximum(0.0, cos - float(margin)))
     return _wrap_loss(_reduce(loss, reduction), input1)
 

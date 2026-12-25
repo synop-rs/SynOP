@@ -1246,11 +1246,20 @@ class CosineSimilarity(Module):
         self.eps = float(eps)
 
     def forward(self, x1: Any, x2: Any):
+        from synop import analysis as _sanalysis
+
         a = _to_np(x1, dtype=np.float64)
         b = _to_np(x2, dtype=np.float64)
         d = _normalize_dim(self.dim, a.ndim)
         num = np.sum(a * b, axis=d)
-        den = np.maximum(np.linalg.norm(a, axis=d) * np.linalg.norm(b, axis=d), self.eps)
+        a_m = np.moveaxis(a, d, -1)
+        b_m = np.moveaxis(b, d, -1)
+        lead = a_m.shape[:-1]
+        af = a_m.reshape(-1, a_m.shape[-1])
+        bf = b_m.reshape(-1, b_m.shape[-1])
+        na = np.array([_sanalysis.vector_norm(r.tolist(), "l2") for r in af], dtype=np.float64).reshape(lead)
+        nb = np.array([_sanalysis.vector_norm(r.tolist(), "l2") for r in bf], dtype=np.float64).reshape(lead)
+        den = np.maximum(na * nb, self.eps)
         return _from_np((num / den).astype(np.float32), device=_tensor_device(x1))
 
 
@@ -1327,10 +1336,19 @@ def vector_to_parameters(vec: Any, parameters: Iterable[Any]) -> None:
 
 
 def weight_norm(module: Module, name: str = "weight", dim: int = 0) -> Module:
+    from synop import analysis as _sanalysis
+
     p = getattr(module, name)
     w = _to_np(p.data if hasattr(p, "data") else p, dtype=np.float64)
-    axes = tuple(i for i in range(w.ndim) if i != _normalize_dim(dim, w.ndim))
-    g = np.linalg.norm(w, axis=axes, keepdims=True)
+    d = _normalize_dim(dim, w.ndim)
+    w_m = np.moveaxis(w, d, 0)
+    g_vals = np.array(
+        [_sanalysis.vector_norm(w_m[i].reshape(-1).tolist(), "l2") for i in range(w_m.shape[0])],
+        dtype=np.float64,
+    )
+    g_shape = [1] * w.ndim
+    g_shape[d] = w.shape[d]
+    g = g_vals.reshape(g_shape)
     v = w / np.maximum(g, 1e-12)
     setattr(module, f"{name}_g", _np_to_param(g))
     setattr(module, f"{name}_v", _np_to_param(v))
@@ -1351,16 +1369,18 @@ def remove_weight_norm(module: Module, name: str = "weight") -> Module:
 
 
 def spectral_norm(module: Module, name: str = "weight", n_power_iterations: int = 1, eps: float = 1e-12) -> Module:
+    from synop import analysis as _sanalysis
+
     p = getattr(module, name)
     w = _to_np(p.data if hasattr(p, "data") else p, dtype=np.float64)
     mat = w.reshape(w.shape[0], -1)
     u = np.ones((mat.shape[0],), dtype=np.float64)
-    u /= np.linalg.norm(u) + eps
+    u /= _sanalysis.vector_norm(u.tolist(), "l2") + eps
     for _ in range(max(1, int(n_power_iterations))):
         v = mat.T @ u
-        v /= np.linalg.norm(v) + eps
+        v /= _sanalysis.vector_norm(v.tolist(), "l2") + eps
         u = mat @ v
-        u /= np.linalg.norm(u) + eps
+        u /= _sanalysis.vector_norm(u.tolist(), "l2") + eps
     sigma = float(u @ (mat @ v))
     w_bar = w / max(sigma, eps)
     if hasattr(p, "set_data"):

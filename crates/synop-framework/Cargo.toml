@@ -9,12 +9,12 @@ description = "SynOP Layer 6: Thin composable training and universal RL framewor
 
 [dependencies]
 synop-dtype = { path = "../synop-dtype" }
-synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
 synop-math = { path = "../synop-math" }
 synop-dist = { path = "../synop-dist" }
-synop-tensor = { path = "../synop-tensor" }
-synop-nn = { path = "../synop-nn" }
 synop-inspect = { path = "../synop-inspect" }
 synop-model = { path = "../synop-model" }
 synop-serve = { path = "../synop-serve" }
+
+[dev-dependencies]
+synop-nn = { path = "../synop-nn" }

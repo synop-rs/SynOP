@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use synop_math::analysis::{vector_norm, NormKind};
 
 use crate::session::{InspectError, InspectResult, OnlineWelfordState};
 use crate::telemetry_reports::{InspectReport, SeverityLevel};
@@ -651,7 +652,6 @@ fn power_iteration_spectral(
 
     for _ in 0..n_iters {
         // u = W * v
-        let mut u_sq = 0.0f64;
         for (r, u_r) in u.iter_mut().enumerate() {
             let row_slice = &data[r * cols..(r + 1) * cols];
             let mut acc = 0.0f64;
@@ -659,9 +659,8 @@ fn power_iteration_spectral(
                 acc += (w as f64) * vj;
             }
             *u_r = acc;
-            u_sq += acc * acc;
         }
-        let u_norm = u_sq.sqrt();
+        let u_norm = vector_norm(&u, NormKind::L2).unwrap_or(0.0);
         if u_norm <= eps {
             return (0.0, 0.0);
         }
@@ -678,7 +677,7 @@ fn power_iteration_spectral(
                 *vj += (w as f64) * u_r;
             }
         }
-        let v_norm = v.iter().map(|&x| x * x).sum::<f64>().sqrt();
+        let v_norm = vector_norm(&v, NormKind::L2).unwrap_or(0.0);
         if v_norm <= eps {
             return (0.0, 0.0);
         }
@@ -688,17 +687,16 @@ fn power_iteration_spectral(
         }
     }
 
-    // Final sigma_max = ||W * v||_2
-    let mut sigma_sq = 0.0f64;
-    for r in 0..rows {
+    // Final sigma_max = ||W * v||_2 via synop_math::analysis::vector_norm
+    for (r, u_r) in u.iter_mut().enumerate() {
         let row_slice = &data[r * cols..(r + 1) * cols];
         let mut acc = 0.0f64;
         for (&w, &vj) in row_slice.iter().zip(v.iter()) {
             acc += (w as f64) * vj;
         }
-        sigma_sq += acc * acc;
+        *u_r = acc;
     }
-    let sigma_max = sigma_sq.sqrt();
+    let sigma_max = vector_norm(&u, NormKind::L2).unwrap_or(0.0);
     let max_rank = rows.min(cols) as f64;
     let stable_rank = if sigma_max > eps {
         (fro_sq / (sigma_max * sigma_max)).clamp(1.0, max_rank)
