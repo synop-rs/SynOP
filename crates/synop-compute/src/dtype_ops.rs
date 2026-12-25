@@ -27,6 +27,8 @@ pub fn cpu_cast_dense(
     src: &DenseTensor,
     target: ScalarDType,
 ) -> ComputeResult<DenseTensor> {
+    let src = src.as_contiguous(ctx)?;
+    let src = src.as_ref();
     let StorageFormat::Dense(src_dt) = src.storage_format() else {
         return src.dequantize(ctx, target);
     };
@@ -142,6 +144,9 @@ pub fn cpu_binary_broadcast_typed(
     b: &DenseTensor,
     op: BinaryBroadcastOp,
 ) -> ComputeResult<DenseTensor> {
+    let a = a.as_contiguous(ctx)?;
+    let b = b.as_contiguous(ctx)?;
+    let (a, b) = (a.as_ref(), b.as_ref());
     let dt = promote_dtypes(a.dtype(), b.dtype())?;
     let ap = if a.dtype() == dt { a.clone() } else { cpu_cast_dense(ctx, a, dt)? };
     let bp = if b.dtype() == dt { b.clone() } else { cpu_cast_dense(ctx, b, dt)? };
@@ -477,6 +482,8 @@ pub fn cpu_reduce_axis_typed(
     keepdim: bool,
     is_mean: bool,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     if dim >= x.rank() {
         return Err(ComputeError::InvalidArgument("reduce dim out of bounds"));
     }

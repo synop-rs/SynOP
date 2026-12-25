@@ -54,6 +54,9 @@ pub fn rmsnorm(
     weight: &DenseTensor,
     eps: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let x = x.as_contiguous(ctx)?;
+    let weight = weight.as_contiguous(ctx)?;
+    let (x, weight) = (x.as_ref(), weight.as_ref());
     let outs = infer_and_validate(
         ctx,
         reduce::opcodes::RMS_NORM,
@@ -89,6 +92,8 @@ pub fn rope(
     theta: f32,
     pos_offset: usize,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     if x.rank() != 4 {
         return Err(ComputeError::InvalidArgument("RoPE expects 4D [B, H, S, D]"));
     }
@@ -113,6 +118,8 @@ pub fn rope(
 
 /// Numerically stable Softmax over the last dimension validated against `core::softmax` (`0x0106`).
 pub fn softmax(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let outs = infer_and_validate(
         ctx,
         reduce::opcodes::SOFTMAX,
@@ -143,6 +150,9 @@ pub fn swiglu(
     gate: &DenseTensor,
     up: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    let gate = gate.as_contiguous(ctx)?;
+    let up = up.as_contiguous(ctx)?;
+    let (gate, up) = (gate.as_ref(), up.as_ref());
     let outs = infer_and_validate(ctx, eltwise::opcodes::BINARY, &[gate.meta(), up.meta()], &[])?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
@@ -601,6 +611,8 @@ pub fn sdpa_cached(
 
 /// 4D axis 1<->2 transpose (`[B, D1, D2, D3] -> [B, D2, D1, D3]`).
 pub fn transpose_12(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let outs = infer_and_validate(
         ctx,
         synop_opschema::ops::view::opcodes::PERMUTE,
@@ -627,6 +639,8 @@ pub fn transpose_12(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<Dens
 
 /// F32 -> BF16 cast via pluggable [`BackendRegistry`].
 pub fn cast_f32_to_bf16(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::BF16)?;
@@ -644,6 +658,8 @@ pub fn cast_f32_to_bf16(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<
 
 /// BF16 -> F32 cast via pluggable [`BackendRegistry`].
 pub fn cast_bf16_to_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::F32)?;
@@ -745,6 +761,11 @@ pub fn rmsnorm_bwd(
     weight: &DenseTensor,
     rstd: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let weight = weight.as_contiguous(ctx)?;
+    let rstd = rstd.as_contiguous(ctx)?;
+    let (dy, x, weight, rstd) = (dy.as_ref(), x.as_ref(), weight.as_ref(), rstd.as_ref());
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), x.dtype())?;
@@ -779,6 +800,8 @@ pub fn rope_bwd(
     theta: f32,
     pos_offset: usize,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let dy = dy.as_ref();
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&dy.meta()), dy.dtype())?;
@@ -803,6 +826,9 @@ pub fn softmax_bwd(
     dy: &DenseTensor,
     y: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let y = y.as_contiguous(ctx)?;
+    let (dy, y) = (dy.as_ref(), y.as_ref());
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&y.meta()), y.dtype())?;
@@ -828,6 +854,10 @@ pub fn swiglu_bwd(
     gate: &DenseTensor,
     up: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let gate = gate.as_contiguous(ctx)?;
+    let up = up.as_contiguous(ctx)?;
+    let (dy, gate, up) = (dy.as_ref(), gate.as_ref(), up.as_ref());
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dgate = DenseTensor::allocate(ctx, &shape_to_i64_vec(&gate.meta()), gate.dtype())?;
@@ -1225,6 +1255,14 @@ pub fn matmul_epilogue(
     bias: Option<&DenseTensor>,
     epilogue: MatmulEpilogue,
 ) -> ComputeResult<DenseTensor> {
+    let a = a.as_contiguous(ctx)?;
+    let b = b.as_contiguous(ctx)?;
+    let bias_owned = match bias {
+        Some(bv) => Some(bv.as_contiguous(ctx)?),
+        None => None,
+    };
+    let (a, b) = (a.as_ref(), b.as_ref());
+    let bias = bias_owned.as_deref();
     let dt = a.dtype();
     let is_hw_epi_dtype = matches!(dt, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16);
     if b.rank() == 2 && a.rank() >= 2 && is_hw_epi_dtype && b.dtype() == dt {
@@ -1308,6 +1346,8 @@ pub fn scale_f32(
     x: &DenseTensor,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     if x.dtype() == ScalarDType::F32 {
         match resolve_dispatch_mode(ctx)? {
             DomainDispatchMode::NativeCpu => {
@@ -1341,6 +1381,9 @@ pub fn axpy_f32(
     x: &DenseTensor,
     alpha: f32,
 ) -> ComputeResult<DenseTensor> {
+    let y = y.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let (y, x) = (y.as_ref(), x.as_ref());
     if y.numel() != x.numel() {
         return Err(ComputeError::InvalidArgument("axpy_f32: numel mismatch"));
     }
@@ -1468,6 +1511,8 @@ pub(crate) fn add_inplace(
 /// Dtype-agnostic sum-of-squares (`sum(x^2)`) returning FP64 scalar across `F32`, `F64`, `BF16`,
 /// `F16`, and other floating-point dtypes.
 pub fn l2_norm_sq(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     match x.dtype() {
         ScalarDType::F32 => match resolve_dispatch_mode(ctx)? {
             DomainDispatchMode::NativeCpu => cpu::cpu_l2_norm_sq_f32(ctx.require_cpu_device()?, x),

@@ -83,9 +83,11 @@ pub fn binary_broadcast(
     b: &DenseTensor,
     op: BinaryBroadcastOp,
 ) -> ComputeResult<DenseTensor> {
+    let a = a.as_contiguous(ctx)?;
+    let b = b.as_contiguous(ctx)?;
     BackendRegistry::global()
         .get(ctx.device_kind())?
-        .binary_broadcast_typed(ctx, a, b, op)
+        .binary_broadcast_typed(ctx, a.as_ref(), b.as_ref(), op)
 }
 
 pub fn binary_broadcast_bwd(
@@ -95,6 +97,10 @@ pub fn binary_broadcast_bwd(
     b: &DenseTensor,
     op: BinaryBroadcastOp,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let a = a.as_contiguous(ctx)?;
+    let b = b.as_contiguous(ctx)?;
+    let (dy, a, b) = (dy.as_ref(), a.as_ref(), b.as_ref());
     let plan = BroadcastPlan::compute(&dims_slice(a), &dims_slice(b))?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
@@ -142,6 +148,9 @@ pub fn cmp_broadcast(
     b: &DenseTensor,
     op: CmpOp,
 ) -> ComputeResult<DenseTensor> {
+    let a = a.as_contiguous(ctx)?;
+    let b = b.as_contiguous(ctx)?;
+    let (a, b) = (a.as_ref(), b.as_ref());
     let plan = BroadcastPlan::compute(&dims_slice(a), &dims_slice(b))?;
     let mut out = DenseTensor::allocate(ctx, &plan.out_dims, ScalarDType::F32)?;
     match resolve_dispatch_mode(ctx)? {
@@ -161,6 +170,8 @@ pub fn unary_math(
     x: &DenseTensor,
     op: UnaryMathOp,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => tcpu::cpu_unary_math_fwd_f32(ctx.require_cpu_device()?, x, op, &mut out)?,
@@ -176,6 +187,9 @@ pub fn unary_math_bwd(
     x: &DenseTensor,
     op: UnaryMathOp,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let (dy, x) = (dy.as_ref(), x.as_ref());
     let mut dx = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => tcpu::cpu_unary_math_bwd_f32(ctx.require_cpu_device()?, dy, x, op, &mut dx)?,
@@ -191,6 +205,10 @@ pub fn where_select(
     x: &DenseTensor,
     y: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    let mask = mask.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let y = y.as_contiguous(ctx)?;
+    let (mask, x, y) = (mask.as_ref(), x.as_ref(), y.as_ref());
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => tcpu::cpu_where_select_f32(mask, x, y, &mut out)?,
@@ -205,6 +223,9 @@ pub fn where_select_bwd(
     dy: &DenseTensor,
     mask: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let mask = mask.as_contiguous(ctx)?;
+    let (dy, mask) = (dy.as_ref(), mask.as_ref());
     let mut dx = DenseTensor::allocate(ctx, &dims_i64(dy), dy.dtype())?;
     let mut dy_in = DenseTensor::allocate(ctx, &dims_i64(dy), dy.dtype())?;
     match resolve_dispatch_mode(ctx)? {
@@ -221,6 +242,9 @@ pub fn masked_fill(
     mask: &DenseTensor,
     value: f32,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let mask = mask.as_contiguous(ctx)?;
+    let (x, mask) = (x.as_ref(), mask.as_ref());
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => tcpu::cpu_masked_fill_f32(x, mask, value, &mut out)?,
@@ -236,6 +260,8 @@ pub fn tril_triu(
     diagonal: i32,
     upper: bool,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     if x.rank() < 2 {
         return Err(ComputeError::InvalidArgument("tril_triu expects rank >= 2"));
     }
@@ -258,9 +284,10 @@ pub fn sum_dim(
     dim: usize,
     keepdim: bool,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
     BackendRegistry::global()
         .get(ctx.device_kind())?
-        .reduce_axis_typed(ctx, x, dim, keepdim, false)
+        .reduce_axis_typed(ctx, x.as_ref(), dim, keepdim, false)
 }
 
 pub fn mean_dim(
@@ -269,9 +296,10 @@ pub fn mean_dim(
     dim: usize,
     keepdim: bool,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
     BackendRegistry::global()
         .get(ctx.device_kind())?
-        .reduce_axis_typed(ctx, x, dim, keepdim, true)
+        .reduce_axis_typed(ctx, x.as_ref(), dim, keepdim, true)
 }
 
 pub fn sum_mean_dim_bwd(
@@ -281,6 +309,8 @@ pub fn sum_mean_dim_bwd(
     dim: usize,
     is_mean: bool,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let dy = dy.as_ref();
     let outer: usize = in_dims[..dim].iter().map(|&d| d as usize).product::<usize>().max(1);
     let dim_size = in_dims[dim] as usize;
     let inner: usize = in_dims[dim + 1..].iter().map(|&d| d as usize).product::<usize>().max(1);
@@ -310,6 +340,8 @@ pub fn max_min_dim(
     is_max: bool,
     keepdim: bool,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let (outer, dim_size, inner) = outer_dim_inner(x, dim)?;
     let od = reduced_dims(x, dim, keepdim);
     let mut vals = DenseTensor::allocate(ctx, &od, x.dtype())?;
@@ -333,6 +365,9 @@ pub fn max_min_dim_bwd(
     in_dims: &[i64],
     dim: usize,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let indices = indices.as_contiguous(ctx)?;
+    let (dy, indices) = (dy.as_ref(), indices.as_ref());
     let outer: usize = in_dims[..dim].iter().map(|&d| d as usize).product::<usize>().max(1);
     let dim_size = in_dims[dim] as usize;
     let inner: usize = in_dims[dim + 1..].iter().map(|&d| d as usize).product::<usize>().max(1);
@@ -357,6 +392,8 @@ pub fn var_dim(
     unbiased: bool,
     keepdim: bool,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let (outer, dim_size, inner) = outer_dim_inner(x, dim)?;
     let mut out = DenseTensor::allocate(ctx, &reduced_dims(x, dim, keepdim), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
@@ -374,6 +411,9 @@ pub fn var_dim_bwd(
     dim: usize,
     unbiased: bool,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let (dy, x) = (dy.as_ref(), x.as_ref());
     let (outer, dim_size, inner) = outer_dim_inner(x, dim)?;
     let mut dx = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
@@ -390,6 +430,8 @@ pub fn logsumexp_dim(
     dim: usize,
     keepdim: bool,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let (outer, dim_size, inner) = outer_dim_inner(x, dim)?;
     let mut out = DenseTensor::allocate(ctx, &reduced_dims(x, dim, keepdim), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
@@ -407,6 +449,10 @@ pub fn logsumexp_dim_bwd(
     lse: &DenseTensor,
     dim: usize,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let lse = lse.as_contiguous(ctx)?;
+    let (dy, x, lse) = (dy.as_ref(), x.as_ref(), lse.as_ref());
     let (outer, dim_size, inner) = outer_dim_inner(x, dim)?;
     let mut dx = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
@@ -423,6 +469,8 @@ pub fn cumsum_dim(
     dim: usize,
     reverse: bool,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let (outer, dim_size, inner) = outer_dim_inner(x, dim)?;
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
@@ -440,6 +488,8 @@ pub fn topk_dim(
     dim: usize,
     largest: bool,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let (outer, dim_size, inner) = outer_dim_inner(x, dim)?;
     if k == 0 || k > dim_size {
         return Err(ComputeError::InvalidArgument("topk k out of bounds"));
@@ -469,6 +519,8 @@ pub fn permute_nd(
     x: &DenseTensor,
     perm: &[usize],
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     if perm.len() != x.rank() || perm.len() > 8 {
         return Err(ComputeError::InvalidArgument("permute_nd rank mismatch"));
     }
@@ -490,6 +542,12 @@ pub fn cat_dim(
     if tensors.is_empty() {
         return Err(ComputeError::InvalidArgument("cat_dim requires at least 1 tensor"));
     }
+    let contig: Vec<std::borrow::Cow<'_, DenseTensor>> = tensors
+        .iter()
+        .map(|t| t.as_contiguous(ctx))
+        .collect::<ComputeResult<Vec<_>>>()?;
+    let tensors: Vec<&DenseTensor> = contig.iter().map(|c| c.as_ref()).collect();
+    let tensors = tensors.as_slice();
     let first = tensors[0];
     let (outer, _, inner) = outer_dim_inner(first, dim)?;
     let total_dim: usize = tensors.iter().map(|t| t.dims()[dim]).sum();
@@ -514,12 +572,13 @@ pub fn stack_dim(
     }
     let mut unsqueezed = Vec::with_capacity(tensors.len());
     for t in tensors {
-        let mut d = dims_i64(t);
+        let tc = t.as_contiguous(ctx)?;
+        let mut d = dims_i64(tc.as_ref());
         if dim > d.len() {
             return Err(ComputeError::InvalidArgument("stack_dim out of range"));
         }
         d.insert(dim, 1);
-        unsqueezed.push(t.reshape(&d)?);
+        unsqueezed.push(tc.reshape(&d)?);
     }
     let refs: Vec<&DenseTensor> = unsqueezed.iter().collect();
     cat_dim(ctx, &refs, dim)
@@ -532,6 +591,8 @@ pub fn slice_dim(
     start: usize,
     end: usize,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let (outer, in_dim, inner) = outer_dim_inner(x, dim)?;
     if start >= end || end > in_dim {
         return Err(ComputeError::InvalidArgument("slice_dim invalid [start, end)"));
@@ -556,6 +617,8 @@ pub fn slice_dim_bwd(
     start: usize,
     end: usize,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let dy = dy.as_ref();
     let outer: usize = in_dims[..dim].iter().map(|&d| d as usize).product::<usize>().max(1);
     let in_dim = in_dims[dim] as usize;
     let inner: usize = in_dims[dim + 1..].iter().map(|&d| d as usize).product::<usize>().max(1);
@@ -575,6 +638,9 @@ pub fn gather_dim(
     dim: usize,
     indices: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let indices = indices.as_contiguous(ctx)?;
+    let (x, indices) = (x.as_ref(), indices.as_ref());
     let (outer, x_dim, inner) = outer_dim_inner(x, dim)?;
     let idx_dim = indices.dims()[dim];
     let mut out = DenseTensor::allocate(ctx, &dims_i64(indices), x.dtype())?;
@@ -593,6 +659,9 @@ pub fn scatter_add_dim(
     indices: &DenseTensor,
     src: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    let indices = indices.as_contiguous(ctx)?;
+    let src = src.as_contiguous(ctx)?;
+    let (indices, src) = (indices.as_ref(), src.as_ref());
     let outer: usize = out_dims[..dim].iter().map(|&d| d as usize).product::<usize>().max(1);
     let out_dim = out_dims[dim] as usize;
     let inner: usize = out_dims[dim + 1..].iter().map(|&d| d as usize).product::<usize>().max(1);
@@ -612,6 +681,9 @@ pub fn index_select(
     dim: usize,
     indices: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let indices = indices.as_contiguous(ctx)?;
+    let (x, indices) = (x.as_ref(), indices.as_ref());
     let (outer, x_dim, inner) = outer_dim_inner(x, dim)?;
     let n_idx = indices.numel();
     let mut od = dims_i64(x);
@@ -632,6 +704,9 @@ pub fn index_select_bwd(
     in_dims: &[i64],
     dim: usize,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let indices = indices.as_contiguous(ctx)?;
+    let (dy, indices) = (dy.as_ref(), indices.as_ref());
     let outer: usize = in_dims[..dim].iter().map(|&d| d as usize).product::<usize>().max(1);
     let x_dim = in_dims[dim] as usize;
     let inner: usize = in_dims[dim + 1..].iter().map(|&d| d as usize).product::<usize>().max(1);

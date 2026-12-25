@@ -28,9 +28,42 @@ pub fn make_contiguous(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<D
             return Ok(out);
         }
         DomainDispatchMode::HostBridged | DomainDispatchMode::NativeCuda => {
-            let cpu = shared_cpu_bridge_ctx()?;
-            let xh = x.to_device(ctx, &cpu)?;
-            return make_contiguous(&cpu, &xh)?.to_device(&cpu, ctx);
+            // Copy full underlying storage buffer to host, materialize strided view on CPU,
+            // and upload contiguous bytes back to `ctx` (zero recursion with `to_device`).
+            let raw_len = x.buffer().byte_len();
+            let mut raw_src = vec![0u8; raw_len];
+            if raw_len > 0 {
+                ctx.device().copy_async(
+                    ctx.stream().as_ref(),
+                    synop_hal::CopyEndpoint::device_buf(x.buffer(), 0),
+                    synop_hal::CopyEndpoint::host_slice_mut(&mut raw_src, false),
+                    raw_len,
+                )?;
+                ctx.synchronize()?;
+            }
+            let bsz = x.dtype().byte_size();
+            let strides = x.strides_slice();
+            let mut d_arr = [1usize; 8];
+            let mut s_arr = [0isize; 8];
+            for i in 0..rank {
+                d_arr[i] = dims[i];
+                s_arr[i] = strides[i] as isize;
+            }
+            let off_i = x.storage_offset() as isize;
+            let mut dst_bytes = vec![0u8; numel * bsz];
+            for idx in 0..numel {
+                let mut rem = idx;
+                let mut src_off = off_i;
+                for i in (0..rank).rev() {
+                    let c = rem % d_arr[i];
+                    rem /= d_arr[i];
+                    src_off += (c as isize) * s_arr[i];
+                }
+                let src_byte = (src_off as usize) * bsz;
+                dst_bytes[idx * bsz..(idx + 1) * bsz]
+                    .copy_from_slice(&raw_src[src_byte..src_byte + bsz]);
+            }
+            return DenseTensor::from_raw_bytes(ctx, &out_dims, x.storage_format(), &dst_bytes);
         }
         DomainDispatchMode::NativeCpu => {}
     }

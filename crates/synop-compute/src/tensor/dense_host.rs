@@ -55,14 +55,33 @@ impl DenseTensor {
     }
 
     /// Validates that all host-accessible `F32` / `F64` elements of this tensor are finite
-    /// (`!is_nan() && !is_infinite()`), returning `Err(ComputeError::NonFinite { op, index, kind })`
-    /// on the first offending element.
+    /// (`!is_nan() && !is_infinite()`), including non-contiguous strided/offset views.
     pub fn assert_finite(&self, op: &'static str) -> ComputeResult<()> {
         match self.format {
             StorageFormat::Dense(ScalarDType::F32) => {
                 if let Ok(vals) = self.as_host_f32() {
                     validate_slice_f32(vals)
                         .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind })?;
+                } else if let Some(bytes) = self.storage.as_host_slice() {
+                    let rank = self.rank();
+                    let dims = self.dims();
+                    let off_i = self.storage_offset as isize;
+                    for idx in 0..self.numel {
+                        let mut rem = idx;
+                        let mut src_off = off_i;
+                        for i in (0..rank).rev() {
+                            let c = rem % dims[i];
+                            rem /= dims[i];
+                            src_off += (c as isize) * (self.strides[i] as isize);
+                        }
+                        let b = (src_off as usize) * 4;
+                        if b + 4 <= bytes.len() {
+                            let v = f32::from_ne_bytes([bytes[b], bytes[b + 1], bytes[b + 2], bytes[b + 3]]);
+                            if let Some(kind) = synop_dtype::NonFiniteError::classify_f32(v) {
+                                return Err(ComputeError::NonFinite { op, index: idx, kind });
+                            }
+                        }
+                    }
                 }
             }
             StorageFormat::Dense(ScalarDType::F64) => {
@@ -75,6 +94,29 @@ impl DenseTensor {
                     }
                     validate_slice_f64(&vals)
                         .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind })?;
+                } else if let Some(bytes) = self.storage.as_host_slice() {
+                    let rank = self.rank();
+                    let dims = self.dims();
+                    let off_i = self.storage_offset as isize;
+                    for idx in 0..self.numel {
+                        let mut rem = idx;
+                        let mut src_off = off_i;
+                        for i in (0..rank).rev() {
+                            let c = rem % dims[i];
+                            rem /= dims[i];
+                            src_off += (c as isize) * (self.strides[i] as isize);
+                        }
+                        let b = (src_off as usize) * 8;
+                        if b + 8 <= bytes.len() {
+                            let v = f64::from_ne_bytes([
+                                bytes[b], bytes[b + 1], bytes[b + 2], bytes[b + 3],
+                                bytes[b + 4], bytes[b + 5], bytes[b + 6], bytes[b + 7],
+                            ]);
+                            if let Some(kind) = synop_dtype::NonFiniteError::classify_f64(v) {
+                                return Err(ComputeError::NonFinite { op, index: idx, kind });
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
@@ -99,6 +141,9 @@ impl DenseTensor {
     pub fn to_f32_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<f32>> {
         if self.numel == 0 {
             return Ok(Vec::new());
+        }
+        if !self.is_contiguous() {
+            return self.contiguous(ctx)?.to_f32_vec(ctx);
         }
         // Fast host-direct single-allocation path on CPU (avoids 3x copy + sync!)
         if ctx.device_kind() == DeviceKind::CPU {
@@ -188,6 +233,9 @@ impl DenseTensor {
         if self.dtype != ScalarDType::BF16 {
             return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::BF16"));
         }
+        if !self.is_contiguous() {
+            return self.contiguous(ctx)?.to_bf16_vec(ctx);
+        }
         let byte_len = self.numel * 2;
         if byte_len == 0 {
             return Ok(Vec::new());
@@ -229,6 +277,9 @@ impl DenseTensor {
     pub fn to_u32_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<u32>> {
         if self.dtype != ScalarDType::U32 {
             return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::U32"));
+        }
+        if !self.is_contiguous() {
+            return self.contiguous(ctx)?.to_u32_vec(ctx);
         }
         let byte_len = self.numel * 4;
         if byte_len == 0 {
@@ -537,6 +588,20 @@ impl DenseTensor {
         crate::tensor::make_contiguous(ctx, self)
     }
 
+    /// Zero-allocation borrow if already contiguous (`storage_offset == 0` and row-major strides),
+    /// or materializes a contiguous copy on `ctx` otherwise.
+    #[inline]
+    pub fn as_contiguous<'a>(
+        &'a self,
+        ctx: &ComputeContext,
+    ) -> ComputeResult<std::borrow::Cow<'a, Self>> {
+        if self.is_contiguous() {
+            Ok(std::borrow::Cow::Borrowed(self))
+        } else {
+            Ok(std::borrow::Cow::Owned(crate::tensor::make_contiguous(ctx, self)?))
+        }
+    }
+
     pub const fn meta(&self) -> TensorMetaSpec {
         self.meta
     }
@@ -570,6 +635,11 @@ impl DenseTensor {
     }
 
     pub fn as_host_bytes(&self) -> ComputeResult<&[u8]> {
+        if !self.is_contiguous() {
+            return Err(ComputeError::InvalidArgument(
+                "as_host_bytes requires a contiguous tensor with zero storage offset",
+            ));
+        }
         let bytes = self
             .storage
             .as_host_slice()
@@ -578,6 +648,11 @@ impl DenseTensor {
     }
 
     pub(crate) fn as_host_bytes_mut(&mut self) -> ComputeResult<&mut [u8]> {
+        if !self.is_contiguous() {
+            return Err(ComputeError::InvalidArgument(
+                "as_host_bytes_mut requires a contiguous tensor with zero storage offset",
+            ));
+        }
         if self.immutable {
             return Err(ComputeError::InvalidArgument(
                 "cannot obtain mutable host bytes from immutable tensor",
@@ -656,8 +731,13 @@ impl DenseTensor {
         Ok(())
     }
 
-    /// Direct zero-copy `&[f32]` host view when tensor resides on CPU/UMA.
+    /// Direct zero-copy `&[f32]` host view when tensor resides on CPU/UMA and is contiguous.
     pub fn as_host_f32(&self) -> ComputeResult<&[f32]> {
+        if !self.is_contiguous() {
+            return Err(ComputeError::InvalidArgument(
+                "as_host_f32 requires a contiguous tensor with zero storage offset",
+            ));
+        }
         if self.dtype != ScalarDType::F32 {
             return Err(ComputeError::InvalidArgument("expected F32 tensor"));
         }
@@ -691,6 +771,11 @@ impl DenseTensor {
 
     /// Direct zero-copy `&mut [f32]` host view for CPU/UMA output/in-place tensors.
     pub(crate) fn as_host_f32_mut(&mut self) -> ComputeResult<&mut [f32]> {
+        if !self.is_contiguous() {
+            return Err(ComputeError::InvalidArgument(
+                "as_host_f32_mut requires a contiguous tensor with zero storage offset",
+            ));
+        }
         if self.immutable {
             return Err(ComputeError::InvalidArgument(
                 "cannot obtain mutable f32 slice from immutable tensor",
@@ -730,6 +815,11 @@ impl DenseTensor {
     }
 
     pub fn as_host_u16(&self) -> ComputeResult<&[u16]> {
+        if !self.is_contiguous() {
+            return Err(ComputeError::InvalidArgument(
+                "as_host_u16 requires a contiguous tensor with zero storage offset",
+            ));
+        }
         if self.dtype != ScalarDType::BF16 {
             return Err(ComputeError::InvalidArgument("expected BF16 tensor"));
         }
@@ -762,6 +852,11 @@ impl DenseTensor {
     }
 
     pub(crate) fn as_host_u16_mut(&mut self) -> ComputeResult<&mut [u16]> {
+        if !self.is_contiguous() {
+            return Err(ComputeError::InvalidArgument(
+                "as_host_u16_mut requires a contiguous tensor with zero storage offset",
+            ));
+        }
         if self.immutable {
             return Err(ComputeError::InvalidArgument(
                 "cannot obtain mutable u16 slice from immutable tensor",
@@ -801,6 +896,11 @@ impl DenseTensor {
     }
 
     pub fn as_host_u32(&self) -> ComputeResult<&[u32]> {
+        if !self.is_contiguous() {
+            return Err(ComputeError::InvalidArgument(
+                "as_host_u32 requires a contiguous tensor with zero storage offset",
+            ));
+        }
         if self.dtype != ScalarDType::U32 {
             return Err(ComputeError::InvalidArgument("expected U32 tensor"));
         }
@@ -833,6 +933,11 @@ impl DenseTensor {
     }
 
     pub(crate) fn as_host_u32_mut(&mut self) -> ComputeResult<&mut [u32]> {
+        if !self.is_contiguous() {
+            return Err(ComputeError::InvalidArgument(
+                "as_host_u32_mut requires a contiguous tensor with zero storage offset",
+            ));
+        }
         if self.immutable {
             return Err(ComputeError::InvalidArgument(
                 "cannot obtain mutable u32 slice from immutable tensor",

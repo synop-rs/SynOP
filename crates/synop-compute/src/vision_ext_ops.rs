@@ -14,6 +14,8 @@ pub fn interpolate_2d(
     mode: InterpolateMode,
     align_corners: bool,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     if x.rank() != 4 {
         return Err(ComputeError::InvalidArgument("interpolate_2d expects 4D NCHW"));
     }
@@ -77,6 +79,8 @@ pub fn pad_2d(
     pad: [usize; 4],
     mode: PadMode,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     if x.rank() != 4 {
         return Err(ComputeError::InvalidArgument("pad_2d expects 4D NCHW"));
     }

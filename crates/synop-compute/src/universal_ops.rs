@@ -23,6 +23,8 @@ pub fn activation(
     x: &DenseTensor,
     op: ActivationOp,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let dt = x.dtype();
     if dt == ScalarDType::BF16
         && x.numel() % 8 == 0
@@ -61,6 +63,9 @@ pub fn activation_bwd(
     x: &DenseTensor,
     op: ActivationOp,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let (dy, x) = (dy.as_ref(), x.as_ref());
     let dt = x.dtype();
     if dt != ScalarDType::F32 || dy.dtype() != ScalarDType::F32 {
         let dy32 = if dy.dtype() == ScalarDType::F32 { dy.clone() } else { dy.cast(ctx, ScalarDType::F32)? };
@@ -144,6 +149,9 @@ pub fn add_bias(
     bias: &DenseTensor,
     axis: usize,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let bias = bias.as_contiguous(ctx)?;
+    let (x, bias) = (x.as_ref(), bias.as_ref());
     let rank = x.rank();
     if axis >= rank {
         return Err(ComputeError::InvalidArgument("add_bias axis out of bounds"));
@@ -207,6 +215,8 @@ pub fn dropout(
     p: f32,
     seed: u64,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ucpu::cpu_dropout_f32(ctx.require_cpu_device()?, x, p, seed, &mut y)?,
@@ -224,6 +234,10 @@ pub fn layernorm(
     beta: &DenseTensor,
     eps: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let x = x.as_contiguous(ctx)?;
+    let gamma = gamma.as_contiguous(ctx)?;
+    let beta = beta.as_contiguous(ctx)?;
+    let (x, gamma, beta) = (x.as_ref(), gamma.as_ref(), beta.as_ref());
     let d = x.dims()[x.rank() - 1];
     let rows = x.numel() / d;
     let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
@@ -256,6 +270,12 @@ pub fn layernorm_bwd(
     mean: &DenseTensor,
     rstd: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let gamma = gamma.as_contiguous(ctx)?;
+    let mean = mean.as_contiguous(ctx)?;
+    let rstd = rstd.as_contiguous(ctx)?;
+    let (dy, x, gamma, mean, rstd) = (dy.as_ref(), x.as_ref(), gamma.as_ref(), mean.as_ref(), rstd.as_ref());
     let d = gamma.numel();
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dg = DenseTensor::allocate(ctx, &[d as i64], ScalarDType::F32)?;
@@ -289,6 +309,10 @@ pub fn groupnorm(
     num_groups: usize,
     eps: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let x = x.as_contiguous(ctx)?;
+    let gamma = gamma.as_contiguous(ctx)?;
+    let beta = beta.as_contiguous(ctx)?;
+    let (x, gamma, beta) = (x.as_ref(), gamma.as_ref(), beta.as_ref());
     let xd = x.dims();
     let (n, c) = (xd[0], xd[1]);
     if num_groups == 0 || c % num_groups != 0 {
@@ -337,6 +361,12 @@ pub fn groupnorm_bwd(
     rstd: &DenseTensor,
     num_groups: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let gamma = gamma.as_contiguous(ctx)?;
+    let mean = mean.as_contiguous(ctx)?;
+    let rstd = rstd.as_contiguous(ctx)?;
+    let (dy, x, gamma, mean, rstd) = (dy.as_ref(), x.as_ref(), gamma.as_ref(), mean.as_ref(), rstd.as_ref());
     let c = gamma.numel();
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dg = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
@@ -385,6 +415,12 @@ pub fn batchnorm2d(
     momentum: f32,
     eps: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    let x = x.as_contiguous(ctx)?;
+    let gamma = gamma.as_contiguous(ctx)?;
+    let beta = beta.as_contiguous(ctx)?;
+    let running_mean = running_mean.as_contiguous(ctx)?;
+    let running_var = running_var.as_contiguous(ctx)?;
+    let (x, gamma, beta, running_mean, running_var) = (x.as_ref(), gamma.as_ref(), beta.as_ref(), running_mean.as_ref(), running_var.as_ref());
     let c = x.dims()[1];
     let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut sm = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
@@ -481,6 +517,13 @@ pub fn conv2d(
     dilation: [usize; 2],
     groups: usize,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let w = w.as_contiguous(ctx)?;
+    let bias_owned = match bias {
+        Some(b) => Some(b.as_contiguous(ctx)?),
+        None => None,
+    };
+    let (x, w, bias) = (x.as_ref(), w.as_ref(), bias_owned.as_deref());
     let xd = x.dims();
     let wd = w.dims();
     let (n, h_in, w_in) = (xd[0], xd[2], xd[3]);
@@ -524,6 +567,10 @@ pub fn conv2d_bwd(
     dilation: [usize; 2],
     groups: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let w = w.as_contiguous(ctx)?;
+    let (dy, x, w) = (dy.as_ref(), x.as_ref(), w.as_ref());
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dw = DenseTensor::allocate(ctx, &dims_vec(w), w.dtype())?;
     let mut db = if has_bias {
@@ -575,6 +622,9 @@ pub fn conv1d(
     dilation: usize,
     groups: usize,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let w = w.as_contiguous(ctx)?;
+    let (x, w) = (x.as_ref(), w.as_ref());
     let xd = x.dims();
     let wd = w.dims();
     let x4 = x.reshape(&[xd[0] as i64, xd[1] as i64, 1, xd[2] as i64])?;
@@ -605,6 +655,10 @@ pub fn conv1d_bwd(
     dilation: usize,
     groups: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let w = w.as_contiguous(ctx)?;
+    let (dy, x, w) = (dy.as_ref(), x.as_ref(), w.as_ref());
     let dyd = dy.dims();
     let xd = x.dims();
     let wd = w.dims();
@@ -635,6 +689,8 @@ pub fn max_pool2d(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let xd = x.dims();
     let h_out = (xd[2] + 2 * padding[0] - kernel[0]) / stride[0] + 1;
     let w_out = (xd[3] + 2 * padding[1] - kernel[1]) / stride[1] + 1;
@@ -665,6 +721,9 @@ pub fn max_pool2d_bwd(
     argmax: &DenseTensor,
     in_dims: &[i64],
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let argmax = argmax.as_contiguous(ctx)?;
+    let (dy, argmax) = (dy.as_ref(), argmax.as_ref());
     let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
@@ -683,6 +742,8 @@ pub fn avg_pool2d(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let xd = x.dims();
     let h_out = (xd[2] + 2 * padding[0] - kernel[0]) / stride[0] + 1;
     let w_out = (xd[3] + 2 * padding[1] - kernel[1]) / stride[1] + 1;
@@ -741,6 +802,8 @@ pub fn adaptive_avg_pool2d(
     x: &DenseTensor,
     out_hw: [usize; 2],
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let xd = x.dims();
     let mut out = DenseTensor::allocate(
         ctx,
@@ -802,6 +865,9 @@ pub fn mse_loss_fwd_bwd(
     pred: &DenseTensor,
     target: &DenseTensor,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    let pred = pred.as_contiguous(ctx)?;
+    let target = target.as_contiguous(ctx)?;
+    let (pred, target) = (pred.as_ref(), target.as_ref());
     let (loss, dp) = match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dp = DenseTensor::allocate(ctx, &dims_vec(pred), pred.dtype())?;
@@ -833,6 +899,9 @@ pub fn l1_loss_fwd_bwd(
     pred: &DenseTensor,
     target: &DenseTensor,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    let pred = pred.as_contiguous(ctx)?;
+    let target = target.as_contiguous(ctx)?;
+    let (pred, target) = (pred.as_ref(), target.as_ref());
     let mut dp = DenseTensor::allocate(ctx, &dims_vec(pred), pred.dtype())?;
     let loss = match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ucpu::cpu_l1_loss_fwd_bwd_f32(pred, target, &mut dp)?,
@@ -852,6 +921,9 @@ pub fn huber_loss_fwd_bwd(
     target: &DenseTensor,
     delta: f32,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    let pred = pred.as_contiguous(ctx)?;
+    let target = target.as_contiguous(ctx)?;
+    let (pred, target) = (pred.as_ref(), target.as_ref());
     let mut dp = DenseTensor::allocate(ctx, &dims_vec(pred), pred.dtype())?;
     let loss = match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ucpu::cpu_huber_loss_fwd_bwd_f32(pred, target, delta, &mut dp)?,
@@ -870,6 +942,9 @@ pub fn bce_with_logits_fwd_bwd(
     logits: &DenseTensor,
     targets: &DenseTensor,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    let logits = logits.as_contiguous(ctx)?;
+    let targets = targets.as_contiguous(ctx)?;
+    let (logits, targets) = (logits.as_ref(), targets.as_ref());
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(logits), logits.dtype())?;
     let loss = match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ucpu::cpu_bce_with_logits_fwd_bwd_f32(logits, targets, &mut dx)?,
@@ -892,6 +967,9 @@ pub fn kl_div_fwd_bwd(
     log_probs: &DenseTensor,
     target_probs: &DenseTensor,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    let log_probs = log_probs.as_contiguous(ctx)?;
+    let target_probs = target_probs.as_contiguous(ctx)?;
+    let (log_probs, target_probs) = (log_probs.as_ref(), target_probs.as_ref());
     let rows = log_probs.dims()[0];
     let mut dlq = DenseTensor::allocate(ctx, &dims_vec(log_probs), log_probs.dtype())?;
     let loss = match resolve_dispatch_mode(ctx)? {

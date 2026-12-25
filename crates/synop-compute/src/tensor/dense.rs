@@ -293,8 +293,11 @@ impl DenseTensor {
         Ok(t)
     }
 
-    /// Downloads raw payload bytes of this tensor from its device to host.
+    /// Downloads raw payload bytes of this tensor from its device to host (strided-view safe).
     pub fn to_raw_bytes(&self, ctx: &ComputeContext) -> ComputeResult<Vec<u8>> {
+        if !self.is_contiguous() {
+            return self.contiguous(ctx)?.to_raw_bytes(ctx);
+        }
         let mut out = vec![0u8; self.byte_len];
         if self.byte_len > 0 {
             ctx.device().copy_async(
@@ -417,8 +420,13 @@ impl DenseTensor {
         self.ensure_unique_storage(ctx)
     }
 
-    /// Copy-on-Write guard detaching shared storage into a fresh device buffer if `strong_count > 1`.
+    /// Copy-on-Write guard detaching shared or non-contiguous storage into a fresh contiguous buffer.
     pub fn ensure_unique_storage(&mut self, ctx: &ComputeContext) -> ComputeResult<()> {
+        if !self.is_contiguous() {
+            let c = self.contiguous(ctx)?;
+            *self = c;
+            return Ok(());
+        }
         if Arc::strong_count(&self.storage) <= 1 {
             return Ok(());
         }
@@ -439,6 +447,9 @@ impl DenseTensor {
 
     /// Casts a dense tensor to ANY of the 33 [`ScalarDType`]s via `BackendRegistry` (native GPU cast or exact 33×33 bridge).
     pub fn cast(&self, ctx: &ComputeContext, target: ScalarDType) -> ComputeResult<Self> {
+        if !self.is_contiguous() {
+            return self.contiguous(ctx)?.cast(ctx, target);
+        }
         if let StorageFormat::Dense(src_dt) = self.format {
             if src_dt == target {
                 return Ok(self.clone());

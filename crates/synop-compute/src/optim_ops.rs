@@ -319,6 +319,9 @@ pub fn unscale_and_check_finite(
 }
 
 pub fn prelu(ctx: &ComputeContext, x: &DenseTensor, weight: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let weight = weight.as_contiguous(ctx)?;
+    let (x, weight) = (x.as_ref(), weight.as_ref());
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_prelu_fwd_f32(ctx.require_cpu_device()?, x, weight, &mut out)?,
@@ -334,6 +337,10 @@ pub fn prelu_bwd(
     x: &DenseTensor,
     weight: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let x = x.as_contiguous(ctx)?;
+    let weight = weight.as_contiguous(ctx)?;
+    let (dy, x, weight) = (dy.as_ref(), x.as_ref(), weight.as_ref());
     let mut dx = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     let mut dw = DenseTensor::allocate(ctx, &dims_i64(weight), weight.dtype())?;
     match resolve_dispatch_mode(ctx)? {
@@ -345,6 +352,8 @@ pub fn prelu_bwd(
 }
 
 pub fn log_softmax(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let x = x.as_ref();
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_log_softmax_fwd_f32(ctx.require_cpu_device()?, x, &mut out)?,
@@ -359,6 +368,9 @@ pub fn log_softmax_bwd(
     dy: &DenseTensor,
     y: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    let dy = dy.as_contiguous(ctx)?;
+    let y = y.as_contiguous(ctx)?;
+    let (dy, y) = (dy.as_ref(), y.as_ref());
     let mut dx = DenseTensor::allocate(ctx, &dims_i64(y), y.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_log_softmax_bwd_f32(dy, y, &mut dx)?,
@@ -369,6 +381,9 @@ pub fn log_softmax_bwd(
 }
 
 pub fn geglu(ctx: &ComputeContext, gate: &DenseTensor, up: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let gate = gate.as_contiguous(ctx)?;
+    let up = up.as_contiguous(ctx)?;
+    let (gate, up) = (gate.as_ref(), up.as_ref());
     let mut out = DenseTensor::allocate(ctx, &dims_i64(gate), gate.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_geglu_fwd_f32(ctx.require_cpu_device()?, gate, up, &mut out)?,
@@ -384,6 +399,10 @@ pub fn geglu_bwd(
     gate: &DenseTensor,
     up: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let dy = dy.as_contiguous(ctx)?;
+    let gate = gate.as_contiguous(ctx)?;
+    let up = up.as_contiguous(ctx)?;
+    let (dy, gate, up) = (dy.as_ref(), gate.as_ref(), up.as_ref());
     let mut dgate = DenseTensor::allocate(ctx, &dims_i64(gate), gate.dtype())?;
     let mut dup = DenseTensor::allocate(ctx, &dims_i64(up), up.dtype())?;
     match resolve_dispatch_mode(ctx)? {

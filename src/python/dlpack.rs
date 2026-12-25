@@ -191,6 +191,12 @@ pub(super) fn dlpack_device_tuple(t: &DenseTensor) -> PyResult<(i32, i32)> {
 
 pub(super) fn export_dlpack(py: Python<'_>, t: &DenseTensor) -> PyResult<PyObject> {
     let ctx = ctx_for_tensor(t)?;
+    // Materialize non-contiguous / offset views so every DLPack consumer (PyTorch/NumPy/JAX)
+    // sees exact zero-offset row-major payloads without stride/offset mismatches.
+    let owned = t
+        .contiguous(&ctx)
+        .map_err(|e| PyRuntimeError::new_err(format!("__dlpack__ contiguous: {e:?}")))?;
+    let t = &owned;
     ctx.synchronize()
         .map_err(|e| PyRuntimeError::new_err(format!("__dlpack__ sync: {e:?}")))?;
     let dl_dev = device_handle_to_dl(t.buffer().device())?;
@@ -205,7 +211,7 @@ pub(super) fn export_dlpack(py: Python<'_>, t: &DenseTensor) -> PyResult<PyObjec
 
     let data_ptr = t.buffer().raw_ptr() as *mut c_void;
     let mut export_ctx = Box::new(DlPackExportCtx {
-        _tensor: t.clone(),
+        _tensor: owned,
         _shape: shape,
         _strides: strides,
     });
