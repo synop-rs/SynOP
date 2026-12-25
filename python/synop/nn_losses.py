@@ -6,7 +6,7 @@ import math
 from typing import Any, Callable, Optional
 import numpy as np
 
-from synop._core import Tensor, autograd as _ag
+from synop._core import Tensor, autograd as _ag, compute as _compute
 from synop._nn_module import Module
 from synop.engine import LossValue, get_active_engine
 from synop.ops._common import _from_np, _tensor_device, _to_np
@@ -62,6 +62,11 @@ def nll_loss(
         ign = int(ignore_index) if ignore_index >= 0 else None
         loss_val, loss_id = tape.nll_loss(input, t_raw, ign, reduction)
         return LossValue(loss_val, loss_id, eng)
+    if isinstance(input, Tensor) and input.dim() == 2 and weight is None and reduction in ("mean", "sum"):
+        t_u32 = target.cast("u32") if isinstance(target, Tensor) else _from_np(_to_np(target).astype(np.uint32), device=_tensor_device(input))
+        ign = int(ignore_index) if ignore_index >= 0 else None
+        loss_val, _ = _compute.nll_loss_fwd_bwd(input, t_u32, ign, reduction)
+        return _from_np(np.array([float(loss_val)], dtype=np.float32), device=_tensor_device(input))
     x = _to_np(input, dtype=np.float64)
     t = _to_np(target).astype(np.int64)
     w = _to_np(weight, dtype=np.float64) if weight is not None else None
@@ -115,6 +120,18 @@ def cross_entropy_loss_fn(
         tape = eng.ensure_tape()
         loss_val, loss_id = tape.cross_entropy_loss(input, _raw_tensor(target))
         return LossValue(loss_val, loss_id, eng)
+    if (
+        isinstance(input, Tensor)
+        and input.dim() == 2
+        and weight is None
+        and ignore_index == -100
+        and reduction == "mean"
+        and label_smoothing == 0.0
+        and (not isinstance(target, Tensor) or not target.is_floating_point())
+    ):
+        t_u32 = target.cast("u32") if isinstance(target, Tensor) else _from_np(_to_np(target).astype(np.uint32), device=_tensor_device(input))
+        loss_val, _ = _compute.cross_entropy_fwd_bwd(input, t_u32)
+        return _from_np(np.array([float(loss_val)], dtype=np.float32), device=_tensor_device(input))
     x = _to_np(input, dtype=np.float64)
     t = _to_np(target)
     # log_softmax along dim=1
@@ -203,6 +220,9 @@ def l1_loss(input: Any, target: Any, reduction: str = "mean"):
         tape = eng.ensure_tape()
         loss_val, loss_id = tape.l1_loss(input, _raw_tensor(target))
         return LossValue(loss_val, loss_id, eng)
+    if isinstance(input, Tensor) and isinstance(target, Tensor) and reduction == "mean" and input.shape == target.shape:
+        loss_val, _ = _compute.l1_loss_fwd_bwd(input, target)
+        return _from_np(np.array([float(loss_val)], dtype=np.float32), device=_tensor_device(input))
     diff = np.abs(_to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64))
     return _wrap_loss(_reduce(diff, reduction), input)
 
@@ -213,6 +233,9 @@ def mse_loss_fn(input: Any, target: Any, reduction: str = "mean"):
         tape = eng.ensure_tape()
         loss_val, loss_id = tape.mse_loss(input, _raw_tensor(target))
         return LossValue(loss_val, loss_id, eng)
+    if isinstance(input, Tensor) and isinstance(target, Tensor) and reduction == "mean" and input.shape == target.shape:
+        loss_val, _ = _compute.mse_loss_fwd_bwd(input, target)
+        return _from_np(np.array([float(loss_val)], dtype=np.float32), device=_tensor_device(input))
     diff = _to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64)
     return _wrap_loss(_reduce(diff * diff, reduction), input)
 
@@ -223,6 +246,9 @@ def smooth_l1_loss(input: Any, target: Any, reduction: str = "mean", beta: float
         tape = eng.ensure_tape()
         loss_val, loss_id = tape.smooth_l1_loss(input, _raw_tensor(target), float(beta), reduction)
         return LossValue(loss_val, loss_id, eng)
+    if isinstance(input, Tensor) and isinstance(target, Tensor) and reduction in ("mean", "sum") and input.shape == target.shape and beta > 0.0:
+        loss_val, _ = _compute.smooth_l1_loss_fwd_bwd(input, target, float(beta), reduction)
+        return _from_np(np.array([float(loss_val)], dtype=np.float32), device=_tensor_device(input))
     diff = np.abs(_to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64))
     b = float(beta)
     if b == 0.0:
@@ -238,6 +264,9 @@ def huber_loss(input: Any, target: Any, reduction: str = "mean", delta: float = 
         tape = eng.ensure_tape()
         loss_val, loss_id = tape.huber_loss(input, _raw_tensor(target), float(delta))
         return LossValue(loss_val, loss_id, eng)
+    if isinstance(input, Tensor) and isinstance(target, Tensor) and reduction == "mean" and input.shape == target.shape:
+        loss_val, _ = _compute.huber_loss_fwd_bwd(input, target, float(delta))
+        return _from_np(np.array([float(loss_val)], dtype=np.float32), device=_tensor_device(input))
     diff = np.abs(_to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64))
     d = float(delta)
     loss = np.where(diff < d, 0.5 * diff * diff, d * (diff - 0.5 * d))
@@ -250,6 +279,9 @@ def kl_div(input: Any, target: Any, reduction: str = "mean", log_target: bool = 
         tape = eng.ensure_tape()
         loss_val, loss_id = tape.kl_div_loss(input, _raw_tensor(target))
         return LossValue(loss_val, loss_id, eng)
+    if isinstance(input, Tensor) and isinstance(target, Tensor) and not log_target and reduction == "batchmean" and input.shape == target.shape:
+        loss_val, _ = _compute.kl_div_fwd_bwd(input, target)
+        return _from_np(np.array([float(loss_val)], dtype=np.float32), device=_tensor_device(input))
     x = _to_np(input, dtype=np.float64)
     y = _to_np(target, dtype=np.float64)
     if log_target:

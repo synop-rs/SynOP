@@ -177,20 +177,25 @@ def kaiming_normal_(
 
 
 def orthogonal_(tensor: Any, gain: float = 1.0, generator: Optional[np.random.Generator] = None):
+    """Orthogonal matrix initialization backed by SynOP Layer 2 Rust Householder QR (`synop.linalg.qr`)."""
+    from synop import linalg as _slinalg
+
     shape = _shape_of(tensor)
     if len(shape) < 2:
         raise ValueError("Only tensors with 2 or more dimensions are supported for orthogonal_")
     rows = shape[0]
     cols = int(np.prod(shape[1:]))
     rng = generator if generator is not None else np.random.default_rng()
-    flattened = rng.normal(0.0, 1.0, size=(rows, cols))
+    flattened = rng.normal(0.0, 1.0, size=(rows, cols)).astype(np.float32)
     if rows < cols:
         flattened = flattened.T
-    q, r = np.linalg.qr(flattened)
+    q_t, r_t = _slinalg.qr(_from_np(flattened))
+    q = _to_np(q_t, dtype=np.float64)
+    r = _to_np(r_t, dtype=np.float64)
     d = np.diag(r)
     ph = np.sign(d)
     ph[ph == 0] = 1.0
-    q *= ph
+    q = q * ph
     if rows < cols:
         q = q.T
     return _assign_tensor(tensor, (q * float(gain)).reshape(shape))

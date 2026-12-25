@@ -93,6 +93,9 @@ def scaled_dot_product_attention(
         k_t = key if isinstance(key, _TrackedTensor) else tape.leaf(key, requires_grad=False)
         v_t = value if isinstance(value, _TrackedTensor) else tape.leaf(value, requires_grad=False)
         return tape.sdpa(query, k_t, v_t, bool(is_causal))
+    if isinstance(query, Tensor) and isinstance(key, Tensor) and isinstance(value, Tensor) and attn_mask is None and dropout_p == 0.0 and scale is None and query.dim() == 4:
+        out, _ = _compute.sdpa(query, key, value, bool(is_causal))
+        return out
     q = _to_np(query, dtype=np.float64)
     k = _to_np(key, dtype=np.float64)
     v = _to_np(value, dtype=np.float64)
@@ -127,6 +130,8 @@ def conv1d(input: Any, weight: Any, bias: Any = None, stride: int = 1, padding: 
         w_t = weight if isinstance(weight, _TrackedTensor) else tape.leaf(weight, requires_grad=False)
         b_t = None if bias is None else (bias if isinstance(bias, _TrackedTensor) else tape.leaf(bias, requires_grad=False))
         return tape.conv1d(input, w_t, b_t, int(stride), int(padding), int(dilation), int(groups))
+    if isinstance(input, Tensor) and isinstance(weight, Tensor) and (bias is None or isinstance(bias, Tensor)):
+        return _compute.conv1d(input, weight, bias, int(stride), int(padding), int(dilation), int(groups))
     x = _to_np(input, dtype=np.float64)
     w = _to_np(weight, dtype=np.float64)
     n, ci, l = x.shape
@@ -149,14 +154,16 @@ def conv1d(input: Any, weight: Any, bias: Any = None, stride: int = 1, padding: 
 
 
 def conv2d(input: Any, weight: Any, bias: Any = None, stride: Any = 1, padding: Any = 0, dilation: Any = 1, groups: int = 1):
+    st = [int(stride), int(stride)] if isinstance(stride, int) else [int(stride[0]), int(stride[1])]
+    pd = [int(padding), int(padding)] if isinstance(padding, int) else [int(padding[0]), int(padding[1])]
+    dl = [int(dilation), int(dilation)] if isinstance(dilation, int) else [int(dilation[0]), int(dilation[1])]
     if isinstance(input, _TrackedTensor):
         tape = get_active_engine().ensure_tape()
         w_t = weight if isinstance(weight, _TrackedTensor) else tape.leaf(weight, requires_grad=False)
         b_t = None if bias is None else (bias if isinstance(bias, _TrackedTensor) else tape.leaf(bias, requires_grad=False))
-        st = [int(stride), int(stride)] if isinstance(stride, int) else [int(stride[0]), int(stride[1])]
-        pd = [int(padding), int(padding)] if isinstance(padding, int) else [int(padding[0]), int(padding[1])]
-        dl = [int(dilation), int(dilation)] if isinstance(dilation, int) else [int(dilation[0]), int(dilation[1])]
         return tape.conv2d(input, w_t, b_t, st, pd, dl, int(groups))
+    if isinstance(input, Tensor) and isinstance(weight, Tensor) and (bias is None or isinstance(bias, Tensor)):
+        return _compute.conv2d(input, weight, bias, st, pd, dl, int(groups))
     x = _to_np(input, dtype=np.float64)
     w = _to_np(weight, dtype=np.float64)
     n, ci, h, wd = x.shape
@@ -251,12 +258,14 @@ def max_pool1d(input: Any, kernel_size: int, stride: Optional[int] = None, paddi
 
 
 def max_pool2d(input: Any, kernel_size: Any, stride: Any = None, padding: Any = 0):
+    ks = [int(kernel_size), int(kernel_size)] if isinstance(kernel_size, int) else [int(kernel_size[0]), int(kernel_size[1])]
+    st = None if stride is None else ([int(stride), int(stride)] if isinstance(stride, int) else [int(stride[0]), int(stride[1])])
+    pd = [int(padding), int(padding)] if isinstance(padding, int) else [int(padding[0]), int(padding[1])]
     if isinstance(input, _TrackedTensor):
-        tape = get_active_engine().ensure_tape()
-        ks = [int(kernel_size), int(kernel_size)] if isinstance(kernel_size, int) else [int(kernel_size[0]), int(kernel_size[1])]
-        st = None if stride is None else ([int(stride), int(stride)] if isinstance(stride, int) else [int(stride[0]), int(stride[1])])
-        pd = [int(padding), int(padding)] if isinstance(padding, int) else [int(padding[0]), int(padding[1])]
-        return tape.max_pool2d(input, ks, st, pd)
+        return get_active_engine().ensure_tape().max_pool2d(input, ks, st, pd)
+    if isinstance(input, Tensor):
+        out, _ = _compute.max_pool2d(input, ks, st, pd)
+        return out
     arr = _to_np(input)
     kh, kw = (kernel_size, kernel_size) if isinstance(kernel_size, int) else tuple(kernel_size)
     sh, sw = (kh, kw) if stride is None else ((stride, stride) if isinstance(stride, int) else tuple(stride))
@@ -281,12 +290,13 @@ def avg_pool1d(input: Any, kernel_size: int, stride: Optional[int] = None, paddi
 
 
 def avg_pool2d(input: Any, kernel_size: Any, stride: Any = None, padding: Any = 0):
+    ks = [int(kernel_size), int(kernel_size)] if isinstance(kernel_size, int) else [int(kernel_size[0]), int(kernel_size[1])]
+    st = None if stride is None else ([int(stride), int(stride)] if isinstance(stride, int) else [int(stride[0]), int(stride[1])])
+    pd = [int(padding), int(padding)] if isinstance(padding, int) else [int(padding[0]), int(padding[1])]
     if isinstance(input, _TrackedTensor):
-        tape = get_active_engine().ensure_tape()
-        ks = [int(kernel_size), int(kernel_size)] if isinstance(kernel_size, int) else [int(kernel_size[0]), int(kernel_size[1])]
-        st = None if stride is None else ([int(stride), int(stride)] if isinstance(stride, int) else [int(stride[0]), int(stride[1])])
-        pd = [int(padding), int(padding)] if isinstance(padding, int) else [int(padding[0]), int(padding[1])]
-        return tape.avg_pool2d(input, ks, st, pd)
+        return get_active_engine().ensure_tape().avg_pool2d(input, ks, st, pd)
+    if isinstance(input, Tensor):
+        return _compute.avg_pool2d(input, ks, st, pd)
     arr = _to_np(input)
     kh, kw = (kernel_size, kernel_size) if isinstance(kernel_size, int) else tuple(kernel_size)
     sh, sw = (kh, kw) if stride is None else ((stride, stride) if isinstance(stride, int) else tuple(stride))
@@ -312,9 +322,11 @@ def adaptive_avg_pool1d(input: Any, output_size: int):
 
 
 def adaptive_avg_pool2d(input: Any, output_size: Any):
+    oh, ow = (int(output_size), int(output_size)) if isinstance(output_size, int) else (int(output_size[0]), int(output_size[1]))
     if isinstance(input, _TrackedTensor):
-        oh, ow = (int(output_size), int(output_size)) if isinstance(output_size, int) else (int(output_size[0]), int(output_size[1]))
         return get_active_engine().ensure_tape().adaptive_avg_pool2d(input, [oh, ow])
+    if isinstance(input, Tensor):
+        return _compute.adaptive_avg_pool2d(input, [oh, ow])
     return adaptive_avg_pool(input, output_size)
 
 
@@ -358,6 +370,8 @@ def layer_norm(input: Any, normalized_shape: Sequence[int], weight: Any = None, 
         g_t = tape.leaf(Tensor.ones([ns[0]]), requires_grad=False) if weight is None else (weight if isinstance(weight, _TrackedTensor) else tape.leaf(weight, requires_grad=False))
         b_t = tape.leaf(Tensor.zeros([ns[0]]), requires_grad=False) if bias is None else (bias if isinstance(bias, _TrackedTensor) else tape.leaf(bias, requires_grad=False))
         return tape.layernorm(input, g_t, b_t, float(eps))
+    if isinstance(input, Tensor) and len(ns) == 1 and (weight is None or isinstance(weight, Tensor)) and (bias is None or isinstance(bias, Tensor)):
+        return _compute.layernorm(input, weight, bias, float(eps))
     arr = _to_np(input, dtype=np.float64)
     axes = tuple(range(arr.ndim - len(ns), arr.ndim))
     mean = arr.mean(axis=axes, keepdims=True)
@@ -377,6 +391,11 @@ def group_norm(input: Any, num_groups: int, weight: Any = None, bias: Any = None
         g_t = tape.leaf(Tensor.ones([c]), requires_grad=False) if weight is None else (weight if isinstance(weight, _TrackedTensor) else tape.leaf(weight, requires_grad=False))
         b_t = tape.leaf(Tensor.zeros([c]), requires_grad=False) if bias is None else (bias if isinstance(bias, _TrackedTensor) else tape.leaf(bias, requires_grad=False))
         return tape.groupnorm(input, g_t, b_t, int(num_groups), float(eps))
+    if isinstance(input, Tensor) and (weight is None or isinstance(weight, Tensor)) and (bias is None or isinstance(bias, Tensor)):
+        c = int(input.shape[1])
+        g_t = Tensor.ones([c], device=input.device) if weight is None else weight
+        b_t = Tensor.zeros([c], device=input.device) if bias is None else bias
+        return _compute.groupnorm(input, g_t, b_t, int(num_groups), float(eps))
     arr = _to_np(input, dtype=np.float64)
     n, c = arr.shape[:2]
     g = int(num_groups)

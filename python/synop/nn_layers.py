@@ -1274,13 +1274,21 @@ class PairwiseDistance(Module):
 
 
 def clip_grad_norm_(parameters: Iterable[Any], max_norm: float, norm_type: float = 2.0) -> float:
+    """Clips parameter gradients using `synop.analysis.vector_norm` (`synop-math::analysis`)."""
+    from synop import analysis as _sanalysis
+
     params = [p for p in parameters if getattr(p, "grad", None) is not None]
     if not params:
         return 0.0
     p_norm = float(norm_type)
     grads = [_to_np(p.grad, dtype=np.float64) for p in params]
     if math.isinf(p_norm):
-        total_norm = max(float(np.max(np.abs(g))) for g in grads)
+        total_norm = max(_sanalysis.vector_norm(g.reshape(-1).tolist(), "linf") for g in grads)
+    elif abs(p_norm - 2.0) < 1e-6:
+        per = [_sanalysis.vector_norm(g.reshape(-1).tolist(), "l2") for g in grads]
+        total_norm = _sanalysis.vector_norm(per, "l2")
+    elif abs(p_norm - 1.0) < 1e-6:
+        total_norm = sum(_sanalysis.vector_norm(g.reshape(-1).tolist(), "l1") for g in grads)
     else:
         total_norm = sum(float(np.sum(np.abs(g) ** p_norm)) for g in grads) ** (1.0 / p_norm)
     clip_coef = float(max_norm) / (total_norm + 1e-6)
