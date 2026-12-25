@@ -8,10 +8,7 @@
 #![forbid(unsafe_code)]
 
 use core::f32::consts::PI;
-use synop_dtype::PhiloxRng;
 use synop_math::analysis::{cosine_similarity_f64, inner_product_f64, vector_norm, NormKind};
-
-use crate::norm_checker::power_iteration_spectral;
 
 /// Thresholds governing numeric auditing and deterministic weight edits.
 #[derive(Debug, Clone, Copy)]
@@ -69,11 +66,33 @@ pub struct WeightEditReceipt {
     pub post_all_finite: bool,
 }
 
-fn next_normal_philox(rng: &mut PhiloxRng, mean: f32, std: f32) -> f32 {
-    let u1 = rng.next_open01_f32().clamp(1e-7, 1.0 - 1e-7);
-    let u2 = rng.next_open01_f32().clamp(1e-7, 1.0 - 1e-7);
-    let z0 = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
-    mean + std * z0
+struct SplitMixRng {
+    state: u64,
+}
+
+impl SplitMixRng {
+    fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn next_unit_f32(&mut self) -> f32 {
+        ((self.next_u64() >> 40) as f32 / ((1u32 << 24) as f32)).clamp(1e-7, 1.0 - 1e-7)
+    }
+
+    fn next_normal(&mut self, mean: f32, std: f32) -> f32 {
+        let u1 = self.next_unit_f32();
+        let u2 = self.next_unit_f32();
+        let z0 = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
+        mean + std * z0
+    }
 }
 
 fn matrix_dims(shape: &[usize], len: usize) -> (usize, usize) {
@@ -91,15 +110,53 @@ fn estimate_spectral_norm(data: &[f32], rows: usize, cols: usize, iters: usize) 
     if rows == 0 || cols == 0 || rows * cols != data.len() {
         return 0.0;
     }
-    let clean: Vec<f64> = data
-        .iter()
-        .map(|&v| if v.is_finite() { v as f64 } else { 0.0 })
-        .collect();
-    let fro = vector_norm(&clean, NormKind::L2).unwrap_or(0.0);
     if rows == 1 {
-        return fro as f32;
+        let clean: Vec<f64> = data
+            .iter()
+            .map(|&v| if v.is_finite() { v as f64 } else { 0.0 })
+            .collect();
+        return vector_norm(&clean, NormKind::L2).unwrap_or(0.0) as f32;
     }
-    power_iteration_spectral(data, rows, cols, fro * fro, iters, 1e-12).0 as f32
+    let mut u = vec![1.0 / (rows as f64).sqrt(); rows];
+    let mut v = vec![0.0f64; cols];
+    let mut sigma = 0.0f64;
+    for _ in 0..iters.max(1) {
+        v.fill(0.0);
+        for r in 0..rows {
+            let ur = u[r];
+            let row = &data[r * cols..(r + 1) * cols];
+            for c in 0..cols {
+                if row[c].is_finite() {
+                    v[c] += ur * (row[c] as f64);
+                }
+            }
+        }
+        let vnorm = vector_norm(&v, NormKind::L2).unwrap_or(0.0);
+        if vnorm <= 1e-12 {
+            return 0.0;
+        }
+        for x in &mut v {
+            *x /= vnorm;
+        }
+        for r in 0..rows {
+            let row = &data[r * cols..(r + 1) * cols];
+            let mut acc = 0.0f64;
+            for c in 0..cols {
+                if row[c].is_finite() {
+                    acc += (row[c] as f64) * v[c];
+                }
+            }
+            u[r] = acc;
+        }
+        sigma = vector_norm(&u, NormKind::L2).unwrap_or(0.0);
+        if sigma <= 1e-12 {
+            return 0.0;
+        }
+        for x in &mut u {
+            *x /= sigma;
+        }
+    }
+    sigma as f32
 }
 
 fn max_abs_and_finite(data: &[f32]) -> (f32, bool) {
@@ -289,7 +346,7 @@ impl WeightEditor {
     ) -> WeightEditReceipt {
         let (pre_max_abs, _) = max_abs_and_finite(data);
         let (rows, cols) = matrix_dims(shape, data.len());
-        let mut rng = PhiloxRng::from_seed(seed, 0);
+        let mut rng = SplitMixRng::new(seed);
         let mut modified = 0usize;
         let mut max_delta = 0.0f32;
         for &r in rows_to_init {
@@ -297,7 +354,7 @@ impl WeightEditor {
                 let row = &mut data[r * cols..(r + 1) * cols];
                 for v in row.iter_mut() {
                     let prev = *v;
-                    let nxt = next_normal_philox(&mut rng, 0.0, std);
+                    let nxt = rng.next_normal(0.0, std);
                     *v = nxt;
                     if prev.is_finite() {
                         let d = (nxt - prev).abs();

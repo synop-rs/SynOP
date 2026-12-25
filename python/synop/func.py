@@ -1,7 +1,5 @@
-"""Public compatibility bridge to canonical layer module `synop.l3_tensor_math.func`."""
+"""PyTorch-compatible `synop.func` functional transforms (`vmap`, `jacrev`, `jacfwd`, `hessian`, `vjp`)."""
 
-import importlib as _importlib
-import sys as _sys
+from synop.ops.sparse_func import hessian, jacfwd, jacrev, vjp, vmap
 
-_mod = _importlib.import_module('synop.l3_tensor_math.func')
-_sys.modules[__name__] = _mod
+__all__ = ["vmap", "jacrev", "jacfwd", "hessian", "vjp"]

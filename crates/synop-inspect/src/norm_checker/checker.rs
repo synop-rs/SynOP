@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use synop_dtype::PhiloxRng;
 use synop_math::analysis::{vector_norm, NormKind};
 
 use crate::session::{InspectError, InspectResult, OnlineWelfordState};
@@ -602,9 +601,18 @@ impl NormChecker {
 // Deterministic Power Iteration for 2D Spectral Norm & Stable Rank
 // ============================================================================
 
-/// Single crate-wide deterministic power iteration backed by L0 `synop_dtype::PhiloxRng`
-/// and L3 `synop_math::analysis::vector_norm`.
-pub(crate) fn power_iteration_spectral(
+/// Deterministic SplitMix64 generator used to initialize the power-iteration vector
+/// so it is never trivially orthogonal to symmetric/constant singular subspaces.
+#[inline]
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn power_iteration_spectral(
     data: &[f32],
     rows: usize,
     cols: usize,
@@ -612,42 +620,43 @@ pub(crate) fn power_iteration_spectral(
     iters: usize,
     eps: f64,
 ) -> (f64, f64) {
-    if fro_sq <= eps * eps || rows == 0 || cols == 0 || rows * cols != data.len() {
+    if fro_sq <= eps * eps {
         return (0.0, 0.0);
     }
 
-    // Initialize deterministic unit vector v in R^cols via L0 PhiloxRng.
-    let seed = 0x51A7_C0DE_1234_5678u64
+    // Initialize deterministic unit vector v in R^cols.
+    let mut seed = 0x51A7_C0DE_1234_5678u64
         ^ (rows as u64).rotate_left(19)
         ^ (cols as u64).rotate_left(7);
-    let mut rng = PhiloxRng::from_seed(seed, 0);
     let mut v = vec![0.0f64; cols];
+    let mut v_sq = 0.0f64;
     for slot in &mut v {
-        *slot = 2.0 * rng.next_unit_f64() - 1.0;
+        let bits = splitmix64(&mut seed);
+        // Map top 53 bits to [-1.0, 1.0].
+        let unit = ((bits >> 11) as f64) * (1.0 / ((1u64 << 53) as f64));
+        let val = 2.0 * unit - 1.0;
+        *slot = val;
+        v_sq += val * val;
     }
-    let v_norm0 = vector_norm(&v, NormKind::L2).unwrap_or(0.0);
-    if v_norm0 <= eps {
-        v.fill(0.0);
+    if v_sq <= eps * eps {
         v[0] = 1.0;
-    } else {
-        let inv_v = 1.0 / v_norm0;
-        for slot in &mut v {
-            *slot *= inv_v;
-        }
+        v_sq = 1.0;
+    }
+    let inv_v = 1.0 / v_sq.sqrt();
+    for slot in &mut v {
+        *slot *= inv_v;
     }
 
     let mut u = vec![0.0f64; rows];
     let n_iters = iters.max(1);
 
     for _ in 0..n_iters {
-        // u = W * v (NaN/Inf entries masked to 0.0)
+        // u = W * v
         for (r, u_r) in u.iter_mut().enumerate() {
             let row_slice = &data[r * cols..(r + 1) * cols];
             let mut acc = 0.0f64;
             for (&w, &vj) in row_slice.iter().zip(v.iter()) {
-                if w.is_finite() {
-                    acc += (w as f64) * vj;
-                }
+                acc += (w as f64) * vj;
             }
             *u_r = acc;
         }
@@ -665,9 +674,7 @@ pub(crate) fn power_iteration_spectral(
         for (r, &u_r) in u.iter().enumerate() {
             let row_slice = &data[r * cols..(r + 1) * cols];
             for (vj, &w) in v.iter_mut().zip(row_slice.iter()) {
-                if w.is_finite() {
-                    *vj += (w as f64) * u_r;
-                }
+                *vj += (w as f64) * u_r;
             }
         }
         let v_norm = vector_norm(&v, NormKind::L2).unwrap_or(0.0);
@@ -685,9 +692,7 @@ pub(crate) fn power_iteration_spectral(
         let row_slice = &data[r * cols..(r + 1) * cols];
         let mut acc = 0.0f64;
         for (&w, &vj) in row_slice.iter().zip(v.iter()) {
-            if w.is_finite() {
-                acc += (w as f64) * vj;
-            }
+            acc += (w as f64) * vj;
         }
         *u_r = acc;
     }

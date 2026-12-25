@@ -15,7 +15,10 @@ use synop_nn::module::{
     join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket, UnaryModule,
 };
 
-use crate::sigmoid_f32;
+#[inline]
+fn sigmoid_f32(x: f32) -> f32 {
+    1.0 / (1.0 + (-x).exp())
+}
 
 
 // ============================================================================
