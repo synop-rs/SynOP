@@ -577,7 +577,12 @@ impl ResidualConnection for ManifoldHyperConnection {
         ctx: &ComputeContext,
         state: &ResidualStreamState,
     ) -> ComputeResult<DenseTensor> {
-        let alpha = softmax_vec(&self.alpha_pre_logits);
+        let logits_t = DenseTensor::from_f32_slice(
+            ctx,
+            &[1, self.alpha_pre_logits.len() as i64],
+            &self.alpha_pre_logits,
+        )?;
+        let alpha = synop_compute::softmax(ctx, &logits_t)?.to_vec::<f32>(ctx)?;
         weighted_reduce_branches(ctx, state, &alpha)
     }
 
@@ -916,13 +921,6 @@ fn clone_tensor(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTen
         x.byte_len(),
     )?;
     Ok(dst)
-}
-
-fn softmax_vec(logits: &[f32]) -> Vec<f32> {
-    let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let exps: Vec<f32> = logits.iter().map(|&x| (x - m).exp()).collect();
-    let s: f32 = exps.iter().sum();
-    exps.into_iter().map(|e| e / s).collect()
 }
 
 fn weighted_reduce_branches(

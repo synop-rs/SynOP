@@ -9,6 +9,7 @@ mod checker;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use checker::power_iteration_spectral;
 pub use checker::NormChecker;
 
 use crate::session::{InspectError, InspectResult};

@@ -21,3 +21,9 @@ pub use ops::{
     CameraIntrinsics, HashGridConfig, ProjectedSplatSet,
 };
 pub use pointnet::PointNet2SetAbstraction;
+
+/// Single crate-internal scalar sigmoid shared by 3DGS opacity and NeRF RGB decoding.
+#[inline]
+pub(crate) fn sigmoid_f32(x: f32) -> f32 {
+    1.0 / (1.0 + (-x).exp())
+}

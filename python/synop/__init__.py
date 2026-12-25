@@ -537,7 +537,6 @@ from synop.ops.creation_math import (
     isinf,
     isnan,
     linspace,
-    load,
     logspace,
     manual_seed,
     matmul,
@@ -557,7 +556,6 @@ from synop.ops.creation_math import (
     repeat_interleave,
     rot90,
     row_stack,
-    save,
     set_grad_enabled,
     std_mean,
     tile,
@@ -571,6 +569,7 @@ from synop.ops.creation_math import (
 from synop import accelerator, func, special
 from synop.accelerate import ConversionReport, accelerate
 from synop.hf_loader import PretrainedBundle, from_pretrained, load_safetensors_file
+from synop.io_pytorch import load, save
 from synop.inspect_editor import (
     WeightEditor,
     audit_activations,
