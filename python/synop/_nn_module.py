@@ -114,6 +114,7 @@ class Module:
         # None = follow scoped `with synop.calculus_engine(...)`; True = explicit train; False = eval
         object.__setattr__(self, "_training", None)
         object.__setattr__(self, "_parameters", {})
+        object.__setattr__(self, "_buffers", {})
         object.__setattr__(self, "_modules", {})
         object.__setattr__(self, "_engine", None)
 
@@ -258,14 +259,105 @@ class Module:
     def bfloat16(self) -> "Module":
         return self.to(dtype="bf16")
 
+    def half(self) -> "Module":
+        return self.to(dtype="f16")
+
     def float(self) -> "Module":
         return self.to(dtype="f32")
 
     def cpu(self) -> "Module":
         return self.to("cpu")
 
+    def cuda(self, device: int = 0) -> "Module":
+        return self.to(f"cuda:{int(device)}")
+
+    def register_parameter(self, name: str, param: Optional[Parameter]) -> None:
+        params = object.__getattribute__(self, "_parameters")
+        if param is None:
+            params.pop(name, None)
+        else:
+            params[name] = param
+        object.__setattr__(self, name, param)
+
+    def register_buffer(self, name: str, tensor: Optional[Tensor]) -> None:
+        bufs = object.__getattribute__(self, "_buffers")
+        if tensor is None:
+            bufs.pop(name, None)
+        else:
+            bufs[name] = tensor
+        object.__setattr__(self, name, tensor)
+
+    def named_buffers(self, prefix: str = "") -> list[tuple[str, Tensor]]:
+        out: list[tuple[str, Tensor]] = []
+        bufs = getattr(self, "_buffers", {})
+        for name, b in bufs.items():
+            full = f"{prefix}.{name}" if prefix else name
+            out.append((full, b))
+        for name, m in object.__getattribute__(self, "_modules").items():
+            sub_prefix = f"{prefix}.{name}" if prefix else name
+            out.extend(m.named_buffers(sub_prefix))
+        return out
+
+    def buffers(self) -> list[Tensor]:
+        return [b for _, b in self.named_buffers()]
+
+    def named_children(self) -> list[tuple[str, "Module"]]:
+        return list(object.__getattribute__(self, "_modules").items())
+
+    def children(self) -> list["Module"]:
+        return [m for _, m in self.named_children()]
+
+    def named_modules(self, prefix: str = "") -> list[tuple[str, "Module"]]:
+        out: list[tuple[str, "Module"]] = [(prefix, self)]
+        for name, m in object.__getattribute__(self, "_modules").items():
+            sub_prefix = f"{prefix}.{name}" if prefix else name
+            out.extend(m.named_modules(sub_prefix))
+        return out
+
+    def modules(self) -> list["Module"]:
+        return [m for _, m in self.named_modules()]
+
+    def apply(self, fn: Callable[["Module"], Any]) -> "Module":
+        for m in self.children():
+            m.apply(fn)
+        fn(self)
+        return self
+
     def state_dict(self) -> dict[str, Tensor]:
-        return {name: p.data for name, p in self.named_parameters()}
+        sd = {name: p.data for name, p in self.named_parameters()}
+        for name, b in self.named_buffers():
+            sd[name] = b
+        return sd
+
+    def load_state_dict(self, state_dict: dict[str, Any], strict: bool = True) -> tuple[list[str], list[str]]:
+        from synop.ops._common import _from_np, _tensor_device, _to_np
+
+        param_map = dict(self.named_parameters())
+        buf_map = dict(self.named_buffers())
+        missing: list[str] = []
+        unexpected = [k for k in state_dict if k not in param_map and k not in buf_map]
+        for k, p in param_map.items():
+            if k in state_dict:
+                v = state_dict[k]
+                t = v if isinstance(v, Tensor) else _from_np(_to_np(v), device=_tensor_device(p.data))
+                p.set_data(t)
+            else:
+                missing.append(k)
+        for k, b in buf_map.items():
+            if k in state_dict:
+                v = state_dict[k]
+                t = v if isinstance(v, Tensor) else _from_np(_to_np(v), device=_tensor_device(b))
+                # Update buffer on owning module
+                parts = k.split(".")
+                owner: Any = self
+                for part in parts[:-1]:
+                    owner = object.__getattribute__(owner, "_modules")[part]
+                owner.register_buffer(parts[-1], t)
+            else:
+                missing.append(k)
+        if strict and (missing or unexpected):
+            raise RuntimeError(f"load_state_dict mismatch: missing={missing}, unexpected={unexpected}")
+        return missing, unexpected
 
     def forward(self, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError
