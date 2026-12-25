@@ -1,0 +1,420 @@
+{
+  "hardware": "NVIDIA GeForce RTX 5060 Ti",
+  "sm": "12.0",
+  "cuda": "13.0",
+  "torch": "2.14.1+cu130",
+  "part1_kernels": [
+    {
+      "ctx_len": 256,
+      "combo": "flash+tq2_qjl",
+      "cos": 0.91536,
+      "ratio_vs_bf16": 5.95,
+      "latency_ms": 0.3037
+    },
+    {
+      "ctx_len": 256,
+      "combo": "flash+tq3_fast",
+      "cos": 0.96331,
+      "ratio_vs_bf16": 5.12,
+      "latency_ms": 0.2646
+    },
+    {
+      "ctx_len": 256,
+      "combo": "flash+tq3_qjl",
+      "cos": 0.97409,
+      "ratio_vs_bf16": 4.34,
+      "latency_ms": 0.3118
+    },
+    {
+      "ctx_len": 256,
+      "combo": "flash+tq4_qjl",
+      "cos": 0.99263,
+      "ratio_vs_bf16": 3.41,
+      "latency_ms": 0.3134
+    },
+    {
+      "ctx_len": 256,
+      "combo": "paged+tq2_qjl",
+      "cos": 0.90812,
+      "ratio_vs_bf16": 5.95,
+      "latency_ms": 0.0863
+    },
+    {
+      "ctx_len": 256,
+      "combo": "paged+tq3_fast",
+      "cos": 0.96589,
+      "ratio_vs_bf16": 5.12,
+      "latency_ms": 0.0781
+    },
+    {
+      "ctx_len": 256,
+      "combo": "paged+tq3_qjl",
+      "cos": 0.9741,
+      "ratio_vs_bf16": 4.34,
+      "latency_ms": 0.0862
+    },
+    {
+      "ctx_len": 256,
+      "combo": "paged+tq4_qjl",
+      "cos": 0.99247,
+      "ratio_vs_bf16": 3.41,
+      "latency_ms": 0.09
+    },
+    {
+      "ctx_len": 256,
+      "combo": "paged_sink+tq3_qjl",
+      "cos": 0.9741,
+      "ratio_vs_bf16": 4.34,
+      "latency_ms": 0.0862
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "flash+tq2_qjl",
+      "cos": 0.91026,
+      "ratio_vs_bf16": 5.95,
+      "latency_ms": 1.2041
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "flash+tq3_fast",
+      "cos": 0.96616,
+      "ratio_vs_bf16": 5.12,
+      "latency_ms": 1.0478
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "flash+tq3_qjl",
+      "cos": 0.97208,
+      "ratio_vs_bf16": 4.34,
+      "latency_ms": 1.237
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "flash+tq4_qjl",
+      "cos": 0.99283,
+      "ratio_vs_bf16": 3.41,
+      "latency_ms": 1.241
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "paged+tq2_qjl",
+      "cos": 0.91455,
+      "ratio_vs_bf16": 5.95,
+      "latency_ms": 0.1887
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "paged+tq3_fast",
+      "cos": 0.96745,
+      "ratio_vs_bf16": 5.12,
+      "latency_ms": 0.176
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "paged+tq3_qjl",
+      "cos": 0.97381,
+      "ratio_vs_bf16": 4.34,
+      "latency_ms": 0.1904
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "paged+tq4_qjl",
+      "cos": 0.99291,
+      "ratio_vs_bf16": 3.41,
+      "latency_ms": 0.2086
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "paged_sink+tq3_qjl",
+      "cos": 0.97434,
+      "ratio_vs_bf16": 4.34,
+      "latency_ms": 0.0555
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "sink(4+256)+f32",
+      "cos": 1.0,
+      "ratio_vs_bf16": 1.97,
+      "latency_ms": 2.0609
+    },
+    {
+      "ctx_len": 1024,
+      "combo": "sink(4fp32+256tq3)",
+      "cos": 0.97457,
+      "ratio_vs_bf16": 15.28,
+      "latency_ms": 0.378
+    }
+  ],
+  "part2_qwen35_4b": {
+    "hf_decode_tok_s": 17.2,
+    "prefill_cos_vs_hf": 0.999834,
+    "mtp_batched2": {
+      "lossless": true,
+      "drafted": 12,
+      "accepted": 10,
+      "acceptance_rate": 0.8333,
+      "decode_tok_s": 21.6
+    },
+    "short_rows": [
+      {
+        "combo": "flash+f32",
+        "ratio_vs_bf16": 0.5,
+        "active_kv_kb": 3392.0,
+        "cos_step10": 0.99998,
+        "match_24": 24,
+        "prefill_tok_s": 556.5,
+        "decode_tok_s": 33.8
+      },
+      {
+        "combo": "flash+tq3_qjl",
+        "ratio_vs_bf16": 4.34,
+        "active_kv_kb": 390.9,
+        "cos_step10": 0.98616,
+        "match_24": 24,
+        "prefill_tok_s": 591.6,
+        "decode_tok_s": 36.0
+      },
+      {
+        "combo": "paged+f32",
+        "ratio_vs_bf16": 0.5,
+        "active_kv_kb": 3392.0,
+        "cos_step10": 0.99998,
+        "match_24": 24,
+        "prefill_tok_s": 562.0,
+        "decode_tok_s": 30.0
+      },
+      {
+        "combo": "paged+int8",
+        "ratio_vs_bf16": 1.97,
+        "active_kv_kb": 861.2,
+        "cos_step10": 0.99982,
+        "match_24": 24,
+        "prefill_tok_s": 553.1,
+        "decode_tok_s": 32.9
+      },
+      {
+        "combo": "paged+fp8_e4m3",
+        "ratio_vs_bf16": 1.97,
+        "active_kv_kb": 861.2,
+        "cos_step10": 0.99972,
+        "match_24": 24,
+        "prefill_tok_s": 553.5,
+        "decode_tok_s": 26.4
+      },
+      {
+        "combo": "paged+tq2_qjl",
+        "ratio_vs_bf16": 5.95,
+        "active_kv_kb": 284.9,
+        "cos_step10": 0.95527,
+        "match_24": 2,
+        "prefill_tok_s": 553.4,
+        "decode_tok_s": 36.3
+      },
+      {
+        "combo": "paged+tq3_fast",
+        "ratio_vs_bf16": 5.12,
+        "active_kv_kb": 331.2,
+        "cos_step10": 0.98389,
+        "match_24": 24,
+        "prefill_tok_s": 557.8,
+        "decode_tok_s": 36.5
+      },
+      {
+        "combo": "paged+tq3_qjl",
+        "ratio_vs_bf16": 4.34,
+        "active_kv_kb": 390.9,
+        "cos_step10": 0.98961,
+        "match_24": 24,
+        "prefill_tok_s": 559.2,
+        "decode_tok_s": 36.4
+      },
+      {
+        "combo": "paged+tq4_fast",
+        "ratio_vs_bf16": 3.88,
+        "active_kv_kb": 437.2,
+        "cos_step10": 0.99656,
+        "match_24": 24,
+        "prefill_tok_s": 557.7,
+        "decode_tok_s": 36.5
+      },
+      {
+        "combo": "paged+tq4_qjl",
+        "ratio_vs_bf16": 3.41,
+        "active_kv_kb": 496.9,
+        "cos_step10": 0.99776,
+        "match_24": 24,
+        "prefill_tok_s": 554.0,
+        "decode_tok_s": 36.4
+      },
+      {
+        "combo": "sink+f32",
+        "ratio_vs_bf16": 0.5,
+        "active_kv_kb": 3392.0,
+        "cos_step10": 0.99991,
+        "match_24": 24,
+        "prefill_tok_s": 543.3,
+        "decode_tok_s": 33.3
+      },
+      {
+        "combo": "sink+tq3_qjl",
+        "ratio_vs_bf16": 2.75,
+        "active_kv_kb": 617.4,
+        "cos_step10": 0.99065,
+        "match_24": 24,
+        "prefill_tok_s": 559.5,
+        "decode_tok_s": 35.2
+      },
+      {
+        "combo": "paged_sink+tq3_qjl",
+        "ratio_vs_bf16": 4.34,
+        "active_kv_kb": 390.9,
+        "cos_step10": 0.98961,
+        "match_24": 24,
+        "prefill_tok_s": 559.1,
+        "decode_tok_s": 36.4
+      }
+    ],
+    "long_rows": [
+      {
+        "prompt_len": 1024,
+        "combo": "paged+f32",
+        "active_kv_mib": 64.94,
+        "bf16_equiv_mib": 32.47,
+        "ratio_vs_bf16": 0.5,
+        "evictions": 0,
+        "prefill_tok_s": 1093.3,
+        "decode_tok_s": 18.0
+      },
+      {
+        "prompt_len": 1024,
+        "combo": "paged+fp8_e4m3",
+        "active_kv_mib": 16.49,
+        "bf16_equiv_mib": 32.47,
+        "ratio_vs_bf16": 1.97,
+        "evictions": 0,
+        "prefill_tok_s": 1092.3,
+        "decode_tok_s": 10.5
+      },
+      {
+        "prompt_len": 1024,
+        "combo": "paged+tq3_qjl",
+        "active_kv_mib": 7.48,
+        "bf16_equiv_mib": 32.47,
+        "ratio_vs_bf16": 4.34,
+        "evictions": 0,
+        "prefill_tok_s": 1091.2,
+        "decode_tok_s": 34.7
+      },
+      {
+        "prompt_len": 1024,
+        "combo": "paged+tq3_fast",
+        "active_kv_mib": 6.34,
+        "bf16_equiv_mib": 32.47,
+        "ratio_vs_bf16": 5.12,
+        "evictions": 0,
+        "prefill_tok_s": 1093.4,
+        "decode_tok_s": 35.0
+      },
+      {
+        "prompt_len": 1024,
+        "combo": "paged+tq2_qjl",
+        "active_kv_mib": 5.45,
+        "bf16_equiv_mib": 32.47,
+        "ratio_vs_bf16": 5.95,
+        "evictions": 0,
+        "prefill_tok_s": 1092.5,
+        "decode_tok_s": 34.7
+      },
+      {
+        "prompt_len": 1024,
+        "combo": "paged_sink+tq3_qjl",
+        "active_kv_mib": 7.48,
+        "bf16_equiv_mib": 32.47,
+        "ratio_vs_bf16": 4.34,
+        "evictions": 0,
+        "prefill_tok_s": 1256.1,
+        "decode_tok_s": 36.5
+      },
+      {
+        "prompt_len": 1024,
+        "combo": "sink+tq3_qjl",
+        "active_kv_mib": 2.09,
+        "bf16_equiv_mib": 32.47,
+        "ratio_vs_bf16": 15.51,
+        "evictions": 6232,
+        "prefill_tok_s": 1093.8,
+        "decode_tok_s": 32.2
+      },
+      {
+        "prompt_len": 2048,
+        "combo": "paged+f32",
+        "active_kv_mib": 128.94,
+        "bf16_equiv_mib": 64.47,
+        "ratio_vs_bf16": 0.5,
+        "evictions": 0,
+        "prefill_tok_s": 674.1,
+        "decode_tok_s": 12.0
+      },
+      {
+        "prompt_len": 2048,
+        "combo": "paged+fp8_e4m3",
+        "active_kv_mib": 32.74,
+        "bf16_equiv_mib": 64.47,
+        "ratio_vs_bf16": 1.97,
+        "evictions": 0,
+        "prefill_tok_s": 672.3,
+        "decode_tok_s": 6.2
+      },
+      {
+        "prompt_len": 2048,
+        "combo": "paged+tq3_qjl",
+        "active_kv_mib": 14.86,
+        "bf16_equiv_mib": 64.47,
+        "ratio_vs_bf16": 4.34,
+        "evictions": 0,
+        "prefill_tok_s": 673.3,
+        "decode_tok_s": 32.5
+      },
+      {
+        "prompt_len": 2048,
+        "combo": "paged+tq3_fast",
+        "active_kv_mib": 12.59,
+        "bf16_equiv_mib": 64.47,
+        "ratio_vs_bf16": 5.12,
+        "evictions": 0,
+        "prefill_tok_s": 672.8,
+        "decode_tok_s": 33.1
+      },
+      {
+        "prompt_len": 2048,
+        "combo": "paged+tq2_qjl",
+        "active_kv_mib": 10.83,
+        "bf16_equiv_mib": 64.47,
+        "ratio_vs_bf16": 5.95,
+        "evictions": 0,
+        "prefill_tok_s": 674.4,
+        "decode_tok_s": 32.5
+      },
+      {
+        "prompt_len": 2048,
+        "combo": "paged_sink+tq3_qjl",
+        "active_kv_mib": 14.86,
+        "bf16_equiv_mib": 64.47,
+        "ratio_vs_bf16": 4.34,
+        "evictions": 0,
+        "prefill_tok_s": 1016.5,
+        "decode_tok_s": 36.5
+      },
+      {
+        "prompt_len": 2048,
+        "combo": "sink+tq3_qjl",
+        "active_kv_mib": 2.09,
+        "bf16_equiv_mib": 64.47,
+        "ratio_vs_bf16": 30.79,
+        "evictions": 14424,
+        "prefill_tok_s": 674.8,
+        "decode_tok_s": 32.0
+      }
+    ]
+  }
+}

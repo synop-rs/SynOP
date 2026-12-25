@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-25T02:35:48Z",
+  "generated_utc": "2026-12-25T12:39:32Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -19,7 +19,7 @@
     "core_ops": 63,
     "ffi_c99_symbols": 1817,
     "ffi_fixed_pods": 180,
-    "live_rl_trainers": 20,
+    "live_rl_trainers": 9,
     "translate_dialects": 7,
     "translate_hf_families": 20,
     "translate_rewrite_ops": 58,
@@ -34,11 +34,11 @@
       "C# / .NET / Unity (netstandard2.1 + IL2CPP)",
       "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop"
     ],
-    "multi_lang_commands_and_symbols": 9150,
+    "multi_lang_commands_and_symbols": 9174,
     "symbols_by_language": {
       "cli": 19,
-      "rust": 2070,
-      "python": 1064,
+      "rust": 2122,
+      "python": 1036,
       "ts": 973,
       "cpp": 503,
       "c99": 1819,
@@ -131,8 +131,7 @@
         "synop-compute",
         "synop-dtype",
         "synop-hal",
-        "synop-math",
-        "synop-opschema"
+        "synop-math"
       ],
       "forbids_unsafe": false
     },
@@ -143,8 +142,7 @@
       "internal_deps": [
         "synop-compute",
         "synop-dtype",
-        "synop-hal",
-        "synop-opschema"
+        "synop-hal"
       ],
       "forbids_unsafe": false
     },
@@ -180,7 +178,8 @@
       "description": "SynOP v1.3 native zero-dependency Safetensors v1 and GGUF v3 checkpoint/weight I/O",
       "internal_deps": [
         "synop-compute",
-        "synop-dtype"
+        "synop-dtype",
+        "synop-hal"
       ],
       "forbids_unsafe": false
     },
@@ -208,7 +207,6 @@
       "internal_deps": [
         "synop-compute",
         "synop-dtype",
-        "synop-hal",
         "synop-nn"
       ],
       "forbids_unsafe": true
@@ -219,9 +217,6 @@
       "description": "SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/SincResample/MuLaw/SpecAugment/RNN-T DSP kernels, acoustic frontends, and Conformer/RNN-T/RVQ/FSQ speech models \u2014 zero external crates",
       "internal_deps": [
         "synop-compute",
-        "synop-dtype",
-        "synop-hal",
-        "synop-math",
         "synop-nn"
       ],
       "forbids_unsafe": true
@@ -232,8 +227,6 @@
       "description": "SynOP 3D & Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF volume rendering, and PointNet++ 3D spatial layers \u2014 zero external crates",
       "internal_deps": [
         "synop-compute",
-        "synop-dtype",
-        "synop-hal",
         "synop-math",
         "synop-nn",
         "synop-tensor"
@@ -285,6 +278,7 @@
         "synop-hal",
         "synop-inspect",
         "synop-io",
+        "synop-math",
         "synop-model",
         "synop-nn",
         "synop-tensor",
@@ -300,13 +294,11 @@
         "synop-compute",
         "synop-dist",
         "synop-dtype",
-        "synop-hal",
         "synop-inspect",
         "synop-math",
         "synop-model",
         "synop-nn",
-        "synop-serve",
-        "synop-tensor"
+        "synop-serve"
       ],
       "forbids_unsafe": true
     },
@@ -315,10 +307,9 @@
       "path": "crates/synop-translate",
       "description": "SynOP Interop Axis 1: Central Hub Canonical Model IR, DialectVerifier, Bidirectional Weight/Layout Translator, Multi-Target Code Emitter (PyTorch / HF / JAX-Flax / SynOP), and Live Numerical Equivalence Oracle",
       "internal_deps": [
-        "synop-compute",
         "synop-dtype",
         "synop-inspect",
-        "synop-opschema"
+        "synop-math"
       ],
       "forbids_unsafe": true
     },
@@ -948,15 +939,7 @@
   ],
   "rl_trainers": [
     {
-      "name": "AudioLmDpoTrainer",
-      "family": "audio_lm"
-    },
-    {
       "name": "AudioLmGrpoTrainer",
-      "family": "audio_lm"
-    },
-    {
-      "name": "AudioLmOpdTrainer",
       "family": "audio_lm"
     },
     {
@@ -972,32 +955,8 @@
       "family": "control"
     },
     {
-      "name": "DiffusionDpoTrainer",
-      "family": "diffusion"
-    },
-    {
       "name": "FlowGrpoTrainer",
       "family": "diffusion"
-    },
-    {
-      "name": "ReflTrainer",
-      "family": "diffusion"
-    },
-    {
-      "name": "DmdTrainer",
-      "family": "distill"
-    },
-    {
-      "name": "OpdTrainer",
-      "family": "distill"
-    },
-    {
-      "name": "ScmTrainer",
-      "family": "distill"
-    },
-    {
-      "name": "DpoTrainer",
-      "family": "llm"
     },
     {
       "name": "GrpoTrainer",
@@ -1006,18 +965,6 @@
     {
       "name": "PpoTrainer",
       "family": "llm"
-    },
-    {
-      "name": "RewardTrainer",
-      "family": "llm"
-    },
-    {
-      "name": "SftTrainer",
-      "family": "llm"
-    },
-    {
-      "name": "SelfForcingVideoTrainer",
-      "family": "video"
     },
     {
       "name": "VideoGrpoTrainer",

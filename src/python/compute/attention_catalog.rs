@@ -170,6 +170,7 @@ pub(super) fn py_paged_attention_splitk(
         num_splits: num_splits.max(1),
         kv_mode,
         sliding_window,
+        num_sink_tokens: 0,
         logit_softcap,
     };
     let (o, lse) = synop_compute::paged_attention_splitk(

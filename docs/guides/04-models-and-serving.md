@@ -327,6 +327,20 @@ Reference: 64-layer model, `hidden_size = 5120`, `head_dim = 128`, `BF16` KV (2B
 | **Absorbed MLA** ($d_c = 512$, $d_{\text{rope}} = 64$) | `absorbed_mla_paged_attention` | $(512 + 64) \times 2\text{B} = 1{,}152\text{ B}$ | **2.42 GB** | **19 seqs** (3.6× over GQA) |
 | **Absorbed MLA + FP8 KV** (1B/elem) | `absorbed_mla_paged_attention` | $(512 + 64) \times 1\text{B} = 576\text{ B}$ | **1.21 GB** | **39 seqs** |
 
+### Orthogonal Composable Serving Matrix (`ComposableKvCache` + `TurboQuant` Codec)
+
+Core `SynOP` keeps model-specific serving engines **outside** the library (e.g., standalone `SynOP-Serve`) and exposes **decoupled, mix-and-match serving primitives** in `synop-compute` and `synop-serve::exec::composable_kv`:
+
+| Axis 1 — Attention Execution & Layout (`AttentionExecutionMode`) | Supported Axis 2 — KV Codecs (`KvCompressionCodec`) | Core Kernels (`synop-compute`) | Key Trade-Off |
+| :--- | :--- | :--- | :--- |
+| **`FlashAttention`** (`flash`) | `f32`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `flash_attn_varlen`, `turboquant_flash_attention` | Contiguous zero-page-table layout; compresses causal prefill & decode |
+| **`PagedAttention`** (`paged`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `paged_attention_splitk`, `turboquant_paged_attention_splitk` | Split-K FlashDecoding with Zero-Inverse-Rotation TurboQuant |
+| **`AttentionSink`** (`sink`) | `f32`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `attention_sink_decode`, `turboquant_sink_attention` | Bounded $O(1)$ StreamingLLM ring buffer; **FP32 pinned sinks + TurboQuant window** merged via exact `cascade_merge_lse` |
+| **`PagedAttentionSink`** (`paged_sink`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `paged_attention_splitk` / `turboquant_paged_attention_splitk` (`num_sink_tokens`) | Non-contiguous paged pool + sink/window Split-K visibility mask |
+| **`CascadePrefixPaged`** (`cascade_paged`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `cascade_merge_lse` + Split-K paged suffix | Shared system-prompt KV reuse across continuous batches |
+
+For hybrid SSM/DeltaNet/Mamba-2/GLA models, pair `ComposableKvCache` with `RecurrentStatePool` (stream-ordered CoW snapshot/rollback) and model-agnostic `synop_compute::hybrid_ops` (`rmsnorm_zero_centered`, `rmsnorm_gated`, `partial_mrope`, `causal_conv1d_silu`, `gated_deltanet_recurrence`, `embedding_gather_f32`). All valid pairs are discoverable via `synop.serving_combos.list_serving_combinations()`. Live SM89/SM120 benchmarks are archived in `benchmarks/results/hw/serving_composable_matrix.md`.
+
 For ultra-long sparse contexts (`MSA-2`), `OffloadedSparseKvPrefetcher` asynchronously stages cold host pages (`MSA2_OFFLOAD_BLOCK_TOKENS` / `MSA2_OFFLOAD_PAGE_BYTES`) via `LookaheadPrefetchTicket`.
 
 ### Step-by-Step KV Pool Capacity Sizing Formula

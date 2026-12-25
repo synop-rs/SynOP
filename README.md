@@ -150,6 +150,20 @@ CUDA_VISIBLE_DEVICES= gradle -p jvm check
 
 ---
 
+## Live Verified GPU Benchmarks (`SM 7.0 → SM 12.0` & Composable Serving Matrix)
+
+SynOP verifies **7 consecutive NVIDIA GPU generations** plus continuous 3-OS CI (`Linux`, `Windows`, `macOS ARM64`). Model-specific serving engines live **outside** the core library (e.g., standalone `SynOP-Serve`), consuming decoupled `ComposableKvCache` (`Flash` / `Paged` / `AttentionSink` / `PagedAttentionSink` / `CascadePrefixPaged` × `F32` / `INT8` / `FP8_E4M3` / `TurboQuant 2/3/4-bit ± QJL`). Full reports: [benchmarks/results/hw/README.md](benchmarks/results/hw/README.md) · [serving_composable_matrix.md](benchmarks/results/hw/serving_composable_matrix.md).
+
+| Architecture / Hardware | SM | 117-Row GPU (`>=1.0× PT`) | VRAM (`<=PT`) | Peak GEMM / UltraSpeed Decode | Composable Serving Highlight |
+| :--- | :---: | :---: | :---: | :--- | :--- |
+| **Ada Lovelace** (`2× RTX 4090 24GB`) | `8.9` | **`39/39 (100%)`** | `36/39` | **`136.8 TFLOPS` BF16** · **`1,691 tok/s` AR / `2,393 tok/s` DFlash** | `Fa2WarpMma` Split-KV · `CudaGraph 3.04×` |
+| **Blackwell WS** (`2× RTX 5060 Ti 16GB`) | `12.0` | `37/39 (94.9%)` | **`38/39 (97.4%)`** | **`331.2 TFLOPS` NVFP4** · **`808 tok/s` AR** | External `SynOP-Serve` `Qwen3.5-4B` (`L=2048`): **`paged_sink+tq3_qjl` `36.5 tok/s` (`3.04×` vs `f32`)**, **`sink+tq3_qjl` `2.09 MiB` (`30.79×`)** |
+| **Hopper** (`2× H100 80GB HBM3`) | `9.0` | **`38/39`** | `36/39` | **`1.48 PFLOPS` FP8** · `688 tok/s` AR | `25/25` 2-GPU SPMD |
+| **Blackwell DC** (`2× B200 183GB HBM3e`) | `10.0` | `34/39` | **`37/39`** | **`4.78 PFLOPS` NVFP4** · **`3.06 PFLOPS` FP8** · **`2,385 tok/s` DFlash** | FA4 `tcgen05+TMEM` |
+| **Ampere / Turing / Volta** (`A100` / `T4` / `V100`) | `8.0/7.5/7.0` | `34/39` · `27/39` · `111/111 OK` | `36/39` · `33/39` · — | `ddp2 2.09×` (A100) · `282 tok/s` (T4) · NVRTC FA1 (V100) | Verified live 2-GPU suites |
+
+---
+
 ## Documentation
 
 ### Developer Manual ([docs/README.md](docs/README.md))

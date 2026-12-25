@@ -211,6 +211,7 @@ pub fn compute_paged_attention_splitk(
         num_splits: num_splits.unwrap_or(1).max(1) as usize,
         kv_mode,
         sliding_window: sliding_window.map(|w| w as usize),
+        num_sink_tokens: 0,
         logit_softcap: logit_softcap.map(|s| s as f32),
     };
     let (o, lse) = paged_attention_splitk(

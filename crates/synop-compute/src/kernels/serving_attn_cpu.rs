@@ -312,20 +312,26 @@ pub fn cpu_paged_attn_splitk(
                 Some(w) if w > 0 && ctx_len > w => ctx_len - w,
                 _ => 0,
             };
-            let active_len = ctx_len - win_start;
+            let sink_n = params.num_sink_tokens.min(win_start);
+            let active_len = sink_n + (ctx_len - win_start);
             let eff_splits = num_splits.min(active_len.max(1));
             let chunk = active_len.div_ceil(eff_splits);
             let mut part_o = vec![0.0f32; eff_splits * head_dim];
             let mut part_lse = vec![f32::NEG_INFINITY; eff_splits];
 
-            // Stage 1: per-split online FlashDecoding pass
+            // Stage 1: per-split online FlashDecoding pass over `[0..sink_n] ∪ [win_start..ctx_len]`
             for sp in 0..eff_splits {
-                let t_start = win_start + sp * chunk;
-                let t_end = (t_start + chunk).min(ctx_len);
+                let idx_start = sp * chunk;
+                let idx_end = (idx_start + chunk).min(active_len);
                 let mut m_val = f32::NEG_INFINITY;
                 let mut l_val = 0.0f32;
                 let po_base = sp * head_dim;
-                for pos in t_start..t_end {
+                for v_idx in idx_start..idx_end {
+                    let pos = if v_idx < sink_n {
+                        v_idx
+                    } else {
+                        win_start + (v_idx - sink_n)
+                    };
                     let logical_blk = pos / block_size;
                     let blk_off = pos % block_size;
                     let phys_blk = bt[bi * max_blocks + logical_blk] as usize;

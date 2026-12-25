@@ -5,10 +5,10 @@
 //! - [`gov_and_transport`] (`169`): Top-level `ServingEngine` facade, 48B `TenantSlaPolicy` WFQ `AdmissionGovernanceController`, `WeightHotSwapCoordinator` (48B `WeightSwapReceipt`), `ServingTransportPort` & 32B `TokenStreamFrame`
 
 pub mod compiled_step;
+pub mod composable_kv;
 pub mod disagg;
 pub mod gov_and_transport;
 pub mod pipeline;
-pub mod qwen35;
 pub mod serving_attn;
 pub mod spec_and_lora;
 pub mod telemetry;

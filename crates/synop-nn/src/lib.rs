@@ -32,7 +32,6 @@ pub mod module;
 pub mod moe;
 pub mod multimodal_gen;
 pub mod quantized_llama;
-pub mod qwen35;
 pub mod scientific;
 pub mod snn;
 pub mod sparse_attn;
@@ -107,12 +106,6 @@ pub use multimodal_gen::{
     SnakeActivation, Unpatchify3d,
 };
 pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};
-pub use qwen35::{
-    qwen35_embed_lookup, qwen35_linear, Qwen35Config, Qwen35DecoderLayer, Qwen35GatedAttention,
-    Qwen35GatedDeltaNet, Qwen35LayerType, Qwen35Mlp, Qwen35Model, Qwen35MtpHead,
-    Qwen35ProjectedQkv, Qwen35TextConfig, Qwen35TokenMixer, Qwen35VisionBlock,
-    Qwen35VisionConfig, Qwen35VisionModel,
-};
 pub use scientific::{Fno2dBlock, SpectralConv2d, TttLinearBlock};
 pub use snn::{
     AelifNeuron, AelifSpikingBlock, AlifNeuron, BitPackedSpikeLinear, EpropLinear,

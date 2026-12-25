@@ -17,7 +17,23 @@
 
 *\*On V100 SM 7.0, PyTorch 2.11+cu128 dropped SM 7.0 binaries (`cudaErrorNoKernelImageForDevice`), whereas SynOP runs natively via NVRTC JIT (`111/111` executable rows + `5/5` FA1 porting suite).*
 
-## 2. Multi-OS CI Verification (`ubuntu-latest`, `windows-latest`, `macos-latest`)
+## 2. SM89 (`RTX 4090`) vs SM120 (`RTX 5060 Ti`) & Decoupled Composable Serving Matrix
+- Detailed live report & raw JSON: [serving_composable_matrix.md](serving_composable_matrix.md) · [serving_composable_matrix.json](serving_composable_matrix.json)
+- Core `SynOP` stays strictly model-agnostic (`ComposableKvCache` + decoupled `TurboQuant` codec + `Flash`/`Paged`/`AttentionSink`/`PagedAttentionSink`); model-specific serving (`Qwen/Qwen3.5-4B`) runs **outside** the library in `../SynOP-Serve/` (`3.8 MB` standalone PyO3 extension).
+
+| Dimension | Ada Lovelace `SM 8.9` (`2× RTX 4090 24GB`) | Blackwell WS `SM 12.0` (`2× RTX 5060 Ti 16GB`) |
+| :--- | :---: | :---: |
+| **Single-GPU Matrix (`>= 1.0× PT`)** | **`39/39 (100%)`** | `37/39 (94.9%)` |
+| **VRAM (`<= PT`) / RAM (`<= PT`)** | `36/39` · `35/38` | **`38/39 (97.4%)`** · `35/38` |
+| **BF16 / NVFP4 GEMM (2K×4K×4K)** | **`136.8 TFLOPS`** / — | `48.4 TFLOPS` / **`331.2 TFLOPS`** |
+| **UltraSpeed Decode (`AR` / `DFlash`)** | **`1,691.1 tok/s` / `2,393.3 tok/s`** | **`808.1 tok/s` / `798.8 tok/s`** |
+| **CudaGraph Replay Speedup** | **`3.04×`** | **`3.76×`** |
+| **Kernel `ctx=1024` `paged_sink+tq3_qjl`** | Pending free SM89 GPU\* | **`0.0555 ms` (`cos=0.97434`, `4.34×`)** |
+| **Real `Qwen/Qwen3.5-4B` (`L=2048`)** | Pending free SM89 GPU\* | **`paged_sink+tq3_qjl` `36.5 tok/s` (`3.04×` vs `f32`), `sink+tq3_qjl` `2.09 MiB` (`30.79×`)** |
+
+*\*Local `4× RTX 6000 Ada (SM 8.9)` GPUs were occupied (`92–99%` util) during this run; no unmeasured SM89 Qwen3.5-4B numbers are fabricated.*
+
+## 3. Multi-OS CI Verification (`ubuntu-latest`, `windows-latest`, `macos-latest`)
 - Workflow: [`.github/workflows/ci-multi-os.yml`](../../../.github/workflows/ci-multi-os.yml)
 - Verified across **Linux (`x86_64`)**, **Windows (`x86_64` MSVC)**, and **macOS (`ARM64` Apple Silicon)**:
   - `cargo check --workspace` (Rust + C-FFI + Node NAPI + Python PyO3)

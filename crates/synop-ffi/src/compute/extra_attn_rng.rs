@@ -200,6 +200,7 @@ pub extern "C" fn synop_compute_paged_attention_splitk(
             } else {
                 Some(sliding_window)
             },
+            num_sink_tokens: 0,
             logit_softcap: if has_softcap {
                 Some(logit_softcap)
             } else {

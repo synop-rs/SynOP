@@ -453,11 +453,12 @@ pub fn cpu_turboquant_paged_attn_splitk(
                 lse_dst[0] = f32::NEG_INFINITY;
                 return;
             }
-            let start_tok = match params.sliding_window {
+            let win_start = match params.sliding_window {
                 Some(w) if w > 0 && ctx_len > w => ctx_len - w,
                 _ => 0,
             };
-            let active = ctx_len - start_tok;
+            let sink_n = params.num_sink_tokens.min(win_start);
+            let active = sink_n + (ctx_len - win_start);
             let q_vec = &qs[bh * head_dim..(bh + 1) * head_dim];
 
             // Rotate query ONCE for K (and ONCE into QJL frame `S * (R_k * q)` if QJL enabled!)
@@ -474,16 +475,21 @@ pub fn cpu_turboquant_paged_attn_splitk(
             let mut part_lse = vec![f32::NEG_INFINITY; num_splits];
 
             for sp in 0..num_splits {
-                let s_lo = start_tok + sp * split_size;
-                let s_hi = (s_lo + split_size).min(ctx_len);
-                if s_lo >= s_hi {
+                let v_lo = sp * split_size;
+                let v_hi = (v_lo + split_size).min(active);
+                if v_lo >= v_hi {
                     continue;
                 }
                 let mut m = f32::NEG_INFINITY;
                 let mut l = 0.0f32;
                 let acc = &mut part_o[sp * head_dim..(sp + 1) * head_dim];
 
-                for t in s_lo..s_hi {
+                for v_idx in v_lo..v_hi {
+                    let t = if v_idx < sink_n {
+                        v_idx
+                    } else {
+                        win_start + (v_idx - sink_n)
+                    };
                     let logical_blk = t / block_size;
                     let blk_off = t % block_size;
                     let phys_blk = bt[bi * max_blocks + logical_blk];
@@ -642,5 +648,121 @@ pub fn cpu_turboquant_dequantize_slots(
             rotate_inverse(v_dst, cfg.seed_v);
         }
     }
+    Ok(())
+}
+
+/// CPU Decoupled Zero-Inverse-Rotation FlashAttention over contiguous TurboQuant KV tensors.
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_turboquant_flash_attn(
+    cpu: &CpuDevice,
+    q: &DenseTensor,
+    k_tq: &crate::turboquant::TurboQuantCompressedTensor,
+    v_tq: &crate::turboquant::TurboQuantCompressedTensor,
+    s_kv: usize,
+    is_causal: bool,
+    scale: f32,
+    cfg: &TurboQuantConfig,
+    out: &mut DenseTensor,
+    lse_out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let qd = q.dims();
+    let (b, s_q, h_q, head_dim) = (qd[0], qd[1], qd[2], qd[3]);
+    let h_kv = k_tq.num_heads;
+    let gqa = h_q / h_kv;
+    let pk = cfg.bits_k.packed_bytes(head_dim);
+    let pv = cfg.bits_v.packed_bytes(head_dim);
+    let qjl_bytes = head_dim / 8;
+    let inv_sqrt_d = 1.0f32 / (head_dim as f32).sqrt();
+    let qjl_const = (std::f32::consts::FRAC_PI_2).sqrt() * inv_sqrt_d;
+
+    let qs = q.as_host_f32()?;
+    let kp = k_tq.packed.as_host_bytes()?;
+    let vp = v_tq.packed.as_host_bytes()?;
+    let knorm = k_tq.norms.as_host_f32()?;
+    let vnorm = v_tq.norms.as_host_f32()?;
+    let qjl_s = match k_tq.qjl_signs.as_ref() {
+        Some(t) => Some(t.as_host_bytes()?),
+        None => None,
+    };
+    let qjl_g = match k_tq.qjl_gammas.as_ref() {
+        Some(t) => Some(t.as_host_f32()?),
+        None => None,
+    };
+    let out_s = out.as_host_f32_mut()?;
+    let lse_s = lse_out.as_host_f32_mut()?;
+    let total_rows = b * s_q * h_q;
+    let offset_causal = s_kv.saturating_sub(s_q);
+
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut out_s[..total_rows * head_dim],
+        head_dim,
+        &mut lse_s[..total_rows],
+        1,
+        1,
+        |row, o_dst, lse_dst| {
+            let hi = row % h_q;
+            let bs = row / h_q;
+            let qi = bs % s_q;
+            let bi = bs / s_q;
+            let kv_hi = hi / gqa;
+            let t_end = if is_causal {
+                (offset_causal + qi + 1).min(s_kv)
+            } else {
+                s_kv
+            };
+            if t_end == 0 {
+                o_dst.fill(0.0);
+                lse_dst[0] = f32::NEG_INFINITY;
+                return;
+            }
+            let q_vec = &qs[row * head_dim..(row + 1) * head_dim];
+            let mut q_rot_k = vec![0.0f32; head_dim];
+            rotate_forward(q_vec, &mut q_rot_k, cfg.seed_k);
+            let mut q_qjl = Vec::new();
+            if cfg.enable_qjl_k {
+                q_qjl.resize(head_dim, 0.0f32);
+                rotate_forward(&q_rot_k, &mut q_qjl, cfg.seed_qjl);
+            }
+            let mut m = f32::NEG_INFINITY;
+            let mut l = 0.0f32;
+            o_dst.fill(0.0);
+            for t in 0..t_end {
+                let meta_idx = (bi * s_kv + t) * h_kv + kv_hi;
+                let rk = knorm[meta_idx];
+                let k_slice = &kp[meta_idx * pk..(meta_idx + 1) * pk];
+                let mut dot = dot_packed_centroids(&q_rot_k, k_slice, cfg.bits_k) * (rk * inv_sqrt_d);
+                if cfg.enable_qjl_k {
+                    if let (Some(qs_bytes), Some(qg_vals)) = (qjl_s, qjl_g) {
+                        let gamma = qg_vals[meta_idx];
+                        let s_slice = &qs_bytes[meta_idx * qjl_bytes..(meta_idx + 1) * qjl_bytes];
+                        dot += qjl_const * rk * gamma * dot_qjl_signs(&q_qjl, s_slice);
+                    }
+                }
+                let sc = dot * scale;
+                let m_new = m.max(sc);
+                let alpha = if m.is_finite() { (m - m_new).exp() } else { 0.0 };
+                let p = (sc - m_new).exp();
+                l = l * alpha + p;
+                m = m_new;
+                for v_slot in o_dst.iter_mut() {
+                    *v_slot *= alpha;
+                }
+                let v_w = p * vnorm[meta_idx] * inv_sqrt_d;
+                let v_slice = &vp[meta_idx * pv..(meta_idx + 1) * pv];
+                accum_packed_v(o_dst, v_slice, v_w, cfg.bits_v);
+            }
+            if l > 0.0 {
+                let inv_l = 1.0 / l;
+                for v_slot in o_dst.iter_mut() {
+                    *v_slot *= inv_l;
+                }
+                rotate_inverse(o_dst, cfg.seed_v);
+                lse_dst[0] = m + l.ln();
+            } else {
+                o_dst.fill(0.0);
+                lse_dst[0] = f32::NEG_INFINITY;
+            }
+        },
+    );
     Ok(())
 }

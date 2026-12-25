@@ -134,6 +134,7 @@ pub fn cuda_turboquant_paged_attn_splitk(
         cfg.bits_v.bits() as u64,
         if cfg.enable_qjl_k { 1u64 } else { 0u64 },
         params.sliding_window.unwrap_or(0) as u64,
+        params.num_sink_tokens as u64,
         params.scale.to_bits() as u64,
         params.logit_softcap.unwrap_or(0.0).to_bits() as u64,
         cfg.seed_k,
@@ -191,6 +192,66 @@ pub fn cuda_turboquant_dequantize_slots(
         cfg.seed_v,
     ];
     let grid = LaunchGrid::new_1d((num_tokens * h_kv).max(1) as u32, head_dim as u32);
+    let args = KernelArgs::new(grid, &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_turboquant_flash_attn(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k_tq: &crate::turboquant::TurboQuantCompressedTensor,
+    v_tq: &crate::turboquant::TurboQuantCompressedTensor,
+    s_kv: usize,
+    is_causal: bool,
+    scale: f32,
+    cfg: &TurboQuantConfig,
+    out: &mut DenseTensor,
+    lse_out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let qd = q.dims();
+    let (b, s_q, h_q, head_dim) = (qd[0], qd[1], qd[2], qd[3]);
+    let h_kv = k_tq.num_heads;
+    let qjl_s_buf: &dyn DeviceBuffer = k_tq
+        .qjl_signs
+        .as_ref()
+        .map_or(k_tq.packed.buffer(), |t| t.buffer());
+    let qjl_g_buf: &dyn DeviceBuffer = k_tq
+        .qjl_gammas
+        .as_ref()
+        .map_or(k_tq.norms.buffer(), |t| t.buffer());
+
+    let kern = compile_tq_fn(ctx, "synop_tq_flash_attn_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 9] = [
+        q.buffer(),
+        k_tq.packed.buffer(),
+        v_tq.packed.buffer(),
+        k_tq.norms.buffer(),
+        v_tq.norms.buffer(),
+        qjl_s_buf,
+        qjl_g_buf,
+        out.buffer(),
+        lse_out.buffer(),
+    ];
+    let scalars = [
+        b as u64,
+        s_q as u64,
+        s_kv as u64,
+        h_q as u64,
+        h_kv as u64,
+        head_dim as u64,
+        cfg.bits_k.bits() as u64,
+        cfg.bits_v.bits() as u64,
+        if cfg.enable_qjl_k { 1u64 } else { 0u64 },
+        if is_causal { 1u64 } else { 0u64 },
+        scale.to_bits() as u64,
+        cfg.seed_k,
+        cfg.seed_v,
+        cfg.seed_qjl,
+    ];
+    let grid = LaunchGrid::new_1d((b * s_q * h_q).max(1) as u32, head_dim as u32);
     let args = KernelArgs::new(grid, &bufs, &scalars);
     ctx.device()
         .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;

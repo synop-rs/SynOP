@@ -1,4 +1,4 @@
-//! Layer 1 Multi-Core CPU Kernels for Qwen3.5 Native Primitives.
+//! Layer 1 Multi-Core CPU Kernels for Model-Agnostic Hybrid Sequence & Attention Primitives.
 
 use synop_hal::CpuDevice;
 
@@ -32,7 +32,7 @@ fn softplus_f32(x: f32) -> f32 {
     }
 }
 
-pub fn cpu_qwen35_rmsnorm_zero_centered(
+pub fn cpu_rmsnorm_zero_centered(
     cpu: &CpuDevice,
     x: &DenseTensor,
     weight: &DenseTensor,
@@ -60,7 +60,7 @@ pub fn cpu_qwen35_rmsnorm_zero_centered(
     Ok(())
 }
 
-pub fn cpu_qwen35_rmsnorm_gated(
+pub fn cpu_rmsnorm_gated(
     cpu: &CpuDevice,
     x: &DenseTensor,
     gate: &DenseTensor,
@@ -92,7 +92,7 @@ pub fn cpu_qwen35_rmsnorm_gated(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn cpu_qwen35_partial_mrope(
+pub fn cpu_partial_mrope(
     cpu: &CpuDevice,
     q: &DenseTensor,
     k: &DenseTensor,
@@ -175,7 +175,7 @@ pub fn cpu_qwen35_partial_mrope(
     Ok(())
 }
 
-pub fn cpu_qwen35_causal_conv1d_silu(
+pub fn cpu_causal_conv1d_silu(
     cpu: &CpuDevice,
     x: &DenseTensor,
     weight: &DenseTensor,
@@ -232,7 +232,7 @@ pub fn cpu_qwen35_causal_conv1d_silu(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn cpu_qwen35_gated_deltanet_recurrence(
+pub fn cpu_gated_deltanet_recurrence(
     cpu: &CpuDevice,
     q: &DenseTensor,
     k: &DenseTensor,
@@ -357,7 +357,7 @@ pub fn cpu_qwen35_gated_deltanet_recurrence(
 }
 
 /// CPU direct BF16 / F32 embedding table gather `[vocab, H]` + `ids[N] (U32)` -> F32 `[N, H]`.
-pub fn cpu_qwen35_embedding_f32(
+pub fn cpu_embedding_gather_f32(
     cpu: &CpuDevice,
     table: &DenseTensor,
     ids: &DenseTensor,
@@ -401,7 +401,7 @@ pub fn cpu_qwen35_embedding_f32(
             Ok(())
         }
         _ => Err(ComputeError::InvalidArgument(
-            "qwen35_embedding_f32 requires BF16 or F32 embedding table",
+            "embedding_gather_f32 requires BF16 or F32 embedding table",
         )),
     }
 }

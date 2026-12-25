@@ -295,6 +295,7 @@ __global__ void synop_tq_paged_attn_splitk_stage1(
     unsigned long long bits_v_u64,
     unsigned long long enable_qjl_k,
     unsigned long long sliding_window,
+    unsigned long long num_sink_tokens,
     unsigned long long scale_bits,
     unsigned long long softcap_bits,
     unsigned long long seed_k,
@@ -315,15 +316,16 @@ __global__ void synop_tq_paged_attn_splitk_stage1(
 
     int clen_i = context_lens[bi];
     unsigned long long ctx_len = (clen_i > 0) ? (unsigned long long)clen_i : 0ULL;
-    unsigned long long start_tok = (sliding_window > 0ULL && ctx_len > sliding_window)
+    unsigned long long win_start = (sliding_window > 0ULL && ctx_len > sliding_window)
         ? (ctx_len - sliding_window) : 0ULL;
-    unsigned long long active = (ctx_len > start_tok) ? (ctx_len - start_tok) : 0ULL;
+    unsigned long long sink_n = (num_sink_tokens < win_start) ? num_sink_tokens : win_start;
+    unsigned long long active = sink_n + ((ctx_len > win_start) ? (ctx_len - win_start) : 0ULL);
     unsigned long long split_size = (active + num_splits - 1ULL) / num_splits;
-    unsigned long long s_lo = start_tok + sp * split_size;
-    unsigned long long s_hi = s_lo + split_size;
-    if (s_hi > ctx_len) s_hi = ctx_len;
+    unsigned long long v_lo = sp * split_size;
+    unsigned long long v_hi = v_lo + split_size;
+    if (v_hi > active) v_hi = active;
 
-    if (s_lo >= s_hi) {
+    if (v_lo >= v_hi) {
         partial_o[bid * head_dim + tid] = 0.0f;
         if (tid == 0u) partial_lse[bid] = -3.402823466e38f;
         return;
@@ -358,7 +360,8 @@ __global__ void synop_tq_paged_attn_splitk_stage1(
     float l = 0.0f;
     float acc_v = 0.0f;
 
-    for (unsigned long long t = s_lo; t < s_hi; ++t) {
+    for (unsigned long long v_idx = v_lo; v_idx < v_hi; ++v_idx) {
+        unsigned long long t = (v_idx < sink_n) ? v_idx : (win_start + (v_idx - sink_n));
         unsigned long long logical_blk = t / block_size;
         unsigned long long blk_off     = t % block_size;
         int phys_blk = block_tables[bi * max_blocks + logical_blk];
@@ -491,6 +494,114 @@ __global__ void synop_tq_dequantize_slots(
     s_buf[tid] = synop_tq_unpack_centroid(v_packed + meta_idx * pv, tid, (unsigned int)bits_v_u64) * (v_norms[meta_idx] * inv_sqrt_d);
     synop_tq_fwht_block(s_buf, tid, d);
     v_out[dst_off + tid] = s_buf[tid] * inv_sqrt_d * synop_tq_rademacher_sign(seed_v, tid);
+}
+
+// 5. Decoupled Zero-Inverse-Rotation TurboQuant FlashAttention (1 block of `head_dim` threads per `(b, s_q, h_q)`).
+//    Streams directly over contiguous packed KV `[B * S_kv, H_kv, P]` with ZERO page-table indirection.
+__global__ void synop_tq_flash_attn_fwd(
+    const float* __restrict__ q,
+    const unsigned char* __restrict__ k_packed,
+    const unsigned char* __restrict__ v_packed,
+    const float* __restrict__ k_norms,
+    const float* __restrict__ v_norms,
+    const unsigned char* __restrict__ k_qjl_signs,
+    const float* __restrict__ k_qjl_gammas,
+    float* __restrict__ out,
+    float* __restrict__ lse_out,
+    unsigned long long b,
+    unsigned long long s_q,
+    unsigned long long s_kv,
+    unsigned long long h_q,
+    unsigned long long h_kv,
+    unsigned long long head_dim,
+    unsigned long long bits_k_u64,
+    unsigned long long bits_v_u64,
+    unsigned long long enable_qjl_k,
+    unsigned long long is_causal,
+    unsigned long long scale_bits,
+    unsigned long long seed_k,
+    unsigned long long seed_v,
+    unsigned long long seed_qjl
+) {
+    unsigned long long row = (unsigned long long)blockIdx.x;
+    unsigned long long total_rows = b * s_q * h_q;
+    if (row >= total_rows) return;
+    unsigned int tid = threadIdx.x;
+    unsigned int d = (unsigned int)head_dim;
+    if (tid >= d) return;
+
+    unsigned long long hi = row % h_q;
+    unsigned long long bs = row / h_q;
+    unsigned long long qi = bs % s_q;
+    unsigned long long bi = bs / s_q;
+    unsigned long long kv_hi = hi / (h_q / h_kv);
+    unsigned long long offset_causal = (s_kv > s_q) ? (s_kv - s_q) : 0ULL;
+    unsigned long long t_end = (is_causal != 0ULL) ? (offset_causal + qi + 1ULL) : s_kv;
+    if (t_end > s_kv) t_end = s_kv;
+
+    if (t_end == 0ULL) {
+        out[row * head_dim + tid] = 0.0f;
+        if (tid == 0u) lse_out[row] = -3.402823466e38f;
+        return;
+    }
+
+    unsigned int bits_k = (unsigned int)bits_k_u64;
+    unsigned int bits_v = (unsigned int)bits_v_u64;
+    unsigned long long pk = (head_dim * bits_k_u64) >> 3ULL;
+    unsigned long long pv = (head_dim * bits_v_u64) >> 3ULL;
+    unsigned long long qjl_bytes = head_dim >> 3ULL;
+    float scale = __uint_as_float((unsigned int)scale_bits);
+    float inv_sqrt_d = rsqrtf((float)d);
+    float qjl_const = 1.2533141373f * inv_sqrt_d;
+
+    __shared__ float s_qrot[512];
+    __shared__ float s_qqjl[512];
+    __shared__ float s_red[512];
+
+    s_qrot[tid] = q[row * head_dim + tid] * synop_tq_rademacher_sign(seed_k, tid);
+    synop_tq_fwht_block(s_qrot, tid, d);
+    float q_rot_val = s_qrot[tid] * inv_sqrt_d;
+    float q_qjl_val = 0.0f;
+    if (enable_qjl_k != 0ULL) {
+        s_qqjl[tid] = q_rot_val * synop_tq_rademacher_sign(seed_qjl, tid);
+        synop_tq_fwht_block(s_qqjl, tid, d);
+        q_qjl_val = s_qqjl[tid] * inv_sqrt_d;
+    }
+
+    float m = -3.402823466e38f;
+    float l = 0.0f;
+    float acc_v = 0.0f;
+
+    for (unsigned long long t = 0ULL; t < t_end; ++t) {
+        unsigned long long meta_idx = (bi * s_kv + t) * h_kv + kv_hi;
+        float rk = k_norms[meta_idx];
+        float k_cent = synop_tq_unpack_centroid(k_packed + meta_idx * pk, tid, bits_k);
+        float term = q_rot_val * k_cent * (rk * inv_sqrt_d);
+        if (enable_qjl_k != 0ULL) {
+            unsigned char sb = k_qjl_signs[meta_idx * qjl_bytes + (tid >> 3u)];
+            float sgn = (((sb >> (tid & 7u)) & 1u) != 0u) ? 1.0f : -1.0f;
+            term += qjl_const * rk * k_qjl_gammas[meta_idx] * q_qjl_val * sgn;
+        }
+        s_red[tid] = term;
+        float dot = synop_tq_block_sum(s_red, tid, d);
+        float sc = dot * scale;
+        float m_new = fmaxf(m, sc);
+        float alpha = (m > -1e37f) ? expf(m - m_new) : 0.0f;
+        float p = expf(sc - m_new);
+        l = l * alpha + p;
+        m = m_new;
+        float v_cent = synop_tq_unpack_centroid(v_packed + meta_idx * pv, tid, bits_v);
+        acc_v = acc_v * alpha + (p * v_norms[meta_idx] * inv_sqrt_d) * v_cent;
+    }
+
+    float inv_l = (l > 0.0f) ? (1.0f / l) : 0.0f;
+    // Reuse s_qrot for ONE inverse WHT rotation R_v^T
+    s_qrot[tid] = acc_v * inv_l;
+    synop_tq_fwht_block(s_qrot, tid, d);
+    out[row * head_dim + tid] = s_qrot[tid] * inv_sqrt_d * synop_tq_rademacher_sign(seed_v, tid);
+    if (tid == 0u) {
+        lse_out[row] = (l > 0.0f) ? (m + logf(l)) : -3.402823466e38f;
+    }
 }
 
 } // extern "C"

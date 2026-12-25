@@ -59,15 +59,14 @@ pub use crate::exec::gov_and_transport::{
     AdmissionGovernanceController, InMemoryFrameTransport, ServingEngine, ServingTransportPort,
     TenantSlaPolicy, TokenStreamFrame, WeightHotSwapCoordinator, WeightSwapReceipt,
 };
+pub use crate::exec::composable_kv::{
+    AttentionExecutionMode, ComposableKvCache, ComposableKvStats, KvCompressionCodec,
+    RecurrentLayerState, RecurrentSeqSnapshot, RecurrentStatePool, ServingComboSpec,
+};
 pub use crate::exec::pipeline::{
     AutoregressivePipeline, DenoisingFlowPipeline, DiscreteDiffusionMode,
     DiscreteDiffusionPipeline, EncoderPipeline, EncoderPoolingMode, PipelineKind, PipelineRegistry,
     RealtimeControlPipeline, ServingPipeline, ServingRequest, ServingResponse, WorldRolloutPipeline,
-};
-pub use crate::exec::qwen35::{
-    DeltaNetLayerState, DeltaNetSeqSnapshot, HybridKvMode, HybridKvPoolLayer, HybridMemoryStats,
-    HybridTurboPagedCache, Qwen35EngineConfig, Qwen35GenTelemetry, Qwen35SamplingConfig,
-    Qwen35ServingEngine,
 };
 pub use crate::exec::serving_attn::{
     DecodeBucketStats, DecodeGraphBucketRunner, DefaultServingAttentionEngine, PagedDecodeRequest,

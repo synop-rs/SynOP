@@ -98,6 +98,7 @@ __global__ void synop_paged_attn_splitk_stage1(
     unsigned long long num_splits,
     unsigned long long kv_mode,
     unsigned long long sliding_window,
+    unsigned long long num_sink_tokens,
     unsigned long long scale_bits,
     unsigned long long softcap_bits
 ) {
@@ -126,12 +127,13 @@ __global__ void synop_paged_attn_splitk_stage1(
     }
 
     unsigned long long win_start = (sliding_window > 0ULL && ctx_len > sliding_window) ? (ctx_len - sliding_window) : 0ULL;
-    unsigned long long active_len = ctx_len - win_start;
+    unsigned long long sink_n = (num_sink_tokens < win_start) ? num_sink_tokens : win_start;
+    unsigned long long active_len = sink_n + (ctx_len - win_start);
     unsigned long long chunk = (active_len + num_splits - 1ULL) / num_splits;
-    unsigned long long t_start = win_start + sp * chunk;
-    unsigned long long t_end   = t_start + chunk;
-    if (t_end > ctx_len) t_end = ctx_len;
-    if (t_start >= t_end) {
+    unsigned long long v_start = sp * chunk;
+    unsigned long long v_end   = v_start + chunk;
+    if (v_end > active_len) v_end = active_len;
+    if (v_start >= v_end) {
         for (unsigned long long d = 0; d < head_dim; ++d) partial_o[po_base + d] = 0.0f;
         partial_lse[tid] = -1.0e38f;
         return;
@@ -146,7 +148,8 @@ __global__ void synop_paged_attn_splitk_stage1(
     float m_val = -1.0e38f;
     float l_val = 0.0f;
 
-    for (unsigned long long pos = t_start; pos < t_end; ++pos) {
+    for (unsigned long long v_idx = v_start; v_idx < v_end; ++v_idx) {
+        unsigned long long pos = (v_idx < sink_n) ? v_idx : (win_start + (v_idx - sink_n));
         unsigned long long l_blk = pos / block_size;
         unsigned long long b_off = pos % block_size;
         unsigned long long p_blk = (unsigned long long)block_tables[bi * max_blocks + l_blk];

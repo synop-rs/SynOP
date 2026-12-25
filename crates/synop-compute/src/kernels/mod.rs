@@ -29,8 +29,8 @@ pub mod sparse_cuda;
 pub mod optim_cpu;
 pub mod optim_cuda;
 #[forbid(unsafe_code)]
-pub mod qwen35_cpu;
-pub mod qwen35_cuda;
+pub mod hybrid_ops_cpu;
+pub mod hybrid_ops_cuda;
 #[forbid(unsafe_code)]
 pub mod serving_attn_cpu;
 pub mod serving_attn_cuda;

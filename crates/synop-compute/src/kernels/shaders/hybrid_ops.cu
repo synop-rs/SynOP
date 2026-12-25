@@ -1,8 +1,8 @@
 extern "C" {
 
-// 1. Qwen3.5 Zero-Centered RMSNorm: y = x * rsqrt(mean(x^2) + eps) * (1.0 + w)
+// 1. Zero-Centered RMSNorm: y = x * rsqrt(mean(x^2) + eps) * (1.0 + w)
 //    1 block of 256 threads per row.
-__global__ void synop_qwen35_rmsnorm_zc(
+__global__ void synop_rmsnorm_zc(
     const float* __restrict__ x,
     const float* __restrict__ w,
     float* __restrict__ out,
@@ -36,8 +36,8 @@ __global__ void synop_qwen35_rmsnorm_zc(
     }
 }
 
-// 2. Qwen3.5 SiLU-Gated RMSNorm: y = (x * rsqrt(mean(x^2) + eps) * w) * silu(gate)
-__global__ void synop_qwen35_rmsnorm_gated(
+// 2. SiLU-Gated RMSNorm: y = (x * rsqrt(mean(x^2) + eps) * w) * silu(gate)
+__global__ void synop_rmsnorm_gated(
     const float* __restrict__ x,
     const float* __restrict__ gate,
     const float* __restrict__ w,
@@ -75,8 +75,8 @@ __global__ void synop_qwen35_rmsnorm_gated(
     }
 }
 
-// 3. Qwen3.5 Partial Interleaved 3D MRoPE for one tensor `[B, H, S, D]`
-__global__ void synop_qwen35_partial_mrope_one(
+// 3. Partial Interleaved 3D MRoPE for one tensor `[B, H, S, D]`
+__global__ void synop_partial_mrope_one(
     const float* __restrict__ inp,
     const int* __restrict__ pos_thw,
     float* __restrict__ out,
@@ -128,7 +128,7 @@ __global__ void synop_qwen35_partial_mrope_one(
 
 // 4. Unified Causal Depthwise Conv1d + SiLU with in-place `[B, C, K-1]` state update
 //    1 thread per `(batch, channel)`.
-__global__ void synop_qwen35_causal_conv1d_silu(
+__global__ void synop_causal_conv1d_silu(
     const float* __restrict__ x,
     const float* __restrict__ w,
     float* __restrict__ conv_state,
@@ -174,9 +174,9 @@ __global__ void synop_qwen35_causal_conv1d_silu(
     }
 }
 
-// 5. Fused Qwen3.5 Gated DeltaNet Recurrence (1 block of `d_v` threads per `(batch, h_v)`!)
+// 5. Fused Gated DeltaNet Recurrence (1 block of `d_v` threads per `(batch, h_v)`!)
 //    Each thread `dv` owns column `S[0..d_k, dv]` with coalesced loads/stores and ZERO bank conflicts!
-__global__ void synop_qwen35_gated_deltanet_recurrence(
+__global__ void synop_gated_deltanet_recurrence(
     const float* __restrict__ q,
     const float* __restrict__ k,
     const float* __restrict__ v,
@@ -270,7 +270,7 @@ __global__ void synop_qwen35_gated_deltanet_recurrence(
 // =========================================================================
 // 6. Native BF16 / F32 Embedding Gather -> F32 `[N, H]` (Zero Full-Table Cast)
 // =========================================================================
-__global__ void synop_qwen35_embedding_bf16_to_f32(
+__global__ void synop_embedding_bf16_to_f32(
     const unsigned short* __restrict__ table_bf16,
     const unsigned int* __restrict__ ids,
     float* __restrict__ out,
@@ -292,7 +292,7 @@ __global__ void synop_qwen35_embedding_bf16_to_f32(
     out[idx] = __uint_as_float(bits);
 }
 
-__global__ void synop_qwen35_embedding_f32(
+__global__ void synop_embedding_f32(
     const float* __restrict__ table_f32,
     const unsigned int* __restrict__ ids,
     float* __restrict__ out,

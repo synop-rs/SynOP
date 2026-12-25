@@ -1,4 +1,4 @@
-//! Layer 1 Fused CUDA NVRTC Launchers for Qwen3.5 Native Primitives.
+//! Layer 1 Fused CUDA NVRTC Launchers for Model-Agnostic Hybrid Sequence & Attention Primitives.
 
 use std::sync::OnceLock;
 
@@ -7,17 +7,17 @@ use synop_hal::{DeviceBuffer, KernelArgs, LaunchGrid};
 use crate::kernels::cuda_common::compile_cuda_with_common;
 use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
 
-pub const QWEN35_CUDA_SRC: &str = include_str!("shaders/qwen35.cu");
+pub const HYBRID_OPS_CUDA_SRC: &str = include_str!("shaders/hybrid_ops.cu");
 
-fn compile_q35_fn(
+fn compile_hybrid_fn(
     ctx: &ComputeContext,
     entry: &'static str,
 ) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
     static FULL_SRC: OnceLock<String> = OnceLock::new();
-    compile_cuda_with_common(ctx, &FULL_SRC, QWEN35_CUDA_SRC, entry)
+    compile_cuda_with_common(ctx, &FULL_SRC, HYBRID_OPS_CUDA_SRC, entry)
 }
 
-pub fn cuda_qwen35_rmsnorm_zero_centered(
+pub fn cuda_rmsnorm_zero_centered(
     ctx: &ComputeContext,
     x: &DenseTensor,
     weight: &DenseTensor,
@@ -26,7 +26,7 @@ pub fn cuda_qwen35_rmsnorm_zero_centered(
 ) -> ComputeResult<()> {
     let d = weight.dims()[0];
     let rows = x.numel() / d;
-    let kern = compile_q35_fn(ctx, "synop_qwen35_rmsnorm_zc")?;
+    let kern = compile_hybrid_fn(ctx, "synop_rmsnorm_zc")?;
     let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), weight.buffer(), out.buffer()];
     let scalars = [rows as u64, d as u64, eps.to_bits() as u64];
     let args = KernelArgs::new(LaunchGrid::new_1d(rows.max(1) as u32, 256), &bufs, &scalars);
@@ -35,7 +35,7 @@ pub fn cuda_qwen35_rmsnorm_zero_centered(
     Ok(())
 }
 
-pub fn cuda_qwen35_rmsnorm_gated(
+pub fn cuda_rmsnorm_gated(
     ctx: &ComputeContext,
     x: &DenseTensor,
     gate: &DenseTensor,
@@ -45,7 +45,7 @@ pub fn cuda_qwen35_rmsnorm_gated(
 ) -> ComputeResult<()> {
     let d = weight.dims()[0];
     let rows = x.numel() / d;
-    let kern = compile_q35_fn(ctx, "synop_qwen35_rmsnorm_gated")?;
+    let kern = compile_hybrid_fn(ctx, "synop_rmsnorm_gated")?;
     let bufs: [&dyn DeviceBuffer; 4] = [x.buffer(), gate.buffer(), weight.buffer(), out.buffer()];
     let scalars = [rows as u64, d as u64, eps.to_bits() as u64];
     let args = KernelArgs::new(LaunchGrid::new_1d(rows.max(1) as u32, 256), &bufs, &scalars);
@@ -55,7 +55,7 @@ pub fn cuda_qwen35_rmsnorm_gated(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn cuda_qwen35_partial_mrope(
+pub fn cuda_partial_mrope(
     ctx: &ComputeContext,
     q: &DenseTensor,
     k: &DenseTensor,
@@ -69,7 +69,7 @@ pub fn cuda_qwen35_partial_mrope(
     let qd = q.dims();
     let (batch, h_q, seq_len, head_dim) = (qd[0], qd[1], qd[2], qd[3]);
     let h_kv = k.dims()[1];
-    let kern = compile_q35_fn(ctx, "synop_qwen35_partial_mrope_one")?;
+    let kern = compile_hybrid_fn(ctx, "synop_partial_mrope_one")?;
 
     let launch_one = |src: &DenseTensor, dst: &mut DenseTensor, nh: usize| -> ComputeResult<()> {
         let bufs: [&dyn DeviceBuffer; 3] = [src.buffer(), pos_thw.buffer(), dst.buffer()];
@@ -94,7 +94,7 @@ pub fn cuda_qwen35_partial_mrope(
     Ok(())
 }
 
-pub fn cuda_qwen35_causal_conv1d_silu(
+pub fn cuda_causal_conv1d_silu(
     ctx: &ComputeContext,
     x: &DenseTensor,
     weight: &DenseTensor,
@@ -104,7 +104,7 @@ pub fn cuda_qwen35_causal_conv1d_silu(
 ) -> ComputeResult<()> {
     let xd = x.dims();
     let (batch, channels, seq_len) = (xd[0], xd[1], xd[2]);
-    let kern = compile_q35_fn(ctx, "synop_qwen35_causal_conv1d_silu")?;
+    let kern = compile_hybrid_fn(ctx, "synop_causal_conv1d_silu")?;
     let bufs: [&dyn DeviceBuffer; 4] = [x.buffer(), weight.buffer(), conv_state.buffer(), out.buffer()];
     let scalars = [batch as u64, channels as u64, seq_len as u64, k as u64];
     let total = batch * channels;
@@ -115,7 +115,7 @@ pub fn cuda_qwen35_causal_conv1d_silu(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn cuda_qwen35_gated_deltanet_recurrence(
+pub fn cuda_gated_deltanet_recurrence(
     ctx: &ComputeContext,
     q: &DenseTensor,
     k: &DenseTensor,
@@ -131,7 +131,7 @@ pub fn cuda_qwen35_gated_deltanet_recurrence(
     let vd = v.dims();
     let (batch, seq_len, h_k, d_k) = (qd[0], qd[1], qd[2], qd[3]);
     let (h_v, d_v) = (vd[2], vd[3]);
-    let kern = compile_q35_fn(ctx, "synop_qwen35_gated_deltanet_recurrence")?;
+    let kern = compile_hybrid_fn(ctx, "synop_gated_deltanet_recurrence")?;
     let bufs: [&dyn DeviceBuffer; 9] = [
         q.buffer(),
         k.buffer(),
@@ -158,7 +158,7 @@ pub fn cuda_qwen35_gated_deltanet_recurrence(
     Ok(())
 }
 
-pub fn cuda_qwen35_embedding_f32(
+pub fn cuda_embedding_gather_f32(
     ctx: &ComputeContext,
     table: &DenseTensor,
     ids: &DenseTensor,
@@ -168,15 +168,15 @@ pub fn cuda_qwen35_embedding_f32(
     let hidden = table.dims()[1];
     let n_tokens = ids.numel();
     let fn_name = match table.dtype() {
-        synop_dtype::ScalarDType::BF16 => "synop_qwen35_embedding_bf16_to_f32",
-        synop_dtype::ScalarDType::F32 => "synop_qwen35_embedding_f32",
+        synop_dtype::ScalarDType::BF16 => "synop_embedding_bf16_to_f32",
+        synop_dtype::ScalarDType::F32 => "synop_embedding_f32",
         _ => {
             return Err(crate::tensor::ComputeError::InvalidArgument(
-                "qwen35_embedding_f32 requires BF16 or F32 embedding table",
+                "embedding_gather_f32 requires BF16 or F32 embedding table",
             ))
         }
     };
-    let kern = compile_q35_fn(ctx, fn_name)?;
+    let kern = compile_hybrid_fn(ctx, fn_name)?;
     let bufs: [&dyn DeviceBuffer; 3] = [table.buffer(), ids.buffer(), out.buffer()];
     let scalars = [n_tokens as u64, vocab as u64, hidden as u64];
     let total = n_tokens * hidden;

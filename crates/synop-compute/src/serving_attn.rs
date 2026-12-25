@@ -32,6 +32,9 @@ pub struct PagedAttentionParams {
     pub num_splits: usize,
     pub kv_mode: KvCacheStorageMode,
     pub sliding_window: Option<usize>,
+    /// Number of initial sink tokens (`0..num_sink_tokens`) permanently kept visible alongside `sliding_window`
+    /// (StreamingLLM / PagedAttentionSink: attends iff `t < num_sink_tokens || t >= ctx_len - window`).
+    pub num_sink_tokens: usize,
     pub logit_softcap: Option<f32>,
 }
 
@@ -42,6 +45,7 @@ impl PagedAttentionParams {
             num_splits: 1,
             kv_mode: KvCacheStorageMode::F32,
             sliding_window: None,
+            num_sink_tokens: 0,
             logit_softcap: None,
         }
     }
@@ -387,4 +391,54 @@ pub fn absorbed_mla_paged_attention(
         }
     }
     Ok((out, lse))
+}
+
+/// Decoupled Attention Sink (StreamingLLM) decode over separate pinned sink KV (`[S_sink, H_kv, D]`)
+/// and sliding-window KV (`[S_win, H_kv, D]`) tensors using exact FlashAttention + `cascade_merge_lse`.
+///
+/// Works for both single-sequence decode (`q: [1, H_q, D]`) and multi-query verification (`q: [K, H_q, D]`).
+/// Returns `(out: [B, H_q, D], lse: [B, H_q])`.
+pub fn attention_sink_decode(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k_sink: &DenseTensor,
+    v_sink: &DenseTensor,
+    k_win: &DenseTensor,
+    v_win: &DenseTensor,
+    scale: f32,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k_sink, v_sink, k_win, v_win);
+    if q.rank() != 3 || k_sink.rank() != 3 || k_win.rank() != 3 {
+        return Err(ComputeError::InvalidArgument(
+            "attention_sink_decode expects q [B,H_q,D] and k/v [S,H_kv,D]",
+        ));
+    }
+    let b = q.dims()[0];
+    let s_sink = k_sink.dims()[0];
+    let s_win = k_win.dims()[0];
+    let params = VarlenFlashAttnParams {
+        scale,
+        is_causal: false,
+        sliding_window: None,
+        logit_softcap: None,
+    };
+    let cu_q = i32_tensor_from_slice(ctx, &[2], &[0, b as i32])?;
+    if s_sink == 0 && s_win == 0 {
+        return Err(ComputeError::InvalidArgument(
+            "attention_sink_decode requires non-empty sink or window KV",
+        ));
+    }
+    if s_sink == 0 {
+        let cu_w = i32_tensor_from_slice(ctx, &[2], &[0, s_win as i32])?;
+        return flash_attn_varlen(ctx, q, k_win, v_win, &cu_q, &cu_w, &params);
+    }
+    if s_win == 0 {
+        let cu_s = i32_tensor_from_slice(ctx, &[2], &[0, s_sink as i32])?;
+        return flash_attn_varlen(ctx, q, k_sink, v_sink, &cu_q, &cu_s, &params);
+    }
+    let cu_s = i32_tensor_from_slice(ctx, &[2], &[0, s_sink as i32])?;
+    let cu_w = i32_tensor_from_slice(ctx, &[2], &[0, s_win as i32])?;
+    let (o_sink, lse_sink) = flash_attn_varlen(ctx, q, k_sink, v_sink, &cu_q, &cu_s, &params)?;
+    let (o_win, lse_win) = flash_attn_varlen(ctx, q, k_win, v_win, &cu_q, &cu_w, &params)?;
+    cascade_merge_lse(ctx, &o_sink, &lse_sink, &o_win, &lse_win)
 }

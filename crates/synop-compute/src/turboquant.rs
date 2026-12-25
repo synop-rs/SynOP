@@ -498,3 +498,275 @@ pub fn turboquant_dequantize_slots(
     )?;
     Ok((k_out, v_out))
 }
+
+// ============================================================================
+// Decoupled Layout-Agnostic TurboQuant Codec + FlashAttention + Attention Sink
+// ============================================================================
+
+/// Standalone contiguous TurboQuant-compressed KV tensor (`[N, H_kv, P]` + norms + optional QJL).
+/// Completely independent of PagedAttention block tables so it plugs cleanly into FlashAttention,
+/// Attention Sink (StreamingLLM) ring buffers, or custom serving cache layouts.
+pub struct TurboQuantCompressedTensor {
+    pub num_tokens: usize,
+    pub num_heads: usize,
+    pub head_dim: usize,
+    pub bits: TurboQuantBits,
+    pub enable_qjl: bool,
+    /// `[num_tokens, num_heads, packed_bytes]` (U8)
+    pub packed: DenseTensor,
+    /// `[num_tokens, num_heads]` (F32): L2 norms `r`
+    pub norms: DenseTensor,
+    /// Optional `[num_tokens, num_heads, head_dim / 8]` (U8)
+    pub qjl_signs: Option<DenseTensor>,
+    /// Optional `[num_tokens, num_heads]` (F32)
+    pub qjl_gammas: Option<DenseTensor>,
+}
+
+impl TurboQuantCompressedTensor {
+    /// Total compressed storage bytes (packed codes + FP32 norms + optional QJL signs/gammas).
+    pub fn total_bytes(&self) -> usize {
+        let slots = self.num_tokens * self.num_heads;
+        let mut total = slots * (self.bits.packed_bytes(self.head_dim) + 4);
+        if self.enable_qjl {
+            total += slots * (self.head_dim / 8 + 4);
+        }
+        total
+    }
+
+    /// Reinterprets this contiguous `[N, H, ...]` buffer as a 1-block `[1, N, H, ...]` paged view
+    /// so zero-copy codec reuse shares 100% of the exact WHT + Lloyd-Max + QJL kernels!
+    fn as_single_block_k_v(
+        &self,
+    ) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>, Option<DenseTensor>)> {
+        let n = self.num_tokens as i64;
+        let h = self.num_heads as i64;
+        let p = self.bits.packed_bytes(self.head_dim) as i64;
+        let qjl_b = (self.head_dim / 8) as i64;
+        let packed4 = self.packed.reshape(&[1, n, h, p])?;
+        let norms3 = self.norms.reshape(&[1, n, h])?;
+        let s4 = match &self.qjl_signs {
+            Some(s) => Some(s.reshape(&[1, n, h, qjl_b])?),
+            None => None,
+        };
+        let g3 = match &self.qjl_gammas {
+            Some(g) => Some(g.reshape(&[1, n, h])?),
+            None => None,
+        };
+        Ok((packed4, norms3, s4, g3))
+    }
+}
+
+/// Compresses contiguous `[N, H_kv, D]` F32 K/V tensors into layout-agnostic
+/// `(TurboQuantCompressedTensor, TurboQuantCompressedTensor)` reusing the exact WHT + Lloyd-Max + QJL kernels.
+pub fn turboquant_quantize_kv(
+    ctx: &ComputeContext,
+    k_new: &DenseTensor,
+    v_new: &DenseTensor,
+    cfg: &TurboQuantConfig,
+) -> ComputeResult<(TurboQuantCompressedTensor, TurboQuantCompressedTensor)> {
+    ensure_contiguous!(ctx, k_new, v_new);
+    if k_new.rank() != 3 || v_new.rank() != 3 || k_new.dims() != v_new.dims() {
+        return Err(ComputeError::InvalidArgument(
+            "turboquant_quantize_kv expects matching k_new/v_new [N, H_kv, D]",
+        ));
+    }
+    let nd = k_new.dims();
+    let (n, h_kv, head_dim) = (nd[0], nd[1], nd[2]);
+    validate_turboquant_head_dim(head_dim)?;
+    let mut bufs = TurboQuantPagedKvBuffers::allocate(ctx, 1, n.max(1), h_kv, head_dim, *cfg)?;
+    if n > 0 {
+        let slots: Vec<i32> = (0..n as i32).collect();
+        let slot_t = crate::serving_attn::i32_tensor_from_slice(ctx, &[n as i64], &slots)?;
+        turboquant_paged_kv_scatter(
+            ctx,
+            k_new,
+            v_new,
+            &slot_t,
+            &mut bufs.k_packed,
+            &mut bufs.v_packed,
+            &mut bufs.k_norms,
+            &mut bufs.v_norms,
+            bufs.k_qjl_signs.as_mut(),
+            bufs.k_qjl_gammas.as_mut(),
+            cfg,
+        )?;
+    }
+    let pk = cfg.bits_k.packed_bytes(head_dim) as i64;
+    let pv = cfg.bits_v.packed_bytes(head_dim) as i64;
+    let qjl_b = (head_dim / 8) as i64;
+    let k_tq = TurboQuantCompressedTensor {
+        num_tokens: n,
+        num_heads: h_kv,
+        head_dim,
+        bits: cfg.bits_k,
+        enable_qjl: cfg.enable_qjl_k,
+        packed: bufs.k_packed.reshape(&[n.max(1) as i64, h_kv as i64, pk])?,
+        norms: bufs.k_norms.reshape(&[n.max(1) as i64, h_kv as i64])?,
+        qjl_signs: match bufs.k_qjl_signs {
+            Some(s) => Some(s.reshape(&[n.max(1) as i64, h_kv as i64, qjl_b])?),
+            None => None,
+        },
+        qjl_gammas: match bufs.k_qjl_gammas {
+            Some(g) => Some(g.reshape(&[n.max(1) as i64, h_kv as i64])?),
+            None => None,
+        },
+    };
+    let v_tq = TurboQuantCompressedTensor {
+        num_tokens: n,
+        num_heads: h_kv,
+        head_dim,
+        bits: cfg.bits_v,
+        enable_qjl: false,
+        packed: bufs.v_packed.reshape(&[n.max(1) as i64, h_kv as i64, pv])?,
+        norms: bufs.v_norms.reshape(&[n.max(1) as i64, h_kv as i64])?,
+        qjl_signs: None,
+        qjl_gammas: None,
+    };
+    Ok((k_tq, v_tq))
+}
+
+/// Decompresses standalone contiguous `(k_tq, v_tq)` back to F32 `[N, H_kv, D]` tensors.
+pub fn turboquant_dequantize_kv(
+    ctx: &ComputeContext,
+    k_tq: &TurboQuantCompressedTensor,
+    v_tq: &TurboQuantCompressedTensor,
+    cfg: &TurboQuantConfig,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let n = k_tq.num_tokens;
+    let slots: Vec<i32> = (0..n as i32).collect();
+    let slot_t = crate::serving_attn::i32_tensor_from_slice(ctx, &[n as i64], &slots)?;
+    let (kp4, kn3, _, _) = k_tq.as_single_block_k_v()?;
+    let (vp4, vn3, _, _) = v_tq.as_single_block_k_v()?;
+    turboquant_dequantize_slots(ctx, &slot_t, &kp4, &vp4, &kn3, &vn3, k_tq.head_dim, cfg)
+}
+
+/// Decoupled Zero-Inverse-Rotation FlashAttention directly over contiguous TurboQuant KV tensors
+/// (zero PagedAttention block table overhead!).
+///
+/// - `q`: `[B, S_q, H_q, D]` (F32)
+/// - `k_tq`, `v_tq`: contiguous TurboQuant KV buffers of total length `B * S_kv`
+/// - Returns `(out: [B, S_q, H_q, D], lse: [B, S_q, H_q])`.
+#[allow(clippy::too_many_arguments)]
+pub fn turboquant_flash_attention(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k_tq: &TurboQuantCompressedTensor,
+    v_tq: &TurboQuantCompressedTensor,
+    is_causal: bool,
+    scale: f32,
+    cfg: &TurboQuantConfig,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q);
+    if q.rank() != 4 {
+        return Err(ComputeError::InvalidArgument(
+            "turboquant_flash_attention expects q [B, S_q, H_q, D]",
+        ));
+    }
+    let qd = q.dims();
+    let (b, s_q, h_q, head_dim) = (qd[0], qd[1], qd[2], qd[3]);
+    validate_turboquant_head_dim(head_dim)?;
+    if b == 0 || k_tq.num_tokens % b != 0 || k_tq.num_tokens != v_tq.num_tokens {
+        return Err(ComputeError::InvalidArgument(
+            "turboquant_flash_attention KV token count must be divisible by batch B",
+        ));
+    }
+    let s_kv = k_tq.num_tokens / b;
+    let h_kv = k_tq.num_heads;
+    if h_kv == 0 || !h_q.is_multiple_of(h_kv) || k_tq.head_dim != head_dim {
+        return Err(ComputeError::InvalidArgument(
+            "turboquant_flash_attention head mismatch",
+        ));
+    }
+    let mut out = DenseTensor::allocate(
+        ctx,
+        &[b as i64, s_q as i64, h_q as i64, head_dim as i64],
+        ScalarDType::F32,
+    )?;
+    let mut lse = DenseTensor::allocate(
+        ctx,
+        &[b as i64, s_q as i64, h_q as i64],
+        ScalarDType::F32,
+    )?;
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
+        tq_cuda::cuda_turboquant_flash_attn(
+            ctx, q, k_tq, v_tq, s_kv, is_causal, scale, cfg, &mut out, &mut lse,
+        )?;
+        return Ok((out, lse));
+    }
+    tq_cpu::cpu_turboquant_flash_attn(
+        ctx.require_cpu_device()?,
+        q,
+        k_tq,
+        v_tq,
+        s_kv,
+        is_causal,
+        scale,
+        cfg,
+        &mut out,
+        &mut lse,
+    )?;
+    Ok((out, lse))
+}
+
+/// Decoupled StreamingLLM **Attention Sink × TurboQuant**:
+/// - Keeps initial sink tokens (`k_sink_fp32`, `v_sink_fp32: [S_sink, H_kv, D]`) in exact **FP32**
+///   so heavy-hitter attention sinks never suffer quantization distortion.
+/// - Compresses the trailing sliding-window tokens (`k_win_tq`, `v_win_tq`) with **TurboQuant**
+///   (2/3/4-bit + optional 1-bit QJL) using Zero-Inverse-Rotation FlashAttention.
+/// - Merges both branches with exact FlashAttention-2 online-softmax `cascade_merge_lse`.
+///
+/// Works for single-token decode (`q: [1, H_q, D]`) and multi-query verify (`q: [K, H_q, D]`).
+#[allow(clippy::too_many_arguments)]
+pub fn turboquant_sink_attention(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k_sink_fp32: &DenseTensor,
+    v_sink_fp32: &DenseTensor,
+    k_win_tq: &TurboQuantCompressedTensor,
+    v_win_tq: &TurboQuantCompressedTensor,
+    scale: f32,
+    cfg: &TurboQuantConfig,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k_sink_fp32, v_sink_fp32);
+    if q.rank() != 3 || k_sink_fp32.rank() != 3 || v_sink_fp32.rank() != 3 {
+        return Err(ComputeError::InvalidArgument(
+            "turboquant_sink_attention expects q [B,H_q,D] and k/v_sink [S_sink,H_kv,D]",
+        ));
+    }
+    let qd = q.dims();
+    let (b, h_q, head_dim) = (qd[0], qd[1], qd[2]);
+    let s_sink = k_sink_fp32.dims()[0];
+    let s_win = k_win_tq.num_tokens;
+    if s_sink == 0 && s_win == 0 {
+        return Err(ComputeError::InvalidArgument(
+            "turboquant_sink_attention requires non-empty sink or window KV",
+        ));
+    }
+    let q_4d = q.reshape(&[1, b as i64, h_q as i64, head_dim as i64])?;
+    if s_sink == 0 {
+        let (ow, lw) = turboquant_flash_attention(ctx, &q_4d, k_win_tq, v_win_tq, false, scale, cfg)?;
+        return Ok((
+            ow.reshape(&[b as i64, h_q as i64, head_dim as i64])?,
+            lw.reshape(&[b as i64, h_q as i64])?,
+        ));
+    }
+    let cu_q = crate::serving_attn::i32_tensor_from_slice(ctx, &[2], &[0, b as i32])?;
+    let cu_s = crate::serving_attn::i32_tensor_from_slice(ctx, &[2], &[0, s_sink as i32])?;
+    let sink_params = crate::serving_attn::VarlenFlashAttnParams {
+        scale,
+        is_causal: false,
+        sliding_window: None,
+        logit_softcap: None,
+    };
+    let (o_sink, lse_sink) = crate::serving_attn::flash_attn_varlen(
+        ctx, q, k_sink_fp32, v_sink_fp32, &cu_q, &cu_s, &sink_params,
+    )?;
+    if s_win == 0 {
+        return Ok((o_sink, lse_sink));
+    }
+    let (o_win_4d, lse_win_3d) =
+        turboquant_flash_attention(ctx, &q_4d, k_win_tq, v_win_tq, false, scale, cfg)?;
+    let o_win = o_win_4d.reshape(&[b as i64, h_q as i64, head_dim as i64])?;
+    let lse_win = lse_win_3d.reshape(&[b as i64, h_q as i64])?;
+    crate::serving_attn::cascade_merge_lse(ctx, &o_sink, &lse_sink, &o_win, &lse_win)
+}

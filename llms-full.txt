@@ -1,6 +1,6 @@
 # SynOP — Complete AI Reference (`llms-full.txt`)
 
-Generated UTC: 2026-12-25T02:35:48Z | Workspace Crates: 22 | C99 FFI Symbols: 1817 | PODs: 180 | Core Ops: 63 | Live RL Trainers: 20
+Generated UTC: 2026-12-25T12:39:32Z | Workspace Crates: 22 | C99 FFI Symbols: 1817 | PODs: 180 | Core Ops: 63 | Live RL Trainers: 9
 
 ## 22-Crate Workspace Inventory
 - `synop` (.): Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
@@ -9,42 +9,31 @@ Generated UTC: 2026-12-25T02:35:48Z | Workspace Crates: 22 | C99 FFI Symbols: 18
 - `synop-hal` (crates/synop-hal): SynOP v1.3 L0 Hardware Abstraction Layer — zero-external-dep PAL dynamic loader, dyn-compatible device traits, and runtime-loaded CUDA Driver/NVRTC backend. | internal_deps=[synop-dtype, synop-opschema]
 - `synop-xtask` (crates/synop-xtask): Deterministic single-AST 4-language ABI codegen (C99/C++20, Python ctypes, TypeScript) from synop-opschema (zero external deps) | internal_deps=[synop-dtype, synop-opschema]
 - `synop-compute` (crates/synop-compute): SynOP v1.3 L1 compute engine — caching block allocator, DenseTensor, and fused CPU (AVX2+FMA) & GPU (CUDA NVRTC/cuBLASLt) deep learning kernels (zero external deps) | internal_deps=[synop-dtype, synop-hal, synop-opschema]
-- `synop-dist` (crates/synop-dist): SynOP L1.5 Multi-GPU Distributed Collectives (Runtime libnccl.so.2, Pluggable CollectiveBackend SPI, DDP, FSDP ZeRO-3) | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-opschema]
-- `synop-tensor` (crates/synop-tensor): SynOP Layer 2: Standalone Matrix, Einsum, ScaledBlas/GroupedMM, Exact/Iterative/Randomized Linear Algebra (cuSOLVER + CPU), Sparse CSR/COO & Spatial kNN (Zero-NN-Dep) | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-opschema]
+- `synop-dist` (crates/synop-dist): SynOP L1.5 Multi-GPU Distributed Collectives (Runtime libnccl.so.2, Pluggable CollectiveBackend SPI, DDP, FSDP ZeRO-3) | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math]
+- `synop-tensor` (crates/synop-tensor): SynOP Layer 2: Standalone Matrix, Einsum, ScaledBlas/GroupedMM, Exact/Iterative/Randomized Linear Algebra (cuSOLVER + CPU), Sparse CSR/COO & Spatial kNN (Zero-NN-Dep) | internal_deps=[synop-compute, synop-dtype, synop-hal]
 - `synop-graph` (crates/synop-graph) [forbid(unsafe_code)]: SynOP v1.3 L2 Static SSA Graph IR, Compiler Passes (DCE/CSE/Fusion), Static Memory Planner & CUDA Graph Capture/Replay | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-opschema]
 - `synop-math` (crates/synop-math) [forbid(unsafe_code)]: SynOP v1.3 L2/L3a reverse-mode automatic differentiation Tape/VJP engine and fused AdamW optimizer (zero external deps) | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-opschema, synop-tensor]
-- `synop-io` (crates/synop-io): SynOP v1.3 native zero-dependency Safetensors v1 and GGUF v3 checkpoint/weight I/O | internal_deps=[synop-compute, synop-dtype]
+- `synop-io` (crates/synop-io): SynOP v1.3 native zero-dependency Safetensors v1 and GGUF v3 checkpoint/weight I/O | internal_deps=[synop-compute, synop-dtype, synop-hal]
 - `synop-nn` (crates/synop-nn) [forbid(unsafe_code)]: SynOP v1.3 L4 Neural Network Modules, KV-Cache, and LlamaForCausalLM (zero external crates) | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dtype, synop-hal, synop-io, synop-math, synop-opschema, synop-tensor]
-- `synop-vision` (crates/synop-vision) [forbid(unsafe_code)]: SynOP Vision Ecosystem (torchvision & timm): RoIAlign/GridSample/NMS/GIoU/SwinWindow ops, VisionTransforms (Mixup/CutMix/Augment), and ConvNeXt/Swin/ViT/MBConv/FPN/SE backbones — zero external crates | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-nn]
-- `synop-audio` (crates/synop-audio) [forbid(unsafe_code)]: SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/SincResample/MuLaw/SpecAugment/RNN-T DSP kernels, acoustic frontends, and Conformer/RNN-T/RVQ/FSQ speech models — zero external crates | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-nn]
-- `synop-3d` (crates/synop-3d) [forbid(unsafe_code)]: SynOP 3D & Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF volume rendering, and PointNet++ 3D spatial layers — zero external crates | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-nn, synop-tensor]
+- `synop-vision` (crates/synop-vision) [forbid(unsafe_code)]: SynOP Vision Ecosystem (torchvision & timm): RoIAlign/GridSample/NMS/GIoU/SwinWindow ops, VisionTransforms (Mixup/CutMix/Augment), and ConvNeXt/Swin/ViT/MBConv/FPN/SE backbones — zero external crates | internal_deps=[synop-compute, synop-dtype, synop-nn]
+- `synop-audio` (crates/synop-audio) [forbid(unsafe_code)]: SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/SincResample/MuLaw/SpecAugment/RNN-T DSP kernels, acoustic frontends, and Conformer/RNN-T/RVQ/FSQ speech models — zero external crates | internal_deps=[synop-compute, synop-nn]
+- `synop-3d` (crates/synop-3d) [forbid(unsafe_code)]: SynOP 3D & Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF volume rendering, and PointNet++ 3D spatial layers — zero external crates | internal_deps=[synop-compute, synop-math, synop-nn, synop-tensor]
 - `synop-inspect` (crates/synop-inspect) [forbid(unsafe_code)]: SynOP Layer 3b: Zero-Overhead Introspection, ActiveSessionRegistry, Online Welford, Param Geometry, Pre/Post-Sync GradTap, Higher-Order Curvature, CKA/Procrustes, N-Shadow SQNR & Domain Forensics | internal_deps=[synop-compute, synop-dtype, synop-hal, synop-math, synop-tensor]
 - `synop-model` (crates/synop-model) [forbid(unsafe_code)]: SynOP Layer 4: Model Organization, Frozen Multi-Net Topology, Zero-Copy WeightBank, CoW StateBank, 4-Domain PrecisionMap, Orthogonal AdapterBank & 6-Family ModalityRouter | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dtype, synop-graph, synop-hal, synop-inspect, synop-io, synop-nn, synop-vision]
-- `synop-serve` (crates/synop-serve): SynOP Layer 5: Pure Inference Serving Engine (Continuous Batching, Paged KV/State Pool, Collision-Proof Prefix Radix Cache, Stateless Philox Decode, Disaggregated KV Transfer, Speculative + Multi-LoRA SGMV, Zero-Stall Telemetry & Governance — Zero Training / Zero External Crates) | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-graph, synop-hal, synop-inspect, synop-io, synop-model, synop-nn, synop-tensor, synop-vision]
-- `synop-framework` (crates/synop-framework) [forbid(unsafe_code)]: SynOP Layer 6: Thin composable training and universal RL framework (LLM RLHF/TRL, Image/Video Diffusion & Flow RL, General On/Off-Policy Control RL) | internal_deps=[synop-compute, synop-dist, synop-dtype, synop-hal, synop-inspect, synop-math, synop-model, synop-nn, synop-serve, synop-tensor]
-- `synop-translate` (crates/synop-translate) [forbid(unsafe_code)]: SynOP Interop Axis 1: Central Hub Canonical Model IR, DialectVerifier, Bidirectional Weight/Layout Translator, Multi-Target Code Emitter (PyTorch / HF / JAX-Flax / SynOP), and Live Numerical Equivalence Oracle | internal_deps=[synop-compute, synop-dtype, synop-inspect, synop-opschema]
+- `synop-serve` (crates/synop-serve): SynOP Layer 5: Pure Inference Serving Engine (Continuous Batching, Paged KV/State Pool, Collision-Proof Prefix Radix Cache, Stateless Philox Decode, Disaggregated KV Transfer, Speculative + Multi-LoRA SGMV, Zero-Stall Telemetry & Governance — Zero Training / Zero External Crates) | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-tensor, synop-vision]
+- `synop-framework` (crates/synop-framework) [forbid(unsafe_code)]: SynOP Layer 6: Thin composable training and universal RL framework (LLM RLHF/TRL, Image/Video Diffusion & Flow RL, General On/Off-Policy Control RL) | internal_deps=[synop-compute, synop-dist, synop-dtype, synop-inspect, synop-math, synop-model, synop-nn, synop-serve]
+- `synop-translate` (crates/synop-translate) [forbid(unsafe_code)]: SynOP Interop Axis 1: Central Hub Canonical Model IR, DialectVerifier, Bidirectional Weight/Layout Translator, Multi-Target Code Emitter (PyTorch / HF / JAX-Flax / SynOP), and Live Numerical Equivalence Oracle | internal_deps=[synop-dtype, synop-inspect, synop-math]
 - `synop-ffi` (crates/synop-ffi): Pure C99 ABI + PanicFirewall + C++20 RAII bridge for SynOP | internal_deps=[synop, synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
 - `synop-node` (crates/synop-node): Pure C Node-API v9 (napi-rs) native addon for SynOP TypeScript/JavaScript (@synop-rs/synop) | internal_deps=[synop, synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
 
 ## 20 Live RL & Distillation Trainers
-- `AudioLmDpoTrainer` (family: `audio_lm`)
 - `AudioLmGrpoTrainer` (family: `audio_lm`)
-- `AudioLmOpdTrainer` (family: `audio_lm`)
 - `DqnTrainer` (family: `control`)
 - `EnvPpoTrainer` (family: `control`)
 - `SacTrainer` (family: `control`)
-- `DiffusionDpoTrainer` (family: `diffusion`)
 - `FlowGrpoTrainer` (family: `diffusion`)
-- `ReflTrainer` (family: `diffusion`)
-- `DmdTrainer` (family: `distill`)
-- `OpdTrainer` (family: `distill`)
-- `ScmTrainer` (family: `distill`)
-- `DpoTrainer` (family: `llm`)
 - `GrpoTrainer` (family: `llm`)
 - `PpoTrainer` (family: `llm`)
-- `RewardTrainer` (family: `llm`)
-- `SftTrainer` (family: `llm`)
-- `SelfForcingVideoTrainer` (family: `video`)
 - `VideoGrpoTrainer` (family: `video`)
 - `DreamerTrainer` (family: `world`)
 
@@ -1627,6 +1616,20 @@ Reference: 64-layer model, `hidden_size = 5120`, `head_dim = 128`, `BF16` KV (2B
 | **GQA-8** (8 KV heads, e.g., Llama-3) | `paged_attention_splitk` | $2 \times 8 \times 128 \times 2\text{B} = 4{,}096\text{ B}$ | **8.59 GB** | 5 seqs |
 | **Absorbed MLA** ($d_c = 512$, $d_{\text{rope}} = 64$) | `absorbed_mla_paged_attention` | $(512 + 64) \times 2\text{B} = 1{,}152\text{ B}$ | **2.42 GB** | **19 seqs** (3.6× over GQA) |
 | **Absorbed MLA + FP8 KV** (1B/elem) | `absorbed_mla_paged_attention` | $(512 + 64) \times 1\text{B} = 576\text{ B}$ | **1.21 GB** | **39 seqs** |
+
+### Orthogonal Composable Serving Matrix (`ComposableKvCache` + `TurboQuant` Codec)
+
+Core `SynOP` keeps model-specific serving engines **outside** the library (e.g., standalone `SynOP-Serve`) and exposes **decoupled, mix-and-match serving primitives** in `synop-compute` and `synop-serve::exec::composable_kv`:
+
+| Axis 1 — Attention Execution & Layout (`AttentionExecutionMode`) | Supported Axis 2 — KV Codecs (`KvCompressionCodec`) | Core Kernels (`synop-compute`) | Key Trade-Off |
+| :--- | :--- | :--- | :--- |
+| **`FlashAttention`** (`flash`) | `f32`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `flash_attn_varlen`, `turboquant_flash_attention` | Contiguous zero-page-table layout; compresses causal prefill & decode |
+| **`PagedAttention`** (`paged`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `paged_attention_splitk`, `turboquant_paged_attention_splitk` | Split-K FlashDecoding with Zero-Inverse-Rotation TurboQuant |
+| **`AttentionSink`** (`sink`) | `f32`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `attention_sink_decode`, `turboquant_sink_attention` | Bounded $O(1)$ StreamingLLM ring buffer; **FP32 pinned sinks + TurboQuant window** merged via exact `cascade_merge_lse` |
+| **`PagedAttentionSink`** (`paged_sink`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `paged_attention_splitk` / `turboquant_paged_attention_splitk` (`num_sink_tokens`) | Non-contiguous paged pool + sink/window Split-K visibility mask |
+| **`CascadePrefixPaged`** (`cascade_paged`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `cascade_merge_lse` + Split-K paged suffix | Shared system-prompt KV reuse across continuous batches |
+
+For hybrid SSM/DeltaNet/Mamba-2/GLA models, pair `ComposableKvCache` with `RecurrentStatePool` (stream-ordered CoW snapshot/rollback) and model-agnostic `synop_compute::hybrid_ops` (`rmsnorm_zero_centered`, `rmsnorm_gated`, `partial_mrope`, `causal_conv1d_silu`, `gated_deltanet_recurrence`, `embedding_gather_f32`). All valid pairs are discoverable via `synop.serving_combos.list_serving_combinations()`. Live SM89/SM120 benchmarks are archived in `benchmarks/results/hw/serving_composable_matrix.md`.
 
 For ultra-long sparse contexts (`MSA-2`), `OffloadedSparseKvPrefetcher` asynchronously stages cold host pages (`MSA2_OFFLOAD_BLOCK_TOKENS` / `MSA2_OFFLOAD_PAGE_BYTES`) via `LookaheadPrefetchTicket`.
 
@@ -3622,3 +3625,43 @@ SynOP has been benchmarked 1:1 against PyTorch across **7 consecutive NVIDIA GPU
 | **Hopper** | H100-SXM5-80GB | 9.0 | NVLink6 | VRAM 38/39 (97.4%), RAM 36/38 (94.7%), L1-tiled CPU FA2 & zero-scratch IRFFT |
 | **Blackwell DC** | B200 | 10.0 | NVLink18 | **4,778.9 TFLOPS NVFP4**, 3,059.4 TFLOPS FP8, FA4 `tcgen05+TMEM` 57.84 TFLOPS, UltraSpeed 1,646 tok/s AR / 2,385 tok/s DFlash |
 | **Blackwell WS** | RTX 5060 Ti | 12.0 | PCIe | 117/117 OK, VRAM 38/39 (97.4%), NVFP4 331.2 TFLOPS, UltraSpeed 808 tok/s, 24/25 SPMD >= 1.00x |
+
+### 6.1 SM89 (`RTX 4090`) vs SM120 (`RTX 5060 Ti`) Live Side-by-Side Comparison
+
+| Metric | Ada Lovelace `SM 8.9` (`2× RTX 4090 24GB`) | Blackwell WS `SM 12.0` (`2× RTX 5060 Ti 16GB`) |
+| :--- | :---: | :---: |
+| **Single-GPU Compute (`>= 1.0× PT`)** | **`39/39 (100%)`** | `37/39 (94.9%)` |
+| **VRAM (`<= PT`) / RAM (`<= PT`)** | `36/39` · `35/38` | **`38/39 (97.4%)`** · `35/38` |
+| **BF16 GEMM / NVFP4 GEMM** | **`136.8 TFLOPS`** / — | `48.4 TFLOPS` / **`331.2 TFLOPS`** |
+| **UltraSpeed Decode (`AR` / `DFlash`)** | **`1,691.1 tok/s` / `2,393.3 tok/s`** | **`808.1 tok/s` / `798.8 tok/s`** |
+| **CudaGraph Replay Speedup** | **`3.04×`** | **`3.76×`** |
+| **2-GPU SPMD (`>= 0.98×`)** | `23/25` (`ep2 1.05×`, `tp2 1.03×`, `ddp2 1.03×`) | **`24/25 (>= 1.00×)`** |
+| **Real `Qwen/Qwen3.5-4B` (External `SynOP-Serve`)** | Pending free SM89 GPU\* | **`36.5 tok/s` (`paged_sink+tq3_qjl`), `30.79×` (`sink+tq3_qjl` @ 2K)** |
+
+*\*Local `4× RTX 6000 Ada (SM 8.9)` GPUs were occupied (`92–99%`) during the run; unmeasured SM89 Qwen3.5-4B numbers are intentionally left pending.*
+
+### 6.2 Decoupled Composable Serving Matrix (`SM 12.0`, Real `Qwen/Qwen3.5-4B` via External `SynOP-Serve`)
+
+Core `SynOP` provides **orthogonal, model-agnostic serving primitives** (`FlashAttention`, `PagedAttention`, `AttentionSink`, `PagedAttentionSink` × `F32`, `INT8`, `FP8_E4M3FN`, `TurboQuant 2/3/4-bit ± 1-bit QJL`). Model-specific serving engines live **outside** the core library (e.g., `../SynOP-Serve/`). Full JSON/MD report: `benchmarks/results/hw/serving_composable_matrix.md`.
+
+| Prompt Len | Combination (`mode+codec`) | Active KV | Comp vs BF16 | Step-10 Cos / Match | Prefill (tok/s) | Decode (tok/s) |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: |
+| `30` | `flash+f32` | `3,392.0 KB` | `0.50×` | `0.99998` · **24/24** | `556.5` | `33.8` |
+| `30` | `flash+tq3_qjl` | `390.9 KB` | **`4.34×`** | `0.98616` · **24/24** | **`591.6`** | `36.0` |
+| `30` | `paged+f32` | `3,392.0 KB` | `0.50×` | `0.99998` · **24/24** | `562.0` | `30.0` |
+| `30` | `paged+int8` | `861.2 KB` | `1.97×` | `0.99982` · **24/24** | `553.1` | `32.9` |
+| `30` | `paged+fp8_e4m3` | `861.2 KB` | `1.97×` | `0.99972` · **24/24** | `553.5` | `26.4` |
+| `30` | `paged+tq3_fast` | `331.2 KB` | **`5.12×`** | `0.98389` · **24/24** | `557.8` | **`36.5`** |
+| `30` | `paged+tq3_qjl` | `390.9 KB` | **`4.34×`** | `0.98961` · **24/24** | `559.2` | `36.4` |
+| `30` | `paged+tq4_qjl` | `496.9 KB` | **`3.41×`** | `0.99776` · **24/24** | `554.0` | `36.4` |
+| `30` | `sink+tq3_qjl` (4 FP32 sinks) | `617.4 KB` | **`2.75×`** | `0.99065` · **24/24** | `559.5` | `35.2` |
+| `30` | `paged_sink+tq3_qjl` | `390.9 KB` | **`4.34×`** | `0.98961` · **24/24** | `559.1` | `36.4` |
+| `2,048` | `paged+f32` | `128.94 MiB` | `0.50×` | — | `674.1` | `12.0` |
+| `2,048` | `paged+fp8_e4m3` | `32.74 MiB` | `1.97×` | — | `672.3` | `6.2` |
+| `2,048` | `paged+tq3_fast` | `12.59 MiB` | **`5.12×`** | — | `672.8` | `33.1` |
+| `2,048` | `paged_sink+tq3_qjl` | `14.86 MiB` | **`4.34×`** | — | **`1,016.5`** | **`36.5`** |
+| `2,048` | `sink+tq3_qjl` (4 FP32 + 256 Win) | **`2.09 MiB`** | **`30.79×`** | — | `674.8` | `32.0` |
+
+- **Official HF `transformers 5.27.1` Baseline (`cuda:1`, BF16)**: `17.2 tok/s` (`prefill cos = 0.999834`, exact Top-1 match).
+- **Batched-2 1-Step MTP Speculative Decode**: `lossless=True`, **`83.3%` acceptance (`10/12`)**, `21.6 tok/s`.
+- **2-bit Note**: `paged+tq2_qjl` delivered `5.95×` compression and `36.3 tok/s` (`cos=0.95527`, `2/24` greedy token divergence on the test prompt); all 3-bit and 4-bit modes matched **`24/24`**.

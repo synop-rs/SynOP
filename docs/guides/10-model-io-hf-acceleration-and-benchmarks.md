@@ -134,3 +134,43 @@ SynOP has been benchmarked 1:1 against PyTorch across **7 consecutive NVIDIA GPU
 | **Hopper** | H100-SXM5-80GB | 9.0 | NVLink6 | VRAM 38/39 (97.4%), RAM 36/38 (94.7%), L1-tiled CPU FA2 & zero-scratch IRFFT |
 | **Blackwell DC** | B200 | 10.0 | NVLink18 | **4,778.9 TFLOPS NVFP4**, 3,059.4 TFLOPS FP8, FA4 `tcgen05+TMEM` 57.84 TFLOPS, UltraSpeed 1,646 tok/s AR / 2,385 tok/s DFlash |
 | **Blackwell WS** | RTX 5060 Ti | 12.0 | PCIe | 117/117 OK, VRAM 38/39 (97.4%), NVFP4 331.2 TFLOPS, UltraSpeed 808 tok/s, 24/25 SPMD >= 1.00x |
+
+### 6.1 SM89 (`RTX 4090`) vs SM120 (`RTX 5060 Ti`) Live Side-by-Side Comparison
+
+| Metric | Ada Lovelace `SM 8.9` (`2× RTX 4090 24GB`) | Blackwell WS `SM 12.0` (`2× RTX 5060 Ti 16GB`) |
+| :--- | :---: | :---: |
+| **Single-GPU Compute (`>= 1.0× PT`)** | **`39/39 (100%)`** | `37/39 (94.9%)` |
+| **VRAM (`<= PT`) / RAM (`<= PT`)** | `36/39` · `35/38` | **`38/39 (97.4%)`** · `35/38` |
+| **BF16 GEMM / NVFP4 GEMM** | **`136.8 TFLOPS`** / — | `48.4 TFLOPS` / **`331.2 TFLOPS`** |
+| **UltraSpeed Decode (`AR` / `DFlash`)** | **`1,691.1 tok/s` / `2,393.3 tok/s`** | **`808.1 tok/s` / `798.8 tok/s`** |
+| **CudaGraph Replay Speedup** | **`3.04×`** | **`3.76×`** |
+| **2-GPU SPMD (`>= 0.98×`)** | `23/25` (`ep2 1.05×`, `tp2 1.03×`, `ddp2 1.03×`) | **`24/25 (>= 1.00×)`** |
+| **Real `Qwen/Qwen3.5-4B` (External `SynOP-Serve`)** | Pending free SM89 GPU\* | **`36.5 tok/s` (`paged_sink+tq3_qjl`), `30.79×` (`sink+tq3_qjl` @ 2K)** |
+
+*\*Local `4× RTX 6000 Ada (SM 8.9)` GPUs were occupied (`92–99%`) during the run; unmeasured SM89 Qwen3.5-4B numbers are intentionally left pending.*
+
+### 6.2 Decoupled Composable Serving Matrix (`SM 12.0`, Real `Qwen/Qwen3.5-4B` via External `SynOP-Serve`)
+
+Core `SynOP` provides **orthogonal, model-agnostic serving primitives** (`FlashAttention`, `PagedAttention`, `AttentionSink`, `PagedAttentionSink` × `F32`, `INT8`, `FP8_E4M3FN`, `TurboQuant 2/3/4-bit ± 1-bit QJL`). Model-specific serving engines live **outside** the core library (e.g., `../SynOP-Serve/`). Full JSON/MD report: `benchmarks/results/hw/serving_composable_matrix.md`.
+
+| Prompt Len | Combination (`mode+codec`) | Active KV | Comp vs BF16 | Step-10 Cos / Match | Prefill (tok/s) | Decode (tok/s) |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: |
+| `30` | `flash+f32` | `3,392.0 KB` | `0.50×` | `0.99998` · **24/24** | `556.5` | `33.8` |
+| `30` | `flash+tq3_qjl` | `390.9 KB` | **`4.34×`** | `0.98616` · **24/24** | **`591.6`** | `36.0` |
+| `30` | `paged+f32` | `3,392.0 KB` | `0.50×` | `0.99998` · **24/24** | `562.0` | `30.0` |
+| `30` | `paged+int8` | `861.2 KB` | `1.97×` | `0.99982` · **24/24** | `553.1` | `32.9` |
+| `30` | `paged+fp8_e4m3` | `861.2 KB` | `1.97×` | `0.99972` · **24/24** | `553.5` | `26.4` |
+| `30` | `paged+tq3_fast` | `331.2 KB` | **`5.12×`** | `0.98389` · **24/24** | `557.8` | **`36.5`** |
+| `30` | `paged+tq3_qjl` | `390.9 KB` | **`4.34×`** | `0.98961` · **24/24** | `559.2` | `36.4` |
+| `30` | `paged+tq4_qjl` | `496.9 KB` | **`3.41×`** | `0.99776` · **24/24** | `554.0` | `36.4` |
+| `30` | `sink+tq3_qjl` (4 FP32 sinks) | `617.4 KB` | **`2.75×`** | `0.99065` · **24/24** | `559.5` | `35.2` |
+| `30` | `paged_sink+tq3_qjl` | `390.9 KB` | **`4.34×`** | `0.98961` · **24/24** | `559.1` | `36.4` |
+| `2,048` | `paged+f32` | `128.94 MiB` | `0.50×` | — | `674.1` | `12.0` |
+| `2,048` | `paged+fp8_e4m3` | `32.74 MiB` | `1.97×` | — | `672.3` | `6.2` |
+| `2,048` | `paged+tq3_fast` | `12.59 MiB` | **`5.12×`** | — | `672.8` | `33.1` |
+| `2,048` | `paged_sink+tq3_qjl` | `14.86 MiB` | **`4.34×`** | — | **`1,016.5`** | **`36.5`** |
+| `2,048` | `sink+tq3_qjl` (4 FP32 + 256 Win) | **`2.09 MiB`** | **`30.79×`** | — | `674.8` | `32.0` |
+
+- **Official HF `transformers 5.27.1` Baseline (`cuda:1`, BF16)**: `17.2 tok/s` (`prefill cos = 0.999834`, exact Top-1 match).
+- **Batched-2 1-Step MTP Speculative Decode**: `lossless=True`, **`83.3%` acceptance (`10/12`)**, `21.6 tok/s`.
+- **2-bit Note**: `paged+tq2_qjl` delivered `5.95×` compression and `36.3 tok/s` (`cos=0.95527`, `2/24` greedy token divergence on the test prompt); all 3-bit and 4-bit modes matched **`24/24`**.

@@ -143,6 +143,7 @@ pub fn cuda_paged_attn_splitk(
         num_splits as u64,
         kv_mode_u64,
         params.sliding_window.unwrap_or(0) as u64,
+        params.num_sink_tokens as u64,
         params.scale.to_bits() as u64,
         params.logit_softcap.unwrap_or(0.0).to_bits() as u64,
     ];
