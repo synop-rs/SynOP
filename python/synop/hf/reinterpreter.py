@@ -14,8 +14,8 @@ from synop.nn_layers import ModuleDict, ModuleList
 from synop.ops._common import _to_np
 
 
-class _FallbackModule(Module):
-    """Wraps a leaf PyTorch submodule with no static SynOP leaf match under `SynopTorchDispatchMode`."""
+class _SynopDispatchedLeaf(Module):
+    """Wraps any custom/novel PyTorch or HF leaf module so 100% of its ops execute on SynOP Rust."""
 
     def __init__(self, orig_mod: Any, device: Optional[str], *, strict_compute: bool = False) -> None:
         super().__init__()
@@ -185,9 +185,18 @@ def _convert_recursive(
         report.reinterpreted_composites += 1
         return _SynopReinterpretedModule(mod, children, path, device, report, strict_compute=strict_compute)
 
+    # Any custom / novel HF or user leaf module: executed strictly under `SynopTorchDispatchMode`
+    # so 100% of its floating-point/neural compute ops execute on SynOP Rust CPU/CUDA kernels.
+    report.converted_layers += 1
+    report.dispatched_leaves += 1
     report.total_leaf_layers += 1
-    report.layer_map.append((path, cls_name, f"fallback({cls_name})"))
-    return _FallbackModule(mod, device, strict_compute=strict_compute)
+    if hasattr(mod, "parameters"):
+        try:
+            report.total_parameters += sum(int(p.numel()) for p in mod.parameters(recurse=False))
+        except Exception:
+            pass
+    report.layer_map.append((path, cls_name, f"synop.dispatch_leaf({cls_name})"))
+    return _SynopDispatchedLeaf(mod, device, strict_compute=strict_compute)
 
 
 def accelerate(

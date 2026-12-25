@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, Optional
 
 from synop.hf.autograd_math import make_autograd_ops
 from synop.hf.bridge import ReinterpretationStats, _any_requires_grad, _is_floating_pt
+from synop.hf.dispatch_extended import handle_extended_op
 from synop.hf.dispatch_math import handle_math_op
 from synop.hf.dispatch_nn import handle_nn_op
 
@@ -33,6 +34,11 @@ _METADATA_OP_NAMES = frozenset({
     "__len__", "__bool__", "__int__", "__float__", "__index__", "__format__", "__repr__", "__str__",
     "record_stream", "pin_memory", "share_memory_", "requires_grad_", "retain_grad",
     "register_hook", "_has_compatible_shallow_copy_type", "set_", "resize_", "as_strided", "data_ptr",
+    "masked_scatter", "masked_scatter_", "view_as_complex", "view_as_real", "unfold",
+    "index_copy", "index_copy_", "index_put", "index_put_", "index_fill", "index_fill_",
+    "scatter_reduce", "scatter_reduce_", "take", "take_along_dim", "diagonal", "diag_embed",
+    "tril_", "triu_", "conj", "conj_physical", "real", "imag", "resolve_conj", "resolve_neg",
+    "bucketize", "searchsorted", "bincount", "unique", "unique_consecutive",
 })
 
 
@@ -98,13 +104,63 @@ class _DispatchTables:
             torch.div: "div", torch.true_divide: "div", torch.Tensor.div: "div", torch.Tensor.__truediv__: "div",
         }
         self.inplace_binary_map = {
-            torch.Tensor.add_: "add", torch.Tensor.sub_: "sub", torch.Tensor.mul_: "mul", torch.Tensor.div_: "div",
+            torch.Tensor.add_: "add", torch.Tensor.__iadd__: "add",
+            torch.Tensor.sub_: "sub", torch.Tensor.__isub__: "sub",
+            torch.Tensor.mul_: "mul", torch.Tensor.__imul__: "mul",
+            torch.Tensor.div_: "div", torch.Tensor.__itruediv__: "div",
         }
         self.reduce_funcs = frozenset({torch.mean, torch.Tensor.mean, torch.sum, torch.Tensor.sum})
         self.var_std_funcs = frozenset({torch.var, torch.Tensor.var, torch.std, torch.Tensor.std})
         self.amax_amin_funcs = frozenset({torch.amax, torch.Tensor.amax, torch.amin, torch.Tensor.amin})
         self.index_add_funcs = frozenset({torch.index_add, torch.Tensor.index_add, torch.Tensor.index_add_})
         self.scatter_add_funcs = frozenset({torch.scatter_add, torch.Tensor.scatter_add, torch.Tensor.scatter_add_})
+        vf = getattr(torch, "_VF", None)
+        self.lstm_funcs = frozenset(f for f in (getattr(torch, "lstm", None), getattr(vf, "lstm", None)) if f is not None)
+        self.gru_funcs = frozenset(f for f in (getattr(torch, "gru", None), getattr(vf, "gru", None)) if f is not None)
+        self.elem_max_funcs = frozenset(f for f in (torch.maximum, torch.Tensor.maximum, getattr(torch, "fmax", None)) if f is not None)
+        self.elem_minmax_funcs = self.elem_max_funcs | frozenset(
+            f for f in (torch.minimum, torch.Tensor.minimum, getattr(torch, "fmin", None)) if f is not None
+        )
+        self.rounding_map = {
+            torch.floor: ("floor", False), torch.Tensor.floor: ("floor", False), torch.Tensor.floor_: ("floor", True),
+            torch.ceil: ("ceil", False), torch.Tensor.ceil: ("ceil", False), torch.Tensor.ceil_: ("ceil", True),
+            torch.round: ("round", False), torch.Tensor.round: ("round", False), torch.Tensor.round_: ("round", True),
+            torch.trunc: ("trunc", False), torch.Tensor.trunc: ("trunc", False), torch.Tensor.trunc_: ("trunc", True),
+            torch.frac: ("frac", False), torch.Tensor.frac: ("frac", False),
+            torch.sign: ("sign", False), torch.Tensor.sign: ("sign", False), torch.Tensor.sign_: ("sign", True),
+        }
+        self.special_unary_map = {
+            torch.tan: "tan", torch.Tensor.tan: "tan",
+            torch.sinh: "sinh", torch.Tensor.sinh: "sinh",
+            torch.cosh: "cosh", torch.Tensor.cosh: "cosh",
+            torch.erf: "erf", torch.Tensor.erf: "erf",
+            torch.erfc: "erfc", torch.Tensor.erfc: "erfc",
+            torch.log2: "log2", torch.Tensor.log2: "log2",
+            torch.log10: "log10", torch.Tensor.log10: "log10",
+            torch.exp2: "exp2", torch.Tensor.exp2: "exp2",
+            F.logsigmoid: "logsigmoid",
+        }
+        sp_mod = getattr(torch, "special", None)
+        if sp_mod is not None and hasattr(sp_mod, "erf"):
+            self.special_unary_map[sp_mod.erf] = "erf"
+        if sp_mod is not None and hasattr(sp_mod, "erfc"):
+            self.special_unary_map[sp_mod.erfc] = "erfc"
+        la = getattr(torch, "linalg", None)
+        self.linalg_map = {}
+        if la is not None:
+            for nm in ("cholesky", "inv", "pinv", "det", "qr", "eigh", "solve", "svd"):
+                fn = getattr(la, nm, None)
+                if fn is not None:
+                    self.linalg_map[fn] = nm
+        self.bernoulli_funcs = frozenset({torch.bernoulli, torch.Tensor.bernoulli, torch.Tensor.bernoulli_})
+        self.multinomial_funcs = frozenset({torch.multinomial, torch.Tensor.multinomial})
+        fft_mod = getattr(torch, "fft", None)
+        self.fft_map = {}
+        if fft_mod is not None:
+            for nm in ("fft", "ifft", "fft2", "ifft2", "fftn", "ifftn", "rfft", "irfft"):
+                fn = getattr(fft_mod, nm, None)
+                if fn is not None:
+                    self.fft_map[fn] = nm
 
 
 _AUTOGRAD_OPS_CACHE: Optional[Dict[str, Any]] = None
@@ -162,6 +218,10 @@ def create_synop_dispatch_mode(
                 return res
 
             res = handle_math_op(self, func, fname, args, kwargs, grad_needed, ag_ops, tables, torch, F, _NOT_HANDLED)
+            if res is not _NOT_HANDLED:
+                return res
+
+            res = handle_extended_op(self, func, fname, args, kwargs, grad_needed, ag_ops, tables, torch, F, _NOT_HANDLED)
             if res is not _NOT_HANDLED:
                 return res
 

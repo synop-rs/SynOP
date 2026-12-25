@@ -20,6 +20,7 @@ from synop.hf.bridge import (
     _triple,
 )
 from synop.hf.ops_core import _synop_binary, _synop_embedding, _synop_linear, _synop_matmul
+from synop.hf.ops_extended import _synop_conv_transpose2d_grouped
 from synop.hf.ops_norm_attn import (
     _synop_batchnorm,
     _synop_groupnorm,
@@ -129,7 +130,7 @@ def handle_nn_op(
                 return _synop_to_pt(ys, torch, target_dtype=dt)
             return mode._run_native(_do)
 
-    if tables.grouped_mm_funcs and func in tables.grouped_mm_funcs and not grad_needed:
+    if tables.grouped_mm_funcs and func in tables.grouped_mm_funcs:
         mat_a = _arg(args, kwargs, 0, "mat_a")
         mat_b = _arg(args, kwargs, 1, "mat_b")
         offs = kwargs.get("offs", args[2] if len(args) > 2 else None)
@@ -138,6 +139,8 @@ def handle_nn_op(
         if _is_floating_pt(mat_a, torch) and _is_floating_pt(mat_b, torch):
             if mat_a.ndim == 2 and mat_b.ndim == 3 and offs is not None:
                 mode.stats.record_synop("grouped_mm")
+                if grad_needed:
+                    return mode._run_native(lambda: ag_ops["grouped_mm"].apply(mat_a, mat_b, offs, bias_g, out_dt))
                 def _do():
                     s_tot, n_out = int(mat_a.shape[0]), int(mat_b.shape[2])
                     tgt_dt = out_dt or mat_a.dtype
@@ -302,7 +305,7 @@ def handle_nn_op(
                 ws, _, _ = _pt_to_synop(w, torch)
                 bs = _pt_to_synop(b, torch)[0] if b is not None else None
                 x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
-                ys = _core.conv3d(x32, ws.cast("float32"), bs.cast("float32") if bs is not None else None, _triple(stride), _triple(padding))
+                ys = _core.conv3d(x32, ws.cast("float32"), bs.cast("float32") if bs is not None else None, tuple(_triple(stride)), tuple(_triple(padding)))
                 return _synop_to_pt(_cast_back(ys, x_orig), torch, target_dtype=x_dt)
             return mode._run_native(_do)
 
@@ -315,18 +318,14 @@ def handle_nn_op(
         output_padding = _arg(args, kwargs, 5, "output_padding", default=0)
         groups = _arg(args, kwargs, 6, "groups", default=1)
         dilation = _arg(args, kwargs, 7, "dilation", default=1)
-        if _is_floating_pt(x, torch) and _is_floating_pt(w, torch):
+        if _is_floating_pt(x, torch) and _is_floating_pt(w, torch) and _pair(dilation) == [1, 1]:
             mode.stats.record_synop("conv_transpose2d")
             def _do():
                 xs, _, x_dt = _pt_to_synop(x, torch)
                 ws, _, _ = _pt_to_synop(w, torch)
                 bs = _pt_to_synop(b, torch)[0] if b is not None else None
-                x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
-                ys = _compute.conv_transpose2d(
-                    x32, ws.cast("float32"), bs.cast("float32") if bs is not None else None,
-                    _pair(stride), _pair(padding), _pair(output_padding), _pair(dilation), int(groups),
-                )
-                return _synop_to_pt(_cast_back(ys, x_orig), torch, target_dtype=x_dt)
+                ys = _synop_conv_transpose2d_grouped(xs, ws, bs, _pair(stride), _pair(padding), _pair(output_padding), int(groups))
+                return _synop_to_pt(ys, torch, target_dtype=x_dt)
             return mode._run_native(_do)
 
     # 5. Normalizations (LayerNorm / RMSNorm / GroupNorm / BatchNorm / InstanceNorm / WeightNorm / Normalize / Lp Norm)
@@ -365,7 +364,7 @@ def handle_nn_op(
                 return _synop_to_pt(_synop_rmsnorm(xs, ns_t, ws, eps), torch, target_shape=x_sh, target_dtype=x_dt)
             return mode._run_native(_do)
 
-    if func is F.group_norm and not grad_needed:
+    if func is F.group_norm:
         x = _arg(args, kwargs, 0, "input")
         ng = _arg(args, kwargs, 1, "num_groups")
         w = _arg(args, kwargs, 2, "weight")
@@ -373,6 +372,8 @@ def handle_nn_op(
         eps = _arg(args, kwargs, 4, "eps", default=1e-5)
         if _is_floating_pt(x, torch):
             mode.stats.record_synop("groupnorm")
+            if grad_needed:
+                return mode._run_native(lambda: ag_ops["groupnorm"].apply(x, int(ng), w, b, float(eps)))
             def _do():
                 xs, x_sh, x_dt = _pt_to_synop(x, torch)
                 ws = _pt_to_synop(w, torch)[0] if w is not None else None
@@ -380,7 +381,7 @@ def handle_nn_op(
                 return _synop_to_pt(_synop_groupnorm(xs, int(ng), ws, bs, float(eps)), torch, target_shape=x_sh, target_dtype=x_dt)
             return mode._run_native(_do)
 
-    if func is F.batch_norm and not grad_needed:
+    if func is F.batch_norm:
         x = _arg(args, kwargs, 0, "input")
         rm = _arg(args, kwargs, 1, "running_mean")
         rv = _arg(args, kwargs, 2, "running_var")
@@ -390,15 +391,19 @@ def handle_nn_op(
         momentum = _arg(args, kwargs, 6, "momentum", default=0.1)
         eps = _arg(args, kwargs, 7, "eps", default=1e-5)
         if _is_floating_pt(x, torch):
-            mode.stats.record_synop("batchnorm")
-            def _do():
-                xs, x_sh, x_dt = _pt_to_synop(x, torch)
-                rms = _pt_to_synop(rm, torch)[0] if rm is not None else None
-                rvs = _pt_to_synop(rv, torch)[0] if rv is not None else None
-                ws = _pt_to_synop(w, torch)[0] if w is not None else None
-                bs = _pt_to_synop(b, torch)[0] if b is not None else None
-                return _synop_to_pt(_synop_batchnorm(xs, rms, rvs, ws, bs, bool(training), float(momentum), float(eps)), torch, target_shape=x_sh, target_dtype=x_dt)
-            return mode._run_native(_do)
+            if grad_needed and x.ndim == 4 and bool(training):
+                mode.stats.record_synop("batchnorm")
+                return mode._run_native(lambda: ag_ops["batchnorm2d"].apply(x, rm, rv, w, b, True, float(momentum or 0.1), float(eps)))
+            if not grad_needed:
+                mode.stats.record_synop("batchnorm")
+                def _do():
+                    xs, x_sh, x_dt = _pt_to_synop(x, torch)
+                    rms = _pt_to_synop(rm, torch)[0] if rm is not None else None
+                    rvs = _pt_to_synop(rv, torch)[0] if rv is not None else None
+                    ws = _pt_to_synop(w, torch)[0] if w is not None else None
+                    bs = _pt_to_synop(b, torch)[0] if b is not None else None
+                    return _synop_to_pt(_synop_batchnorm(xs, rms, rvs, ws, bs, bool(training), float(momentum or 0.1), float(eps)), torch, target_shape=x_sh, target_dtype=x_dt)
+                return mode._run_native(_do)
 
     if func is F.instance_norm and not grad_needed:
         x = _arg(args, kwargs, 0, "input")
@@ -475,10 +480,11 @@ def handle_nn_op(
             def _do():
                 qs, q_sh, q_dt = _pt_to_synop(q, torch)
                 ks, _, _ = _pt_to_synop(k, torch)
-                vs, _, _ = _pt_to_synop(v, torch)
+                vs, v_sh, _ = _pt_to_synop(v, torch)
                 ms = _pt_to_synop(attn_mask, torch)[0] if attn_mask is not None else None
                 m_bool = attn_mask.dtype == torch.bool if attn_mask is not None else False
-                return _synop_to_pt(_synop_sdpa(qs, ks, vs, ms, m_bool, float(dropout_p), bool(is_causal), scale, torch), torch, target_shape=q_sh, target_dtype=q_dt)
+                out_sh = q_sh[:-1] + (v_sh[-1],)
+                return _synop_to_pt(_synop_sdpa(qs, ks, vs, ms, m_bool, float(dropout_p), bool(is_causal), scale, torch), torch, target_shape=out_sh, target_dtype=q_dt)
             return mode._run_native(_do)
 
     if func is F.multi_head_attention_forward and not grad_needed:
@@ -560,25 +566,36 @@ def handle_nn_op(
                 return _synop_to_pt(_synop_scalar_tensor(float(loss_val), ls), torch, target_shape=(), target_dtype=l_dt)
             return mode._run_native(_do)
 
-    if func in tables.scalar_loss_funcs and not grad_needed:
+    if func in tables.scalar_loss_funcs:
         pred = _arg(args, kwargs, 0, "input")
         target = _arg(args, kwargs, 1, "target")
         reduction = str(kwargs.get("reduction", "mean"))
         if _is_floating_pt(pred, torch) and _is_floating_pt(target, torch) and reduction in ("mean", "sum"):
             if func is not F.binary_cross_entropy_with_logits or (kwargs.get("weight") is None and kwargs.get("pos_weight") is None):
+                kind = (
+                    "mse" if func is F.mse_loss
+                    else ("l1" if func is F.l1_loss else ("smooth_l1" if func is F.smooth_l1_loss else "bce"))
+                )
+                beta = float(kwargs.get("beta", 1.0))
                 mode.stats.record_synop(fname)
+                if grad_needed:
+                    return mode._run_native(lambda: ag_ops["scalar_loss"].apply(pred, target, kind, beta, reduction))
                 def _do():
                     ps, _, p_dt = _pt_to_synop(pred, torch)
                     ts, _, _ = _pt_to_synop(target, torch)
                     p32, t32 = ps.cast("float32"), ts.cast("float32")
-                    if func is F.mse_loss:
-                        val, _ = _compute.mse_loss_fwd_bwd(p32, t32, reduction)
-                    elif func is F.l1_loss:
-                        val, _ = _compute.l1_loss_fwd_bwd(p32, t32, reduction)
-                    elif func is F.smooth_l1_loss:
-                        val, _ = _compute.smooth_l1_loss_fwd_bwd(p32, t32, float(kwargs.get("beta", 1.0)), reduction)
+                    n_el = float(pred.numel()) if pred.numel() > 0 else 1.0
+                    if kind == "smooth_l1":
+                        val, _ = _compute.smooth_l1_loss_fwd_bwd(p32, t32, beta, reduction)
                     else:
-                        val, _ = _compute.bce_with_logits_fwd_bwd(p32, t32, reduction)
+                        if kind == "mse":
+                            val, _ = _compute.mse_loss_fwd_bwd(p32, t32)
+                        elif kind == "l1":
+                            val, _ = _compute.l1_loss_fwd_bwd(p32, t32)
+                        else:
+                            val, _ = _compute.bce_with_logits_fwd_bwd(p32, t32)
+                        if reduction == "sum":
+                            val = float(val) * n_el
                     return _synop_to_pt(_synop_scalar_tensor(float(val), ps), torch, target_shape=(), target_dtype=p_dt)
                 return mode._run_native(_do)
 

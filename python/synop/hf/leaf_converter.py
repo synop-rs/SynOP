@@ -22,6 +22,7 @@ from synop.hf.wrappers import (
     _AcceleratedPixelShuffle,
     _AcceleratedPool2d,
     _AcceleratedQuickGELU,
+    _AcceleratedReLUSquared,
     _SynopGatedMLP,
     _SynopTwoLayerMLP,
     _torch_tensor_to_synop,
@@ -78,6 +79,8 @@ class ConversionReport:
     """Honest coverage summary of layers & blocks reinterpreted by `synop.accelerate(model)`."""
 
     converted_layers: int = 0
+    native_leaves: int = 0
+    dispatched_leaves: int = 0
     total_leaf_layers: int = 0
     total_parameters: int = 0
     native_blocks: int = 0
@@ -121,7 +124,9 @@ _STATELESS_MAP = {
     "PytorchGELUTanh": lambda m: _AcceleratedGeluApprox("tanh"),
     "GELUTanh": lambda m: _AcceleratedGeluApprox("tanh"),
     "AccurateGELUActivation": lambda m: _AcceleratedGeluApprox("none"),
+    "BloomGelu": lambda m: _AcceleratedGeluApprox("tanh"),
     "QuickGELUActivation": lambda m: _AcceleratedQuickGELU(),
+    "ReLUSquaredActivation": lambda m: _AcceleratedReLUSquared(),
     "SiLU": lambda m: SiLU(),
     "SiLUActivation": lambda m: SiLU(),
     "Sigmoid": lambda m: Sigmoid(),
@@ -154,12 +159,15 @@ _STATELESS_MAP = {
 
 
 def _convert_leaf(mod: Any, path: str, device: Optional[str], report: ConversionReport) -> Optional[Module]:
-    """Converts any PyTorch or HuggingFace leaf layer into its SynOP equivalent."""
+    """Converts any PyTorch or HuggingFace leaf layer (including subclasses) into its SynOP equivalent."""
+    import torch.nn as _tnn
+
     cls_name = type(mod).__name__
     cls_lower = cls_name.lower()
+    has_children = any(mod.named_children()) if hasattr(mod, "named_children") else False
 
-    # 1a. Standard Linear
-    if cls_name == "Linear" and hasattr(mod, "in_features") and hasattr(mod, "out_features"):
+    # 1a. Standard Linear & ALL nn.Linear subclasses (e.g., FalconLinear, LoRA/custom Linear)
+    if (isinstance(mod, _tnn.Linear) or (cls_name == "Linear" and hasattr(mod, "in_features") and hasattr(mod, "out_features"))) and not has_children:
         has_bias = getattr(mod, "bias", None) is not None
         out = Linear(int(mod.in_features), int(mod.out_features), bias=has_bias)
         w = _torch_tensor_to_synop(mod.weight, device=device)
@@ -167,6 +175,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         if has_bias and out.bias_param is not None:
             out.bias_param.set_data(_torch_tensor_to_synop(mod.bias, device=device))
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += int(w.numel) + (int(out.bias.numel) if has_bias and out.bias is not None else 0)
         report.layer_map.append((path, cls_name, "synop.nn.Linear"))
@@ -182,6 +191,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         if has_bias and out.bias_param is not None:
             out.bias_param.set_data(_torch_tensor_to_synop(mod.bias, device=device))
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += int(w.numel) + (int(out.bias.numel) if has_bias and out.bias is not None else 0)
         report.layer_map.append((path, cls_name, "synop.nn.Linear(HF-Conv1D)"))
@@ -199,22 +209,34 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
             out.bias.set_data(b)
             report.total_parameters += int(b.numel)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.layer_map.append((path, cls_name, "synop.nn.Bilinear"))
         return out
 
-    # 2. Convolutions
-    if cls_name in ("Conv1d", "Conv2d", "Conv3d", "ConvTranspose2d") and hasattr(mod, "weight"):
-        kind_map = {"Conv1d": "conv1d", "Conv2d": "conv2d", "Conv3d": "conv3d", "ConvTranspose2d": "conv_transpose2d"}
+    # 2. Convolutions (including nn.Conv* subclasses)
+    if not has_children and (
+        cls_name in ("Conv1d", "Conv2d", "Conv3d", "ConvTranspose2d")
+        or isinstance(mod, (_tnn.Conv1d, _tnn.Conv2d, _tnn.Conv3d, _tnn.ConvTranspose2d))
+    ) and hasattr(mod, "weight"):
+        if isinstance(mod, _tnn.ConvTranspose2d) or cls_name == "ConvTranspose2d":
+            ckind = "conv_transpose2d"
+        elif isinstance(mod, _tnn.Conv3d) or cls_name == "Conv3d":
+            ckind = "conv3d"
+        elif isinstance(mod, _tnn.Conv2d) or cls_name == "Conv2d":
+            ckind = "conv2d"
+        else:
+            ckind = "conv1d"
         w = _torch_tensor_to_synop(mod.weight, device=device)
         b = _torch_tensor_to_synop(mod.bias, device=device) if getattr(mod, "bias", None) is not None else None
         out = _AcceleratedConvNd(
-            kind_map[cls_name], w, b,
+            ckind, w, b,
             stride=getattr(mod, "stride", 1), padding=getattr(mod, "padding", 0),
             dilation=getattr(mod, "dilation", 1), groups=int(getattr(mod, "groups", 1)),
             output_padding=getattr(mod, "output_padding", 0),
         )
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += int(w.numel) + (int(b.numel) if b is not None else 0)
         report.layer_map.append((path, cls_name, f"synop.nn.{cls_name}"))
@@ -225,6 +247,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         w = _torch_tensor_to_synop(mod.weight, device=device)
         eps = float(getattr(mod, "eps", getattr(mod, "variance_epsilon", 1e-6)))
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += int(w.numel)
         report.layer_map.append((path, cls_name, "synop.nn.GemmaRMSNorm"))
@@ -232,7 +255,10 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
 
     if "rmsnorm" in cls_lower or cls_name == "T5LayerNorm":
         w_raw = getattr(mod, "weight", None)
-        eps = float(getattr(mod, "eps", getattr(mod, "variance_epsilon", 1e-6)))
+        raw_eps = getattr(mod, "eps", None)
+        if raw_eps is None:
+            raw_eps = getattr(mod, "variance_epsilon", None)
+        eps = 1e-6 if raw_eps is None else float(raw_eps)
         ns = tuple(w_raw.shape) if w_raw is not None else tuple(getattr(mod, "normalized_shape", (1,)))
         out = RMSNorm(ns, eps=eps, elementwise_affine=(w_raw is not None))
         if w_raw is not None and out.weight is not None:
@@ -240,6 +266,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
             out.weight.set_data(wt)
             report.total_parameters += int(wt.numel)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.layer_map.append((path, cls_name, "synop.nn.RMSNorm"))
         return out
@@ -251,18 +278,22 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         b = _torch_tensor_to_synop(mod.bias, device=device) if getattr(mod, "bias", None) is not None else None
         out = _AcceleratedConvNextLayerNorm(ns_t, eps=float(getattr(mod, "eps", 1e-6)), data_format=str(getattr(mod, "data_format", "channels_last")), weight=w, bias=b)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += (int(w.numel) if w is not None else 0) + (int(b.numel) if b is not None else 0)
         report.layer_map.append((path, cls_name, "synop.nn.ConvNextLayerNorm"))
         return out
 
-    if cls_name == "LayerNorm":
-        ns = getattr(mod, "normalized_shape", ())
-        ns_t = (int(ns),) if isinstance(ns, int) else tuple(int(s) for s in ns)
+    if not has_children and (isinstance(mod, _tnn.LayerNorm) or "layernorm" in cls_lower):
+        ns = getattr(mod, "normalized_shape", None)
+        if ns is None and getattr(mod, "weight", None) is not None:
+            ns = tuple(int(s) for s in mod.weight.shape)
+        ns_t = (int(ns),) if isinstance(ns, int) else tuple(int(s) for s in (ns or ()))
         w = _torch_tensor_to_synop(mod.weight, device=device) if getattr(mod, "weight", None) is not None else None
         b = _torch_tensor_to_synop(mod.bias, device=device) if getattr(mod, "bias", None) is not None else None
-        out = _AcceleratedLayerNorm(ns_t, eps=float(getattr(mod, "eps", 1e-5)), weight=w, bias=b)
+        out = _AcceleratedLayerNorm(ns_t, eps=float(getattr(mod, "eps", getattr(mod, "variance_epsilon", 1e-5))), weight=w, bias=b)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += (int(w.numel) if w is not None else 0) + (int(b.numel) if b is not None else 0)
         report.layer_map.append((path, cls_name, "synop.nn.LayerNorm(Tape)"))
@@ -273,18 +304,20 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         b = _torch_tensor_to_synop(mod.bias, device=device) if getattr(mod, "bias", None) is not None else None
         out = _AcceleratedGroupNorm(int(mod.num_groups), eps=float(getattr(mod, "eps", 1e-5)), weight=w, bias=b)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += (int(w.numel) if w is not None else 0) + (int(b.numel) if b is not None else 0)
         report.layer_map.append((path, cls_name, "synop.nn.GroupNorm"))
         return out
 
-    if cls_name in ("BatchNorm1d", "BatchNorm2d", "BatchNorm3d", "SyncBatchNorm"):
+    if not has_children and (cls_name in ("BatchNorm1d", "BatchNorm2d", "BatchNorm3d", "SyncBatchNorm") or "batchnorm" in cls_lower):
         rm = _torch_tensor_to_synop(mod.running_mean, device=device) if getattr(mod, "running_mean", None) is not None else None
         rv = _torch_tensor_to_synop(mod.running_var, device=device) if getattr(mod, "running_var", None) is not None else None
         w = _torch_tensor_to_synop(mod.weight, device=device) if getattr(mod, "weight", None) is not None else None
         b = _torch_tensor_to_synop(mod.bias, device=device) if getattr(mod, "bias", None) is not None else None
         out = _AcceleratedBatchNorm(rm, rv, weight=w, bias=b, momentum=float(getattr(mod, "momentum", 0.1) or 0.1), eps=float(getattr(mod, "eps", 1e-5)))
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += (int(w.numel) if w is not None else 0) + (int(b.numel) if b is not None else 0)
         report.layer_map.append((path, cls_name, f"synop.nn.{cls_name}"))
@@ -295,6 +328,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         b = _torch_tensor_to_synop(mod.bias, device=device) if getattr(mod, "bias", None) is not None else None
         out = _AcceleratedInstanceNorm(weight=w, bias=b, eps=float(getattr(mod, "eps", 1e-5)))
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += (int(w.numel) if w is not None else 0) + (int(b.numel) if b is not None else 0)
         report.layer_map.append((path, cls_name, f"synop.nn.{cls_name}"))
@@ -307,6 +341,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
     ):
         w = _torch_tensor_to_synop(mod.weight, device=device)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += int(w.numel)
         report.layer_map.append((path, cls_name, "synop.nn.Embedding"))
@@ -317,6 +352,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         out = EmbeddingBag(int(w.shape[0]), int(w.shape[1]), mode=str(getattr(mod, "mode", "mean")))
         out.weight.set_data(w)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += int(w.numel)
         report.layer_map.append((path, cls_name, "synop.nn.EmbeddingBag"))
@@ -343,6 +379,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
                 out.out_proj.bias_param.set_data(bo)
                 report.total_parameters += int(bo.numel)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.layer_map.append((path, cls_name, "synop.nn.MultiheadAttention"))
         return out
@@ -366,6 +403,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
             out.bias_hh.set_data(b_hh)
             report.total_parameters += int(b_ih.numel) + int(b_hh.numel)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.layer_map.append((path, cls_name, f"synop.nn.{cls_name}(Tape)"))
         return out
@@ -394,6 +432,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
                 cell.bias_hh.set_data(b_hh)
                 report.total_parameters += int(b_ih.numel) + int(b_hh.numel)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.layer_map.append((path, cls_name, f"synop.nn.{cls_name}"))
         return out
@@ -402,19 +441,25 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
     if cls_name == "PReLU" and hasattr(mod, "weight"):
         w = _torch_tensor_to_synop(mod.weight, device=device)
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += int(w.numel)
         report.layer_map.append((path, cls_name, "synop.nn.PReLU"))
         return _AcceleratedPReLU(w)
 
-    if cls_name in _POOL_PAD_MAP:
-        report.converted_layers += 1
-        report.total_leaf_layers += 1
-        report.layer_map.append((path, cls_name, f"synop.nn.{cls_name}"))
-        return _POOL_PAD_MAP[cls_name](mod)
+    if not has_children and cls_name in _POOL_PAD_MAP:
+        if cls_name == "Upsample" and not isinstance(mod, _tnn.Upsample):
+            pass
+        else:
+            report.converted_layers += 1
+            report.native_leaves += 1
+            report.total_leaf_layers += 1
+            report.layer_map.append((path, cls_name, f"synop.nn.{cls_name}"))
+            return _POOL_PAD_MAP[cls_name](mod)
 
-    if cls_name in _STATELESS_MAP:
+    if not has_children and cls_name in _STATELESS_MAP:
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.layer_map.append((path, cls_name, f"synop.nn.{cls_name}"))
         return _STATELESS_MAP[cls_name](mod)
@@ -429,6 +474,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         if has_bias and out.bias_param is not None:
             out.bias_param.set_data(_torch_tensor_to_synop(mod.bias, device=device))
         report.converted_layers += 1
+        report.native_leaves += 1
         report.total_leaf_layers += 1
         report.total_parameters += int(w.numel) + (int(out.bias.numel) if has_bias and out.bias is not None else 0)
         report.layer_map.append((path, cls_name, "synop.nn.Linear(HF-Router)"))
@@ -442,6 +488,7 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         or cls_name == "_WeightNorm"
     ):
         report.converted_layers += 1
+        report.dispatched_leaves += 1
         report.total_leaf_layers += 1
         report.layer_map.append((path, cls_name, f"synop.hf_dispatch({cls_name})"))
         return Identity()

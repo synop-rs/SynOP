@@ -211,6 +211,7 @@ def _synop_sdpa(
 ) -> SynopTensor:
     qd = [int(x) for x in q.shape]
     kd = [int(x) for x in k.shape]
+    vd = [int(x) for x in v.shape]
     default_scale = 1.0 / math.sqrt(qd[3]) if len(qd) == 4 and qd[3] > 0 else 0.0
     is_default_scale = scale is None or abs(float(scale) - default_scale) <= 1e-6
     if (
@@ -219,6 +220,7 @@ def _synop_sdpa(
         and is_default_scale
         and dropout_p == 0.0
         and qd[3] <= 256
+        and qd[3] == kd[3] == vd[3]
         and qd[1] % kd[1] == 0
     ):
         q32, q_dt = _as_f32_if_needed(q, allow_half=True)

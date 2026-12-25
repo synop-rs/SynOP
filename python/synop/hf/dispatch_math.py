@@ -30,6 +30,7 @@ from synop.hf.ops_core import (
     _synop_softplus,
     _synop_unary,
 )
+from synop.hf.ops_extended import _synop_dropout_mask
 
 
 def handle_math_op(
@@ -102,9 +103,33 @@ def handle_math_op(
                 return _synop_to_pt(_synop_unary(xs, "clamp", lo, hi), torch, target_shape=x_sh, target_dtype=x_dt)
             return mode._run_native(_do)
 
-    if func in tables.extra_act_funcs and not grad_needed:
+    if func in tables.extra_act_funcs:
         x = _arg(args, kwargs, 0, "input")
         if _is_floating_pt(x, torch):
+            if grad_needed:
+                mode.stats.record_synop(fname)
+                def _do_ag():
+                    if func is F.softplus:
+                        beta = float(_arg(args, kwargs, 1, "beta", default=1.0))
+                        bx = ag_ops["binary"].apply(x, None, "mul", None, beta) if beta != 1.0 else x
+                        pos = ag_ops["activation"].apply(bx, "relu", 0.0)
+                        neg_abs = ag_ops["unary"].apply(ag_ops["unary"].apply(bx, "abs", 0.0, 0.0), "neg", 0.0, 0.0)
+                        tail = ag_ops["unary"].apply(ag_ops["binary"].apply(ag_ops["unary"].apply(neg_abs, "exp", 0.0, 0.0), None, "add", None, 1.0), "log", 0.0, 0.0)
+                        sp = ag_ops["binary"].apply(pos, tail, "add", None, None)
+                        return ag_ops["binary"].apply(sp, None, "mul", None, 1.0 / beta) if beta != 1.0 else sp
+                    if func is F.mish:
+                        pos = ag_ops["activation"].apply(x, "relu", 0.0)
+                        neg_abs = ag_ops["unary"].apply(ag_ops["unary"].apply(x, "abs", 0.0, 0.0), "neg", 0.0, 0.0)
+                        sp = ag_ops["binary"].apply(pos, ag_ops["unary"].apply(ag_ops["binary"].apply(ag_ops["unary"].apply(neg_abs, "exp", 0.0, 0.0), None, "add", None, 1.0), "log", 0.0, 0.0), "add", None, None)
+                        return ag_ops["binary"].apply(x, ag_ops["activation"].apply(sp, "tanh", 0.0), "mul", None, None)
+                    if func is F.hardsigmoid:
+                        return ag_ops["binary"].apply(ag_ops["unary"].apply(ag_ops["binary"].apply(x, None, "add", None, 3.0), "clamp", 0.0, 6.0), None, "mul", None, 1.0 / 6.0)
+                    if func is F.hardswish:
+                        gate = ag_ops["binary"].apply(ag_ops["unary"].apply(ag_ops["binary"].apply(x, None, "add", None, 3.0), "clamp", 0.0, 6.0), None, "mul", None, 1.0 / 6.0)
+                        return ag_ops["binary"].apply(x, gate, "mul", None, None)
+                    a_p, b_p = x.chunk(2, dim=int(_arg(args, kwargs, 1, "dim", default=-1)))
+                    return ag_ops["binary"].apply(a_p, ag_ops["activation"].apply(b_p, "sigmoid", 0.0), "mul", None, None)
+                return mode._run_native(_do_ag)
             mode.stats.record_synop(fname)
             def _do():
                 xs, x_sh, x_dt = _pt_to_synop(x, torch)
@@ -132,6 +157,19 @@ def handle_math_op(
         if not training or p <= 0.0:
             mode.stats.record_synop("dropout_eval")
             return x
+        if _is_floating_pt(x, torch) and p < 1.0:
+            mode.stats.record_synop("dropout")
+            if grad_needed:
+                def _do_drp_ag():
+                    dev_s = "cpu" if not x.is_cuda else f"cuda:{x.device.index or 0}"
+                    mask_pt = _synop_to_pt(_synop_dropout_mask(x.shape, p, dev_s), torch, target_shape=x.shape, target_dtype=x.dtype)
+                    return ag_ops["binary"].apply(x, mask_pt, "mul", None, None)
+                return mode._run_native(_do_drp_ag)
+            def _do_drp():
+                xs, x_sh, x_dt = _pt_to_synop(x, torch)
+                mask = _synop_dropout_mask(x_sh, p, str(xs.device))
+                return _synop_to_pt(_synop_binary(xs, mask, "mul"), torch, target_shape=x_sh, target_dtype=x_dt)
+            return mode._run_native(_do_drp)
 
     # 8. Unary Math Ops
     if func in tables.unary_map:
@@ -200,11 +238,13 @@ def handle_math_op(
                 return _synop_to_pt(_cast_back(ys, x_orig), torch, target_shape=x_sh, target_dtype=x_dt)
             return mode._run_native(_do)
 
-    if func in tables.inplace_unary_act_map and not grad_needed:
+    if func in tables.inplace_unary_act_map:
         x = _arg(args, kwargs, 0, "input")
         if _is_floating_pt(x, torch):
             cat, op_k = tables.inplace_unary_act_map[func]
             mode.stats.record_synop(f"{op_k}_")
+            if grad_needed:
+                return mode._run_native(lambda: ag_ops["inplace_unary_act"].apply(x, cat, op_k, 0.0, 0.0))
             def _do():
                 xs, x_sh, x_dt = _pt_to_synop(x, torch)
                 ys = _synop_activation(xs, op_k, 0.0) if cat == "act" else _synop_unary(xs, op_k)
@@ -212,7 +252,7 @@ def handle_math_op(
                 return x
             return mode._run_native(_do)
 
-    if func is torch.Tensor.clamp_ and not grad_needed:
+    if func is torch.Tensor.clamp_:
         x = _arg(args, kwargs, 0, "input")
         mn = _arg(args, kwargs, 1, "min")
         mx = _arg(args, kwargs, 2, "max")
@@ -220,6 +260,8 @@ def handle_math_op(
             lo = float(mn) if mn is not None else -3.4028234e38
             hi = float(mx) if mx is not None else 3.4028234e38
             mode.stats.record_synop("clamp_")
+            if grad_needed:
+                return mode._run_native(lambda: ag_ops["inplace_unary_act"].apply(x, "unary", "clamp", lo, hi))
             def _do():
                 xs, x_sh, x_dt = _pt_to_synop(x, torch)
                 x.copy_(_synop_to_pt(_synop_unary(xs, "clamp", lo, hi), torch, target_shape=x_sh, target_dtype=x_dt))
@@ -281,12 +323,16 @@ def handle_math_op(
                 return _synop_to_pt(_synop_binary(_synop_scalar_tensor(float(a), bs_), bs_, bop), torch, target_shape=b_sh, target_dtype=b_dt)
             return mode._run_native(_do)
 
-    if func in tables.inplace_binary_map and not grad_needed and kwargs.get("alpha", 1) == 1 and kwargs.get("rounding_mode") is None:
+    if func in tables.inplace_binary_map and kwargs.get("alpha", 1) == 1 and kwargs.get("rounding_mode") is None:
         a = _arg(args, kwargs, 0, "input")
         b = _arg(args, kwargs, 1, "other")
         if _is_floating_pt(a, torch) and (isinstance(b, torch.Tensor) or isinstance(b, (int, float))):
             bop = tables.inplace_binary_map[func]
             mode.stats.record_synop(f"{bop}_")
+            if grad_needed:
+                if isinstance(b, torch.Tensor):
+                    return mode._run_native(lambda: ag_ops["inplace_binary"].apply(a, b, bop, None))
+                return mode._run_native(lambda: ag_ops["inplace_binary"].apply(a, None, bop, float(b)))
             def _do():
                 as_, a_sh, a_dt = _pt_to_synop(a, torch)
                 if isinstance(b, torch.Tensor):
@@ -370,7 +416,7 @@ def handle_math_op(
                 return _synop_to_pt(_cast_back(vals, x_orig), torch, target_dtype=x_dt)
             return mode._run_native(_do)
 
-    if func in tables.index_add_funcs and not grad_needed:
+    if func in tables.index_add_funcs:
         self_t = _arg(args, kwargs, 0, "input")
         dim = _arg(args, kwargs, 1, "dim")
         index = _arg(args, kwargs, 2, "index")
@@ -379,6 +425,8 @@ def handle_math_op(
         inplace = func is torch.Tensor.index_add_
         if _is_floating_pt(self_t, torch) and isinstance(index, torch.Tensor) and _is_floating_pt(source, torch):
             mode.stats.record_synop("index_add_" if inplace else "index_add")
+            if grad_needed:
+                return mode._run_native(lambda: ag_ops["index_add"].apply(self_t, int(dim), index, source, alpha, inplace))
             def _do():
                 if index.numel() == 0 or source.numel() == 0:
                     return self_t if inplace else self_t.clone()
@@ -402,7 +450,7 @@ def handle_math_op(
                 return res
             return mode._run_native(_do)
 
-    if func in tables.scatter_add_funcs and not grad_needed:
+    if func in tables.scatter_add_funcs:
         self_t = _arg(args, kwargs, 0, "input")
         dim = _arg(args, kwargs, 1, "dim")
         index = _arg(args, kwargs, 2, "index")
@@ -410,6 +458,8 @@ def handle_math_op(
         inplace = func is torch.Tensor.scatter_add_
         if _is_floating_pt(self_t, torch) and isinstance(index, torch.Tensor) and _is_floating_pt(source, torch):
             mode.stats.record_synop("scatter_add_" if inplace else "scatter_add")
+            if grad_needed:
+                return mode._run_native(lambda: ag_ops["scatter_add"].apply(self_t, int(dim), index, source, inplace))
             def _do():
                 if index.numel() == 0 or source.numel() == 0:
                     return self_t if inplace else self_t.clone()
@@ -447,8 +497,8 @@ def handle_math_op(
                 return _synop_to_pt(_compute.scatter_add_dim([bins], 0, idx_s, ones_s), torch, target_shape=(bins,), target_dtype=x.dtype)
             return mode._run_native(_do)
 
-    # 11. Spatial Pad (2D + General N-D + Negative-Crop) & Interpolate & Pooling (1D/2D/3D)
-    if func is F.pad and not grad_needed:
+    # 11. Spatial Pad (2D + General N-D + Negative-Crop + Differentiable Constant Pad) & Interpolate & Pooling (1D/2D/3D)
+    if func is F.pad:
         x = _arg(args, kwargs, 0, "input")
         pad_spec = _arg(args, kwargs, 1, "pad")
         mode_p = _arg(args, kwargs, 2, "mode", default="constant")
@@ -458,7 +508,11 @@ def handle_math_op(
             if all(p == 0 for p in p_ints):
                 mode.stats.record_synop("pad_noop")
                 return x
-            if any(p < 0 for p in p_ints):
+            if grad_needed:
+                if mode_p == "constant" and all(p >= 0 for p in p_ints):
+                    mode.stats.record_synop("pad_nd")
+                    return mode._run_native(lambda: ag_ops["pad"].apply(x, p_ints, float(0.0 if value is None else value)))
+            elif any(p < 0 for p in p_ints):
                 if mode_p == "constant" or all(p <= 0 for p in p_ints):
                     mode.stats.record_synop("pad_nd")
                     def _do_crop():
@@ -478,14 +532,6 @@ def handle_math_op(
                         x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
                         return _synop_to_pt(_cast_back(_core.pad(x32, pos_pads, float(0.0 if value is None else value)), x_orig), torch, target_dtype=x_dt)
                     return mode._run_native(_do_crop)
-            elif x.ndim == 4 and len(p_ints) == 4 and mode_p in ("constant", "reflect", "replicate"):
-                mode.stats.record_synop("pad_2d")
-                mode_map = {"constant": "constant", "reflect": "reflection", "replicate": "replication"}
-                def _do():
-                    xs, _, x_dt = _pt_to_synop(x, torch)
-                    x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
-                    return _synop_to_pt(_cast_back(_compute.pad_2d(x32, p_ints, mode_map[mode_p], float(value or 0.0)), x_orig), torch, target_dtype=x_dt)
-                return mode._run_native(_do)
             elif mode_p == "constant":
                 mode.stats.record_synop("pad_nd")
                 def _do():
@@ -493,20 +539,71 @@ def handle_math_op(
                     x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
                     return _synop_to_pt(_cast_back(_core.pad(x32, p_ints, float(0.0 if value is None else value)), x_orig), torch, target_dtype=x_dt)
                 return mode._run_native(_do)
+            elif x.ndim == 4 and len(p_ints) == 4 and mode_p in ("reflect", "replicate"):
+                mode.stats.record_synop("pad_2d")
+                mode_map = {"reflect": "reflection", "replicate": "replication"}
+                def _do():
+                    xs, _, x_dt = _pt_to_synop(x, torch)
+                    x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
+                    return _synop_to_pt(_cast_back(_compute.pad_2d(x32, p_ints, mode_map[mode_p]), x_orig), torch, target_dtype=x_dt)
+                return mode._run_native(_do)
+            elif x.ndim == 3 and len(p_ints) == 2 and mode_p in ("reflect", "replicate"):
+                mode.stats.record_synop("pad_1d")
+                mode_map = {"reflect": "reflection", "replicate": "replication"}
+                def _do():
+                    xs, x_sh, x_dt = _pt_to_synop(x, torch)
+                    x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
+                    x4 = x32.reshape([int(x_sh[0]), int(x_sh[1]), 1, int(x_sh[2])])
+                    y4 = _compute.pad_2d(x4, [p_ints[0], p_ints[1], 0, 0], mode_map[mode_p])
+                    y_sh = [int(d) for d in y4.shape]
+                    return _synop_to_pt(_cast_back(y4.reshape([y_sh[0], y_sh[1], y_sh[3]]), x_orig), torch, target_dtype=x_dt)
+                return mode._run_native(_do)
 
-    if func is F.interpolate and not grad_needed:
+    if func is F.interpolate:
         x = _arg(args, kwargs, 0, "input")
         size = _arg(args, kwargs, 1, "size")
-        mode_i = _arg(args, kwargs, 3, "mode", default="nearest")
+        scale_factor = _arg(args, kwargs, 2, "scale_factor")
+        mode_i = str(_arg(args, kwargs, 3, "mode", default="nearest"))
         align_corners = _arg(args, kwargs, 4, "align_corners", default=False)
-        if _is_floating_pt(x, torch) and x.ndim == 4 and size is not None and mode_i in ("nearest", "bilinear", "bicubic"):
-            mode.stats.record_synop("interpolate_2d")
-            def _do():
-                xs, _, x_dt = _pt_to_synop(x, torch)
-                x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
-                ys = _compute.interpolate_2d(x32, _pair(size), str(mode_i), bool(align_corners or False))
-                return _synop_to_pt(_cast_back(ys, x_orig), torch, target_dtype=x_dt)
-            return mode._run_native(_do)
+        if _is_floating_pt(x, torch) and (size is not None or scale_factor is not None):
+            if x.ndim == 4 and mode_i in ("nearest", "bilinear", "bicubic", "area"):
+                if size is not None:
+                    out_hw = _pair(size)
+                else:
+                    sfs = (float(scale_factor[0]), float(scale_factor[1])) if isinstance(scale_factor, (tuple, list)) else (float(scale_factor), float(scale_factor))
+                    out_hw = [int(int(x.shape[2]) * sfs[0]), int(int(x.shape[3]) * sfs[1])]
+                if grad_needed and mode_i in ("nearest", "bilinear"):
+                    mode.stats.record_synop("interpolate_2d")
+                    return mode._run_native(lambda: ag_ops["interpolate2d"].apply(x, out_hw, mode_i, bool(align_corners or False)))
+                if not grad_needed:
+                    mode.stats.record_synop("interpolate_2d")
+                    def _do():
+                        xs, _, x_dt = _pt_to_synop(x, torch)
+                        x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
+                        if mode_i == "area":
+                            ys = _compute.adaptive_avg_pool2d(x32, out_hw)
+                        else:
+                            ys = _compute.interpolate_2d(x32, out_hw, mode_i, bool(align_corners or False))
+                        return _synop_to_pt(_cast_back(ys, x_orig), torch, target_dtype=x_dt)
+                    return mode._run_native(_do)
+            if not grad_needed and x.ndim == 3 and mode_i in ("nearest", "linear", "area"):
+                if size is not None:
+                    out_l = int(size[0]) if isinstance(size, (tuple, list)) else int(size)
+                else:
+                    sf = float(scale_factor[0]) if isinstance(scale_factor, (tuple, list)) else float(scale_factor)
+                    out_l = int(int(x.shape[2]) * sf)
+                mode.stats.record_synop("interpolate_1d")
+                def _do1d():
+                    xs, x_sh, x_dt = _pt_to_synop(x, torch)
+                    x32, x_orig = _as_f32_if_needed(xs, allow_half=False)
+                    x4 = x32.reshape([int(x_sh[0]), int(x_sh[1]), 1, int(x_sh[2])])
+                    if mode_i == "area":
+                        y4 = _compute.adaptive_avg_pool2d(x4, [1, out_l])
+                    else:
+                        m2 = "bilinear" if mode_i == "linear" else "nearest"
+                        y4 = _compute.interpolate_2d(x4, [1, out_l], m2, bool(align_corners or False))
+                    return _synop_to_pt(_cast_back(y4.reshape([int(x_sh[0]), int(x_sh[1]), out_l]), x_orig), torch, target_dtype=x_dt)
+                return mode._run_native(_do1d)
 
     if func is F.adaptive_avg_pool1d and not grad_needed:
         x = _arg(args, kwargs, 0, "input")
@@ -555,21 +652,33 @@ def handle_math_op(
                 return _synop_to_pt(_synop_reduce(xs, "mean", (-3, -2, -1), True), torch, target_dtype=x_dt)
             return mode._run_native(_do)
 
-    if func in (F.adaptive_avg_pool2d, F.max_pool2d, F.avg_pool2d) and not grad_needed:
+    if func in (F.adaptive_avg_pool2d, F.max_pool2d, F.avg_pool2d):
         x = _arg(args, kwargs, 0, "input")
         if _is_floating_pt(x, torch) and x.ndim == 4:
-            from synop import functional_nn as _fnn
-            mode.stats.record_synop(fname)
-            def _do():
-                xs, _, x_dt = _pt_to_synop(x, torch)
+            if grad_needed and not kwargs.get("return_indices", False) and not kwargs.get("ceil_mode", False):
+                mode.stats.record_synop(fname)
                 if func is F.adaptive_avg_pool2d:
-                    ys = _fnn.adaptive_avg_pool2d(xs, _arg(args, kwargs, 1, "output_size"))
-                elif func is F.max_pool2d:
-                    ys = _fnn.max_pool2d(xs, _arg(args, kwargs, 1, "kernel_size"), stride=_arg(args, kwargs, 2, "stride"), padding=_arg(args, kwargs, 3, "padding", default=0))
-                else:
-                    ys = _fnn.avg_pool2d(xs, _arg(args, kwargs, 1, "kernel_size"), stride=_arg(args, kwargs, 2, "stride"), padding=_arg(args, kwargs, 3, "padding", default=0))
-                return _synop_to_pt(ys, torch, target_dtype=x_dt)
-            return mode._run_native(_do)
+                    out_sz = _pair(_arg(args, kwargs, 1, "output_size"))
+                    return mode._run_native(lambda: ag_ops["pool2d"].apply(x, "adaptive_avg", None, None, None, out_sz))
+                ks = _pair(_arg(args, kwargs, 1, "kernel_size"))
+                st_raw = _arg(args, kwargs, 2, "stride")
+                st_p = _pair(st_raw) if st_raw is not None else ks
+                pd_p = _pair(_arg(args, kwargs, 3, "padding", default=0))
+                pkind = "max" if func is F.max_pool2d else "avg"
+                return mode._run_native(lambda: ag_ops["pool2d"].apply(x, pkind, ks, st_p, pd_p, None))
+            if not grad_needed:
+                from synop import functional_nn as _fnn
+                mode.stats.record_synop(fname)
+                def _do():
+                    xs, _, x_dt = _pt_to_synop(x, torch)
+                    if func is F.adaptive_avg_pool2d:
+                        ys = _fnn.adaptive_avg_pool2d(xs, _arg(args, kwargs, 1, "output_size"))
+                    elif func is F.max_pool2d:
+                        ys = _fnn.max_pool2d(xs, _arg(args, kwargs, 1, "kernel_size"), stride=_arg(args, kwargs, 2, "stride"), padding=_arg(args, kwargs, 3, "padding", default=0))
+                    else:
+                        ys = _fnn.avg_pool2d(xs, _arg(args, kwargs, 1, "kernel_size"), stride=_arg(args, kwargs, 2, "stride"), padding=_arg(args, kwargs, 3, "padding", default=0))
+                    return _synop_to_pt(ys, torch, target_dtype=x_dt)
+                return mode._run_native(_do)
 
     return not_handled
 

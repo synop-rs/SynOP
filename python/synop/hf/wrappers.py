@@ -313,6 +313,20 @@ class _AcceleratedGeluApprox(Module):
         return GELU()(x)
 
 
+class _AcceleratedReLUSquared(Module):
+    """SynOP native `relu(x)^2` replacement for HF `ReLUSquaredActivation` (Nemotron/Primer)."""
+
+    def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            r = get_active_engine().ensure_tape().relu(x)
+            return get_active_engine().ensure_tape().mul(r, r)
+        if isinstance(x, Tensor):
+            r = _compute.activation(x, "relu", 0.0)
+            return _compute.binary_broadcast(r, r, "mul")
+        r = x.relu()
+        return r * r
+
+
 class _AcceleratedQuickGELU(Module):
     """SynOP native `x * sigmoid(1.702 * x)` replacement for HF `QuickGELUActivation`."""
 
@@ -446,6 +460,7 @@ __all__ = [
     "_AcceleratedPixelShuffle",
     "_AcceleratedPool2d",
     "_AcceleratedQuickGELU",
+    "_AcceleratedReLUSquared",
     "_SynopGatedMLP",
     "_SynopTwoLayerMLP",
     "_torch_tensor_to_synop",
