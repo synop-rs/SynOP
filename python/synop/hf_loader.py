@@ -13,30 +13,31 @@ import os
 import struct
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
-import numpy as np
 
+from synop import _core
 from synop.io_pytorch import _bf16_bytes_to_f32, is_pytorch_zip_checkpoint, load_pytorch_checkpoint
 from synop.ops._common import _from_np
 
 _SAFETENSORS_DTYPES = {
-    "F32": np.float32,
-    "F64": np.float64,
-    "F16": np.float16,
+    "F32": "float32",
+    "F64": "float64",
+    "F16": "float16",
     "BF16": "bf16",
-    "I64": np.int64,
-    "I32": np.int32,
-    "I16": np.int16,
-    "I8": np.int8,
-    "U8": np.uint8,
-    "BOOL": np.bool_,
+    "I64": "int64",
+    "I32": "int32",
+    "I16": "int16",
+    "I8": "int8",
+    "U8": "uint8",
+    "BOOL": "bool",
 }
 
 
 def load_safetensors_file(path: str, device: str = "cpu") -> Dict[str, Any]:
-    """Pure-Python zero-dependency `.safetensors` reader supporting F32/F64/F16/BF16/I64/I32/I16/I8/U8/BOOL."""
+    """Pure-SynOP zero-dependency `.safetensors` reader supporting F32/F64/F16/BF16/I64/I32/I16/I8/U8/BOOL."""
     if device == "auto":
         from synop.accelerator import current_accelerator
         device = current_accelerator() or "cpu"
+    dev_arg = None if (not device or device == "cpu") else device
     with open(path, "rb") as fp:
         header_len = struct.unpack("<Q", fp.read(8))[0]
         header = json.loads(fp.read(header_len).decode("utf-8"))
@@ -50,19 +51,12 @@ def load_safetensors_file(path: str, device: str = "cpu") -> Dict[str, Any]:
             start, end = int(meta["data_offsets"][0]), int(meta["data_offsets"][1])
             fp.seek(data_offset + start)
             raw = fp.read(end - start)
-            dt_spec = _SAFETENSORS_DTYPES.get(dt_key, np.float32)
-            numel = int(np.prod(shape)) if shape else 1
+            dt_spec = _SAFETENSORS_DTYPES.get(dt_key, "float32")
+            t_shape = list(shape) if shape else [1]
             if dt_spec == "bf16":
-                arr = _bf16_bytes_to_f32(raw, numel).reshape(shape if shape else (1,))
-                t = _from_np(arr, device=device)
-                if hasattr(t, "cast"):
-                    try:
-                        t = t.cast("bf16")
-                    except Exception:
-                        pass
+                t = _core.Tensor.from_bytes(raw, t_shape, "bf16", dev_arg)
             else:
-                arr = np.frombuffer(raw, dtype=dt_spec, count=numel).reshape(shape if shape else (1,)).copy()
-                t = _from_np(arr, device=device)
+                t = _core.Tensor.from_bytes(raw, t_shape, dt_spec, dev_arg)
             out[name] = t
         return out
 

@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import math
 from typing import Any, Tuple
-import numpy as np
+from synop import _nd as _syn
 
 from synop._core import Tensor, compute as _compute
 from synop.ops._common import _from_np, _tensor_device, _to_np, _wrap_like, is_strict_finite, verify_finite
 
-_vec_erf = np.vectorize(math.erf, otypes=[np.float64])
-_vec_erfc = np.vectorize(math.erfc, otypes=[np.float64])
-_vec_lgamma = np.vectorize(math.lgamma, otypes=[np.float64])
+_vec_erf = _syn.vectorize(math.erf, otypes=[_syn.float64])
+_vec_erfc = _syn.vectorize(math.erfc, otypes=[_syn.float64])
+_vec_lgamma = _syn.vectorize(math.lgamma, otypes=[_syn.float64])
 
 
 def _digamma_scalar(x: float) -> float:
@@ -32,7 +32,7 @@ def _digamma_scalar(x: float) -> float:
     return res
 
 
-_vec_digamma = np.vectorize(_digamma_scalar, otypes=[np.float64])
+_vec_digamma = _syn.vectorize(_digamma_scalar, otypes=[_syn.float64])
 
 
 def _bessel_j0_scalar(x: float) -> float:
@@ -88,9 +88,9 @@ def _bessel_i0_scalar(x: float) -> float:
     )
 
 
-_vec_j0 = np.vectorize(_bessel_j0_scalar, otypes=[np.float64])
-_vec_j1 = np.vectorize(_bessel_j1_scalar, otypes=[np.float64])
-_vec_i0 = np.vectorize(_bessel_i0_scalar, otypes=[np.float64])
+_vec_j0 = _syn.vectorize(_bessel_j0_scalar, otypes=[_syn.float64])
+_vec_j1 = _syn.vectorize(_bessel_j1_scalar, otypes=[_syn.float64])
+_vec_i0 = _syn.vectorize(_bessel_i0_scalar, otypes=[_syn.float64])
 
 
 def erf(x: Any):
@@ -98,7 +98,7 @@ def erf(x: Any):
         out = _compute.erf_tensor(x)
         return verify_finite(out, "erf") if is_strict_finite() else out
     a = _to_np(x)
-    out = _vec_erf(a.astype(np.float64)).astype(a.dtype if np.issubdtype(a.dtype, np.floating) else np.float32)
+    out = _vec_erf(a.astype(_syn.float64)).astype(a.dtype if _syn.issubdtype(a.dtype, _syn.floating) else _syn.float32)
     return _wrap_like(out, x)
 
 
@@ -107,7 +107,7 @@ def erfc(x: Any):
         out = _compute.erfc_tensor(x)
         return verify_finite(out, "erfc") if is_strict_finite() else out
     a = _to_np(x)
-    out = _vec_erfc(a.astype(np.float64)).astype(a.dtype if np.issubdtype(a.dtype, np.floating) else np.float32)
+    out = _vec_erfc(a.astype(_syn.float64)).astype(a.dtype if _syn.issubdtype(a.dtype, _syn.floating) else _syn.float32)
     return _wrap_like(out, x)
 
 
@@ -116,7 +116,7 @@ def lgamma(x: Any):
         out = _compute.lgamma_tensor(x)
         return verify_finite(out, "lgamma") if is_strict_finite() else out
     a = _to_np(x)
-    out = _vec_lgamma(a.astype(np.float64)).astype(a.dtype if np.issubdtype(a.dtype, np.floating) else np.float32)
+    out = _vec_lgamma(a.astype(_syn.float64)).astype(a.dtype if _syn.issubdtype(a.dtype, _syn.floating) else _syn.float32)
     return _wrap_like(out, x)
 
 
@@ -125,7 +125,7 @@ def digamma(x: Any):
         out = _compute.digamma_tensor(x)
         return verify_finite(out, "digamma") if is_strict_finite() else out
     a = _to_np(x)
-    out = _vec_digamma(a.astype(np.float64)).astype(a.dtype if np.issubdtype(a.dtype, np.floating) else np.float32)
+    out = _vec_digamma(a.astype(_syn.float64)).astype(a.dtype if _syn.issubdtype(a.dtype, _syn.floating) else _syn.float32)
     return _wrap_like(out, x)
 
 
@@ -134,22 +134,22 @@ def bessel(x: Any, kind: str = "j0"):
     fn = {"j0": _vec_j0, "j1": _vec_j1, "i0": _vec_i0}.get(kind.lower())
     if fn is None:
         raise ValueError(f"Unsupported Bessel kind {kind!r} (expected 'j0', 'j1', or 'i0')")
-    out = fn(a.astype(np.float64)).astype(a.dtype if np.issubdtype(a.dtype, np.floating) else np.float32)
+    out = fn(a.astype(_syn.float64)).astype(a.dtype if _syn.issubdtype(a.dtype, _syn.floating) else _syn.float32)
     return _wrap_like(out, x)
 
 
 def atan2(y: Any, x: Any):
     ay, ax = _to_np(y), _to_np(x)
-    dt = np.result_type(ay.dtype, ax.dtype)
-    if not np.issubdtype(dt, np.floating):
-        dt = np.float32
-    return _wrap_like(np.arctan2(ay, ax).astype(dt, copy=False), y)
+    dt = _syn.result_type(ay.dtype, ax.dtype)
+    if not _syn.issubdtype(dt, _syn.floating):
+        dt = _syn.float32
+    return _wrap_like(_syn.arctan2(ay, ax).astype(dt, copy=False), y)
 
 
 def lerp(start: Any, end: Any, weight: Any):
     s, e, w = _to_np(start), _to_np(end), _to_np(weight)
     out = s + w * (e - s)
-    return _wrap_like(out.astype(s.dtype if np.issubdtype(s.dtype, np.floating) else np.float32, copy=False), start)
+    return _wrap_like(out.astype(s.dtype if _syn.issubdtype(s.dtype, _syn.floating) else _syn.float32, copy=False), start)
 
 
 def addcmul(tensor: Any, tensor1: Any, tensor2: Any, value: float = 1.0):
@@ -165,40 +165,40 @@ def addcdiv(tensor: Any, tensor1: Any, tensor2: Any, value: float = 1.0):
 
 
 def bitwise_and(a: Any, b: Any):
-    return _wrap_like(np.bitwise_and(_to_np(a), _to_np(b)), a)
+    return _wrap_like(_syn.bitwise_and(_to_np(a), _to_np(b)), a)
 
 
 def bitwise_or(a: Any, b: Any):
-    return _wrap_like(np.bitwise_or(_to_np(a), _to_np(b)), a)
+    return _wrap_like(_syn.bitwise_or(_to_np(a), _to_np(b)), a)
 
 
 def bitwise_xor(a: Any, b: Any):
-    return _wrap_like(np.bitwise_xor(_to_np(a), _to_np(b)), a)
+    return _wrap_like(_syn.bitwise_xor(_to_np(a), _to_np(b)), a)
 
 
 def bitwise_not(a: Any):
-    return _wrap_like(np.bitwise_not(_to_np(a)), a)
+    return _wrap_like(_syn.bitwise_not(_to_np(a)), a)
 
 
 def left_shift(a: Any, b: Any):
-    return _wrap_like(np.left_shift(_to_np(a), _to_np(b)), a)
+    return _wrap_like(_syn.left_shift(_to_np(a), _to_np(b)), a)
 
 
 def right_shift(a: Any, b: Any):
-    return _wrap_like(np.right_shift(_to_np(a), _to_np(b)), a)
+    return _wrap_like(_syn.right_shift(_to_np(a), _to_np(b)), a)
 
 
 def frexp(x: Any) -> Tuple[Any, Any]:
     a = _to_np(x)
-    mant, exp = np.frexp(a)
+    mant, exp = _syn.frexp(a)
     dev = _tensor_device(x)
-    return _from_np(mant.astype(a.dtype, copy=False), device=dev), _from_np(exp.astype(np.int32), device=dev)
+    return _from_np(mant.astype(a.dtype, copy=False), device=dev), _from_np(exp.astype(_syn.int32), device=dev)
 
 
 def ldexp(x: Any, other: Any):
     a = _to_np(x)
-    e = _to_np(other, dtype=np.int32)
-    out = np.ldexp(a, e)
+    e = _to_np(other, dtype=_syn.int32)
+    out = _syn.ldexp(a, e)
     return _wrap_like(out.astype(a.dtype, copy=False), x)
 
 

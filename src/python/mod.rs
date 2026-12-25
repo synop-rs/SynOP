@@ -362,6 +362,90 @@ impl PyTensor {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (data, shape, device=None))]
+    fn from_i64_list(
+        data: Vec<i64>,
+        shape: Vec<i64>,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let expected: i64 = shape.iter().product();
+        if expected < 0 || (expected as usize) != data.len() {
+            return Err(PyValueError::new_err(format!(
+                "data length {} does not match shape {shape:?}",
+                data.len()
+            )));
+        }
+        let ctx = ctx_for_py_device(device)?;
+        let mut bytes = Vec::with_capacity(data.len() * 8);
+        for v in data {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        let t = DenseTensor::from_raw_bytes(
+            &ctx,
+            &shape,
+            synop_dtype::StorageFormat::Dense(ScalarDType::I64),
+            &bytes,
+        )
+        .map_err(|e| PyRuntimeError::new_err(format!("from_i64_list: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data, shape, device=None))]
+    fn from_bool_list(
+        data: Vec<bool>,
+        shape: Vec<i64>,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let expected: i64 = shape.iter().product();
+        if expected < 0 || (expected as usize) != data.len() {
+            return Err(PyValueError::new_err(format!(
+                "data length {} does not match shape {shape:?}",
+                data.len()
+            )));
+        }
+        let ctx = ctx_for_py_device(device)?;
+        let bytes: Vec<u8> = data.into_iter().map(|b| u8::from(b)).collect();
+        let t = DenseTensor::from_raw_bytes(
+            &ctx,
+            &shape,
+            synop_dtype::StorageFormat::Dense(ScalarDType::Bool),
+            &bytes,
+        )
+        .map_err(|e| PyRuntimeError::new_err(format!("from_bool_list: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data, shape, dtype="float32", device=None))]
+    fn from_bytes(
+        data: &[u8],
+        shape: Vec<i64>,
+        dtype: &str,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let dt = parse_scalar_dtype(dtype)?;
+        let ctx = ctx_for_py_device(device)?;
+        let t = DenseTensor::from_raw_bytes(
+            &ctx,
+            &shape,
+            synop_dtype::StorageFormat::Dense(dt),
+            data,
+        )
+        .map_err(|e| PyRuntimeError::new_err(format!("from_bytes({dtype}): {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    fn to_bytes(&self, py: Python<'_>) -> PyResult<Py<pyo3::types::PyBytes>> {
+        let ctx = ctx_for_tensor(&self.inner)?;
+        let raw = self
+            .inner
+            .to_raw_bytes(&ctx)
+            .map_err(|e| PyRuntimeError::new_err(format!("to_bytes: {e:?}")))?;
+        Ok(pyo3::types::PyBytes::new(py, &raw).unbind())
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (shape, device=None, dtype=None))]
     fn zeros(
         shape: Vec<i64>,
@@ -2083,9 +2167,21 @@ fn parse_scalar_dtype(spec: &str) -> PyResult<ScalarDType> {
         return Ok(dt);
     }
     match norm.as_str() {
-        "fp32" => Ok(ScalarDType::F32),
-        "fp64" => Ok(ScalarDType::F64),
-        "fp16" => Ok(ScalarDType::F16),
+        "fp32" | "float32" | "f32" => Ok(ScalarDType::F32),
+        "fp64" | "float64" | "f64" => Ok(ScalarDType::F64),
+        "fp16" | "float16" | "f16" => Ok(ScalarDType::F16),
+        "bf16" | "bfloat16" => Ok(ScalarDType::BF16),
+        "int8" | "i8" => Ok(ScalarDType::I8),
+        "int16" | "i16" => Ok(ScalarDType::I16),
+        "int32" | "i32" => Ok(ScalarDType::I32),
+        "int64" | "i64" => Ok(ScalarDType::I64),
+        "uint8" | "u8" => Ok(ScalarDType::U8),
+        "uint16" | "u16" => Ok(ScalarDType::U16),
+        "uint32" | "u32" => Ok(ScalarDType::U32),
+        "uint64" | "u64" => Ok(ScalarDType::U64),
+        "bool" | "bool_" => Ok(ScalarDType::Bool),
+        "complex64" | "c64" => Ok(ScalarDType::C64),
+        "complex128" | "c128" => Ok(ScalarDType::C128),
         "f8_e4m3fn" | "fp8_e4m3" | "fp8_e4m3fn" => Ok(ScalarDType::F8E4M3FN),
         "f8_e5m2" | "fp8_e5m2" => Ok(ScalarDType::F8E5M2),
         "f8_e4m3fnuz" | "fp8_e4m3fnuz" => Ok(ScalarDType::F8E4M3FNUZ),

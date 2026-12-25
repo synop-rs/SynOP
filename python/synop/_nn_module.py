@@ -94,7 +94,6 @@ class Parameter:
         self.requires_grad = True
 
     def __deepcopy__(self, memo: dict[int, Any]) -> "Parameter":
-        import numpy as np
         from synop.ops._common import _from_np, _tensor_device, _to_np
 
         cloned = _from_np(_to_np(self._data).copy(), device=_tensor_device(self._data))

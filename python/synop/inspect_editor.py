@@ -8,15 +8,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
-import numpy as np
+from synop import _nd as _syn
 
 from synop import analysis as _sanalysis, linalg as _slinalg
 from synop._core import Tensor, inspect as _rinspect
 from synop.ops._common import _from_np, _tensor_device, _to_np, strict_finite
 
 
-def _l2_norm(arr: np.ndarray) -> float:
-    flat = np.asarray(arr, dtype=np.float64).reshape(-1)
+def _l2_norm(arr: _syn.ndarray) -> float:
+    flat = _syn.asarray(arr, dtype=_syn.float64).reshape(-1)
     if flat.size == 0:
         return 0.0
     return float(_sanalysis.vector_norm(flat.tolist(), "l2"))
@@ -138,37 +138,37 @@ class WeightEditReceipt:
 # ---------------------------------------------------------------------------
 
 
-def _matrix_2d(arr: np.ndarray) -> Tuple[np.ndarray, int, int]:
+def _matrix_2d(arr: _syn.ndarray) -> Tuple[_syn.ndarray, int, int]:
     if arr.ndim >= 2:
         rows = arr.shape[0]
-        cols = int(np.prod(arr.shape[1:]))
+        cols = int(_syn.prod(arr.shape[1:]))
         return arr.reshape(rows, cols), rows, cols
     return arr.reshape(1, arr.size), 1, arr.size
 
 
-def _spectral_and_rank(mat: np.ndarray) -> Tuple[float, float, float]:
+def _spectral_and_rank(mat: _syn.ndarray) -> Tuple[float, float, float]:
     rows, cols = mat.shape
     if rows == 0 or cols == 0:
         return 0.0, 0.0, 0.0
-    clean = np.where(np.isfinite(mat), mat, 0.0)
+    clean = _syn.where(_syn.isfinite(mat), mat, 0.0)
     if rows == 1 or cols == 1:
         nrm = _l2_norm(clean)
         return nrm, 1.0 if nrm > 0 else 0.0, 1.0 if nrm > 0 else float("inf")
     if min(rows, cols) <= 256:
-        _, s_t, _ = _slinalg.svd(_from_np(clean.astype(np.float32)), full_matrices=False)
-        s = _to_np(s_t, dtype=np.float64).reshape(-1)
+        _, s_t, _ = _slinalg.svd(_from_np(clean.astype(_syn.float32)), full_matrices=False)
+        s = _to_np(s_t, dtype=_syn.float64).reshape(-1)
         smax = float(s[0]) if s.size else 0.0
         smin = float(s[-1]) if s.size else 0.0
         cond = (smax / smin) if smin > 1e-12 else (float("inf") if smax > 0 else 0.0)
         s_pos = s[s > 1e-12]
         if s_pos.size:
-            p = s_pos / np.sum(s_pos)
-            eff_rank = float(math.exp(-float(np.sum(p * np.log(p)))))
+            p = s_pos / _syn.sum(s_pos)
+            eff_rank = float(math.exp(-float(_syn.sum(p * _syn.log(p)))))
         else:
             eff_rank = 0.0
         return smax, eff_rank, cond
     # Fast power iteration for very wide matrices backed by synop.analysis.vector_norm
-    u = np.full((rows,), 1.0 / math.sqrt(rows), dtype=np.float64)
+    u = _syn.full((rows,), 1.0 / math.sqrt(rows), dtype=_syn.float64)
     sigma = 0.0
     for _ in range(10):
         v = clean.T @ u
@@ -181,7 +181,7 @@ def _spectral_and_rank(mat: np.ndarray) -> Tuple[float, float, float]:
         if sigma <= 1e-12:
             return 0.0, 0.0, 0.0
         u /= sigma
-    frob_sq = float(np.sum(clean * clean))
+    frob_sq = float(_syn.sum(clean * clean))
     stable_rank = frob_sq / max(sigma * sigma, 1e-12)
     return sigma, stable_rank, float("nan")
 
@@ -192,7 +192,7 @@ def audit_tensor(
     config: Optional[WeightAuditConfig] = None,
 ) -> TensorAuditReport:
     cfg = config if config is not None else WeightAuditConfig()
-    arr = _to_np(tensor, dtype=np.float64)
+    arr = _to_np(tensor, dtype=_syn.float64)
     mat, rows, cols = _matrix_2d(arr)
     spec, eff_rank, cond = _spectral_and_rank(mat)
 
@@ -240,25 +240,25 @@ def audit_tensor(
         )
 
     flat = arr.reshape(-1)
-    nan_idx = np.flatnonzero(np.isnan(flat))
-    pos_inf_idx = np.flatnonzero(np.isposinf(flat))
-    neg_inf_idx = np.flatnonzero(np.isneginf(flat))
-    inf_idx = np.sort(np.concatenate([pos_inf_idx, neg_inf_idx]))
+    nan_idx = _syn.flatnonzero(_syn.isnan(flat))
+    pos_inf_idx = _syn.flatnonzero(_syn.isposinf(flat))
+    neg_inf_idx = _syn.flatnonzero(_syn.isneginf(flat))
+    inf_idx = _syn.sort(_syn.concatenate([pos_inf_idx, neg_inf_idx]))
 
-    finite_mask = np.isfinite(flat)
-    finite_vals = np.abs(flat[finite_mask])
-    max_abs = float(np.max(finite_vals)) if finite_vals.size else 0.0
-    exp_idx = np.flatnonzero(finite_mask & (np.abs(flat) > cfg.max_abs_threshold))
+    finite_mask = _syn.isfinite(flat)
+    finite_vals = _syn.abs(flat[finite_mask])
+    max_abs = float(_syn.max(finite_vals)) if finite_vals.size else 0.0
+    exp_idx = _syn.flatnonzero(finite_mask & (_syn.abs(flat) > cfg.max_abs_threshold))
 
     dead_rows: List[int] = []
     collapsed_rows: List[int] = []
     if rows >= 2 and cols >= 2:
-        clean_mat = np.where(np.isfinite(mat), mat, 0.0)
-        row_norms = np.array([_l2_norm(clean_mat[r]) for r in range(rows)], dtype=np.float64)
-        dead_rows = [int(r) for r in np.flatnonzero(row_norms < cfg.dead_row_eps)]
+        clean_mat = _syn.where(_syn.isfinite(mat), mat, 0.0)
+        row_norms = _syn.array([_l2_norm(clean_mat[r]) for r in range(rows)], dtype=_syn.float64)
+        dead_rows = [int(r) for r in _syn.flatnonzero(row_norms < cfg.dead_row_eps)]
         if rows <= 256:
             alive = row_norms >= cfg.dead_row_eps
-            unit = np.zeros_like(clean_mat)
+            unit = _syn.zeros_like(clean_mat)
             unit[alive] = clean_mat[alive] / row_norms[alive, None]
             cos_mat = unit @ unit.T
             marked = set()
@@ -317,16 +317,16 @@ def audit_activations(
                 _inspect_output(f"{layer_name}[{idx}]", item)
             return
         try:
-            arr = _to_np(out, dtype=np.float64)
+            arr = _to_np(out, dtype=_syn.float64)
         except Exception:
             return
-        if not (np.issubdtype(arr.dtype, np.floating) or np.issubdtype(arr.dtype, np.complexfloating)):
+        if not (_syn.issubdtype(arr.dtype, _syn.floating) or _syn.issubdtype(arr.dtype, _syn.complexfloating)):
             return
-        nf = int(arr.size - np.count_nonzero(np.isfinite(arr)))
-        finite = arr[np.isfinite(arr)]
-        zero_ratio = float(np.mean(finite == 0.0)) if finite.size else 1.0
-        max_abs = float(np.max(np.abs(finite))) if finite.size else 0.0
-        var = float(np.var(finite)) if finite.size else 0.0
+        nf = int(arr.size - _syn.count_nonzero(_syn.isfinite(arr)))
+        finite = arr[_syn.isfinite(arr)]
+        zero_ratio = float(_syn.mean(finite == 0.0)) if finite.size else 1.0
+        max_abs = float(_syn.max(_syn.abs(finite))) if finite.size else 0.0
+        var = float(_syn.var(finite)) if finite.size else 0.0
         is_dead = arr.size > 1 and zero_ratio >= cfg.dead_act_zero_ratio
         is_sat = max_abs > cfg.saturation_abs_threshold
         records.append(
@@ -380,8 +380,8 @@ def audit_grads(
     cfg = config if config is not None else WeightAuditConfig()
     audits: List[GradParamAudit] = []
     for name, param in model.named_parameters():
-        w_arr = _to_np(param.data, dtype=np.float64)
-        w_norm = _l2_norm(np.where(np.isfinite(w_arr), w_arr, 0.0))
+        w_arr = _to_np(param.data, dtype=_syn.float64)
+        w_norm = _l2_norm(_syn.where(_syn.isfinite(w_arr), w_arr, 0.0))
         g = getattr(param, "grad", None)
         if g is None:
             audits.append(
@@ -398,9 +398,9 @@ def audit_grads(
                 )
             )
             continue
-        g_arr = _to_np(g, dtype=np.float64)
-        nf = int(g_arr.size - np.count_nonzero(np.isfinite(g_arr)))
-        g_norm = _l2_norm(np.where(np.isfinite(g_arr), g_arr, 0.0))
+        g_arr = _to_np(g, dtype=_syn.float64)
+        nf = int(g_arr.size - _syn.count_nonzero(_syn.isfinite(g_arr)))
+        g_norm = _l2_norm(_syn.where(_syn.isfinite(g_arr), g_arr, 0.0))
         ratio = (g_norm / w_norm) if w_norm > 1e-4 else 0.0
         vanish = g_norm < cfg.vanishing_grad_norm
         explode = (w_norm > 1e-4 and ratio > cfg.exploding_grad_ratio) or (g_norm > cfg.max_abs_threshold)
@@ -451,14 +451,14 @@ def _get_param(model: Any, param_name: str) -> Any:
     return pmap[param_name]
 
 
-def _commit_param(param: Any, name: str, op: str, before: np.ndarray, after: np.ndarray, modified: int) -> WeightEditReceipt:
-    pre_fin = np.abs(before[np.isfinite(before)])
-    pre_max = float(np.max(pre_fin)) if pre_fin.size else 0.0
-    post_all_finite = bool(np.all(np.isfinite(after)))
-    post_max = float(np.max(np.abs(after))) if after.size and post_all_finite else float("inf")
-    both_fin = np.isfinite(before) & np.isfinite(after)
-    max_delta = float(np.max(np.abs(after[both_fin] - before[both_fin]))) if np.any(both_fin) else 0.0
-    orig_dtype = before.dtype if np.issubdtype(before.dtype, np.floating) else np.float32
+def _commit_param(param: Any, name: str, op: str, before: _syn.ndarray, after: _syn.ndarray, modified: int) -> WeightEditReceipt:
+    pre_fin = _syn.abs(before[_syn.isfinite(before)])
+    pre_max = float(_syn.max(pre_fin)) if pre_fin.size else 0.0
+    post_all_finite = bool(_syn.all(_syn.isfinite(after)))
+    post_max = float(_syn.max(_syn.abs(after))) if after.size and post_all_finite else float("inf")
+    both_fin = _syn.isfinite(before) & _syn.isfinite(after)
+    max_delta = float(_syn.max(_syn.abs(after[both_fin] - before[both_fin]))) if _syn.any(both_fin) else 0.0
+    orig_dtype = before.dtype if _syn.issubdtype(before.dtype, _syn.floating) else _syn.float32
     param.set_data(_from_np(after.astype(orig_dtype, copy=False), device=_tensor_device(param.data)))
     return WeightEditReceipt(
         name=name,
@@ -471,7 +471,7 @@ def _commit_param(param: Any, name: str, op: str, before: np.ndarray, after: np.
     )
 
 
-def snapshot_weights(model: Any) -> Dict[str, Tuple[np.ndarray, str]]:
+def snapshot_weights(model: Any) -> Dict[str, Tuple[_syn.ndarray, str]]:
     """Captures a lightweight CPU snapshot of all parameters for deterministic rollback."""
     return {
         name: (_to_np(p.data).copy(), _tensor_device(p.data))
@@ -479,7 +479,7 @@ def snapshot_weights(model: Any) -> Dict[str, Tuple[np.ndarray, str]]:
     }
 
 
-def restore_weights(model: Any, snapshot: Dict[str, Tuple[np.ndarray, str]]) -> None:
+def restore_weights(model: Any, snapshot: Dict[str, Tuple[_syn.ndarray, str]]) -> None:
     """Restores all parameters bit-exactly from a snapshot created by `snapshot_weights`."""
     pmap = dict(model.named_parameters())
     for name, (arr, dev) in snapshot.items():
@@ -498,28 +498,28 @@ def patch_weights(
     if (
         isinstance(param.data, Tensor)
         and not isinstance(indices_or_mask, tuple)
-        and not (isinstance(indices_or_mask, np.ndarray) and indices_or_mask.dtype == np.bool_)
+        and not (isinstance(indices_or_mask, _syn.ndarray) and indices_or_mask.dtype == _syn.bool_)
         and hasattr(_rinspect, "edit_patch_indices")
     ):
-        idx_list = [int(i) for i in np.asarray(indices_or_mask, dtype=np.int64).reshape(-1)]
-        val_arr = np.asarray(values, dtype=np.float32)
+        idx_list = [int(i) for i in _syn.asarray(indices_or_mask, dtype=_syn.int64).reshape(-1)]
+        val_arr = _syn.asarray(values, dtype=_syn.float32)
         val_list = [float(val_arr)] * len(idx_list) if val_arr.ndim == 0 else [float(v) for v in val_arr.reshape(-1)]
         new_t, rd = _rinspect.edit_patch_indices(param.data, param_name, idx_list, val_list)
         param.set_data(new_t)
         return WeightEditReceipt(**rd)
     before = _to_np(param.data)
-    after = before.astype(np.float64, copy=True)
-    if isinstance(indices_or_mask, np.ndarray) and indices_or_mask.dtype == np.bool_:
-        modified = int(np.count_nonzero(indices_or_mask))
+    after = before.astype(_syn.float64, copy=True)
+    if isinstance(indices_or_mask, _syn.ndarray) and indices_or_mask.dtype == _syn.bool_:
+        modified = int(_syn.count_nonzero(indices_or_mask))
         after[indices_or_mask] = values
     elif isinstance(indices_or_mask, tuple):
         before_sel = after[indices_or_mask]
-        modified = int(np.size(before_sel))
+        modified = int(_syn.size(before_sel))
         after[indices_or_mask] = values
     else:
-        idx = np.asarray(indices_or_mask, dtype=np.int64).reshape(-1)
+        idx = _syn.asarray(indices_or_mask, dtype=_syn.int64).reshape(-1)
         flat = after.reshape(-1)
-        flat[idx] = np.asarray(values, dtype=np.float64) if np.ndim(values) > 0 else float(values)
+        flat[idx] = _syn.asarray(values, dtype=_syn.float64) if _syn.ndim(values) > 0 else float(values)
         modified = int(idx.size)
     return _commit_param(param, param_name, "patch_weights", before, after, modified)
 
@@ -540,7 +540,7 @@ def reinit_rows(
     ):
         shape = param.data.shape
         n_rows = int(shape[0]) if len(shape) >= 2 else 1
-        cols = int(np.prod(shape[1:])) if len(shape) >= 2 else int(param.data.numel)
+        cols = int(_syn.prod(shape[1:])) if len(shape) >= 2 else int(param.data.numel)
         row_list = [int(r) for r in rows if 0 <= int(r) < n_rows]
         std = math.sqrt(2.0 / max(cols, 1)) if method == "kaiming" else math.sqrt(2.0 / max(n_rows + cols, 1))
         new_t, rd = _rinspect.edit_reinit_rows(param.data, param_name, row_list, float(std), int(seed))
@@ -548,9 +548,9 @@ def reinit_rows(
         rd["operation"] = f"reinit_rows({method})"
         return WeightEditReceipt(**rd)
     before = _to_np(param.data)
-    after = before.astype(np.float64, copy=True)
+    after = before.astype(_syn.float64, copy=True)
     mat, n_rows, cols = _matrix_2d(after)
-    rng = np.random.default_rng(int(seed))
+    rng = _syn.random.default_rng(int(seed))
     row_list = [int(r) for r in rows if 0 <= int(r) < n_rows]
     if method == "kaiming":
         std = math.sqrt(2.0 / max(cols, 1))
@@ -563,9 +563,9 @@ def reinit_rows(
     elif method == "orthogonal":
         k = len(row_list)
         if k > 0:
-            raw = rng.normal(0.0, 1.0, size=(max(k, cols), cols)).astype(np.float32)
+            raw = rng.normal(0.0, 1.0, size=(max(k, cols), cols)).astype(_syn.float32)
             q_t, _ = _slinalg.qr(_from_np(raw), full_matrices=False)
-            q = _to_np(q_t, dtype=np.float64)
+            q = _to_np(q_t, dtype=_syn.float64)
             for idx, r in enumerate(row_list):
                 mat[r, :] = q[idx % q.shape[0], :cols]
     else:
@@ -585,7 +585,7 @@ def rescale_spectral(
         param.set_data(new_t)
         return WeightEditReceipt(**rd)
     before = _to_np(param.data)
-    after = before.astype(np.float64, copy=True)
+    after = before.astype(_syn.float64, copy=True)
     mat, _, _ = _matrix_2d(after)
     sigma, _, _ = _spectral_and_rank(mat)
     modified = 0
@@ -603,29 +603,29 @@ def project_out_direction(
 ) -> WeightEditReceipt:
     """Orthogonally removes unit vector `u` from `W`: `W(I - u u^T)` (`axis='input'`, Rust native) or `(I - u u^T)W`."""
     param = _get_param(model, param_name)
-    u = _to_np(direction, dtype=np.float64).reshape(-1)
+    u = _to_np(direction, dtype=_syn.float64).reshape(-1)
     nrm = _l2_norm(u)
     if nrm <= 1e-12:
         raise ValueError("Direction vector must have non-zero norm")
     if axis == "input" and isinstance(param.data, Tensor) and hasattr(_rinspect, "edit_project_out_direction"):
-        cols = int(np.prod(param.data.shape[1:])) if len(param.data.shape) >= 2 else int(param.data.numel)
+        cols = int(_syn.prod(param.data.shape[1:])) if len(param.data.shape) >= 2 else int(param.data.numel)
         if u.size != cols:
             raise ValueError(f"Input direction length {u.size} != weight cols {cols}")
         new_t, rd = _rinspect.edit_project_out_direction(param.data, param_name, [float(v) for v in u])
         param.set_data(new_t)
         return WeightEditReceipt(**rd)
     before = _to_np(param.data)
-    after = before.astype(np.float64, copy=True)
+    after = before.astype(_syn.float64, copy=True)
     mat, rows, cols = _matrix_2d(after)
     u = u / nrm
     if axis == "input":
         if u.size != cols:
             raise ValueError(f"Input direction length {u.size} != weight cols {cols}")
-        mat = mat - np.outer(mat @ u, u)
+        mat = mat - _syn.outer(mat @ u, u)
     elif axis == "output":
         if u.size != rows:
             raise ValueError(f"Output direction length {u.size} != weight rows {rows}")
-        mat = mat - np.outer(u, u @ mat)
+        mat = mat - _syn.outer(u, u @ mat)
     else:
         raise ValueError(f"axis must be 'input' or 'output', got {axis}")
     return _commit_param(param, param_name, f"project_out_direction({axis})", before, mat.reshape(before.shape), int(after.size))
@@ -646,31 +646,31 @@ def rank1_update(
     """
     param = _get_param(model, param_name)
     before = _to_np(param.data)
-    after = before.astype(np.float64, copy=True)
+    after = before.astype(_syn.float64, copy=True)
     mat, rows, cols = _matrix_2d(after)
-    k = _to_np(key, dtype=np.float64).reshape(-1)
-    v_t = _to_np(target_value, dtype=np.float64).reshape(-1)
+    k = _to_np(key, dtype=_syn.float64).reshape(-1)
+    v_t = _to_np(target_value, dtype=_syn.float64).reshape(-1)
     if k.size != cols or v_t.size != rows:
         raise ValueError(f"Shape mismatch: W={mat.shape}, key={k.shape}, target_value={v_t.shape}")
 
     residual = v_t - mat @ k
     k_eff = k.copy()
     if preserve_keys is not None:
-        k0 = _to_np(preserve_keys, dtype=np.float64)
+        k0 = _to_np(preserve_keys, dtype=_syn.float64)
         if k0.ndim == 1:
             k0 = k0[None, :]
         # Orthonormal basis Q of row-space(K_0) via SynOP Rust SVD, then project k onto null(K_0)
-        _, s_t, vt_t = _slinalg.svd(_from_np(k0.astype(np.float32)), full_matrices=False)
-        s = _to_np(s_t, dtype=np.float64).reshape(-1)
-        vt = _to_np(vt_t, dtype=np.float64)
+        _, s_t, vt_t = _slinalg.svd(_from_np(k0.astype(_syn.float32)), full_matrices=False)
+        s = _to_np(s_t, dtype=_syn.float64).reshape(-1)
+        vt = _to_np(vt_t, dtype=_syn.float64)
         basis = vt[s > 1e-6]
         if basis.size > 0:
             k_eff = k - basis.T @ (basis @ k)
-    denom = float(np.dot(k_eff, k))
+    denom = float(_syn.dot(k_eff, k))
     if abs(denom) < 1e-10:
         # Ridge-regularized fallback if k lies fully inside span(preserve_keys)
-        denom = float(np.dot(k_eff, k_eff)) + float(ridge)
-    delta = np.outer(residual, k_eff) / denom
+        denom = float(_syn.dot(k_eff, k_eff)) + float(ridge)
+    delta = _syn.outer(residual, k_eff) / denom
     mat = mat + delta
     return _commit_param(param, param_name, "rank1_update", before, mat.reshape(before.shape), int(after.size))
 
@@ -688,8 +688,8 @@ def blend_weights(
         if name not in other_state_dict:
             continue
         before = _to_np(param.data)
-        a = before.astype(np.float64)
-        b = _to_np(other_state_dict[name], dtype=np.float64).reshape(a.shape)
+        a = before.astype(_syn.float64)
+        b = _to_np(other_state_dict[name], dtype=_syn.float64).reshape(a.shape)
         if mode == "lerp":
             out = (1.0 - t) * a + t * b
         elif mode == "slerp":
@@ -698,7 +698,7 @@ def blend_weights(
             if na <= 1e-12 or nb <= 1e-12:
                 out = (1.0 - t) * a + t * b
             else:
-                dot = float(np.clip(np.dot(fa / na, fb / nb), -1.0, 1.0))
+                dot = float(_syn.clip(_syn.dot(fa / na, fb / nb), -1.0, 1.0))
                 omega = math.acos(dot)
                 if abs(omega) < 1e-6:
                     out = (1.0 - t) * a + t * b
@@ -719,7 +719,7 @@ class WeightEditor:
     def __init__(self, model: Any, *, verify_fn: Optional[Callable[[Any], bool]] = None) -> None:
         self.model = model
         self.verify_fn = verify_fn
-        self._snapshot: Optional[Dict[str, Tuple[np.ndarray, str]]] = None
+        self._snapshot: Optional[Dict[str, Tuple[_syn.ndarray, str]]] = None
         self.receipts: List[WeightEditReceipt] = []
         self.rolled_back: bool = False
 

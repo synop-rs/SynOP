@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
-import numpy as np
 
 from synop._core import Tensor, autograd as _ag
 from synop._nn_module import (
@@ -66,20 +65,15 @@ class ConversionReport:
 
 
 def _torch_tensor_to_synop(t: Any, device: Optional[str] = None) -> Tensor:
-    """Zero-copy DLPack transfer from a PyTorch Tensor (with contiguous fallback)."""
+    """Zero-copy DLPack transfer from a PyTorch Tensor (zero NumPy dependency)."""
     src = t.detach() if hasattr(t, "detach") else t
     if hasattr(src, "is_contiguous") and not src.is_contiguous():
         src = src.contiguous()
-    # Keep CPU/CUDA placement or move if requested
-    if hasattr(src, "device") and str(src.device).startswith("cpu"):
-        arr = src.numpy()
-        out = _from_np(arr, device="cpu")
-    else:
-        try:
-            from synop._core import from_dlpack
-            out = from_dlpack(src)
-        except Exception:
-            out = _from_np(src.cpu().numpy(), device="cpu")
+    try:
+        from synop._core import from_dlpack
+        out = from_dlpack(src)
+    except Exception:
+        out = _from_np(src.cpu().tolist(), device="cpu")
     if device is not None:
         out = out.to(device)
     return out
@@ -315,7 +309,10 @@ def _convert_recursive(mod: Any, path: str, device: Optional[str], report: Conve
 
                 def _to_pt(v):
                     if isinstance(v, Tensor):
-                        return torch.from_numpy(_to_np(v).copy())
+                        try:
+                            return torch.from_dlpack(v).clone()
+                        except Exception:
+                            return torch.tensor(_to_np(v).tolist())
                     return v
 
                 pt_args = tuple(_to_pt(a) for a in args)

@@ -276,7 +276,7 @@ class Adamax:
             p.grad = None
 
     def step(self) -> None:
-        import numpy as np
+        from synop import _nd as _syn
         from synop.ops._common import _from_np, _tensor_device, _to_np
 
         self._step += 1
@@ -284,17 +284,17 @@ class Adamax:
         for i, p in enumerate(self._params):
             if getattr(p, "grad", None) is None:
                 continue
-            w = _to_np(p.data, dtype=np.float64)
-            g = _to_np(p.grad, dtype=np.float64)
+            w = _to_np(p.data, dtype=_syn.float64)
+            g = _to_np(p.grad, dtype=_syn.float64)
             if self.weight_decay != 0.0:
                 g = g + self.weight_decay * w
-            m = self._m.get(i, np.zeros_like(w))
-            u = self._u.get(i, np.zeros_like(w))
+            m = self._m.get(i, _syn.zeros_like(w))
+            u = self._u.get(i, _syn.zeros_like(w))
             m = self.beta1 * m + (1.0 - self.beta1) * g
-            u = np.maximum(self.beta2 * u, np.abs(g) + self.eps)
+            u = _syn.maximum(self.beta2 * u, _syn.abs(g) + self.eps)
             w = w - (self.lr / bc1) * (m / u)
             self._m[i], self._u[i] = m, u
-            p.set_data(_from_np(w.astype(np.float32), device=_tensor_device(p.data)))
+            p.set_data(_from_np(w.astype(_syn.float32), device=_tensor_device(p.data)))
 
 
 class ASGD:
@@ -316,7 +316,7 @@ class ASGD:
             p.grad = None
 
     def step(self) -> None:
-        import numpy as np
+        from synop import _nd as _syn
         from synop.ops._common import _from_np, _tensor_device, _to_np
 
         self._step += 1
@@ -325,15 +325,15 @@ class ASGD:
         for i, p in enumerate(self._params):
             if getattr(p, "grad", None) is None:
                 continue
-            w = _to_np(p.data, dtype=np.float64)
-            g = _to_np(p.grad, dtype=np.float64)
+            w = _to_np(p.data, dtype=_syn.float64)
+            g = _to_np(p.grad, dtype=_syn.float64)
             if self.weight_decay != 0.0:
                 g = g + self.weight_decay * w
             w = w - eta * g
             ax = self._ax.get(i, w.copy())
             ax = ax + mu * (w - ax)
             self._ax[i] = ax
-            p.set_data(_from_np(w.astype(np.float32), device=_tensor_device(p.data)))
+            p.set_data(_from_np(w.astype(_syn.float32), device=_tensor_device(p.data)))
 
 
 class _PyLRScheduler:

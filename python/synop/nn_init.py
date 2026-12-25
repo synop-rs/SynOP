@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import math
 from typing import Any, Optional, Tuple
-import numpy as np
+from synop import _nd as _syn
 
 from synop.ops._common import _from_np, _tensor_device, _to_np
 
 
-def _assign_tensor(target: Any, arr: np.ndarray) -> Any:
+def _assign_tensor(target: Any, arr: _syn.ndarray) -> Any:
     """Writes initialized array back into a `Parameter` (in-place via `set_data`) or returns a new `Tensor`."""
     dev = _tensor_device(target.data if hasattr(target, "data") and hasattr(target, "set_data") else target)
     orig = _to_np(target.data if hasattr(target, "data") and hasattr(target, "set_data") else target)
-    out_dtype = orig.dtype if np.issubdtype(orig.dtype, np.floating) else np.float32
+    out_dtype = orig.dtype if _syn.issubdtype(orig.dtype, _syn.floating) else _syn.float32
     t = _from_np(arr.astype(out_dtype, copy=False), device=dev)
     if hasattr(target, "set_data"):
         target.set_data(t)
@@ -63,14 +63,14 @@ def calculate_gain(nonlinearity: str, param: Optional[float] = None) -> float:
     raise ValueError(f"Unsupported nonlinearity {nonlinearity}")
 
 
-def uniform_(tensor: Any, a: float = 0.0, b: float = 1.0, generator: Optional[np.random.Generator] = None):
-    rng = generator if generator is not None else np.random.default_rng()
+def uniform_(tensor: Any, a: float = 0.0, b: float = 1.0, generator: Optional[_syn.random.Generator] = None):
+    rng = generator if generator is not None else _syn.random.default_rng()
     arr = rng.uniform(float(a), float(b), size=_shape_of(tensor))
     return _assign_tensor(tensor, arr)
 
 
-def normal_(tensor: Any, mean: float = 0.0, std: float = 1.0, generator: Optional[np.random.Generator] = None):
-    rng = generator if generator is not None else np.random.default_rng()
+def normal_(tensor: Any, mean: float = 0.0, std: float = 1.0, generator: Optional[_syn.random.Generator] = None):
+    rng = generator if generator is not None else _syn.random.default_rng()
     arr = rng.normal(float(mean), float(std), size=_shape_of(tensor))
     return _assign_tensor(tensor, arr)
 
@@ -81,13 +81,13 @@ def trunc_normal_(
     std: float = 1.0,
     a: float = -2.0,
     b: float = 2.0,
-    generator: Optional[np.random.Generator] = None,
+    generator: Optional[_syn.random.Generator] = None,
 ):
     """Inverse-CDF truncated normal matching `torch.nn.init.trunc_normal_`."""
-    rng = generator if generator is not None else np.random.default_rng()
+    rng = generator if generator is not None else _syn.random.default_rng()
     shape = _shape_of(tensor)
-    n = int(np.prod(shape)) if shape else 1
-    out = np.empty(n, dtype=np.float64)
+    n = int(_syn.prod(shape)) if shape else 1
+    out = _syn.empty(n, dtype=_syn.float64)
     filled = 0
     while filled < n:
         batch = rng.normal(float(mean), float(std), size=max(n - filled, 64) * 2)
@@ -99,7 +99,7 @@ def trunc_normal_(
 
 
 def constant_(tensor: Any, val: float):
-    arr = np.full(_shape_of(tensor), float(val), dtype=np.float64)
+    arr = _syn.full(_shape_of(tensor), float(val), dtype=_syn.float64)
     return _assign_tensor(tensor, arr)
 
 
@@ -115,14 +115,14 @@ def eye_(tensor: Any):
     shape = _shape_of(tensor)
     if len(shape) != 2:
         raise ValueError("Only 2D tensors are supported for eye_")
-    return _assign_tensor(tensor, np.eye(shape[0], shape[1], dtype=np.float64))
+    return _assign_tensor(tensor, _syn.eye(shape[0], shape[1], dtype=_syn.float64))
 
 
 def dirac_(tensor: Any, groups: int = 1):
     shape = _shape_of(tensor)
     if len(shape) not in (3, 4, 5):
         raise ValueError("Only 3D, 4D, or 5D tensors are supported for dirac_")
-    out = np.zeros(shape, dtype=np.float64)
+    out = _syn.zeros(shape, dtype=_syn.float64)
     g = int(groups)
     out_ch_per_g = shape[0] // g
     in_ch = shape[1]
@@ -134,14 +134,14 @@ def dirac_(tensor: Any, groups: int = 1):
     return _assign_tensor(tensor, out)
 
 
-def xavier_uniform_(tensor: Any, gain: float = 1.0, generator: Optional[np.random.Generator] = None):
+def xavier_uniform_(tensor: Any, gain: float = 1.0, generator: Optional[_syn.random.Generator] = None):
     fan_in, fan_out = _calculate_fan_in_and_fan_out(tensor)
     std = float(gain) * math.sqrt(2.0 / float(fan_in + fan_out))
     a = math.sqrt(3.0) * std
     return uniform_(tensor, -a, a, generator=generator)
 
 
-def xavier_normal_(tensor: Any, gain: float = 1.0, generator: Optional[np.random.Generator] = None):
+def xavier_normal_(tensor: Any, gain: float = 1.0, generator: Optional[_syn.random.Generator] = None):
     fan_in, fan_out = _calculate_fan_in_and_fan_out(tensor)
     std = float(gain) * math.sqrt(2.0 / float(fan_in + fan_out))
     return normal_(tensor, 0.0, std, generator=generator)
@@ -152,7 +152,7 @@ def kaiming_uniform_(
     a: float = 0.0,
     mode: str = "fan_in",
     nonlinearity: str = "leaky_relu",
-    generator: Optional[np.random.Generator] = None,
+    generator: Optional[_syn.random.Generator] = None,
 ):
     fan_in, fan_out = _calculate_fan_in_and_fan_out(tensor)
     fan = fan_in if mode == "fan_in" else fan_out
@@ -167,7 +167,7 @@ def kaiming_normal_(
     a: float = 0.0,
     mode: str = "fan_in",
     nonlinearity: str = "leaky_relu",
-    generator: Optional[np.random.Generator] = None,
+    generator: Optional[_syn.random.Generator] = None,
 ):
     fan_in, fan_out = _calculate_fan_in_and_fan_out(tensor)
     fan = fan_in if mode == "fan_in" else fan_out
@@ -176,7 +176,7 @@ def kaiming_normal_(
     return normal_(tensor, 0.0, std, generator=generator)
 
 
-def orthogonal_(tensor: Any, gain: float = 1.0, generator: Optional[np.random.Generator] = None):
+def orthogonal_(tensor: Any, gain: float = 1.0, generator: Optional[_syn.random.Generator] = None):
     """Orthogonal matrix initialization backed by SynOP Layer 2 Rust Householder QR (`synop.linalg.qr`)."""
     from synop import linalg as _slinalg
 
@@ -184,16 +184,16 @@ def orthogonal_(tensor: Any, gain: float = 1.0, generator: Optional[np.random.Ge
     if len(shape) < 2:
         raise ValueError("Only tensors with 2 or more dimensions are supported for orthogonal_")
     rows = shape[0]
-    cols = int(np.prod(shape[1:]))
-    rng = generator if generator is not None else np.random.default_rng()
-    flattened = rng.normal(0.0, 1.0, size=(rows, cols)).astype(np.float32)
+    cols = int(_syn.prod(shape[1:]))
+    rng = generator if generator is not None else _syn.random.default_rng()
+    flattened = rng.normal(0.0, 1.0, size=(rows, cols)).astype(_syn.float32)
     if rows < cols:
         flattened = flattened.T
     q_t, r_t = _slinalg.qr(_from_np(flattened))
-    q = _to_np(q_t, dtype=np.float64)
-    r = _to_np(r_t, dtype=np.float64)
-    d = np.diag(r)
-    ph = np.sign(d)
+    q = _to_np(q_t, dtype=_syn.float64)
+    r = _to_np(r_t, dtype=_syn.float64)
+    d = _syn.diag(r)
+    ph = _syn.sign(d)
     ph[ph == 0] = 1.0
     q = q * ph
     if rows < cols:
@@ -201,12 +201,12 @@ def orthogonal_(tensor: Any, gain: float = 1.0, generator: Optional[np.random.Ge
     return _assign_tensor(tensor, (q * float(gain)).reshape(shape))
 
 
-def sparse_(tensor: Any, sparsity: float, std: float = 0.01, generator: Optional[np.random.Generator] = None):
+def sparse_(tensor: Any, sparsity: float, std: float = 0.01, generator: Optional[_syn.random.Generator] = None):
     shape = _shape_of(tensor)
     if len(shape) != 2:
         raise ValueError("Only 2D tensors are supported for sparse_")
     rows, cols = shape
-    rng = generator if generator is not None else np.random.default_rng()
+    rng = generator if generator is not None else _syn.random.default_rng()
     arr = rng.normal(0.0, float(std), size=(rows, cols))
     num_zeros = int(math.ceil(float(sparsity) * rows))
     for col in range(cols):

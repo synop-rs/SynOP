@@ -1,13 +1,13 @@
-"""Shared zero-duplication conversion & device-preservation helpers for SynOP long-tail ops."""
+"""Shared zero-NumPy conversion, finite-guard & device-preservation helpers for SynOP ops."""
 
 from __future__ import annotations
 
 import contextlib
 import threading
-from typing import Any, Iterator, Optional, Tuple
-import numpy as np
+from typing import Any, Iterator, Optional
 
 from synop import _core
+from synop import _nd as _syn
 
 _STRICT_FINITE_TLS = threading.local()
 _STRICT_FINITE_GLOBAL = False
@@ -35,16 +35,13 @@ def strict_finite(enabled: bool = True) -> Iterator[None]:
 
 
 def verify_finite(tensor: Any, name: str = "tensor") -> Any:
-    """Verifies a CPU or accelerator `synop.Tensor` contains zero NaN/Inf values via Rust scan."""
-    if _is_synop_tensor(tensor):
-        arr = _to_np(tensor)
-    else:
-        arr = np.asarray(tensor)
-    if np.issubdtype(arr.dtype, np.floating) or np.issubdtype(arr.dtype, np.complexfloating):
-        bad = int(np.size(arr) - np.count_nonzero(np.isfinite(arr)))
+    """Verifies a CPU or accelerator `synop.Tensor` contains zero NaN/Inf values via SynOP native scan."""
+    arr = _to_np(tensor)
+    if _syn.issubdtype(arr.dtype, _syn.floating) or _syn.issubdtype(arr.dtype, _syn.complexfloating):
+        bad = int(arr.size - int(_syn.count_nonzero(_syn.isfinite(arr))))
         if bad > 0:
-            nan_c = int(np.count_nonzero(np.isnan(arr)))
-            inf_c = int(np.count_nonzero(np.isinf(arr)))
+            nan_c = int(_syn.count_nonzero(_syn.isnan(arr)))
+            inf_c = int(_syn.count_nonzero(_syn.isinf(arr)))
             raise FloatingPointError(
                 f"SynOP non-finite guard violation on '{name}': {bad} non-finite elements "
                 f"(nan={nan_c}, inf={inf_c}, shape={list(arr.shape)})"
@@ -63,71 +60,30 @@ def _tensor_device(x: Any) -> str:
     return "cpu"
 
 
-def _to_np(x: Any, dtype: Optional[np.dtype] = None) -> np.ndarray:
-    """Extracts a contiguous NumPy array from a `synop.Tensor`, NumPy array, or Python sequence."""
-    if _is_synop_tensor(x):
-        dev = _tensor_device(x)
-        t_cpu = x.cpu() if dev.startswith("cuda") else x
-        try:
-            arr = np.array(np.from_dlpack(t_cpu), copy=False)
-        except Exception:
-            if hasattr(t_cpu, "numpy"):
-                arr = np.asarray(t_cpu.numpy())
-            else:
-                arr = np.asarray(t_cpu.to_list())
-    else:
-        arr = np.asarray(x)
-    if dtype is not None and arr.dtype != dtype:
-        arr = arr.astype(dtype, copy=False)
-    return np.ascontiguousarray(arr)
+def _to_np(x: Any, dtype: Optional[Any] = None) -> _syn.SynArray:
+    """Extracts a SynOP native `SynArray` from a `synop.Tensor`, external array, or Python sequence (zero NumPy)."""
+    arr = _syn.asarray(x)
+    if dtype is not None:
+        target = _syn.dtype(dtype)
+        if arr.dtype != target:
+            arr = arr.astype(target, copy=False)
+    return arr
 
 
-def _from_np(arr: np.ndarray, device: str = "cpu", dtype: Optional[Any] = None) -> _core.Tensor:
-    """Wraps a NumPy array into a `synop.Tensor` on `device` (preserving CUDA placement)."""
-    a = np.ascontiguousarray(arr)
-    if is_strict_finite() and (np.issubdtype(a.dtype, np.floating) or np.issubdtype(a.dtype, np.complexfloating)):
-        if not np.all(np.isfinite(a)):
-            nan_c = int(np.count_nonzero(np.isnan(a)))
-            inf_c = int(np.count_nonzero(np.isinf(a)))
+def _from_np(arr: Any, device: str = "cpu", dtype: Optional[Any] = None) -> _core.Tensor:
+    """Wraps a SynOP `SynArray` (or sequence) into a native Rust `synop.Tensor` on `device` (zero NumPy)."""
+    a = _syn.asarray(arr)
+    if is_strict_finite() and (_syn.issubdtype(a.dtype, _syn.floating) or _syn.issubdtype(a.dtype, _syn.complexfloating)):
+        if not bool(_syn.all(_syn.isfinite(a))):
+            nan_c = int(_syn.count_nonzero(_syn.isnan(a)))
+            inf_c = int(_syn.count_nonzero(_syn.isinf(a)))
             raise FloatingPointError(
                 f"SynOP strict_finite violation: produced non-finite tensor (nan={nan_c}, inf={inf_c}, shape={list(a.shape)})"
             )
-    if not a.flags.writeable:
-        a = a.copy()
-    if a.ndim == 0:
-        a = a.reshape(1)
-    # Normalize unsupported numpy dtypes (e.g., complex128/float16 edge cases) cleanly
-    if a.dtype == np.bool_:
-        t = _core.from_dlpack(a)
-    elif a.dtype in (
-        np.float32,
-        np.float64,
-        np.float16,
-        np.int8,
-        np.int16,
-        np.int32,
-        np.int64,
-        np.uint8,
-        np.uint16,
-        np.uint32,
-        np.uint64,
-        np.complex64,
-        np.complex128,
-    ):
-        t = _core.from_dlpack(a)
-    else:
-        t = _core.from_dlpack(a.astype(np.float32))
-    if device.startswith("cuda"):
-        t = t.to(device)
-    if dtype is not None and hasattr(t, "cast"):
-        try:
-            t = t.cast(dtype)
-        except Exception:
-            pass
-    return t
+    return a.to_synop_tensor(device=device, out_dtype=dtype)
 
 
-def _wrap_like(arr: np.ndarray, ref: Any) -> _core.Tensor:
+def _wrap_like(arr: Any, ref: Any) -> _core.Tensor:
     return _from_np(arr, device=_tensor_device(ref))
 
 

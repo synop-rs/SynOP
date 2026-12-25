@@ -435,11 +435,11 @@ class WeightedRandomSampler(Sampler):
         self.seed = seed
 
     def __iter__(self) -> Iterator[int]:
-        import numpy as np
+        from synop import _nd as _syn
 
-        rng = np.random.default_rng(self.seed)
-        w = np.asarray(self.weights, dtype=np.float64)
-        p = w / np.sum(w)
+        rng = _syn.random.default_rng(self.seed)
+        w = _syn.asarray(self.weights, dtype=_syn.float64)
+        p = w / _syn.sum(w)
         chosen = rng.choice(len(w), size=self.num_samples, replace=self.replacement, p=p)
         return iter(int(i) for i in chosen)
 
@@ -502,7 +502,7 @@ class HFDatasetAdapter(Dataset):
         return len(self._ds)
 
     def __getitem__(self, idx: int) -> dict[str, Any]:
-        import numpy as np
+        from synop import _nd as _syn
         from synop.ops._common import _from_np
 
         row = self._ds[idx]
@@ -510,10 +510,10 @@ class HFDatasetAdapter(Dataset):
         out: dict[str, Any] = {}
         for k in keys:
             v = row[k]
-            if isinstance(v, (int, float, list, tuple, np.ndarray)):
-                arr = np.asarray(v)
-                if np.issubdtype(arr.dtype, np.floating):
-                    arr = arr.astype(np.float32, copy=False)
+            if isinstance(v, (int, float, list, tuple)) or hasattr(v, "__array_interface__") or hasattr(v, "__dlpack__"):
+                arr = _syn.asarray(v)
+                if _syn.issubdtype(arr.dtype, _syn.floating):
+                    arr = arr.astype(_syn.float32, copy=False)
                 out[k] = _from_np(arr)
             else:
                 out[k] = v

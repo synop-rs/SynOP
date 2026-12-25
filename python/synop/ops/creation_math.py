@@ -6,13 +6,13 @@ import contextlib
 import math
 import pickle
 from typing import Any, Callable, Iterable, Iterator, Optional, Sequence, Tuple, Union
-import numpy as np
+from synop import _nd as _syn
 
 from synop._core import Tensor, compute as _compute
 from synop.engine import no_grad
 from synop.ops._common import _from_np, _normalize_dim, _tensor_device, _to_np, _wrap_like
 
-_GLOBAL_RNG = np.random.default_rng()
+_GLOBAL_RNG = _syn.random.default_rng()
 
 
 def _parse_shape(size: Any) -> Tuple[int, ...]:
@@ -21,29 +21,29 @@ def _parse_shape(size: Any) -> Tuple[int, ...]:
     return tuple(int(s) for s in size)
 
 
-def _np_dtype(dtype: Any) -> np.dtype:
+def _np_dtype(dtype: Any) -> _syn.dtype:
     if dtype is None:
-        return np.float32
-    if isinstance(dtype, np.dtype) or (isinstance(dtype, type) and issubclass(dtype, np.generic)):
-        return np.dtype(dtype)
+        return _syn.float32
+    if isinstance(dtype, _syn.dtype) or (isinstance(dtype, type) and issubclass(dtype, _syn.generic)):
+        return _syn.dtype(dtype)
     s = str(dtype).lower()
     mapping = {
-        "f32": np.float32, "float32": np.float32, "float": np.float32,
-        "f64": np.float64, "float64": np.float64, "double": np.float64,
-        "f16": np.float16, "float16": np.float16, "half": np.float16,
-        "i64": np.int64, "int64": np.int64, "long": np.int64,
-        "i32": np.int32, "int32": np.int32, "int": np.int32,
-        "i16": np.int16, "int16": np.int16, "short": np.int16,
-        "i8": np.int8, "int8": np.int8,
-        "u8": np.uint8, "uint8": np.uint8, "byte": np.uint8,
-        "bool": np.bool_,
-        "c64": np.complex64, "complex64": np.complex64,
-        "c128": np.complex128, "complex128": np.complex128,
+        "f32": _syn.float32, "float32": _syn.float32, "float": _syn.float32,
+        "f64": _syn.float64, "float64": _syn.float64, "double": _syn.float64,
+        "f16": _syn.float16, "float16": _syn.float16, "half": _syn.float16,
+        "i64": _syn.int64, "int64": _syn.int64, "long": _syn.int64,
+        "i32": _syn.int32, "int32": _syn.int32, "int": _syn.int32,
+        "i16": _syn.int16, "int16": _syn.int16, "short": _syn.int16,
+        "i8": _syn.int8, "int8": _syn.int8,
+        "u8": _syn.uint8, "uint8": _syn.uint8, "byte": _syn.uint8,
+        "bool": _syn.bool_,
+        "c64": _syn.complex64, "complex64": _syn.complex64,
+        "c128": _syn.complex128, "complex128": _syn.complex128,
     }
-    return np.dtype(mapping.get(s, np.float32))
+    return _syn.dtype(mapping.get(s, _syn.float32))
 
 
-def _make_tensor(arr: np.ndarray, dtype: Any = None, device: Any = "cpu") -> Tensor:
+def _make_tensor(arr: _syn.ndarray, dtype: Any = None, device: Any = "cpu") -> Tensor:
     dev = str(device) if device is not None else "cpu"
     dt = _np_dtype(dtype) if dtype is not None else arr.dtype
     return _from_np(arr.astype(dt, copy=False), device=dev)
@@ -58,8 +58,8 @@ def is_tensor(obj: Any) -> bool:
     return isinstance(obj, Tensor)
 
 
-def from_numpy(ndarray: np.ndarray) -> Tensor:
-    return _from_np(np.asarray(ndarray), device="cpu")
+def from_numpy(ndarray: Any) -> Tensor:
+    return _from_np(_syn.asarray(ndarray), device="cpu")
 
 
 def as_tensor(data: Any, dtype: Any = None, device: Any = None) -> Tensor:
@@ -74,7 +74,7 @@ def zeros(*size: Any, dtype: Any = None, device: Any = "cpu") -> Tensor:
     shape = list(_parse_shape(size))
     if dtype is None and shape:
         return Tensor.zeros(shape, device=str(device))
-    return _make_tensor(np.zeros(tuple(shape), dtype=_np_dtype(dtype)), device=device)
+    return _make_tensor(_syn.zeros(tuple(shape), dtype=_np_dtype(dtype)), device=device)
 
 
 def zeros_like(input: Any, dtype: Any = None, device: Any = None) -> Tensor:
@@ -84,14 +84,14 @@ def zeros_like(input: Any, dtype: Any = None, device: Any = None) -> Tensor:
     arr = _to_np(input)
     dev = str(device) if device is not None else _tensor_device(input)
     dt = _np_dtype(dtype) if dtype is not None else arr.dtype
-    return _from_np(np.zeros_like(arr, dtype=dt), device=dev)
+    return _from_np(_syn.zeros_like(arr, dtype=dt), device=dev)
 
 
 def ones(*size: Any, dtype: Any = None, device: Any = "cpu") -> Tensor:
     shape = list(_parse_shape(size))
     if dtype is None and shape:
         return Tensor.ones(shape, device=str(device))
-    return _make_tensor(np.ones(tuple(shape), dtype=_np_dtype(dtype)), device=device)
+    return _make_tensor(_syn.ones(tuple(shape), dtype=_np_dtype(dtype)), device=device)
 
 
 def ones_like(input: Any, dtype: Any = None, device: Any = None) -> Tensor:
@@ -101,7 +101,7 @@ def ones_like(input: Any, dtype: Any = None, device: Any = None) -> Tensor:
     arr = _to_np(input)
     dev = str(device) if device is not None else _tensor_device(input)
     dt = _np_dtype(dtype) if dtype is not None else arr.dtype
-    return _from_np(np.ones_like(arr, dtype=dt), device=dev)
+    return _from_np(_syn.ones_like(arr, dtype=dt), device=dev)
 
 
 def full(size: Sequence[int], fill_value: Any, dtype: Any = None, device: Any = "cpu") -> Tensor:
@@ -110,8 +110,8 @@ def full(size: Sequence[int], fill_value: Any, dtype: Any = None, device: Any = 
         t = Tensor.zeros(shape, device=str(device))
         t.fill_(float(fill_value))
         return t
-    dt = _np_dtype(dtype) if dtype is not None else (np.float32 if isinstance(fill_value, float) else np.int64 if isinstance(fill_value, int) else np.float32)
-    return _from_np(np.full(tuple(shape), fill_value, dtype=dt), device=str(device))
+    dt = _np_dtype(dtype) if dtype is not None else (_syn.float32 if isinstance(fill_value, float) else _syn.int64 if isinstance(fill_value, int) else _syn.float32)
+    return _from_np(_syn.full(tuple(shape), fill_value, dtype=dt), device=str(device))
 
 
 def full_like(input: Any, fill_value: Any, dtype: Any = None, device: Any = None) -> Tensor:
@@ -123,49 +123,49 @@ def full_like(input: Any, fill_value: Any, dtype: Any = None, device: Any = None
     arr = _to_np(input)
     dev = str(device) if device is not None else _tensor_device(input)
     dt = _np_dtype(dtype) if dtype is not None else arr.dtype
-    return _from_np(np.full_like(arr, fill_value, dtype=dt), device=dev)
+    return _from_np(_syn.full_like(arr, fill_value, dtype=dt), device=dev)
 
 
 def empty(*size: Any, dtype: Any = None, device: Any = "cpu") -> Tensor:
-    return _make_tensor(np.empty(_parse_shape(size), dtype=_np_dtype(dtype)), device=device)
+    return _make_tensor(_syn.empty(_parse_shape(size), dtype=_np_dtype(dtype)), device=device)
 
 
 def empty_like(input: Any, dtype: Any = None, device: Any = None) -> Tensor:
     arr = _to_np(input)
     dev = str(device) if device is not None else _tensor_device(input)
     dt = _np_dtype(dtype) if dtype is not None else arr.dtype
-    return _from_np(np.empty_like(arr, dtype=dt), device=dev)
+    return _from_np(_syn.empty_like(arr, dtype=dt), device=dev)
 
 
 def arange(start: Any, end: Any = None, step: Any = 1, dtype: Any = None, device: Any = "cpu") -> Tensor:
     if end is None:
-        arr = np.arange(0, start, step)
+        arr = _syn.arange(0, start, step)
     else:
-        arr = np.arange(start, end, step)
-    dt = _np_dtype(dtype) if dtype is not None else (np.int64 if np.issubdtype(arr.dtype, np.integer) else np.float32)
+        arr = _syn.arange(start, end, step)
+    dt = _np_dtype(dtype) if dtype is not None else (_syn.int64 if _syn.issubdtype(arr.dtype, _syn.integer) else _syn.float32)
     return _from_np(arr.astype(dt, copy=False), device=str(device))
 
 
 def linspace(start: float, end: float, steps: int, dtype: Any = None, device: Any = "cpu") -> Tensor:
-    arr = np.linspace(float(start), float(end), int(steps), dtype=_np_dtype(dtype))
+    arr = _syn.linspace(float(start), float(end), int(steps), dtype=_np_dtype(dtype))
     return _from_np(arr, device=str(device))
 
 
 def logspace(start: float, end: float, steps: int, base: float = 10.0, dtype: Any = None, device: Any = "cpu") -> Tensor:
-    arr = np.logspace(float(start), float(end), int(steps), base=float(base), dtype=_np_dtype(dtype))
+    arr = _syn.logspace(float(start), float(end), int(steps), base=float(base), dtype=_np_dtype(dtype))
     return _from_np(arr, device=str(device))
 
 
 def eye(n: int, m: Optional[int] = None, dtype: Any = None, device: Any = "cpu") -> Tensor:
-    arr = np.eye(int(n), int(n if m is None else m), dtype=_np_dtype(dtype))
+    arr = _syn.eye(int(n), int(n if m is None else m), dtype=_np_dtype(dtype))
     return _from_np(arr, device=str(device))
 
 
 def manual_seed(seed: int) -> int:
     global _GLOBAL_RNG
     s = int(seed)
-    _GLOBAL_RNG = np.random.default_rng(s)
-    np.random.seed(s & 0xFFFFFFFF)
+    _GLOBAL_RNG = _syn.random.default_rng(s)
+    _syn.random.seed(s & 0xFFFFFFFF)
     return s
 
 
@@ -184,13 +184,13 @@ def randint(low: int, high: Optional[int] = None, size: Sequence[int] = (1,), dt
         lo, hi = 0, int(low)
     else:
         lo, hi = int(low), int(high)
-    dt = _np_dtype(dtype) if dtype is not None else np.int64
+    dt = _np_dtype(dtype) if dtype is not None else _syn.int64
     arr = _GLOBAL_RNG.integers(lo, hi, size=tuple(int(s) for s in size), dtype=dt)
     return _from_np(arr, device=str(device))
 
 
 def randperm(n: int, dtype: Any = None, device: Any = "cpu") -> Tensor:
-    dt = _np_dtype(dtype) if dtype is not None else np.int64
+    dt = _np_dtype(dtype) if dtype is not None else _syn.int64
     arr = _GLOBAL_RNG.permutation(int(n)).astype(dt)
     return _from_np(arr, device=str(device))
 
@@ -202,23 +202,23 @@ def randperm(n: int, dtype: Any = None, device: Any = "cpu") -> Tensor:
 
 def concat(tensors: Sequence[Any], dim: int = 0) -> Tensor:
     arrs = [_to_np(t) for t in tensors]
-    return _wrap_like(np.concatenate(arrs, axis=int(dim)), tensors[0])
+    return _wrap_like(_syn.concatenate(arrs, axis=int(dim)), tensors[0])
 
 
 def hstack(tensors: Sequence[Any]) -> Tensor:
-    return _wrap_like(np.hstack([_to_np(t) for t in tensors]), tensors[0])
+    return _wrap_like(_syn.hstack([_to_np(t) for t in tensors]), tensors[0])
 
 
 def vstack(tensors: Sequence[Any]) -> Tensor:
-    return _wrap_like(np.vstack([_to_np(t) for t in tensors]), tensors[0])
+    return _wrap_like(_syn.vstack([_to_np(t) for t in tensors]), tensors[0])
 
 
 def dstack(tensors: Sequence[Any]) -> Tensor:
-    return _wrap_like(np.dstack([_to_np(t) for t in tensors]), tensors[0])
+    return _wrap_like(_syn.dstack([_to_np(t) for t in tensors]), tensors[0])
 
 
 def column_stack(tensors: Sequence[Any]) -> Tensor:
-    return _wrap_like(np.column_stack([_to_np(t) for t in tensors]), tensors[0])
+    return _wrap_like(_syn.column_stack([_to_np(t) for t in tensors]), tensors[0])
 
 
 def row_stack(tensors: Sequence[Any]) -> Tensor:
@@ -229,7 +229,7 @@ def meshgrid(*tensors: Any, indexing: str = "ij") -> Tuple[Tensor, ...]:
     if len(tensors) == 1 and isinstance(tensors[0], (list, tuple)):
         tensors = tuple(tensors[0])
     arrs = [_to_np(t) for t in tensors]
-    grids = np.meshgrid(*arrs, indexing=indexing)
+    grids = _syn.meshgrid(*arrs, indexing=indexing)
     dev = _tensor_device(tensors[0])
     return tuple(_from_np(g, device=dev) for g in grids)
 
@@ -238,40 +238,40 @@ def cartesian_prod(*tensors: Any) -> Tensor:
     arrs = [_to_np(t).reshape(-1) for t in tensors]
     if len(arrs) == 1:
         return _wrap_like(arrs[0], tensors[0])
-    grids = np.meshgrid(*arrs, indexing="ij")
-    out = np.stack([g.reshape(-1) for g in grids], axis=-1)
+    grids = _syn.meshgrid(*arrs, indexing="ij")
+    out = _syn.stack([g.reshape(-1) for g in grids], axis=-1)
     return _wrap_like(out, tensors[0])
 
 
 def broadcast_shapes(*shapes: Sequence[int]) -> Tuple[int, ...]:
-    return tuple(np.broadcast_shapes(*shapes))
+    return tuple(_syn.broadcast_shapes(*shapes))
 
 
 def broadcast_tensors(*tensors: Any) -> Tuple[Tensor, ...]:
     arrs = [_to_np(t) for t in tensors]
-    bcast = np.broadcast_arrays(*arrs)
+    bcast = _syn.broadcast_arrays(*arrs)
     return tuple(_from_np(a.copy(), device=_tensor_device(t)) for a, t in zip(bcast, tensors))
 
 
 def rot90(input: Any, k: int = 1, dims: Tuple[int, int] = (0, 1)) -> Tensor:
     arr = _to_np(input)
-    return _wrap_like(np.rot90(arr, k=int(k), axes=(int(dims[0]), int(dims[1]))).copy(), input)
+    return _wrap_like(_syn.rot90(arr, k=int(k), axes=(int(dims[0]), int(dims[1]))).copy(), input)
 
 
 def tile(input: Any, dims: Sequence[int]) -> Tensor:
-    return _wrap_like(np.tile(_to_np(input), tuple(int(d) for d in dims)), input)
+    return _wrap_like(_syn.tile(_to_np(input), tuple(int(d) for d in dims)), input)
 
 
 def repeat_interleave(input: Any, repeats: Any, dim: Optional[int] = None) -> Tensor:
     arr = _to_np(input)
-    rep = _to_np(repeats).astype(np.int64) if isinstance(repeats, Tensor) else repeats
+    rep = _to_np(repeats).astype(_syn.int64) if isinstance(repeats, Tensor) else repeats
     if dim is None:
-        return _wrap_like(np.repeat(arr.reshape(-1), rep), input)
-    return _wrap_like(np.repeat(arr, rep, axis=_normalize_dim(dim, arr.ndim)), input)
+        return _wrap_like(_syn.repeat(arr.reshape(-1), rep), input)
+    return _wrap_like(_syn.repeat(arr, rep, axis=_normalize_dim(dim, arr.ndim)), input)
 
 
 def argwhere(input: Any) -> Tensor:
-    return _from_np(np.argwhere(_to_np(input)).astype(np.int64), device=_tensor_device(input))
+    return _from_np(_syn.argwhere(_to_np(input)).astype(_syn.int64), device=_tensor_device(input))
 
 
 # ---------------------------------------------------------------------------
@@ -282,7 +282,7 @@ def argwhere(input: Any) -> Tensor:
 def matmul(a: Any, b: Any) -> Tensor:
     if isinstance(a, Tensor) and isinstance(b, Tensor) and a.dim() == 2 and b.dim() == 2:
         return a.matmul(b)
-    return _wrap_like(np.matmul(_to_np(a), _to_np(b)), a)
+    return _wrap_like(_syn.matmul(_to_np(a), _to_np(b)), a)
 
 
 def mm(a: Any, b: Any) -> Tensor:
@@ -297,120 +297,120 @@ def mv(mat: Any, vec: Any) -> Tensor:
 
 def dot(a: Any, b: Any) -> Tensor:
     aa, bb = _to_np(a).reshape(-1), _to_np(b).reshape(-1)
-    return _from_np(np.array([np.dot(aa, bb)], dtype=np.result_type(aa.dtype, bb.dtype)), device=_tensor_device(a))
+    return _from_np(_syn.array([_syn.dot(aa, bb)], dtype=_syn.result_type(aa.dtype, bb.dtype)), device=_tensor_device(a))
 
 
 def addmm(input: Any, mat1: Any, mat2: Any, beta: float = 1.0, alpha: float = 1.0) -> Tensor:
-    out = float(beta) * _to_np(input, dtype=np.float64) + float(alpha) * (_to_np(mat1, dtype=np.float64) @ _to_np(mat2, dtype=np.float64))
-    return _from_np(out.astype(np.float32), device=_tensor_device(input))
+    out = float(beta) * _to_np(input, dtype=_syn.float64) + float(alpha) * (_to_np(mat1, dtype=_syn.float64) @ _to_np(mat2, dtype=_syn.float64))
+    return _from_np(out.astype(_syn.float32), device=_tensor_device(input))
 
 
 def baddbmm(input: Any, batch1: Any, batch2: Any, beta: float = 1.0, alpha: float = 1.0) -> Tensor:
-    out = float(beta) * _to_np(input, dtype=np.float64) + float(alpha) * np.matmul(_to_np(batch1, dtype=np.float64), _to_np(batch2, dtype=np.float64))
-    return _from_np(out.astype(np.float32), device=_tensor_device(input))
+    out = float(beta) * _to_np(input, dtype=_syn.float64) + float(alpha) * _syn.matmul(_to_np(batch1, dtype=_syn.float64), _to_np(batch2, dtype=_syn.float64))
+    return _from_np(out.astype(_syn.float32), device=_tensor_device(input))
 
 
 def clamp(input: Any, min: Optional[float] = None, max: Optional[float] = None) -> Tensor:
     if isinstance(input, Tensor):
         return input.clamp(min, max)
-    return _wrap_like(np.clip(_to_np(input), min, max), input)
+    return _wrap_like(_syn.clip(_to_np(input), min, max), input)
 
 
 clip = clamp
 
 
 def isnan(input: Any) -> Tensor:
-    return _from_np(np.isnan(_to_np(input)), device=_tensor_device(input))
+    return _from_np(_syn.isnan(_to_np(input)), device=_tensor_device(input))
 
 
 def isinf(input: Any) -> Tensor:
-    return _from_np(np.isinf(_to_np(input)), device=_tensor_device(input))
+    return _from_np(_syn.isinf(_to_np(input)), device=_tensor_device(input))
 
 
 def isfinite(input: Any) -> Tensor:
-    return _from_np(np.isfinite(_to_np(input)), device=_tensor_device(input))
+    return _from_np(_syn.isfinite(_to_np(input)), device=_tensor_device(input))
 
 
 def nan_to_num(input: Any, nan: float = 0.0, posinf: Optional[float] = None, neginf: Optional[float] = None) -> Tensor:
     arr = _to_np(input)
-    out = np.nan_to_num(arr, nan=float(nan), posinf=posinf, neginf=neginf)
+    out = _syn.nan_to_num(arr, nan=float(nan), posinf=posinf, neginf=neginf)
     return _wrap_like(out.astype(arr.dtype, copy=False), input)
 
 
 def isclose(input: Any, other: Any, rtol: float = 1e-5, atol: float = 1e-8, equal_nan: bool = False) -> Tensor:
-    return _from_np(np.isclose(_to_np(input), _to_np(other), rtol=rtol, atol=atol, equal_nan=equal_nan), device=_tensor_device(input))
+    return _from_np(_syn.isclose(_to_np(input), _to_np(other), rtol=rtol, atol=atol, equal_nan=equal_nan), device=_tensor_device(input))
 
 
 def allclose(input: Any, other: Any, rtol: float = 1e-5, atol: float = 1e-8, equal_nan: bool = False) -> bool:
-    return bool(np.allclose(_to_np(input), _to_np(other), rtol=rtol, atol=atol, equal_nan=equal_nan))
+    return bool(_syn.allclose(_to_np(input), _to_np(other), rtol=rtol, atol=atol, equal_nan=equal_nan))
 
 
 def equal(input: Any, other: Any) -> bool:
     a, b = _to_np(input), _to_np(other)
-    return bool(a.shape == b.shape and np.array_equal(a, b))
+    return bool(a.shape == b.shape and _syn.array_equal(a, b))
 
 
 def diag(input: Any, diagonal: int = 0) -> Tensor:
-    return _wrap_like(np.diag(_to_np(input), k=int(diagonal)), input)
+    return _wrap_like(_syn.diag(_to_np(input), k=int(diagonal)), input)
 
 
 def diagonal(input: Any, offset: int = 0, dim1: int = 0, dim2: int = 1) -> Tensor:
     arr = _to_np(input)
     d1 = _normalize_dim(dim1, arr.ndim)
     d2 = _normalize_dim(dim2, arr.ndim)
-    return _wrap_like(np.diagonal(arr, offset=int(offset), axis1=d1, axis2=d2).copy(), input)
+    return _wrap_like(_syn.diagonal(arr, offset=int(offset), axis1=d1, axis2=d2).copy(), input)
 
 
 def trace(input: Any) -> Tensor:
     arr = _to_np(input)
-    return _from_np(np.array([np.trace(arr)], dtype=arr.dtype), device=_tensor_device(input))
+    return _from_np(_syn.array([_syn.trace(arr)], dtype=arr.dtype), device=_tensor_device(input))
 
 
 def quantile(input: Any, q: Any, dim: Optional[int] = None, keepdim: bool = False) -> Tensor:
-    arr = _to_np(input, dtype=np.float64)
-    qv = _to_np(q, dtype=np.float64) if isinstance(q, Tensor) else q
-    out = np.quantile(arr, qv, axis=dim, keepdims=keepdim)
-    return _from_np(np.asarray(out, dtype=np.float32), device=_tensor_device(input))
+    arr = _to_np(input, dtype=_syn.float64)
+    qv = _to_np(q, dtype=_syn.float64) if isinstance(q, Tensor) else q
+    out = _syn.quantile(arr, qv, axis=dim, keepdims=keepdim)
+    return _from_np(_syn.asarray(out, dtype=_syn.float32), device=_tensor_device(input))
 
 
 def nanmean(input: Any, dim: Optional[int] = None, keepdim: bool = False) -> Tensor:
-    arr = _to_np(input, dtype=np.float64)
-    out = np.nanmean(arr, axis=dim, keepdims=keepdim)
-    return _from_np(np.asarray(out, dtype=np.float32), device=_tensor_device(input))
+    arr = _to_np(input, dtype=_syn.float64)
+    out = _syn.nanmean(arr, axis=dim, keepdims=keepdim)
+    return _from_np(_syn.asarray(out, dtype=_syn.float32), device=_tensor_device(input))
 
 
 def nansum(input: Any, dim: Optional[int] = None, keepdim: bool = False) -> Tensor:
-    arr = _to_np(input, dtype=np.float64)
-    out = np.nansum(arr, axis=dim, keepdims=keepdim)
-    return _from_np(np.asarray(out, dtype=np.float32), device=_tensor_device(input))
+    arr = _to_np(input, dtype=_syn.float64)
+    out = _syn.nansum(arr, axis=dim, keepdims=keepdim)
+    return _from_np(_syn.asarray(out, dtype=_syn.float32), device=_tensor_device(input))
 
 
 def std_mean(input: Any, dim: Optional[int] = None, correction: int = 1, keepdim: bool = False) -> Tuple[Tensor, Tensor]:
-    arr = _to_np(input, dtype=np.float64)
-    s = np.std(arr, axis=dim, ddof=int(correction), keepdims=keepdim)
-    m = np.mean(arr, axis=dim, keepdims=keepdim)
+    arr = _to_np(input, dtype=_syn.float64)
+    s = _syn.std(arr, axis=dim, ddof=int(correction), keepdims=keepdim)
+    m = _syn.mean(arr, axis=dim, keepdims=keepdim)
     dev = _tensor_device(input)
-    return _from_np(np.asarray(s, dtype=np.float32), device=dev), _from_np(np.asarray(m, dtype=np.float32), device=dev)
+    return _from_np(_syn.asarray(s, dtype=_syn.float32), device=dev), _from_np(_syn.asarray(m, dtype=_syn.float32), device=dev)
 
 
 def var_mean(input: Any, dim: Optional[int] = None, correction: int = 1, keepdim: bool = False) -> Tuple[Tensor, Tensor]:
-    arr = _to_np(input, dtype=np.float64)
-    v = np.var(arr, axis=dim, ddof=int(correction), keepdims=keepdim)
-    m = np.mean(arr, axis=dim, keepdims=keepdim)
+    arr = _to_np(input, dtype=_syn.float64)
+    v = _syn.var(arr, axis=dim, ddof=int(correction), keepdims=keepdim)
+    m = _syn.mean(arr, axis=dim, keepdims=keepdim)
     dev = _tensor_device(input)
-    return _from_np(np.asarray(v, dtype=np.float32), device=dev), _from_np(np.asarray(m, dtype=np.float32), device=dev)
+    return _from_np(_syn.asarray(v, dtype=_syn.float32), device=dev), _from_np(_syn.asarray(m, dtype=_syn.float32), device=dev)
 
 
 def cov(input: Any, correction: int = 1) -> Tensor:
-    arr = _to_np(input, dtype=np.float64)
-    out = np.cov(arr, ddof=int(correction))
-    return _from_np(np.asarray(out, dtype=np.float32), device=_tensor_device(input))
+    arr = _to_np(input, dtype=_syn.float64)
+    out = _syn.cov(arr, ddof=int(correction))
+    return _from_np(_syn.asarray(out, dtype=_syn.float32), device=_tensor_device(input))
 
 
 def corrcoef(input: Any) -> Tensor:
-    arr = _to_np(input, dtype=np.float64)
-    out = np.corrcoef(arr)
-    return _from_np(np.asarray(out, dtype=np.float32), device=_tensor_device(input))
+    arr = _to_np(input, dtype=_syn.float64)
+    out = _syn.corrcoef(arr)
+    return _from_np(_syn.asarray(out, dtype=_syn.float32), device=_tensor_device(input))
 
 
 def diff(input: Any, n: int = 1, dim: int = -1, prepend: Any = None, append: Any = None) -> Tensor:
@@ -421,7 +421,7 @@ def diff(input: Any, n: int = 1, dim: int = -1, prepend: Any = None, append: Any
         kw["prepend"] = _to_np(prepend)
     if append is not None:
         kw["append"] = _to_np(append)
-    return _wrap_like(np.diff(arr, **kw), input)
+    return _wrap_like(_syn.diff(arr, **kw), input)
 
 
 def trapezoid(y: Any, x: Any = None, dx: float = 1.0, dim: int = -1) -> Tensor:
