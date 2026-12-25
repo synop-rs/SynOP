@@ -325,15 +325,16 @@ fn test_live_sm89_physical_gpu_flash_attn_fa2_cp_async_and_fa1_cpu_parity() {
     };
     let cpu_ctx = ComputeContext::cpu(2).unwrap();
 
-    // 1. Verify live physical GPU auto-detection across SM80/86/89 (FA2), SM90 (FA3), SM100/103 (FA4), SM120/121 (FA2-SM120)
+    // 1. Verify live physical GPU auto-detection across SM70/75 (FA1), SM80/86/89 (FA2), SM90 (FA3), SM100/103 (FA4), SM120/121 (FA2-SM120)
     let engine_gpu = DefaultServingAttentionEngine::for_context(&gpu_ctx);
     let profile = engine_gpu.arch_profile;
-    assert!(profile.sm_arch >= 80, "expected SM80+ GPU, got SM{}", profile.sm_arch);
+    assert!(profile.sm_arch >= 70, "expected SM70+ GPU, got SM{}", profile.sm_arch);
     let expected_fa = match profile.sm_arch {
         120.. => FlashAttentionVersion::Fa2Sm120BlockScaled,
         100..=119 => FlashAttentionVersion::Fa4BlackwellTcgen05Tmem,
         90..=99 => FlashAttentionVersion::Fa3HopperWgmmaTma,
-        _ => FlashAttentionVersion::Fa2WarpMma,
+        80..=89 => FlashAttentionVersion::Fa2WarpMma,
+        _ => FlashAttentionVersion::Fa1Tiled,
     };
     assert_eq!(profile.preferred_fa, expected_fa);
     if profile.sm_arch >= 120 {
@@ -532,11 +533,16 @@ int synop_ext_flash_attn_fwd_v1(
         .expect("cc compiler required");
     assert!(cc_status.success(), "failed to compile GPU C-ABI .so");
 
+    let c_port_ver = if profile.sm_arch >= 80 {
+        FlashAttentionVersion::Fa2WarpMma
+    } else {
+        FlashAttentionVersion::Fa1Tiled
+    };
     let gpu_dl_port = DynamicLibFlashAttnPort::load_c_abi(
         so_gpu_path,
         "real_gpu_custream_c_abi_so",
-        FlashAttentionVersion::Fa2WarpMma,
-        80,
+        c_port_ver,
+        70,
         121,
     )
     .unwrap();
@@ -550,7 +556,11 @@ int synop_ext_flash_attn_fwd_v1(
         sliding_window: Some(16),
         scale,
         logit_softcap: Some(30.0),
-        requested_version: Some(FlashAttentionVersion::Fa2WarpMma),
+        requested_version: Some(if profile.sm_arch >= 80 {
+            FlashAttentionVersion::Fa2WarpMma
+        } else {
+            FlashAttentionVersion::Fa1Tiled
+        }),
     };
     let (out_c_gpu, _, rec_c_gpu) = engine_gpu.run_versioned_flash_attn(&gpu_ctx, &desc_gpu_c).unwrap();
     assert!(rec_c_gpu.used_external_port && rec_c_gpu.backend_name == "real_gpu_custream_c_abi_so");
@@ -576,11 +586,18 @@ int synop_ext_flash_attn_fwd_v1(
     let bv = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhkv as i64, bsk as i64, bd as i64], &vec![0.1f32; bb * bhkv * bsk * bd]).unwrap();
     let bscale = 1.0f32 / (bd as f32).sqrt();
     let flops = (2.0 * 2.0 * (bb * bhq) as f64 * (bsq * bsk * bd) as f64) * 0.5; // causal ~50% flops
-    let mut bench_cases: Vec<(&str, Option<FlashAttentionVersion>)> = vec![
-        ("Auto-Preferred", None),
-        ("FA2-cp.async", Some(FlashAttentionVersion::Fa2WarpMma)),
-        ("FA1-SMEM", Some(FlashAttentionVersion::Fa1Tiled)),
-    ];
+    let mut bench_cases: Vec<(&str, Option<FlashAttentionVersion>)> = if profile.sm_arch >= 80 {
+        vec![
+            ("Auto-Preferred", None),
+            ("FA2-cp.async", Some(FlashAttentionVersion::Fa2WarpMma)),
+            ("FA1-SMEM", Some(FlashAttentionVersion::Fa1Tiled)),
+        ]
+    } else {
+        vec![
+            ("Auto-Preferred", None),
+            ("FA1-SMEM", Some(FlashAttentionVersion::Fa1Tiled)),
+        ]
+    };
     if profile.sm_arch >= 120 {
         bench_cases[0] = ("FA2-SM120-BlockScaled", Some(FlashAttentionVersion::Fa2Sm120BlockScaled));
     }

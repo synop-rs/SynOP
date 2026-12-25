@@ -415,6 +415,16 @@ _MIGRATION_GUIDES: dict[str, str] = {
 }
 
 
+def set_num_threads(num_threads: int) -> None:
+    """Sets the runtime active CPU worker thread limit (analogous to `torch.set_num_threads`)."""
+    _core.set_num_threads(int(num_threads))
+
+
+def get_num_threads() -> int:
+    """Returns the current runtime active CPU worker thread limit (analogous to `torch.get_num_threads`)."""
+    return int(_core.get_num_threads())
+
+
 def __getattr__(name: str):
     guide = _MIGRATION_GUIDES.get(name)
     if guide is not None:

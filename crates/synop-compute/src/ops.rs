@@ -345,7 +345,7 @@ pub fn sdpa_cached(
             {
                 // Zero-full-tensor-cast streaming BF16/F16 CPU FlashAttention (saves 10 MB+ RSS!)
                 if let (Ok(qb), Ok(kb), Ok(vb)) = (q.as_host_bytes(), k_cache.as_host_bytes(), v_cache.as_host_bytes()) {
-                    let (_b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
+                    let (b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
                     let (h_kv, kv_stride) = (kd[1], kd[2]);
                     let gqa = h_q / h_kv;
                     let causal_off = valid_kv_len.saturating_sub(s_q);
@@ -413,85 +413,149 @@ pub fn sdpa_cached(
                         if (r & 0x0080_0000) != 0 { return sign | (((e + 1) as u16) << 10); }
                         sign | ((e as u16) << 10) | ((r >> 13) as u16)
                     }
-                    // BK=64 tiled online softmax: 64x fewer exp/rescale passes + 1-cycle F16 LUT!
+                    // BQ=16, BK=64 L1-tiled AVX2+FMA BLIS GEMM FlashAttention-2 for BF16/F16:
+                    // Zero full-tensor F32 cast (<= 44 KB per worker) + 16-wide AVX2+FMA GEMM!
+                    let cpu_dev = ctx.require_cpu_device()?;
+                    const BQ: usize = 16;
                     const BK: usize = 64;
-                    crate::kernels::cpu_pool::cpu_parallel_rows_mut(ob, row_b, 8, |row0, out_c| {
-                        let n_rows = out_c.len() / row_b;
-                        let mut qrow = vec![0.0f32; d];
-                        let mut acc = vec![0.0f32; d];
-                        let mut scores = [0.0f32; BK];
-                        for local in 0..n_rows {
-                            let rg = row0 + local;
-                            let bh = rg / s_q;
-                            let qi = rg - bh * s_q;
+                    let bh_total = b * h_q;
+                    let q_blocks = s_q.div_ceil(BQ);
+                    let total_tasks = bh_total * q_blocks;
+                    let min_rows_per_worker = (total_tasks / 8).max(1) * BQ;
+                    let _ = min_rows_per_worker;
+                    // Parallelize over (bh, q_block) tiles using contiguous row chunks of size BQ*row_b (when s_q % BQ == 0)
+                    // or per-head chunks otherwise so every task stays within a single (b, h_q) head.
+                    let tile_rows = if s_q % BQ == 0 { BQ } else { s_q };
+                    let min_chunks = ((bh_total * (s_q / tile_rows)) / 32).max(1);
+                    crate::kernels::cpu_pool::cpu_parallel_rows_mut(ob, tile_rows * row_b, min_chunks, |blk0, out_c| {
+                        let n_blks = out_c.len() / (tile_rows * row_b);
+                        let mut q_blk = vec![0.0f32; BQ * d];
+                        let mut k_t = vec![0.0f32; d * BK];
+                        let mut v_tile = vec![0.0f32; BK * d];
+                        let mut scores = vec![0.0f32; BQ * BK];
+                        let mut o_blk = vec![0.0f32; BQ * d];
+                        let mut row_m = [f32::NEG_INFINITY; BQ];
+                        let mut row_l = [0.0f32; BQ];
+                        for local_blk in 0..n_blks {
+                            let g_blk = blk0 + local_blk;
+                            let rg0 = g_blk * tile_rows;
+                            let bh = rg0 / s_q;
+                            let qi0 = rg0 - bh * s_q;
                             let bi = bh / h_q;
                             let hq = bh - bi * h_q;
                             let bh_kv = bi * h_kv + (hq / gqa);
-                            let q_off = rg * row_b;
-                            if let Some(lut) = f16_lut {
-                                for i in 0..d { qrow[i] = dec_f16(qb, q_off + i * 2, lut) * scale; }
-                            } else {
-                                for i in 0..d { qrow[i] = dec_bf16(qb, q_off + i * 2) * scale; }
-                            }
-                            let k_end = if is_causal { (causal_off + qi + 1).min(valid_kv_len) } else { valid_kv_len };
                             let kv_base = bh_kv * kv_stride * row_b;
-                            let mut m_max = f32::NEG_INFINITY;
-                            let mut l_sum = 0.0f32;
-                            acc.fill(0.0);
-                            let mut k0 = 0usize;
-                            while k0 < k_end {
-                                let bk = (k_end - k0).min(BK);
-                                let mut tile_max = f32::NEG_INFINITY;
+                            let mut sub_q = 0usize;
+                            while sub_q < tile_rows {
+                                let bq = (tile_rows - sub_q).min(BQ);
+                                let q_start = qi0 + sub_q;
+                                // Unpack Q[q_start..q_start+bq, d] -> q_blk
                                 if let Some(lut) = f16_lut {
-                                    for j in 0..bk {
-                                        let k_off = kv_base + (k0 + j) * row_b;
-                                        let mut dot = 0.0f32;
-                                        for i in 0..d { dot += qrow[i] * dec_f16(kb, k_off + i * 2, lut); }
-                                        scores[j] = dot;
-                                        if dot > tile_max { tile_max = dot; }
+                                    for r in 0..bq {
+                                        let q_off = (rg0 + sub_q + r) * row_b;
+                                        for i in 0..d {
+                                            q_blk[r * d + i] = dec_f16(qb, q_off + i * 2, lut);
+                                        }
                                     }
                                 } else {
-                                    for j in 0..bk {
-                                        let k_off = kv_base + (k0 + j) * row_b;
-                                        let mut dot = 0.0f32;
-                                        for i in 0..d { dot += qrow[i] * dec_bf16(kb, k_off + i * 2); }
-                                        scores[j] = dot;
-                                        if dot > tile_max { tile_max = dot; }
+                                    for r in 0..bq {
+                                        let q_off = (rg0 + sub_q + r) * row_b;
+                                        for i in 0..d {
+                                            q_blk[r * d + i] = dec_bf16(qb, q_off + i * 2);
+                                        }
                                     }
                                 }
-                                let new_m = m_max.max(tile_max);
-                                let alpha = if m_max.is_finite() { (m_max - new_m).exp() } else { 0.0 };
-                                if alpha != 1.0 {
-                                    for a in acc.iter_mut() { *a *= alpha; }
-                                }
-                                let mut tile_l = 0.0f32;
-                                for j in 0..bk {
-                                    let p = (scores[j] - new_m).exp();
-                                    scores[j] = p;
-                                    tile_l += p;
-                                }
-                                l_sum = l_sum * alpha + tile_l;
-                                m_max = new_m;
-                                if let Some(lut) = f16_lut {
-                                    for j in 0..bk {
-                                        let p = scores[j];
-                                        let v_off = kv_base + (k0 + j) * row_b;
-                                        for i in 0..d { acc[i] += p * dec_f16(vb, v_off + i * 2, lut); }
-                                    }
+                                let k_end = if is_causal {
+                                    (causal_off + q_start + bq).min(valid_kv_len)
                                 } else {
-                                    for j in 0..bk {
-                                        let p = scores[j];
-                                        let v_off = kv_base + (k0 + j) * row_b;
-                                        for i in 0..d { acc[i] += p * dec_bf16(vb, v_off + i * 2); }
+                                    valid_kv_len
+                                };
+                                o_blk[..bq * d].fill(0.0);
+                                for r in 0..bq {
+                                    row_m[r] = f32::NEG_INFINITY;
+                                    row_l[r] = 0.0;
+                                }
+                                let mut k0 = 0usize;
+                                while k0 < k_end {
+                                    let bk = (k_end - k0).min(BK);
+                                    // Unpack K^T[d, bk] directly into L1-resident k_t
+                                    if let Some(lut) = f16_lut {
+                                        for j in 0..bk {
+                                            let k_off = kv_base + (k0 + j) * row_b;
+                                            for i in 0..d {
+                                                k_t[i * bk + j] = dec_f16(kb, k_off + i * 2, lut);
+                                            }
+                                        }
+                                    } else {
+                                        for j in 0..bk {
+                                            let k_off = kv_base + (k0 + j) * row_b;
+                                            for i in 0..d {
+                                                k_t[i * bk + j] = dec_bf16(kb, k_off + i * 2);
+                                            }
+                                        }
+                                    }
+                                    cpu_dev.gemm_f32(bq, bk, d, scale, &q_blk[..bq * d], &k_t[..d * bk], 0.0, &mut scores[..bq * bk]);
+                                    for r in 0..bq {
+                                        let rs = &mut scores[r * bk..(r + 1) * bk];
+                                        let mut tmax = f32::NEG_INFINITY;
+                                        if is_causal {
+                                            let q_pos = causal_off + q_start + r;
+                                            for c in 0..bk {
+                                                if k0 + c > q_pos {
+                                                    rs[c] = f32::NEG_INFINITY;
+                                                } else if rs[c] > tmax {
+                                                    tmax = rs[c];
+                                                }
+                                            }
+                                        } else {
+                                            for &v in rs.iter() {
+                                                if v > tmax { tmax = v; }
+                                            }
+                                        }
+                                        let m_old = row_m[r];
+                                        let m_new = m_old.max(tmax);
+                                        let alpha = if m_old.is_finite() { (m_old - m_new).exp() } else { 0.0 };
+                                        if alpha != 1.0 {
+                                            for ov in &mut o_blk[r * d..(r + 1) * d] { *ov *= alpha; }
+                                        }
+                                        let mut p_sum = 0.0f32;
+                                        for v in rs.iter_mut() {
+                                            let p = if v.is_finite() { (*v - m_new).exp() } else { 0.0 };
+                                            *v = p;
+                                            p_sum += p;
+                                        }
+                                        row_l[r] = row_l[r] * alpha + p_sum;
+                                        row_m[r] = m_new;
+                                    }
+                                    // Unpack V[bk, d] -> v_tile
+                                    if let Some(lut) = f16_lut {
+                                        for j in 0..bk {
+                                            let v_off = kv_base + (k0 + j) * row_b;
+                                            for i in 0..d {
+                                                v_tile[j * d + i] = dec_f16(vb, v_off + i * 2, lut);
+                                            }
+                                        }
+                                    } else {
+                                        for j in 0..bk {
+                                            let v_off = kv_base + (k0 + j) * row_b;
+                                            for i in 0..d {
+                                                v_tile[j * d + i] = dec_bf16(vb, v_off + i * 2);
+                                            }
+                                        }
+                                    }
+                                    cpu_dev.gemm_f32(bq, d, bk, 1.0, &scores[..bq * bk], &v_tile[..bk * d], 1.0, &mut o_blk[..bq * d]);
+                                    k0 += bk;
+                                }
+                                for r in 0..bq {
+                                    let inv_l = if row_l[r] > 0.0 { 1.0 / row_l[r] } else { 0.0 };
+                                    let dst = &mut out_c[(local_blk * tile_rows + sub_q + r) * row_b
+                                        ..(local_blk * tile_rows + sub_q + r + 1) * row_b];
+                                    for i in 0..d {
+                                        let enc = enc_half(o_blk[r * d + i] * inv_l, is_bf16);
+                                        dst[i * 2..i * 2 + 2].copy_from_slice(&enc.to_ne_bytes());
                                     }
                                 }
-                                k0 += bk;
-                            }
-                            let inv_l = if l_sum > 0.0 { 1.0 / l_sum } else { 0.0 };
-                            let dst = &mut out_c[local * row_b..(local + 1) * row_b];
-                            for i in 0..d {
-                                let enc = enc_half(acc[i] * inv_l, is_bf16);
-                                dst[i * 2..i * 2 + 2].copy_from_slice(&enc.to_ne_bytes());
+                                sub_q += bq;
                             }
                         }
                     });

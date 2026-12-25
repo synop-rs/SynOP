@@ -3619,6 +3619,16 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(tilert_rmsnorm_gemv_bf16, m)?)?;
     m.add_function(wrap_pyfunction!(tilert_rmsnorm_gemv_nvfp4, m)?)?;
     m.add_function(wrap_pyfunction!(tilert_rmsnorm_swiglu_nvfp4, m)?)?;
+    #[pyfunction]
+    fn set_num_threads(num_threads: usize) {
+        synop_compute::set_num_threads(num_threads);
+    }
+    #[pyfunction]
+    fn get_num_threads() -> usize {
+        synop_compute::get_num_threads()
+    }
+    m.add_function(wrap_pyfunction!(set_num_threads, m)?)?;
+    m.add_function(wrap_pyfunction!(get_num_threads, m)?)?;
 
     foundation::register_dtype_module(py, m)?;
     foundation::register_opschema_module(py, m)?;

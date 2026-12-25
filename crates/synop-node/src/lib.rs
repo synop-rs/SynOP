@@ -292,3 +292,15 @@ pub fn rl_opd_divergence_loss(
     .map_err(rl_err)?;
     Ok(out.loss)
 }
+
+/// Sets the runtime active CPU worker thread limit (`1..=pool_max`) from JavaScript/TypeScript.
+#[napi]
+pub fn set_num_threads(num_threads: u32) {
+    synop_compute::set_num_threads(num_threads as usize);
+}
+
+/// Returns the current runtime active CPU worker thread limit from JavaScript/TypeScript.
+#[napi]
+pub fn get_num_threads() -> u32 {
+    synop_compute::get_num_threads() as u32
+}

@@ -1,0 +1,35 @@
+{
+  "timestamp": "2026-12-25T00:18:41.699047+00:00",
+  "slug": "tesla_v100_sxm2_32gb_sm70_2gpu",
+  "n_gpus": 2,
+  "gpu_name": "Tesla V100-SXM2-32GB",
+  "sm": 70,
+  "vram_gb": 31.73,
+  "profile": {
+    "family": "CudaVoltaSm70",
+    "preferred_fa": "fa1_tiled",
+    "supports_bf16": false,
+    "supports_cp_async": false,
+    "supports_tma": false,
+    "supports_wgmma": false,
+    "tmem_bytes_per_sm": 0
+  },
+  "torch_version": "2.11.0+cu128",
+  "checks": [
+    {
+      "name": "SDPA F32 & F16 (SM75..SM120)",
+      "status": "FAIL",
+      "detail": "AcceleratorError: CUDA error: no kernel image is available for execution on the device\nSearch for `cudaErrorNoKernelImageForDevice' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1\nCompile with `TORCH_USE_CUDA_DSA` to enable device-side assertions.\n"
+    },
+    {
+      "name": "FP8 e4m3fn Cast & Roundtrip",
+      "status": "PASS",
+      "detail": "cast F32->FP8(e4m3fn)->F32 ok (0.0569ms, native_fp8=False)"
+    },
+    {
+      "name": "Driver-Level CudaGraph Capture/Replay",
+      "status": "PASS",
+      "detail": "Eager 0.1447ms -> CudaGraph 0.0786ms (1.84x, err=0.00e+00)"
+    }
+  ]
+}

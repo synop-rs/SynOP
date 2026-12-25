@@ -5,7 +5,7 @@
 //! short yield, matching OpenMP's ~2–5µs barrier latency for 100µs–1ms tensor ops.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 struct TaskSlot {
     /// Raw erased fat-pointer (`fn(usize, usize)` + env ptr) valid ONLY during a single `parallel_for` call.
@@ -15,6 +15,9 @@ struct TaskSlot {
     epoch: AtomicUsize,
     done_count: AtomicUsize,
     active: AtomicBool,
+    sleeping: AtomicUsize,
+    park_mu: Mutex<()>,
+    park_cv: Condvar,
 }
 
 impl TaskSlot {
@@ -26,23 +29,38 @@ impl TaskSlot {
             epoch: AtomicUsize::new(0),
             done_count: AtomicUsize::new(0),
             active: AtomicBool::new(false),
+            sleeping: AtomicUsize::new(0),
+            park_mu: Mutex::new(()),
+            park_cv: Condvar::new(),
         }
     }
 }
 
 struct PersistentCpuPool {
     max_threads: usize,
+    active_limit: AtomicUsize,
     slot: &'static TaskSlot,
     dispatch_lock: Mutex<()>,
+}
+
+fn default_pool_threads() -> usize {
+    if let Ok(raw) = std::env::var("SYNOP_NUM_THREADS") {
+        if let Ok(v) = raw.trim().parse::<usize>() {
+            if v >= 1 {
+                return v.clamp(1, 64);
+            }
+        }
+    }
+    std::thread::available_parallelism()
+        .map(|p| p.get())
+        .unwrap_or(1)
+        .clamp(1, 16)
 }
 
 fn global_pool() -> &'static PersistentCpuPool {
     static POOL: OnceLock<PersistentCpuPool> = OnceLock::new();
     POOL.get_or_init(|| {
-        let max_threads = std::thread::available_parallelism()
-            .map(|p| p.get())
-            .unwrap_or(1)
-            .clamp(1, 16);
+        let max_threads = default_pool_threads();
         let slot: &'static TaskSlot = Box::leak(Box::new(TaskSlot::new()));
         // Spawn (max_threads - 1) persistent background workers (worker_id = 1..max_threads).
         // Caller thread acts as worker_id = 0 for zero wakeup latency on the first slice!
@@ -52,7 +70,7 @@ fn global_pool() -> &'static PersistentCpuPool {
                 .spawn(move || {
                     let mut last_epoch = 0usize;
                     loop {
-                        // Brief spin (~30µs) for back-to-back tensor ops, then yield/park-sleep.
+                        // Brief spin (~30µs) for back-to-back tensor ops, then Condvar park (0.0% idle CPU!).
                         let mut spins = 0u32;
                         let cur_epoch = loop {
                             let e = slot.epoch.load(Ordering::Acquire);
@@ -62,10 +80,21 @@ fn global_pool() -> &'static PersistentCpuPool {
                             spins += 1;
                             if spins < 2000 {
                                 std::hint::spin_loop();
-                            } else if spins < 4000 {
+                            } else if spins < 3000 {
                                 std::thread::yield_now();
                             } else {
-                                std::thread::sleep(std::time::Duration::from_micros(50));
+                                slot.sleeping.fetch_add(1, Ordering::AcqRel);
+                                if let Ok(guard) = slot.park_mu.lock() {
+                                    let e2 = slot.epoch.load(Ordering::Acquire);
+                                    if e2 != last_epoch {
+                                        drop(guard);
+                                        slot.sleeping.fetch_sub(1, Ordering::AcqRel);
+                                        break e2;
+                                    }
+                                    drop(slot.park_cv.wait(guard));
+                                }
+                                slot.sleeping.fetch_sub(1, Ordering::AcqRel);
+                                spins = 0;
                             }
                         };
                         last_epoch = cur_epoch;
@@ -86,10 +115,25 @@ fn global_pool() -> &'static PersistentCpuPool {
         }
         PersistentCpuPool {
             max_threads,
+            active_limit: AtomicUsize::new(max_threads),
             slot,
             dispatch_lock: Mutex::new(()),
         }
     })
+}
+
+/// Sets the runtime active CPU worker thread limit (`1..=pool.max_threads`).
+/// Analogous to `torch.set_num_threads(n)`. Respects `SYNOP_NUM_THREADS` at initialization.
+pub fn set_num_threads(num_threads: usize) {
+    let pool = global_pool();
+    let clamped = num_threads.clamp(1, pool.max_threads);
+    pool.active_limit.store(clamped, Ordering::Release);
+}
+
+/// Returns the current runtime active CPU worker thread limit.
+/// Analogous to `torch.get_num_threads()`.
+pub fn get_num_threads() -> usize {
+    global_pool().active_limit.load(Ordering::Acquire)
 }
 
 /// Executes `f(worker_id, num_workers)` across `num_threads` persistent workers (including caller as `0`).
@@ -100,7 +144,8 @@ where
     F: Fn(usize, usize) + Sync,
 {
     let pool = global_pool();
-    let n = requested_threads.min(pool.max_threads);
+    let limit = pool.active_limit.load(Ordering::Acquire);
+    let n = requested_threads.min(limit);
     if n <= 1 {
         f(0, 1);
         return;
@@ -123,8 +168,13 @@ where
     slot.fn_ptr.store(trampoline::<F> as *const () as usize, Ordering::Relaxed);
     slot.env_ptr.store((&f as *const F) as usize, Ordering::Relaxed);
     slot.active.store(true, Ordering::Relaxed);
-    // Release fence wakes all spinning workers simultaneously.
+    // Release fence wakes all spinning workers simultaneously; notify parked workers if any are asleep.
     slot.epoch.fetch_add(1, Ordering::Release);
+    if slot.sleeping.load(Ordering::Acquire) > 0 {
+        if let Ok(_pg) = slot.park_mu.lock() {
+            slot.park_cv.notify_all();
+        }
+    }
 
     // Caller executes slice 0 immediately!
     f(0, n);

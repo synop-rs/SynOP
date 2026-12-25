@@ -1040,3 +1040,15 @@ pub extern "C" fn synop_rl_opd_divergence_loss(
         Ok(())
     })
 }
+
+/// Sets the runtime active CPU worker thread limit (`1..=pool_max`).
+#[no_mangle]
+pub extern "C" fn synop_set_num_threads(num_threads: u32) {
+    synop_compute::set_num_threads(num_threads as usize);
+}
+
+/// Returns the current runtime active CPU worker thread limit.
+#[no_mangle]
+pub extern "C" fn synop_get_num_threads() -> u32 {
+    synop_compute::get_num_threads() as u32
+}

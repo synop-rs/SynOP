@@ -331,8 +331,10 @@ pub fn cuda_flex_attention_fwd(
         return Ok(out);
     }
 
-    // Fast path 2: Fused FA2 Warp-MMA FlexAttention (0-byte HBM score scratch + SlidingWindow tile-skip!)
-    if block_mask.is_none()
+    // Fast path 2: Fused FA2 Warp-MMA FlexAttention (requires SM80+ mma.sync; 0-byte HBM score scratch!)
+    let sm_arch = ctx.device().capabilities().arch_profile().sm_arch;
+    if sm_arch >= 80
+        && block_mask.is_none()
         && d == dv
         && (d == 64 || d == 128)
         && matches!(q.dtype(), ScalarDType::BF16 | ScalarDType::F16)

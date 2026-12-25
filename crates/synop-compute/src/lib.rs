@@ -18,6 +18,7 @@ pub mod frontier_ops;
 pub mod kernels;
 pub mod ops;
 pub mod sdpa_plugin;
+pub use kernels::cpu_pool::{get_num_threads, set_num_threads};
 pub mod optim_ops;
 pub mod rng;
 pub mod serving_attn;

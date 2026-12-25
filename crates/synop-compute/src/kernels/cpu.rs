@@ -360,8 +360,8 @@ pub fn cpu_flash_sdpa_f32_strided(
         let _ = (o_base, lse_base, total_tasks);
         if s_q % block_q == 0 {
             let chunk_o = block_q * d;
-            // Cap thread-local SDPA scratch fanout to <= 8 workers on high-core hosts (saves 10+ MB RSS!)
-            let min_tasks = (total_tasks / 8).max(1);
+            // L1-tiled scratch is <= 40 KB/worker, so up to 32 workers stay within ~1.2 MB RSS on 64+ core Xeon!
+            let min_tasks = (total_tasks / 32).max(1);
             cpu.pool().parallel_for_opt_2_chunks_mut(
                 &mut os[..total_rows * d],
                 chunk_o,
