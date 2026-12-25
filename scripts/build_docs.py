@@ -159,6 +159,11 @@ EN_UI: dict[str, Any] = {
             "title": "09. What Is HAL? Hardware Abstraction Layer",
             "desc": "Runtime dlopen OS PAL, zero-NULL DeviceBacking, CPU/CUDA/ROCm/Metal/Vulkan/TPU & OOT NPU",
         },
+        {
+            "slug": "10-model-io-hf-acceleration-and-benchmarks",
+            "title": "10. Model I/O (GGUF/Safetensors), HF Accelerate & Benchmarks",
+            "desc": "GGUF & Safetensors primary I/O (with .pt/.pth/.bin/.h5 import), synop.accelerate, accel(), 470+ PyTorch APIs & 7-Gen HW",
+        },
     ],
 }
 

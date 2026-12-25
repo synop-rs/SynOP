@@ -37,6 +37,8 @@ Regenerate all developer site pages and zero-drift AI artifacts directly from so
 | [06 — Deep Diagnostics Suite](guides/06-deep-diagnostics-suite.md) | `JacobianLens` (exact Jacobi SVD + Hutchinson/Rayleigh-Ritz), 4-mode `GradientChecker` (incl. Richardson 4th & $O(1)$ Adjoint), `NormChecker`, `DiagnosticsSuite` (JSON/Markdown/SVG-HTML/Jupyter) | `synop-inspect` |
 | [07 — SynOP Central Hub Transpiler & Source Rewriter](guides/07-synop-central-hub-transpiler.md) | Hub-and-Spoke `SynopCanonicalModel`, `DialectVerifier`, 11 HF families, `WeightTranslator`, `HubOracle`, 7-target `CodeEmitter`, Hybrid `RewriteRegistry` & Surgical AST `SourceRewriter` | `synop-translate`, `python/synop/translate/` |
 | [08 — Polyglot Interop & Game/Mobile Engines](guides/08-polyglot-interop-and-engines.md) | Rust, Python (`PyO3`), TypeScript (`N-API v9`), C99/C++20, Unreal Engine 5.3+, C#/Unity UPM IL2CPP, Java 23 Panama FFM, Kotlin Multiplatform, Android AAR, iOS XCFramework | `synop-ffi`, `synop-node`, `src/python/`, `cpp/`, `csharp/`, `unity/`, `unreal/`, `jvm/`, `ios/` |
+| [09 — What Is HAL? Hardware Abstraction Layer](guides/09-what-is-hal-and-hardware-abstraction.md) | Runtime `dlopen` OS PAL, zero-NULL `DeviceBacking`, CPU/CUDA/ROCm/Metal/Vulkan/TPU & OOT NPU | `synop-hal` |
+| [10 — Model I/O (GGUF & Safetensors), HF Accelerate & Benchmarks](guides/10-model-io-hf-acceleration-and-benchmarks.md) | Primary **GGUF** & **Safetensors** I/O (subordinate `.pt`/`.pth`/`.bin`/`.h5` import), `synop.accelerate`, hardware-agnostic `accel()`, 470+ PyTorch APIs, CPU thread control & 7-Gen NVIDIA HW benchmarks | `synop-io`, `python/synop/hf_loader.py`, `python/synop/accelerate.py`, `python/synop/ops/` |
 
 ### Architecture & UML Reference (`docs/architecture/`)
 

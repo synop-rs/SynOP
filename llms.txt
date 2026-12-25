@@ -27,6 +27,7 @@
 - [07. SynOP Central Hub Transpiler](https://synop-rs.github.io/SynOP/guides/07-synop-central-hub-transpiler.html): Hub-and-Spoke N->SynOP->N transpiler, 11 HF families, WeightTranslator & Hybrid AST SourceRewriter
 - [08. Polyglot Interop & Engines](https://synop-rs.github.io/SynOP/guides/08-polyglot-interop-and-engines.html): C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR & iOS
 - [09. What Is HAL? Hardware Abstraction Layer](https://synop-rs.github.io/SynOP/guides/09-what-is-hal-and-hardware-abstraction.html): Runtime dlopen OS PAL, zero-NULL DeviceBacking, CPU/CUDA/ROCm/Metal/Vulkan/TPU & OOT NPU
+- [10. Model I/O (GGUF/Safetensors), HF Accelerate & Benchmarks](https://synop-rs.github.io/SynOP/guides/10-model-io-hf-acceleration-and-benchmarks.html): GGUF & Safetensors primary I/O (with .pt/.pth/.bin/.h5 import), synop.accelerate, accel(), 470+ PyTorch APIs & 7-Gen HW
 
 ## Machine-Readable AI & API Artifacts
 - [Full Single-File LLM Reference (llms-full.txt)](https://synop-rs.github.io/SynOP/llms-full.txt): Complete guides, safety contracts, APIs, and examples in one context file
