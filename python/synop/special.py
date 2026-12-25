@@ -6,11 +6,13 @@ import math
 from typing import Any, Optional
 
 from synop import _nd as _syn
-from synop._core import Tensor, compute as _compute
+from synop._core import Tensor, compute as _compute, rl as _rl_core
 from synop.ops._common import _from_np, _normalize_dim, _tensor_device, _to_np, is_strict_finite, verify_finite
 from synop.ops.math_special import bessel, digamma, erf, erfc, lgamma
 
 gammaln = lgamma
+symlog = _rl_core.symlog
+symexp = _rl_core.symexp
 
 
 def bessel_j0(x: Any):
@@ -79,4 +81,6 @@ __all__ = [
     "logsumexp",
     "entr",
     "ndtr",
+    "symlog",
+    "symexp",
 ]

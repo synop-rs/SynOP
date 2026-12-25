@@ -1,11 +1,11 @@
-"""Layer 6 (`synop.framework` + full `synop.rl`) E2E Python tests."""
+"""Layer 6 (`synop.framework` + `synop.{rl,supervised,alignment,distill,runtime}`) E2E Python tests."""
 
 from __future__ import annotations
 
 import math
 from typing import Any, Sequence
 
-from synop import framework, rl
+from synop import alignment, distill, framework, rl, runtime, supervised
 
 
 def test_framework_train_config_grad_accum_and_checkpoint_store() -> None:
@@ -45,38 +45,38 @@ def test_framework_train_config_grad_accum_and_checkpoint_store() -> None:
 
 
 def test_rl_universal_losses_across_all_domains() -> None:
-    # SFT masked CE
-    sft_loss, sft_grads = rl.sft_masked_ce_loss([-0.5, -1.0, -2.0], [False, True, True])
+    # SFT masked CE (`synop.supervised`)
+    sft_loss, sft_grads = supervised.sft_masked_ce_loss([-0.5, -1.0, -2.0], [False, True, True])
     assert math.isclose(sft_loss, 1.5, abs_tol=1e-5)
     assert sft_grads[0] == 0.0 and sft_grads[1] < 0.0
 
-    # GRPO, KTO, ORPO, Bradley-Terry RM
+    # GRPO (`synop.rl`) and KTO, ORPO, Bradley-Terry RM (`synop.alignment`)
     g_out = rl.grpo_loss([-0.4, -0.5], [-0.4, -0.5], [1.0, -1.0], ref_log_probs=[-0.5, -0.5])
     assert math.isfinite(g_out["total_loss"]) and len(g_out["log_prob_grads"]) == 2
 
-    kto_val, kto_g = rl.kto_loss([-0.3, -1.2], [-0.5, -0.5], [True, False], beta=0.1)
+    kto_val, kto_g = alignment.kto_loss([-0.3, -1.2], [-0.5, -0.5], [True, False], beta=0.1)
     assert kto_val > 0.0 and len(kto_g) == 2
 
-    orpo_out = rl.orpo_loss([-0.2, -0.3], [-1.5, -1.8], lam=0.1)
+    orpo_out = alignment.orpo_loss([-0.2, -0.3], [-1.5, -1.8], lam=0.1)
     assert orpo_out["accuracy"] == 1.0
 
-    bt_out = rl.bradley_terry_reward_loss([2.0, 1.5], [0.2, 0.5], margin=0.0)
+    bt_out = alignment.bradley_terry_reward_loss([2.0, 1.5], [0.2, 0.5], margin=0.0)
     assert bt_out["accuracy"] == 1.0
 
-    # Hybrid OPD + RLVR advantage & Fake Score denoising
-    hyb = rl.opd_hybrid_advantage([-1.0, -0.5], [-0.4, -0.5], rl_advantage=1.0, rl_weight=0.5, opd_weight=0.5)
+    # Hybrid OPD + RLVR advantage & Fake Score denoising (`synop.distill`)
+    hyb = distill.opd_hybrid_advantage([-1.0, -0.5], [-0.4, -0.5], rl_advantage=1.0, rl_weight=0.5, opd_weight=0.5)
     assert hyb[0] > hyb[1]
-    assert rl.fake_score_denoising_loss([1.0, 2.0], [1.0, 2.0], weight=1.0) == 0.0
+    assert distill.fake_score_denoising_loss([1.0, 2.0], [1.0, 2.0], weight=1.0) == 0.0
 
-    # Diffusion-DPO & ReFL
-    ddpo_loss, ddpo_margin, gw, gl = rl.diffusion_dpo_loss(
+    # Diffusion-DPO (`synop.alignment`) & ReFL (`synop.distill`)
+    ddpo_loss, ddpo_margin, gw, gl = alignment.diffusion_dpo_loss(
         [0.1, 0.1], [0.0, 0.0], [0.5, 0.5],
         [0.8, 0.8], [0.0, 0.0], [0.5, 0.5],
         beta=10.0,
     )
     assert ddpo_margin > 0.0 and ddpo_loss < math.log(2.0) and len(gw) == 2 and len(gl) == 2
 
-    refl_loss, refl_g = rl.refl_direct_reward_loss(2.0, 1.0, [0.5, 0.5], [0.0, 0.0], anchor_weight=0.1)
+    refl_loss, refl_g = distill.refl_direct_reward_loss(2.0, 1.0, [0.5, 0.5], [0.0, 0.0], anchor_weight=0.1)
     assert refl_loss < 0.0 and len(refl_g) == 2
 
     # Control & Offline RL: SAC, TD3, Double-DQN, CQL, IQL
@@ -156,8 +156,8 @@ def test_rl_replay_buffers_and_composable_grpo_step_runner() -> None:
     policy = DummyPolicy()
     rollout = DummyRollout()
     reward_fn = DummyReward()
-    assert isinstance(policy, rl.PolicyBackend)
-    assert isinstance(rollout, rl.RolloutBackend)
+    assert isinstance(policy, runtime.PolicyBackend)
+    assert isinstance(rollout, runtime.RolloutBackend)
     assert isinstance(reward_fn, rl.RewardFn)
 
     runner = rl.GrpoStepRunner(policy, rollout, reward_fn, group_size=4, learning_rate=0.05)

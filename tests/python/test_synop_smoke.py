@@ -7,7 +7,7 @@ import math
 import pytest
 
 import synop
-from synop import Device, Tensor, opschema, rl
+from synop import Device, Tensor, alignment, distill, opschema, rl, special
 
 
 def test_core_metadata_and_opschema_sync() -> None:
@@ -53,23 +53,23 @@ def test_universal_rl_and_distillation_kernels_from_python() -> None:
     gae_adv, gae_ret = rl.gae_advantages([1.0, 0.0, 2.0], [0.5, 0.4, 0.3], [False, False, True])
     assert len(gae_adv) == 3 and len(gae_ret) == 3
 
-    # 2. PPO-clip & DPO / SimPO
+    # 2. PPO-clip (`synop.rl`) & DPO / SimPO (`synop.alignment`)
     ppo = rl.ppo_clip_loss([-1.0, -1.2], [-1.0, -1.1], [1.0, -1.0], ref_log_probs=[-1.0, -1.0], kl_coef=0.05)
     assert math.isfinite(ppo["total_loss"]) and len(ppo["log_prob_grads"]) == 2
-    dpo = rl.dpo_loss([-0.4, -0.5], [-1.5, -1.2], [-0.8, -0.8], [-0.9, -0.9], beta=0.2, kind="simpo")
+    dpo = alignment.dpo_loss([-0.4, -0.5], [-1.5, -1.2], [-0.8, -0.8], [-0.9, -0.9], beta=0.2, kind="simpo")
     assert math.isfinite(dpo["loss"]) and dpo["accuracy"] == 1.0
 
-    # 3. OPD / DMD2 / sCM
-    opd = rl.opd_divergence_loss([-1.5, -1.5], [-0.5, -0.6], kind="reverse_kl")
+    # 3. OPD / DMD2 / sCM (`synop.distill`)
+    opd = distill.opd_divergence_loss([-1.5, -1.5], [-0.5, -0.6], kind="reverse_kl")
     assert opd["loss"] > 0.0 and len(opd["student_log_prob_grads"]) == 2
-    dmd_loss, dmd_grads = rl.dmd_score_matching_grad([-1.0, -1.0], [1.0, 1.0], [-1.0, -1.0])
+    dmd_loss, dmd_grads = distill.dmd_score_matching_grad([-1.0, -1.0], [1.0, 1.0], [-1.0, -1.0])
     assert dmd_loss > 0.0 and dmd_grads[0] < 0.0
-    scm_loss, scm_grads = rl.scm_consistency_loss([0.0, 0.0], [1.0, 1.0])
+    scm_loss, scm_grads = distill.scm_consistency_loss([0.0, 0.0], [1.0, 1.0])
     assert scm_loss > 0.0 and scm_grads[0] < 0.0
 
-    # 4. Video temporal consistency + Audio LM multi-codebook RVQ GRPO + Dreamer lambda-returns
-    flicker_smooth = rl.video_temporal_consistency_loss([[0.5, 0.5], [0.51, 0.51], [0.52, 0.52]])
-    flicker_bad = rl.video_temporal_consistency_loss([[0.0, 0.0], [2.0, -2.0], [-2.0, 2.0]])
+    # 4. Video temporal consistency (`synop.distill`) + Audio LM multi-codebook RVQ GRPO + Dreamer lambda-returns
+    flicker_smooth = distill.video_temporal_consistency_loss([[0.5, 0.5], [0.51, 0.51], [0.52, 0.52]])
+    flicker_bad = distill.video_temporal_consistency_loss([[0.0, 0.0], [2.0, -2.0], [-2.0, 2.0]])
     assert flicker_bad > flicker_smooth
 
     aud = rl.rvq_multi_codebook_grpo_loss(
@@ -85,4 +85,4 @@ def test_universal_rl_and_distillation_kernels_from_python() -> None:
 
     lam_rets = rl.dreamer_lambda_returns([1.0, 1.0, 1.0], [0.5, 0.5, 0.5], [0.99, 0.99, 0.0])
     assert len(lam_rets) == 3 and lam_rets[0] > lam_rets[2]
-    assert rl.symexp(rl.symlog(-7.25)) == pytest.approx(-7.25, rel=1e-5)
+    assert special.symexp(special.symlog(-7.25)) == pytest.approx(-7.25, rel=1e-5)

@@ -1,4 +1,9 @@
-"""End-to-end live callback-bridged Python tests for ALL 20 real Rust RL trainers in `synop.rl`."""
+"""End-to-end live callback-bridged Python tests for ALL 20 Rust trainers split by layer:
+- `synop.rl`: 9 pure RL trainers
+- `synop.supervised`: 1 SFT trainer
+- `synop.alignment`: 4 offline preference / reward trainers
+- `synop.distill`: 6 distillation / direct-reward trainers
+"""
 
 from __future__ import annotations
 
@@ -8,31 +13,47 @@ from typing import Any, Sequence
 import pytest
 
 import synop._core as _core
-from synop import rl
+from synop import alignment, distill, rl, supervised
 
 
-ALL_20_TRAINERS = [
+PURE_RL_9_TRAINERS = [
     "GrpoTrainer",
     "PpoTrainer",
-    "DpoTrainer",
-    "SftTrainer",
-    "OpdTrainer",
-    "RewardTrainer",
     "EnvPpoTrainer",
     "SacTrainer",
     "DqnTrainer",
     "DreamerTrainer",
     "FlowGrpoTrainer",
-    "DiffusionDpoTrainer",
-    "ReflTrainer",
     "VideoGrpoTrainer",
-    "SelfForcingVideoTrainer",
     "AudioLmGrpoTrainer",
+]
+
+SUPERVISED_1_TRAINER = [
+    "SftTrainer",
+]
+
+ALIGNMENT_4_TRAINERS = [
+    "DpoTrainer",
+    "RewardTrainer",
+    "DiffusionDpoTrainer",
     "AudioLmDpoTrainer",
-    "AudioLmOpdTrainer",
+]
+
+DISTILL_6_TRAINERS = [
+    "OpdTrainer",
     "DmdTrainer",
     "ScmTrainer",
+    "AudioLmOpdTrainer",
+    "SelfForcingVideoTrainer",
+    "ReflTrainer",
 ]
+
+ALL_20_TRAINERS = (
+    PURE_RL_9_TRAINERS
+    + SUPERVISED_1_TRAINER
+    + ALIGNMENT_4_TRAINERS
+    + DISTILL_6_TRAINERS
+)
 
 
 def _l2_norm(vals: Sequence[float]) -> float:
@@ -468,10 +489,22 @@ class LiveGanDiscriminator:
 
 def test_all_20_rl_trainers_exported_on_synop_rl() -> None:
     assert len(ALL_20_TRAINERS) == 20
-    for name in ALL_20_TRAINERS:
-        assert hasattr(rl, name), f"synop.rl missing {name}"
+    # 9 pure RL trainers live exclusively on `synop.rl`
+    for name in PURE_RL_9_TRAINERS:
+        assert hasattr(rl, name), f"synop.rl missing pure RL trainer {name}"
         assert hasattr(_core.rl, name), f"synop._core.rl missing {name}"
         assert getattr(rl, name) is getattr(_core.rl, name)
+
+    # 11 non-RL trainers live in their proper sibling modules and MUST NOT leak into `synop.rl`
+    for mod, names in (
+        (supervised, SUPERVISED_1_TRAINER),
+        (alignment, ALIGNMENT_4_TRAINERS),
+        (distill, DISTILL_6_TRAINERS),
+    ):
+        for name in names:
+            assert hasattr(mod, name), f"{mod.__name__} missing {name}"
+            assert not hasattr(rl, name), f"non-RL trainer {name} must not leak into synop.rl"
+            assert getattr(mod, name) is getattr(_core.rl, name)
 
 
 # ============================================================================
@@ -525,7 +558,7 @@ def test_ppo_trainer_live() -> None:
 
 def test_dpo_trainer_live_paired_and_kto() -> None:
     policy = LiveTokenPolicy()
-    trainer = rl.DpoTrainer(policy, use_cached_ref=True, beta=0.1, algorithm="sigmoid", learning_rate=0.02)
+    trainer = alignment.DpoTrainer(policy, use_cached_ref=True, beta=0.1, algorithm="sigmoid", learning_rate=0.02)
     pairs = [
         {
             "prompt_id": 1,
@@ -538,7 +571,7 @@ def test_dpo_trainer_live_paired_and_kto() -> None:
 
     # Also verify KTO unpaired step
     kto_policy = LiveTokenPolicy()
-    kto_trainer = rl.DpoTrainer(kto_policy, use_cached_ref=True, algorithm="kto", learning_rate=0.02)
+    kto_trainer = alignment.DpoTrainer(kto_policy, use_cached_ref=True, algorithm="kto", learning_rate=0.02)
     kto_batch = [
         {
             "prompt_id": 1,
@@ -556,7 +589,7 @@ def test_dpo_trainer_live_paired_and_kto() -> None:
 
 def test_sft_trainer_live() -> None:
     policy = LiveTokenPolicy()
-    trainer = rl.SftTrainer(policy, learning_rate=0.02, completion_only=True)
+    trainer = supervised.SftTrainer(policy, learning_rate=0.02, completion_only=True)
     batch = [
         {"input_ids": [1, 2, 3], "target_ids": [2, 3, 4], "loss_mask": [False, True, True]},
         {"input_ids": [5, 6, 7], "target_ids": [6, 7, 8], "loss_mask": [False, True, True]},
@@ -570,7 +603,7 @@ def test_opd_trainer_live() -> None:
     rollout = LiveTokenRollout(student)
     teacher = lambda samples: [[-0.25 for _ in s["response_ids"]] for s in samples]
     reward_fn = lambda samples: [float(i + 1) * 0.5 for i, _ in enumerate(samples)]
-    trainer = rl.OpdTrainer(
+    trainer = distill.OpdTrainer(
         student,
         rollout,
         teacher,
@@ -588,7 +621,7 @@ def test_opd_trainer_live() -> None:
 
 def test_reward_trainer_live() -> None:
     model = LiveTokenPolicy()
-    trainer = rl.RewardTrainer(model, learning_rate=0.02, margin=0.1)
+    trainer = alignment.RewardTrainer(model, learning_rate=0.02, margin=0.1)
     pairs = [
         {
             "prompt_id": 1,
@@ -760,7 +793,7 @@ def test_diffusion_dpo_trainer_live() -> None:
         def weight_generation(self) -> int:
             return self.gen
 
-    trainer = rl.DiffusionDpoTrainer(DiffPolicy(), beta=10.0, learning_rate=0.01)
+    trainer = alignment.DiffusionDpoTrainer(DiffPolicy(), beta=10.0, learning_rate=0.01)
     pairs = [
         {
             "prompt_id": 1,
@@ -806,7 +839,7 @@ def test_refl_trainer_live() -> None:
         grad = [-2.0 * (p - 1.0) / max(len(pred), 1) for p in pred]
         return float(rew), grad
 
-    trainer = rl.ReflTrainer(ReflPolicy(), diff_reward, reward_scale=1.0, anchor_weight=0.1, learning_rate=0.02)
+    trainer = distill.ReflTrainer(ReflPolicy(), diff_reward, reward_scale=1.0, anchor_weight=0.1, learning_rate=0.02)
     trajs = [
         {
             "pred_velocity_or_eps": [0.2, 0.3, 0.4],
@@ -877,7 +910,7 @@ def test_video_grpo_trainer_live() -> None:
 def test_self_forcing_video_trainer_live() -> None:
     gen = LiveGenerator()
     critic = LiveScoreCritic()
-    trainer = rl.SelfForcingVideoTrainer(
+    trainer = distill.SelfForcingVideoTrainer(
         gen,
         critic,
         fake_score_steps_per_gen_step=2,
@@ -973,7 +1006,7 @@ def test_audio_lm_grpo_trainer_live() -> None:
 
 
 def test_audio_lm_dpo_trainer_live() -> None:
-    trainer = rl.AudioLmDpoTrainer(
+    trainer = alignment.AudioLmDpoTrainer(
         LiveAudioPolicy(),
         use_cached_ref=True,
         beta=0.1,
@@ -1009,7 +1042,7 @@ def test_audio_lm_opd_trainer_live_both_modes() -> None:
             res.append([-0.25] * n)
         return res
 
-    s2s_trainer = rl.AudioLmOpdTrainer(
+    s2s_trainer = distill.AudioLmOpdTrainer(
         LiveAudioPolicy(),
         audio_rollout,
         s2s_teacher,
@@ -1022,7 +1055,7 @@ def test_audio_lm_opd_trainer_live_both_modes() -> None:
     _assert_step_ok(s2s_trainer.step([[1, 2]]), s2s_trainer, 2, g1, "audio_lm_opd/audio_loss")
 
     # Mode 2: TextTeacherToAudioStudent
-    t2a_trainer = rl.AudioLmOpdTrainer(
+    t2a_trainer = distill.AudioLmOpdTrainer(
         LiveAudioPolicy(),
         audio_rollout,
         lambda samples: [[-0.2 for _ in s["text_old_log_probs"]] for s in samples],
@@ -1039,7 +1072,7 @@ def test_dmd_trainer_live_with_gan_and_anchor() -> None:
     gen = LiveGenerator()
     critic = LiveScoreCritic()
     disc = LiveGanDiscriminator()
-    trainer = rl.DmdTrainer(
+    trainer = distill.DmdTrainer(
         gen,
         critic,
         gan_discriminator=disc,
@@ -1066,7 +1099,7 @@ def test_dmd_trainer_live_with_gan_and_anchor() -> None:
 
 def test_scm_trainer_live() -> None:
     gen = LiveGenerator()
-    trainer = rl.ScmTrainer(gen, huber_c=0.05, tangent_warmup_steps=4, learning_rate=0.01)
+    trainer = distill.ScmTrainer(gen, huber_c=0.05, tangent_warmup_steps=4, learning_rate=0.01)
     batch = [
         {
             "clean_sample": [0.4, -0.2, 0.6, 0.1],
@@ -1097,10 +1130,10 @@ def test_error_propagation_invalid_config_and_callback_exceptions() -> None:
     with pytest.raises(ValueError):
         rl.GrpoTrainer(policy, rollout, lambda s: [1.0] * len(s), kl_kind="invalid_kl")
     with pytest.raises(ValueError):
-        rl.DpoTrainer(policy, beta=-0.5)
+        alignment.DpoTrainer(policy, beta=-0.5)
 
     # 2. Empty batch raises ValueError cleanly
-    sft = rl.SftTrainer(policy)
+    sft = supervised.SftTrainer(policy)
     with pytest.raises(ValueError):
         sft.step([])
 

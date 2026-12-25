@@ -2,7 +2,7 @@
 
 import json
 import synop
-from synop import model, serve, framework, rl
+from synop import alignment, distill, framework, model, rl, serve
 
 
 def test_wave3_model_executor_precision_state_and_adapters():
@@ -112,14 +112,14 @@ def test_wave3_framework_history_and_rl_complete_suite():
     aloss, agrad = rl.sac_alpha_loss(0.0, [-1.0, -2.0], target_entropy=-1.0)
     assert isinstance(aloss, float) and isinstance(agrad, float)
 
-    assert rl.dmd2_gan_critic_loss([2.0, 1.5], [-1.5, -2.0]) > 0.0
-    assert rl.dmd2_gan_generator_loss([1.0, 0.5]) > 0.0
-    reg_l, reg_g = rl.dmd_regression_anchor_loss([1.0, 2.0], [0.5, 2.5], weight=1.0)
+    assert distill.dmd2_gan_critic_loss([2.0, 1.5], [-1.5, -2.0]) > 0.0
+    assert distill.dmd2_gan_generator_loss([1.0, 0.5]) > 0.0
+    reg_l, reg_g = distill.dmd_regression_anchor_loss([1.0, 2.0], [0.5, 2.5], weight=1.0)
     assert reg_l > 0.0 and len(reg_g) == 2
-    assert rl.audio_text_alignment_loss([(0, 2, 0, 10)], 1.0, 10.0) == 0.0
+    assert distill.audio_text_alignment_loss([(0, 2, 0, 10)], 1.0, 10.0) == 0.0
     assert rl.world_dynamics_kl_loss([-0.2, -1.6], [-0.5, -0.9], free_bits=0.0) >= 0.0
 
-    # Composable OpdStepRunner & DpoStepRunner
+    # Composable OpdStepRunner (`synop.distill`) & DpoStepRunner (`synop.alignment`)
     class DummyPolicy:
         def __init__(self):
             self.gen = 0
@@ -139,10 +139,10 @@ def test_wave3_framework_history_and_rl_complete_suite():
         def generate(self, prompts, group_size):
             return [{"prompt": p} for p in prompts for _ in range(group_size)]
 
-    opd_res = rl.OpdStepRunner(DummyPolicy(), DummyTeacher(), DummyRollout()).step(["hello"])
+    opd_res = distill.OpdStepRunner(DummyPolicy(), DummyTeacher(), DummyRollout()).step(["hello"])
     assert opd_res["num_samples"] == 2 and opd_res["weight_generation"] == 1
 
-    dpo_res = rl.DpoStepRunner(DummyPolicy()).step(
+    dpo_res = alignment.DpoStepRunner(DummyPolicy()).step(
         [{"chosen": "a", "rejected": "b", "ref_chosen_logp": -1.0, "ref_rejected_logp": -1.2}]
     )
     assert "loss" in dpo_res and dpo_res["weight_generation"] == 1
