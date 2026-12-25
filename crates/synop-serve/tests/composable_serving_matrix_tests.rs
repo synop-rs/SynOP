@@ -2,8 +2,8 @@
 
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_serve::{
-    AttentionExecutionMode, ComposableKvCache, KvCompressionCodec, RecurrentStatePool,
-    ServingComboSpec,
+    AttentionExecutionMode, ComposableKvCache, KvCompressionCodec, LayerKvConfig,
+    MlaLatentKvCache, RecurrentStatePool, ServingComboSpec,
 };
 
 fn pseudo_vec(len: usize, seed: u64) -> Vec<f32> {
@@ -158,4 +158,146 @@ fn composable_matrix_flash_paged_sink_paged_sink_all_codecs() {
     rpool.restore(7, snap).unwrap();
     rpool.free_sequence(7);
     assert_eq!(rpool.total_bytes(), 0);
+}
+
+#[test]
+fn heterogeneous_layer_kv_config_softcap_nonpow2_and_mla_latent_cache() {
+    let ctx = ComputeContext::cpu(4).unwrap();
+    // Layer 0: non-power-of-two head_dim=96 + sliding_window=6 + softcap=30.0
+    // Layer 1: asymmetric qk_head_dim=192, v_head_dim=128 + custom scale
+    let layers = vec![
+        LayerKvConfig {
+            num_kv_heads: 2,
+            qk_head_dim: 96,
+            v_head_dim: 96,
+            attn_scale: None,
+            sliding_window: Some(6),
+            logit_softcap: Some(30.0),
+        },
+        LayerKvConfig {
+            num_kv_heads: 2,
+            qk_head_dim: 192,
+            v_head_dim: 128,
+            attn_scale: Some(1.0 / (192.0f32).sqrt()),
+            sliding_window: None,
+            logit_softcap: Some(50.0),
+        },
+    ];
+    let pre_s = 12usize;
+    let h_q = 4usize;
+
+    let q0 = DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, h_q as i64, 96], &pseudo_vec(pre_s * h_q * 96, 11)).unwrap();
+    let k0 = DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, 2, 96], &pseudo_vec(pre_s * 2 * 96, 12)).unwrap();
+    let v0 = DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, 2, 96], &pseudo_vec(pre_s * 2 * 96, 13)).unwrap();
+    let q0d = DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, 96], &pseudo_vec(h_q * 96, 14)).unwrap();
+    let k0d = DenseTensor::from_f32_slice(&ctx, &[1, 2, 96], &pseudo_vec(2 * 96, 15)).unwrap();
+    let v0d = DenseTensor::from_f32_slice(&ctx, &[1, 2, 96], &pseudo_vec(2 * 96, 16)).unwrap();
+
+    let q1 = DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, h_q as i64, 192], &pseudo_vec(pre_s * h_q * 192, 21)).unwrap();
+    let k1 = DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, 2, 192], &pseudo_vec(pre_s * 2 * 192, 22)).unwrap();
+    let v1 = DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, 2, 128], &pseudo_vec(pre_s * 2 * 128, 23)).unwrap();
+    let q1d = DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, 192], &pseudo_vec(h_q * 192, 24)).unwrap();
+    let k1d = DenseTensor::from_f32_slice(&ctx, &[1, 2, 192], &pseudo_vec(2 * 192, 25)).unwrap();
+    let v1d = DenseTensor::from_f32_slice(&ctx, &[1, 2, 128], &pseudo_vec(2 * 128, 26)).unwrap();
+
+    let mut c_flash = ComposableKvCache::new_with_layer_configs(
+        &ctx,
+        ServingComboSpec::new(AttentionExecutionMode::FlashAttention, KvCompressionCodec::F32).unwrap(),
+        &layers,
+    ).unwrap();
+    let mut c_paged_tq = ComposableKvCache::new_with_layer_configs(
+        &ctx,
+        ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention { block_size: 4, num_blocks: 32, num_splits: 2 },
+            KvCompressionCodec::TurboQuant3BitQjl,
+        ).unwrap(),
+        &layers,
+    ).unwrap();
+    let mut c_flash_tq = ComposableKvCache::new_with_layer_configs(
+        &ctx,
+        ServingComboSpec::new(AttentionExecutionMode::FlashAttention, KvCompressionCodec::TurboQuant3BitQjl).unwrap(),
+        &layers,
+    ).unwrap();
+
+    for c in [&mut c_flash, &mut c_paged_tq, &mut c_flash_tq] {
+        c.init_sequence(1);
+        c.begin_append(1, pre_s).unwrap();
+    }
+    let p0_ref = c_flash.prefill_layer(&ctx, 0, 1, &q0, &k0, &v0).unwrap();
+    let p1_ref = c_flash.prefill_layer(&ctx, 1, 1, &q1, &k1, &v1).unwrap();
+    let p0_ftq = c_flash_tq.prefill_layer(&ctx, 0, 1, &q0, &k0, &v0).unwrap();
+    let p1_ftq = c_flash_tq.prefill_layer(&ctx, 1, 1, &q1, &k1, &v1).unwrap();
+    let _ = c_paged_tq.prefill_layer(&ctx, 0, 1, &q0, &k0, &v0).unwrap();
+    let _ = c_paged_tq.prefill_layer(&ctx, 1, 1, &q1, &k1, &v1).unwrap();
+
+    assert_eq!(&p0_ref.dims()[..3], &[pre_s, h_q, 96]);
+    assert_eq!(&p1_ref.dims()[..3], &[pre_s, h_q, 128]);
+    assert!(cosine_sim(&p0_ref.to_f32_vec(&ctx).unwrap(), &p0_ftq.to_f32_vec(&ctx).unwrap()) > 0.90);
+    assert!(cosine_sim(&p1_ref.to_f32_vec(&ctx).unwrap(), &p1_ftq.to_f32_vec(&ctx).unwrap()) > 0.90);
+
+    for c in [&mut c_flash, &mut c_paged_tq, &mut c_flash_tq] {
+        c.begin_append(1, 1).unwrap();
+    }
+    let d0_ref = c_flash.decode_layer_batch(&ctx, 0, &[1], &q0d, &k0d, &v0d).unwrap().to_f32_vec(&ctx).unwrap();
+    let d1_ref = c_flash.decode_layer_batch(&ctx, 1, &[1], &q1d, &k1d, &v1d).unwrap().to_f32_vec(&ctx).unwrap();
+    let d0_ptq = c_paged_tq.decode_layer_batch(&ctx, 0, &[1], &q0d, &k0d, &v0d).unwrap().to_f32_vec(&ctx).unwrap();
+    let d1_ptq = c_paged_tq.decode_layer_batch(&ctx, 1, &[1], &q1d, &k1d, &v1d).unwrap().to_f32_vec(&ctx).unwrap();
+    let d0_ftq = c_flash_tq.decode_layer_batch(&ctx, 0, &[1], &q0d, &k0d, &v0d).unwrap().to_f32_vec(&ctx).unwrap();
+    assert_eq!(d0_ref.len(), h_q * 96);
+    assert_eq!(d1_ref.len(), h_q * 128);
+    let cos0 = cosine_sim(&d0_ref, &d0_ptq);
+    let cos1 = cosine_sim(&d1_ref, &d1_ptq);
+    let cos0f = cosine_sim(&d0_ref, &d0_ftq);
+    println!("  [hetero non-pow2 sw+softcap] layer0 paged_tq={cos0:.5} flash_tq={cos0f:.5} | layer1 asym={cos1:.5}");
+    assert!(cos0 > 0.90 && cos1 > 0.90 && cos0f > 0.90);
+
+    // MlaLatentKvCache parity: Fused F32 vs Split F32 vs TurboQuant Latent
+    let (r, d_pe, seq_len) = (32usize, 16usize, 10usize);
+    let c_kv_pre = DenseTensor::from_f32_slice(&ctx, &[seq_len as i64, r as i64], &pseudo_vec(seq_len * r, 31)).unwrap();
+    let k_pe_pre = DenseTensor::from_f32_slice(&ctx, &[seq_len as i64, d_pe as i64], &pseudo_vec(seq_len * d_pe, 32)).unwrap();
+    let q_abs = DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, r as i64], &pseudo_vec(h_q * r, 33)).unwrap();
+    let q_pe = DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, d_pe as i64], &pseudo_vec(h_q * d_pe, 34)).unwrap();
+    let scale = 1.0f32 / ((r + d_pe) as f32).sqrt();
+
+    let mut mla_f32 = MlaLatentKvCache::new(&ctx, 1, r, d_pe, 4, 16, KvCompressionCodec::F32).unwrap();
+    let mut mla_tq = MlaLatentKvCache::new(&ctx, 1, r, d_pe, 4, 16, KvCompressionCodec::TurboQuant3BitQjl).unwrap();
+    mla_f32.init_sequence(1);
+    mla_tq.init_sequence(1);
+    mla_f32.begin_append(1, seq_len).unwrap();
+    mla_tq.begin_append(1, seq_len).unwrap();
+    mla_f32.scatter_layer(&ctx, 0, 1, &c_kv_pre, Some(&k_pe_pre)).unwrap();
+    mla_tq.scatter_layer(&ctx, 0, 1, &c_kv_pre, Some(&k_pe_pre)).unwrap();
+
+    let o_f32 = mla_f32.attend_absorbed_decode(&ctx, 0, &[1], &q_abs, Some(&q_pe), scale).unwrap().to_f32_vec(&ctx).unwrap();
+    let o_tq = mla_tq.attend_absorbed_decode(&ctx, 0, &[1], &q_abs, Some(&q_pe), scale).unwrap().to_f32_vec(&ctx).unwrap();
+    let c_v = c_kv_pre.to_f32_vec(&ctx).unwrap();
+    let p_v = k_pe_pre.to_f32_vec(&ctx).unwrap();
+    let qa_v = q_abs.to_f32_vec(&ctx).unwrap();
+    let qp_v = q_pe.to_f32_vec(&ctx).unwrap();
+    let o_tq_chk = mla_tq.attend_absorbed_decode(&ctx, 0, &[1], &q_abs, Some(&q_pe), scale).unwrap();
+    let _ = o_tq_chk;
+    let mut ref_out = vec![0.0f32; h_q * r];
+    for hi in 0..h_q {
+        let mut sc = vec![0.0f32; seq_len];
+        let mut mx = f32::NEG_INFINITY;
+        for t in 0..seq_len {
+            let mut dot = 0.0f32;
+            for d in 0..r { dot += qa_v[hi * r + d] * c_v[t * r + d]; }
+            for d in 0..d_pe { dot += qp_v[hi * d_pe + d] * p_v[t * d_pe + d]; }
+            sc[t] = dot * scale;
+            mx = mx.max(sc[t]);
+        }
+        let mut sm = 0.0f32;
+        for v in &mut sc { *v = (*v - mx).exp(); sm += *v; }
+        for d in 0..r {
+            let mut acc = 0.0f32;
+            for t in 0..seq_len { acc += (sc[t] / sm) * c_v[t * r + d]; }
+            ref_out[hi * r + d] = acc;
+        }
+    }
+    let mla_exact_cos = cosine_sim(&ref_out, &o_f32);
+    let mla_tq_cos = cosine_sim(&ref_out, &o_tq);
+    println!("  [MlaLatentKvCache] f32_vs_ref={mla_exact_cos:.7} | tq3_vs_ref={mla_tq_cos:.5}");
+    assert!(mla_exact_cos > 0.999999);
+    assert!(mla_tq_cos > 0.90);
 }

@@ -656,10 +656,27 @@ pub fn turboquant_flash_attention(
     scale: f32,
     cfg: &TurboQuantConfig,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    turboquant_flash_attention_ex(ctx, q, k_tq, v_tq, is_causal, scale, None, None, cfg)
+}
+
+/// Extended TurboQuant FlashAttention supporting per-layer `sliding_window` and `logit_softcap`
+/// (e.g., Gemma2/3 alternating local/global windows & attention logit soft-capping).
+#[allow(clippy::too_many_arguments)]
+pub fn turboquant_flash_attention_ex(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k_tq: &TurboQuantCompressedTensor,
+    v_tq: &TurboQuantCompressedTensor,
+    is_causal: bool,
+    scale: f32,
+    sliding_window: Option<usize>,
+    logit_softcap: Option<f32>,
+    cfg: &TurboQuantConfig,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
     ensure_contiguous!(ctx, q);
     if q.rank() != 4 {
         return Err(ComputeError::InvalidArgument(
-            "turboquant_flash_attention expects q [B, S_q, H_q, D]",
+            "turboquant_flash_attention_ex expects q [B, S_q, H_q, D]",
         ));
     }
     let qd = q.dims();
@@ -667,14 +684,14 @@ pub fn turboquant_flash_attention(
     validate_turboquant_head_dim(head_dim)?;
     if b == 0 || k_tq.num_tokens % b != 0 || k_tq.num_tokens != v_tq.num_tokens {
         return Err(ComputeError::InvalidArgument(
-            "turboquant_flash_attention KV token count must be divisible by batch B",
+            "turboquant_flash_attention_ex KV token count must be divisible by batch B",
         ));
     }
     let s_kv = k_tq.num_tokens / b;
     let h_kv = k_tq.num_heads;
     if h_kv == 0 || !h_q.is_multiple_of(h_kv) || k_tq.head_dim != head_dim {
         return Err(ComputeError::InvalidArgument(
-            "turboquant_flash_attention head mismatch",
+            "turboquant_flash_attention_ex head mismatch",
         ));
     }
     let mut out = DenseTensor::allocate(
@@ -689,7 +706,18 @@ pub fn turboquant_flash_attention(
     )?;
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         tq_cuda::cuda_turboquant_flash_attn(
-            ctx, q, k_tq, v_tq, s_kv, is_causal, scale, cfg, &mut out, &mut lse,
+            ctx,
+            q,
+            k_tq,
+            v_tq,
+            s_kv,
+            is_causal,
+            scale,
+            sliding_window,
+            logit_softcap,
+            cfg,
+            &mut out,
+            &mut lse,
         )?;
         return Ok((out, lse));
     }
@@ -701,6 +729,8 @@ pub fn turboquant_flash_attention(
         s_kv,
         is_causal,
         scale,
+        sliding_window,
+        logit_softcap,
         cfg,
         &mut out,
         &mut lse,
@@ -727,10 +757,26 @@ pub fn turboquant_sink_attention(
     scale: f32,
     cfg: &TurboQuantConfig,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    turboquant_sink_attention_ex(ctx, q, k_sink_fp32, v_sink_fp32, k_win_tq, v_win_tq, scale, None, cfg)
+}
+
+/// Extended StreamingLLM Attention Sink × TurboQuant supporting `logit_softcap`.
+#[allow(clippy::too_many_arguments)]
+pub fn turboquant_sink_attention_ex(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k_sink_fp32: &DenseTensor,
+    v_sink_fp32: &DenseTensor,
+    k_win_tq: &TurboQuantCompressedTensor,
+    v_win_tq: &TurboQuantCompressedTensor,
+    scale: f32,
+    logit_softcap: Option<f32>,
+    cfg: &TurboQuantConfig,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
     ensure_contiguous!(ctx, q, k_sink_fp32, v_sink_fp32);
     if q.rank() != 3 || k_sink_fp32.rank() != 3 || v_sink_fp32.rank() != 3 {
         return Err(ComputeError::InvalidArgument(
-            "turboquant_sink_attention expects q [B,H_q,D] and k/v_sink [S_sink,H_kv,D]",
+            "turboquant_sink_attention_ex expects q [B,H_q,D] and k/v_sink [S_sink,H_kv,D]",
         ));
     }
     let qd = q.dims();
@@ -739,12 +785,22 @@ pub fn turboquant_sink_attention(
     let s_win = k_win_tq.num_tokens;
     if s_sink == 0 && s_win == 0 {
         return Err(ComputeError::InvalidArgument(
-            "turboquant_sink_attention requires non-empty sink or window KV",
+            "turboquant_sink_attention_ex requires non-empty sink or window KV",
         ));
     }
     let q_4d = q.reshape(&[1, b as i64, h_q as i64, head_dim as i64])?;
     if s_sink == 0 {
-        let (ow, lw) = turboquant_flash_attention(ctx, &q_4d, k_win_tq, v_win_tq, false, scale, cfg)?;
+        let (ow, lw) = turboquant_flash_attention_ex(
+            ctx,
+            &q_4d,
+            k_win_tq,
+            v_win_tq,
+            false,
+            scale,
+            None,
+            logit_softcap,
+            cfg,
+        )?;
         return Ok((
             ow.reshape(&[b as i64, h_q as i64, head_dim as i64])?,
             lw.reshape(&[b as i64, h_q as i64])?,
@@ -756,7 +812,7 @@ pub fn turboquant_sink_attention(
         scale,
         is_causal: false,
         sliding_window: None,
-        logit_softcap: None,
+        logit_softcap,
     };
     let (o_sink, lse_sink) = crate::serving_attn::flash_attn_varlen(
         ctx, q, k_sink_fp32, v_sink_fp32, &cu_q, &cu_s, &sink_params,
@@ -764,8 +820,17 @@ pub fn turboquant_sink_attention(
     if s_win == 0 {
         return Ok((o_sink, lse_sink));
     }
-    let (o_win_4d, lse_win_3d) =
-        turboquant_flash_attention(ctx, &q_4d, k_win_tq, v_win_tq, false, scale, cfg)?;
+    let (o_win_4d, lse_win_3d) = turboquant_flash_attention_ex(
+        ctx,
+        &q_4d,
+        k_win_tq,
+        v_win_tq,
+        false,
+        scale,
+        None,
+        logit_softcap,
+        cfg,
+    )?;
     let o_win = o_win_4d.reshape(&[b as i64, h_q as i64, head_dim as i64])?;
     let lse_win = lse_win_3d.reshape(&[b as i64, h_q as i64])?;
     crate::serving_attn::cascade_merge_lse(ctx, &o_sink, &lse_sink, &o_win, &lse_win)

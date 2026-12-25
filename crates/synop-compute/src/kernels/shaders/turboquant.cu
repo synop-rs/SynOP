@@ -519,6 +519,8 @@ __global__ void synop_tq_flash_attn_fwd(
     unsigned long long enable_qjl_k,
     unsigned long long is_causal,
     unsigned long long scale_bits,
+    unsigned long long sliding_window,
+    unsigned long long softcap_bits,
     unsigned long long seed_k,
     unsigned long long seed_v,
     unsigned long long seed_qjl
@@ -538,8 +540,9 @@ __global__ void synop_tq_flash_attn_fwd(
     unsigned long long offset_causal = (s_kv > s_q) ? (s_kv - s_q) : 0ULL;
     unsigned long long t_end = (is_causal != 0ULL) ? (offset_causal + qi + 1ULL) : s_kv;
     if (t_end > s_kv) t_end = s_kv;
+    unsigned long long t_start = (sliding_window > 0ULL && t_end > sliding_window) ? (t_end - sliding_window) : 0ULL;
 
-    if (t_end == 0ULL) {
+    if (t_end <= t_start) {
         out[row * head_dim + tid] = 0.0f;
         if (tid == 0u) lse_out[row] = -3.402823466e38f;
         return;
@@ -551,6 +554,7 @@ __global__ void synop_tq_flash_attn_fwd(
     unsigned long long pv = (head_dim * bits_v_u64) >> 3ULL;
     unsigned long long qjl_bytes = head_dim >> 3ULL;
     float scale = __uint_as_float((unsigned int)scale_bits);
+    float softcap = __uint_as_float((unsigned int)softcap_bits);
     float inv_sqrt_d = rsqrtf((float)d);
     float qjl_const = 1.2533141373f * inv_sqrt_d;
 
@@ -572,7 +576,7 @@ __global__ void synop_tq_flash_attn_fwd(
     float l = 0.0f;
     float acc_v = 0.0f;
 
-    for (unsigned long long t = 0ULL; t < t_end; ++t) {
+    for (unsigned long long t = t_start; t < t_end; ++t) {
         unsigned long long meta_idx = (bi * s_kv + t) * h_kv + kv_hi;
         float rk = k_norms[meta_idx];
         float k_cent = synop_tq_unpack_centroid(k_packed + meta_idx * pk, tid, bits_k);
@@ -585,6 +589,9 @@ __global__ void synop_tq_flash_attn_fwd(
         s_red[tid] = term;
         float dot = synop_tq_block_sum(s_red, tid, d);
         float sc = dot * scale;
+        if (softcap > 0.0f) {
+            sc = tanhf(sc / softcap) * softcap;
+        }
         float m_new = fmaxf(m, sc);
         float alpha = (m > -1e37f) ? expf(m - m_new) : 0.0f;
         float p = expf(sc - m_new);

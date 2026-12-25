@@ -661,6 +661,8 @@ pub fn cpu_turboquant_flash_attn(
     s_kv: usize,
     is_causal: bool,
     scale: f32,
+    sliding_window: Option<usize>,
+    logit_softcap: Option<f32>,
     cfg: &TurboQuantConfig,
     out: &mut DenseTensor,
     lse_out: &mut DenseTensor,
@@ -710,7 +712,11 @@ pub fn cpu_turboquant_flash_attn(
             } else {
                 s_kv
             };
-            if t_end == 0 {
+            let t_start = match sliding_window {
+                Some(w) if w > 0 => t_end.saturating_sub(w),
+                _ => 0,
+            };
+            if t_end <= t_start {
                 o_dst.fill(0.0);
                 lse_dst[0] = f32::NEG_INFINITY;
                 return;
@@ -726,7 +732,7 @@ pub fn cpu_turboquant_flash_attn(
             let mut m = f32::NEG_INFINITY;
             let mut l = 0.0f32;
             o_dst.fill(0.0);
-            for t in 0..t_end {
+            for t in t_start..t_end {
                 let meta_idx = (bi * s_kv + t) * h_kv + kv_hi;
                 let rk = knorm[meta_idx];
                 let k_slice = &kp[meta_idx * pk..(meta_idx + 1) * pk];
@@ -738,7 +744,12 @@ pub fn cpu_turboquant_flash_attn(
                         dot += qjl_const * rk * gamma * dot_qjl_signs(&q_qjl, s_slice);
                     }
                 }
-                let sc = dot * scale;
+                let mut sc = dot * scale;
+                if let Some(cap) = logit_softcap {
+                    if cap > 0.0 {
+                        sc = (sc / cap).tanh() * cap;
+                    }
+                }
                 let m_new = m.max(sc);
                 let alpha = if m.is_finite() { (m - m_new).exp() } else { 0.0 };
                 let p = (sc - m_new).exp();

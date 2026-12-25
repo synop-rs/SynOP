@@ -182,15 +182,15 @@ pub use hybrid_ops::{
     rmsnorm_gated, rmsnorm_zero_centered,
 };
 pub use serving_attn::{
-    absorbed_mla_paged_attention, attention_sink_decode, cascade_merge_lse, flash_attn_varlen,
-    i32_tensor_from_slice, paged_attention_splitk, paged_kv_scatter, KvCacheStorageMode,
-    PagedAttentionParams, VarlenFlashAttnParams,
+    absorbed_mla_paged_attention, attention_sink_decode, attention_sink_decode_ex,
+    cascade_merge_lse, flash_attn_varlen, i32_tensor_from_slice, paged_attention_splitk,
+    paged_kv_scatter, KvCacheStorageMode, PagedAttentionParams, VarlenFlashAttnParams,
 };
 pub use turboquant::{
     turboquant_dequantize_kv, turboquant_dequantize_slots, turboquant_flash_attention,
-    turboquant_paged_attention_splitk, turboquant_paged_kv_scatter, turboquant_quantize_kv,
-    turboquant_sink_attention, TurboQuantBits, TurboQuantCompressedTensor, TurboQuantConfig,
-    TurboQuantPagedKvBuffers,
+    turboquant_flash_attention_ex, turboquant_paged_attention_splitk, turboquant_paged_kv_scatter,
+    turboquant_quantize_kv, turboquant_sink_attention, turboquant_sink_attention_ex,
+    TurboQuantBits, TurboQuantCompressedTensor, TurboQuantConfig, TurboQuantPagedKvBuffers,
 };
 pub use special_domain_ops::{
     C64, LogSemiringMode, SpikeResetMode, SurrogateGradKind, WindowKind, bitpacked_spike_matmul,

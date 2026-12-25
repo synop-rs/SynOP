@@ -155,6 +155,37 @@ impl AttentionExecutionMode {
     }
 }
 
+/// Per-layer KV geometry and attention modifier configuration for heterogeneous backbones
+/// (e.g., alternating local sliding-window / global layers, attention logit soft-capping,
+/// asymmetric `qk_head_dim != v_head_dim`, and non-power-of-two `head_dim` auto-padding).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayerKvConfig {
+    pub num_kv_heads: usize,
+    pub qk_head_dim: usize,
+    pub v_head_dim: usize,
+    pub attn_scale: Option<f32>,
+    pub sliding_window: Option<usize>,
+    pub logit_softcap: Option<f32>,
+}
+
+impl LayerKvConfig {
+    pub const fn uniform(num_kv_heads: usize, head_dim: usize) -> Self {
+        Self {
+            num_kv_heads,
+            qk_head_dim: head_dim,
+            v_head_dim: head_dim,
+            attn_scale: None,
+            sliding_window: None,
+            logit_softcap: None,
+        }
+    }
+
+    pub fn effective_scale(&self) -> f32 {
+        self.attn_scale
+            .unwrap_or_else(|| 1.0f32 / (self.qk_head_dim.max(1) as f32).sqrt())
+    }
+}
+
 /// Validated serving combination pairing an [`AttentionExecutionMode`] with a [`KvCompressionCodec`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ServingComboSpec {

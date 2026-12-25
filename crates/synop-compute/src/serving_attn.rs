@@ -398,6 +398,7 @@ pub fn absorbed_mla_paged_attention(
 ///
 /// Works for both single-sequence decode (`q: [1, H_q, D]`) and multi-query verification (`q: [K, H_q, D]`).
 /// Returns `(out: [B, H_q, D], lse: [B, H_q])`.
+#[allow(clippy::too_many_arguments)]
 pub fn attention_sink_decode(
     ctx: &ComputeContext,
     q: &DenseTensor,
@@ -407,10 +408,25 @@ pub fn attention_sink_decode(
     v_win: &DenseTensor,
     scale: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    attention_sink_decode_ex(ctx, q, k_sink, v_sink, k_win, v_win, scale, None)
+}
+
+/// Extended StreamingLLM Attention Sink decode supporting `logit_softcap`.
+#[allow(clippy::too_many_arguments)]
+pub fn attention_sink_decode_ex(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k_sink: &DenseTensor,
+    v_sink: &DenseTensor,
+    k_win: &DenseTensor,
+    v_win: &DenseTensor,
+    scale: f32,
+    logit_softcap: Option<f32>,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
     ensure_contiguous!(ctx, q, k_sink, v_sink, k_win, v_win);
     if q.rank() != 3 || k_sink.rank() != 3 || k_win.rank() != 3 {
         return Err(ComputeError::InvalidArgument(
-            "attention_sink_decode expects q [B,H_q,D] and k/v [S,H_kv,D]",
+            "attention_sink_decode_ex expects q [B,H_q,D] and k/v [S,H_kv,D]",
         ));
     }
     let b = q.dims()[0];
@@ -420,12 +436,12 @@ pub fn attention_sink_decode(
         scale,
         is_causal: false,
         sliding_window: None,
-        logit_softcap: None,
+        logit_softcap,
     };
     let cu_q = i32_tensor_from_slice(ctx, &[2], &[0, b as i32])?;
     if s_sink == 0 && s_win == 0 {
         return Err(ComputeError::InvalidArgument(
-            "attention_sink_decode requires non-empty sink or window KV",
+            "attention_sink_decode_ex requires non-empty sink or window KV",
         ));
     }
     if s_sink == 0 {
