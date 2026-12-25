@@ -71,10 +71,16 @@ def as_tensor(data: Any, dtype: Any = None, device: Any = None) -> Tensor:
 
 
 def zeros(*size: Any, dtype: Any = None, device: Any = "cpu") -> Tensor:
-    return _make_tensor(np.zeros(_parse_shape(size), dtype=_np_dtype(dtype)), device=device)
+    shape = list(_parse_shape(size))
+    if dtype is None and shape:
+        return Tensor.zeros(shape, device=str(device))
+    return _make_tensor(np.zeros(tuple(shape), dtype=_np_dtype(dtype)), device=device)
 
 
 def zeros_like(input: Any, dtype: Any = None, device: Any = None) -> Tensor:
+    if isinstance(input, Tensor) and dtype is None and input.is_floating_point() and input.element_size() == 4:
+        dev = str(device) if device is not None else _tensor_device(input)
+        return Tensor.zeros(list(input.shape), device=dev)
     arr = _to_np(input)
     dev = str(device) if device is not None else _tensor_device(input)
     dt = _np_dtype(dtype) if dtype is not None else arr.dtype
@@ -82,10 +88,16 @@ def zeros_like(input: Any, dtype: Any = None, device: Any = None) -> Tensor:
 
 
 def ones(*size: Any, dtype: Any = None, device: Any = "cpu") -> Tensor:
-    return _make_tensor(np.ones(_parse_shape(size), dtype=_np_dtype(dtype)), device=device)
+    shape = list(_parse_shape(size))
+    if dtype is None and shape:
+        return Tensor.ones(shape, device=str(device))
+    return _make_tensor(np.ones(tuple(shape), dtype=_np_dtype(dtype)), device=device)
 
 
 def ones_like(input: Any, dtype: Any = None, device: Any = None) -> Tensor:
+    if isinstance(input, Tensor) and dtype is None and input.is_floating_point() and input.element_size() == 4:
+        dev = str(device) if device is not None else _tensor_device(input)
+        return Tensor.ones(list(input.shape), device=dev)
     arr = _to_np(input)
     dev = str(device) if device is not None else _tensor_device(input)
     dt = _np_dtype(dtype) if dtype is not None else arr.dtype
@@ -93,12 +105,21 @@ def ones_like(input: Any, dtype: Any = None, device: Any = None) -> Tensor:
 
 
 def full(size: Sequence[int], fill_value: Any, dtype: Any = None, device: Any = "cpu") -> Tensor:
-    shape = (int(size),) if isinstance(size, int) else tuple(int(s) for s in size)
+    shape = [int(size)] if isinstance(size, int) else [int(s) for s in size]
+    if dtype is None and isinstance(fill_value, float) and shape:
+        t = Tensor.zeros(shape, device=str(device))
+        t.fill_(float(fill_value))
+        return t
     dt = _np_dtype(dtype) if dtype is not None else (np.float32 if isinstance(fill_value, float) else np.int64 if isinstance(fill_value, int) else np.float32)
-    return _from_np(np.full(shape, fill_value, dtype=dt), device=str(device))
+    return _from_np(np.full(tuple(shape), fill_value, dtype=dt), device=str(device))
 
 
 def full_like(input: Any, fill_value: Any, dtype: Any = None, device: Any = None) -> Tensor:
+    if isinstance(input, Tensor) and dtype is None and input.is_floating_point() and input.element_size() == 4:
+        dev = str(device) if device is not None else _tensor_device(input)
+        t = Tensor.zeros(list(input.shape), device=dev)
+        t.fill_(float(fill_value))
+        return t
     arr = _to_np(input)
     dev = str(device) if device is not None else _tensor_device(input)
     dt = _np_dtype(dtype) if dtype is not None else arr.dtype

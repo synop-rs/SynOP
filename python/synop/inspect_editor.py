@@ -10,6 +10,7 @@ import math
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
+from synop._core import Tensor, inspect as _rinspect
 from synop.ops._common import _from_np, _tensor_device, _to_np, strict_finite
 
 
@@ -183,6 +184,52 @@ def audit_tensor(
 ) -> TensorAuditReport:
     cfg = config if config is not None else WeightAuditConfig()
     arr = _to_np(tensor, dtype=np.float64)
+    mat, rows, cols = _matrix_2d(arr)
+    spec, eff_rank, cond = _spectral_and_rank(mat)
+
+    if isinstance(tensor, Tensor) and hasattr(_rinspect, "audit_weight_tensor"):
+        rd = _rinspect.audit_weight_tensor(
+            tensor,
+            name,
+            float(cfg.dead_row_eps),
+            float(cfg.max_abs_threshold),
+            float(cfg.max_spectral_norm),
+            float(cfg.collapse_cos_threshold),
+            int(cfg.spectral_power_iters),
+            int(cfg.max_reported_indices),
+        )
+        rust_spec = float(rd["estimated_spectral_norm"])
+        final_spec = spec if min(rows, cols) <= 256 else rust_spec
+        spectral_bad = rows >= 2 and final_spec > cfg.max_spectral_norm
+        is_clean = (
+            int(rd["nan_count"]) == 0
+            and int(rd["pos_inf_count"]) == 0
+            and int(rd["neg_inf_count"]) == 0
+            and int(rd["exploding_count"]) == 0
+            and not rd["dead_rows"]
+            and not rd["collapsed_rows"]
+            and not spectral_bad
+        )
+        return TensorAuditReport(
+            name=str(rd["name"]),
+            shape=tuple(int(s) for s in rd["shape"]),
+            numel=int(rd["numel"]),
+            nan_count=int(rd["nan_count"]),
+            pos_inf_count=int(rd["pos_inf_count"]),
+            neg_inf_count=int(rd["neg_inf_count"]),
+            nan_indices=[int(i) for i in rd["nan_indices"]],
+            inf_indices=[int(i) for i in rd["inf_indices"]],
+            dead_rows=[int(r) for r in rd["dead_rows"]],
+            exploding_count=int(rd["exploding_count"]),
+            exploding_indices=[int(i) for i in rd["exploding_indices"]],
+            collapsed_rows=[int(r) for r in rd["collapsed_rows"]],
+            estimated_spectral_norm=final_spec,
+            effective_rank=eff_rank,
+            condition_number=cond,
+            max_abs_finite=float(rd["max_abs_finite"]),
+            is_clean=is_clean,
+        )
+
     flat = arr.reshape(-1)
     nan_idx = np.flatnonzero(np.isnan(flat))
     pos_inf_idx = np.flatnonzero(np.isposinf(flat))
@@ -194,7 +241,6 @@ def audit_tensor(
     max_abs = float(np.max(finite_vals)) if finite_vals.size else 0.0
     exp_idx = np.flatnonzero(finite_mask & (np.abs(flat) > cfg.max_abs_threshold))
 
-    mat, rows, cols = _matrix_2d(arr)
     dead_rows: List[int] = []
     collapsed_rows: List[int] = []
     if rows >= 2 and cols >= 2:
@@ -215,7 +261,6 @@ def audit_tensor(
                         marked.add(j)
                         collapsed_rows.append(j)
 
-    spec, eff_rank, cond = _spectral_and_rank(mat)
     spectral_bad = rows >= 2 and spec > cfg.max_spectral_norm
     is_clean = (
         nan_idx.size == 0
@@ -439,8 +484,20 @@ def patch_weights(
     indices_or_mask: Any,
     values: Any,
 ) -> WeightEditReceipt:
-    """Explicitly updates elements selected by flat indices, coordinate tuple, or boolean mask."""
+    """Explicitly updates elements selected by flat indices, coordinate tuple, or boolean mask (Rust fast path)."""
     param = _get_param(model, param_name)
+    if (
+        isinstance(param.data, Tensor)
+        and not isinstance(indices_or_mask, tuple)
+        and not (isinstance(indices_or_mask, np.ndarray) and indices_or_mask.dtype == np.bool_)
+        and hasattr(_rinspect, "edit_patch_indices")
+    ):
+        idx_list = [int(i) for i in np.asarray(indices_or_mask, dtype=np.int64).reshape(-1)]
+        val_arr = np.asarray(values, dtype=np.float32)
+        val_list = [float(val_arr)] * len(idx_list) if val_arr.ndim == 0 else [float(v) for v in val_arr.reshape(-1)]
+        new_t, rd = _rinspect.edit_patch_indices(param.data, param_name, idx_list, val_list)
+        param.set_data(new_t)
+        return WeightEditReceipt(**rd)
     before = _to_np(param.data)
     after = before.astype(np.float64, copy=True)
     if isinstance(indices_or_mask, np.ndarray) and indices_or_mask.dtype == np.bool_:
@@ -467,6 +524,20 @@ def reinit_rows(
 ) -> WeightEditReceipt:
     """Explicitly reinitializes only the specified rows using `kaiming`, `xavier`, or `orthogonal`."""
     param = _get_param(model, param_name)
+    if (
+        method in ("kaiming", "xavier")
+        and isinstance(param.data, Tensor)
+        and hasattr(_rinspect, "edit_reinit_rows")
+    ):
+        shape = param.data.shape
+        n_rows = int(shape[0]) if len(shape) >= 2 else 1
+        cols = int(np.prod(shape[1:])) if len(shape) >= 2 else int(param.data.numel)
+        row_list = [int(r) for r in rows if 0 <= int(r) < n_rows]
+        std = math.sqrt(2.0 / max(cols, 1)) if method == "kaiming" else math.sqrt(2.0 / max(n_rows + cols, 1))
+        new_t, rd = _rinspect.edit_reinit_rows(param.data, param_name, row_list, float(std), int(seed))
+        param.set_data(new_t)
+        rd["operation"] = f"reinit_rows({method})"
+        return WeightEditReceipt(**rd)
     before = _to_np(param.data)
     after = before.astype(np.float64, copy=True)
     mat, n_rows, cols = _matrix_2d(after)
@@ -497,8 +568,12 @@ def rescale_spectral(
     param_name: str,
     max_sigma: float,
 ) -> WeightEditReceipt:
-    """Uniformly scales a 2D+ parameter so its spectral norm is <= `max_sigma` (preserving direction)."""
+    """Uniformly scales a 2D+ parameter so its spectral norm is <= `max_sigma` (Rust `synop_inspect::WeightEditor`)."""
     param = _get_param(model, param_name)
+    if isinstance(param.data, Tensor) and hasattr(_rinspect, "edit_rescale_spectral"):
+        new_t, rd = _rinspect.edit_rescale_spectral(param.data, param_name, float(max_sigma), 10)
+        param.set_data(new_t)
+        return WeightEditReceipt(**rd)
     before = _to_np(param.data)
     after = before.astype(np.float64, copy=True)
     mat, _, _ = _matrix_2d(after)
@@ -516,15 +591,22 @@ def project_out_direction(
     direction: Any,
     axis: str = "input",
 ) -> WeightEditReceipt:
-    """Orthogonally removes unit vector `u` from `W`: `W(I - u u^T)` (`axis='input'`) or `(I - u u^T)W` (`axis='output'`)."""
+    """Orthogonally removes unit vector `u` from `W`: `W(I - u u^T)` (`axis='input'`, Rust native) or `(I - u u^T)W`."""
     param = _get_param(model, param_name)
-    before = _to_np(param.data)
-    after = before.astype(np.float64, copy=True)
-    mat, rows, cols = _matrix_2d(after)
     u = _to_np(direction, dtype=np.float64).reshape(-1)
     nrm = float(np.linalg.norm(u))
     if nrm <= 1e-12:
         raise ValueError("Direction vector must have non-zero norm")
+    if axis == "input" and isinstance(param.data, Tensor) and hasattr(_rinspect, "edit_project_out_direction"):
+        cols = int(np.prod(param.data.shape[1:])) if len(param.data.shape) >= 2 else int(param.data.numel)
+        if u.size != cols:
+            raise ValueError(f"Input direction length {u.size} != weight cols {cols}")
+        new_t, rd = _rinspect.edit_project_out_direction(param.data, param_name, [float(v) for v in u])
+        param.set_data(new_t)
+        return WeightEditReceipt(**rd)
+    before = _to_np(param.data)
+    after = before.astype(np.float64, copy=True)
+    mat, rows, cols = _matrix_2d(after)
     u = u / nrm
     if axis == "input":
         if u.size != cols:

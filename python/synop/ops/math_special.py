@@ -6,7 +6,8 @@ import math
 from typing import Any, Tuple
 import numpy as np
 
-from synop.ops._common import _from_np, _tensor_device, _to_np, _wrap_like
+from synop._core import Tensor, compute as _compute
+from synop.ops._common import _from_np, _tensor_device, _to_np, _wrap_like, is_strict_finite, verify_finite
 
 _vec_erf = np.vectorize(math.erf, otypes=[np.float64])
 _vec_erfc = np.vectorize(math.erfc, otypes=[np.float64])
@@ -93,24 +94,36 @@ _vec_i0 = np.vectorize(_bessel_i0_scalar, otypes=[np.float64])
 
 
 def erf(x: Any):
+    if isinstance(x, Tensor) and x.is_floating_point() and x.element_size() == 4 and hasattr(_compute, "erf_tensor"):
+        out = _compute.erf_tensor(x)
+        return verify_finite(out, "erf") if is_strict_finite() else out
     a = _to_np(x)
     out = _vec_erf(a.astype(np.float64)).astype(a.dtype if np.issubdtype(a.dtype, np.floating) else np.float32)
     return _wrap_like(out, x)
 
 
 def erfc(x: Any):
+    if isinstance(x, Tensor) and x.is_floating_point() and x.element_size() == 4 and hasattr(_compute, "erfc_tensor"):
+        out = _compute.erfc_tensor(x)
+        return verify_finite(out, "erfc") if is_strict_finite() else out
     a = _to_np(x)
     out = _vec_erfc(a.astype(np.float64)).astype(a.dtype if np.issubdtype(a.dtype, np.floating) else np.float32)
     return _wrap_like(out, x)
 
 
 def lgamma(x: Any):
+    if isinstance(x, Tensor) and x.is_floating_point() and x.element_size() == 4 and hasattr(_compute, "lgamma_tensor"):
+        out = _compute.lgamma_tensor(x)
+        return verify_finite(out, "lgamma") if is_strict_finite() else out
     a = _to_np(x)
     out = _vec_lgamma(a.astype(np.float64)).astype(a.dtype if np.issubdtype(a.dtype, np.floating) else np.float32)
     return _wrap_like(out, x)
 
 
 def digamma(x: Any):
+    if isinstance(x, Tensor) and x.is_floating_point() and x.element_size() == 4 and hasattr(_compute, "digamma_tensor"):
+        out = _compute.digamma_tensor(x)
+        return verify_finite(out, "digamma") if is_strict_finite() else out
     a = _to_np(x)
     out = _vec_digamma(a.astype(np.float64)).astype(a.dtype if np.issubdtype(a.dtype, np.floating) else np.float32)
     return _wrap_like(out, x)

@@ -13,6 +13,7 @@ mod backward_optim;
 mod core_ops;
 mod granular_ops;
 mod losses_rng;
+mod special_math;
 mod tensor_spectral;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -455,6 +456,14 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     ] {
         m.add(alias, m.getattr(raw)?)?;
     }
+    m.add_function(wrap_pyfunction!(special_math::py_erf_tensor, &m)?)?;
+    m.add_function(wrap_pyfunction!(special_math::py_erfc_tensor, &m)?)?;
+    m.add_function(wrap_pyfunction!(special_math::py_lgamma_tensor, &m)?)?;
+    m.add_function(wrap_pyfunction!(special_math::py_digamma_tensor, &m)?)?;
+    m.add("erf_tensor", m.getattr("py_erf_tensor")?)?;
+    m.add("erfc_tensor", m.getattr("py_erfc_tensor")?)?;
+    m.add("lgamma_tensor", m.getattr("py_lgamma_tensor")?)?;
+    m.add("digamma_tensor", m.getattr("py_digamma_tensor")?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

@@ -11,6 +11,7 @@
 
 mod analyzers;
 mod sessions;
+mod weight_editor_py;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -114,6 +115,11 @@ pub fn register_inspect_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(analyze_moe_routing, &m)?)?;
     m.add_function(wrap_pyfunction!(analyze_spike_rates, &m)?)?;
     m.add_function(wrap_pyfunction!(analyze_logit_entropy, &m)?)?;
+    m.add_function(wrap_pyfunction!(weight_editor_py::audit_weight_tensor, &m)?)?;
+    m.add_function(wrap_pyfunction!(weight_editor_py::edit_patch_indices, &m)?)?;
+    m.add_function(wrap_pyfunction!(weight_editor_py::edit_reinit_rows, &m)?)?;
+    m.add_function(wrap_pyfunction!(weight_editor_py::edit_rescale_spectral, &m)?)?;
+    m.add_function(wrap_pyfunction!(weight_editor_py::edit_project_out_direction, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }
