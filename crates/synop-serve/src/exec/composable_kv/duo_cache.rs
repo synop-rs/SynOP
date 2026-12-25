@@ -214,6 +214,15 @@ impl DuoSplitRuntime {
         }
     }
 
+    pub(crate) fn set_chunked_two_stage_threshold(&mut self, threshold: usize) {
+        if let Some(ret) = self.ret_cache.as_mut() {
+            ret.set_chunked_two_stage_threshold(threshold);
+        }
+        if let Some(str_c) = self.str_cache.as_mut() {
+            str_c.set_chunked_two_stage_threshold(threshold);
+        }
+    }
+
     pub(crate) fn init_sequence(&mut self, seq_id: u64) {
         self.seq_seen_lens.insert(seq_id, 0);
         if let Some(ret) = self.ret_cache.as_mut() {
@@ -384,6 +393,25 @@ impl DuoSplitRuntime {
             seen.saturating_sub(rewind_delta)
         };
         Ok(())
+    }
+
+    pub(crate) fn compact_sequence_pinned_prefix(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+        pinned_prefix_len: usize,
+        recent_window: usize,
+    ) -> ServeResult<usize> {
+        if !self.seq_seen_lens.contains_key(&seq_id) {
+            return Err(ServeError::InvalidConfig {
+                reason: "unknown seq_id in compact_sequence_pinned_prefix",
+            });
+        }
+        if let Some(ret) = self.ret_cache.as_mut() {
+            ret.compact_sequence_pinned_prefix(ctx, seq_id, pinned_prefix_len, recent_window)
+        } else {
+            Ok(0)
+        }
     }
 
     fn check_layer_and_heads(

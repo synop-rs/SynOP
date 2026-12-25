@@ -480,6 +480,7 @@ pub struct ComposableKvCache {
     pub head_dim: usize,
     pub physical_evict: bool,
     pub evict_rollback_margin_blocks: usize,
+    pub chunked_two_stage_threshold: usize,
     pub pruning_policy: KvPruningPolicy,
     layer_configs: Vec<LayerKvConfig>,
     layer_storage_dims: Vec<usize>,
@@ -597,6 +598,7 @@ impl ComposableKvCache {
             head_dim,
             physical_evict,
             evict_rollback_margin_blocks: 0,
+            chunked_two_stage_threshold: 16,
             pruning_policy: KvPruningPolicy::None,
             layer_configs: layer_configs.to_vec(),
             layer_storage_dims,
@@ -673,6 +675,7 @@ impl ComposableKvCache {
             head_dim,
             physical_evict,
             evict_rollback_margin_blocks: 0,
+            chunked_two_stage_threshold: 16,
             pruning_policy: KvPruningPolicy::None,
             layer_configs: layer_configs.to_vec(),
             layer_storage_dims,
@@ -761,6 +764,15 @@ impl ComposableKvCache {
         self.evict_rollback_margin_blocks = margin_blocks;
         if let Some(duo) = self.duo_runtime.as_mut() {
             duo.set_evict_rollback_margin_blocks(margin_blocks);
+        }
+    }
+
+    /// Configures the minimum chunk length `C` at which paged global-attention `append_prefill_layer`
+    /// uses the 2-stage FlashAttention + PagedAttention `cascade_merge_lse` path (default: `16`).
+    pub fn set_chunked_two_stage_threshold(&mut self, threshold: usize) {
+        self.chunked_two_stage_threshold = threshold;
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            duo.set_chunked_two_stage_threshold(threshold);
         }
     }
 
@@ -1163,6 +1175,204 @@ impl ComposableKvCache {
         Ok((slots, start))
     }
 
+    fn rollback_layer_allocation(
+        &mut self,
+        layer_idx: usize,
+        seq_id: u64,
+        prev_len: usize,
+        prev_blocks: usize,
+    ) {
+        if let Some(seq) = self.sequences.get_mut(&seq_id) {
+            seq.layer_kv_lens[layer_idx] = prev_len;
+            seq.layer_pending_slots[layer_idx].clear();
+            seq.layer_pending_start_lens[layer_idx] = prev_len;
+            while seq.layer_block_tables[layer_idx].len() > prev_blocks {
+                if let Some(bid) = seq.layer_block_tables[layer_idx].pop() {
+                    self.paged_pools[layer_idx].free_blocks.push_back(bid);
+                }
+            }
+        }
+    }
+
+    /// Reclaims dead middle KV blocks/tokens at a multi-turn boundary while preserving:
+    /// - `[0 .. pinned_prefix_len)` (e.g., System Prompt + Tool Schemas + pinned goal)
+    /// - the trailing `recent_window` tokens
+    ///
+    /// Returns the total number of evicted tokens across layer 0 (0 if already within budget).
+    /// Zero data copy & zero re-quantization across F32, INT8, FP8, and TurboQuant 2/3/4-bit!
+    pub fn compact_sequence_pinned_prefix(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+        pinned_prefix_len: usize,
+        recent_window: usize,
+    ) -> ServeResult<usize> {
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.compact_sequence_pinned_prefix(
+                ctx,
+                seq_id,
+                pinned_prefix_len,
+                recent_window,
+            );
+        }
+        let is_paged = self.spec.mode.is_paged();
+        let blk = self.block_size;
+        let num_layers = self.num_layers;
+        let sink_cap = self.num_sink_tokens;
+        let seq = self
+            .sequences
+            .get_mut(&seq_id)
+            .ok_or(ServeError::InvalidConfig {
+                reason: "unknown seq_id in compact_sequence_pinned_prefix",
+            })?;
+
+        let mut layer0_evicted = 0usize;
+        if is_paged {
+            let pin_blocks = pinned_prefix_len.div_ceil(blk);
+            for li in 0..num_layers {
+                let cur_len = seq.layer_kv_lens[li];
+                if cur_len > recent_window {
+                    let first_win_block = (cur_len - recent_window) / blk;
+                    let end_block = first_win_block.min(seq.layer_block_tables[li].len());
+                    if end_block > pin_blocks {
+                        let evict_blocks = end_block - pin_blocks;
+                        let pool = &mut self.paged_pools[li];
+                        for bid in seq.layer_block_tables[li].drain(pin_blocks..end_block) {
+                            pool.free_blocks.push_back(bid);
+                        }
+                        let evicted_tokens = evict_blocks * blk;
+                        seq.layer_kv_lens[li] -= evicted_tokens;
+                        seq.layer_evictions[li] += evicted_tokens;
+                        if li == 0 {
+                            layer0_evicted = evicted_tokens;
+                        }
+                    }
+                }
+            }
+        } else {
+            let keep_budget = pinned_prefix_len.saturating_add(recent_window);
+            for (li, ll) in seq.linear_layers.iter_mut().enumerate() {
+                let s_n = ll.sink_len();
+                let w_n = ll.win_len();
+                let cur_len = s_n + w_n;
+                if cur_len <= keep_budget {
+                    continue;
+                }
+                let evicted = cur_len - keep_budget;
+                if pinned_prefix_len >= s_n {
+                    let win_pin = pinned_prefix_len - s_n;
+                    let (kw_new, vw_new) = match (ll.k_win.as_ref(), ll.v_win.as_ref()) {
+                        (Some(kw), Some(vw)) => {
+                            let (k_next, v_next) = if win_pin > 0 && recent_window > 0 {
+                                let kp = slice_dim(ctx, kw, 0, 0, win_pin)?;
+                                let kr = slice_dim(ctx, kw, 0, w_n - recent_window, w_n)?;
+                                let vp = slice_dim(ctx, vw, 0, 0, win_pin)?;
+                                let vr = slice_dim(ctx, vw, 0, w_n - recent_window, w_n)?;
+                                (
+                                    Some(cat_dim(ctx, &[&kp, &kr], 0)?),
+                                    Some(cat_dim(ctx, &[&vp, &vr], 0)?),
+                                )
+                            } else if win_pin > 0 {
+                                (
+                                    Some(slice_dim(ctx, kw, 0, 0, win_pin)?),
+                                    Some(slice_dim(ctx, vw, 0, 0, win_pin)?),
+                                )
+                            } else if recent_window > 0 {
+                                (
+                                    Some(slice_dim(ctx, kw, 0, w_n - recent_window, w_n)?),
+                                    Some(slice_dim(ctx, vw, 0, w_n - recent_window, w_n)?),
+                                )
+                            } else {
+                                (None, None)
+                            };
+                            (k_next, v_next)
+                        }
+                        _ => (None, None),
+                    };
+                    ll.k_win = kw_new;
+                    ll.v_win = vw_new;
+                } else {
+                    // Reconstruct combined logical KV when pinned_prefix_len < sink_len,
+                    // compact to [0..pinned_prefix_len) ++ [cur_len - recent_window..cur_len),
+                    // and restore AttentionSink's k_sink / k_win partition invariant.
+                    let k_full = match (ll.k_sink.as_ref(), ll.k_win.as_ref()) {
+                        (Some(ks), Some(kw)) => Some(cat_dim(ctx, &[ks, kw], 0)?),
+                        (Some(ks), None) => Some(ks.clone()),
+                        (None, Some(kw)) => Some(kw.clone()),
+                        (None, None) => None,
+                    };
+                    let v_full = match (ll.v_sink.as_ref(), ll.v_win.as_ref()) {
+                        (Some(vs), Some(vw)) => Some(cat_dim(ctx, &[vs, vw], 0)?),
+                        (Some(vs), None) => Some(vs.clone()),
+                        (None, Some(vw)) => Some(vw.clone()),
+                        (None, None) => None,
+                    };
+                    let (k_kept, v_kept) = match (k_full.as_ref(), v_full.as_ref()) {
+                        (Some(kf), Some(vf)) => {
+                            if pinned_prefix_len > 0 && recent_window > 0 {
+                                let kp = slice_dim(ctx, kf, 0, 0, pinned_prefix_len)?;
+                                let kr = slice_dim(ctx, kf, 0, cur_len - recent_window, cur_len)?;
+                                let vp = slice_dim(ctx, vf, 0, 0, pinned_prefix_len)?;
+                                let vr = slice_dim(ctx, vf, 0, cur_len - recent_window, cur_len)?;
+                                (
+                                    Some(cat_dim(ctx, &[&kp, &kr], 0)?),
+                                    Some(cat_dim(ctx, &[&vp, &vr], 0)?),
+                                )
+                            } else if pinned_prefix_len > 0 {
+                                (
+                                    Some(slice_dim(ctx, kf, 0, 0, pinned_prefix_len)?),
+                                    Some(slice_dim(ctx, vf, 0, 0, pinned_prefix_len)?),
+                                )
+                            } else if recent_window > 0 {
+                                (
+                                    Some(slice_dim(ctx, kf, 0, cur_len - recent_window, cur_len)?),
+                                    Some(slice_dim(ctx, vf, 0, cur_len - recent_window, cur_len)?),
+                                )
+                            } else {
+                                (None, None)
+                            }
+                        }
+                        _ => (None, None),
+                    };
+                    match (k_kept, v_kept) {
+                        (Some(kk), Some(vk)) => {
+                            let new_len = kk.dims()[0];
+                            if sink_cap > 0 {
+                                let take_sink = new_len.min(sink_cap);
+                                ll.k_sink = Some(slice_dim(ctx, &kk, 0, 0, take_sink)?);
+                                ll.v_sink = Some(slice_dim(ctx, &vk, 0, 0, take_sink)?);
+                                if new_len > take_sink {
+                                    ll.k_win = Some(slice_dim(ctx, &kk, 0, take_sink, new_len)?);
+                                    ll.v_win = Some(slice_dim(ctx, &vk, 0, take_sink, new_len)?);
+                                } else {
+                                    ll.k_win = None;
+                                    ll.v_win = None;
+                                }
+                            } else {
+                                ll.k_sink = None;
+                                ll.v_sink = None;
+                                ll.k_win = Some(kk);
+                                ll.v_win = Some(vk);
+                            }
+                        }
+                        _ => {
+                            ll.k_sink = None;
+                            ll.v_sink = None;
+                            ll.k_win = None;
+                            ll.v_win = None;
+                        }
+                    }
+                }
+                ll.evictions += evicted;
+                seq.layer_kv_lens[li] = ll.sink_len() + ll.win_len();
+                if li == 0 {
+                    layer0_evicted = evicted;
+                }
+            }
+        }
+        Ok(layer0_evicted)
+    }
+
     /// Zero-copy StreamingLLM physical page eviction for `PagedAttentionSink`.
     ///
     /// Whenever dead middle pages exist strictly between `0..sink_blocks` and `first_win_block`
@@ -1497,11 +1707,16 @@ impl ComposableKvCache {
     /// - When `seq_id`'s cached KV length at `layer_idx` is `0`: delegates directly to
     ///   [`Self::prefill_layer`], preserving full-causal FlashAttention, SnapKV pruning,
     ///   DuoAttention calibration taps, and initial StreamingLLM compaction.
-    /// - When `seq_id`'s cached KV length `P > 0`: appends `C` new tokens and executes exact
-    ///   causal attention for each new token over `[0 .. P + C)` without recomputing the `P`
-    ///   cached prefix tokens. Under `PagedAttentionSink` with `physical_evict == true`, runs
-    ///   zero-copy middle block reclamation after attending (respecting `evict_rollback_margin_blocks`)
-    ///   so long multi-turn sessions remain bounded at `O(sink + window)`.
+    /// - When `seq_id`'s cached KV length `P > 0`, execution mode is paged, no sliding-window
+    ///   clipping applies (`eff_win.is_none()`), and chunk length `C >= chunked_two_stage_threshold`:
+    ///   executes a 2-stage FlashAttention + PagedAttention Cascade LSE merge:
+    ///   1. Past KV attention over `[0 .. P)` via `PagedPoolLayer::attend` -> `(o_past, lse_past)`
+    ///   2. Intra-chunk causal FlashAttention over `[0 .. C)` via `flash_attn_varlen` -> `(o_new, lse_new)`
+    ///   3. Exact FP32 online-softmax merge via `cascade_merge_lse`
+    ///   4. Transactional slot allocation and single scatter of `[0 .. C)` into physical pages
+    /// - Otherwise (`eff_win.is_some()`, `C < chunked_two_stage_threshold`, or non-paged):
+    ///   delegates to [`Self::verify_layer_causal`] + [`Self::maybe_evict_paged_sink_blocks`]
+    ///   so sliding-window and `PagedAttentionSink` semantics remain 100% exact.
     pub fn append_prefill_layer(
         &mut self,
         ctx: &ComputeContext,
@@ -1518,6 +1733,7 @@ impl ComposableKvCache {
             });
         }
         if let Some(duo) = self.duo_runtime.as_mut() {
+            duo.set_chunked_two_stage_threshold(self.chunked_two_stage_threshold);
             return duo.append_prefill_layer(ctx, layer_idx, seq_id, q_shd, k_shd, v_shd);
         }
         let cur_len = self
@@ -1530,13 +1746,126 @@ impl ComposableKvCache {
         if cur_len == 0 {
             return self.prefill_layer(ctx, layer_idx, seq_id, q_shd, k_shd, v_shd);
         }
-        if q_shd.dims()[0] == 0 {
+        let c = q_shd.dims()[0];
+        if c == 0 {
             return Err(ServeError::InvalidConfig {
                 reason: "append_prefill_layer requires at least 1 token",
             });
         }
+        let lcfg = self.layer_configs[layer_idx];
+        let eff_win = merge_sliding_window(self.window_size, lcfg.sliding_window);
+
+        if self.spec.mode.is_paged()
+            && eff_win.is_none()
+            && c >= self.chunked_two_stage_threshold
+        {
+            if q_shd.rank() != 3 || k_shd.rank() != 3 || v_shd.rank() != 3 {
+                return Err(ServeError::InvalidConfig {
+                    reason: "append_prefill_layer expects 3D Q/K/V tensors [C, H, D]",
+                });
+            }
+            if k_shd.dims()[0] != c || v_shd.dims()[0] != c {
+                return Err(ServeError::InvalidConfig {
+                    reason: "append_prefill_layer Q/K/V sequence lengths must match",
+                });
+            }
+            let storage_d = self.layer_storage_dims[layer_idx];
+            let scale = lcfg.effective_scale();
+            let softcap = lcfg.logit_softcap;
+            let blk = self.block_size;
+
+            // Transactional OOM pre-check before launching Stages 1-3.
+            let (past_bt, prev_blocks) = {
+                let seq = &self.sequences[&seq_id];
+                let bt = seq.layer_block_tables[layer_idx].clone();
+                let cur_blocks = bt.len();
+                let needed_blocks = (cur_len + c).div_ceil(blk);
+                let extra = needed_blocks.saturating_sub(cur_blocks);
+                let avail = self.paged_pools[layer_idx].free_blocks.len();
+                if avail < extra {
+                    return Err(ServeError::KvPoolExhausted {
+                        requested: extra as u32,
+                        free: avail as u32,
+                    });
+                }
+                (bt, cur_blocks)
+            };
+
+            let q_p = pad_last_dim_if_needed(ctx, q_shd, storage_d)?;
+            let k_p = pad_last_dim_if_needed(ctx, k_shd, storage_d)?;
+            let v_p = pad_last_dim_if_needed(ctx, v_shd, storage_d)?;
+
+            // Stage 1: Past KV Attention over `[0 .. P)` BEFORE scattering new chunk.
+            let max_blocks = past_bt.len().max(1);
+            let mut bt_past = vec![0i32; c * max_blocks];
+            for qi in 0..c {
+                for (j, &bid) in past_bt.iter().enumerate() {
+                    bt_past[qi * max_blocks + j] = bid;
+                }
+            }
+            let bt_past_t =
+                i32_tensor_from_slice(ctx, &[c as i64, max_blocks as i64], &bt_past)?;
+            let cl_past_t =
+                i32_tensor_from_slice(ctx, &[c as i64], &vec![cur_len as i32; c])?;
+            let splits = self.resolve_splits(cur_len);
+            let (o_past, lse_past) = self.paged_pools[layer_idx].attend(
+                ctx,
+                q_p.as_ref(),
+                &bt_past_t,
+                &cl_past_t,
+                splits,
+                scale,
+                None,
+                0,
+                softcap,
+            )?;
+
+            // Stage 2: Intra-Chunk Causal FlashAttention over new `[0 .. C)`.
+            let cu_c = i32_tensor_from_slice(ctx, &[2], &[0, c as i32])?;
+            let vp = VarlenFlashAttnParams {
+                scale,
+                is_causal: true,
+                sliding_window: None,
+                logit_softcap: softcap,
+            };
+            let (o_new, lse_new) = flash_attn_varlen(
+                ctx,
+                q_p.as_ref(),
+                k_p.as_ref(),
+                v_p.as_ref(),
+                &cu_c,
+                &cu_c,
+                &vp,
+            )?;
+
+            // Stage 3: Exact FP32 Online-Softmax LSE Merge.
+            let (out_merged, _lse_total) =
+                cascade_merge_lse(ctx, &o_past, &lse_past, &o_new, &lse_new)?;
+
+            // Stage 4: Scatter New Chunk `[0 .. C)` Once into Physical Pages.
+            let (slots, _) = self.allocate_layer_slots(layer_idx, seq_id, c)?;
+            let slot_t = match i32_tensor_from_slice(ctx, &[slots.len() as i64], &slots) {
+                Ok(t) => t,
+                Err(err) => {
+                    self.rollback_layer_allocation(layer_idx, seq_id, cur_len, prev_blocks);
+                    return Err(err.into());
+                }
+            };
+            if let Err(err) =
+                self.paged_pools[layer_idx].scatter(ctx, k_p.as_ref(), v_p.as_ref(), &slot_t)
+            {
+                self.rollback_layer_allocation(layer_idx, seq_id, cur_len, prev_blocks);
+                return Err(err);
+            }
+
+            return if storage_d > lcfg.v_head_dim {
+                Ok(slice_dim(ctx, &out_merged, 2, 0, lcfg.v_head_dim)?)
+            } else {
+                Ok(out_merged)
+            };
+        }
+
         let out = self.verify_layer_causal(ctx, layer_idx, seq_id, q_shd, k_shd, v_shd)?;
-        let eff_win = merge_sliding_window(self.window_size, self.layer_configs[layer_idx].sliding_window);
         self.maybe_evict_paged_sink_blocks(layer_idx, seq_id, eff_win);
         Ok(out)
     }

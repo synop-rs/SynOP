@@ -2613,3 +2613,1070 @@ fn cascade_prefix_lse_merge_zero_copy_rag_parity() {
         ));
     }
 }
+
+#[test]
+fn two_stage_chunked_append_prefill_exact_parity_vs_full_and_verify() {
+    let ctx = ComputeContext::cpu(4).unwrap();
+    let (num_layers, h_q, h_kv, head_dim) = (2usize, 8usize, 4usize, 64usize);
+    let p_len = 48usize;
+    let c_len = 32usize;
+    let total_len = p_len + c_len; // 80 tokens
+    let dec_steps = 3usize;
+    let layer_cfgs = vec![LayerKvConfig::uniform(h_kv, head_dim); num_layers];
+
+    // Generate deterministic 80-token full Q/K/V + 3 follow-up decode steps.
+    let mut q_all = Vec::with_capacity(num_layers);
+    let mut k_all = Vec::with_capacity(num_layers);
+    let mut v_all = Vec::with_capacity(num_layers);
+    for li in 0..num_layers {
+        let s0 = 13000 + (li as u64) * 100;
+        q_all.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[total_len as i64, h_q as i64, head_dim as i64],
+                &pseudo_vec(total_len * h_q * head_dim, s0 + 1),
+            )
+            .unwrap(),
+        );
+        k_all.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[total_len as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(total_len * h_kv * head_dim, s0 + 2),
+            )
+            .unwrap(),
+        );
+        v_all.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[total_len as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(total_len * h_kv * head_dim, s0 + 3),
+            )
+            .unwrap(),
+        );
+    }
+    let mut dec_steps_t = Vec::with_capacity(dec_steps);
+    for step in 0..dec_steps {
+        let mut per_layer = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            let s0 = 13500 + (step as u64) * 50 + (li as u64) * 10;
+            per_layer.push((
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[1, h_q as i64, head_dim as i64],
+                    &pseudo_vec(h_q * head_dim, s0 + 1),
+                )
+                .unwrap(),
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[1, h_kv as i64, head_dim as i64],
+                    &pseudo_vec(h_kv * head_dim, s0 + 2),
+                )
+                .unwrap(),
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[1, h_kv as i64, head_dim as i64],
+                    &pseudo_vec(h_kv * head_dim, s0 + 3),
+                )
+                .unwrap(),
+            ));
+        }
+        dec_steps_t.push(per_layer);
+    }
+
+    // 1. Single-shot reference prefill(80) with Paged+F32.
+    let paged_f32_spec = ServingComboSpec::new(
+        AttentionExecutionMode::PagedAttention {
+            block_size: 8,
+            num_blocks: 32,
+            num_splits: 2,
+        },
+        KvCompressionCodec::F32,
+    )
+    .unwrap();
+    let mut ref_full =
+        ComposableKvCache::new_with_layer_configs(&ctx, paged_f32_spec, &layer_cfgs).unwrap();
+    assert_eq!(ref_full.chunked_two_stage_threshold, 16);
+    ref_full.init_sequence(1);
+    ref_full.begin_append(1, total_len).unwrap();
+    let mut ref_tail = Vec::with_capacity(num_layers);
+    for li in 0..num_layers {
+        let out_full = ref_full
+            .prefill_layer(&ctx, li, 1, &q_all[li], &k_all[li], &v_all[li])
+            .unwrap();
+        ref_tail.push(
+            slice_dim(&ctx, &out_full, 0, p_len, total_len)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap(),
+        );
+    }
+    let mut ref_dec = vec![Vec::new(); num_layers];
+    for step in &dec_steps_t {
+        ref_full.begin_append(1, 1).unwrap();
+        for li in 0..num_layers {
+            let (ref qd, ref kd, ref vd) = step[li];
+            ref_dec[li] = ref_full
+                .decode_layer_batch(&ctx, li, &[1], qd, kd, vd)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+        }
+    }
+
+    // 2. Compare prefill(48) + append_prefill(32) [2-stage cascade_merge_lse] vs full prefill(80)
+    //    AND vs verify_layer_causal path (threshold = usize::MAX) across Paged+F32,
+    //    CascadePrefixPaged+F32, Paged+Fp8E4M3PerToken, and Paged+TurboQuant3BitQjl.
+    let specs = [
+        ("Paged+F32", paged_f32_spec, true, 0.999999f64),
+        (
+            "CascadePrefixPaged+F32",
+            ServingComboSpec::new(
+                AttentionExecutionMode::CascadePrefixPaged {
+                    block_size: 8,
+                    num_blocks: 32,
+                    num_splits: 2,
+                },
+                KvCompressionCodec::F32,
+            )
+            .unwrap(),
+            true,
+            0.999999f64,
+        ),
+        (
+            "Paged+Fp8E4M3PerToken",
+            ServingComboSpec::new(
+                AttentionExecutionMode::PagedAttention {
+                    block_size: 8,
+                    num_blocks: 32,
+                    num_splits: 2,
+                },
+                KvCompressionCodec::Fp8E4M3PerToken,
+            )
+            .unwrap(),
+            false,
+            0.995f64,
+        ),
+        (
+            "Paged+TQ3_QJL",
+            ServingComboSpec::new(
+                AttentionExecutionMode::PagedAttention {
+                    block_size: 8,
+                    num_blocks: 32,
+                    num_splits: 2,
+                },
+                KvCompressionCodec::TurboQuant3BitQjl,
+            )
+            .unwrap(),
+            false,
+            0.94f64,
+        ),
+    ];
+
+    for (label, spec, is_exact_f32, min_cos) in specs {
+        let mut two_stage =
+            ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+        let mut verify_path =
+            ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+        verify_path.set_chunked_two_stage_threshold(usize::MAX);
+        let mut single =
+            ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+
+        single.init_sequence(1);
+        single.begin_append(1, total_len).unwrap();
+        for li in 0..num_layers {
+            let _ = single
+                .prefill_layer(&ctx, li, 1, &q_all[li], &k_all[li], &v_all[li])
+                .unwrap();
+        }
+
+        for c in [&mut two_stage, &mut verify_path] {
+            c.init_sequence(1);
+            c.begin_append(1, p_len).unwrap();
+            for li in 0..num_layers {
+                let qp = slice_dim(&ctx, &q_all[li], 0, 0, p_len).unwrap();
+                let kp = slice_dim(&ctx, &k_all[li], 0, 0, p_len).unwrap();
+                let vp = slice_dim(&ctx, &v_all[li], 0, 0, p_len).unwrap();
+                let _ = c.prefill_layer(&ctx, li, 1, &qp, &kp, &vp).unwrap();
+                assert_eq!(c.layer_kv_seq_len(1, li), p_len);
+            }
+            c.begin_append(1, c_len).unwrap();
+        }
+
+        for li in 0..num_layers {
+            let qc = slice_dim(&ctx, &q_all[li], 0, p_len, total_len).unwrap();
+            let kc = slice_dim(&ctx, &k_all[li], 0, p_len, total_len).unwrap();
+            let vc = slice_dim(&ctx, &v_all[li], 0, p_len, total_len).unwrap();
+            let out_2s = two_stage
+                .append_prefill_layer(&ctx, li, 1, &qc, &kc, &vc)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let out_vf = verify_path
+                .append_prefill_layer(&ctx, li, 1, &qc, &kc, &vc)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert_eq!(two_stage.layer_kv_seq_len(1, li), total_len);
+            assert_eq!(two_stage.layer_used_blocks(li), total_len.div_ceil(8));
+
+            if is_exact_f32 {
+                let err_full = max_abs_diff(&ref_tail[li], &out_2s);
+                let err_ver = max_abs_diff(&out_vf, &out_2s);
+                println!(
+                    "  [2-stage {label} L{li} 48+32] err_vs_full={err_full:.3e} err_vs_verify={err_ver:.3e}"
+                );
+                assert!(err_full < 1e-5, "{label} L{li} err_vs_full={err_full}");
+                assert!(err_ver < 1e-5, "{label} L{li} err_vs_verify={err_ver}");
+            } else {
+                let cos = cosine_sim(&ref_tail[li], &out_2s);
+                println!("  [2-stage {label} L{li} 48+32] cos_vs_f32={cos:.5}");
+                assert!(cos > min_cos, "{label} L{li} cos={cos} <= {min_cos}");
+            }
+        }
+
+        // Subsequent decode parity vs single-shot prefill(80) of the exact same spec!
+        for (step_idx, step) in dec_steps_t.iter().enumerate() {
+            two_stage.begin_append(1, 1).unwrap();
+            single.begin_append(1, 1).unwrap();
+            for li in 0..num_layers {
+                let (ref qd, ref kd, ref vd) = step[li];
+                let d_2s = two_stage
+                    .decode_layer_batch(&ctx, li, &[1], qd, kd, vd)
+                    .unwrap()
+                    .to_f32_vec(&ctx)
+                    .unwrap();
+                let d_sin = single
+                    .decode_layer_batch(&ctx, li, &[1], qd, kd, vd)
+                    .unwrap()
+                    .to_f32_vec(&ctx)
+                    .unwrap();
+                let err = max_abs_diff(&d_2s, &d_sin);
+                assert!(err < 1e-5, "{label} L{li} decode parity err={err}");
+                if is_exact_f32 && step_idx + 1 == dec_steps {
+                    assert!(max_abs_diff(&d_2s, &ref_dec[li]) < 1e-5);
+                }
+            }
+        }
+    }
+
+    // 3. Structured 128D salient TQ3_QJL 2-stage append_prefill(48 + 32): verify cosine > 0.98!
+    {
+        let (hd_tq, hq_tq, hkv_tq) = (128usize, 4usize, 2usize);
+        let mut qv = pseudo_vec(total_len * hq_tq * hd_tq, 13701);
+        let mut kv = pseudo_vec(total_len * hkv_tq * hd_tq, 13702);
+        let vv = pseudo_vec(total_len * hkv_tq * hd_tq, 13703);
+        let sig = normalized_signal(hd_tq, 13799, 10.0);
+        for kh in 0..hkv_tq {
+            let off = (6 * hkv_tq + kh) * hd_tq;
+            for d in 0..hd_tq {
+                kv[off + d] += sig[d];
+            }
+        }
+        for t in p_len..total_len {
+            for qh in 0..hq_tq {
+                let off = (t * hq_tq + qh) * hd_tq;
+                for d in 0..hd_tq {
+                    qv[off + d] += sig[d];
+                }
+            }
+        }
+        let q128 = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, hq_tq as i64, hd_tq as i64],
+            &qv,
+        )
+        .unwrap();
+        let k128 = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, hkv_tq as i64, hd_tq as i64],
+            &kv,
+        )
+        .unwrap();
+        let v128 = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, hkv_tq as i64, hd_tq as i64],
+            &vv,
+        )
+        .unwrap();
+
+        let f32_s = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size: 8,
+                num_blocks: 32,
+                num_splits: 2,
+            },
+            KvCompressionCodec::F32,
+        )
+        .unwrap();
+        let tq3_s = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size: 8,
+                num_blocks: 32,
+                num_splits: 2,
+            },
+            KvCompressionCodec::TurboQuant3BitQjl,
+        )
+        .unwrap();
+        let mut c_ref = ComposableKvCache::new(&ctx, f32_s, 1, hkv_tq, hd_tq).unwrap();
+        let mut c_tq = ComposableKvCache::new(&ctx, tq3_s, 1, hkv_tq, hd_tq).unwrap();
+
+        c_ref.init_sequence(1);
+        c_ref.begin_append(1, total_len).unwrap();
+        let o_ref = slice_dim(
+            &ctx,
+            &c_ref.prefill_layer(&ctx, 0, 1, &q128, &k128, &v128).unwrap(),
+            0,
+            p_len,
+            total_len,
+        )
+        .unwrap()
+        .to_f32_vec(&ctx)
+        .unwrap();
+
+        c_tq.init_sequence(1);
+        c_tq.begin_append(1, p_len).unwrap();
+        let _ = c_tq
+            .prefill_layer(
+                &ctx,
+                0,
+                1,
+                &slice_dim(&ctx, &q128, 0, 0, p_len).unwrap(),
+                &slice_dim(&ctx, &k128, 0, 0, p_len).unwrap(),
+                &slice_dim(&ctx, &v128, 0, 0, p_len).unwrap(),
+            )
+            .unwrap();
+        c_tq.begin_append(1, c_len).unwrap();
+        let o_tq = c_tq
+            .append_prefill_layer(
+                &ctx,
+                0,
+                1,
+                &slice_dim(&ctx, &q128, 0, p_len, total_len).unwrap(),
+                &slice_dim(&ctx, &k128, 0, p_len, total_len).unwrap(),
+                &slice_dim(&ctx, &v128, 0, p_len, total_len).unwrap(),
+            )
+            .unwrap()
+            .to_f32_vec(&ctx)
+            .unwrap();
+        let cos_tq = cosine_sim(&o_ref, &o_tq);
+        println!("  [2-stage Paged+TQ3_QJL 128D salient 48+32] cos={cos_tq:.5}");
+        assert!(cos_tq > 0.98, "2-stage TQ3_QJL cos={cos_tq} <= 0.98");
+    }
+
+    // 4. DuoSplit: Retrieval heads execute 2-stage cascade_merge_lse (exact < 1e-5 vs full),
+    //    while Streaming heads keep exact bounded PagedAttentionSink eviction.
+    {
+        let profile = make_duo_half_profile(num_layers, h_kv, 8, 16);
+        let mut duo_2s = ComposableKvCache::new_with_duo_profile(
+            &ctx,
+            paged_f32_spec,
+            &layer_cfgs,
+            profile.clone(),
+        )
+        .unwrap();
+        let mut duo_full =
+            ComposableKvCache::new_with_duo_profile(&ctx, paged_f32_spec, &layer_cfgs, profile)
+                .unwrap();
+
+        duo_full.init_sequence(1);
+        duo_full.begin_append(1, total_len).unwrap();
+        for li in 0..num_layers {
+            let _ = duo_full
+                .prefill_layer(&ctx, li, 1, &q_all[li], &k_all[li], &v_all[li])
+                .unwrap();
+        }
+
+        duo_2s.init_sequence(1);
+        duo_2s.begin_append(1, p_len).unwrap();
+        for li in 0..num_layers {
+            let qp = slice_dim(&ctx, &q_all[li], 0, 0, p_len).unwrap();
+            let kp = slice_dim(&ctx, &k_all[li], 0, 0, p_len).unwrap();
+            let vp = slice_dim(&ctx, &v_all[li], 0, 0, p_len).unwrap();
+            let _ = duo_2s.prefill_layer(&ctx, li, 1, &qp, &kp, &vp).unwrap();
+        }
+        duo_2s.begin_append(1, c_len).unwrap();
+        let ret_q_heads = (h_kv / 2) * (h_q / h_kv);
+        for li in 0..num_layers {
+            let qc = slice_dim(&ctx, &q_all[li], 0, p_len, total_len).unwrap();
+            let kc = slice_dim(&ctx, &k_all[li], 0, p_len, total_len).unwrap();
+            let vc = slice_dim(&ctx, &v_all[li], 0, p_len, total_len).unwrap();
+            let out_c = duo_2s
+                .append_prefill_layer(&ctx, li, 1, &qc, &kc, &vc)
+                .unwrap();
+            let out_ret = slice_dim(&ctx, &out_c, 1, 0, ret_q_heads)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let ref_t = DenseTensor::from_f32_slice(
+                &ctx,
+                &[c_len as i64, h_q as i64, head_dim as i64],
+                &ref_tail[li],
+            )
+            .unwrap();
+            let ref_ret = slice_dim(&ctx, &ref_t, 1, 0, ret_q_heads)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let err = max_abs_diff(&out_ret, &ref_ret);
+            println!("  [2-stage DuoSplit L{li} 48+32] retrieval_max_err={err:.3e}");
+            assert!(err < 1e-5, "DuoSplit 2-stage L{li} err={err}");
+        }
+        assert!(duo_2s.memory_stats().window_evictions > 0);
+        for step in &dec_steps_t {
+            duo_2s.begin_append(1, 1).unwrap();
+            duo_full.begin_append(1, 1).unwrap();
+            for (li, (qd, kd, vd)) in step.iter().enumerate() {
+                let d_2s = duo_2s
+                    .decode_layer_batch(&ctx, li, &[1], qd, kd, vd)
+                    .unwrap()
+                    .to_f32_vec(&ctx)
+                    .unwrap();
+                let d_full = duo_full
+                    .decode_layer_batch(&ctx, li, &[1], qd, kd, vd)
+                    .unwrap()
+                    .to_f32_vec(&ctx)
+                    .unwrap();
+                assert!(
+                    max_abs_diff(&d_2s, &d_full) < 1e-5,
+                    "DuoSplit 2-stage L{li} decode parity failed"
+                );
+            }
+        }
+    }
+
+    // 5. Asymmetric qk_head_dim != v_head_dim + logit_softcap = Some(30.0) (Layer 0 global 2-stage)
+    //    AND sliding_window = Some(16) + softcap (Layer 1 falls back to exact sliding-window verify).
+    {
+        let hetero_cfgs = vec![
+            LayerKvConfig {
+                num_kv_heads: 2,
+                qk_head_dim: 192,
+                v_head_dim: 128,
+                attn_scale: None,
+                sliding_window: None,
+                logit_softcap: Some(30.0),
+            },
+            LayerKvConfig {
+                num_kv_heads: 2,
+                qk_head_dim: 96,
+                v_head_dim: 64,
+                attn_scale: None,
+                sliding_window: Some(16),
+                logit_softcap: Some(30.0),
+            },
+        ];
+        let h_q_a = 4usize;
+        let q0 = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, h_q_a as i64, 192],
+            &pseudo_vec(total_len * h_q_a * 192, 13801),
+        )
+        .unwrap();
+        let k0 = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, 2, 192],
+            &pseudo_vec(total_len * 2 * 192, 13802),
+        )
+        .unwrap();
+        let v0 = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, 2, 128],
+            &pseudo_vec(total_len * 2 * 128, 13803),
+        )
+        .unwrap();
+        let q1 = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, h_q_a as i64, 96],
+            &pseudo_vec(total_len * h_q_a * 96, 13811),
+        )
+        .unwrap();
+        let k1 = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, 2, 96],
+            &pseudo_vec(total_len * 2 * 96, 13812),
+        )
+        .unwrap();
+        let v1 = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, 2, 64],
+            &pseudo_vec(total_len * 2 * 64, 13813),
+        )
+        .unwrap();
+
+        let mut c_full =
+            ComposableKvCache::new_with_layer_configs(&ctx, paged_f32_spec, &hetero_cfgs).unwrap();
+        let mut c_2s =
+            ComposableKvCache::new_with_layer_configs(&ctx, paged_f32_spec, &hetero_cfgs).unwrap();
+
+        c_full.init_sequence(1);
+        c_full.begin_append(1, total_len).unwrap();
+        let f0 = slice_dim(
+            &ctx,
+            &c_full.prefill_layer(&ctx, 0, 1, &q0, &k0, &v0).unwrap(),
+            0,
+            p_len,
+            total_len,
+        )
+        .unwrap()
+        .to_f32_vec(&ctx)
+        .unwrap();
+        let f1 = slice_dim(
+            &ctx,
+            &c_full.prefill_layer(&ctx, 1, 1, &q1, &k1, &v1).unwrap(),
+            0,
+            p_len,
+            total_len,
+        )
+        .unwrap()
+        .to_f32_vec(&ctx)
+        .unwrap();
+
+        c_2s.init_sequence(1);
+        c_2s.begin_append(1, p_len).unwrap();
+        let _ = c_2s
+            .prefill_layer(
+                &ctx,
+                0,
+                1,
+                &slice_dim(&ctx, &q0, 0, 0, p_len).unwrap(),
+                &slice_dim(&ctx, &k0, 0, 0, p_len).unwrap(),
+                &slice_dim(&ctx, &v0, 0, 0, p_len).unwrap(),
+            )
+            .unwrap();
+        let _ = c_2s
+            .prefill_layer(
+                &ctx,
+                1,
+                1,
+                &slice_dim(&ctx, &q1, 0, 0, p_len).unwrap(),
+                &slice_dim(&ctx, &k1, 0, 0, p_len).unwrap(),
+                &slice_dim(&ctx, &v1, 0, 0, p_len).unwrap(),
+            )
+            .unwrap();
+
+        c_2s.begin_append(1, c_len).unwrap();
+        let a0_t = c_2s
+            .append_prefill_layer(
+                &ctx,
+                0,
+                1,
+                &slice_dim(&ctx, &q0, 0, p_len, total_len).unwrap(),
+                &slice_dim(&ctx, &k0, 0, p_len, total_len).unwrap(),
+                &slice_dim(&ctx, &v0, 0, p_len, total_len).unwrap(),
+            )
+            .unwrap();
+        let a1_t = c_2s
+            .append_prefill_layer(
+                &ctx,
+                1,
+                1,
+                &slice_dim(&ctx, &q1, 0, p_len, total_len).unwrap(),
+                &slice_dim(&ctx, &k1, 0, p_len, total_len).unwrap(),
+                &slice_dim(&ctx, &v1, 0, p_len, total_len).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(&a0_t.dims()[..3], &[c_len, h_q_a, 128]);
+        assert_eq!(&a1_t.dims()[..3], &[c_len, h_q_a, 64]);
+        let err0 = max_abs_diff(&f0, &a0_t.to_f32_vec(&ctx).unwrap());
+        let err1 = max_abs_diff(&f1, &a1_t.to_f32_vec(&ctx).unwrap());
+        println!(
+            "  [2-stage asym+softcap(30)] L0(192->128 global)={err0:.3e} | L1(96->64 sw=16)={err1:.3e}"
+        );
+        assert!(err0 < 1e-5, "asym softcap L0 err={err0}");
+        assert!(err1 < 1e-5, "asym softcap sw L1 err={err1}");
+
+        // Follow-up decode parity on asymmetric softcap layers.
+        let q0d = DenseTensor::from_f32_slice(&ctx, &[1, h_q_a as i64, 192], &pseudo_vec(h_q_a * 192, 13821)).unwrap();
+        let k0d = DenseTensor::from_f32_slice(&ctx, &[1, 2, 192], &pseudo_vec(2 * 192, 13822)).unwrap();
+        let v0d = DenseTensor::from_f32_slice(&ctx, &[1, 2, 128], &pseudo_vec(2 * 128, 13823)).unwrap();
+        let q1d = DenseTensor::from_f32_slice(&ctx, &[1, h_q_a as i64, 96], &pseudo_vec(h_q_a * 96, 13831)).unwrap();
+        let k1d = DenseTensor::from_f32_slice(&ctx, &[1, 2, 96], &pseudo_vec(2 * 96, 13832)).unwrap();
+        let v1d = DenseTensor::from_f32_slice(&ctx, &[1, 2, 64], &pseudo_vec(2 * 64, 13833)).unwrap();
+        c_full.begin_append(1, 1).unwrap();
+        c_2s.begin_append(1, 1).unwrap();
+        let d0_f = c_full.decode_layer_batch(&ctx, 0, &[1], &q0d, &k0d, &v0d).unwrap().to_f32_vec(&ctx).unwrap();
+        let d0_2 = c_2s.decode_layer_batch(&ctx, 0, &[1], &q0d, &k0d, &v0d).unwrap().to_f32_vec(&ctx).unwrap();
+        let d1_f = c_full.decode_layer_batch(&ctx, 1, &[1], &q1d, &k1d, &v1d).unwrap().to_f32_vec(&ctx).unwrap();
+        let d1_2 = c_2s.decode_layer_batch(&ctx, 1, &[1], &q1d, &k1d, &v1d).unwrap().to_f32_vec(&ctx).unwrap();
+        assert!(max_abs_diff(&d0_f, &d0_2) < 1e-5);
+        assert!(max_abs_diff(&d1_f, &d1_2) < 1e-5);
+    }
+
+    // 6. Verify exact 2-stage parity across chunk sizes c = 16, 32, 64, 512 + OOM rollback safety!
+    {
+        let (hq_s, hkv_s, hd_s) = (2usize, 1usize, 32usize);
+        let past_p = 32usize;
+        for chunk_c in [16usize, 32, 64, 512] {
+            let tot = past_p + chunk_c;
+            let q = DenseTensor::from_f32_slice(
+                &ctx,
+                &[tot as i64, hq_s as i64, hd_s as i64],
+                &pseudo_vec(tot * hq_s * hd_s, 13900 + chunk_c as u64),
+            )
+            .unwrap();
+            let k = DenseTensor::from_f32_slice(
+                &ctx,
+                &[tot as i64, hkv_s as i64, hd_s as i64],
+                &pseudo_vec(tot * hkv_s * hd_s, 13950 + chunk_c as u64),
+            )
+            .unwrap();
+            let v = DenseTensor::from_f32_slice(
+                &ctx,
+                &[tot as i64, hkv_s as i64, hd_s as i64],
+                &pseudo_vec(tot * hkv_s * hd_s, 13990 + chunk_c as u64),
+            )
+            .unwrap();
+
+            let spec_c = ServingComboSpec::new(
+                AttentionExecutionMode::PagedAttention {
+                    block_size: 8,
+                    num_blocks: tot.div_ceil(8) + 4,
+                    num_splits: 2,
+                },
+                KvCompressionCodec::F32,
+            )
+            .unwrap();
+            let mut cf = ComposableKvCache::new(&ctx, spec_c, 1, hkv_s, hd_s).unwrap();
+            let mut c2 = ComposableKvCache::new(&ctx, spec_c, 1, hkv_s, hd_s).unwrap();
+            cf.init_sequence(1);
+            cf.begin_append(1, tot).unwrap();
+            let ref_v = slice_dim(
+                &ctx,
+                &cf.prefill_layer(&ctx, 0, 1, &q, &k, &v).unwrap(),
+                0,
+                past_p,
+                tot,
+            )
+            .unwrap()
+            .to_f32_vec(&ctx)
+            .unwrap();
+
+            c2.init_sequence(1);
+            c2.begin_append(1, past_p).unwrap();
+            let _ = c2
+                .prefill_layer(
+                    &ctx,
+                    0,
+                    1,
+                    &slice_dim(&ctx, &q, 0, 0, past_p).unwrap(),
+                    &slice_dim(&ctx, &k, 0, 0, past_p).unwrap(),
+                    &slice_dim(&ctx, &v, 0, 0, past_p).unwrap(),
+                )
+                .unwrap();
+            c2.begin_append(1, chunk_c).unwrap();
+            let out_v = c2
+                .append_prefill_layer(
+                    &ctx,
+                    0,
+                    1,
+                    &slice_dim(&ctx, &q, 0, past_p, tot).unwrap(),
+                    &slice_dim(&ctx, &k, 0, past_p, tot).unwrap(),
+                    &slice_dim(&ctx, &v, 0, past_p, tot).unwrap(),
+                )
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let err = max_abs_diff(&ref_v, &out_v);
+            println!("  [2-stage sweep P={past_p} + C={chunk_c}] max_err={err:.3e}");
+            assert!(err < 1e-5, "2-stage sweep C={chunk_c} err={err}");
+        }
+
+        // Transactional OOM check on 2-stage append_prefill_layer (zero block leaks).
+        let tight_spec = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size: 8,
+                num_blocks: 5, // fits 32 tokens (4 blocks) + only 1 spare block, cannot fit +32 tokens (needs 4 more)
+                num_splits: 2,
+            },
+            KvCompressionCodec::F32,
+        )
+        .unwrap();
+        let mut tight = ComposableKvCache::new(&ctx, tight_spec, 1, hkv_s, hd_s).unwrap();
+        let qp = DenseTensor::from_f32_slice(&ctx, &[32, hq_s as i64, hd_s as i64], &pseudo_vec(32 * hq_s * hd_s, 14001)).unwrap();
+        let kp = DenseTensor::from_f32_slice(&ctx, &[32, hkv_s as i64, hd_s as i64], &pseudo_vec(32 * hkv_s * hd_s, 14002)).unwrap();
+        let vp = DenseTensor::from_f32_slice(&ctx, &[32, hkv_s as i64, hd_s as i64], &pseudo_vec(32 * hkv_s * hd_s, 14003)).unwrap();
+        tight.init_sequence(1);
+        tight.begin_append(1, 32).unwrap();
+        let _ = tight.prefill_layer(&ctx, 0, 1, &qp, &kp, &vp).unwrap();
+        assert_eq!(tight.layer_used_blocks(0), 4);
+        assert_eq!(tight.layer_free_blocks(0), 1);
+        assert!(matches!(
+            tight.append_prefill_layer(&ctx, 0, 1, &qp, &kp, &vp),
+            Err(ServeError::KvPoolExhausted { requested: 4, free: 1 })
+        ));
+        assert_eq!(tight.layer_used_blocks(0), 4);
+        assert_eq!(tight.layer_free_blocks(0), 1);
+        assert_eq!(tight.kv_seq_len(1), 32);
+        tight.free_sequence(1);
+        assert_eq!(tight.layer_used_blocks(0), 0);
+        assert_eq!(tight.layer_free_blocks(0), 5);
+    }
+}
+
+#[test]
+fn turn_boundary_pinned_prefix_compaction_reclaims_middle_blocks_across_codecs() {
+    let ctx = ComputeContext::cpu(4).unwrap();
+    let (num_layers, h_q, h_kv, head_dim) = (2usize, 8usize, 4usize, 64usize);
+    let num_turns = 5usize;
+    let turn_len = 32usize;
+    let total_len = num_turns * turn_len; // 160 tokens = 20 blocks of block_size=8
+    let block_size = 8usize;
+    let pool_blocks = 32usize;
+    let pinned_prefix = 24usize; // blocks 0..3
+    let recent_window = 32usize; // blocks 16..20
+    let expected_evicted_blocks = 13usize; // blocks 3..16
+    let expected_evicted_tokens = expected_evicted_blocks * block_size; // 104 tokens
+    let expected_kept_tokens = total_len - expected_evicted_tokens; // 56 tokens (7 blocks)
+    let layer_cfgs = vec![LayerKvConfig::uniform(h_kv, head_dim); num_layers];
+
+    // Generate 160 tokens of multi-turn Q/K/V + post-compaction decode probe per layer.
+    let mut q_all = Vec::with_capacity(num_layers);
+    let mut k_all = Vec::with_capacity(num_layers);
+    let mut v_all = Vec::with_capacity(num_layers);
+    let mut q_comp = Vec::with_capacity(num_layers);
+    let mut k_comp = Vec::with_capacity(num_layers);
+    let mut v_comp = Vec::with_capacity(num_layers);
+    let mut dec_probe = Vec::with_capacity(num_layers);
+
+    for li in 0..num_layers {
+        let s0 = 15000 + (li as u64) * 100;
+        let q = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, h_q as i64, head_dim as i64],
+            &pseudo_vec(total_len * h_q * head_dim, s0 + 1),
+        )
+        .unwrap();
+        let k = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, h_kv as i64, head_dim as i64],
+            &pseudo_vec(total_len * h_kv * head_dim, s0 + 2),
+        )
+        .unwrap();
+        let v = DenseTensor::from_f32_slice(
+            &ctx,
+            &[total_len as i64, h_kv as i64, head_dim as i64],
+            &pseudo_vec(total_len * h_kv * head_dim, s0 + 3),
+        )
+        .unwrap();
+
+        // Exact expected retained KV: [0..24) ++ [128..160)
+        let qp = slice_dim(&ctx, &q, 0, 0, pinned_prefix).unwrap();
+        let qr = slice_dim(&ctx, &q, 0, total_len - recent_window, total_len).unwrap();
+        let kp = slice_dim(&ctx, &k, 0, 0, pinned_prefix).unwrap();
+        let kr = slice_dim(&ctx, &k, 0, total_len - recent_window, total_len).unwrap();
+        let vp = slice_dim(&ctx, &v, 0, 0, pinned_prefix).unwrap();
+        let vr = slice_dim(&ctx, &v, 0, total_len - recent_window, total_len).unwrap();
+        q_comp.push(cat_dim(&ctx, &[&qp, &qr], 0).unwrap());
+        k_comp.push(cat_dim(&ctx, &[&kp, &kr], 0).unwrap());
+        v_comp.push(cat_dim(&ctx, &[&vp, &vr], 0).unwrap());
+
+        dec_probe.push((
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[1, h_q as i64, head_dim as i64],
+                &pseudo_vec(h_q * head_dim, s0 + 51),
+            )
+            .unwrap(),
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[1, h_kv as i64, head_dim as i64],
+                &pseudo_vec(h_kv * head_dim, s0 + 52),
+            )
+            .unwrap(),
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[1, h_kv as i64, head_dim as i64],
+                &pseudo_vec(h_kv * head_dim, s0 + 53),
+            )
+            .unwrap(),
+        ));
+        q_all.push(q);
+        k_all.push(k);
+        v_all.push(v);
+    }
+
+    // 1. Paged+F32, Paged+TurboQuant3BitQjl, and Flash+F32:
+    //    5 turns x 32 tokens = 160 tokens -> compact(pinned=24, recent=32) -> 56 tokens!
+    let specs = [
+        (
+            "Paged+F32",
+            ServingComboSpec::new(
+                AttentionExecutionMode::PagedAttention {
+                    block_size,
+                    num_blocks: pool_blocks,
+                    num_splits: 2,
+                },
+                KvCompressionCodec::F32,
+            )
+            .unwrap(),
+            true,
+        ),
+        (
+            "Paged+TQ3_QJL",
+            ServingComboSpec::new(
+                AttentionExecutionMode::PagedAttention {
+                    block_size,
+                    num_blocks: pool_blocks,
+                    num_splits: 2,
+                },
+                KvCompressionCodec::TurboQuant3BitQjl,
+            )
+            .unwrap(),
+            true,
+        ),
+        (
+            "Flash+F32",
+            ServingComboSpec::new(
+                AttentionExecutionMode::FlashAttention,
+                KvCompressionCodec::F32,
+            )
+            .unwrap(),
+            false,
+        ),
+    ];
+
+    for (label, spec, is_paged) in specs {
+        let mut cache =
+            ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+        let mut expected_ref =
+            ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+
+        // Fresh reference cache populated ONLY with [0..24) ++ [128..160) using the exact same codec!
+        expected_ref.init_sequence(99);
+        expected_ref.begin_append(99, expected_kept_tokens).unwrap();
+        for li in 0..num_layers {
+            let _ = expected_ref
+                .prefill_layer(&ctx, li, 99, &q_comp[li], &k_comp[li], &v_comp[li])
+                .unwrap();
+        }
+
+        // Feed 5 turns (160 tokens total) via append_prefill_layer.
+        cache.init_sequence(1);
+        for turn in 0..num_turns {
+            let start = turn * turn_len;
+            let end = start + turn_len;
+            cache.begin_append(1, turn_len).unwrap();
+            for li in 0..num_layers {
+                let qt = slice_dim(&ctx, &q_all[li], 0, start, end).unwrap();
+                let kt = slice_dim(&ctx, &k_all[li], 0, start, end).unwrap();
+                let vt = slice_dim(&ctx, &v_all[li], 0, start, end).unwrap();
+                let _ = cache.append_prefill_layer(&ctx, li, 1, &qt, &kt, &vt).unwrap();
+            }
+        }
+        assert_eq!(cache.kv_seq_len(1), total_len);
+        if is_paged {
+            for li in 0..num_layers {
+                assert_eq!(cache.layer_used_blocks(li), 20);
+                assert_eq!(cache.layer_free_blocks(li), pool_blocks - 20);
+                assert_eq!(cache.seq_layer_block_count(1, li), 20);
+            }
+        }
+
+        // Compact dead middle blocks [3..16) -> 13 blocks = 104 tokens reclaimed immediately!
+        let evicted = cache
+            .compact_sequence_pinned_prefix(&ctx, 1, pinned_prefix, recent_window)
+            .unwrap();
+        assert_eq!(evicted, expected_evicted_tokens, "{label} evicted mismatch");
+        assert_eq!(cache.kv_seq_len(1), expected_kept_tokens);
+        for li in 0..num_layers {
+            assert_eq!(cache.layer_kv_seq_len(1, li), expected_kept_tokens);
+            if is_paged {
+                assert_eq!(cache.layer_used_blocks(li), 7);
+                assert_eq!(cache.layer_free_blocks(li), pool_blocks - 7);
+                assert_eq!(cache.seq_layer_block_count(1, li), 7);
+            }
+        }
+        let st = cache.memory_stats();
+        assert_eq!(st.window_evictions, expected_evicted_tokens * num_layers);
+        if is_paged {
+            assert_eq!(st.used_blocks, 7);
+            assert_eq!(st.free_blocks, pool_blocks - 7);
+        }
+
+        // Idempotent second call when already within budget must evict 0 tokens.
+        assert_eq!(
+            cache
+                .compact_sequence_pinned_prefix(&ctx, 1, pinned_prefix, recent_window)
+                .unwrap(),
+            0
+        );
+
+        // Post-compaction decode matches fresh [0..24) ++ [128..160) cache with ZERO re-quant drift!
+        cache.begin_append(1, 1).unwrap();
+        expected_ref.begin_append(99, 1).unwrap();
+        for (li, (qd, kd, vd)) in dec_probe.iter().enumerate() {
+            let out_c = cache
+                .decode_layer_batch(&ctx, li, &[1], qd, kd, vd)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let out_r = expected_ref
+                .decode_layer_batch(&ctx, li, &[99], qd, kd, vd)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert!(out_c.iter().all(|v| v.is_finite()));
+            let err = max_abs_diff(&out_c, &out_r);
+            println!(
+                "  [compact {label} L{li}] evicted={evicted} used_blocks={} decode_err_vs_fresh={err:.3e}",
+                cache.layer_used_blocks(li)
+            );
+            assert!(err < 1e-5, "{label} L{li} post-compaction decode err={err}");
+        }
+
+        // Unknown seq_id rejected cleanly; free_sequence leaks 0 blocks!
+        assert!(matches!(
+            cache.compact_sequence_pinned_prefix(&ctx, 9999, pinned_prefix, recent_window),
+            Err(ServeError::InvalidConfig { .. })
+        ));
+        cache.free_sequence(1);
+        assert_eq!(cache.memory_stats().used_blocks, 0);
+        if is_paged {
+            for li in 0..num_layers {
+                assert_eq!(cache.layer_used_blocks(li), 0);
+                assert_eq!(cache.layer_free_blocks(li), pool_blocks);
+            }
+        }
+    }
+
+    // 2. DuoSplit compaction: delegates to retrieval sub-cache (20 -> 7 blocks) while streaming
+    //    sub-cache remains bounded O(sink + window); retrieval decode matches exact [0..24) ++ [128..160)!
+    {
+        let paged_f32 = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size,
+                num_blocks: pool_blocks,
+                num_splits: 2,
+            },
+            KvCompressionCodec::F32,
+        )
+        .unwrap();
+        let profile = make_duo_half_profile(num_layers, h_kv, 8, 16);
+        let mut duo =
+            ComposableKvCache::new_with_duo_profile(&ctx, paged_f32, &layer_cfgs, profile).unwrap();
+        let mut ref_ret_cache =
+            ComposableKvCache::new_with_layer_configs(&ctx, paged_f32, &layer_cfgs).unwrap();
+
+        ref_ret_cache.init_sequence(99);
+        ref_ret_cache.begin_append(99, expected_kept_tokens).unwrap();
+        for li in 0..num_layers {
+            let _ = ref_ret_cache
+                .prefill_layer(&ctx, li, 99, &q_comp[li], &k_comp[li], &v_comp[li])
+                .unwrap();
+        }
+
+        duo.init_sequence(1);
+        for turn in 0..num_turns {
+            let start = turn * turn_len;
+            let end = start + turn_len;
+            duo.begin_append(1, turn_len).unwrap();
+            for li in 0..num_layers {
+                let qt = slice_dim(&ctx, &q_all[li], 0, start, end).unwrap();
+                let kt = slice_dim(&ctx, &k_all[li], 0, start, end).unwrap();
+                let vt = slice_dim(&ctx, &v_all[li], 0, start, end).unwrap();
+                let _ = duo.append_prefill_layer(&ctx, li, 1, &qt, &kt, &vt).unwrap();
+            }
+        }
+        assert_eq!(duo.kv_seq_len(1), total_len);
+        let before_blocks: Vec<usize> = (0..num_layers).map(|li| duo.layer_used_blocks(li)).collect();
+
+        let evicted = duo
+            .compact_sequence_pinned_prefix(&ctx, 1, pinned_prefix, recent_window)
+            .unwrap();
+        assert_eq!(evicted, expected_evicted_tokens);
+        assert_eq!(duo.kv_seq_len(1), expected_kept_tokens);
+        for (li, &before) in before_blocks.iter().enumerate() {
+            // Retrieval sub-cache dropped by exactly 13 blocks (20 -> 7)!
+            assert_eq!(before - duo.layer_used_blocks(li), expected_evicted_blocks);
+        }
+
+        let ret_q_heads = (h_kv / 2) * (h_q / h_kv);
+        duo.begin_append(1, 1).unwrap();
+        ref_ret_cache.begin_append(99, 1).unwrap();
+        for li in 0..num_layers {
+            let (ref qd, ref kd, ref vd) = dec_probe[li];
+            let out_duo = duo.decode_layer_batch(&ctx, li, &[1], qd, kd, vd).unwrap();
+            let out_duo_all = out_duo.to_f32_vec(&ctx).unwrap();
+            assert!(out_duo_all.iter().all(|v| v.is_finite()));
+            let out_duo_ret = slice_dim(&ctx, &out_duo, 1, 0, ret_q_heads)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let out_ref_full = ref_ret_cache
+                .decode_layer_batch(&ctx, li, &[99], qd, kd, vd)
+                .unwrap();
+            let out_ref_ret = slice_dim(&ctx, &out_ref_full, 1, 0, ret_q_heads)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let err = max_abs_diff(&out_duo_ret, &out_ref_ret);
+            println!(
+                "  [compact DuoSplit L{li}] evicted={evicted} blocks={}->{} ret_decode_err={err:.3e}",
+                before_blocks[li],
+                duo.layer_used_blocks(li)
+            );
+            assert!(err < 1e-5, "DuoSplit L{li} post-compaction retrieval err={err}");
+        }
+
+        duo.free_sequence(1);
+        assert_eq!(duo.memory_stats().used_blocks, 0);
+        for li in 0..num_layers {
+            assert_eq!(duo.layer_used_blocks(li), 0);
+        }
+    }
+
+    // 3. Unaligned partial tail block (163 tokens, block_size=8 -> 21 blocks -> 8 blocks, 59 tokens):
+    //    verifies partial trailing page stays aligned with zero data copy!
+    {
+        let paged_f32 = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size,
+                num_blocks: pool_blocks,
+                num_splits: 2,
+            },
+            KvCompressionCodec::F32,
+        )
+        .unwrap();
+        let mut cache = ComposableKvCache::new(&ctx, paged_f32, 1, h_kv, head_dim).unwrap();
+        let mut fresh = ComposableKvCache::new(&ctx, paged_f32, 1, h_kv, head_dim).unwrap();
+        let extra = 3usize;
+        let qe = DenseTensor::from_f32_slice(&ctx, &[extra as i64, h_q as i64, head_dim as i64], &pseudo_vec(extra * h_q * head_dim, 15901)).unwrap();
+        let ke = DenseTensor::from_f32_slice(&ctx, &[extra as i64, h_kv as i64, head_dim as i64], &pseudo_vec(extra * h_kv * head_dim, 15902)).unwrap();
+        let ve = DenseTensor::from_f32_slice(&ctx, &[extra as i64, h_kv as i64, head_dim as i64], &pseudo_vec(extra * h_kv * head_dim, 15903)).unwrap();
+
+        cache.init_sequence(1);
+        cache.begin_append(1, total_len).unwrap();
+        let _ = cache.prefill_layer(&ctx, 0, 1, &q_all[0], &k_all[0], &v_all[0]).unwrap();
+        cache.begin_append(1, extra).unwrap();
+        let _ = cache.append_prefill_layer(&ctx, 0, 1, &qe, &ke, &ve).unwrap();
+        assert_eq!(cache.kv_seq_len(1), 163);
+        assert_eq!(cache.layer_used_blocks(0), 21);
+
+        // cur_len=163, recent=32 -> first_win_block = (163 - 32)/8 = 16 -> evicts blocks 3..16 (104 toks)
+        // Leaves blocks [0,1,2, 16,17,18,19,20] = 8 blocks, 59 tokens!
+        let evicted = cache
+            .compact_sequence_pinned_prefix(&ctx, 1, pinned_prefix, recent_window)
+            .unwrap();
+        assert_eq!(evicted, 104);
+        assert_eq!(cache.kv_seq_len(1), 59);
+        assert_eq!(cache.layer_used_blocks(0), 8);
+
+        // Reference with [0..24) ++ [128..160) ++ [extra 3] = 59 tokens.
+        let q_59 = cat_dim(&ctx, &[&q_comp[0], &qe], 0).unwrap();
+        let k_59 = cat_dim(&ctx, &[&k_comp[0], &ke], 0).unwrap();
+        let v_59 = cat_dim(&ctx, &[&v_comp[0], &ve], 0).unwrap();
+        fresh.init_sequence(2);
+        fresh.begin_append(2, 59).unwrap();
+        let _ = fresh.prefill_layer(&ctx, 0, 2, &q_59, &k_59, &v_59).unwrap();
+
+        let (ref qd, ref kd, ref vd) = dec_probe[0];
+        cache.begin_append(1, 1).unwrap();
+        fresh.begin_append(2, 1).unwrap();
+        let o_c = cache.decode_layer_batch(&ctx, 0, &[1], qd, kd, vd).unwrap().to_f32_vec(&ctx).unwrap();
+        let o_f = fresh.decode_layer_batch(&ctx, 0, &[2], qd, kd, vd).unwrap().to_f32_vec(&ctx).unwrap();
+        assert!(max_abs_diff(&o_c, &o_f) < 1e-5);
+        cache.free_sequence(1);
+        assert_eq!(cache.layer_used_blocks(0), 0);
+    }
+}
