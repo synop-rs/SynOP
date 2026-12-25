@@ -64,6 +64,11 @@ pub use crate::exec::pipeline::{
     DiscreteDiffusionPipeline, EncoderPipeline, EncoderPoolingMode, PipelineKind, PipelineRegistry,
     RealtimeControlPipeline, ServingPipeline, ServingRequest, ServingResponse, WorldRolloutPipeline,
 };
+pub use crate::exec::qwen35::{
+    DeltaNetLayerState, DeltaNetSeqSnapshot, HybridKvMode, HybridKvPoolLayer, HybridMemoryStats,
+    HybridTurboPagedCache, Qwen35EngineConfig, Qwen35GenTelemetry, Qwen35SamplingConfig,
+    Qwen35ServingEngine,
+};
 pub use crate::exec::serving_attn::{
     DecodeBucketStats, DecodeGraphBucketRunner, DefaultServingAttentionEngine, PagedDecodeRequest,
     ServingAttentionBackend, ServingAttnStrategy,

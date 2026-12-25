@@ -29,8 +29,14 @@ pub mod sparse_cuda;
 pub mod optim_cpu;
 pub mod optim_cuda;
 #[forbid(unsafe_code)]
+pub mod qwen35_cpu;
+pub mod qwen35_cuda;
+#[forbid(unsafe_code)]
 pub mod serving_attn_cpu;
 pub mod serving_attn_cuda;
+#[forbid(unsafe_code)]
+pub mod turboquant_cpu;
+pub mod turboquant_cuda;
 #[forbid(unsafe_code)]
 pub mod specialized_cpu;
 pub mod specialized_cuda;

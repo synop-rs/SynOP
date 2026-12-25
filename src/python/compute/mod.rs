@@ -13,6 +13,7 @@ mod backward_optim;
 mod core_ops;
 mod granular_ops;
 mod losses_rng;
+mod qwen35_turboquant;
 mod special_math;
 mod tensor_spectral;
 
@@ -468,6 +469,28 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add("digamma_tensor", m.getattr("py_digamma_tensor")?)?;
     m.add("symlog", m.getattr("py_symlog")?)?;
     m.add("symexp", m.getattr("py_symexp")?)?;
+    m.add_function(wrap_pyfunction!(qwen35_turboquant::py_turboquant_allocate_kv, &m)?)?;
+    m.add_function(wrap_pyfunction!(qwen35_turboquant::py_turboquant_paged_kv_scatter, &m)?)?;
+    m.add_function(wrap_pyfunction!(qwen35_turboquant::py_turboquant_paged_attention_splitk, &m)?)?;
+    m.add_function(wrap_pyfunction!(qwen35_turboquant::py_turboquant_dequantize_slots, &m)?)?;
+    m.add_function(wrap_pyfunction!(qwen35_turboquant::py_qwen35_rmsnorm_zero_centered, &m)?)?;
+    m.add_function(wrap_pyfunction!(qwen35_turboquant::py_qwen35_rmsnorm_gated, &m)?)?;
+    m.add_function(wrap_pyfunction!(qwen35_turboquant::py_qwen35_partial_mrope, &m)?)?;
+    m.add_function(wrap_pyfunction!(qwen35_turboquant::py_qwen35_causal_conv1d_silu, &m)?)?;
+    m.add_function(wrap_pyfunction!(qwen35_turboquant::py_qwen35_gated_deltanet_recurrence, &m)?)?;
+    for (alias, raw) in [
+        ("turboquant_allocate_kv", "py_turboquant_allocate_kv"),
+        ("turboquant_paged_kv_scatter", "py_turboquant_paged_kv_scatter"),
+        ("turboquant_paged_attention_splitk", "py_turboquant_paged_attention_splitk"),
+        ("turboquant_dequantize_slots", "py_turboquant_dequantize_slots"),
+        ("qwen35_rmsnorm_zero_centered", "py_qwen35_rmsnorm_zero_centered"),
+        ("qwen35_rmsnorm_gated", "py_qwen35_rmsnorm_gated"),
+        ("qwen35_partial_mrope", "py_qwen35_partial_mrope"),
+        ("qwen35_causal_conv1d_silu", "py_qwen35_causal_conv1d_silu"),
+        ("qwen35_gated_deltanet_recurrence", "py_qwen35_gated_deltanet_recurrence"),
+    ] {
+        m.add(alias, m.getattr(raw)?)?;
+    }
     parent.add_submodule(&m)?;
     Ok(())
 }

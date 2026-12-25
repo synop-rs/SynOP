@@ -5,6 +5,7 @@
 
 mod engine_catalog;
 mod kv_scheduler;
+mod qwen35;
 mod sampling_cache;
 mod state_disagg;
 
@@ -29,6 +30,7 @@ pub use kv_scheduler::{
     PyAdmissionGovernanceController, PyContinuousBatchScheduler, PyDecodeGraphBucketRunner,
     PyGrammarBitmaskFsm, PyKvCacheManager, PyOffloadedSparseKvPrefetcher,
 };
+pub use qwen35::PyQwen35Engine;
 pub use sampling_cache::{
     PyByteVocabDetokenizer, PyKvBlockQuantDesc, PyLockFreeHdrHistogram, PyLogitProcessorChain,
     PyPagedKvPool, PyPrefixRadixCache, PySamplingParams, PyStatelessTokenSampler,
@@ -115,6 +117,7 @@ pub fn register_serve_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> Py
     m.add_class::<PyOnlineSubgraphRecSysHook>()?;
     m.add_class::<PyPipelineRegistry>()?;
     m.add_class::<PyServingEngine>()?;
+    m.add_class::<PyQwen35Engine>()?;
     m.add_function(wrap_pyfunction!(apply_no_repeat_ngram, &m)?)?;
     m.add_function(wrap_pyfunction!(monotonic_now_ns, &m)?)?;
     m.add_function(wrap_pyfunction!(serve_enum_catalog, &m)?)?;
