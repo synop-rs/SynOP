@@ -54,6 +54,7 @@ pub fn interpolate_2d_bwd(
     mode: InterpolateMode,
     align_corners: bool,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dy);
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
@@ -119,6 +120,7 @@ pub fn pad_2d_bwd(
     pad: [usize; 4],
     mode: PadMode,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dy);
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
@@ -145,6 +147,7 @@ pub fn grouped_dropout(
     p: f32,
     seed: u64,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     let dims: Vec<i64> = (0..x.rank()).map(|i| x.dims()[i] as i64).collect();
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {

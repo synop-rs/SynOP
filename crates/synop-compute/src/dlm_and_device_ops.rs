@@ -463,6 +463,7 @@ pub fn partial_rope_fwd(
     d_r: usize,
     theta: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if d_r < 2 {
         return Ok(x.clone());
     }
@@ -537,6 +538,7 @@ pub fn engram_context_gate_fwd(
     k_norm: &DenseTensor,
     v_proj: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, hidden_2d, h_norm, k_norm, v_proj);
     let (n_tok, d_dim) = (hidden_2d.dims()[0], hidden_2d.dims()[1]);
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCuda => {
@@ -601,6 +603,7 @@ pub fn multi_branch_init_fwd(
     x_2d: &DenseTensor,
     n_branches: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x_2d);
     let (n_tok, d_dim) = (x_2d.dims()[0], x_2d.dims()[1]);
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCuda => {
@@ -653,6 +656,7 @@ pub fn multi_branch_reduce_fwd(
     streams: &DenseTensor,
     weights: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, streams, weights);
     let (n_tok, n_branches, d_dim) = (streams.dims()[0], streams.dims()[1], streams.dims()[2]);
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCuda => {
@@ -702,6 +706,7 @@ pub fn gated_residual_mix_fwd(
     gate_logits: &DenseTensor,
     base_h: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, streams, sublayer_2d, gate_logits, base_h);
     let (n_tok, n_branches, d_dim) = (streams.dims()[0], streams.dims()[1], streams.dims()[2]);
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCuda => {
@@ -771,6 +776,7 @@ pub fn attn_res_depth_mix_fwd(
     query_w: &DenseTensor,
     eps: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, cands, query_w);
     let (m_cands, n_tok, d_dim) = (cands.dims()[0], cands.dims()[1], cands.dims()[2]);
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCuda => {
@@ -848,6 +854,7 @@ pub fn block_diffusion_attn_fwd(
     param1: usize,
     softcap: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k, v);
     if q.rank() != 4 || k.rank() != 4 || v.rank() != 4 {
         return Err(ComputeError::InvalidArgument(
             "block_diffusion_attn_fwd expects 4D [B, H, S, D] tensors",
@@ -1001,6 +1008,7 @@ pub fn dlm_token_confidence_fwd(
     logits: &DenseTensor,
     temperature: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, logits);
     let rank = logits.rank();
     if rank != 2 && rank != 3 {
         return Err(ComputeError::InvalidArgument(
@@ -1106,6 +1114,7 @@ pub fn magisparse_fragment_attn_fwd(
     valid_q: usize,
     d_r: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q_local, kv_all);
     let (h_q, s_slot, d_h) = (q_local.dims()[0], q_local.dims()[1], q_local.dims()[2]);
     let d_v = d_h - d_r;
     let num_frags = frag_table_i32.len() / 5;
@@ -1213,6 +1222,7 @@ pub fn avg_pool_keys_fwd(
     keys: &DenseTensor,
     win: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, keys);
     let (b_sz, s_len, d_dim) = (keys.dims()[0], keys.dims()[1], keys.dims()[2]);
     let s_comp = s_len.div_ceil(win.max(1));
     match resolve_dispatch_mode(ctx)? {
@@ -1275,6 +1285,7 @@ pub fn concat_last_dim_2d_fwd(
     a: &DenseTensor,
     b: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, a, b);
     let (n_rows, da, db) = (a.dims()[0], a.dims()[1], b.dims()[1]);
     let d_tot = da + db;
     match resolve_dispatch_mode(ctx)? {
@@ -1318,6 +1329,7 @@ pub fn row_sigmoid_scale_fwd(
     x: &DenseTensor,
     g_logits: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, g_logits);
     let (n_rows, d_dim) = (x.dims()[0], x.dims()[1]);
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCuda => {

@@ -430,6 +430,7 @@ pub fn rnnt_loss_fwd_bwd(
     target_lens: &[i32],
     blank_id: i32,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    ensure_contiguous!(ctx, logits);
     if logits.rank() != 4 {
         return Err(ComputeError::InvalidArgument("rnnt_loss_fwd_bwd: logits must be 4D [B, T, U, V]"));
     }

@@ -110,6 +110,9 @@ pub fn paged_kv_scatter(
     v_scales: Option<&mut DenseTensor>,
     mode: KvCacheStorageMode,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, k_new, v_new, slot_mapping);
+    ensure_contiguous_mut!(k_cache, v_cache);
+    ensure_contiguous_opt_mut!(k_scales, v_scales);
     if k_new.rank() != 3 || v_new.rank() != 3 || k_cache.rank() != 4 || v_cache.rank() != 4 {
         return Err(ComputeError::InvalidArgument(
             "paged_kv_scatter expects k/v_new [N,H_kv,D] and k/v_cache [B_phys,blk,H_kv,D]",
@@ -159,6 +162,8 @@ pub fn paged_attention_splitk(
     context_lens: &DenseTensor,
     params: &PagedAttentionParams,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k_cache, v_cache, block_tables, context_lens);
+    ensure_contiguous_opt!(ctx, k_scales, v_scales);
     if q.rank() != 3 || k_cache.rank() != 4 || v_cache.rank() != 4 || block_tables.rank() != 2 {
         return Err(ComputeError::InvalidArgument(
             "paged_attention_splitk shape mismatch",
@@ -221,6 +226,7 @@ pub fn flash_attn_varlen(
     cu_seqlens_k: &DenseTensor,
     params: &VarlenFlashAttnParams,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k, v, cu_seqlens_q, cu_seqlens_k);
     if q.rank() != 3 || k.rank() != 3 || v.rank() != 3 {
         return Err(ComputeError::InvalidArgument(
             "flash_attn_varlen expects 3D packed ragged [total_tok, H, D] tensors",
@@ -281,6 +287,7 @@ pub fn cascade_merge_lse(
     o2: &DenseTensor,
     lse2: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, o1, lse1, o2, lse2);
     if o1.numel() != o2.numel() || lse1.numel() != lse2.numel() {
         return Err(ComputeError::InvalidArgument(
             "cascade_merge_lse shape mismatch between stage 1 and stage 2",
@@ -337,6 +344,7 @@ pub fn absorbed_mla_paged_attention(
     context_lens: &DenseTensor,
     scale: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q_absorbed, c_kv_cache, block_tables, context_lens);
     if q_absorbed.rank() != 3 || c_kv_cache.rank() != 3 || block_tables.rank() != 2 {
         return Err(ComputeError::InvalidArgument(
             "absorbed_mla_paged_attention shape mismatch",

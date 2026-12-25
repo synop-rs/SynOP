@@ -186,6 +186,7 @@ pub fn bias_bwd(
     dy: &DenseTensor,
     axis: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dy);
     let rank = dy.rank();
     let dd = dy.dims();
     let c_dim = dd[axis];
@@ -473,6 +474,7 @@ pub fn batchnorm2d_bwd(
     save_mean: &DenseTensor,
     save_rstd: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, dy, x, gamma, save_mean, save_rstd);
     let c = gamma.numel();
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dg = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
@@ -778,6 +780,7 @@ pub fn avg_pool2d_bwd(
     padding: [usize; 2],
     in_dims: &[i64],
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dy);
     let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ucpu::cpu_avg_pool2d_bwd_f32(
@@ -837,6 +840,7 @@ pub fn adaptive_avg_pool2d_bwd(
     dy: &DenseTensor,
     in_dims: &[i64],
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dy);
     let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ucpu::cpu_avg_pool2d_bwd_f32(
@@ -992,6 +996,7 @@ pub fn gcn_aggregate(
     edge_dst: &DenseTensor,
     edge_weight: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, edge_src, edge_dst, edge_weight);
     let mut out = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
@@ -1012,6 +1017,7 @@ pub fn gcn_aggregate_bwd(
     edge_dst: &DenseTensor,
     edge_weight: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dout, edge_src, edge_dst, edge_weight);
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(dout), dout.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
@@ -1038,6 +1044,7 @@ pub fn lif_step(
     beta: f32,
     threshold: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, x, v_prev);
     let d = dims_vec(x);
     let mut spikes = DenseTensor::allocate(ctx, &d, x.dtype())?;
     let mut v_next = DenseTensor::allocate(ctx, &d, x.dtype())?;
@@ -1077,6 +1084,7 @@ pub fn lif_step_bwd(
     threshold: f32,
     surrogate_alpha: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, dspikes, dv_next, v_pre);
     let d = dims_vec(v_pre);
     let mut dx = DenseTensor::allocate(ctx, &d, v_pre.dtype())?;
     let mut dvp = DenseTensor::allocate(ctx, &d, v_pre.dtype())?;

@@ -28,6 +28,8 @@ pub fn sgd_fused_step(
     nesterov: bool,
     step: u32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, vel);
     grad.assert_finite_if_strict(ctx, "sgd_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_sgd_fused_step(ctx.require_cpu_device()?, param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
@@ -61,6 +63,9 @@ pub fn adam_fused_step(
     decoupled_wd: bool,
     step: u32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, m, v);
+    ensure_contiguous_opt_mut!(v_max);
     grad.assert_finite_if_strict(ctx, "adam_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_adam_fused_step(ctx.require_cpu_device()?, param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
@@ -102,6 +107,8 @@ pub fn rmsprop_fused_step(
     momentum: f32,
     centered: bool,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, v, buf, g_avg);
     grad.assert_finite_if_strict(ctx, "rmsprop_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_rmsprop_fused_step(param, grad, v, buf, g_avg, lr, alpha, eps, weight_decay, momentum, centered),
@@ -122,6 +129,8 @@ pub fn adagrad_fused_step(
     eps: f32,
     step: u32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, sum_sq);
     grad.assert_finite_if_strict(ctx, "adagrad_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_adagrad_fused_step(param, grad, sum_sq, lr, lr_decay, weight_decay, eps, step),
@@ -142,6 +151,8 @@ pub fn adadelta_fused_step(
     eps: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, sq_avg, acc_delta);
     grad.assert_finite_if_strict(ctx, "adadelta_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_adadelta_fused_step(param, grad, sq_avg, acc_delta, lr, rho, eps, weight_decay),
@@ -168,6 +179,8 @@ pub fn nadam_fused_step(
     prod_mu_next: f32,
     step: u32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, m, v);
     grad.assert_finite_if_strict(ctx, "nadam_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_nadam_fused_step(param, grad, m, v, lr, beta1, beta2, eps, weight_decay, mu_t, mu_next, prod_mu_t, prod_mu_next, step),
@@ -190,6 +203,8 @@ pub fn radam_fused_step(
     weight_decay: f32,
     step: u32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, m, v);
     grad.assert_finite_if_strict(ctx, "radam_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_radam_fused_step(param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step),
@@ -209,6 +224,8 @@ pub fn lion_fused_step(
     beta2: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, m);
     grad.assert_finite_if_strict(ctx, "lion_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_lion_fused_step(ctx.require_cpu_device()?, param, grad, m, lr, beta1, beta2, weight_decay),
@@ -230,6 +247,9 @@ pub fn adafactor_step(
     clip_threshold: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, v_row);
+    ensure_contiguous_opt_mut!(v_col);
     grad.assert_finite_if_strict(ctx, "adafactor_step")?;
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCpu {
         return ocpu::cpu_adafactor_step(param, grad, v_row, v_col, lr, beta2_t, eps1, clip_threshold, weight_decay);
@@ -311,6 +331,7 @@ pub fn unscale_and_check_finite(
     grad: &mut DenseTensor,
     inv_scale: f32,
 ) -> ComputeResult<bool> {
+    ensure_contiguous_mut!(grad);
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_unscale_and_check_finite(grad, inv_scale),
         DomainDispatchMode::NativeCuda => ocuda::cuda_unscale_and_check_finite(ctx, grad, inv_scale),
@@ -420,6 +441,7 @@ pub fn nll_loss_fwd_bwd(
     ignore_index: Option<u32>,
     reduction: LossReduction,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    ensure_contiguous!(ctx, log_probs, targets);
     let cols = log_probs.dims()[log_probs.rank() - 1];
     let rows = log_probs.numel() / cols;
     let lp_h = log_probs.to_f32_vec(ctx)?;
@@ -439,6 +461,7 @@ pub fn cross_entropy_ex_fwd_bwd(
     label_smoothing: f32,
     reduction: LossReduction,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    ensure_contiguous!(ctx, logits, targets);
     let cols = logits.dims()[logits.rank() - 1];
     let rows = logits.numel() / cols;
     let l_h = logits.to_f32_vec(ctx)?;
@@ -465,6 +488,7 @@ pub fn smooth_l1_loss_fwd_bwd(
     beta: f32,
     reduction: LossReduction,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    ensure_contiguous!(ctx, pred, target);
     let p_h = pred.to_f32_vec(ctx)?;
     let t_h = target.to_f32_vec(ctx)?;
     let (loss, dp_h) = ocpu::compute_smooth_l1_loss_host(&p_h, &t_h, beta, reduction);
@@ -482,6 +506,7 @@ pub fn cosine_embedding_loss_fwd_bwd(
     margin: f32,
     eps: f32,
 ) -> ComputeResult<(f32, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, x1, x2, y_sign);
     let (batch, dim) = (x1.dims()[0], x1.dims()[1]);
     let x1_h = x1.to_f32_vec(ctx)?;
     let x2_h = x2.to_f32_vec(ctx)?;
@@ -503,6 +528,7 @@ pub fn margin_ranking_loss_fwd_bwd(
     y_sign: &DenseTensor,
     margin: f32,
 ) -> ComputeResult<(f32, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, x1, x2, y_sign);
     let x1_h = x1.to_f32_vec(ctx)?;
     let x2_h = x2.to_f32_vec(ctx)?;
     let ys_h = y_sign.to_f32_vec(ctx)?;

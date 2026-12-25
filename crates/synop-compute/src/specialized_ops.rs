@@ -72,6 +72,7 @@ pub fn conv3d_bwd(
     stride: [usize; 3],
     padding: [usize; 3],
 ) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    ensure_contiguous!(ctx, dy, x, w);
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dw = DenseTensor::allocate(ctx, &dims_vec(w), w.dtype())?;
     let mut db = if has_bias {
@@ -115,6 +116,8 @@ pub fn conv_transpose2d(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, w);
+    ensure_contiguous_opt!(ctx, bias);
     conv_transpose2d_ex(ctx, x, w, bias, stride, padding, [0, 0])
 }
 
@@ -190,6 +193,7 @@ pub fn conv_transpose2d_bwd(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    ensure_contiguous!(ctx, dy, x, w);
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dw = DenseTensor::allocate(ctx, &dims_vec(w), w.dtype())?;
     let mut db = if has_bias {
@@ -239,6 +243,7 @@ pub fn deform_conv2d(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, w, offset, mask);
     let xd = x.dims();
     let wd = w.dims();
     let h_out = (xd[2] + 2 * padding[0] - wd[2]) / stride[0] + 1;
@@ -278,6 +283,7 @@ pub fn deform_conv2d_bwd(
     stride: [usize; 2],
     padding: [usize; 2],
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, dy, x, w, offset, mask);
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dw = DenseTensor::allocate(ctx, &dims_vec(w), w.dtype())?;
     let mut doff = DenseTensor::allocate(ctx, &dims_vec(offset), offset.dtype())?;
@@ -322,6 +328,7 @@ pub fn spectral_conv1d(
     w_real: &DenseTensor,
     w_imag: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, w_real, w_imag);
     let xd = x.dims();
     let wd = w_real.dims();
     let mut out = DenseTensor::allocate(
@@ -350,6 +357,7 @@ pub fn spectral_conv1d_bwd(
     w_real: &DenseTensor,
     w_imag: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, dy, x, w_real, w_imag);
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dwr = DenseTensor::allocate(ctx, &dims_vec(w_real), w_real.dtype())?;
     let mut dwi = DenseTensor::allocate(ctx, &dims_vec(w_imag), w_imag.dtype())?;
@@ -391,6 +399,7 @@ pub fn ssm_scan(
     b_in: &DenseTensor,
     c_out: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, x, a, b_in, c_out);
     let xd = x.dims();
     let n_state = b_in.dims()[2];
     if n_state > 32 {
@@ -428,6 +437,7 @@ pub fn ssm_scan_bwd(
     c_out: &DenseTensor,
     h_states: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, dy, x, a, b_in, c_out, h_states);
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut da = DenseTensor::allocate(ctx, &dims_vec(a), a.dtype())?;
     let mut db = DenseTensor::allocate(ctx, &dims_vec(b_in), b_in.dtype())?;
@@ -471,6 +481,7 @@ pub fn ctc_loss_fwd_bwd(
     targets: &[Vec<u32>],
     blank: u32,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    ensure_contiguous!(ctx, logits);
     let ld = logits.dims();
     if logits.rank() != 3 {
         return Err(ComputeError::InvalidArgument("ctc_loss expects 3D logits [T, B, V]"));
@@ -493,6 +504,7 @@ pub fn triplet_margin_loss_fwd_bwd(
     margin: f32,
     eps: f32,
 ) -> ComputeResult<(f32, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, anchor, positive, negative);
     let d = dims_vec(anchor);
     let mut da = DenseTensor::allocate(ctx, &d, anchor.dtype())?;
     let mut dp = DenseTensor::allocate(ctx, &d, anchor.dtype())?;
@@ -527,6 +539,7 @@ pub fn spherical_harmonics_l012(
     ctx: &ComputeContext,
     coords: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, coords);
     if coords.rank() != 2 || coords.dims()[1] != 3 {
         return Err(ComputeError::InvalidArgument("spherical_harmonics_l012 expects [N, 3] coords"));
     }
@@ -551,6 +564,7 @@ pub fn e3_cg_tp(
     y_sh: &DenseTensor,
     w: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, y_sh, w);
     let xd = x.dims();
     let wd = w.dims();
     if x.rank() != 3 || xd[2] != 9 || y_sh.rank() != 2 || y_sh.dims()[1] != 9 || w.rank() != 3 || wd[2] != 9 {
@@ -575,6 +589,7 @@ pub fn e3_cg_tp_bwd(
     y_sh: &DenseTensor,
     w: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, dy, x, y_sh, w);
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dy_sh = DenseTensor::allocate(ctx, &dims_vec(y_sh), y_sh.dtype())?;
     let mut dw = DenseTensor::allocate(ctx, &dims_vec(w), w.dtype())?;
@@ -720,6 +735,8 @@ pub fn sparse_conv3d_rulebook(
     bias: Option<&DenseTensor>,
     rulebook: &VoxelRulebook,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, feats, weight);
+    ensure_contiguous_opt!(ctx, bias);
     let fd = feats.dims();
     let wd = weight.dims();
     if feats.rank() != 2 || weight.rank() != 3 || fd[0] != rulebook.n_active || fd[1] != wd[1] {
@@ -765,6 +782,7 @@ pub fn sparse_conv3d_rulebook_bwd(
     has_bias: bool,
     rulebook: &VoxelRulebook,
 ) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    ensure_contiguous!(ctx, dy, feats, weight);
     let mut dfeats = DenseTensor::allocate(ctx, &dims_vec(feats), feats.dtype())?;
     let mut dweight = DenseTensor::allocate(ctx, &dims_vec(weight), weight.dtype())?;
     let mut dbias = if has_bias {
@@ -848,6 +866,8 @@ pub fn linear_attention_recurrence(
     init_state: Option<&DenseTensor>,
     mode: LinearAttnRecurrenceMode,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k, v, alpha, beta);
+    ensure_contiguous_opt!(ctx, k_erase, init_state);
     if q.rank() != 4 || k.rank() != 4 || v.rank() != 4 || beta.rank() != 3 {
         return Err(ComputeError::InvalidArgument(
             "linear_attention_recurrence expects q/k/v [B,H,T,D] and beta [B,H,T]",

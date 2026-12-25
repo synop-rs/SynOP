@@ -101,6 +101,7 @@ pub fn copy_back_inplace(
     dst_ctx: &ComputeContext,
     dst_dev: &mut DenseTensor,
 ) -> ComputeResult<()> {
+    dst_dev.ensure_mutable(dst_ctx)?;
     let raw = src_cpu.to_raw_bytes(cpu_ctx)?;
     if raw.len() != dst_dev.byte_len() {
         return Err(ComputeError::InvalidArgument("host-bridge inplace copy byte_len mismatch"));
@@ -870,9 +871,11 @@ pub fn quant_matmul(
     x: &DenseTensor,
     w_quant: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let w_quant = w_quant.as_contiguous(ctx)?;
     BackendRegistry::global()
         .get(ctx.device_kind())?
-        .quant_matmul(ctx, x, w_quant)
+        .quant_matmul(ctx, x.as_ref(), w_quant.as_ref())
 }
 
 /// Public polymorphic multi-DType 2D matmul across ALL 33 `ScalarDType`s routed through [`BackendRegistry`].
@@ -882,9 +885,11 @@ pub fn matmul_typed(
     b: &DenseTensor,
     trans_b: bool,
 ) -> ComputeResult<DenseTensor> {
+    let a = a.as_contiguous(ctx)?;
+    let b = b.as_contiguous(ctx)?;
     BackendRegistry::global()
         .get(ctx.device_kind())?
-        .matmul_typed(ctx, a, b, trans_b)
+        .matmul_typed(ctx, a.as_ref(), b.as_ref(), trans_b)
 }
 
 #[cfg(test)]

@@ -6,6 +6,79 @@
 //! - [`kernels`]: Multi-core AVX2+FMA CPU kernels & fused CUDA NVRTC / `cuBLASLt` GPU kernels
 //! - [`ops`]: `synop-opschema`-validated `rmsnorm`, `rope`, `softmax`, `swiglu`, `add`, `matmul`, `sdpa`
 
+/// Ensures one or more `&DenseTensor` arguments are contiguous with zero storage offset
+/// (zero-allocation `Cow::Borrowed` when already contiguous) and shadows each as `&DenseTensor`.
+#[allow(unused_macros)]
+macro_rules! ensure_contiguous {
+    ($ctx:expr, $($t:ident),+ $(,)?) => {
+        $(
+            let $t = $t.as_contiguous($ctx)?;
+            let $t: &$crate::tensor::DenseTensor = $t.as_ref();
+        )+
+    };
+}
+
+/// Ensures one or more `Option<&DenseTensor>` arguments are contiguous with zero storage offset.
+#[allow(unused_macros)]
+macro_rules! ensure_contiguous_opt {
+    ($ctx:expr, $($t:ident),+ $(,)?) => {
+        $(
+            let $t = match $t {
+                Some(__v) => Some(__v.as_contiguous($ctx)?),
+                None => None,
+            };
+            let $t: Option<&$crate::tensor::DenseTensor> = $t.as_deref();
+        )+
+    };
+}
+
+/// Ensures every element of a `&[&DenseTensor]` slice is contiguous with zero storage offset.
+#[allow(unused_macros)]
+macro_rules! ensure_contiguous_slice {
+    ($ctx:expr, $xs:ident) => {
+        let __contig_owned: Vec<std::borrow::Cow<'_, $crate::tensor::DenseTensor>> = $xs
+            .iter()
+            .map(|__t| __t.as_contiguous($ctx))
+            .collect::<$crate::tensor::ComputeResult<Vec<_>>>()?;
+        let __contig_refs: Vec<&$crate::tensor::DenseTensor> =
+            __contig_owned.iter().map(|__c| __c.as_ref()).collect();
+        let $xs: &[&$crate::tensor::DenseTensor] = __contig_refs.as_slice();
+    };
+}
+
+/// Rejects non-contiguous / offset `&mut DenseTensor` targets in in-place kernels instead of
+/// silently scribbling from offset 0.
+#[allow(unused_macros)]
+macro_rules! ensure_contiguous_mut {
+    ($($t:ident),+ $(,)?) => {
+        $(
+            if !$t.is_contiguous() {
+                return Err($crate::tensor::ComputeError::InvalidArgument(concat!(
+                    "in-place op requires contiguous zero-offset mutable tensor: ",
+                    stringify!($t),
+                )));
+            }
+        )+
+    };
+}
+
+/// Rejects non-contiguous / offset `Option<&mut DenseTensor>` targets in in-place kernels.
+#[allow(unused_macros)]
+macro_rules! ensure_contiguous_opt_mut {
+    ($($t:ident),+ $(,)?) => {
+        $(
+            if let Some(ref __v) = $t {
+                if !__v.is_contiguous() {
+                    return Err($crate::tensor::ComputeError::InvalidArgument(concat!(
+                        "in-place op requires contiguous zero-offset mutable tensor: ",
+                        stringify!($t),
+                    )));
+                }
+            }
+        )+
+    };
+}
+
 pub mod allocator;
 pub mod backend;
 pub mod dlm_and_device_ops;

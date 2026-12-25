@@ -48,6 +48,12 @@ def _make_views():
     o_s = base_s.narrow(0, 2, 2)
     assert not o_s.is_contiguous()
 
+    # 4b. narrow along dim=0 starting at 0 -> storage_offset == 0, shrunk byte_len!
+    z_pt = base_pt.narrow(0, 0, 2)
+    z_s = base_s.narrow(0, 0, 2)
+    assert z_s.is_contiguous()
+    assert len(z_s.to_bytes()) == 2 * 6 * 4, "zero-offset shrunk slice must have exact shrunk byte_len"
+
     # 5. 3D permute view
     b3_pt = torch.randn(2, 3, 4)
     b3_s = synop.from_numpy(b3_pt.numpy())
@@ -60,6 +66,7 @@ def _make_views():
         ("transpose_2d", t_s, t_pt),
         ("narrow_dim1", n_s, n_pt),
         ("offset_only_dim0", o_s, o_pt),
+        ("zero_offset_shrunk_dim0", z_s, z_pt),
         ("permute_3d", p_s, p_pt),
     ]
 
@@ -189,9 +196,60 @@ def test_matmul_linear_and_glu_on_strided_views() -> None:
     _close(F.linear(x_sub_s, w_sub_s), torch.nn.functional.linear(x_sub_pt, w_sub_pt), label="strided_linear")
 
 
+def test_sdpa_vision_and_arch_ops_on_strided_views() -> None:
+    torch.manual_seed(99)
+    # 1. SDPA on permuted Q/K/V views ([B, S, H, D] -> permute [0, 2, 1, 3])
+    q_base_pt = torch.randn(1, 4, 2, 8)
+    k_base_pt = torch.randn(1, 4, 2, 8)
+    v_base_pt = torch.randn(1, 4, 2, 8)
+    q_pt = q_base_pt.permute(0, 2, 1, 3)
+    k_pt = k_base_pt.permute(0, 2, 1, 3)
+    v_pt = v_base_pt.permute(0, 2, 1, 3)
+    q_s = synop.from_numpy(q_base_pt.numpy()).permute([0, 2, 1, 3])
+    k_s = synop.from_numpy(k_base_pt.numpy()).permute([0, 2, 1, 3])
+    v_s = synop.from_numpy(v_base_pt.numpy()).permute([0, 2, 1, 3])
+    assert not q_s.is_contiguous()
+    out_s = _compute.sdpa(q_s, k_s, v_s, False)
+    if isinstance(out_s, tuple):
+        out_s = out_s[0]
+    out_pt = torch.nn.functional.scaled_dot_product_attention(q_pt, k_pt, v_pt, is_causal=False)
+    _close(out_s, out_pt, atol=1e-3, rtol=1e-3, label="strided_sdpa")
+
+    # 2. Conv2d, interpolate_2d, pad_2d on narrowed spatial slice
+    img_base_pt = torch.randn(1, 2, 6, 6)
+    img_pt = img_base_pt.narrow(2, 1, 4).narrow(3, 1, 4)
+    img_s = synop.from_numpy(img_base_pt.numpy()).narrow(2, 1, 4).narrow(3, 1, 4)
+    assert not img_s.is_contiguous()
+    w_pt = torch.randn(3, 2, 3, 3)
+    w_s = synop.from_numpy(w_pt.numpy())
+    _close(_compute.conv2d(img_s, w_s, None, [1, 1], [1, 1], [1, 1], 1), torch.nn.functional.conv2d(img_pt, w_pt, padding=1), atol=1e-3, rtol=1e-3, label="strided_conv2d")
+    _close(_compute.interpolate_2d(img_s, [8, 8], "bilinear", False), torch.nn.functional.interpolate(img_pt, size=(8, 8), mode="bilinear", align_corners=False), atol=1e-3, rtol=1e-3, label="strided_interp2d")
+    _close(_compute.pad_2d(img_s, [1, 1, 1, 1], "reflection"), torch.nn.functional.pad(img_pt, (1, 1, 1, 1), mode="reflect"), label="strided_pad2d")
+
+    # 3. AdaLN-Zero on narrowed hidden states vs contiguous reference
+    h_base = synop.from_numpy(torch.randn(2, 8, 16).numpy())
+    h_sub = h_base.narrow(1, 2, 4)
+    assert not h_sub.is_contiguous()
+    shift = synop.from_numpy(torch.randn(16).numpy())
+    scale = synop.from_numpy(torch.randn(16).numpy())
+    y_strided = synop.adaln_zero(h_sub, shift, scale)
+    y_contig = synop.adaln_zero(h_sub.contiguous(), shift, scale)
+    np.testing.assert_allclose(y_strided.tolist(), y_contig.tolist(), atol=1e-5, err_msg="strided_adaln_zero")
+
+    # 4. MoE TopK Router on transposed / narrowed logits vs contiguous reference
+    lg_base = synop.from_numpy(torch.randn(8, 6).numpy())
+    lg_sub = lg_base.narrow(0, 2, 4).narrow(1, 1, 4)
+    assert not lg_sub.is_contiguous()
+    r1 = synop.moe_topk_router(lg_sub, 2, True)
+    r2 = synop.moe_topk_router(lg_sub.contiguous(), 2, True)
+    np.testing.assert_allclose(r1[0].tolist(), r2[0].tolist(), atol=1e-5, err_msg="strided_moe_router_weights")
+    assert r1[1].tolist() == r2[1].tolist(), "strided_moe_router_indices mismatch"
+
+
 if __name__ == "__main__":
     test_io_dlpack_cast_bytes_on_strided_views()
     test_assert_finite_catches_nan_only_inside_view()
     test_activations_unary_binary_reductions_norms_on_strided_views()
     test_matmul_linear_and_glu_on_strided_views()
+    test_sdpa_vision_and_arch_ops_on_strided_views()
     print("ALL GLOBAL STRIDED / OFFSET VIEW SAFETY PARITY TESTS PASSED!")

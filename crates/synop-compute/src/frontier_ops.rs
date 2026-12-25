@@ -393,6 +393,7 @@ pub fn mhc_branch_mix_fwd(
     h_mat: &DenseTensor,
     beta_post: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, streams, sub_out, h_mat, beta_post);
     if streams.rank() != 3 || sub_out.rank() != 2 || h_mat.rank() != 2 || beta_post.rank() != 1 {
         return Err(ComputeError::InvalidArgument(
             "mhc_branch_mix_fwd expects streams[N,B,D], sub_out[N,D], h_mat[B,B], beta_post[B]",
@@ -479,6 +480,7 @@ pub fn engram_multihead_lookup_fwd(
     table: &DenseTensor,
     indices: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, table, indices);
     if table.rank() != 2 || indices.rank() != 2 || indices.dtype() != ScalarDType::I32 {
         return Err(ComputeError::InvalidArgument(
             "engram_multihead_lookup_fwd expects table[E,D] (F32) and indices[T,K] (I32)",
@@ -551,6 +553,7 @@ pub fn moe_topk_permute_fwd(
     x: &DenseTensor,
     src_tokens: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, src_tokens);
     if x.rank() != 2 || src_tokens.rank() != 1 || src_tokens.dtype() != ScalarDType::I32 {
         return Err(ComputeError::InvalidArgument(
             "moe_topk_permute_fwd expects x[T,D] (F32) and src_tokens[M] (I32)",
@@ -608,6 +611,7 @@ pub fn moe_unpermute_combine_fwd(
     weights: &DenseTensor,
     num_tokens: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, expert_out, src_tokens, weights);
     if expert_out.rank() != 2
         || src_tokens.rank() != 1
         || weights.rank() != 1
@@ -683,6 +687,7 @@ pub fn msa2_softmax_pool_keys_fwd(
     probe_q: &DenseTensor,
     win_c: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, k_idx, probe_q);
     if k_idx.rank() != 3 || probe_q.rank() != 1 || win_c == 0 || win_c > 16 {
         return Err(ComputeError::InvalidArgument(
             "msa2_softmax_pool_keys_fwd expects k_idx[B,S,d_I], probe_q[d_I], 1 <= win_c <= 16",
@@ -795,6 +800,7 @@ pub fn msa2_exp_free_block_score_topk(
     compress_ratio: usize,
     top_k: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q_idx, k_comp);
     if q_idx.rank() != 4 || k_comp.rank() != 3 || block_tokens == 0 || compress_ratio == 0 {
         return Err(ComputeError::InvalidArgument(
             "msa2_exp_free_block_score_topk expects q_idx[B,H_I,S_q,d_I], k_comp[B,S_c,d_I]",
@@ -919,6 +925,7 @@ pub fn msa2_shared_kv_sparse_attn_fwd(
     d_r: usize,
     block_tokens: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, kv_shared, topk_blocks);
     if q.rank() != 4 || kv_shared.rank() != 3 || topk_blocks.rank() != 3 {
         return Err(ComputeError::InvalidArgument(
             "msa2_shared_kv_sparse_attn_fwd expects q[B,Hq,Sq,dh], kv[B,Sk,dh], topk[B,Sq,K]",
@@ -1076,6 +1083,7 @@ pub fn msa2_shared_kv_sparse_attn_bwd(
     d_r: usize,
     block_tokens: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, kv_shared, out, lse, d_out, topk_blocks);
     let (b_sz, h_q, s_q, d_h) = (q.dims()[0], q.dims()[1], q.dims()[2], q.dims()[3]);
     let s_k = kv_shared.dims()[1];
     let k_sel = topk_blocks.dims()[2];
@@ -1214,6 +1222,7 @@ pub fn msa2_shared_lse_window_kl_loss(
     block_tokens: usize,
     compress_ratio: usize,
 ) -> ComputeResult<(f32, f32)> {
+    ensure_contiguous!(ctx, q_main, kv_shared, q_idx, k_comp, topk_blocks);
     let (b_sz, h_q, s_q, d_h) = (
         q_main.dims()[0],
         q_main.dims()[1],

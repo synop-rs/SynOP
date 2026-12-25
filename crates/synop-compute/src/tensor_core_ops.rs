@@ -56,7 +56,7 @@ pub fn unbroadcast_grad(
     grad: &DenseTensor,
     target_dims: &[i64],
 ) -> ComputeResult<DenseTensor> {
-    let mut cur = grad.clone();
+    let mut cur = grad.contiguous(ctx)?;
     let g_rank = cur.rank();
     let t_rank = target_dims.len();
     let lead = g_rank.saturating_sub(t_rank);

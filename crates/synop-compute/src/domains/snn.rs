@@ -94,6 +94,7 @@ pub fn aelif_step(
     w_prev: &DenseTensor,
     params: AelifParams,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, current, v_prev, w_prev);
     let n = current.numel();
     if v_prev.numel() != n || w_prev.numel() != n {
         return Err(ComputeError::InvalidArgument("aelif_step: current, v_prev, w_prev numel mismatch"));
@@ -214,6 +215,7 @@ pub fn aelif_step_bwd(
     surrogate: SurrogateGradKind,
     surrogate_alpha: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, d_spikes, d_v_next, d_w_next, v_prev, v_pre);
     let n = d_spikes.numel();
     let dims = tensor_dims(d_spikes);
     let i64_d = to_i64_dims(&dims);

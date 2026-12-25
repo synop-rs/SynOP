@@ -121,6 +121,7 @@ pub fn bitpacked_spike_matmul(
     k: usize,
     weight: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, usize)> {
+    ensure_contiguous!(ctx, weight);
     let w_shape = tensor_dims(weight);
     if w_shape.len() != 2 || w_shape[0] != k {
         return Err(ComputeError::InvalidArgument(
@@ -205,6 +206,7 @@ pub fn lif_step_ex(
     threshold_per_neuron: &[f32],
     reset_mode: SpikeResetMode,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, x, v_prev);
     let xd = tensor_dims(x);
     if xd != tensor_dims(v_prev) {
         return Err(ComputeError::InvalidArgument(
@@ -312,6 +314,7 @@ pub fn lif_step_ex_bwd(
     surrogate_alpha: f32,
     reset_mode: SpikeResetMode,
 ) -> ComputeResult<(DenseTensor, DenseTensor, Vec<f32>)> {
+    ensure_contiguous!(ctx, ds, dv_next, v_prev, v_pre);
     let xd = tensor_dims(ds);
     let ds_h = ds.to_vec::<f32>(ctx)?;
     let dvn_h = dv_next.to_vec::<f32>(ctx)?;

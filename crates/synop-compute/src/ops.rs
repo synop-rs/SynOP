@@ -261,6 +261,7 @@ pub fn qkv_split_transpose(
     h: usize,
     d: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, qkv);
     let expected = b * s * 3 * h * d;
     if qkv.numel() != expected {
         return Err(ComputeError::InvalidArgument(
@@ -299,6 +300,7 @@ pub fn sdpa(
     v: &DenseTensor,
     is_causal: bool,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k, v);
     sdpa_cached(ctx, q, k, v, k.dims()[2], is_causal)
 }
 
@@ -311,6 +313,7 @@ pub fn sdpa_cached(
     valid_kv_len: usize,
     is_causal: bool,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k_cache, v_cache);
     let outs = infer_and_validate(
         ctx,
         linalg::opcodes::SDPA,
@@ -896,6 +899,7 @@ pub fn sdpa_bwd(
     lse: &DenseTensor,
     is_causal: bool,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, do_t, q, k, v, o, lse);
     let io_dtype = q.dtype();
     let scale = 1.0f32 / (q.dims()[3] as f32).sqrt();
     // Native single-kernel FlashAttention-2 BF16 Warp-MMA Backward:
@@ -978,6 +982,7 @@ pub fn cross_entropy_fwd_bwd(
     logits: &DenseTensor,
     targets: &DenseTensor,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    ensure_contiguous!(ctx, logits, targets);
     if logits.rank() != 2 || targets.rank() != 1 || logits.dims()[0] != targets.dims()[0] {
         return Err(ComputeError::InvalidArgument(
             "cross_entropy expects logits[N, V] and targets[N]",
@@ -1024,6 +1029,8 @@ pub fn adamw_step(
     weight_decay: f32,
     step: u32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, grad);
+    ensure_contiguous_mut!(param, m, v);
     grad.assert_finite_if_strict(ctx, "adamw_step")?;
     param.ensure_mutable(ctx)?;
     m.ensure_mutable(ctx)?;
@@ -1056,6 +1063,7 @@ pub fn embedding(
     table: &DenseTensor,
     ids: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, table, ids);
     let outs = infer_and_validate(
         ctx,
         synop_opschema::ops::ragged_embed::opcodes::EMBEDDING_LOOKUP,
@@ -1088,6 +1096,7 @@ pub fn embedding_bwd(
     ids: &DenseTensor,
     vocab: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dout, ids);
     let d = dout.dims()[dout.rank() - 1];
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
@@ -1117,6 +1126,8 @@ pub fn kv_cache_update(
     new_kv: &DenseTensor,
     pos_offset: usize,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, new_kv);
+    ensure_contiguous_mut!(cache);
     cache.ensure_mutable(ctx)?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
@@ -1138,6 +1149,7 @@ pub fn kv_cache_slice(
     cache: &DenseTensor,
     valid_len: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, cache);
     let cd = cache.dims();
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
@@ -1187,6 +1199,7 @@ pub(crate) fn zero_inplace(ctx: &ComputeContext, dst: &mut DenseTensor) -> Compu
 
 /// Async device-side zero fill (`dst = 0.0`), detaching via CoW if storage is shared.
 pub fn zero_f32(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
+    ensure_contiguous_mut!(dst);
     zero_inplace(ctx, dst)
 }
 
@@ -1233,6 +1246,7 @@ pub fn scale_inplace_f32(
     dst: &mut DenseTensor,
     scale: f32,
 ) -> ComputeResult<()> {
+    ensure_contiguous_mut!(dst);
     scale_inplace(ctx, dst, scale as f64)
 }
 
@@ -1422,6 +1436,8 @@ pub fn rk4_combine_inplace_f32(
     k4: &DenseTensor,
     sixth_h: f32,
 ) -> ComputeResult<()> {
+    ensure_contiguous!(ctx, k1, k2, k3, k4);
+    ensure_contiguous_mut!(y);
     y.ensure_mutable(ctx)?;
     if y.dtype() == ScalarDType::F32
         && k1.dtype() == ScalarDType::F32
@@ -1535,6 +1551,7 @@ pub fn l2_norm_sq(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
 
 /// Device-resident sum-of-squares (`sum(x^2)`) returning FP64 scalar for `clip_grad_norm_`.
 pub fn l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
+    ensure_contiguous!(ctx, x);
     l2_norm_sq(ctx, x)
 }
 
@@ -1751,6 +1768,7 @@ pub fn quantized_linear_q4_0(
     x: &DenseTensor,
     w: &QuantizedTensorQ4_0,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     let rank = x.rank();
     if rank < 2 {
         return Err(ComputeError::InvalidArgument(
@@ -1796,6 +1814,8 @@ pub fn delta_seq_fwd(
     mode: crate::kernels::seq_arch_cuda::DeltaSeqMode,
     group_size: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k, v, alpha);
+    ensure_contiguous_opt!(ctx, beta_erase, beta_write, readout, init_state);
     let qd = q.dims();
     let vd = v.dims();
     if q.rank() != 4 || v.rank() != 4 {
@@ -1853,6 +1873,8 @@ pub fn mamba2_ssd_fwd(
     d_vec: Option<&DenseTensor>,
     init_state: Option<&DenseTensor>,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, x, dt_in, a_vec, b_in, c_in);
+    ensure_contiguous_opt!(ctx, d_vec, init_state);
     let xd = x.dims();
     let bd = b_in.dims();
     if x.rank() != 4 || b_in.rank() != 4 {
@@ -1894,6 +1916,7 @@ pub fn mla_dense_fwd(
     is_causal: bool,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q_nope, q_pe, c_kv, k_pe);
     let qnd = q_nope.dims();
     let qpd = q_pe.dims();
     if q_nope.rank() != 4 || q_pe.rank() != 4 {
@@ -1930,6 +1953,8 @@ pub fn mamba1_s6_fwd(
     d_skip: Option<&DenseTensor>,
     z_gate: Option<&DenseTensor>,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, u, dt_in, a_mat, b_in, c_in);
+    ensure_contiguous_opt!(ctx, d_skip, z_gate);
     if u.rank() != 3 || a_mat.rank() != 2 {
         return Err(ComputeError::InvalidArgument("mamba1_s6_fwd expects u [B,T,D] and A [D,N]"));
     }
@@ -1961,6 +1986,8 @@ pub fn mamba3_fwd(
     d_vec: Option<&DenseTensor>,
     init_state: Option<&DenseTensor>,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, x, dt_in, a_vec, b_in, c_in, theta, beta_trap, gamma_trap);
+    ensure_contiguous_opt!(ctx, d_vec, init_state);
     if x.rank() != 5 || b_in.rank() != 5 {
         return Err(ComputeError::InvalidArgument("mamba3_fwd expects 5D X [B,H,T,P,R] and B/C [B,G,T,N,R]"));
     }
@@ -2003,6 +2030,8 @@ pub fn s4_fwd(
     dt_vec: &DenseTensor,
     d_skip: Option<&DenseTensor>,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, u, a_re, a_im, c_re, c_im, dt_vec);
+    ensure_contiguous_opt!(ctx, d_skip);
     if u.rank() != 3 || a_re.rank() != 2 {
         return Err(ComputeError::InvalidArgument("s4_fwd expects u [B,H,T] and A [H,N]"));
     }
@@ -2021,6 +2050,7 @@ pub fn lmu_fwd(
     a_bar: &DenseTensor,
     b_bar: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, u, a_bar, b_bar);
     if u.rank() != 3 || a_bar.rank() != 2 {
         return Err(ComputeError::InvalidArgument("lmu_fwd expects u [B,T,D] and A_bar [N,N]"));
     }
@@ -2054,6 +2084,8 @@ pub fn flex_attention_fwd(
     doc_ids: Option<&DenseTensor>,
     block_mask: Option<&DenseTensor>,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q, k, v);
+    ensure_contiguous_opt!(ctx, alibi_slopes, doc_ids, block_mask);
     if q.rank() != 4 || k.rank() != 4 || v.rank() != 4 {
         return Err(ComputeError::InvalidArgument("flex_attention_fwd expects 4D Q, K, V [B,H,S,D]"));
     }
@@ -2080,6 +2112,8 @@ pub fn gdp_fwd(
     beta: &DenseTensor,
     init_state: Option<&DenseTensor>,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, q, k, v, alpha, beta);
+    ensure_contiguous_opt!(ctx, init_state);
     if q.rank() != 4 || k.rank() != 5 || v.rank() != 5 {
         return Err(ComputeError::InvalidArgument("gdp_fwd expects Q [B,H,T,DK] and K/V [B,H,T,NH,D]"));
     }
@@ -2107,6 +2141,8 @@ pub fn moe_topk_router(
     use_sigmoid: bool,
     router_bias: Option<&DenseTensor>,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, logits);
+    ensure_contiguous_opt!(ctx, router_bias);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(logits.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2130,6 +2166,7 @@ pub fn moe_swiglu_ffn(
     topk_weights: &DenseTensor,
     topk_ids: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, w_gate, w_up, w_down, topk_weights, topk_ids);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2157,6 +2194,7 @@ pub fn nsa_attention_fwd(
     window_size: usize,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q, k, v, k_cmp, v_cmp, branch_gates);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2179,6 +2217,7 @@ pub fn dilated_sparse_attn_fwd(
     is_causal: bool,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q, k, v);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2201,6 +2240,7 @@ pub fn hca_attention_fwd(
     local_gate: f32,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q, k, v);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2226,6 +2266,7 @@ pub fn csa_attention_fwd(
     local_gate: f32,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q, k, v);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2250,6 +2291,8 @@ pub fn gdla_attention_fwd(
     is_causal: bool,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q1, q2, c_kv);
+    ensure_contiguous_opt!(ctx, out_gate);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q1.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2276,6 +2319,8 @@ pub fn latent_moe_ffn(
     topk_ids: &DenseTensor,
     norm_weight: Option<&DenseTensor>,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, w_lat_down, w_lat_up, w_gate, w_up, w_down, topk_weights, topk_ids);
+    ensure_contiguous_opt!(ctx, norm_weight);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2316,6 +2361,7 @@ pub fn moe_load_balance_loss(
     num_experts: usize,
     alpha: f32,
 ) -> ComputeResult<(f32, DenseTensor)> {
+    ensure_contiguous!(ctx, router_probs, topk_ids);
     crate::kernels::moe_sparse_cpu::moe_load_balance_loss(ctx, router_probs, topk_ids, num_experts, alpha)
 }
 
@@ -2328,6 +2374,7 @@ pub fn moe_update_router_bias(
     num_experts: usize,
     gamma: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, router_bias, topk_ids);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         let counts = crate::kernels::moe_sparse_cuda::cuda_moe_update_router_bias(
             ctx, router_bias, topk_ids, num_experts, gamma,
@@ -2344,6 +2391,7 @@ pub fn mhc_sinkhorn_residual(
     h_raw: &DenseTensor,
     sinkhorn_iters: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, streams, h_raw);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(streams.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2363,6 +2411,8 @@ pub fn adaln_zero(
     residual: Option<&DenseTensor>,
     eps: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, shift, scale);
+    ensure_contiguous_opt!(ctx, gate, residual);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2380,6 +2430,7 @@ pub fn mrope_3d(
     pos_w: &DenseTensor,
     theta_base: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, pos_t, pos_h, pos_w);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2397,6 +2448,7 @@ pub fn natten_2d(
     kernel_size: usize,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q, k, v);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2414,6 +2466,7 @@ pub fn stft_log_mel(
     hop_length: usize,
     win_length: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, wav, mel_fb);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::audio_arch_cuda::cuda_stft_log_mel(ctx, wav, mel_fb, n_fft, hop_length, win_length);
     }
@@ -2426,6 +2479,7 @@ pub fn rvq_quantize(
     x: &DenseTensor,
     codebooks: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, x, codebooks);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::audio_arch_cuda::cuda_rvq_quantize(ctx, x, codebooks);
     }
@@ -2438,6 +2492,7 @@ pub fn fsq_quantize(
     x: &DenseTensor,
     levels: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, x, levels);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::audio_arch_cuda::cuda_fsq_quantize(ctx, x, levels);
     }
@@ -2451,6 +2506,7 @@ pub fn knn_3d(
     support: &DenseTensor,
     k: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, query, support);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::geo_graph_arch_cuda::cuda_knn_3d(ctx, query, support, k);
     }
@@ -2464,6 +2520,7 @@ pub fn scatter_add(
     index: &DenseTensor,
     dim_size: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, src, index);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::geo_graph_arch_cuda::cuda_scatter_add(ctx, src, index, dim_size);
     }
@@ -2481,6 +2538,7 @@ pub fn roi_align_2d(
     spatial_scale: f32,
     sampling_ratio: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, input, rois);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::vision_arch_cuda::cuda_roi_align_2d(ctx, input, rois, output_h, output_w, spatial_scale, sampling_ratio);
     }
@@ -2494,6 +2552,7 @@ pub fn nms_2d(
     scores: &DenseTensor,
     iou_threshold: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, boxes, scores);
     crate::kernels::vision_arch_cpu::nms_2d(ctx, boxes, scores, iou_threshold)
 }
 
@@ -2504,6 +2563,7 @@ pub fn sam_memory_attention(
     k_mem: &DenseTensor,
     v_mem: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q_curr, k_mem, v_mem);
     Ok(sdpa_cached(ctx, q_curr, k_mem, v_mem, k_mem.dims()[2], false)?.0)
 }
 
@@ -2514,6 +2574,7 @@ pub fn sam_two_way_attention(
     keys: &DenseTensor,
     vals: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, queries, keys, vals);
     let q_out = sdpa_cached(ctx, queries, keys, vals, keys.dims()[2], false)?.0;
     let k_out = sdpa_cached(ctx, keys, &q_out, &q_out, q_out.dims()[2], false)?.0;
     Ok((q_out, k_out))
@@ -2521,6 +2582,7 @@ pub fn sam_two_way_attention(
 
 /// DINOv2 / DINOv3 KoLeo Regularization Loss (nearest-neighbor uniform hypersphere spread).
 pub fn dino_koleo_loss(ctx: &ComputeContext, x: &DenseTensor, eps: f32) -> ComputeResult<f32> {
+    ensure_contiguous!(ctx, x);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::vision_arch_cuda::cuda_dino_koleo_loss(ctx, x, eps);
     }
@@ -2534,6 +2596,7 @@ pub fn dino_sinkhorn_knopp(
     temp: f32,
     iters: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, logits);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::vision_arch_cuda::cuda_dino_sinkhorn_knopp(ctx, logits, temp, iters);
     }
@@ -2550,6 +2613,8 @@ pub fn causal_conv3d(
     stride: [usize; 3],
     spatial_pad: [usize; 2],
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, weight);
+    ensure_contiguous_opt!(ctx, bias);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2566,6 +2631,7 @@ pub fn patchify_3d(
     ph: usize,
     pw: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2586,6 +2652,7 @@ pub fn unpatchify_3d(
     ph: usize,
     pw: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, tokens);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(tokens.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2606,6 +2673,7 @@ pub fn video_sta_3d(
     ww: usize,
     scale: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, q, k, v);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2622,6 +2690,7 @@ pub fn conformer_conv_module(
     dw_w: &DenseTensor,
     pw2_w: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, pw1_w, dw_w, pw2_w);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2639,6 +2708,7 @@ pub fn ctc_loss_gpu(
     target_lengths: &DenseTensor,
     blank: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, log_probs, targets, input_lengths, target_lengths);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::audio_arch_cuda::cuda_ctc_loss_gpu(ctx, log_probs, targets, input_lengths, target_lengths, blank);
     }
@@ -2647,6 +2717,7 @@ pub fn ctc_loss_gpu(
 
 /// 3D Farthest Point Sampling (FPS — PointNet++ / PointTransformer).
 pub fn fps_3d(ctx: &ComputeContext, points: &DenseTensor, n_samples: usize) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, points);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::geo_graph_arch_cuda::cuda_fps_3d(ctx, points, n_samples);
     }
@@ -2661,6 +2732,7 @@ pub fn ball_query_3d(
     radius: f32,
     max_neighbors: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, query, support);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::geo_graph_arch_cuda::cuda_ball_query_3d(ctx, query, support, radius, max_neighbors);
     }
@@ -2674,6 +2746,7 @@ pub fn gnn_segment_softmax(
     index: &DenseTensor,
     num_segments: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, src, index);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::geo_graph_arch_cuda::cuda_gnn_segment_softmax(ctx, src, index, num_segments);
     }
@@ -2687,6 +2760,7 @@ pub fn fno2d_spectral_conv(
     w_re: &DenseTensor,
     w_im: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, w_re, w_im);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::geo_graph_arch_cuda::cuda_fno2d_spectral_conv(ctx, x, w_re, w_im);
     }
@@ -2708,6 +2782,8 @@ pub fn adaln_zero_bwd(
     gate: Option<&DenseTensor>,
     eps: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    ensure_contiguous!(ctx, grad_out, x, shift, scale);
+    ensure_contiguous_opt!(ctx, gate);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2725,6 +2801,7 @@ pub fn mrope_3d_bwd(
     pos_w: &DenseTensor,
     theta_base: f32,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, grad_out, pos_t, pos_h, pos_w);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(grad_out.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2746,6 +2823,7 @@ pub fn roi_align_2d_bwd(
     spatial_scale: f32,
     sampling_ratio: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, grad_out, rois);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::vision_arch_cuda::cuda_roi_align_2d_bwd(ctx, grad_out, rois, n, c, h, w, spatial_scale, sampling_ratio);
     }
@@ -2763,6 +2841,7 @@ pub fn causal_conv3d_bwd(
     stride: [usize; 3],
     spatial_pad: [usize; 2],
 ) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    ensure_contiguous!(ctx, grad_out, x, weight);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2783,6 +2862,7 @@ pub fn patchify_3d_bwd(
     ph: usize,
     pw: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, grad_out);
     unpatchify_3d(ctx, grad_out, t, h, w, pt, ph, pw)
 }
 
@@ -2795,6 +2875,7 @@ pub fn conformer_conv_module_bwd(
     dw_w: &DenseTensor,
     pw2_w: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, grad_out, x, pw1_w, dw_w, pw2_w);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2812,6 +2893,7 @@ pub fn ctc_loss_bwd(
     target_lengths: &DenseTensor,
     blank: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, log_probs, targets, input_lengths, target_lengths);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::audio_arch_cuda::cuda_ctc_loss_bwd(ctx, log_probs, targets, input_lengths, target_lengths, blank);
     }
@@ -2826,6 +2908,7 @@ pub fn gnn_segment_softmax_bwd(
     index: &DenseTensor,
     num_segments: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, grad_out, softmax_out, index);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::geo_graph_arch_cuda::cuda_gnn_segment_softmax_bwd(ctx, grad_out, softmax_out, index, num_segments);
     }
@@ -2840,6 +2923,7 @@ pub fn fno2d_spectral_conv_bwd(
     w_re: &DenseTensor,
     w_im: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, grad_out, x, w_re, w_im);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda {
         return crate::kernels::geo_graph_arch_cuda::cuda_fno2d_spectral_conv_bwd(ctx, grad_out, x, w_re, w_im);
     }
@@ -2855,6 +2939,7 @@ pub fn gla_bwd(
     v: &DenseTensor,
     g: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, grad_out, q, k, v, g);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2874,6 +2959,7 @@ pub fn gated_deltanet_bwd(
     alpha: &DenseTensor,
     beta: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, grad_out, q, k, v, alpha, beta);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2894,6 +2980,8 @@ pub fn mamba2_ssd_bwd(
     c_in: &DenseTensor,
     d_vec: Option<&DenseTensor>,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    ensure_contiguous!(ctx, grad_out, x, dt_in, a_vec, b_in, c_in);
+    ensure_contiguous_opt!(ctx, d_vec);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2914,6 +3002,7 @@ pub fn natten_2d_bwd(
     kernel_size: usize,
     scale: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, grad_out, q, k, v, out);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {
@@ -2936,6 +3025,7 @@ pub fn video_sta_3d_bwd(
     ww: usize,
     scale: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, grad_out, q, k, v, out);
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCuda
         && matches!(q.dtype(), ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::F16)
     {

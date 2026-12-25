@@ -493,6 +493,10 @@ impl DenseTensor {
         let numel = shape
             .checked_concrete_numel()
             .ok_or(ComputeError::InvalidArgument("slice_view numel overflow"))? as usize;
+        let byte_len = match self.format {
+            StorageFormat::Dense(dt) => numel * dt.byte_size(),
+            _ => self.byte_len,
+        };
         let mut view = Self {
             meta: TensorMetaSpec {
                 shape,
@@ -504,7 +508,7 @@ impl DenseTensor {
             numel,
             dtype: self.dtype,
             format: self.format,
-            byte_len: self.byte_len,
+            byte_len,
             storage: Arc::clone(&self.storage),
             quant_scales: self.quant_scales.clone(),
             quant_scale_count: self.quant_scale_count,
@@ -556,6 +560,10 @@ impl DenseTensor {
         let numel = shape
             .checked_concrete_numel()
             .ok_or(ComputeError::InvalidArgument("expand_view numel overflow"))? as usize;
+        let byte_len = match self.format {
+            StorageFormat::Dense(dt) => numel * dt.byte_size(),
+            _ => self.byte_len,
+        };
         let mut view = Self {
             meta: TensorMetaSpec {
                 shape,
@@ -567,7 +575,7 @@ impl DenseTensor {
             numel,
             dtype: self.dtype,
             format: self.format,
-            byte_len: self.byte_len,
+            byte_len,
             storage: Arc::clone(&self.storage),
             quant_scales: self.quant_scales.clone(),
             quant_scale_count: self.quant_scale_count,

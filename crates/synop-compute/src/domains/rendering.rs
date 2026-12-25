@@ -260,6 +260,7 @@ pub fn gaussian_splat_rasterize_fwd(
     height: usize,
     width: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, means2d, conics, colors, opacities);
     let num_splats = opacities.numel();
     let img_shape = [height as i64, width as i64, 3];
     let tr_shape = [height as i64, width as i64];
@@ -359,6 +360,7 @@ pub fn gaussian_splat_rasterize_bwd_tensor(
     height: usize,
     width: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, d_img, means2d, conics, colors, opacities);
     let n = opacities.numel();
     let m2_shape = [n as i64, 2];
     let cn_shape = [n as i64, 3];
@@ -552,6 +554,7 @@ pub fn hash_grid_encode_fwd(
     table: &DenseTensor,
     cfg: HashGridConfig,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, coords, table);
     if coords.rank() != 2 || coords.dims()[1] != 3 {
         return Err(ComputeError::InvalidArgument("hash_grid_encode_fwd: coords must be [N, 3]"));
     }
@@ -640,6 +643,7 @@ pub fn hash_grid_encode_bwd(
     d_out: &DenseTensor,
     cfg: HashGridConfig,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, coords, d_out);
     let n_pts = coords.dims()[0];
     let ress = cfg.level_resolutions();
     let table_shape = [cfg.num_levels as i64, cfg.table_size as i64, cfg.feat_dim as i64];
@@ -725,6 +729,7 @@ pub fn nerf_volume_render_fwd_tensor(
     n_samples: usize,
     bg_rgb: [f32; 3],
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, sigmas, rgbs, deltas, z_vals);
     let rgb_shape = [n_rays as i64, 3];
     let ray_shape = [n_rays as i64];
     let w_shape = [n_rays as i64, n_samples as i64];
@@ -794,6 +799,7 @@ pub fn nerf_volume_render_bwd_tensor(
     n_samples: usize,
     bg_rgb: [f32; 3],
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, d_rgb, sigmas, rgbs, deltas);
     let sig_shape = [n_rays as i64, n_samples as i64];
     let col_shape = [n_rays as i64, n_samples as i64, 3];
 
@@ -983,6 +989,7 @@ pub fn ball_query_gpu(
     radius: f32,
     max_samples: usize,
 ) -> ComputeResult<Option<DenseTensor>> {
+    ensure_contiguous!(ctx, points, queries);
     if !is_cuda_ctx(ctx) {
         return Ok(None);
     }
@@ -1024,6 +1031,7 @@ pub fn scatter_sum_gpu(
     index: &[i32],
     num_nodes: usize,
 ) -> ComputeResult<Option<DenseTensor>> {
+    ensure_contiguous!(ctx, src);
     if !is_cuda_ctx(ctx) {
         return Ok(None);
     }

@@ -386,6 +386,9 @@ pub fn cpu_matmul_typed(
     b: &DenseTensor,
     trans_b: bool,
 ) -> ComputeResult<DenseTensor> {
+    let a = a.as_contiguous(ctx)?;
+    let b = b.as_contiguous(ctx)?;
+    let (a, b) = (a.as_ref(), b.as_ref());
     if a.rank() != 2 || b.rank() != 2 {
         return Err(ComputeError::InvalidArgument("matmul_typed requires 2D tensors"));
     }
@@ -560,6 +563,9 @@ pub fn cpu_quant_matmul(
     x: &DenseTensor,
     w_quant: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    let x = x.as_contiguous(ctx)?;
+    let w_quant = w_quant.as_contiguous(ctx)?;
+    let (x, w_quant) = (x.as_ref(), w_quant.as_ref());
     if x.rank() != 2 || w_quant.rank() != 2 {
         return Err(ComputeError::InvalidArgument("quant_matmul requires 2D X[M,K] and W[N,K]"));
     }

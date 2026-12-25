@@ -170,6 +170,7 @@ pub fn spectral_conv2d_fwd(
     modes_h: usize,
     modes_w: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x, w_re, w_im);
     let xs = tensor_dims(x);
     let ws = tensor_dims(w_re);
     if xs.len() != 4 || ws.len() != 4 || tensor_dims(w_im) != ws {
@@ -262,6 +263,7 @@ pub fn spectral_conv2d_bwd(
     modes_h: usize,
     modes_w: usize,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, dy, x, w_re, w_im);
     let xs = tensor_dims(x);
     let ws = tensor_dims(w_re);
     let (b, c_in, h, w) = (xs[0], xs[1], xs[2], xs[3]);

@@ -193,3 +193,60 @@ pub fn strided_binary_op(
         _ => crate::tensor_core_ops::binary_broadcast(ctx, &ac, &bc, crate::BinaryBroadcastOp::Div),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tensor::ComputeContext;
+
+    #[test]
+    fn slice_view_zero_offset_shrink_updates_byte_len_and_io_exact() {
+        let ctx = ComputeContext::cpu(2).expect("cpu ctx");
+        let data: Vec<f32> = (0..24).map(|i| i as f32).collect();
+        let base = DenseTensor::from_f32_slice(&ctx, &[4, 6], &data).unwrap();
+        // Zero-offset shrunk contiguous slice: shape [2, 6], numel=12 -> byte_len MUST be 48, not 96!
+        let v = base.slice_view(0, 0, 2, 1).unwrap();
+        assert!(v.is_contiguous());
+        assert_eq!(v.numel(), 12);
+        assert_eq!(v.byte_len(), 48);
+        assert_eq!(v.as_host_bytes().unwrap().len(), 48);
+        assert_eq!(v.to_raw_bytes(&ctx).unwrap().len(), 48);
+        let roundtrip = v.to_device(&ctx, &ctx).unwrap();
+        assert_eq!(roundtrip.to_f32_vec(&ctx).unwrap(), data[..12].to_vec());
+    }
+
+    #[test]
+    fn expand_view_updates_byte_len_and_materializes_accurately() {
+        let ctx = ComputeContext::cpu(2).expect("cpu ctx");
+        let base = DenseTensor::from_f32_slice(&ctx, &[1, 4], &[1.0, 2.0, 3.0, 4.0]).unwrap();
+        let exp = base.expand_view(&[3, 4]).unwrap();
+        assert!(!exp.is_contiguous());
+        assert_eq!(exp.numel(), 12);
+        assert_eq!(exp.byte_len(), 48);
+        assert!(exp.as_host_f32().is_err(), "non-contiguous view must reject raw as_host_f32");
+        assert_eq!(
+            exp.to_f32_vec(&ctx).unwrap(),
+            vec![1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0]
+        );
+        exp.assert_finite("expand_clean").unwrap();
+    }
+
+    #[test]
+    fn mutable_optimizer_rejects_non_contiguous_param_instead_of_corrupting_offset0() {
+        let ctx = ComputeContext::cpu(2).expect("cpu ctx");
+        let base = DenseTensor::from_f32_slice(&ctx, &[4, 4], &[1.0; 16]).unwrap();
+        let mut non_contig_param = base.transpose_view(0, 1).unwrap();
+        let grad = DenseTensor::from_f32_slice(&ctx, &[4, 4], &[0.1; 16]).unwrap();
+        let mut m = DenseTensor::zeros(&ctx, &[4, 4], ScalarDType::F32).unwrap();
+        let mut v = DenseTensor::zeros(&ctx, &[4, 4], ScalarDType::F32).unwrap();
+        assert!(
+            crate::ops::adamw_step(&ctx, &mut non_contig_param, &grad, &mut m, &mut v, 1e-3, 0.9, 0.999, 1e-8, 0.01, 1)
+                .is_err()
+        );
+        // Contiguous param with non-contiguous grad MUST succeed cleanly!
+        let mut contig_param = DenseTensor::from_f32_slice(&ctx, &[4, 4], &[1.0; 16]).unwrap();
+        let non_contig_grad = grad.transpose_view(0, 1).unwrap();
+        crate::ops::adamw_step(&ctx, &mut contig_param, &non_contig_grad, &mut m, &mut v, 1e-3, 0.9, 0.999, 1e-8, 0.01, 1)
+            .expect("contiguous param + strided grad must succeed");
+    }
+}

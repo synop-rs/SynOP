@@ -23,6 +23,7 @@ fn ensure_f32_contiguous(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult
 
 /// 1D Complex FFT / IFFT on last complex dimension: `[..., N, 2] -> [..., N, 2]`.
 pub fn fft_1d_tensor(ctx: &ComputeContext, x: &DenseTensor, inverse: bool) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if x.rank() < 2 || x.dims()[x.rank() - 1] != 2 {
         return Err(ComputeError::InvalidArgument("fft_1d_tensor expects complex tensor [..., N, 2]"));
     }
@@ -77,6 +78,7 @@ pub fn fft_1d_tensor(ctx: &ComputeContext, x: &DenseTensor, inverse: bool) -> Co
 
 /// 1D Real-to-Complex FFT: `[..., N] -> [..., N/2 + 1, 2]`.
 pub fn rfft_1d_tensor(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if x.rank() < 1 {
         return Err(ComputeError::InvalidArgument("rfft_1d_tensor expects rank >= 1"));
     }
@@ -132,6 +134,7 @@ pub fn rfft_1d_tensor(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<De
 
 /// 1D Complex-to-Real Inverse FFT: `[..., N/2 + 1, 2] -> [..., N]`.
 pub fn irfft_1d_tensor(ctx: &ComputeContext, x: &DenseTensor, n: Option<usize>) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if x.rank() < 2 || x.dims()[x.rank() - 1] != 2 {
         return Err(ComputeError::InvalidArgument("irfft_1d_tensor expects complex tensor [..., M, 2]"));
     }
@@ -227,6 +230,7 @@ fn transpose_c64_hw(ctx: &ComputeContext, x: &DenseTensor, batch: usize, h: usiz
 
 /// 2D Complex FFT / IFFT over `[..., H, W, 2] -> [..., H, W, 2]` (100% GPU-native separable).
 pub fn fft_2d_tensor(ctx: &ComputeContext, x: &DenseTensor, inverse: bool) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if x.rank() < 3 || x.dims()[x.rank() - 1] != 2 {
         return Err(ComputeError::InvalidArgument("fft_2d_tensor expects complex tensor [..., H, W, 2]"));
     }
@@ -247,6 +251,7 @@ pub fn fft_2d_tensor(ctx: &ComputeContext, x: &DenseTensor, inverse: bool) -> Co
 
 /// 2D Real-to-Complex FFT over `[..., H, W] -> [..., H, W/2 + 1, 2]`.
 pub fn rfft_2d_tensor(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if x.rank() < 2 {
         return Err(ComputeError::InvalidArgument("rfft_2d_tensor expects rank >= 2"));
     }
@@ -271,6 +276,7 @@ pub fn rfft_2d_tensor(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<De
 
 /// 2D Complex-to-Real Inverse FFT over `[..., H, W/2 + 1, 2] -> [..., H, W]`.
 pub fn irfft_2d_tensor(ctx: &ComputeContext, x: &DenseTensor, w_full: Option<usize>) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if x.rank() < 3 || x.dims()[x.rank() - 1] != 2 {
         return Err(ComputeError::InvalidArgument("irfft_2d_tensor expects complex tensor [..., H, Wf, 2]"));
     }
@@ -294,6 +300,7 @@ pub fn irfft_2d_tensor(ctx: &ComputeContext, x: &DenseTensor, w_full: Option<usi
 
 /// Exact Wirtinger backward for `fft_1d_tensor` / `ifft_1d_tensor`.
 pub fn fft_1d_bwd(ctx: &ComputeContext, dy: &DenseTensor, inverse: bool) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dy);
     let dyc = ensure_f32_contiguous(ctx, dy)?;
     let n = dyc.dims()[dyc.rank() - 2];
     // For forward fft (inverse=false): adjoint wrt real inner product Re<dy, F x> is F^H dy = N * ifft(dy)
@@ -305,6 +312,7 @@ pub fn fft_1d_bwd(ctx: &ComputeContext, dy: &DenseTensor, inverse: bool) -> Comp
 
 /// Exact Wirtinger backward for `rfft_1d_tensor` (`dy: [..., N/2 + 1, 2]` -> `dx: [..., N]`).
 pub fn rfft_1d_bwd(ctx: &ComputeContext, dy: &DenseTensor, n: usize) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dy);
     let dyc = ensure_f32_contiguous(ctx, dy)?;
     let rank = dyc.rank();
     let dims = dyc.dims();
@@ -317,6 +325,7 @@ pub fn rfft_1d_bwd(ctx: &ComputeContext, dy: &DenseTensor, n: usize) -> ComputeR
 
 /// Exact Wirtinger backward for `irfft_1d_tensor` (`dy: [..., N]` -> `dx: [..., N/2 + 1, 2]`).
 pub fn irfft_1d_bwd(ctx: &ComputeContext, dy: &DenseTensor) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, dy);
     let dyc = ensure_f32_contiguous(ctx, dy)?;
     let n = dyc.dims()[dyc.rank() - 1];
     let freq = rfft_1d_tensor(ctx, &dyc)?;

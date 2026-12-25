@@ -69,7 +69,7 @@ __global__ void synop_strided_copy_nd_bf16(
     dst[idx] = src[src_off];
 }
 
-// 2. Fast 32-bit strided binary elementwise (rank 1..4, op: 0=add, 1=sub, 2=mul, 3=div)
+// 2. General 64-bit strided binary elementwise (rank 1..4, op: 0=add, 1=sub, 2=mul, 3=div)
 __global__ void synop_strided_binary_4d_f32(
     const float* __restrict__ a,
     const float* __restrict__ b,
@@ -83,22 +83,20 @@ __global__ void synop_strided_binary_4d_f32(
     unsigned long long sa0, unsigned long long sa1, unsigned long long sa2, unsigned long long sa3,
     unsigned long long sb0, unsigned long long sb1, unsigned long long sb2, unsigned long long sb3
 ) {
-    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    unsigned int numel = (unsigned int)numel_u;
-    if (idx >= numel) return;
-    unsigned int dims[4] = {(unsigned int)d0, (unsigned int)d1, (unsigned int)d2, (unsigned int)d3};
-    int sa[4] = {(int)sa0, (int)sa1, (int)sa2, (int)sa3};
-    int sb[4] = {(int)sb0, (int)sb1, (int)sb2, (int)sb3};
-    unsigned int rem = idx;
-    int ia = (int)off_a;
-    int ib = (int)off_b;
+    unsigned long long idx = (unsigned long long)blockIdx.x * (unsigned long long)blockDim.x + (unsigned long long)threadIdx.x;
+    if (idx >= numel_u) return;
+    unsigned long long dims[4] = {d0, d1, d2, d3};
+    long long sa[4] = {(long long)sa0, (long long)sa1, (long long)sa2, (long long)sa3};
+    long long sb[4] = {(long long)sb0, (long long)sb1, (long long)sb2, (long long)sb3};
+    unsigned long long rem = idx;
+    long long ia = (long long)off_a;
+    long long ib = (long long)off_b;
     for (int i = (int)rank_u - 1; i >= 0; --i) {
-        unsigned int dim = dims[i];
-        unsigned int q = rem / dim;
-        unsigned int c = rem - q * dim;
-        rem = q;
-        ia += (int)c * sa[i];
-        ib += (int)c * sb[i];
+        unsigned long long dim = dims[i];
+        unsigned long long c = rem % dim;
+        rem /= dim;
+        ia += (long long)c * sa[i];
+        ib += (long long)c * sb[i];
     }
     float va = a[ia];
     float vb = b[ib];

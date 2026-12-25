@@ -20,6 +20,7 @@ pub fn parallel_associative_scan(
     a: &DenseTensor,
     b: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, a, b);
     let ad = tensor_dims(a);
     if ad != tensor_dims(b) || ad.len() != 3 {
         return Err(ComputeError::InvalidArgument(
@@ -128,6 +129,7 @@ pub fn parallel_associative_scan_bwd(
     h: &DenseTensor,
     dh: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, a, h, dh);
     let ad = tensor_dims(a);
     let (bsz, t_len, d) = (ad[0], ad[1], ad[2]);
     let a_h = a.to_vec::<f32>(ctx)?;
@@ -246,6 +248,7 @@ pub fn ttt_linear_inner_step(
     eta: &[f32],
     eps: f32,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    ensure_contiguous!(ctx, xk, xv, xq, w_fast, b_fast);
     let xs = tensor_dims(xk);
     if xs.len() != 2 || tensor_dims(xv) != xs || tensor_dims(xq) != xs {
         return Err(ComputeError::InvalidArgument(

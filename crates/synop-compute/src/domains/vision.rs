@@ -35,6 +35,7 @@ pub fn roi_align_2d(
     sampling_ratio: i32,
     aligned: bool,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, feat, rois);
     if feat.rank() != 4 || rois.rank() != 2 || rois.dims()[1] != 5 {
         return Err(ComputeError::InvalidArgument("roi_align_2d: expect feat [N,C,H,W] & rois [R,5]"));
     }
@@ -697,6 +698,7 @@ pub fn window_partition_2d_tensor(
     c: usize,
     ws: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if h % ws != 0 || w % ws != 0 {
         return Err(ComputeError::InvalidArgument(
             "window_partition_2d_tensor: H and W must be divisible by window_size",
@@ -739,6 +741,7 @@ pub fn window_reverse_2d_tensor(
     c: usize,
     ws: usize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, windows);
     if h % ws != 0 || w % ws != 0 {
         return Err(ComputeError::InvalidArgument(
             "window_reverse_2d_tensor: H and W must be divisible by window_size",
@@ -783,6 +786,7 @@ pub fn cyclic_shift_2d_tensor(
     shift_h: isize,
     shift_w: isize,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     let out_shape = [b as i64, h as i64, w as i64, c as i64];
     if is_cuda_ctx(ctx) {
         let out = DenseTensor::allocate(ctx, &out_shape, ScalarDType::F32)?;
@@ -823,6 +827,7 @@ pub fn box_iou_matrix_tensor(
     boxes1: &DenseTensor,
     boxes2: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, boxes1, boxes2);
     if boxes1.rank() != 2 || boxes1.dims()[1] != 4 || boxes2.rank() != 2 || boxes2.dims()[1] != 4 {
         return Err(ComputeError::InvalidArgument(
             "box_iou_matrix_tensor: expect boxes1 [N,4] and boxes2 [M,4]",
@@ -884,6 +889,7 @@ pub fn flip_nchw_tensor(
     x: &DenseTensor,
     vertical: bool,
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if x.rank() != 4 {
         return Err(ComputeError::InvalidArgument("flip_nchw_tensor: expect 4D [N, C, H, W]"));
     }
@@ -935,6 +941,7 @@ pub fn normalize_nchw_tensor(
     mean: &[f32],
     std: &[f32],
 ) -> ComputeResult<DenseTensor> {
+    ensure_contiguous!(ctx, x);
     if x.rank() != 4 {
         return Err(ComputeError::InvalidArgument("normalize_nchw_tensor: expect 4D [N, C, H, W]"));
     }
