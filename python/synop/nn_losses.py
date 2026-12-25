@@ -1,0 +1,617 @@
+"""PyTorch-compatible functional losses (20 ops) and `nn.*Loss` module classes (21 classes)."""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Callable, Optional
+import numpy as np
+
+from synop._nn_module import Module
+from synop.ops._common import _from_np, _tensor_device, _to_np
+
+
+def _reduce(arr: np.ndarray, reduction: str) -> np.ndarray:
+    if reduction == "none":
+        return arr
+    if reduction == "sum":
+        return np.array([float(np.sum(arr))], dtype=arr.dtype)
+    if reduction == "mean":
+        return np.array([float(np.mean(arr)) if arr.size > 0 else 0.0], dtype=arr.dtype)
+    if reduction == "batchmean":
+        b = arr.shape[0] if arr.ndim > 0 and arr.shape[0] > 0 else 1
+        return np.array([float(np.sum(arr) / b)], dtype=arr.dtype)
+    raise ValueError(f"Unsupported reduction: {reduction}")
+
+
+def _wrap_loss(arr: np.ndarray, ref: Any) -> Any:
+    return _from_np(arr.astype(np.float32, copy=False), device=_tensor_device(ref))
+
+
+# ---------------------------------------------------------------------------
+# Functional Losses (complete PyTorch torch.nn.functional coverage)
+# ---------------------------------------------------------------------------
+
+
+def nll_loss(
+    input: Any,
+    target: Any,
+    weight: Any = None,
+    ignore_index: int = -100,
+    reduction: str = "mean",
+):
+    x = _to_np(input, dtype=np.float64)
+    t = _to_np(target).astype(np.int64)
+    w = _to_np(weight, dtype=np.float64) if weight is not None else None
+    if x.ndim == 2:
+        n = x.shape[0]
+        valid = t != int(ignore_index)
+        safe_t = np.where(valid, t, 0)
+        losses = -x[np.arange(n), safe_t]
+        if w is not None:
+            wt = np.where(valid, w[safe_t], 0.0)
+            losses = losses * wt
+        else:
+            wt = valid.astype(np.float64)
+            losses = np.where(valid, losses, 0.0)
+    else:
+        # [N, C, d1, ...]
+        x_t = np.moveaxis(x, 1, -1).reshape(-1, x.shape[1])
+        t_f = t.reshape(-1)
+        valid = t_f != int(ignore_index)
+        safe_t = np.where(valid, t_f, 0)
+        losses = -x_t[np.arange(t_f.size), safe_t]
+        if w is not None:
+            wt = np.where(valid, w[safe_t], 0.0)
+            losses = losses * wt
+        else:
+            wt = valid.astype(np.float64)
+            losses = np.where(valid, losses, 0.0)
+        losses = losses.reshape(t.shape)
+        wt = wt.reshape(t.shape)
+
+    if reduction == "none":
+        return _wrap_loss(losses, input)
+    if reduction == "sum":
+        return _wrap_loss(np.array([np.sum(losses)]), input)
+    if reduction == "mean":
+        denom = float(np.sum(wt))
+        return _wrap_loss(np.array([np.sum(losses) / denom if denom > 0 else 0.0]), input)
+    raise ValueError(f"Unsupported reduction: {reduction}")
+
+
+def cross_entropy_loss_fn(
+    input: Any,
+    target: Any,
+    weight: Any = None,
+    ignore_index: int = -100,
+    reduction: str = "mean",
+    label_smoothing: float = 0.0,
+):
+    x = _to_np(input, dtype=np.float64)
+    t = _to_np(target)
+    # log_softmax along dim=1
+    m = np.max(x, axis=1, keepdims=True)
+    log_probs = (x - m) - np.log(np.sum(np.exp(x - m), axis=1, keepdims=True))
+    if t.ndim == x.ndim and np.issubdtype(t.dtype, np.floating):
+        # Soft-target class probabilities
+        c = x.shape[1]
+        if label_smoothing > 0.0:
+            t = t * (1.0 - label_smoothing) + label_smoothing / c
+        if weight is not None:
+            w = _to_np(weight, dtype=np.float64).reshape((1, c) + (1,) * (x.ndim - 2))
+            per = -np.sum(t * log_probs * w, axis=1)
+        else:
+            per = -np.sum(t * log_probs, axis=1)
+        return _wrap_loss(_reduce(per, reduction), input)
+
+    t_idx = t.astype(np.int64)
+    if label_smoothing <= 0.0:
+        return nll_loss(_from_np(log_probs.astype(np.float32)), target, weight=weight, ignore_index=ignore_index, reduction=reduction)
+
+    c = x.shape[1]
+    eps = float(label_smoothing)
+    lp_2d = np.moveaxis(log_probs, 1, -1).reshape(-1, c)
+    t_f = t_idx.reshape(-1)
+    valid = t_f != int(ignore_index)
+    safe_t = np.where(valid, t_f, 0)
+    nll = -lp_2d[np.arange(t_f.size), safe_t]
+    smooth = -np.mean(lp_2d, axis=-1)
+    if weight is not None:
+        w = _to_np(weight, dtype=np.float64)
+        nll = nll * w[safe_t]
+        smooth = -np.sum(lp_2d * w[None, :], axis=-1) / c
+        wt = np.where(valid, w[safe_t], 0.0)
+    else:
+        wt = valid.astype(np.float64)
+    per = np.where(valid, (1.0 - eps) * nll + eps * smooth, 0.0).reshape(t_idx.shape)
+    if reduction == "none":
+        return _wrap_loss(per, input)
+    if reduction == "sum":
+        return _wrap_loss(np.array([np.sum(per)]), input)
+    if reduction == "mean":
+        denom = float(np.sum(wt))
+        return _wrap_loss(np.array([np.sum(per) / denom if denom > 0 else 0.0]), input)
+    raise ValueError(f"Unsupported reduction: {reduction}")
+
+
+def binary_cross_entropy(input: Any, target: Any, weight: Any = None, reduction: str = "mean"):
+    p = np.clip(_to_np(input, dtype=np.float64), 1e-12, 1.0 - 1e-12)
+    y = _to_np(target, dtype=np.float64)
+    loss = -(y * np.log(p) + (1.0 - y) * np.log(1.0 - p))
+    if weight is not None:
+        loss = loss * _to_np(weight, dtype=np.float64)
+    return _wrap_loss(_reduce(loss, reduction), input)
+
+
+def binary_cross_entropy_with_logits(
+    input: Any,
+    target: Any,
+    weight: Any = None,
+    reduction: str = "mean",
+    pos_weight: Any = None,
+):
+    x = _to_np(input, dtype=np.float64)
+    y = _to_np(target, dtype=np.float64)
+    max_val = np.maximum(-x, 0.0)
+    if pos_weight is not None:
+        pw = _to_np(pos_weight, dtype=np.float64)
+        log_w = (pw - 1.0) * y + 1.0
+        loss = (1.0 - y) * x + log_w * (np.log(np.exp(-max_val) + np.exp(-x - max_val)) + max_val)
+    else:
+        loss = x - x * y + max_val + np.log(np.exp(-max_val) + np.exp(-x - max_val))
+    if weight is not None:
+        loss = loss * _to_np(weight, dtype=np.float64)
+    return _wrap_loss(_reduce(loss, reduction), input)
+
+
+def l1_loss(input: Any, target: Any, reduction: str = "mean"):
+    diff = np.abs(_to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64))
+    return _wrap_loss(_reduce(diff, reduction), input)
+
+
+def mse_loss_fn(input: Any, target: Any, reduction: str = "mean"):
+    diff = _to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64)
+    return _wrap_loss(_reduce(diff * diff, reduction), input)
+
+
+def smooth_l1_loss(input: Any, target: Any, reduction: str = "mean", beta: float = 1.0):
+    diff = np.abs(_to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64))
+    b = float(beta)
+    if b == 0.0:
+        loss = diff
+    else:
+        loss = np.where(diff < b, 0.5 * diff * diff / b, diff - 0.5 * b)
+    return _wrap_loss(_reduce(loss, reduction), input)
+
+
+def huber_loss(input: Any, target: Any, reduction: str = "mean", delta: float = 1.0):
+    diff = np.abs(_to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64))
+    d = float(delta)
+    loss = np.where(diff < d, 0.5 * diff * diff, d * (diff - 0.5 * d))
+    return _wrap_loss(_reduce(loss, reduction), input)
+
+
+def kl_div(input: Any, target: Any, reduction: str = "mean", log_target: bool = False):
+    x = _to_np(input, dtype=np.float64)
+    y = _to_np(target, dtype=np.float64)
+    if log_target:
+        loss = np.exp(y) * (y - x)
+    else:
+        safe_y = np.where(y > 0, y, 1.0)
+        loss = np.where(y > 0, y * (np.log(safe_y) - x), 0.0)
+    return _wrap_loss(_reduce(loss, reduction), input)
+
+
+def cosine_embedding_loss(
+    input1: Any, input2: Any, target: Any, margin: float = 0.0, reduction: str = "mean"
+):
+    x1 = _to_np(input1, dtype=np.float64)
+    x2 = _to_np(input2, dtype=np.float64)
+    y = _to_np(target, dtype=np.float64)
+    if x1.ndim == 1:
+        x1 = x1[None, :]
+        x2 = x2[None, :]
+    cos = np.sum(x1 * x2, axis=-1) / (
+        np.maximum(np.linalg.norm(x1, axis=-1) * np.linalg.norm(x2, axis=-1), 1e-12)
+    )
+    loss = np.where(y == 1, 1.0 - cos, np.maximum(0.0, cos - float(margin)))
+    return _wrap_loss(_reduce(loss, reduction), input1)
+
+
+def margin_ranking_loss(
+    input1: Any, input2: Any, target: Any, margin: float = 0.0, reduction: str = "mean"
+):
+    x1 = _to_np(input1, dtype=np.float64)
+    x2 = _to_np(input2, dtype=np.float64)
+    y = _to_np(target, dtype=np.float64)
+    loss = np.maximum(0.0, -y * (x1 - x2) + float(margin))
+    return _wrap_loss(_reduce(loss, reduction), input1)
+
+
+def triplet_margin_loss(
+    anchor: Any,
+    positive: Any,
+    negative: Any,
+    margin: float = 1.0,
+    p: float = 2.0,
+    eps: float = 1e-6,
+    swap: bool = False,
+    reduction: str = "mean",
+):
+    a = _to_np(anchor, dtype=np.float64)
+    pos = _to_np(positive, dtype=np.float64)
+    neg = _to_np(negative, dtype=np.float64)
+    d_pos = np.sum(np.abs(a - pos + eps) ** p, axis=-1) ** (1.0 / p)
+    d_neg = np.sum(np.abs(a - neg + eps) ** p, axis=-1) ** (1.0 / p)
+    if swap:
+        d_s = np.sum(np.abs(pos - neg + eps) ** p, axis=-1) ** (1.0 / p)
+        d_neg = np.minimum(d_neg, d_s)
+    loss = np.maximum(d_pos - d_neg + float(margin), 0.0)
+    return _wrap_loss(_reduce(loss, reduction), anchor)
+
+
+def poisson_nll_loss(
+    input: Any,
+    target: Any,
+    log_input: bool = True,
+    full: bool = False,
+    eps: float = 1e-8,
+    reduction: str = "mean",
+):
+    x = _to_np(input, dtype=np.float64)
+    y = _to_np(target, dtype=np.float64)
+    if log_input:
+        loss = np.exp(x) - y * x
+    else:
+        loss = x - y * np.log(x + float(eps))
+    if full:
+        stirling = y * np.log(np.maximum(y, 1e-30)) - y + 0.5 * np.log(2.0 * math.pi * np.maximum(y, 1e-30))
+        loss = loss + np.where(y > 1.0, stirling, 0.0)
+    return _wrap_loss(_reduce(loss, reduction), input)
+
+
+def gaussian_nll_loss(
+    input: Any,
+    target: Any,
+    var: Any,
+    full: bool = False,
+    eps: float = 1e-6,
+    reduction: str = "mean",
+):
+    x = _to_np(input, dtype=np.float64)
+    y = _to_np(target, dtype=np.float64)
+    v = np.maximum(_to_np(var, dtype=np.float64), float(eps))
+    loss = 0.5 * (np.log(v) + ((x - y) ** 2) / v)
+    if full:
+        loss = loss + 0.5 * math.log(2.0 * math.pi)
+    return _wrap_loss(_reduce(loss, reduction), input)
+
+
+def hinge_embedding_loss(input: Any, target: Any, margin: float = 1.0, reduction: str = "mean"):
+    x = _to_np(input, dtype=np.float64)
+    y = _to_np(target, dtype=np.float64)
+    loss = np.where(y == 1, x, np.maximum(0.0, float(margin) - x))
+    return _wrap_loss(_reduce(loss, reduction), input)
+
+
+def soft_margin_loss(input: Any, target: Any, reduction: str = "mean"):
+    x = _to_np(input, dtype=np.float64)
+    y = _to_np(target, dtype=np.float64)
+    loss = np.log1p(np.exp(-y * x))
+    return _wrap_loss(_reduce(loss, reduction), input)
+
+
+def multi_margin_loss(
+    input: Any,
+    target: Any,
+    p: int = 1,
+    margin: float = 1.0,
+    weight: Any = None,
+    reduction: str = "mean",
+):
+    x = _to_np(input, dtype=np.float64)
+    t = _to_np(target).astype(np.int64)
+    if x.ndim == 1:
+        x = x[None, :]
+        t = t.reshape(1)
+    n, c = x.shape
+    w = _to_np(weight, dtype=np.float64) if weight is not None else np.ones(c, dtype=np.float64)
+    losses = np.zeros(n, dtype=np.float64)
+    for i in range(n):
+        yi = t[i]
+        diff = np.maximum(0.0, float(margin) - x[i, yi] + x[i]) ** int(p)
+        diff[yi] = 0.0
+        losses[i] = w[yi] * np.sum(diff) / c
+    return _wrap_loss(_reduce(losses, reduction), input)
+
+
+def multilabel_margin_loss(input: Any, target: Any, reduction: str = "mean"):
+    x = _to_np(input, dtype=np.float64)
+    t = _to_np(target).astype(np.int64)
+    if x.ndim == 1:
+        x = x[None, :]
+        t = t[None, :]
+    n, c = x.shape
+    losses = np.zeros(n, dtype=np.float64)
+    for i in range(n):
+        pos = []
+        for idx in t[i]:
+            if idx < 0:
+                break
+            pos.append(int(idx))
+        pos_set = set(pos)
+        s = 0.0
+        for yj in pos:
+            for k in range(c):
+                if k not in pos_set:
+                    s += max(0.0, 1.0 - (x[i, yj] - x[i, k]))
+        losses[i] = s / c
+    return _wrap_loss(_reduce(losses, reduction), input)
+
+
+def multilabel_soft_margin_loss(input: Any, target: Any, weight: Any = None, reduction: str = "mean"):
+    x = _to_np(input, dtype=np.float64)
+    y = _to_np(target, dtype=np.float64)
+    if x.ndim == 1:
+        x = x[None, :]
+        y = y[None, :]
+    # -(y * log(sigmoid(x)) + (1 - y) * log(sigmoid(-x)))
+    log_sig_pos = -np.logaddexp(0.0, -x)
+    log_sig_neg = -np.logaddexp(0.0, x)
+    per = -(y * log_sig_pos + (1.0 - y) * log_sig_neg)
+    if weight is not None:
+        per = per * _to_np(weight, dtype=np.float64)
+    losses = np.mean(per, axis=-1)
+    return _wrap_loss(_reduce(losses, reduction), input)
+
+
+# ---------------------------------------------------------------------------
+# nn.*Loss Module Classes (all 21 standard PyTorch Loss classes)
+# ---------------------------------------------------------------------------
+
+
+class _Loss(Module):
+    def __init__(self, reduction: str = "mean") -> None:
+        super().__init__()
+        self.reduction = reduction
+
+
+class CrossEntropyLoss(_Loss):
+    def __init__(self, weight: Any = None, ignore_index: int = -100, reduction: str = "mean", label_smoothing: float = 0.0):
+        super().__init__(reduction)
+        self.weight = weight
+        self.ignore_index = ignore_index
+        self.label_smoothing = label_smoothing
+
+    def forward(self, input: Any, target: Any):
+        return cross_entropy_loss_fn(input, target, weight=self.weight, ignore_index=self.ignore_index, reduction=self.reduction, label_smoothing=self.label_smoothing)
+
+
+class NLLLoss(_Loss):
+    def __init__(self, weight: Any = None, ignore_index: int = -100, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.weight = weight
+        self.ignore_index = ignore_index
+
+    def forward(self, input: Any, target: Any):
+        return nll_loss(input, target, weight=self.weight, ignore_index=self.ignore_index, reduction=self.reduction)
+
+
+class BCELoss(_Loss):
+    def __init__(self, weight: Any = None, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.weight = weight
+
+    def forward(self, input: Any, target: Any):
+        return binary_cross_entropy(input, target, weight=self.weight, reduction=self.reduction)
+
+
+class BCEWithLogitsLoss(_Loss):
+    def __init__(self, weight: Any = None, reduction: str = "mean", pos_weight: Any = None):
+        super().__init__(reduction)
+        self.weight = weight
+        self.pos_weight = pos_weight
+
+    def forward(self, input: Any, target: Any):
+        return binary_cross_entropy_with_logits(input, target, weight=self.weight, reduction=self.reduction, pos_weight=self.pos_weight)
+
+
+class MSELoss(_Loss):
+    def forward(self, input: Any, target: Any):
+        return mse_loss_fn(input, target, reduction=self.reduction)
+
+
+class L1Loss(_Loss):
+    def forward(self, input: Any, target: Any):
+        return l1_loss(input, target, reduction=self.reduction)
+
+
+class SmoothL1Loss(_Loss):
+    def __init__(self, reduction: str = "mean", beta: float = 1.0):
+        super().__init__(reduction)
+        self.beta = beta
+
+    def forward(self, input: Any, target: Any):
+        return smooth_l1_loss(input, target, reduction=self.reduction, beta=self.beta)
+
+
+class HuberLoss(_Loss):
+    def __init__(self, reduction: str = "mean", delta: float = 1.0):
+        super().__init__(reduction)
+        self.delta = delta
+
+    def forward(self, input: Any, target: Any):
+        return huber_loss(input, target, reduction=self.reduction, delta=self.delta)
+
+
+class KLDivLoss(_Loss):
+    def __init__(self, reduction: str = "mean", log_target: bool = False):
+        super().__init__(reduction)
+        self.log_target = log_target
+
+    def forward(self, input: Any, target: Any):
+        return kl_div(input, target, reduction=self.reduction, log_target=self.log_target)
+
+
+class CTCLoss(_Loss):
+    def __init__(self, blank: int = 0, reduction: str = "mean", zero_infinity: bool = False):
+        super().__init__(reduction)
+        self.blank = blank
+        self.zero_infinity = zero_infinity
+
+    def forward(self, log_probs: Any, targets: Any, input_lengths: Any, target_lengths: Any):
+        from synop.functional_ext import ctc_loss
+        return ctc_loss(log_probs, targets, input_lengths, target_lengths, blank=self.blank, reduction=self.reduction, zero_infinity=self.zero_infinity)
+
+
+class CosineEmbeddingLoss(_Loss):
+    def __init__(self, margin: float = 0.0, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.margin = margin
+
+    def forward(self, input1: Any, input2: Any, target: Any):
+        return cosine_embedding_loss(input1, input2, target, margin=self.margin, reduction=self.reduction)
+
+
+class MarginRankingLoss(_Loss):
+    def __init__(self, margin: float = 0.0, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.margin = margin
+
+    def forward(self, input1: Any, input2: Any, target: Any):
+        return margin_ranking_loss(input1, input2, target, margin=self.margin, reduction=self.reduction)
+
+
+class TripletMarginLoss(_Loss):
+    def __init__(self, margin: float = 1.0, p: float = 2.0, eps: float = 1e-6, swap: bool = False, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.margin = margin
+        self.p = p
+        self.eps = eps
+        self.swap = swap
+
+    def forward(self, anchor: Any, positive: Any, negative: Any):
+        return triplet_margin_loss(anchor, positive, negative, margin=self.margin, p=self.p, eps=self.eps, swap=self.swap, reduction=self.reduction)
+
+
+class TripletMarginWithDistanceLoss(_Loss):
+    def __init__(self, distance_function: Optional[Callable] = None, margin: float = 1.0, swap: bool = False, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.distance_function = distance_function
+        self.margin = margin
+        self.swap = swap
+
+    def forward(self, anchor: Any, positive: Any, negative: Any):
+        if self.distance_function is None:
+            return triplet_margin_loss(anchor, positive, negative, margin=self.margin, swap=self.swap, reduction=self.reduction)
+        d_pos = _to_np(self.distance_function(anchor, positive), dtype=np.float64)
+        d_neg = _to_np(self.distance_function(anchor, negative), dtype=np.float64)
+        if self.swap:
+            d_s = _to_np(self.distance_function(positive, negative), dtype=np.float64)
+            d_neg = np.minimum(d_neg, d_s)
+        loss = np.maximum(d_pos - d_neg + float(self.margin), 0.0)
+        return _wrap_loss(_reduce(loss, self.reduction), anchor)
+
+
+class PoissonNLLLoss(_Loss):
+    def __init__(self, log_input: bool = True, full: bool = False, eps: float = 1e-8, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.log_input = log_input
+        self.full = full
+        self.eps = eps
+
+    def forward(self, input: Any, target: Any):
+        return poisson_nll_loss(input, target, log_input=self.log_input, full=self.full, eps=self.eps, reduction=self.reduction)
+
+
+class GaussianNLLLoss(_Loss):
+    def __init__(self, full: bool = False, eps: float = 1e-6, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.full = full
+        self.eps = eps
+
+    def forward(self, input: Any, target: Any, var: Any):
+        return gaussian_nll_loss(input, target, var, full=self.full, eps=self.eps, reduction=self.reduction)
+
+
+class HingeEmbeddingLoss(_Loss):
+    def __init__(self, margin: float = 1.0, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.margin = margin
+
+    def forward(self, input: Any, target: Any):
+        return hinge_embedding_loss(input, target, margin=self.margin, reduction=self.reduction)
+
+
+class SoftMarginLoss(_Loss):
+    def forward(self, input: Any, target: Any):
+        return soft_margin_loss(input, target, reduction=self.reduction)
+
+
+class MultiMarginLoss(_Loss):
+    def __init__(self, p: int = 1, margin: float = 1.0, weight: Any = None, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.p = p
+        self.margin = margin
+        self.weight = weight
+
+    def forward(self, input: Any, target: Any):
+        return multi_margin_loss(input, target, p=self.p, margin=self.margin, weight=self.weight, reduction=self.reduction)
+
+
+class MultiLabelMarginLoss(_Loss):
+    def forward(self, input: Any, target: Any):
+        return multilabel_margin_loss(input, target, reduction=self.reduction)
+
+
+class MultiLabelSoftMarginLoss(_Loss):
+    def __init__(self, weight: Any = None, reduction: str = "mean"):
+        super().__init__(reduction)
+        self.weight = weight
+
+    def forward(self, input: Any, target: Any):
+        return multilabel_soft_margin_loss(input, target, weight=self.weight, reduction=self.reduction)
+
+
+__all__ = [
+    "nll_loss",
+    "cross_entropy_loss_fn",
+    "binary_cross_entropy",
+    "binary_cross_entropy_with_logits",
+    "l1_loss",
+    "mse_loss_fn",
+    "smooth_l1_loss",
+    "huber_loss",
+    "kl_div",
+    "cosine_embedding_loss",
+    "margin_ranking_loss",
+    "triplet_margin_loss",
+    "poisson_nll_loss",
+    "gaussian_nll_loss",
+    "hinge_embedding_loss",
+    "soft_margin_loss",
+    "multi_margin_loss",
+    "multilabel_margin_loss",
+    "multilabel_soft_margin_loss",
+    "CrossEntropyLoss",
+    "NLLLoss",
+    "BCELoss",
+    "BCEWithLogitsLoss",
+    "MSELoss",
+    "L1Loss",
+    "SmoothL1Loss",
+    "HuberLoss",
+    "KLDivLoss",
+    "CTCLoss",
+    "CosineEmbeddingLoss",
+    "MarginRankingLoss",
+    "TripletMarginLoss",
+    "TripletMarginWithDistanceLoss",
+    "PoissonNLLLoss",
+    "GaussianNLLLoss",
+    "HingeEmbeddingLoss",
+    "SoftMarginLoss",
+    "MultiMarginLoss",
+    "MultiLabelMarginLoss",
+    "MultiLabelSoftMarginLoss",
+]

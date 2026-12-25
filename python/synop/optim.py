@@ -248,19 +248,254 @@ OneCycleLR = _ag.OneCycleLR
 CosineAnnealingWarmRestarts = _ag.CosineAnnealingWarmRestarts
 ReduceLROnPlateau = _ag.ReduceLROnPlateau
 
+# PyTorch-compatible canonical aliases & additional optimizers/schedulers
+Optimizer = _ManagedOptimizer
+SGD = Sgd
+RMSprop = Rmsprop
+LBFGS = Lbfgs
+
+
+class Adamax:
+    """PyTorch-compatible `torch.optim.Adamax` (infinity-norm Adam)."""
+
+    def __init__(self, params: Iterable[Any], lr: float = 2e-3, betas: tuple[float, float] = (0.9, 0.999), eps: float = 1e-8, weight_decay: float = 0.0) -> None:
+        self._params = list(params)
+        self.lr = float(lr)
+        self.beta1, self.beta2 = float(betas[0]), float(betas[1])
+        self.eps = float(eps)
+        self.weight_decay = float(weight_decay)
+        self._step = 0
+        self._m: dict[int, Any] = {}
+        self._u: dict[int, Any] = {}
+
+    def set_lr(self, lr: float) -> None:
+        self.lr = float(lr)
+
+    def zero_grad(self) -> None:
+        for p in self._params:
+            p.grad = None
+
+    def step(self) -> None:
+        import numpy as np
+        from synop.ops._common import _from_np, _tensor_device, _to_np
+
+        self._step += 1
+        bc1 = 1.0 - self.beta1 ** self._step
+        for i, p in enumerate(self._params):
+            if getattr(p, "grad", None) is None:
+                continue
+            w = _to_np(p.data, dtype=np.float64)
+            g = _to_np(p.grad, dtype=np.float64)
+            if self.weight_decay != 0.0:
+                g = g + self.weight_decay * w
+            m = self._m.get(i, np.zeros_like(w))
+            u = self._u.get(i, np.zeros_like(w))
+            m = self.beta1 * m + (1.0 - self.beta1) * g
+            u = np.maximum(self.beta2 * u, np.abs(g) + self.eps)
+            w = w - (self.lr / bc1) * (m / u)
+            self._m[i], self._u[i] = m, u
+            p.set_data(_from_np(w.astype(np.float32), device=_tensor_device(p.data)))
+
+
+class ASGD:
+    """PyTorch-compatible `torch.optim.ASGD` (Averaged Stochastic Gradient Descent)."""
+
+    def __init__(self, params: Iterable[Any], lr: float = 1e-2, lambd: float = 1e-4, alpha: float = 0.75, t0: float = 1e6, weight_decay: float = 0.0) -> None:
+        self._params = list(params)
+        self.lr = float(lr)
+        self.lambd, self.alpha, self.t0 = float(lambd), float(alpha), float(t0)
+        self.weight_decay = float(weight_decay)
+        self._step = 0
+        self._ax: dict[int, Any] = {}
+
+    def set_lr(self, lr: float) -> None:
+        self.lr = float(lr)
+
+    def zero_grad(self) -> None:
+        for p in self._params:
+            p.grad = None
+
+    def step(self) -> None:
+        import numpy as np
+        from synop.ops._common import _from_np, _tensor_device, _to_np
+
+        self._step += 1
+        eta = self.lr / ((1.0 + self.lambd * self.lr * self._step) ** self.alpha)
+        mu = 1.0 / max(1.0, self._step - self.t0)
+        for i, p in enumerate(self._params):
+            if getattr(p, "grad", None) is None:
+                continue
+            w = _to_np(p.data, dtype=np.float64)
+            g = _to_np(p.grad, dtype=np.float64)
+            if self.weight_decay != 0.0:
+                g = g + self.weight_decay * w
+            w = w - eta * g
+            ax = self._ax.get(i, w.copy())
+            ax = ax + mu * (w - ax)
+            self._ax[i] = ax
+            p.set_data(_from_np(w.astype(np.float32), device=_tensor_device(p.data)))
+
+
+class _PyLRScheduler:
+    def __init__(self, optimizer: Any, last_epoch: int = -1) -> None:
+        self.optimizer = optimizer
+        self.base_lr = float(getattr(optimizer, "lr", 1e-3))
+        self.last_epoch = int(last_epoch)
+        self._last_lr = [self.base_lr]
+        self.step()
+
+    def get_lr(self) -> list[float]:
+        return [self.base_lr]
+
+    def get_last_lr(self) -> list[float]:
+        return list(self._last_lr)
+
+    def step(self, epoch: int | None = None) -> None:
+        self.last_epoch = self.last_epoch + 1 if epoch is None else int(epoch)
+        lrs = self.get_lr()
+        self._last_lr = [float(x) for x in lrs]
+        if hasattr(self.optimizer, "set_lr"):
+            self.optimizer.set_lr(self._last_lr[0])
+        elif hasattr(self.optimizer, "lr"):
+            self.optimizer.lr = self._last_lr[0]
+
+
+class CosineAnnealingLR(_PyLRScheduler):
+    def __init__(self, optimizer: Any, T_max: int, eta_min: float = 0.0, last_epoch: int = -1) -> None:
+        self.T_max = max(1, int(T_max))
+        self.eta_min = float(eta_min)
+        super().__init__(optimizer, last_epoch=last_epoch)
+
+    def get_lr(self) -> list[float]:
+        import math
+        return [self.eta_min + (self.base_lr - self.eta_min) * (1.0 + math.cos(math.pi * self.last_epoch / self.T_max)) / 2.0]
+
+
+class CyclicLR(_PyLRScheduler):
+    def __init__(self, optimizer: Any, base_lr: float, max_lr: float, step_size_up: int = 2000, step_size_down: int | None = None, mode: str = "triangular", last_epoch: int = -1) -> None:
+        self._min_lr = float(base_lr)
+        self._max_lr = float(max_lr)
+        self.step_size_up = max(1, int(step_size_up))
+        self.step_size_down = max(1, int(step_size_down)) if step_size_down is not None else self.step_size_up
+        self.mode = mode
+        super().__init__(optimizer, last_epoch=last_epoch)
+
+    def get_lr(self) -> list[float]:
+        import math
+        total = self.step_size_up + self.step_size_down
+        cycle = math.floor(1 + self.last_epoch / total)
+        x = 1.0 + self.last_epoch / total - cycle
+        if x <= self.step_size_up / total:
+            scale_x = x / (self.step_size_up / total)
+        else:
+            scale_x = (1.0 - x) / (self.step_size_down / total)
+        scale_fn = 1.0 if self.mode == "triangular" else (0.5 ** (cycle - 1))
+        return [self._min_lr + (self._max_lr - self._min_lr) * max(0.0, scale_x) * scale_fn]
+
+
+class LambdaLR(_PyLRScheduler):
+    def __init__(self, optimizer: Any, lr_lambda: Any, last_epoch: int = -1) -> None:
+        self.lr_lambda = lr_lambda
+        super().__init__(optimizer, last_epoch=last_epoch)
+
+    def get_lr(self) -> list[float]:
+        return [self.base_lr * float(self.lr_lambda(self.last_epoch))]
+
+
+class MultiplicativeLR(_PyLRScheduler):
+    def __init__(self, optimizer: Any, lr_lambda: Any, last_epoch: int = -1) -> None:
+        self.lr_lambda = lr_lambda
+        self._cur = float(getattr(optimizer, "lr", 1e-3))
+        super().__init__(optimizer, last_epoch=last_epoch)
+
+    def get_lr(self) -> list[float]:
+        if self.last_epoch > 0:
+            self._cur *= float(self.lr_lambda(self.last_epoch))
+        return [self._cur]
+
+
+class ConstantLR(_PyLRScheduler):
+    def __init__(self, optimizer: Any, factor: float = 1.0 / 3.0, total_iters: int = 5, last_epoch: int = -1) -> None:
+        self.factor = float(factor)
+        self.total_iters = int(total_iters)
+        super().__init__(optimizer, last_epoch=last_epoch)
+
+    def get_lr(self) -> list[float]:
+        return [self.base_lr * self.factor if self.last_epoch < self.total_iters else self.base_lr]
+
+
+class SequentialLR:
+    def __init__(self, optimizer: Any, schedulers: list[Any], milestones: list[int], last_epoch: int = -1) -> None:
+        self.optimizer = optimizer
+        self._schedulers = list(schedulers)
+        self._milestones = list(milestones)
+        self.last_epoch = int(last_epoch)
+
+    def step(self) -> None:
+        self.last_epoch += 1
+        idx = 0
+        for m in self._milestones:
+            if self.last_epoch >= m:
+                idx += 1
+        idx = min(idx, len(self._schedulers) - 1)
+        self._schedulers[idx].step()
+
+    def get_last_lr(self) -> list[float]:
+        return [float(getattr(self.optimizer, "lr", 0.0))]
+
+
+class ChainedScheduler:
+    def __init__(self, schedulers: list[Any]) -> None:
+        self._schedulers = list(schedulers)
+
+    def step(self) -> None:
+        for s in self._schedulers:
+            s.step()
+
+
+from types import SimpleNamespace as _SimpleNamespace
+import sys as _sys
+
+lr_scheduler = _SimpleNamespace(
+    StepLR=StepLR,
+    MultiStepLR=MultiStepLR,
+    ExponentialLR=ExponentialLR,
+    CosineAnnealingLR=CosineAnnealingLR,
+    CosineAnnealingWarmRestarts=CosineAnnealingWarmRestarts,
+    ReduceLROnPlateau=ReduceLROnPlateau,
+    OneCycleLR=OneCycleLR,
+    CyclicLR=CyclicLR,
+    LambdaLR=LambdaLR,
+    MultiplicativeLR=MultiplicativeLR,
+    LinearLR=LinearLR,
+    ConstantLR=ConstantLR,
+    SequentialLR=SequentialLR,
+    ChainedScheduler=ChainedScheduler,
+    PolynomialLR=PolynomialLR,
+    CosineWarmupScheduler=CosineWarmupScheduler,
+)
+__path__ = []  # allow `import synop.optim.lr_scheduler`
+_sys.modules.setdefault("synop.optim.lr_scheduler", lr_scheduler)
+
 __all__ = [
+    "Optimizer",
     "AdamW",
     "Adam",
     "Sgd",
+    "SGD",
     "Rmsprop",
+    "RMSprop",
     "Lion",
     "Adagrad",
     "Adadelta",
+    "Adamax",
+    "ASGD",
     "NAdam",
     "RAdam",
     "Adafactor",
     "Muon",
     "Lbfgs",
+    "LBFGS",
     "Sam",
     "ParamGroup",
     "OptimizerStateDict",
@@ -269,6 +504,7 @@ __all__ = [
     "AsyncGradOffloader",
     "clip_grad_norm",
     "muon_newton_schulz_5",
+    "lr_scheduler",
     "CosineWarmupScheduler",
     "StepLR",
     "MultiStepLR",
@@ -276,6 +512,13 @@ __all__ = [
     "LinearLR",
     "PolynomialLR",
     "OneCycleLR",
+    "CosineAnnealingLR",
     "CosineAnnealingWarmRestarts",
     "ReduceLROnPlateau",
+    "CyclicLR",
+    "LambdaLR",
+    "MultiplicativeLR",
+    "ConstantLR",
+    "SequentialLR",
+    "ChainedScheduler",
 ]

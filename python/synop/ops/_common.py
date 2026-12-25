@@ -41,6 +41,8 @@ def _to_np(x: Any, dtype: Optional[np.dtype] = None) -> np.ndarray:
 def _from_np(arr: np.ndarray, device: str = "cpu", dtype: Optional[Any] = None) -> _core.Tensor:
     """Wraps a NumPy array into a `synop.Tensor` on `device` (preserving CUDA placement)."""
     a = np.ascontiguousarray(arr)
+    if not a.flags.writeable:
+        a = a.copy()
     if a.ndim == 0:
         a = a.reshape(1)
     # Normalize unsupported numpy dtypes (e.g., complex128/float16 edge cases) cleanly

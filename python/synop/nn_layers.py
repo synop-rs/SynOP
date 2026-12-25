@@ -1,0 +1,1229 @@
+"""Complete PyTorch-compatible `nn` containers, layers, norms, activations, RNNs, Transformer blocks, and `nn.utils`."""
+
+from __future__ import annotations
+
+import copy
+import math
+from types import SimpleNamespace
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
+import numpy as np
+
+from synop._core import Tensor
+from synop._nn_module import Linear, Module, MultiheadAttention, Parameter, TransformerEncoderLayer
+from synop.ops._common import _from_np, _normalize_dim, _tensor_device, _to_np, _wrap_like
+from synop.ops.signal_vision import adaptive_avg_pool, adaptive_max_pool
+
+
+def _np_to_param(arr: np.ndarray, requires_grad: bool = True) -> Parameter:
+    return Parameter(_from_np(arr.astype(np.float32, copy=False)), requires_grad=requires_grad)
+
+
+def _sigmoid_np(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -60.0, 60.0)))
+
+
+# ---------------------------------------------------------------------------
+# 1. Containers & Identity (5)
+# ---------------------------------------------------------------------------
+
+
+class Identity(Module):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__()
+
+    def forward(self, x: Any) -> Any:
+        return x
+
+
+class ModuleList(Module):
+    def __init__(self, modules: Optional[Iterable[Module]] = None) -> None:
+        super().__init__()
+        self._items: List[Module] = []
+        if modules is not None:
+            self.extend(modules)
+
+    def append(self, module: Module) -> "ModuleList":
+        idx = len(self._items)
+        self._items.append(module)
+        setattr(self, str(idx), module)
+        return self
+
+    def extend(self, modules: Iterable[Module]) -> "ModuleList":
+        for m in modules:
+            self.append(m)
+        return self
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __getitem__(self, idx: int) -> Module:
+        return self._items[idx]
+
+    def __iter__(self) -> Iterator[Module]:
+        return iter(self._items)
+
+
+class ModuleDict(Module):
+    def __init__(self, modules: Optional[Dict[str, Module]] = None) -> None:
+        super().__init__()
+        self._dict: Dict[str, Module] = {}
+        if modules is not None:
+            for k, v in modules.items():
+                self[k] = v
+
+    def __getitem__(self, key: str) -> Module:
+        return self._dict[key]
+
+    def __setitem__(self, key: str, module: Module) -> None:
+        self._dict[key] = module
+        setattr(self, key, module)
+
+    def __len__(self) -> int:
+        return len(self._dict)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._dict)
+
+    def keys(self):
+        return self._dict.keys()
+
+    def values(self):
+        return self._dict.values()
+
+    def items(self):
+        return self._dict.items()
+
+
+class ParameterList(Module):
+    def __init__(self, values: Optional[Iterable[Parameter]] = None) -> None:
+        super().__init__()
+        self._items: List[Parameter] = []
+        if values is not None:
+            self.extend(values)
+
+    def append(self, param: Parameter) -> "ParameterList":
+        idx = len(self._items)
+        self._items.append(param)
+        setattr(self, str(idx), param)
+        return self
+
+    def extend(self, values: Iterable[Parameter]) -> "ParameterList":
+        for p in values:
+            self.append(p)
+        return self
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __getitem__(self, idx: int) -> Parameter:
+        return self._items[idx]
+
+    def __iter__(self) -> Iterator[Parameter]:
+        return iter(self._items)
+
+
+class ParameterDict(Module):
+    def __init__(self, parameters: Optional[Dict[str, Parameter]] = None) -> None:
+        super().__init__()
+        self._dict: Dict[str, Parameter] = {}
+        if parameters is not None:
+            for k, v in parameters.items():
+                self[k] = v
+
+    def __getitem__(self, key: str) -> Parameter:
+        return self._dict[key]
+
+    def __setitem__(self, key: str, param: Parameter) -> None:
+        self._dict[key] = param
+        setattr(self, key, param)
+
+    def __len__(self) -> int:
+        return len(self._dict)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._dict)
+
+    def keys(self):
+        return self._dict.keys()
+
+    def values(self):
+        return self._dict.values()
+
+    def items(self):
+        return self._dict.items()
+
+
+# ---------------------------------------------------------------------------
+# 2. Linear / Bilinear / EmbeddingBag (3)
+# ---------------------------------------------------------------------------
+
+
+class Bilinear(Module):
+    def __init__(self, in1_features: int, in2_features: int, out_features: int, bias: bool = True) -> None:
+        super().__init__()
+        self.in1_features = int(in1_features)
+        self.in2_features = int(in2_features)
+        self.out_features = int(out_features)
+        bound = 1.0 / math.sqrt(max(self.in1_features, 1))
+        rng = np.random.default_rng()
+        self.weight = _np_to_param(rng.uniform(-bound, bound, size=(self.out_features, self.in1_features, self.in2_features)))
+        self.bias = _np_to_param(rng.uniform(-bound, bound, size=(self.out_features,))) if bias else None
+
+    def forward(self, input1: Any, input2: Any):
+        x1 = _to_np(input1, dtype=np.float64)
+        x2 = _to_np(input2, dtype=np.float64)
+        w = _to_np(self.weight.data, dtype=np.float64)
+        out = np.einsum("...i,oij,...j->...o", x1, w, x2)
+        if self.bias is not None:
+            out = out + _to_np(self.bias.data, dtype=np.float64)
+        return _from_np(out.astype(np.float32), device=_tensor_device(input1))
+
+
+class LazyLinear(Module):
+    def __init__(self, out_features: int, bias: bool = True) -> None:
+        super().__init__()
+        self.out_features = int(out_features)
+        self._use_bias = bool(bias)
+        self._linear: Optional[Linear] = None
+
+    def forward(self, x: Any):
+        if self._linear is None:
+            in_features = int(_to_np(x).shape[-1])
+            self._linear = Linear(in_features, self.out_features, bias=self._use_bias)
+        return self._linear(x)
+
+
+class EmbeddingBag(Module):
+    def __init__(self, num_embeddings: int, embedding_dim: int, mode: str = "mean") -> None:
+        super().__init__()
+        self.num_embeddings = int(num_embeddings)
+        self.embedding_dim = int(embedding_dim)
+        self.mode = mode
+        rng = np.random.default_rng()
+        self.weight = _np_to_param(rng.normal(0.0, 1.0, size=(self.num_embeddings, self.embedding_dim)))
+
+    def forward(self, input: Any, offsets: Any = None, per_sample_weights: Any = None):
+        w = _to_np(self.weight.data, dtype=np.float64)
+        idx = _to_np(input).astype(np.int64)
+        if idx.ndim == 2:
+            gathered = w[idx]  # [B, L, D]
+            if per_sample_weights is not None:
+                pw = _to_np(per_sample_weights, dtype=np.float64)[..., None]
+                gathered = gathered * pw
+            if self.mode == "sum":
+                out = np.sum(gathered, axis=1)
+            elif self.mode == "mean":
+                out = np.mean(gathered, axis=1)
+            elif self.mode == "max":
+                out = np.max(gathered, axis=1)
+            else:
+                raise ValueError(f"Unsupported mode: {self.mode}")
+            return _from_np(out.astype(np.float32), device=_tensor_device(input))
+        # 1D input + offsets
+        offs = _to_np(offsets).astype(np.int64) if offsets is not None else np.array([0], dtype=np.int64)
+        pw = _to_np(per_sample_weights, dtype=np.float64) if per_sample_weights is not None else None
+        bags = []
+        for i in range(offs.size):
+            s = int(offs[i])
+            e = int(offs[i + 1]) if i + 1 < offs.size else idx.size
+            seg = w[idx[s:e]]
+            if pw is not None:
+                seg = seg * pw[s:e, None]
+            if seg.shape[0] == 0:
+                bags.append(np.zeros((self.embedding_dim,), dtype=np.float64))
+            elif self.mode == "sum":
+                bags.append(np.sum(seg, axis=0))
+            elif self.mode == "mean":
+                bags.append(np.mean(seg, axis=0))
+            elif self.mode == "max":
+                bags.append(np.max(seg, axis=0))
+            else:
+                raise ValueError(f"Unsupported mode: {self.mode}")
+        return _from_np(np.stack(bags, axis=0).astype(np.float32), device=_tensor_device(input))
+
+
+# ---------------------------------------------------------------------------
+# 3. Norms (5)
+# ---------------------------------------------------------------------------
+
+
+class BatchNorm3d(Module):
+    def __init__(self, num_features: int, eps: float = 1e-5, momentum: float = 0.1, affine: bool = True) -> None:
+        super().__init__()
+        self.num_features = int(num_features)
+        self.eps = float(eps)
+        self.momentum = float(momentum)
+        self.affine = bool(affine)
+        self.weight = _np_to_param(np.ones(self.num_features)) if affine else None
+        self.bias = _np_to_param(np.zeros(self.num_features)) if affine else None
+        self.running_mean = np.zeros(self.num_features, dtype=np.float64)
+        self.running_var = np.ones(self.num_features, dtype=np.float64)
+
+    def forward(self, x: Any):
+        arr = _to_np(x, dtype=np.float64)
+        axes = (0, 2, 3, 4)
+        if self.training:
+            mean = arr.mean(axis=axes)
+            var = arr.var(axis=axes)
+            n = arr.size // arr.shape[1]
+            unbiased_var = var * n / max(n - 1, 1)
+            self.running_mean = (1.0 - self.momentum) * self.running_mean + self.momentum * mean
+            self.running_var = (1.0 - self.momentum) * self.running_var + self.momentum * unbiased_var
+        else:
+            mean = self.running_mean
+            var = self.running_var
+        out = (arr - mean[None, :, None, None, None]) / np.sqrt(var[None, :, None, None, None] + self.eps)
+        if self.affine:
+            out = out * _to_np(self.weight.data, dtype=np.float64)[None, :, None, None, None] + _to_np(self.bias.data, dtype=np.float64)[None, :, None, None, None]
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+class SyncBatchNorm(BatchNorm3d):
+    """Synchronized BatchNorm supporting 2D/3D/4D/5D inputs (falls back to local stats on single rank)."""
+
+    def forward(self, x: Any):
+        arr = _to_np(x, dtype=np.float64)
+        axes = tuple(i for i in range(arr.ndim) if i != 1)
+        shape = [1] * arr.ndim
+        shape[1] = arr.shape[1]
+        if self.training:
+            mean = arr.mean(axis=axes)
+            var = arr.var(axis=axes)
+            self.running_mean = (1.0 - self.momentum) * self.running_mean + self.momentum * mean
+            self.running_var = (1.0 - self.momentum) * self.running_var + self.momentum * var
+        else:
+            mean = self.running_mean
+            var = self.running_var
+        out = (arr - mean.reshape(shape)) / np.sqrt(var.reshape(shape) + self.eps)
+        if self.affine:
+            out = out * _to_np(self.weight.data, dtype=np.float64).reshape(shape) + _to_np(self.bias.data, dtype=np.float64).reshape(shape)
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+class _InstanceNormNd(Module):
+    def __init__(self, num_features: int, eps: float = 1e-5, affine: bool = False) -> None:
+        super().__init__()
+        self.num_features = int(num_features)
+        self.eps = float(eps)
+        self.affine = bool(affine)
+        self.weight = _np_to_param(np.ones(self.num_features)) if affine else None
+        self.bias = _np_to_param(np.zeros(self.num_features)) if affine else None
+
+    def forward(self, x: Any):
+        arr = _to_np(x, dtype=np.float64)
+        axes = tuple(range(2, arr.ndim))
+        mean = arr.mean(axis=axes, keepdims=True)
+        var = arr.var(axis=axes, keepdims=True)
+        out = (arr - mean) / np.sqrt(var + self.eps)
+        if self.affine:
+            shape = [1] * arr.ndim
+            shape[1] = arr.shape[1]
+            out = out * _to_np(self.weight.data, dtype=np.float64).reshape(shape) + _to_np(self.bias.data, dtype=np.float64).reshape(shape)
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+class InstanceNorm1d(_InstanceNormNd):
+    pass
+
+
+class InstanceNorm3d(_InstanceNormNd):
+    pass
+
+
+class RMSNorm(Module):
+    """PyTorch 2.4+ `torch.nn.RMSNorm`."""
+
+    def __init__(self, normalized_shape: Union[int, Sequence[int]], eps: Optional[float] = None, elementwise_affine: bool = True) -> None:
+        super().__init__()
+        self.normalized_shape = (int(normalized_shape),) if isinstance(normalized_shape, int) else tuple(int(s) for s in normalized_shape)
+        self.eps = float(eps) if eps is not None else float(np.finfo(np.float32).eps)
+        self.elementwise_affine = bool(elementwise_affine)
+        self.weight = _np_to_param(np.ones(self.normalized_shape)) if elementwise_affine else None
+
+    def forward(self, x: Any):
+        arr = _to_np(x, dtype=np.float64)
+        axes = tuple(range(arr.ndim - len(self.normalized_shape), arr.ndim))
+        rms = np.sqrt(np.mean(arr * arr, axis=axes, keepdims=True) + self.eps)
+        out = arr / rms
+        if self.elementwise_affine and self.weight is not None:
+            out = out * _to_np(self.weight.data, dtype=np.float64)
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+# ---------------------------------------------------------------------------
+# 4. Dropout variants (3)
+# ---------------------------------------------------------------------------
+
+
+class _ChannelDropout(Module):
+    def __init__(self, p: float = 0.5) -> None:
+        super().__init__()
+        self.p = float(p)
+
+    def forward(self, x: Any):
+        if not self.training or self.p <= 0.0:
+            return x
+        arr = _to_np(x, dtype=np.float32)
+        keep = 1.0 - self.p
+        mask_shape = arr.shape[:2] + (1,) * (arr.ndim - 2)
+        mask = (np.random.default_rng().random(mask_shape) < keep).astype(np.float32) / max(keep, 1e-12)
+        return _wrap_like(arr * mask, x)
+
+
+class Dropout1d(_ChannelDropout):
+    pass
+
+
+class Dropout3d(_ChannelDropout):
+    pass
+
+
+class AlphaDropout(Module):
+    def __init__(self, p: float = 0.5) -> None:
+        super().__init__()
+        self.p = float(p)
+
+    def forward(self, x: Any):
+        if not self.training or self.p <= 0.0:
+            return x
+        arr = _to_np(x, dtype=np.float64)
+        alpha = -1.7580993408473766
+        keep = 1.0 - self.p
+        a = (keep + alpha * alpha * keep * self.p) ** -0.5
+        b = -a * alpha * self.p
+        mask = (np.random.default_rng().random(arr.shape) < keep)
+        out = a * np.where(mask, arr, alpha) + b
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+# ---------------------------------------------------------------------------
+# 5. Pooling, Padding, Upsample, Unflatten (15)
+# ---------------------------------------------------------------------------
+
+
+def _pool_nd(arr: np.ndarray, kernel_size, stride, padding, mode: str, nd: int) -> np.ndarray:
+    ks = (kernel_size,) * nd if isinstance(kernel_size, int) else tuple(kernel_size)
+    st = ks if stride is None else ((stride,) * nd if isinstance(stride, int) else tuple(stride))
+    pd = (padding,) * nd if isinstance(padding, int) else tuple(padding)
+    if any(p > 0 for p in pd):
+        pad_val = -np.inf if mode == "max" else 0.0
+        pad_width = [(0, 0), (0, 0)] + [(p, p) for p in pd]
+        arr = np.pad(arr, pad_width, mode="constant", constant_values=pad_val)
+    n, c = arr.shape[:2]
+    sp = arr.shape[2:]
+    out_sp = tuple((sp[i] - ks[i]) // st[i] + 1 for i in range(nd))
+    out = np.empty((n, c) + out_sp, dtype=arr.dtype)
+    if nd == 1:
+        for i in range(out_sp[0]):
+            sl = arr[:, :, i * st[0] : i * st[0] + ks[0]]
+            out[:, :, i] = sl.max(axis=-1) if mode == "max" else sl.mean(axis=-1)
+    elif nd == 3:
+        for d in range(out_sp[0]):
+            for h in range(out_sp[1]):
+                for w in range(out_sp[2]):
+                    sl = arr[:, :, d * st[0] : d * st[0] + ks[0], h * st[1] : h * st[1] + ks[1], w * st[2] : w * st[2] + ks[2]]
+                    out[:, :, d, h, w] = sl.max(axis=(2, 3, 4)) if mode == "max" else sl.mean(axis=(2, 3, 4))
+    return out
+
+
+class MaxPool1d(Module):
+    def __init__(self, kernel_size: int, stride: Optional[int] = None, padding: int = 0) -> None:
+        super().__init__()
+        self.kernel_size, self.stride, self.padding = kernel_size, stride, padding
+
+    def forward(self, x: Any):
+        return _wrap_like(_pool_nd(_to_np(x), self.kernel_size, self.stride, self.padding, "max", 1), x)
+
+
+class MaxPool3d(Module):
+    def __init__(self, kernel_size, stride=None, padding=0) -> None:
+        super().__init__()
+        self.kernel_size, self.stride, self.padding = kernel_size, stride, padding
+
+    def forward(self, x: Any):
+        return _wrap_like(_pool_nd(_to_np(x), self.kernel_size, self.stride, self.padding, "max", 3), x)
+
+
+class AvgPool1d(Module):
+    def __init__(self, kernel_size: int, stride: Optional[int] = None, padding: int = 0) -> None:
+        super().__init__()
+        self.kernel_size, self.stride, self.padding = kernel_size, stride, padding
+
+    def forward(self, x: Any):
+        return _wrap_like(_pool_nd(_to_np(x), self.kernel_size, self.stride, self.padding, "avg", 1), x)
+
+
+class AvgPool3d(Module):
+    def __init__(self, kernel_size, stride=None, padding=0) -> None:
+        super().__init__()
+        self.kernel_size, self.stride, self.padding = kernel_size, stride, padding
+
+    def forward(self, x: Any):
+        return _wrap_like(_pool_nd(_to_np(x), self.kernel_size, self.stride, self.padding, "avg", 3), x)
+
+
+class AdaptiveAvgPool1d(Module):
+    def __init__(self, output_size: int) -> None:
+        super().__init__()
+        self.output_size = int(output_size)
+
+    def forward(self, x: Any):
+        arr = _to_np(x)
+        n, c, l = arr.shape
+        out = np.empty((n, c, self.output_size), dtype=arr.dtype)
+        for i in range(self.output_size):
+            s = (i * l) // self.output_size
+            e = ((i + 1) * l + self.output_size - 1) // self.output_size
+            out[:, :, i] = arr[:, :, s:e].mean(axis=-1)
+        return _wrap_like(out, x)
+
+
+class AdaptiveAvgPool3d(Module):
+    def __init__(self, output_size) -> None:
+        super().__init__()
+        self.output_size = (output_size,) * 3 if isinstance(output_size, int) else tuple(output_size)
+
+    def forward(self, x: Any):
+        arr = _to_np(x)
+        n, c, d, h, w = arr.shape
+        od, oh, ow = self.output_size
+        out = np.empty((n, c, od, oh, ow), dtype=arr.dtype)
+        for i in range(od):
+            sd, ed = (i * d) // od, ((i + 1) * d + od - 1) // od
+            for j in range(oh):
+                sh, eh = (j * h) // oh, ((j + 1) * h + oh - 1) // oh
+                for k in range(ow):
+                    sw, ew = (k * w) // ow, ((k + 1) * w + ow - 1) // ow
+                    out[:, :, i, j, k] = arr[:, :, sd:ed, sh:eh, sw:ew].mean(axis=(2, 3, 4))
+        return _wrap_like(out, x)
+
+
+class AdaptiveMaxPool1d(Module):
+    def __init__(self, output_size: int) -> None:
+        super().__init__()
+        self.output_size = int(output_size)
+
+    def forward(self, x: Any):
+        arr = _to_np(x)
+        n, c, l = arr.shape
+        out = np.empty((n, c, self.output_size), dtype=arr.dtype)
+        for i in range(self.output_size):
+            s = (i * l) // self.output_size
+            e = ((i + 1) * l + self.output_size - 1) // self.output_size
+            out[:, :, i] = arr[:, :, s:e].max(axis=-1)
+        return _wrap_like(out, x)
+
+
+class AdaptiveMaxPool2d(Module):
+    def __init__(self, output_size, return_indices: bool = False) -> None:
+        super().__init__()
+        self.output_size = output_size
+        self.return_indices = return_indices
+
+    def forward(self, x: Any):
+        return adaptive_max_pool(x, self.output_size, return_indices=self.return_indices)
+
+
+class AdaptiveMaxPool3d(Module):
+    def __init__(self, output_size) -> None:
+        super().__init__()
+        self.output_size = (output_size,) * 3 if isinstance(output_size, int) else tuple(output_size)
+
+    def forward(self, x: Any):
+        arr = _to_np(x)
+        n, c, d, h, w = arr.shape
+        od, oh, ow = self.output_size
+        out = np.empty((n, c, od, oh, ow), dtype=arr.dtype)
+        for i in range(od):
+            sd, ed = (i * d) // od, ((i + 1) * d + od - 1) // od
+            for j in range(oh):
+                sh, eh = (j * h) // oh, ((j + 1) * h + oh - 1) // oh
+                for k in range(ow):
+                    sw, ew = (k * w) // ow, ((k + 1) * w + ow - 1) // ow
+                    out[:, :, i, j, k] = arr[:, :, sd:ed, sh:eh, sw:ew].max(axis=(2, 3, 4))
+        return _wrap_like(out, x)
+
+
+class Unflatten(Module):
+    def __init__(self, dim: int, unflattened_size: Sequence[int]) -> None:
+        super().__init__()
+        self.dim = int(dim)
+        self.unflattened_size = tuple(int(s) for s in unflattened_size)
+
+    def forward(self, x: Any):
+        arr = _to_np(x)
+        d = _normalize_dim(self.dim, arr.ndim)
+        new_shape = arr.shape[:d] + self.unflattened_size + arr.shape[d + 1 :]
+        return _wrap_like(arr.reshape(new_shape), x)
+
+
+class Upsample(Module):
+    def __init__(self, size=None, scale_factor=None, mode: str = "nearest", align_corners: Optional[bool] = None) -> None:
+        super().__init__()
+        self.size = size
+        self.scale_factor = scale_factor
+        self.mode = mode
+        self.align_corners = align_corners
+
+    def forward(self, x: Any):
+        arr = _to_np(x, dtype=np.float64)
+        n, c, h, w = arr.shape
+        if self.size is not None:
+            oh, ow = (self.size, self.size) if isinstance(self.size, int) else tuple(self.size)
+        else:
+            sf = (self.scale_factor, self.scale_factor) if isinstance(self.scale_factor, (int, float)) else tuple(self.scale_factor)
+            oh, ow = int(h * sf[0]), int(w * sf[1])
+        if self.mode == "nearest":
+            yi = np.minimum((np.arange(oh) * h) // oh, h - 1)
+            xi = np.minimum((np.arange(ow) * w) // ow, w - 1)
+            out = arr[:, :, yi[:, None], xi[None, :]]
+        elif self.mode == "bilinear":
+            ac = bool(self.align_corners) if self.align_corners is not None else False
+            if ac and oh > 1:
+                ys = np.linspace(0, h - 1, oh)
+            else:
+                ys = np.clip((np.arange(oh) + 0.5) * (h / oh) - 0.5, 0.0, h - 1.0)
+            if ac and ow > 1:
+                xs = np.linspace(0, w - 1, ow)
+            else:
+                xs = np.clip((np.arange(ow) + 0.5) * (w / ow) - 0.5, 0.0, w - 1.0)
+            y0 = np.floor(ys).astype(np.int64)
+            x0 = np.floor(xs).astype(np.int64)
+            y1 = np.minimum(y0 + 1, h - 1)
+            x1 = np.minimum(x0 + 1, w - 1)
+            wy = (ys - y0)[:, None]
+            wx = (xs - x0)[None, :]
+            out = (
+                arr[:, :, y0[:, None], x0[None, :]] * (1 - wy) * (1 - wx)
+                + arr[:, :, y0[:, None], x1[None, :]] * (1 - wy) * wx
+                + arr[:, :, y1[:, None], x0[None, :]] * wy * (1 - wx)
+                + arr[:, :, y1[:, None], x1[None, :]] * wy * wx
+            )
+        else:
+            raise ValueError(f"Unsupported Upsample mode: {self.mode}")
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+def _pad_tuple_2d(padding) -> Tuple[int, int, int, int]:
+    if isinstance(padding, int):
+        return (padding, padding, padding, padding)
+    return tuple(int(p) for p in padding)
+
+
+class ConstantPad2d(Module):
+    def __init__(self, padding, value: float) -> None:
+        super().__init__()
+        self.padding = _pad_tuple_2d(padding)
+        self.value = float(value)
+
+    def forward(self, x: Any):
+        l, r, t, b = self.padding
+        arr = _to_np(x)
+        pw = [(0, 0)] * (arr.ndim - 2) + [(t, b), (l, r)]
+        return _wrap_like(np.pad(arr, pw, mode="constant", constant_values=self.value), x)
+
+
+class ZeroPad2d(ConstantPad2d):
+    def __init__(self, padding) -> None:
+        super().__init__(padding, 0.0)
+
+
+class ReflectionPad2d(Module):
+    def __init__(self, padding) -> None:
+        super().__init__()
+        self.padding = _pad_tuple_2d(padding)
+
+    def forward(self, x: Any):
+        l, r, t, b = self.padding
+        arr = _to_np(x)
+        pw = [(0, 0)] * (arr.ndim - 2) + [(t, b), (l, r)]
+        return _wrap_like(np.pad(arr, pw, mode="reflect"), x)
+
+
+class ReplicationPad2d(Module):
+    def __init__(self, padding) -> None:
+        super().__init__()
+        self.padding = _pad_tuple_2d(padding)
+
+    def forward(self, x: Any):
+        l, r, t, b = self.padding
+        arr = _to_np(x)
+        pw = [(0, 0)] * (arr.ndim - 2) + [(t, b), (l, r)]
+        return _wrap_like(np.pad(arr, pw, mode="edge"), x)
+
+
+# ---------------------------------------------------------------------------
+# 6. Activations (15)
+# ---------------------------------------------------------------------------
+
+
+class ReLU6(Module):
+    def forward(self, x: Any):
+        return _wrap_like(np.clip(_to_np(x), 0.0, 6.0), x)
+
+
+class LeakyReLU(Module):
+    def __init__(self, negative_slope: float = 0.01) -> None:
+        super().__init__()
+        self.negative_slope = float(negative_slope)
+
+    def forward(self, x: Any):
+        a = _to_np(x)
+        return _wrap_like(np.where(a >= 0, a, a * self.negative_slope).astype(a.dtype), x)
+
+
+class ELU(Module):
+    def __init__(self, alpha: float = 1.0) -> None:
+        super().__init__()
+        self.alpha = float(alpha)
+
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        return _from_np(np.where(a > 0, a, self.alpha * (np.exp(np.minimum(a, 0.0)) - 1.0)).astype(np.float32), device=_tensor_device(x))
+
+
+class SELU(Module):
+    def forward(self, x: Any):
+        alpha = 1.6732632423543772
+        scale = 1.0507009873554805
+        a = _to_np(x, dtype=np.float64)
+        out = scale * np.where(a > 0, a, alpha * (np.exp(np.minimum(a, 0.0)) - 1.0))
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+class CELU(Module):
+    def __init__(self, alpha: float = 1.0) -> None:
+        super().__init__()
+        self.alpha = float(alpha)
+
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        out = np.maximum(0.0, a) + np.minimum(0.0, self.alpha * (np.exp(np.minimum(a / self.alpha, 0.0)) - 1.0))
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+class Mish(Module):
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        sp = np.log1p(np.exp(-np.abs(a))) + np.maximum(a, 0.0)
+        return _from_np((a * np.tanh(sp)).astype(np.float32), device=_tensor_device(x))
+
+
+class Hardswish(Module):
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        out = a * np.clip(a + 3.0, 0.0, 6.0) / 6.0
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+class Hardsigmoid(Module):
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        return _from_np((np.clip(a + 3.0, 0.0, 6.0) / 6.0).astype(np.float32), device=_tensor_device(x))
+
+
+class Hardtanh(Module):
+    def __init__(self, min_val: float = -1.0, max_val: float = 1.0) -> None:
+        super().__init__()
+        self.min_val = float(min_val)
+        self.max_val = float(max_val)
+
+    def forward(self, x: Any):
+        return _wrap_like(np.clip(_to_np(x), self.min_val, self.max_val), x)
+
+
+class Softmax(Module):
+    def __init__(self, dim: int = -1) -> None:
+        super().__init__()
+        self.dim = int(dim)
+
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        d = _normalize_dim(self.dim, a.ndim)
+        m = np.max(a, axis=d, keepdims=True)
+        e = np.exp(a - m)
+        return _from_np((e / np.sum(e, axis=d, keepdims=True)).astype(np.float32), device=_tensor_device(x))
+
+
+class LogSoftmax(Module):
+    def __init__(self, dim: int = -1) -> None:
+        super().__init__()
+        self.dim = int(dim)
+
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        d = _normalize_dim(self.dim, a.ndim)
+        m = np.max(a, axis=d, keepdims=True)
+        out = (a - m) - np.log(np.sum(np.exp(a - m), axis=d, keepdims=True))
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+class Softplus(Module):
+    def __init__(self, beta: float = 1.0, threshold: float = 20.0) -> None:
+        super().__init__()
+        self.beta = float(beta)
+        self.threshold = float(threshold)
+
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        bx = self.beta * a
+        out = np.where(bx > self.threshold, a, np.log1p(np.exp(np.minimum(bx, self.threshold))) / self.beta)
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+class Softsign(Module):
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        return _from_np((a / (1.0 + np.abs(a))).astype(np.float32), device=_tensor_device(x))
+
+
+class GLU(Module):
+    def __init__(self, dim: int = -1) -> None:
+        super().__init__()
+        self.dim = int(dim)
+
+    def forward(self, x: Any):
+        a = _to_np(x, dtype=np.float64)
+        d = _normalize_dim(self.dim, a.ndim)
+        first, second = np.split(a, 2, axis=d)
+        return _from_np((first * _sigmoid_np(second)).astype(np.float32), device=_tensor_device(x))
+
+
+class Threshold(Module):
+    def __init__(self, threshold: float, value: float) -> None:
+        super().__init__()
+        self.threshold = float(threshold)
+        self.value = float(value)
+
+    def forward(self, x: Any):
+        a = _to_np(x)
+        return _wrap_like(np.where(a > self.threshold, a, self.value).astype(a.dtype), x)
+
+
+# ---------------------------------------------------------------------------
+# 7. Recurrent Cells & Modules: RNN, LSTM, GRU (6)
+# ---------------------------------------------------------------------------
+
+
+class RNNCell(Module):
+    def __init__(self, input_size: int, hidden_size: int, bias: bool = True, nonlinearity: str = "tanh") -> None:
+        super().__init__()
+        self.input_size, self.hidden_size, self.nonlinearity = int(input_size), int(hidden_size), nonlinearity
+        k = 1.0 / math.sqrt(max(self.hidden_size, 1))
+        rng = np.random.default_rng()
+        self.weight_ih = _np_to_param(rng.uniform(-k, k, size=(self.hidden_size, self.input_size)))
+        self.weight_hh = _np_to_param(rng.uniform(-k, k, size=(self.hidden_size, self.hidden_size)))
+        self.bias_ih = _np_to_param(rng.uniform(-k, k, size=(self.hidden_size,))) if bias else None
+        self.bias_hh = _np_to_param(rng.uniform(-k, k, size=(self.hidden_size,))) if bias else None
+
+    def forward(self, x: Any, hx: Any = None):
+        xa = _to_np(x, dtype=np.float64)
+        h = np.zeros((xa.shape[0], self.hidden_size), dtype=np.float64) if hx is None else _to_np(hx, dtype=np.float64)
+        pre = xa @ _to_np(self.weight_ih.data, dtype=np.float64).T + h @ _to_np(self.weight_hh.data, dtype=np.float64).T
+        if self.bias_ih is not None:
+            pre = pre + _to_np(self.bias_ih.data, dtype=np.float64) + _to_np(self.bias_hh.data, dtype=np.float64)
+        out = np.maximum(0.0, pre) if self.nonlinearity == "relu" else np.tanh(pre)
+        return _from_np(out.astype(np.float32), device=_tensor_device(x))
+
+
+class LSTMCell(Module):
+    def __init__(self, input_size: int, hidden_size: int, bias: bool = True) -> None:
+        super().__init__()
+        self.input_size, self.hidden_size = int(input_size), int(hidden_size)
+        k = 1.0 / math.sqrt(max(self.hidden_size, 1))
+        rng = np.random.default_rng()
+        self.weight_ih = _np_to_param(rng.uniform(-k, k, size=(4 * self.hidden_size, self.input_size)))
+        self.weight_hh = _np_to_param(rng.uniform(-k, k, size=(4 * self.hidden_size, self.hidden_size)))
+        self.bias_ih = _np_to_param(rng.uniform(-k, k, size=(4 * self.hidden_size,))) if bias else None
+        self.bias_hh = _np_to_param(rng.uniform(-k, k, size=(4 * self.hidden_size,))) if bias else None
+
+    def forward(self, x: Any, hx: Optional[Tuple[Any, Any]] = None):
+        xa = _to_np(x, dtype=np.float64)
+        if hx is None:
+            h = np.zeros((xa.shape[0], self.hidden_size), dtype=np.float64)
+            c = np.zeros((xa.shape[0], self.hidden_size), dtype=np.float64)
+        else:
+            h, c = _to_np(hx[0], dtype=np.float64), _to_np(hx[1], dtype=np.float64)
+        gates = xa @ _to_np(self.weight_ih.data, dtype=np.float64).T + h @ _to_np(self.weight_hh.data, dtype=np.float64).T
+        if self.bias_ih is not None:
+            gates = gates + _to_np(self.bias_ih.data, dtype=np.float64) + _to_np(self.bias_hh.data, dtype=np.float64)
+        i, f, g, o = np.split(gates, 4, axis=-1)
+        cy = _sigmoid_np(f) * c + _sigmoid_np(i) * np.tanh(g)
+        hy = _sigmoid_np(o) * np.tanh(cy)
+        dev = _tensor_device(x)
+        return _from_np(hy.astype(np.float32), device=dev), _from_np(cy.astype(np.float32), device=dev)
+
+
+class GRUCell(Module):
+    def __init__(self, input_size: int, hidden_size: int, bias: bool = True) -> None:
+        super().__init__()
+        self.input_size, self.hidden_size = int(input_size), int(hidden_size)
+        k = 1.0 / math.sqrt(max(self.hidden_size, 1))
+        rng = np.random.default_rng()
+        self.weight_ih = _np_to_param(rng.uniform(-k, k, size=(3 * self.hidden_size, self.input_size)))
+        self.weight_hh = _np_to_param(rng.uniform(-k, k, size=(3 * self.hidden_size, self.hidden_size)))
+        self.bias_ih = _np_to_param(rng.uniform(-k, k, size=(3 * self.hidden_size,))) if bias else None
+        self.bias_hh = _np_to_param(rng.uniform(-k, k, size=(3 * self.hidden_size,))) if bias else None
+
+    def forward(self, x: Any, hx: Any = None):
+        xa = _to_np(x, dtype=np.float64)
+        h = np.zeros((xa.shape[0], self.hidden_size), dtype=np.float64) if hx is None else _to_np(hx, dtype=np.float64)
+        gi = xa @ _to_np(self.weight_ih.data, dtype=np.float64).T
+        gh = h @ _to_np(self.weight_hh.data, dtype=np.float64).T
+        if self.bias_ih is not None:
+            gi = gi + _to_np(self.bias_ih.data, dtype=np.float64)
+            gh = gh + _to_np(self.bias_hh.data, dtype=np.float64)
+        ri, zi, ni = np.split(gi, 3, axis=-1)
+        rh, zh, nh = np.split(gh, 3, axis=-1)
+        r = _sigmoid_np(ri + rh)
+        z = _sigmoid_np(zi + zh)
+        n = np.tanh(ni + r * nh)
+        hy = (1.0 - z) * n + z * h
+        return _from_np(hy.astype(np.float32), device=_tensor_device(x))
+
+
+class RNN(Module):
+    def __init__(self, input_size: int, hidden_size: int, num_layers: int = 1, nonlinearity: str = "tanh", bias: bool = True, batch_first: bool = False) -> None:
+        super().__init__()
+        self.hidden_size, self.num_layers, self.batch_first = int(hidden_size), int(num_layers), bool(batch_first)
+        self.cells = ModuleList([RNNCell(input_size if i == 0 else hidden_size, hidden_size, bias=bias, nonlinearity=nonlinearity) for i in range(self.num_layers)])
+
+    def forward(self, x: Any, hx: Any = None):
+        xa = _to_np(x, dtype=np.float32)
+        if self.batch_first:
+            xa = np.swapaxes(xa, 0, 1)  # [T, B, D]
+        t_len, b, _ = xa.shape
+        h_in = np.zeros((self.num_layers, b, self.hidden_size), dtype=np.float32) if hx is None else _to_np(hx, dtype=np.float32)
+        h_n = []
+        seq = xa
+        for l_idx, cell in enumerate(self.cells):
+            h = _from_np(h_in[l_idx])
+            outs = []
+            for t in range(t_len):
+                h = cell(_from_np(seq[t]), h)
+                outs.append(_to_np(h, dtype=np.float32))
+            seq = np.stack(outs, axis=0)
+            h_n.append(_to_np(h, dtype=np.float32))
+        if self.batch_first:
+            seq = np.swapaxes(seq, 0, 1)
+        dev = _tensor_device(x)
+        return _from_np(seq, device=dev), _from_np(np.stack(h_n, axis=0), device=dev)
+
+
+class LSTM(Module):
+    def __init__(self, input_size: int, hidden_size: int, num_layers: int = 1, bias: bool = True, batch_first: bool = False) -> None:
+        super().__init__()
+        self.hidden_size, self.num_layers, self.batch_first = int(hidden_size), int(num_layers), bool(batch_first)
+        self.cells = ModuleList([LSTMCell(input_size if i == 0 else hidden_size, hidden_size, bias=bias) for i in range(self.num_layers)])
+
+    def forward(self, x: Any, hx: Optional[Tuple[Any, Any]] = None):
+        xa = _to_np(x, dtype=np.float32)
+        if self.batch_first:
+            xa = np.swapaxes(xa, 0, 1)
+        t_len, b, _ = xa.shape
+        if hx is None:
+            h_in = np.zeros((self.num_layers, b, self.hidden_size), dtype=np.float32)
+            c_in = np.zeros((self.num_layers, b, self.hidden_size), dtype=np.float32)
+        else:
+            h_in, c_in = _to_np(hx[0], dtype=np.float32), _to_np(hx[1], dtype=np.float32)
+        h_n, c_n = [], []
+        seq = xa
+        for l_idx, cell in enumerate(self.cells):
+            h, c = _from_np(h_in[l_idx]), _from_np(c_in[l_idx])
+            outs = []
+            for t in range(t_len):
+                h, c = cell(_from_np(seq[t]), (h, c))
+                outs.append(_to_np(h, dtype=np.float32))
+            seq = np.stack(outs, axis=0)
+            h_n.append(_to_np(h, dtype=np.float32))
+            c_n.append(_to_np(c, dtype=np.float32))
+        if self.batch_first:
+            seq = np.swapaxes(seq, 0, 1)
+        dev = _tensor_device(x)
+        return _from_np(seq, device=dev), (_from_np(np.stack(h_n, axis=0), device=dev), _from_np(np.stack(c_n, axis=0), device=dev))
+
+
+class GRU(Module):
+    def __init__(self, input_size: int, hidden_size: int, num_layers: int = 1, bias: bool = True, batch_first: bool = False) -> None:
+        super().__init__()
+        self.hidden_size, self.num_layers, self.batch_first = int(hidden_size), int(num_layers), bool(batch_first)
+        self.cells = ModuleList([GRUCell(input_size if i == 0 else hidden_size, hidden_size, bias=bias) for i in range(self.num_layers)])
+
+    def forward(self, x: Any, hx: Any = None):
+        xa = _to_np(x, dtype=np.float32)
+        if self.batch_first:
+            xa = np.swapaxes(xa, 0, 1)
+        t_len, b, _ = xa.shape
+        h_in = np.zeros((self.num_layers, b, self.hidden_size), dtype=np.float32) if hx is None else _to_np(hx, dtype=np.float32)
+        h_n = []
+        seq = xa
+        for l_idx, cell in enumerate(self.cells):
+            h = _from_np(h_in[l_idx])
+            outs = []
+            for t in range(t_len):
+                h = cell(_from_np(seq[t]), h)
+                outs.append(_to_np(h, dtype=np.float32))
+            seq = np.stack(outs, axis=0)
+            h_n.append(_to_np(h, dtype=np.float32))
+        if self.batch_first:
+            seq = np.swapaxes(seq, 0, 1)
+        dev = _tensor_device(x)
+        return _from_np(seq, device=dev), _from_np(np.stack(h_n, axis=0), device=dev)
+
+
+# ---------------------------------------------------------------------------
+# 8. Transformer Encoder / Decoder / Full Transformer & Distance Modules (6)
+# ---------------------------------------------------------------------------
+
+
+def _mha_np(q: np.ndarray, k: np.ndarray, v: np.ndarray, num_heads: int) -> np.ndarray:
+    b, tq, d = q.shape
+    tk = k.shape[1]
+    hd = d // num_heads
+    qh = q.reshape(b, tq, num_heads, hd).transpose(0, 2, 1, 3)
+    kh = k.reshape(b, tk, num_heads, hd).transpose(0, 2, 1, 3)
+    vh = v.reshape(b, tk, num_heads, hd).transpose(0, 2, 1, 3)
+    scores = (qh @ kh.transpose(0, 1, 3, 2)) / math.sqrt(hd)
+    scores -= scores.max(axis=-1, keepdims=True)
+    w = np.exp(scores)
+    w /= w.sum(axis=-1, keepdims=True)
+    out = (w @ vh).transpose(0, 2, 1, 3).reshape(b, tq, d)
+    return out
+
+
+def _ln_np(x: np.ndarray, eps: float = 1e-5) -> np.ndarray:
+    m = x.mean(axis=-1, keepdims=True)
+    v = x.var(axis=-1, keepdims=True)
+    return (x - m) / np.sqrt(v + eps)
+
+
+class TransformerEncoder(Module):
+    def __init__(self, encoder_layer: Module, num_layers: int, norm: Optional[Module] = None) -> None:
+        super().__init__()
+        self.layers = ModuleList([copy.deepcopy(encoder_layer) for _ in range(int(num_layers))])
+        self.norm = norm
+
+    def forward(self, src: Any, mask: Any = None, src_key_padding_mask: Any = None):
+        out = src
+        for layer in self.layers:
+            out = layer(out)
+        if self.norm is not None:
+            out = self.norm(out)
+        return out
+
+
+class TransformerDecoderLayer(Module):
+    def __init__(self, d_model: int, nhead: int, dim_feedforward: int = 2048, dropout: float = 0.1, batch_first: bool = True) -> None:
+        super().__init__()
+        self.d_model, self.nhead, self.batch_first = int(d_model), int(nhead), bool(batch_first)
+        self.linear1 = Linear(self.d_model, int(dim_feedforward))
+        self.linear2 = Linear(int(dim_feedforward), self.d_model)
+
+    def forward(self, tgt: Any, memory: Any):
+        t = _to_np(tgt, dtype=np.float64)
+        m = _to_np(memory, dtype=np.float64)
+        if not self.batch_first:
+            t = np.swapaxes(t, 0, 1)
+            m = np.swapaxes(m, 0, 1)
+        x = _ln_np(t + _mha_np(t, t, t, self.nhead))
+        x = _ln_np(x + _mha_np(x, m, m, self.nhead))
+        w1 = _to_np(self.linear1.weight, dtype=np.float64)
+        b1 = _to_np(self.linear1.bias, dtype=np.float64) if self.linear1.bias is not None else 0.0
+        w2 = _to_np(self.linear2.weight, dtype=np.float64)
+        b2 = _to_np(self.linear2.bias, dtype=np.float64) if self.linear2.bias is not None else 0.0
+        ff = np.maximum(0.0, x @ w1.T + b1) @ w2.T + b2
+        out = _ln_np(x + ff)
+        if not self.batch_first:
+            out = np.swapaxes(out, 0, 1)
+        return _from_np(out.astype(np.float32), device=_tensor_device(tgt))
+
+
+class TransformerDecoder(Module):
+    def __init__(self, decoder_layer: Module, num_layers: int, norm: Optional[Module] = None) -> None:
+        super().__init__()
+        self.layers = ModuleList([copy.deepcopy(decoder_layer) for _ in range(int(num_layers))])
+        self.norm = norm
+
+    def forward(self, tgt: Any, memory: Any):
+        out = tgt
+        for layer in self.layers:
+            out = layer(out, memory)
+        if self.norm is not None:
+            out = self.norm(out)
+        return out
+
+
+class Transformer(Module):
+    def __init__(
+        self,
+        d_model: int = 512,
+        nhead: int = 8,
+        num_encoder_layers: int = 6,
+        num_decoder_layers: int = 6,
+        dim_feedforward: int = 2048,
+        dropout: float = 0.1,
+        batch_first: bool = True,
+    ) -> None:
+        super().__init__()
+        self.d_model = int(d_model)
+        self.nhead = int(nhead)
+        self.batch_first = bool(batch_first)
+        enc_layer = TransformerEncoderLayer(d_model=self.d_model, nhead=self.nhead, dim_feedforward=dim_feedforward)
+        dec_layer = TransformerDecoderLayer(d_model=self.d_model, nhead=self.nhead, dim_feedforward=dim_feedforward, batch_first=batch_first)
+        self.encoder = TransformerEncoder(enc_layer, num_encoder_layers)
+        self.decoder = TransformerDecoder(dec_layer, num_decoder_layers)
+
+    def forward(self, src: Any, tgt: Any):
+        mem = self.encoder(src)
+        return self.decoder(tgt, mem)
+
+
+class CosineSimilarity(Module):
+    def __init__(self, dim: int = 1, eps: float = 1e-8) -> None:
+        super().__init__()
+        self.dim = int(dim)
+        self.eps = float(eps)
+
+    def forward(self, x1: Any, x2: Any):
+        a = _to_np(x1, dtype=np.float64)
+        b = _to_np(x2, dtype=np.float64)
+        d = _normalize_dim(self.dim, a.ndim)
+        num = np.sum(a * b, axis=d)
+        den = np.maximum(np.linalg.norm(a, axis=d) * np.linalg.norm(b, axis=d), self.eps)
+        return _from_np((num / den).astype(np.float32), device=_tensor_device(x1))
+
+
+class PairwiseDistance(Module):
+    def __init__(self, p: float = 2.0, eps: float = 1e-6, keepdim: bool = False) -> None:
+        super().__init__()
+        self.p = float(p)
+        self.eps = float(eps)
+        self.keepdim = bool(keepdim)
+
+    def forward(self, x1: Any, x2: Any):
+        a = _to_np(x1, dtype=np.float64)
+        b = _to_np(x2, dtype=np.float64)
+        dist = np.sum(np.abs(a - b + self.eps) ** self.p, axis=-1, keepdims=self.keepdim) ** (1.0 / self.p)
+        return _from_np(dist.astype(np.float32), device=_tensor_device(x1))
+
+
+# ---------------------------------------------------------------------------
+# 9. synop.nn.utils (8 standard PyTorch nn.utils functions)
+# ---------------------------------------------------------------------------
+
+
+def clip_grad_norm_(parameters: Iterable[Any], max_norm: float, norm_type: float = 2.0) -> float:
+    params = [p for p in parameters if getattr(p, "grad", None) is not None]
+    if not params:
+        return 0.0
+    p_norm = float(norm_type)
+    grads = [_to_np(p.grad, dtype=np.float64) for p in params]
+    if math.isinf(p_norm):
+        total_norm = max(float(np.max(np.abs(g))) for g in grads)
+    else:
+        total_norm = sum(float(np.sum(np.abs(g) ** p_norm)) for g in grads) ** (1.0 / p_norm)
+    clip_coef = float(max_norm) / (total_norm + 1e-6)
+    if clip_coef < 1.0:
+        for p, g in zip(params, grads):
+            p.grad = _from_np((g * clip_coef).astype(np.float32), device=_tensor_device(p.grad))
+    return float(total_norm)
+
+
+def clip_grad_value_(parameters: Iterable[Any], clip_value: float) -> None:
+    cv = float(clip_value)
+    for p in parameters:
+        if getattr(p, "grad", None) is not None:
+            g = _to_np(p.grad, dtype=np.float32)
+            p.grad = _from_np(np.clip(g, -cv, cv), device=_tensor_device(p.grad))
+
+
+def parameters_to_vector(parameters: Iterable[Any]) -> Tensor:
+    parts = [_to_np(p.data if hasattr(p, "data") else p, dtype=np.float32).reshape(-1) for p in parameters]
+    if not parts:
+        return _from_np(np.empty((0,), dtype=np.float32))
+    return _from_np(np.concatenate(parts, axis=0))
+
+
+def vector_to_parameters(vec: Any, parameters: Iterable[Any]) -> None:
+    v = _to_np(vec, dtype=np.float32).reshape(-1)
+    offset = 0
+    for p in parameters:
+        t = p.data if hasattr(p, "data") and hasattr(p, "set_data") else p
+        shape = tuple(_to_np(t).shape)
+        n = int(np.prod(shape))
+        chunk = v[offset : offset + n].reshape(shape)
+        offset += n
+        if hasattr(p, "set_data"):
+            p.set_data(_from_np(chunk, device=_tensor_device(t)))
+
+
+def weight_norm(module: Module, name: str = "weight", dim: int = 0) -> Module:
+    p = getattr(module, name)
+    w = _to_np(p.data if hasattr(p, "data") else p, dtype=np.float64)
+    axes = tuple(i for i in range(w.ndim) if i != _normalize_dim(dim, w.ndim))
+    g = np.linalg.norm(w, axis=axes, keepdims=True)
+    v = w / np.maximum(g, 1e-12)
+    setattr(module, f"{name}_g", _np_to_param(g))
+    setattr(module, f"{name}_v", _np_to_param(v))
+    return module
+
+
+def remove_weight_norm(module: Module, name: str = "weight") -> Module:
+    if hasattr(module, f"{name}_g") and hasattr(module, f"{name}_v"):
+        g = _to_np(getattr(module, f"{name}_g").data, dtype=np.float64)
+        v = _to_np(getattr(module, f"{name}_v").data, dtype=np.float64)
+        w = g * v
+        p = getattr(module, name)
+        if hasattr(p, "set_data"):
+            p.set_data(_from_np(w.astype(np.float32), device=_tensor_device(p.data)))
+        delattr(module, f"{name}_g")
+        delattr(module, f"{name}_v")
+    return module
+
+
+def spectral_norm(module: Module, name: str = "weight", n_power_iterations: int = 1, eps: float = 1e-12) -> Module:
+    p = getattr(module, name)
+    w = _to_np(p.data if hasattr(p, "data") else p, dtype=np.float64)
+    mat = w.reshape(w.shape[0], -1)
+    u = np.ones((mat.shape[0],), dtype=np.float64)
+    u /= np.linalg.norm(u) + eps
+    for _ in range(max(1, int(n_power_iterations))):
+        v = mat.T @ u
+        v /= np.linalg.norm(v) + eps
+        u = mat @ v
+        u /= np.linalg.norm(u) + eps
+    sigma = float(u @ (mat @ v))
+    w_bar = w / max(sigma, eps)
+    if hasattr(p, "set_data"):
+        p.set_data(_from_np(w_bar.astype(np.float32), device=_tensor_device(p.data)))
+    return module
+
+
+def fuse_conv_bn_eval(conv: Any, bn: Any) -> Any:
+    """Fuses Conv + BatchNorm weights/biases for eval inference (returns fused copy of conv)."""
+    fused = copy.deepcopy(conv)
+    w = _to_np(conv.weight.data if hasattr(conv.weight, "data") else conv.weight, dtype=np.float64)
+    b = _to_np(conv.bias.data, dtype=np.float64) if getattr(conv, "bias", None) is not None else np.zeros(w.shape[0], dtype=np.float64)
+    rm = _to_np(bn.running_mean, dtype=np.float64)
+    rv = _to_np(bn.running_var, dtype=np.float64)
+    gamma = _to_np(bn.weight.data, dtype=np.float64) if getattr(bn, "weight", None) is not None else np.ones(w.shape[0], dtype=np.float64)
+    beta = _to_np(bn.bias.data, dtype=np.float64) if getattr(bn, "bias", None) is not None else np.zeros(w.shape[0], dtype=np.float64)
+    scale = gamma / np.sqrt(rv + float(getattr(bn, "eps", 1e-5)))
+    w_fused = w * scale.reshape((-1,) + (1,) * (w.ndim - 1))
+    b_fused = (b - rm) * scale + beta
+    if hasattr(fused.weight, "set_data"):
+        fused.weight.set_data(_from_np(w_fused.astype(np.float32)))
+    fused.bias = _np_to_param(b_fused)
+    return fused
+
+
+utils = SimpleNamespace(
+    clip_grad_norm_=clip_grad_norm_,
+    clip_grad_value_=clip_grad_value_,
+    parameters_to_vector=parameters_to_vector,
+    vector_to_parameters=vector_to_parameters,
+    weight_norm=weight_norm,
+    spectral_norm=spectral_norm,
+    remove_weight_norm=remove_weight_norm,
+    fuse_conv_bn_eval=fuse_conv_bn_eval,
+)

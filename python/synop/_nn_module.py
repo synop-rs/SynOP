@@ -93,6 +93,13 @@ class Parameter:
     def unfreeze(self) -> None:
         self.requires_grad = True
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> "Parameter":
+        import numpy as np
+        from synop.ops._common import _from_np, _tensor_device, _to_np
+
+        cloned = _from_np(_to_np(self._data).copy(), device=_tensor_device(self._data))
+        return Parameter(cloned, requires_grad=self.requires_grad, space=self.space)
+
     def __repr__(self) -> str:
         return (
             f"Parameter(id={int(self.id)}, shape={self.shape}, "
@@ -353,6 +360,20 @@ class Linear(Module):
             return y
         raw_x = x.tensor() if isinstance(x, _TrackedTensor) else x
         return self._inner.forward(raw_x)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "Linear":
+        from synop.ops._common import _from_np, _tensor_device, _to_np
+
+        has_bias = "bias" in object.__getattribute__(self, "_parameters")
+        clone = Linear(self.in_features, self.out_features, bias=has_bias)
+        w_src = object.__getattribute__(self, "_parameters")["weight"]
+        w_dst = object.__getattribute__(clone, "_parameters")["weight"]
+        w_dst.set_data(_from_np(_to_np(w_src.data).copy(), device=_tensor_device(w_src.data)))
+        if has_bias:
+            b_src = object.__getattribute__(self, "_parameters")["bias"]
+            b_dst = object.__getattribute__(clone, "_parameters")["bias"]
+            b_dst.set_data(_from_np(_to_np(b_src.data).copy(), device=_tensor_device(b_src.data)))
+        return clone
 
     def __repr__(self) -> str:
         return (

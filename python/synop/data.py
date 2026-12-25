@@ -292,4 +292,221 @@ class AsyncPrefetchDataLoader:
             t.join(timeout=1.0)
 
 
-__all__ = ["AsyncPrefetchDataLoader", "DataLoader", "DistributedSampler", "default_collate"]
+# ---------------------------------------------------------------------------
+# PyTorch `torch.utils.data` Datasets, Samplers, and Splits (13 additions)
+# ---------------------------------------------------------------------------
+
+
+class Dataset:
+    def __getitem__(self, index: Any) -> Any:
+        raise NotImplementedError
+
+    def __add__(self, other: "Dataset") -> "ConcatDataset":
+        return ConcatDataset([self, other])
+
+
+class IterableDataset(Dataset):
+    def __iter__(self) -> Iterator[Any]:
+        raise NotImplementedError
+
+
+class TensorDataset(Dataset):
+    def __init__(self, *tensors: Any) -> None:
+        from synop.ops._common import _to_np
+
+        if not tensors:
+            raise ValueError("TensorDataset requires at least one tensor")
+        self._arrays = [_to_np(t) for t in tensors]
+        n = self._arrays[0].shape[0]
+        if any(a.shape[0] != n for a in self._arrays):
+            raise ValueError("Size mismatch between tensors")
+        self.tensors = tensors
+
+    def __len__(self) -> int:
+        return int(self._arrays[0].shape[0])
+
+    def __getitem__(self, index: int) -> tuple[Any, ...]:
+        from synop.ops._common import _from_np, _tensor_device
+
+        return tuple(_from_np(a[index], device=_tensor_device(t)) for a, t in zip(self._arrays, self.tensors))
+
+
+class ConcatDataset(Dataset):
+    def __init__(self, datasets: Iterable[Dataset]) -> None:
+        self.datasets = list(datasets)
+        self.cumulative_sizes: list[int] = []
+        total = 0
+        for d in self.datasets:
+            total += len(d)  # type: ignore[arg-type]
+            self.cumulative_sizes.append(total)
+
+    def __len__(self) -> int:
+        return self.cumulative_sizes[-1] if self.cumulative_sizes else 0
+
+    def __getitem__(self, idx: int) -> Any:
+        if idx < 0:
+            idx += len(self)
+        for i, cs in enumerate(self.cumulative_sizes):
+            if idx < cs:
+                prev = self.cumulative_sizes[i - 1] if i > 0 else 0
+                return self.datasets[i][idx - prev]
+        raise IndexError("Index out of range")
+
+
+class ChainDataset(IterableDataset):
+    def __init__(self, datasets: Iterable[IterableDataset]) -> None:
+        self.datasets = list(datasets)
+
+    def __iter__(self) -> Iterator[Any]:
+        for d in self.datasets:
+            yield from d
+
+
+class Subset(Dataset):
+    def __init__(self, dataset: Dataset, indices: Sequence[int]) -> None:
+        self.dataset = dataset
+        self.indices = list(indices)
+
+    def __getitem__(self, idx: int) -> Any:
+        return self.dataset[self.indices[idx]]
+
+    def __len__(self) -> int:
+        return len(self.indices)
+
+
+class Sampler:
+    def __init__(self, data_source: Any = None) -> None:
+        self.data_source = data_source
+
+    def __iter__(self) -> Iterator[int]:
+        raise NotImplementedError
+
+
+class SequentialSampler(Sampler):
+    def __iter__(self) -> Iterator[int]:
+        return iter(range(len(self.data_source)))
+
+    def __len__(self) -> int:
+        return len(self.data_source)
+
+
+class RandomSampler(Sampler):
+    def __init__(self, data_source: Any, replacement: bool = False, num_samples: int | None = None, seed: int | None = None) -> None:
+        super().__init__(data_source)
+        self.replacement = bool(replacement)
+        self._num_samples = num_samples
+        self.seed = seed
+
+    def __len__(self) -> int:
+        return len(self.data_source) if self._num_samples is None else int(self._num_samples)
+
+    def __iter__(self) -> Iterator[int]:
+        n = len(self.data_source)
+        rng = random.Random(self.seed)
+        if self.replacement:
+            return iter(rng.randrange(n) for _ in range(len(self)))
+        idx = list(range(n))
+        rng.shuffle(idx)
+        return iter(idx[: len(self)])
+
+
+class SubsetRandomSampler(Sampler):
+    def __init__(self, indices: Sequence[int], seed: int | None = None) -> None:
+        super().__init__(None)
+        self.indices = list(indices)
+        self.seed = seed
+
+    def __iter__(self) -> Iterator[int]:
+        rng = random.Random(self.seed)
+        idx = list(self.indices)
+        rng.shuffle(idx)
+        return iter(idx)
+
+    def __len__(self) -> int:
+        return len(self.indices)
+
+
+class WeightedRandomSampler(Sampler):
+    def __init__(self, weights: Sequence[float], num_samples: int, replacement: bool = True, seed: int | None = None) -> None:
+        super().__init__(None)
+        self.weights = [float(w) for w in weights]
+        self.num_samples = int(num_samples)
+        self.replacement = bool(replacement)
+        self.seed = seed
+
+    def __iter__(self) -> Iterator[int]:
+        import numpy as np
+
+        rng = np.random.default_rng(self.seed)
+        w = np.asarray(self.weights, dtype=np.float64)
+        p = w / np.sum(w)
+        chosen = rng.choice(len(w), size=self.num_samples, replace=self.replacement, p=p)
+        return iter(int(i) for i in chosen)
+
+    def __len__(self) -> int:
+        return self.num_samples
+
+
+class BatchSampler(Sampler):
+    def __init__(self, sampler: Sampler, batch_size: int, drop_last: bool = False) -> None:
+        super().__init__(None)
+        self.sampler = sampler
+        self.batch_size = int(batch_size)
+        self.drop_last = bool(drop_last)
+
+    def __iter__(self) -> Iterator[list[int]]:
+        batch: list[int] = []
+        for idx in self.sampler:
+            batch.append(idx)
+            if len(batch) == self.batch_size:
+                yield batch
+                batch = []
+        if batch and not self.drop_last:
+            yield batch
+
+    def __len__(self) -> int:
+        n = len(self.sampler)  # type: ignore[arg-type]
+        return n // self.batch_size if self.drop_last else (n + self.batch_size - 1) // self.batch_size
+
+
+def random_split(dataset: Dataset, lengths: Sequence[int | float], seed: int | None = None) -> list[Subset]:
+    n = len(dataset)  # type: ignore[arg-type]
+    if all(isinstance(x, float) for x in lengths):
+        int_lengths = [int(math.floor(x * n)) for x in lengths]
+        rem = n - sum(int_lengths)
+        for i in range(rem):
+            int_lengths[i % len(int_lengths)] += 1
+    else:
+        int_lengths = [int(x) for x in lengths]
+        if sum(int_lengths) != n:
+            raise ValueError(f"Sum of input lengths ({sum(int_lengths)}) does not equal dataset length ({n})")
+    idx = list(range(n))
+    rng = random.Random(seed)
+    rng.shuffle(idx)
+    subsets: list[Subset] = []
+    offset = 0
+    for length in int_lengths:
+        subsets.append(Subset(dataset, idx[offset : offset + length]))
+        offset += length
+    return subsets
+
+
+__all__ = [
+    "AsyncPrefetchDataLoader",
+    "BatchSampler",
+    "ChainDataset",
+    "ConcatDataset",
+    "DataLoader",
+    "Dataset",
+    "DistributedSampler",
+    "IterableDataset",
+    "RandomSampler",
+    "Sampler",
+    "SequentialSampler",
+    "Subset",
+    "SubsetRandomSampler",
+    "TensorDataset",
+    "WeightedRandomSampler",
+    "default_collate",
+    "random_split",
+]
