@@ -1574,6 +1574,498 @@ impl PyTensor {
         Ok(Self { inner: cur })
     }
 
+    // -----------------------------------------------------------------------
+    // PyTorch Tensor Method Parity (66 methods: metadata, casts, views,
+    // math, in-place ops, comparisons, reductions, indexing)
+    // -----------------------------------------------------------------------
+
+    #[pyo3(signature = (dim=None))]
+    fn size(&self, py: Python<'_>, dim: Option<isize>) -> PyResult<PyObject> {
+        let s = self.shape();
+        if let Some(d) = dim {
+            let idx = norm_dim(d, s.len())?;
+            Ok(s[idx].into_pyobject(py)?.into_any().unbind())
+        } else {
+            Ok(pyo3::types::PyTuple::new(py, &s)?.into_any().unbind())
+        }
+    }
+
+    fn dim(&self) -> usize {
+        self.inner.rank()
+    }
+
+    #[getter]
+    fn ndim(&self) -> usize {
+        self.inner.rank()
+    }
+
+    fn nelement(&self) -> usize {
+        self.inner.numel()
+    }
+
+    fn element_size(&self) -> usize {
+        self.inner.dtype().byte_size()
+    }
+
+    fn is_floating_point(&self) -> bool {
+        matches!(
+            self.inner.dtype(),
+            ScalarDType::F16 | ScalarDType::BF16 | ScalarDType::F32 | ScalarDType::F64
+        )
+    }
+
+    #[getter]
+    fn requires_grad(&self) -> bool {
+        false
+    }
+
+    fn backward(&self) -> PyResult<()> {
+        Err(PyRuntimeError::new_err(
+            "backward() called on untracked synop.Tensor; use synop.nn.Parameter / TrackedTensor / LossValue.backward()",
+        ))
+    }
+
+    #[pyo3(signature = (device=0))]
+    fn cuda(&self, py: Python<'_>, device: usize) -> PyResult<Self> {
+        let spec = format!("cuda:{device}");
+        let py_spec = spec.into_pyobject(py)?.into_any();
+        self.to(&py_spec)
+    }
+
+    fn float(&self) -> PyResult<Self> { self.cast("f32") }
+    fn double(&self) -> PyResult<Self> { self.cast("f64") }
+    fn half(&self) -> PyResult<Self> { self.cast("f16") }
+    fn bfloat16(&self) -> PyResult<Self> { self.cast("bf16") }
+    fn int(&self) -> PyResult<Self> { self.cast("i32") }
+    fn long(&self) -> PyResult<Self> { self.cast("i64") }
+    fn short(&self) -> PyResult<Self> { self.cast("i16") }
+    fn byte(&self) -> PyResult<Self> { self.cast("u8") }
+    fn bool(&self) -> PyResult<Self> { self.cast("bool") }
+
+    fn type_as(&self, other: &Self) -> PyResult<Self> {
+        let out = self.cast(other.inner.dtype().canonical_name())?;
+        if out.inner.device() != other.inner.device() {
+            let src_ctx = device_ctx(out.inner.device())?;
+            let dst_ctx = device_ctx(other.inner.device())?;
+            let moved = out
+                .inner
+                .to_device(&src_ctx, &dst_ctx)
+                .map_err(|e| PyRuntimeError::new_err(format!("type_as device move failed: {e:?}")))?;
+            return Ok(Self { inner: moved });
+        }
+        Ok(out)
+    }
+
+    fn clone(&self) -> Self {
+        Clone::clone(self)
+    }
+
+    fn detach(&self) -> Self {
+        Clone::clone(self)
+    }
+
+    fn numpy(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let np = py.import("numpy")?;
+        let cpu_t = self.cpu()?;
+        let py_obj = Py::new(py, cpu_t)?;
+        let arr = np.call_method1("from_dlpack", (py_obj,))?;
+        Ok(arr.unbind())
+    }
+
+    fn t(&self) -> PyResult<Self> {
+        let r = self.inner.rank();
+        if r > 2 {
+            return Err(PyValueError::new_err(format!(
+                "t() expects a tensor with <= 2 dimensions, got {r}"
+            )));
+        }
+        if r < 2 {
+            return Ok(Clone::clone(self));
+        }
+        self.transpose(0, 1)
+    }
+
+    #[pyo3(signature = (start_dim=0, end_dim=-1))]
+    fn flatten(&self, start_dim: isize, end_dim: isize) -> PyResult<Self> {
+        let s = self.shape();
+        if s.is_empty() {
+            return self.reshape(vec![1]);
+        }
+        let sd = norm_dim(start_dim, s.len())?;
+        let ed = norm_dim(end_dim, s.len())?;
+        if sd > ed {
+            return Err(PyValueError::new_err("start_dim cannot come after end_dim"));
+        }
+        let mut new_shape = Vec::new();
+        for &d in &s[..sd] {
+            new_shape.push(d);
+        }
+        let flat: i64 = s[sd..=ed].iter().product();
+        new_shape.push(flat);
+        for &d in &s[ed + 1..] {
+            new_shape.push(d);
+        }
+        self.reshape(new_shape)
+    }
+
+    fn unflatten(&self, dim: isize, sizes: Vec<i64>) -> PyResult<Self> {
+        let s = self.shape();
+        let d = norm_dim(dim, s.len())?;
+        let mut new_shape = Vec::new();
+        for &v in &s[..d] {
+            new_shape.push(v);
+        }
+        new_shape.extend(sizes);
+        for &v in &s[d + 1..] {
+            new_shape.push(v);
+        }
+        self.reshape(new_shape)
+    }
+
+    #[pyo3(signature = (dim=0))]
+    fn unbind(&self, dim: isize) -> PyResult<Vec<Self>> {
+        let s = self.shape();
+        let d = norm_dim(dim, s.len())?;
+        let n = s[d] as usize;
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let sl = self.slice(d, i, i + 1, 1)?;
+            out.push(sl.squeeze(Some(d as isize))?);
+        }
+        Ok(out)
+    }
+
+    fn movedim(&self, source: isize, destination: isize) -> PyResult<Self> {
+        let r = self.inner.rank();
+        let src = norm_dim(source, r)?;
+        let dst = norm_dim(destination, r)?;
+        let mut perm: Vec<usize> = (0..r).collect();
+        let elem = perm.remove(src);
+        perm.insert(dst, elem);
+        self.permute(perm)
+    }
+
+    fn swapaxes(&self, dim0: isize, dim1: isize) -> PyResult<Self> {
+        self.transpose(dim0, dim1)
+    }
+
+    fn narrow(&self, dim: isize, start: usize, length: usize) -> PyResult<Self> {
+        let d = norm_dim(dim, self.inner.rank())?;
+        self.slice(d, start, start + length, 1)
+    }
+
+    fn select(&self, dim: isize, index: isize) -> PyResult<Self> {
+        let s = self.shape();
+        let d = norm_dim(dim, s.len())?;
+        let len = s[d];
+        let idx_i64 = index as i64;
+        let idx = if idx_i64 < 0 { len + idx_i64 } else { idx_i64 };
+        if idx < 0 || idx >= len {
+            return Err(PyValueError::new_err(format!(
+                "select index {index} out of range for dim {d} of size {len}"
+            )));
+        }
+        let sl = self.slice(d, idx as usize, idx as usize + 1, 1)?;
+        sl.squeeze(Some(d as isize))
+    }
+
+    fn div(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.__truediv__(other)
+    }
+
+    fn pow(&self, exponent: f32) -> PyResult<Self> {
+        self.__pow__(exponent, None)
+    }
+
+    fn neg(&self) -> PyResult<Self> {
+        self.__neg__()
+    }
+
+    fn rsqrt(&self) -> PyResult<Self> {
+        let sq = self.sqrt()?;
+        sq.__rtruediv__(1.0)
+    }
+
+    fn relu(&self) -> PyResult<Self> {
+        self.clamp(Some(0.0), None)
+    }
+
+    fn reciprocal(&self) -> PyResult<Self> {
+        self.__rtruediv__(1.0)
+    }
+
+    fn round(&self) -> PyResult<Self> {
+        let ctx = device_ctx(self.inner.device())?;
+        let vals = self.inner.to_f32_vec(&ctx).map_err(|e| PyRuntimeError::new_err(format!("round: {e:?}")))?;
+        let out: Vec<f32> = vals.into_iter().map(|v| v.round_ties_even()).collect();
+        let t = DenseTensor::from_f32_slice(&ctx, &self.shape(), &out).map_err(|e| PyRuntimeError::new_err(format!("round: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    fn floor(&self) -> PyResult<Self> {
+        let ctx = device_ctx(self.inner.device())?;
+        let vals = self.inner.to_f32_vec(&ctx).map_err(|e| PyRuntimeError::new_err(format!("floor: {e:?}")))?;
+        let out: Vec<f32> = vals.into_iter().map(|v| v.floor()).collect();
+        let t = DenseTensor::from_f32_slice(&ctx, &self.shape(), &out).map_err(|e| PyRuntimeError::new_err(format!("floor: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    fn ceil(&self) -> PyResult<Self> {
+        let ctx = device_ctx(self.inner.device())?;
+        let vals = self.inner.to_f32_vec(&ctx).map_err(|e| PyRuntimeError::new_err(format!("ceil: {e:?}")))?;
+        let out: Vec<f32> = vals.into_iter().map(|v| v.ceil()).collect();
+        let t = DenseTensor::from_f32_slice(&ctx, &self.shape(), &out).map_err(|e| PyRuntimeError::new_err(format!("ceil: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    fn sign(&self) -> PyResult<Self> {
+        let ctx = device_ctx(self.inner.device())?;
+        let vals = self.inner.to_f32_vec(&ctx).map_err(|e| PyRuntimeError::new_err(format!("sign: {e:?}")))?;
+        let out: Vec<f32> = vals.into_iter().map(|v| if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 }).collect();
+        let t = DenseTensor::from_f32_slice(&ctx, &self.shape(), &out).map_err(|e| PyRuntimeError::new_err(format!("sign: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    // In-place operations (return the exact same Python object for PyTorch chaining `m.add_(1).mul_(2)`)
+    fn add_(mut slf: PyRefMut<'_, Self>, other: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
+        let res = slf.__add__(other)?;
+        slf.inner = res.inner;
+        Ok(slf.into())
+    }
+
+    fn sub_(mut slf: PyRefMut<'_, Self>, other: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
+        let res = slf.__sub__(other)?;
+        slf.inner = res.inner;
+        Ok(slf.into())
+    }
+
+    fn mul_(mut slf: PyRefMut<'_, Self>, other: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
+        let res = slf.__mul__(other)?;
+        slf.inner = res.inner;
+        Ok(slf.into())
+    }
+
+    fn div_(mut slf: PyRefMut<'_, Self>, other: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
+        let res = slf.__truediv__(other)?;
+        slf.inner = res.inner;
+        Ok(slf.into())
+    }
+
+    fn zero_(mut slf: PyRefMut<'_, Self>) -> PyResult<Py<Self>> {
+        let ctx = device_ctx(slf.inner.device())?;
+        let data = vec![0.0f32; slf.inner.numel()];
+        slf.inner = DenseTensor::from_f32_slice(&ctx, &slf.shape(), &data)
+            .map_err(|e| PyRuntimeError::new_err(format!("zero_ failed: {e:?}")))?;
+        Ok(slf.into())
+    }
+
+    fn fill_(mut slf: PyRefMut<'_, Self>, value: f32) -> PyResult<Py<Self>> {
+        let ctx = device_ctx(slf.inner.device())?;
+        let data = vec![value; slf.inner.numel()];
+        slf.inner = DenseTensor::from_f32_slice(&ctx, &slf.shape(), &data)
+            .map_err(|e| PyRuntimeError::new_err(format!("fill_ failed: {e:?}")))?;
+        Ok(slf.into())
+    }
+
+    #[pyo3(signature = (min=None, max=None))]
+    fn clamp_(mut slf: PyRefMut<'_, Self>, min: Option<f32>, max: Option<f32>) -> PyResult<Py<Self>> {
+        let res = slf.clamp(min, max)?;
+        slf.inner = res.inner;
+        Ok(slf.into())
+    }
+
+    fn copy_(mut slf: PyRefMut<'_, Self>, src: &Self) -> PyResult<Py<Self>> {
+        let dst_ctx = device_ctx(slf.inner.device())?;
+        let moved = if src.inner.device() == slf.inner.device() {
+            src.inner.clone()
+        } else {
+            let src_ctx = device_ctx(src.inner.device())?;
+            src.inner
+                .to_device(&src_ctx, &dst_ctx)
+                .map_err(|e| PyRuntimeError::new_err(format!("copy_ failed: {e:?}")))?
+        };
+        slf.inner = moved;
+        Ok(slf.into())
+    }
+
+    fn masked_fill_(mut slf: PyRefMut<'_, Self>, mask: &PyTensor, value: f32) -> PyResult<Py<Self>> {
+        let res = slf.masked_fill(mask, value)?;
+        slf.inner = res.inner;
+        Ok(slf.into())
+    }
+
+    #[pyo3(signature = (a=0.0, b=1.0))]
+    fn uniform_(mut slf: PyRefMut<'_, Self>, py: Python<'_>, a: f32, b: f32) -> PyResult<Py<Self>> {
+        let np = py.import("numpy")?;
+        let rng = np.getattr("random")?.call_method0("default_rng")?;
+        let shape_tuple = pyo3::types::PyTuple::new(py, slf.shape())?;
+        let arr = rng.call_method1("uniform", (a as f64, b as f64, shape_tuple))?;
+        let f32_arr = arr.call_method1("astype", ("float32",))?;
+        let flat: Vec<f32> = f32_arr.call_method0("ravel")?.call_method0("tolist")?.extract()?;
+        let ctx = device_ctx(slf.inner.device())?;
+        slf.inner = DenseTensor::from_f32_slice(&ctx, &slf.shape(), &flat)
+            .map_err(|e| PyRuntimeError::new_err(format!("uniform_ failed: {e:?}")))?;
+        Ok(slf.into())
+    }
+
+    #[pyo3(signature = (mean=0.0, std=1.0))]
+    fn normal_(mut slf: PyRefMut<'_, Self>, py: Python<'_>, mean: f32, std: f32) -> PyResult<Py<Self>> {
+        let np = py.import("numpy")?;
+        let rng = np.getattr("random")?.call_method0("default_rng")?;
+        let shape_tuple = pyo3::types::PyTuple::new(py, slf.shape())?;
+        let arr = rng.call_method1("normal", (mean as f64, std as f64, shape_tuple))?;
+        let f32_arr = arr.call_method1("astype", ("float32",))?;
+        let flat: Vec<f32> = f32_arr.call_method0("ravel")?.call_method0("tolist")?.extract()?;
+        let ctx = device_ctx(slf.inner.device())?;
+        slf.inner = DenseTensor::from_f32_slice(&ctx, &slf.shape(), &flat)
+            .map_err(|e| PyRuntimeError::new_err(format!("normal_ failed: {e:?}")))?;
+        Ok(slf.into())
+    }
+
+    // Comparisons (CPU & CUDA native via cmp_broadcast)
+    fn eq(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.__richcmp__(other, pyo3::basic::CompareOp::Eq)
+    }
+    fn ne(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.__richcmp__(other, pyo3::basic::CompareOp::Ne)
+    }
+    fn gt(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.__richcmp__(other, pyo3::basic::CompareOp::Gt)
+    }
+    fn ge(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.__richcmp__(other, pyo3::basic::CompareOp::Ge)
+    }
+    fn lt(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.__richcmp__(other, pyo3::basic::CompareOp::Lt)
+    }
+    fn le(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.__richcmp__(other, pyo3::basic::CompareOp::Le)
+    }
+
+    // Reductions: amax, amin, norm, cumprod
+    #[pyo3(signature = (dim=None, keepdim=false))]
+    fn amax(&self, dim: Option<isize>, keepdim: bool) -> PyResult<Self> {
+        let ctx = device_ctx(self.inner.device())?;
+        if let Some(d_in) = dim {
+            let d = norm_dim(d_in, self.inner.rank())?;
+            let (out, _) = synop_compute::tensor_core_ops::max_min_dim(&ctx, &self.inner, d, true, keepdim)
+                .map_err(|e| PyRuntimeError::new_err(format!("amax failed: {e:?}")))?;
+            Ok(Self { inner: out })
+        } else {
+            let vals = self.inner.to_f32_vec(&ctx).map_err(|e| PyRuntimeError::new_err(format!("amax: {e:?}")))?;
+            let m = vals.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            let t = DenseTensor::from_f32_slice(&ctx, &[1], &[m]).map_err(|e| PyRuntimeError::new_err(format!("amax: {e:?}")))?;
+            Ok(Self { inner: t })
+        }
+    }
+
+    #[pyo3(signature = (dim=None, keepdim=false))]
+    fn amin(&self, dim: Option<isize>, keepdim: bool) -> PyResult<Self> {
+        let ctx = device_ctx(self.inner.device())?;
+        if let Some(d_in) = dim {
+            let d = norm_dim(d_in, self.inner.rank())?;
+            let (out, _) = synop_compute::tensor_core_ops::max_min_dim(&ctx, &self.inner, d, false, keepdim)
+                .map_err(|e| PyRuntimeError::new_err(format!("amin failed: {e:?}")))?;
+            Ok(Self { inner: out })
+        } else {
+            let vals = self.inner.to_f32_vec(&ctx).map_err(|e| PyRuntimeError::new_err(format!("amin: {e:?}")))?;
+            let m = vals.into_iter().fold(f32::INFINITY, f32::min);
+            let t = DenseTensor::from_f32_slice(&ctx, &[1], &[m]).map_err(|e| PyRuntimeError::new_err(format!("amin: {e:?}")))?;
+            Ok(Self { inner: t })
+        }
+    }
+
+    #[pyo3(signature = (p=2.0, dim=None, keepdim=false))]
+    fn norm(&self, p: f32, dim: Option<isize>, keepdim: bool) -> PyResult<Self> {
+        let abs_t = self.abs()?;
+        let pow_t = abs_t.pow(p)?;
+        let d_opt = match dim {
+            Some(d) => Some(norm_dim(d, self.inner.rank())?),
+            None => None,
+        };
+        let s = pow_t.sum(d_opt, keepdim)?;
+        s.pow(1.0 / p)
+    }
+
+    fn cumprod(&self, py: Python<'_>, dim: isize) -> PyResult<PyObject> {
+        let ops = py.import("synop.ops.stats_random")?;
+        let me = Py::new(py, Clone::clone(self))?;
+        Ok(ops.call_method1("cumprod", (me, dim))?.unbind())
+    }
+
+    // Indexing & selection
+    fn index_select(&self, dim: isize, index: &PyTensor) -> PyResult<Self> {
+        let d = norm_dim(dim, self.inner.rank())?;
+        let ctx = device_ctx(self.inner.device())?;
+        let idx_u32 = if index.inner.dtype() == ScalarDType::U32 {
+            index.inner.clone()
+        } else {
+            index.cast("u32")?.inner
+        };
+        let out = synop_compute::tensor_core_ops::index_select(&ctx, &self.inner, d, &idx_u32)
+            .map_err(|e| PyRuntimeError::new_err(format!("index_select failed: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn masked_select(&self, mask: &PyTensor) -> PyResult<Self> {
+        let ctx = device_ctx(self.inner.device())?;
+        let mctx = device_ctx(mask.inner.device())?;
+        let vals = self.inner.to_f32_vec(&ctx).map_err(|e| PyRuntimeError::new_err(format!("masked_select: {e:?}")))?;
+        let mvals = mask.inner.to_f32_vec(&mctx).map_err(|e| PyRuntimeError::new_err(format!("masked_select mask: {e:?}")))?;
+        let selected: Vec<f32> = vals
+            .into_iter()
+            .zip(mvals.into_iter())
+            .filter_map(|(v, m)| if m != 0.0 { Some(v) } else { None })
+            .collect();
+        let n = selected.len() as i64;
+        let t = DenseTensor::from_f32_slice(&ctx, &[n], &selected)
+            .map_err(|e| PyRuntimeError::new_err(format!("masked_select out: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    fn scatter(&self, py: Python<'_>, dim: isize, index: &PyTensor, src: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let np = py.import("numpy")?;
+        let d = norm_dim(dim, self.inner.rank())?;
+        let out_arr = self.numpy(py)?.call_method0(py, "copy")?;
+        let idx_arr = index.numpy(py)?.call_method1(py, "astype", ("int64",))?;
+        let shape = self.shape();
+        let grid = np.call_method1("indices", (idx_arr.getattr(py, "shape")?,))?;
+        let mut idx_tuple_items: Vec<PyObject> = Vec::with_capacity(shape.len());
+        for axis in 0..shape.len() {
+            if axis == d {
+                idx_tuple_items.push(idx_arr.clone_ref(py));
+            } else {
+                idx_tuple_items.push(grid.get_item(axis)?.unbind());
+            }
+        }
+        let idx_tuple = pyo3::types::PyTuple::new(py, &idx_tuple_items)?;
+        let src_val: PyObject = if let Ok(st) = src.extract::<PyRef<'_, PyTensor>>() {
+            st.numpy(py)?
+        } else {
+            src.clone().unbind()
+        };
+        out_arr.bind(py).set_item(idx_tuple, src_val)?;
+        let flat: Vec<f32> = out_arr.bind(py).call_method1("astype", ("float32",))?.call_method0("ravel")?.call_method0("tolist")?.extract()?;
+        let ctx = device_ctx(self.inner.device())?;
+        let t = DenseTensor::from_f32_slice(&ctx, &shape, &flat)
+            .map_err(|e| PyRuntimeError::new_err(format!("scatter out: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    fn scatter_(mut slf: PyRefMut<'_, Self>, py: Python<'_>, dim: isize, index: &PyTensor, src: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
+        let res = slf.scatter(py, dim, index, src)?;
+        slf.inner = res.inner;
+        Ok(slf.into())
+    }
+
+    #[pyo3(name = "where")]
+    fn where_method(&self, condition: &PyTensor, other: &PyTensor) -> PyResult<Self> {
+        let ctx = device_ctx(self.inner.device())?;
+        let out = synop_compute::tensor_core_ops::where_select(&ctx, &condition.inner, &self.inner, &other.inner)
+            .map_err(|e| PyRuntimeError::new_err(format!("where failed: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Tensor(shape={:?}, dtype={})",

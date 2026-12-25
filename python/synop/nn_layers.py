@@ -8,10 +8,13 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 import numpy as np
 
-from synop._core import Tensor
+from synop._core import Tensor, autograd as _ag, compute as _compute
 from synop._nn_module import Linear, Module, MultiheadAttention, Parameter, TransformerEncoderLayer
+from synop.engine import get_active_engine
 from synop.ops._common import _from_np, _normalize_dim, _tensor_device, _to_np, _wrap_like
 from synop.ops.signal_vision import adaptive_avg_pool, adaptive_max_pool
+
+_TrackedTensor = _ag.TrackedTensor
 
 
 def _np_to_param(arr: np.ndarray, requires_grad: bool = True) -> Parameter:
@@ -341,6 +344,15 @@ class RMSNorm(Module):
         self.weight = _np_to_param(np.ones(self.normalized_shape)) if elementwise_affine else None
 
     def forward(self, x: Any):
+        if len(self.normalized_shape) == 1 and self.elementwise_affine and self.weight is not None:
+            if isinstance(x, _TrackedTensor):
+                eng = get_active_engine()
+                tape = eng.ensure_tape()
+                w_tr = tape.leaf(self.weight.data, requires_grad=self.weight.requires_grad)
+                eng.record_param_leaf(self.weight, w_tr)
+                return tape.rmsnorm(x, w_tr, float(self.eps))
+            if isinstance(x, Tensor):
+                return _compute.rmsnorm(x, self.weight.data.to(x.device), float(self.eps))
         arr = _to_np(x, dtype=np.float64)
         axes = tuple(range(arr.ndim - len(self.normalized_shape), arr.ndim))
         rms = np.sqrt(np.mean(arr * arr, axis=axes, keepdims=True) + self.eps)
@@ -738,6 +750,10 @@ class Softmax(Module):
         self.dim = int(dim)
 
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor) and self.dim == -1:
+            return get_active_engine().ensure_tape().softmax(x)
+        if isinstance(x, Tensor) and (self.dim == -1 or self.dim == len(x.shape) - 1):
+            return _compute.softmax(x)
         a = _to_np(x, dtype=np.float64)
         d = _normalize_dim(self.dim, a.ndim)
         m = np.max(a, axis=d, keepdims=True)
@@ -751,6 +767,10 @@ class LogSoftmax(Module):
         self.dim = int(dim)
 
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor) and self.dim == -1:
+            return get_active_engine().ensure_tape().log_softmax(x)
+        if isinstance(x, Tensor) and (self.dim == -1 or self.dim == len(x.shape) - 1):
+            return _compute.log_softmax(x)
         a = _to_np(x, dtype=np.float64)
         d = _normalize_dim(self.dim, a.ndim)
         m = np.max(a, axis=d, keepdims=True)

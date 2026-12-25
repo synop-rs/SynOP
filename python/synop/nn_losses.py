@@ -6,8 +6,24 @@ import math
 from typing import Any, Callable, Optional
 import numpy as np
 
+from synop._core import Tensor, autograd as _ag
 from synop._nn_module import Module
+from synop.engine import LossValue, get_active_engine
 from synop.ops._common import _from_np, _tensor_device, _to_np
+
+_TrackedTensor = _ag.TrackedTensor
+
+
+def _is_tracked(x: Any) -> bool:
+    return isinstance(x, _TrackedTensor)
+
+
+def _raw_tensor(x: Any) -> Any:
+    if isinstance(x, _TrackedTensor):
+        return x.tensor()
+    if isinstance(x, Tensor):
+        return x
+    return _from_np(np.asarray(x, dtype=np.float32))
 
 
 def _reduce(arr: np.ndarray, reduction: str) -> np.ndarray:
@@ -39,6 +55,13 @@ def nll_loss(
     ignore_index: int = -100,
     reduction: str = "mean",
 ):
+    if _is_tracked(input) and weight is None:
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        t_raw = _raw_tensor(target)
+        ign = int(ignore_index) if ignore_index >= 0 else None
+        loss_val, loss_id = tape.nll_loss(input, t_raw, ign, reduction)
+        return LossValue(loss_val, loss_id, eng)
     x = _to_np(input, dtype=np.float64)
     t = _to_np(target).astype(np.int64)
     w = _to_np(weight, dtype=np.float64) if weight is not None else None
@@ -87,6 +110,11 @@ def cross_entropy_loss_fn(
     reduction: str = "mean",
     label_smoothing: float = 0.0,
 ):
+    if _is_tracked(input) and weight is None and ignore_index == -100 and reduction == "mean" and label_smoothing == 0.0:
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        loss_val, loss_id = tape.cross_entropy_loss(input, _raw_tensor(target))
+        return LossValue(loss_val, loss_id, eng)
     x = _to_np(input, dtype=np.float64)
     t = _to_np(target)
     # log_softmax along dim=1
@@ -150,6 +178,11 @@ def binary_cross_entropy_with_logits(
     reduction: str = "mean",
     pos_weight: Any = None,
 ):
+    if _is_tracked(input) and weight is None and pos_weight is None and reduction == "mean":
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        loss_val, loss_id = tape.bce_with_logits_loss(input, _raw_tensor(target))
+        return LossValue(loss_val, loss_id, eng)
     x = _to_np(input, dtype=np.float64)
     y = _to_np(target, dtype=np.float64)
     max_val = np.maximum(-x, 0.0)
@@ -165,16 +198,31 @@ def binary_cross_entropy_with_logits(
 
 
 def l1_loss(input: Any, target: Any, reduction: str = "mean"):
+    if _is_tracked(input) and reduction == "mean":
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        loss_val, loss_id = tape.l1_loss(input, _raw_tensor(target))
+        return LossValue(loss_val, loss_id, eng)
     diff = np.abs(_to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64))
     return _wrap_loss(_reduce(diff, reduction), input)
 
 
 def mse_loss_fn(input: Any, target: Any, reduction: str = "mean"):
+    if _is_tracked(input) and reduction == "mean":
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        loss_val, loss_id = tape.mse_loss(input, _raw_tensor(target))
+        return LossValue(loss_val, loss_id, eng)
     diff = _to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64)
     return _wrap_loss(_reduce(diff * diff, reduction), input)
 
 
 def smooth_l1_loss(input: Any, target: Any, reduction: str = "mean", beta: float = 1.0):
+    if _is_tracked(input):
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        loss_val, loss_id = tape.smooth_l1_loss(input, _raw_tensor(target), float(beta), reduction)
+        return LossValue(loss_val, loss_id, eng)
     diff = np.abs(_to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64))
     b = float(beta)
     if b == 0.0:
@@ -185,6 +233,11 @@ def smooth_l1_loss(input: Any, target: Any, reduction: str = "mean", beta: float
 
 
 def huber_loss(input: Any, target: Any, reduction: str = "mean", delta: float = 1.0):
+    if _is_tracked(input) and reduction == "mean":
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        loss_val, loss_id = tape.huber_loss(input, _raw_tensor(target), float(delta))
+        return LossValue(loss_val, loss_id, eng)
     diff = np.abs(_to_np(input, dtype=np.float64) - _to_np(target, dtype=np.float64))
     d = float(delta)
     loss = np.where(diff < d, 0.5 * diff * diff, d * (diff - 0.5 * d))
@@ -192,6 +245,11 @@ def huber_loss(input: Any, target: Any, reduction: str = "mean", delta: float = 
 
 
 def kl_div(input: Any, target: Any, reduction: str = "mean", log_target: bool = False):
+    if _is_tracked(input) and not log_target and reduction == "mean":
+        eng = get_active_engine()
+        tape = eng.ensure_tape()
+        loss_val, loss_id = tape.kl_div_loss(input, _raw_tensor(target))
+        return LossValue(loss_val, loss_id, eng)
     x = _to_np(input, dtype=np.float64)
     y = _to_np(target, dtype=np.float64)
     if log_target:
