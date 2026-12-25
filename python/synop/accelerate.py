@@ -509,14 +509,24 @@ class _SynopGatedMLP(Module):
         self.act_fn = act_fn
 
     def forward(self, x: Any):
+        from_torch = not isinstance(x, (Tensor, _TrackedTensor)) and hasattr(x, "__dlpack__")
+        orig_dt = getattr(x, "dtype", None) if from_torch else None
+        if from_torch:
+            x = _torch_tensor_to_synop(x)
         g = self.act_fn(self.gate_proj(x))
         u = self.up_proj(x)
         if isinstance(g, _TrackedTensor) or isinstance(u, _TrackedTensor):
             tape = get_active_engine().ensure_tape()
             gt = g if isinstance(g, _TrackedTensor) else tape.leaf(g, requires_grad=False)
             ut = u if isinstance(u, _TrackedTensor) else tape.leaf(u, requires_grad=False)
-            return self.down_proj(tape.mul(gt, ut))
-        return self.down_proj(_compute.binary_broadcast(g, u, "mul"))
+            out = self.down_proj(tape.mul(gt, ut))
+        else:
+            out = self.down_proj(_compute.binary_broadcast(g, u, "mul"))
+        if from_torch:
+            import torch
+            pt_out = torch.from_dlpack(out)
+            return pt_out.to(dtype=orig_dt) if (orig_dt is not None and pt_out.dtype != orig_dt) else pt_out
+        return out
 
 
 class _SynopTwoLayerMLP(Module):
@@ -536,10 +546,18 @@ class _SynopTwoLayerMLP(Module):
         self.dropout = dropout
 
     def forward(self, x: Any):
+        from_torch = not isinstance(x, (Tensor, _TrackedTensor)) and hasattr(x, "__dlpack__")
+        orig_dt = getattr(x, "dtype", None) if from_torch else None
+        if from_torch:
+            x = _torch_tensor_to_synop(x)
         h = self.act_fn(self.proj_in(x))
         h = self.proj_out(h)
         if self.dropout is not None:
             h = self.dropout(h)
+        if from_torch:
+            import torch
+            pt_out = torch.from_dlpack(h)
+            return pt_out.to(dtype=orig_dt) if (orig_dt is not None and pt_out.dtype != orig_dt) else pt_out
         return h
 
 
@@ -901,9 +919,31 @@ def _convert_leaf(mod: Any, path: str, device: Optional[str], report: Conversion
         report.layer_map.append((path, cls_name, f"synop.nn.{cls_name}"))
         return stateless_map[cls_name](mod)
 
-    # 10. HF RotaryEmbedding / positional cache helpers (pure cos/sin metadata generators;
-    # their float ops execute on SynOP via `SynopTorchDispatchMode` inside composite modules).
-    if "rotaryembedding" in cls_lower or "droppath" in cls_lower:
+    # 10. HF Router (MixtralTopKRouter / Qwen2MoeTopKRouter / etc. with `.weight`)
+    if "router" in cls_lower and hasattr(mod, "weight") and getattr(mod, "weight", None) is not None and len(getattr(mod.weight, "shape", ())) == 2:
+        w_pt = mod.weight.detach()
+        out_f, in_f = int(w_pt.shape[0]), int(w_pt.shape[1])
+        has_bias = getattr(mod, "bias", None) is not None
+        out = Linear(in_f, out_f, bias=has_bias)
+        w = _torch_tensor_to_synop(w_pt, device=device)
+        out.weight_param.set_data(w)
+        if has_bias and out.bias_param is not None:
+            out.bias_param.set_data(_torch_tensor_to_synop(mod.bias, device=device))
+        report.converted_layers += 1
+        report.total_leaf_layers += 1
+        report.total_parameters += int(w.numel) + (int(out.bias.numel) if has_bias and out.bias is not None else 0)
+        report.layer_map.append((path, cls_name, "synop.nn.Linear(HF-Router)"))
+        return out
+
+    # 11. HF RotaryEmbedding / positional-bias / same-pad / weight-norm helper leaves
+    # (their float ops execute on SynOP via `SynopTorchDispatchMode` inside composite modules).
+    if (
+        "rotaryembedding" in cls_lower
+        or "droppath" in cls_lower
+        or "relativepositionbias" in cls_lower
+        or "samepadlayer" in cls_lower
+        or cls_name == "_WeightNorm"
+    ):
         report.converted_layers += 1
         report.total_leaf_layers += 1
         report.layer_map.append((path, cls_name, f"synop.hf_dispatch({cls_name})"))
@@ -1040,6 +1080,13 @@ class _SynopReinterpretedModule(Module):
         self._target_device = device
         self._strict_compute = bool(strict_compute)
         self.synop_stats = ReinterpretationStats()
+        # Prevent transformers 5.x from silently downloading & injecting external Triton Hub kernels
+        # on `.train()` / `.eval()` that would bypass SynOP's native compute dispatch.
+        if getattr(orig_mod, "use_kernels", False):
+            try:
+                orig_mod.use_kernels = False
+            except Exception:
+                pass
         if device is not None and hasattr(orig_mod, "to"):
             orig_mod.to(device)
         for cname, child in children:
@@ -1060,6 +1107,12 @@ class _SynopReinterpretedModule(Module):
 
     def eval(self):
         return self.train(False)
+
+    def generate(self, *args: Any, **kwargs: Any):
+        """Runs HuggingFace `model.generate(...)` with every prefill/decode compute op reinterpreted on SynOP."""
+        mode = create_synop_dispatch_mode(self.synop_stats, strict_compute=self._strict_compute)
+        with mode:
+            return self._orig_mod.generate(*args, **kwargs)
 
     def forward(self, *args: Any, **kwargs: Any):
         import torch
