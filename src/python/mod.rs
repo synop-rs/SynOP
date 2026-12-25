@@ -1625,11 +1625,13 @@ impl PyTensor {
         ))
     }
 
-    #[pyo3(signature = (device=0))]
-    fn cuda(&self, py: Python<'_>, device: usize) -> PyResult<Self> {
-        let spec = format!("cuda:{device}");
-        let py_spec = spec.into_pyobject(py)?.into_any();
-        self.to(&py_spec)
+    #[pyo3(signature = (device=None))]
+    fn accel(&self, py: Python<'_>, device: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        if let Some(dev) = device {
+            return self.to(dev);
+        }
+        let py_auto = "auto".into_pyobject(py)?.into_any();
+        self.to(&py_auto)
     }
 
     fn float(&self) -> PyResult<Self> { self.cast("f32") }

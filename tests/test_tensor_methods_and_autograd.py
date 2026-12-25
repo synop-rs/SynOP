@@ -26,12 +26,14 @@ def test_all_116_tensor_methods_present_and_accurate():
         "add_", "sub_", "mul_", "div_", "zero_", "fill_", "clamp_", "copy_", "uniform_", "normal_",
         "sum", "mean", "prod", "std", "var", "max", "min", "argmax", "argmin", "amax", "amin", "norm", "any", "all", "topk", "sort", "argsort", "cumsum", "cumprod",
         "eq", "ne", "gt", "ge", "lt", "le", "masked_fill", "masked_fill_", "masked_select", "gather", "scatter", "scatter_", "index_select", "where", "nonzero",
-        "to", "cpu", "cuda", "float", "double", "half", "bfloat16", "int", "long", "short", "byte", "bool", "type_as",
+        "to", "cpu", "accel", "float", "double", "half", "bfloat16", "int", "long", "short", "byte", "bool", "type_as",
         "clone", "detach", "item", "tolist", "numpy", "size", "dim", "ndim", "numel", "nelement", "element_size", "is_floating_point", "requires_grad", "backward",
     ]
     t = _s(np.array([[1.0, -2.5, 3.2], [4.0, 0.0, -1.7]], dtype=np.float32))
     missing = [m for m in expected if not hasattr(t, m)]
     assert not missing, f"Missing Tensor methods: {missing}"
+    assert not hasattr(t, "cuda"), "Tensor.cuda() must not exist (use hardware-agnostic Tensor.accel())"
+    assert t.accel().shape == [2, 3]
 
     # Metadata
     assert t.size() == (2, 3) and t.size(1) == 3 and t.size(-1) == 3

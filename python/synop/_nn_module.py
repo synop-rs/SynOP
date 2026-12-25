@@ -268,8 +268,9 @@ class Module:
     def cpu(self) -> "Module":
         return self.to("cpu")
 
-    def cuda(self, device: int = 0) -> "Module":
-        return self.to(f"cuda:{int(device)}")
+    def accel(self, device: Any = None) -> "Module":
+        """Moves all parameters to the best available hardware accelerator (`"auto"` by default) without vendor lock-in."""
+        return self.to("auto" if device is None else device)
 
     def register_parameter(self, name: str, param: Optional[Parameter]) -> None:
         params = object.__getattribute__(self, "_parameters")

@@ -568,7 +568,7 @@ from synop.ops.creation_math import (
     zeros,
     zeros_like,
 )
-from synop import accelerator, cuda, func, special
+from synop import accelerator, func, special
 
 
 def set_num_threads(num_threads: int) -> None:

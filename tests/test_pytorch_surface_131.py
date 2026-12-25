@@ -119,9 +119,11 @@ def test_top_level_66_and_submodules():
     with synop.set_grad_enabled(False):
         pass
 
-    # Submodules: cuda, special, func
-    assert isinstance(synop.cuda.is_available(), bool)
-    assert isinstance(synop.cuda.device_count(), int)
+    # Submodules: accelerator (hardware-agnostic, no cuda lock-in), special, func
+    assert not hasattr(synop, "cuda"), "synop.cuda must not exist (use synop.accelerator)"
+    assert isinstance(synop.accelerator.is_available(), bool)
+    assert isinstance(synop.accelerator.device_count(), int)
+    assert synop.accelerator.current_accelerator() is not None
     _close(synop.special.expit(_s(np.array([0.0, 1.0], dtype=np.float32))), torch.special.expit(torch.tensor([0.0, 1.0])))
     _close(synop.special.logit(_s(np.array([0.25, 0.75], dtype=np.float32))), torch.special.logit(torch.tensor([0.25, 0.75])))
     _close(synop.special.logsumexp(t, dim=1), torch.logsumexp(pt, dim=1))
@@ -185,6 +187,8 @@ def test_nn_functional_51_and_module_12():
     assert not missing and not unexpected
     assert synop.allclose(net2.state_dict()["step_buf"], synop.zeros(1))
     assert not hasattr(net, "zero_grad") and not hasattr(net, "requires_grad_")
+    assert not hasattr(net, "cuda") and hasattr(net, "accel")
+    net.accel()
 
 
 if __name__ == "__main__":
