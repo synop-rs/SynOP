@@ -101,7 +101,11 @@ pub fn copy_back_inplace(
     dst_ctx: &ComputeContext,
     dst_dev: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    dst_dev.ensure_mutable(dst_ctx)?;
+    if !dst_dev.is_contiguous() {
+        return Err(ComputeError::InvalidArgument(
+            "host-bridge inplace copy requires a contiguous zero-offset destination tensor",
+        ));
+    }
     let raw = src_cpu.to_raw_bytes(cpu_ctx)?;
     if raw.len() != dst_dev.byte_len() {
         return Err(ComputeError::InvalidArgument("host-bridge inplace copy byte_len mismatch"));

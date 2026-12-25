@@ -58,6 +58,6 @@ pub use cpu::{
 };
 pub use pal::{
     DriverProbeResult, DriverProbeSpec, DynamicLib, ForkEpochStamp, HugePagePolicy,
-    LibrarySearchPolicy, LoaderError, NumaNodeId, OsPal, PalError, PathNormalizer, RawLibHandle,
-    RawSymbolPtr, SymbolResolver,
+    LibrarySearchPolicy, LoaderError, NumaNodeId, OsMmapFile, OsPal, PalError, PathNormalizer,
+    RawLibHandle, RawSymbolPtr, SymbolResolver,
 };

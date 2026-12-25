@@ -2,9 +2,11 @@
 
 pub mod backend;
 pub mod loader;
+pub mod mmap;
 
 pub use backend::{Csprng, ForkEpochStamp, HugePagePolicy, NumaNodeId, OsPal, PalError, RawLibHandle};
 pub use loader::{
     DriverProbeResult, DriverProbeSpec, DynamicLib, LibrarySearchPolicy, LoaderError,
     PathNormalizer, RawSymbolPtr, SymbolResolver,
 };
+pub use mmap::OsMmapFile;

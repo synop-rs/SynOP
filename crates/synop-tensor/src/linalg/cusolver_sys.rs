@@ -170,34 +170,32 @@ unsafe fn load_sym<F: Copy>(lib: &DynamicLib, name: &'static CStr) -> Result<F, 
 }
 
 impl CusolverDnVTable {
+    pub const PROBE_SPEC: synop_hal::DriverProbeSpec = synop_hal::DriverProbeSpec {
+        driver_name: "cusolver",
+        linux_candidates: &[
+            "libcusolver.so.12",
+            "/usr/local/cuda/lib64/libcusolver.so.12",
+            "/usr/local/cuda/targets/x86_64-linux/lib/libcusolver.so.12",
+            "libcusolver.so.11",
+            "/usr/local/cuda/lib64/libcusolver.so.11",
+            "/usr/local/cuda/targets/x86_64-linux/lib/libcusolver.so.11",
+            "libcusolver.so",
+        ],
+        windows_candidates: &["cusolver64_12.dll", "cusolver64_11.dll"],
+        macos_candidates: &[],
+        required_symbols: &[c"cusolverDnCreate", c"cusolverDnDestroy"],
+        abi_probe_fn: None,
+        min_abi_version: 1,
+        policy: LibrarySearchPolicy::SystemAndBundled,
+    };
+
     pub fn probe_and_load() -> Option<Arc<Self>> {
         CACHED_CUSOLVER
             .get_or_init(|| {
-                let candidates = [
-                    ("libcusolver.so.12", LibrarySearchPolicy::SystemOnly),
-                    (
-                        "/usr/local/cuda/lib64/libcusolver.so.12",
-                        LibrarySearchPolicy::ExplicitAbsPathOnly,
-                    ),
-                    (
-                        "/usr/local/cuda/targets/x86_64-linux/lib/libcusolver.so.12",
-                        LibrarySearchPolicy::ExplicitAbsPathOnly,
-                    ),
-                    ("libcusolver.so.11", LibrarySearchPolicy::SystemOnly),
-                    (
-                        "/usr/local/cuda/targets/x86_64-linux/lib/libcusolver.so.11",
-                        LibrarySearchPolicy::ExplicitAbsPathOnly,
-                    ),
-                    ("libcusolver.so", LibrarySearchPolicy::SystemOnly),
-                ];
-                let mut lib = None;
-                for (c, pol) in candidates {
-                    if let Ok(l) = DynamicLib::open_arc(c, pol) {
-                        lib = Some(l);
-                        break;
-                    }
-                }
-                let lib = lib?;
+                let lib = match Self::PROBE_SPEC.probe() {
+                    synop_hal::DriverProbeResult::Found { lib, .. } => lib,
+                    _ => return None,
+                };
                 // SAFETY: `lib` is a valid loaded `libcusolver` shared library kept alive inside `_lib`,
                 // and every symbol name matches its declared cuSOLVER C-ABI function pointer typedef.
                 unsafe {

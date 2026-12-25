@@ -9,4 +9,5 @@ description = "SynOP v1.3 native zero-dependency Safetensors v1 and GGUF v3 chec
 
 [dependencies]
 synop-dtype = { path = "../synop-dtype" }
+synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }

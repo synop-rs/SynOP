@@ -122,60 +122,46 @@ impl SdpaPluginRegistry {
     }
 }
 
-/// Clean-room dynamic runtime probe for vendor cuDNN shared libraries (`libcudnn.so.9` / `libcudnn.so`).
+/// Clean-room dynamic runtime probe for vendor cuDNN shared libraries via `synop-hal` PAL
+/// (`libcudnn.so.9` / `libcudnn.so` on Linux, `cudnn64_9.dll` / `cudnn64_8.dll` on Windows).
 ///
-/// Uses `dlopen` + `cudnnGetVersion` only (zero compile-time linking, zero binary inspection) so
-/// external [`SdpaBackendPlugin`] implementations or diagnostics can detect cuDNN availability at runtime.
+/// Uses `synop_hal::DriverProbeSpec` + `cudnnGetVersion` only (zero compile-time linking, zero raw OS FFI)
+/// so external [`SdpaBackendPlugin`] implementations or diagnostics can detect cuDNN availability at runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CudnnRuntimeInfo {
     pub library_name: &'static str,
     pub version: usize,
 }
 
-#[cfg(target_os = "linux")]
+const CUDNN_PROBE_SPEC: synop_hal::DriverProbeSpec = synop_hal::DriverProbeSpec {
+    driver_name: "cudnn",
+    linux_candidates: &["libcudnn.so.9", "libcudnn_graph.so.9", "libcudnn.so"],
+    windows_candidates: &["cudnn64_9.dll", "cudnn_graph64_9.dll", "cudnn64_8.dll"],
+    macos_candidates: &[],
+    required_symbols: &[c"cudnnGetVersion"],
+    abi_probe_fn: None,
+    min_abi_version: 1,
+    policy: synop_hal::LibrarySearchPolicy::SystemOnly,
+};
+
 pub fn probe_cudnn_runtime() -> Option<CudnnRuntimeInfo> {
-    use std::ffi::c_void;
-
-    unsafe extern "C" {
-        fn dlopen(filename: *const i8, flags: i32) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, symbol: *const i8) -> *mut c_void;
-        fn dlclose(handle: *mut c_void) -> i32;
-    }
-
-    const RTLD_LAZY: i32 = 1;
-    const CANDIDATES: &[(&str, &[u8])] = &[
-        ("libcudnn.so.9", b"libcudnn.so.9\0"),
-        ("libcudnn_graph.so.9", b"libcudnn_graph.so.9\0"),
-        ("libcudnn.so", b"libcudnn.so\0"),
-    ];
-
-    for &(label, c_name) in CANDIDATES {
-        unsafe {
-            let handle = dlopen(c_name.as_ptr() as *const i8, RTLD_LAZY);
-            if handle.is_null() {
-                continue;
-            }
-            let sym = dlsym(handle, b"cudnnGetVersion\0".as_ptr() as *const i8);
-            let ver = if !sym.is_null() {
-                let f: extern "C" fn() -> usize = std::mem::transmute(sym);
-                f()
-            } else {
-                0
-            };
-            dlclose(handle);
-            if ver > 0 {
-                return Some(CudnnRuntimeInfo {
-                    library_name: label,
-                    version: ver,
-                });
-            }
+    for &label in CUDNN_PROBE_SPEC.candidates_for_current_os() {
+        let Ok(lib) = synop_hal::DynamicLib::open(label, CUDNN_PROBE_SPEC.policy) else {
+            continue;
+        };
+        let Some(sym) = lib.try_get_symbol(c"cudnnGetVersion") else {
+            continue;
+        };
+        // SAFETY: `cudnnGetVersion` has C signature `size_t cudnnGetVersion(void)` and `lib` stays alive across the call.
+        let get_ver: unsafe extern "C" fn() -> usize = unsafe { sym.transmute_fn() };
+        let ver = unsafe { get_ver() };
+        if ver > 0 {
+            return Some(CudnnRuntimeInfo {
+                library_name: label,
+                version: ver,
+            });
         }
     }
-    None
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn probe_cudnn_runtime() -> Option<CudnnRuntimeInfo> {
     None
 }
 
