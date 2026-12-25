@@ -84,6 +84,10 @@ SynOP enforces two architectural guardrails to eliminate vendor lock-in and grad
 1. **No `.cuda()` Vendor Lock-In**: `Tensor.cuda()`, `Module.cuda()`, and `synop.cuda` are intentionally excluded so user code never breaks when moving between **CUDA, ROCm, Metal, Vulkan, TPU, NPU, and CPU**.
    - Use **`tensor.accel()`** / **`module.accel()`** (routes to `"auto"` best available accelerator) and **`synop.accelerator`** (`list_devices`, `current_accelerator`, `is_available`, `device_count`, `synchronize`, `empty_cache`).
 2. **Unified `AnalysisEngine` Gradient Lifecycle**: `nn.Module` intentionally omits `zero_grad()` and `requires_grad_()`. All gradient verification, clipping, and accumulation are governed exclusively by `AnalysisEngine` (`synop.calculus_engine`) and `synop.optim`.
+3. **Scoped & Global `strict_finite` Guards + Surgical Weight Healer (`synop.inspect`)**:
+   - Activate `with synop.strict_finite():` (or `synop.set_strict_finite(True)`) to reject any `NaN`/`Inf` produced across all ops, losses, and layers at creation time, and call `synop.verify_finite(tensor)` on any CPU/accelerator tensor boundary.
+   - Use **`synop.inspect.audit_model(model, sample_input=x)`** (`crates/synop-inspect/src/numeric_healer.rs`, `#![forbid(unsafe_code)]`) to detect `NaN`/`+Inf`/`-Inf`, dead rows, exploding elements, exploding spectral norms, collapsed duplicate rows, and intermediate hidden-layer activation `NaN`s (even when masked by `ReLU`).
+   - Use **`synop.inspect.heal_model(model, strategy="auto")`** to surgically repair ONLY anomalous weights (healthy-distribution resampling for `NaN`/`Inf`, fan-in Kaiming reinit for dead rows, Gram-Schmidt orthogonal perturbation for collapsed rows, and direction-preserving spectral scaling for exploding matrices) while leaving healthy layers bit-exact untouched.
 
 ---
 

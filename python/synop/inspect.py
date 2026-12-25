@@ -227,4 +227,25 @@ __all__ = [
     "GradientChecker",
     "NormChecker",
     "DiagnosticsSuite",
+    "NumericHealthConfig",
+    "TensorHealthAudit",
+    "HealReceipt",
+    "ModelHealthReport",
+    "ModelHealReport",
+    "audit_tensor",
+    "audit_model",
+    "heal_tensor",
+    "heal_model",
 ]
+
+from synop.inspect_healer import (
+    HealReceipt,
+    ModelHealReport,
+    ModelHealthReport,
+    NumericHealthConfig,
+    TensorHealthAudit,
+    audit_model,
+    audit_tensor,
+    heal_model,
+    heal_tensor,
+)

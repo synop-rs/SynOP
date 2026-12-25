@@ -2,10 +2,54 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional, Tuple
+import contextlib
+import threading
+from typing import Any, Iterator, Optional, Tuple
 import numpy as np
 
 from synop import _core
+
+_STRICT_FINITE_TLS = threading.local()
+_STRICT_FINITE_GLOBAL = False
+
+
+def set_strict_finite(enabled: bool) -> None:
+    """Enables/disables global NaN/Inf output guarding across all SynOP ops & layers."""
+    global _STRICT_FINITE_GLOBAL
+    _STRICT_FINITE_GLOBAL = bool(enabled)
+
+
+def is_strict_finite() -> bool:
+    return bool(getattr(_STRICT_FINITE_TLS, "enabled", False) or _STRICT_FINITE_GLOBAL)
+
+
+@contextlib.contextmanager
+def strict_finite(enabled: bool = True) -> Iterator[None]:
+    """Scoped context manager rejecting any NaN/Inf produced by SynOP ops, losses, or layers."""
+    prev = getattr(_STRICT_FINITE_TLS, "enabled", False)
+    _STRICT_FINITE_TLS.enabled = bool(enabled)
+    try:
+        yield
+    finally:
+        _STRICT_FINITE_TLS.enabled = prev
+
+
+def verify_finite(tensor: Any, name: str = "tensor") -> Any:
+    """Verifies a CPU or accelerator `synop.Tensor` contains zero NaN/Inf values via Rust scan."""
+    if _is_synop_tensor(tensor):
+        arr = _to_np(tensor)
+    else:
+        arr = np.asarray(tensor)
+    if np.issubdtype(arr.dtype, np.floating) or np.issubdtype(arr.dtype, np.complexfloating):
+        bad = int(np.size(arr) - np.count_nonzero(np.isfinite(arr)))
+        if bad > 0:
+            nan_c = int(np.count_nonzero(np.isnan(arr)))
+            inf_c = int(np.count_nonzero(np.isinf(arr)))
+            raise FloatingPointError(
+                f"SynOP non-finite guard violation on '{name}': {bad} non-finite elements "
+                f"(nan={nan_c}, inf={inf_c}, shape={list(arr.shape)})"
+            )
+    return tensor
 
 
 def _is_synop_tensor(x: Any) -> bool:
@@ -41,6 +85,13 @@ def _to_np(x: Any, dtype: Optional[np.dtype] = None) -> np.ndarray:
 def _from_np(arr: np.ndarray, device: str = "cpu", dtype: Optional[Any] = None) -> _core.Tensor:
     """Wraps a NumPy array into a `synop.Tensor` on `device` (preserving CUDA placement)."""
     a = np.ascontiguousarray(arr)
+    if is_strict_finite() and (np.issubdtype(a.dtype, np.floating) or np.issubdtype(a.dtype, np.complexfloating)):
+        if not np.all(np.isfinite(a)):
+            nan_c = int(np.count_nonzero(np.isnan(a)))
+            inf_c = int(np.count_nonzero(np.isinf(a)))
+            raise FloatingPointError(
+                f"SynOP strict_finite violation: produced non-finite tensor (nan={nan_c}, inf={inf_c}, shape={list(a.shape)})"
+            )
     if not a.flags.writeable:
         a = a.copy()
     if a.ndim == 0:

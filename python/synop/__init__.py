@@ -571,6 +571,8 @@ from synop.ops.creation_math import (
 from synop import accelerator, func, special
 from synop.accelerate import ConversionReport, accelerate
 from synop.hf_loader import PretrainedBundle, from_pretrained, load_safetensors_file
+from synop.inspect_healer import audit_model, audit_tensor, heal_model, heal_tensor
+from synop.ops._common import is_strict_finite, set_strict_finite, strict_finite, verify_finite
 
 
 def set_num_threads(num_threads: int) -> None:

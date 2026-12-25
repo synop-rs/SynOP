@@ -1,6 +1,6 @@
 # SynOP — Complete AI Reference (`llms-full.txt`)
 
-Generated UTC: 2026-12-25T02:15:00Z | Workspace Crates: 22 | C99 FFI Symbols: 1817 | PODs: 180 | Core Ops: 63 | Live RL Trainers: 20
+Generated UTC: 2026-12-25T02:25:12Z | Workspace Crates: 22 | C99 FFI Symbols: 1817 | PODs: 180 | Core Ops: 63 | Live RL Trainers: 20
 
 ## 22-Crate Workspace Inventory
 - `synop` (.): Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
@@ -3572,6 +3572,10 @@ SynOP enforces two architectural guardrails to eliminate vendor lock-in and grad
 1. **No `.cuda()` Vendor Lock-In**: `Tensor.cuda()`, `Module.cuda()`, and `synop.cuda` are intentionally excluded so user code never breaks when moving between **CUDA, ROCm, Metal, Vulkan, TPU, NPU, and CPU**.
    - Use **`tensor.accel()`** / **`module.accel()`** (routes to `"auto"` best available accelerator) and **`synop.accelerator`** (`list_devices`, `current_accelerator`, `is_available`, `device_count`, `synchronize`, `empty_cache`).
 2. **Unified `AnalysisEngine` Gradient Lifecycle**: `nn.Module` intentionally omits `zero_grad()` and `requires_grad_()`. All gradient verification, clipping, and accumulation are governed exclusively by `AnalysisEngine` (`synop.calculus_engine`) and `synop.optim`.
+3. **Scoped & Global `strict_finite` Guards + Surgical Weight Healer (`synop.inspect`)**:
+   - Activate `with synop.strict_finite():` (or `synop.set_strict_finite(True)`) to reject any `NaN`/`Inf` produced across all ops, losses, and layers at creation time, and call `synop.verify_finite(tensor)` on any CPU/accelerator tensor boundary.
+   - Use **`synop.inspect.audit_model(model, sample_input=x)`** (`crates/synop-inspect/src/numeric_healer.rs`, `#![forbid(unsafe_code)]`) to detect `NaN`/`+Inf`/`-Inf`, dead rows, exploding elements, exploding spectral norms, collapsed duplicate rows, and intermediate hidden-layer activation `NaN`s (even when masked by `ReLU`).
+   - Use **`synop.inspect.heal_model(model, strategy="auto")`** to surgically repair ONLY anomalous weights (healthy-distribution resampling for `NaN`/`Inf`, fan-in Kaiming reinit for dead rows, Gram-Schmidt orthogonal perturbation for collapsed rows, and direction-preserving spectral scaling for exploding matrices) while leaving healthy layers bit-exact untouched.
 
 ---
 
