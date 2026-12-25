@@ -3,7 +3,7 @@ name = "synop-node"
 version.workspace = true
 edition.workspace = true
 rust-version = "1.80"
-license.workspace = true
+license-file.workspace = true
 description = "Pure C Node-API v9 (napi-rs) native addon for SynOP TypeScript/JavaScript (@synop-rs/synop)"
 
 [lib]

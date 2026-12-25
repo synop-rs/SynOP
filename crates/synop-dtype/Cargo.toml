@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "SynOP v1.3 #![no_std] zero-dependency storage formats, pure-integer SoftFloat, FP8, BitPacked1, and block quantization codecs"
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

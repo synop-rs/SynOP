@@ -3,7 +3,7 @@ name = "synop-ffi"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "Pure C99 ABI + PanicFirewall + C++20 RAII bridge for SynOP"
 
 [lib]

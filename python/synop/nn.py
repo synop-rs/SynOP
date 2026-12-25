@@ -313,7 +313,26 @@ from synop.nn_layers import (
 )
 
 import sys as _sys
-__path__ = []  # allow `import synop.nn.functional`, `import synop.nn.init`, `import synop.nn.utils`
+from types import SimpleNamespace as _SimpleNamespace
+from synop import (
+    algebra as _algebra,
+    analysis as _analysis,
+    geometry as _geometry,
+    linalg as _linalg,
+    special as _special,
+)
+
+# Direct NN -> Math library reference (`synop.nn.math`)
+math = _SimpleNamespace(
+    algebra=_algebra,
+    analysis=_analysis,
+    geometry=_geometry,
+    linalg=_linalg,
+    special=_special,
+)
+
+__path__ = []  # allow `import synop.nn.functional`, `import synop.nn.init`, `import synop.nn.utils`, `import synop.nn.math`
 _sys.modules.setdefault("synop.nn.functional", functional)
 _sys.modules.setdefault("synop.nn.init", init)
 _sys.modules.setdefault("synop.nn.utils", utils)
+_sys.modules.setdefault("synop.nn.math", math)

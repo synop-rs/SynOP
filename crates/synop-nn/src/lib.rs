@@ -6,6 +6,11 @@
 
 #![forbid(unsafe_code)]
 
+/// Direct reference to SynOP's foundational mathematics library (`synop-math`: algebra,
+/// analysis, geometry, calculus, probability, and reverse-mode `Tape` autograd).
+pub use synop_math as math;
+pub use synop_math::{AlgebraEngine, Differential, GradStore, NodeId, Tape, TrackedTensor};
+
 pub mod bio_attn;
 pub mod connections;
 pub mod data;

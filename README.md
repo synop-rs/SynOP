@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://crates.io/crates/synop"><img src="https://img.shields.io/crates/v/synop.svg" alt="Crates.io" /></a>
   <a href="https://pypi.org/project/synop-rs/"><img src="https://img.shields.io/pypi/v/synop-rs.svg" alt="PyPI" /></a>
-  <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg" alt="License: MIT OR Apache-2.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0%20(MIT%20%2B%20No%20Claude)-blue.svg" alt="License: MITNC-1.0 (MIT + No Claude)" /></a>
   <img src="https://img.shields.io/badge/rust-1.75%2B-orange.svg" alt="Rust 1.75+" />
   <img src="https://img.shields.io/badge/C%2B%2B-20%20(-fno--exceptions)-00599C" alt="C++20 -fno-exceptions" />
   <img src="https://img.shields.io/badge/TypeScript-Node--API%20v9-3178C6" alt="TypeScript Node-API v9" />

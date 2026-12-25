@@ -3,7 +3,7 @@ name = "synop-dist"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "SynOP L1.5 Multi-GPU Distributed Collectives (Runtime libnccl.so.2, Pluggable CollectiveBackend SPI, DDP, FSDP ZeRO-3)"
 
 [dependencies]

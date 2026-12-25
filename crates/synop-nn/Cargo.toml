@@ -3,7 +3,7 @@ name = "synop-nn"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "SynOP v1.3 L4 Neural Network Modules, KV-Cache, and LlamaForCausalLM (zero external crates)"
 
 [dependencies]

@@ -3,7 +3,7 @@ name = "synop-opschema"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 description = "SynOP v1.3 L0 operator schema, 64B OpDescriptor, symbolic shape inference, and 14 domain op specs (no_std, zero external deps)"
 

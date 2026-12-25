@@ -29,7 +29,7 @@ resolver = "2"
 version = "0.0.1"
 edition = "2021"
 rust-version = "1.85"
-license = "MIT OR Apache-2.0"
+license-file = "LICENSE"
 repository = "https://github.com/synop-rs/SynOP"
 homepage = "https://synop-rs.github.io/SynOP/"
 
@@ -39,7 +39,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework"
-license.workspace = true
+license-file.workspace = true
 readme = "README.md"
 repository.workspace = true
 homepage.workspace = true
