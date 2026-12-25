@@ -9,11 +9,17 @@
 //! any model-specific code inside SynOP's core library crates.
 
 pub mod cache;
+mod duo_cache;
 pub mod mla_cache;
+pub mod policy;
 pub mod recurrent_pool;
 pub mod spec;
 
 pub use cache::{ComposableKvCache, ComposableKvStats};
 pub use mla_cache::{MlaLatentKvCache, MlaLatentKvStats};
+pub use policy::{
+    DuoHeadProfile, DuoLayerHeadSpec, FastKvTspConfig, KvPruningPolicy, KvScorePoolMode,
+    SnapKvConfig,
+};
 pub use recurrent_pool::{RecurrentLayerState, RecurrentSeqSnapshot, RecurrentStatePool};
 pub use spec::{AttentionExecutionMode, KvCompressionCodec, LayerKvConfig, ServingComboSpec};

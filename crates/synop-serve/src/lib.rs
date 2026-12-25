@@ -60,9 +60,10 @@ pub use crate::exec::gov_and_transport::{
     TenantSlaPolicy, TokenStreamFrame, WeightHotSwapCoordinator, WeightSwapReceipt,
 };
 pub use crate::exec::composable_kv::{
-    AttentionExecutionMode, ComposableKvCache, ComposableKvStats, KvCompressionCodec,
+    AttentionExecutionMode, ComposableKvCache, ComposableKvStats, DuoHeadProfile,
+    DuoLayerHeadSpec, FastKvTspConfig, KvCompressionCodec, KvPruningPolicy, KvScorePoolMode,
     LayerKvConfig, MlaLatentKvCache, MlaLatentKvStats, RecurrentLayerState, RecurrentSeqSnapshot,
-    RecurrentStatePool, ServingComboSpec,
+    RecurrentStatePool, ServingComboSpec, SnapKvConfig,
 };
 pub use crate::exec::pipeline::{
     AutoregressivePipeline, DenoisingFlowPipeline, DiscreteDiffusionMode,

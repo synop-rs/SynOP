@@ -32,6 +32,9 @@ pub mod optim_cuda;
 pub mod hybrid_ops_cpu;
 pub mod hybrid_ops_cuda;
 #[forbid(unsafe_code)]
+pub mod kv_compress_cpu;
+pub mod kv_compress_cuda;
+#[forbid(unsafe_code)]
 pub mod serving_attn_cpu;
 pub mod serving_attn_cuda;
 #[forbid(unsafe_code)]

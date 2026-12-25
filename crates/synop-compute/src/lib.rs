@@ -93,6 +93,7 @@ pub mod ops;
 pub mod sdpa_plugin;
 pub use kernels::cpu_pool::{get_num_threads, set_num_threads};
 pub mod hybrid_ops;
+pub mod kv_compress_ops;
 pub mod optim_ops;
 pub mod rng;
 pub mod serving_attn;
@@ -180,6 +181,11 @@ pub use ops::{
 pub use hybrid_ops::{
     causal_conv1d_silu, embedding_gather_f32, gated_deltanet_recurrence, partial_mrope,
     rmsnorm_gated, rmsnorm_zero_centered,
+};
+pub use kv_compress_ops::{
+    compute_head_retrieval_scores, gather_kv_by_head_indices, obs_window_attn_scores,
+    pool1d_importance_scores, reorder_weight_cols_by_heads, reorder_weight_rows_by_heads,
+    rope_with_pos_ids, select_obs_window_indices, KvPoolKind, ObsWindowSelectParams,
 };
 pub use serving_attn::{
     absorbed_mla_paged_attention, attention_sink_decode, attention_sink_decode_ex,

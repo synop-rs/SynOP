@@ -14,15 +14,21 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
 use synop_compute::{
-    attention_sink_decode_ex, cat_dim, flash_attn_varlen, i32_tensor_from_slice,
-    paged_attention_splitk, paged_kv_scatter, slice_dim, turboquant_flash_attention_ex,
+    attention_sink_decode_ex, cat_dim, compute_head_retrieval_scores, flash_attn_varlen,
+    gather_kv_by_head_indices, i32_tensor_from_slice, paged_attention_splitk, paged_kv_scatter,
+    select_obs_window_indices, slice_dim, turboquant_flash_attention_ex,
     turboquant_paged_attention_splitk, turboquant_paged_kv_scatter, turboquant_quantize_kv,
-    turboquant_sink_attention_ex, ComputeContext, DenseTensor, KvCacheStorageMode,
-    PagedAttentionParams, TurboQuantConfig, TurboQuantPagedKvBuffers, VarlenFlashAttnParams,
+    turboquant_sink_attention_ex, ComputeContext, DenseTensor, KvCacheStorageMode, KvPoolKind,
+    ObsWindowSelectParams, PagedAttentionParams, TurboQuantConfig, TurboQuantPagedKvBuffers,
+    VarlenFlashAttnParams,
 };
 use synop_dtype::ScalarDType;
 
 use crate::core::sched::{ServeError, ServeResult};
+use crate::exec::composable_kv::duo_cache::DuoSplitRuntime;
+use crate::exec::composable_kv::policy::{
+    DuoHeadProfile, KvPruningPolicy, KvScorePoolMode, SnapKvConfig,
+};
 use crate::exec::composable_kv::spec::{
     AttentionExecutionMode, KvCompressionCodec, LayerKvConfig, ServingComboSpec,
 };
@@ -78,7 +84,50 @@ fn merge_sliding_window(global_win: Option<usize>, layer_win: Option<usize>) -> 
     }
 }
 
-enum PagedPoolLayer {
+#[allow(clippy::too_many_arguments)]
+fn compress_prefill_kv_snapkv(
+    ctx: &ComputeContext,
+    q_shd: &DenseTensor,
+    k_shd: &DenseTensor,
+    k_padded: &DenseTensor,
+    v_padded: &DenseTensor,
+    snap: SnapKvConfig,
+    scale: f32,
+    logit_softcap: Option<f32>,
+) -> ServeResult<(DenseTensor, DenseTensor)> {
+    let pool_kind = match snap.pool_mode {
+        KvScorePoolMode::Max => KvPoolKind::Max,
+        KvScorePoolMode::Avg => KvPoolKind::Avg,
+    };
+    let kept_idx = select_obs_window_indices(
+        ctx,
+        q_shd,
+        k_shd,
+        &ObsWindowSelectParams {
+            obs_window: snap.obs_window,
+            num_sink_tokens: snap.num_sink_tokens,
+            kv_budget: snap.kv_budget,
+            pool_kernel: snap.pool_kernel,
+            pool_kind,
+            scale,
+            logit_softcap,
+            shared_across_heads: snap.shared_across_heads,
+        },
+    )?;
+    let k_comp = gather_kv_by_head_indices(ctx, k_padded, &kept_idx)?;
+    let v_comp = gather_kv_by_head_indices(ctx, v_padded, &kept_idx)?;
+    Ok((k_comp, v_comp))
+}
+
+struct DuoCalibrationTap {
+    obs_window: usize,
+    sink_tokens: usize,
+    recent_window: usize,
+    layer_sums: Vec<Vec<f32>>,
+    layer_counts: Vec<usize>,
+}
+
+enum PagedPoolStorage {
     Standard {
         mode: KvCacheStorageMode,
         k_cache: DenseTensor,
@@ -93,6 +142,12 @@ enum PagedPoolLayer {
     TurboQuant(TurboQuantPagedKvBuffers),
 }
 
+struct PagedPoolLayer {
+    storage: PagedPoolStorage,
+    free_blocks: VecDeque<i32>,
+    total_blocks: usize,
+}
+
 impl PagedPoolLayer {
     fn allocate(
         ctx: &ComputeContext,
@@ -103,6 +158,7 @@ impl PagedPoolLayer {
         num_kv_heads: usize,
         head_dim: usize,
     ) -> ServeResult<Self> {
+        let free_blocks: VecDeque<i32> = (0..num_blocks as i32).collect();
         if let Some(tq_cfg) = codec.turboquant_config(layer_idx) {
             let bufs = TurboQuantPagedKvBuffers::allocate(
                 ctx,
@@ -112,7 +168,11 @@ impl PagedPoolLayer {
                 head_dim,
                 tq_cfg,
             )?;
-            return Ok(Self::TurboQuant(bufs));
+            return Ok(Self {
+                storage: PagedPoolStorage::TurboQuant(bufs),
+                free_blocks,
+                total_blocks: num_blocks,
+            });
         }
         let (storage_mode, elem_dtype, needs_scales) = match codec {
             KvCompressionCodec::F32 => (KvCacheStorageMode::F32, ScalarDType::F32, false),
@@ -141,23 +201,37 @@ impl PagedPoolLayer {
         } else {
             (None, None)
         };
-        Ok(Self::Standard {
-            mode: storage_mode,
-            k_cache,
-            v_cache,
-            k_scales,
-            v_scales,
-            num_blocks,
-            block_size,
-            num_kv_heads,
-            head_dim,
+        Ok(Self {
+            storage: PagedPoolStorage::Standard {
+                mode: storage_mode,
+                k_cache,
+                v_cache,
+                k_scales,
+                v_scales,
+                num_blocks,
+                block_size,
+                num_kv_heads,
+                head_dim,
+            },
+            free_blocks,
+            total_blocks: num_blocks,
         })
     }
 
+    #[inline]
+    fn used_blocks(&self) -> usize {
+        self.total_blocks.saturating_sub(self.free_blocks.len())
+    }
+
+    #[inline]
+    fn free_block_count(&self) -> usize {
+        self.free_blocks.len()
+    }
+
     fn total_bytes(&self) -> usize {
-        match self {
-            Self::TurboQuant(tq) => tq.total_bytes(),
-            Self::Standard {
+        match &self.storage {
+            PagedPoolStorage::TurboQuant(tq) => tq.total_bytes(),
+            PagedPoolStorage::Standard {
                 mode,
                 num_blocks,
                 block_size,
@@ -183,8 +257,8 @@ impl PagedPoolLayer {
         v_new: &DenseTensor,
         slot_mapping: &DenseTensor,
     ) -> ServeResult<()> {
-        match self {
-            Self::TurboQuant(tq) => {
+        match &mut self.storage {
+            PagedPoolStorage::TurboQuant(tq) => {
                 let cfg = tq.config;
                 turboquant_paged_kv_scatter(
                     ctx,
@@ -201,7 +275,7 @@ impl PagedPoolLayer {
                 )?;
                 Ok(())
             }
-            Self::Standard {
+            PagedPoolStorage::Standard {
                 mode,
                 k_cache,
                 v_cache,
@@ -246,8 +320,8 @@ impl PagedPoolLayer {
             num_sink_tokens,
             logit_softcap,
         };
-        match self {
-            Self::TurboQuant(tq) => Ok(turboquant_paged_attention_splitk(
+        match &self.storage {
+            PagedPoolStorage::TurboQuant(tq) => Ok(turboquant_paged_attention_splitk(
                 ctx,
                 q,
                 &tq.k_packed,
@@ -261,7 +335,7 @@ impl PagedPoolLayer {
                 &params,
                 &tq.config,
             )?),
-            Self::Standard {
+            PagedPoolStorage::Standard {
                 mode,
                 k_cache,
                 v_cache,
@@ -307,25 +381,29 @@ impl SeqLayerLinearKv {
 }
 
 struct SeqMeta {
-    block_table: Vec<i32>,
-    kv_len: usize,
+    layer_block_tables: Vec<Vec<i32>>,
+    layer_kv_lens: Vec<usize>,
+    layer_pending_slots: Vec<Vec<i32>>,
+    layer_pending_start_lens: Vec<usize>,
+    layer_evictions: Vec<usize>,
     seen_len: usize,
-    pending_slots: Vec<i32>,
-    pending_start_len: usize,
     linear_layers: Vec<SeqLayerLinearKv>,
 }
 
-/// Unified model-agnostic KV manager supporting all orthogonal `(AttentionExecutionMode, KvCompressionCodec)` pairs
-/// and heterogeneous per-layer [`LayerKvConfig`]s.
+/// Unified model-agnostic KV manager supporting all orthogonal `(AttentionExecutionMode, KvCompressionCodec)` pairs,
+/// heterogeneous per-layer [`LayerKvConfig`]s, per-layer independent physical page pools, zero-copy
+/// `PagedAttentionSink` physical page eviction, and [`KvPruningPolicy`] hooks.
 pub struct ComposableKvCache {
     pub spec: ServingComboSpec,
     pub num_layers: usize,
     pub num_kv_heads: usize,
     pub head_dim: usize,
+    pub physical_evict: bool,
+    pub evict_rollback_margin_blocks: usize,
+    pub pruning_policy: KvPruningPolicy,
     layer_configs: Vec<LayerKvConfig>,
     layer_storage_dims: Vec<usize>,
     paged_pools: Vec<PagedPoolLayer>,
-    free_blocks: VecDeque<i32>,
     total_blocks: usize,
     block_size: usize,
     num_splits: usize,
@@ -333,6 +411,8 @@ pub struct ComposableKvCache {
     window_size: Option<usize>,
     fp32_sinks: bool,
     sequences: HashMap<u64, SeqMeta>,
+    duo_cal: Option<DuoCalibrationTap>,
+    duo_runtime: Option<Box<DuoSplitRuntime>>,
 }
 
 impl ComposableKvCache {
@@ -412,7 +492,6 @@ impl ComposableKvCache {
             };
 
         let mut paged_pools = Vec::new();
-        let mut free_blocks = VecDeque::new();
         if spec.mode.is_paged() {
             for (li, lcfg) in layer_configs.iter().enumerate() {
                 paged_pools.push(PagedPoolLayer::allocate(
@@ -425,21 +504,23 @@ impl ComposableKvCache {
                     layer_storage_dims[li],
                 )?);
             }
-            free_blocks = (0..total_blocks as i32).collect();
         }
 
         let num_kv_heads = layer_configs.first().map_or(0, |c| c.num_kv_heads);
         let head_dim = layer_storage_dims.first().copied().unwrap_or(0);
+        let physical_evict = matches!(spec.mode, AttentionExecutionMode::PagedAttentionSink { .. });
 
         Ok(Self {
             spec,
             num_layers,
             num_kv_heads,
             head_dim,
+            physical_evict,
+            evict_rollback_margin_blocks: 0,
+            pruning_policy: KvPruningPolicy::None,
             layer_configs: layer_configs.to_vec(),
             layer_storage_dims,
             paged_pools,
-            free_blocks,
             total_blocks,
             block_size,
             num_splits,
@@ -447,11 +528,174 @@ impl ComposableKvCache {
             window_size,
             fp32_sinks,
             sequences: HashMap::new(),
+            duo_cal: None,
+            duo_runtime: None,
         })
+    }
+
+    /// Allocates a DuoAttention contiguous-split KV cache backed by separate Retrieval and
+    /// Streaming (sink + window) sub-caches according to `profile`.
+    ///
+    /// Expects Q/K/V heads to be ordered contiguously per layer according to `profile`
+    /// (`[0..retrieval_kv_heads)` Retrieval, `[retrieval_kv_heads..num_kv_heads)` Streaming).
+    pub fn new_with_duo_profile(
+        ctx: &ComputeContext,
+        retrieval_spec: ServingComboSpec,
+        layer_configs: &[LayerKvConfig],
+        profile: DuoHeadProfile,
+    ) -> ServeResult<Self> {
+        let duo = DuoSplitRuntime::new(ctx, retrieval_spec, layer_configs, profile)?;
+        let num_layers = layer_configs.len();
+        let layer_storage_dims = duo.layer_storage_dims().to_vec();
+        let num_kv_heads = layer_configs.first().map_or(0, |c| c.num_kv_heads);
+        let head_dim = layer_storage_dims.first().copied().unwrap_or(0);
+        let (block_size, total_blocks, num_splits, num_sink_tokens, window_size, fp32_sinks) =
+            match retrieval_spec.mode {
+                AttentionExecutionMode::FlashAttention => (1, 0, 1, 0, None, false),
+                AttentionExecutionMode::PagedAttention {
+                    block_size,
+                    num_blocks,
+                    num_splits,
+                }
+                | AttentionExecutionMode::CascadePrefixPaged {
+                    block_size,
+                    num_blocks,
+                    num_splits,
+                } => (block_size, num_blocks, num_splits, 0, None, false),
+                AttentionExecutionMode::AttentionSink {
+                    num_sink_tokens,
+                    window_size,
+                    fp32_sinks,
+                } => (1, 0, 1, num_sink_tokens, Some(window_size), fp32_sinks),
+                AttentionExecutionMode::PagedAttentionSink {
+                    block_size,
+                    num_blocks,
+                    num_splits,
+                    num_sink_tokens,
+                    window_size,
+                } => (
+                    block_size,
+                    num_blocks,
+                    num_splits,
+                    num_sink_tokens,
+                    Some(window_size),
+                    false,
+                ),
+            };
+        let physical_evict = matches!(
+            retrieval_spec.mode,
+            AttentionExecutionMode::PagedAttentionSink { .. }
+        );
+        Ok(Self {
+            spec: retrieval_spec,
+            num_layers,
+            num_kv_heads,
+            head_dim,
+            physical_evict,
+            evict_rollback_margin_blocks: 0,
+            pruning_policy: KvPruningPolicy::None,
+            layer_configs: layer_configs.to_vec(),
+            layer_storage_dims,
+            paged_pools: Vec::new(),
+            total_blocks,
+            block_size,
+            num_splits,
+            num_sink_tokens,
+            window_size,
+            fp32_sinks,
+            sequences: HashMap::new(),
+            duo_cal: None,
+            duo_runtime: Some(Box::new(duo)),
+        })
+    }
+
+    /// Returns the active [`DuoHeadProfile`] if this cache was constructed via [`Self::new_with_duo_profile`].
+    pub fn duo_profile(&self) -> Option<&DuoHeadProfile> {
+        self.duo_runtime.as_deref().map(|d| d.profile())
+    }
+
+    /// Enables the DuoAttention head-retrieval calibration tap across subsequent `prefill_layer` calls.
+    pub fn start_duo_calibration(
+        &mut self,
+        obs_window: usize,
+        sink_tokens: usize,
+        recent_window: usize,
+    ) {
+        let layer_sums = self
+            .layer_configs
+            .iter()
+            .map(|c| vec![0.0f32; c.num_kv_heads])
+            .collect();
+        self.duo_cal = Some(DuoCalibrationTap {
+            obs_window,
+            sink_tokens,
+            recent_window,
+            layer_sums,
+            layer_counts: vec![0usize; self.num_layers],
+        });
+    }
+
+    /// Returns `true` if DuoAttention retrieval-head calibration is currently recording.
+    pub fn is_duo_calibrating(&self) -> bool {
+        self.duo_cal.is_some()
+    }
+
+    /// Finalizes DuoAttention calibration, clears the tap, and builds a globally ranked [`DuoHeadProfile`].
+    ///
+    /// Layers that were not visited during calibration default to score `1.0` so they stay full retrieval.
+    pub fn finish_duo_calibration(&mut self, retrieval_ratio: f32) -> ServeResult<DuoHeadProfile> {
+        let cal = self.duo_cal.take().ok_or(ServeError::InvalidConfig {
+            reason: "DuoAttention calibration is not active; call start_duo_calibration first",
+        })?;
+        let mut avg_scores = Vec::with_capacity(cal.layer_sums.len());
+        for (sums, &count) in cal.layer_sums.iter().zip(cal.layer_counts.iter()) {
+            if count == 0 {
+                avg_scores.push(vec![1.0f32; sums.len()]);
+            } else {
+                let inv = 1.0f32 / (count as f32);
+                avg_scores.push(sums.iter().map(|&s| s * inv).collect());
+            }
+        }
+        DuoHeadProfile::from_scores(
+            &avg_scores,
+            retrieval_ratio,
+            cal.sink_tokens,
+            cal.recent_window,
+        )
     }
 
     pub fn layer_config(&self, layer_idx: usize) -> &LayerKvConfig {
         &self.layer_configs[layer_idx]
+    }
+
+    /// Enables or disables zero-copy physical page eviction for `PagedAttentionSink`.
+    pub fn set_physical_evict(&mut self, enabled: bool) {
+        self.physical_evict = enabled;
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            duo.set_physical_evict(enabled);
+        }
+    }
+
+    /// Configures safety margin blocks retained before reclaiming dead middle pages (useful for MTP rollback).
+    pub fn set_evict_rollback_margin_blocks(&mut self, margin_blocks: usize) {
+        self.evict_rollback_margin_blocks = margin_blocks;
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            duo.set_evict_rollback_margin_blocks(margin_blocks);
+        }
+    }
+
+    /// Configures and validates a prefill KV pruning / token-selective propagation policy.
+    ///
+    /// When DuoAttention contiguous split is active, applies the pruning policy solely to the
+    /// retrieval sub-cache so retrieval heads can compose with SnapKV/FastKV while streaming heads
+    /// retain bounded sink + window execution.
+    pub fn set_pruning_policy(&mut self, policy: KvPruningPolicy) -> ServeResult<()> {
+        policy.validate()?;
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            duo.set_pruning_policy(policy.clone())?;
+        }
+        self.pruning_policy = policy;
+        Ok(())
     }
 
     #[inline]
@@ -476,6 +720,10 @@ impl ComposableKvCache {
     }
 
     pub fn init_sequence(&mut self, seq_id: u64) {
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            duo.init_sequence(seq_id);
+            return;
+        }
         if self.sequences.contains_key(&seq_id) {
             self.free_sequence(seq_id);
         }
@@ -489,132 +737,292 @@ impl ComposableKvCache {
         self.sequences.insert(
             seq_id,
             SeqMeta {
-                block_table: Vec::new(),
-                kv_len: 0,
+                layer_block_tables: vec![Vec::new(); self.num_layers],
+                layer_kv_lens: vec![0; self.num_layers],
+                layer_pending_slots: vec![Vec::new(); self.num_layers],
+                layer_pending_start_lens: vec![0; self.num_layers],
+                layer_evictions: vec![0; self.num_layers],
                 seen_len: 0,
-                pending_slots: Vec::new(),
-                pending_start_len: 0,
                 linear_layers,
             },
         );
     }
 
     pub fn free_sequence(&mut self, seq_id: u64) {
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            duo.free_sequence(seq_id);
+            return;
+        }
         if let Some(seq) = self.sequences.remove(&seq_id) {
-            for bid in seq.block_table {
-                self.free_blocks.push_back(bid);
+            if self.spec.mode.is_paged() {
+                for (li, bt) in seq.layer_block_tables.into_iter().enumerate() {
+                    if let Some(pool) = self.paged_pools.get_mut(li) {
+                        for bid in bt {
+                            pool.free_blocks.push_back(bid);
+                        }
+                    }
+                }
             }
         }
     }
 
     pub fn kv_seq_len(&self, seq_id: u64) -> usize {
-        self.sequences.get(&seq_id).map_or(0, |s| s.kv_len)
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.kv_seq_len(seq_id);
+        }
+        self.sequences
+            .get(&seq_id)
+            .and_then(|s| s.layer_kv_lens.first().copied())
+            .unwrap_or(0)
+    }
+
+    /// Returns the stored KV length at `layer_idx` for `seq_id` (supports heterogeneous per-layer lengths).
+    pub fn layer_kv_seq_len(&self, seq_id: u64, layer_idx: usize) -> usize {
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.layer_kv_seq_len(seq_id, layer_idx);
+        }
+        self.sequences
+            .get(&seq_id)
+            .and_then(|s| s.layer_kv_lens.get(layer_idx).copied())
+            .unwrap_or(0)
+    }
+
+    /// Returns used physical blocks in `layer_idx`'s paged pool (0 for non-paged modes).
+    pub fn layer_used_blocks(&self, layer_idx: usize) -> usize {
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.layer_used_blocks(layer_idx);
+        }
+        self.paged_pools
+            .get(layer_idx)
+            .map_or(0, |p| p.used_blocks())
+    }
+
+    /// Returns free physical blocks in `layer_idx`'s paged pool (0 for non-paged modes).
+    pub fn layer_free_blocks(&self, layer_idx: usize) -> usize {
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.layer_free_blocks(layer_idx);
+        }
+        self.paged_pools
+            .get(layer_idx)
+            .map_or(0, |p| p.free_block_count())
+    }
+
+    /// Returns the number of physical blocks currently leased by `seq_id` at `layer_idx`.
+    pub fn seq_layer_block_count(&self, seq_id: u64, layer_idx: usize) -> usize {
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.seq_layer_block_count(seq_id, layer_idx);
+        }
+        self.sequences
+            .get(&seq_id)
+            .and_then(|s| s.layer_block_tables.get(layer_idx).map(|bt| bt.len()))
+            .unwrap_or(0)
     }
 
     /// Rewinds `seq_id` to `new_len` (returning freed trailing pages or truncating linear/sink buffers).
+    ///
+    /// For caches with heterogeneous per-layer KV lengths, rewinds every layer by the exact same
+    /// trailing delta `kv_seq_len(seq_id) - new_len` (or resets all layers to 0 when `new_len == 0`).
     pub fn rewind_sequence(
         &mut self,
         ctx: &ComputeContext,
         seq_id: u64,
         new_len: usize,
     ) -> ServeResult<()> {
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.rewind_sequence(ctx, seq_id, new_len);
+        }
         let blk = self.block_size;
         let is_paged = self.spec.mode.is_paged();
+        let num_layers = self.num_layers;
         let seq = self
             .sequences
             .get_mut(&seq_id)
             .ok_or(ServeError::InvalidConfig {
                 reason: "unknown seq_id in rewind_sequence",
             })?;
-        if new_len > seq.kv_len {
+        let cur_l0 = seq.layer_kv_lens.first().copied().unwrap_or(0);
+        if new_len > cur_l0 {
             return Err(ServeError::InvalidConfig {
                 reason: "rewind target > current kv_len",
             });
         }
+        let rewind_delta = cur_l0 - new_len;
         if is_paged {
-            seq.kv_len = new_len;
-            seq.seen_len = new_len;
-            let keep_blocks = new_len.div_ceil(blk);
-            while seq.block_table.len() > keep_blocks {
-                if let Some(bid) = seq.block_table.pop() {
-                    self.free_blocks.push_back(bid);
+            for li in 0..num_layers {
+                let target_li = if new_len == 0 {
+                    0
+                } else {
+                    seq.layer_kv_lens[li].saturating_sub(rewind_delta)
+                };
+                seq.layer_kv_lens[li] = target_li;
+                let keep_blocks = target_li.div_ceil(blk);
+                while seq.layer_block_tables[li].len() > keep_blocks {
+                    if let Some(bid) = seq.layer_block_tables[li].pop() {
+                        self.paged_pools[li].free_blocks.push_back(bid);
+                    }
                 }
             }
+            seq.seen_len = if new_len == 0 {
+                0
+            } else {
+                seq.seen_len.saturating_sub(rewind_delta)
+            };
         } else {
-            for ll in &mut seq.linear_layers {
+            for (li, ll) in seq.linear_layers.iter_mut().enumerate() {
+                let target_li = if new_len == 0 {
+                    0
+                } else {
+                    seq.layer_kv_lens[li].saturating_sub(rewind_delta)
+                };
                 let s_n = ll.sink_len();
-                if new_len <= s_n {
-                    ll.k_sink = if new_len == 0 {
+                if target_li <= s_n {
+                    ll.k_sink = if target_li == 0 {
                         None
                     } else {
-                        Some(slice_dim(ctx, ll.k_sink.as_ref().unwrap(), 0, 0, new_len)?)
+                        Some(slice_dim(ctx, ll.k_sink.as_ref().unwrap(), 0, 0, target_li)?)
                     };
-                    ll.v_sink = if new_len == 0 {
+                    ll.v_sink = if target_li == 0 {
                         None
                     } else {
-                        Some(slice_dim(ctx, ll.v_sink.as_ref().unwrap(), 0, 0, new_len)?)
+                        Some(slice_dim(ctx, ll.v_sink.as_ref().unwrap(), 0, 0, target_li)?)
                     };
                     ll.k_win = None;
                     ll.v_win = None;
                 } else {
-                    let keep_w = new_len - s_n;
+                    let keep_w = target_li - s_n;
                     let w_n = ll.win_len();
                     if keep_w < w_n {
                         ll.k_win = Some(slice_dim(ctx, ll.k_win.as_ref().unwrap(), 0, 0, keep_w)?);
                         ll.v_win = Some(slice_dim(ctx, ll.v_win.as_ref().unwrap(), 0, 0, keep_w)?);
                     }
                 }
+                seq.layer_kv_lens[li] = ll.sink_len() + ll.win_len();
             }
-            seq.kv_len = new_len;
-            seq.seen_len = new_len;
+            seq.seen_len = if new_len == 0 {
+                0
+            } else {
+                seq.seen_len.saturating_sub(rewind_delta)
+            };
         }
         Ok(())
     }
 
-    /// Allocates slots ONCE before looping through all layers in a prefill/decode/verify step.
+    /// Records `num_new_tokens` seen by `seq_id` before looping through layers in a prefill/decode/verify step.
+    ///
+    /// Exact per-layer physical slots are allocated inside `prefill_layer` / `decode_layer_batch` /
+    /// `verify_layer_causal`, enabling heterogeneous per-layer KV lengths (e.g. `PagedAttentionSink`
+    /// physical eviction, sliding-window layers, and FastKV TSP).
     pub fn begin_append(&mut self, seq_id: u64, num_new_tokens: usize) -> ServeResult<()> {
-        let is_paged = self.spec.mode.is_paged();
-        let blk = self.block_size;
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.begin_append(seq_id, num_new_tokens);
+        }
         let seq = self
             .sequences
             .get_mut(&seq_id)
             .ok_or(ServeError::InvalidConfig {
                 reason: "unknown seq_id in begin_append",
             })?;
-        seq.pending_start_len = seq.kv_len;
-        if is_paged {
-            let start = seq.kv_len;
-            let end = start + num_new_tokens;
-            let needed = end.div_ceil(blk);
-            while seq.block_table.len() < needed {
-                let bid = self.free_blocks.pop_front().ok_or(ServeError::KvPoolExhausted {
-                    requested: 1,
-                    free: 0,
-                })?;
-                seq.block_table.push(bid);
-            }
-            let mut slots = Vec::with_capacity(num_new_tokens);
-            for pos in start..end {
-                let page_id = seq.block_table[pos / blk];
-                slots.push(page_id * (blk as i32) + (pos % blk) as i32);
-            }
-            seq.pending_slots = slots;
-            seq.kv_len = end;
-            seq.seen_len += num_new_tokens;
-        } else {
-            seq.pending_slots.clear();
-            let raw_total = seq.kv_len + num_new_tokens;
-            seq.kv_len = match self.spec.mode {
-                AttentionExecutionMode::AttentionSink {
-                    num_sink_tokens,
-                    window_size,
-                    ..
-                } => raw_total.min(num_sink_tokens + window_size),
-                _ => raw_total,
-            };
-            seq.seen_len += num_new_tokens;
-        }
+        seq.seen_len += num_new_tokens;
         Ok(())
+    }
+
+    fn allocate_layer_slots(
+        &mut self,
+        layer_idx: usize,
+        seq_id: u64,
+        num_tokens: usize,
+    ) -> ServeResult<(Vec<i32>, usize)> {
+        if layer_idx >= self.num_layers {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            });
+        }
+        let blk = self.block_size;
+        let seq = self
+            .sequences
+            .get_mut(&seq_id)
+            .ok_or(ServeError::InvalidConfig {
+                reason: "unknown seq_id in paged layer allocation",
+            })?;
+        let start = seq.layer_kv_lens[layer_idx];
+        let end = start + num_tokens;
+        let needed = end.div_ceil(blk);
+        let cur_blocks = seq.layer_block_tables[layer_idx].len();
+        let extra = needed.saturating_sub(cur_blocks);
+        let avail = self.paged_pools[layer_idx].free_blocks.len();
+        if avail < extra {
+            return Err(ServeError::KvPoolExhausted {
+                requested: extra as u32,
+                free: avail as u32,
+            });
+        }
+        for _ in 0..extra {
+            let bid = self.paged_pools[layer_idx]
+                .free_blocks
+                .pop_front()
+                .expect("checked free_blocks.len() >= extra");
+            seq.layer_block_tables[layer_idx].push(bid);
+        }
+        let mut slots = Vec::with_capacity(num_tokens);
+        for pos in start..end {
+            let page_id = seq.layer_block_tables[layer_idx][pos / blk];
+            slots.push(page_id * (blk as i32) + (pos % blk) as i32);
+        }
+        seq.layer_pending_start_lens[layer_idx] = start;
+        seq.layer_pending_slots[layer_idx] = slots.clone();
+        seq.layer_kv_lens[layer_idx] = end;
+        Ok((slots, start))
+    }
+
+    /// Zero-copy StreamingLLM physical page eviction for `PagedAttentionSink`.
+    ///
+    /// Whenever dead middle pages exist strictly between `0..sink_blocks` and `first_win_block`
+    /// (minus `evict_rollback_margin_blocks`), drains those page IDs from `layer_block_tables[layer_idx]`
+    /// and returns them to `paged_pools[layer_idx].free_blocks` in O(1) with ZERO data movement
+    /// and bit-exact attention output.
+    fn maybe_evict_paged_sink_blocks(
+        &mut self,
+        layer_idx: usize,
+        seq_id: u64,
+        eff_win: Option<usize>,
+    ) {
+        if !matches!(
+            self.spec.mode,
+            AttentionExecutionMode::PagedAttentionSink { .. }
+        ) || !self.physical_evict
+        {
+            return;
+        }
+        let Some(w) = eff_win else {
+            return;
+        };
+        if w == 0 {
+            return;
+        }
+        let blk = self.block_size;
+        let sink_blocks = self.num_sink_tokens.div_ceil(blk);
+        let Some(seq) = self.sequences.get_mut(&seq_id) else {
+            return;
+        };
+        let cur_len = seq.layer_kv_lens[layer_idx];
+        if cur_len <= w {
+            return;
+        }
+        let first_win_block = (cur_len - w) / blk;
+        let safe_limit = first_win_block.saturating_sub(self.evict_rollback_margin_blocks);
+        if safe_limit > sink_blocks {
+            let evict_blocks = safe_limit - sink_blocks;
+            let pool = &mut self.paged_pools[layer_idx];
+            for bid in seq.layer_block_tables[layer_idx]
+                .drain(sink_blocks..sink_blocks + evict_blocks)
+            {
+                pool.free_blocks.push_back(bid);
+            }
+            let evicted_tokens = evict_blocks * blk;
+            seq.layer_kv_lens[layer_idx] -= evicted_tokens;
+            seq.layer_evictions[layer_idx] += evicted_tokens;
+        }
     }
 
     /// Appends `k_shd`/`v_shd` for `seq_id` at `layer_idx` and executes causal prefill
@@ -628,68 +1036,154 @@ impl ComposableKvCache {
         k_shd: &DenseTensor,
         v_shd: &DenseTensor,
     ) -> ServeResult<DenseTensor> {
+        if layer_idx >= self.num_layers {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            });
+        }
         let lcfg = self.layer_configs[layer_idx];
+        let scale = lcfg.effective_scale();
+        let softcap = lcfg.logit_softcap;
+
+        // DuoAttention calibration tap: accumulate middle-context retrieval mass per KV head
+        // using original unpadded Q/K before any pruning or head partitioning.
+        if let Some(cal) = self.duo_cal.as_mut() {
+            let scores = compute_head_retrieval_scores(
+                ctx,
+                q_shd,
+                k_shd,
+                cal.obs_window,
+                cal.sink_tokens,
+                cal.recent_window,
+                scale,
+                softcap,
+            )?
+            .to_f32_vec(ctx)?;
+            let sums = &mut cal.layer_sums[layer_idx];
+            for (dst, &v) in sums.iter_mut().zip(scores.iter()) {
+                *dst += v;
+            }
+            cal.layer_counts[layer_idx] += 1;
+        }
+
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.prefill_layer(ctx, layer_idx, seq_id, q_shd, k_shd, v_shd);
+        }
+
         let storage_d = self.layer_storage_dims[layer_idx];
         let s = q_shd.dims()[0];
         let h_q = q_shd.dims()[1];
-        let scale = lcfg.effective_scale();
         let eff_win = merge_sliding_window(self.window_size, lcfg.sliding_window);
-        let softcap = lcfg.logit_softcap;
+        let snap_cfg = self.pruning_policy.snap_kv_config();
 
         let q_p = pad_last_dim_if_needed(ctx, q_shd, storage_d)?;
         let k_p = pad_last_dim_if_needed(ctx, k_shd, storage_d)?;
         let v_p = pad_last_dim_if_needed(ctx, v_shd, storage_d)?;
 
         let out = if self.spec.mode.is_paged() {
-            let slots = self.sequences[&seq_id].pending_slots.clone();
-            let slot_t = i32_tensor_from_slice(ctx, &[slots.len() as i64], &slots)?;
-            self.paged_pools[layer_idx].scatter(ctx, k_p.as_ref(), v_p.as_ref(), &slot_t)?;
+            // Compute lossless causal prefill attention over all `s` tokens FIRST.
+            let prefill_sw = if matches!(
+                self.spec.mode,
+                AttentionExecutionMode::PagedAttentionSink { .. }
+            ) {
+                lcfg.sliding_window
+            } else {
+                eff_win
+            };
             let cu = i32_tensor_from_slice(ctx, &[2], &[0, s as i32])?;
             let vp = VarlenFlashAttnParams {
                 scale,
                 is_causal: true,
-                sliding_window: eff_win,
+                sliding_window: prefill_sw,
                 logit_softcap: softcap,
             };
-            flash_attn_varlen(ctx, q_p.as_ref(), k_p.as_ref(), v_p.as_ref(), &cu, &cu, &vp)?.0
-        } else {
-            let sink_cap = match self.spec.mode {
-                AttentionExecutionMode::AttentionSink {
-                    num_sink_tokens, ..
-                } => num_sink_tokens,
-                _ => 0,
-            };
-            let ll = &mut self.sequences.get_mut(&seq_id).unwrap().linear_layers[layer_idx];
-            if sink_cap > 0 {
-                let take_sink = s.min(sink_cap);
-                ll.k_sink = Some(slice_dim(ctx, k_p.as_ref(), 0, 0, take_sink)?);
-                ll.v_sink = Some(slice_dim(ctx, v_p.as_ref(), 0, 0, take_sink)?);
-                if s > take_sink {
-                    let rem = s - take_sink;
-                    let keep_w = eff_win.map_or(rem, |w| rem.min(w));
-                    let w_start = s - keep_w;
-                    if rem > keep_w {
-                        ll.evictions += rem - keep_w;
-                    }
-                    ll.k_win = Some(slice_dim(ctx, k_p.as_ref(), 0, w_start, s)?);
-                    ll.v_win = Some(slice_dim(ctx, v_p.as_ref(), 0, w_start, s)?);
-                } else {
-                    ll.k_win = None;
-                    ll.v_win = None;
-                }
-            } else {
-                let keep_w = eff_win.map_or(s, |w| s.min(w));
-                let w_start = s - keep_w;
-                if s > keep_w {
-                    ll.evictions += s - keep_w;
-                }
-                ll.k_sink = None;
-                ll.v_sink = None;
-                ll.k_win = Some(slice_dim(ctx, k_p.as_ref(), 0, w_start, s)?);
-                ll.v_win = Some(slice_dim(ctx, v_p.as_ref(), 0, w_start, s)?);
-            }
+            let attn_out =
+                flash_attn_varlen(ctx, q_p.as_ref(), k_p.as_ref(), v_p.as_ref(), &cu, &cu, &vp)?.0;
 
-            if let Some(tq_cfg) = self.tq_cfg(layer_idx) {
+            let cur_layer_len = self
+                .sequences
+                .get(&seq_id)
+                .ok_or(ServeError::InvalidConfig {
+                    reason: "unknown seq_id in prefill_layer",
+                })?
+                .layer_kv_lens[layer_idx];
+
+            // Decide stored KV tokens: SnapKV observation-window compression takes precedence when
+            // s > kv_budget; otherwise PagedAttentionSink physical_evict compacts initial prefill
+            // to sink + trailing window.
+            let (k_store, v_store, prefill_evicted) =
+                if let Some(snap) = snap_cfg.filter(|cfg| s > cfg.kv_budget) {
+                    let (k_comp, v_comp) = compress_prefill_kv_snapkv(
+                        ctx,
+                        q_shd,
+                        k_shd,
+                        k_p.as_ref(),
+                        v_p.as_ref(),
+                        snap,
+                        scale,
+                        softcap,
+                    )?;
+                    let k_keep = k_comp.dims()[0];
+                    (
+                        Cow::Owned(k_comp),
+                        Cow::Owned(v_comp),
+                        s.saturating_sub(k_keep),
+                    )
+                } else if cur_layer_len == 0
+                    && matches!(
+                        self.spec.mode,
+                        AttentionExecutionMode::PagedAttentionSink { .. }
+                    )
+                    && self.physical_evict
+                {
+                    if let Some(w) = eff_win {
+                        let keep_cap = self.num_sink_tokens + w;
+                        if s > keep_cap {
+                            let k_win = slice_dim(ctx, k_p.as_ref(), 0, s - w, s)?;
+                            let v_win = slice_dim(ctx, v_p.as_ref(), 0, s - w, s)?;
+                            let (kc, vc) = if self.num_sink_tokens > 0 {
+                                let k_sink =
+                                    slice_dim(ctx, k_p.as_ref(), 0, 0, self.num_sink_tokens)?;
+                                let v_sink =
+                                    slice_dim(ctx, v_p.as_ref(), 0, 0, self.num_sink_tokens)?;
+                                (
+                                    cat_dim(ctx, &[&k_sink, &k_win], 0)?,
+                                    cat_dim(ctx, &[&v_sink, &v_win], 0)?,
+                                )
+                            } else {
+                                (k_win, v_win)
+                            };
+                            (Cow::Owned(kc), Cow::Owned(vc), s - keep_cap)
+                        } else {
+                            (Cow::Borrowed(k_p.as_ref()), Cow::Borrowed(v_p.as_ref()), 0)
+                        }
+                    } else {
+                        (Cow::Borrowed(k_p.as_ref()), Cow::Borrowed(v_p.as_ref()), 0)
+                    }
+                } else {
+                    (Cow::Borrowed(k_p.as_ref()), Cow::Borrowed(v_p.as_ref()), 0)
+                };
+
+            let store_len = k_store.dims()[0];
+            let (slots, _) = self.allocate_layer_slots(layer_idx, seq_id, store_len)?;
+            let slot_t = i32_tensor_from_slice(ctx, &[slots.len() as i64], &slots)?;
+            self.paged_pools[layer_idx].scatter(
+                ctx,
+                k_store.as_ref(),
+                v_store.as_ref(),
+                &slot_t,
+            )?;
+            if prefill_evicted > 0 {
+                self.sequences.get_mut(&seq_id).unwrap().layer_evictions[layer_idx] +=
+                    prefill_evicted;
+            } else if cur_layer_len > 0 {
+                self.maybe_evict_paged_sink_blocks(layer_idx, seq_id, eff_win);
+            }
+            attn_out
+        } else {
+            // Compute lossless causal prefill attention over full q_p, k_p, v_p FIRST.
+            let attn_out = if let Some(tq_cfg) = self.tq_cfg(layer_idx) {
                 if matches!(self.spec.mode, AttentionExecutionMode::FlashAttention) {
                     let (k_tq, v_tq) =
                         turboquant_quantize_kv(ctx, k_p.as_ref(), v_p.as_ref(), &tq_cfg)?;
@@ -718,7 +1212,89 @@ impl ComposableKvCache {
                     logit_softcap: softcap,
                 };
                 flash_attn_varlen(ctx, q_p.as_ref(), k_p.as_ref(), v_p.as_ref(), &cu, &cu, &vp)?.0
+            };
+
+            let (k_store, v_store, snap_evicted) =
+                if let Some(snap) = snap_cfg.filter(|cfg| s > cfg.kv_budget) {
+                    let (k_comp, v_comp) = compress_prefill_kv_snapkv(
+                        ctx,
+                        q_shd,
+                        k_shd,
+                        k_p.as_ref(),
+                        v_p.as_ref(),
+                        snap,
+                        scale,
+                        softcap,
+                    )?;
+                    let k_keep = k_comp.dims()[0];
+                    (
+                        Cow::Owned(k_comp),
+                        Cow::Owned(v_comp),
+                        s.saturating_sub(k_keep),
+                    )
+                } else {
+                    (Cow::Borrowed(k_p.as_ref()), Cow::Borrowed(v_p.as_ref()), 0)
+                };
+
+            let s_store = k_store.dims()[0];
+            let sink_cap = match self.spec.mode {
+                AttentionExecutionMode::AttentionSink {
+                    num_sink_tokens, ..
+                } => num_sink_tokens,
+                _ => 0,
+            };
+            let seq = self
+                .sequences
+                .get_mut(&seq_id)
+                .ok_or(ServeError::InvalidConfig {
+                    reason: "unknown seq_id in prefill_layer",
+                })?;
+            let ll = &mut seq.linear_layers[layer_idx];
+            ll.evictions += snap_evicted;
+            if sink_cap > 0 {
+                let take_sink = s_store.min(sink_cap);
+                ll.k_sink = Some(slice_dim(ctx, k_store.as_ref(), 0, 0, take_sink)?);
+                ll.v_sink = Some(slice_dim(ctx, v_store.as_ref(), 0, 0, take_sink)?);
+                if s_store > take_sink {
+                    let rem = s_store - take_sink;
+                    let keep_w = eff_win.map_or(rem, |w| rem.min(w));
+                    let w_start = s_store - keep_w;
+                    if rem > keep_w {
+                        ll.evictions += rem - keep_w;
+                    }
+                    ll.k_win = Some(slice_dim(ctx, k_store.as_ref(), 0, w_start, s_store)?);
+                    ll.v_win = Some(slice_dim(ctx, v_store.as_ref(), 0, w_start, s_store)?);
+                } else {
+                    ll.k_win = None;
+                    ll.v_win = None;
+                }
+            } else {
+                let keep_w = eff_win.map_or(s_store, |w| s_store.min(w));
+                let w_start = s_store - keep_w;
+                if s_store > keep_w {
+                    ll.evictions += s_store - keep_w;
+                }
+                ll.k_sink = None;
+                ll.v_sink = None;
+                if w_start == 0 {
+                    match (k_store, v_store) {
+                        (Cow::Owned(kc), Cow::Owned(vc)) => {
+                            ll.k_win = Some(kc);
+                            ll.v_win = Some(vc);
+                        }
+                        (ks, vs) => {
+                            ll.k_win = Some(slice_dim(ctx, ks.as_ref(), 0, 0, s_store)?);
+                            ll.v_win = Some(slice_dim(ctx, vs.as_ref(), 0, 0, s_store)?);
+                        }
+                    }
+                } else {
+                    ll.k_win = Some(slice_dim(ctx, k_store.as_ref(), 0, w_start, s_store)?);
+                    ll.v_win = Some(slice_dim(ctx, v_store.as_ref(), 0, w_start, s_store)?);
+                }
             }
+            seq.layer_kv_lens[layer_idx] = ll.sink_len() + ll.win_len();
+
+            attn_out
         };
 
         if storage_d > lcfg.v_head_dim {
@@ -739,6 +1315,9 @@ impl ComposableKvCache {
         k_bhd: &DenseTensor,
         v_bhd: &DenseTensor,
     ) -> ServeResult<DenseTensor> {
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.decode_layer_batch(ctx, layer_idx, seq_ids, q_bhd, k_bhd, v_bhd);
+        }
         let lcfg = self.layer_configs[layer_idx];
         let storage_d = self.layer_storage_dims[layer_idx];
         let b = seq_ids.len();
@@ -752,30 +1331,66 @@ impl ComposableKvCache {
         let v_p = pad_last_dim_if_needed(ctx, v_bhd, storage_d)?;
 
         let out = if self.spec.mode.is_paged() {
+            let blk = self.block_size;
+            // Pre-verify combined pool capacity across the batch before allocating any sequence.
+            let mut total_extra = 0usize;
+            for &sid in seq_ids {
+                let seq = self.sequences.get(&sid).ok_or(ServeError::InvalidConfig {
+                    reason: "unknown seq_id in decode_layer_batch",
+                })?;
+                let end = seq.layer_kv_lens[layer_idx] + 1;
+                let needed = end.div_ceil(blk);
+                total_extra += needed.saturating_sub(seq.layer_block_tables[layer_idx].len());
+            }
+            let avail = self.paged_pools[layer_idx].free_blocks.len();
+            if avail < total_extra {
+                return Err(ServeError::KvPoolExhausted {
+                    requested: total_extra as u32,
+                    free: avail as u32,
+                });
+            }
+
             let mut slots = Vec::with_capacity(b);
+            for &sid in seq_ids {
+                let (s_slots, _) = self.allocate_layer_slots(layer_idx, sid, 1)?;
+                slots.push(s_slots[0]);
+            }
+            let slot_t = i32_tensor_from_slice(ctx, &[b as i64], &slots)?;
+            self.paged_pools[layer_idx].scatter(ctx, k_p.as_ref(), v_p.as_ref(), &slot_t)?;
+
+            // Zero-copy physical page eviction after scatter, before attend.
+            for &sid in seq_ids {
+                self.maybe_evict_paged_sink_blocks(layer_idx, sid, eff_win);
+            }
+
             let mut max_blocks = 1usize;
             let mut max_ctx = 0usize;
             for &sid in seq_ids {
                 let seq = &self.sequences[&sid];
-                slots.push(seq.pending_slots[0]);
-                max_blocks = max_blocks.max(seq.block_table.len());
-                max_ctx = max_ctx.max(seq.kv_len);
+                max_blocks = max_blocks.max(seq.layer_block_tables[layer_idx].len());
+                max_ctx = max_ctx.max(seq.layer_kv_lens[layer_idx]);
             }
-            let slot_t = i32_tensor_from_slice(ctx, &[b as i64], &slots)?;
-            self.paged_pools[layer_idx].scatter(ctx, k_p.as_ref(), v_p.as_ref(), &slot_t)?;
 
             let mut bt = vec![0i32; b * max_blocks];
             let mut cl = Vec::with_capacity(b);
             for (bi, &sid) in seq_ids.iter().enumerate() {
                 let seq = &self.sequences[&sid];
-                for (j, &bid) in seq.block_table.iter().enumerate() {
+                for (j, &bid) in seq.layer_block_tables[layer_idx].iter().enumerate() {
                     bt[bi * max_blocks + j] = bid;
                 }
-                cl.push(seq.kv_len as i32);
+                cl.push(seq.layer_kv_lens[layer_idx] as i32);
             }
             let bt_t = i32_tensor_from_slice(ctx, &[b as i64, max_blocks as i64], &bt)?;
             let cl_t = i32_tensor_from_slice(ctx, &[b as i64], &cl)?;
-            let splits = self.resolve_splits(max_ctx);
+            let eff_max_ctx = if matches!(
+                self.spec.mode,
+                AttentionExecutionMode::PagedAttentionSink { .. }
+            ) {
+                eff_win.map_or(max_ctx, |w| max_ctx.min(self.num_sink_tokens + w))
+            } else {
+                max_ctx
+            };
+            let splits = self.resolve_splits(eff_max_ctx);
             self.paged_pools[layer_idx]
                 .attend(
                     ctx,
@@ -798,9 +1413,16 @@ impl ComposableKvCache {
                 let qi = slice_dim(ctx, q_p.as_ref(), 0, bi, bi + 1)?;
                 let ki = slice_dim(ctx, k_p.as_ref(), 0, bi, bi + 1)?;
                 let vi = slice_dim(ctx, v_p.as_ref(), 0, bi, bi + 1)?;
-                let ll = &mut self.sequences.get_mut(&sid).unwrap().linear_layers[layer_idx];
+                let seq = self
+                    .sequences
+                    .get_mut(&sid)
+                    .ok_or(ServeError::InvalidConfig {
+                        reason: "unknown seq_id in decode_layer_batch",
+                    })?;
+                let ll = &mut seq.linear_layers[layer_idx];
 
                 append_linear_kv(ctx, ll, &ki, &vi, sink_cap, eff_win)?;
+                seq.layer_kv_lens[layer_idx] = ll.sink_len() + ll.win_len();
 
                 let out_i = if sink_cap > 0 {
                     let s_n = ll.sink_len();
@@ -901,6 +1523,9 @@ impl ComposableKvCache {
         k_khd: &DenseTensor,
         v_khd: &DenseTensor,
     ) -> ServeResult<DenseTensor> {
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.verify_layer_causal(ctx, layer_idx, seq_id, q_khd, k_khd, v_khd);
+        }
         let lcfg = self.layer_configs[layer_idx];
         let storage_d = self.layer_storage_dims[layer_idx];
         let k_len = q_khd.dims()[0];
@@ -912,14 +1537,8 @@ impl ComposableKvCache {
             let q_p = pad_last_dim_if_needed(ctx, q_khd, storage_d)?;
             let k_p = pad_last_dim_if_needed(ctx, k_khd, storage_d)?;
             let v_p = pad_last_dim_if_needed(ctx, v_khd, storage_d)?;
-            let (slots, start_len, block_table) = {
-                let seq = &self.sequences[&seq_id];
-                (
-                    seq.pending_slots.clone(),
-                    seq.pending_start_len,
-                    seq.block_table.clone(),
-                )
-            };
+            let (slots, start_len) = self.allocate_layer_slots(layer_idx, seq_id, k_len)?;
+            let block_table = self.sequences[&seq_id].layer_block_tables[layer_idx].clone();
             let slot_t = i32_tensor_from_slice(ctx, &[slots.len() as i64], &slots)?;
             self.paged_pools[layer_idx].scatter(ctx, k_p.as_ref(), v_p.as_ref(), &slot_t)?;
             let max_blocks = block_table.len().max(1);
@@ -933,7 +1552,16 @@ impl ComposableKvCache {
             }
             let bt_t = i32_tensor_from_slice(ctx, &[k_len as i64, max_blocks as i64], &bt)?;
             let cl_t = i32_tensor_from_slice(ctx, &[k_len as i64], &cl)?;
-            let splits = self.resolve_splits(start_len + k_len);
+            let max_ctx = start_len + k_len;
+            let eff_max_ctx = if matches!(
+                self.spec.mode,
+                AttentionExecutionMode::PagedAttentionSink { .. }
+            ) {
+                eff_win.map_or(max_ctx, |w| max_ctx.min(self.num_sink_tokens + w))
+            } else {
+                max_ctx
+            };
+            let splits = self.resolve_splits(eff_max_ctx);
             let out = self.paged_pools[layer_idx]
                 .attend(
                     ctx,
@@ -968,21 +1596,35 @@ impl ComposableKvCache {
 
     /// Computes live memory & compression telemetry across all configured layers, modes & codecs.
     pub fn memory_stats(&self) -> ComposableKvStats {
-        let total_cached_tokens: usize = self.sequences.values().map(|s| s.kv_len).sum();
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.memory_stats();
+        }
+        let total_cached_tokens: usize = self
+            .sequences
+            .values()
+            .map(|s| s.layer_kv_lens.first().copied().unwrap_or(0))
+            .sum();
         let total_seen_tokens: usize = self.sequences.values().map(|s| s.seen_len).sum();
         let kv_pool_allocated_bytes: usize = if self.spec.mode.is_paged() {
             self.paged_pools.iter().map(|p| p.total_bytes()).sum()
         } else {
             self.active_linear_bytes()
         };
-        let bytes_per_tok: usize = self
+        let layer_bytes_per_tok: Vec<usize> = self
             .layer_configs
             .iter()
             .zip(self.layer_storage_dims.iter())
             .map(|(lcfg, &sd)| lcfg.num_kv_heads * self.spec.codec.bytes_per_token_kv_head(sd))
-            .sum();
+            .collect();
+        let bytes_per_tok: usize = layer_bytes_per_tok.iter().copied().sum();
         let kv_active_used_bytes = if self.spec.mode.is_paged() {
-            total_cached_tokens * bytes_per_tok
+            let mut total = 0usize;
+            for seq in self.sequences.values() {
+                for (li, &klen) in seq.layer_kv_lens.iter().enumerate() {
+                    total += klen * layer_bytes_per_tok[li];
+                }
+            }
+            total
         } else {
             self.active_linear_bytes()
         };
@@ -1002,16 +1644,46 @@ impl ComposableKvCache {
         let window_evictions: usize = self
             .sequences
             .values()
-            .flat_map(|s| s.linear_layers.iter())
-            .map(|l| l.evictions)
+            .map(|s| {
+                let lin: usize = s.linear_layers.iter().map(|l| l.evictions).sum();
+                let paged: usize = s.layer_evictions.iter().copied().sum();
+                lin + paged
+            })
             .sum();
-        let sink_tokens_pinned: usize = self
-            .sequences
-            .values()
-            .filter_map(|s| s.linear_layers.first())
-            .map(|l| l.sink_len())
-            .sum();
-        let used_blocks = self.total_blocks.saturating_sub(self.free_blocks.len());
+        let sink_tokens_pinned: usize = if self.num_sink_tokens > 0 {
+            if self.spec.mode.is_paged() {
+                self.sequences
+                    .values()
+                    .map(|s| {
+                        s.layer_kv_lens
+                            .first()
+                            .copied()
+                            .unwrap_or(0)
+                            .min(self.num_sink_tokens)
+                    })
+                    .sum()
+            } else {
+                self.sequences
+                    .values()
+                    .filter_map(|s| s.linear_layers.first())
+                    .map(|l| l.sink_len())
+                    .sum()
+            }
+        } else {
+            0
+        };
+        let (used_blocks, free_blocks) = if self.spec.mode.is_paged() && !self.paged_pools.is_empty()
+        {
+            let used = self
+                .paged_pools
+                .iter()
+                .map(|p| p.used_blocks())
+                .max()
+                .unwrap_or(0);
+            (used, self.total_blocks.saturating_sub(used))
+        } else {
+            (0, 0)
+        };
         ComposableKvStats {
             mode: self.spec.mode.as_str(),
             codec: self.spec.codec.as_str(),
@@ -1027,7 +1699,7 @@ impl ComposableKvCache {
             sink_tokens_pinned,
             window_evictions,
             used_blocks,
-            free_blocks: self.free_blocks.len(),
+            free_blocks,
         }
     }
 
