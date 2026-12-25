@@ -1,0 +1,35 @@
+{
+  "timestamp": "2026-12-25T00:41:57.802859+00:00",
+  "slug": "tesla_t4_sm75_2gpu",
+  "n_gpus": 2,
+  "gpu_name": "Tesla T4",
+  "sm": 75,
+  "vram_gb": 14.56,
+  "profile": {
+    "family": "CudaTuringSm75",
+    "preferred_fa": "fa1_tiled",
+    "supports_bf16": false,
+    "supports_cp_async": false,
+    "supports_tma": false,
+    "supports_wgmma": false,
+    "tmem_bytes_per_sm": 0
+  },
+  "torch_version": "2.11.0+cu128",
+  "checks": [
+    {
+      "name": "SDPA F32 & F16 (SM75..SM120)",
+      "status": "PASS",
+      "detail": "F32 0.9583ms vs PT 0.6027ms (0.63x, err=7.15e-07) | F16 1.1239ms vs PT 0.1832ms (0.16x, err=1.95e-03)"
+    },
+    {
+      "name": "FP8 e4m3fn Cast & Roundtrip",
+      "status": "PASS",
+      "detail": "cast F32->FP8(e4m3fn)->F32 ok (0.3186ms, native_fp8=False)"
+    },
+    {
+      "name": "Driver-Level CudaGraph Capture/Replay",
+      "status": "PASS",
+      "detail": "Eager 0.2535ms -> CudaGraph 0.1823ms (1.39x, err=0.00e+00)"
+    }
+  ]
+}

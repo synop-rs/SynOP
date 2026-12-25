@@ -1,0 +1,45 @@
+{
+  "timestamp": "2026-12-25T00:44:22.521947+00:00",
+  "slug": "nvidia_geforce_rtx_5060_ti_sm120_2gpu",
+  "n_gpus": 2,
+  "gpu_name": "NVIDIA GeForce RTX 5060 Ti",
+  "sm": 120,
+  "vram_gb": 15.52,
+  "profile": {
+    "family": "CudaBlackwellWorkstationSm120",
+    "preferred_fa": "fa2_sm120_block_scaled",
+    "supports_bf16": true,
+    "supports_cp_async": true,
+    "supports_tma": true,
+    "supports_wgmma": false,
+    "tmem_bytes_per_sm": 0
+  },
+  "torch_version": "2.11.0+cu128",
+  "checks": [
+    {
+      "name": "SDPA F32 & F16 (SM75..SM120)",
+      "status": "PASS",
+      "detail": "F32 0.0785ms vs PT 0.1499ms (1.91x, err=1.51e-03) | F16 0.0515ms vs PT 0.0499ms (0.97x, err=4.88e-04)"
+    },
+    {
+      "name": "BF16 SDPA & GEMM (SM80+)",
+      "status": "PASS",
+      "detail": "BF16 SDPA 0.0515ms vs PT 0.0496ms (0.96x, err=3.91e-03) | GEMM 2Kx4Kx4K 1.420ms (48.4 TFLOPS)"
+    },
+    {
+      "name": "FP8 e4m3fn Cast & Roundtrip",
+      "status": "PASS",
+      "detail": "cast F32->FP8(e4m3fn)->F32 ok (0.0775ms, native_fp8=True)"
+    },
+    {
+      "name": "NVFP4 Tensor-Core GEMM (SM100+)",
+      "status": "PASS",
+      "detail": "NVFP4 2Kx4Kx4K 0.207ms (331.2 TFLOPS)"
+    },
+    {
+      "name": "Driver-Level CudaGraph Capture/Replay",
+      "status": "PASS",
+      "detail": "Eager 0.1534ms -> CudaGraph 0.0408ms (3.76x, err=0.00e+00)"
+    }
+  ]
+}

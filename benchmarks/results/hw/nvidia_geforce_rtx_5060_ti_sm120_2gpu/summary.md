@@ -1,36 +1,17 @@
-# SynOP Hardware Verification Summary — `2× NVIDIA GeForce RTX 5060 Ti` (`SM 120`)
+# SynOP Hardware Verification Summary — `2× NVIDIA GeForce RTX 5060 Ti 16GB (Blackwell WS SM 12.0)`
 
-- **Date (UTC)**: `2026-12-24`
-- **Hardware**: `2× NVIDIA GeForce RTX 5060 Ti` (`16 GiB` VRAM/GPU, `SM 120`, PCIe interconnect)
-- **PyTorch Baseline**: `2.11.0+cu128`
-- **Detailed Matrices**:
-  - Single-GPU 117-Row × 11-DType 5-Metric Matrix: [`../../arch_matrix_full.md`](../../arch_matrix_full.md) (**`117/117 OK (100%)`**, **`39/39 >= 1.0× (100%)`**)
-  - Multi-GPU 25-Row × 8-DType SPMD NCCL Matrix: [`../../dist_2gpu_matrix.md`](../../dist_2gpu_matrix.md) (**`5/5 Parity`**, **`24/25 >= 0.98×`**)
+- **Date (UTC)**: `2026-12-25`
+- **Hardware**: `2× NVIDIA GeForce RTX 5060 Ti` (`16,311 MiB` GDDR7/GPU, `SM 12.0`, PCIe `NODE`), 48 vCPU (`AMD EPYC 7402P`), 125 GiB RAM
+- **Stack**: `CUDA 12.8.93`, `Driver 610.57.04`, `PyTorch 2.11.0+cu128`, `NCCL 2.28.9`
+- **Profile**: `CudaBlackwellWorkstationSm120`, `preferred_fa=fa2_sm120_block_scaled`
 
-## 1. SM 120 Blackwell `NVFP4` vs `BF16` Large LLM Projection Scaling (`K=4096, N=4096`)
+## Verification Matrix
 
-| `M` | `BF16` Latency | `BF16` TFLOPS | `NVFP4` Latency | `NVFP4` TFLOPS | Speedup (`BF16 / NVFP4`) |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| `128` | `0.203 ms` | `21.1` | `0.032 ms` | `134.1` | **`6.35×`** |
-| `512` | `0.394 ms` | `43.7` | `0.070 ms` | `244.2` | **`5.60×`** |
-| `1024` | `0.771 ms` | `44.6` | `0.120 ms` | `286.8` | **`6.44×`** |
-| `4096` | `2.763 ms` | `49.7` | `0.390 ms` | `352.0` | **`7.07×`** |
-
-## 2. Driver-Level `CudaGraph`, `checkpoint`, and End-to-End Autograd (`18/18`)
-
-| Verification Suite | Measured Result | Status |
-| :--- | :--- | :---: |
-| **`synop.CudaGraph` (24-op decode MLP)** | Eager `0.1824 ms` → **`0.0617 ms` (`2.96×`)** vs PyTorch `CUDAGraph` `0.0713 ms` (**`1.16×`**) | **PASS** |
-| **1,000-step `CudaGraph` VRAM Leak Stress** | `1000` replays in `43.06 ms` (`0.0431 ms/replay`), VRAM delta **`0.00 MB`** | **PASS** |
-| **`synop.checkpoint` (arbitrary block)** | Exact gradient parity (`dx, dw1, dw2 <= 1e-5`) | **PASS** |
-| **18 Extended Arch Ops (`loss.backward()`)** | All `18/18` match `torch.autograd.grad` on CUDA | **PASS** |
-| **GPU-Native CUDA Backward Kernels** | `mhc_sinkhorn_residual_bwd` `0.1736 ms`, `dino_koleo_loss_bwd` `0.3837 ms`, `moe_swiglu_ffn_bwd` `1.6257 ms` | **PASS** |
-
-## 3. Multi-GPU (`2× RTX 5060 Ti`) Distributed Training & Checkpoint E2E
-
-| Distributed Mode | Measured Result | Status |
-| :--- | :--- | :---: |
-| **`SpmdDDP` (`2 processes × 1 GPU`, 32 steps)** | R0 `6.7662 → 0.6827`, R1 `6.7616 → 0.7321`, max weight drift **`0.00e+00`** | **PASS** |
-| **`SpmdFSDP2` (`2 processes × 1 GPU`, 40 steps)** | Permanent param VRAM **`0.50×`**, R0 `4.1283 → 0.4655`, R1 `3.8373 → 0.4220` | **PASS** |
-| **Sharded DCP Resharding (`2→1` & `2→4`)** | `2-GPU → 1-GPU` max err **`0.00e+00`**, `2-GPU → 4-rank` max err **`0.00e+00`** | **PASS** |
-| **`PipelineParallel1F1B` (`cuda:0 → cuda:1`, 20×4 MB)** | Loss **`3.4923 → 0.2955`**, `peak_in_flight = 2` | **PASS** |
+| Suite | Result | Key Numbers | Report |
+| :--- | :---: | :--- | :--- |
+| **NVIDIA Gen Probe (`gpu_gen_probe.py`)** | **5/5 PASS** | **Native NVFP4 GEMM 2K×4K×4K `331.2 TFLOPS`** (`0.207 ms`), BF16 GEMM `48.4 TFLOPS`, F32 SDPA **`1.91×`**, **CudaGraph `3.76×`** (`0.1534 → 0.0408 ms`, `err=0.00e+00`) | [hw_probe.md](hw_probe.md) |
+| **Blackwell WS SM 12.0 Porting Suite (`gpu_arch_flash_attn_porting_suite`)** | **5/5 PASS** | `Fa2Sm120BlockScaled` (`synop_fa2_sm120_blockscaled_fwd`) `out_err=9.31e-9..5.96e-8`, live SM 12.0 C-ABI `.so` PASS, zero-WGMMA/zero-tcgen05 ISA guard PASS | Rust `synop-serve` |
+| **UltraSpeed Decode (`TileRT` + `NVFP4` + `DFlash` + `CudaGraph`)** | **VERIFIED** | **`[M=1 AR]` `808.1 tok/s`** (`1.237 ms/step`, **`2.40×`** vs PyTorch BF16 `336.2 tok/s`), **`[M=8 DFlash]` `798.8 eff tok/s`** (`2.38× vs PT AR`) | `ultraspeed_decode_bench.py` |
+| **Single-GPU 117-Row 5-Metric 1:1 Matrix (11 DTypes)** | **117/117 OK** | **VRAM `38/39 <= PT` (97.4%)**, **RAM `35/38 <= PT` (92.1%)**, **GPU `37/39 >= 1.0×`** (`cast_fp8 24.21×`, `knn_3d 20.69×`, `adaln_zero_bwd 10.16×`, `fno2d_bwd 5.32×`, `conformer_conv BF16 5.05×`, `nvfp4_gemm 0.0116 ms`), **CPU `13/38 >= 1.0×`** | [arch_matrix.md](arch_matrix.md) |
+| **2× RTX 5060 Ti PCIe 8-DType SPMD Collective & Workload** | **24/25 (>=1.00×)** | 5/5 Parity ALL OK (`all_reduce`, `all_gather`, `reduce_scatter`, `all_to_all_v`, `ring_p2p`, TP/FSDP2/EP/DDP) | [dist_2gpu_matrix.md](dist_2gpu_matrix.md) |
+| **Track 2 & 2-GPU `SpmdFSDP2` + DCP + `PipelineParallel1F1B` E2E** | **ALL PASS** | 1,000-step CudaGraph leak `0.00 MB`, 18/18 `loss.backward()` exact parity, `SpmdFSDP2` perm VRAM `0.50×`, DCP `2→1`/`2→4` `err=0.00e+00`, 1F1B loss `3.4923 → 0.2955` | E2E suites |

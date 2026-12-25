@@ -35,7 +35,9 @@ jobs:
         run: cargo test -p synop-hal -p synop-compute -p synop-graph -p synop-math
 
       - name: Build Python extension (maturin) & Multi-OS CPU/Thread smoke
+        shell: bash
         run: |
           python -m pip install --upgrade pip maturin numpy
-          maturin develop
+          maturin build --interpreter python
+          python -m pip install --force-reinstall target/wheels/synop*.whl
           python -c "import synop; synop.set_num_threads(2); assert synop.get_num_threads() == 2; print('Multi-OS Python smoke OK, threads=', synop.get_num_threads())"
