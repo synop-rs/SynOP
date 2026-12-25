@@ -4,9 +4,47 @@
 use std::collections::HashMap;
 
 use synop_compute::{ComputeContext, DenseTensor};
-use synop_dtype::ScalarDType;
+use synop_dtype::{ScalarDType, StorageFormat};
 
 use crate::core::sched::{ServeError, ServeResult};
+use crate::exec::composable_kv::cache::{tensor_from_host_bytes, tensor_to_host_bytes};
+
+#[derive(Clone, Debug)]
+struct OffloadedRecurrentLayer {
+    conv_dims: Vec<i64>,
+    conv_format: StorageFormat,
+    conv_bytes: Vec<u8>,
+    rec_dims: Vec<i64>,
+    rec_format: StorageFormat,
+    rec_bytes: Vec<u8>,
+}
+
+/// Host-RAM snapshot of all recurrent/SSM states belonging to a preempted sequence.
+#[derive(Clone, Debug)]
+pub struct OffloadedRecurrentSequence {
+    num_layers: usize,
+    conv_dim: usize,
+    conv_window: usize,
+    num_v_heads: usize,
+    head_k_dim: usize,
+    head_v_dim: usize,
+    layers: Vec<OffloadedRecurrentLayer>,
+}
+
+impl OffloadedRecurrentSequence {
+    /// Total raw state payload bytes held in host RAM across all recurrent layers.
+    pub fn host_bytes(&self) -> usize {
+        self.layers
+            .iter()
+            .map(|l| l.conv_bytes.len() + l.rec_bytes.len())
+            .sum()
+    }
+
+    /// Number of recurrent layers captured in this snapshot.
+    pub fn num_layers(&self) -> usize {
+        self.num_layers
+    }
+}
 
 /// Per-sequence O(1) state tensors for a single recurrent/linear-attention layer.
 pub struct RecurrentLayerState {
@@ -167,6 +205,89 @@ impl RecurrentStatePool {
                 reason: "unknown seq_id in RecurrentStatePool::restore",
             })?;
         *layers = snap.layers;
+        Ok(())
+    }
+
+    /// Copies all recurrent layer `conv_state` & `rec_state` tensors for `seq_id` into host RAM
+    /// and immediately frees `seq_id` from device memory.
+    ///
+    /// Transactional: if any D2H copy fails, `seq_id` remains untouched on device.
+    pub fn offload_sequence_to_host(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+    ) -> ServeResult<OffloadedRecurrentSequence> {
+        let layers = self
+            .sequences
+            .get(&seq_id)
+            .ok_or(ServeError::InvalidConfig {
+                reason: "unknown seq_id in RecurrentStatePool::offload_sequence_to_host",
+            })?;
+        let mut offloaded_layers = Vec::with_capacity(layers.len());
+        for st in layers {
+            let (conv_dims, conv_format, conv_bytes) = tensor_to_host_bytes(ctx, &st.conv_state)?;
+            let (rec_dims, rec_format, rec_bytes) = tensor_to_host_bytes(ctx, &st.rec_state)?;
+            offloaded_layers.push(OffloadedRecurrentLayer {
+                conv_dims,
+                conv_format,
+                conv_bytes,
+                rec_dims,
+                rec_format,
+                rec_bytes,
+            });
+        }
+        self.free_sequence(seq_id);
+        Ok(OffloadedRecurrentSequence {
+            num_layers: self.num_layers,
+            conv_dim: self.conv_dim,
+            conv_window: self.conv_window,
+            num_v_heads: self.num_v_heads,
+            head_k_dim: self.head_k_dim,
+            head_v_dim: self.head_v_dim,
+            layers: offloaded_layers,
+        })
+    }
+
+    /// Restores a host-offloaded recurrent sequence into `seq_id` (replacing any stale `seq_id`)
+    /// with bit-exact raw H2D tensor reconstruction.
+    pub fn restore_sequence_from_host(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+        offloaded: &OffloadedRecurrentSequence,
+    ) -> ServeResult<()> {
+        if offloaded.num_layers != self.num_layers
+            || offloaded.conv_dim != self.conv_dim
+            || offloaded.conv_window != self.conv_window
+            || offloaded.num_v_heads != self.num_v_heads
+            || offloaded.head_k_dim != self.head_k_dim
+            || offloaded.head_v_dim != self.head_v_dim
+            || offloaded.layers.len() != self.num_layers
+        {
+            return Err(ServeError::InvalidConfig {
+                reason: "offloaded recurrent sequence configuration mismatch on restore",
+            });
+        }
+        let mut restored = Vec::with_capacity(self.num_layers);
+        for layer in &offloaded.layers {
+            let conv_state = tensor_from_host_bytes(
+                ctx,
+                &layer.conv_dims,
+                layer.conv_format,
+                &layer.conv_bytes,
+            )?;
+            let rec_state = tensor_from_host_bytes(
+                ctx,
+                &layer.rec_dims,
+                layer.rec_format,
+                &layer.rec_bytes,
+            )?;
+            restored.push(RecurrentLayerState {
+                conv_state,
+                rec_state,
+            });
+        }
+        self.sequences.insert(seq_id, restored);
         Ok(())
     }
 

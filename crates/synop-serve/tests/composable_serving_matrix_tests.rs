@@ -4,7 +4,8 @@ use synop_compute::{cat_dim, slice_dim, ComputeContext, DenseTensor};
 use synop_serve::{
     AttentionExecutionMode, ComposableKvCache, DuoHeadProfile, DuoLayerHeadSpec, FastKvTspConfig,
     KvCompressionCodec, KvPruningPolicy, KvScorePoolMode, LayerKvConfig, MlaLatentKvCache,
-    RecurrentStatePool, ServeError, ServingComboSpec, SnapKvConfig,
+    OffloadedKvSequence, OffloadedMlaSequence, OffloadedRecurrentSequence, RecurrentStatePool,
+    ServeError, ServingComboSpec, SnapKvConfig,
 };
 
 fn pseudo_vec(len: usize, seed: u64) -> Vec<f32> {
@@ -3678,5 +3679,944 @@ fn turn_boundary_pinned_prefix_compaction_reclaims_middle_blocks_across_codecs()
         assert!(max_abs_diff(&o_c, &o_f) < 1e-5);
         cache.free_sequence(1);
         assert_eq!(cache.layer_used_blocks(0), 0);
+    }
+}
+
+fn assert_bit_exact_f32(label: &str, actual: &[f32], expected: &[f32]) {
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{label}: output length mismatch ({} vs {})",
+        actual.len(),
+        expected.len()
+    );
+    for (idx, (&a, &b)) in actual.iter().zip(expected.iter()).enumerate() {
+        assert_eq!(
+            a.to_bits(),
+            b.to_bits(),
+            "{label}: bit mismatch at elem {idx}: actual={a} (0x{:08x}) vs expected={b} (0x{:08x})",
+            a.to_bits(),
+            b.to_bits()
+        );
+    }
+    assert_eq!(max_abs_diff(actual, expected), 0.0, "{label}: non-zero diff");
+}
+
+#[test]
+fn host_kv_offload_and_bit_exact_restore_across_layouts_codecs_mla_and_recurrent() {
+    let ctx = ComputeContext::cpu(4).unwrap();
+    let (num_layers, h_q, h_kv, head_dim) = (2usize, 8usize, 4usize, 64usize);
+    let block_size = 4usize;
+    let pool_blocks = 8usize; // 32-token pool capacity
+    let pre_s1 = 16usize; // 4 blocks
+    let pre_s2 = pool_blocks * block_size; // 32 tokens = fills 100% of physical pool!
+    let dummy_s = block_size; // 1 block to force restored seq 1 onto shifted physical block IDs
+    let layer_cfgs = vec![LayerKvConfig::uniform(h_kv, head_dim); num_layers];
+
+    // Build deterministic per-layer tensors for seq 1, seq 2 (pool overwrite), dummy seq, and 2 decode steps.
+    let mut q1 = Vec::with_capacity(num_layers);
+    let mut k1 = Vec::with_capacity(num_layers);
+    let mut v1 = Vec::with_capacity(num_layers);
+    let mut q2 = Vec::with_capacity(num_layers);
+    let mut k2 = Vec::with_capacity(num_layers);
+    let mut v2 = Vec::with_capacity(num_layers);
+    let mut qd_steps = Vec::with_capacity(num_layers);
+    let mut kd_steps = Vec::with_capacity(num_layers);
+    let mut vd_steps = Vec::with_capacity(num_layers);
+    let mut q_dum = Vec::with_capacity(num_layers);
+    let mut k_dum = Vec::with_capacity(num_layers);
+    let mut v_dum = Vec::with_capacity(num_layers);
+
+    for li in 0..num_layers {
+        let b = 21000 + (li as u64) * 100;
+        q1.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[pre_s1 as i64, h_q as i64, head_dim as i64],
+                &pseudo_vec(pre_s1 * h_q * head_dim, b + 1),
+            )
+            .unwrap(),
+        );
+        k1.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[pre_s1 as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(pre_s1 * h_kv * head_dim, b + 2),
+            )
+            .unwrap(),
+        );
+        v1.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[pre_s1 as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(pre_s1 * h_kv * head_dim, b + 3),
+            )
+            .unwrap(),
+        );
+        q2.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[pre_s2 as i64, h_q as i64, head_dim as i64],
+                &pseudo_vec(pre_s2 * h_q * head_dim, b + 11),
+            )
+            .unwrap(),
+        );
+        k2.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[pre_s2 as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(pre_s2 * h_kv * head_dim, b + 12),
+            )
+            .unwrap(),
+        );
+        v2.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[pre_s2 as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(pre_s2 * h_kv * head_dim, b + 13),
+            )
+            .unwrap(),
+        );
+        q_dum.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[dummy_s as i64, h_q as i64, head_dim as i64],
+                &pseudo_vec(dummy_s * h_q * head_dim, b + 21),
+            )
+            .unwrap(),
+        );
+        k_dum.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[dummy_s as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(dummy_s * h_kv * head_dim, b + 22),
+            )
+            .unwrap(),
+        );
+        v_dum.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[dummy_s as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(dummy_s * h_kv * head_dim, b + 23),
+            )
+            .unwrap(),
+        );
+        let mut qds = Vec::new();
+        let mut kds = Vec::new();
+        let mut vds = Vec::new();
+        for step in 0..2u64 {
+            qds.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[1, h_q as i64, head_dim as i64],
+                    &pseudo_vec(h_q * head_dim, b + 40 + step * 10 + 1),
+                )
+                .unwrap(),
+            );
+            kds.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[1, h_kv as i64, head_dim as i64],
+                    &pseudo_vec(h_kv * head_dim, b + 40 + step * 10 + 2),
+                )
+                .unwrap(),
+            );
+            vds.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[1, h_kv as i64, head_dim as i64],
+                    &pseudo_vec(h_kv * head_dim, b + 40 + step * 10 + 3),
+                )
+                .unwrap(),
+            );
+        }
+        qd_steps.push(qds);
+        kd_steps.push(kds);
+        vd_steps.push(vds);
+    }
+
+    // 1. PagedAttention across F32, FP8_E4M3, and TurboQuant3BitQjl:
+    //    Prefill seq 1 -> reference decode -> offload -> used_blocks == 0 -> seq 2 overwrites
+    //    ENTIRE pool -> transactional KvPoolExhausted rollback -> restore into shifted pages ->
+    //    BIT-EXACT 0.000e0 decode across both layers & steps!
+    let paged_codecs = [
+        ("Paged+F32", KvCompressionCodec::F32),
+        ("Paged+FP8", KvCompressionCodec::Fp8E4M3PerToken),
+        ("Paged+TQ3_QJL", KvCompressionCodec::TurboQuant3BitQjl),
+    ];
+    let mut host_bytes_by_codec = Vec::new();
+    for (label, codec) in paged_codecs {
+        let spec = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size,
+                num_blocks: pool_blocks,
+                num_splits: 2,
+            },
+            codec,
+        )
+        .unwrap();
+        let mut cache = ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+        let mut ref_cache =
+            ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+
+        cache.init_sequence(1);
+        ref_cache.init_sequence(1);
+        cache.begin_append(1, pre_s1).unwrap();
+        ref_cache.begin_append(1, pre_s1).unwrap();
+        for li in 0..num_layers {
+            let _ = cache.prefill_layer(&ctx, li, 1, &q1[li], &k1[li], &v1[li]).unwrap();
+            let _ = ref_cache
+                .prefill_layer(&ctx, li, 1, &q1[li], &k1[li], &v1[li])
+                .unwrap();
+        }
+        assert_eq!(cache.memory_stats().used_blocks, 4);
+
+        // Capture exact reference decode outputs (2 steps) on twin cache.
+        let mut ref_outs = vec![Vec::new(); 2];
+        for step in 0..2 {
+            ref_cache.begin_append(1, 1).unwrap();
+            for li in 0..num_layers {
+                ref_outs[step].push(
+                    ref_cache
+                        .decode_layer_batch(
+                            &ctx,
+                            li,
+                            &[1],
+                            &qd_steps[li][step],
+                            &kd_steps[li][step],
+                            &vd_steps[li][step],
+                        )
+                        .unwrap()
+                        .to_f32_vec(&ctx)
+                        .unwrap(),
+                );
+            }
+        }
+
+        // Offload seq 1 to host RAM -> ALL device pages must return immediately!
+        let offloaded: OffloadedKvSequence = cache.offload_sequence_to_host(&ctx, 1).unwrap();
+        assert!(offloaded.host_bytes() > 0);
+        assert_eq!(offloaded.seen_len(), pre_s1);
+        assert_eq!(offloaded.cached_tokens(), pre_s1);
+        host_bytes_by_codec.push(offloaded.host_bytes());
+        assert_eq!(cache.memory_stats().used_blocks, 0);
+        assert_eq!(cache.memory_stats().free_blocks, pool_blocks);
+        assert_eq!(cache.memory_stats().active_sequences, 0);
+        for li in 0..num_layers {
+            assert_eq!(cache.layer_used_blocks(li), 0);
+            assert_eq!(cache.layer_free_blocks(li), pool_blocks);
+        }
+
+        // Run a DIFFERENT seq 2 filling 100% of the physical pool (overwriting every physical page!).
+        cache.init_sequence(2);
+        cache.begin_append(2, pre_s2).unwrap();
+        for li in 0..num_layers {
+            let _ = cache.prefill_layer(&ctx, li, 2, &q2[li], &k2[li], &v2[li]).unwrap();
+        }
+        assert_eq!(cache.memory_stats().used_blocks, pool_blocks);
+        assert_eq!(cache.memory_stats().free_blocks, 0);
+
+        // Transactional KvPoolExhausted check: full pool (free=0) and partial pool (free=2 < 4).
+        assert!(matches!(
+            cache.restore_sequence_from_host(&ctx, 1, &offloaded),
+            Err(ServeError::KvPoolExhausted {
+                requested: 4,
+                free: 0
+            })
+        ));
+        cache.rewind_sequence(&ctx, 2, 24).unwrap(); // 6 blocks used, 2 blocks free
+        assert_eq!(cache.memory_stats().free_blocks, 2);
+        assert!(matches!(
+            cache.restore_sequence_from_host(&ctx, 1, &offloaded),
+            Err(ServeError::KvPoolExhausted {
+                requested: 4,
+                free: 2
+            })
+        ));
+        // Zero leaked blocks & seq 2 untouched after transactional rollback!
+        for li in 0..num_layers {
+            assert_eq!(cache.layer_used_blocks(li), 6);
+            assert_eq!(cache.layer_free_blocks(li), 2);
+        }
+        assert_eq!(cache.kv_seq_len(1), 0);
+        assert_eq!(cache.kv_seq_len(2), 24);
+
+        // Free seq 2, occupy block 0 with dummy seq 99 so seq 1 restores into shifted physical blocks!
+        cache.free_sequence(2);
+        assert_eq!(cache.memory_stats().used_blocks, 0);
+        cache.init_sequence(99);
+        cache.begin_append(99, dummy_s).unwrap();
+        for li in 0..num_layers {
+            let _ = cache
+                .prefill_layer(&ctx, li, 99, &q_dum[li], &k_dum[li], &v_dum[li])
+                .unwrap();
+        }
+        assert_eq!(cache.memory_stats().used_blocks, 1);
+
+        // Restore seq 1 from host RAM and verify BIT-EXACT 0.000e0 decode!
+        cache.restore_sequence_from_host(&ctx, 1, &offloaded).unwrap();
+        assert_eq!(cache.kv_seq_len(1), pre_s1);
+        assert_eq!(cache.memory_stats().used_blocks, 1 + 4);
+        for step in 0..2 {
+            cache.begin_append(1, 1).unwrap();
+            for li in 0..num_layers {
+                let got = cache
+                    .decode_layer_batch(
+                        &ctx,
+                        li,
+                        &[1],
+                        &qd_steps[li][step],
+                        &kd_steps[li][step],
+                        &vd_steps[li][step],
+                    )
+                    .unwrap()
+                    .to_f32_vec(&ctx)
+                    .unwrap();
+                assert_bit_exact_f32(&format!("{label} step={step} L{li}"), &got, &ref_outs[step][li]);
+            }
+        }
+        println!(
+            "  [host offload {label:14}] host_bytes={}B | restored decode diff=0.000e0 (bit-exact)",
+            offloaded.host_bytes()
+        );
+        cache.free_sequence(1);
+        cache.free_sequence(99);
+        assert_eq!(cache.memory_stats().used_blocks, 0);
+        assert_eq!(cache.memory_stats().free_blocks, pool_blocks);
+    }
+    // Verify compressed codecs actually shrink host RAM offload footprint: TQ3_QJL < FP8 < F32!
+    assert!(host_bytes_by_codec[1] < host_bytes_by_codec[0]);
+    assert!(host_bytes_by_codec[2] < host_bytes_by_codec[1]);
+
+    // 2. Linear modes: Flash+F32 and AttentionSink+F32
+    for (label, mode) in [
+        ("Flash+F32", AttentionExecutionMode::FlashAttention),
+        (
+            "Sink+F32",
+            AttentionExecutionMode::AttentionSink {
+                num_sink_tokens: 4,
+                window_size: 8,
+                fp32_sinks: true,
+            },
+        ),
+    ] {
+        let spec = ServingComboSpec::new(mode, KvCompressionCodec::F32).unwrap();
+        let mut cache = ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+        let mut ref_cache =
+            ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+
+        cache.init_sequence(1);
+        ref_cache.init_sequence(1);
+        cache.begin_append(1, pre_s1).unwrap();
+        ref_cache.begin_append(1, pre_s1).unwrap();
+        for li in 0..num_layers {
+            let _ = cache.prefill_layer(&ctx, li, 1, &q1[li], &k1[li], &v1[li]).unwrap();
+            let _ = ref_cache
+                .prefill_layer(&ctx, li, 1, &q1[li], &k1[li], &v1[li])
+                .unwrap();
+        }
+        let expected_cached = cache.kv_seq_len(1);
+        let expected_evictions = cache.memory_stats().window_evictions;
+
+        ref_cache.begin_append(1, 1).unwrap();
+        let mut ref_outs = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            ref_outs.push(
+                ref_cache
+                    .decode_layer_batch(
+                        &ctx,
+                        li,
+                        &[1],
+                        &qd_steps[li][0],
+                        &kd_steps[li][0],
+                        &vd_steps[li][0],
+                    )
+                    .unwrap()
+                    .to_f32_vec(&ctx)
+                    .unwrap(),
+            );
+        }
+
+        let offloaded = cache.offload_sequence_to_host(&ctx, 1).unwrap();
+        assert!(offloaded.host_bytes() > 0);
+        assert_eq!(offloaded.seen_len(), pre_s1);
+        assert_eq!(offloaded.cached_tokens(), expected_cached);
+        assert_eq!(cache.memory_stats().active_sequences, 0);
+        assert_eq!(cache.memory_stats().kv_active_used_bytes, 0);
+
+        // Run seq 2 then free it.
+        cache.init_sequence(2);
+        cache.begin_append(2, pre_s2).unwrap();
+        for li in 0..num_layers {
+            let _ = cache.prefill_layer(&ctx, li, 2, &q2[li], &k2[li], &v2[li]).unwrap();
+        }
+        cache.free_sequence(2);
+        assert_eq!(cache.memory_stats().kv_active_used_bytes, 0);
+
+        // Restore seq 1 -> bit-exact decode!
+        cache.restore_sequence_from_host(&ctx, 1, &offloaded).unwrap();
+        assert_eq!(cache.kv_seq_len(1), expected_cached);
+        assert_eq!(cache.memory_stats().window_evictions, expected_evictions);
+        cache.begin_append(1, 1).unwrap();
+        for li in 0..num_layers {
+            let got = cache
+                .decode_layer_batch(
+                    &ctx,
+                    li,
+                    &[1],
+                    &qd_steps[li][0],
+                    &kd_steps[li][0],
+                    &vd_steps[li][0],
+                )
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert_bit_exact_f32(&format!("{label} L{li}"), &got, &ref_outs[li]);
+        }
+        println!(
+            "  [host offload {label:14}] host_bytes={}B | restored decode diff=0.000e0 (bit-exact)",
+            offloaded.host_bytes()
+        );
+        cache.free_sequence(1);
+    }
+
+    // 3. PagedAttentionSink with physical_evict=true
+    {
+        let sink_pool_blocks = 6usize;
+        let pre_sink = 24usize; // physically evicts 24 -> 4 sink + 8 window = 12 tokens (3 blocks)
+        let spec = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttentionSink {
+                block_size: 4,
+                num_blocks: sink_pool_blocks,
+                num_splits: 2,
+                num_sink_tokens: 4,
+                window_size: 8,
+            },
+            KvCompressionCodec::F32,
+        )
+        .unwrap();
+        let mut cache = ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+        let mut ref_cache =
+            ComposableKvCache::new_with_layer_configs(&ctx, spec, &layer_cfgs).unwrap();
+        assert!(cache.physical_evict);
+
+        let mut q_ps = Vec::with_capacity(num_layers);
+        let mut k_ps = Vec::with_capacity(num_layers);
+        let mut v_ps = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            q_ps.push(slice_dim(&ctx, &q2[li], 0, 0, pre_sink).unwrap());
+            k_ps.push(slice_dim(&ctx, &k2[li], 0, 0, pre_sink).unwrap());
+            v_ps.push(slice_dim(&ctx, &v2[li], 0, 0, pre_sink).unwrap());
+        }
+
+        cache.init_sequence(1);
+        ref_cache.init_sequence(1);
+        cache.begin_append(1, pre_sink).unwrap();
+        ref_cache.begin_append(1, pre_sink).unwrap();
+        for li in 0..num_layers {
+            let _ = cache
+                .prefill_layer(&ctx, li, 1, &q_ps[li], &k_ps[li], &v_ps[li])
+                .unwrap();
+            let _ = ref_cache
+                .prefill_layer(&ctx, li, 1, &q_ps[li], &k_ps[li], &v_ps[li])
+                .unwrap();
+        }
+        assert_eq!(cache.kv_seq_len(1), 12);
+        assert_eq!(cache.memory_stats().used_blocks, 3);
+        assert_eq!(cache.memory_stats().window_evictions, 12 * num_layers);
+
+        ref_cache.begin_append(1, 1).unwrap();
+        let mut ref_outs = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            ref_outs.push(
+                ref_cache
+                    .decode_layer_batch(
+                        &ctx,
+                        li,
+                        &[1],
+                        &qd_steps[li][0],
+                        &kd_steps[li][0],
+                        &vd_steps[li][0],
+                    )
+                    .unwrap()
+                    .to_f32_vec(&ctx)
+                    .unwrap(),
+            );
+        }
+
+        let offloaded = cache.offload_sequence_to_host(&ctx, 1).unwrap();
+        assert_eq!(offloaded.seen_len(), pre_sink);
+        assert_eq!(offloaded.cached_tokens(), 12);
+        assert!(offloaded.host_bytes() > 0);
+        assert_eq!(cache.memory_stats().used_blocks, 0);
+        assert_eq!(cache.memory_stats().free_blocks, sink_pool_blocks);
+
+        // Overwrite ALL 6 physical blocks via two active sequences (3 + 3 = 6 blocks).
+        for sid in [2u64, 3u64] {
+            cache.init_sequence(sid);
+            cache.begin_append(sid, pre_sink).unwrap();
+            for li in 0..num_layers {
+                let _ = cache
+                    .prefill_layer(
+                        &ctx,
+                        li,
+                        sid,
+                        &slice_dim(&ctx, &q2[li], 0, 8, 8 + pre_sink).unwrap(),
+                        &slice_dim(&ctx, &k2[li], 0, 8, 8 + pre_sink).unwrap(),
+                        &slice_dim(&ctx, &v2[li], 0, 8, 8 + pre_sink).unwrap(),
+                    )
+                    .unwrap();
+            }
+        }
+        assert_eq!(cache.memory_stats().used_blocks, sink_pool_blocks);
+        assert_eq!(cache.memory_stats().free_blocks, 0);
+
+        // Free seq 3 and occupy 1 block with seq 4 -> 4 used, 2 free < 3 needed -> KvPoolExhausted!
+        cache.free_sequence(3);
+        cache.init_sequence(4);
+        cache.begin_append(4, dummy_s).unwrap();
+        for li in 0..num_layers {
+            let _ = cache
+                .prefill_layer(&ctx, li, 4, &q_dum[li], &k_dum[li], &v_dum[li])
+                .unwrap();
+        }
+        assert!(matches!(
+            cache.restore_sequence_from_host(&ctx, 1, &offloaded),
+            Err(ServeError::KvPoolExhausted {
+                requested: 3,
+                free: 2
+            })
+        ));
+        assert_eq!(cache.memory_stats().used_blocks, 4);
+        assert_eq!(cache.memory_stats().free_blocks, 2);
+
+        // Free seq 2 (keeping 1-block seq 4 so seq 1 restores into shifted pages), restore seq 1!
+        cache.free_sequence(2);
+        cache.restore_sequence_from_host(&ctx, 1, &offloaded).unwrap();
+        assert_eq!(cache.kv_seq_len(1), 12);
+        assert_eq!(cache.memory_stats().window_evictions, 12 * num_layers);
+        cache.begin_append(1, 1).unwrap();
+        for li in 0..num_layers {
+            let got = cache
+                .decode_layer_batch(
+                    &ctx,
+                    li,
+                    &[1],
+                    &qd_steps[li][0],
+                    &kd_steps[li][0],
+                    &vd_steps[li][0],
+                )
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert_bit_exact_f32(&format!("PagedSink(phys_evict) L{li}"), &got, &ref_outs[li]);
+        }
+        println!(
+            "  [host offload PagedSink(ev)]  host_bytes={}B | restored decode diff=0.000e0 (bit-exact)",
+            offloaded.host_bytes()
+        );
+        cache.free_sequence(1);
+        cache.free_sequence(4);
+        assert_eq!(cache.memory_stats().used_blocks, 0);
+        assert_eq!(cache.memory_stats().free_blocks, sink_pool_blocks);
+    }
+
+    // 4. DuoSplit (Retrieval PagedAttention + Streaming PagedAttentionSink)
+    {
+        let paged_f32 = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size,
+                num_blocks: pool_blocks,
+                num_splits: 2,
+            },
+            KvCompressionCodec::F32,
+        )
+        .unwrap();
+        let profile = make_duo_half_profile(num_layers, h_kv, 4, 8);
+        let mut duo = ComposableKvCache::new_with_duo_profile(
+            &ctx,
+            paged_f32,
+            &layer_cfgs,
+            profile.clone(),
+        )
+        .unwrap();
+        let mut ref_duo =
+            ComposableKvCache::new_with_duo_profile(&ctx, paged_f32, &layer_cfgs, profile).unwrap();
+
+        let pre_duo = 20usize; // 5 retrieval blocks + 3 streaming blocks (evicts 20->12)
+        duo.init_sequence(1);
+        ref_duo.init_sequence(1);
+        duo.begin_append(1, pre_duo).unwrap();
+        ref_duo.begin_append(1, pre_duo).unwrap();
+        for li in 0..num_layers {
+            let qp = slice_dim(&ctx, &q2[li], 0, 0, pre_duo).unwrap();
+            let kp = slice_dim(&ctx, &k2[li], 0, 0, pre_duo).unwrap();
+            let vp = slice_dim(&ctx, &v2[li], 0, 0, pre_duo).unwrap();
+            let _ = duo.prefill_layer(&ctx, li, 1, &qp, &kp, &vp).unwrap();
+            let _ = ref_duo.prefill_layer(&ctx, li, 1, &qp, &kp, &vp).unwrap();
+        }
+
+        ref_duo.begin_append(1, 1).unwrap();
+        let mut ref_outs = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            ref_outs.push(
+                ref_duo
+                    .decode_layer_batch(
+                        &ctx,
+                        li,
+                        &[1],
+                        &qd_steps[li][0],
+                        &kd_steps[li][0],
+                        &vd_steps[li][0],
+                    )
+                    .unwrap()
+                    .to_f32_vec(&ctx)
+                    .unwrap(),
+            );
+        }
+
+        let offloaded = duo.offload_sequence_to_host(&ctx, 1).unwrap();
+        assert!(offloaded.host_bytes() > 0);
+        assert_eq!(offloaded.seen_len(), pre_duo);
+        assert_eq!(offloaded.cached_tokens(), pre_duo);
+        assert_eq!(duo.memory_stats().used_blocks, 0);
+        assert_eq!(duo.memory_stats().active_sequences, 0);
+        for li in 0..num_layers {
+            assert_eq!(duo.layer_used_blocks(li), 0);
+        }
+
+        // Fill retrieval pool completely (32 tokens = 8 ret blocks) + overwrite streaming pool blocks!
+        duo.init_sequence(2);
+        duo.begin_append(2, pre_s2).unwrap();
+        for li in 0..num_layers {
+            let _ = duo.prefill_layer(&ctx, li, 2, &q2[li], &k2[li], &v2[li]).unwrap();
+        }
+        // Rewind seq 2 to 20 tokens (5 ret blocks used, 3 ret free < 5 needed) while streaming pool has free blocks:
+        // verifies transactional Duo restore leaks 0 blocks across BOTH sub-caches!
+        duo.rewind_sequence(&ctx, 2, 20).unwrap();
+        let blocks_before: Vec<usize> = (0..num_layers).map(|li| duo.layer_used_blocks(li)).collect();
+        assert!(matches!(
+            duo.restore_sequence_from_host(&ctx, 1, &offloaded),
+            Err(ServeError::KvPoolExhausted {
+                requested: 5,
+                free: 3
+            })
+        ));
+        for li in 0..num_layers {
+            assert_eq!(duo.layer_used_blocks(li), blocks_before[li]);
+        }
+
+        // Free seq 2 -> restore seq 1 -> bit-exact across ALL retrieval + streaming heads!
+        duo.free_sequence(2);
+        assert_eq!(duo.memory_stats().used_blocks, 0);
+        duo.restore_sequence_from_host(&ctx, 1, &offloaded).unwrap();
+        assert_eq!(duo.kv_seq_len(1), pre_duo);
+        duo.begin_append(1, 1).unwrap();
+        for li in 0..num_layers {
+            let got = duo
+                .decode_layer_batch(
+                    &ctx,
+                    li,
+                    &[1],
+                    &qd_steps[li][0],
+                    &kd_steps[li][0],
+                    &vd_steps[li][0],
+                )
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert_bit_exact_f32(&format!("DuoSplit L{li}"), &got, &ref_outs[li]);
+        }
+        println!(
+            "  [host offload DuoSplit      ] host_bytes={}B | restored decode diff=0.000e0 (bit-exact)",
+            offloaded.host_bytes()
+        );
+        duo.free_sequence(1);
+        assert_eq!(duo.memory_stats().used_blocks, 0);
+    }
+
+    // 5. MlaLatentKvCache: FusedF32 & TurboQuant3BitQjl
+    {
+        let (r, d_pe, mla_h_q) = (32usize, 16usize, 4usize);
+        let scale = 1.0f32 / ((r + d_pe) as f32).sqrt();
+        let mut c1 = Vec::with_capacity(num_layers);
+        let mut p1 = Vec::with_capacity(num_layers);
+        let mut c2 = Vec::with_capacity(num_layers);
+        let mut p2 = Vec::with_capacity(num_layers);
+        let mut c_dum = Vec::with_capacity(num_layers);
+        let mut p_dum = Vec::with_capacity(num_layers);
+        let mut qa = Vec::with_capacity(num_layers);
+        let mut qp = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            let b = 25000 + (li as u64) * 100;
+            c1.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[pre_s1 as i64, r as i64],
+                    &pseudo_vec(pre_s1 * r, b + 1),
+                )
+                .unwrap(),
+            );
+            p1.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[pre_s1 as i64, d_pe as i64],
+                    &pseudo_vec(pre_s1 * d_pe, b + 2),
+                )
+                .unwrap(),
+            );
+            c2.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[pre_s2 as i64, r as i64],
+                    &pseudo_vec(pre_s2 * r, b + 11),
+                )
+                .unwrap(),
+            );
+            p2.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[pre_s2 as i64, d_pe as i64],
+                    &pseudo_vec(pre_s2 * d_pe, b + 12),
+                )
+                .unwrap(),
+            );
+            c_dum.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[dummy_s as i64, r as i64],
+                    &pseudo_vec(dummy_s * r, b + 21),
+                )
+                .unwrap(),
+            );
+            p_dum.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[dummy_s as i64, d_pe as i64],
+                    &pseudo_vec(dummy_s * d_pe, b + 22),
+                )
+                .unwrap(),
+            );
+            qa.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[1, mla_h_q as i64, r as i64],
+                    &pseudo_vec(mla_h_q * r, b + 31),
+                )
+                .unwrap(),
+            );
+            qp.push(
+                DenseTensor::from_f32_slice(
+                    &ctx,
+                    &[1, mla_h_q as i64, d_pe as i64],
+                    &pseudo_vec(mla_h_q * d_pe, b + 32),
+                )
+                .unwrap(),
+            );
+        }
+
+        for (label, codec) in [
+            ("MLA+FusedF32", KvCompressionCodec::F32),
+            ("MLA+TQ3_QJL", KvCompressionCodec::TurboQuant3BitQjl),
+        ] {
+            let mut mla =
+                MlaLatentKvCache::new(&ctx, num_layers, r, d_pe, block_size, pool_blocks, codec)
+                    .unwrap();
+            mla.init_sequence(1);
+            mla.begin_append(1, pre_s1).unwrap();
+            for li in 0..num_layers {
+                mla.scatter_layer(&ctx, li, 1, &c1[li], Some(&p1[li])).unwrap();
+            }
+            let mut ref_outs = Vec::with_capacity(num_layers);
+            for li in 0..num_layers {
+                ref_outs.push(
+                    mla.attend_absorbed_decode(&ctx, li, &[1], &qa[li], Some(&qp[li]), scale)
+                        .unwrap()
+                        .to_f32_vec(&ctx)
+                        .unwrap(),
+                );
+            }
+
+            let offloaded: OffloadedMlaSequence = mla.offload_sequence_to_host(&ctx, 1).unwrap();
+            assert!(offloaded.host_bytes() > 0);
+            assert_eq!(offloaded.kv_len(), pre_s1);
+            assert_eq!(offloaded.num_blocks(), 4);
+            assert_eq!(mla.memory_stats().used_blocks, 0);
+            assert_eq!(mla.memory_stats().free_blocks, pool_blocks);
+
+            // Fill 100% of MLA pool with seq 2 (overwriting all 8 physical pages!).
+            mla.init_sequence(2);
+            mla.begin_append(2, pre_s2).unwrap();
+            for li in 0..num_layers {
+                mla.scatter_layer(&ctx, li, 2, &c2[li], Some(&p2[li])).unwrap();
+            }
+            assert_eq!(mla.memory_stats().used_blocks, pool_blocks);
+            assert_eq!(mla.memory_stats().free_blocks, 0);
+
+            // Rewind seq 2 to 6 blocks (2 free < 4 needed) -> transactional KvPoolExhausted rollback!
+            mla.rewind_sequence(2, 24).unwrap();
+            assert!(matches!(
+                mla.restore_sequence_from_host(&ctx, 1, &offloaded),
+                Err(ServeError::KvPoolExhausted {
+                    requested: 4,
+                    free: 2
+                })
+            ));
+            assert_eq!(mla.memory_stats().used_blocks, 6);
+            assert_eq!(mla.memory_stats().free_blocks, 2);
+
+            // Free seq 2, shift physical page allocation with 1-block seq 99, restore seq 1!
+            mla.free_sequence(2);
+            mla.init_sequence(99);
+            mla.begin_append(99, dummy_s).unwrap();
+            for li in 0..num_layers {
+                mla.scatter_layer(&ctx, li, 99, &c_dum[li], Some(&p_dum[li]))
+                    .unwrap();
+            }
+            mla.restore_sequence_from_host(&ctx, 1, &offloaded).unwrap();
+            assert_eq!(mla.kv_seq_len(1), pre_s1);
+            for li in 0..num_layers {
+                let got = mla
+                    .attend_absorbed_decode(&ctx, li, &[1], &qa[li], Some(&qp[li]), scale)
+                    .unwrap()
+                    .to_f32_vec(&ctx)
+                    .unwrap();
+                assert_bit_exact_f32(&format!("{label} L{li}"), &got, &ref_outs[li]);
+            }
+            println!(
+                "  [host offload {label:14}] host_bytes={}B | restored decode diff=0.000e0 (bit-exact)",
+                offloaded.host_bytes()
+            );
+            mla.free_sequence(1);
+            mla.free_sequence(99);
+            assert_eq!(mla.memory_stats().used_blocks, 0);
+            assert_eq!(mla.memory_stats().free_blocks, pool_blocks);
+        }
+
+        // Also cover SplitF32 MLA path (`kv_lora_rank + qk_rope_head_dim > 512`)!
+        let (r_sp, d_pe_sp) = (512usize, 32usize);
+        let scale_sp = 1.0f32 / ((r_sp + d_pe_sp) as f32).sqrt();
+        let mut mla_sp =
+            MlaLatentKvCache::new(&ctx, 1, r_sp, d_pe_sp, 4, 4, KvCompressionCodec::F32).unwrap();
+        let c1_sp = DenseTensor::from_f32_slice(&ctx, &[8, r_sp as i64], &pseudo_vec(8 * r_sp, 26101))
+            .unwrap();
+        let p1_sp = DenseTensor::from_f32_slice(&ctx, &[8, d_pe_sp as i64], &pseudo_vec(8 * d_pe_sp, 26102))
+            .unwrap();
+        let c2_sp = DenseTensor::from_f32_slice(&ctx, &[16, r_sp as i64], &pseudo_vec(16 * r_sp, 26111))
+            .unwrap();
+        let p2_sp = DenseTensor::from_f32_slice(&ctx, &[16, d_pe_sp as i64], &pseudo_vec(16 * d_pe_sp, 26112))
+            .unwrap();
+        let qa_sp = DenseTensor::from_f32_slice(&ctx, &[1, 2, r_sp as i64], &pseudo_vec(2 * r_sp, 26121))
+            .unwrap();
+        let qp_sp = DenseTensor::from_f32_slice(&ctx, &[1, 2, d_pe_sp as i64], &pseudo_vec(2 * d_pe_sp, 26122))
+            .unwrap();
+        mla_sp.init_sequence(1);
+        mla_sp.begin_append(1, 8).unwrap();
+        mla_sp.scatter_layer(&ctx, 0, 1, &c1_sp, Some(&p1_sp)).unwrap();
+        let ref_sp = mla_sp
+            .attend_absorbed_decode(&ctx, 0, &[1], &qa_sp, Some(&qp_sp), scale_sp)
+            .unwrap()
+            .to_f32_vec(&ctx)
+            .unwrap();
+        let off_sp = mla_sp.offload_sequence_to_host(&ctx, 1).unwrap();
+        assert_eq!(mla_sp.memory_stats().used_blocks, 0);
+        mla_sp.init_sequence(2);
+        mla_sp.begin_append(2, 16).unwrap();
+        mla_sp.scatter_layer(&ctx, 0, 2, &c2_sp, Some(&p2_sp)).unwrap();
+        assert_eq!(mla_sp.memory_stats().free_blocks, 0);
+        mla_sp.free_sequence(2);
+        mla_sp.restore_sequence_from_host(&ctx, 1, &off_sp).unwrap();
+        let got_sp = mla_sp
+            .attend_absorbed_decode(&ctx, 0, &[1], &qa_sp, Some(&qp_sp), scale_sp)
+            .unwrap()
+            .to_f32_vec(&ctx)
+            .unwrap();
+        assert_bit_exact_f32("MLA+SplitF32 L0", &got_sp, &ref_sp);
+        println!(
+            "  [host offload MLA+SplitF32   ] host_bytes={}B | restored decode diff=0.000e0 (bit-exact)",
+            off_sp.host_bytes()
+        );
+        mla_sp.free_sequence(1);
+        assert_eq!(mla_sp.memory_stats().used_blocks, 0);
+    }
+
+    // 6. RecurrentStatePool: bit-exact D2H offload + device free + H2D restore (including -0.0 bits!)
+    {
+        let (conv_dim, conv_win, num_v_heads, hk, hv) = (16usize, 3usize, 4usize, 8usize, 8usize);
+        let mut rpool = RecurrentStatePool::new(num_layers, conv_dim, conv_win, num_v_heads, hk, hv);
+        rpool.init_sequence(&ctx, 1).unwrap();
+
+        let mut ref_conv = Vec::with_capacity(num_layers);
+        let mut ref_rec = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            let mut cv = pseudo_vec(conv_dim * conv_win, 29000 + (li as u64) * 10 + 1);
+            cv[0] = -0.0f32; // verify sign-bit exact raw byte preservation!
+            let mut rv = pseudo_vec(num_v_heads * hk * hv, 29000 + (li as u64) * 10 + 2);
+            rv[0] = -0.0f32;
+            let st = rpool.layer_state_mut(1, li).unwrap();
+            st.conv_state =
+                DenseTensor::from_f32_slice(&ctx, &[1, conv_dim as i64, conv_win as i64], &cv)
+                    .unwrap();
+            st.rec_state = DenseTensor::from_f32_slice(
+                &ctx,
+                &[1, num_v_heads as i64, hk as i64, hv as i64],
+                &rv,
+            )
+            .unwrap();
+            ref_conv.push(cv);
+            ref_rec.push(rv);
+        }
+        let expected_bytes = rpool.total_bytes();
+        assert!(expected_bytes > 0);
+
+        let offloaded: OffloadedRecurrentSequence =
+            rpool.offload_sequence_to_host(&ctx, 1).unwrap();
+        assert_eq!(offloaded.host_bytes(), expected_bytes);
+        assert_eq!(offloaded.num_layers(), num_layers);
+        assert_eq!(rpool.total_bytes(), 0);
+        assert!(rpool.layer_state(1, 0).is_err());
+
+        // Allocate and overwrite a different seq 2, then free it.
+        rpool.init_sequence(&ctx, 2).unwrap();
+        for li in 0..num_layers {
+            let st = rpool.layer_state_mut(2, li).unwrap();
+            st.conv_state = DenseTensor::from_f32_slice(
+                &ctx,
+                &[1, conv_dim as i64, conv_win as i64],
+                &pseudo_vec(conv_dim * conv_win, 29500 + li as u64),
+            )
+            .unwrap();
+        }
+        assert_eq!(rpool.total_bytes(), expected_bytes);
+        rpool.free_sequence(2);
+        assert_eq!(rpool.total_bytes(), 0);
+
+        // Restore seq 1 and verify BIT-EXACT IEEE-754 identity across both layers!
+        rpool.restore_sequence_from_host(&ctx, 1, &offloaded).unwrap();
+        assert_eq!(rpool.total_bytes(), expected_bytes);
+        for li in 0..num_layers {
+            let st = rpool.layer_state(1, li).unwrap();
+            let got_conv = st.conv_state.to_f32_vec(&ctx).unwrap();
+            let got_rec = st.rec_state.to_f32_vec(&ctx).unwrap();
+            assert_bit_exact_f32(&format!("Recurrent conv L{li}"), &got_conv, &ref_conv[li]);
+            assert_bit_exact_f32(&format!("Recurrent rec L{li}"), &got_rec, &ref_rec[li]);
+        }
+        println!(
+            "  [host offload Recurrent     ] host_bytes={}B | restored state diff=0.000e0 (bit-exact)",
+            offloaded.host_bytes()
+        );
+
+        // Mismatched recurrent pool geometry rejected cleanly!
+        let mut wrong_pool = RecurrentStatePool::new(num_layers + 1, conv_dim, conv_win, num_v_heads, hk, hv);
+        assert!(matches!(
+            wrong_pool.restore_sequence_from_host(&ctx, 1, &offloaded),
+            Err(ServeError::InvalidConfig { .. })
+        ));
+        assert!(matches!(
+            rpool.offload_sequence_to_host(&ctx, 9999),
+            Err(ServeError::InvalidConfig { .. })
+        ));
+        rpool.free_sequence(1);
+        assert_eq!(rpool.total_bytes(), 0);
     }
 }

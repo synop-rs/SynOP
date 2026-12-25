@@ -13,7 +13,9 @@ use std::collections::HashMap;
 use synop_compute::{cat_dim, slice_dim, ComputeContext, DenseTensor};
 
 use crate::core::sched::{ServeError, ServeResult};
-use crate::exec::composable_kv::cache::{ComposableKvCache, ComposableKvStats};
+use crate::exec::composable_kv::cache::{
+    ComposableKvCache, ComposableKvStats, OffloadedKvPayload, OffloadedKvSequence,
+};
 use crate::exec::composable_kv::policy::{DuoHeadProfile, KvPruningPolicy};
 use crate::exec::composable_kv::spec::{AttentionExecutionMode, LayerKvConfig, ServingComboSpec};
 
@@ -270,6 +272,117 @@ impl DuoSplitRuntime {
             }
         }
         self.seq_seen_lens.insert(dst_seq_id, src_seen);
+        Ok(())
+    }
+
+    pub(crate) fn capture_sequence_to_host(
+        &self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+    ) -> ServeResult<OffloadedKvSequence> {
+        let Some(&seen_len) = self.seq_seen_lens.get(&seq_id) else {
+            return Err(ServeError::InvalidConfig {
+                reason: "unknown seq_id in DuoSplitRuntime::offload_sequence_to_host",
+            });
+        };
+        let cached_tokens = self.kv_seq_len(seq_id);
+        let ret = match self.ret_cache.as_ref() {
+            Some(c) => Some(Box::new(c.capture_sequence_to_host(ctx, seq_id)?)),
+            None => None,
+        };
+        let str_c = match self.str_cache.as_ref() {
+            Some(c) => Some(Box::new(c.capture_sequence_to_host(ctx, seq_id)?)),
+            None => None,
+        };
+        Ok(OffloadedKvSequence {
+            payload: OffloadedKvPayload::DuoSplit {
+                seen_len,
+                cached_tokens,
+                ret,
+                str_c,
+            },
+        })
+    }
+
+    pub(crate) fn validate_offloaded_sequence(
+        &self,
+        offloaded: &OffloadedKvSequence,
+    ) -> ServeResult<()> {
+        let OffloadedKvPayload::DuoSplit { ret, str_c, .. } = &offloaded.payload else {
+            return Err(ServeError::InvalidConfig {
+                reason: "expected DuoSplit OffloadedKvSequence for DuoSplitRuntime",
+            });
+        };
+        match (self.ret_cache.as_ref(), ret.as_deref()) {
+            (Some(c), Some(o)) => c.validate_offloaded_sequence(o)?,
+            (None, None) => {}
+            _ => {
+                return Err(ServeError::InvalidConfig {
+                    reason: "DuoSplit retrieval sub-cache presence mismatch on restore",
+                });
+            }
+        }
+        match (self.str_cache.as_ref(), str_c.as_deref()) {
+            (Some(c), Some(o)) => c.validate_offloaded_sequence(o)?,
+            (None, None) => {}
+            _ => {
+                return Err(ServeError::InvalidConfig {
+                    reason: "DuoSplit streaming sub-cache presence mismatch on restore",
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_restore_capacity(
+        &self,
+        offloaded: &OffloadedKvSequence,
+    ) -> ServeResult<()> {
+        let OffloadedKvPayload::DuoSplit { ret, str_c, .. } = &offloaded.payload else {
+            return Err(ServeError::InvalidConfig {
+                reason: "expected DuoSplit OffloadedKvSequence for DuoSplitRuntime",
+            });
+        };
+        if let (Some(c), Some(o)) = (self.ret_cache.as_ref(), ret.as_deref()) {
+            c.check_restore_capacity(o)?;
+        }
+        if let (Some(c), Some(o)) = (self.str_cache.as_ref(), str_c.as_deref()) {
+            c.check_restore_capacity(o)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn restore_sequence_from_host(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+        offloaded: &OffloadedKvSequence,
+    ) -> ServeResult<()> {
+        self.validate_offloaded_sequence(offloaded)?;
+        let OffloadedKvPayload::DuoSplit {
+            seen_len,
+            ret,
+            str_c,
+            ..
+        } = &offloaded.payload
+        else {
+            unreachable!();
+        };
+        self.free_sequence(seq_id);
+        self.check_restore_capacity(offloaded)?;
+
+        if let (Some(c), Some(o)) = (self.ret_cache.as_mut(), ret.as_deref()) {
+            c.restore_sequence_from_host(ctx, seq_id, o)?;
+        }
+        if let (Some(c), Some(o)) = (self.str_cache.as_mut(), str_c.as_deref()) {
+            if let Err(err) = c.restore_sequence_from_host(ctx, seq_id, o) {
+                if let Some(rc) = self.ret_cache.as_mut() {
+                    rc.free_sequence(seq_id);
+                }
+                return Err(err);
+            }
+        }
+        self.seq_seen_lens.insert(seq_id, *seen_len);
         Ok(())
     }
 

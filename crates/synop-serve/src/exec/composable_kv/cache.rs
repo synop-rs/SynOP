@@ -22,7 +22,7 @@ use synop_compute::{
     KvPoolKind, ObsWindowSelectParams, PagedAttentionParams, TurboQuantConfig,
     TurboQuantPagedKvBuffers, VarlenFlashAttnParams,
 };
-use synop_dtype::ScalarDType;
+use synop_dtype::{ScalarDType, StorageFormat};
 use synop_hal::CopyEndpoint;
 
 use crate::core::sched::{ServeError, ServeResult};
@@ -170,6 +170,319 @@ pub(crate) fn copy_tensor_block_d2d(
         )
         .map_err(|e| ServeError::Compute(ComputeError::Hal(e)))?;
     Ok(())
+}
+
+/// Returns the exact raw byte size of one physical page (`dims[0]` axis) in a contiguous paged pool tensor.
+#[inline]
+pub(crate) fn tensor_block_bytes(tensor: &DenseTensor) -> ServeResult<usize> {
+    if !tensor.is_contiguous() || tensor.rank() == 0 {
+        return Err(ServeError::InvalidConfig {
+            reason: "paged KV block buffer must be contiguous with rank >= 1",
+        });
+    }
+    let num_blocks = tensor.dims()[0];
+    if num_blocks == 0 {
+        return Err(ServeError::InvalidPageRange(
+            "paged KV pool tensor has zero physical blocks",
+        ));
+    }
+    if tensor.byte_len() % num_blocks != 0 {
+        return Err(ServeError::InvalidConfig {
+            reason: "paged KV pool tensor byte_len is not divisible by num_blocks",
+        });
+    }
+    Ok(tensor.byte_len() / num_blocks)
+}
+
+/// Copies the exact raw bytes of physical block `block_id` from a contiguous `[num_blocks, ...]`
+/// device tensor into host RAM via `copy_async`, synchronizing the stream before returning.
+pub fn copy_tensor_block_d2h(
+    ctx: &ComputeContext,
+    tensor: &DenseTensor,
+    block_id: usize,
+    block_bytes: usize,
+) -> ServeResult<Vec<u8>> {
+    let expected_bytes = tensor_block_bytes(tensor)?;
+    let num_blocks = tensor.dims()[0];
+    if block_id >= num_blocks {
+        return Err(ServeError::InvalidPageRange(
+            "physical block index out of bounds in D2H block copy",
+        ));
+    }
+    if block_bytes != expected_bytes {
+        return Err(ServeError::InvalidConfig {
+            reason: "block_bytes does not match paged KV pool block byte size",
+        });
+    }
+    if block_bytes == 0 {
+        return Ok(Vec::new());
+    }
+    let src_off = block_id
+        .checked_mul(block_bytes)
+        .ok_or(ServeError::InvalidPageRange(
+            "byte offset overflow in D2H block copy",
+        ))?;
+    let mut dst = vec![0u8; block_bytes];
+    ctx.device()
+        .copy_async(
+            ctx.stream().as_ref(),
+            CopyEndpoint::device_buf(tensor.buffer(), src_off),
+            CopyEndpoint::host_slice_mut(&mut dst, false),
+            block_bytes,
+        )
+        .map_err(|e| ServeError::Compute(ComputeError::Hal(e)))?;
+    ctx.synchronize()?;
+    Ok(dst)
+}
+
+/// Uploads exact raw bytes `src` from host RAM into physical block `block_id` of a contiguous
+/// `[num_blocks, ...]` device tensor via `copy_async`, synchronizing before returning so `src`
+/// may be safely dropped immediately after the call on all device backends.
+pub fn copy_tensor_block_h2d(
+    ctx: &ComputeContext,
+    tensor: &mut DenseTensor,
+    block_id: usize,
+    block_bytes: usize,
+    src: &[u8],
+) -> ServeResult<()> {
+    let expected_bytes = tensor_block_bytes(tensor)?;
+    let num_blocks = tensor.dims()[0];
+    if block_id >= num_blocks {
+        return Err(ServeError::InvalidPageRange(
+            "physical block index out of bounds in H2D block copy",
+        ));
+    }
+    if block_bytes != expected_bytes || src.len() != block_bytes {
+        return Err(ServeError::InvalidConfig {
+            reason: "H2D source length or block_bytes mismatch for paged KV pool",
+        });
+    }
+    tensor.ensure_mutable(ctx)?;
+    if block_bytes == 0 {
+        return Ok(());
+    }
+    let dst_off = block_id
+        .checked_mul(block_bytes)
+        .ok_or(ServeError::InvalidPageRange(
+            "byte offset overflow in H2D block copy",
+        ))?;
+    ctx.device()
+        .copy_async(
+            ctx.stream().as_ref(),
+            CopyEndpoint::host_slice(src, false),
+            CopyEndpoint::device_buf(tensor.buffer(), dst_off),
+            block_bytes,
+        )
+        .map_err(|e| ServeError::Compute(ComputeError::Hal(e)))?;
+    ctx.synchronize()?;
+    Ok(())
+}
+
+/// Downloads a full contiguous tensor's shape, [`StorageFormat`], and raw bytes to host RAM.
+pub fn tensor_to_host_bytes(
+    ctx: &ComputeContext,
+    tensor: &DenseTensor,
+) -> ServeResult<(Vec<i64>, StorageFormat, Vec<u8>)> {
+    let dims: Vec<i64> = tensor.dims()[..tensor.rank()]
+        .iter()
+        .map(|&d| d as i64)
+        .collect();
+    let format = tensor.storage_format();
+    let bytes = tensor.to_raw_bytes(ctx)?;
+    Ok((dims, format, bytes))
+}
+
+/// Reconstructs a device-resident [`DenseTensor`] from host raw bytes, shape, and [`StorageFormat`].
+pub fn tensor_from_host_bytes(
+    ctx: &ComputeContext,
+    dims: &[i64],
+    format: StorageFormat,
+    bytes: &[u8],
+) -> ServeResult<DenseTensor> {
+    Ok(DenseTensor::from_raw_bytes(ctx, dims, format, bytes)?)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct HostTensorBlob {
+    dims: Vec<i64>,
+    format: StorageFormat,
+    bytes: Vec<u8>,
+}
+
+impl HostTensorBlob {
+    fn from_device(ctx: &ComputeContext, tensor: &DenseTensor) -> ServeResult<Self> {
+        let (dims, format, bytes) = tensor_to_host_bytes(ctx, tensor)?;
+        Ok(Self {
+            dims,
+            format,
+            bytes,
+        })
+    }
+
+    fn to_device(&self, ctx: &ComputeContext) -> ServeResult<DenseTensor> {
+        tensor_from_host_bytes(ctx, &self.dims, self.format, &self.bytes)
+    }
+
+    #[inline]
+    fn byte_len(&self) -> usize {
+        self.bytes.len()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct OffloadedStandardBlock {
+    k_bytes: Vec<u8>,
+    v_bytes: Vec<u8>,
+    k_scale_bytes: Option<Vec<u8>>,
+    v_scale_bytes: Option<Vec<u8>>,
+}
+
+impl OffloadedStandardBlock {
+    fn host_bytes(&self) -> usize {
+        self.k_bytes.len()
+            + self.v_bytes.len()
+            + self.k_scale_bytes.as_ref().map_or(0, Vec::len)
+            + self.v_scale_bytes.as_ref().map_or(0, Vec::len)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct OffloadedTurboQuantBlock {
+    k_packed: Vec<u8>,
+    v_packed: Vec<u8>,
+    k_norms: Vec<u8>,
+    v_norms: Vec<u8>,
+    k_qjl_signs: Option<Vec<u8>>,
+    k_qjl_gammas: Option<Vec<u8>>,
+}
+
+impl OffloadedTurboQuantBlock {
+    fn host_bytes(&self) -> usize {
+        self.k_packed.len()
+            + self.v_packed.len()
+            + self.k_norms.len()
+            + self.v_norms.len()
+            + self.k_qjl_signs.as_ref().map_or(0, Vec::len)
+            + self.k_qjl_gammas.as_ref().map_or(0, Vec::len)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum OffloadedPagedLayer {
+    Standard {
+        mode: KvCacheStorageMode,
+        blocks: Vec<OffloadedStandardBlock>,
+    },
+    TurboQuant {
+        config: TurboQuantConfig,
+        blocks: Vec<OffloadedTurboQuantBlock>,
+    },
+}
+
+impl OffloadedPagedLayer {
+    fn block_count(&self) -> usize {
+        match self {
+            Self::Standard { blocks, .. } => blocks.len(),
+            Self::TurboQuant { blocks, .. } => blocks.len(),
+        }
+    }
+
+    fn host_bytes(&self) -> usize {
+        match self {
+            Self::Standard { blocks, .. } => blocks.iter().map(OffloadedStandardBlock::host_bytes).sum(),
+            Self::TurboQuant { blocks, .. } => {
+                blocks.iter().map(OffloadedTurboQuantBlock::host_bytes).sum()
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct OffloadedLinearLayer {
+    k_sink: Option<HostTensorBlob>,
+    v_sink: Option<HostTensorBlob>,
+    k_win: Option<HostTensorBlob>,
+    v_win: Option<HostTensorBlob>,
+    evictions: usize,
+}
+
+impl OffloadedLinearLayer {
+    fn host_bytes(&self) -> usize {
+        self.k_sink.as_ref().map_or(0, HostTensorBlob::byte_len)
+            + self.v_sink.as_ref().map_or(0, HostTensorBlob::byte_len)
+            + self.k_win.as_ref().map_or(0, HostTensorBlob::byte_len)
+            + self.v_win.as_ref().map_or(0, HostTensorBlob::byte_len)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum OffloadedKvPayload {
+    Paged {
+        codec: KvCompressionCodec,
+        block_size: usize,
+        layer_kv_lens: Vec<usize>,
+        layer_evictions: Vec<usize>,
+        seen_len: usize,
+        layers: Vec<OffloadedPagedLayer>,
+    },
+    Linear {
+        codec: KvCompressionCodec,
+        layer_kv_lens: Vec<usize>,
+        layer_evictions: Vec<usize>,
+        seen_len: usize,
+        layers: Vec<OffloadedLinearLayer>,
+    },
+    DuoSplit {
+        seen_len: usize,
+        cached_tokens: usize,
+        ret: Option<Box<OffloadedKvSequence>>,
+        str_c: Option<Box<OffloadedKvSequence>>,
+    },
+}
+
+/// Host-RAM snapshot of a preempted sequence's complete KV state across all layers, layouts,
+/// and compression codecs for bit-exact H2D restoration.
+#[derive(Clone, Debug)]
+pub struct OffloadedKvSequence {
+    pub(crate) payload: OffloadedKvPayload,
+}
+
+impl OffloadedKvSequence {
+    /// Total raw KV payload bytes held in host RAM.
+    pub fn host_bytes(&self) -> usize {
+        match &self.payload {
+            OffloadedKvPayload::Paged { layers, .. } => {
+                layers.iter().map(OffloadedPagedLayer::host_bytes).sum()
+            }
+            OffloadedKvPayload::Linear { layers, .. } => {
+                layers.iter().map(OffloadedLinearLayer::host_bytes).sum()
+            }
+            OffloadedKvPayload::DuoSplit { ret, str_c, .. } => {
+                ret.as_ref().map_or(0, |r| r.host_bytes())
+                    + str_c.as_ref().map_or(0, |s| s.host_bytes())
+            }
+        }
+    }
+
+    /// Total logical tokens seen by this sequence prior to offload (including evicted tokens).
+    pub fn seen_len(&self) -> usize {
+        match &self.payload {
+            OffloadedKvPayload::Paged { seen_len, .. }
+            | OffloadedKvPayload::Linear { seen_len, .. }
+            | OffloadedKvPayload::DuoSplit { seen_len, .. } => *seen_len,
+        }
+    }
+
+    /// Number of active cached tokens in layer 0 (matching [`ComposableKvCache::kv_seq_len`]).
+    pub fn cached_tokens(&self) -> usize {
+        match &self.payload {
+            OffloadedKvPayload::Paged { layer_kv_lens, .. }
+            | OffloadedKvPayload::Linear { layer_kv_lens, .. } => {
+                layer_kv_lens.first().copied().unwrap_or(0)
+            }
+            OffloadedKvPayload::DuoSplit { cached_tokens, .. } => *cached_tokens,
+        }
+    }
 }
 
 enum PagedPoolStorage {
@@ -437,6 +750,271 @@ impl PagedPoolLayer {
                 }
                 Ok(())
             }
+        }
+    }
+
+    fn offload_blocks(
+        &self,
+        ctx: &ComputeContext,
+        block_table: &[i32],
+    ) -> ServeResult<OffloadedPagedLayer> {
+        match &self.storage {
+            PagedPoolStorage::Standard {
+                mode,
+                k_cache,
+                v_cache,
+                k_scales,
+                v_scales,
+                ..
+            } => {
+                let k_blk = tensor_block_bytes(k_cache)?;
+                let v_blk = tensor_block_bytes(v_cache)?;
+                let ks_blk = k_scales.as_ref().map(tensor_block_bytes).transpose()?;
+                let vs_blk = v_scales.as_ref().map(tensor_block_bytes).transpose()?;
+                let mut blocks = Vec::with_capacity(block_table.len());
+                for &bid in block_table {
+                    if bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in D2H offload",
+                        ));
+                    }
+                    let b = bid as usize;
+                    let k_bytes = copy_tensor_block_d2h(ctx, k_cache, b, k_blk)?;
+                    let v_bytes = copy_tensor_block_d2h(ctx, v_cache, b, v_blk)?;
+                    let k_scale_bytes = match (k_scales.as_ref(), ks_blk) {
+                        (Some(ks), Some(sz)) => Some(copy_tensor_block_d2h(ctx, ks, b, sz)?),
+                        _ => None,
+                    };
+                    let v_scale_bytes = match (v_scales.as_ref(), vs_blk) {
+                        (Some(vs), Some(sz)) => Some(copy_tensor_block_d2h(ctx, vs, b, sz)?),
+                        _ => None,
+                    };
+                    blocks.push(OffloadedStandardBlock {
+                        k_bytes,
+                        v_bytes,
+                        k_scale_bytes,
+                        v_scale_bytes,
+                    });
+                }
+                Ok(OffloadedPagedLayer::Standard {
+                    mode: *mode,
+                    blocks,
+                })
+            }
+            PagedPoolStorage::TurboQuant(tq) => {
+                let kp_blk = tensor_block_bytes(&tq.k_packed)?;
+                let vp_blk = tensor_block_bytes(&tq.v_packed)?;
+                let kn_blk = tensor_block_bytes(&tq.k_norms)?;
+                let vn_blk = tensor_block_bytes(&tq.v_norms)?;
+                let qs_blk = tq.k_qjl_signs.as_ref().map(tensor_block_bytes).transpose()?;
+                let qg_blk = tq
+                    .k_qjl_gammas
+                    .as_ref()
+                    .map(tensor_block_bytes)
+                    .transpose()?;
+                let mut blocks = Vec::with_capacity(block_table.len());
+                for &bid in block_table {
+                    if bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in TurboQuant D2H offload",
+                        ));
+                    }
+                    let b = bid as usize;
+                    let k_packed = copy_tensor_block_d2h(ctx, &tq.k_packed, b, kp_blk)?;
+                    let v_packed = copy_tensor_block_d2h(ctx, &tq.v_packed, b, vp_blk)?;
+                    let k_norms = copy_tensor_block_d2h(ctx, &tq.k_norms, b, kn_blk)?;
+                    let v_norms = copy_tensor_block_d2h(ctx, &tq.v_norms, b, vn_blk)?;
+                    let k_qjl_signs = match (tq.k_qjl_signs.as_ref(), qs_blk) {
+                        (Some(s), Some(sz)) => Some(copy_tensor_block_d2h(ctx, s, b, sz)?),
+                        _ => None,
+                    };
+                    let k_qjl_gammas = match (tq.k_qjl_gammas.as_ref(), qg_blk) {
+                        (Some(g), Some(sz)) => Some(copy_tensor_block_d2h(ctx, g, b, sz)?),
+                        _ => None,
+                    };
+                    blocks.push(OffloadedTurboQuantBlock {
+                        k_packed,
+                        v_packed,
+                        k_norms,
+                        v_norms,
+                        k_qjl_signs,
+                        k_qjl_gammas,
+                    });
+                }
+                Ok(OffloadedPagedLayer::TurboQuant {
+                    config: tq.config,
+                    blocks,
+                })
+            }
+        }
+    }
+
+    fn validate_offloaded_layer(&self, offloaded: &OffloadedPagedLayer) -> ServeResult<()> {
+        match (&self.storage, offloaded) {
+            (
+                PagedPoolStorage::Standard {
+                    mode,
+                    k_cache,
+                    v_cache,
+                    k_scales,
+                    v_scales,
+                    ..
+                },
+                OffloadedPagedLayer::Standard {
+                    mode: off_mode,
+                    blocks,
+                },
+            ) => {
+                if off_mode != mode {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded KV storage mode mismatch on restore",
+                    });
+                }
+                let k_blk = tensor_block_bytes(k_cache)?;
+                let v_blk = tensor_block_bytes(v_cache)?;
+                let ks_blk = k_scales.as_ref().map(tensor_block_bytes).transpose()?;
+                let vs_blk = v_scales.as_ref().map(tensor_block_bytes).transpose()?;
+                for blk in blocks {
+                    if blk.k_bytes.len() != k_blk
+                        || blk.v_bytes.len() != v_blk
+                        || blk.k_scale_bytes.as_ref().map(Vec::len) != ks_blk
+                        || blk.v_scale_bytes.as_ref().map(Vec::len) != vs_blk
+                    {
+                        return Err(ServeError::InvalidConfig {
+                            reason: "offloaded standard KV block byte size mismatch on restore",
+                        });
+                    }
+                }
+                Ok(())
+            }
+            (
+                PagedPoolStorage::TurboQuant(tq),
+                OffloadedPagedLayer::TurboQuant { config, blocks },
+            ) => {
+                if *config != tq.config {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded TurboQuant config mismatch on restore",
+                    });
+                }
+                let kp_blk = tensor_block_bytes(&tq.k_packed)?;
+                let vp_blk = tensor_block_bytes(&tq.v_packed)?;
+                let kn_blk = tensor_block_bytes(&tq.k_norms)?;
+                let vn_blk = tensor_block_bytes(&tq.v_norms)?;
+                let qs_blk = tq.k_qjl_signs.as_ref().map(tensor_block_bytes).transpose()?;
+                let qg_blk = tq
+                    .k_qjl_gammas
+                    .as_ref()
+                    .map(tensor_block_bytes)
+                    .transpose()?;
+                for blk in blocks {
+                    if blk.k_packed.len() != kp_blk
+                        || blk.v_packed.len() != vp_blk
+                        || blk.k_norms.len() != kn_blk
+                        || blk.v_norms.len() != vn_blk
+                        || blk.k_qjl_signs.as_ref().map(Vec::len) != qs_blk
+                        || blk.k_qjl_gammas.as_ref().map(Vec::len) != qg_blk
+                    {
+                        return Err(ServeError::InvalidConfig {
+                            reason: "offloaded TurboQuant block byte size mismatch on restore",
+                        });
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(ServeError::InvalidConfig {
+                reason: "offloaded KV storage layout variant mismatch on restore",
+            }),
+        }
+    }
+
+    fn upload_offloaded_blocks(
+        &mut self,
+        ctx: &ComputeContext,
+        dst_blocks: &[i32],
+        offloaded: &OffloadedPagedLayer,
+    ) -> ServeResult<()> {
+        match (&mut self.storage, offloaded) {
+            (
+                PagedPoolStorage::Standard {
+                    k_cache,
+                    v_cache,
+                    k_scales,
+                    v_scales,
+                    ..
+                },
+                OffloadedPagedLayer::Standard { blocks, .. },
+            ) => {
+                let k_blk = tensor_block_bytes(k_cache)?;
+                let v_blk = tensor_block_bytes(v_cache)?;
+                let ks_blk = k_scales.as_ref().map(tensor_block_bytes).transpose()?;
+                let vs_blk = v_scales.as_ref().map(tensor_block_bytes).transpose()?;
+                for (&dst_bid, blk) in dst_blocks.iter().zip(blocks.iter()) {
+                    if dst_bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in H2D restore",
+                        ));
+                    }
+                    let b = dst_bid as usize;
+                    copy_tensor_block_h2d(ctx, k_cache, b, k_blk, &blk.k_bytes)?;
+                    copy_tensor_block_h2d(ctx, v_cache, b, v_blk, &blk.v_bytes)?;
+                    if let (Some(ks), Some(sz), Some(src)) =
+                        (k_scales.as_mut(), ks_blk, blk.k_scale_bytes.as_deref())
+                    {
+                        copy_tensor_block_h2d(ctx, ks, b, sz, src)?;
+                    }
+                    if let (Some(vs), Some(sz), Some(src)) =
+                        (v_scales.as_mut(), vs_blk, blk.v_scale_bytes.as_deref())
+                    {
+                        copy_tensor_block_h2d(ctx, vs, b, sz, src)?;
+                    }
+                }
+                Ok(())
+            }
+            (
+                PagedPoolStorage::TurboQuant(tq),
+                OffloadedPagedLayer::TurboQuant { blocks, .. },
+            ) => {
+                let kp_blk = tensor_block_bytes(&tq.k_packed)?;
+                let vp_blk = tensor_block_bytes(&tq.v_packed)?;
+                let kn_blk = tensor_block_bytes(&tq.k_norms)?;
+                let vn_blk = tensor_block_bytes(&tq.v_norms)?;
+                let qs_blk = tq.k_qjl_signs.as_ref().map(tensor_block_bytes).transpose()?;
+                let qg_blk = tq
+                    .k_qjl_gammas
+                    .as_ref()
+                    .map(tensor_block_bytes)
+                    .transpose()?;
+                for (&dst_bid, blk) in dst_blocks.iter().zip(blocks.iter()) {
+                    if dst_bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in TurboQuant H2D restore",
+                        ));
+                    }
+                    let b = dst_bid as usize;
+                    copy_tensor_block_h2d(ctx, &mut tq.k_packed, b, kp_blk, &blk.k_packed)?;
+                    copy_tensor_block_h2d(ctx, &mut tq.v_packed, b, vp_blk, &blk.v_packed)?;
+                    copy_tensor_block_h2d(ctx, &mut tq.k_norms, b, kn_blk, &blk.k_norms)?;
+                    copy_tensor_block_h2d(ctx, &mut tq.v_norms, b, vn_blk, &blk.v_norms)?;
+                    if let (Some(s), Some(sz), Some(src)) = (
+                        tq.k_qjl_signs.as_mut(),
+                        qs_blk,
+                        blk.k_qjl_signs.as_deref(),
+                    ) {
+                        copy_tensor_block_h2d(ctx, s, b, sz, src)?;
+                    }
+                    if let (Some(g), Some(sz), Some(src)) = (
+                        tq.k_qjl_gammas.as_mut(),
+                        qg_blk,
+                        blk.k_qjl_gammas.as_deref(),
+                    ) {
+                        copy_tensor_block_h2d(ctx, g, b, sz, src)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(ServeError::InvalidConfig {
+                reason: "offloaded KV storage layout variant mismatch during H2D upload",
+            }),
         }
     }
 }
@@ -964,6 +1542,339 @@ impl ComposableKvCache {
             );
         }
         Ok(())
+    }
+
+    pub(crate) fn capture_sequence_to_host(
+        &self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+    ) -> ServeResult<OffloadedKvSequence> {
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.capture_sequence_to_host(ctx, seq_id);
+        }
+        let seq = self.sequences.get(&seq_id).ok_or(ServeError::InvalidConfig {
+            reason: "unknown seq_id in offload_sequence_to_host",
+        })?;
+        if self.spec.mode.is_paged() {
+            let mut layers = Vec::with_capacity(self.num_layers);
+            for li in 0..self.num_layers {
+                layers.push(self.paged_pools[li].offload_blocks(ctx, &seq.layer_block_tables[li])?);
+            }
+            Ok(OffloadedKvSequence {
+                payload: OffloadedKvPayload::Paged {
+                    codec: self.spec.codec,
+                    block_size: self.block_size,
+                    layer_kv_lens: seq.layer_kv_lens.clone(),
+                    layer_evictions: seq.layer_evictions.clone(),
+                    seen_len: seq.seen_len,
+                    layers,
+                },
+            })
+        } else {
+            let mut layers = Vec::with_capacity(self.num_layers);
+            for ll in &seq.linear_layers {
+                let k_sink = ll
+                    .k_sink
+                    .as_ref()
+                    .map(|t| HostTensorBlob::from_device(ctx, t))
+                    .transpose()?;
+                let v_sink = ll
+                    .v_sink
+                    .as_ref()
+                    .map(|t| HostTensorBlob::from_device(ctx, t))
+                    .transpose()?;
+                let k_win = ll
+                    .k_win
+                    .as_ref()
+                    .map(|t| HostTensorBlob::from_device(ctx, t))
+                    .transpose()?;
+                let v_win = ll
+                    .v_win
+                    .as_ref()
+                    .map(|t| HostTensorBlob::from_device(ctx, t))
+                    .transpose()?;
+                layers.push(OffloadedLinearLayer {
+                    k_sink,
+                    v_sink,
+                    k_win,
+                    v_win,
+                    evictions: ll.evictions,
+                });
+            }
+            Ok(OffloadedKvSequence {
+                payload: OffloadedKvPayload::Linear {
+                    codec: self.spec.codec,
+                    layer_kv_lens: seq.layer_kv_lens.clone(),
+                    layer_evictions: seq.layer_evictions.clone(),
+                    seen_len: seq.seen_len,
+                    layers,
+                },
+            })
+        }
+    }
+
+    pub(crate) fn validate_offloaded_sequence(
+        &self,
+        offloaded: &OffloadedKvSequence,
+    ) -> ServeResult<()> {
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.validate_offloaded_sequence(offloaded);
+        }
+        match &offloaded.payload {
+            OffloadedKvPayload::Paged {
+                codec,
+                block_size,
+                layer_kv_lens,
+                layer_evictions,
+                layers,
+                ..
+            } => {
+                if !self.spec.mode.is_paged() {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "cannot restore paged OffloadedKvSequence into non-paged cache",
+                    });
+                }
+                if *codec != self.spec.codec || *block_size != self.block_size {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded KV codec or block_size mismatch on restore",
+                    });
+                }
+                if layers.len() != self.num_layers
+                    || layer_kv_lens.len() != self.num_layers
+                    || layer_evictions.len() != self.num_layers
+                {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded KV layer count mismatch on restore",
+                    });
+                }
+                for (li, layer) in layers.iter().enumerate() {
+                    self.paged_pools[li].validate_offloaded_layer(layer)?;
+                }
+                Ok(())
+            }
+            OffloadedKvPayload::Linear {
+                codec,
+                layer_kv_lens,
+                layer_evictions,
+                layers,
+                ..
+            } => {
+                if self.spec.mode.is_paged() {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "cannot restore linear OffloadedKvSequence into paged cache",
+                    });
+                }
+                if *codec != self.spec.codec {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded linear KV codec mismatch on restore",
+                    });
+                }
+                if layers.len() != self.num_layers
+                    || layer_kv_lens.len() != self.num_layers
+                    || layer_evictions.len() != self.num_layers
+                {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded linear KV layer count mismatch on restore",
+                    });
+                }
+                for (li, layer) in layers.iter().enumerate() {
+                    let exp_h = self.layer_configs[li].num_kv_heads as i64;
+                    let exp_d = self.layer_storage_dims[li] as i64;
+                    let check_blob = |blob: &Option<HostTensorBlob>| -> ServeResult<Option<usize>> {
+                        if let Some(b) = blob {
+                            if b.dims.len() != 3 || b.dims[1] != exp_h || b.dims[2] != exp_d {
+                                return Err(ServeError::InvalidConfig {
+                                    reason: "offloaded linear KV tensor geometry mismatch on restore",
+                                });
+                            }
+                            Ok(Some(b.dims[0] as usize))
+                        } else {
+                            Ok(None)
+                        }
+                    };
+                    let ks_len = check_blob(&layer.k_sink)?;
+                    let vs_len = check_blob(&layer.v_sink)?;
+                    let kw_len = check_blob(&layer.k_win)?;
+                    let vw_len = check_blob(&layer.v_win)?;
+                    if ks_len != vs_len || kw_len != vw_len {
+                        return Err(ServeError::InvalidConfig {
+                            reason: "offloaded linear KV K/V length mismatch on restore",
+                        });
+                    }
+                    if ks_len.unwrap_or(0) + kw_len.unwrap_or(0) != layer_kv_lens[li] {
+                        return Err(ServeError::InvalidConfig {
+                            reason: "offloaded linear KV token count mismatch on restore",
+                        });
+                    }
+                }
+                Ok(())
+            }
+            OffloadedKvPayload::DuoSplit { .. } => Err(ServeError::InvalidConfig {
+                reason: "cannot restore DuoSplit OffloadedKvSequence into non-Duo cache",
+            }),
+        }
+    }
+
+    pub(crate) fn check_restore_capacity(
+        &self,
+        offloaded: &OffloadedKvSequence,
+    ) -> ServeResult<()> {
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.check_restore_capacity(offloaded);
+        }
+        if let OffloadedKvPayload::Paged { layers, .. } = &offloaded.payload {
+            for (li, layer) in layers.iter().enumerate() {
+                let needed = layer.block_count();
+                let avail = self.paged_pools[li].free_blocks.len();
+                if avail < needed {
+                    return Err(ServeError::KvPoolExhausted {
+                        requested: needed as u32,
+                        free: avail as u32,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies all active KV state for `seq_id` (paged blocks or linear buffers + sequence metadata)
+    /// from device memory to host RAM and immediately frees `seq_id` from all device pools.
+    ///
+    /// Transactional: if any D2H transfer fails, `seq_id` remains untouched on device.
+    pub fn offload_sequence_to_host(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+    ) -> ServeResult<OffloadedKvSequence> {
+        let offloaded = self.capture_sequence_to_host(ctx, seq_id)?;
+        self.free_sequence(seq_id);
+        Ok(offloaded)
+    }
+
+    /// Restores a host-offloaded sequence into `seq_id` with bit-exact raw H2D uploads.
+    ///
+    /// Validates layout/codec compatibility first, frees any stale `seq_id`, transactionally
+    /// pre-checks free physical block availability across ALL layers (returning
+    /// [`ServeError::KvPoolExhausted`] with 0 leaked blocks if insufficient), allocates fresh
+    /// physical pages, uploads exact raw bytes H2D, and restores exact sequence metadata.
+    pub fn restore_sequence_from_host(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+        offloaded: &OffloadedKvSequence,
+    ) -> ServeResult<()> {
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.restore_sequence_from_host(ctx, seq_id, offloaded);
+        }
+        self.validate_offloaded_sequence(offloaded)?;
+        self.free_sequence(seq_id);
+        self.check_restore_capacity(offloaded)?;
+
+        match &offloaded.payload {
+            OffloadedKvPayload::Paged {
+                layer_kv_lens,
+                layer_evictions,
+                seen_len,
+                layers,
+                ..
+            } => {
+                let mut dst_block_tables = Vec::with_capacity(self.num_layers);
+                for (li, layer) in layers.iter().enumerate() {
+                    let needed = layer.block_count();
+                    let mut bt = Vec::with_capacity(needed);
+                    for _ in 0..needed {
+                        bt.push(
+                            self.paged_pools[li]
+                                .free_blocks
+                                .pop_front()
+                                .expect("checked free_blocks.len() >= needed"),
+                        );
+                    }
+                    dst_block_tables.push(bt);
+                }
+
+                for (li, layer) in layers.iter().enumerate() {
+                    if let Err(err) = self.paged_pools[li].upload_offloaded_blocks(
+                        ctx,
+                        &dst_block_tables[li],
+                        layer,
+                    ) {
+                        for (r_li, r_bt) in dst_block_tables.into_iter().enumerate() {
+                            for bid in r_bt {
+                                self.paged_pools[r_li].free_blocks.push_back(bid);
+                            }
+                        }
+                        return Err(err);
+                    }
+                }
+
+                self.sequences.insert(
+                    seq_id,
+                    SeqMeta {
+                        layer_block_tables: dst_block_tables,
+                        layer_kv_lens: layer_kv_lens.clone(),
+                        layer_pending_slots: vec![Vec::new(); self.num_layers],
+                        layer_pending_start_lens: vec![0; self.num_layers],
+                        layer_evictions: layer_evictions.clone(),
+                        seen_len: *seen_len,
+                        linear_layers: Vec::new(),
+                    },
+                );
+                Ok(())
+            }
+            OffloadedKvPayload::Linear {
+                layer_kv_lens,
+                layer_evictions,
+                seen_len,
+                layers,
+                ..
+            } => {
+                let mut linear_layers = Vec::with_capacity(self.num_layers);
+                for layer in layers {
+                    let k_sink = layer
+                        .k_sink
+                        .as_ref()
+                        .map(|b| b.to_device(ctx))
+                        .transpose()?;
+                    let v_sink = layer
+                        .v_sink
+                        .as_ref()
+                        .map(|b| b.to_device(ctx))
+                        .transpose()?;
+                    let k_win = layer
+                        .k_win
+                        .as_ref()
+                        .map(|b| b.to_device(ctx))
+                        .transpose()?;
+                    let v_win = layer
+                        .v_win
+                        .as_ref()
+                        .map(|b| b.to_device(ctx))
+                        .transpose()?;
+                    linear_layers.push(SeqLayerLinearKv {
+                        k_sink,
+                        v_sink,
+                        k_win,
+                        v_win,
+                        evictions: layer.evictions,
+                    });
+                }
+                self.sequences.insert(
+                    seq_id,
+                    SeqMeta {
+                        layer_block_tables: vec![Vec::new(); self.num_layers],
+                        layer_kv_lens: layer_kv_lens.clone(),
+                        layer_pending_slots: vec![Vec::new(); self.num_layers],
+                        layer_pending_start_lens: vec![0; self.num_layers],
+                        layer_evictions: layer_evictions.clone(),
+                        seen_len: *seen_len,
+                        linear_layers,
+                    },
+                );
+                Ok(())
+            }
+            OffloadedKvPayload::DuoSplit { .. } => unreachable!(),
+        }
     }
 
     pub fn kv_seq_len(&self, seq_id: u64) -> usize {

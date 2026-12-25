@@ -24,8 +24,99 @@ use synop_compute::{
 use synop_dtype::ScalarDType;
 
 use crate::core::sched::{ServeError, ServeResult};
-use crate::exec::composable_kv::cache::copy_tensor_block_d2d;
+use crate::exec::composable_kv::cache::{
+    copy_tensor_block_d2d, copy_tensor_block_d2h, copy_tensor_block_h2d, tensor_block_bytes,
+};
 use crate::exec::composable_kv::spec::KvCompressionCodec;
+
+#[derive(Clone, Debug)]
+struct OffloadedMlaTqBlock {
+    k_packed: Vec<u8>,
+    v_packed: Vec<u8>,
+    k_norms: Vec<u8>,
+    v_norms: Vec<u8>,
+    k_qjl_signs: Option<Vec<u8>>,
+    k_qjl_gammas: Option<Vec<u8>>,
+    k_pe: Option<Vec<u8>>,
+}
+
+impl OffloadedMlaTqBlock {
+    fn host_bytes(&self) -> usize {
+        self.k_packed.len()
+            + self.v_packed.len()
+            + self.k_norms.len()
+            + self.v_norms.len()
+            + self.k_qjl_signs.as_ref().map_or(0, Vec::len)
+            + self.k_qjl_gammas.as_ref().map_or(0, Vec::len)
+            + self.k_pe.as_ref().map_or(0, Vec::len)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum OffloadedMlaLayer {
+    FusedF32 {
+        blocks: Vec<Vec<u8>>,
+    },
+    SplitF32 {
+        c_kv_blocks: Vec<Vec<u8>>,
+        k_pe_blocks: Option<Vec<Vec<u8>>>,
+    },
+    TurboQuantLatent {
+        config: TurboQuantConfig,
+        storage_r: usize,
+        blocks: Vec<OffloadedMlaTqBlock>,
+    },
+}
+
+impl OffloadedMlaLayer {
+    fn host_bytes(&self) -> usize {
+        match self {
+            Self::FusedF32 { blocks } => blocks.iter().map(Vec::len).sum(),
+            Self::SplitF32 {
+                c_kv_blocks,
+                k_pe_blocks,
+            } => {
+                c_kv_blocks.iter().map(Vec::len).sum::<usize>()
+                    + k_pe_blocks
+                        .as_ref()
+                        .map_or(0, |bs| bs.iter().map(Vec::len).sum())
+            }
+            Self::TurboQuantLatent { blocks, .. } => {
+                blocks.iter().map(OffloadedMlaTqBlock::host_bytes).sum()
+            }
+        }
+    }
+}
+
+/// Host-RAM snapshot of a preempted [`MlaLatentKvCache`] sequence across all layers and pages.
+#[derive(Clone, Debug)]
+pub struct OffloadedMlaSequence {
+    num_layers: usize,
+    kv_lora_rank: usize,
+    qk_rope_head_dim: usize,
+    block_size: usize,
+    codec: KvCompressionCodec,
+    kv_len: usize,
+    num_blocks: usize,
+    layers: Vec<OffloadedMlaLayer>,
+}
+
+impl OffloadedMlaSequence {
+    /// Total raw latent KV payload bytes held in host RAM.
+    pub fn host_bytes(&self) -> usize {
+        self.layers.iter().map(OffloadedMlaLayer::host_bytes).sum()
+    }
+
+    /// Number of cached tokens stored in this offloaded MLA sequence.
+    pub fn kv_len(&self) -> usize {
+        self.kv_len
+    }
+
+    /// Number of physical pages per layer required to restore this sequence.
+    pub fn num_blocks(&self) -> usize {
+        self.num_blocks
+    }
+}
 
 /// Live memory and compression telemetry for [`MlaLatentKvCache`].
 #[derive(Clone, Debug)]
@@ -98,6 +189,317 @@ impl LatentLayerPool {
                 }
                 Ok(())
             }
+        }
+    }
+
+    fn offload_blocks(
+        &self,
+        ctx: &ComputeContext,
+        block_table: &[i32],
+    ) -> ServeResult<OffloadedMlaLayer> {
+        match self {
+            Self::FusedF32 { buf } => {
+                let blk_bytes = tensor_block_bytes(buf)?;
+                let mut blocks = Vec::with_capacity(block_table.len());
+                for &bid in block_table {
+                    if bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in MLA FusedF32 D2H offload",
+                        ));
+                    }
+                    blocks.push(copy_tensor_block_d2h(ctx, buf, bid as usize, blk_bytes)?);
+                }
+                Ok(OffloadedMlaLayer::FusedF32 { blocks })
+            }
+            Self::SplitF32 { c_kv, k_pe } => {
+                let c_blk = tensor_block_bytes(c_kv)?;
+                let pe_blk = k_pe.as_ref().map(tensor_block_bytes).transpose()?;
+                let mut c_kv_blocks = Vec::with_capacity(block_table.len());
+                let mut k_pe_blocks = if k_pe.is_some() {
+                    Some(Vec::with_capacity(block_table.len()))
+                } else {
+                    None
+                };
+                for &bid in block_table {
+                    if bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in MLA SplitF32 D2H offload",
+                        ));
+                    }
+                    let b = bid as usize;
+                    c_kv_blocks.push(copy_tensor_block_d2h(ctx, c_kv, b, c_blk)?);
+                    if let (Some(pe), Some(sz), Some(dst)) =
+                        (k_pe.as_ref(), pe_blk, k_pe_blocks.as_mut())
+                    {
+                        dst.push(copy_tensor_block_d2h(ctx, pe, b, sz)?);
+                    }
+                }
+                Ok(OffloadedMlaLayer::SplitF32 {
+                    c_kv_blocks,
+                    k_pe_blocks,
+                })
+            }
+            Self::TurboQuantLatent {
+                tq,
+                k_pe,
+                storage_r,
+            } => {
+                let kp_blk = tensor_block_bytes(&tq.k_packed)?;
+                let vp_blk = tensor_block_bytes(&tq.v_packed)?;
+                let kn_blk = tensor_block_bytes(&tq.k_norms)?;
+                let vn_blk = tensor_block_bytes(&tq.v_norms)?;
+                let qs_blk = tq.k_qjl_signs.as_ref().map(tensor_block_bytes).transpose()?;
+                let qg_blk = tq
+                    .k_qjl_gammas
+                    .as_ref()
+                    .map(tensor_block_bytes)
+                    .transpose()?;
+                let pe_blk = k_pe.as_ref().map(tensor_block_bytes).transpose()?;
+                let mut blocks = Vec::with_capacity(block_table.len());
+                for &bid in block_table {
+                    if bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in MLA TurboQuant D2H offload",
+                        ));
+                    }
+                    let b = bid as usize;
+                    let k_packed = copy_tensor_block_d2h(ctx, &tq.k_packed, b, kp_blk)?;
+                    let v_packed = copy_tensor_block_d2h(ctx, &tq.v_packed, b, vp_blk)?;
+                    let k_norms = copy_tensor_block_d2h(ctx, &tq.k_norms, b, kn_blk)?;
+                    let v_norms = copy_tensor_block_d2h(ctx, &tq.v_norms, b, vn_blk)?;
+                    let k_qjl_signs = match (tq.k_qjl_signs.as_ref(), qs_blk) {
+                        (Some(s), Some(sz)) => Some(copy_tensor_block_d2h(ctx, s, b, sz)?),
+                        _ => None,
+                    };
+                    let k_qjl_gammas = match (tq.k_qjl_gammas.as_ref(), qg_blk) {
+                        (Some(g), Some(sz)) => Some(copy_tensor_block_d2h(ctx, g, b, sz)?),
+                        _ => None,
+                    };
+                    let k_pe_b = match (k_pe.as_ref(), pe_blk) {
+                        (Some(pe), Some(sz)) => Some(copy_tensor_block_d2h(ctx, pe, b, sz)?),
+                        _ => None,
+                    };
+                    blocks.push(OffloadedMlaTqBlock {
+                        k_packed,
+                        v_packed,
+                        k_norms,
+                        v_norms,
+                        k_qjl_signs,
+                        k_qjl_gammas,
+                        k_pe: k_pe_b,
+                    });
+                }
+                Ok(OffloadedMlaLayer::TurboQuantLatent {
+                    config: tq.config,
+                    storage_r: *storage_r,
+                    blocks,
+                })
+            }
+        }
+    }
+
+    fn validate_offloaded_layer(
+        &self,
+        offloaded: &OffloadedMlaLayer,
+        expected_blocks: usize,
+    ) -> ServeResult<()> {
+        match (self, offloaded) {
+            (Self::FusedF32 { buf }, OffloadedMlaLayer::FusedF32 { blocks }) => {
+                if blocks.len() != expected_blocks {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded MLA FusedF32 block count mismatch on restore",
+                    });
+                }
+                let blk_bytes = tensor_block_bytes(buf)?;
+                if blocks.iter().any(|b| b.len() != blk_bytes) {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded MLA FusedF32 block byte size mismatch on restore",
+                    });
+                }
+                Ok(())
+            }
+            (
+                Self::SplitF32 { c_kv, k_pe },
+                OffloadedMlaLayer::SplitF32 {
+                    c_kv_blocks,
+                    k_pe_blocks,
+                },
+            ) => {
+                if c_kv_blocks.len() != expected_blocks {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded MLA SplitF32 block count mismatch on restore",
+                    });
+                }
+                let c_blk = tensor_block_bytes(c_kv)?;
+                if c_kv_blocks.iter().any(|b| b.len() != c_blk) {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded MLA SplitF32 c_kv block size mismatch on restore",
+                    });
+                }
+                match (k_pe.as_ref(), k_pe_blocks.as_ref()) {
+                    (Some(pe), Some(pe_bs)) => {
+                        let pe_blk = tensor_block_bytes(pe)?;
+                        if pe_bs.len() != expected_blocks || pe_bs.iter().any(|b| b.len() != pe_blk)
+                        {
+                            return Err(ServeError::InvalidConfig {
+                                reason: "offloaded MLA SplitF32 k_pe block size mismatch on restore",
+                            });
+                        }
+                    }
+                    (None, None) => {}
+                    _ => {
+                        return Err(ServeError::InvalidConfig {
+                            reason: "offloaded MLA SplitF32 k_pe presence mismatch on restore",
+                        });
+                    }
+                }
+                Ok(())
+            }
+            (
+                Self::TurboQuantLatent {
+                    tq,
+                    k_pe,
+                    storage_r,
+                },
+                OffloadedMlaLayer::TurboQuantLatent {
+                    config,
+                    storage_r: off_sr,
+                    blocks,
+                },
+            ) => {
+                if *config != tq.config || *off_sr != *storage_r || blocks.len() != expected_blocks {
+                    return Err(ServeError::InvalidConfig {
+                        reason: "offloaded MLA TurboQuant config or block count mismatch on restore",
+                    });
+                }
+                let kp_blk = tensor_block_bytes(&tq.k_packed)?;
+                let vp_blk = tensor_block_bytes(&tq.v_packed)?;
+                let kn_blk = tensor_block_bytes(&tq.k_norms)?;
+                let vn_blk = tensor_block_bytes(&tq.v_norms)?;
+                let qs_blk = tq.k_qjl_signs.as_ref().map(tensor_block_bytes).transpose()?;
+                let qg_blk = tq
+                    .k_qjl_gammas
+                    .as_ref()
+                    .map(tensor_block_bytes)
+                    .transpose()?;
+                let pe_blk = k_pe.as_ref().map(tensor_block_bytes).transpose()?;
+                for blk in blocks {
+                    if blk.k_packed.len() != kp_blk
+                        || blk.v_packed.len() != vp_blk
+                        || blk.k_norms.len() != kn_blk
+                        || blk.v_norms.len() != vn_blk
+                        || blk.k_qjl_signs.as_ref().map(Vec::len) != qs_blk
+                        || blk.k_qjl_gammas.as_ref().map(Vec::len) != qg_blk
+                        || blk.k_pe.as_ref().map(Vec::len) != pe_blk
+                    {
+                        return Err(ServeError::InvalidConfig {
+                            reason: "offloaded MLA TurboQuant block byte size mismatch on restore",
+                        });
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(ServeError::InvalidConfig {
+                reason: "offloaded MLA layer storage variant mismatch on restore",
+            }),
+        }
+    }
+
+    fn upload_offloaded_blocks(
+        &mut self,
+        ctx: &ComputeContext,
+        dst_blocks: &[i32],
+        offloaded: &OffloadedMlaLayer,
+    ) -> ServeResult<()> {
+        match (self, offloaded) {
+            (Self::FusedF32 { buf }, OffloadedMlaLayer::FusedF32 { blocks }) => {
+                let blk_bytes = tensor_block_bytes(buf)?;
+                for (&dst_bid, src) in dst_blocks.iter().zip(blocks.iter()) {
+                    if dst_bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in MLA FusedF32 H2D restore",
+                        ));
+                    }
+                    copy_tensor_block_h2d(ctx, buf, dst_bid as usize, blk_bytes, src)?;
+                }
+                Ok(())
+            }
+            (
+                Self::SplitF32 { c_kv, k_pe },
+                OffloadedMlaLayer::SplitF32 {
+                    c_kv_blocks,
+                    k_pe_blocks,
+                },
+            ) => {
+                let c_blk = tensor_block_bytes(c_kv)?;
+                let pe_blk = k_pe.as_ref().map(tensor_block_bytes).transpose()?;
+                for (idx, &dst_bid) in dst_blocks.iter().enumerate() {
+                    if dst_bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in MLA SplitF32 H2D restore",
+                        ));
+                    }
+                    let b = dst_bid as usize;
+                    copy_tensor_block_h2d(ctx, c_kv, b, c_blk, &c_kv_blocks[idx])?;
+                    if let (Some(pe), Some(sz), Some(pe_bs)) =
+                        (k_pe.as_mut(), pe_blk, k_pe_blocks.as_ref())
+                    {
+                        copy_tensor_block_h2d(ctx, pe, b, sz, &pe_bs[idx])?;
+                    }
+                }
+                Ok(())
+            }
+            (
+                Self::TurboQuantLatent { tq, k_pe, .. },
+                OffloadedMlaLayer::TurboQuantLatent { blocks, .. },
+            ) => {
+                let kp_blk = tensor_block_bytes(&tq.k_packed)?;
+                let vp_blk = tensor_block_bytes(&tq.v_packed)?;
+                let kn_blk = tensor_block_bytes(&tq.k_norms)?;
+                let vn_blk = tensor_block_bytes(&tq.v_norms)?;
+                let qs_blk = tq.k_qjl_signs.as_ref().map(tensor_block_bytes).transpose()?;
+                let qg_blk = tq
+                    .k_qjl_gammas
+                    .as_ref()
+                    .map(tensor_block_bytes)
+                    .transpose()?;
+                let pe_blk = k_pe.as_ref().map(tensor_block_bytes).transpose()?;
+                for (&dst_bid, blk) in dst_blocks.iter().zip(blocks.iter()) {
+                    if dst_bid < 0 {
+                        return Err(ServeError::InvalidPageRange(
+                            "negative physical block index in MLA TurboQuant H2D restore",
+                        ));
+                    }
+                    let b = dst_bid as usize;
+                    copy_tensor_block_h2d(ctx, &mut tq.k_packed, b, kp_blk, &blk.k_packed)?;
+                    copy_tensor_block_h2d(ctx, &mut tq.v_packed, b, vp_blk, &blk.v_packed)?;
+                    copy_tensor_block_h2d(ctx, &mut tq.k_norms, b, kn_blk, &blk.k_norms)?;
+                    copy_tensor_block_h2d(ctx, &mut tq.v_norms, b, vn_blk, &blk.v_norms)?;
+                    if let (Some(s), Some(sz), Some(src)) = (
+                        tq.k_qjl_signs.as_mut(),
+                        qs_blk,
+                        blk.k_qjl_signs.as_deref(),
+                    ) {
+                        copy_tensor_block_h2d(ctx, s, b, sz, src)?;
+                    }
+                    if let (Some(g), Some(sz), Some(src)) = (
+                        tq.k_qjl_gammas.as_mut(),
+                        qg_blk,
+                        blk.k_qjl_gammas.as_deref(),
+                    ) {
+                        copy_tensor_block_h2d(ctx, g, b, sz, src)?;
+                    }
+                    if let (Some(pe), Some(sz), Some(src)) =
+                        (k_pe.as_mut(), pe_blk, blk.k_pe.as_deref())
+                    {
+                        copy_tensor_block_h2d(ctx, pe, b, sz, src)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(ServeError::InvalidConfig {
+                reason: "offloaded MLA layer storage variant mismatch during H2D upload",
+            }),
         }
     }
 }
@@ -279,6 +681,104 @@ impl MlaLatentKvCache {
             MlaSeqMeta {
                 block_table: dst_block_table,
                 kv_len: src_kv_len,
+                pending_slots: Vec::new(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Copies all active latent KV pages for `seq_id` across all layers into host RAM and
+    /// immediately frees `seq_id`'s physical pages back to the pool.
+    ///
+    /// Transactional: if any D2H copy fails, `seq_id` remains intact on device.
+    pub fn offload_sequence_to_host(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+    ) -> ServeResult<OffloadedMlaSequence> {
+        let (block_table, kv_len) = {
+            let seq = self.sequences.get(&seq_id).ok_or(ServeError::InvalidConfig {
+                reason: "unknown seq_id in MlaLatentKvCache::offload_sequence_to_host",
+            })?;
+            (seq.block_table.clone(), seq.kv_len)
+        };
+        let mut layers = Vec::with_capacity(self.num_layers);
+        for pool in &self.pools {
+            layers.push(pool.offload_blocks(ctx, &block_table)?);
+        }
+        let num_blocks = block_table.len();
+        self.free_sequence(seq_id);
+        Ok(OffloadedMlaSequence {
+            num_layers: self.num_layers,
+            kv_lora_rank: self.kv_lora_rank,
+            qk_rope_head_dim: self.qk_rope_head_dim,
+            block_size: self.block_size,
+            codec: self.codec,
+            kv_len,
+            num_blocks,
+            layers,
+        })
+    }
+
+    /// Transactionally restores an [`OffloadedMlaSequence`] from host RAM into `seq_id`.
+    ///
+    /// Validates layout/codec compatibility first, frees any stale `seq_id`, pre-checks physical
+    /// page capacity (returning [`ServeError::KvPoolExhausted`] with 0 leaked blocks if
+    /// insufficient), allocates fresh pages, uploads exact raw bytes H2D, and restores metadata.
+    pub fn restore_sequence_from_host(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+        offloaded: &OffloadedMlaSequence,
+    ) -> ServeResult<()> {
+        if offloaded.num_layers != self.num_layers
+            || offloaded.kv_lora_rank != self.kv_lora_rank
+            || offloaded.qk_rope_head_dim != self.qk_rope_head_dim
+            || offloaded.block_size != self.block_size
+            || offloaded.codec != self.codec
+            || offloaded.layers.len() != self.num_layers
+        {
+            return Err(ServeError::InvalidConfig {
+                reason: "offloaded MLA sequence configuration mismatch on restore",
+            });
+        }
+        for (li, pool) in self.pools.iter().enumerate() {
+            pool.validate_offloaded_layer(&offloaded.layers[li], offloaded.num_blocks)?;
+        }
+
+        self.free_sequence(seq_id);
+
+        let needed = offloaded.num_blocks;
+        let avail = self.free_blocks.len();
+        if avail < needed {
+            return Err(ServeError::KvPoolExhausted {
+                requested: needed as u32,
+                free: avail as u32,
+            });
+        }
+        let mut dst_block_table = Vec::with_capacity(needed);
+        for _ in 0..needed {
+            dst_block_table.push(
+                self.free_blocks
+                    .pop_front()
+                    .expect("checked free_blocks.len() >= needed"),
+            );
+        }
+        for (li, pool) in self.pools.iter_mut().enumerate() {
+            if let Err(err) =
+                pool.upload_offloaded_blocks(ctx, &dst_block_table, &offloaded.layers[li])
+            {
+                for bid in dst_block_table {
+                    self.free_blocks.push_back(bid);
+                }
+                return Err(err);
+            }
+        }
+        self.sequences.insert(
+            seq_id,
+            MlaSeqMeta {
+                block_table: dst_block_table,
+                kv_len: offloaded.kv_len,
                 pending_slots: Vec::new(),
             },
         );

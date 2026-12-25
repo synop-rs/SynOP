@@ -63,8 +63,9 @@ pub use crate::exec::gov_and_transport::{
 pub use crate::exec::composable_kv::{
     AttentionExecutionMode, ComposableKvCache, ComposableKvStats, DuoHeadProfile,
     DuoLayerHeadSpec, FastKvTspConfig, KvCompressionCodec, KvPruningPolicy, KvScorePoolMode,
-    LayerKvConfig, MlaLatentKvCache, MlaLatentKvStats, RecurrentLayerState, RecurrentSeqSnapshot,
-    RecurrentStatePool, ServingComboSpec, SnapKvConfig,
+    LayerKvConfig, MlaLatentKvCache, MlaLatentKvStats, OffloadedKvSequence, OffloadedMlaSequence,
+    OffloadedRecurrentSequence, RecurrentLayerState, RecurrentSeqSnapshot, RecurrentStatePool,
+    ServingComboSpec, SnapKvConfig,
 };
 pub use crate::exec::pipeline::{
     AutoregressivePipeline, DenoisingFlowPipeline, DiscreteDiffusionMode,

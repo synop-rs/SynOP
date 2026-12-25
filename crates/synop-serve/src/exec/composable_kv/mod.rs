@@ -15,11 +15,13 @@ pub mod policy;
 pub mod recurrent_pool;
 pub mod spec;
 
-pub use cache::{ComposableKvCache, ComposableKvStats};
-pub use mla_cache::{MlaLatentKvCache, MlaLatentKvStats};
+pub use cache::{ComposableKvCache, ComposableKvStats, OffloadedKvSequence};
+pub use mla_cache::{MlaLatentKvCache, MlaLatentKvStats, OffloadedMlaSequence};
 pub use policy::{
     DuoHeadProfile, DuoLayerHeadSpec, FastKvTspConfig, KvPruningPolicy, KvScorePoolMode,
     SnapKvConfig,
 };
-pub use recurrent_pool::{RecurrentLayerState, RecurrentSeqSnapshot, RecurrentStatePool};
+pub use recurrent_pool::{
+    OffloadedRecurrentSequence, RecurrentLayerState, RecurrentSeqSnapshot, RecurrentStatePool,
+};
 pub use spec::{AttentionExecutionMode, KvCompressionCodec, LayerKvConfig, ServingComboSpec};
