@@ -452,9 +452,8 @@ def load(f: Any, map_location: Optional[str] = None) -> Any:
     from synop.io_pytorch import is_pytorch_zip_checkpoint, load_pytorch_checkpoint
 
     if isinstance(f, str) and f.endswith(".safetensors"):
-        from synop._core import io as _sio
-        if hasattr(_sio, "load_safetensors"):
-            return _sio.load_safetensors(f)
+        from synop.hf_loader import load_safetensors_file
+        return load_safetensors_file(f, device=str(map_location) if map_location is not None else "cpu")
     if is_pytorch_zip_checkpoint(f):
         return load_pytorch_checkpoint(f, map_location=map_location)
     if hasattr(f, "read"):

@@ -923,6 +923,14 @@ class RNNCell(Module):
         return _from_np(out.astype(np.float32), device=_tensor_device(x))
 
 
+def _tape_gate_slice(tape: Any, gates: Any, num_gates: int, idx: int, hidden: int):
+    """Differentiably extracts gate block `idx` of size `hidden` from `[B, num_gates*hidden]` via constant selector."""
+    sel = np.zeros((num_gates * hidden, hidden), dtype=np.float32)
+    sel[idx * hidden : (idx + 1) * hidden, :] = np.eye(hidden, dtype=np.float32)
+    s_leaf = tape.leaf(_from_np(sel), requires_grad=False)
+    return tape.matmul(gates, s_leaf, False)
+
+
 class LSTMCell(Module):
     def __init__(self, input_size: int, hidden_size: int, bias: bool = True) -> None:
         super().__init__()
@@ -935,6 +943,35 @@ class LSTMCell(Module):
         self.bias_hh = _np_to_param(rng.uniform(-k, k, size=(4 * self.hidden_size,))) if bias else None
 
     def forward(self, x: Any, hx: Optional[Tuple[Any, Any]] = None):
+        if self._should_track(x) or isinstance(x, _TrackedTensor) or (hx is not None and (isinstance(hx[0], _TrackedTensor) or isinstance(hx[1], _TrackedTensor))):
+            eng = get_active_engine()
+            tape = eng.ensure_tape()
+            tx = x if isinstance(x, _TrackedTensor) else tape.leaf(x, requires_grad=False)
+            b = int(tx.tensor().shape[0])
+            if hx is None:
+                th = tape.leaf(Tensor.zeros([b, self.hidden_size]), requires_grad=False)
+                tc = tape.leaf(Tensor.zeros([b, self.hidden_size]), requires_grad=False)
+            else:
+                th = hx[0] if isinstance(hx[0], _TrackedTensor) else tape.leaf(hx[0], requires_grad=False)
+                tc = hx[1] if isinstance(hx[1], _TrackedTensor) else tape.leaf(hx[1], requires_grad=False)
+            w_ih = tape.leaf(self.weight_ih.data, requires_grad=self.weight_ih.requires_grad)
+            w_hh = tape.leaf(self.weight_hh.data, requires_grad=self.weight_hh.requires_grad)
+            eng.record_param_leaf(self.weight_ih, w_ih)
+            eng.record_param_leaf(self.weight_hh, w_hh)
+            gates = tape.add(tape.matmul(tx, w_ih, True), tape.matmul(th, w_hh, True))
+            if self.bias_ih is not None and self.bias_hh is not None:
+                b_ih = tape.leaf(self.bias_ih.data, requires_grad=self.bias_ih.requires_grad)
+                b_hh = tape.leaf(self.bias_hh.data, requires_grad=self.bias_hh.requires_grad)
+                eng.record_param_leaf(self.bias_ih, b_ih)
+                eng.record_param_leaf(self.bias_hh, b_hh)
+                gates = tape.add_bias(tape.add_bias(gates, b_ih, 1), b_hh, 1)
+            gi = tape.sigmoid(_tape_gate_slice(tape, gates, 4, 0, self.hidden_size))
+            gf = tape.sigmoid(_tape_gate_slice(tape, gates, 4, 1, self.hidden_size))
+            gg = tape.tanh(_tape_gate_slice(tape, gates, 4, 2, self.hidden_size))
+            go = tape.sigmoid(_tape_gate_slice(tape, gates, 4, 3, self.hidden_size))
+            cy = tape.add(tape.mul(gf, tc), tape.mul(gi, gg))
+            hy = tape.mul(go, tape.tanh(cy))
+            return hy, cy
         xa = _to_np(x, dtype=np.float64)
         if hx is None:
             h = np.zeros((xa.shape[0], self.hidden_size), dtype=np.float64)
@@ -963,6 +1000,33 @@ class GRUCell(Module):
         self.bias_hh = _np_to_param(rng.uniform(-k, k, size=(3 * self.hidden_size,))) if bias else None
 
     def forward(self, x: Any, hx: Any = None):
+        if self._should_track(x) or isinstance(x, _TrackedTensor) or isinstance(hx, _TrackedTensor):
+            eng = get_active_engine()
+            tape = eng.ensure_tape()
+            tx = x if isinstance(x, _TrackedTensor) else tape.leaf(x, requires_grad=False)
+            b = int(tx.tensor().shape[0])
+            th = tape.leaf(Tensor.zeros([b, self.hidden_size]), requires_grad=False) if hx is None else (hx if isinstance(hx, _TrackedTensor) else tape.leaf(hx, requires_grad=False))
+            w_ih = tape.leaf(self.weight_ih.data, requires_grad=self.weight_ih.requires_grad)
+            w_hh = tape.leaf(self.weight_hh.data, requires_grad=self.weight_hh.requires_grad)
+            eng.record_param_leaf(self.weight_ih, w_ih)
+            eng.record_param_leaf(self.weight_hh, w_hh)
+            gi = tape.matmul(tx, w_ih, True)
+            gh = tape.matmul(th, w_hh, True)
+            if self.bias_ih is not None and self.bias_hh is not None:
+                b_ih = tape.leaf(self.bias_ih.data, requires_grad=self.bias_ih.requires_grad)
+                b_hh = tape.leaf(self.bias_hh.data, requires_grad=self.bias_hh.requires_grad)
+                eng.record_param_leaf(self.bias_ih, b_ih)
+                eng.record_param_leaf(self.bias_hh, b_hh)
+                gi = tape.add_bias(gi, b_ih, 1)
+                gh = tape.add_bias(gh, b_hh, 1)
+            ri, zi, ni = _tape_gate_slice(tape, gi, 3, 0, self.hidden_size), _tape_gate_slice(tape, gi, 3, 1, self.hidden_size), _tape_gate_slice(tape, gi, 3, 2, self.hidden_size)
+            rh, zh, nh = _tape_gate_slice(tape, gh, 3, 0, self.hidden_size), _tape_gate_slice(tape, gh, 3, 1, self.hidden_size), _tape_gate_slice(tape, gh, 3, 2, self.hidden_size)
+            r = tape.sigmoid(tape.add(ri, rh))
+            z = tape.sigmoid(tape.add(zi, zh))
+            n = tape.tanh(tape.add(ni, tape.mul(r, nh)))
+            ones = tape.leaf(Tensor.ones([b, self.hidden_size]), requires_grad=False)
+            hy = tape.add(tape.mul(tape.sub(ones, z), n), tape.mul(z, th))
+            return hy
         xa = _to_np(x, dtype=np.float64)
         h = np.zeros((xa.shape[0], self.hidden_size), dtype=np.float64) if hx is None else _to_np(hx, dtype=np.float64)
         gi = xa @ _to_np(self.weight_ih.data, dtype=np.float64).T

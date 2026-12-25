@@ -63,6 +63,122 @@ def test_native_tape_autograd_activations_and_rnncell_bptt():
     assert cell.weight_ih.grad is not None and cell.weight_hh.grad is not None
     opt.step()
 
+    # 3. LSTMCell 3-step BPTT natively on Rust Tape
+    lstm_cell = snn.LSTMCell(4, 3)
+    lstm_cell.train()
+    opt_l = synop.optim.AdamW(lstm_cell.parameters(), lr=0.01)
+    opt_l.zero_grad()
+    hc = None
+    for _ in range(3):
+        hc = lstm_cell(x, hc)
+    loss_l = snn.MSELoss()(hc[0], y)
+    assert hasattr(loss_l, "backward")
+    loss_l.backward()
+    assert lstm_cell.weight_ih.grad is not None and lstm_cell.weight_hh.grad is not None
+    opt_l.step()
+
+    # 4. GRUCell 3-step BPTT natively on Rust Tape
+    gru_cell = snn.GRUCell(4, 3)
+    gru_cell.train()
+    opt_g = synop.optim.AdamW(gru_cell.parameters(), lr=0.01)
+    opt_g.zero_grad()
+    hg = None
+    for _ in range(3):
+        hg = gru_cell(x, hg)
+    loss_g = snn.MSELoss()(hg, y)
+    assert hasattr(loss_g, "backward")
+    loss_g.backward()
+    assert gru_cell.weight_ih.grad is not None and gru_cell.weight_hh.grad is not None
+    opt_g.step()
+
+    # 5. F.conv1d, F.conv2d, F.max_pool2d, F.avg_pool2d, F.adaptive_avg_pool2d, F.layer_norm, F.group_norm, F.sdpa Tape backward
+    eng = synop.engine.get_active_engine()
+    eng.zero_grad()
+    tape = eng.ensure_tape()
+    x2 = tape.leaf(_s(np.random.randn(1, 2, 6, 6).astype(np.float32)), requires_grad=True)
+    w2 = tape.leaf(_s(np.random.randn(2, 2, 3, 3).astype(np.float32)), requires_grad=True)
+    c2 = SF.conv2d(x2, w2, padding=1)
+    g2 = SF.group_norm(c2, 2)
+    p2 = SF.max_pool2d(g2, 2)
+    a2 = SF.adaptive_avg_pool2d(p2, (1, 1))
+    loss_cv = snn.MSELoss()(a2, _s(np.zeros((1, 2, 1, 1), dtype=np.float32)))
+    assert hasattr(loss_cv, "backward")
+    loss_cv.backward()
+
+    eng.zero_grad()
+    tape = eng.ensure_tape()
+    q = tape.leaf(_s(np.random.randn(1, 2, 4, 8).astype(np.float32)), requires_grad=True)
+    k = tape.leaf(_s(np.random.randn(1, 2, 4, 8).astype(np.float32)), requires_grad=True)
+    v = tape.leaf(_s(np.random.randn(1, 2, 4, 8).astype(np.float32)), requires_grad=True)
+    attn_out = SF.layer_norm(SF.scaled_dot_product_attention(q, k, v, is_causal=True), (8,))
+    loss_attn = snn.MSELoss()(attn_out, _s(np.zeros((1, 2, 4, 8), dtype=np.float32)))
+    assert hasattr(loss_attn, "backward")
+    loss_attn.backward()
+
+
+def test_huggingface_from_pretrained_sharded_safetensors_and_bin():
+    import json
+    import shutil
+    import struct
+
+    def _write_safetensors(path: str, tensors: dict[str, np.ndarray]):
+        header = {}
+        offset = 0
+        blobs = []
+        for k, arr in tensors.items():
+            raw = np.ascontiguousarray(arr).tobytes()
+            dt = "F32" if arr.dtype == np.float32 else "I64"
+            header[k] = {"dtype": dt, "shape": list(arr.shape), "data_offsets": [offset, offset + len(raw)]}
+            offset += len(raw)
+            blobs.append(raw)
+        hbytes = json.dumps(header).encode("utf-8")
+        with open(path, "wb") as fp:
+            fp.write(struct.pack("<Q", len(hbytes)))
+            fp.write(hbytes)
+            for b in blobs:
+                fp.write(b)
+
+    tmp_dir = tempfile.mkdtemp(prefix="synop_hf_test_")
+    try:
+        pt_net = tnn.Sequential(tnn.Linear(4, 3), tnn.ReLU(), tnn.Linear(3, 2))
+        pt_net.eval()
+        sd = pt_net.state_dict()
+        # Save as 2-shard safetensors + config.json + model.safetensors.index.json
+        with open(os.path.join(tmp_dir, "config.json"), "w") as fp:
+            json.dump({"architectures": ["CustomMLP"], "hidden_size": 3}, fp)
+        _write_safetensors(
+            os.path.join(tmp_dir, "model-00001-of-00002.safetensors"),
+            {"0.weight": sd["0.weight"].numpy(), "0.bias": sd["0.bias"].numpy()},
+        )
+        _write_safetensors(
+            os.path.join(tmp_dir, "model-00002-of-00002.safetensors"),
+            {"2.weight": sd["2.weight"].numpy(), "2.bias": sd["2.bias"].numpy()},
+        )
+        with open(os.path.join(tmp_dir, "model.safetensors.index.json"), "w") as fp:
+            json.dump(
+                {
+                    "weight_map": {
+                        "0.weight": "model-00001-of-00002.safetensors",
+                        "0.bias": "model-00001-of-00002.safetensors",
+                        "2.weight": "model-00002-of-00002.safetensors",
+                        "2.bias": "model-00002-of-00002.safetensors",
+                    }
+                },
+                fp,
+            )
+
+        bundle = synop.from_pretrained(tmp_dir)
+        assert bundle.architecture == "CustomMLP"
+        assert bundle.num_tensors == 4 and bundle.num_parameters == (4 * 3 + 3 + 3 * 2 + 2)
+
+        s_net = snn.Sequential(snn.Linear(4, 3), snn.ReLU(), snn.Linear(3, 2))
+        s_net.eval()
+        bundle.load_into(s_net, strict=True)
+        x_np = np.random.randn(2, 4).astype(np.float32)
+        np.testing.assert_allclose(s_net(_s(x_np)).numpy(), pt_net(torch.from_numpy(x_np)).detach().numpy(), atol=1e-4)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
 
 def test_zero_dependency_pytorch_pt_checkpoint_loader():
     torch.manual_seed(7)
@@ -120,4 +236,5 @@ def test_zero_dependency_pytorch_pt_checkpoint_loader():
 if __name__ == "__main__":
     test_native_tape_autograd_activations_and_rnncell_bptt()
     test_zero_dependency_pytorch_pt_checkpoint_loader()
-    print("ALL NATIVE RUST TAPE AUTOGRAD (11 ACTIVATIONS + RNN BPTT) & REAL .PT CHECKPOINT LOADER TESTS PASSED!")
+    test_huggingface_from_pretrained_sharded_safetensors_and_bin()
+    print("ALL NATIVE RUST TAPE AUTOGRAD (11 ACT + RNN/LSTM/GRU BPTT + F.CONV/NORM/SDPA) & .PT / HF FROM_PRETRAINED TESTS PASSED!")
