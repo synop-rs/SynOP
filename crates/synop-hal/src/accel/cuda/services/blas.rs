@@ -163,6 +163,8 @@ impl CublasLtApiVTable {
     pub const PROBE_SPEC: DriverProbeSpec = DriverProbeSpec {
         driver_name: "cublasLt",
         linux_candidates: &[
+            "libcublasLt.so.13",
+            "/usr/local/cuda/lib64/libcublasLt.so.13",
             "libcublasLt.so.12",
             "/usr/local/cuda/lib64/libcublasLt.so.12",
             "/usr/local/cuda-12.4/targets/x86_64-linux/lib/libcublasLt.so.12",

@@ -758,7 +758,8 @@ fn test_layer2_unification_cached_cusolver_f64_device_csr_and_oot_linalg_backend
     use core::sync::atomic::{AtomicUsize, Ordering};
     use synop_hal::DeviceKind;
     use synop_tensor::{
-        cusolver_handle_creates, CsrMatrix, LinalgBackend, LinalgBackendRegistry, TensorResult,
+        cusolver_handle_creates, CsrMatrix, CudaSolverHandle, LinalgBackend, LinalgBackendRegistry,
+        TensorResult,
     };
 
     let gpu_id: u32 = std::env::var("SYNOP_SAFE_GPU_ID")
@@ -778,6 +779,10 @@ fn test_layer2_unification_cached_cusolver_f64_device_csr_and_oot_linalg_backend
     //    + Prove ServiceMap CudaSolverHandle is created ONCE per ComputeContext!
     // =========================================================================
     let handles_before = cusolver_handle_creates();
+    assert!(
+        gpu.service::<CudaSolverHandle>().is_none(),
+        "fresh ComputeContext must not pre-create CudaSolverHandle before first cuSOLVER op"
+    );
     let n = 12usize;
     let a_raw: Vec<f64> = det_vec(n * n, 9101, 1.0).into_iter().map(|v| v as f64).collect();
     // Make SPD matrix S = A^T A + 5 I in FP64
@@ -807,6 +812,9 @@ fn test_layer2_unification_cached_cusolver_f64_device_csr_and_oot_linalg_backend
     let chol_g = eng.cholesky(&gpu, &s_gpu, false).unwrap().to_f64_vec(&gpu).unwrap();
     let chol_err = max_diff_f64(&chol_c, &chol_g);
     assert!(chol_err < 1e-12, "FP64 Dpotrf err={chol_err:e}");
+    let cached_after_first = gpu
+        .service::<CudaSolverHandle>()
+        .expect("ServiceMap must cache CudaSolverHandle after first cuSOLVER op");
 
     // Dsyevd (Eigh FP64)
     let eig_c = eng.eigh(&cpu, &s_cpu).unwrap().eigenvalues.to_f64_vec(&cpu).unwrap();
@@ -832,11 +840,19 @@ fn test_layer2_unification_cached_cusolver_f64_device_csr_and_oot_linalg_backend
     let svd_err = max_diff_f64(&svd_c, &svd_g);
     assert!(svd_err < 1e-12, "FP64 Dgesvd err={svd_err:e}");
 
-    // Prove ServiceMap cached the CudaSolverHandle ONCE across all 5 GPU calls!
+    // Prove ServiceMap cached the exact same CudaSolverHandle instance across all 5 GPU calls
+    // (deterministic even when other test threads in this binary allocate their own contexts).
+    let cached_after_fifth = gpu
+        .service::<CudaSolverHandle>()
+        .expect("ServiceMap must retain cached CudaSolverHandle across all 5 cuSOLVER ops");
+    assert!(
+        Arc::ptr_eq(&cached_after_first, &cached_after_fifth),
+        "ServiceMap replaced CudaSolverHandle instead of reusing cached instance"
+    );
     let handles_created = cusolver_handle_creates() - handles_before;
-    assert_eq!(
-        handles_created, 1,
-        "Expected exactly 1 cached CudaSolverHandle creation, got {handles_created}"
+    assert!(
+        handles_created >= 1,
+        "Expected at least 1 CudaSolverHandle creation, got {handles_created}"
     );
 
     // =========================================================================

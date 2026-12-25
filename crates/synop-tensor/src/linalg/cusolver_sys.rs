@@ -174,6 +174,15 @@ impl CusolverDnVTable {
         CACHED_CUSOLVER
             .get_or_init(|| {
                 let candidates = [
+                    ("libcusolver.so.12", LibrarySearchPolicy::SystemOnly),
+                    (
+                        "/usr/local/cuda/lib64/libcusolver.so.12",
+                        LibrarySearchPolicy::ExplicitAbsPathOnly,
+                    ),
+                    (
+                        "/usr/local/cuda/targets/x86_64-linux/lib/libcusolver.so.12",
+                        LibrarySearchPolicy::ExplicitAbsPathOnly,
+                    ),
                     ("libcusolver.so.11", LibrarySearchPolicy::SystemOnly),
                     (
                         "/usr/local/cuda/targets/x86_64-linux/lib/libcusolver.so.11",

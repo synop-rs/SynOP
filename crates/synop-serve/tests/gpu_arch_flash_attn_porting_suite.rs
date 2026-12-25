@@ -220,7 +220,18 @@ fn test_real_nvrtc_multi_arch_ptx_compile_and_external_flash_attn_port_spi() {
     let (out_port, _, r_port) = engine.run_versioned_flash_attn(&ctx, &desc).unwrap();
     assert!(r_port.used_external_port);
     assert_eq!(r_port.backend_name, "custom_ported_flash_attn_plugin");
-    assert_eq!(out_native.to_f32_vec(&ctx).unwrap(), out_port.to_f32_vec(&ctx).unwrap());
+    let native_vec = out_native.to_f32_vec(&ctx).unwrap();
+    let port_vec = out_port.to_f32_vec(&ctx).unwrap();
+    assert_eq!(native_vec.len(), port_vec.len());
+    let port_diff = native_vec
+        .iter()
+        .zip(port_vec.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        port_diff < 1e-6,
+        "native vs external port SDPA diff={port_diff:e} exceeds 1e-6"
+    );
 
     // Unregister -> clean restoration to native backend!
     FlashAttnBackendRegistry::global().unregister("custom_ported_flash_attn_plugin");

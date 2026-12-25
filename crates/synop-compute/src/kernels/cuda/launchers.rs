@@ -260,7 +260,7 @@ pub fn select_sdpa_algorithm(
         }
     }
     if io_dtype == ScalarDType::F32 && head_dim == 64 && s_q >= 64 && valid_kv_len >= 64 {
-        if sm >= 80 {
+        if sm >= 80 && ctx.allow_tf32() {
             return SdpaAlgorithm::FlashMmaTf32;
         }
         if valid_kv_len > 2048 {

@@ -51,6 +51,8 @@ impl CufftApiVTable {
     pub const PROBE_SPEC: DriverProbeSpec = DriverProbeSpec {
         driver_name: "cufft",
         linux_candidates: &[
+            "libcufft.so.12",
+            "/usr/local/cuda/lib64/libcufft.so.12",
             "libcufft.so.11",
             "/usr/local/cuda/lib64/libcufft.so.11",
             "/usr/local/cuda-12.4/targets/x86_64-linux/lib/libcufft.so.11",
