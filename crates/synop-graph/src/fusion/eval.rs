@@ -131,9 +131,19 @@ fn eval_act_scalar(v: f32, tag: u8) -> f32 {
             let t = (K * (v + 0.044_715 * v * v * v)).tanh();
             0.5 * v * (1.0 + t)
         }
-        2 => v / (1.0 + (-v).exp()),
-        3 => 1.0 / (1.0 + (-v).exp()),
+        2 => v * stable_sigmoid_f32(v),
+        3 => stable_sigmoid_f32(v),
         _ => v.tanh(),
+    }
+}
+
+#[inline(always)]
+pub(crate) fn stable_sigmoid_f32(v: f32) -> f32 {
+    if v >= 0.0 {
+        1.0 / (1.0 + (-v).exp())
+    } else {
+        let e = v.exp();
+        e / (1.0 + e)
     }
 }
 
@@ -157,11 +167,11 @@ fn eval_act_bwd_scalar(dy: f32, v: f32, tag: u8) -> f32 {
             0.5 * (1.0 + t) + 0.5 * v * sech2 * d_inner
         }
         2 => {
-            let s = 1.0 / (1.0 + (-v).exp());
+            let s = stable_sigmoid_f32(v);
             s + v * s * (1.0 - s)
         }
         3 => {
-            let s = 1.0 / (1.0 + (-v).exp());
+            let s = stable_sigmoid_f32(v);
             s * (1.0 - s)
         }
         _ => {

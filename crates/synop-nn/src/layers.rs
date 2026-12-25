@@ -9,84 +9,62 @@ use synop_compute::{
 use synop_dtype::{CustomQuantId, QuantScheme, ScalarDType};
 
 /// Deterministic PRNG for bit-identical initial weights across CPU and GPU.
-/// Backed by SplitMix64 state with cached 53-bit paired Box-Muller Gaussian and unbiased Lemire
-/// bounded integers (preserves backward-compatible API while eliminating 50% Box-Muller waste).
+/// Delegates directly to L0 [`synop_dtype::PhiloxRng`] (unbiased Lemire bounded integers,
+/// 53-bit open `(0, 1)` uniforms, and L0 paired Box-Muller Gaussian sampling).
 pub struct SplitMix64 {
-    state: u64,
-    normal_spare: Option<f64>,
+    inner: synop_dtype::PhiloxRng,
 }
 
 impl SplitMix64 {
     pub const fn new(seed: u64) -> Self {
         Self {
-            state: seed,
-            normal_spare: None,
+            inner: synop_dtype::PhiloxRng::from_seed(seed, synop_dtype::RngDomain::WEIGHT_INIT),
         }
     }
 
-    /// Creates a `SplitMix64` seeded cleanly from a domain-separated L0 `PhiloxKey`.
+    /// Creates a stream seeded cleanly from a domain-separated L0 `PhiloxKey`.
     pub const fn from_philox_key(pk: synop_dtype::PhiloxKey) -> Self {
-        let s = synop_dtype::Philox4x32::sample_u64(pk, 0);
         Self {
-            state: s,
-            normal_spare: None,
+            inner: synop_dtype::PhiloxRng::from_key(pk),
         }
     }
 
+    #[inline]
     pub fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        self.inner.next_u64()
     }
 
     /// Strict open-interval `(0, 1)` uniform `f32` (24-bit).
+    #[inline]
     pub fn next_f32_open(&mut self) -> f32 {
-        let bits = (self.next_u64() >> 40) as u32;
-        ((bits as f32) + 0.5) / ((1u32 << 24) as f32)
+        self.inner.next_open01_f32()
     }
 
     /// Strict open-interval `(0, 1)` uniform `f64` (full 53-bit IEEE-754 mantissa).
+    #[inline]
     pub fn next_f64_open(&mut self) -> f64 {
-        let bits = self.next_u64() >> 11;
-        ((bits as f64) + 0.5) * (1.0f64 / 9_007_199_254_740_992.0f64)
+        self.inner.next_open01_f64()
     }
 
-    /// Unbiased bounded `u64` in `[0, bound)` via Lemire's exact 128-bit rejection method.
+    /// Unbiased bounded `u64` in `[0, bound)` via L0 Lemire's exact 128-bit rejection method.
+    #[inline]
     pub fn next_bounded_u64(&mut self, bound: u64) -> u64 {
-        if bound <= 1 {
-            return 0;
-        }
-        let threshold = bound.wrapping_neg() % bound;
-        loop {
-            let x = self.next_u64() as u128;
-            let m = x.wrapping_mul(bound as u128);
-            if (m as u64) >= threshold {
-                return (m >> 64) as u64;
-            }
-        }
+        self.inner.next_bounded_u64(bound)
     }
 
-    /// Standard normal sample scaled by `std` via 53-bit paired Box-Muller (caches `sin` spare).
+    /// Standard normal sample scaled by `std` via L0 [`synop_dtype::PhiloxRng::next_normal_f64`].
+    #[inline]
     pub fn next_normal(&mut self, std: f32) -> f32 {
-        let z = if let Some(spare) = self.normal_spare.take() {
-            spare
-        } else {
-            let u1 = self.next_f64_open();
-            let u2 = self.next_f64_open();
-            let r = (-2.0 * u1.ln()).sqrt();
-            let theta = core::f64::consts::TAU * u2;
-            self.normal_spare = Some(r * theta.sin());
-            r * theta.cos()
-        };
-        (z * (std as f64)) as f32
+        (self.inner.next_normal_f64() * (std as f64)) as f32
     }
 
     pub fn normal_vec(&mut self, len: usize, std: f32) -> Vec<f32> {
-        let mut out = Vec::with_capacity(len);
-        for _ in 0..len {
-            out.push(self.next_normal(std));
+        let mut out = vec![0.0f32; len];
+        self.inner.fill_normal_f32(&mut out);
+        if std != 1.0 {
+            for v in &mut out {
+                *v *= std;
+            }
         }
         out
     }

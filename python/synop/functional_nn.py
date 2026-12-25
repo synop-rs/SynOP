@@ -8,25 +8,6 @@ from synop import _core, _nd as _syn
 
 from synop._core import Tensor, autograd as _ag, compute as _compute
 from synop.engine import get_active_engine
-from synop.nn_layers import (
-    CELU,
-    CosineSimilarity,
-    ELU,
-    GLU,
-    Hardsigmoid,
-    Hardswish,
-    Hardtanh,
-    LeakyReLU,
-    LogSoftmax,
-    Mish,
-    PairwiseDistance,
-    ReLU6,
-    SELU,
-    Softplus,
-    Softsign,
-    Upsample,
-    _pool_nd,
-)
 from synop.ops._common import _from_np, _normalize_dim, _tensor_device, _to_np, _wrap_like
 from synop.ops.signal_vision import (
     adaptive_avg_pool,
@@ -39,6 +20,31 @@ from synop.ops.signal_vision import (
     pixel_unshuffle,
     unfold,
 )
+
+
+def _pool_nd(arr: _syn.ndarray, kernel_size, stride, padding, mode: str, nd: int) -> _syn.ndarray:
+    ks = (kernel_size,) * nd if isinstance(kernel_size, int) else tuple(kernel_size)
+    st = ks if stride is None else ((stride,) * nd if isinstance(stride, int) else tuple(stride))
+    pd = (padding,) * nd if isinstance(padding, int) else tuple(padding)
+    if any(p > 0 for p in pd):
+        pad_val = -_syn.inf if mode == "max" else 0.0
+        pad_width = [(0, 0), (0, 0)] + [(p, p) for p in pd]
+        arr = _syn.pad(arr, pad_width, mode="constant", constant_values=pad_val)
+    n, c = arr.shape[:2]
+    sp = arr.shape[2:]
+    out_sp = tuple((sp[i] - ks[i]) // st[i] + 1 for i in range(nd))
+    out = _syn.empty((n, c) + out_sp, dtype=arr.dtype)
+    if nd == 1:
+        for i in range(out_sp[0]):
+            sl = arr[:, :, i * st[0] : i * st[0] + ks[0]]
+            out[:, :, i] = sl.max(axis=-1) if mode == "max" else sl.mean(axis=-1)
+    elif nd == 3:
+        for d in range(out_sp[0]):
+            for h in range(out_sp[1]):
+                for w in range(out_sp[2]):
+                    sl = arr[:, :, d * st[0] : d * st[0] + ks[0], h * st[1] : h * st[1] + ks[1], w * st[2] : w * st[2] + ks[2]]
+                    out[:, :, d, h, w] = sl.max(axis=(2, 3, 4)) if mode == "max" else sl.mean(axis=(2, 3, 4))
+    return out
 
 _TrackedTensor = _ag.TrackedTensor
 
@@ -514,7 +520,53 @@ def pad(input: Any, pad: Sequence[int], mode: str = "constant", value: Optional[
 
 
 def interpolate(input: Any, size: Any = None, scale_factor: Any = None, mode: str = "nearest", align_corners: Optional[bool] = None):
-    return Upsample(size=size, scale_factor=scale_factor, mode=mode, align_corners=align_corners)(input)
+    if isinstance(input, Tensor) and len(input.shape) == 4 and mode in ("nearest", "bilinear"):
+        _, _, h, w = [int(d) for d in input.shape]
+        if size is not None:
+            oh, ow = (int(size), int(size)) if isinstance(size, int) else (int(size[0]), int(size[1]))
+        else:
+            sf = (float(scale_factor), float(scale_factor)) if isinstance(scale_factor, (int, float)) else (float(scale_factor[0]), float(scale_factor[1]))
+            oh, ow = int(h * sf[0]), int(w * sf[1])
+        try:
+            return _compute.interpolate_2d(input, [oh, ow], mode, bool(align_corners) if align_corners is not None else False)
+        except Exception:
+            pass
+    arr = _to_np(input, dtype=_syn.float64)
+    n, c, h, w = arr.shape
+    if size is not None:
+        oh, ow = (size, size) if isinstance(size, int) else tuple(size)
+    else:
+        sf = (scale_factor, scale_factor) if isinstance(scale_factor, (int, float)) else tuple(scale_factor)
+        oh, ow = int(h * sf[0]), int(w * sf[1])
+    if mode == "nearest":
+        yi = _syn.minimum((_syn.arange(oh) * h) // oh, h - 1)
+        xi = _syn.minimum((_syn.arange(ow) * w) // ow, w - 1)
+        out = arr[:, :, yi[:, None], xi[None, :]]
+    elif mode == "bilinear":
+        ac = bool(align_corners) if align_corners is not None else False
+        if ac and oh > 1:
+            ys = _syn.linspace(0, h - 1, oh)
+        else:
+            ys = _syn.clip((_syn.arange(oh) + 0.5) * (h / oh) - 0.5, 0.0, h - 1.0)
+        if ac and ow > 1:
+            xs = _syn.linspace(0, w - 1, ow)
+        else:
+            xs = _syn.clip((_syn.arange(ow) + 0.5) * (w / ow) - 0.5, 0.0, w - 1.0)
+        y0 = _syn.floor(ys).astype(_syn.int64)
+        x0 = _syn.floor(xs).astype(_syn.int64)
+        y1 = _syn.minimum(y0 + 1, h - 1)
+        x1 = _syn.minimum(x0 + 1, w - 1)
+        wy = (ys - y0)[:, None]
+        wx = (xs - x0)[None, :]
+        out = (
+            arr[:, :, y0[:, None], x0[None, :]] * (1 - wy) * (1 - wx)
+            + arr[:, :, y0[:, None], x1[None, :]] * (1 - wy) * wx
+            + arr[:, :, y1[:, None], x0[None, :]] * wy * (1 - wx)
+            + arr[:, :, y1[:, None], x1[None, :]] * wy * wx
+        )
+    else:
+        raise ValueError(f"Unsupported interpolate mode: {mode}")
+    return _from_np(out.astype(_syn.float32), device=_tensor_device(input))
 
 
 def grid_sample(input: Any, grid: Any, mode: str = "bilinear", padding_mode: str = "zeros", align_corners: bool = False):
@@ -569,63 +621,172 @@ def grid_sample(input: Any, grid: Any, mode: str = "bilinear", padding_mode: str
 
 
 # ---------------------------------------------------------------------------
-# 5. Functional Activations & Distance (17)
+# 5. Functional Activations & Distance (17) — Canonical stateless implementations
 # ---------------------------------------------------------------------------
 
 
 def log_softmax(input: Any, dim: int = -1):
-    return LogSoftmax(dim=dim)(input)
+    d_in = int(dim)
+    if isinstance(input, _TrackedTensor) and d_in == -1:
+        return get_active_engine().ensure_tape().log_softmax(input)
+    if isinstance(input, Tensor) and (d_in == -1 or d_in == len(input.shape) - 1):
+        return _compute.log_softmax(input)
+    a = _to_np(input, dtype=_syn.float64)
+    d = _normalize_dim(d_in, a.ndim)
+    m = _syn.max(a, axis=d, keepdims=True)
+    out = (a - m) - _syn.log(_syn.sum(_syn.exp(a - m), axis=d, keepdims=True))
+    return _from_np(out.astype(_syn.float32), device=_tensor_device(input))
 
 
 def leaky_relu(input: Any, negative_slope: float = 0.01):
-    return LeakyReLU(negative_slope=negative_slope)(input)
+    ns = float(negative_slope)
+    if isinstance(input, _TrackedTensor):
+        tape = get_active_engine().ensure_tape()
+        pos = tape.relu(input)
+        neg = tape.scale(tape.neg(tape.relu(tape.neg(input))), ns)
+        return tape.add(pos, neg)
+    if isinstance(input, Tensor):
+        pos = input.relu()
+        neg = ((-input).relu()) * (-ns)
+        return pos + neg
+    a = _to_np(input)
+    return _wrap_like(_syn.where(a >= 0, a, a * ns).astype(a.dtype), input)
 
 
 def elu(input: Any, alpha: float = 1.0):
-    return ELU(alpha=alpha)(input)
+    al = float(alpha)
+    if isinstance(input, _TrackedTensor):
+        tape = get_active_engine().ensure_tape()
+        pos = tape.relu(input)
+        neg_x = tape.neg(tape.relu(tape.neg(input)))
+        ones = tape.leaf(Tensor.ones(list(input.tensor().shape)), requires_grad=False)
+        neg = tape.scale(tape.sub(tape.exp(neg_x), ones), al)
+        return tape.add(pos, neg)
+    a = _to_np(input, dtype=_syn.float64)
+    return _from_np(_syn.where(a > 0, a, al * (_syn.exp(_syn.minimum(a, 0.0)) - 1.0)).astype(_syn.float32), device=_tensor_device(input))
 
 
 def selu(input: Any):
-    return SELU()(input)
+    alpha = 1.6732632423543772
+    scale = 1.0507009873554805
+    if isinstance(input, _TrackedTensor):
+        tape = get_active_engine().ensure_tape()
+        pos = tape.relu(input)
+        neg_x = tape.neg(tape.relu(tape.neg(input)))
+        ones = tape.leaf(Tensor.ones(list(input.tensor().shape)), requires_grad=False)
+        neg = tape.scale(tape.sub(tape.exp(neg_x), ones), alpha)
+        return tape.scale(tape.add(pos, neg), scale)
+    a = _to_np(input, dtype=_syn.float64)
+    out = scale * _syn.where(a > 0, a, alpha * (_syn.exp(_syn.minimum(a, 0.0)) - 1.0))
+    return _from_np(out.astype(_syn.float32), device=_tensor_device(input))
 
 
 def celu(input: Any, alpha: float = 1.0):
-    return CELU(alpha=alpha)(input)
+    al = float(alpha)
+    if isinstance(input, _TrackedTensor):
+        tape = get_active_engine().ensure_tape()
+        pos = tape.relu(input)
+        neg_x = tape.scale(tape.neg(tape.relu(tape.neg(input))), 1.0 / al)
+        ones = tape.leaf(Tensor.ones(list(input.tensor().shape)), requires_grad=False)
+        neg = tape.scale(tape.sub(tape.exp(neg_x), ones), al)
+        return tape.add(pos, neg)
+    a = _to_np(input, dtype=_syn.float64)
+    out = _syn.maximum(0.0, a) + _syn.minimum(0.0, al * (_syn.exp(_syn.minimum(a / al, 0.0)) - 1.0))
+    return _from_np(out.astype(_syn.float32), device=_tensor_device(input))
 
 
 def mish(input: Any):
-    return Mish()(input)
+    if isinstance(input, _TrackedTensor):
+        tape = get_active_engine().ensure_tape()
+        ones = tape.leaf(Tensor.ones(list(input.tensor().shape)), requires_grad=False)
+        sp = tape.add(tape.relu(input), tape.log(tape.add(ones, tape.exp(tape.neg(tape.abs(input))))))
+        return tape.mul(input, tape.tanh(sp))
+    a = _to_np(input, dtype=_syn.float64)
+    sp = _syn.log1p(_syn.exp(-_syn.abs(a))) + _syn.maximum(a, 0.0)
+    return _from_np((a * _syn.tanh(sp)).astype(_syn.float32), device=_tensor_device(input))
 
 
 def hardswish(input: Any):
-    return Hardswish()(input)
+    if isinstance(input, _TrackedTensor):
+        tape = get_active_engine().ensure_tape()
+        three = tape.leaf(Tensor.zeros(list(input.tensor().shape), device=input.tensor().device).fill_(3.0), requires_grad=False)
+        gate = tape.scale(tape.clamp(tape.add(input, three), 0.0, 6.0), 1.0 / 6.0)
+        return tape.mul(input, gate)
+    if isinstance(input, Tensor):
+        return input * ((input + 3.0).clamp(0.0, 6.0) * (1.0 / 6.0))
+    a = _to_np(input, dtype=_syn.float64)
+    out = a * _syn.clip(a + 3.0, 0.0, 6.0) / 6.0
+    return _from_np(out.astype(_syn.float32), device=_tensor_device(input))
 
 
 def hardsigmoid(input: Any):
-    return Hardsigmoid()(input)
+    if isinstance(input, _TrackedTensor):
+        tape = get_active_engine().ensure_tape()
+        three = tape.leaf(Tensor.zeros(list(input.tensor().shape), device=input.tensor().device).fill_(3.0), requires_grad=False)
+        return tape.scale(tape.clamp(tape.add(input, three), 0.0, 6.0), 1.0 / 6.0)
+    if isinstance(input, Tensor):
+        return (input + 3.0).clamp(0.0, 6.0) * (1.0 / 6.0)
+    a = _to_np(input, dtype=_syn.float64)
+    return _from_np((_syn.clip(a + 3.0, 0.0, 6.0) / 6.0).astype(_syn.float32), device=_tensor_device(input))
 
 
 def hardtanh(input: Any, min_val: float = -1.0, max_val: float = 1.0):
-    return Hardtanh(min_val=min_val, max_val=max_val)(input)
+    lo, hi = float(min_val), float(max_val)
+    if isinstance(input, _TrackedTensor):
+        return get_active_engine().ensure_tape().clamp(input, lo, hi)
+    if isinstance(input, Tensor):
+        return input.clamp(lo, hi)
+    return _wrap_like(_syn.clip(_to_np(input), lo, hi), input)
 
 
 def relu6(input: Any):
-    return ReLU6()(input)
+    return hardtanh(input, 0.0, 6.0)
 
 
 def softplus(input: Any, beta: float = 1.0, threshold: float = 20.0):
-    return Softplus(beta=beta, threshold=threshold)(input)
+    b, thr = float(beta), float(threshold)
+    if isinstance(input, _TrackedTensor):
+        tape = get_active_engine().ensure_tape()
+        bx = tape.scale(input, b) if b != 1.0 else input
+        ones = tape.leaf(Tensor.ones(list(input.tensor().shape)), requires_grad=False)
+        sp = tape.add(tape.relu(bx), tape.log(tape.add(ones, tape.exp(tape.neg(tape.abs(bx))))))
+        return tape.scale(sp, 1.0 / b) if b != 1.0 else sp
+    a = _to_np(input, dtype=_syn.float64)
+    bx = b * a
+    out = _syn.where(bx > thr, a, _syn.log1p(_syn.exp(_syn.minimum(bx, thr))) / b)
+    return _from_np(out.astype(_syn.float32), device=_tensor_device(input))
 
 
 def softsign(input: Any):
-    return Softsign()(input)
+    if isinstance(input, _TrackedTensor):
+        tape = get_active_engine().ensure_tape()
+        ones = tape.leaf(Tensor.ones(list(input.tensor().shape)), requires_grad=False)
+        return tape.div(input, tape.add(ones, tape.abs(input)))
+    if isinstance(input, Tensor):
+        return input / (input.abs() + 1.0)
+    a = _to_np(input, dtype=_syn.float64)
+    return _from_np((a / (1.0 + _syn.abs(a))).astype(_syn.float32), device=_tensor_device(input))
 
 
 def glu(input: Any, dim: int = -1):
-    return GLU(dim=dim)(input)
+    if isinstance(input, Tensor):
+        d = _normalize_dim(int(dim), len(input.shape))
+        if int(input.shape[d]) % 2 == 0:
+            first, second = input.chunk(2, d)
+            return first.contiguous() * second.contiguous().sigmoid()
+    a = _to_np(input, dtype=_syn.float64)
+    d = _normalize_dim(int(dim), a.ndim)
+    first, second = _syn.split(a, 2, axis=d)
+    sig = 1.0 / (1.0 + _syn.exp(-_syn.clip(second, -60.0, 60.0)))
+    return _from_np((first * sig).astype(_syn.float32), device=_tensor_device(input))
 
 
 def prelu(input: Any, weight: Any):
+    if isinstance(input, Tensor) and isinstance(weight, Tensor):
+        try:
+            return _compute.prelu(input, weight)
+        except Exception:
+            pass
     x = _to_np(input, dtype=_syn.float64)
     w = _to_np(weight, dtype=_syn.float64)
     if w.size > 1 and x.ndim >= 2:
@@ -636,11 +797,28 @@ def prelu(input: Any, weight: Any):
 
 
 def cosine_similarity(x1: Any, x2: Any, dim: int = 1, eps: float = 1e-8):
-    return CosineSimilarity(dim=dim, eps=eps)(x1, x2)
+    from synop import analysis as _sanalysis
+
+    a = _to_np(x1, dtype=_syn.float64)
+    b = _to_np(x2, dtype=_syn.float64)
+    d = _normalize_dim(int(dim), a.ndim)
+    num = _syn.sum(a * b, axis=d)
+    a_m = _syn.moveaxis(a, d, -1)
+    b_m = _syn.moveaxis(b, d, -1)
+    lead = a_m.shape[:-1]
+    af = a_m.reshape(-1, a_m.shape[-1])
+    bf = b_m.reshape(-1, b_m.shape[-1])
+    na = _syn.array([_sanalysis.vector_norm(r.tolist(), "l2") for r in af], dtype=_syn.float64).reshape(lead)
+    nb = _syn.array([_sanalysis.vector_norm(r.tolist(), "l2") for r in bf], dtype=_syn.float64).reshape(lead)
+    den = _syn.maximum(na * nb, float(eps))
+    return _from_np((num / den).astype(_syn.float32), device=_tensor_device(x1))
 
 
 def pairwise_distance(x1: Any, x2: Any, p: float = 2.0, eps: float = 1e-6, keepdim: bool = False):
-    return PairwiseDistance(p=p, eps=eps, keepdim=keepdim)(x1, x2)
+    a = _to_np(x1, dtype=_syn.float64)
+    b = _to_np(x2, dtype=_syn.float64)
+    dist = _syn.sum(_syn.abs(a - b + float(eps)) ** float(p), axis=-1, keepdims=bool(keepdim)) ** (1.0 / float(p))
+    return _from_np(dist.astype(_syn.float32), device=_tensor_device(x1))
 
 
 __all__ = [

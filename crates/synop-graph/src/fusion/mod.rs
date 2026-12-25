@@ -11,7 +11,7 @@
 //! - Strict `remat_epoch` scoping and topological acyclicity proof (convex cluster merge)
 //! - Canonical 64-bit structural fingerprinting for cross-layer JIT kernel deduplication.
 
-mod eval;
+pub(crate) mod eval;
 mod lowerer;
 mod partitioner;
 

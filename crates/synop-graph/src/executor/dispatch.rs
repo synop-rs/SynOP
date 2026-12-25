@@ -565,7 +565,7 @@ impl GraphExecutor {
                         Some(self.resolve_tensor(*gate_raw)?),
                         self.resolve_tensor(out_v)?,
                         numel,
-                        |vh, vf, vg| vh + (1.0 / (1.0 + (-vg).exp())) * vf,
+                        |vh, vf, vg| vh + crate::fusion::eval::stable_sigmoid_f32(vg) * vf,
                     )?;
                 }
                 IrOp::FusedRegion { region } => {

@@ -674,7 +674,7 @@ class SpmdFSDP2:
     def permanent_bytes(self) -> int:
         total = 0
         for s, dt in zip(self.shards, self.param_dtypes):
-            bpe = 2 if dt in ("bf16", "f16") else 4
+            bpe = int(s.element_size()) if hasattr(s, "element_size") else (2 if dt in ("bf16", "f16") else 4)
             total += s.numel * bpe
         return total
 

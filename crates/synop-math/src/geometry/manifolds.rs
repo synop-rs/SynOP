@@ -86,7 +86,7 @@ impl Manifold {
         match self {
             Self::Euclidean => Ok(true),
             Self::Sphere => {
-                let nrm = x.iter().map(|&v| v * v).sum::<f64>().sqrt();
+                let nrm = crate::analysis::vector_norm(x, crate::analysis::NormKind::L2)?;
                 Ok((nrm - 1.0).abs() <= tol)
             }
             Self::Simplex => {
@@ -119,7 +119,7 @@ impl Manifold {
         match self {
             Self::Euclidean => Ok(x.to_vec()),
             Self::Sphere => {
-                let nrm = x.iter().map(|&v| v * v).sum::<f64>().sqrt();
+                let nrm = crate::analysis::vector_norm(x, crate::analysis::NormKind::L2)?;
                 if nrm == 0.0 {
                     return Err(ComputeError::InvalidArgument(
                         "Manifold::Sphere::project: zero vector cannot be normalized",
@@ -319,7 +319,7 @@ impl PoincareBall {
             ));
         }
         let max_norm = (1.0 - 1e-6) / self.c.sqrt();
-        let nrm = x.iter().map(|&v| v * v).sum::<f64>().sqrt();
+        let nrm = crate::analysis::vector_norm(x, crate::analysis::NormKind::L2)?;
         if nrm <= max_norm {
             Ok(x.to_vec())
         } else {
@@ -364,7 +364,7 @@ impl PoincareBall {
                 "PoincareBall::exp_map: length mismatch",
             ));
         }
-        let v_norm = v.iter().map(|&vi| vi * vi).sum::<f64>().sqrt();
+        let v_norm = crate::analysis::vector_norm(v, crate::analysis::NormKind::L2)?;
         if v_norm < 1e-15 {
             return Ok(x.to_vec());
         }
@@ -387,7 +387,7 @@ impl PoincareBall {
         }
         let neg_x: Vec<f64> = x.iter().map(|&xi| -xi).collect();
         let diff = self.mobius_add(&neg_x, y)?;
-        let diff_norm = diff.iter().map(|&d| d * d).sum::<f64>().sqrt();
+        let diff_norm = crate::analysis::vector_norm(&diff, crate::analysis::NormKind::L2)?;
         if diff_norm < 1e-15 {
             return Ok(vec![0.0; x.len()]);
         }
@@ -409,7 +409,7 @@ impl PoincareBall {
         }
         let neg_x: Vec<f64> = x.iter().map(|&xi| -xi).collect();
         let diff = self.mobius_add(&neg_x, y)?;
-        let diff_norm = diff.iter().map(|&d| d * d).sum::<f64>().sqrt();
+        let diff_norm = crate::analysis::vector_norm(&diff, crate::analysis::NormKind::L2)?;
         let sc = self.c.sqrt();
         let arg = (sc * diff_norm).min(1.0 - 1e-15);
         check_finite((2.0 / sc) * arg.atanh(), "PoincareBall::geodesic_dist", 0)

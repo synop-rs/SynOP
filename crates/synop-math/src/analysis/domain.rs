@@ -164,7 +164,8 @@ impl Domain {
                 .collect()),
             Self::Ball { center, radius } => {
                 let diff: Vec<f64> = x.iter().zip(center.iter()).map(|(&a, &b)| a - b).collect();
-                let dist = diff.iter().map(|&d| d * d).sum::<f64>().sqrt();
+                let dist = crate::analysis::vector_norm(&diff, crate::analysis::NormKind::L2)
+                    .unwrap_or(0.0);
                 if dist <= *radius || dist == 0.0 {
                     Ok(x.to_vec())
                 } else {

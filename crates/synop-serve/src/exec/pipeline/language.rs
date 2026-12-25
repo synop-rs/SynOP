@@ -274,7 +274,10 @@ impl ServingPipeline for EncoderPipeline {
             let (b, d) = (pooled.dims()[0], pooled.dims()[1]);
             let mut vals = pooled.to_f32_vec(ctx)?;
             for row in vals.chunks_exact_mut(d) {
-                let norm = row.iter().map(|&v| v * v).sum::<f32>().sqrt().max(1e-12);
+                let row_f64: Vec<f64> = row.iter().map(|&v| v as f64).collect();
+                let norm = (synop_math::vector_norm(&row_f64, synop_math::NormKind::L2)
+                    .unwrap_or(0.0) as f32)
+                    .max(1e-12);
                 for v in row.iter_mut() {
                     *v /= norm;
                 }

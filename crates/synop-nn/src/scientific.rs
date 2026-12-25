@@ -337,7 +337,7 @@ impl TttLinearBlock {
                 &xq_all[start * d..end * d],
             )?;
             let eta: Vec<f32> = (start..end)
-                .map(|t| self.base_lr / (1.0 + (-lr_logits[t]).exp()))
+                .map(|t| self.base_lr * synop_math::sigmoid_f32(lr_logits[t]))
                 .collect();
             let (out_c, w_next, b_next) =
                 ttt_linear_inner_step(ctx, &xk_c, &xv_c, &xq_c, &w_fast, &b_fast, &eta, 1e-6)?;

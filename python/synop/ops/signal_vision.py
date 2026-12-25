@@ -6,6 +6,7 @@ import math
 from typing import Any, Sequence, Tuple, Union
 from synop import _nd as _syn
 
+from synop._core import Tensor, compute as _compute
 from synop.ops._common import _from_np, _tensor_device, _to_np, _wrap_like
 
 
@@ -21,6 +22,12 @@ def hann_window(window_length: int, periodic: bool = True, device: str = "cpu"):
     n = int(window_length)
     if n <= 1:
         return _from_np(_syn.ones((n,), dtype=_syn.float32), device=device)
+    if periodic:
+        try:
+            vals = _compute.make_window("hann", n)
+            return vals.to(device) if isinstance(vals, Tensor) else Tensor.from_list(list(vals), [n], device=device)
+        except Exception:
+            pass
     denom = float(n) if periodic else float(n - 1)
     k = _syn.arange(n, dtype=_syn.float64)
     w = 0.5 - 0.5 * _syn.cos(2.0 * _syn.pi * k / denom)
@@ -37,6 +44,12 @@ def hamming_window(
     n = int(window_length)
     if n <= 1:
         return _from_np(_syn.ones((n,), dtype=_syn.float32), device=device)
+    if periodic and abs(alpha - 0.54) < 1e-7 and abs(beta - 0.46) < 1e-7:
+        try:
+            vals = _compute.make_window("hamming", n)
+            return vals.to(device) if isinstance(vals, Tensor) else Tensor.from_list(list(vals), [n], device=device)
+        except Exception:
+            pass
     denom = float(n) if periodic else float(n - 1)
     k = _syn.arange(n, dtype=_syn.float64)
     w = alpha - beta * _syn.cos(2.0 * _syn.pi * k / denom)
