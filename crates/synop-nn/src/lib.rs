@@ -57,12 +57,13 @@ pub use data::{
     SequentialSampler, TensorDataset, WeightedRandomSampler,
 };
 pub use diffusion_flow::{
-    ConditionedDiTBlock, ConditionedDiTConfig, DiffusionStepOptions, FlowChurnConfig,
-    NoiseFlowScheduler, NoiseInjectionConfig, NoiseScheduleKind, PredictionType, VarianceType,
+    integrate_schedule_curve, ConditionedDiTBlock, ConditionedDiTConfig, DiffusionStepOptions,
+    FlowChurnConfig, NoiseFlowScheduler, NoiseInjectionConfig, NoiseScheduleKind, PredictionType,
+    VarianceType,
 };
 pub use discrete_diffusion::{
-    DiscreteDiffusionScheduler, DiscreteNoiseSchedule, RemaskPolicy, TiDarDualStepOutcome,
-    TiDarJointLossReport, UnmaskStepOutcome,
+    token_distribution_entropy, DiscreteDiffusionScheduler, DiscreteNoiseSchedule, RemaskPolicy,
+    TiDarDualStepOutcome, TiDarJointLossReport, UnmaskStepOutcome,
 };
 pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
 pub use engine_bridge::{BoundModule, Parameter};

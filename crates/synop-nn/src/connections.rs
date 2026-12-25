@@ -23,6 +23,7 @@ use synop_compute::{
 };
 use synop_dtype::ScalarDType;
 use synop_hal::CopyEndpoint;
+use synop_math::analysis::{vector_norm, NormKind};
 
 use crate::layers::{Linear, SplitMix64};
 use crate::module::{join_param_path, Module, NoopParamOverlay, ParamOverlay, UnaryModule};
@@ -198,13 +199,15 @@ pub fn build_helmert_basis(n: usize) -> ComputeResult<Vec<f32>> {
     let mut q = vec![0.0f32; n * cols];
     for c in 0..cols {
         let j = c + 1; // 1..=n-1
-        let denom = ((j * (j + 1)) as f64).sqrt();
-        let pos = (1.0 / denom) as f32;
-        let neg = (-(j as f64) / denom) as f32;
+        let mut col = vec![0.0f64; n];
         for r in 0..j {
-            q[r * cols + c] = pos;
+            col[r] = 1.0;
         }
-        q[j * cols + c] = neg;
+        col[j] = -(j as f64);
+        let denom = vector_norm(&col, NormKind::L2)?;
+        for r in 0..n {
+            q[r * cols + c] = (col[r] / denom) as f32;
+        }
     }
     Ok(q)
 }

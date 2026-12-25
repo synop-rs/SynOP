@@ -3,6 +3,19 @@ use synop_compute::{
     BinaryBroadcastOp, ComputeContext, ComputeError, ComputeResult, DenseTensor, GeneratorArg,
 };
 use synop_dtype::{PhiloxKey, RngDomain};
+use synop_math::calculus::{quadrature_nodes_weights, QuadratureRule};
+
+/// Computes exact Gauss-Legendre 4-point composite quadrature integral of a diffusion noise/flow
+/// weighting curve `f(t)` over `[t0, t1]` via `synop_math::calculus`.
+pub fn integrate_schedule_curve<F: Fn(f64) -> f64>(
+    t0: f64,
+    t1: f64,
+    panels: usize,
+    f: F,
+) -> ComputeResult<f64> {
+    let nw = quadrature_nodes_weights(t0, t1, panels.max(1), QuadratureRule::GaussLegendre4)?;
+    Ok(nw.iter().map(|&(x, w)| w * f(x)).sum())
+}
 
 /// Noise / flow integration schedule family.
 #[derive(Clone, Copy, Debug, PartialEq)]

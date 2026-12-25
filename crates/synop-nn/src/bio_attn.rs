@@ -11,6 +11,8 @@ use synop_compute::{
     activation, binary_broadcast, matmul, mul, permute_nd, softmax, ActivationOp,
     BinaryBroadcastOp, ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
+use synop_math::algebra::{SE3, SO3};
+use synop_math::analysis::{vector_distance, NormKind};
 
 use crate::layers::{Linear, SplitMix64};
 use crate::module::{Module, UnaryModule, join_param_path};
@@ -64,59 +66,70 @@ impl Rigid3D {
         ]
     }
 
-    /// Apply frame `i` to a local 3D point `p`: `T_i(p) = R_i p + t_i`.
+    /// Returns frame `i` as a `synop_math::algebra::SE3` Lie group element.
     #[inline]
-    pub fn apply_point(&self, i: usize, p: [f32; 3]) -> [f32; 3] {
+    pub fn frame_se3(&self, i: usize) -> SE3 {
         let r = self.rot[i];
         let t = self.trans[i];
-        [
-            r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + t[0],
-            r[3] * p[0] + r[4] * p[1] + r[5] * p[2] + t[1],
-            r[6] * p[0] + r[7] * p[1] + r[8] * p[2] + t[2],
-        ]
+        SE3 {
+            rot: SO3 {
+                r: [
+                    r[0] as f64, r[1] as f64, r[2] as f64,
+                    r[3] as f64, r[4] as f64, r[5] as f64,
+                    r[6] as f64, r[7] as f64, r[8] as f64,
+                ],
+            },
+            trans: [t[0] as f64, t[1] as f64, t[2] as f64],
+        }
     }
 
-    /// Apply inverse frame `T_i^{-1}` to a global 3D point `p`: `R_i^T (p - t_i)`.
-    #[inline]
-    pub fn invert_apply_point(&self, i: usize, p: [f32; 3]) -> [f32; 3] {
-        let r = self.rot[i];
-        let t = self.trans[i];
-        let dx = p[0] - t[0];
-        let dy = p[1] - t[1];
-        let dz = p[2] - t[2];
-        [
-            r[0] * dx + r[3] * dy + r[6] * dz,
-            r[1] * dx + r[4] * dy + r[7] * dz,
-            r[2] * dx + r[5] * dy + r[8] * dz,
-        ]
-    }
-
-    /// Left-compose every frame in `self` with a global rigid transform `(R_g, t_g)`:
-    /// `T'_i = (R_g R_i, R_g t_i + t_g)`. Used to verify exact `SE(3)` invariance.
-    pub fn left_compose_global(&self, rg: [f32; 9], tg: [f32; 3]) -> Self {
-        let n = self.len();
-        let mut rot = Vec::with_capacity(n);
-        let mut trans = Vec::with_capacity(n);
-        for i in 0..n {
-            let ri = self.rot[i];
-            let ti = self.trans[i];
-            let mut r_out = [0.0f32; 9];
-            for row in 0..3 {
-                for col in 0..3 {
-                    r_out[row * 3 + col] = rg[row * 3] * ri[col]
-                        + rg[row * 3 + 1] * ri[3 + col]
-                        + rg[row * 3 + 2] * ri[6 + col];
-                }
-            }
-            let t_out = [
-                rg[0] * ti[0] + rg[1] * ti[1] + rg[2] * ti[2] + tg[0],
-                rg[3] * ti[0] + rg[4] * ti[1] + rg[5] * ti[2] + tg[1],
-                rg[6] * ti[0] + rg[7] * ti[1] + rg[8] * ti[2] + tg[2],
-            ];
-            rot.push(r_out);
-            trans.push(t_out);
+    /// Constructs a `Rigid3D` batch from `synop_math::algebra::SE3` Lie group elements.
+    pub fn from_se3_frames(frames: &[SE3]) -> Self {
+        let mut rot = Vec::with_capacity(frames.len());
+        let mut trans = Vec::with_capacity(frames.len());
+        for f in frames {
+            let r = f.rot.r;
+            rot.push([
+                r[0] as f32, r[1] as f32, r[2] as f32,
+                r[3] as f32, r[4] as f32, r[5] as f32,
+                r[6] as f32, r[7] as f32, r[8] as f32,
+            ]);
+            trans.push([f.trans[0] as f32, f.trans[1] as f32, f.trans[2] as f32]);
         }
         Self { rot, trans }
+    }
+
+    /// Apply frame `i` to a local 3D point `p` via `synop_math::algebra::SE3::act`.
+    #[inline]
+    pub fn apply_point(&self, i: usize, p: [f32; 3]) -> [f32; 3] {
+        let out = self.frame_se3(i).act([p[0] as f64, p[1] as f64, p[2] as f64]);
+        [out[0] as f32, out[1] as f32, out[2] as f32]
+    }
+
+    /// Apply inverse frame `T_i^{-1}` to a global 3D point `p` via `synop_math::algebra::SE3::inverse`.
+    #[inline]
+    pub fn invert_apply_point(&self, i: usize, p: [f32; 3]) -> [f32; 3] {
+        let out = self
+            .frame_se3(i)
+            .inverse()
+            .act([p[0] as f64, p[1] as f64, p[2] as f64]);
+        [out[0] as f32, out[1] as f32, out[2] as f32]
+    }
+
+    /// Left-compose every frame in `self` with a global rigid transform `(R_g, t_g)` via `SE3::compose`.
+    pub fn left_compose_global(&self, rg: [f32; 9], tg: [f32; 3]) -> Self {
+        let g = SE3 {
+            rot: SO3 {
+                r: [
+                    rg[0] as f64, rg[1] as f64, rg[2] as f64,
+                    rg[3] as f64, rg[4] as f64, rg[5] as f64,
+                    rg[6] as f64, rg[7] as f64, rg[8] as f64,
+                ],
+            },
+            trans: [tg[0] as f64, tg[1] as f64, tg[2] as f64],
+        };
+        let composed: Vec<SE3> = (0..self.len()).map(|i| g.compose(&self.frame_se3(i))).collect();
+        Self::from_se3_frames(&composed)
     }
 }
 
@@ -151,10 +164,12 @@ pub fn fape_loss(
         for j in 0..n_pts {
             let lp = pred_frames.invert_apply_point(i, pred_points[j]);
             let lt = true_frames.invert_apply_point(i, true_points[j]);
-            let dx = lp[0] - lt[0];
-            let dy = lp[1] - lt[1];
-            let dz = lp[2] - lt[2];
-            let dist = (dx * dx + dy * dy + dz * dz + eps).sqrt().min(clamp_dist);
+            let d = vector_distance(
+                &[lp[0] as f64, lp[1] as f64, lp[2] as f64],
+                &[lt[0] as f64, lt[1] as f64, lt[2] as f64],
+                NormKind::L2,
+            )?;
+            let dist = ((d * d + eps as f64).sqrt() as f32).min(clamp_dist);
             total += (dist / length_scale) as f64;
         }
     }

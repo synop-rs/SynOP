@@ -12,7 +12,7 @@ mod scheduler;
 mod dit;
 
 pub use scheduler::{
-    DiffusionStepOptions, FlowChurnConfig, NoiseFlowScheduler, NoiseInjectionConfig,
-    NoiseScheduleKind, PredictionType, VarianceType,
+    integrate_schedule_curve, DiffusionStepOptions, FlowChurnConfig, NoiseFlowScheduler,
+    NoiseInjectionConfig, NoiseScheduleKind, PredictionType, VarianceType,
 };
 pub use dit::{ConditionedDiTBlock, ConditionedDiTConfig};

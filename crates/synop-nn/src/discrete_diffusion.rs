@@ -17,6 +17,13 @@ use synop_compute::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
 use synop_dtype::{Philox4x32, PhiloxKey, PhiloxRng, RngDomain};
+use synop_math::probability::shannon_entropy;
+
+/// Computes exact Shannon entropy (nats) of a token probability distribution via `synop_math::probability`.
+pub fn token_distribution_entropy(probs: &[f32]) -> ComputeResult<f32> {
+    let p64: Vec<f64> = probs.iter().map(|&v| v as f64).collect();
+    Ok(shannon_entropy(&p64)? as f32)
+}
 
 // ============================================================================
 // 1. Noise Schedule & Remasking Policy SPIs

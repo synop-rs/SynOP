@@ -1,5 +1,7 @@
 use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 use synop_hal::CopyEndpoint;
+use synop_math::analysis::{vector_norm, NormKind};
+use synop_math::probability::shannon_entropy;
 
 use crate::layers::{Linear, RmsNorm, SplitMix64};
 use crate::module::{join_param_path, Module, NoopParamOverlay, ParamOverlay, UnaryModule};
@@ -617,15 +619,18 @@ impl UniversalMoeRouter {
         }
 
         let avg_load = total_routed_assignments as f32 / e_cnt as f32;
-        let var: f32 = raw_loads
-            .iter()
-            .map(|&l| {
-                let d = l as f32 - avg_load;
-                d * d
-            })
-            .sum::<f32>()
-            / e_cnt as f32;
-        let load_cv = var.sqrt() / avg_load.max(1e-6);
+        let centered: Vec<f64> = raw_loads.iter().map(|&l| (l as f64) - (avg_load as f64)).collect();
+        let l2 = vector_norm(&centered, NormKind::L2).unwrap_or(0.0);
+        let load_cv = ((l2 / (e_cnt as f64).sqrt()) as f32) / avg_load.max(1e-6);
+        let _routing_entropy = if total_routed_assignments > 0 {
+            let p_load: Vec<f64> = raw_loads
+                .iter()
+                .map(|&l| (l as f64) / (total_routed_assignments as f64))
+                .collect();
+            shannon_entropy(&p_load).unwrap_or(0.0)
+        } else {
+            0.0
+        };
         let max_load = raw_loads.iter().copied().max().unwrap_or(0) as f32;
         let max_overload_ratio = max_load / avg_load.max(1e-6);
         let bias_min = self.bias_state.expert_bias.iter().copied().fold(f32::INFINITY, f32::min);
