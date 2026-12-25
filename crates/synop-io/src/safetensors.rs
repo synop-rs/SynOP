@@ -46,10 +46,20 @@ pub type IoResult<T> = Result<T, IoError>;
 fn dtype_to_st_str(dt: ScalarDType) -> IoResult<&'static str> {
     match dt {
         ScalarDType::F32 => Ok("F32"),
+        ScalarDType::F64 => Ok("F64"),
         ScalarDType::BF16 => Ok("BF16"),
         ScalarDType::F16 => Ok("F16"),
+        ScalarDType::I64 => Ok("I64"),
+        ScalarDType::U64 => Ok("U64"),
         ScalarDType::I32 => Ok("I32"),
         ScalarDType::U32 => Ok("U32"),
+        ScalarDType::I16 => Ok("I16"),
+        ScalarDType::U16 => Ok("U16"),
+        ScalarDType::I8 => Ok("I8"),
+        ScalarDType::U8 => Ok("U8"),
+        ScalarDType::Bool => Ok("BOOL"),
+        ScalarDType::F8E4M3FN | ScalarDType::F8E4M3 => Ok("F8_E4M3"),
+        ScalarDType::F8E5M2 => Ok("F8_E5M2"),
         other => Err(IoError::InvalidFormat(format!(
             "unsupported safetensors dtype {other:?}"
         ))),
@@ -59,10 +69,20 @@ fn dtype_to_st_str(dt: ScalarDType) -> IoResult<&'static str> {
 fn st_str_to_dtype(s: &str) -> IoResult<ScalarDType> {
     match s {
         "F32" => Ok(ScalarDType::F32),
+        "F64" => Ok(ScalarDType::F64),
         "BF16" => Ok(ScalarDType::BF16),
         "F16" => Ok(ScalarDType::F16),
+        "I64" => Ok(ScalarDType::I64),
+        "U64" => Ok(ScalarDType::U64),
         "I32" => Ok(ScalarDType::I32),
         "U32" => Ok(ScalarDType::U32),
+        "I16" => Ok(ScalarDType::I16),
+        "U16" => Ok(ScalarDType::U16),
+        "I8" => Ok(ScalarDType::I8),
+        "U8" => Ok(ScalarDType::U8),
+        "BOOL" => Ok(ScalarDType::Bool),
+        "F8_E4M3" => Ok(ScalarDType::F8E4M3FN),
+        "F8_E5M2" => Ok(ScalarDType::F8E5M2),
         other => Err(IoError::InvalidFormat(format!(
             "unknown safetensors dtype '{other}'"
         ))),
@@ -401,6 +421,7 @@ pub fn deserialize_safetensors(
                 ));
             }
             let slice = &payload[start..end];
+            let effective_dims: Vec<i64> = if dims.is_empty() { vec![1] } else { dims };
             let tensor = match dt {
                 ScalarDType::F32 => {
                     if slice.len() % 4 != 0 {
@@ -410,7 +431,7 @@ pub fn deserialize_safetensors(
                     for c in slice.chunks_exact(4) {
                         vals.push(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
                     }
-                    DenseTensor::from_f32_slice(ctx, &dims, &vals)?
+                    DenseTensor::from_f32_slice(ctx, &effective_dims, &vals)?
                 }
                 ScalarDType::BF16 => {
                     if slice.len() % 2 != 0 {
@@ -420,7 +441,7 @@ pub fn deserialize_safetensors(
                     for c in slice.chunks_exact(2) {
                         vals.push(u16::from_le_bytes([c[0], c[1]]));
                     }
-                    DenseTensor::from_bf16_slice(ctx, &dims, &vals)?
+                    DenseTensor::from_bf16_slice(ctx, &effective_dims, &vals)?
                 }
                 ScalarDType::F16 => {
                     if slice.len() % 2 != 0 {
@@ -431,7 +452,32 @@ pub fn deserialize_safetensors(
                         let bits = u16::from_le_bytes([c[0], c[1]]);
                         vals.push(F16::from_bits(bits).to_f32());
                     }
-                    DenseTensor::from_f32_slice(ctx, &dims, &vals)?
+                    DenseTensor::from_f32_slice(ctx, &effective_dims, &vals)?
+                }
+                ScalarDType::F64
+                | ScalarDType::I64
+                | ScalarDType::U64
+                | ScalarDType::I32
+                | ScalarDType::U32
+                | ScalarDType::I16
+                | ScalarDType::U16
+                | ScalarDType::I8
+                | ScalarDType::U8
+                | ScalarDType::Bool
+                | ScalarDType::F8E4M3FN
+                | ScalarDType::F8E5M2 => {
+                    let elem_bytes = dt.byte_size();
+                    if elem_bytes == 0 || slice.len() % elem_bytes != 0 {
+                        return Err(IoError::InvalidFormat(format!(
+                            "safetensors byte len not multiple of {elem_bytes} for {dt:?}"
+                        )));
+                    }
+                    DenseTensor::from_raw_bytes(
+                        ctx,
+                        &effective_dims,
+                        synop_dtype::StorageFormat::Dense(dt),
+                        slice,
+                    )?
                 }
                 other => {
                     return Err(IoError::InvalidFormat(format!(
