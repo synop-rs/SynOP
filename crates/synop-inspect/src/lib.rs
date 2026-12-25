@@ -26,10 +26,10 @@ pub mod ext;
 pub mod grad_checker;
 pub mod jacobian_lens;
 pub mod norm_checker;
-pub mod numeric_healer;
 pub mod param_grad;
 pub mod session;
 pub mod telemetry_reports;
+pub mod weight_editor;
 
 pub use diagnostics::{
     DiagnosticsSnapshot, DiagnosticsSuite, GradCheckSummary, JacobianLayerSummary,
@@ -55,9 +55,8 @@ pub use norm_checker::{
     LayerFlowRatio, LayerNormHealth, LayerNormInput, NormCheckReport, NormChecker,
     NormCheckerConfig, TensorNormMetrics, BF16_MIN_NORMAL, FP8_E4M3_MAX_FINITE,
 };
-pub use numeric_healer::{
-    HealReceipt, HealStrategy, NumericHealthAuditor, NumericHealthConfig, TensorHealthAudit,
-    WeightHealer,
+pub use weight_editor::{
+    TensorAuditReport, WeightAuditConfig, WeightAuditor, WeightEditReceipt, WeightEditor,
 };
 pub use param_grad::{
     scan_non_finite, GradConflictAnalyzer, GradConflictMetrics, GradScaleAndSnrAnalyzer,

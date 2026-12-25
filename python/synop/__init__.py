@@ -571,7 +571,21 @@ from synop.ops.creation_math import (
 from synop import accelerator, func, special
 from synop.accelerate import ConversionReport, accelerate
 from synop.hf_loader import PretrainedBundle, from_pretrained, load_safetensors_file
-from synop.inspect_healer import audit_model, audit_tensor, heal_model, heal_tensor
+from synop.inspect_editor import (
+    WeightEditor,
+    audit_activations,
+    audit_grads,
+    audit_model,
+    audit_tensor,
+    blend_weights,
+    patch_weights,
+    project_out_direction,
+    rank1_update,
+    reinit_rows,
+    rescale_spectral,
+    restore_weights,
+    snapshot_weights,
+)
 from synop.ops._common import is_strict_finite, set_strict_finite, strict_finite, verify_finite
 
 
