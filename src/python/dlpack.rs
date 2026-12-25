@@ -21,6 +21,7 @@ const K_DL_INT: u8 = 0;
 const K_DL_UINT: u8 = 1;
 const K_DL_FLOAT: u8 = 2;
 const K_DL_BFLOAT: u8 = 4;
+const K_DL_COMPLEX: u8 = 5;
 const K_DL_BOOL: u8 = 6;
 
 const DLTENSOR_NAME: &CStr = c"dltensor";
@@ -108,6 +109,8 @@ fn dtype_to_dl(dt: ScalarDType) -> PyResult<DLDataType> {
         ScalarDType::F32 => (K_DL_FLOAT, 32),
         ScalarDType::F64 => (K_DL_FLOAT, 64),
         ScalarDType::BF16 => (K_DL_BFLOAT, 16),
+        ScalarDType::C64 => (K_DL_COMPLEX, 64),
+        ScalarDType::C128 => (K_DL_COMPLEX, 128),
         ScalarDType::Bool => (K_DL_BOOL, 8),
         other => {
             return Err(PyValueError::new_err(format!(
@@ -142,6 +145,8 @@ fn dl_to_dtype(dt: DLDataType) -> PyResult<ScalarDType> {
         (K_DL_FLOAT, 32) => Ok(ScalarDType::F32),
         (K_DL_FLOAT, 64) => Ok(ScalarDType::F64),
         (K_DL_BFLOAT, 16) => Ok(ScalarDType::BF16),
+        (K_DL_COMPLEX, 64) => Ok(ScalarDType::C64),
+        (K_DL_COMPLEX, 128) => Ok(ScalarDType::C128),
         (K_DL_BOOL, 8) => Ok(ScalarDType::Bool),
         (c, b) => Err(PyValueError::new_err(format!(
             "DLPack import unsupported dtype (code={c}, bits={b})"
