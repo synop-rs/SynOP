@@ -671,6 +671,8 @@ class ReplicationPad2d(Module):
 
 class ReLU6(Module):
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            return get_active_engine().ensure_tape().clamp(x, 0.0, 6.0)
         return _wrap_like(np.clip(_to_np(x), 0.0, 6.0), x)
 
 
@@ -680,6 +682,11 @@ class LeakyReLU(Module):
         self.negative_slope = float(negative_slope)
 
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            pos = tape.relu(x)
+            neg = tape.scale(tape.neg(tape.relu(tape.neg(x))), self.negative_slope)
+            return tape.add(pos, neg)
         a = _to_np(x)
         return _wrap_like(np.where(a >= 0, a, a * self.negative_slope).astype(a.dtype), x)
 
@@ -690,6 +697,13 @@ class ELU(Module):
         self.alpha = float(alpha)
 
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            pos = tape.relu(x)
+            neg_x = tape.neg(tape.relu(tape.neg(x)))
+            ones = tape.leaf(Tensor.ones(list(x.tensor().shape)), requires_grad=False)
+            neg = tape.scale(tape.sub(tape.exp(neg_x), ones), self.alpha)
+            return tape.add(pos, neg)
         a = _to_np(x, dtype=np.float64)
         return _from_np(np.where(a > 0, a, self.alpha * (np.exp(np.minimum(a, 0.0)) - 1.0)).astype(np.float32), device=_tensor_device(x))
 
@@ -698,6 +712,13 @@ class SELU(Module):
     def forward(self, x: Any):
         alpha = 1.6732632423543772
         scale = 1.0507009873554805
+        if isinstance(x, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            pos = tape.relu(x)
+            neg_x = tape.neg(tape.relu(tape.neg(x)))
+            ones = tape.leaf(Tensor.ones(list(x.tensor().shape)), requires_grad=False)
+            neg = tape.scale(tape.sub(tape.exp(neg_x), ones), alpha)
+            return tape.scale(tape.add(pos, neg), scale)
         a = _to_np(x, dtype=np.float64)
         out = scale * np.where(a > 0, a, alpha * (np.exp(np.minimum(a, 0.0)) - 1.0))
         return _from_np(out.astype(np.float32), device=_tensor_device(x))
@@ -709,6 +730,13 @@ class CELU(Module):
         self.alpha = float(alpha)
 
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            pos = tape.relu(x)
+            neg_x = tape.scale(tape.neg(tape.relu(tape.neg(x))), 1.0 / self.alpha)
+            ones = tape.leaf(Tensor.ones(list(x.tensor().shape)), requires_grad=False)
+            neg = tape.scale(tape.sub(tape.exp(neg_x), ones), self.alpha)
+            return tape.add(pos, neg)
         a = _to_np(x, dtype=np.float64)
         out = np.maximum(0.0, a) + np.minimum(0.0, self.alpha * (np.exp(np.minimum(a / self.alpha, 0.0)) - 1.0))
         return _from_np(out.astype(np.float32), device=_tensor_device(x))
@@ -716,6 +744,12 @@ class CELU(Module):
 
 class Mish(Module):
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            ones = tape.leaf(Tensor.ones(list(x.tensor().shape)), requires_grad=False)
+            # softplus(x) = relu(x) + log(1 + exp(-|x|))
+            sp = tape.add(tape.relu(x), tape.log(tape.add(ones, tape.exp(tape.neg(tape.abs(x))))))
+            return tape.mul(x, tape.tanh(sp))
         a = _to_np(x, dtype=np.float64)
         sp = np.log1p(np.exp(-np.abs(a))) + np.maximum(a, 0.0)
         return _from_np((a * np.tanh(sp)).astype(np.float32), device=_tensor_device(x))
@@ -723,6 +757,11 @@ class Mish(Module):
 
 class Hardswish(Module):
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            three = tape.leaf(_from_np(np.full(list(x.tensor().shape), 3.0, dtype=np.float32)), requires_grad=False)
+            gate = tape.scale(tape.clamp(tape.add(x, three), 0.0, 6.0), 1.0 / 6.0)
+            return tape.mul(x, gate)
         a = _to_np(x, dtype=np.float64)
         out = a * np.clip(a + 3.0, 0.0, 6.0) / 6.0
         return _from_np(out.astype(np.float32), device=_tensor_device(x))
@@ -730,6 +769,10 @@ class Hardswish(Module):
 
 class Hardsigmoid(Module):
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            three = tape.leaf(_from_np(np.full(list(x.tensor().shape), 3.0, dtype=np.float32)), requires_grad=False)
+            return tape.scale(tape.clamp(tape.add(x, three), 0.0, 6.0), 1.0 / 6.0)
         a = _to_np(x, dtype=np.float64)
         return _from_np((np.clip(a + 3.0, 0.0, 6.0) / 6.0).astype(np.float32), device=_tensor_device(x))
 
@@ -741,6 +784,8 @@ class Hardtanh(Module):
         self.max_val = float(max_val)
 
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            return get_active_engine().ensure_tape().clamp(x, self.min_val, self.max_val)
         return _wrap_like(np.clip(_to_np(x), self.min_val, self.max_val), x)
 
 
@@ -785,6 +830,12 @@ class Softplus(Module):
         self.threshold = float(threshold)
 
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            bx = tape.scale(x, self.beta) if self.beta != 1.0 else x
+            ones = tape.leaf(Tensor.ones(list(x.tensor().shape)), requires_grad=False)
+            sp = tape.add(tape.relu(bx), tape.log(tape.add(ones, tape.exp(tape.neg(tape.abs(bx))))))
+            return tape.scale(sp, 1.0 / self.beta) if self.beta != 1.0 else sp
         a = _to_np(x, dtype=np.float64)
         bx = self.beta * a
         out = np.where(bx > self.threshold, a, np.log1p(np.exp(np.minimum(bx, self.threshold))) / self.beta)
@@ -793,6 +844,10 @@ class Softplus(Module):
 
 class Softsign(Module):
     def forward(self, x: Any):
+        if isinstance(x, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            ones = tape.leaf(Tensor.ones(list(x.tensor().shape)), requires_grad=False)
+            return tape.div(x, tape.add(ones, tape.abs(x)))
         a = _to_np(x, dtype=np.float64)
         return _from_np((a / (1.0 + np.abs(a))).astype(np.float32), device=_tensor_device(x))
 
@@ -837,6 +892,28 @@ class RNNCell(Module):
         self.bias_hh = _np_to_param(rng.uniform(-k, k, size=(self.hidden_size,))) if bias else None
 
     def forward(self, x: Any, hx: Any = None):
+        if self._should_track(x) or isinstance(x, _TrackedTensor) or isinstance(hx, _TrackedTensor):
+            eng = get_active_engine()
+            tape = eng.ensure_tape()
+            tx = x if isinstance(x, _TrackedTensor) else tape.leaf(x, requires_grad=False)
+            b = int(tx.tensor().shape[0])
+            th = (
+                tape.leaf(Tensor.zeros([b, self.hidden_size]), requires_grad=False)
+                if hx is None
+                else (hx if isinstance(hx, _TrackedTensor) else tape.leaf(hx, requires_grad=False))
+            )
+            w_ih = tape.leaf(self.weight_ih.data, requires_grad=self.weight_ih.requires_grad)
+            w_hh = tape.leaf(self.weight_hh.data, requires_grad=self.weight_hh.requires_grad)
+            eng.record_param_leaf(self.weight_ih, w_ih)
+            eng.record_param_leaf(self.weight_hh, w_hh)
+            pre = tape.add(tape.matmul(tx, w_ih, True), tape.matmul(th, w_hh, True))
+            if self.bias_ih is not None and self.bias_hh is not None:
+                b_ih = tape.leaf(self.bias_ih.data, requires_grad=self.bias_ih.requires_grad)
+                b_hh = tape.leaf(self.bias_hh.data, requires_grad=self.bias_hh.requires_grad)
+                eng.record_param_leaf(self.bias_ih, b_ih)
+                eng.record_param_leaf(self.bias_hh, b_hh)
+                pre = tape.add_bias(tape.add_bias(pre, b_ih, 1), b_hh, 1)
+            return tape.relu(pre) if self.nonlinearity == "relu" else tape.tanh(pre)
         xa = _to_np(x, dtype=np.float64)
         h = np.zeros((xa.shape[0], self.hidden_size), dtype=np.float64) if hx is None else _to_np(hx, dtype=np.float64)
         pre = xa @ _to_np(self.weight_ih.data, dtype=np.float64).T + h @ _to_np(self.weight_hh.data, dtype=np.float64).T

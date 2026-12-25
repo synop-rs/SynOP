@@ -56,7 +56,7 @@ def linear(input: Any, weight: Any, bias: Any = None):
         out = tape.matmul(input, w_t, True)
         if bias is not None:
             b_t = bias if isinstance(bias, _TrackedTensor) else tape.leaf(bias, requires_grad=False)
-            out = tape.add_bias(out, b_t)
+            out = tape.add_bias(out, b_t, len(out.tensor().shape) - 1)
         return out
     x = _to_np(input, dtype=np.float64)
     w = _to_np(weight, dtype=np.float64)
@@ -367,8 +367,13 @@ def instance_norm(input: Any, running_mean: Any = None, running_var: Any = None,
 def rms_norm(input: Any, normalized_shape: Sequence[int], weight: Any = None, eps: Optional[float] = None):
     e = float(eps) if eps is not None else float(np.finfo(np.float32).eps)
     ns = (int(normalized_shape),) if isinstance(normalized_shape, int) else tuple(int(s) for s in normalized_shape)
-    if len(ns) == 1 and weight is not None and isinstance(input, Tensor):
-        return _compute.rmsnorm(input, weight.to(input.device) if isinstance(weight, Tensor) else _from_np(_to_np(weight, dtype=np.float32), device=_tensor_device(input)), e)
+    if len(ns) == 1 and weight is not None:
+        if isinstance(input, _TrackedTensor):
+            tape = get_active_engine().ensure_tape()
+            w_t = weight if isinstance(weight, _TrackedTensor) else tape.leaf(weight, requires_grad=False)
+            return tape.rmsnorm(input, w_t, e)
+        if isinstance(input, Tensor):
+            return _compute.rmsnorm(input, weight.to(input.device) if isinstance(weight, Tensor) else _from_np(_to_np(weight, dtype=np.float32), device=_tensor_device(input)), e)
     arr = _to_np(input, dtype=np.float64)
     axes = tuple(range(arr.ndim - len(ns), arr.ndim))
     out = arr / np.sqrt(np.mean(arr * arr, axis=axes, keepdims=True) + e)
@@ -387,6 +392,8 @@ def normalize(input: Any, p: float = 2.0, dim: int = 1, eps: float = 1e-12):
 def dropout(input: Any, p: float = 0.5, training: bool = True, inplace: bool = False):
     if not training or p <= 0.0:
         return input
+    if isinstance(input, _TrackedTensor):
+        return get_active_engine().ensure_tape().dropout(input, float(p), int(np.random.default_rng().integers(0, 2**31)))
     arr = _to_np(input, dtype=np.float32)
     keep = 1.0 - float(p)
     mask = (np.random.default_rng().random(arr.shape) < keep).astype(np.float32) / max(keep, 1e-12)

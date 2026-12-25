@@ -448,6 +448,15 @@ def save(obj: Any, f: Any) -> None:
 
 
 def load(f: Any, map_location: Optional[str] = None) -> Any:
+    """Loads SynOP checkpoints, PyTorch `.pt`/`.pth` ZIP checkpoints (zero-dependency), or `.safetensors` files."""
+    from synop.io_pytorch import is_pytorch_zip_checkpoint, load_pytorch_checkpoint
+
+    if isinstance(f, str) and f.endswith(".safetensors"):
+        from synop._core import io as _sio
+        if hasattr(_sio, "load_safetensors"):
+            return _sio.load_safetensors(f)
+    if is_pytorch_zip_checkpoint(f):
+        return load_pytorch_checkpoint(f, map_location=map_location)
     if hasattr(f, "read"):
         payload = pickle.load(f)
     else:
