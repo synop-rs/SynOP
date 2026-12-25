@@ -577,8 +577,8 @@ from synop.ops.creation_math import (
     zeros_like,
 )
 from synop import accelerator, func, special
-from synop.accelerate import ConversionReport, accelerate
-from synop.hf_loader import PretrainedBundle, from_pretrained, load_safetensors_file
+from synop.accelerate import ConversionReport, ReinterpretationStats, accelerate, create_synop_dispatch_mode
+from synop.hf_loader import PretrainedBundle, from_pretrained, load_safetensors_file, save_pretrained
 from synop.inspect_editor import (
     WeightEditor,
     audit_activations,

@@ -746,15 +746,27 @@ pub fn cuda_index_select_f32(
     inner: usize,
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
-    let k = compile_tc_fn(ctx, "synop_tc_index_select")?;
+    let elem_bytes = x.dtype().byte_size();
+    let (entry, inner_units) = match elem_bytes {
+        4 => ("synop_tc_index_select", inner),
+        2 => ("synop_tc_index_select_u16", inner),
+        8 => ("synop_tc_index_select_u64", inner),
+        1 => ("synop_tc_index_select_u8", inner),
+        other => ("synop_tc_index_select_u8", inner * other),
+    };
+    let total = outer * n_idx * inner_units;
+    if total == 0 {
+        return Ok(());
+    }
+    let k = compile_tc_fn(ctx, entry)?;
     let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), indices.buffer(), out.buffer()];
     ctx.device().launch(
         ctx.stream().as_ref(),
         k.as_ref(),
         &KernelArgs::new(
-            LaunchGrid::new_1d((outer * n_idx * inner).div_ceil(256) as u32, 256),
+            LaunchGrid::new_1d(total.div_ceil(256) as u32, 256),
             &bufs,
-            &[outer as u64, x_dim as u64, n_idx as u64, inner as u64],
+            &[outer as u64, x_dim as u64, n_idx as u64, inner_units as u64],
         ),
         &ctx.exec_ctx(),
     )?;

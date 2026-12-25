@@ -707,6 +707,11 @@ pub fn index_select_bwd(
     let dy = dy.as_contiguous(ctx)?;
     let indices = indices.as_contiguous(ctx)?;
     let (dy, indices) = (dy.as_ref(), indices.as_ref());
+    let io_dtype = dy.dtype();
+    if io_dtype != synop_dtype::ScalarDType::F32 {
+        return index_select_bwd(ctx, &dy.cast(ctx, synop_dtype::ScalarDType::F32)?, indices, in_dims, dim)?
+            .cast(ctx, io_dtype);
+    }
     let outer: usize = in_dims[..dim].iter().map(|&d| d as usize).product::<usize>().max(1);
     let x_dim = in_dims[dim] as usize;
     let inner: usize = in_dims[dim + 1..].iter().map(|&d| d as usize).product::<usize>().max(1);

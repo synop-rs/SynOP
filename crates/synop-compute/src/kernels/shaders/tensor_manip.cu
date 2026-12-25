@@ -119,7 +119,22 @@ __device__ __forceinline__ float synop_apply_scalar(float x, float s, unsigned l
     if (op_code == 3ULL) return x * s;
     if (op_code == 4ULL) return x / s;
     if (op_code == 5ULL) return s / x;
-    return powf(x, s);
+    if (s == 0.0f) return 1.0f;
+    if (s == 1.0f) return x;
+    if (s == 2.0f) return x * x;
+    if (s == 3.0f) return x * x * x;
+    if (s == -1.0f) return 1.0f / x;
+    if (s == 0.5f) return sqrtf(x);
+    if (s == -0.5f) return rsqrtf(x);
+    if (x > 0.0f) return powf(x, s);
+    if (x == 0.0f) return (s > 0.0f) ? 0.0f : (1.0f / 0.0f);
+    float ip = rintf(s);
+    if (ip == s) {
+        int n = (int)ip;
+        float mag = powf(-x, s);
+        return (n & 1) ? -mag : mag;
+    }
+    return nanf("");
 }
 
 __device__ __forceinline__ double synop_apply_scalar_f64(double x, double s, unsigned long long op_code) {

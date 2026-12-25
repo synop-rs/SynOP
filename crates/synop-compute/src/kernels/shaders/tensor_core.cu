@@ -103,6 +103,25 @@ __global__ void synop_tc_cmp_bcast(
     out[idx] = c ? 1.0f : 0.0f;
 }
 
+__device__ __forceinline__ float synop_safe_powf(float v, float p) {
+    if (p == 0.0f) return 1.0f;
+    if (p == 1.0f) return v;
+    if (p == 2.0f) return v * v;
+    if (p == 3.0f) return v * v * v;
+    if (p == -1.0f) return 1.0f / v;
+    if (p == 0.5f) return sqrtf(v);
+    if (p == -0.5f) return rsqrtf(v);
+    if (v > 0.0f) return powf(v, p);
+    if (v == 0.0f) return (p > 0.0f) ? 0.0f : (1.0f / 0.0f);
+    float ip = rintf(p);
+    if (ip == p) {
+        int n = (int)ip;
+        float mag = powf(-v, p);
+        return (n & 1) ? -mag : mag;
+    }
+    return nanf("");
+}
+
 __global__ void synop_tc_unary_fwd(
     const float* __restrict__ x,
     float* __restrict__ out,
@@ -125,7 +144,7 @@ __global__ void synop_tc_unary_fwd(
     else if (op == 5) r = -v;
     else if (op == 6) r = sinf(v);
     else if (op == 7) r = cosf(v);
-    else if (op == 8) r = powf(v, p1);
+    else if (op == 8) r = synop_safe_powf(v, p1);
     else r = fminf(fmaxf(v, p1), p2);
     out[i] = r;
 }
@@ -153,7 +172,7 @@ __global__ void synop_tc_unary_bwd(
     else if (op == 5) r = -g;
     else if (op == 6) r = g * cosf(v);
     else if (op == 7) r = -g * sinf(v);
-    else if (op == 8) r = g * p1 * powf(v, p1 - 1.0f);
+    else if (op == 8) r = g * p1 * synop_safe_powf(v, p1 - 1.0f);
     else r = (v >= p1 && v <= p2) ? g : 0.0f;
     dx[i] = r;
 }
@@ -707,6 +726,60 @@ __global__ void synop_tc_index_select(
     const float* __restrict__ x,
     const unsigned int* __restrict__ indices,
     float* __restrict__ out,
+    unsigned long long outer,
+    unsigned long long x_dim,
+    unsigned long long n_idx,
+    unsigned long long inner
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= outer * n_idx * inner) return;
+    unsigned long long i = idx % inner;
+    unsigned long long j = (idx / inner) % n_idx;
+    unsigned long long o = idx / (n_idx * inner);
+    unsigned long long src_d = (unsigned long long)indices[j];
+    out[idx] = x[(o * x_dim + src_d) * inner + i];
+}
+
+__global__ void synop_tc_index_select_u16(
+    const unsigned short* __restrict__ x,
+    const unsigned int* __restrict__ indices,
+    unsigned short* __restrict__ out,
+    unsigned long long outer,
+    unsigned long long x_dim,
+    unsigned long long n_idx,
+    unsigned long long inner
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= outer * n_idx * inner) return;
+    unsigned long long i = idx % inner;
+    unsigned long long j = (idx / inner) % n_idx;
+    unsigned long long o = idx / (n_idx * inner);
+    unsigned long long src_d = (unsigned long long)indices[j];
+    out[idx] = x[(o * x_dim + src_d) * inner + i];
+}
+
+__global__ void synop_tc_index_select_u64(
+    const unsigned long long* __restrict__ x,
+    const unsigned int* __restrict__ indices,
+    unsigned long long* __restrict__ out,
+    unsigned long long outer,
+    unsigned long long x_dim,
+    unsigned long long n_idx,
+    unsigned long long inner
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= outer * n_idx * inner) return;
+    unsigned long long i = idx % inner;
+    unsigned long long j = (idx / inner) % n_idx;
+    unsigned long long o = idx / (n_idx * inner);
+    unsigned long long src_d = (unsigned long long)indices[j];
+    out[idx] = x[(o * x_dim + src_d) * inner + i];
+}
+
+__global__ void synop_tc_index_select_u8(
+    const unsigned char* __restrict__ x,
+    const unsigned int* __restrict__ indices,
+    unsigned char* __restrict__ out,
     unsigned long long outer,
     unsigned long long x_dim,
     unsigned long long n_idx,
