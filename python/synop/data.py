@@ -491,6 +491,55 @@ def random_split(dataset: Dataset, lengths: Sequence[int | float], seed: int | N
     return subsets
 
 
+class HFDatasetAdapter(Dataset):
+    """Wraps a HuggingFace `datasets.Dataset` (or sequence of dicts) into a SynOP `Dataset`."""
+
+    def __init__(self, hf_dataset: Any, columns: Optional[Sequence[str]] = None) -> None:
+        self._ds = hf_dataset
+        self._columns = list(columns) if columns is not None else None
+
+    def __len__(self) -> int:
+        return len(self._ds)
+
+    def __getitem__(self, idx: int) -> dict[str, Any]:
+        import numpy as np
+        from synop.ops._common import _from_np
+
+        row = self._ds[idx]
+        keys = self._columns if self._columns is not None else list(row.keys())
+        out: dict[str, Any] = {}
+        for k in keys:
+            v = row[k]
+            if isinstance(v, (int, float, list, tuple, np.ndarray)):
+                arr = np.asarray(v)
+                if np.issubdtype(arr.dtype, np.floating):
+                    arr = arr.astype(np.float32, copy=False)
+                out[k] = _from_np(arr)
+            else:
+                out[k] = v
+        return out
+
+
+def from_hf_dataset(
+    hf_dataset: Any,
+    *,
+    batch_size: int = 1,
+    shuffle: bool = False,
+    columns: Optional[Sequence[str]] = None,
+    drop_last: bool = False,
+    device: Any = None,
+) -> "DataLoader":
+    """Creates a SynOP `DataLoader` streaming batches directly from a HuggingFace `datasets.Dataset`."""
+    adapted = HFDatasetAdapter(hf_dataset, columns=columns)
+    return DataLoader(
+        adapted,
+        batch_size=int(batch_size),
+        shuffle=bool(shuffle),
+        drop_last=bool(drop_last),
+        device=device,
+    )
+
+
 __all__ = [
     "AsyncPrefetchDataLoader",
     "BatchSampler",
@@ -499,6 +548,7 @@ __all__ = [
     "DataLoader",
     "Dataset",
     "DistributedSampler",
+    "HFDatasetAdapter",
     "IterableDataset",
     "RandomSampler",
     "Sampler",
@@ -508,5 +558,6 @@ __all__ = [
     "TensorDataset",
     "WeightedRandomSampler",
     "default_collate",
+    "from_hf_dataset",
     "random_split",
 ]

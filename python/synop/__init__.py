@@ -569,6 +569,7 @@ from synop.ops.creation_math import (
     zeros_like,
 )
 from synop import accelerator, func, special
+from synop.accelerate import ConversionReport, accelerate
 from synop.hf_loader import PretrainedBundle, from_pretrained, load_safetensors_file
 
 
