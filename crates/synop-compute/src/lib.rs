@@ -184,7 +184,8 @@ pub use hybrid_ops::{
 };
 pub use kv_compress_ops::{
     compute_head_retrieval_scores, gather_kv_by_head_indices, obs_window_attn_scores,
-    pool1d_importance_scores, reorder_weight_cols_by_heads, reorder_weight_rows_by_heads,
+    paged_kv_block_minmax_reset, paged_kv_block_minmax_update, pool1d_importance_scores,
+    quest_block_sparse_scores, reorder_weight_cols_by_heads, reorder_weight_rows_by_heads,
     rope_with_pos_ids, select_obs_window_indices, KvPoolKind, ObsWindowSelectParams,
 };
 pub use serving_attn::{

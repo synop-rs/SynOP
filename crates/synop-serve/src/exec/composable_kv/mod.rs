@@ -18,8 +18,8 @@ pub mod spec;
 pub use cache::{ComposableKvCache, ComposableKvStats, OffloadedKvSequence};
 pub use mla_cache::{MlaLatentKvCache, MlaLatentKvStats, OffloadedMlaSequence};
 pub use policy::{
-    DuoHeadProfile, DuoLayerHeadSpec, FastKvTspConfig, KvPruningPolicy, KvScorePoolMode,
-    SnapKvConfig,
+    BlockSparseConfig, DuoHeadProfile, DuoLayerHeadSpec, FastKvTspConfig, KvPruningPolicy,
+    KvScorePoolMode, SnapKvConfig,
 };
 pub use recurrent_pool::{
     OffloadedRecurrentSequence, RecurrentLayerState, RecurrentSeqSnapshot, RecurrentStatePool,

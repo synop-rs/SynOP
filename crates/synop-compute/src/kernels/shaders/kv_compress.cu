@@ -407,4 +407,186 @@ __global__ void synop_head_retrieval_scores(
     }
 }
 
+// Lock-free F32 atomic min/max via 32-bit atomicCAS (skips NaN safely).
+__device__ __forceinline__ void atomic_min_f32(float* addr, float val) {
+    if ((__float_as_uint(val) & 0x7FFFFFFFU) > 0x7F800000U) return;
+    unsigned int* addr_as_ui = (unsigned int*)addr;
+    unsigned int old = *addr_as_ui;
+    unsigned int assumed;
+    unsigned int new_bits = __float_as_uint(val);
+    do {
+        assumed = old;
+        float old_f = __uint_as_float(assumed);
+        if (old_f <= val) return;
+        old = atomicCAS(addr_as_ui, assumed, new_bits);
+    } while (assumed != old);
+}
+
+__device__ __forceinline__ void atomic_max_f32(float* addr, float val) {
+    if ((__float_as_uint(val) & 0x7FFFFFFFU) > 0x7F800000U) return;
+    unsigned int* addr_as_ui = (unsigned int*)addr;
+    unsigned int old = *addr_as_ui;
+    unsigned int assumed;
+    unsigned int new_bits = __float_as_uint(val);
+    do {
+        assumed = old;
+        float old_f = __uint_as_float(assumed);
+        if (old_f >= val) return;
+        old = atomicCAS(addr_as_ui, assumed, new_bits);
+    } while (assumed != old);
+}
+
+__device__ __forceinline__ float kv_warp_reduce_sum_f32(float val) {
+    val += __shfl_down_sync(0xffffffffU, val, 16);
+    val += __shfl_down_sync(0xffffffffU, val, 8);
+    val += __shfl_down_sync(0xffffffffU, val, 4);
+    val += __shfl_down_sync(0xffffffffU, val, 2);
+    val += __shfl_down_sync(0xffffffffU, val, 1);
+    return val;
+}
+
+// 6. Reset physical KV-block bounding boxes [num_blocks, H_kv, D] to (+FLT_MAX, -FLT_MAX)
+//    for each valid non-negative physical block ID in block_ids[num_reset].
+__global__ void synop_paged_kv_block_minmax_reset(
+    const int* __restrict__ block_ids,
+    float* __restrict__ k_block_min,
+    float* __restrict__ k_block_max,
+    unsigned long long num_reset,
+    unsigned long long num_blocks,
+    unsigned long long h_kv,
+    unsigned long long d_dim
+) {
+    unsigned long long stride = h_kv * d_dim;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long total = num_reset * stride;
+    if (idx >= total) return;
+
+    unsigned long long r = idx / stride;
+    unsigned long long elem = idx % stride;
+    int raw_bid = block_ids[r];
+    if (raw_bid < 0) return;
+    unsigned long long bid = (unsigned long long)raw_bid;
+    if (bid >= num_blocks) return;
+
+    unsigned long long dst_off = bid * stride + elem;
+    k_block_min[dst_off] = 3.402823466e+38f;
+    k_block_max[dst_off] = -3.402823466e+38f;
+}
+
+// 7. Lock-free parallel update of physical KV-block bounding boxes [num_blocks, H_kv, D]
+//    from k_new[num_tokens, H_kv, D] via slot_mapping[num_tokens] (bid = slot / block_size).
+__global__ void synop_paged_kv_block_minmax_update(
+    const float* __restrict__ k_new,
+    const int* __restrict__ slot_mapping,
+    float* __restrict__ k_block_min,
+    float* __restrict__ k_block_max,
+    unsigned long long num_tokens,
+    unsigned long long h_kv,
+    unsigned long long d_dim,
+    unsigned long long block_size,
+    unsigned long long num_blocks
+) {
+    unsigned long long stride = h_kv * d_dim;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long total = num_tokens * stride;
+    if (idx >= total) return;
+
+    unsigned long long n = idx / stride;
+    unsigned long long elem = idx % stride;
+    int slot = slot_mapping[n];
+    if (slot < 0) return;
+    unsigned long long bid = (unsigned long long)slot / block_size;
+    if (bid >= num_blocks) return;
+
+    float v = k_new[idx];
+    if ((__float_as_uint(v) & 0x7FFFFFFFU) > 0x7F800000U) return;
+
+    unsigned long long dst_off = bid * stride + elem;
+    atomic_min_f32(&k_block_min[dst_off], v);
+    atomic_max_f32(&k_block_max[dst_off], v);
+}
+
+// 8. Dynamic Block-Sparse PagedAttention bounding-box upper-bound scoring:
+//    q_bhd: [B, H_q, D], k_block_min/max: [num_blocks, H_kv, D],
+//    block_tables: [B, max_blocks], num_blocks_per_seq: [B] -> out: [B, H_kv, max_blocks].
+//    1 warp (32 lanes) per (b, h_kv, j) output entry for fully coalesced D-axis loads.
+__global__ void synop_quest_block_sparse_scores(
+    const float* __restrict__ q_bhd,
+    const float* __restrict__ k_block_min,
+    const float* __restrict__ k_block_max,
+    const int* __restrict__ block_tables,
+    const int* __restrict__ num_blocks_per_seq,
+    float* __restrict__ out,
+    unsigned long long b_dim,
+    unsigned long long h_q,
+    unsigned long long h_kv,
+    unsigned long long d_dim,
+    unsigned long long num_blocks,
+    unsigned long long max_blocks,
+    unsigned long long scale_bits
+) {
+    unsigned long long tid_global = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long warp_id = tid_global >> 5ULL;
+    unsigned int lane = threadIdx.x & 31U;
+    unsigned long long total_items = b_dim * h_kv * max_blocks;
+    if (warp_id >= total_items) return;
+
+    unsigned long long j = warp_id % max_blocks;
+    unsigned long long bh = warp_id / max_blocks;
+    unsigned long long hkv = bh % h_kv;
+    unsigned long long bi = bh / h_kv;
+
+    int valid_blocks = num_blocks_per_seq[bi];
+    if (valid_blocks <= 0 || j >= (unsigned long long)valid_blocks) {
+        if (lane == 0U) {
+            out[warp_id] = -1.0e30f;
+        }
+        return;
+    }
+
+    int raw_bid = block_tables[bi * max_blocks + j];
+    if (raw_bid < 0 || (unsigned long long)raw_bid >= num_blocks) {
+        if (lane == 0U) {
+            out[warp_id] = -1.0e30f;
+        }
+        return;
+    }
+
+    unsigned long long bid = (unsigned long long)raw_bid;
+    unsigned long long kb_off = (bid * h_kv + hkv) * d_dim;
+    if (k_block_min[kb_off] > k_block_max[kb_off]) {
+        if (lane == 0U) {
+            out[warp_id] = 1.0e30f;
+        }
+        return;
+    }
+
+    float scale = __uint_as_float((unsigned int)scale_bits);
+    unsigned long long group = h_q / h_kv;
+    float best_s = 0.0f;
+
+    for (unsigned long long g = 0; g < group; ++g) {
+        unsigned long long hq = hkv * group + g;
+        unsigned long long q_off = (bi * h_q + hq) * d_dim;
+        float partial = 0.0f;
+        for (unsigned long long d = (unsigned long long)lane; d < d_dim; d += 32ULL) {
+            float qv = q_bhd[q_off + d];
+            float p0 = qv * k_block_min[kb_off + d];
+            float p1 = qv * k_block_max[kb_off + d];
+            partial += fmaxf(p0, p1);
+        }
+        float sum_d = kv_warp_reduce_sum_f32(partial);
+        if (lane == 0U) {
+            float s_hq = sum_d * scale;
+            if (g == 0ULL || s_hq > best_s) {
+                best_s = s_hq;
+            }
+        }
+    }
+
+    if (lane == 0U) {
+        out[warp_id] = best_s;
+    }
+}
+
 } // extern "C"

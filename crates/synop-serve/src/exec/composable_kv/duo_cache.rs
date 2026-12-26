@@ -16,7 +16,7 @@ use crate::core::sched::{ServeError, ServeResult};
 use crate::exec::composable_kv::cache::{
     ComposableKvCache, ComposableKvStats, OffloadedKvPayload, OffloadedKvSequence,
 };
-use crate::exec::composable_kv::policy::{DuoHeadProfile, KvPruningPolicy};
+use crate::exec::composable_kv::policy::{BlockSparseConfig, DuoHeadProfile, KvPruningPolicy};
 use crate::exec::composable_kv::spec::{AttentionExecutionMode, LayerKvConfig, ServingComboSpec};
 
 /// Internal contiguous split runtime backing [`ComposableKvCache::new_with_duo_profile`].
@@ -194,6 +194,22 @@ impl DuoSplitRuntime {
         // while streaming heads remain pure Sink + Window.
         if let Some(ret) = self.ret_cache.as_mut() {
             ret.set_pruning_policy(policy)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_block_sparse(
+        &mut self,
+        ctx: &ComputeContext,
+        cfg: Option<BlockSparseConfig>,
+    ) -> ServeResult<()> {
+        if let Some(c) = cfg {
+            c.validate()?;
+        }
+        // Apply Dynamic Block-Sparse ONLY to retrieval heads so DuoAttention composes orthogonally
+        // while streaming heads remain pure bounded Sink + Window.
+        if let Some(ret) = self.ret_cache.as_mut() {
+            ret.set_block_sparse(ctx, cfg)?;
         }
         Ok(())
     }
@@ -863,6 +879,12 @@ impl DuoSplitRuntime {
             + str_st.as_ref().map_or(0, |s| s.used_blocks);
         let free_blocks = ret_st.as_ref().map_or(0, |s| s.free_blocks)
             + str_st.as_ref().map_or(0, |s| s.free_blocks);
+        let sparse_decode_calls = ret_st.as_ref().map_or(0, |s| s.sparse_decode_calls)
+            + str_st.as_ref().map_or(0, |s| s.sparse_decode_calls);
+        let sparse_candidate_blocks = ret_st.as_ref().map_or(0, |s| s.sparse_candidate_blocks)
+            + str_st.as_ref().map_or(0, |s| s.sparse_candidate_blocks);
+        let sparse_attended_blocks = ret_st.as_ref().map_or(0, |s| s.sparse_attended_blocks)
+            + str_st.as_ref().map_or(0, |s| s.sparse_attended_blocks);
 
         // Compute BF16-equivalent baseline across full H_kv x total_seen_tokens.
         let bf16_per_tok: usize = self
@@ -911,6 +933,9 @@ impl DuoSplitRuntime {
             window_evictions,
             used_blocks,
             free_blocks,
+            sparse_decode_calls,
+            sparse_candidate_blocks,
+            sparse_attended_blocks,
         }
     }
 }

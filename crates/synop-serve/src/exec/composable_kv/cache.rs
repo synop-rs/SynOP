@@ -16,11 +16,12 @@ use std::collections::{HashMap, VecDeque};
 use synop_compute::{
     attention_sink_decode_ex, cascade_merge_lse, cat_dim, compute_head_retrieval_scores,
     flash_attn_varlen, gather_kv_by_head_indices, i32_tensor_from_slice, paged_attention_splitk,
-    paged_kv_scatter, select_obs_window_indices, slice_dim, turboquant_flash_attention_ex,
-    turboquant_paged_attention_splitk, turboquant_paged_kv_scatter, turboquant_quantize_kv,
-    turboquant_sink_attention_ex, ComputeContext, ComputeError, DenseTensor, KvCacheStorageMode,
-    KvPoolKind, ObsWindowSelectParams, PagedAttentionParams, TurboQuantConfig,
-    TurboQuantPagedKvBuffers, VarlenFlashAttnParams,
+    paged_kv_block_minmax_reset, paged_kv_block_minmax_update, paged_kv_scatter,
+    quest_block_sparse_scores, select_obs_window_indices, slice_dim,
+    turboquant_flash_attention_ex, turboquant_paged_attention_splitk, turboquant_paged_kv_scatter,
+    turboquant_quantize_kv, turboquant_sink_attention_ex, ComputeContext, ComputeError,
+    DenseTensor, KvCacheStorageMode, KvPoolKind, ObsWindowSelectParams, PagedAttentionParams,
+    TurboQuantConfig, TurboQuantPagedKvBuffers, VarlenFlashAttnParams,
 };
 use synop_dtype::{ScalarDType, StorageFormat};
 use synop_hal::CopyEndpoint;
@@ -28,7 +29,7 @@ use synop_hal::CopyEndpoint;
 use crate::core::sched::{ServeError, ServeResult};
 use crate::exec::composable_kv::duo_cache::DuoSplitRuntime;
 use crate::exec::composable_kv::policy::{
-    DuoHeadProfile, KvPruningPolicy, KvScorePoolMode, SnapKvConfig,
+    BlockSparseConfig, DuoHeadProfile, KvPruningPolicy, KvScorePoolMode, SnapKvConfig,
 };
 use crate::exec::composable_kv::spec::{
     AttentionExecutionMode, KvCompressionCodec, LayerKvConfig, ServingComboSpec,
@@ -52,6 +53,9 @@ pub struct ComposableKvStats {
     pub window_evictions: usize,
     pub used_blocks: usize,
     pub free_blocks: usize,
+    pub sparse_decode_calls: u64,
+    pub sparse_candidate_blocks: u64,
+    pub sparse_attended_blocks: u64,
 }
 
 fn pad_last_dim_if_needed<'a>(
@@ -372,10 +376,12 @@ pub(crate) enum OffloadedPagedLayer {
     Standard {
         mode: KvCacheStorageMode,
         blocks: Vec<OffloadedStandardBlock>,
+        block_bounds: Option<Vec<(Vec<u8>, Vec<u8>)>>,
     },
     TurboQuant {
         config: TurboQuantConfig,
         blocks: Vec<OffloadedTurboQuantBlock>,
+        block_bounds: Option<Vec<(Vec<u8>, Vec<u8>)>>,
     },
 }
 
@@ -387,14 +393,254 @@ impl OffloadedPagedLayer {
         }
     }
 
-    fn host_bytes(&self) -> usize {
+    fn block_bounds(&self) -> Option<&[(Vec<u8>, Vec<u8>)]> {
         match self {
+            Self::Standard { block_bounds, .. } | Self::TurboQuant { block_bounds, .. } => {
+                block_bounds.as_deref()
+            }
+        }
+    }
+
+    fn host_bytes(&self) -> usize {
+        let base: usize = match self {
             Self::Standard { blocks, .. } => blocks.iter().map(OffloadedStandardBlock::host_bytes).sum(),
             Self::TurboQuant { blocks, .. } => {
                 blocks.iter().map(OffloadedTurboQuantBlock::host_bytes).sum()
             }
+        };
+        let bounds_bytes: usize = self
+            .block_bounds()
+            .map_or(0, |bs| bs.iter().map(|(mn, mx)| mn.len() + mx.len()).sum());
+        base + bounds_bytes
+    }
+}
+
+/// Per-layer physical block key bounding boxes (`[num_blocks, H_kv, D]`, F32)
+/// supporting Dynamic Block-Sparse PagedAttention (Quest/NSA/DSA).
+pub(crate) struct PagedBlockBounds {
+    pub(crate) k_block_min: DenseTensor,
+    pub(crate) k_block_max: DenseTensor,
+}
+
+impl PagedBlockBounds {
+    pub(crate) fn allocate_sentinel(
+        ctx: &ComputeContext,
+        num_blocks: usize,
+        num_kv_heads: usize,
+        head_dim: usize,
+    ) -> ServeResult<Self> {
+        let shape = [num_blocks as i64, num_kv_heads as i64, head_dim as i64];
+        let mut k_block_min = DenseTensor::zeros(ctx, &shape, ScalarDType::F32)?;
+        let mut k_block_max = DenseTensor::zeros(ctx, &shape, ScalarDType::F32)?;
+        if num_blocks > 0 {
+            let all_ids: Vec<i32> = (0..num_blocks as i32).collect();
+            let id_t = i32_tensor_from_slice(ctx, &[all_ids.len() as i64], &all_ids)?;
+            paged_kv_block_minmax_reset(ctx, &id_t, &mut k_block_min, &mut k_block_max)?;
+        }
+        Ok(Self {
+            k_block_min,
+            k_block_max,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn total_bytes(&self) -> usize {
+        self.k_block_min.byte_len() + self.k_block_max.byte_len()
+    }
+
+    pub(crate) fn reset_blocks(
+        &mut self,
+        ctx: &ComputeContext,
+        block_ids: &[i32],
+    ) -> ServeResult<()> {
+        if block_ids.is_empty() {
+            return Ok(());
+        }
+        let id_t = i32_tensor_from_slice(ctx, &[block_ids.len() as i64], block_ids)?;
+        paged_kv_block_minmax_reset(ctx, &id_t, &mut self.k_block_min, &mut self.k_block_max)?;
+        Ok(())
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        ctx: &ComputeContext,
+        k_new: &DenseTensor,
+        slot_mapping: &DenseTensor,
+        block_size: usize,
+    ) -> ServeResult<()> {
+        let k_f32: Cow<'_, DenseTensor> = if k_new.dtype() == ScalarDType::F32 {
+            Cow::Borrowed(k_new)
+        } else {
+            Cow::Owned(k_new.cast(ctx, ScalarDType::F32)?)
+        };
+        paged_kv_block_minmax_update(
+            ctx,
+            k_f32.as_ref(),
+            slot_mapping,
+            block_size,
+            &mut self.k_block_min,
+            &mut self.k_block_max,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn copy_block(
+        &self,
+        ctx: &ComputeContext,
+        src_block: i32,
+        dst_block: i32,
+    ) -> ServeResult<()> {
+        copy_tensor_block_d2d(ctx, &self.k_block_min, src_block, dst_block)?;
+        copy_tensor_block_d2d(ctx, &self.k_block_max, src_block, dst_block)?;
+        Ok(())
+    }
+
+    pub(crate) fn offload_blocks(
+        &self,
+        ctx: &ComputeContext,
+        block_table: &[i32],
+    ) -> ServeResult<Vec<(Vec<u8>, Vec<u8>)>> {
+        let min_blk = tensor_block_bytes(&self.k_block_min)?;
+        let max_blk = tensor_block_bytes(&self.k_block_max)?;
+        let mut out = Vec::with_capacity(block_table.len());
+        for &bid in block_table {
+            if bid < 0 {
+                return Err(ServeError::InvalidPageRange(
+                    "negative physical block index in block bounds D2H offload",
+                ));
+            }
+            let b = bid as usize;
+            out.push((
+                copy_tensor_block_d2h(ctx, &self.k_block_min, b, min_blk)?,
+                copy_tensor_block_d2h(ctx, &self.k_block_max, b, max_blk)?,
+            ));
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn validate_offloaded(
+        &self,
+        off_bounds: &[(Vec<u8>, Vec<u8>)],
+        expected_blocks: usize,
+    ) -> ServeResult<()> {
+        if off_bounds.len() != expected_blocks {
+            return Err(ServeError::InvalidConfig {
+                reason: "offloaded block bounds count mismatch on restore",
+            });
+        }
+        let min_blk = tensor_block_bytes(&self.k_block_min)?;
+        let max_blk = tensor_block_bytes(&self.k_block_max)?;
+        for (mn, mx) in off_bounds {
+            if mn.len() != min_blk || mx.len() != max_blk {
+                return Err(ServeError::InvalidConfig {
+                    reason: "offloaded block bounds byte size mismatch on restore",
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn upload_blocks(
+        &mut self,
+        ctx: &ComputeContext,
+        dst_blocks: &[i32],
+        off_bounds: &[(Vec<u8>, Vec<u8>)],
+    ) -> ServeResult<()> {
+        let min_blk = tensor_block_bytes(&self.k_block_min)?;
+        let max_blk = tensor_block_bytes(&self.k_block_max)?;
+        for (&dst_bid, (mn, mx)) in dst_blocks.iter().zip(off_bounds.iter()) {
+            if dst_bid < 0 {
+                return Err(ServeError::InvalidPageRange(
+                    "negative physical block index in block bounds H2D restore",
+                ));
+            }
+            let b = dst_bid as usize;
+            copy_tensor_block_h2d(ctx, &mut self.k_block_min, b, min_blk, mn)?;
+            copy_tensor_block_h2d(ctx, &mut self.k_block_max, b, max_blk, mx)?;
+        }
+        Ok(())
+    }
+}
+
+/// Selects `[0..sink_n] ++ top_k_sorted(sink_n..local_start) ++ [local_start..n_blks]`
+/// using head-centered max bounding-box scores across KV heads.
+///
+/// Returns `(selected_physical_blocks, selected_ctx_len)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn select_sparse_blocks_for_seq(
+    block_table: &[i32],
+    ctx_len: usize,
+    block_size: usize,
+    scores: &[f32],
+    bi: usize,
+    h_kv: usize,
+    max_blocks: usize,
+    bs_cfg: BlockSparseConfig,
+) -> (Vec<i32>, usize) {
+    let n_blks = block_table.len();
+    if n_blks < bs_cfg.effective_min_blocks() || ctx_len == 0 {
+        return (block_table.to_vec(), ctx_len);
+    }
+    let sink_n = bs_cfg.sink_blocks.min(n_blks);
+    let local_start = n_blks.saturating_sub(bs_cfg.local_blocks).max(sink_n);
+    let mid_len = local_start.saturating_sub(sink_n);
+
+    let mut means = vec![0.0f32; h_kv];
+    for (hkv, mean_slot) in means.iter_mut().enumerate() {
+        let base = (bi * h_kv + hkv) * max_blocks;
+        let mut sum = 0.0f64;
+        let mut cnt = 0usize;
+        for j in sink_n..local_start {
+            let s = scores[base + j];
+            if s.is_finite() && s < 1.0e29 && s > -1.0e29 {
+                sum += s as f64;
+                cnt += 1;
+            }
+        }
+        if cnt > 0 {
+            *mean_slot = (sum / (cnt as f64)) as f32;
         }
     }
+
+    let mut mid_scored: Vec<(f32, usize)> = Vec::with_capacity(mid_len);
+    for j in sink_n..local_start {
+        let mut agg = f32::NEG_INFINITY;
+        for (hkv, &mean_h) in means.iter().enumerate() {
+            let s = scores[(bi * h_kv + hkv) * max_blocks + j];
+            let centered = if s >= 1.0e29 {
+                1.0e30f32
+            } else if s.is_finite() {
+                s - mean_h
+            } else {
+                f32::NEG_INFINITY
+            };
+            if centered > agg {
+                agg = centered;
+            }
+        }
+        mid_scored.push((agg, j));
+    }
+
+    let take_k = bs_cfg.top_k_blocks.min(mid_scored.len());
+    mid_scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut chosen_mid: Vec<usize> = mid_scored
+        .into_iter()
+        .take(take_k)
+        .map(|(_, j)| j)
+        .collect();
+    chosen_mid.sort_unstable();
+
+    let local_n = n_blks - local_start;
+    let mut sel_blocks = Vec::with_capacity(sink_n + chosen_mid.len() + local_n);
+    sel_blocks.extend_from_slice(&block_table[..sink_n]);
+    for j in chosen_mid {
+        sel_blocks.push(block_table[j]);
+    }
+    sel_blocks.extend_from_slice(&block_table[local_start..n_blks]);
+
+    let tail_occ = ((ctx_len - 1) % block_size) + 1;
+    let sel_ctx_len = (sel_blocks.len() - 1) * block_size + tail_occ;
+    (sel_blocks, sel_ctx_len)
 }
 
 #[derive(Clone, Debug)]
@@ -504,6 +750,10 @@ struct PagedPoolLayer {
     storage: PagedPoolStorage,
     free_blocks: VecDeque<i32>,
     total_blocks: usize,
+    block_size: usize,
+    num_kv_heads: usize,
+    head_dim: usize,
+    block_bounds: Option<PagedBlockBounds>,
 }
 
 impl PagedPoolLayer {
@@ -530,6 +780,10 @@ impl PagedPoolLayer {
                 storage: PagedPoolStorage::TurboQuant(bufs),
                 free_blocks,
                 total_blocks: num_blocks,
+                block_size,
+                num_kv_heads,
+                head_dim,
+                block_bounds: None,
             });
         }
         let (storage_mode, elem_dtype, needs_scales) = match codec {
@@ -573,7 +827,33 @@ impl PagedPoolLayer {
             },
             free_blocks,
             total_blocks: num_blocks,
+            block_size,
+            num_kv_heads,
+            head_dim,
+            block_bounds: None,
         })
+    }
+
+    fn ensure_block_bounds(&mut self, ctx: &ComputeContext) -> ServeResult<()> {
+        if self.block_bounds.is_none() {
+            self.block_bounds = Some(PagedBlockBounds::allocate_sentinel(
+                ctx,
+                self.total_blocks,
+                self.num_kv_heads,
+                self.head_dim,
+            )?);
+        }
+        Ok(())
+    }
+
+    fn reset_block_bounds(&mut self, ctx: &ComputeContext, block_ids: &[i32]) -> ServeResult<()> {
+        if block_ids.is_empty() {
+            return Ok(());
+        }
+        if let Some(bounds) = self.block_bounds.as_mut() {
+            bounds.reset_blocks(ctx, block_ids)?;
+        }
+        Ok(())
     }
 
     #[inline]
@@ -587,7 +867,7 @@ impl PagedPoolLayer {
     }
 
     fn total_bytes(&self) -> usize {
-        match &self.storage {
+        let base = match &self.storage {
             PagedPoolStorage::TurboQuant(tq) => tq.total_bytes(),
             PagedPoolStorage::Standard {
                 mode,
@@ -605,7 +885,8 @@ impl PagedPoolLayer {
                     }
                 }
             }
-        }
+        };
+        base + self.block_bounds.as_ref().map_or(0, PagedBlockBounds::total_bytes)
     }
 
     fn scatter(
@@ -631,7 +912,6 @@ impl PagedPoolLayer {
                     tq.k_qjl_gammas.as_mut(),
                     &cfg,
                 )?;
-                Ok(())
             }
             PagedPoolStorage::Standard {
                 mode,
@@ -652,9 +932,12 @@ impl PagedPoolLayer {
                     v_scales.as_mut(),
                     *mode,
                 )?;
-                Ok(())
             }
         }
+        if let Some(bounds) = self.block_bounds.as_mut() {
+            bounds.update(ctx, k_new, slot_mapping, self.block_size)?;
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -731,7 +1014,6 @@ impl PagedPoolLayer {
                 if let Some(g) = &tq.k_qjl_gammas {
                     copy_tensor_block_d2d(ctx, g, src_block, dst_block)?;
                 }
-                Ok(())
             }
             PagedPoolStorage::Standard {
                 k_cache,
@@ -748,9 +1030,12 @@ impl PagedPoolLayer {
                 if let Some(vs) = v_scales {
                     copy_tensor_block_d2d(ctx, vs, src_block, dst_block)?;
                 }
-                Ok(())
             }
         }
+        if let Some(bounds) = &self.block_bounds {
+            bounds.copy_block(ctx, src_block, dst_block)?;
+        }
+        Ok(())
     }
 
     fn offload_blocks(
@@ -758,6 +1043,11 @@ impl PagedPoolLayer {
         ctx: &ComputeContext,
         block_table: &[i32],
     ) -> ServeResult<OffloadedPagedLayer> {
+        let block_bounds = self
+            .block_bounds
+            .as_ref()
+            .map(|b| b.offload_blocks(ctx, block_table))
+            .transpose()?;
         match &self.storage {
             PagedPoolStorage::Standard {
                 mode,
@@ -799,6 +1089,7 @@ impl PagedPoolLayer {
                 Ok(OffloadedPagedLayer::Standard {
                     mode: *mode,
                     blocks,
+                    block_bounds,
                 })
             }
             PagedPoolStorage::TurboQuant(tq) => {
@@ -844,6 +1135,7 @@ impl PagedPoolLayer {
                 Ok(OffloadedPagedLayer::TurboQuant {
                     config: tq.config,
                     blocks,
+                    block_bounds,
                 })
             }
         }
@@ -863,6 +1155,7 @@ impl PagedPoolLayer {
                 OffloadedPagedLayer::Standard {
                     mode: off_mode,
                     blocks,
+                    ..
                 },
             ) => {
                 if off_mode != mode {
@@ -885,11 +1178,10 @@ impl PagedPoolLayer {
                         });
                     }
                 }
-                Ok(())
             }
             (
                 PagedPoolStorage::TurboQuant(tq),
-                OffloadedPagedLayer::TurboQuant { config, blocks },
+                OffloadedPagedLayer::TurboQuant { config, blocks, .. },
             ) => {
                 if *config != tq.config {
                     return Err(ServeError::InvalidConfig {
@@ -919,12 +1211,18 @@ impl PagedPoolLayer {
                         });
                     }
                 }
-                Ok(())
             }
-            _ => Err(ServeError::InvalidConfig {
-                reason: "offloaded KV storage layout variant mismatch on restore",
-            }),
+            _ => {
+                return Err(ServeError::InvalidConfig {
+                    reason: "offloaded KV storage layout variant mismatch on restore",
+                });
+            }
         }
+        if let (Some(bounds), Some(off_b)) = (self.block_bounds.as_ref(), offloaded.block_bounds())
+        {
+            bounds.validate_offloaded(off_b, offloaded.block_count())?;
+        }
+        Ok(())
     }
 
     fn upload_offloaded_blocks(
@@ -968,7 +1266,6 @@ impl PagedPoolLayer {
                         copy_tensor_block_h2d(ctx, vs, b, sz, src)?;
                     }
                 }
-                Ok(())
             }
             (
                 PagedPoolStorage::TurboQuant(tq),
@@ -1010,12 +1307,23 @@ impl PagedPoolLayer {
                         copy_tensor_block_h2d(ctx, g, b, sz, src)?;
                     }
                 }
-                Ok(())
             }
-            _ => Err(ServeError::InvalidConfig {
-                reason: "offloaded KV storage layout variant mismatch during H2D upload",
-            }),
+            _ => {
+                return Err(ServeError::InvalidConfig {
+                    reason: "offloaded KV storage layout variant mismatch during H2D upload",
+                });
+            }
         }
+        if let Some(bounds) = self.block_bounds.as_mut() {
+            if let Some(off_b) = offloaded.block_bounds() {
+                bounds.upload_blocks(ctx, dst_blocks, off_b)?;
+            } else {
+                // Restoring an offload captured without bounds into a sparse-enabled pool:
+                // reset allocated blocks to unindexed sentinel (+MAX/-MAX) so they safely attend.
+                bounds.reset_blocks(ctx, dst_blocks)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1060,6 +1368,10 @@ pub struct ComposableKvCache {
     pub evict_rollback_margin_blocks: usize,
     pub chunked_two_stage_threshold: usize,
     pub pruning_policy: KvPruningPolicy,
+    block_sparse: Option<BlockSparseConfig>,
+    sparse_decode_calls: u64,
+    sparse_candidate_blocks: u64,
+    sparse_attended_blocks: u64,
     layer_configs: Vec<LayerKvConfig>,
     layer_storage_dims: Vec<usize>,
     paged_pools: Vec<PagedPoolLayer>,
@@ -1178,6 +1490,10 @@ impl ComposableKvCache {
             evict_rollback_margin_blocks: 0,
             chunked_two_stage_threshold: 16,
             pruning_policy: KvPruningPolicy::None,
+            block_sparse: None,
+            sparse_decode_calls: 0,
+            sparse_candidate_blocks: 0,
+            sparse_attended_blocks: 0,
             layer_configs: layer_configs.to_vec(),
             layer_storage_dims,
             paged_pools,
@@ -1255,6 +1571,10 @@ impl ComposableKvCache {
             evict_rollback_margin_blocks: 0,
             chunked_two_stage_threshold: 16,
             pruning_policy: KvPruningPolicy::None,
+            block_sparse: None,
+            sparse_decode_calls: 0,
+            sparse_candidate_blocks: 0,
+            sparse_attended_blocks: 0,
             layer_configs: layer_configs.to_vec(),
             layer_storage_dims,
             paged_pools: Vec::new(),
@@ -1366,6 +1686,39 @@ impl ComposableKvCache {
         }
         self.pruning_policy = policy;
         Ok(())
+    }
+
+    /// Configures and validates query-aware Dynamic Block-Sparse PagedAttention (Quest/NSA/DSA).
+    ///
+    /// Allocates per-block key bounding boxes (`[num_blocks, H_kv, storage_d]`, F32) lazily
+    /// across all paged pools when `Some(cfg)` is enabled (zero overhead while `None`).
+    /// When DuoAttention contiguous split is active, forwards exclusively to the retrieval
+    /// sub-cache so Dynamic Block-Sparse composes orthogonally with streaming heads.
+    pub fn set_block_sparse(
+        &mut self,
+        ctx: &ComputeContext,
+        cfg: Option<BlockSparseConfig>,
+    ) -> ServeResult<()> {
+        if let Some(c) = cfg {
+            c.validate()?;
+        }
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            duo.set_block_sparse(ctx, cfg)?;
+            self.block_sparse = cfg;
+            return Ok(());
+        }
+        if cfg.is_some() && self.spec.mode.is_paged() {
+            for pool in &mut self.paged_pools {
+                pool.ensure_block_bounds(ctx)?;
+            }
+        }
+        self.block_sparse = cfg;
+        Ok(())
+    }
+
+    /// Returns the active [`BlockSparseConfig`] if Dynamic Block-Sparse PagedAttention is enabled.
+    pub fn block_sparse_config(&self) -> Option<BlockSparseConfig> {
+        self.block_sparse
     }
 
     #[inline]
@@ -1960,11 +2313,15 @@ impl ComposableKvCache {
         let rewind_delta = cur_l0 - new_len;
         if is_paged {
             for li in 0..num_layers {
+                let cur_li = seq.layer_kv_lens[li];
                 let target_li = if new_len == 0 {
                     0
                 } else {
-                    seq.layer_kv_lens[li].saturating_sub(rewind_delta)
+                    cur_li.saturating_sub(rewind_delta)
                 };
+                if target_li >= cur_li {
+                    continue;
+                }
                 seq.layer_kv_lens[li] = target_li;
                 let keep_blocks = target_li.div_ceil(blk);
                 while seq.layer_block_tables[li].len() > keep_blocks {
@@ -1980,11 +2337,15 @@ impl ComposableKvCache {
             };
         } else {
             for (li, ll) in seq.linear_layers.iter_mut().enumerate() {
+                let cur_li = seq.layer_kv_lens[li];
                 let target_li = if new_len == 0 {
                     0
                 } else {
-                    seq.layer_kv_lens[li].saturating_sub(rewind_delta)
+                    cur_li.saturating_sub(rewind_delta)
                 };
+                if target_li >= cur_li {
+                    continue;
+                }
                 let s_n = ll.sink_len();
                 if target_li <= s_n {
                     ll.k_sink = if target_li == 0 {
@@ -2042,7 +2403,7 @@ impl ComposableKvCache {
         layer_idx: usize,
         seq_id: u64,
         num_tokens: usize,
-    ) -> ServeResult<(Vec<i32>, usize)> {
+    ) -> ServeResult<(Vec<i32>, usize, Vec<i32>)> {
         if layer_idx >= self.num_layers {
             return Err(ServeError::LayerIndexOutOfBounds {
                 layer_idx: layer_idx as u16,
@@ -2068,12 +2429,14 @@ impl ComposableKvCache {
                 free: avail as u32,
             });
         }
+        let mut newly_allocated_blocks = Vec::with_capacity(extra);
         for _ in 0..extra {
             let bid = self.paged_pools[layer_idx]
                 .free_blocks
                 .pop_front()
                 .expect("checked free_blocks.len() >= extra");
             seq.layer_block_tables[layer_idx].push(bid);
+            newly_allocated_blocks.push(bid);
         }
         let mut slots = Vec::with_capacity(num_tokens);
         for pos in start..end {
@@ -2083,7 +2446,7 @@ impl ComposableKvCache {
         seq.layer_pending_start_lens[layer_idx] = start;
         seq.layer_pending_slots[layer_idx] = slots.clone();
         seq.layer_kv_lens[layer_idx] = end;
-        Ok((slots, start))
+        Ok((slots, start, newly_allocated_blocks))
     }
 
     fn rollback_layer_allocation(
@@ -2475,7 +2838,9 @@ impl ComposableKvCache {
                 };
 
             let store_len = k_store.dims()[0];
-            let (slots, _) = self.allocate_layer_slots(layer_idx, seq_id, store_len)?;
+            let (slots, _, new_blocks) =
+                self.allocate_layer_slots(layer_idx, seq_id, store_len)?;
+            self.paged_pools[layer_idx].reset_block_bounds(ctx, &new_blocks)?;
             let slot_t = i32_tensor_from_slice(ctx, &[slots.len() as i64], &slots)?;
             self.paged_pools[layer_idx].scatter(
                 ctx,
@@ -2754,7 +3119,11 @@ impl ComposableKvCache {
                 cascade_merge_lse(ctx, &o_past, &lse_past, &o_new, &lse_new)?;
 
             // Stage 4: Scatter New Chunk `[0 .. C)` Once into Physical Pages.
-            let (slots, _) = self.allocate_layer_slots(layer_idx, seq_id, c)?;
+            let (slots, _, new_blocks) = self.allocate_layer_slots(layer_idx, seq_id, c)?;
+            if let Err(err) = self.paged_pools[layer_idx].reset_block_bounds(ctx, &new_blocks) {
+                self.rollback_layer_allocation(layer_idx, seq_id, cur_len, prev_blocks);
+                return Err(err);
+            }
             let slot_t = match i32_tensor_from_slice(ctx, &[slots.len() as i64], &slots) {
                 Ok(t) => t,
                 Err(err) => {
@@ -2828,10 +3197,13 @@ impl ComposableKvCache {
             }
 
             let mut slots = Vec::with_capacity(b);
+            let mut new_blocks = Vec::new();
             for &sid in seq_ids {
-                let (s_slots, _) = self.allocate_layer_slots(layer_idx, sid, 1)?;
+                let (s_slots, _, seq_new_blocks) = self.allocate_layer_slots(layer_idx, sid, 1)?;
                 slots.push(s_slots[0]);
+                new_blocks.extend(seq_new_blocks);
             }
+            self.paged_pools[layer_idx].reset_block_bounds(ctx, &new_blocks)?;
             let slot_t = i32_tensor_from_slice(ctx, &[b as i64], &slots)?;
             self.paged_pools[layer_idx].scatter(ctx, k_p.as_ref(), v_p.as_ref(), &slot_t)?;
 
@@ -2842,45 +3214,142 @@ impl ComposableKvCache {
 
             let mut max_blocks = 1usize;
             let mut max_ctx = 0usize;
+            let mut any_sparse = false;
+            let sparse_min = self
+                .block_sparse
+                .map(|c| c.effective_min_blocks())
+                .unwrap_or(usize::MAX);
             for &sid in seq_ids {
                 let seq = &self.sequences[&sid];
-                max_blocks = max_blocks.max(seq.layer_block_tables[layer_idx].len());
+                let n_blks = seq.layer_block_tables[layer_idx].len();
+                max_blocks = max_blocks.max(n_blks);
                 max_ctx = max_ctx.max(seq.layer_kv_lens[layer_idx]);
+                if n_blks >= sparse_min {
+                    any_sparse = true;
+                }
             }
 
-            let mut bt = vec![0i32; b * max_blocks];
-            let mut cl = Vec::with_capacity(b);
-            for (bi, &sid) in seq_ids.iter().enumerate() {
-                let seq = &self.sequences[&sid];
-                for (j, &bid) in seq.layer_block_tables[layer_idx].iter().enumerate() {
-                    bt[bi * max_blocks + j] = bid;
+            if any_sparse
+                && self.block_sparse.is_some()
+                && self.paged_pools[layer_idx].block_bounds.is_some()
+            {
+                let bs_cfg = self.block_sparse.unwrap();
+                let mut bt = vec![0i32; b * max_blocks];
+                let mut num_blks = Vec::with_capacity(b);
+                for (bi, &sid) in seq_ids.iter().enumerate() {
+                    let seq = &self.sequences[&sid];
+                    for (j, &bid) in seq.layer_block_tables[layer_idx].iter().enumerate() {
+                        bt[bi * max_blocks + j] = bid;
+                    }
+                    num_blks.push(seq.layer_block_tables[layer_idx].len() as i32);
                 }
-                cl.push(seq.layer_kv_lens[layer_idx] as i32);
-            }
-            let bt_t = i32_tensor_from_slice(ctx, &[b as i64, max_blocks as i64], &bt)?;
-            let cl_t = i32_tensor_from_slice(ctx, &[b as i64], &cl)?;
-            let eff_max_ctx = if matches!(
-                self.spec.mode,
-                AttentionExecutionMode::PagedAttentionSink { .. }
-            ) {
-                eff_win.map_or(max_ctx, |w| max_ctx.min(self.num_sink_tokens + w))
+                let bt_t = i32_tensor_from_slice(ctx, &[b as i64, max_blocks as i64], &bt)?;
+                let num_blks_t = i32_tensor_from_slice(ctx, &[b as i64], &num_blks)?;
+                let q_f32: Cow<'_, DenseTensor> = if q_p.dtype() == ScalarDType::F32 {
+                    Cow::Borrowed(q_p.as_ref())
+                } else {
+                    Cow::Owned(q_p.cast(ctx, ScalarDType::F32)?)
+                };
+                let scores = {
+                    let bounds = self.paged_pools[layer_idx].block_bounds.as_ref().unwrap();
+                    quest_block_sparse_scores(
+                        ctx,
+                        q_f32.as_ref(),
+                        &bounds.k_block_min,
+                        &bounds.k_block_max,
+                        &bt_t,
+                        &num_blks_t,
+                        scale,
+                    )?
+                    .to_f32_vec(ctx)?
+                };
+
+                let h_kv = lcfg.num_kv_heads;
+                let mut sel_per_seq: Vec<(Vec<i32>, usize)> = Vec::with_capacity(b);
+                let mut max_sel_blocks = 1usize;
+                let mut max_sel_ctx = 0usize;
+                for (bi, &sid) in seq_ids.iter().enumerate() {
+                    let seq = &self.sequences[&sid];
+                    let seq_bt = &seq.layer_block_tables[layer_idx];
+                    let ctx_len = seq.layer_kv_lens[layer_idx];
+                    self.sparse_candidate_blocks += seq_bt.len() as u64;
+                    let (sel_blocks, sel_ctx_len) = select_sparse_blocks_for_seq(
+                        seq_bt,
+                        ctx_len,
+                        blk,
+                        &scores,
+                        bi,
+                        h_kv,
+                        max_blocks,
+                        bs_cfg,
+                    );
+                    self.sparse_attended_blocks += sel_blocks.len() as u64;
+                    max_sel_blocks = max_sel_blocks.max(sel_blocks.len());
+                    max_sel_ctx = max_sel_ctx.max(sel_ctx_len);
+                    sel_per_seq.push((sel_blocks, sel_ctx_len));
+                }
+                self.sparse_decode_calls += 1;
+
+                let mut sel_bt = vec![0i32; b * max_sel_blocks];
+                let mut sel_cl = Vec::with_capacity(b);
+                for (bi, (s_bt, s_cl)) in sel_per_seq.iter().enumerate() {
+                    for (j, &bid) in s_bt.iter().enumerate() {
+                        sel_bt[bi * max_sel_blocks + j] = bid;
+                    }
+                    sel_cl.push(*s_cl as i32);
+                }
+                let sel_bt_t =
+                    i32_tensor_from_slice(ctx, &[b as i64, max_sel_blocks as i64], &sel_bt)?;
+                let sel_cl_t = i32_tensor_from_slice(ctx, &[b as i64], &sel_cl)?;
+                let splits = self.resolve_splits(max_sel_ctx);
+                self.paged_pools[layer_idx]
+                    .attend(
+                        ctx,
+                        q_p.as_ref(),
+                        &sel_bt_t,
+                        &sel_cl_t,
+                        splits,
+                        scale,
+                        None,
+                        0,
+                        softcap,
+                    )?
+                    .0
             } else {
-                max_ctx
-            };
-            let splits = self.resolve_splits(eff_max_ctx);
-            self.paged_pools[layer_idx]
-                .attend(
-                    ctx,
-                    q_p.as_ref(),
-                    &bt_t,
-                    &cl_t,
-                    splits,
-                    scale,
-                    eff_win,
-                    self.num_sink_tokens,
-                    softcap,
-                )?
-                .0
+                let mut bt = vec![0i32; b * max_blocks];
+                let mut cl = Vec::with_capacity(b);
+                for (bi, &sid) in seq_ids.iter().enumerate() {
+                    let seq = &self.sequences[&sid];
+                    for (j, &bid) in seq.layer_block_tables[layer_idx].iter().enumerate() {
+                        bt[bi * max_blocks + j] = bid;
+                    }
+                    cl.push(seq.layer_kv_lens[layer_idx] as i32);
+                }
+                let bt_t = i32_tensor_from_slice(ctx, &[b as i64, max_blocks as i64], &bt)?;
+                let cl_t = i32_tensor_from_slice(ctx, &[b as i64], &cl)?;
+                let eff_max_ctx = if matches!(
+                    self.spec.mode,
+                    AttentionExecutionMode::PagedAttentionSink { .. }
+                ) {
+                    eff_win.map_or(max_ctx, |w| max_ctx.min(self.num_sink_tokens + w))
+                } else {
+                    max_ctx
+                };
+                let splits = self.resolve_splits(eff_max_ctx);
+                self.paged_pools[layer_idx]
+                    .attend(
+                        ctx,
+                        q_p.as_ref(),
+                        &bt_t,
+                        &cl_t,
+                        splits,
+                        scale,
+                        eff_win,
+                        self.num_sink_tokens,
+                        softcap,
+                    )?
+                    .0
+            }
         } else {
             let sink_cap = self.num_sink_tokens;
             let tq_cfg = self.tq_cfg(layer_idx);
@@ -3097,10 +3566,13 @@ impl ComposableKvCache {
 
         // Scatter the new decode token into each suffix sequence's own pages.
         let mut slots = Vec::with_capacity(b);
+        let mut new_blocks = Vec::new();
         for &sid in suffix_seq_ids {
-            let (s_slots, _) = self.allocate_layer_slots(layer_idx, sid, 1)?;
+            let (s_slots, _, seq_new_blocks) = self.allocate_layer_slots(layer_idx, sid, 1)?;
             slots.push(s_slots[0]);
+            new_blocks.extend(seq_new_blocks);
         }
+        self.paged_pools[layer_idx].reset_block_bounds(ctx, &new_blocks)?;
         let slot_t = i32_tensor_from_slice(ctx, &[b as i64], &slots)?;
         self.paged_pools[layer_idx].scatter(ctx, k_p.as_ref(), v_p.as_ref(), &slot_t)?;
 
@@ -3330,7 +3802,9 @@ impl ComposableKvCache {
             let q_p = pad_last_dim_if_needed(ctx, q_khd, storage_d)?;
             let k_p = pad_last_dim_if_needed(ctx, k_khd, storage_d)?;
             let v_p = pad_last_dim_if_needed(ctx, v_khd, storage_d)?;
-            let (slots, start_len) = self.allocate_layer_slots(layer_idx, seq_id, k_len)?;
+            let (slots, start_len, new_blocks) =
+                self.allocate_layer_slots(layer_idx, seq_id, k_len)?;
+            self.paged_pools[layer_idx].reset_block_bounds(ctx, &new_blocks)?;
             let block_table = self.sequences[&seq_id].layer_block_tables[layer_idx].clone();
             let slot_t = i32_tensor_from_slice(ctx, &[slots.len() as i64], &slots)?;
             self.paged_pools[layer_idx].scatter(ctx, k_p.as_ref(), v_p.as_ref(), &slot_t)?;
@@ -3493,6 +3967,9 @@ impl ComposableKvCache {
             window_evictions,
             used_blocks,
             free_blocks,
+            sparse_decode_calls: self.sparse_decode_calls,
+            sparse_candidate_blocks: self.sparse_candidate_blocks,
+            sparse_attended_blocks: self.sparse_attended_blocks,
         }
     }
 

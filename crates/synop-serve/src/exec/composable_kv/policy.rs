@@ -1,6 +1,8 @@
 //! Model-Agnostic KV-Cache Compression, Pruning & Head-Routing Policies.
 //!
 //! Zero external crates, zero model-specific logic:
+//! - [`BlockSparseConfig`]: Query-aware Dynamic Block-Sparse PagedAttention (Quest/NSA/DSA)
+//!   retaining all KV blocks losslessly while dynamically selecting sink + top-K + local blocks.
 //! - [`SnapKvConfig`]: Observation-window prompt KV selection with 1D score pooling.
 //! - [`FastKvTspConfig`]: Token-Selective Propagation (TSP) for prefill compute reduction,
 //!   decoupled from optional per-layer [`SnapKvConfig`] KV retention budgets.
@@ -11,6 +13,62 @@
 use std::fmt::Write as _;
 
 use crate::core::sched::{ServeError, ServeResult};
+
+/// Query-aware Dynamic Block-Sparse PagedAttention configuration (Quest/NSA/DSA).
+///
+/// Retains all KV blocks losslessly in paged memory while dynamically selecting, at each
+/// decode step, `sink_blocks` initial prefix blocks + `top_k_blocks` highest-scoring middle
+/// blocks (scored via per-block key bounding boxes) + `local_blocks` trailing local blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockSparseConfig {
+    /// Number of dynamic query-selected middle KV blocks per decode step (Quest/NSA/DSA).
+    pub top_k_blocks: usize,
+    /// Number of initial prefix blocks always pinned (attention sinks).
+    pub sink_blocks: usize,
+    /// Number of trailing local blocks always pinned (must be >= 1 to include current token's block).
+    pub local_blocks: usize,
+    /// Minimum sequence block count required before sparse selection activates (0 => auto = sink+local+top_k+1).
+    pub min_blocks_to_activate: usize,
+}
+
+impl Default for BlockSparseConfig {
+    fn default() -> Self {
+        Self {
+            top_k_blocks: 8,
+            sink_blocks: 1,
+            local_blocks: 2,
+            min_blocks_to_activate: 0,
+        }
+    }
+}
+
+impl BlockSparseConfig {
+    /// Validates all Dynamic Block-Sparse configuration invariants.
+    pub fn validate(&self) -> ServeResult<()> {
+        if self.top_k_blocks == 0 {
+            return Err(ServeError::InvalidConfig {
+                reason: "BlockSparseConfig top_k_blocks must be > 0",
+            });
+        }
+        if self.local_blocks == 0 {
+            return Err(ServeError::InvalidConfig {
+                reason: "BlockSparseConfig local_blocks must be >= 1",
+            });
+        }
+        Ok(())
+    }
+
+    /// Effective minimum sequence block count required before dynamic sparse selection activates.
+    #[inline]
+    pub fn effective_min_blocks(&self) -> usize {
+        self.min_blocks_to_activate.max(
+            self.sink_blocks
+                .saturating_add(self.local_blocks)
+                .saturating_add(self.top_k_blocks)
+                .saturating_add(1),
+        )
+    }
+}
 
 /// 1D pooling kernel applied to observation-window attention scores before top-K selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

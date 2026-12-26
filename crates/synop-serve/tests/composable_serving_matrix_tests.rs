@@ -2,10 +2,10 @@
 
 use synop_compute::{cat_dim, slice_dim, ComputeContext, DenseTensor};
 use synop_serve::{
-    AttentionExecutionMode, ComposableKvCache, DuoHeadProfile, DuoLayerHeadSpec, FastKvTspConfig,
-    KvCompressionCodec, KvPruningPolicy, KvScorePoolMode, LayerKvConfig, MlaLatentKvCache,
-    OffloadedKvSequence, OffloadedMlaSequence, OffloadedRecurrentSequence, RecurrentStatePool,
-    ServeError, ServingComboSpec, SnapKvConfig,
+    AttentionExecutionMode, BlockSparseConfig, ComposableKvCache, DuoHeadProfile,
+    DuoLayerHeadSpec, FastKvTspConfig, KvCompressionCodec, KvPruningPolicy, KvScorePoolMode,
+    LayerKvConfig, MlaLatentKvCache, OffloadedKvSequence, OffloadedMlaSequence,
+    OffloadedRecurrentSequence, RecurrentStatePool, ServeError, ServingComboSpec, SnapKvConfig,
 };
 
 fn pseudo_vec(len: usize, seed: u64) -> Vec<f32> {
@@ -4618,5 +4618,862 @@ fn host_kv_offload_and_bit_exact_restore_across_layouts_codecs_mla_and_recurrent
         ));
         rpool.free_sequence(1);
         assert_eq!(rpool.total_bytes(), 0);
+    }
+}
+
+#[test]
+fn test_block_sparse_paged_needle_retrieval_and_multi_turn_zero_drift() {
+    let ctx = ComputeContext::cpu(4).unwrap();
+
+    // 1. BlockSparseConfig defaults, validation, and effective_min_blocks
+    let def_cfg = BlockSparseConfig::default();
+    assert_eq!(def_cfg.top_k_blocks, 8);
+    assert_eq!(def_cfg.sink_blocks, 1);
+    assert_eq!(def_cfg.local_blocks, 2);
+    assert_eq!(def_cfg.min_blocks_to_activate, 0);
+    def_cfg.validate().unwrap();
+    assert_eq!(def_cfg.effective_min_blocks(), 12);
+    assert!(BlockSparseConfig {
+        top_k_blocks: 0,
+        ..def_cfg
+    }
+    .validate()
+    .is_err());
+    assert!(BlockSparseConfig {
+        local_blocks: 0,
+        ..def_cfg
+    }
+    .validate()
+    .is_err());
+
+    let (h_q, h_kv, head_dim) = (4usize, 2usize, 32usize);
+    let block_size = 16usize;
+    let pre_s = 256usize; // 16 blocks (0..16)
+    let pool_blocks = 32usize;
+    let needle1_pos = 68usize; // middle block 4 (4 * 16 + 4)
+    let needle2_pos = 165usize; // middle block 10 (10 * 16 + 5)
+
+    // Build prefill K/V:
+    // - KV head 0 (retrieval head): small background keys + TWO orthogonal high-norm needle keys
+    //   at t=68 (block 4) and t=165 (block 10) with distinct values.
+    // - KV head 1 (noisy high-baseline head): flat large positive keys across ALL blocks so its
+    //   raw Quest score (~51) exceeds head 0's needle spike (~45), verifying head-centered max!
+    let noise_k = pseudo_vec(pre_s * h_kv * head_dim, 31001);
+    let noise_v = pseudo_vec(pre_s * h_kv * head_dim, 31002);
+    let mut k_pre_data = vec![0.0f32; pre_s * h_kv * head_dim];
+    let mut v_pre_data = vec![0.0f32; pre_s * h_kv * head_dim];
+    for t in 0..pre_s {
+        for d in 0..head_dim {
+            let idx0 = (t * h_kv + 0) * head_dim + d;
+            k_pre_data[idx0] = noise_k[idx0] * 0.15;
+            v_pre_data[idx0] = noise_v[idx0] * 0.2;
+
+            let idx1 = (t * h_kv + 1) * head_dim + d;
+            k_pre_data[idx1] = 3.0 + noise_k[idx1] * 0.04;
+            v_pre_data[idx1] = 1.5 + ((d % 4) as f32) * 0.25 + noise_v[idx1] * 0.01;
+        }
+    }
+    // Plant needle 1 at block 4 (t = 68) on KV head 0
+    for d in 0..head_dim {
+        let idx = (needle1_pos * h_kv + 0) * head_dim + d;
+        k_pre_data[idx] = if d < 8 {
+            4.0
+        } else if d < 16 {
+            -4.0
+        } else {
+            0.0
+        };
+        v_pre_data[idx] = if d < 16 { 9.5 } else { -1.5 };
+    }
+    // Plant needle 2 at block 10 (t = 165) on KV head 0
+    for d in 0..head_dim {
+        let idx = (needle2_pos * h_kv + 0) * head_dim + d;
+        k_pre_data[idx] = if d < 16 {
+            0.0
+        } else if d < 24 {
+            4.0
+        } else {
+            -4.0
+        };
+        v_pre_data[idx] = if d < 16 { -2.5 } else { 11.0 };
+    }
+
+    let q_pre = DenseTensor::from_f32_slice(
+        &ctx,
+        &[pre_s as i64, h_q as i64, head_dim as i64],
+        &pseudo_vec(pre_s * h_q * head_dim, 31003),
+    )
+    .unwrap();
+    let k_pre = DenseTensor::from_f32_slice(
+        &ctx,
+        &[pre_s as i64, h_kv as i64, head_dim as i64],
+        &k_pre_data,
+    )
+    .unwrap();
+    let v_pre = DenseTensor::from_f32_slice(
+        &ctx,
+        &[pre_s as i64, h_kv as i64, head_dim as i64],
+        &v_pre_data,
+    )
+    .unwrap();
+
+    // Turn 1 decode query aligns with needle 1 on Q heads 0..2, high baseline on Q heads 2..4.
+    let mut q_t1_data = vec![0.0f32; h_q * head_dim];
+    let mut q_t2_data = vec![0.0f32; h_q * head_dim];
+    for hq in 0..h_q {
+        for d in 0..head_dim {
+            let idx = hq * head_dim + d;
+            if hq < 2 {
+                q_t1_data[idx] = if d < 8 {
+                    4.0
+                } else if d < 16 {
+                    -4.0
+                } else {
+                    0.0
+                };
+                q_t2_data[idx] = if d < 16 {
+                    0.0
+                } else if d < 24 {
+                    4.0
+                } else {
+                    -4.0
+                };
+            } else {
+                q_t1_data[idx] = 3.0;
+                q_t2_data[idx] = 3.0;
+            }
+        }
+    }
+    let q_t1 =
+        DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, head_dim as i64], &q_t1_data).unwrap();
+    let q_t2 =
+        DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, head_dim as i64], &q_t2_data).unwrap();
+
+    // Neutral decode tokens appended during Turn 1 & Turn 2 (small noise on head 0, baseline on head 1)
+    let make_dec_kv = |seed: u64| {
+        let nk = pseudo_vec(h_kv * head_dim, seed);
+        let nv = pseudo_vec(h_kv * head_dim, seed + 1);
+        let mut kd = vec![0.0f32; h_kv * head_dim];
+        let mut vd = vec![0.0f32; h_kv * head_dim];
+        for d in 0..head_dim {
+            kd[d] = nk[d] * 0.1;
+            vd[d] = nv[d] * 0.1;
+            kd[head_dim + d] = 3.0 + nk[head_dim + d] * 0.04;
+            vd[head_dim + d] = 1.5 + ((d % 4) as f32) * 0.25 + nv[head_dim + d] * 0.01;
+        }
+        (
+            DenseTensor::from_f32_slice(&ctx, &[1, h_kv as i64, head_dim as i64], &kd).unwrap(),
+            DenseTensor::from_f32_slice(&ctx, &[1, h_kv as i64, head_dim as i64], &vd).unwrap(),
+        )
+    };
+    let (k_t1, v_t1) = make_dec_kv(31100);
+    let (k_t2, v_t2) = make_dec_kv(31200);
+
+    let spec = ServingComboSpec::new(
+        AttentionExecutionMode::PagedAttention {
+            block_size,
+            num_blocks: pool_blocks,
+            num_splits: 2,
+        },
+        KvCompressionCodec::F32,
+    )
+    .unwrap();
+    let bs_cfg = BlockSparseConfig {
+        top_k_blocks: 2,
+        sink_blocks: 1,
+        local_blocks: 2,
+        min_blocks_to_activate: 8,
+    };
+
+    let mut full_cache = ComposableKvCache::new(&ctx, spec, 1, h_kv, head_dim).unwrap();
+    let mut sparse_cache = ComposableKvCache::new(&ctx, spec, 1, h_kv, head_dim).unwrap();
+    assert_eq!(sparse_cache.block_sparse_config(), None);
+    let base_pool_bytes = sparse_cache.memory_stats().kv_pool_allocated_bytes;
+    sparse_cache.set_block_sparse(&ctx, Some(bs_cfg)).unwrap();
+    assert_eq!(sparse_cache.block_sparse_config(), Some(bs_cfg));
+    assert!(
+        sparse_cache.memory_stats().kv_pool_allocated_bytes > base_pool_bytes,
+        "enabling block_sparse must account for k_block_min/max bytes in total_bytes"
+    );
+
+    full_cache.init_sequence(1);
+    sparse_cache.init_sequence(1);
+    full_cache.begin_append(1, pre_s).unwrap();
+    sparse_cache.begin_append(1, pre_s).unwrap();
+    let _ = full_cache
+        .prefill_layer(&ctx, 0, 1, &q_pre, &k_pre, &v_pre)
+        .unwrap();
+    let _ = sparse_cache
+        .prefill_layer(&ctx, 0, 1, &q_pre, &k_pre, &v_pre)
+        .unwrap();
+    assert_eq!(sparse_cache.memory_stats().sparse_decode_calls, 0);
+
+    // Turn 1: query Needle 1 (block 4)
+    full_cache.begin_append(1, 1).unwrap();
+    sparse_cache.begin_append(1, 1).unwrap();
+    let out_full_t1 = full_cache
+        .decode_layer_batch(&ctx, 0, &[1], &q_t1, &k_t1, &v_t1)
+        .unwrap()
+        .to_f32_vec(&ctx)
+        .unwrap();
+    let out_sparse_t1 = sparse_cache
+        .decode_layer_batch(&ctx, 0, &[1], &q_t1, &k_t1, &v_t1)
+        .unwrap()
+        .to_f32_vec(&ctx)
+        .unwrap();
+
+    let cos_t1 = cosine_sim(&out_full_t1, &out_sparse_t1);
+    let st1 = sparse_cache.memory_stats();
+    println!(
+        "  [BlockSparse Turn 1 needle@blk4 ] cos={cos_t1:.6} attended={}/{} calls={}",
+        st1.sparse_attended_blocks, st1.sparse_candidate_blocks, st1.sparse_decode_calls
+    );
+    assert!(cos_t1 > 0.999, "Turn 1 needle retrieval cos={cos_t1} <= 0.999");
+    assert_eq!(st1.sparse_decode_calls, 1);
+    assert_eq!(st1.sparse_attended_blocks, 5);
+    assert!(st1.sparse_attended_blocks < 16);
+    assert_eq!(st1.sparse_candidate_blocks, 17);
+    assert_eq!(full_cache.memory_stats().sparse_decode_calls, 0);
+
+    // Turn 2: query Needle 2 (block 10) — verifies ZERO multi-turn eviction drift!
+    full_cache.begin_append(1, 1).unwrap();
+    sparse_cache.begin_append(1, 1).unwrap();
+    let out_full_t2 = full_cache
+        .decode_layer_batch(&ctx, 0, &[1], &q_t2, &k_t2, &v_t2)
+        .unwrap()
+        .to_f32_vec(&ctx)
+        .unwrap();
+    let out_sparse_t2 = sparse_cache
+        .decode_layer_batch(&ctx, 0, &[1], &q_t2, &k_t2, &v_t2)
+        .unwrap()
+        .to_f32_vec(&ctx)
+        .unwrap();
+
+    let cos_t2 = cosine_sim(&out_full_t2, &out_sparse_t2);
+    let st2 = sparse_cache.memory_stats();
+    println!(
+        "  [BlockSparse Turn 2 needle@blk10] cos={cos_t2:.6} total_attended={}/{} calls={}",
+        st2.sparse_attended_blocks, st2.sparse_candidate_blocks, st2.sparse_decode_calls
+    );
+    assert!(cos_t2 > 0.999, "Turn 2 needle retrieval cos={cos_t2} <= 0.999");
+    assert_eq!(st2.sparse_decode_calls, 2);
+    assert_eq!(st2.sparse_attended_blocks, 10);
+    assert_eq!(st2.sparse_candidate_blocks, 34);
+}
+
+#[test]
+fn test_block_sparse_orthogonality_turboquant_duo_and_host_offload() {
+    let ctx = ComputeContext::cpu(4).unwrap();
+    let (num_layers, h_q, h_kv, head_dim) = (2usize, 8usize, 4usize, 32usize);
+    let block_size = 16usize;
+    let pre_s = 160usize; // 10 blocks (0..10)
+    let pool_blocks = 24usize;
+    let needle_pos = 68usize; // block 4
+    let bs_cfg = BlockSparseConfig {
+        top_k_blocks: 2,
+        sink_blocks: 1,
+        local_blocks: 2,
+        min_blocks_to_activate: 6,
+    };
+
+    // Per-layer needle-planted prefill + query data (needle on KV head 0 at block 4).
+    let mut q_pre_l = Vec::with_capacity(num_layers);
+    let mut k_pre_l = Vec::with_capacity(num_layers);
+    let mut v_pre_l = Vec::with_capacity(num_layers);
+    let mut q_dec_l = Vec::with_capacity(num_layers);
+    let mut k_dec_l = Vec::with_capacity(num_layers);
+    let mut v_dec_l = Vec::with_capacity(num_layers);
+    let mut q_clob_l = Vec::with_capacity(num_layers);
+    let mut k_clob_l = Vec::with_capacity(num_layers);
+    let mut v_clob_l = Vec::with_capacity(num_layers);
+    let clob_s = pool_blocks * block_size;
+
+    for li in 0..num_layers {
+        let base = 32000 + (li as u64) * 100;
+        let nk = pseudo_vec(pre_s * h_kv * head_dim, base + 1);
+        let nv = pseudo_vec(pre_s * h_kv * head_dim, base + 2);
+        let mut kd = vec![0.0f32; pre_s * h_kv * head_dim];
+        let mut vd = vec![0.0f32; pre_s * h_kv * head_dim];
+        for t in 0..pre_s {
+            for hk in 0..h_kv {
+                for d in 0..head_dim {
+                    let idx = (t * h_kv + hk) * head_dim + d;
+                    kd[idx] = nk[idx] * 0.2;
+                    vd[idx] = nv[idx] * 0.25;
+                }
+            }
+        }
+        for d in 0..head_dim {
+            let idx = (needle_pos * h_kv + 0) * head_dim + d;
+            kd[idx] = if d < 16 { 4.0 } else { -4.0 };
+            vd[idx] = if d % 2 == 0 { 8.0 } else { -6.0 };
+        }
+        q_pre_l.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[pre_s as i64, h_q as i64, head_dim as i64],
+                &pseudo_vec(pre_s * h_q * head_dim, base + 3),
+            )
+            .unwrap(),
+        );
+        k_pre_l.push(
+            DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, h_kv as i64, head_dim as i64], &kd)
+                .unwrap(),
+        );
+        v_pre_l.push(
+            DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, h_kv as i64, head_dim as i64], &vd)
+                .unwrap(),
+        );
+
+        let mut qd = pseudo_vec(h_q * head_dim, base + 4);
+        for v in &mut qd {
+            *v *= 0.2;
+        }
+        let g = h_q / h_kv;
+        for hq in 0..g {
+            for d in 0..head_dim {
+                qd[hq * head_dim + d] = if d < 16 { 4.0 } else { -4.0 };
+            }
+        }
+        q_dec_l.push(
+            DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, head_dim as i64], &qd).unwrap(),
+        );
+        k_dec_l.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[1, h_kv as i64, head_dim as i64],
+                &pseudo_vec(h_kv * head_dim, base + 5)
+                    .into_iter()
+                    .map(|x| x * 0.1)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        );
+        v_dec_l.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[1, h_kv as i64, head_dim as i64],
+                &pseudo_vec(h_kv * head_dim, base + 6)
+                    .into_iter()
+                    .map(|x| x * 0.1)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        );
+        q_clob_l.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[clob_s as i64, h_q as i64, head_dim as i64],
+                &pseudo_vec(clob_s * h_q * head_dim, base + 20),
+            )
+            .unwrap(),
+        );
+        k_clob_l.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[clob_s as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(clob_s * h_kv * head_dim, base + 21),
+            )
+            .unwrap(),
+        );
+        v_clob_l.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[clob_s as i64, h_kv as i64, head_dim as i64],
+                &pseudo_vec(clob_s * h_kv * head_dim, base + 22),
+            )
+            .unwrap(),
+        );
+    }
+
+    // 1. TurboQuant 3-bit QJL + Dynamic Block-Sparse + fork_sequence + bit-exact Host Offload/Restore
+    {
+        let tq_spec = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size,
+                num_blocks: pool_blocks,
+                num_splits: 2,
+            },
+            KvCompressionCodec::TurboQuant3BitQjl,
+        )
+        .unwrap();
+        let f32_spec = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size,
+                num_blocks: pool_blocks,
+                num_splits: 2,
+            },
+            KvCompressionCodec::F32,
+        )
+        .unwrap();
+
+        let mut f32_full = ComposableKvCache::new(&ctx, f32_spec, num_layers, h_kv, head_dim).unwrap();
+        let mut tq_sparse = ComposableKvCache::new(&ctx, tq_spec, num_layers, h_kv, head_dim).unwrap();
+        tq_sparse.set_block_sparse(&ctx, Some(bs_cfg)).unwrap();
+
+        f32_full.init_sequence(1);
+        tq_sparse.init_sequence(1);
+        f32_full.begin_append(1, pre_s).unwrap();
+        tq_sparse.begin_append(1, pre_s).unwrap();
+        for li in 0..num_layers {
+            let _ = f32_full
+                .prefill_layer(&ctx, li, 1, &q_pre_l[li], &k_pre_l[li], &v_pre_l[li])
+                .unwrap();
+            let _ = tq_sparse
+                .prefill_layer(&ctx, li, 1, &q_pre_l[li], &k_pre_l[li], &v_pre_l[li])
+                .unwrap();
+        }
+
+        // Fork seq 1 -> seq 2 BEFORE offload to verify D2D block_bounds copy + bit-exact decode!
+        tq_sparse.fork_sequence(&ctx, 1, 2).unwrap();
+
+        // Decode seq 2 (forked) and f32_full reference.
+        f32_full.begin_append(1, 1).unwrap();
+        tq_sparse.begin_append(2, 1).unwrap();
+        let mut ref_tq_outs = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            let o_f32 = f32_full
+                .decode_layer_batch(&ctx, li, &[1], &q_dec_l[li], &k_dec_l[li], &v_dec_l[li])
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let o_tq = tq_sparse
+                .decode_layer_batch(&ctx, li, &[2], &q_dec_l[li], &k_dec_l[li], &v_dec_l[li])
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            // Retrieval group heads (0..2) recover the planted needle accurately under 3-bit TQ + BlockSparse!
+            let g_elems = (h_q / h_kv) * head_dim;
+            let cos_ret = cosine_sim(&o_f32[..g_elems], &o_tq[..g_elems]);
+            assert!(
+                cos_ret > 0.94,
+                "TQ3+BlockSparse L{li} retrieval head cos={cos_ret} <= 0.94"
+            );
+            ref_tq_outs.push(o_tq);
+        }
+        let st_fork = tq_sparse.memory_stats();
+        assert_eq!(st_fork.sparse_decode_calls, num_layers as u64);
+        assert_eq!(st_fork.sparse_attended_blocks, (5 * num_layers) as u64);
+        assert_eq!(st_fork.sparse_candidate_blocks, (11 * num_layers) as u64);
+
+        // Offload seq 1 to host RAM, free seq 2, clobber 100% of device pages & bounds with seq 99,
+        // shift physical block IDs with 1-block seq 88, then restore seq 1 -> MUST be bit-exact!
+        let offloaded = tq_sparse.offload_sequence_to_host(&ctx, 1).unwrap();
+        assert!(offloaded.host_bytes() > 0);
+        tq_sparse.free_sequence(2);
+        assert_eq!(tq_sparse.memory_stats().used_blocks, 0);
+
+        tq_sparse.init_sequence(99);
+        tq_sparse.begin_append(99, clob_s).unwrap();
+        for li in 0..num_layers {
+            let _ = tq_sparse
+                .prefill_layer(&ctx, li, 99, &q_clob_l[li], &k_clob_l[li], &v_clob_l[li])
+                .unwrap();
+        }
+        assert_eq!(tq_sparse.memory_stats().free_blocks, 0);
+        tq_sparse.free_sequence(99);
+
+        // Shift free list by 1 block so restored blocks land at distinct physical IDs.
+        tq_sparse.init_sequence(88);
+        tq_sparse.begin_append(88, block_size).unwrap();
+        for li in 0..num_layers {
+            let qs = slice_dim(&ctx, &q_clob_l[li], 0, 0, block_size).unwrap();
+            let ks = slice_dim(&ctx, &k_clob_l[li], 0, 0, block_size).unwrap();
+            let vs = slice_dim(&ctx, &v_clob_l[li], 0, 0, block_size).unwrap();
+            let _ = tq_sparse.prefill_layer(&ctx, li, 88, &qs, &ks, &vs).unwrap();
+        }
+
+        tq_sparse
+            .restore_sequence_from_host(&ctx, 1, &offloaded)
+            .unwrap();
+        tq_sparse.begin_append(1, 1).unwrap();
+        for li in 0..num_layers {
+            let got = tq_sparse
+                .decode_layer_batch(&ctx, li, &[1], &q_dec_l[li], &k_dec_l[li], &v_dec_l[li])
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert_bit_exact_f32(
+                &format!("TQ3+BlockSparse Offload/Restore L{li}"),
+                &got,
+                &ref_tq_outs[li],
+            );
+        }
+        println!(
+            "  [BlockSparse + TQ3_QJL + fork + offload] host_bytes={}B | bit-exact diff=0.0",
+            offloaded.host_bytes()
+        );
+
+        // Also verify restoring an offload captured WITHOUT bounds into a sparse-enabled pool
+        // resets allocated blocks to sentinel (+MAX/-MAX) and decodes safely!
+        let mut plain_tq = ComposableKvCache::new(&ctx, tq_spec, num_layers, h_kv, head_dim).unwrap();
+        plain_tq.init_sequence(7);
+        plain_tq.begin_append(7, pre_s).unwrap();
+        for li in 0..num_layers {
+            let _ = plain_tq
+                .prefill_layer(&ctx, li, 7, &q_pre_l[li], &k_pre_l[li], &v_pre_l[li])
+                .unwrap();
+        }
+        let off_no_bounds = plain_tq.offload_sequence_to_host(&ctx, 7).unwrap();
+        assert!(off_no_bounds.host_bytes() < offloaded.host_bytes());
+        tq_sparse.free_sequence(1);
+        tq_sparse
+            .restore_sequence_from_host(&ctx, 7, &off_no_bounds)
+            .unwrap();
+        tq_sparse.begin_append(7, 1).unwrap();
+        for li in 0..num_layers {
+            let got = tq_sparse
+                .decode_layer_batch(&ctx, li, &[7], &q_dec_l[li], &k_dec_l[li], &v_dec_l[li])
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert!(got.iter().all(|v| v.is_finite()));
+        }
+    }
+
+    // 2. DuoAttention (DuoSplitRuntime) + Dynamic Block-Sparse + bit-exact Host Offload/Restore
+    {
+        let layer_cfgs = vec![LayerKvConfig::uniform(h_kv, head_dim); num_layers];
+        let ret_spec = ServingComboSpec::new(
+            AttentionExecutionMode::PagedAttention {
+                block_size,
+                num_blocks: pool_blocks,
+                num_splits: 2,
+            },
+            KvCompressionCodec::F32,
+        )
+        .unwrap();
+        let profile = make_duo_half_profile(num_layers, h_kv, 4, 16);
+
+        let mut duo_full = ComposableKvCache::new_with_duo_profile(
+            &ctx,
+            ret_spec,
+            &layer_cfgs,
+            profile.clone(),
+        )
+        .unwrap();
+        let mut duo_sparse =
+            ComposableKvCache::new_with_duo_profile(&ctx, ret_spec, &layer_cfgs, profile).unwrap();
+        duo_sparse.set_block_sparse(&ctx, Some(bs_cfg)).unwrap();
+        assert_eq!(duo_sparse.block_sparse_config(), Some(bs_cfg));
+
+        duo_full.init_sequence(1);
+        duo_sparse.init_sequence(1);
+        duo_full.begin_append(1, pre_s).unwrap();
+        duo_sparse.begin_append(1, pre_s).unwrap();
+        for li in 0..num_layers {
+            let _ = duo_full
+                .prefill_layer(&ctx, li, 1, &q_pre_l[li], &k_pre_l[li], &v_pre_l[li])
+                .unwrap();
+            let _ = duo_sparse
+                .prefill_layer(&ctx, li, 1, &q_pre_l[li], &k_pre_l[li], &v_pre_l[li])
+                .unwrap();
+        }
+
+        // Fork seq 1 -> seq 2 inside DuoSplit + BlockSparse, decode seq 2 as reference
+        duo_sparse.fork_sequence(&ctx, 1, 2).unwrap();
+        duo_full.begin_append(1, 1).unwrap();
+        duo_sparse.begin_append(2, 1).unwrap();
+        let mut duo_ref_outs = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            let o_full = duo_full
+                .decode_layer_batch(&ctx, li, &[1], &q_dec_l[li], &k_dec_l[li], &v_dec_l[li])
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let o_sp = duo_sparse
+                .decode_layer_batch(&ctx, li, &[2], &q_dec_l[li], &k_dec_l[li], &v_dec_l[li])
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let g_elems = (h_q / h_kv) * head_dim;
+            let cos_ret0 = cosine_sim(&o_full[..g_elems], &o_sp[..g_elems]);
+            assert!(
+                cos_ret0 > 0.999,
+                "Duo+BlockSparse L{li} retrieval needle head cos={cos_ret0} <= 0.999"
+            );
+            // Streaming heads (second half of Q heads) are completely unaffected -> bit-exact!
+            let half = o_full.len() / 2;
+            assert_bit_exact_f32(
+                &format!("Duo+BlockSparse streaming heads L{li}"),
+                &o_sp[half..],
+                &o_full[half..],
+            );
+            duo_ref_outs.push(o_sp);
+        }
+        let dst = duo_sparse.memory_stats();
+        assert_eq!(dst.sparse_decode_calls, num_layers as u64);
+        assert_eq!(dst.sparse_attended_blocks, (5 * num_layers) as u64);
+        assert_eq!(dst.sparse_candidate_blocks, (11 * num_layers) as u64);
+
+        // Offload Duo+BlockSparse seq 1 -> clobber pool -> restore -> bit-exact!
+        let off_duo = duo_sparse.offload_sequence_to_host(&ctx, 1).unwrap();
+        duo_sparse.free_sequence(2);
+        assert_eq!(duo_sparse.memory_stats().used_blocks, 0);
+
+        duo_sparse.init_sequence(99);
+        duo_sparse.begin_append(99, clob_s).unwrap();
+        for li in 0..num_layers {
+            let _ = duo_sparse
+                .prefill_layer(&ctx, li, 99, &q_clob_l[li], &k_clob_l[li], &v_clob_l[li])
+                .unwrap();
+        }
+        duo_sparse.free_sequence(99);
+
+        duo_sparse
+            .restore_sequence_from_host(&ctx, 1, &off_duo)
+            .unwrap();
+        duo_sparse.begin_append(1, 1).unwrap();
+        for li in 0..num_layers {
+            let got = duo_sparse
+                .decode_layer_batch(&ctx, li, &[1], &q_dec_l[li], &k_dec_l[li], &v_dec_l[li])
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert_bit_exact_f32(
+                &format!("Duo+BlockSparse Offload/Restore L{li}"),
+                &got,
+                &duo_ref_outs[li],
+            );
+        }
+        println!(
+            "  [BlockSparse + DuoSplit + offload     ] host_bytes={}B | bit-exact diff=0.0",
+            off_duo.host_bytes()
+        );
+    }
+}
+
+#[test]
+fn test_mla_latent_block_sparse_needle_and_offload() {
+    let ctx = ComputeContext::cpu(4).unwrap();
+    let (num_layers, r, d_pe, h_q) = (2usize, 32usize, 16usize, 4usize);
+    let block_size = 16usize;
+    let pre_s = 192usize; // 12 blocks (0..12)
+    let pool_blocks = 24usize;
+    let clob_s = pool_blocks * block_size;
+    let needle1_pos = 52usize; // middle block 3 (3 * 16 + 4)
+    let needle2_pos = 133usize; // middle block 8 (8 * 16 + 5)
+    let scale = 1.0f32 / ((r + d_pe) as f32).sqrt();
+    let bs_cfg = BlockSparseConfig {
+        top_k_blocks: 2,
+        sink_blocks: 1,
+        local_blocks: 2,
+        min_blocks_to_activate: 8,
+    };
+
+    let mut c_pre_l = Vec::with_capacity(num_layers);
+    let mut p_pre_l = Vec::with_capacity(num_layers);
+    let mut c_clob_l = Vec::with_capacity(num_layers);
+    let mut p_clob_l = Vec::with_capacity(num_layers);
+    for li in 0..num_layers {
+        let base = 35000 + (li as u64) * 100;
+        let nc = pseudo_vec(pre_s * r, base + 1);
+        let np = pseudo_vec(pre_s * d_pe, base + 2);
+        let mut cd: Vec<f32> = nc.into_iter().map(|x| x * 0.15).collect();
+        let mut pd: Vec<f32> = np.into_iter().map(|x| x * 0.15).collect();
+        // Plant Needle 1 at block 3 (t = 52)
+        for d in 0..r {
+            cd[needle1_pos * r + d] = if d < 8 {
+                4.0
+            } else if d < 16 {
+                -4.0
+            } else {
+                0.0
+            };
+        }
+        for d in 0..d_pe {
+            pd[needle1_pos * d_pe + d] = if d < 8 { 3.5 } else { -3.5 };
+        }
+        // Plant Needle 2 at block 8 (t = 133)
+        for d in 0..r {
+            cd[needle2_pos * r + d] = if d < 16 {
+                0.0
+            } else if d < 24 {
+                4.0
+            } else {
+                -4.0
+            };
+        }
+        for d in 0..d_pe {
+            pd[needle2_pos * d_pe + d] = if d < 8 { -3.5 } else { 3.5 };
+        }
+        c_pre_l.push(DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, r as i64], &cd).unwrap());
+        p_pre_l.push(DenseTensor::from_f32_slice(&ctx, &[pre_s as i64, d_pe as i64], &pd).unwrap());
+        c_clob_l.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[clob_s as i64, r as i64],
+                &pseudo_vec(clob_s * r, base + 21),
+            )
+            .unwrap(),
+        );
+        p_clob_l.push(
+            DenseTensor::from_f32_slice(
+                &ctx,
+                &[clob_s as i64, d_pe as i64],
+                &pseudo_vec(clob_s * d_pe, base + 22),
+            )
+            .unwrap(),
+        );
+    }
+
+    // Queries matching Needle 1 and Needle 2
+    let mut qa1_d = vec![0.0f32; h_q * r];
+    let mut qp1_d = vec![0.0f32; h_q * d_pe];
+    let mut qa2_d = vec![0.0f32; h_q * r];
+    let mut qp2_d = vec![0.0f32; h_q * d_pe];
+    for hi in 0..h_q {
+        for d in 0..r {
+            qa1_d[hi * r + d] = if d < 8 {
+                4.0
+            } else if d < 16 {
+                -4.0
+            } else {
+                0.0
+            };
+            qa2_d[hi * r + d] = if d < 16 {
+                0.0
+            } else if d < 24 {
+                4.0
+            } else {
+                -4.0
+            };
+        }
+        for d in 0..d_pe {
+            qp1_d[hi * d_pe + d] = if d < 8 { 3.5 } else { -3.5 };
+            qp2_d[hi * d_pe + d] = if d < 8 { -3.5 } else { 3.5 };
+        }
+    }
+    let qa1 = DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, r as i64], &qa1_d).unwrap();
+    let qp1 = DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, d_pe as i64], &qp1_d).unwrap();
+    let qa2 = DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, r as i64], &qa2_d).unwrap();
+    let qp2 = DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, d_pe as i64], &qp2_d).unwrap();
+
+    for (label, codec, min_cos) in [
+        ("MLA+FusedF32", KvCompressionCodec::F32, 0.999),
+        ("MLA+TQ3_QJL", KvCompressionCodec::TurboQuant3BitQjl, 0.99),
+    ] {
+        let mut mla_full =
+            MlaLatentKvCache::new(&ctx, num_layers, r, d_pe, block_size, pool_blocks, codec)
+                .unwrap();
+        let mut mla_sparse =
+            MlaLatentKvCache::new(&ctx, num_layers, r, d_pe, block_size, pool_blocks, codec)
+                .unwrap();
+        let base_bytes = mla_sparse.memory_stats().pool_allocated_bytes;
+        mla_sparse.set_block_sparse(&ctx, Some(bs_cfg)).unwrap();
+        assert_eq!(mla_sparse.block_sparse_config(), Some(bs_cfg));
+        assert!(mla_sparse.memory_stats().pool_allocated_bytes > base_bytes);
+
+        mla_full.init_sequence(1);
+        mla_sparse.init_sequence(1);
+        mla_full.begin_append(1, pre_s).unwrap();
+        mla_sparse.begin_append(1, pre_s).unwrap();
+        for li in 0..num_layers {
+            mla_full
+                .scatter_layer(&ctx, li, 1, &c_pre_l[li], Some(&p_pre_l[li]))
+                .unwrap();
+            mla_sparse
+                .scatter_layer(&ctx, li, 1, &c_pre_l[li], Some(&p_pre_l[li]))
+                .unwrap();
+        }
+
+        // Turn 1: Needle 1 @ block 3, Turn 2: Needle 2 @ block 8
+        let mut ref_t1 = Vec::with_capacity(num_layers);
+        let mut ref_t2 = Vec::with_capacity(num_layers);
+        for li in 0..num_layers {
+            let f1 = mla_full
+                .attend_absorbed_decode(&ctx, li, &[1], &qa1, Some(&qp1), scale)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let s1 = mla_sparse
+                .attend_absorbed_decode(&ctx, li, &[1], &qa1, Some(&qp1), scale)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let cos1 = cosine_sim(&f1, &s1);
+            assert!(
+                cos1 > min_cos,
+                "{label} L{li} needle 1 cos={cos1} <= {min_cos}"
+            );
+            ref_t1.push(s1);
+
+            let f2 = mla_full
+                .attend_absorbed_decode(&ctx, li, &[1], &qa2, Some(&qp2), scale)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let s2 = mla_sparse
+                .attend_absorbed_decode(&ctx, li, &[1], &qa2, Some(&qp2), scale)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let cos2 = cosine_sim(&f2, &s2);
+            assert!(
+                cos2 > min_cos,
+                "{label} L{li} needle 2 cos={cos2} <= {min_cos}"
+            );
+            ref_t2.push(s2);
+        }
+        let st = mla_sparse.memory_stats();
+        assert_eq!(st.sparse_decode_calls, (2 * num_layers) as u64);
+        assert_eq!(st.sparse_candidate_blocks, (2 * num_layers * 12) as u64);
+        assert_eq!(st.sparse_attended_blocks, (2 * num_layers * 5) as u64);
+
+        // Fork seq 1 -> seq 2 and verify bit-exact bounds copy
+        mla_sparse.fork_sequence(&ctx, 1, 2).unwrap();
+        for li in 0..num_layers {
+            let f_o1 = mla_sparse
+                .attend_absorbed_decode(&ctx, li, &[2], &qa1, Some(&qp1), scale)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert_bit_exact_f32(&format!("{label} fork L{li}"), &f_o1, &ref_t1[li]);
+        }
+        mla_sparse.free_sequence(2);
+
+        // Host offload -> clobber 100% of device pool + bounds -> shift physical IDs -> restore!
+        let off = mla_sparse.offload_sequence_to_host(&ctx, 1).unwrap();
+        assert_eq!(mla_sparse.memory_stats().used_blocks, 0);
+
+        mla_sparse.init_sequence(99);
+        mla_sparse.begin_append(99, clob_s).unwrap();
+        for li in 0..num_layers {
+            mla_sparse
+                .scatter_layer(&ctx, li, 99, &c_clob_l[li], Some(&p_clob_l[li]))
+                .unwrap();
+        }
+        assert_eq!(mla_sparse.memory_stats().free_blocks, 0);
+        mla_sparse.free_sequence(99);
+
+        mla_sparse.init_sequence(88);
+        mla_sparse.begin_append(88, block_size).unwrap();
+        for li in 0..num_layers {
+            let cs = slice_dim(&ctx, &c_clob_l[li], 0, 0, block_size).unwrap();
+            let ps = slice_dim(&ctx, &p_clob_l[li], 0, 0, block_size).unwrap();
+            mla_sparse
+                .scatter_layer(&ctx, li, 88, &cs, Some(&ps))
+                .unwrap();
+        }
+
+        mla_sparse.restore_sequence_from_host(&ctx, 1, &off).unwrap();
+        for li in 0..num_layers {
+            let r1 = mla_sparse
+                .attend_absorbed_decode(&ctx, li, &[1], &qa1, Some(&qp1), scale)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            let r2 = mla_sparse
+                .attend_absorbed_decode(&ctx, li, &[1], &qa2, Some(&qp2), scale)
+                .unwrap()
+                .to_f32_vec(&ctx)
+                .unwrap();
+            assert_bit_exact_f32(&format!("{label} restore needle1 L{li}"), &r1, &ref_t1[li]);
+            assert_bit_exact_f32(&format!("{label} restore needle2 L{li}"), &r2, &ref_t2[li]);
+        }
+        println!(
+            "  [MLA BlockSparse {label:12}] attended=5/12 | host_bytes={}B | bit-exact diff=0.0",
+            off.host_bytes()
+        );
     }
 }

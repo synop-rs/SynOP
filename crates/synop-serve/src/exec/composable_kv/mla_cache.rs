@@ -14,19 +14,24 @@
 //!   power-of-2 padded `kv_lora_rank <= 512`), reconstructs active slots on decode via
 //!   `turboquant_dequantize_slots`, adds exact FP32 `q_pe @ k_pe^T`, and accumulates `o_latent`.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use synop_compute::{
-    absorbed_mla_paged_attention, cat_dim, i32_tensor_from_slice, matmul, scalar_op, slice_dim,
-    softmax, turboquant_dequantize_slots, turboquant_paged_kv_scatter, ComputeContext,
-    DenseTensor, TurboQuantConfig, TurboQuantPagedKvBuffers,
+    absorbed_mla_paged_attention, cat_dim, i32_tensor_from_slice, matmul,
+    quest_block_sparse_scores, scalar_op, slice_dim, softmax, turboquant_dequantize_slots,
+    turboquant_paged_kv_scatter, ComputeContext, DenseTensor, TurboQuantConfig,
+    TurboQuantPagedKvBuffers,
 };
 use synop_dtype::ScalarDType;
 
 use crate::core::sched::{ServeError, ServeResult};
 use crate::exec::composable_kv::cache::{
-    copy_tensor_block_d2d, copy_tensor_block_d2h, copy_tensor_block_h2d, tensor_block_bytes,
+    copy_tensor_block_d2d, copy_tensor_block_d2h, copy_tensor_block_h2d,
+    select_sparse_blocks_for_seq, tensor_block_bytes, PagedBlockBounds,
 };
+use crate::exec::composable_kv::policy::BlockSparseConfig;
 use crate::exec::composable_kv::spec::KvCompressionCodec;
 
 #[derive(Clone, Debug)]
@@ -99,12 +104,21 @@ pub struct OffloadedMlaSequence {
     kv_len: usize,
     num_blocks: usize,
     layers: Vec<OffloadedMlaLayer>,
+    layer_block_bounds: Vec<Option<Vec<(Vec<u8>, Vec<u8>)>>>,
 }
 
 impl OffloadedMlaSequence {
     /// Total raw latent KV payload bytes held in host RAM.
     pub fn host_bytes(&self) -> usize {
-        self.layers.iter().map(OffloadedMlaLayer::host_bytes).sum()
+        let base: usize = self.layers.iter().map(OffloadedMlaLayer::host_bytes).sum();
+        let bounds: usize = self
+            .layer_block_bounds
+            .iter()
+            .flatten()
+            .flat_map(|v| v.iter())
+            .map(|(mn, mx)| mn.len() + mx.len())
+            .sum();
+        base + bounds
     }
 
     /// Number of cached tokens stored in this offloaded MLA sequence.
@@ -131,6 +145,9 @@ pub struct MlaLatentKvStats {
     pub active_used_bytes: usize,
     pub used_blocks: usize,
     pub free_blocks: usize,
+    pub sparse_decode_calls: u64,
+    pub sparse_candidate_blocks: u64,
+    pub sparse_attended_blocks: u64,
 }
 
 enum LatentLayerPool {
@@ -508,6 +525,7 @@ struct MlaSeqMeta {
     block_table: Vec<i32>,
     kv_len: usize,
     pending_slots: Vec<i32>,
+    pending_reset_blocks: Vec<Vec<i32>>,
 }
 
 /// Paged compressed latent KV-cache for Multi-Head Latent Attention (MLA).
@@ -519,6 +537,11 @@ pub struct MlaLatentKvCache {
     pub total_blocks: usize,
     pub codec: KvCompressionCodec,
     pools: Vec<LatentLayerPool>,
+    layer_block_bounds: Vec<Option<PagedBlockBounds>>,
+    block_sparse: Option<BlockSparseConfig>,
+    sparse_decode_calls: AtomicU64,
+    sparse_candidate_blocks: AtomicU64,
+    sparse_attended_blocks: AtomicU64,
     free_blocks: VecDeque<i32>,
     sequences: HashMap<u64, MlaSeqMeta>,
 }
@@ -592,6 +615,7 @@ impl MlaLatentKvCache {
             pools.push(pool);
         }
         let free_blocks = (0..num_blocks as i32).collect();
+        let layer_block_bounds = (0..num_layers).map(|_| None).collect();
         Ok(Self {
             num_layers,
             kv_lora_rank,
@@ -600,9 +624,46 @@ impl MlaLatentKvCache {
             total_blocks: num_blocks,
             codec,
             pools,
+            layer_block_bounds,
+            block_sparse: None,
+            sparse_decode_calls: AtomicU64::new(0),
+            sparse_candidate_blocks: AtomicU64::new(0),
+            sparse_attended_blocks: AtomicU64::new(0),
             free_blocks,
             sequences: HashMap::new(),
         })
+    }
+
+    /// Configures and validates query-aware Dynamic Block-Sparse PagedAttention (Quest/NSA/DSA)
+    /// over MLA absorbed `[c_kv, k_pe]` latent pages (`[num_blocks, 1, kv_lora_rank + qk_rope_head_dim]`).
+    pub fn set_block_sparse(
+        &mut self,
+        ctx: &ComputeContext,
+        cfg: Option<BlockSparseConfig>,
+    ) -> ServeResult<()> {
+        if let Some(c) = cfg {
+            c.validate()?;
+        }
+        if cfg.is_some() {
+            let total_d = self.kv_lora_rank + self.qk_rope_head_dim;
+            for slot in &mut self.layer_block_bounds {
+                if slot.is_none() {
+                    *slot = Some(PagedBlockBounds::allocate_sentinel(
+                        ctx,
+                        self.total_blocks,
+                        1,
+                        total_d,
+                    )?);
+                }
+            }
+        }
+        self.block_sparse = cfg;
+        Ok(())
+    }
+
+    /// Returns the active [`BlockSparseConfig`] if Dynamic Block-Sparse attention is enabled.
+    pub fn block_sparse_config(&self) -> Option<BlockSparseConfig> {
+        self.block_sparse
     }
 
     pub fn init_sequence(&mut self, seq_id: u64) {
@@ -615,6 +676,7 @@ impl MlaLatentKvCache {
                 block_table: Vec::new(),
                 kv_len: 0,
                 pending_slots: Vec::new(),
+                pending_reset_blocks: vec![Vec::new(); self.num_layers],
             },
         );
     }
@@ -665,13 +727,21 @@ impl MlaLatentKvCache {
             );
         }
 
-        for pool in &self.pools {
+        for (li, pool) in self.pools.iter().enumerate() {
             for (&src_bid, &dst_bid) in src_block_table.iter().zip(dst_block_table.iter()) {
                 if let Err(err) = pool.copy_block(ctx, src_bid, dst_bid) {
                     for bid in dst_block_table {
                         self.free_blocks.push_back(bid);
                     }
                     return Err(err);
+                }
+                if let Some(bounds) = self.layer_block_bounds[li].as_ref() {
+                    if let Err(err) = bounds.copy_block(ctx, src_bid, dst_bid) {
+                        for bid in dst_block_table {
+                            self.free_blocks.push_back(bid);
+                        }
+                        return Err(err);
+                    }
                 }
             }
         }
@@ -682,6 +752,7 @@ impl MlaLatentKvCache {
                 block_table: dst_block_table,
                 kv_len: src_kv_len,
                 pending_slots: Vec::new(),
+                pending_reset_blocks: vec![Vec::new(); self.num_layers],
             },
         );
         Ok(())
@@ -703,8 +774,14 @@ impl MlaLatentKvCache {
             (seq.block_table.clone(), seq.kv_len)
         };
         let mut layers = Vec::with_capacity(self.num_layers);
-        for pool in &self.pools {
+        let mut layer_block_bounds = Vec::with_capacity(self.num_layers);
+        for (li, pool) in self.pools.iter().enumerate() {
             layers.push(pool.offload_blocks(ctx, &block_table)?);
+            let off_b = self.layer_block_bounds[li]
+                .as_ref()
+                .map(|b| b.offload_blocks(ctx, &block_table))
+                .transpose()?;
+            layer_block_bounds.push(off_b);
         }
         let num_blocks = block_table.len();
         self.free_sequence(seq_id);
@@ -717,6 +794,7 @@ impl MlaLatentKvCache {
             kv_len,
             num_blocks,
             layers,
+            layer_block_bounds,
         })
     }
 
@@ -737,6 +815,7 @@ impl MlaLatentKvCache {
             || offloaded.block_size != self.block_size
             || offloaded.codec != self.codec
             || offloaded.layers.len() != self.num_layers
+            || offloaded.layer_block_bounds.len() != self.num_layers
         {
             return Err(ServeError::InvalidConfig {
                 reason: "offloaded MLA sequence configuration mismatch on restore",
@@ -744,6 +823,12 @@ impl MlaLatentKvCache {
         }
         for (li, pool) in self.pools.iter().enumerate() {
             pool.validate_offloaded_layer(&offloaded.layers[li], offloaded.num_blocks)?;
+            if let (Some(bounds), Some(off_b)) = (
+                self.layer_block_bounds[li].as_ref(),
+                offloaded.layer_block_bounds[li].as_deref(),
+            ) {
+                bounds.validate_offloaded(off_b, offloaded.num_blocks)?;
+            }
         }
 
         self.free_sequence(seq_id);
@@ -773,6 +858,19 @@ impl MlaLatentKvCache {
                 }
                 return Err(err);
             }
+            if let Some(bounds) = self.layer_block_bounds[li].as_mut() {
+                let res = if let Some(off_b) = offloaded.layer_block_bounds[li].as_deref() {
+                    bounds.upload_blocks(ctx, &dst_block_table, off_b)
+                } else {
+                    bounds.reset_blocks(ctx, &dst_block_table)
+                };
+                if let Err(err) = res {
+                    for bid in dst_block_table {
+                        self.free_blocks.push_back(bid);
+                    }
+                    return Err(err);
+                }
+            }
         }
         self.sequences.insert(
             seq_id,
@@ -780,6 +878,7 @@ impl MlaLatentKvCache {
                 block_table: dst_block_table,
                 kv_len: offloaded.kv_len,
                 pending_slots: Vec::new(),
+                pending_reset_blocks: vec![Vec::new(); self.num_layers],
             },
         );
         Ok(())
@@ -808,12 +907,19 @@ impl MlaLatentKvCache {
                 free: avail as u32,
             });
         }
+        let mut new_blocks = Vec::with_capacity(extra);
         for _ in 0..extra {
             let bid = self
                 .free_blocks
                 .pop_front()
                 .expect("checked free_blocks.len() >= extra");
             seq.block_table.push(bid);
+            new_blocks.push(bid);
+        }
+        if !new_blocks.is_empty() {
+            for layer_resets in &mut seq.pending_reset_blocks {
+                layer_resets.extend_from_slice(&new_blocks);
+            }
         }
         let mut slots = Vec::with_capacity(num_new_tokens);
         for pos in start..end {
@@ -842,6 +948,9 @@ impl MlaLatentKvCache {
         let keep_blocks = new_len.div_ceil(blk);
         while seq.block_table.len() > keep_blocks {
             if let Some(bid) = seq.block_table.pop() {
+                for layer_resets in &mut seq.pending_reset_blocks {
+                    layer_resets.retain(|&x| x != bid);
+                }
                 self.free_blocks.push_back(bid);
             }
         }
@@ -858,18 +967,33 @@ impl MlaLatentKvCache {
         c_kv_new: &DenseTensor,
         k_pe_new: Option<&DenseTensor>,
     ) -> ServeResult<()> {
-        let slots = self
-            .sequences
-            .get(&seq_id)
-            .ok_or(ServeError::InvalidConfig {
-                reason: "unknown seq_id in MlaLatentKvCache::scatter_layer",
-            })?
-            .pending_slots
-            .clone();
+        if layer_idx >= self.num_layers {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            });
+        }
+        let (slots, to_reset) = {
+            let seq = self
+                .sequences
+                .get_mut(&seq_id)
+                .ok_or(ServeError::InvalidConfig {
+                    reason: "unknown seq_id in MlaLatentKvCache::scatter_layer",
+                })?;
+            (
+                seq.pending_slots.clone(),
+                std::mem::take(&mut seq.pending_reset_blocks[layer_idx]),
+            )
+        };
+        if let Some(bounds) = self.layer_block_bounds[layer_idx].as_mut() {
+            bounds.reset_blocks(ctx, &to_reset)?;
+        }
         Self::scatter_with_slots(
             ctx,
             &mut self.pools[layer_idx],
+            self.layer_block_bounds[layer_idx].as_mut(),
             &slots,
+            self.block_size,
             self.kv_lora_rank,
             self.qk_rope_head_dim,
             c_kv_new,
@@ -886,20 +1010,33 @@ impl MlaLatentKvCache {
         c_kv_new: &DenseTensor,
         k_pe_new: Option<&DenseTensor>,
     ) -> ServeResult<()> {
+        if layer_idx >= self.num_layers {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            });
+        }
         let mut slots = Vec::with_capacity(seq_ids.len());
+        let mut to_reset = Vec::new();
         for &sid in seq_ids {
             let seq = self
                 .sequences
-                .get(&sid)
+                .get_mut(&sid)
                 .ok_or(ServeError::InvalidConfig {
                     reason: "unknown seq_id in MlaLatentKvCache::scatter_batch",
                 })?;
             slots.push(seq.pending_slots[0]);
+            to_reset.append(&mut seq.pending_reset_blocks[layer_idx]);
+        }
+        if let Some(bounds) = self.layer_block_bounds[layer_idx].as_mut() {
+            bounds.reset_blocks(ctx, &to_reset)?;
         }
         Self::scatter_with_slots(
             ctx,
             &mut self.pools[layer_idx],
+            self.layer_block_bounds[layer_idx].as_mut(),
             &slots,
+            self.block_size,
             self.kv_lora_rank,
             self.qk_rope_head_dim,
             c_kv_new,
@@ -907,10 +1044,13 @@ impl MlaLatentKvCache {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn scatter_with_slots(
         ctx: &ComputeContext,
         pool: &mut LatentLayerPool,
+        block_bounds: Option<&mut PagedBlockBounds>,
         slots: &[i32],
+        block_size: usize,
         r: usize,
         d_pe: usize,
         c_kv_new: &DenseTensor,
@@ -931,12 +1071,18 @@ impl MlaLatentKvCache {
             }),
             _ => None,
         };
+        let mut packed_full: Option<DenseTensor> = None;
         match pool {
             LatentLayerPool::FusedF32 { buf } => {
-                let packed = if let Some(pe) = pe_f32.as_ref() {
-                    cat_dim(ctx, &[&c_f32, pe], 1)?
+                let packed = if d_pe > 0 {
+                    if let Some(pe) = pe_f32.as_ref() {
+                        cat_dim(ctx, &[&c_f32, pe], 1)?
+                    } else {
+                        let z = DenseTensor::zeros(ctx, &[n as i64, d_pe as i64], ScalarDType::F32)?;
+                        cat_dim(ctx, &[&c_f32, &z], 1)?
+                    }
                 } else {
-                    c_f32
+                    c_f32.clone()
                 };
                 let tot_r = r + d_pe;
                 let pk_3d = packed.reshape(&[n as i64, 1, tot_r as i64])?;
@@ -959,7 +1105,7 @@ impl MlaLatentKvCache {
                     None,
                     synop_compute::KvCacheStorageMode::F32,
                 )?;
-                Ok(())
+                packed_full = Some(pk_3d);
             }
             LatentLayerPool::SplitF32 { c_kv, k_pe } => {
                 let c_3d = c_f32.reshape(&[n as i64, 1, r as i64])?;
@@ -1006,7 +1152,6 @@ impl MlaLatentKvCache {
                         synop_compute::KvCacheStorageMode::F32,
                     )?;
                 }
-                Ok(())
             }
             LatentLayerPool::TurboQuantLatent {
                 tq,
@@ -1015,7 +1160,7 @@ impl MlaLatentKvCache {
             } => {
                 let cfg: TurboQuantConfig = tq.config;
                 let c_pad = if r == *storage_r {
-                    c_f32
+                    c_f32.clone()
                 } else {
                     let z = DenseTensor::zeros(ctx, &[n as i64, (*storage_r - r) as i64], ScalarDType::F32)?;
                     cat_dim(ctx, &[&c_f32, &z], 1)?
@@ -1059,9 +1204,27 @@ impl MlaLatentKvCache {
                         synop_compute::KvCacheStorageMode::F32,
                     )?;
                 }
-                Ok(())
             }
         }
+        if let Some(bounds) = block_bounds {
+            let k_bounds_3d = if let Some(pk_3d) = packed_full {
+                pk_3d
+            } else {
+                let packed = if d_pe > 0 {
+                    if let Some(pe) = pe_f32.as_ref() {
+                        cat_dim(ctx, &[&c_f32, pe], 1)?
+                    } else {
+                        let z = DenseTensor::zeros(ctx, &[n as i64, d_pe as i64], ScalarDType::F32)?;
+                        cat_dim(ctx, &[&c_f32, &z], 1)?
+                    }
+                } else {
+                    c_f32
+                };
+                packed.reshape(&[n as i64, 1, (r + d_pe) as i64])?
+            };
+            bounds.update(ctx, &k_bounds_3d, &slot_t, block_size)?;
+        }
+        Ok(())
     }
 
     /// Executes Absorbed MLA decode for `q_absorbed: [B, H_q, kv_lora_rank]` and optional
@@ -1075,30 +1238,162 @@ impl MlaLatentKvCache {
         q_pe: Option<&DenseTensor>,
         scale: f32,
     ) -> ServeResult<DenseTensor> {
+        if layer_idx >= self.num_layers {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            });
+        }
         let b = seq_ids.len();
         let h_q = q_absorbed.dims()[1];
         let r = self.kv_lora_rank;
         let d_pe = self.qk_rope_head_dim;
 
-        match &self.pools[layer_idx] {
-            LatentLayerPool::FusedF32 { buf } => {
-                let q_in = if let (true, Some(qp)) = (d_pe > 0, q_pe) {
-                    cat_dim(ctx, &[q_absorbed, qp], 2)?
-                } else {
-                    q_absorbed.clone()
-                };
-                let mut max_blocks = 1usize;
-                for &sid in seq_ids {
-                    max_blocks = max_blocks.max(self.sequences[&sid].block_table.len());
+        let q_abs_f32: Cow<'_, DenseTensor> = if q_absorbed.dtype() == ScalarDType::F32 {
+            Cow::Borrowed(q_absorbed)
+        } else {
+            Cow::Owned(q_absorbed.cast(ctx, ScalarDType::F32)?)
+        };
+        let q_pe_f32: Option<Cow<'_, DenseTensor>> = match (d_pe > 0, q_pe) {
+            (true, Some(qp)) => Some(if qp.dtype() == ScalarDType::F32 {
+                Cow::Borrowed(qp)
+            } else {
+                Cow::Owned(qp.cast(ctx, ScalarDType::F32)?)
+            }),
+            _ => None,
+        };
+
+        let mut q_full_cached: Option<DenseTensor> = None;
+        let sparse_selection: Option<Vec<(Vec<i32>, usize)>> = if let (Some(bs_cfg), Some(bounds)) = (
+            self.block_sparse,
+            self.layer_block_bounds[layer_idx].as_ref(),
+        ) {
+            let eff_min = bs_cfg.effective_min_blocks();
+            let mut any_sparse = false;
+            let mut max_blocks = 1usize;
+            for &sid in seq_ids {
+                let seq = self.sequences.get(&sid).ok_or(ServeError::InvalidConfig {
+                    reason: "unknown seq_id in MlaLatentKvCache::attend_absorbed_decode",
+                })?;
+                let n_blks = seq.block_table.len();
+                max_blocks = max_blocks.max(n_blks);
+                if n_blks >= eff_min {
+                    any_sparse = true;
                 }
+            }
+            if any_sparse {
+                let q_full = if d_pe > 0 {
+                    if let Some(qp) = q_pe_f32.as_ref() {
+                        cat_dim(ctx, &[q_abs_f32.as_ref(), qp.as_ref()], 2)?
+                    } else {
+                        let z = DenseTensor::zeros(
+                            ctx,
+                            &[b as i64, h_q as i64, d_pe as i64],
+                            ScalarDType::F32,
+                        )?;
+                        cat_dim(ctx, &[q_abs_f32.as_ref(), &z], 2)?
+                    }
+                } else {
+                    q_abs_f32.as_ref().clone()
+                };
                 let mut bt = vec![0i32; b * max_blocks];
-                let mut cl = Vec::with_capacity(b);
+                let mut nblks = Vec::with_capacity(b);
                 for (bi, &sid) in seq_ids.iter().enumerate() {
                     let seq = &self.sequences[&sid];
                     for (j, &bid) in seq.block_table.iter().enumerate() {
                         bt[bi * max_blocks + j] = bid;
                     }
-                    cl.push(seq.kv_len as i32);
+                    nblks.push(seq.block_table.len() as i32);
+                }
+                let bt_t = i32_tensor_from_slice(ctx, &[b as i64, max_blocks as i64], &bt)?;
+                let nblks_t = i32_tensor_from_slice(ctx, &[b as i64], &nblks)?;
+                let scores = quest_block_sparse_scores(
+                    ctx,
+                    &q_full,
+                    &bounds.k_block_min,
+                    &bounds.k_block_max,
+                    &bt_t,
+                    &nblks_t,
+                    scale,
+                )?
+                .to_f32_vec(ctx)?;
+                q_full_cached = Some(q_full);
+
+                let mut sel_per_seq = Vec::with_capacity(b);
+                let mut cand_total = 0u64;
+                let mut att_total = 0u64;
+                for (bi, &sid) in seq_ids.iter().enumerate() {
+                    let seq = &self.sequences[&sid];
+                    cand_total += seq.block_table.len() as u64;
+                    let (sel_bt, sel_cl) = select_sparse_blocks_for_seq(
+                        &seq.block_table,
+                        seq.kv_len,
+                        self.block_size,
+                        &scores,
+                        bi,
+                        1,
+                        max_blocks,
+                        bs_cfg,
+                    );
+                    att_total += sel_bt.len() as u64;
+                    sel_per_seq.push((sel_bt, sel_cl));
+                }
+                self.sparse_decode_calls.fetch_add(1, Ordering::Relaxed);
+                self.sparse_candidate_blocks
+                    .fetch_add(cand_total, Ordering::Relaxed);
+                self.sparse_attended_blocks
+                    .fetch_add(att_total, Ordering::Relaxed);
+                Some(sel_per_seq)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let mut seq_views: Vec<(&[i32], usize)> = Vec::with_capacity(b);
+        if let Some(sel) = sparse_selection.as_ref() {
+            for (bt, cl) in sel {
+                seq_views.push((bt.as_slice(), *cl));
+            }
+        } else {
+            for &sid in seq_ids {
+                let seq = self.sequences.get(&sid).ok_or(ServeError::InvalidConfig {
+                    reason: "unknown seq_id in MlaLatentKvCache::attend_absorbed_decode",
+                })?;
+                seq_views.push((seq.block_table.as_slice(), seq.kv_len));
+            }
+        }
+
+        match &self.pools[layer_idx] {
+            LatentLayerPool::FusedF32 { buf } => {
+                let q_in = if let Some(qf) = q_full_cached {
+                    qf
+                } else if d_pe > 0 {
+                    if let Some(qp) = q_pe_f32.as_ref() {
+                        cat_dim(ctx, &[q_abs_f32.as_ref(), qp.as_ref()], 2)?
+                    } else {
+                        let z = DenseTensor::zeros(
+                            ctx,
+                            &[b as i64, h_q as i64, d_pe as i64],
+                            ScalarDType::F32,
+                        )?;
+                        cat_dim(ctx, &[q_abs_f32.as_ref(), &z], 2)?
+                    }
+                } else {
+                    q_abs_f32.into_owned()
+                };
+                let mut max_blocks = 1usize;
+                for (bt_slice, _) in &seq_views {
+                    max_blocks = max_blocks.max(bt_slice.len());
+                }
+                let mut bt = vec![0i32; b * max_blocks];
+                let mut cl = Vec::with_capacity(b);
+                for (bi, (bt_slice, ctx_len)) in seq_views.iter().enumerate() {
+                    for (j, &bid) in bt_slice.iter().enumerate() {
+                        bt[bi * max_blocks + j] = bid;
+                    }
+                    cl.push(*ctx_len as i32);
                 }
                 let bt_t = i32_tensor_from_slice(ctx, &[b as i64, max_blocks as i64], &bt)?;
                 let cl_t = i32_tensor_from_slice(ctx, &[b as i64], &cl)?;
@@ -1111,16 +1406,14 @@ impl MlaLatentKvCache {
             }
             LatentLayerPool::SplitF32 { c_kv, k_pe } => {
                 let mut outs = Vec::with_capacity(b);
-                for (bi, &sid) in seq_ids.iter().enumerate() {
-                    let seq = &self.sequences[&sid];
-                    let ctx_len = seq.kv_len;
-                    let c_seq = gather_paged_rows(ctx, c_kv, &seq.block_table, self.block_size, ctx_len)?;
-                    let qa = slice_dim(ctx, q_absorbed, 0, bi, bi + 1)?
+                for (bi, &(bt_slice, ctx_len)) in seq_views.iter().enumerate() {
+                    let c_seq = gather_paged_rows(ctx, c_kv, bt_slice, self.block_size, ctx_len)?;
+                    let qa = slice_dim(ctx, q_abs_f32.as_ref(), 0, bi, bi + 1)?
                         .reshape(&[h_q as i64, r as i64])?;
                     let mut scores = matmul(ctx, &qa, &c_seq, true)?; // [H_q, ctx_len]
-                    if let (Some(pe_cache), Some(qp_all)) = (k_pe.as_ref(), q_pe) {
-                        let p_seq = gather_paged_rows(ctx, pe_cache, &seq.block_table, self.block_size, ctx_len)?;
-                        let qp = slice_dim(ctx, qp_all, 0, bi, bi + 1)?
+                    if let (Some(pe_cache), Some(qp_all)) = (k_pe.as_ref(), q_pe_f32.as_ref()) {
+                        let p_seq = gather_paged_rows(ctx, pe_cache, bt_slice, self.block_size, ctx_len)?;
+                        let qp = slice_dim(ctx, qp_all.as_ref(), 0, bi, bi + 1)?
                             .reshape(&[h_q as i64, d_pe as i64])?;
                         let pe_sc = matmul(ctx, &qp, &p_seq, true)?;
                         scores = synop_compute::add(ctx, &scores, &pe_sc)?;
@@ -1143,10 +1436,8 @@ impl MlaLatentKvCache {
                 storage_r,
             } => {
                 let mut outs = Vec::with_capacity(b);
-                for (bi, &sid) in seq_ids.iter().enumerate() {
-                    let seq = &self.sequences[&sid];
-                    let ctx_len = seq.kv_len;
-                    let slots = seq_slots(&seq.block_table, self.block_size, ctx_len);
+                for (bi, &(bt_slice, ctx_len)) in seq_views.iter().enumerate() {
+                    let slots = seq_slots(bt_slice, self.block_size, ctx_len);
                     let slot_t = i32_tensor_from_slice(ctx, &[ctx_len as i64], &slots)?;
                     let (c_deq_3d, _) = turboquant_dequantize_slots(
                         ctx,
@@ -1164,12 +1455,12 @@ impl MlaLatentKvCache {
                     } else {
                         c_full
                     };
-                    let qa = slice_dim(ctx, q_absorbed, 0, bi, bi + 1)?
+                    let qa = slice_dim(ctx, q_abs_f32.as_ref(), 0, bi, bi + 1)?
                         .reshape(&[h_q as i64, r as i64])?;
                     let mut scores = matmul(ctx, &qa, &c_seq, true)?;
-                    if let (Some(pe_cache), Some(qp_all)) = (k_pe.as_ref(), q_pe) {
-                        let p_seq = gather_paged_rows(ctx, pe_cache, &seq.block_table, self.block_size, ctx_len)?;
-                        let qp = slice_dim(ctx, qp_all, 0, bi, bi + 1)?
+                    if let (Some(pe_cache), Some(qp_all)) = (k_pe.as_ref(), q_pe_f32.as_ref()) {
+                        let p_seq = gather_paged_rows(ctx, pe_cache, bt_slice, self.block_size, ctx_len)?;
+                        let qp = slice_dim(ctx, qp_all.as_ref(), 0, bi, bi + 1)?
                             .reshape(&[h_q as i64, d_pe as i64])?;
                         let pe_sc = matmul(ctx, &qp, &p_seq, true)?;
                         scores = synop_compute::add(ctx, &scores, &pe_sc)?;
@@ -1229,10 +1520,10 @@ impl MlaLatentKvCache {
         }
         let r = self.kv_lora_rank;
         let d_pe = self.qk_rope_head_dim;
-        let (slots, block_table, end_len) = {
+        let (slots, block_table, end_len, to_reset) = {
             let seq = self
                 .sequences
-                .get(&seq_id)
+                .get_mut(&seq_id)
                 .ok_or(ServeError::InvalidConfig {
                     reason: "unknown seq_id in MlaLatentKvCache::append_prefill_layer",
                 })?;
@@ -1241,14 +1532,25 @@ impl MlaLatentKvCache {
                     reason: "pending_slots length mismatch; call begin_append(seq_id, C) before append_prefill_layer",
                 });
             }
-            (seq.pending_slots.clone(), seq.block_table.clone(), seq.kv_len)
+            (
+                seq.pending_slots.clone(),
+                seq.block_table.clone(),
+                seq.kv_len,
+                std::mem::take(&mut seq.pending_reset_blocks[layer_idx]),
+            )
         };
         let start_len = end_len - c_len;
+
+        if let Some(bounds) = self.layer_block_bounds[layer_idx].as_mut() {
+            bounds.reset_blocks(ctx, &to_reset)?;
+        }
 
         Self::scatter_with_slots(
             ctx,
             &mut self.pools[layer_idx],
+            self.layer_block_bounds[layer_idx].as_mut(),
             &slots,
+            self.block_size,
             r,
             d_pe,
             c_kv_new,
@@ -1406,7 +1708,13 @@ impl MlaLatentKvCache {
 
     pub fn memory_stats(&self) -> MlaLatentKvStats {
         let total_cached_tokens: usize = self.sequences.values().map(|s| s.kv_len).sum();
-        let pool_allocated_bytes: usize = self.pools.iter().map(|p| p.total_bytes()).sum();
+        let pool_allocated_bytes: usize = self.pools.iter().map(|p| p.total_bytes()).sum::<usize>()
+            + self
+                .layer_block_bounds
+                .iter()
+                .flatten()
+                .map(PagedBlockBounds::total_bytes)
+                .sum::<usize>();
         let bytes_per_tok = if self.codec.is_turboquant() {
             let sr = self.kv_lora_rank.next_power_of_two().clamp(16, 512);
             self.num_layers * (self.codec.bytes_per_token_kv_head(sr) / 2 + self.qk_rope_head_dim * 4)
@@ -1424,6 +1732,9 @@ impl MlaLatentKvCache {
             active_used_bytes: total_cached_tokens * bytes_per_tok,
             used_blocks: self.total_blocks.saturating_sub(self.free_blocks.len()),
             free_blocks: self.free_blocks.len(),
+            sparse_decode_calls: self.sparse_decode_calls.load(Ordering::Relaxed),
+            sparse_candidate_blocks: self.sparse_candidate_blocks.load(Ordering::Relaxed),
+            sparse_attended_blocks: self.sparse_attended_blocks.load(Ordering::Relaxed),
         }
     }
 }

@@ -1,10 +1,14 @@
-//! Layer 1 Multi-Core CPU Kernels for Model-Agnostic KV-Cache Compression & Head Profiling:
+//! Layer 1 Multi-Core CPU Kernels for Model-Agnostic KV-Cache Compression, Head Profiling,
+//! and Dynamic Block-Sparse PagedAttention Bounding-Box Primitives:
 //! - `cpu_obs_window_attn_scores`: causal observation-window attention importance scoring
 //! - `cpu_pool1d_importance_scores`: symmetric 1D Max/Avg pooling over token importance scores
 //! - `cpu_select_obs_window_from_pooled`: deterministic sink + obs-window pinning + top-K selection
 //! - `cpu_gather_kv_by_head_indices`: shared 1D `[K]` or per-head 2D `[H_kv, K]` KV gather
 //! - `cpu_rope_with_pos_ids`: full/partial, split-half/interleaved RoPE with arbitrary I32 `pos_ids`
 //! - `cpu_compute_head_retrieval_scores`: middle-context attention mass per KV head for head profiling
+//! - `cpu_paged_kv_block_minmax_reset`: resets physical KV-block bounding boxes to `(+f32::MAX, -f32::MAX)`
+//! - `cpu_paged_kv_block_minmax_update`: race-free incremental bounding-box min/max update via `slot_mapping`
+//! - `cpu_quest_block_sparse_scores`: exact GQA-group bounding-box upper-bound block relevance scoring
 
 use std::cmp::Ordering;
 
@@ -429,6 +433,238 @@ pub fn cpu_compute_head_retrieval_scores(
                 }
             }
             out_slot[0] = ((total_mid_mass * inv_norm) as f32).clamp(0.0, 1.0);
+        });
+    Ok(())
+}
+
+/// Resets `[bid, :, :]` entries in `k_block_min` / `k_block_max` (`[num_blocks, H_kv, D]`, F32)
+/// to `(+f32::MAX, -f32::MAX)` for each non-negative `bid` in `block_ids: [R]` (I32).
+pub fn cpu_paged_kv_block_minmax_reset(
+    cpu: &CpuDevice,
+    block_ids: &DenseTensor,
+    k_block_min: &mut DenseTensor,
+    k_block_max: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let md = k_block_min.dims();
+    let (num_blocks, h_kv, d) = (md[0], md[1], md[2]);
+    let ids = read_i32_vec(block_ids)?;
+
+    let mut reset_mask = vec![false; num_blocks];
+    let mut valid_bids = Vec::with_capacity(ids.len());
+    for &raw_bid in &ids {
+        if raw_bid < 0 {
+            continue;
+        }
+        let bid = raw_bid as usize;
+        if bid >= num_blocks {
+            return Err(ComputeError::InvalidArgument(
+                "paged_kv_block_minmax_reset: block_id out of bounds",
+            ));
+        }
+        if !reset_mask[bid] {
+            reset_mask[bid] = true;
+            valid_bids.push(bid);
+        }
+    }
+    if valid_bids.is_empty() {
+        return Ok(());
+    }
+
+    let stride = h_kv * d;
+    let min_s = k_block_min.as_host_f32_mut()?;
+    let max_s = k_block_max.as_host_f32_mut()?;
+
+    if valid_bids.len() * stride >= 32_768 && num_blocks <= valid_bids.len() * 4 {
+        cpu.pool().parallel_for_2_chunks_mut(
+            &mut min_s[..num_blocks * stride],
+            stride,
+            &mut max_s[..num_blocks * stride],
+            stride,
+            4,
+            |bid, min_blk, max_blk| {
+                if reset_mask[bid] {
+                    min_blk.fill(f32::MAX);
+                    max_blk.fill(-f32::MAX);
+                }
+            },
+        );
+    } else {
+        for &bid in &valid_bids {
+            let off = bid * stride;
+            min_s[off..off + stride].fill(f32::MAX);
+            max_s[off..off + stride].fill(-f32::MAX);
+        }
+    }
+    Ok(())
+}
+
+/// Race-free incremental bounding-box min/max update of `k_block_min`/`k_block_max`
+/// (`[num_blocks, H_kv, D]`, F32) from `k_new` (`[N, H_kv, D]`, F32) via `slot_mapping` (`[N]`, I32).
+pub fn cpu_paged_kv_block_minmax_update(
+    cpu: &CpuDevice,
+    k_new: &DenseTensor,
+    slot_mapping: &DenseTensor,
+    block_size: usize,
+    k_block_min: &mut DenseTensor,
+    k_block_max: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let kd = k_new.dims();
+    let (n, h_kv, d) = (kd[0], kd[1], kd[2]);
+    let num_blocks = k_block_min.dims()[0];
+    let slots = read_i32_vec(slot_mapping)?;
+
+    let mut token_bids: Vec<Option<usize>> = Vec::with_capacity(n);
+    let mut active_tokens = 0usize;
+    for &slot in &slots {
+        if slot < 0 {
+            token_bids.push(None);
+        } else {
+            let bid = (slot as usize) / block_size;
+            if bid >= num_blocks {
+                return Err(ComputeError::InvalidArgument(
+                    "paged_kv_block_minmax_update: slot block_id out of bounds",
+                ));
+            }
+            token_bids.push(Some(bid));
+            active_tokens += 1;
+        }
+    }
+    if active_tokens == 0 {
+        return Ok(());
+    }
+
+    let stride = h_kv * d;
+    let kn = k_new.as_host_f32()?;
+    let min_s = k_block_min.as_host_f32_mut()?;
+    let max_s = k_block_max.as_host_f32_mut()?;
+
+    #[inline]
+    fn accumulate_token(src: &[f32], dst_min: &mut [f32], dst_max: &mut [f32]) {
+        for i in 0..src.len() {
+            let v = src[i];
+            if v.is_nan() {
+                continue;
+            }
+            if v < dst_min[i] || dst_min[i].is_nan() {
+                dst_min[i] = v;
+            }
+            if v > dst_max[i] || dst_max[i].is_nan() {
+                dst_max[i] = v;
+            }
+        }
+    }
+
+    if active_tokens >= 4 && active_tokens * stride >= 32_768 && num_blocks <= active_tokens * 4 {
+        let mut per_block: Vec<Vec<usize>> = vec![Vec::new(); num_blocks];
+        for (tok, maybe_bid) in token_bids.iter().enumerate() {
+            if let Some(bid) = *maybe_bid {
+                per_block[bid].push(tok);
+            }
+        }
+        cpu.pool().parallel_for_2_chunks_mut(
+            &mut min_s[..num_blocks * stride],
+            stride,
+            &mut max_s[..num_blocks * stride],
+            stride,
+            1,
+            |bid, dst_min, dst_max| {
+                for &tok in &per_block[bid] {
+                    let src = &kn[tok * stride..(tok + 1) * stride];
+                    accumulate_token(src, dst_min, dst_max);
+                }
+            },
+        );
+    } else {
+        for (tok, maybe_bid) in token_bids.iter().enumerate() {
+            let Some(bid) = *maybe_bid else {
+                continue;
+            };
+            let src = &kn[tok * stride..(tok + 1) * stride];
+            let dst_off = bid * stride;
+            accumulate_token(
+                src,
+                &mut min_s[dst_off..dst_off + stride],
+                &mut max_s[dst_off..dst_off + stride],
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Computes exact GQA-group bounding-box upper-bound block relevance scores `[B, H_kv, max_blocks]` (F32).
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_quest_block_sparse_scores(
+    cpu: &CpuDevice,
+    q_bhd: &DenseTensor,
+    k_block_min: &DenseTensor,
+    k_block_max: &DenseTensor,
+    block_tables: &DenseTensor,
+    num_blocks_per_seq: &DenseTensor,
+    scale: f32,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let qd = q_bhd.dims();
+    let (b, h_q, d) = (qd[0], qd[1], qd[2]);
+    let md = k_block_min.dims();
+    let (num_blocks, h_kv) = (md[0], md[1]);
+    let max_blocks = block_tables.dims()[1];
+    let group = h_q / h_kv;
+
+    let bt = read_i32_vec(block_tables)?;
+    let nblk = read_i32_vec(num_blocks_per_seq)?;
+    let qs = q_bhd.as_host_f32()?;
+    let kmin = k_block_min.as_host_f32()?;
+    let kmax = k_block_max.as_host_f32()?;
+    let os = out.as_host_f32_mut()?;
+    let total = b * h_kv * max_blocks;
+
+    cpu.pool()
+        .parallel_for_slice_mut(&mut os[..total], 64, |start, dst| {
+            for (off, slot) in dst.iter_mut().enumerate() {
+                let idx = start + off;
+                let j = idx % max_blocks;
+                let bh = idx / max_blocks;
+                let hkv = bh % h_kv;
+                let bi = bh / h_kv;
+
+                let valid_blocks = nblk[bi];
+                if valid_blocks <= 0 || j >= (valid_blocks as usize) {
+                    *slot = -1.0e30f32;
+                    continue;
+                }
+                let raw_bid = bt[bi * max_blocks + j];
+                if raw_bid < 0 || (raw_bid as usize) >= num_blocks {
+                    *slot = -1.0e30f32;
+                    continue;
+                }
+                let bid = raw_bid as usize;
+                let kb_off = (bid * h_kv + hkv) * d;
+                let kmin_vec = &kmin[kb_off..kb_off + d];
+                let kmax_vec = &kmax[kb_off..kb_off + d];
+                if kmin_vec[0] > kmax_vec[0] {
+                    *slot = 1.0e30f32;
+                    continue;
+                }
+
+                let mut best_s = 0.0f32;
+                for g in 0..group {
+                    let hq = hkv * group + g;
+                    let q_off = (bi * h_q + hq) * d;
+                    let q_vec = &qs[q_off..q_off + d];
+                    let mut acc = 0.0f32;
+                    for di in 0..d {
+                        let qv = q_vec[di];
+                        let p0 = qv * kmin_vec[di];
+                        let p1 = qv * kmax_vec[di];
+                        acc += if p0 >= p1 { p0 } else { p1 };
+                    }
+                    let s_hq = acc * scale;
+                    if g == 0 || s_hq > best_s {
+                        best_s = s_hq;
+                    }
+                }
+                *slot = best_s;
+            }
         });
     Ok(())
 }

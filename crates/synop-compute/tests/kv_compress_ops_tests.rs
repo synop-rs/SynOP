@@ -5,7 +5,8 @@
 use synop_compute::kernels::kv_compress_cuda::KV_COMPRESS_CUDA_SRC;
 use synop_compute::{
     compute_head_retrieval_scores, gather_kv_by_head_indices, i32_tensor_from_slice, matmul,
-    obs_window_attn_scores, pool1d_importance_scores, reorder_weight_cols_by_heads,
+    obs_window_attn_scores, paged_kv_block_minmax_reset, paged_kv_block_minmax_update,
+    pool1d_importance_scores, quest_block_sparse_scores, reorder_weight_cols_by_heads,
     reorder_weight_rows_by_heads, rope_with_pos_ids, select_obs_window_indices, ComputeContext,
     DenseTensor, KvPoolKind, ObsWindowSelectParams,
 };
@@ -663,6 +664,428 @@ fn test_reorder_weight_rows_and_cols_by_heads_f32_and_bf16() {
 }
 
 #[test]
+fn test_paged_kv_block_minmax_reset_and_update() {
+    let ctx = ComputeContext::cpu(4).unwrap();
+    let (num_blocks, h_kv, d, block_size) = (6usize, 3usize, 8usize, 4usize);
+    let stride = h_kv * d;
+
+    let mut k_min = DenseTensor::zeros(
+        &ctx,
+        &[num_blocks as i64, h_kv as i64, d as i64],
+        ScalarDType::F32,
+    )
+    .unwrap();
+    let mut k_max = DenseTensor::zeros(
+        &ctx,
+        &[num_blocks as i64, h_kv as i64, d as i64],
+        ScalarDType::F32,
+    )
+    .unwrap();
+
+    // 1. Empty R == 0 reset must succeed as a no-op
+    let empty_ids = i32_tensor_from_slice(&ctx, &[0], &[]).unwrap();
+    paged_kv_block_minmax_reset(&ctx, &empty_ids, &mut k_min, &mut k_max).unwrap();
+    assert!(k_min.as_host_f32().unwrap().iter().all(|&v| v == 0.0));
+    assert!(k_max.as_host_f32().unwrap().iter().all(|&v| v == 0.0));
+
+    // 2. Selective reset with negative IDs (ignored) and duplicates
+    let reset_ids = i32_tensor_from_slice(&ctx, &[5], &[1, -1, 3, 5, 1]).unwrap();
+    paged_kv_block_minmax_reset(&ctx, &reset_ids, &mut k_min, &mut k_max).unwrap();
+    {
+        let min_s = k_min.as_host_f32().unwrap();
+        let max_s = k_max.as_host_f32().unwrap();
+        for bid in 0..num_blocks {
+            let off = bid * stride;
+            let expected_min = if matches!(bid, 1 | 3 | 5) {
+                f32::MAX
+            } else {
+                0.0
+            };
+            let expected_max = if matches!(bid, 1 | 3 | 5) {
+                -f32::MAX
+            } else {
+                0.0
+            };
+            assert!(
+                min_s[off..off + stride].iter().all(|&v| v == expected_min),
+                "block {bid} k_min mismatch after reset"
+            );
+            assert!(
+                max_s[off..off + stride].iter().all(|&v| v == expected_max),
+                "block {bid} k_max mismatch after reset"
+            );
+        }
+    }
+
+    // Out-of-bounds block_id must error without partial mutation
+    let bad_reset = i32_tensor_from_slice(&ctx, &[2], &[0, num_blocks as i32]).unwrap();
+    assert!(paged_kv_block_minmax_reset(&ctx, &bad_reset, &mut k_min, &mut k_max).is_err());
+    assert_eq!(k_min.as_host_f32().unwrap()[0], 0.0);
+
+    // 3. Multi-token update targeting same physical block (including negative/positive values, NaN, and slot=-1)
+    let n_tokens = 8usize;
+    let mut k_vals = pseudo_vec(n_tokens * stride, 11_001);
+    // Inject explicit negative, positive, and NaN values in tokens mapped to block 1
+    k_vals[0] = -4.25;
+    k_vals[stride] = 7.5;
+    k_vals[2 * stride] = f32::NAN; // must be skipped without poisoning block 1 dim 0
+    k_vals[3 * stride] = -9.75;
+    // Inject extreme values on a skipped slot (-1) that must NOT affect any block
+    for i in 0..stride {
+        k_vals[4 * stride + i] = 9999.0;
+        k_vals[5 * stride + i] = -9999.0;
+    }
+    // Tokens 6 & 7 target block 3 (slots 12 and 15 -> 12/4 = 3, 15/4 = 3)
+    k_vals[6 * stride + 2] = -3.0;
+    k_vals[7 * stride + 2] = -1.25; // both negative -> max must stay negative (-1.25), not 0!
+
+    let slot_vals = [4i32, 5, 6, 7, -1, -3, 12, 15];
+    let k_new = DenseTensor::from_f32_slice(
+        &ctx,
+        &[n_tokens as i64, h_kv as i64, d as i64],
+        &k_vals,
+    )
+    .unwrap();
+    let slot_map = i32_tensor_from_slice(&ctx, &[n_tokens as i64], &slot_vals).unwrap();
+    paged_kv_block_minmax_update(&ctx, &k_new, &slot_map, block_size, &mut k_min, &mut k_max)
+        .unwrap();
+
+    // Compute exact reference bounds for updated blocks (1 and 3)
+    let mut ref_min = vec![f32::MAX; num_blocks * stride];
+    let mut ref_max = vec![-f32::MAX; num_blocks * stride];
+    for bid in [0usize, 2, 4] {
+        ref_min[bid * stride..(bid + 1) * stride].fill(0.0);
+        ref_max[bid * stride..(bid + 1) * stride].fill(0.0);
+    }
+    for (tok, &slot) in slot_vals.iter().enumerate() {
+        if slot < 0 {
+            continue;
+        }
+        let bid = (slot as usize) / block_size;
+        for i in 0..stride {
+            let v = k_vals[tok * stride + i];
+            if v.is_nan() {
+                continue;
+            }
+            ref_min[bid * stride + i] = ref_min[bid * stride + i].min(v);
+            ref_max[bid * stride + i] = ref_max[bid * stride + i].max(v);
+        }
+    }
+
+    assert_eq!(k_min.as_host_f32().unwrap(), ref_min.as_slice());
+    assert_eq!(k_max.as_host_f32().unwrap(), ref_max.as_slice());
+    // Specifically verify NaN was ignored, negative max stayed negative, and block 5 remained reset
+    assert_eq!(k_min.as_host_f32().unwrap()[stride], -9.75);
+    assert_eq!(k_max.as_host_f32().unwrap()[stride], 7.5);
+    assert_eq!(k_min.as_host_f32().unwrap()[3 * stride + 2], -3.0);
+    assert_eq!(k_max.as_host_f32().unwrap()[3 * stride + 2], -1.25);
+    assert_eq!(k_min.as_host_f32().unwrap()[5 * stride], f32::MAX);
+    assert_eq!(k_max.as_host_f32().unwrap()[5 * stride], -f32::MAX);
+
+    // 4. Incremental decode update expands bounds monotonically without clobbering prior tokens
+    let mut dec_k = vec![0.0f32; stride];
+    dec_k[2] = 2.5;
+    let dec_t = DenseTensor::from_f32_slice(&ctx, &[1, h_kv as i64, d as i64], &dec_k).unwrap();
+    let dec_slot = i32_tensor_from_slice(&ctx, &[1], &[13]).unwrap(); // bid = 13 / 4 = 3
+    paged_kv_block_minmax_update(&ctx, &dec_t, &dec_slot, block_size, &mut k_min, &mut k_max)
+        .unwrap();
+    assert_eq!(k_min.as_host_f32().unwrap()[3 * stride + 2], -3.0);
+    assert_eq!(k_max.as_host_f32().unwrap()[3 * stride + 2], 2.5);
+
+    // 5. Re-resetting block 1 restores (+f32::MAX, -f32::MAX) while preserving block 3
+    let reset_b1 = i32_tensor_from_slice(&ctx, &[1], &[1]).unwrap();
+    paged_kv_block_minmax_reset(&ctx, &reset_b1, &mut k_min, &mut k_max).unwrap();
+    assert!(k_min.as_host_f32().unwrap()[stride..2 * stride]
+        .iter()
+        .all(|&v| v == f32::MAX));
+    assert!(k_max.as_host_f32().unwrap()[stride..2 * stride]
+        .iter()
+        .all(|&v| v == -f32::MAX));
+    assert_eq!(k_min.as_host_f32().unwrap()[3 * stride + 2], -3.0);
+    assert_eq!(k_max.as_host_f32().unwrap()[3 * stride + 2], 2.5);
+
+    // 6. Parallel multi-core CPU prefill path (large batch >= 32,768 elems) matches sequential ref
+    let (lg_blocks, lg_hkv, lg_d, lg_bs, lg_n) = (32usize, 4usize, 64usize, 4usize, 128usize);
+    let lg_stride = lg_hkv * lg_d;
+    let mut lg_min = DenseTensor::zeros(
+        &ctx,
+        &[lg_blocks as i64, lg_hkv as i64, lg_d as i64],
+        ScalarDType::F32,
+    )
+    .unwrap();
+    let mut lg_max = DenseTensor::zeros(
+        &ctx,
+        &[lg_blocks as i64, lg_hkv as i64, lg_d as i64],
+        ScalarDType::F32,
+    )
+    .unwrap();
+    let all_lg_bids: Vec<i32> = (0..lg_blocks as i32).collect();
+    let all_lg_bids_t =
+        i32_tensor_from_slice(&ctx, &[lg_blocks as i64], &all_lg_bids).unwrap();
+    paged_kv_block_minmax_reset(&ctx, &all_lg_bids_t, &mut lg_min, &mut lg_max).unwrap();
+
+    let lg_k_vals = pseudo_vec(lg_n * lg_stride, 11_002);
+    // Map multiple tokens to overlapping physical blocks out of order
+    let lg_slots: Vec<i32> = (0..lg_n)
+        .map(|i| (((i * 7) % lg_blocks) * lg_bs + (i % lg_bs)) as i32)
+        .collect();
+    let lg_k_t = DenseTensor::from_f32_slice(
+        &ctx,
+        &[lg_n as i64, lg_hkv as i64, lg_d as i64],
+        &lg_k_vals,
+    )
+    .unwrap();
+    let lg_slots_t = i32_tensor_from_slice(&ctx, &[lg_n as i64], &lg_slots).unwrap();
+    paged_kv_block_minmax_update(&ctx, &lg_k_t, &lg_slots_t, lg_bs, &mut lg_min, &mut lg_max)
+        .unwrap();
+
+    let mut lg_ref_min = vec![f32::MAX; lg_blocks * lg_stride];
+    let mut lg_ref_max = vec![-f32::MAX; lg_blocks * lg_stride];
+    for (tok, &slot) in lg_slots.iter().enumerate() {
+        let bid = (slot as usize) / lg_bs;
+        for i in 0..lg_stride {
+            let v = lg_k_vals[tok * lg_stride + i];
+            lg_ref_min[bid * lg_stride + i] = lg_ref_min[bid * lg_stride + i].min(v);
+            lg_ref_max[bid * lg_stride + i] = lg_ref_max[bid * lg_stride + i].max(v);
+        }
+    }
+    assert_eq!(lg_min.as_host_f32().unwrap(), lg_ref_min.as_slice());
+    assert_eq!(lg_max.as_host_f32().unwrap(), lg_ref_max.as_slice());
+
+    // 7. Guardrails: block_size == 0, out-of-bounds slot, and immutable tensors must be rejected
+    assert!(
+        paged_kv_block_minmax_update(&ctx, &dec_t, &dec_slot, 0, &mut k_min, &mut k_max).is_err()
+    );
+    let oob_slot = i32_tensor_from_slice(&ctx, &[1], &[(num_blocks * block_size) as i32]).unwrap();
+    assert!(paged_kv_block_minmax_update(
+        &ctx,
+        &dec_t,
+        &oob_slot,
+        block_size,
+        &mut k_min,
+        &mut k_max
+    )
+    .is_err());
+    let mut frozen_min = k_min.clone().into_immutable();
+    assert!(paged_kv_block_minmax_reset(&ctx, &reset_b1, &mut frozen_min, &mut k_max).is_err());
+    assert!(paged_kv_block_minmax_update(
+        &ctx,
+        &dec_t,
+        &dec_slot,
+        block_size,
+        &mut frozen_min,
+        &mut k_max
+    )
+    .is_err());
+}
+
+#[test]
+fn test_quest_block_sparse_scores_upper_bound_and_needle() {
+    let ctx = ComputeContext::cpu(4).unwrap();
+    let (b, h_q, h_kv, d) = (2usize, 8usize, 2usize, 32usize);
+    let group_size = h_q / h_kv;
+    let block_size = 4usize;
+    let num_blocks = 12usize;
+    let max_blocks = 6usize;
+    let scale = 1.0f32 / (d as f32).sqrt();
+    let stride = h_kv * d;
+
+    // Reset all physical blocks to unindexed sentinel (+f32::MAX, -f32::MAX)
+    let mut k_min = DenseTensor::zeros(
+        &ctx,
+        &[num_blocks as i64, h_kv as i64, d as i64],
+        ScalarDType::F32,
+    )
+    .unwrap();
+    let mut k_max = DenseTensor::zeros(
+        &ctx,
+        &[num_blocks as i64, h_kv as i64, d as i64],
+        ScalarDType::F32,
+    )
+    .unwrap();
+    let all_bids: Vec<i32> = (0..num_blocks as i32).collect();
+    let all_bids_t = i32_tensor_from_slice(&ctx, &[num_blocks as i64], &all_bids).unwrap();
+    paged_kv_block_minmax_reset(&ctx, &all_bids_t, &mut k_min, &mut k_max).unwrap();
+
+    // Populate blocks 0..10 with random keys (4 tokens per block); leave block 10 unindexed!
+    let indexed_blocks = 10usize;
+    let n_tokens = indexed_blocks * block_size;
+    let mut k_vals = pseudo_vec(n_tokens * stride, 12_001);
+    for v in &mut k_vals {
+        *v *= 0.4;
+    }
+
+    let mut q_vals = pseudo_vec(b * h_q * d, 12_002);
+    for v in &mut q_vals {
+        *v *= 0.4;
+    }
+
+    // Plant needles aligned with specific query heads inside each GQA group:
+    // - Seq 0, KV head 0 (hq = 2 inside group [0..4]): needle at physical block 5, token offset 1
+    // - Seq 0, KV head 1 (hq = 5 inside group [4..8]): needle at physical block 4, token offset 3
+    // - Seq 1, KV head 0 (hq = 3 inside group [0..4]): needle at physical block 7, token offset 2
+    // - Seq 1, KV head 1 (hq = 6 inside group [4..8]): needle at physical block 3, token offset 0
+    let needle_spec = [
+        (0usize, 0usize, 2usize, 5usize, 1usize),
+        (0usize, 1usize, 5usize, 4usize, 3usize),
+        (1usize, 0usize, 3usize, 7usize, 2usize),
+        (1usize, 1usize, 6usize, 3usize, 0usize),
+    ];
+    for &(bi, hkv, hq, phys_bid, tok_in_blk) in &needle_spec {
+        let tok_idx = phys_bid * block_size + tok_in_blk;
+        for di in 0..d {
+            let sign = if (di + bi + hkv) % 2 == 0 { 1.0f32 } else { -1.0f32 };
+            q_vals[(bi * h_q + hq) * d + di] = 3.0 * sign;
+            k_vals[(tok_idx * h_kv + hkv) * d + di] = 3.0 * sign;
+        }
+    }
+
+    let slot_vals: Vec<i32> = (0..n_tokens as i32).collect();
+    let k_new = DenseTensor::from_f32_slice(
+        &ctx,
+        &[n_tokens as i64, h_kv as i64, d as i64],
+        &k_vals,
+    )
+    .unwrap();
+    let slot_map = i32_tensor_from_slice(&ctx, &[n_tokens as i64], &slot_vals).unwrap();
+    paged_kv_block_minmax_update(&ctx, &k_new, &slot_map, block_size, &mut k_min, &mut k_max)
+        .unwrap();
+
+    // Non-contiguous block tables exercising indexed, needle, unindexed, negative, OOB, and padded slots:
+    // Seq 0 (num_blocks=5): [2, 0, 5(needle hkv0), 10(unindexed), 4(needle hkv1), 1(padded)]
+    // Seq 1 (num_blocks=4): [8, 7(needle hkv0), -1(invalid), 3(needle hkv1), 99(padded), 6(padded)]
+    let bt_vals = [
+        2i32, 0, 5, 10, 4, 1,
+        8, 7, -1, 3, 99, 6,
+    ];
+    let nblk_vals = [5i32, 4];
+
+    let q_t = DenseTensor::from_f32_slice(&ctx, &[b as i64, h_q as i64, d as i64], &q_vals).unwrap();
+    let bt_t = i32_tensor_from_slice(&ctx, &[b as i64, max_blocks as i64], &bt_vals).unwrap();
+    let nblk_t = i32_tensor_from_slice(&ctx, &[b as i64], &nblk_vals).unwrap();
+
+    let scores = quest_block_sparse_scores(&ctx, &q_t, &k_min, &k_max, &bt_t, &nblk_t, scale)
+        .unwrap();
+    assert_eq!(scores.rank(), 3);
+    assert_eq!(scores.dtype(), ScalarDType::F32);
+    assert_eq!(&scores.dims()[..3], &[b, h_kv, max_blocks]);
+    let got = scores.as_host_f32().unwrap();
+    let kmin_s = k_min.as_host_f32().unwrap();
+    let kmax_s = k_max.as_host_f32().unwrap();
+
+    // 1. Verify exact formula parity (FP64 ref) AND mathematical upper-bound guarantee for every block!
+    let mut max_formula_err = 0.0f64;
+    for bi in 0..b {
+        for hkv in 0..h_kv {
+            for j in 0..max_blocks {
+                let got_v = got[(bi * h_kv + hkv) * max_blocks + j];
+                let valid = nblk_vals[bi] as usize;
+                let raw_bid = bt_vals[bi * max_blocks + j];
+                if j >= valid || raw_bid < 0 || (raw_bid as usize) >= num_blocks {
+                    assert_eq!(
+                        got_v, -1.0e30f32,
+                        "padded/invalid entry ({bi},{hkv},{j}) expected -1e30, got {got_v}"
+                    );
+                    continue;
+                }
+                let bid = raw_bid as usize;
+                let kb_off = (bid * h_kv + hkv) * d;
+                if kmin_s[kb_off] > kmax_s[kb_off] {
+                    assert_eq!(
+                        got_v, 1.0e30f32,
+                        "unindexed block ({bi},{hkv},{j}) bid={bid} expected +1e30, got {got_v}"
+                    );
+                    continue;
+                }
+
+                // Exact FP64 formula check
+                let mut ref_best = f64::NEG_INFINITY;
+                for g in 0..group_size {
+                    let hq = hkv * group_size + g;
+                    let q_off = (bi * h_q + hq) * d;
+                    let mut sum = 0.0f64;
+                    for di in 0..d {
+                        let qv = q_vals[q_off + di] as f64;
+                        let p0 = qv * (kmin_s[kb_off + di] as f64);
+                        let p1 = qv * (kmax_s[kb_off + di] as f64);
+                        sum += p0.max(p1);
+                    }
+                    ref_best = ref_best.max(sum * (scale as f64));
+                }
+                max_formula_err = max_formula_err.max(((got_v as f64) - ref_best).abs());
+
+                // Exact mathematical upper bound over ALL tokens in block `bid` and ALL `hq` in group:
+                let mut exact_max_dot = f32::NEG_INFINITY;
+                for tok_in_blk in 0..block_size {
+                    let tok = bid * block_size + tok_in_blk;
+                    let k_off = (tok * h_kv + hkv) * d;
+                    for g in 0..group_size {
+                        let hq = hkv * group_size + g;
+                        let q_off = (bi * h_q + hq) * d;
+                        let mut dot = 0.0f32;
+                        for di in 0..d {
+                            dot += q_vals[q_off + di] * k_vals[k_off + di];
+                        }
+                        exact_max_dot = exact_max_dot.max(dot * scale);
+                    }
+                }
+                assert!(
+                    got_v >= exact_max_dot - 1e-4,
+                    "upper bound violated at ({bi},{hkv},{j}) bid={bid}: quest={got_v} < exact_max={exact_max_dot}"
+                );
+            }
+        }
+    }
+    assert!(
+        max_formula_err < 1e-5,
+        "quest_block_sparse_scores formula max_err={max_formula_err}"
+    );
+
+    // 2. Verify needle block ranks #1 among all indexed blocks for every (b, hkv)
+    let expected_needle_j = [
+        (0usize, 0usize, 2usize), // seq 0, hkv 0 -> logical j=2 (bid=5)
+        (0usize, 1usize, 4usize), // seq 0, hkv 1 -> logical j=4 (bid=4)
+        (1usize, 0usize, 1usize), // seq 1, hkv 0 -> logical j=1 (bid=7)
+        (1usize, 1usize, 3usize), // seq 1, hkv 1 -> logical j=3 (bid=3)
+    ];
+    for &(bi, hkv, needle_j) in &expected_needle_j {
+        let needle_score = got[(bi * h_kv + hkv) * max_blocks + needle_j];
+        for j in 0..(nblk_vals[bi] as usize) {
+            let raw_bid = bt_vals[bi * max_blocks + j];
+            if j == needle_j || raw_bid < 0 || raw_bid == 10 {
+                continue;
+            }
+            let other = got[(bi * h_kv + hkv) * max_blocks + j];
+            assert!(
+                needle_score > other,
+                "needle ({bi},{hkv}) j={needle_j} score {needle_score} failed to beat j={j} score {other}"
+            );
+        }
+    }
+
+    // 3. Explicitly verify unindexed block (seq 0, j=3, bid=10) -> +1e30 and out-of-range bid -> -1e30
+    for hkv in 0..h_kv {
+        assert_eq!(got[(hkv) * max_blocks + 3], 1.0e30f32);
+        assert_eq!(got[(hkv) * max_blocks + 5], -1.0e30f32);
+        assert_eq!(got[(h_kv + hkv) * max_blocks + 2], -1.0e30f32);
+        assert_eq!(got[(h_kv + hkv) * max_blocks + 4], -1.0e30f32);
+    }
+
+    // Also test an active (j < num_blocks_per_seq) out-of-range physical bid >= num_blocks -> -1e30
+    let oob_bt = i32_tensor_from_slice(&ctx, &[1, 2], &[num_blocks as i32, 0]).unwrap();
+    let oob_nblk = i32_tensor_from_slice(&ctx, &[1], &[2]).unwrap();
+    let q1 = DenseTensor::from_f32_slice(&ctx, &[1, h_q as i64, d as i64], &q_vals[..h_q * d])
+        .unwrap();
+    let oob_scores =
+        quest_block_sparse_scores(&ctx, &q1, &k_min, &k_max, &oob_bt, &oob_nblk, scale).unwrap();
+    let oob_s = oob_scores.as_host_f32().unwrap();
+    for hkv in 0..h_kv {
+        assert_eq!(oob_s[hkv * 2], -1.0e30f32);
+        assert!(oob_s[hkv * 2 + 1].is_finite() && oob_s[hkv * 2 + 1] > -1.0e29f32);
+    }
+}
+
+#[test]
 fn test_kv_compress_cuda_shader_entries_and_hygiene() {
     for entry in [
         "synop_kv_zero_f32",
@@ -672,6 +1095,11 @@ fn test_kv_compress_cuda_shader_entries_and_hygiene() {
         "synop_gather_kv_by_head_indices",
         "synop_rope_with_pos_ids",
         "synop_head_retrieval_scores",
+        "atomic_min_f32",
+        "atomic_max_f32",
+        "synop_paged_kv_block_minmax_reset",
+        "synop_paged_kv_block_minmax_update",
+        "synop_quest_block_sparse_scores",
     ] {
         assert!(
             KV_COMPRESS_CUDA_SRC.contains(entry),
