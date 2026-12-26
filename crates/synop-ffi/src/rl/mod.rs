@@ -23,6 +23,7 @@ mod replay;
 mod callbacks;
 mod adapters;
 mod trainers;
+mod calibrated_masked;
 #[cfg(test)]
 mod live_bridge_tests;
 
@@ -32,12 +33,14 @@ pub use types::{
     SYNOP_RL_KL_K1, SYNOP_RL_KL_K2, SYNOP_RL_KL_K3, SYNOP_RL_OPD_FORWARD_KL, SYNOP_RL_OPD_JSD,
     SYNOP_RL_OPD_REVERSE_KL, SYNOP_RL_OPD_SKEW_KL, SYNOP_RL_PREF_ALGO_DPO_CDPO,
     SYNOP_RL_PREF_ALGO_DPO_IPO, SYNOP_RL_PREF_ALGO_DPO_SIGMOID, SYNOP_RL_PREF_ALGO_DPO_SIMPO,
-    SYNOP_RL_PREF_ALGO_KTO, SYNOP_RL_PREF_ALGO_ORPO, SynopCachedRefPolicyHandle,
-    SynopCompositeRewardHandle, SynopDpoTrainerHandle, SynopGaeEstimatorHandle,
-    SynopGrpoNormalizerHandle, SynopGrpoTrainerHandle, SynopNoOpWeightSyncHandle,
-    SynopOpdTrainerHandle, SynopPpoTrainerHandle, SynopPrioritizedReplayBufferHandle,
-    SynopReplayBatchHandle, SynopRewardTrainerHandle, SynopRlAlignmentSpan, SynopRlApplyStepFn,
-    SynopRlCatalog, SynopRlDiffusionDpoSummary, SynopRlDpoConfig, SynopRlDropFn,
+    SYNOP_RL_PREF_ALGO_KTO, SYNOP_RL_PREF_ALGO_ORPO, SYNOP_RL_SCORING_BRIER,
+    SYNOP_RL_SCORING_HYBRID, SYNOP_RL_SCORING_LOG, SYNOP_RL_SCORING_SPHERICAL,
+    SynopCachedRefPolicyHandle, SynopCompositeRewardHandle, SynopDpoTrainerHandle,
+    SynopGaeEstimatorHandle, SynopGrpoNormalizerHandle, SynopGrpoTrainerHandle,
+    SynopNoOpWeightSyncHandle, SynopOpdTrainerHandle, SynopPpoTrainerHandle,
+    SynopPrioritizedReplayBufferHandle, SynopReplayBatchHandle, SynopRewardTrainerHandle,
+    SynopRlAlignmentSpan, SynopRlApplyStepFn, SynopRlCalibratedLossResult, SynopRlCatalog,
+    SynopRlDiffusionDpoSummary, SynopRlDpoConfig, SynopRlDropFn,
     SynopRlEnvResetFn, SynopRlEnvStepFn, SynopRlEnvStepInfo, SynopRlGrpoConfig,
     SynopRlOpdConfig, SynopRlOpdLossSummary, SynopRlPolicyLossSummary, SynopRlPpoConfig,
     SynopRlPreferenceLossSummary, SynopRlReplayTransitionInfo, SynopRlRewardConfig,
@@ -103,6 +106,11 @@ pub use trainers::{
     synop_rl_ppo_trainer_step, synop_rl_reward_trainer_free, synop_rl_reward_trainer_new,
     synop_rl_reward_trainer_step, synop_rl_sft_trainer_free, synop_rl_sft_trainer_new,
     synop_rl_sft_trainer_step,
+};
+
+pub use calibrated_masked::{
+    synop_rl_calibrated_decision_loss, synop_rl_cispo_loss_masked, synop_rl_gspo_loss_masked,
+    synop_rl_ppo_clip_loss_masked, synop_rl_rlcd_reward,
 };
 
 pub(crate) use types::{map_rl_err, parse_kl_kind};

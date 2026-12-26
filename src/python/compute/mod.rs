@@ -13,6 +13,7 @@ mod backward_optim;
 mod core_ops;
 mod granular_ops;
 mod losses_rng;
+mod quant_fused;
 mod special_math;
 mod tensor_spectral;
 mod turboquant_hybrid;
@@ -503,6 +504,18 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     ] {
         m.add(alias, m.getattr(raw)?)?;
     }
+    m.add_function(wrap_pyfunction!(quant_fused::py_quantize_fp8_e4m3, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_quantize_fp8_e5m2, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_fp8_scaled_linear, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_fused_residual_rmsnorm, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_fused_silu_mul, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_pack_gguf_q4_0, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_pack_gguf_q8_0, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_pack_gguf_q4_k, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_pack_gguf_q6_k, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_quantized_linear_gguf, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_pack_group_int4_weights, &m)?)?;
+    m.add_function(wrap_pyfunction!(quant_fused::py_quantized_linear_group_int4, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

@@ -457,8 +457,8 @@ impl DuoHeadProfile {
             let num_kv_heads = scores.len();
             let mut retrieval = Vec::new();
             let mut streaming = Vec::new();
-            for hi in 0..num_kv_heads {
-                if is_retrieval[li][hi] {
+            for (hi, &is_ret) in is_retrieval[li].iter().take(num_kv_heads).enumerate() {
+                if is_ret {
                     retrieval.push(hi);
                 } else {
                     streaming.push(hi);

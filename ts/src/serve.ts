@@ -1,5 +1,8 @@
 import {
   native,
+  type CalibrationMetricsInfo,
+  type DecisionScoreInfo,
+  type EscalationGateResult,
   type GrammarMaskResult,
   type KvRewindInfo,
   type NativeAdmissionGovernanceControllerHandle,
@@ -69,8 +72,11 @@ import {
 import { Tensor, unwrapNativeTensor, wrapNativeTensor } from "./tensor_core.js";
 
 export type {
+  CalibrationMetricsInfo,
   CoalescedPageRunInfo,
+  DecisionScoreInfo,
   DecodeBucketStatsInfo,
+  EscalationGateResult,
   GrammarMaskResult,
   KvLayerTelemetryRecInfo,
   KvRewindInfo,
@@ -1143,4 +1149,66 @@ export class BoundedTelemetryRing {
   get lastDropIter(): bigint {
     return this.#inner.lastDropIter;
   }
+}
+
+// ============================================================================
+// Calibrated Decision Scoring, Calibration Metrics, Temperature Scaling & Escalation Gate
+// ============================================================================
+
+export function scoreDecisionCandidates(
+  rawLogScores: readonly number[],
+  temperature = 1.0,
+  ordinalLevels?: readonly number[] | null,
+): DecisionScoreInfo {
+  return native.serveScoreDecisionCandidates(
+    [...rawLogScores],
+    temperature,
+    ordinalLevels ? [...ordinalLevels] : null,
+  );
+}
+
+export function computeCalibrationMetrics(
+  probsFlat: readonly number[],
+  numSamples: number,
+  numClasses: number,
+  targets: readonly number[],
+  numBins = 10,
+): CalibrationMetricsInfo {
+  return native.serveComputeCalibrationMetrics(
+    [...probsFlat],
+    numSamples,
+    numClasses,
+    [...targets],
+    numBins,
+  );
+}
+
+export function fitTemperatureNewton(
+  logitsFlat: readonly number[],
+  numSamples: number,
+  numClasses: number,
+  targets: readonly number[],
+  maxIters = 50,
+): number {
+  return native.serveFitTemperatureNewton(
+    [...logitsFlat],
+    numSamples,
+    numClasses,
+    [...targets],
+    maxIters,
+  );
+}
+
+export function evaluateEscalationGate(
+  probs: readonly number[],
+  minConfidence = 0.7,
+  minMargin = 0.15,
+  maxNormalizedEntropy = 0.65,
+): EscalationGateResult {
+  return native.serveEvaluateEscalationGate(
+    [...probs],
+    minConfidence,
+    minMargin,
+    maxNormalizedEntropy,
+  );
 }

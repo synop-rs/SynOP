@@ -99,6 +99,24 @@ struct PipelineExecutionResult {
     std::vector<uint32_t> generated_tokens;
 };
 
+struct DecisionCandidateResult {
+    std::vector<double> probs;
+    SynopServeDecisionSummary summary{};
+};
+
+static_assert(
+    sizeof(SynopServeCalibrationMetrics) == 56 && alignof(SynopServeCalibrationMetrics) == 8,
+    "SynopServeCalibrationMetrics ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopServeDecisionSummary) == 48 && alignof(SynopServeDecisionSummary) == 8,
+    "SynopServeDecisionSummary ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopServeEscalationResult) == 32 && alignof(SynopServeEscalationResult) == 8,
+    "SynopServeEscalationResult ABI layout mismatch"
+);
+
 // ============================================================================
 // 1. Monotonic Clock, SamplingParams & Free Functions
 // ============================================================================
@@ -2923,6 +2941,132 @@ private:
     SynopServeEngineHandle* handle_;
 };
 static_assert(sizeof(ServingEngine) == sizeof(void*), "ServingEngine must be 8B");
+
+// ============================================================================
+// 8. Calibrated Decision Scoring, Statistical Calibration & Escalation Gate
+// ============================================================================
+
+[[nodiscard]] inline Expected<DecisionCandidateResult> score_decision_candidates(
+    std::span<const double> raw_log_scores,
+    double temperature = 1.0,
+    std::span<const double> ordinal_levels = {}
+) {
+    const double* levels_ptr = nullptr;
+    if (!ordinal_levels.empty()) {
+        if (ordinal_levels.size() != raw_log_scores.size()) {
+            return ErrorInfo::make(
+                SYNOP_ERR_INVALID_ARG,
+                "ordinal_levels length must match raw_log_scores length"
+            );
+        }
+        levels_ptr = ordinal_levels.data();
+    }
+    DecisionCandidateResult res{};
+    res.probs.resize(raw_log_scores.size(), 0.0);
+    const SynopStatus st = synop_serve_score_decision_candidates(
+        raw_log_scores.data(),
+        raw_log_scores.size(),
+        temperature,
+        levels_ptr,
+        res.probs.data(),
+        &res.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return res;
+}
+
+[[nodiscard]] inline Expected<SynopServeCalibrationMetrics> compute_calibration_metrics(
+    std::span<const double> probs_flat,
+    size_t num_samples,
+    size_t num_classes,
+    std::span<const size_t> targets,
+    size_t num_bins = 10
+) noexcept {
+    if (targets.size() != num_samples) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "targets length must equal num_samples"
+        );
+    }
+    if (num_classes == 0 || probs_flat.size() / num_classes != num_samples ||
+        probs_flat.size() % num_classes != 0) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "probs_flat length must equal num_samples * num_classes"
+        );
+    }
+    SynopServeCalibrationMetrics out{};
+    const SynopStatus st = synop_serve_compute_calibration_metrics(
+        probs_flat.data(),
+        num_samples,
+        num_classes,
+        targets.data(),
+        num_bins,
+        &out
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<double> fit_temperature_newton(
+    std::span<const double> logits_flat,
+    size_t num_samples,
+    size_t num_classes,
+    std::span<const size_t> targets,
+    size_t max_iters = 64
+) noexcept {
+    if (targets.size() != num_samples) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "targets length must equal num_samples"
+        );
+    }
+    if (num_classes == 0 || logits_flat.size() / num_classes != num_samples ||
+        logits_flat.size() % num_classes != 0) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "logits_flat length must equal num_samples * num_classes"
+        );
+    }
+    double temperature = 1.0;
+    const SynopStatus st = synop_serve_fit_temperature_newton(
+        logits_flat.data(),
+        num_samples,
+        num_classes,
+        targets.data(),
+        max_iters,
+        &temperature
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return temperature;
+}
+
+[[nodiscard]] inline Expected<SynopServeEscalationResult> evaluate_escalation_gate(
+    std::span<const double> probs,
+    double min_confidence = 0.70,
+    double min_margin = 0.15,
+    double max_normalized_entropy = 0.65
+) noexcept {
+    SynopServeEscalationResult out{};
+    const SynopStatus st = synop_serve_evaluate_escalation_gate(
+        probs.data(),
+        probs.size(),
+        min_confidence,
+        min_margin,
+        max_normalized_entropy,
+        &out
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
 
 } // namespace synop::serve
 

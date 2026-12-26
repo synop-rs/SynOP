@@ -330,9 +330,9 @@ pub fn ce_loss_grad_into(
             let mut dl = vec![0.0f32; rows * vocab];
             let inv_r = 1.0f64 / rows as f64;
             let mut sum_l = 0.0f64;
-            for r in 0..rows {
+            for (r, &tgt_u32) in ts.iter().take(rows).enumerate() {
                 let base = r * vocab;
-                let tgt = ts[r] as usize;
+                let tgt = tgt_u32 as usize;
                 let mut mx = f64::NEG_INFINITY;
                 for c in 0..vocab { mx = mx.max(ls[base + c] as f64); }
                 let mut se = 0.0f64;

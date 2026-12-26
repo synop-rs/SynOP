@@ -33,7 +33,7 @@ impl FrontierSpeculativeBridge {
     pub fn strategy_descriptor(&self) -> SpecDraftStrategy {
         match self.drafter.drafter_kind() {
             DrafterKind::MtpChain => SpecDraftStrategy::MtpChain {
-                depth: self.drafter.max_draft_tokens().min(255).max(1) as u8,
+                depth: self.drafter.max_draft_tokens().clamp(1, 255) as u8,
             },
             DrafterKind::DFlashBlockDiffusion => SpecDraftStrategy::DFlashBlockDiffusion {
                 block_len: self.drafter.max_draft_tokens().max(1) as u16,

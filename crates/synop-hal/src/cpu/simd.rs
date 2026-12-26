@@ -500,7 +500,7 @@ fn fast_exp_neg_f32(x: f32) -> f32 {
     if x <= -87.33654f32 {
         return 0.0f32;
     }
-    const LOG2E: f32 = 1.4426950408889634f32;
+    const LOG2E: f32 = core::f32::consts::LOG2_E;
     const LN2_HI: f32 = 0.693145751953125f32;
     const LN2_LO: f32 = 1.428606765330187e-6f32;
     let t = x * LOG2E;
@@ -1097,7 +1097,7 @@ unsafe fn avx2_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
     // 2. Vectorized exp(x - max_v) + sum
     let v_max = _mm256_set1_ps(max_v);
     let v_min_x = _mm256_set1_ps(-87.33654f32);
-    let v_log2e = _mm256_set1_ps(1.4426950408889634f32);
+    let v_log2e = _mm256_set1_ps(core::f32::consts::LOG2_E);
     let v_ln2_hi = _mm256_set1_ps(0.693145751953125f32);
     let v_ln2_lo = _mm256_set1_ps(1.428606765330187e-6f32);
     let v_c5 = _mm256_set1_ps(0.008333334f32);
@@ -1371,7 +1371,7 @@ unsafe fn avx512_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
 
     let v_max = _mm512_set1_ps(max_v);
     let v_min_x = _mm512_set1_ps(-87.33654f32);
-    let v_log2e = _mm512_set1_ps(1.4426950408889634f32);
+    let v_log2e = _mm512_set1_ps(core::f32::consts::LOG2_E);
     let v_ln2_hi = _mm512_set1_ps(0.693145751953125f32);
     let v_ln2_lo = _mm512_set1_ps(1.428606765330187e-6f32);
     let v_c5 = _mm512_set1_ps(0.008333334f32);

@@ -516,11 +516,13 @@ pub struct GradSnrMetrics {
     pub update_to_weight_ratio: f64,
 }
 
+/// Per-`path_id` streaming Welford statistics: `(count, running_mean, running_m2)`.
+type GradSnrStats = (u64, Vec<f64>, Vec<f64>);
+
 /// Zero-residue streaming Gradient SNR analyzer (`0B` `.grad_sample` retention).
 pub struct GradScaleAndSnrAnalyzer {
     eps: f64,
-    // Per path_id: (count, running_mean_vec, running_m2_vec)
-    accum: RwLock<HashMap<u32, (u64, Vec<f64>, Vec<f64>)>>,
+    accum: RwLock<HashMap<u32, GradSnrStats>>,
 }
 
 impl GradScaleAndSnrAnalyzer {

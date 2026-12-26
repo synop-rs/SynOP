@@ -1,5 +1,4 @@
 use core::fmt::Write as _;
-use std::collections::BTreeMap;
 
 use crate::ir::{json_str, FrameworkDialect, SynopCanonicalModel, TranslateResult};
 
@@ -295,8 +294,8 @@ impl WeightTranslator {
     /// and enforcing zero non-finite corruption.
     pub fn apply_remap_plan(
         plan: &WeightRemapPlan,
-        source_tensors: &BTreeMap<String, (Vec<i64>, Vec<f32>)>,
-    ) -> TranslateResult<BTreeMap<String, (Vec<i64>, Vec<f32>)>> {
+        source_tensors: &super::TensorMap,
+    ) -> TranslateResult<super::TensorMap> {
         apply_remap_plan(plan, source_tensors)
     }
 }

@@ -46,6 +46,11 @@ extern "C" {
 #define SYNOP_SERVE_PIPELINE_REALTIME_CONTROL  5u
 #define SYNOP_SERVE_PIPELINE_CUSTOM            6u
 
+#define SYNOP_SERVE_ESCALATE_LOW_CONFIDENCE          (1u << 0)
+#define SYNOP_SERVE_ESCALATE_NARROW_MARGIN           (1u << 1)
+#define SYNOP_SERVE_ESCALATE_HIGH_ENTROPY            (1u << 2)
+#define SYNOP_SERVE_ESCALATE_HIGH_ORDINAL_DISPERSION (1u << 3)
+
 /* Opaque 8-byte RAII handles owned by Rust (`libsynop_ffi`). */
 typedef struct SynopServeStopCriteriaHandle SynopServeStopCriteriaHandle;
 typedef struct SynopServeLogitProcessorChainHandle SynopServeLogitProcessorChainHandle;
@@ -330,6 +335,40 @@ typedef struct SynopServeCatalogInfo {
     uint32_t pub_use_symbol_count;
 } SynopServeCatalogInfo;
 SYNOP_STATIC_ASSERT(sizeof(SynopServeCatalogInfo) == 48, "SynopServeCatalogInfo size");
+
+typedef struct SynopServeCalibrationMetrics {
+    uint64_t sample_count;
+    double accuracy;
+    double mean_confidence;
+    double ece;
+    double mce;
+    double brier_score;
+    double nll;
+} SynopServeCalibrationMetrics;
+SYNOP_STATIC_ASSERT(
+    sizeof(SynopServeCalibrationMetrics) == 56,
+    "SynopServeCalibrationMetrics size"
+);
+
+typedef struct SynopServeDecisionSummary {
+    uint64_t best_index;
+    double confidence;
+    double margin;
+    double entropy;
+    double normalized_entropy;
+    double expected_score;
+} SynopServeDecisionSummary;
+SYNOP_STATIC_ASSERT(sizeof(SynopServeDecisionSummary) == 48, "SynopServeDecisionSummary size");
+
+typedef struct SynopServeEscalationResult {
+    uint8_t fast_accepted;
+    uint8_t reason_bits;
+    uint8_t _pad[6];
+    double confidence;
+    double margin;
+    double normalized_entropy;
+} SynopServeEscalationResult;
+SYNOP_STATIC_ASSERT(sizeof(SynopServeEscalationResult) == 32, "SynopServeEscalationResult size");
 
 /* 1. Monotonic Clock & Sampling / Constrained Decoding */
 uint64_t synop_serve_monotonic_now_ns(void);
@@ -1110,6 +1149,40 @@ SynopStatus synop_serve_engine_graceful_drain(
 
 /* 7. Full 122-Symbol Catalog */
 SynopStatus synop_serve_catalog(SynopServeCatalogInfo* out);
+
+/* 8. Calibrated Decision Scoring, Statistical Calibration & Escalation Gate */
+SynopStatus synop_serve_score_decision_candidates(
+    const double* raw_log_scores,
+    size_t num_candidates,
+    double temperature,
+    const double* ordinal_levels,
+    double* out_probs,
+    SynopServeDecisionSummary* out_summary
+);
+SynopStatus synop_serve_compute_calibration_metrics(
+    const double* probs_flat,
+    size_t num_samples,
+    size_t num_classes,
+    const size_t* targets,
+    size_t num_bins,
+    SynopServeCalibrationMetrics* out_metrics
+);
+SynopStatus synop_serve_fit_temperature_newton(
+    const double* logits_flat,
+    size_t num_samples,
+    size_t num_classes,
+    const size_t* targets,
+    size_t max_iters,
+    double* out_temperature
+);
+SynopStatus synop_serve_evaluate_escalation_gate(
+    const double* probs,
+    size_t num_classes,
+    double min_confidence,
+    double min_margin,
+    double max_normalized_entropy,
+    SynopServeEscalationResult* out_result
+);
 
 #ifdef __cplusplus
 }

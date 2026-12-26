@@ -625,6 +625,7 @@ impl OnlineSubgraphRecSysHook {
     }
 
     /// Runs ragged bag embedding sum-pooling on CPU/GPU and projects through Layer 4 [`ModelExecutor`].
+    #[allow(clippy::too_many_arguments)]
     pub fn serve_ragged_embedding_bags(
         &self,
         ctx: &ComputeContext,

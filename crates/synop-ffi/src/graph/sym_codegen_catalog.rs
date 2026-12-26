@@ -161,7 +161,7 @@ pub extern "C" fn synop_sym_expr_add(
         let hb = require_non_null(b, "b")?;
         let out_slot = require_non_null_mut(out_handle, "out_handle")?;
         *out_slot = Box::into_raw(Box::new(SynopSymExprHandle {
-            inner: ha.inner.clone().add(hb.inner.clone()),
+            inner: ha.inner.clone() + hb.inner.clone(),
         }));
         Ok(())
     })
@@ -178,7 +178,7 @@ pub extern "C" fn synop_sym_expr_mul(
         let hb = require_non_null(b, "b")?;
         let out_slot = require_non_null_mut(out_handle, "out_handle")?;
         *out_slot = Box::into_raw(Box::new(SynopSymExprHandle {
-            inner: ha.inner.clone().mul(hb.inner.clone()),
+            inner: ha.inner.clone() * hb.inner.clone(),
         }));
         Ok(())
     })

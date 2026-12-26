@@ -274,6 +274,7 @@ pub fn gpu_scale_copy_f32(ctx: &ComputeContext, x: &Tensor, alpha: f64) -> Tenso
 }
 
 /// Fused 1-pass GPU-resident 3-vector linear combination: `out = alpha*a + beta*b + gamma*c`.
+#[allow(clippy::too_many_arguments)]
 pub fn gpu_lincomb3_f32(
     ctx: &ComputeContext,
     out: &Tensor,

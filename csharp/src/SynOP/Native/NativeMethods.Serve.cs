@@ -304,9 +304,46 @@ namespace SynOP.Native
         public uint PubUseSymbolCount;
     }
 
+    /// <summary>Exact 56-byte C99 POD matching SynopServeCalibrationMetrics (SYNOP_STATIC_ASSERT == 56).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SynopServeCalibrationMetrics
+    {
+        public ulong SampleCount;
+        public double Accuracy;
+        public double MeanConfidence;
+        public double Ece;
+        public double Mce;
+        public double BrierScore;
+        public double Nll;
+    }
+
+    /// <summary>Exact 48-byte C99 POD matching SynopServeDecisionSummary (SYNOP_STATIC_ASSERT == 48).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SynopServeDecisionSummary
+    {
+        public ulong BestIndex;
+        public double Confidence;
+        public double Margin;
+        public double Entropy;
+        public double NormalizedEntropy;
+        public double ExpectedScore;
+    }
+
+    /// <summary>Exact 32-byte C99 POD matching SynopServeEscalationResult (SYNOP_STATIC_ASSERT == 32).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct SynopServeEscalationResult
+    {
+        public byte FastAccepted;
+        public byte ReasonBits;
+        public fixed byte Pad[6];
+        public double Confidence;
+        public double Margin;
+        public double NormalizedEntropy;
+    }
+
     /// <summary>
     /// Stage 4 Layer 5 P/Invoke declarations over Pure C99 `synop_c_serve.h` (`libsynop_ffi`).
-    /// Covers 100.0% of `synop-serve` (149 C99 functions, 30 opaque handles, 23 POD structs)
+    /// Covers 100.0% of `synop-serve` (153 C99 functions, 30 opaque handles, 26 POD structs)
     /// with strictly blittable signatures for Unity Mono, Unity IL2CPP AOT, and .NET 8+.
     /// </summary>
     internal static unsafe class NativeMethodsServe
@@ -1378,5 +1415,49 @@ namespace SynOP.Native
 
         [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern uint synop_serve_catalog(SynopServeCatalogInfoNative* outCatalog);
+
+        // ============================================================================
+        // 8. Calibrated Decision Scoring, Statistical Calibration & Escalation Gate (4 symbols)
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_serve_score_decision_candidates(
+            double* rawLogScores,
+            nuint numCandidates,
+            double temperature,
+            double* ordinalLevels,
+            double* outProbs,
+            SynopServeDecisionSummary* outSummary
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_serve_compute_calibration_metrics(
+            double* probsFlat,
+            nuint numSamples,
+            nuint numClasses,
+            nuint* targets,
+            nuint numBins,
+            SynopServeCalibrationMetrics* outMetrics
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_serve_fit_temperature_newton(
+            double* logitsFlat,
+            nuint numSamples,
+            nuint numClasses,
+            nuint* targets,
+            nuint maxIters,
+            double* outTemperature
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_serve_evaluate_escalation_gate(
+            double* probs,
+            nuint numClasses,
+            double minConfidence,
+            double minMargin,
+            double maxNormalizedEntropy,
+            SynopServeEscalationResult* outResult
+        );
     }
 }

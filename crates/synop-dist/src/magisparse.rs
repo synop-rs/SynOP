@@ -180,7 +180,7 @@ impl MagiSparseDispatcher {
         match policy {
             MagiSparseBalancePolicy::MinHeap => {
                 // Sort descending by FLOP weight (LPT heuristic) + Min-Heap dispatch.
-                chunks.sort_by(|a, b| b.flop_weight.cmp(&a.flop_weight));
+                chunks.sort_by_key(|c| Reverse(c.flop_weight));
                 let mut heap: BinaryHeap<Reverse<(u64, usize)>> =
                     (0..cp_size).map(|r| Reverse((0u64, r))).collect();
                 for ch in chunks {
@@ -207,7 +207,7 @@ impl MagiSparseDispatcher {
                         doc_groups.push((w, grp));
                     }
                 }
-                doc_groups.sort_by(|a, b| b.0.cmp(&a.0));
+                doc_groups.sort_by_key(|g| Reverse(g.0));
 
                 let mut node_heap: BinaryHeap<Reverse<(u64, usize)>> =
                     (0..num_nodes).map(|n| Reverse((0u64, n))).collect();
@@ -224,7 +224,7 @@ impl MagiSparseDispatcher {
                 for (nid, mut n_chs) in node_chunks.into_iter().enumerate() {
                     let r_start = nid * rpn;
                     let r_end = (r_start + rpn).min(cp_size);
-                    n_chs.sort_by(|a, b| b.flop_weight.cmp(&a.flop_weight));
+                    n_chs.sort_by_key(|c| Reverse(c.flop_weight));
                     let mut local_heap: BinaryHeap<Reverse<(u64, usize)>> =
                         (r_start..r_end).map(|r| Reverse((0u64, r))).collect();
                     for ch in n_chs {
@@ -376,7 +376,7 @@ impl HierarchicalKvExchange {
                 for dst_node in 0..num_nodes {
                     let q_start = dst_node * rpn;
                     let q_end = (q_start + rpn).min(plan.cp_size);
-                    for k_r in 0..plan.cp_size {
+                    for (k_r, tx) in per_rank_tx.iter_mut().enumerate() {
                         if k_r / rpn == dst_node {
                             continue;
                         }
@@ -387,7 +387,7 @@ impl HierarchicalKvExchange {
                             ));
                         }
                         total += coalesced;
-                        per_rank_tx[k_r] += coalesced;
+                        *tx += coalesced;
                     }
                 }
                 let peak = *per_rank_tx.iter().max().unwrap_or(&0);

@@ -67,6 +67,24 @@ export interface LifStepExBwdOutput {
   dbeta: Float32Array;
 }
 
+export interface Fp8QuantizedWeightOutput {
+  wFp8: Tensor;
+  scale: Tensor;
+}
+
+export interface FusedResidualRmsnormOutput {
+  residual: Tensor;
+  normed: Tensor;
+}
+
+export interface GroupInt4PackedOutput {
+  qweight: Tensor;
+  scales: Tensor;
+  qzeros: Tensor | null;
+}
+
+export type GgufQuantSchemeName = "q4_0" | "q8_0" | "q4_k" | "q6_k";
+
 function toF32(v: Float32Array | readonly number[]): Float32Array {
   return v instanceof Float32Array ? v : Float32Array.from(v);
 }
@@ -2793,5 +2811,136 @@ export function adafactorStep(
     opts?.eps1 ?? null,
     opts?.clipThreshold ?? null,
     opts?.weightDecay ?? null,
+  );
+}
+
+// ============================================================================
+// FP8 Scaled Linear, Fused Decode Micro-Ops, GGUF & Group-INT4 Quantized Linear
+// ============================================================================
+
+export function quantizeFp8E4m3(w: Tensor, perChannel = false): Fp8QuantizedWeightOutput {
+  const res = native.computeQuantizeFp8E4m3(unwrapNativeTensor(w), perChannel);
+  return {
+    wFp8: wrapNativeTensor(res.wFp8),
+    scale: wrapNativeTensor(res.scale),
+  };
+}
+
+export function quantizeFp8E5m2(w: Tensor, perChannel = false): Fp8QuantizedWeightOutput {
+  const res = native.computeQuantizeFp8E5m2(unwrapNativeTensor(w), perChannel);
+  return {
+    wFp8: wrapNativeTensor(res.wFp8),
+    scale: wrapNativeTensor(res.scale),
+  };
+}
+
+export function fp8ScaledLinear(
+  x: Tensor,
+  wFp8: Tensor,
+  wScale: Tensor,
+  isE5m2 = false,
+  bias?: Tensor | null,
+): Tensor {
+  return wrapNativeTensor(
+    native.computeFp8ScaledLinear(
+      unwrapNativeTensor(x),
+      unwrapNativeTensor(wFp8),
+      unwrapNativeTensor(wScale),
+      isE5m2,
+      bias ? unwrapNativeTensor(bias) : null,
+    ),
+  );
+}
+
+export function fusedResidualRmsnorm(
+  residual: Tensor,
+  delta: Tensor,
+  weight: Tensor,
+  eps = 1e-6,
+): FusedResidualRmsnormOutput {
+  const res = native.computeFusedResidualRmsnorm(
+    unwrapNativeTensor(residual),
+    unwrapNativeTensor(delta),
+    unwrapNativeTensor(weight),
+    eps,
+  );
+  return {
+    residual: wrapNativeTensor(res.residual),
+    normed: wrapNativeTensor(res.normed),
+  };
+}
+
+export function fusedSiluMul(gate: Tensor, up: Tensor): Tensor {
+  return wrapNativeTensor(
+    native.computeFusedSiluMul(unwrapNativeTensor(gate), unwrapNativeTensor(up)),
+  );
+}
+
+export function ggufPackQ40(w: Tensor): Tensor {
+  return wrapNativeTensor(native.computeGgufPackQ40(unwrapNativeTensor(w)));
+}
+
+export function ggufPackQ80(w: Tensor): Tensor {
+  return wrapNativeTensor(native.computeGgufPackQ80(unwrapNativeTensor(w)));
+}
+
+export function ggufPackQ4K(w: Tensor): Tensor {
+  return wrapNativeTensor(native.computeGgufPackQ4K(unwrapNativeTensor(w)));
+}
+
+export function ggufPackQ6K(w: Tensor): Tensor {
+  return wrapNativeTensor(native.computeGgufPackQ6K(unwrapNativeTensor(w)));
+}
+
+export function ggufLinear(
+  x: Tensor,
+  rawBlocks: Tensor,
+  outFeatures: number,
+  inFeatures: number,
+  scheme: GgufQuantSchemeName,
+  bias?: Tensor | null,
+): Tensor {
+  return wrapNativeTensor(
+    native.computeGgufLinear(
+      unwrapNativeTensor(x),
+      unwrapNativeTensor(rawBlocks),
+      outFeatures,
+      inFeatures,
+      scheme,
+      bias ? unwrapNativeTensor(bias) : null,
+    ),
+  );
+}
+
+export function groupInt4Pack(
+  w: Tensor,
+  groupSize: number,
+  symmetric = false,
+): GroupInt4PackedOutput {
+  const res = native.computeGroupInt4Pack(unwrapNativeTensor(w), groupSize, symmetric);
+  return {
+    qweight: wrapNativeTensor(res.qweight),
+    scales: wrapNativeTensor(res.scales),
+    qzeros: res.qzeros ? wrapNativeTensor(res.qzeros) : null,
+  };
+}
+
+export function groupInt4Linear(
+  x: Tensor,
+  qweight: Tensor,
+  scales: Tensor,
+  groupSize: number,
+  qzeros?: Tensor | null,
+  bias?: Tensor | null,
+): Tensor {
+  return wrapNativeTensor(
+    native.computeGroupInt4Linear(
+      unwrapNativeTensor(x),
+      unwrapNativeTensor(qweight),
+      unwrapNativeTensor(scales),
+      groupSize,
+      qzeros ? unwrapNativeTensor(qzeros) : null,
+      bias ? unwrapNativeTensor(bias) : null,
+    ),
   );
 }

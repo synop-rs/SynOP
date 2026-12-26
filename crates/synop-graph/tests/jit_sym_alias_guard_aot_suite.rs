@@ -45,18 +45,18 @@ fn test_133_sym_engine_canonical_simplification_bounds_and_divisibility_proofs()
     let es = SymExpr::var(s);
 
     // Algebraic identities
-    assert!(sym.prove_eq(&eb.clone().add(SymExpr::constant(0)), &eb));
-    assert!(sym.prove_eq(&eb.clone().mul(SymExpr::constant(1)), &eb));
-    assert!(sym.prove_eq(&eb.clone().mul(SymExpr::constant(0)), &SymExpr::constant(0)));
+    assert!(sym.prove_eq(&(eb.clone() + SymExpr::constant(0)), &eb));
+    assert!(sym.prove_eq(&(eb.clone() * SymExpr::constant(1)), &eb));
+    assert!(sym.prove_eq(&(eb.clone() * SymExpr::constant(0)), &SymExpr::constant(0)));
     assert!(sym.prove_eq(
-        &eb.clone().mul(SymExpr::constant(8)).floor_div(SymExpr::constant(4)),
-        &eb.clone().mul(SymExpr::constant(2))
+        &(eb.clone() * SymExpr::constant(8)).floor_div(SymExpr::constant(4)),
+        &(eb.clone() * SymExpr::constant(2))
     ));
-    assert!(sym.prove_divisible(&eb.clone().mul(SymExpr::constant(8)), 4));
+    assert!(sym.prove_divisible(&(eb.clone() * SymExpr::constant(8)), 4));
 
     // Bounds & constraint proof
     sym.add_constraint(SymConstraint::DivisibleBy(es.clone(), 16));
-    assert!(sym.prove_ge(&eb.clone().mul(es.clone()), 16));
+    assert!(sym.prove_ge(&(eb.clone() * es.clone()), 16));
     assert!(sym.prove_divisible(&es, 8));
 
     let shape = [eb.clone(), es.clone(), SymExpr::constant(64)];
@@ -202,7 +202,7 @@ fn test_p0_p2_sym_mod_regression_and_full_llm_aot_embedding_rope_sdpa_gpu() {
     // 1. P0 Regression: `(3 * S) % 4` MUST keep variable `S` (not overwrite with `Const(1)`!)
     let mut sym = SymEngine::new();
     let s = sym.new_var("S", 1, 1024);
-    let expr = SymExpr::constant(3).mul(SymExpr::var(s)).rem(SymExpr::constant(4));
+    let expr = (SymExpr::constant(3) * SymExpr::var(s)) % SymExpr::constant(4);
     for sv in [1i64, 2, 3, 4, 5, 7] {
         let mut bind = BTreeMap::new();
         bind.insert(s, sv);

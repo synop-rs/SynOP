@@ -43,6 +43,11 @@ pub const SYNOP_SERVE_PIPELINE_WORLD_ROLLOUT: u32 = 4;
 pub const SYNOP_SERVE_PIPELINE_REALTIME_CONTROL: u32 = 5;
 pub const SYNOP_SERVE_PIPELINE_CUSTOM: u32 = 6;
 
+pub const SYNOP_SERVE_ESCALATE_LOW_CONFIDENCE: u8 = 1 << 0;
+pub const SYNOP_SERVE_ESCALATE_NARROW_MARGIN: u8 = 1 << 1;
+pub const SYNOP_SERVE_ESCALATE_HIGH_ENTROPY: u8 = 1 << 2;
+pub const SYNOP_SERVE_ESCALATE_HIGH_ORDINAL_DISPERSION: u8 = 1 << 3;
+
 // ============================================================================
 // Internal Helpers
 // ============================================================================
@@ -640,6 +645,43 @@ pub struct SynopServeCatalogInfo {
     pub pub_use_symbol_count: u32,
 }
 
+/// C99 POD multi-class calibration metrics (`56` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopServeCalibrationMetrics {
+    pub sample_count: u64,
+    pub accuracy: f64,
+    pub mean_confidence: f64,
+    pub ece: f64,
+    pub mce: f64,
+    pub brier_score: f64,
+    pub nll: f64,
+}
+
+/// C99 POD calibrated candidate decision summary (`48` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopServeDecisionSummary {
+    pub best_index: u64,
+    pub confidence: f64,
+    pub margin: f64,
+    pub entropy: f64,
+    pub normalized_entropy: f64,
+    pub expected_score: f64,
+}
+
+/// C99 POD System-1 -> System-2 escalation gate evaluation result (`32` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopServeEscalationResult {
+    pub fast_accepted: u8,
+    pub reason_bits: u8,
+    pub _pad: [u8; 6],
+    pub confidence: f64,
+    pub margin: f64,
+    pub normalized_entropy: f64,
+}
+
 const _: () = {
     assert!(core::mem::size_of::<SynopServeSamplingParams>() == 48);
     assert!(!core::mem::needs_drop::<SynopServeSamplingParams>());
@@ -687,5 +729,14 @@ const _: () = {
     assert!(!core::mem::needs_drop::<SynopServeResponseInfo>());
     assert!(core::mem::size_of::<SynopServeCatalogInfo>() == 48);
     assert!(!core::mem::needs_drop::<SynopServeCatalogInfo>());
+    assert!(core::mem::size_of::<SynopServeCalibrationMetrics>() == 56);
+    assert!(core::mem::align_of::<SynopServeCalibrationMetrics>() == 8);
+    assert!(!core::mem::needs_drop::<SynopServeCalibrationMetrics>());
+    assert!(core::mem::size_of::<SynopServeDecisionSummary>() == 48);
+    assert!(core::mem::align_of::<SynopServeDecisionSummary>() == 8);
+    assert!(!core::mem::needs_drop::<SynopServeDecisionSummary>());
+    assert!(core::mem::size_of::<SynopServeEscalationResult>() == 32);
+    assert!(core::mem::align_of::<SynopServeEscalationResult>() == 8);
+    assert!(!core::mem::needs_drop::<SynopServeEscalationResult>());
 };
 

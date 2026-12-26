@@ -35,18 +35,17 @@ fn decode_host_to_f32(t: &DenseTensor) -> ComputeResult<Vec<f32>> {
     }
 }
 
-fn fp8_lut(is_e5m2: bool) -> [f32; 256] {
-    let mut codes = [0u8; 256];
-    for i in 0..256 {
-        codes[i] = i as u8;
-    }
+fn fp8_lut(is_e5m2: bool) -> ComputeResult<[f32; 256]> {
+    let codes: [u8; 256] = core::array::from_fn(|i| i as u8);
     let mut lut = [0.0f32; 256];
     if is_e5m2 {
-        e5m2_slice_to_f32(&codes, &mut lut).expect("256-entry E5M2 LUT");
+        e5m2_slice_to_f32(&codes, &mut lut)
+            .map_err(|_| ComputeError::InvalidArgument("256-entry E5M2 LUT conversion failed"))?;
     } else {
-        e4m3fn_slice_to_f32(&codes, &mut lut).expect("256-entry E4M3FN LUT");
+        e4m3fn_slice_to_f32(&codes, &mut lut)
+            .map_err(|_| ComputeError::InvalidArgument("256-entry E4M3FN LUT conversion failed"))?;
     }
-    lut
+    Ok(lut)
 }
 
 /// Multi-core CPU reference FP8 (`E4M3FN` or `E5M2`) scaled linear with optional bias.
@@ -68,7 +67,7 @@ pub fn cpu_fp8_scaled_linear(
     let w_bytes = w_fp8.as_host_bytes()?;
     let sc_f32 = w_scale.as_host_f32()?;
     let per_channel = sc_f32.len() == n;
-    let lut = fp8_lut(is_e5m2);
+    let lut = fp8_lut(is_e5m2)?;
 
     let x_owned: Option<Vec<f32>> = if x.dtype() == ScalarDType::F32 {
         None

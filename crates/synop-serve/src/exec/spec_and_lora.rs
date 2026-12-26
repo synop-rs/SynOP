@@ -291,6 +291,7 @@ impl SpeculativeDecodeCoordinator {
     }
 
     /// Runs real Draft model proposals on `ctx` (CPU or GPU) via Layer 4 `ModelExecutor`.
+    #[allow(clippy::too_many_arguments)]
     pub fn propose_draft_chain(
         &self,
         ctx: &ComputeContext,

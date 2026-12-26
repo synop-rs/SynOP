@@ -142,6 +142,198 @@ describe("Layer 1: synop-compute", () => {
 
     assertClose(compute.parallelSumSquares([3, 4], 1), 25.0, 1e-5);
   });
+
+  it("executes FP8 E4M3/E5M2 scaled linear, fused residual-rmsnorm, fused silu-mul, GGUF (Q4_0/Q8_0/Q4_K/Q6_K), and Group-INT4 pack/linear", () => {
+    // 1. FP8 E4M3 & E5M2 quantize + scaled linear (per-tensor & per-channel, with & without bias)
+    const fp8Out = 4;
+    const fp8In = 16;
+    const wData = new Float32Array(fp8Out * fp8In);
+    for (let r = 0; r < fp8Out; r++) {
+      const rowScale = (r + 1) * 0.4;
+      for (let c = 0; c < fp8In; c++) {
+        wData[r * fp8In + c] = rowScale * Math.sin((r * 7 + c + 1) * 0.35);
+      }
+    }
+    const xData = new Float32Array(2 * fp8In);
+    for (let i = 0; i < xData.length; i++) {
+      xData[i] = Math.cos((i + 1) * 0.27);
+    }
+    const biasData = new Float32Array([0.25, -0.5, 0.75, -0.1]);
+
+    using wMat = Tensor.fromFloat32Array(wData, [fp8Out, fp8In]);
+    using xMat = Tensor.fromFloat32Array(xData, [2, fp8In]);
+    using bVec = Tensor.fromFloat32Array(biasData, [fp8Out]);
+    using yRefNoBias = compute.matmul(xMat, wMat, true);
+    const refNoBiasArr = yRefNoBias.toFloat32Array();
+    const refWithBiasArr = Float32Array.from(
+      refNoBiasArr,
+      (v, idx) => v + biasData[idx % fp8Out]!,
+    );
+
+    const qE4Tensor = compute.quantizeFp8E4m3(wMat, false);
+    using wFp8Pt = qE4Tensor.wFp8;
+    using sFp8Pt = qE4Tensor.scale;
+    assert.deepEqual(wFp8Pt.shape, [fp8Out, fp8In]);
+    assert.deepEqual(sFp8Pt.shape, [1]);
+    assert.equal(wFp8Pt.dtype, "float8_e4m3fn");
+    using yE4Pt = compute.fp8ScaledLinear(xMat, wFp8Pt, sFp8Pt, false, bVec);
+    assert.deepEqual(yE4Pt.shape, [2, fp8Out]);
+    const yE4PtArr = yE4Pt.toFloat32Array();
+    for (let i = 0; i < refWithBiasArr.length; i++) {
+      assertClose(yE4PtArr[i]!, refWithBiasArr[i]!, 0.35, `fp8_e4m3_pt[${i}]`);
+    }
+
+    const qE4Chan = compute.quantizeFp8E4m3(wMat, true);
+    using wFp8Pc = qE4Chan.wFp8;
+    using sFp8Pc = qE4Chan.scale;
+    assert.deepEqual(sFp8Pc.shape, [fp8Out]);
+    using yE4Pc = compute.fp8ScaledLinear(xMat, wFp8Pc, sFp8Pc, false);
+    const yE4PcArr = yE4Pc.toFloat32Array();
+    for (let i = 0; i < refNoBiasArr.length; i++) {
+      assertClose(yE4PcArr[i]!, refNoBiasArr[i]!, 0.25, `fp8_e4m3_pc[${i}]`);
+    }
+
+    const qE5Chan = compute.quantizeFp8E5m2(wMat, true);
+    using wE5 = qE5Chan.wFp8;
+    using sE5 = qE5Chan.scale;
+    assert.equal(wE5.dtype, "float8_e5m2");
+    using yE5 = compute.fp8ScaledLinear(xMat, wE5, sE5, true, bVec);
+    const yE5Arr = yE5.toFloat32Array();
+    for (let i = 0; i < refWithBiasArr.length; i++) {
+      assertClose(yE5Arr[i]!, refWithBiasArr[i]!, 0.6, `fp8_e5m2_pc[${i}]`);
+    }
+
+    // 2. Fused Residual + RMSNorm
+    using resIn = Tensor.fromFloat32Array([1.0, -2.0, 0.5, 1.5, -0.5, 2.5, 0.25, -1.25], [2, 4]);
+    using deltaIn = Tensor.fromFloat32Array([0.5, 1.0, -0.25, 0.5, 1.5, -0.5, 0.75, 0.25], [2, 4]);
+    using normW = Tensor.fromFloat32Array([1.2, 0.8, 1.5, 0.9], [4]);
+    const fusedRn = compute.fusedResidualRmsnorm(resIn, deltaIn, normW, 1e-5);
+    using outRes = fusedRn.residual;
+    using outNormed = fusedRn.normed;
+    using refSum = resIn.add(deltaIn);
+    using refNorm = compute.rmsnorm(refSum, normW, 1e-5);
+    const outResArr = outRes.toFloat32Array();
+    const refSumArr = refSum.toFloat32Array();
+    const outNormArr = outNormed.toFloat32Array();
+    const refNormArr = refNorm.toFloat32Array();
+    for (let i = 0; i < refSumArr.length; i++) {
+      assertClose(outResArr[i]!, refSumArr[i]!, 1e-5, `fused_res[${i}]`);
+      assertClose(outNormArr[i]!, refNormArr[i]!, 1e-5, `fused_norm[${i}]`);
+    }
+
+    // 3. Fused SiLU-Mul: silu(gate) * up
+    const gateVals = [-2.0, -0.5, 0.0, 0.5, 1.5, 3.0];
+    const upVals = [1.0, -2.0, 4.0, 0.5, -1.5, 2.0];
+    using gateT = Tensor.fromFloat32Array(gateVals, [2, 3]);
+    using upT = Tensor.fromFloat32Array(upVals, [2, 3]);
+    using siluMulOut = compute.fusedSiluMul(gateT, upT);
+    const siluMulArr = siluMulOut.toFloat32Array();
+    for (let i = 0; i < gateVals.length; i++) {
+      const g = gateVals[i]!;
+      const expected = (g / (1.0 + Math.exp(-g))) * upVals[i]!;
+      assertClose(siluMulArr[i]!, expected, 1e-5, `fused_silu_mul[${i}]`);
+    }
+
+    // 4. GGUF Packers (Q4_0, Q8_0, Q4_K, Q6_K) + Unified GGUF Linear
+    const gOut = 4;
+    const gIn = 256;
+    const gwData = new Float32Array(gOut * gIn);
+    for (let r = 0; r < gOut; r++) {
+      for (let c = 0; c < gIn; c++) {
+        gwData[r * gIn + c] = 0.25 * Math.sin((r * 13 + c + 1) * 0.09);
+      }
+    }
+    const gxData = new Float32Array(2 * gIn);
+    for (let i = 0; i < gxData.length; i++) {
+      gxData[i] = 0.5 * Math.cos((i + 1) * 0.07);
+    }
+    using gwMat = Tensor.fromFloat32Array(gwData, [gOut, gIn]);
+    using gxMat = Tensor.fromFloat32Array(gxData, [2, gIn]);
+    using gBias = Tensor.fromFloat32Array([0.1, -0.2, 0.3, -0.4], [gOut]);
+    using gRefBase = compute.matmul(gxMat, gwMat, true);
+    const gRefWithBias = Float32Array.from(
+      gRefBase.toFloat32Array(),
+      (v, idx) => v + gBias.toFloat32Array()[idx % gOut]!,
+    );
+
+    using packedQ40 = compute.ggufPackQ40(gwMat);
+    using packedQ80 = compute.ggufPackQ80(gwMat);
+    using packedQ4K = compute.ggufPackQ4K(gwMat);
+    using packedQ6K = compute.ggufPackQ6K(gwMat);
+    assert.deepEqual(packedQ40.shape, [gOut, (gIn / 32) * 18]);
+    assert.deepEqual(packedQ80.shape, [gOut, (gIn / 32) * 34]);
+    assert.deepEqual(packedQ4K.shape, [gOut, (gIn / 256) * 144]);
+    assert.deepEqual(packedQ6K.shape, [gOut, (gIn / 256) * 210]);
+    assert.equal(packedQ4K.dtype, "uint8");
+    assert.equal(packedQ80.dtype, "uint8");
+
+    const ggufCases: Array<{
+      scheme: compute.GgufQuantSchemeName;
+      packed: Tensor;
+      tol: number;
+    }> = [
+      { scheme: "q4_0", packed: packedQ40, tol: 0.5 },
+      { scheme: "q8_0", packed: packedQ80, tol: 0.05 },
+      { scheme: "q4_k", packed: packedQ4K, tol: 0.4 },
+      { scheme: "q6_k", packed: packedQ6K, tol: 0.1 },
+    ];
+    for (const tc of ggufCases) {
+      using gy = compute.ggufLinear(gxMat, tc.packed, gOut, gIn, tc.scheme, gBias);
+      assert.deepEqual(gy.shape, [2, gOut]);
+      const gyArr = gy.toFloat32Array();
+      for (let i = 0; i < gRefWithBias.length; i++) {
+        assertClose(gyArr[i]!, gRefWithBias[i]!, tc.tol, `gguf_${tc.scheme}[${i}]`);
+      }
+    }
+
+    // 5. Group-INT4 Pack (asymmetric & symmetric) + Group-INT4 Linear
+    const i4Out = 4;
+    const i4In = 64;
+    const groupSize = 32;
+    const i4WData = new Float32Array(i4Out * i4In);
+    for (let r = 0; r < i4Out; r++) {
+      for (let c = 0; c < i4In; c++) {
+        i4WData[r * i4In + c] = 0.5 * Math.sin((r * 11 + c + 1) * 0.17) + 0.1 * r;
+      }
+    }
+    const i4XData = new Float32Array(2 * i4In);
+    for (let i = 0; i < i4XData.length; i++) {
+      i4XData[i] = 0.4 * Math.cos((i + 1) * 0.13);
+    }
+    using i4W = Tensor.fromFloat32Array(i4WData, [i4Out, i4In]);
+    using i4X = Tensor.fromFloat32Array(i4XData, [2, i4In]);
+    using i4Bias = Tensor.fromFloat32Array([0.2, -0.3, 0.4, -0.1], [i4Out]);
+    using i4RefBase = compute.matmul(i4X, i4W, true);
+    const i4RefWithBias = Float32Array.from(
+      i4RefBase.toFloat32Array(),
+      (v, idx) => v + i4Bias.toFloat32Array()[idx % i4Out]!,
+    );
+
+    const asym = compute.groupInt4Pack(i4W, groupSize, false);
+    using asymQw = asym.qweight;
+    using asymSc = asym.scales;
+    assert.ok(asym.qzeros !== null);
+    using asymQz = asym.qzeros;
+    assert.deepEqual(asymQw.shape, [i4Out, i4In / 8]);
+    assert.deepEqual(asymSc.shape, [i4Out, i4In / groupSize]);
+    using asymY = compute.groupInt4Linear(i4X, asymQw, asymSc, groupSize, asymQz, i4Bias);
+    assert.deepEqual(asymY.shape, [2, i4Out]);
+    const asymArr = asymY.toFloat32Array();
+    for (let i = 0; i < i4RefWithBias.length; i++) {
+      assertClose(asymArr[i]!, i4RefWithBias[i]!, 0.35, `group_int4_asym[${i}]`);
+    }
+
+    const sym = compute.groupInt4Pack(i4W, groupSize, true);
+    using symQw = sym.qweight;
+    using symSc = sym.scales;
+    assert.equal(sym.qzeros, null);
+    using symY = compute.groupInt4Linear(i4X, symQw, symSc, groupSize, null, i4Bias);
+    assert.deepEqual(symY.shape, [2, i4Out]);
+    const symArr = symY.toFloat32Array();
+    for (let i = 0; i < i4RefWithBias.length; i++) {
+      assertClose(symArr[i]!, i4RefWithBias[i]!, 0.45, `group_int4_sym[${i}]`);
+    }
+  });
 });
 
 describe("Layer 1.5: synop-dist", () => {

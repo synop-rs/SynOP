@@ -11,10 +11,11 @@ and parameter signatures directly from:
   - C99 FFI headers (`cpp/include/synop/synop_c*.h`)
   - C# / .NET / Unity (`csharp/src/SynOP/**/*.cs`)
   - Java 23 / KMP (`jvm/synop-java/src/main/java/rs/synop/**/*.java`)
+  - Go cgo (`go/synop/*.go`)
 
 Organizes everything into 13 fine-grained PyTorch-style functional categories + 1 Master Directory,
 with individual detailed per-command API cards (signature, parameters, bilingual EN/KO explanation,
-safety guarantee, 6-language call grid, and runnable snippet) plus a live per-language symbol browser.
+safety guarantee, multi-language call grid, and runnable snippet) plus a live per-language symbol browser.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ LANG_SPECS: list[tuple[str, str, str]] = [
     ("c99", "C99 FFI", "badge-c99"),
     ("csharp", "C# / Unity", "badge-csharp"),
     ("java", "Java 23 / KMP", "badge-java"),
+    ("go", "Go (cgo)", "badge-go"),
 ]
 
 REF_UI: dict[str, dict[str, str]] = {
@@ -48,7 +50,7 @@ REF_UI: dict[str, dict[str, str]] = {
         "nav_ref": "API Reference",
         "sidebar_ref": "API & Command Reference",
         "master_title": "Command & API Reference Directory",
-        "master_desc": "PyTorch-style fine-grained reference organized across 13 functional categories and 8 target surfaces (CLI, Rust, Python, TypeScript, C++20, C99, C# / Unity, Java 23 / KMP).",
+        "master_desc": "PyTorch-style fine-grained reference organized across 13 functional categories and 9 target surfaces (CLI, Rust, Python, TypeScript, C++20, C99, C# / Unity, Java 23 / KMP, Go cgo).",
         "sec_imports": "Import / Include by Language",
         "sec_commands": "Detailed Command & API Reference (Per-Item Breakdown)",
         "sec_directory": "Complete Live-Extracted Symbol Directory by Language",
@@ -69,16 +71,16 @@ REF_UI: dict[str, dict[str, str]] = {
         "lbl_langs": "Exact Call Syntax by Language",
         "lbl_example": "Minimal Example",
         "lbl_guide_link": "Read Concept & Architecture Guide",
-        "master_mod_map": "Module & Namespace Map Across All 6 Languages",
+        "master_mod_map": "Module & Namespace Map Across All 7 Host Languages",
         "master_cat_cards": "Browse 13 Functional Categories (PyTorch-Style)",
         "explorer_title": "Interactive Command & API Matrix Explorer",
-        "explorer_desc": "Filter all live-extracted SynOP CLI commands, classes, functions, C99 FFI symbols, PODs, and rewrite rules by language, category, kind, and keyword.",
+        "explorer_desc": "Filter all live-extracted SynOP CLI commands, classes, functions, C99 FFI symbols, PODs, Go cgo APIs, and rewrite rules by language, category, kind, and keyword.",
     },
     "ko": {
         "nav_ref": "API 레퍼런스",
         "sidebar_ref": "API · 명령어 레퍼런스",
         "master_title": "명령어 및 API 레퍼런스 디렉터리",
-        "master_desc": "PyTorch Docs처럼 13개 세분화 카테고리와 8개 타깃 언어(CLI · Rust · Python · TypeScript · C++20 · C99 · C#/Unity · Java 23/KMP)별로 각 명령어의 시그니처, 파라미터, 안전 계약, 언어별 호출법을 하나하나 상세히 안내합니다.",
+        "master_desc": "PyTorch Docs처럼 13개 세분화 카테고리와 9개 타깃 언어(CLI · Rust · Python · TypeScript · C++20 · C99 · C#/Unity · Java 23/KMP · Go cgo)별로 각 명령어의 시그니처, 파라미터, 안전 계약, 언어별 호출법을 하나하나 상세히 안내합니다.",
         "sec_imports": "언어별 임포트 / 헤더 선언",
         "sec_commands": "명령어 · API 개별 상세 레퍼런스",
         "sec_directory": "언어별 실제 공개 심볼 전체 목록 (시그니처 · 주석 자동 추출)",
@@ -96,13 +98,13 @@ REF_UI: dict[str, dict[str, str]] = {
         "copy": "복사",
         "lbl_sig": "시그니처",
         "lbl_params": "파라미터 및 동작 계약",
-        "lbl_langs": "6개 언어별 정확한 호출 명령",
+        "lbl_langs": "언어별 정확한 호출 명령",
         "lbl_example": "최소 실행 예제",
         "lbl_guide_link": "개념 · 아키텍처 가이드 읽기",
-        "master_mod_map": "6개 언어 모듈 · 네임스페이스 1:1 대응표",
+        "master_mod_map": "7개 호스트 언어 모듈 · 네임스페이스 1:1 대응표",
         "master_cat_cards": "13개 세분화 카테고리 탐색 (PyTorch Docs 스타일)",
         "explorer_title": "인터랙티브 명령어 · API 매트릭스 탐색기",
-        "explorer_desc": "CLI 명령어부터 Rust·Python·TypeScript·C++20·C99·C#·Java 23의 모든 실제 공개 심볼과 시그니처·설명을 언어·카테고리·종류별로 즉시 필터링합니다.",
+        "explorer_desc": "CLI 명령어부터 Rust·Python·TypeScript·C++20·C99·C#·Java 23·Go cgo의 모든 실제 공개 심볼과 시그니처·설명을 언어·카테고리·종류별로 즉시 필터링합니다.",
     },
     "fr": {
         "nav_ref": "Référence API",
@@ -258,6 +260,7 @@ CATEGORIES: list[dict[str, Any]] = [
         "c99_headers": [],
         "cs_dirs": [],
         "java_pkgs": [],
+        "go_files": [],
         "imports": {
             "rs": "CUDA_VISIBLE_DEVICES= cargo test --workspace --exclude synop-node",
             "py": "CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv && .venv/bin/pytest -q tests/python/",
@@ -265,6 +268,7 @@ CATEGORIES: list[dict[str, Any]] = [
             "cpp": "CUDA_VISIBLE_DEVICES= cmake -S cpp -B cpp/build && cmake --build cpp/build -j && ctest --test-dir cpp/build",
             "cs": "CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && dotnet test csharp/SynOP.sln",
             "java": "CUDA_VISIBLE_DEVICES= gradle -p jvm :synop-java:test :synop-kmp:jvmTest",
+            "go": "CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && (cd go && CUDA_VISIBLE_DEVICES= go test -v ./...)",
         },
     },
     {
@@ -328,6 +332,7 @@ CATEGORIES: list[dict[str, Any]] = [
         "c99_headers": ["synop_c.h"],
         "cs_dirs": ["Safety", "Core"],
         "java_pkgs": ["safety"],
+        "go_files": ["cgo.go", "errors.go", "safety.go"],
         "imports": {
             "rs": "use synop_dtype::{FiniteF32, PositiveF32, UnitIntervalF32, LogProbF32};\nuse synop_compute::typed_tensor::{TypedTensor, DeviceNumericStatus};",
             "py": "from synop import dtype as sd, compute as sc",
@@ -335,6 +340,7 @@ CATEGORIES: list[dict[str, Any]] = [
             "cpp": '#include "synop/safety.hpp"\n#include "synop/expected.hpp"',
             "cs": "using SynOP.Safety;\nusing SynOP.Core;",
             "java": "import rs.synop.safety.*;\nimport rs.synop.SynopRuntime;",
+            "go": 'import "github.com/synop-rs/SynOP/go/synop" // FiniteTensor, MaskSafeTensor, Error',
         },
     },
     {
@@ -398,6 +404,7 @@ CATEGORIES: list[dict[str, Any]] = [
         "c99_headers": ["synop_c_compute.h", "synop_c_tensor.h"],
         "cs_dirs": ["Compute", "Linalg"],
         "java_pkgs": ["compute", "tensor"],
+        "go_files": ["tensor.go", "compute.go"],
         "imports": {
             "rs": "use synop_compute::{ComputeContext, DenseTensor, ops};\nuse synop_tensor::{CsrMatrix, einsum};",
             "py": "from synop import compute as sc, tensor as st",
@@ -405,6 +412,7 @@ CATEGORIES: list[dict[str, Any]] = [
             "cpp": '#include "synop/compute.hpp"\n#include "synop/tensor.hpp"\n#include "synop/linalg.hpp"',
             "cs": "using SynOP.Compute;\nusing SynOP.Linalg;",
             "java": "import rs.synop.compute.*;\nimport rs.synop.tensor.*;",
+            "go": 'import "github.com/synop-rs/SynOP/go/synop" // Tensor, Fp8ScaledLinear, GgufLinear, GroupInt4Linear',
         },
     },
     {
@@ -573,33 +581,35 @@ CATEGORIES: list[dict[str, Any]] = [
         "c99_headers": ["synop_c_model.h", "synop_c_serve.h"],
         "cs_dirs": ["Model", "Serve"],
         "java_pkgs": ["model", "serve"],
+        "go_files": ["serve.go"],
         "imports": {
-            "rs": "use synop_model::{HfConfig, WeightBank, StateBank, AdapterBank};\nuse synop_serve::{ServingEngine, PagedKvPool, SamplingParams};",
+            "rs": "use synop_model::{HfConfig, WeightBank, StateBank, AdapterBank};\nuse synop_serve::{ServingEngine, PagedKvPool, SamplingParams, CandidateSuffixTrie, DecisionRuntime};",
             "py": "from synop import model as sm, serve as ss",
             "ts": 'import { model, serve } from "@synop-rs/synop";',
             "cpp": '#include "synop/model.hpp"\n#include "synop/serve.hpp"',
             "cs": "using SynOP.Model;\nusing SynOP.Serve;",
             "java": "import rs.synop.model.*;\nimport rs.synop.serve.*;",
+            "go": 'import "github.com/synop-rs/SynOP/go/synop" // ScoreDecisionCandidates, FitTemperatureNewton, EvaluateEscalationGate',
         },
     },
     {
         "slug": "rl-framework",
         "guide_slug": "05-universal-rl-and-post-training",
         "titles": {
-            "en": "11. Universal RL Trainers (20) & Framework",
-            "ko": "11. 범용 강화학습(20종) · 학습 프레임워크",
-            "fr": "11. Entraîneurs RL Universels (20) & Framework",
-            "de": "11. Universelle RL-Trainer (20) & Framework",
-            "es": "11. Entrenadores RL Universales (20) y Framework",
-            "zh": "11. 通用强化学习训练器 (20 种) 与框架",
+            "en": "11. Universal RL Trainers (23) & RLCD Framework",
+            "ko": "11. 범용 강화학습(23종) · RLCD 프레임워크",
+            "fr": "11. Entraîneurs RL Universels (23) & Framework",
+            "de": "11. Universelle RL-Trainer (23) & Framework",
+            "es": "11. Entrenadores RL Universales (23) y Framework",
+            "zh": "11. 通用强化学习训练器 (23 种) 与框架",
         },
         "descs": {
-            "en": "GRPO, Dr.GRPO, RLOO, PPO, DPO, SimPO, OPD, Diffusion/Video/Audio/VLA RL, SAC/TD3/DreamerV3, advantage estimators & replay buffers.",
-            "ko": "GRPO, Dr.GRPO, RLOO, PPO, DPO, SimPO, OPD, 디퓨전·비디오·오디오·VLA RL, SAC/TD3/DreamerV3, 어드밴티지·리플레이 버퍼.",
-            "fr": "GRPO, Dr.GRPO, RLOO, PPO, DPO, SimPO, OPD, RL multimodal/contrôle, avantages & replay buffers.",
-            "de": "GRPO, Dr.GRPO, RLOO, PPO, DPO, SimPO, OPD, Multimodal/Control-RL, Advantage & Replay-Buffer.",
-            "es": "GRPO, Dr.GRPO, RLOO, PPO, DPO, SimPO, OPD, RL multimodal/control, ventajas y buffers de repetición.",
-            "zh": "GRPO、Dr.GRPO、RLOO、PPO、DPO、SimPO、OPD、多模态/控制 RL、优势函数与经验回放。",
+            "en": "GRPO, AgenticGRPO, Dr.GRPO, RLOO, PPO, MAPPO, RoboticsChunkPPO, RLCD, DPO, SimPO, OPD, Diffusion/Video/Audio RL, SAC/DQN/DreamerV3 & masked surrogates.",
+            "ko": "GRPO, AgenticGRPO, Dr.GRPO, RLOO, PPO, MAPPO, RoboticsChunkPPO, RLCD, DPO, SimPO, OPD, 디퓨전·비디오·오디오 RL, SAC/DQN/DreamerV3 및 마스킹 서로게이트.",
+            "fr": "GRPO, AgenticGRPO, RLOO, PPO, MAPPO, RLCD, DPO, SimPO, OPD, RL multimodal/contrôle & surrogats masqués.",
+            "de": "GRPO, AgenticGRPO, RLOO, PPO, MAPPO, RLCD, DPO, SimPO, OPD, Multimodal/Control-RL & maskierte Surrogate.",
+            "es": "GRPO, AgenticGRPO, RLOO, PPO, MAPPO, RLCD, DPO, SimPO, OPD, RL multimodal/control y sustitutos enmascarados.",
+            "zh": "GRPO、AgenticGRPO、RLOO、PPO、MAPPO、RLCD、DPO、SimPO、OPD、多模态/控制 RL 与掩码代理损失。",
         },
         "rust_crates": ["synop-framework"],
         "py_mods": ["framework", "rl"],
@@ -608,13 +618,15 @@ CATEGORIES: list[dict[str, Any]] = [
         "c99_headers": ["synop_c_framework.h", "synop_c_rl.h", "synop_c_rl_trainers.h"],
         "cs_dirs": ["Framework", "Rl"],
         "java_pkgs": ["framework", "rl", "rltrainers"],
+        "go_files": ["rl.go"],
         "imports": {
-            "rs": "use synop_framework::rl::{GrpoTrainer, DpoTrainer, OpdTrainer, PpoTrainer};\nuse synop_framework::TrainConfig;",
+            "rs": "use synop_framework::rl::{GrpoTrainer, AgenticGrpoTrainer, MappoTrainer, RoboticsChunkPpoTrainer, PpoTrainer};\nuse synop_framework::{CalibratedDecisionObjective, ProperScoringRule, TrainConfig};",
             "py": "from synop import rl as srl, framework as sfw",
             "ts": 'import { rl, rlTrainers, framework } from "@synop-rs/synop";',
             "cpp": '#include "synop/rl.hpp"\n#include "synop/rl_trainers.hpp"\n#include "synop/framework.hpp"',
             "cs": "using SynOP.Rl;\nusing SynOP.Framework;",
             "java": "import rs.synop.rl.*;\nimport rs.synop.rltrainers.*;\nimport rs.synop.framework.*;",
+            "go": 'import "github.com/synop-rs/SynOP/go/synop" // CalibratedDecisionLoss, RlcdReward, PpoClipLossMasked, CispoLossMasked, GspoLossMasked',
         },
     },
     {
@@ -678,6 +690,7 @@ CATEGORIES: list[dict[str, Any]] = [
         "c99_headers": ["synop_c_translate.h"],
         "cs_dirs": ["Translate"],
         "java_pkgs": ["translate"],
+        "go_files": ["translate.go"],
         "imports": {
             "rs": "use synop_translate::{SynopTranslationHub, FrameworkDialect, ingest_hf_config_json, RewriteRegistry};",
             "py": "from synop import translate as st",
@@ -685,6 +698,7 @@ CATEGORIES: list[dict[str, Any]] = [
             "cpp": '#include "synop/translate.hpp"',
             "cs": "using SynOP.Translate;",
             "java": "import rs.synop.translate.SynopTranslate;",
+            "go": 'import "github.com/synop-rs/SynOP/go/synop" // IngestHFConfig, TranspileIR, WeaveAll, CertifyModelHub',
         },
     },
 ]
@@ -835,6 +849,13 @@ CLI_COMMAND_GROUPS: list[dict[str, Any]] = [
                 "en": "Runs JDK 23 Panama FFM (zero-JNI) and Kotlin Multiplatform JVM parity tests against `libsynop_ffi`.",
                 "ko": "JDK 23 Panama FFM(제로 JNI)과 Kotlin Multiplatform JVM 패리티 테스트를 실행합니다.",
                 "flags": "Requires JDK 23 active on `PATH` and `libsynop_ffi` built.",
+            },
+            {
+                "target": "Go (cgo)",
+                "cmd": "CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && (cd go && CUDA_VISIBLE_DEVICES= go test -v ./...)",
+                "en": "Builds `libsynop_ffi` and runs the Go 1.22+ cgo test suite (`go/synop`) covering RAII handles, `FiniteTensor`/`MaskSafeTensor`, quantized compute, calibrated decisions, RLCD, and `synop-translate`.",
+                "ko": "`libsynop_ffi`를 빌드한 뒤 RAII 핸들, `FiniteTensor`/`MaskSafeTensor`, 양자화 연산, 보정 결정, RLCD 및 트랜스파일러 Go cgo 테스트를 실행합니다.",
+                "flags": "Requires Go 1.22+ with `CGO_ENABLED=1` and a C99 compiler.",
             },
             {
                 "target": "Android / iOS",
@@ -1821,8 +1842,62 @@ def _extract_java_exports(repo_root: Path, pkg_name: str, cat_slug: str, doc_idx
     return items
 
 
+def _extract_go_exports(repo_root: Path, go_file_name: str, cat_slug: str, doc_idx: dict[str, str]) -> list[dict[str, str]]:
+    """Extracts exported Go types, methods, functions, and constants from `go/synop/*.go`."""
+    go_file = repo_root / "go" / "synop" / go_file_name
+    if not go_file.exists():
+        return []
+    lines = go_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+    type_pat = re.compile(r"^type\s+([A-Z][A-Za-z0-9_]*)\s+([A-Za-z0-9_\[\]*]+)")
+    method_pat = re.compile(r"^func\s+\(\s*[A-Za-z_][A-Za-z0-9_]*\s+\*?([A-Z][A-Za-z0-9_]*)\s*\)\s+([A-Z][A-Za-z0-9_]*)\s*(\([^)]*\))?")
+    func_pat = re.compile(r"^func\s+([A-Z][A-Za-z0-9_]*)\s*(\([^)]*\))?")
+    const_pat = re.compile(r"^(?:const\s+|\t+)([A-Z][A-Za-z0-9_]*)\s+[A-Za-z0-9_*]+\s*=")
+    seen: set[str] = set()
+    items: list[dict[str, str]] = []
+    mod_label = f"go/synop/{go_file_name}"
+
+    for idx, ln in enumerate(lines):
+        mt = type_pat.match(ln)
+        if mt:
+            sym, underlying = mt.group(1), mt.group(2)
+            if sym not in seen:
+                seen.add(sym)
+                sig = f"type {sym} {underlying}"
+                doc = _preceding_doc(lines, idx, r"^//") or doc_idx.get(_norm_key(sym), "") or _fallback_desc("go", "type", mod_label, sig, sym)
+                items.append({"lang": "go", "category": cat_slug, "module": mod_label, "name": sym, "kind": "type", "sig": sig, "desc": doc, "usage": f"synop.{sym}"})
+            continue
+        mm = method_pat.match(ln)
+        if mm:
+            recv, mname, params = mm.group(1), mm.group(2), (mm.group(3) or "(...)")
+            fq = f"{recv}.{mname}"
+            if fq not in seen:
+                seen.add(fq)
+                sig = f"(*{recv}).{mname}{params}"
+                doc = _preceding_doc(lines, idx, r"^//") or doc_idx.get(_norm_key(mname), "") or _fallback_desc("go", "function", mod_label, sig, fq)
+                items.append({"lang": "go", "category": cat_slug, "module": mod_label, "name": fq, "kind": "function", "sig": sig, "desc": doc, "usage": f"{fq}(...)"})
+            continue
+        mf = func_pat.match(ln)
+        if mf:
+            sym, params = mf.group(1), (mf.group(2) or "(...)")
+            if sym not in seen:
+                seen.add(sym)
+                sig = f"{sym}{params}"
+                doc = _preceding_doc(lines, idx, r"^//") or doc_idx.get(_norm_key(sym), "") or _fallback_desc("go", "function", mod_label, sig, sym)
+                items.append({"lang": "go", "category": cat_slug, "module": mod_label, "name": sym, "kind": "function", "sig": sig, "desc": doc, "usage": f"synop.{sym}(...)"})
+            continue
+        mc = const_pat.match(ln)
+        if mc:
+            sym = mc.group(1)
+            if sym not in seen:
+                seen.add(sym)
+                sig = f"synop.{sym}"
+                doc = _preceding_doc(lines, idx, r"^//") or doc_idx.get(_norm_key(sym), "") or _fallback_desc("go", "const", mod_label, sig, sym)
+                items.append({"lang": "go", "category": cat_slug, "module": mod_label, "name": sym, "kind": "const", "sig": sig, "desc": doc, "usage": f"synop.{sym}"})
+    return items
+
+
 def extract_all_language_symbols(repo_root: Path) -> dict[str, Any]:
-    """Extracts all CLI commands and public symbols (with signatures & docstrings) across all 8 surfaces."""
+    """Extracts all CLI commands and public symbols (with signatures & docstrings) across all 9 surfaces."""
     doc_idx = _build_rust_doc_index(repo_root)
     all_items: list[dict[str, str]] = []
     by_category: dict[str, list[dict[str, str]]] = {}
@@ -1844,6 +1919,7 @@ def extract_all_language_symbols(repo_root: Path) -> dict[str, Any]:
     by_category["cli-commands"] = cli_items
     all_items.extend(cli_items)
 
+    mapped_go_files: set[str] = set()
     for cat in CATEGORIES:
         slug = cat["slug"]
         cat_items: list[dict[str, str]] = list(by_category.get(slug, []))
@@ -1861,12 +1937,25 @@ def extract_all_language_symbols(repo_root: Path) -> dict[str, Any]:
             cat_items.extend(_extract_csharp_exports(repo_root, cd, slug, doc_idx))
         for jp in cat["java_pkgs"]:
             cat_items.extend(_extract_java_exports(repo_root, jp, slug, doc_idx))
+        for gf in cat.get("go_files", []):
+            mapped_go_files.add(gf)
+            cat_items.extend(_extract_go_exports(repo_root, gf, slug, doc_idx))
 
         by_category[slug] = cat_items
         if slug != "cli-commands":
             all_items.extend(cat_items)
         else:
             all_items.extend(cat_items[len(cli_items):])
+
+    # Automatically ingest any additional non-test `go/synop/*.go` files into `tensor-compute`.
+    go_dir = repo_root / "go" / "synop"
+    if go_dir.exists():
+        for extra_go in sorted(go_dir.glob("*.go")):
+            if extra_go.name.endswith("_test.go") or extra_go.name in mapped_go_files:
+                continue
+            extra_items = _extract_go_exports(repo_root, extra_go.name, "tensor-compute", doc_idx)
+            by_category.setdefault("tensor-compute", []).extend(extra_items)
+            all_items.extend(extra_items)
 
     for it in all_items:
         counts_by_lang[it["lang"]] = counts_by_lang.get(it["lang"], 0) + 1
@@ -1917,9 +2006,10 @@ def build_reference_master_body(lang: str, sym_data: dict[str, Any]) -> str:
         cpp_s = ", ".join(f"<code>{h}</code>" for h in cat["cpp_headers"]) or "—"
         cs_s = ", ".join(f"<code>SynOP.{d}</code>" for d in cat["cs_dirs"]) or "—"
         jv_s = ", ".join(f"<code>rs.synop.{p}</code>" for p in cat["java_pkgs"]) or "—"
+        go_s = ", ".join(f"<code>{g}</code>" for g in cat.get("go_files", [])) or "—"
         mod_rows.append(
             f'<tr><td><a href="{cat["slug"]}.html"><strong>{html.escape(title)}</strong></a></td>'
-            f'<td>{rust_s}</td><td>{py_s}</td><td>{ts_s}</td><td>{cpp_s}</td><td>{cs_s}</td><td>{jv_s}</td></tr>'
+            f'<td>{rust_s}</td><td>{py_s}</td><td>{ts_s}</td><td>{cpp_s}</td><td>{cs_s}</td><td>{jv_s}</td><td>{go_s}</td></tr>'
         )
 
     return f"""
@@ -1943,6 +2033,7 @@ def build_reference_master_body(lang: str, sym_data: dict[str, Any]) -> str:
         <th>C++20 Header</th>
         <th>C# / Unity</th>
         <th>Java 23</th>
+        <th>Go (cgo)</th>
       </tr>
     </thead>
     <tbody>{"".join(mod_rows)}</tbody>
@@ -2009,7 +2100,7 @@ def build_reference_category_body(
     desc = cat["descs"].get(lang, cat["descs"]["en"])
     guide_slug = cat.get("guide_slug", "01-getting-started")
 
-    # 1. Synchronized 6-language Import Cheat-Sheet
+    # 1. Synchronized 7-language Import Cheat-Sheet
     tab_meta = [
         ("rs", "Rust", "rust"),
         ("py", "Python", "python"),
@@ -2017,10 +2108,11 @@ def build_reference_category_body(
         ("cpp", "C++20", "cpp"),
         ("cs", "C# / Unity", "csharp"),
         ("java", "Java 23 / KMP", "java"),
+        ("go", "Go (cgo)", "go"),
     ]
     btns, panels = [], []
     for idx, (k, lbl, code_lang) in enumerate(tab_meta):
-        snippet = cat["imports"].get(k, "")
+        snippet = cat["imports"].get(k, 'import "github.com/synop-rs/SynOP/go/synop"' if k == "go" else "")
         act = " active" if idx == 0 else ""
         btns.append(f'<button class="tab-btn{act}" data-tab="{k}" type="button">{html.escape(lbl)}</button>')
         panels.append(
@@ -2130,7 +2222,8 @@ def build_reference_category_body(
   const badgeMap = {{
     cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
     ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
-    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"]
+    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"],
+    go: ["Go (cgo)", "badge-go"]
   }};
   let activeLang = "all";
 

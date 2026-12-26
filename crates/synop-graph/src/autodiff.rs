@@ -91,9 +91,9 @@ fn build_backward_graph_inner(
     // Collect forward nodes belonging to each checkpoint group (in forward topological order).
     let mut group_nodes: HashMap<u32, Vec<usize>> = HashMap::new();
     if enable_checkpointing {
-        for idx in 0..fwd_node_count {
-            if joint.nodes[idx].alive {
-                if let Some(g) = joint.nodes[idx].checkpoint_group {
+        for (idx, node) in joint.nodes.iter().take(fwd_node_count).enumerate() {
+            if node.alive {
+                if let Some(g) = node.checkpoint_group {
                     group_nodes.entry(g).or_default().push(idx);
                 }
             }
@@ -552,8 +552,7 @@ fn build_backward_graph_inner(
     let mut param_grad_outputs = Vec::new();
     let mut input_grad_outputs = Vec::new();
 
-    for idx in 0..fwd_node_count {
-        let node = &joint.nodes[idx];
+    for node in joint.nodes.iter().take(fwd_node_count) {
         if !node.alive {
             continue;
         }

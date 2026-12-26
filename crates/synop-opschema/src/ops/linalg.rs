@@ -159,9 +159,7 @@ impl LinalgMetaRule {
             });
         }
         let mut out_dims = [SymDim::ZERO; 8];
-        for i in 0..br {
-            out_dims[i] = batch.dims[i];
-        }
+        out_dims[..br].copy_from_slice(&batch.dims[..br]);
         out_dims[br] = m;
         out_dims[br + 1] = n;
         let out_shape = TensorShapeSpec::from_slice(&out_dims[..br + 2])?;

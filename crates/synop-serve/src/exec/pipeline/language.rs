@@ -116,8 +116,6 @@ impl ServingPipeline for AutoregressivePipeline {
                 let s_len = logits_t.dims()[1];
                 let off = (s_len - 1) * vocab;
                 &all_logits[off..off + vocab]
-            } else if logits_t.rank() == 2 {
-                &all_logits[..vocab]
             } else {
                 &all_logits[..vocab]
             };

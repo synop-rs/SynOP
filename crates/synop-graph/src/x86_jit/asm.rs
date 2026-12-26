@@ -116,6 +116,7 @@ impl X86Asm {
 
     /// Emits 3-byte VEX prefix (`0xC4`).
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     fn vex3(&mut self, reg: u8, index: u8, rm: u8, mm: u8, w: bool, vvvv: u8, l256: bool, pp: u8) {
         let r_bit = (!(reg >> 3)) & 1;
         let x_bit = (!(index >> 3)) & 1;

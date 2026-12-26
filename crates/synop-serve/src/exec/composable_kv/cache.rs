@@ -731,19 +731,21 @@ impl OffloadedKvSequence {
     }
 }
 
+struct StandardPagedPool {
+    mode: KvCacheStorageMode,
+    k_cache: DenseTensor,
+    v_cache: DenseTensor,
+    k_scales: Option<DenseTensor>,
+    v_scales: Option<DenseTensor>,
+    num_blocks: usize,
+    block_size: usize,
+    num_kv_heads: usize,
+    head_dim: usize,
+}
+
 enum PagedPoolStorage {
-    Standard {
-        mode: KvCacheStorageMode,
-        k_cache: DenseTensor,
-        v_cache: DenseTensor,
-        k_scales: Option<DenseTensor>,
-        v_scales: Option<DenseTensor>,
-        num_blocks: usize,
-        block_size: usize,
-        num_kv_heads: usize,
-        head_dim: usize,
-    },
-    TurboQuant(TurboQuantPagedKvBuffers),
+    Standard(Box<StandardPagedPool>),
+    TurboQuant(Box<TurboQuantPagedKvBuffers>),
 }
 
 struct PagedPoolLayer {
@@ -777,7 +779,7 @@ impl PagedPoolLayer {
                 tq_cfg,
             )?;
             return Ok(Self {
-                storage: PagedPoolStorage::TurboQuant(bufs),
+                storage: PagedPoolStorage::TurboQuant(Box::new(bufs)),
                 free_blocks,
                 total_blocks: num_blocks,
                 block_size,
@@ -814,7 +816,7 @@ impl PagedPoolLayer {
             (None, None)
         };
         Ok(Self {
-            storage: PagedPoolStorage::Standard {
+            storage: PagedPoolStorage::Standard(Box::new(StandardPagedPool {
                 mode: storage_mode,
                 k_cache,
                 v_cache,
@@ -824,7 +826,7 @@ impl PagedPoolLayer {
                 block_size,
                 num_kv_heads,
                 head_dim,
-            },
+            })),
             free_blocks,
             total_blocks: num_blocks,
             block_size,
@@ -869,14 +871,15 @@ impl PagedPoolLayer {
     fn total_bytes(&self) -> usize {
         let base = match &self.storage {
             PagedPoolStorage::TurboQuant(tq) => tq.total_bytes(),
-            PagedPoolStorage::Standard {
-                mode,
-                num_blocks,
-                block_size,
-                num_kv_heads,
-                head_dim,
-                ..
-            } => {
+            PagedPoolStorage::Standard(std_pool) => {
+                let StandardPagedPool {
+                    mode,
+                    num_blocks,
+                    block_size,
+                    num_kv_heads,
+                    head_dim,
+                    ..
+                } = std_pool.as_ref();
                 let slots = num_blocks * block_size * num_kv_heads;
                 match mode {
                     KvCacheStorageMode::F32 => slots * head_dim * 4 * 2,
@@ -913,14 +916,15 @@ impl PagedPoolLayer {
                     &cfg,
                 )?;
             }
-            PagedPoolStorage::Standard {
-                mode,
-                k_cache,
-                v_cache,
-                k_scales,
-                v_scales,
-                ..
-            } => {
+            PagedPoolStorage::Standard(std_pool) => {
+                let StandardPagedPool {
+                    mode,
+                    k_cache,
+                    v_cache,
+                    k_scales,
+                    v_scales,
+                    ..
+                } = std_pool.as_mut();
                 paged_kv_scatter(
                     ctx,
                     k_new,
@@ -976,14 +980,15 @@ impl PagedPoolLayer {
                 &params,
                 &tq.config,
             )?),
-            PagedPoolStorage::Standard {
-                mode,
-                k_cache,
-                v_cache,
-                k_scales,
-                v_scales,
-                ..
-            } => {
+            PagedPoolStorage::Standard(std_pool) => {
+                let StandardPagedPool {
+                    mode,
+                    k_cache,
+                    v_cache,
+                    k_scales,
+                    v_scales,
+                    ..
+                } = std_pool.as_ref();
                 let mut p = params;
                 p.kv_mode = *mode;
                 Ok(paged_attention_splitk(
@@ -1015,13 +1020,14 @@ impl PagedPoolLayer {
                     copy_tensor_block_d2d(ctx, g, src_block, dst_block)?;
                 }
             }
-            PagedPoolStorage::Standard {
-                k_cache,
-                v_cache,
-                k_scales,
-                v_scales,
-                ..
-            } => {
+            PagedPoolStorage::Standard(std_pool) => {
+                let StandardPagedPool {
+                    k_cache,
+                    v_cache,
+                    k_scales,
+                    v_scales,
+                    ..
+                } = std_pool.as_ref();
                 copy_tensor_block_d2d(ctx, k_cache, src_block, dst_block)?;
                 copy_tensor_block_d2d(ctx, v_cache, src_block, dst_block)?;
                 if let Some(ks) = k_scales {
@@ -1049,14 +1055,15 @@ impl PagedPoolLayer {
             .map(|b| b.offload_blocks(ctx, block_table))
             .transpose()?;
         match &self.storage {
-            PagedPoolStorage::Standard {
-                mode,
-                k_cache,
-                v_cache,
-                k_scales,
-                v_scales,
-                ..
-            } => {
+            PagedPoolStorage::Standard(std_pool) => {
+                let StandardPagedPool {
+                    mode,
+                    k_cache,
+                    v_cache,
+                    k_scales,
+                    v_scales,
+                    ..
+                } = std_pool.as_ref();
                 let k_blk = tensor_block_bytes(k_cache)?;
                 let v_blk = tensor_block_bytes(v_cache)?;
                 let ks_blk = k_scales.as_ref().map(tensor_block_bytes).transpose()?;
@@ -1144,20 +1151,21 @@ impl PagedPoolLayer {
     fn validate_offloaded_layer(&self, offloaded: &OffloadedPagedLayer) -> ServeResult<()> {
         match (&self.storage, offloaded) {
             (
-                PagedPoolStorage::Standard {
-                    mode,
-                    k_cache,
-                    v_cache,
-                    k_scales,
-                    v_scales,
-                    ..
-                },
+                PagedPoolStorage::Standard(std_pool),
                 OffloadedPagedLayer::Standard {
                     mode: off_mode,
                     blocks,
                     ..
                 },
             ) => {
+                let StandardPagedPool {
+                    mode,
+                    k_cache,
+                    v_cache,
+                    k_scales,
+                    v_scales,
+                    ..
+                } = std_pool.as_ref();
                 if off_mode != mode {
                     return Err(ServeError::InvalidConfig {
                         reason: "offloaded KV storage mode mismatch on restore",
@@ -1233,15 +1241,16 @@ impl PagedPoolLayer {
     ) -> ServeResult<()> {
         match (&mut self.storage, offloaded) {
             (
-                PagedPoolStorage::Standard {
+                PagedPoolStorage::Standard(std_pool),
+                OffloadedPagedLayer::Standard { blocks, .. },
+            ) => {
+                let StandardPagedPool {
                     k_cache,
                     v_cache,
                     k_scales,
                     v_scales,
                     ..
-                },
-                OffloadedPagedLayer::Standard { blocks, .. },
-            ) => {
+                } = std_pool.as_mut();
                 let k_blk = tensor_block_bytes(k_cache)?;
                 let v_blk = tensor_block_bytes(v_cache)?;
                 let ks_blk = k_scales.as_ref().map(tensor_block_bytes).transpose()?;
@@ -3229,11 +3238,10 @@ impl ComposableKvCache {
                 }
             }
 
-            if any_sparse
-                && self.block_sparse.is_some()
-                && self.paged_pools[layer_idx].block_bounds.is_some()
-            {
-                let bs_cfg = self.block_sparse.unwrap();
+            if let (true, Some(bs_cfg)) = (
+                any_sparse && self.paged_pools[layer_idx].block_bounds.is_some(),
+                self.block_sparse,
+            ) {
                 let mut bt = vec![0i32; b * max_blocks];
                 let mut num_blks = Vec::with_capacity(b);
                 for (bi, &sid) in seq_ids.iter().enumerate() {
@@ -3251,7 +3259,12 @@ impl ComposableKvCache {
                     Cow::Owned(q_p.cast(ctx, ScalarDType::F32)?)
                 };
                 let scores = {
-                    let bounds = self.paged_pools[layer_idx].block_bounds.as_ref().unwrap();
+                    let bounds = self.paged_pools[layer_idx]
+                        .block_bounds
+                        .as_ref()
+                        .ok_or(ServeError::InvalidConfig {
+                            reason: "missing block bounds for block-sparse decode",
+                        })?;
                     quest_block_sparse_scores(
                         ctx,
                         q_f32.as_ref(),

@@ -60,6 +60,17 @@ namespace SynOP.Serve
         Custom = 6u,
     }
 
+    /// <summary>Escalation trigger bitmask matching `SYNOP_SERVE_ESCALATE_*`.</summary>
+    [Flags]
+    public enum EscalationReasonFlags : byte
+    {
+        None = 0,
+        LowConfidence = 1 << 0,
+        NarrowMargin = 1 << 1,
+        HighEntropy = 1 << 2,
+        HighOrdinalDispersion = 1 << 3,
+    }
+
     // ============================================================================
     // Managed Value Structs Mirroring All 23 Layer 5 PODs & Composite Results
     // ============================================================================
@@ -773,6 +784,82 @@ namespace SynOP.Serve
         }
     }
 
+    /// <summary>Managed snapshot of `SynopServeCalibrationMetrics` (56B C99 POD).</summary>
+    public readonly struct CalibrationMetrics
+    {
+        public readonly ulong SampleCount;
+        public readonly double Accuracy;
+        public readonly double MeanConfidence;
+        public readonly double Ece;
+        public readonly double Mce;
+        public readonly double BrierScore;
+        public readonly double Nll;
+
+        internal CalibrationMetrics(SynopServeCalibrationMetrics raw)
+        {
+            SampleCount = raw.SampleCount;
+            Accuracy = raw.Accuracy;
+            MeanConfidence = raw.MeanConfidence;
+            Ece = raw.Ece;
+            Mce = raw.Mce;
+            BrierScore = raw.BrierScore;
+            Nll = raw.Nll;
+        }
+    }
+
+    /// <summary>Managed snapshot of `SynopServeDecisionSummary` (48B C99 POD).</summary>
+    public readonly struct DecisionSummary
+    {
+        public readonly ulong BestIndex;
+        public readonly double Confidence;
+        public readonly double Margin;
+        public readonly double Entropy;
+        public readonly double NormalizedEntropy;
+        public readonly double ExpectedScore;
+
+        internal DecisionSummary(SynopServeDecisionSummary raw)
+        {
+            BestIndex = raw.BestIndex;
+            Confidence = raw.Confidence;
+            Margin = raw.Margin;
+            Entropy = raw.Entropy;
+            NormalizedEntropy = raw.NormalizedEntropy;
+            ExpectedScore = raw.ExpectedScore;
+        }
+    }
+
+    /// <summary>Result returned by `ServeRuntime.ScoreDecisionCandidates()`.</summary>
+    public readonly struct DecisionScoreResult
+    {
+        public readonly double[] Probabilities;
+        public readonly DecisionSummary Summary;
+
+        public DecisionScoreResult(double[] probabilities, DecisionSummary summary)
+        {
+            Probabilities = probabilities;
+            Summary = summary;
+        }
+    }
+
+    /// <summary>Managed snapshot of `SynopServeEscalationResult` (32B C99 POD).</summary>
+    public readonly struct EscalationResult
+    {
+        public readonly bool FastAccepted;
+        public readonly EscalationReasonFlags Reasons;
+        public readonly double Confidence;
+        public readonly double Margin;
+        public readonly double NormalizedEntropy;
+
+        internal EscalationResult(SynopServeEscalationResult raw)
+        {
+            FastAccepted = raw.FastAccepted != 0;
+            Reasons = (EscalationReasonFlags)raw.ReasonBits;
+            Confidence = raw.Confidence;
+            Margin = raw.Margin;
+            NormalizedEntropy = raw.NormalizedEntropy;
+        }
+    }
+
     // ============================================================================
     // Internal UTF-8 Marshaling Helpers
     // ============================================================================
@@ -939,6 +1026,145 @@ namespace SynOP.Serve
             return st == 0u
                 ? SynopResult<ServeCatalogInfo>.Ok(new ServeCatalogInfo(raw))
                 : SynopResult<ServeCatalogInfo>.FromLastError(st);
+        }
+
+        // --- 8. Calibrated Decision Scoring, Statistical Calibration & Escalation Gate ---
+
+        public static unsafe SynopResult<DecisionScoreResult> ScoreDecisionCandidates(
+            ReadOnlySpan<double> rawLogScores,
+            double temperature = 1.0,
+            ReadOnlySpan<double> ordinalLevels = default)
+        {
+            if (!ordinalLevels.IsEmpty && ordinalLevels.Length != rawLogScores.Length)
+            {
+                return SynopResult<DecisionScoreResult>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "ordinalLevels length must match rawLogScores length"
+                );
+            }
+            double[] probs = rawLogScores.Length > 0
+                ? new double[rawLogScores.Length]
+                : Array.Empty<double>();
+            SynopServeDecisionSummary raw = default;
+            fixed (double* pScores = rawLogScores)
+            fixed (double* pOrd = ordinalLevels)
+            fixed (double* pProbs = probs)
+            {
+                uint st = NativeMethodsServe.synop_serve_score_decision_candidates(
+                    pScores,
+                    (nuint)rawLogScores.Length,
+                    temperature,
+                    ordinalLevels.IsEmpty ? null : pOrd,
+                    pProbs,
+                    &raw
+                );
+                return st == 0u
+                    ? SynopResult<DecisionScoreResult>.Ok(new DecisionScoreResult(probs, new DecisionSummary(raw)))
+                    : SynopResult<DecisionScoreResult>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<CalibrationMetrics> ComputeCalibrationMetrics(
+            ReadOnlySpan<double> probsFlat,
+            nuint numSamples,
+            nuint numClasses,
+            ReadOnlySpan<nuint> targets,
+            nuint numBins = 10)
+        {
+            if (numClasses > 0 && (ulong)numSamples > ulong.MaxValue / (ulong)numClasses)
+            {
+                return SynopResult<CalibrationMetrics>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "numSamples * numClasses overflow"
+                );
+            }
+            if ((ulong)numSamples * (ulong)numClasses != (ulong)probsFlat.Length ||
+                (ulong)targets.Length != (ulong)numSamples)
+            {
+                return SynopResult<CalibrationMetrics>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "compute_calibration_metrics shape mismatch"
+                );
+            }
+            SynopServeCalibrationMetrics raw = default;
+            fixed (double* pProbs = probsFlat)
+            fixed (nuint* pTargets = targets)
+            {
+                uint st = NativeMethodsServe.synop_serve_compute_calibration_metrics(
+                    pProbs,
+                    numSamples,
+                    numClasses,
+                    pTargets,
+                    numBins,
+                    &raw
+                );
+                return st == 0u
+                    ? SynopResult<CalibrationMetrics>.Ok(new CalibrationMetrics(raw))
+                    : SynopResult<CalibrationMetrics>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<double> FitTemperatureNewton(
+            ReadOnlySpan<double> logitsFlat,
+            nuint numSamples,
+            nuint numClasses,
+            ReadOnlySpan<nuint> targets,
+            nuint maxIters = 64)
+        {
+            if (numClasses > 0 && (ulong)numSamples > ulong.MaxValue / (ulong)numClasses)
+            {
+                return SynopResult<double>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "numSamples * numClasses overflow"
+                );
+            }
+            if ((ulong)numSamples * (ulong)numClasses != (ulong)logitsFlat.Length ||
+                (ulong)targets.Length != (ulong)numSamples)
+            {
+                return SynopResult<double>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "fit_temperature_newton shape mismatch"
+                );
+            }
+            double temperature = 0.0;
+            fixed (double* pLogits = logitsFlat)
+            fixed (nuint* pTargets = targets)
+            {
+                uint st = NativeMethodsServe.synop_serve_fit_temperature_newton(
+                    pLogits,
+                    numSamples,
+                    numClasses,
+                    pTargets,
+                    maxIters,
+                    &temperature
+                );
+                return st == 0u
+                    ? SynopResult<double>.Ok(temperature)
+                    : SynopResult<double>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<EscalationResult> EvaluateEscalationGate(
+            ReadOnlySpan<double> probs,
+            double minConfidence = 0.75,
+            double minMargin = 0.20,
+            double maxNormalizedEntropy = 0.60)
+        {
+            SynopServeEscalationResult raw = default;
+            fixed (double* pProbs = probs)
+            {
+                uint st = NativeMethodsServe.synop_serve_evaluate_escalation_gate(
+                    pProbs,
+                    (nuint)probs.Length,
+                    minConfidence,
+                    minMargin,
+                    maxNormalizedEntropy,
+                    &raw
+                );
+                return st == 0u
+                    ? SynopResult<EscalationResult>.Ok(new EscalationResult(raw))
+                    : SynopResult<EscalationResult>.FromLastError(st);
+            }
         }
     }
 

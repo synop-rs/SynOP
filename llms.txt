@@ -1,12 +1,12 @@
 # SynOP
 
-> Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, high-throughput serving, universal RL, deep diagnostics, and cross-framework central-hub transpilation framework engineered for compile-time NULL / NaN / Inf elimination and 100% 6-language native parity.
+> Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, high-throughput serving, universal RL, calibrated System-1 decisions, deep diagnostics, and cross-framework central-hub transpilation framework engineered for compile-time NULL / NaN / Inf elimination and 100% 7-language native parity.
 
 ## Live Verified System Metrics
 - Workspace Crates: 22 (12 `#![forbid(unsafe_code)]` pure-Rust crates)
-- Core Operator Schema (`synop-opschema`): 63 core ops with 6-language SSOT codegen
-- Pure C99 FFI ABI (`libsynop_ffi`): 1817 symbols, 180 fixed-layout `#[repr(C)]` PODs
-- Live Universal RL & Distillation Trainers: 9 across 7 modality families (6-language callback parity)
+- Core Operator Schema (`synop-opschema`): 63 core ops with 6-target SSOT codegen (7 host languages incl. Go cgo)
+- Pure C99 FFI ABI (`libsynop_ffi`): 1836 symbols, 184 fixed-layout `#[repr(C)]` PODs
+- Live Universal RL & Post-Training Trainers: 23 across RL, SFT, Alignment & Distillation (7-language parity)
 - SynOP Central Hub Transpiler (`synop-translate`): 7 target dialects, 20 HuggingFace model types, 58 canonical source-rewrite ops
 
 ## Multilingual Documentation Portals (6 Languages)
@@ -18,20 +18,37 @@
 - [中文 (Chinese)](https://synop-rs.github.io/SynOP/zh/)
 
 ## Developer Guides
-- [01. Getting Started & Build Matrix](https://synop-rs.github.io/SynOP/guides/01-getting-started.html): Toolchains, quickstarts, build & test commands across 6 languages
+- [01. Getting Started & Build Matrix](https://synop-rs.github.io/SynOP/guides/01-getting-started.html): Toolchains, quickstarts, build & test commands across 7 host languages
 - [02. Safety & Numeric Integrity](https://synop-rs.github.io/SynOP/guides/02-safety-and-numeric-integrity.html): Compile-time NULL/NaN/Inf elimination, TypedTensor<S>, VerifiedGrads
 - [03. Core Stack: HAL, Compute & Domains](https://synop-rs.github.io/SynOP/guides/03-core-stack-compute-nn-domains.html): 13-row OS PAL, FlashAttn 1-4, Quant, FSDP2, Autograd, NN, SNN, GNN, Vision, Audio, 3D
 - [04. Models & High-Throughput Serving](https://synop-rs.github.io/SynOP/guides/04-models-and-serving.html): 31+ model families, tokenizers, Paged KV, Prefix Radix Cache, Multi-LoRA, Speculative Decoding
-- [05. Universal RL & Post-Training](https://synop-rs.github.io/SynOP/guides/05-universal-rl-and-post-training.html): 20 live callback-bridged RL/distillation trainers across LLM, Diffusion, Video, Audio-LM & Control
+- [05. Universal RL & Post-Training](https://synop-rs.github.io/SynOP/guides/05-universal-rl-and-post-training.html): 23 live post-training & RL trainers (RLVR, Agentic, MAPPO, Robotics, RLCD, Diffusion, Video, Audio-LM & Control)
 - [06. Deep Diagnostics Suite](https://synop-rs.github.io/SynOP/guides/06-deep-diagnostics-suite.html): JacobianLens SVD/Hutchinson, 4-mode GradientChecker, NormChecker, SVG-HTML DiagnosticsSuite
 - [07. SynOP Central Hub Transpiler](https://synop-rs.github.io/SynOP/guides/07-synop-central-hub-transpiler.html): Hub-and-Spoke N->SynOP->N transpiler, 11 HF families, WeightTranslator & Hybrid AST SourceRewriter
-- [08. Polyglot Interop & Engines](https://synop-rs.github.io/SynOP/guides/08-polyglot-interop-and-engines.html): C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR & iOS
+- [08. Polyglot Interop & Engines](https://synop-rs.github.io/SynOP/guides/08-polyglot-interop-and-engines.html): C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Go cgo, Android AAR & iOS
 - [09. What Is HAL? Hardware Abstraction Layer](https://synop-rs.github.io/SynOP/guides/09-what-is-hal-and-hardware-abstraction.html): Runtime dlopen OS PAL, zero-NULL DeviceBacking, CPU/CUDA/ROCm/Metal/Vulkan/TPU & OOT NPU
 - [10. Model I/O (GGUF/Safetensors), HF Accelerate & Benchmarks](https://synop-rs.github.io/SynOP/guides/10-model-io-hf-acceleration-and-benchmarks.html): GGUF & Safetensors primary I/O (with .pt/.pth/.bin/.h5 import), synop.accelerate, accel(), 470+ PyTorch APIs & 7-Gen HW
 
+## Core Concept Guides
+- [What Is OS PAL & Runtime dlopen?](https://synop-rs.github.io/SynOP/concepts/os-pal-and-dynamic-dlopen.html): Why SynOP compiles with zero vendor SDKs, discovers GPU drivers dynamically, guards fork(), and jails file paths.
+- [What Are Typestates & Physical NULL/NaN/Inf Elimination?](https://synop-rs.github.io/SynOP/concepts/compile-time-typestates-and-numeric-safety.html): How zero-byte PhantomData markers, domain scalars, 4B DeviceNumericStatus, and affine VerifiedGrads prevent silent bugs.
+- [What Are Quantization Codecs, TurboQuant & Keyed Philox PRNG?](https://synop-rs.github.io/SynOP/concepts/quantization-and-philox-determinism.html): How 33 ScalarDTypes, 9 FP8 formats, 26 block-quant schemes, Philox-rotated TurboQuant (Lloyd-Max + 1-bit QJL), and counter-based Philox 4x32-10 ensure bit-exact runs.
+- [What Is DenseTensor & CachingAllocator?](https://synop-rs.github.io/SynOP/concepts/dense-tensor-and-caching-allocator.html): How power-of-two buffer pooling, RAII PooledBuffer, strides, broadcasting, and ComputeContext eliminate allocator thrashing.
+- [Sequence Mixing & Attention Architectures](https://synop-rs.github.io/SynOP/concepts/sequence-mixing-and-attention.html): Unified SequenceMixer design spanning Softmax/FlashAttention (GQA/MLA/RoPE), O(1)-state Linear Attention (DeltaNet/GDN/KDA/Mamba-2 SSD), SSMs, and vision/multimodal/3D geometric attention.
+- [Multimodal Generation & Domain Extension Architectures](https://synop-rs.github.io/SynOP/concepts/multimodal-and-domain-architectures.html): How SynOP unifies image/video/audio generation (MMDiT, CausalConv3d, Conformer, Snake), 3DGS/HashGrid NeRF, protein SE(3) IPA/Triangle, and GNNs on one core.
+- [Distributed Parallelism, DeviceMesh & FSDP2](https://synop-rs.github.io/SynOP/concepts/distributed-parallelism-and-fsdp2.html): Composable N-D parallelism over DeviceMesh and DTensor: FSDP2/HSDP, Tensor/Sequence, Ring & Ulysses Context Parallel, MoE Expert Parallel, 1F1B Pipeline, and dynamic NCCL.
+- [Hardware, CUDA & NCCL DType Compatibility Guard](https://synop-rs.github.io/SynOP/concepts/hardware-dtype-compatibility-guard.html): How SynOP prevents PTX/NCCL DType crashes across GPU generations (Volta to Blackwell, ROCm, Metal), toolkit versions, and heterogeneous clusters.
+- [What Is Eager Tape Autograd vs Static SSA IrGraph?](https://synop-rs.github.io/SynOP/concepts/eager-tape-vs-static-ssa-graph.html): When to use dynamic reverse-mode Tape/VJP vs compiled SSA IrGraph with DCE, CSE, fusion, static memory planning, and CUDA Graphs.
+- [What Are Paged KV Cache & Radix Prefix Reuse?](https://synop-rs.github.io/SynOP/concepts/paged-kv-and-radix-prefix-cache.html): How block-paged KV pools (including 3/4-bit TurboQuant KV layouts) eliminate fragmentation and radix trees safely share system prompts across concurrent requests.
+- [What Are Zero-Pickle Safetensors & GGUF Formats?](https://synop-rs.github.io/SynOP/concepts/zero-pickle-safetensors-and-gguf.html): Why SynOP parses Safetensors v1 and GGUF v3 headers safely in pure Rust with strict bounds, alignment, and non-finite checks.
+- [What Is Hub-and-Spoke IR vs Surgical AST Rewriting?](https://synop-rs.github.io/SynOP/concepts/hub-and-spoke-ir-vs-ast-rewriter.html): Why N->SynOP->N replaces 42 pairwise bridges with 14 spokes, and when mode='auto' chooses Canonical IR vs the 58-op AST rewriter.
+- [Diagnostics Suite: Gradient Health, Numeric Safety & JacobianLens](https://synop-rs.github.io/SynOP/concepts/diagnostics-and-safety.html): Unified control across gradient explosion/vanishing, LLM logit entropy/overflow, DType conflicts, unsupported GPU ISAs, OS fallbacks, and JacobianLens.
+- [Multi-Language Support & Cross-Language ABI](https://synop-rs.github.io/SynOP/concepts/multi-language-abi.html): How SynOP shares one Rust core across 6 programming languages via a cross-language C99 ABI, PanicFirewall, 1032B ErrorSlot, and 4-layer POD proofs (180 PODs).
+- [Calibrated System-1 Decisions & RLCD](https://synop-rs.github.io/SynOP/concepts/calibrated-decisions-and-rlcd.html): Prefix-free CandidateSuffixTrie scoring, DecisionPrimitive, Newton-Raphson TemperatureScaler, EscalationPolicy gating, and Layer 6 proper-scoring RLCD.
+
 ## Machine-Readable AI & API Artifacts
 - [Full Single-File LLM Reference (llms-full.txt)](https://synop-rs.github.io/SynOP/llms-full.txt): Complete guides, safety contracts, APIs, and examples in one context file
-- [Zero-Drift API & FFI Catalog (synop-api-catalog.json)](https://synop-rs.github.io/SynOP/synop-api-catalog.json): All 22 crates, 63 core ops, 1817 C99 symbols, 180 PODs, 9 RL trainers, and 58 rewrite ops
+- [Zero-Drift API & FFI Catalog (synop-api-catalog.json)](https://synop-rs.github.io/SynOP/synop-api-catalog.json): All 22 crates, 63 core ops, 1836 C99 symbols, 184 PODs, 23 RL trainers, and 58 rewrite ops
 - [Section-Chunked RAG Dataset (synop-rag-chunks.jsonl)](https://synop-rs.github.io/SynOP/synop-rag-chunks.jsonl): Pre-chunked JSONL sections with URLs and token estimates
 - [Interactive API Explorer](https://synop-rs.github.io/SynOP/api-explorer.html): Browser filter across all FFI symbols, PODs, ops, RL trainers, and rewrite rules
 - [Rustdoc API Reference](https://synop-rs.github.io/SynOP/rustdoc/synop/index.html): Full 22-crate Rust API documentation

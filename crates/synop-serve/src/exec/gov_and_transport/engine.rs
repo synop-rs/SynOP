@@ -289,11 +289,11 @@ impl ServingEngine {
                     .or_else(|| req.prompt_tokens.last().copied())
                     .unwrap_or(1);
                 let mut x_vals = vec![0.0f32; hidden_dim];
-                for d in 0..hidden_dim {
+                for (d, slot) in x_vals.iter_mut().enumerate() {
                     let phase = ((last_tok as usize * 37 + d * 13 + prev_gen.len() * 7) % 103)
                         as f32
                         / 100.0;
-                    x_vals[d] = phase - 0.5;
+                    *slot = phase - 0.5;
                 }
                 let x_t = DenseTensor::from_f32_slice(ctx, &[1, hidden_dim as i64], &x_vals)?;
                 let logits_t = self.runtime.forward_dag_for_adapter(

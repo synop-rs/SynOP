@@ -53,6 +53,7 @@ pub struct SymbolicJitExecutor {
 impl SymbolicJitExecutor {
     /// Compiles `raw_graph` with generalized DAG fusion and installs symbolic leading-dimension
     /// guards via `sym_engine` (`sym_rows_var`).
+    #[allow(clippy::too_many_arguments)]
     pub fn compile(
         ctx: Arc<ComputeContext>,
         mut raw_graph: IrGraph,

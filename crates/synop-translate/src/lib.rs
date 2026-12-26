@@ -103,6 +103,9 @@ impl HubTranslationReceipt {
     }
 }
 
+/// Mapping from each target dialect to its emitted source artifact and weight remapping plan.
+pub type DialectArtifactMap = BTreeMap<FrameworkDialect, (EmittedArtifact, WeightRemapPlan)>;
+
 /// High-level SynOP Central Hub orchestrator: every cross-framework translation passes through
 /// `SynopCanonicalModel` + `DialectVerifier` + `WeightTranslator` + `CodeEmitter`.
 pub struct SynopTranslationHub;
@@ -148,7 +151,7 @@ impl SynopTranslationHub {
     ) -> TranslateResult<(
         SynopCanonicalModel,
         VerificationReport,
-        BTreeMap<FrameworkDialect, (EmittedArtifact, WeightRemapPlan)>,
+        DialectArtifactMap,
     )> {
         let verification = DialectVerifier::purify_and_verify(&mut model)?;
         if !verification.passed {

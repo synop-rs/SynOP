@@ -716,9 +716,9 @@ pub fn repack_awq_k_major_to_n_major(
         let k_shift = (k & 7) * 4;
         for nw in 0..n_words {
             let nibs = AwqInt4Codec::unpack_word(src_qw[k * n_words + nw]);
-            for j in 0..8 {
+            for (j, &nib) in nibs.iter().enumerate() {
                 let n = nw * 8 + j;
-                dst_qw[n * k_words + kw] |= ((nibs[j] & 0x0F) as u32) << k_shift;
+                dst_qw[n * k_words + kw] |= ((nib & 0x0F) as u32) << k_shift;
             }
         }
     }
@@ -731,9 +731,9 @@ pub fn repack_awq_k_major_to_n_major(
         }
         for nw in 0..n_words {
             let z_nibs = AwqInt4Codec::unpack_word(src_qz[g * n_words + nw]);
-            for j in 0..8 {
+            for (j, &znib) in z_nibs.iter().enumerate() {
                 let n = nw * 8 + j;
-                dst_qz[n * qz_words_out + gw] |= ((z_nibs[j] & 0x0F) as u32) << g_shift;
+                dst_qz[n * qz_words_out + gw] |= ((znib & 0x0F) as u32) << g_shift;
             }
         }
     }
@@ -819,9 +819,9 @@ pub fn repack_gptq_col_packed_to_n_major(
                 let g_shift = (g & 7) * 4;
                 for nw in 0..n_words {
                     let nibs = GptqInt4Codec::unpack_word_seq(src_qz[g * n_words + nw]);
-                    for j in 0..8 {
+                    for (j, &nib) in nibs.iter().enumerate() {
                         let n = nw * 8 + j;
-                        let z = codec.decode_zero_nibble(nibs[j]) as u32;
+                        let z = codec.decode_zero_nibble(nib) as u32;
                         dst_qz[n * qz_words_out + gw] |= (z & 0x0F) << g_shift;
                     }
                 }

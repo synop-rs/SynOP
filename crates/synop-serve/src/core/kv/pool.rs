@@ -19,6 +19,9 @@ const GEN_MASK: u64 = 0x0FFF << GEN_SHIFT;
 const FLAG_PREFIX_CACHED: u64 = 1 << 60;
 const FLAG_DEFERRED_RECLAIM: u64 = 1 << 61;
 
+/// Host swap staging payload for one preempted KV page: `(k_values, v_values)`.
+type HostSwapPage = (Vec<f32>, Vec<f32>);
+
 /// Physical paged KV slab pool backed by real CPU/GPU `DenseTensor` K/V buffers (1x boot slab).
 pub struct PagedKvPool {
     device: DeviceHandle,
@@ -32,7 +35,7 @@ pub struct PagedKvPool {
     k_pages: RwLock<Vec<Option<DenseTensor>>>,
     v_pages: RwLock<Vec<Option<DenseTensor>>>,
     /// Host swap staging buffer for `SwapToHostPinned` preemption (blocked while `dma_pin > 0`).
-    host_swap: Mutex<HashMap<u32, (Vec<f32>, Vec<f32>)>>,
+    host_swap: Mutex<HashMap<u32, HostSwapPage>>,
     next_swap_slot: AtomicU32,
 }
 

@@ -1,6 +1,6 @@
 # SynOP — Complete AI Reference (`llms-full.txt`)
 
-Generated UTC: 2026-12-25T12:39:32Z | Workspace Crates: 22 | C99 FFI Symbols: 1817 | PODs: 180 | Core Ops: 63 | Live RL Trainers: 9
+Generated UTC: 2026-12-26T05:12:26Z | Workspace Crates: 22 | C99 FFI Symbols: 1836 | PODs: 184 | Core Ops: 63 | Live RL Trainers: 23
 
 ## 22-Crate Workspace Inventory
 - `synop` (.): Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
@@ -26,16 +26,30 @@ Generated UTC: 2026-12-25T12:39:32Z | Workspace Crates: 22 | C99 FFI Symbols: 18
 - `synop-ffi` (crates/synop-ffi): Pure C99 ABI + PanicFirewall + C++20 RAII bridge for SynOP | internal_deps=[synop, synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
 - `synop-node` (crates/synop-node): Pure C Node-API v9 (napi-rs) native addon for SynOP TypeScript/JavaScript (@synop-rs/synop) | internal_deps=[synop, synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
 
-## 20 Live RL & Distillation Trainers
+## 23 Live Post-Training & RL Trainers
 - `AudioLmGrpoTrainer` (family: `audio_lm`)
 - `DqnTrainer` (family: `control`)
 - `EnvPpoTrainer` (family: `control`)
 - `SacTrainer` (family: `control`)
 - `FlowGrpoTrainer` (family: `diffusion`)
+- `AgenticGrpoTrainer` (family: `llm`)
 - `GrpoTrainer` (family: `llm`)
 - `PpoTrainer` (family: `llm`)
+- `MappoTrainer` (family: `multi_agent`)
+- `RoboticsChunkPpoTrainer` (family: `robotics`)
 - `VideoGrpoTrainer` (family: `video`)
 - `DreamerTrainer` (family: `world`)
+- `SftTrainer` (family: `supervised`)
+- `AudioLmDpoTrainer` (family: `alignment`)
+- `DiffusionDpoTrainer` (family: `alignment`)
+- `DpoTrainer` (family: `alignment`)
+- `RewardTrainer` (family: `alignment`)
+- `AudioLmOpdTrainer` (family: `distill`)
+- `DmdTrainer` (family: `distill`)
+- `OpdTrainer` (family: `distill`)
+- `ReflTrainer` (family: `distill`)
+- `ScmTrainer` (family: `distill`)
+- `SelfForcingVideoTrainer` (family: `distill`)
 
 ## SynOP Central Hub Transpiler (`synop-translate`)
 - Target Dialects (7): synop_rust, synop_python, pytorch, huggingface, jax_flax_linen, jax_flax_nnx, jax_pure
@@ -48,20 +62,20 @@ SOURCE: docs/guides/01-getting-started.md — 01. Getting Started & Build Matrix
 
 # 01 — Getting Started & Multi-Language Build Matrix
 
-- **Goal** | Build, verify, and run SynOP across Rust, Python, TypeScript, C99/C++20, UE5, C#/Unity, and Java 23/KMP/Mobile.
+- **Goal** | Build, verify, and run SynOP across **7 host languages** (Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/KMP, Go) plus UE5, Android, and iOS.
 - **Order** | Architecture & SSOT pipeline -> Clone & host-language build -> First runnable program -> Deep reference tables.
-- **Guarantee** | One pure-Rust 22-crate engine, 63 SSOT core ops generated for 6 languages, and shared compile-time numeric safety.
+- **Guarantee** | One pure-Rust 22-crate engine, 63 SSOT core ops generated for 6 schema targets (consumed directly by Go via cgo), and shared compile-time numeric safety.
 
 ---
 
 ## 1. Architecture & SSOT Pipeline
 
-Every language binding and game-engine plugin calls the same 22-crate Rust execution engine. `synop-opschema` defines the canonical 63 core operators and 14 domain op specs, and `synop-xtask` emits synchronized ABI artifacts for all six host targets.
+Every language binding and game-engine plugin calls the same 22-crate Rust execution engine. `synop-opschema` defines the canonical 63 core operators and 14 domain op specs, `synop-xtask` emits synchronized ABI artifacts under `generated/`, and `libsynop_ffi` exposes the C99 ABI to C++, C#, Java/KMP, and Go (`cgo`).
 
 ```mermaid
 flowchart TD
     subgraph S1 ["1. Foundation & SSOT Schema (#![no_std] · 2 Crates)"]
-        DTYPE["synop-dtype<br/>FP8 · 17 Quant · Scalars · PhiloxRng"]:::copper
+        DTYPE["synop-dtype<br/>FP8 · 26 Quant · Scalars · PhiloxRng"]:::copper
         SCHEMA["synop-opschema<br/>64B OpDescriptor · 63 Core Ops"]:::copper
     end
 
@@ -77,9 +91,9 @@ flowchart TD
         GEN["generated/ SSOT Artifacts<br/>include · py · ts · csharp · java · kt"]:::copper
     end
 
-    subgraph S4 ["4. Six Host Languages & Game / Mobile Engines"]
+    subgraph S4 ["4. Seven Host Languages & Game / Mobile Engines"]
         H1["Rust · Python · TypeScript<br/>Cargo · maturin · Node-API v9"]:::copper
-        H2["C99 / C++20 · Unreal Engine 5<br/>-fno-exceptions · SynOP.uplugin"]:::copper
+        H2["C99 / C++20 · UE5 · Go (cgo)<br/>-fno-exceptions · libsynop_ffi"]:::copper
         H3["C#/Unity · Java 23 / KMP<br/>IL2CPP UPM · Panama · AAR/iOS"]:::copper
     end
 
@@ -102,8 +116,8 @@ flowchart TD
 #### [ZERO-DEP CORE] 22 Self-Contained Workspace Crates
 FP8/GGUF quantization, BLIS GEMM, autograd, neural layers, serving, diagnostics, and the cross-framework transpiler ship with zero external runtime dependencies.
 
-#### [SSOT CODEGEN] One Schema, Six Languages
-`synop-opschema` defines 63 core operators; `synop-xtask` deterministically generates synchronized headers and op tables under `generated/{include,python,ts,csharp,java,kotlin}`.
+#### [SSOT CODEGEN] One Schema, Seven Host Languages
+`synop-opschema` defines 63 core operators; `synop-xtask` deterministically generates synchronized headers and op tables under `generated/{include,python,ts,csharp,java,kotlin}`, while Go (`go/synop`) compiles directly against `generated/include/synop_abi.h` and `cpp/include/synop/synop_c*.h` via cgo.
 
 #### [SAFETY FIRST] Shared Compile-Time Invariants
 Numeric finiteness (`TypedTensor<S>`), physical NULL exclusion (`DeviceBacking`), and FFI panic firewalls hold identically across every binding — see [02 — Safety & Numeric Integrity](02-safety-and-numeric-integrity.md).
@@ -242,18 +256,29 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 ./scripts/pack_ios_xcframework.sh   # Outputs ios/build/SynOPFFI.xcframework
 ```
 
+#### Go (cgo)
+`go/` (`github.com/synop-rs/SynOP/go`, package `go/synop`) links directly against `libsynop_ffi` and `cpp/include/synop/synop_c*.h` via standard Go 1.22+ `cgo` (`CGO_ENABLED=1`).
+
+```bash
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+cd go && CUDA_VISIBLE_DEVICES= go test -v ./...
+```
+
+For standalone Go binaries outside `go test`, point the runtime linker at `target/debug` (or `target/release`) via `LD_LIBRARY_PATH=$PWD/target/debug` (Linux) or `DYLD_LIBRARY_PATH=$PWD/target/debug` (macOS).
+
 #### 3. Run CI Verification Gates
 
 Execute the relevant workspace gates before opening a pull request or cutting a release.
 
 - [ ] **Rust Core & Safety**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math`
 - [ ] **Diagnostics & Transpiler**: `CUDA_VISIBLE_DEVICES= RUSTFLAGS="-D warnings" cargo test -p synop-inspect -p synop-translate`
-- [ ] **SSOT 6-Language Codegen**: `CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
+- [ ] **SSOT 6-Target Codegen**: `CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
 - [ ] **Python Suite**: `CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv && CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/`
 - [ ] **TypeScript Suite**: `CUDA_VISIBLE_DEVICES= cargo build -p synop-node && node ts/scripts/stage-native.mjs && (cd ts && CUDA_VISIBLE_DEVICES= npm test)`
 - [ ] **C99 & C++20 (`-fno-exceptions -fno-rtti`)**: `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && cmake -S cpp -B cpp/build && cmake --build cpp/build -j && ctest --test-dir cpp/build --output-on-failure`
 - [ ] **C# / .NET**: `CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln`
 - [ ] **Java 23 / KMP**: `CUDA_VISIBLE_DEVICES= gradle -p jvm check`
+- [ ] **Go (cgo)**: `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && (cd go && CUDA_VISIBLE_DEVICES= go test -v ./...)`
 
 ---
 
@@ -446,6 +471,56 @@ public final class QuickStart {
 // probs = [1.0, 0.0, 0.26894143, 0.7310586]
 ```
 
+#### Go (cgo)
+Idiomatic Go RAII (`defer t.Close()`) with compile-time `FiniteTensor` / `MaskSafeTensor` safety transitions over `libsynop_ffi`.
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/synop-rs/SynOP/go/synop"
+)
+
+func main() {
+	// 1. Allocate proven-Finite attention scores [2, 2] and causal MaskSafe mask [2, 2].
+	fin, err := synop.NewFiniteTensorFromFloat32([]float32{1.0, 2.0, 0.5, 1.5}, []int64{2, 2})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer fin.Close()
+
+	mask, err := synop.CausalMaskF32(2)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer mask.Close()
+
+	// 2. Transition FiniteTensor + MaskSafeTensor -> MaskSafeTensor -> FiniteTensor via softmax.
+	masked, err := synop.ApplyAdditiveMask(fin, mask)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer masked.Close()
+
+	probs, err := masked.SoftmaxMaskSafe()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer probs.Close()
+
+	vals, err := probs.ToFloat32()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("probs = %v\n", vals)
+}
+// Expected output:
+// probs = [1 0 0.26894143 0.7310586]
+```
+
 ---
 
 ## 4. Deep Reference
@@ -460,6 +535,7 @@ public final class QuickStart {
 | **Unreal Engine 5** | UE 5.3+ (C++20) | `./scripts/pack_unreal_plugin.sh` | `unreal/Plugins/SynOP/` |
 | **C# / .NET / Unity** | .NET 8 SDK (`netstandard2.1` + `net8.0`), Unity 2022.3+ | `dotnet test csharp/SynOP.sln` + `./scripts/pack_unity_upm.sh` | `SynOP.dll` & UPM `unity/Packages/com.synop.runtime/` |
 | **Java / KMP / Mobile** | JDK 23 (Panama FFM), Gradle 8.12+, Android NDK / Xcode | `gradle -p jvm check` + `pack_android_aar.sh` / `pack_ios_xcframework.sh` | Maven JARs, Android `jniLibs` AAR, iOS `SynOPFFI.xcframework` |
+| **Go (cgo)** | Go 1.22+ (`CGO_ENABLED=1`) + GCC / Clang | `cargo build -p synop-ffi && (cd go && go test -v ./...)` | Go module `github.com/synop-rs/SynOP/go` (`go/synop`) |
 
 ### Workspace Directory Layout
 ```text
@@ -475,11 +551,12 @@ SynOP/
 ├── unity/Packages/com.synop.runtime/  # Unity UPM package (Mono + IL2CPP AOT)
 ├── unreal/Plugins/SynOP/              # Unreal Engine 5.3+ native plugin (`SynOP.uplugin`)
 ├── jvm/                               # `synop-java` (JDK 23 Panama FFM), `synop-jni`, `synop-kmp`, `synop-android`
+├── go/                                # Go module (`github.com/synop-rs/SynOP/go`, `go/synop` cgo bindings on `libsynop_ffi`)
 ├── ios/                               # `module.modulemap` & iOS XCFramework build output
-├── generated/                         # SSOT 6-language schema artifacts (`include`, `python`, `ts`, `csharp`, `java`, `kotlin`)
+├── generated/                         # SSOT 6-target schema artifacts (`include`, `python`, `ts`, `csharp`, `java`, `kotlin`)
 ├── scripts/                           # `pack_unreal_plugin.sh`, `pack_unity_upm.sh`, `pack_android_aar.sh`, `pack_ios_xcframework.sh`
 ├── tests/python/                      # Pytest suite (core, diagnostics, RL trainers, translate parity)
-└── docs/guides/                       # Engineering manuals 01–08
+└── docs/guides/                       # Engineering manuals 01–10 & `docs/concepts/`
 ```
 
 ### Setup Troubleshooting Matrix
@@ -488,7 +565,8 @@ SynOP/
 | Tests accidentally allocate GPU memory on a busy server | `CUDA_VISIBLE_DEVICES` not cleared | Prefix commands with `CUDA_VISIBLE_DEVICES=` to force CPU-only execution. |
 | `maturin develop` fails to find Python or uses system `pip` | Missing `--uv` flag or wrong venv | Run `.venv/bin/maturin develop --uv` after creating `.venv` via `uv venv --python 3.11 .venv`. |
 | `ts/npm test` fails with `Cannot find module '.../synop_node.node'` | Native addon built but not staged | Run `cargo build -p synop-node && node ts/scripts/stage-native.mjs` (use `SYNOP_PROFILE=release` for release builds). |
-| C++/C#/Java cannot load `libsynop_ffi.so` at runtime | Shared library not built or not on loader path | Run `cargo build -p synop-ffi`; for custom binaries outside CTest, set `LD_LIBRARY_PATH=$PWD/target/debug` (Linux) or `DYLD_LIBRARY_PATH` (macOS). |
+| C++/C#/Java/Go cannot load `libsynop_ffi.so` at runtime | Shared library not built or not on loader path | Run `cargo build -p synop-ffi`; for custom binaries outside CTest, set `LD_LIBRARY_PATH=$PWD/target/debug` (Linux) or `DYLD_LIBRARY_PATH` (macOS). |
+| `cd go && go test ./...` fails with `cgo: C compiler not found` or disabled cgo | `CGO_ENABLED=0` or missing C toolchain | Export `CGO_ENABLED=1` and install GCC or Clang before running `go test -v ./...`. |
 | CMake cannot find `synop_ffi` after `--release` build | `SYNOP_FFI_LIB_DIR` defaults to `target/debug` | Reconfigure with `cmake -S cpp -B cpp/build -DSYNOP_FFI_LIB_DIR=$PWD/target/release`. |
 | `gradle -p jvm check` hits OOM, wrong JDK, or Panama error | JDK < 23 active or tight daemon heap | Point `JAVA_HOME` to JDK 23 and run `GRADLE_OPTS="-Xmx2g -Dorg.gradle.daemon=false" gradle -p jvm check`. |
 | `synop-xtask -- codegen --check` fails | `synop-opschema` changed without regenerating | Run `cargo run -p synop-xtask -- codegen` and commit the updated files under `generated/`. |
@@ -1080,6 +1158,17 @@ $$
 \text{Total Bytes} = \frac{N_{\text{params}}}{\text{block\_elements}} \times \left(\text{data\_block\_bytes} + \text{per\_block\_scale\_bytes}\right)
 $$
 
+### Layer 1 Quantized Linear & Fused Decode Kernels (GGUF, Group-INT4, FP8 & Micro-Ops)
+
+Layer 1 (`synop-compute::quant_linear_ops` and `synop-compute::kernels::fused_decode_{cpu,cuda}`) provides model-agnostic packers, dequantizers, fused quantized linear projections, and single-launch decode micro-ops across CPU, CUDA NVRTC/`cuBLASLt`, and C99 FFI (`synop_c_compute.h`):
+
+| Kernel Family | Entrypoints (`synop-compute` / `synop_c_compute.h`) | Wire Layout & Dispatch Mechanics |
+| :--- | :--- | :--- |
+| **Block-Quantized GGUF Linear** | `pack_gguf_{q4_0,q8_0,q4_k,q6_k}`, `dequantize_gguf_blocks`, `quantized_linear_gguf` (`synop_compute_gguf_*`) | Supports `Q4_0` (`18B/32e`, MSE-optimal scale refinement), `Q8_0` (`34B/32e`), `Q4_K` (`144B/256e`), and `Q6_K` (`210B/256e`). CUDA runs warp-cooperative decode (`synop_gguf_*_linear`) for `M < 4` and automatically switches to register-tiled `TILE_M = 8` prefill GEMM (`synop_gguf_*_linear_tile8`) for `M >= 4`. |
+| **AutoAWQ / GPTQ `Group-INT4`** | `pack_group_int4_weights`, `pack_group_int4_weights_symmetric`, `repack_awq_k_major_to_n_major`, `repack_gptq_col_packed_to_n_major`, `quantized_linear_group_int4` (`synop_compute_group_int4_*`) | Canonical N-major layout (`qweight_u32 [N, K/8]` LSB-first nibbles, `scales [N, K/G]`, optional `qzeros_u32 [N, ceil((K/G)/8)]` or symmetric `zero_point = 8`). Load-time repackers eliminate inference-time transposition; CUDA selects `TILE_M = 8` prefill GEMM (`synop_group_int4_linear_tile8`) when `M >= 4`. |
+| **Native `FP8` Scaled Linear** | `cuda_fp8_scaled_linear` / `cpu_fp8_scaled_linear` (`synop_compute_quantize_fp8_e4m3`, `synop_compute_fp8_scaled_linear`) | On SM89+ (`M >= 16`, `N % 16 == 0`, `K % 16 == 0`), executes zero-host-sync GPU absmax + padded `F8E4M3FN` quantization → `cuBLASLt` FP8 Tensor Core GEMM → fused per-channel scale + bias epilogue (`synop_fp8_epilogue_typed`). On decode (`K % 16 == 0`, `F32`/`BF16`, 16B-aligned), runs `uint4` 16-byte vectorized `synop_fp8_warp_gemv_vec16` (`M == 1`) or `TILE_M = 4` `synop_fp8_warp_gemv_vec16_tile4` (`M >= 2`). |
+| **Fused Decode Micro-Ops** | `fused_residual_rmsnorm`, `fused_silu_mul` (`synop_compute_fused_residual_rmsnorm`, `synop_compute_fused_silu_mul`) | Single-launch kernels for `F32`/`BF16`/`F16`: `fused_residual_rmsnorm` computes and returns both `new_residual = residual + delta` and RMS-normalized output in one pass; `fused_silu_mul` fuses `silu(gate) * up` with zero intermediate materialization. |
+
 ---
 
 ## 4. Domain Modules (`synop-nn`, `vision`, `audio`, `3d`)
@@ -1438,6 +1527,34 @@ Vulkan 1.3 SPIR-V + Timeline Semaphores for Android/desktop/UE5/Unity (`InMemory
 
 ---
 
+## 3b. Production Serving Extensions (Block-Sparse KV, Runtime Hub, Graph Capture, TCP Disagg & Calibrated Decisions)
+
+Layer 5 (`synop-serve`) ships five orthogonal, 100% model-agnostic production subsystems that preserve `INV-5` (zero training loops, zero optimizers, zero model-family branches):
+
+#### [SPARSE KV] Dynamic Block-Sparse PagedAttention
+`BlockSparseConfig` (`top_k_blocks=8`, `sink_blocks=1`, `local_blocks=2`, `min_blocks_to_activate`) + `PagedBlockBounds` (`k_block_min`, `k_block_max` in `[num_blocks, H_kv, D]` F32) retain all KV pages losslessly while dynamically selecting sink + query-scored top-$K$ + local blocks per decode step (Quest/NSA/DSA) across both GQA and MLA caches.
+
+#### [L4+L5 HUB] Extensible `UnifiedRuntimeHub`
+Unifies Layer 4 (`WeightBank`, `AdapterBank`, `StateBank`, `ModalityRouter`, `ActionSafetyBounds`) with Layer 5 (`WeightHotSwapCoordinator`, `MultiLoraBatchDispatcher`, `PipelineRegistry`) via dyn-compatible `ServingCapabilityProvider` plugins (`CapabilityKind::{..., Custom(String)}`), `PolicySlotCoordinator` (0-byte base weight copy multi-role routing), and `CoWBranchCoordinator` ($O(1)$ fork/discard propagation).
+
+#### [CUDA GRAPHS] Live `CapturedGraphExec` Buckets
+`DecodeGraphBucketRunner` manages static decode buckets (`[1, 2, 4, 8, 16, 32, 64]`) backed by live Layer 0 `GraphCaptureService` + `Box<dyn CapturedGraphExec>` handles (`capture_bucket`, `replay_bucket`, `has_live_graph`, `total_graph_replays`), falling back cleanly to eager execution on CPU or uncaptured batches, with out-of-lock `invalidate_all_graphs()` on slab relocation.
+
+#### [TCP DISAGG] Zero-Dep `TcpKvTransferBackend` & Server
+`TcpKvTransferBackend` (Prefill sender) and `TcpKvTransferServer` (Decode receiver) stream KV pages across processes/nodes over standard TCP using a 100-byte little-endian `SKV1` frame (`TcpKvFrameHeader`), IEEE CRC-32 payload integrity, optional 32-byte RFC 2104 HMAC-SHA256 authentication (`TCP_KV_FLAG_AUTH_TAG`, constant-time verify, volatile key zeroization on drop), and atomic `TcpKvTelemetry`.
+
+### Layer 5 Calibrated Decision Runtime (`synop-serve::exec::decision`)
+
+For latency-sensitive classification, routing, safety gating, and rubric scoring without autoregressive verbalization overhead, `synop-serve::exec::decision` provides:
+
+- **`CandidateSuffixTrie`**: Prefix-free arena token trie (`from_candidates`, `from_candidates_with_eos`) with an $O(1)$ zero-extra-step single-token fast path (`score_single_token_logits`) and deduplicated multi-token prefix factorization (`score_trie_log_probs`).
+- **`DecisionPrimitive` & `DecisionRuntime`**: Strongly typed `Binary`, `Choice`, and `OrdinalScore` (computing exact $\mathbb{E}[L]$, $\operatorname{Var}(L)$, and `score_std`) outputs behind `DecisionRuntime::{evaluate_single_token, evaluate_trie, evaluate_log_scores}`.
+- **Statistical Calibration & Escalation Gating**: Exact multi-class `CalibrationMetrics` (`ECE`, `MCE`, `Brier`, `NLL`), damped Newton-Raphson `TemperatureScaler::fit_from_logits` on $u = \ln T$ with Armijo line search, confidence/margin/entropy/dispersion `EscalationPolicy` (`FastAccept` vs `EscalateSystem2`), and lock-free atomic `DecisionGateTelemetry`.
+
+See the dedicated concept guide: [Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md).
+
+---
+
 ## 4. Runnable Serving & Multi-LoRA Examples
 
 Switch tabs to inspect live Python and Rust workflows covering paged KV allocation, 4-tuple prefix caching, model recipe loading, native tokenization, Multi-LoRA dispatch, and SLA governance.
@@ -1698,17 +1815,17 @@ SOURCE: docs/guides/05-universal-rl-and-post-training.md — 05. Universal RL & 
 
 # 05 — Universal RL & Post-Training (`synop-framework::rl`)
 
-- **Goal** | Run all 20 live RL, preference, distillation, diffusion/video/audio, and control trainers on one Rust numeric core across 6 languages.
+- **Goal** | Run all 23 live post-training, RLVR, agentic, multi-agent, robotics, calibrated-decision (RLCD), distillation, diffusion/video/audio, and control trainers on one Rust numeric core across 7 host languages.
 - **Order** | Implement SPI callbacks -> Sample rollouts & score rewards -> Compute advantages & KL guard -> Apply `VerifiedGrads` update & sync weights.
-- **Guarantee** | `LogProbF32` boundary checks, `[-20, 20]` log-ratio clamping, `NumericFirewall`, and compile-time `VerifiedGrads` witnesses across every trainer.
+- **Guarantee** | `LogProbF32` boundary checks, `[-20, 20]` log-ratio clamping, `NumericFirewall`, exact zero gradients on masked tokens, and compile-time `VerifiedGrads` witnesses across every trainer.
 
 ## 1. Unified RL Architecture
 
-Layer 6 (`synop-framework::rl`) decouples numerical RL kernels from model runtimes and simulators through a narrow Service Provider Interface (`crates/synop-framework/src/rl/spi.rs`). Trainers own advantage normalization, loss math, `NumericFirewall`, and `CallbackChain`; host code in Rust, Python, TypeScript, C++20/UE5, C#/Unity, or Java 23 supplies rollouts, rewards, policy forward/backward, and weight sync.
+Layer 6 (`synop-framework`) separates pure RL (`rl::trainers`, 12 trainers) from peer supervised (`supervised`), offline preference (`alignment`), and distillation (`distill`) modules (11 trainers, 23 live trainers total) and decouples numerical kernels from model runtimes and simulators through a narrow Service Provider Interface (`crates/synop-framework/src/rl/spi.rs`). Trainers own advantage normalization, loss math, `NumericFirewall`, and `CallbackChain`; host code in Rust, Python, TypeScript, C++20/UE5, C#/Unity, Java 23, or Go supplies rollouts, rewards, policy forward/backward, and weight sync.
 
 ```mermaid
 flowchart TD
-    subgraph Rollout["1. Rollout & Verifier (6 Host Languages)"]
+    subgraph Rollout["1. Rollout & Verifier (7 Host Languages)"]
         RB["RolloutBackend / Env<br/>Prompt groups &amp; VecEnv steps"]
         RF["RewardFn / CompositeReward<br/>Verifiers &amp; DifferentiableReward"]
         PB["PolicyBackend / Generator<br/>log_probs, values, latents"]
@@ -1766,7 +1883,7 @@ sequenceDiagram
 
     Policy->>Sampler: generate(prompts, group_size=K)
     Sampler-->>Core: RolloutSample[K] (old_log_probs, token_ids)
-    Sampler->>Reward: score(samples) via 6-lang SPI
+    Sampler->>Reward: score(samples) via polyglot SPI
     Reward-->>Core: RewardOutcome[K]
     Policy->>Core: compute_log_probs + ref_log_probs
     Core->>Grads: clipped surrogate + K3 KL grad_signals
@@ -1777,8 +1894,8 @@ sequenceDiagram
 #### 1. Sample a rollout group
 `RolloutBackend::generate(prompts, group_size)` emits $K$ trajectories (`RolloutSample`) per prompt with behavior-policy `old_log_probs` and optional cached `ref_log_probs`. For DAPO dynamic sampling, filter and resample zero-variance groups ($\sigma_g \approx 0$) inside the rollout backend.
 
-#### 2. Score via 6-language reward callback
-`RewardFn` or weighted `CompositeReward` scores every trajectory using math/code verifiers, neural RMs, CLIP/PickScore, or ASR WER across Rust, Python, TypeScript, C++20, C#, or Java, returning `RewardOutcome` scalars and per-component breakdowns.
+#### 2. Score via polyglot reward callback
+`RewardFn` or weighted `CompositeReward` scores every trajectory using math/code verifiers, neural RMs, CLIP/PickScore, or ASR WER across Rust, Python, TypeScript, C++20, C#, Java, or Go, returning `RewardOutcome` scalars and per-component breakdowns.
 
 #### 3. Compute normalized advantages and KL guard
 `NumericFirewall` validates `LogProbF32` ($v \le 0.0$ and finite) and clamps log-ratios to `[-20.0, 20.0]` before exponentiation. Group advantages (`StandardGrpo`, `DrGrpo`, or `Rloo`) combine with asymmetric clipping (`clip_low`, `clip_high`) and Schulman `KlEstimator::K3`.
@@ -1820,7 +1937,27 @@ $$\mathcal{L}_{\text{SimPO}}(\theta) = -\log\sigma\!\left(\beta\!\left(\frac{1}{
 
 $$A_t = w_{\text{rl}} A_{\text{RL}} + w_{\text{opd}}(\ell_t - \ell_s)$$
 
-## 4. Runnable Examples (All 6 Languages)
+### Masked On-Policy Surrogates (`ppo_clip_loss_masked`, `cispo_loss_masked`, `gspo_loss_masked`)
+
+In multi-turn tool use and agentic trajectories, tokens produced by external tools or environments (`loss_mask[t] == 0`) must contribute exact `0.0` loss and exact `0.0` gradient. `synop-framework::rl::losses::policy` (and C99 `synop_c_rl.h`) provides three masked objectives behind the unified `surrogate_policy_loss_masked(SurrogateObjective, ...)` dispatcher:
+
+- **`ppo_clip_loss_masked`**: Token-level clipped surrogate averaged strictly over active tokens $M = \{t : \text{mask}_t \ne 0\}$, zeroing gradients on clipped and masked positions.
+- **`cispo_loss_masked` (CISPO)**: Clips only the detached importance-sampling weight so clipped active tokens retain non-vanishing gradient $-\operatorname{clip}(r_t, 1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}) A_t / |M|$:
+  $$\mathcal{L}_{\text{CISPO}} = -\frac{1}{|M|}\sum_{t \in M} \operatorname{sg}\!\big(\operatorname{clip}(r_t, 1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}})\big)\, A_t \log \pi_\theta(a_t) + \beta_{\text{KL}} \widehat{D}_{\text{KL}}$$
+- **`gspo_loss_masked` (GSPO)**: Sequence-level length-normalized geometric importance ratio over active tokens:
+  $$s = \exp\!\left(\operatorname{clamp}\!\left(\frac{1}{|M|}\sum_{t \in M} (\log\pi_{\theta,t} - \log\pi_{\text{old},t}),\, -20,\, 20\right)\right), \qquad \mathcal{L}_{\text{GSPO}} = -\min\!\big(s \bar{A},\, \operatorname{clip}(s, 1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}) \bar{A}\big) + \beta_{\text{KL}} \widehat{D}_{\text{KL}}$$
+
+### Agentic, Multi-Agent & Robotics Action-Chunk Trainers
+
+- **`AgenticGrpoTrainer` (`AgenticGrpoConfig`)**: Multi-turn tool-use and multi-agent role-graph RLVR combining `<tool_response>` masking (`loss_mask`), selectable `SurrogateObjective::{PpoClip, Cispo, Gspo}`, DAPO `drop_zero_std_groups=true` + Clip-Higher (`0.2 / 0.28`), per-turn discounted process rewards (`turn_gamma=0.99`, `turn_reward_weight=1.0`), and async staleness guard (`max_policy_lag`).
+- **CTDE `MappoTrainer` (`MappoConfig`)**: Multi-Agent PPO toggling between CTDE MAPPO (`use_centralized_critic=true`, centralized critic $V_i(s_{\text{global}})$ with decentralized actors $\pi_i(a_i \mid o_i)$) and IPPO (`use_centralized_critic=false`, local critics $V_i(o_i)$), cooperative/individual reward blending $w r_i + (1 - w) r_{\text{team}}$ (`individual_reward_weight=0.5`), and per-agent GAE.
+- **`RoboticsChunkPpoTrainer` (`RoboticsChunkPpoConfig`)**: Receding-horizon `[horizon * action_dim]` VLA action-chunk PPO enforcing Layer 4 `ActionSafetyBounds`-aligned joint limits `[low, high]` and consecutive slew-rate limits `max_action_delta` via `clamp_action_chunk_safe` (`safety_penalty_coef=0.1`), pretrained BC/VLA reference KL anchoring (`kl_beta=0.05`, `KlEstimator::K3`), and optional Dyna World-Action-Model (`ChunkWorldImaginer`) synthetic imagination mixing (`imagination_horizon`, `imagined_loss_weight=0.5`).
+
+### Calibrated Decision RL (`RLCD`: `ProperScoringRule`, `tree_path_calibrated_step`, `rlcd_reward_from_outcome`)
+
+`synop-framework::rl::calibrated_decision` trains non-autoregressive System-1 decision policies over temperature-scaled candidate probabilities $p = \operatorname{softmax}(s / \tau)$ using strictly proper scoring rules (`ProperScoringRule::{LogScore, BrierScore, SphericalScore, CalibratedHybrid}` + smooth `TreeListwiseMarginLoss`), optional frozen reference $\mathrm{KL}(p_\theta \| p_{\text{ref}})$ anchoring (`CalibratedDecisionObjective`), hard or soft simplex targets (`DecisionTarget::{Hard, Soft}`), exact trie-edge backpropagation (`tree_path_calibrated_step`, where shared root prefixes receive exact `0.0` gradient), and strictly proper bounded rewards in $[0, 1]$ (`rlcd_reward_from_outcome`) for RLVR rollout trainers. For complete derivations and 7-language call signatures, see [Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md).
+
+## 4. Runnable Examples (All 7 Languages)
 
 Every binding executes the same Rust training step while enforcing host memory safety and error translation (`PyO3` GIL + `PyErr`, Node-API v9 `EnvScope` + `using`, C99 `PanicFirewall` + C++20 `Expected<T>`, Unity IL2CPP `GCHandle` + `[AOT.MonoPInvokeCallback]`, Java 23 `Arena.ofShared()` + `Linker.upcallStub`, and Android JNI `NewGlobalRef`).
 
@@ -1972,33 +2109,54 @@ long[] outHandle = new long[1];
 int st = SynopJniBridge.rlSyncVecEnvCreate(numEnvs, obsDim, actionDim, envCallback, outHandle);
 ```
 
+#### Go (cgo)
+```go
+// Go cgo calls libsynop_ffi directly for RLCD proper scoring and masked agentic surrogates.
+probs, dLogits, res, err := synop.CalibratedDecisionLoss(
+	[]float64{2.1, -0.4, 0.3}, // candidateLogits
+	[]float64{1.8, -0.2, 0.1}, // refLogits (or nil)
+	0,                         // targetClass
+	synop.ScoringHybrid,
+	0.05, // klCoef
+	1.0,  // temperature
+)
+if err != nil {
+	log.Fatal(err)
+}
+reward, err := synop.RlcdReward(probs, 0, synop.ScoringBrier)
+_, _ = dLogits, res
+```
+
 ## 5. Deep Reference
 
-### Complete 20 Live RL Trainers Matrix (7 Modality Families)
-Every trainer wraps `TrainConfig` (`learning_rate`, `max_grad_norm`, `weight_sync_every`, `seed`) and emits `TrainEvent::StepEnd` to `CallbackChain`.
+### Complete 23 Live Post-Training & RL Trainers Matrix (9 Modality Families)
+Every trainer wraps `TrainConfig` (`learning_rate`, `max_grad_norm`, `weight_sync_every`, `seed`) and emits `TrainEvent::StepEnd` to `CallbackChain`. Pure RL trainers live under `synop_framework::rl::trainers`; peer SFT, alignment, and distillation trainers live under `supervised`, `alignment`, and `distill`.
 
 | # | Family | Trainer | Config Struct | Key Defaults & Modes | Metric Prefix |
 | :-: | :--- | :--- | :--- | :--- | :--- |
 | 1 | LLM / RLVR | `GrpoTrainer` | `GrpoConfig` | `group_size=4`, `ppo_epochs=1`, `clip_low=0.2`, `clip_high=0.2`, `kl_beta=0.04`, `kl_estimator=K3`, `StandardGrpo`/`DrGrpo`/`Rloo` | `grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
-| 2 | LLM / RLVR | `PpoTrainer` | `PpoConfig` | `GaeEstimator`: `ppo_epochs=2`, `gamma=1.0`, `gae_lambda=0.95`, `clip_range=0.2`, `vf_coef=0.5`, `entropy_coef=0.01`, `kl_coef=0.05` | `ppo/*` (`loss`, `policy_loss`, `value_loss`, `approx_kl`) |
-| 3 | LLM / RLVR | `DpoTrainer` | `DpoConfig` | `beta=0.1`, `length_normalize=false`; 6 variants: `Sigmoid`, `Ipo`, `Cdpo`, `SimPo`, `Kto` (`step_kto`), `Orpo` | `dpo/*`, `orpo/*`, `kto/*` (`loss`, `margin`, `accuracy`) |
-| 4 | LLM / RLVR | `SftTrainer` | `SftConfig` | `completion_only=true` (`sft_masked_ce_loss`, `loss_mask=false` zeroes prompt grads) | `sft/*` (`loss`, `perplexity`) |
-| 5 | LLM / RLVR | `RewardTrainer` | `RewardConfig` | `margin=0.0`, Bradley-Terry $-\log\sigma(r(y^+) - r(y^-) - m)$ | `rm/*` (`loss`, `accuracy`, `margin`) |
-| 6 | Distillation | `OpdTrainer` | `OpdConfig` | `group_size=2`, `distill_weight=1.0`, `rl_weight=0.0`, `clip_range=0.2`; `ReverseKl`, `ForwardKl`, `GeneralizedJsd{beta}`, `SkewKl{alpha}` | `opd/*` (`loss`, `distill_loss`, `mean_log_ratio`) |
-| 7 | Distillation | `DmdTrainer` | `DmdConfig` | `fake_score_lr=1e-4`, `fake_score_steps_per_gen_step=2`, `normalize_dmd_grad=true`, `gan_weight=0.0`, `regression_anchor_weight=0.0` | `dmd/*` (`loss`, `fake_score_loss`, `gan_loss`) |
-| 8 | Distillation | `ScmTrainer` | `ScmConfig` | TrigFlow $x_t = \cos(\frac{\pi}{2}t)x_0 + \sin(\frac{\pi}{2}t)\epsilon$, Pseudo-Huber `huber_c=0.05`, `tangent_warmup_steps=10` | `scm/*` (`loss`, `warmup_scale`) |
-| 9 | Diffusion / Flow | `FlowGrpoTrainer` | `FlowGrpoConfig` | 5D `[B,T,C,H,W]` SDE log-probs (`ddpo_flow_grpo_loss`): `group_size=4`, `clip_low=0.1`, `clip_high=0.1`, `kl_beta=0.02`, `video_early_step_boost=1.0` | `flow_grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
-| 10 | Diffusion / Flow | `DiffusionDpoTrainer` | `DiffusionDpoConfig` | Denoising error margin vs. ref; `beta=100.0` (`500..5000` pixel/latent MSE; `1..10` velocity targets) | `diffusion_dpo/*` (`loss`, `margin`, `accuracy`) |
-| 11 | Diffusion / Flow | `ReflTrainer` | `ReflConfig` | Direct $-\text{reward\_scale}\cdot\nabla_x R(x_0)$ via `DRaFT-K`: `reward_scale=1.0`, `anchor_weight=0.1`, `trunc_backprop_steps=1` | `refl/*` (`loss`, `reward_mean`, `anchor_loss`) |
-| 12 | Video-Native | `VideoGrpoTrainer` | `VideoGrpoConfig` | `group_size=4`, `clip_low=0.1`, `clip_high=0.1`, `kl_beta=0.02`, `temporal_smoothness_penalty=0.1`, `flicker_penalty=0.2`, `early_chunk_weight=1.25` | `video_grpo/*` (`loss`, `reward_mean`, `temporal_penalty`) |
-| 13 | Video-Native | `SelfForcingVideoTrainer` | `SelfForcingConfig` | Student KV-cached chunks (`SelfForcingVideoItem`) + DMD2: `fake_score_lr=1e-4`, `fake_score_steps_per_gen_step=2`, `boundary_continuity_weight=0.1`, `grad_horizon_chunks=None` | `self_forcing/*` (`loss`, `fake_score_loss`, `continuity_loss`) |
-| 14 | Audio-LM | `AudioLmGrpoTrainer` | `AudioLmGrpoConfig` | `rvq_multi_codebook_grpo_loss` + `audio_text_alignment_loss`: `text_weight=1.0`, `codebook_weights=[1.0, 0.5, 0.25, 0.25]`, `alignment_penalty_weight=0.05`, `[1.0, 8.0]` frames/tok | `audio_grpo/*` (`loss`, `reward_mean`, `alignment_penalty`) |
-| 15 | Audio-LM | `AudioLmDpoTrainer` | `AudioLmDpoConfig` | `beta=0.1`, `loss_kind=Sigmoid`/`Ipo`/`Cdpo`/`SimPo`, `text_weight=1.0`, `codebook_weights=[1.0, 0.5, 0.25, 0.25]`, `length_normalize=true` | `audio_dpo/*` (`loss`, `margin`, `accuracy`) |
-| 16 | Audio-LM | `AudioLmOpdTrainer` | `AudioLmOpdConfig` | `group_size=2`, `mode=SpeechToSpeech` or `TextTeacherToAudioStudent`, `divergence=ReverseKl`, `acoustic_anchor_weight=0.2` | `audio_opd/*` (`loss`, `distill_loss`, `acoustic_anchor_kl`) |
-| 17 | Control / Robotics | `EnvPpoTrainer` | `EnvPpoConfig` | `SyncVecEnv` + `ControlActorCritic`: `rollout_steps=32`, `ppo_epochs=4`, `gamma=0.99`, `gae_lambda=0.95`, `clip_range=0.2`, `vf_coef=0.5`, `entropy_coef=0.01` | `env_ppo/*` (`loss`, `policy_loss`, `value_loss`, `entropy`) |
-| 18 | Control / Robotics | `SacTrainer` | `SacConfig` | Twin-Q + Polyak + `ReplayBuffer`: `gamma=0.99`, `tau=0.005`, `batch_size=32`, `learning_starts=32`, `initial_alpha=0.2`, `auto_alpha=true`, `target_entropy=-1.0`, `alpha_lr=3e-4` | `sac/*` (`critic_loss`, `actor_loss`, `alpha`, `alpha_loss`) |
-| 19 | Control / Robotics | `DqnTrainer` | `DqnConfig` | Double-DQN (`double_dqn_huber_loss`): `gamma=0.99`, `batch_size=32`, `learning_starts=32`, `target_update_every=10`, `target_tau=1.0`, `huber_delta=1.0`, `eps=1.0->0.05` over `500` steps | `dqn/*` (`loss`, `epsilon`, `mean_q`) |
-| 20 | World Model | `DreamerTrainer` | `DreamerConfig` | RSSM (`world_dynamics_kl_loss` free-bits) + `dreamer_lambda_returns` + `symlog`/`symexp`: `world_model_lr=3e-4`, `batch_size=16`, `learning_starts=16`, `imagination_horizon=8`, `gamma=0.99`, `lambda=0.95` | `dreamer/*` (`total_loss`, `world_model_loss`, `dynamics_kl`, `actor_loss`, `critic_loss`) |
+| 2 | LLM / Agentic RLVR | `AgenticGrpoTrainer` | `AgenticGrpoConfig` | `<tool_response>` masking, `SurrogateObjective::{PpoClip,Cispo,Gspo}`, DAPO `drop_zero_std_groups=true`, `clip_high=0.28`, `turn_gamma=0.99`, `max_policy_lag` | `agentic_grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
+| 3 | LLM / RLVR | `PpoTrainer` | `PpoConfig` | `GaeEstimator`: `ppo_epochs=2`, `gamma=1.0`, `gae_lambda=0.95`, `clip_range=0.2`, `vf_coef=0.5`, `entropy_coef=0.01`, `kl_coef=0.05` | `ppo/*` (`loss`, `policy_loss`, `value_loss`, `approx_kl`) |
+| 4 | Alignment | `DpoTrainer` | `DpoConfig` | `beta=0.1`, `length_normalize=false`; 6 variants: `Sigmoid`, `Ipo`, `Cdpo`, `SimPo`, `Kto` (`step_kto`), `Orpo` | `dpo/*`, `orpo/*`, `kto/*` (`loss`, `margin`, `accuracy`) |
+| 5 | Supervised | `SftTrainer` | `SftConfig` | `completion_only=true` (`sft_masked_ce_loss`, `loss_mask=false` zeroes prompt grads) | `sft/*` (`loss`, `perplexity`) |
+| 6 | Alignment | `RewardTrainer` | `RewardConfig` | `margin=0.0`, Bradley-Terry $-\log\sigma(r(y^+) - r(y^-) - m)$ | `rm/*` (`loss`, `accuracy`, `margin`) |
+| 7 | Distillation | `OpdTrainer` | `OpdConfig` | `group_size=2`, `distill_weight=1.0`, `rl_weight=0.0`, `clip_range=0.2`; `ReverseKl`, `ForwardKl`, `GeneralizedJsd{beta}`, `SkewKl{alpha}` | `opd/*` (`loss`, `distill_loss`, `mean_log_ratio`) |
+| 8 | Distillation | `DmdTrainer` | `DmdConfig` | `fake_score_lr=1e-4`, `fake_score_steps_per_gen_step=2`, `normalize_dmd_grad=true`, `gan_weight=0.0`, `regression_anchor_weight=0.0` | `dmd/*` (`loss`, `fake_score_loss`, `gan_loss`) |
+| 9 | Distillation | `ScmTrainer` | `ScmConfig` | TrigFlow $x_t = \cos(\frac{\pi}{2}t)x_0 + \sin(\frac{\pi}{2}t)\epsilon$, Pseudo-Huber `huber_c=0.05`, `tangent_warmup_steps=10` | `scm/*` (`loss`, `warmup_scale`) |
+| 10 | Diffusion / Flow | `FlowGrpoTrainer` | `FlowGrpoConfig` | 5D `[B,T,C,H,W]` SDE log-probs (`ddpo_flow_grpo_loss`): `group_size=4`, `clip_low=0.1`, `clip_high=0.1`, `kl_beta=0.02`, `video_early_step_boost=1.0` | `flow_grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
+| 11 | Diffusion / Alignment | `DiffusionDpoTrainer` | `DiffusionDpoConfig` | Denoising error margin vs. ref; `beta=100.0` (`500..5000` pixel/latent MSE; `1..10` velocity targets) | `diffusion_dpo/*` (`loss`, `margin`, `accuracy`) |
+| 12 | Diffusion / Distill | `ReflTrainer` | `ReflConfig` | Direct $-\text{reward\_scale}\cdot\nabla_x R(x_0)$ via `DRaFT-K`: `reward_scale=1.0`, `anchor_weight=0.1`, `trunc_backprop_steps=1` | `refl/*` (`loss`, `reward_mean`, `anchor_loss`) |
+| 13 | Video-Native | `VideoGrpoTrainer` | `VideoGrpoConfig` | `group_size=4`, `clip_low=0.1`, `clip_high=0.1`, `kl_beta=0.02`, `temporal_smoothness_penalty=0.1`, `flicker_penalty=0.2`, `early_chunk_weight=1.25` | `video_grpo/*` (`loss`, `reward_mean`, `temporal_penalty`) |
+| 14 | Video / Distill | `SelfForcingVideoTrainer` | `SelfForcingConfig` | Student KV-cached chunks (`SelfForcingVideoItem`) + DMD2: `fake_score_lr=1e-4`, `fake_score_steps_per_gen_step=2`, `boundary_continuity_weight=0.1`, `grad_horizon_chunks=None` | `self_forcing/*` (`loss`, `fake_score_loss`, `continuity_loss`) |
+| 15 | Audio-LM | `AudioLmGrpoTrainer` | `AudioLmGrpoConfig` | `rvq_multi_codebook_grpo_loss` + `audio_text_alignment_loss`: `text_weight=1.0`, `codebook_weights=[1.0, 0.5, 0.25, 0.25]`, `alignment_penalty_weight=0.05`, `[1.0, 8.0]` frames/tok | `audio_grpo/*` (`loss`, `reward_mean`, `alignment_penalty`) |
+| 16 | Audio-LM / Alignment | `AudioLmDpoTrainer` | `AudioLmDpoConfig` | `beta=0.1`, `loss_kind=Sigmoid`/`Ipo`/`Cdpo`/`SimPo`, `text_weight=1.0`, `codebook_weights=[1.0, 0.5, 0.25, 0.25]`, `length_normalize=true` | `audio_dpo/*` (`loss`, `margin`, `accuracy`) |
+| 17 | Audio-LM / Distill | `AudioLmOpdTrainer` | `AudioLmOpdConfig` | `group_size=2`, `mode=SpeechToSpeech` or `TextTeacherToAudioStudent`, `divergence=ReverseKl`, `acoustic_anchor_weight=0.2` | `audio_opd/*` (`loss`, `distill_loss`, `acoustic_anchor_kl`) |
+| 18 | Control / Robotics | `EnvPpoTrainer` | `EnvPpoConfig` | `SyncVecEnv` + `ControlActorCritic`: `rollout_steps=32`, `ppo_epochs=4`, `gamma=0.99`, `gae_lambda=0.95`, `clip_range=0.2`, `vf_coef=0.5`, `entropy_coef=0.01` | `env_ppo/*` (`loss`, `policy_loss`, `value_loss`, `entropy`) |
+| 19 | Control / Robotics | `SacTrainer` | `SacConfig` | Twin-Q + Polyak + `ReplayBuffer`: `gamma=0.99`, `tau=0.005`, `batch_size=32`, `learning_starts=32`, `initial_alpha=0.2`, `auto_alpha=true`, `target_entropy=-1.0`, `alpha_lr=3e-4` | `sac/*` (`critic_loss`, `actor_loss`, `alpha`, `alpha_loss`) |
+| 20 | Control / Robotics | `DqnTrainer` | `DqnConfig` | Double-DQN (`double_dqn_huber_loss`): `gamma=0.99`, `batch_size=32`, `learning_starts=32`, `target_update_every=10`, `target_tau=1.0`, `huber_delta=1.0`, `eps=1.0->0.05` over `500` steps | `dqn/*` (`loss`, `epsilon`, `mean_q`) |
+| 21 | Multi-Agent RL | `MappoTrainer` | `MappoConfig` | CTDE MAPPO (`use_centralized_critic=true`) / IPPO, `individual_reward_weight=0.5`, `rollout_steps=32`, `ppo_epochs=4`, `gamma=0.99`, `gae_lambda=0.95` | `mappo/*` (`loss`, `policy_loss`, `value_loss`, `reward_mean`) |
+| 22 | Robotics / VLA | `RoboticsChunkPpoTrainer` | `RoboticsChunkPpoConfig` | Receding-horizon action chunks + `clamp_action_chunk_safe` (`safety_penalty_coef=0.1`), BC KL anchor (`kl_beta=0.05`), Dyna WAM `ChunkWorldImaginer` (`imagination_horizon`) | `robotics_ppo/*` (`loss`, `kl`, `safety_violations`, `reward_mean`) |
+| 23 | World Model | `DreamerTrainer` | `DreamerConfig` | RSSM (`world_dynamics_kl_loss` free-bits) + `dreamer_lambda_returns` + `symlog`/`symexp`: `world_model_lr=3e-4`, `batch_size=16`, `learning_starts=16`, `imagination_horizon=8`, `gamma=0.99`, `lambda=0.95` | `dreamer/*` (`total_loss`, `world_model_loss`, `dynamics_kl`, `actor_loss`, `critic_loss`) |
 
 #### `DpoTrainer` Six Preference Objectives (`PreferenceAlgorithm` / `DpoLossKind`)
 
@@ -2834,9 +2992,9 @@ SOURCE: docs/guides/08-polyglot-interop-and-engines.md — 08. Polyglot Interop 
 
 # 08 — Polyglot Native Interop & Game / Mobile Engines
 
-- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, 20 RL trainers, and transpiler across 6 host languages and 4 game/mobile engines from one compiled native core.
-- **Order** | Understand the C99 ABI firewall -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 6-gate polyglot CI suite.
-- **Guarantee** | Zero `Python.h`, zero V8 C++ headers, zero `msvcp140`, 1,759 C99 symbols, 179 size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
+- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, 23 live post-training/RL trainers, calibrated decisions, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one compiled native core.
+- **Order** | Understand the C99 ABI firewall -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 7-gate polyglot CI suite.
+- **Guarantee** | Zero `Python.h`, zero V8 C++ headers, zero `msvcp140`, **1,836** C99 symbols, **184** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
 
 ## 1. Bridge Topology & ABI Firewall
 
@@ -2849,15 +3007,16 @@ flowchart TD
     subgraph BRIDGES["Native Bridges (Zero Python.h / V8 Headers)"]
         PYB["PyO3 0.23<br/>Python Extension"]
         NAPIB["Node-API v9<br/>libsynop_node"]
-        FFIB["libsynop_ffi (C99 ABI)<br/>1,759 Symbols · 179 PODs"]:::safe
+        FFIB["libsynop_ffi (C99 ABI)<br/>1,836 Symbols · 184 PODs"]:::safe
     end
 
-    subgraph HOSTS["6 Host Languages"]
+    subgraph HOSTS["7 Host Languages"]
         PY["Python 3.10+<br/>33 DTypes · Zero-Dep"]
         TS["TypeScript / Node 20<br/>Float32Array · using"]
         CPP["C99 &amp; C++20<br/>-fno-exceptions -fno-rtti"]
         CS["C# / .NET 8<br/>netstandard2.1 · P/Invoke"]
         JVM["Java 23 &amp; Kotlin (KMP)<br/>Panama · JNI · cinterop"]
+        GO["Go 1.22+ (cgo)<br/>defer Close() · FiniteTensor"]
     end
 
     subgraph ENGINES["4 Game &amp; Mobile Engines"]
@@ -2876,6 +3035,7 @@ flowchart TD
     FFIB --> CPP
     FFIB --> CS
     FFIB --> JVM
+    FFIB --> GO
 
     CPP --> UE5
     CS --> UNITY
@@ -2883,16 +3043,16 @@ flowchart TD
     JVM --> IOS
 ```
 
-Every C99 entry point in `crates/synop-ffi` enforces three hard ABI contracts so game editors, JVMs, and mobile sandboxes never crash across the native boundary.
+Every C99 entry point in `crates/synop-ffi` enforces three hard ABI contracts so game editors, JVMs, Go servers, and mobile sandboxes never crash across the native boundary.
 
 #### [ZERO-PANIC] `PanicFirewall` (`firewall.rs`)
-All 1,759 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
+All 1,836 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
 
 #### [DLCLOSE-SAFE] 1032B `!needs_drop` TLS `ErrorSlot`
 Error details live in a `#[repr(C)]` `Copy` struct (`code: u32`, `len: u32`, `msg: [u8; 1024]`) with no TLS destructor—safe for UE5 hot-reload and Unity Editor domain reload via `dlclose`/`FreeLibrary`.
 
-#### [4-LAYER LOCK] 179 Size-Verified PODs
-Every `#[repr(C)]` POD is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), and Java 23 Panama (`MemoryLayout.byteSize`).
+#### [4-LAYER LOCK] 184 Size-Verified PODs
+Every `#[repr(C)]` POD is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), and Java 23 Panama (`MemoryLayout.byteSize`), and consumed directly by Go cgo via `cpp/include/synop/synop_c*.h`.
 
 ---
 
@@ -2945,8 +3105,8 @@ Sync staged bindings (`node ts/scripts/stage-native.mjs`, `./scripts/pack_unreal
 CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check
 ```
 
-#### 4. Run the 6-Language Parity Suite
-Execute Rust `synop-ffi`/`synop-translate`, CTest (`-pedantic` + `-fno-exceptions -fno-rtti`), Python `pytest`, Node 20 `npm test`, `dotnet test`, and Gradle `:synop-java:test` + `:synop-kmp` (commands in Deep Reference).
+#### 4. Run the 7-Language Parity Suite
+Execute Rust `synop-ffi`/`synop-translate`, CTest (`-pedantic` + `-fno-exceptions -fno-rtti`), Python `pytest`, Node 20 `npm test`, `dotnet test`, Gradle `:synop-java:test` + `:synop-kmp`, and Go `go test -v ./...` (commands in Deep Reference).
 
 ---
 
@@ -3090,7 +3250,7 @@ obsTensor.CopyF32ToNativeArray(nativeOut);
 - **Gotchas**: Never pass instance lambdas as native function pointers under IL2CPP; keep Unity scripts in `Runtime/Unity/` (`SynOP.Unity.asmdef`) to avoid `.asmdef` collisions with `SynOP.dll`.
 
 #### Java 23 FFM
-**Transport**: JDK 23 Panama FFM (`jvm/synop-java`) binding all **1,759** C99 symbols and **179** `StructLayout`s directly via `java.lang.foreign.Linker`, `MethodHandle`, and `MemorySegment`—zero C JNI code.
+**Transport**: JDK 23 Panama FFM (`jvm/synop-java`) binding C99 symbols and `StructLayout`s directly via `java.lang.foreign.Linker`, `MethodHandle`, and `MemorySegment`—zero C JNI code.
 
 ```bash
 CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
@@ -3157,20 +3317,100 @@ val transposed = SynopTranslateKmp.transpose2dF32(weights, rows = 32, cols = 16)
 
 - **Gotchas**: `xcodebuild -create-xcframework` runs on macOS only (Linux CI compiles `jvmMain` and `androidMain` with `kotlinc -Werror`); wrap Kotlin objects passed into `iosMain` C callbacks with `kotlinx.cinterop.StableRef.create(obj)` and dispose in `drop_fn`.
 
+#### Go (cgo)
+**Transport**: Standard Go 1.22+ `cgo` module `github.com/synop-rs/SynOP/go` (`go/synop`) linking directly against `libsynop_ffi` and the pure C99 headers in `cpp/include/synop/synop_c*.h` + `generated/include/synop_abi.h`.
+
+```bash
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+cd go && CUDA_VISIBLE_DEVICES= go test -v ./...
+```
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/synop-rs/SynOP/go/synop"
+)
+
+func main() {
+	// 1. Idiomatic RAII (`defer Close()`) + compile-time FiniteTensor / MaskSafeTensor typestate.
+	fin, err := synop.NewFiniteTensorFromFloat32([]float32{1.0, 2.0, 0.5, 1.5}, []int64{2, 2})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer fin.Close()
+
+	mask, err := synop.CausalMaskF32(2)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer mask.Close()
+
+	masked, err := synop.ApplyAdditiveMask(fin, mask)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer masked.Close()
+
+	probs, err := masked.SoftmaxMaskSafe()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer probs.Close()
+
+	// 2. Layer 5 Calibrated Decision Scoring, Newton Temperature Calibration & Escalation Gate.
+	temp, err := synop.FitTemperatureNewton(
+		[]float64{2.5, -0.5, -0.2, 2.0}, 2, 2, []int{0, 1}, 64,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	candProbs, summary, err := synop.ScoreDecisionCandidates([]float64{2.2, -0.3}, temp, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	gate, err := synop.EvaluateEscalationGate(candProbs, 0.70, 0.15, 0.65)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 3. Layer 6 RLCD Proper Scoring Loss & Bounded Reward.
+	rlcdProbs, _, rlcd, err := synop.CalibratedDecisionLoss(
+		[]float64{2.2, -0.3}, []float64{1.9, -0.1}, 0, synop.ScoringHybrid, 0.05, temp,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	reward, err := synop.RlcdReward(rlcdProbs, 0, synop.ScoringBrier)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("fast_accept=%v conf=%.3f rlcd_loss=%.4f reward=%.4f\n",
+		gate.FastAccepted, summary.Confidence, rlcd.TotalLoss, reward)
+}
+```
+
+- **Lifecycle & Errors**: Every opaque native handle (`Tensor`, `FiniteTensor`, `MaskSafeTensor`, `DecodeGraphBucketRunner`) implements `io.Closer` (`Close() error`, idempotent and nil-safe) for deterministic `defer t.Close()` cleanup without relying on GC finalizers. Non-`SYNOP_OK` statuses pin the goroutine (`runtime.LockOSThread()`) across the FFI call and thread-local `synop_last_error_utf8` read, returning `*synop.Error` compatible with `errors.Is(err, synop.ErrNonFinite)`.
+- **Gotchas**: Requires `CGO_ENABLED=1` and a C99 compiler; for release binaries outside `go test`, export `LD_LIBRARY_PATH=$PWD/target/release` (Linux) or `DYLD_LIBRARY_PATH=$PWD/target/release` (macOS).
+
 ---
 
 ## 4. Deep Reference
 
-### Complete 6-Language & 4-Engine Parity Matrix (1,759 Symbols, 179 PODs)
-| Language / Platform | Binding Crate / Directory | ABI / Transport | Symbols / PODs | Live RL Trainers | Diagnostics & Translate |
+### Complete 7-Language & 4-Engine Parity Matrix (1,836 Symbols, 184 PODs)
+| Language / Platform | Binding Crate / Directory | ABI / Transport | Symbols / PODs | Live Post-Training / RL | Diagnostics & Translate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API | 20 / 20 | Full |
-| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Full 18-crate + `translate` | 20 / 20 | Full + Jupyter HTML + AST Rewriter |
-| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` | 20 / 20 | Full (22 Translate N-API ops) |
-| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,759 / 1,759** · **179 / 179** PODs | 20 / 20 | Full (20 Translate C99 ops) |
-| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,759 / 1,759** + `USynopVecEnvComponent` | 20 / 20 | Full |
-| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | **1,759 / 1,759** · **179 / 179** `Unsafe.SizeOf` | 20 / 20 | Full (`SynopTranslationHub`) |
-| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | **1,759 / 1,759** · **179 / 179** `StructLayout` | 20 / 20 | Full (`SynopTranslate`) |
+| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API | 23 / 23 (12 RL + 11 SFT/Align/Distill) | Full |
+| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Full 18-crate + `translate` + Decision/RLCD | 20 callback trainers + masked/RLCD ops | Full + Jupyter HTML + AST Rewriter |
+| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` + Decision/RLCD | 20 callback trainers + masked/RLCD ops | Full (22 Translate N-API ops) |
+| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,836 / 1,836** · **184 / 184** PODs | 20 C99 callback trainers + masked/RLCD ops | Full (20 Translate C99 ops) |
+| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,836 / 1,836** + `USynopVecEnvComponent` | 20 C99 callback trainers + masked/RLCD ops | Full |
+| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | C99 P/Invoke + `Unsafe.SizeOf` POD locks | 20 IL2CPP callback trainers | Full (`SynopTranslationHub`) |
+| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | Panama FFM + `StructLayout` POD locks | 20 `upcallStub` trainers | Full (`SynopTranslate`) |
+| **Go (Server / CLI)** | `go/` (`github.com/synop-rs/SynOP/go`, `go/synop`) | Go 1.22+ `cgo` over `libsynop_ffi` + `synop_c*.h` | Idiomatic RAII (`defer Close()`), Safety, Compute, Decision & RLCD | Masked surrogates + RLCD loss/reward | Core + C99 FFI access |
 | **Android (Java 17 / Kotlin)** | `jvm/synop-jni` + `jvm/synop-android` | C99 JNI + `DirectByteBuffer` + `JavaVM` `GlobalRef` | **74 / 74** JNI parity + AAR | `SyncVecEnv` live bridge | Core + KMP Fallback |
 | **Kotlin Multiplatform & iOS** | `jvm/synop-kmp` + `ios/` | KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` + `cinterop` | Unified KMP API + `SynOPFFI.xcframework` | Unified KMP API | Full (`SynopTranslateKmp`) |
 
@@ -3190,14 +3430,14 @@ Thread-local inspection symbols: `SynopStatus synop_last_error_code(void)`, `con
 | `SYNOP_ERR_RL` | `6` | RL trainer, rollout buffer, or env callback failure | Check callback return code & env dimensions |
 | `SYNOP_ERR_PANIC` | `255` | Rust panic trapped at the `PanicFirewall` boundary | Log bug report; host process stays alive |
 
-### 4-Layer POD Size Locks (179 Structs)
+### 4-Layer POD Size Locks (184 Structs)
 
 | Verification Layer | Exact Mechanism | Sample Locked POD Sizes |
 | :--- | :--- | :--- |
 | **Rust (`crates/synop-ffi`)** | `const _: () = assert!(core::mem::size_of::<T>() == N);` | `SynopNumericStatusInfo` = `12B` · `ErrorSlot` = `1032B` |
-| **C99 / C++20 (`cpp/include/synop/`)** | `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)` | `SynopHubCertSummary` = `32B` · `SynopGrpoLossResult` = `40B` |
-| **C# / Unity (`csharp/SynOP.Tests/`)** | `Unsafe.SizeOf<T>()` assertions (`netstandard2.1` + `net8.0`) | `SynopEquivalenceReport` = `48B` (all 179 PODs) |
-| **Java 23 Panama (`jvm/synop-java/`)** | `MemoryLayout.byteSize()` assertions | All 179 `StructLayout`s verified against C99 headers |
+| **C99 / C++20 (`cpp/include/synop/`)** | `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)` | `SynopServeCalibrationMetrics` = `56B` · `SynopRlCalibratedLossResult` = `80B` |
+| **C# / Unity (`csharp/SynOP.Tests/`)** | `Unsafe.SizeOf<T>()` assertions (`netstandard2.1` + `net8.0`) | `SynopEquivalenceReport` = `48B` (1:1 C99 ABI lock) |
+| **Java 23 Panama (`jvm/synop-java/`)** | `MemoryLayout.byteSize()` assertions | `StructLayout` sizes verified against C99 headers |
 
 ### Ownership Rules & Minimal C99 Example
 
@@ -3226,7 +3466,7 @@ int main(void) {
 ```
 
 ### Full Polyglot CI Verification Commands
-Run all 6 gates locally before cutting a release or changing any C99 symbol/POD (keep `CUDA_VISIBLE_DEVICES=` set whenever GPU runs are active):
+Run all 7 gates locally before cutting a release or changing any C99 symbol/POD (keep `CUDA_VISIBLE_DEVICES=` set whenever GPU runs are active):
 
 ```bash
 # 1. SSOT schema drift gate & Rust core + FFI crates
@@ -3251,6 +3491,9 @@ CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln -c Release
 
 # 6. Java 23 Panama FFM + Kotlin Multiplatform (jvmMain + androidMain -Werror)
 (cd jvm && ./gradlew :synop-java:test :synop-kmp:jvmTest :synop-kmp:compileDebugKotlinAndroid)
+
+# 7. Go (cgo on libsynop_ffi)
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && (cd go && CUDA_VISIBLE_DEVICES= go test -v ./...)
 ```
 
 ==============================================================================
@@ -3665,3 +3908,211 @@ Core `SynOP` provides **orthogonal, model-agnostic serving primitives** (`FlashA
 - **Official HF `transformers 5.27.1` Baseline (`cuda:1`, BF16)**: `17.2 tok/s` (`prefill cos = 0.999834`, exact Top-1 match).
 - **Batched-2 1-Step MTP Speculative Decode**: `lossless=True`, **`83.3%` acceptance (`10/12`)**, `21.6 tok/s`.
 - **2-bit Note**: `paged+tq2_qjl` delivered `5.95×` compression and `36.3 tok/s` (`cos=0.95527`, `2/24` greedy token divergence on the test prompt); all 3-bit and 4-bit modes matched **`24/24`**.
+
+==============================================================================
+SOURCE: docs/concepts/calibrated-decisions-and-rlcd.md — Calibrated System-1 Decisions & RLCD
+==============================================================================
+
+# Calibrated System-1 Decisions & RLCD (`synop-serve::exec::decision` & `synop-framework::rl::calibrated_decision`)
+
+- **Problem Solved** | Free-form autoregressive chain-of-thought imposes a multi-token verbalization tax on classification, routing, safety gating, and rubric scoring while producing uncalibrated verbal confidence.
+- **Unified Design** | Layer 5 (`synop-serve::exec::decision`) evaluates prefix-free `CandidateSuffixTrie` paths, typed `DecisionPrimitive`s, exact statistical calibration (`ECE`, `MCE`, `Brier`, `NLL`, damped Newton-Raphson `TemperatureScaler`), and `EscalationPolicy` gating; Layer 6 (`synop-framework::rl::calibrated_decision`) trains policies directly with strictly proper scoring rules (`ProperScoringRule`), smooth listwise margins (`TreeListwiseMarginLoss`), frozen reference `KL(p_θ || p_ref)` anchoring, and exact trie-edge backpropagation (`tree_path_calibrated_step`).
+- **Scope & Parity** | 100% model-agnostic (`INV-5`: zero training imports in Layer 5, zero model-family assumptions in either layer) with C99 FFI (`synop_c_serve.h`, `synop_c_rl.h`) and 7-language bindings (**Rust · Python · TypeScript · C99/C++20 · C# · Java 23 · Go**).
+
+---
+
+## 1. System-1 Calibrated Decisions vs. Autoregressive Verbalization Tax
+
+When a serving runtime needs a bounded verdict — binary pass/fail, $K$-way tool/route selection, or an ordinal rubric rating — generating a free-form natural-language explanation incurs three costs:
+
+1. **Sequential decode latency**: Autoregressive generation executes $O(L_{\text{out}})$ serial memory-bandwidth-bound forward steps before emitting the final answer token.
+2. **Parse fragility**: Downstream controllers must extract structured verdicts from unconstrained text strings.
+3. **Uncalibrated confidence**: Self-reported confidence strings (for example, `"90% sure"`) are weakly coupled to actual sequence likelihoods and routinely fail selective-prediction error bounds.
+
+SynOP separates fast **System-1 calibrated decisions** from expensive **System-2 deliberation**:
+
+```mermaid
+flowchart LR
+    CTX["Context Logits / Prefix KV"]:::copper
+    TRIE["CandidateSuffixTrie<br/>Prefix-Free Arena Trie"]:::teal
+    PRIM["DecisionPrimitive<br/>Binary · Choice · OrdinalScore"]:::teal
+    TEMP["TemperatureScaler<br/>u = ln(T) Newton-Raphson"]:::copper
+    GATE["EscalationPolicy<br/>Confidence · Margin · Entropy"]:::slate
+    S1["FastAccept (System-1)<br/>0-Extra-Step Verdict"]:::teal
+    S2["EscalateSystem2<br/>Full Deliberation / CoT"]:::copper
+
+    CTX --> TRIE --> PRIM --> TEMP --> GATE
+    GATE -->|"all bounds pass"| S1
+    GATE -->|"any bound violated"| S2
+```
+
+#### Autoregressive Verbalization (System-2 Always)
+- Decodes $L_{\text{out}}$ tokens sequentially for every request regardless of problem difficulty.
+- Produces unnormalized free text requiring regex or JSON post-parsing.
+- Cannot directly optimize candidate probability calibration without external reward models.
+
+#### Non-Autoregressive System-1 + Selective Escalation
+- **Single-token candidates**: scores all $K$ candidates in **$O(1)$ zero extra decode steps** directly from the context-end logit vector.
+- **Multi-token candidates**: shares every common prefix edge once in a prefix-free arena trie.
+- Routes confident decisions through `FastAccept` and reserves System-2 compute strictly for `EscalateSystem2` cases.
+
+---
+
+## 2. Layer 5 Prefix-Free `CandidateSuffixTrie`
+
+`CandidateSuffixTrie` (`crates/synop-serve/src/exec/decision.rs`) compiles $K$ candidate token sequences $\{c_1, \dots, c_K\}$ into a compact arena-allocated trie (`Vec<TrieNode>`, root at index `0`) guaranteeing that every candidate terminates at a mutually exclusive leaf:
+
+- **Strict construction (`from_candidates`)**: Rejects empty candidate lists, empty token sequences, duplicate sequences, and strict prefix overlaps.
+- **EOS disambiguation (`from_candidates_with_eos`)**: Detects any candidate that is a strict prefix of another candidate in $O(\sum_k |c_k|)$ and appends `eos_token_id` so every candidate occupies a disjoint leaf.
+- **Zero-extra-step single-token fast path (`is_single_token_all` / `score_single_token_logits`)**: When `max_depth() == 1`, computes exact full-vocabulary log-likelihoods in `f64`:
+  $$\ell_k = \log P_{\text{vocab}}(t_k \mid \text{ctx}) = z_{t_k} - \operatorname{logsumexp}_{v \in V}(z_v)$$
+  followed by temperature-scaled candidate normalization $p_k = \operatorname{softmax}_k(\ell_k / T)$.
+- **Shared-prefix multi-token factorization (`score_trie_log_probs`)**: Queries `node_log_probs(parent_idx, token_id)` **at most once per trie edge** (`unique_prefix_paths` / `internal_prefix_nodes` enumerate minimal non-root internal prefixes in BFS order) and accumulates exact root-to-leaf sums:
+  $$\ell_k = \log P(c_k \mid \text{ctx}) = \sum_{d=1}^{|c_k|} \log P\!\left(c_{k,d} \mid \text{ctx},\, c_{k,<d}\right)$$
+  Every output `CandidateScoreVector` reports `probabilities`, `log_probabilities`, `raw_log_likelihoods`, `best_index`, `confidence` ($\max_k p_k$), `margin` ($p_{(1)} - p_{(2)}$), Shannon `entropy` ($H(p) = -\sum_k p_k \ln p_k$), and `normalized_entropy` ($H(p) / \ln K \in [0, 1]$).
+
+---
+
+## 3. Typed `DecisionPrimitive`s & `DecisionRuntime`
+
+Layer 5 binds candidate tries to strongly typed decision schemas (`DecisionPrimitive`) yielding structured `DecisionOutput` variants:
+
+| Primitive Variant | Schema Inputs | Structured Output (`DecisionOutput`) | Key Statistics |
+| :--- | :--- | :--- | :--- |
+| **`Binary`** | `positive_label`, `negative_label`, `positive_tokens`, `negative_tokens` | `BinaryDecision` | `p_positive`, `p_negative`, `verdict` (`p_positive >= p_negative`), `chosen_label`, `confidence`, `margin`, `entropy`, `normalized_entropy` |
+| **`Choice`** | `labels` ($K \ge 2$), `candidate_tokens` | `ChoiceDecision` | `best_index`, `best_label`, `probabilities`, `confidence`, `margin`, `entropy`, `normalized_entropy` |
+| **`OrdinalScore`** | `levels: Vec<f64>` ($K \ge 2$, finite), `labels`, `candidate_tokens` | `OrdinalScoreDecision` | `level_probabilities`, `best_level`, `expected_score`, `score_variance`, `score_std`, plus `confidence`, `margin`, `entropy` |
+
+For `OrdinalScore`, the expected value, variance, and dispersion standard deviation are computed directly from the calibrated level distribution:
+
+$$\mathbb{E}[L] = \sum_{k=1}^{K} \ell_k \, p_k, \qquad \operatorname{Var}(L) = \sum_{k=1}^{K} p_k \left(\ell_k - \mathbb{E}[L]\right)^2, \qquad \sigma_L = \sqrt{\operatorname{Var}(L)}$$
+
+`DecisionRuntime` composes `TemperatureScaler`, `EscalationPolicy`, and lock-free atomic `DecisionGateTelemetry` (`total_decisions`, `fast_accepted`, `escalated`, `fast_accept_rate`, `escalation_rate`) behind three entrypoints: `evaluate_single_token`, `evaluate_trie`, and `evaluate_log_scores`.
+
+---
+
+## 4. Statistical Calibration & Damped Newton-Raphson `TemperatureScaler`
+
+### Exact Multi-Class Calibration Metrics (`compute_calibration_metrics`)
+
+Given held-out probability vectors $\{p_i\}_{i=1}^N$ and ground-truth labels $\{y_i\}_{i=1}^N$ partitioned into $M$ equal-width confidence bins $B_b = [b/M, (b+1)/M)$ (final bin closed at $1.0$):
+
+$$\operatorname{ECE} = \sum_{b=1}^{M} \frac{|B_b|}{N} \left|\operatorname{acc}(B_b) - \operatorname{conf}(B_b)\right|, \qquad \operatorname{MCE} = \max_{b:\, |B_b| > 0} \left|\operatorname{acc}(B_b) - \operatorname{conf}(B_b)\right|$$
+
+$$\operatorname{Brier} = \frac{1}{N} \sum_{i=1}^{N} \sum_{k=1}^{K} \left(p_{i,k} - \mathbf{1}[k = y_i]\right)^2, \qquad \operatorname{NLL} = -\frac{1}{N} \sum_{i=1}^{N} \ln\!\left(\max(p_{i,y_i},\, 10^{-15})\right)$$
+
+### Damped Newton-Raphson Temperature Scaling on $u = \ln T$
+
+`TemperatureScaler::fit_from_logits` optimizes positive temperature $T = e^u$ (equivalently inverse temperature $\beta = e^{-u}$, clamped to $u \in [-10, 10]$) to minimize exact batch NLL:
+
+$$\mathcal{L}(u) = \frac{1}{N} \sum_{i=1}^{N} \left(-\beta z_{i,y_i} + \operatorname{logsumexp}_k(\beta z_{i,k})\right)$$
+
+Using analytical derivatives w.r.t. $u$ (with $p_{i,k} = \operatorname{softmax}_k(\beta z_{i,k})$ and random variable $Z_i \sim p_i$):
+
+$$g(u) = \frac{d\mathcal{L}}{du} = \frac{1}{N} \sum_{i=1}^{N} \beta \left(z_{i,y_i} - \mathbb{E}_{p_i}[Z_i]\right), \qquad F(u) = \frac{\beta^2}{N} \sum_{i=1}^{N} \operatorname{Var}_{p_i}(Z_i), \qquad H(u) = \frac{d^2\mathcal{L}}{du^2} = F(u) - g(u)$$
+
+At each iteration, the optimizer uses a positive-definite curvature safeguard ($\kappa = H(u)$ if $H(u) > 10^{-8}$, else $\max(F(u), 10^{-6})$), clamps the Newton step $\Delta u = \operatorname{clamp}(-g/\kappa, -4, 4)$, and performs Armijo backtracking line search ($c_1 = 10^{-4}$) until $|g(u)| \le 10^{-10}$ or $|\Delta u| < 10^{-13}$.
+
+---
+
+## 5. Confidence-Bounded `EscalationPolicy`
+
+`EscalationPolicy::evaluate` checks four orthogonal uncertainty criteria against a calibrated `DecisionOutput`:
+
+| Threshold Field | Default | Violation Variant (`EscalationReason`) | C99 Flag Bit (`synop_c_serve.h`) |
+| :--- | :---: | :--- | :--- |
+| `min_confidence` | `0.70` | `LowConfidence` ($\max_k p_k < \tau_{\text{conf}}$) | `SYNOP_SERVE_ESCALATE_LOW_CONFIDENCE` (`1 << 0`) |
+| `min_margin` | `0.15` | `NarrowMargin` ($p_{(1)} - p_{(2)} < \tau_{\text{margin}}$) | `SYNOP_SERVE_ESCALATE_NARROW_MARGIN` (`1 << 1`) |
+| `max_normalized_entropy` | `0.65` | `HighEntropy` ($H(p)/\ln K > \tau_{H}$) | `SYNOP_SERVE_ESCALATE_HIGH_ENTROPY` (`1 << 2`) |
+| `max_ordinal_std` | `None` | `HighOrdinalDispersion` ($\sigma_L > \tau_{\sigma}$, ordinal only) | `SYNOP_SERVE_ESCALATE_HIGH_ORDINAL_DISPERSION` (`1 << 3`) |
+
+When zero criteria are violated, the gate emits `EscalationDecision::FastAccept`; otherwise it emits `EscalationDecision::EscalateSystem2` carrying every violated reason for downstream routing and telemetry.
+
+---
+
+## 6. Layer 6 RLCD: Proper Scoring Rules, Reference KL & Trie Backprop
+
+Layer 6 (`crates/synop-framework/src/rl/calibrated_decision.rs`) trains calibrated decision policies directly over temperature-scaled candidate probabilities $p = \operatorname{softmax}(s / \tau)$ for either hard targets (`DecisionTarget::Hard(y)`) or simplex soft targets (`DecisionTarget::Soft(q)` where $q \in \Delta^{K-1}$).
+
+### Strictly Proper Scoring Rules (`ProperScoringRule`)
+
+| Variant | Formula | Exact Gradient Property |
+| :--- | :--- | :--- |
+| **`LogScore`** | $\mathcal{L}_{\text{log}} = -\sum_k q_k \ln p_k$ | $\partial \mathcal{L} / \partial u_i = (\sum_k q_k) p_i - q_i$ |
+| **`BrierScore`** *(default)* | $\mathcal{L}_{\text{brier}} = \sum_k (p_k - q_k)^2$ | Bounded $[0, 2]$; exact softmax-Jacobian pull $J_p^\top (2(p - q))$ |
+| **`SphericalScore`** | $\mathcal{L}_{\text{sph}} = 1 - \frac{\langle q, p \rangle}{\|p\|_2}$ | Scale-normalized cosine score with exact softmax-Jacobian pull |
+| **`CalibratedHybrid`** | $w_{\text{log}} \mathcal{L}_{\text{log}} + w_{\text{brier}} \mathcal{L}_{\text{brier}} + w_{\text{sph}} \mathcal{L}_{\text{sph}} + w_m \mathcal{L}_{\text{margin}}$ | Combines proper calibration with smooth listwise separation |
+
+### Smooth Listwise Margin (`TreeListwiseMarginLoss`) & Frozen Reference KL Anchor
+
+For target class $y$ among $K \ge 2$ candidates, let $M_{-y} = \operatorname{logsumexp}_{k \neq y}(u_k)$ where $u_k = s_k / \tau$:
+
+$$\mathcal{L}_{\text{margin}}(u, y) = \operatorname{softplus}\!\left(m + M_{-y} - u_y\right) = \ln\!\left(1 + \exp(m + M_{-y} - u_y)\right)$$
+
+For soft targets $q$, the loss evaluates $\sum_{y: q_y > 0} q_y \mathcal{L}_{\text{margin}}(u, y)$.
+
+When optional frozen reference scores $r$ are provided alongside `kl_coef` ($\beta_{\text{KL}} \ge 0$), both policy and reference scores share temperature $\tau$ so $\mathrm{KL}(p_\theta \| p_{\text{ref}}) = 0$ identically whenever $s = r + c\mathbf{1}$:
+
+$$\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{scoring}} + \beta_{\text{KL}} \sum_{k=1}^{K} p_k \left(\ln p_k - \ln p_{\text{ref},k}\right), \qquad \frac{\partial \mathrm{KL}}{\partial u_j} = p_j \left((\ln p_j - \ln p_{\text{ref},j}) - \mathrm{KL}(p_\theta \| p_{\text{ref}})\right)$$
+
+### Exact Trie-Edge Backpropagation (`tree_path_calibrated_step`)
+
+For multi-token candidates sharing trie edges $e$ with edge log-probabilities $z_e$:
+
+$$s_k = \sum_{e \in \operatorname{path}(k)} z_e \quad\Longrightarrow\quad \frac{\partial \mathcal{L}_{\text{total}}}{\partial z_e} = \sum_{k:\, e \in \operatorname{path}(k)} \frac{\partial \mathcal{L}_{\text{total}}}{\partial s_k}$$
+
+Because every loss component is invariant to constant shifts $s \mapsto s + c\mathbf{1}$, $\sum_{k=1}^K \frac{\partial \mathcal{L}_{\text{total}}}{\partial s_k} = 0$, so any root prefix edge shared by all $K$ candidates receives exact `0.0` gradient automatically.
+
+### Strictly Proper Bounded RL Reward (`rlcd_reward_from_outcome`)
+
+For on-policy RLVR/RLCD rollout trainers (`GrpoTrainer`, `AgenticGrpoTrainer`), `rlcd_reward_from_outcome(probs, target_class, rule)` maps probabilities to bounded strictly proper rewards in $[0, 1]$ whose expected value under true distribution $q^*$ is uniquely maximized at $p = q^*$:
+
+- `LogScore`: $1 + \ln(\max(p_y, 10^{-12})) / (-\ln 10^{-12})$
+- `BrierScore`: $1 - \frac{1}{2}\sum_k (p_k - \mathbf{1}[k = y])^2$
+- `SphericalScore`: $p_y / \|p\|_2$
+- `CalibratedHybrid`: convex weight-normalized average of the proper terms (excluding margin so strict propriety is preserved).
+
+---
+
+## 7. End-to-End Flow & 7-Language Polyglot Call Matrix
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Model as Policy / Serving Logits
+    participant L5 as Layer 5 DecisionRuntime
+    participant Gate as EscalationPolicy
+    participant L6 as Layer 6 RLCD Objective
+
+    Model->>L5: Context logits or trie edge log-probs
+    L5->>L5: CandidateSuffixTrie + TemperatureScaler
+    L5->>Gate: DecisionOutput (probs, margin, entropy)
+    Gate-->>Model: FastAccept or EscalateSystem2
+    Model->>L6: candidate_scores, ref_scores, target
+    L6-->>Model: total_loss, d_logits / d_edge_log_probs, rlcd_reward
+```
+
+| Language | Layer 5 Decision Scoring & Calibration | Layer 5 Escalation Gate | Layer 6 RLCD Loss & Reward |
+| :--- | :--- | :--- | :--- |
+| **Rust** | `synop_serve::{CandidateSuffixTrie, DecisionPrimitive, DecisionRuntime, compute_calibration_metrics, TemperatureScaler::fit_from_logits}` | `EscalationPolicy::evaluate`, `DecisionGateTelemetry` | `synop_framework::{calibrated_decision_loss, tree_path_calibrated_step, rlcd_reward_from_outcome, evaluate_calibrated_batch}` |
+| **Python** | `synop.serve.score_decision_candidates`, `compute_calibration_metrics`, `fit_temperature_newton` | `synop.serve.evaluate_escalation_gate` | `synop.rl.calibrated_decision_loss`, `synop.rl.rlcd_reward` |
+| **TypeScript** | `serve.scoreDecisionCandidates`, `serve.computeCalibrationMetrics`, `serve.fitTemperatureNewton` | `serve.evaluateEscalationGate` | `rl.calibratedDecisionLoss`, `rl.rlcdReward` |
+| **C99** (`synop_c_*.h`) | `synop_serve_score_decision_candidates`, `synop_serve_compute_calibration_metrics`, `synop_serve_fit_temperature_newton` | `synop_serve_evaluate_escalation_gate` | `synop_rl_calibrated_decision_loss`, `synop_rl_rlcd_reward` |
+| **C++20** (`synop/*.hpp`) | `synop::serve::score_decision_candidates`, `compute_calibration_metrics`, `fit_temperature_newton` | `synop::serve::evaluate_escalation_gate` | `synop::rl::calibrated_decision_loss`, `synop::rl::rlcd_reward` |
+| **C# / Unity** | P/Invoke over `synop_c_serve.h` (`SynopServeCalibrationMetrics`, `SynopServeDecisionSummary`) | P/Invoke over `synop_serve_evaluate_escalation_gate` (`SynopServeEscalationResult`) | P/Invoke over `synop_c_rl.h` (`SynopRlCalibratedLossResult`) |
+| **Java 23 / KMP** | Panama FFM `MethodHandle` over `synop_c_serve.h` (`StructLayout` verified) | Panama FFM over `synop_serve_evaluate_escalation_gate` | Panama FFM over `synop_c_rl.h` (`SynopRlCalibratedLossResult`) |
+| **Go (cgo)** | `synop.ScoreDecisionCandidates`, `synop.ComputeCalibrationMetrics`, `synop.FitTemperatureNewton` | `synop.EvaluateEscalationGate` | `synop.CalibratedDecisionLoss`, `synop.RlcdReward` |
+
+### C99 ABI Fixed-Layout PODs & Rule Constants
+| Symbol / Constant | Exact Size / Value | Header | Fields / Semantics |
+| :--- | :---: | :--- | :--- |
+| `SynopServeCalibrationMetrics` | `56 B` (`align 8`) | `synop_c_serve.h` | `sample_count`, `accuracy`, `mean_confidence`, `ece`, `mce`, `brier_score`, `nll` |
+| `SynopServeDecisionSummary` | `48 B` (`align 8`) | `synop_c_serve.h` | `best_index`, `confidence`, `margin`, `entropy`, `normalized_entropy`, `expected_score` |
+| `SynopServeEscalationResult` | `32 B` (`align 8`) | `synop_c_serve.h` | `fast_accepted`, `reason_bits`, `_pad[6]`, `confidence`, `margin`, `normalized_entropy` |
+| `SynopRlCalibratedLossResult` | `80 B` (`align 8`) | `synop_c_rl.h` | `total_loss`, `scoring_loss`, `nll`, `brier`, `spherical`, `margin_loss`, `kl_anchor`, `confidence`, `predicted_class`, `is_correct`, `_pad0[7]` |
+| `SYNOP_RL_SCORING_*` | `0..3` (`LOG`, `BRIER`, `SPHERICAL`, `HYBRID`) | `synop_c_rl.h` | `uint32_t` rule tag passed to `synop_rl_calibrated_decision_loss` and `synop_rl_rlcd_reward` |
+| `SYNOP_SERVE_ESCALATE_*` | `1<<0 .. 1<<3` | `synop_c_serve.h` | Bitmask flags populated in `SynopServeEscalationResult.reason_bits` |
+
+---
+
+**Related Guides**: [04 — Models & High-Throughput Serving](../guides/04-models-and-serving.md) · [05 — Universal RL & Post-Training](../guides/05-universal-rl-and-post-training.md) · [08 — Polyglot Interop & Engines](../guides/08-polyglot-interop-and-engines.md)

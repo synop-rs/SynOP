@@ -36,9 +36,12 @@ import rs.synop.serve.RuntimeBundle;
 import rs.synop.serve.SamplingParams;
 import rs.synop.serve.Serve;
 import rs.synop.serve.ServeCatalog;
+import rs.synop.serve.ServeOutputs.CalibrationMetrics;
 import rs.synop.serve.ServeOutputs.CoalescedPageRun;
+import rs.synop.serve.ServeOutputs.DecisionScoreResult;
 import rs.synop.serve.ServeOutputs.DecodeBucketSelection;
 import rs.synop.serve.ServeOutputs.DecodeBucketStats;
+import rs.synop.serve.ServeOutputs.EscalationResult;
 import rs.synop.serve.ServeOutputs.HdrHistogramSummary;
 import rs.synop.serve.ServeOutputs.KvCacheManagerStats;
 import rs.synop.serve.ServeOutputs.KvPageTensors;
@@ -108,6 +111,9 @@ final class Stage4ServeTest {
         assertEquals(32L, NativeServe.TOKEN_STREAM_FRAME_LAYOUT.byteSize());
         assertEquals(24L, NativeServe.RESPONSE_INFO_LAYOUT.byteSize());
         assertEquals(48L, NativeServe.CATALOG_INFO_LAYOUT.byteSize());
+        assertEquals(56L, NativeServe.CALIBRATION_METRICS_LAYOUT.byteSize());
+        assertEquals(48L, NativeServe.DECISION_SUMMARY_LAYOUT.byteSize());
+        assertEquals(32L, NativeServe.ESCALATION_RESULT_LAYOUT.byteSize());
     }
 
     // =========================================================================
@@ -600,5 +606,66 @@ final class Stage4ServeTest {
                 assertTrue(engine.gracefulDrain(1000L).unwrap());
             }
         }
+    }
+
+    @Test
+    void decisionScoringCalibrationNewtonAndEscalationGateWorkLive() {
+        // 1. scoreDecisionCandidates (Choice & OrdinalScore modes)
+        double[] logScores = {0.2, 2.5, -0.5};
+        DecisionScoreResult choice = Serve.scoreDecisionCandidates(logScores, 1.0, null).unwrap();
+        assertEquals(1L, choice.summary().bestIndex());
+        assertEquals(3, choice.probabilities().length);
+        double probSum = choice.probabilities()[0] + choice.probabilities()[1] + choice.probabilities()[2];
+        assertEquals(1.0, probSum, 1e-12);
+        assertEquals(0.0, choice.summary().expectedScore(), 1e-12);
+
+        double[] levels = {1.0, 3.0, 5.0};
+        DecisionScoreResult ordinal = Serve.scoreDecisionCandidates(logScores, 1.0, levels).unwrap();
+        assertEquals(1L, ordinal.summary().bestIndex());
+        assertTrue(ordinal.summary().expectedScore() > 2.5 && ordinal.summary().expectedScore() < 3.5);
+        assertTrue(ordinal.summary().confidence() > 0.7 && ordinal.summary().margin() > 0.5);
+
+        // 2. computeCalibrationMetrics
+        double[] probsFlat = {
+                0.9, 0.05, 0.05,
+                0.1, 0.8, 0.1,
+                0.2, 0.2, 0.6
+        };
+        long[] calTargets = {0L, 1L, 2L};
+        CalibrationMetrics metrics = Serve.computeCalibrationMetrics(
+                probsFlat, 3L, 3L, calTargets, 5L).unwrap();
+        assertEquals(3L, metrics.sampleCount());
+        assertEquals(1.0, metrics.accuracy(), 1e-12);
+        assertTrue(Double.isFinite(metrics.ece()) && metrics.ece() >= 0.0);
+        assertTrue(Double.isFinite(metrics.mce()) && metrics.mce() >= 0.0);
+        assertTrue(Double.isFinite(metrics.brierScore()) && metrics.brierScore() >= 0.0);
+        assertTrue(Double.isFinite(metrics.nll()) && metrics.nll() >= 0.0);
+
+        // 3. fitTemperatureNewton on overconfident logits -> T > 1.0
+        double[] logitsFlat = {
+                4.0, 0.0, 0.0,
+                0.0, 4.0, 0.0,
+                4.0, 0.0, 0.0,
+                0.0, 0.0, 4.0
+        };
+        long[] fitTargets = {0L, 1L, 2L, 2L};
+        double fittedT = Serve.fitTemperatureNewton(logitsFlat, 4L, 3L, fitTargets, 64L).unwrap();
+        assertTrue(Double.isFinite(fittedT) && fittedT > 1.0);
+
+        // 4. evaluateEscalationGate (fast-accept vs escalate)
+        EscalationResult sharpEsc = Serve.evaluateEscalationGate(
+                new double[] {0.92, 0.05, 0.03}, 0.75, 0.20, 0.60).unwrap();
+        assertTrue(sharpEsc.fastAccepted());
+        assertEquals(0, sharpEsc.reasonBits());
+
+        EscalationResult flatEsc = Serve.evaluateEscalationGate(
+                new double[] {0.36, 0.34, 0.30}, 0.75, 0.20, 0.60).unwrap();
+        assertFalse(flatEsc.fastAccepted());
+        int expectedBits = NativeServe.SYNOP_SERVE_ESCALATE_LOW_CONFIDENCE
+                | NativeServe.SYNOP_SERVE_ESCALATE_NARROW_MARGIN
+                | NativeServe.SYNOP_SERVE_ESCALATE_HIGH_ENTROPY;
+        assertEquals(expectedBits, flatEsc.reasonBits());
+
+        assertTrue(Serve.scoreDecisionCandidates(new double[] {1.0}, 1.0, null).isErr());
     }
 }

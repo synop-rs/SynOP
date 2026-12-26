@@ -29,7 +29,6 @@ fn emit_c_family_micro_ops(
     col_idx: &str,
     store_enabled: bool,
     is_msl: bool,
-    is_c99: bool,
 ) {
     let f_exp = if is_msl { "exp" } else { "expf" };
     let f_tanh = if is_msl { "tanh" } else { "tanhf" };
@@ -38,7 +37,6 @@ fn emit_c_family_micro_ops(
     let f_fma = if is_msl { "fma" } else { "fmaf" };
     let f_fmax = if is_msl { "max" } else { "fmaxf" };
     let f_fmin = if is_msl { "min" } else { "fminf" };
-    let _ = is_c99;
 
     for &op in ops {
         match op {
@@ -224,14 +222,14 @@ pub(super) fn emit_cuda_or_hip_source(
         FusedRegionKind::Elementwise1D { .. } => {
             s.push_str("\tunsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;\n");
             s.push_str("\tif (idx >= dim0) return;\n");
-            emit_c_family_micro_ops(&mut s, &region.ops, "\t", "idx", "idx", true, false, false);
+            emit_c_family_micro_ops(&mut s, &region.ops, "\t", "idx", "idx", true, false);
         }
         FusedRegionKind::Elementwise2D { .. } => {
             s.push_str("\tunsigned long long r = blockIdx.x;\n\tif (r >= dim0) return;\n");
             s.push_str("\tunsigned long long base = r * dim1;\n");
             s.push_str("\tfor (unsigned long long c = threadIdx.x; c < dim1; c += blockDim.x) {\n");
             s.push_str("\t\tunsigned long long idx = base + c;\n");
-            emit_c_family_micro_ops(&mut s, &region.ops, "\t\t", "idx", "c", true, false, false);
+            emit_c_family_micro_ops(&mut s, &region.ops, "\t\t", "idx", "c", true, false);
             s.push_str("\t}\n");
         }
         FusedRegionKind::RowRmsNormFused { .. } => {
@@ -251,7 +249,7 @@ pub(super) fn emit_cuda_or_hip_source(
             s.push_str("\tfloat ss = 0.0f;\n");
             s.push_str("\tfor (unsigned long long c = threadIdx.x; c < dim1; c += blockDim.x) {\n");
             s.push_str("\t\tunsigned long long idx = base + c;\n");
-            emit_c_family_micro_ops(&mut s, pre, "\t\t", "idx", "c", true, false, false);
+            emit_c_family_micro_ops(&mut s, pre, "\t\t", "idx", "c", true, false);
             let _ = writeln!(s, "\t\tss = fmaf(v[{rms_in}], v[{rms_in}], ss);");
             s.push_str("\t}\n");
             let eps = f32_lit(eps_bits);
@@ -261,9 +259,9 @@ pub(super) fn emit_cuda_or_hip_source(
             );
             s.push_str("\tfor (unsigned long long c = threadIdx.x; c < dim1; c += blockDim.x) {\n");
             s.push_str("\t\tunsigned long long idx = base + c;\n");
-            emit_c_family_micro_ops(&mut s, pre, "\t\t", "idx", "c", false, false, false);
+            emit_c_family_micro_ops(&mut s, pre, "\t\t", "idx", "c", false, false);
             let _ = writeln!(s, "\t\tv[{rstd_reg}] = _rstd;");
-            emit_c_family_micro_ops(&mut s, post, "\t\t", "idx", "c", true, false, false);
+            emit_c_family_micro_ops(&mut s, post, "\t\t", "idx", "c", true, false);
             s.push_str("\t}\n");
         }
     }
@@ -450,12 +448,12 @@ pub(super) fn emit_metal_msl_source(
     match region.kind {
         FusedRegionKind::Elementwise1D { .. } => {
             s.push_str("\tif (gid >= dims.x) return;\n");
-            emit_c_family_micro_ops(&mut s, &region.ops, "\t", "gid", "gid", true, true, false);
+            emit_c_family_micro_ops(&mut s, &region.ops, "\t", "gid", "gid", true, true);
         }
         FusedRegionKind::Elementwise2D { .. } => {
             s.push_str("\tif (tgid >= dims.x) return;\n\tuint base = tgid * dims.y;\n");
             s.push_str("\tfor (uint c = tid; c < dims.y; c += tgsize) {\n\t\tuint idx = base + c;\n");
-            emit_c_family_micro_ops(&mut s, &region.ops, "\t\t", "idx", "c", true, true, false);
+            emit_c_family_micro_ops(&mut s, &region.ops, "\t\t", "idx", "c", true, true);
             s.push_str("\t}\n");
         }
         FusedRegionKind::RowRmsNormFused { .. } => {
@@ -472,7 +470,7 @@ pub(super) fn emit_metal_msl_source(
             };
             s.push_str("\tthreadgroup float smem[32];\n\tif (tgid >= dims.x) return;\n\tuint base = tgid * dims.y;\n\tfloat ss = 0.0f;\n");
             s.push_str("\tfor (uint c = tid; c < dims.y; c += tgsize) {\n\t\tuint idx = base + c;\n");
-            emit_c_family_micro_ops(&mut s, pre, "\t\t", "idx", "c", true, true, false);
+            emit_c_family_micro_ops(&mut s, pre, "\t\t", "idx", "c", true, true);
             let _ = writeln!(s, "\t\tss = fma(v[{rms_in}], v[{rms_in}], ss);");
             s.push_str("\t}\n");
             s.push_str("\tfloat wsum = simd_sum(ss); if ((tid & 31u) == 0u) smem[tid >> 5] = wsum;\n\tthreadgroup_barrier(mem_flags::mem_threadgroup);\n");
@@ -480,9 +478,9 @@ pub(super) fn emit_metal_msl_source(
             let eps = f32_lit(eps_bits);
             let _ = writeln!(s, "\tthreadgroup float g_rstd; if (tid == 0u) g_rstd = rsqrt(tot / float(dims.y) + {eps});\n\tthreadgroup_barrier(mem_flags::mem_threadgroup);");
             s.push_str("\tfor (uint c = tid; c < dims.y; c += tgsize) {\n\t\tuint idx = base + c;\n");
-            emit_c_family_micro_ops(&mut s, pre, "\t\t", "idx", "c", false, true, false);
+            emit_c_family_micro_ops(&mut s, pre, "\t\t", "idx", "c", false, true);
             let _ = writeln!(s, "\t\tv[{rstd_reg}] = g_rstd;");
-            emit_c_family_micro_ops(&mut s, post, "\t\t", "idx", "c", true, true, false);
+            emit_c_family_micro_ops(&mut s, post, "\t\t", "idx", "c", true, true);
             s.push_str("\t}\n");
         }
     }
@@ -523,14 +521,14 @@ pub(super) fn emit_portable_c99_source(
     match region.kind {
         FusedRegionKind::Elementwise1D { .. } => {
             s.push_str("\tfor (size_t i = begin; i < end; ++i) {\n");
-            emit_c_family_micro_ops(&mut s, &region.ops, "\t\t", "i", "i", true, false, true);
+            emit_c_family_micro_ops(&mut s, &region.ops, "\t\t", "i", "i", true, false);
             s.push_str("\t}\n");
         }
         FusedRegionKind::Elementwise2D { cols, .. } => {
             let _ = writeln!(s, "\tconst size_t cols = {cols}ULL;");
             s.push_str("\tfor (size_t r = begin; r < end; ++r) {\n\t\tsize_t base = r * cols;\n");
             s.push_str("\t\tfor (size_t c = 0; c < cols; ++c) {\n\t\t\tsize_t idx = base + c;\n");
-            emit_c_family_micro_ops(&mut s, &region.ops, "\t\t\t", "idx", "c", true, false, true);
+            emit_c_family_micro_ops(&mut s, &region.ops, "\t\t\t", "idx", "c", true, false);
             s.push_str("\t\t}\n\t}\n");
         }
         FusedRegionKind::RowRmsNormFused { cols, .. } => {
@@ -548,7 +546,7 @@ pub(super) fn emit_portable_c99_source(
             let _ = writeln!(s, "\tconst size_t cols = {cols}ULL;");
             s.push_str("\tfor (size_t r = begin; r < end; ++r) {\n\t\tsize_t base = r * cols;\n\t\tfloat ss = 0.0f;\n");
             s.push_str("\t\tfor (size_t c = 0; c < cols; ++c) {\n\t\t\tsize_t idx = base + c;\n");
-            emit_c_family_micro_ops(&mut s, pre, "\t\t\t", "idx", "c", true, false, true);
+            emit_c_family_micro_ops(&mut s, pre, "\t\t\t", "idx", "c", true, false);
             let _ = writeln!(s, "\t\t\tss = fmaf(v[{rms_in}], v[{rms_in}], ss);");
             s.push_str("\t\t}\n");
             let _ = writeln!(
@@ -557,9 +555,9 @@ pub(super) fn emit_portable_c99_source(
                 f32_lit(eps_bits)
             );
             s.push_str("\t\tfor (size_t c = 0; c < cols; ++c) {\n\t\t\tsize_t idx = base + c;\n");
-            emit_c_family_micro_ops(&mut s, pre, "\t\t\t", "idx", "c", false, false, true);
+            emit_c_family_micro_ops(&mut s, pre, "\t\t\t", "idx", "c", false, false);
             let _ = writeln!(s, "\t\t\tv[{rstd_reg}] = _rstd;");
-            emit_c_family_micro_ops(&mut s, post, "\t\t\t", "idx", "c", true, false, true);
+            emit_c_family_micro_ops(&mut s, post, "\t\t\t", "idx", "c", true, false);
             s.push_str("\t\t}\n\t}\n");
         }
     }

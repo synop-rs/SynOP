@@ -328,9 +328,9 @@ pub fn cpu_quantized_linear_group_int4(
                 let packed = qw_row[w_start + lw];
                 let k0 = (w_start + lw) * 8;
                 let x_blk = &x_row[k0..k0 + 8];
-                for i in 0..8 {
+                for (i, &xv) in x_blk.iter().enumerate() {
                     let q = ((packed >> (i * 4)) & 0x0F) as f32;
-                    local += (q - zp) * x_blk[i];
+                    local += (q - zp) * xv;
                 }
             }
             acc += sc * local;

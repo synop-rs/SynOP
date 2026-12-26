@@ -11,7 +11,7 @@ import java.lang.invoke.VarHandle;
 /**
  * Exact Panama FFM struct layouts, upcall {@link FunctionDescriptor}s, and downcall
  * {@link MethodHandle} bindings for {@code cpp/include/synop/synop_c_rl.h}
- * (17 C99 POD structs, 7 callback descriptors, 107 functions).
+ * (18 C99 POD structs, 7 callback descriptors, 112 functions).
  */
 public final class NativeRl {
     private NativeRl() {}
@@ -44,6 +44,11 @@ public final class NativeRl {
     public static final int PREF_ALGO_DPO_SIMPO = 3;
     public static final int PREF_ALGO_ORPO = 4;
     public static final int PREF_ALGO_KTO = 5;
+
+    public static final int SCORING_LOG = 0;
+    public static final int SCORING_BRIER = 1;
+    public static final int SCORING_SPHERICAL = 2;
+    public static final int SCORING_HYBRID = 3;
 
     // =========================================================================
     // Panama Upcall FunctionDescriptors (7/7 C99 RL callback typedefs)
@@ -554,6 +559,42 @@ public final class NativeRl {
             RL_REWARD_CONFIG_LAYOUT.varHandle(PathElement.groupElement("max_grad_norm"));
     public static final VarHandle VH_REW_CFG_MARGIN =
             RL_REWARD_CONFIG_LAYOUT.varHandle(PathElement.groupElement("margin"));
+
+    /** {@code SynopRlCalibratedLossResult}: 80 bytes, align 8. */
+    public static final StructLayout RL_CALIBRATED_LOSS_RESULT_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("total_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("scoring_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("nll"),
+            ValueLayout.JAVA_DOUBLE.withName("brier"),
+            ValueLayout.JAVA_DOUBLE.withName("spherical"),
+            ValueLayout.JAVA_DOUBLE.withName("margin_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("kl_anchor"),
+            ValueLayout.JAVA_DOUBLE.withName("confidence"),
+            ValueLayout.JAVA_LONG.withName("predicted_class"),
+            ValueLayout.JAVA_BYTE.withName("is_correct"),
+            MemoryLayout.paddingLayout(7)
+    );
+
+    public static final VarHandle VH_CAL_TOTAL_LOSS =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("total_loss"));
+    public static final VarHandle VH_CAL_SCORING_LOSS =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("scoring_loss"));
+    public static final VarHandle VH_CAL_NLL =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("nll"));
+    public static final VarHandle VH_CAL_BRIER =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("brier"));
+    public static final VarHandle VH_CAL_SPHERICAL =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("spherical"));
+    public static final VarHandle VH_CAL_MARGIN_LOSS =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("margin_loss"));
+    public static final VarHandle VH_CAL_KL_ANCHOR =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("kl_anchor"));
+    public static final VarHandle VH_CAL_CONFIDENCE =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("confidence"));
+    public static final VarHandle VH_CAL_PREDICTED_CLASS =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("predicted_class"));
+    public static final VarHandle VH_CAL_IS_CORRECT =
+            RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("is_correct"));
 
     // =========================================================================
     // Shared Descriptors
@@ -1537,5 +1578,75 @@ public final class NativeRl {
                     ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS,
                     ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 11. RLCD Proper Scoring & Masked Agentic Surrogates (PPO / CISPO / GSPO) (5 functions)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_RL_CALIBRATED_DECISION_LOSS = SynopNativeLib.downcall(
+            "synop_rl_calibrated_decision_loss",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_RL_RLCD_REWARD = SynopNativeLib.downcall(
+            "synop_rl_rlcd_reward",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_RL_PPO_CLIP_LOSS_MASKED = SynopNativeLib.downcall(
+            "synop_rl_ppo_clip_loss_masked",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_RL_CISPO_LOSS_MASKED = SynopNativeLib.downcall(
+            "synop_rl_cispo_loss_masked",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_RL_GSPO_LOSS_MASKED = SynopNativeLib.downcall(
+            "synop_rl_gspo_loss_masked",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS));
 }

@@ -41,6 +41,41 @@ public final class RlStructs {
 
     public record PolicyLossResult(PolicyLossSummary summary, float[] grads) {}
 
+    /** Matches {@code SynopRlCalibratedLossResult} (80 bytes). */
+    public record CalibratedLossResult(
+            double totalLoss,
+            double scoringLoss,
+            double nll,
+            double brier,
+            double spherical,
+            double marginLoss,
+            double klAnchor,
+            double confidence,
+            long predictedClass,
+            boolean isCorrect
+    ) {
+        public static CalibratedLossResult fromNative(MemorySegment seg) {
+            return new CalibratedLossResult(
+                    (double) NativeRl.VH_CAL_TOTAL_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_CAL_SCORING_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_CAL_NLL.get(seg, 0L),
+                    (double) NativeRl.VH_CAL_BRIER.get(seg, 0L),
+                    (double) NativeRl.VH_CAL_SPHERICAL.get(seg, 0L),
+                    (double) NativeRl.VH_CAL_MARGIN_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_CAL_KL_ANCHOR.get(seg, 0L),
+                    (double) NativeRl.VH_CAL_CONFIDENCE.get(seg, 0L),
+                    (long) NativeRl.VH_CAL_PREDICTED_CLASS.get(seg, 0L),
+                    ((byte) NativeRl.VH_CAL_IS_CORRECT.get(seg, 0L)) != 0);
+        }
+    }
+
+    /** Result from {@code synop_rl_calibrated_decision_loss}. */
+    public record CalibratedDecisionLossOutput(
+            CalibratedLossResult result,
+            double[] probabilities,
+            double[] dLogits
+    ) {}
+
     public record PreferenceLossSummary(
             double loss,
             double chosenRewardMean,

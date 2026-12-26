@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-25T12:39:32Z",
+  "generated_utc": "2026-12-26T05:12:26Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -17,9 +17,9 @@
     "workspace_crates": 22,
     "forbid_unsafe_crates": 12,
     "core_ops": 63,
-    "ffi_c99_symbols": 1817,
-    "ffi_fixed_pods": 180,
-    "live_rl_trainers": 9,
+    "ffi_c99_symbols": 1836,
+    "ffi_fixed_pods": 184,
+    "live_rl_trainers": 23,
     "translate_dialects": 7,
     "translate_hf_families": 20,
     "translate_rewrite_ops": 58,
@@ -32,22 +32,24 @@
       "TypeScript (Node-API v9)",
       "C99 / C++20 (-fno-exceptions -fno-rtti)",
       "C# / .NET / Unity (netstandard2.1 + IL2CPP)",
-      "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop"
+      "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop",
+      "Go (cgo on libsynop_ffi)"
     ],
-    "multi_lang_commands_and_symbols": 9174,
+    "multi_lang_commands_and_symbols": 9577,
     "symbols_by_language": {
-      "cli": 19,
-      "rust": 2122,
-      "python": 1036,
-      "ts": 973,
-      "cpp": 503,
-      "c99": 1819,
-      "csharp": 1319,
-      "java": 1383
+      "cli": 20,
+      "rust": 2227,
+      "python": 1057,
+      "ts": 999,
+      "cpp": 510,
+      "c99": 1838,
+      "csharp": 1350,
+      "java": 1413,
+      "go": 163
     },
     "dedicated_spec_pages": 321,
-    "concept_primers": 14,
-    "pod_schemas_extracted": 180
+    "concept_primers": 15,
+    "pod_schemas_extracted": 184
   },
   "crates": [
     {
@@ -959,6 +961,10 @@
       "family": "diffusion"
     },
     {
+      "name": "AgenticGrpoTrainer",
+      "family": "llm"
+    },
+    {
       "name": "GrpoTrainer",
       "family": "llm"
     },
@@ -967,12 +973,64 @@
       "family": "llm"
     },
     {
+      "name": "MappoTrainer",
+      "family": "multi_agent"
+    },
+    {
+      "name": "RoboticsChunkPpoTrainer",
+      "family": "robotics"
+    },
+    {
       "name": "VideoGrpoTrainer",
       "family": "video"
     },
     {
       "name": "DreamerTrainer",
       "family": "world"
+    },
+    {
+      "name": "SftTrainer",
+      "family": "supervised"
+    },
+    {
+      "name": "AudioLmDpoTrainer",
+      "family": "alignment"
+    },
+    {
+      "name": "DiffusionDpoTrainer",
+      "family": "alignment"
+    },
+    {
+      "name": "DpoTrainer",
+      "family": "alignment"
+    },
+    {
+      "name": "RewardTrainer",
+      "family": "alignment"
+    },
+    {
+      "name": "AudioLmOpdTrainer",
+      "family": "distill"
+    },
+    {
+      "name": "DmdTrainer",
+      "family": "distill"
+    },
+    {
+      "name": "OpdTrainer",
+      "family": "distill"
+    },
+    {
+      "name": "ReflTrainer",
+      "family": "distill"
+    },
+    {
+      "name": "ScmTrainer",
+      "family": "distill"
+    },
+    {
+      "name": "SelfForcingVideoTrainer",
+      "family": "distill"
     }
   ],
   "translate": {
@@ -1980,6 +2038,12 @@
       "module": "rl"
     },
     {
+      "name": "SynopRlCalibratedLossResult",
+      "size_bytes": 80,
+      "header": "synop_c_rl.h",
+      "module": "rl"
+    },
+    {
       "name": "SynopRlCatalog",
       "size_bytes": 32,
       "header": "synop_c_rl.h",
@@ -2166,6 +2230,12 @@
       "module": "rl_trainers"
     },
     {
+      "name": "SynopServeCalibrationMetrics",
+      "size_bytes": 56,
+      "header": "synop_c_serve.h",
+      "module": "serve"
+    },
+    {
       "name": "SynopServeCatalogInfo",
       "size_bytes": 48,
       "header": "synop_c_serve.h",
@@ -2178,6 +2248,12 @@
       "module": "serve"
     },
     {
+      "name": "SynopServeDecisionSummary",
+      "size_bytes": 48,
+      "header": "synop_c_serve.h",
+      "module": "serve"
+    },
+    {
       "name": "SynopServeDecodeBucketStats",
       "size_bytes": 24,
       "header": "synop_c_serve.h",
@@ -2186,6 +2262,12 @@
     {
       "name": "SynopServeDisaggConfig",
       "size_bytes": 24,
+      "header": "synop_c_serve.h",
+      "module": "serve"
+    },
+    {
+      "name": "SynopServeEscalationResult",
+      "size_bytes": 32,
       "header": "synop_c_serve.h",
       "module": "serve"
     },
@@ -3974,6 +4056,21 @@
       "module": "compute"
     },
     {
+      "symbol": "synop_compute_fp8_scaled_linear",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_fused_residual_rmsnorm",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_fused_silu_mul",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
       "symbol": "synop_compute_gather_dim",
       "header": "synop_c_compute.h",
       "module": "compute"
@@ -3985,6 +4082,36 @@
     },
     {
       "symbol": "synop_compute_geglu_bwd",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_gguf_dequantize",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_gguf_linear",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_gguf_pack_q4_k",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_gguf_pack_q8_0",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_group_int4_linear",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_group_int4_pack",
       "header": "synop_c_compute.h",
       "module": "compute"
     },
@@ -4160,6 +4287,11 @@
     },
     {
       "symbol": "synop_compute_promote_dtypes",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_quantize_fp8_e4m3",
       "header": "synop_c_compute.h",
       "module": "compute"
     },
@@ -9109,7 +9241,17 @@
       "module": "rl"
     },
     {
+      "symbol": "synop_rl_calibrated_decision_loss",
+      "header": "synop_c_rl.h",
+      "module": "rl"
+    },
+    {
       "symbol": "synop_rl_catalog",
+      "header": "synop_c_rl.h",
+      "module": "rl"
+    },
+    {
+      "symbol": "synop_rl_cispo_loss_masked",
       "header": "synop_c_rl.h",
       "module": "rl"
     },
@@ -9274,6 +9416,11 @@
       "module": "rl"
     },
     {
+      "symbol": "synop_rl_gspo_loss_masked",
+      "header": "synop_c_rl.h",
+      "module": "rl"
+    },
+    {
       "symbol": "synop_rl_iql_expectile_loss",
       "header": "synop_c_rl.h",
       "module": "rl"
@@ -9345,6 +9492,11 @@
     },
     {
       "symbol": "synop_rl_ppo_clip_loss",
+      "header": "synop_c_rl.h",
+      "module": "rl"
+    },
+    {
+      "symbol": "synop_rl_ppo_clip_loss_masked",
       "header": "synop_c_rl.h",
       "module": "rl"
     },
@@ -9450,6 +9602,11 @@
     },
     {
       "symbol": "synop_rl_reward_trainer_step",
+      "header": "synop_c_rl.h",
+      "module": "rl"
+    },
+    {
+      "symbol": "synop_rl_rlcd_reward",
       "header": "synop_c_rl.h",
       "module": "rl"
     },
@@ -9829,6 +9986,11 @@
       "module": "serve"
     },
     {
+      "symbol": "synop_serve_compute_calibration_metrics",
+      "header": "synop_c_serve.h",
+      "module": "serve"
+    },
+    {
       "symbol": "synop_serve_decode_bucket_mark_captured",
       "header": "synop_c_serve.h",
       "module": "serve"
@@ -9925,6 +10087,16 @@
     },
     {
       "symbol": "synop_serve_engine_slo_snapshot",
+      "header": "synop_c_serve.h",
+      "module": "serve"
+    },
+    {
+      "symbol": "synop_serve_evaluate_escalation_gate",
+      "header": "synop_c_serve.h",
+      "module": "serve"
+    },
+    {
+      "symbol": "synop_serve_fit_temperature_newton",
       "header": "synop_c_serve.h",
       "module": "serve"
     },
@@ -10425,6 +10597,11 @@
     },
     {
       "symbol": "synop_serve_scheduler_submit_request",
+      "header": "synop_c_serve.h",
+      "module": "serve"
+    },
+    {
+      "symbol": "synop_serve_score_decision_candidates",
       "header": "synop_c_serve.h",
       "module": "serve"
     },

@@ -57,6 +57,9 @@ namespace SynOP.Tests
             Assert.Equal(32, Unsafe.SizeOf<SynopServeTokenStreamFrameNative>());
             Assert.Equal(24, Unsafe.SizeOf<SynopServeResponseInfoNative>());
             Assert.Equal(48, Unsafe.SizeOf<SynopServeCatalogInfoNative>());
+            Assert.Equal(56, Unsafe.SizeOf<SynopServeCalibrationMetrics>());
+            Assert.Equal(48, Unsafe.SizeOf<SynopServeDecisionSummary>());
+            Assert.Equal(32, Unsafe.SizeOf<SynopServeEscalationResult>());
 
             // Framework (6 PODs)
             Assert.Equal(80, Unsafe.SizeOf<SynopTrainConfigInfoNative>());
@@ -66,7 +69,7 @@ namespace SynOP.Tests
             Assert.Equal(32, Unsafe.SizeOf<SynopTrainRunSummaryInfoNative>());
             Assert.Equal(32, Unsafe.SizeOf<SynopFrameworkCatalogNative>());
 
-            // RL (17 PODs)
+            // RL (18 PODs)
             Assert.Equal(48, Unsafe.SizeOf<SynopRlPolicyLossSummaryNative>());
             Assert.Equal(40, Unsafe.SizeOf<SynopRlPreferenceLossSummaryNative>());
             Assert.Equal(16, Unsafe.SizeOf<SynopRlOpdLossSummaryNative>());
@@ -84,6 +87,7 @@ namespace SynOP.Tests
             Assert.Equal(24, Unsafe.SizeOf<SynopRlSftConfigNative>());
             Assert.Equal(72, Unsafe.SizeOf<SynopRlOpdConfigNative>());
             Assert.Equal(24, Unsafe.SizeOf<SynopRlRewardConfigNative>());
+            Assert.Equal(80, Unsafe.SizeOf<SynopRlCalibratedLossResult>());
         }
 
         [Fact]
@@ -1024,6 +1028,146 @@ namespace SynOP.Tests
             GC.WaitForPendingFinalizers();
             GC.Collect();
             Assert.False(weakRef.IsAlive);
+        }
+
+        [Fact]
+        public void Layer5ServeDecisionScoringCalibrationNewtonAndEscalationGateLive()
+        {
+            // 1. ScoreDecisionCandidates (Choice mode + OrdinalScore mode)
+            double[] logScores = new double[] { 0.2, 2.5, -0.5 };
+            DecisionScoreResult choiceRes = ServeRuntime.ScoreDecisionCandidates(logScores, temperature: 1.0).Unwrap();
+            Assert.Equal(1UL, choiceRes.Summary.BestIndex);
+            Assert.Equal(3, choiceRes.Probabilities.Length);
+            double choiceSum = choiceRes.Probabilities[0] + choiceRes.Probabilities[1] + choiceRes.Probabilities[2];
+            Assert.InRange(Math.Abs(choiceSum - 1.0), 0.0, 1e-12);
+            Assert.Equal(0.0, choiceRes.Summary.ExpectedScore, 12);
+
+            double[] ordinalLevels = new double[] { 1.0, 3.0, 5.0 };
+            DecisionScoreResult ordRes = ServeRuntime.ScoreDecisionCandidates(
+                logScores, temperature: 1.0, ordinalLevels: ordinalLevels).Unwrap();
+            Assert.Equal(1UL, ordRes.Summary.BestIndex);
+            Assert.True(ordRes.Summary.ExpectedScore > 2.5 && ordRes.Summary.ExpectedScore < 3.5);
+            Assert.True(ordRes.Summary.Confidence > 0.7 && ordRes.Summary.Margin > 0.5);
+
+            // 2. ComputeCalibrationMetrics
+            double[] probsFlat = new double[]
+            {
+                0.9, 0.05, 0.05,
+                0.1, 0.8, 0.1,
+                0.2, 0.2, 0.6,
+            };
+            nuint[] calTargets = new nuint[] { 0, 1, 2 };
+            CalibrationMetrics metrics = ServeRuntime.ComputeCalibrationMetrics(
+                probsFlat, numSamples: 3, numClasses: 3, targets: calTargets, numBins: 5).Unwrap();
+            Assert.Equal(3UL, metrics.SampleCount);
+            Assert.InRange(Math.Abs(metrics.Accuracy - 1.0), 0.0, 1e-12);
+            Assert.True(double.IsFinite(metrics.Ece) && metrics.Ece >= 0.0);
+            Assert.True(double.IsFinite(metrics.Mce) && metrics.Mce >= 0.0);
+            Assert.True(double.IsFinite(metrics.BrierScore) && metrics.BrierScore >= 0.0);
+            Assert.True(double.IsFinite(metrics.Nll) && metrics.Nll >= 0.0);
+
+            // 3. FitTemperatureNewton on overconfident logits -> T > 1.0
+            double[] logitsFlat = new double[]
+            {
+                4.0, 0.0, 0.0,
+                0.0, 4.0, 0.0,
+                4.0, 0.0, 0.0,
+                0.0, 0.0, 4.0,
+            };
+            nuint[] fitTargets = new nuint[] { 0, 1, 2, 2 };
+            double fittedT = ServeRuntime.FitTemperatureNewton(
+                logitsFlat, numSamples: 4, numClasses: 3, targets: fitTargets, maxIters: 64).Unwrap();
+            Assert.True(double.IsFinite(fittedT) && fittedT > 1.0);
+
+            // 4. EvaluateEscalationGate (fast-accept vs escalate)
+            EscalationResult sharpEsc = ServeRuntime.EvaluateEscalationGate(
+                new double[] { 0.92, 0.05, 0.03 }, 0.75, 0.20, 0.60).Unwrap();
+            Assert.True(sharpEsc.FastAccepted);
+            Assert.Equal(EscalationReasonFlags.None, sharpEsc.Reasons);
+
+            EscalationResult flatEsc = ServeRuntime.EvaluateEscalationGate(
+                new double[] { 0.36, 0.34, 0.30 }, 0.75, 0.20, 0.60).Unwrap();
+            Assert.False(flatEsc.FastAccepted);
+            EscalationReasonFlags expectedFlags =
+                EscalationReasonFlags.LowConfidence |
+                EscalationReasonFlags.NarrowMargin |
+                EscalationReasonFlags.HighEntropy;
+            Assert.Equal(expectedFlags, flatEsc.Reasons);
+
+            // Error guard
+            Assert.True(ServeRuntime.ScoreDecisionCandidates(new double[] { 1.0 }).IsErr);
+        }
+
+        [Fact]
+        public void Layer6RlCalibratedDecisionRlcdRewardAndMaskedSurrogatesLive()
+        {
+            // 1. CalibratedDecisionLoss across Log, Brier, Spherical, Hybrid + ref KL + FD check
+            double[] logits = new double[] { 0.6, 1.4, -0.3 };
+            double[] refLogits = new double[] { 0.2, 0.5, 0.1 };
+
+            foreach (ProperScoringRule rule in new[]
+            {
+                ProperScoringRule.Log,
+                ProperScoringRule.Brier,
+                ProperScoringRule.Spherical,
+                ProperScoringRule.Hybrid,
+            })
+            {
+                CalibratedDecisionLossOutput res = RlOps.CalibratedDecisionLoss(
+                    logits, targetClass: 1, rule: rule, refLogits: refLogits, klCoef: 0.2, temperature: 1.2).Unwrap();
+                Assert.Equal(1UL, res.Summary.PredictedClass);
+                Assert.True(res.Summary.IsCorrect);
+                Assert.True(double.IsFinite(res.Summary.TotalLoss));
+                Assert.True(res.Summary.KlAnchor > 0.0);
+                Assert.Equal(3, res.Probabilities.Length);
+                Assert.Equal(3, res.LogitGrads.Length);
+
+                // 2. RlcdReward bounded in [0.0, 1.0]
+                double rew = RlOps.RlcdReward(res.Probabilities, targetClass: 1, rule: rule).Unwrap();
+                Assert.InRange(rew, 0.0, 1.0);
+            }
+
+            // Central finite-difference verification on analytical LogitGrads for Hybrid + KL
+            CalibratedDecisionLossOutput hybridRes = RlOps.CalibratedDecisionLoss(
+                logits, targetClass: 1, rule: ProperScoringRule.Hybrid, refLogits: refLogits, klCoef: 0.2, temperature: 1.2).Unwrap();
+            const double eps = 1e-6;
+            for (int i = 0; i < 3; i++)
+            {
+                double[] lp = (double[])logits.Clone();
+                double[] lm = (double[])logits.Clone();
+                lp[i] += eps;
+                lm[i] -= eps;
+                double lossP = RlOps.CalibratedDecisionLoss(
+                    lp, targetClass: 1, rule: ProperScoringRule.Hybrid, refLogits: refLogits, klCoef: 0.2, temperature: 1.2).Unwrap().Summary.TotalLoss;
+                double lossM = RlOps.CalibratedDecisionLoss(
+                    lm, targetClass: 1, rule: ProperScoringRule.Hybrid, refLogits: refLogits, klCoef: 0.2, temperature: 1.2).Unwrap().Summary.TotalLoss;
+                double fd = (lossP - lossM) / (2.0 * eps);
+                Assert.InRange(Math.Abs(hybridRes.LogitGrads[i] - fd), 0.0, 1e-7);
+            }
+
+            // 3-5. Masked PPO, CISPO, GSPO
+            float[] newLp = new float[] { -0.8f, -0.5f, -1.1f, -0.7f, -0.4f };
+            float[] oldLp = new float[] { -0.9f, -0.6f, -1.0f, -0.8f, -0.5f };
+            float[] adv = new float[] { 1.0f, 0.5f, -0.5f, 1.2f, -0.3f };
+            float[] mask = new float[] { 0.0f, 1.0f, 1.0f, 0.0f, 1.0f };
+
+            PolicyLossResult ppo = RlOps.PpoClipLossMasked(newLp, oldLp, adv, mask, clipEps: 0.2).Unwrap();
+            Assert.True(double.IsFinite(ppo.Summary.TotalLoss));
+            Assert.Equal(0.0f, ppo.LogProbGrads[0]);
+            Assert.Equal(0.0f, ppo.LogProbGrads[3]);
+            Assert.NotEqual(0.0f, ppo.LogProbGrads[1]);
+
+            PolicyLossResult cispo = RlOps.CispoLossMasked(newLp, oldLp, adv, mask, clipEpsLow: 0.2, clipEpsHigh: 0.28).Unwrap();
+            Assert.True(double.IsFinite(cispo.Summary.TotalLoss));
+            Assert.Equal(0.0f, cispo.LogProbGrads[0]);
+            Assert.Equal(0.0f, cispo.LogProbGrads[3]);
+            Assert.NotEqual(0.0f, cispo.LogProbGrads[1]);
+
+            nuint[] seqLens = new nuint[] { 3, 2 };
+            PolicyLossResult gspo = RlOps.GspoLossMasked(newLp, oldLp, adv, mask, seqLens, clipEps: 0.2).Unwrap();
+            Assert.True(double.IsFinite(gspo.Summary.TotalLoss));
+            Assert.Equal(0.0f, gspo.LogProbGrads[0]);
+            Assert.Equal(0.0f, gspo.LogProbGrads[3]);
         }
     }
 }

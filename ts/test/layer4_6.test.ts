@@ -166,6 +166,83 @@ describe("Layer 5: synop-serve", () => {
     const slo = sidecar.snapshot();
     assertClose(slo.kvUtilizationRatio, 0.25, 1e-4);
   });
+
+  it("runs calibrated decision scoring, calibration metrics, Newton temperature scaling & escalation gate", () => {
+    // 1. Decision candidate scoring (categorical & ordinal)
+    const choice = serve.scoreDecisionCandidates([2.0, 0.0, -1.0], 1.0);
+    assert.equal(choice.bestIndex, 0);
+    assert.equal(choice.probabilities.length, 3);
+    const sumP = choice.probabilities.reduce((a, b) => a + b, 0);
+    assertClose(sumP, 1.0, 1e-10, "choice prob sum");
+    assertClose(choice.confidence, choice.probabilities[0]!, 1e-10);
+    assertClose(choice.margin, choice.probabilities[0]! - choice.probabilities[1]!, 1e-10);
+    assert.ok(choice.entropy > 0);
+    assert.ok(choice.normalizedEntropy > 0 && choice.normalizedEntropy < 1);
+    assert.equal(choice.expectedScore, undefined);
+
+    const hot = serve.scoreDecisionCandidates([2.0, 0.0, -1.0], 2.5);
+    assert.ok(hot.confidence < choice.confidence);
+    assert.ok(hot.normalizedEntropy > choice.normalizedEntropy);
+
+    const ordinalLevels = [1.0, 3.0, 5.0];
+    const ord = serve.scoreDecisionCandidates([-1.5, 0.2, 2.4], 1.0, ordinalLevels);
+    assert.equal(ord.bestIndex, 2);
+    assert.ok(typeof ord.expectedScore === "number");
+    const expectedManual = ord.probabilities.reduce((acc, p, i) => acc + p * ordinalLevels[i]!, 0);
+    assertClose(ord.expectedScore, expectedManual, 1e-10, "ordinal expectedScore");
+
+    // 2. Multi-class calibration metrics (ECE, MCE, Brier, NLL)
+    const probsFlat = [
+      0.8, 0.15, 0.05, // pred 0, target 0 (correct)
+      0.1, 0.7, 0.2,   // pred 1, target 1 (correct)
+      0.6, 0.3, 0.1,   // pred 0, target 1 (wrong)
+      0.05, 0.15, 0.8, // pred 2, target 2 (correct)
+    ];
+    const cal = serve.computeCalibrationMetrics(probsFlat, 4, 3, [0, 1, 1, 2], 10);
+    assert.equal(cal.sampleCount, 4);
+    assertClose(cal.accuracy, 0.75, 1e-10);
+    assertClose(cal.meanConfidence, (0.8 + 0.7 + 0.6 + 0.8) / 4, 1e-10);
+    assert.ok(cal.ece >= 0 && cal.mce >= cal.ece);
+    assert.ok(cal.brierScore > 0 && cal.nll > 0);
+
+    // 3. Newton-Raphson temperature fitting on overconfident logits
+    const logitsFlat = [
+      6.0, 0.0, 0.0,   // target 0
+      0.0, 6.0, 0.0,   // target 1
+      6.0, 0.0, 0.0,   // target 1 (overconfident error!)
+      0.0, 0.0, 6.0,   // target 2
+      0.0, 5.0, 1.0,   // target 2 (overconfident error!)
+      5.0, 1.0, 0.0,   // target 0
+    ];
+    const calTargets = [0, 1, 1, 2, 2, 0];
+    const optT = serve.fitTemperatureNewton(logitsFlat, 6, 3, calTargets, 50);
+    assert.ok(Number.isFinite(optT) && optT > 1.2, `expected T > 1.2 for overconfident logits, got ${optT}`);
+
+    // Verify NLL strictly decreases after temperature scaling
+    const uncalProbs: number[] = [];
+    const calProbs: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const row = logitsFlat.slice(i * 3, i * 3 + 3);
+      uncalProbs.push(...serve.scoreDecisionCandidates(row, 1.0).probabilities);
+      calProbs.push(...serve.scoreDecisionCandidates(row, optT).probabilities);
+    }
+    const nllBefore = serve.computeCalibrationMetrics(uncalProbs, 6, 3, calTargets, 10).nll;
+    const nllAfter = serve.computeCalibrationMetrics(calProbs, 6, 3, calTargets, 10).nll;
+    assert.ok(nllAfter < nllBefore, `expected calibrated NLL ${nllAfter} < uncalibrated ${nllBefore}`);
+
+    // 4. System-1 -> System-2 Escalation Gate
+    const fast = serve.evaluateEscalationGate([0.92, 0.05, 0.03], 0.7, 0.15, 0.65);
+    assert.equal(fast.fastAccepted, true);
+    assert.deepEqual(fast.reasons, []);
+    assertClose(fast.confidence, 0.92, 1e-12);
+    assertClose(fast.margin, 0.87, 1e-12);
+
+    const esc = serve.evaluateEscalationGate([0.4, 0.35, 0.25], 0.7, 0.15, 0.65);
+    assert.equal(esc.fastAccepted, false);
+    assert.ok(esc.reasons.includes("low_confidence"));
+    assert.ok(esc.reasons.includes("narrow_margin"));
+    assert.ok(esc.reasons.includes("high_entropy"));
+  });
 });
 
 describe("Layer 6: synop-framework & synop::rl", () => {
@@ -270,5 +347,141 @@ describe("Layer 6: synop-framework & synop::rl", () => {
     const pBatch = prb.sample(2);
     prb.updatePriorities(pBatch.indices, [0.5, 1.5]);
     assert.equal(pBatch.weights.length, 2);
+  });
+
+  it("runs RLCD calibrated decision losses/rewards and masked PPO-Clip, CISPO, GSPO surrogates", () => {
+    // 1. RLCD calibrated decision losses across all 4 proper scoring rules + KL anchor + finite-diff grad check
+    const candLogits = [1.4, -0.3, 0.6];
+    const refLogits = [0.2, 0.1, -0.1];
+    const rules: rl.ProperScoringRuleName[] = ["log", "brier", "spherical", "hybrid"];
+
+    for (const rule of rules) {
+      const res = rl.calibratedDecisionLoss(candLogits, 0, {
+        rule,
+        klCoef: 0.15,
+        temperature: 1.25,
+        refLogits,
+      });
+      assert.equal(res.predictedClass, 0);
+      assert.equal(res.isCorrect, true);
+      assert.equal(res.probs.length, 3);
+      assert.equal(res.dLogits.length, 3);
+      assertClose(
+        res.probs.reduce((a, b) => a + b, 0),
+        1.0,
+        1e-10,
+        `${rule} probs sum`,
+      );
+      assertClose(
+        res.dLogits.reduce((a, b) => a + b, 0),
+        0.0,
+        1e-10,
+        `${rule} shift-invariant grad sum`,
+      );
+      assertClose(res.totalLoss, res.scoringLoss + 0.15 * res.klAnchor, 1e-10, `${rule} totalLoss`);
+      assert.ok(res.klAnchor > 0, `${rule} klAnchor should be > 0 when policy != ref`);
+      if (rule === "hybrid") {
+        assert.ok(res.marginLoss > 0, "hybrid rule should compute positive smooth marginLoss");
+      }
+
+      // Central finite-difference verification of exact analytical dLogits
+      const eps = 1e-6;
+      for (let idx = 0; idx < candLogits.length; idx++) {
+        const plus = [...candLogits];
+        const minus = [...candLogits];
+        plus[idx]! += eps;
+        minus[idx]! -= eps;
+        const lPlus = rl.calibratedDecisionLoss(plus, 0, {
+          rule,
+          klCoef: 0.15,
+          temperature: 1.25,
+          refLogits,
+        }).totalLoss;
+        const lMinus = rl.calibratedDecisionLoss(minus, 0, {
+          rule,
+          klCoef: 0.15,
+          temperature: 1.25,
+          refLogits,
+        }).totalLoss;
+        const fd = (lPlus - lMinus) / (2 * eps);
+        assertClose(res.dLogits[idx]!, fd, 1e-5, `${rule} dLogits[${idx}] vs finite diff`);
+      }
+    }
+
+    // Zero KL anchor when policy equals reference
+    const sameRef = rl.calibratedDecisionLoss(candLogits, 0, {
+      rule: "brier",
+      klCoef: 0.5,
+      temperature: 1.0,
+      refLogits: candLogits,
+    });
+    assertClose(sameRef.klAnchor, 0.0, 1e-12);
+
+    // 2. RLCD bounded strictly proper rewards
+    for (const rule of rules) {
+      const rHigh = rl.rlcdReward([0.9, 0.05, 0.05], 0, rule);
+      const rLow = rl.rlcdReward([0.1, 0.45, 0.45], 0, rule);
+      assert.ok(rHigh >= 0 && rHigh <= 1, `${rule} rHigh in [0,1]`);
+      assert.ok(rLow >= 0 && rLow <= 1, `${rule} rLow in [0,1]`);
+      assert.ok(rHigh > rLow, `${rule} reward should reward higher true probability`);
+    }
+
+    // 3. Masked PPO-Clip: masked tokens (mask=0) must produce exact 0 grad and not affect loss
+    const ppoMasked = rl.ppoClipLossMasked(
+      [-1.0, -1.2, -9.5, -0.01],
+      [-1.0, -1.0, -0.1, -8.0],
+      [1.0, -0.5, 50.0, -50.0],
+      [1.0, 1.0, 0.0, 0.0],
+      0.2,
+    );
+    const ppoActiveOnly = rl.ppoClipLoss([-1.0, -1.2], [-1.0, -1.0], [1.0, -0.5], {
+      clipLow: 0.2,
+      clipHigh: 0.2,
+    });
+    assert.equal(ppoMasked.activeTokens, 2);
+    assertClose(ppoMasked.totalLoss, ppoActiveOnly.totalLoss, 1e-6);
+    assertClose(ppoMasked.logProbGrads[0]!, ppoActiveOnly.logProbGrads[0]!, 1e-6);
+    assertClose(ppoMasked.logProbGrads[1]!, ppoActiveOnly.logProbGrads[1]!, 1e-6);
+    assert.equal(ppoMasked.logProbGrads[2], 0.0);
+    assert.equal(ppoMasked.logProbGrads[3], 0.0);
+
+    // 4. Masked CISPO: clipped token retains non-zero gradient while masked token is strictly 0
+    const cispo = rl.cispoLossMasked(
+      [-0.2, -1.0, -3.0],
+      [-1.0, -1.0, -1.0], // token 0 ratio = exp(0.8) ~= 2.225 -> clipped to 1 + 0.25 = 1.25
+      [1.0, 0.5, 10.0],
+      [1.0, 1.0, 0.0],
+      0.2,
+      0.25,
+    );
+    assert.equal(cispo.activeTokens, 2);
+    assertClose(cispo.clipFraction, 0.5, 1e-6);
+    assertClose(cispo.logProbGrads[0]!, -(1.25 * 1.0) / 2.0, 1e-5, "CISPO clipped token keeps grad");
+    assertClose(cispo.logProbGrads[1]!, -(1.0 * 0.5) / 2.0, 1e-5, "CISPO unclipped grad");
+    assert.equal(cispo.logProbGrads[2], 0.0);
+
+    // 5. Masked GSPO across 2 variable-length sequences [3, 2] with central finite-diff grad verification
+    const gspoNew = new Float32Array([-1.1, -0.9, -5.0, -0.8, -1.05]);
+    const gspoOld = new Float32Array([-1.0, -1.0, -0.2, -0.85, -1.0]);
+    const gspoAdv = new Float32Array([1.2, 1.2, 99.0, -0.6, -0.6]);
+    const gspoMask = new Float32Array([1.0, 1.0, 0.0, 1.0, 1.0]);
+    const seqLens = [3, 2];
+    const gspo = rl.gspoLossMasked(gspoNew, gspoOld, gspoAdv, gspoMask, seqLens, 0.25);
+    assert.equal(gspo.activeTokens, 4);
+    assert.equal(gspo.logProbGrads[2], 0.0);
+    // Active tokens within each sequence share equal sequence-level policy gradient
+    assertClose(gspo.logProbGrads[0]!, gspo.logProbGrads[1]!, 1e-6);
+    assertClose(gspo.logProbGrads[3]!, gspo.logProbGrads[4]!, 1e-6);
+
+    const fdEps = 1e-3;
+    for (let idx = 0; idx < gspoNew.length; idx++) {
+      const plus = new Float32Array(gspoNew);
+      const minus = new Float32Array(gspoNew);
+      plus[idx] = plus[idx]! + fdEps;
+      minus[idx] = minus[idx]! - fdEps;
+      const lP = rl.gspoLossMasked(plus, gspoOld, gspoAdv, gspoMask, seqLens, 0.25).totalLoss;
+      const lM = rl.gspoLossMasked(minus, gspoOld, gspoAdv, gspoMask, seqLens, 0.25).totalLoss;
+      assertClose(gspo.logProbGrads[idx]!, (lP - lM) / (2 * fdEps), 2e-3, `gspo grad[${idx}]`);
+    }
   });
 });

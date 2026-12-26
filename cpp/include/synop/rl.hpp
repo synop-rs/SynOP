@@ -43,6 +43,24 @@ enum class OpdMode : uint32_t {
     SkewKl = SYNOP_RL_OPD_SKEW_KL,
 };
 
+enum class ProperScoringRule : uint32_t {
+    Log = SYNOP_RL_SCORING_LOG,
+    Brier = SYNOP_RL_SCORING_BRIER,
+    Spherical = SYNOP_RL_SCORING_SPHERICAL,
+    Hybrid = SYNOP_RL_SCORING_HYBRID,
+};
+
+struct CalibratedDecisionLossOutput {
+    SynopRlCalibratedLossResult summary{};
+    std::vector<double> probs;
+    std::vector<double> d_logits;
+};
+
+static_assert(
+    sizeof(SynopRlCalibratedLossResult) == 80 && alignof(SynopRlCalibratedLossResult) == 8,
+    "SynopRlCalibratedLossResult ABI layout mismatch"
+);
+
 struct GaeResult {
     std::vector<float> advantages;
     std::vector<float> returns;
@@ -4921,6 +4939,168 @@ template <typename LogProbFn, typename ValueFn, typename ApplyStepFn>
         return trainer.error();
     }
     return trainer.value().step(pairs);
+}
+
+// ============================================================================
+// 11. RLCD Proper Scoring & Masked Agentic Surrogates (PPO / CISPO / GSPO)
+// ============================================================================
+
+[[nodiscard]] inline Expected<CalibratedDecisionLossOutput> calibrated_decision_loss(
+    std::span<const double> candidate_logits,
+    size_t target_class,
+    ProperScoringRule rule = ProperScoringRule::Brier,
+    std::span<const double> ref_logits = {},
+    double kl_coef = 0.0,
+    double temperature = 1.0
+) {
+    const double* ref_ptr = nullptr;
+    if (!ref_logits.empty()) {
+        if (ref_logits.size() != candidate_logits.size()) {
+            return ErrorInfo::make(
+                SYNOP_ERR_INVALID_ARG,
+                "ref_logits length must match candidate_logits length"
+            );
+        }
+        ref_ptr = ref_logits.data();
+    }
+    CalibratedDecisionLossOutput out{};
+    out.probs.resize(candidate_logits.size(), 0.0);
+    out.d_logits.resize(candidate_logits.size(), 0.0);
+    const SynopStatus st = synop_rl_calibrated_decision_loss(
+        candidate_logits.data(),
+        ref_ptr,
+        candidate_logits.size(),
+        target_class,
+        static_cast<uint32_t>(rule),
+        kl_coef,
+        temperature,
+        out.probs.data(),
+        out.d_logits.data(),
+        &out.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<double> rlcd_reward(
+    std::span<const double> probs,
+    size_t target_class,
+    ProperScoringRule rule = ProperScoringRule::Brier
+) noexcept {
+    double reward = 0.0;
+    const SynopStatus st = synop_rl_rlcd_reward(
+        probs.data(), probs.size(), target_class, static_cast<uint32_t>(rule), &reward
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return reward;
+}
+
+[[nodiscard]] inline Expected<PolicyLossResult> ppo_clip_loss_masked(
+    std::span<const float> new_logp,
+    std::span<const float> old_logp,
+    std::span<const float> advantages,
+    std::span<const float> mask,
+    double clip_eps = 0.2
+) {
+    if (new_logp.size() != old_logp.size() || new_logp.size() != advantages.size() ||
+        new_logp.size() != mask.size()) {
+        return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "ppo_clip_loss_masked length mismatch");
+    }
+    PolicyLossResult res{};
+    res.log_prob_grads.resize(new_logp.size(), 0.0f);
+    const SynopStatus st = synop_rl_ppo_clip_loss_masked(
+        new_logp.data(),
+        old_logp.data(),
+        advantages.data(),
+        mask.data(),
+        new_logp.size(),
+        clip_eps,
+        res.log_prob_grads.data(),
+        &res.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return res;
+}
+
+[[nodiscard]] inline Expected<PolicyLossResult> cispo_loss_masked(
+    std::span<const float> new_logp,
+    std::span<const float> old_logp,
+    std::span<const float> advantages,
+    std::span<const float> mask,
+    double clip_eps_low = 0.2,
+    double clip_eps_high = 0.2
+) {
+    if (new_logp.size() != old_logp.size() || new_logp.size() != advantages.size() ||
+        new_logp.size() != mask.size()) {
+        return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "cispo_loss_masked length mismatch");
+    }
+    PolicyLossResult res{};
+    res.log_prob_grads.resize(new_logp.size(), 0.0f);
+    const SynopStatus st = synop_rl_cispo_loss_masked(
+        new_logp.data(),
+        old_logp.data(),
+        advantages.data(),
+        mask.data(),
+        new_logp.size(),
+        clip_eps_low,
+        clip_eps_high,
+        res.log_prob_grads.data(),
+        &res.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return res;
+}
+
+[[nodiscard]] inline Expected<PolicyLossResult> gspo_loss_masked(
+    std::span<const float> new_logp,
+    std::span<const float> old_logp,
+    std::span<const float> advantages,
+    std::span<const float> mask,
+    std::span<const size_t> seq_lens,
+    double clip_eps = 0.2
+) {
+    if (new_logp.size() != old_logp.size() || new_logp.size() != advantages.size() ||
+        new_logp.size() != mask.size()) {
+        return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "gspo_loss_masked length mismatch");
+    }
+    size_t expected_total = 0;
+    for (size_t sl : seq_lens) {
+        if (sl > static_cast<size_t>(-1) - expected_total) {
+            return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "gspo_loss_masked seq_lens overflow");
+        }
+        expected_total += sl;
+    }
+    if (expected_total != new_logp.size()) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "gspo_loss_masked sum(seq_lens) != logp length"
+        );
+    }
+    PolicyLossResult res{};
+    res.log_prob_grads.resize(new_logp.size(), 0.0f);
+    const SynopStatus st = synop_rl_gspo_loss_masked(
+        new_logp.data(),
+        old_logp.data(),
+        advantages.data(),
+        mask.data(),
+        seq_lens.data(),
+        seq_lens.size(),
+        clip_eps,
+        res.log_prob_grads.data(),
+        &res.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return res;
 }
 
 } // namespace synop::rl

@@ -269,13 +269,13 @@ pub fn bias_bwd_into(
             let dys = cpu_f32_ref(dy, numel)?;
             let mut os = vec![0.0f32; dim];
             for o in 0..outer {
-                for c in 0..dim {
+                for (c, out_c) in os.iter_mut().enumerate().take(dim) {
                     let base = (o * dim + c) * inner;
                     let mut acc = 0.0f32;
                     for i in 0..inner {
                         acc += dys[base + i];
                     }
-                    os[c] += acc;
+                    *out_c += acc;
                 }
             }
             write_cpu_f32(ctx, out, &os)?;

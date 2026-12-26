@@ -51,7 +51,9 @@ import rs.synop.rl.RlEnums.GrpoAdvantageKind;
 import rs.synop.rl.RlEnums.KlEstimator;
 import rs.synop.rl.RlEnums.OpdDivergenceKind;
 import rs.synop.rl.RlEnums.PreferenceAlgorithm;
+import rs.synop.rl.RlEnums.ProperScoringRule;
 import rs.synop.rl.RlStructs.AlignmentSpan;
+import rs.synop.rl.RlStructs.CalibratedDecisionLossOutput;
 import rs.synop.rl.RlStructs.DiffusionDpoResult;
 import rs.synop.rl.RlStructs.DpoConfig;
 import rs.synop.rl.RlStructs.GaeResult;
@@ -116,6 +118,7 @@ final class Stage4FrameworkRlTest {
         assertEquals(24L, NativeRl.RL_SFT_CONFIG_LAYOUT.byteSize());
         assertEquals(72L, NativeRl.RL_OPD_CONFIG_LAYOUT.byteSize());
         assertEquals(24L, NativeRl.RL_REWARD_CONFIG_LAYOUT.byteSize());
+        assertEquals(80L, NativeRl.RL_CALIBRATED_LOSS_RESULT_LAYOUT.byteSize());
     }
 
     // =========================================================================
@@ -809,6 +812,69 @@ final class Stage4FrameworkRlTest {
                 failedDrops::incrementAndGet);
         assertTrue(bad.isErr());
         assertEquals(0, failedDrops.get());
+    }
+
+    @Test
+    void calibratedDecisionLossRlcdRewardAndMaskedSurrogatesWorkLive() {
+        double[] logits = {0.6, 1.4, -0.3};
+        double[] refLogits = {0.2, 0.5, 0.1};
+
+        for (ProperScoringRule rule : ProperScoringRule.values()) {
+            CalibratedDecisionLossOutput out = Rl.calibratedDecisionLoss(
+                    logits, refLogits, 1L, rule, 0.2, 1.2).unwrap();
+            assertEquals(1L, out.result().predictedClass());
+            assertTrue(out.result().isCorrect());
+            assertTrue(Double.isFinite(out.result().totalLoss()));
+            assertTrue(out.result().klAnchor() > 0.0);
+            assertEquals(3, out.probabilities().length);
+            assertEquals(3, out.dLogits().length);
+
+            double rew = Rl.rlcdReward(out.probabilities(), 1L, rule).unwrap();
+            assertTrue(rew >= 0.0 && rew <= 1.0);
+        }
+
+        // Central finite-difference verification on analytical dLogits for HYBRID + KL
+        CalibratedDecisionLossOutput hybrid = Rl.calibratedDecisionLoss(
+                logits, refLogits, 1L, ProperScoringRule.HYBRID, 0.2, 1.2).unwrap();
+        double eps = 1e-6;
+        for (int i = 0; i < 3; i++) {
+            double[] lp = logits.clone();
+            double[] lm = logits.clone();
+            lp[i] += eps;
+            lm[i] -= eps;
+            double lossP = Rl.calibratedDecisionLoss(
+                    lp, refLogits, 1L, ProperScoringRule.HYBRID, 0.2, 1.2)
+                    .unwrap().result().totalLoss();
+            double lossM = Rl.calibratedDecisionLoss(
+                    lm, refLogits, 1L, ProperScoringRule.HYBRID, 0.2, 1.2)
+                    .unwrap().result().totalLoss();
+            double fd = (lossP - lossM) / (2.0 * eps);
+            assertEquals(fd, hybrid.dLogits()[i], 1e-7);
+        }
+
+        // Masked PPO, CISPO, GSPO
+        float[] newLp = {-0.8f, -0.5f, -1.1f, -0.7f, -0.4f};
+        float[] oldLp = {-0.9f, -0.6f, -1.0f, -0.8f, -0.5f};
+        float[] adv = {1.0f, 0.5f, -0.5f, 1.2f, -0.3f};
+        float[] mask = {0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+
+        PolicyLossResult ppo = Rl.ppoClipLossMasked(newLp, oldLp, adv, mask, 0.2).unwrap();
+        assertTrue(Double.isFinite(ppo.summary().totalLoss()));
+        assertEquals(0.0f, ppo.grads()[0]);
+        assertEquals(0.0f, ppo.grads()[3]);
+        assertTrue(ppo.grads()[1] != 0.0f);
+
+        PolicyLossResult cispo = Rl.cispoLossMasked(newLp, oldLp, adv, mask, 0.2, 0.28).unwrap();
+        assertTrue(Double.isFinite(cispo.summary().totalLoss()));
+        assertEquals(0.0f, cispo.grads()[0]);
+        assertEquals(0.0f, cispo.grads()[3]);
+        assertTrue(cispo.grads()[1] != 0.0f);
+
+        long[] seqLens = {3L, 2L};
+        PolicyLossResult gspo = Rl.gspoLossMasked(newLp, oldLp, adv, mask, seqLens, 0.2).unwrap();
+        assertTrue(Double.isFinite(gspo.summary().totalLoss()));
+        assertEquals(0.0f, gspo.grads()[0]);
+        assertEquals(0.0f, gspo.grads()[3]);
     }
 
     private static float[] constantVec(int len, float val) {

@@ -1,21 +1,21 @@
 # 01 — Getting Started & Multi-Language Build Matrix
 
 :::tldr
-- **Goal** | Build, verify, and run SynOP across Rust, Python, TypeScript, C99/C++20, UE5, C#/Unity, and Java 23/KMP/Mobile.
+- **Goal** | Build, verify, and run SynOP across **7 host languages** (Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/KMP, Go) plus UE5, Android, and iOS.
 - **Order** | Architecture & SSOT pipeline -> Clone & host-language build -> First runnable program -> Deep reference tables.
-- **Guarantee** | One pure-Rust 22-crate engine, 63 SSOT core ops generated for 6 languages, and shared compile-time numeric safety.
+- **Guarantee** | One pure-Rust 22-crate engine, 63 SSOT core ops generated for 6 schema targets (consumed directly by Go via cgo), and shared compile-time numeric safety.
 :::
 
 ---
 
 ## 1. Architecture & SSOT Pipeline
 
-Every language binding and game-engine plugin calls the same 22-crate Rust execution engine. `synop-opschema` defines the canonical 63 core operators and 14 domain op specs, and `synop-xtask` emits synchronized ABI artifacts for all six host targets.
+Every language binding and game-engine plugin calls the same 22-crate Rust execution engine. `synop-opschema` defines the canonical 63 core operators and 14 domain op specs, `synop-xtask` emits synchronized ABI artifacts under `generated/`, and `libsynop_ffi` exposes the C99 ABI to C++, C#, Java/KMP, and Go (`cgo`).
 
 ```mermaid
 flowchart TD
     subgraph S1 ["1. Foundation & SSOT Schema (#![no_std] · 2 Crates)"]
-        DTYPE["synop-dtype<br/>FP8 · 17 Quant · Scalars · PhiloxRng"]:::copper
+        DTYPE["synop-dtype<br/>FP8 · 26 Quant · Scalars · PhiloxRng"]:::copper
         SCHEMA["synop-opschema<br/>64B OpDescriptor · 63 Core Ops"]:::copper
     end
 
@@ -31,9 +31,9 @@ flowchart TD
         GEN["generated/ SSOT Artifacts<br/>include · py · ts · csharp · java · kt"]:::copper
     end
 
-    subgraph S4 ["4. Six Host Languages & Game / Mobile Engines"]
+    subgraph S4 ["4. Seven Host Languages & Game / Mobile Engines"]
         H1["Rust · Python · TypeScript<br/>Cargo · maturin · Node-API v9"]:::copper
-        H2["C99 / C++20 · Unreal Engine 5<br/>-fno-exceptions · SynOP.uplugin"]:::copper
+        H2["C99 / C++20 · UE5 · Go (cgo)<br/>-fno-exceptions · libsynop_ffi"]:::copper
         H3["C#/Unity · Java 23 / KMP<br/>IL2CPP UPM · Panama · AAR/iOS"]:::copper
     end
 
@@ -57,8 +57,8 @@ flowchart TD
 @card [ZERO-DEP CORE] 22 Self-Contained Workspace Crates
 FP8/GGUF quantization, BLIS GEMM, autograd, neural layers, serving, diagnostics, and the cross-framework transpiler ship with zero external runtime dependencies.
 
-@card [SSOT CODEGEN] One Schema, Six Languages
-`synop-opschema` defines 63 core operators; `synop-xtask` deterministically generates synchronized headers and op tables under `generated/{include,python,ts,csharp,java,kotlin}`.
+@card [SSOT CODEGEN] One Schema, Seven Host Languages
+`synop-opschema` defines 63 core operators; `synop-xtask` deterministically generates synchronized headers and op tables under `generated/{include,python,ts,csharp,java,kotlin}`, while Go (`go/synop`) compiles directly against `generated/include/synop_abi.h` and `cpp/include/synop/synop_c*.h` via cgo.
 
 @card [SAFETY FIRST] Shared Compile-Time Invariants
 Numeric finiteness (`TypedTensor<S>`), physical NULL exclusion (`DeviceBacking`), and FFI panic firewalls hold identically across every binding — see [02 — Safety & Numeric Integrity](02-safety-and-numeric-integrity.md).
@@ -200,6 +200,16 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 # iOS XCFramework (macOS + Xcode + aarch64-apple-ios / aarch64-apple-ios-sim targets)
 ./scripts/pack_ios_xcframework.sh   # Outputs ios/build/SynOPFFI.xcframework
 ```
+
+@tab [go] Go (cgo)
+`go/` (`github.com/synop-rs/SynOP/go`, package `go/synop`) links directly against `libsynop_ffi` and `cpp/include/synop/synop_c*.h` via standard Go 1.22+ `cgo` (`CGO_ENABLED=1`).
+
+```bash
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+cd go && CUDA_VISIBLE_DEVICES= go test -v ./...
+```
+
+For standalone Go binaries outside `go test`, point the runtime linker at `target/debug` (or `target/release`) via `LD_LIBRARY_PATH=$PWD/target/debug` (Linux) or `DYLD_LIBRARY_PATH=$PWD/target/debug` (macOS).
 :::
 
 #### 3. Run CI Verification Gates
@@ -208,12 +218,13 @@ Execute the relevant workspace gates before opening a pull request or cutting a 
 
 - [ ] **Rust Core & Safety**: `CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-math`
 - [ ] **Diagnostics & Transpiler**: `CUDA_VISIBLE_DEVICES= RUSTFLAGS="-D warnings" cargo test -p synop-inspect -p synop-translate`
-- [ ] **SSOT 6-Language Codegen**: `CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
+- [ ] **SSOT 6-Target Codegen**: `CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check`
 - [ ] **Python Suite**: `CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv && CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/`
 - [ ] **TypeScript Suite**: `CUDA_VISIBLE_DEVICES= cargo build -p synop-node && node ts/scripts/stage-native.mjs && (cd ts && CUDA_VISIBLE_DEVICES= npm test)`
 - [ ] **C99 & C++20 (`-fno-exceptions -fno-rtti`)**: `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && cmake -S cpp -B cpp/build && cmake --build cpp/build -j && ctest --test-dir cpp/build --output-on-failure`
 - [ ] **C# / .NET**: `CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln`
 - [ ] **Java 23 / KMP**: `CUDA_VISIBLE_DEVICES= gradle -p jvm check`
+- [ ] **Go (cgo)**: `CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && (cd go && CUDA_VISIBLE_DEVICES= go test -v ./...)`
 :::
 
 ---
@@ -407,6 +418,56 @@ public final class QuickStart {
 // SynOP 0.0.1 ops=63
 // probs = [1.0, 0.0, 0.26894143, 0.7310586]
 ```
+
+@tab [go] Go (cgo)
+Idiomatic Go RAII (`defer t.Close()`) with compile-time `FiniteTensor` / `MaskSafeTensor` safety transitions over `libsynop_ffi`.
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/synop-rs/SynOP/go/synop"
+)
+
+func main() {
+	// 1. Allocate proven-Finite attention scores [2, 2] and causal MaskSafe mask [2, 2].
+	fin, err := synop.NewFiniteTensorFromFloat32([]float32{1.0, 2.0, 0.5, 1.5}, []int64{2, 2})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer fin.Close()
+
+	mask, err := synop.CausalMaskF32(2)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer mask.Close()
+
+	// 2. Transition FiniteTensor + MaskSafeTensor -> MaskSafeTensor -> FiniteTensor via softmax.
+	masked, err := synop.ApplyAdditiveMask(fin, mask)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer masked.Close()
+
+	probs, err := masked.SoftmaxMaskSafe()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer probs.Close()
+
+	vals, err := probs.ToFloat32()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("probs = %v\n", vals)
+}
+// Expected output:
+// probs = [1 0 0.26894143 0.7310586]
+```
 :::
 
 ---
@@ -423,6 +484,7 @@ public final class QuickStart {
 | **Unreal Engine 5** | UE 5.3+ (C++20) | `./scripts/pack_unreal_plugin.sh` | `unreal/Plugins/SynOP/` |
 | **C# / .NET / Unity** | .NET 8 SDK (`netstandard2.1` + `net8.0`), Unity 2022.3+ | `dotnet test csharp/SynOP.sln` + `./scripts/pack_unity_upm.sh` | `SynOP.dll` & UPM `unity/Packages/com.synop.runtime/` |
 | **Java / KMP / Mobile** | JDK 23 (Panama FFM), Gradle 8.12+, Android NDK / Xcode | `gradle -p jvm check` + `pack_android_aar.sh` / `pack_ios_xcframework.sh` | Maven JARs, Android `jniLibs` AAR, iOS `SynOPFFI.xcframework` |
+| **Go (cgo)** | Go 1.22+ (`CGO_ENABLED=1`) + GCC / Clang | `cargo build -p synop-ffi && (cd go && go test -v ./...)` | Go module `github.com/synop-rs/SynOP/go` (`go/synop`) |
 :::
 
 :::details Workspace Directory Layout
@@ -439,11 +501,12 @@ SynOP/
 ├── unity/Packages/com.synop.runtime/  # Unity UPM package (Mono + IL2CPP AOT)
 ├── unreal/Plugins/SynOP/              # Unreal Engine 5.3+ native plugin (`SynOP.uplugin`)
 ├── jvm/                               # `synop-java` (JDK 23 Panama FFM), `synop-jni`, `synop-kmp`, `synop-android`
+├── go/                                # Go module (`github.com/synop-rs/SynOP/go`, `go/synop` cgo bindings on `libsynop_ffi`)
 ├── ios/                               # `module.modulemap` & iOS XCFramework build output
-├── generated/                         # SSOT 6-language schema artifacts (`include`, `python`, `ts`, `csharp`, `java`, `kotlin`)
+├── generated/                         # SSOT 6-target schema artifacts (`include`, `python`, `ts`, `csharp`, `java`, `kotlin`)
 ├── scripts/                           # `pack_unreal_plugin.sh`, `pack_unity_upm.sh`, `pack_android_aar.sh`, `pack_ios_xcframework.sh`
 ├── tests/python/                      # Pytest suite (core, diagnostics, RL trainers, translate parity)
-└── docs/guides/                       # Engineering manuals 01–08
+└── docs/guides/                       # Engineering manuals 01–10 & `docs/concepts/`
 ```
 :::
 
@@ -453,7 +516,8 @@ SynOP/
 | Tests accidentally allocate GPU memory on a busy server | `CUDA_VISIBLE_DEVICES` not cleared | Prefix commands with `CUDA_VISIBLE_DEVICES=` to force CPU-only execution. |
 | `maturin develop` fails to find Python or uses system `pip` | Missing `--uv` flag or wrong venv | Run `.venv/bin/maturin develop --uv` after creating `.venv` via `uv venv --python 3.11 .venv`. |
 | `ts/npm test` fails with `Cannot find module '.../synop_node.node'` | Native addon built but not staged | Run `cargo build -p synop-node && node ts/scripts/stage-native.mjs` (use `SYNOP_PROFILE=release` for release builds). |
-| C++/C#/Java cannot load `libsynop_ffi.so` at runtime | Shared library not built or not on loader path | Run `cargo build -p synop-ffi`; for custom binaries outside CTest, set `LD_LIBRARY_PATH=$PWD/target/debug` (Linux) or `DYLD_LIBRARY_PATH` (macOS). |
+| C++/C#/Java/Go cannot load `libsynop_ffi.so` at runtime | Shared library not built or not on loader path | Run `cargo build -p synop-ffi`; for custom binaries outside CTest, set `LD_LIBRARY_PATH=$PWD/target/debug` (Linux) or `DYLD_LIBRARY_PATH` (macOS). |
+| `cd go && go test ./...` fails with `cgo: C compiler not found` or disabled cgo | `CGO_ENABLED=0` or missing C toolchain | Export `CGO_ENABLED=1` and install GCC or Clang before running `go test -v ./...`. |
 | CMake cannot find `synop_ffi` after `--release` build | `SYNOP_FFI_LIB_DIR` defaults to `target/debug` | Reconfigure with `cmake -S cpp -B cpp/build -DSYNOP_FFI_LIB_DIR=$PWD/target/release`. |
 | `gradle -p jvm check` hits OOM, wrong JDK, or Panama error | JDK < 23 active or tight daemon heap | Point `JAVA_HOME` to JDK 23 and run `GRADLE_OPTS="-Xmx2g -Dorg.gradle.daemon=false" gradle -p jvm check`. |
 | `synop-xtask -- codegen --check` fails | `synop-opschema` changed without regenerating | Run `cargo run -p synop-xtask -- codegen` and commit the updated files under `generated/`. |

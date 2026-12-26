@@ -182,6 +182,17 @@ $$
 \text{Total Bytes} = \frac{N_{\text{params}}}{\text{block\_elements}} \times \left(\text{data\_block\_bytes} + \text{per\_block\_scale\_bytes}\right)
 $$
 
+### Layer 1 Quantized Linear & Fused Decode Kernels (GGUF, Group-INT4, FP8 & Micro-Ops)
+
+Layer 1 (`synop-compute::quant_linear_ops` and `synop-compute::kernels::fused_decode_{cpu,cuda}`) provides model-agnostic packers, dequantizers, fused quantized linear projections, and single-launch decode micro-ops across CPU, CUDA NVRTC/`cuBLASLt`, and C99 FFI (`synop_c_compute.h`):
+
+| Kernel Family | Entrypoints (`synop-compute` / `synop_c_compute.h`) | Wire Layout & Dispatch Mechanics |
+| :--- | :--- | :--- |
+| **Block-Quantized GGUF Linear** | `pack_gguf_{q4_0,q8_0,q4_k,q6_k}`, `dequantize_gguf_blocks`, `quantized_linear_gguf` (`synop_compute_gguf_*`) | Supports `Q4_0` (`18B/32e`, MSE-optimal scale refinement), `Q8_0` (`34B/32e`), `Q4_K` (`144B/256e`), and `Q6_K` (`210B/256e`). CUDA runs warp-cooperative decode (`synop_gguf_*_linear`) for `M < 4` and automatically switches to register-tiled `TILE_M = 8` prefill GEMM (`synop_gguf_*_linear_tile8`) for `M >= 4`. |
+| **AutoAWQ / GPTQ `Group-INT4`** | `pack_group_int4_weights`, `pack_group_int4_weights_symmetric`, `repack_awq_k_major_to_n_major`, `repack_gptq_col_packed_to_n_major`, `quantized_linear_group_int4` (`synop_compute_group_int4_*`) | Canonical N-major layout (`qweight_u32 [N, K/8]` LSB-first nibbles, `scales [N, K/G]`, optional `qzeros_u32 [N, ceil((K/G)/8)]` or symmetric `zero_point = 8`). Load-time repackers eliminate inference-time transposition; CUDA selects `TILE_M = 8` prefill GEMM (`synop_group_int4_linear_tile8`) when `M >= 4`. |
+| **Native `FP8` Scaled Linear** | `cuda_fp8_scaled_linear` / `cpu_fp8_scaled_linear` (`synop_compute_quantize_fp8_e4m3`, `synop_compute_fp8_scaled_linear`) | On SM89+ (`M >= 16`, `N % 16 == 0`, `K % 16 == 0`), executes zero-host-sync GPU absmax + padded `F8E4M3FN` quantization → `cuBLASLt` FP8 Tensor Core GEMM → fused per-channel scale + bias epilogue (`synop_fp8_epilogue_typed`). On decode (`K % 16 == 0`, `F32`/`BF16`, 16B-aligned), runs `uint4` 16-byte vectorized `synop_fp8_warp_gemv_vec16` (`M == 1`) or `TILE_M = 4` `synop_fp8_warp_gemv_vec16_tile4` (`M >= 2`). |
+| **Fused Decode Micro-Ops** | `fused_residual_rmsnorm`, `fused_silu_mul` (`synop_compute_fused_residual_rmsnorm`, `synop_compute_fused_silu_mul`) | Single-launch kernels for `F32`/`BF16`/`F16`: `fused_residual_rmsnorm` computes and returns both `new_residual = residual + delta` and RMS-normalized output in one pass; `fused_silu_mul` fuses `silu(gate) * up` with zero intermediate materialization. |
+
 ---
 
 ## 4. Domain Modules (`synop-nn`, `vision`, `audio`, `3d`)

@@ -2320,6 +2320,76 @@ export interface NativeTensorCtor {
   ones(shape: number[]): NativeTensorHandle;
 }
 
+export interface NativeFp8QuantizedWeightResult {
+  wFp8: NativeTensorHandle;
+  scale: NativeTensorHandle;
+}
+
+export interface NativeFusedResidualRmsnormResult {
+  residual: NativeTensorHandle;
+  normed: NativeTensorHandle;
+}
+
+export interface NativeGroupInt4PackResult {
+  qweight: NativeTensorHandle;
+  scales: NativeTensorHandle;
+  qzeros: NativeTensorHandle | null;
+}
+
+export interface DecisionScoreInfo {
+  bestIndex: number;
+  probabilities: number[];
+  confidence: number;
+  margin: number;
+  entropy: number;
+  normalizedEntropy: number;
+  expectedScore?: number | null;
+}
+
+export interface CalibrationMetricsInfo {
+  sampleCount: number;
+  accuracy: number;
+  meanConfidence: number;
+  ece: number;
+  mce: number;
+  brierScore: number;
+  nll: number;
+}
+
+export interface EscalationGateResult {
+  fastAccepted: boolean;
+  reasons: string[];
+  confidence: number;
+  margin: number;
+  normalizedEntropy: number;
+}
+
+export interface CalibratedLossResult {
+  totalLoss: number;
+  scoringLoss: number;
+  nll: number;
+  brier: number;
+  spherical: number;
+  marginLoss: number;
+  klAnchor: number;
+  confidence: number;
+  predictedClass: number;
+  isCorrect: boolean;
+  probs: number[];
+  dLogits: number[];
+}
+
+export interface MaskedPolicyLossResult {
+  totalLoss: number;
+  policyLoss: number;
+  klLoss: number;
+  entropyBonus: number;
+  clipFraction: number;
+  approxKl: number;
+  logProbGrads: Float32Array;
+  activeTokens: number;
+}
+
 export interface SynopNativeAddon
   extends NativeWaveAAddon,
     NativeWaveBAddon,
@@ -2619,6 +2689,53 @@ export interface SynopNativeAddon
     weightF32: Float32Array,
     outFeatures: number,
     inFeatures: number,
+  ): NativeTensorHandle;
+  computeQuantizeFp8E4m3(
+    w: NativeTensorHandle,
+    perChannel?: boolean | null,
+  ): NativeFp8QuantizedWeightResult;
+  computeQuantizeFp8E5m2(
+    w: NativeTensorHandle,
+    perChannel?: boolean | null,
+  ): NativeFp8QuantizedWeightResult;
+  computeFp8ScaledLinear(
+    x: NativeTensorHandle,
+    wFp8: NativeTensorHandle,
+    wScale: NativeTensorHandle,
+    isE5m2?: boolean | null,
+    bias?: NativeTensorHandle | null,
+  ): NativeTensorHandle;
+  computeFusedResidualRmsnorm(
+    residual: NativeTensorHandle,
+    delta: NativeTensorHandle,
+    weight: NativeTensorHandle,
+    eps?: number | null,
+  ): NativeFusedResidualRmsnormResult;
+  computeFusedSiluMul(gate: NativeTensorHandle, up: NativeTensorHandle): NativeTensorHandle;
+  computeGgufPackQ40(w: NativeTensorHandle): NativeTensorHandle;
+  computeGgufPackQ80(w: NativeTensorHandle): NativeTensorHandle;
+  computeGgufPackQ4K(w: NativeTensorHandle): NativeTensorHandle;
+  computeGgufPackQ6K(w: NativeTensorHandle): NativeTensorHandle;
+  computeGgufLinear(
+    x: NativeTensorHandle,
+    rawBlocks: NativeTensorHandle,
+    outFeatures: number,
+    inFeatures: number,
+    scheme: string,
+    bias?: NativeTensorHandle | null,
+  ): NativeTensorHandle;
+  computeGroupInt4Pack(
+    w: NativeTensorHandle,
+    groupSize: number,
+    symmetric?: boolean | null,
+  ): NativeGroupInt4PackResult;
+  computeGroupInt4Linear(
+    x: NativeTensorHandle,
+    qweight: NativeTensorHandle,
+    scales: NativeTensorHandle,
+    groupSize: number,
+    qzeros?: NativeTensorHandle | null,
+    bias?: NativeTensorHandle | null,
   ): NativeTensorHandle;
   computeCrossEntropyFwdBwd(
     logits: NativeTensorHandle,
@@ -3783,6 +3900,31 @@ export interface SynopNativeAddon
     seed?: bigint | null,
     samplingRatePpm?: number | null,
   ) => NativeLiveTelemetrySidecarHandle;
+  serveScoreDecisionCandidates(
+    rawLogScores: number[],
+    temperature: number,
+    ordinalLevels?: number[] | null,
+  ): DecisionScoreInfo;
+  serveComputeCalibrationMetrics(
+    probsFlat: number[],
+    numSamples: number,
+    numClasses: number,
+    targets: number[],
+    numBins: number,
+  ): CalibrationMetricsInfo;
+  serveFitTemperatureNewton(
+    logitsFlat: number[],
+    numSamples: number,
+    numClasses: number,
+    targets: number[],
+    maxIters?: number | null,
+  ): number;
+  serveEvaluateEscalationGate(
+    probs: number[],
+    minConfidence: number,
+    minMargin: number,
+    maxNormalizedEntropy: number,
+  ): EscalationGateResult;
 
   // Layer 6: synop-framework
   NativeTrainConfig: new (
@@ -4002,6 +4144,48 @@ export interface SynopNativeAddon
   ): number;
   rlSymlog(x: number): number;
   rlSymexp(x: number): number;
+  rlCalibratedDecisionLoss(
+    candidateLogits: number[],
+    targetClass: number,
+    rule: string,
+    klCoef: number,
+    temperature: number,
+    refLogits?: number[] | null,
+  ): CalibratedLossResult;
+  rlRlcdReward(probs: number[], targetClass: number, rule: string): number;
+  rlPpoClipLossMasked(
+    newLogp: Float32Array,
+    oldLogp: Float32Array,
+    advantages: Float32Array,
+    mask: Float32Array,
+    clipEps: number,
+    entropyCoef?: number | null,
+    refLogp?: Float32Array | null,
+    klCoef?: number | null,
+    klKind?: string | null,
+  ): MaskedPolicyLossResult;
+  rlCispoLossMasked(
+    newLogp: Float32Array,
+    oldLogp: Float32Array,
+    advantages: Float32Array,
+    mask: Float32Array,
+    clipEpsLow: number,
+    clipEpsHigh: number,
+    refLogp?: Float32Array | null,
+    klCoef?: number | null,
+    klKind?: string | null,
+  ): MaskedPolicyLossResult;
+  rlGspoLossMasked(
+    newLogp: Float32Array,
+    oldLogp: Float32Array,
+    advantages: Float32Array,
+    mask: Float32Array,
+    seqLens: number[],
+    clipEps: number,
+    refLogp?: Float32Array | null,
+    klCoef?: number | null,
+    klKind?: string | null,
+  ): MaskedPolicyLossResult;
   NativeUniformReplayBuffer: new (
     capacity: number,
     seed?: bigint | null,

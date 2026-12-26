@@ -474,6 +474,7 @@ impl SpatialHaloExchange {
 /// seamlessly between:
 /// - **Row-sharded** `[B, L/P, L, C]` (for `TriangleAttention(Starting)` & row-wise ops)
 /// - **Col-sharded** `[B, L, L/P, C]` (for `TriangleAttention(Ending)` & col-wise ops)
+///
 /// via a single device-resident `AllToAll` transpose (zero D2H, $1/P$ activation memory per GPU).
 pub struct DynamicAxialParallelPair {
     mesh: Arc<DeviceMesh>,

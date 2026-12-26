@@ -153,7 +153,7 @@ impl MoEAllToAllDispatcher {
                 let local_w = &self.local_expert_weights[slot];
                 let mut acc_out = DenseTensor::zeros_f32(&sub_ctxs[pos], &[total_pkts as i64, h as i64])?;
 
-                for local_e in 0..self.experts_per_rank {
+                for (local_e, w_slice) in local_w.iter().take(self.experts_per_rank).enumerate() {
                     let pkt_ids: Vec<u32> = recv_expert_ids[pos]
                         .iter()
                         .enumerate()
@@ -167,7 +167,7 @@ impl MoEAllToAllDispatcher {
                     let w_e = DenseTensor::from_f32_slice(
                         &sub_ctxs[pos],
                         &[h as i64, h as i64],
-                        &local_w[local_e],
+                        w_slice,
                     )?;
                     let y_lin = matmul_ex(&sub_ctxs[pos], &x_e, &w_e, false, true)?;
                     let y_act = activation(&sub_ctxs[pos], &y_lin, ActivationOp::Relu)?;

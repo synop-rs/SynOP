@@ -124,6 +124,22 @@ export {
   type CertifyHubOptions,
 } from "./translate.js";
 export type { GrpoLossResult };
+export type {
+  Fp8QuantizedWeightOutput,
+  FusedResidualRmsnormOutput,
+  GroupInt4PackedOutput,
+  GgufQuantSchemeName,
+} from "./compute.js";
+export type {
+  DecisionScoreInfo,
+  CalibrationMetricsInfo,
+  EscalationGateResult,
+} from "./serve.js";
+export type {
+  ProperScoringRuleName,
+  CalibratedLossResult,
+  MaskedPolicyLossResult,
+} from "./rl.js";
 
 export { algebra, geometry, analysis } from "./math_engines.js";
 export type { QuadraturePoint } from "./math_engines.js";

@@ -144,6 +144,36 @@ Vulkan 1.3 SPIR-V + Timeline Semaphores for Android/desktop/UE5/Unity (`InMemory
 
 ---
 
+## 3b. Production Serving Extensions (Block-Sparse KV, Runtime Hub, Graph Capture, TCP Disagg & Calibrated Decisions)
+
+Layer 5 (`synop-serve`) ships five orthogonal, 100% model-agnostic production subsystems that preserve `INV-5` (zero training loops, zero optimizers, zero model-family branches):
+
+:::cards
+@card [SPARSE KV] Dynamic Block-Sparse PagedAttention
+`BlockSparseConfig` (`top_k_blocks=8`, `sink_blocks=1`, `local_blocks=2`, `min_blocks_to_activate`) + `PagedBlockBounds` (`k_block_min`, `k_block_max` in `[num_blocks, H_kv, D]` F32) retain all KV pages losslessly while dynamically selecting sink + query-scored top-$K$ + local blocks per decode step (Quest/NSA/DSA) across both GQA and MLA caches.
+
+@card [L4+L5 HUB] Extensible `UnifiedRuntimeHub`
+Unifies Layer 4 (`WeightBank`, `AdapterBank`, `StateBank`, `ModalityRouter`, `ActionSafetyBounds`) with Layer 5 (`WeightHotSwapCoordinator`, `MultiLoraBatchDispatcher`, `PipelineRegistry`) via dyn-compatible `ServingCapabilityProvider` plugins (`CapabilityKind::{..., Custom(String)}`), `PolicySlotCoordinator` (0-byte base weight copy multi-role routing), and `CoWBranchCoordinator` ($O(1)$ fork/discard propagation).
+
+@card [CUDA GRAPHS] Live `CapturedGraphExec` Buckets
+`DecodeGraphBucketRunner` manages static decode buckets (`[1, 2, 4, 8, 16, 32, 64]`) backed by live Layer 0 `GraphCaptureService` + `Box<dyn CapturedGraphExec>` handles (`capture_bucket`, `replay_bucket`, `has_live_graph`, `total_graph_replays`), falling back cleanly to eager execution on CPU or uncaptured batches, with out-of-lock `invalidate_all_graphs()` on slab relocation.
+
+@card [TCP DISAGG] Zero-Dep `TcpKvTransferBackend` & Server
+`TcpKvTransferBackend` (Prefill sender) and `TcpKvTransferServer` (Decode receiver) stream KV pages across processes/nodes over standard TCP using a 100-byte little-endian `SKV1` frame (`TcpKvFrameHeader`), IEEE CRC-32 payload integrity, optional 32-byte RFC 2104 HMAC-SHA256 authentication (`TCP_KV_FLAG_AUTH_TAG`, constant-time verify, volatile key zeroization on drop), and atomic `TcpKvTelemetry`.
+:::
+
+### Layer 5 Calibrated Decision Runtime (`synop-serve::exec::decision`)
+
+For latency-sensitive classification, routing, safety gating, and rubric scoring without autoregressive verbalization overhead, `synop-serve::exec::decision` provides:
+
+- **`CandidateSuffixTrie`**: Prefix-free arena token trie (`from_candidates`, `from_candidates_with_eos`) with an $O(1)$ zero-extra-step single-token fast path (`score_single_token_logits`) and deduplicated multi-token prefix factorization (`score_trie_log_probs`).
+- **`DecisionPrimitive` & `DecisionRuntime`**: Strongly typed `Binary`, `Choice`, and `OrdinalScore` (computing exact $\mathbb{E}[L]$, $\operatorname{Var}(L)$, and `score_std`) outputs behind `DecisionRuntime::{evaluate_single_token, evaluate_trie, evaluate_log_scores}`.
+- **Statistical Calibration & Escalation Gating**: Exact multi-class `CalibrationMetrics` (`ECE`, `MCE`, `Brier`, `NLL`), damped Newton-Raphson `TemperatureScaler::fit_from_logits` on $u = \ln T$ with Armijo line search, confidence/margin/entropy/dispersion `EscalationPolicy` (`FastAccept` vs `EscalateSystem2`), and lock-free atomic `DecisionGateTelemetry`.
+
+See the dedicated concept guide: [Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md).
+
+---
+
 ## 4. Runnable Serving & Multi-LoRA Examples
 
 Switch tabs to inspect live Python and Rust workflows covering paged KV allocation, 4-tuple prefix caching, model recipe loading, native tokenization, Multi-LoRA dispatch, and SLA governance.

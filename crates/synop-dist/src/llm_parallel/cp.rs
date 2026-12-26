@@ -64,11 +64,11 @@ impl ZigZagRingAttentionCp {
         }
         let c = s / (2 * cp_size);
         let mut out = Vec::with_capacity(cp_size);
-        for r in 0..cp_size {
+        for (r, ctx) in ctxs.iter().take(cp_size).enumerate() {
             let (i0, i1) = Self::chunk_pair(r, cp_size);
-            let t0 = slice_dim(&ctxs[r], full_bshd, 1, i0 * c, (i0 + 1) * c)?;
-            let t1 = slice_dim(&ctxs[r], full_bshd, 1, i1 * c, (i1 + 1) * c)?;
-            out.push(cat_dim(&ctxs[r], &[&t0, &t1], 1)?);
+            let t0 = slice_dim(ctx, full_bshd, 1, i0 * c, (i0 + 1) * c)?;
+            let t1 = slice_dim(ctx, full_bshd, 1, i1 * c, (i1 + 1) * c)?;
+            out.push(cat_dim(ctx, &[&t0, &t1], 1)?);
         }
         Ok(out)
     }

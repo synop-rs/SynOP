@@ -1,9 +1,9 @@
 //! Canonical Mathematical Branch Hierarchy (`MathBranch`, `MathSpace`, `MathEngine`, `MathBridge`).
 //!
 //! Organizes SynOP's 5 orthogonal mathematical branches into a strict, cycle-free trait hierarchy:
-//! - [`space`]: `MathSpace` → `AlgebraicSpace` / `MetricSpace` → `RiemannianSpace` / `MeasureSpace` → `ProbabilitySpace`
-//! - [`engine`]: `MathEngine` (`AlgebraEngine`, `AnalysisEngine`, `ProbabilityEngine`)
-//! - [`bridge`]: `MathBridge<Src, Dst>` (`So3ExpBridge`, `KernelLiftBridge`, `FourierBridge`)
+//! - [`space`][]: `MathSpace` → `AlgebraicSpace` / `MetricSpace` → `RiemannianSpace` / `MeasureSpace` → `ProbabilitySpace`
+//! - [`engine`][]: `MathEngine` (`AlgebraEngine`, `AnalysisEngine`, `ProbabilityEngine`)
+//! - [`bridge`][]: `MathBridge<Src, Dst>` (`So3ExpBridge`, `KernelLiftBridge`, `FourierBridge`)
 
 pub mod bridge;
 pub mod engine;

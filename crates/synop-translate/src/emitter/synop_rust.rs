@@ -199,11 +199,7 @@ pub(super) fn emit_synop_rust(model: &SynopCanonicalModel) -> TranslateResult<Em
             if i > 0 {
                 tuple_expr.push_str(", ");
             }
-            if owned_locals.contains(v) {
-                let _ = write!(tuple_expr, "{v}.clone()");
-            } else {
-                let _ = write!(tuple_expr, "{v}.clone()");
-            }
+            let _ = write!(tuple_expr, "{v}.clone()");
         }
         tuple_expr.push(')');
         let _ = writeln!(s, "        Ok({tuple_expr})");

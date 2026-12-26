@@ -63,6 +63,11 @@ typedef struct SynopRewardTrainerHandle SynopRewardTrainerHandle;
 #define SYNOP_RL_PREF_ALGO_ORPO        4u
 #define SYNOP_RL_PREF_ALGO_KTO         5u
 
+#define SYNOP_RL_SCORING_LOG       0u
+#define SYNOP_RL_SCORING_BRIER     1u
+#define SYNOP_RL_SCORING_SPHERICAL 2u
+#define SYNOP_RL_SCORING_HYBRID    3u
+
 /* C99 callback function pointer types for live RL adapters & trainers. */
 typedef void (*SynopRlDropFn)(void* user_data);
 
@@ -330,6 +335,24 @@ typedef struct SynopRlRewardConfig {
     double margin;
 } SynopRlRewardConfig;
 SYNOP_STATIC_ASSERT(sizeof(SynopRlRewardConfig) == 24, "SynopRlRewardConfig size");
+
+typedef struct SynopRlCalibratedLossResult {
+    double total_loss;
+    double scoring_loss;
+    double nll;
+    double brier;
+    double spherical;
+    double margin_loss;
+    double kl_anchor;
+    double confidence;
+    uint64_t predicted_class;
+    uint8_t is_correct;
+    uint8_t _pad0[7];
+} SynopRlCalibratedLossResult;
+SYNOP_STATIC_ASSERT(
+    sizeof(SynopRlCalibratedLossResult) == 80,
+    "SynopRlCalibratedLossResult size"
+);
 
 /* 1. Advantages & Returns */
 SynopStatus synop_rl_grpo_advantages(
@@ -1081,6 +1104,59 @@ SynopStatus synop_rl_reward_trainer_step(
     const size_t* rejected_lens,
     size_t pair_count,
     SynopRlStepSummary* out_summary
+);
+
+/* 11. RLCD Proper Scoring & Masked Agentic Surrogates (PPO / CISPO / GSPO) */
+SynopStatus synop_rl_calibrated_decision_loss(
+    const double* candidate_logits,
+    const double* ref_logits,
+    size_t num_candidates,
+    size_t target_class,
+    uint32_t rule_tag,
+    double kl_coef,
+    double temperature,
+    double* out_probs,
+    double* out_d_logits,
+    SynopRlCalibratedLossResult* out_result
+);
+SynopStatus synop_rl_rlcd_reward(
+    const double* probs,
+    size_t num_candidates,
+    size_t target_class,
+    uint32_t rule_tag,
+    double* out_reward
+);
+SynopStatus synop_rl_ppo_clip_loss_masked(
+    const float* new_logp,
+    const float* old_logp,
+    const float* advantages,
+    const float* mask,
+    size_t len,
+    double clip_eps,
+    float* out_grad_new,
+    SynopRlPolicyLossSummary* out_summary
+);
+SynopStatus synop_rl_cispo_loss_masked(
+    const float* new_logp,
+    const float* old_logp,
+    const float* advantages,
+    const float* mask,
+    size_t len,
+    double clip_eps_low,
+    double clip_eps_high,
+    float* out_grad_new,
+    SynopRlPolicyLossSummary* out_summary
+);
+SynopStatus synop_rl_gspo_loss_masked(
+    const float* new_logp,
+    const float* old_logp,
+    const float* advantages,
+    const float* mask,
+    const size_t* seq_lens,
+    size_t num_seqs,
+    double clip_eps,
+    float* out_grad_new,
+    SynopRlPolicyLossSummary* out_summary
 );
 
 #ifdef __cplusplus

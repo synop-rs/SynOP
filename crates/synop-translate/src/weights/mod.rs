@@ -15,6 +15,11 @@ mod remap;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
+
+/// Named concrete `f32` tensor map (`name -> (shape, flat_data)`).
+pub type TensorMap = BTreeMap<String, (Vec<i64>, Vec<f32>)>;
+
 pub use algebra::{
     fuse_qkv_f32, rope_half_to_interleaved_f32, rope_interleaved_to_half_f32, split_fused_qkv_f32,
     transpose_2d_f32, transpose_hwio_to_oihw_f32, transpose_oihw_to_hwio_f32,

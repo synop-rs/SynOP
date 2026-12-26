@@ -17,17 +17,18 @@
   <img src="https://img.shields.io/badge/TypeScript-Node--API%20v9-3178C6" alt="TypeScript Node-API v9" />
   <img src="https://img.shields.io/badge/C%23%20%2F%20Unity-netstandard2.1%20%2B%20IL2CPP-512BD4" alt="C# / Unity netstandard2.1 + IL2CPP" />
   <img src="https://img.shields.io/badge/Java%20%2F%20Kotlin-Panama%20FFM%20%2B%20Android%20%2B%20iOS-7F52FF" alt="Java / Kotlin / Android / iOS Verified" />
+  <img src="https://img.shields.io/badge/Go-1.22%2B%20cgo-00ADD8" alt="Go 1.22+ cgo" />
 </p>
 
 ---
 
-**SynOP** is a pure-Rust multi-hardware deep learning, inference serving, universal reinforcement learning, deep diagnostics, and cross-framework central-hub transpilation framework engineered around **compile-time elimination of NULL, NaN, and Inf bugs**, **zero-dependency OS/accelerator abstraction**, and **100% polyglot parity** across **Rust, Python, TypeScript, C99/C++20, Unreal Engine 5, C#/Unity, Java 23, Kotlin Multiplatform, Android, and iOS**.
+**SynOP** is a pure-Rust multi-hardware deep learning, inference serving, universal reinforcement learning, calibrated System-1 decision, deep diagnostics, and cross-framework central-hub transpilation framework engineered around **compile-time elimination of NULL, NaN, and Inf bugs**, **zero-dependency OS/accelerator abstraction**, and **polyglot native parity** across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) plus **Unreal Engine 5, Android, and iOS**.
 
 > **Developer Docs Site & AI Documents**:
-> - **Interactive Docs Portal**: `python3 scripts/build_docs.py --verify` → open [docs/site/index.html](docs/site/index.html) (with `Ctrl+K` search, 6-language tabs, and interactive 1,759-symbol API/FFI Explorer; auto-deployed via [.github/workflows/docs.yml](.github/workflows/docs.yml))
+> - **Interactive Docs Portal**: `python3 scripts/build_docs.py --verify` → open [docs/site/index.html](docs/site/index.html) (with `Ctrl+K` search, 7-language tabs, and interactive 1,836-symbol C99 FFI / 9,577-symbol API Explorer; auto-deployed via [.github/workflows/docs.yml](.github/workflows/docs.yml))
 > - **Offline Single-File Handbook (PDF-Ready)**: [docs/dist/SynOP-Handbook.html](docs/dist/SynOP-Handbook.html)
-> - **AI-Readable Standard Files**: [llms.txt](llms.txt) · [llms-full.txt](llms-full.txt) · [synop-api-catalog.json](docs/dist/synop-api-catalog.json) · [synop-rag-chunks.jsonl](docs/dist/synop-rag-chunks.jsonl)
-> - **Markdown Manual & UML Specs**: [docs/README.md](docs/README.md)
+> - **AI-Readable Standard Files**: [llms.txt](llms.txt) · [llms-full.txt](llms-full.txt) · [synop-api-catalog.json](docs/dist/synop-api-catalog.json) · [synop-rag-chunks.jsonl](./docs/dist/synop-rag-chunks.jsonl)
+> - **Markdown Manual & UML Specs**: [docs/README.md](docs/README.md) · [Calibrated Decisions & RLCD](docs/concepts/calibrated-decisions-and-rlcd.md)
 
 ---
 
@@ -41,26 +42,27 @@
 - **Layered 22-Crate Acyclic Workspace**:
   - **Foundation (`no_std`)**: `synop-dtype` (33 `ScalarDType`s including 9× FP8 & F128/C256, 26 block quant schemes, Philox4x32 PRNG), `synop-opschema` (63 SSOT core ops, `synop-xtask` 6-language codegen).
   - **Layer 0 (`synop-hal`)**: 13-row cross-platform OS PAL, Parallel-CPU SIMD/W^X JIT, GPU profiles (`SM70..SM121`: Hopper `wgmma`, Blackwell DC `tcgen05+TMEM`, Blackwell WS `SM120`), CUDA/ROCm/Metal/Vulkan/TPU/NPU/OOT.
-  - **Layer 1 & 1.5 (`synop-compute`, `synop-dist`, `synop-graph`)**: FlashAttention 1–4, native FP8/NVFP4/MXFP4/NF4/Q4_0 GEMM, Tiered JIT (`SYNPAOT3`), N-D `DeviceMesh`, `DTensor`, FSDP2/HSDP, TP/SP, CP (`MagiSparse`), PP-1F1B.
+  - **Layer 1 & 1.5 (`synop-compute`, `synop-dist`, `synop-graph`)**: FlashAttention 1–4, native FP8 (`cuBLASLt` TC + `uint4` Vec16 GEMV) / NVFP4 / MXFP4 / NF4 / GGUF (`Q4_0`/`Q8_0`/`Q4_K`/`Q6_K`, `TILE_M=8` prefill) / AutoAWQ-GPTQ `Group-INT4` linear + fused decode micro-ops (`fused_residual_rmsnorm`, `fused_silu_mul`), Tiered JIT (`SYNPAOT3`), N-D `DeviceMesh`, `DTensor`, FSDP2/HSDP, TP/SP, CP (`MagiSparse`), PP-1F1B.
   - **Layer 2 (`synop-tensor`, `synop-io`)**: Batched linear algebra (Cholesky/SVD/Eigh/Solve/expm/Newton-Schulz), CSR/CSC/COO/BSR sparse & spatial ops, zero-pickle Safetensors/GGUF v3 mmap & parallel DataLoader.
   - **Layer 3 (`synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d`, `synop-inspect`)**: Pure-Rust Mathematical Computing & Optimization Core (`synop-math`: `algebra/` finite fields·`SO3`/`SE3`·Cholesky/LU/QR/Eigen, `geometry/` Metric/Hodge/4-index Riemann·Sectional curvature·`PoincareBall`·`StiefelManifold`, `analysis/` Domain/Norms/4th-order PDE ops/Adaptive Simpson, `probability/` `Categorical`/`Normal`/`Dirichlet`·batched `ProbabilityEngine`, `math_hierarchy/` 5-branch `MathSpace`/`MathEngine`/`MathBridge`, `math_domain/` `MathTensor<S>`·`AnalyticScope`·`MathDomainController`, mechanically verified by **41 Lean 4 v4.33.1 theorems with `0 sorry`** in `verification/math_domains/`), Reverse Tape + Forward Dual/JVP/HVP + Implicit IFT + Neural ODE Adjoint, 12 optimizers (`AdamW`/`Muon`/`L-BFGS`/`Lion`/etc.), MLA/GQA/LinearAttn/MoE/mHC-Raon/Engram/H-Net/Diffusion/Speculative Drafters, SNN full-stack (`LIF`/`PLIF`/`ALIF`/`AELIF`/`Izhikevich`/Spikformer/E-Prop/STDP), GNN, Vision, Audio (`STFT`/`LogMel`/`MFCC`/`Conformer`/`RNN-T`/`RVQ`/`FSQ`), 3DGS/Instant-NGP HashGrid NeRF/PointNet++, and **Deep Diagnostics Suite** (`JacobianLens` exact Jacobi SVD + matrix-free Hutchinson/Rayleigh-Ritz dynamical isometry, 4-mode `GradientChecker` incl. Richardson 4th & $O(1)$ VJP-JVP Adjoint, `NormChecker` multi-norm/spectral/FP8-BF16 headroom/Welford spike alerts, zero-dep JSON/Markdown/SVG-HTML `DiagnosticsSuite` & `DiagnosticsCallback`).
-  - **Layers 4–6 (`synop-model`, `synop-serve`, `synop-framework`)**: 31+ built-in model families, CoW runtime state, multilingual BPE/WordPiece/Unigram tokenizers, Continuous Batching + Paged KV + Prefix Radix Cache + Multi-LoRA + 6-paradigm serving pipelines, and **20 live universal RL trainers** (`GRPO`/`Dr.GRPO`/`DAPO`/`RLOO`/`PPO`/`DPO`/`IPO`/`SimPO`/`KTO`/`ORPO`/`SFT`/`RM`, `OPD`/`DMD2`/`sCM`, `FlowGRPO`/`DiffusionDPO`/`ReFL`, `VideoGRPO`/`SelfForcing`, `AudioLm GRPO/DPO/OPD`, `EnvPPO`/`SAC`/`DDQN`/`Dreamer`).
-  - **Interop Axis 1 (`synop-translate`)**: **SynOP Central Hub Cross-Framework Transpiler & Hybrid Surgical Source Rewriter** (`#![forbid(unsafe_code)]`, 0 external crates) — Hub-and-Spoke `N -> SynOP Hub -> N` bridging `PyTorch`, `HuggingFace transformers` (11 `config.json` families), `JAX / Flax Linen`, `JAX / Flax NNX`, `Pure JAX`, `SynOP Python`, and `SynOP Rust`:
+  - **Layers 4–6 (`synop-model`, `synop-serve`, `synop-framework`)**: 31+ built-in model families, CoW runtime state, multilingual BPE/WordPiece/Unigram tokenizers, Continuous Batching + Dynamic Block-Sparse Paged KV (`BlockSparseConfig`, `PagedBlockBounds`) + Prefix Radix Cache + Multi-LoRA + `UnifiedRuntimeHub` + `CapturedGraphExec` `DecodeGraphBucketRunner` + zero-dep `SKV1` TCP KV transfer (`TcpKvTransferBackend`/`Server`) + **Layer 5 Calibrated Decision Runtime** (`CandidateSuffixTrie`, `DecisionPrimitive`, `TemperatureScaler`, `EscalationPolicy`), and **23 live post-training & universal RL trainers** (`GRPO`/`AgenticGRPO`/`Dr.GRPO`/`DAPO`/`RLOO`/`PPO`/`MAPPO`/`RoboticsChunkPPO`/`DPO`/`IPO`/`SimPO`/`KTO`/`ORPO`/`SFT`/`RM`, `OPD`/`DMD2`/`sCM`, `FlowGRPO`/`DiffusionDPO`/`ReFL`, `VideoGRPO`/`SelfForcing`, `AudioLm GRPO/DPO/OPD`, `EnvPPO`/`SAC`/`DDQN`/`Dreamer`) + masked surrogates (`PPO`/`CISPO`/`GSPO`) & **RLCD** (`ProperScoringRule`, `tree_path_calibrated_step`, `rlcd_reward_from_outcome`).
+  - **Interop Axis 1 (`synop-translate`)**: **SynOP Central Hub Cross-Framework Transpiler & Hybrid Surgical Source Rewriter** (`#![forbid(unsafe_code)]`, 0 external crates) — Hub-and-Spoke `N -> SynOP Hub -> N` bridging `PyTorch`, `HuggingFace transformers` (20 `config.json` families), `JAX / Flax Linen`, `JAX / Flax NNX`, `Pure JAX`, `SynOP Python`, and `SynOP Rust`:
     - **Canonical IR Mode**: `SynopCanonicalModel` + `DialectVerifier` (in-place→SSA, stateful RNG→`PhiloxRng`, `MaskSafe`) + `WeightTranslator` (`OutIn↔InOut`, `OIHW↔HWIO`, QKV, RoPE) + `HubOracle` (`NormChecker` + `GradientChecker`) + 7-target `CodeEmitter`.
     - **Hybrid Surgical Source Rewrite Mode (`mode="auto" | "rewrite"`)**: Preserves dynamic host control flow (`if`, `for`, `while`, `ModuleList`, KV-cache, MoE routing, multi-tuple returns) while routing every layer, op, kwarg, in-place purification, and RNG lift through Rust's 58-op `RewriteRegistry` SSOT — emitting runnable target code, unified `diff`, weight remap script, and JAX JIT warnings.
 
 ---
 
-## Polyglot Native Interop (`1,759 / 1,759` FFI Symbols · `179 / 179` PODs · `20 / 20` Live RL Trainers · 6-Language `synop-translate`)
+## Polyglot Native Interop (`1,836` C99 FFI Symbols · `184` Fixed-Layout PODs · `23` Live Post-Training & RL Trainers · `7` Host Languages)
 
 | Language / Platform | Binding Layer | Key Characteristics | Verification Status |
 | :--- | :--- | :--- | :--- |
-| **Rust** | `synop` facade + 21 crates | Zero-cost native core, `#![forbid(unsafe_code)]` core safety, `synop-translate` hub | Verified (`44 / 44` `synop-translate`, `5 / 5` `synop-ffi`, CPU + CUDA SM90/SM120) |
-| **Python** | `PyO3` + `maturin` (`src/python/`, `python/synop/`) | Exhaustive 33-DType `tolist()`, full parity, **20 / 20** live RL trainers, Deep Diagnostics + Jupyter `_repr_html_()`, **Central Hub Transpiler & Hybrid AST Source Rewriter** | **102 / 102** zero-dep `.venv` PASS + **17 / 17** live `torch 2.10.0` / `transformers 4.57.6` / SynOP equivalence PASS |
-| **TypeScript / JS** | `@synop-rs/synop` (`crates/synop-node`, `ts/`) | Pure C Node-API v9 (`napi-rs`), `Float32Array`, TC39 `Symbol.dispose`, **20 / 20** live RL trainers, Deep Diagnostics, **`synop-translate` Hub (22 N-API symbols)** | **80 / 80** Node 20 tests PASS (`tsc --noEmit` strict) |
-| **C99 & C++20 / UE5** | `libsynop_ffi` (`crates/synop-ffi`, `cpp/`, `unreal/Plugins/SynOP/`) | **1,759** Pure C99 symbols == **1,759** C++20 RAII wrappers, `-fno-exceptions -fno-rtti`, 0B `TypedTensor<S>`, **20 / 20** live RL trainers, **179** `STATIC_ASSERT` PODs, Deep Diagnostics, **`synop-translate` Hub**, UE 5.3+ plugin | **14 / 14** CTest PASS (GCC 11.4, incl. `-fno-exceptions -fno-rtti` & UE5 adapter tests) |
-| **C# / Unity** | `SynOP.NET` (`csharp/`) + `com.synop.runtime` (`unity/`) | `netstandard2.1` (C# 9.0) + `.NET 8.0`, **1,759 / 1,759** P/Invoke & managed wrappers, **179 / 179** `Unsafe.SizeOf` PODs, **20 / 20** live IL2CPP AOT RL trainers, Deep Diagnostics, **`synop-translate` Hub**, iOS/WebGL `__Internal` `staticlib` | **43 / 43** xUnit PASS (`37` core + `6` `UNITY_5_3_OR_NEWER` adapter tests) |
-| **Java / Kotlin / Android / iOS** | Panama FFM (`jvm/synop-java`) + Android ART JNI & AAR (`jvm/synop-jni`, `jvm/synop-android`) + KMP (`jvm/synop-kmp`) + iOS `cinterop` (`ios/`) | JDK 23 Panama FFM (**1,759 / 1,759** symbols, **179 / 179** `StructLayout` PODs, **20 / 20** `Linker.upcallStub` RL trainers, Deep Diagnostics, **`synop-translate` Hub**), Android ART Java 17 C99 JNI (**74 / 74** methods + `DirectByteBuffer` + `JavaVM` `GlobalRef` `SyncVecEnv`), KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` | **187 / 187** Gradle JUnit 5 PASS (`130` Java + `22` JNI + `35` KMP; `androidMain` `kotlinc -Werror` PASS) |
+| **Rust** | `synop` facade + 21 crates | Zero-cost native core, `#![forbid(unsafe_code)]` core safety, **23** live RL/post-training trainers, Calibrated Decisions & RLCD, `synop-translate` hub | Verified (`synop-translate`, `synop-ffi`, CPU + CUDA SM70–SM120) |
+| **Python** | `PyO3` + `maturin` (`src/python/`, `python/synop/`) | Exhaustive 33-DType `tolist()`, full parity, **20** live callback RL trainers + masked surrogates / Calibrated Decisions / RLCD, Deep Diagnostics + Jupyter `_repr_html_()`, **Central Hub Transpiler & Hybrid AST Source Rewriter** | Zero-dep `.venv` `pytest` + live `torch` / `transformers` equivalence |
+| **TypeScript / JS** | `@synop-rs/synop` (`crates/synop-node`, `ts/`) | Pure C Node-API v9 (`napi-rs`), `Float32Array`, TC39 `Symbol.dispose`, **20** live RL trainers + Decision / RLCD / masked surrogates, Deep Diagnostics, **`synop-translate` Hub (22 N-API symbols)** | Node 20 `npm test` (`tsc --noEmit` strict) |
+| **C99 & C++20 / UE5** | `libsynop_ffi` (`crates/synop-ffi`, `cpp/`, `unreal/Plugins/SynOP/`) | **1,836** Pure C99 symbols + C++20 RAII wrappers, `-fno-exceptions -fno-rtti`, 0B `TypedTensor<S>`, **20** live RL trainers + Decision / RLCD / masked surrogates, **184** `STATIC_ASSERT` PODs, Deep Diagnostics, **`synop-translate` Hub**, UE 5.3+ plugin | CTest (GCC `-pedantic` + `-fno-exceptions -fno-rtti` & UE5 adapter tests) |
+| **C# / Unity** | `SynOP.NET` (`csharp/`) + `com.synop.runtime` (`unity/`) | `netstandard2.1` (C# 9.0) + `.NET 8.0`, P/Invoke & managed wrappers, `Unsafe.SizeOf` POD locks, **20** live IL2CPP AOT RL trainers, Deep Diagnostics, **`synop-translate` Hub**, iOS/WebGL `__Internal` `staticlib` | xUnit (`core` + `UNITY_5_3_OR_NEWER` adapter tests) |
+| **Java / Kotlin / Android / iOS** | Panama FFM (`jvm/synop-java`) + Android ART JNI & AAR (`jvm/synop-jni`, `jvm/synop-android`) + KMP (`jvm/synop-kmp`) + iOS `cinterop` (`ios/`) | JDK 23 Panama FFM (`StructLayout` POD locks, **20** `Linker.upcallStub` RL trainers, Deep Diagnostics, **`synop-translate` Hub**), Android ART Java 17 C99 JNI (**74 / 74** methods + `DirectByteBuffer` + `JavaVM` `GlobalRef` `SyncVecEnv`), KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` | Gradle JUnit 5 (`synop-java` + `synop-jni` + `synop-kmp`; `androidMain` `kotlinc -Werror`) |
+| **Go (cgo)** | `github.com/synop-rs/SynOP/go` (`go/synop`) | Go 1.22+ `cgo` over `libsynop_ffi`, **163** exported Go symbols, idiomatic `defer Close()` RAII, `FiniteTensor` / `MaskSafeTensor`, Quantized/FP8 Compute, Calibrated Decisions, RLCD, masked surrogates, and `synop-translate` Hub | `cargo build -p synop-ffi && (cd go && go test -v ./...)` |
 
 ---
 
@@ -148,6 +150,53 @@ CUDA_VISIBLE_DEVICES= gradle -p jvm check
 ./scripts/pack_ios_xcframework.sh
 ```
 
+### Go (`github.com/synop-rs/SynOP/go`, cgo on `libsynop_ffi`)
+
+```bash
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+cd go && CUDA_VISIBLE_DEVICES= go test -v ./...
+```
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/synop-rs/SynOP/go/synop"
+)
+
+func main() {
+	fin, err := synop.NewFiniteTensorFromFloat32([]float32{1, 2, 0.5, 1.5}, []int64{2, 2})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer fin.Close()
+
+	mask, err := synop.CausalMaskF32(2)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer mask.Close()
+
+	masked, err := synop.ApplyAdditiveMask(fin, mask)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer masked.Close()
+
+	probs, err := masked.SoftmaxMaskSafe()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer probs.Close()
+
+	vals, _ := probs.ToFloat32()
+	fmt.Println("probs:", vals)
+}
+```
+
 ---
 
 ## Live Verified GPU Benchmarks (`SM 7.0 → SM 12.0` & Composable Serving Matrix)
@@ -172,10 +221,11 @@ SynOP verifies **7 consecutive NVIDIA GPU generations** plus continuous 3-OS CI 
 - [02 — Safety & Numeric Integrity (NULL / NaN / Inf Elimination)](docs/guides/02-safety-and-numeric-integrity.md)
 - [03 — Core Stack: HAL, Compute, Distributed, JIT, Autograd, NN & Domains](docs/guides/03-core-stack-compute-nn-domains.md)
 - [04 — Models & High-Throughput Serving](docs/guides/04-models-and-serving.md)
-- [05 — Universal RL & Post-Training (20 Live Trainers)](docs/guides/05-universal-rl-and-post-training.md)
+- [05 — Universal RL & Post-Training (23 Live Trainers & RLCD)](docs/guides/05-universal-rl-and-post-training.md)
 - [06 — Deep Diagnostics Suite (JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite)](docs/guides/06-deep-diagnostics-suite.md)
 - [07 — SynOP Central Hub Transpiler & Surgical Source Rewriter](docs/guides/07-synop-central-hub-transpiler.md)
-- [08 — Polyglot Native Interop & Game / Mobile Engines](docs/guides/08-polyglot-interop-and-engines.md)
+- [08 — Polyglot Native Interop & Game / Mobile Engines (7 Languages)](docs/guides/08-polyglot-interop-and-engines.md)
+- [Concept — Calibrated System-1 Decisions & RLCD](docs/concepts/calibrated-decisions-and-rlcd.md)
 
 ### Formal UML Architecture Specs ([docs/architecture/README.md](docs/architecture/README.md))
 

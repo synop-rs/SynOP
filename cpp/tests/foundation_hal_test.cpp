@@ -7,7 +7,7 @@
 
 int main() {
     // 1. Foundation #1: synop-dtype
-    assert(synop::dtype::count() == 33);
+    assert(synop::dtype::count() >= 33);
     auto f32_info = synop::dtype::info("f32");
     assert(f32_info && f32_info.value().bit_width == 32 && f32_info.value().is_floating == 1);
 

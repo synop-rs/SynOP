@@ -1,10 +1,12 @@
 import {
   native,
   type AlignmentSpanInput,
+  type CalibratedLossResult,
   type DiffusionDpoResult,
   type DpoLossResult,
   type GaeResult,
   type GrpoLossResult,
+  type MaskedPolicyLossResult,
   type NativePrioritizedReplayBufferHandle,
   type NativeUniformReplayBufferHandle,
   type OpdDivergenceResult,
@@ -16,12 +18,16 @@ import {
   type ScalarGradResult,
 } from "./native.js";
 
+export type ProperScoringRuleName = "log" | "brier" | "spherical" | "hybrid";
+
 export type {
   AlignmentSpanInput,
+  CalibratedLossResult,
   DiffusionDpoResult,
   DpoLossResult,
   GaeResult,
   GrpoLossResult,
+  MaskedPolicyLossResult,
   OpdDivergenceResult,
   PolicyStepLossResult,
   PpoClipLossResult,
@@ -500,6 +506,116 @@ export function symlog(x: number): number {
 
 export function symexp(x: number): number {
   return native.rlSymexp(x);
+}
+
+// ============================================================================
+// Calibrated Decision RL (RLCD) & Masked Surrogate Losses (PPO / CISPO / GSPO)
+// ============================================================================
+
+export function calibratedDecisionLoss(
+  candidateLogits: readonly number[],
+  targetClass: number,
+  opts?: {
+    rule?: ProperScoringRuleName;
+    klCoef?: number;
+    temperature?: number;
+    refLogits?: readonly number[] | null;
+  },
+): CalibratedLossResult {
+  return native.rlCalibratedDecisionLoss(
+    [...candidateLogits],
+    targetClass,
+    opts?.rule ?? "brier",
+    opts?.klCoef ?? 0.0,
+    opts?.temperature ?? 1.0,
+    opts?.refLogits ? [...opts.refLogits] : null,
+  );
+}
+
+export function rlcdReward(
+  probs: readonly number[],
+  targetClass: number,
+  rule: ProperScoringRuleName = "brier",
+): number {
+  return native.rlRlcdReward([...probs], targetClass, rule);
+}
+
+export function ppoClipLossMasked(
+  newLogp: F32Input,
+  oldLogp: F32Input,
+  advantages: F32Input,
+  mask: F32Input,
+  clipEps = 0.2,
+  opts?: {
+    entropyCoef?: number;
+    refLogp?: F32Input;
+    klCoef?: number;
+    klKind?: "k1" | "k2" | "k3";
+  },
+): MaskedPolicyLossResult {
+  return native.rlPpoClipLossMasked(
+    toF32(newLogp),
+    toF32(oldLogp),
+    toF32(advantages),
+    toF32(mask),
+    clipEps,
+    opts?.entropyCoef ?? null,
+    opts?.refLogp ? toF32(opts.refLogp) : null,
+    opts?.klCoef ?? null,
+    opts?.klKind ?? null,
+  );
+}
+
+export function cispoLossMasked(
+  newLogp: F32Input,
+  oldLogp: F32Input,
+  advantages: F32Input,
+  mask: F32Input,
+  clipEpsLow = 0.2,
+  clipEpsHigh = 0.2,
+  opts?: {
+    refLogp?: F32Input;
+    klCoef?: number;
+    klKind?: "k1" | "k2" | "k3";
+  },
+): MaskedPolicyLossResult {
+  return native.rlCispoLossMasked(
+    toF32(newLogp),
+    toF32(oldLogp),
+    toF32(advantages),
+    toF32(mask),
+    clipEpsLow,
+    clipEpsHigh,
+    opts?.refLogp ? toF32(opts.refLogp) : null,
+    opts?.klCoef ?? null,
+    opts?.klKind ?? null,
+  );
+}
+
+export function gspoLossMasked(
+  newLogp: F32Input,
+  oldLogp: F32Input,
+  advantages: F32Input,
+  mask: F32Input,
+  seqLens: readonly number[],
+  clipEps = 0.2,
+  opts?: {
+    refLogp?: F32Input;
+    klCoef?: number;
+    klKind?: "k1" | "k2" | "k3";
+  },
+): MaskedPolicyLossResult {
+  return native.rlGspoLossMasked(
+    toF32(newLogp),
+    toF32(oldLogp),
+    toF32(advantages),
+    toF32(mask),
+    [...seqLens],
+    clipEps,
+    opts?.refLogp ? toF32(opts.refLogp) : null,
+    opts?.klCoef ?? null,
+    opts?.klKind ?? null,
+  );
 }
 
 export class UniformReplayBuffer {

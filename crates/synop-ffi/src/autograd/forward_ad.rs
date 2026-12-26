@@ -23,19 +23,19 @@ use super::types::{
 
 /// Returns `ForwardDualGuard::MAX_NESTING_DEPTH` (`32`).
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_max_depth() -> u32 {
+pub extern "C" fn synop_autograd_forward_dual_guard_max_depth() -> u32 {
     ForwardDualGuard::MAX_NESTING_DEPTH as u32
 }
 
 /// Returns the active thread-local `DiffLevelId` raw tag (`0` if no guard is active).
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_current_level() -> u32 {
+pub extern "C" fn synop_autograd_forward_dual_guard_current_level() -> u32 {
     ForwardDualGuard::current_level().map_or(0, DiffLevelId::raw)
 }
 
 /// Enters a new nested forward-mode differentiation level and returns an RAII guard handle.
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_enter(
+pub extern "C" fn synop_autograd_forward_dual_guard_enter(
     out_handle: *mut *mut SynopForwardDualGuardHandle,
 ) -> SynopStatus {
     ffi_guard(|| {
@@ -48,7 +48,7 @@ pub extern "C" fn synop_math_forward_dual_guard_enter(
 
 /// Frees a `SynopForwardDualGuardHandle`, popping its thread-local differentiation level (NULL-safe).
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_free(handle: *mut SynopForwardDualGuardHandle) {
+pub extern "C" fn synop_autograd_forward_dual_guard_free(handle: *mut SynopForwardDualGuardHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopForwardDualGuardHandle::into_raw` on the same thread.
         unsafe {
@@ -58,7 +58,7 @@ pub extern "C" fn synop_math_forward_dual_guard_free(handle: *mut SynopForwardDu
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_level(
+pub extern "C" fn synop_autograd_forward_dual_guard_level(
     handle: *const SynopForwardDualGuardHandle,
     out_level: *mut u32,
 ) -> SynopStatus {
@@ -71,7 +71,7 @@ pub extern "C" fn synop_math_forward_dual_guard_level(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_parent_level(
+pub extern "C" fn synop_autograd_forward_dual_guard_parent_level(
     handle: *const SynopForwardDualGuardHandle,
     out_parent_level: *mut u32,
 ) -> SynopStatus {
@@ -84,7 +84,7 @@ pub extern "C" fn synop_math_forward_dual_guard_parent_level(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_nesting_depth(
+pub extern "C" fn synop_autograd_forward_dual_guard_nesting_depth(
     handle: *const SynopForwardDualGuardHandle,
     out_depth: *mut u32,
 ) -> SynopStatus {
@@ -97,7 +97,7 @@ pub extern "C" fn synop_math_forward_dual_guard_nesting_depth(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_make_dual(
+pub extern "C" fn synop_autograd_forward_dual_guard_make_dual(
     guard: *const SynopForwardDualGuardHandle,
     primal: *const SynopTensorHandle,
     tangent: *const SynopTensorHandle,
@@ -118,7 +118,7 @@ pub extern "C" fn synop_math_forward_dual_guard_make_dual(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_unpack_tangent(
+pub extern "C" fn synop_autograd_forward_dual_guard_unpack_tangent(
     guard: *const SynopForwardDualGuardHandle,
     dual: *const SynopDualTensorHandle,
     out_tangent: *mut *mut SynopTensorHandle,
@@ -145,7 +145,7 @@ pub extern "C" fn synop_math_forward_dual_guard_unpack_tangent(
 
 /// Enters `depth` nested forward-AD dual levels and verifies RAII LIFO unwind.
 #[no_mangle]
-pub extern "C" fn synop_math_forward_dual_guard_verify_nested_enter(
+pub extern "C" fn synop_autograd_forward_dual_guard_verify_nested_enter(
     depth: usize,
     out_entered: *mut u32,
 ) -> SynopStatus {
@@ -162,7 +162,7 @@ pub extern "C" fn synop_math_forward_dual_guard_verify_nested_enter(
 
 /// Creates a constant (zero-tangent) `SynopDualTensorHandle`.
 #[no_mangle]
-pub extern "C" fn synop_math_dual_constant(
+pub extern "C" fn synop_autograd_dual_constant(
     primal: *const SynopTensorHandle,
     out_dual: *mut *mut SynopDualTensorHandle,
 ) -> SynopStatus {
@@ -176,7 +176,7 @@ pub extern "C" fn synop_math_dual_constant(
 
 /// Creates a `SynopDualTensorHandle` at differentiation level `level` (`>= 1`).
 #[no_mangle]
-pub extern "C" fn synop_math_dual_new(
+pub extern "C" fn synop_autograd_dual_new(
     primal: *const SynopTensorHandle,
     tangent: *const SynopTensorHandle,
     level: u32,
@@ -201,7 +201,7 @@ pub extern "C" fn synop_math_dual_new(
 
 /// Frees a `SynopDualTensorHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_math_dual_free(handle: *mut SynopDualTensorHandle) {
+pub extern "C" fn synop_autograd_dual_free(handle: *mut SynopDualTensorHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopDualTensorHandle::into_raw`.
         unsafe {
@@ -211,7 +211,7 @@ pub extern "C" fn synop_math_dual_free(handle: *mut SynopDualTensorHandle) {
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_dual_nesting_order(
+pub extern "C" fn synop_autograd_dual_nesting_order(
     handle: *const SynopDualTensorHandle,
     out_order: *mut u32,
 ) -> SynopStatus {
@@ -224,7 +224,7 @@ pub extern "C" fn synop_math_dual_nesting_order(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_dual_primal(
+pub extern "C" fn synop_autograd_dual_primal(
     handle: *const SynopDualTensorHandle,
     out_primal: *mut *mut SynopTensorHandle,
 ) -> SynopStatus {
@@ -237,7 +237,7 @@ pub extern "C" fn synop_math_dual_primal(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_dual_tangent(
+pub extern "C" fn synop_autograd_dual_tangent(
     handle: *const SynopDualTensorHandle,
     level: u32,
     out_tangent: *mut *mut SynopTensorHandle,
@@ -306,28 +306,28 @@ macro_rules! dual_unary_op {
     };
 }
 
-dual_binary_op!(synop_math_dual_add, add);
-dual_binary_op!(synop_math_dual_sub, sub);
-dual_binary_op!(synop_math_dual_mul, mul);
-dual_binary_op!(synop_math_dual_div, div);
-dual_binary_op!(synop_math_dual_matmul, matmul);
+dual_binary_op!(synop_autograd_dual_add, add);
+dual_binary_op!(synop_autograd_dual_sub, sub);
+dual_binary_op!(synop_autograd_dual_mul, mul);
+dual_binary_op!(synop_autograd_dual_div, div);
+dual_binary_op!(synop_autograd_dual_matmul, matmul);
 
-dual_unary_op!(synop_math_dual_recip, recip);
-dual_unary_op!(synop_math_dual_sin, sin);
-dual_unary_op!(synop_math_dual_cos, cos);
-dual_unary_op!(synop_math_dual_exp, exp);
-dual_unary_op!(synop_math_dual_log, log);
-dual_unary_op!(synop_math_dual_sqrt, sqrt);
-dual_unary_op!(synop_math_dual_tanh, tanh);
-dual_unary_op!(synop_math_dual_sigmoid, sigmoid);
-dual_unary_op!(synop_math_dual_silu, silu);
-dual_unary_op!(synop_math_dual_gelu, gelu);
-dual_unary_op!(synop_math_dual_relu, relu);
-dual_unary_op!(synop_math_dual_softmax_last, softmax_last);
-dual_unary_op!(synop_math_dual_sum_all, sum_all);
+dual_unary_op!(synop_autograd_dual_recip, recip);
+dual_unary_op!(synop_autograd_dual_sin, sin);
+dual_unary_op!(synop_autograd_dual_cos, cos);
+dual_unary_op!(synop_autograd_dual_exp, exp);
+dual_unary_op!(synop_autograd_dual_log, log);
+dual_unary_op!(synop_autograd_dual_sqrt, sqrt);
+dual_unary_op!(synop_autograd_dual_tanh, tanh);
+dual_unary_op!(synop_autograd_dual_sigmoid, sigmoid);
+dual_unary_op!(synop_autograd_dual_silu, silu);
+dual_unary_op!(synop_autograd_dual_gelu, gelu);
+dual_unary_op!(synop_autograd_dual_relu, relu);
+dual_unary_op!(synop_autograd_dual_softmax_last, softmax_last);
+dual_unary_op!(synop_autograd_dual_sum_all, sum_all);
 
 #[no_mangle]
-pub extern "C" fn synop_math_dual_scale(
+pub extern "C" fn synop_autograd_dual_scale(
     x: *const SynopDualTensorHandle,
     s: f32,
     out_dual: *mut *mut SynopDualTensorHandle,
@@ -343,7 +343,7 @@ pub extern "C" fn synop_math_dual_scale(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_dual_add_scalar(
+pub extern "C" fn synop_autograd_dual_add_scalar(
     x: *const SynopDualTensorHandle,
     c: f32,
     out_dual: *mut *mut SynopDualTensorHandle,
@@ -359,7 +359,7 @@ pub extern "C" fn synop_math_dual_add_scalar(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_dual_sum_axis(
+pub extern "C" fn synop_autograd_dual_sum_axis(
     x: *const SynopDualTensorHandle,
     dim: usize,
     keepdim: bool,
@@ -379,7 +379,7 @@ pub extern "C" fn synop_math_dual_sum_axis(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_dual_reshape(
+pub extern "C" fn synop_autograd_dual_reshape(
     x: *const SynopDualTensorHandle,
     dims: *const i64,
     rank: usize,
@@ -396,7 +396,7 @@ pub extern "C" fn synop_math_dual_reshape(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_dual_transpose(
+pub extern "C" fn synop_autograd_dual_transpose(
     x: *const SynopDualTensorHandle,
     dim0: usize,
     dim1: usize,
@@ -416,7 +416,7 @@ pub extern "C" fn synop_math_dual_transpose(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_dual_pow_u32(
+pub extern "C" fn synop_autograd_dual_pow_u32(
     x: *const SynopDualTensorHandle,
     exp: u32,
     out_dual: *mut *mut SynopDualTensorHandle,
@@ -433,7 +433,7 @@ pub extern "C" fn synop_math_dual_pow_u32(
 
 /// Forward-mode Jacobian-Vector Product `jvp(func, primal, tangent)` -> `(out_primal, out_tangent)`.
 #[no_mangle]
-pub extern "C" fn synop_math_jvp(
+pub extern "C" fn synop_autograd_jvp(
     func: SynopDualFn,
     user_data: *mut c_void,
     primal: *const SynopTensorHandle,
@@ -466,7 +466,7 @@ pub extern "C" fn synop_math_jvp(
 
 /// Arbitrary k-th order directional derivative `D^order_v f(x)` via nested forward-mode `DualTensor`.
 #[no_mangle]
-pub extern "C" fn synop_math_kth_directional_derivative(
+pub extern "C" fn synop_autograd_kth_directional_derivative(
     func: SynopDualFn,
     user_data: *mut c_void,
     primal: *const SynopTensorHandle,
@@ -506,7 +506,7 @@ pub extern "C" fn synop_math_kth_directional_derivative(
 /// Exact Physics-Informed Neural Network (PINN) derivatives `(u, du/dx, d^2u/dx^2)` along `direction`.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_math_pinn_pde_derivatives(
+pub extern "C" fn synop_autograd_pinn_pde_derivatives(
     func: SynopDualFn,
     user_data: *mut c_void,
     coords: *const SynopTensorHandle,
@@ -550,7 +550,7 @@ pub extern "C" fn synop_math_pinn_pde_derivatives(
 
 /// Exact Hessian-vector product `H(x) @ v` via forward-mode JVP of `grad_fn(dual)`.
 #[no_mangle]
-pub extern "C" fn synop_math_hvp(
+pub extern "C" fn synop_autograd_hvp(
     grad_fn: SynopDualFn,
     user_data: *mut c_void,
     point: *const SynopTensorHandle,
@@ -580,7 +580,7 @@ pub extern "C" fn synop_math_hvp(
 
 /// Matrix-free Hessian-vector product `H(x) @ v` backed by `HvpLinearOperator` (`impl LinearOperator`).
 #[no_mangle]
-pub extern "C" fn synop_math_hvp_quadratic(
+pub extern "C" fn synop_autograd_hvp_quadratic(
     hessian_matrix: *const SynopTensorHandle,
     point: *const SynopTensorHandle,
     vector: *const SynopTensorHandle,

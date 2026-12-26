@@ -65,13 +65,13 @@ impl PySymExpr {
 
     fn __add__(&self, other: &Self) -> Self {
         Self {
-            inner: self.inner.clone().add(other.inner.clone()),
+            inner: self.inner.clone() + other.inner.clone(),
         }
     }
 
     fn __mul__(&self, other: &Self) -> Self {
         Self {
-            inner: self.inner.clone().mul(other.inner.clone()),
+            inner: self.inner.clone() * other.inner.clone(),
         }
     }
 
@@ -83,7 +83,7 @@ impl PySymExpr {
 
     fn __mod__(&self, other: &Self) -> Self {
         Self {
-            inner: self.inner.clone().rem(other.inner.clone()),
+            inner: self.inner.clone() % other.inner.clone(),
         }
     }
 

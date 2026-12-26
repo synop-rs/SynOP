@@ -360,8 +360,8 @@ impl CsrMatrix {
             let start = self.crow_indices[r] as usize;
             let end = self.crow_indices[r + 1] as usize;
             let l_row = &lv[r * d..(r + 1) * d];
-            for idx in start..end {
-                let c = self.col_indices[idx] as usize;
+            for &col in &self.col_indices[start..end] {
+                let c = col as usize;
                 let r_row = &rv[c * d..(c + 1) * d];
                 let dot: f32 = l_row.iter().zip(r_row.iter()).map(|(a, b)| a * b).sum();
                 out_vals.push(dot);

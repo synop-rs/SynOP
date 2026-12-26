@@ -1,6 +1,6 @@
 //! Class 163 — `crates/synop-serve/src/core/prefix_radix.rs`:
-//! Collision-proof 4-tuple `RadixEdgeKey` (tokens + `adapter_slot_id` + L4 32B `ModalityHash`
-//! + `quant_fingerprint`), `PrefixRadixCache` (OOM ladder priority = 8 FIRST, DMA-pin-safe LRU,
+//! Collision-proof 4-tuple `RadixEdgeKey` (tokens + `adapter_slot_id` + L4 32B `ModalityHash` +
+//! `quant_fingerprint`), `PrefixRadixCache` (OOM ladder priority = 8 FIRST, DMA-pin-safe LRU,
 //! O(1)/page CoW lease fork), RAII `RadixEvictionGuard`, and 64B Pure C99 POD `PrefixCacheMetrics`.
 
 use core::hash::{Hash, Hasher};

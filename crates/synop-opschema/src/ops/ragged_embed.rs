@@ -87,9 +87,7 @@ impl RaggedEmbedMetaRule {
             });
         }
         let mut dims = [SymDim::ZERO; 8];
-        for i in 0..ir {
-            dims[i] = indices.shape.dims[i];
-        }
+        dims[..ir].copy_from_slice(&indices.shape.dims[..ir]);
         dims[ir] = table.shape.dims[1];
         let out_shape = TensorShapeSpec::from_slice(&dims[..ir + 1])?;
         ctx.push_output(TensorMetaSpec::new(

@@ -94,6 +94,7 @@ impl InstantNgpNerfModel {
 
     /// Renders `n_rays` rays sampled at `n_samples` depths (`coords: [n_rays*n_samples, 3]`).
     /// Returns `(rgb [n_rays, 3], depth [n_rays], opacity [n_rays])`.
+    #[allow(clippy::too_many_arguments)]
     pub fn render_rays(
         &self,
         ctx: &ComputeContext,

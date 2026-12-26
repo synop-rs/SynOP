@@ -3,9 +3,9 @@ import test from "node:test";
 
 import { dtype, opschema } from "../src/index.js";
 
-test("Foundation #1: all 33 ScalarDTypes, softfloat roundtrip, cast classification", () => {
+test("Foundation #1: all 34 ScalarDTypes, softfloat roundtrip, cast classification", () => {
   const names = dtype.allDTypeNames();
-  assert.equal(names.length, 33);
+  assert.equal(names.length, 34);
   assert.ok(names.includes("float32"));
   assert.ok(names.includes("bfloat16"));
   assert.ok(names.includes("float8_e4m3fn"));

@@ -1,9 +1,9 @@
 # 08 — Polyglot Native Interop & Game / Mobile Engines
 
 :::tldr
-- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, 20 RL trainers, and transpiler across 6 host languages and 4 game/mobile engines from one compiled native core.
-- **Order** | Understand the C99 ABI firewall -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 6-gate polyglot CI suite.
-- **Guarantee** | Zero `Python.h`, zero V8 C++ headers, zero `msvcp140`, 1,759 C99 symbols, 179 size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
+- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, 23 live post-training/RL trainers, calibrated decisions, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one compiled native core.
+- **Order** | Understand the C99 ABI firewall -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 7-gate polyglot CI suite.
+- **Guarantee** | Zero `Python.h`, zero V8 C++ headers, zero `msvcp140`, **1,836** C99 symbols, **184** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
 :::
 
 ## 1. Bridge Topology & ABI Firewall
@@ -17,15 +17,16 @@ flowchart TD
     subgraph BRIDGES["Native Bridges (Zero Python.h / V8 Headers)"]
         PYB["PyO3 0.23<br/>Python Extension"]
         NAPIB["Node-API v9<br/>libsynop_node"]
-        FFIB["libsynop_ffi (C99 ABI)<br/>1,759 Symbols · 179 PODs"]:::safe
+        FFIB["libsynop_ffi (C99 ABI)<br/>1,836 Symbols · 184 PODs"]:::safe
     end
 
-    subgraph HOSTS["6 Host Languages"]
+    subgraph HOSTS["7 Host Languages"]
         PY["Python 3.10+<br/>33 DTypes · Zero-Dep"]
         TS["TypeScript / Node 20<br/>Float32Array · using"]
         CPP["C99 &amp; C++20<br/>-fno-exceptions -fno-rtti"]
         CS["C# / .NET 8<br/>netstandard2.1 · P/Invoke"]
         JVM["Java 23 &amp; Kotlin (KMP)<br/>Panama · JNI · cinterop"]
+        GO["Go 1.22+ (cgo)<br/>defer Close() · FiniteTensor"]
     end
 
     subgraph ENGINES["4 Game &amp; Mobile Engines"]
@@ -44,6 +45,7 @@ flowchart TD
     FFIB --> CPP
     FFIB --> CS
     FFIB --> JVM
+    FFIB --> GO
 
     CPP --> UE5
     CS --> UNITY
@@ -51,17 +53,17 @@ flowchart TD
     JVM --> IOS
 ```
 
-Every C99 entry point in `crates/synop-ffi` enforces three hard ABI contracts so game editors, JVMs, and mobile sandboxes never crash across the native boundary.
+Every C99 entry point in `crates/synop-ffi` enforces three hard ABI contracts so game editors, JVMs, Go servers, and mobile sandboxes never crash across the native boundary.
 
 :::cards
 @card [ZERO-PANIC] `PanicFirewall` (`firewall.rs`)
-All 1,759 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
+All 1,836 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
 
 @card [DLCLOSE-SAFE] 1032B `!needs_drop` TLS `ErrorSlot`
 Error details live in a `#[repr(C)]` `Copy` struct (`code: u32`, `len: u32`, `msg: [u8; 1024]`) with no TLS destructor—safe for UE5 hot-reload and Unity Editor domain reload via `dlclose`/`FreeLibrary`.
 
-@card [4-LAYER LOCK] 179 Size-Verified PODs
-Every `#[repr(C)]` POD is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), and Java 23 Panama (`MemoryLayout.byteSize`).
+@card [4-LAYER LOCK] 184 Size-Verified PODs
+Every `#[repr(C)]` POD is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), and Java 23 Panama (`MemoryLayout.byteSize`), and consumed directly by Go cgo via `cpp/include/synop/synop_c*.h`.
 :::
 
 ---
@@ -116,8 +118,8 @@ Sync staged bindings (`node ts/scripts/stage-native.mjs`, `./scripts/pack_unreal
 CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check
 ```
 
-#### 4. Run the 6-Language Parity Suite
-Execute Rust `synop-ffi`/`synop-translate`, CTest (`-pedantic` + `-fno-exceptions -fno-rtti`), Python `pytest`, Node 20 `npm test`, `dotnet test`, and Gradle `:synop-java:test` + `:synop-kmp` (commands in Deep Reference).
+#### 4. Run the 7-Language Parity Suite
+Execute Rust `synop-ffi`/`synop-translate`, CTest (`-pedantic` + `-fno-exceptions -fno-rtti`), Python `pytest`, Node 20 `npm test`, `dotnet test`, Gradle `:synop-java:test` + `:synop-kmp`, and Go `go test -v ./...` (commands in Deep Reference).
 :::
 
 ---
@@ -263,7 +265,7 @@ obsTensor.CopyF32ToNativeArray(nativeOut);
 - **Gotchas**: Never pass instance lambdas as native function pointers under IL2CPP; keep Unity scripts in `Runtime/Unity/` (`SynOP.Unity.asmdef`) to avoid `.asmdef` collisions with `SynOP.dll`.
 
 @tab [java] Java 23 FFM
-**Transport**: JDK 23 Panama FFM (`jvm/synop-java`) binding all **1,759** C99 symbols and **179** `StructLayout`s directly via `java.lang.foreign.Linker`, `MethodHandle`, and `MemorySegment`—zero C JNI code.
+**Transport**: JDK 23 Panama FFM (`jvm/synop-java`) binding C99 symbols and `StructLayout`s directly via `java.lang.foreign.Linker`, `MethodHandle`, and `MemorySegment`—zero C JNI code.
 
 ```bash
 CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
@@ -329,22 +331,102 @@ val transposed = SynopTranslateKmp.transpose2dF32(weights, rows = 32, cols = 16)
 ```
 
 - **Gotchas**: `xcodebuild -create-xcframework` runs on macOS only (Linux CI compiles `jvmMain` and `androidMain` with `kotlinc -Werror`); wrap Kotlin objects passed into `iosMain` C callbacks with `kotlinx.cinterop.StableRef.create(obj)` and dispose in `drop_fn`.
+
+@tab [go] Go (cgo)
+**Transport**: Standard Go 1.22+ `cgo` module `github.com/synop-rs/SynOP/go` (`go/synop`) linking directly against `libsynop_ffi` and the pure C99 headers in `cpp/include/synop/synop_c*.h` + `generated/include/synop_abi.h`.
+
+```bash
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+cd go && CUDA_VISIBLE_DEVICES= go test -v ./...
+```
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/synop-rs/SynOP/go/synop"
+)
+
+func main() {
+	// 1. Idiomatic RAII (`defer Close()`) + compile-time FiniteTensor / MaskSafeTensor typestate.
+	fin, err := synop.NewFiniteTensorFromFloat32([]float32{1.0, 2.0, 0.5, 1.5}, []int64{2, 2})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer fin.Close()
+
+	mask, err := synop.CausalMaskF32(2)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer mask.Close()
+
+	masked, err := synop.ApplyAdditiveMask(fin, mask)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer masked.Close()
+
+	probs, err := masked.SoftmaxMaskSafe()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer probs.Close()
+
+	// 2. Layer 5 Calibrated Decision Scoring, Newton Temperature Calibration & Escalation Gate.
+	temp, err := synop.FitTemperatureNewton(
+		[]float64{2.5, -0.5, -0.2, 2.0}, 2, 2, []int{0, 1}, 64,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	candProbs, summary, err := synop.ScoreDecisionCandidates([]float64{2.2, -0.3}, temp, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	gate, err := synop.EvaluateEscalationGate(candProbs, 0.70, 0.15, 0.65)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 3. Layer 6 RLCD Proper Scoring Loss & Bounded Reward.
+	rlcdProbs, _, rlcd, err := synop.CalibratedDecisionLoss(
+		[]float64{2.2, -0.3}, []float64{1.9, -0.1}, 0, synop.ScoringHybrid, 0.05, temp,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	reward, err := synop.RlcdReward(rlcdProbs, 0, synop.ScoringBrier)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("fast_accept=%v conf=%.3f rlcd_loss=%.4f reward=%.4f\n",
+		gate.FastAccepted, summary.Confidence, rlcd.TotalLoss, reward)
+}
+```
+
+- **Lifecycle & Errors**: Every opaque native handle (`Tensor`, `FiniteTensor`, `MaskSafeTensor`, `DecodeGraphBucketRunner`) implements `io.Closer` (`Close() error`, idempotent and nil-safe) for deterministic `defer t.Close()` cleanup without relying on GC finalizers. Non-`SYNOP_OK` statuses pin the goroutine (`runtime.LockOSThread()`) across the FFI call and thread-local `synop_last_error_utf8` read, returning `*synop.Error` compatible with `errors.Is(err, synop.ErrNonFinite)`.
+- **Gotchas**: Requires `CGO_ENABLED=1` and a C99 compiler; for release binaries outside `go test`, export `LD_LIBRARY_PATH=$PWD/target/release` (Linux) or `DYLD_LIBRARY_PATH=$PWD/target/release` (macOS).
 :::
 
 ---
 
 ## 4. Deep Reference
 
-:::details Complete 6-Language & 4-Engine Parity Matrix (1,759 Symbols, 179 PODs)
-| Language / Platform | Binding Crate / Directory | ABI / Transport | Symbols / PODs | Live RL Trainers | Diagnostics & Translate |
+:::details Complete 7-Language & 4-Engine Parity Matrix (1,836 Symbols, 184 PODs)
+| Language / Platform | Binding Crate / Directory | ABI / Transport | Symbols / PODs | Live Post-Training / RL | Diagnostics & Translate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API | 20 / 20 | Full |
-| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Full 18-crate + `translate` | 20 / 20 | Full + Jupyter HTML + AST Rewriter |
-| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` | 20 / 20 | Full (22 Translate N-API ops) |
-| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,759 / 1,759** · **179 / 179** PODs | 20 / 20 | Full (20 Translate C99 ops) |
-| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,759 / 1,759** + `USynopVecEnvComponent` | 20 / 20 | Full |
-| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | **1,759 / 1,759** · **179 / 179** `Unsafe.SizeOf` | 20 / 20 | Full (`SynopTranslationHub`) |
-| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | **1,759 / 1,759** · **179 / 179** `StructLayout` | 20 / 20 | Full (`SynopTranslate`) |
+| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API | 23 / 23 (12 RL + 11 SFT/Align/Distill) | Full |
+| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Full 18-crate + `translate` + Decision/RLCD | 20 callback trainers + masked/RLCD ops | Full + Jupyter HTML + AST Rewriter |
+| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` + Decision/RLCD | 20 callback trainers + masked/RLCD ops | Full (22 Translate N-API ops) |
+| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,836 / 1,836** · **184 / 184** PODs | 20 C99 callback trainers + masked/RLCD ops | Full (20 Translate C99 ops) |
+| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,836 / 1,836** + `USynopVecEnvComponent` | 20 C99 callback trainers + masked/RLCD ops | Full |
+| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | C99 P/Invoke + `Unsafe.SizeOf` POD locks | 20 IL2CPP callback trainers | Full (`SynopTranslationHub`) |
+| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | Panama FFM + `StructLayout` POD locks | 20 `upcallStub` trainers | Full (`SynopTranslate`) |
+| **Go (Server / CLI)** | `go/` (`github.com/synop-rs/SynOP/go`, `go/synop`) | Go 1.22+ `cgo` over `libsynop_ffi` + `synop_c*.h` | Idiomatic RAII (`defer Close()`), Safety, Compute, Decision & RLCD | Masked surrogates + RLCD loss/reward | Core + C99 FFI access |
 | **Android (Java 17 / Kotlin)** | `jvm/synop-jni` + `jvm/synop-android` | C99 JNI + `DirectByteBuffer` + `JavaVM` `GlobalRef` | **74 / 74** JNI parity + AAR | `SyncVecEnv` live bridge | Core + KMP Fallback |
 | **Kotlin Multiplatform & iOS** | `jvm/synop-kmp` + `ios/` | KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` + `cinterop` | Unified KMP API + `SynOPFFI.xcframework` | Unified KMP API | Full (`SynopTranslateKmp`) |
 :::
@@ -365,14 +447,14 @@ Thread-local inspection symbols: `SynopStatus synop_last_error_code(void)`, `con
 | `SYNOP_ERR_RL` | `6` | RL trainer, rollout buffer, or env callback failure | Check callback return code & env dimensions |
 | `SYNOP_ERR_PANIC` | `255` | Rust panic trapped at the `PanicFirewall` boundary | Log bug report; host process stays alive |
 
-### 4-Layer POD Size Locks (179 Structs)
+### 4-Layer POD Size Locks (184 Structs)
 
 | Verification Layer | Exact Mechanism | Sample Locked POD Sizes |
 | :--- | :--- | :--- |
 | **Rust (`crates/synop-ffi`)** | `const _: () = assert!(core::mem::size_of::<T>() == N);` | `SynopNumericStatusInfo` = `12B` · `ErrorSlot` = `1032B` |
-| **C99 / C++20 (`cpp/include/synop/`)** | `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)` | `SynopHubCertSummary` = `32B` · `SynopGrpoLossResult` = `40B` |
-| **C# / Unity (`csharp/SynOP.Tests/`)** | `Unsafe.SizeOf<T>()` assertions (`netstandard2.1` + `net8.0`) | `SynopEquivalenceReport` = `48B` (all 179 PODs) |
-| **Java 23 Panama (`jvm/synop-java/`)** | `MemoryLayout.byteSize()` assertions | All 179 `StructLayout`s verified against C99 headers |
+| **C99 / C++20 (`cpp/include/synop/`)** | `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)` | `SynopServeCalibrationMetrics` = `56B` · `SynopRlCalibratedLossResult` = `80B` |
+| **C# / Unity (`csharp/SynOP.Tests/`)** | `Unsafe.SizeOf<T>()` assertions (`netstandard2.1` + `net8.0`) | `SynopEquivalenceReport` = `48B` (1:1 C99 ABI lock) |
+| **Java 23 Panama (`jvm/synop-java/`)** | `MemoryLayout.byteSize()` assertions | `StructLayout` sizes verified against C99 headers |
 
 ### Ownership Rules & Minimal C99 Example
 
@@ -402,7 +484,7 @@ int main(void) {
 :::
 
 :::details Full Polyglot CI Verification Commands
-Run all 6 gates locally before cutting a release or changing any C99 symbol/POD (keep `CUDA_VISIBLE_DEVICES=` set whenever GPU runs are active):
+Run all 7 gates locally before cutting a release or changing any C99 symbol/POD (keep `CUDA_VISIBLE_DEVICES=` set whenever GPU runs are active):
 
 ```bash
 # 1. SSOT schema drift gate & Rust core + FFI crates
@@ -427,5 +509,8 @@ CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln -c Release
 
 # 6. Java 23 Panama FFM + Kotlin Multiplatform (jvmMain + androidMain -Werror)
 (cd jvm && ./gradlew :synop-java:test :synop-kmp:jvmTest :synop-kmp:compileDebugKotlinAndroid)
+
+# 7. Go (cgo on libsynop_ffi)
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi && (cd go && CUDA_VISIBLE_DEVICES= go test -v ./...)
 ```
 :::

@@ -2,7 +2,7 @@
 //!
 //! SynOP Vision Ecosystem (`torchvision` + `timm` equivalent, zero external crates):
 //! - [`ops`]: RoIAlign2D, GridSample2D, Box IoU, NMS, GIoU, Swin window partition/reverse
-//! - [`transforms`]: `VisionTransforms` (crop/flip/jitter/normalize/Mixup/CutMix)
+//! - [`transforms`][]: `VisionTransforms` (crop/flip/jitter/normalize/Mixup/CutMix)
 //! - [`blocks`]: `ConvNeXtBlock`, `SwinTransformerBlock`, `VitVisionBlock`, `MbConvBlock`,
 //!   `SqueezeExcite2d`, `LayerScale2d`, `PatchEmbed2d`, `FeaturePyramidNetwork`
 

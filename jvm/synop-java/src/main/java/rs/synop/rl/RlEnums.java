@@ -92,4 +92,21 @@ public final class RlEnums {
             return code;
         }
     }
+
+    public enum ProperScoringRule {
+        LOG(NativeRl.SCORING_LOG),
+        BRIER(NativeRl.SCORING_BRIER),
+        SPHERICAL(NativeRl.SCORING_SPHERICAL),
+        HYBRID(NativeRl.SCORING_HYBRID);
+
+        private final int code;
+
+        ProperScoringRule(int code) {
+            this.code = code;
+        }
+
+        public int code() {
+            return code;
+        }
+    }
 }

@@ -1,10 +1,10 @@
 //! # `synop-3d`
 //!
 //! SynOP 3D & Neural Rendering Ecosystem (zero external crates):
-//! - [`ops`]: 3DGS EWA projection & rasterizer fwd/bwd, Instant-NGP HashGrid fwd/bwd, NeRF volume render fwd/bwd
-//! - [`gs3d`]: `GaussianSplat3dScene`
-//! - [`nerf`]: `InstantNgpNerfModel`
-//! - [`pointnet`]: `PointNet2SetAbstraction`
+//! - [`ops`][]: 3DGS EWA projection & rasterizer fwd/bwd, Instant-NGP HashGrid fwd/bwd, NeRF volume render fwd/bwd
+//! - [`gs3d`][]: `GaussianSplat3dScene`
+//! - [`nerf`][]: `InstantNgpNerfModel`
+//! - [`pointnet`][]: `PointNet2SetAbstraction`
 
 #![forbid(unsafe_code)]
 

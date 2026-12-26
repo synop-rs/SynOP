@@ -65,7 +65,7 @@ namespace SynOP.Native
 
     /// <summary>
     /// Stage 2 Layer 1 Compute P/Invoke declarations over Pure C99 `synop_c_compute.h` (`libsynop_ffi`).
-    /// Covers 100.0% of `synop-compute` (125 functions) with strictly blittable signatures for
+    /// Covers 100.0% of `synop-compute` (135 functions) with strictly blittable signatures for
     /// Unity Mono, Unity IL2CPP AOT, and .NET 8+.
     /// </summary>
     internal static unsafe class NativeMethodsCompute
@@ -1333,6 +1333,98 @@ namespace SynOP.Native
             IntPtr* outDa,
             IntPtr* outDb,
             IntPtr* outDc
+        );
+
+        // ============================================================================
+        // 10f. FP8 Quantization/Linear, Fused Decode Micro-Ops & GGUF / Group-INT4
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_quantize_fp8_e4m3(
+            IntPtr w,
+            [MarshalAs(UnmanagedType.I1)] bool perChannel,
+            IntPtr* outWFp8,
+            IntPtr* outScale
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_fp8_scaled_linear(
+            IntPtr x,
+            IntPtr wFp8,
+            IntPtr wScale,
+            [MarshalAs(UnmanagedType.I1)] bool isE5m2,
+            IntPtr bias,
+            IntPtr* outHandle
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_fused_residual_rmsnorm(
+            IntPtr residual,
+            IntPtr delta,
+            IntPtr weight,
+            float eps,
+            IntPtr* outResidual,
+            IntPtr* outNormed
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_fused_silu_mul(
+            IntPtr gate,
+            IntPtr up,
+            IntPtr* outHandle
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_gguf_pack_q4_k(
+            IntPtr w,
+            IntPtr* outRaw
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_gguf_pack_q8_0(
+            IntPtr w,
+            IntPtr* outRaw
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_gguf_linear(
+            IntPtr x,
+            IntPtr rawBlocks,
+            nuint outFeatures,
+            nuint inFeatures,
+            uint schemeTag,
+            IntPtr bias,
+            IntPtr* outHandle
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_group_int4_pack(
+            IntPtr w,
+            nuint groupSize,
+            [MarshalAs(UnmanagedType.I1)] bool symmetric,
+            IntPtr* outQweight,
+            IntPtr* outScales,
+            IntPtr* outQzeros
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_group_int4_linear(
+            IntPtr x,
+            IntPtr qweight,
+            IntPtr scales,
+            IntPtr qzeros,
+            nuint groupSize,
+            IntPtr bias,
+            IntPtr* outHandle
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_gguf_dequantize(
+            IntPtr rawBlocks,
+            nuint outFeatures,
+            nuint inFeatures,
+            uint schemeTag,
+            IntPtr* outF32
         );
 
         // ============================================================================

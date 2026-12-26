@@ -79,8 +79,8 @@ impl FsdpShardedParam {
         let w = self.shards.len();
         let total = self.full_numel();
         let mut flat_full = Vec::with_capacity(w);
-        for r in 0..w {
-            flat_full.push(DenseTensor::allocate(&ctxs[r], &[total as i64], self.dtype)?);
+        for ctx in ctxs.iter().take(w) {
+            flat_full.push(DenseTensor::allocate(ctx, &[total as i64], self.dtype)?);
         }
         backend.all_gather(ctxs, &self.shards, &mut flat_full)?;
         let mut shaped = Vec::with_capacity(w);
@@ -107,8 +107,8 @@ impl FsdpShardedParam {
     ) -> ComputeResult<()> {
         let w = self.shards.len();
         let mut grad_shards = Vec::with_capacity(w);
-        for r in 0..w {
-            grad_shards.push(DenseTensor::allocate(&ctxs[r], &[self.shard_numel as i64], self.dtype)?);
+        for ctx in ctxs.iter().take(w) {
+            grad_shards.push(DenseTensor::allocate(ctx, &[self.shard_numel as i64], self.dtype)?);
         }
         backend.reduce_scatter(ctxs, full_grads, &mut grad_shards, ReduceOp::Avg)?;
         for r in 0..w {

@@ -57,6 +57,15 @@ namespace SynOP.Rl
         Kto = 5u,
     }
 
+    /// <summary>Matches `SYNOP_RL_SCORING_*` constants in `synop_c_rl.h`.</summary>
+    public enum ProperScoringRule : uint
+    {
+        Log = 0u,
+        Brier = 1u,
+        Spherical = 2u,
+        Hybrid = 3u,
+    }
+
     // ========================================================================
     // Managed Value Structs Mirroring All 17 `synop_c_rl.h` POD Structs
     // ========================================================================
@@ -663,6 +672,53 @@ namespace SynOP.Rl
         {
             Summary = summary;
             LogProbGrads = logProbGrads;
+        }
+    }
+
+    /// <summary>Managed snapshot mirroring `SynopRlCalibratedLossResult` (80B C99 POD).</summary>
+    public readonly struct CalibratedLossSummary
+    {
+        public readonly double TotalLoss;
+        public readonly double ScoringLoss;
+        public readonly double Nll;
+        public readonly double Brier;
+        public readonly double Spherical;
+        public readonly double MarginLoss;
+        public readonly double KlAnchor;
+        public readonly double Confidence;
+        public readonly ulong PredictedClass;
+        public readonly bool IsCorrect;
+
+        internal CalibratedLossSummary(SynopRlCalibratedLossResult raw)
+        {
+            TotalLoss = raw.TotalLoss;
+            ScoringLoss = raw.ScoringLoss;
+            Nll = raw.Nll;
+            Brier = raw.Brier;
+            Spherical = raw.Spherical;
+            MarginLoss = raw.MarginLoss;
+            KlAnchor = raw.KlAnchor;
+            Confidence = raw.Confidence;
+            PredictedClass = raw.PredictedClass;
+            IsCorrect = raw.IsCorrect != 0;
+        }
+    }
+
+    /// <summary>Result returned by `RlOps.CalibratedDecisionLoss()`.</summary>
+    public readonly struct CalibratedDecisionLossOutput
+    {
+        public readonly CalibratedLossSummary Summary;
+        public readonly double[] Probabilities;
+        public readonly double[] LogitGrads;
+
+        public CalibratedDecisionLossOutput(
+            CalibratedLossSummary summary,
+            double[] probabilities,
+            double[] logitGrads)
+        {
+            Summary = summary;
+            Probabilities = probabilities;
+            LogitGrads = logitGrads;
         }
     }
 
@@ -2733,6 +2789,169 @@ namespace SynOP.Rl
             return st == 0u
                 ? SynopResult<RlCatalog>.Ok(new RlCatalog(raw))
                 : SynopResult<RlCatalog>.FromLastError(st);
+        }
+
+        // --- 11. RLCD Proper Scoring & Masked Agentic Surrogates (PPO / CISPO / GSPO) ---
+
+        public static unsafe SynopResult<CalibratedDecisionLossOutput> CalibratedDecisionLoss(
+            ReadOnlySpan<double> candidateLogits,
+            nuint targetClass,
+            ProperScoringRule rule = ProperScoringRule.Hybrid,
+            ReadOnlySpan<double> refLogits = default,
+            double klCoef = 0.0,
+            double temperature = 1.0)
+        {
+            if (!refLogits.IsEmpty && refLogits.Length != candidateLogits.Length)
+            {
+                return SynopResult<CalibratedDecisionLossOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "refLogits length must match candidateLogits length");
+            }
+            int n = candidateLogits.Length;
+            double[] probs = n > 0 ? new double[n] : Array.Empty<double>();
+            double[] dLogits = n > 0 ? new double[n] : Array.Empty<double>();
+            SynopRlCalibratedLossResult raw = default;
+            fixed (double* pLogits = candidateLogits)
+            fixed (double* pRef = refLogits)
+            fixed (double* pProbs = probs)
+            fixed (double* pDLogits = dLogits)
+            {
+                uint st = NativeMethodsRl.synop_rl_calibrated_decision_loss(
+                    pLogits,
+                    refLogits.IsEmpty ? null : pRef,
+                    (nuint)n,
+                    targetClass,
+                    (uint)rule,
+                    klCoef,
+                    temperature,
+                    pProbs,
+                    pDLogits,
+                    &raw);
+                return st == 0u
+                    ? SynopResult<CalibratedDecisionLossOutput>.Ok(
+                        new CalibratedDecisionLossOutput(new CalibratedLossSummary(raw), probs, dLogits))
+                    : SynopResult<CalibratedDecisionLossOutput>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<double> RlcdReward(
+            ReadOnlySpan<double> probs,
+            nuint targetClass,
+            ProperScoringRule rule = ProperScoringRule.Log)
+        {
+            double reward = 0.0;
+            fixed (double* pProbs = probs)
+            {
+                uint st = NativeMethodsRl.synop_rl_rlcd_reward(
+                    pProbs, (nuint)probs.Length, targetClass, (uint)rule, &reward);
+                return st == 0u ? SynopResult<double>.Ok(reward) : SynopResult<double>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<PolicyLossResult> PpoClipLossMasked(
+            ReadOnlySpan<float> newLogp,
+            ReadOnlySpan<float> oldLogp,
+            ReadOnlySpan<float> advantages,
+            ReadOnlySpan<float> mask,
+            double clipEps = 0.2)
+        {
+            int n = newLogp.Length;
+            if (oldLogp.Length != n || advantages.Length != n || mask.Length != n)
+            {
+                return SynopResult<PolicyLossResult>.Err(
+                    SynopStatus.ErrInvalidArg, "ppo_clip_loss_masked length mismatch");
+            }
+            float[] grads = n > 0 ? new float[n] : Array.Empty<float>();
+            SynopRlPolicyLossSummaryNative raw = default;
+            fixed (float* pNew = newLogp)
+            fixed (float* pOld = oldLogp)
+            fixed (float* pAdv = advantages)
+            fixed (float* pMask = mask)
+            fixed (float* pGrads = grads)
+            {
+                uint st = NativeMethodsRl.synop_rl_ppo_clip_loss_masked(
+                    pNew, pOld, pAdv, pMask, (nuint)n, clipEps, pGrads, &raw);
+                return st == 0u
+                    ? SynopResult<PolicyLossResult>.Ok(new PolicyLossResult(new PolicyLossSummary(raw), grads))
+                    : SynopResult<PolicyLossResult>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<PolicyLossResult> CispoLossMasked(
+            ReadOnlySpan<float> newLogp,
+            ReadOnlySpan<float> oldLogp,
+            ReadOnlySpan<float> advantages,
+            ReadOnlySpan<float> mask,
+            double clipEpsLow = 0.2,
+            double clipEpsHigh = 0.28)
+        {
+            int n = newLogp.Length;
+            if (oldLogp.Length != n || advantages.Length != n || mask.Length != n)
+            {
+                return SynopResult<PolicyLossResult>.Err(
+                    SynopStatus.ErrInvalidArg, "cispo_loss_masked length mismatch");
+            }
+            float[] grads = n > 0 ? new float[n] : Array.Empty<float>();
+            SynopRlPolicyLossSummaryNative raw = default;
+            fixed (float* pNew = newLogp)
+            fixed (float* pOld = oldLogp)
+            fixed (float* pAdv = advantages)
+            fixed (float* pMask = mask)
+            fixed (float* pGrads = grads)
+            {
+                uint st = NativeMethodsRl.synop_rl_cispo_loss_masked(
+                    pNew, pOld, pAdv, pMask, (nuint)n, clipEpsLow, clipEpsHigh, pGrads, &raw);
+                return st == 0u
+                    ? SynopResult<PolicyLossResult>.Ok(new PolicyLossResult(new PolicyLossSummary(raw), grads))
+                    : SynopResult<PolicyLossResult>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<PolicyLossResult> GspoLossMasked(
+            ReadOnlySpan<float> newLogp,
+            ReadOnlySpan<float> oldLogp,
+            ReadOnlySpan<float> advantages,
+            ReadOnlySpan<float> mask,
+            ReadOnlySpan<nuint> seqLens,
+            double clipEps = 0.2)
+        {
+            int n = newLogp.Length;
+            if (oldLogp.Length != n || advantages.Length != n || mask.Length != n)
+            {
+                return SynopResult<PolicyLossResult>.Err(
+                    SynopStatus.ErrInvalidArg, "gspo_loss_masked length mismatch");
+            }
+            ulong total = 0UL;
+            for (int i = 0; i < seqLens.Length; i++)
+            {
+                ulong sl = seqLens[i];
+                if (sl > (ulong)n - total)
+                {
+                    return SynopResult<PolicyLossResult>.Err(
+                        SynopStatus.ErrInvalidArg, "gspo_loss_masked seqLens sum mismatch");
+                }
+                total += sl;
+            }
+            if (seqLens.Length > 0 && total != (ulong)n)
+            {
+                return SynopResult<PolicyLossResult>.Err(
+                    SynopStatus.ErrInvalidArg, "gspo_loss_masked seqLens sum mismatch");
+            }
+            float[] grads = n > 0 ? new float[n] : Array.Empty<float>();
+            SynopRlPolicyLossSummaryNative raw = default;
+            fixed (float* pNew = newLogp)
+            fixed (float* pOld = oldLogp)
+            fixed (float* pAdv = advantages)
+            fixed (float* pMask = mask)
+            fixed (nuint* pSeqLens = seqLens)
+            fixed (float* pGrads = grads)
+            {
+                uint st = NativeMethodsRl.synop_rl_gspo_loss_masked(
+                    pNew, pOld, pAdv, pMask, pSeqLens, (nuint)seqLens.Length, clipEps, pGrads, &raw);
+                return st == 0u
+                    ? SynopResult<PolicyLossResult>.Ok(new PolicyLossResult(new PolicyLossSummary(raw), grads))
+                    : SynopResult<PolicyLossResult>.FromLastError(st);
+            }
         }
     }
 

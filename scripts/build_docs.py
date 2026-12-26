@@ -81,8 +81,8 @@ EN_UI: dict[str, Any] = {
     "hero_title": "SynOP Developer & AI Documentation",
     "hero_desc": (
         "Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, serving, "
-        "universal RL, deep diagnostics, and cross-framework central-hub transpilation — "
-        "engineered for compile-time NULL / NaN / Inf elimination and 100% 6-language parity."
+        "universal RL, calibrated System-1 decisions, deep diagnostics, and cross-framework central-hub transpilation — "
+        "engineered for compile-time NULL / NaN / Inf elimination and 100% 7-language parity."
     ),
     "cta_start": "Get Started",
     "cta_api": "Interactive API Explorer",
@@ -91,11 +91,11 @@ EN_UI: dict[str, Any] = {
     "stat_crates": "Workspace Crates",
     "stat_ffi": "Pure C99 FFI Symbols",
     "stat_pods": "Fixed-Layout PODs",
-    "stat_rl": "Live RL Trainers (6 Langs)",
+    "stat_rl": "Live RL & Post-Training Trainers",
     "stat_dialects": "Transpiler Dialects",
     "stat_ops": "SSOT Core Ops",
-    "sec_quickstart": "Quickstart Across 6 Languages",
-    "sec_manual": "Developer Manual (9 Guides)",
+    "sec_quickstart": "Quickstart Across 7 Languages",
+    "sec_manual": "Developer Manual (10 Guides)",
     "sec_ai": "AI-Readable & Machine-Consumable Documents",
     "api_title": "Interactive API, FFI & Hub Explorer",
     "api_desc": (
@@ -117,7 +117,7 @@ EN_UI: dict[str, Any] = {
         {
             "slug": "01-getting-started",
             "title": "01. Getting Started & Build Matrix",
-            "desc": "Toolchains, quickstarts, build & test commands across 6 languages",
+            "desc": "Toolchains, quickstarts, build & test commands across 7 host languages",
         },
         {
             "slug": "02-safety-and-numeric-integrity",
@@ -137,7 +137,7 @@ EN_UI: dict[str, Any] = {
         {
             "slug": "05-universal-rl-and-post-training",
             "title": "05. Universal RL & Post-Training",
-            "desc": "20 live callback-bridged RL/distillation trainers across LLM, Diffusion, Video, Audio-LM & Control",
+            "desc": "23 live post-training & RL trainers (RLVR, Agentic, MAPPO, Robotics, RLCD, Diffusion, Video, Audio-LM & Control)",
         },
         {
             "slug": "06-deep-diagnostics-suite",
@@ -152,7 +152,7 @@ EN_UI: dict[str, Any] = {
         {
             "slug": "08-polyglot-interop-and-engines",
             "title": "08. Polyglot Interop & Engines",
-            "desc": "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR & iOS",
+            "desc": "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Go cgo, Android AAR & iOS",
         },
         {
             "slug": "09-what-is-hal-and-hardware-abstraction",
@@ -252,16 +252,55 @@ def extract_ffi_symbols_and_pods() -> tuple[list[dict[str, Any]], list[dict[str,
     return symbols, pods
 
 
+EXTRA_CONCEPTS_META: list[dict[str, Any]] = [
+    {
+        "slug": "calibrated-decisions-and-rlcd",
+        "titles": {
+            "en": "Calibrated System-1 Decisions & RLCD",
+            "ko": "보정된 System-1 의사결정과 RLCD",
+            "fr": "Décisions calibrées Système-1 & RLCD",
+            "de": "Kalibrierte System-1-Entscheidungen & RLCD",
+            "es": "Decisiones calibradas Sistema-1 y RLCD",
+            "zh": "校准 System-1 决策与 RLCD",
+        },
+        "descs": {
+            "en": "Prefix-free CandidateSuffixTrie scoring, DecisionPrimitive, Newton-Raphson TemperatureScaler, EscalationPolicy gating, and Layer 6 proper-scoring RLCD.",
+            "ko": "접두사 자유 CandidateSuffixTrie, DecisionPrimitive, 뉴턴-랩슨 TemperatureScaler, EscalationPolicy 게이트 및 레이어 6 적정 점수 규칙 RLCD.",
+            "fr": "Trie sans préfixe CandidateSuffixTrie, DecisionPrimitive, TemperatureScaler Newton-Raphson, EscalationPolicy et RLCD.",
+            "de": "Präfixfreier CandidateSuffixTrie, DecisionPrimitive, Newton-Raphson TemperatureScaler, EscalationPolicy und RLCD.",
+            "es": "CandidateSuffixTrie libre de prefijos, DecisionPrimitive, TemperatureScaler Newton-Raphson, EscalationPolicy y RLCD.",
+            "zh": "无前缀冲突 CandidateSuffixTrie、DecisionPrimitive、牛顿-拉夫逊 TemperatureScaler、EscalationPolicy 与第 6 层 RLCD。",
+        },
+        "category": "model-serve",
+    },
+]
+
+
+def _all_concepts_meta() -> list[dict[str, Any]]:
+    seen = {c["slug"] for c in docs_specs.CONCEPTS_META}
+    return list(docs_specs.CONCEPTS_META) + [c for c in EXTRA_CONCEPTS_META if c["slug"] not in seen]
+
+
 def extract_rl_trainers() -> list[dict[str, str]]:
-    mod_rs = REPO_ROOT / "crates" / "synop-framework" / "src" / "rl" / "trainers" / "mod.rs"
-    if not mod_rs.exists():
-        return []
-    txt = mod_rs.read_text(encoding="utf-8")
+    fw_src = REPO_ROOT / "crates" / "synop-framework" / "src"
+    sources: list[tuple[pathlib.Path, str | None]] = [
+        (fw_src / "rl" / "trainers" / "mod.rs", None),
+        (fw_src / "supervised" / "mod.rs", "supervised"),
+        (fw_src / "alignment" / "mod.rs", "alignment"),
+        (fw_src / "distill" / "mod.rs", "distill"),
+    ]
+    seen: set[str] = set()
     trainers: list[dict[str, str]] = []
-    for m_block in re.finditer(r"pub use ([a-z_]+)::\{(.*?)\};", txt, re.S):
-        family = m_block.group(1)
-        for name in re.findall(r"\b([A-Z][A-Za-z0-9]*Trainer)\b", m_block.group(2)):
-            trainers.append({"name": name, "family": family})
+    for mod_rs, default_family in sources:
+        if not mod_rs.exists():
+            continue
+        txt = mod_rs.read_text(encoding="utf-8")
+        for m_block in re.finditer(r"pub use ([a-z_]+)::\{(.*?)\};", txt, re.S):
+            family = default_family or m_block.group(1)
+            for name in re.findall(r"\b([A-Z][A-Za-z0-9]*Trainer)\b", m_block.group(2)):
+                if name not in seen:
+                    seen.add(name)
+                    trainers.append({"name": name, "family": family})
     return trainers
 
 
@@ -350,6 +389,7 @@ def build_api_catalog() -> dict[str, Any]:
                 "C99 / C++20 (-fno-exceptions -fno-rtti)",
                 "C# / .NET / Unity (netstandard2.1 + IL2CPP)",
                 "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop",
+                "Go (cgo on libsynop_ffi)",
             ],
         },
         "crates": crates,
@@ -404,7 +444,15 @@ def _rewrite_md_link(url: str, page_is_guide: bool) -> str:
         frag_sfx = f"#{frag}" if frag else ""
         if base.startswith("guides/"):
             return base[:-3] + ".html" + frag_sfx
+        if base.startswith("../guides/"):
+            return base[:-3] + ".html" + frag_sfx
         if base.startswith("docs/guides/"):
+            return base[len("docs/") : -3] + ".html" + frag_sfx
+        if base.startswith("concepts/"):
+            return base[:-3] + ".html" + frag_sfx
+        if base.startswith("../concepts/"):
+            return base[:-3] + ".html" + frag_sfx
+        if base.startswith("docs/concepts/"):
             return base[len("docs/") : -3] + ".html" + frag_sfx
         if page_is_guide and "/" not in base:
             return base[:-3] + ".html" + frag_sfx
@@ -1657,14 +1705,14 @@ def generate_llms_txt(catalog: dict[str, Any]) -> str:
         "# SynOP",
         "",
         "> Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, high-throughput serving, "
-        "universal RL, deep diagnostics, and cross-framework central-hub transpilation framework engineered for "
-        "compile-time NULL / NaN / Inf elimination and 100% 6-language native parity.",
+        "universal RL, calibrated System-1 decisions, deep diagnostics, and cross-framework central-hub transpilation framework engineered for "
+        "compile-time NULL / NaN / Inf elimination and 100% 7-language native parity.",
         "",
         "## Live Verified System Metrics",
         f"- Workspace Crates: {s['workspace_crates']} ({s['forbid_unsafe_crates']} `#![forbid(unsafe_code)]` pure-Rust crates)",
-        f"- Core Operator Schema (`synop-opschema`): {s['core_ops']} core ops with 6-language SSOT codegen",
+        f"- Core Operator Schema (`synop-opschema`): {s['core_ops']} core ops with 6-target SSOT codegen (7 host languages incl. Go cgo)",
         f"- Pure C99 FFI ABI (`libsynop_ffi`): {s['ffi_c99_symbols']} symbols, {s['ffi_fixed_pods']} fixed-layout `#[repr(C)]` PODs",
-        f"- Live Universal RL & Distillation Trainers: {s['live_rl_trainers']} across 7 modality families (6-language callback parity)",
+        f"- Live Universal RL & Post-Training Trainers: {s['live_rl_trainers']} across RL, SFT, Alignment & Distillation (7-language parity)",
         f"- SynOP Central Hub Transpiler (`synop-translate`): {s['translate_dialects']} target dialects, "
         f"{s['translate_hf_families']} HuggingFace model types, {s['translate_rewrite_ops']} canonical source-rewrite ops",
         "",
@@ -1680,6 +1728,9 @@ def generate_llms_txt(catalog: dict[str, Any]) -> str:
     ]
     for g in EN_UI["guides"]:
         lines.append(f"- [{g['title']}]({SITE_BASE_URL}/guides/{g['slug']}.html): {g['desc']}")
+    lines.extend(["", "## Core Concept Guides"])
+    for c in _all_concepts_meta():
+        lines.append(f"- [{c['titles']['en']}]({SITE_BASE_URL}/concepts/{c['slug']}.html): {c['descs']['en']}")
     lines.extend(
         [
             "",
@@ -1714,7 +1765,7 @@ def generate_llms_full_txt(catalog: dict[str, Any]) -> str:
         deps = ", ".join(c["internal_deps"]) if c["internal_deps"] else "none"
         parts.append(f"- `{c['name']}` ({c['path']}){flag}: {c['description']} | internal_deps=[{deps}]")
 
-    parts.append("\n## 20 Live RL & Distillation Trainers")
+    parts.append(f"\n## {s['live_rl_trainers']} Live Post-Training & RL Trainers")
     for t in catalog["rl_trainers"]:
         parts.append(f"- `{t['name']}` (family: `{t['family']}`)")
 
@@ -1733,6 +1784,14 @@ def generate_llms_full_txt(catalog: dict[str, Any]) -> str:
             parts.append(f"SOURCE: docs/guides/{g['slug']}.md — {g['title']}")
             parts.append("=" * 78 + "\n")
             parts.append(strip_directives_for_ai(md_path.read_text(encoding="utf-8")).strip())
+
+    for c in EXTRA_CONCEPTS_META:
+        c_path = DOCS_DIR / "concepts" / f"{c['slug']}.md"
+        if c_path.exists():
+            parts.append("\n" + "=" * 78)
+            parts.append(f"SOURCE: docs/concepts/{c['slug']}.md — {c['titles']['en']}")
+            parts.append("=" * 78 + "\n")
+            parts.append(strip_directives_for_ai(c_path.read_text(encoding="utf-8")).strip())
 
     return "\n".join(parts) + "\n"
 
@@ -2494,6 +2553,7 @@ tbody tr:hover { background: var(--accent-soft); }
 .badge-c99 { background: rgba(168, 132, 86, 0.16); color: #b98b54; border-color: rgba(168, 132, 86, 0.35); }
 .badge-csharp { background: rgba(68, 157, 102, 0.14); color: #3ea86b; border-color: rgba(68, 157, 102, 0.35); }
 .badge-java { background: rgba(217, 95, 67, 0.14); color: #df6a4f; border-color: rgba(217, 95, 67, 0.35); }
+.badge-go { background: rgba(0, 173, 216, 0.14); color: #0095bd; border-color: rgba(0, 173, 216, 0.35); }
 
 /* Individual PyTorch-Style Command / API Specification Cards */
 .ref-top-links {
@@ -3052,7 +3112,7 @@ def render_shell(
     sl_ui = docs_specs._sl(lang)
     concept_links = "\n".join(
         _nav_link(f"concepts/{c['slug']}.html", c["titles"].get(lang, c["titles"]["en"]), f"concept-{c['slug']}")
-        for c in docs_specs.CONCEPTS_META
+        for c in _all_concepts_meta()
     )
     rui = docs_reference.REF_UI.get(lang, docs_reference.REF_UI["en"])
     ko_tutorials_group = ""
@@ -3886,7 +3946,7 @@ def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], roo
     manual_heading = ui["sec_manual"]
     body = f"""
 <section class="hero">
-  <div class="hero-kicker">PURE RUST &middot; 0-UNSAFE CORE &middot; 6 HOST LANGUAGES &middot; 6 DOCS LOCALES</div>
+  <div class="hero-kicker">PURE RUST &middot; 0-UNSAFE CORE &middot; 7 HOST LANGUAGES &middot; 6 DOCS LOCALES</div>
   <div class="hero-head">
     {hero_logo}
     <h1>{html.escape(ui["hero_title"])}</h1>
@@ -3923,6 +3983,7 @@ def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], roo
     <button class="tab-btn" data-tab="cpp" type="button">C++20 (-fno-exceptions)</button>
     <button class="tab-btn" data-tab="cs" type="button">C# / Unity IL2CPP</button>
     <button class="tab-btn" data-tab="java" type="button">Java 23 Panama FFM</button>
+    <button class="tab-btn" data-tab="go" type="button">Go (cgo)</button>
   </div>
   <div class="tab-panel active" data-panel="py">
     <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>from synop import translate
@@ -3965,6 +4026,14 @@ string wovenJson = SynopTranslationHub.WeaveAll(ir);</code></pre></div>
 String ir = SynopTranslate.ingestHfConfig(llamaConfigJson, "TinyLlama").unwrap();
 String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
   </div>
+  <div class="tab-panel" data-panel="go">
+    <div class="code-block"><div class="code-bar"><span class="code-lang">go</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>import "github.com/synop-rs/SynOP/go/synop"
+
+fin, _ := synop.NewFiniteTensorFromFloat32([]float32{{1, 2, 0.5, 1.5}}, []int64{{2, 2}})
+defer fin.Close()
+probs, summary, _ := synop.ScoreDecisionCandidates([]float64{{2.2, -0.3}}, 1.0, nil)
+gate, _ := synop.EvaluateEscalationGate(probs, 0.70, 0.15, 0.65)</code></pre></div>
+  </div>
 </div>
 
 <h2>{html.escape(manual_heading)}</h2>
@@ -3973,7 +4042,7 @@ String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
 <h2>{html.escape(ui["sec_ai"])}</h2>
 <div class="card-grid">
   <a class="card" href="{root_base}llms.txt"><h3>llms.txt</h3><p>llmstxt.org standard entry index for AI coding assistants (Claude Code, Cursor, Gemini, Copilot).</p></a>
-  <a class="card" href="{root_base}llms-full.txt"><h3>llms-full.txt</h3><p>Full single-file LLM context bundle combining all 8 guides, 22 crates, 20 RL trainers, and Hub rules.</p></a>
+  <a class="card" href="{root_base}llms-full.txt"><h3>llms-full.txt</h3><p>Full single-file LLM context bundle combining all {len(EN_UI["guides"])} guides, {s['workspace_crates']} crates, {s['live_rl_trainers']} RL &amp; post-training trainers, and Hub rules.</p></a>
   <a class="card" href="{root_base}synop-api-catalog.json"><h3>synop-api-catalog.json</h3><p>Zero-drift JSON catalog: {s['ffi_c99_symbols']:,} FFI symbols, {s['ffi_fixed_pods']} PODs, {s['core_ops']} core ops, {s['translate_rewrite_ops']} rewrite rules.</p></a>
   <a class="card" href="{root_base}synop-rag-chunks.jsonl"><h3>synop-rag-chunks.jsonl</h3><p>Pre-chunked section JSONL dataset ready for vector databases and local RAG retrieval.</p></a>
 </div>
@@ -4070,7 +4139,8 @@ def build_api_explorer_page(
   const badgeMap = {{
     cli: ["CLI", "badge-cli"], rust: ["Rust", "badge-rust"], python: ["Python", "badge-python"],
     ts: ["TypeScript", "badge-ts"], cpp: ["C++20", "badge-cpp"], c99: ["C99 FFI", "badge-c99"],
-    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"]
+    csharp: ["C# / Unity", "badge-csharp"], java: ["Java 23 / KMP", "badge-java"],
+    go: ["Go (cgo)", "badge-go"]
   }};
   let activeLang = "all";
 
@@ -4197,7 +4267,7 @@ def build_ai_docs_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], c
   <thead><tr><th>Artifact</th><th>Format</th><th>Contents</th><th>Link</th></tr></thead>
   <tbody>
     <tr><td><code>llms.txt</code></td><td><a href="https://llmstxt.org" target="_blank" rel="noopener">llmstxt.org</a></td><td>Concise top-level index of SynOP architecture, metrics, and 6-locale guide URLs</td><td><a href="{root_base}llms.txt">llms.txt</a></td></tr>
-    <tr><td><code>llms-full.txt</code></td><td>Markdown Context</td><td>Complete single-file context combining all 8 guides, 22 crates, 20 RL trainers &amp; 58 Hub rewrite rules</td><td><a href="{root_base}llms-full.txt">llms-full.txt</a></td></tr>
+    <tr><td><code>llms-full.txt</code></td><td>Markdown Context</td><td>Complete single-file context combining all {len(EN_UI["guides"])} guides, {s['workspace_crates']} crates, {s['live_rl_trainers']} trainers &amp; {s['translate_rewrite_ops']} Hub rewrite rules</td><td><a href="{root_base}llms-full.txt">llms-full.txt</a></td></tr>
     <tr><td><code>synop-api-catalog.json</code></td><td>RFC 8259 JSON</td><td>Live source-extracted inventory: {s['ffi_c99_symbols']:,} C99 FFI symbols, {s['ffi_fixed_pods']} PODs, {s['core_ops']} core ops, {s['workspace_crates']} crates</td><td><a href="{root_base}synop-api-catalog.json">synop-api-catalog.json</a></td></tr>
     <tr><td><code>synop-rag-chunks.jsonl</code></td><td>JSON Lines (RAG)</td><td>{chunk_count} pre-chunked documentation sections with stable anchor URLs &amp; token counts</td><td><a href="{root_base}synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a></td></tr>
     <tr><td><code>SynOP-Handbook.html</code></td><td>Offline HTML / PDF</td><td>Self-contained printable reference handbook (localized)</td><td><a href="SynOP-Handbook.html">SynOP-Handbook.html</a></td></tr>
@@ -4744,7 +4814,8 @@ def build_locale(
             )
 
     # Build dedicated Concept Primers (/concepts/<slug>.html — "What Is X?")
-    for c_idx, cmeta in enumerate(docs_specs.CONCEPTS_META):
+    all_concepts = _all_concepts_meta()
+    for c_idx, cmeta in enumerate(all_concepts):
         c_slug = cmeta["slug"]
         c_title = cmeta["titles"].get(lang, cmeta["titles"]["en"])
         c_loc_path = I18N_DIR / lang / "concepts" / f"{c_slug}.md"
@@ -4765,7 +4836,7 @@ def build_locale(
             else "<span></span>"
         )
         c_prev = (
-            f'<a href="{docs_specs.CONCEPTS_META[c_idx - 1]["slug"]}.html">&larr; {html.escape(docs_specs.CONCEPTS_META[c_idx - 1]["titles"].get(lang, docs_specs.CONCEPTS_META[c_idx - 1]["titles"]["en"]))}</a>'
+            f'<a href="{all_concepts[c_idx - 1]["slug"]}.html">&larr; {html.escape(all_concepts[c_idx - 1]["titles"].get(lang, all_concepts[c_idx - 1]["titles"]["en"]))}</a>'
             if c_idx > 0
             else f'<a href="../index.html">&larr; {html.escape(ui["nav_home"])}</a>'
         )
@@ -4782,6 +4853,15 @@ def build_locale(
             wide=False,
         )
         (out_dir / "concepts" / f"{c_slug}.html").write_text(c_html, encoding="utf-8")
+        if c_slug in {ec["slug"] for ec in EXTRA_CONCEPTS_META}:
+            locale_rag_chunks.extend(
+                chunk_markdown_for_rag(
+                    f"{lang}/concepts/{c_slug}" if lang != "en" else f"concepts/{c_slug}",
+                    f"{url_prefix}/concepts/{c_slug}.html",
+                    c_md,
+                    ["concept", lang, c_slug],
+                )
+            )
         search_index.append(
             {
                 "title": c_title,
@@ -4960,7 +5040,7 @@ def build_all() -> dict[str, Any]:
     catalog["summary"]["multi_lang_commands_and_symbols"] = sym_data["total_symbols"]
     catalog["summary"]["symbols_by_language"] = sym_data["counts_by_lang"]
     catalog["summary"]["dedicated_spec_pages"] = spec_total
-    catalog["summary"]["concept_primers"] = len(docs_specs.CONCEPTS_META)
+    catalog["summary"]["concept_primers"] = len(_all_concepts_meta())
     catalog["summary"]["pod_schemas_extracted"] = len(pod_schemas)
 
     if SITE_DIR.exists():

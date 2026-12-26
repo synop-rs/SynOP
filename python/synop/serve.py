@@ -1,4 +1,8 @@
-"""SynOP Layer 5 (`synop-serve`): Stateless Sampler, Logit Warpers, Prefix Radix Cache, Governance & Offload KV."""
+"""SynOP Layer 5 (`synop-serve`): Stateless Sampler, Logit Warpers, Prefix Radix Cache, Calibrated Decisions, Governance & Offload KV."""
+
+from __future__ import annotations
+
+from typing import Any, Sequence
 
 from synop._core import serve as _serve
 
@@ -42,6 +46,68 @@ apply_no_repeat_ngram = _serve.apply_no_repeat_ngram
 monotonic_now_ns = _serve.monotonic_now_ns
 serve_enum_catalog = _serve.serve_enum_catalog
 
+
+def score_decision_candidates(
+    raw_log_scores: Sequence[float],
+    temperature: float = 1.0,
+    ordinal_levels: Sequence[float] | None = None,
+) -> dict[str, Any]:
+    """Normalizes candidate raw log-scores at `temperature` into calibrated decision statistics.
+
+    When `ordinal_levels` is supplied, also computes `levels`, `best_level`, `expected_score`,
+    `score_variance`, and `score_std`.
+    """
+    levels = None if ordinal_levels is None else [float(v) for v in ordinal_levels]
+    return _serve.score_decision_candidates(
+        [float(v) for v in raw_log_scores],
+        temperature=float(temperature),
+        ordinal_levels=levels,
+    )
+
+
+def compute_calibration_metrics(
+    probs_batch: Sequence[Sequence[float]],
+    targets: Sequence[int],
+    num_bins: int = 15,
+) -> dict[str, Any]:
+    """Computes exact multi-class calibration metrics (`accuracy`, `mean_confidence`, `ece`, `mce`, `brier_score`, `nll`)."""
+    return _serve.compute_calibration_metrics(
+        [[float(p) for p in row] for row in probs_batch],
+        [int(t) for t in targets],
+        num_bins=int(num_bins),
+    )
+
+
+def fit_temperature_newton(
+    logits_batch: Sequence[Sequence[float]],
+    targets: Sequence[int],
+    max_iters: int = 50,
+) -> float:
+    """Fits optimal scalar temperature `T > 0` minimizing batch NLL via damped Newton-Raphson."""
+    return float(
+        _serve.fit_temperature_newton(
+            [[float(z) for z in row] for row in logits_batch],
+            [int(t) for t in targets],
+            max_iters=int(max_iters),
+        )
+    )
+
+
+def evaluate_escalation_gate(
+    probs: Sequence[float],
+    min_confidence: float = 0.70,
+    min_margin: float = 0.15,
+    max_normalized_entropy: float = 0.65,
+) -> dict[str, Any]:
+    """Evaluates System-1 fast-accept vs System-2 escalation gating over calibrated candidate probabilities."""
+    return _serve.evaluate_escalation_gate(
+        [float(p) for p in probs],
+        min_confidence=float(min_confidence),
+        min_margin=float(min_margin),
+        max_normalized_entropy=float(max_normalized_entropy),
+    )
+
+
 __all__ = [
     "MSA2_OFFLOAD_BLOCK_TOKENS",
     "MSA2_OFFLOAD_HEAD_DIM",
@@ -82,4 +148,8 @@ __all__ = [
     "apply_no_repeat_ngram",
     "monotonic_now_ns",
     "serve_enum_catalog",
+    "score_decision_candidates",
+    "compute_calibration_metrics",
+    "fit_temperature_newton",
+    "evaluate_escalation_gate",
 ]

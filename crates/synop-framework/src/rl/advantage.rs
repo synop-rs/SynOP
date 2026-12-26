@@ -271,7 +271,7 @@ pub fn n_step_td_targets(
     ensure_finite_f32("n_step_td_targets::bootstrap_values", bootstrap_values)?;
     let n_step = n_step.max(1);
     let mut targets = vec![0.0f32; len];
-    for t in 0..len {
+    for (t, target) in targets.iter_mut().enumerate() {
         let mut g = 0.0f64;
         let mut discount = 1.0f64;
         let mut terminated_early = false;
@@ -288,7 +288,7 @@ pub fn n_step_td_targets(
             let boot_idx = (end - 1).min(len - 1);
             g += discount * (bootstrap_values[boot_idx] as f64);
         }
-        targets[t] = g as f32;
+        *target = g as f32;
     }
     ensure_finite_f32("n_step_td_targets::targets", &targets)?;
     Ok(targets)

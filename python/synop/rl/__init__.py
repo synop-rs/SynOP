@@ -56,6 +56,124 @@ dreamer_lambda_returns = _rl.dreamer_lambda_returns
 world_dynamics_kl_loss = _rl.world_dynamics_kl_loss
 
 
+def calibrated_decision_loss(
+    candidate_logits: Sequence[float],
+    target_class: int,
+    rule: str = "hybrid",
+    kl_coef: float = 0.0,
+    temperature: float = 1.0,
+    ref_logits: Sequence[float] | None = None,
+) -> dict[str, Any]:
+    """Computes Layer 6 RLCD calibrated decision loss and analytical candidate logit gradients.
+
+    Supports strictly proper scoring rules (`'log'`, `'brier'`, `'spherical'`) and
+    `'hybrid'` (proper scoring + smooth listwise margin) with optional frozen reference KL anchor.
+    """
+    ref = None if ref_logits is None else [float(v) for v in ref_logits]
+    return _rl.calibrated_decision_loss(
+        [float(v) for v in candidate_logits],
+        int(target_class),
+        rule=rule,
+        kl_coef=float(kl_coef),
+        temperature=float(temperature),
+        ref_logits=ref,
+    )
+
+
+def rlcd_reward(
+    probs: Sequence[float],
+    target_class: int,
+    rule: str = "brier",
+) -> float:
+    """Computes strictly proper bounded RLCD reward in `[0.0, 1.0]` for an outcome class."""
+    return float(_rl.rlcd_reward([float(p) for p in probs], int(target_class), rule=rule))
+
+
+def ppo_clip_loss_masked(
+    new_logp: Sequence[float],
+    old_logp: Sequence[float],
+    advantages: Sequence[float],
+    mask: Sequence[int | bool | float] | None,
+    clip_eps: float = 0.2,
+    *,
+    entropy_coef: float = 0.0,
+    ref_logp: Sequence[float] | None = None,
+    kl_coef: float = 0.0,
+    kl_kind: str = "k3",
+) -> dict[str, Any]:
+    """Computes masked PPO-Clip surrogate loss where `mask[i] == 0` tokens receive exact zero gradient."""
+    ref = None if ref_logp is None else [float(v) for v in ref_logp]
+    mask_list = None if mask is None else list(mask)
+    return _rl.ppo_clip_loss_masked(
+        [float(v) for v in new_logp],
+        [float(v) for v in old_logp],
+        [float(v) for v in advantages],
+        mask_list,
+        clip_eps=float(clip_eps),
+        entropy_coef=float(entropy_coef),
+        ref_logp=ref,
+        kl_coef=float(kl_coef),
+        kl_kind=kl_kind,
+    )
+
+
+def cispo_loss_masked(
+    new_logp: Sequence[float],
+    old_logp: Sequence[float],
+    advantages: Sequence[float],
+    mask: Sequence[int | bool | float] | None,
+    clip_eps_low: float = 0.2,
+    clip_eps_high: float = 0.2,
+    *,
+    ref_logp: Sequence[float] | None = None,
+    kl_coef: float = 0.0,
+    kl_kind: str = "k3",
+) -> dict[str, Any]:
+    """Computes masked CISPO surrogate loss with detached clipped importance weights."""
+    ref = None if ref_logp is None else [float(v) for v in ref_logp]
+    mask_list = None if mask is None else list(mask)
+    return _rl.cispo_loss_masked(
+        [float(v) for v in new_logp],
+        [float(v) for v in old_logp],
+        [float(v) for v in advantages],
+        mask_list,
+        clip_eps_low=float(clip_eps_low),
+        clip_eps_high=float(clip_eps_high),
+        ref_logp=ref,
+        kl_coef=float(kl_coef),
+        kl_kind=kl_kind,
+    )
+
+
+def gspo_loss_masked(
+    new_logp: Sequence[float],
+    old_logp: Sequence[float],
+    advantages: Sequence[float],
+    mask: Sequence[int | bool | float] | None,
+    seq_lens: Sequence[int] | None = None,
+    clip_eps: float = 0.2,
+    *,
+    ref_logp: Sequence[float] | None = None,
+    kl_coef: float = 0.0,
+    kl_kind: str = "k3",
+) -> dict[str, Any]:
+    """Computes masked GSPO sequence-level surrogate loss across one or more packed sequences."""
+    ref = None if ref_logp is None else [float(v) for v in ref_logp]
+    mask_list = None if mask is None else list(mask)
+    lens_list = None if seq_lens is None else [int(l) for l in seq_lens]
+    return _rl.gspo_loss_masked(
+        [float(v) for v in new_logp],
+        [float(v) for v in old_logp],
+        [float(v) for v in advantages],
+        mask_list,
+        seq_lens=lens_list,
+        clip_eps=float(clip_eps),
+        ref_logp=ref,
+        kl_coef=float(kl_coef),
+        kl_kind=kl_kind,
+    )
+
+
 @runtime_checkable
 class RewardFn(Protocol):
     """Open Python SPI for external reward models, verifiers, ASR/UTMOS, or HTTP/gRPC judges."""
@@ -351,6 +469,11 @@ __all__ = [
     "iql_expectile_loss",
     "dreamer_lambda_returns",
     "world_dynamics_kl_loss",
+    "calibrated_decision_loss",
+    "rlcd_reward",
+    "ppo_clip_loss_masked",
+    "cispo_loss_masked",
+    "gspo_loss_masked",
     "PolicyBackend",
     "RewardFn",
     "RolloutBackend",

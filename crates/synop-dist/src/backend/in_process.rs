@@ -212,9 +212,9 @@ impl CollectiveBackend for InProcessCollectiveBackend {
         }
         for dst in 0..w {
             let mut out = Vec::with_capacity(total * dt.byte_size());
-            for src in 0..w {
-                let start = dst * chunk_bytes;
-                out.extend_from_slice(&send_raws[src][start..start + chunk_bytes]);
+            let start = dst * chunk_bytes;
+            for src_raw in send_raws.iter().take(w) {
+                out.extend_from_slice(&src_raw[start..start + chunk_bytes]);
             }
             upload_raw_bytes(&ctxs[dst], &mut recv_bufs[dst], &out)?;
         }

@@ -499,7 +499,7 @@ impl Tape {
                 bias: bias.map(|b| b.id),
                 feats_val: feats.data.clone(),
                 w_val: w.data.clone(),
-                rulebook: rulebook.clone(),
+                rulebook: Box::new(rulebook.clone()),
             }
         } else {
             OpRecord::Leaf

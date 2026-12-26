@@ -47,7 +47,11 @@ impl DdpGroup {
         }
         let n_params = replicas[0].len();
         for p in 0..n_params {
-            let mut per_rank: Vec<DenseTensor> = (0..w).map(|r| replicas[r][p].clone()).collect();
+            let mut per_rank: Vec<DenseTensor> = replicas
+                .iter()
+                .map(|rep| rep.get(p).cloned())
+                .collect::<Option<Vec<_>>>()
+                .ok_or(ComputeError::InvalidArgument("replica parameter count mismatch"))?;
             self.backend.broadcast(&self.ctxs, &mut per_rank, root)?;
         }
         Ok(())
@@ -61,7 +65,11 @@ impl DdpGroup {
         }
         let n_params = grad_replicas[0].len();
         for p in 0..n_params {
-            let mut per_rank: Vec<DenseTensor> = (0..w).map(|r| grad_replicas[r][p].clone()).collect();
+            let mut per_rank: Vec<DenseTensor> = grad_replicas
+                .iter()
+                .map(|rep| rep.get(p).cloned())
+                .collect::<Option<Vec<_>>>()
+                .ok_or(ComputeError::InvalidArgument("grad replica parameter count mismatch"))?;
             self.backend
                 .all_reduce(&self.ctxs, &mut per_rank, ReduceOp::Avg)?;
         }

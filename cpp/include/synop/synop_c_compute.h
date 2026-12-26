@@ -82,6 +82,11 @@ typedef struct SynopGeneratorHandle SynopGeneratorHandle;
 #define SYNOP_KV_CACHE_INT8_PER_TOKEN     1u
 #define SYNOP_KV_CACHE_FP8_E4M3_PER_TOKEN 2u
 
+#define SYNOP_GGUF_SCHEME_Q4_0 0u
+#define SYNOP_GGUF_SCHEME_Q8_0 1u
+#define SYNOP_GGUF_SCHEME_Q4_K 2u
+#define SYNOP_GGUF_SCHEME_Q6_K 3u
+
 /* Fixed-layout POD structs matching `crates/synop-ffi/src/compute.rs` `#[repr(C)]` exact sizes. */
 
 typedef struct SynopFlashAttnReceipt {
@@ -1118,6 +1123,76 @@ SynopStatus synop_compute_ssm_scan_bwd(
     SynopTensorHandle** out_da,
     SynopTensorHandle** out_db,
     SynopTensorHandle** out_dc
+);
+
+/* 10f. FP8 Quantization/Linear, Fused Decode Micro-Ops & GGUF / Group-INT4 */
+SynopStatus synop_compute_quantize_fp8_e4m3(
+    const SynopTensorHandle* w,
+    bool per_channel,
+    SynopTensorHandle** out_w_fp8,
+    SynopTensorHandle** out_scale
+);
+SynopStatus synop_compute_fp8_scaled_linear(
+    const SynopTensorHandle* x,
+    const SynopTensorHandle* w_fp8,
+    const SynopTensorHandle* w_scale,
+    bool is_e5m2,
+    const SynopTensorHandle* bias,
+    SynopTensorHandle** out
+);
+SynopStatus synop_compute_fused_residual_rmsnorm(
+    const SynopTensorHandle* residual,
+    const SynopTensorHandle* delta,
+    const SynopTensorHandle* weight,
+    float eps,
+    SynopTensorHandle** out_residual,
+    SynopTensorHandle** out_normed
+);
+SynopStatus synop_compute_fused_silu_mul(
+    const SynopTensorHandle* gate,
+    const SynopTensorHandle* up,
+    SynopTensorHandle** out
+);
+SynopStatus synop_compute_gguf_pack_q4_k(
+    const SynopTensorHandle* w,
+    SynopTensorHandle** out_raw
+);
+SynopStatus synop_compute_gguf_pack_q8_0(
+    const SynopTensorHandle* w,
+    SynopTensorHandle** out_raw
+);
+SynopStatus synop_compute_gguf_linear(
+    const SynopTensorHandle* x,
+    const SynopTensorHandle* raw_blocks,
+    size_t out_features,
+    size_t in_features,
+    uint32_t scheme_tag,
+    const SynopTensorHandle* bias,
+    SynopTensorHandle** out
+);
+SynopStatus synop_compute_group_int4_pack(
+    const SynopTensorHandle* w,
+    size_t group_size,
+    bool symmetric,
+    SynopTensorHandle** out_qweight,
+    SynopTensorHandle** out_scales,
+    SynopTensorHandle** out_qzeros
+);
+SynopStatus synop_compute_group_int4_linear(
+    const SynopTensorHandle* x,
+    const SynopTensorHandle* qweight,
+    const SynopTensorHandle* scales,
+    const SynopTensorHandle* qzeros,
+    size_t group_size,
+    const SynopTensorHandle* bias,
+    SynopTensorHandle** out
+);
+SynopStatus synop_compute_gguf_dequantize(
+    const SynopTensorHandle* raw_blocks,
+    size_t out_features,
+    size_t in_features,
+    uint32_t scheme_tag,
+    SynopTensorHandle** out_f32
 );
 
 /* 11. Kernel Catalog & 331/331 Parity Witness */

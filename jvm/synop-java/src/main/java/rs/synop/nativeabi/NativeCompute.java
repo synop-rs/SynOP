@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Exact Panama FFM struct layouts and downcall {@link MethodHandle} bindings for
- * {@code cpp/include/synop/synop_c_compute.h} (4 C99 POD structs, 125 functions).
+ * {@code cpp/include/synop/synop_c_compute.h} (4 C99 POD structs, 135 functions).
  */
 public final class NativeCompute {
     private NativeCompute() {}
@@ -82,6 +82,11 @@ public final class NativeCompute {
     public static final int SYNOP_KV_CACHE_F32 = 0;
     public static final int SYNOP_KV_CACHE_INT8_PER_TOKEN = 1;
     public static final int SYNOP_KV_CACHE_FP8_E4M3_PER_TOKEN = 2;
+
+    public static final int SYNOP_GGUF_SCHEME_Q4_0 = 0;
+    public static final int SYNOP_GGUF_SCHEME_Q8_0 = 1;
+    public static final int SYNOP_GGUF_SCHEME_Q4_K = 2;
+    public static final int SYNOP_GGUF_SCHEME_Q6_K = 3;
 
     // =========================================================================
     // C99 POD Struct Layouts (4/4 verified against SYNOP_STATIC_ASSERT)
@@ -1477,6 +1482,95 @@ public final class NativeCompute {
                     ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 10f. FP8 Quantization/Linear, Fused Decode Micro-Ops & GGUF / Group-INT4 (10 functions)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_COMPUTE_QUANTIZE_FP8_E4M3 = SynopNativeLib.downcall(
+            "synop_compute_quantize_fp8_e4m3",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_BOOLEAN,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_COMPUTE_FP8_SCALED_LINEAR = SynopNativeLib.downcall(
+            "synop_compute_fp8_scaled_linear",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_BOOLEAN,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_COMPUTE_FUSED_RESIDUAL_RMSNORM = SynopNativeLib.downcall(
+            "synop_compute_fused_residual_rmsnorm",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_FLOAT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_COMPUTE_FUSED_SILU_MUL =
+            SynopNativeLib.downcall("synop_compute_fused_silu_mul", DESC_BINARY_TENSOR);
+
+    public static final MethodHandle SYNOP_COMPUTE_GGUF_PACK_Q4_K =
+            SynopNativeLib.downcall("synop_compute_gguf_pack_q4_k", DESC_UNARY_TENSOR);
+
+    public static final MethodHandle SYNOP_COMPUTE_GGUF_PACK_Q8_0 =
+            SynopNativeLib.downcall("synop_compute_gguf_pack_q8_0", DESC_UNARY_TENSOR);
+
+    public static final MethodHandle SYNOP_COMPUTE_GGUF_LINEAR = SynopNativeLib.downcall(
+            "synop_compute_gguf_linear",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_COMPUTE_GROUP_INT4_PACK = SynopNativeLib.downcall(
+            "synop_compute_group_int4_pack",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_BOOLEAN,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_COMPUTE_GROUP_INT4_LINEAR = SynopNativeLib.downcall(
+            "synop_compute_group_int4_linear",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_COMPUTE_GGUF_DEQUANTIZE = SynopNativeLib.downcall(
+            "synop_compute_gguf_dequantize",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS));
 
     // =========================================================================

@@ -171,4 +171,27 @@ public final class ComputeOutputs {
             TensorBridge.closeQuietly(dx, da, db, dc);
         }
     }
+
+    public record Fp8QuantizedWeight(Tensor weightFp8, Tensor scale) implements AutoCloseable {
+        @Override
+        public void close() {
+            TensorBridge.closeQuietly(weightFp8, scale);
+        }
+    }
+
+    public record FusedResidualRmsNormOutput(Tensor residual, Tensor normed)
+            implements AutoCloseable {
+        @Override
+        public void close() {
+            TensorBridge.closeQuietly(residual, normed);
+        }
+    }
+
+    public record GroupInt4PackedWeight(Tensor qweight, Tensor scales, Tensor qzeros)
+            implements AutoCloseable {
+        @Override
+        public void close() {
+            TensorBridge.closeQuietly(qweight, scales, qzeros);
+        }
+    }
 }

@@ -150,8 +150,8 @@ pub fn cuda_fp8_scaled_linear(
         && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16)
         && x.storage_offset() == 0
         && w_fp8.storage_offset() == 0
-        && ((x.buffer().raw_ptr() as usize) & 15) == 0
-        && ((w_fp8.buffer().raw_ptr() as usize) & 15) == 0;
+        && (x.buffer().raw_ptr() & 15) == 0
+        && (w_fp8.buffer().raw_ptr() & 15) == 0;
     let use_tile4 = use_vec16 && m_rows >= 2;
     let entry = if use_tile4 {
         "synop_fp8_warp_gemv_vec16_tile4"

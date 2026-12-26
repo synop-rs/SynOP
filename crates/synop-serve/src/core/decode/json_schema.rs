@@ -929,7 +929,7 @@ impl NfaBuilder {
                 } else {
                     let t_lo = get_nxt(self, 1);
                     self.add_byte(s, lo, t_lo);
-                    if lo + 1 <= hi - 1 {
+                    if lo < hi - 1 {
                         let t_free = get_nxt(self, 0);
                         self.add_trans(s, ByteSet::range(lo + 1, hi - 1), t_free);
                     }
@@ -1406,7 +1406,7 @@ impl NfaBuilder {
         max_dfa_states: usize,
     ) -> ServeResult<CharDfa> {
         let n = self.states.len();
-        let words = (n + 63) / 64;
+        let words = n.div_ceil(64);
 
         // 1. Precompute epsilon closures as dense `Vec<u64>` bitsets.
         let mut eps_closures: Vec<Vec<u64>> = Vec::with_capacity(n);
@@ -1446,24 +1446,25 @@ impl NfaBuilder {
             let mut split_map = [u16::MAX; 256];
             let mut has_in = [false; 256];
             let mut has_out = [false; 256];
-            for b in 0..256usize {
-                let c = byte_to_class[b] as usize;
+            for (b, &cls) in byte_to_class.iter().enumerate() {
+                let c = cls as usize;
                 if bs.contains(b as u8) {
                     has_in[c] = true;
                 } else {
                     has_out[c] = true;
                 }
             }
-            for c in 0..num_classes {
+            let prev_classes = num_classes;
+            for c in 0..prev_classes {
                 if has_in[c] && has_out[c] {
                     split_map[c] = num_classes as u16;
                     num_classes += 1;
                 }
             }
-            for b in 0..256usize {
-                let c = byte_to_class[b] as usize;
+            for (b, cls) in byte_to_class.iter_mut().enumerate() {
+                let c = *cls as usize;
                 if split_map[c] != u16::MAX && bs.contains(b as u8) {
-                    byte_to_class[b] = split_map[c] as u8;
+                    *cls = split_map[c] as u8;
                 }
             }
         }
@@ -1471,8 +1472,8 @@ impl NfaBuilder {
         // Representative byte for each equivalence class.
         let mut class_rep = vec![0u8; num_classes];
         let mut class_seen = vec![false; num_classes];
-        for b in 0..256usize {
-            let c = byte_to_class[b] as usize;
+        for (b, &cls) in byte_to_class.iter().enumerate() {
+            let c = cls as usize;
             if !class_seen[c] {
                 class_seen[c] = true;
                 class_rep[c] = b as u8;

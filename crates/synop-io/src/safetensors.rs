@@ -151,11 +151,11 @@ pub fn serialize_safetensors_with_metadata(
         let dims = tensor.dims();
         let rank = tensor.rank();
         let _ = write!(header, "\"{name}\":{{\"dtype\":\"{dt_str}\",\"shape\":[");
-        for d in 0..rank {
+        for (d, dim) in dims.iter().take(rank).enumerate() {
             if d > 0 {
                 header.push(',');
             }
-            let _ = write!(header, "{}", dims[d]);
+            let _ = write!(header, "{dim}");
         }
         let _ = write!(header, "],\"data_offsets\":[{start},{end}]}}");
     }

@@ -93,6 +93,9 @@ impl OffloadedMlaLayer {
     }
 }
 
+/// Per-block serialized `(k_min_bytes, k_max_bytes)` pairs for one offloaded MLA layer.
+type OffloadedLayerBlockBounds = Vec<(Vec<u8>, Vec<u8>)>;
+
 /// Host-RAM snapshot of a preempted [`MlaLatentKvCache`] sequence across all layers and pages.
 #[derive(Clone, Debug)]
 pub struct OffloadedMlaSequence {
@@ -104,7 +107,7 @@ pub struct OffloadedMlaSequence {
     kv_len: usize,
     num_blocks: usize,
     layers: Vec<OffloadedMlaLayer>,
-    layer_block_bounds: Vec<Option<Vec<(Vec<u8>, Vec<u8>)>>>,
+    layer_block_bounds: Vec<Option<OffloadedLayerBlockBounds>>,
 }
 
 impl OffloadedMlaSequence {
@@ -150,30 +153,36 @@ pub struct MlaLatentKvStats {
     pub sparse_attended_blocks: u64,
 }
 
+struct SplitF32LatentPool {
+    c_kv: DenseTensor,
+    k_pe: Option<DenseTensor>,
+}
+
+struct TurboQuantLatentPool {
+    tq: TurboQuantPagedKvBuffers,
+    k_pe: Option<DenseTensor>,
+    storage_r: usize,
+}
+
 enum LatentLayerPool {
     /// Concatenated `[num_blocks, block_size, kv_lora_rank + qk_rope_head_dim]` (F32)
-    FusedF32 { buf: DenseTensor },
+    FusedF32 { buf: Box<DenseTensor> },
     /// Separate `c_kv` (`[B_phys, blk, r]`) + `k_pe` (`[B_phys, blk, d_pe]`) when `r + d_pe > 512`
-    SplitF32 {
-        c_kv: DenseTensor,
-        k_pe: Option<DenseTensor>,
-    },
+    SplitF32(Box<SplitF32LatentPool>),
     /// TurboQuant-compressed `c_kv` (`H_kv = 1`, `storage_r = r.next_power_of_two()`) + FP32 `k_pe`
-    TurboQuantLatent {
-        tq: TurboQuantPagedKvBuffers,
-        k_pe: Option<DenseTensor>,
-        storage_r: usize,
-    },
+    TurboQuantLatent(Box<TurboQuantLatentPool>),
 }
 
 impl LatentLayerPool {
     fn total_bytes(&self) -> usize {
         match self {
             Self::FusedF32 { buf } => buf.numel() * 4,
-            Self::SplitF32 { c_kv, k_pe } => {
+            Self::SplitF32(pool) => {
+                let SplitF32LatentPool { c_kv, k_pe } = pool.as_ref();
                 (c_kv.numel() + k_pe.as_ref().map_or(0, |t| t.numel())) * 4
             }
-            Self::TurboQuantLatent { tq, k_pe, .. } => {
+            Self::TurboQuantLatent(pool) => {
+                let TurboQuantLatentPool { tq, k_pe, .. } = pool.as_ref();
                 // Only K buffers store c_kv latents (V slot mirrors K in shared API).
                 tq.total_bytes() + k_pe.as_ref().map_or(0, |t| t.numel() * 4)
             }
@@ -183,14 +192,16 @@ impl LatentLayerPool {
     fn copy_block(&self, ctx: &ComputeContext, src_block: i32, dst_block: i32) -> ServeResult<()> {
         match self {
             Self::FusedF32 { buf } => copy_tensor_block_d2d(ctx, buf, src_block, dst_block),
-            Self::SplitF32 { c_kv, k_pe } => {
+            Self::SplitF32(pool) => {
+                let SplitF32LatentPool { c_kv, k_pe } = pool.as_ref();
                 copy_tensor_block_d2d(ctx, c_kv, src_block, dst_block)?;
                 if let Some(pe) = k_pe {
                     copy_tensor_block_d2d(ctx, pe, src_block, dst_block)?;
                 }
                 Ok(())
             }
-            Self::TurboQuantLatent { tq, k_pe, .. } => {
+            Self::TurboQuantLatent(pool) => {
+                let TurboQuantLatentPool { tq, k_pe, .. } = pool.as_ref();
                 copy_tensor_block_d2d(ctx, &tq.k_packed, src_block, dst_block)?;
                 copy_tensor_block_d2d(ctx, &tq.v_packed, src_block, dst_block)?;
                 copy_tensor_block_d2d(ctx, &tq.k_norms, src_block, dst_block)?;
@@ -228,7 +239,8 @@ impl LatentLayerPool {
                 }
                 Ok(OffloadedMlaLayer::FusedF32 { blocks })
             }
-            Self::SplitF32 { c_kv, k_pe } => {
+            Self::SplitF32(pool) => {
+                let SplitF32LatentPool { c_kv, k_pe } = pool.as_ref();
                 let c_blk = tensor_block_bytes(c_kv)?;
                 let pe_blk = k_pe.as_ref().map(tensor_block_bytes).transpose()?;
                 let mut c_kv_blocks = Vec::with_capacity(block_table.len());
@@ -256,11 +268,12 @@ impl LatentLayerPool {
                     k_pe_blocks,
                 })
             }
-            Self::TurboQuantLatent {
-                tq,
-                k_pe,
-                storage_r,
-            } => {
+            Self::TurboQuantLatent(pool) => {
+                let TurboQuantLatentPool {
+                    tq,
+                    k_pe,
+                    storage_r,
+                } = pool.as_ref();
                 let kp_blk = tensor_block_bytes(&tq.k_packed)?;
                 let vp_blk = tensor_block_bytes(&tq.v_packed)?;
                 let kn_blk = tensor_block_bytes(&tq.k_norms)?;
@@ -336,12 +349,13 @@ impl LatentLayerPool {
                 Ok(())
             }
             (
-                Self::SplitF32 { c_kv, k_pe },
+                Self::SplitF32(pool),
                 OffloadedMlaLayer::SplitF32 {
                     c_kv_blocks,
                     k_pe_blocks,
                 },
             ) => {
+                let SplitF32LatentPool { c_kv, k_pe } = pool.as_ref();
                 if c_kv_blocks.len() != expected_blocks {
                     return Err(ServeError::InvalidConfig {
                         reason: "offloaded MLA SplitF32 block count mismatch on restore",
@@ -373,17 +387,18 @@ impl LatentLayerPool {
                 Ok(())
             }
             (
-                Self::TurboQuantLatent {
-                    tq,
-                    k_pe,
-                    storage_r,
-                },
+                Self::TurboQuantLatent(pool),
                 OffloadedMlaLayer::TurboQuantLatent {
                     config,
                     storage_r: off_sr,
                     blocks,
                 },
             ) => {
+                let TurboQuantLatentPool {
+                    tq,
+                    k_pe,
+                    storage_r,
+                } = pool.as_ref();
                 if *config != tq.config || *off_sr != *storage_r || blocks.len() != expected_blocks {
                     return Err(ServeError::InvalidConfig {
                         reason: "offloaded MLA TurboQuant config or block count mismatch on restore",
@@ -442,12 +457,13 @@ impl LatentLayerPool {
                 Ok(())
             }
             (
-                Self::SplitF32 { c_kv, k_pe },
+                Self::SplitF32(pool),
                 OffloadedMlaLayer::SplitF32 {
                     c_kv_blocks,
                     k_pe_blocks,
                 },
             ) => {
+                let SplitF32LatentPool { c_kv, k_pe } = pool.as_mut();
                 let c_blk = tensor_block_bytes(c_kv)?;
                 let pe_blk = k_pe.as_ref().map(tensor_block_bytes).transpose()?;
                 for (idx, &dst_bid) in dst_blocks.iter().enumerate() {
@@ -467,9 +483,10 @@ impl LatentLayerPool {
                 Ok(())
             }
             (
-                Self::TurboQuantLatent { tq, k_pe, .. },
+                Self::TurboQuantLatent(pool),
                 OffloadedMlaLayer::TurboQuantLatent { blocks, .. },
             ) => {
+                let TurboQuantLatentPool { tq, k_pe, .. } = pool.as_mut();
                 let kp_blk = tensor_block_bytes(&tq.k_packed)?;
                 let vp_blk = tensor_block_bytes(&tq.v_packed)?;
                 let kn_blk = tensor_block_bytes(&tq.k_norms)?;
@@ -583,18 +600,18 @@ impl MlaLatentKvCache {
                 } else {
                     None
                 };
-                LatentLayerPool::TurboQuantLatent {
+                LatentLayerPool::TurboQuantLatent(Box::new(TurboQuantLatentPool {
                     tq,
                     k_pe,
                     storage_r,
-                }
+                }))
             } else if total_r <= 512 {
                 let buf = DenseTensor::zeros(
                     ctx,
                     &[num_blocks as i64, block_size as i64, total_r as i64],
                     ScalarDType::F32,
                 )?;
-                LatentLayerPool::FusedF32 { buf }
+                LatentLayerPool::FusedF32 { buf: Box::new(buf) }
             } else {
                 let c_kv = DenseTensor::zeros(
                     ctx,
@@ -610,7 +627,7 @@ impl MlaLatentKvCache {
                 } else {
                     None
                 };
-                LatentLayerPool::SplitF32 { c_kv, k_pe }
+                LatentLayerPool::SplitF32(Box::new(SplitF32LatentPool { c_kv, k_pe }))
             };
             pools.push(pool);
         }
@@ -1107,7 +1124,8 @@ impl MlaLatentKvCache {
                 )?;
                 packed_full = Some(pk_3d);
             }
-            LatentLayerPool::SplitF32 { c_kv, k_pe } => {
+            LatentLayerPool::SplitF32(pool) => {
+                let SplitF32LatentPool { c_kv, k_pe } = pool.as_mut();
                 let c_3d = c_f32.reshape(&[n as i64, 1, r as i64])?;
                 let mut c4 =
                     c_kv.reshape(&[c_kv.dims()[0] as i64, c_kv.dims()[1] as i64, 1, r as i64])?;
@@ -1153,11 +1171,12 @@ impl MlaLatentKvCache {
                     )?;
                 }
             }
-            LatentLayerPool::TurboQuantLatent {
-                tq,
-                k_pe,
-                storage_r,
-            } => {
+            LatentLayerPool::TurboQuantLatent(pool) => {
+                let TurboQuantLatentPool {
+                    tq,
+                    k_pe,
+                    storage_r,
+                } = pool.as_mut();
                 let cfg: TurboQuantConfig = tq.config;
                 let c_pad = if r == *storage_r {
                     c_f32.clone()
@@ -1404,7 +1423,8 @@ impl MlaLatentKvCache {
                     Ok(slice_dim(ctx, &out_full, 2, 0, r)?)
                 }
             }
-            LatentLayerPool::SplitF32 { c_kv, k_pe } => {
+            LatentLayerPool::SplitF32(pool) => {
+                let SplitF32LatentPool { c_kv, k_pe } = pool.as_ref();
                 let mut outs = Vec::with_capacity(b);
                 for (bi, &(bt_slice, ctx_len)) in seq_views.iter().enumerate() {
                     let c_seq = gather_paged_rows(ctx, c_kv, bt_slice, self.block_size, ctx_len)?;
@@ -1424,17 +1444,20 @@ impl MlaLatentKvCache {
                     outs.push(oi.reshape(&[1, h_q as i64, r as i64])?);
                 }
                 if b == 1 {
-                    Ok(outs.pop().unwrap())
+                    outs.pop().ok_or(ServeError::InvalidConfig {
+                        reason: "empty MLA output batch",
+                    })
                 } else {
                     let refs: Vec<&DenseTensor> = outs.iter().collect();
                     Ok(cat_dim(ctx, &refs, 0)?)
                 }
             }
-            LatentLayerPool::TurboQuantLatent {
-                tq,
-                k_pe,
-                storage_r,
-            } => {
+            LatentLayerPool::TurboQuantLatent(pool) => {
+                let TurboQuantLatentPool {
+                    tq,
+                    k_pe,
+                    storage_r,
+                } = pool.as_ref();
                 let mut outs = Vec::with_capacity(b);
                 for (bi, &(bt_slice, ctx_len)) in seq_views.iter().enumerate() {
                     let slots = seq_slots(bt_slice, self.block_size, ctx_len);
@@ -1471,7 +1494,9 @@ impl MlaLatentKvCache {
                     outs.push(oi.reshape(&[1, h_q as i64, r as i64])?);
                 }
                 if b == 1 {
-                    Ok(outs.pop().unwrap())
+                    outs.pop().ok_or(ServeError::InvalidConfig {
+                        reason: "empty MLA output batch",
+                    })
                 } else {
                     let refs: Vec<&DenseTensor> = outs.iter().collect();
                     Ok(cat_dim(ctx, &refs, 0)?)
@@ -1606,7 +1631,8 @@ impl MlaLatentKvCache {
                     Ok(slice_dim(ctx, &out_full, 2, 0, r)?)
                 }
             }
-            LatentLayerPool::SplitF32 { c_kv, k_pe } => {
+            LatentLayerPool::SplitF32(pool) => {
+                let SplitF32LatentPool { c_kv, k_pe } = pool.as_ref();
                 let c_all = gather_paged_rows(ctx, c_kv, &block_table, self.block_size, end_len)?;
                 let p_all = match (k_pe.as_ref(), q_pe_f32.as_ref()) {
                     (Some(pe_cache), Some(_)) => Some(gather_paged_rows(
@@ -1638,17 +1664,20 @@ impl MlaLatentKvCache {
                     outs.push(oi.reshape(&[1, h_q as i64, r as i64])?);
                 }
                 if c_len == 1 {
-                    Ok(outs.pop().unwrap())
+                    outs.pop().ok_or(ServeError::InvalidConfig {
+                        reason: "empty MLA output batch",
+                    })
                 } else {
                     let refs: Vec<&DenseTensor> = outs.iter().collect();
                     Ok(cat_dim(ctx, &refs, 0)?)
                 }
             }
-            LatentLayerPool::TurboQuantLatent {
-                tq,
-                k_pe,
-                storage_r,
-            } => {
+            LatentLayerPool::TurboQuantLatent(pool) => {
+                let TurboQuantLatentPool {
+                    tq,
+                    k_pe,
+                    storage_r,
+                } = pool.as_ref();
                 let all_slots = seq_slots(&block_table, self.block_size, end_len);
                 let slot_t = i32_tensor_from_slice(ctx, &[end_len as i64], &all_slots)?;
                 let (c_deq_3d, _) = turboquant_dequantize_slots(
@@ -1697,7 +1726,9 @@ impl MlaLatentKvCache {
                     outs.push(oi.reshape(&[1, h_q as i64, r as i64])?);
                 }
                 if c_len == 1 {
-                    Ok(outs.pop().unwrap())
+                    outs.pop().ok_or(ServeError::InvalidConfig {
+                        reason: "empty MLA output batch",
+                    })
                 } else {
                     let refs: Vec<&DenseTensor> = outs.iter().collect();
                     Ok(cat_dim(ctx, &refs, 0)?)

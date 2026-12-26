@@ -293,7 +293,7 @@ pub(super) enum OpRecord {
         bias: Option<NodeId>,
         feats_val: DenseTensor,
         w_val: DenseTensor,
-        rulebook: VoxelRulebook,
+        rulebook: Box<VoxelRulebook>,
     },
     BinaryBroadcast {
         a: NodeId,

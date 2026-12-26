@@ -10,6 +10,7 @@ import java.util.Objects;
 import rs.synop.compute.ComputeOps.ActivationOp;
 import rs.synop.compute.ComputeOps.BinaryOp;
 import rs.synop.compute.ComputeOps.CmpOp;
+import rs.synop.compute.ComputeOps.GgufScheme;
 import rs.synop.compute.ComputeOps.InterpolateMode;
 import rs.synop.compute.ComputeOps.KvCacheMode;
 import rs.synop.compute.ComputeOps.LinearAttnMode;
@@ -21,7 +22,10 @@ import rs.synop.compute.ComputeOutputs.BatchNorm2dOutput;
 import rs.synop.compute.ComputeOutputs.BinaryBwdOutput;
 import rs.synop.compute.ComputeOutputs.ConvBwdOutput;
 import rs.synop.compute.ComputeOutputs.FlashAttnOutput;
+import rs.synop.compute.ComputeOutputs.Fp8QuantizedWeight;
+import rs.synop.compute.ComputeOutputs.FusedResidualRmsNormOutput;
 import rs.synop.compute.ComputeOutputs.GatedBwdOutput;
+import rs.synop.compute.ComputeOutputs.GroupInt4PackedWeight;
 import rs.synop.compute.ComputeOutputs.GumbelSample;
 import rs.synop.compute.ComputeOutputs.LayerNormOutput;
 import rs.synop.compute.ComputeOutputs.LifStepOutput;
@@ -2505,6 +2509,197 @@ public final class Compute {
                     TensorBridge.wrap(outDa.get(ValueLayout.ADDRESS, 0L)),
                     TensorBridge.wrap(outDb.get(ValueLayout.ADDRESS, 0L)),
                     TensorBridge.wrap(outDc.get(ValueLayout.ADDRESS, 0L))));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    // =========================================================================
+    // 10f. FP8 Quantization/Linear, Fused Decode Micro-Ops & GGUF / Group-INT4
+    // =========================================================================
+
+    public static SynopResult<Fp8QuantizedWeight> quantizeFp8E4M3(Tensor w, boolean perChannel) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outFp8 = arena.allocate(ValueLayout.ADDRESS);
+            MemorySegment outScale = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_QUANTIZE_FP8_E4M3.invokeExact(
+                    TensorBridge.unwrap(w), perChannel, outFp8, outScale);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new Fp8QuantizedWeight(
+                    TensorBridge.wrap(outFp8.get(ValueLayout.ADDRESS, 0L)),
+                    TensorBridge.wrap(outScale.get(ValueLayout.ADDRESS, 0L))));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> fp8ScaledLinear(
+            Tensor x,
+            Tensor wFp8,
+            Tensor wScale,
+            boolean isE5m2,
+            Tensor bias) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_FP8_SCALED_LINEAR.invokeExact(
+                    TensorBridge.unwrap(x),
+                    TensorBridge.unwrap(wFp8),
+                    TensorBridge.unwrap(wScale),
+                    isE5m2,
+                    TensorBridge.unwrap(bias),
+                    out);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<FusedResidualRmsNormOutput> fusedResidualRmsNorm(
+            Tensor residual,
+            Tensor delta,
+            Tensor weight,
+            float eps) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outRes = arena.allocate(ValueLayout.ADDRESS);
+            MemorySegment outNormed = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_FUSED_RESIDUAL_RMSNORM.invokeExact(
+                    TensorBridge.unwrap(residual),
+                    TensorBridge.unwrap(delta),
+                    TensorBridge.unwrap(weight),
+                    eps,
+                    outRes,
+                    outNormed);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new FusedResidualRmsNormOutput(
+                    TensorBridge.wrap(outRes.get(ValueLayout.ADDRESS, 0L)),
+                    TensorBridge.wrap(outNormed.get(ValueLayout.ADDRESS, 0L))));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> fusedSiluMul(Tensor gate, Tensor up) {
+        return binaryTensorOp(NativeCompute.SYNOP_COMPUTE_FUSED_SILU_MUL, gate, up);
+    }
+
+    public static SynopResult<Tensor> ggufPackQ4K(Tensor w) {
+        return unaryTensorOp(NativeCompute.SYNOP_COMPUTE_GGUF_PACK_Q4_K, w);
+    }
+
+    public static SynopResult<Tensor> ggufPackQ8_0(Tensor w) {
+        return unaryTensorOp(NativeCompute.SYNOP_COMPUTE_GGUF_PACK_Q8_0, w);
+    }
+
+    public static SynopResult<Tensor> ggufLinear(
+            Tensor x,
+            Tensor rawBlocks,
+            long outFeatures,
+            long inFeatures,
+            GgufScheme scheme,
+            Tensor bias) {
+        if (scheme == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "null scheme");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_GGUF_LINEAR.invokeExact(
+                    TensorBridge.unwrap(x),
+                    TensorBridge.unwrap(rawBlocks),
+                    outFeatures,
+                    inFeatures,
+                    scheme.code(),
+                    TensorBridge.unwrap(bias),
+                    out);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<GroupInt4PackedWeight> groupInt4Pack(
+            Tensor w,
+            long groupSize,
+            boolean symmetric) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outQw = arena.allocate(ValueLayout.ADDRESS);
+            MemorySegment outSc = arena.allocate(ValueLayout.ADDRESS);
+            MemorySegment outQz = symmetric ? MemorySegment.NULL : arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_GROUP_INT4_PACK.invokeExact(
+                    TensorBridge.unwrap(w),
+                    groupSize,
+                    symmetric,
+                    outQw,
+                    outSc,
+                    outQz);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            Tensor qz = symmetric ? null : TensorBridge.wrap(outQz.get(ValueLayout.ADDRESS, 0L));
+            return SynopResult.ok(new GroupInt4PackedWeight(
+                    TensorBridge.wrap(outQw.get(ValueLayout.ADDRESS, 0L)),
+                    TensorBridge.wrap(outSc.get(ValueLayout.ADDRESS, 0L)),
+                    qz));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> groupInt4Linear(
+            Tensor x,
+            Tensor qweight,
+            Tensor scales,
+            Tensor qzeros,
+            long groupSize,
+            Tensor bias) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_GROUP_INT4_LINEAR.invokeExact(
+                    TensorBridge.unwrap(x),
+                    TensorBridge.unwrap(qweight),
+                    TensorBridge.unwrap(scales),
+                    TensorBridge.unwrap(qzeros),
+                    groupSize,
+                    TensorBridge.unwrap(bias),
+                    out);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> ggufDequantize(
+            Tensor rawBlocks,
+            long outFeatures,
+            long inFeatures,
+            GgufScheme scheme) {
+        if (scheme == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "null scheme");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_GGUF_DEQUANTIZE.invokeExact(
+                    TensorBridge.unwrap(rawBlocks),
+                    outFeatures,
+                    inFeatures,
+                    scheme.code(),
+                    out);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)));
         } catch (Throwable t) {
             throw NativeCore.wrapThrowable(t);
         }

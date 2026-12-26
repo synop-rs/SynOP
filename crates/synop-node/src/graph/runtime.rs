@@ -279,14 +279,14 @@ impl NativeSymExpr {
     #[napi]
     pub fn add(&self, other: &NativeSymExpr) -> Self {
         Self {
-            inner: self.inner.clone().add(other.inner.clone()),
+            inner: self.inner.clone() + other.inner.clone(),
         }
     }
 
     #[napi]
     pub fn mul(&self, other: &NativeSymExpr) -> Self {
         Self {
-            inner: self.inner.clone().mul(other.inner.clone()),
+            inner: self.inner.clone() * other.inner.clone(),
         }
     }
 
@@ -300,7 +300,7 @@ impl NativeSymExpr {
     #[napi]
     pub fn rem(&self, other: &NativeSymExpr) -> Self {
         Self {
-            inner: self.inner.clone().rem(other.inner.clone()),
+            inner: self.inner.clone() % other.inner.clone(),
         }
     }
 

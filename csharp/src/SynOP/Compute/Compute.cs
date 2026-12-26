@@ -101,6 +101,14 @@ namespace SynOP.Compute
         Fp8E4M3PerToken = 2u,
     }
 
+    public enum GgufScheme : uint
+    {
+        Q4_0 = 0u,
+        Q8_0 = 1u,
+        Q4_K = 2u,
+        Q6_K = 3u,
+    }
+
     // ============================================================================
     // Managed POD Mirrors & Structured Multi-Tensor Outputs
     // ============================================================================
@@ -275,6 +283,63 @@ namespace SynOP.Compute
         {
             Y?.Dispose();
             Rstd?.Dispose();
+        }
+    }
+
+    public readonly struct Fp8QuantizedWeight : IDisposable
+    {
+        public readonly Tensor WeightFp8;
+        public readonly Tensor Scale;
+
+        public Fp8QuantizedWeight(Tensor weightFp8, Tensor scale)
+        {
+            WeightFp8 = weightFp8;
+            Scale = scale;
+        }
+
+        public void Dispose()
+        {
+            WeightFp8?.Dispose();
+            Scale?.Dispose();
+        }
+    }
+
+    public readonly struct FusedResidualRmsNormOutput : IDisposable
+    {
+        public readonly Tensor Residual;
+        public readonly Tensor Normed;
+
+        public FusedResidualRmsNormOutput(Tensor residual, Tensor normed)
+        {
+            Residual = residual;
+            Normed = normed;
+        }
+
+        public void Dispose()
+        {
+            Residual?.Dispose();
+            Normed?.Dispose();
+        }
+    }
+
+    public readonly struct GroupInt4PackedWeight : IDisposable
+    {
+        public readonly Tensor QWeight;
+        public readonly Tensor Scales;
+        public readonly Tensor? QZeros;
+
+        public GroupInt4PackedWeight(Tensor qweight, Tensor scales, Tensor? qzeros)
+        {
+            QWeight = qweight;
+            Scales = scales;
+            QZeros = qzeros;
+        }
+
+        public void Dispose()
+        {
+            QWeight?.Dispose();
+            Scales?.Dispose();
+            QZeros?.Dispose();
         }
     }
 
@@ -3358,6 +3423,191 @@ namespace SynOP.Compute
                     )
                 )
                 : SynopResult<SsmScanBwdOutput>.FromLastError(st);
+        }
+
+        // ========================================================================
+        // 10f. FP8 Quantization/Linear, Fused Decode Micro-Ops & GGUF / Group-INT4
+        // ========================================================================
+
+        public static unsafe SynopResult<Fp8QuantizedWeight> QuantizeFp8E4M3(
+            Tensor w,
+            bool perChannel = true)
+        {
+            if (w == null) return SynopResult<Fp8QuantizedWeight>.Err(SynopStatus.ErrNullPointer, "w is null");
+            IntPtr rawFp8 = IntPtr.Zero;
+            IntPtr rawScale = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_quantize_fp8_e4m3(
+                w.RawHandle,
+                perChannel,
+                &rawFp8,
+                &rawScale
+            );
+            return st == 0u
+                ? SynopResult<Fp8QuantizedWeight>.Ok(new Fp8QuantizedWeight(new Tensor(rawFp8), new Tensor(rawScale)))
+                : SynopResult<Fp8QuantizedWeight>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> Fp8ScaledLinear(
+            Tensor x,
+            Tensor wFp8,
+            Tensor wScale,
+            bool isE5m2 = false,
+            Tensor? bias = null)
+        {
+            if (x == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "x is null");
+            if (wFp8 == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "wFp8 is null");
+            if (wScale == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "wScale is null");
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_fp8_scaled_linear(
+                x.RawHandle,
+                wFp8.RawHandle,
+                wScale.RawHandle,
+                isE5m2,
+                bias != null ? bias.RawHandle : IntPtr.Zero,
+                &raw
+            );
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<FusedResidualRmsNormOutput> FusedResidualRmsNorm(
+            Tensor residual,
+            Tensor delta,
+            Tensor weight,
+            float eps = 1e-6f)
+        {
+            if (residual == null) return SynopResult<FusedResidualRmsNormOutput>.Err(SynopStatus.ErrNullPointer, "residual is null");
+            if (delta == null) return SynopResult<FusedResidualRmsNormOutput>.Err(SynopStatus.ErrNullPointer, "delta is null");
+            if (weight == null) return SynopResult<FusedResidualRmsNormOutput>.Err(SynopStatus.ErrNullPointer, "weight is null");
+            IntPtr rawRes = IntPtr.Zero;
+            IntPtr rawNormed = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_fused_residual_rmsnorm(
+                residual.RawHandle,
+                delta.RawHandle,
+                weight.RawHandle,
+                eps,
+                &rawRes,
+                &rawNormed
+            );
+            return st == 0u
+                ? SynopResult<FusedResidualRmsNormOutput>.Ok(
+                    new FusedResidualRmsNormOutput(new Tensor(rawRes), new Tensor(rawNormed)))
+                : SynopResult<FusedResidualRmsNormOutput>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> FusedSiluMul(Tensor gate, Tensor up)
+        {
+            if (gate == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "gate is null");
+            if (up == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "up is null");
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_fused_silu_mul(gate.RawHandle, up.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> GgufPackQ4K(Tensor w)
+        {
+            if (w == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "w is null");
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_gguf_pack_q4_k(w.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> GgufPackQ8_0(Tensor w)
+        {
+            if (w == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "w is null");
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_gguf_pack_q8_0(w.RawHandle, &raw);
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> GgufLinear(
+            Tensor x,
+            Tensor rawBlocks,
+            nuint outFeatures,
+            nuint inFeatures,
+            GgufScheme scheme,
+            Tensor? bias = null)
+        {
+            if (x == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "x is null");
+            if (rawBlocks == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "rawBlocks is null");
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_gguf_linear(
+                x.RawHandle,
+                rawBlocks.RawHandle,
+                outFeatures,
+                inFeatures,
+                (uint)scheme,
+                bias != null ? bias.RawHandle : IntPtr.Zero,
+                &raw
+            );
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<GroupInt4PackedWeight> GroupInt4Pack(
+            Tensor w,
+            nuint groupSize = 64,
+            bool symmetric = false)
+        {
+            if (w == null) return SynopResult<GroupInt4PackedWeight>.Err(SynopStatus.ErrNullPointer, "w is null");
+            IntPtr rawQw = IntPtr.Zero;
+            IntPtr rawSc = IntPtr.Zero;
+            IntPtr rawQz = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_group_int4_pack(
+                w.RawHandle,
+                groupSize,
+                symmetric,
+                &rawQw,
+                &rawSc,
+                symmetric ? null : &rawQz
+            );
+            return st == 0u
+                ? SynopResult<GroupInt4PackedWeight>.Ok(
+                    new GroupInt4PackedWeight(
+                        new Tensor(rawQw),
+                        new Tensor(rawSc),
+                        rawQz != IntPtr.Zero ? new Tensor(rawQz) : null))
+                : SynopResult<GroupInt4PackedWeight>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> GroupInt4Linear(
+            Tensor x,
+            Tensor qweight,
+            Tensor scales,
+            Tensor? qzeros,
+            nuint groupSize,
+            Tensor? bias = null)
+        {
+            if (x == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "x is null");
+            if (qweight == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "qweight is null");
+            if (scales == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "scales is null");
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_group_int4_linear(
+                x.RawHandle,
+                qweight.RawHandle,
+                scales.RawHandle,
+                qzeros != null ? qzeros.RawHandle : IntPtr.Zero,
+                groupSize,
+                bias != null ? bias.RawHandle : IntPtr.Zero,
+                &raw
+            );
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> GgufDequantize(
+            Tensor rawBlocks,
+            nuint outFeatures,
+            nuint inFeatures,
+            GgufScheme scheme)
+        {
+            if (rawBlocks == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "rawBlocks is null");
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_gguf_dequantize(
+                rawBlocks.RawHandle,
+                outFeatures,
+                inFeatures,
+                (uint)scheme,
+                &raw
+            );
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
         }
 
         // ========================================================================

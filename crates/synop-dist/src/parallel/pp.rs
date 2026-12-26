@@ -11,6 +11,13 @@ use crate::mesh::DeviceMesh;
 // 4. Pipeline Parallel (`pp` axis): 1F1B Schedule + Stage Executor
 // ============================================================================
 
+/// Per-stage accumulated parameter gradient buffers for a 1F1B pipeline pass.
+pub type StageParamGrads = Vec<Vec<Vec<f32>>>;
+
+/// Output of a 1F1B pipeline pass:
+/// `(final_stage_outputs, summed_param_grads_per_stage, peak_in_flight_per_stage)`.
+pub type Pipeline1F1BOutput = (Vec<DenseTensor>, StageParamGrads, Vec<usize>);
+
 /// One micro-batch action in a 1F1B Pipeline Parallel schedule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PipelineAction {
@@ -90,7 +97,7 @@ impl PipelineSchedule1F1B {
         stages: &[Box<dyn ShardableUnit>],
         microbatch_inputs: &[DenseTensor],
         loss_grad_fn: F,
-    ) -> ComputeResult<(Vec<DenseTensor>, Vec<Vec<Vec<f32>>>, Vec<usize>)>
+    ) -> ComputeResult<Pipeline1F1BOutput>
     where
         F: Fn(usize, &DenseTensor) -> ComputeResult<DenseTensor>,
     {

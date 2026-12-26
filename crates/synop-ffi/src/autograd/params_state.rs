@@ -17,7 +17,7 @@ use super::types::{
 
 /// Creates a `SynopParamGroupHandle`.
 #[no_mangle]
-pub extern "C" fn synop_math_param_group_new(
+pub extern "C" fn synop_autograd_param_group_new(
     param_indices: *const usize,
     count: usize,
     lr: f32,
@@ -38,7 +38,7 @@ pub extern "C" fn synop_math_param_group_new(
 
 /// Frees a `SynopParamGroupHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_math_param_group_free(handle: *mut SynopParamGroupHandle) {
+pub extern "C" fn synop_autograd_param_group_free(handle: *mut SynopParamGroupHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopParamGroupHandle::into_raw`.
         unsafe {
@@ -48,7 +48,7 @@ pub extern "C" fn synop_math_param_group_free(handle: *mut SynopParamGroupHandle
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_param_group_lr(
+pub extern "C" fn synop_autograd_param_group_lr(
     handle: *const SynopParamGroupHandle,
     out_lr: *mut f32,
 ) -> SynopStatus {
@@ -61,7 +61,7 @@ pub extern "C" fn synop_math_param_group_lr(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_param_group_weight_decay(
+pub extern "C" fn synop_autograd_param_group_weight_decay(
     handle: *const SynopParamGroupHandle,
     out_wd: *mut f32,
 ) -> SynopStatus {
@@ -74,7 +74,7 @@ pub extern "C" fn synop_math_param_group_weight_decay(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_param_group_indices(
+pub extern "C" fn synop_autograd_param_group_indices(
     handle: *const SynopParamGroupHandle,
     out_indices: *mut usize,
     cap: usize,
@@ -112,7 +112,7 @@ pub extern "C" fn synop_math_param_group_indices(
 
 /// Creates an empty `SynopOptimizerStateDictHandle`.
 #[no_mangle]
-pub extern "C" fn synop_math_state_dict_new(
+pub extern "C" fn synop_autograd_state_dict_new(
     optimizer_type_cstr: *const c_char,
     step_count: u32,
     out_handle: *mut *mut SynopOptimizerStateDictHandle,
@@ -131,7 +131,7 @@ pub extern "C" fn synop_math_state_dict_new(
 
 /// Frees a `SynopOptimizerStateDictHandle` (NULL-safe no-op).
 #[no_mangle]
-pub extern "C" fn synop_math_state_dict_free(handle: *mut SynopOptimizerStateDictHandle) {
+pub extern "C" fn synop_autograd_state_dict_free(handle: *mut SynopOptimizerStateDictHandle) {
     if let Some(nn) = NonNull::new(handle) {
         // SAFETY: `nn` was created by `SynopOptimizerStateDictHandle::into_raw`.
         unsafe {
@@ -141,7 +141,7 @@ pub extern "C" fn synop_math_state_dict_free(handle: *mut SynopOptimizerStateDic
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_state_dict_optimizer_type(
+pub extern "C" fn synop_autograd_state_dict_optimizer_type(
     handle: *const SynopOptimizerStateDictHandle,
     out_buf: *mut c_char,
     cap: usize,
@@ -154,7 +154,7 @@ pub extern "C" fn synop_math_state_dict_optimizer_type(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_state_dict_step_count(
+pub extern "C" fn synop_autograd_state_dict_step_count(
     handle: *const SynopOptimizerStateDictHandle,
     out_step_count: *mut u32,
 ) -> SynopStatus {
@@ -167,7 +167,7 @@ pub extern "C" fn synop_math_state_dict_step_count(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_state_dict_tensor_count(
+pub extern "C" fn synop_autograd_state_dict_tensor_count(
     handle: *const SynopOptimizerStateDictHandle,
     out_count: *mut usize,
 ) -> SynopStatus {
@@ -180,7 +180,7 @@ pub extern "C" fn synop_math_state_dict_tensor_count(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_state_dict_tensor_key_at(
+pub extern "C" fn synop_autograd_state_dict_tensor_key_at(
     handle: *const SynopOptimizerStateDictHandle,
     index: usize,
     out_buf: *mut c_char,
@@ -202,7 +202,7 @@ pub extern "C" fn synop_math_state_dict_tensor_key_at(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_state_dict_insert_tensor(
+pub extern "C" fn synop_autograd_state_dict_insert_tensor(
     handle: *mut SynopOptimizerStateDictHandle,
     key_cstr: *const c_char,
     dims: *const i64,
@@ -224,7 +224,7 @@ pub extern "C" fn synop_math_state_dict_insert_tensor(
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_math_state_dict_get_tensor(
+pub extern "C" fn synop_autograd_state_dict_get_tensor(
     handle: *const SynopOptimizerStateDictHandle,
     key_cstr: *const c_char,
     out_dims: *mut i64,

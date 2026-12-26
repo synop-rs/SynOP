@@ -12,7 +12,7 @@ use super::types::{
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_math_tape_conv2d(
+pub extern "C" fn synop_autograd_tape_conv2d(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     w: *const SynopTrackedTensorHandle,
@@ -55,7 +55,7 @@ pub extern "C" fn synop_math_tape_conv2d(
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_math_tape_max_pool2d(
+pub extern "C" fn synop_autograd_tape_max_pool2d(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     kernel_h: usize,
@@ -81,7 +81,7 @@ pub extern "C" fn synop_math_tape_max_pool2d(
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_math_tape_avg_pool2d(
+pub extern "C" fn synop_autograd_tape_avg_pool2d(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     kernel_h: usize,
@@ -106,7 +106,7 @@ pub extern "C" fn synop_math_tape_avg_pool2d(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_adaptive_avg_pool2d(
+pub extern "C" fn synop_autograd_tape_adaptive_avg_pool2d(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     out_h: usize,
@@ -128,7 +128,7 @@ pub extern "C" fn synop_math_tape_adaptive_avg_pool2d(
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn synop_math_tape_lif_step(
+pub extern "C" fn synop_autograd_tape_lif_step(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     v_prev: *const SynopTrackedTensorHandle,
@@ -155,7 +155,7 @@ pub extern "C" fn synop_math_tape_lif_step(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_ssm_scan(
+pub extern "C" fn synop_autograd_tape_ssm_scan(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     a: *const SynopTrackedTensorHandle,
@@ -180,7 +180,7 @@ pub extern "C" fn synop_math_tape_ssm_scan(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_dropout(
+pub extern "C" fn synop_autograd_tape_dropout(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     p: f32,
@@ -201,7 +201,7 @@ pub extern "C" fn synop_math_tape_dropout(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_pow_scalar(
+pub extern "C" fn synop_autograd_tape_pow_scalar(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     p: f32,
@@ -218,7 +218,7 @@ pub extern "C" fn synop_math_tape_pow_scalar(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_clamp(
+pub extern "C" fn synop_autograd_tape_clamp(
     tape: *mut SynopTapeHandle,
     x: *const SynopTrackedTensorHandle,
     lo: f32,
@@ -236,7 +236,7 @@ pub extern "C" fn synop_math_tape_clamp(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_cross_entropy_loss(
+pub extern "C" fn synop_autograd_tape_cross_entropy_loss(
     tape: *mut SynopTapeHandle,
     logits: *const SynopTrackedTensorHandle,
     targets: *const SynopTensorHandle,
@@ -261,7 +261,7 @@ pub extern "C" fn synop_math_tape_cross_entropy_loss(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_nll_loss(
+pub extern "C" fn synop_autograd_tape_nll_loss(
     tape: *mut SynopTapeHandle,
     log_probs: *const SynopTrackedTensorHandle,
     targets: *const SynopTensorHandle,
@@ -295,7 +295,7 @@ pub extern "C" fn synop_math_tape_nll_loss(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_mse_loss(
+pub extern "C" fn synop_autograd_tape_mse_loss(
     tape: *mut SynopTapeHandle,
     pred: *const SynopTrackedTensorHandle,
     target: *const SynopTensorHandle,
@@ -320,7 +320,7 @@ pub extern "C" fn synop_math_tape_mse_loss(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_l1_loss(
+pub extern "C" fn synop_autograd_tape_l1_loss(
     tape: *mut SynopTapeHandle,
     pred: *const SynopTrackedTensorHandle,
     target: *const SynopTensorHandle,
@@ -345,7 +345,7 @@ pub extern "C" fn synop_math_tape_l1_loss(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_huber_loss(
+pub extern "C" fn synop_autograd_tape_huber_loss(
     tape: *mut SynopTapeHandle,
     pred: *const SynopTrackedTensorHandle,
     target: *const SynopTensorHandle,
@@ -371,7 +371,7 @@ pub extern "C" fn synop_math_tape_huber_loss(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_smooth_l1_loss(
+pub extern "C" fn synop_autograd_tape_smooth_l1_loss(
     tape: *mut SynopTapeHandle,
     pred: *const SynopTrackedTensorHandle,
     target: *const SynopTensorHandle,
@@ -399,7 +399,7 @@ pub extern "C" fn synop_math_tape_smooth_l1_loss(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_bce_with_logits_loss(
+pub extern "C" fn synop_autograd_tape_bce_with_logits_loss(
     tape: *mut SynopTapeHandle,
     logits: *const SynopTrackedTensorHandle,
     targets: *const SynopTensorHandle,
@@ -424,7 +424,7 @@ pub extern "C" fn synop_math_tape_bce_with_logits_loss(
 }
 
 #[no_mangle]
-pub extern "C" fn synop_math_tape_kl_div_loss(
+pub extern "C" fn synop_autograd_tape_kl_div_loss(
     tape: *mut SynopTapeHandle,
     log_probs: *const SynopTrackedTensorHandle,
     target_probs: *const SynopTensorHandle,
@@ -450,7 +450,7 @@ pub extern "C" fn synop_math_tape_kl_div_loss(
 
 /// Runs reverse-mode backpropagation from `root` with optional `grad_out` (NULL => ones).
 #[no_mangle]
-pub extern "C" fn synop_math_tape_backward(
+pub extern "C" fn synop_autograd_tape_backward(
     tape: *const SynopTapeHandle,
     root: *const SynopTrackedTensorHandle,
     grad_out: *const SynopTensorHandle,
@@ -477,7 +477,7 @@ pub extern "C" fn synop_math_tape_backward(
 
 /// Runs reverse-mode backpropagation from a scalar loss `NodeId`.
 #[no_mangle]
-pub extern "C" fn synop_math_tape_backward_from_loss(
+pub extern "C" fn synop_autograd_tape_backward_from_loss(
     tape: *const SynopTapeHandle,
     loss_id: u32,
     out_grads: *mut *mut SynopGradStoreHandle,

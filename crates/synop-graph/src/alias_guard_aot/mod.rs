@@ -85,10 +85,10 @@ impl PointsToAliasDb {
         // Verify zero live-interval overlap among values aliasing the same physical slot (WAW/WAR proof).
         let mut hazard_count = 0usize;
         for vals in slot_aliases.values() {
-            for a_i in 0..vals.len() {
-                let va = vals[a_i].0 as usize;
-                for b_i in (a_i + 1)..vals.len() {
-                    let vb = vals[b_i].0 as usize;
+            for (a_i, a_val) in vals.iter().enumerate() {
+                let va = a_val.0 as usize;
+                for b_val in &vals[(a_i + 1)..] {
+                    let vb = b_val.0 as usize;
                     // Strictly overlapping intervals `(def_a < last_b) && (def_b < last_a)` indicate a hazard!
                     if def_node[va] < last_use[vb] && def_node[vb] < last_use[va] {
                         hazard_count += 1;

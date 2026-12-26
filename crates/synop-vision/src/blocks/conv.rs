@@ -121,6 +121,7 @@ pub struct MbConvBlock {
 }
 
 impl MbConvBlock {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         ctx: &ComputeContext,
         in_channels: usize,
@@ -271,6 +272,7 @@ pub struct ConvNeXtBlock {
 }
 
 impl ConvNeXtBlock {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         ctx: &ComputeContext,
         channels: usize,

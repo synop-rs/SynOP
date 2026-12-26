@@ -81,14 +81,15 @@ impl FullyShardedModel {
             let prefetch_depth = self.units[u_idx].cfg.prefetch_depth;
             if prefetch_depth > 0 {
                 let end = (u_idx + 1 + prefetch_depth).min(n_units);
-                for next_idx in (u_idx + 1)..end {
-                    if prefetched_fwd[next_idx].is_none() {
+                for (offset, slot) in prefetched_fwd[(u_idx + 1)..end].iter_mut().enumerate() {
+                    let next_idx = u_idx + 1 + offset;
+                    if slot.is_none() {
                         let next_h = self.all_gather_unit_async(ctxs, next_idx, &mut telemetry)?;
                         cur_unsharded_bytes += next_h.unsharded_bytes_per_rank;
                         telemetry.peak_unsharded_bytes_per_rank =
                             telemetry.peak_unsharded_bytes_per_rank.max(cur_unsharded_bytes);
                         telemetry.forward_prefetched_units += 1;
-                        prefetched_fwd[next_idx] = Some(next_h);
+                        *slot = Some(next_h);
                     }
                 }
             }

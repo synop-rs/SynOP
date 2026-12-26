@@ -412,9 +412,10 @@ impl CodegenRegistry {
     }
 }
 
+type DeviceFusedCacheKey = (u64, u32, u32);
 type DeviceFusedCacheEntry = (Arc<dyn synop_hal::CompiledKernel>, TileScheduleSpec);
-static DEVICE_FUSED_CACHE: OnceLock<RwLock<HashMap<(u64, u32, u32), DeviceFusedCacheEntry>>> =
-    OnceLock::new();
+type DeviceFusedCacheMap = HashMap<DeviceFusedCacheKey, DeviceFusedCacheEntry>;
+static DEVICE_FUSED_CACHE: OnceLock<RwLock<DeviceFusedCacheMap>> = OnceLock::new();
 
 /// Device-agnostic pre-compilation of a [`FusedRegionIr`] into a cached hardware kernel
 /// (CUDA NVRTC, ROCm HIPRTC, Metal MSL, Vulkan SPIR-V, WebGPU WGSL) keyed by

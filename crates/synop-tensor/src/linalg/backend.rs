@@ -116,6 +116,7 @@ pub trait LinalgBackend: Send + Sync + 'static {
         Err(TensorError::InvalidArgument("device krylov_scale_copy unsupported by backend"))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn krylov_lincomb3(
         &self,
         _ctx: &ComputeContext,

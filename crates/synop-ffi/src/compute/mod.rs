@@ -17,6 +17,7 @@ mod optimizers;
 mod extra_ops;
 mod extra_attn_rng;
 mod backward;
+mod quant_fused;
 mod catalog;
 
 pub use types::{
@@ -95,6 +96,15 @@ pub use backward::{
     synop_compute_groupnorm_bwd, synop_compute_log_softmax_bwd, synop_compute_rmsnorm_bwd,
     synop_compute_rope_bwd, synop_compute_softmax_bwd, synop_compute_ssm_scan_bwd,
     synop_compute_swiglu_bwd,
+};
+
+pub use quant_fused::{
+    SYNOP_GGUF_SCHEME_Q4_0, SYNOP_GGUF_SCHEME_Q4_K, SYNOP_GGUF_SCHEME_Q6_K,
+    SYNOP_GGUF_SCHEME_Q8_0, synop_compute_fp8_scaled_linear,
+    synop_compute_fused_residual_rmsnorm, synop_compute_fused_silu_mul,
+    synop_compute_gguf_dequantize, synop_compute_gguf_linear, synop_compute_gguf_pack_q4_k,
+    synop_compute_gguf_pack_q8_0, synop_compute_group_int4_linear, synop_compute_group_int4_pack,
+    synop_compute_quantize_fp8_e4m3,
 };
 
 pub use catalog::synop_compute_kernel_catalog;

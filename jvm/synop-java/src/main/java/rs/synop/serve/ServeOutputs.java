@@ -354,4 +354,67 @@ public final class ServeOutputs {
 
     /** Result from {@code synop_serve_pipeline_execute_tensor}. */
     public record PipelineExecuteResult(ResponseInfo info, int[] generatedTokens) {}
+
+    /** Matches {@code SynopServeCalibrationMetrics} (56 bytes). */
+    public record CalibrationMetrics(
+            long sampleCount,
+            double accuracy,
+            double meanConfidence,
+            double ece,
+            double mce,
+            double brierScore,
+            double nll
+    ) {
+        static CalibrationMetrics fromNative(MemorySegment seg) {
+            return new CalibrationMetrics(
+                    (long) NativeServe.VH_CM_SAMPLE_COUNT.get(seg, 0L),
+                    (double) NativeServe.VH_CM_ACCURACY.get(seg, 0L),
+                    (double) NativeServe.VH_CM_MEAN_CONFIDENCE.get(seg, 0L),
+                    (double) NativeServe.VH_CM_ECE.get(seg, 0L),
+                    (double) NativeServe.VH_CM_MCE.get(seg, 0L),
+                    (double) NativeServe.VH_CM_BRIER_SCORE.get(seg, 0L),
+                    (double) NativeServe.VH_CM_NLL.get(seg, 0L));
+        }
+    }
+
+    /** Matches {@code SynopServeDecisionSummary} (48 bytes). */
+    public record DecisionSummary(
+            long bestIndex,
+            double confidence,
+            double margin,
+            double entropy,
+            double normalizedEntropy,
+            double expectedScore
+    ) {
+        static DecisionSummary fromNative(MemorySegment seg) {
+            return new DecisionSummary(
+                    (long) NativeServe.VH_DS_BEST_INDEX.get(seg, 0L),
+                    (double) NativeServe.VH_DS_CONFIDENCE.get(seg, 0L),
+                    (double) NativeServe.VH_DS_MARGIN.get(seg, 0L),
+                    (double) NativeServe.VH_DS_ENTROPY.get(seg, 0L),
+                    (double) NativeServe.VH_DS_NORMALIZED_ENTROPY.get(seg, 0L),
+                    (double) NativeServe.VH_DS_EXPECTED_SCORE.get(seg, 0L));
+        }
+    }
+
+    /** Result from {@code synop_serve_score_decision_candidates}. */
+    public record DecisionScoreResult(double[] probabilities, DecisionSummary summary) {}
+
+    /** Matches {@code SynopServeEscalationResult} (32 bytes). */
+    public record EscalationResult(
+            boolean fastAccepted,
+            int reasonBits,
+            double confidence,
+            double margin,
+            double normalizedEntropy
+    ) {
+        static EscalationResult fromNative(MemorySegment seg) {
+            return new EscalationResult(
+                    ((byte) NativeServe.VH_ER_FAST_ACCEPTED.get(seg, 0L)) != 0,
+                    Byte.toUnsignedInt((byte) NativeServe.VH_ER_REASON_BITS.get(seg, 0L)),
+                    (double) NativeServe.VH_ER_CONFIDENCE.get(seg, 0L),
+                    (double) NativeServe.VH_ER_MARGIN.get(seg, 0L),
+                    (double) NativeServe.VH_ER_NORMALIZED_ENTROPY.get(seg, 0L));
+        }
+    }
 }

@@ -9,7 +9,11 @@ import rs.synop.nativeabi.NativeCore;
 import rs.synop.nativeabi.NativeServe;
 import rs.synop.safety.SynopResult;
 import rs.synop.safety.SynopStatus;
+import rs.synop.serve.ServeOutputs.CalibrationMetrics;
 import rs.synop.serve.ServeOutputs.CoalescedPageRun;
+import rs.synop.serve.ServeOutputs.DecisionScoreResult;
+import rs.synop.serve.ServeOutputs.DecisionSummary;
+import rs.synop.serve.ServeOutputs.EscalationResult;
 
 /**
  * Idiomatic Java 23 facade for SynOP Layer 5 Pure Inference Serving Engine
@@ -176,6 +180,135 @@ public final class Serve {
                 return SynopResult.fromNativeError(status);
             }
             return SynopResult.ok(ServeCatalog.fromNative(out));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    // =========================================================================
+    // 8. Calibrated Decision Scoring, Statistical Calibration & Escalation Gate
+    // =========================================================================
+
+    public static SynopResult<DecisionScoreResult> scoreDecisionCandidates(
+            double[] rawLogScores, double temperature, double[] ordinalLevels) {
+        if (rawLogScores != null
+                && ordinalLevels != null
+                && ordinalLevels.length != rawLogScores.length) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "ordinalLevels length must match rawLogScores length");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long n = rawLogScores == null ? 0L : rawLogScores.length;
+            MemorySegment scoresSeg = (rawLogScores == null || rawLogScores.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_DOUBLE, rawLogScores);
+            MemorySegment ordSeg = (ordinalLevels == null || ordinalLevels.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_DOUBLE, ordinalLevels);
+            MemorySegment outProbs = n > 0L
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, n)
+                    : MemorySegment.NULL;
+            MemorySegment outSummary = arena.allocate(NativeServe.DECISION_SUMMARY_LAYOUT);
+            int status = (int) NativeServe.SYNOP_SERVE_SCORE_DECISION_CANDIDATES.invokeExact(
+                    scoresSeg, n, temperature, ordSeg, outProbs, outSummary);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            double[] probs = n == 0L ? new double[0] : outProbs.toArray(ValueLayout.JAVA_DOUBLE);
+            return SynopResult.ok(new DecisionScoreResult(probs, DecisionSummary.fromNative(outSummary)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<CalibrationMetrics> computeCalibrationMetrics(
+            double[] probsFlat,
+            long numSamples,
+            long numClasses,
+            long[] targets,
+            long numBins) {
+        if (probsFlat != null && targets != null) {
+            if (numSamples < 0L || numClasses < 0L
+                    || (numClasses > 0L && numSamples > Long.MAX_VALUE / numClasses)
+                    || numSamples * numClasses != probsFlat.length
+                    || targets.length != numSamples) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG,
+                        "computeCalibrationMetrics shape mismatch");
+            }
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment probsSeg = (probsFlat == null || probsFlat.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_DOUBLE, probsFlat);
+            MemorySegment targetsSeg = (targets == null || targets.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_LONG, targets);
+            MemorySegment outMetrics = arena.allocate(NativeServe.CALIBRATION_METRICS_LAYOUT);
+            int status = (int) NativeServe.SYNOP_SERVE_COMPUTE_CALIBRATION_METRICS.invokeExact(
+                    probsSeg, numSamples, numClasses, targetsSeg, numBins, outMetrics);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(CalibrationMetrics.fromNative(outMetrics));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Double> fitTemperatureNewton(
+            double[] logitsFlat,
+            long numSamples,
+            long numClasses,
+            long[] targets,
+            long maxIters) {
+        if (logitsFlat != null && targets != null) {
+            if (numSamples < 0L || numClasses < 0L
+                    || (numClasses > 0L && numSamples > Long.MAX_VALUE / numClasses)
+                    || numSamples * numClasses != logitsFlat.length
+                    || targets.length != numSamples) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG,
+                        "fitTemperatureNewton shape mismatch");
+            }
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment logitsSeg = (logitsFlat == null || logitsFlat.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_DOUBLE, logitsFlat);
+            MemorySegment targetsSeg = (targets == null || targets.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_LONG, targets);
+            MemorySegment outTemp = arena.allocate(ValueLayout.JAVA_DOUBLE);
+            int status = (int) NativeServe.SYNOP_SERVE_FIT_TEMPERATURE_NEWTON.invokeExact(
+                    logitsSeg, numSamples, numClasses, targetsSeg, maxIters, outTemp);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(outTemp.get(ValueLayout.JAVA_DOUBLE, 0L));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<EscalationResult> evaluateEscalationGate(
+            double[] probs,
+            double minConfidence,
+            double minMargin,
+            double maxNormalizedEntropy) {
+        try (Arena arena = Arena.ofConfined()) {
+            long n = probs == null ? 0L : probs.length;
+            MemorySegment probsSeg = (probs == null || probs.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_DOUBLE, probs);
+            MemorySegment outResult = arena.allocate(NativeServe.ESCALATION_RESULT_LAYOUT);
+            int status = (int) NativeServe.SYNOP_SERVE_EVALUATE_ESCALATION_GATE.invokeExact(
+                    probsSeg, n, minConfidence, minMargin, maxNormalizedEntropy, outResult);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(EscalationResult.fromNative(outResult));
         } catch (Throwable t) {
             throw NativeCore.wrapThrowable(t);
         }

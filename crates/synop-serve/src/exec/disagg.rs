@@ -365,14 +365,14 @@ impl Sha256State {
                 .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
-        for i in 0..64 {
+        for (i, &wi) in w.iter().enumerate() {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
             let temp1 = hh
                 .wrapping_add(s1)
                 .wrapping_add(ch)
                 .wrapping_add(Self::K[i])
-                .wrapping_add(w[i]);
+                .wrapping_add(wi);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let temp2 = s0.wrapping_add(maj);
@@ -510,13 +510,13 @@ impl TcpKvFrameHeader {
         buf[21] = self.v_dtype;
         buf[22] = self.k_rank;
         buf[23] = self.v_rank;
-        for i in 0..4 {
+        for (i, dim) in self.k_dims.iter().enumerate() {
             let off = 24 + i * 8;
-            buf[off..off + 8].copy_from_slice(&self.k_dims[i].to_le_bytes());
+            buf[off..off + 8].copy_from_slice(&dim.to_le_bytes());
         }
-        for i in 0..4 {
+        for (i, dim) in self.v_dims.iter().enumerate() {
             let off = 56 + i * 8;
-            buf[off..off + 8].copy_from_slice(&self.v_dims[i].to_le_bytes());
+            buf[off..off + 8].copy_from_slice(&dim.to_le_bytes());
         }
         buf[88..92].copy_from_slice(&self.k_byte_len.to_le_bytes());
         buf[92..96].copy_from_slice(&self.v_byte_len.to_le_bytes());

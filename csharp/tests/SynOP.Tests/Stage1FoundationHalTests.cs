@@ -48,9 +48,9 @@ namespace SynOP.Tests
         [Fact]
         public void FoundationDTypeQuantBitPackedAndPhiloxRng()
         {
-            Assert.Equal((nuint)33, DType.Count());
+            Assert.Equal((nuint)34, DType.Count());
             string[] allNames = DType.AllNames().Unwrap();
-            Assert.Equal(33, allNames.Length);
+            Assert.Equal(34, allNames.Length);
             Assert.Contains("float32", allNames);
             Assert.Contains("bfloat16", allNames);
 

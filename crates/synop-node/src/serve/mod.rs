@@ -21,6 +21,7 @@ mod kv_cache;
 mod scheduler;
 mod disagg_spec;
 mod engine_catalog;
+mod decision;
 
 pub use sampling::{
     serve_monotonic_now_ns, NativeSamplingParams, NativeStopCriteriaEvaluator, SampledTokenInfo,
@@ -49,4 +50,9 @@ pub use disagg_spec::{
 pub use engine_catalog::{
     ServingResponseInfo, NativePipelineRegistry, NativeServingEngine, KvLayerTelemetryRecInfo,
     NativeBoundedTelemetryRing, ServeEnumCatalogInfo, serve_enum_catalog,
+};
+pub use decision::{
+    DecisionScoreInfo, CalibrationMetricsInfo, EscalationGateResult,
+    serve_score_decision_candidates, serve_compute_calibration_metrics,
+    serve_fit_temperature_newton, serve_evaluate_escalation_gate,
 };

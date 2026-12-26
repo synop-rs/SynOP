@@ -9,6 +9,7 @@
 
 mod objectives;
 mod diffusion_classic;
+mod calibrated_masked;
 
 pub use objectives::{
     rl_grpo_advantages,
@@ -63,4 +64,13 @@ pub use diffusion_classic::{
     ReplayBatchObj,
     NativeUniformReplayBuffer,
     NativePrioritizedReplayBuffer,
+};
+pub use calibrated_masked::{
+    CalibratedLossResult,
+    MaskedPolicyLossResult,
+    rl_calibrated_decision_loss,
+    rl_rlcd_reward,
+    rl_ppo_clip_loss_masked,
+    rl_cispo_loss_masked,
+    rl_gspo_loss_masked,
 };

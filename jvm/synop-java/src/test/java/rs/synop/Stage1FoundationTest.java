@@ -65,9 +65,9 @@ final class Stage1FoundationTest {
 
     @Test
     void scalarDTypeIntrospectionCastAndCategory() {
-        assertEquals(33L, DType.count());
+        assertEquals(34L, DType.count());
         List<String> allNames = DType.allNames().unwrap();
-        assertEquals(33, allNames.size());
+        assertEquals(34, allNames.size());
         assertTrue(allNames.contains("float32"));
         assertTrue(allNames.contains("bfloat16"));
         assertTrue(allNames.contains("float8_e4m3fn"));

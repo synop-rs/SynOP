@@ -4,6 +4,7 @@
 //! - Lock-free 256-bucket HDR latency histogram (`LockFreeHdrHistogram`) & `TokenBudgetPlanner`
 
 mod composable_kv;
+mod decision;
 mod engine_catalog;
 mod kv_scheduler;
 mod sampling_cache;
@@ -122,6 +123,10 @@ pub fn register_serve_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> Py
     m.add_function(wrap_pyfunction!(apply_no_repeat_ngram, &m)?)?;
     m.add_function(wrap_pyfunction!(monotonic_now_ns, &m)?)?;
     m.add_function(wrap_pyfunction!(serve_enum_catalog, &m)?)?;
+    m.add_function(wrap_pyfunction!(decision::score_decision_candidates, &m)?)?;
+    m.add_function(wrap_pyfunction!(decision::compute_calibration_metrics, &m)?)?;
+    m.add_function(wrap_pyfunction!(decision::fit_temperature_newton, &m)?)?;
+    m.add_function(wrap_pyfunction!(decision::evaluate_escalation_gate, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

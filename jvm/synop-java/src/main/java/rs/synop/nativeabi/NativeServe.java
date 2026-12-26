@@ -10,7 +10,7 @@ import java.lang.invoke.VarHandle;
 
 /**
  * Exact Panama FFM struct layouts and downcall {@link MethodHandle} bindings for
- * {@code cpp/include/synop/synop_c_serve.h} (23 C99 POD structs, 149 functions).
+ * {@code cpp/include/synop/synop_c_serve.h} (26 C99 POD structs, 153 functions).
  */
 public final class NativeServe {
     private NativeServe() {}
@@ -46,6 +46,11 @@ public final class NativeServe {
     public static final int SYNOP_SERVE_PIPELINE_WORLD_ROLLOUT = 4;
     public static final int SYNOP_SERVE_PIPELINE_REALTIME_CONTROL = 5;
     public static final int SYNOP_SERVE_PIPELINE_CUSTOM = 6;
+
+    public static final int SYNOP_SERVE_ESCALATE_LOW_CONFIDENCE = 1 << 0;
+    public static final int SYNOP_SERVE_ESCALATE_NARROW_MARGIN = 1 << 1;
+    public static final int SYNOP_SERVE_ESCALATE_HIGH_ENTROPY = 1 << 2;
+    public static final int SYNOP_SERVE_ESCALATE_HIGH_ORDINAL_DISPERSION = 1 << 3;
 
     // =========================================================================
     // C99 POD Struct Layouts (23/23 verified against SYNOP_STATIC_ASSERT)
@@ -595,6 +600,73 @@ public final class NativeServe {
             CATALOG_INFO_LAYOUT.varHandle(PathElement.groupElement("serving_attn_strategy_count"));
     public static final VarHandle VH_CAT_PUB_USE_SYMBOL_COUNT =
             CATALOG_INFO_LAYOUT.varHandle(PathElement.groupElement("pub_use_symbol_count"));
+
+    /** {@code SynopServeCalibrationMetrics}: 56 bytes, align 8. */
+    public static final StructLayout CALIBRATION_METRICS_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_LONG.withName("sample_count"),
+            ValueLayout.JAVA_DOUBLE.withName("accuracy"),
+            ValueLayout.JAVA_DOUBLE.withName("mean_confidence"),
+            ValueLayout.JAVA_DOUBLE.withName("ece"),
+            ValueLayout.JAVA_DOUBLE.withName("mce"),
+            ValueLayout.JAVA_DOUBLE.withName("brier_score"),
+            ValueLayout.JAVA_DOUBLE.withName("nll"));
+
+    public static final VarHandle VH_CM_SAMPLE_COUNT =
+            CALIBRATION_METRICS_LAYOUT.varHandle(PathElement.groupElement("sample_count"));
+    public static final VarHandle VH_CM_ACCURACY =
+            CALIBRATION_METRICS_LAYOUT.varHandle(PathElement.groupElement("accuracy"));
+    public static final VarHandle VH_CM_MEAN_CONFIDENCE =
+            CALIBRATION_METRICS_LAYOUT.varHandle(PathElement.groupElement("mean_confidence"));
+    public static final VarHandle VH_CM_ECE =
+            CALIBRATION_METRICS_LAYOUT.varHandle(PathElement.groupElement("ece"));
+    public static final VarHandle VH_CM_MCE =
+            CALIBRATION_METRICS_LAYOUT.varHandle(PathElement.groupElement("mce"));
+    public static final VarHandle VH_CM_BRIER_SCORE =
+            CALIBRATION_METRICS_LAYOUT.varHandle(PathElement.groupElement("brier_score"));
+    public static final VarHandle VH_CM_NLL =
+            CALIBRATION_METRICS_LAYOUT.varHandle(PathElement.groupElement("nll"));
+
+    /** {@code SynopServeDecisionSummary}: 48 bytes, align 8. */
+    public static final StructLayout DECISION_SUMMARY_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_LONG.withName("best_index"),
+            ValueLayout.JAVA_DOUBLE.withName("confidence"),
+            ValueLayout.JAVA_DOUBLE.withName("margin"),
+            ValueLayout.JAVA_DOUBLE.withName("entropy"),
+            ValueLayout.JAVA_DOUBLE.withName("normalized_entropy"),
+            ValueLayout.JAVA_DOUBLE.withName("expected_score"));
+
+    public static final VarHandle VH_DS_BEST_INDEX =
+            DECISION_SUMMARY_LAYOUT.varHandle(PathElement.groupElement("best_index"));
+    public static final VarHandle VH_DS_CONFIDENCE =
+            DECISION_SUMMARY_LAYOUT.varHandle(PathElement.groupElement("confidence"));
+    public static final VarHandle VH_DS_MARGIN =
+            DECISION_SUMMARY_LAYOUT.varHandle(PathElement.groupElement("margin"));
+    public static final VarHandle VH_DS_ENTROPY =
+            DECISION_SUMMARY_LAYOUT.varHandle(PathElement.groupElement("entropy"));
+    public static final VarHandle VH_DS_NORMALIZED_ENTROPY =
+            DECISION_SUMMARY_LAYOUT.varHandle(PathElement.groupElement("normalized_entropy"));
+    public static final VarHandle VH_DS_EXPECTED_SCORE =
+            DECISION_SUMMARY_LAYOUT.varHandle(PathElement.groupElement("expected_score"));
+
+    /** {@code SynopServeEscalationResult}: 32 bytes, align 8. */
+    public static final StructLayout ESCALATION_RESULT_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_BYTE.withName("fast_accepted"),
+            ValueLayout.JAVA_BYTE.withName("reason_bits"),
+            MemoryLayout.paddingLayout(6),
+            ValueLayout.JAVA_DOUBLE.withName("confidence"),
+            ValueLayout.JAVA_DOUBLE.withName("margin"),
+            ValueLayout.JAVA_DOUBLE.withName("normalized_entropy"));
+
+    public static final VarHandle VH_ER_FAST_ACCEPTED =
+            ESCALATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("fast_accepted"));
+    public static final VarHandle VH_ER_REASON_BITS =
+            ESCALATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("reason_bits"));
+    public static final VarHandle VH_ER_CONFIDENCE =
+            ESCALATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("confidence"));
+    public static final VarHandle VH_ER_MARGIN =
+            ESCALATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("margin"));
+    public static final VarHandle VH_ER_NORMALIZED_ENTROPY =
+            ESCALATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("normalized_entropy"));
 
     // =========================================================================
     // 1. Monotonic Clock & Sampling / Constrained Decoding (27 functions)
@@ -1805,4 +1877,52 @@ public final class NativeServe {
     public static final MethodHandle SYNOP_SERVE_CATALOG = SynopNativeLib.downcall(
             "synop_serve_catalog",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 8. Calibrated Decision Scoring, Statistical Calibration & Escalation Gate (4 functions)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_SERVE_SCORE_DECISION_CANDIDATES = SynopNativeLib.downcall(
+            "synop_serve_score_decision_candidates",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_SERVE_COMPUTE_CALIBRATION_METRICS = SynopNativeLib.downcall(
+            "synop_serve_compute_calibration_metrics",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_SERVE_FIT_TEMPERATURE_NEWTON = SynopNativeLib.downcall(
+            "synop_serve_fit_temperature_newton",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_SERVE_EVALUATE_ESCALATION_GATE = SynopNativeLib.downcall(
+            "synop_serve_evaluate_escalation_gate",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS));
 }

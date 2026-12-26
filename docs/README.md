@@ -5,8 +5,8 @@ Welcome to the official documentation for **SynOP** — a pure-Rust, multi-hardw
 SynOP is organized as a **22-crate acyclic Rust workspace** built around three engineering guarantees:
 
 1. **Compile-Time & Runtime Elimination of NULL / NaN / Inf Bugs**: `#![forbid(unsafe_code)]` across pure-Rust core crates, zero production `.unwrap()`, `DeviceAddr(NonZeroU64)`, domain numeric newtypes (`FiniteF32`, `PositiveF32`, `LogProbF32`), zero-byte phantom typestate `TypedTensor<Finite | MaskSafe | Unverified>`, and affine `VerifiedGrads<'a>`.
-2. **SynOP Central Hub Cross-Framework Interoperability (`synop-translate`)**: Hub-and-Spoke architecture (`N -> SynOP Canonical Hub -> N`) bridging PyTorch, HuggingFace `transformers`, JAX (`flax.linen`, `flax.nnx`, pure JAX), and SynOP Rust/Python — with both **Canonical IR + Live Oracle Certification** for static models and **Surgical AST Source Rewriting** for dynamic control-flow code (`if`/`for`/`while`/KV-cache/MoE).
-3. **100% Polyglot Native Parity**: A single pure-Rust engine exposed across **6 host languages** (**Rust, Python, TypeScript, C99/C++20, C#, Java/Kotlin**) and **4 deployment targets** (**Unreal Engine 5.3+**, **Unity Mono/IL2CPP UPM**, **Android JNI/AAR**, **iOS `cinterop` XCFramework**) with **1,759 / 1,759** C99 FFI symbols, **179 / 179** fixed-layout PODs, **20 / 20** live callback-bridged RL trainers, and 6-language **`synop-translate`** parity.
+2. **SynOP Central Hub Cross-Framework Interoperability (`synop-translate`)**: Hub-and-Spoke architecture (`N -> SynOP Canonical Hub -> N`) bridging PyTorch, HuggingFace `transformers` (20 `config.json` families), JAX (`flax.linen`, `flax.nnx`, pure JAX), and SynOP Rust/Python — with both **Canonical IR + Live Oracle Certification** for static models and **Surgical AST Source Rewriting** for dynamic control-flow code (`if`/`for`/`while`/KV-cache/MoE).
+3. **Polyglot Native Parity Across 7 Host Languages**: A single pure-Rust engine exposed across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#, Java/Kotlin, Go**) and **4 deployment targets** (**Unreal Engine 5.3+**, **Unity Mono/IL2CPP UPM**, **Android JNI/AAR**, **iOS `cinterop` XCFramework**) with **1,836** C99 FFI symbols, **184** fixed-layout PODs, **23** live post-training & RL trainers, **163** Go cgo API symbols, and **`synop-translate`** Hub parity.
 
 ---
 
@@ -18,31 +18,32 @@ Regenerate all developer site pages and zero-drift AI artifacts directly from so
 
 | Artifact | Audience | Description |
 | :--- | :--- | :--- |
-| [docs/site/index.html](site/index.html) | Developers (Web) | Interactive Docs Website (dark/light mode, `Ctrl/Cmd+K` search, 6-language quickstarts, 1,759-symbol API/FFI Explorer, auto-deployed to GitHub Pages) |
-| [docs/dist/SynOP-Handbook.html](dist/SynOP-Handbook.html) | Developers (Offline / PDF) | Self-contained single-file reference handbook ready for offline reading or browser Print → PDF |
+| [docs/site/index.html](site/index.html) | Developers (Web) | Interactive Docs Website (dark/light mode, `Ctrl/Cmd+K` search, 7-language quickstarts, 1,836-symbol C99 FFI / 9,577-symbol API Explorer, auto-deployed to GitHub Pages) |
+| [SynOP-Handbook.html](dist/SynOP-Handbook.html) | Developers (Offline / PDF) | Self-contained single-file reference handbook ready for offline reading or browser Print → PDF |
 | [llms.txt](../llms.txt) | AI Agents (`llmstxt.org`) | Concise top-level AI agent entry index |
-| [llms-full.txt](../llms-full.txt) | LLMs (Full Context) | Complete single-file LLM context combining all 8 guides, 22 crates, 20 RL trainers & 58 Hub rewrite rules |
-| [docs/dist/synop-api-catalog.json](dist/synop-api-catalog.json) | AI / Tooling (JSON) | Zero-drift machine-readable catalog extracted directly from source (22 crates, 63 core ops, 1,759 C99 FFI symbols, 179 PODs, 20 RL trainers, 58 rewrite ops) |
-| [docs/dist/synop-rag-chunks.jsonl](dist/synop-rag-chunks.jsonl) | RAG / Vector DBs | Section-level pre-chunked JSONL documentation with stable URLs & token estimates |
+| [llms-full.txt](../llms-full.txt) | LLMs (Full Context) | Complete single-file LLM context combining all 10 guides, concept guides, 22 crates, 23 trainers & 58 Hub rewrite rules |
+| [synop-api-catalog.json](dist/synop-api-catalog.json) | AI / Tooling (JSON) | Zero-drift machine-readable catalog extracted directly from source (22 crates, 63 core ops, 1,836 C99 FFI symbols, 184 PODs, 23 trainers, 58 rewrite ops) |
+| [synop-rag-chunks.jsonl](dist/synop-rag-chunks.jsonl) | RAG / Vector DBs | Section-level pre-chunked JSONL documentation with stable URLs & token estimates |
 
-### Developer Guides (`docs/guides/`)
+### Developer Guides (`docs/guides/`) & Core Concepts (`docs/concepts/`)
 
 | Guide | Scope | Key Modules & Crates |
 | :--- | :--- | :--- |
-| [01 — Getting Started & Build Matrix](guides/01-getting-started.md) | Toolchains, quickstart examples, build/test/packaging commands across all 6 languages & engines | All 22 crates, `maturin`, `npm`, `CMake`, `dotnet`, `Gradle` |
+| [01 — Getting Started & Build Matrix](guides/01-getting-started.md) | Toolchains, quickstart examples, build/test/packaging commands across all 7 host languages & engines | All 22 crates, `maturin`, `npm`, `CMake`, `dotnet`, `Gradle`, `go` |
 | [02 — Safety & Numeric Integrity](guides/02-safety-and-numeric-integrity.md) | Physical NULL exclusion, NaN/Inf type-level prevention, `TypedTensor<S>`, `DeviceNumericStatus`, `VerifiedGrads` | `synop-dtype`, `synop-hal`, `synop-compute`, `synop-nn` |
-| [03 — Core Stack: HAL, Compute, NN & Domains](guides/03-core-stack-compute-nn-domains.md) | 13-row OS PAL, FlashAttention 1–4, Quantization, Distributed Mesh/FSDP2, Tiered JIT, Autograd, NN, SNN, GNN, Vision, Audio, 3D | `synop-hal`, `synop-compute`, `synop-dist`, `synop-graph`, `synop-tensor`, `synop-io`, `synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d` |
-| [04 — Models & High-Throughput Serving](guides/04-models-and-serving.md) | 31+ built-in model families, tokenizers, Safetensors/GGUF v3 mmap, Continuous Batching, Paged KV, Prefix Radix Cache, Multi-LoRA, Speculative Decoding | `synop-model`, `synop-serve`, `synop-io` |
-| [05 — Universal RL & Post-Training](guides/05-universal-rl-and-post-training.md) | All 20 live RL/distillation trainers (LLM, Distillation, Diffusion/Flow, Video, Audio-LM, Control, World Models) and callback bridges | `synop-framework::rl` |
+| [03 — Core Stack: HAL, Compute, NN & Domains](guides/03-core-stack-compute-nn-domains.md) | 13-row OS PAL, FlashAttention 1–4, GGUF/Group-INT4/FP8 linear & fused decode micro-ops, Distributed Mesh/FSDP2, Tiered JIT, Autograd, NN, SNN, GNN, Vision, Audio, 3D | `synop-hal`, `synop-compute`, `synop-dist`, `synop-graph`, `synop-tensor`, `synop-io`, `synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d` |
+| [04 — Models & High-Throughput Serving](guides/04-models-and-serving.md) | 31+ built-in model families, Dynamic Block-Sparse Paged KV, Prefix Radix Cache, Multi-LoRA, `UnifiedRuntimeHub`, `CapturedGraphExec` buckets, `SKV1` TCP KV transfer & Calibrated Decision Runtime | `synop-model`, `synop-serve`, `synop-io` |
+| [05 — Universal RL & Post-Training](guides/05-universal-rl-and-post-training.md) | All 23 live post-training & RL trainers (RLVR, Agentic GRPO, MAPPO, Robotics Chunk PPO, RLCD, Alignment, Distillation, Diffusion/Video/Audio, Control) & masked surrogates | `synop-framework` |
 | [06 — Deep Diagnostics Suite](guides/06-deep-diagnostics-suite.md) | `JacobianLens` (exact Jacobi SVD + Hutchinson/Rayleigh-Ritz), 4-mode `GradientChecker` (incl. Richardson 4th & $O(1)$ Adjoint), `NormChecker`, `DiagnosticsSuite` (JSON/Markdown/SVG-HTML/Jupyter) | `synop-inspect` |
-| [07 — SynOP Central Hub Transpiler & Source Rewriter](guides/07-synop-central-hub-transpiler.md) | Hub-and-Spoke `SynopCanonicalModel`, `DialectVerifier`, 11 HF families, `WeightTranslator`, `HubOracle`, 7-target `CodeEmitter`, Hybrid `RewriteRegistry` & Surgical AST `SourceRewriter` | `synop-translate`, `python/synop/translate/` |
-| [08 — Polyglot Interop & Game/Mobile Engines](guides/08-polyglot-interop-and-engines.md) | Rust, Python (`PyO3`), TypeScript (`N-API v9`), C99/C++20, Unreal Engine 5.3+, C#/Unity UPM IL2CPP, Java 23 Panama FFM, Kotlin Multiplatform, Android AAR, iOS XCFramework | `synop-ffi`, `synop-node`, `src/python/`, `cpp/`, `csharp/`, `unity/`, `unreal/`, `jvm/`, `ios/` |
+| [07 — SynOP Central Hub Transpiler & Source Rewriter](guides/07-synop-central-hub-transpiler.md) | Hub-and-Spoke `SynopCanonicalModel`, `DialectVerifier`, 20 HF families, `WeightTranslator`, `HubOracle`, 7-target `CodeEmitter`, Hybrid `RewriteRegistry` & Surgical AST `SourceRewriter` | `synop-translate`, `python/synop/translate/` |
+| [08 — Polyglot Interop & Game/Mobile Engines](guides/08-polyglot-interop-and-engines.md) | Rust, Python (`PyO3`), TypeScript (`N-API v9`), C99/C++20, Unreal Engine 5.3+, C#/Unity UPM IL2CPP, Java 23 Panama FFM, Kotlin Multiplatform, Go (`cgo`), Android AAR, iOS XCFramework | `synop-ffi`, `synop-node`, `src/python/`, `cpp/`, `csharp/`, `unity/`, `unreal/`, `jvm/`, `go/`, `ios/` |
 | [09 — What Is HAL? Hardware Abstraction Layer](guides/09-what-is-hal-and-hardware-abstraction.md) | Runtime `dlopen` OS PAL, zero-NULL `DeviceBacking`, CPU/CUDA/ROCm/Metal/Vulkan/TPU & OOT NPU | `synop-hal` |
 | [10 — Model I/O (GGUF & Safetensors), HF Accelerate & Benchmarks](guides/10-model-io-hf-acceleration-and-benchmarks.md) | Primary **GGUF** & **Safetensors** I/O (subordinate `.pt`/`.pth`/`.bin`/`.h5` import), `synop.accelerate`, hardware-agnostic `accel()`, 470+ PyTorch APIs, CPU thread control & 7-Gen NVIDIA HW benchmarks | `synop-io`, `python/synop/hf_loader.py`, `python/synop/accelerate.py`, `python/synop/ops/` |
+| [Concept — Calibrated System-1 Decisions & RLCD](concepts/calibrated-decisions-and-rlcd.md) | `CandidateSuffixTrie`, `DecisionPrimitive` (`Binary`/`Choice`/`OrdinalScore`), `ECE`/`MCE`/`Brier`/`NLL`, Newton-Raphson `TemperatureScaler`, `EscalationPolicy`, `ProperScoringRule`, `tree_path_calibrated_step` | `synop-serve::exec::decision`, `synop-framework::rl::calibrated_decision` |
 
 ### Architecture & UML Reference (`docs/architecture/`)
 
-For formal system invariants (`INV-1`..`INV-9`), Architecture Decision Records (`ADR-001`..`ADR-019`), CI governance gates (`GATE-01`..`GATE-10`), and **371 PlantUML diagrams** across Architecture, Deployment, Component, Object, Sequence, and Class views:
+For formal system invariants (`INV-1`..`INV-9`), Architecture Decision Records (`ADR-001`..`ADR-019`), CI governance gates (`GATE-01`..`GATE-10`), and **372 PlantUML diagrams** across Architecture, Deployment, Component, Object, Sequence, and Class views:
 
 - [Architecture Documentation Index](architecture/README.md)
 - [00 — System Constitution & ADRs](architecture/00-constitution.md)
@@ -106,7 +107,7 @@ flowchart TD
     subgraph L456["Layers 4–6 — Models, Serving & Universal RL"]
         MOD["synop-model"]
         SRV["synop-serve"]
-        FW["synop-framework (20 Live RL Trainers)"]
+        FW["synop-framework (23 Live Trainers & RLCD)"]
         MOD --> NN
         SRV --> MOD
         FW --> NN
@@ -115,7 +116,7 @@ flowchart TD
 
     subgraph Interop["Interop Axes 1 & 2"]
         TR["synop-translate (Central Hub Transpiler)"]
-        FFI["synop-ffi (1,759 C99 Symbols, 179 PODs)"]
+        FFI["synop-ffi (1,836 C99 Symbols, 184 PODs)"]
         NODE["synop-node (Node-API v9)"]
         FAC["synop (Root Facade + PyO3)"]
         TR --> MOD
@@ -135,4 +136,5 @@ flowchart TD
 - **Migrating models between PyTorch, HuggingFace, JAX/Flax, and SynOP?** Read [07 — SynOP Central Hub Transpiler & Source Rewriter](guides/07-synop-central-hub-transpiler.md).
 - **Debugging gradients, Jacobians, or training stability?** Read [06 — Deep Diagnostics Suite](guides/06-deep-diagnostics-suite.md).
 - **Training RL / RLVR / Diffusion / Video / Audio-LM / Control policies?** Read [05 — Universal RL & Post-Training](guides/05-universal-rl-and-post-training.md).
-- **Embedding SynOP in C++, Unreal Engine 5, Unity, Android, iOS, or TypeScript?** Read [08 — Polyglot Interop & Game/Mobile Engines](guides/08-polyglot-interop-and-engines.md).
+- **Building System-1 calibrated classifiers, escalators, or RLCD trainers?** Read [Calibrated System-1 Decisions & RLCD](concepts/calibrated-decisions-and-rlcd.md).
+- **Embedding SynOP in C++, Unreal Engine 5, Unity, Android, iOS, Go, or TypeScript?** Read [08 — Polyglot Interop & Game/Mobile Engines](guides/08-polyglot-interop-and-engines.md).

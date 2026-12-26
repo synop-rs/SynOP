@@ -81,8 +81,8 @@ impl GraphExecutor {
         Self::compile_prepared(ctx, graph, pass_report, false)
     }
 
-    /// Compiles `graph` with Phase J1 generalized DAG subgraph fusion (`optimize_graph_general`)
-    /// + Phase J2 native `x86_64` AVX2+FMA W^X CPU JIT pre-compilation & `PointsToAliasDb`
+    /// Compiles `graph` with generalized DAG subgraph fusion (`optimize_graph_general`)
+    /// and native `x86_64` AVX2+FMA W^X CPU JIT pre-compilation & `PointsToAliasDb`
     /// hazard verification.
     pub fn compile_jit(
         ctx: Arc<ComputeContext>,

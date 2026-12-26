@@ -201,6 +201,7 @@ impl ServingComboSpec {
     }
 
     /// Parses a string mode + codec pair into a validated [`ServingComboSpec`].
+    #[allow(clippy::too_many_arguments)]
     pub fn from_names(
         mode_name: &str,
         codec_name: &str,

@@ -16,6 +16,7 @@ import rs.synop.compute.ComputeKernelCatalog;
 import rs.synop.compute.ComputeOps.ActivationOp;
 import rs.synop.compute.ComputeOps.BinaryOp;
 import rs.synop.compute.ComputeOps.CmpOp;
+import rs.synop.compute.ComputeOps.GgufScheme;
 import rs.synop.compute.ComputeOps.InterpolateMode;
 import rs.synop.compute.ComputeOps.LossReduction;
 import rs.synop.compute.ComputeOps.PadMode;
@@ -25,7 +26,10 @@ import rs.synop.compute.ComputeOutputs.BatchNorm2dOutput;
 import rs.synop.compute.ComputeOutputs.BinaryBwdOutput;
 import rs.synop.compute.ComputeOutputs.ConvBwdOutput;
 import rs.synop.compute.ComputeOutputs.FlashAttnOutput;
+import rs.synop.compute.ComputeOutputs.Fp8QuantizedWeight;
+import rs.synop.compute.ComputeOutputs.FusedResidualRmsNormOutput;
 import rs.synop.compute.ComputeOutputs.GatedBwdOutput;
+import rs.synop.compute.ComputeOutputs.GroupInt4PackedWeight;
 import rs.synop.compute.ComputeOutputs.GumbelSample;
 import rs.synop.compute.ComputeOutputs.LayerNormOutput;
 import rs.synop.compute.ComputeOutputs.LifStepOutput;
@@ -570,5 +574,94 @@ final class Stage2ComputeTest {
         assertTrue(catalog.typedTensorFiniteBytes() > 0);
         assertTrue(catalog.typedTensorMaskSafeBytes() > 0);
         assertTrue(catalog.cachingAllocatorBytes() > 0);
+    }
+
+    @Test
+    void fp8FusedDecodeGgufAndGroupInt4WorkLive() {
+        long[] dims2x256 = {2L, 256L};
+        float[] wData = new float[512];
+        float[] xData = new float[512];
+        for (int i = 0; i < 512; i++) {
+            wData[i] = ((i % 37) - 18) * 0.05f;
+            xData[i] = ((i % 19) - 9) * 0.03f;
+        }
+        float[] biasData = {0.25f, -0.5f};
+        float[] ones256 = new float[256];
+        for (int i = 0; i < 256; i++) {
+            ones256[i] = 1.0f;
+        }
+
+        try (Tensor w = Tensor.fromF32Finite(wData, dims2x256).unwrap();
+             Tensor x = Tensor.fromF32Finite(xData, dims2x256).unwrap();
+             Tensor bias = Tensor.fromF32Finite(biasData, new long[] {2L}).unwrap();
+             Tensor gamma = Tensor.fromF32Finite(ones256, new long[] {256L}).unwrap()) {
+
+            // 1-2. FP8 E4M3 quantize + scaled linear
+            try (Fp8QuantizedWeight qFp8 = Compute.quantizeFp8E4M3(w, true).unwrap();
+                 Tensor yNoBias = Compute.fp8ScaledLinear(x, qFp8.weightFp8(), qFp8.scale(), false, null).unwrap();
+                 Tensor yBias = Compute.fp8ScaledLinear(x, qFp8.weightFp8(), qFp8.scale(), false, bias).unwrap()) {
+                assertTrue(yNoBias.assertFinite().isOk());
+                assertTrue(yBias.assertFinite().isOk());
+                float[] v0 = yNoBias.toF32Array().unwrap();
+                float[] v1 = yBias.toF32Array().unwrap();
+                assertEquals(4, v0.length);
+                assertEquals(0.25f, v1[0] - v0[0], 1e-4f);
+                assertEquals(-0.5f, v1[1] - v0[1], 1e-4f);
+            }
+            try (Fp8QuantizedWeight qFp8Tensor = Compute.quantizeFp8E4M3(w, false).unwrap()) {
+                assertEquals(1L, qFp8Tensor.scale().numel().unwrap());
+            }
+
+            // 3. Fused Residual + RMSNorm
+            try (FusedResidualRmsNormOutput fusedNorm = Compute.fusedResidualRmsNorm(x, w, gamma, 1e-6f).unwrap()) {
+                assertTrue(fusedNorm.residual().assertFinite().isOk());
+                assertTrue(fusedNorm.normed().assertFinite().isOk());
+                assertEquals(xData[0] + wData[0], fusedNorm.residual().toF32Array().unwrap()[0], 1e-5f);
+            }
+
+            // 4. Fused SiLU-Mul
+            try (Tensor siluMul = Compute.fusedSiluMul(x, w).unwrap()) {
+                assertTrue(siluMul.assertFinite().isOk());
+                float expected0 = (float) (xData[0] / (1.0 + Math.exp(-xData[0]))) * wData[0];
+                assertEquals(expected0, siluMul.toF32Array().unwrap()[0], 1e-5f);
+            }
+
+            // 5-7 & 10. GGUF Q4_K & Q8_0 pack + dequantize + linear
+            try (Tensor rawQ4k = Compute.ggufPackQ4K(w).unwrap();
+                 Tensor rawQ80 = Compute.ggufPackQ8_0(w).unwrap();
+                 Tensor dqQ80 = Compute.ggufDequantize(rawQ80, 2L, 256L, GgufScheme.Q8_0).unwrap();
+                 Tensor dqQ4k = Compute.ggufDequantize(rawQ4k, 2L, 256L, GgufScheme.Q4_K).unwrap();
+                 Tensor yQ4k = Compute.ggufLinear(x, rawQ4k, 2L, 256L, GgufScheme.Q4_K, null).unwrap();
+                 Tensor yQ80Bias = Compute.ggufLinear(x, rawQ80, 2L, 256L, GgufScheme.Q8_0, bias).unwrap()) {
+                assertTrue(dqQ80.assertFinite().isOk());
+                assertTrue(dqQ4k.assertFinite().isOk());
+                assertTrue(yQ4k.assertFinite().isOk());
+                assertTrue(yQ80Bias.assertFinite().isOk());
+                assertEquals(512L, dqQ80.numel().unwrap());
+                assertEquals(512L, dqQ4k.numel().unwrap());
+                assertEquals(4L, yQ4k.numel().unwrap());
+                assertEquals(4L, yQ80Bias.numel().unwrap());
+            }
+
+            // 8-9. Group-INT4 pack (asymmetric & symmetric) + linear
+            try (GroupInt4PackedWeight asym = Compute.groupInt4Pack(w, 64L, false).unwrap()) {
+                assertNotNull(asym.qzeros());
+                try (Tensor yAsym = Compute.groupInt4Linear(
+                        x, asym.qweight(), asym.scales(), asym.qzeros(), 64L, bias).unwrap()) {
+                    assertTrue(yAsym.assertFinite().isOk());
+                    assertEquals(4L, yAsym.numel().unwrap());
+                }
+            }
+            try (GroupInt4PackedWeight sym = Compute.groupInt4Pack(w, 64L, true).unwrap()) {
+                assertNull(sym.qzeros());
+                try (Tensor ySym = Compute.groupInt4Linear(
+                        x, sym.qweight(), sym.scales(), null, 64L, null).unwrap()) {
+                    assertTrue(ySym.assertFinite().isOk());
+                    assertEquals(4L, ySym.numel().unwrap());
+                }
+            }
+
+            assertTrue(Compute.fusedSiluMul(null, w).isErr());
+        }
     }
 }

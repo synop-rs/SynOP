@@ -8,7 +8,16 @@ use pyo3::types::PyDict;
 
 use synop_framework::distill::{audio_text_alignment_loss, dmd2_gan_critic_loss, dmd2_gan_generator_loss, dmd_regression_anchor_loss, dmd_score_matching_grad, fake_score_denoising_loss, opd_divergence_loss, opd_hybrid_advantage, refl_direct_reward_loss, scm_consistency_loss, video_temporal_consistency_loss, OpdDivergenceKind};
 use synop_framework::alignment::{bradley_terry_reward_loss, diffusion_dpo_loss, dpo_loss, kto_loss, orpo_loss, DpoLossKind};
-use synop_framework::rl::{cql_conservative_penalty, ddpo_flow_grpo_loss, double_dqn_huber_loss, dreamer_lambda_returns, grpo_loss, iql_expectile_loss, kl_divergence, monte_carlo_returns, n_step_td_targets, ppo_clip_loss, rvq_multi_codebook_grpo_loss, sac_actor_loss, sac_alpha_loss, sac_critic_loss, td3_actor_loss, world_dynamics_kl_loss, Action, AlignmentSpan, EnvTransition, GaeEstimator, GrpoGroupNormalizer, KlEstimator, PrioritizedReplayBuffer, ReplayBuffer, RlooEstimator, UniformReplayBuffer};
+use synop_framework::rl::{
+    calibrated_decision_loss, cispo_loss_masked, cql_conservative_penalty, ddpo_flow_grpo_loss,
+    double_dqn_huber_loss, dreamer_lambda_returns, grpo_loss, gspo_loss_masked, iql_expectile_loss,
+    kl_divergence, monte_carlo_returns, n_step_td_targets, ppo_clip_loss, ppo_clip_loss_masked,
+    rlcd_reward_from_outcome, rvq_multi_codebook_grpo_loss, sac_actor_loss, sac_alpha_loss,
+    sac_critic_loss, td3_actor_loss, world_dynamics_kl_loss, Action, AlignmentSpan,
+    CalibratedDecisionObjective, DecisionTarget, EnvTransition, GaeEstimator, GrpoGroupNormalizer,
+    KlEstimator, PolicyLossOutput, PrioritizedReplayBuffer, ProperScoringRule, ReplayBuffer,
+    RlooEstimator, UniformReplayBuffer,
+};
 use synop_framework::supervised::sft_masked_ce_loss;
 
 fn to_py_err<E: std::fmt::Display>(e: E) -> PyErr {
@@ -825,6 +834,343 @@ fn py_world_dynamics_kl_loss(
     world_dynamics_kl_loss(&post_log_probs, &prior_log_probs, free_bits).map_err(to_py_err)
 }
 
+fn parse_proper_scoring_rule(rule: &str) -> PyResult<ProperScoringRule> {
+    match rule.trim().to_ascii_lowercase().as_str() {
+        "log" | "log_score" | "nll" | "ce" => Ok(ProperScoringRule::LogScore),
+        "brier" | "brier_score" => Ok(ProperScoringRule::BrierScore),
+        "spherical" | "spherical_score" => Ok(ProperScoringRule::SphericalScore),
+        "hybrid" | "calibrated_hybrid" => Ok(ProperScoringRule::CalibratedHybrid {
+            log_weight: 0.5,
+            brier_weight: 0.5,
+            spherical_weight: 0.0,
+            margin_weight: 0.25,
+            margin: 1.0,
+        }),
+        other => Err(PyValueError::new_err(format!(
+            "unknown proper scoring rule '{other}' (expected 'log', 'brier', 'spherical', or 'hybrid')"
+        ))),
+    }
+}
+
+fn parse_loss_mask(mask: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<u8>>> {
+    let Some(obj) = mask else {
+        return Ok(None);
+    };
+    if obj.is_none() {
+        return Ok(None);
+    }
+    let iter = obj.try_iter()?;
+    let mut out = Vec::new();
+    for item in iter {
+        let elem = item?;
+        if elem.is_instance_of::<pyo3::types::PyBool>() {
+            let b: bool = elem.extract()?;
+            out.push(u8::from(b));
+        } else if let Ok(v) = elem.extract::<i64>() {
+            out.push(if v != 0 { 1 } else { 0 });
+        } else if let Ok(v) = elem.extract::<f64>() {
+            if !v.is_finite() {
+                return Err(PyValueError::new_err(
+                    "loss mask elements must be finite numbers or booleans",
+                ));
+            }
+            out.push(if v != 0.0 { 1 } else { 0 });
+        } else {
+            return Err(PyValueError::new_err(
+                "loss mask elements must be bool, int, or float",
+            ));
+        }
+    }
+    Ok(Some(out))
+}
+
+fn policy_loss_to_dict<'py>(
+    py: Python<'py>,
+    out: PolicyLossOutput,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("total_loss", out.total_loss)?;
+    d.set_item("policy_loss", out.policy_loss)?;
+    d.set_item("kl_loss", out.kl_loss)?;
+    d.set_item("entropy_bonus", out.entropy_bonus)?;
+    d.set_item("clip_fraction", out.clip_fraction)?;
+    d.set_item("approx_kl", out.approx_kl)?;
+    d.set_item("log_prob_grads", out.log_prob_grads)?;
+    Ok(d)
+}
+
+#[pyfunction]
+#[pyo3(signature = (candidate_logits, target_class, rule="hybrid", kl_coef=0.0, temperature=1.0, ref_logits=None))]
+fn py_calibrated_decision_loss<'py>(
+    py: Python<'py>,
+    candidate_logits: Vec<f64>,
+    target_class: usize,
+    rule: &str,
+    kl_coef: f64,
+    temperature: f64,
+    ref_logits: Option<Vec<f64>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let scoring_rule = parse_proper_scoring_rule(rule)?;
+    let objective = CalibratedDecisionObjective::new(scoring_rule)
+        .with_temperature(temperature)
+        .with_kl_coef(kl_coef);
+    let out = calibrated_decision_loss(
+        &candidate_logits,
+        ref_logits.as_deref(),
+        DecisionTarget::Hard(target_class),
+        &objective,
+    )
+    .map_err(to_py_err)?;
+    let d = PyDict::new(py);
+    d.set_item("total_loss", out.total_loss)?;
+    d.set_item("scoring_loss", out.scoring_loss)?;
+    d.set_item("nll", out.nll)?;
+    d.set_item("brier", out.brier)?;
+    d.set_item("spherical", out.spherical)?;
+    d.set_item("margin_loss", out.margin_loss)?;
+    d.set_item("kl_anchor", out.kl_anchor)?;
+    d.set_item("probs", out.probs)?;
+    d.set_item("d_logits", out.d_logits)?;
+    d.set_item("predicted_class", out.predicted_class)?;
+    d.set_item("confidence", out.confidence)?;
+    d.set_item("is_correct", out.is_correct)?;
+    Ok(d)
+}
+
+#[pyfunction]
+#[pyo3(signature = (probs, target_class, rule="brier"))]
+fn py_rlcd_reward(probs: Vec<f64>, target_class: usize, rule: &str) -> PyResult<f64> {
+    let scoring_rule = parse_proper_scoring_rule(rule)?;
+    Ok(rlcd_reward_from_outcome(&probs, target_class, scoring_rule))
+}
+
+#[pyfunction]
+#[pyo3(signature = (new_logp, old_logp, advantages, mask, clip_eps=0.2, entropy_coef=0.0, ref_logp=None, kl_coef=0.0, kl_kind="k3"))]
+#[allow(clippy::too_many_arguments)]
+fn py_ppo_clip_loss_masked<'py>(
+    py: Python<'py>,
+    new_logp: Vec<f32>,
+    old_logp: Vec<f32>,
+    advantages: Vec<f32>,
+    mask: Option<&Bound<'_, PyAny>>,
+    clip_eps: f64,
+    entropy_coef: f64,
+    ref_logp: Option<Vec<f32>>,
+    kl_coef: f64,
+    kl_kind: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mask_u8 = parse_loss_mask(mask)?;
+    let kl = parse_kl_kind(kl_kind)?;
+    let out = ppo_clip_loss_masked(
+        &new_logp,
+        &old_logp,
+        &advantages,
+        mask_u8.as_deref(),
+        clip_eps,
+        clip_eps,
+        entropy_coef,
+        ref_logp.as_deref(),
+        kl_coef,
+        kl,
+    )
+    .map_err(to_py_err)?;
+    policy_loss_to_dict(py, out)
+}
+
+#[pyfunction]
+#[pyo3(signature = (new_logp, old_logp, advantages, mask, clip_eps_low=0.2, clip_eps_high=0.2, ref_logp=None, kl_coef=0.0, kl_kind="k3"))]
+#[allow(clippy::too_many_arguments)]
+fn py_cispo_loss_masked<'py>(
+    py: Python<'py>,
+    new_logp: Vec<f32>,
+    old_logp: Vec<f32>,
+    advantages: Vec<f32>,
+    mask: Option<&Bound<'_, PyAny>>,
+    clip_eps_low: f64,
+    clip_eps_high: f64,
+    ref_logp: Option<Vec<f32>>,
+    kl_coef: f64,
+    kl_kind: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mask_u8 = parse_loss_mask(mask)?;
+    let kl = parse_kl_kind(kl_kind)?;
+    let out = cispo_loss_masked(
+        &new_logp,
+        &old_logp,
+        &advantages,
+        mask_u8.as_deref(),
+        clip_eps_low,
+        clip_eps_high,
+        ref_logp.as_deref(),
+        kl_coef,
+        kl,
+    )
+    .map_err(to_py_err)?;
+    policy_loss_to_dict(py, out)
+}
+
+#[pyfunction]
+#[pyo3(signature = (new_logp, old_logp, advantages, mask, seq_lens=None, clip_eps=0.2, ref_logp=None, kl_coef=0.0, kl_kind="k3"))]
+#[allow(clippy::too_many_arguments)]
+fn py_gspo_loss_masked<'py>(
+    py: Python<'py>,
+    new_logp: Vec<f32>,
+    old_logp: Vec<f32>,
+    advantages: Vec<f32>,
+    mask: Option<&Bound<'_, PyAny>>,
+    seq_lens: Option<Vec<usize>>,
+    clip_eps: f64,
+    ref_logp: Option<Vec<f32>>,
+    kl_coef: f64,
+    kl_kind: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mask_u8 = parse_loss_mask(mask)?;
+    let kl = parse_kl_kind(kl_kind)?;
+    let n = new_logp.len();
+
+    let lens = match seq_lens {
+        None => {
+            let out = gspo_loss_masked(
+                &new_logp,
+                &old_logp,
+                &advantages,
+                mask_u8.as_deref(),
+                clip_eps,
+                clip_eps,
+                ref_logp.as_deref(),
+                kl_coef,
+                kl,
+            )
+            .map_err(to_py_err)?;
+            return policy_loss_to_dict(py, out);
+        }
+        Some(v) => v,
+    };
+
+    if lens.is_empty() {
+        return Err(PyValueError::new_err("seq_lens must be non-empty"));
+    }
+    if lens.iter().any(|&l| l == 0) {
+        return Err(PyValueError::new_err("seq_lens entries must be > 0"));
+    }
+    let total_len: usize = lens.iter().sum();
+    if total_len != n {
+        return Err(PyValueError::new_err(format!(
+            "sum(seq_lens)={total_len} does not match new_logp length {n}"
+        )));
+    }
+    if old_logp.len() != n || advantages.len() != n {
+        return Err(PyValueError::new_err(format!(
+            "old_logp ({}) and advantages ({}) must match new_logp length ({n})",
+            old_logp.len(),
+            advantages.len()
+        )));
+    }
+    if let Some(ref m) = mask_u8 {
+        if m.len() != n {
+            return Err(PyValueError::new_err(format!(
+                "mask length {} does not match new_logp length {n}",
+                m.len()
+            )));
+        }
+    }
+    if let Some(ref r) = ref_logp {
+        if r.len() != n {
+            return Err(PyValueError::new_err(format!(
+                "ref_logp length {} does not match new_logp length {n}",
+                r.len()
+            )));
+        }
+    }
+
+    if lens.len() == 1 {
+        let out = gspo_loss_masked(
+            &new_logp,
+            &old_logp,
+            &advantages,
+            mask_u8.as_deref(),
+            clip_eps,
+            clip_eps,
+            ref_logp.as_deref(),
+            kl_coef,
+            kl,
+        )
+        .map_err(to_py_err)?;
+        return policy_loss_to_dict(py, out);
+    }
+
+    let mut total_loss_sum = 0.0_f64;
+    let mut policy_loss_sum = 0.0_f64;
+    let mut kl_loss_sum = 0.0_f64;
+    let mut entropy_bonus_sum = 0.0_f64;
+    let mut clip_fraction_sum = 0.0_f64;
+    let mut approx_kl_sum = 0.0_f64;
+    let mut active_seqs = 0usize;
+    let mut combined_grads = vec![0.0_f32; n];
+
+    let mut offset = 0usize;
+    for len in lens {
+        let end = offset + len;
+        let sub_mask = mask_u8.as_deref().map(|m| &m[offset..end]);
+        let sub_ref = ref_logp.as_deref().map(|r| &r[offset..end]);
+        let seq_active = match sub_mask {
+            Some(m) => m.iter().filter(|&&v| v != 0).count(),
+            None => len,
+        };
+        let out = gspo_loss_masked(
+            &new_logp[offset..end],
+            &old_logp[offset..end],
+            &advantages[offset..end],
+            sub_mask,
+            clip_eps,
+            clip_eps,
+            sub_ref,
+            kl_coef,
+            kl,
+        )
+        .map_err(to_py_err)?;
+        if seq_active > 0 {
+            active_seqs += 1;
+            total_loss_sum += out.total_loss;
+            policy_loss_sum += out.policy_loss;
+            kl_loss_sum += out.kl_loss;
+            entropy_bonus_sum += out.entropy_bonus;
+            clip_fraction_sum += out.clip_fraction;
+            approx_kl_sum += out.approx_kl;
+            combined_grads[offset..end].copy_from_slice(&out.log_prob_grads);
+        }
+        offset = end;
+    }
+
+    let merged = if active_seqs == 0 {
+        PolicyLossOutput {
+            total_loss: 0.0,
+            policy_loss: 0.0,
+            kl_loss: 0.0,
+            entropy_bonus: 0.0,
+            clip_fraction: 0.0,
+            approx_kl: 0.0,
+            log_prob_grads: combined_grads,
+        }
+    } else {
+        let inv_s = 1.0 / (active_seqs as f64);
+        let inv_s_f32 = inv_s as f32;
+        for g in &mut combined_grads {
+            *g *= inv_s_f32;
+        }
+        PolicyLossOutput {
+            total_loss: total_loss_sum * inv_s,
+            policy_loss: policy_loss_sum * inv_s,
+            kl_loss: kl_loss_sum * inv_s,
+            entropy_bonus: entropy_bonus_sum * inv_s,
+            clip_fraction: clip_fraction_sum * inv_s,
+            approx_kl: approx_kl_sum * inv_s,
+            log_prob_grads: combined_grads,
+        }
+    };
+    policy_loss_to_dict(py, merged)
+}
+
 /// Registers pure RL bindings (`synop._core.rl`).
 pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "rl")?;
@@ -850,6 +1196,11 @@ pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
     m.add_function(wrap_pyfunction!(py_iql_expectile_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_dreamer_lambda_returns, &m)?)?;
     m.add_function(wrap_pyfunction!(py_world_dynamics_kl_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_calibrated_decision_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_rlcd_reward, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_ppo_clip_loss_masked, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_cispo_loss_masked, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_gspo_loss_masked, &m)?)?;
 
     for (alias, py_fn) in [
         ("monte_carlo_returns", "py_monte_carlo_returns"),
@@ -868,6 +1219,11 @@ pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
         ("iql_expectile_loss", "py_iql_expectile_loss"),
         ("dreamer_lambda_returns", "py_dreamer_lambda_returns"),
         ("world_dynamics_kl_loss", "py_world_dynamics_kl_loss"),
+        ("calibrated_decision_loss", "py_calibrated_decision_loss"),
+        ("rlcd_reward", "py_rlcd_reward"),
+        ("ppo_clip_loss_masked", "py_ppo_clip_loss_masked"),
+        ("cispo_loss_masked", "py_cispo_loss_masked"),
+        ("gspo_loss_masked", "py_gspo_loss_masked"),
     ] {
         m.add(alias, m.getattr(py_fn)?)?;
     }

@@ -318,9 +318,26 @@ namespace SynOP.Native
         public double Margin;
     }
 
+    /// <summary>Exact 80-byte C99 POD matching SynopRlCalibratedLossResult (SYNOP_STATIC_ASSERT == 80).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct SynopRlCalibratedLossResult
+    {
+        public double TotalLoss;
+        public double ScoringLoss;
+        public double Nll;
+        public double Brier;
+        public double Spherical;
+        public double MarginLoss;
+        public double KlAnchor;
+        public double Confidence;
+        public ulong PredictedClass;
+        public byte IsCorrect;
+        public fixed byte Pad0[7];
+    }
+
     /// <summary>
     /// Stage 4 Layer 6 Universal RL P/Invoke declarations over Pure C99 `synop_c_rl.h` (`libsynop_ffi`).
-    /// Covers 100.0% of `synop_c_rl.h` (107 functions, 17 PODs, 16 opaque handles, 7 callback typedefs)
+    /// Covers 100.0% of `synop_c_rl.h` (112 functions, 18 PODs, 16 opaque handles, 7 callback typedefs)
     /// with strictly blittable signatures for Unity Mono, Unity IL2CPP AOT, and .NET 8+.
     /// </summary>
     internal static unsafe class NativeMethodsRl
@@ -1266,6 +1283,71 @@ namespace SynOP.Native
             nuint* rejectedLens,
             nuint pairCount,
             SynopRlStepSummaryNative* outSummary
+        );
+
+        // ============================================================================
+        // 11. RLCD Proper Scoring & Masked Agentic Surrogates (PPO / CISPO / GSPO) (5 symbols)
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_rl_calibrated_decision_loss(
+            double* candidateLogits,
+            double* refLogits,
+            nuint numCandidates,
+            nuint targetClass,
+            uint ruleTag,
+            double klCoef,
+            double temperature,
+            double* outProbs,
+            double* outDLogits,
+            SynopRlCalibratedLossResult* outResult
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_rl_rlcd_reward(
+            double* probs,
+            nuint numCandidates,
+            nuint targetClass,
+            uint ruleTag,
+            double* outReward
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_rl_ppo_clip_loss_masked(
+            float* newLogp,
+            float* oldLogp,
+            float* advantages,
+            float* mask,
+            nuint len,
+            double clipEps,
+            float* outGradNew,
+            SynopRlPolicyLossSummaryNative* outSummary
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_rl_cispo_loss_masked(
+            float* newLogp,
+            float* oldLogp,
+            float* advantages,
+            float* mask,
+            nuint len,
+            double clipEpsLow,
+            double clipEpsHigh,
+            float* outGradNew,
+            SynopRlPolicyLossSummaryNative* outSummary
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_rl_gspo_loss_masked(
+            float* newLogp,
+            float* oldLogp,
+            float* advantages,
+            float* mask,
+            nuint* seqLens,
+            nuint numSeqs,
+            double clipEps,
+            float* outGradNew,
+            SynopRlPolicyLossSummaryNative* outSummary
         );
     }
 }

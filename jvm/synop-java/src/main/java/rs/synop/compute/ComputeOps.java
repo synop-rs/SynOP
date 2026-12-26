@@ -177,4 +177,21 @@ public final class ComputeOps {
             return code;
         }
     }
+
+    public enum GgufScheme {
+        Q4_0(NativeCompute.SYNOP_GGUF_SCHEME_Q4_0),
+        Q8_0(NativeCompute.SYNOP_GGUF_SCHEME_Q8_0),
+        Q4_K(NativeCompute.SYNOP_GGUF_SCHEME_Q4_K),
+        Q6_K(NativeCompute.SYNOP_GGUF_SCHEME_Q6_K);
+
+        private final int code;
+
+        GgufScheme(int code) {
+            this.code = code;
+        }
+
+        public int code() {
+            return code;
+        }
+    }
 }

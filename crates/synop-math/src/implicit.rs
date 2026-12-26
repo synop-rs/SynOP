@@ -230,7 +230,9 @@ impl NeuralOdeAdjoint {
     /// - `dz/dt = f(z, t)`
     /// - `da_z/dt = -a_z^T (df/dz)`
     /// - `da_theta/dt = -a_z^T (df/dtheta)`
+    ///
     /// Returns `(z0_reconstructed, dL/dz0, dL/dtheta)` with ZERO stored trajectory checkpoints!
+    #[allow(clippy::too_many_arguments)]
     pub fn backward_adjoint<F, Vz, Vt>(
         &self,
         ctx: &ComputeContext,

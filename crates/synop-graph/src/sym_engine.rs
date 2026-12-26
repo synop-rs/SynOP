@@ -45,20 +45,8 @@ impl SymExpr {
         Self::Var(id)
     }
 
-    pub fn add(self, rhs: Self) -> Self {
-        Self::Add(Box::new(self), Box::new(rhs)).simplify()
-    }
-
-    pub fn mul(self, rhs: Self) -> Self {
-        Self::Mul(Box::new(self), Box::new(rhs)).simplify()
-    }
-
     pub fn floor_div(self, rhs: Self) -> Self {
         Self::FloorDiv(Box::new(self), Box::new(rhs)).simplify()
-    }
-
-    pub fn rem(self, rhs: Self) -> Self {
-        Self::Mod(Box::new(self), Box::new(rhs)).simplify()
     }
 
     /// Canonical algebraic simplification (constant folding, identity elimination,
@@ -164,6 +152,30 @@ impl SymExpr {
                 Ok(a.eval(bindings)?.rem_euclid(dv))
             }
         }
+    }
+}
+
+impl core::ops::Add for SymExpr {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        Self::Add(Box::new(self), Box::new(rhs)).simplify()
+    }
+}
+
+impl core::ops::Mul for SymExpr {
+    type Output = Self;
+
+    fn mul(self, rhs: Self) -> Self::Output {
+        Self::Mul(Box::new(self), Box::new(rhs)).simplify()
+    }
+}
+
+impl core::ops::Rem for SymExpr {
+    type Output = Self;
+
+    fn rem(self, rhs: Self) -> Self::Output {
+        Self::Mod(Box::new(self), Box::new(rhs)).simplify()
     }
 }
 
@@ -286,7 +298,7 @@ impl SymEngine {
         if d <= 0 {
             return false;
         }
-        let rem = expr.clone().rem(SymExpr::Const(d)).simplify();
+        let rem = (expr.clone() % SymExpr::Const(d)).simplify();
         if rem == SymExpr::Const(0) {
             return true;
         }

@@ -269,12 +269,12 @@ final class Stage2DistGraphTest {
         boolean ncclAvail = Dist.ncclAvailable();
 
         DistRuntimeCatalog cat = Dist.runtimeCatalog().unwrap();
-        assertEquals(53, cat.pubUseSymbolCount());
+        assertEquals(82, cat.pubUseSymbolCount());
         assertEquals(-1, cat.ncclSplitNocolor());
         assertTrue(cat.ncclUniqueIdBytes() > 0);
         assertTrue(cat.ncclVtableBytes() > 0);
         assertEquals(5, cat.reduceOpCount());
-        assertEquals(12, cat.parallelismModeCount());
+        assertEquals(22, cat.parallelismModeCount());
         assertEquals(ncclAvail, cat.ncclAvailable());
     }
 

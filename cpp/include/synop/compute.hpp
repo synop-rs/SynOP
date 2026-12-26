@@ -132,6 +132,13 @@ enum class KvCacheStorageMode : uint32_t {
     Fp8E4M3PerToken = SYNOP_KV_CACHE_FP8_E4M3_PER_TOKEN,
 };
 
+enum class GgufScheme : uint32_t {
+    Q4_0 = SYNOP_GGUF_SCHEME_Q4_0,
+    Q8_0 = SYNOP_GGUF_SCHEME_Q8_0,
+    Q4_K = SYNOP_GGUF_SCHEME_Q4_K,
+    Q6_K = SYNOP_GGUF_SCHEME_Q6_K,
+};
+
 // ============================================================================
 // Structured Multi-Tensor RAII Outputs & POD Views
 // ============================================================================
@@ -283,6 +290,22 @@ struct SsmScanBwdOutput {
     Tensor da{};
     Tensor db{};
     Tensor dc{};
+};
+
+struct Fp8QuantizedWeight {
+    Tensor w_fp8{};
+    Tensor scale{};
+};
+
+struct FusedResidualRmsNormOutput {
+    Tensor residual{};
+    Tensor normed{};
+};
+
+struct GroupInt4PackedWeight {
+    Tensor qweight{};
+    Tensor scales{};
+    std::optional<Tensor> qzeros{};
 };
 
 [[nodiscard]] inline std::string_view backend_name_view(
@@ -2684,6 +2707,190 @@ static_assert(
         return ErrorInfo::from_last_error(st);
     }
     return SsmScanBwdOutput{Tensor(raw_dx), Tensor(raw_da), Tensor(raw_db), Tensor(raw_dc)};
+}
+
+// ============================================================================
+// 10f. FP8 Quantization/Linear, Fused Decode Micro-Ops & GGUF / Group-INT4
+// ============================================================================
+
+[[nodiscard]] inline Expected<Fp8QuantizedWeight> quantize_fp8_e4m3(
+    const Tensor& w,
+    bool per_channel = true
+) noexcept {
+    SynopTensorHandle* raw_w = nullptr;
+    SynopTensorHandle* raw_s = nullptr;
+    const SynopStatus st =
+        synop_compute_quantize_fp8_e4m3(w.raw_handle(), per_channel, &raw_w, &raw_s);
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Fp8QuantizedWeight{Tensor(raw_w), Tensor(raw_s)};
+}
+
+[[nodiscard]] inline Expected<Tensor> fp8_scaled_linear(
+    const Tensor& x,
+    const Tensor& w_fp8,
+    const Tensor& w_scale,
+    bool is_e5m2 = false,
+    const Tensor* bias = nullptr
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_compute_fp8_scaled_linear(
+        x.raw_handle(),
+        w_fp8.raw_handle(),
+        w_scale.raw_handle(),
+        is_e5m2,
+        bias != nullptr ? bias->raw_handle() : nullptr,
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<FusedResidualRmsNormOutput> fused_residual_rmsnorm(
+    const Tensor& residual,
+    const Tensor& delta,
+    const Tensor& weight,
+    float eps = 1e-6f
+) noexcept {
+    SynopTensorHandle* raw_r = nullptr;
+    SynopTensorHandle* raw_n = nullptr;
+    const SynopStatus st = synop_compute_fused_residual_rmsnorm(
+        residual.raw_handle(), delta.raw_handle(), weight.raw_handle(), eps, &raw_r, &raw_n
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return FusedResidualRmsNormOutput{Tensor(raw_r), Tensor(raw_n)};
+}
+
+[[nodiscard]] inline Expected<Tensor> fused_silu_mul(
+    const Tensor& gate,
+    const Tensor& up
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st =
+        synop_compute_fused_silu_mul(gate.raw_handle(), up.raw_handle(), &raw);
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<Tensor> gguf_pack_q4_k(const Tensor& w) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_compute_gguf_pack_q4_k(w.raw_handle(), &raw);
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<Tensor> gguf_pack_q8_0(const Tensor& w) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_compute_gguf_pack_q8_0(w.raw_handle(), &raw);
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<Tensor> gguf_linear(
+    const Tensor& x,
+    const Tensor& raw_blocks,
+    size_t out_features,
+    size_t in_features,
+    GgufScheme scheme,
+    const Tensor* bias = nullptr
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_compute_gguf_linear(
+        x.raw_handle(),
+        raw_blocks.raw_handle(),
+        out_features,
+        in_features,
+        static_cast<uint32_t>(scheme),
+        bias != nullptr ? bias->raw_handle() : nullptr,
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<GroupInt4PackedWeight> group_int4_pack(
+    const Tensor& w,
+    size_t group_size = 128,
+    bool symmetric = false
+) noexcept {
+    SynopTensorHandle* raw_qw = nullptr;
+    SynopTensorHandle* raw_sc = nullptr;
+    SynopTensorHandle* raw_qz = nullptr;
+    const SynopStatus st = synop_compute_group_int4_pack(
+        w.raw_handle(),
+        group_size,
+        symmetric,
+        &raw_qw,
+        &raw_sc,
+        symmetric ? nullptr : &raw_qz
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    GroupInt4PackedWeight out{};
+    out.qweight = Tensor(raw_qw);
+    out.scales = Tensor(raw_sc);
+    if (raw_qz != nullptr) {
+        out.qzeros.emplace(raw_qz);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<Tensor> group_int4_linear(
+    const Tensor& x,
+    const Tensor& qweight,
+    const Tensor& scales,
+    size_t group_size,
+    const Tensor* qzeros = nullptr,
+    const Tensor* bias = nullptr
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_compute_group_int4_linear(
+        x.raw_handle(),
+        qweight.raw_handle(),
+        scales.raw_handle(),
+        qzeros != nullptr ? qzeros->raw_handle() : nullptr,
+        group_size,
+        bias != nullptr ? bias->raw_handle() : nullptr,
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<Tensor> gguf_dequantize(
+    const Tensor& raw_blocks,
+    size_t out_features,
+    size_t in_features,
+    GgufScheme scheme
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_compute_gguf_dequantize(
+        raw_blocks.raw_handle(),
+        out_features,
+        in_features,
+        static_cast<uint32_t>(scheme),
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
 }
 
 // ============================================================================

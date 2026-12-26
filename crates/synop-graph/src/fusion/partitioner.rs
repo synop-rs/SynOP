@@ -366,7 +366,7 @@ pub fn general_fusion_pass(graph: &mut IrGraph, policy: FusionPolicy) -> General
         let first_meta = &graph.values[graph.nodes[cluster[0]].outputs[0].0 as usize];
         let total_elems = first_meta.numel;
         let cols = *first_meta.dims.last().unwrap_or(&1) as usize;
-        let rows = if cols > 0 { total_elems / cols } else { 0 };
+        let rows = total_elems.checked_div(cols).unwrap_or(0);
 
         let kind = if has_rms {
             FusedRegionKind::RowRmsNormFused { rows, cols }

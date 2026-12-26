@@ -181,7 +181,7 @@ impl FourierBridge {
         let norm = 1.0 / (n as f64).sqrt();
         let two_pi_over_n = 2.0 * PI / (n as f64);
         let mut out = vec![0.0f64; n];
-        for t in 0..n {
+        for (t, slot) in out.iter_mut().enumerate() {
             let mut re_acc = 0.0f64;
             for k in 0..n {
                 let angle = two_pi_over_n * ((k * t) as f64);
@@ -191,7 +191,7 @@ impl FourierBridge {
                 // Re((xr + i xi)(cos + i sin)) = xr*cos - xi*sin
                 re_acc += xr * c - xi * s;
             }
-            out[t] = re_acc * norm;
+            *slot = re_acc * norm;
         }
         Ok(out)
     }
@@ -220,11 +220,11 @@ impl MathBridge<SpaceSpec, SpaceSpec> for FourierBridge {
         for k in 0..n {
             let mut re = 0.0f64;
             let mut im = 0.0f64;
-            for t in 0..n {
+            for (t, &xt) in x.iter().enumerate() {
                 let angle = -two_pi_over_n * ((k * t) as f64);
                 let (s, c) = angle.sin_cos();
-                re += x[t] * c;
-                im += x[t] * s;
+                re += xt * c;
+                im += xt * s;
             }
             out[2 * k] = re * norm;
             out[2 * k + 1] = im * norm;

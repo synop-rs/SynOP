@@ -253,7 +253,7 @@ impl VisionTransforms {
         // Fast path: delegate Zero/Reflect/Edge padding directly to device-resident L2 `synop_compute::pad_2d`
         // (supports NativeCpu, NativeCuda, and HostBridged without forced host round-trips).
         let compute_mode = match mode {
-            PadMode::Constant(v) if v == 0.0 => Some(synop_compute::PadMode::Zero),
+            PadMode::Constant(0.0) => Some(synop_compute::PadMode::Zero),
             PadMode::Reflect => Some(synop_compute::PadMode::Reflection),
             PadMode::Edge => Some(synop_compute::PadMode::Replication),
             _ => None,

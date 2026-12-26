@@ -77,9 +77,9 @@ pub fn build_remap_plan(
 /// zero non-finite (`NaN`/`Inf`) corruption across every source and target tensor.
 pub fn apply_remap_plan(
     plan: &WeightRemapPlan,
-    source_tensors: &BTreeMap<String, (Vec<i64>, Vec<f32>)>,
-) -> TranslateResult<BTreeMap<String, (Vec<i64>, Vec<f32>)>> {
-    let mut out: BTreeMap<String, (Vec<i64>, Vec<f32>)> = BTreeMap::new();
+    source_tensors: &super::TensorMap,
+) -> TranslateResult<super::TensorMap> {
+    let mut out: super::TensorMap = BTreeMap::new();
 
     for entry in &plan.entries {
         match &entry.transform {

@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from synop._core import compute as _compute
 from synop.amp import get_autocast_dtype as _get_autocast_dtype
+
+if TYPE_CHECKING:
+    from synop._core import Tensor
 
 
 def _amp_cast(t):
@@ -247,6 +252,110 @@ scatter_sum_gpu = _compute.scatter_sum_gpu
 parallel_sum_squares = _compute.parallel_sum_squares
 compute_kernel_catalog = _compute.compute_kernel_catalog
 
+
+def quantize_fp8_e4m3(w: Tensor, per_channel: bool = True) -> tuple[Tensor, Tensor]:
+    """Quantizes a 2D weight matrix `[N, K]` to FP8 E4M3FN plus per-channel or per-tensor F32 scales."""
+    return _compute.quantize_fp8_e4m3(w, per_channel=per_channel)
+
+
+def quantize_fp8_e5m2(w: Tensor, per_channel: bool = True) -> tuple[Tensor, Tensor]:
+    """Quantizes a 2D weight matrix `[N, K]` to FP8 E5M2 plus per-channel or per-tensor F32 scales."""
+    return _compute.quantize_fp8_e5m2(w, per_channel=per_channel)
+
+
+def fp8_scaled_linear(
+    x: Tensor,
+    w_fp8: Tensor,
+    w_scale: Tensor,
+    is_e5m2: bool = False,
+    bias: Tensor | None = None,
+) -> Tensor:
+    """Computes FP8 scaled linear `x @ (w_scale * dequant_fp8(w_fp8))^T (+ bias)`."""
+    return _compute.fp8_scaled_linear(x, w_fp8, w_scale, is_e5m2=is_e5m2, bias=bias)
+
+
+def fused_residual_rmsnorm(
+    residual: Tensor,
+    delta: Tensor,
+    weight: Tensor,
+    eps: float = 1e-5,
+) -> tuple[Tensor, Tensor]:
+    """Single-launch fused residual addition and RMSNorm returning `(new_residual, normed)`."""
+    return _compute.fused_residual_rmsnorm(residual, delta, weight, eps=eps)
+
+
+def fused_silu_mul(gate: Tensor, up: Tensor) -> Tensor:
+    """Single-launch fused elementwise `silu(gate) * up`."""
+    return _compute.fused_silu_mul(gate, up)
+
+
+def pack_gguf_q4_0(w: Tensor) -> Tensor:
+    """Packs a 2D weight matrix `[N, K]` into GGUF `Q4_0` wire blocks (`18B / 32e`) as `U8`."""
+    return _compute.pack_gguf_q4_0(w)
+
+
+def pack_gguf_q8_0(w: Tensor) -> Tensor:
+    """Packs a 2D weight matrix `[N, K]` into GGUF `Q8_0` wire blocks (`34B / 32e`) as `U8`."""
+    return _compute.pack_gguf_q8_0(w)
+
+
+def pack_gguf_q4_k(w: Tensor) -> Tensor:
+    """Packs a 2D weight matrix `[N, K]` into GGUF `Q4_K` super-blocks (`144B / 256e`) as `U8`."""
+    return _compute.pack_gguf_q4_k(w)
+
+
+def pack_gguf_q6_k(w: Tensor) -> Tensor:
+    """Packs a 2D weight matrix `[N, K]` into GGUF `Q6_K` super-blocks (`210B / 256e`) as `U8`."""
+    return _compute.pack_gguf_q6_k(w)
+
+
+def quantized_linear_gguf(
+    x: Tensor,
+    raw_blocks: Tensor,
+    out_features: int,
+    in_features: int,
+    scheme: str = "q4_k",
+    bias: Tensor | None = None,
+) -> Tensor:
+    """Fused GGUF block-quantized linear projection supporting `q4_0`, `q8_0`, `q4_k`, and `q6_k`."""
+    return _compute.quantized_linear_gguf(
+        x,
+        raw_blocks,
+        out_features,
+        in_features,
+        scheme=scheme,
+        bias=bias,
+    )
+
+
+def pack_group_int4_weights(
+    w: Tensor,
+    group_size: int = 128,
+    symmetric: bool = False,
+) -> tuple[Tensor, Tensor, Tensor | None]:
+    """Packs 2D weights `[N, K]` into canonical N-major Group-INT4 `(qweight, scales, qzeros)`."""
+    return _compute.pack_group_int4_weights(w, group_size=group_size, symmetric=symmetric)
+
+
+def quantized_linear_group_int4(
+    x: Tensor,
+    qweight: Tensor,
+    scales: Tensor,
+    group_size: int = 128,
+    qzeros: Tensor | None = None,
+    bias: Tensor | None = None,
+) -> Tensor:
+    """Fused Group-INT4 dequant-linear projection supporting asymmetric `qzeros` or symmetric zero-point `8`."""
+    return _compute.quantized_linear_group_int4(
+        x,
+        qweight,
+        scales,
+        group_size=group_size,
+        qzeros=qzeros,
+        bias=bias,
+    )
+
+
 __all__ = [
     "Generator",
     "promote_dtypes",
@@ -459,4 +568,16 @@ __all__ = [
     "digamma_tensor",
     "symlog",
     "symexp",
+    "quantize_fp8_e4m3",
+    "quantize_fp8_e5m2",
+    "fp8_scaled_linear",
+    "fused_residual_rmsnorm",
+    "fused_silu_mul",
+    "pack_gguf_q4_0",
+    "pack_gguf_q8_0",
+    "pack_gguf_q4_k",
+    "pack_gguf_q6_k",
+    "quantized_linear_gguf",
+    "pack_group_int4_weights",
+    "quantized_linear_group_int4",
 ]

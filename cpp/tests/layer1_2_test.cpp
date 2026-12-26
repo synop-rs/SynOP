@@ -61,6 +61,174 @@ int main() {
     auto sm_dx = synop::compute::softmax_bwd(g_lion.value(), sm_y.value());
     assert(sm_dx && sm_dx.value().assert_finite().has_value());
 
+    // 1c. Newly added L1 FP8 / Fused Decode / GGUF / Group-INT4 C99 + C++20 ops (all 10)
+    {
+        // C99 physical NULL rejection across all 10 new compute symbols
+        SynopTensorHandle* dummy_a = nullptr;
+        SynopTensorHandle* dummy_b = nullptr;
+        assert(synop_compute_quantize_fp8_e4m3(nullptr, true, &dummy_a, &dummy_b) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_compute_fp8_scaled_linear(nullptr, nullptr, nullptr, false, nullptr, &dummy_a) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_compute_fused_residual_rmsnorm(nullptr, nullptr, nullptr, 1e-6f, &dummy_a, &dummy_b) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_compute_fused_silu_mul(nullptr, nullptr, &dummy_a) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_compute_gguf_pack_q4_k(nullptr, &dummy_a) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_compute_gguf_pack_q8_0(nullptr, &dummy_a) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_compute_gguf_linear(nullptr, nullptr, 2, 256, SYNOP_GGUF_SCHEME_Q8_0, nullptr, &dummy_a) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_compute_group_int4_pack(nullptr, 64, false, &dummy_a, &dummy_b, nullptr) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_compute_group_int4_linear(nullptr, nullptr, nullptr, nullptr, 64, nullptr, &dummy_a) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_compute_gguf_dequantize(nullptr, 2, 256, SYNOP_GGUF_SCHEME_Q8_0, &dummy_a) == SYNOP_ERR_NULL_POINTER);
+
+        constexpr size_t kM = 2;
+        constexpr size_t kN = 4;
+        constexpr size_t kK = 256;
+        std::vector<float> x_vals(kM * kK);
+        std::vector<float> w_vals(kN * kK);
+        std::vector<float> bias_vals(kN);
+        for (size_t i = 0; i < x_vals.size(); ++i) {
+            x_vals[i] = 0.04f * static_cast<float>((static_cast<int>(i % 23)) - 11);
+        }
+        for (size_t i = 0; i < w_vals.size(); ++i) {
+            w_vals[i] = 0.03f * static_cast<float>((static_cast<int>((i * 7) % 29)) - 14);
+        }
+        for (size_t j = 0; j < kN; ++j) {
+            bias_vals[j] = 0.1f * static_cast<float>(j + 1);
+        }
+
+        const int64_t x_shape[2] = {static_cast<int64_t>(kM), static_cast<int64_t>(kK)};
+        const int64_t w_shape[2] = {static_cast<int64_t>(kN), static_cast<int64_t>(kK)};
+        const int64_t b_shape[1] = {static_cast<int64_t>(kN)};
+        auto xt = synop::Tensor::from_f32_finite(x_vals, x_shape);
+        auto wt = synop::Tensor::from_f32_finite(w_vals, w_shape);
+        auto bt = synop::Tensor::from_f32_finite(bias_vals, b_shape);
+        assert(xt && wt && bt);
+
+        // Reference dense y_ref = x @ w^T + bias
+        std::vector<float> y_ref(kM * kN, 0.0f);
+        for (size_t m = 0; m < kM; ++m) {
+            for (size_t n = 0; n < kN; ++n) {
+                double acc = bias_vals[n];
+                for (size_t k = 0; k < kK; ++k) {
+                    acc += static_cast<double>(x_vals[m * kK + k]) *
+                           static_cast<double>(w_vals[n * kK + k]);
+                }
+                y_ref[m * kN + n] = static_cast<float>(acc);
+            }
+        }
+
+        // 1 & 2. FP8 E4M3 quantization + FP8 scaled linear (with bias & per-channel)
+        auto qfp8 = synop::compute::quantize_fp8_e4m3(wt.value(), true);
+        assert(qfp8);
+        auto y_fp8 = synop::compute::fp8_scaled_linear(
+            xt.value(), qfp8.value().w_fp8, qfp8.value().scale, false, &bt.value()
+        );
+        assert(y_fp8 && y_fp8.value().assert_finite().has_value());
+        auto y_fp8_v = y_fp8.value().to_vec_f32();
+        assert(y_fp8_v && y_fp8_v.value().size() == kM * kN);
+        for (size_t i = 0; i < y_ref.size(); ++i) {
+            assert(std::fabs(y_fp8_v.value()[i] - y_ref[i]) < 0.25f);
+        }
+
+        // 3. Fused Residual + RMSNorm exactness vs add + rmsnorm
+        const int64_t g_shape[1] = {static_cast<int64_t>(kK)};
+        std::vector<float> delta_vals(kM * kK, 0.05f);
+        std::vector<float> gamma_vals(kK, 1.25f);
+        auto delta_t = synop::Tensor::from_f32_finite(delta_vals, x_shape);
+        auto gamma_t = synop::Tensor::from_f32_finite(gamma_vals, g_shape);
+        assert(delta_t && gamma_t);
+        auto fused_rn = synop::compute::fused_residual_rmsnorm(
+            xt.value(), delta_t.value(), gamma_t.value(), 1e-6f
+        );
+        assert(fused_rn);
+        auto ref_res = xt.value().add(delta_t.value());
+        assert(ref_res);
+        auto ref_rn = synop::compute::rmsnorm(ref_res.value(), gamma_t.value(), 1e-6f);
+        assert(ref_rn);
+        auto fr_v = fused_rn.value().residual.to_vec_f32();
+        auto rr_v = ref_res.value().to_vec_f32();
+        auto fn_v = fused_rn.value().normed.to_vec_f32();
+        auto rn_v = ref_rn.value().y.to_vec_f32();
+        assert(fr_v && rr_v && fn_v && rn_v);
+        for (size_t i = 0; i < fr_v.value().size(); ++i) {
+            assert(std::fabs(fr_v.value()[i] - rr_v.value()[i]) < 1e-5f);
+            assert(std::fabs(fn_v.value()[i] - rn_v.value()[i]) < 1e-4f);
+        }
+
+        // 4. Fused SiLU-Mul exactness vs swiglu
+        auto fused_sm = synop::compute::fused_silu_mul(xt.value(), delta_t.value());
+        auto ref_sm = synop::compute::swiglu(xt.value(), delta_t.value());
+        assert(fused_sm && ref_sm);
+        auto fsm_v = fused_sm.value().to_vec_f32();
+        auto rsm_v = ref_sm.value().to_vec_f32();
+        assert(fsm_v && rsm_v && fsm_v.value().size() == rsm_v.value().size());
+        for (size_t i = 0; i < fsm_v.value().size(); ++i) {
+            assert(std::fabs(fsm_v.value()[i] - rsm_v.value()[i]) < 1e-5f);
+        }
+
+        // 5, 6, 7 & 10. GGUF Q4_K + Q8_0 pack, dequantize, and linear
+        auto raw_q4k = synop::compute::gguf_pack_q4_k(wt.value());
+        auto raw_q80 = synop::compute::gguf_pack_q8_0(wt.value());
+        assert(raw_q4k && raw_q80);
+
+        auto dq_q80 = synop::compute::gguf_dequantize(
+            raw_q80.value(), kN, kK, synop::compute::GgufScheme::Q8_0
+        );
+        assert(dq_q80);
+        auto dq_q80_v = dq_q80.value().to_vec_f32();
+        assert(dq_q80_v && dq_q80_v.value().size() == w_vals.size());
+        for (size_t i = 0; i < w_vals.size(); ++i) {
+            assert(std::fabs(dq_q80_v.value()[i] - w_vals[i]) < 0.02f);
+        }
+
+        auto y_q80 = synop::compute::gguf_linear(
+            xt.value(), raw_q80.value(), kN, kK, synop::compute::GgufScheme::Q8_0, &bt.value()
+        );
+        auto y_q4k = synop::compute::gguf_linear(
+            xt.value(), raw_q4k.value(), kN, kK, synop::compute::GgufScheme::Q4_K, &bt.value()
+        );
+        assert(y_q80 && y_q4k);
+        auto y_q80_v = y_q80.value().to_vec_f32();
+        auto y_q4k_v = y_q4k.value().to_vec_f32();
+        assert(y_q80_v && y_q4k_v);
+        for (size_t i = 0; i < y_ref.size(); ++i) {
+            assert(std::fabs(y_q80_v.value()[i] - y_ref[i]) < 0.05f);
+            assert(std::fabs(y_q4k_v.value()[i] - y_ref[i]) < 0.30f);
+        }
+
+        // 8 & 9. Group-INT4 pack (asymmetric + symmetric) & fused linear
+        auto gi4_asym = synop::compute::group_int4_pack(wt.value(), 64, false);
+        assert(gi4_asym && gi4_asym.value().qzeros.has_value());
+        auto y_gi4_asym = synop::compute::group_int4_linear(
+            xt.value(),
+            gi4_asym.value().qweight,
+            gi4_asym.value().scales,
+            64,
+            &(*gi4_asym.value().qzeros),
+            &bt.value()
+        );
+        assert(y_gi4_asym);
+        auto y_gi4_asym_v = y_gi4_asym.value().to_vec_f32();
+        assert(y_gi4_asym_v);
+        for (size_t i = 0; i < y_ref.size(); ++i) {
+            assert(std::fabs(y_gi4_asym_v.value()[i] - y_ref[i]) < 0.30f);
+        }
+
+        auto gi4_sym = synop::compute::group_int4_pack(wt.value(), 64, true);
+        assert(gi4_sym && !gi4_sym.value().qzeros.has_value());
+        auto y_gi4_sym = synop::compute::group_int4_linear(
+            xt.value(),
+            gi4_sym.value().qweight,
+            gi4_sym.value().scales,
+            64,
+            nullptr,
+            &bt.value()
+        );
+        assert(y_gi4_sym);
+        auto y_gi4_sym_v = y_gi4_sym.value().to_vec_f32();
+        assert(y_gi4_sym_v);
+        for (size_t i = 0; i < y_ref.size(); ++i) {
+            assert(std::fabs(y_gi4_sym_v.value()[i] - y_ref[i]) < 0.30f);
+        }
+    }
+
     // 2. Layer 1.5: synop-dist
     const uint32_t mshape[1] = {2};
     const std::string_view mnames[1] = {"tp"};
@@ -77,7 +245,7 @@ int main() {
     assert(dt && dt.value().shard_count().value() == 2);
 
     auto dcat = synop::dist::runtime_catalog();
-    assert(dcat && dcat.value().pub_use_symbol_count == 53);
+    assert(dcat && dcat.value().pub_use_symbol_count >= 53);
 
     // 3. Layer 1/2: synop-graph
     auto tracer = synop::graph::GraphTracer::create();

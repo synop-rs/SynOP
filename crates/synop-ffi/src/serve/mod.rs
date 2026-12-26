@@ -29,9 +29,12 @@ mod kv_cache;
 mod scheduler;
 mod telemetry_disagg;
 mod runtime_catalog;
+mod decision;
 
 pub use types::{
     SYNOP_SERVE_DISAGG_DECODE, SYNOP_SERVE_DISAGG_HYBRID, SYNOP_SERVE_DISAGG_PREFILL,
+    SYNOP_SERVE_ESCALATE_HIGH_ENTROPY, SYNOP_SERVE_ESCALATE_HIGH_ORDINAL_DISPERSION,
+    SYNOP_SERVE_ESCALATE_LOW_CONFIDENCE, SYNOP_SERVE_ESCALATE_NARROW_MARGIN,
     SYNOP_SERVE_PIPELINE_AUTOREGRESSIVE, SYNOP_SERVE_PIPELINE_CUSTOM,
     SYNOP_SERVE_PIPELINE_DENOISING_FLOW, SYNOP_SERVE_PIPELINE_DISCRETE_DIFFUSION,
     SYNOP_SERVE_PIPELINE_ENCODER, SYNOP_SERVE_PIPELINE_REALTIME_CONTROL,
@@ -40,8 +43,9 @@ pub use types::{
     SYNOP_SERVE_PREEMPT_SWAP, SYNOP_SERVE_STOP_CANCELLED, SYNOP_SERVE_STOP_EOS_TOKEN,
     SYNOP_SERVE_STOP_GRAMMAR_CLOSED, SYNOP_SERVE_STOP_MAX_NEW_TOKENS,
     SYNOP_SERVE_STOP_NOT_STOPPED, SYNOP_SERVE_STOP_PEER_ABORTED,
-    SYNOP_SERVE_STOP_SEQUENCE_MATCHED, SynopServeCatalogInfo, SynopServeCoalescedPageRun,
-    SynopServeDecodeBucketStats, SynopServeDisaggConfig, SynopServeKvLayerTelemetryRec,
+    SYNOP_SERVE_STOP_SEQUENCE_MATCHED, SynopServeCalibrationMetrics, SynopServeCatalogInfo,
+    SynopServeCoalescedPageRun, SynopServeDecisionSummary, SynopServeDecodeBucketStats,
+    SynopServeDisaggConfig, SynopServeEscalationResult, SynopServeKvLayerTelemetryRec,
     SynopServeKvQuantDescInfo, SynopServeKvRewindInfo, SynopServeMinMaxUs,
     SynopServeOffloadPrefetchStats, SynopServePreemptionAction, SynopServePreemptionCandidate,
     SynopServePrefixCacheMetrics, SynopServePrefixMatchInfo, SynopServeResponseInfo,
@@ -154,4 +158,9 @@ pub use runtime_catalog::{
     synop_serve_weight_hotswap_commit, synop_serve_weight_hotswap_current_gen,
     synop_serve_weight_hotswap_new, synop_serve_weight_hotswap_push_cutover,
     synop_serve_weight_hotswap_rollback,
+};
+
+pub use decision::{
+    synop_serve_compute_calibration_metrics, synop_serve_evaluate_escalation_gate,
+    synop_serve_fit_temperature_newton, synop_serve_score_decision_candidates,
 };

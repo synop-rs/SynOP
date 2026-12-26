@@ -791,12 +791,277 @@ static void test_rl_trainers_all_14_promoted() {
     std::printf("[PASS] synop::rl 20/20 live callback-bridged RL trainers (all 14 promoted)\n");
 }
 
+static void test_serve_calibrated_decision_and_rl_masked_surrogates() {
+    using namespace synop;
+    namespace srv = synop::serve;
+    namespace rl = synop::rl;
+
+    // ------------------------------------------------------------------------
+    // Layer 5: Calibrated Decision Scoring, Calibration Metrics, Newton T, Gate
+    // ------------------------------------------------------------------------
+    {
+        SynopServeDecisionSummary dummy_sum{};
+        SynopServeCalibrationMetrics dummy_cal{};
+        SynopServeEscalationResult dummy_esc{};
+        double dummy_probs[3] = {0.0, 0.0, 0.0};
+        double dummy_t = 0.0;
+
+        // C99 physical NULL rejection
+        REQUIRE(
+            synop_serve_score_decision_candidates(nullptr, 3, 1.0, nullptr, dummy_probs, &dummy_sum) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_serve_compute_calibration_metrics(nullptr, 2, 3, nullptr, 5, &dummy_cal) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_serve_fit_temperature_newton(nullptr, 2, 3, nullptr, 32, &dummy_t) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_serve_evaluate_escalation_gate(nullptr, 3, 0.7, 0.15, 0.65, &dummy_esc) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+
+        // 1. score_decision_candidates (Choice mode + OrdinalScore mode)
+        const double log_scores[3] = {0.2, 2.4, -0.3};
+        auto choice = srv::score_decision_candidates(log_scores, 1.0);
+        REQUIRE(choice.has_value());
+        REQUIRE(choice.value().probs.size() == 3);
+        REQUIRE(choice.value().summary.best_index == 1);
+        REQUIRE_NEAR(
+            choice.value().probs[0] + choice.value().probs[1] + choice.value().probs[2],
+            1.0,
+            1e-12
+        );
+        REQUIRE_NEAR(choice.value().summary.expected_score, 0.0, 1e-12);
+        REQUIRE(choice.value().summary.confidence > 0.8);
+        REQUIRE(choice.value().summary.margin > 0.6);
+
+        const double levels[3] = {1.0, 3.0, 5.0};
+        auto ord = srv::score_decision_candidates(log_scores, 1.0, levels);
+        REQUIRE(ord.has_value());
+        const double manual_exp =
+            levels[0] * ord.value().probs[0] +
+            levels[1] * ord.value().probs[1] +
+            levels[2] * ord.value().probs[2];
+        REQUIRE_NEAR(ord.value().summary.expected_score, manual_exp, 1e-12);
+
+        // 2 & 3. fit_temperature_newton + compute_calibration_metrics
+        // Overconfident logits (one wrong confident sample among 4) -> fitted T > 1 lowers NLL.
+        const double logits_flat[12] = {
+            4.5, 0.0, 0.0, // target 0 (correct)
+            0.0, 4.5, 0.0, // target 1 (correct)
+            4.5, 0.0, 0.0, // target 2 (wrong, overconfident!)
+            0.0, 0.0, 4.5, // target 2 (correct)
+        };
+        const size_t cal_targets[4] = {0, 1, 2, 2};
+        auto fitted_t = srv::fit_temperature_newton(logits_flat, 4, 3, cal_targets, 64);
+        REQUIRE(fitted_t.has_value());
+        REQUIRE(std::isfinite(fitted_t.value()) && fitted_t.value() > 1.2);
+
+        // Compare NLL before (T=1.0) vs after (T=fitted_t)
+        std::vector<double> probs_uncal(12, 0.0);
+        std::vector<double> probs_cal(12, 0.0);
+        for (size_t i = 0; i < 4; ++i) {
+            auto r0 = srv::score_decision_candidates(
+                std::span<const double>(logits_flat + i * 3, 3), 1.0
+            );
+            auto r1 = srv::score_decision_candidates(
+                std::span<const double>(logits_flat + i * 3, 3), fitted_t.value()
+            );
+            REQUIRE(r0.has_value() && r1.has_value());
+            for (size_t c = 0; c < 3; ++c) {
+                probs_uncal[i * 3 + c] = r0.value().probs[c];
+                probs_cal[i * 3 + c] = r1.value().probs[c];
+            }
+        }
+        auto cal_before = srv::compute_calibration_metrics(probs_uncal, 4, 3, cal_targets, 10);
+        auto cal_after = srv::compute_calibration_metrics(probs_cal, 4, 3, cal_targets, 10);
+        REQUIRE(cal_before.has_value() && cal_after.has_value());
+        REQUIRE(cal_before.value().sample_count == 4);
+        REQUIRE_NEAR(cal_before.value().accuracy, 0.75, 1e-12);
+        REQUIRE(cal_after.value().nll < cal_before.value().nll);
+        REQUIRE(cal_after.value().ece < cal_before.value().ece);
+
+        // 4. evaluate_escalation_gate
+        const double sharp_probs[3] = {0.91, 0.06, 0.03};
+        auto fast_res = srv::evaluate_escalation_gate(sharp_probs, 0.75, 0.20, 0.60);
+        REQUIRE(fast_res.has_value());
+        REQUIRE(fast_res.value().fast_accepted == 1);
+        REQUIRE(fast_res.value().reason_bits == 0);
+        REQUIRE_NEAR(fast_res.value().confidence, 0.91, 1e-12);
+        REQUIRE_NEAR(fast_res.value().margin, 0.85, 1e-12);
+
+        const double ambig_probs[3] = {0.36, 0.34, 0.30};
+        auto esc_res = srv::evaluate_escalation_gate(ambig_probs, 0.75, 0.20, 0.60);
+        REQUIRE(esc_res.has_value());
+        REQUIRE(esc_res.value().fast_accepted == 0);
+        REQUIRE((esc_res.value().reason_bits & SYNOP_SERVE_ESCALATE_LOW_CONFIDENCE) != 0);
+        REQUIRE((esc_res.value().reason_bits & SYNOP_SERVE_ESCALATE_NARROW_MARGIN) != 0);
+        REQUIRE((esc_res.value().reason_bits & SYNOP_SERVE_ESCALATE_HIGH_ENTROPY) != 0);
+    }
+
+    // ------------------------------------------------------------------------
+    // Layer 6: RLCD Proper Scoring & Masked Agentic Surrogates (PPO/CISPO/GSPO)
+    // ------------------------------------------------------------------------
+    {
+        SynopRlCalibratedLossResult dummy_rlcd{};
+        SynopRlPolicyLossSummary dummy_pol{};
+        double dummy_rew = 0.0;
+
+        // C99 physical NULL rejection
+        REQUIRE(
+            synop_rl_calibrated_decision_loss(
+                nullptr, nullptr, 3, 0, SYNOP_RL_SCORING_BRIER, 0.1, 1.0, nullptr, nullptr, &dummy_rlcd
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_rl_rlcd_reward(nullptr, 3, 0, SYNOP_RL_SCORING_BRIER, &dummy_rew) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_rl_ppo_clip_loss_masked(nullptr, nullptr, nullptr, nullptr, 4, 0.2, nullptr, &dummy_pol) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_rl_cispo_loss_masked(nullptr, nullptr, nullptr, nullptr, 4, 0.2, 0.28, nullptr, &dummy_pol) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_rl_gspo_loss_masked(nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0.2, nullptr, &dummy_pol) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+
+        // 1. RLCD calibrated_decision_loss (Brier + KL & Hybrid + KL) + central finite diff
+        const double cand_logits[4] = {1.15, -0.35, 0.72, -0.90};
+        const double ref_logits[4] = {0.40, 0.10, 0.25, -0.50};
+        for (rl::ProperScoringRule rule : {
+                 rl::ProperScoringRule::Log,
+                 rl::ProperScoringRule::Brier,
+                 rl::ProperScoringRule::Spherical,
+                 rl::ProperScoringRule::Hybrid,
+             }) {
+            auto out = rl::calibrated_decision_loss(cand_logits, 2, rule, ref_logits, 0.25, 1.15);
+            REQUIRE(out.has_value());
+            REQUIRE(out.value().probs.size() == 4);
+            REQUIRE(out.value().d_logits.size() == 4);
+            REQUIRE(out.value().summary.predicted_class == 0);
+            REQUIRE(out.value().summary.is_correct == 0);
+            REQUIRE(out.value().summary.kl_anchor > 0.0);
+            REQUIRE_NEAR(
+                out.value().summary.total_loss,
+                out.value().summary.scoring_loss + 0.25 * out.value().summary.kl_anchor,
+                1e-12
+            );
+
+            // Central finite-difference check on analytical d_logits
+            constexpr double eps = 1e-6;
+            for (size_t k = 0; k < 4; ++k) {
+                double lp[4] = {cand_logits[0], cand_logits[1], cand_logits[2], cand_logits[3]};
+                double lm[4] = {cand_logits[0], cand_logits[1], cand_logits[2], cand_logits[3]};
+                lp[k] += eps;
+                lm[k] -= eps;
+                auto rp = rl::calibrated_decision_loss(lp, 2, rule, ref_logits, 0.25, 1.15);
+                auto rm = rl::calibrated_decision_loss(lm, 2, rule, ref_logits, 0.25, 1.15);
+                REQUIRE(rp.has_value() && rm.has_value());
+                const double fd = (rp.value().summary.total_loss - rm.value().summary.total_loss) /
+                                  (2.0 * eps);
+                REQUIRE_NEAR(out.value().d_logits[k], fd, 1e-6);
+            }
+        }
+
+        // 2. rlcd_reward strict propriety ordering across all 4 rules
+        const double good_probs[3] = {0.88, 0.08, 0.04};
+        const double bad_probs[3] = {0.10, 0.45, 0.45};
+        for (rl::ProperScoringRule rule : {
+                 rl::ProperScoringRule::Log,
+                 rl::ProperScoringRule::Brier,
+                 rl::ProperScoringRule::Spherical,
+                 rl::ProperScoringRule::Hybrid,
+             }) {
+            auto r_good = rl::rlcd_reward(good_probs, 0, rule);
+            auto r_bad = rl::rlcd_reward(bad_probs, 0, rule);
+            REQUIRE(r_good.has_value() && r_bad.has_value());
+            REQUIRE(r_good.value() >= 0.0 && r_good.value() <= 1.0);
+            REQUIRE(r_bad.value() >= 0.0 && r_bad.value() <= 1.0);
+            REQUIRE(r_good.value() > r_bad.value());
+        }
+
+        // 3. ppo_clip_loss_masked (mask==0 gets exact 0 grad; active tokens match FD)
+        const float new_lp[5] = {-0.80f, -0.55f, -1.10f, -0.70f, -0.45f};
+        const float old_lp[5] = {-0.90f, -0.60f, -1.05f, -0.80f, -0.50f};
+        const float adv[5] = {1.50f, 0.80f, -0.60f, 2.00f, 0.40f};
+        const float mask[5] = {0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+
+        auto ppo_m = rl::ppo_clip_loss_masked(new_lp, old_lp, adv, mask, 0.2);
+        REQUIRE(ppo_m.has_value());
+        REQUIRE(ppo_m.value().log_prob_grads.size() == 5);
+        REQUIRE(ppo_m.value().log_prob_grads[0] == 0.0f);
+        REQUIRE(ppo_m.value().log_prob_grads[3] == 0.0f);
+        REQUIRE(ppo_m.value().log_prob_grads[1] != 0.0f);
+
+        // Finite-diff check on unmasked PPO token 1
+        {
+            constexpr float h = 1e-3f;
+            float lp_p[5] = {new_lp[0], new_lp[1] + h, new_lp[2], new_lp[3], new_lp[4]};
+            float lp_m[5] = {new_lp[0], new_lp[1] - h, new_lp[2], new_lp[3], new_lp[4]};
+            auto rp = rl::ppo_clip_loss_masked(lp_p, old_lp, adv, mask, 0.2);
+            auto rm = rl::ppo_clip_loss_masked(lp_m, old_lp, adv, mask, 0.2);
+            REQUIRE(rp.has_value() && rm.has_value());
+            const double fd = (rp.value().summary.total_loss - rm.value().summary.total_loss) /
+                              (2.0 * static_cast<double>(h));
+            REQUIRE_NEAR(ppo_m.value().log_prob_grads[1], fd, 5e-3);
+        }
+
+        // 4. cispo_loss_masked (clipped token still retains non-zero gradient!)
+        const float cispo_new[4] = {-0.10f, -0.50f, -0.20f, -1.50f};
+        const float cispo_old[4] = {-0.90f, -0.55f, -0.90f, -0.50f}; // token 0 & 2 clipped above 1+0.25
+        const float cispo_adv[4] = {1.0f, 0.5f, 1.0f, -0.8f};
+        const float cispo_mask[4] = {1.0f, 0.0f, 1.0f, 1.0f};
+        auto cispo_m = rl::cispo_loss_masked(cispo_new, cispo_old, cispo_adv, cispo_mask, 0.2, 0.25);
+        REQUIRE(cispo_m.has_value());
+        REQUIRE(cispo_m.value().log_prob_grads[1] == 0.0f);
+        REQUIRE(cispo_m.value().summary.clip_fraction > 0.5);
+        // Token 0 is clipped at 1.25; CISPO keeps gradient = -1.25 * 1.0 / 3.0
+        REQUIRE_NEAR(cispo_m.value().log_prob_grads[0], -1.25 / 3.0, 1e-5);
+
+        // 5. gspo_loss_masked across 2 packed sequences (seq_lens = {3, 2}) + FD verification
+        const size_t seq_lens[2] = {3, 2};
+        auto gspo_m = rl::gspo_loss_masked(new_lp, old_lp, adv, mask, seq_lens, 0.2);
+        REQUIRE(gspo_m.has_value());
+        REQUIRE(gspo_m.value().log_prob_grads.size() == 5);
+        REQUIRE(gspo_m.value().log_prob_grads[0] == 0.0f);
+        REQUIRE(gspo_m.value().log_prob_grads[3] == 0.0f);
+        REQUIRE(std::isfinite(gspo_m.value().summary.total_loss));
+
+        // Central finite-diff check on active token 1 (in seq 0) and active token 4 (in seq 1)
+        for (size_t idx : {size_t{1}, size_t{4}}) {
+            constexpr float h = 1e-3f;
+            float lp_p[5] = {new_lp[0], new_lp[1], new_lp[2], new_lp[3], new_lp[4]};
+            float lp_m[5] = {new_lp[0], new_lp[1], new_lp[2], new_lp[3], new_lp[4]};
+            lp_p[idx] += h;
+            lp_m[idx] -= h;
+            auto rp = rl::gspo_loss_masked(lp_p, old_lp, adv, mask, seq_lens, 0.2);
+            auto rm = rl::gspo_loss_masked(lp_m, old_lp, adv, mask, seq_lens, 0.2);
+            REQUIRE(rp.has_value() && rm.has_value());
+            const double fd = (rp.value().summary.total_loss - rm.value().summary.total_loss) /
+                              (2.0 * static_cast<double>(h));
+            REQUIRE_NEAR(gspo_m.value().log_prob_grads[idx], fd, 5e-3);
+        }
+    }
+
+    std::printf("[PASS] synop::serve calibrated decision/Newton/gate + synop::rl RLCD/masked PPO/CISPO/GSPO\n");
+}
+
 int main() {
     test_model();
     test_serve();
     test_framework();
     test_rl();
     test_rl_trainers_all_14_promoted();
+    test_serve_calibrated_decision_and_rl_masked_surrogates();
     std::printf("ALL STAGE 4 LAYER 4-6 TESTS PASSED (17/17 CRATES + 20/20 LIVE RL TRAINERS)!\n");
     return 0;
 }

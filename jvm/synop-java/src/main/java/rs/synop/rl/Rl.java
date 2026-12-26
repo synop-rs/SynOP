@@ -9,7 +9,10 @@ import rs.synop.nativeabi.NativeRl;
 import rs.synop.rl.RlEnums.DpoLossKind;
 import rs.synop.rl.RlEnums.KlEstimator;
 import rs.synop.rl.RlEnums.OpdDivergenceKind;
+import rs.synop.rl.RlEnums.ProperScoringRule;
 import rs.synop.rl.RlStructs.AlignmentSpan;
+import rs.synop.rl.RlStructs.CalibratedDecisionLossOutput;
+import rs.synop.rl.RlStructs.CalibratedLossResult;
 import rs.synop.rl.RlStructs.DiffusionDpoResult;
 import rs.synop.rl.RlStructs.DiffusionDpoSummary;
 import rs.synop.rl.RlStructs.GaeResult;
@@ -982,6 +985,209 @@ public final class Rl {
                 return SynopResult.fromNativeError(status);
             }
             return SynopResult.ok(RlCatalog.fromNative(out));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    // =========================================================================
+    // 11. RLCD Proper Scoring & Masked Agentic Surrogates (PPO / CISPO / GSPO)
+    // =========================================================================
+
+    public static SynopResult<CalibratedDecisionLossOutput> calibratedDecisionLoss(
+            double[] candidateLogits,
+            double[] refLogits,
+            long targetClass,
+            ProperScoringRule rule,
+            double klCoef,
+            double temperature) {
+        if (rule == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "null rule");
+        }
+        if (candidateLogits != null
+                && refLogits != null
+                && refLogits.length != candidateLogits.length) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "refLogits length must match candidateLogits length");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long n = candidateLogits == null ? 0L : candidateLogits.length;
+            MemorySegment logitsSeg = allocDoubles(arena, candidateLogits);
+            MemorySegment refSeg = allocDoubles(arena, refLogits);
+            MemorySegment outProbs = n > 0L
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, n)
+                    : MemorySegment.NULL;
+            MemorySegment outDLogits = n > 0L
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, n)
+                    : MemorySegment.NULL;
+            MemorySegment outResult = arena.allocate(NativeRl.RL_CALIBRATED_LOSS_RESULT_LAYOUT);
+            int status = (int) NativeRl.SYNOP_RL_CALIBRATED_DECISION_LOSS.invokeExact(
+                    logitsSeg,
+                    refSeg,
+                    n,
+                    targetClass,
+                    rule.code(),
+                    klCoef,
+                    temperature,
+                    outProbs,
+                    outDLogits,
+                    outResult);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new CalibratedDecisionLossOutput(
+                    CalibratedLossResult.fromNative(outResult),
+                    n == 0L ? new double[0] : outProbs.toArray(ValueLayout.JAVA_DOUBLE),
+                    n == 0L ? new double[0] : outDLogits.toArray(ValueLayout.JAVA_DOUBLE)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Double> rlcdReward(
+            double[] probs, long targetClass, ProperScoringRule rule) {
+        if (rule == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "null rule");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long n = probs == null ? 0L : probs.length;
+            MemorySegment probsSeg = allocDoubles(arena, probs);
+            MemorySegment outReward = arena.allocate(ValueLayout.JAVA_DOUBLE);
+            int status = (int) NativeRl.SYNOP_RL_RLCD_REWARD.invokeExact(
+                    probsSeg, n, targetClass, rule.code(), outReward);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(outReward.get(ValueLayout.JAVA_DOUBLE, 0L));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<PolicyLossResult> ppoClipLossMasked(
+            float[] newLogp,
+            float[] oldLogp,
+            float[] advantages,
+            float[] mask,
+            double clipEps) {
+        if (newLogp != null && oldLogp != null && advantages != null && mask != null) {
+            int n = newLogp.length;
+            if (oldLogp.length != n || advantages.length != n || mask.length != n) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG, "ppoClipLossMasked length mismatch");
+            }
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long len = newLogp == null ? 0L : newLogp.length;
+            MemorySegment newSeg = allocFloats(arena, newLogp);
+            MemorySegment oldSeg = allocFloats(arena, oldLogp);
+            MemorySegment advSeg = allocFloats(arena, advantages);
+            MemorySegment maskSeg = allocFloats(arena, mask);
+            MemorySegment outGrads = len > 0L
+                    ? arena.allocate(ValueLayout.JAVA_FLOAT, len)
+                    : MemorySegment.NULL;
+            MemorySegment outSum = arena.allocate(NativeRl.POLICY_LOSS_SUMMARY_LAYOUT);
+            int status = (int) NativeRl.SYNOP_RL_PPO_CLIP_LOSS_MASKED.invokeExact(
+                    newSeg, oldSeg, advSeg, maskSeg, len, clipEps, outGrads, outSum);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new PolicyLossResult(
+                    PolicyLossSummary.fromNative(outSum),
+                    len == 0L ? new float[0] : outGrads.toArray(ValueLayout.JAVA_FLOAT)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<PolicyLossResult> cispoLossMasked(
+            float[] newLogp,
+            float[] oldLogp,
+            float[] advantages,
+            float[] mask,
+            double clipEpsLow,
+            double clipEpsHigh) {
+        if (newLogp != null && oldLogp != null && advantages != null && mask != null) {
+            int n = newLogp.length;
+            if (oldLogp.length != n || advantages.length != n || mask.length != n) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG, "cispoLossMasked length mismatch");
+            }
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long len = newLogp == null ? 0L : newLogp.length;
+            MemorySegment newSeg = allocFloats(arena, newLogp);
+            MemorySegment oldSeg = allocFloats(arena, oldLogp);
+            MemorySegment advSeg = allocFloats(arena, advantages);
+            MemorySegment maskSeg = allocFloats(arena, mask);
+            MemorySegment outGrads = len > 0L
+                    ? arena.allocate(ValueLayout.JAVA_FLOAT, len)
+                    : MemorySegment.NULL;
+            MemorySegment outSum = arena.allocate(NativeRl.POLICY_LOSS_SUMMARY_LAYOUT);
+            int status = (int) NativeRl.SYNOP_RL_CISPO_LOSS_MASKED.invokeExact(
+                    newSeg, oldSeg, advSeg, maskSeg, len, clipEpsLow, clipEpsHigh, outGrads, outSum);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new PolicyLossResult(
+                    PolicyLossSummary.fromNative(outSum),
+                    len == 0L ? new float[0] : outGrads.toArray(ValueLayout.JAVA_FLOAT)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<PolicyLossResult> gspoLossMasked(
+            float[] newLogp,
+            float[] oldLogp,
+            float[] advantages,
+            float[] mask,
+            long[] seqLens,
+            double clipEps) {
+        if (newLogp != null && oldLogp != null && advantages != null && mask != null) {
+            int n = newLogp.length;
+            if (oldLogp.length != n || advantages.length != n || mask.length != n) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG, "gspoLossMasked length mismatch");
+            }
+            if (seqLens != null && seqLens.length > 0) {
+                long total = 0L;
+                for (long sl : seqLens) {
+                    if (sl < 0L || sl > n - total) {
+                        return SynopResult.err(
+                                SynopStatus.ERR_INVALID_ARG,
+                                "gspoLossMasked seqLens sum mismatch");
+                    }
+                    total += sl;
+                }
+                if (total != n) {
+                    return SynopResult.err(
+                            SynopStatus.ERR_INVALID_ARG,
+                            "gspoLossMasked seqLens sum mismatch");
+                }
+            }
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long totalLen = newLogp == null ? 0L : newLogp.length;
+            long numSeqs = seqLens == null ? 0L : seqLens.length;
+            MemorySegment newSeg = allocFloats(arena, newLogp);
+            MemorySegment oldSeg = allocFloats(arena, oldLogp);
+            MemorySegment advSeg = allocFloats(arena, advantages);
+            MemorySegment maskSeg = allocFloats(arena, mask);
+            MemorySegment lensSeg = allocLongs(arena, seqLens);
+            MemorySegment outGrads = totalLen > 0L
+                    ? arena.allocate(ValueLayout.JAVA_FLOAT, totalLen)
+                    : MemorySegment.NULL;
+            MemorySegment outSum = arena.allocate(NativeRl.POLICY_LOSS_SUMMARY_LAYOUT);
+            int status = (int) NativeRl.SYNOP_RL_GSPO_LOSS_MASKED.invokeExact(
+                    newSeg, oldSeg, advSeg, maskSeg, lensSeg, numSeqs, clipEps, outGrads, outSum);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new PolicyLossResult(
+                    PolicyLossSummary.fromNative(outSum),
+                    totalLen == 0L ? new float[0] : outGrads.toArray(ValueLayout.JAVA_FLOAT)));
         } catch (Throwable t) {
             throw NativeCore.wrapThrowable(t);
         }

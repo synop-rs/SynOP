@@ -71,6 +71,7 @@ pub trait ServingAttentionBackend: Send + Sync {
         kv_mode: KvCacheStorageMode,
     ) -> ServingAttnStrategy;
 
+    #[allow(clippy::too_many_arguments)]
     fn scatter_kv_pages(
         &self,
         ctx: &ComputeContext,
@@ -90,6 +91,7 @@ pub trait ServingAttentionBackend: Send + Sync {
         req: &PagedDecodeRequest<'_>,
     ) -> ServeResult<(DenseTensor, DenseTensor, ServingAttnStrategy)>;
 
+    #[allow(clippy::too_many_arguments)]
     fn run_varlen_prefill(
         &self,
         ctx: &ComputeContext,

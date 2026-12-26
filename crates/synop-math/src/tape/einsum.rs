@@ -54,11 +54,12 @@ fn expand_or_scatter_grad(
     // First occurrence of each char in `target_labels` (to enforce diagonal equality for repeated labels).
     let first_occ: Vec<usize> = target_labels
         .iter()
-        .map(|c| target_labels.iter().position(|t| t == c).unwrap())
+        .enumerate()
+        .map(|(idx, c)| target_labels.iter().position(|t| t == c).unwrap_or(idx))
         .collect();
 
     let mut coords = vec![0usize; rank];
-    for flat in 0..target_numel {
+    for (flat, out_slot) in out.iter_mut().enumerate().take(target_numel) {
         let mut rem = flat;
         for d in 0..rank {
             coords[d] = rem / target_strides[d];
@@ -82,7 +83,7 @@ fn expand_or_scatter_grad(
                 b_flat += coords[d] * p_strides[p_idx];
             }
         }
-        out[flat] = base_vals[b_flat];
+        *out_slot = base_vals[b_flat];
     }
 
     let dims_i64: Vec<i64> = target_dims.iter().map(|&d| d as i64).collect();
