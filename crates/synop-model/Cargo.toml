@@ -5,16 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP Layer 4: Model Organization, Frozen Multi-Net Topology, Zero-Copy WeightBank, CoW StateBank, 4-Domain PrecisionMap, Orthogonal AdapterBank & 6-Family ModalityRouter"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype", features = ["std"] }
-synop-hal = { path = "../synop-hal" }
-synop-compute = { path = "../synop-compute" }
-synop-graph = { path = "../synop-graph" }
-synop-io = { path = "../synop-io" }
-synop-nn = { path = "../synop-nn" }
-synop-vision = { path = "../synop-vision" }
-synop-audio = { path = "../synop-audio" }
-synop-3d = { path = "../synop-3d" }
-synop-inspect = { path = "../synop-inspect" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype", features = ["std"] }
+synop-hal = { version = "0.1.0", path = "../synop-hal" }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
+synop-graph = { version = "0.1.0", path = "../synop-graph" }
+synop-io = { version = "0.1.0", path = "../synop-io" }
+synop-nn = { version = "0.1.0", path = "../synop-nn" }
+synop-vision = { version = "0.1.0", path = "../synop-vision" }
+synop-audio = { version = "0.1.0", path = "../synop-audio" }
+synop-3d = { version = "0.1.0", path = "../synop-3d" }
+synop-inspect = { version = "0.1.0", path = "../synop-inspect" }

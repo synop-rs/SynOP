@@ -5,10 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP 3D & Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF volume rendering, and PointNet++ 3D spatial layers — zero external crates"
 
 [dependencies]
-synop-compute = { path = "../synop-compute" }
-synop-tensor = { path = "../synop-tensor" }
-synop-math = { path = "../synop-math" }
-synop-nn = { path = "../synop-nn" }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
+synop-tensor = { version = "0.1.0", path = "../synop-tensor" }
+synop-math = { version = "0.1.0", path = "../synop-math" }
+synop-nn = { version = "0.1.0", path = "../synop-nn" }

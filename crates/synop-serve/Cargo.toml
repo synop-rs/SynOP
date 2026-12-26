@@ -5,19 +5,20 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP Layer 5: Pure Inference Serving Engine (Continuous Batching, Paged KV/State Pool, Collision-Proof Prefix Radix Cache, Stateless Philox Decode, Disaggregated KV Transfer, Speculative + Multi-LoRA SGMV, Zero-Stall Telemetry & Governance — Zero Training / Zero External Crates)"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype", features = ["std"] }
-synop-hal = { path = "../synop-hal" }
-synop-compute = { path = "../synop-compute" }
-synop-dist = { path = "../synop-dist" }
-synop-graph = { path = "../synop-graph" }
-synop-tensor = { path = "../synop-tensor" }
-synop-math = { path = "../synop-math" }
-synop-nn = { path = "../synop-nn" }
-synop-inspect = { path = "../synop-inspect" }
-synop-model = { path = "../synop-model" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype", features = ["std"] }
+synop-hal = { version = "0.1.0", path = "../synop-hal" }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
+synop-dist = { version = "0.1.0", path = "../synop-dist" }
+synop-graph = { version = "0.1.0", path = "../synop-graph" }
+synop-tensor = { version = "0.1.0", path = "../synop-tensor" }
+synop-math = { version = "0.1.0", path = "../synop-math" }
+synop-nn = { version = "0.1.0", path = "../synop-nn" }
+synop-inspect = { version = "0.1.0", path = "../synop-inspect" }
+synop-model = { version = "0.1.0", path = "../synop-model" }
 
 [dev-dependencies]
 synop-io = { path = "../synop-io" }

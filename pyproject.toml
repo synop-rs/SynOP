@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "synop-rs"
-version = "0.0.1"
+version = "0.1.0"
 description = "Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning & universal RL framework"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -24,7 +24,7 @@ keywords = [
     "npu",
 ]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "License :: Other/Proprietary License",
@@ -53,6 +53,18 @@ Issues = "https://github.com/synop-rs/SynOP/issues"
 python-source = "python"
 module-name = "synop._core"
 features = ["extension-module"]
+exclude = [
+    "docs/**",
+    "ts/**",
+    "csharp/**",
+    "jvm/**",
+    "go/**",
+    "cpp/**",
+    "examples/**",
+    "target/**",
+    "llms.txt",
+    "llms-full.txt",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]

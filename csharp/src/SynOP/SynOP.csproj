@@ -8,10 +8,10 @@
     <RootNamespace>SynOP</RootNamespace>
     <AssemblyName>SynOP</AssemblyName>
     <PackageId>SynOP</PackageId>
-    <Version>0.0.1</Version>
+    <Version>0.1.0-alpha.1</Version>
     <Authors>SynOP Contributors</Authors>
     <Description>Pure C99 P/Invoke + Unity (netstandard2.1 / IL2CPP AOT) + .NET 8+ bindings for SynOP</Description>
-    <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/synop-rs/SynOP</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>deep-learning;rust;ffi;unity;il2cpp;reinforcement-learning;tensors</PackageTags>
@@ -19,5 +19,6 @@
 
   <ItemGroup>
     <Compile Include="..\..\..\generated\csharp\SynopOpSchema.g.cs" Link="Generated\SynopOpSchema.g.cs" />
+    <None Include="..\..\..\LICENSE" Pack="true" PackagePath="\" />
   </ItemGroup>
 </Project>

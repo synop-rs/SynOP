@@ -5,16 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP Layer 6: Thin composable training and universal RL framework (LLM RLHF/TRL, Image/Video Diffusion & Flow RL, General On/Off-Policy Control RL)"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype", features = ["std"] }
-synop-compute = { path = "../synop-compute" }
-synop-math = { path = "../synop-math" }
-synop-dist = { path = "../synop-dist" }
-synop-inspect = { path = "../synop-inspect" }
-synop-model = { path = "../synop-model" }
-synop-serve = { path = "../synop-serve" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype", features = ["std"] }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
+synop-math = { version = "0.1.0", path = "../synop-math" }
+synop-dist = { version = "0.1.0", path = "../synop-dist" }
+synop-inspect = { version = "0.1.0", path = "../synop-inspect" }
+synop-model = { version = "0.1.0", path = "../synop-model" }
+synop-serve = { version = "0.1.0", path = "../synop-serve" }
 
 [dev-dependencies]
 synop-nn = { path = "../synop-nn" }

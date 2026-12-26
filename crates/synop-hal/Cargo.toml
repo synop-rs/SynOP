@@ -5,8 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP v1.3 L0 Hardware Abstraction Layer — zero-external-dep PAL dynamic loader, dyn-compatible device traits, and runtime-loaded CUDA Driver/NVRTC backend."
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype" }
-synop-opschema = { path = "../synop-opschema" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype" }
+synop-opschema = { version = "0.1.0", path = "../synop-opschema" }

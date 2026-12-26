@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Pure C99 ABI + PanicFirewall + C++20 RAII bridge for SynOP"
 
 [lib]
@@ -15,22 +17,22 @@ default = ["framework"]
 framework = ["dep:synop-framework"]
 
 [dependencies]
-synop = { path = "../.." }
-synop-dtype = { path = "../synop-dtype", features = ["std"] }
-synop-opschema = { path = "../synop-opschema" }
-synop-hal = { path = "../synop-hal" }
-synop-compute = { path = "../synop-compute" }
-synop-dist = { path = "../synop-dist" }
-synop-graph = { path = "../synop-graph" }
-synop-tensor = { path = "../synop-tensor" }
-synop-io = { path = "../synop-io" }
-synop-math = { path = "../synop-math" }
-synop-nn = { path = "../synop-nn" }
-synop-vision = { path = "../synop-vision" }
-synop-audio = { path = "../synop-audio" }
-synop-3d = { path = "../synop-3d" }
-synop-inspect = { path = "../synop-inspect" }
-synop-model = { path = "../synop-model" }
-synop-serve = { path = "../synop-serve" }
-synop-translate = { path = "../synop-translate" }
-synop-framework = { path = "../synop-framework", optional = true }
+synop = { version = "0.1.0", path = "../.." }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype", features = ["std"] }
+synop-opschema = { version = "0.1.0", path = "../synop-opschema" }
+synop-hal = { version = "0.1.0", path = "../synop-hal" }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
+synop-dist = { version = "0.1.0", path = "../synop-dist" }
+synop-graph = { version = "0.1.0", path = "../synop-graph" }
+synop-tensor = { version = "0.1.0", path = "../synop-tensor" }
+synop-io = { version = "0.1.0", path = "../synop-io" }
+synop-math = { version = "0.1.0", path = "../synop-math" }
+synop-nn = { version = "0.1.0", path = "../synop-nn" }
+synop-vision = { version = "0.1.0", path = "../synop-vision" }
+synop-audio = { version = "0.1.0", path = "../synop-audio" }
+synop-3d = { version = "0.1.0", path = "../synop-3d" }
+synop-inspect = { version = "0.1.0", path = "../synop-inspect" }
+synop-model = { version = "0.1.0", path = "../synop-model" }
+synop-serve = { version = "0.1.0", path = "../synop-serve" }
+synop-translate = { version = "0.1.0", path = "../synop-translate" }
+synop-framework = { version = "0.1.0", path = "../synop-framework", optional = true }

@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(synop_cpp VERSION 0.0.1 LANGUAGES C CXX)
+project(synop_cpp VERSION 0.1.0 LANGUAGES C CXX)
 
 include(CTest)
+include(GNUInstallDirs)
 
 set(SYNOP_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(SYNOP_FFI_LIB_DIR "${SYNOP_REPO_ROOT}/target/debug" CACHE PATH "Directory containing libsynop_ffi")
@@ -21,6 +22,9 @@ target_include_directories(synop_cpp INTERFACE
 )
 target_link_libraries(synop_cpp INTERFACE "${SYNOP_FFI_LIBRARY}" m)
 target_compile_features(synop_cpp INTERFACE cxx_std_20)
+
+install(DIRECTORY include/synop DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY ${SYNOP_REPO_ROOT}/generated/include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
 if(BUILD_TESTING)
     # 1. Pure C99 strict pedantic ABI test

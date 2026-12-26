@@ -6,7 +6,7 @@
 //! unified operator IR, zero-overhead Rust core, and ergonomic Python bindings
 //! powered by PyO3 and maturin.
 //!
-//! > **Status:** Early architecture scaffolding (`0.0.1`). Core tensor,
+//! > **Status:** Unstable / Alpha (`0.1.0`). Core tensor,
 //! > autograd, and hardware backend APIs are under active development.
 
 use std::fmt;
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn version_is_non_empty() {
-        assert_eq!(version(), "0.0.1");
+        assert_eq!(version(), "0.1.0");
     }
 
     #[test]

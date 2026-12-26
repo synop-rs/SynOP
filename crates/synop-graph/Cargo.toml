@@ -5,13 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP v1.3 L2 Static SSA Graph IR, Compiler Passes (DCE/CSE/Fusion), Static Memory Planner & CUDA Graph Capture/Replay"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype" }
-synop-opschema = { path = "../synop-opschema" }
-synop-hal = { path = "../synop-hal" }
-synop-compute = { path = "../synop-compute" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype" }
+synop-opschema = { version = "0.1.0", path = "../synop-opschema" }
+synop-hal = { version = "0.1.0", path = "../synop-hal" }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
 
 [dev-dependencies]
 synop-math = { path = "../synop-math" }

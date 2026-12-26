@@ -5,9 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP v1.3 L1 compute engine — caching block allocator, DenseTensor, and fused CPU (AVX2+FMA) & GPU (CUDA NVRTC/cuBLASLt) deep learning kernels (zero external deps)"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype", features = ["std"] }
-synop-opschema = { path = "../synop-opschema" }
-synop-hal = { path = "../synop-hal" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype", features = ["std"] }
+synop-opschema = { version = "0.1.0", path = "../synop-opschema" }
+synop-hal = { version = "0.1.0", path = "../synop-hal" }

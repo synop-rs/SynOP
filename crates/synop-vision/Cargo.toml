@@ -5,9 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP Vision Ecosystem (torchvision & timm): RoIAlign/GridSample/NMS/GIoU/SwinWindow ops, VisionTransforms (Mixup/CutMix/Augment), and ConvNeXt/Swin/ViT/MBConv/FPN/SE backbones — zero external crates"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype", features = ["std"] }
-synop-compute = { path = "../synop-compute" }
-synop-nn = { path = "../synop-nn" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype", features = ["std"] }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
+synop-nn = { version = "0.1.0", path = "../synop-nn" }

@@ -79,6 +79,14 @@ werReward, err := synop.NegativeWerReward([]string{"hello", "world"}, []string{"
 fqlRes, err := synop.FqlStep(vPred, a0, a1, a1Step, aFlowSG, dQDa, 1.5, 1.0, false, 2.0, 1.8, nil)
 ```
 
+## Installation
+
+Install the unstable pre-release Go submodule tag (requires `libsynop_ffi` built from the workspace or installed on your library path):
+
+```bash
+go get github.com/synop-rs/SynOP/go@v0.1.0-alpha.1
+```
+
 ## Prerequisites
 
 - Rust toolchain (`cargo`) to build `libsynop_ffi`

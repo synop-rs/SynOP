@@ -11,7 +11,7 @@ from synop import Device, Tensor, alignment, distill, opschema, rl, special
 
 
 def test_core_metadata_and_opschema_sync() -> None:
-    assert synop.version() == synop.__version__ == "0.0.1"
+    assert synop.version() == synop.__version__ == "0.1.0"
     assert synop.core_op_count() == opschema.CORE_OP_COUNT == 63
     assert synop.abi_version() == opschema.SCHEMA_ABI_VERSION
     assert "cpu" in synop.target_backends()

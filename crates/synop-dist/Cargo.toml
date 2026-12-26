@@ -4,10 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "SynOP L1.5 Multi-GPU Distributed Collectives (Runtime libnccl.so.2, Pluggable CollectiveBackend SPI, DDP, FSDP ZeRO-3)"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype" }
-synop-hal = { path = "../synop-hal" }
-synop-compute = { path = "../synop-compute" }
-synop-math = { path = "../synop-math" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype" }
+synop-hal = { version = "0.1.0", path = "../synop-hal" }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
+synop-math = { version = "0.1.0", path = "../synop-math" }

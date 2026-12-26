@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP v1.3 L0 operator schema, 64B OpDescriptor, symbolic shape inference, and 14 domain op specs (no_std, zero external deps)"
 
 [features]
@@ -48,4 +49,4 @@ aot-export = []
 schema-export = []
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype", default-features = false }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype", default-features = false }

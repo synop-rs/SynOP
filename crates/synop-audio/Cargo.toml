@@ -5,8 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/SincResample/MuLaw/SpecAugment/RNN-T DSP kernels, acoustic frontends, and Conformer/RNN-T/RVQ/FSQ speech models — zero external crates"
 
 [dependencies]
-synop-compute = { path = "../synop-compute" }
-synop-nn = { path = "../synop-nn" }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
+synop-nn = { version = "0.1.0", path = "../synop-nn" }

@@ -1,0 +1,139 @@
+name: Release Polyglot Artifacts
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ffi-libs:
+    name: Build libsynop_ffi & C/C++ SDK (${{ matrix.target_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_name: linux-x86_64
+            lib_file: target/release/libsynop_ffi.so
+            archive_ext: tar.gz
+          - os: macos-latest
+            target_name: macos-arm64
+            lib_file: target/release/libsynop_ffi.dylib
+            archive_ext: tar.gz
+          - os: windows-latest
+            target_name: windows-x64
+            lib_file: target/release/synop_ffi.dll
+            archive_ext: zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build libsynop_ffi (release)
+        run: cargo build --release -p synop-ffi
+
+      - name: Package C99/C++20 SDK + native library (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          STAGE="dist/synop-ffi-${{ matrix.target_name }}"
+          mkdir -p "${STAGE}/lib" "${STAGE}/include"
+          cp "${{ matrix.lib_file }}" "${STAGE}/lib/"
+          cp -r cpp/include/synop "${STAGE}/include/"
+          cp -r generated/include/. "${STAGE}/include/"
+          cp LICENSE "${STAGE}/"
+          tar -czf "dist/synop-ffi-${{ matrix.target_name }}.tar.gz" -C dist "synop-ffi-${{ matrix.target_name }}"
+
+      - name: Package C99/C++20 SDK + native library (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $Stage = "dist/synop-ffi-${{ matrix.target_name }}"
+          New-Item -ItemType Directory -Force -Path "$Stage/lib", "$Stage/include/synop" | Out-Null
+          Copy-Item "${{ matrix.lib_file }}" "$Stage/lib/"
+          if (Test-Path "target/release/synop_ffi.dll.lib") {
+            Copy-Item "target/release/synop_ffi.dll.lib" "$Stage/lib/"
+          }
+          Copy-Item -Recurse "cpp/include/synop/*" "$Stage/include/synop/"
+          Copy-Item -Recurse "generated/include/*" "$Stage/include/"
+          Copy-Item "LICENSE" "$Stage/"
+          Compress-Archive -Path "$Stage" -DestinationPath "dist/synop-ffi-${{ matrix.target_name }}.zip" -Force
+
+      - name: Upload FFI + C/C++ SDK archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: polyglot-ffi-${{ matrix.target_name }}
+          path: dist/synop-ffi-${{ matrix.target_name }}.${{ matrix.archive_ext }}
+
+  nuget:
+    name: Pack C# / .NET NuGet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Pack SynOP NuGet package
+        run: dotnet pack csharp/src/SynOP/SynOP.csproj -c Release -o dist/nuget
+
+      - name: Upload NuGet artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: polyglot-nuget
+          path: dist/nuget/*.nupkg
+
+  npm:
+    name: Pack TypeScript / npm Tarball
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install TypeScript dependencies & build
+        working-directory: ts
+        run: |
+          npm ci
+          npm run build:ts
+          mkdir -p ../dist/npm
+          npm pack --pack-destination ../dist/npm
+
+      - name: Upload npm tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: polyglot-npm
+          path: dist/npm/*.tgz
+
+  attach-release:
+    name: Attach Polyglot Assets to GitHub Release
+    runs-on: ubuntu-latest
+    needs: [ffi-libs, nuget, npm]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Download all polyglot artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: polyglot-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Upload assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          prerelease: true
+          generate_release_notes: true

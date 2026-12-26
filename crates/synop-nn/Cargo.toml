@@ -4,16 +4,18 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "SynOP v1.3 L4 Neural Network Modules, KV-Cache, and LlamaForCausalLM (zero external crates)"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype", features = ["std"] }
-synop-opschema = { path = "../synop-opschema" }
-synop-hal = { path = "../synop-hal" }
-synop-compute = { path = "../synop-compute" }
-synop-tensor = { path = "../synop-tensor" }
-synop-math = { path = "../synop-math" }
-synop-io = { path = "../synop-io" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype", features = ["std"] }
+synop-opschema = { version = "0.1.0", path = "../synop-opschema" }
+synop-hal = { version = "0.1.0", path = "../synop-hal" }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }
+synop-tensor = { version = "0.1.0", path = "../synop-tensor" }
+synop-math = { version = "0.1.0", path = "../synop-math" }
+synop-io = { version = "0.1.0", path = "../synop-io" }
 
 [dev-dependencies]
 synop-audio = { path = "../synop-audio" }

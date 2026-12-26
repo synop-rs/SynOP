@@ -5,9 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "SynOP Layer 2: Standalone Matrix, Einsum, ScaledBlas/GroupedMM, Exact/Iterative/Randomized Linear Algebra (cuSOLVER + CPU), Sparse CSR/COO & Spatial kNN (Zero-NN-Dep)"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype" }
-synop-hal = { path = "../synop-hal" }
-synop-compute = { path = "../synop-compute" }
+synop-dtype = { version = "0.1.0", path = "../synop-dtype" }
+synop-hal = { version = "0.1.0", path = "../synop-hal" }
+synop-compute = { version = "0.1.0", path = "../synop-compute" }

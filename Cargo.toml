@@ -26,7 +26,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license-file = "LICENSE"
@@ -46,7 +46,26 @@ homepage.workspace = true
 documentation = "https://docs.rs/synop"
 keywords = ["deep-learning", "machine-learning", "tensor", "gpu", "ai"]
 categories = ["science", "algorithms", "hardware-support"]
-exclude = [".github/", "target/"]
+exclude = [
+    ".github/",
+    "target/",
+    "docs/",
+    "ts/",
+    "csharp/",
+    "jvm/",
+    "go/",
+    "cpp/",
+    "examples/",
+    "tests/",
+    "scripts/",
+    "python/",
+    "generated/",
+    "llms.txt",
+    "llms-full.txt",
+    "*.png",
+    "*.jpg",
+    "*.pdf",
+]
 
 [lib]
 name = "synop"
@@ -58,22 +77,22 @@ python = ["dep:pyo3"]
 extension-module = ["python", "pyo3/extension-module"]
 
 [dependencies]
-synop-dtype = { path = "crates/synop-dtype" }
-synop-opschema = { path = "crates/synop-opschema" }
-synop-hal = { path = "crates/synop-hal" }
-synop-compute = { path = "crates/synop-compute" }
-synop-dist = { path = "crates/synop-dist" }
-synop-tensor = { path = "crates/synop-tensor" }
-synop-graph = { path = "crates/synop-graph" }
-synop-math = { path = "crates/synop-math" }
-synop-io = { path = "crates/synop-io" }
-synop-nn = { path = "crates/synop-nn" }
-synop-vision = { path = "crates/synop-vision" }
-synop-audio = { path = "crates/synop-audio" }
-synop-3d = { path = "crates/synop-3d" }
-synop-inspect = { path = "crates/synop-inspect" }
-synop-model = { path = "crates/synop-model" }
-synop-serve = { path = "crates/synop-serve" }
-synop-framework = { path = "crates/synop-framework" }
-synop-translate = { path = "crates/synop-translate" }
+synop-dtype = { version = "0.1.0", path = "crates/synop-dtype" }
+synop-opschema = { version = "0.1.0", path = "crates/synop-opschema" }
+synop-hal = { version = "0.1.0", path = "crates/synop-hal" }
+synop-compute = { version = "0.1.0", path = "crates/synop-compute" }
+synop-dist = { version = "0.1.0", path = "crates/synop-dist" }
+synop-tensor = { version = "0.1.0", path = "crates/synop-tensor" }
+synop-graph = { version = "0.1.0", path = "crates/synop-graph" }
+synop-math = { version = "0.1.0", path = "crates/synop-math" }
+synop-io = { version = "0.1.0", path = "crates/synop-io" }
+synop-nn = { version = "0.1.0", path = "crates/synop-nn" }
+synop-vision = { version = "0.1.0", path = "crates/synop-vision" }
+synop-audio = { version = "0.1.0", path = "crates/synop-audio" }
+synop-3d = { version = "0.1.0", path = "crates/synop-3d" }
+synop-inspect = { version = "0.1.0", path = "crates/synop-inspect" }
+synop-model = { version = "0.1.0", path = "crates/synop-model" }
+synop-serve = { version = "0.1.0", path = "crates/synop-serve" }
+synop-framework = { version = "0.1.0", path = "crates/synop-framework" }
+synop-translate = { version = "0.1.0", path = "crates/synop-translate" }
 pyo3 = { version = "0.23", optional = true }
