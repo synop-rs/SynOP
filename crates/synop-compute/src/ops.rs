@@ -483,11 +483,11 @@ pub fn sdpa_cached(
                                         let mut tmax = f32::NEG_INFINITY;
                                         if is_causal {
                                             let q_pos = causal_off + q_start + r;
-                                            for c in 0..bk {
+                                            for (c, s_val) in rs.iter_mut().enumerate() {
                                                 if k0 + c > q_pos {
-                                                    rs[c] = f32::NEG_INFINITY;
-                                                } else if rs[c] > tmax {
-                                                    tmax = rs[c];
+                                                    *s_val = f32::NEG_INFINITY;
+                                                } else if *s_val > tmax {
+                                                    tmax = *s_val;
                                                 }
                                             }
                                         } else {
@@ -889,6 +889,7 @@ pub fn swiglu_bwd(
 
 /// FlashAttention-2 GQA Causal SDPA Backward: `(dO, Q, K, V, O, LSE, is_causal) -> (dQ, dK, dV)`.
 /// Supports F32, BF16, and F16 inputs (promotes BF16/F16 to F32/TF32 BLAS backward and casts grads back).
+#[allow(clippy::too_many_arguments)]
 pub fn sdpa_bwd(
     ctx: &ComputeContext,
     do_t: &DenseTensor,

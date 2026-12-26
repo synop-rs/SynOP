@@ -33,6 +33,7 @@ use crate::module::{join_param_path, Module, NoopParamOverlay, ParamOverlay, Una
 // ============================================================================
 
 /// Carries the residual state across depth for any [`ResidualConnection`] implementation.
+#[allow(clippy::large_enum_variant)]
 pub enum ResidualStreamState {
     /// Standard single-branch `[B, T, D]`.
     Single(DenseTensor),
@@ -200,9 +201,7 @@ pub fn build_helmert_basis(n: usize) -> ComputeResult<Vec<f32>> {
     for c in 0..cols {
         let j = c + 1; // 1..=n-1
         let mut col = vec![0.0f64; n];
-        for r in 0..j {
-            col[r] = 1.0;
-        }
+        col[..j].fill(1.0);
         col[j] = -(j as f64);
         let denom = vector_norm(&col, NormKind::L2)?;
         for r in 0..n {
@@ -225,6 +224,9 @@ pub struct RaonHelmertRadialProjector {
     /// Default logit `eta` for `gamma = sigmoid(eta)` (can also be passed as the final element of `params`).
     eta: f32,
 }
+
+/// Detailed outputs `(H, Phi, E, rho, gamma)` from [`RaonHelmertRadialProjector::project_detailed`].
+pub type RaonProjectionDetail = (Vec<f32>, Vec<f32>, Vec<f32>, f32, f32);
 
 impl RaonHelmertRadialProjector {
     pub fn new(num_branches: usize, eta: f32) -> ComputeResult<Self> {
@@ -249,7 +251,7 @@ impl RaonHelmertRadialProjector {
         &self,
         z_params: &[f32],
         eta_override: Option<f32>,
-    ) -> ComputeResult<(Vec<f32>, Vec<f32>, Vec<f32>, f32, f32)> {
+    ) -> ComputeResult<RaonProjectionDetail> {
         let n = self.num_branches;
         let m = n - 1;
         if z_params.len() != m * m {
@@ -508,7 +510,7 @@ impl ResidualConnection for HyperConnection {
 }
 
 /// 3. Manifold-Constrained Hyper-Connections (mHC) parameterized by any [`BirkhoffProjector`] SPI
-/// (DeepSeek-V4 [`SinkhornKnoppProjector`] OR KRAFTON [`RaonHelmertRadialProjector`]).
+///    (DeepSeek-V4 [`SinkhornKnoppProjector`] OR KRAFTON [`RaonHelmertRadialProjector`]).
 pub struct ManifoldHyperConnection {
     projector: Arc<dyn BirkhoffProjector>,
     /// Learnable pre-projection matrix parameters (`n*n` for Sinkhorn, `(n-1)^2` for Raon Helmert).
@@ -607,7 +609,7 @@ impl ResidualConnection for ManifoldHyperConnection {
 }
 
 /// 4. Gated Residual (GR — Qwen3.8-Next / Qwen4): `n`-branch widened stream with input-dependent
-/// per-token dynamic gates `g_t = sigmoid(W_g * sublayer_out)` modulating branch injection!
+///    per-token dynamic gates `g_t = sigmoid(W_g * sublayer_out)` modulating branch injection!
 pub struct GatedResidualConnection {
     num_branches: usize,
     gate_proj: Linear,

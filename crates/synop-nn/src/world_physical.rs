@@ -432,6 +432,7 @@ pub struct ContinuousActionHead {
 }
 
 impl ContinuousActionHead {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         ctx: &ComputeContext,
         d_cond: usize,
@@ -492,6 +493,7 @@ impl ContinuousActionHead {
     /// - `DirectRegression`: outputs safety-clamped action chunk `[B, H, D_action]`.
     /// - `FlowVelocity`: outputs raw velocity field `v_theta: [B, H, D_action]` (unclamped velocity;
     ///   use [`Self::denoise_action_chunk`] for full multi-step integration + final safety clamp).
+    #[allow(clippy::too_many_arguments)]
     pub fn forward_action_with_overlay(
         &self,
         ctx: &ComputeContext,

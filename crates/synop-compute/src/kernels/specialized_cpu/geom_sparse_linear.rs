@@ -413,7 +413,7 @@ pub fn cpu_sparse_conv3d_bwd_f32(
         .parallel_for_chunks_mut(&mut dfs[..n_active * c_in], c_in, 8, |ii, df_row| {
             let start = i_ptrs[ii] as usize;
             let end = i_ptrs[ii + 1] as usize;
-            for ic in 0..c_in {
+            for (ic, df_slot) in df_row[..c_in].iter_mut().enumerate() {
                 let mut acc = 0.0f32;
                 for r in start..end {
                     let oi = i_outs[r] as usize;
@@ -424,7 +424,7 @@ pub fn cpu_sparse_conv3d_bwd_f32(
                         acc += dys[dyb + oc] * ws[wb + oc];
                     }
                 }
-                df_row[ic] = acc;
+                *df_slot = acc;
             }
         });
 
@@ -551,8 +551,8 @@ pub fn cpu_linear_attn_recurrence_fwd_f32(
                         }
                     } else {
                         let g = als[bht];
-                        for di in 0..d_k {
-                            col[di] *= g;
+                        for v in &mut col[..d_k] {
+                            *v *= g;
                         }
                     }
 

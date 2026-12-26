@@ -110,9 +110,8 @@ pub fn parallel_associative_scan(
                 }
                 step = half;
             }
-            for t in 0..t_len {
+            for (t, &h_prev) in eb[..t_len].iter().enumerate() {
                 let idx = (bi * t_len + t) * d + di;
-                let h_prev = eb[t];
                 let h_t = (a_h[idx] as f64) * h_prev + (b_h[idx] as f64);
                 out[idx] = h_t as f32;
             }

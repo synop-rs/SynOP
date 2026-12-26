@@ -42,6 +42,18 @@ Regenerate all developer site pages and zero-drift AI artifacts directly from so
 | [Concept — Calibrated System-1 Decisions & RLCD](concepts/calibrated-decisions-and-rlcd.md) | `CandidateSuffixTrie`, `DecisionPrimitive` (`Binary`/`Choice`/`OrdinalScore`), `ECE`/`MCE`/`Brier`/`NLL`, Newton-Raphson `TemperatureScaler`, `EscalationPolicy`, `ProperScoringRule`, `tree_path_calibrated_step` | `synop-serve::exec::decision`, `synop-framework::rl::calibrated_decision` |
 | [Concept — Looped Models & DLoop Acceleration](concepts/looped-models-and-dloop-acceleration.md) | CUDA L2 Pinning (`StreamL2PinGuard`), `gated_deltaproduct_recurrence` / `adaln_rmsnorm` / `adaptive_delta_state_update`, NAVER DLoop (`DLoopSpeculativeDrafter<D>`), `RecurrentKvCacheMode::{PerLoop, LastLoop}`, CDB / LoopFold / LoopCache, `DepthDistillationTrainer` & Dory 2.0 | `synop-hal`, `synop-compute`, `synop-nn`, `synop-serve::exec::cross_loop`, `synop-framework::distill` |
 
+### Per-Language Manuals & Runnable Examples (All 7 Zero-Dependency Host Languages)
+
+| Language | Zero-Dep Guarantee | Runnable Example(s) | Platform Manual (KO / EN) | Architecture Spec |
+| :--- | :--- | :--- | :--- | :--- |
+| **Rust 1.85+** | 20 core/FFI/xtask crates `ZERO_EXT` | [examples/looped_quant_decision_dloop.rs](../examples/looped_quant_decision_dloop.rs) · [examples/mnist_train.rs](../examples/mnist_train.rs) | [Rust (KO)](i18n/ko/tutorials/platforms/rust.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [00-constitution.md](architecture/00-constitution.md) |
+| **Python 3.11+** | 0 NumPy / 0 PyTorch / 0 SciPy | [examples/python/05_quant_decision_looped_dloop.py](../examples/python/05_quant_decision_looped_dloop.py) · [examples/python/01_mnist_basics.py](../examples/python/01_mnist_basics.py) | [Python (KO)](i18n/ko/tutorials/platforms/python.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [06-component-architecture.md](architecture/06-component-architecture.md) |
+| **TypeScript / Node 20+** | 0 runtime npm deps (`Node-API v9`) | [examples/typescript/looped_decision_dloop.ts](../examples/typescript/looped_decision_dloop.ts) · [examples/typescript/minimal_inference.ts](../examples/typescript/minimal_inference.ts) | [TypeScript (KO)](i18n/ko/tutorials/platforms/typescript-node.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [05-deployment-architecture.md](architecture/05-deployment-architecture.md) |
+| **C99 & C++20 / UE5** | 0 external C/C++ libs (`-fno-exceptions`) | [examples/cpp/c99_quickstart.c](../examples/cpp/c99_quickstart.c) · [examples/cpp/cpp20_quant_decision_dloop.cpp](../examples/cpp/cpp20_quant_decision_dloop.cpp) | [C++20 / C99 (KO)](i18n/ko/tutorials/platforms/cpp-and-c99.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [03-model-serve-translate.md](architecture/03-model-serve-translate.md) |
+| **C# / .NET 8 / Unity** | 0 NuGet runtime packages (`netstandard2.1`) | [examples/csharp/Program.cs](../examples/csharp/Program.cs) · [examples/unity/SynopTextureClassifier.cs](../examples/unity/SynopTextureClassifier.cs) | [C# / .NET (KO)](i18n/ko/tutorials/platforms/csharp-dotnet.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [11-csharp-unity-interop.md](architecture/11-csharp-unity-interop.md) |
+| **Java 23 / Kotlin (KMP)** | 0 runtime JARs (Panama FFM) | [examples/java/SynopQuickstart.java](../examples/java/SynopQuickstart.java) | [Java 23 / Kotlin (KO)](i18n/ko/tutorials/platforms/java-and-kotlin.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [12-java-kotlin-mobile-interop.md](architecture/12-java-kotlin-mobile-interop.md) |
+| **Go 1.22+ (cgo)** | 0 external Go modules (`go.mod`) | [go/examples/quickstart/main.go](../go/examples/quickstart/main.go) | [Go 1.22+ (KO)](i18n/ko/tutorials/platforms/go.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [13-go-cgo-interop.md](architecture/13-go-cgo-interop.md) |
+
 ### Architecture & UML Reference (`docs/architecture/`)
 
 For formal system invariants (`INV-1`..`INV-9`), Architecture Decision Records (`ADR-001`..`ADR-019`), CI governance gates (`GATE-01`..`GATE-10`), and **372 PlantUML diagrams** across Architecture, Deployment, Component, Object, Sequence, and Class views:
@@ -53,6 +65,7 @@ For formal system invariants (`INV-1`..`INV-9`), Architecture Decision Records (
 - [07 — Cross-Platform OS PAL (13-Row Matrix)](architecture/07-cross-platform-pal.md)
 - [11 — C# / Unity IL2CPP Interop Blueprint](architecture/11-csharp-unity-interop.md)
 - [12 — Java / Kotlin / Android / iOS Interop Blueprint](architecture/12-java-kotlin-mobile-interop.md)
+- [13 — Go 1.22+ cgo Interop Blueprint](architecture/13-go-cgo-interop.md)
 
 ---
 

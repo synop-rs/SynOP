@@ -60,10 +60,8 @@ impl QuantizedDotF32 {
         );
         let scales_per_block = if is_nvfp4 {
             1
-        } else if n_blocks > 0 {
-            req_s / n_blocks
         } else {
-            0
+            req_s.checked_div(n_blocks).unwrap_or(0)
         };
 
         let mut scratch = [0.0f32; 256];
@@ -135,17 +133,17 @@ impl QuantizedDotF32 {
         let r_blocks_total = r_numel / re;
         let l_spb = if l_is_nvfp4 {
             1
-        } else if l_blocks_total > 0 {
-            lc.required_scale_f32s(l_numel)? / l_blocks_total
         } else {
-            0
+            lc.required_scale_f32s(l_numel)?
+                .checked_div(l_blocks_total)
+                .unwrap_or(0)
         };
         let r_spb = if r_is_nvfp4 {
             1
-        } else if r_blocks_total > 0 {
-            rc.required_scale_f32s(r_numel)? / r_blocks_total
         } else {
-            0
+            rc.required_scale_f32s(r_numel)?
+                .checked_div(r_blocks_total)
+                .unwrap_or(0)
         };
 
         let mut l_buf = [0.0f32; 256];

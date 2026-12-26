@@ -199,13 +199,13 @@ pub fn cuda_reduce_axis_typed(
     let dim_sz = xd[dim];
     let inner: usize = xd[dim + 1..x.rank()].iter().product::<usize>().max(1);
     let mut out_dims = Vec::new();
-    for i in 0..x.rank() {
+    for (i, &dim_val) in xd[..x.rank()].iter().enumerate() {
         if i == dim {
             if keepdim {
                 out_dims.push(1i64);
             }
         } else {
-            out_dims.push(xd[i] as i64);
+            out_dims.push(dim_val as i64);
         }
     }
     if out_dims.is_empty() {

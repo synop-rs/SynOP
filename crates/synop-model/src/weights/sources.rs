@@ -43,12 +43,15 @@ pub trait WeightSource: Send + Sync {
 
 const _: Option<&dyn WeightSource> = None;
 
+type SafetensorsTensorRecord = (Vec<i64>, StorageFormat, Vec<u8>, Vec<f32>, Option<f32>);
+type QuantizedTensorRecord = (StorageFormat, Vec<u8>, Vec<f32>, Option<f32>);
+
 /// Concrete `Safetensors` v1 weight source backed by `synop-io` (zero external crates).
 /// Preserves optional split quantization scales (`quant_scales` + `quant_tensor_scale`) via Layer 1
 /// `DenseTensor::from_raw_bytes_with_scales`.
 pub struct SafetensorsWeightSource {
     manifest: ShardedWeightManifest,
-    tensors_by_id: BTreeMap<ParamPathId, (Vec<i64>, StorageFormat, Vec<u8>, Vec<f32>, Option<f32>)>,
+    tensors_by_id: BTreeMap<ParamPathId, SafetensorsTensorRecord>,
 }
 
 impl SafetensorsWeightSource {
@@ -158,7 +161,7 @@ impl WeightSource for SafetensorsWeightSource {
 /// `DenseTensor::from_raw_bytes_with_scales`!
 pub struct QuantizedMemoryWeightSource {
     manifest: ShardedWeightManifest,
-    tensors_by_id: BTreeMap<ParamPathId, (StorageFormat, Vec<u8>, Vec<f32>, Option<f32>)>,
+    tensors_by_id: BTreeMap<ParamPathId, QuantizedTensorRecord>,
 }
 
 impl QuantizedMemoryWeightSource {

@@ -20,6 +20,7 @@ pub struct CausalConv3d {
 }
 
 impl CausalConv3d {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         ctx: &ComputeContext,
         in_channels: usize,

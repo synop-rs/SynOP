@@ -228,6 +228,18 @@ SynOP verifies **7 consecutive NVIDIA GPU generations** plus continuous 3-OS CI 
 - [Concept — Calibrated System-1 Decisions & RLCD](docs/concepts/calibrated-decisions-and-rlcd.md)
 - [Concept — Looped Models & DLoop Acceleration](docs/concepts/looped-models-and-dloop-acceleration.md)
 
+### Per-Language Manuals & Runnable Examples (All 7 Zero-Dependency Host Languages)
+
+| Language | Zero-Dep Guarantee | Runnable Example(s) | Platform Manual (KO / EN) | Architecture Spec |
+| :--- | :--- | :--- | :--- | :--- |
+| **Rust 1.85+** | 20 core/FFI/xtask crates `ZERO_EXT` | [examples/looped_quant_decision_dloop.rs](examples/looped_quant_decision_dloop.rs) · [examples/mnist_train.rs](examples/mnist_train.rs) | [Rust (KO)](docs/i18n/ko/tutorials/platforms/rust.md) · [08 Interop (EN)](docs/guides/08-polyglot-interop-and-engines.md) | [00-constitution.md](docs/architecture/00-constitution.md) |
+| **Python 3.11+** | 0 NumPy / 0 PyTorch / 0 SciPy | [examples/python/05_quant_decision_looped_dloop.py](examples/python/05_quant_decision_looped_dloop.py) · [examples/python/01_mnist_basics.py](examples/python/01_mnist_basics.py) | [Python (KO)](docs/i18n/ko/tutorials/platforms/python.md) · [08 Interop (EN)](docs/guides/08-polyglot-interop-and-engines.md) | [06-component-architecture.md](docs/architecture/06-component-architecture.md) |
+| **TypeScript / Node 20+** | 0 runtime npm deps (`Node-API v9`) | [examples/typescript/looped_decision_dloop.ts](examples/typescript/looped_decision_dloop.ts) · [examples/typescript/minimal_inference.ts](examples/typescript/minimal_inference.ts) | [TypeScript (KO)](docs/i18n/ko/tutorials/platforms/typescript-node.md) · [08 Interop (EN)](docs/guides/08-polyglot-interop-and-engines.md) | [05-deployment-architecture.md](docs/architecture/05-deployment-architecture.md) |
+| **C99 & C++20 / UE5** | 0 external C/C++ libs (`-fno-exceptions`) | [examples/cpp/c99_quickstart.c](examples/cpp/c99_quickstart.c) · [examples/cpp/cpp20_quant_decision_dloop.cpp](examples/cpp/cpp20_quant_decision_dloop.cpp) | [C++20 / C99 (KO)](docs/i18n/ko/tutorials/platforms/cpp-and-c99.md) · [08 Interop (EN)](docs/guides/08-polyglot-interop-and-engines.md) | [03-model-serve-translate.md](docs/architecture/03-model-serve-translate.md) |
+| **C# / .NET 8 / Unity** | 0 NuGet runtime packages (`netstandard2.1`) | [examples/csharp/Program.cs](examples/csharp/Program.cs) · [examples/unity/SynopTextureClassifier.cs](examples/unity/SynopTextureClassifier.cs) | [C# / .NET (KO)](docs/i18n/ko/tutorials/platforms/csharp-dotnet.md) · [08 Interop (EN)](docs/guides/08-polyglot-interop-and-engines.md) | [11-csharp-unity-interop.md](docs/architecture/11-csharp-unity-interop.md) |
+| **Java 23 / Kotlin (KMP)** | 0 runtime JARs (Panama FFM) | [examples/java/SynopQuickstart.java](examples/java/SynopQuickstart.java) | [Java 23 / Kotlin (KO)](docs/i18n/ko/tutorials/platforms/java-and-kotlin.md) · [08 Interop (EN)](docs/guides/08-polyglot-interop-and-engines.md) | [12-java-kotlin-mobile-interop.md](docs/architecture/12-java-kotlin-mobile-interop.md) |
+| **Go 1.22+ (cgo)** | 0 external Go modules (`go.mod`) | [go/examples/quickstart/main.go](go/examples/quickstart/main.go) | [Go 1.22+ (KO)](docs/i18n/ko/tutorials/platforms/go.md) · [08 Interop (EN)](docs/guides/08-polyglot-interop-and-engines.md) | [13-go-cgo-interop.md](docs/architecture/13-go-cgo-interop.md) |
+
 ### Formal UML Architecture Specs ([docs/architecture/README.md](docs/architecture/README.md))
 
 - [00-constitution.md](docs/architecture/00-constitution.md) — Core invariants (`INV-1`..`INV-9`), ADRs (`ADR-001`..`ADR-019`), and CI gates (`GATE-01`..`GATE-10`)
@@ -237,6 +249,7 @@ SynOP verifies **7 consecutive NVIDIA GPU generations** plus continuous 3-OS CI 
 - [07-cross-platform-pal.md](docs/architecture/07-cross-platform-pal.md) — 13-row OS PAL firewall
 - [11-csharp-unity-interop.md](docs/architecture/11-csharp-unity-interop.md) — C# & Unity IL2CPP / UPM blueprint
 - [12-java-kotlin-mobile-interop.md](docs/architecture/12-java-kotlin-mobile-interop.md) — Java 23 Panama FFM, KMP, Android AAR & iOS `cinterop` blueprint
+- [13-go-cgo-interop.md](docs/architecture/13-go-cgo-interop.md) — Go 1.22+ cgo binding, TLS error pinning & `io.Closer` RAII blueprint
 
 ## License
 

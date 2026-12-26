@@ -45,10 +45,13 @@ pub trait TokenizerBackend: Send + Sync {
 
 const _: Option<&dyn TokenizerBackend> = None;
 
+type TokenizerFactory =
+    Arc<dyn Fn(&JsonValue) -> ModelResult<Arc<dyn TokenizerBackend>> + Send + Sync>;
+
 /// Open registry allowing users to plug in custom tokenizers (e.g. FAST robot action tokenizer,
 /// EnCodec/Mimi audio tokenizer, custom multilingual normalizers) alongside built-in HF loaders.
 pub struct TokenizerRegistry {
-    factories: BTreeMap<String, Arc<dyn Fn(&JsonValue) -> ModelResult<Arc<dyn TokenizerBackend>> + Send + Sync>>,
+    factories: BTreeMap<String, TokenizerFactory>,
 }
 
 impl Default for TokenizerRegistry {

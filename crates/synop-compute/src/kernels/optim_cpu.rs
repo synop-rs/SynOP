@@ -631,8 +631,7 @@ pub fn compute_nll_loss_host(
     };
     let mut total = 0.0f64;
     let mut dlogp = vec![0.0f32; rows * vocab];
-    for r in 0..rows {
-        let t = targets[r];
+    for (r, &t) in targets[..rows].iter().enumerate() {
         if ignore_index == Some(t) {
             continue;
         }
@@ -669,8 +668,7 @@ pub fn compute_cross_entropy_ex_host(
     let smooth_per_cls = eps / vocab as f64;
     let mut total = 0.0f64;
     let mut dlogits = vec![0.0f32; rows * vocab];
-    for r in 0..rows {
-        let t = targets[r];
+    for (r, &t) in targets[..rows].iter().enumerate() {
         if ignore_index == Some(t) {
             continue;
         }
@@ -744,7 +742,7 @@ pub fn compute_cosine_embedding_loss_host(
     let mut dx2 = vec![0.0f32; batch * dim];
     let mut total = 0.0f64;
     let inv_b = 1.0 / batch.max(1) as f64;
-    for b in 0..batch {
+    for (b, &ys) in y_sign[..batch].iter().enumerate() {
         let base = b * dim;
         let (mut dot, mut n1, mut n2) = (0.0f64, eps as f64, eps as f64);
         for j in 0..dim {
@@ -757,7 +755,7 @@ pub fn compute_cosine_embedding_loss_host(
         let rn1 = n1.sqrt();
         let rn2 = n2.sqrt();
         let cos = dot / (rn1 * rn2);
-        let (loss_b, dcos) = if y_sign[b] >= 0.0 {
+        let (loss_b, dcos) = if ys >= 0.0 {
             (1.0 - cos, -inv_b)
         } else {
             let raw = cos - margin as f64;

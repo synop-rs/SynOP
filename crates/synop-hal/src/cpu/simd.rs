@@ -446,15 +446,15 @@ unsafe fn scalar_gemm_ukernel_4x4(
             acc[3][3] += a3 * b3;
         }
     }
-    for r in 0..4 {
-        for col in 0..4 {
+    for (r, acc_row) in acc.iter().enumerate() {
+        for (col, &acc_val) in acc_row.iter().enumerate() {
             // SAFETY: caller guarantees `c` has 4 rows with stride `ldc >= 4` of valid writable f32s.
             unsafe {
                 let ptr = c.add(r * ldc + col);
                 *ptr = if beta == 0.0 {
-                    alpha * acc[r][col]
+                    alpha * acc_val
                 } else {
-                    alpha * acc[r][col] + beta * *ptr
+                    alpha * acc_val + beta * *ptr
                 };
             }
         }
@@ -501,8 +501,8 @@ fn fast_exp_neg_f32(x: f32) -> f32 {
         return 0.0f32;
     }
     const LOG2E: f32 = core::f32::consts::LOG2_E;
-    const LN2_HI: f32 = 0.693145751953125f32;
-    const LN2_LO: f32 = 1.428606765330187e-6f32;
+    const LN2_HI: f32 = 0.693_145_75_f32;
+    const LN2_LO: f32 = 1.428_606_8e-6_f32;
     let t = x * LOG2E;
     let k = t.round();
     let r = (x - k * LN2_HI) - k * LN2_LO;
@@ -850,6 +850,7 @@ unsafe fn avx2_gemm_ukernel_6x16(
     let mut c51 = _mm256_setzero_ps();
 
     #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
     unsafe fn fma_step_6x16(
         ap_row: *const f32,
         bp_row: *const f32,
@@ -1098,8 +1099,8 @@ unsafe fn avx2_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
     let v_max = _mm256_set1_ps(max_v);
     let v_min_x = _mm256_set1_ps(-87.33654f32);
     let v_log2e = _mm256_set1_ps(core::f32::consts::LOG2_E);
-    let v_ln2_hi = _mm256_set1_ps(0.693145751953125f32);
-    let v_ln2_lo = _mm256_set1_ps(1.428606765330187e-6f32);
+    let v_ln2_hi = _mm256_set1_ps(0.693_145_75_f32);
+    let v_ln2_lo = _mm256_set1_ps(1.428_606_8e-6_f32);
     let v_c5 = _mm256_set1_ps(0.008333334f32);
     let v_c4 = _mm256_set1_ps(0.041666668f32);
     let v_c3 = _mm256_set1_ps(0.16666667f32);
@@ -1142,7 +1143,7 @@ unsafe fn avx2_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
         j += 1;
     }
 
-    if !(sum > 0.0) {
+    if sum <= 0.0 || sum.is_nan() {
         // SAFETY: caller guarantees `row` is valid for `len` mutable f32s.
         unsafe { core::slice::from_raw_parts_mut(row, len).fill(0.0) };
         return f32::NEG_INFINITY;
@@ -1215,6 +1216,7 @@ impl Avx512FBackend {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
+#[allow(clippy::incompatible_msrv)]
 unsafe fn avx512_dot_f32(a: *const f32, b: *const f32, len: usize) -> f32 {
     use core::arch::x86_64::*;
     let mut acc0 = _mm512_setzero_ps();
@@ -1248,6 +1250,7 @@ unsafe fn avx512_dot_f32(a: *const f32, b: *const f32, len: usize) -> f32 {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
+#[allow(clippy::incompatible_msrv)]
 unsafe fn avx512_axpy_f32(alpha: f32, x: *const f32, y: *mut f32, len: usize) {
     use core::arch::x86_64::*;
     let va = _mm512_set1_ps(alpha);
@@ -1269,6 +1272,7 @@ unsafe fn avx512_axpy_f32(alpha: f32, x: *const f32, y: *mut f32, len: usize) {
 /// Explicit x86_64 AVX-512F 12×32 BLIS GEMM microkernel (24 ZMM accumulators, 4-way K-unroll).
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
+#[allow(clippy::incompatible_msrv)]
 unsafe fn avx512_gemm_ukernel_12x32(
     kc: usize,
     alpha: f32,
@@ -1345,6 +1349,7 @@ unsafe fn avx512_gemm_ukernel_12x32(
 /// Explicit x86_64 AVX-512F 16-wide in-place row softmax (degree-5 minimax exp).
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
+#[allow(clippy::incompatible_msrv)]
 unsafe fn avx512_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
     use core::arch::x86_64::*;
     if len == 0 {
@@ -1372,8 +1377,8 @@ unsafe fn avx512_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
     let v_max = _mm512_set1_ps(max_v);
     let v_min_x = _mm512_set1_ps(-87.33654f32);
     let v_log2e = _mm512_set1_ps(core::f32::consts::LOG2_E);
-    let v_ln2_hi = _mm512_set1_ps(0.693145751953125f32);
-    let v_ln2_lo = _mm512_set1_ps(1.428606765330187e-6f32);
+    let v_ln2_hi = _mm512_set1_ps(0.693_145_75_f32);
+    let v_ln2_lo = _mm512_set1_ps(1.428_606_8e-6_f32);
     let v_c5 = _mm512_set1_ps(0.008333334f32);
     let v_c4 = _mm512_set1_ps(0.041666668f32);
     let v_c3 = _mm512_set1_ps(0.16666667f32);
@@ -1413,7 +1418,7 @@ unsafe fn avx512_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
         }
         j += 1;
     }
-    if !(sum > 0.0) {
+    if sum <= 0.0 || sum.is_nan() {
         unsafe { core::slice::from_raw_parts_mut(row, len).fill(0.0) };
         return f32::NEG_INFINITY;
     }
@@ -1635,7 +1640,7 @@ unsafe fn neon_softmax_row_f32(row: *mut f32, len: usize) -> f32 {
         }
         j += 1;
     }
-    if !(sum > 0.0) {
+    if sum <= 0.0 || sum.is_nan() {
         unsafe { core::slice::from_raw_parts_mut(row, len).fill(0.0) };
         return f32::NEG_INFINITY;
     }
@@ -1682,6 +1687,7 @@ impl BlisTileConfig {
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn pack_b_micro_panel(
     b: &[f32],
     ldb: usize,
@@ -1703,6 +1709,7 @@ fn pack_b_micro_panel(
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn pack_a_micro_panels(
     a: &[f32],
     lda: usize,
@@ -1838,8 +1845,7 @@ pub fn blis_gemm_f32(
                         let nr_eff = (nc - jr).min(nr);
                         // SAFETY: `b_panel_idx < n_b_panels` and `b_pack.len() >= n_b_panels * panel_len`.
                         let bp_ptr = unsafe { b_pack.as_ptr().add(b_panel_idx * panel_len) };
-                        let mut a_panel_idx = 0usize;
-                        for ir in (0..mc).step_by(mr) {
+                        for (a_panel_idx, ir) in (0..mc).step_by(mr).enumerate() {
                             let mr_eff = (mc - ir).min(mr);
                             // SAFETY: `a_pack` holds `mc.div_ceil(mr)` packed panels of size `kc * mr`.
                             let ap_ptr = unsafe { a_pack.as_ptr().add(a_panel_idx * kc * mr) };
@@ -1850,7 +1856,6 @@ pub fn blis_gemm_f32(
                                     cur_beta, c_raw, ic + ir, jc + jr, ldc, c_tile,
                                 );
                             }
-                            a_panel_idx += 1;
                         }
                     }
                 }
@@ -1949,8 +1954,7 @@ pub fn blis_gemm_f32_parallel(
                             let nr_eff = (nc - jr).min(nr);
                             // SAFETY: `b_panel_idx < n_b_panels` and `b_pack_ref` is read-only shared.
                             let bp_ptr = unsafe { b_pack_ref.as_ptr().add(b_panel_idx * panel_len) };
-                            let mut a_panel_idx = 0usize;
-                            for ir in (0..mc).step_by(mr) {
+                            for (a_panel_idx, ir) in (0..mc).step_by(mr).enumerate() {
                                 let mr_eff = (mc - ir).min(mr);
                                 // SAFETY: `a_pack` holds `mc.div_ceil(mr)` packed panels of size `kc * mr`.
                                 let ap_ptr = unsafe { a_pack.as_ptr().add(a_panel_idx * kc * mr) };
@@ -1961,7 +1965,6 @@ pub fn blis_gemm_f32_parallel(
                                         cur_beta, c_raw, ic + ir, jc + jr, ldc, c_tile,
                                     );
                                 }
-                                a_panel_idx += 1;
                             }
                         }
                     }

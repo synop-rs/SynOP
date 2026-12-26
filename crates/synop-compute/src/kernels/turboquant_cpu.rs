@@ -562,8 +562,8 @@ pub fn cpu_turboquant_paged_attn_splitk(
                 }
             }
             let inv_sum = 1.0 / sum_w.max(1e-30);
-            for d in 0..head_dim {
-                o_dst[d] *= inv_sum;
+            for v in &mut o_dst[..head_dim] {
+                *v *= inv_sum;
             }
             // ONE single inverse rotation R_v^T after softmax + Split-K merge!
             rotate_inverse(o_dst, cfg.seed_v);

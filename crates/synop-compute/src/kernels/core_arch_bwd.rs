@@ -307,14 +307,14 @@ pub fn moe_swiglu_ffn_bwd(
             // y[j] = sum_i h[i] * wd[ei, j, i]; out += w * y
             let mut dw_acc = 0.0f32;
             dh_vec.fill(0.0);
-            for j in 0..d {
+            for (j, &go_j) in gor[..d].iter().enumerate() {
                 let wd_off = (ei * d + j) * inter;
                 let mut yj = 0.0f32;
                 for i in 0..inter {
                     yj += h_vec[i] * wd_f[wd_off + i];
                 }
-                let dyj = gor[j] * w;
-                dw_acc += gor[j] * yj;
+                let dyj = go_j * w;
+                dw_acc += go_j * yj;
                 for i in 0..inter {
                     dwd[wd_off + i] += dyj * h_vec[i];
                     dh_vec[i] += dyj * wd_f[wd_off + i];

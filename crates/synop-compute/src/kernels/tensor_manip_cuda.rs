@@ -314,6 +314,7 @@ pub fn cuda_argmin_dim_typed(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn cuda_sort_bitonic_typed(
     ctx: &ComputeContext,
     src: &DenseTensor,

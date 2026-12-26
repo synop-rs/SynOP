@@ -1,45 +1,49 @@
 # 08 — Polyglot Native Interop & Game / Mobile Engines
 
 :::tldr
-- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, 24 live post-training/RL trainers, calibrated decisions, looped-model/DLoop primitives, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one compiled native core.
-- **Order** | Understand the C99 ABI firewall -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 7-gate polyglot CI suite.
-- **Guarantee** | Zero `Python.h`, zero V8 C++ headers, zero `msvcp140`, **1,842** C99 symbols, **185** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
+- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, 24 live post-training/RL trainers, calibrated decisions, looped-model/DLoop primitives, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one zero-dependency native core.
+- **Order** | Understand the 7-language zero-dependency ABI firewall -> verify the zero-dependency matrix -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 7-gate polyglot CI suite.
+- **Guarantee** | 20 `ZERO_EXT` core crates, 0 NumPy, 0 runtime npm packages, 0 external C/C++ libs, 0 NuGet packages, 0 runtime JARs, 0 external Go modules, **1,842** C99 symbols, **185** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
 :::
 
-## 1. Bridge Topology & ABI Firewall
+## 1. 7-Language Zero-Dependency Polyglot ABI Topology
 
-One 22-crate Rust core fans out through three native bridges (`PyO3 0.23`, `Node-API v9`, and `libsynop_ffi` built as both `cdylib` and `staticlib`) to every supported desktop, server, game, and mobile runtime.
+One 22-crate Rust workspace (**20 core/FFI/xtask crates with `ZERO_EXT`**) fans out natively or through three thin bridges (`PyO3 0.23`, `Node-API v9`, and `libsynop_ffi` built as both `cdylib` and `staticlib`) to every supported desktop, server, game, and mobile runtime.
 
 ```mermaid
-flowchart TD
-    CORE["Pure-Rust SynOP Core<br/>22 Crates · Zero External Deps"]:::copper
+flowchart LR
+    CORE["Pure-Rust SynOP Core<br/>20 ZERO_EXT Crates (22 Total)<br/>#![forbid(unsafe_code)]"]:::copper
 
-    subgraph BRIDGES["Native Bridges (Zero Python.h / V8 Headers)"]
-        PYB["PyO3 0.23<br/>Python Extension"]
-        NAPIB["Node-API v9<br/>libsynop_node"]
-        FFIB["libsynop_ffi (C99 ABI)<br/>1,842 Symbols · 185 PODs"]:::safe
+    subgraph BRIDGES["Native Bridges (Zero Python.h / V8 / External SDK)"]
+        DIRECT["Direct Rust Crate API<br/>0 External Crates"]:::safe
+        PYB["PyO3 0.23 + maturin<br/>0 NumPy / 0 Torch"]
+        NAPIB["Pure C Node-API v9<br/>0 Runtime npm Deps"]
+        FFIB["libsynop_ffi (C99 ABI)<br/>1,842 Symbols · 185 PODs<br/>PanicFirewall 1032B TLS"]:::safe
     end
 
-    subgraph HOSTS["7 Host Languages"]
-        PY["Python 3.10+<br/>33 DTypes · Zero-Dep"]
-        TS["TypeScript / Node 20<br/>Float32Array · using"]
-        CPP["C99 &amp; C++20<br/>-fno-exceptions -fno-rtti"]
-        CS["C# / .NET 8<br/>netstandard2.1 · P/Invoke"]
-        JVM["Java 23 &amp; Kotlin (KMP)<br/>Panama · JNI · cinterop"]
-        GO["Go 1.22+ (cgo)<br/>defer Close() · FiniteTensor"]
+    subgraph HOSTS["7 Zero-Dependency Host Languages"]
+        RS["Rust 1.85+<br/>TypedTensor · VerifiedGrads"]
+        PY["Python 3.11+<br/>33 DTypes · Zero-Dep"]
+        TS["TypeScript / Node 20+<br/>Float32Array · using"]
+        CPP["C99 &amp; C++20<br/>-pedantic · -fno-exceptions"]
+        CS["C# / .NET 8<br/>netstandard2.1 · 0 NuGet"]
+        JVM["Java 23 &amp; Kotlin (KMP)<br/>Panama FFM · 0 JARs"]
+        GO["Go 1.22+ (cgo)<br/>io.Closer · 0 Go Mods"]
     end
 
     subgraph ENGINES["4 Game &amp; Mobile Engines"]
-        UE5["Unreal Engine 5.3+<br/>SynOP.uplugin · UHT Split"]
+        UE5["Unreal Engine 5.3+<br/>SynOP.uplugin"]
         UNITY["Unity 2022.3+ UPM<br/>Mono + IL2CPP __Internal"]
         ANDROID["Android ART AAR<br/>74 JNI Ops · DirectBuf"]
         IOS["iOS XCFramework<br/>SynOPFFI.xcframework"]
     end
 
+    CORE --> DIRECT
     CORE --> PYB
     CORE --> NAPIB
     CORE --> FFIB
 
+    DIRECT --> RS
     PYB --> PY
     NAPIB --> TS
     FFIB --> CPP
@@ -65,6 +69,20 @@ Error details live in a `#[repr(C)]` `Copy` struct (`code: u32`, `len: u32`, `ms
 @card [4-LAYER LOCK] 185 Size-Verified PODs
 Every `#[repr(C)]` POD is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), and Java 23 Panama (`MemoryLayout.byteSize`), and consumed directly by Go cgo via `cpp/include/synop/synop_c*.h`.
 :::
+
+### Zero-Dependency Verification Matrix Across All 7 Host Languages
+
+Every host binding is verified directly from its build manifest to require **zero third-party runtime libraries**:
+
+| Host Language | Manifest / Source of Truth | External Runtime Dependencies | Native Transport & Safety Contract | Runnable Example |
+| :--- | :--- | :---: | :--- | :--- |
+| **Rust 1.85+** | `Cargo.toml` + `crates/*/Cargo.toml` | **0 (`ZERO_EXT` across 20 core/FFI/xtask crates)** | Direct Rust API (`pyo3` optional only under `--features python`) | [`examples/looped_quant_decision_dloop.rs`](https://github.com/synop-rs/SynOP/blob/main/examples/looped_quant_decision_dloop.rs) |
+| **Python 3.11+** | `pyproject.toml` | **0 (0 NumPy · 0 PyTorch · 0 SciPy)** | `PyO3 0.23` + `maturin`; 33-DType `tolist()` to built-in `list` | [`examples/python/05_quant_decision_looped_dloop.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/05_quant_decision_looped_dloop.py) |
+| **TypeScript / Node 20+** | `ts/package.json` | **0 runtime `dependencies`** | Pure C Node-API v9 (`synop_node.node`), TC39 `using`, zero V8 headers | [`examples/typescript/looped_decision_dloop.ts`](https://github.com/synop-rs/SynOP/blob/main/examples/typescript/looped_decision_dloop.ts) |
+| **C99 & C++20** | `cpp/CMakeLists.txt` | **0 external C/C++ libs** (`libsynop_ffi` + `-lm` only) | Pure ISO C99 (`-pedantic`) + header-only C++20 (`-fno-exceptions -fno-rtti`) | [`examples/cpp/c99_quickstart.c`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/c99_quickstart.c) · [`cpp20_quant_decision_dloop.cpp`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/cpp20_quant_decision_dloop.cpp) |
+| **C# / .NET 8 / Unity** | `csharp/src/SynOP/SynOP.csproj` | **0 NuGet packages** | `netstandard2.1;net8.0` P/Invoke, `Span<T>`, `IDisposable`, IL2CPP `__Internal` | [`examples/csharp/Program.cs`](https://github.com/synop-rs/SynOP/blob/main/examples/csharp/Program.cs) |
+| **Java 23 / Kotlin** | `jvm/synop-java/build.gradle.kts` | **0 runtime JARs** (JUnit 5 test-only) | Built-in JDK 23 `java.lang.foreign` Panama FFM (`Arena`, `MethodHandle`), 0 JNI C glue | [`examples/java/SynopQuickstart.java`](https://github.com/synop-rs/SynOP/blob/main/examples/java/SynopQuickstart.java) |
+| **Go 1.22+ (cgo)** | `go/go.mod` | **0 external Go modules** | Standard `cgo` over `libsynop_ffi`, `runtime.LockOSThread` TLS, `io.Closer` RAII | [`go/examples/quickstart/main.go`](https://github.com/synop-rs/SynOP/blob/main/go/examples/quickstart/main.go) |
 
 ---
 
@@ -92,15 +110,15 @@ sequenceDiagram
 
 ### Adding a New Operator via `synop-xtask` SSOT Codegen
 
-All 6 host languages stay locked to `synop-opschema::CORE_OP_TABLE` and `SCHEMA_ABI_VERSION`. Never hand-edit files under `generated/`.
+All 7 host languages stay locked to `synop-opschema::CORE_OP_TABLE` and `SCHEMA_ABI_VERSION` (Go consumes `generated/include/synop_abi.h` directly via cgo). Never hand-edit files under `generated/`.
 
 :::steps
 #### 1. Edit `synop-opschema`
 Register the operator once in `crates/synop-opschema/` (`CORE_OP_TABLE`) and bump `SCHEMA_ABI_VERSION` if the wire layout changes.
 
 #### 2. Run `synop-xtask codegen`
-Atomically regenerate all 6 language schema artifacts:
-- `generated/include/synop_abi.h` (C99, C++20, UE5, iOS `cinterop`)
+Atomically regenerate all 6 generated schema artifacts:
+- `generated/include/synop_abi.h` (C99, C++20, Go cgo, UE5, iOS `cinterop`)
 - `generated/python/synop_opschema.py` (Python)
 - `generated/ts/synop_opschema.ts` (TypeScript, synced to `ts/src/_opschema_generated.ts`)
 - `generated/csharp/SynopOpSchema.g.cs` (C# / .NET / Unity UPM)
@@ -126,30 +144,84 @@ Execute Rust `synop-ffi`/`synop-translate`, CTest (`-pedantic` + `-fno-exception
 
 ## 3. Language & Engine Integration Playbooks
 
-Select your target runtime below for build commands, memory/error lifecycles, copy-paste code, and platform gotchas.
+Select your target runtime below for build commands, memory/error lifecycles, verified copy-paste code, runnable example files, and platform gotchas.
 
 :::tabs group=lang
-@tab [py] Python
-**Transport**: `PyO3 0.23` + `maturin` (`src/python/`, `python/synop/`). Heavy kernels release the GIL (`py.allow_threads(...)`), `Tensor.tolist()` supports all **33 SynOP DTypes**, and `.venv` runs 100% of SynOP with zero external ML dependencies (installing `torch` + `transformers` enables live `verify_pytorch_equivalence` and `verify_huggingface_live`).
+@tab [rs] Rust
+**Transport**: Direct zero-cost Rust workspace (`20 ZERO_EXT` core/FFI/xtask crates; `#![forbid(unsafe_code)]` across pure-Rust core crates).
+**Runnable Examples**: [`examples/looped_quant_decision_dloop.rs`](https://github.com/synop-rs/SynOP/blob/main/examples/looped_quant_decision_dloop.rs) · [`examples/mnist_train.rs`](https://github.com/synop-rs/SynOP/blob/main/examples/mnist_train.rs)
 
 ```bash
-CUDA_VISIBLE_DEVICES= uv run maturin develop --release
+CUDA_VISIBLE_DEVICES= cargo run -p synop --example looped_quant_decision_dloop
+CUDA_VISIBLE_DEVICES= cargo run -p synop --example mnist_train
+```
+
+```rust
+use synop_compute::{
+    apply_additive_mask, fp8_scaled_linear, quantize_weight_to_fp8_e4m3, softmax_mask_safe,
+    ComputeContext, DenseTensor, Finite, MaskSafe, TypedTensor,
+};
+use synop_framework::{
+    depth_distillation_step, DepthDistillationConfig, DepthDistillationMode,
+};
+use synop_nn::{dloop_stage_confidence, DLoopConfidenceMetric};
+use synop_serve::RecurrentKvCacheMode;
+
+let ctx = ComputeContext::cpu(4)?;
+let scores = TypedTensor::<Finite>::from_f32_slice(&ctx, &[2, 2], &[1.0, 2.0, 0.5, 1.5])?;
+let mask = TypedTensor::<MaskSafe>::causal_mask_f32(&ctx, 2)?;
+let probs = softmax_mask_safe(&ctx, &apply_additive_mask(&ctx, &scores, &mask)?)?;
+
+let w = DenseTensor::from_f32_slice(&ctx, &[2, 32], &[0.1; 64])?;
+let x = DenseTensor::from_f32_slice(&ctx, &[1, 32], &[0.25; 32])?;
+let (w_fp8, w_scale) = quantize_weight_to_fp8_e4m3(&ctx, &w, true)?;
+let _y = fp8_scaled_linear(&ctx, &x, &w_fp8, &w_scale, false, None)?;
+let conf = dloop_stage_confidence(&[0.92, 0.88, 0.95], DLoopConfidenceMetric::SumLogProb)?;
+let slots = RecurrentKvCacheMode::LastLoop.effective_loop_slots(4);
+let dd = depth_distillation_step(
+    &[0.6, 1.4, -0.2], &[0.5, 1.9, -0.4], None, Some(1), 1, 2,
+    &DepthDistillationConfig::default().with_max_loops(4).with_mode(DepthDistillationMode::Ladder),
+)?;
+println!("shape={:?} dloop={conf:.4} kv_slots={slots} accept={:.3}",
+    probs.as_dense().dims(), dd.self_spec_accept_prob);
+```
+
+- **Lifecycle & Safety**: Compile-time `TypedTensor<Finite | MaskSafe | Unverified>`, affine `VerifiedGrads::clip_and_verify`, and `DTypeCompatibilityResolver` for heterogeneous multi-GPU meshes.
+
+@tab [py] Python
+**Transport**: `PyO3 0.23` + `maturin` (`src/python/`, `python/synop/`). Heavy kernels release the GIL (`py.allow_threads(...)`), `Tensor.tolist()` supports all **33 SynOP DTypes**, and `.venv` runs 100% of SynOP with **0 NumPy / 0 PyTorch / 0 SciPy** (installing `torch` + `transformers` enables optional live `verify_pytorch_equivalence` and `verify_huggingface_live`).
+**Runnable Examples**: [`examples/python/05_quant_decision_looped_dloop.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/05_quant_decision_looped_dloop.py) · [`examples/python/01_mnist_basics.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/01_mnist_basics.py)
+
+```bash
+CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv --features python
+CUDA_VISIBLE_DEVICES= .venv/bin/python examples/python/05_quant_decision_looped_dloop.py
 ```
 
 ```python
 import synop
-from synop import translate as st
+from synop import compute, distill, nn, rl, serve, translate
 
-t = synop.Tensor.from_f32_finite([1.0, 2.0, 3.0, 4.0], [2, 2])
-assert t.tolist() == [[1.0, 2.0], [3.0, 4.0]]  # Supports all 33 SynOP DTypes
-dialects = st.supported_dialects()             # Zero external ML deps required
+x = synop.Tensor.from_list([0.25] * 32, [1, 32])
+w = synop.Tensor.from_list([((i % 11) - 5) * 0.05 for i in range(64)], [2, 32])
+compute.assert_finite(x, "input_x")
+w_fp8, w_scale = compute.quantize_fp8_e4m3(w, per_channel=True)
+y = compute.fp8_scaled_linear(x, w_fp8, w_scale, is_e5m2=False)
+
+conf = nn.dloop_stage_confidence([0.92, 0.88, 0.95], metric="sum_log_prob")
+slots = serve.recurrent_kv_effective_slots("last_loop", 4)
+dec = serve.score_decision_candidates([2.2, -0.3], temperature=1.0)
+gate = serve.evaluate_escalation_gate(dec["probabilities"], 0.70, 0.15, 0.65)
+dd = distill.depth_distillation_step([0.6, 1.4, -0.2], [0.5, 1.9, -0.4], student_depth=1, teacher_depth=2)
+dialects = translate.supported_dialects()  # Zero external ML deps required
+print(y.tolist(), conf, slots, gate["fast_accepted"], dd["self_spec_accept_prob"], len(dialects))
 ```
 
 - **Lifecycle & Errors**: `#[pyclass]` ties Rust drops to Python object finalization; Rust errors map to `ValueError` / `RuntimeError`.
 - **Gotchas**: Never mix `pip install` into a `uv`-managed `.venv`; prefix CPU tests with `CUDA_VISIBLE_DEVICES=` when GPU runs are active.
 
 @tab [ts] TypeScript
-**Transport**: Pure C Node-API v9 (`crates/synop-node`, `@synop-rs/synop`, zero V8 C++ headers). Accepts and returns zero-copy `Float32Array` buffers and implements TC39 `using` / `[Symbol.dispose]()` on all handles.
+**Transport**: Pure C Node-API v9 (`crates/synop-node`, `@synop-rs/synop`, **0 runtime npm dependencies**, zero V8 C++ headers). Accepts and returns zero-copy `Float32Array` buffers and implements TC39 `using` / `[Symbol.dispose]()` on all handles.
+**Runnable Examples**: [`examples/typescript/looped_decision_dloop.ts`](https://github.com/synop-rs/SynOP/blob/main/examples/typescript/looped_decision_dloop.ts) · [`examples/typescript/minimal_inference.ts`](https://github.com/synop-rs/SynOP/blob/main/examples/typescript/minimal_inference.ts)
 
 ```bash
 CUDA_VISIBLE_DEVICES= cargo build -p synop-node --release
@@ -158,41 +230,61 @@ cd ts && npm run build && npm test
 ```
 
 ```ts
-import { Tensor, compute, translate } from "@synop-rs/synop";
+import { SynopTranslateHub, Tensor, compute, framework, nn, rl, serve } from "@synop-rs/synop";
 
 {
-  using a = Tensor.fromF32Finite(new Float32Array([1, 2, 3, 4]), [2, 2]);
-  using b = Tensor.fromF32Finite(new Float32Array([5, 6, 7, 8]), [2, 2]);
-  using c = compute.matmul(a, b);
-  console.log("matmul:", c.toFloat32Array());
+  using scores = Tensor.fromFloat32Array(new Float32Array([1, 2, 0.5, 1.5]), [2, 2]);
+  compute.assertFinite(scores);
+  using mask = compute.causalMaskF32(2);
+  using masked = scores.add(mask);
+  using probs = compute.softmaxMaskSafe(masked);
+
+  const dloop = nn.dloopStageConfidence([0.92, 0.88, 0.95], "sum_log_prob");
+  const slots = serve.recurrentKvEffectiveSlots("last_loop", 4);
+  const dec = serve.scoreDecisionCandidates([2.2, -0.3], 1.0);
+  const gate = serve.evaluateEscalationGate(dec.probabilities, 0.70, 0.15, 0.65);
+  const rlcd = rl.calibratedDecisionLoss([2.2, -0.3], 0, { rule: "hybrid" });
+  const dd = framework.depthDistillationStep([0.6, 1.4, -0.2], [0.5, 1.9, -0.4], {
+    studentDepth: 1,
+    teacherDepth: 2,
+    maxLoops: 4,
+  });
+  console.log("probs:", probs.toFloat32Array(), dloop, slots, gate.fastAccepted, rlcd.totalLoss, dd.selfSpecAcceptProb);
 } // Deterministic Rust drop on block exit — zero GC lag
 
-const dialects = translate.SynopTranslateHub.supportedDialects();
+const dialects = SynopTranslateHub.supportedDialects();
 ```
 
 - **Lifecycle & Errors**: `stage-native.mjs` copies `target/<profile>/libsynop_node.{so,dylib,dll}` to `ts/synop_node.node` and syncs `generated/ts/synop_opschema.ts` -> `ts/src/_opschema_generated.ts`. `SynopStatus` failures throw JS `Error`; package passes strict `tsc --noEmit`.
 - **Gotchas**: Referencing a disposed `using` handle throws immediately; set `SYNOP_PROFILE=release` for release binaries (defaults to `debug`).
 
 @tab [cpp] C99 / C++20
-**Transport**: Pure C99 `libsynop_ffi` + header-only C++20 (`cpp/include/synop/`). Passes `gcc -std=c99 -Wall -Wextra -Werror -pedantic` and `g++ -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti`.
+**Transport**: Pure ISO C99 `libsynop_ffi` + header-only C++20 (`cpp/include/synop/`, **0 external C/C++ libs**). Passes `gcc -std=c99 -Wall -Wextra -Werror -pedantic` and `g++ -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti`.
+**Runnable Examples**: [`examples/cpp/c99_quickstart.c`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/c99_quickstart.c) · [`examples/cpp/cpp20_quant_decision_dloop.cpp`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/cpp20_quant_decision_dloop.cpp)
 
 ```bash
 CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
-cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release -DSYNOP_FFI_LIB_DIR=$PWD/target/release
 cmake --build cpp/build && ctest --test-dir cpp/build --output-on-failure
 ```
 
 ```cmake
 target_include_directories(my_app PRIVATE ${SYNOP_ROOT}/cpp/include ${SYNOP_ROOT}/generated/include)
-target_link_libraries(my_app PRIVATE ${SYNOP_ROOT}/target/release/libsynop_ffi.so)
+target_link_libraries(my_app PRIVATE ${SYNOP_ROOT}/target/release/libsynop_ffi.so m)
 ```
 
 ```cpp
-#include "synop/tensor.hpp"
+#include <array>
+#include <cstdio>
+#include "synop/synop.hpp"
 
+const std::array<int64_t, 2> dims{2, 2};
+const std::array<float, 4> raw_logits{1.0f, 2.0f, 0.5f, 1.5f};
 auto logits = synop::TypedTensor<synop::FiniteState>::from_f32_finite(raw_logits, dims);
-auto mask   = synop::TypedTensor<synop::MaskSafeState>::causal_mask_f32(seq_len);
-if (!logits || !mask) {
+auto mask   = synop::TypedTensor<synop::MaskSafeState>::causal_mask_f32(2);
+auto dloop  = synop::nn::dloop_stage_confidence(std::array<float, 3>{0.92f, 0.88f, 0.95f});
+auto slots  = synop::serve::recurrent_kv_effective_slots(synop::serve::RecurrentKvCacheMode::LastLoop, 4);
+if (!logits || !mask || !dloop || !slots) {
     std::fprintf(stderr, "SynOP error %u: %s\n", logits.error().code, logits.error().message);
 }
 ```
@@ -230,59 +322,80 @@ public:
 - **Gotchas**: Keep `*.generated.h` as the final `#include`; call `Bridge.Shutdown()` in `EndPlay()` before PIE teardown.
 
 @tab [cs] C# / Unity
-**Transport**: P/Invoke targeting `netstandard2.1` (C# 9.0, Unity 2021.3+ Mono & IL2CPP AOT) and `net8.0` (`csharp/`, `unity/Packages/com.synop.runtime/`). `SynopNativeLib.LibName` switches to `[DllImport("__Internal")]` under `(UNITY_IOS || UNITY_TVOS || UNITY_VISIONOS || UNITY_WEBGL) && !UNITY_EDITOR` (static `libsynop_ffi.a`) and `"synop_ffi"` elsewhere.
-
-```bash
-# Checks zero .asmdef collisions, builds synop-ffi + SynOP.dll, stages UPM package
-CUDA_VISIBLE_DEVICES= ./scripts/pack_unity_upm.sh
-# Optional flags: --skip-rust | --skip-dotnet | --debug
-```
-
-```csharp
-using SynOP.Core;
-using SynOP.Rl;
-using SynOP.Safety;
-using SynOP.Unity;
-using Unity.Collections;
-
-public sealed class CartPoleEnv : SynopVecEnvBehaviour {
-    protected override SynopUnitResult OnResetEnv(int envIndex, ulong? seed, Span<float> obsOut) {
-        obsOut.Clear();
-        return SynopUnitResult.Ok();
-    }
-    protected override SynopResult<EnvStepOutput> OnStepEnv(int envIndex, ReadOnlySpan<float> action, Span<float> nextObsOut) {
-        nextObsOut.Clear();
-        return SynopResult<EnvStepOutput>.Ok(new EnvStepOutput(reward: 1.0f, terminated: false, truncated: false));
-    }
-}
-
-// Zero-GC Unity NativeArray<float> round-trip (#if UNITY_5_3_OR_NEWER, Jobs/Burst friendly)
-using var obsTensor = SynopUnityExtensions.FromNativeArrayFinite(nativeObs, stackalloc long[] { 1, 8 }).Unwrap();
-obsTensor.CopyF32ToNativeArray(nativeOut);
-```
-
-- **Install & Callbacks**: Add `unity/Packages/com.synop.runtime/package.json` via Unity Package Manager (**Add package from disk...**). Static `[AOT.MonoPInvokeCallback(typeof(...))]` trampolines pin context via `GCHandle` (freed in `drop_fn`).
-- **Gotchas**: Never pass instance lambdas as native function pointers under IL2CPP; keep Unity scripts in `Runtime/Unity/` (`SynOP.Unity.asmdef`) to avoid `.asmdef` collisions with `SynOP.dll`.
-
-@tab [java] Java 23 FFM
-**Transport**: JDK 23 Panama FFM (`jvm/synop-java`) binding C99 symbols and `StructLayout`s directly via `java.lang.foreign.Linker`, `MethodHandle`, and `MemorySegment`—zero C JNI code.
+**Transport**: P/Invoke targeting `netstandard2.1` (C# 9.0, Unity 2021.3+ Mono & IL2CPP AOT) and `net8.0` (`csharp/`, `unity/Packages/com.synop.runtime/`, **0 NuGet runtime packages**). `SynopNativeLib.LibName` switches to `[DllImport("__Internal")]` under `(UNITY_IOS || UNITY_TVOS || UNITY_VISIONOS || UNITY_WEBGL) && !UNITY_EDITOR` (static `libsynop_ffi.a`) and `"synop_ffi"` elsewhere.
+**Runnable Examples**: [`examples/csharp/Program.cs`](https://github.com/synop-rs/SynOP/blob/main/examples/csharp/Program.cs) · [`examples/unity/SynopTextureClassifier.cs`](https://github.com/synop-rs/SynOP/blob/main/examples/unity/SynopTextureClassifier.cs)
 
 ```bash
 CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
-cd jvm && ./gradlew :synop-java:test
+CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln -c Release
+LD_LIBRARY_PATH=$PWD/target/release CUDA_VISIBLE_DEVICES= dotnet run --project examples/csharp/SynopQuickstart.csproj -c Release
+# Unity UPM package staging (optional flags: --skip-rust | --skip-dotnet | --debug)
+CUDA_VISIBLE_DEVICES= ./scripts/pack_unity_upm.sh
+```
+
+```csharp
+using System;
+using SynOP.Core;
+using SynOP.Nn;
+using SynOP.Rl;
+using SynOP.Serve;
+using SynOP.Translate;
+
+using var fin = TypedTensorOps.FromF32Finite(
+    stackalloc float[] { 1.0f, 2.0f, 0.5f, 1.5f }, stackalloc long[] { 2, 2 }).Unwrap();
+using var mask = TypedTensorOps.CausalMaskF32(2).Unwrap();
+using var masked = TypedTensorOps.ApplyAdditiveMask(fin, mask).Unwrap();
+using var probs = masked.SoftmaxMaskSafe().Unwrap();
+
+float dloop = NnUtils.DLoopStageConfidence(stackalloc float[] { 0.92f, 0.88f, 0.95f }).Unwrap();
+nuint slots = ServeRuntime.RecurrentKvEffectiveSlots(RecurrentKvCacheMode.LastLoop, 4).Unwrap();
+var dec = ServeRuntime.ScoreDecisionCandidates(stackalloc double[] { 2.2, -0.3 }, 1.0).Unwrap();
+var gate = ServeRuntime.EvaluateEscalationGate(dec.Probabilities, 0.70, 0.15, 0.65).Unwrap();
+var dd = RlOps.DistillDepthStep(
+    stackalloc double[] { 0.6, 1.4, -0.2 }, stackalloc double[] { 0.5, 1.9, -0.4 },
+    studentDepth: 1, teacherDepth: 2, maxLoops: 4).Unwrap();
+string hub = SynopTranslationHub.TranslateSymbolThroughHubJson("pytorch", "F.silu", "jax_flax_linen").Unwrap();
+Console.WriteLine($"dloop={dloop:F4} slots={slots} fastAccept={gate.FastAccepted} ddAccept={dd.Summary.SelfSpecAcceptProb:F3} hub={hub}");
+```
+
+- **Install & Callbacks**: Add `unity/Packages/com.synop.runtime/package.json` via Unity Package Manager (**Add package from disk...**). Static `[AOT.MonoPInvokeCallback(typeof(...))]` trampolines pin context via `GCHandle` (freed in `drop_fn`). For Unity `NativeArray<float>` zero-GC round-trips, use `SynopUnityExtensions.FromNativeArrayFinite`.
+- **Gotchas**: Never pass instance lambdas as native function pointers under IL2CPP; keep Unity scripts in `Runtime/Unity/` (`SynOP.Unity.asmdef`) to avoid `.asmdef` collisions with `SynOP.dll`.
+
+@tab [java] Java 23 FFM
+**Transport**: JDK 23 Panama FFM (`jvm/synop-java`, **0 runtime JAR dependencies**) binding C99 symbols and `StructLayout`s directly via `java.lang.foreign.Linker`, `MethodHandle`, and `MemorySegment`—zero C JNI code.
+**Runnable Example**: [`examples/java/SynopQuickstart.java`](https://github.com/synop-rs/SynOP/blob/main/examples/java/SynopQuickstart.java)
+
+```bash
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
+cd jvm && CUDA_VISIBLE_DEVICES= ./gradlew :synop-java:test
 ```
 
 ```java
-// 1. Live RL SyncVecEnv with Linker.upcallStub callbacks in owned Arena.ofShared()
-try (SyncVecEnv env = SyncVecEnv.create(4, 8, 2, resetFn, stepFn).unwrap()) {
-    VecEnvStepResult step = env.step(actions).unwrap();
-    System.out.println("rewards=" + step.rewards().length);
-}
+import rs.synop.core.TypedTensor;
+import rs.synop.nn.Nn;
+import rs.synop.nn.NnEnums.DLoopConfidenceMetric;
+import rs.synop.rl.Rl;
+import rs.synop.rl.RlEnums.DepthDistillationDivergence;
+import rs.synop.rl.RlEnums.DepthDistillationMode;
+import rs.synop.serve.RecurrentKvCacheMode;
+import rs.synop.serve.Serve;
+import rs.synop.translate.SynopTranslate;
 
-// 2. Central Hub Transpiler (uses Arena.ofConfined() + synop_string_free in finally)
-SynopResult<String> dialects = SynopTranslate.supportedDialectsJson();
-if (!dialects.isOk()) {
-    throw new IllegalStateException("SynOP FFI error: " + dialects.error().message());
+try (var fin = TypedTensor.fromF32Finite(new float[]{1.0f, 2.0f, 0.5f, 1.5f}, new long[]{2, 2}).unwrap();
+     var mask = TypedTensor.causalMaskF32(2).unwrap();
+     var masked = TypedTensor.applyAdditiveMask(fin, mask).unwrap();
+     var probs = TypedTensor.softmaxMaskSafe(masked).unwrap()) {
+    float dloop = Nn.dloopStageConfidence(new float[]{0.92f, 0.88f, 0.95f}, DLoopConfidenceMetric.SUM_LOG_PROB).unwrap();
+    long slots = Serve.recurrentKvEffectiveSlots(RecurrentKvCacheMode.LAST_LOOP, 4).unwrap();
+    var dec = Serve.scoreDecisionCandidates(new double[]{2.2, -0.3}, 1.0, null).unwrap();
+    var gate = Serve.evaluateEscalationGate(dec.probabilities(), 0.70, 0.15, 0.65).unwrap();
+    var dd = Rl.distillDepthStep(
+            new double[]{0.6, 1.4, -0.2}, new double[]{0.5, 1.9, -0.4}, null,
+            1L, 1, 2, 4, 1.0, DepthDistillationMode.LADDER, DepthDistillationDivergence.FORWARD_KL,
+            1.0, 0.25, 0.0).unwrap();
+    String dialects = SynopTranslate.supportedDialectsJson().unwrap();
+    System.out.printf("dloop=%.4f slots=%d fast=%b dd=%.3f dialects=%s%n",
+            dloop, slots, gate.fastAccepted(), dd.result().selfSpecAcceptProb(), dialects);
 }
 ```
 
@@ -333,11 +446,13 @@ val transposed = SynopTranslateKmp.transpose2dF32(weights, rows = 32, cols = 16)
 - **Gotchas**: `xcodebuild -create-xcframework` runs on macOS only (Linux CI compiles `jvmMain` and `androidMain` with `kotlinc -Werror`); wrap Kotlin objects passed into `iosMain` C callbacks with `kotlinx.cinterop.StableRef.create(obj)` and dispose in `drop_fn`.
 
 @tab [go] Go (cgo)
-**Transport**: Standard Go 1.22+ `cgo` module `github.com/synop-rs/SynOP/go` (`go/synop`) linking directly against `libsynop_ffi` and the pure C99 headers in `cpp/include/synop/synop_c*.h` + `generated/include/synop_abi.h`.
+**Transport**: Standard Go 1.22+ `cgo` module `github.com/synop-rs/SynOP/go` (`go/synop`, **0 external Go modules**) linking directly against `libsynop_ffi` and the pure C99 headers in `cpp/include/synop/synop_c*.h` + `generated/include/synop_abi.h`.
+**Runnable Example**: [`go/examples/quickstart/main.go`](https://github.com/synop-rs/SynOP/blob/main/go/examples/quickstart/main.go) · **Architecture Spec**: [13 — Go 1.22+ cgo Interop Blueprint](../architecture/13-go-cgo-interop.md)
 
 ```bash
-CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
 cd go && CUDA_VISIBLE_DEVICES= go test -v ./...
+cd go && CUDA_VISIBLE_DEVICES= go run ./examples/quickstart
 ```
 
 ```go
@@ -376,7 +491,17 @@ func main() {
 	}
 	defer probs.Close()
 
-	// 2. Layer 5 Calibrated Decision Scoring, Newton Temperature Calibration & Escalation Gate.
+	// 2. NAVER DLoop confidence + Dory 2.0 LastLoop KV slot policy.
+	dloopConf, err := synop.DLoopStageConfidence([]float32{0.92, 0.88, 0.95}, synop.DLoopSumLogProb)
+	if err != nil {
+		log.Fatal(err)
+	}
+	kvSlots, err := synop.RecurrentKvEffectiveSlots(synop.RecurrentKvLastLoop, 4)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 3. Layer 5 Calibrated Decision Scoring, Newton Temperature Calibration & Escalation Gate.
 	temp, err := synop.FitTemperatureNewton(
 		[]float64{2.5, -0.5, -0.2, 2.0}, 2, 2, []int{0, 1}, 64,
 	)
@@ -392,7 +517,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// 3. Layer 6 RLCD Proper Scoring Loss & Bounded Reward.
+	// 4. Layer 6 RLCD Proper Scoring Loss, Bounded Reward & Elastic Depth Distillation.
 	rlcdProbs, _, rlcd, err := synop.CalibratedDecisionLoss(
 		[]float64{2.2, -0.3}, []float64{1.9, -0.1}, 0, synop.ScoringHybrid, 0.05, temp,
 	)
@@ -403,23 +528,40 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("fast_accept=%v conf=%.3f rlcd_loss=%.4f reward=%.4f\n",
-		gate.FastAccepted, summary.Confidence, rlcd.TotalLoss, reward)
+	_, ddRes, err := synop.DepthDistillationStep(
+		[]float64{0.6, 1.4, -0.2}, []float64{0.5, 1.9, -0.4}, nil,
+		1, 1, 2, 4, 1.0, synop.DepthDistillLadder, synop.DepthDistillForwardKL, 1.0, 0.25, 0.0,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("dloop=%.4f kv_slots=%d fast_accept=%v conf=%.3f rlcd=%.4f reward=%.4f dd_accept=%.3f\n",
+		dloopConf, kvSlots, gate.FastAccepted, summary.Confidence, rlcd.TotalLoss, reward, ddRes.SelfSpecAcceptProb)
 }
 ```
 
-- **Lifecycle & Errors**: Every opaque native handle (`Tensor`, `FiniteTensor`, `MaskSafeTensor`, `DecodeGraphBucketRunner`) implements `io.Closer` (`Close() error`, idempotent and nil-safe) for deterministic `defer t.Close()` cleanup without relying on GC finalizers. Non-`SYNOP_OK` statuses pin the goroutine (`runtime.LockOSThread()`) across the FFI call and thread-local `synop_last_error_utf8` read, returning `*synop.Error` compatible with `errors.Is(err, synop.ErrNonFinite)`.
+- **Lifecycle & Errors**: Every opaque native handle (`Tensor`, `FiniteTensor`, `MaskSafeTensor`, `DecodeGraphBucketRunner`) implements `io.Closer` (`Close() error`, idempotent and nil-safe) plus `runtime.SetFinalizer` / `runtime.KeepAlive` guards for deterministic `defer t.Close()` cleanup. Non-`SYNOP_OK` statuses pin the goroutine (`runtime.LockOSThread()`) across the FFI call and thread-local `synop_last_error_utf8` read, returning `*synop.Error` compatible with `errors.Is(err, synop.ErrNonFinite)`.
 - **Gotchas**: Requires `CGO_ENABLED=1` and a C99 compiler; for release binaries outside `go test`, export `LD_LIBRARY_PATH=$PWD/target/release` (Linux) or `DYLD_LIBRARY_PATH=$PWD/target/release` (macOS).
 :::
 
 ---
 
-## 4. Deep Reference
+## 4. Related Architecture Blueprints & Concept Guides
+
+- [11 — C# / Unity IL2CPP Interop Blueprint](../architecture/11-csharp-unity-interop.md)
+- [12 — Java / Kotlin / Android / iOS Interop Blueprint](../architecture/12-java-kotlin-mobile-interop.md)
+- [13 — Go 1.22+ cgo Interop Blueprint](../architecture/13-go-cgo-interop.md)
+- [Concept — Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md)
+- [Concept — Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md)
+
+---
+
+## 5. Deep Reference
 
 :::details Complete 7-Language & 4-Engine Parity Matrix (1,842 Symbols, 185 PODs)
 | Language / Platform | Binding Crate / Directory | ABI / Transport | Symbols / PODs | Live Post-Training / RL | Diagnostics & Translate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API | 24 / 24 (12 RL + 12 SFT/Align/Distill incl. `DepthDistillationTrainer`) | Full |
+| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API (20 `ZERO_EXT`) | 24 / 24 (12 RL + 12 SFT/Align/Distill incl. `DepthDistillationTrainer`) | Full |
 | **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Zero-NumPy 18-crate + GDP/AdaLN/DLoop/LastLoop/DepthDistill + Decision/RLCD | 20 callback trainers + masked/RLCD/DepthDistill ops | Full + Jupyter HTML + AST Rewriter |
 | **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` + GDP/AdaLN/DLoop/LastLoop/DepthDistill + Decision/RLCD | 20 callback trainers + masked/RLCD/DepthDistill ops | Full (22 Translate N-API ops) |
 | **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,842 / 1,842** · **185 / 185** PODs | 20 C99 callback trainers + masked/RLCD/DepthDistill ops | Full (20 Translate C99 ops) |
@@ -453,7 +595,7 @@ Thread-local inspection symbols: `SynopStatus synop_last_error_code(void)`, `con
 | :--- | :--- | :--- |
 | **Rust (`crates/synop-ffi`)** | `const _: () = assert!(core::mem::size_of::<T>() == N);` | `SynopNumericStatusInfo` = `12B` · `ErrorSlot` = `1032B` |
 | **C99 / C++20 (`cpp/include/synop/`)** | `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)` | `SynopServeCalibrationMetrics` = `56B` · `SynopRlCalibratedLossResult` = `80B` · `SynopDepthDistillationResult` = `56B` |
-| **C# / Unity (`csharp/SynOP.Tests/`)** | `Unsafe.SizeOf<T>()` assertions (`netstandard2.1` + `net8.0`) | `SynopEquivalenceReport` = `48B` (1:1 C99 ABI lock) |
+| **C# / Unity (`csharp/tests/SynOP.Tests/`)** | `Unsafe.SizeOf<T>()` assertions (`netstandard2.1` + `net8.0`) | `SynopEquivalenceReport` = `48B` (1:1 C99 ABI lock) |
 | **Java 23 Panama (`jvm/synop-java/`)** | `MemoryLayout.byteSize()` assertions | `StructLayout` sizes verified against C99 headers |
 
 ### Ownership Rules & Minimal C99 Example
@@ -493,7 +635,7 @@ CUDA_VISIBLE_DEVICES= RUSTFLAGS="-D warnings" cargo test -p synop-ffi -p synop-t
 
 # 2. C99 (-pedantic) & C++20 (-fno-exceptions -fno-rtti) + UE5 macro-pollution tests
 CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
-cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release && cmake --build cpp/build
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release -DSYNOP_FFI_LIB_DIR=$PWD/target/release && cmake --build cpp/build
 ctest --test-dir cpp/build --output-on-failure
 
 # 3. Python (zero-dep .venv)

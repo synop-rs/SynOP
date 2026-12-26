@@ -17,19 +17,18 @@ use super::types::{
     NetRole, ParamPathId,
 };
 
+type SubnetEntry = (
+    Arc<dyn Module>,
+    Option<Arc<dyn UnaryModule>>,
+    Option<Arc<dyn PortModule>>,
+);
+
 /// Stage-1 mutable multi-net DAG builder (`!Clone`), proving acyclicity via Kahn's algorithm on [`build`].
 pub struct ModelGraphBuilder {
     config: ModelConfig,
     card_draft: Option<ModelCard>,
     device: DeviceHandle,
-    subnets: BTreeMap<
-        NetRole,
-        (
-            Arc<dyn Module>,
-            Option<Arc<dyn UnaryModule>>,
-            Option<Arc<dyn PortModule>>,
-        ),
-    >,
+    subnets: BTreeMap<NetRole, SubnetEntry>,
     edges: Vec<TopologyEdge>,
     port_bindings: Vec<PortEdgeBinding>,
     pending_ties: Vec<(String, String)>,

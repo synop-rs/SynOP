@@ -577,14 +577,14 @@ pub fn engram_context_gate_fwd(
             let inv_sqrt_d = 1.0f32 / (d_dim as f32).sqrt();
             let mut out = vec![0.0f32; n_tok * d_dim];
             let mut gates = vec![0.0f32; n_tok];
-            for t in 0..n_tok {
+            for (t, gate_slot) in gates.iter_mut().enumerate() {
                 let off = t * d_dim;
                 let mut dot = 0.0f32;
                 for d in 0..d_dim {
                     dot += hn[off + d] * kn[off + d];
                 }
                 let alpha = 1.0f32 / (1.0f32 + (-(dot * inv_sqrt_d)).exp());
-                gates[t] = alpha;
+                *gate_slot = alpha;
                 for d in 0..d_dim {
                     out[off + d] = hv[off + d] + alpha * vv[off + d];
                 }
@@ -685,8 +685,7 @@ pub fn multi_branch_reduce_fwd(
             let wv = weights.to_f32_vec(ctx)?;
             let mut out = vec![0.0f32; n_tok * d_dim];
             for t in 0..n_tok {
-                for b in 0..n_branches {
-                    let w = wv[b];
+                for (b, &w) in wv[..n_branches].iter().enumerate() {
                     let src = (t * n_branches + b) * d_dim;
                     for d in 0..d_dim {
                         out[t * d_dim + d] += w * sv[src + d];
@@ -812,7 +811,7 @@ pub fn attn_res_depth_mix_fwd(
             let mut sc = vec![0.0f32; m_cands];
             for t in 0..n_tok {
                 let mut mx = f32::NEG_INFINITY;
-                for m in 0..m_cands {
+                for (m, sc_slot) in sc.iter_mut().enumerate() {
                     let off = (m * n_tok + t) * d_dim;
                     let sq: f32 = cv[off..off + d_dim].iter().map(|x| x * x).sum();
                     let rstd = 1.0f32 / (sq / (d_dim as f32) + eps).sqrt();
@@ -820,16 +819,17 @@ pub fn attn_res_depth_mix_fwd(
                     for d in 0..d_dim {
                         dot += qw[d] * cv[off + d] * rstd;
                     }
-                    sc[m] = dot * inv_sqrt_d;
-                    mx = mx.max(sc[m]);
+                    let val = dot * inv_sqrt_d;
+                    *sc_slot = val;
+                    mx = mx.max(val);
                 }
                 let mut sum_e = 0.0f32;
                 for s in &mut sc {
                     *s = (*s - mx).exp();
                     sum_e += *s;
                 }
-                for m in 0..m_cands {
-                    let w = sc[m] / sum_e;
+                for (m, &sc_val) in sc.iter().enumerate() {
+                    let w = sc_val / sum_e;
                     let off = (m * n_tok + t) * d_dim;
                     for d in 0..d_dim {
                         out[t * d_dim + d] += w * cv[off + d];

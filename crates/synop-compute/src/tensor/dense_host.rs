@@ -392,8 +392,8 @@ impl DenseTensor {
             }
         }
         let mut base_dims = Vec::with_capacity(rank);
-        for d in 0..rank - 2 {
-            base_dims.push(dims[d] as i64);
+        for &dim in &dims[..rank - 2] {
+            base_dims.push(dim as i64);
         }
         base_dims.push(n as i64);
         base_dims.push(m as i64);

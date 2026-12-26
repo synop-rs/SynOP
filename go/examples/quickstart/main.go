@@ -3,9 +3,18 @@ package main
 import (
 	"fmt"
 	"log"
+	"math"
 
 	"github.com/synop-rs/SynOP/go/synop"
 )
+
+func fillWave(length int, seed, bias, scale float64) []float32 {
+	out := make([]float32, length)
+	for i := range out {
+		out[i] = float32(math.Sin(float64(i+1)*0.37+seed)*scale + bias)
+	}
+	return out
+}
 
 func main() {
 	fmt.Printf("SynOP Go Binding Quickstart (version=%s, abi=0x%08x, coreOps=%d, backends=%d)\n",
@@ -113,4 +122,151 @@ func main() {
 		log.Fatalf("SymbolThroughHubJSON: %v", err)
 	}
 	fmt.Printf("5. Central Hub rewrite rule: %s\n", ruleJSON)
+
+	// 6. Householder Gated DeltaProduct (n_h=3) + AdaLN-RMSNorm + Adaptive-Delta
+	qT, err := synop.NewTensorFromFloat32(fillWave(1*3*2*4, 1.1, 0.0, 0.5), []int64{1, 3, 2, 4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(q): %v", err)
+	}
+	defer qT.Close()
+	kT, err := synop.NewTensorFromFloat32(fillWave(1*3*3*2*4, 2.3, 0.0, 0.5), []int64{1, 3, 3, 2, 4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(k): %v", err)
+	}
+	defer kT.Close()
+	vT, err := synop.NewTensorFromFloat32(fillWave(1*3*3*4*2, 3.7, 0.0, 0.5), []int64{1, 3, 3, 4, 2})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(v): %v", err)
+	}
+	defer vT.Close()
+	aT, err := synop.NewTensorFromFloat32(fillWave(1*3*4, 4.9, -2.5, 0.25), []int64{1, 3, 4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(a): %v", err)
+	}
+	defer aT.Close()
+	bT, err := synop.NewTensorFromFloat32(fillWave(1*3*3*4, 5.5, 1.0, 0.4), []int64{1, 3, 3, 4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(b): %v", err)
+	}
+	defer bT.Close()
+	aLogT, err := synop.NewTensorFromFloat32([]float32{-2.0, -1.5, -2.2, -1.8}, []int64{4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(aLog): %v", err)
+	}
+	defer aLogT.Close()
+	dtBiasT, err := synop.NewTensorFromFloat32([]float32{-0.8, -1.0, -0.5, -1.2}, []int64{4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(dtBias): %v", err)
+	}
+	defer dtBiasT.Close()
+	gdpState, err := synop.Zeros([]int64{1, 4, 4, 2})
+	if err != nil {
+		log.Fatalf("Zeros(gdpState): %v", err)
+	}
+	defer gdpState.Close()
+
+	gdpOut, err := synop.GatedDeltaProductRecurrence(qT, kT, vT, aT, bT, aLogT, dtBiasT, true, gdpState)
+	if err != nil {
+		log.Fatalf("GatedDeltaProductRecurrence: %v", err)
+	}
+	defer gdpOut.Close()
+	gdpVals, err := gdpOut.ToFloat32()
+	if err != nil {
+		log.Fatalf("gdpOut.ToFloat32: %v", err)
+	}
+
+	hIn, err := synop.NewTensorFromFloat32([]float32{0.8, -0.4, 1.2, 0.3, -0.6, 0.9, 0.2, -1.1}, []int64{2, 4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(hIn): %v", err)
+	}
+	defer hIn.Close()
+	normW, err := synop.NewTensorFromFloat32([]float32{1.0, 1.0, 1.0, 1.0}, []int64{4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(normW): %v", err)
+	}
+	defer normW.Close()
+	scaleT, err := synop.NewTensorFromFloat32([]float32{0.15, -0.10, 0.20, 0.05}, []int64{4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(scaleT): %v", err)
+	}
+	defer scaleT.Close()
+	shiftT, err := synop.NewTensorFromFloat32([]float32{0.02, -0.03, 0.01, 0.04}, []int64{4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(shiftT): %v", err)
+	}
+	defer shiftT.Close()
+	normed, err := synop.AdalnRmsnorm(hIn, normW, scaleT, shiftT, 1e-6)
+	if err != nil {
+		log.Fatalf("AdalnRmsnorm: %v", err)
+	}
+	defer normed.Close()
+
+	gateLogits, err := synop.NewTensorFromFloat32([]float32{0.6, -0.4}, []int64{2, 1})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(gateLogits): %v", err)
+	}
+	defer gateLogits.Close()
+	baseAlpha, err := synop.NewTensorFromFloat32([]float32{0.2, 0.4, -0.1, 0.3}, []int64{4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(baseAlpha): %v", err)
+	}
+	defer baseAlpha.Close()
+	loopState, err := synop.AdaptiveDeltaStateUpdate(hIn, normed, gateLogits, baseAlpha)
+	if err != nil {
+		log.Fatalf("AdaptiveDeltaStateUpdate: %v", err)
+	}
+	defer loopState.Close()
+	loopVals, err := loopState.ToFloat32()
+	if err != nil {
+		log.Fatalf("loopState.ToFloat32: %v", err)
+	}
+	fmt.Printf("6. GDP(n_h=3) out[0..2]=[%.4f, %.4f] | AdaLN+AdaptiveDelta[0..4]=[%.4f, %.4f, %.4f, %.4f]\n",
+		gdpVals[0], gdpVals[1], loopVals[0], loopVals[1], loopVals[2], loopVals[3])
+
+	// 7. NAVER DLoop Stage Confidence + Recurrent LastLoop KV Slots (4 -> 1)
+	dloopProbs := []float32{0.92, 0.85, 0.78}
+	cSum, err := synop.DLoopStageConfidence(dloopProbs, synop.DLoopSumLogProb)
+	if err != nil {
+		log.Fatalf("DLoopStageConfidence(SumLogProb): %v", err)
+	}
+	cMean, err := synop.DLoopStageConfidence(dloopProbs, synop.DLoopMeanLogProb)
+	if err != nil {
+		log.Fatalf("DLoopStageConfidence(MeanLogProb): %v", err)
+	}
+	cProd, err := synop.DLoopStageConfidence(dloopProbs, synop.DLoopProductProb)
+	if err != nil {
+		log.Fatalf("DLoopStageConfidence(ProductProb): %v", err)
+	}
+	slotsPer, err := synop.RecurrentKvEffectiveSlots(synop.RecurrentKvPerLoop, 4)
+	if err != nil {
+		log.Fatalf("RecurrentKvEffectiveSlots(PerLoop): %v", err)
+	}
+	slotsLast, err := synop.RecurrentKvEffectiveSlots(synop.RecurrentKvLastLoop, 4)
+	if err != nil {
+		log.Fatalf("RecurrentKvEffectiveSlots(LastLoop): %v", err)
+	}
+	fmt.Printf("7. NAVER DLoop conf(sum=%.4f, mean=%.4f, prod=%.4f) | KV slots PerLoop=%d -> LastLoop=%d\n",
+		cSum, cMean, cProd, slotsPer, slotsLast)
+
+	// 8. Elastic Depth Distillation (Ladder k <- k+1) + Self-Speculative Acceptance Probability
+	ddGrads, ddRes, err := synop.DepthDistillationStep(
+		[]float64{0.6, 1.1, -0.2, 0.1},
+		[]float64{0.4, 1.5, -0.3, 0.0},
+		[]float64{0.2, 2.0, -0.4, -0.1},
+		1,
+		1,
+		2,
+		4,
+		1.25,
+		synop.DepthDistillLadder,
+		synop.DepthDistillForwardKL,
+		1.0,
+		0.25,
+		0.05,
+	)
+	if err != nil {
+		log.Fatalf("DepthDistillationStep: %v", err)
+	}
+	fmt.Printf("8. DepthDistillation(Ladder %d<-%d): totalLoss=%.5f kl=%.5f selfSpecAccept=%.4f top1Match=%v grad0=%.5f\n",
+		ddRes.StudentDepth, ddRes.TeacherDepth, ddRes.TotalLoss, ddRes.KLLoss, ddRes.SelfSpecAcceptProb, ddRes.TeacherStudentTop1Match, ddGrads[0])
 }

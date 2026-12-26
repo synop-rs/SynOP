@@ -287,6 +287,7 @@ impl CpuDevice {
     }
 
     /// Single-threaded BLIS SIMD GEMM (dispatched via `SimdKernelVTable` for AVX2/NEON/Scalar).
+    #[allow(clippy::too_many_arguments)]
     pub fn gemm_f32(
         &self,
         m: usize,
@@ -329,6 +330,7 @@ impl CpuDevice {
     }
 
     /// Multi-core work-stealing shared-B-panel BLIS SIMD GEMM across `self.pool` (AVX2/NEON/Scalar).
+    #[allow(clippy::too_many_arguments)]
     pub fn gemm_f32_parallel(
         &self,
         m: usize,

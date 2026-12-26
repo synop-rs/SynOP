@@ -174,6 +174,7 @@ pub fn cpu_binary_bcast_fwd_f32(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn cpu_binary_bcast_bwd_full_f32(
     cpu: &CpuDevice,
     dy: &DenseTensor,
@@ -686,6 +687,7 @@ pub fn cpu_cumsum_dim_f32(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn cpu_topk_dim_f32(
     x: &DenseTensor,
     outer: usize,
@@ -711,10 +713,10 @@ pub fn cpu_topk_dim_f32(
             } else {
                 pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             }
-            for j in 0..k {
+            for (j, &(val, idx)) in pairs.iter().take(k).enumerate() {
                 let dst = (o * k + j) * inner + i;
-                vs[dst] = pairs[j].0;
-                idxs[dst] = pairs[j].1;
+                vs[dst] = val;
+                idxs[dst] = idx;
             }
         }
     }
@@ -902,8 +904,8 @@ pub fn cpu_index_select_f32(
     let os = out.as_host_bytes_mut()?;
     let row_bytes = inner * elem_bytes;
     for o in 0..outer {
-        for j in 0..n_idx {
-            let src_d = idxs[j] as usize;
+        for (j, &src_d_u32) in idxs[..n_idx].iter().enumerate() {
+            let src_d = src_d_u32 as usize;
             let src_base = (o * x_dim + src_d) * row_bytes;
             let dst_base = (o * n_idx + j) * row_bytes;
             os[dst_base..dst_base + row_bytes]
@@ -927,8 +929,8 @@ pub fn cpu_index_select_bwd_f32(
     let dxs = dx.as_host_f32_mut()?;
     dxs.fill(0.0);
     for o in 0..outer {
-        for j in 0..n_idx {
-            let dst_d = idxs[j] as usize;
+        for (j, &dst_d_u32) in idxs[..n_idx].iter().enumerate() {
+            let dst_d = dst_d_u32 as usize;
             let src_base = (o * n_idx + j) * inner;
             let dst_base = (o * x_dim + dst_d) * inner;
             for i in 0..inner {

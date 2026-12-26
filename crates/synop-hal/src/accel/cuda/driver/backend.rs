@@ -904,11 +904,12 @@ impl DeviceBuffer for CudaPinnedHostBuffer {
 
 impl Drop for CudaPinnedHostBuffer {
     fn drop(&mut self) {
-        if self.host_ptr != 0 && ForkEpochStamp::current() == self.fork_epoch {
-            if self.primary_ctx.bind_current().is_ok() {
-                // SAFETY: `host_ptr` was allocated via `cuMemHostAlloc` in this process.
-                let _ = unsafe { (self.vtable.cu_mem_free_host)(self.host_ptr as *mut c_void) };
-            }
+        if self.host_ptr != 0
+            && ForkEpochStamp::current() == self.fork_epoch
+            && self.primary_ctx.bind_current().is_ok()
+        {
+            // SAFETY: `host_ptr` was allocated via `cuMemHostAlloc` in this process.
+            let _ = unsafe { (self.vtable.cu_mem_free_host)(self.host_ptr as *mut c_void) };
         }
     }
 }

@@ -213,6 +213,7 @@ pub fn dtype_code_f32_bf16_f16(dt: ScalarDType) -> Option<u64> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn cuda_csr_spmm_typed(
     ctx: &ComputeContext,
     crow: &DenseTensor,
@@ -276,6 +277,7 @@ pub fn cuda_csr_spmm_typed(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn cuda_coo_spmm_typed_to_f32(
     ctx: &ComputeContext,
     row_idx: &DenseTensor,

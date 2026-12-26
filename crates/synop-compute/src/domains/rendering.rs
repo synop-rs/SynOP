@@ -118,7 +118,8 @@ fn project_splats_inner(
 ) -> ComputeResult<ProjectedSplatSet> {
     let n = opacity_logits.len();
     const SH_C0: f32 = 0.282_094_8;
-    let mut items: Vec<(f32, usize, [f32; 2], [f32; 3], [f32; 3], f32)> = Vec::with_capacity(n);
+    type ProjectedSplatItem = (f32, usize, [f32; 2], [f32; 3], [f32; 3], f32);
+    let mut items: Vec<ProjectedSplatItem> = Vec::with_capacity(n);
 
     for i in 0..n {
         let (px, py, pz) = (means3d[i * 3], means3d[i * 3 + 1], means3d[i * 3 + 2]);
@@ -250,6 +251,7 @@ fn project_splats_inner(
 }
 
 /// 3DGS front-to-back alpha-compositing rasterizer forward (`[H, W, 3]` image + `[H, W]` transmittance).
+#[allow(clippy::too_many_arguments)]
 pub fn gaussian_splat_rasterize_fwd(
     ctx: &ComputeContext,
     means2d: &DenseTensor,
@@ -719,6 +721,7 @@ pub fn hash_grid_encode_bwd(
 }
 
 /// GPU/CPU device-resident NeRF volumetric emission-absorption quadrature forward.
+#[allow(clippy::too_many_arguments)]
 pub fn nerf_volume_render_fwd_tensor(
     ctx: &ComputeContext,
     sigmas: &DenseTensor,
@@ -887,11 +890,11 @@ pub fn nerf_volume_render_fwd(
             let mut c_acc = [0.0f32; 3];
             let mut d_acc = 0.0f32;
             let mut w_acc = 0.0f32;
-            for s in 0..n_samples {
+            for (s, wo_slot) in wo[..n_samples].iter_mut().enumerate() {
                 let idx = r * n_samples + s;
                 let alpha = 1.0 - (-sigmas[idx].max(0.0) * deltas[idx].max(0.0)).exp();
                 let w = t_rem * alpha;
-                wo[s] = w;
+                *wo_slot = w;
                 c_acc[0] += w * rgbs[idx * 3];
                 c_acc[1] += w * rgbs[idx * 3 + 1];
                 c_acc[2] += w * rgbs[idx * 3 + 2];
@@ -1036,7 +1039,7 @@ pub fn scatter_sum_gpu(
         return Ok(None);
     }
     let edges = index.len();
-    let feat_dim = if edges > 0 { src.numel() / edges } else { 0 };
+    let feat_dim = src.numel().checked_div(edges).unwrap_or(0);
     let out_shape = [num_nodes as i64, feat_dim as i64];
     let dst = DenseTensor::zeros_f32(ctx, &out_shape)?;
     if edges == 0 || feat_dim == 0 {

@@ -237,6 +237,7 @@ pub enum SdpaAlgorithm {
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub fn select_sdpa_algorithm(
     ctx: &ComputeContext,
     io_dtype: ScalarDType,
@@ -284,6 +285,7 @@ pub fn select_sdpa_algorithm(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn cuda_flash_sdpa_f32_strided(
     ctx: &ComputeContext,
     q: &DenseTensor,
@@ -1339,7 +1341,7 @@ pub fn cuda_flash_sdpa_bwd_f32(
     }
 
     // Fast L2-chunked 5-GEMM Hardware BLAS SDPA Backward (15-30x faster than scalar warp loop!)
-    if s_q >= 64 && s_kv >= 64 && s_kv <= 2048 && h_q == h_kv && q.dtype() == ScalarDType::F32 {
+    if s_q >= 64 && (64..=2048).contains(&s_kv) && h_q == h_kv && q.dtype() == ScalarDType::F32 {
         if let Some(blas) = ctx.blas_epilogue_service() {
             let total_heads = b * h_q;
             let total_rows = total_heads * s_q;

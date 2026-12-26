@@ -16,7 +16,7 @@ use crate::topology::{
 use super::registry::{BuiltArchitecture, HfConfig, ModelArchitectureRecipe, WeightKeyMapper};
 
 /// 7. Action-Conditioned World Model Recipe (`cosmos_world`, `genie`, `vjepa2_ac`, `diamond`,
-/// `dreamer_v3`, `oasis`).
+///    `dreamer_v3`, `oasis`).
 pub struct WorldModelRecipe;
 
 impl ModelArchitectureRecipe for WorldModelRecipe {
@@ -108,7 +108,7 @@ impl ModelArchitectureRecipe for WorldModelRecipe {
 }
 
 /// 8. Physical AI / VLA Robotics Policy Recipe (`pi0`, `openvla`, `act`, `groot`, `octo`,
-/// `smolvla`, `lerobot_diffusion`) with automatic `GATE-07` FP32 pinning & `ActionSafetyConfig`!
+///    `smolvla`, `lerobot_diffusion`) with automatic `GATE-07` FP32 pinning & `ActionSafetyConfig`!
 pub struct PhysicalVlaRecipe;
 
 impl ModelArchitectureRecipe for PhysicalVlaRecipe {
@@ -264,9 +264,9 @@ impl ModelArchitectureRecipe for HybridSsmRecipe {
 }
 
 /// 10. Unified Linear Attention & Hybrid Attention-SSM Equivalence Recipe
-/// (`linear_attention`, `kda`, `kimi_linear`, `gdn`, `gdn2`, `qwen3_next`, `deltanet`, `gla`, `retnet`, `rwkv7`).
-/// Instantiates [`HybridSequenceBlock`] holding a class-equivalent `Arc<dyn SequenceMixer>`
-/// ([`LinearAttention`] backed by Layer 1 CPU + fused CUDA NVRTC `linear_attention_recurrence`!).
+///     (`linear_attention`, `kda`, `kimi_linear`, `gdn`, `gdn2`, `qwen3_next`, `deltanet`, `gla`, `retnet`, `rwkv7`).
+///     Instantiates [`HybridSequenceBlock`] holding a class-equivalent `Arc<dyn SequenceMixer>`
+///     ([`LinearAttention`] backed by Layer 1 CPU + fused CUDA NVRTC `linear_attention_recurrence`!).
 pub struct LinearAttentionHybridRecipe;
 
 impl ModelArchitectureRecipe for LinearAttentionHybridRecipe {
@@ -369,7 +369,7 @@ impl ModelArchitectureRecipe for LinearAttentionHybridRecipe {
 }
 
 /// 11. Looped Transformer Recipe (`inkling_mini`, `ouro`, `huginn`, `looped_transformer`)
-/// with weight-tied recurrent depth, input anchoring, sinusoidal step embedding, and ACT early-exit!
+///     with weight-tied recurrent depth, input anchoring, sinusoidal step embedding, and ACT early-exit!
 pub struct LoopedTransformerRecipe;
 
 impl ModelArchitectureRecipe for LoopedTransformerRecipe {
@@ -454,7 +454,7 @@ impl ModelArchitectureRecipe for LoopedTransformerRecipe {
 }
 
 /// 12. H-Net Dynamic Chunking Byte-Level Hierarchical Recipe (`hnet`, `hnet_byte`, `dynamic_chunk_hnet`)
-/// operating tokenizer-free on raw UTF-8 bytes with Track A1 `flash_attn_varlen` ragged main backbone!
+///     operating tokenizer-free on raw UTF-8 bytes with Track A1 `flash_attn_varlen` ragged main backbone!
 pub struct HNetRecipe;
 
 impl ModelArchitectureRecipe for HNetRecipe {

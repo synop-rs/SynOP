@@ -252,6 +252,7 @@ impl InvariantPointAttention {
     /// - `s`: single representation `[N, c_s]`
     /// - `z`: pair representation `[N, N, c_z]`
     /// - `frames`: `N` rigid-body frames `T_i ∈ SE(3)`
+    ///
     /// Returns updated single representation delta `[N, c_s]`.
     pub fn forward(
         &self,
@@ -360,13 +361,13 @@ impl InvariantPointAttention {
                     }
                 }
                 let mut sum_e = 0.0f32;
-                for j in 0..n {
-                    logits[j] = (logits[j] - max_l).exp();
-                    sum_e += logits[j];
+                for logit in &mut logits {
+                    *logit = (*logit - max_l).exp();
+                    sum_e += *logit;
                 }
                 let inv_e = 1.0 / sum_e.max(1e-12);
-                for j in 0..n {
-                    logits[j] *= inv_e;
+                for logit in &mut logits {
+                    *logit *= inv_e;
                 }
 
                 // 2. Pair output: sum_j a_{ij}^h z_{ij}
@@ -382,9 +383,9 @@ impl InvariantPointAttention {
                 // 3. Scalar value output: sum_j a_{ij}^h v_j^h
                 for d in 0..ch {
                     let mut acc = 0.0f32;
-                    for j in 0..n {
+                    for (j, &w) in logits.iter().enumerate() {
                         let v_off = (j * 2 * h + h + hi) * ch;
-                        acc += logits[j] * kv_vec[v_off + d];
+                        acc += w * kv_vec[v_off + d];
                     }
                     row_out[cursor + d] = acc;
                 }

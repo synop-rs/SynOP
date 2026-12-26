@@ -36,17 +36,17 @@ pub fn cpu_stft_log_mel(
                     let gf = f_start + local_f;
                     let bi = gf / n_frames;
                     let fi = gf % n_frames;
-                    for k in 0..f_bins {
+                    for (k, p_slot) in power.iter_mut().enumerate() {
                         let (mut re, mut im) = (0.0f32, 0.0f32);
                         let ang_step = -2.0 * std::f32::consts::PI * (k as f32) / (n_fft as f32);
-                        for j in 0..win_length {
+                        for (j, &hv) in h_ref[..win_length].iter().enumerate() {
                             let pos = fi * hop_length + j;
-                            let sv = if pos < l { w_ref[bi * l + pos] * h_ref[j] } else { 0.0 };
+                            let sv = if pos < l { w_ref[bi * l + pos] * hv } else { 0.0 };
                             let (sn, cs) = (ang_step * j as f32).sin_cos();
                             re += sv * cs;
                             im += sv * sn;
                         }
-                        power[k] = re * re + im * im;
+                        *p_slot = re * re + im * im;
                     }
                     for mi in 0..n_mels {
                         let acc: f32 = (0..f_bins).map(|k| power[k] * m_ref[mi * f_bins + k]).sum();

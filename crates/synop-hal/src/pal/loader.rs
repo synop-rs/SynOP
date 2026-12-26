@@ -269,6 +269,9 @@ impl SymbolResolver {
     }
 }
 
+/// Callback signature used to query a dynamically loaded driver's ABI version.
+pub type AbiProbeFn = fn(&SymbolResolver) -> Result<u32, LoaderError>;
+
 /// Declarative, non-panicking driver probe specification (`Copy`).
 #[derive(Clone, Copy)]
 pub struct DriverProbeSpec {
@@ -277,7 +280,7 @@ pub struct DriverProbeSpec {
     pub windows_candidates: &'static [&'static str],
     pub macos_candidates: &'static [&'static str],
     pub required_symbols: &'static [&'static CStr],
-    pub abi_probe_fn: Option<fn(&SymbolResolver) -> Result<u32, LoaderError>>,
+    pub abi_probe_fn: Option<AbiProbeFn>,
     pub min_abi_version: u32,
     pub policy: LibrarySearchPolicy,
 }

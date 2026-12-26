@@ -186,10 +186,10 @@ impl<T, M: AccessMode> Access<T, M> {
     }
 }
 
-impl<T> Access<T, Mutable> {
+impl<T> core::convert::AsMut<T> for Access<T, Mutable> {
     /// Exclusive mutable reference — **only exists on `Access<T, Mutable>`**!
     #[inline]
-    pub fn as_mut(&mut self) -> &mut T {
+    fn as_mut(&mut self) -> &mut T {
         &mut self.value
     }
 }

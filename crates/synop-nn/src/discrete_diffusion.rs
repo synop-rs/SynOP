@@ -185,7 +185,8 @@ impl DiscreteDiffusionScheduler {
 
     /// Forward absorbing-state corruption using domain-separated L0 `Philox4x32` (53-bit uniform
     /// + Lemire unbiased guaranteed-mask fallback): masks each non-prompt position (`pos >= prompt_len`)
-    /// independently with probability `mask_prob(t)`.
+    ///   independently with probability `mask_prob(t)`.
+    ///
     /// Returns `(corrupted_ids, is_masked_flags)`.
     pub fn forward_corrupt_tokens(
         &self,

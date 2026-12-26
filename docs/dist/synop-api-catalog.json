@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-26T06:17:12Z",
+  "generated_utc": "2026-12-26T06:48:17Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -23,7 +23,7 @@
     "translate_dialects": 7,
     "translate_hf_families": 20,
     "translate_rewrite_ops": 58,
-    "architecture_specs": 13,
+    "architecture_specs": 14,
     "rendered_uml_diagrams": 372,
     "docs_languages": 6,
     "host_languages": [
@@ -11751,6 +11751,11 @@
       "file": "12-java-kotlin-mobile-interop.md",
       "title": "12. Java 22+ (Panama FFM), Kotlin Multiplatform & Mobile (Android / iOS) Interop Architecture",
       "path": "docs/architecture/12-java-kotlin-mobile-interop.md"
+    },
+    {
+      "file": "13-go-cgo-interop.md",
+      "title": "13. Go 1.22+ (`cgo`) Interop Architecture",
+      "path": "docs/architecture/13-go-cgo-interop.md"
     }
   ]
 }

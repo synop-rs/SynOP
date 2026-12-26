@@ -246,7 +246,7 @@ pub fn cpu_mla_dense_fwd(
                 let qp_off = (bh * s_q + qi) * d_r;
                 let mut scores = vec![0.0f32; kv_lim];
                 let mut max_s = f32::NEG_INFINITY;
-                for ki in 0..kv_lim {
+                for (ki, score_slot) in scores.iter_mut().enumerate() {
                     let c_off = (bi * s_kv + ki) * d_c;
                     let r_off = (bi * s_kv + ki) * d_r;
                     let mut dot = 0.0f32;
@@ -257,7 +257,7 @@ pub fn cpu_mla_dense_fwd(
                         dot += qp_f[qp_off + d] * kpe_f[r_off + d];
                     }
                     let sc = dot * scale;
-                    scores[ki] = sc;
+                    *score_slot = sc;
                     if sc > max_s {
                         max_s = sc;
                     }
@@ -269,8 +269,8 @@ pub fn cpu_mla_dense_fwd(
                 }
                 let inv = if sum_e > 0.0 { 1.0 / sum_e } else { 0.0 };
                 let o_off = (bh * s_q + qi) * d_c;
-                for ki in 0..kv_lim {
-                    let w = scores[ki] * inv;
+                for (ki, &score_val) in scores.iter().enumerate() {
+                    let w = score_val * inv;
                     let c_off = (bi * s_kv + ki) * d_c;
                     for d in 0..d_c {
                         out[o_off + d] += w * ckv_f[c_off + d];

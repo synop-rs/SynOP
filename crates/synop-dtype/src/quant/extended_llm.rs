@@ -363,11 +363,11 @@ impl GgufQ3KCodec {
                 dst[idx >> 3] |= hi1 << (idx & 7);
             }
         }
-        for g in 0..16 {
+        for (g, &s) in sc6.iter().enumerate() {
             let bit_pos = g * 6;
             let byte_i = bit_pos / 8;
             let bit_off = bit_pos % 8;
-            let v = (sc6[g] & 0x3F) as u16;
+            let v = (s & 0x3F) as u16;
             dst[96 + byte_i] |= (v << bit_off) as u8;
             if bit_off > 2 {
                 dst[96 + byte_i + 1] |= (v >> (8 - bit_off)) as u8;
@@ -489,8 +489,8 @@ impl GgufIq3XxsCodec {
         dst[0..2].copy_from_slice(&f16_to_le(d));
         let d_eff = f16_from_le(dst[0], dst[1]);
         let inv_d = if d_eff > 0.0 { 1.0 / d_eff } else { 0.0 };
-        for i in 0..256 {
-            let q = round_to_i32(src[i] * inv_d + 3.5).clamp(0, 7) as u16;
+        for (i, &x) in src[..256].iter().enumerate() {
+            let q = round_to_i32(x * inv_d + 3.5).clamp(0, 7) as u16;
             let bp = i * 3;
             let bi = bp / 8;
             let bo = bp % 8;
@@ -504,7 +504,7 @@ impl GgufIq3XxsCodec {
     #[inline(never)]
     pub fn decode_block(src: &[u8], dst: &mut [f32]) {
         let d = f16_from_le(src[0], src[1]);
-        for i in 0..256 {
+        for (i, out) in dst[..256].iter_mut().enumerate() {
             let bp = i * 3;
             let bi = bp / 8;
             let bo = bp % 8;
@@ -512,7 +512,7 @@ impl GgufIq3XxsCodec {
             if bo > 5 {
                 q |= (src[2 + bi + 1] as u16) << (8 - bo);
             }
-            dst[i] = d * ((q & 0x7) as f32 - 3.5);
+            *out = d * ((q & 0x7) as f32 - 3.5);
         }
     }
 }

@@ -17,7 +17,7 @@ use super::registry::{BuiltArchitecture, HfConfig, ModelArchitectureRecipe, Weig
 // ============================================================================
 
 /// 1. Causal GQA Decoder Recipe (`llama`, `mistral`, `qwen2`, `qwen3`, `gemma`, `gemma2`, `gemma3`,
-/// `yi`, `phi3`, `internlm2`, `cohere`).
+///    `yi`, `phi3`, `internlm2`, `cohere`).
 pub struct CausalGqaDecoderRecipe;
 
 impl ModelArchitectureRecipe for CausalGqaDecoderRecipe {
@@ -172,7 +172,7 @@ impl ModelArchitectureRecipe for DeepSeekMlaRecipe {
 }
 
 /// 3. Multilingual Bidirectional Encoder Recipe (`bert`, `xlm-roberta`, `roberta`, `deberta-v2`,
-/// `camembert`, `albert`, `bge`, `e5`).
+///    `camembert`, `albert`, `bge`, `e5`).
 pub struct MultilingualEncoderRecipe;
 
 impl ModelArchitectureRecipe for MultilingualEncoderRecipe {
@@ -314,7 +314,7 @@ impl ModelArchitectureRecipe for MultilingualEncDecRecipe {
 }
 
 /// 5. Multimodal Vision-Language (VLM) Recipe (`qwen2_vl`, `qwen2_5_vl`, `qwen3_vl`, `llava`,
-/// `internvl`, `paligemma`, `idefics3`) with 3D M-RoPE backbone!
+///    `internvl`, `paligemma`, `idefics3`) with 3D M-RoPE backbone!
 pub struct MultimodalVlmRecipe;
 
 impl ModelArchitectureRecipe for MultimodalVlmRecipe {
@@ -430,7 +430,7 @@ impl ModelArchitectureRecipe for MultimodalVlmRecipe {
 }
 
 /// 6. Diffusion / Rectified Flow DiT Recipe (`dit`, `flux`, `sd3`, `sd3_5`, `wan`, `cogvideox`,
-/// `pixart`, `hunyuan_video`).
+///    `pixart`, `hunyuan_video`).
 pub struct DiffusionFlowDiTRecipe;
 
 impl ModelArchitectureRecipe for DiffusionFlowDiTRecipe {

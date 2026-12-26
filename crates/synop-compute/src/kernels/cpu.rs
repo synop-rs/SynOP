@@ -119,8 +119,8 @@ pub fn cpu_softmax_f32(
             }
             if sum > 0.0 && sum.is_finite() {
                 let inv = 1.0f32 / sum;
-                for j in 0..cols {
-                    dst[j] *= inv;
+                for v in &mut dst[..cols] {
+                    *v *= inv;
                 }
             } else {
                 dst.fill(0.0);
@@ -257,7 +257,7 @@ pub fn cpu_flash_sdpa_f32_strided(
     // Fast safe-Rust ISA-dispatched (AVX2/AVX-512/NEON/Scalar) parallel (Head x Q-Block) GEMM + Causal Skip.
     // Unified single implementation handling arbitrary `s_q` (including non-multiples of `block_q`),
     // pooling K^T and thread-local score scratch to eliminate per-call `mmap`/`munmap` TLB shootdowns.
-    if s_q >= 32 && s_kv >= 32 && s_kv <= 2048 {
+    if s_q >= 32 && (32..=2048).contains(&s_kv) {
         #[inline]
         fn transpose_k_rows(
             k_head: &[f32],
@@ -446,11 +446,11 @@ pub fn cpu_flash_sdpa_f32_strided(
                                     let mut tile_max = f32::NEG_INFINITY;
                                     if is_causal {
                                         let q_pos = q_start + r + causal_offset;
-                                        for c in 0..bk {
+                                        for (c, s_val) in row_s.iter_mut().enumerate() {
                                             if k0 + c > q_pos {
-                                                row_s[c] = f32::NEG_INFINITY;
-                                            } else if row_s[c] > tile_max {
-                                                tile_max = row_s[c];
+                                                *s_val = f32::NEG_INFINITY;
+                                            } else if *s_val > tile_max {
+                                                tile_max = *s_val;
                                             }
                                         }
                                     } else {
@@ -881,9 +881,9 @@ pub fn cpu_rmsnorm_bwd_f32(
             for (k, slot) in dw_chunk.iter_mut().enumerate() {
                 let j = j0 + k;
                 let mut acc = 0.0f32;
-                for r in 0..rows {
+                for (r, &rs_val) in rs[..rows].iter().enumerate() {
                     let idx = r * hidden + j;
-                    acc += dys[idx] * xs[idx] * rs[r];
+                    acc += dys[idx] * xs[idx] * rs_val;
                 }
                 *slot = acc;
             }
@@ -988,6 +988,7 @@ pub fn cpu_swiglu_bwd_f32(
 
 /// Exact FlashAttention-2 Backward with Zero-Copy GQA & Causal Mask:
 /// `(dO, Q, K, V, O, LSE) -> (dQ, dK, dV)`.
+#[allow(clippy::too_many_arguments)]
 pub fn cpu_flash_sdpa_bwd_f32(
     cpu: &CpuDevice,
     do_t: &DenseTensor,
@@ -1031,13 +1032,13 @@ pub fn cpu_flash_sdpa_bwd_f32(
 
     // Precompute D_i = rowsum(dO_i * O_i) for every (b, h_q, q_i)
     let mut d_vec = vec![0.0f32; b * h_q * s_q];
-    for r in 0..(b * h_q * s_q) {
+    for (r, d_slot) in d_vec.iter_mut().enumerate() {
         let base = r * d;
         let mut acc = 0.0f32;
         for x in 0..d {
             acc += dos[base + x] * os[base + x];
         }
-        d_vec[r] = acc;
+        *d_slot = acc;
     }
 
     // Parallel over (b, h_kv) groups so each worker exclusively owns its dK[b, h_kv], dV[b, h_kv]
@@ -1164,12 +1165,12 @@ pub fn cpu_cross_entropy_fwd_bwd_f32(
             let inv_sum = 1.0f32 / sum_e;
             let tgt = ts[r] as usize;
             loss_slot[0] = -(row[tgt] - max_v - sum_e.ln());
-            for j in 0..vocab {
-                let mut g = out_row[j] * inv_sum;
+            for (j, out_val) in out_row[..vocab].iter_mut().enumerate() {
+                let mut g = *out_val * inv_sum;
                 if j == tgt {
                     g -= 1.0f32;
                 }
-                out_row[j] = g * inv_n;
+                *out_val = g * inv_n;
             }
         },
     );

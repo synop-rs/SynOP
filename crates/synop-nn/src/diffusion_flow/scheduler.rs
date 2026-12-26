@@ -211,7 +211,7 @@ impl NoiseFlowScheduler {
 
     /// Generates standard normal `N(0, 1)` tensor via L0/L1 stateless counter-based `Philox4x32`
     /// + 53-bit paired Box-Muller transform (domain-separated under `RngDomain::DIFFUSION_INIT`,
-    /// bit-exact across CPU and GPU for identical `(seed, counter)`).
+    ///   bit-exact across CPU and GPU for identical `(seed, counter)`).
     pub fn sample_gaussian(
         ctx: &ComputeContext,
         shape: &[i64],

@@ -160,7 +160,7 @@ impl GptqInt4Codec {
                     qw[qw_off + 3],
                 ]);
                 let nibs = Self::unpack_word_seq(word);
-                for bit_row in 0..8 {
+                for (bit_row, &nib) in nibs.iter().enumerate() {
                     let row = k_word * 8 + bit_row;
                     let g = match g_idx {
                         Some(gi) => {
@@ -186,7 +186,7 @@ impl GptqInt4Codec {
                     ]);
                     let stored_z = ((z_word >> ((col % 8) * 4)) & 0x0F) as u8;
                     let zp = self.decode_zero_nibble(stored_z) as i32;
-                    dst[row * out_f + col] = ((nibs[bit_row] as i32) - zp) as f32 * scale;
+                    dst[row * out_f + col] = ((nib as i32) - zp) as f32 * scale;
                 }
             }
         }
@@ -246,9 +246,9 @@ impl GptqInt4Codec {
             let inv_s = if eff_s != 0.0 { 1.0 / eff_s } else { 0.0 };
             for w in 0..(grp / 8) {
                 let mut nibs = [0u8; 8];
-                for k in 0..8 {
+                for (k, nib) in nibs.iter_mut().enumerate() {
                     let i = w * 8 + k;
-                    nibs[k] = (round_f32_to_i32(chunk[i] * inv_s, rnd, (g * grp + i) as u64)
+                    *nib = (round_f32_to_i32(chunk[i] * inv_s, rnd, (g * grp + i) as u64)
                         + zero as i32)
                         .clamp(0, 15) as u8;
                 }
@@ -343,9 +343,9 @@ impl QuantCodecPair for GptqInt4Codec {
             let inv_s = if eff_s != 0.0 { 1.0 / eff_s } else { 0.0 };
             for w in 0..(grp / 8) {
                 let mut nibs = [0u8; 8];
-                for k in 0..8 {
+                for (k, nib) in nibs.iter_mut().enumerate() {
                     let i = w * 8 + k;
-                    nibs[k] = (round_f32_to_i32(chunk[i] * inv_s, rnd, (g * grp + i) as u64)
+                    *nib = (round_f32_to_i32(chunk[i] * inv_s, rnd, (g * grp + i) as u64)
                         + zero as i32)
                         .clamp(0, 15) as u8;
                 }

@@ -814,7 +814,7 @@ pub fn time_stretch_complex(
     parallel_chunks_mut_scoped(&mut cols, out_frames, 8, |k, col| {
         let phase_advance = two_pi * (k as f64) * (hop_length as f64) / (n_fft as f64);
         let mut phase_acc = spec[k].im.atan2(spec[k].re);
-        for ot in 0..out_frames {
+        for (ot, col_slot) in col[..out_frames].iter_mut().enumerate() {
             let t_pos = (ot as f64) * rate64;
             let t0 = (t_pos.floor() as usize).min(n_frames - 1);
             let t1 = (t0 + 1).min(n_frames - 1);
@@ -826,7 +826,7 @@ pub fn time_stretch_complex(
             let m1 = (c1.re * c1.re + c1.im * c1.im).sqrt();
             let mag = (1.0 - alpha) * m0 + alpha * m1;
 
-            col[ot] = crate::special_domain_ops::C64::new(
+            *col_slot = crate::special_domain_ops::C64::new(
                 mag * phase_acc.cos(),
                 mag * phase_acc.sin(),
             );

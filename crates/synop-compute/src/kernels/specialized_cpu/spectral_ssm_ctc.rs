@@ -107,9 +107,9 @@ pub fn cpu_spectral_conv1d_fwd_f32(
                 } else {
                     for k in 0..modes {
                         let (mut sr, mut si) = (0.0f64, 0.0f64);
-                        for t in 0..len {
+                        for (t, &xv_f32) in x_row[..len].iter().enumerate() {
                             let ang = two_pi_over_l * (k as f64) * (t as f64);
-                            let xv = x_row[t] as f64;
+                            let xv = xv_f32 as f64;
                             sr += xv * ang.cos();
                             si -= xv * ang.sin();
                         }
@@ -152,7 +152,7 @@ pub fn cpu_spectral_conv1d_fwd_f32(
                         y_oc[t] = (fft_r[t] * inv_l) as f32;
                     }
                 } else {
-                    for t in 0..len {
+                    for (t, y_slot) in y_oc[..len].iter_mut().enumerate() {
                         let mut acc = 0.0f64;
                         for k in 0..modes {
                             let ang = two_pi_over_l * (k as f64) * (t as f64);
@@ -160,7 +160,7 @@ pub fn cpu_spectral_conv1d_fwd_f32(
                             acc += ck
                                 * (yr[oc * modes + k] * ang.cos() - yi[oc * modes + k] * ang.sin());
                         }
-                        y_oc[t] = (acc * inv_l) as f32;
+                        *y_slot = (acc * inv_l) as f32;
                     }
                 }
             }
@@ -223,9 +223,9 @@ pub fn cpu_spectral_conv1d_bwd_f32(
             } else {
                 for k in 0..modes {
                     let (mut sr, mut si) = (0.0f64, 0.0f64);
-                    for t in 0..len {
+                    for (t, &xv_f32) in x_row[..len].iter().enumerate() {
                         let ang = two_pi_over_l * (k as f64) * (t as f64);
-                        let xv = x_row[t] as f64;
+                        let xv = xv_f32 as f64;
                         sr += xv * ang.cos();
                         si -= xv * ang.sin();
                     }
@@ -251,9 +251,9 @@ pub fn cpu_spectral_conv1d_bwd_f32(
                 for k in 0..modes {
                     let ck = rfft_mode_scale(k, len) * inv_l;
                     let (mut sr, mut si) = (0.0f64, 0.0f64);
-                    for t in 0..len {
+                    for (t, &gv_f32) in dy_row[..len].iter().enumerate() {
                         let ang = two_pi_over_l * (k as f64) * (t as f64);
-                        let gv = dy_row[t] as f64;
+                        let gv = gv_f32 as f64;
                         sr += gv * ang.cos();
                         si -= gv * ang.sin();
                     }
@@ -467,8 +467,7 @@ pub fn compute_ctc_loss_host(
     let mut dlogits = vec![0.0f32; t_len * batch * vocab];
     let mut total_loss = 0.0f64;
 
-    for bi in 0..batch {
-        let tgt = &targets[bi];
+    for (bi, tgt) in targets.iter().enumerate() {
         let l = tgt.len();
         let sp = 2 * l + 1;
         let mut ext = vec![blank as usize; sp];

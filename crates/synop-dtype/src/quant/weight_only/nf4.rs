@@ -262,7 +262,7 @@ impl Nf4DoubleQuantCodec {
         *off = mean_off;
 
         // Pass 2: double-quantize per dq_group with F8E4M3FN secondary scales.
-        for g in 0..n_dq {
+        for (g, dq_slot) in dqs[..n_dq].iter_mut().enumerate() {
             let b_start = g * dq_grp;
             let b_end = (b_start + dq_grp).min(n_blocks);
             let mut max_centered = 0.0f32;
@@ -285,7 +285,7 @@ impl Nf4DoubleQuantCodec {
             } else {
                 max_centered / 448.0
             };
-            dqs[g] = s2;
+            *dq_slot = s2;
             let inv_s2 = 1.0 / s2;
 
             for b in b_start..b_end {
@@ -408,7 +408,7 @@ impl Nf4DoubleQuantCodec {
         };
         *off = mean_off;
 
-        for g in 0..n_dq {
+        for (g, dq_slot) in dqs[..n_dq].iter_mut().enumerate() {
             let b_start = g * dq_grp;
             let b_end = (b_start + dq_grp).min(n_blocks);
             let mut max_c = 0.0f32;
@@ -426,7 +426,7 @@ impl Nf4DoubleQuantCodec {
                 }
             }
             let s2 = if max_c == 0.0 { 1.0 } else { max_c };
-            dqs[g] = s2;
+            *dq_slot = s2;
             let inv_s2 = 1.0 / s2;
 
             for b in b_start..b_end {

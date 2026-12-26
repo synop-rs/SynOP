@@ -761,12 +761,10 @@ pub fn flip(ctx: &ComputeContext, x: &DenseTensor, dims: &[usize]) -> ComputeRes
         DomainDispatchMode::NativeCpu => {}
     }
 
-    let s_ptr = xc.buffer().raw_ptr() as usize;
-    let d_ptr = out.buffer().raw_ptr() as usize;
+    let s_ptr = xc.buffer().raw_ptr();
+    let d_ptr = out.buffer().raw_ptr();
     let mut d_arr = [1usize; 8];
-    for i in 0..rank {
-        d_arr[i] = shape[i];
-    }
+    d_arr[..rank].copy_from_slice(&shape[..rank]);
     crate::domains::parallel_for_ctx(ctx, numel, 256, move |start, end| {
         for idx in start..end {
             let mut rem = idx;
@@ -823,8 +821,8 @@ pub fn roll(ctx: &ComputeContext, x: &DenseTensor, shift: isize, dim: usize) -> 
         DomainDispatchMode::NativeCpu => {}
     }
 
-    let s_ptr = xc.buffer().raw_ptr() as usize;
-    let d_ptr = out.buffer().raw_ptr() as usize;
+    let s_ptr = xc.buffer().raw_ptr();
+    let d_ptr = out.buffer().raw_ptr();
     crate::domains::parallel_for_ctx(ctx, numel, 256, move |start, end| {
         for idx in start..end {
             let in_off = idx % inner;
@@ -862,10 +860,8 @@ pub fn pad_nd(
     let mut pb = [0usize; 4];
     let mut od = [1usize; 4];
     let mut id = [1usize; 4];
-    for i in 0..rank {
-        id[i] = in_dims[i];
-        od[i] = in_dims[i];
-    }
+    id[..rank].copy_from_slice(&in_dims[..rank]);
+    od[..rank].copy_from_slice(&in_dims[..rank]);
     for p in 0..n_pad_dims {
         let d = rank - 1 - p;
         let left = pad[p * 2];
@@ -893,8 +889,8 @@ pub fn pad_nd(
         DomainDispatchMode::NativeCpu => {}
     }
 
-    let s_ptr = xc.buffer().raw_ptr() as usize;
-    let d_ptr = out.buffer().raw_ptr() as usize;
+    let s_ptr = xc.buffer().raw_ptr();
+    let d_ptr = out.buffer().raw_ptr();
     crate::domains::parallel_for_ctx(ctx, out_numel, 256, move |start, end| {
         for idx in start..end {
             let mut rem = idx;
@@ -971,8 +967,8 @@ pub fn scalar_op(ctx: &ComputeContext, x: &DenseTensor, op_code: u64, scalar: f3
         let xh = xc.to_device(ctx, &cpu)?;
         return scalar_op(&cpu, &xh, op_code, scalar)?.to_device(&cpu, ctx);
     }
-    let s_ptr = xc.buffer().raw_ptr() as usize;
-    let d_ptr = out.buffer().raw_ptr() as usize;
+    let s_ptr = xc.buffer().raw_ptr();
+    let d_ptr = out.buffer().raw_ptr();
     crate::domains::parallel_for_ctx(ctx, xc.numel(), 256, move |start, end| {
         for i in start..end {
             let v = unsafe { *(s_ptr as *const f32).add(i) };
@@ -1029,8 +1025,8 @@ pub fn repeat_nd(ctx: &ComputeContext, x: &DenseTensor, repeats: &[usize]) -> Co
         let xh = xc.to_device(ctx, &cpu)?;
         return repeat_nd(&cpu, &xh, repeats)?.to_device(&cpu, ctx);
     }
-    let s_ptr = xc.buffer().raw_ptr() as usize;
-    let d_ptr = out.buffer().raw_ptr() as usize;
+    let s_ptr = xc.buffer().raw_ptr();
+    let d_ptr = out.buffer().raw_ptr();
     crate::domains::parallel_for_ctx(ctx, out.numel(), 256, move |start, end| {
         for idx in start..end {
             let mut rem = idx;
@@ -1098,8 +1094,8 @@ pub fn prod_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize, keepdim: bool
         let xh = xc.to_device(ctx, &cpu)?;
         return prod_dim(&cpu, &xh, dim, keepdim)?.to_device(&cpu, ctx);
     }
-    let s_ptr = xc.buffer().raw_ptr() as usize;
-    let d_ptr = out.buffer().raw_ptr() as usize;
+    let s_ptr = xc.buffer().raw_ptr();
+    let d_ptr = out.buffer().raw_ptr();
     crate::domains::parallel_for_ctx(ctx, outer * inner, 64, move |start, end| {
         for gid in start..end {
             let o = gid / inner;
@@ -1146,8 +1142,8 @@ pub fn argmin_dim(ctx: &ComputeContext, x: &DenseTensor, dim: usize) -> ComputeR
         let xh = x32.to_device(ctx, &cpu)?;
         return argmin_dim(&cpu, &xh, dim)?.to_device(&cpu, ctx);
     }
-    let s_ptr = x32.buffer().raw_ptr() as usize;
-    let d_ptr = out.buffer().raw_ptr() as usize;
+    let s_ptr = x32.buffer().raw_ptr();
+    let d_ptr = out.buffer().raw_ptr();
     crate::domains::parallel_for_ctx(ctx, outer * inner, 64, move |start, end| {
         for gid in start..end {
             let o = gid / inner;
@@ -1223,9 +1219,9 @@ pub fn sort_dim(
         let (vh, ih) = sort_dim(&cpu, &xh, dim, descending)?;
         return Ok((vh.to_device(&cpu, ctx)?, ih.to_device(&cpu, ctx)?));
     }
-    let s_ptr = xc.buffer().raw_ptr() as usize;
-    let dv_ptr = out_vals.buffer().raw_ptr() as usize;
-    let di_ptr = out_idxs.buffer().raw_ptr() as usize;
+    let s_ptr = xc.buffer().raw_ptr();
+    let dv_ptr = out_vals.buffer().raw_ptr();
+    let di_ptr = out_idxs.buffer().raw_ptr();
     crate::domains::parallel_for_ctx(ctx, outer * inner, 16, move |start, end| {
         let mut pairs: Vec<(f32, usize)> = Vec::with_capacity(dim_len);
         for slice_id in start..end {

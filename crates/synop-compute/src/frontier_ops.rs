@@ -742,14 +742,15 @@ pub fn msa2_softmax_pool_keys_fwd(
                     let len = end - start;
                     let mut sc = vec![0.0f32; len];
                     let mut mx = f32::NEG_INFINITY;
-                    for j in 0..len {
+                    for (j, sc_slot) in sc.iter_mut().enumerate() {
                         let off = (bi * s_len + start + j) * d_idx;
                         let mut dot = 0.0f32;
                         for d in 0..d_idx {
                             dot += pq[d] * kv[off + d];
                         }
-                        sc[j] = dot * inv_sqrt_d;
-                        mx = mx.max(sc[j]);
+                        let val = dot * inv_sqrt_d;
+                        *sc_slot = val;
+                        mx = mx.max(val);
                     }
                     let mut sum_e = 0.0f32;
                     for s in &mut sc {
@@ -757,8 +758,8 @@ pub fn msa2_softmax_pool_keys_fwd(
                         sum_e += *s;
                     }
                     let out_off = (bi * s_comp + g) * d_idx;
-                    for j in 0..len {
-                        let w = sc[j] / sum_e;
+                    for (j, &sc_val) in sc.iter().enumerate() {
+                        let w = sc_val / sum_e;
                         let off = (bi * s_len + start + j) * d_idx;
                         for d in 0..d_idx {
                             out[out_off + d] += w * kv[off + d];
@@ -916,6 +917,7 @@ pub fn msa2_exp_free_block_score_topk(
 /// - `q`: `[B, H_q, S_q, d_h]`
 /// - `kv_shared`: `[B, S_k, d_h]` (single shared KV vector `c_j = [R_j c_j^R; c_j^N]`)
 /// - `topk_blocks`: `[B, S_q, K]` (`I32`)
+///
 /// Returns `(out[B, H_q, S_q, d_v], lse[B, H_q, S_q])`.
 pub fn msa2_shared_kv_sparse_attn_fwd(
     ctx: &ComputeContext,
@@ -1292,7 +1294,7 @@ pub fn msa2_shared_lse_window_kl_loss(
 
             // 1. Main Branch teacher window probabilities `P_{h, g}` (pooled AFTER softmax!)
             let mut teacher_p = vec![vec![0.0f64; n_win]; h_idx];
-            for hi in 0..h_idx {
+            for (hi, teacher_row) in teacher_p.iter_mut().enumerate() {
                 for l in 0..grp {
                     let h_main = hi * grp + l;
                     let q_off = ((bi * h_q + h_main) * s_q + qi) * d_h;
@@ -1318,7 +1320,7 @@ pub fn msa2_shared_lse_window_kl_loss(
                     let sum_e: f64 = tok_scores.iter().map(|&s| (s - max_s).exp()).sum();
                     if sum_e > 0.0 {
                         for (&sv, &wi_pos) in tok_scores.iter().zip(tok_win.iter()) {
-                            teacher_p[hi][wi_pos] += ((sv - max_s).exp() / sum_e) / grp as f64;
+                            teacher_row[wi_pos] += ((sv - max_s).exp() / sum_e) / grp as f64;
                         }
                     }
                 }

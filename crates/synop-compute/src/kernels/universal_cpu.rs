@@ -366,6 +366,7 @@ pub fn cpu_dropout_f32(
 }
 
 /// LayerNorm forward over the last dimension: `x[rows, D], gamma[D], beta[D] -> (y, mean, rstd)`.
+#[allow(clippy::too_many_arguments)]
 pub fn cpu_layernorm_fwd_f32(
     cpu: &CpuDevice,
     x: &DenseTensor,

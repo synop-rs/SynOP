@@ -502,7 +502,7 @@ pub fn cuda_topk_dim_f32(
 ) -> ComputeResult<()> {
     let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), vals.buffer(), indices.buffer()];
     // Fast 128-thread/row SMEM warp-reduce path for inner == 1 and SMEM-resident rows (<= 4096 floats = 16 KiB).
-    if inner == 1 && dim_size >= 32 && dim_size <= 4096 && k_val <= 128 {
+    if inner == 1 && (32..=4096).contains(&dim_size) && k_val <= 128 {
         let k = compile_tc_fn(ctx, "synop_tc_topk_block_smem")?;
         let smem_bytes = (dim_size * 4) as u32;
         ctx.device().launch(

@@ -1,20 +1,20 @@
-# SynOP Architecture Documentation (UML Layered Repository — v1.5)
+# SynOP Architecture Documentation (UML Layered Repository — v1.6)
 
 이 디렉터리는 **SynOP** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Developer Guides**: 실용 사용자·개발자 가이드(안전성, 코어 스택, 모델/서빙, 20개 RL 트레이너, Deep Diagnostics, SynOP Central Hub Transpiler & Hybrid Source Rewriter, 6개 언어 및 Unity/UE5/Android/iOS 연동)는 [docs/README.md](../README.md)에서 확인할 수 있다.
+> **Developer Guides**: 실용 사용자·개발자 가이드(안전성, 코어 스택, 모델/서빙, 24개 라이브 트레이너, Looped 모델·NAVER DLoop 가속, Calibrated Decisions & RLCD, Deep Diagnostics, SynOP Central Hub Transpiler & Hybrid Source Rewriter, 7개 호스트 언어 및 Unity/UE5/Android/iOS 연동)는 [docs/README.md](../README.md)에서 확인할 수 있다.
 
-> **Baseline v1.5**: 22 Workspace Crates (18 Core incl. `synop-translate` Central Hub Transpiler + `synop` Facade + `synop-xtask` + `synop-node` + `synop-ffi`) · Rust Type-Level Safety (`DeviceBacking`/`DeviceAddr` · Domain Scalars · `DeviceNumericStatus` · `VerifiedGrads` · 0B `TypedTensor<S>`) · Deep Diagnostics Suite (`JacobianLens` · 4-Mode `GradientChecker` · `NormChecker` · `DiagnosticsSuite`) · SynOP Central Hub Transpiler (`SynopCanonicalModel` · `DialectVerifier` · 11 HF Families · `WeightTranslator` · `HubOracle` · 7-Target `CodeEmitter` · 58-Op `RewriteRegistry` & Surgical AST `SourceRewriter`) · 100% Polyglot Parity (`1,759` FFI symbols · `179` PODs · `20/20` Live RL Trainers · 6-Language `synop-translate` across Python / TypeScript / C99-C++20-UE5 / C#-Unity / Java 23 Panama FFM / KMP / Android JNI-AAR / iOS `cinterop`) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views · 13 Detailed Deployment Views · 64 Atomic Object Views · 62 Atomic Sequence Views · 206 Atomic Class Views
+> **Baseline v1.6**: **22 Workspace Crates** (`20` Core Crates strictly `ZERO_EXT` — 서드파티 Rust 크레이트 의존성 0개 + `synop` Facade 선택적 `pyo3` + `synop-node` N-API 브리지) · **1,842 Pure C99 FFI Symbols · 185 Fixed-Layout PODs · 24 Live Trainers** (12 RL + 12 peer SFT/Alignment/Distillation incl. `DepthDistillationTrainer`) · **7 Host Languages** (Rust · Python zero-NumPy · TypeScript Node-API v9 · C99/C++20/UE5 · C#/.NET 8/Unity · Java 23 Panama FFM/KMP/Android JNI-AAR/iOS `cinterop` · **Go 1.22+ `cgo`**) · **v1.6 Looped & Calibrated Stack** (L0 CUDA L2 Pinning `CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW` · L1 Quant/FP8/Gated DeltaProduct/AdaLN/Adaptive-Delta · L3 NAVER DLoop · L5 Calibrated Decision / `PerLoop`·`LastLoop` KV / CDB / `LoopFold` / `LoopCache` · L6 RLCD / Elastic Depth Distillation · External `SynOP-Serve` `125` LLM `model_type`s incl. NVIDIA Nemotron Dory 2.0, `INV-5` strict separation) · Rust Type-Level Safety (`DeviceBacking`/`DeviceAddr` · Domain Scalars · `DeviceNumericStatus` · `VerifiedGrads` · 0B `TypedTensor<S>`) · Deep Diagnostics Suite (`JacobianLens` · 4-Mode `GradientChecker` · `NormChecker` · `DiagnosticsSuite`) · SynOP Central Hub Transpiler (`SynopCanonicalModel` · `DialectVerifier` · 11 HF Families · `WeightTranslator` · `HubOracle` · 7-Target `CodeEmitter` · 58-Op `RewriteRegistry` & Surgical AST `SourceRewriter`) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views · 13 Detailed Deployment Views · 64 Atomic Object Views · 62 Atomic Sequence Views · 206 Atomic Class Views
 
 ## Directory Layout (UML Layer Separation)
 
 ```text
 docs/architecture/
 ├── README.md
-├── 00-constitution.md               # 시스템 헌법 · 12-크레이트 의존성 DAG · 9대 불변식 · 19대 ADR · 10대 CI 게이트
+├── 00-constitution.md               # 시스템 헌법 · 22-크레이트 의존성 DAG · 9대 불변식 · 19대 ADR · 10대 CI 게이트
 ├── 01-compute-core.md               # synop-dtype · synop-opschema · L0 hal · L1 compute · L2 tensor
 ├── 02-nn-jit-inspect.md             # L3a nn/JIT · L3b inspect
-├── 03-model-serve-translate.md      # L4 model · L5 serve · translate (DLPack v1.3) · ffi (Pure C99 ABI · 4-Language: Py/Java/C++20/TS)
+├── 03-model-serve-translate.md      # L4 model · L5 serve · translate (Central Hub / DLPack v1.3) · ffi (Pure C99 ABI · 1,842 심볼)
 ├── 04-framework-and-roadmap.md      # L6 framework · 교차 감사 · 구현 로드맵
 ├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views: 01..13)
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
@@ -23,7 +23,8 @@ docs/architecture/
 ├── 09-sequence-architecture.md      # UML Sequence View (62 Atomic Interaction Protocols: 01..62, 100% Complete)
 ├── 10-class-architecture.md         # UML Class View (10-Part · 206 Atomic Source-Module Views: 001..206, 100% Complete · 1,872 Types)
 ├── 11-csharp-unity-interop.md       # C# (.NET Standard 2.1 / .NET 8+) & Unity (Mono / IL2CPP AOT / UPM) 바인딩 아키텍처
-├── 12-java-kotlin-mobile-interop.md # Java 22+ (Panama FFM) · Kotlin Multiplatform · Android (JNI/AAR) · iOS (cinterop/XCFramework) 아키텍처 청사진
+├── 12-java-kotlin-mobile-interop.md # Java 23 (Panama FFM) · Kotlin Multiplatform · Android (JNI/AAR) · iOS (cinterop/XCFramework) 아키텍처
+├── 13-go-cgo-interop.md             # Go 1.22+ (cgo, Zero External Go Modules · 187 Go / 101 C99 심볼 · LockOSThread TLS) 아키텍처
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
@@ -37,13 +38,91 @@ docs/architecture/
 
 ## Full Layer Architecture Overview
 
+### 7-Layer Zero-Dependency Core DAG, 7-Language Interop & External `SynOP-Serve` Isolation (`INV-5`)
+
+```mermaid
+flowchart TD
+    subgraph FND["Foundation (no_std · ZERO_EXT)"]
+        DTYPE["synop-dtype<br/>33 DTypes · QuantLayout"]:::slate
+        OPSCH["synop-opschema<br/>SSOT OpFlags · 6-Target Codegen"]:::slate
+    end
+
+    subgraph CORE["L0-L5 Core & Central Hub (ZERO_EXT · 0 3rd-Party Crates)"]
+        L0["L0 synop-hal<br/>13-Row PAL · CUDA L2 Pinning"]:::teal
+        L1["L1 compute · dist · graph · math<br/>FP8 · GGUF · GDP · AdaLN"]:::teal
+        L2["L2 synop-tensor · synop-io<br/>TypedTensor · SafeTensors/GGUF"]:::teal
+        L3["L3 nn · vision · audio · 3d · inspect<br/>Autograd · JIT · DLoop · Lens"]:::teal
+        L4["L4 synop-model<br/>NetRegistry · AdapterBank"]:::teal
+        TR["synop-translate (ZERO_EXT)<br/>Central Hub · 11 HF Families"]:::slate
+        L5["L5 synop-serve<br/>LastLoop KV · CDB · LoopFold · Gate"]:::copper
+    end
+
+    subgraph FW["L6 Framework (ZERO_EXT)"]
+        L6["L6 synop-framework<br/>24 Live Trainers · RLCD · DepthDistill"]:::copper
+    end
+
+    subgraph EXT["External Platform (INV-5 Isolated)"]
+        SERVE["External SynOP-Serve<br/>125 LLM model_types · Dory 2.0"]:::warn
+    end
+
+    subgraph INTEROP["Pure C99 ABI & 7 Host Languages"]
+        FFI["synop-ffi (ZERO_EXT · C99 ABI)<br/>1,842 Symbols · 185 PODs"]:::copper
+        LANGS["7 Host Languages<br/>Rust · Py · TS · C/C++ · C# · Java · Go"]:::safe
+    end
+
+    DTYPE --> L0
+    OPSCH --> L0
+    L0 --> L1 --> L2 --> L3
+    L3 --> L4 --> L5
+    L3 --> TR
+    L5 --> L6
+    L5 -.->|"INV-5 Public API Only"| SERVE
+    L6 --> FFI
+    TR --> FFI
+    FFI --> LANGS
+```
+
+### Zero-Dependency Enforcement Matrix (20 `ZERO_EXT` Core Crates + 7 Host Languages)
+
+```mermaid
+flowchart LR
+    ABI["Rust Core (Host #1)<br/>20 Core Crates ZERO_EXT<br/>0 3rd-Party Rust Crates"]:::copper
+
+    PY["Python (PyO3 + maturin)<br/>0 NumPy Required<br/>Native Buffer / DLPack"]:::safe
+    TS["TypeScript (Node-API v9)<br/>0 Runtime npm Deps<br/>Symbol.dispose RAII"]:::safe
+    CPP["C99 / C++20 / UE5<br/>0 External C/C++ Libs<br/>-fno-exceptions -fno-rtti"]:::safe
+    CS["C# / .NET 8 / Unity<br/>0 NuGet Dependencies<br/>P/Invoke + IL2CPP AOT"]:::safe
+    JVM["Java 23 / KMP / Mobile<br/>0 Maven Runtime Deps<br/>Panama FFM · JNI · cinterop"]:::safe
+    GO["Go 1.22+ (cgo)<br/>0 External Go Modules<br/>io.Closer + LockOSThread"]:::safe
+
+    ABI --> PY
+    ABI --> TS
+    ABI --> CPP
+    ABI --> CS
+    ABI --> JVM
+    ABI --> GO
+```
+
 ![SynOP Full Layer Architecture](diagrams/01-architecture/rendered/01-full-layer-dag.png)
 
-### Baseline v1.3 Key Structural Pillars
-- **12-Crate Acyclic Workspace (+ `synop` Facade)**: Foundation #1 `synop-dtype` (의존성 0, `no_std`)와 Foundation #2 `synop-opschema` (`define_opset!` SSOT · 고정 비트 `OpFlags(u64)` · 5축 수치 안전 정책 · `const CORE_OP_TABLE` · 단일 AST 4-언어 코드젠 Python/Java/C-C++20/TypeScript · `ops-core` 경량 추론 프루닝, `no_std`) 위에 L0–L6 및 Interop-1/2를 단방향 DAG로 배치한다.
-- **Pure C99 ABI & 6-Language Modern Interop**: `synop-ffi` (`libsynop_ffi` `cdylib` + `staticlib`, **1,722** Pure C99 심볼 == **1,722** C++20 래퍼 == **1,722** C# P/Invoke·매니지드 래퍼, **172** 고정 레이아웃 POD, **20/20** 라이브 콜백 RL 트레이너, 무-`msvcp140`, `Python.h`·V8 C++ 헤더 0줄, 1032B `Copy` `dlclose`-safe TLS `PanicFirewall`)은 `synop-framework`를 `<<optional feature: framework>>`로 격리하며, **Python** (`PyO3 + maturin`, 33-DType `tolist()`, **20/20** RL), **TypeScript/JS** (`@synop-rs/synop` Node-API v9 `napi-rs` + `Symbol.dispose`, **20/20** RL), **C/C++20** (Pure C99 `synop_c.h` + `-fno-exceptions -fno-rtti` 8B RAII `synop.hpp` + 0B `TypedTensor<S>` + **20/20** 콜백 RL 트레이너), **C# / Unity** (`netstandard2.1` + `.NET 8.0`, Unity Mono/IL2CPP AOT `[DllImport("__Internal")]` `staticlib` + `[MonoPInvokeCallback]` + Zero-GC `Span<T>`/`NativeArray<T>` + `com.synop.runtime` UPM, **32/32 xUnit PASS**), 그리고 **Java / Kotlin / Android / iOS** (JDK 22+ Panama FFM + Android ART JNI AAR + Kotlin Multiplatform `commonMain` + iOS `cinterop` `SynOPFFI.xcframework`)을 단일 네이티브 코어로 제공한다.
+### 7-Language Polyglot Interop Architecture Specifications
+
+| 호스트 언어 / 플랫폼 | 바인딩 경로 | 네이티브 브리지 | 제로 의존성 보장 | 아키텍처 명세서 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Rust (Native Core)** | `crates/synop-*`, `src/` | 직접 Rust API (`22` 크레이트) | **20개 코어 크레이트 `ZERO_EXT`** (외부 크레이트 0) | [00-constitution.md](00-constitution.md) · [01-compute-core.md](01-compute-core.md) |
+| **Python** | `src/python/`, `python/synop/` | `PyO3 0.23` + `maturin` | **0 NumPy** (`tolist()` / DLPack v1.3) | [03-model-serve-translate.md](03-model-serve-translate.md) |
+| **TypeScript / JS** | `crates/synop-node/`, `ts/` | Pure C Node-API v9 (`napi-rs`) | **0 Runtime npm** (`Symbol.dispose` RAII) | [03-model-serve-translate.md](03-model-serve-translate.md) |
+| **C99 / C++20 / UE5** | `crates/synop-ffi/`, `cpp/`, `unreal/` | Pure ISO C99 `libsynop_ffi` (`1,842` 심볼 · `185` POD) | **0 External C/C++ Libs** (`-fno-exceptions -fno-rtti`) | [03-model-serve-translate.md](03-model-serve-translate.md) |
+| **C# / .NET 8 / Unity** | `csharp/`, `unity/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | **0 NuGet Dependencies** (`Span<T>` Zero-GC) | [11-csharp-unity-interop.md](11-csharp-unity-interop.md) |
+| **Java 23 / KMP / Android / iOS** | `jvm/`, `ios/` | Panama FFM · Android JNI AAR · iOS `cinterop` | **0 Maven Runtime Deps** (`AutoCloseable` / `@JvmInline`) | [12-java-kotlin-mobile-interop.md](12-java-kotlin-mobile-interop.md) |
+| **Go 1.22+** | `go/synop/` | `cgo` over `libsynop_ffi` + `synop_c.h` (`187` Go / `101` C99 심볼) | **0 External Go Modules** (`io.Closer` + `LockOSThread`) | [13-go-cgo-interop.md](13-go-cgo-interop.md) |
+
+### Baseline v1.6 Key Structural Pillars
+- **22-Crate Acyclic Workspace (`20` Strictly `ZERO_EXT` Core Crates)**: Foundation #1 `synop-dtype` (`no_std`)와 Foundation #2 `synop-opschema` (`define_opset!` SSOT · 고정 비트 `OpFlags(u64)` · 5축 수치 안전 정책 · `const CORE_OP_TABLE` · 6-타깃 SSOT 코드젠 · `ops-core` 경량 추론 프루닝, `no_std`) 위에 L0(`synop-hal`)–L6(`synop-framework`), Interop-1(`synop-translate`), Interop-2(`synop-ffi`), `synop-xtask`까지 **20개 코어 크레이트 전부 서드파티 의존성 0개(`ZERO_EXT`)**로 단방향 DAG를 유지한다. 외부 언어 런타임 브리지(`synop` 선택적 `pyo3`, `synop-node` Node-API v9)만 경계에 격리된다.
+- **Pure C99 ABI & 7-Language Modern Interop (`1,842` Symbols · `185` PODs)**: `synop-ffi` (`libsynop_ffi` `cdylib` + `staticlib`, **1,842** Pure C99 심볼 · **185** 고정 레이아웃 POD · 무-`msvcp140`, `Python.h`·V8 C++ 헤더 0줄, 1032B `Copy` `dlclose`-safe TLS `PanicFirewall`)는 단일 네이티브 코어 위에 **Rust**, **Python** (zero-NumPy), **TypeScript/JS** (Node-API v9 + `Symbol.dispose`), **C99/C++20/UE5** (`-fno-exceptions -fno-rtti` 8B RAII `synop.hpp`), **C#/.NET 8/Unity** (Mono/IL2CPP AOT + `com.synop.runtime` UPM), **Java 23 / Kotlin / Android / iOS** (Panama FFM + Android ART JNI AAR + KMP + iOS `cinterop` `SynOPFFI.xcframework`), 그리고 **Go 1.22+ `cgo`** (`go/synop/`, `187` Go / `101` C99 심볼, `runtime.LockOSThread` TLS 가드 + `io.Closer`)를 일관된 안전 모델로 제공한다.
+- **Looped Architectures, NAVER DLoop & Calibrated Systems (v1.6 Core)**: L0 CUDA L2 영속성 피닝(`CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW`, `StreamL2PinGuard`), L1 양자화/FP8/Fused Decode/Householder Gated DeltaProduct(`n_h >= 1`)/AdaLN-RMSNorm/Adaptive-Delta, L3 NAVER AI Lab `DLoop` (`DLoopSpeculativeDrafter`, loop-aware loss), L5 보정 의사결정·에스컬레이션 게이트·`PerLoop`/`LastLoop` 순환 KV·`ContinuousDepthBatcher`(CDB)·`LoopFoldPlanner`·`LoopCacheCycleBatcher`, L6 **24개 라이브 트레이너** (12 RL + 12 SFT/정렬/증류, RLCD 및 `DepthDistillationTrainer` 포함)를 모델-불가지론적 코어 프리미티브로 제공하고, 모델별 서빙 엔진(NVIDIA Nemotron Dory 2.0 포함 `125` LLM `model_type`)은 `INV-5`에 따라 외부 **`SynOP-Serve`** 로 완전 분리한다.
 - **13-Row Cross-Platform PAL & Zero-OpenMP**: Windows · Linux · macOS 커널 차이를 `synop-hal::pal` 13행 매트릭스(`pal::ForkGuard` 포함)에 완전 격리하고, PAL 외부 `#[cfg(target_os)]` 0줄 및 외부 OpenMP/벤더 SDK/정적 NUMA 라이브러리 링크 0건을 CI 게이트로 강제한다.
-- **Universal DL & Scientific AI Compute Primitives (`ADR-018` · `ADR-019`)**: 기존 12-크레이트·22-컴포넌트·9대 불변식 경계를 100% 보존한 채 **SNN**(`BitPacked1` · `SurrogateKind` · 순수 함수형 `SpikingNeuron`/`StateSlot` · add-only `spike_matmul` · `e-prop`/`OTTT` · Neuromorphic OOT), **GNN & 3D 공간**(`SparseLayout` · Degree-Aware `gSpMM`/`gSDDMM` 퓨전 · 3D Submanifold `implicit_sparse_gemm` · Equivariant `E(3)/SE(3)` `segmented_tp` · `SpatialIndexOps`), **Deformable CNN/Attention**(Zero-`im2col` `NHWC`/`NDHWC` `DCNv2–v4`/`MSDeformAttn` · `FP32_COORD_REQUIRED`), **Spectral/PDE**(`SpectralOps` FFT/FNO), **3-모드 `TemporalScanOps`**(순차 `fused_scan` + Binomial Revolve · `parallel_associative_scan` SSD/Gated DeltaNet/RWKV-7/TTT · Log-Semiring `dp_scan`), **공용 `ScanSortOps`/3DGS**(`radix_sort`/`topk`/`box_nms`/선택 `DiffTileRaster`), **음함수·연속시간 ODE·$k$-차 PINN 미분**(`ImplicitAndOdeAdjoint` + `DiffusionFlowWorkflow`) 및 **DLRM 3계층 Ragged 임베딩**(`FusedRaggedEmbedding`)까지 단일 아키텍처로 통합 커버한다.
+- **Universal DL & Scientific AI Compute Primitives (`ADR-018` · `ADR-019`)**: 기존 계층 경계와 9대 불변식을 100% 보존한 채 **SNN**(`BitPacked1` · `SurrogateKind` · 순수 함수형 `SpikingNeuron`/`StateSlot` · add-only `spike_matmul` · `e-prop`/`OTTT` · Neuromorphic OOT), **GNN & 3D 공간**(`SparseLayout` · Degree-Aware `gSpMM`/`gSDDMM` 퓨전 · 3D Submanifold `implicit_sparse_gemm` · Equivariant `E(3)/SE(3)` `segmented_tp` · `SpatialIndexOps`), **Deformable CNN/Attention**(Zero-`im2col` `NHWC`/`NDHWC` `DCNv2–v4`/`MSDeformAttn` · `FP32_COORD_REQUIRED`), **Spectral/PDE**(`SpectralOps` FFT/FNO), **3-모드 `TemporalScanOps`**(순차 `fused_scan` + Binomial Revolve · `parallel_associative_scan` SSD/Gated DeltaNet/RWKV-7/TTT · Log-Semiring `dp_scan`), **공용 `ScanSortOps`/3DGS**(`radix_sort`/`topk`/`box_nms`/선택 `DiffTileRaster`), **음함수·연속시간 ODE·$k$-차 PINN 미분**(`ImplicitAndOdeAdjoint` + `DiffusionFlowWorkflow`) 및 **DLRM 3계층 Ragged 임베딩**(`FusedRaggedEmbedding`)까지 단일 아키텍처로 통합 커버한다.
 
 ---
 

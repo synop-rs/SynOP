@@ -17,7 +17,7 @@ use super::frontier_stack::{
 use super::registry::{BuiltArchitecture, HfConfig, ModelArchitectureRecipe};
 
 /// 16. Moonshot Kimi K3 Recipe (`kimi_k3`, `kimi_attnres`):
-/// Block `AttentionResidualConnection` + `KDA` / `GatedMla` hybrid + `UniversalMoeBlock`.
+///     Block `AttentionResidualConnection` + `KDA` / `GatedMla` hybrid + `UniversalMoeBlock`.
 pub struct KimiK3Recipe;
 
 impl ModelArchitectureRecipe for KimiK3Recipe {
@@ -90,8 +90,8 @@ impl ModelArchitectureRecipe for KimiK3Recipe {
 }
 
 /// 17. KRAFTON Raon Recipe (`raon`, `raon_mhc`, `krafton_raon`):
-/// Zero-iteration closed-form **Helmert-Radial `mHC`** (`RaonHelmertRadialProjector`)
-/// + `DSA` Sparse Attention + `UniversalMoeBlock`.
+///     Zero-iteration closed-form **Helmert-Radial `mHC`** (`RaonHelmertRadialProjector`)
+///     + `DSA` Sparse Attention + `UniversalMoeBlock`.
 pub struct RaonHelmertMhcRecipe;
 
 impl ModelArchitectureRecipe for RaonHelmertMhcRecipe {
@@ -107,7 +107,7 @@ impl ModelArchitectureRecipe for RaonHelmertMhcRecipe {
         let d = cfg.hidden_size;
         let head_dim = (d / cfg.num_attention_heads).max(8);
         let rotary_dim = (head_dim / 4).max(2) & !1;
-        let n_layers = cfg.num_hidden_layers.min(4).max(1);
+        let n_layers = cfg.num_hidden_layers.clamp(1, 4);
         let mut layers = Vec::with_capacity(n_layers);
         for i in 0..n_layers {
             let s_cfg = SparseAttentionConfig {
@@ -161,7 +161,7 @@ impl ModelArchitectureRecipe for RaonHelmertMhcRecipe {
 }
 
 /// 18. NVIDIA Nemotron Latent MoE Recipe (`nemotron_latent_moe`, `latent_moe`):
-/// `LatentBottleneckProjector` ($D \to d_{\text{lat}} = D/4 \to D$) `UniversalMoeBlock` + `GQA`.
+///     `LatentBottleneckProjector` ($D \to d_{\text{lat}} = D/4 \to D$) `UniversalMoeBlock` + `GQA`.
 pub struct NemotronLatentMoeRecipe;
 
 impl ModelArchitectureRecipe for NemotronLatentMoeRecipe {
@@ -177,7 +177,7 @@ impl ModelArchitectureRecipe for NemotronLatentMoeRecipe {
         let mut rng = SplitMix64::new(seed ^ 0x7777);
         let d = cfg.hidden_size;
         let d_latent = cfg.raw.get_usize("moe_latent_size").unwrap_or((d / 4).max(4));
-        let n_layers = cfg.num_hidden_layers.min(4).max(1);
+        let n_layers = cfg.num_hidden_layers.clamp(1, 4);
         let mut layers = Vec::with_capacity(n_layers);
         for i in 0..n_layers {
             let attn_cfg = UniversalAttentionConfig::causal_gqa(
@@ -217,7 +217,7 @@ impl ModelArchitectureRecipe for NemotronLatentMoeRecipe {
 }
 
 /// 19. LLaDA / Dream Bidirectional Masked Discrete Diffusion LLM Recipe (`llada`, `llada_moe`, `dream`):
-/// Full-Bidirectional GQA (`AttentionMaskMode::Bidirectional`) + RoPE + `UniversalMoeBlock` / FFN.
+///     Full-Bidirectional GQA (`AttentionMaskMode::Bidirectional`) + RoPE + `UniversalMoeBlock` / FFN.
 pub struct LLaDARecipe;
 
 impl ModelArchitectureRecipe for LLaDARecipe {
@@ -232,7 +232,7 @@ impl ModelArchitectureRecipe for LLaDARecipe {
     fn build(&self, ctx: &ComputeContext, cfg: &HfConfig, seed: u64) -> ModelResult<BuiltArchitecture> {
         let mut rng = SplitMix64::new(seed ^ 0x11AD);
         let d = cfg.hidden_size;
-        let n_layers = cfg.num_hidden_layers.min(4).max(1);
+        let n_layers = cfg.num_hidden_layers.clamp(1, 4);
         let mut layers = Vec::with_capacity(n_layers);
         for i in 0..n_layers {
             let mut attn_cfg = UniversalAttentionConfig::causal_gqa(
@@ -273,9 +273,9 @@ impl ModelArchitectureRecipe for LLaDARecipe {
 }
 
 /// 20. TiDAR ("Think in Diffusion, Talk in Autoregression") Hybrid Recipe (`tidar`, `tidar_hybrid`):
-/// Uses `AttentionMaskMode::HybridPrefixBidirectional { prefix_len, block_len }` so ONE forward
-/// pass simultaneously performs causal AR verification on the clean prefix AND bidirectional
-/// block diffusion drafting on the suffix!
+///     Uses `AttentionMaskMode::HybridPrefixBidirectional { prefix_len, block_len }` so ONE forward
+///     pass simultaneously performs causal AR verification on the clean prefix AND bidirectional
+///     block diffusion drafting on the suffix!
 pub struct TiDARRecipe;
 
 impl ModelArchitectureRecipe for TiDARRecipe {
@@ -292,7 +292,7 @@ impl ModelArchitectureRecipe for TiDARRecipe {
         let d = cfg.hidden_size;
         let prefix_len = cfg.raw.get_usize("tidar_prefix_len").unwrap_or(4);
         let block_len = cfg.raw.get_usize("tidar_block_len").unwrap_or(4).max(1);
-        let n_layers = cfg.num_hidden_layers.min(4).max(1);
+        let n_layers = cfg.num_hidden_layers.clamp(1, 4);
         let mut layers = Vec::with_capacity(n_layers);
         for i in 0..n_layers {
             let mut attn_cfg = UniversalAttentionConfig::causal_gqa(
@@ -336,8 +336,8 @@ impl ModelArchitectureRecipe for TiDARRecipe {
 }
 
 /// 21. DiffusionGemma / BD3-LM Block-Diffusion Recipe (`diffusion_gemma`, `gemma_dlm`):
-/// Combines Gemma QK-RMSNorm + Logit Softcap (`30.0`) with `AttentionMaskMode::BlockDiffusion { block_size }`
-/// for exact prefix KV-cache reuse across semi-AR diffusion blocks!
+///     Combines Gemma QK-RMSNorm + Logit Softcap (`30.0`) with `AttentionMaskMode::BlockDiffusion { block_size }`
+///     for exact prefix KV-cache reuse across semi-AR diffusion blocks!
 pub struct DiffusionGemmaRecipe;
 
 impl ModelArchitectureRecipe for DiffusionGemmaRecipe {
@@ -354,7 +354,7 @@ impl ModelArchitectureRecipe for DiffusionGemmaRecipe {
         let d = cfg.hidden_size;
         let block_size = cfg.raw.get_usize("diffusion_block_size").unwrap_or(4).max(1);
         let softcap = cfg.raw.get_f32("attn_logit_softcapping").unwrap_or(30.0);
-        let n_layers = cfg.num_hidden_layers.min(4).max(1);
+        let n_layers = cfg.num_hidden_layers.clamp(1, 4);
         let mut layers = Vec::with_capacity(n_layers);
         for i in 0..n_layers {
             let mut attn_cfg = UniversalAttentionConfig::causal_gqa(

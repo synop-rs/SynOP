@@ -134,8 +134,7 @@ pub fn cpu_paged_kv_scatter(
             let kc = k_cache.as_host_f32_mut()?;
             let vc = v_cache.as_host_f32_mut()?;
             let stride = h_kv * head_dim;
-            for tok in 0..num_tokens {
-                let slot = slots[tok];
+            for (tok, &slot) in slots[..num_tokens].iter().enumerate() {
                 if slot < 0 || (slot as usize) >= max_slots {
                     continue;
                 }
@@ -200,8 +199,7 @@ pub fn cpu_paged_kv_scatter(
                             quantize_kv_head(&vn[src_off..src_off + head_dim], dst_v, max_code, mode);
                     },
                 );
-                for tok in 0..num_tokens {
-                    let slot = slots[tok];
+                for (tok, &slot) in slots[..num_tokens].iter().enumerate() {
                     if slot < 0 || (slot as usize) >= max_slots {
                         continue;
                     }
@@ -220,8 +218,7 @@ pub fn cpu_paged_kv_scatter(
                     }
                 }
             } else {
-                for tok in 0..num_tokens {
-                    let slot = slots[tok];
+                for (tok, &slot) in slots[..num_tokens].iter().enumerate() {
                     if slot < 0 || (slot as usize) >= max_slots {
                         continue;
                     }
@@ -320,7 +317,7 @@ pub fn cpu_paged_attn_splitk(
             let mut part_lse = vec![f32::NEG_INFINITY; eff_splits];
 
             // Stage 1: per-split online FlashDecoding pass over `[0..sink_n] ∪ [win_start..ctx_len]`
-            for sp in 0..eff_splits {
+            for (sp, part_lse_slot) in part_lse.iter_mut().enumerate() {
                 let idx_start = sp * chunk;
                 let idx_end = (idx_start + chunk).min(active_len);
                 let mut m_val = f32::NEG_INFINITY;
@@ -369,9 +366,9 @@ pub fn cpu_paged_attn_splitk(
                     for d in 0..head_dim {
                         part_o[po_base + d] *= inv_l;
                     }
-                    part_lse[sp] = m_val + l_val.ln();
+                    *part_lse_slot = m_val + l_val.ln();
                 } else {
-                    part_lse[sp] = f32::NEG_INFINITY;
+                    *part_lse_slot = f32::NEG_INFINITY;
                 }
             }
 
@@ -386,11 +383,11 @@ pub fn cpu_paged_attn_splitk(
                 return;
             }
             let mut sum_w = 0.0f32;
-            for sp in 0..eff_splits {
-                if !part_lse[sp].is_finite() {
+            for (sp, &sp_lse) in part_lse.iter().enumerate() {
+                if !sp_lse.is_finite() {
                     continue;
                 }
-                let w = (part_lse[sp] - max_lse).exp();
+                let w = (sp_lse - max_lse).exp();
                 sum_w += w;
                 let po_base = sp * head_dim;
                 for d in 0..head_dim {
@@ -450,10 +447,9 @@ pub fn cpu_flash_attn_varlen(
     for bi in 0..batch {
         let q0 = cu_q[bi] as usize;
         let q1 = cu_q[bi + 1] as usize;
-        for t in q0..q1 {
-            if t < total_q {
-                tok_meta[t] = (bi, t - q0);
-            }
+        let q_end = q1.min(total_q);
+        for (offset, slot) in tok_meta[q0.min(q_end)..q_end].iter_mut().enumerate() {
+            *slot = (bi, offset);
         }
     }
 

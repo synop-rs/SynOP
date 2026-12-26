@@ -132,7 +132,7 @@ impl TurboQuantConfig {
 }
 
 /// Exact Max-Lloyd optimal centroids for standard normal `N(0, 1)` (Max 1960 Table I).
-pub const LLOYD_MAX_2BIT: [f32; 4] = [-1.510_417_6, -0.452_780_0, 0.452_780_0, 1.510_417_6];
+pub const LLOYD_MAX_2BIT: [f32; 4] = [-1.510_417_6, -0.452_78, 0.452_78, 1.510_417_6];
 pub const LLOYD_MAX_2BIT_THRESH: [f32; 3] = [-0.981_598_8, 0.0, 0.981_598_8];
 
 pub const LLOYD_MAX_3BIT: [f32; 8] = [
@@ -181,7 +181,7 @@ pub const LLOYD_MAX_4BIT_THRESH: [f32; 15] = [
 /// Validates `head_dim` is a power of 2 in `[16, 512]` (required for in-register WHT butterfly).
 #[inline]
 pub fn validate_turboquant_head_dim(head_dim: usize) -> ComputeResult<()> {
-    if head_dim < 16 || head_dim > 512 || !head_dim.is_power_of_two() {
+    if !(16..=512).contains(&head_dim) || !head_dim.is_power_of_two() {
         return Err(ComputeError::InvalidArgument(
             "TurboQuant requires power-of-2 head_dim in [16, 512] (e.g., 64, 128, 256)",
         ));
@@ -398,7 +398,7 @@ pub fn turboquant_paged_attention_splitk(
     let (b, h_q, head_dim) = (qd[0], qd[1], qd[2]);
     let h_kv = k_packed.dims()[2];
     validate_turboquant_head_dim(head_dim)?;
-    if h_kv == 0 || !h_q.is_multiple_of(h_kv) {
+    if h_kv == 0 || h_q % h_kv != 0 {
         return Err(ComputeError::InvalidArgument(
             "turboquant_paged_attention_splitk requires H_q % H_kv == 0",
         ));
@@ -453,6 +453,7 @@ pub fn turboquant_paged_attention_splitk(
 
 /// Reconstructs dequantized F32 K/V vectors for `[num_tokens]` physical `slot_mapping` entries
 /// (used for distortion diagnostics, prefill cross-checks, and parity testing).
+#[allow(clippy::too_many_arguments)]
 pub fn turboquant_dequantize_slots(
     ctx: &ComputeContext,
     slot_mapping: &DenseTensor,
@@ -689,7 +690,7 @@ pub fn turboquant_flash_attention_ex(
     }
     let s_kv = k_tq.num_tokens / b;
     let h_kv = k_tq.num_heads;
-    if h_kv == 0 || !h_q.is_multiple_of(h_kv) || k_tq.head_dim != head_dim {
+    if h_kv == 0 || h_q % h_kv != 0 || k_tq.head_dim != head_dim {
         return Err(ComputeError::InvalidArgument(
             "turboquant_flash_attention_ex head mismatch",
         ));

@@ -2,8 +2,8 @@
 //!
 //! Unifies the strict 3-way split (`ModelInstance` topology + `WeightBank`/`AdapterBank` weights
 //! + optional `PrecisionMapManager`, `ModalityRouter`, and Layer 3b `ActiveSessionRegistry`)
-//! behind an open, zero-downcast execution interface consumed by Layer 5 (`synop-serve`) and
-//! Layer 6 (`synop-framework`) with zero upward dependencies.
+//!   behind an open, zero-downcast execution interface consumed by Layer 5 (`synop-serve`) and
+//!   Layer 6 (`synop-framework`) with zero upward dependencies.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

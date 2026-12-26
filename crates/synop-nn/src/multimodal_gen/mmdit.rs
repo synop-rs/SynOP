@@ -256,6 +256,7 @@ impl MMDiTBlock {
         Ok([c0, c1, c2, c3, c4, c5])
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn split_qkv_heads(
         ctx: &ComputeContext,
         qkv: &DenseTensor, // [B, S, 3*D]
@@ -310,6 +311,7 @@ impl MMDiTBlock {
     /// - `stream_a`: `[B, Sa, D]` (e.g. image/video/audio patch tokens)
     /// - `stream_b`: `[B, Sb, D]` (e.g. text/audio conditioning tokens)
     /// - `cond`: `[B, d_cond]` (pooled timestep + global conditioning embedding)
+    ///
     /// Returns `(out_a [B, Sa, D], out_b [B, Sb, D])`.
     pub fn forward(
         &self,

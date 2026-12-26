@@ -348,11 +348,11 @@ impl ComputeBackend for CpuBackend {
         if x.storage_format() == StorageFormat::Dense(ScalarDType::F32) {
             let xd = x.dims();
             let mut out_dims = Vec::new();
-            for i in 0..x.rank() {
+            for (i, &dim_val) in xd[..x.rank()].iter().enumerate() {
                 if i == dim {
                     if keepdim { out_dims.push(1i64); }
                 } else {
-                    out_dims.push(xd[i] as i64);
+                    out_dims.push(dim_val as i64);
                 }
             }
             if out_dims.is_empty() { out_dims.push(1); }
@@ -536,11 +536,11 @@ impl ComputeBackend for CudaBackend {
         if x.dtype() == ScalarDType::F32 {
             let xd = x.dims();
             let mut out_dims = Vec::new();
-            for i in 0..x.rank() {
+            for (i, &dim_val) in xd[..x.rank()].iter().enumerate() {
                 if i == dim {
                     if keepdim { out_dims.push(1i64); }
                 } else {
-                    out_dims.push(xd[i] as i64);
+                    out_dims.push(dim_val as i64);
                 }
             }
             if out_dims.is_empty() { out_dims.push(1); }

@@ -140,9 +140,64 @@ returning `DLoopLoopAwareLossReport` (`per_stage_ce_loss`, `weighted_total_loss`
 - **`SpecDraftStrategy::SelfLoopDraft { draft_loops, target_loops, max_draft_tokens }`**: Single-checkpoint self-speculative decoding (`loop_draft`) drafting cheaply at `draft_loops` and verifying in parallel at `target_loops` (`1 <= draft_loops < target_loops`).
 - **`SpecDraftStrategy::DLoopConfidenceGated { max_draft_loops, max_total_draft_tokens, log_prob_threshold_milli }`**: Confidence-gated multi-stage DLoop drafting using signed millinats (`-500` millinats $= -0.5$ nats `SumLogProb`).
 
+#### `loop_draft` × NAVER `DLoop` Confidence-Gated Speculative Verification Protocol
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SCH as Serve Scheduler
+    participant DRF as DLoop Drafter (k=1)
+    participant KV as KV & GDP State
+    participant TGT as Target Verify (k=4)
+
+    SCH->>KV: Snapshot pre-draft KV len & GDP
+    SCH->>DRF: Stage 1 draft (verified h, k=1)
+    DRF-->>SCH: Tokens t_1..t_a + probs + h_tilde
+    Note over SCH,DRF: Stage Gate: sum ln(q_i) >= tau (-0.5 nats) -> continue
+    SCH->>DRF: Stage 2..M (carry h_tilde, k=1)
+    DRF-->>SCH: Chained tokens + h_tilde_M
+    Note over SCH,DRF: Stop when sum ln(q_i) < tau or M reached (M-1 verifies saved)
+    SCH->>KV: Rewind draft KV & restore GDP
+    SCH->>TGT: Single batched verify (t_1..t_N, k=4)
+    TGT-->>SCH: Verified logits & accept prefix L
+    SCH->>KV: Commit L accepted + bonus token
+    Note over SCH,TGT: Exact bit-for-bit lossless output vs full k=4 decode
+```
+
 ### 5.3 Hardware-Aware Looped Acceleration Engine (`synop-serve::exec::cross_loop`)
 
-`crates/synop-serve/src/exec/cross_loop.rs` (`#![forbid(unsafe_code)]`) combines L2 residency planning, dynamic halting compaction, loop-step refill, diagonal wavefront folding, cycle-aligned KV batching, and closed-form roofline estimation:
+`crates/synop-serve/src/exec/cross_loop.rs` (`#![forbid(unsafe_code)]`) combines L2 residency planning, dynamic halting compaction, loop-step refill, diagonal wavefront folding, cycle-aligned KV batching, and closed-form roofline estimation across seven cooperating acceleration axes:
+
+```mermaid
+flowchart TD
+    subgraph MEM["Axis 1-2: L2 Cache Residency & Pinning"]
+        L2CAP["1. L0 CUDA L2 Pinning<br/>L2AccessPolicyWindow<br/>StreamL2PinGuard"]:::copper
+        L2PLN["2. LoopedL2ResidencyPlanner<br/>WholeBlock · MicroLoop<br/>or HBM-Bound Fallback"]:::teal
+    end
+
+    subgraph BATCH["Axis 3-5: Wavefront Folding, CDB & Compaction"]
+        CDB["3. ContinuousDepthBatcher<br/>Loop-Step Refill at k=0<br/>Zero Pipeline Bubbles"]:::teal
+        FOLD["4. LoopFoldPlanner<br/>Causal Diagonal t+k=d<br/>T*K -> T+K-1 Passes"]:::teal
+        HALT["5. DynamicHaltingCompactor<br/>ACT Halt + Engram Skip<br/>CrossLoopWave GEMM"]:::teal
+    end
+
+    subgraph SPEC["Axis 6-7: Cycle-Aligned KV & Looped Speculation"]
+        LCYC["6. LoopCacheCycleBatcher<br/>loop_idx % cycle_period<br/>LastLoop=1 · PerLoop=K"]:::teal
+        DLOOP["7. loop_draft x NAVER DLoop<br/>k=1 Self-Hidden Chain<br/>Confidence-Gated Verify"]:::copper
+    end
+
+    ROOF["LoopedTpsRooflineEstimator<br/>HBM Traffic Speedup · Decode TPS<br/>Time-to-Solution Speedup"]:::safe
+
+    L2CAP --> L2PLN
+    L2PLN -->|"Pinned / HBM Plan"| CDB
+    L2PLN -->|"MicroLoop / Folding"| FOLD
+    CDB --> HALT
+    FOLD --> HALT
+    HALT -->|"Cycle-Aligned Batch"| LCYC
+    HALT -->|"Draft Width (4/6/8)"| DLOOP
+    LCYC --> ROOF
+    DLOOP --> ROOF
+```
 
 #### GPU L2 Residency Profiles & `LoopedL2ResidencyPlanner`
 
@@ -202,6 +257,32 @@ $$p_{\text{accept}} = \sum_{v} \min\!\left(p_T^{(1)}(v),\, p_S^{(1)}(v)\right) =
 ## 7. External `SynOP-Serve` Platform: NVIDIA Nemotron Dory 2.0 (`dory2`)
 
 Consistent with SynOP's `INV-5` architecture boundary, model-specific serving engines live outside `SynOP/crates/` in standalone **`SynOP-Serve`** (`synop-llm-serve`), consuming the model-agnostic primitives above:
+
+```mermaid
+flowchart LR
+    IN["14 Input Layers<br/>Embed + Hybrid Prefix<br/>H=3072 · I=12288"]:::slate
+    COND["Dory2LoopConditioner<br/>Loop k=1..K (cond=256)<br/>Dory2LoopSeam + AdaLN"]:::copper
+
+    subgraph CORE["24 Shared Recurrent Core Layers (x K Loops)"]
+        GDP["Gated DeltaProduct<br/>Conv1d -> GDP (n_h=3)<br/>allow_neg_eigval=true"]:::teal
+        GQA["FullAttention (NoPE GQA)<br/>Hq=24 · Hkv=8 · D=128<br/>ComposableKvCache"]:::teal
+        MLP["Squared-ReLU MLP<br/>down(relu(up(x))^2)<br/>AdaLN-Modulated"]:::teal
+    end
+
+    UPD["Adaptive-Delta StateUpdate<br/>Dory2StateUpdate Seam<br/>Repeat K=4 (or ACT Halt)"]:::copper
+    KV["RecurrentKvCacheMode<br/>PerLoop O(K) vs<br/>LastLoop O(1) Rewind"]:::safe
+    OUT["14 Output Layers<br/>Final Norm + LM Head<br/>Vocab = 131,072"]:::slate
+
+    IN --> COND
+    COND -->|"AdaLN-RMSNorm"| GDP
+    COND -->|"AdaLN-RMSNorm"| GQA
+    COND -->|"AdaLN-RMSNorm"| MLP
+    GDP --> UPD
+    GQA --> UPD
+    MLP --> UPD
+    GQA <-->|"rewind_layer_seq"| KV
+    UPD -->|"loop == K"| OUT
+```
 
 - **Architecture (`dory2` / `Dory2ForCausalLM`, 4B official layout)**: Three sequential sections sharing a flat layer index — **14 input layers**, **24 shared recurrent layers** (`n_recurrent_loops = 4`, conditioned via `Dory2LoopConditioner`, `Dory2AdaLn`, `Dory2LoopSeam`, and `Dory2StateUpdate` over `adaln_rmsnorm` + `adaptive_delta_state_update`), and **14 output layers** (`vocab = 131,072`, `H = 3072`, `I = 12,288`, `cond_dim = 256`).
 - **Hybrid Layer Mix (`Dory2LayerKind`)**:

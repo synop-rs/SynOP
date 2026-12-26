@@ -10,6 +10,18 @@ use crate::module::{join_param_path, Module};
 // 1. Parametric LIF (`PlifNeuron`) — Learnable Per-Neuron Membrane Decay
 // ============================================================================
 
+/// Output tuple `(spike_train, final_v, v_prev_hist, v_pre_hist)` of [`PlifNeuron::forward_sequence`].
+pub type PlifSequenceOutput = (Vec<DenseTensor>, DenseTensor, Vec<DenseTensor>, Vec<DenseTensor>);
+
+/// Output tuple `(spikes, v_final, w_final, v_prev_hist, v_pre_hist)` of [`AelifNeuron::forward_sequence`].
+pub type AelifSequenceOutput = (
+    Vec<DenseTensor>,
+    DenseTensor,
+    DenseTensor,
+    Vec<DenseTensor>,
+    Vec<DenseTensor>,
+);
+
 /// Parametric Leaky Integrate-and-Fire neuron with learnable `beta_logit` per neuron.
 pub struct PlifNeuron {
     pub num_neurons: usize,
@@ -66,7 +78,7 @@ impl PlifNeuron {
         &self,
         ctx: &ComputeContext,
         inputs: &[DenseTensor],
-    ) -> ComputeResult<(Vec<DenseTensor>, DenseTensor, Vec<DenseTensor>, Vec<DenseTensor>)> {
+    ) -> ComputeResult<PlifSequenceOutput> {
         if inputs.is_empty() {
             return Err(ComputeError::InvalidArgument("PlifNeuron::forward_sequence: empty inputs"));
         }
@@ -366,13 +378,7 @@ impl AelifNeuron {
         &self,
         ctx: &ComputeContext,
         inputs: &[DenseTensor],
-    ) -> ComputeResult<(
-        Vec<DenseTensor>,
-        DenseTensor,
-        DenseTensor,
-        Vec<DenseTensor>,
-        Vec<DenseTensor>,
-    )> {
+    ) -> ComputeResult<AelifSequenceOutput> {
         if inputs.is_empty() {
             return Err(ComputeError::InvalidArgument("AelifNeuron::forward_sequence: empty inputs"));
         }

@@ -306,6 +306,7 @@ impl EngramMemoryBlock {
     /// Executes Engram conditional memory lookup & context-aware gated residual injection.
     /// - `hidden`: `[B, T, d_model]`
     /// - `raw_token_ids`: flat `[B * T]` token IDs
+    ///
     /// Returns `(updated_hidden[B, T, d_model], mean_gate_openness)`.
     /// Executes Engram conditional memory lookup + device-resident Context-Aware Gate (`NoopParamOverlay`).
     pub fn forward_engram(

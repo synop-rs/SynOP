@@ -172,7 +172,7 @@ pub fn cpu_binary_broadcast_typed(
                             BinaryBroadcastOp::Add => { for i in 0..oc.len() { oc[i] = ac[i].wrapping_add(bc[i]); } }
                             BinaryBroadcastOp::Sub => { for i in 0..oc.len() { oc[i] = ac[i].wrapping_sub(bc[i]); } }
                             BinaryBroadcastOp::Mul => { for i in 0..oc.len() { oc[i] = ac[i].wrapping_mul(bc[i]); } }
-                            BinaryBroadcastOp::Div => { for i in 0..oc.len() { oc[i] = if bc[i] != 0 { ac[i] / bc[i] } else { 0 }; } }
+                            BinaryBroadcastOp::Div => { for i in 0..oc.len() { oc[i] = ac[i].checked_div(bc[i]).unwrap_or(0); } }
                             BinaryBroadcastOp::Max => { for i in 0..oc.len() { oc[i] = ac[i].max(bc[i]); } }
                             BinaryBroadcastOp::Min => { for i in 0..oc.len() { oc[i] = ac[i].min(bc[i]); } }
                         },
@@ -329,7 +329,7 @@ pub fn cpu_binary_broadcast_typed(
                     BinaryBroadcastOp::Add => x.wrapping_add(y),
                     BinaryBroadcastOp::Sub => x.wrapping_sub(y),
                     BinaryBroadcastOp::Mul => x.wrapping_mul(y),
-                    BinaryBroadcastOp::Div => if y != 0 { x / y } else { 0 },
+                    BinaryBroadcastOp::Div => x.checked_div(y).unwrap_or(0),
                     BinaryBroadcastOp::Max => x.max(y),
                     BinaryBroadcastOp::Min => x.min(y),
                 };
@@ -496,13 +496,13 @@ pub fn cpu_reduce_axis_typed(
     let dim_sz = xd[dim];
     let inner: usize = xd[dim + 1..x.rank()].iter().product::<usize>().max(1);
     let mut out_dims = Vec::new();
-    for i in 0..x.rank() {
+    for (i, &dim_val) in xd[..x.rank()].iter().enumerate() {
         if i == dim {
             if keepdim {
                 out_dims.push(1i64);
             }
         } else {
-            out_dims.push(xd[i] as i64);
+            out_dims.push(dim_val as i64);
         }
     }
     if out_dims.is_empty() {

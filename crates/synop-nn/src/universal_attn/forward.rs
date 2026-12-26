@@ -322,6 +322,7 @@ impl UniversalAttention {
     }
 
     /// Direct inference helper accepting explicit query, optional key/value context, mask, and pos_ids.
+    #[allow(clippy::too_many_arguments)]
     pub fn forward_attention_with_overlay(
         &self,
         ctx: &ComputeContext,

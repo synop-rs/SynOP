@@ -301,7 +301,7 @@ pub struct ComputeContext {
     allocator: Arc<CachingAllocator>,
     exec: ExecutionContext,
     /// Unified multi-IR compiled kernel cache keyed by `(name, format_tag)` (NVRTC, HIPRTC, MSL, SPIR-V, OOT).
-    kernel_cache: RwLock<HashMap<(&'static str, u8), Arc<dyn CompiledKernel>>>,
+    kernel_cache: RwLock<KernelCacheMap>,
     /// Guard policy controlling finite-value enforcement (`StrictFinite` by default).
     finite_guard: AtomicU8,
     /// Lock-free runtime TF32 Tensor Core toggle (`false` = strict IEEE-754 FP32 by default).
@@ -309,6 +309,8 @@ pub struct ComputeContext {
     /// Zero-sync 4-byte lock-free non-finite status latch checked at step boundaries.
     numeric_status: DeviceNumericStatus,
 }
+
+type KernelCacheMap = HashMap<(&'static str, u8), Arc<dyn CompiledKernel>>;
 
 /// Builder helper for registering immutable construction-time services on [`ComputeContext`].
 #[derive(Default)]
@@ -429,7 +431,7 @@ impl ComputeContext {
                 let dev = devices
                     .into_iter()
                     .find(|d| d.handle() == handle)
-                    .ok_or_else(|| ComputeError::Hal(synop_hal::HalError::DeviceNotFound(handle)))?;
+                    .ok_or(ComputeError::Hal(synop_hal::HalError::DeviceNotFound(handle)))?;
                 Self::from_device(dev)
             }
         }

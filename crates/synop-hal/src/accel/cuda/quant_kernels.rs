@@ -231,6 +231,7 @@ impl CudaQuantGemvEngine {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn launch_q4_0(
         &self,
         dev: &dyn HardwareDevice,
@@ -252,6 +253,7 @@ impl CudaQuantGemvEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn launch_q4_k(
         &self,
         dev: &dyn HardwareDevice,
@@ -273,6 +275,7 @@ impl CudaQuantGemvEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn launch_mxfp4(
         &self,
         dev: &dyn HardwareDevice,
@@ -295,6 +298,7 @@ impl CudaQuantGemvEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn launch_bitnet158(
         &self,
         dev: &dyn HardwareDevice,

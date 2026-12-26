@@ -3533,6 +3533,7 @@ KO_TUTORIALS_PLATFORMS: list[dict[str, str]] = [
     {"slug": "unreal-engine", "title": "Unreal Engine 5", "desc": "UE 5.3+ 플러그인, 워커 스레드 분리 추론"},
     {"slug": "csharp-dotnet", "title": "C# / .NET", "desc": "netstandard2.1 래퍼와 무복사 Span<T> 호출"},
     {"slug": "java-and-kotlin", "title": "Java 23 / Kotlin", "desc": "Panama FFM 및 Kotlin Multiplatform 통합"},
+    {"slug": "go", "title": "Go 1.22+ (cgo)", "desc": "무의존성 cgo 바인딩, io.Closer RAII, 101개 C99 FFI 심볼 및 퀵스타트"},
     {"slug": "android", "title": "Android", "desc": "AAR · JNI 브리지, ProGuard 유지 규칙, 양자화"},
     {"slug": "ios", "title": "iOS / macOS", "desc": "Swift Package · XCFramework · Metal 주의점"},
 ]

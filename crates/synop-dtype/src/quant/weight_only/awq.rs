@@ -111,12 +111,12 @@ impl AwqInt4Codec {
             let inv_s = if eff_s != 0.0 { 1.0 / eff_s } else { 0.0 };
             for w in 0..(grp / 8) {
                 let mut nibs = [0u8; 8];
-                for k in 0..8 {
+                for (k, nib) in nibs.iter_mut().enumerate() {
                     let i = w * 8 + k;
                     let q = (round_f32_to_i32(chunk[i] * inv_s, rnd, (g * grp + i) as u64)
                         + zero as i32)
                         .clamp(0, 15) as u8;
-                    nibs[k] = q;
+                    *nib = q;
                 }
                 let word = Self::pack_word(nibs);
                 let byte_off = (g * (grp / 8) + w) * 4;
@@ -309,9 +309,9 @@ impl QuantCodecPair for AwqInt4Codec {
             let inv_s = if eff_s != 0.0 { 1.0 / eff_s } else { 0.0 };
             for w in 0..(grp / 8) {
                 let mut nibs = [0u8; 8];
-                for k in 0..8 {
+                for (k, nib) in nibs.iter_mut().enumerate() {
                     let i = w * 8 + k;
-                    nibs[k] = (round_f32_to_i32(chunk[i] * inv_s, rnd, (g * grp + i) as u64)
+                    *nib = (round_f32_to_i32(chunk[i] * inv_s, rnd, (g * grp + i) as u64)
                         + zero as i32)
                         .clamp(0, 15) as u8;
                 }

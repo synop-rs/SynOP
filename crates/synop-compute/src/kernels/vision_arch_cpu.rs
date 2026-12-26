@@ -29,8 +29,8 @@ pub fn cpu_adaln_zero(
     if matches!(dt, ScalarDType::BF16 | ScalarDType::F16)
         && shift.dtype() == dt
         && scale.dtype() == dt
-        && gate.map_or(true, |t| t.dtype() == dt)
-        && residual.map_or(true, |t| t.dtype() == dt)
+        && gate.is_none_or(|t| t.dtype() == dt)
+        && residual.is_none_or(|t| t.dtype() == dt)
     {
         if let (Ok(xb), Ok(shb), Ok(scb)) = (x.as_host_bytes(), shift.as_host_bytes(), scale.as_host_bytes()) {
             let gb = gate.and_then(|t| t.as_host_bytes().ok());
@@ -56,7 +56,7 @@ pub fn cpu_adaln_zero(
                         }
                         let mean = sum / (d as f32);
                         let mut var = 0.0f32;
-                        for i in 0..d { let t = xrow[i] - mean; var += t * t; }
+                        for &v in &xrow { let t = v - mean; var += t * t; }
                         let inv = 1.0 / (var / (d as f32) + eps).sqrt();
                         for i in 0..d {
                             let sh_u = u16::from_ne_bytes([shb[cbase + i * 2], shb[cbase + i * 2 + 1]]);
@@ -380,7 +380,7 @@ pub fn cpu_dino_sinkhorn_knopp(ctx: &ComputeContext, logits: &DenseTensor, temp:
                     rsum += v;
                 }
                 let rsc = if rsum > 1e-12 { 1.0 / rsum } else { 0.0 };
-                for c in 0..k { row[c] *= rsc; }
+                for v in row.iter_mut() { *v *= rsc; }
             }
         });
     }
@@ -412,7 +412,7 @@ pub fn cpu_adaln_zero_bwd(
         && grad_out.dtype() == ScalarDType::BF16
         && shift.dtype() == ScalarDType::BF16
         && scale.dtype() == ScalarDType::BF16
-        && gate.map_or(true, |g| g.dtype() == ScalarDType::BF16)
+        && gate.is_none_or(|g| g.dtype() == ScalarDType::BF16)
     {
         if let (Ok(gob), Ok(xb), Ok(shb), Ok(scb)) = (
             grad_out.as_host_bytes(),
@@ -474,15 +474,15 @@ pub fn cpu_adaln_zero_bwd(
                                 let base = (row0 + r) * row_b;
                                 let loc = r * row_b;
                                 let mut sum = 0.0f32;
-                                for i in 0..d {
+                                for (i, slot) in xr.iter_mut().enumerate() {
                                     let v = rd_bf16(xb, base + i * 2);
-                                    xr[i] = v;
+                                    *slot = v;
                                     sum += v;
                                 }
                                 let mean = sum / (d as f32);
                                 let mut var = 0.0f32;
-                                for i in 0..d {
-                                    let t = xr[i] - mean;
+                                for &v in &xr {
+                                    let t = v - mean;
                                     var += t * t;
                                 }
                                 let inv = 1.0 / (var / (d as f32) + eps).sqrt();

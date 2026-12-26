@@ -88,7 +88,7 @@ impl GgufIq2XxsBlock {
             let mut grids = [0u8; 4];
             let mut aux = sc_nibble << 28;
 
-            for g in 0..4 {
+            for (g, grid_slot) in grids.iter_mut().enumerate() {
                 let g_base = base + g * 8;
                 // Choose 7-bit sign code matching lanes 0..7 (lane 7 gets parity bit).
                 let mut sign7 = 0u8;
@@ -117,7 +117,7 @@ impl GgufIq2XxsBlock {
                         best_g = cand;
                     }
                 }
-                grids[g] = best_g;
+                *grid_slot = best_g;
             }
 
             let off = 2 + ib32 * 8;
@@ -132,8 +132,8 @@ impl GgufIq2XxsBlock {
         for ib32 in 0..8 {
             let (grids, aux) = self.subblock_raw(ib32).expect("ib32 < 8");
             let db = d * (0.5 + ((aux >> 28) as f32)) * 0.25;
-            for g in 0..4 {
-                let mags = GgufScaleUnpacker::iq2xxs_grid_entry(grids[g]);
+            for (g, &grid_idx) in grids.iter().enumerate() {
+                let mags = GgufScaleUnpacker::iq2xxs_grid_entry(grid_idx);
                 let sign7 = ((aux >> (g * 7)) & 0x7F) as u8;
                 let signs = GgufScaleUnpacker::iq2xs_sign_mask(sign7);
                 let out_base = ib32 * 32 + g * 8;

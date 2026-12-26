@@ -9,7 +9,7 @@
 //!    `bias_e += gamma * sign(avg_load - load_e)` with zero main-loss interference!).
 //! 3. [`MoeBalancePolicy`] & [`MoeRoutingTelemetry`]: combines Aux-Loss-Free Bias, Complementary
 //!    Sequence-Wise Aux Loss, Switch Global Aux Loss, and Router Z-Loss.
-//! 4. [`MoeDispatchPolicy`]: Dropless (GPU [`moe_topk_permute_fwd`] + [`moe_unpermute_combine_fwd`])
+//! 4. [`MoeDispatchPolicy`][]: Dropless (GPU [`moe_topk_permute_fwd`] + [`moe_unpermute_combine_fwd`])
 //!    vs Capacity-Factor Token Dropping (`FirstCome` / `HighestProb`).
 //! 5. [`MoeExpertBank`] SPI (`SwiGluExpertBank`) + [`SharedExpertBranch`] (parallel aux-stream capable!).
 //! 6. [`UniversalMoeBlock`] (`impl PortModule`): composes all 5 SPIs cleanly.

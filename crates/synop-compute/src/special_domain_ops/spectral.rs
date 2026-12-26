@@ -27,24 +27,36 @@ impl C64 {
         Self { re, im }
     }
     #[inline]
-    pub fn add(self, o: Self) -> Self {
-        Self::new(self.re + o.re, self.im + o.im)
-    }
-    #[inline]
-    pub fn sub(self, o: Self) -> Self {
-        Self::new(self.re - o.re, self.im - o.im)
-    }
-    #[inline]
-    pub fn mul(self, o: Self) -> Self {
-        Self::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
-    }
-    #[inline]
     pub fn scale(self, s: f64) -> Self {
         Self::new(self.re * s, self.im * s)
     }
     #[inline]
     pub fn norm_sq(self) -> f64 {
         self.re * self.re + self.im * self.im
+    }
+}
+
+impl core::ops::Add for C64 {
+    type Output = Self;
+    #[inline]
+    fn add(self, o: Self) -> Self {
+        Self::new(self.re + o.re, self.im + o.im)
+    }
+}
+
+impl core::ops::Sub for C64 {
+    type Output = Self;
+    #[inline]
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.re - o.re, self.im - o.im)
+    }
+}
+
+impl core::ops::Mul for C64 {
+    type Output = Self;
+    #[inline]
+    fn mul(self, o: Self) -> Self {
+        Self::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
     }
 }
 
@@ -75,10 +87,10 @@ fn fft_radix2_inplace(buf: &mut [C64], inverse: bool) {
             let mut w = C64::new(1.0, 0.0);
             for k in 0..half {
                 let u = buf[i + k];
-                let v = buf[i + k + half].mul(w);
-                buf[i + k] = u.add(v);
-                buf[i + k + half] = u.sub(v);
-                w = w.mul(wlen);
+                let v = buf[i + k + half] * w;
+                buf[i + k] = u + v;
+                buf[i + k + half] = u - v;
+                w = w * wlen;
             }
             i += len;
         }
@@ -114,7 +126,7 @@ pub fn fft_1d(input: &[C64], inverse: bool) -> Vec<C64> {
     let mut a = vec![C64::default(); m];
     let mut b = vec![C64::default(); m];
     for k in 0..n {
-        a[k] = input[k].mul(chirp[k]);
+        a[k] = input[k] * chirp[k];
         b[k] = C64::new(chirp[k].re, -chirp[k].im);
     }
     for k in 1..n {
@@ -123,13 +135,13 @@ pub fn fft_1d(input: &[C64], inverse: bool) -> Vec<C64> {
     fft_radix2_inplace(&mut a, false);
     fft_radix2_inplace(&mut b, false);
     for i in 0..m {
-        a[i] = a[i].mul(b[i]);
+        a[i] = a[i] * b[i];
     }
     fft_radix2_inplace(&mut a, true);
     let scale = if inverse { 1.0 / (n as f64) } else { 1.0 };
     let mut out = Vec::with_capacity(n);
     for k in 0..n {
-        out.push(a[k].mul(chirp[k]).scale(scale));
+        out.push((a[k] * chirp[k]).scale(scale));
     }
     out
 }
@@ -239,7 +251,7 @@ pub fn spectral_conv2d_fwd(
                         let wt = C64::new(wr_h[w_idx] as f64, wi_h[w_idx] as f64);
                         let pos = mh * w + mw;
                         out_spec[out_base + pos] =
-                            out_spec[out_base + pos].add(in_spec[in_base + pos].mul(wt));
+                            out_spec[out_base + pos] + in_spec[in_base + pos] * wt;
                     }
                 }
             }

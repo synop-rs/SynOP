@@ -168,7 +168,7 @@ impl BitNet158Codec {
         if self.interleaved_i2s {
             let chunks_per_blk = blk / 128;
             let bytes_per_blk = blk / 4;
-            for b in 0..n_blocks {
+            for (b, &scale) in scales[..n_blocks].iter().enumerate() {
                 let mut a0 = 0.0f32;
                 let mut a1 = 0.0f32;
                 let mut a2 = 0.0f32;
@@ -215,11 +215,11 @@ impl BitNet158Codec {
                         a3 += apply_trit((byte >> 6) & 0x03, r3[i]);
                     }
                 }
-                total += ((a0 + a1) + (a2 + a3)) * scales[b];
+                total += ((a0 + a1) + (a2 + a3)) * scale;
             }
         } else {
             let bytes_per_blk = blk / 4;
-            for b in 0..n_blocks {
+            for (b, &scale) in scales[..n_blocks].iter().enumerate() {
                 let mut a0 = 0.0f32;
                 let mut a1 = 0.0f32;
                 let mut a2 = 0.0f32;
@@ -242,7 +242,7 @@ impl BitNet158Codec {
                     a2 += apply_trit((byte >> 4) & 0x03, r_blk[r_off + 2]);
                     a3 += apply_trit((byte >> 6) & 0x03, r_blk[r_off + 3]);
                 }
-                total += ((a0 + a1) + (a2 + a3)) * scales[b];
+                total += ((a0 + a1) + (a2 + a3)) * scale;
             }
         }
         Ok(total)

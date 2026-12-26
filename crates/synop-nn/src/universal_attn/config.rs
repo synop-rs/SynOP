@@ -45,6 +45,7 @@ pub enum AttentionMaskMode {
 }
 
 /// Attention Q/K/V projection architecture.
+#[allow(clippy::large_enum_variant)]
 pub enum AttentionProjectionKind {
     /// Standard MHA (`n_kv_heads == n_heads`), GQA (`1 < n_kv_heads < n_heads`), or MQA (`n_kv_heads == 1`).
     StandardGqa {

@@ -123,8 +123,9 @@ impl VulkanDevice {
             let mut mem_props = VkPhysicalDeviceMemoryProperties::default();
             unsafe { (vtable.vk_get_mem_props)(phys, &mut mem_props) };
             let mut total_mem_bytes = 0u64;
-            for h in 0..(mem_props.memory_heap_count as usize).min(16) {
-                total_mem_bytes = total_mem_bytes.saturating_add(mem_props.memory_heaps[h].size);
+            let heap_count = (mem_props.memory_heap_count as usize).min(16);
+            for heap in &mem_props.memory_heaps[..heap_count] {
+                total_mem_bytes = total_mem_bytes.saturating_add(heap.size);
             }
 
             let prio = 1.0f32;
@@ -252,10 +253,9 @@ impl VulkanDevice {
 
     pub(super) fn find_memory_type(&self, type_bits: u32, required_flags: u32) -> Option<u32> {
         let count = (self.mem_props.memory_type_count as usize).min(32);
-        for i in 0..count {
+        for (i, mem_type) in self.mem_props.memory_types[..count].iter().enumerate() {
             if (type_bits & (1u32 << i)) != 0
-                && (self.mem_props.memory_types[i].property_flags & required_flags)
-                    == required_flags
+                && (mem_type.property_flags & required_flags) == required_flags
             {
                 return Some(i as u32);
             }

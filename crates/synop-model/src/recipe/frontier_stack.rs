@@ -301,7 +301,7 @@ pub(super) fn build_frontier_instance(
 }
 
 /// 13. DeepSeek-V4 Frontier Recipe (`deepseek_v4`, `deepseek_v4_pro`):
-/// Sinkhorn `mHC` + `CSA`/`HCA` Sparse Attention + Aux-Loss-Free Group-Limited `UniversalMoeBlock` + `Engram`.
+///     Sinkhorn `mHC` + `CSA`/`HCA` Sparse Attention + Aux-Loss-Free Group-Limited `UniversalMoeBlock` + `Engram`.
 pub struct DeepSeekV4Recipe;
 
 impl ModelArchitectureRecipe for DeepSeekV4Recipe {
@@ -322,7 +322,7 @@ impl ModelArchitectureRecipe for DeepSeekV4Recipe {
         } else {
             SparseAttentionVariant::Csa
         };
-        let n_layers = cfg.num_hidden_layers.min(4).max(1);
+        let n_layers = cfg.num_hidden_layers.clamp(1, 4);
         let mut layers = Vec::with_capacity(n_layers);
         for i in 0..n_layers {
             let s_cfg = SparseAttentionConfig {
@@ -390,8 +390,8 @@ impl ModelArchitectureRecipe for DeepSeekV4Recipe {
 }
 
 /// 14. MiniMax M4 (`MSA2`) Recipe (`minimax_m4`, `minimax_msa2`, `msa2`):
-/// 2-Layer Lookahead `MSA2` (Shared-KV MQA + Rotary-Free Value + 4× SoftmaxPool + Shared-LSE KL)
-/// + `UniversalMoeBlock` + Shared Expert.
+///     2-Layer Lookahead `MSA2` (Shared-KV MQA + Rotary-Free Value + 4× SoftmaxPool + Shared-LSE KL)
+///     + `UniversalMoeBlock` + Shared Expert.
 pub struct MiniMaxM4Msa2Recipe;
 
 impl ModelArchitectureRecipe for MiniMaxM4Msa2Recipe {
@@ -451,7 +451,7 @@ impl ModelArchitectureRecipe for MiniMaxM4Msa2Recipe {
 }
 
 /// 15. Qwen4 / Qwen3.8-Next Frontier Recipe (`qwen4`, `qwen3_8_next`, `qwen_qsa`):
-/// 4-branch `GatedResidualConnection` + 3:1 `GDN` / `QSA` hybrid + `UniversalMoeBlock` + `Engram`.
+///     4-branch `GatedResidualConnection` + 3:1 `GDN` / `QSA` hybrid + `UniversalMoeBlock` + `Engram`.
 pub struct Qwen4FrontierRecipe;
 
 impl ModelArchitectureRecipe for Qwen4FrontierRecipe {

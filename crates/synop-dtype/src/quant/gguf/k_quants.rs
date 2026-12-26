@@ -590,8 +590,8 @@ impl GgufQ6KBlock {
         }
 
         let mut quants = [32u8; 256];
-        for ib in 0..16 {
-            let scale = d_eff * (sc_i8[ib] as f32);
+        for (ib, &sc) in sc_i8.iter().enumerate() {
+            let scale = d_eff * (sc as f32);
             let inv_s = if scale != 0.0 { 1.0 / scale } else { 0.0 };
             for l in 0..16 {
                 let i = ib * 16 + l;

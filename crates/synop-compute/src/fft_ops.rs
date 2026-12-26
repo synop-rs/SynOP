@@ -50,18 +50,18 @@ pub fn fft_1d_tensor(ctx: &ComputeContext, x: &DenseTensor, inverse: bool) -> Co
                 let mut buf = vec![C64::new(0.0, 0.0); n];
                 for b in start..end {
                     let base = b * n * 2;
-                    for i in 0..n {
+                    for (i, slot) in buf.iter_mut().enumerate() {
                         unsafe {
                             let p = (s_ptr as *const f32).add(base + i * 2);
-                            buf[i] = C64::new(*p as f64, *p.add(1) as f64);
+                            *slot = C64::new(*p as f64, *p.add(1) as f64);
                         }
                     }
                     let y = cpu_fft_1d_c64(&buf, inverse);
-                    for i in 0..n {
+                    for (i, yi) in y.iter().enumerate().take(n) {
                         unsafe {
                             let p = (d_ptr as *mut f32).add(base + i * 2);
-                            *p = y[i].re as f32;
-                            *p.add(1) = y[i].im as f32;
+                            *p = yi.re as f32;
+                            *p.add(1) = yi.im as f32;
                         }
                     }
                 }
@@ -109,15 +109,15 @@ pub fn rfft_1d_tensor(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<De
                 for b in start..end {
                     let s_base = b * n;
                     let d_base = b * out_n * 2;
-                    for i in 0..n {
-                        unsafe { buf[i] = C64::new(*(s_ptr as *const f32).add(s_base + i) as f64, 0.0); }
+                    for (i, slot) in buf.iter_mut().enumerate() {
+                        unsafe { *slot = C64::new(*(s_ptr as *const f32).add(s_base + i) as f64, 0.0); }
                     }
                     let y = cpu_fft_1d_c64(&buf, false);
-                    for i in 0..out_n {
+                    for (i, yi) in y.iter().enumerate().take(out_n) {
                         unsafe {
                             let p = (d_ptr as *mut f32).add(d_base + i * 2);
-                            *p = y[i].re as f32;
-                            *p.add(1) = y[i].im as f32;
+                            *p = yi.re as f32;
+                            *p.add(1) = yi.im as f32;
                         }
                     }
                 }
@@ -167,10 +167,10 @@ pub fn irfft_1d_tensor(ctx: &ComputeContext, x: &DenseTensor, n: Option<usize>) 
                 for b in start..end {
                     let s_base = b * in_n * 2;
                     let d_base = b * full_n;
-                    for i in 0..in_n {
+                    for (i, slot) in buf[..in_n].iter_mut().enumerate() {
                         unsafe {
                             let p = (s_ptr as *const f32).add(s_base + i * 2);
-                            buf[i] = C64::new(*p as f64, *p.add(1) as f64);
+                            *slot = C64::new(*p as f64, *p.add(1) as f64);
                         }
                     }
                     for i in in_n..full_n {
@@ -178,8 +178,8 @@ pub fn irfft_1d_tensor(ctx: &ComputeContext, x: &DenseTensor, n: Option<usize>) 
                         buf[i] = C64::new(c.re, -c.im);
                     }
                     let y = cpu_fft_1d_c64(&buf, true);
-                    for i in 0..full_n {
-                        unsafe { *(d_ptr as *mut f32).add(d_base + i) = y[i].re as f32; }
+                    for (i, yi) in y.iter().enumerate().take(full_n) {
+                        unsafe { *(d_ptr as *mut f32).add(d_base + i) = yi.re as f32; }
                     }
                 }
             });
@@ -201,8 +201,8 @@ fn transpose_c64_hw(ctx: &ComputeContext, x: &DenseTensor, batch: usize, h: usiz
             Ok(out)
         }
         DomainDispatchMode::NativeCpu => {
-            let s_ptr = x.buffer().raw_ptr() as usize;
-            let d_ptr = out.buffer().raw_ptr() as usize;
+            let s_ptr = x.buffer().raw_ptr();
+            let d_ptr = out.buffer().raw_ptr();
             let hw = h * w;
             parallel_for_ctx(ctx, batch * hw, 256, move |start, end| {
                 for idx in start..end {
@@ -344,8 +344,8 @@ fn scale_tensor_f32(ctx: &ComputeContext, x: &DenseTensor, scale: f32) -> Comput
             Ok(out)
         }
         DomainDispatchMode::NativeCpu => {
-            let s_ptr = x.buffer().raw_ptr() as usize;
-            let d_ptr = out.buffer().raw_ptr() as usize;
+            let s_ptr = x.buffer().raw_ptr();
+            let d_ptr = out.buffer().raw_ptr();
             parallel_for_ctx(ctx, x.numel(), 256, move |start, end| {
                 for i in start..end {
                     unsafe { *(d_ptr as *mut f32).add(i) = *(s_ptr as *const f32).add(i) * scale; }
@@ -378,8 +378,8 @@ fn rfft_bwd_weight(
             Ok(out)
         }
         DomainDispatchMode::NativeCpu => {
-            let s_ptr = x.buffer().raw_ptr() as usize;
-            let d_ptr = out.buffer().raw_ptr() as usize;
+            let s_ptr = x.buffer().raw_ptr();
+            let d_ptr = out.buffer().raw_ptr();
             let total = batch * freq_n;
             parallel_for_ctx(ctx, total, 256, move |start, end| {
                 for gid in start..end {

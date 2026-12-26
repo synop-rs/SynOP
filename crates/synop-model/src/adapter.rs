@@ -345,6 +345,7 @@ const _: Option<&dyn ParamTransformOp> = None;
 
 /// Orthogonal weight transform applied on top of frozen base weights (`0` class-mixin patches).
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum ParamTransform {
     WeightNorm {
         dim: i8,

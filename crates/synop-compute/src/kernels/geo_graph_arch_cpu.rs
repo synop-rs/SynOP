@@ -27,14 +27,14 @@ pub fn cpu_knn_3d(ctx: &ComputeContext, query: &DenseTensor, support: &DenseTens
                     dists[mi] = (dx * dx + dy * dy + dz * dz, mi);
                 }
             } else {
-                for mi in 0..m {
+                for (mi, dist_slot) in dists[..m].iter_mut().enumerate() {
                     let so = (bi * m + mi) * d;
                     let mut d2 = 0.0f32;
                     for di in 0..d {
                         let df = q_f[qo + di] - s_f[so + di];
                         d2 += df * df;
                     }
-                    dists[mi] = (d2, mi);
+                    *dist_slot = (d2, mi);
                 }
             }
             if k < m {

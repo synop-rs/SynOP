@@ -936,6 +936,7 @@ pub extern "C" fn synop_clip_and_verify_grads(
         let ptrs = require_slice(grads, count, "grads")?;
         let max_pos = PositiveF32::try_new(max_norm).map_err(map_domain_err)?;
         let ctx = cpu_ctx()?;
+        let mut nns = Vec::with_capacity(count);
         let mut owned = Vec::with_capacity(count);
         for (i, &p) in ptrs.iter().enumerate() {
             let nn = NonNull::new(p).ok_or_else(|| {
@@ -946,10 +947,18 @@ pub extern "C" fn synop_clip_and_verify_grads(
             })?;
             // SAFETY: each element in `ptrs` is a live `SynopTensorHandle` validated non-null above.
             owned.push(unsafe { nn.as_ref().inner.clone() });
+            nns.push(nn);
         }
         let verified = synop_math::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
             .map_err(map_compute_err)?;
         let norm = verified.total_norm().get();
+        // Write back the clipped (possibly CoW-cloned) tensors into caller handles.
+        for (mut nn, clipped) in nns.into_iter().zip(owned) {
+            // SAFETY: each `nn` was validated non-null and is exclusively mutated after verification succeeds.
+            unsafe {
+                nn.as_mut().inner = clipped;
+            }
+        }
         if let Some(on) = NonNull::new(out_total_norm) {
             // SAFETY: `on` is non-null and writable.
             unsafe {

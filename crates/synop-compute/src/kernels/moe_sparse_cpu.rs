@@ -51,7 +51,7 @@ pub fn cpu_moe_topk_router(
                     s += ev;
                 }
                 let inv_s = if s > 0.0 { 1.0 / s } else { 0.0 };
-                for i in 0..e { probs[i] *= inv_s; }
+                for p in &mut probs[..e] { *p *= inv_s; }
             }
             if let Some(bf) = b_ref {
                 for i in 0..e { pairs[i] = (probs[i] + bf[i], i); }
@@ -72,7 +72,7 @@ pub fn cpu_moe_topk_router(
             }
             if norm_weights && w_sum > 1e-12 {
                 let inv_w = 1.0 / w_sum;
-                for ki in 0..k { dst[ki].0 *= inv_w; }
+                for pair in &mut dst[..k] { pair.0 *= inv_w; }
             }
         }
     });
@@ -110,7 +110,7 @@ pub fn cpu_moe_swiglu_ffn(
         for ki in 0..k {
             let ei = tid_i32[tok * k + ki] as usize;
             let w = tw_f[tok * k + ki];
-            for i in 0..inter {
+            for (i, h_slot) in h.iter_mut().enumerate() {
                 let mut g = 0.0f32;
                 let mut u = 0.0f32;
                 let w_off = (ei * inter + i) * d;
@@ -118,7 +118,7 @@ pub fn cpu_moe_swiglu_ffn(
                     g += xr[j] * wg_f[w_off + j];
                     u += xr[j] * wu_f[w_off + j];
                 }
-                h[i] = (g / (1.0 + (-g).exp())) * u;
+                *h_slot = (g / (1.0 + (-g).exp())) * u;
             }
             for j in 0..d {
                 let mut y = 0.0f32;

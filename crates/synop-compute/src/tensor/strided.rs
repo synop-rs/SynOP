@@ -69,8 +69,8 @@ pub fn make_contiguous(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<D
     }
 
     let bsz = x.dtype().byte_size();
-    let src_addr = x.buffer().raw_ptr() as usize;
-    let dst_addr = out.buffer().raw_ptr() as usize;
+    let src_addr = x.buffer().raw_ptr();
+    let dst_addr = out.buffer().raw_ptr();
     let strides = x.strides_slice();
     let mut d_arr = [1usize; 8];
     let mut s_arr = [0isize; 8];
@@ -134,9 +134,9 @@ pub fn strided_binary_op(
             return Ok(out);
         }
         DomainDispatchMode::NativeCpu if a.dtype() == ScalarDType::F32 => {
-            let a_ptr = a.buffer().raw_ptr() as usize;
-            let b_ptr = b.buffer().raw_ptr() as usize;
-            let o_ptr = out.buffer().raw_ptr() as usize;
+            let a_ptr = a.buffer().raw_ptr();
+            let b_ptr = b.buffer().raw_ptr();
+            let o_ptr = out.buffer().raw_ptr();
             let mut d_arr = [1usize; 8];
             let mut sa = [0isize; 8];
             let mut sb = [0isize; 8];

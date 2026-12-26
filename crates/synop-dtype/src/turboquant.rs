@@ -270,6 +270,7 @@ fn nearest_centroid(val: f32, centroids: &[f32]) -> u8 {
 /// - `scratch_rot`: caller-provided scratch slice of length `d`
 /// - `scratch_idx`: caller-provided scratch slice of length `d`
 /// - `out_packed`: packed indices slice of length `bits.packed_index_bytes(d)`
+///
 /// Returns the single scalar vector L2 norm $\|x\|_2$ (zero per-block metadata!).
 pub fn quantize_mse_into(
     x: &[f32],

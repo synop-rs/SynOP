@@ -597,6 +597,7 @@ impl DiscreteDiffusionStateSlot {
 
 /// Strictly non-training runtime state slots (0 Optimizer / 0 EMA — INV-5) + open `Custom` SPI.
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum ModelStateSlot {
     KvCache(KvCacheStateRef),
     SsmRecurrent(SsmRecurrentState),

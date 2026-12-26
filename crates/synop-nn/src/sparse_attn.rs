@@ -454,6 +454,7 @@ pub struct SparseAttentionConfig {
 }
 
 impl SparseAttentionConfig {
+    #[allow(clippy::too_many_arguments)]
     pub fn msa2(
         d_model: usize,
         num_q_heads: usize,

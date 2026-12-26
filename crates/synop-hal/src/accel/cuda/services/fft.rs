@@ -120,6 +120,9 @@ impl CufftApiVTable {
     }
 }
 
+type CufftPlanKey = (usize, usize, c_int);
+type CufftPlanCache = VecDeque<(CufftPlanKey, c_int)>;
+
 /// GPU 1D/Batched Complex-to-Complex FFT service backed by runtime-loaded `libcufft.so.11`,
 /// with a bounded LRU plan cache matching PyTorch's `CuFFTPlanCache`.
 pub struct CudaFftService {
@@ -128,7 +131,7 @@ pub struct CudaFftService {
     primary_ctx: Arc<CudaPrimaryContext>,
     cufft_vtable: Arc<CufftApiVTable>,
     /// Bounded LRU cache of `((nx, batch, cufft_type), cufftHandle)` plans.
-    plan_cache: Mutex<VecDeque<((usize, usize, c_int), c_int)>>,
+    plan_cache: Mutex<CufftPlanCache>,
     cache_hits: AtomicU64,
 }
 

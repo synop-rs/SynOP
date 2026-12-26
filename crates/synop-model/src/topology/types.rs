@@ -365,7 +365,7 @@ impl ModelConfig {
             num_hidden_layers: layers,
             num_attention_heads: heads,
             num_key_value_heads: heads,
-            head_dim: if heads > 0 { hidden / heads } else { 0 },
+            head_dim: hidden.checked_div(heads).unwrap_or(0),
             max_position_embeddings: 4096,
             num_experts: 0,
             num_experts_per_tok: 0,
