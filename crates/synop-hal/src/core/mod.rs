@@ -7,12 +7,12 @@ pub use device::{
     BlasEpilogueService, CapturedGraphExec, CompiledKernel, CopyEndpoint, DeviceBufMut,
     DeviceBufRef, DeviceBuffer, DeviceExtensionSet, ExecutionStream, GemmEpilogue,
     GraphCaptureService, HardwareDevice, KernelArgs, KernelSpec, LaunchGrid, MemoryCopyKind,
-    SubBufferView,
+    StreamL2PinGuard, SubBufferView,
 };
 pub use types::{
     AllocHint, DeviceAddr, DeviceBacking, DeviceCapabilitiesSummary, DeviceCapabilitiesTable,
     DeviceHandle, DeviceId, DeviceKind, EventFlags, ExecutionContext, FlashAttentionVersion,
-    GpuArchFamily, GpuArchProfile, HalError, HalEventToken, HalResult, NvrtcTargetResolution,
-    NvrtcTargetResolver, PartitionId, StreamGenId, StreamId, StreamKey, StreamLeaseKind,
-    StreamPriority,
+    GpuArchFamily, GpuArchProfile, HalError, HalEventToken, HalResult, L2AccessPolicyWindow,
+    L2AccessProperty, L2CacheCapabilities, NvrtcTargetResolution, NvrtcTargetResolver, PartitionId,
+    StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
 };

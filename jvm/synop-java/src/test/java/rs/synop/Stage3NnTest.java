@@ -58,6 +58,7 @@ import rs.synop.nn.MoeModules.UniversalMoe;
 import rs.synop.nn.Nn;
 import rs.synop.nn.NnCatalog;
 import rs.synop.nn.NnEnums.ActionHeadMode;
+import rs.synop.nn.NnEnums.DLoopConfidenceMetric;
 import rs.synop.nn.NnEnums.Activation;
 import rs.synop.nn.NnEnums.AelifPreset;
 import rs.synop.nn.NnEnums.AffinityKind;
@@ -819,5 +820,32 @@ final class Stage3NnTest {
             assertEquals(6, b0.features().length);
             assertEquals(4, b0.targets().length);
         }
+    }
+
+    @Test
+    void dloopStageConfidenceAllMetricsAndValidationWorkLive() {
+        float[] probs = {0.9f, 0.8f, 0.5f};
+        float expectedSum = (float) (Math.log(0.9) + Math.log(0.8) + Math.log(0.5));
+        float expectedMean = expectedSum / 3.0f;
+        float expectedProd = (float) (0.9 * 0.8 * 0.5);
+
+        assertEquals(
+                expectedSum,
+                Nn.dloopStageConfidence(probs, DLoopConfidenceMetric.SUM_LOG_PROB).unwrap(),
+                1e-6f);
+        assertEquals(
+                expectedMean,
+                Nn.dloopStageConfidence(probs, DLoopConfidenceMetric.MEAN_LOG_PROB).unwrap(),
+                1e-6f);
+        assertEquals(
+                expectedProd,
+                Nn.dloopStageConfidence(probs, DLoopConfidenceMetric.PRODUCT_PROB).unwrap(),
+                1e-6f);
+
+        assertTrue(Nn.dloopStageConfidence(null, DLoopConfidenceMetric.SUM_LOG_PROB).isErr());
+        assertTrue(Nn.dloopStageConfidence(new float[0], DLoopConfidenceMetric.SUM_LOG_PROB).isErr());
+        assertTrue(Nn.dloopStageConfidence(probs, 99).isErr());
+        assertTrue(Nn.dloopStageConfidence(new float[] {0.9f, Float.NaN}, DLoopConfidenceMetric.SUM_LOG_PROB).isErr());
+        assertTrue(Nn.dloopStageConfidence(new float[] {0.9f, -0.1f}, DLoopConfidenceMetric.PRODUCT_PROB).isErr());
     }
 }

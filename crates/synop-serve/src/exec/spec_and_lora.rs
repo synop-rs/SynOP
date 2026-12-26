@@ -69,6 +69,22 @@ pub enum SpecDraftStrategy {
     TiDarSelfDraft {
         draft_block_len: u16,
     },
+    /// Single-checkpoint self-speculative decoding for looped architectures (`loop_draft`):
+    /// drafts tokens cheaply at `draft_loops` iterations and verifies in parallel at `target_loops`.
+    SelfLoopDraft {
+        draft_loops: u8,
+        target_loops: u8,
+        max_draft_tokens: u16,
+    },
+    /// NAVER AI Lab DLoop (`arXiv:2610.07659`, ICLR 2027) confidence-gated multi-stage looped
+    /// speculative drafting: chains up to `max_draft_loops` consecutive drafting stages whenever
+    /// per-stage confidence stays above `log_prob_threshold_milli / 1000.0` before one joint verify.
+    DLoopConfidenceGated {
+        max_draft_loops: u8,
+        max_total_draft_tokens: u16,
+        /// Signed millinats threshold (`-500` == `-0.5` nats sum log-prob).
+        log_prob_threshold_milli: i32,
+    },
 }
 
 impl SpecDraftStrategy {
@@ -151,6 +167,30 @@ impl SpecDraftStrategy {
                     ));
                 }
             }
+            Self::SelfLoopDraft {
+                draft_loops,
+                target_loops,
+                max_draft_tokens,
+            } => {
+                if draft_loops == 0 || target_loops <= draft_loops || max_draft_tokens == 0 {
+                    return Err(ServeError::SpeculativeFailed(
+                        "SelfLoopDraft requires draft_loops >= 1, target_loops > draft_loops, and max_draft_tokens >= 1"
+                            .to_owned(),
+                    ));
+                }
+            }
+            Self::DLoopConfidenceGated {
+                max_draft_loops,
+                max_total_draft_tokens,
+                ..
+            } => {
+                if max_draft_loops == 0 || max_total_draft_tokens == 0 {
+                    return Err(ServeError::SpeculativeFailed(
+                        "DLoopConfidenceGated requires max_draft_loops >= 1 and max_total_draft_tokens >= 1"
+                            .to_owned(),
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -171,6 +211,13 @@ impl SpecDraftStrategy {
                 max_draft_tokens, ..
             } => max_draft_tokens,
             Self::TiDarSelfDraft { draft_block_len } => draft_block_len,
+            Self::SelfLoopDraft {
+                max_draft_tokens, ..
+            } => max_draft_tokens,
+            Self::DLoopConfidenceGated {
+                max_total_draft_tokens,
+                ..
+            } => max_total_draft_tokens,
         }
     }
 }

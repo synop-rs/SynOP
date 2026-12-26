@@ -141,4 +141,41 @@ public final class Nn {
             throw NativeCore.wrapThrowable(t);
         }
     }
+
+    /** Computes NAVER AI Lab DLoop stage confidence over drafted token probabilities. */
+    public static SynopResult<Float> dloopStageConfidence(
+            float[] probs,
+            NnEnums.DLoopConfidenceMetric metric) {
+        if (metric == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "metric is null");
+        }
+        return dloopStageConfidence(probs, metric.tag());
+    }
+
+    /** Computes NAVER AI Lab DLoop stage confidence using a raw C99 metric tag. */
+    public static SynopResult<Float> dloopStageConfidence(float[] probs, int metricTag) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment probsSeg;
+            long count;
+            if (probs == null) {
+                probsSeg = MemorySegment.NULL;
+                count = 0L;
+            } else if (probs.length == 0) {
+                probsSeg = arena.allocate(ValueLayout.JAVA_FLOAT, 1L);
+                count = 0L;
+            } else {
+                probsSeg = arena.allocateFrom(ValueLayout.JAVA_FLOAT, probs);
+                count = probs.length;
+            }
+            MemorySegment outScore = arena.allocate(ValueLayout.JAVA_FLOAT);
+            int status = (int) NativeNn.SYNOP_NN_DLOOP_STAGE_CONFIDENCE.invokeExact(
+                    probsSeg, count, metricTag, outScore);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(outScore.get(ValueLayout.JAVA_FLOAT, 0L));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
 }

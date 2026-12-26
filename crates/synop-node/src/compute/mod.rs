@@ -10,6 +10,7 @@ mod rng_and_bwd;
 mod bwd_spatial_snn;
 mod optimizers_catalog;
 mod quant_fp8_fused;
+mod hybrid_loop_ops;
 
 pub use core_ops::{
     NativeGenerator, compute_promote_dtypes, compute_resolve_flash_attn_version,
@@ -108,4 +109,8 @@ pub use quant_fp8_fused::{
     compute_fused_residual_rmsnorm, compute_fused_silu_mul, compute_gguf_pack_q4_0,
     compute_gguf_pack_q8_0, compute_gguf_pack_q4_k, compute_gguf_pack_q6_k, compute_gguf_linear,
     compute_group_int4_pack, compute_group_int4_linear,
+};
+pub use hybrid_loop_ops::{
+    compute_gated_deltaproduct_recurrence, compute_adaln_rmsnorm,
+    compute_adaptive_delta_state_update,
 };

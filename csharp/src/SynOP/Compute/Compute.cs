@@ -3611,6 +3611,92 @@ namespace SynOP.Compute
         }
 
         // ========================================================================
+        // 10g. Householder Gated DeltaProduct (GDP), AdaLN-RMSNorm & Adaptive-Delta
+        // ========================================================================
+
+        public static unsafe SynopResult<Tensor> GatedDeltaProductRecurrence(
+            Tensor q,
+            Tensor k,
+            Tensor v,
+            Tensor a,
+            Tensor b,
+            Tensor aLog,
+            Tensor dtBias,
+            bool allowNegEigval,
+            Tensor stateInout)
+        {
+            if (q == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "q is null");
+            if (k == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "k is null");
+            if (v == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "v is null");
+            if (a == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "a is null");
+            if (b == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "b is null");
+            if (aLog == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "aLog is null");
+            if (dtBias == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "dtBias is null");
+            if (stateInout == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "stateInout is null");
+
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_gated_deltaproduct_recurrence(
+                q.RawHandle,
+                k.RawHandle,
+                v.RawHandle,
+                a.RawHandle,
+                b.RawHandle,
+                aLog.RawHandle,
+                dtBias.RawHandle,
+                allowNegEigval ? (byte)1 : (byte)0,
+                stateInout.RawHandle,
+                &raw
+            );
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> AdaLnRmsNorm(
+            Tensor x,
+            Tensor weight,
+            Tensor scale,
+            Tensor shift,
+            float eps = 1e-6f)
+        {
+            if (x == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "x is null");
+            if (weight == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "weight is null");
+            if (scale == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "scale is null");
+            if (shift == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "shift is null");
+
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_adaln_rmsnorm(
+                x.RawHandle,
+                weight.RawHandle,
+                scale.RawHandle,
+                shift.RawHandle,
+                eps,
+                &raw
+            );
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> AdaptiveDeltaStateUpdate(
+            Tensor state,
+            Tensor proposal,
+            Tensor gateLogits,
+            Tensor baseAlphaRaw)
+        {
+            if (state == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "state is null");
+            if (proposal == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "proposal is null");
+            if (gateLogits == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "gateLogits is null");
+            if (baseAlphaRaw == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "baseAlphaRaw is null");
+
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_compute_adaptive_delta_state_update(
+                state.RawHandle,
+                proposal.RawHandle,
+                gateLogits.RawHandle,
+                baseAlphaRaw.RawHandle,
+                &raw
+            );
+            return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        // ========================================================================
         // 11. Kernel Catalog & 331/331 Parity Witness
         // ========================================================================
 

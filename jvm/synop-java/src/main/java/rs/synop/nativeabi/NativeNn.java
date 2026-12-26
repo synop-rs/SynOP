@@ -10,7 +10,7 @@ import java.lang.invoke.VarHandle;
 
 /**
  * Exact Panama FFM struct layouts and downcall {@link MethodHandle} bindings for
- * {@code cpp/include/synop/synop_c_nn.h} (7 C99 POD structs, 304 functions).
+ * {@code cpp/include/synop/synop_c_nn.h} (7 C99 POD structs, 305 functions).
  */
 public final class NativeNn {
     private NativeNn() {}
@@ -59,6 +59,9 @@ public final class NativeNn {
     public static final int SYNOP_NN_SAMPLER_SEQUENTIAL = 0;
     public static final int SYNOP_NN_SAMPLER_RANDOM = 1;
     public static final int SYNOP_NN_SAMPLER_WEIGHTED = 2;
+    public static final int SYNOP_NN_DLOOP_SUM_LOG_PROB = 0;
+    public static final int SYNOP_NN_DLOOP_MEAN_LOG_PROB = 1;
+    public static final int SYNOP_NN_DLOOP_PRODUCT_PROB = 2;
 
     // =========================================================================
     // C99 POD Struct Layouts (7/7 verified against SYNOP_STATIC_ASSERT)
@@ -2847,5 +2850,18 @@ public final class NativeNn {
             "synop_nn_ipa_forward",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 13. NAVER DLoop Confidence-Gated Speculative Drafting (1 function)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_NN_DLOOP_STAGE_CONFIDENCE = SynopNativeLib.downcall(
+            "synop_nn_dloop_stage_confidence",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS));
 
 }

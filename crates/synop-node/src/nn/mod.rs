@@ -66,7 +66,7 @@ pub use diffusion_drafters::{
     NativeNoiseFlowScheduler, NativeConditionedDiTBlock, MaskedDiffusionElboResult,
     CorruptTokensResult, NativeDiscreteDiffusionScheduler, MtpTrainingLossResult,
     DraftProposalInfo, NativeMtpModuleChain, NativeDFlashBlockDiffusionDrafter,
-    NativeDSparkConfidenceDrafter,
+    NativeDSparkConfidenceDrafter, nn_dloop_stage_confidence,
 };
 pub use graph_and_neurons::{
     NativeGraphBatch, NativeGcnConv, NativeGatV2Conv, NativeGraphSageConv, NativeGinConv,

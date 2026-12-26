@@ -7,7 +7,9 @@ use core::ptr;
 use std::ffi::CString;
 use std::sync::Arc;
 
-use crate::core::{DeviceHandle, HalError, HalEventToken, StreamId};
+use crate::core::{
+    DeviceHandle, HalError, HalEventToken, L2AccessPolicyWindow, L2AccessProperty, StreamId,
+};
 use crate::pal::{
     DriverProbeResult, DriverProbeSpec, DynamicLib, LibrarySearchPolicy, LoaderError,
     SymbolResolver,
@@ -40,6 +42,86 @@ pub(super) const CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE: i32 = 38;
 pub(super) const CU_DEVICE_ATTRIBUTE_ASYNC_ENGINE_COUNT: i32 = 40;
 pub(super) const CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR: i32 = 75;
 pub(super) const CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR: i32 = 76;
+pub(super) const CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE: i32 = 108;
+pub(super) const CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE: i32 = 109;
+
+// CUDA 11+ L2 cache persistence C ABI constants (verified from cuda.h)
+pub(super) const CU_LIMIT_PERSISTING_L2_CACHE_SIZE: c_int = 0x06;
+pub(super) const CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW: c_int = 1;
+pub(super) const CU_ACCESS_PROPERTY_NORMAL: c_int = 0;
+pub(super) const CU_ACCESS_PROPERTY_STREAMING: c_int = 1;
+pub(super) const CU_ACCESS_PROPERTY_PERSISTING: c_int = 2;
+
+/// CUDA 11+ `CUaccessPolicyWindow` (`CUaccessPolicyWindow_st`) C ABI layout.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CuAccessPolicyWindow {
+    pub(super) base_ptr: *mut c_void,
+    pub(super) num_bytes: usize,
+    pub(super) hit_ratio: f32,
+    pub(super) hit_prop: c_int,
+    pub(super) miss_prop: c_int,
+}
+
+/// CUDA 11+ 64-byte `CUstreamAttrValue` (`CUlaunchAttributeValue_union`) C ABI layout.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) union CuStreamAttrValue {
+    pub(super) pad: [u8; 64],
+    pub(super) access_policy_window: CuAccessPolicyWindow,
+}
+
+#[inline]
+const fn access_property_to_cu(prop: L2AccessProperty) -> c_int {
+    match prop {
+        L2AccessProperty::Normal => CU_ACCESS_PROPERTY_NORMAL,
+        L2AccessProperty::Streaming => CU_ACCESS_PROPERTY_STREAMING,
+        L2AccessProperty::Persisting => CU_ACCESS_PROPERTY_PERSISTING,
+    }
+}
+
+impl CuStreamAttrValue {
+    /// Builds a zero-padded 64-byte `CUstreamAttrValue` carrying `accessPolicyWindow`.
+    pub(super) fn from_access_policy_window(window: &L2AccessPolicyWindow) -> Self {
+        let mut val = Self { pad: [0u8; 64] };
+        // SAFETY: `val` is fully zero-initialized; writing each field directly preserves
+        // zeroed trailing padding bytes across the 64-byte union.
+        unsafe {
+            let w = &mut val.access_policy_window;
+            w.base_ptr = window.base_ptr as usize as *mut c_void;
+            w.num_bytes = window.num_bytes;
+            w.hit_ratio = window.hit_ratio;
+            w.hit_prop = access_property_to_cu(window.hit_prop);
+            w.miss_prop = access_property_to_cu(window.miss_prop);
+        }
+        val
+    }
+}
+
+// Compile-time CUDA 11+ CUstreamAttrValue / CUaccessPolicyWindow C ABI layout proofs.
+const _: () = {
+    assert!(core::mem::size_of::<CuStreamAttrValue>() == 64);
+    assert!(core::mem::align_of::<CuStreamAttrValue>() == core::mem::align_of::<*mut c_void>());
+    assert!(core::mem::align_of::<CuAccessPolicyWindow>() == core::mem::align_of::<*mut c_void>());
+    assert!(core::mem::size_of::<CuAccessPolicyWindow>() <= 64);
+    assert!(core::mem::offset_of!(CuAccessPolicyWindow, base_ptr) == 0);
+    assert!(
+        core::mem::offset_of!(CuAccessPolicyWindow, num_bytes)
+            == core::mem::size_of::<*mut c_void>()
+    );
+    assert!(
+        core::mem::offset_of!(CuAccessPolicyWindow, hit_ratio)
+            == core::mem::size_of::<*mut c_void>() + core::mem::size_of::<usize>()
+    );
+    assert!(
+        core::mem::offset_of!(CuAccessPolicyWindow, hit_prop)
+            == core::mem::size_of::<*mut c_void>() + core::mem::size_of::<usize>() + 4
+    );
+    assert!(
+        core::mem::offset_of!(CuAccessPolicyWindow, miss_prop)
+            == core::mem::size_of::<*mut c_void>() + core::mem::size_of::<usize>() + 8
+    );
+};
 
 type CuInitFn = unsafe extern "C" fn(c_uint) -> c_int;
 type CuDriverGetVersionFn = unsafe extern "C" fn(*mut c_int) -> c_int;
@@ -113,6 +195,11 @@ type CuDevSmResourceSplitByCountFn =
 type CuDevResourceGenerateDescFn = unsafe extern "C" fn(*mut usize, *mut c_void, c_uint) -> c_int;
 type CuGreenCtxCreateFn = unsafe extern "C" fn(*mut usize, usize, c_int, c_uint) -> c_int;
 type CuGreenCtxDestroyFn = unsafe extern "C" fn(usize) -> c_int;
+// L2 Cache Persistence Driver API (CUDA 11.0+ optional)
+type CuCtxSetLimitFn = unsafe extern "C" fn(c_int, usize) -> c_int;
+type CuCtxResetPersistingL2CacheFn = unsafe extern "C" fn() -> c_int;
+type CuStreamSetAttributeFn =
+    unsafe extern "C" fn(usize, c_int, *const CuStreamAttrValue) -> c_int;
 type CuGetErrorNameFn = unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int;
 
 // NVRTC runtime compiler C ABI
@@ -322,6 +409,9 @@ pub struct CudaDriverApiVTable {
     pub(crate) cu_dev_resource_generate_desc: Option<CuDevResourceGenerateDescFn>,
     pub(crate) cu_green_ctx_create: Option<CuGreenCtxCreateFn>,
     pub(crate) cu_green_ctx_destroy: Option<CuGreenCtxDestroyFn>,
+    pub(super) cu_ctx_set_limit: Option<CuCtxSetLimitFn>,
+    pub(super) cu_ctx_reset_persisting_l2_cache: Option<CuCtxResetPersistingL2CacheFn>,
+    pub(super) cu_stream_set_attribute: Option<CuStreamSetAttributeFn>,
     cu_get_error_name: Option<CuGetErrorNameFn>,
     /// RFC 1857 LAST field: `libcuda.so.1` unloads only after every context/handle has dropped.
     _lib: Arc<DynamicLib>,
@@ -474,11 +564,27 @@ impl CudaDriverApiVTable {
             cu_dev_resource_generate_desc: unsafe { resolver.resolve_optional_fn(c"cuDevResourceGenerateDesc") },
             cu_green_ctx_create: unsafe { resolver.resolve_optional_fn(c"cuGreenCtxCreate") },
             cu_green_ctx_destroy: unsafe { resolver.resolve_optional_fn(c"cuGreenCtxDestroy") },
+            cu_ctx_set_limit: unsafe { resolver.resolve_optional_fn(c"cuCtxSetLimit") },
+            cu_ctx_reset_persisting_l2_cache: unsafe {
+                resolver.resolve_optional_fn(c"cuCtxResetPersistingL2Cache")
+            },
+            cu_stream_set_attribute: unsafe {
+                resolver
+                    .resolve_optional_fn(c"cuStreamSetAttribute")
+                    .or_else(|| resolver.resolve_optional_fn(c"cuStreamSetAttribute_ptsz"))
+            },
             cu_get_error_name,
             _lib: lib,
         };
         let _ = (vtable.cu_get_proc_address_v2, vtable.cu_init);
         Ok(Some(Arc::new(vtable)))
+    }
+
+    /// Returns `true` iff all three optional CUDA 11+ L2 persistence symbols resolved via `dlsym`.
+    pub(super) const fn supports_l2_persistence_api(&self) -> bool {
+        self.cu_ctx_set_limit.is_some()
+            && self.cu_ctx_reset_persisting_l2_cache.is_some()
+            && self.cu_stream_set_attribute.is_some()
     }
 
     pub fn check_rc(&self, rc: i32, op: &'static str) -> Result<(), CudaError> {
@@ -732,5 +838,78 @@ impl NvrtcCompiler {
             });
         }
         Ok(ptx)
+    }
+}
+
+#[cfg(test)]
+mod l2_abi_tests {
+    use super::*;
+
+    #[test]
+    fn cu_stream_attr_value_abi_size_alignment_and_offsets() {
+        assert_eq!(core::mem::size_of::<CuStreamAttrValue>(), 64);
+        assert_eq!(
+            core::mem::align_of::<CuStreamAttrValue>(),
+            core::mem::align_of::<*mut c_void>()
+        );
+        assert_eq!(
+            core::mem::align_of::<CuAccessPolicyWindow>(),
+            core::mem::align_of::<*mut c_void>()
+        );
+
+        let ptr_sz = core::mem::size_of::<*mut c_void>();
+        let usize_sz = core::mem::size_of::<usize>();
+        assert_eq!(core::mem::offset_of!(CuAccessPolicyWindow, base_ptr), 0);
+        assert_eq!(core::mem::offset_of!(CuAccessPolicyWindow, num_bytes), ptr_sz);
+        assert_eq!(
+            core::mem::offset_of!(CuAccessPolicyWindow, hit_ratio),
+            ptr_sz + usize_sz
+        );
+        assert_eq!(
+            core::mem::offset_of!(CuAccessPolicyWindow, hit_prop),
+            ptr_sz + usize_sz + 4
+        );
+        assert_eq!(
+            core::mem::offset_of!(CuAccessPolicyWindow, miss_prop),
+            ptr_sz + usize_sz + 8
+        );
+
+        // Verify exact CUDA 11+ cuda.h constants
+        assert_eq!(CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE, 38);
+        assert_eq!(CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE, 108);
+        assert_eq!(CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE, 109);
+        assert_eq!(CU_LIMIT_PERSISTING_L2_CACHE_SIZE, 0x06);
+        assert_eq!(CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW, 1);
+        assert_eq!(CU_ACCESS_PROPERTY_NORMAL, 0);
+        assert_eq!(CU_ACCESS_PROPERTY_STREAMING, 1);
+        assert_eq!(CU_ACCESS_PROPERTY_PERSISTING, 2);
+    }
+
+    #[test]
+    fn cu_stream_attr_value_packing_and_zero_padding() {
+        let win = L2AccessPolicyWindow::persisting(0x0000_7f12_3456_0000, 16 * 1024 * 1024, 0.75)
+            .expect("valid persisting window");
+        let attr = CuStreamAttrValue::from_access_policy_window(&win);
+
+        // SAFETY: `access_policy_window` was just populated by `from_access_policy_window`.
+        let w = unsafe { attr.access_policy_window };
+        assert_eq!(w.base_ptr as usize, 0x0000_7f12_3456_0000usize);
+        assert_eq!(w.num_bytes, 16 * 1024 * 1024);
+        assert_eq!(w.hit_ratio, 0.75);
+        assert_eq!(w.hit_prop, CU_ACCESS_PROPERTY_PERSISTING);
+        assert_eq!(w.miss_prop, CU_ACCESS_PROPERTY_STREAMING);
+
+        // SAFETY: `pad` is fully initialized (`[0u8; 64]` before field writes).
+        let raw_bytes = unsafe { attr.pad };
+        let tail_start = core::mem::offset_of!(CuAccessPolicyWindow, miss_prop) + 4;
+        assert!(
+            raw_bytes[tail_start..].iter().all(|&b| b == 0),
+            "trailing union bytes {tail_start}..64 must be zero-padded"
+        );
+
+        let dis_attr = CuStreamAttrValue::from_access_policy_window(&L2AccessPolicyWindow::disabled());
+        // SAFETY: `pad` is fully zero-initialized for disabled window.
+        let dis_bytes = unsafe { dis_attr.pad };
+        assert_eq!(dis_bytes, [0u8; 64]);
     }
 }

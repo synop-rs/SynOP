@@ -74,6 +74,10 @@ extern "C" {
 #define SYNOP_NN_SAMPLER_RANDOM     1u
 #define SYNOP_NN_SAMPLER_WEIGHTED   2u
 
+#define SYNOP_NN_DLOOP_SUM_LOG_PROB 0u
+#define SYNOP_NN_DLOOP_MEAN_LOG_PROB 1u
+#define SYNOP_NN_DLOOP_PRODUCT_PROB 2u
+
 /* ============================================================================
  * Fixed-Layout POD Structs Matching `crates/synop-ffi/src/nn.rs` `#[repr(C)]`
  * ============================================================================ */
@@ -2133,6 +2137,14 @@ SynopStatus synop_nn_ipa_forward(
     const SynopTensorHandle* quats,
     const SynopTensorHandle* trans,
     SynopTensorHandle** out_y
+);
+
+/* 13. NAVER DLoop Confidence-Gated Speculative Drafting */
+SynopStatus synop_nn_dloop_stage_confidence(
+    const float* probs,
+    size_t count,
+    uint32_t metric_tag,
+    float* out_score
 );
 
 #ifdef __cplusplus

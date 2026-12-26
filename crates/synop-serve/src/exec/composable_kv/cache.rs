@@ -2260,6 +2260,17 @@ impl ComposableKvCache {
             .unwrap_or(0)
     }
 
+    /// Returns the current KV sequence length stored specifically in `layer_idx` for `seq_id`.
+    pub fn seq_layer_len(&self, seq_id: u64, layer_idx: usize) -> usize {
+        if let Some(duo) = self.duo_runtime.as_ref() {
+            return duo.seq_layer_len(seq_id, layer_idx);
+        }
+        self.sequences
+            .get(&seq_id)
+            .and_then(|s| s.layer_kv_lens.get(layer_idx).copied())
+            .unwrap_or(0)
+    }
+
     /// Returns used physical blocks in `layer_idx`'s paged pool (0 for non-paged modes).
     pub fn layer_used_blocks(&self, layer_idx: usize) -> usize {
         if let Some(duo) = self.duo_runtime.as_ref() {
@@ -2384,6 +2395,110 @@ impl ComposableKvCache {
             } else {
                 seq.seen_len.saturating_sub(rewind_delta)
             };
+        }
+        Ok(())
+    }
+
+    /// Rewinds ONLY `layer_idx` for `seq_id` back to `new_len` without modifying any other layer.
+    ///
+    /// Designed for looped / recurrent-depth architectures running in
+    /// [`crate::exec::composable_kv::RecurrentKvCacheMode::LastLoop`] mode, where each recurrent
+    /// pass rewinds and overwrites the active token(s)' K/V entries on the recurrent layer while
+    /// non-recurrent layers and `seen_len` remain untouched.
+    pub fn rewind_layer_sequence(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+        layer_idx: usize,
+        new_len: usize,
+    ) -> ServeResult<()> {
+        if let Some(duo) = self.duo_runtime.as_mut() {
+            return duo.rewind_layer_sequence(ctx, seq_id, layer_idx, new_len);
+        }
+        if layer_idx >= self.num_layers {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            });
+        }
+        let blk = self.block_size;
+        let is_paged = self.spec.mode.is_paged();
+        let seq = self
+            .sequences
+            .get_mut(&seq_id)
+            .ok_or(ServeError::InvalidConfig {
+                reason: "unknown seq_id in rewind_layer_sequence",
+            })?;
+        let cur_len = seq
+            .layer_kv_lens
+            .get(layer_idx)
+            .copied()
+            .ok_or(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.num_layers as u16,
+            })?;
+        if new_len > cur_len {
+            return Err(ServeError::InvalidConfig {
+                reason: "rewind target > current layer kv_len",
+            });
+        }
+        if new_len == cur_len {
+            return Ok(());
+        }
+
+        if is_paged {
+            seq.layer_kv_lens[layer_idx] = new_len;
+            seq.layer_pending_slots[layer_idx].clear();
+            seq.layer_pending_start_lens[layer_idx] = new_len;
+            let keep_blocks = new_len.div_ceil(blk);
+            while seq.layer_block_tables[layer_idx].len() > keep_blocks {
+                if let Some(bid) = seq.layer_block_tables[layer_idx].pop() {
+                    self.paged_pools[layer_idx].free_blocks.push_back(bid);
+                }
+            }
+        } else {
+            let ll = seq
+                .linear_layers
+                .get_mut(layer_idx)
+                .ok_or(ServeError::LayerIndexOutOfBounds {
+                    layer_idx: layer_idx as u16,
+                    total_layers: self.num_layers as u16,
+                })?;
+            let s_n = ll.sink_len();
+            if new_len == 0 {
+                ll.k_sink = None;
+                ll.v_sink = None;
+                ll.k_win = None;
+                ll.v_win = None;
+            } else if new_len < s_n {
+                let ks = ll.k_sink.as_ref().ok_or(ServeError::InvalidConfig {
+                    reason: "missing k_sink tensor in rewind_layer_sequence",
+                })?;
+                let vs = ll.v_sink.as_ref().ok_or(ServeError::InvalidConfig {
+                    reason: "missing v_sink tensor in rewind_layer_sequence",
+                })?;
+                ll.k_sink = Some(slice_dim(ctx, ks, 0, 0, new_len)?);
+                ll.v_sink = Some(slice_dim(ctx, vs, 0, 0, new_len)?);
+                ll.k_win = None;
+                ll.v_win = None;
+            } else if new_len == s_n {
+                ll.k_win = None;
+                ll.v_win = None;
+            } else {
+                let keep_w = new_len - s_n;
+                let w_n = ll.win_len();
+                if keep_w < w_n {
+                    let kw = ll.k_win.as_ref().ok_or(ServeError::InvalidConfig {
+                        reason: "missing k_win tensor in rewind_layer_sequence",
+                    })?;
+                    let vw = ll.v_win.as_ref().ok_or(ServeError::InvalidConfig {
+                        reason: "missing v_win tensor in rewind_layer_sequence",
+                    })?;
+                    ll.k_win = Some(slice_dim(ctx, kw, 0, 0, keep_w)?);
+                    ll.v_win = Some(slice_dim(ctx, vw, 0, 0, keep_w)?);
+                }
+            }
+            seq.layer_kv_lens[layer_idx] = ll.sink_len() + ll.win_len();
         }
         Ok(())
     }

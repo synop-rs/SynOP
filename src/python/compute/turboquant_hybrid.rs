@@ -6,18 +6,25 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use synop_compute::{
-    attention_sink_decode, causal_conv1d_silu, embedding_gather_f32, gated_deltanet_recurrence,
-    partial_mrope, rmsnorm_gated, rmsnorm_zero_centered, turboquant_dequantize_kv,
-    turboquant_dequantize_slots, turboquant_flash_attention, turboquant_paged_attention_splitk,
-    turboquant_paged_kv_scatter, turboquant_quantize_kv, turboquant_sink_attention,
-    PagedAttentionParams, TurboQuantBits, TurboQuantCompressedTensor, TurboQuantConfig,
-    TurboQuantPagedKvBuffers,
+    adaln_rmsnorm, adaptive_delta_state_update, attention_sink_decode, causal_conv1d_silu,
+    embedding_gather_f32, gated_deltanet_recurrence, gated_deltaproduct_recurrence, partial_mrope,
+    rmsnorm_gated, rmsnorm_zero_centered, turboquant_dequantize_kv, turboquant_dequantize_slots,
+    turboquant_flash_attention, turboquant_paged_attention_splitk, turboquant_paged_kv_scatter,
+    turboquant_quantize_kv, turboquant_sink_attention, ComputeError, PagedAttentionParams,
+    TurboQuantBits, TurboQuantCompressedTensor, TurboQuantConfig, TurboQuantPagedKvBuffers,
 };
 
 use crate::python::{ctx_for_py_device, ctx_for_tensor, PyTensor};
 
 fn c_err<E: std::fmt::Debug>(op: &str, e: E) -> PyErr {
     PyRuntimeError::new_err(format!("{op}: {e:?}"))
+}
+
+fn hybrid_err(op: &str, e: ComputeError) -> PyErr {
+    match e {
+        ComputeError::InvalidArgument(_) => PyValueError::new_err(format!("{op}: {e:?}")),
+        other => PyRuntimeError::new_err(format!("{op}: {other:?}")),
+    }
 }
 
 fn make_tq_cfg(bits_k: u8, bits_v: u8, enable_qjl_k: bool, layer_idx: usize) -> PyResult<TurboQuantConfig> {
@@ -412,4 +419,69 @@ pub(super) fn py_embedding_gather_f32(table: &PyTensor, ids: &PyTensor) -> PyRes
         inner: embedding_gather_f32(&ctx, &table.inner, &ids.inner)
             .map_err(|e| c_err("embedding_gather_f32", e))?,
     })
+}
+
+#[pyfunction(name = "gated_deltaproduct_recurrence")]
+#[pyo3(signature = (q, k, v, a, b, a_log, dt_bias, state, allow_neg_eigval=true))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn py_gated_deltaproduct_recurrence(
+    q: &PyTensor,
+    k: &PyTensor,
+    v: &PyTensor,
+    a: &PyTensor,
+    b: &PyTensor,
+    a_log: &PyTensor,
+    dt_bias: &PyTensor,
+    state: &mut PyTensor,
+    allow_neg_eigval: bool,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&q.inner)?;
+    let out = gated_deltaproduct_recurrence(
+        &ctx,
+        &q.inner,
+        &k.inner,
+        &v.inner,
+        &a.inner,
+        &b.inner,
+        &a_log.inner,
+        &dt_bias.inner,
+        allow_neg_eigval,
+        &mut state.inner,
+    )
+    .map_err(|e| hybrid_err("gated_deltaproduct_recurrence", e))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction(name = "adaln_rmsnorm")]
+#[pyo3(signature = (x, weight, scale, shift, eps=1e-5))]
+pub(super) fn py_adaln_rmsnorm(
+    x: &PyTensor,
+    weight: &PyTensor,
+    scale: &PyTensor,
+    shift: &PyTensor,
+    eps: f32,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&x.inner)?;
+    let out = adaln_rmsnorm(&ctx, &x.inner, &weight.inner, &scale.inner, &shift.inner, eps)
+        .map_err(|e| hybrid_err("adaln_rmsnorm", e))?;
+    Ok(PyTensor { inner: out })
+}
+
+#[pyfunction(name = "adaptive_delta_state_update")]
+pub(super) fn py_adaptive_delta_state_update(
+    state: &PyTensor,
+    proposal: &PyTensor,
+    gate_logits: &PyTensor,
+    base_alpha_raw: &PyTensor,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&state.inner)?;
+    let out = adaptive_delta_state_update(
+        &ctx,
+        &state.inner,
+        &proposal.inner,
+        &gate_logits.inner,
+        &base_alpha_raw.inner,
+    )
+    .map_err(|e| hybrid_err("adaptive_delta_state_update", e))?;
+    Ok(PyTensor { inner: out })
 }

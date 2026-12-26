@@ -51,6 +51,9 @@ extern "C" {
 #define SYNOP_SERVE_ESCALATE_HIGH_ENTROPY            (1u << 2)
 #define SYNOP_SERVE_ESCALATE_HIGH_ORDINAL_DISPERSION (1u << 3)
 
+#define SYNOP_SERVE_RECURRENT_KV_PER_LOOP            0u
+#define SYNOP_SERVE_RECURRENT_KV_LAST_LOOP           1u
+
 /* Opaque 8-byte RAII handles owned by Rust (`libsynop_ffi`). */
 typedef struct SynopServeStopCriteriaHandle SynopServeStopCriteriaHandle;
 typedef struct SynopServeLogitProcessorChainHandle SynopServeLogitProcessorChainHandle;
@@ -1182,6 +1185,13 @@ SynopStatus synop_serve_evaluate_escalation_gate(
     double min_margin,
     double max_normalized_entropy,
     SynopServeEscalationResult* out_result
+);
+
+/* 9. Recurrent / Elastic-Depth KV-Cache Slot Policy */
+SynopStatus synop_serve_recurrent_kv_effective_slots(
+    uint32_t mode_tag,
+    size_t max_loops,
+    size_t* out_slots
 );
 
 #ifdef __cplusplus

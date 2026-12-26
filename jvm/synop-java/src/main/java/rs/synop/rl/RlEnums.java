@@ -109,4 +109,36 @@ public final class RlEnums {
             return code;
         }
     }
+
+    public enum DepthDistillationMode {
+        LADDER(NativeRl.DISTILL_MODE_LADDER),
+        TOP_TEACHER(NativeRl.DISTILL_MODE_TOP_TEACHER);
+
+        private final int code;
+
+        DepthDistillationMode(int code) {
+            this.code = code;
+        }
+
+        public int code() {
+            return code;
+        }
+    }
+
+    public enum DepthDistillationDivergence {
+        FORWARD_KL(NativeRl.DISTILL_DIV_FORWARD_KL),
+        REVERSE_KL(NativeRl.DISTILL_DIV_REVERSE_KL),
+        JENSEN_SHANNON(NativeRl.DISTILL_DIV_JENSEN_SHANNON),
+        SKEW_KL(NativeRl.DISTILL_DIV_SKEW_KL);
+
+        private final int code;
+
+        DepthDistillationDivergence(int code) {
+            this.code = code;
+        }
+
+        public int code() {
+            return code;
+        }
+    }
 }

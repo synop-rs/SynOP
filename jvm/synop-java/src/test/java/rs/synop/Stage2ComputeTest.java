@@ -664,4 +664,129 @@ final class Stage2ComputeTest {
             assertTrue(Compute.fusedSiluMul(null, w).isErr());
         }
     }
+
+    @Test
+    void gdpAdaLnAndAdaptiveDeltaWorkLive() {
+        // 1. Householder Gated DeltaProduct (GDP) recurrence with n_h = 3
+        long bSz = 1L, sLen = 2L, nH = 3L, hK = 1L, hV = 2L, dK = 2L, dV = 2L;
+        float[] qData = new float[(int) (bSz * sLen * hK * dK)];
+        for (int i = 0; i < qData.length; i++) {
+            qData[i] = 0.25f * (i + 1);
+        }
+        float[] kData = new float[(int) (bSz * sLen * nH * hK * dK)];
+        for (int i = 0; i < kData.length; i++) {
+            kData[i] = 0.15f * ((i % 7) - 3);
+        }
+        float[] vData = new float[(int) (bSz * sLen * nH * hV * dV)];
+        for (int i = 0; i < vData.length; i++) {
+            vData[i] = 0.2f * ((i % 5) - 2);
+        }
+        float[] aData = {0.1f, -0.2f, 0.3f, -0.1f};
+        float[] bData = new float[(int) (bSz * sLen * nH * hV)];
+        for (int i = 0; i < bData.length; i++) {
+            bData[i] = -0.4f + 0.15f * i;
+        }
+        float[] aLogData = {-0.5f, -0.3f};
+        float[] dtBiasData = {0.05f, -0.05f};
+        long[] stateDims = {bSz, hV, dK, dV};
+
+        try (Tensor q = Tensor.fromF32Finite(qData, new long[] {bSz, sLen, hK, dK}).unwrap();
+             Tensor k = Tensor.fromF32Finite(kData, new long[] {bSz, sLen, nH, hK, dK}).unwrap();
+             Tensor v = Tensor.fromF32Finite(vData, new long[] {bSz, sLen, nH, hV, dV}).unwrap();
+             Tensor a = Tensor.fromF32Finite(aData, new long[] {bSz, sLen, hV}).unwrap();
+             Tensor b = Tensor.fromF32Finite(bData, new long[] {bSz, sLen, nH, hV}).unwrap();
+             Tensor aLog = Tensor.fromF32Finite(aLogData, new long[] {hV}).unwrap();
+             Tensor dtBias = Tensor.fromF32Finite(dtBiasData, new long[] {hV}).unwrap();
+             Tensor statePos = Tensor.zerosF32(stateDims).unwrap();
+             Tensor stateNeg = Tensor.zerosF32(stateDims).unwrap();
+             Tensor outPos = Compute.gatedDeltaProductRecurrence(
+                     q, k, v, a, b, aLog, dtBias, false, statePos).unwrap();
+             Tensor outNeg = Compute.gatedDeltaProductRecurrence(
+                     q, k, v, a, b, aLog, dtBias, true, stateNeg).unwrap()) {
+            assertTrue(outPos.assertFinite().isOk());
+            assertTrue(outNeg.assertFinite().isOk());
+            float[] yPos = outPos.toF32Array().unwrap();
+            float[] yNeg = outNeg.toF32Array().unwrap();
+            float[] sPos = statePos.toF32Array().unwrap();
+            float[] sNeg = stateNeg.toF32Array().unwrap();
+            assertEquals((int) (bSz * sLen * hV * dV), yPos.length);
+            assertEquals(yPos.length, yNeg.length);
+
+            boolean sPosNonZero = false;
+            boolean sNegNonZero = false;
+            for (int i = 0; i < sPos.length; i++) {
+                if (Math.abs(sPos[i]) > 1e-6f) {
+                    sPosNonZero = true;
+                }
+                if (Math.abs(sNeg[i]) > 1e-6f) {
+                    sNegNonZero = true;
+                }
+            }
+            assertTrue(sPosNonZero);
+            assertTrue(sNegNonZero);
+
+            boolean eigvalDiff = false;
+            for (int i = 0; i < yPos.length; i++) {
+                if (Math.abs(yPos[i] - yNeg[i]) > 1e-5f) {
+                    eigvalDiff = true;
+                }
+            }
+            assertTrue(eigvalDiff);
+
+            // Alias & null rejection
+            assertTrue(Compute.gatedDeltaProductRecurrence(
+                    q, k, v, a, b, aLog, dtBias, false, q).isErr());
+            assertTrue(Compute.gatedDeltaProductRecurrence(
+                    null, k, v, a, b, aLog, dtBias, false, statePos).isErr());
+        }
+
+        // 2. AdaLN-RMSNorm identity & nonzero modulation
+        float[] xData = {1.0f, -2.0f, 3.0f, -4.0f, 0.5f, 1.5f, -0.5f, 2.5f};
+        float[] wData = {1.0f, 0.5f, 1.5f, 2.0f};
+        float[] zero4 = {0.0f, 0.0f, 0.0f, 0.0f};
+        float[] scData = {0.2f, -0.1f, 0.5f, 0.0f};
+        float[] shData = {0.1f, -0.2f, 0.3f, -0.4f};
+        try (Tensor x = Tensor.fromF32Finite(xData, new long[] {2L, 4L}).unwrap();
+             Tensor w = Tensor.fromF32Finite(wData, new long[] {4L}).unwrap();
+             Tensor z4 = Tensor.fromF32Finite(zero4, new long[] {4L}).unwrap();
+             Tensor sc = Tensor.fromF32Finite(scData, new long[] {4L}).unwrap();
+             Tensor sh = Tensor.fromF32Finite(shData, new long[] {4L}).unwrap();
+             RmsNormOutput rms = Compute.rmsnorm(x, w, 1e-6f).unwrap();
+             Tensor yId = Compute.adalnRmsnorm(x, w, z4, z4, 1e-6f).unwrap();
+             Tensor yMod = Compute.adalnRmsnorm(x, w, sc, sh, 1e-6f).unwrap()) {
+            float[] vRms = rms.y().toF32Array().unwrap();
+            float[] vId = yId.toF32Array().unwrap();
+            float[] vMod = yMod.toF32Array().unwrap();
+            for (int i = 0; i < 8; i++) {
+                assertEquals(vRms[i], vId[i], 1e-6f);
+                float expected = vRms[i] * (1.0f + scData[i % 4]) + shData[i % 4];
+                assertEquals(expected, vMod[i], 1e-5f);
+            }
+            assertTrue(Compute.adalnRmsnorm(x, w, sc, sh, -1e-5f).isErr());
+            assertTrue(Compute.adalnRmsnorm(x, w, sc, sh, Float.NaN).isErr());
+        }
+
+        // 3. Adaptive-Delta gated state update exact formula
+        float[] stateV = {1.0f, -0.5f, 2.0f, 0.25f, -1.0f, 0.75f};
+        float[] propV = {3.0f, 1.5f, -2.0f, 2.25f, 1.0f, -0.25f};
+        float[] gateV = {0.0f, 1.0f};
+        float[] alphaV = {0.5f, -0.25f, 1.2f};
+        try (Tensor sT = Tensor.fromF32Finite(stateV, new long[] {2L, 3L}).unwrap();
+             Tensor pT = Tensor.fromF32Finite(propV, new long[] {2L, 3L}).unwrap();
+             Tensor gT = Tensor.fromF32Finite(gateV, new long[] {2L, 1L}).unwrap();
+             Tensor aT = Tensor.fromF32Finite(alphaV, new long[] {3L}).unwrap();
+             Tensor updated = Compute.adaptiveDeltaStateUpdate(sT, pT, gT, aT).unwrap()) {
+            float[] uVals = updated.toF32Array().unwrap();
+            for (int row = 0; row < 2; row++) {
+                float sig = (float) (1.0 / (1.0 + Math.exp(-gateV[row])));
+                for (int col = 0; col < 3; col++) {
+                    int idx = row * 3 + col;
+                    float sp = (float) Math.log(1.0 + Math.exp(alphaV[col]));
+                    float expected = stateV[idx] + sig * sp * (propV[idx] - stateV[idx]);
+                    assertEquals(expected, uVals[idx], 1e-5f);
+                }
+            }
+            assertTrue(Compute.adaptiveDeltaStateUpdate(null, pT, gT, aT).isErr());
+        }
+    }
 }

@@ -29,7 +29,7 @@ flowchart TD
     subgraph L5["Layer 5 — synop-serve (Pure Serving Engine)"]
         RADIX["PrefixRadixCache<br/>4-Tuple Key &amp; Paged KV"]
         EXEC["ContinuousBatch &amp; SGMV<br/>1x Base GEMM + LoRA"]
-        SPEC["Speculative Verifier<br/>8 Strategies &amp; Rollback"]
+        SPEC["Speculative Verifier<br/>10 Strategies &amp; Rollback"]
         OUT["TokenStreamFrame<br/>Grammar FSM + Telemetry"]
         RADIX --> SPEC
         EXEC --> SPEC
@@ -125,7 +125,7 @@ SynOP isolates gradient-retaining training state from pure inference serving so 
 @col b Pure Inference Engine (`synop-serve`)
 - **Invariant (`INV-5`)**: Zero training loops, zero autograd tapes, zero optimizers, and zero hardcoded device branches.
 - **Memory**: Immutable mmap `WeightBank`, $O(1)$ CoW `StateBank`, zero-fragmentation `PagedKvPool`, and Priority-8 `PrefixRadixCache`.
-- **Throughput**: Continuous iteration batching, SGMV Multi-LoRA, 8 speculative strategies, disaggregated prefill/decode, and 6 deployment paradigms (`PipelineRegistry`).
+- **Throughput**: Continuous iteration batching, SGMV Multi-LoRA, 10 speculative strategies (incl. `SelfLoopDraft` & `DLoopConfidenceGated`), hardware-aware looped scheduling (`CDB` / `LoopFold` / `LoopCache` / CUDA L2 Pinning), disaggregated prefill/decode, and 6 deployment paradigms (`PipelineRegistry`).
 :::
 
 :::cards
@@ -171,6 +171,16 @@ For latency-sensitive classification, routing, safety gating, and rubric scoring
 - **Statistical Calibration & Escalation Gating**: Exact multi-class `CalibrationMetrics` (`ECE`, `MCE`, `Brier`, `NLL`), damped Newton-Raphson `TemperatureScaler::fit_from_logits` on $u = \ln T$ with Armijo line search, confidence/margin/entropy/dispersion `EscalationPolicy` (`FastAccept` vs `EscalateSystem2`), and lock-free atomic `DecisionGateTelemetry`.
 
 See the dedicated concept guide: [Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md).
+
+### Looped KV Allocation & Hardware-Aware TPS Acceleration (`synop-serve::exec::cross_loop`)
+
+For weight-tied looped / recurrent-depth backbones (and external `SynOP-Serve` architectures such as NVIDIA Nemotron Dory 2.0 `dory2`), Layer 5 provides model-agnostic recurrent KV and scheduling primitives:
+
+- **Dual Recurrent KV Policy (`RecurrentKvCacheMode`) & Per-Layer Rewind**: `PerLoop` (`effective_loop_slots(K) = max(K, 1)`) allocates independent KV slots per recurrent pass, whereas `LastLoop` (`effective_loop_slots(K) = 1`) pins attention KV VRAM to $O(1)$ in `max_loops` by calling `ComposableKvCache::rewind_layer_sequence(&ctx, seq_id, layer_idx, new_len)` on intermediate loops.
+- **L2 Persistence Planning (`LoopedL2ResidencyPlanner` & `GpuL2HardwareProfile`)**: Plans whole-block L2 pinning, 1–2 layer micro-loop L2 pinning, or HBM-bound cross-loop + self-speculation across H100 (`50 MiB`), RTX 4090 (`72 MiB`), RTX 5090 / RTX 6000 Ada (`96 MiB`), Blackwell B200 (`126 MiB`), or live L0 HAL probes (`from_hal_capabilities`), binding active CUDA streams via `LoopedL2Plan::try_pin_buffer` → `Option<StreamL2PinGuard>`.
+- **Batching, Wavefront Folding & Roofline**: `CrossLoopBatchScheduler` + `DynamicHaltingCompactor` (ACT + Engram early-skip), `ContinuousDepthBatcher` (loop-step slot refill at `loop = 0`), `LoopFoldPlanner` (causal diagonal `(t, k)` waves compressing $T \cdot K \to T + K - 1$), `LoopCacheCycleBatcher` (nearest-matching recurrent KV cycle alignment for `Draft` + `Verify`), and `LoopedTpsRooflineEstimator`.
+
+See the dedicated concept guide: [Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md).
 
 ---
 
@@ -326,7 +336,7 @@ All serving code in `synop-serve` is hardware-agnostic; `synop-hal` probes vendo
 :::
 
 :::details Serving Features: Speculative Decoding, SGMV Multi-LoRA & KV Cache Budgeting
-### 8 Built-In Speculative Strategies (`SpecDraftStrategy`)
+### 10 Built-In Speculative Strategies (`SpecDraftStrategy`)
 
 | Strategy | Extra Params / Memory | Separate Draft Checkpoint? | Best Workload & Batch Regime |
 | :--- | :--- | :---: | :--- |
@@ -334,6 +344,8 @@ All serving code in `synop-serve` is hardware-agnostic; `synop-hal` probes vendo
 | **`DFlashBlockDiffusion`** | Lightweight non-causal block head (`DFlashBlockDiffusionDrafter`) | Yes | Reasoning / long CoT where 8–16 parallel draft tokens amortize heavy target weights. |
 | **`MtpChain`** | Native MTP heads (`MtpModuleChain` / `MtpDepthHead`) | No | Zero-setup speedup whenever base weights include MTP heads (DeepSeek-V3 / Raon). |
 | **`TiDarSelfDraft`** | 0 extra params | No | Hybrid AR/diffusion models (`TiDARRecipe`) verifying prior tokens while drafting the next block in 1 pass. |
+| **`SelfLoopDraft`** | 0 extra params (`draft_loops < target_loops`) | No | Single-checkpoint self-speculative `loop_draft` for looped architectures (e.g., Dory 2.0, Ouro, Huginn). |
+| **`DLoopConfidenceGated`** | 0 extra params (wraps any drafter via `DLoopSpeculativeDrafter<D>`) | Depends on inner drafter | NAVER AI Lab DLoop (`arXiv:2610.07659`): chains multiple unverified draft stages while stage confidence $\ge \tau$ before one joint target verify. |
 | **`DraftModel`** | Small companion model (e.g., 1B for 70B) | Yes (same tokenizer) | Classic speculative decoding with a matching sibling model. |
 | **`EagleTree` / `MedusaHeads`** | Feature-level tree / multi-heads (`SpecTreeCandidate`) | Yes | Low-temperature coding/math tasks with tree-structured verification. |
 | **`PromptNgram`** | 0 extra params | No | Code edits, RAG summarization, and rewrites copying spans from the prompt. |
@@ -369,7 +381,7 @@ Core `SynOP` keeps model-specific serving engines **outside** the library (e.g.,
 | **`PagedAttentionSink`** (`paged_sink`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `paged_attention_splitk` / `turboquant_paged_attention_splitk` (`num_sink_tokens`) | Non-contiguous paged pool + sink/window Split-K visibility mask |
 | **`CascadePrefixPaged`** (`cascade_paged`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `cascade_merge_lse` + Split-K paged suffix | Shared system-prompt KV reuse across continuous batches |
 
-For hybrid SSM/DeltaNet/Mamba-2/GLA models, pair `ComposableKvCache` with `RecurrentStatePool` (stream-ordered CoW snapshot/rollback) and model-agnostic `synop_compute::hybrid_ops` (`rmsnorm_zero_centered`, `rmsnorm_gated`, `partial_mrope`, `causal_conv1d_silu`, `gated_deltanet_recurrence`, `embedding_gather_f32`). All valid pairs are discoverable via `synop.serving_combos.list_serving_combinations()`. Live SM89/SM120 benchmarks are archived in `benchmarks/results/hw/serving_composable_matrix.md`.
+For hybrid SSM/DeltaNet/DeltaProduct/Mamba-2/GLA and looped architectures, pair `ComposableKvCache` (with `RecurrentKvCacheMode::{PerLoop, LastLoop}` and `rewind_layer_sequence`) with `RecurrentStatePool` (stream-ordered CoW snapshot/rollback) and model-agnostic `synop_compute::hybrid_ops` (`rmsnorm_zero_centered`, `rmsnorm_gated`, `adaln_rmsnorm`, `partial_mrope`, `causal_conv1d_silu`, `gated_deltanet_recurrence`, `gated_deltaproduct_recurrence`, `adaptive_delta_state_update`, `embedding_gather_f32`). All valid pairs are discoverable via `synop.serving_combos.list_serving_combinations()`. Live SM89/SM120 benchmarks are archived in `benchmarks/results/hw/serving_composable_matrix.md`.
 
 For ultra-long sparse contexts (`MSA-2`), `OffloadedSparseKvPrefetcher` asynchronously stages cold host pages (`MSA2_OFFLOAD_BLOCK_TOKENS` / `MSA2_OFFLOAD_PAGE_BYTES`) via `LookaheadPrefetchTicket`.
 

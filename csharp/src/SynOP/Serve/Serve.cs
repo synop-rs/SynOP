@@ -71,6 +71,13 @@ namespace SynOP.Serve
         HighOrdinalDispersion = 1 << 3,
     }
 
+    /// <summary>Recurrent / elastic-depth KV-cache slot mode matching `SYNOP_SERVE_RECURRENT_KV_*`.</summary>
+    public enum RecurrentKvCacheMode : uint
+    {
+        PerLoop = 0u,
+        LastLoop = 1u,
+    }
+
     // ============================================================================
     // Managed Value Structs Mirroring All 23 Layer 5 PODs & Composite Results
     // ============================================================================
@@ -1165,6 +1172,21 @@ namespace SynOP.Serve
                     ? SynopResult<EscalationResult>.Ok(new EscalationResult(raw))
                     : SynopResult<EscalationResult>.FromLastError(st);
             }
+        }
+
+        public static unsafe SynopResult<nuint> RecurrentKvEffectiveSlots(
+            RecurrentKvCacheMode mode,
+            nuint maxLoops)
+        {
+            nuint slots = 0;
+            uint st = NativeMethodsServe.synop_serve_recurrent_kv_effective_slots(
+                (uint)mode,
+                maxLoops,
+                &slots
+            );
+            return st == 0u
+                ? SynopResult<nuint>.Ok(slots)
+                : SynopResult<nuint>.FromLastError(st);
         }
     }
 

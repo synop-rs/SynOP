@@ -1055,6 +1055,142 @@ static void test_serve_calibrated_decision_and_rl_masked_surrogates() {
     std::printf("[PASS] synop::serve calibrated decision/Newton/gate + synop::rl RLCD/masked PPO/CISPO/GSPO\n");
 }
 
+static void test_recurrent_kv_and_depth_distillation() {
+    namespace srv = synop::serve;
+    namespace rl = synop::rl;
+
+    static_assert(
+        sizeof(SynopDepthDistillationResult) == 56,
+        "SynopDepthDistillationResult must be exactly 56 bytes"
+    );
+
+    // 1. RecurrentKvCacheMode effective loop slots (PerLoop=4 vs LastLoop=1)
+    {
+        size_t dummy_slots = 0;
+        REQUIRE(
+            synop_serve_recurrent_kv_effective_slots(SYNOP_SERVE_RECURRENT_KV_PER_LOOP, 4, nullptr) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_serve_recurrent_kv_effective_slots(99u, 4, &dummy_slots) == SYNOP_ERR_INVALID_ARG
+        );
+        REQUIRE(
+            synop_serve_recurrent_kv_effective_slots(
+                SYNOP_SERVE_RECURRENT_KV_PER_LOOP, 0, &dummy_slots
+            ) == SYNOP_ERR_INVALID_ARG
+        );
+
+        auto per_loop = srv::recurrent_kv_effective_slots(srv::RecurrentKvCacheMode::PerLoop, 4);
+        auto last_loop = srv::recurrent_kv_effective_slots(srv::RecurrentKvCacheMode::LastLoop, 4);
+        REQUIRE(per_loop.has_value() && per_loop.value() == 4);
+        REQUIRE(last_loop.has_value() && last_loop.value() == 1);
+
+        auto zero_err = srv::recurrent_kv_effective_slots(srv::RecurrentKvCacheMode::LastLoop, 0);
+        REQUIRE(!zero_err.has_value() && zero_err.error().code == SYNOP_ERR_INVALID_ARG);
+    }
+
+    // 2. Elastic Depth Distillation (`synop_distill_depth_step`) across all 4 divergences + FD grad
+    {
+        SynopDepthDistillationResult dummy_res{};
+        const double student_logits[4] = {1.3, -0.5, 0.8, -0.9};
+        const double teacher_logits[4] = {0.6, 0.9, -0.4, -0.2};
+        const double anchor_logits[4] = {0.2, 0.1, 0.4, -0.3};
+
+        REQUIRE(
+            synop_distill_depth_step(
+                nullptr, teacher_logits, nullptr, 4, -1, 1, 2, 4, 1.0,
+                SYNOP_DISTILL_MODE_LADDER, SYNOP_DISTILL_DIV_FORWARD_KL,
+                1.0, 0.0, 0.0, nullptr, &dummy_res
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_distill_depth_step(
+                student_logits, teacher_logits, nullptr, 4, -1, 1, 2, 4, 1.0,
+                99u, SYNOP_DISTILL_DIV_FORWARD_KL,
+                1.0, 0.0, 0.0, nullptr, &dummy_res
+            ) == SYNOP_ERR_INVALID_ARG
+        );
+        REQUIRE(
+            synop_distill_depth_step(
+                student_logits, teacher_logits, nullptr, 4, -1, 1, 2, 4, 1.0,
+                SYNOP_DISTILL_MODE_LADDER, 99u,
+                1.0, 0.0, 0.0, nullptr, &dummy_res
+            ) == SYNOP_ERR_INVALID_ARG
+        );
+
+        // Identical student == teacher -> self_spec_accept_prob == 1.0, kl_loss == 0, top1 match == 1
+        auto identical = rl::depth_distillation_step(
+            student_logits, student_logits, 1, 2, 4, 1.5,
+            rl::DepthDistillationMode::Ladder,
+            rl::DepthDistillationDivergence::ForwardKl,
+            1.0, 0.0, 0.0
+        );
+        REQUIRE(identical.has_value());
+        REQUIRE_NEAR(identical.value().summary.kl_loss, 0.0, 1e-12);
+        REQUIRE_NEAR(identical.value().summary.self_spec_accept_prob, 1.0, 1e-12);
+        REQUIRE(identical.value().summary.teacher_student_top1_match == 1);
+        REQUIRE(identical.value().summary.student_depth == 1);
+        REQUIRE(identical.value().summary.teacher_depth == 2);
+
+        // All 4 divergences with anchor + target token + central finite-difference gradient check
+        for (rl::DepthDistillationDivergence div : {
+                 rl::DepthDistillationDivergence::ForwardKl,
+                 rl::DepthDistillationDivergence::ReverseKl,
+                 rl::DepthDistillationDivergence::JensenShannon,
+                 rl::DepthDistillationDivergence::SkewKl,
+             }) {
+            auto out = rl::depth_distillation_step(
+                student_logits, teacher_logits, 2, 4, 4, 1.25,
+                rl::DepthDistillationMode::TopTeacher, div,
+                1.0, 0.3, 0.2, anchor_logits, size_t{2}
+            );
+            REQUIRE(out.has_value());
+            REQUIRE(out.value().d_student_logits.size() == 4);
+            REQUIRE(out.value().summary.student_depth == 2);
+            REQUIRE(out.value().summary.teacher_depth == 4);
+            REQUIRE(out.value().summary.teacher_student_top1_match == 0);
+            REQUIRE(
+                out.value().summary.self_spec_accept_prob > 0.0 &&
+                out.value().summary.self_spec_accept_prob < 1.0
+            );
+            REQUIRE_NEAR(
+                out.value().summary.total_loss,
+                1.0 * out.value().summary.kl_loss + 0.3 * out.value().summary.ce_loss +
+                    0.2 * out.value().summary.anchor_kl_loss,
+                1e-12
+            );
+
+            constexpr double eps = 1e-6;
+            for (size_t k = 0; k < 4; ++k) {
+                double sp[4] = {
+                    student_logits[0], student_logits[1], student_logits[2], student_logits[3]
+                };
+                double sm[4] = {
+                    student_logits[0], student_logits[1], student_logits[2], student_logits[3]
+                };
+                sp[k] += eps;
+                sm[k] -= eps;
+                auto rp = rl::depth_distillation_step(
+                    sp, teacher_logits, 2, 4, 4, 1.25,
+                    rl::DepthDistillationMode::TopTeacher, div,
+                    1.0, 0.3, 0.2, anchor_logits, size_t{2}
+                );
+                auto rm = rl::depth_distillation_step(
+                    sm, teacher_logits, 2, 4, 4, 1.25,
+                    rl::DepthDistillationMode::TopTeacher, div,
+                    1.0, 0.3, 0.2, anchor_logits, size_t{2}
+                );
+                REQUIRE(rp.has_value() && rm.has_value());
+                const double fd =
+                    (rp.value().summary.total_loss - rm.value().summary.total_loss) / (2.0 * eps);
+                REQUIRE_NEAR(out.value().d_student_logits[k], fd, 1e-6);
+            }
+        }
+    }
+
+    std::printf("[PASS] synop::serve RecurrentKvCacheMode + synop::rl Elastic Depth Distillation (56B POD)\n");
+}
+
 int main() {
     test_model();
     test_serve();
@@ -1062,6 +1198,7 @@ int main() {
     test_rl();
     test_rl_trainers_all_14_promoted();
     test_serve_calibrated_decision_and_rl_masked_surrogates();
+    test_recurrent_kv_and_depth_distillation();
     std::printf("ALL STAGE 4 LAYER 4-6 TESTS PASSED (17/17 CRATES + 20/20 LIVE RL TRAINERS)!\n");
     return 0;
 }

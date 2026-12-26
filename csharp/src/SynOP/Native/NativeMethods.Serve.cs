@@ -343,7 +343,7 @@ namespace SynOP.Native
 
     /// <summary>
     /// Stage 4 Layer 5 P/Invoke declarations over Pure C99 `synop_c_serve.h` (`libsynop_ffi`).
-    /// Covers 100.0% of `synop-serve` (153 C99 functions, 30 opaque handles, 26 POD structs)
+    /// Covers 100.0% of `synop-serve` (154 C99 functions, 30 opaque handles, 26 POD structs)
     /// with strictly blittable signatures for Unity Mono, Unity IL2CPP AOT, and .NET 8+.
     /// </summary>
     internal static unsafe class NativeMethodsServe
@@ -1458,6 +1458,17 @@ namespace SynOP.Native
             double minMargin,
             double maxNormalizedEntropy,
             SynopServeEscalationResult* outResult
+        );
+
+        // ============================================================================
+        // 9. Recurrent / Elastic-Depth KV-Cache Slot Policy (1 symbol)
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_serve_recurrent_kv_effective_slots(
+            uint modeTag,
+            nuint maxLoops,
+            nuint* outSlots
         );
     }
 }

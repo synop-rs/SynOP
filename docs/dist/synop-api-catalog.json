@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-26T05:12:26Z",
+  "generated_utc": "2026-12-26T06:17:12Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -17,9 +17,9 @@
     "workspace_crates": 22,
     "forbid_unsafe_crates": 12,
     "core_ops": 63,
-    "ffi_c99_symbols": 1836,
-    "ffi_fixed_pods": 184,
-    "live_rl_trainers": 23,
+    "ffi_c99_symbols": 1842,
+    "ffi_fixed_pods": 185,
+    "live_rl_trainers": 24,
     "translate_dialects": 7,
     "translate_hf_families": 20,
     "translate_rewrite_ops": 58,
@@ -35,21 +35,21 @@
       "Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS cinterop",
       "Go (cgo on libsynop_ffi)"
     ],
-    "multi_lang_commands_and_symbols": 9577,
+    "multi_lang_commands_and_symbols": 9703,
     "symbols_by_language": {
       "cli": 20,
-      "rust": 2227,
-      "python": 1057,
-      "ts": 999,
-      "cpp": 510,
-      "c99": 1838,
-      "csharp": 1350,
-      "java": 1413,
-      "go": 163
+      "rust": 2276,
+      "python": 1062,
+      "ts": 1012,
+      "cpp": 515,
+      "c99": 1844,
+      "csharp": 1362,
+      "java": 1425,
+      "go": 187
     },
     "dedicated_spec_pages": 321,
-    "concept_primers": 15,
-    "pod_schemas_extracted": 184
+    "concept_primers": 16,
+    "pod_schemas_extracted": 185
   },
   "crates": [
     {
@@ -1010,6 +1010,10 @@
     },
     {
       "name": "AudioLmOpdTrainer",
+      "family": "distill"
+    },
+    {
+      "name": "DepthDistillationTrainer",
       "family": "distill"
     },
     {
@@ -2030,6 +2034,12 @@
       "size_bytes": 16,
       "header": "synop_c_nn.h",
       "module": "nn"
+    },
+    {
+      "name": "SynopDepthDistillationResult",
+      "size_bytes": 56,
+      "header": "synop_c_rl.h",
+      "module": "rl"
     },
     {
       "name": "SynopRlAlignmentSpan",
@@ -3881,6 +3891,11 @@
       "module": "compute"
     },
     {
+      "symbol": "synop_compute_adaln_rmsnorm",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
       "symbol": "synop_compute_adam_fused_step",
       "header": "synop_c_compute.h",
       "module": "compute"
@@ -3892,6 +3907,11 @@
     },
     {
       "symbol": "synop_compute_adaptive_avg_pool2d",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_adaptive_delta_state_update",
       "header": "synop_c_compute.h",
       "module": "compute"
     },
@@ -4067,6 +4087,11 @@
     },
     {
       "symbol": "synop_compute_fused_silu_mul",
+      "header": "synop_c_compute.h",
+      "module": "compute"
+    },
+    {
+      "symbol": "synop_compute_gated_deltaproduct_recurrence",
       "header": "synop_c_compute.h",
       "module": "compute"
     },
@@ -7816,6 +7841,11 @@
       "module": "nn"
     },
     {
+      "symbol": "synop_nn_dloop_stage_confidence",
+      "header": "synop_c_nn.h",
+      "module": "nn"
+    },
+    {
       "symbol": "synop_nn_drafter_dflash_new",
       "header": "synop_c_nn.h",
       "module": "nn"
@@ -9206,6 +9236,11 @@
       "module": "nn"
     },
     {
+      "symbol": "synop_distill_depth_step",
+      "header": "synop_c_rl.h",
+      "module": "rl"
+    },
+    {
       "symbol": "synop_rl_audio_text_alignment_loss",
       "header": "synop_c_rl.h",
       "module": "rl"
@@ -10542,6 +10577,11 @@
     },
     {
       "symbol": "synop_serve_recsys_hook_new",
+      "header": "synop_c_serve.h",
+      "module": "serve"
+    },
+    {
+      "symbol": "synop_serve_recurrent_kv_effective_slots",
       "header": "synop_c_serve.h",
       "module": "serve"
     },

@@ -4,6 +4,7 @@ import {
   type CheckpointParamEntry,
   type CheckpointSnapshotObj,
   type ClipL2Result,
+  type DepthDistillationStepResult,
   type NativeCallbackChainHandle,
   type NativeGradAccumControllerHandle,
   type NativeHistoryCallbackHandle,
@@ -19,11 +20,37 @@ import type {
   TrainRunSummaryInfo,
 } from "./native_wave_c.js";
 
+export type DepthDistillationModeName = "ladder" | "top_teacher";
+
+export type DepthDistillationDivergenceName =
+  | "forward_kl"
+  | "reverse_kl"
+  | "jsd"
+  | "generalized_jsd"
+  | "skew_kl";
+
+export interface DepthDistillationOptions {
+  studentDepth?: number;
+  teacherDepth?: number;
+  maxLoops?: number;
+  temperature?: number;
+  mode?: DepthDistillationModeName;
+  divergence?: DepthDistillationDivergenceName;
+  jsdBeta?: number;
+  skewAlpha?: number;
+  klWeight?: number;
+  ceWeight?: number;
+  anchorKlWeight?: number;
+  anchorLogits?: readonly number[] | null;
+  targetToken?: number | null;
+}
+
 export type {
   CheckpointMetricEntry,
   CheckpointParamEntry,
   CheckpointSnapshotObj,
   ClipL2Result,
+  DepthDistillationStepResult,
   FrameworkRuntimeCatalogInfo,
   StepHistoryItem,
   StepSummaryInfo,
@@ -279,4 +306,40 @@ export class TrainRunSummary {
 
 export function frameworkRuntimeCatalog(): FrameworkRuntimeCatalogInfo {
   return native.frameworkRuntimeCatalog();
+}
+
+// ============================================================================
+// Model-Agnostic Elastic Depth Distillation
+// ============================================================================
+
+export function depthLadderSchedule(
+  maxLoops: number,
+  mode: DepthDistillationModeName = "ladder",
+): Array<[number, number]> {
+  const raw = native.frameworkDepthLadderSchedule(maxLoops, mode);
+  return raw.map((pair) => [pair[0]!, pair[1]!]);
+}
+
+export function depthDistillationStep(
+  studentLogits: readonly number[],
+  teacherLogits: readonly number[],
+  opts?: DepthDistillationOptions,
+): DepthDistillationStepResult {
+  return native.frameworkDepthDistillationStep(
+    [...studentLogits],
+    [...teacherLogits],
+    opts?.studentDepth ?? null,
+    opts?.teacherDepth ?? null,
+    opts?.maxLoops ?? null,
+    opts?.temperature ?? null,
+    opts?.mode ?? null,
+    opts?.divergence ?? null,
+    opts?.jsdBeta ?? null,
+    opts?.skewAlpha ?? null,
+    opts?.klWeight ?? null,
+    opts?.ceWeight ?? null,
+    opts?.anchorKlWeight ?? null,
+    opts?.anchorLogits ? [...opts.anchorLogits] : null,
+    opts?.targetToken ?? null,
+  );
 }

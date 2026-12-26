@@ -46,6 +46,8 @@ import rs.synop.rl.Rl;
 import rs.synop.rl.RlCallbacks.ApplyStepOutput;
 import rs.synop.rl.RlCallbacks.EnvStepOutput;
 import rs.synop.rl.RlCallbacks.RolloutSampleOutput;
+import rs.synop.rl.RlEnums.DepthDistillationDivergence;
+import rs.synop.rl.RlEnums.DepthDistillationMode;
 import rs.synop.rl.RlEnums.DpoLossKind;
 import rs.synop.rl.RlEnums.GrpoAdvantageKind;
 import rs.synop.rl.RlEnums.KlEstimator;
@@ -54,6 +56,7 @@ import rs.synop.rl.RlEnums.PreferenceAlgorithm;
 import rs.synop.rl.RlEnums.ProperScoringRule;
 import rs.synop.rl.RlStructs.AlignmentSpan;
 import rs.synop.rl.RlStructs.CalibratedDecisionLossOutput;
+import rs.synop.rl.RlStructs.DepthDistillationOutput;
 import rs.synop.rl.RlStructs.DiffusionDpoResult;
 import rs.synop.rl.RlStructs.DpoConfig;
 import rs.synop.rl.RlStructs.GaeResult;
@@ -119,6 +122,7 @@ final class Stage4FrameworkRlTest {
         assertEquals(72L, NativeRl.RL_OPD_CONFIG_LAYOUT.byteSize());
         assertEquals(24L, NativeRl.RL_REWARD_CONFIG_LAYOUT.byteSize());
         assertEquals(80L, NativeRl.RL_CALIBRATED_LOSS_RESULT_LAYOUT.byteSize());
+        assertEquals(56L, NativeRl.DEPTH_DISTILLATION_RESULT_LAYOUT.byteSize());
     }
 
     // =========================================================================
@@ -875,6 +879,78 @@ final class Stage4FrameworkRlTest {
         assertTrue(Double.isFinite(gspo.summary().totalLoss()));
         assertEquals(0.0f, gspo.grads()[0]);
         assertEquals(0.0f, gspo.grads()[3]);
+    }
+
+    @Test
+    void depthDistillationStepLayoutGradientsAndSelfSpecWorkLive() {
+        assertEquals(56L, NativeRl.DEPTH_DISTILLATION_RESULT_LAYOUT.byteSize());
+
+        double[] s = {1.3, -0.5, 0.8, -0.9};
+        double[] t = {0.6, 0.9, -0.4, -0.2};
+        double[] a = {0.2, 0.1, 0.4, -0.3};
+
+        // Identical student & teacher -> kl_loss == 0, self_spec_accept_prob == 1.0, top1 match == true
+        DepthDistillationOutput idOut = Rl.distillDepthStep(
+                s, s, null, -1L, 1, 2, 4, 1.5,
+                DepthDistillationMode.LADDER,
+                DepthDistillationDivergence.FORWARD_KL,
+                1.0, 0.0, 0.0, false).unwrap();
+        assertEquals(0.0, idOut.result().klLoss(), 1e-12);
+        assertEquals(1.0, idOut.result().selfSpecAcceptProb(), 1e-12);
+        assertTrue(idOut.result().teacherStudentTop1Match());
+        assertEquals(1, idOut.result().studentDepth());
+        assertEquals(2, idOut.result().teacherDepth());
+        assertEquals(0, idOut.dStudentLogits().length);
+
+        // Central finite-difference verification across all 4 divergences
+        double eps = 1e-6;
+        for (DepthDistillationDivergence div : DepthDistillationDivergence.values()) {
+            DepthDistillationOutput out = Rl.distillDepthStep(
+                    s, t, a, 2L, 2, 4, 4, 1.25,
+                    DepthDistillationMode.TOP_TEACHER,
+                    div, 1.0, 0.3, 0.2, true).unwrap();
+            assertEquals(2, out.result().studentDepth());
+            assertEquals(4, out.result().teacherDepth());
+            assertFalse(out.result().teacherStudentTop1Match());
+            assertTrue(out.result().selfSpecAcceptProb() > 0.0
+                    && out.result().selfSpecAcceptProb() < 1.0);
+            double expectedTotal = 1.0 * out.result().klLoss()
+                    + 0.3 * out.result().ceLoss()
+                    + 0.2 * out.result().anchorKlLoss();
+            assertEquals(expectedTotal, out.result().totalLoss(), 1e-12);
+            assertEquals(4, out.dStudentLogits().length);
+
+            for (int k = 0; k < 4; k++) {
+                double[] sp = s.clone();
+                double[] sm = s.clone();
+                sp[k] += eps;
+                sm[k] -= eps;
+                double lossP = Rl.distillDepthStep(
+                        sp, t, a, 2L, 2, 4, 4, 1.25,
+                        DepthDistillationMode.TOP_TEACHER, div, 1.0, 0.3, 0.2, false)
+                        .unwrap().result().totalLoss();
+                double lossM = Rl.distillDepthStep(
+                        sm, t, a, 2L, 2, 4, 4, 1.25,
+                        DepthDistillationMode.TOP_TEACHER, div, 1.0, 0.3, 0.2, false)
+                        .unwrap().result().totalLoss();
+                double fd = (lossP - lossM) / (2.0 * eps);
+                assertEquals(fd, out.dStudentLogits()[k], 1e-6);
+            }
+        }
+
+        // Validation guards
+        assertTrue(Rl.distillDepthStep(
+                s, t, null, -2L, 1, 2, 4, 1.0,
+                DepthDistillationMode.LADDER, DepthDistillationDivergence.FORWARD_KL,
+                1.0, 0.0, 0.0).isErr());
+        assertTrue(Rl.distillDepthStep(
+                new double[] {Double.NaN, 0.0, 1.0, -1.0}, t, null, -1L, 1, 2, 4, 1.0,
+                DepthDistillationMode.LADDER, DepthDistillationDivergence.FORWARD_KL,
+                1.0, 0.0, 0.0).isErr());
+        assertTrue(Rl.distillDepthStep(
+                null, t, null, -1L, 1, 2, 4, 1.0,
+                DepthDistillationMode.LADDER, DepthDistillationDivergence.FORWARD_KL,
+                1.0, 0.0, 0.0).isErr());
     }
 
     private static float[] constantVec(int len, float val) {

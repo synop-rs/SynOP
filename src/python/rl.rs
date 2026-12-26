@@ -6,7 +6,13 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use synop_framework::distill::{audio_text_alignment_loss, dmd2_gan_critic_loss, dmd2_gan_generator_loss, dmd_regression_anchor_loss, dmd_score_matching_grad, fake_score_denoising_loss, opd_divergence_loss, opd_hybrid_advantage, refl_direct_reward_loss, scm_consistency_loss, video_temporal_consistency_loss, OpdDivergenceKind};
+use synop_framework::distill::{
+    audio_text_alignment_loss, depth_distillation_step, depth_ladder_schedule,
+    dmd2_gan_critic_loss, dmd2_gan_generator_loss, dmd_regression_anchor_loss,
+    dmd_score_matching_grad, fake_score_denoising_loss, opd_divergence_loss, opd_hybrid_advantage,
+    refl_direct_reward_loss, scm_consistency_loss, video_temporal_consistency_loss,
+    DepthDistillationConfig, DepthDistillationMode, OpdDivergenceKind,
+};
 use synop_framework::alignment::{bradley_terry_reward_loss, diffusion_dpo_loss, dpo_loss, kto_loss, orpo_loss, DpoLossKind};
 use synop_framework::rl::{
     calibrated_decision_loss, cispo_loss_masked, cql_conservative_penalty, ddpo_flow_grpo_loss,
@@ -1264,6 +1270,112 @@ pub fn register_alignment_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -
     Ok(())
 }
 
+fn parse_depth_distillation_mode(mode: &str) -> PyResult<DepthDistillationMode> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "ladder" => Ok(DepthDistillationMode::Ladder),
+        "top_teacher" | "top-teacher" | "topteacher" => Ok(DepthDistillationMode::TopTeacher),
+        other => Err(PyValueError::new_err(format!(
+            "unknown depth distillation mode '{other}' (expected 'ladder' or 'top_teacher')"
+        ))),
+    }
+}
+
+fn parse_depth_divergence(
+    divergence: &str,
+    jsd_beta: f64,
+    skew_alpha: f64,
+) -> PyResult<OpdDivergenceKind> {
+    match divergence.trim().to_ascii_lowercase().as_str() {
+        "forward_kl" | "forward-kl" | "fkl" => Ok(OpdDivergenceKind::ForwardKl),
+        "reverse_kl" | "reverse-kl" | "rkl" => Ok(OpdDivergenceKind::ReverseKl),
+        "jsd" | "generalized_jsd" | "generalized-jsd" => {
+            Ok(OpdDivergenceKind::GeneralizedJsd { beta: jsd_beta })
+        }
+        "skew_kl" | "skew-kl" => Ok(OpdDivergenceKind::SkewKl { alpha: skew_alpha }),
+        other => Err(PyValueError::new_err(format!(
+            "unknown depth distillation divergence '{other}' (expected 'forward_kl', 'reverse_kl', 'jsd', or 'skew_kl')"
+        ))),
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (max_loops, mode="ladder"))]
+fn py_depth_ladder_schedule(max_loops: usize, mode: &str) -> PyResult<Vec<(usize, usize)>> {
+    let parsed_mode = parse_depth_distillation_mode(mode)?;
+    depth_ladder_schedule(max_loops, parsed_mode).map_err(to_py_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    student_logits,
+    teacher_logits,
+    student_depth=1,
+    teacher_depth=2,
+    max_loops=4,
+    temperature=1.0,
+    mode="ladder",
+    divergence="forward_kl",
+    kl_weight=1.0,
+    ce_weight=0.0,
+    anchor_kl_weight=0.05,
+    anchor_logits=None,
+    target_token=None,
+    jsd_beta=0.5,
+    skew_alpha=0.1,
+))]
+#[allow(clippy::too_many_arguments)]
+fn py_depth_distillation_step<'py>(
+    py: Python<'py>,
+    student_logits: Vec<f64>,
+    teacher_logits: Vec<f64>,
+    student_depth: usize,
+    teacher_depth: usize,
+    max_loops: usize,
+    temperature: f64,
+    mode: &str,
+    divergence: &str,
+    kl_weight: f64,
+    ce_weight: f64,
+    anchor_kl_weight: f64,
+    anchor_logits: Option<Vec<f64>>,
+    target_token: Option<usize>,
+    jsd_beta: f64,
+    skew_alpha: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let parsed_mode = parse_depth_distillation_mode(mode)?;
+    let parsed_div = parse_depth_divergence(divergence, jsd_beta, skew_alpha)?;
+    let cfg = DepthDistillationConfig {
+        max_loops,
+        temperature,
+        mode: parsed_mode,
+        divergence: parsed_div,
+        kl_weight,
+        ce_weight,
+        anchor_kl_weight,
+    };
+    let out = depth_distillation_step(
+        &student_logits,
+        &teacher_logits,
+        anchor_logits.as_deref(),
+        target_token,
+        student_depth,
+        teacher_depth,
+        &cfg,
+    )
+    .map_err(to_py_err)?;
+    let d = PyDict::new(py);
+    d.set_item("student_depth", out.student_depth)?;
+    d.set_item("teacher_depth", out.teacher_depth)?;
+    d.set_item("kl_loss", out.kl_loss)?;
+    d.set_item("ce_loss", out.ce_loss)?;
+    d.set_item("anchor_kl_loss", out.anchor_kl_loss)?;
+    d.set_item("total_loss", out.total_loss)?;
+    d.set_item("teacher_student_top1_match", out.teacher_student_top1_match)?;
+    d.set_item("self_spec_accept_prob", out.self_spec_accept_prob)?;
+    d.set_item("d_student_logits", out.d_student_logits)?;
+    Ok(d)
+}
+
 /// Registers knowledge/diffusion/video/audio distillation bindings (`synop._core.distill`).
 pub fn register_distill_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "distill")?;
@@ -1278,6 +1390,8 @@ pub fn register_distill_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(py_refl_direct_reward_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_video_temporal_consistency_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_audio_text_alignment_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_depth_ladder_schedule, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_depth_distillation_step, &m)?)?;
     for (alias, py_fn) in [
         ("opd_divergence_loss", "py_opd_divergence_loss"),
         ("opd_hybrid_advantage", "py_opd_hybrid_advantage"),
@@ -1290,6 +1404,8 @@ pub fn register_distill_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
         ("refl_direct_reward_loss", "py_refl_direct_reward_loss"),
         ("video_temporal_consistency_loss", "py_video_temporal_consistency_loss"),
         ("audio_text_alignment_loss", "py_audio_text_alignment_loss"),
+        ("depth_ladder_schedule", "py_depth_ladder_schedule"),
+        ("depth_distillation_step", "py_depth_distillation_step"),
     ] {
         m.add(alias, m.getattr(py_fn)?)?;
     }

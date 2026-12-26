@@ -11,7 +11,7 @@ import java.lang.invoke.VarHandle;
 /**
  * Exact Panama FFM struct layouts, upcall {@link FunctionDescriptor}s, and downcall
  * {@link MethodHandle} bindings for {@code cpp/include/synop/synop_c_rl.h}
- * (18 C99 POD structs, 7 callback descriptors, 112 functions).
+ * (19 C99 POD structs, 7 callback descriptors, 113 functions).
  */
 public final class NativeRl {
     private NativeRl() {}
@@ -49,6 +49,14 @@ public final class NativeRl {
     public static final int SCORING_BRIER = 1;
     public static final int SCORING_SPHERICAL = 2;
     public static final int SCORING_HYBRID = 3;
+
+    public static final int DISTILL_MODE_LADDER = 0;
+    public static final int DISTILL_MODE_TOP_TEACHER = 1;
+
+    public static final int DISTILL_DIV_FORWARD_KL = 0;
+    public static final int DISTILL_DIV_REVERSE_KL = 1;
+    public static final int DISTILL_DIV_JENSEN_SHANNON = 2;
+    public static final int DISTILL_DIV_SKEW_KL = 3;
 
     // =========================================================================
     // Panama Upcall FunctionDescriptors (7/7 C99 RL callback typedefs)
@@ -595,6 +603,36 @@ public final class NativeRl {
             RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("predicted_class"));
     public static final VarHandle VH_CAL_IS_CORRECT =
             RL_CALIBRATED_LOSS_RESULT_LAYOUT.varHandle(PathElement.groupElement("is_correct"));
+
+    /** {@code SynopDepthDistillationResult}: 56 bytes, align 8. */
+    public static final StructLayout DEPTH_DISTILLATION_RESULT_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("kl_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("ce_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("anchor_kl_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("total_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("self_spec_accept_prob"),
+            ValueLayout.JAVA_INT.withName("student_depth"),
+            ValueLayout.JAVA_INT.withName("teacher_depth"),
+            ValueLayout.JAVA_BYTE.withName("teacher_student_top1_match"),
+            MemoryLayout.paddingLayout(7)
+    );
+
+    public static final VarHandle VH_DD_KL_LOSS =
+            DEPTH_DISTILLATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("kl_loss"));
+    public static final VarHandle VH_DD_CE_LOSS =
+            DEPTH_DISTILLATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("ce_loss"));
+    public static final VarHandle VH_DD_ANCHOR_KL_LOSS =
+            DEPTH_DISTILLATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("anchor_kl_loss"));
+    public static final VarHandle VH_DD_TOTAL_LOSS =
+            DEPTH_DISTILLATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("total_loss"));
+    public static final VarHandle VH_DD_SELF_SPEC_ACCEPT_PROB =
+            DEPTH_DISTILLATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("self_spec_accept_prob"));
+    public static final VarHandle VH_DD_STUDENT_DEPTH =
+            DEPTH_DISTILLATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("student_depth"));
+    public static final VarHandle VH_DD_TEACHER_DEPTH =
+            DEPTH_DISTILLATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("teacher_depth"));
+    public static final VarHandle VH_DD_TEACHER_STUDENT_TOP1_MATCH =
+            DEPTH_DISTILLATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("teacher_student_top1_match"));
 
     // =========================================================================
     // Shared Descriptors
@@ -1646,6 +1684,31 @@ public final class NativeRl {
                     ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS,
                     ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 12. Model-Agnostic Elastic Depth Distillation (1 function)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_DISTILL_DEPTH_STEP = SynopNativeLib.downcall(
+            "synop_distill_depth_step",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
                     ValueLayout.JAVA_DOUBLE,
                     ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS));

@@ -88,6 +88,7 @@ namespace SynOP.Tests
             Assert.Equal(72, Unsafe.SizeOf<SynopRlOpdConfigNative>());
             Assert.Equal(24, Unsafe.SizeOf<SynopRlRewardConfigNative>());
             Assert.Equal(80, Unsafe.SizeOf<SynopRlCalibratedLossResult>());
+            Assert.Equal(56, Unsafe.SizeOf<SynopDepthDistillationResult>());
         }
 
         [Fact]
@@ -1168,6 +1169,102 @@ namespace SynOP.Tests
             Assert.True(double.IsFinite(gspo.Summary.TotalLoss));
             Assert.Equal(0.0f, gspo.LogProbGrads[0]);
             Assert.Equal(0.0f, gspo.LogProbGrads[3]);
+        }
+
+        [Fact]
+        public void Layer5RecurrentKvEffectiveSlotsWorkLive()
+        {
+            Assert.Equal((nuint)4, ServeRuntime.RecurrentKvEffectiveSlots(RecurrentKvCacheMode.PerLoop, 4).Unwrap());
+            Assert.Equal((nuint)1, ServeRuntime.RecurrentKvEffectiveSlots(RecurrentKvCacheMode.LastLoop, 4).Unwrap());
+            Assert.True(ServeRuntime.RecurrentKvEffectiveSlots(RecurrentKvCacheMode.PerLoop, 0).IsErr);
+            Assert.True(ServeRuntime.RecurrentKvEffectiveSlots(RecurrentKvCacheMode.LastLoop, 0).IsErr);
+        }
+
+        [Fact]
+        public void Layer6DepthDistillationStepGradientsAndSelfSpecWorkLive()
+        {
+            Assert.Equal(56, Unsafe.SizeOf<SynopDepthDistillationResult>());
+
+            double[] s = new double[] { 1.3, -0.5, 0.8, -0.9 };
+            double[] t = new double[] { 0.6, 0.9, -0.4, -0.2 };
+            double[] a = new double[] { 0.2, 0.1, 0.4, -0.3 };
+
+            // Identical student & teacher -> kl_loss == 0, self_spec_accept_prob == 1.0, top1 match == true
+            DepthDistillationOutput idOut = RlOps.DistillDepthStep(
+                studentLogits: s,
+                teacherLogits: s,
+                studentDepth: 1u,
+                teacherDepth: 2u,
+                maxLoops: 4u,
+                temperature: 1.5,
+                mode: DepthDistillationMode.Ladder,
+                divergence: DepthDistillationDivergence.ForwardKl,
+                klWeight: 1.0,
+                ceWeight: 0.0,
+                anchorKlWeight: 0.0,
+                computeGradients: false).Unwrap();
+            Assert.InRange(Math.Abs(idOut.Summary.KlLoss), 0.0, 1e-12);
+            Assert.InRange(Math.Abs(idOut.Summary.SelfSpecAcceptProb - 1.0), 0.0, 1e-12);
+            Assert.True(idOut.Summary.TeacherStudentTop1Match);
+            Assert.Equal(1u, idOut.Summary.StudentDepth);
+            Assert.Equal(2u, idOut.Summary.TeacherDepth);
+            Assert.Empty(idOut.StudentLogitGrads);
+
+            // Central finite-difference verification across all 4 divergences with CE + Anchor KL
+            const double eps = 1e-6;
+            foreach (DepthDistillationDivergence div in new[]
+            {
+                DepthDistillationDivergence.ForwardKl,
+                DepthDistillationDivergence.ReverseKl,
+                DepthDistillationDivergence.JensenShannon,
+                DepthDistillationDivergence.SkewKl,
+            })
+            {
+                DepthDistillationOutput res = RlOps.DistillDepthStep(
+                    studentLogits: s,
+                    teacherLogits: t,
+                    studentDepth: 2u,
+                    teacherDepth: 4u,
+                    maxLoops: 4u,
+                    anchorLogits: a,
+                    targetToken: 2L,
+                    temperature: 1.25,
+                    mode: DepthDistillationMode.TopTeacher,
+                    divergence: div,
+                    klWeight: 1.0,
+                    ceWeight: 0.3,
+                    anchorKlWeight: 0.2,
+                    computeGradients: true).Unwrap();
+
+                Assert.Equal(2u, res.Summary.StudentDepth);
+                Assert.Equal(4u, res.Summary.TeacherDepth);
+                Assert.False(res.Summary.TeacherStudentTop1Match);
+                Assert.True(res.Summary.SelfSpecAcceptProb > 0.0 && res.Summary.SelfSpecAcceptProb < 1.0);
+                double expectedTotal = 1.0 * res.Summary.KlLoss + 0.3 * res.Summary.CeLoss + 0.2 * res.Summary.AnchorKlLoss;
+                Assert.InRange(Math.Abs(res.Summary.TotalLoss - expectedTotal), 0.0, 1e-12);
+                Assert.Equal(4, res.StudentLogitGrads.Length);
+
+                for (int k = 0; k < 4; k++)
+                {
+                    double[] sp = (double[])s.Clone();
+                    double[] sm = (double[])s.Clone();
+                    sp[k] += eps;
+                    sm[k] -= eps;
+                    double lossP = RlOps.DistillDepthStep(
+                        sp, t, 2u, 4u, 4u, a, 2L, 1.25,
+                        DepthDistillationMode.TopTeacher, div, 1.0, 0.3, 0.2, false).Unwrap().Summary.TotalLoss;
+                    double lossM = RlOps.DistillDepthStep(
+                        sm, t, 2u, 4u, 4u, a, 2L, 1.25,
+                        DepthDistillationMode.TopTeacher, div, 1.0, 0.3, 0.2, false).Unwrap().Summary.TotalLoss;
+                    double fd = (lossP - lossM) / (2.0 * eps);
+                    Assert.InRange(Math.Abs(res.StudentLogitGrads[k] - fd), 0.0, 1e-6);
+                }
+            }
+
+            // Validation guards
+            Assert.True(RlOps.DistillDepthStep(s, t, 1u, 2u, 4u, targetToken: -2L).IsErr);
+            Assert.True(RlOps.DistillDepthStep(new double[] { double.NaN, 0.0, 1.0, -1.0 }, t, 1u, 2u, 4u).IsErr);
+            Assert.True(RlOps.DistillDepthStep(s, new double[] { 0.1, 0.2 }, 1u, 2u, 4u).IsErr);
         }
     }
 }

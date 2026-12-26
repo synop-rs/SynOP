@@ -24,10 +24,13 @@ mod callbacks;
 mod adapters;
 mod trainers;
 mod calibrated_masked;
+mod depth_distill;
 #[cfg(test)]
 mod live_bridge_tests;
 
 pub use types::{
+    SYNOP_DISTILL_DIV_FORWARD_KL, SYNOP_DISTILL_DIV_JENSEN_SHANNON, SYNOP_DISTILL_DIV_REVERSE_KL,
+    SYNOP_DISTILL_DIV_SKEW_KL, SYNOP_DISTILL_MODE_LADDER, SYNOP_DISTILL_MODE_TOP_TEACHER,
     SYNOP_RL_DPO_CDPO, SYNOP_RL_DPO_IPO, SYNOP_RL_DPO_SIGMOID, SYNOP_RL_DPO_SIMPO,
     SYNOP_RL_GRPO_ADV_DR_GRPO, SYNOP_RL_GRPO_ADV_RLOO, SYNOP_RL_GRPO_ADV_STANDARD,
     SYNOP_RL_KL_K1, SYNOP_RL_KL_K2, SYNOP_RL_KL_K3, SYNOP_RL_OPD_FORWARD_KL, SYNOP_RL_OPD_JSD,
@@ -35,13 +38,13 @@ pub use types::{
     SYNOP_RL_PREF_ALGO_DPO_IPO, SYNOP_RL_PREF_ALGO_DPO_SIGMOID, SYNOP_RL_PREF_ALGO_DPO_SIMPO,
     SYNOP_RL_PREF_ALGO_KTO, SYNOP_RL_PREF_ALGO_ORPO, SYNOP_RL_SCORING_BRIER,
     SYNOP_RL_SCORING_HYBRID, SYNOP_RL_SCORING_LOG, SYNOP_RL_SCORING_SPHERICAL,
-    SynopCachedRefPolicyHandle, SynopCompositeRewardHandle, SynopDpoTrainerHandle,
-    SynopGaeEstimatorHandle, SynopGrpoNormalizerHandle, SynopGrpoTrainerHandle,
-    SynopNoOpWeightSyncHandle, SynopOpdTrainerHandle, SynopPpoTrainerHandle,
-    SynopPrioritizedReplayBufferHandle, SynopReplayBatchHandle, SynopRewardTrainerHandle,
-    SynopRlAlignmentSpan, SynopRlApplyStepFn, SynopRlCalibratedLossResult, SynopRlCatalog,
-    SynopRlDiffusionDpoSummary, SynopRlDpoConfig, SynopRlDropFn,
-    SynopRlEnvResetFn, SynopRlEnvStepFn, SynopRlEnvStepInfo, SynopRlGrpoConfig,
+    SynopCachedRefPolicyHandle, SynopCompositeRewardHandle, SynopDepthDistillationResult,
+    SynopDpoTrainerHandle, SynopGaeEstimatorHandle, SynopGrpoNormalizerHandle,
+    SynopGrpoTrainerHandle, SynopNoOpWeightSyncHandle, SynopOpdTrainerHandle,
+    SynopPpoTrainerHandle, SynopPrioritizedReplayBufferHandle, SynopReplayBatchHandle,
+    SynopRewardTrainerHandle, SynopRlAlignmentSpan, SynopRlApplyStepFn,
+    SynopRlCalibratedLossResult, SynopRlCatalog, SynopRlDiffusionDpoSummary, SynopRlDpoConfig,
+    SynopRlDropFn, SynopRlEnvResetFn, SynopRlEnvStepFn, SynopRlEnvStepInfo, SynopRlGrpoConfig,
     SynopRlOpdConfig, SynopRlOpdLossSummary, SynopRlPolicyLossSummary, SynopRlPpoConfig,
     SynopRlPreferenceLossSummary, SynopRlReplayTransitionInfo, SynopRlRewardConfig,
     SynopRlRewardSampleFn, SynopRlRolloutSampleFn, SynopRlSacAlphaSummary, SynopRlSampleVecFn,
@@ -112,6 +115,8 @@ pub use calibrated_masked::{
     synop_rl_calibrated_decision_loss, synop_rl_cispo_loss_masked, synop_rl_gspo_loss_masked,
     synop_rl_ppo_clip_loss_masked, synop_rl_rlcd_reward,
 };
+
+pub use depth_distill::synop_distill_depth_step;
 
 pub(crate) use types::{map_rl_err, parse_kl_kind};
 

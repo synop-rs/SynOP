@@ -71,6 +71,8 @@ import {
 } from "./model.js";
 import { Tensor, unwrapNativeTensor, wrapNativeTensor } from "./tensor_core.js";
 
+export type RecurrentKvCacheModeName = "per_loop" | "last_loop";
+
 export type {
   CalibrationMetricsInfo,
   CoalescedPageRunInfo,
@@ -1211,4 +1213,11 @@ export function evaluateEscalationGate(
     minMargin,
     maxNormalizedEntropy,
   );
+}
+
+export function recurrentKvEffectiveSlots(
+  mode: RecurrentKvCacheModeName,
+  maxLoops: number,
+): number {
+  return native.serveRecurrentKvEffectiveSlots(mode, maxLoops);
 }

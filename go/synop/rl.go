@@ -5,7 +5,10 @@ package synop
 */
 import "C"
 
-import "fmt"
+import (
+	"fmt"
+	"unsafe"
+)
 
 // ProperScoringRule selects the strictly proper scoring rule used by RLCD.
 type ProperScoringRule uint32
@@ -385,5 +388,157 @@ func DpoLoss(
 		RejectedRewardMean: float64(raw.rejected_reward_mean),
 		MarginMean:         float64(raw.margin_mean),
 		Accuracy:           float64(raw.accuracy),
+	}, nil
+}
+
+// DepthDistillationMode selects the teacher-depth pairing policy for elastic depth distillation.
+type DepthDistillationMode uint32
+
+const (
+	DepthDistillLadder     DepthDistillationMode = C.SYNOP_DISTILL_MODE_LADDER
+	DepthDistillTopTeacher DepthDistillationMode = C.SYNOP_DISTILL_MODE_TOP_TEACHER
+)
+
+// DepthDistillationDivergence selects the probability divergence objective in elastic depth distillation.
+type DepthDistillationDivergence uint32
+
+const (
+	DepthDistillForwardKL     DepthDistillationDivergence = C.SYNOP_DISTILL_DIV_FORWARD_KL
+	DepthDistillReverseKL     DepthDistillationDivergence = C.SYNOP_DISTILL_DIV_REVERSE_KL
+	DepthDistillJensenShannon DepthDistillationDivergence = C.SYNOP_DISTILL_DIV_JENSEN_SHANNON
+	DepthDistillSkewKL        DepthDistillationDivergence = C.SYNOP_DISTILL_DIV_SKEW_KL
+)
+
+// DepthDistillationConfig groups the hyperparameters for model-agnostic elastic depth distillation.
+type DepthDistillationConfig struct {
+	MaxLoops       uint32
+	Temperature    float64
+	Mode           DepthDistillationMode
+	Divergence     DepthDistillationDivergence
+	KLWeight       float64
+	CEWeight       float64
+	AnchorKLWeight float64
+}
+
+// Step evaluates one elastic depth distillation step using the configuration in c.
+func (c DepthDistillationConfig) Step(
+	studentLogits, teacherLogits, anchorLogits []float64,
+	targetToken int64,
+	studentDepth, teacherDepth uint32,
+) ([]float64, DepthDistillationResult, error) {
+	return DepthDistillationStep(
+		studentLogits,
+		teacherLogits,
+		anchorLogits,
+		targetToken,
+		studentDepth,
+		teacherDepth,
+		c.MaxLoops,
+		c.Temperature,
+		c.Mode,
+		c.Divergence,
+		c.KLWeight,
+		c.CEWeight,
+		c.AnchorKLWeight,
+	)
+}
+
+// DepthDistillationResult summarizes an elastic depth distillation step.
+type DepthDistillationResult struct {
+	KLLoss                  float64
+	CELoss                  float64
+	AnchorKLLoss            float64
+	TotalLoss               float64
+	SelfSpecAcceptProb      float64
+	StudentDepth            uint32
+	TeacherDepth            uint32
+	TeacherStudentTop1Match bool
+}
+
+// depthDistillationResultCSizeof returns sizeof(C.SynopDepthDistillationResult) for ABI layout tests.
+func depthDistillationResultCSizeof() uintptr {
+	return unsafe.Sizeof(C.SynopDepthDistillationResult{})
+}
+
+// DepthDistillationStep evaluates one model-agnostic elastic depth distillation step
+// between studentLogits (at studentDepth) and frozen teacherLogits (at teacherDepth),
+// returning exact analytical gradients d(TotalLoss)/d(studentLogits) and the step summary.
+//
+// Pass nil or an empty anchorLogits slice when no frozen anchor distribution is used.
+// Pass targetToken == -1 when no ground-truth cross-entropy target token is supplied;
+// otherwise targetToken must be a valid vocabulary index in [0, len(studentLogits)).
+func DepthDistillationStep(
+	studentLogits, teacherLogits, anchorLogits []float64,
+	targetToken int64,
+	studentDepth, teacherDepth, maxLoops uint32,
+	temperature float64,
+	mode DepthDistillationMode,
+	divergence DepthDistillationDivergence,
+	klWeight, ceWeight, anchorKLWeight float64,
+) ([]float64, DepthDistillationResult, error) {
+	n := len(studentLogits)
+	if n == 0 {
+		return nil, DepthDistillationResult{}, &Error{
+			Status:  StatusInvalidArg,
+			Message: "depth_distillation_step requires non-empty studentLogits",
+		}
+	}
+	if len(teacherLogits) != n {
+		return nil, DepthDistillationResult{}, &Error{
+			Status:  StatusInvalidArg,
+			Message: fmt.Sprintf("depth_distillation_step teacherLogits length %d != studentLogits length %d", len(teacherLogits), n),
+		}
+	}
+	var anchorPtr *C.double
+	if len(anchorLogits) > 0 {
+		if len(anchorLogits) != n {
+			return nil, DepthDistillationResult{}, &Error{
+				Status:  StatusInvalidArg,
+				Message: fmt.Sprintf("depth_distillation_step anchorLogits length %d != studentLogits length %d", len(anchorLogits), n),
+			}
+		}
+		anchorPtr = f64Ptr(anchorLogits)
+	}
+	if targetToken < -1 || targetToken >= int64(n) {
+		return nil, DepthDistillationResult{}, &Error{
+			Status:  StatusInvalidArg,
+			Message: fmt.Sprintf("depth_distillation_step targetToken must be -1 or in [0, %d), got %d", n, targetToken),
+		}
+	}
+
+	dLogits := make([]float64, n)
+	var raw C.SynopDepthDistillationResult
+	err := checkFFI(func() C.SynopStatus {
+		return C.synop_distill_depth_step(
+			f64Ptr(studentLogits),
+			f64Ptr(teacherLogits),
+			anchorPtr,
+			C.size_t(n),
+			C.int64_t(targetToken),
+			C.uint32_t(studentDepth),
+			C.uint32_t(teacherDepth),
+			C.uint32_t(maxLoops),
+			C.double(temperature),
+			C.uint32_t(mode),
+			C.uint32_t(divergence),
+			C.double(klWeight),
+			C.double(ceWeight),
+			C.double(anchorKLWeight),
+			f64Ptr(dLogits),
+			&raw,
+		)
+	})
+	if err != nil {
+		return nil, DepthDistillationResult{}, err
+	}
+	return dLogits, DepthDistillationResult{
+		KLLoss:                  float64(raw.kl_loss),
+		CELoss:                  float64(raw.ce_loss),
+		AnchorKLLoss:            float64(raw.anchor_kl_loss),
+		TotalLoss:               float64(raw.total_loss),
+		SelfSpecAcceptProb:      float64(raw.self_spec_accept_prob),
+		StudentDepth:            uint32(raw.student_depth),
+		TeacherDepth:            uint32(raw.teacher_depth),
+		TeacherStudentTop1Match: raw.teacher_student_top1_match != 0,
 	}, nil
 }

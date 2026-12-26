@@ -1,8 +1,10 @@
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use synop_nn::{
-    ConditionedDiTBlock, ConditionedDiTConfig, DFlashBlockDiffusionDrafter,
+    dloop_stage_confidence as rust_dloop_stage_confidence, ConditionedDiTBlock,
+    ConditionedDiTConfig, DFlashBlockDiffusionDrafter, DLoopConfidenceMetric,
     DSparkConfidenceDrafter, DiscreteDiffusionScheduler, DraftContext, MtpModuleChain,
     NoiseFlowScheduler, NoopParamOverlay, SpeculativeDrafter, SplitMix64,
     StaticVerificationScheduler,
@@ -302,4 +304,23 @@ impl PyDSparkConfidenceDrafter {
             .map_err(compute_err)?;
         draft_proposal_to_dict(py, prop)
     }
+}
+
+fn parse_dloop_confidence_metric(metric: &str) -> PyResult<DLoopConfidenceMetric> {
+    match metric.trim().to_ascii_lowercase().as_str() {
+        "sum_log_prob" | "sum-log-prob" | "sumlogprob" => Ok(DLoopConfidenceMetric::SumLogProb),
+        "mean_log_prob" | "mean-log-prob" | "meanlogprob" => Ok(DLoopConfidenceMetric::MeanLogProb),
+        "product_prob" | "product-prob" | "productprob" => Ok(DLoopConfidenceMetric::ProductProb),
+        other => Err(PyValueError::new_err(format!(
+            "unknown DLoop confidence metric '{other}' (expected 'sum_log_prob', 'mean_log_prob', or 'product_prob')"
+        ))),
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (probs, metric="sum_log_prob"))]
+pub(super) fn dloop_stage_confidence(probs: Vec<f32>, metric: &str) -> PyResult<f64> {
+    let parsed_metric = parse_dloop_confidence_metric(metric)?;
+    let score = rust_dloop_stage_confidence(&probs, parsed_metric).map_err(compute_err)?;
+    Ok(f64::from(score))
 }

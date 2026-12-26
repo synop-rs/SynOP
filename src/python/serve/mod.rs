@@ -120,6 +120,7 @@ pub fn register_serve_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> Py
     m.add_class::<PyServingEngine>()?;
     m.add_class::<PyComposableKvCache>()?;
     m.add_function(wrap_pyfunction!(composable_kv::list_serving_combinations, &m)?)?;
+    m.add_function(wrap_pyfunction!(composable_kv::recurrent_kv_effective_slots, &m)?)?;
     m.add_function(wrap_pyfunction!(apply_no_repeat_ngram, &m)?)?;
     m.add_function(wrap_pyfunction!(monotonic_now_ns, &m)?)?;
     m.add_function(wrap_pyfunction!(serve_enum_catalog, &m)?)?;

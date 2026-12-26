@@ -68,6 +68,14 @@ typedef struct SynopRewardTrainerHandle SynopRewardTrainerHandle;
 #define SYNOP_RL_SCORING_SPHERICAL 2u
 #define SYNOP_RL_SCORING_HYBRID    3u
 
+#define SYNOP_DISTILL_MODE_LADDER      0u
+#define SYNOP_DISTILL_MODE_TOP_TEACHER 1u
+
+#define SYNOP_DISTILL_DIV_FORWARD_KL     0u
+#define SYNOP_DISTILL_DIV_REVERSE_KL     1u
+#define SYNOP_DISTILL_DIV_JENSEN_SHANNON 2u
+#define SYNOP_DISTILL_DIV_SKEW_KL        3u
+
 /* C99 callback function pointer types for live RL adapters & trainers. */
 typedef void (*SynopRlDropFn)(void* user_data);
 
@@ -352,6 +360,22 @@ typedef struct SynopRlCalibratedLossResult {
 SYNOP_STATIC_ASSERT(
     sizeof(SynopRlCalibratedLossResult) == 80,
     "SynopRlCalibratedLossResult size"
+);
+
+typedef struct SynopDepthDistillationResult {
+    double kl_loss;
+    double ce_loss;
+    double anchor_kl_loss;
+    double total_loss;
+    double self_spec_accept_prob;
+    uint32_t student_depth;
+    uint32_t teacher_depth;
+    uint8_t teacher_student_top1_match;
+    uint8_t _pad[7];
+} SynopDepthDistillationResult;
+SYNOP_STATIC_ASSERT(
+    sizeof(SynopDepthDistillationResult) == 56,
+    "SynopDepthDistillationResult size"
 );
 
 /* 1. Advantages & Returns */
@@ -1157,6 +1181,26 @@ SynopStatus synop_rl_gspo_loss_masked(
     double clip_eps,
     float* out_grad_new,
     SynopRlPolicyLossSummary* out_summary
+);
+
+/* 12. Model-Agnostic Elastic Depth Distillation */
+SynopStatus synop_distill_depth_step(
+    const double* student_logits,
+    const double* teacher_logits,
+    const double* anchor_logits_or_null,
+    size_t vocab_size,
+    int64_t target_token_or_neg1,
+    uint32_t student_depth,
+    uint32_t teacher_depth,
+    uint32_t max_loops,
+    double temperature,
+    uint32_t mode_tag,
+    uint32_t divergence_tag,
+    double kl_weight,
+    double ce_weight,
+    double anchor_kl_weight,
+    double* out_d_student_logits_or_null,
+    SynopDepthDistillationResult* out_result
 );
 
 #ifdef __cplusplus

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <optional>
 #include <span>
@@ -59,6 +60,28 @@ struct CalibratedDecisionLossOutput {
 static_assert(
     sizeof(SynopRlCalibratedLossResult) == 80 && alignof(SynopRlCalibratedLossResult) == 8,
     "SynopRlCalibratedLossResult ABI layout mismatch"
+);
+
+enum class DepthDistillationMode : uint32_t {
+    Ladder = SYNOP_DISTILL_MODE_LADDER,
+    TopTeacher = SYNOP_DISTILL_MODE_TOP_TEACHER,
+};
+
+enum class DepthDistillationDivergence : uint32_t {
+    ForwardKl = SYNOP_DISTILL_DIV_FORWARD_KL,
+    ReverseKl = SYNOP_DISTILL_DIV_REVERSE_KL,
+    JensenShannon = SYNOP_DISTILL_DIV_JENSEN_SHANNON,
+    SkewKl = SYNOP_DISTILL_DIV_SKEW_KL,
+};
+
+struct DepthDistillationStepOutput {
+    SynopDepthDistillationResult summary{};
+    std::vector<double> d_student_logits;
+};
+
+static_assert(
+    sizeof(SynopDepthDistillationResult) == 56 && alignof(SynopDepthDistillationResult) == 8,
+    "SynopDepthDistillationResult ABI layout mismatch"
 );
 
 struct GaeResult {
@@ -5101,6 +5124,74 @@ template <typename LogProbFn, typename ValueFn, typename ApplyStepFn>
         return ErrorInfo::from_last_error(st);
     }
     return res;
+}
+
+// ============================================================================
+// 12. Model-Agnostic Elastic Depth Distillation
+// ============================================================================
+
+[[nodiscard]] inline Expected<DepthDistillationStepOutput> depth_distillation_step(
+    std::span<const double> student_logits,
+    std::span<const double> teacher_logits,
+    uint32_t student_depth,
+    uint32_t teacher_depth,
+    uint32_t max_loops = 4,
+    double temperature = 1.0,
+    DepthDistillationMode mode = DepthDistillationMode::Ladder,
+    DepthDistillationDivergence divergence = DepthDistillationDivergence::ForwardKl,
+    double kl_weight = 1.0,
+    double ce_weight = 0.0,
+    double anchor_kl_weight = 0.0,
+    std::span<const double> anchor_logits = {},
+    std::optional<size_t> target_token = std::nullopt
+) {
+    if (student_logits.size() != teacher_logits.size()) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "teacher_logits length must match student_logits length"
+        );
+    }
+    const double* anchor_ptr = nullptr;
+    if (!anchor_logits.empty()) {
+        if (anchor_logits.size() != student_logits.size()) {
+            return ErrorInfo::make(
+                SYNOP_ERR_INVALID_ARG,
+                "anchor_logits length must match student_logits length"
+            );
+        }
+        anchor_ptr = anchor_logits.data();
+    }
+    int64_t target_i64 = -1;
+    if (target_token.has_value()) {
+        if (target_token.value() > static_cast<size_t>((std::numeric_limits<int64_t>::max)())) {
+            return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "target_token exceeds INT64_MAX");
+        }
+        target_i64 = static_cast<int64_t>(target_token.value());
+    }
+    DepthDistillationStepOutput out{};
+    out.d_student_logits.resize(student_logits.size(), 0.0);
+    const SynopStatus st = synop_distill_depth_step(
+        student_logits.data(),
+        teacher_logits.data(),
+        anchor_ptr,
+        student_logits.size(),
+        target_i64,
+        student_depth,
+        teacher_depth,
+        max_loops,
+        temperature,
+        static_cast<uint32_t>(mode),
+        static_cast<uint32_t>(divergence),
+        kl_weight,
+        ce_weight,
+        anchor_kl_weight,
+        out.d_student_logits.data(),
+        &out.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
 }
 
 } // namespace synop::rl

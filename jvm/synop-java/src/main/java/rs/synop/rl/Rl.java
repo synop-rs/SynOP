@@ -6,6 +6,8 @@ import java.lang.foreign.ValueLayout;
 import java.util.List;
 import rs.synop.nativeabi.NativeCore;
 import rs.synop.nativeabi.NativeRl;
+import rs.synop.rl.RlEnums.DepthDistillationDivergence;
+import rs.synop.rl.RlEnums.DepthDistillationMode;
 import rs.synop.rl.RlEnums.DpoLossKind;
 import rs.synop.rl.RlEnums.KlEstimator;
 import rs.synop.rl.RlEnums.OpdDivergenceKind;
@@ -13,6 +15,8 @@ import rs.synop.rl.RlEnums.ProperScoringRule;
 import rs.synop.rl.RlStructs.AlignmentSpan;
 import rs.synop.rl.RlStructs.CalibratedDecisionLossOutput;
 import rs.synop.rl.RlStructs.CalibratedLossResult;
+import rs.synop.rl.RlStructs.DepthDistillationOutput;
+import rs.synop.rl.RlStructs.DepthDistillationResult;
 import rs.synop.rl.RlStructs.DiffusionDpoResult;
 import rs.synop.rl.RlStructs.DiffusionDpoSummary;
 import rs.synop.rl.RlStructs.GaeResult;
@@ -1188,6 +1192,113 @@ public final class Rl {
             return SynopResult.ok(new PolicyLossResult(
                     PolicyLossSummary.fromNative(outSum),
                     totalLen == 0L ? new float[0] : outGrads.toArray(ValueLayout.JAVA_FLOAT)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    // =========================================================================
+    // 12. Model-Agnostic Elastic Depth Distillation
+    // =========================================================================
+
+    public static SynopResult<DepthDistillationOutput> distillDepthStep(
+            double[] studentLogits,
+            double[] teacherLogits,
+            double[] anchorLogits,
+            long targetTokenOrNeg1,
+            int studentDepth,
+            int teacherDepth,
+            int maxLoops,
+            double temperature,
+            DepthDistillationMode mode,
+            DepthDistillationDivergence divergence,
+            double klWeight,
+            double ceWeight,
+            double anchorKlWeight) {
+        return distillDepthStep(
+                studentLogits,
+                teacherLogits,
+                anchorLogits,
+                targetTokenOrNeg1,
+                studentDepth,
+                teacherDepth,
+                maxLoops,
+                temperature,
+                mode,
+                divergence,
+                klWeight,
+                ceWeight,
+                anchorKlWeight,
+                true);
+    }
+
+    public static SynopResult<DepthDistillationOutput> distillDepthStep(
+            double[] studentLogits,
+            double[] teacherLogits,
+            double[] anchorLogits,
+            long targetTokenOrNeg1,
+            int studentDepth,
+            int teacherDepth,
+            int maxLoops,
+            double temperature,
+            DepthDistillationMode mode,
+            DepthDistillationDivergence divergence,
+            double klWeight,
+            double ceWeight,
+            double anchorKlWeight,
+            boolean computeGradients) {
+        if (mode == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "mode is null");
+        }
+        if (divergence == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "divergence is null");
+        }
+        if (studentLogits != null && teacherLogits != null
+                && studentLogits.length != teacherLogits.length) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "teacherLogits length must match studentLogits length");
+        }
+        if (studentLogits != null && anchorLogits != null
+                && anchorLogits.length != studentLogits.length) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "anchorLogits length must match studentLogits length");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long vocab = studentLogits == null ? 0L : studentLogits.length;
+            MemorySegment sSeg = allocDoubles(arena, studentLogits);
+            MemorySegment tSeg = allocDoubles(arena, teacherLogits);
+            MemorySegment aSeg = allocDoubles(arena, anchorLogits);
+            MemorySegment outGrads = (computeGradients && vocab > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, vocab)
+                    : MemorySegment.NULL;
+            MemorySegment outRes = arena.allocate(NativeRl.DEPTH_DISTILLATION_RESULT_LAYOUT);
+            int status = (int) NativeRl.SYNOP_DISTILL_DEPTH_STEP.invokeExact(
+                    sSeg,
+                    tSeg,
+                    aSeg,
+                    vocab,
+                    targetTokenOrNeg1,
+                    studentDepth,
+                    teacherDepth,
+                    maxLoops,
+                    temperature,
+                    mode.code(),
+                    divergence.code(),
+                    klWeight,
+                    ceWeight,
+                    anchorKlWeight,
+                    outGrads,
+                    outRes);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new DepthDistillationOutput(
+                    DepthDistillationResult.fromNative(outRes),
+                    (computeGradients && vocab > 0L)
+                            ? outGrads.toArray(ValueLayout.JAVA_DOUBLE)
+                            : new double[0]));
         } catch (Throwable t) {
             throw NativeCore.wrapThrowable(t);
         }

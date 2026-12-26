@@ -323,3 +323,170 @@ func GroupInt4Linear(x, qweight, scales, qzeros *Tensor, groupSize int, bias *Te
 	}
 	return wrapTensor(rawOut), nil
 }
+
+// GatedDeltaProductRecurrence executes the Householder-product Gated DeltaProduct (GDP)
+// recurrence with n_h >= 1 reflections per token.
+//
+// Shapes:
+//   - q: [B, S, H_k, D_k]
+//   - k: [B, S, n_h, H_k, D_k]
+//   - v: [B, S, n_h, H_v, D_v]
+//   - a: [B, S, H_v]
+//   - b: [B, S, n_h, H_v]
+//   - aLog: [H_v]
+//   - dtBias: [H_v]
+//   - stateInOut: [B, H_v, D_k, D_v] (mutated in place; must not alias any input tensor)
+//
+// Returns the recurrence output tensor of shape [B, S, H_v, D_v].
+func GatedDeltaProductRecurrence(
+	q, k, v, a, b, aLog, dtBias *Tensor,
+	allowNegEigval bool,
+	stateInOut *Tensor,
+) (*Tensor, error) {
+	hq, err := q.handle()
+	if err != nil {
+		return nil, err
+	}
+	hk, err := k.handle()
+	if err != nil {
+		return nil, err
+	}
+	hv, err := v.handle()
+	if err != nil {
+		return nil, err
+	}
+	ha, err := a.handle()
+	if err != nil {
+		return nil, err
+	}
+	hb, err := b.handle()
+	if err != nil {
+		return nil, err
+	}
+	halog, err := aLog.handle()
+	if err != nil {
+		return nil, err
+	}
+	hdt, err := dtBias.handle()
+	if err != nil {
+		return nil, err
+	}
+	hstate, err := stateInOut.handle()
+	if err != nil {
+		return nil, err
+	}
+	defer runtime.KeepAlive(q)
+	defer runtime.KeepAlive(k)
+	defer runtime.KeepAlive(v)
+	defer runtime.KeepAlive(a)
+	defer runtime.KeepAlive(b)
+	defer runtime.KeepAlive(aLog)
+	defer runtime.KeepAlive(dtBias)
+	defer runtime.KeepAlive(stateInOut)
+
+	var allowNeg C.uint8_t
+	if allowNegEigval {
+		allowNeg = 1
+	}
+
+	var rawOut *C.SynopTensorHandle
+	err = checkFFI(func() C.SynopStatus {
+		return C.synop_compute_gated_deltaproduct_recurrence(
+			hq,
+			hk,
+			hv,
+			ha,
+			hb,
+			halog,
+			hdt,
+			allowNeg,
+			hstate,
+			&rawOut,
+		)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return wrapTensor(rawOut), nil
+}
+
+// AdalnRmsnorm computes AdaLN-modulated RMSNorm:
+// `y = (x * rsqrt(mean(x^2, -1) + eps) * weight) * (1.0 + scale) + shift`.
+func AdalnRmsnorm(x, weight, scale, shift *Tensor, eps float32) (*Tensor, error) {
+	hx, err := x.handle()
+	if err != nil {
+		return nil, err
+	}
+	hw, err := weight.handle()
+	if err != nil {
+		return nil, err
+	}
+	hscale, err := scale.handle()
+	if err != nil {
+		return nil, err
+	}
+	hshift, err := shift.handle()
+	if err != nil {
+		return nil, err
+	}
+	defer runtime.KeepAlive(x)
+	defer runtime.KeepAlive(weight)
+	defer runtime.KeepAlive(scale)
+	defer runtime.KeepAlive(shift)
+
+	var rawOut *C.SynopTensorHandle
+	err = checkFFI(func() C.SynopStatus {
+		return C.synop_compute_adaln_rmsnorm(
+			hx,
+			hw,
+			hscale,
+			hshift,
+			C.float(eps),
+			&rawOut,
+		)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return wrapTensor(rawOut), nil
+}
+
+// AdaptiveDeltaStateUpdate computes the adaptive-delta gated state update:
+// `out = state + sigmoid(gateLogits) * softplus(baseAlphaRaw) * (proposal - state)`.
+func AdaptiveDeltaStateUpdate(state, proposal, gateLogits, baseAlphaRaw *Tensor) (*Tensor, error) {
+	hs, err := state.handle()
+	if err != nil {
+		return nil, err
+	}
+	hp, err := proposal.handle()
+	if err != nil {
+		return nil, err
+	}
+	hg, err := gateLogits.handle()
+	if err != nil {
+		return nil, err
+	}
+	ha, err := baseAlphaRaw.handle()
+	if err != nil {
+		return nil, err
+	}
+	defer runtime.KeepAlive(state)
+	defer runtime.KeepAlive(proposal)
+	defer runtime.KeepAlive(gateLogits)
+	defer runtime.KeepAlive(baseAlphaRaw)
+
+	var rawOut *C.SynopTensorHandle
+	err = checkFFI(func() C.SynopStatus {
+		return C.synop_compute_adaptive_delta_state_update(
+			hs,
+			hp,
+			hg,
+			ha,
+			&rawOut,
+		)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return wrapTensor(rawOut), nil
+}

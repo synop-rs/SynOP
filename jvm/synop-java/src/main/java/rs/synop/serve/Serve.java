@@ -313,4 +313,30 @@ public final class Serve {
             throw NativeCore.wrapThrowable(t);
         }
     }
+
+    public static SynopResult<Long> recurrentKvEffectiveSlots(
+            RecurrentKvCacheMode mode,
+            long maxLoops) {
+        if (mode == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "mode is null");
+        }
+        return recurrentKvEffectiveSlots(mode.code(), maxLoops);
+    }
+
+    public static SynopResult<Long> recurrentKvEffectiveSlots(int modeTag, long maxLoops) {
+        if (maxLoops < 0L) {
+            return SynopResult.err(SynopStatus.ERR_INVALID_ARG, "maxLoops must be non-negative");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outSlots = arena.allocate(ValueLayout.JAVA_LONG);
+            int status = (int) NativeServe.SYNOP_SERVE_RECURRENT_KV_EFFECTIVE_SLOTS.invokeExact(
+                    modeTag, maxLoops, outSlots);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(outSlots.get(ValueLayout.JAVA_LONG, 0L));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
 }

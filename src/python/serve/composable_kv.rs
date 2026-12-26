@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use synop_compute::ComputeContext;
-use synop_serve::{ComposableKvCache, ServingComboSpec};
+use synop_serve::{ComposableKvCache, RecurrentKvCacheMode, ServingComboSpec};
 
 use crate::python::{ctx_for_py_device, PyTensor};
 
@@ -15,6 +15,12 @@ use super::serve_err;
 #[pyfunction]
 pub(super) fn list_serving_combinations() -> Vec<(&'static str, &'static str)> {
     ServingComboSpec::all_supported_presets()
+}
+
+#[pyfunction]
+pub(super) fn recurrent_kv_effective_slots(mode: &str, max_loops: usize) -> PyResult<usize> {
+    let parsed = RecurrentKvCacheMode::from_str_name(mode).map_err(serve_err)?;
+    Ok(parsed.effective_loop_slots(max_loops))
 }
 
 /// Model-agnostic composable KV cache pairing any `(AttentionExecutionMode, KvCompressionCodec)`.

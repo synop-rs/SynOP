@@ -191,8 +191,9 @@ pub use ops::{
     sdpa_bwd, sdpa_cached, softmax, softmax_bwd, swiglu, swiglu_bwd, transpose_12, zero_f32,
 };
 pub use hybrid_ops::{
-    causal_conv1d_silu, embedding_gather_f32, gated_deltanet_recurrence, partial_mrope,
-    rmsnorm_gated, rmsnorm_zero_centered,
+    adaln_rmsnorm, adaptive_delta_state_update, causal_conv1d_silu, embedding_gather_f32,
+    gated_deltanet_recurrence, gated_deltaproduct_recurrence, partial_mrope, rmsnorm_gated,
+    rmsnorm_zero_centered,
 };
 pub use kv_compress_ops::{
     compute_head_retrieval_scores, gather_kv_by_head_indices, obs_window_attn_scores,

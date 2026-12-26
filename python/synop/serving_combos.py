@@ -17,6 +17,10 @@ ComposableKvCache = _serve.ComposableKvCache
 list_serving_combinations = _serve.list_serving_combinations
 
 
+def recurrent_kv_effective_slots(mode: str, max_loops: int) -> int:
+    return int(_serve.recurrent_kv_effective_slots(mode, int(max_loops)))
+
+
 def turboquant_quantize_kv(
     k_new: _CoreTensor,
     v_new: _CoreTensor,
@@ -203,6 +207,41 @@ def gated_deltanet_recurrence(
     return _compute.gated_deltanet_recurrence(q, k, v, a, b, a_log, dt_bias, state)
 
 
+def gated_deltaproduct_recurrence(
+    q: _CoreTensor,
+    k: _CoreTensor,
+    v: _CoreTensor,
+    a: _CoreTensor,
+    b: _CoreTensor,
+    a_log: _CoreTensor,
+    dt_bias: _CoreTensor,
+    state: _CoreTensor,
+    allow_neg_eigval: bool = True,
+) -> _CoreTensor:
+    return _compute.gated_deltaproduct_recurrence(
+        q, k, v, a, b, a_log, dt_bias, state, allow_neg_eigval=bool(allow_neg_eigval)
+    )
+
+
+def adaln_rmsnorm(
+    x: _CoreTensor,
+    weight: _CoreTensor,
+    scale: _CoreTensor,
+    shift: _CoreTensor,
+    eps: float = 1e-5,
+) -> _CoreTensor:
+    return _compute.adaln_rmsnorm(x, weight, scale, shift, eps=float(eps))
+
+
+def adaptive_delta_state_update(
+    state: _CoreTensor,
+    proposal: _CoreTensor,
+    gate_logits: _CoreTensor,
+    base_alpha_raw: _CoreTensor,
+) -> _CoreTensor:
+    return _compute.adaptive_delta_state_update(state, proposal, gate_logits, base_alpha_raw)
+
+
 def embedding_gather_f32(table: _CoreTensor, ids: _CoreTensor) -> _CoreTensor:
     return _compute.embedding_gather_f32(table, ids)
 
@@ -210,6 +249,7 @@ def embedding_gather_f32(table: _CoreTensor, ids: _CoreTensor) -> _CoreTensor:
 __all__ = [
     "ComposableKvCache",
     "list_serving_combinations",
+    "recurrent_kv_effective_slots",
     "turboquant_quantize_kv",
     "turboquant_dequantize_kv",
     "turboquant_flash_attention",
@@ -220,8 +260,11 @@ __all__ = [
     "turboquant_paged_attention_splitk",
     "rmsnorm_zero_centered",
     "rmsnorm_gated",
+    "adaln_rmsnorm",
+    "adaptive_delta_state_update",
     "partial_mrope",
     "causal_conv1d_silu",
     "gated_deltanet_recurrence",
+    "gated_deltaproduct_recurrence",
     "embedding_gather_f32",
 ]

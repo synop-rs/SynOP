@@ -47,6 +47,14 @@ pub const SYNOP_RL_SCORING_BRIER: u32 = 1;
 pub const SYNOP_RL_SCORING_SPHERICAL: u32 = 2;
 pub const SYNOP_RL_SCORING_HYBRID: u32 = 3;
 
+pub const SYNOP_DISTILL_MODE_LADDER: u32 = 0;
+pub const SYNOP_DISTILL_MODE_TOP_TEACHER: u32 = 1;
+
+pub const SYNOP_DISTILL_DIV_FORWARD_KL: u32 = 0;
+pub const SYNOP_DISTILL_DIV_REVERSE_KL: u32 = 1;
+pub const SYNOP_DISTILL_DIV_JENSEN_SHANNON: u32 = 2;
+pub const SYNOP_DISTILL_DIV_SKEW_KL: u32 = 3;
+
 pub(super) const DEFAULT_MAX_RESPONSE_LEN: usize = 256;
 pub(super) const HARD_MAX_RESPONSE_LEN: usize = 1_048_576;
 
@@ -462,6 +470,21 @@ pub struct SynopRlCalibratedLossResult {
     pub _pad0: [u8; 7],
 }
 
+/// C99 POD output summary of `synop_distill_depth_step` (`56` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopDepthDistillationResult {
+    pub kl_loss: f64,
+    pub ce_loss: f64,
+    pub anchor_kl_loss: f64,
+    pub total_loss: f64,
+    pub self_spec_accept_prob: f64,
+    pub student_depth: u32,
+    pub teacher_depth: u32,
+    pub teacher_student_top1_match: u8,
+    pub _pad: [u8; 7],
+}
+
 const _: () = {
     assert!(core::mem::size_of::<SynopRlPolicyLossSummary>() == 48);
     assert!(core::mem::size_of::<SynopRlPreferenceLossSummary>() == 40);
@@ -483,6 +506,9 @@ const _: () = {
     assert!(core::mem::size_of::<SynopRlCalibratedLossResult>() == 80);
     assert!(core::mem::align_of::<SynopRlCalibratedLossResult>() == 8);
     assert!(!core::mem::needs_drop::<SynopRlCalibratedLossResult>());
+    assert!(core::mem::size_of::<SynopDepthDistillationResult>() == 56);
+    assert!(core::mem::align_of::<SynopDepthDistillationResult>() == 8);
+    assert!(!core::mem::needs_drop::<SynopDepthDistillationResult>());
 };
 
 pub(super) fn policy_to_summary(out: &PolicyLossOutput) -> SynopRlPolicyLossSummary {

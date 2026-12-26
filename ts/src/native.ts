@@ -2336,6 +2336,23 @@ export interface NativeGroupInt4PackResult {
   qzeros: NativeTensorHandle | null;
 }
 
+export interface NativeGatedDeltaProductOutput {
+  out: NativeTensorHandle;
+  state: NativeTensorHandle;
+}
+
+export interface DepthDistillationStepResult {
+  studentDepth: number;
+  teacherDepth: number;
+  klLoss: number;
+  ceLoss: number;
+  anchorKlLoss: number;
+  totalLoss: number;
+  teacherStudentTop1Match: boolean;
+  selfSpecAcceptProb: number;
+  dStudentLogits: number[];
+}
+
 export interface DecisionScoreInfo {
   bestIndex: number;
   probabilities: number[];
@@ -2736,6 +2753,30 @@ export interface SynopNativeAddon
     groupSize: number,
     qzeros?: NativeTensorHandle | null,
     bias?: NativeTensorHandle | null,
+  ): NativeTensorHandle;
+  computeGatedDeltaProductRecurrence(
+    q: NativeTensorHandle,
+    k: NativeTensorHandle,
+    v: NativeTensorHandle,
+    a: NativeTensorHandle,
+    b: NativeTensorHandle,
+    aLog: NativeTensorHandle,
+    dtBias: NativeTensorHandle,
+    state: NativeTensorHandle,
+    allowNegEigval?: boolean | null,
+  ): NativeGatedDeltaProductOutput;
+  computeAdalnRmsnorm(
+    x: NativeTensorHandle,
+    weight: NativeTensorHandle,
+    scale: NativeTensorHandle,
+    shift: NativeTensorHandle,
+    eps?: number | null,
+  ): NativeTensorHandle;
+  computeAdaptiveDeltaStateUpdate(
+    state: NativeTensorHandle,
+    proposal: NativeTensorHandle,
+    gateLogits: NativeTensorHandle,
+    baseAlphaRaw: NativeTensorHandle,
   ): NativeTensorHandle;
   computeCrossEntropyFwdBwd(
     logits: NativeTensorHandle,
@@ -3224,6 +3265,7 @@ export interface SynopNativeAddon
     seed?: bigint | null,
   ) => NativeUnaryLayerHandle;
   nnBuildHelmertBasis(n: number): Float32Array;
+  nnDloopStageConfidence(probs: number[], metric?: string | null): number;
   NativeRaonHelmertRadialProjector: new (
     numBranches: number,
     eta?: number | null,
@@ -3925,6 +3967,7 @@ export interface SynopNativeAddon
     minMargin: number,
     maxNormalizedEntropy: number,
   ): EscalationGateResult;
+  serveRecurrentKvEffectiveSlots(mode: string, maxLoops: number): number;
 
   // Layer 6: synop-framework
   NativeTrainConfig: new (
@@ -3940,6 +3983,24 @@ export interface SynopNativeAddon
   ) => NativeTrainConfigHandle;
   NativeGradAccumController: new (accumSteps: number) => NativeGradAccumControllerHandle;
   frameworkClipGradNormL2(grads: Float32Array, maxNorm: number): ClipL2Result;
+  frameworkDepthLadderSchedule(maxLoops: number, mode?: string | null): number[][];
+  frameworkDepthDistillationStep(
+    studentLogits: number[],
+    teacherLogits: number[],
+    studentDepth?: number | null,
+    teacherDepth?: number | null,
+    maxLoops?: number | null,
+    temperature?: number | null,
+    mode?: string | null,
+    divergence?: string | null,
+    jsdBeta?: number | null,
+    skewAlpha?: number | null,
+    klWeight?: number | null,
+    ceWeight?: number | null,
+    anchorKlWeight?: number | null,
+    anchorLogits?: number[] | null,
+    targetToken?: number | null,
+  ): DepthDistillationStepResult;
   NativeInMemoryCheckpointStore: new () => NativeInMemoryCheckpointStoreHandle;
   NativeHistoryCallback: new () => NativeHistoryCallbackHandle;
   NativeCallbackChain: new () => NativeCallbackChainHandle;

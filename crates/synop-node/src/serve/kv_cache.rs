@@ -5,7 +5,8 @@ use napi_derive::napi;
 
 use synop_hal::DeviceHandle;
 use synop_serve::{
-    KvBlockQuantDesc, KvCacheManager, PagedKvPool, PrefixRadixCache, RequestId, SeqId,
+    KvBlockQuantDesc, KvCacheManager, PagedKvPool, PrefixRadixCache, RecurrentKvCacheMode,
+    RequestId, SeqId,
 };
 
 use crate::{NativeTensor, cpu_ctx};
@@ -310,4 +311,12 @@ impl NativeKvCacheManager {
             .ok_or_else(|| Error::new(Status::InvalidArg, "seqId must be > 0"))?;
         Ok(self.inner.free_sequence(sid).map_err(serve_err)? as u32)
     }
+}
+
+/// Computes the effective KV-cache loop slot count for `RecurrentKvCacheMode`
+/// (`'per_loop'` -> `max(maxLoops, 1)`, `'last_loop'` -> `1`).
+#[napi(js_name = "serveRecurrentKvEffectiveSlots")]
+pub fn serve_recurrent_kv_effective_slots(mode: String, max_loops: u32) -> Result<u32> {
+    let parsed = RecurrentKvCacheMode::from_str_name(&mode).map_err(serve_err)?;
+    Ok(parsed.effective_loop_slots(max_loops as usize) as u32)
 }

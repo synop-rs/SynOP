@@ -170,17 +170,17 @@ pub use scientific_seq::{
 };
 
 pub use diffusion_draft::{
+    SYNOP_NN_DLOOP_MEAN_LOG_PROB, SYNOP_NN_DLOOP_PRODUCT_PROB, SYNOP_NN_DLOOP_SUM_LOG_PROB,
     synop_nn_discrete_diffusion_corrupt, synop_nn_discrete_diffusion_elbo_loss,
     synop_nn_discrete_diffusion_gemma, synop_nn_discrete_diffusion_llada,
     synop_nn_discrete_diffusion_tidar, synop_nn_dit_block_forward, synop_nn_dit_block_new,
-    synop_nn_drafter_dflash_new, synop_nn_drafter_dspark_new, synop_nn_drafter_mtp_chain_new,
-    synop_nn_drafter_mtp_training_loss, synop_nn_drafter_propose, synop_nn_mtp_depth_head_new,
-    synop_nn_mtp_depth_head_step, synop_nn_noise_flow_add_noise,
+    synop_nn_dloop_stage_confidence, synop_nn_drafter_dflash_new, synop_nn_drafter_dspark_new,
+    synop_nn_drafter_mtp_chain_new, synop_nn_drafter_mtp_training_loss, synop_nn_drafter_propose,
+    synop_nn_mtp_depth_head_new, synop_nn_mtp_depth_head_step, synop_nn_noise_flow_add_noise,
     synop_nn_noise_flow_ddim_default, synop_nn_noise_flow_rectified_flow,
     synop_nn_noise_flow_sample_logit_normal, synop_nn_noise_flow_sinusoidal_embedding,
-    synop_nn_noise_flow_step, synop_nn_noise_flow_timesteps,
-    synop_nn_verify_scheduler_choose_len, synop_nn_verify_scheduler_new,
-    synop_nn_verify_scheduler_should_stop,
+    synop_nn_noise_flow_step, synop_nn_noise_flow_timesteps, synop_nn_verify_scheduler_choose_len,
+    synop_nn_verify_scheduler_new, synop_nn_verify_scheduler_should_stop,
 };
 
 pub use gnn::{

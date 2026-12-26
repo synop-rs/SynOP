@@ -430,3 +430,69 @@ func (r *DecodeGraphBucketRunner) Close() error {
 	C.synop_serve_decode_bucket_runner_free(ptr)
 	return nil
 }
+
+// DLoopConfidenceMetric selects how NAVER DLoop aggregates drafted token
+// probabilities into a single stage confidence score.
+type DLoopConfidenceMetric uint32
+
+const (
+	DLoopSumLogProb  DLoopConfidenceMetric = C.SYNOP_NN_DLOOP_SUM_LOG_PROB
+	DLoopMeanLogProb DLoopConfidenceMetric = C.SYNOP_NN_DLOOP_MEAN_LOG_PROB
+	DLoopProductProb DLoopConfidenceMetric = C.SYNOP_NN_DLOOP_PRODUCT_PROB
+)
+
+// DLoopStageConfidence computes the NAVER DLoop stage confidence over drafted
+// token probabilities probs using the specified aggregation metric.
+func DLoopStageConfidence(probs []float32, metric DLoopConfidenceMetric) (float32, error) {
+	if len(probs) == 0 {
+		return 0, &Error{
+			Status:  StatusInvalidArg,
+			Message: "dloop_stage_confidence requires non-empty probs",
+		}
+	}
+	var score C.float
+	err := checkFFI(func() C.SynopStatus {
+		return C.synop_nn_dloop_stage_confidence(
+			f32Ptr(probs),
+			C.size_t(len(probs)),
+			C.uint32_t(metric),
+			&score,
+		)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return float32(score), nil
+}
+
+// RecurrentKvCacheMode selects the KV-cache slot policy for recurrent or
+// elastic-depth transformer layers (e.g., Dory 2.0 LastLoop vs PerLoop).
+type RecurrentKvCacheMode uint32
+
+const (
+	RecurrentKvPerLoop  RecurrentKvCacheMode = C.SYNOP_SERVE_RECURRENT_KV_PER_LOOP
+	RecurrentKvLastLoop RecurrentKvCacheMode = C.SYNOP_SERVE_RECURRENT_KV_LAST_LOOP
+)
+
+// RecurrentKvEffectiveSlots resolves the effective KV-cache loop slot count
+// for mode given maxLoops >= 1.
+func RecurrentKvEffectiveSlots(mode RecurrentKvCacheMode, maxLoops int) (int, error) {
+	if maxLoops < 0 {
+		return 0, &Error{
+			Status:  StatusInvalidArg,
+			Message: fmt.Sprintf("recurrent_kv_effective_slots requires maxLoops >= 1, got %d", maxLoops),
+		}
+	}
+	var outSlots C.size_t
+	err := checkFFI(func() C.SynopStatus {
+		return C.synop_serve_recurrent_kv_effective_slots(
+			C.uint32_t(mode),
+			C.size_t(maxLoops),
+			&outSlots,
+		)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(outSlots), nil
+}

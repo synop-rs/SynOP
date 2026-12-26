@@ -2239,5 +2239,17 @@ namespace SynOP.Native
         [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern uint synop_nn_ipa_forward(
             IntPtr handle, IntPtr s, IntPtr z, IntPtr quats, IntPtr trans, IntPtr* outY);
+
+        // ============================================================================
+        // 13. NAVER DLoop Confidence-Gated Speculative Drafting
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_nn_dloop_stage_confidence(
+            float* probs,
+            nuint count,
+            uint metricTag,
+            float* outScore
+        );
     }
 }

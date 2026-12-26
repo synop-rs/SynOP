@@ -429,8 +429,8 @@ func TestSafetyTypesAndNumericStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClipAndVerifyGrads: %v", err)
 	}
-	if !almostEqualF32(totalNorm, 5.0, 1e-4) {
-		t.Fatalf("ClipAndVerifyGrads totalNorm = %v, want 5.0", totalNorm)
+	if !almostEqualF32(totalNorm, 1.0, 1e-4) {
+		t.Fatalf("ClipAndVerifyGrads totalNorm = %v, want 1.0", totalNorm)
 	}
 	gClipped, err := g.ToFloat32()
 	if err != nil {
@@ -1172,5 +1172,433 @@ func TestTranslateCentralHub(t *testing.T) {
 	kwProj, err := KwargThroughHubJSON("pytorch", "synop::op::softmax", "dim", "jax_flax_linen")
 	if err != nil || !strings.Contains(kwProj, `"target_kwarg":"axis"`) {
 		t.Fatalf("KwargThroughHubJSON = (%q, %v)", kwProj, err)
+	}
+}
+
+func TestDory2AndDLoopPrimitives(t *testing.T) {
+	// 1. GatedDeltaProductRecurrence (n_h=3, GVA H_v=4, H_k=2, D_k=4, D_v=2, allowNegEigval=true & false)
+	const (
+		gdpB  int64 = 1
+		gdpS  int64 = 2
+		gdpNh int64 = 3
+		gdpHk int64 = 2
+		gdpHv int64 = 4
+		gdpDk int64 = 4
+		gdpDv int64 = 2
+	)
+	qData := make([]float32, gdpB*gdpS*gdpHk*gdpDk)
+	for i := range qData {
+		qData[i] = 0.25 * float32(i+1)
+	}
+	kData := make([]float32, gdpB*gdpS*gdpNh*gdpHk*gdpDk)
+	for i := range kData {
+		kData[i] = 0.15 * float32((i%7)-3)
+	}
+	vData := make([]float32, gdpB*gdpS*gdpNh*gdpHv*gdpDv)
+	for i := range vData {
+		vData[i] = 0.20 * float32((i%5)-2)
+	}
+	aData := make([]float32, gdpB*gdpS*gdpHv)
+	for i := range aData {
+		aData[i] = 0.1*float32((i%4)-2) + 0.05
+	}
+	bData := make([]float32, gdpB*gdpS*gdpNh*gdpHv)
+	for i := range bData {
+		bData[i] = -0.4 + 0.08*float32(i)
+	}
+	aLogData := []float32{-0.5, -0.3, -0.4, -0.2}
+	dtBiasData := []float32{0.05, -0.05, 0.02, -0.02}
+
+	tQ, err := NewTensorFromFloat32(qData, []int64{gdpB, gdpS, gdpHk, gdpDk})
+	if err != nil {
+		t.Fatalf("NewTensorFromFloat32(q): %v", err)
+	}
+	defer tQ.Close()
+	tK, err := NewTensorFromFloat32(kData, []int64{gdpB, gdpS, gdpNh, gdpHk, gdpDk})
+	if err != nil {
+		t.Fatalf("NewTensorFromFloat32(k): %v", err)
+	}
+	defer tK.Close()
+	tV, err := NewTensorFromFloat32(vData, []int64{gdpB, gdpS, gdpNh, gdpHv, gdpDv})
+	if err != nil {
+		t.Fatalf("NewTensorFromFloat32(v): %v", err)
+	}
+	defer tV.Close()
+	tA, err := NewTensorFromFloat32(aData, []int64{gdpB, gdpS, gdpHv})
+	if err != nil {
+		t.Fatalf("NewTensorFromFloat32(a): %v", err)
+	}
+	defer tA.Close()
+	tB, err := NewTensorFromFloat32(bData, []int64{gdpB, gdpS, gdpNh, gdpHv})
+	if err != nil {
+		t.Fatalf("NewTensorFromFloat32(b): %v", err)
+	}
+	defer tB.Close()
+	tALog, err := NewTensorFromFloat32(aLogData, []int64{gdpHv})
+	if err != nil {
+		t.Fatalf("NewTensorFromFloat32(aLog): %v", err)
+	}
+	defer tALog.Close()
+	tDtBias, err := NewTensorFromFloat32(dtBiasData, []int64{gdpHv})
+	if err != nil {
+		t.Fatalf("NewTensorFromFloat32(dtBias): %v", err)
+	}
+	defer tDtBias.Close()
+
+	statePos, err := Zeros([]int64{gdpB, gdpHv, gdpDk, gdpDv})
+	if err != nil {
+		t.Fatalf("Zeros(statePos): %v", err)
+	}
+	defer statePos.Close()
+	stateNeg, err := Zeros([]int64{gdpB, gdpHv, gdpDk, gdpDv})
+	if err != nil {
+		t.Fatalf("Zeros(stateNeg): %v", err)
+	}
+	defer stateNeg.Close()
+
+	yPosT, err := GatedDeltaProductRecurrence(tQ, tK, tV, tA, tB, tALog, tDtBias, false, statePos)
+	if err != nil {
+		t.Fatalf("GatedDeltaProductRecurrence(allowNegEigval=false): %v", err)
+	}
+	defer yPosT.Close()
+	yNegT, err := GatedDeltaProductRecurrence(tQ, tK, tV, tA, tB, tALog, tDtBias, true, stateNeg)
+	if err != nil {
+		t.Fatalf("GatedDeltaProductRecurrence(allowNegEigval=true): %v", err)
+	}
+	defer yNegT.Close()
+
+	yPos, err := yPosT.ToFloat32()
+	if err != nil {
+		t.Fatalf("yPosT.ToFloat32: %v", err)
+	}
+	yNeg, err := yNegT.ToFloat32()
+	if err != nil {
+		t.Fatalf("yNegT.ToFloat32: %v", err)
+	}
+	sNeg, err := stateNeg.ToFloat32()
+	if err != nil {
+		t.Fatalf("stateNeg.ToFloat32: %v", err)
+	}
+	wantOutLen := int(gdpB * gdpS * gdpHv * gdpDv)
+	if len(yPos) != wantOutLen || len(yNeg) != wantOutLen {
+		t.Fatalf("GDP output lengths = (%d, %d), want %d", len(yPos), len(yNeg), wantOutLen)
+	}
+	eigvalDiff := false
+	for i := range yNeg {
+		if math.IsNaN(float64(yPos[i])) || math.IsInf(float64(yPos[i]), 0) ||
+			math.IsNaN(float64(yNeg[i])) || math.IsInf(float64(yNeg[i]), 0) {
+			t.Fatalf("non-finite GDP output at %d: pos=%v neg=%v", i, yPos[i], yNeg[i])
+		}
+		if math.Abs(float64(yPos[i]-yNeg[i])) > 1e-5 {
+			eigvalDiff = true
+		}
+	}
+	if !eigvalDiff {
+		t.Fatalf("expected allowNegEigval=true to differ from false: pos=%v neg=%v", yPos, yNeg)
+	}
+	stateMutated := false
+	for i, sv := range sNeg {
+		if math.IsNaN(float64(sv)) || math.IsInf(float64(sv), 0) {
+			t.Fatalf("non-finite GDP state at %d: %v", i, sv)
+		}
+		if math.Abs(float64(sv)) > 1e-6 {
+			stateMutated = true
+		}
+	}
+	if !stateMutated {
+		t.Fatalf("expected GDP stateInOut to be mutated in place, got %v", sNeg)
+	}
+	if _, err := GatedDeltaProductRecurrence(tQ, tK, tV, tA, tB, tALog, tDtBias, true, tQ); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("aliased stateInOut err = %v, want ErrInvalidArg", err)
+	}
+
+	// 2. AdalnRmsnorm (identity when scale=0, shift=0 + nonzero modulation)
+	adalnXData := []float32{1.0, -2.0, 3.0, -4.0, 0.5, 1.5, -0.5, 2.5}
+	adalnWData := []float32{1.0, 0.5, 1.5, 2.0}
+	adalnZeroData := []float32{0.0, 0.0, 0.0, 0.0}
+	adalnScaleData := []float32{0.2, -0.1, 0.5, 0.0}
+	adalnShiftData := []float32{0.1, -0.2, 0.3, -0.4}
+	const adalnEps = float32(1e-6)
+
+	tAx, _ := NewTensorFromFloat32(adalnXData, []int64{2, 4})
+	defer tAx.Close()
+	tAw, _ := NewTensorFromFloat32(adalnWData, []int64{4})
+	defer tAw.Close()
+	tAz, _ := NewTensorFromFloat32(adalnZeroData, []int64{4})
+	defer tAz.Close()
+	tAsc, _ := NewTensorFromFloat32(adalnScaleData, []int64{4})
+	defer tAsc.Close()
+	tAsh, _ := NewTensorFromFloat32(adalnShiftData, []int64{4})
+	defer tAsh.Close()
+
+	yIdT, err := AdalnRmsnorm(tAx, tAw, tAz, tAz, adalnEps)
+	if err != nil {
+		t.Fatalf("AdalnRmsnorm(identity): %v", err)
+	}
+	defer yIdT.Close()
+	yModT, err := AdalnRmsnorm(tAx, tAw, tAsc, tAsh, adalnEps)
+	if err != nil {
+		t.Fatalf("AdalnRmsnorm(modulated): %v", err)
+	}
+	defer yModT.Close()
+
+	yId, _ := yIdT.ToFloat32()
+	yMod, _ := yModT.ToFloat32()
+	for r := 0; r < 2; r++ {
+		var sqSum float64
+		for c := 0; c < 4; c++ {
+			v := float64(adalnXData[r*4+c])
+			sqSum += v * v
+		}
+		invRms := 1.0 / math.Sqrt(sqSum/4.0+float64(adalnEps))
+		for c := 0; c < 4; c++ {
+			idx := r*4 + c
+			wantRms := float32(float64(adalnXData[idx]) * invRms * float64(adalnWData[c]))
+			if !almostEqualF32(yId[idx], wantRms, 1e-5) {
+				t.Fatalf("AdalnRmsnorm identity[%d] = %v, want %v", idx, yId[idx], wantRms)
+			}
+			wantMod := wantRms*(1.0+adalnScaleData[c]) + adalnShiftData[c]
+			if !almostEqualF32(yMod[idx], wantMod, 1e-5) {
+				t.Fatalf("AdalnRmsnorm modulated[%d] = %v, want %v", idx, yMod[idx], wantMod)
+			}
+		}
+	}
+	if _, err := AdalnRmsnorm(tAx, tAw, tAz, tAz, float32(math.NaN())); !errors.Is(err, ErrNonFinite) {
+		t.Fatalf("AdalnRmsnorm(NaN eps) err = %v, want ErrNonFinite", err)
+	}
+	if _, err := AdalnRmsnorm(tAx, tAw, tAz, tAz, -1e-5); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("AdalnRmsnorm(negative eps) err = %v, want ErrInvalidArg", err)
+	}
+
+	// 3. AdaptiveDeltaStateUpdate (exact closed-form state + sigmoid(g) * softplus(a) * (proposal - state))
+	adState := []float32{1.0, -0.5, 2.0, 0.25, -1.0, 0.75}
+	adProp := []float32{3.0, 1.5, -2.0, 2.25, 1.0, -0.25}
+	adGate := []float32{0.0, 1.0}
+	adAlpha := []float32{0.5, -0.25, 1.2}
+
+	tAdState, _ := NewTensorFromFloat32(adState, []int64{2, 3})
+	defer tAdState.Close()
+	tAdProp, _ := NewTensorFromFloat32(adProp, []int64{2, 3})
+	defer tAdProp.Close()
+	tAdGate, _ := NewTensorFromFloat32(adGate, []int64{2, 1})
+	defer tAdGate.Close()
+	tAdAlpha, _ := NewTensorFromFloat32(adAlpha, []int64{3})
+	defer tAdAlpha.Close()
+
+	adOutT, err := AdaptiveDeltaStateUpdate(tAdState, tAdProp, tAdGate, tAdAlpha)
+	if err != nil {
+		t.Fatalf("AdaptiveDeltaStateUpdate: %v", err)
+	}
+	defer adOutT.Close()
+	adOut, _ := adOutT.ToFloat32()
+	for r, gv := range adGate {
+		sig := 1.0 / (1.0 + math.Exp(-float64(gv)))
+		for c, av := range adAlpha {
+			idx := r*3 + c
+			sp := math.Log1p(math.Exp(float64(av)))
+			want := float32(float64(adState[idx]) + sig*sp*float64(adProp[idx]-adState[idx]))
+			if !almostEqualF32(adOut[idx], want, 1e-5) {
+				t.Fatalf("AdaptiveDeltaStateUpdate[%d] = %v, want %v", idx, adOut[idx], want)
+			}
+		}
+	}
+
+	// 4. DLoopStageConfidence (SumLogProb, MeanLogProb, ProductProb + empty rejection)
+	dloopProbs := []float32{0.9, 0.8, 0.5}
+	wantSum := float32(math.Log(0.9) + math.Log(0.8) + math.Log(0.5))
+	wantMean := wantSum / 3.0
+	wantProd := float32(0.9 * 0.8 * 0.5)
+
+	sumScore, err := DLoopStageConfidence(dloopProbs, DLoopSumLogProb)
+	if err != nil || !almostEqualF32(sumScore, wantSum, 1e-5) {
+		t.Fatalf("DLoopStageConfidence(SumLogProb) = (%v, %v), want %v", sumScore, err, wantSum)
+	}
+	meanScore, err := DLoopStageConfidence(dloopProbs, DLoopMeanLogProb)
+	if err != nil || !almostEqualF32(meanScore, wantMean, 1e-5) {
+		t.Fatalf("DLoopStageConfidence(MeanLogProb) = (%v, %v), want %v", meanScore, err, wantMean)
+	}
+	prodScore, err := DLoopStageConfidence(dloopProbs, DLoopProductProb)
+	if err != nil || !almostEqualF32(prodScore, wantProd, 1e-5) {
+		t.Fatalf("DLoopStageConfidence(ProductProb) = (%v, %v), want %v", prodScore, err, wantProd)
+	}
+	if _, err := DLoopStageConfidence([]float32{}, DLoopSumLogProb); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("DLoopStageConfidence(empty) err = %v, want ErrInvalidArg", err)
+	}
+	if _, err := DLoopStageConfidence(nil, DLoopSumLogProb); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("DLoopStageConfidence(nil) err = %v, want ErrInvalidArg", err)
+	}
+	if _, err := DLoopStageConfidence(dloopProbs, DLoopConfidenceMetric(99)); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("DLoopStageConfidence(unknown metric) err = %v, want ErrInvalidArg", err)
+	}
+	if _, err := DLoopStageConfidence([]float32{0.9, float32(math.NaN())}, DLoopSumLogProb); !errors.Is(err, ErrNonFinite) {
+		t.Fatalf("DLoopStageConfidence(NaN) err = %v, want ErrNonFinite", err)
+	}
+
+	// 5. RecurrentKvEffectiveSlots (PerLoop(4) == 4, LastLoop(4) == 1, 0 & negative errors)
+	if slots, err := RecurrentKvEffectiveSlots(RecurrentKvPerLoop, 4); err != nil || slots != 4 {
+		t.Fatalf("RecurrentKvEffectiveSlots(PerLoop, 4) = (%d, %v), want (4, nil)", slots, err)
+	}
+	if slots, err := RecurrentKvEffectiveSlots(RecurrentKvLastLoop, 4); err != nil || slots != 1 {
+		t.Fatalf("RecurrentKvEffectiveSlots(LastLoop, 4) = (%d, %v), want (1, nil)", slots, err)
+	}
+	if _, err := RecurrentKvEffectiveSlots(RecurrentKvPerLoop, 0); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("RecurrentKvEffectiveSlots(PerLoop, 0) err = %v, want ErrInvalidArg", err)
+	}
+	if _, err := RecurrentKvEffectiveSlots(RecurrentKvLastLoop, 0); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("RecurrentKvEffectiveSlots(LastLoop, 0) err = %v, want ErrInvalidArg", err)
+	}
+	if _, err := RecurrentKvEffectiveSlots(RecurrentKvLastLoop, -1); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("RecurrentKvEffectiveSlots(LastLoop, -1) err = %v, want ErrInvalidArg", err)
+	}
+	if _, err := RecurrentKvEffectiveSlots(RecurrentKvCacheMode(99), 4); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("RecurrentKvEffectiveSlots(unknown mode, 4) err = %v, want ErrInvalidArg", err)
+	}
+
+	// 6. DepthDistillationStep + C POD layout size == 56
+	if sz := depthDistillationResultCSizeof(); sz != 56 {
+		t.Fatalf("sizeof(C.SynopDepthDistillationResult) = %d, want 56", sz)
+	}
+
+	sLogits := []float64{1.3, -0.5, 0.8, -0.9}
+	tLogits := []float64{0.6, 0.9, -0.4, -0.2}
+	aLogits := []float64{0.2, 0.1, 0.4, -0.3}
+
+	// Identical student & teacher logits -> KLLoss == 0, SelfSpecAcceptProb == 1.0, Top1Match == true
+	idGrad, idRes, err := DepthDistillationStep(
+		sLogits, sLogits, nil, -1, 1, 2, 4, 1.5,
+		DepthDistillLadder, DepthDistillForwardKL, 1.0, 0.0, 0.0,
+	)
+	if err != nil {
+		t.Fatalf("DepthDistillationStep(identical): %v", err)
+	}
+	if len(idGrad) != len(sLogits) ||
+		!almostEqualF64(idRes.KLLoss, 0.0, 1e-12) ||
+		!almostEqualF64(idRes.SelfSpecAcceptProb, 1.0, 1e-12) ||
+		!idRes.TeacherStudentTop1Match ||
+		idRes.StudentDepth != 1 || idRes.TeacherDepth != 2 {
+		t.Fatalf("unexpected identical DepthDistillationStep result: %+v", idRes)
+	}
+
+	// Divergent logits across Ladder + ForwardKL and TopTeacher + JensenShannon (plus finite-diff check)
+	type distillCase struct {
+		name         string
+		cfg          DepthDistillationConfig
+		studentDepth uint32
+		teacherDepth uint32
+	}
+	cases := []distillCase{
+		{
+			name: "Ladder+ForwardKL",
+			cfg: DepthDistillationConfig{
+				MaxLoops:       4,
+				Temperature:    1.25,
+				Mode:           DepthDistillLadder,
+				Divergence:     DepthDistillForwardKL,
+				KLWeight:       1.0,
+				CEWeight:       0.3,
+				AnchorKLWeight: 0.2,
+			},
+			studentDepth: 1,
+			teacherDepth: 2,
+		},
+		{
+			name: "TopTeacher+JensenShannon",
+			cfg: DepthDistillationConfig{
+				MaxLoops:       4,
+				Temperature:    1.25,
+				Mode:           DepthDistillTopTeacher,
+				Divergence:     DepthDistillJensenShannon,
+				KLWeight:       1.0,
+				CEWeight:       0.3,
+				AnchorKLWeight: 0.2,
+			},
+			studentDepth: 2,
+			teacherDepth: 4,
+		},
+		{
+			name: "TopTeacher+ReverseKL",
+			cfg: DepthDistillationConfig{
+				MaxLoops:       4,
+				Temperature:    1.25,
+				Mode:           DepthDistillTopTeacher,
+				Divergence:     DepthDistillReverseKL,
+				KLWeight:       1.0,
+				CEWeight:       0.3,
+				AnchorKLWeight: 0.2,
+			},
+			studentDepth: 2,
+			teacherDepth: 4,
+		},
+		{
+			name: "TopTeacher+SkewKL",
+			cfg: DepthDistillationConfig{
+				MaxLoops:       4,
+				Temperature:    1.25,
+				Mode:           DepthDistillTopTeacher,
+				Divergence:     DepthDistillSkewKL,
+				KLWeight:       1.0,
+				CEWeight:       0.3,
+				AnchorKLWeight: 0.2,
+			},
+			studentDepth: 2,
+			teacherDepth: 4,
+		},
+	}
+
+	const distillEps = 1e-6
+	for _, tc := range cases {
+		dGrad, res, err := tc.cfg.Step(sLogits, tLogits, aLogits, 2, tc.studentDepth, tc.teacherDepth)
+		if err != nil {
+			t.Fatalf("DepthDistillationStep(%s): %v", tc.name, err)
+		}
+		if res.StudentDepth != tc.studentDepth || res.TeacherDepth != tc.teacherDepth || res.TeacherStudentTop1Match {
+			t.Fatalf("%s unexpected metadata: %+v", tc.name, res)
+		}
+		if !(res.SelfSpecAcceptProb > 0.0 && res.SelfSpecAcceptProb < 1.0) {
+			t.Fatalf("%s SelfSpecAcceptProb = %v, want in (0, 1)", tc.name, res.SelfSpecAcceptProb)
+		}
+		wantTotal := tc.cfg.KLWeight*res.KLLoss + tc.cfg.CEWeight*res.CELoss + tc.cfg.AnchorKLWeight*res.AnchorKLLoss
+		if !almostEqualF64(res.TotalLoss, wantTotal, 1e-12) {
+			t.Fatalf("%s TotalLoss = %v, want %v", tc.name, res.TotalLoss, wantTotal)
+		}
+		nonZeroGrad := false
+		for k, g := range dGrad {
+			if math.IsNaN(g) || math.IsInf(g, 0) {
+				t.Fatalf("%s non-finite grad[%d] = %v", tc.name, k, g)
+			}
+			if math.Abs(g) > 1e-6 {
+				nonZeroGrad = true
+			}
+			sp := append([]float64(nil), sLogits...)
+			sm := append([]float64(nil), sLogits...)
+			sp[k] += distillEps
+			sm[k] -= distillEps
+			_, rp, err := tc.cfg.Step(sp, tLogits, aLogits, 2, tc.studentDepth, tc.teacherDepth)
+			if err != nil {
+				t.Fatalf("%s fd +eps: %v", tc.name, err)
+			}
+			_, rm, err := tc.cfg.Step(sm, tLogits, aLogits, 2, tc.studentDepth, tc.teacherDepth)
+			if err != nil {
+				t.Fatalf("%s fd -eps: %v", tc.name, err)
+			}
+			fd := (rp.TotalLoss - rm.TotalLoss) / (2.0 * distillEps)
+			if !almostEqualF64(g, fd, 1e-6) {
+				t.Fatalf("%s dGrad[%d] = %.8f != fd = %.8f", tc.name, k, g, fd)
+			}
+		}
+		if !nonZeroGrad {
+			t.Fatalf("%s expected non-zero gradients, got %v", tc.name, dGrad)
+		}
+	}
+
+	// Target token & slice validation
+	if _, _, err := DepthDistillationStep(sLogits, tLogits, nil, -2, 1, 2, 4, 1.0, DepthDistillLadder, DepthDistillForwardKL, 1.0, 0.0, 0.0); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("DepthDistillationStep(target=-2) err = %v, want ErrInvalidArg", err)
+	}
+	if _, _, err := DepthDistillationStep(sLogits, tLogits, nil, 4, 1, 2, 4, 1.0, DepthDistillLadder, DepthDistillForwardKL, 1.0, 0.0, 0.0); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("DepthDistillationStep(target=4) err = %v, want ErrInvalidArg", err)
+	}
+	if _, _, err := DepthDistillationStep(nil, tLogits, nil, -1, 1, 2, 4, 1.0, DepthDistillLadder, DepthDistillForwardKL, 1.0, 0.0, 0.0); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("DepthDistillationStep(empty student) err = %v, want ErrInvalidArg", err)
 	}
 }

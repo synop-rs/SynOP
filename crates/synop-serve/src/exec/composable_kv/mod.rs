@@ -24,4 +24,7 @@ pub use policy::{
 pub use recurrent_pool::{
     OffloadedRecurrentSequence, RecurrentLayerState, RecurrentSeqSnapshot, RecurrentStatePool,
 };
-pub use spec::{AttentionExecutionMode, KvCompressionCodec, LayerKvConfig, ServingComboSpec};
+pub use spec::{
+    AttentionExecutionMode, KvCompressionCodec, LayerKvConfig, RecurrentKvCacheMode,
+    ServingComboSpec,
+};

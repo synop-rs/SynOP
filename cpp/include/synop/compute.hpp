@@ -2894,6 +2894,82 @@ static_assert(
 }
 
 // ============================================================================
+// 10g. Householder Gated DeltaProduct (GDP), AdaLN-RMSNorm & Adaptive-Delta
+// ============================================================================
+
+[[nodiscard]] inline Expected<Tensor> gated_deltaproduct_recurrence(
+    const Tensor& q,
+    const Tensor& k,
+    const Tensor& v,
+    const Tensor& a,
+    const Tensor& b,
+    const Tensor& a_log,
+    const Tensor& dt_bias,
+    bool allow_neg_eigval,
+    Tensor& state_inout
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_compute_gated_deltaproduct_recurrence(
+        q.raw_handle(),
+        k.raw_handle(),
+        v.raw_handle(),
+        a.raw_handle(),
+        b.raw_handle(),
+        a_log.raw_handle(),
+        dt_bias.raw_handle(),
+        static_cast<uint8_t>(allow_neg_eigval ? 1u : 0u),
+        state_inout.raw_handle(),
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<Tensor> adaln_rmsnorm(
+    const Tensor& x,
+    const Tensor& weight,
+    const Tensor& scale,
+    const Tensor& shift,
+    float eps = 1e-6f
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_compute_adaln_rmsnorm(
+        x.raw_handle(),
+        weight.raw_handle(),
+        scale.raw_handle(),
+        shift.raw_handle(),
+        eps,
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<Tensor> adaptive_delta_state_update(
+    const Tensor& state,
+    const Tensor& proposal,
+    const Tensor& gate_logits,
+    const Tensor& base_alpha_raw
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_compute_adaptive_delta_state_update(
+        state.raw_handle(),
+        proposal.raw_handle(),
+        gate_logits.raw_handle(),
+        base_alpha_raw.raw_handle(),
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+// ============================================================================
 // 11. Kernel Catalog
 // ============================================================================
 

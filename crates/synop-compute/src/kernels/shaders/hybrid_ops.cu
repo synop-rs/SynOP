@@ -313,4 +313,258 @@ __global__ void synop_embedding_f32(
     out[idx] = table_f32[(unsigned long long)tid * hidden + col];
 }
 
+// =========================================================================
+// 7. Fused Gated DeltaProduct Recurrence (n_h Householder micro-steps/token)
+//    1 block per `(batch, h_v)`, `blockDim.x = clamp(max(d_v, d_k), 1, 1024)`.
+//    Zero divergent barriers; handles arbitrary `(d_k, d_v)` with fast shared
+//    memory for `d_k <= 256` and L1-cached fallback for `d_k > 256`.
+// =========================================================================
+__global__ void synop_gated_deltaproduct_recurrence(
+    const float* __restrict__ q,
+    const float* __restrict__ k,
+    const float* __restrict__ v,
+    const float* __restrict__ a,
+    const float* __restrict__ b,
+    const float* __restrict__ a_log,
+    const float* __restrict__ dt_bias,
+    float* __restrict__ state,
+    float* __restrict__ out,
+    unsigned long long batch,
+    unsigned long long seq_len,
+    unsigned long long n_h,
+    unsigned long long h_k,
+    unsigned long long h_v,
+    unsigned long long d_k,
+    unsigned long long d_v,
+    unsigned long long allow_neg_eigval
+) {
+    unsigned long long bhv = (unsigned long long)blockIdx.x;
+    if (bhv >= batch * h_v) return;
+
+    unsigned int tid = threadIdx.x;
+    unsigned int bdim = blockDim.x;
+
+    unsigned long long bi = bhv / h_v;
+    unsigned long long hv = bhv % h_v;
+    unsigned long long hk = hv / (h_v / h_k);
+
+    float neg_exp_a = -expf(a_log[hv]);
+    float dtb = dt_bias[hv];
+    float q_scale = rsqrtf((float)d_k);
+    float beta_scale = (allow_neg_eigval != 0ULL) ? 2.0f : 1.0f;
+    float* s_mat = state + bhv * d_k * d_v;
+
+    __shared__ float s_vec[256];
+    __shared__ float s_inv_norm;
+
+    for (unsigned long long t = 0; t < seq_len; ++t) {
+        unsigned long long bt = bi * seq_len + t;
+        unsigned long long a_off = bt * h_v + hv;
+        float a_plus = a[a_off] + dtb;
+        float sp = (a_plus > 20.0f) ? a_plus : ((a_plus < -20.0f) ? expf(a_plus) : log1pf(expf(a_plus)));
+        float decay = expf(neg_exp_a * sp);
+
+        // 1. Decay state: S *= decay
+        for (unsigned long long dv = tid; dv < d_v; dv += bdim) {
+            for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                s_mat[dk * d_v + dv] *= decay;
+            }
+        }
+        __syncthreads();
+
+        // 2. Sequential Householder micro-steps j = 0..n_h
+        for (unsigned long long j = 0; j < n_h; ++j) {
+            unsigned long long btj = bt * n_h + j;
+            unsigned long long k_off = (btj * h_k + hk) * d_k;
+            unsigned long long v_off = (btj * h_v + hv) * d_v;
+            unsigned long long b_off = btj * h_v + hv;
+
+            if (d_k <= 256ULL) {
+                for (unsigned long long dk = tid; dk < d_k; dk += bdim) {
+                    s_vec[dk] = k[k_off + dk];
+                }
+                __syncthreads();
+                if (tid == 0u) {
+                    float ksq = 0.0f;
+                    for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                        ksq += s_vec[dk] * s_vec[dk];
+                    }
+                    s_inv_norm = rsqrtf(ksq + 1e-6f);
+                }
+                __syncthreads();
+                float inv_k = s_inv_norm;
+                for (unsigned long long dk = tid; dk < d_k; dk += bdim) {
+                    s_vec[dk] *= inv_k;
+                }
+                __syncthreads();
+            } else {
+                if (tid == 0u) {
+                    float ksq = 0.0f;
+                    for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                        float kv = k[k_off + dk];
+                        ksq += kv * kv;
+                    }
+                    s_inv_norm = rsqrtf(ksq + 1e-6f);
+                }
+                __syncthreads();
+            }
+
+            float inv_k = s_inv_norm;
+            float b_val = b[b_off];
+            float beta = (1.0f / (1.0f + expf(-b_val))) * beta_scale;
+
+            for (unsigned long long dv = tid; dv < d_v; dv += bdim) {
+                float kv_mem = 0.0f;
+                if (d_k <= 256ULL) {
+                    for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                        kv_mem += s_mat[dk * d_v + dv] * s_vec[dk];
+                    }
+                } else {
+                    for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                        kv_mem += s_mat[dk * d_v + dv] * (k[k_off + dk] * inv_k);
+                    }
+                }
+                float delta_dv = (v[v_off + dv] - kv_mem) * beta;
+                if (d_k <= 256ULL) {
+                    for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                        s_mat[dk * d_v + dv] += s_vec[dk] * delta_dv;
+                    }
+                } else {
+                    for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                        s_mat[dk * d_v + dv] += (k[k_off + dk] * inv_k) * delta_dv;
+                    }
+                }
+            }
+            __syncthreads();
+        }
+
+        // 3. L2-normalize q * (1 / sqrt(d_k)) and read output
+        unsigned long long q_off = (bt * h_k + hk) * d_k;
+        unsigned long long o_off = (bt * h_v + hv) * d_v;
+        if (d_k <= 256ULL) {
+            for (unsigned long long dk = tid; dk < d_k; dk += bdim) {
+                s_vec[dk] = q[q_off + dk];
+            }
+            __syncthreads();
+            if (tid == 0u) {
+                float qsq = 0.0f;
+                for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                    qsq += s_vec[dk] * s_vec[dk];
+                }
+                s_inv_norm = q_scale * rsqrtf(qsq + 1e-6f);
+            }
+            __syncthreads();
+            float inv_q = s_inv_norm;
+            for (unsigned long long dk = tid; dk < d_k; dk += bdim) {
+                s_vec[dk] *= inv_q;
+            }
+            __syncthreads();
+        } else {
+            if (tid == 0u) {
+                float qsq = 0.0f;
+                for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                    float qv = q[q_off + dk];
+                    qsq += qv * qv;
+                }
+                s_inv_norm = q_scale * rsqrtf(qsq + 1e-6f);
+            }
+            __syncthreads();
+        }
+
+        float inv_q = s_inv_norm;
+        for (unsigned long long dv = tid; dv < d_v; dv += bdim) {
+            float out_dv = 0.0f;
+            if (d_k <= 256ULL) {
+                for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                    out_dv += s_mat[dk * d_v + dv] * s_vec[dk];
+                }
+            } else {
+                for (unsigned long long dk = 0; dk < d_k; ++dk) {
+                    out_dv += s_mat[dk * d_v + dv] * (q[q_off + dk] * inv_q);
+                }
+            }
+            out[o_off + dv] = out_dv;
+        }
+        __syncthreads();
+    }
+}
+
+// =========================================================================
+// 8. AdaLN-Modulated RMSNorm:
+//    y = (x * rsqrt(mean(x^2, -1) + eps) * w) * (1.0 + scale) + shift
+//    1 block of 256 threads per row; scale and shift independently support
+//    1D `[D]` broadcast (`*_per_row == 0`) or per-row `[rows, D]` (`!= 0`).
+// =========================================================================
+__global__ void synop_adaln_rmsnorm(
+    const float* __restrict__ x,
+    const float* __restrict__ w,
+    const float* __restrict__ scale,
+    const float* __restrict__ shift,
+    float* __restrict__ out,
+    unsigned long long rows,
+    unsigned long long d,
+    unsigned long long eps_bits,
+    unsigned long long scale_per_row,
+    unsigned long long shift_per_row
+) {
+    unsigned long long row = (unsigned long long)blockIdx.x;
+    if (row >= rows) return;
+    unsigned int tid = threadIdx.x;
+    unsigned int bdim = blockDim.x;
+    float eps = __uint_as_float((unsigned int)eps_bits);
+    const float* xr = x + row * d;
+    const float* scr = (scale_per_row != 0ULL) ? (scale + row * d) : scale;
+    const float* shr = (shift_per_row != 0ULL) ? (shift + row * d) : shift;
+    float* yr = out + row * d;
+
+    float sq = 0.0f;
+    for (unsigned long long i = tid; i < d; i += bdim) {
+        float v = xr[i];
+        sq += v * v;
+    }
+    __shared__ float s_red[256];
+    s_red[tid] = sq;
+    for (unsigned int s = bdim >> 1u; s > 0u; s >>= 1u) {
+        __syncthreads();
+        if (tid < s) s_red[tid] += s_red[tid + s];
+    }
+    __syncthreads();
+    float rstd = rsqrtf(s_red[0] / (float)d + eps);
+    for (unsigned long long i = tid; i < d; i += bdim) {
+        yr[i] = (xr[i] * rstd * w[i]) * (1.0f + scr[i]) + shr[i];
+    }
+}
+
+// =========================================================================
+// 9. Adaptive Delta State Update:
+//    out = state + sigmoid(gate_logits) * softplus(base_alpha_raw) * (proposal - state)
+// =========================================================================
+__global__ void synop_adaptive_delta_update(
+    const float* __restrict__ state,
+    const float* __restrict__ proposal,
+    const float* __restrict__ gate_logits,
+    const float* __restrict__ base_alpha_raw,
+    float* __restrict__ out,
+    unsigned long long rows,
+    unsigned long long d,
+    unsigned long long gate_per_elem,
+    unsigned long long alpha_per_dim
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long total = rows * d;
+    if (idx >= total) return;
+
+    unsigned long long row = idx / d;
+    unsigned long long col = idx % d;
+
+    float g_val = (gate_per_elem != 0ULL) ? gate_logits[idx] : gate_logits[row];
+    float gate = 1.0f / (1.0f + expf(-g_val));
+
+    float a_raw = (alpha_per_dim != 0ULL) ? base_alpha_raw[col] : base_alpha_raw[0];
+    float alpha = (a_raw > 20.0f) ? a_raw : ((a_raw < -20.0f) ? expf(a_raw) : log1pf(expf(a_raw)));
+
+    float st = state[idx];
+    out[idx] = st + gate * alpha * (proposal[idx] - st);
+}
+
 } // extern "C"

@@ -189,6 +189,127 @@ namespace SynOP.Tests
         }
 
         [Fact]
+        public void Layer1GdpAdaLnAndAdaptiveDeltaWorkLive()
+        {
+            // 1. Householder Gated DeltaProduct (GDP) recurrence with n_h = 3
+            const long bSz = 1, sLen = 2, nH = 3, hK = 1, hV = 2, dK = 2, dV = 2;
+            float[] qData = new float[bSz * sLen * hK * dK];
+            for (int i = 0; i < qData.Length; i++) qData[i] = 0.25f * (i + 1);
+            float[] kData = new float[bSz * sLen * nH * hK * dK];
+            for (int i = 0; i < kData.Length; i++) kData[i] = 0.15f * ((i % 7) - 3);
+            float[] vData = new float[bSz * sLen * nH * hV * dV];
+            for (int i = 0; i < vData.Length; i++) vData[i] = 0.2f * ((i % 5) - 2);
+            float[] aData = new float[] { 0.1f, -0.2f, 0.3f, -0.1f };
+            float[] bData = new float[bSz * sLen * nH * hV];
+            for (int i = 0; i < bData.Length; i++) bData[i] = -0.4f + 0.15f * i;
+            float[] aLogData = new float[] { -0.5f, -0.3f };
+            float[] dtBiasData = new float[] { 0.05f, -0.05f };
+
+            long[] stateDims = new long[] { bSz, hV, dK, dV };
+            using Tensor q = Tensor.FromF32Finite(qData, new long[] { bSz, sLen, hK, dK }).Unwrap();
+            using Tensor k = Tensor.FromF32Finite(kData, new long[] { bSz, sLen, nH, hK, dK }).Unwrap();
+            using Tensor v = Tensor.FromF32Finite(vData, new long[] { bSz, sLen, nH, hV, dV }).Unwrap();
+            using Tensor a = Tensor.FromF32Finite(aData, new long[] { bSz, sLen, hV }).Unwrap();
+            using Tensor b = Tensor.FromF32Finite(bData, new long[] { bSz, sLen, nH, hV }).Unwrap();
+            using Tensor aLog = Tensor.FromF32Finite(aLogData, new long[] { hV }).Unwrap();
+            using Tensor dtBias = Tensor.FromF32Finite(dtBiasData, new long[] { hV }).Unwrap();
+            using Tensor statePos = Tensor.Zeros(stateDims).Unwrap();
+            using Tensor stateNeg = Tensor.Zeros(stateDims).Unwrap();
+
+            using Tensor outPos = SynopCompute.GatedDeltaProductRecurrence(
+                q, k, v, a, b, aLog, dtBias, allowNegEigval: false, statePos).Unwrap();
+            using Tensor outNeg = SynopCompute.GatedDeltaProductRecurrence(
+                q, k, v, a, b, aLog, dtBias, allowNegEigval: true, stateNeg).Unwrap();
+
+            outPos.AssertFinite().Unwrap();
+            outNeg.AssertFinite().Unwrap();
+            float[] yPos = outPos.ToF32Array().Unwrap();
+            float[] yNeg = outNeg.ToF32Array().Unwrap();
+            float[] sPos = statePos.ToF32Array().Unwrap();
+            float[] sNeg = stateNeg.ToF32Array().Unwrap();
+            Assert.Equal((int)(bSz * sLen * hV * dV), yPos.Length);
+            Assert.Equal(yPos.Length, yNeg.Length);
+
+            bool sPosNonZero = false;
+            bool sNegNonZero = false;
+            for (int i = 0; i < sPos.Length; i++)
+            {
+                if (MathF.Abs(sPos[i]) > 1e-6f) sPosNonZero = true;
+                if (MathF.Abs(sNeg[i]) > 1e-6f) sNegNonZero = true;
+            }
+            Assert.True(sPosNonZero);
+            Assert.True(sNegNonZero);
+
+            bool eigvalDiff = false;
+            for (int i = 0; i < yPos.Length; i++)
+            {
+                if (MathF.Abs(yPos[i] - yNeg[i]) > 1e-5f) eigvalDiff = true;
+            }
+            Assert.True(eigvalDiff);
+
+            // Alias & null rejection
+            Assert.True(SynopCompute.GatedDeltaProductRecurrence(
+                q, k, v, a, b, aLog, dtBias, false, q).IsErr);
+            Assert.True(SynopCompute.GatedDeltaProductRecurrence(
+                null!, k, v, a, b, aLog, dtBias, false, statePos).IsErr);
+
+            // 2. AdaLN-RMSNorm identity & nonzero modulation
+            float[] xData = new float[] { 1.0f, -2.0f, 3.0f, -4.0f, 0.5f, 1.5f, -0.5f, 2.5f };
+            float[] wData = new float[] { 1.0f, 0.5f, 1.5f, 2.0f };
+            float[] zero4 = new float[] { 0.0f, 0.0f, 0.0f, 0.0f };
+            float[] scData = new float[] { 0.2f, -0.1f, 0.5f, 0.0f };
+            float[] shData = new float[] { 0.1f, -0.2f, 0.3f, -0.4f };
+
+            using Tensor x = Tensor.FromF32Finite(xData, new long[] { 2, 4 }).Unwrap();
+            using Tensor w = Tensor.FromF32Finite(wData, new long[] { 4 }).Unwrap();
+            using Tensor z4 = Tensor.FromF32Finite(zero4, new long[] { 4 }).Unwrap();
+            using Tensor sc = Tensor.FromF32Finite(scData, new long[] { 4 }).Unwrap();
+            using Tensor sh = Tensor.FromF32Finite(shData, new long[] { 4 }).Unwrap();
+
+            using RmsNormOutput rmsOut = SynopCompute.RmsNorm(x, w, 1e-6f).Unwrap();
+            using Tensor yId = SynopCompute.AdaLnRmsNorm(x, w, z4, z4, 1e-6f).Unwrap();
+            using Tensor yMod = SynopCompute.AdaLnRmsNorm(x, w, sc, sh, 1e-6f).Unwrap();
+
+            float[] vRms = rmsOut.Y.ToF32Array().Unwrap();
+            float[] vId = yId.ToF32Array().Unwrap();
+            float[] vMod = yMod.ToF32Array().Unwrap();
+            for (int i = 0; i < 8; i++)
+            {
+                Assert.InRange(MathF.Abs(vRms[i] - vId[i]), 0f, 1e-6f);
+                float expected = vRms[i] * (1.0f + scData[i % 4]) + shData[i % 4];
+                Assert.InRange(MathF.Abs(vMod[i] - expected), 0f, 1e-5f);
+            }
+            Assert.True(SynopCompute.AdaLnRmsNorm(x, w, sc, sh, -1e-5f).IsErr);
+            Assert.True(SynopCompute.AdaLnRmsNorm(x, w, sc, sh, float.NaN).IsErr);
+
+            // 3. Adaptive-Delta gated state update exact formula
+            float[] stateV = new float[] { 1.0f, -0.5f, 2.0f, 0.25f, -1.0f, 0.75f };
+            float[] propV = new float[] { 3.0f, 1.5f, -2.0f, 2.25f, 1.0f, -0.25f };
+            float[] gateV = new float[] { 0.0f, 1.0f };
+            float[] alphaV = new float[] { 0.5f, -0.25f, 1.2f };
+
+            using Tensor sT = Tensor.FromF32Finite(stateV, new long[] { 2, 3 }).Unwrap();
+            using Tensor pT = Tensor.FromF32Finite(propV, new long[] { 2, 3 }).Unwrap();
+            using Tensor gT = Tensor.FromF32Finite(gateV, new long[] { 2, 1 }).Unwrap();
+            using Tensor aT = Tensor.FromF32Finite(alphaV, new long[] { 3 }).Unwrap();
+            using Tensor updated = SynopCompute.AdaptiveDeltaStateUpdate(sT, pT, gT, aT).Unwrap();
+
+            float[] uVals = updated.ToF32Array().Unwrap();
+            for (int row = 0; row < 2; row++)
+            {
+                float sig = 1.0f / (1.0f + MathF.Exp(-gateV[row]));
+                for (int col = 0; col < 3; col++)
+                {
+                    int idx = row * 3 + col;
+                    float sp = MathF.Log(1.0f + MathF.Exp(alphaV[col]));
+                    float expected = stateV[idx] + sig * sp * (propV[idx] - stateV[idx]);
+                    Assert.InRange(MathF.Abs(uVals[idx] - expected), 0f, 1e-5f);
+                }
+            }
+            Assert.True(SynopCompute.AdaptiveDeltaStateUpdate(null!, pT, gT, aT).IsErr);
+        }
+
+        [Fact]
         public void Layer1_5DistAndLayer1_2GraphCompilerAndJit()
         {
             using DeviceMesh mesh = DeviceMesh.Create(new uint[] { 2u }, new[] { "tp" }).Unwrap();

@@ -10,7 +10,7 @@ import java.lang.invoke.VarHandle;
 
 /**
  * Exact Panama FFM struct layouts and downcall {@link MethodHandle} bindings for
- * {@code cpp/include/synop/synop_c_serve.h} (26 C99 POD structs, 153 functions).
+ * {@code cpp/include/synop/synop_c_serve.h} (26 C99 POD structs, 154 functions).
  */
 public final class NativeServe {
     private NativeServe() {}
@@ -51,6 +51,9 @@ public final class NativeServe {
     public static final int SYNOP_SERVE_ESCALATE_NARROW_MARGIN = 1 << 1;
     public static final int SYNOP_SERVE_ESCALATE_HIGH_ENTROPY = 1 << 2;
     public static final int SYNOP_SERVE_ESCALATE_HIGH_ORDINAL_DISPERSION = 1 << 3;
+
+    public static final int SYNOP_SERVE_RECURRENT_KV_PER_LOOP = 0;
+    public static final int SYNOP_SERVE_RECURRENT_KV_LAST_LOOP = 1;
 
     // =========================================================================
     // C99 POD Struct Layouts (23/23 verified against SYNOP_STATIC_ASSERT)
@@ -1924,5 +1927,17 @@ public final class NativeServe {
                     ValueLayout.JAVA_DOUBLE,
                     ValueLayout.JAVA_DOUBLE,
                     ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 9. Recurrent / Elastic-Depth KV-Cache Slot Policy (1 function)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_SERVE_RECURRENT_KV_EFFECTIVE_SLOTS = SynopNativeLib.downcall(
+            "synop_serve_recurrent_kv_effective_slots",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_LONG,
                     ValueLayout.ADDRESS));
 }

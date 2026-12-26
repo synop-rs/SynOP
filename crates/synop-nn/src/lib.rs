@@ -126,9 +126,11 @@ pub use specialized::{
     SubmanifoldSparseConv3d,
 };
 pub use speculative_draft::{
-    DFlashBlockDiffusionDrafter, DSparkConfidenceDrafter, DraftContext, DraftProposal, DrafterKind,
-    HardwareAwareConfidenceScheduler, MtpDepthHead, MtpModuleChain, SpeculativeDrafter,
-    StaticVerificationScheduler, VerificationLengthScheduler,
+    compute_dloop_loop_aware_loss, dloop_stage_confidence, DFlashBlockDiffusionDrafter,
+    DLoopConfidenceMetric, DLoopConfig, DLoopLoopAwareLossReport, DLoopLoopedProposal,
+    DLoopSpeculativeDrafter, DLoopStageRecord, DSparkConfidenceDrafter, DraftContext,
+    DraftProposal, DrafterKind, HardwareAwareConfidenceScheduler, MtpDepthHead, MtpModuleChain,
+    SpeculativeDrafter, StaticVerificationScheduler, VerificationLengthScheduler,
 };
 pub use universal_attn::{
     AttentionMaskMode, AttentionProjectionKind, PositionEncodingKind, UniversalAttention,

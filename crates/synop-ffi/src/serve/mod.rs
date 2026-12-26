@@ -40,7 +40,8 @@ pub use types::{
     SYNOP_SERVE_PIPELINE_ENCODER, SYNOP_SERVE_PIPELINE_REALTIME_CONTROL,
     SYNOP_SERVE_PIPELINE_WORLD_ROLLOUT, SYNOP_SERVE_POOLING_CLS, SYNOP_SERVE_POOLING_LAST,
     SYNOP_SERVE_POOLING_MEAN, SYNOP_SERVE_PREEMPT_ADAPTIVE, SYNOP_SERVE_PREEMPT_RECOMPUTE,
-    SYNOP_SERVE_PREEMPT_SWAP, SYNOP_SERVE_STOP_CANCELLED, SYNOP_SERVE_STOP_EOS_TOKEN,
+    SYNOP_SERVE_PREEMPT_SWAP, SYNOP_SERVE_RECURRENT_KV_LAST_LOOP,
+    SYNOP_SERVE_RECURRENT_KV_PER_LOOP, SYNOP_SERVE_STOP_CANCELLED, SYNOP_SERVE_STOP_EOS_TOKEN,
     SYNOP_SERVE_STOP_GRAMMAR_CLOSED, SYNOP_SERVE_STOP_MAX_NEW_TOKENS,
     SYNOP_SERVE_STOP_NOT_STOPPED, SYNOP_SERVE_STOP_PEER_ABORTED,
     SYNOP_SERVE_STOP_SEQUENCE_MATCHED, SynopServeCalibrationMetrics, SynopServeCatalogInfo,
@@ -107,6 +108,7 @@ pub use kv_cache::{
     synop_serve_paged_kv_pool_new, synop_serve_paged_kv_pool_stats,
     synop_serve_prefix_radix_cache_new, synop_serve_prefix_radix_insert_pages,
     synop_serve_prefix_radix_match, synop_serve_prefix_radix_metrics,
+    synop_serve_recurrent_kv_effective_slots,
 };
 
 pub use scheduler::{

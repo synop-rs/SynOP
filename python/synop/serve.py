@@ -108,6 +108,11 @@ def evaluate_escalation_gate(
     )
 
 
+def recurrent_kv_effective_slots(mode: str, max_loops: int) -> int:
+    """Returns effective KV layer slots for looped / recurrent-depth models (`'per_loop'` -> `max_loops`, `'last_loop'` -> `1`)."""
+    return int(_serve.recurrent_kv_effective_slots(mode, int(max_loops)))
+
+
 __all__ = [
     "MSA2_OFFLOAD_BLOCK_TOKENS",
     "MSA2_OFFLOAD_HEAD_DIM",
@@ -152,4 +157,5 @@ __all__ = [
     "compute_calibration_metrics",
     "fit_temperature_newton",
     "evaluate_escalation_gate",
+    "recurrent_kv_effective_slots",
 ]

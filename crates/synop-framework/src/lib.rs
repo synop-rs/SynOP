@@ -5,7 +5,7 @@
 //! - [`runtime`]: Shared weight-sync resharding (`synop-dist`), serving rollout bridges & LoRA/reference adapters
 //! - [`supervised`]: Pure supervised fine-tuning (`SftTrainer`, `sft_masked_ce_loss`)
 //! - [`alignment`]: Offline preference optimization & reward modeling (`DpoTrainer`, `RewardTrainer`, `DiffusionDpoTrainer`, `AudioLmDpoTrainer`)
-//! - [`distill`]: Knowledge/diffusion/video distillation & direct differentiable fine-tuning (`OpdTrainer`, `DmdTrainer`, `ScmTrainer`, `AudioLmOpdTrainer`, `SelfForcingVideoTrainer`, `ReflTrainer`)
+//! - [`distill`]: Knowledge/elastic-depth/diffusion/video distillation & direct differentiable fine-tuning (`OpdTrainer`, `DepthDistillationTrainer`, `DmdTrainer`, `ScmTrainer`, `AudioLmOpdTrainer`, `SelfForcingVideoTrainer`, `ReflTrainer`)
 //! - [`rl`]: Pure Reinforcement Learning ONLY (on-policy PG, off-policy value/AC, model-based world RL)
 
 #![forbid(unsafe_code)]
@@ -25,6 +25,11 @@ pub use crate::core::{
     DomainGuardConfig, DomainGuardRecord, DomainRepairFn, FrameworkError, FrameworkResult,
     GradAccumController, HistoryCallback, InMemoryCheckpointStore, MetricMap, StepSummary,
     TrainConfig, TrainEvent, TrainRunSummary,
+};
+pub use crate::distill::depth_distillation::{
+    depth_distillation_step, depth_ladder_schedule, DepthDistillationBatchReport,
+    DepthDistillationConfig, DepthDistillationMode, DepthDistillationStepOutput,
+    DepthDistillationTrainer,
 };
 pub use crate::rl::calibrated_decision::{
     calibrated_decision_loss, evaluate_calibrated_batch, evaluate_calibrated_soft_batch,

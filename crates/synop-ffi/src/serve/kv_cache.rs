@@ -3,11 +3,12 @@ use std::sync::Arc;
 use synop_hal::DeviceHandle;
 use synop_serve::{
     KvBlockQuantDesc, KvCacheManager, KvRewindReceipt, PagedKvPool, PrefixCacheMetrics,
-    PrefixMatchResult, PrefixRadixCache,
+    PrefixMatchResult, PrefixRadixCache, RecurrentKvCacheMode,
 };
 use crate::{SynopTensorHandle, cpu_ctx};
 use crate::firewall::{
-    SynopStatus, ffi_guard, require_non_null, require_non_null_mut, require_slice,
+    SYNOP_ERR_INVALID_ARG, SynopStatus, ffi_guard, require_non_null, require_non_null_mut,
+    require_slice,
 };
 
 use super::handles::{
@@ -15,6 +16,7 @@ use super::handles::{
     SynopServePrefixRadixCacheHandle,
 };
 use super::types::{
+    SYNOP_SERVE_RECURRENT_KV_LAST_LOOP, SYNOP_SERVE_RECURRENT_KV_PER_LOOP,
     SynopServeKvQuantDescInfo, SynopServeKvRewindInfo, SynopServePrefixCacheMetrics,
     SynopServePrefixMatchInfo, map_serve_err, parse_optional_mm_hash, require_req_id,
     require_seq_id,
@@ -431,5 +433,98 @@ pub extern "C" fn synop_serve_kv_cache_free_sequence(
         }
         Ok(())
     })
+}
+
+/// Resolves the effective KV-cache loop slot count for `RecurrentKvCacheMode`.
+/// `mode_tag`: `0 = PerLoop`, `1 = LastLoop`. Rejects unknown `mode_tag` or `max_loops == 0`.
+#[no_mangle]
+pub extern "C" fn synop_serve_recurrent_kv_effective_slots(
+    mode_tag: u32,
+    max_loops: usize,
+    out_slots: *mut usize,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let out_ref = require_non_null_mut(out_slots, "out_slots")?;
+        let mode = match mode_tag {
+            SYNOP_SERVE_RECURRENT_KV_PER_LOOP => RecurrentKvCacheMode::PerLoop,
+            SYNOP_SERVE_RECURRENT_KV_LAST_LOOP => RecurrentKvCacheMode::LastLoop,
+            other => {
+                return Err((
+                    SYNOP_ERR_INVALID_ARG,
+                    format!(
+                        "unknown RecurrentKvCacheMode tag {other} (expected 0=PerLoop, 1=LastLoop)"
+                    ),
+                ));
+            }
+        };
+        if max_loops == 0 {
+            return Err((
+                SYNOP_ERR_INVALID_ARG,
+                "recurrent_kv_effective_slots requires max_loops >= 1".to_string(),
+            ));
+        }
+        *out_ref = mode.effective_loop_slots(max_loops);
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::firewall::{SYNOP_ERR_NULL_POINTER, SYNOP_OK};
+    use core::ptr;
+
+    #[test]
+    fn recurrent_kv_effective_slots_modes_and_validation() {
+        let mut slots = 0usize;
+        assert_eq!(
+            synop_serve_recurrent_kv_effective_slots(
+                SYNOP_SERVE_RECURRENT_KV_PER_LOOP,
+                4,
+                ptr::null_mut(),
+            ),
+            SYNOP_ERR_NULL_POINTER
+        );
+        assert_eq!(
+            synop_serve_recurrent_kv_effective_slots(2, 4, &mut slots),
+            SYNOP_ERR_INVALID_ARG
+        );
+        assert_eq!(
+            synop_serve_recurrent_kv_effective_slots(
+                SYNOP_SERVE_RECURRENT_KV_PER_LOOP,
+                0,
+                &mut slots,
+            ),
+            SYNOP_ERR_INVALID_ARG
+        );
+        assert_eq!(
+            synop_serve_recurrent_kv_effective_slots(
+                SYNOP_SERVE_RECURRENT_KV_LAST_LOOP,
+                0,
+                &mut slots,
+            ),
+            SYNOP_ERR_INVALID_ARG
+        );
+
+        assert_eq!(
+            synop_serve_recurrent_kv_effective_slots(
+                SYNOP_SERVE_RECURRENT_KV_PER_LOOP,
+                4,
+                &mut slots,
+            ),
+            SYNOP_OK
+        );
+        assert_eq!(slots, 4);
+
+        assert_eq!(
+            synop_serve_recurrent_kv_effective_slots(
+                SYNOP_SERVE_RECURRENT_KV_LAST_LOOP,
+                4,
+                &mut slots,
+            ),
+            SYNOP_OK
+        );
+        assert_eq!(slots, 1);
+    }
 }
 

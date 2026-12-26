@@ -335,9 +335,24 @@ namespace SynOP.Native
         public fixed byte Pad0[7];
     }
 
+    /// <summary>Exact 56-byte C99 POD matching SynopDepthDistillationResult (SYNOP_STATIC_ASSERT == 56).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct SynopDepthDistillationResult
+    {
+        public double KlLoss;
+        public double CeLoss;
+        public double AnchorKlLoss;
+        public double TotalLoss;
+        public double SelfSpecAcceptProb;
+        public uint StudentDepth;
+        public uint TeacherDepth;
+        public byte TeacherStudentTop1Match;
+        public fixed byte Pad[7];
+    }
+
     /// <summary>
     /// Stage 4 Layer 6 Universal RL P/Invoke declarations over Pure C99 `synop_c_rl.h` (`libsynop_ffi`).
-    /// Covers 100.0% of `synop_c_rl.h` (112 functions, 18 PODs, 16 opaque handles, 7 callback typedefs)
+    /// Covers 100.0% of `synop_c_rl.h` (113 functions, 19 PODs, 16 opaque handles, 7 callback typedefs)
     /// with strictly blittable signatures for Unity Mono, Unity IL2CPP AOT, and .NET 8+.
     /// </summary>
     internal static unsafe class NativeMethodsRl
@@ -1348,6 +1363,30 @@ namespace SynOP.Native
             double clipEps,
             float* outGradNew,
             SynopRlPolicyLossSummaryNative* outSummary
+        );
+
+        // ============================================================================
+        // 12. Model-Agnostic Elastic Depth Distillation (1 symbol)
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_distill_depth_step(
+            double* studentLogits,
+            double* teacherLogits,
+            double* anchorLogitsOrNull,
+            nuint vocabSize,
+            long targetTokenOrNeg1,
+            uint studentDepth,
+            uint teacherDepth,
+            uint maxLoops,
+            double temperature,
+            uint modeTag,
+            uint divergenceTag,
+            double klWeight,
+            double ceWeight,
+            double anchorKlWeight,
+            double* outDStudentLogitsOrNull,
+            SynopDepthDistillationResult* outResult
         );
     }
 }

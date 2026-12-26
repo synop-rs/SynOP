@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Exact Panama FFM struct layouts and downcall {@link MethodHandle} bindings for
- * {@code cpp/include/synop/synop_c_compute.h} (4 C99 POD structs, 135 functions).
+ * {@code cpp/include/synop/synop_c_compute.h} (4 C99 POD structs, 138 functions).
  */
 public final class NativeCompute {
     private NativeCompute() {}
@@ -1571,6 +1571,46 @@ public final class NativeCompute {
                     ValueLayout.JAVA_LONG,
                     ValueLayout.JAVA_LONG,
                     ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 10g. Householder Gated DeltaProduct (GDP), AdaLN-RMSNorm & Adaptive-Delta (3 functions)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_COMPUTE_GATED_DELTAPRODUCT_RECURRENCE = SynopNativeLib.downcall(
+            "synop_compute_gated_deltaproduct_recurrence",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_COMPUTE_ADALN_RMSNORM = SynopNativeLib.downcall(
+            "synop_compute_adaln_rmsnorm",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_FLOAT,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_COMPUTE_ADAPTIVE_DELTA_STATE_UPDATE = SynopNativeLib.downcall(
+            "synop_compute_adaptive_delta_state_update",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS));
 
     // =========================================================================

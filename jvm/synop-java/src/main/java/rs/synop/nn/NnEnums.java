@@ -229,4 +229,20 @@ public final class NnEnums {
             return tag;
         }
     }
+
+    public enum DLoopConfidenceMetric {
+        SUM_LOG_PROB(NativeNn.SYNOP_NN_DLOOP_SUM_LOG_PROB),
+        MEAN_LOG_PROB(NativeNn.SYNOP_NN_DLOOP_MEAN_LOG_PROB),
+        PRODUCT_PROB(NativeNn.SYNOP_NN_DLOOP_PRODUCT_PROB);
+
+        private final int tag;
+
+        DLoopConfidenceMetric(int tag) {
+            this.tag = tag;
+        }
+
+        public int tag() {
+            return tag;
+        }
+    }
 }

@@ -356,6 +356,52 @@ def quantized_linear_group_int4(
     )
 
 
+def gated_deltaproduct_recurrence(
+    q: Tensor,
+    k: Tensor,
+    v: Tensor,
+    a: Tensor,
+    b: Tensor,
+    a_log: Tensor,
+    dt_bias: Tensor,
+    state: Tensor,
+    allow_neg_eigval: bool = True,
+) -> Tensor:
+    """Householder Gated DeltaProduct (GDP) linear RNN recurrence updating `state` in-place and returning output `[B, S, H_v, D_v]`."""
+    return _compute.gated_deltaproduct_recurrence(
+        q,
+        k,
+        v,
+        a,
+        b,
+        a_log,
+        dt_bias,
+        state,
+        allow_neg_eigval=bool(allow_neg_eigval),
+    )
+
+
+def adaln_rmsnorm(
+    x: Tensor,
+    weight: Tensor,
+    scale: Tensor,
+    shift: Tensor,
+    eps: float = 1e-5,
+) -> Tensor:
+    """AdaLN-modulated RMSNorm: `(x * rsqrt(mean(x^2, -1) + eps) * weight) * (1.0 + scale) + shift`."""
+    return _compute.adaln_rmsnorm(x, weight, scale, shift, eps=float(eps))
+
+
+def adaptive_delta_state_update(
+    state: Tensor,
+    proposal: Tensor,
+    gate_logits: Tensor,
+    base_alpha_raw: Tensor,
+) -> Tensor:
+    """Gated adaptive-delta state update: `state + sigmoid(gate_logits) * softplus(base_alpha_raw) * (proposal - state)`."""
+    return _compute.adaptive_delta_state_update(state, proposal, gate_logits, base_alpha_raw)
+
+
 __all__ = [
     "Generator",
     "promote_dtypes",
@@ -580,4 +626,7 @@ __all__ = [
     "quantized_linear_gguf",
     "pack_group_int4_weights",
     "quantized_linear_group_int4",
+    "gated_deltaproduct_recurrence",
+    "adaln_rmsnorm",
+    "adaptive_delta_state_update",
 ]

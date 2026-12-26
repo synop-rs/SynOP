@@ -18,6 +18,7 @@ mod extra_ops;
 mod extra_attn_rng;
 mod backward;
 mod quant_fused;
+mod hybrid_loop;
 mod catalog;
 
 pub use types::{
@@ -105,6 +106,11 @@ pub use quant_fused::{
     synop_compute_gguf_dequantize, synop_compute_gguf_linear, synop_compute_gguf_pack_q4_k,
     synop_compute_gguf_pack_q8_0, synop_compute_group_int4_linear, synop_compute_group_int4_pack,
     synop_compute_quantize_fp8_e4m3,
+};
+
+pub use hybrid_loop::{
+    synop_compute_adaln_rmsnorm, synop_compute_adaptive_delta_state_update,
+    synop_compute_gated_deltaproduct_recurrence,
 };
 
 pub use catalog::synop_compute_kernel_catalog;

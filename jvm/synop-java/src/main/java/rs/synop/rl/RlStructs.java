@@ -76,6 +76,36 @@ public final class RlStructs {
             double[] dLogits
     ) {}
 
+    /** Matches {@code SynopDepthDistillationResult} (56 bytes). */
+    public record DepthDistillationResult(
+            double klLoss,
+            double ceLoss,
+            double anchorKlLoss,
+            double totalLoss,
+            double selfSpecAcceptProb,
+            int studentDepth,
+            int teacherDepth,
+            boolean teacherStudentTop1Match
+    ) {
+        public static DepthDistillationResult fromNative(MemorySegment seg) {
+            return new DepthDistillationResult(
+                    (double) NativeRl.VH_DD_KL_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_DD_CE_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_DD_ANCHOR_KL_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_DD_TOTAL_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_DD_SELF_SPEC_ACCEPT_PROB.get(seg, 0L),
+                    (int) NativeRl.VH_DD_STUDENT_DEPTH.get(seg, 0L),
+                    (int) NativeRl.VH_DD_TEACHER_DEPTH.get(seg, 0L),
+                    ((byte) NativeRl.VH_DD_TEACHER_STUDENT_TOP1_MATCH.get(seg, 0L)) != 0);
+        }
+    }
+
+    /** Result from {@code synop_distill_depth_step}. */
+    public record DepthDistillationOutput(
+            DepthDistillationResult result,
+            double[] dStudentLogits
+    ) {}
+
     public record PreferenceLossSummary(
             double loss,
             double chosenRewardMean,

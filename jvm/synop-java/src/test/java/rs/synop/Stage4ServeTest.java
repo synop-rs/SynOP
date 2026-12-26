@@ -32,6 +32,7 @@ import rs.synop.serve.PipelineRegistry;
 import rs.synop.serve.PreemptionCoordinator;
 import rs.synop.serve.PrefixRadixCache;
 import rs.synop.serve.RecSysHook;
+import rs.synop.serve.RecurrentKvCacheMode;
 import rs.synop.serve.RuntimeBundle;
 import rs.synop.serve.SamplingParams;
 import rs.synop.serve.Serve;
@@ -667,5 +668,14 @@ final class Stage4ServeTest {
         assertEquals(expectedBits, flatEsc.reasonBits());
 
         assertTrue(Serve.scoreDecisionCandidates(new double[] {1.0}, 1.0, null).isErr());
+    }
+
+    @Test
+    void recurrentKvEffectiveSlotsModesAndValidationWorkLive() {
+        assertEquals(4L, Serve.recurrentKvEffectiveSlots(RecurrentKvCacheMode.PER_LOOP, 4L).unwrap());
+        assertEquals(1L, Serve.recurrentKvEffectiveSlots(RecurrentKvCacheMode.LAST_LOOP, 4L).unwrap());
+        assertTrue(Serve.recurrentKvEffectiveSlots(RecurrentKvCacheMode.PER_LOOP, 0L).isErr());
+        assertTrue(Serve.recurrentKvEffectiveSlots(RecurrentKvCacheMode.LAST_LOOP, 0L).isErr());
+        assertTrue(Serve.recurrentKvEffectiveSlots(2, 4L).isErr());
     }
 }

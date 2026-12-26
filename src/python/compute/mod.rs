@@ -516,6 +516,9 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(quant_fused::py_quantized_linear_gguf, &m)?)?;
     m.add_function(wrap_pyfunction!(quant_fused::py_pack_group_int4_weights, &m)?)?;
     m.add_function(wrap_pyfunction!(quant_fused::py_quantized_linear_group_int4, &m)?)?;
+    m.add_function(wrap_pyfunction!(turboquant_hybrid::py_gated_deltaproduct_recurrence, &m)?)?;
+    m.add_function(wrap_pyfunction!(turboquant_hybrid::py_adaln_rmsnorm, &m)?)?;
+    m.add_function(wrap_pyfunction!(turboquant_hybrid::py_adaptive_delta_state_update, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

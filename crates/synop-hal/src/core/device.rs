@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use crate::core::types::{
     AllocHint, DeviceAddr, DeviceBacking, DeviceCapabilitiesTable, DeviceHandle, DeviceKind,
-    EventFlags, ExecutionContext, HalError, HalEventToken, HalResult, PartitionId, StreamGenId,
-    StreamId, StreamKey, StreamLeaseKind, StreamPriority,
+    EventFlags, ExecutionContext, HalError, HalEventToken, HalResult, L2AccessPolicyWindow,
+    L2CacheCapabilities, PartitionId, StreamGenId, StreamId, StreamKey, StreamLeaseKind,
+    StreamPriority,
 };
 
 pub type DeviceBufRef<'a> = &'a dyn DeviceBuffer;
@@ -575,6 +576,113 @@ pub trait HardwareDevice: Send + Sync + 'static {
 
     fn supported_extensions(&self) -> DeviceExtensionSet {
         DeviceExtensionSet::from_caps(self.capabilities())
+    }
+
+    /// Returns hardware L2 cache capacity and persisting-line pinning capabilities.
+    fn l2_cache_capabilities(&self) -> L2CacheCapabilities {
+        L2CacheCapabilities::unsupported_with_l2(self.capabilities().summary.l2_cache_bytes as usize)
+    }
+
+    /// Configures the device context's persisting L2 cache set-aside in bytes, returning the
+    /// effective clamped byte size applied by the driver.
+    fn set_persisting_l2_cache_size(&self, _bytes: usize) -> HalResult<usize> {
+        Err(HalError::UnsupportedCapability {
+            device: self.handle(),
+            capability: "l2_cache_persistence",
+        })
+    }
+
+    /// Resets all persisting L2 cache lines back to normal eviction policy.
+    fn reset_persisting_l2_cache(&self) -> HalResult<()> {
+        Err(HalError::UnsupportedCapability {
+            device: self.handle(),
+            capability: "l2_cache_persistence",
+        })
+    }
+
+    /// Binds an L2 cache access policy window to subsequent work submitted on `stream`.
+    fn set_stream_l2_access_window(
+        &self,
+        _stream: &dyn ExecutionStream,
+        _window: &L2AccessPolicyWindow,
+    ) -> HalResult<()> {
+        Err(HalError::UnsupportedCapability {
+            device: self.handle(),
+            capability: "l2_cache_persistence",
+        })
+    }
+
+    /// Clears any active L2 cache access policy window on `stream` (resets `num_bytes = 0`, `Normal`).
+    fn clear_stream_l2_access_window(&self, stream: &dyn ExecutionStream) -> HalResult<()> {
+        self.set_stream_l2_access_window(stream, &L2AccessPolicyWindow::disabled())
+    }
+}
+
+/// RAII guard binding an [`L2AccessPolicyWindow`] to an [`ExecutionStream`] and automatically
+/// clearing it (`num_bytes = 0`, `Normal`) on [`Drop`] or explicit [`Self::release`].
+pub struct StreamL2PinGuard<'a> {
+    device: &'a dyn HardwareDevice,
+    stream: &'a dyn ExecutionStream,
+    window: L2AccessPolicyWindow,
+    active: bool,
+}
+
+impl<'a> StreamL2PinGuard<'a> {
+    /// Pins `window` onto `stream` and returns an active RAII guard that resets the stream's
+    /// L2 access policy window when dropped.
+    pub fn pin(
+        device: &'a dyn HardwareDevice,
+        stream: &'a dyn ExecutionStream,
+        window: L2AccessPolicyWindow,
+    ) -> HalResult<Self> {
+        device.set_stream_l2_access_window(stream, &window)?;
+        Ok(Self {
+            device,
+            stream,
+            window,
+            active: true,
+        })
+    }
+
+    /// Returns the [`L2AccessPolicyWindow`] pinned by this guard.
+    pub const fn window(&self) -> L2AccessPolicyWindow {
+        self.window
+    }
+
+    /// Returns `true` while the stream access window remains active (not yet released).
+    pub const fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Explicitly clears the stream's L2 access policy window and propagates any backend error.
+    ///
+    /// Disarms [`Drop`] so `clear_stream_l2_access_window` is never called twice.
+    pub fn release(mut self) -> HalResult<()> {
+        if !self.active {
+            return Ok(());
+        }
+        self.active = false;
+        self.device.clear_stream_l2_access_window(self.stream)
+    }
+}
+
+impl core::fmt::Debug for StreamL2PinGuard<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("StreamL2PinGuard")
+            .field("device", &self.device.handle())
+            .field("stream", &self.stream.key())
+            .field("window", &self.window)
+            .field("active", &self.active)
+            .finish()
+    }
+}
+
+impl Drop for StreamL2PinGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            self.active = false;
+            let _ = self.device.clear_stream_l2_access_window(self.stream);
+        }
     }
 }
 

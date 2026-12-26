@@ -5,8 +5,8 @@
 ## Live Verified System Metrics
 - Workspace Crates: 22 (12 `#![forbid(unsafe_code)]` pure-Rust crates)
 - Core Operator Schema (`synop-opschema`): 63 core ops with 6-target SSOT codegen (7 host languages incl. Go cgo)
-- Pure C99 FFI ABI (`libsynop_ffi`): 1836 symbols, 184 fixed-layout `#[repr(C)]` PODs
-- Live Universal RL & Post-Training Trainers: 23 across RL, SFT, Alignment & Distillation (7-language parity)
+- Pure C99 FFI ABI (`libsynop_ffi`): 1842 symbols, 185 fixed-layout `#[repr(C)]` PODs
+- Live Universal RL & Post-Training Trainers: 24 across RL, SFT, Alignment & Distillation (7-language parity)
 - SynOP Central Hub Transpiler (`synop-translate`): 7 target dialects, 20 HuggingFace model types, 58 canonical source-rewrite ops
 
 ## Multilingual Documentation Portals (6 Languages)
@@ -22,9 +22,9 @@
 - [02. Safety & Numeric Integrity](https://synop-rs.github.io/SynOP/guides/02-safety-and-numeric-integrity.html): Compile-time NULL/NaN/Inf elimination, TypedTensor<S>, VerifiedGrads
 - [03. Core Stack: HAL, Compute & Domains](https://synop-rs.github.io/SynOP/guides/03-core-stack-compute-nn-domains.html): 13-row OS PAL, FlashAttn 1-4, Quant, FSDP2, Autograd, NN, SNN, GNN, Vision, Audio, 3D
 - [04. Models & High-Throughput Serving](https://synop-rs.github.io/SynOP/guides/04-models-and-serving.html): 31+ model families, tokenizers, Paged KV, Prefix Radix Cache, Multi-LoRA, Speculative Decoding
-- [05. Universal RL & Post-Training](https://synop-rs.github.io/SynOP/guides/05-universal-rl-and-post-training.html): 23 live post-training & RL trainers (RLVR, Agentic, MAPPO, Robotics, RLCD, Diffusion, Video, Audio-LM & Control)
+- [05. Universal RL & Post-Training](https://synop-rs.github.io/SynOP/guides/05-universal-rl-and-post-training.html): 24 live post-training & RL trainers (RLVR, Agentic, MAPPO, Robotics, RLCD, Elastic Depth Distillation, Diffusion, Video, Audio-LM & Control)
 - [06. Deep Diagnostics Suite](https://synop-rs.github.io/SynOP/guides/06-deep-diagnostics-suite.html): JacobianLens SVD/Hutchinson, 4-mode GradientChecker, NormChecker, SVG-HTML DiagnosticsSuite
-- [07. SynOP Central Hub Transpiler](https://synop-rs.github.io/SynOP/guides/07-synop-central-hub-transpiler.html): Hub-and-Spoke N->SynOP->N transpiler, 11 HF families, WeightTranslator & Hybrid AST SourceRewriter
+- [07. SynOP Central Hub Transpiler](https://synop-rs.github.io/SynOP/guides/07-synop-central-hub-transpiler.html): Hub-and-Spoke N->SynOP->N transpiler, 20 HF families, WeightTranslator & Hybrid AST SourceRewriter
 - [08. Polyglot Interop & Engines](https://synop-rs.github.io/SynOP/guides/08-polyglot-interop-and-engines.html): C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Go cgo, Android AAR & iOS
 - [09. What Is HAL? Hardware Abstraction Layer](https://synop-rs.github.io/SynOP/guides/09-what-is-hal-and-hardware-abstraction.html): Runtime dlopen OS PAL, zero-NULL DeviceBacking, CPU/CUDA/ROCm/Metal/Vulkan/TPU & OOT NPU
 - [10. Model I/O (GGUF/Safetensors), HF Accelerate & Benchmarks](https://synop-rs.github.io/SynOP/guides/10-model-io-hf-acceleration-and-benchmarks.html): GGUF & Safetensors primary I/O (with .pt/.pth/.bin/.h5 import), synop.accelerate, accel(), 470+ PyTorch APIs & 7-Gen HW
@@ -45,10 +45,11 @@
 - [Diagnostics Suite: Gradient Health, Numeric Safety & JacobianLens](https://synop-rs.github.io/SynOP/concepts/diagnostics-and-safety.html): Unified control across gradient explosion/vanishing, LLM logit entropy/overflow, DType conflicts, unsupported GPU ISAs, OS fallbacks, and JacobianLens.
 - [Multi-Language Support & Cross-Language ABI](https://synop-rs.github.io/SynOP/concepts/multi-language-abi.html): How SynOP shares one Rust core across 6 programming languages via a cross-language C99 ABI, PanicFirewall, 1032B ErrorSlot, and 4-layer POD proofs (180 PODs).
 - [Calibrated System-1 Decisions & RLCD](https://synop-rs.github.io/SynOP/concepts/calibrated-decisions-and-rlcd.html): Prefix-free CandidateSuffixTrie scoring, DecisionPrimitive, Newton-Raphson TemperatureScaler, EscalationPolicy gating, and Layer 6 proper-scoring RLCD.
+- [Looped Models & DLoop Acceleration](https://synop-rs.github.io/SynOP/concepts/looped-models-and-dloop-acceleration.html): CUDA L2 persistence pinning, Gated DeltaProduct (GDP) & AdaLN-RMSNorm kernels, NAVER DLoop confidence-gated drafting, LastLoop KV / CDB / LoopFold / LoopCache, Elastic Depth Distillation, and Dory 2.0.
 
 ## Machine-Readable AI & API Artifacts
 - [Full Single-File LLM Reference (llms-full.txt)](https://synop-rs.github.io/SynOP/llms-full.txt): Complete guides, safety contracts, APIs, and examples in one context file
-- [Zero-Drift API & FFI Catalog (synop-api-catalog.json)](https://synop-rs.github.io/SynOP/synop-api-catalog.json): All 22 crates, 63 core ops, 1836 C99 symbols, 184 PODs, 23 RL trainers, and 58 rewrite ops
+- [Zero-Drift API & FFI Catalog (synop-api-catalog.json)](https://synop-rs.github.io/SynOP/synop-api-catalog.json): All 22 crates, 63 core ops, 1842 C99 symbols, 185 PODs, 24 RL trainers, and 58 rewrite ops
 - [Section-Chunked RAG Dataset (synop-rag-chunks.jsonl)](https://synop-rs.github.io/SynOP/synop-rag-chunks.jsonl): Pre-chunked JSONL sections with URLs and token estimates
 - [Interactive API Explorer](https://synop-rs.github.io/SynOP/api-explorer.html): Browser filter across all FFI symbols, PODs, ops, RL trainers, and rewrite rules
 - [Rustdoc API Reference](https://synop-rs.github.io/SynOP/rustdoc/synop/index.html): Full 22-crate Rust API documentation

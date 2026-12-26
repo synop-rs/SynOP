@@ -107,6 +107,13 @@ namespace SynOP.Nn
         Weighted = 2u,
     }
 
+    public enum DLoopConfidenceMetric : uint
+    {
+        SumLogProb = 0u,
+        MeanLogProb = 1u,
+        ProductProb = 2u,
+    }
+
     // ============================================================================
     // Managed POD Mirrors (7 C99 POD Structs)
     // ============================================================================
@@ -877,6 +884,23 @@ namespace SynOP.Nn
             SynopNnCatalogNative cat = default;
             uint st = NativeMethodsNn.synop_nn_catalog(&cat);
             return st == 0u ? SynopResult<NnCatalog>.Ok(new NnCatalog(cat)) : SynopResult<NnCatalog>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<float> DLoopStageConfidence(
+            ReadOnlySpan<float> probs,
+            DLoopConfidenceMetric metric = DLoopConfidenceMetric.SumLogProb)
+        {
+            float score = 0.0f;
+            fixed (float* pProbs = probs)
+            {
+                uint st = NativeMethodsNn.synop_nn_dloop_stage_confidence(
+                    probs.IsEmpty ? null : pProbs,
+                    (nuint)probs.Length,
+                    (uint)metric,
+                    &score
+                );
+                return st == 0u ? SynopResult<float>.Ok(score) : SynopResult<float>.FromLastError(st);
+            }
         }
     }
 

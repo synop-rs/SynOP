@@ -84,7 +84,7 @@ Numeric finiteness (`TypedTensor<S>`), physical NULL exclusion (`DeviceBacking`)
 | **Layer 3b** | `synop-inspect` | Zero-overhead `ActiveSessionRegistry`, `JacobianLens`, `GradientChecker`, `NormChecker`, `DiagnosticsSuite`, CKA, and quantization SQNR forensics | Debugging NaN/exploding gradients, checking VJP/JVP adjoints, or profiling layer health |
 | **Layer 4** | `synop-model` | Frozen multi-net topology, zero-copy `WeightBank`, CoW `StateBank`, 4-domain `PrecisionMap`, `AdapterBank`, and `ModalityRouter` | Managing multi-adapter models, LoRA banks, or mixed-precision plans |
 | **Layer 5** | `synop-serve` | Pure inference engine: continuous batching, paged KV pool, prefix radix cache, stateless Philox decode, speculative + multi-LoRA SGMV | Deploying low-latency LLM/multimodal serving without training overhead |
-| **Layer 6** | `synop-framework` | Thin composable training & universal RL framework (`GRPO`, `Dr.GRPO`, `RLOO`, `PPO`, `DPO`, `SimPO`, `OPD`, diffusion/flow RL, control RL) | Running post-training RLVR, distillation, or control RL loops |
+| **Layer 6** | `synop-framework` | Thin composable training, distillation & universal RL framework (24 live trainers: `GRPO`, `AgenticGrpo`, `PPO`, `MAPPO`, `RoboticsChunkPpo`, `DPO`/`SimPO`/`ORPO`, `OPD`, `DepthDistillation`, `DMD2`/`sCM`, diffusion/video/audio & control RL) | Running post-training RLVR, RLCD, elastic depth distillation, or control RL loops |
 | **Interop Axis** | `synop-translate` | Central Hub Canonical IR, `DialectVerifier`, `SourceRewriter`, weight/layout translator, multi-target emitters (PyTorch/HF/JAX/SynOP), and equivalence oracle | Importing PyTorch/HuggingFace/JAX models into SynOP or exporting across frameworks |
 | **FFI Bridge** | `synop-ffi` | Pure C99 ABI (`libsynop_ffi`), 1032B `dlclose`-safe TLS `PanicFirewall`, and C++20/C#/Java/UE5/Unity/mobile native target | Exposing new Rust APIs to C99, C++20, C#, Java, Kotlin, Swift, UE5, or Unity |
 | **Node Bridge** | `synop-node` | Pure C Node-API v9 (`napi-rs`) native addon (`synop_node.node`) backing `@synop-rs/synop` | Exposing new Rust APIs to TypeScript and Node.js |
@@ -202,7 +202,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 ```
 
 @tab [go] Go (cgo)
-`go/` (`github.com/synop-rs/SynOP/go`, package `go/synop`) links directly against `libsynop_ffi` and `cpp/include/synop/synop_c*.h` via standard Go 1.22+ `cgo` (`CGO_ENABLED=1`).
+`go/` (`github.com/synop-rs/SynOP/go`, package `go/synop`) exposes 187 Go API symbols covering 101 verified C99 FFI symbols over `libsynop_ffi` and `cpp/include/synop/synop_c*.h` via standard Go 1.22+ `cgo` (`CGO_ENABLED=1`).
 
 ```bash
 CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
@@ -527,7 +527,10 @@ SynOP/
 ### Next Steps
 
 - [02 — Safety & Numeric Integrity](02-safety-and-numeric-integrity.md) — 5-layer compile-time NULL, NaN, and Inf elimination.
-- [03 — Core Stack: Compute, NN & Domains](03-core-stack-compute-nn-domains.md) — HAL, FlashAttention, quantization, autograd, Vision, Audio, and 3D.
+- [03 — Core Stack: Compute, NN & Domains](03-core-stack-compute-nn-domains.md) — HAL (incl. CUDA L2 pinning), FlashAttention, quantization, GDP/AdaLN loop ops, autograd, Vision, Audio, and 3D.
+- [04 — Models & High-Throughput Serving](04-models-and-serving.md) — 31+ model recipes, Composable KV, Looped KV/TPS acceleration, and speculative decoding.
+- [05 — Universal RL & Post-Training](05-universal-rl-and-post-training.md) — 24 live RL, alignment, RLCD, and Elastic Depth Distillation trainers.
 - [06 — Deep Diagnostics Suite](06-deep-diagnostics-suite.md) — Jacobian SVD, finite-difference gradient checks, and norm forensics.
 - [07 — SynOP Central Hub Transpiler](07-synop-central-hub-transpiler.md) — PyTorch, HuggingFace, and JAX bidirectional translation.
-- [08 — Polyglot Interop & Game Engines](08-polyglot-interop-and-engines.md) — C99/C++20, UE5, C#/Unity IL2CPP, Java 23, KMP, Android, and iOS.
+- [08 — Polyglot Interop & Game Engines](08-polyglot-interop-and-engines.md) — C99/C++20, UE5, C#/Unity IL2CPP, Java 23, KMP, Go cgo, Android, and iOS.
+- [Concept — Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md) · [Concept — Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md)

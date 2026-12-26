@@ -7,7 +7,7 @@ Generates BOTH:
      Spanish (`/es/`), and Simplified Chinese (`/zh/`)
    - Refined Rust-Copper + Carbon + Warm-Alabaster editorial theme (zero purple!),
      dark/light mode toggle, seamless cross-page language switcher, Ctrl/Cmd+K per-locale
-     instant search, interactive 1,759-symbol API/FFI Explorer, Mermaid rendering, and
+     instant search, interactive live-extracted API/FFI Explorer, Mermaid rendering, and
      embedded `SynOP_logo.png`.
 2. AI-Readable & Offline Document Files:
    - `llms.txt` & `llms-full.txt` (repo root + `docs/site/`, llmstxt.org standard)
@@ -137,7 +137,7 @@ EN_UI: dict[str, Any] = {
         {
             "slug": "05-universal-rl-and-post-training",
             "title": "05. Universal RL & Post-Training",
-            "desc": "23 live post-training & RL trainers (RLVR, Agentic, MAPPO, Robotics, RLCD, Diffusion, Video, Audio-LM & Control)",
+            "desc": "24 live post-training & RL trainers (RLVR, Agentic, MAPPO, Robotics, RLCD, Elastic Depth Distillation, Diffusion, Video, Audio-LM & Control)",
         },
         {
             "slug": "06-deep-diagnostics-suite",
@@ -147,7 +147,7 @@ EN_UI: dict[str, Any] = {
         {
             "slug": "07-synop-central-hub-transpiler",
             "title": "07. SynOP Central Hub Transpiler",
-            "desc": "Hub-and-Spoke N->SynOP->N transpiler, 11 HF families, WeightTranslator & Hybrid AST SourceRewriter",
+            "desc": "Hub-and-Spoke N->SynOP->N transpiler, 20 HF families, WeightTranslator & Hybrid AST SourceRewriter",
         },
         {
             "slug": "08-polyglot-interop-and-engines",
@@ -270,6 +270,26 @@ EXTRA_CONCEPTS_META: list[dict[str, Any]] = [
             "de": "Präfixfreier CandidateSuffixTrie, DecisionPrimitive, Newton-Raphson TemperatureScaler, EscalationPolicy und RLCD.",
             "es": "CandidateSuffixTrie libre de prefijos, DecisionPrimitive, TemperatureScaler Newton-Raphson, EscalationPolicy y RLCD.",
             "zh": "无前缀冲突 CandidateSuffixTrie、DecisionPrimitive、牛顿-拉夫逊 TemperatureScaler、EscalationPolicy 与第 6 层 RLCD。",
+        },
+        "category": "model-serve",
+    },
+    {
+        "slug": "looped-models-and-dloop-acceleration",
+        "titles": {
+            "en": "Looped Models & DLoop Acceleration",
+            "ko": "루프 모델 및 DLoop 가속 아키텍처",
+            "fr": "Modèles bouclés & accélération DLoop",
+            "de": "Looped-Modelle & DLoop-Beschleunigung",
+            "es": "Modelos en bucle y aceleración DLoop",
+            "zh": "循环模型与 DLoop 加速架构",
+        },
+        "descs": {
+            "en": "CUDA L2 persistence pinning, Gated DeltaProduct (GDP) & AdaLN-RMSNorm kernels, NAVER DLoop confidence-gated drafting, LastLoop KV / CDB / LoopFold / LoopCache, Elastic Depth Distillation, and Dory 2.0.",
+            "ko": "CUDA L2 영속 피닝, Gated DeltaProduct(GDP)·AdaLN-RMSNorm 커널, NAVER DLoop 신뢰도 게이트 추측 디코딩, LastLoop KV·CDB·LoopFold·LoopCache, 탄성 깊이 증류 및 Dory 2.0.",
+            "fr": "Épinglage persistant L2 CUDA, noyaux Gated DeltaProduct (GDP) et AdaLN-RMSNorm, décodage spéculatif NAVER DLoop, KV LastLoop / CDB / LoopFold / LoopCache, distillation de profondeur élastique et Dory 2.0.",
+            "de": "CUDA-L2-Persistenz-Pinning, Gated-DeltaProduct-(GDP)- & AdaLN-RMSNorm-Kernel, NAVER-DLoop-Drafting, LastLoop-KV / CDB / LoopFold / LoopCache, elastische Tiefendestillation und Dory 2.0.",
+            "es": "Fijación persistente L2 CUDA, núcleos Gated DeltaProduct (GDP) y AdaLN-RMSNorm, decodificación especulativa NAVER DLoop, KV LastLoop / CDB / LoopFold / LoopCache, destilación elástica de profundidad y Dory 2.0.",
+            "zh": "CUDA L2 持久驻留固定、Gated DeltaProduct (GDP) 与 AdaLN-RMSNorm 算子、NAVER DLoop 置信度门控草稿、LastLoop KV / CDB / LoopFold / LoopCache、弹性深度蒸馏与 Dory 2.0。",
         },
         "category": "model-serve",
     },

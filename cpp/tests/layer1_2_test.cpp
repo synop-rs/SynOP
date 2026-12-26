@@ -229,6 +229,153 @@ int main() {
         }
     }
 
+    // 1d. Householder Gated DeltaProduct (GDP n_h=3), AdaLN-RMSNorm & Adaptive-Delta State Update
+    {
+        SynopTensorHandle* dummy_out = nullptr;
+        assert(
+            synop_compute_gated_deltaproduct_recurrence(
+                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0u, nullptr,
+                &dummy_out
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        assert(
+            synop_compute_adaln_rmsnorm(nullptr, nullptr, nullptr, nullptr, 1e-6f, &dummy_out) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        assert(
+            synop_compute_adaptive_delta_state_update(
+                nullptr, nullptr, nullptr, nullptr, &dummy_out
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+
+        // GDP recurrence with n_h=3 (B=1, S=2, n_h=3, H_k=1, H_v=2, D_k=2, D_v=2)
+        constexpr int64_t kB = 1, kS = 2, kNh = 3, kHk = 1, kHv = 2, kDk = 2, kDv = 2;
+        std::vector<float> q_d(static_cast<size_t>(kB * kS * kHk * kDk));
+        std::vector<float> k_d(static_cast<size_t>(kB * kS * kNh * kHk * kDk));
+        std::vector<float> v_d(static_cast<size_t>(kB * kS * kNh * kHv * kDv));
+        std::vector<float> b_d(static_cast<size_t>(kB * kS * kNh * kHv));
+        for (size_t i = 0; i < q_d.size(); ++i) q_d[i] = 0.25f * static_cast<float>(i + 1);
+        for (size_t i = 0; i < k_d.size(); ++i) {
+            k_d[i] = 0.15f * static_cast<float>(static_cast<int>(i % 7) - 3);
+        }
+        for (size_t i = 0; i < v_d.size(); ++i) {
+            v_d[i] = 0.20f * static_cast<float>(static_cast<int>(i % 5) - 2);
+        }
+        for (size_t i = 0; i < b_d.size(); ++i) b_d[i] = -0.4f + 0.15f * static_cast<float>(i);
+        const float a_gdp_d[4] = {0.1f, -0.2f, 0.3f, -0.1f};
+        const float alog_d[2] = {-0.5f, -0.3f};
+        const float dtb_d[2] = {0.05f, -0.05f};
+
+        const int64_t q_dims[4] = {kB, kS, kHk, kDk};
+        const int64_t k_dims[5] = {kB, kS, kNh, kHk, kDk};
+        const int64_t v_dims[5] = {kB, kS, kNh, kHv, kDv};
+        const int64_t a_dims[3] = {kB, kS, kHv};
+        const int64_t b_dims[4] = {kB, kS, kNh, kHv};
+        const int64_t hv_dims[1] = {kHv};
+        const int64_t st_dims[4] = {kB, kHv, kDk, kDv};
+
+        auto t_q = synop::Tensor::from_f32_finite(q_d, q_dims);
+        auto t_k = synop::Tensor::from_f32_finite(k_d, k_dims);
+        auto t_v = synop::Tensor::from_f32_finite(v_d, v_dims);
+        auto t_a = synop::Tensor::from_f32_finite(a_gdp_d, a_dims);
+        auto t_b = synop::Tensor::from_f32_finite(b_d, b_dims);
+        auto t_alog = synop::Tensor::from_f32_finite(alog_d, hv_dims);
+        auto t_dtb = synop::Tensor::from_f32_finite(dtb_d, hv_dims);
+        auto st_pos = synop::Tensor::zeros(st_dims);
+        auto st_neg = synop::Tensor::zeros(st_dims);
+        assert(t_q && t_k && t_v && t_a && t_b && t_alog && t_dtb && st_pos && st_neg);
+
+        auto gdp_pos = synop::compute::gated_deltaproduct_recurrence(
+            t_q.value(), t_k.value(), t_v.value(), t_a.value(), t_b.value(), t_alog.value(),
+            t_dtb.value(), false, st_pos.value()
+        );
+        auto gdp_neg = synop::compute::gated_deltaproduct_recurrence(
+            t_q.value(), t_k.value(), t_v.value(), t_a.value(), t_b.value(), t_alog.value(),
+            t_dtb.value(), true, st_neg.value()
+        );
+        assert(gdp_pos && gdp_neg);
+        auto y_pos_v = gdp_pos.value().to_vec_f32();
+        auto y_neg_v = gdp_neg.value().to_vec_f32();
+        auto s_pos_v = st_pos.value().to_vec_f32();
+        assert(y_pos_v && y_neg_v && s_pos_v);
+        assert(y_pos_v.value().size() == static_cast<size_t>(kB * kS * kHv * kDv));
+        bool state_changed = false;
+        for (float sv : s_pos_v.value()) {
+            assert(std::isfinite(sv));
+            if (std::fabs(sv) > 1e-6f) state_changed = true;
+        }
+        assert(state_changed);
+        bool eigval_diff = false;
+        for (size_t i = 0; i < y_pos_v.value().size(); ++i) {
+            assert(std::isfinite(y_pos_v.value()[i]) && std::isfinite(y_neg_v.value()[i]));
+            if (std::fabs(y_pos_v.value()[i] - y_neg_v.value()[i]) > 1e-5f) eigval_diff = true;
+        }
+        assert(eigval_diff);
+
+        // AdaLN-RMSNorm: identity (scale=0, shift=0) matches rmsnorm; nonzero matches formula
+        const int64_t adaln_dims[2] = {2, 4};
+        const int64_t d4_dims[1] = {4};
+        const float ax_d[8] = {1.0f, -2.0f, 3.0f, -4.0f, 0.5f, 1.5f, -0.5f, 2.5f};
+        const float aw_d[4] = {1.0f, 0.5f, 1.5f, 2.0f};
+        const float az_d[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        const float asc_d[4] = {0.2f, -0.1f, 0.5f, 0.0f};
+        const float ash_d[4] = {0.1f, -0.2f, 0.3f, -0.4f};
+        auto t_ax = synop::Tensor::from_f32_finite(ax_d, adaln_dims);
+        auto t_aw = synop::Tensor::from_f32_finite(aw_d, d4_dims);
+        auto t_az = synop::Tensor::from_f32_finite(az_d, d4_dims);
+        auto t_asc = synop::Tensor::from_f32_finite(asc_d, d4_dims);
+        auto t_ash = synop::Tensor::from_f32_finite(ash_d, d4_dims);
+        assert(t_ax && t_aw && t_az && t_asc && t_ash);
+
+        auto y_rms = synop::compute::rmsnorm(t_ax.value(), t_aw.value(), 1e-6f);
+        auto y_adaln_id = synop::compute::adaln_rmsnorm(
+            t_ax.value(), t_aw.value(), t_az.value(), t_az.value(), 1e-6f
+        );
+        auto y_adaln_mod = synop::compute::adaln_rmsnorm(
+            t_ax.value(), t_aw.value(), t_asc.value(), t_ash.value(), 1e-6f
+        );
+        assert(y_rms && y_adaln_id && y_adaln_mod);
+        auto v_rms = y_rms.value().y.to_vec_f32();
+        auto v_id = y_adaln_id.value().to_vec_f32();
+        auto v_mod = y_adaln_mod.value().to_vec_f32();
+        assert(v_rms && v_id && v_mod);
+        for (size_t i = 0; i < 8; ++i) {
+            assert(std::fabs(v_rms.value()[i] - v_id.value()[i]) < 1e-6f);
+            const float expected = v_rms.value()[i] * (1.0f + asc_d[i % 4]) + ash_d[i % 4];
+            assert(std::fabs(v_mod.value()[i] - expected) < 1e-5f);
+        }
+
+        // Adaptive-Delta state update exact formula check
+        const int64_t ad_dims[2] = {2, 3};
+        const int64_t gate_dims[2] = {2, 1};
+        const int64_t alpha_dims[1] = {3};
+        const float st_d[6] = {1.0f, -0.5f, 2.0f, 0.25f, -1.0f, 0.75f};
+        const float prop_d[6] = {3.0f, 1.5f, -2.0f, 2.25f, 1.0f, -0.25f};
+        const float gate_d[2] = {0.0f, 1.0f};
+        const float alpha_d[3] = {0.5f, -0.25f, 1.2f};
+        auto t_st = synop::Tensor::from_f32_finite(st_d, ad_dims);
+        auto t_prop = synop::Tensor::from_f32_finite(prop_d, ad_dims);
+        auto t_gate = synop::Tensor::from_f32_finite(gate_d, gate_dims);
+        auto t_alpha = synop::Tensor::from_f32_finite(alpha_d, alpha_dims);
+        assert(t_st && t_prop && t_gate && t_alpha);
+
+        auto ad_out = synop::compute::adaptive_delta_state_update(
+            t_st.value(), t_prop.value(), t_gate.value(), t_alpha.value()
+        );
+        assert(ad_out);
+        auto ad_v = ad_out.value().to_vec_f32();
+        assert(ad_v && ad_v.value().size() == 6);
+        for (size_t row = 0; row < 2; ++row) {
+            const float sig = 1.0f / (1.0f + std::exp(-gate_d[row]));
+            for (size_t col = 0; col < 3; ++col) {
+                const size_t idx = row * 3 + col;
+                const float sp = std::log(1.0f + std::exp(alpha_d[col]));
+                const float expected = st_d[idx] + sig * sp * (prop_d[idx] - st_d[idx]);
+                assert(std::fabs(ad_v.value()[idx] - expected) < 1e-5f);
+            }
+        }
+    }
+
     // 2. Layer 1.5: synop-dist
     const uint32_t mshape[1] = {2};
     const std::string_view mnames[1] = {"tp"};

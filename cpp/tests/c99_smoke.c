@@ -49,6 +49,42 @@ int main(void) {
     synop_tensor_free(NULL); /* NULL-safe no-op */
     assert(synop_numeric_status_clear() == SYNOP_OK);
 
+    /* 5. Hybrid loop / DLoop / RecurrentKV / Elastic Depth Distillation C99 ABI */
+    assert(sizeof(SynopDepthDistillationResult) == 56);
+    {
+        const float stage_probs[3] = {0.9f, 0.8f, 0.5f};
+        float conf = 0.0f;
+        assert(synop_nn_dloop_stage_confidence(
+                   stage_probs, 3, SYNOP_NN_DLOOP_PRODUCT_PROB, &conf) == SYNOP_OK);
+        assert(fabsf(conf - 0.36f) < 1e-5f);
+        assert(synop_nn_dloop_stage_confidence(stage_probs, 3, 99u, &conf) ==
+               SYNOP_ERR_INVALID_ARG);
+
+        size_t slots = 0;
+        assert(synop_serve_recurrent_kv_effective_slots(
+                   SYNOP_SERVE_RECURRENT_KV_PER_LOOP, 4, &slots) == SYNOP_OK);
+        assert(slots == 4);
+        assert(synop_serve_recurrent_kv_effective_slots(
+                   SYNOP_SERVE_RECURRENT_KV_LAST_LOOP, 4, &slots) == SYNOP_OK);
+        assert(slots == 1);
+        assert(synop_serve_recurrent_kv_effective_slots(
+                   SYNOP_SERVE_RECURRENT_KV_PER_LOOP, 0, &slots) == SYNOP_ERR_INVALID_ARG);
+
+        const double s_logits[3] = {1.0, -0.5, 0.25};
+        const double t_logits[3] = {1.0, -0.5, 0.25};
+        double d_student[3] = {0.0, 0.0, 0.0};
+        SynopDepthDistillationResult dd_res;
+        memset(&dd_res, 0, sizeof(dd_res));
+        assert(synop_distill_depth_step(
+                   s_logits, t_logits, NULL, 3, -1, 1u, 2u, 4u, 1.0,
+                   SYNOP_DISTILL_MODE_LADDER, SYNOP_DISTILL_DIV_FORWARD_KL,
+                   1.0, 0.0, 0.0, d_student, &dd_res) == SYNOP_OK);
+        assert(fabs(dd_res.kl_loss) < 1e-12);
+        assert(fabs(dd_res.self_spec_accept_prob - 1.0) < 1e-12);
+        assert(dd_res.teacher_student_top1_match == 1u);
+        assert(dd_res.student_depth == 1u && dd_res.teacher_depth == 2u);
+    }
+
     printf("[C99 pedantic smoke] PASS (ABI=0x%08x, ops=%u)\n",
            synop_abi_version(), synop_core_op_count());
     return 0;

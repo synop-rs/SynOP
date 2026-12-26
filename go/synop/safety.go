@@ -443,7 +443,7 @@ func ResetNumericStatus() error {
 }
 
 // ClipAndVerifyGrads performs fused single-pass finite verification and global
-// L2 norm clipping in place over grads, returning the pre-clip total L2 norm.
+// L2 norm clipping in place over grads, returning the post-clip effective L2 norm.
 func ClipAndVerifyGrads(grads []*Tensor, maxNorm float32) (float32, error) {
 	var ptrs []*C.SynopTensorHandle
 	var basePtr **C.SynopTensorHandle

@@ -103,6 +103,12 @@ enum class SamplerKind : uint32_t {
     Weighted = SYNOP_NN_SAMPLER_WEIGHTED,
 };
 
+enum class DLoopConfidenceMetric : uint32_t {
+    SumLogProb = SYNOP_NN_DLOOP_SUM_LOG_PROB,
+    MeanLogProb = SYNOP_NN_DLOOP_MEAN_LOG_PROB,
+    ProductProb = SYNOP_NN_DLOOP_PRODUCT_PROB,
+};
+
 // ============================================================================
 // Structured Multi-Value Outputs
 // ============================================================================
@@ -4148,6 +4154,24 @@ public:
 static_assert(sizeof(InvariantPointAttention) == sizeof(void*), "8-byte RAII handle");
 
 #undef SYNOP_NN_RAII_BOILERPLATE_
+
+// ============================================================================
+// 13. NAVER DLoop Confidence-Gated Speculative Drafting
+// ============================================================================
+
+[[nodiscard]] inline Expected<float> dloop_stage_confidence(
+    std::span<const float> probs,
+    DLoopConfidenceMetric metric = DLoopConfidenceMetric::SumLogProb
+) noexcept {
+    float score = 0.0f;
+    const SynopStatus st = synop_nn_dloop_stage_confidence(
+        probs.data(), probs.size(), static_cast<uint32_t>(metric), &score
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return score;
+}
 
 } // namespace synop::nn
 

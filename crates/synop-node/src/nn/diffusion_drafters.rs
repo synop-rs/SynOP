@@ -2,10 +2,10 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 use synop_nn::{
-    ConditionedDiTBlock, ConditionedDiTConfig, DFlashBlockDiffusionDrafter,
-    DSparkConfidenceDrafter, DiscreteDiffusionScheduler, DraftContext, DraftProposal,
-    MtpModuleChain, NoiseFlowScheduler, NoopParamOverlay, SpeculativeDrafter, SplitMix64,
-    StaticVerificationScheduler,
+    dloop_stage_confidence, ConditionedDiTBlock, ConditionedDiTConfig, DFlashBlockDiffusionDrafter,
+    DLoopConfidenceMetric, DSparkConfidenceDrafter, DiscreteDiffusionScheduler, DraftContext,
+    DraftProposal, MtpModuleChain, NoiseFlowScheduler, NoopParamOverlay, SpeculativeDrafter,
+    SplitMix64, StaticVerificationScheduler,
 };
 
 use crate::{NativeTensor, compute_err, cpu_ctx};
@@ -451,4 +451,51 @@ impl NativeDSparkConfidenceDrafter {
             .map_err(compute_err)?;
         Ok(to_draft_info(prop))
     }
+}
+
+fn parse_dloop_confidence_metric(metric: &str) -> Result<DLoopConfidenceMetric> {
+    match metric.trim().to_ascii_lowercase().as_str() {
+        "sum_log_prob" | "sum-log-prob" | "sumlogprob" => Ok(DLoopConfidenceMetric::SumLogProb),
+        "mean_log_prob" | "mean-log-prob" | "meanlogprob" => Ok(DLoopConfidenceMetric::MeanLogProb),
+        "product_prob" | "product-prob" | "productprob" => Ok(DLoopConfidenceMetric::ProductProb),
+        other => Err(Error::new(
+            Status::InvalidArg,
+            format!(
+                "unknown DLoop confidence metric '{other}' (expected 'sum_log_prob', 'mean_log_prob', or 'product_prob')"
+            ),
+        )),
+    }
+}
+
+/// Computes the exact NAVER AI Lab DLoop stage confidence score over drafted token probabilities
+/// under `'sum_log_prob'` (default), `'mean_log_prob'`, or `'product_prob'`.
+#[napi(js_name = "nnDloopStageConfidence")]
+pub fn nn_dloop_stage_confidence(probs: Vec<f64>, metric: Option<String>) -> Result<f64> {
+    let parsed_metric =
+        parse_dloop_confidence_metric(metric.as_deref().unwrap_or("sum_log_prob"))?;
+    let mut probs_f32 = Vec::with_capacity(probs.len());
+    for &p in &probs {
+        if !p.is_finite() {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "dloopStageConfidence encountered non-finite probability",
+            ));
+        }
+        if p < 0.0 {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "dloopStageConfidence requires non-negative probabilities",
+            ));
+        }
+        let pf = p as f32;
+        if !pf.is_finite() {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "dloopStageConfidence encountered probability overflowing f32",
+            ));
+        }
+        probs_f32.push(pf);
+    }
+    let score = dloop_stage_confidence(&probs_f32, parsed_metric).map_err(compute_err)?;
+    Ok(score as f64)
 }

@@ -82,6 +82,8 @@ import type {
 import { Tape, TrackedTensor, unwrapTape, unwrapTracked } from "./autograd.js";
 import { Tensor, unwrapNativeTensor, wrapNativeTensor } from "./tensor_core.js";
 
+export type DLoopConfidenceMetricName = "sum_log_prob" | "mean_log_prob" | "product_prob";
+
 export type {
   CorruptTokensResult,
   DataLoaderBatchInfo,
@@ -2661,4 +2663,11 @@ export class DataLoader {
   collectEpoch(opts?: { epoch?: number; startBatchIdx?: number }): DataLoaderBatchInfo[] {
     return this.#inner.collectEpoch(opts?.epoch ?? null, opts?.startBatchIdx ?? null);
   }
+}
+
+export function dloopStageConfidence(
+  probs: readonly number[] | Float32Array,
+  metric: DLoopConfidenceMetricName = "sum_log_prob",
+): number {
+  return native.nnDloopStageConfidence(Array.from(probs), metric);
 }

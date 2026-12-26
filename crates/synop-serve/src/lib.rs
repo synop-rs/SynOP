@@ -50,6 +50,15 @@ pub use crate::core::state_and_online::{
     PagedStatePool, RecurrentStateKind, StateSlotHandle, StateSnapshotToken,
 };
 pub use crate::exec::compiled_step::{CompiledServingRunner, ServingPdCoordinator};
+pub use crate::exec::cross_loop::{
+    CdbStats, CdbStepReport, ContinuousDepthBatcher, CrossLoopBatchScheduler,
+    CrossLoopCompactionReport, CrossLoopSchedulerStats, CrossLoopTokenSlot, CrossLoopWave,
+    DynamicHaltingCompactor, GpuL2HardwareProfile, HaltDecision, LoopCacheAlignedBatch,
+    LoopCacheCycleBatcher, LoopCacheTokenRole, LoopFoldEntry, LoopFoldPlanner, LoopFoldSchedule,
+    LoopFoldWave, LoopedExecutionStrategy, LoopedL2Plan, LoopedL2ResidencyPlanner,
+    LoopedRooflineInput, LoopedRooflineReport, LoopedTpsRooflineEstimator, LoopedWorkingSetSpec,
+    PendingDepthToken,
+};
 pub use crate::exec::decision::{
     compute_calibration_metrics, evaluate_from_candidate_log_scores, BinaryDecision,
     CalibrationMetrics, CandidateScoreVector, CandidateSuffixTrie, ChoiceDecision,
@@ -76,8 +85,8 @@ pub use crate::exec::composable_kv::{
     AttentionExecutionMode, BlockSparseConfig, ComposableKvCache, ComposableKvStats,
     DuoHeadProfile, DuoLayerHeadSpec, FastKvTspConfig, KvCompressionCodec, KvPruningPolicy,
     KvScorePoolMode, LayerKvConfig, MlaLatentKvCache, MlaLatentKvStats, OffloadedKvSequence,
-    OffloadedMlaSequence, OffloadedRecurrentSequence, RecurrentLayerState, RecurrentSeqSnapshot,
-    RecurrentStatePool, ServingComboSpec, SnapKvConfig,
+    OffloadedMlaSequence, OffloadedRecurrentSequence, RecurrentKvCacheMode, RecurrentLayerState,
+    RecurrentSeqSnapshot, RecurrentStatePool, ServingComboSpec, SnapKvConfig,
 };
 pub use crate::exec::pipeline::{
     AutoregressivePipeline, DenoisingFlowPipeline, DiscreteDiffusionMode,

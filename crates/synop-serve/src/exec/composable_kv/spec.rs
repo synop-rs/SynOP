@@ -155,6 +155,50 @@ impl AttentionExecutionMode {
     }
 }
 
+/// KV-cache allocation & update policy for looped / recurrent-depth architectures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RecurrentKvCacheMode {
+    /// Each recurrent loop iteration owns an independent KV layer slot (`O(K)` KV VRAM).
+    #[default]
+    PerLoop,
+    /// All recurrent loop iterations share ONE KV layer slot per recurrent attention layer;
+    /// each subsequent loop pass rewinds and overwrites the active token(s)' K/V entries,
+    /// keeping attention KV VRAM pinned strictly to the 1-loop baseline.
+    LastLoop,
+}
+
+impl RecurrentKvCacheMode {
+    pub fn from_str_name(name: &str) -> ServeResult<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "per_loop" | "per-loop" | "perloop" => Ok(Self::PerLoop),
+            "last_loop" | "last-loop" | "lastloop" => Ok(Self::LastLoop),
+            _ => Err(ServeError::InvalidConfig {
+                reason: "unknown RecurrentKvCacheMode (per_loop|last_loop)",
+            }),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PerLoop => "per_loop",
+            Self::LastLoop => "last_loop",
+        }
+    }
+
+    pub const fn effective_loop_slots(self, max_loops: usize) -> usize {
+        match self {
+            Self::PerLoop => {
+                if max_loops == 0 {
+                    1
+                } else {
+                    max_loops
+                }
+            }
+            Self::LastLoop => 1,
+        }
+    }
+}
+
 /// Per-layer KV geometry and attention modifier configuration for heterogeneous backbones
 /// (e.g., alternating local sliding-window / global layers, attention logit soft-capping,
 /// asymmetric `qk_head_dim != v_head_dim`, and non-power-of-two `head_dim` auto-padding).

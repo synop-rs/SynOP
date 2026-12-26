@@ -60,6 +60,11 @@ enum class PipelineKind : uint32_t {
     Custom = SYNOP_SERVE_PIPELINE_CUSTOM,
 };
 
+enum class RecurrentKvCacheMode : uint32_t {
+    PerLoop = SYNOP_SERVE_RECURRENT_KV_PER_LOOP,
+    LastLoop = SYNOP_SERVE_RECURRENT_KV_LAST_LOOP,
+};
+
 struct PoolBlockStats {
     uint32_t total{0};
     uint32_t free{0};
@@ -3066,6 +3071,24 @@ static_assert(sizeof(ServingEngine) == sizeof(void*), "ServingEngine must be 8B"
         return ErrorInfo::from_last_error(st);
     }
     return out;
+}
+
+// ============================================================================
+// 9. Recurrent / Elastic-Depth KV-Cache Slot Policy
+// ============================================================================
+
+[[nodiscard]] inline Expected<size_t> recurrent_kv_effective_slots(
+    RecurrentKvCacheMode mode,
+    size_t max_loops
+) noexcept {
+    size_t slots = 0;
+    const SynopStatus st = synop_serve_recurrent_kv_effective_slots(
+        static_cast<uint32_t>(mode), max_loops, &slots
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return slots;
 }
 
 } // namespace synop::serve

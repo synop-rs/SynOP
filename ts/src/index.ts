@@ -127,14 +127,23 @@ export type { GrpoLossResult };
 export type {
   Fp8QuantizedWeightOutput,
   FusedResidualRmsnormOutput,
+  GatedDeltaProductOutput,
   GroupInt4PackedOutput,
   GgufQuantSchemeName,
 } from "./compute.js";
+export type { DLoopConfidenceMetricName } from "./nn.js";
 export type {
   DecisionScoreInfo,
   CalibrationMetricsInfo,
   EscalationGateResult,
+  RecurrentKvCacheModeName,
 } from "./serve.js";
+export type {
+  DepthDistillationModeName,
+  DepthDistillationDivergenceName,
+  DepthDistillationOptions,
+  DepthDistillationStepResult,
+} from "./framework.js";
 export type {
   ProperScoringRuleName,
   CalibratedLossResult,

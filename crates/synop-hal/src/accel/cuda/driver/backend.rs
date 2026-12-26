@@ -9,21 +9,24 @@ use crate::core::{
     AllocHint, CompiledKernel, CopyEndpoint, DeviceBuffer, DeviceCapabilitiesSummary,
     DeviceCapabilitiesTable, DeviceHandle, DeviceKind, EventFlags, ExecutionContext,
     ExecutionStream, HalError, HalEventToken, HalResult, HardwareDevice, KernelArgs, KernelSpec,
-    MemoryCopyKind, PartitionId, StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
+    L2AccessPolicyWindow, L2CacheCapabilities, MemoryCopyKind, PartitionId, StreamGenId, StreamId,
+    StreamKey, StreamLeaseKind, StreamPriority,
 };
 use crate::pal::ForkEpochStamp;
 
 use super::ffi_vtable::{
-    CudaDriverApiVTable, NvrtcCompiler, CUDA_ERROR_OUT_OF_MEMORY, CUDA_SUCCESS,
+    CuStreamAttrValue, CudaDriverApiVTable, NvrtcCompiler, CUDA_ERROR_OUT_OF_MEMORY, CUDA_SUCCESS,
     CU_DEVICE_ATTRIBUTE_ASYNC_ENGINE_COUNT, CU_DEVICE_ATTRIBUTE_CLOCK_RATE,
     CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR,
     CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH, CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE,
-    CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_X, CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_Y,
-    CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_Z, CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_X,
-    CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_Y, CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_Z,
+    CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE, CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_X,
+    CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_Y, CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_Z,
+    CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_X, CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_Y,
+    CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_Z, CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE,
     CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK, CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK,
     CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT,
     CU_DEVICE_ATTRIBUTE_WARP_SIZE, CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+    CU_LIMIT_PERSISTING_L2_CACHE_SIZE, CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW,
 };
 use super::resources::{
     CudaBuffer, CudaCompiledKernel, CudaEventSlot, CudaPrimaryContext, CudaStream,
@@ -38,6 +41,7 @@ pub struct CudaDevice {
     cu_device: i32,
     sm_arch: u32,
     capabilities: DeviceCapabilitiesTable,
+    l2_caps: L2CacheCapabilities,
     default_stream: Arc<CudaStream>,
     events: RwLock<Vec<Arc<CudaEventSlot>>>,
     nvrtc: Option<Arc<NvrtcCompiler>>,
@@ -165,6 +169,32 @@ impl CudaDevice {
         capabilities.async_engine_count =
             get_attr(CU_DEVICE_ATTRIBUTE_ASYNC_ENGINE_COUNT).clamp(1, 255) as u8;
 
+        let get_attr_opt = |attr: i32| -> usize {
+            let mut val: c_int = 0;
+            // SAFETY: `cu_device` is a valid device handle returned by `cuDeviceGet`.
+            let rc = unsafe { (vtable.cu_device_get_attribute)(&mut val, attr, cu_device) };
+            if rc == CUDA_SUCCESS && val > 0 {
+                val as usize
+            } else {
+                0
+            }
+        };
+
+        let l2_cache_bytes = summary.l2_cache_bytes as usize;
+        let max_persisting_l2_bytes =
+            get_attr_opt(CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE);
+        let max_access_policy_window_bytes =
+            get_attr_opt(CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE);
+        let supports_l2_pinning = vtable.supports_l2_persistence_api()
+            && max_persisting_l2_bytes > 0
+            && max_access_policy_window_bytes > 0;
+        let l2_caps = L2CacheCapabilities {
+            l2_cache_bytes,
+            max_persisting_l2_bytes,
+            max_access_policy_window_bytes,
+            supports_l2_pinning,
+        };
+
         let fork_epoch = ForkEpochStamp::current();
         let primary_ctx = CudaPrimaryContext::retain(Arc::clone(&vtable), cu_device, fork_epoch)
             .map_err(|e| e.into_hal(handle))?;
@@ -184,6 +214,7 @@ impl CudaDevice {
             cu_device,
             sm_arch,
             capabilities,
+            l2_caps,
             default_stream,
             events: RwLock::new(Vec::new()),
             nvrtc,
@@ -732,6 +763,95 @@ impl HardwareDevice for CudaDevice {
         let _ = self.primary_ctx.synchronize();
         self.events.write().expect("events rwlock poisoned").clear();
         Ok(())
+    }
+
+    fn l2_cache_capabilities(&self) -> L2CacheCapabilities {
+        self.l2_caps
+    }
+
+    fn set_persisting_l2_cache_size(&self, bytes: usize) -> HalResult<usize> {
+        self.check_ready()?;
+        if !self.l2_caps.supports_l2_pinning {
+            return Err(HalError::UnsupportedCapability {
+                device: self.handle,
+                capability: "l2_cache_persistence",
+            });
+        }
+        let Some(set_limit) = self.vtable.cu_ctx_set_limit else {
+            return Err(HalError::UnsupportedCapability {
+                device: self.handle,
+                capability: "cuCtxSetLimit",
+            });
+        };
+        let clamped = bytes.min(self.l2_caps.max_persisting_l2_bytes);
+        // SAFETY: primary context is bound via `check_ready`; `clamped <= max_persisting_l2_bytes`.
+        let rc = unsafe { set_limit(CU_LIMIT_PERSISTING_L2_CACHE_SIZE, clamped) };
+        self.vtable
+            .check_rc(rc, "cuCtxSetLimit(CU_LIMIT_PERSISTING_L2_CACHE_SIZE)")
+            .map_err(|e| e.into_hal(self.handle))?;
+        Ok(clamped)
+    }
+
+    fn reset_persisting_l2_cache(&self) -> HalResult<()> {
+        self.check_ready()?;
+        if !self.l2_caps.supports_l2_pinning {
+            return Err(HalError::UnsupportedCapability {
+                device: self.handle,
+                capability: "l2_cache_persistence",
+            });
+        }
+        let Some(reset_fn) = self.vtable.cu_ctx_reset_persisting_l2_cache else {
+            return Err(HalError::UnsupportedCapability {
+                device: self.handle,
+                capability: "cuCtxResetPersistingL2Cache",
+            });
+        };
+        // SAFETY: primary context is bound via `check_ready`.
+        let rc = unsafe { reset_fn() };
+        self.vtable
+            .check_rc(rc, "cuCtxResetPersistingL2Cache")
+            .map_err(|e| e.into_hal(self.handle))
+    }
+
+    fn set_stream_l2_access_window(
+        &self,
+        stream: &dyn ExecutionStream,
+        window: &L2AccessPolicyWindow,
+    ) -> HalResult<()> {
+        self.check_ready()?;
+        if !self.l2_caps.supports_l2_pinning {
+            return Err(HalError::UnsupportedCapability {
+                device: self.handle,
+                capability: "l2_cache_persistence",
+            });
+        }
+        let Some(set_attr) = self.vtable.cu_stream_set_attribute else {
+            return Err(HalError::UnsupportedCapability {
+                device: self.handle,
+                capability: "cuStreamSetAttribute",
+            });
+        };
+        let cu_stream = self.downcast_stream(stream)?;
+        window.validate()?;
+        if window.num_bytes > self.l2_caps.max_access_policy_window_bytes {
+            return Err(HalError::InvalidArgument {
+                op: "CudaDevice::set_stream_l2_access_window",
+                reason: "window.num_bytes exceeds device max_access_policy_window_bytes",
+            });
+        }
+        let attr = CuStreamAttrValue::from_access_policy_window(window);
+        // SAFETY: primary context is bound via `check_ready`; `cu_stream` is a live CUstream on
+        // this context; `attr` is a zero-padded 64-byte `CUstreamAttrValue`.
+        let rc = unsafe {
+            set_attr(
+                cu_stream.raw_stream(),
+                CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW,
+                &attr as *const CuStreamAttrValue,
+            )
+        };
+        self.vtable
+            .check_rc(rc, "cuStreamSetAttribute(ACCESS_POLICY_WINDOW)")
+            .map_err(|e| e.into_hal(self.handle))
     }
 }
 

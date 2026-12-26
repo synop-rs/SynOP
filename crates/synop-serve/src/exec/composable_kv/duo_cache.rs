@@ -436,6 +436,10 @@ impl DuoSplitRuntime {
         0
     }
 
+    pub(crate) fn seq_layer_len(&self, seq_id: u64, layer_idx: usize) -> usize {
+        self.layer_kv_seq_len(seq_id, layer_idx)
+    }
+
     pub(crate) fn layer_used_blocks(&self, layer_idx: usize) -> usize {
         let mut total = 0usize;
         if let Some(Some(rl)) = self.ret_layer_map.get(layer_idx).copied() {
@@ -521,6 +525,57 @@ impl DuoSplitRuntime {
         } else {
             seen.saturating_sub(rewind_delta)
         };
+        Ok(())
+    }
+
+    pub(crate) fn rewind_layer_sequence(
+        &mut self,
+        ctx: &ComputeContext,
+        seq_id: u64,
+        layer_idx: usize,
+        new_len: usize,
+    ) -> ServeResult<()> {
+        if layer_idx >= self.layer_configs.len() {
+            return Err(ServeError::LayerIndexOutOfBounds {
+                layer_idx: layer_idx as u16,
+                total_layers: self.layer_configs.len() as u16,
+            });
+        }
+        if !self.seq_seen_lens.contains_key(&seq_id) {
+            return Err(ServeError::InvalidConfig {
+                reason: "unknown seq_id in rewind_layer_sequence",
+            });
+        }
+        let cur_ref = self.seq_layer_len(seq_id, layer_idx);
+        if new_len > cur_ref {
+            return Err(ServeError::InvalidConfig {
+                reason: "rewind target > current layer kv_len",
+            });
+        }
+        if new_len == cur_ref {
+            return Ok(());
+        }
+        let rewind_delta = cur_ref - new_len;
+        if let Some(Some(rl)) = self.ret_layer_map.get(layer_idx).copied() {
+            if let Some(ret) = self.ret_cache.as_mut() {
+                let ret_target = if new_len == 0 {
+                    0
+                } else {
+                    ret.seq_layer_len(seq_id, rl).saturating_sub(rewind_delta)
+                };
+                ret.rewind_layer_sequence(ctx, seq_id, rl, ret_target)?;
+            }
+        }
+        if let Some(Some(sl)) = self.str_layer_map.get(layer_idx).copied() {
+            if let Some(str_c) = self.str_cache.as_mut() {
+                let str_target = if new_len == 0 {
+                    0
+                } else {
+                    str_c.seq_layer_len(seq_id, sl).saturating_sub(rewind_delta)
+                };
+                str_c.rewind_layer_sequence(ctx, seq_id, sl, str_target)?;
+            }
+        }
         Ok(())
     }
 

@@ -65,7 +65,7 @@ namespace SynOP.Native
 
     /// <summary>
     /// Stage 2 Layer 1 Compute P/Invoke declarations over Pure C99 `synop_c_compute.h` (`libsynop_ffi`).
-    /// Covers 100.0% of `synop-compute` (135 functions) with strictly blittable signatures for
+    /// Covers 100.0% of `synop-compute` (138 functions) with strictly blittable signatures for
     /// Unity Mono, Unity IL2CPP AOT, and .NET 8+.
     /// </summary>
     internal static unsafe class NativeMethodsCompute
@@ -1425,6 +1425,43 @@ namespace SynOP.Native
             nuint inFeatures,
             uint schemeTag,
             IntPtr* outF32
+        );
+
+        // ============================================================================
+        // 10g. Householder Gated DeltaProduct (GDP), AdaLN-RMSNorm & Adaptive-Delta
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_gated_deltaproduct_recurrence(
+            IntPtr q,
+            IntPtr k,
+            IntPtr v,
+            IntPtr a,
+            IntPtr b,
+            IntPtr aLog,
+            IntPtr dtBias,
+            byte allowNegEigval,
+            IntPtr stateInout,
+            IntPtr* outTensor
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_adaln_rmsnorm(
+            IntPtr x,
+            IntPtr weight,
+            IntPtr scale,
+            IntPtr shift,
+            float eps,
+            IntPtr* outTensor
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_compute_adaptive_delta_state_update(
+            IntPtr state,
+            IntPtr proposal,
+            IntPtr gateLogits,
+            IntPtr baseAlphaRaw,
+            IntPtr* outTensor
         );
 
         // ============================================================================

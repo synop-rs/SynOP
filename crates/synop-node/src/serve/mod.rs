@@ -31,6 +31,7 @@ pub use sampling::{
 pub use kv_cache::{
     NativeKvBlockQuantDesc, NativePagedKvPool, PrefixMatchInfo, PrefixCacheMetricsInfo,
     NativePrefixRadixCache, KvRewindInfo, NativeKvCacheManager,
+    serve_recurrent_kv_effective_slots,
 };
 pub use scheduler::{
     SubmittedIds, StepPlanInfo, NativeTokenBudgetPlanner, NativeContinuousBatchScheduler,

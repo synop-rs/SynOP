@@ -48,6 +48,9 @@ pub const SYNOP_SERVE_ESCALATE_NARROW_MARGIN: u8 = 1 << 1;
 pub const SYNOP_SERVE_ESCALATE_HIGH_ENTROPY: u8 = 1 << 2;
 pub const SYNOP_SERVE_ESCALATE_HIGH_ORDINAL_DISPERSION: u8 = 1 << 3;
 
+pub const SYNOP_SERVE_RECURRENT_KV_PER_LOOP: u32 = 0;
+pub const SYNOP_SERVE_RECURRENT_KV_LAST_LOOP: u32 = 1;
+
 // ============================================================================
 // Internal Helpers
 // ============================================================================

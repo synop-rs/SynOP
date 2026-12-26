@@ -1,16 +1,30 @@
 # SynOP Go Binding (`github.com/synop-rs/SynOP/go`)
 
-Production-grade, zero-dependency Go 1.22+ `cgo` bindings over SynOP's pure ISO C99 ABI (`libsynop_ffi`).
+Production-grade, zero-dependency Go 1.22+ `cgo` bindings over SynOP's pure ISO C99 ABI (`libsynop_ffi`, **101 verified C99 FFI symbols**).
 
 ## Features
 
 - **PanicFirewall & Thread-Safe Errors (`errors.go`)**: Every FFI call pins the goroutine OS thread across the call and thread-local `synop_last_error_utf8()` extraction, exposing structured `*synop.Error` values compatible with `errors.Is(err, synop.ErrNonFinite)`.
 - **RAII Handles (`tensor.go`, `serve.go`)**: `Tensor`, `FiniteTensor`, `MaskSafeTensor`, and `DecodeGraphBucketRunner` implement `io.Closer` with idempotent `Close()`, `runtime.SetFinalizer` safety nets, and `runtime.KeepAlive` guards across every C call.
 - **Type-Guided Numerical Safety (`safety.go`)**: `FiniteTensor` (`!NaN && !±Inf`), `MaskSafeTensor` (`-Inf` allowed for attention masks), purifying `SoftmaxMaskSafe`, domain scalar validators, 4-byte `NumericStatus` latch inspection, and fused `ClipAndVerifyGrads`.
-- **Layer 1 Quantized / FP8 / Fused Decode Ops (`compute.go`)**: `QuantizeFp8E4M3`, `Fp8ScaledLinear`, `FusedResidualRmsNorm`, `FusedSiluMul`, `PackGgufQ4K`, `PackGgufQ80`, `GgufLinear`, `GgufDequantize`, `PackGroupInt4`, and `GroupInt4Linear`.
-- **Layer 5 Calibrated Serving & Escalation (`serve.go`)**: `ScoreDecisionCandidates`, `ComputeCalibrationMetrics`, `FitTemperatureNewton`, `EvaluateEscalationGate`, and `DecodeGraphBucketRunner`.
-- **Layer 6 Universal RL, RLCD & Masked Surrogates (`rl.go`)**: `GrpoAdvantages`, `CalibratedDecisionLoss`, `RlcdReward`, `PpoClipLossMasked`, `CispoLossMasked`, `GspoLossMasked`, and `DpoLoss`.
+- **Layer 1 Quantized, FP8, Fused Decode & Dory 2.0 Hybrid-Loop Ops (`compute.go`)**: `QuantizeFp8E4M3`, `Fp8ScaledLinear`, `FusedResidualRmsNorm`, `FusedSiluMul`, `PackGgufQ4K`, `PackGgufQ80`, `GgufLinear`, `GgufDequantize`, `PackGroupInt4`, `GroupInt4Linear`, Householder `GatedDeltaProductRecurrence` (GDP), `AdalnRmsnorm`, and `AdaptiveDeltaStateUpdate`.
+- **Layer 3/5 Calibrated Serving, Escalation, NAVER DLoop & Recurrent KV Policy (`serve.go`)**: `ScoreDecisionCandidates`, `ComputeCalibrationMetrics`, `FitTemperatureNewton`, `EvaluateEscalationGate`, `DecodeGraphBucketRunner`, NAVER DLoop confidence gating (`DLoopStageConfidence` with `DLoopSumLogProb`, `DLoopMeanLogProb`, `DLoopProductProb`), and Dory 2.0 recurrent KV-cache slot policy (`RecurrentKvEffectiveSlots` with `RecurrentKvPerLoop`, `RecurrentKvLastLoop`).
+- **Layer 6 Universal RL, RLCD, Masked Surrogates & Elastic Depth Distillation (`rl.go`)**: `GrpoAdvantages`, `CalibratedDecisionLoss`, `RlcdReward`, `PpoClipLossMasked`, `CispoLossMasked`, `GspoLossMasked`, `DpoLoss`, and model-agnostic Elastic Depth Distillation (`DepthDistillationStep` & `DepthDistillationConfig` over `DepthDistillLadder` / `DepthDistillTopTeacher` and `ForwardKL` / `ReverseKL` / `JensenShannon` / `SkewKL`).
 - **SynOP Central Hub Transpiler (`translate.go`)**: Full 20-symbol parity for HuggingFace config ingestion, DialectVerifier purification, 7-dialect `WeaveAll`, weight remap plans, layout conversions (2D, OIHW/HWIO, QKV, RoPE), numerical equivalence oracle, live hub certification, and `RewriteRegistry`.
+
+## API & C99 FFI Symbol Surface (101 Symbols)
+
+| File | Scope | Key Go APIs | C99 FFI Symbols |
+| :--- | :--- | :--- | :---: |
+| `cgo.go` | Metadata & ABI introspection | `Version`, `ABIVersion`, `CoreOpCount`, `TargetBackends` | 6 |
+| `errors.go` | PanicFirewall error propagation | `Status`, `Error`, `LastErrorCode`, `ClearLastError` | 3 |
+| `tensor.go` | RAII `Tensor` lifecycle & core ops | `NewTensorFromFloat32/64/Int64`, `Zeros`, `Ones`, `Add`, `Sub`, `Mul`, `Matmul`, `Softmax` | 19 |
+| `safety.go` | Type-guided numerical safety | `FiniteTensor`, `MaskSafeTensor`, `CausalMaskF32`, `NumericStatus`, `ClipAndVerifyGrads` | 21 |
+| `compute.go` | Quantized/FP8/Fused Decode + Dory 2.0 | `QuantizeFp8E4M3`, `GgufLinear`, `GroupInt4Linear`, `GatedDeltaProductRecurrence`, `AdalnRmsnorm`, `AdaptiveDeltaStateUpdate` | 13 |
+| `serve.go` | Calibrated Serving, DLoop & LastLoop KV | `ScoreDecisionCandidates`, `EvaluateEscalationGate`, `DecodeGraphBucketRunner`, `DLoopStageConfidence`, `RecurrentKvEffectiveSlots` | 11 |
+| `rl.go` | Universal RL, RLCD & Depth Distillation | `GrpoAdvantages`, `CalibratedDecisionLoss`, `Ppo/Cispo/GspoLossMasked`, `DpoLoss`, `DepthDistillationStep` | 8 |
+| `translate.go` | Central Hub Transpiler | `IngestHFConfig`, `TranspileIR`, `WeaveAll`, `PurifyAndVerify`, `CertifyModelHub`, `RewriteRegistry` | 20 |
+| **Total** | **Zero external Go dependencies** | **All modules in `package synop`** | **101** |
 
 ## Prerequisites
 

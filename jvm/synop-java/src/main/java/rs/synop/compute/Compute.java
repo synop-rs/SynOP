@@ -2706,6 +2706,88 @@ public final class Compute {
     }
 
     // =========================================================================
+    // 10g. Householder Gated DeltaProduct (GDP), AdaLN-RMSNorm & Adaptive-Delta
+    // =========================================================================
+
+    public static SynopResult<Tensor> gatedDeltaProductRecurrence(
+            Tensor q,
+            Tensor k,
+            Tensor v,
+            Tensor a,
+            Tensor b,
+            Tensor aLog,
+            Tensor dtBias,
+            boolean allowNegEigval,
+            Tensor stateInout) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_GATED_DELTAPRODUCT_RECURRENCE.invokeExact(
+                    TensorBridge.unwrap(q),
+                    TensorBridge.unwrap(k),
+                    TensorBridge.unwrap(v),
+                    TensorBridge.unwrap(a),
+                    TensorBridge.unwrap(b),
+                    TensorBridge.unwrap(aLog),
+                    TensorBridge.unwrap(dtBias),
+                    (byte) (allowNegEigval ? 1 : 0),
+                    TensorBridge.unwrap(stateInout),
+                    out);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> adalnRmsnorm(
+            Tensor x,
+            Tensor weight,
+            Tensor scale,
+            Tensor shift,
+            float eps) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_ADALN_RMSNORM.invokeExact(
+                    TensorBridge.unwrap(x),
+                    TensorBridge.unwrap(weight),
+                    TensorBridge.unwrap(scale),
+                    TensorBridge.unwrap(shift),
+                    eps,
+                    out);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> adaptiveDeltaStateUpdate(
+            Tensor state,
+            Tensor proposal,
+            Tensor gateLogits,
+            Tensor baseAlphaRaw) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_COMPUTE_ADAPTIVE_DELTA_STATE_UPDATE.invokeExact(
+                    TensorBridge.unwrap(state),
+                    TensorBridge.unwrap(proposal),
+                    TensorBridge.unwrap(gateLogits),
+                    TensorBridge.unwrap(baseAlphaRaw),
+                    out);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    // =========================================================================
     // 11. Kernel Catalog & 331/331 Parity Witness
     // =========================================================================
 

@@ -1,6 +1,6 @@
 # SynOP — Complete AI Reference (`llms-full.txt`)
 
-Generated UTC: 2026-12-26T05:12:26Z | Workspace Crates: 22 | C99 FFI Symbols: 1836 | PODs: 184 | Core Ops: 63 | Live RL Trainers: 23
+Generated UTC: 2026-12-26T06:17:12Z | Workspace Crates: 22 | C99 FFI Symbols: 1842 | PODs: 185 | Core Ops: 63 | Live RL Trainers: 24
 
 ## 22-Crate Workspace Inventory
 - `synop` (.): Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
@@ -26,7 +26,7 @@ Generated UTC: 2026-12-26T05:12:26Z | Workspace Crates: 22 | C99 FFI Symbols: 18
 - `synop-ffi` (crates/synop-ffi): Pure C99 ABI + PanicFirewall + C++20 RAII bridge for SynOP | internal_deps=[synop, synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
 - `synop-node` (crates/synop-node): Pure C Node-API v9 (napi-rs) native addon for SynOP TypeScript/JavaScript (@synop-rs/synop) | internal_deps=[synop, synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
 
-## 23 Live Post-Training & RL Trainers
+## 24 Live Post-Training & RL Trainers
 - `AudioLmGrpoTrainer` (family: `audio_lm`)
 - `DqnTrainer` (family: `control`)
 - `EnvPpoTrainer` (family: `control`)
@@ -45,6 +45,7 @@ Generated UTC: 2026-12-26T05:12:26Z | Workspace Crates: 22 | C99 FFI Symbols: 18
 - `DpoTrainer` (family: `alignment`)
 - `RewardTrainer` (family: `alignment`)
 - `AudioLmOpdTrainer` (family: `distill`)
+- `DepthDistillationTrainer` (family: `distill`)
 - `DmdTrainer` (family: `distill`)
 - `OpdTrainer` (family: `distill`)
 - `ReflTrainer` (family: `distill`)
@@ -142,7 +143,7 @@ Numeric finiteness (`TypedTensor<S>`), physical NULL exclusion (`DeviceBacking`)
 | **Layer 3b** | `synop-inspect` | Zero-overhead `ActiveSessionRegistry`, `JacobianLens`, `GradientChecker`, `NormChecker`, `DiagnosticsSuite`, CKA, and quantization SQNR forensics | Debugging NaN/exploding gradients, checking VJP/JVP adjoints, or profiling layer health |
 | **Layer 4** | `synop-model` | Frozen multi-net topology, zero-copy `WeightBank`, CoW `StateBank`, 4-domain `PrecisionMap`, `AdapterBank`, and `ModalityRouter` | Managing multi-adapter models, LoRA banks, or mixed-precision plans |
 | **Layer 5** | `synop-serve` | Pure inference engine: continuous batching, paged KV pool, prefix radix cache, stateless Philox decode, speculative + multi-LoRA SGMV | Deploying low-latency LLM/multimodal serving without training overhead |
-| **Layer 6** | `synop-framework` | Thin composable training & universal RL framework (`GRPO`, `Dr.GRPO`, `RLOO`, `PPO`, `DPO`, `SimPO`, `OPD`, diffusion/flow RL, control RL) | Running post-training RLVR, distillation, or control RL loops |
+| **Layer 6** | `synop-framework` | Thin composable training, distillation & universal RL framework (24 live trainers: `GRPO`, `AgenticGrpo`, `PPO`, `MAPPO`, `RoboticsChunkPpo`, `DPO`/`SimPO`/`ORPO`, `OPD`, `DepthDistillation`, `DMD2`/`sCM`, diffusion/video/audio & control RL) | Running post-training RLVR, RLCD, elastic depth distillation, or control RL loops |
 | **Interop Axis** | `synop-translate` | Central Hub Canonical IR, `DialectVerifier`, `SourceRewriter`, weight/layout translator, multi-target emitters (PyTorch/HF/JAX/SynOP), and equivalence oracle | Importing PyTorch/HuggingFace/JAX models into SynOP or exporting across frameworks |
 | **FFI Bridge** | `synop-ffi` | Pure C99 ABI (`libsynop_ffi`), 1032B `dlclose`-safe TLS `PanicFirewall`, and C++20/C#/Java/UE5/Unity/mobile native target | Exposing new Rust APIs to C99, C++20, C#, Java, Kotlin, Swift, UE5, or Unity |
 | **Node Bridge** | `synop-node` | Pure C Node-API v9 (`napi-rs`) native addon (`synop_node.node`) backing `@synop-rs/synop` | Exposing new Rust APIs to TypeScript and Node.js |
@@ -257,7 +258,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-o
 ```
 
 #### Go (cgo)
-`go/` (`github.com/synop-rs/SynOP/go`, package `go/synop`) links directly against `libsynop_ffi` and `cpp/include/synop/synop_c*.h` via standard Go 1.22+ `cgo` (`CGO_ENABLED=1`).
+`go/` (`github.com/synop-rs/SynOP/go`, package `go/synop`) exposes 187 Go API symbols covering 101 verified C99 FFI symbols over `libsynop_ffi` and `cpp/include/synop/synop_c*.h` via standard Go 1.22+ `cgo` (`CGO_ENABLED=1`).
 
 ```bash
 CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
@@ -575,10 +576,13 @@ SynOP/
 ### Next Steps
 
 - [02 — Safety & Numeric Integrity](02-safety-and-numeric-integrity.md) — 5-layer compile-time NULL, NaN, and Inf elimination.
-- [03 — Core Stack: Compute, NN & Domains](03-core-stack-compute-nn-domains.md) — HAL, FlashAttention, quantization, autograd, Vision, Audio, and 3D.
+- [03 — Core Stack: Compute, NN & Domains](03-core-stack-compute-nn-domains.md) — HAL (incl. CUDA L2 pinning), FlashAttention, quantization, GDP/AdaLN loop ops, autograd, Vision, Audio, and 3D.
+- [04 — Models & High-Throughput Serving](04-models-and-serving.md) — 31+ model recipes, Composable KV, Looped KV/TPS acceleration, and speculative decoding.
+- [05 — Universal RL & Post-Training](05-universal-rl-and-post-training.md) — 24 live RL, alignment, RLCD, and Elastic Depth Distillation trainers.
 - [06 — Deep Diagnostics Suite](06-deep-diagnostics-suite.md) — Jacobian SVD, finite-difference gradient checks, and norm forensics.
 - [07 — SynOP Central Hub Transpiler](07-synop-central-hub-transpiler.md) — PyTorch, HuggingFace, and JAX bidirectional translation.
-- [08 — Polyglot Interop & Game Engines](08-polyglot-interop-and-engines.md) — C99/C++20, UE5, C#/Unity IL2CPP, Java 23, KMP, Android, and iOS.
+- [08 — Polyglot Interop & Game Engines](08-polyglot-interop-and-engines.md) — C99/C++20, UE5, C#/Unity IL2CPP, Java 23, KMP, Go cgo, Android, and iOS.
+- [Concept — Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md) · [Concept — Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md)
 
 ==============================================================================
 SOURCE: docs/guides/02-safety-and-numeric-integrity.md — 02. Safety & Numeric Integrity
@@ -1168,6 +1172,7 @@ Layer 1 (`synop-compute::quant_linear_ops` and `synop-compute::kernels::fused_de
 | **AutoAWQ / GPTQ `Group-INT4`** | `pack_group_int4_weights`, `pack_group_int4_weights_symmetric`, `repack_awq_k_major_to_n_major`, `repack_gptq_col_packed_to_n_major`, `quantized_linear_group_int4` (`synop_compute_group_int4_*`) | Canonical N-major layout (`qweight_u32 [N, K/8]` LSB-first nibbles, `scales [N, K/G]`, optional `qzeros_u32 [N, ceil((K/G)/8)]` or symmetric `zero_point = 8`). Load-time repackers eliminate inference-time transposition; CUDA selects `TILE_M = 8` prefill GEMM (`synop_group_int4_linear_tile8`) when `M >= 4`. |
 | **Native `FP8` Scaled Linear** | `cuda_fp8_scaled_linear` / `cpu_fp8_scaled_linear` (`synop_compute_quantize_fp8_e4m3`, `synop_compute_fp8_scaled_linear`) | On SM89+ (`M >= 16`, `N % 16 == 0`, `K % 16 == 0`), executes zero-host-sync GPU absmax + padded `F8E4M3FN` quantization → `cuBLASLt` FP8 Tensor Core GEMM → fused per-channel scale + bias epilogue (`synop_fp8_epilogue_typed`). On decode (`K % 16 == 0`, `F32`/`BF16`, 16B-aligned), runs `uint4` 16-byte vectorized `synop_fp8_warp_gemv_vec16` (`M == 1`) or `TILE_M = 4` `synop_fp8_warp_gemv_vec16_tile4` (`M >= 2`). |
 | **Fused Decode Micro-Ops** | `fused_residual_rmsnorm`, `fused_silu_mul` (`synop_compute_fused_residual_rmsnorm`, `synop_compute_fused_silu_mul`) | Single-launch kernels for `F32`/`BF16`/`F16`: `fused_residual_rmsnorm` computes and returns both `new_residual = residual + delta` and RMS-normalized output in one pass; `fused_silu_mul` fuses `silu(gate) * up` with zero intermediate materialization. |
+| **Hybrid-Loop & Recurrent Primitives** | `gated_deltaproduct_recurrence`, `adaln_rmsnorm`, `adaptive_delta_state_update` (`synop_compute_gated_deltaproduct_recurrence`, `synop_compute_adaln_rmsnorm`, `synop_compute_adaptive_delta_state_update`) | CPU + fused CUDA NVRTC dense `F32` kernels for recurrent-depth and hybrid sequence backbones: rank-$n_h$ generalized Householder DeltaProduct recurrence with `allow_neg_eigval` and GVA (`H_v % H_k == 0`), AdaLN-modulated RMSNorm `(rmsnorm(x) * weight) * (1 + scale) + shift`, and gated loop-seam interpolation `state + sigmoid(gate) * softplus(alpha) * (proposal - state)`. See [Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md). |
 
 ---
 
@@ -1178,7 +1183,7 @@ Switch tabs to inspect Layer 3 neural building blocks across sequence/LLM/SNN/GN
 #### Core NN, LLM, SNN & GNN
 - **Attention & Sequence**: `Linear`, `QuantizedLinearQ4_0`, `Embedding`, `RmsNorm`, `LayerNorm`, `GroupNorm`, `MultiHeadAttention` (MHA/GQA/MQA), `UniversalAttention` (MHA/GQA/MQA/MLA + RoPE/ALiBi/Partial-RoPE), `SparseAttentionBlock` (`AvgPoolCompressor`, `SoftmaxPoolCompressor`, `FpsL2KMeansCompressor`), `LinearAttention`, `SsmBlock`, `TttLinearBlock`, `LlamaBlock`, `LoopedTransformerBlock`, `ConditionedDiTBlock`, `KvCache`.
 - **MoE & Manifold Highways**: `MoeLayer`, `UniversalMoeBlock` (`SharedExpertBranch`, `SwiGluExpertBank`, DeepSeek-style `AuxLossFreeBiasState`, `LatentBottleneckProjector`); `StandardResidual`, `GatedResidualConnection`, `AttentionResidualConnection`, `HyperConnection`, `ManifoldHyperConnection` ($O(1)$ `RaonHelmertRadialProjector` or `SinkhornKnoppProjector`).
-- **Memory & Speculation**: `EngramMemoryBlock` (multi-head N-gram LUT), `HNetBlock` (`DynamicChunkRouter`), `DSparkConfidenceDrafter`, `DFlashBlockDiffusionDrafter`, `MtpDepthHead` / `MtpModuleChain`.
+- **Memory & Speculation**: `EngramMemoryBlock` (multi-head N-gram LUT), `HNetBlock` (`DynamicChunkRouter`), `DSparkConfidenceDrafter`, `DFlashBlockDiffusionDrafter`, `MtpDepthHead` / `MtpModuleChain`, and NAVER AI Lab **DLoop** (`arXiv:2610.07659`, ICLR 2027) zero-extra-parameter wrapper `DLoopSpeculativeDrafter<D>` (`DLoopConfidenceMetric::{SumLogProb, MeanLogProb, ProductProb}`, `dloop_stage_confidence`, `DraftProposal.final_hidden` self-hidden carry-over, and `compute_dloop_loop_aware_loss` — see [Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md)).
 - **Spiking Neural Networks (`synop-nn::snn`)**: `LifNeuron`, `PlifNeuron`, `AlifNeuron`, `AelifNeuron`/`AelifSpikingBlock` (fused `aelif_step`/`aelif_step_bwd`), `IzhikevichNeuron`, zero-multiply `BitPackedSpikeLinear` (`BitPackedWord` + `ActiveBitIter` + `bitpacked_spike_matmul`), `SpikformerBlock`, $O(1)$-memory `EpropLinear`, and local `StdpSynapse`.
 - **GNN & Scientific (`synop-nn::gnn`, `specialized`, `scientific`)**: `GcnConv`, `GatV2Conv`, `GraphSageConv`, `GinConv`, `MpnnEdgeConv`, `RGcnConv`, `GlobalGraphPool`, `GraphTransformerGpsBlock` (over CSR `GraphBatch`); E(3)/SE(3) `EquivariantTpLayer` (`spherical_harmonics_l012` + `e3_cg_tp`); complex `C64` `Fno2dBlock` / `SpectralConv1d` / `SpectralConv2d`.
 
@@ -1360,7 +1365,7 @@ Pickle (`.pt`/`.pth`) executes arbitrary Python bytecode on load and is banned. 
 
 | Backend | Hardware Coverage | Key Capabilities |
 | :--- | :--- | :--- |
-| **NVIDIA CUDA** | `SM70`..`SM121` (Volta → Blackwell DC `SM100` / WS `SM120`) | Runtime `libcuda`/`libnvrtc`/`libcublasLt`/`libcufft`; Hopper `wgmma` & Blackwell `tcgen05`+TMEM (`GpuArchProfile`); private-pool `CudaGraphService`; `CudaVmmService`; `CudaGreenContextCarveout`. |
+| **NVIDIA CUDA** | `SM70`..`SM121` (Volta → Blackwell DC `SM100` / WS `SM120`) | Runtime `libcuda`/`libnvrtc`/`libcublasLt`/`libcufft`; Hopper `wgmma` & Blackwell `tcgen05`+TMEM (`GpuArchProfile`); real CUDA L2 persistence pinning (`L2CacheCapabilities`, `L2AccessPolicyWindow`, `StreamL2PinGuard`, `cuCtxSetLimit`, `cuStreamSetAttribute`); private-pool `CudaGraphService`; `CudaVmmService`; `CudaGreenContextCarveout`. |
 | **AMD ROCm / HIP** | CDNA2/3 (MI250/MI300), RDNA3/4 | Dynamic `libamdhip64` + `libhiprtc` (`HiprtcCompiler`), native FNUZ FP8. |
 | **Apple Metal** | M1/M2/M3/M4 Apple Silicon | UMA 4-tier zero-copy host/GPU buffers, 3-tier AOT Metallib cache, `MTLSharedEvent`. |
 | **Vulkan 1.3** | Desktop, Android, embedded GPUs | SPIR-V compute shaders, storage buffers, `VkFence` & Timeline Semaphores. |
@@ -1420,7 +1425,7 @@ flowchart TD
     subgraph L5["Layer 5 — synop-serve (Pure Serving Engine)"]
         RADIX["PrefixRadixCache<br/>4-Tuple Key &amp; Paged KV"]
         EXEC["ContinuousBatch &amp; SGMV<br/>1x Base GEMM + LoRA"]
-        SPEC["Speculative Verifier<br/>8 Strategies &amp; Rollback"]
+        SPEC["Speculative Verifier<br/>10 Strategies &amp; Rollback"]
         OUT["TokenStreamFrame<br/>Grammar FSM + Telemetry"]
         RADIX --> SPEC
         EXEC --> SPEC
@@ -1511,7 +1516,7 @@ SynOP isolates gradient-retaining training state from pure inference serving so 
 #### Pure Inference Engine (`synop-serve`)
 - **Invariant (`INV-5`)**: Zero training loops, zero autograd tapes, zero optimizers, and zero hardcoded device branches.
 - **Memory**: Immutable mmap `WeightBank`, $O(1)$ CoW `StateBank`, zero-fragmentation `PagedKvPool`, and Priority-8 `PrefixRadixCache`.
-- **Throughput**: Continuous iteration batching, SGMV Multi-LoRA, 8 speculative strategies, disaggregated prefill/decode, and 6 deployment paradigms (`PipelineRegistry`).
+- **Throughput**: Continuous iteration batching, SGMV Multi-LoRA, 10 speculative strategies (incl. `SelfLoopDraft` & `DLoopConfidenceGated`), hardware-aware looped scheduling (`CDB` / `LoopFold` / `LoopCache` / CUDA L2 Pinning), disaggregated prefill/decode, and 6 deployment paradigms (`PipelineRegistry`).
 
 #### [CUDA / ROCM] Datacenter & Workstation GPUs
 Dynamic `libcuda`/`libamdhip64` dispatch with FlashAttention 1–4 (`wgmma`/`tcgen05`), FP8/NVFP4 Tensor Cores, `DecodeGraphBucketRunner` CUDA Graph buckets, and RDMA/NVLink disaggregated KV streaming.
@@ -1552,6 +1557,16 @@ For latency-sensitive classification, routing, safety gating, and rubric scoring
 - **Statistical Calibration & Escalation Gating**: Exact multi-class `CalibrationMetrics` (`ECE`, `MCE`, `Brier`, `NLL`), damped Newton-Raphson `TemperatureScaler::fit_from_logits` on $u = \ln T$ with Armijo line search, confidence/margin/entropy/dispersion `EscalationPolicy` (`FastAccept` vs `EscalateSystem2`), and lock-free atomic `DecisionGateTelemetry`.
 
 See the dedicated concept guide: [Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md).
+
+### Looped KV Allocation & Hardware-Aware TPS Acceleration (`synop-serve::exec::cross_loop`)
+
+For weight-tied looped / recurrent-depth backbones (and external `SynOP-Serve` architectures such as NVIDIA Nemotron Dory 2.0 `dory2`), Layer 5 provides model-agnostic recurrent KV and scheduling primitives:
+
+- **Dual Recurrent KV Policy (`RecurrentKvCacheMode`) & Per-Layer Rewind**: `PerLoop` (`effective_loop_slots(K) = max(K, 1)`) allocates independent KV slots per recurrent pass, whereas `LastLoop` (`effective_loop_slots(K) = 1`) pins attention KV VRAM to $O(1)$ in `max_loops` by calling `ComposableKvCache::rewind_layer_sequence(&ctx, seq_id, layer_idx, new_len)` on intermediate loops.
+- **L2 Persistence Planning (`LoopedL2ResidencyPlanner` & `GpuL2HardwareProfile`)**: Plans whole-block L2 pinning, 1–2 layer micro-loop L2 pinning, or HBM-bound cross-loop + self-speculation across H100 (`50 MiB`), RTX 4090 (`72 MiB`), RTX 5090 / RTX 6000 Ada (`96 MiB`), Blackwell B200 (`126 MiB`), or live L0 HAL probes (`from_hal_capabilities`), binding active CUDA streams via `LoopedL2Plan::try_pin_buffer` → `Option<StreamL2PinGuard>`.
+- **Batching, Wavefront Folding & Roofline**: `CrossLoopBatchScheduler` + `DynamicHaltingCompactor` (ACT + Engram early-skip), `ContinuousDepthBatcher` (loop-step slot refill at `loop = 0`), `LoopFoldPlanner` (causal diagonal `(t, k)` waves compressing $T \cdot K \to T + K - 1$), `LoopCacheCycleBatcher` (nearest-matching recurrent KV cycle alignment for `Draft` + `Verify`), and `LoopedTpsRooflineEstimator`.
+
+See the dedicated concept guide: [Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md).
 
 ---
 
@@ -1703,7 +1718,7 @@ All serving code in `synop-serve` is hardware-agnostic; `synop-hal` probes vendo
 | **Edge NPU & OOT** | Custom NPUs & neuromorphic accelerators | Open `HalDeviceRegistry` (`DeviceKind::OOT_BASE`) without modifying SynOP core. |
 
 ### Serving Features: Speculative Decoding, SGMV Multi-LoRA & KV Cache Budgeting
-### 8 Built-In Speculative Strategies (`SpecDraftStrategy`)
+### 10 Built-In Speculative Strategies (`SpecDraftStrategy`)
 
 | Strategy | Extra Params / Memory | Separate Draft Checkpoint? | Best Workload & Batch Regime |
 | :--- | :--- | :---: | :--- |
@@ -1711,6 +1726,8 @@ All serving code in `synop-serve` is hardware-agnostic; `synop-hal` probes vendo
 | **`DFlashBlockDiffusion`** | Lightweight non-causal block head (`DFlashBlockDiffusionDrafter`) | Yes | Reasoning / long CoT where 8–16 parallel draft tokens amortize heavy target weights. |
 | **`MtpChain`** | Native MTP heads (`MtpModuleChain` / `MtpDepthHead`) | No | Zero-setup speedup whenever base weights include MTP heads (DeepSeek-V3 / Raon). |
 | **`TiDarSelfDraft`** | 0 extra params | No | Hybrid AR/diffusion models (`TiDARRecipe`) verifying prior tokens while drafting the next block in 1 pass. |
+| **`SelfLoopDraft`** | 0 extra params (`draft_loops < target_loops`) | No | Single-checkpoint self-speculative `loop_draft` for looped architectures (e.g., Dory 2.0, Ouro, Huginn). |
+| **`DLoopConfidenceGated`** | 0 extra params (wraps any drafter via `DLoopSpeculativeDrafter<D>`) | Depends on inner drafter | NAVER AI Lab DLoop (`arXiv:2610.07659`): chains multiple unverified draft stages while stage confidence $\ge \tau$ before one joint target verify. |
 | **`DraftModel`** | Small companion model (e.g., 1B for 70B) | Yes (same tokenizer) | Classic speculative decoding with a matching sibling model. |
 | **`EagleTree` / `MedusaHeads`** | Feature-level tree / multi-heads (`SpecTreeCandidate`) | Yes | Low-temperature coding/math tasks with tree-structured verification. |
 | **`PromptNgram`** | 0 extra params | No | Code edits, RAG summarization, and rewrites copying spans from the prompt. |
@@ -1746,7 +1763,7 @@ Core `SynOP` keeps model-specific serving engines **outside** the library (e.g.,
 | **`PagedAttentionSink`** (`paged_sink`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `paged_attention_splitk` / `turboquant_paged_attention_splitk` (`num_sink_tokens`) | Non-contiguous paged pool + sink/window Split-K visibility mask |
 | **`CascadePrefixPaged`** (`cascade_paged`) | `f32`, `int8`, `fp8_e4m3`, `tq2_qjl`, `tq3_fast`, `tq3_qjl`, `tq4_fast`, `tq4_qjl` | `cascade_merge_lse` + Split-K paged suffix | Shared system-prompt KV reuse across continuous batches |
 
-For hybrid SSM/DeltaNet/Mamba-2/GLA models, pair `ComposableKvCache` with `RecurrentStatePool` (stream-ordered CoW snapshot/rollback) and model-agnostic `synop_compute::hybrid_ops` (`rmsnorm_zero_centered`, `rmsnorm_gated`, `partial_mrope`, `causal_conv1d_silu`, `gated_deltanet_recurrence`, `embedding_gather_f32`). All valid pairs are discoverable via `synop.serving_combos.list_serving_combinations()`. Live SM89/SM120 benchmarks are archived in `benchmarks/results/hw/serving_composable_matrix.md`.
+For hybrid SSM/DeltaNet/DeltaProduct/Mamba-2/GLA and looped architectures, pair `ComposableKvCache` (with `RecurrentKvCacheMode::{PerLoop, LastLoop}` and `rewind_layer_sequence`) with `RecurrentStatePool` (stream-ordered CoW snapshot/rollback) and model-agnostic `synop_compute::hybrid_ops` (`rmsnorm_zero_centered`, `rmsnorm_gated`, `adaln_rmsnorm`, `partial_mrope`, `causal_conv1d_silu`, `gated_deltanet_recurrence`, `gated_deltaproduct_recurrence`, `adaptive_delta_state_update`, `embedding_gather_f32`). All valid pairs are discoverable via `synop.serving_combos.list_serving_combinations()`. Live SM89/SM120 benchmarks are archived in `benchmarks/results/hw/serving_composable_matrix.md`.
 
 For ultra-long sparse contexts (`MSA-2`), `OffloadedSparseKvPrefetcher` asynchronously stages cold host pages (`MSA2_OFFLOAD_BLOCK_TOKENS` / `MSA2_OFFLOAD_PAGE_BYTES`) via `LookaheadPrefetchTicket`.
 
@@ -1815,13 +1832,13 @@ SOURCE: docs/guides/05-universal-rl-and-post-training.md — 05. Universal RL & 
 
 # 05 — Universal RL & Post-Training (`synop-framework::rl`)
 
-- **Goal** | Run all 23 live post-training, RLVR, agentic, multi-agent, robotics, calibrated-decision (RLCD), distillation, diffusion/video/audio, and control trainers on one Rust numeric core across 7 host languages.
+- **Goal** | Run all 24 live post-training, RLVR, agentic, multi-agent, robotics, calibrated-decision (RLCD), elastic-depth & score distillation, diffusion/video/audio, and control trainers on one Rust numeric core across 7 host languages.
 - **Order** | Implement SPI callbacks -> Sample rollouts & score rewards -> Compute advantages & KL guard -> Apply `VerifiedGrads` update & sync weights.
 - **Guarantee** | `LogProbF32` boundary checks, `[-20, 20]` log-ratio clamping, `NumericFirewall`, exact zero gradients on masked tokens, and compile-time `VerifiedGrads` witnesses across every trainer.
 
 ## 1. Unified RL Architecture
 
-Layer 6 (`synop-framework`) separates pure RL (`rl::trainers`, 12 trainers) from peer supervised (`supervised`), offline preference (`alignment`), and distillation (`distill`) modules (11 trainers, 23 live trainers total) and decouples numerical kernels from model runtimes and simulators through a narrow Service Provider Interface (`crates/synop-framework/src/rl/spi.rs`). Trainers own advantage normalization, loss math, `NumericFirewall`, and `CallbackChain`; host code in Rust, Python, TypeScript, C++20/UE5, C#/Unity, Java 23, or Go supplies rollouts, rewards, policy forward/backward, and weight sync.
+Layer 6 (`synop-framework`) separates pure RL (`rl::trainers`, 12 trainers) from peer supervised (`supervised`), offline preference (`alignment`), and distillation (`distill`) modules (12 trainers, 24 live trainers total) and decouples numerical kernels from model runtimes and simulators through a narrow Service Provider Interface (`crates/synop-framework/src/rl/spi.rs`). Trainers own advantage normalization, loss math, `NumericFirewall`, and `CallbackChain`; host code in Rust, Python, TypeScript, C++20/UE5, C#/Unity, Java 23, or Go supplies rollouts, rewards, policy forward/backward, and weight sync.
 
 ```mermaid
 flowchart TD
@@ -1858,8 +1875,8 @@ flowchart TD
 #### [OFFLINE] Preference Optimization
 `DpoTrainer` drives 6 objectives: `Sigmoid` DPO, `Ipo`, `Cdpo`, `SimPo`, `Kto` (unpaired), and `Orpo`. Pick `SimPO` or `ORPO` when GPU memory cannot hold a frozen reference model.
 
-#### [DISTILL] On-Policy & Score Distillation
-`OpdTrainer` (OPD / GKD / hybrid OPD+RLVR), `DmdTrainer` (DMD / DMD2), and `ScmTrainer` (`sCM` / TrigFlow). Eliminates exposure bias and compresses 50-step generators into 1–4 steps.
+#### [DISTILL] On-Policy, Elastic-Depth & Score Distillation (Non-RL)
+`OpdTrainer` (OPD / GKD / hybrid OPD+RLVR), `DepthDistillationTrainer` (model-agnostic elastic depth distillation across `Ladder` / `TopTeacher` schedules), `DmdTrainer` (DMD / DMD2), and `ScmTrainer` (`sCM` / TrigFlow). Eliminates exposure bias, lifts shallow-loop `loop_draft` acceptance, and compresses 50-step generators into 1–4 steps.
 
 #### [MULTIMODAL] Diffusion, Video & Audio-LM
 `FlowGrpoTrainer`, `DiffusionDpoTrainer`, `ReflTrainer`, `VideoGrpoTrainer`, `SelfForcingVideoTrainer`, `AudioLmGrpoTrainer`, `AudioLmDpoTrainer`, and `AudioLmOpdTrainer`. Supports 5D `[B, T, C, H, W]` latents, KV-cached causal chunks, and hierarchical RVQ codebooks.
@@ -1956,6 +1973,10 @@ In multi-turn tool use and agentic trajectories, tokens produced by external too
 ### Calibrated Decision RL (`RLCD`: `ProperScoringRule`, `tree_path_calibrated_step`, `rlcd_reward_from_outcome`)
 
 `synop-framework::rl::calibrated_decision` trains non-autoregressive System-1 decision policies over temperature-scaled candidate probabilities $p = \operatorname{softmax}(s / \tau)$ using strictly proper scoring rules (`ProperScoringRule::{LogScore, BrierScore, SphericalScore, CalibratedHybrid}` + smooth `TreeListwiseMarginLoss`), optional frozen reference $\mathrm{KL}(p_\theta \| p_{\text{ref}})$ anchoring (`CalibratedDecisionObjective`), hard or soft simplex targets (`DecisionTarget::{Hard, Soft}`), exact trie-edge backpropagation (`tree_path_calibrated_step`, where shared root prefixes receive exact `0.0` gradient), and strictly proper bounded rewards in $[0, 1]$ (`rlcd_reward_from_outcome`) for RLVR rollout trainers. For complete derivations and 7-language call signatures, see [Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md).
+
+### Elastic Depth Distillation (`synop-framework::distill::depth_distillation` — Non-RL)
+
+Strictly organized under `distill::` (non-RL), `DepthDistillationTrainer` aligns shallower recurrent loops $k \in \{1, \dots, K_{\max}-1\}$ with deeper loops using either `DepthDistillationMode::Ladder` ($k \leftarrow k + 1$, default) or `DepthDistillationMode::TopTeacher` ($k \leftarrow K_{\max}$) generated by `depth_ladder_schedule(max_loops, mode)`. `depth_distillation_step` evaluates Hinton $T^2$-scaled `OpdDivergenceKind` losses (`ForwardKl`, `ReverseKl`, `GeneralizedJsd`, `SkewKl`), optional unscaled ground-truth CE (`ce_weight`), and optional frozen anchor Forward-KL (`anchor_kl_weight`, default `0.05`) with exact analytical `f64` gradients (`d_student_logits`), while reporting the exact theoretical 1-token `loop_draft` self-speculative acceptance probability $\sum_v \min(p_T(v), p_S(v))$. See [Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md) for equations and 7-language bindings.
 
 ## 4. Runnable Examples (All 7 Languages)
 
@@ -2129,8 +2150,8 @@ _, _ = dLogits, res
 
 ## 5. Deep Reference
 
-### Complete 23 Live Post-Training & RL Trainers Matrix (9 Modality Families)
-Every trainer wraps `TrainConfig` (`learning_rate`, `max_grad_norm`, `weight_sync_every`, `seed`) and emits `TrainEvent::StepEnd` to `CallbackChain`. Pure RL trainers live under `synop_framework::rl::trainers`; peer SFT, alignment, and distillation trainers live under `supervised`, `alignment`, and `distill`.
+### Complete 24 Live Post-Training & RL Trainers Matrix (9 Modality Families)
+Every trainer wraps `TrainConfig` (`learning_rate`, `max_grad_norm`, `weight_sync_every`, `seed`) or a dedicated validated config struct and emits `TrainEvent::StepEnd` to `CallbackChain`. Pure RL trainers live under `synop_framework::rl::trainers`; peer SFT, alignment, and distillation trainers live strictly under `supervised`, `alignment`, and `distill`.
 
 | # | Family | Trainer | Config Struct | Key Defaults & Modes | Metric Prefix |
 | :-: | :--- | :--- | :--- | :--- | :--- |
@@ -2157,6 +2178,7 @@ Every trainer wraps `TrainConfig` (`learning_rate`, `max_grad_norm`, `weight_syn
 | 21 | Multi-Agent RL | `MappoTrainer` | `MappoConfig` | CTDE MAPPO (`use_centralized_critic=true`) / IPPO, `individual_reward_weight=0.5`, `rollout_steps=32`, `ppo_epochs=4`, `gamma=0.99`, `gae_lambda=0.95` | `mappo/*` (`loss`, `policy_loss`, `value_loss`, `reward_mean`) |
 | 22 | Robotics / VLA | `RoboticsChunkPpoTrainer` | `RoboticsChunkPpoConfig` | Receding-horizon action chunks + `clamp_action_chunk_safe` (`safety_penalty_coef=0.1`), BC KL anchor (`kl_beta=0.05`), Dyna WAM `ChunkWorldImaginer` (`imagination_horizon`) | `robotics_ppo/*` (`loss`, `kl`, `safety_violations`, `reward_mean`) |
 | 23 | World Model | `DreamerTrainer` | `DreamerConfig` | RSSM (`world_dynamics_kl_loss` free-bits) + `dreamer_lambda_returns` + `symlog`/`symexp`: `world_model_lr=3e-4`, `batch_size=16`, `learning_starts=16`, `imagination_horizon=8`, `gamma=0.99`, `lambda=0.95` | `dreamer/*` (`total_loss`, `world_model_loss`, `dynamics_kl`, `actor_loss`, `critic_loss`) |
+| 24 | Distillation (Non-RL) | `DepthDistillationTrainer` | `DepthDistillationConfig` | `distill::depth_distillation`: `max_loops=4`, `temperature=1.0`, `DepthDistillationMode::{Ladder,TopTeacher}`, `OpdDivergenceKind::{ForwardKl,ReverseKl,GeneralizedJsd,SkewKl}`, `kl_weight=1.0`, `ce_weight=0.0`, `anchor_kl_weight=0.05` | `depth_distill/*` (`total_loss`, `mean_pair_loss`, `anchor_kl_loss`, `mean_accept_prob`, `top1_match_rate`) |
 
 #### `DpoTrainer` Six Preference Objectives (`PreferenceAlgorithm` / `DpoLossKind`)
 
@@ -2203,6 +2225,7 @@ Every trainer wraps `TrainConfig` (`learning_rate`, `max_grad_norm`, `weight_syn
 | Offline preference pairs (noisy vs. low VRAM) | `DpoTrainer` (`IPO` / `SimPO`) | `IPO` for noisy pairs; `SimPO` (`length_normalize=true`) drops ref |
 | Unpaired thumbs-up / thumbs-down logs | `DpoTrainer` (`Kto`, `step_kto`) | Adjust `desirable_weight` / `undesirable_weight` |
 | Distilling a 70B teacher into a 7B student | `OpdTrainer` (`ReverseKl` / `GeneralizedJsd`) | Add `rl_weight > 0` for hybrid OPD+RLVR |
+| Aligning shallow loops of a looped transformer for `loop_draft` / elastic exit | `DepthDistillationTrainer` (`Ladder` / `TopTeacher`) | Tune `temperature`, `divergence`, and `anchor_kl_weight` (`0.05`); monitor `depth_distill/mean_accept_prob` |
 | Compressing 50-step DiT/Flow into 1–4 steps | `DmdTrainer` or `ScmTrainer` | `DmdTrainer` (`fake_score_steps_per_gen_step=3..5`) for sharpest 1–4 step fidelity |
 | Image/video flow RL with non-differentiable rewards | `FlowGrpoTrainer` / `VideoGrpoTrainer` | `video_early_step_boost=1.2..1.5`; tune `flicker_penalty` |
 | Diffusion with differentiable aesthetic/physics reward | `ReflTrainer` | `trunc_backprop_steps=1..4`, `anchor_weight=0.1` |
@@ -2992,9 +3015,9 @@ SOURCE: docs/guides/08-polyglot-interop-and-engines.md — 08. Polyglot Interop 
 
 # 08 — Polyglot Native Interop & Game / Mobile Engines
 
-- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, 23 live post-training/RL trainers, calibrated decisions, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one compiled native core.
+- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, 24 live post-training/RL trainers, calibrated decisions, looped-model/DLoop primitives, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one compiled native core.
 - **Order** | Understand the C99 ABI firewall -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 7-gate polyglot CI suite.
-- **Guarantee** | Zero `Python.h`, zero V8 C++ headers, zero `msvcp140`, **1,836** C99 symbols, **184** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
+- **Guarantee** | Zero `Python.h`, zero V8 C++ headers, zero `msvcp140`, **1,842** C99 symbols, **185** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
 
 ## 1. Bridge Topology & ABI Firewall
 
@@ -3007,7 +3030,7 @@ flowchart TD
     subgraph BRIDGES["Native Bridges (Zero Python.h / V8 Headers)"]
         PYB["PyO3 0.23<br/>Python Extension"]
         NAPIB["Node-API v9<br/>libsynop_node"]
-        FFIB["libsynop_ffi (C99 ABI)<br/>1,836 Symbols · 184 PODs"]:::safe
+        FFIB["libsynop_ffi (C99 ABI)<br/>1,842 Symbols · 185 PODs"]:::safe
     end
 
     subgraph HOSTS["7 Host Languages"]
@@ -3046,12 +3069,12 @@ flowchart TD
 Every C99 entry point in `crates/synop-ffi` enforces three hard ABI contracts so game editors, JVMs, Go servers, and mobile sandboxes never crash across the native boundary.
 
 #### [ZERO-PANIC] `PanicFirewall` (`firewall.rs`)
-All 1,836 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
+All 1,842 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
 
 #### [DLCLOSE-SAFE] 1032B `!needs_drop` TLS `ErrorSlot`
 Error details live in a `#[repr(C)]` `Copy` struct (`code: u32`, `len: u32`, `msg: [u8; 1024]`) with no TLS destructor—safe for UE5 hot-reload and Unity Editor domain reload via `dlclose`/`FreeLibrary`.
 
-#### [4-LAYER LOCK] 184 Size-Verified PODs
+#### [4-LAYER LOCK] 185 Size-Verified PODs
 Every `#[repr(C)]` POD is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), and Java 23 Panama (`MemoryLayout.byteSize`), and consumed directly by Go cgo via `cpp/include/synop/synop_c*.h`.
 
 ---
@@ -3400,17 +3423,17 @@ func main() {
 
 ## 4. Deep Reference
 
-### Complete 7-Language & 4-Engine Parity Matrix (1,836 Symbols, 184 PODs)
+### Complete 7-Language & 4-Engine Parity Matrix (1,842 Symbols, 185 PODs)
 | Language / Platform | Binding Crate / Directory | ABI / Transport | Symbols / PODs | Live Post-Training / RL | Diagnostics & Translate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API | 23 / 23 (12 RL + 11 SFT/Align/Distill) | Full |
-| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Full 18-crate + `translate` + Decision/RLCD | 20 callback trainers + masked/RLCD ops | Full + Jupyter HTML + AST Rewriter |
-| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` + Decision/RLCD | 20 callback trainers + masked/RLCD ops | Full (22 Translate N-API ops) |
-| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,836 / 1,836** · **184 / 184** PODs | 20 C99 callback trainers + masked/RLCD ops | Full (20 Translate C99 ops) |
-| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,836 / 1,836** + `USynopVecEnvComponent` | 20 C99 callback trainers + masked/RLCD ops | Full |
-| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | C99 P/Invoke + `Unsafe.SizeOf` POD locks | 20 IL2CPP callback trainers | Full (`SynopTranslationHub`) |
-| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | Panama FFM + `StructLayout` POD locks | 20 `upcallStub` trainers | Full (`SynopTranslate`) |
-| **Go (Server / CLI)** | `go/` (`github.com/synop-rs/SynOP/go`, `go/synop`) | Go 1.22+ `cgo` over `libsynop_ffi` + `synop_c*.h` | Idiomatic RAII (`defer Close()`), Safety, Compute, Decision & RLCD | Masked surrogates + RLCD loss/reward | Core + C99 FFI access |
+| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API | 24 / 24 (12 RL + 12 SFT/Align/Distill incl. `DepthDistillationTrainer`) | Full |
+| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Zero-NumPy 18-crate + GDP/AdaLN/DLoop/LastLoop/DepthDistill + Decision/RLCD | 20 callback trainers + masked/RLCD/DepthDistill ops | Full + Jupyter HTML + AST Rewriter |
+| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` + GDP/AdaLN/DLoop/LastLoop/DepthDistill + Decision/RLCD | 20 callback trainers + masked/RLCD/DepthDistill ops | Full (22 Translate N-API ops) |
+| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,842 / 1,842** · **185 / 185** PODs | 20 C99 callback trainers + masked/RLCD/DepthDistill ops | Full (20 Translate C99 ops) |
+| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,842 / 1,842** + `USynopVecEnvComponent` | 20 C99 callback trainers + masked/RLCD/DepthDistill ops | Full |
+| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | C99 P/Invoke + `Unsafe.SizeOf` POD locks + GDP/DLoop/LastLoop/DepthDistill | 20 IL2CPP callback trainers | Full (`SynopTranslationHub`) |
+| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | Panama FFM + `StructLayout` POD locks + GDP/DLoop/LastLoop/DepthDistill | 20 `upcallStub` trainers | Full (`SynopTranslate`) |
+| **Go (Server / CLI)** | `go/` (`github.com/synop-rs/SynOP/go`, `go/synop`) | Go 1.22+ `cgo` over `libsynop_ffi` + `synop_c*.h` | **187** Go API symbols covering **101** verified C99 FFI symbols (`defer Close()`, Safety, Quant/FP8/GDP/AdaLN, DLoop, LastLoop KV, Decision) | Masked surrogates + RLCD + Elastic Depth Distillation | Full 20-op `synop-translate` Hub |
 | **Android (Java 17 / Kotlin)** | `jvm/synop-jni` + `jvm/synop-android` | C99 JNI + `DirectByteBuffer` + `JavaVM` `GlobalRef` | **74 / 74** JNI parity + AAR | `SyncVecEnv` live bridge | Core + KMP Fallback |
 | **Kotlin Multiplatform & iOS** | `jvm/synop-kmp` + `ios/` | KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` + `cinterop` | Unified KMP API + `SynOPFFI.xcframework` | Unified KMP API | Full (`SynopTranslateKmp`) |
 
@@ -3430,12 +3453,12 @@ Thread-local inspection symbols: `SynopStatus synop_last_error_code(void)`, `con
 | `SYNOP_ERR_RL` | `6` | RL trainer, rollout buffer, or env callback failure | Check callback return code & env dimensions |
 | `SYNOP_ERR_PANIC` | `255` | Rust panic trapped at the `PanicFirewall` boundary | Log bug report; host process stays alive |
 
-### 4-Layer POD Size Locks (184 Structs)
+### 4-Layer POD Size Locks (185 Structs)
 
 | Verification Layer | Exact Mechanism | Sample Locked POD Sizes |
 | :--- | :--- | :--- |
 | **Rust (`crates/synop-ffi`)** | `const _: () = assert!(core::mem::size_of::<T>() == N);` | `SynopNumericStatusInfo` = `12B` · `ErrorSlot` = `1032B` |
-| **C99 / C++20 (`cpp/include/synop/`)** | `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)` | `SynopServeCalibrationMetrics` = `56B` · `SynopRlCalibratedLossResult` = `80B` |
+| **C99 / C++20 (`cpp/include/synop/`)** | `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)` | `SynopServeCalibrationMetrics` = `56B` · `SynopRlCalibratedLossResult` = `80B` · `SynopDepthDistillationResult` = `56B` |
 | **C# / Unity (`csharp/SynOP.Tests/`)** | `Unsafe.SizeOf<T>()` assertions (`netstandard2.1` + `net8.0`) | `SynopEquivalenceReport` = `48B` (1:1 C99 ABI lock) |
 | **Java 23 Panama (`jvm/synop-java/`)** | `MemoryLayout.byteSize()` assertions | `StructLayout` sizes verified against C99 headers |
 
@@ -4116,3 +4139,267 @@ sequenceDiagram
 ---
 
 **Related Guides**: [04 — Models & High-Throughput Serving](../guides/04-models-and-serving.md) · [05 — Universal RL & Post-Training](../guides/05-universal-rl-and-post-training.md) · [08 — Polyglot Interop & Engines](../guides/08-polyglot-interop-and-engines.md)
+
+==============================================================================
+SOURCE: docs/concepts/looped-models-and-dloop-acceleration.md — Looped Models & DLoop Acceleration
+==============================================================================
+
+# Looped Architectures, NAVER DLoop Speculation & Hardware-Aware TPS Acceleration
+
+- **Problem Solved** | Weight-tied looped (recurrent-depth) transformers increase reasoning depth without expanding parameter count, but naive $K$-loop decode multiplies HBM weight bandwidth by $K\times$, scales attention KV VRAM by $O(K)$, and stalls speculative decoding behind frequent target-model verifications.
+- **Unified Stack** | Layer 0 (`synop-hal`) exposes CUDA L2 persistence pinning (`L2CacheCapabilities`, `L2AccessPolicyWindow`, `StreamL2PinGuard`); Layer 1 (`synop-compute`) supplies CPU + CUDA NVRTC hybrid loop kernels (`gated_deltaproduct_recurrence`, `adaln_rmsnorm`, `adaptive_delta_state_update`); Layer 3 (`synop-nn`) implements NAVER AI Lab **DLoop** (`arXiv:2610.07659`, ICLR 2027) zero-extra-parameter confidence-gated looped speculative drafting (`DLoopSpeculativeDrafter<D>`); Layer 5 (`synop-serve`) provides `RecurrentKvCacheMode::{PerLoop, LastLoop}`, per-layer KV rewind, and the hardware-aware looped scheduling engine (`LoopedL2ResidencyPlanner`, `CrossLoopBatchScheduler`, `ContinuousDepthBatcher`, `LoopFoldPlanner`, `LoopCacheCycleBatcher`, `LoopedTpsRooflineEstimator`); Layer 6 (`synop-framework::distill`) provides `DepthDistillationTrainer` (24th live trainer, strictly non-RL).
+- **Platform Separation & Parity** | Core `SynOP` stays 100% model-agnostic (`INV-5`). External `SynOP-Serve` hosts NVIDIA Nemotron Dory 2.0 (`dory2` / `Dory2ForCausalLM`) on top of these primitives, and all 7 host languages (**Rust · Python zero-NumPy · TypeScript Node-API v9 · C99/C++20 · C#/.NET 8 · Java 23 Panama FFM · Go 1.22+ cgo**) expose verified parity.
+
+---
+
+## 1. The Looped-Transformer Bandwidth Bottleneck
+
+Repeating a weight-tied core block $K$ times per token trades parameter footprint for recurrent compute depth. Under naive single-sequence decode, executing $K$ loops reads the core weight tensor $W$ from HBM $K$ times per emitted token ($K \cdot |W|$ bytes/token), allocates $K$ independent KV cache layers per recurrent attention block, and forces speculative drafters to synchronize with the full $K$-loop target model after every draft burst.
+
+SynOP addresses each bottleneck at its exact architectural layer while maintaining strict acyclic crate boundaries:
+
+```mermaid
+flowchart LR
+    L0["L0 synop-hal<br/>CUDA L2 Pinning<br/>StreamL2PinGuard"]:::copper
+    L1["L1 synop-compute<br/>GDP · AdaLN-RMSNorm<br/>Adaptive-Delta"]:::teal
+    L3["L3 synop-nn<br/>DLoopSpeculativeDrafter<br/>Loop-Aware Loss"]:::teal
+    L5["L5 synop-serve<br/>LastLoop KV · CDB<br/>LoopFold · LoopCache"]:::copper
+    L6["L6 synop-framework<br/>distill::DepthDistillation<br/>Ladder / TopTeacher"]:::slate
+
+    L0 --> L1 --> L3 --> L5
+    L3 --> L6
+    L5 --> L6
+```
+
+#### Naive K-Loop Autoregressive Execution
+- Streams core weights from HBM $K$ times per token ($T \cdot K$ passes for $T$ tokens).
+- Allocates $O(K)$ separate KV cache layers across recurrent iterations (`PerLoop` only).
+- Halted tokens create warp/batch bubbles until the slowest sequence finishes $K_{\max}$ loops.
+- Standard speculative drafting triggers a full target verification after every single draft stage.
+
+#### Hardware-Aware Looped Acceleration + DLoop
+- **L2 Persistence + Folding**: Pins small cores or 1–2 layer micro-loops in GPU L2 SRAM (`StreamL2PinGuard`), and folds diagonal `(t, k)` waves (`LoopFoldPlanner`) from $T \cdot K$ to $T + K - 1$ passes.
+- **$O(1)$ Recurrent KV (`LastLoop`)**: Reuses one KV slot per recurrent layer via `ComposableKvCache::rewind_layer_sequence`.
+- **Loop-Step Refill & Compaction**: `ContinuousDepthBatcher` and `DynamicHaltingCompactor` compact ACT/Engram exits and backfill vacated slots at `loop = 0`.
+- **Confidence-Gated DLoop**: `DLoopSpeculativeDrafter<D>` chains consecutive unverified stages via self-hidden states $\tilde{h}$ before a single joint target verify.
+
+---
+
+## 2. Layer 0 Real CUDA L2 Persistence Pinning (`synop-hal`)
+
+Weight-tied recurrent layers reuse the same parameter buffer on loops $2, \dots, K$. Layer 0 (`crates/synop-hal/src/core/{types,device}.rs`, `crates/synop-hal/src/accel/cuda/driver/backend.rs`) exposes hardware-agnostic L2 cache persistence primitives wired directly to the CUDA 11+ Driver API via dynamic `libcuda` dispatch:
+
+- **Capability Discovery (`L2CacheCapabilities`)**: Probed per CUDA device from `CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE` (`108`) and `CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE`. Reports `l2_cache_bytes`, `max_persisting_l2_bytes`, `max_access_policy_window_bytes`, and `supports_l2_pinning`. Unsupported backends (CPU, Metal, pre-Ampere GPUs) cleanly return `L2CacheCapabilities::unsupported_with_l2(...)` with `supports_l2_pinning = false`.
+- **Validated Stream Window (`L2AccessPolicyWindow` & `L2AccessProperty`)**: Maps directly to `CUaccessPolicyWindow` and `CUaccessProperty` (`Normal = 0`, `Streaming = 1`, `Persisting = 2`). `L2AccessPolicyWindow::persisting(base_ptr, num_bytes, hit_ratio)` sets `hit_prop = Persisting` and `miss_prop = Streaming`, rejecting `base_ptr == 0` when `num_bytes > 0` (`HalError::NullPointer`) and non-finite or out-of-range `hit_ratio` outside `[0.0, 1.0]`.
+- **Context & Stream Driver Operations (`HardwareDevice`)**:
+  - `set_persisting_l2_cache_size(bytes)` clamps `bytes` to `max_persisting_l2_bytes` and invokes `cuCtxSetLimit(CU_LIMIT_PERSISTING_L2_CACHE_SIZE, clamped)`.
+  - `reset_persisting_l2_cache()` invokes `cuCtxResetPersistingL2Cache()`.
+  - `set_stream_l2_access_window(stream, window)` / `clear_stream_l2_access_window(stream)` invoke `cuStreamSetAttribute(CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW)`.
+- **RAII Scope Guard (`StreamL2PinGuard<'a>`)**: `StreamL2PinGuard::pin(device, stream, window)` binds a persisting L2 window to `stream` and automatically clears it (`num_bytes = 0`, `Normal`) on `Drop` or explicit `release()`.
+
+---
+
+## 3. Layer 1 Hybrid Recurrent & Loop-Conditioning Primitives (`synop-compute`)
+
+Layer 1 (`crates/synop-compute/src/hybrid_ops.rs`) provides three dense `F32` model-agnostic compute primitives with identical CPU and fused CUDA NVRTC execution paths plus C99 FFI parity (`synop_c_compute.h`):
+
+### 3.1 Generalized Householder Gated DeltaProduct (`gated_deltaproduct_recurrence`)
+
+Extends rank-1 Gated DeltaNet to $n_h \ge 1$ sequential rank-1 Householder micro-steps per token for prefill ($S \ge 1$) and $O(1)$ decode ($S = 1$) with Grouped-Value Attention (`H_v % H_k == 0`, `hk = hv / (H_v / H_k)`), updating `state: [B, H_v, D_k, D_v]` in place:
+
+- **Inputs**: `q: [B, S, H_k, D_k]`, `k: [B, S, n_h, H_k, D_k]`, `v: [B, S, n_h, H_v, D_v]`, `a: [B, S, H_v]`, `b: [B, S, n_h, H_v]`, `a_log: [H_v]`, `dt_bias: [H_v]`, `allow_neg_eigval: bool`, `&mut state: [B, H_v, D_k, D_v]`.
+- **Per-token recurrence** ($t = 0 \dots S-1$):
+
+$$g_t = -\exp(a_{\log}) \cdot \operatorname{softplus}(a_t + b_{\Delta t}), \qquad S \leftarrow \exp(g_t)\, S$$
+
+For each Householder step $j = 0 \dots n_h - 1$:
+
+$$\hat{k}_{t,j} = \frac{k_{t,j}}{\sqrt{\|k_{t,j}\|_2^2 + \varepsilon}}, \qquad \beta_{t,j} = \sigma(b_{t,j}) \cdot \begin{cases} 2.0 & \text{if } \texttt{allow\_neg\_eigval} \\ 1.0 & \text{otherwise} \end{cases}$$
+
+$$S \leftarrow S + \hat{k}_{t,j}\!\left(\beta_{t,j}\left(v_{t,j} - S^\top \hat{k}_{t,j}\right)\right)^\top, \qquad y_t = S^\top\!\left(\frac{q_t}{\sqrt{\|q_t\|_2^2 + \varepsilon}\,\sqrt{D_k}}\right)$$
+
+With `allow_neg_eigval = true`, $\beta_{t,j} \in (0, 2)$ permits negative eigenvalues in the transition operator $I - \beta_{t,j}\hat{k}_{t,j}\hat{k}_{t,j}^\top$ (Householder reflections as $\beta_{t,j} \to 2$), yielding rank-$n_h$ orthogonal state updates per token.
+
+### 3.2 Adaptive LayerNorm RMSNorm (`adaln_rmsnorm`)
+
+Modulates RMSNorm outputs using per-loop or per-token conditioning vectors (`x: [..., D]`, `weight: [D]`, broadcastable `scale`, `shift`, finite `eps >= 0`):
+
+$$y = \left(\frac{x}{\sqrt{\operatorname{mean}(x^2) + \varepsilon}} \odot w\right) \odot (1 + \text{scale}) + \text{shift}$$
+
+### 3.3 Adaptive-Delta Loop-Seam State Update (`adaptive_delta_state_update`)
+
+Interpolates recurrent state across loop boundaries (`state`, `proposal: [..., D]`, `gate_logits: [..., 1 | D]`, `base_alpha_raw: [1 | D]`):
+
+$$\text{out} = \text{state} + \sigma(\text{gate\_logits}) \cdot \operatorname{softplus}(\text{base\_alpha\_raw}) \cdot (\text{proposal} - \text{state})$$
+
+using numerically stabilized $\operatorname{softplus}(u)$ ($u$ for $u > 20$, $e^u$ for $u < -20$, $\ln(1 + e^u)$ otherwise).
+
+---
+
+## 4. Layer 3 Speculative Drafting: NAVER AI Lab DLoop (`arXiv:2610.07659`, ICLR 2027)
+
+`crates/synop-nn/src/speculative_draft.rs` implements **DLoop: Looped Speculative Decoding** as a zero-extra-parameter higher-order wrapper `DLoopSpeculativeDrafter<D: SpeculativeDrafter>` that composes directly over `MtpModuleChain`, `DFlashBlockDiffusionDrafter`, `DSparkConfidenceDrafter`, or any custom `SpeculativeDrafter`.
+
+### 4.1 Unverified Self-Hidden Carry-Over & Confidence Gating
+
+Every `DraftProposal` carries `final_hidden: Option<DenseTensor>` ($\tilde{h} \in \mathbb{R}^{B \times D}$) — the drafter's own final unverified hidden state for the last token proposed in stage $s$. Inside `DLoopSpeculativeDrafter::propose_looped_draft`:
+
+1. Execute stage $s$ of the inner drafter and cap its output to `remaining = max_total_draft_tokens - total_tokens`.
+2. Score each batch item via `dloop_stage_confidence(&probs[..take_k], config.metric)` and synchronize the batch safely using the batch minimum $c_s = \min_b c_{s,b}$.
+3. Append drafted tokens, probabilities, confidences, and optional logits; record a `DLoopStageRecord { stage_index, tokens_proposed, confidence_score, continued_loop }`.
+4. If `stage_idx + 1 < max_draft_loops`, `total_tokens < max_total_draft_tokens`, `final_hidden` is present, and $c_s \ge \tau$ (`config.confidence_threshold`, default `-0.5`), set `cur_ctx.last_hidden = self_hidden` and `cur_ctx.anchor_tokens = last_drafted_tokens` while preserving verified `DraftContext.target_layer_contexts` — advancing into stage $s + 1$ with **zero target-model calls**.
+5. Return `DLoopLoopedProposal`, reporting `stages_executed`, `saved_target_verifies = stages_executed.saturating_sub(1)`, and `stopped_by_confidence_gate`.
+
+| `DLoopConfidenceMetric` Variant | Formula ($\varepsilon = 10^{-7}$, `f64` sum) | Default Threshold Interpretation | C99 Tag (`synop_c_nn.h`) |
+| :--- | :--- | :--- | :---: |
+| **`SumLogProb`** *(default)* | $c_s = \sum_{i=1}^{K_s} \ln(\max(q_i, \varepsilon)) \le 0$ | $\tau = -0.5 \iff \prod_i q_i \ge e^{-0.5} \approx 0.6065$ | `SYNOP_NN_DLOOP_SUM_LOG_PROB` (`0`) |
+| **`MeanLogProb`** | $c_s = \frac{1}{K_s}\sum_{i=1}^{K_s} \ln(\max(q_i, \varepsilon)) \le 0$ | Length-invariant per-token log-probability floor | `SYNOP_NN_DLOOP_MEAN_LOG_PROB` (`1`) |
+| **`ProductProb`** | $c_s = \prod_{i=1}^{K_s} \operatorname{clamp}(q_i, 0, 1) \in [0, 1]$ | Joint stage acceptance probability floor | `SYNOP_NN_DLOOP_PRODUCT_PROB` (`2`) |
+
+### 4.2 Zero-Extra-Parameter Loop-Aware Training (`compute_dloop_loop_aware_loss`)
+
+Standard drafters trained exclusively on verified target hidden states suffer distribution shift when conditioned on self-generated hidden states $\tilde{h}$ at stages $s \ge 1$. `DLoopSpeculativeDrafter::run_loop_aware_training_rollout` runs `num_stages` unverified chained stages (bypassing the inference confidence gate) and delegates to `compute_dloop_loop_aware_loss(ctx, stage_logits, stage_targets, stage_weights)`:
+
+$$\mathcal{L}_{\text{DLoop}} = \frac{\sum_{s=0}^{S-1} w_s \, \mathcal{L}_{\text{CE}}^{(s)}}{\sum_{s=0}^{S-1} w_s}$$
+
+returning `DLoopLoopAwareLossReport` (`per_stage_ce_loss`, `weighted_total_loss`, `per_stage_mean_confidence`, `stages_trained`) with zero additional trainable parameters.
+
+---
+
+## 5. Layer 5 Looped KV Allocation & Hardware-Aware TPS Acceleration (`synop-serve`)
+
+### 5.1 Dual Recurrent KV Modes (`RecurrentKvCacheMode`) & Per-Layer Rewind
+
+`crates/synop-serve/src/exec/composable_kv/{spec,cache}.rs` separates recurrent KV allocation policy from attention layouts (`Flash`, `Paged`, `AttentionSink`, `PagedAttentionSink`, `CascadePrefixPaged`) and compression codecs (`F32`, `INT8`, `FP8`, `TurboQuant 2/3/4-bit`):
+
+- **`RecurrentKvCacheMode::PerLoop`** (`effective_loop_slots(K) = max(K, 1)`): Allocates one independent KV layer slot per recurrent loop iteration ($O(K)$ attention KV VRAM).
+- **`RecurrentKvCacheMode::LastLoop`** (`effective_loop_slots(K) = 1`): Shares a single KV layer slot per recurrent attention layer across all $K$ passes ($O(1)$ attention KV VRAM independent of `max_loops`). On intermediate iterations, the caller invokes `ComposableKvCache::rewind_layer_sequence(&ctx, seq_id, layer_idx, new_len)` to rewind and overwrite only `layer_idx`'s active token entries while keeping non-recurrent layers and `seen_len` untouched.
+
+### 5.2 Looped Speculative Strategies (`SpecDraftStrategy`)
+
+`crates/synop-serve/src/exec/spec_and_lora.rs` extends `SpecDraftStrategy` (10 built-in strategies) with two looped variants:
+
+- **`SpecDraftStrategy::SelfLoopDraft { draft_loops, target_loops, max_draft_tokens }`**: Single-checkpoint self-speculative decoding (`loop_draft`) drafting cheaply at `draft_loops` and verifying in parallel at `target_loops` (`1 <= draft_loops < target_loops`).
+- **`SpecDraftStrategy::DLoopConfidenceGated { max_draft_loops, max_total_draft_tokens, log_prob_threshold_milli }`**: Confidence-gated multi-stage DLoop drafting using signed millinats (`-500` millinats $= -0.5$ nats `SumLogProb`).
+
+### 5.3 Hardware-Aware Looped Acceleration Engine (`synop-serve::exec::cross_loop`)
+
+`crates/synop-serve/src/exec/cross_loop.rs` (`#![forbid(unsafe_code)]`) combines L2 residency planning, dynamic halting compaction, loop-step refill, diagonal wavefront folding, cycle-aligned KV batching, and closed-form roofline estimation:
+
+#### GPU L2 Residency Profiles & `LoopedL2ResidencyPlanner`
+
+| `GpuL2HardwareProfile` Preset | Total L2 | Max Persisting L2 | Safe Budget ($\min(\text{persisting}, 0.9 \cdot \text{L2})$) | HBM Bandwidth | L2 Bandwidth |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`h100_sxm()`** (NVIDIA H100 SXM) | `50 MiB` | `38 MiB` | `38 MiB` | `3,350 GB/s` | `12,000 GB/s` |
+| **`rtx_4090()`** (NVIDIA RTX 4090) | `72 MiB` | `54 MiB` | `54 MiB` | `1,008 GB/s` | `4,800 GB/s` |
+| **`rtx_5090()`** (NVIDIA RTX 5090) | `96 MiB` | `72 MiB` | `72 MiB` | `1,792 GB/s` | `6,500 GB/s` |
+| **`rtx_a6000_ada()`** (RTX 6000 Ada) | `96 MiB` | `72 MiB` | `72 MiB` | `960 GB/s` | `5,000 GB/s` |
+| **`blackwell_b200()`** (Blackwell B200) | `126 MiB` | `96 MiB` | `96 MiB` | `8,000 GB/s` | `24,000 GB/s` |
+
+Custom or live-probed GPUs use `GpuL2HardwareProfile::from_hal_capabilities(&caps, hbm_gbps, l2_gbps)`. Given `(hw, LoopedWorkingSetSpec)`, `LoopedL2ResidencyPlanner::plan` selects:
+
+1. `LoopedExecutionStrategy::L2PinnedWholeBlock`: full quantized core + active experts fit in `safe_persisting_l2_budget()`; loops $2 \dots K$ hit L2 SRAM.
+2. `LoopedExecutionStrategy::L2PinnedMicroLoop`: 1–2 layer micro-loop chunks pin in L2 when `supports_micro_loop == true`.
+3. `LoopedExecutionStrategy::HbmBoundCrossLoopAndSelfSpec`: working set overflows L2; recommends `draft_loops = 1` and `recommended_verify_tokens` (`4`, `6`, or `8` based on `l2_overflow_ratio`).
+
+Calling `LoopedL2Plan::try_pin_buffer(&ctx, buffer)` converts a pinned plan directly into an active Layer 0 `Option<StreamL2PinGuard>`.
+
+#### Scheduling, Compaction, Folding & Roofline Components
+
+- **`DynamicHaltingCompactor` & `CrossLoopBatchScheduler`**: Merges active tokens sitting at heterogeneous loop indices into one unified shared-weight GEMM wave (`CrossLoopWave`), evaluating `HaltDecision::{Continue, HaltedByAct, HaltedByBudget, SkippedByEngram}`. High-confidence Engram N-gram lookups (`engram_confidence >= engram_skip_threshold`) immediately cap `target_loops = min_loops` before loop entry.
+- **`ContinuousDepthBatcher` (CDB)**: Refills vacated execution slots at **loop-step granularity** (`step_cdb_wave` → `CdbStepReport`, `CdbStats`) directly from `waiting_queue` at `loop = 0`, eliminating iteration-level pipeline bubbles while surviving tokens advance to `loop + 1` in the same GEMM wave.
+- **`LoopFoldPlanner`**: Schedules causal diagonal wavefronts `(token_idx = t, loop_idx = k)` satisfying $t + k = d$ (with optional `max_fold_width`), preserving both causal token order $(t - 1, k) < (t, k)$ and loop order $(t, k - 1) < (t, k)$ while cutting sequential HBM weight passes from $T \cdot K$ down to $T + K - 1$ even at batch size 1.
+- **`LoopCacheCycleBatcher`**: Aligns pending `LoopCacheTokenRole::{Draft, Verify}` tokens via `nearest_matching_cycle(loop_idx, cycle_period) = loop_idx % cycle_period` (or `from_recurrent_kv_mode(mode, max_loops)` yielding `cycle_period = 1` for `LastLoop` and `K` for `PerLoop`) into co-executed `LoopCacheAlignedBatch` passes sharing one HBM weight read.
+- **`LoopedTpsRooflineEstimator`**: Closed-form hardware roofline estimator (`estimate(&LoopedRooflineInput)` → `LoopedRooflineReport`) computing `naive_hbm_bytes_per_tok`, `optimized_hbm_bytes_per_tok`, `hbm_traffic_speedup`, `estimated_decode_tps`, and `time_to_solution_speedup` across L2 pinning, cross-loop batching, self-speculation, and latent CoT token reduction.
+
+---
+
+## 6. Layer 6 Elastic Depth Distillation (`synop-framework::distill::depth_distillation`)
+
+Elastic Depth Distillation lives strictly inside Layer 6's **non-RL** `distill::` module (`crates/synop-framework/src/distill/depth_distillation.rs`), serving as the **24th live trainer** in `synop-framework` without mixing non-RL distillation into `rl::trainers`.
+
+### 6.1 Schedules (`DepthDistillationMode`) & Configuration (`DepthDistillationConfig`)
+
+`depth_ladder_schedule(max_loops, mode)` generates canonical `(student_depth, teacher_depth)` pairs for $K_{\max} \ge 2$:
+
+- **`DepthDistillationMode::Ladder`** *(default)*: pairs `(k, k + 1)` for $k \in \{1, \dots, K_{\max} - 1\}$ so each shallower depth distills from its immediate deeper neighbor while depth $K_{\max}$ is regularized against an optional frozen reference anchor (`anchor_kl_weight`, default `0.05`).
+- **`DepthDistillationMode::TopTeacher`**: pairs `(k, K_max)` for every shallower depth $k \in \{1, \dots, K_{\max} - 1\}$.
+
+Default `DepthDistillationConfig`: `max_loops = 4`, `temperature = 1.0`, `mode = Ladder`, `divergence = OpdDivergenceKind::ForwardKl` (also supporting `ReverseKl`, `GeneralizedJsd { beta }`, and `SkewKl { alpha }`), `kl_weight = 1.0`, `ce_weight = 0.0`, `anchor_kl_weight = 0.05`.
+
+### 6.2 Exact `f64` Objective, Gradients & `loop_draft` Acceptance Metric
+
+For student logits $z_S$, frozen teacher logits $z_T$, optional frozen anchor logits $z_A$, optional ground-truth token $y$, and temperature $T > 0$, `depth_distillation_step` computes exact `f64` losses and analytical gradients $\partial \mathcal{L}_{\text{total}} / \partial z_S$:
+
+$$\mathcal{L}_{\text{total}} = w_{\text{kl}} \cdot T^2 \, D\!\left(p_T^{(T)},\, p_S^{(T)}\right) + w_{\text{ce}} \left(-\ln p_S^{(1)}(y)\right) + w_{\text{anc}} \, \mathrm{KL}\!\left(p_A^{(1)} \,\|\, p_S^{(1)}\right)$$
+
+Alongside the loss and `d_student_logits`, every `DepthDistillationStepOutput` reports the exact theoretical 1-token self-speculative acceptance probability for `loop_draft`:
+
+$$p_{\text{accept}} = \sum_{v} \min\!\left(p_T^{(1)}(v),\, p_S^{(1)}(v)\right) = 1 - \frac{1}{2}\sum_{v}\left|p_T^{(1)}(v) - p_S^{(1)}(v)\right| \in [0, 1]$$
+
+`DepthDistillationTrainer::step_multi_depth` evaluates all $K_{\max} - 1$ pairs with stop-gradient on teacher depths plus anchor/CE regularization on depth $K_{\max}$, returning `DepthDistillationBatchReport` (`per_depth_grads`, `mean_self_spec_accept_prob`, `top1_match_rate`, `depth_distill/*` metrics) and updating running `per_depth_mean_kl()` and `per_depth_mean_accept_prob()` accumulators.
+
+---
+
+## 7. External `SynOP-Serve` Platform: NVIDIA Nemotron Dory 2.0 (`dory2`)
+
+Consistent with SynOP's `INV-5` architecture boundary, model-specific serving engines live outside `SynOP/crates/` in standalone **`SynOP-Serve`** (`synop-llm-serve`), consuming the model-agnostic primitives above:
+
+- **Architecture (`dory2` / `Dory2ForCausalLM`, 4B official layout)**: Three sequential sections sharing a flat layer index — **14 input layers**, **24 shared recurrent layers** (`n_recurrent_loops = 4`, conditioned via `Dory2LoopConditioner`, `Dory2AdaLn`, `Dory2LoopSeam`, and `Dory2StateUpdate` over `adaln_rmsnorm` + `adaptive_delta_state_update`), and **14 output layers** (`vocab = 131,072`, `H = 3072`, `I = 12,288`, `cond_dim = 256`).
+- **Hybrid Layer Mix (`Dory2LayerKind`)**:
+  - `LinearAttention`: Gated DeltaProduct (GDP) linear RNN (`causal_conv1d_silu` kernel 4 → `gated_deltaproduct_recurrence` with $n_h = 3$, `allow_neg_eigval = true`, `H_k = 8`, `H_v = 96`, `D_k = 64`, `D_v = 32` → `rmsnorm_gated`).
+  - `FullAttention`: Grouped-Query Attention (NoPE default, optional RoPE, `H_q = 24`, `H_kv = 8`, `D = 128`) running across `ComposableKvCache` modes and codecs.
+  - `Mlp`: Standalone Squared-ReLU MLP (`down_proj(relu(up_proj(x))^2)`).
+- **Serving Acceleration**: Supports both `RecurrentKvCacheMode::PerLoop` and `RecurrentKvCacheMode::LastLoop` (rewinding intermediate recurrent KV via `ComposableKvCache::rewind_layer_sequence` and restoring pre-step GDP snapshots so only the final loop commits), single-checkpoint `loop_draft` × NAVER `DLoop` bit-for-bit lossless self-speculative decoding, and CDB / LoopFold / L2 Pinning scheduling.
+
+---
+
+## 8. End-to-End Execution Flow & 7-Language Polyglot Parity
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant HAL as L0 synop-hal
+    participant CMP as L1 synop-compute
+    participant NN as L3 DLoop Drafter
+    participant SRV as L5 synop-serve
+    participant DST as L6 DepthDistill
+
+    HAL->>CMP: StreamL2PinGuard pins recurrent core weights
+    SRV->>CMP: CDB / LoopFold wave -> GDP + AdaLN + Adaptive-Delta
+    CMP-->>NN: Hidden states & DraftProposal.final_hidden
+    NN->>NN: dloop_stage_confidence >= tau -> chain stage s+1
+    NN-->>SRV: DLoopLoopedProposal -> verify & LastLoop rewind
+    SRV-->>DST: Multi-depth logits (depths 1..K_max)
+    DST-->>HAL: d_student_logits & self_spec_accept_prob
+```
+
+| Language | L1 Hybrid-Loop Compute (`GDP` / `AdaLN` / `Adaptive-Delta`) | L3/L5 `DLoop` & Recurrent KV Policy | L6 Elastic Depth Distillation |
+| :--- | :--- | :--- | :--- |
+| **Rust** | `synop_compute::{gated_deltaproduct_recurrence, adaln_rmsnorm, adaptive_delta_state_update}` | `synop_nn::{DLoopSpeculativeDrafter, dloop_stage_confidence, compute_dloop_loop_aware_loss}`, `synop_serve::{RecurrentKvCacheMode, LoopedL2ResidencyPlanner, ContinuousDepthBatcher, LoopFoldPlanner, LoopCacheCycleBatcher, LoopedTpsRooflineEstimator}` | `synop_framework::distill::{DepthDistillationTrainer, DepthDistillationConfig, DepthDistillationMode, depth_distillation_step, depth_ladder_schedule}` |
+| **Python** *(zero-NumPy)* | `synop.compute.{gated_deltaproduct_recurrence, adaln_rmsnorm, adaptive_delta_state_update}` | `synop.nn.dloop_stage_confidence`, `synop.serve.recurrent_kv_effective_slots` | `synop.distill.depth_distillation_step` |
+| **TypeScript** *(Node-API v9)* | `compute.{gatedDeltaProductRecurrence, adalnRmsnorm, adaptiveDeltaStateUpdate}` | `nn.dloopStageConfidence`, `serve.recurrentKvEffectiveSlots` | `framework.depthDistillationStep` |
+| **C99** (`synop_c_*.h`) | `synop_compute_gated_deltaproduct_recurrence`, `synop_compute_adaln_rmsnorm`, `synop_compute_adaptive_delta_state_update` | `synop_nn_dloop_stage_confidence`, `synop_serve_recurrent_kv_effective_slots` | `synop_distill_depth_step` (`SynopDepthDistillationResult`) |
+| **C++20** (`synop/*.hpp`) | `synop::compute::{gated_deltaproduct_recurrence, adaln_rmsnorm, adaptive_delta_state_update}` | `synop::nn::dloop_stage_confidence`, `synop::serve::recurrent_kv_effective_slots` | `synop::rl::depth_distillation_step` |
+| **C# / .NET 8** | `Compute.{GatedDeltaProductRecurrence, AdaLnRmsNorm, AdaptiveDeltaStateUpdate}` | `Nn.DLoopStageConfidence`, `Serve.RecurrentKvEffectiveSlots` | `Rl.DistillDepthStep` |
+| **Java 23** *(Panama FFM)* | `Compute.{gatedDeltaProductRecurrence, adalnRmsnorm, adaptiveDeltaStateUpdate}` | `Nn.dloopStageConfidence`, `Serve.recurrentKvEffectiveSlots` | `Rl.distillDepthStep` |
+| **Go 1.22+** *(cgo, 101 C99 symbols)* | `synop.{GatedDeltaProductRecurrence, AdalnRmsnorm, AdaptiveDeltaStateUpdate}` | `synop.DLoopStageConfidence`, `synop.RecurrentKvEffectiveSlots` | `synop.DepthDistillationStep` |
+
+### C99 ABI Fixed-Layout POD, Functions & Enum Tag Constants
+| Symbol / Constant | Exact Size / Value | Header | Semantics |
+| :--- | :---: | :--- | :--- |
+| `SynopDepthDistillationResult` | `56 B` (`align 8`) | `synop_c_rl.h` | `kl_loss`, `ce_loss`, `anchor_kl_loss`, `total_loss`, `self_spec_accept_prob`, `student_depth`, `teacher_depth`, `teacher_student_top1_match`, `_pad[7]` |
+| `SYNOP_NN_DLOOP_*` | `0..2` (`SUM_LOG_PROB`, `MEAN_LOG_PROB`, `PRODUCT_PROB`) | `synop_c_nn.h` | `uint32_t` metric tag for `synop_nn_dloop_stage_confidence` |
+| `SYNOP_SERVE_RECURRENT_KV_*` | `0..1` (`PER_LOOP`, `LAST_LOOP`) | `synop_c_serve.h` | `uint32_t` mode tag for `synop_serve_recurrent_kv_effective_slots` |
+| `SYNOP_DISTILL_MODE_*` | `0..1` (`LADDER`, `TOP_TEACHER`) | `synop_c_rl.h` | `uint32_t` depth pairing mode for `synop_distill_depth_step` |
+| `SYNOP_DISTILL_DIV_*` | `0..3` (`FORWARD_KL`, `REVERSE_KL`, `JENSEN_SHANNON`, `SKEW_KL`) | `synop_c_rl.h` | `uint32_t` divergence tag for `synop_distill_depth_step` |
+| `synop_compute_gated_deltaproduct_recurrence` | C99 function | `synop_c_compute.h` | Householder GDP recurrence (`allow_neg_eigval` flag + in-place `state_inout`) |
+| `synop_compute_adaln_rmsnorm` | C99 function | `synop_c_compute.h` | AdaLN-modulated RMSNorm with broadcastable `scale` / `shift` |
+| `synop_compute_adaptive_delta_state_update` | C99 function | `synop_c_compute.h` | Gated adaptive-delta loop-seam state interpolation |
+| `synop_nn_dloop_stage_confidence` | C99 function | `synop_c_nn.h` | Exact `f64`-accumulated DLoop stage confidence score |
+| `synop_serve_recurrent_kv_effective_slots` | C99 function | `synop_c_serve.h` | Resolves `PerLoop` (`max_loops`) vs `LastLoop` (`1`) KV slots |
+| `synop_distill_depth_step` | C99 function | `synop_c_rl.h` | Single `(student_depth, teacher_depth)` distillation loss, `d_student_logits`, and `self_spec_accept_prob` |
+
+---
+
+**Related Guides**: [03 — Core Stack: HAL, Compute, NN & Domains](../guides/03-core-stack-compute-nn-domains.md) · [04 — Models & High-Throughput Serving](../guides/04-models-and-serving.md) · [05 — Universal RL & Post-Training](../guides/05-universal-rl-and-post-training.md) · [08 — Polyglot Interop & Engines](../guides/08-polyglot-interop-and-engines.md) · [Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md)

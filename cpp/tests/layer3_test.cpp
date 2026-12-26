@@ -215,7 +215,30 @@ static void test_nn() {
     REQUIRE(logits.has_value());
     REQUIRE(logits.value().numel().value() == 3u * 32u);
 
-    std::printf("[PASS] synop::nn (188/188 pub use)\n");
+    // NAVER DLoop confidence-gated speculative drafting metrics
+    {
+        float dummy_score = 0.0f;
+        REQUIRE(
+            synop_nn_dloop_stage_confidence(nullptr, 3, SYNOP_NN_DLOOP_SUM_LOG_PROB, &dummy_score) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        const std::array<float, 3> probs = {0.9f, 0.8f, 0.5f};
+        REQUIRE(
+            synop_nn_dloop_stage_confidence(probs.data(), probs.size(), 99u, &dummy_score) ==
+            SYNOP_ERR_INVALID_ARG
+        );
+
+        auto s_sum = nn::dloop_stage_confidence(probs, nn::DLoopConfidenceMetric::SumLogProb);
+        auto s_mean = nn::dloop_stage_confidence(probs, nn::DLoopConfidenceMetric::MeanLogProb);
+        auto s_prod = nn::dloop_stage_confidence(probs, nn::DLoopConfidenceMetric::ProductProb);
+        REQUIRE(s_sum.has_value() && s_mean.has_value() && s_prod.has_value());
+        const double expected_sum = std::log(0.9) + std::log(0.8) + std::log(0.5);
+        REQUIRE_NEAR(s_sum.value(), expected_sum, 1e-5);
+        REQUIRE_NEAR(s_mean.value(), expected_sum / 3.0, 1e-5);
+        REQUIRE_NEAR(s_prod.value(), 0.9 * 0.8 * 0.5, 1e-5);
+    }
+
+    std::printf("[PASS] synop::nn (188/188 pub use + DLoop confidence)\n");
 }
 
 static void test_vision() {

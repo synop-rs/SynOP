@@ -83,6 +83,11 @@ export interface GroupInt4PackedOutput {
   qzeros: Tensor | null;
 }
 
+export interface GatedDeltaProductOutput {
+  out: Tensor;
+  state: Tensor;
+}
+
 export type GgufQuantSchemeName = "q4_0" | "q8_0" | "q4_k" | "q6_k";
 
 function toF32(v: Float32Array | readonly number[]): Float32Array {
@@ -2941,6 +2946,72 @@ export function groupInt4Linear(
       groupSize,
       qzeros ? unwrapNativeTensor(qzeros) : null,
       bias ? unwrapNativeTensor(bias) : null,
+    ),
+  );
+}
+
+// ============================================================================
+// Householder Gated DeltaProduct (GDP), AdaLN RMSNorm & Adaptive-Delta Looping
+// ============================================================================
+
+export function gatedDeltaProductRecurrence(
+  q: Tensor,
+  k: Tensor,
+  v: Tensor,
+  a: Tensor,
+  b: Tensor,
+  aLog: Tensor,
+  dtBias: Tensor,
+  state: Tensor,
+  allowNegEigval = false,
+): GatedDeltaProductOutput {
+  const res = native.computeGatedDeltaProductRecurrence(
+    unwrapNativeTensor(q),
+    unwrapNativeTensor(k),
+    unwrapNativeTensor(v),
+    unwrapNativeTensor(a),
+    unwrapNativeTensor(b),
+    unwrapNativeTensor(aLog),
+    unwrapNativeTensor(dtBias),
+    unwrapNativeTensor(state),
+    allowNegEigval,
+  );
+  return {
+    out: wrapNativeTensor(res.out),
+    state: wrapNativeTensor(res.state),
+  };
+}
+
+export function adalnRmsnorm(
+  x: Tensor,
+  weight: Tensor,
+  scale: Tensor,
+  shift: Tensor,
+  eps = 1e-6,
+): Tensor {
+  return wrapNativeTensor(
+    native.computeAdalnRmsnorm(
+      unwrapNativeTensor(x),
+      unwrapNativeTensor(weight),
+      unwrapNativeTensor(scale),
+      unwrapNativeTensor(shift),
+      eps,
+    ),
+  );
+}
+
+export function adaptiveDeltaStateUpdate(
+  state: Tensor,
+  proposal: Tensor,
+  gateLogits: Tensor,
+  baseAlphaRaw: Tensor,
+): Tensor {
+  return wrapNativeTensor(
+    native.computeAdaptiveDeltaStateUpdate(
+      unwrapNativeTensor(state),
+      unwrapNativeTensor(proposal),
+      unwrapNativeTensor(gateLogits),
+      unwrapNativeTensor(baseAlphaRaw),
     ),
   );
 }

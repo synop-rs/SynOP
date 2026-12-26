@@ -1,5 +1,9 @@
 """SynOP Layer 3 (`synop-nn`): Neural Layers, Frontier Sequence/MoE/DLM/Speculative/GNN/SNN/World Blocks."""
 
+from __future__ import annotations
+
+from typing import Sequence as _Sequence
+
 from synop._core import nn as _nn
 from synop._nn_module import (
     GELU,
@@ -71,6 +75,17 @@ DiscreteDiffusionScheduler = _nn.DiscreteDiffusionScheduler
 MtpModuleChain = _nn.MtpModuleChain
 DFlashBlockDiffusionDrafter = _nn.DFlashBlockDiffusionDrafter
 DSparkConfidenceDrafter = _nn.DSparkConfidenceDrafter
+
+
+def dloop_stage_confidence(
+    probs: _Sequence[float],
+    metric: str = "sum_log_prob",
+) -> float:
+    """Computes NAVER DLoop stage confidence score over drafted token probabilities.
+
+    Supports `metric` in `('sum_log_prob', 'mean_log_prob', 'product_prob')`.
+    """
+    return float(_nn.dloop_stage_confidence([float(p) for p in probs], metric=metric))
 
 # GNN
 GraphBatch = _nn.GraphBatch
@@ -180,6 +195,7 @@ __all__ = [
     "EngramMemoryBlock", "HNetBlock", "Fno2dBlock", "TttLinearBlock",
     "NoiseFlowScheduler", "ConditionedDiTBlock", "DiscreteDiffusionScheduler",
     "MtpModuleChain", "DFlashBlockDiffusionDrafter", "DSparkConfidenceDrafter",
+    "dloop_stage_confidence",
     "GraphBatch", "GcnConv", "GatV2Conv", "GraphSageConv", "GinConv",
     "GraphTransformerGpsBlock",
     "LifNeuron", "PlifNeuron", "AlifNeuron", "AelifNeuron", "IzhikevichNeuron",

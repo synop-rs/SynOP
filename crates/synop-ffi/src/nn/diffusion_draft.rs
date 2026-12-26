@@ -1,17 +1,21 @@
 use core::ptr::NonNull;
 use synop_compute::GeneratorArg;
 use synop_nn::{
-    ConditionedDiTBlock, ConditionedDiTConfig, DFlashBlockDiffusionDrafter,
+    ConditionedDiTBlock, ConditionedDiTConfig, DFlashBlockDiffusionDrafter, DLoopConfidenceMetric,
     DSparkConfidenceDrafter, DiscreteDiffusionScheduler, DraftContext, DraftProposal,
     HardwareAwareConfidenceScheduler, MtpDepthHead, MtpModuleChain, NoiseFlowScheduler,
     NoopParamOverlay, SpeculativeDrafter, SplitMix64, StaticVerificationScheduler,
-    VerificationLengthScheduler,
+    VerificationLengthScheduler, dloop_stage_confidence as rust_dloop_stage_confidence,
 };
 use crate::{SynopTensorHandle, cpu_ctx};
 use crate::firewall::{
-    SYNOP_ERR_INVALID_ARG, SynopStatus, ffi_guard, map_compute_err, require_non_null,
-    require_non_null_mut, require_slice,
+    SYNOP_ERR_INVALID_ARG, SYNOP_ERR_NON_FINITE, SYNOP_ERR_NULL_POINTER, SynopStatus, ffi_guard,
+    map_compute_err, require_non_null, require_non_null_mut, require_slice,
 };
+
+pub const SYNOP_NN_DLOOP_SUM_LOG_PROB: u32 = 0;
+pub const SYNOP_NN_DLOOP_MEAN_LOG_PROB: u32 = 1;
+pub const SYNOP_NN_DLOOP_PRODUCT_PROB: u32 = 2;
 
 use super::handles::{
     DrafterInner, SynopNnDiTBlockHandle, SynopNnDiscreteDiffusionHandle, SynopNnDrafterHandle,
@@ -617,5 +621,138 @@ pub extern "C" fn synop_nn_verify_scheduler_choose_len(
         *out = h.inner.choose_verify_length(confs);
         Ok(())
     })
+}
+
+/// Computes NAVER AI Lab DLoop stage confidence over drafted token probabilities `probs[0..count]`.
+/// `metric_tag`: `0 = SumLogProb`, `1 = MeanLogProb`, `2 = ProductProb`.
+#[no_mangle]
+pub extern "C" fn synop_nn_dloop_stage_confidence(
+    probs: *const f32,
+    count: usize,
+    metric_tag: u32,
+    out_score: *mut f32,
+) -> SynopStatus {
+    ffi_guard(|| {
+        if probs.is_null() {
+            return Err((SYNOP_ERR_NULL_POINTER, "null pointer: probs".to_string()));
+        }
+        let out_ref = require_non_null_mut(out_score, "out_score")?;
+        let metric = match metric_tag {
+            SYNOP_NN_DLOOP_SUM_LOG_PROB => DLoopConfidenceMetric::SumLogProb,
+            SYNOP_NN_DLOOP_MEAN_LOG_PROB => DLoopConfidenceMetric::MeanLogProb,
+            SYNOP_NN_DLOOP_PRODUCT_PROB => DLoopConfidenceMetric::ProductProb,
+            other => {
+                return Err((
+                    SYNOP_ERR_INVALID_ARG,
+                    format!(
+                        "unknown DLoopConfidenceMetric tag {other} (expected 0=SumLogProb, 1=MeanLogProb, 2=ProductProb)"
+                    ),
+                ));
+            }
+        };
+        let probs_s = require_slice(probs, count, "probs")?;
+        for (i, &p) in probs_s.iter().enumerate() {
+            if !p.is_finite() {
+                return Err((
+                    SYNOP_ERR_NON_FINITE,
+                    format!("dloop_stage_confidence: non-finite probability at index {i}"),
+                ));
+            }
+        }
+        let score = rust_dloop_stage_confidence(probs_s, metric).map_err(map_compute_err)?;
+        *out_ref = score;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::firewall::SYNOP_OK;
+    use core::ptr;
+
+    #[test]
+    fn dloop_stage_confidence_metrics_and_validation() {
+        let mut score = 0.0f32;
+        assert_eq!(
+            synop_nn_dloop_stage_confidence(ptr::null(), 3, SYNOP_NN_DLOOP_SUM_LOG_PROB, &mut score),
+            SYNOP_ERR_NULL_POINTER
+        );
+        let probs = [0.9f32, 0.8f32, 0.5f32];
+        assert_eq!(
+            synop_nn_dloop_stage_confidence(
+                probs.as_ptr(),
+                probs.len(),
+                SYNOP_NN_DLOOP_SUM_LOG_PROB,
+                ptr::null_mut(),
+            ),
+            SYNOP_ERR_NULL_POINTER
+        );
+        assert_eq!(
+            synop_nn_dloop_stage_confidence(probs.as_ptr(), probs.len(), 99, &mut score),
+            SYNOP_ERR_INVALID_ARG
+        );
+        assert_eq!(
+            synop_nn_dloop_stage_confidence(probs.as_ptr(), 0, SYNOP_NN_DLOOP_SUM_LOG_PROB, &mut score),
+            SYNOP_ERR_INVALID_ARG
+        );
+        let nan_probs = [0.9f32, f32::NAN];
+        assert_eq!(
+            synop_nn_dloop_stage_confidence(
+                nan_probs.as_ptr(),
+                nan_probs.len(),
+                SYNOP_NN_DLOOP_SUM_LOG_PROB,
+                &mut score,
+            ),
+            SYNOP_ERR_NON_FINITE
+        );
+        let neg_probs = [0.9f32, -0.1f32];
+        assert_eq!(
+            synop_nn_dloop_stage_confidence(
+                neg_probs.as_ptr(),
+                neg_probs.len(),
+                SYNOP_NN_DLOOP_PRODUCT_PROB,
+                &mut score,
+            ),
+            SYNOP_ERR_INVALID_ARG
+        );
+
+        let expected_sum = (0.9f64.ln() + 0.8f64.ln() + 0.5f64.ln()) as f32;
+        let expected_mean = expected_sum / 3.0;
+        let expected_prod = (0.9f64 * 0.8f64 * 0.5f64) as f32;
+
+        assert_eq!(
+            synop_nn_dloop_stage_confidence(
+                probs.as_ptr(),
+                probs.len(),
+                SYNOP_NN_DLOOP_SUM_LOG_PROB,
+                &mut score,
+            ),
+            SYNOP_OK
+        );
+        assert!((score - expected_sum).abs() < 1e-6);
+
+        assert_eq!(
+            synop_nn_dloop_stage_confidence(
+                probs.as_ptr(),
+                probs.len(),
+                SYNOP_NN_DLOOP_MEAN_LOG_PROB,
+                &mut score,
+            ),
+            SYNOP_OK
+        );
+        assert!((score - expected_mean).abs() < 1e-6);
+
+        assert_eq!(
+            synop_nn_dloop_stage_confidence(
+                probs.as_ptr(),
+                probs.len(),
+                SYNOP_NN_DLOOP_PRODUCT_PROB,
+                &mut score,
+            ),
+            SYNOP_OK
+        );
+        assert!((score - expected_prod).abs() < 1e-6);
+    }
 }
 

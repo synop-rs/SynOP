@@ -4,9 +4,11 @@
 //! - [`spec_and_lora`] (`167`): `SpeculativeDecodeCoordinator` (real L4 Draft/Target execution + Philox rejection + dual KV/SSM rollback) & `MultiLoraBatchDispatcher` (48B `SgmvSegmentEntry`, 1x frozen base GEMM + multi-tenant LoRA/DoRA/Steering on CPU/GPU)
 //! - [`gov_and_transport`] (`169`): Top-level `ServingEngine` facade, 48B `TenantSlaPolicy` WFQ `AdmissionGovernanceController`, `WeightHotSwapCoordinator` (48B `WeightSwapReceipt`), `ServingTransportPort` & 32B `TokenStreamFrame`
 //! - [`decision`]: Model-agnostic calibrated decision runtime (`CandidateSuffixTrie`, `DecisionPrimitive`, `CalibrationMetrics`, `TemperatureScaler`, `EscalationPolicy`, `DecisionRuntime`)
+//! - [`cross_loop`]: 4-Pillar Hardware-Aware Looped Transformer TPS Acceleration Engine (`LoopedL2ResidencyPlanner`, `CrossLoopBatchScheduler`, `ContinuousDepthBatcher`, `LoopFoldPlanner`, `LoopCacheCycleBatcher`, `LoopedTpsRooflineEstimator`)
 
 pub mod compiled_step;
 pub mod composable_kv;
+pub mod cross_loop;
 pub mod decision;
 pub mod disagg;
 pub mod gov_and_transport;

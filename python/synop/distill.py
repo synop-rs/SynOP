@@ -32,6 +32,55 @@ video_temporal_consistency_loss = _distill_core.video_temporal_consistency_loss
 audio_text_alignment_loss = _distill_core.audio_text_alignment_loss
 
 
+def depth_ladder_schedule(max_loops: int, mode: str = "ladder") -> list[tuple[int, int]]:
+    """Returns canonical `(student_depth, teacher_depth)` pairs for `1..max_loops`.
+
+    - `'ladder'`: `[(1, 2), (2, 3), ..., (max_loops - 1, max_loops)]`
+    - `'top_teacher'`: `[(1, max_loops), (2, max_loops), ..., (max_loops - 1, max_loops)]`
+    """
+    return list(_distill_core.depth_ladder_schedule(int(max_loops), mode=mode))
+
+
+def depth_distillation_step(
+    student_logits: Sequence[float],
+    teacher_logits: Sequence[float],
+    student_depth: int = 1,
+    teacher_depth: int = 2,
+    max_loops: int = 4,
+    temperature: float = 1.0,
+    mode: str = "ladder",
+    divergence: str = "forward_kl",
+    kl_weight: float = 1.0,
+    ce_weight: float = 0.0,
+    anchor_kl_weight: float = 0.05,
+    anchor_logits: Sequence[float] | None = None,
+    target_token: int | None = None,
+    *,
+    jsd_beta: float = 0.5,
+    skew_alpha: float = 0.1,
+) -> dict[str, Any]:
+    """Evaluates one model-agnostic elastic depth distillation step with exact analytical logit gradients."""
+    anchor = None if anchor_logits is None else [float(v) for v in anchor_logits]
+    target = None if target_token is None else int(target_token)
+    return _distill_core.depth_distillation_step(
+        [float(v) for v in student_logits],
+        [float(v) for v in teacher_logits],
+        student_depth=int(student_depth),
+        teacher_depth=int(teacher_depth),
+        max_loops=int(max_loops),
+        temperature=float(temperature),
+        mode=mode,
+        divergence=divergence,
+        kl_weight=float(kl_weight),
+        ce_weight=float(ce_weight),
+        anchor_kl_weight=float(anchor_kl_weight),
+        anchor_logits=anchor,
+        target_token=target,
+        jsd_beta=float(jsd_beta),
+        skew_alpha=float(skew_alpha),
+    )
+
+
 @runtime_checkable
 class TeacherPolicy(Protocol):
     """Open Python SPI for frozen teacher scoring in OPD / GKD / cross-modal distillation."""
@@ -141,6 +190,8 @@ __all__ = [
     "refl_direct_reward_loss",
     "video_temporal_consistency_loss",
     "audio_text_alignment_loss",
+    "depth_ladder_schedule",
+    "depth_distillation_step",
     "OpdStepRunner",
     "DmdStepRunner",
 ]

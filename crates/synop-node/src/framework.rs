@@ -9,9 +9,11 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
+use synop_framework::distill::OpdDivergenceKind;
 use synop_framework::{
-    clip_grad_norm_l2 as rust_clip_grad_norm_l2, Callback, CallbackAction, CallbackChain,
-    CheckpointMeta, CheckpointPort, CheckpointSnapshot, DiagnosticsCallback,
+    clip_grad_norm_l2 as rust_clip_grad_norm_l2, depth_distillation_step, depth_ladder_schedule,
+    Callback, CallbackAction, CallbackChain, CheckpointMeta, CheckpointPort, CheckpointSnapshot,
+    DepthDistillationConfig, DepthDistillationMode, DiagnosticsCallback,
     DiagnosticsCallbackConfig, FrameworkError, GradAccumController, HistoryCallback,
     InMemoryCheckpointStore, MetricMap, StepSummary, TrainConfig, TrainEvent, TrainRunSummary,
 };
@@ -629,4 +631,147 @@ pub fn framework_runtime_catalog() -> FrameworkRuntimeCatalogInfo {
         ],
         exported_symbol_count: 17,
     }
+}
+
+fn parse_depth_distillation_mode(mode: &str) -> Result<DepthDistillationMode> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "ladder" => Ok(DepthDistillationMode::Ladder),
+        "top_teacher" | "top-teacher" | "topteacher" => Ok(DepthDistillationMode::TopTeacher),
+        other => Err(Error::new(
+            Status::InvalidArg,
+            format!(
+                "unknown depth distillation mode '{other}' (expected 'ladder' or 'top_teacher')"
+            ),
+        )),
+    }
+}
+
+fn parse_depth_divergence(
+    kind: &str,
+    jsd_beta: Option<f64>,
+    skew_alpha: Option<f64>,
+) -> Result<OpdDivergenceKind> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "forward_kl" | "forward-kl" => Ok(OpdDivergenceKind::ForwardKl),
+        "reverse_kl" | "reverse-kl" => Ok(OpdDivergenceKind::ReverseKl),
+        "jsd" | "generalized_jsd" | "generalized-jsd" => Ok(OpdDivergenceKind::GeneralizedJsd {
+            beta: jsd_beta.unwrap_or(0.5),
+        }),
+        "skew_kl" | "skew-kl" => Ok(OpdDivergenceKind::SkewKl {
+            alpha: skew_alpha.unwrap_or(0.1),
+        }),
+        other => Err(Error::new(
+            Status::InvalidArg,
+            format!(
+                "unknown depth distillation divergence '{other}' (expected 'forward_kl', 'reverse_kl', 'jsd', or 'skew_kl')"
+            ),
+        )),
+    }
+}
+
+#[napi(object)]
+pub struct DepthDistillationStepResult {
+    pub student_depth: u32,
+    pub teacher_depth: u32,
+    pub kl_loss: f64,
+    pub ce_loss: f64,
+    pub anchor_kl_loss: f64,
+    pub total_loss: f64,
+    #[napi(js_name = "teacherStudentTop1Match")]
+    pub teacher_student_top1_match: bool,
+    pub self_spec_accept_prob: f64,
+    pub d_student_logits: Vec<f64>,
+}
+
+/// Returns the canonical `(studentDepth, teacherDepth)` schedule pairs for `1..maxLoops` under
+/// `'ladder'` (`[(1, 2), (2, 3), ...]`) or `'top_teacher'` (`[(1, K), (2, K), ...]`).
+#[napi(js_name = "frameworkDepthLadderSchedule")]
+pub fn framework_depth_ladder_schedule(
+    max_loops: u32,
+    mode: Option<String>,
+) -> Result<Vec<Vec<u32>>> {
+    let parsed_mode = parse_depth_distillation_mode(mode.as_deref().unwrap_or("ladder"))?;
+    let pairs = depth_ladder_schedule(max_loops as usize, parsed_mode).map_err(fw_err)?;
+    Ok(pairs
+        .into_iter()
+        .map(|(s, t)| vec![s as u32, t as u32])
+        .collect())
+}
+
+/// Evaluates one model-agnostic elastic depth distillation step between `studentLogits` and frozen
+/// `teacherLogits`, returning losses, top-1 match, exact 1-token self-speculative acceptance
+/// probability, and exact analytical gradients `dStudentLogits`.
+#[napi(js_name = "frameworkDepthDistillationStep")]
+#[allow(clippy::too_many_arguments)]
+pub fn framework_depth_distillation_step(
+    student_logits: Vec<f64>,
+    teacher_logits: Vec<f64>,
+    student_depth: Option<u32>,
+    teacher_depth: Option<u32>,
+    max_loops: Option<u32>,
+    temperature: Option<f64>,
+    mode: Option<String>,
+    divergence: Option<String>,
+    jsd_beta: Option<f64>,
+    skew_alpha: Option<f64>,
+    kl_weight: Option<f64>,
+    ce_weight: Option<f64>,
+    anchor_kl_weight: Option<f64>,
+    anchor_logits: Option<Vec<f64>>,
+    target_token: Option<u32>,
+) -> Result<DepthDistillationStepResult> {
+    let parsed_mode = parse_depth_distillation_mode(mode.as_deref().unwrap_or("ladder"))?;
+    let parsed_div = parse_depth_divergence(
+        divergence.as_deref().unwrap_or("forward_kl"),
+        jsd_beta,
+        skew_alpha,
+    )?;
+
+    let s_depth = student_depth.unwrap_or(1) as usize;
+    let t_depth = match teacher_depth {
+        Some(t) => t as usize,
+        None => match parsed_mode {
+            DepthDistillationMode::Ladder => s_depth.saturating_add(1),
+            DepthDistillationMode::TopTeacher => max_loops
+                .map(|m| m as usize)
+                .unwrap_or_else(|| s_depth.saturating_add(1).max(4)),
+        },
+    };
+    let effective_max_loops = match max_loops {
+        Some(m) => m as usize,
+        None => t_depth.max(s_depth).max(4),
+    };
+
+    let cfg = DepthDistillationConfig {
+        max_loops: effective_max_loops,
+        temperature: temperature.unwrap_or(1.0),
+        mode: parsed_mode,
+        divergence: parsed_div,
+        kl_weight: kl_weight.unwrap_or(1.0),
+        ce_weight: ce_weight.unwrap_or(0.0),
+        anchor_kl_weight: anchor_kl_weight.unwrap_or(0.05),
+    };
+
+    let out = depth_distillation_step(
+        &student_logits,
+        &teacher_logits,
+        anchor_logits.as_deref(),
+        target_token.map(|t| t as usize),
+        s_depth,
+        t_depth,
+        &cfg,
+    )
+    .map_err(fw_err)?;
+
+    Ok(DepthDistillationStepResult {
+        student_depth: out.student_depth as u32,
+        teacher_depth: out.teacher_depth as u32,
+        kl_loss: out.kl_loss,
+        ce_loss: out.ce_loss,
+        anchor_kl_loss: out.anchor_kl_loss,
+        total_loss: out.total_loss,
+        teacher_student_top1_match: out.teacher_student_top1_match,
+        self_spec_accept_prob: out.self_spec_accept_prob,
+        d_student_logits: out.d_student_logits,
+    })
 }

@@ -717,7 +717,130 @@ const _: () = {
     assert!(core::mem::size_of::<AllocHint>() == 16);
     assert!(core::mem::align_of::<AllocHint>() == 4);
     assert!(core::mem::size_of::<ExecutionContext>() == 32);
+    assert!(core::mem::size_of::<L2AccessProperty>() == 4);
 };
+
+// ============================================================================
+// Hardware L2 Cache Persistence Pinning Types (CUDA 11+ / Hardware-Agnostic HAL)
+// ============================================================================
+
+/// L2 cache access policy property matching CUDA `CUaccessProperty` (`0..=2`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum L2AccessProperty {
+    /// Normal cache persistence (`CU_ACCESS_PROPERTY_NORMAL = 0`).
+    #[default]
+    Normal = 0,
+    /// Streaming access: less likely to persist in L2 (`CU_ACCESS_PROPERTY_STREAMING = 1`).
+    Streaming = 1,
+    /// Persisting access: prioritized to remain resident in L2 persisting set-aside (`CU_ACCESS_PROPERTY_PERSISTING = 2`).
+    Persisting = 2,
+}
+
+/// Hardware L2 cache capacity and persisting-line pinning capabilities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct L2CacheCapabilities {
+    /// Total hardware L2 cache capacity in bytes (`0` if unavailable).
+    pub l2_cache_bytes: usize,
+    /// Maximum persisting L2 set-aside size in bytes (`CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE`).
+    pub max_persisting_l2_bytes: usize,
+    /// Maximum access-policy window extent in bytes (`CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE`).
+    pub max_access_policy_window_bytes: usize,
+    /// `true` iff both the hardware architecture and loaded driver support L2 persistence pinning.
+    pub supports_l2_pinning: bool,
+}
+
+impl L2CacheCapabilities {
+    /// Constructs an unsupported L2 pinning descriptor while preserving total L2 cache size.
+    pub const fn unsupported_with_l2(l2_bytes: usize) -> Self {
+        Self {
+            l2_cache_bytes: l2_bytes,
+            max_persisting_l2_bytes: 0,
+            max_access_policy_window_bytes: 0,
+            supports_l2_pinning: false,
+        }
+    }
+}
+
+/// Stream-scoped L2 cache access policy window (hardware-agnostic counterpart to `CUaccessPolicyWindow`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct L2AccessPolicyWindow {
+    /// Starting device virtual address of the window (`0` when disabled).
+    pub base_ptr: u64,
+    /// Window extent in bytes (`0` clears/resets the stream window per CUDA specification).
+    pub num_bytes: usize,
+    /// Fraction of window lines in `[0.0, 1.0]` assigned `hit_prop`; remaining lines use `miss_prop`.
+    pub hit_ratio: f32,
+    /// Access property applied to hit segments.
+    pub hit_prop: L2AccessProperty,
+    /// Access property applied to miss segments (must be `Normal` or `Streaming`).
+    pub miss_prop: L2AccessProperty,
+}
+
+impl L2AccessPolicyWindow {
+    /// Constructs a validated persisting L2 access window (`hit_prop = Persisting`, `miss_prop = Streaming`).
+    ///
+    /// Rejects null `base_ptr` when `num_bytes > 0` and any non-finite or out-of-range `hit_ratio`.
+    pub fn persisting(base_ptr: u64, num_bytes: usize, hit_ratio: f32) -> HalResult<Self> {
+        if num_bytes > 0 && base_ptr == 0 {
+            return Err(HalError::NullPointer {
+                op: "L2AccessPolicyWindow::persisting",
+            });
+        }
+        if !hit_ratio.is_finite() || !(0.0..=1.0).contains(&hit_ratio) {
+            return Err(HalError::InvalidArgument {
+                op: "L2AccessPolicyWindow::persisting",
+                reason: "hit_ratio must be finite and within 0.0..=1.0",
+            });
+        }
+        Ok(Self {
+            base_ptr,
+            num_bytes,
+            hit_ratio,
+            hit_prop: L2AccessProperty::Persisting,
+            miss_prop: L2AccessProperty::Streaming,
+        })
+    }
+
+    /// Official CUDA specification reset window (`num_bytes = 0`, `Normal` / `Normal`),
+    /// disabling any active stream L2 access policy window.
+    pub const fn disabled() -> Self {
+        Self {
+            base_ptr: 0,
+            num_bytes: 0,
+            hit_ratio: 0.0,
+            hit_prop: L2AccessProperty::Normal,
+            miss_prop: L2AccessProperty::Normal,
+        }
+    }
+
+    /// Validates window pointer, `hit_ratio`, and `miss_prop` invariants before driver submission.
+    pub fn validate(&self) -> HalResult<()> {
+        if self.num_bytes > 0 && self.base_ptr == 0 {
+            return Err(HalError::NullPointer {
+                op: "L2AccessPolicyWindow::validate",
+            });
+        }
+        if !self.hit_ratio.is_finite() || !(0.0..=1.0).contains(&self.hit_ratio) {
+            return Err(HalError::InvalidArgument {
+                op: "L2AccessPolicyWindow::validate",
+                reason: "hit_ratio must be finite and within 0.0..=1.0",
+            });
+        }
+        if self.miss_prop == L2AccessProperty::Persisting {
+            return Err(HalError::InvalidArgument {
+                op: "L2AccessPolicyWindow::validate",
+                reason: "miss_prop must be Normal or Streaming",
+            });
+        }
+        Ok(())
+    }
+
+    /// Returns `true` when `num_bytes == 0` (window disabled / reset).
+    pub const fn is_disabled(&self) -> bool {
+        self.num_bytes == 0
+    }
+}
 
 // ============================================================================
 // GPU Generation Profile (SM70..SM121 / ROCm / Metal / CPU / OOT) & FlashAttention Version SSOT

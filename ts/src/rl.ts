@@ -36,6 +36,14 @@ export type {
   SacAlphaResult,
   ScalarGradResult,
 };
+export {
+  depthLadderSchedule,
+  depthDistillationStep,
+  type DepthDistillationModeName,
+  type DepthDistillationDivergenceName,
+  type DepthDistillationOptions,
+  type DepthDistillationStepResult,
+} from "./framework.js";
 
 type F32Input = Float32Array | readonly number[];
 

@@ -1195,6 +1195,35 @@ SynopStatus synop_compute_gguf_dequantize(
     SynopTensorHandle** out_f32
 );
 
+/* 10g. Householder Gated DeltaProduct (GDP), AdaLN-RMSNorm & Adaptive-Delta */
+SynopStatus synop_compute_gated_deltaproduct_recurrence(
+    const SynopTensorHandle* q,
+    const SynopTensorHandle* k,
+    const SynopTensorHandle* v,
+    const SynopTensorHandle* a,
+    const SynopTensorHandle* b,
+    const SynopTensorHandle* a_log,
+    const SynopTensorHandle* dt_bias,
+    uint8_t allow_neg_eigval,
+    SynopTensorHandle* state_inout,
+    SynopTensorHandle** out_tensor
+);
+SynopStatus synop_compute_adaln_rmsnorm(
+    const SynopTensorHandle* x,
+    const SynopTensorHandle* weight,
+    const SynopTensorHandle* scale,
+    const SynopTensorHandle* shift,
+    float eps,
+    SynopTensorHandle** out_tensor
+);
+SynopStatus synop_compute_adaptive_delta_state_update(
+    const SynopTensorHandle* state,
+    const SynopTensorHandle* proposal,
+    const SynopTensorHandle* gate_logits,
+    const SynopTensorHandle* base_alpha_raw,
+    SynopTensorHandle** out_tensor
+);
+
 /* 11. Kernel Catalog & 331/331 Parity Witness */
 SynopStatus synop_compute_kernel_catalog(SynopComputeKernelCatalog* out);
 

@@ -66,6 +66,22 @@ namespace SynOP.Rl
         Hybrid = 3u,
     }
 
+    /// <summary>Matches `SYNOP_DISTILL_MODE_*` constants in `synop_c_rl.h`.</summary>
+    public enum DepthDistillationMode : uint
+    {
+        Ladder = 0u,
+        TopTeacher = 1u,
+    }
+
+    /// <summary>Matches `SYNOP_DISTILL_DIV_*` constants in `synop_c_rl.h`.</summary>
+    public enum DepthDistillationDivergence : uint
+    {
+        ForwardKl = 0u,
+        ReverseKl = 1u,
+        JensenShannon = 2u,
+        SkewKl = 3u,
+    }
+
     // ========================================================================
     // Managed Value Structs Mirroring All 17 `synop_c_rl.h` POD Structs
     // ========================================================================
@@ -719,6 +735,46 @@ namespace SynOP.Rl
             Summary = summary;
             Probabilities = probabilities;
             LogitGrads = logitGrads;
+        }
+    }
+
+    /// <summary>Managed snapshot mirroring `SynopDepthDistillationResult` (56B C99 POD).</summary>
+    public readonly struct DepthDistillationSummary
+    {
+        public readonly double KlLoss;
+        public readonly double CeLoss;
+        public readonly double AnchorKlLoss;
+        public readonly double TotalLoss;
+        public readonly double SelfSpecAcceptProb;
+        public readonly uint StudentDepth;
+        public readonly uint TeacherDepth;
+        public readonly bool TeacherStudentTop1Match;
+
+        internal DepthDistillationSummary(SynopDepthDistillationResult raw)
+        {
+            KlLoss = raw.KlLoss;
+            CeLoss = raw.CeLoss;
+            AnchorKlLoss = raw.AnchorKlLoss;
+            TotalLoss = raw.TotalLoss;
+            SelfSpecAcceptProb = raw.SelfSpecAcceptProb;
+            StudentDepth = raw.StudentDepth;
+            TeacherDepth = raw.TeacherDepth;
+            TeacherStudentTop1Match = raw.TeacherStudentTop1Match != 0;
+        }
+    }
+
+    /// <summary>Result returned by `RlOps.DistillDepthStep()`.</summary>
+    public readonly struct DepthDistillationOutput
+    {
+        public readonly DepthDistillationSummary Summary;
+        public readonly double[] StudentLogitGrads;
+
+        public DepthDistillationOutput(
+            DepthDistillationSummary summary,
+            double[] studentLogitGrads)
+        {
+            Summary = summary;
+            StudentLogitGrads = studentLogitGrads;
         }
     }
 
@@ -2951,6 +3007,68 @@ namespace SynOP.Rl
                 return st == 0u
                     ? SynopResult<PolicyLossResult>.Ok(new PolicyLossResult(new PolicyLossSummary(raw), grads))
                     : SynopResult<PolicyLossResult>.FromLastError(st);
+            }
+        }
+
+        // --- 12. Model-Agnostic Elastic Depth Distillation ---
+
+        public static unsafe SynopResult<DepthDistillationOutput> DistillDepthStep(
+            ReadOnlySpan<double> studentLogits,
+            ReadOnlySpan<double> teacherLogits,
+            uint studentDepth,
+            uint teacherDepth,
+            uint maxLoops,
+            ReadOnlySpan<double> anchorLogits = default,
+            long targetToken = -1L,
+            double temperature = 1.0,
+            DepthDistillationMode mode = DepthDistillationMode.Ladder,
+            DepthDistillationDivergence divergence = DepthDistillationDivergence.ForwardKl,
+            double klWeight = 1.0,
+            double ceWeight = 0.0,
+            double anchorKlWeight = 0.0,
+            bool computeGradients = true)
+        {
+            if (teacherLogits.Length != studentLogits.Length)
+            {
+                return SynopResult<DepthDistillationOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "teacherLogits length must match studentLogits length");
+            }
+            if (!anchorLogits.IsEmpty && anchorLogits.Length != studentLogits.Length)
+            {
+                return SynopResult<DepthDistillationOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "anchorLogits length must match studentLogits length");
+            }
+            int n = studentLogits.Length;
+            double[] grads = (computeGradients && n > 0) ? new double[n] : Array.Empty<double>();
+            SynopDepthDistillationResult raw = default;
+            fixed (double* pStudent = studentLogits)
+            fixed (double* pTeacher = teacherLogits)
+            fixed (double* pAnchor = anchorLogits)
+            fixed (double* pGrads = grads)
+            {
+                uint st = NativeMethodsRl.synop_distill_depth_step(
+                    pStudent,
+                    pTeacher,
+                    anchorLogits.IsEmpty ? null : pAnchor,
+                    (nuint)n,
+                    targetToken,
+                    studentDepth,
+                    teacherDepth,
+                    maxLoops,
+                    temperature,
+                    (uint)mode,
+                    (uint)divergence,
+                    klWeight,
+                    ceWeight,
+                    anchorKlWeight,
+                    (computeGradients && n > 0) ? pGrads : null,
+                    &raw);
+                return st == 0u
+                    ? SynopResult<DepthDistillationOutput>.Ok(
+                        new DepthDistillationOutput(new DepthDistillationSummary(raw), grads))
+                    : SynopResult<DepthDistillationOutput>.FromLastError(st);
             }
         }
     }

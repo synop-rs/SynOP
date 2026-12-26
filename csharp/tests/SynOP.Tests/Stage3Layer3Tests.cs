@@ -164,6 +164,28 @@ namespace SynOP.Tests
         }
 
         [Fact]
+        public void Layer3DLoopStageConfidenceAllMetricsWorkLive()
+        {
+            float[] probs = new float[] { 0.9f, 0.8f, 0.5f };
+            float expectedSum = (float)(Math.Log(0.9) + Math.Log(0.8) + Math.Log(0.5));
+            float expectedMean = expectedSum / 3.0f;
+            float expectedProd = (float)(0.9 * 0.8 * 0.5);
+
+            float sumScore = NnUtils.DLoopStageConfidence(probs, DLoopConfidenceMetric.SumLogProb).Unwrap();
+            float meanScore = NnUtils.DLoopStageConfidence(probs, DLoopConfidenceMetric.MeanLogProb).Unwrap();
+            float prodScore = NnUtils.DLoopStageConfidence(probs, DLoopConfidenceMetric.ProductProb).Unwrap();
+
+            Assert.InRange(MathF.Abs(sumScore - expectedSum), 0f, 1e-6f);
+            Assert.InRange(MathF.Abs(meanScore - expectedMean), 0f, 1e-6f);
+            Assert.InRange(MathF.Abs(prodScore - expectedProd), 0f, 1e-6f);
+
+            // Validation guards
+            Assert.True(NnUtils.DLoopStageConfidence(ReadOnlySpan<float>.Empty, DLoopConfidenceMetric.SumLogProb).IsErr);
+            Assert.True(NnUtils.DLoopStageConfidence(new float[] { 0.9f, float.NaN }, DLoopConfidenceMetric.SumLogProb).IsErr);
+            Assert.True(NnUtils.DLoopStageConfidence(new float[] { 0.9f, -0.1f }, DLoopConfidenceMetric.ProductProb).IsErr);
+        }
+
+        [Fact]
         public void Layer3VisionAudioThreeDAndInspect()
         {
             // Vision

@@ -295,6 +295,7 @@ pub fn register_nn_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
     m.add_class::<PySinusoidalTimestepEmbed>()?;
     m.add_function(wrap_pyfunction!(cfg_combine, &m)?)?;
     m.add_function(wrap_pyfunction!(fape_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(diffusion_spec::dloop_stage_confidence, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }
