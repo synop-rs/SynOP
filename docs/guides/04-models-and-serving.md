@@ -194,6 +194,16 @@ Under strict `INV-5` isolation (zero training loops, zero optimizers, zero model
 
 See the dedicated concept guide: [Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](../concepts/multimodal-looped-diffusion-and-physical-ai.md).
 
+### SubCubic-LLM Dynamic KV ↔ Weight Input-Sum ($I^W$) Controller (`synop-serve::exec::subcubic_kv`)
+
+Under strict `#![forbid(unsafe_code)]` and `INV-5` (zero Layer 6 training imports), `synop-serve::exec::subcubic_kv` coordinates GPU HBM capacity between `PagedKvPool` pages ($K_t$) and cached Strassen–Winograd weight input-sum groups ($I^W$):
+
+- **4-State Dynamic Memory FSM (`SubCubicKvIwState`)**: Transitions deterministically across `LowKtFullIw` → `HighKtFullIw` → `LargeKtPartialIw` → `FreeKtPartialIw` with configurable high/low watermark hysteresis (`SubCubicKvControllerConfig`), exact HBM byte conservation, and a bounded 64-entry transition history ring.
+- **Dyadic Eviction & Reverse-Dyadic Restore (`dyadic_eviction_order`)**: Evicts $T_G$-layer groups in BFS binary-partition midpoint order (e.g., `8 -> [4, 2, 6, 1, 3, 5, 7, 0]`) so CPU-evicted groups remain maximally spaced across GPU-resident layers, hiding PCIe H2D streaming latency during compute-bound Prefill.
+- **Roofline Decode Cubic Cut-Off (`SubCubicRooflineParams` & `SubCubicExecutionChoice`)**: Built-in hardware profiles (`rtx_a6000_ada`, `h100_pcie_gen5`, `blackwell_b200`) compare $T_{\text{stream}}(I^W)$ against $T_{\text{compute}}(\text{S-W})$ and immediately return `CubicFallback` (`BelowDimensionThreshold` or `StreamExceedsComputeDecodeCutoff`) during latency-sensitive Decode.
+
+See the dedicated concept guide: [Native CUTLASS 3.x Engine (CuTe + PVT/EVT) & SubCubic-LLM](../concepts/cutlass-cute-evt-and-subcubic-llm.md).
+
 ---
 
 ## 4. Runnable Serving & Multi-LoRA Examples

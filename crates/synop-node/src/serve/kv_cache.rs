@@ -5,8 +5,8 @@ use napi_derive::napi;
 
 use synop_hal::DeviceHandle;
 use synop_serve::{
-    KvBlockQuantDesc, KvCacheManager, PagedKvPool, PrefixRadixCache, RecurrentKvCacheMode,
-    RequestId, SeqId,
+    dyadic_eviction_order, KvBlockQuantDesc, KvCacheManager, PagedKvPool, PrefixRadixCache,
+    RecurrentKvCacheMode, RequestId, SeqId,
 };
 
 use crate::{NativeTensor, cpu_ctx};
@@ -319,4 +319,32 @@ impl NativeKvCacheManager {
 pub fn serve_recurrent_kv_effective_slots(mode: String, max_loops: u32) -> Result<u32> {
     let parsed = RecurrentKvCacheMode::from_str_name(&mode).map_err(serve_err)?;
     Ok(parsed.effective_loop_slots(max_loops as usize) as u32)
+}
+
+/// Computes the exact binary-partition midpoint dyadic eviction order over `[0, numGroups)`
+/// for SubCubic-LLM weight input-sum (`I^W`) vs. KV-cache co-management.
+#[napi(js_name = "serveSubcubicDyadicEvictionOrder")]
+pub fn serve_subcubic_dyadic_eviction_order(num_groups: i64) -> Result<Vec<u32>> {
+    if num_groups < 0 {
+        return Err(Error::new(
+            Status::InvalidArg,
+            format!("subcubicDyadicEvictionOrder requires numGroups >= 0, got {num_groups}"),
+        ));
+    }
+    let n = usize::try_from(num_groups).map_err(|_| {
+        Error::new(
+            Status::InvalidArg,
+            format!("subcubicDyadicEvictionOrder numGroups exceeds usize range: {num_groups}"),
+        )
+    })?;
+    if n > u32::MAX as usize {
+        return Err(Error::new(
+            Status::InvalidArg,
+            format!("subcubicDyadicEvictionOrder numGroups exceeds u32::MAX: {n}"),
+        ));
+    }
+    Ok(dyadic_eviction_order(n)
+        .into_iter()
+        .map(|idx| idx as u32)
+        .collect())
 }

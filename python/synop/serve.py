@@ -113,6 +113,11 @@ def recurrent_kv_effective_slots(mode: str, max_loops: int) -> int:
     return int(_serve.recurrent_kv_effective_slots(mode, int(max_loops)))
 
 
+def subcubic_dyadic_eviction_order(num_groups: int) -> list[int]:
+    """Computes SubCubic-LLM (`arXiv:2612.40290`) binary-partition midpoint dyadic eviction order over `[0, num_groups)`."""
+    return [int(g) for g in _serve.subcubic_dyadic_eviction_order(int(num_groups))]
+
+
 __all__ = [
     "MSA2_OFFLOAD_BLOCK_TOKENS",
     "MSA2_OFFLOAD_HEAD_DIM",
@@ -158,4 +163,5 @@ __all__ = [
     "fit_temperature_newton",
     "evaluate_escalation_gate",
     "recurrent_kv_effective_slots",
+    "subcubic_dyadic_eviction_order",
 ]

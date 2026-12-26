@@ -81,9 +81,11 @@ macro_rules! ensure_contiguous_opt_mut {
 
 pub mod allocator;
 pub mod backend;
+pub mod cute;
 pub mod dlm_and_device_ops;
 pub mod domains;
 pub mod dtype_ops;
+pub mod evt;
 pub mod fft_ops;
 pub mod fp8_fused_ops;
 pub mod sparse_ops;
@@ -102,6 +104,7 @@ pub mod rng;
 pub mod serving_attn;
 pub mod special_domain_ops;
 pub mod specialized_ops;
+pub mod subcubic;
 pub mod tensor;
 pub mod tensor_core_ops;
 pub mod turboquant;
@@ -110,6 +113,16 @@ pub mod universal_ops;
 pub mod vision_ext_ops;
 
 pub use allocator::{CachingAllocator, PooledBuffer};
+pub use cute::{
+    quadrant_views_2x2, CuteLayout, CuteQuadrantSlice, MainloopSchedule, QuadrantId, SwizzleAtom,
+    TiledMmaAtom,
+};
+pub use evt::{evt_matmul, EpilogueNode, EvtPlan, PrologueVisitor, MAX_EVT_DEPTH};
+pub use subcubic::{
+    pack_swiglu_interleaved_weights, subcubic_matmul, subcubic_matmul_swiglu_fused,
+    subcubic_matmul_with_cached_weights, PrecomputedWeightInputSums, SubCubicConfig,
+    SubCubicPermutationPlan, SubCubicPlan, SubCubicPrecisionMode, SubCubicRecursion,
+};
 pub use domains::{
     AelifParams, CameraIntrinsics, DbScaleKind, GridPaddingMode, HashGridConfig, MelScaleKind,
     ProjectedSplatSet, StftConfig, StftPadMode, AUDIO_VISION_3D_CUDA_SRC, aelif_step,

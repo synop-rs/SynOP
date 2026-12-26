@@ -3,6 +3,7 @@ import {
   type ComputeDispatchInfo,
   type ComputeKernelCatalog,
   type NativeGeneratorHandle,
+  type SubCubicPlanInfo,
   type TdtGreedyDecodeResult,
 } from "./native.js";
 import type {
@@ -24,6 +25,7 @@ export type {
   Msa2WindowKlLossResult,
   NumericStatusInfo,
   SampleGumbelMaxResult,
+  SubCubicPlanInfo,
   TdtGreedyDecodeResult,
 };
 
@@ -3142,4 +3144,129 @@ export function fastDctActionEncode(actions: Tensor, scale = 10.0): FastDctActio
 
 export function fastDctActionDecode(tokens: Tensor, scale = 10.0): Tensor {
   return wrapNativeTensor(native.computeFastDctActionDecode(unwrapNativeTensor(tokens), scale));
+}
+
+// ============================================================================
+// Native CUTLASS 3.x CuTe, Composable EVT, and SubCubic-LLM (arXiv:2612.40290)
+// ============================================================================
+
+export type EvtActivationName = "none" | "relu" | "gelu" | "silu" | "swiglu_interleaved";
+
+export interface EvtMatmulOptions {
+  transposeB?: boolean;
+  bias?: Tensor | null;
+  residual?: Tensor | null;
+  alpha?: number;
+  beta?: number;
+  activation?: EvtActivationName;
+  roundBf16?: boolean;
+}
+
+export type SubCubicRecursionName = "auto" | "cubic" | "sw_level1" | "sw_level2";
+
+export type SubCubicPrecisionModeName =
+  | "fp32"
+  | "bf16"
+  | "fp8_e4m3_bf16_out"
+  | "fp4_e2m1_bf16_out";
+
+export interface SubCubicOptions {
+  recursion?: SubCubicRecursionName;
+  precision?: SubCubicPrecisionModeName;
+  enablePermutation?: boolean;
+  cubicCutoffMinDim?: number;
+  sw2MinDim?: number;
+  seed?: bigint | number;
+}
+
+export interface SubCubicPlanOptions extends SubCubicOptions {
+  cudaSmMajor?: number;
+  cudaSmMinor?: number;
+}
+
+/** Evaluates the exact CuTe involutive XOR SMEM swizzle `Swizzle<B, M, S>(offset)`. */
+export function cuteSwizzleOffset(
+  bBits: number,
+  mBase: number,
+  sShift: number,
+  offset: number,
+): number {
+  return native.computeCuteSwizzleOffset(bBits, mBase, sShift, offset);
+}
+
+/** Executes a fused CUTLASS 3.x Epilogue Visitor Tree GEMM. */
+export function evtMatmul(a: Tensor, b: Tensor, options?: EvtMatmulOptions): Tensor {
+  return wrapNativeTensor(
+    native.computeEvtMatmul(
+      unwrapNativeTensor(a),
+      unwrapNativeTensor(b),
+      options?.transposeB ?? null,
+      options?.bias ? unwrapNativeTensor(options.bias) : null,
+      options?.residual ? unwrapNativeTensor(options.residual) : null,
+      options?.alpha ?? null,
+      options?.beta ?? null,
+      options?.activation ?? null,
+      options?.roundBf16 ?? null,
+    ),
+  );
+}
+
+/** Selects the SubCubic-LLM Strassen-Winograd recursion plan and CUTLASS mainloop schedule. */
+export function subcubicSelectPlan(
+  m: number,
+  n: number,
+  k: number,
+  options?: SubCubicPlanOptions,
+): SubCubicPlanInfo {
+  return native.computeSubcubicSelectPlan(
+    m,
+    n,
+    k,
+    options?.recursion ?? null,
+    options?.precision ?? null,
+    options?.enablePermutation ?? null,
+    options?.cubicCutoffMinDim ?? null,
+    options?.sw2MinDim ?? null,
+    options?.seed === undefined ? null : BigInt(options.seed),
+    options?.cudaSmMajor ?? null,
+    options?.cudaSmMinor ?? null,
+  );
+}
+
+/** Executes SubCubic-LLM (`arXiv:2612.40290`) Strassen-Winograd GEMM `C = A @ B`. */
+export function subcubicMatmul(a: Tensor, b: Tensor, options?: SubCubicOptions): Tensor {
+  return wrapNativeTensor(
+    native.computeSubcubicMatmul(
+      unwrapNativeTensor(a),
+      unwrapNativeTensor(b),
+      options?.recursion ?? null,
+      options?.precision ?? null,
+      options?.enablePermutation ?? null,
+      options?.cubicCutoffMinDim ?? null,
+      options?.sw2MinDim ?? null,
+      options?.seed === undefined ? null : BigInt(options.seed),
+    ),
+  );
+}
+
+/** Executes fused SubCubic-LLM SwiGLU `out[i, j] = silu((x @ wGate)[i, j]) * (x @ wUp)[i, j]`. */
+export function subcubicMatmulSwigluFused(
+  x: Tensor,
+  wUp: Tensor,
+  wGate: Tensor,
+  options?: SubCubicOptions,
+): Tensor {
+  return wrapNativeTensor(
+    native.computeSubcubicMatmulSwigluFused(
+      unwrapNativeTensor(x),
+      unwrapNativeTensor(wUp),
+      unwrapNativeTensor(wGate),
+      options?.recursion ?? null,
+      options?.precision ?? null,
+      options?.enablePermutation ?? null,
+      options?.cubicCutoffMinDim ?? null,
+      options?.sw2MinDim ?? null,
+      options?.seed === undefined ? null : BigInt(options.seed),
+    ),
+  );
 }

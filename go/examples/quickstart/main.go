@@ -347,4 +347,95 @@ func main() {
 	}
 	fmt.Printf("9. Multimodal Frontier: radialDensity=%.3f rtcMid=%.2f meanFlowLoss=%.4f guardScale=%.3f negWER=%.2f fqlTotal=%.4f\n",
 		radDensity, rtcBlended[2], mfRes.Loss, guardRes.NormalizationScale, werReward, fqlRes.TotalLoss)
+
+	// 10. CuTe Swizzle, Composable EVT Matmul & SubCubic-LLM (arXiv:2612.40290)
+	swzOnce, err := synop.CuteSwizzleOffset(3, 3, 3, 64)
+	if err != nil {
+		log.Fatalf("CuteSwizzleOffset(forward): %v", err)
+	}
+	swzBack, err := synop.CuteSwizzleOffset(3, 3, 3, swzOnce)
+	if err != nil {
+		log.Fatalf("CuteSwizzleOffset(inverse): %v", err)
+	}
+
+	scA, err := synop.NewTensorFromFloat32(fillWave(8*8, 1.5, 0.0, 0.5), []int64{8, 8})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(scA): %v", err)
+	}
+	defer scA.Close()
+	scB, err := synop.NewTensorFromFloat32(fillWave(8*8, 2.5, 0.0, 0.5), []int64{8, 8})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(scB): %v", err)
+	}
+	defer scB.Close()
+	scBias, err := synop.NewTensorFromFloat32(fillWave(8, 3.5, 0.0, 0.2), []int64{8})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(scBias): %v", err)
+	}
+	defer scBias.Close()
+	scRes, err := synop.NewTensorFromFloat32(fillWave(8*8, 4.5, 0.0, 0.3), []int64{8, 8})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(scRes): %v", err)
+	}
+	defer scRes.Close()
+
+	evtT, err := synop.EvtMatmul(scA, scB, false, scBias, scRes, 0.75, 1.25, synop.EvtActSilu, false)
+	if err != nil {
+		log.Fatalf("EvtMatmul: %v", err)
+	}
+	defer evtT.Close()
+	evtVals, err := evtT.ToFloat32()
+	if err != nil {
+		log.Fatalf("evtT.ToFloat32: %v", err)
+	}
+
+	planCfg := synop.DefaultSubCubicConfig()
+	planCfg.PrecisionMode = synop.SubCubicPrecisionFp8E4m3Bf16Out
+	planCfg.EnablePermutation = true
+	scPlan, err := synop.SubCubicSelectPlan(2048, 2048, 2048, &planCfg)
+	if err != nil {
+		log.Fatalf("SubCubicSelectPlan: %v", err)
+	}
+
+	sw1Cfg := synop.DefaultSubCubicConfig()
+	sw1Cfg.RecursionMode = synop.SubCubicRecursionSw1
+	sw1Cfg.CubicCutoffMinDim = 2
+	sw1Cfg.EnablePermutation = true
+	scMM, err := synop.SubCubicMatmul(scA, scB, &sw1Cfg)
+	if err != nil {
+		log.Fatalf("SubCubicMatmul: %v", err)
+	}
+	defer scMM.Close()
+	scMMVals, err := scMM.ToFloat32()
+	if err != nil {
+		log.Fatalf("scMM.ToFloat32: %v", err)
+	}
+
+	scWUp, err := synop.NewTensorFromFloat32(fillWave(8*6, 5.5, 0.0, 0.5), []int64{8, 6})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(scWUp): %v", err)
+	}
+	defer scWUp.Close()
+	scWGate, err := synop.NewTensorFromFloat32(fillWave(8*6, 6.5, 0.0, 0.5), []int64{8, 6})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(scWGate): %v", err)
+	}
+	defer scWGate.Close()
+	scSwiglu, err := synop.SubCubicMatmulSwigluFused(scA, scWUp, scWGate, &sw1Cfg)
+	if err != nil {
+		log.Fatalf("SubCubicMatmulSwigluFused: %v", err)
+	}
+	defer scSwiglu.Close()
+	scSwigluVals, err := scSwiglu.ToFloat32()
+	if err != nil {
+		log.Fatalf("scSwiglu.ToFloat32: %v", err)
+	}
+
+	evictOrder, err := synop.SubCubicDyadicEvictionOrder(8)
+	if err != nil {
+		log.Fatalf("SubCubicDyadicEvictionOrder: %v", err)
+	}
+	fmt.Printf("10. CuTe/EVT/SubCubic-LLM: swz(64)=%d->%d evt0=%.4f plan(SW%d,subGEMMs=%d,ratio=%.4f,bf16Out=%v) scMM0=%.4f swiglu0=%.4f dyadic8=%v\n",
+		swzOnce, swzBack, evtVals[0], scPlan.RecursionMode, scPlan.SubGemmCount, scPlan.TheoreticalFlopRatio,
+		scPlan.PreservesBf16Output, scMMVals[0], scSwigluVals[0], evictOrder)
 }

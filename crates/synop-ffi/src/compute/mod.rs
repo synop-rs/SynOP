@@ -20,6 +20,7 @@ mod backward;
 mod quant_fused;
 mod hybrid_loop;
 mod multimodal_frontier;
+mod subcubic_evt;
 mod catalog;
 
 pub use types::{
@@ -118,6 +119,16 @@ pub use multimodal_frontier::{
     synop_fast_dct_action_decode, synop_fast_dct_action_encode, synop_radial_spatiotemporal_attn,
     synop_sage_smooth_quant_attn, synop_svg2_semantic_block_sparse_attn, synop_tdt_greedy_decode,
     synop_tdt_transducer_forward_loss,
+};
+
+pub use subcubic_evt::{
+    SYNOP_EVT_ACT_GELU, SYNOP_EVT_ACT_NONE, SYNOP_EVT_ACT_RELU, SYNOP_EVT_ACT_SILU,
+    SYNOP_EVT_ACT_SWIGLU_INTERLEAVED, SYNOP_SUBCUBIC_PRECISION_BF16,
+    SYNOP_SUBCUBIC_PRECISION_FP32, SYNOP_SUBCUBIC_PRECISION_FP4_E2M1_BF16_OUT,
+    SYNOP_SUBCUBIC_PRECISION_FP8_E4M3_BF16_OUT, SYNOP_SUBCUBIC_RECURSION_AUTO,
+    SYNOP_SUBCUBIC_RECURSION_CUBIC, SYNOP_SUBCUBIC_RECURSION_SW1, SYNOP_SUBCUBIC_RECURSION_SW2,
+    SynopSubCubicConfig, SynopSubCubicPlanResult, synop_cute_swizzle_offset, synop_evt_matmul,
+    synop_subcubic_matmul, synop_subcubic_matmul_swiglu_fused, synop_subcubic_select_plan,
 };
 
 pub use catalog::synop_compute_kernel_catalog;

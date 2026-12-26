@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 from synop._core import compute as _compute
 from synop.amp import get_autocast_dtype as _get_autocast_dtype
@@ -518,6 +518,114 @@ def fast_dct_action_decode(
     return _compute.fast_dct_action_decode(tokens, scale=float(scale))
 
 
+def cute_swizzle_offset(
+    b_bits: int,
+    m_base: int,
+    s_shift: int,
+    offset: int,
+) -> int:
+    """Applies exact involutive CuTe XOR SMEM swizzle `Swizzle<B, M, S>` to `offset`."""
+    return int(_compute.cute_swizzle_offset(int(b_bits), int(m_base), int(s_shift), int(offset)))
+
+
+def evt_matmul(
+    a: Tensor,
+    b: Tensor,
+    transpose_b: bool = False,
+    bias: Tensor | None = None,
+    residual: Tensor | None = None,
+    alpha: float = 1.0,
+    beta: float = 1.0,
+    activation: str = "none",
+    round_bf16: bool = False,
+) -> Tensor:
+    """Fused CUTLASS 3.x EVT GEMM supporting `'none'`, `'relu'`, `'gelu'`, `'silu'`, and `'swiglu_interleaved'`."""
+    return _compute.evt_matmul(
+        a,
+        b,
+        transpose_b=bool(transpose_b),
+        bias=bias,
+        residual=residual,
+        alpha=float(alpha),
+        beta=float(beta),
+        activation=str(activation),
+        round_bf16=bool(round_bf16),
+    )
+
+
+def subcubic_select_plan(
+    m: int,
+    n: int,
+    k: int,
+    recursion: str | int | None = None,
+    precision: str = "fp32",
+    enable_permutation: bool = True,
+    cubic_cutoff_min_dim: int = 2048,
+    sw2_min_dim: int = 8192,
+) -> dict[str, Any]:
+    """Selects a SubCubic-LLM (`arXiv:2612.40290`) Strassen-Winograd recursion plan for `(m, n, k)`."""
+    return dict(
+        _compute.subcubic_select_plan(
+            int(m),
+            int(n),
+            int(k),
+            recursion=recursion,
+            precision=str(precision),
+            enable_permutation=bool(enable_permutation),
+            cubic_cutoff_min_dim=int(cubic_cutoff_min_dim),
+            sw2_min_dim=int(sw2_min_dim),
+        )
+    )
+
+
+def subcubic_matmul(
+    a: Tensor,
+    b: Tensor,
+    recursion: str | int | None = None,
+    precision: str = "fp32",
+    enable_permutation: bool = True,
+    cubic_cutoff_min_dim: int = 2048,
+    sw2_min_dim: int = 8192,
+    seed: int = 0x5B0C_0B1C_CAFE_BABE,
+) -> Tensor:
+    """Executes SubCubic-LLM (`arXiv:2612.40290`) Strassen-Winograd GEMM `a @ b`."""
+    return _compute.subcubic_matmul(
+        a,
+        b,
+        recursion=recursion,
+        precision=str(precision),
+        enable_permutation=bool(enable_permutation),
+        cubic_cutoff_min_dim=int(cubic_cutoff_min_dim),
+        sw2_min_dim=int(sw2_min_dim),
+        seed=int(seed),
+    )
+
+
+def subcubic_matmul_swiglu_fused(
+    x: Tensor,
+    w_up: Tensor,
+    w_gate: Tensor,
+    recursion: str | int | None = None,
+    precision: str = "fp32",
+    enable_permutation: bool = True,
+    cubic_cutoff_min_dim: int = 2048,
+    sw2_min_dim: int = 8192,
+    seed: int = 0x5B0C_0B1C_CAFE_BABE,
+) -> Tensor:
+    """Executes SubCubic-LLM (`arXiv:2612.40290`) GEMM with column-interleaved SwiGLU epilogue fusion."""
+    return _compute.subcubic_matmul_swiglu_fused(
+        x,
+        w_up,
+        w_gate,
+        recursion=recursion,
+        precision=str(precision),
+        enable_permutation=bool(enable_permutation),
+        cubic_cutoff_min_dim=int(cubic_cutoff_min_dim),
+        sw2_min_dim=int(sw2_min_dim),
+        seed=int(seed),
+    )
+
+
 __all__ = [
     "Generator",
     "promote_dtypes",
@@ -752,4 +860,9 @@ __all__ = [
     "tdt_greedy_decode",
     "fast_dct_action_encode",
     "fast_dct_action_decode",
+    "cute_swizzle_offset",
+    "evt_matmul",
+    "subcubic_select_plan",
+    "subcubic_matmul",
+    "subcubic_matmul_swiglu_fused",
 ]

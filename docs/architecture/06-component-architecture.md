@@ -1,7 +1,7 @@
-# 06. Component Architecture Specification (27-View Detailed UML2 Component Suite)
+# 06. Component Architecture Specification (28-View Detailed UML2 Component Suite)
 
-> **Status**: Complete (Baseline v1.6 — Full 27-Diagram Crate-by-Crate & Frontier Component Suite, 22 Workspace Crates, 19 Frozen ADRs `ADR-001`..`ADR-019`)
-> **UML 설계 위치**: Architecture (6+1) → Deployment (16) → **Component (27, v1.6 완료)** → Object (72) → Sequence (70) → Class (218)
+> **Status**: Complete (Baseline v1.6 — Full 28-Diagram Crate-by-Crate & Frontier Component Suite, 22 Workspace Crates, 19 Frozen ADRs `ADR-001`..`ADR-019`)
+> **UML 설계 위치**: Architecture (6+1) → Deployment (16) → **Component (28, v1.6 완료)** → Object (73) → Sequence (71) → Class (219)
 > **Diagram Directory**: `diagrams/03-component/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ---
 
-## 2. 전체 27종 컴포넌트 다이어그램 카탈로그 (`00`, `01`, `01b`, `02` ~ `25`)
+## 2. 전체 28종 컴포넌트 다이어그램 카탈로그 (`00`, `01`, `01b`, `02` ~ `26`)
 
 | # | 크레이트 / 영역 | PlantUML | PNG | 핵심 내부 컴포넌트 및 v1.3 계약 |
 | :---: | :--- | :---: | :---: | :--- |
@@ -49,4 +49,5 @@
 | **22** | L3 `nn` · `vision` · `audio` (v1.6 Frontier) | [puml](diagrams/03-component/puml/22-l3-looped-dit-mobius-vir-hico-vjepa2-and-audio-tdt.puml) | [png](diagrams/03-component/rendered/22-l3-looped-dit-mobius-vir-hico-vjepa2-and-audio-tdt.png) | L3 6대 멀티모달·루프 컴포넌트: `LoopedDiTBlock`/`FlowMapConditioner`/`DualLoopStateCarry`/`LatentCycleShiftSchedule`/`TaylorSeerForecaster`, `Intern-S2-Mobius` (`SharedMemoryFfnPool`/`MobiusBackwardResidual`/`MobiusDecoupledBlock`), NAVER `DLoopSpeculativeDrafter<D>`, `VisualResolutionRouter` (`ViR`), `HierarchicalVideoCompressor` (`HiCo`), `Vjepa3dPredictorBlock`, `TdtTransducerHead`/`ErgodicSlidingWindowEncoder`/`DelayedStreamsCodecAdapter` |
 | **23** | `synop-serve` (v1.6 CrossLoop & Multimodal) | [puml](diagrams/03-component/puml/23-l5-cross-loop-cdb-loopfold-decision-and-multimodal-runtimes.puml) | [png](diagrams/03-component/rendered/23-l5-cross-loop-cdb-loopfold-decision-and-multimodal-runtimes.png) | L5 순수 추론 (`INV-5` 무학습) 확장 컴포넌트: `CrossLoopBatchScheduler` · `ContinuousDepthBatcher` (`CDB`) · `LoopFoldPlanner` · `LoopCacheCycleBatcher` · `LoopedL2ResidencyPlanner`, System-1 보정 의사결정 (`CandidateSuffixTrie`/`TemperatureScaler`/`EscalationPolicy`), `RollingVideoKvCache` · `FramePackContextCompressor` · `DiffusionStepCacheRuntime` · `DecoupledVisionPrefillPipeline` (`DvD`) · `UnifiedAsrStreamController` · `AsyncDualSystemCoordinator` (200Hz RTC) |
 | **24** | `synop-framework` (v1.6 31-Trainer 4-Way) | [puml](diagrams/03-component/puml/24-l6-31-trainers-4way-taxonomy-rl-distill-align-sft.puml) | [png](diagrams/03-component/rendered/24-l6-31-trainers-4way-taxonomy-rl-distill-align-sft.png) | L6 엄격 4분할 31종 라이브 트레이너 컴포넌트: `supervised::` (1: `SFT`), `alignment::` (4: `DPO`/`RM`/`DiffusionDPO`/`AudioLmDPO`), `distill::` (11: `OPD`/`Depth`/`DMD2`/`sCM`/`MeanFlow`/`ShortcutScfm`/`OfflineStreamingConsistency`/`SelfForcing`/`CausVid`/`ReFL`/`AudioLmOPD`), `rl::` (15: `PPO`/`GRPO`/`AgenticGRPO`/`CascadeRL`/`FlowGRPO+GrpoGuard`/`VideoGRPO`/`AudioLmGRPO`/`EnvPPO`/`SAC`/`DDQN`/`MAPPO`/`Dreamer`/`RoboticsChunkPPO`/`ReinFlow`/`FQL`) + 적정 점수 규칙 `RLCD` |
-| **25** | `synop-ffi` & 7-Language Parity | [puml](diagrams/03-component/puml/25-ffi-7language-parity-incl-go-cgo-and-java-panama.puml) | [png](diagrams/03-component/rendered/25-ffi-7language-parity-incl-go-cgo-and-java-panama.png) | 순수 C99 ABI (`1,857` 심볼 · `193` 고정 레이아웃 POD) 위 7개 무의존성 호스트 언어 패리티 컴포넌트: Rust · Python zero-NumPy · TypeScript N-API v9 · C99/C++20/UE5 · C#/.NET 8/Unity IL2CPP · Java 23 Panama FFM/KMP/Android JNI-AAR/iOS `cinterop` · **Go 1.22+ `cgo`** (`220` Go / `116` C99 심볼, `LockOSThread` TLS 가드 + `io.Closer`) |
+| **25** | `synop-ffi` & 7-Language Parity | [puml](diagrams/03-component/puml/25-ffi-7language-parity-incl-go-cgo-and-java-panama.puml) | [png](diagrams/03-component/rendered/25-ffi-7language-parity-incl-go-cgo-and-java-panama.png) | 순수 C99 ABI (`1,863` 심볼 · `195` 고정 레이아웃 POD) 위 7개 무의존성 호스트 언어 패리티 컴포넌트: Rust · Python zero-NumPy · TypeScript N-API v9 · C99/C++20/UE5 · C#/.NET 8/Unity IL2CPP · Java 23 Panama FFM/KMP/Android JNI-AAR/iOS `cinterop` · **Go 1.22+ `cgo`** (`122` C99 심볼, `LockOSThread` TLS 가드 + `io.Closer`) |
+| **26** | L1/L1.5/L5 Native CUTLASS 3.x & SubCubic-LLM | [puml](diagrams/03-component/puml/26-l1-native-cutlass-cute-evt-and-subcubic-llm.puml) | [png](diagrams/03-component/rendered/26-l1-native-cutlass-cute-evt-and-subcubic-llm.png) | 네이티브 CUTLASS 3.x 엔진(`CuteLayout`/`SwizzleAtom`/`TiledMmaAtom`/`MainloopSchedule` · 조립형 `PrologueVisitor`/`EpilogueNode`/`EvtPlan` · NVRTC `subcubic_sw.cu`) & **SubCubic-LLM** (`arXiv:2612.40290`: L1 Strassen–Winograd $\mathcal{K}_1+6\times\mathcal{K}_4$ & 열-인터리브 SwiGLU · L1.5 `SwOutputDependencyGraph`/`SubCubicTileInterleaver`/`SubCubicCommQueue` · L5 `SubCubicWeightKvController` 4-상태 KV↔$I^W$ 이진 퇴거 FSM · 6 C99 FFI 심볼 & 2 POD) |

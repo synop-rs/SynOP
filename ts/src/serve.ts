@@ -1221,3 +1221,11 @@ export function recurrentKvEffectiveSlots(
 ): number {
   return native.serveRecurrentKvEffectiveSlots(mode, maxLoops);
 }
+
+/**
+ * Computes the exact binary-partition midpoint dyadic eviction order over `[0, numGroups)`
+ * for SubCubic-LLM weight input-sum (`I^W`) vs. KV-cache co-management.
+ */
+export function subcubicDyadicEvictionOrder(numGroups: number): number[] {
+  return native.serveSubcubicDyadicEvictionOrder(numGroups);
+}

@@ -3091,6 +3091,28 @@ static_assert(sizeof(ServingEngine) == sizeof(void*), "ServingEngine must be 8B"
     return slots;
 }
 
+// ============================================================================
+// 10. SubCubic-LLM (arXiv:2612.40290) Dyadic Weight Input-Sum Eviction Order
+// ============================================================================
+
+[[nodiscard]] inline Expected<std::vector<size_t>> subcubic_dyadic_eviction_order(
+    size_t num_groups
+) {
+    std::vector<size_t> order(num_groups, 0u);
+    size_t out_len = 0u;
+    const SynopStatus st = synop_subcubic_dyadic_eviction_order(
+        num_groups,
+        order.empty() ? nullptr : order.data(),
+        order.size(),
+        &out_len
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    order.resize(out_len);
+    return order;
+}
+
 } // namespace synop::serve
 
 #endif // SYNOP_SERVE_HPP_

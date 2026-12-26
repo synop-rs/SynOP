@@ -33,6 +33,9 @@ pub mod seq_arch_cuda;
 #[forbid(unsafe_code)]
 pub mod ssm_flex_cpu;
 pub mod ssm_flex_cuda;
+#[forbid(unsafe_code)]
+pub mod subcubic_cpu;
+pub mod subcubic_cuda;
 pub mod sparse_cuda;
 #[forbid(unsafe_code)]
 pub mod optim_cpu;

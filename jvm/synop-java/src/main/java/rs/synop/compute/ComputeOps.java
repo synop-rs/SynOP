@@ -194,4 +194,78 @@ public final class ComputeOps {
             return code;
         }
     }
+
+    public enum EvtActivationKind {
+        NONE(NativeCompute.SYNOP_EVT_ACT_NONE),
+        RELU(NativeCompute.SYNOP_EVT_ACT_RELU),
+        GELU(NativeCompute.SYNOP_EVT_ACT_GELU),
+        SILU(NativeCompute.SYNOP_EVT_ACT_SILU),
+        SWIGLU_INTERLEAVED(NativeCompute.SYNOP_EVT_ACT_SWIGLU_INTERLEAVED);
+
+        private final int code;
+
+        EvtActivationKind(int code) {
+            this.code = code;
+        }
+
+        public int code() {
+            return code;
+        }
+    }
+
+    public enum SubCubicRecursionMode {
+        AUTO(NativeCompute.SYNOP_SUBCUBIC_RECURSION_AUTO),
+        CUBIC(NativeCompute.SYNOP_SUBCUBIC_RECURSION_CUBIC),
+        SW_LEVEL_1(NativeCompute.SYNOP_SUBCUBIC_RECURSION_SW1),
+        SW_LEVEL_2(NativeCompute.SYNOP_SUBCUBIC_RECURSION_SW2);
+
+        private final int code;
+
+        SubCubicRecursionMode(int code) {
+            this.code = code;
+        }
+
+        public int code() {
+            return code;
+        }
+
+        public static SubCubicRecursionMode fromCode(int code) {
+            return switch (code) {
+                case NativeCompute.SYNOP_SUBCUBIC_RECURSION_AUTO -> AUTO;
+                case NativeCompute.SYNOP_SUBCUBIC_RECURSION_CUBIC -> CUBIC;
+                case NativeCompute.SYNOP_SUBCUBIC_RECURSION_SW1 -> SW_LEVEL_1;
+                case NativeCompute.SYNOP_SUBCUBIC_RECURSION_SW2 -> SW_LEVEL_2;
+                default -> throw new IllegalArgumentException(
+                        "Unknown SubCubicRecursionMode code: " + code);
+            };
+        }
+    }
+
+    public enum SubCubicPrecisionMode {
+        FP32(NativeCompute.SYNOP_SUBCUBIC_PRECISION_FP32),
+        BF16(NativeCompute.SYNOP_SUBCUBIC_PRECISION_BF16),
+        FP8_E4M3_BF16_OUT(NativeCompute.SYNOP_SUBCUBIC_PRECISION_FP8_E4M3_BF16_OUT),
+        FP4_E2M1_BF16_OUT(NativeCompute.SYNOP_SUBCUBIC_PRECISION_FP4_E2M1_BF16_OUT);
+
+        private final int code;
+
+        SubCubicPrecisionMode(int code) {
+            this.code = code;
+        }
+
+        public int code() {
+            return code;
+        }
+
+        public static SubCubicPrecisionMode fromCode(int code) {
+            return switch (code) {
+                case NativeCompute.SYNOP_SUBCUBIC_PRECISION_FP32 -> FP32;
+                case NativeCompute.SYNOP_SUBCUBIC_PRECISION_BF16 -> BF16;
+                case NativeCompute.SYNOP_SUBCUBIC_PRECISION_FP8_E4M3_BF16_OUT -> FP8_E4M3_BF16_OUT;
+                case NativeCompute.SYNOP_SUBCUBIC_PRECISION_FP4_E2M1_BF16_OUT -> FP4_E2M1_BF16_OUT;
+                default -> throw new IllegalArgumentException(
+                        "Unknown SubCubicPrecisionMode code: " + code);
+            };
+        }
+    }
 }

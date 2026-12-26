@@ -108,7 +108,7 @@ pub use kv_cache::{
     synop_serve_paged_kv_pool_new, synop_serve_paged_kv_pool_stats,
     synop_serve_prefix_radix_cache_new, synop_serve_prefix_radix_insert_pages,
     synop_serve_prefix_radix_match, synop_serve_prefix_radix_metrics,
-    synop_serve_recurrent_kv_effective_slots,
+    synop_serve_recurrent_kv_effective_slots, synop_subcubic_dyadic_eviction_order,
 };
 
 pub use scheduler::{

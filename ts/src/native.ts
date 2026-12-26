@@ -2357,6 +2357,21 @@ export interface NativeFastDctActionEncodeOutput {
   coeffs: NativeTensorHandle;
 }
 
+export interface SubCubicPlanInfo {
+  m: number;
+  n: number;
+  k: number;
+  recursion: string;
+  theoreticalFlopRatio: number;
+  subGemmCount: number;
+  k1Count: number;
+  k4Count: number;
+  mainloopSchedule: string;
+  precision: string;
+  preservesBf16Output: boolean;
+  enablePermutation: boolean;
+}
+
 export interface MeanFlowStepResult {
   r: number;
   t: number;
@@ -2917,6 +2932,57 @@ export interface SynopNativeAddon
   computeFastDctActionDecode(
     tokens: NativeTensorHandle,
     scale?: number | null,
+  ): NativeTensorHandle;
+  computeCuteSwizzleOffset(
+    bBits: number,
+    mBase: number,
+    sShift: number,
+    offset: number,
+  ): number;
+  computeEvtMatmul(
+    a: NativeTensorHandle,
+    b: NativeTensorHandle,
+    transposeB?: boolean | null,
+    bias?: NativeTensorHandle | null,
+    residual?: NativeTensorHandle | null,
+    alpha?: number | null,
+    beta?: number | null,
+    activation?: string | null,
+    roundBf16?: boolean | null,
+  ): NativeTensorHandle;
+  computeSubcubicSelectPlan(
+    m: number,
+    n: number,
+    k: number,
+    recursion?: string | null,
+    precision?: string | null,
+    enablePermutation?: boolean | null,
+    cubicCutoffMinDim?: number | null,
+    sw2MinDim?: number | null,
+    seed?: bigint | null,
+    cudaSmMajor?: number | null,
+    cudaSmMinor?: number | null,
+  ): SubCubicPlanInfo;
+  computeSubcubicMatmul(
+    a: NativeTensorHandle,
+    b: NativeTensorHandle,
+    recursion?: string | null,
+    precision?: string | null,
+    enablePermutation?: boolean | null,
+    cubicCutoffMinDim?: number | null,
+    sw2MinDim?: number | null,
+    seed?: bigint | null,
+  ): NativeTensorHandle;
+  computeSubcubicMatmulSwigluFused(
+    x: NativeTensorHandle,
+    wUp: NativeTensorHandle,
+    wGate: NativeTensorHandle,
+    recursion?: string | null,
+    precision?: string | null,
+    enablePermutation?: boolean | null,
+    cubicCutoffMinDim?: number | null,
+    sw2MinDim?: number | null,
+    seed?: bigint | null,
   ): NativeTensorHandle;
   computeCrossEntropyFwdBwd(
     logits: NativeTensorHandle,
@@ -4122,6 +4188,7 @@ export interface SynopNativeAddon
     maxNormalizedEntropy: number,
   ): EscalationGateResult;
   serveRecurrentKvEffectiveSlots(mode: string, maxLoops: number): number;
+  serveSubcubicDyadicEvictionOrder(numGroups: number): number[];
 
   // Layer 6: synop-framework
   NativeTrainConfig: new (

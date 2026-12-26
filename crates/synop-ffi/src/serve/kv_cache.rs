@@ -3,12 +3,12 @@ use std::sync::Arc;
 use synop_hal::DeviceHandle;
 use synop_serve::{
     KvBlockQuantDesc, KvCacheManager, KvRewindReceipt, PagedKvPool, PrefixCacheMetrics,
-    PrefixMatchResult, PrefixRadixCache, RecurrentKvCacheMode,
+    PrefixMatchResult, PrefixRadixCache, RecurrentKvCacheMode, dyadic_eviction_order,
 };
 use crate::{SynopTensorHandle, cpu_ctx};
 use crate::firewall::{
-    SYNOP_ERR_INVALID_ARG, SynopStatus, ffi_guard, require_non_null, require_non_null_mut,
-    require_slice,
+    SYNOP_ERR_INVALID_ARG, SYNOP_ERR_NULL_POINTER, SynopStatus, ffi_guard, require_non_null,
+    require_non_null_mut, require_slice, require_slice_mut,
 };
 
 use super::handles::{
@@ -468,10 +468,61 @@ pub extern "C" fn synop_serve_recurrent_kv_effective_slots(
     })
 }
 
+/// Computes the exact SubCubic-LLM dyadic binary-partition eviction order over `[0, num_groups)`
+/// via `synop_serve::dyadic_eviction_order`.
+///
+/// Always writes `num_groups` to `*out_len`. Copies the permutation into `out_order[0..out_cap]`.
+/// When `num_groups == 0`, `out_order` may be `NULL` iff `out_cap == 0`.
+/// Returns `SYNOP_ERR_NULL_POINTER` if `out_len` is `NULL` or `out_order` is `NULL` with
+/// `out_cap > 0` or `num_groups > 0`, and `SYNOP_ERR_INVALID_ARG` if `out_cap < num_groups`.
+#[no_mangle]
+pub extern "C" fn synop_subcubic_dyadic_eviction_order(
+    num_groups: usize,
+    out_order: *mut usize,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> SynopStatus {
+    ffi_guard(|| {
+        let out_len_ref = require_non_null_mut(out_len, "out_len")?;
+        if out_cap > 0 && out_order.is_null() {
+            return Err((SYNOP_ERR_NULL_POINTER, "null pointer: out_order".to_string()));
+        }
+        *out_len_ref = num_groups;
+        if num_groups == 0 {
+            return Ok(());
+        }
+        if out_order.is_null() {
+            return Err((SYNOP_ERR_NULL_POINTER, "null pointer: out_order".to_string()));
+        }
+        if out_cap < num_groups {
+            return Err((
+                SYNOP_ERR_INVALID_ARG,
+                format!(
+                    "subcubic_dyadic_eviction_order: out_cap {out_cap} < num_groups {num_groups}"
+                ),
+            ));
+        }
+        let dst = require_slice_mut(out_order, out_cap, "out_order")?;
+        let order = dyadic_eviction_order(num_groups);
+        *out_len_ref = order.len();
+        if out_cap < order.len() {
+            return Err((
+                SYNOP_ERR_INVALID_ARG,
+                format!(
+                    "subcubic_dyadic_eviction_order: out_cap {out_cap} < required {}",
+                    order.len()
+                ),
+            ));
+        }
+        dst[..order.len()].copy_from_slice(&order);
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::firewall::{SYNOP_ERR_NULL_POINTER, SYNOP_OK};
+    use crate::firewall::SYNOP_OK;
     use core::ptr;
 
     #[test]
@@ -525,6 +576,49 @@ mod tests {
             SYNOP_OK
         );
         assert_eq!(slots, 1);
+    }
+
+    #[test]
+    fn subcubic_dyadic_eviction_order_validation_and_permutation() {
+        let mut buf = [0usize; 8];
+        let mut len = 99usize;
+
+        assert_eq!(
+            synop_subcubic_dyadic_eviction_order(8, buf.as_mut_ptr(), 8, ptr::null_mut()),
+            SYNOP_ERR_NULL_POINTER
+        );
+        assert_eq!(
+            synop_subcubic_dyadic_eviction_order(8, ptr::null_mut(), 8, &mut len),
+            SYNOP_ERR_NULL_POINTER
+        );
+        assert_eq!(
+            synop_subcubic_dyadic_eviction_order(8, ptr::null_mut(), 0, &mut len),
+            SYNOP_ERR_NULL_POINTER
+        );
+        assert_eq!(len, 8);
+        assert_eq!(
+            synop_subcubic_dyadic_eviction_order(8, buf.as_mut_ptr(), 4, &mut len),
+            SYNOP_ERR_INVALID_ARG
+        );
+        assert_eq!(len, 8);
+
+        assert_eq!(
+            synop_subcubic_dyadic_eviction_order(0, ptr::null_mut(), 0, &mut len),
+            SYNOP_OK
+        );
+        assert_eq!(len, 0);
+
+        assert_eq!(
+            synop_subcubic_dyadic_eviction_order(8, buf.as_mut_ptr(), buf.len(), &mut len),
+            SYNOP_OK
+        );
+        assert_eq!(len, 8);
+        assert_eq!(buf[0], 4);
+        assert_eq!(&buf[..8], dyadic_eviction_order(8).as_slice());
+
+        let mut sorted = buf.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..8).collect::<Vec<_>>());
     }
 }
 

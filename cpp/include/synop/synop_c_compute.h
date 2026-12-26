@@ -87,6 +87,22 @@ typedef struct SynopGeneratorHandle SynopGeneratorHandle;
 #define SYNOP_GGUF_SCHEME_Q4_K 2u
 #define SYNOP_GGUF_SCHEME_Q6_K 3u
 
+#define SYNOP_EVT_ACT_NONE               0u
+#define SYNOP_EVT_ACT_RELU               1u
+#define SYNOP_EVT_ACT_GELU               2u
+#define SYNOP_EVT_ACT_SILU               3u
+#define SYNOP_EVT_ACT_SWIGLU_INTERLEAVED 4u
+
+#define SYNOP_SUBCUBIC_RECURSION_AUTO  (-1)
+#define SYNOP_SUBCUBIC_RECURSION_CUBIC 0
+#define SYNOP_SUBCUBIC_RECURSION_SW1   1
+#define SYNOP_SUBCUBIC_RECURSION_SW2   2
+
+#define SYNOP_SUBCUBIC_PRECISION_FP32              0u
+#define SYNOP_SUBCUBIC_PRECISION_BF16              1u
+#define SYNOP_SUBCUBIC_PRECISION_FP8_E4M3_BF16_OUT 2u
+#define SYNOP_SUBCUBIC_PRECISION_FP4_E2M1_BF16_OUT 3u
+
 /* Fixed-layout POD structs matching `crates/synop-ffi/src/compute.rs` `#[repr(C)]` exact sizes. */
 
 typedef struct SynopFlashAttnReceipt {
@@ -136,6 +152,29 @@ typedef struct SynopComputeKernelCatalog {
     uint32_t caching_allocator_bytes;
 } SynopComputeKernelCatalog;
 SYNOP_STATIC_ASSERT(sizeof(SynopComputeKernelCatalog) == 48, "SynopComputeKernelCatalog size");
+
+typedef struct SynopSubCubicConfig {
+    int32_t recursion_mode;
+    uint32_t precision_mode;
+    uint64_t cubic_cutoff_min_dim;
+    uint64_t sw2_min_dim;
+    uint64_t seed;
+    uint8_t enable_permutation;
+    uint8_t _pad0[7];
+} SynopSubCubicConfig;
+SYNOP_STATIC_ASSERT(sizeof(SynopSubCubicConfig) == 40, "SynopSubCubicConfig size");
+
+typedef struct SynopSubCubicPlanResult {
+    double theoretical_flop_ratio;
+    uint32_t recursion_mode;
+    uint32_t sub_gemm_count;
+    uint32_t k1_kernel_count;
+    uint32_t k4_kernel_count;
+    uint32_t precision_mode;
+    uint8_t preserves_bf16_output;
+    uint8_t _pad0[3];
+} SynopSubCubicPlanResult;
+SYNOP_STATIC_ASSERT(sizeof(SynopSubCubicPlanResult) == 32, "SynopSubCubicPlanResult size");
 
 /* 1. Integer Tensor Ingress / Readback Helpers (`U32` & `I32`) */
 SynopStatus synop_compute_tensor_from_u32(
@@ -1292,6 +1331,47 @@ SynopStatus synop_fast_dct_action_decode(
     const SynopTensorHandle* tokens,
     float scale,
     SynopTensorHandle** out_actions
+);
+
+/* 10i. CuTe Swizzle, Composable EVT Matmul & SubCubic-LLM (arXiv:2612.40290) */
+SynopStatus synop_cute_swizzle_offset(
+    uint32_t b_bits,
+    uint32_t m_base,
+    uint32_t s_shift,
+    size_t offset,
+    size_t* out_swizzled
+);
+SynopStatus synop_evt_matmul(
+    const SynopTensorHandle* a,
+    const SynopTensorHandle* b,
+    uint8_t transpose_b,
+    const SynopTensorHandle* bias_or_null,
+    const SynopTensorHandle* residual_or_null,
+    float alpha,
+    float beta,
+    uint32_t activation_kind,
+    uint8_t round_bf16,
+    SynopTensorHandle** out_tensor
+);
+SynopStatus synop_subcubic_select_plan(
+    size_t m,
+    size_t n,
+    size_t k,
+    const SynopSubCubicConfig* cfg_or_null,
+    SynopSubCubicPlanResult* out_plan
+);
+SynopStatus synop_subcubic_matmul(
+    const SynopTensorHandle* a,
+    const SynopTensorHandle* b,
+    const SynopSubCubicConfig* cfg_or_null,
+    SynopTensorHandle** out_tensor
+);
+SynopStatus synop_subcubic_matmul_swiglu_fused(
+    const SynopTensorHandle* x,
+    const SynopTensorHandle* w_up,
+    const SynopTensorHandle* w_gate,
+    const SynopSubCubicConfig* cfg_or_null,
+    SynopTensorHandle** out_tensor
 );
 
 /* 11. Kernel Catalog & 331/331 Parity Witness */

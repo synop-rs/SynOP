@@ -109,6 +109,31 @@ namespace SynOP.Compute
         Q6_K = 3u,
     }
 
+    public enum EvtActivationKind : uint
+    {
+        None = 0u,
+        Relu = 1u,
+        Gelu = 2u,
+        Silu = 3u,
+        SwiGluInterleaved = 4u,
+    }
+
+    public enum SubCubicRecursionMode : int
+    {
+        Auto = -1,
+        Cubic = 0,
+        SwLevel1 = 1,
+        SwLevel2 = 2,
+    }
+
+    public enum SubCubicPrecisionMode : uint
+    {
+        Fp32 = 0u,
+        Bf16 = 1u,
+        Fp8E4m3Bf16Out = 2u,
+        Fp4E2m1Bf16Out = 3u,
+    }
+
     // ============================================================================
     // Managed POD Mirrors & Structured Multi-Tensor Outputs
     // ============================================================================
@@ -228,6 +253,70 @@ namespace SynOP.Compute
             TypedTensorFiniteBytes = raw.TypedTensorFiniteBytes;
             TypedTensorMaskSafeBytes = raw.TypedTensorMaskSafeBytes;
             CachingAllocatorBytes = raw.CachingAllocatorBytes;
+        }
+    }
+
+    /// <summary>Managed configuration mirroring `SynopSubCubicConfig` (40B C99 POD).</summary>
+    public readonly struct SubCubicConfig
+    {
+        public readonly SubCubicRecursionMode RecursionMode;
+        public readonly SubCubicPrecisionMode PrecisionMode;
+        public readonly ulong CubicCutoffMinDim;
+        public readonly ulong Sw2MinDim;
+        public readonly ulong Seed;
+        public readonly bool EnablePermutation;
+
+        public SubCubicConfig(
+            SubCubicRecursionMode recursionMode = SubCubicRecursionMode.Auto,
+            SubCubicPrecisionMode precisionMode = SubCubicPrecisionMode.Fp32,
+            ulong cubicCutoffMinDim = 256UL,
+            ulong sw2MinDim = 2048UL,
+            ulong seed = 0x517CC1B727220A95UL,
+            bool enablePermutation = false)
+        {
+            RecursionMode = recursionMode;
+            PrecisionMode = precisionMode;
+            CubicCutoffMinDim = cubicCutoffMinDim;
+            Sw2MinDim = sw2MinDim;
+            Seed = seed;
+            EnablePermutation = enablePermutation;
+        }
+
+        public static SubCubicConfig Default => new SubCubicConfig(SubCubicRecursionMode.Auto);
+
+        internal SynopSubCubicConfig ToNative()
+        {
+            SynopSubCubicConfig raw = default;
+            raw.RecursionMode = (int)RecursionMode;
+            raw.PrecisionMode = (uint)PrecisionMode;
+            raw.CubicCutoffMinDim = CubicCutoffMinDim;
+            raw.Sw2MinDim = Sw2MinDim;
+            raw.Seed = Seed;
+            raw.EnablePermutation = EnablePermutation ? (byte)1 : (byte)0;
+            return raw;
+        }
+    }
+
+    /// <summary>Managed execution plan mirroring `SynopSubCubicPlanResult` (32B C99 POD).</summary>
+    public readonly struct SubCubicPlanResult
+    {
+        public readonly double TheoreticalFlopRatio;
+        public readonly SubCubicRecursionMode RecursionMode;
+        public readonly uint SubGemmCount;
+        public readonly uint K1KernelCount;
+        public readonly uint K4KernelCount;
+        public readonly SubCubicPrecisionMode PrecisionMode;
+        public readonly bool PreservesBf16Output;
+
+        internal SubCubicPlanResult(SynopSubCubicPlanResult raw)
+        {
+            TheoreticalFlopRatio = raw.TheoreticalFlopRatio;
+            RecursionMode = (SubCubicRecursionMode)(int)raw.RecursionMode;
+            SubGemmCount = raw.SubGemmCount;
+            K1KernelCount = raw.K1KernelCount;
+            K4KernelCount = raw.K4KernelCount;
+            PrecisionMode = (SubCubicPrecisionMode)raw.PrecisionMode;
+            PreservesBf16Output = raw.PreservesBf16Output != 0;
         }
     }
 
@@ -4002,6 +4091,137 @@ namespace SynOP.Compute
                 scale,
                 &raw
             );
+            return st == 0u
+                ? SynopResult<Tensor>.Ok(new Tensor(raw))
+                : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        // ========================================================================
+        // 10i. CuTe Swizzle, Composable EVT Matmul & SubCubic-LLM (arXiv:2612.40290)
+        // ========================================================================
+
+        public static unsafe SynopResult<nuint> CuteSwizzleOffset(
+            uint bBits,
+            uint mBase,
+            uint sShift,
+            nuint offset)
+        {
+            nuint swizzled = 0;
+            uint st = NativeMethodsCompute.synop_cute_swizzle_offset(
+                bBits,
+                mBase,
+                sShift,
+                offset,
+                &swizzled
+            );
+            return st == 0u
+                ? SynopResult<nuint>.Ok(swizzled)
+                : SynopResult<nuint>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> EvtMatmul(
+            Tensor a,
+            Tensor b,
+            bool transposeB = false,
+            Tensor? bias = null,
+            Tensor? residual = null,
+            float alpha = 1.0f,
+            float beta = 0.0f,
+            EvtActivationKind activation = EvtActivationKind.None,
+            bool roundBf16 = false)
+        {
+            if (a == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "a is null");
+            if (b == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "b is null");
+
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_evt_matmul(
+                a.RawHandle,
+                b.RawHandle,
+                transposeB ? (byte)1 : (byte)0,
+                bias != null ? bias.RawHandle : IntPtr.Zero,
+                residual != null ? residual.RawHandle : IntPtr.Zero,
+                alpha,
+                beta,
+                (uint)activation,
+                roundBf16 ? (byte)1 : (byte)0,
+                &raw
+            );
+            return st == 0u
+                ? SynopResult<Tensor>.Ok(new Tensor(raw))
+                : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<SubCubicPlanResult> SubCubicSelectPlan(
+            nuint m,
+            nuint n,
+            nuint k,
+            SubCubicConfig? config = null)
+        {
+            SynopSubCubicPlanResult rawPlan = default;
+            uint st;
+            if (config.HasValue)
+            {
+                SynopSubCubicConfig nativeCfg = config.Value.ToNative();
+                st = NativeMethodsCompute.synop_subcubic_select_plan(m, n, k, &nativeCfg, &rawPlan);
+            }
+            else
+            {
+                st = NativeMethodsCompute.synop_subcubic_select_plan(m, n, k, null, &rawPlan);
+            }
+            return st == 0u
+                ? SynopResult<SubCubicPlanResult>.Ok(new SubCubicPlanResult(rawPlan))
+                : SynopResult<SubCubicPlanResult>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> SubCubicMatmul(
+            Tensor a,
+            Tensor b,
+            SubCubicConfig? config = null)
+        {
+            if (a == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "a is null");
+            if (b == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "b is null");
+
+            IntPtr raw = IntPtr.Zero;
+            uint st;
+            if (config.HasValue)
+            {
+                SynopSubCubicConfig nativeCfg = config.Value.ToNative();
+                st = NativeMethodsCompute.synop_subcubic_matmul(a.RawHandle, b.RawHandle, &nativeCfg, &raw);
+            }
+            else
+            {
+                st = NativeMethodsCompute.synop_subcubic_matmul(a.RawHandle, b.RawHandle, null, &raw);
+            }
+            return st == 0u
+                ? SynopResult<Tensor>.Ok(new Tensor(raw))
+                : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> SubCubicMatmulSwiGluFused(
+            Tensor x,
+            Tensor wUp,
+            Tensor wGate,
+            SubCubicConfig? config = null)
+        {
+            if (x == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "x is null");
+            if (wUp == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "wUp is null");
+            if (wGate == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "wGate is null");
+
+            IntPtr raw = IntPtr.Zero;
+            uint st;
+            if (config.HasValue)
+            {
+                SynopSubCubicConfig nativeCfg = config.Value.ToNative();
+                st = NativeMethodsCompute.synop_subcubic_matmul_swiglu_fused(
+                    x.RawHandle, wUp.RawHandle, wGate.RawHandle, &nativeCfg, &raw
+                );
+            }
+            else
+            {
+                st = NativeMethodsCompute.synop_subcubic_matmul_swiglu_fused(
+                    x.RawHandle, wUp.RawHandle, wGate.RawHandle, null, &raw
+                );
+            }
             return st == 0u
                 ? SynopResult<Tensor>.Ok(new Tensor(raw))
                 : SynopResult<Tensor>.FromLastError(st);

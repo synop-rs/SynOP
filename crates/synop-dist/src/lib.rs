@@ -33,6 +33,7 @@ pub mod mesh;
 pub mod nccl_sys;
 pub mod parallel;
 pub mod spmd;
+pub mod subcubic_comm;
 pub mod tape_boundary;
 
 pub use auto_parallel::{
@@ -80,6 +81,12 @@ pub use parallel::{
     TensorParallelMlp, UlyssesAllToAllCp,
 };
 pub use spmd::{SpmdEnv, TcpStoreClient, TcpStoreServer};
+pub use subcubic_comm::{
+    subcubic_tp_allreduce_overlapped, subcubic_tp_allreduce_overlapped_all_ranks,
+    AllRanksQuadrantTiles, CommOverlapTelemetry, CommWarpDescriptor, DispatchedQuadrantCollective,
+    SubCubicCommQueue, SubCubicTileInterleaver, SwOutputDependencyGraph, SwOutputQuadrant,
+    SwSubProductId, TileInterleaveStats, TileOpStep,
+};
 pub use tape_boundary::{
     all_reduce_on_tapes, connect_pipeline_stage, connect_pipeline_stage_p2p,
     sync_grad_maps_all_reduce,

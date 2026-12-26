@@ -1,9 +1,9 @@
 # 08 — Polyglot Native Interop & Game / Mobile Engines
 
 :::tldr
-- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, **31 live post-training/RL trainers**, 6-domain multimodal/looped-diffusion/ASR/video/physical-AI primitives, calibrated decisions, looped-model/DLoop primitives, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one zero-dependency native core.
+- **Goal** | Run SynOP's pure-Rust compute, native CUTLASS 3.x (CuTe + PVT/EVT) & SubCubic-LLM (`arXiv:2612.40290`), safety, diagnostics, **31 live post-training/RL trainers**, 6-domain multimodal/looped-diffusion/ASR/video/physical-AI primitives, calibrated decisions, looped-model/DLoop primitives, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one zero-dependency native core.
 - **Order** | Understand the 7-language zero-dependency ABI firewall -> verify the zero-dependency matrix -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 7-gate polyglot CI suite.
-- **Guarantee** | 20 `ZERO_EXT` core crates, 0 NumPy, 0 runtime npm packages, 0 external C/C++ libs, 0 NuGet packages, 0 runtime JARs, 0 external Go modules, **1,857** C99 symbols, **193** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
+- **Guarantee** | 20 `ZERO_EXT` core crates, 0 NumPy, 0 runtime npm packages, 0 external C/C++ libs, 0 NuGet packages, 0 runtime JARs, 0 external Go modules, **1,863** C99 symbols, **195** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
 :::
 
 ## 1. 7-Language Zero-Dependency Polyglot ABI Topology
@@ -18,7 +18,7 @@ flowchart LR
         DIRECT["Direct Rust Crate API<br/>0 External Crates"]:::safe
         PYB["PyO3 0.23 + maturin<br/>0 NumPy / 0 Torch"]
         NAPIB["Pure C Node-API v9<br/>0 Runtime npm Deps"]
-        FFIB["libsynop_ffi (C99 ABI)<br/>1,857 Symbols · 193 PODs<br/>PanicFirewall 1032B TLS"]:::safe
+        FFIB["libsynop_ffi (C99 ABI)<br/>1,863 Symbols · 195 PODs<br/>PanicFirewall 1032B TLS"]:::safe
     end
 
     subgraph HOSTS["7 Zero-Dependency Host Languages"]
@@ -61,13 +61,13 @@ Every C99 entry point in `crates/synop-ffi` enforces three hard ABI contracts so
 
 :::cards
 @card [ZERO-PANIC] `PanicFirewall` (`firewall.rs`)
-All 1,857 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
+All 1,863 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
 
 @card [DLCLOSE-SAFE] 1032B `!needs_drop` TLS `ErrorSlot`
 Error details live in a `#[repr(C)]` `Copy` struct (`code: u32`, `len: u32`, `msg: [u8; 1024]`) with no TLS destructor—safe for UE5 hot-reload and Unity Editor domain reload via `dlclose`/`FreeLibrary`.
 
-@card [4-LAYER LOCK] 193 Size-Verified PODs
-Every `#[repr(C)]` POD is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), and Java 23 Panama (`MemoryLayout.byteSize`), and consumed directly by Go cgo via `cpp/include/synop/synop_c*.h`.
+@card [4-LAYER LOCK] 195 Size-Verified PODs
+Every `#[repr(C)]` POD (including `SynopSubCubicConfig` 40B and `SynopSubCubicPlanResult` 32B) is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), Java 23 Panama (`MemoryLayout.byteSize`), and Go (`unsafe.Sizeof`) via `cpp/include/synop/synop_c*.h`.
 :::
 
 ### Zero-Dependency Verification Matrix Across All 7 Host Languages
@@ -77,7 +77,7 @@ Every host binding is verified directly from its build manifest to require **zer
 | Host Language | Manifest / Source of Truth | External Runtime Dependencies | Native Transport & Safety Contract | Runnable Example |
 | :--- | :--- | :---: | :--- | :--- |
 | **Rust 1.85+** | `Cargo.toml` + `crates/*/Cargo.toml` | **0 (`ZERO_EXT` across 20 core/FFI/xtask crates)** | Direct Rust API (`pyo3` optional only under `--features python`) | [`examples/looped_quant_decision_dloop.rs`](https://github.com/synop-rs/SynOP/blob/main/examples/looped_quant_decision_dloop.rs) |
-| **Python 3.11+** | `pyproject.toml` | **0 (0 NumPy · 0 PyTorch · 0 SciPy)** | `PyO3 0.23` + `maturin`; 33-DType `tolist()` to built-in `list` | [`examples/python/multimodal_6domains_quickstart.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/multimodal_6domains_quickstart.py) · [`05_quant_decision_looped_dloop.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/05_quant_decision_looped_dloop.py) |
+| **Python 3.11+** | `pyproject.toml` | **0 (0 NumPy · 0 PyTorch · 0 SciPy)** | `PyO3 0.23` + `maturin`; 33-DType `tolist()` to built-in `list` | [`cutlass_evt_subcubic_quickstart.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/cutlass_evt_subcubic_quickstart.py) · [`multimodal_6domains_quickstart.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/multimodal_6domains_quickstart.py) · [`05_quant_decision_looped_dloop.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/05_quant_decision_looped_dloop.py) |
 | **TypeScript / Node 20+** | `ts/package.json` | **0 runtime `dependencies`** | Pure C Node-API v9 (`synop_node.node`), TC39 `using`, zero V8 headers | [`examples/typescript/looped_decision_dloop.ts`](https://github.com/synop-rs/SynOP/blob/main/examples/typescript/looped_decision_dloop.ts) |
 | **C99 & C++20** | `cpp/CMakeLists.txt` | **0 external C/C++ libs** (`libsynop_ffi` + `-lm` only) | Pure ISO C99 (`-pedantic`) + header-only C++20 (`-fno-exceptions -fno-rtti`) | [`examples/cpp/c99_quickstart.c`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/c99_quickstart.c) · [`cpp20_quant_decision_dloop.cpp`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/cpp20_quant_decision_dloop.cpp) |
 | **C# / .NET 8 / Unity** | `csharp/src/SynOP/SynOP.csproj` | **0 NuGet packages** | `netstandard2.1;net8.0` P/Invoke, `Span<T>`, `IDisposable`, IL2CPP `__Internal` | [`examples/csharp/Program.cs`](https://github.com/synop-rs/SynOP/blob/main/examples/csharp/Program.cs) |

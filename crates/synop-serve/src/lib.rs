@@ -109,6 +109,12 @@ pub use crate::exec::spec_and_lora::{
     MultiLoraBatchDispatcher, SgmvBatchDescriptor, SgmvSegmentEntry, SpecDraftStrategy,
     SpecTreeCandidate, SpecVerifyOutcome, SpeculativeDecodeCoordinator,
 };
+pub use crate::exec::subcubic_kv::{
+    dyadic_eviction_order, CubicFallbackReason, EvictionReceipt, IwStreamDescriptor,
+    LayerGroupResidence, SubCubicControllerTelemetry, SubCubicExecutionChoice,
+    SubCubicKvControllerConfig, SubCubicKvIwState, SubCubicRooflineParams,
+    SubCubicWeightKvController, DEFAULT_SW1_FLOP_FACTOR, DEFAULT_SW2_FLOP_FACTOR,
+};
 pub use crate::exec::telemetry::{
     BoundedTelemetryRing, KvLayerTelemetryRec, LiveTelemetrySidecar, LockFreeHdrHistogram,
     ServingSloSnapshot, TelemetryConfig,

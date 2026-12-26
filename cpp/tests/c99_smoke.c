@@ -110,6 +110,76 @@ int main(void) {
         assert(fabs(wer_rew - (-0.5)) < 1e-12);
     }
 
+    /* 7. CuTe Swizzle, EVT Matmul & SubCubic-LLM (arXiv:2612.40290) C99 ABI */
+    assert(sizeof(SynopSubCubicConfig) == 40);
+    assert(sizeof(SynopSubCubicPlanResult) == 32);
+    {
+        size_t swz1 = 0;
+        size_t swz2 = 0;
+        assert(synop_cute_swizzle_offset(3u, 3u, 3u, 37u, NULL) == SYNOP_ERR_NULL_POINTER);
+        assert(synop_cute_swizzle_offset(3u, 3u, 2u, 37u, &swz1) == SYNOP_ERR_INVALID_ARG);
+        assert(synop_cute_swizzle_offset(3u, 3u, 3u, 37u, &swz1) == SYNOP_OK);
+        assert(synop_cute_swizzle_offset(3u, 3u, 3u, swz1, &swz2) == SYNOP_OK);
+        assert(swz2 == 37u);
+
+        SynopSubCubicPlanResult plan;
+        memset(&plan, 0, sizeof(plan));
+        assert(synop_subcubic_select_plan(512u, 1024u, 512u, NULL, &plan) == SYNOP_OK);
+        assert(plan.recursion_mode == 1u);
+        assert(plan.sub_gemm_count == 7u);
+        assert(plan.k1_kernel_count == 1u);
+        assert(plan.k4_kernel_count == 6u);
+        assert(fabs(plan.theoretical_flop_ratio - 0.875) < 1e-12);
+        assert(plan.preserves_bf16_output == 0u);
+
+        const float a_d[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+        const float b_d[4] = {0.5f, -0.5f, 1.0f, 0.25f};
+        const float bias_d[2] = {0.1f, -0.2f};
+        const int64_t dims2x2[2] = {2, 2};
+        const int64_t dims2[1] = {2};
+        SynopTensorHandle* ta = NULL;
+        SynopTensorHandle* tb = NULL;
+        SynopTensorHandle* tbias = NULL;
+        SynopTensorHandle* tevt = NULL;
+        SynopTensorHandle* tsc = NULL;
+        SynopTensorHandle* tfused = NULL;
+        assert(synop_tensor_from_f32_finite(a_d, 4u, dims2x2, 2u, &ta) == SYNOP_OK);
+        assert(synop_tensor_from_f32_finite(b_d, 4u, dims2x2, 2u, &tb) == SYNOP_OK);
+        assert(synop_tensor_from_f32_finite(bias_d, 2u, dims2, 1u, &tbias) == SYNOP_OK);
+
+        assert(synop_evt_matmul(
+                   ta, tb, 0u, tbias, NULL, 1.0f, 0.0f, SYNOP_EVT_ACT_RELU, 0u, &tevt) == SYNOP_OK);
+        assert(synop_tensor_assert_finite(tevt) == SYNOP_OK);
+
+        SynopSubCubicConfig sc_cfg;
+        memset(&sc_cfg, 0, sizeof(sc_cfg));
+        sc_cfg.recursion_mode = SYNOP_SUBCUBIC_RECURSION_SW1;
+        sc_cfg.precision_mode = SYNOP_SUBCUBIC_PRECISION_FP32;
+        sc_cfg.cubic_cutoff_min_dim = 2u;
+        sc_cfg.sw2_min_dim = 2048u;
+        sc_cfg.seed = 42u;
+        sc_cfg.enable_permutation = 1u;
+
+        assert(synop_subcubic_matmul(ta, tb, &sc_cfg, &tsc) == SYNOP_OK);
+        assert(synop_tensor_assert_finite(tsc) == SYNOP_OK);
+
+        assert(synop_subcubic_matmul_swiglu_fused(ta, tb, tb, &sc_cfg, &tfused) == SYNOP_OK);
+        assert(synop_tensor_assert_finite(tfused) == SYNOP_OK);
+
+        synop_tensor_free(tfused);
+        synop_tensor_free(tsc);
+        synop_tensor_free(tevt);
+        synop_tensor_free(tbias);
+        synop_tensor_free(tb);
+        synop_tensor_free(ta);
+
+        size_t evict_order[8] = {0};
+        size_t evict_len = 0u;
+        assert(synop_subcubic_dyadic_eviction_order(8u, evict_order, 8u, &evict_len) == SYNOP_OK);
+        assert(evict_len == 8u);
+        assert(evict_order[0] == 4u);
+    }
+
     printf("[C99 pedantic smoke] PASS (ABI=0x%08x, ops=%u)\n",
            synop_abi_version(), synop_core_op_count());
     return 0;

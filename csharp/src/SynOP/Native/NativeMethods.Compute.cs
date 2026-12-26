@@ -63,6 +63,33 @@ namespace SynOP.Native
         public uint CachingAllocatorBytes;
     }
 
+    /// <summary>Exact 40-byte C99 POD matching SynopSubCubicConfig (SYNOP_STATIC_ASSERT == 40).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct SynopSubCubicConfig
+    {
+        public int RecursionMode;
+        public uint PrecisionMode;
+        public ulong CubicCutoffMinDim;
+        public ulong Sw2MinDim;
+        public ulong Seed;
+        public byte EnablePermutation;
+        public fixed byte Pad0[7];
+    }
+
+    /// <summary>Exact 32-byte C99 POD matching SynopSubCubicPlanResult (SYNOP_STATIC_ASSERT == 32).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct SynopSubCubicPlanResult
+    {
+        public double TheoreticalFlopRatio;
+        public uint RecursionMode;
+        public uint SubGemmCount;
+        public uint K1KernelCount;
+        public uint K4KernelCount;
+        public uint PrecisionMode;
+        public byte PreservesBf16Output;
+        public fixed byte Pad0[3];
+    }
+
     /// <summary>
     /// Stage 2 Layer 1 Compute P/Invoke declarations over Pure C99 `synop_c_compute.h` (`libsynop_ffi`).
     /// Covers 100.0% of `synop-compute` (138 functions) with strictly blittable signatures for
@@ -1548,6 +1575,59 @@ namespace SynOP.Native
             IntPtr tokens,
             float scale,
             IntPtr* outActions
+        );
+
+        // ============================================================================
+        // 10i. CuTe Swizzle, Composable EVT Matmul & SubCubic-LLM (arXiv:2612.40290)
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_cute_swizzle_offset(
+            uint bBits,
+            uint mBase,
+            uint sShift,
+            nuint offset,
+            nuint* outSwizzled
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_evt_matmul(
+            IntPtr a,
+            IntPtr b,
+            byte transposeB,
+            IntPtr biasOrNull,
+            IntPtr residualOrNull,
+            float alpha,
+            float beta,
+            uint activationKind,
+            byte roundBf16,
+            IntPtr* outTensor
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_subcubic_select_plan(
+            nuint m,
+            nuint n,
+            nuint k,
+            SynopSubCubicConfig* cfgOrNull,
+            SynopSubCubicPlanResult* outPlan
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_subcubic_matmul(
+            IntPtr a,
+            IntPtr b,
+            SynopSubCubicConfig* cfgOrNull,
+            IntPtr* outTensor
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_subcubic_matmul_swiglu_fused(
+            IntPtr x,
+            IntPtr wUp,
+            IntPtr wGate,
+            SynopSubCubicConfig* cfgOrNull,
+            IntPtr* outTensor
         );
 
         // ============================================================================

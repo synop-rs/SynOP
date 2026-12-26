@@ -1,8 +1,8 @@
 # Volume 6: Core Numerics, Low-Bit Quantization, Autograd/JIT, Optimizers, Distributed Parallelism (FSDP2), Scientific/GNN/SNN Domains & Diagnostics
 
 :::tldr
-- **Encyclopedia Scope** | Grounded research-paper-to-implementation reference mapping **69 web-verified papers** onto **440+ verbatim Rust objects** across `synop-dtype`, `synop-math`, `synop-tensor`, `synop-graph`, `synop-dist`, `synop-nn`, `synop-inspect`, `synop-io`, and `synop-translate` (plus HAL/compute boundaries in `synop-hal` and `synop-compute`).
-- **Zero-Approximation Engineering** | Pure-Rust `#![no_std]`/`#![forbid(unsafe_code)]` IEEE-754 SoftFloat & 26 built-in quantization codecs (`MXFP4`/`MXFP6`/`MXFP8`, `NVFP4`, `NF4`, `AWQ`, `GPTQ`, `BitNet b1.58`, `HQQ`, `GGUF` K/I-quants, `TurboQuant`/`QJL`), deterministic `Philox4x32` PRNG, dual-mode autograd (`Tape`, `DualTensor`, static SSA `IrGraph` + general DAG fusion + CUDA Graph), 13 optimizers + 9 schedulers, FSDP2/2D HSDP & 5D LLM collectives over runtime-`dlopen`ed `libnccl.so.2`, GNN/SNN/SciML modules, spectral/Jacobian/CKA/SQNR diagnostics, zero-pickle `mmap` I/O, and Hub-and-Spoke weight algebra.
+- **Encyclopedia Scope** | Grounded research-paper-to-implementation reference mapping **74 web-verified papers** onto **488+ verbatim Rust objects** across `synop-dtype`, `synop-compute`, `synop-math`, `synop-tensor`, `synop-graph`, `synop-dist`, `synop-nn`, `synop-serve`, `synop-inspect`, `synop-io`, and `synop-translate` (plus HAL boundaries in `synop-hal`).
+- **Zero-Approximation Engineering** | Pure-Rust `#![no_std]`/`#![forbid(unsafe_code)]` IEEE-754 SoftFloat & 26 built-in quantization codecs (`MXFP4`/`MXFP6`/`MXFP8`, `NVFP4`, `NF4`, `AWQ`, `GPTQ`, `BitNet b1.58`, `HQQ`, `GGUF` K/I-quants, `TurboQuant`/`QJL`), native CUTLASS 3.x CuTe layout/swizzle + composable PVT/EVT visitor tree + SubCubic-LLM Strassen–Winograd engine (`arXiv:2612.40290`), deterministic `Philox4x32` PRNG, dual-mode autograd (`Tape`, `DualTensor`, static SSA `IrGraph` + general DAG fusion + CUDA Graph), 13 optimizers + 9 schedulers, FSDP2/2D HSDP & 5D LLM collectives over runtime-`dlopen`ed `libnccl.so.2`, GNN/SNN/SciML modules, spectral/Jacobian/CKA/SQNR diagnostics, zero-pickle `mmap` I/O, and Hub-and-Spoke weight algebra.
 - **Strict Grounding & Scope Transparency** | Every identifier, module path, byte layout, and constant below is verified directly against the Rust source tree; comparative literature without a dedicated standalone Rust struct (`Shampoo`, `SOAP`, `Schedule-Free`, `KAN`) is explicitly positioned against the implemented primitives (`Muon`, `Lbfgs`, `Sam`, `LrScheduler`, `Fno2dBlock`, `NeuralOdeAdjoint`, `ImplicitIftSolver`, `pinn_pde_derivatives`) rather than fabricated.
 :::
 
@@ -21,11 +21,12 @@ flowchart LR
         M4["Geometry and Probability (Manifold / PoincareBall / StiefelManifold / SO3 / SE3 / AnalysisEngine / Dirichlet)"]
     end
 
-    subgraph L["Numerics and Linear Algebra (synop-tensor / synop-hal)"]
+    subgraph L["Numerics, Linear Algebra and SubCubic Compute (synop-compute / synop-tensor / synop-hal)"]
         L1["Exact Decompositions (ExactDecompositionEngine / CusolverDnVTable / CudaLinalgBackend)"]
         L2["Matrix Functions (matrix_exp Pade-13 / matrix_sqrt_spd / newton_schulz_orthogonalize)"]
         L3["Krylov and Randomized Spectral (KrylovIterativeSolver / gpu_dot_f32 / RandomizedSpectralEngine)"]
         L4["Sparse and Spatial Primitives (CooMatrix / CsrMatrix / knn_search / radius_search / scatter_reduce)"]
+        L5["CUTLASS 3.x CuTe, EVT and SubCubic-LLM (CuteLayout / SwizzleAtom / EvtPlan / SubCubicPlan / SubCubicCommQueue / SubCubicWeightKvController)"]
     end
 
     subgraph G["Autograd, JIT, Optimizers and Distributed (synop-graph / synop-math / synop-dist)"]
@@ -57,6 +58,7 @@ flowchart LR
     L2 --> G3
     L3 --> I1
     L4 --> D1
+    L5 --> G4
     G1 --> G2
     G2 --> G4
     G3 --> G4
@@ -652,6 +654,87 @@ Translating models directly across $D$ ML frameworks requires $O(D^2)$ brittle A
 
 ---
 
+## Part X: Native CUTLASS 3.x CuTe/EVT Algebra & SubCubic-LLM Strassen–Winograd Execution
+
+Primary crates: `crates/synop-compute/src/{cute.rs, evt.rs, subcubic.rs, kernels/subcubic_cuda.rs, kernels/shaders/subcubic_sw.cu}`, `crates/synop-dist/src/subcubic_comm.rs`, and `crates/synop-serve/src/exec/subcubic_kv.rs`. Companion concept guide: [Native CUTLASS 3.x Engine (CuTe + PVT/EVT) & SubCubic-LLM](cutlass-cute-evt-and-subcubic-llm.md).
+
+### 10.1 CuTe Layout Algebra, Involutive SMEM Swizzle & Composable PVT/EVT Visitor Trees
+
+**Paper & Specification Citations**
+- **Z. Chen, A. Kerr, R. Cai, J. Kosaian, H. Wu, Y. Ding & Y. Xie (NVIDIA / UCSB, 2024)**, *"EVT: Accelerating Deep Learning Training with Epilogue Visitor Tree"*, *ASPLOS '24*, Vol. 3, DOI `10.1145/3620666.3651369` (Distinguished Artifact Award).
+- **NVIDIA CUTLASS 3.x Architecture Documentation**, *"CUTLASS 3.x: Orthogonal, Reusable, and Composable Abstractions for GEMM Kernel Design (CuTe Layout Algebra & Collective Mainloop)"*.
+
+**Core Mathematical Formulation**
+A CuTe hierarchical layout $L = (S, D)$ maps a multi-index coordinate $c = (c_0, \dots, c_{r-1})$ to a linear offset via inner product $\phi_L(c) = \sum_i c_i d_i$, closed under mode coalescence, orthogonal complementation, layout composition $(A \circ B)(c) = A(B(c))$, and logical tiling $A \oslash B = A \circ (B, B^*)$. Bank-conflict-free shared-memory staging applies the bit-XOR swizzle atom:
+$$
+\mathrm{Swizzle}(B, M, S)(x) = x \oplus \left(\left(\frac{x}{2^{M+S}} \bmod 2^B\right) \cdot 2^M\right), \quad S \ge B \implies \mathrm{Swizzle}^2 = \mathrm{Id}.
+$$
+Fusing prologue preprocessing (PVT) and epilogue post-ops (EVT) evaluates $Y = \mathcal{E}(\mathrm{GEMM}(\mathcal{P}_A(A), B), \{\mathrm{Aux}_k\})$ inside registers before HBM store, eliminating intermediate memory round-trips.
+
+**Object-by-Object Breakdown (`cute.rs` & `evt.rs`)**
+- **`QuadrantId`** (`crates/synop-compute/src/cute.rs`): `#[repr(u8)]` quadrant tag (`Q00 = 0`, `Q01 = 1`, `Q10 = 2`, `Q11 = 3`) indexing $2\times 2$ block decompositions.
+- **`CuteQuadrantSlice`** (`crates/synop-compute/src/cute.rs`): Zero-copy logical view over a single quadrant of a parent `[parent_rows, parent_cols]` matrix with `row_offset`, `col_offset`, `padded_rows`, `padded_cols`, `CuteLayout`, `base_offset()`, `parent_offset(local_r, local_c)`, and odd-dimension guard `needs_padding()`.
+- **`CuteLayout`** (`crates/synop-compute/src/cute.rs`): Hierarchical `(shape, stride)` coordinate algebra supporting `row_major`, `col_major`, `rank`, `size`, `cosize`, `is_contiguous`, `coord_to_offset`, `linear_to_coord`, `linear_to_offset`, `coalesce`, `complement`, `composition`, `logical_divide`, and `quadrant_views_2x2`.
+- **`quadrant_views_2x2`** (`crates/synop-compute/src/cute.rs`): Constructs the `[CuteQuadrantSlice; 4]` $2\times 2$ partition for any non-empty 2D shape.
+- **`SwizzleAtom`** (`crates/synop-compute/src/cute.rs`): Parameterized `(b_bits, m_base, s_shift)` XOR swizzle enforcing exact involution (`s_shift >= b_bits`), with built-in bank-conflict-free presets `identity()`, `smem_bank_conflict_free_f16()` (`<3,3,3>`), `smem_bank_conflict_free_fp8()` (`<3,4,3>`), `smem_bank_conflict_free_f32()` (`<3,2,3>`), and `apply(offset)`.
+- **`TiledMmaAtom`** (`crates/synop-compute/src/cute.rs`): Architecture-targeted MMA tile descriptor covering `Sm80Mma16x8x16F16`, `Sm89Fp8Mma16x8x32`, `Sm90Wgmma64x128x16`, `Sm100Tcgen05Mma128x256`, `Sm120BlockScaledFp4Mma`, and `CpuAvx2Fma8x8` (`tile_mnk()`, `for_gpu_profile(GpuArchProfile)`).
+- **`MainloopSchedule`** (`crates/synop-compute/src/cute.rs`): Collective mainloop pipeline selector (`MultiStageCpAsync`, `WarpSpecializedTmaWgmma`, `Tcgen05Tmem`, `BlockScaledMma`, `CpuTiled`) with optional dedicated communication warps (`for_gpu_profile`, `default_swizzle`).
+- **`MAX_EVT_DEPTH`** (`crates/synop-compute/src/evt.rs`): Compile-time depth bound (`32`) preventing pathological visitor-tree recursion.
+- **`PrologueVisitor`** (`crates/synop-compute/src/evt.rs`): Composable PVT input transform (`Identity`, `RowColPermute`, `ScaleAndBias`, `DequantFp8E4m3ToBf16`, `SubCubicInputSumPrep { linear_weights: [i8; 4] }`) with `is_identity()` and `validate_and_output_shape(m, k)`.
+- **`EpilogueNode`** (`crates/synop-compute/src/evt.rs`): Algebraic EVT AST (`AccumLoad`, `AuxLoad`, `RowBiasBroadcast`, `ScalarConst`, `Add`, `Sub`, `Mul`, `LinearComb`, `Relu`, `Gelu`, `Silu`, `SwiGluInterleaved`, `QuantizeFp8E4m3`, `RoundBf16`) with ergonomic tree constructors.
+- **`EvtPlan`** (`crates/synop-compute/src/evt.rs`): Validated PVT+EVT execution plan exposing `depth`, `has_swiglu_interleaved`, `required_aux_slots`, `eliminated_hbm_roundtrips`, and CUDA code emitter `emit_cuda_epilogue_expr`.
+- **`evt_matmul`** (`crates/synop-compute/src/evt.rs`): Unified CPU + CUDA NVRTC (`synop_evt_tiled_gemm_f32`) fused GEMM executing arbitrary validated `PrologueVisitor` and `EpilogueNode` visitor trees.
+
+---
+
+### 10.2 Strassen–Winograd Algebra, Outlier-Balanced Low-Precision Permutation & SwiGLU Fusion
+
+**Paper Citations**
+- **V. Strassen (1969)**, *"Gaussian Elimination is not Optimal"*, *Numerische Mathematik*, 13(4):354–356.
+- **S. Winograd (1971)**, *"On Multiplication of 2×2 Matrices"*, *Linear Algebra and its Applications*, 4(4):381–388.
+- **A. Jangda (Microsoft Research, 2026)**, **SubCuber**: *"Compiling Strassen-like Matrix Multiplication Algorithms to Fast CUDA Kernels"*, *PACMPL / PLDI 2026*.
+- **A. Jangda (2026)**, **SubCubic-LLM**: *"Faster Inference and Training of Large Language Models using Strassen-like Matrix Multiplication Algorithms"*, `arXiv:2612.40290`.
+
+**Core Mathematical Formulation**
+Winograd's 15-addition variant reduces $2\times 2$ block multiplication from 8 to 7 sub-GEMMs ($O(n^{\log_2 7}) \approx O(n^{2.807})$ asymptotically; $7/8 = 0.875\times$ FLOPs at Level 1 and $49/64 = 0.765625\times$ at Level 2):
+$$
+S_0 = A_{10} + A_{11},\; S_1 = S_0 - A_{00},\; S_2 = A_{00} - A_{10},\; S_3 = A_{01} - S_1, \quad T_0 = B_{01} - B_{00},\; T_1 = B_{11} - T_0,\; T_2 = B_{11} - B_{01},\; T_3 = B_{10} - T_1
+$$
+$$
+M_0 = A_{00}B_{00},\; M_1 = A_{01}B_{10},\; M_2 = S_0 T_0,\; M_3 = S_1 T_1,\; M_4 = S_2 T_2,\; M_5 = S_3 B_{11},\; M_6 = A_{11} T_3
+$$
+$$
+U_1 = M_0 + M_3,\; U_2 = U_1 + M_4,\; U_3 = U_1 + M_2,\quad C_{00} = M_0 + M_1,\; C_{01} = U_3 + M_5,\; C_{10} = U_2 + M_6,\; C_{11} = U_2 + M_2.
+$$
+To neutralize LLM outlier-channel amplification in BF16/FP8/FP4, orthogonal permutation matrices satisfy $C = P_r^\top (P_r A P_k^\top)(P_k B P_c^\top) P_c$ while pairing high-energy channels symmetrically across quadrants. Fusing input sums ($\mathcal{K}_1$) and EVT output sums ($6\times\mathcal{K}_4$) plus column-interleaved SwiGLU $W_{\text{interleaved}} = [\dots, w_{\text{up}, j}, w_{\text{gate}, j}, \dots]$ eliminates intermediate HBM traffic.
+
+**Object-by-Object Breakdown (`subcubic.rs` & `kernels/shaders/subcubic_sw.cu`)**
+- **`SubCubicRecursion`** (`crates/synop-compute/src/subcubic.rs`): Exact recursion depth selector (`Cubic` = 1 sub-GEMM / $1.0\times$, `SwLevel1` = 7 sub-GEMMs / $0.875\times$ / `1×K1 + 6×K4`, `SwLevel2` = 49 sub-GEMMs / $0.765625\times$ / `8×K1 + 48×K4`).
+- **`SubCubicPrecisionMode`** (`crates/synop-compute/src/subcubic.rs`): Precision & error-control policy (`Fp32`, `Bf16`, `Fp8E4m3Bf16Out`, `Fp4E2m1Bf16Out`) with `preserves_bf16_output()` guaranteeing BF16 output-sum accumulation under FP8/FP4 sub-GEMMs.
+- **`SubCubicConfig`** (`crates/synop-compute/src/subcubic.rs`): Execution configuration (`recursion`, `precision`, `enable_permutation`, `cubic_cutoff_min_dim`, `sw2_min_dim`, `seed`) with presets `sw1_f32`, `sw2_f32`, `sw1_bf16`, `sw1_fp8_bf16_out`, and `sw1_fp4_bf16_out`.
+- **`SubCubicPlan`** (`crates/synop-compute/src/subcubic.rs`): Deterministic execution plan (`select`, `select_for_profile`) exposing `theoretical_flop_ratio`, `sub_gemm_count`, `k1_count`, `k4_count`, `mainloop_schedule`, `precision`, and `enable_permutation`.
+- **`SubCubicPermutationPlan`** (`crates/synop-compute/src/subcubic.rs`): Forward/inverse row, $K$, and column permutations (`identity`, `build_balanced`, and pair-preserving SwiGLU balancing) equalizing quadrant dynamic range for low-precision stability.
+- **`PrecomputedWeightInputSums`** (`crates/synop-compute/src/subcubic.rs`): Cached Winograd weight operands `(b00, b10, b11, t0, t1, t2, t3)` + stored `k_perm`/`col_perm`/`inv_col_perm` (`precompute`, `memory_bytes`) eliminating runtime weight-side additions.
+- **`subcubic_matmul`**, **`subcubic_matmul_with_cached_weights`**, **`pack_swiglu_interleaved_weights`**, **`subcubic_matmul_swiglu_fused`** (`crates/synop-compute/src/subcubic.rs`): End-to-end CPU + NVRTC CUDA (`synop_subcubic_k1_input_sums_f32`, `synop_subcubic_w_input_sums_f32`, `synop_subcubic_k4_output_combine_evt_f32`) Strassen–Winograd GEMM and column-interleaved fused SwiGLU kernels.
+
+---
+
+### 10.3 SubCubic-LLM TP Communication Overlap & 4-State KV↔$I^W$ Dyadic Memory Controller
+
+**Paper Citation**
+- **A. Jangda (2026)**, **SubCubic-LLM**, `arXiv:2612.40290` (Sections 5–6: Quadrant Dependency Interleaving & Dynamic KV/$I^W$ Memory Co-Management).
+
+**Object-by-Object Breakdown (`synop-dist::subcubic_comm` & `synop-serve::exec::subcubic_kv`)**
+- **`SwSubProductId`**, **`SwOutputQuadrant`**, **`SwOutputDependencyGraph`** (`crates/synop-dist/src/subcubic_comm.rs`): Bitmask dependency DAG (`M0..M6` -> `C00:{M0,M1}`, `C01:{M0,M2,M3,M5}`, `C11:{M0,M2,M3,M4}`, `C10:{M0,M2,M3,M4,M6}`) with `newly_ready_quadrants`, `validate_topological_order`, and `validate_schedule`.
+- **`TileOpStep`**, **`TileInterleaveStats`**, **`SubCubicTileInterleaver`** (`crates/synop-dist/src/subcubic_comm.rs`): Contrasts `build_naive_schedule` (max idle gap `2` waves) against `build_interleaved_schedule` (adjacent two-tile interleaving reducing max idle wave gap to `<= 1` with at most 2 tiles live).
+- **`CommWarpDescriptor`**, **`CommOverlapTelemetry`**, **`DispatchedQuadrantCollective`**, **`SubCubicCommQueue`**, **`AllRanksQuadrantTiles`**, **`subcubic_tp_allreduce_overlapped_all_ranks`**, **`subcubic_tp_allreduce_overlapped`** (`crates/synop-dist/src/subcubic_comm.rs`): Bounded asynchronous communication queue dispatching completed output quadrants to `NcclCollectiveBackend` in overlap with remaining sub-GEMM waves.
+- **`DEFAULT_SW1_FLOP_FACTOR`**, **`DEFAULT_SW2_FLOP_FACTOR`**, **`SubCubicKvIwState`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): Exact `#[repr(u8)]` 4-state dynamic memory FSM (`LowKtFullIw = 0`, `HighKtFullIw = 1`, `LargeKtPartialIw = 2`, `FreeKtPartialIw = 3`) under `#![forbid(unsafe_code)]` and `INV-5` (zero Layer 6 imports).
+- **`dyadic_eviction_order`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): BFS binary-partition midpoint permutation (e.g., `8 -> [4, 2, 6, 1, 3, 5, 7, 0]`) maximizing GPU-resident layer spacing between CPU-evicted $I^W$ groups.
+- **`SubCubicRooflineParams`**, **`CubicFallbackReason`**, **`IwStreamDescriptor`**, **`SubCubicExecutionChoice`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): Deterministic roofline estimator (`rtx_a6000_ada`, `h100_pcie_gen5`, `blackwell_b200`) enforcing `SubCubicGpuCached`, `SubCubicCpuStreamed` (Prefill), or `CubicFallback` (`BelowDimensionThreshold` / `StreamExceedsComputeDecodeCutoff` / `HostBufferUnavailable`).
+- **`SubCubicKvControllerConfig`**, **`LayerGroupResidence`**, **`EvictionReceipt`**, **`SubCubicControllerTelemetry`**, **`SubCubicWeightKvController`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): Stateful HBM byte-conserving controller coupling `PagedKvPool` pressure (`on_kv_pool_pressure`, `on_kv_pool_freed`), dyadic eviction (`evict_next_group`), reverse-dyadic restoration (`restore_next_group`), per-layer execution planning (`plan_layer_execution`), and bounded 64-entry transition history.
+
+---
+
 ## Complete Verified Bibliography
 
 | # | Authors & Year | Paper Title | Venue / Identifier | Primary SynOP Crate & Objects |
@@ -725,3 +808,8 @@ Translating models directly across $D$ ML frameworks requires $O(D^2)$ brittle A
 | 67 | Yao, Gholami, Keutzer & Mahoney (2020) | *PyHessian: Neural Networks Through the Lens of the Hessian* | IEEE BigData 2020, `arXiv:1912.07145` | `synop-inspect`: `HessianSpectrumProbe`, `HessianSpectrumReport` |
 | 68 | Kornblith, Norouzi, Lee & Hinton (2019) | *Similarity of Neural Network Representations Revisited* | ICML 2019, `arXiv:1905.00414` | `synop-inspect`: `RepresentationSimilarityProbe` (Linear CKA) |
 | 69 | Martin & Mahoney (2021) | *Implicit Self-Regularization in Deep Neural Networks: Evidence from Random Matrix Theory and Implications for Learning* | JMLR 22(165), `arXiv:1810.01075` | `synop-inspect`: `ParamMatrixSpectralAnalyzer` (ESD / Hill $\hat{\alpha}$) |
+| 70 | Strassen (1969) | *Gaussian Elimination is not Optimal* | Numerische Mathematik 13(4):354–356 | `synop-compute`: `SubCubicRecursion`, `subcubic_matmul` |
+| 71 | Winograd (1971) | *On Multiplication of 2×2 Matrices* | Linear Algebra and its Applications 4(4):381–388 | `synop-compute`: 8-input / 7-product / 7-output `subcubic.rs` & `subcubic_sw.cu` |
+| 72 | Chen, Kerr, Cai, Kosaian, Wu, Ding & Xie (2024) | *EVT: Accelerating Deep Learning Training with Epilogue Visitor Tree* (+ NVIDIA CUTLASS 3.x CuTe) | ASPLOS '24, DOI `10.1145/3620666.3651369` | `synop-compute`: `CuteLayout`, `SwizzleAtom`, `TiledMmaAtom`, `MainloopSchedule`, `PrologueVisitor`, `EpilogueNode`, `EvtPlan`, `evt_matmul` |
+| 73 | Jangda (2026) | *SubCuber: Compiling Strassen-like Matrix Multiplication Algorithms to Fast CUDA Kernels* | PACMPL / PLDI 2026 | `synop-compute`: `SubCubicPlan`, `subcubic_sw.cu` ($\mathcal{K}_1 + 6\times\mathcal{K}_4$ fusion) |
+| 74 | Jangda (2026) | *SubCubic-LLM: Faster Inference and Training of Large Language Models using Strassen-like Matrix Multiplication Algorithms* | `arXiv:2612.40290` | `synop-compute`, `synop-dist`, `synop-serve`: `SubCubicPermutationPlan`, `PrecomputedWeightInputSums`, `subcubic_matmul_swiglu_fused`, `SwOutputDependencyGraph`, `SubCubicTileInterleaver`, `SubCubicCommQueue`, `SubCubicWeightKvController`, `dyadic_eviction_order` |

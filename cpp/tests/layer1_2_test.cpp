@@ -540,6 +540,150 @@ int main() {
         assert(!bad_enc && bad_enc.error().code == SYNOP_ERR_INVALID_ARG);
     }
 
+    // 1d. CuTe Swizzle, Composable EVT Matmul & SubCubic-LLM (arXiv:2612.40290)
+    {
+        // 1) CuTe SwizzleAtom exact involution & invalid-param guard
+        auto bad_swz = synop::compute::cute_swizzle_offset(3u, 3u, 2u, 19u);
+        assert(!bad_swz && bad_swz.error().code == SYNOP_ERR_INVALID_ARG);
+        for (size_t off = 0; off < 128; ++off) {
+            auto s1 = synop::compute::cute_swizzle_offset(3u, 3u, 3u, off);
+            assert(s1);
+            auto s2 = synop::compute::cute_swizzle_offset(3u, 3u, 3u, s1.value());
+            assert(s2 && s2.value() == off);
+        }
+
+        // 2) SubCubic plan selection (Cubic, SW1, SW2 + FP8 BF16 preservation)
+        auto p_cubic = synop::compute::subcubic_select_plan(64, 512, 512);
+        assert(p_cubic && p_cubic.value().recursion_mode == 0u && p_cubic.value().sub_gemm_count == 1u);
+        assert(std::fabs(p_cubic.value().theoretical_flop_ratio - 1.0) < 1e-12);
+
+        auto p_sw1 = synop::compute::subcubic_select_plan(512, 1024, 512);
+        assert(p_sw1 && p_sw1.value().recursion_mode == 1u && p_sw1.value().sub_gemm_count == 7u);
+        assert(p_sw1.value().k1_kernel_count == 1u && p_sw1.value().k4_kernel_count == 6u);
+        assert(std::fabs(p_sw1.value().theoretical_flop_ratio - 0.875) < 1e-12);
+
+        auto fp8_cfg = synop::compute::default_subcubic_config();
+        fp8_cfg.precision_mode = SYNOP_SUBCUBIC_PRECISION_FP8_E4M3_BF16_OUT;
+        fp8_cfg.enable_permutation = 1u;
+        auto p_sw2 = synop::compute::subcubic_select_plan(2048, 2048, 2048, fp8_cfg);
+        assert(p_sw2 && p_sw2.value().recursion_mode == 2u && p_sw2.value().sub_gemm_count == 49u);
+        assert(p_sw2.value().k1_kernel_count == 8u && p_sw2.value().k4_kernel_count == 48u);
+        assert(std::fabs(p_sw2.value().theoretical_flop_ratio - 0.765625) < 1e-12);
+        assert(p_sw2.value().preserves_bf16_output == 1u);
+
+        auto bad_plan = synop::compute::subcubic_select_plan(0, 64, 64);
+        assert(!bad_plan && bad_plan.error().code == SYNOP_ERR_INVALID_ARG);
+
+        // 3) EVT Matmul: alpha * AB + beta * residual + bias -> SiLU, plus SwiGluInterleaved
+        const size_t em = 15, ek = 13, en = 12;
+        std::vector<float> ea(em * ek), eb(ek * en), ebias(en), eres(em * en);
+        for (size_t i = 0; i < ea.size(); ++i) ea[i] = 0.25f * std::sin(static_cast<float>(i) * 0.31f);
+        for (size_t i = 0; i < eb.size(); ++i) eb[i] = 0.25f * std::cos(static_cast<float>(i) * 0.19f);
+        for (size_t i = 0; i < ebias.size(); ++i) ebias[i] = 0.1f * static_cast<float>(i) - 0.5f;
+        for (size_t i = 0; i < eres.size(); ++i) eres[i] = 0.2f * std::sin(static_cast<float>(i) * 0.13f);
+
+        const int64_t dims_ea[2] = {static_cast<int64_t>(em), static_cast<int64_t>(ek)};
+        const int64_t dims_eb[2] = {static_cast<int64_t>(ek), static_cast<int64_t>(en)};
+        const int64_t dims_ebias[1] = {static_cast<int64_t>(en)};
+        const int64_t dims_eres[2] = {static_cast<int64_t>(em), static_cast<int64_t>(en)};
+
+        auto tea = synop::Tensor::from_f32_finite(ea, dims_ea);
+        auto teb = synop::Tensor::from_f32_finite(eb, dims_eb);
+        auto tebias = synop::Tensor::from_f32_finite(ebias, dims_ebias);
+        auto teres = synop::Tensor::from_f32_finite(eres, dims_eres);
+        assert(tea && teb && tebias && teres);
+
+        auto ref_mm = tea.value().matmul(teb.value(), false);
+        assert(ref_mm);
+        auto ref_mm_v = ref_mm.value().to_vec_f32();
+        assert(ref_mm_v);
+
+        auto evt_silu = synop::compute::evt_matmul(
+            tea.value(), teb.value(), false, &tebias.value(), &teres.value(),
+            0.75f, 1.25f, synop::compute::EvtActivationKind::Silu, false
+        );
+        assert(evt_silu);
+        auto evt_silu_v = evt_silu.value().to_vec_f32();
+        assert(evt_silu_v && evt_silu_v.value().size() == em * en);
+        for (size_t i = 0; i < em; ++i) {
+            for (size_t j = 0; j < en; ++j) {
+                const size_t idx = i * en + j;
+                const float x = 0.75f * ref_mm_v.value()[idx] + 1.25f * eres[idx] + ebias[j];
+                const float want = x / (1.0f + std::exp(-x));
+                assert(std::fabs(evt_silu_v.value()[idx] - want) < 1e-5f);
+            }
+        }
+
+        auto evt_sw = synop::compute::evt_matmul(
+            tea.value(), teb.value(), false, nullptr, nullptr,
+            1.0f, 0.0f, synop::compute::EvtActivationKind::SwiGluInterleaved, false
+        );
+        assert(evt_sw);
+        auto evt_sw_v = evt_sw.value().to_vec_f32();
+        assert(evt_sw_v && evt_sw_v.value().size() == em * (en / 2));
+        for (size_t i = 0; i < em; ++i) {
+            for (size_t j = 0; j < en / 2; ++j) {
+                const float up = ref_mm_v.value()[i * en + 2 * j];
+                const float gate = ref_mm_v.value()[i * en + 2 * j + 1];
+                const float want = (gate / (1.0f + std::exp(-gate))) * up;
+                assert(std::fabs(evt_sw_v.value()[i * (en / 2) + j] - want) < 1e-5f);
+            }
+        }
+
+        // 4) SubCubic Matmul (SW1 + SW2 with permutation) exact FP32 parity
+        auto sw1_cfg = synop::compute::default_subcubic_config();
+        sw1_cfg.recursion_mode = SYNOP_SUBCUBIC_RECURSION_SW1;
+        sw1_cfg.enable_permutation = 1u;
+        auto sc1 = synop::compute::subcubic_matmul(tea.value(), teb.value(), sw1_cfg);
+        assert(sc1);
+        auto sc1_v = sc1.value().to_vec_f32();
+        assert(sc1_v);
+        for (size_t i = 0; i < ref_mm_v.value().size(); ++i) {
+            assert(std::fabs(sc1_v.value()[i] - ref_mm_v.value()[i]) < 1e-4f);
+        }
+
+        auto sw2_cfg = sw1_cfg;
+        sw2_cfg.recursion_mode = SYNOP_SUBCUBIC_RECURSION_SW2;
+        auto sc2 = synop::compute::subcubic_matmul(tea.value(), teb.value(), sw2_cfg);
+        assert(sc2);
+        auto sc2_v = sc2.value().to_vec_f32();
+        assert(sc2_v);
+        for (size_t i = 0; i < ref_mm_v.value().size(); ++i) {
+            assert(std::fabs(sc2_v.value()[i] - ref_mm_v.value()[i]) < 1e-4f);
+        }
+
+        // 5) SubCubic Fused SwiGLU parity vs silu(x @ w_gate) * (x @ w_up)
+        const size_t d_ff = 9;
+        std::vector<float> wup(ek * d_ff), wgate(ek * d_ff);
+        for (size_t i = 0; i < wup.size(); ++i) {
+            wup[i] = 0.3f * std::sin(static_cast<float>(i) * 0.27f);
+            wgate[i] = 0.3f * std::cos(static_cast<float>(i) * 0.37f);
+        }
+        const int64_t dims_w[2] = {static_cast<int64_t>(ek), static_cast<int64_t>(d_ff)};
+        auto t_wup = synop::Tensor::from_f32_finite(wup, dims_w);
+        auto t_wgate = synop::Tensor::from_f32_finite(wgate, dims_w);
+        assert(t_wup && t_wgate);
+
+        auto fused = synop::compute::subcubic_matmul_swiglu_fused(
+            tea.value(), t_wup.value(), t_wgate.value(), sw1_cfg
+        );
+        assert(fused);
+        auto fused_v = fused.value().to_vec_f32();
+        assert(fused_v && fused_v.value().size() == em * d_ff);
+
+        auto ref_up = tea.value().matmul(t_wup.value(), false);
+        auto ref_gate = tea.value().matmul(t_wgate.value(), false);
+        assert(ref_up && ref_gate);
+        auto ref_up_v = ref_up.value().to_vec_f32();
+        auto ref_gate_v = ref_gate.value().to_vec_f32();
+        assert(ref_up_v && ref_gate_v);
+        for (size_t i = 0; i < em * d_ff; ++i) {
+            const float g = ref_gate_v.value()[i];
+            const float want = (g / (1.0f + std::exp(-g))) * ref_up_v.value()[i];
+            assert(std::fabs(fused_v.value()[i] - want) < 1e-4f);
+        }
+    }
+
     // 2. Layer 1.5: synop-dist
     const uint32_t mshape[1] = {2};
     const std::string_view mnames[1] = {"tp"};

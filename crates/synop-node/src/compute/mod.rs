@@ -12,6 +12,7 @@ mod optimizers_catalog;
 mod quant_fp8_fused;
 mod hybrid_loop_ops;
 mod multimodal_frontier;
+mod cutlass_evt_subcubic;
 
 pub use core_ops::{
     NativeGenerator, compute_promote_dtypes, compute_resolve_flash_attn_version,
@@ -120,4 +121,8 @@ pub use multimodal_frontier::{
     compute_svg2_semantic_block_sparse_attn, compute_sage_smooth_quant_attn,
     compute_tdt_transducer_forward_loss, compute_tdt_greedy_decode,
     compute_fast_dct_action_encode, compute_fast_dct_action_decode,
+};
+pub use cutlass_evt_subcubic::{
+    SubCubicPlanInfo, compute_cute_swizzle_offset, compute_evt_matmul,
+    compute_subcubic_select_plan, compute_subcubic_matmul, compute_subcubic_matmul_swiglu_fused,
 };

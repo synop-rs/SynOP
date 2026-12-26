@@ -1,6 +1,6 @@
 # SynOP — Complete AI Reference (`llms-full.txt`)
 
-Generated UTC: 2026-12-26T10:23:40Z | Workspace Crates: 22 | C99 FFI Symbols: 1857 | PODs: 193 | Core Ops: 63 | Live RL Trainers: 31
+Generated UTC: 2026-12-26T11:51:33Z | Workspace Crates: 22 | C99 FFI Symbols: 1863 | PODs: 195 | Core Ops: 63 | Live RL Trainers: 31
 
 ## 22-Crate Workspace Inventory
 - `synop` (.): Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework | internal_deps=[synop-3d, synop-audio, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-math, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
@@ -1180,6 +1180,7 @@ Layer 1 (`synop-compute::quant_linear_ops` and `synop-compute::kernels::fused_de
 | **Native `FP8` Scaled Linear** | `cuda_fp8_scaled_linear` / `cpu_fp8_scaled_linear` (`synop_compute_quantize_fp8_e4m3`, `synop_compute_fp8_scaled_linear`) | On SM89+ (`M >= 16`, `N % 16 == 0`, `K % 16 == 0`), executes zero-host-sync GPU absmax + padded `F8E4M3FN` quantization → `cuBLASLt` FP8 Tensor Core GEMM → fused per-channel scale + bias epilogue (`synop_fp8_epilogue_typed`). On decode (`K % 16 == 0`, `F32`/`BF16`, 16B-aligned), runs `uint4` 16-byte vectorized `synop_fp8_warp_gemv_vec16` (`M == 1`) or `TILE_M = 4` `synop_fp8_warp_gemv_vec16_tile4` (`M >= 2`). |
 | **Fused Decode Micro-Ops** | `fused_residual_rmsnorm`, `fused_silu_mul` (`synop_compute_fused_residual_rmsnorm`, `synop_compute_fused_silu_mul`) | Single-launch kernels for `F32`/`BF16`/`F16`: `fused_residual_rmsnorm` computes and returns both `new_residual = residual + delta` and RMS-normalized output in one pass; `fused_silu_mul` fuses `silu(gate) * up` with zero intermediate materialization. |
 | **Hybrid-Loop & Recurrent Primitives** | `gated_deltaproduct_recurrence`, `adaln_rmsnorm`, `adaptive_delta_state_update` (`synop_compute_gated_deltaproduct_recurrence`, `synop_compute_adaln_rmsnorm`, `synop_compute_adaptive_delta_state_update`) | CPU + fused CUDA NVRTC dense `F32` kernels for recurrent-depth and hybrid sequence backbones: rank-$n_h$ generalized Householder DeltaProduct recurrence with `allow_neg_eigval` and GVA (`H_v % H_k == 0`), AdaLN-modulated RMSNorm `(rmsnorm(x) * weight) * (1 + scale) + shift`, and gated loop-seam interpolation `state + sigmoid(gate) * softplus(alpha) * (proposal - state)`. See [Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md). |
+| **Native CUTLASS 3.x (CuTe + PVT/EVT) & SubCubic-LLM** | `CuteLayout`, `SwizzleAtom`, `TiledMmaAtom`, `MainloopSchedule`, `EvtPlan`, `evt_matmul`, `SubCubicPlan`, `SubCubicPermutationPlan`, `PrecomputedWeightInputSums`, `subcubic_matmul`, `subcubic_matmul_swiglu_fused` (`synop_cute_swizzle_offset`, `synop_evt_matmul`, `synop_subcubic_*`) | Pure-Rust CuTe layout/swizzle algebra (exact involution `s_shift >= b_bits`), bounded composable PVT/EVT visitor trees (`MAX_EVT_DEPTH = 32`), and **SubCubic-LLM** (`arXiv:2612.40290`) Strassen–Winograd $\mathcal{K}_1 + 6\times\mathcal{K}_4$ fusion ($0.875\times$ SW1 / $0.765625\times$ SW2 FLOPs), outlier-balanced BF16/FP8/FP4 permutation with BF16 output preservation, column-interleaved SwiGLU warp-shuffle fusion (`subcubic_sw.cu`), and L1.5 `SubCubicTileInterleaver` + `SubCubicCommQueue` TP `AllReduce` overlap. See [Native CUTLASS 3.x Engine (CuTe + PVT/EVT) & SubCubic-LLM](../concepts/cutlass-cute-evt-and-subcubic-llm.md). |
 
 ---
 
@@ -1586,6 +1587,16 @@ Under strict `INV-5` isolation (zero training loops, zero optimizers, zero model
 - **Asynchronous Dual-System Robotics & RTC Runtime (`AsyncDualSystemCoordinator`)**: Decouples low-frequency System 2 VLM planning (`System2LatentPlan` epoch & `max_stale_ms` deadline checks) from high-frequency 50–200 Hz System 1 action chunking (`RtcChunkConfig`, `DualSystemTickOutput`), enforcing `GATE-07` `F32` CoW safety bounds (`ActionSafetySpec`: joint limits, max slew-rate delta, and NaN e-stop) with `DualSystemTelemetry`.
 
 See the dedicated concept guide: [Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](../concepts/multimodal-looped-diffusion-and-physical-ai.md).
+
+### SubCubic-LLM Dynamic KV ↔ Weight Input-Sum ($I^W$) Controller (`synop-serve::exec::subcubic_kv`)
+
+Under strict `#![forbid(unsafe_code)]` and `INV-5` (zero Layer 6 training imports), `synop-serve::exec::subcubic_kv` coordinates GPU HBM capacity between `PagedKvPool` pages ($K_t$) and cached Strassen–Winograd weight input-sum groups ($I^W$):
+
+- **4-State Dynamic Memory FSM (`SubCubicKvIwState`)**: Transitions deterministically across `LowKtFullIw` → `HighKtFullIw` → `LargeKtPartialIw` → `FreeKtPartialIw` with configurable high/low watermark hysteresis (`SubCubicKvControllerConfig`), exact HBM byte conservation, and a bounded 64-entry transition history ring.
+- **Dyadic Eviction & Reverse-Dyadic Restore (`dyadic_eviction_order`)**: Evicts $T_G$-layer groups in BFS binary-partition midpoint order (e.g., `8 -> [4, 2, 6, 1, 3, 5, 7, 0]`) so CPU-evicted groups remain maximally spaced across GPU-resident layers, hiding PCIe H2D streaming latency during compute-bound Prefill.
+- **Roofline Decode Cubic Cut-Off (`SubCubicRooflineParams` & `SubCubicExecutionChoice`)**: Built-in hardware profiles (`rtx_a6000_ada`, `h100_pcie_gen5`, `blackwell_b200`) compare $T_{\text{stream}}(I^W)$ against $T_{\text{compute}}(\text{S-W})$ and immediately return `CubicFallback` (`BelowDimensionThreshold` or `StreamExceedsComputeDecodeCutoff`) during latency-sensitive Decode.
+
+See the dedicated concept guide: [Native CUTLASS 3.x Engine (CuTe + PVT/EVT) & SubCubic-LLM](../concepts/cutlass-cute-evt-and-subcubic-llm.md).
 
 ---
 
@@ -3062,9 +3073,9 @@ SOURCE: docs/guides/08-polyglot-interop-and-engines.md — 08. Polyglot Interop 
 
 # 08 — Polyglot Native Interop & Game / Mobile Engines
 
-- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, **31 live post-training/RL trainers**, 6-domain multimodal/looped-diffusion/ASR/video/physical-AI primitives, calibrated decisions, looped-model/DLoop primitives, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one zero-dependency native core.
+- **Goal** | Run SynOP's pure-Rust compute, native CUTLASS 3.x (CuTe + PVT/EVT) & SubCubic-LLM (`arXiv:2612.40290`), safety, diagnostics, **31 live post-training/RL trainers**, 6-domain multimodal/looped-diffusion/ASR/video/physical-AI primitives, calibrated decisions, looped-model/DLoop primitives, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one zero-dependency native core.
 - **Order** | Understand the 7-language zero-dependency ABI firewall -> verify the zero-dependency matrix -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 7-gate polyglot CI suite.
-- **Guarantee** | 20 `ZERO_EXT` core crates, 0 NumPy, 0 runtime npm packages, 0 external C/C++ libs, 0 NuGet packages, 0 runtime JARs, 0 external Go modules, **1,857** C99 symbols, **193** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
+- **Guarantee** | 20 `ZERO_EXT` core crates, 0 NumPy, 0 runtime npm packages, 0 external C/C++ libs, 0 NuGet packages, 0 runtime JARs, 0 external Go modules, **1,863** C99 symbols, **195** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
 
 ## 1. 7-Language Zero-Dependency Polyglot ABI Topology
 
@@ -3078,7 +3089,7 @@ flowchart LR
         DIRECT["Direct Rust Crate API<br/>0 External Crates"]:::safe
         PYB["PyO3 0.23 + maturin<br/>0 NumPy / 0 Torch"]
         NAPIB["Pure C Node-API v9<br/>0 Runtime npm Deps"]
-        FFIB["libsynop_ffi (C99 ABI)<br/>1,857 Symbols · 193 PODs<br/>PanicFirewall 1032B TLS"]:::safe
+        FFIB["libsynop_ffi (C99 ABI)<br/>1,863 Symbols · 195 PODs<br/>PanicFirewall 1032B TLS"]:::safe
     end
 
     subgraph HOSTS["7 Zero-Dependency Host Languages"]
@@ -3120,13 +3131,13 @@ flowchart LR
 Every C99 entry point in `crates/synop-ffi` enforces three hard ABI contracts so game editors, JVMs, Go servers, and mobile sandboxes never crash across the native boundary.
 
 #### [ZERO-PANIC] `PanicFirewall` (`firewall.rs`)
-All 1,857 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
+All 1,863 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
 
 #### [DLCLOSE-SAFE] 1032B `!needs_drop` TLS `ErrorSlot`
 Error details live in a `#[repr(C)]` `Copy` struct (`code: u32`, `len: u32`, `msg: [u8; 1024]`) with no TLS destructor—safe for UE5 hot-reload and Unity Editor domain reload via `dlclose`/`FreeLibrary`.
 
-#### [4-LAYER LOCK] 193 Size-Verified PODs
-Every `#[repr(C)]` POD is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), and Java 23 Panama (`MemoryLayout.byteSize`), and consumed directly by Go cgo via `cpp/include/synop/synop_c*.h`.
+#### [4-LAYER LOCK] 195 Size-Verified PODs
+Every `#[repr(C)]` POD (including `SynopSubCubicConfig` 40B and `SynopSubCubicPlanResult` 32B) is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), Java 23 Panama (`MemoryLayout.byteSize`), and Go (`unsafe.Sizeof`) via `cpp/include/synop/synop_c*.h`.
 
 ### Zero-Dependency Verification Matrix Across All 7 Host Languages
 
@@ -3135,7 +3146,7 @@ Every host binding is verified directly from its build manifest to require **zer
 | Host Language | Manifest / Source of Truth | External Runtime Dependencies | Native Transport & Safety Contract | Runnable Example |
 | :--- | :--- | :---: | :--- | :--- |
 | **Rust 1.85+** | `Cargo.toml` + `crates/*/Cargo.toml` | **0 (`ZERO_EXT` across 20 core/FFI/xtask crates)** | Direct Rust API (`pyo3` optional only under `--features python`) | [`examples/looped_quant_decision_dloop.rs`](https://github.com/synop-rs/SynOP/blob/main/examples/looped_quant_decision_dloop.rs) |
-| **Python 3.11+** | `pyproject.toml` | **0 (0 NumPy · 0 PyTorch · 0 SciPy)** | `PyO3 0.23` + `maturin`; 33-DType `tolist()` to built-in `list` | [`examples/python/multimodal_6domains_quickstart.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/multimodal_6domains_quickstart.py) · [`05_quant_decision_looped_dloop.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/05_quant_decision_looped_dloop.py) |
+| **Python 3.11+** | `pyproject.toml` | **0 (0 NumPy · 0 PyTorch · 0 SciPy)** | `PyO3 0.23` + `maturin`; 33-DType `tolist()` to built-in `list` | [`cutlass_evt_subcubic_quickstart.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/cutlass_evt_subcubic_quickstart.py) · [`multimodal_6domains_quickstart.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/multimodal_6domains_quickstart.py) · [`05_quant_decision_looped_dloop.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/05_quant_decision_looped_dloop.py) |
 | **TypeScript / Node 20+** | `ts/package.json` | **0 runtime `dependencies`** | Pure C Node-API v9 (`synop_node.node`), TC39 `using`, zero V8 headers | [`examples/typescript/looped_decision_dloop.ts`](https://github.com/synop-rs/SynOP/blob/main/examples/typescript/looped_decision_dloop.ts) |
 | **C99 & C++20** | `cpp/CMakeLists.txt` | **0 external C/C++ libs** (`libsynop_ffi` + `-lm` only) | Pure ISO C99 (`-pedantic`) + header-only C++20 (`-fno-exceptions -fno-rtti`) | [`examples/cpp/c99_quickstart.c`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/c99_quickstart.c) · [`cpp20_quant_decision_dloop.cpp`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/cpp20_quant_decision_dloop.cpp) |
 | **C# / .NET 8 / Unity** | `csharp/src/SynOP/SynOP.csproj` | **0 NuGet packages** | `netstandard2.1;net8.0` P/Invoke, `Span<T>`, `IDisposable`, IL2CPP `__Internal` | [`examples/csharp/Program.cs`](https://github.com/synop-rs/SynOP/blob/main/examples/csharp/Program.cs) |
@@ -4134,6 +4145,221 @@ Core `SynOP` provides **orthogonal, model-agnostic serving primitives** (`FlashA
 - **Official HF `transformers 5.27.1` Baseline (`cuda:1`, BF16)**: `17.2 tok/s` (`prefill cos = 0.999834`, exact Top-1 match).
 - **Batched-2 1-Step MTP Speculative Decode**: `lossless=True`, **`83.3%` acceptance (`10/12`)**, `21.6 tok/s`.
 - **2-bit Note**: `paged+tq2_qjl` delivered `5.95×` compression and `36.3 tok/s` (`cos=0.95527`, `2/24` greedy token divergence on the test prompt); all 3-bit and 4-bit modes matched **`24/24`**.
+
+==============================================================================
+SOURCE: docs/concepts/cutlass-cute-evt-and-subcubic-llm.md — Native CUTLASS 3.x Engine (CuTe + PVT/EVT) & SubCubic-LLM
+==============================================================================
+
+# Native CUTLASS 3.x Engine (CuTe + PVT/EVT) & SubCubic-LLM (`arXiv:2612.40290`)
+
+- **Goal** | Provide a pure-Rust, zero-external-crate CUTLASS 3.x linear-algebra engine (`CuteLayout` + `SwizzleAtom` + `TiledMmaAtom` + `MainloopSchedule` + Composable PVT/EVT Visitor Tree + NVRTC CUDA PTX) powering **SubCubic-LLM** (`arXiv:2612.40290`) Strassen–Winograd matrix multiplication across L1 compute, L1.5 Tensor Parallelism, and L5 pure-inference serving.
+- **4 Algorithmic & Systems Pillars** | (1) Exact 8-input / 7-product / 7-output Strassen–Winograd algebra ($7/8 = 0.875\times$ FLOPs at Level 1; $49/64 = 0.765625\times$ at Level 2) with outlier-balanced BF16/FP8/FP4 permutation and BF16 output preservation; (2) $\mathcal{K}_1 + 6\times\mathcal{K}_4$ EVT kernel fusion and column-interleaved SwiGLU; (3) `SwOutputDependencyGraph` adjacent-tile interleaving ($\le 1$ idle wave vs. 2) and overlapped TP `AllReduce` (`SubCubicCommQueue`); (4) `PrecomputedWeightInputSums` ($I^W$), 4-state `SubCubicKvIwState` KV↔$I^W$ FSM, dyadic eviction order, roofline Decode Cubic Cut-Off, and looped-model weight amortization.
+- **Strict Boundaries & 7-Language Parity** | Zero third-party Rust crates (`ZERO_EXT`), `#![forbid(unsafe_code)]` across L1.5/L5/public Rust APIs, zero Layer 6 imports in `synop-serve` (`INV-5`), and full native parity across **7 host languages** via **6 Pure C99 FFI symbols** and **2 fixed-layout PODs** (`SynopSubCubicConfig` 40B, `SynopSubCubicPlanResult` 32B).
+
+---
+
+## 1. Cross-Layer Architecture (`L1` → `L1.5` → `L5` → External `SynOP-Serve`)
+
+SynOP implements the CUTLASS 3.x layout/epilogue algebra and SubCubic-LLM execution stack natively across three acyclic core crates plus the Pure C99 ABI boundary, keeping model-specific serving loops strictly outside core crates under `INV-5`.
+
+```mermaid
+flowchart TD
+    subgraph L1["L1 synop-compute (Native CUTLASS 3.x Engine & SubCubic Algebra)"]
+        CUTE["cute.rs: CuteLayout | SwizzleAtom | TiledMmaAtom | MainloopSchedule | quadrant_views_2x2"]:::teal
+        EVT["evt.rs: PrologueVisitor (PVT) | EpilogueNode (EVT) | EvtPlan | evt_matmul"]:::teal
+        SW["subcubic.rs: SubCubicPlan | SubCubicPermutationPlan | PrecomputedWeightInputSums | subcubic_matmul | subcubic_matmul_swiglu_fused"]:::copper
+        CU["kernels/shaders/subcubic_sw.cu: K1 Input Sums | W Input Sums | K4 Output Combine + SwiGLU | EVT Tiled GEMM (NVRTC PTX)"]:::slate
+        CUTE --> EVT
+        EVT --> SW
+        SW --> CU
+    end
+
+    subgraph L15["L1.5 synop-dist (TP Communication-Compute Overlap)"]
+        DEP["SwOutputDependencyGraph: 7 Sub-Products M0..M6 to 4 Quadrants C00..C11"]:::teal
+        INTL["SubCubicTileInterleaver: Adjacent-Tile Wave Interleaving (max idle wave <= 1)"]:::teal
+        COMMQ["SubCubicCommQueue & subcubic_tp_allreduce_overlapped: CommWarpDescriptor -> NcclCollectiveBackend"]:::copper
+        DEP --> INTL
+        INTL --> COMMQ
+    end
+
+    subgraph L5["L5 synop-serve (Pure-Inference KV <-> Iw Co-Management, INV-5 Zero Training)"]
+        FSM["SubCubicWeightKvController: 4-State SubCubicKvIwState FSM + PagedKvPool Integration"]:::copper
+        DYAD["dyadic_eviction_order: BFS Midpoint Layer-Group Eviction & Reverse-Dyadic Restore"]:::teal
+        ROOF["SubCubicRooflineParams: Ada / H100 / B200 Ridge Point & Decode Cubic Cut-Off"]:::slate
+        DYAD --> FSM
+        ROOF --> FSM
+    end
+
+    subgraph ABI["Interop (synop-ffi, 6 Pure C99 Symbols, 2 Fixed-Layout PODs)"]
+        FFI["synop_cute_swizzle_offset | synop_evt_matmul | synop_subcubic_select_plan | synop_subcubic_matmul | synop_subcubic_matmul_swiglu_fused | synop_subcubic_dyadic_eviction_order"]:::safe
+    end
+
+    subgraph EXT["External SynOP-Serve (INV-5 One-Way Boundary)"]
+        SERVE["External LLM / Looped / Mobius Engines (Consumes L1/L1.5/L5 Public APIs Only)"]:::warn
+    end
+
+    SW --> DEP
+    SW --> FSM
+    COMMQ --> FFI
+    FSM --> FFI
+    FSM -.->|"INV-5 Public API Only"| SERVE
+```
+
+---
+
+## 2. Native CUTLASS 3.x Three-Pillar Engine (`cute.rs`, `evt.rs`, `subcubic_sw.cu`)
+
+Inspired by **NVIDIA CUTLASS 3.x** (CuTe layout algebra and Chen et al., ASPLOS '24 Epilogue Visitor Trees), SynOP replaces ad-hoc stride math and hardcoded GEMM post-ops with three orthogonal, composable primitives inside `crates/synop-compute/src/`.
+
+### 2.1 CuTe Layout Algebra, Bank-Conflict-Free Swizzle & Collective Mainloop (`cute.rs`)
+
+- **`CuteLayout`**: Represents hierarchical tensor mappings as paired `(shape, stride)` tuples with exact coordinate algebra: `coord_to_offset`, `linear_to_coord`, `linear_to_offset`, `coalesce` (merges contiguous modes), `complement` (constructs orthogonal stride-covering layouts), `composition` ($A \circ B$), and `logical_divide` (hierarchical tiling).
+- **`quadrant_views_2x2` & `CuteQuadrantSlice` (`QuadrantId::{Q00, Q01, Q10, Q11}`)**: Zero-copy logical $2\times 2$ block partitioning over any dense matrix `[rows, cols]`, recording odd-dimension padding requirements (`needs_padding()`) without physically copying quadrants up front.
+- **`SwizzleAtom(B, M, S)`**: Computes the exact bit-XOR shared-memory bank swizzle:
+  $$\mathrm{Swizzle}(B, M, S)(x) = x \oplus \left(\left(\frac{x}{2^{M+S}} \bmod 2^B\right) \cdot 2^M\right)$$
+  Enforcing $S \ge B$ guarantees an exact mathematical **involution** ($\mathrm{Swizzle}(\mathrm{Swizzle}(x)) = x$) so shared-memory writes and reads cancel cleanly without storing inverse tables. Built-in presets cover `smem_bank_conflict_free_f16()` (`<3,3,3>`), `smem_bank_conflict_free_fp8()` (`<3,4,3>`), and `smem_bank_conflict_free_f32()` (`<3,2,3>`).
+- **`TiledMmaAtom` & `MainloopSchedule`**: Maps live Layer 0 `GpuArchProfile` targets cleanly onto architecture-specific Tensor Core atoms and collective mainloop pipelines:
+
+| Target Architecture | `TiledMmaAtom` (`tile_mnk`) | `MainloopSchedule` |
+| :--- | :--- | :--- |
+| **Ampere (`SM80`)** | `Sm80Mma16x8x16F16` `(16, 8, 16)` | `MultiStageCpAsync { stages }` |
+| **Ada Lovelace (`SM89`)** | `Sm89Fp8Mma16x8x32` `(16, 8, 32)` | `MultiStageCpAsync { stages }` |
+| **Hopper (`SM90`)** | `Sm90Wgmma64x128x16` `(64, 128, 16)` | `WarpSpecializedTmaWgmma { producer_warps, consumer_warps, comm_warps }` |
+| **Blackwell DC (`SM100`)** | `Sm100Tcgen05Mma128x256` `(128, 256, 32)` | `Tcgen05Tmem { comm_warps }` |
+| **Blackwell WS (`SM120`)** | `Sm120BlockScaledFp4Mma` `(16, 8, 64)` | `BlockScaledMma { comm_warps }` |
+| **Parallel CPU** | `CpuAvx2Fma8x8` `(8, 8, 1)` | `CpuTiled { tile_m, tile_n, tile_k }` |
+
+### 2.2 Composable PVT / EVT Visitor Tree (`evt.rs`)
+
+`evt.rs` implements a validated, bounded-depth (`MAX_EVT_DEPTH = 32`) visitor DAG that fuses input preprocessing (Prologue Visitor Tree) and accumulator post-processing (Epilogue Visitor Tree) into a single GEMM pass—eliminating intermediate HBM round-trips (`EvtPlan::eliminated_hbm_roundtrips()`):
+
+- **`PrologueVisitor` (PVT)**: `Identity`, `RowColPermute { row_perm, col_perm }`, `ScaleAndBias { scale, bias }`, `DequantFp8E4m3ToBf16 { scale }`, and `SubCubicInputSumPrep { linear_weights: [i8; 4] }`.
+- **`EpilogueNode` (EVT)**: Composable algebraic tree over `AccumLoad`, `AuxLoad { slot }`, `RowBiasBroadcast { slot }`, `ScalarConst(f32)`, `Add`, `Sub`, `Mul`, `LinearComb { alpha, beta, left, right }`, `Relu`, `Gelu`, `Silu`, `SwiGluInterleaved`, `QuantizeFp8E4m3 { inv_scale, inner }`, and `RoundBf16`.
+- **`EvtPlan` & `evt_matmul`**: Validates tree depth, auxiliary tensor slot bounds, and even-column invariants for `SwiGluInterleaved`; emits inline CUDA expressions (`emit_cuda_epilogue_expr`) and executes identically across CPU and CUDA NVRTC (`synop_evt_tiled_gemm_f32`).
+
+### 2.3 NVRTC CUDA PTX Shader Suite (`kernels/shaders/subcubic_sw.cu`)
+
+Zero static CUDA SDK linkage (`GATE-03`): four runtime-compiled `extern "C" __global__` kernels execute all native CUDA paths via `kernels/subcubic_cuda.rs`:
+1. `synop_subcubic_k1_input_sums_f32`: Single-pass fused quadrant read + Winograd $S_0 \dots S_3$ + optional row/K permutation + BF16/FP8/FP4 quantization.
+2. `synop_subcubic_w_input_sums_f32`: Single-pass weight quadrant + $T_0 \dots T_3$ precomputation for `PrecomputedWeightInputSums`.
+3. `synop_subcubic_k4_output_combine_evt_f32`: Fuses the 7 Winograd output sums $U_1 \dots U_7 \to C_{00} \dots C_{11}$ with CuTe `SwizzleAtom` SMEM staging, ReLU/GeLU/SiLU, BF16 rounding, and register-level `SwiGluInterleaved`.
+4. `synop_evt_tiled_gemm_f32`: `16×16` `Swizzle<2,2,2>` SMEM tiled GEMM + fused bias/residual/activation + warp-shuffle (`__shfl_xor_sync`) `SwiGluInterleaved` + BF16/FP8 output quantization.
+
+---
+
+## 3. SubCubic-LLM Four Pillars (`arXiv:2612.40290`)
+
+### 3.1 Pillar 1: Exact Strassen–Winograd Algebra & Low-Precision Error Control (`subcubic.rs`)
+
+Standard cubic GEMM of $A \in \mathbb{R}^{M \times K}$ and $B \in \mathbb{R}^{K \times N}$ requires $8$ half-size sub-multiplications (2 FLOPs per MAC: $2MNK$). Partitioning $A, B, C$ into $2\times 2$ quadrants via `quadrant_views_2x2`, **Winograd's 15-addition variant** (Winograd 1971, building on Strassen 1969) computes $C = AB$ with **8 input additions/subtractions, 7 sub-GEMMs, and 7 output additions/subtractions**:
+
+$$
+\begin{aligned}
+S_0 &= A_{10} + A_{11}, & S_1 &= S_0 - A_{00}, & S_2 &= A_{00} - A_{10}, & S_3 &= A_{01} - S_1 \\
+T_0 &= B_{01} - B_{00}, & T_1 &= B_{11} - T_0, & T_2 &= B_{11} - B_{01}, & T_3 &= B_{10} - T_1
+\end{aligned}
+$$
+
+$$
+\begin{aligned}
+M_0 &= A_{00} B_{00}, & M_1 &= A_{01} B_{10}, & M_2 &= S_0 T_0, & M_3 &= S_1 T_1, \\
+M_4 &= S_2 T_2, & M_5 &= S_3 B_{11}, & M_6 &= A_{11} T_3
+\end{aligned}
+$$
+
+$$
+\begin{aligned}
+U_1 &= M_0 + M_3, & U_2 &= U_1 + M_4, & U_3 &= U_1 + M_2, \\
+C_{00} &= M_0 + M_1, & C_{01} &= U_3 + M_5, & C_{10} &= U_2 + M_6, & C_{11} &= U_2 + M_2
+\end{aligned}
+$$
+
+- **Asymptotic FLOP Reduction**: One recursion level (`SubCubicRecursion::SwLevel1`) reduces multiply-add FLOPs by $7/8 = 0.875$ (12.5% theoretical FLOP reduction); two levels (`SubCubicRecursion::SwLevel2`, 49 sub-GEMMs) reduce FLOPs to $(7/8)^2 = 49/64 = 0.765625$ (23.4375% theoretical FLOP reduction).
+- **Outlier-Balanced Permutation (`SubCubicPermutationPlan`)**: Naive Strassen–Winograd degrades in BF16/FP8/FP4 when LLM activation outlier channels land in the same quadrant difference ($S_i$ or $T_i$), inflating dynamic range and causing catastrophic cancellation. `SubCubicPermutationPlan::build_balanced` measures per-row, per-$K$, and per-column energy ($\max |x| + \mathrm{RMS}$) and pairs high-energy indices symmetrically across opposing quadrants—preserving exact algebraic equivalence $C = P_r^\top (P_r A P_k^\top)(P_k B P_c^\top) P_c$ while bounding low-precision rounding error.
+- **BF16 Output Preservation (`SubCubicPrecisionMode`)**: In `Fp8E4m3Bf16Out` and `Fp4E2m1Bf16Out` (`preserves_bf16_output() == true`), input sums are quantized for sub-GEMM throughput while the 7 output-sum accumulations ($U_1 \dots U_7 \to C_{ij}$) stay in FP32 and round to **BF16**, preventing double-quantization collapse on the Winograd recombination tree.
+
+### 3.2 Pillar 2: $\mathcal{K}_1 + 6\times\mathcal{K}_4$ Kernel Fusion & Column-Interleaved SwiGLU (`subcubic.rs` + `evt.rs`)
+
+Running 8 input sums + 7 sub-GEMMs + 7 output sums as 22 separate kernels saturates HBM bandwidth. SubCubic-LLM collapses the schedule into **`1 × K1 + 6 × K4`** at SW-Level 1 (and **`8 × K1 + 48 × K4`** at SW-Level 2), reported verbatim by `SubCubicPlan::{k1_count, k4_count}`:
+- **$\mathcal{K}_1$ (Input-Sum Fusion)**: Single-pass kernel computing $S_0 \dots S_3$ alongside $A_{00}, A_{01}, A_{11}$ (while $T_0 \dots T_3$ come from `PrecomputedWeightInputSums` during inference).
+- **$6 \times \mathcal{K}_4$ (EVT Output-Sum Fusion)**: Fuses the Winograd output additions directly into the GEMM epilogue accumulator via `EpilogueNode` (`Add`/`Sub`/`LinearComb`), eliminating intermediate $M_i$ writebacks.
+- **Column-Interleaved SwiGLU (`pack_swiglu_interleaved_weights` + `subcubic_matmul_swiglu_fused`)**: Packs $W_{\text{up}}, W_{\text{gate}} \in \mathbb{R}^{K \times D_{\text{ff}}}$ into a single interleaved matrix $W_{\text{interleaved}} \in \mathbb{R}^{K \times 2D_{\text{ff}}}$ where adjacent column pairs `[2j, 2j+1]` hold `(up_j, gate_j)`. Using pair-preserving energy permutation (`build_balanced_swiglu_pairs`), a single SubCubic GEMM computes both projections and evaluates $\mathrm{SiLU}(\text{gate}_j) \cdot \text{up}_j$ inside the `SwiGluInterleaved` EVT epilogue (via warp shuffle `__shfl_xor_sync` on CUDA)—never materializing the `[M, 2*D_ff]` intermediate tensor in HBM.
+
+### 3.3 Pillar 3: Output Dependency Graph, Tile Interleaving & TP `AllReduce` Overlap (`synop-dist::subcubic_comm`)
+
+In Tensor Parallelism (TP), waiting for all 7 sub-products $M_0 \dots M_6$ to finish before starting `AllReduce` serializes communication behind compute. `crates/synop-dist/src/subcubic_comm.rs` models the exact quadrant readiness graph:
+
+| Output Quadrant | Required Sub-Products (`SwOutputDependencyGraph`) | Triggering Completion |
+| :--- | :--- | :--- |
+| **`C00`** | `{M0, M1}` | Ready after just 2 sub-products |
+| **`C01`** | `{M0, M2, M3, M5}` | Ready once `M5` finishes |
+| **`C11`** | `{M0, M2, M3, M4}` | Ready once `M4` finishes |
+| **`C10`** | `{M0, M2, M3, M4, M6}` | Ready once `M6` finishes |
+
+- **`SubCubicTileInterleaver`**: A naive single-tile schedule (`build_naive_schedule`) leaves up to **2 consecutive idle communication waves** between quadrant emissions. `build_interleaved_schedule` pipelines adjacent tiles `(t-1, t)` via the 7-wave cadence `(t-1, M1)->C00, (t, M0), (t-1, M5)->C01, (t, M3), (t-1, M4)->C11, (t, M2), (t-1, M6)->C10`, proving `max_idle_waves_between_emits <= 1` while keeping at most 2 tiles live in memory (`TileInterleaveStats`).
+- **`SubCubicCommQueue` & `subcubic_tp_allreduce_overlapped`**: Enqueues each newly ready quadrant into a bounded `CommWarpDescriptor` ring and dispatches quadrant-granularity `AllReduce` collectives asynchronously to `NcclCollectiveBackend` (tracking overlap efficiency via `CommOverlapTelemetry`).
+
+### 3.4 Pillar 4: Weight Input-Sum Caching, 4-State KV↔$I^W$ FSM, Dyadic Eviction & Decode Cut-Off (`synop-serve::exec::subcubic_kv`)
+
+For frozen inference weights, `PrecomputedWeightInputSums` ($I^W = \{B_{00}, B_{10}, B_{11}, T_0, T_1, T_2, T_3\}$) eliminates runtime weight-side additions at a fixed extra HBM footprint. Under dynamic serving loads, GPU memory must be shared elastically between KV cache pages ($K_t$ in `PagedKvPool`) and cached $I^W$ layer groups ($T_G$ layers per group). `SubCubicWeightKvController` implements an exact **4-state dynamic memory FSM** with hysteresis and strict HBM byte conservation (`#![forbid(unsafe_code)]`, zero Layer 6 imports):
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "LowKtFullIw (All Iw in GPU HBM | Run SubCubic GPU-Cached)" as LowKtFullIw
+    state "HighKtFullIw (KV > High Watermark | Evict Tg Group in Dyadic Order)" as HighKtFullIw
+    state "LargeKtPartialIw (Partial Iw on CPU | Prefill Stream vs Decode Cubic Cut-Off)" as LargeKtPartialIw
+    state "FreeKtPartialIw (KV < Low Watermark | Restore Iw in Reverse-Dyadic Order)" as FreeKtPartialIw
+
+    [*] --> LowKtFullIw : Init (All Iw GPU-Resident)
+    LowKtFullIw --> HighKtFullIw : KV pressure >= high_kv_watermark_ratio
+    HighKtFullIw --> LargeKtPartialIw : Evict next Dyadic group to CPU RAM
+    LargeKtPartialIw --> LargeKtPartialIw : Continued KV growth -> evict next Dyadic group
+    LargeKtPartialIw --> FreeKtPartialIw : Requests finish & KV <= low_kv_restore_ratio
+    FreeKtPartialIw --> LargeKtPartialIw : KV spike before full restore
+    FreeKtPartialIw --> LowKtFullIw : All evicted Iw groups restored (reverse-dyadic)
+```
+
+- **Dyadic Eviction Order (`dyadic_eviction_order`)**: Rather than evicting contiguous layer prefixes (which creates back-to-back PCIe stalls), BFS binary-partition midpoint ordering maximally spaces CPU-evicted groups across depth so GPU-resident layers overlap PCIe H2D transfers. For `num_groups = 8`:
+  $$\mathrm{dyadic\_eviction\_order}(8) = [4,\; 2,\; 6,\; 1,\; 3,\; 5,\; 7,\; 0]$$
+  Restoration runs in exact **reverse-dyadic** order when KV pressure falls below `low_kv_restore_ratio`.
+- **Roofline Decode Cubic Cut-Off (`SubCubicRooflineParams`)**: Built-in hardware profiles (`rtx_a6000_ada()`, `h100_pcie_gen5()`, `blackwell_b200()`) compare per-layer PCIe streaming latency $T_{\text{stream}}(I^W)$ against Strassen–Winograd compute latency $T_{\text{compute}}(\text{S-W})$. During compute-bound **Prefill**, $T_{\text{stream}} \le T_{\text{compute}}$ selects `SubCubicExecutionChoice::SubCubicCpuStreamed`; during latency-sensitive **Decode**, when $T_{\text{stream}}(I^W) > T_{\text{compute}}(\text{S-W})$ or `min(m, n, k) < min_subcubic_dim`, the controller immediately returns `SubCubicExecutionChoice::CubicFallback { reason: StreamExceedsComputeDecodeCutoff | BelowDimensionThreshold }`.
+- **Synergy with Looped & `Intern-S2-Mobius` Models**: In weight-tied looped backbones (`LoopedTransformerBlock`, `SharedMemoryFfnPool`, external `Dory 2.0` / `Intern-S2-Mobius`), the same `PrecomputedWeightInputSums` tensor is reused across all $K$ recurrent iterations, amortizing $I^W$ HBM footprint by $1/K$ and pairing cleanly with L0 CUDA L2 persistence pinning (`StreamL2PinGuard`) and L5 `RecurrentKvCacheMode::LastLoop`.
+
+---
+
+## 4. 7-Language Native API Surface (`6` Pure C99 Symbols + `2` Fixed-Layout PODs)
+
+Every host language binds the exact same Rust core (zero duplicated math, zero NumPy, zero external runtime packages) and size-locks both new fixed-layout PODs: `SynopSubCubicConfig` (**40 bytes**, `align(8)`) and `SynopSubCubicPlanResult` (**32 bytes**, `align(8)`).
+
+| Capability | C99 ABI (`libsynop_ffi`) | Rust (`synop_compute` / `synop_serve`) | Python (`synop`, 0 NumPy) | TypeScript (`@synop-rs/synop`) | C++20 (`synop::*`) | C# / .NET 8 / Unity | Java 23 Panama FFM | Go 1.22+ (`go/synop`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **CuTe Swizzle** | `synop_cute_swizzle_offset` | `SwizzleAtom::apply` | `compute.cute_swizzle_offset` | `compute.cuteSwizzleOffset` | `compute::cute_swizzle_offset` | `Compute.CuteSwizzleOffset` | `Compute.cuteSwizzleOffset` | `synop.CuteSwizzleOffset` |
+| **Composable EVT GEMM** | `synop_evt_matmul` | `evt_matmul` | `compute.evt_matmul` | `compute.evtMatmul` | `compute::evt_matmul` | `Compute.EvtMatmul` | `Compute.evtMatmul` | `synop.EvtMatmul` |
+| **SubCubic Plan Select** | `synop_subcubic_select_plan` | `SubCubicPlan::select` | `compute.subcubic_select_plan` | `compute.subcubicSelectPlan` | `compute::subcubic_select_plan` | `Compute.SubCubicSelectPlan` | `Compute.subCubicSelectPlan` | `synop.SubCubicSelectPlan` |
+| **SubCubic S–W GEMM** | `synop_subcubic_matmul` | `subcubic_matmul` | `compute.subcubic_matmul` | `compute.subcubicMatmul` | `compute::subcubic_matmul` | `Compute.SubCubicMatmul` | `Compute.subCubicMatmul` | `synop.SubCubicMatmul` |
+| **Fused SwiGLU S–W** | `synop_subcubic_matmul_swiglu_fused` | `subcubic_matmul_swiglu_fused` | `compute.subcubic_matmul_swiglu_fused` | `compute.subcubicMatmulSwigluFused` | `compute::subcubic_matmul_swiglu_fused` | `Compute.SubCubicMatmulSwiGluFused` | `Compute.subCubicMatmulSwiGluFused` | `synop.SubCubicMatmulSwigluFused` |
+| **Dyadic Eviction Order** | `synop_subcubic_dyadic_eviction_order` | `dyadic_eviction_order` | `serve.subcubic_dyadic_eviction_order` | `serve.subcubicDyadicEvictionOrder` | `serve::subcubic_dyadic_eviction_order` | `Serve.SubCubicDyadicEvictionOrder` | `Serve.subCubicDyadicEvictionOrder` | `synop.SubCubicDyadicEvictionOrder` |
+
+### Runnable Zero-NumPy Python Example
+
+See [`examples/python/cutlass_evt_subcubic_quickstart.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/cutlass_evt_subcubic_quickstart.py) for an end-to-end runnable script that blocks `numpy` (`sys.modules["numpy"] = None`) and verifies CuTe involution, fused EVT bias+residual+SiLU matmul, SW-Level 1 & SW-Level 2 plan/execution parity, outlier-balanced permutation in BF16/FP8, column-interleaved fused SwiGLU, and `dyadic_eviction_order(8)` / `(16)`.
+
+---
+
+## 5. Verified Research References & Cross-Links
+
+1. **Volker Strassen (1969)**, *"Gaussian Elimination is not Optimal"*, *Numerische Mathematik*, 13(4):354–356.
+2. **Shmuel Winograd (1971)**, *"On Multiplication of 2×2 Matrices"*, *Linear Algebra and its Applications*, 4(4):381–388.
+3. **Zhaodong Chen, Andrew Kerr, Richard Cai, Jack Kosaian, Haicheng Wu, Yufei Ding & Yuan Xie (2024)**, *"EVT: Accelerating Deep Learning Training with Epilogue Visitor Tree"*, *ASPLOS '24*, Vol. 3, DOI `10.1145/3620666.3651369` & **NVIDIA CUTLASS 3.x CuTe Architecture Documentation**.
+4. **Abhinav Jangda (2026)**, **SubCuber**: *"Compiling Strassen-like Matrix Multiplication Algorithms to Fast CUDA Kernels"*, *PACMPL / PLDI 2026*.
+5. **Abhinav Jangda (2026)**, **SubCubic-LLM**: *"Faster Inference and Training of Large Language Models using Strassen-like Matrix Multiplication Algorithms"*, `arXiv:2612.40290`.
+
+**Companion Documentation**:
+- [Papers Vol. 6: Core Numerics, Quantization, CUTLASS 3.x CuTe/EVT & SubCubic-LLM](papers-numerics-quant-distributed-and-domains.md)
+- [Research Paper-to-Object Encyclopedia — Master Catalog](papers-research-catalog.md)
+- [Looped Models & DLoop Acceleration](looped-models-and-dloop-acceleration.md)
+- [Formal UML Architecture Diagrams (Component 26 · Object 73 · Sequence 71 · Class 219)](../architecture/README.md)
 
 ==============================================================================
 SOURCE: docs/concepts/calibrated-decisions-and-rlcd.md — Calibrated System-1 Decisions & RLCD
@@ -5140,9 +5366,9 @@ SOURCE: docs/concepts/papers-research-catalog.md — Research Paper-to-Object En
 
 # SynOP Research Paper & Implementation Object Encyclopedia — Master Catalog
 
-- **Deduplicated Research Corpus** | **311 unique verified research papers and official technical specifications** (`282` unique arXiv identifiers + `29` non-arXiv peer-reviewed papers and official hardware/lab releases), totaling **360 volume-level citations** across **6 Encyclopedia Volumes** (with `49` cross-volume linkages spanning `47` foundational multi-domain works).
-- **Verified Codebase Grounding** | Maps primary literature verbatim onto **2,044 unique live Rust symbols** (`1,043` concrete `struct` / `enum` / `trait` / `type` definitions + `1,001` verified `fn` / `const` kernels and helpers) across all **22 acyclic SynOP workspace crates**, **1,857 Pure C99 FFI symbols**, **193 fixed-layout PODs**, **31 live post-training & RL trainers**, **7 zero-dependency host languages**, and `INV-5`-isolated external **`SynOP-Serve`**.
-- **Architectural Traceability** | Paired 1-to-1 with **409 PlantUML source specs / 410 rendered UML diagrams** (`01-architecture` through `06-class`, `218` atomic class views covering `2,000` concrete types) and companion concept guides.
+- **Deduplicated Research Corpus** | **316 unique verified research papers and official technical specifications** (`283` unique arXiv identifiers + `33` non-arXiv peer-reviewed papers and official hardware/lab releases), totaling **365 volume-level citations** across **6 Encyclopedia Volumes** (with `49` cross-volume linkages spanning `47` foundational multi-domain works).
+- **Verified Codebase Grounding** | Maps primary literature verbatim onto **2,092 unique live Rust symbols** (`1,079` concrete `struct` / `enum` / `trait` / `type` definitions + `1,013` verified `fn` / `const` kernels and helpers) across all **22 acyclic SynOP workspace crates**, **1,863 Pure C99 FFI symbols**, **195 fixed-layout PODs**, **31 live post-training & RL trainers**, **7 zero-dependency host languages**, and `INV-5`-isolated external **`SynOP-Serve`**.
+- **Architectural Traceability** | Paired 1-to-1 with **413 PlantUML source specs / 414 rendered UML diagrams** (`01-architecture` through `06-class`, `219` atomic class views covering `2,012` concrete types) and companion concept guides.
 
 ---
 
@@ -5152,29 +5378,29 @@ The six encyclopedia volumes trace an unbroken vertical chain from primary mathe
 
 ```mermaid
 flowchart TD
-    subgraph LIT["Verified Research Corpus (311 Unique Papers & Specs / 360 Volume Citations)"]
+    subgraph LIT["Verified Research Corpus (316 Unique Papers & Specs / 365 Volume Citations)"]
         V1["Vol. 1: Attention, KV & Sequence Mixing<br/>66 Papers | FA1-4, MLA, NSA, Sage, TurboQuant, Mamba-2, DeltaNet, MoE"]:::copper
         V2["Vol. 2: Looped Models, Mobius & Speculative<br/>35 Papers | CUDA L2, ACT, Dory 2.0, Intern-S2-Mobius, MDLM, DLoop, CDB"]:::copper
         V3["Vol. 3: Diffusion, Flow, Video & World Models<br/>65 Papers | MeanFlow, SCFM, TeaCache, FramePack, CausVid, ViR, V-JEPA 2"]:::copper
         V4["Vol. 4: Speech, Audio & Physical AI VLA<br/>59 Papers | Conformer, Parakeet-TDT, Moonshine, Moshi, FAST, RTC, FQL"]:::copper
         V5["Vol. 5: Universal RL, Alignment, Distill & RLCD<br/>66 Papers | 31 Trainers: SFT, DPO, OPD, GRPO, CascadeRL, ReinFlow, RLCD"]:::copper
-        V6["Vol. 6: Numerics, Quant, Distributed & Domains<br/>69 Papers | SoftFloat, MXFP4/NVFP4, FSDP2, Muon, GNN, SNN, PINN, Inspect"]:::copper
+        V6["Vol. 6: Numerics, CUTLASS 3.x, SubCubic-LLM & Domains<br/>74 Papers | SoftFloat, MXFP4/NVFP4, CuTe/EVT, SubCubic-LLM, FSDP2, Muon, GNN, SNN, Inspect"]:::copper
     end
 
     subgraph SUB["SynOP Core Substrate (Foundation + L0–L2, ZERO_EXT)"]
         FND["Foundation: synop-dtype & synop-opschema<br/>33 ScalarDTypes, 26 Quant Codecs, Philox4x32, 63 SSOT Ops"]:::slate
         L0["L0 synop-hal<br/>13-Row PAL, Parallel-CPU, CUDA L2 Pinning, SM70-SM121, NCCL/RDMA"]:::teal
-        L12["L1-L2 synop-compute, dist, graph, tensor, io<br/>FA1-4, FP8/NVFP4, Radial/SVG2/Sage, TDT, FAST, FSDP2, SSA JIT, mmap I/O"]:::teal
+        L12["L1-L2 synop-compute, dist, graph, tensor, io<br/>FA1-4, CuTe/EVT, SubCubic-LLM, FP8/NVFP4, Radial/SVG2/Sage, TDT, FAST, FSDP2, SSA JIT"]:::teal
     end
 
     subgraph MOD["SynOP Neural, Domain & Serving Layers (L3–L6)"]
         L3["L3 synop-math, nn, vision, audio, 3d, inspect<br/>Looped-DiT, Mobius, DLoop, ViR/HiCo, TDT/Ergodic, 3DGS, JacobianLens"]:::teal
-        L45["L4-L5 synop-model & synop-serve (INV-5 Zero-Training)<br/>LastLoop KV, CDB/LoopFold, FramePack, DvD, UnifiedASR, 200Hz RTC, Decision"]:::copper
+        L45["L4-L5 synop-model & synop-serve (INV-5 Zero-Training)<br/>LastLoop KV, SubCubic KV-Iw FSM, CDB/LoopFold, FramePack, DvD, UnifiedASR, 200Hz RTC, Decision"]:::copper
         L6["L6 synop-framework (Strict 4-Way Post-Training)<br/>31 Live Trainers: 1 SFT + 4 Align + 11 Distill + 15 RL + RLCD"]:::copper
     end
 
     subgraph OUT["Polyglot Interop & External Serving Boundary"]
-        INT["Interop: synop-translate & synop-ffi<br/>Hub Transpiler (7 Targets) | 1,857 C99 Symbols, 193 PODs | 7 Languages"]:::safe
+        INT["Interop: synop-translate & synop-ffi<br/>Hub Transpiler (7 Targets) | 1,863 C99 Symbols, 195 PODs | 7 Languages"]:::safe
         SRV["External SynOP-Serve (INV-5 Isolated)<br/>Dory 2.0, Mobius, Video/ASR/VLA & 237-Model Serving Catalog"]:::warn
     end
 
@@ -5208,8 +5434,8 @@ Each volume provides full paper citations (verified arXiv IDs, DOIs, or official
 | **Vol. 3** | [**Image Diffusion, Flow Matching, Video Generation, Vision/3D & Interactive World Models**](papers-diffusion-flow-video-and-world-models.md) | **65** *(65 arXiv)* | **187** concrete types *(429 live symbols)* | Continuous-time Flow Matching, Rectified Flow, DDPM/DDIM/EDM/DPM-Solver++; Few-step MeanFlow, Shortcut/SCFM, sCM (TrigFlow), DMD/DMD2, TeaCache & TaylorSeer; ReFL, DRaFT, Diffusion-DPO, DDPO, Flow-GRPO, DanceGRPO & GRPO-Guard; DiT/MMDiT/Wan 2.1–2.2, Radial/SVG2/Sage2 & Latent Cycle Shift; Diffusion Forcing, CausVid, Self-Forcing & FramePack; InternVL3.5 (ViR, DvD, Cascade RL) & InternVideo2.5/3 (HiCo); V-JEPA 2-AC, DreamerV3, Cosmos, DIAMOND & Genie; ViT/Swin/ConvNeXt/Deformable DETR, 3DGS, Instant-NGP & PointNet++ | `synop-compute`, `synop-nn`, `synop-vision`, `synop-3d`, `synop-serve`, `synop-framework`, external `SynOP-Serve` |
 | **Vol. 4** | [**Speech Recognition (ASR), Streaming Duplex Audio & Physical AI / Robotics VLA & WAM**](papers-speech-audio-and-physical-ai-vla.md) | **59** *(55 arXiv + 4 non-arXiv)* | **135** concrete types *(285 live symbols)* | Griffin-Lim/FGLA, CTC, RNN-T, Conformer, FastConformer, Whisper, Parakeet-TDT, Moonshine v2 Ergodic Sliding-Window & Offline-Streaming Consistency; SoundStream/EnCodec/DAC RVQ, FSQ, Moshi/Kyutai Delayed Streams Modeling & CoW Barge-In; $\pi_0/\pi_{0.5}$, Helix, ACT, Diffusion Policy, FAST DCT spectral action codec, Real-Time Chunking (RTC), Asynchronous Dual-System S2↔S1 200 Hz control, V-JEPA 2-AC WAM, ReinFlow, Flow Q-Learning (FQL) & `GATE-07` actuator safety | `synop-compute`, `synop-audio`, `synop-nn`, `synop-serve`, `synop-framework`, `synop-ffi`, external `SynOP-Serve` |
 | **Vol. 5** | [**Universal RL (All 31 Live Trainers), Preference Alignment, Knowledge/Depth Distillation & Calibrated System-1 Decisions (RLCD)**](papers-rl-alignment-distillation-and-rlcd.md) | **66** *(61 arXiv + 5 non-arXiv)* | **31** live trainers + **249** types *(451 live symbols)* | Strict 4-way Layer-6 partition (`supervised::` 1 + `alignment::` 4 + `distill::` 11 + `rl::` 15); GAE, GRPO/Dr.GRPO/DAPO/RLOO/CISPO/GSPO masked surrogates & Schulman $k_1/k_2/k_3$ KL; SFT; DPO/IPO/SimPO/ORPO/KTO/cDPO/Bradley-Terry RM; OPD, Depth Distillation, DMD2, sCM, MeanFlow, SCFM, ASR Consistency, CausVid, Self-Forcing & ReFL; PPO, Agentic GRPO, Cascade RL, Flow-GRPO/GRPO-Guard, Video-GRPO, Audio-LM GRPO, SAC, DDQN, MAPPO, DreamerV3, RoboticsChunkPPO, ReinFlow & FQL; Layer 5 `CandidateSuffixTrie` / `TemperatureScaler` / `EscalationPolicy` + Layer 6 proper-scoring RLCD | `synop-serve::exec::decision`, `synop-framework::{supervised,alignment,distill,rl,runtime}`, `synop-ffi` |
-| **Vol. 6** | [**Core Numerics, Low-Bit Quantization, Autograd/JIT, Optimizers, Distributed Parallelism (FSDP2), Scientific/GNN/SNN Domains & Diagnostics**](papers-numerics-quant-distributed-and-domains.md) | **69** *(54 arXiv + 15 non-arXiv)* | **440+** primary cataloged *(500 live symbols)* | IEEE-754 SoftFloat, 9× FP8, OCP MXFP4/6/8, NVFP4, NF4, AWQ, GPTQ, BitNet b1.58, HQQ, GGUF K/I-quants, Philox4x32 & Typestate Safety; Riemannian manifolds (`PoincareBall`, `StiefelManifold`), `SO3`/`SE3`, exact/Krylov/randomized spectral linalg (HMT SVD, Hutch++, Lanczos, GMRES, CG, Higham `expm`); Dual-mode Reverse/Forward AD, Binomial Revolve, IFT/DEQ, Neural ODE Adjoint, Static SSA JIT & DAG fusion; 13 Optimizers (AdamW, Muon, Lion, L-BFGS, SAM, Adafactor, Sophia) + 9 Schedulers; DeviceMesh, DTensor, FSDP2/HSDP, TP/SP/CP/PP; GNN, SNN (`e-prop`/LIF/Izhikevich/AdEx), FNO/PINN; `JacobianLens`, `GradientChecker`, `NormChecker`, CKA & SQNR; Zero-Pickle `mmap` I/O & Central Hub Transpiler | `synop-dtype`, `synop-math`, `synop-tensor`, `synop-graph`, `synop-dist`, `synop-nn`, `synop-inspect`, `synop-io`, `synop-translate` |
-| **Total** | **6-Volume Deduplicated Encyclopedia** | **311 unique** *(360 volume citations; 282 arXiv + 29 non-arXiv)* | **2,044 unique live Rust symbols** *(1,043 types + 1,001 fns/consts)* | Complete vertical coverage across sequence compute, looped/speculative models, multimodal diffusion/video/world models, streaming speech & 200 Hz Physical AI, all 31 post-training trainers & RLCD, and core numerics/quant/distributed/domains | All **22** SynOP crates + **7** host languages + external **`SynOP-Serve`** |
+| **Vol. 6** | [**Core Numerics, Low-Bit Quantization, CUTLASS 3.x CuTe/EVT, SubCubic-LLM, Autograd/JIT, Optimizers, Distributed Parallelism (FSDP2), Scientific/GNN/SNN Domains & Diagnostics**](papers-numerics-quant-distributed-and-domains.md) | **74** *(55 arXiv + 19 non-arXiv)* | **488+** primary cataloged *(548 live symbols)* | IEEE-754 SoftFloat, 9× FP8, OCP MXFP4/6/8, NVFP4, NF4, AWQ, GPTQ, BitNet b1.58, HQQ, GGUF K/I-quants, Philox4x32 & Typestate Safety; Native CUTLASS 3.x CuTe layout/swizzle + Composable PVT/EVT Visitor Tree + SubCubic-LLM Strassen–Winograd (`arXiv:2612.40290`, outlier permutation, $\mathcal{K}_1 + 6\times\mathcal{K}_4$ SwiGLU fusion, TP tile-interleaved `AllReduce` & 4-state KV↔$I^W$ dyadic controller); Riemannian manifolds (`PoincareBall`, `StiefelManifold`), `SO3`/`SE3`, exact/Krylov/randomized spectral linalg; Dual-mode Reverse/Forward AD, Binomial Revolve, IFT/DEQ, Neural ODE Adjoint, Static SSA JIT & DAG fusion; 13 Optimizers + 9 Schedulers; DeviceMesh, DTensor, FSDP2/HSDP, TP/SP/CP/PP; GNN, SNN, FNO/PINN; `JacobianLens`, `GradientChecker`, `NormChecker`, CKA & SQNR; Zero-Pickle `mmap` I/O & Central Hub Transpiler | `synop-dtype`, `synop-compute`, `synop-math`, `synop-tensor`, `synop-graph`, `synop-dist`, `synop-nn`, `synop-serve`, `synop-inspect`, `synop-io`, `synop-translate` |
+| **Total** | **6-Volume Deduplicated Encyclopedia** | **316 unique** *(365 volume citations; 283 arXiv + 33 non-arXiv)* | **2,092 unique live Rust symbols** *(1,079 types + 1,013 fns/consts)* | Complete vertical coverage across sequence compute, native CUTLASS 3.x CuTe/EVT & SubCubic-LLM, looped/speculative models, multimodal diffusion/video/world models, streaming speech & 200 Hz Physical AI, all 31 post-training trainers & RLCD, and core numerics/quant/distributed/domains | All **22** SynOP crates + **7** host languages + external **`SynOP-Serve`** |
 
 ---
 
@@ -5221,14 +5447,14 @@ Use this matrix to jump directly from any architectural layer (`Foundation` → 
 | :--- | :--- | :--- | :--- |
 | **Foundation (`no_std`)**<br/>`synop-dtype`, `synop-opschema` | IEEE-754 SoftFloat, FP8 (E4M3/E5M2/FNUZ), OCP MXFP4/6/8, NVFP4, NF4, AWQ, GPTQ, BitNet b1.58, HQQ, GGUF K-quants, Philox4x32-10, NaN/Inf domain typestates | `ScalarDType`, `FloatSpec`, `GenericSoftFloatEngine`, `Mxfp4Codec`, `Nvfp4TwoLevelCodec`, `Nf4DoubleQuantCodec`, `AwqInt4Codec`, `GptqInt4Codec`, `BitNet158Codec`, `HqqInt4Codec`, `Philox4x32`, `FiniteF32`, `UnitIntervalF32`, `LogProbF32`, `OpDescriptor`, `OpFlags` | [Vol. 6](papers-numerics-quant-distributed-and-domains.md) · [Vol. 1](papers-attention-kv-and-sequence-mixing.md) |
 | **Layer 0 (HAL)**<br/>`synop-hal` | CUDA L2 Access Policy Window (`CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW`), OS PAL isolation, NUMA work-stealing, GPU Tensor Core profiles (`SM70`–`SM121`), RDMA/NCCL collectives | `L2CacheCapabilities`, `L2AccessProperty`, `L2AccessPolicyWindow`, `StreamL2PinGuard`, `DeviceAddr`, `DeviceBacking`, `DeviceNumericStatus`, `HardwareDevice`, `HalEventToken`, `CudaBackend`, `MetalBackend`, `VulkanBackend` | [Vol. 2](papers-looped-models-mobius-and-speculative.md) · [Vol. 6](papers-numerics-quant-distributed-and-domains.md) |
-| **Layer 1 & 1.5 (Compute, Dist & Graph)**<br/>`synop-compute`, `synop-dist`, `synop-graph` | FlashAttention 1–4, Flash-Decoding, FlexAttention, SageAttention 1–2, Radial Attention, SVG2, TurboQuant/QJL, Householder Gated DeltaProduct, AdaLN-RMSNorm, Parakeet-TDT lattice, FAST DCT action codec, FSDP2/HSDP, 5D LLM collectives, General DAG fusion & CUDA Graphs | `TypedTensor`, `FlashAttnPort`, `radial_spatiotemporal_attn`, `svg2_semantic_block_sparse_attn`, `sage_smooth_quant_attn`, `TurboQuantCodec`, `gated_deltaproduct_recurrence`, `adaln_rmsnorm`, `adaptive_delta_state_update`, `tdt_transducer_forward_loss`, `tdt_greedy_decode`, `fast_dct_action_encode`, `fast_dct_action_decode`, `DeviceMesh`, `DTensor`, `Fsdp2ShardPlan`, `IrGraph`, `TieredJitEngine` | [Vol. 1](papers-attention-kv-and-sequence-mixing.md) · [Vol. 2](papers-looped-models-mobius-and-speculative.md) · [Vol. 3](papers-diffusion-flow-video-and-world-models.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) · [Vol. 6](papers-numerics-quant-distributed-and-domains.md) |
+| **Layer 1 & 1.5 (Compute, Dist & Graph)**<br/>`synop-compute`, `synop-dist`, `synop-graph` | FlashAttention 1–4, Flash-Decoding, FlexAttention, Native CUTLASS 3.x CuTe/EVT & SubCubic-LLM (`arXiv:2612.40290`, Strassen–Winograd $\mathcal{K}_1+6\times\mathcal{K}_4$, SwiGLU fusion, TP tile-interleaved `AllReduce`), SageAttention 1–2, Radial Attention, SVG2, TurboQuant/QJL, Householder Gated DeltaProduct, AdaLN-RMSNorm, Parakeet-TDT lattice, FAST DCT action codec, FSDP2/HSDP, 5D LLM collectives, General DAG fusion & CUDA Graphs | `TypedTensor`, `FlashAttnPort`, `CuteLayout`, `SwizzleAtom`, `TiledMmaAtom`, `MainloopSchedule`, `PrologueVisitor`, `EpilogueNode`, `EvtPlan`, `evt_matmul`, `SubCubicPlan`, `SubCubicPermutationPlan`, `PrecomputedWeightInputSums`, `subcubic_matmul`, `subcubic_matmul_swiglu_fused`, `SwOutputDependencyGraph`, `SubCubicTileInterleaver`, `SubCubicCommQueue`, `subcubic_tp_allreduce_overlapped`, `radial_spatiotemporal_attn`, `svg2_semantic_block_sparse_attn`, `sage_smooth_quant_attn`, `TurboQuantCodec`, `gated_deltaproduct_recurrence`, `adaln_rmsnorm`, `adaptive_delta_state_update`, `tdt_transducer_forward_loss`, `tdt_greedy_decode`, `fast_dct_action_encode`, `fast_dct_action_decode`, `DeviceMesh`, `DTensor`, `Fsdp2ShardPlan`, `IrGraph`, `TieredJitEngine` | [Vol. 1](papers-attention-kv-and-sequence-mixing.md) · [Vol. 2](papers-looped-models-mobius-and-speculative.md) · [Vol. 3](papers-diffusion-flow-video-and-world-models.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) · [Vol. 6](papers-numerics-quant-distributed-and-domains.md) |
 | **Layer 2 (Tensor & Zero-Pickle I/O)**<br/>`synop-tensor`, `synop-io` | Higham scaling-squaring `expm`, Newton-Schulz, GMRES, CG, Lanczos, Halko-Martinsson-Tropp randomized SVD, Hutch++ trace, CSR/CSC/COO/BSR sparse linear algebra, SafeTensors & GGUF v3 64-bit `mmap` | `Tensor`, `TensorMeta`, `ExactDecompositionEngine`, `RandomizedSpectralEngine`, `SparseTensor`, `GraphTopology`, `SafetensorsReader`, `GgufV3Reader`, `ParallelDataLoader` | [Vol. 6](papers-numerics-quant-distributed-and-domains.md) |
 | **Layer 3a (Math, NN & Domain Modules)**<br/>`synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d` | Riemannian/Lie geometry (`SO3`/`SE3`/`PoincareBall`/`Stiefel`), Reverse/Forward AD, IFT/DEQ, Neural ODE Adjoint, 13 Optimizers (`Muon`/`AdamW`/`Lion`/`L-BFGS`/`SAM`), MLA/GQA/RoPE/YaRN, Mamba-2/GDN/RWKV-7/TTT/Titans, mHC/Raon-mHC/Engram/H-Net, MoE, Looped-DiT & `Intern-S2-Mobius`, MDLM/LLaDA/BD3-LM, NAVER DLoop, InternVL3.5 ViR & InternVideo HiCo, V-JEPA 2-AC, Conformer/TDT/Moonshine Ergodic/Moshi DSM/RVQ/FSQ, RTC chunk stitching, 3DGS/Instant-NGP/PointNet++, GNN/SNN (`e-prop`)/FNO/PINN | `PoincareBall`, `StiefelManifold`, `Tape`, `DualTensor`, `AdamW`, `Muon`, `Lbfgs`, `MlaAttention`, `Mamba2Block`, `GatedDeltaNetBlock`, `Rwkv7Block`, `HyperConnection`, `EngramMemory`, `HNetChunker`, `MoeLayer`, `FlowMapConditioner`, `LoopedDiTBlock`, `DualLoopStateCarry`, `LatentCycleShiftSchedule`, `TaylorSeerForecaster`, `SharedMemoryFfnPool`, `MobiusBackwardResidual`, `MobiusDecoupledBlock`, `DLoopSpeculativeDrafter`, `VisualResolutionRouter`, `HierarchicalVideoCompressor`, `Vjepa3dPredictorBlock`, `TdtTransducerHead`, `ErgodicSlidingWindowEncoder`, `DelayedStreamsCodecAdapter`, `ResidualVectorQuantizer`, `FsqQuantizer`, `RtcChunkStitcher`, `ActionConditionedDynamics`, `ContinuousActionHead`, `GaussianSplatRasterizer`, `Fno2dBlock`, `LifNeuron`, `GatV2Conv` | [Vol. 1](papers-attention-kv-and-sequence-mixing.md) · [Vol. 2](papers-looped-models-mobius-and-speculative.md) · [Vol. 3](papers-diffusion-flow-video-and-world-models.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) · [Vol. 6](papers-numerics-quant-distributed-and-domains.md) |
 | **Layer 3b (Deep Diagnostics)**<br/>`synop-inspect` | Dynamical isometry (Jacobi SVD / Hutchinson / Rayleigh-Ritz), 4-mode finite/adjoint gradient checking, spectral norm & FP8 headroom monitoring, linear CKA / SVCCA, N-Shadow SQNR | `JacobianLens`, `GradientChecker`, `NormChecker`, `DiagnosticsSuite`, `DiagnosticsCallback`, `CkaSimilarity`, `SqnrProbe` | [Vol. 6](papers-numerics-quant-distributed-and-domains.md) |
 | **Layer 4 (Model Composition)**<br/>`synop-model` | Multi-network topology separation, zero-copy weight binding & tying, CoW runtime state banks, LoRA/DoRA adapter hot-swap, `GATE-07` precision pinning & actuator safety bounds | `NetRegistry`, `WeightBufferBinder`, `StateBank`, `PrecisionMapManager`, `AdapterBank`, `ActionSafetyConfig` | [Vol. 1](papers-attention-kv-and-sequence-mixing.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) · [Vol. 6](papers-numerics-quant-distributed-and-domains.md) |
-| **Layer 5 (Pure-Inference Serving, `INV-5`)**<br/>`synop-serve` | PagedAttention, RadixAttention, StreamingLLM, SnapKV, FastKV, DuoAttention, Quest, Continuous Depth Batching (CDB), LoopFold, LoopCache, Recurrent `LastLoop` KV, Looped L2 residency planning, TeaCache/TaylorSeer step skip, FramePack $O(1)$ video KV, InternVL3.5 DvD prefill, Unified Streaming/Offline ASR & CoW Barge-In, Dual-System 200 Hz RTC Robotics Coordinator, System-1 Calibrated Decisions (Trie + Newton-Raphson Temperature + Escalation) | `ComposableKvCache`, `RecurrentKvCacheMode`, `PrefixRadixCache`, `BlockSparseConfig`, `LoopedL2ResidencyPlanner`, `CrossLoopBatchScheduler`, `DynamicHaltingCompactor`, `ContinuousDepthBatcher`, `LoopFoldPlanner`, `LoopCacheCycleBatcher`, `LoopedTpsRooflineEstimator`, `RollingVideoKvCache`, `FramePackContextCompressor`, `DiffusionStepCacheRuntime`, `DecoupledVisionPrefillPipeline`, `UnifiedAsrStreamController`, `AsyncDualSystemCoordinator`, `CandidateSuffixTrie`, `DecisionPrimitive`, `TemperatureScaler`, `EscalationPolicy`, `DecisionRuntime` | [Vol. 1](papers-attention-kv-and-sequence-mixing.md) · [Vol. 2](papers-looped-models-mobius-and-speculative.md) · [Vol. 3](papers-diffusion-flow-video-and-world-models.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) · [Vol. 5](papers-rl-alignment-distillation-and-rlcd.md) |
+| **Layer 5 (Pure-Inference Serving, `INV-5`)**<br/>`synop-serve` | PagedAttention, RadixAttention, StreamingLLM, SnapKV, FastKV, DuoAttention, Quest, SubCubic-LLM 4-State KV↔$I^W$ Dyadic Eviction & Decode Cubic Cut-Off, Continuous Depth Batching (CDB), LoopFold, LoopCache, Recurrent `LastLoop` KV, Looped L2 residency planning, TeaCache/TaylorSeer step skip, FramePack $O(1)$ video KV, InternVL3.5 DvD prefill, Unified Streaming/Offline ASR & CoW Barge-In, Dual-System 200 Hz RTC Robotics Coordinator, System-1 Calibrated Decisions (Trie + Newton-Raphson Temperature + Escalation) | `ComposableKvCache`, `RecurrentKvCacheMode`, `PrefixRadixCache`, `BlockSparseConfig`, `SubCubicWeightKvController`, `SubCubicKvIwState`, `SubCubicRooflineParams`, `dyadic_eviction_order`, `LoopedL2ResidencyPlanner`, `CrossLoopBatchScheduler`, `DynamicHaltingCompactor`, `ContinuousDepthBatcher`, `LoopFoldPlanner`, `LoopCacheCycleBatcher`, `LoopedTpsRooflineEstimator`, `RollingVideoKvCache`, `FramePackContextCompressor`, `DiffusionStepCacheRuntime`, `DecoupledVisionPrefillPipeline`, `UnifiedAsrStreamController`, `AsyncDualSystemCoordinator`, `CandidateSuffixTrie`, `DecisionPrimitive`, `TemperatureScaler`, `EscalationPolicy`, `DecisionRuntime` | [Vol. 1](papers-attention-kv-and-sequence-mixing.md) · [Vol. 2](papers-looped-models-mobius-and-speculative.md) · [Vol. 3](papers-diffusion-flow-video-and-world-models.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) · [Vol. 5](papers-rl-alignment-distillation-and-rlcd.md) · [Vol. 6](papers-numerics-quant-distributed-and-domains.md) |
 | **Layer 6 (Universal RL & Post-Training)**<br/>`synop-framework` | Strict 4-way partition across **31 live trainers**: `supervised::` (**1**: SFT), `alignment::` (**4**: DPO/IPO/SimPO/ORPO/KTO, RewardModel, Diffusion-DPO, AudioLM-DPO), `distill::` (**11**: OPD, Depth Distillation, DMD2, sCM, MeanFlow, Shortcut/SCFM, Offline-Streaming ASR Consistency, Self-Forcing, CausVid, ReFL, AudioLM-OPD), `rl::` (**15**: PPO, GRPO/Dr.GRPO/DAPO/RLOO/CISPO/GSPO, Agentic GRPO, Cascade RL, Flow-GRPO + GRPO-Guard, Video-GRPO, AudioLM-GRPO + `-WER`, EnvPPO, SAC, DDQN, MAPPO, DreamerV3, RoboticsChunkPPO, ReinFlow, Flow Q-Learning FQL) + Proper-Scoring **RLCD** | `SftTrainer`, `DpoTrainer`, `RewardTrainer`, `DiffusionDpoTrainer`, `AudioLmDpoTrainer`, `OpdTrainer`, `DepthDistillationTrainer`, `DmdTrainer`, `ScmTrainer`, `MeanFlowTrainer`, `ShortcutScfmTrainer`, `OfflineStreamingConsistencyTrainer`, `SelfForcingTrainer`, `CausVidWorldDistillTrainer`, `ReflTrainer`, `AudioLmOpdTrainer`, `PpoTrainer`, `GrpoTrainer`, `AgenticGrpoTrainer`, `CascadeRlOrchestrator`, `FlowGrpoTrainer`, `GrpoGuardConfig`, `VideoGrpoTrainer`, `AudioLmGrpoTrainer`, `EnvPpoTrainer`, `SacTrainer`, `DdqnTrainer`, `MappoTrainer`, `DreamerTrainer`, `RoboticsChunkPpoTrainer`, `ReinFlowTrainer`, `FlowQlearningTrainer`, `ProperScoringRule`, `tree_path_calibrated_step`, `rlcd_reward_from_outcome` | [Vol. 5](papers-rl-alignment-distillation-and-rlcd.md) · [Vol. 2](papers-looped-models-mobius-and-speculative.md) · [Vol. 3](papers-diffusion-flow-video-and-world-models.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) |
-| **Interop Axes 1 & 2 (Central Hub & 7 Languages)**<br/>`synop-translate`, `synop-ffi`, `synop-node`, `src/python/`, `cpp/`, `csharp/`, `jvm/`, `go/`, `ios/` | Hub-and-Spoke canonical IR (`N -> SynOP -> N`), 58-op surgical AST source rewriter, DLPack v1.3 zero-copy sharing, Pure C99 ABI (`1,857` symbols · `193` fixed-layout PODs), Rust/Python/TypeScript/C99-C++20-UE5/C#-Unity/Java 23 Panama-KMP-Android-iOS/Go 1.22+ `cgo` native parity | `SynopCanonicalModel`, `DialectVerifier`, `WeightTranslator`, `HubOracle`, `CodeEmitter`, `RewriteRegistry`, `synop_ffi_*` (`1,857` C99 exports across compute, looped diffusion, multimodal frontier, calibrated decisions, RLCD & 20 callback RL trainers), `go/synop` (`220` Go / `116` C99 symbols) | [Vol. 6](papers-numerics-quant-distributed-and-domains.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) · [Vol. 5](papers-rl-alignment-distillation-and-rlcd.md) |
+| **Interop Axes 1 & 2 (Central Hub & 7 Languages)**<br/>`synop-translate`, `synop-ffi`, `synop-node`, `src/python/`, `cpp/`, `csharp/`, `jvm/`, `go/`, `ios/` | Hub-and-Spoke canonical IR (`N -> SynOP -> N`), 58-op surgical AST source rewriter, DLPack v1.3 zero-copy sharing, Pure C99 ABI (`1,863` symbols · `195` fixed-layout PODs), Rust/Python/TypeScript/C99-C++20-UE5/C#-Unity/Java 23 Panama-KMP-Android-iOS/Go 1.22+ `cgo` native parity | `SynopCanonicalModel`, `DialectVerifier`, `WeightTranslator`, `HubOracle`, `CodeEmitter`, `RewriteRegistry`, `synop_ffi_*` (`1,863` C99 exports across compute, CuTe/EVT/SubCubic-LLM, looped diffusion, multimodal frontier, calibrated decisions, RLCD & 20 callback RL trainers), `go/synop` (`122` C99 symbols incl. `subcubic_evt.go`) | [Vol. 6](papers-numerics-quant-distributed-and-domains.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) · [Vol. 5](papers-rl-alignment-distillation-and-rlcd.md) |
 | **External Serving Platform (`INV-5` Isolated)**<br/>`SynOP-Serve` *(separate repo/crate boundary)* | Model-specific serving architectures cleanly decoupled from core `SynOP/crates/`: Dory 2.0, Intern-S2-Mobius, Looped & Discrete Diffusion LLMs, Wan/CogVideoX/FramePack video engines, Parakeet/Moonshine/Moshi streaming ASR & audio-gen engines, $\pi_0$/Helix/OpenVLA physical-AI engines (237 total models / 129 LLM families) | `Dory2Llm`, `MobiusDecoupledLlm`, `LoopedDecoderLlm`, `DiffusionAdaptiveLlm`, `UniversalVideoGenEngine`, `UniversalAudioGenEngine`, `AudioStreamEngine`, `UniversalVlaEngine` | [Vol. 1](papers-attention-kv-and-sequence-mixing.md) · [Vol. 2](papers-looped-models-mobius-and-speculative.md) · [Vol. 3](papers-diffusion-flow-video-and-world-models.md) · [Vol. 4](papers-speech-audio-and-physical-ai-vla.md) |
 
 ---
@@ -5255,10 +5481,11 @@ Forty-seven foundational papers span two or more volumes because their mathemati
 - **Zero Fabricated Symbols**: Every Rust `struct`, `enum`, `trait`, `fn`, `const`, C99 FFI symbol, and crate path across all six volumes is audited directly against live source code in `SynOP/crates/` and `SynOP-Serve/src/`. Where comparative literature does not correspond to a standalone Rust type (e.g., `Shampoo`, `SOAP`, `Schedule-Free`, `KAN`), volumes explicitly map the concept onto the implemented primitives instead of inventing identifiers.
 - **Strict `INV-5` Boundary**: Core library crates hold exclusively model-agnostic mathematical primitives, pure-inference serving runtimes (`synop-serve` has 0 training imports), and strictly partitioned post-training modules (`synop-framework::{supervised, alignment, distill, rl}`). Model-specific serving engines live exclusively in external `SynOP-Serve`.
 - **Companion Concept & Architecture Docs**:
+  - [Native CUTLASS 3.x Engine (CuTe + PVT/EVT) & SubCubic-LLM (`arXiv:2612.40290`)](cutlass-cute-evt-and-subcubic-llm.md)
   - [Calibrated System-1 Decisions & RLCD](calibrated-decisions-and-rlcd.md)
   - [Looped Models & DLoop Acceleration](looped-models-and-dloop-acceleration.md)
   - [Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](multimodal-looped-diffusion-and-physical-ai.md)
-  - [Formal UML Architecture Repository (409 `.puml` / 410 Rendered PNGs)](../architecture/README.md)
+  - [Formal UML Architecture Repository (413 `.puml` / 414 Rendered PNGs)](../architecture/README.md)
 
 ==============================================================================
 SOURCE: docs/concepts/papers-attention-kv-and-sequence-mixing.md — Papers Vol. 1: Attention, KV Compression & Sequence Mixing
@@ -8790,8 +9017,8 @@ SOURCE: docs/concepts/papers-numerics-quant-distributed-and-domains.md — Paper
 
 # Volume 6: Core Numerics, Low-Bit Quantization, Autograd/JIT, Optimizers, Distributed Parallelism (FSDP2), Scientific/GNN/SNN Domains & Diagnostics
 
-- **Encyclopedia Scope** | Grounded research-paper-to-implementation reference mapping **69 web-verified papers** onto **440+ verbatim Rust objects** across `synop-dtype`, `synop-math`, `synop-tensor`, `synop-graph`, `synop-dist`, `synop-nn`, `synop-inspect`, `synop-io`, and `synop-translate` (plus HAL/compute boundaries in `synop-hal` and `synop-compute`).
-- **Zero-Approximation Engineering** | Pure-Rust `#![no_std]`/`#![forbid(unsafe_code)]` IEEE-754 SoftFloat & 26 built-in quantization codecs (`MXFP4`/`MXFP6`/`MXFP8`, `NVFP4`, `NF4`, `AWQ`, `GPTQ`, `BitNet b1.58`, `HQQ`, `GGUF` K/I-quants, `TurboQuant`/`QJL`), deterministic `Philox4x32` PRNG, dual-mode autograd (`Tape`, `DualTensor`, static SSA `IrGraph` + general DAG fusion + CUDA Graph), 13 optimizers + 9 schedulers, FSDP2/2D HSDP & 5D LLM collectives over runtime-`dlopen`ed `libnccl.so.2`, GNN/SNN/SciML modules, spectral/Jacobian/CKA/SQNR diagnostics, zero-pickle `mmap` I/O, and Hub-and-Spoke weight algebra.
+- **Encyclopedia Scope** | Grounded research-paper-to-implementation reference mapping **74 web-verified papers** onto **488+ verbatim Rust objects** across `synop-dtype`, `synop-compute`, `synop-math`, `synop-tensor`, `synop-graph`, `synop-dist`, `synop-nn`, `synop-serve`, `synop-inspect`, `synop-io`, and `synop-translate` (plus HAL boundaries in `synop-hal`).
+- **Zero-Approximation Engineering** | Pure-Rust `#![no_std]`/`#![forbid(unsafe_code)]` IEEE-754 SoftFloat & 26 built-in quantization codecs (`MXFP4`/`MXFP6`/`MXFP8`, `NVFP4`, `NF4`, `AWQ`, `GPTQ`, `BitNet b1.58`, `HQQ`, `GGUF` K/I-quants, `TurboQuant`/`QJL`), native CUTLASS 3.x CuTe layout/swizzle + composable PVT/EVT visitor tree + SubCubic-LLM Strassen–Winograd engine (`arXiv:2612.40290`), deterministic `Philox4x32` PRNG, dual-mode autograd (`Tape`, `DualTensor`, static SSA `IrGraph` + general DAG fusion + CUDA Graph), 13 optimizers + 9 schedulers, FSDP2/2D HSDP & 5D LLM collectives over runtime-`dlopen`ed `libnccl.so.2`, GNN/SNN/SciML modules, spectral/Jacobian/CKA/SQNR diagnostics, zero-pickle `mmap` I/O, and Hub-and-Spoke weight algebra.
 - **Strict Grounding & Scope Transparency** | Every identifier, module path, byte layout, and constant below is verified directly against the Rust source tree; comparative literature without a dedicated standalone Rust struct (`Shampoo`, `SOAP`, `Schedule-Free`, `KAN`) is explicitly positioned against the implemented primitives (`Muon`, `Lbfgs`, `Sam`, `LrScheduler`, `Fno2dBlock`, `NeuralOdeAdjoint`, `ImplicitIftSolver`, `pinn_pde_derivatives`) rather than fabricated.
 
 ---
@@ -8809,11 +9036,12 @@ flowchart LR
         M4["Geometry and Probability (Manifold / PoincareBall / StiefelManifold / SO3 / SE3 / AnalysisEngine / Dirichlet)"]
     end
 
-    subgraph L["Numerics and Linear Algebra (synop-tensor / synop-hal)"]
+    subgraph L["Numerics, Linear Algebra and SubCubic Compute (synop-compute / synop-tensor / synop-hal)"]
         L1["Exact Decompositions (ExactDecompositionEngine / CusolverDnVTable / CudaLinalgBackend)"]
         L2["Matrix Functions (matrix_exp Pade-13 / matrix_sqrt_spd / newton_schulz_orthogonalize)"]
         L3["Krylov and Randomized Spectral (KrylovIterativeSolver / gpu_dot_f32 / RandomizedSpectralEngine)"]
         L4["Sparse and Spatial Primitives (CooMatrix / CsrMatrix / knn_search / radius_search / scatter_reduce)"]
+        L5["CUTLASS 3.x CuTe, EVT and SubCubic-LLM (CuteLayout / SwizzleAtom / EvtPlan / SubCubicPlan / SubCubicCommQueue / SubCubicWeightKvController)"]
     end
 
     subgraph G["Autograd, JIT, Optimizers and Distributed (synop-graph / synop-math / synop-dist)"]
@@ -8845,6 +9073,7 @@ flowchart LR
     L2 --> G3
     L3 --> I1
     L4 --> D1
+    L5 --> G4
     G1 --> G2
     G2 --> G4
     G3 --> G4
@@ -9440,6 +9669,87 @@ Translating models directly across $D$ ML frameworks requires $O(D^2)$ brittle A
 
 ---
 
+## Part X: Native CUTLASS 3.x CuTe/EVT Algebra & SubCubic-LLM Strassen–Winograd Execution
+
+Primary crates: `crates/synop-compute/src/{cute.rs, evt.rs, subcubic.rs, kernels/subcubic_cuda.rs, kernels/shaders/subcubic_sw.cu}`, `crates/synop-dist/src/subcubic_comm.rs`, and `crates/synop-serve/src/exec/subcubic_kv.rs`. Companion concept guide: [Native CUTLASS 3.x Engine (CuTe + PVT/EVT) & SubCubic-LLM](cutlass-cute-evt-and-subcubic-llm.md).
+
+### 10.1 CuTe Layout Algebra, Involutive SMEM Swizzle & Composable PVT/EVT Visitor Trees
+
+**Paper & Specification Citations**
+- **Z. Chen, A. Kerr, R. Cai, J. Kosaian, H. Wu, Y. Ding & Y. Xie (NVIDIA / UCSB, 2024)**, *"EVT: Accelerating Deep Learning Training with Epilogue Visitor Tree"*, *ASPLOS '24*, Vol. 3, DOI `10.1145/3620666.3651369` (Distinguished Artifact Award).
+- **NVIDIA CUTLASS 3.x Architecture Documentation**, *"CUTLASS 3.x: Orthogonal, Reusable, and Composable Abstractions for GEMM Kernel Design (CuTe Layout Algebra & Collective Mainloop)"*.
+
+**Core Mathematical Formulation**
+A CuTe hierarchical layout $L = (S, D)$ maps a multi-index coordinate $c = (c_0, \dots, c_{r-1})$ to a linear offset via inner product $\phi_L(c) = \sum_i c_i d_i$, closed under mode coalescence, orthogonal complementation, layout composition $(A \circ B)(c) = A(B(c))$, and logical tiling $A \oslash B = A \circ (B, B^*)$. Bank-conflict-free shared-memory staging applies the bit-XOR swizzle atom:
+$$
+\mathrm{Swizzle}(B, M, S)(x) = x \oplus \left(\left(\frac{x}{2^{M+S}} \bmod 2^B\right) \cdot 2^M\right), \quad S \ge B \implies \mathrm{Swizzle}^2 = \mathrm{Id}.
+$$
+Fusing prologue preprocessing (PVT) and epilogue post-ops (EVT) evaluates $Y = \mathcal{E}(\mathrm{GEMM}(\mathcal{P}_A(A), B), \{\mathrm{Aux}_k\})$ inside registers before HBM store, eliminating intermediate memory round-trips.
+
+**Object-by-Object Breakdown (`cute.rs` & `evt.rs`)**
+- **`QuadrantId`** (`crates/synop-compute/src/cute.rs`): `#[repr(u8)]` quadrant tag (`Q00 = 0`, `Q01 = 1`, `Q10 = 2`, `Q11 = 3`) indexing $2\times 2$ block decompositions.
+- **`CuteQuadrantSlice`** (`crates/synop-compute/src/cute.rs`): Zero-copy logical view over a single quadrant of a parent `[parent_rows, parent_cols]` matrix with `row_offset`, `col_offset`, `padded_rows`, `padded_cols`, `CuteLayout`, `base_offset()`, `parent_offset(local_r, local_c)`, and odd-dimension guard `needs_padding()`.
+- **`CuteLayout`** (`crates/synop-compute/src/cute.rs`): Hierarchical `(shape, stride)` coordinate algebra supporting `row_major`, `col_major`, `rank`, `size`, `cosize`, `is_contiguous`, `coord_to_offset`, `linear_to_coord`, `linear_to_offset`, `coalesce`, `complement`, `composition`, `logical_divide`, and `quadrant_views_2x2`.
+- **`quadrant_views_2x2`** (`crates/synop-compute/src/cute.rs`): Constructs the `[CuteQuadrantSlice; 4]` $2\times 2$ partition for any non-empty 2D shape.
+- **`SwizzleAtom`** (`crates/synop-compute/src/cute.rs`): Parameterized `(b_bits, m_base, s_shift)` XOR swizzle enforcing exact involution (`s_shift >= b_bits`), with built-in bank-conflict-free presets `identity()`, `smem_bank_conflict_free_f16()` (`<3,3,3>`), `smem_bank_conflict_free_fp8()` (`<3,4,3>`), `smem_bank_conflict_free_f32()` (`<3,2,3>`), and `apply(offset)`.
+- **`TiledMmaAtom`** (`crates/synop-compute/src/cute.rs`): Architecture-targeted MMA tile descriptor covering `Sm80Mma16x8x16F16`, `Sm89Fp8Mma16x8x32`, `Sm90Wgmma64x128x16`, `Sm100Tcgen05Mma128x256`, `Sm120BlockScaledFp4Mma`, and `CpuAvx2Fma8x8` (`tile_mnk()`, `for_gpu_profile(GpuArchProfile)`).
+- **`MainloopSchedule`** (`crates/synop-compute/src/cute.rs`): Collective mainloop pipeline selector (`MultiStageCpAsync`, `WarpSpecializedTmaWgmma`, `Tcgen05Tmem`, `BlockScaledMma`, `CpuTiled`) with optional dedicated communication warps (`for_gpu_profile`, `default_swizzle`).
+- **`MAX_EVT_DEPTH`** (`crates/synop-compute/src/evt.rs`): Compile-time depth bound (`32`) preventing pathological visitor-tree recursion.
+- **`PrologueVisitor`** (`crates/synop-compute/src/evt.rs`): Composable PVT input transform (`Identity`, `RowColPermute`, `ScaleAndBias`, `DequantFp8E4m3ToBf16`, `SubCubicInputSumPrep { linear_weights: [i8; 4] }`) with `is_identity()` and `validate_and_output_shape(m, k)`.
+- **`EpilogueNode`** (`crates/synop-compute/src/evt.rs`): Algebraic EVT AST (`AccumLoad`, `AuxLoad`, `RowBiasBroadcast`, `ScalarConst`, `Add`, `Sub`, `Mul`, `LinearComb`, `Relu`, `Gelu`, `Silu`, `SwiGluInterleaved`, `QuantizeFp8E4m3`, `RoundBf16`) with ergonomic tree constructors.
+- **`EvtPlan`** (`crates/synop-compute/src/evt.rs`): Validated PVT+EVT execution plan exposing `depth`, `has_swiglu_interleaved`, `required_aux_slots`, `eliminated_hbm_roundtrips`, and CUDA code emitter `emit_cuda_epilogue_expr`.
+- **`evt_matmul`** (`crates/synop-compute/src/evt.rs`): Unified CPU + CUDA NVRTC (`synop_evt_tiled_gemm_f32`) fused GEMM executing arbitrary validated `PrologueVisitor` and `EpilogueNode` visitor trees.
+
+---
+
+### 10.2 Strassen–Winograd Algebra, Outlier-Balanced Low-Precision Permutation & SwiGLU Fusion
+
+**Paper Citations**
+- **V. Strassen (1969)**, *"Gaussian Elimination is not Optimal"*, *Numerische Mathematik*, 13(4):354–356.
+- **S. Winograd (1971)**, *"On Multiplication of 2×2 Matrices"*, *Linear Algebra and its Applications*, 4(4):381–388.
+- **A. Jangda (Microsoft Research, 2026)**, **SubCuber**: *"Compiling Strassen-like Matrix Multiplication Algorithms to Fast CUDA Kernels"*, *PACMPL / PLDI 2026*.
+- **A. Jangda (2026)**, **SubCubic-LLM**: *"Faster Inference and Training of Large Language Models using Strassen-like Matrix Multiplication Algorithms"*, `arXiv:2612.40290`.
+
+**Core Mathematical Formulation**
+Winograd's 15-addition variant reduces $2\times 2$ block multiplication from 8 to 7 sub-GEMMs ($O(n^{\log_2 7}) \approx O(n^{2.807})$ asymptotically; $7/8 = 0.875\times$ FLOPs at Level 1 and $49/64 = 0.765625\times$ at Level 2):
+$$
+S_0 = A_{10} + A_{11},\; S_1 = S_0 - A_{00},\; S_2 = A_{00} - A_{10},\; S_3 = A_{01} - S_1, \quad T_0 = B_{01} - B_{00},\; T_1 = B_{11} - T_0,\; T_2 = B_{11} - B_{01},\; T_3 = B_{10} - T_1
+$$
+$$
+M_0 = A_{00}B_{00},\; M_1 = A_{01}B_{10},\; M_2 = S_0 T_0,\; M_3 = S_1 T_1,\; M_4 = S_2 T_2,\; M_5 = S_3 B_{11},\; M_6 = A_{11} T_3
+$$
+$$
+U_1 = M_0 + M_3,\; U_2 = U_1 + M_4,\; U_3 = U_1 + M_2,\quad C_{00} = M_0 + M_1,\; C_{01} = U_3 + M_5,\; C_{10} = U_2 + M_6,\; C_{11} = U_2 + M_2.
+$$
+To neutralize LLM outlier-channel amplification in BF16/FP8/FP4, orthogonal permutation matrices satisfy $C = P_r^\top (P_r A P_k^\top)(P_k B P_c^\top) P_c$ while pairing high-energy channels symmetrically across quadrants. Fusing input sums ($\mathcal{K}_1$) and EVT output sums ($6\times\mathcal{K}_4$) plus column-interleaved SwiGLU $W_{\text{interleaved}} = [\dots, w_{\text{up}, j}, w_{\text{gate}, j}, \dots]$ eliminates intermediate HBM traffic.
+
+**Object-by-Object Breakdown (`subcubic.rs` & `kernels/shaders/subcubic_sw.cu`)**
+- **`SubCubicRecursion`** (`crates/synop-compute/src/subcubic.rs`): Exact recursion depth selector (`Cubic` = 1 sub-GEMM / $1.0\times$, `SwLevel1` = 7 sub-GEMMs / $0.875\times$ / `1×K1 + 6×K4`, `SwLevel2` = 49 sub-GEMMs / $0.765625\times$ / `8×K1 + 48×K4`).
+- **`SubCubicPrecisionMode`** (`crates/synop-compute/src/subcubic.rs`): Precision & error-control policy (`Fp32`, `Bf16`, `Fp8E4m3Bf16Out`, `Fp4E2m1Bf16Out`) with `preserves_bf16_output()` guaranteeing BF16 output-sum accumulation under FP8/FP4 sub-GEMMs.
+- **`SubCubicConfig`** (`crates/synop-compute/src/subcubic.rs`): Execution configuration (`recursion`, `precision`, `enable_permutation`, `cubic_cutoff_min_dim`, `sw2_min_dim`, `seed`) with presets `sw1_f32`, `sw2_f32`, `sw1_bf16`, `sw1_fp8_bf16_out`, and `sw1_fp4_bf16_out`.
+- **`SubCubicPlan`** (`crates/synop-compute/src/subcubic.rs`): Deterministic execution plan (`select`, `select_for_profile`) exposing `theoretical_flop_ratio`, `sub_gemm_count`, `k1_count`, `k4_count`, `mainloop_schedule`, `precision`, and `enable_permutation`.
+- **`SubCubicPermutationPlan`** (`crates/synop-compute/src/subcubic.rs`): Forward/inverse row, $K$, and column permutations (`identity`, `build_balanced`, and pair-preserving SwiGLU balancing) equalizing quadrant dynamic range for low-precision stability.
+- **`PrecomputedWeightInputSums`** (`crates/synop-compute/src/subcubic.rs`): Cached Winograd weight operands `(b00, b10, b11, t0, t1, t2, t3)` + stored `k_perm`/`col_perm`/`inv_col_perm` (`precompute`, `memory_bytes`) eliminating runtime weight-side additions.
+- **`subcubic_matmul`**, **`subcubic_matmul_with_cached_weights`**, **`pack_swiglu_interleaved_weights`**, **`subcubic_matmul_swiglu_fused`** (`crates/synop-compute/src/subcubic.rs`): End-to-end CPU + NVRTC CUDA (`synop_subcubic_k1_input_sums_f32`, `synop_subcubic_w_input_sums_f32`, `synop_subcubic_k4_output_combine_evt_f32`) Strassen–Winograd GEMM and column-interleaved fused SwiGLU kernels.
+
+---
+
+### 10.3 SubCubic-LLM TP Communication Overlap & 4-State KV↔$I^W$ Dyadic Memory Controller
+
+**Paper Citation**
+- **A. Jangda (2026)**, **SubCubic-LLM**, `arXiv:2612.40290` (Sections 5–6: Quadrant Dependency Interleaving & Dynamic KV/$I^W$ Memory Co-Management).
+
+**Object-by-Object Breakdown (`synop-dist::subcubic_comm` & `synop-serve::exec::subcubic_kv`)**
+- **`SwSubProductId`**, **`SwOutputQuadrant`**, **`SwOutputDependencyGraph`** (`crates/synop-dist/src/subcubic_comm.rs`): Bitmask dependency DAG (`M0..M6` -> `C00:{M0,M1}`, `C01:{M0,M2,M3,M5}`, `C11:{M0,M2,M3,M4}`, `C10:{M0,M2,M3,M4,M6}`) with `newly_ready_quadrants`, `validate_topological_order`, and `validate_schedule`.
+- **`TileOpStep`**, **`TileInterleaveStats`**, **`SubCubicTileInterleaver`** (`crates/synop-dist/src/subcubic_comm.rs`): Contrasts `build_naive_schedule` (max idle gap `2` waves) against `build_interleaved_schedule` (adjacent two-tile interleaving reducing max idle wave gap to `<= 1` with at most 2 tiles live).
+- **`CommWarpDescriptor`**, **`CommOverlapTelemetry`**, **`DispatchedQuadrantCollective`**, **`SubCubicCommQueue`**, **`AllRanksQuadrantTiles`**, **`subcubic_tp_allreduce_overlapped_all_ranks`**, **`subcubic_tp_allreduce_overlapped`** (`crates/synop-dist/src/subcubic_comm.rs`): Bounded asynchronous communication queue dispatching completed output quadrants to `NcclCollectiveBackend` in overlap with remaining sub-GEMM waves.
+- **`DEFAULT_SW1_FLOP_FACTOR`**, **`DEFAULT_SW2_FLOP_FACTOR`**, **`SubCubicKvIwState`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): Exact `#[repr(u8)]` 4-state dynamic memory FSM (`LowKtFullIw = 0`, `HighKtFullIw = 1`, `LargeKtPartialIw = 2`, `FreeKtPartialIw = 3`) under `#![forbid(unsafe_code)]` and `INV-5` (zero Layer 6 imports).
+- **`dyadic_eviction_order`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): BFS binary-partition midpoint permutation (e.g., `8 -> [4, 2, 6, 1, 3, 5, 7, 0]`) maximizing GPU-resident layer spacing between CPU-evicted $I^W$ groups.
+- **`SubCubicRooflineParams`**, **`CubicFallbackReason`**, **`IwStreamDescriptor`**, **`SubCubicExecutionChoice`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): Deterministic roofline estimator (`rtx_a6000_ada`, `h100_pcie_gen5`, `blackwell_b200`) enforcing `SubCubicGpuCached`, `SubCubicCpuStreamed` (Prefill), or `CubicFallback` (`BelowDimensionThreshold` / `StreamExceedsComputeDecodeCutoff` / `HostBufferUnavailable`).
+- **`SubCubicKvControllerConfig`**, **`LayerGroupResidence`**, **`EvictionReceipt`**, **`SubCubicControllerTelemetry`**, **`SubCubicWeightKvController`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): Stateful HBM byte-conserving controller coupling `PagedKvPool` pressure (`on_kv_pool_pressure`, `on_kv_pool_freed`), dyadic eviction (`evict_next_group`), reverse-dyadic restoration (`restore_next_group`), per-layer execution planning (`plan_layer_execution`), and bounded 64-entry transition history.
+
+---
+
 ## Complete Verified Bibliography
 
 | # | Authors & Year | Paper Title | Venue / Identifier | Primary SynOP Crate & Objects |
@@ -9513,3 +9823,8 @@ Translating models directly across $D$ ML frameworks requires $O(D^2)$ brittle A
 | 67 | Yao, Gholami, Keutzer & Mahoney (2020) | *PyHessian: Neural Networks Through the Lens of the Hessian* | IEEE BigData 2020, `arXiv:1912.07145` | `synop-inspect`: `HessianSpectrumProbe`, `HessianSpectrumReport` |
 | 68 | Kornblith, Norouzi, Lee & Hinton (2019) | *Similarity of Neural Network Representations Revisited* | ICML 2019, `arXiv:1905.00414` | `synop-inspect`: `RepresentationSimilarityProbe` (Linear CKA) |
 | 69 | Martin & Mahoney (2021) | *Implicit Self-Regularization in Deep Neural Networks: Evidence from Random Matrix Theory and Implications for Learning* | JMLR 22(165), `arXiv:1810.01075` | `synop-inspect`: `ParamMatrixSpectralAnalyzer` (ESD / Hill $\hat{\alpha}$) |
+| 70 | Strassen (1969) | *Gaussian Elimination is not Optimal* | Numerische Mathematik 13(4):354–356 | `synop-compute`: `SubCubicRecursion`, `subcubic_matmul` |
+| 71 | Winograd (1971) | *On Multiplication of 2×2 Matrices* | Linear Algebra and its Applications 4(4):381–388 | `synop-compute`: 8-input / 7-product / 7-output `subcubic.rs` & `subcubic_sw.cu` |
+| 72 | Chen, Kerr, Cai, Kosaian, Wu, Ding & Xie (2024) | *EVT: Accelerating Deep Learning Training with Epilogue Visitor Tree* (+ NVIDIA CUTLASS 3.x CuTe) | ASPLOS '24, DOI `10.1145/3620666.3651369` | `synop-compute`: `CuteLayout`, `SwizzleAtom`, `TiledMmaAtom`, `MainloopSchedule`, `PrologueVisitor`, `EpilogueNode`, `EvtPlan`, `evt_matmul` |
+| 73 | Jangda (2026) | *SubCuber: Compiling Strassen-like Matrix Multiplication Algorithms to Fast CUDA Kernels* | PACMPL / PLDI 2026 | `synop-compute`: `SubCubicPlan`, `subcubic_sw.cu` ($\mathcal{K}_1 + 6\times\mathcal{K}_4$ fusion) |
+| 74 | Jangda (2026) | *SubCubic-LLM: Faster Inference and Training of Large Language Models using Strassen-like Matrix Multiplication Algorithms* | `arXiv:2612.40290` | `synop-compute`, `synop-dist`, `synop-serve`: `SubCubicPermutationPlan`, `PrecomputedWeightInputSums`, `subcubic_matmul_swiglu_fused`, `SwOutputDependencyGraph`, `SubCubicTileInterleaver`, `SubCubicCommQueue`, `SubCubicWeightKvController`, `dyadic_eviction_order` |

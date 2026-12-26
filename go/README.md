@@ -1,6 +1,6 @@
 # SynOP Go Binding (`github.com/synop-rs/SynOP/go`)
 
-Production-grade, zero-dependency Go 1.22+ `cgo` bindings over SynOP's pure ISO C99 ABI (`libsynop_ffi`, **118 verified C99 FFI symbols**).
+Production-grade, zero-dependency Go 1.22+ `cgo` bindings over SynOP's pure ISO C99 ABI (`libsynop_ffi`, **124 verified C99 FFI symbols**).
 
 ## Features
 
@@ -8,6 +8,7 @@ Production-grade, zero-dependency Go 1.22+ `cgo` bindings over SynOP's pure ISO 
 - **RAII Handles (`tensor.go`, `serve.go`)**: `Tensor` (F32/F64/I64/I32 ingress & readback), `FiniteTensor`, `MaskSafeTensor`, and `DecodeGraphBucketRunner` implement `io.Closer` with idempotent `Close()`, `runtime.SetFinalizer` safety nets, and `runtime.KeepAlive` guards across every C call.
 - **Type-Guided Numerical Safety (`safety.go`)**: `FiniteTensor` (`!NaN && !±Inf`), `MaskSafeTensor` (`-Inf` allowed for attention masks), purifying `SoftmaxMaskSafe`, domain scalar validators, 4-byte `NumericStatus` latch inspection, and fused `ClipAndVerifyGrads`.
 - **Layer 1 Quantized, FP8, Fused Decode & Dory 2.0 Hybrid-Loop Ops (`compute.go`)**: `QuantizeFp8E4M3`, `Fp8ScaledLinear`, `FusedResidualRmsNorm`, `FusedSiluMul`, `PackGgufQ4K`, `PackGgufQ80`, `GgufLinear`, `GgufDequantize`, `PackGroupInt4`, `GroupInt4Linear`, Householder `GatedDeltaProductRecurrence` (GDP), `AdalnRmsnorm`, and `AdaptiveDeltaStateUpdate`.
+- **CuTe Swizzle, Composable EVT Matmul & SubCubic-LLM (`arXiv:2612.40290`, `subcubic_evt.go`)**: `CuteSwizzleOffset`, `EvtMatmul` (`EvtActivationKind`: `None`, `Relu`, `Gelu`, `Silu`, `SwiGluInterleaved`, optional bias/residual and IEEE BF16 rounding), `SubCubicSelectPlan` (`SubCubicConfig`, `DefaultSubCubicConfig`, `SubCubicPlanResult`, `SubCubicRecursionMode`, `SubCubicPrecisionMode`), `SubCubicMatmul`, `SubCubicMatmulSwigluFused`, and `SubCubicDyadicEvictionOrder`.
 - **Layer 3/5 Calibrated Serving, Escalation, NAVER DLoop & Recurrent KV Policy (`serve.go`)**: `ScoreDecisionCandidates`, `ComputeCalibrationMetrics`, `FitTemperatureNewton`, `EvaluateEscalationGate`, `DecodeGraphBucketRunner`, NAVER DLoop confidence gating (`DLoopStageConfidence` with `DLoopSumLogProb`, `DLoopMeanLogProb`, `DLoopProductProb`), and Dory 2.0 recurrent KV-cache slot policy (`RecurrentKvEffectiveSlots` with `RecurrentKvPerLoop`, `RecurrentKvLastLoop`).
 - **Layer 6 Universal RL, RLCD, Masked Surrogates & Elastic Depth Distillation (`rl.go`)**: `GrpoAdvantages`, `CalibratedDecisionLoss`, `RlcdReward`, `PpoClipLossMasked`, `CispoLossMasked`, `GspoLossMasked`, `DpoLoss`, and model-agnostic Elastic Depth Distillation (`DepthDistillationStep` & `DepthDistillationConfig` over `DepthDistillLadder` / `DepthDistillTopTeacher` and `ForwardKL` / `ReverseKL` / `JensenShannon` / `SkewKL`).
 - **6-Domain Multimodal Frontier & Physical AI Primitives (`multimodal_frontier.go`)**:
@@ -17,7 +18,7 @@ Production-grade, zero-dependency Go 1.22+ `cgo` bindings over SynOP's pure ISO 
   - **Multimodal Distillation & Physical AI RL**: `MeanFlowStep`, `ShortcutScfmStep`, `GrpoGuardRegulatedRatio` (`GrpoGuardConfig`), `NegativeWerReward`, `ReinFlowStepLoss` (`ReinFlowConfig`, `KLKind`), and `FqlStep` (`FqlConfig`).
 - **SynOP Central Hub Transpiler (`translate.go`)**: Full 20-symbol parity for HuggingFace config ingestion, DialectVerifier purification, 7-dialect `WeaveAll`, weight remap plans, layout conversions (2D, OIHW/HWIO, QKV, RoPE), numerical equivalence oracle, live hub certification, and `RewriteRegistry`.
 
-## API & C99 FFI Symbol Surface (118 Symbols)
+## API & C99 FFI Symbol Surface (124 Symbols)
 
 | File | Scope | Key Go APIs | C99 FFI Symbols |
 | :--- | :--- | :--- | :---: |
@@ -26,11 +27,38 @@ Production-grade, zero-dependency Go 1.22+ `cgo` bindings over SynOP's pure ISO 
 | `tensor.go` | RAII `Tensor` lifecycle & core ops | `NewTensorFromFloat32/64/Int64/Int32`, `ToFloat32/64/Int64/Int32`, `Zeros`, `Ones`, `Add`, `Sub`, `Mul`, `Matmul`, `Softmax` | 21 |
 | `safety.go` | Type-guided numerical safety | `FiniteTensor`, `MaskSafeTensor`, `CausalMaskF32`, `NumericStatus`, `ClipAndVerifyGrads` | 21 |
 | `compute.go` | Quantized/FP8/Fused Decode + Dory 2.0 | `QuantizeFp8E4M3`, `GgufLinear`, `GroupInt4Linear`, `GatedDeltaProductRecurrence`, `AdalnRmsnorm`, `AdaptiveDeltaStateUpdate` | 13 |
+| `subcubic_evt.go` | CuTe Swizzle, EVT & SubCubic-LLM (`arXiv:2612.40290`) | `CuteSwizzleOffset`, `EvtMatmul`, `SubCubicSelectPlan`, `SubCubicMatmul`, `SubCubicMatmulSwigluFused`, `SubCubicDyadicEvictionOrder` | 6 |
 | `serve.go` | Calibrated Serving, DLoop & LastLoop KV | `ScoreDecisionCandidates`, `EvaluateEscalationGate`, `DecodeGraphBucketRunner`, `DLoopStageConfidence`, `RecurrentKvEffectiveSlots` | 11 |
 | `rl.go` | Universal RL, RLCD & Depth Distillation | `GrpoAdvantages`, `CalibratedDecisionLoss`, `Ppo/Cispo/GspoLossMasked`, `DpoLoss`, `DepthDistillationStep` | 8 |
 | `multimodal_frontier.go` | 6-Domain Multimodal & Physical AI | `RadialSpatiotemporalAttn`, `Svg2SemanticBlockSparseAttn`, `SageSmoothQuantAttn`, `TdtTransducerForwardLoss`, `TdtGreedyDecode`, `FastDctActionEncode/Decode`, `RtcBlendPrefixInpaint`, `LatentCycleShiftFrames`, `MeanFlowStep`, `ShortcutScfmStep`, `GrpoGuardRegulatedRatio`, `NegativeWerReward`, `ReinFlowStepLoss`, `FqlStep` | 15 |
 | `translate.go` | Central Hub Transpiler | `IngestHFConfig`, `TranspileIR`, `WeaveAll`, `PurifyAndVerify`, `CertifyModelHub`, `RewriteRegistry` | 20 |
-| **Total** | **Zero external Go dependencies** | **All modules in `package synop`** | **118** |
+| **Total** | **Zero external Go dependencies** | **All modules in `package synop`** | **124** |
+
+## CuTe Swizzle, Composable EVT & SubCubic-LLM Example
+
+```go
+// Exact involutive CuTe SMEM Swizzle<3, 3, 3>
+swz, err := synop.CuteSwizzleOffset(3, 3, 3, 64)
+
+// Composable EVT Matmul: SiLU(0.75 * (A @ B) + 1.25 * residual + bias)
+evtOut, err := synop.EvtMatmul(a, b, false, bias, residual, 0.75, 1.25, synop.EvtActSilu, false)
+defer evtOut.Close()
+
+// SubCubic-LLM plan selection, SW-Level 1 GEMM, fused SwiGLU & dyadic KV eviction order
+cfg := synop.DefaultSubCubicConfig()
+cfg.PrecisionMode = synop.SubCubicPrecisionFp8E4m3Bf16Out
+cfg.EnablePermutation = true
+plan, err := synop.SubCubicSelectPlan(2048, 2048, 2048, &cfg)
+
+sw1Cfg := synop.DefaultSubCubicConfig()
+sw1Cfg.RecursionMode = synop.SubCubicRecursionSw1
+sw1Cfg.CubicCutoffMinDim = 2
+scOut, err := synop.SubCubicMatmul(a, b, &sw1Cfg)
+defer scOut.Close()
+swigluOut, err := synop.SubCubicMatmulSwigluFused(x, wUp, wGate, &sw1Cfg)
+defer swigluOut.Close()
+evictOrder, err := synop.SubCubicDyadicEvictionOrder(8)
+```
 
 ## Multimodal Frontier & Physical AI Example
 

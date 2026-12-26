@@ -339,4 +339,42 @@ public final class Serve {
             throw NativeCore.wrapThrowable(t);
         }
     }
+
+    // =========================================================================
+    // 10. SubCubic-LLM (arXiv:2612.40290) Dyadic Weight Input-Sum Eviction Order
+    // =========================================================================
+
+    public static SynopResult<long[]> subCubicDyadicEvictionOrder(long numGroups) {
+        if (numGroups < 0L || numGroups > Integer.MAX_VALUE) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "numGroups must be in [0, Integer.MAX_VALUE]");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outLen = arena.allocate(ValueLayout.JAVA_LONG);
+            if (numGroups == 0L) {
+                int status = (int) NativeServe.SYNOP_SUBCUBIC_DYADIC_EVICTION_ORDER.invokeExact(
+                        0L, MemorySegment.NULL, 0L, outLen);
+                if (status != SynopStatus.OK.code()) {
+                    return SynopResult.fromNativeError(status);
+                }
+                return SynopResult.ok(new long[0]);
+            }
+            MemorySegment outOrder = arena.allocate(ValueLayout.JAVA_LONG, numGroups);
+            int status = (int) NativeServe.SYNOP_SUBCUBIC_DYADIC_EVICTION_ORDER.invokeExact(
+                    numGroups, outOrder, numGroups, outLen);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            long actual = outLen.get(ValueLayout.JAVA_LONG, 0L);
+            if (actual == 0L) {
+                return SynopResult.ok(new long[0]);
+            }
+            return SynopResult.ok(
+                    outOrder.asSlice(0L, actual * ValueLayout.JAVA_LONG.byteSize())
+                            .toArray(ValueLayout.JAVA_LONG));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
 }

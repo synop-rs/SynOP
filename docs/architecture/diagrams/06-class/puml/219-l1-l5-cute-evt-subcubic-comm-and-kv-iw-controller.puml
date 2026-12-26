@@ -1,0 +1,162 @@
+@startuml
+title SynOP Class 219 — Native CUTLASS 3.x Engine (cute.rs / evt.rs), SubCubic-LLM (subcubic.rs / subcubic_comm.rs / subcubic_kv.rs) & C99 ABI PODs
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+package "L1 crates/synop-compute/src/{cute, evt, subcubic}.rs (ZERO_EXT — Native CUTLASS 3.x & SubCubic-LLM)" #FEF2F2;line:DC2626 {
+
+  class "CuteLayout & CuteQuadrantSlice (cute.rs)" as CuteLayout <<rust, struct, ZERO_EXT>> #FFFFFF;line:B91C1C {
+    +shape: Vec<usize>
+    +stride: Vec<usize>
+    --
+    +row_major(shape) / col_major(shape): ComputeResult<Self>
+    +coord_to_offset(coord) / linear_to_offset(idx): usize
+    +coalesce() / complement(cosize) / composition(&b) / logical_divide(&tiler)
+    +quadrant_views_2x2(rows, cols): ComputeResult<[CuteQuadrantSlice; 4]>
+  }
+
+  class "SwizzleAtom, TiledMmaAtom & MainloopSchedule (cute.rs)" as SwizzleMma <<rust, struct + enum>> #FFFFFF;line:B91C1C {
+    +SwizzleAtom { b_bits: u32, m_base: u32, s_shift: u32 }
+    +TiledMmaAtom: Sm80 | Sm89Fp8 | Sm90Wgmma | Sm100Tcgen05 | Sm120Fp4 | CpuAvx2
+    +MainloopSchedule: MultiStageCpAsync | WarpSpecializedTmaWgmma | Tcgen05Tmem | BlockScaledMma | CpuTiled
+    --
+    +SwizzleAtom::apply(offset: usize) -> usize  [involution: s_shift >= b_bits]
+    +TiledMmaAtom::for_gpu_profile(GpuArchProfile) -> Self
+    +MainloopSchedule::for_gpu_profile(profile, comm_warp: bool) -> Self
+  }
+
+  class "PrologueVisitor & EpilogueNode (evt.rs)" as EvtAst <<rust, enum, MAX_EVT_DEPTH=32>> #FFFFFF;line:B91C1C {
+    +PrologueVisitor: Identity | RowColPermute | ScaleAndBias | DequantFp8E4m3ToBf16 | SubCubicInputSumPrep([i8;4])
+    +EpilogueNode: AccumLoad | AuxLoad(slot) | RowBiasBroadcast(slot) | ScalarConst(f32)
+    +  | Add | Sub | Mul | LinearComb(alpha, beta) | Relu | Gelu | Silu
+    +  | SwiGluInterleaved | QuantizeFp8E4m3 | RoundBf16
+  }
+
+  class "EvtPlan & evt_matmul (evt.rs)" as EvtPlan <<rust, struct + fn>> #FFFFFF;line:B91C1C {
+    -prologue_a: PrologueVisitor
+    -epilogue: EpilogueNode
+    -depth: usize
+    --
+    +EvtPlan::new(epilogue) / with_prologue(prologue_a): ComputeResult<Self>
+    +has_swiglu_interleaved() / required_aux_slots() / eliminated_hbm_roundtrips(): usize
+    +emit_cuda_epilogue_expr() -> String
+    +evt_matmul(ctx, a, b, transpose_b, aux, prologue_a, epilogue) -> ComputeResult<DenseTensor>
+  }
+
+  class "SubCubicConfig, SubCubicPlan & Enums (subcubic.rs)" as SubCubicPlan <<rust, struct + enum>> #FFFFFF;line:B91C1C {
+    +SubCubicRecursion: Cubic (1.0) | SwLevel1 (0.875, 1xK1+6xK4) | SwLevel2 (0.765625, 8xK1+48xK4)
+    +SubCubicPrecisionMode: Fp32 | Bf16 | Fp8E4m3Bf16Out | Fp4E2m1Bf16Out
+    +SubCubicConfig { recursion, precision, enable_permutation, cubic_cutoff_min_dim, sw2_min_dim, seed }
+    +SubCubicPlan { m, n, k, recursion, theoretical_flop_ratio, sub_gemm_count, k1_count, k4_count, mainloop_schedule }
+    --
+    +SubCubicPlan::select(m, n, k, &cfg) / select_for_profile(m, n, k, &cfg, profile)
+  }
+
+  class "SubCubicPermutationPlan & PrecomputedWeightInputSums (subcubic.rs)" as SubCubicExec <<rust, struct + fns>> #FFFFFF;line:B91C1C {
+    +SubCubicPermutationPlan { row_perm, inv_row_perm, k_perm, inv_k_perm, col_perm, inv_col_perm }
+    +PrecomputedWeightInputSums { k, n, half_k, half_n, precision, b00, b10, b11, t0, t1, t2, t3 }
+    --
+    +SubCubicPermutationPlan::build_balanced(a, b, m, k, n, seed) -> ComputeResult<Self>
+    +PrecomputedWeightInputSums::precompute(ctx, w, precision, perm) -> ComputeResult<Self>
+    +subcubic_matmul / subcubic_matmul_with_cached_weights / pack_swiglu_interleaved_weights / subcubic_matmul_swiglu_fused
+  }
+
+  CuteLayout --> SubCubicExec : "quadrant_views_2x2"
+  SwizzleMma --> SubCubicPlan : "MainloopSchedule"
+  EvtAst --> EvtPlan : "validated AST"
+  EvtPlan --> SubCubicExec : "6xK4 & SwiGLU fusion"
+}
+
+package "L1.5 crates/synop-dist/src/subcubic_comm.rs (#![forbid(unsafe_code)])" #F0FDF4;line:15803D {
+
+  class "SwOutputDependencyGraph & Enums (subcubic_comm.rs)" as SwDep <<rust, struct + enum>> #FFFFFF;line:15803D {
+    +SwSubProductId: M0 | M1 | M2 | M3 | M4 | M5 | M6  (ALL_MASK = 0x7F)
+    +SwOutputQuadrant: C00 | C01 | C10 | C11  (ALL_MASK = 0x0F)
+    --
+    +dependencies(q: SwOutputQuadrant) -> &'static [SwSubProductId]
+    +newly_ready_quadrants(prev_mask: u8, completed: SwSubProductId) -> Vec<SwOutputQuadrant>
+    +validate_topological_order(order) / validate_schedule(steps)
+  }
+
+  class "SubCubicTileInterleaver & TileInterleaveStats (subcubic_comm.rs)" as TileInt <<rust, struct>> #FFFFFF;line:15803D {
+    +TileOpStep { wave_idx, tile_idx, sub_product, ready_to_emit }
+    +TileInterleaveStats { num_tiles, total_waves, max_idle_waves_between_emits, non_interleaved_max_idle_waves }
+    --
+    +build_naive_schedule(num_tiles) -> (Vec<TileOpStep>, TileInterleaveStats)
+    +build_interleaved_schedule(num_tiles) -> (Vec<TileOpStep>, TileInterleaveStats)  [idle <= 1]
+  }
+
+  class "SubCubicCommQueue & Overlapped TP AllReduce (subcubic_comm.rs)" as CommQ <<rust, struct + fns>> #FFFFFF;line:15803D {
+    +CommWarpDescriptor { tile_idx, quadrant, byte_len, sequence_id }
+    +CommOverlapTelemetry { enqueued_quadrants, drained_quadrants, max_queue_depth }
+    --
+    +enqueue_ready_quadrant(desc, tensor) / drain_one_to_collective_backend(backend)
+    +subcubic_tp_allreduce_overlapped(ctx, backend, rank_tiles)
+    +subcubic_tp_allreduce_overlapped_all_ranks(ctx, backends, all_ranks_tiles)
+  }
+
+  SwDep --> TileInt : "dependency masks"
+  TileInt --> CommQ : "ready quadrants"
+}
+
+package "L5 crates/synop-serve/src/exec/subcubic_kv.rs (#![forbid(unsafe_code)], INV-5 Zero L6)" #EFF6FF;line:1D4ED8 {
+
+  class "SubCubicKvIwState & SubCubicRooflineParams (subcubic_kv.rs)" as KvRoof <<rust, enum + struct>> #FFFFFF;line:1D4ED8 {
+    +SubCubicKvIwState (repr u8): LowKtFullIw(0) | HighKtFullIw(1) | LargeKtPartialIw(2) | FreeKtPartialIw(3)
+    +SubCubicRooflineParams { gpu_peak_tflops, hbm_bandwidth_gbps, pcie_bandwidth_gbps, min_subcubic_dim, sw1_flop_factor, sw2_flop_factor }
+    +CubicFallbackReason (repr u8): BelowDimensionThreshold(0) | StreamExceedsComputeDecodeCutoff(1) | HostBufferUnavailable(2)
+    +SubCubicExecutionChoice: SubCubicGpuCached | SubCubicCpuStreamed(IwStreamDescriptor) | CubicFallback(reason)
+    --
+    +rtx_a6000_ada() / h100_pcie_gen5() / blackwell_b200() / select_recursion_level(m, n, k)
+    +dyadic_eviction_order(num_groups: usize) -> Vec<usize>
+  }
+
+  class "SubCubicWeightKvController & Config/Telemetry (subcubic_kv.rs)" as KvCtrl <<rust, struct>> #FFFFFF;line:1D4ED8 {
+    +SubCubicKvControllerConfig { num_layers, layers_per_group_tg, iw_bytes_per_layer, kv_page_bytes, total_gpu_budget_bytes, watermarks, roofline }
+    +LayerGroupResidence: GpuCached | EvictedToCpu { host_buf_id: u64 }
+    +EvictionReceipt & SubCubicControllerTelemetry
+    --
+    +on_kv_pool_pressure(&PagedKvPool) / on_kv_pool_freed(&PagedKvPool)
+    +evict_next_group() / restore_next_group() / plan_layer_execution(layer_idx, m, n, k, is_prefill)
+    +recent_state_transitions() -> &[StateTransition]  [bounded <= 64]
+  }
+
+  KvRoof --> KvCtrl : "4-State FSM &\nRoofline Cut-Off"
+}
+
+package "Interop crates/synop-ffi/src/{compute/subcubic_evt, serve/kv_cache}.rs (6 C99 Symbols · 2 PODs)" #FFFBEB;line:D97706 {
+
+  class "Fixed-Layout C99 PODs & 6 extern &#34;C&#34; Symbols" as FfiPods <<c99, #[repr(C)], align(8), !needs_drop>> #FEF9C3;line:CA8A04 {
+    .. 1. SynopSubCubicConfig — EXACT 40B (align 8) ..
+    +recursion_mode: u32 | precision_mode: u32 | enable_permutation: u32 | _pad0: u32
+    +cubic_cutoff_min_dim: usize | sw2_min_dim: usize | seed: u64
+    .. 2. SynopSubCubicPlanResult — EXACT 32B (align 8) ..
+    +recursion_mode: u32 | precision_mode: u32 | sub_gemm_count: u32 | k1_count: u32
+    +k4_count: u32 | preserves_bf16_output: u32 | theoretical_flop_ratio: f64
+    --
+    +synop_cute_swizzle_offset | synop_evt_matmul | synop_subcubic_select_plan
+    +synop_subcubic_matmul | synop_subcubic_matmul_swiglu_fused | synop_subcubic_dyadic_eviction_order
+  }
+}
+
+SubCubicExec --> SwDep : "M0..M6 quadrants"
+SubCubicExec --> KvCtrl : "Iw memory_bytes()"
+FfiPods --> SubCubicExec : "5 Compute FFI Entries"
+FfiPods --> KvRoof : "1 Serve FFI Entry"
+
+legend bottom
+  **Class 219 Verification Contract (12 Grouped UML Blueprints Covering 36 Concrete Rust Types + 12 Fns/Consts + 2 C99 PODs)**
+  • **Exact C99 POD Locks**: ""SynopSubCubicConfig"" (**40B**, ""align(8)"") and ""SynopSubCubicPlanResult"" (**32B**, ""align(8)"") are asserted simultaneously across Rust, C99/C++20, C# ""Unsafe.SizeOf"", Java 23 Panama ""StructLayout"", and Go ""unsafe.Sizeof"".
+  • **Zero-Unsafe Higher Layers**: ""subcubic_comm.rs"" (L1.5) and ""subcubic_kv.rs"" (L5) enforce ""#![forbid(unsafe_code)]"" and strict acyclic DAG dependencies (""GATE-01"", ""INV-5"").
+endlegend
+
+@enduml

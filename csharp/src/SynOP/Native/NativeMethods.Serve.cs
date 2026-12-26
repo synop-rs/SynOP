@@ -1470,5 +1470,17 @@ namespace SynOP.Native
             nuint maxLoops,
             nuint* outSlots
         );
+
+        // ============================================================================
+        // 10. SubCubic-LLM (arXiv:2612.40290) Dyadic Weight Input-Sum Eviction Order (1 symbol)
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_subcubic_dyadic_eviction_order(
+            nuint numGroups,
+            nuint* outOrder,
+            nuint outCap,
+            nuint* outLen
+        );
     }
 }

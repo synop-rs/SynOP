@@ -9,6 +9,7 @@ mod engine_catalog;
 mod kv_scheduler;
 mod sampling_cache;
 mod state_disagg;
+mod subcubic_kv;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -128,6 +129,7 @@ pub fn register_serve_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> Py
     m.add_function(wrap_pyfunction!(decision::compute_calibration_metrics, &m)?)?;
     m.add_function(wrap_pyfunction!(decision::fit_temperature_newton, &m)?)?;
     m.add_function(wrap_pyfunction!(decision::evaluate_escalation_gate, &m)?)?;
+    m.add_function(wrap_pyfunction!(subcubic_kv::py_subcubic_dyadic_eviction_order, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

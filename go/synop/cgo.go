@@ -1,9 +1,10 @@
 // Package synop provides idiomatic Go bindings for SynOP (`libsynop_ffi`) over
 // its pure ISO C99 ABI with PanicFirewall error propagation, GC-safe RAII
 // tensor handles, compile-time-guided Finite/MaskSafe tensor safety types,
-// Layer 1 quantized/FP8/fused decode & multimodal frontier ops (Radial, SVG2,
-// SageAttention, TDT, FAST DCT), Layer 3/5 RTC & looped-diffusion stitching,
-// calibrated serving & escalation gates, Layer 6 RLCD, masked RL surrogates &
+// Layer 1 quantized/FP8/fused decode, CuTe Swizzle, Composable EVT Matmul,
+// SubCubic-LLM (arXiv:2612.40290) & multimodal frontier ops (Radial, SVG2,
+// SageAttention, TDT, FAST DCT), Layer 3/5 RTC, looped-diffusion stitching,
+// dyadic KV eviction, calibrated serving & escalation gates, Layer 6 RLCD, masked RL surrogates &
 // physical AI training primitives (MeanFlow, Shortcut/SCFM, GRPO-Guard,
 // Negative-WER, ReinFlow, FQL), and the SynOP Central Hub Transpiler.
 package synop

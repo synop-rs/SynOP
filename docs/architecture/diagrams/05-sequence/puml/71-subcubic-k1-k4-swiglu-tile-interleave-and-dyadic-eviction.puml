@@ -1,0 +1,79 @@
+@startuml
+title SynOP Sequence 71 — SubCubic-LLM (arXiv:2612.40290): K1 + 6xK4 SwiGLU Fusion, TP Tile Interleaving & 4-State KV<->Iw Dyadic Eviction
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L5 SubCubicWeightKvController\n(4-State FSM & Roofline)" as KV #E0F2FE
+participant "L1 SubCubicPlan & Perm\n(cute.rs / subcubic.rs)" as PLAN #FEE2E2
+participant "L1 NVRTC CUDA Engine\n(subcubic_sw.cu: K1 / 6xK4)" as GPU #FEF9C3
+participant "L1.5 SubCubicTileInterleaver &\nSubCubicCommQueue" as DIST #DCFCE7
+participant "L1.5 NcclCollectiveBackend\n(TP AllReduce)" as NCCL #F3E8FF
+
+== Phase 1: L5 Memory State Check, Dyadic Eviction & Execution Choice ==
+
+activate KV
+KV -> KV : on_kv_pool_pressure(&paged_kv_pool)\nObserve KV ratio >= high_kv_watermark_ratio -> LowKtFullIw -> HighKtFullIw
+alt High KV Pressure (Reclaim Tg-Layer Iw Group for PagedKvPool)
+  KV -> KV : dyadic_eviction_order(8) = [4, 2, 6, 1, 3, 5, 7, 0]\nevict_next_group() -> Evict group 4 to CPU RAM -> LargeKtPartialIw
+else KV Pressure Drops Below low_kv_restore_ratio
+  KV -> KV : FreeKtPartialIw -> restore_next_group() (reverse-dyadic) -> LowKtFullIw
+end
+
+KV -> PLAN : plan_layer_execution(layer_idx, m_tokens, n_out, k_in)
+activate PLAN
+alt Decode Roofline Cut-Off (T_stream(Iw) > T_compute(S-W) or min_dim < threshold)
+  KV --> PLAN : SubCubicExecutionChoice::CubicFallback (StreamExceedsComputeDecodeCutoff)
+  PLAN -> GPU : Dispatch standard Cubic GEMM (zero PCIe Iw streaming stall)
+else Prefill Compute-Bound (SubCubicGpuCached or SubCubicCpuStreamed)
+  KV --> PLAN : SubCubicExecutionChoice::SubCubicGpuCached / SubCubicCpuStreamed (IwStreamDescriptor)
+  PLAN -> PLAN : SubCubicPlan::select() -> SwLevel1 (ratio=0.875, 1xK1 + 6xK4)\nSubCubicPermutationPlan::build_balanced_swiglu_pairs() (outlier balancing)
+end
+
+== Phase 2: L1 K1 Input Sums + 6xK4 EVT Output Combine & Column-Interleaved SwiGLU ==
+
+PLAN -> GPU : Launch synop_subcubic_k1_input_sums_f32 (Single-Pass K1)\nCompute A00, A01, A11, S0..S3 + Row/K Perm + FP8/BF16 Quant
+activate GPU
+note right of GPU
+  Weight input sums B00, B10, B11, T0..T3 are served directly
+  from PrecomputedWeightInputSums (0 runtime weight sum ops).
+end note
+
+GPU -> GPU : Execute 7 half-size sub-GEMMs M0..M6 using MainloopSchedule & SwizzleAtom<3,3,3>\nFuse U1..U7 -> C00..C11 via 6xK4 (synop_subcubic_k4_output_combine_evt_f32)
+GPU -> GPU : Apply EpilogueNode::SwiGluInterleaved (warp __shfl_xor_sync on [up_j, gate_j])\nRound FP32 accum -> BF16 (preserves_bf16_output = true; 0 [M, 2*D_ff] HBM buffer)
+
+== Phase 3: L1.5 Adjacent-Tile Interleaving & Overlapped TP AllReduce ==
+
+GPU -> DIST : Report sub-product completions M0..M6 along interleaved 7-wave cadence
+deactivate GPU
+deactivate PLAN
+activate DIST
+
+loop For Each Interleaved Wave (Tiles t-1 & t, <= 2 Live Tiles)
+  par Compute Stream: Advance Tile t Sub-Products
+    DIST -> DIST : SwOutputDependencyGraph::newly_ready_quadrants()\n(t-1,M1)->C00 | (t,M0) | (t-1,M5)->C01 | (t,M3) | (t-1,M4)->C11 | (t,M2) | (t-1,M6)->C10
+  else Comm Warp Stream: Drain Ready Quadrants (max_idle_waves <= 1)
+    DIST -> NCCL : SubCubicCommQueue::drain_one_to_collective_backend()\nAsync quadrant AllReduce (CommWarpDescriptor)
+    activate NCCL
+    NCCL --> DIST : DispatchedQuadrantCollective + CommOverlapTelemetry
+    deactivate NCCL
+  end
+end
+deactivate DIST
+
+KV -> KV : Record bounded state transition (<= 64 entries) & verify HBM byte conservation
+deactivate KV
+
+legend bottom
+  **Sequence 71 Invariants (End-to-End SubCubic-LLM Execution — L1 / L1.5 / L5)**
+  • **Kernel Fusion (1xK1 + 6xK4)**: Collapses 22 naive Strassen-Winograd passes into 1 fused input-sum pass + 6 EVT-fused GEMM/output passes, evaluating SwiGLU directly in registers via ""__shfl_xor_sync"".
+  • **Overlapped TP Communication**: Interleaving adjacent tiles ""(t-1, t)"" eliminates double idle gaps (""2 -> <= 1"" idle waves) while streaming ""C00, C01, C11, C10"" asynchronously into ""NcclCollectiveBackend"".
+  • **Elastic KV <-> Iw Co-Management**: Dyadic midpoint eviction maximizes GPU-resident spacing during Prefill streaming, while the Decode Cubic Cut-Off immediately protects decode token latency.
+endlegend
+
+@enduml

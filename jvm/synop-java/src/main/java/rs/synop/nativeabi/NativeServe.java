@@ -1940,4 +1940,17 @@ public final class NativeServe {
                     ValueLayout.JAVA_INT,
                     ValueLayout.JAVA_LONG,
                     ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 10. SubCubic-LLM (arXiv:2612.40290) Dyadic Weight Input-Sum Eviction Order (1 function)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_SUBCUBIC_DYADIC_EVICTION_ORDER = SynopNativeLib.downcall(
+            "synop_subcubic_dyadic_eviction_order",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS));
 }

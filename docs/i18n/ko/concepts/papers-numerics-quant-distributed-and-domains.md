@@ -1,8 +1,8 @@
 # 제6권: 코어 수치 연산, 저비트 양자화, 오토그래드/JIT, 옵티마이저, 분산 병렬화(FSDP2), 과학/GNN/SNN 도메인 및 진단
 
 :::tldr
-- **레퍼런스 범위** | 웹 검색으로 교차 검증된 **69편의 연구 논문**을 `synop-dtype`, `synop-math`, `synop-tensor`, `synop-graph`, `synop-dist`, `synop-nn`, `synop-inspect`, `synop-io`, `synop-translate`(및 `synop-hal`/`synop-compute` 경계 포함) 전역의 **440여 개 실제 Rust 구현 객체**에 1:1로 매핑한 논문-구현 백과사전입니다.
-- **무근사 엔지니어링** | 순수 Rust `#![no_std]`/`#![forbid(unsafe_code)]` IEEE-754 SoftFloat 및 26종 내장 양자화 코덱(`MXFP4`/`MXFP6`/`MXFP8`, `NVFP4`, `NF4`, `AWQ`, `GPTQ`, `BitNet b1.58`, `HQQ`, `GGUF` K/I-quant, `TurboQuant`/`QJL`), 결정론적 `Philox4x32` PRNG, 이중 모드 오토그래드(`Tape`, `DualTensor`, 정적 SSA `IrGraph` + 범용 DAG 퓨전 + CUDA Graph), 13종 옵티마이저 + 9종 스케줄러, 런타임 `dlopen` `libnccl.so.2` 기반 FSDP2/2D HSDP 및 5D LLM 집합 통신, GNN/SNN/SciML 모듈, 스펙트럼/야코비안/CKA/SQNR 진단, 제로-피클 `mmap` I/O, 허브-앤-스포크 가중치 대수를 망라합니다.
+- **레퍼런스 범위** | 웹 검색으로 교차 검증된 **74편의 연구 논문**을 `synop-dtype`, `synop-compute`, `synop-math`, `synop-tensor`, `synop-graph`, `synop-dist`, `synop-nn`, `synop-serve`, `synop-inspect`, `synop-io`, `synop-translate`(및 `synop-hal` 경계 포함) 전역의 **488여 개 실제 Rust 구현 객체**에 1:1로 매핑한 논문-구현 백과사전입니다.
+- **무근사 엔지니어링** | 순수 Rust `#![no_std]`/`#![forbid(unsafe_code)]` IEEE-754 SoftFloat 및 26종 내장 양자화 코덱(`MXFP4`/`MXFP6`/`MXFP8`, `NVFP4`, `NF4`, `AWQ`, `GPTQ`, `BitNet b1.58`, `HQQ`, `GGUF` K/I-quant, `TurboQuant`/`QJL`), 네이티브 CUTLASS 3.x CuTe 레이아웃/스위즐 + 조립형 PVT/EVT 방문자 트리 + SubCubic-LLM Strassen–Winograd 엔진(`arXiv:2612.40290`), 결정론적 `Philox4x32` PRNG, 이중 모드 오토그래드(`Tape`, `DualTensor`, 정적 SSA `IrGraph` + 범용 DAG 퓨전 + CUDA Graph), 13종 옵티마이저 + 9종 스케줄러, 런타임 `dlopen` `libnccl.so.2` 기반 FSDP2/2D HSDP 및 5D LLM 집합 통신, GNN/SNN/SciML 모듈, 스펙트럼/야코비안/CKA/SQNR 진단, 제로-피클 `mmap` I/O, 허브-앤-스포크 가중치 대수를 망라합니다.
 - **엄격한 근거 검증 및 범위 투명성** | 본 문서의 모든 식별자, 모듈 경로, 바이트 레이아웃 및 상수는 실제 Rust 소스 코드에서 직접 검증하였습니다. 별도 독립 struct로 구현되지 않은 비교 문헌(`Shampoo`, `SOAP`, `Schedule-Free`, `KAN`)은 존재하지 않는 타입을 지어내지 않고, 실제 구현 프리미티브(`Muon`, `Lbfgs`, `Sam`, `LrScheduler`, `Fno2dBlock`, `NeuralOdeAdjoint`, `ImplicitIftSolver`, `pinn_pde_derivatives`)와의 아키텍처적 대비로 명확히 서술합니다.
 :::
 
@@ -21,11 +21,12 @@ flowchart LR
         M4["기하 및 확률론 (Manifold / PoincareBall / StiefelManifold / SO3 / SE3 / AnalysisEngine / Dirichlet)"]
     end
 
-    subgraph L["수치 연산 및 선형대수 (synop-tensor / synop-hal)"]
+    subgraph L["수치 연산, 선형대수 및 SubCubic 연산 (synop-compute / synop-tensor / synop-hal)"]
         L1["정확 분해 엔진 (ExactDecompositionEngine / CusolverDnVTable / CudaLinalgBackend)"]
         L2["행렬 함수 (matrix_exp Pade-13 / matrix_sqrt_spd / newton_schulz_orthogonalize)"]
         L3["크릴로프 및 무작위 스펙트럼 (KrylovIterativeSolver / gpu_dot_f32 / RandomizedSpectralEngine)"]
         L4["희소 및 공간 프리미티브 (CooMatrix / CsrMatrix / knn_search / radius_search / scatter_reduce)"]
+        L5["CUTLASS 3.x CuTe, EVT 및 SubCubic-LLM (CuteLayout / SwizzleAtom / EvtPlan / SubCubicPlan / SubCubicCommQueue / SubCubicWeightKvController)"]
     end
 
     subgraph G["오토그래드, JIT, 옵티마이저 및 분산 (synop-graph / synop-math / synop-dist)"]
@@ -57,6 +58,7 @@ flowchart LR
     L2 --> G3
     L3 --> I1
     L4 --> D1
+    L5 --> G4
     G1 --> G2
     G2 --> G4
     G3 --> G4
@@ -598,6 +600,87 @@ $D$개 ML 프레임워크 간 직접 AST 변환은 $O(D^2)$ 조합 폭발을 초
 
 ---
 
+## 제10부: 네이티브 CUTLASS 3.x CuTe/EVT 대수 및 SubCubic-LLM Strassen–Winograd 실행
+
+핵심 크레이트: `crates/synop-compute/src/{cute.rs, evt.rs, subcubic.rs, kernels/subcubic_cuda.rs, kernels/shaders/subcubic_sw.cu}`, `crates/synop-dist/src/subcubic_comm.rs`, `crates/synop-serve/src/exec/subcubic_kv.rs`. 연계 개념 가이드: [네이티브 CUTLASS 3.x 엔진(CuTe + PVT/EVT) 및 SubCubic-LLM](cutlass-cute-evt-and-subcubic-llm.md).
+
+### 10.1 CuTe 레이아웃 대수, 대합 SMEM 스위즐 및 조립형 PVT/EVT 방문자 트리
+
+**논문 및 명세 인용**
+- **Z. Chen, A. Kerr, R. Cai, J. Kosaian, H. Wu, Y. Ding & Y. Xie (NVIDIA / UCSB, 2024)**, *"EVT: Accelerating Deep Learning Training with Epilogue Visitor Tree"*, *ASPLOS '24*, Vol. 3, DOI `10.1145/3620666.3651369` (Distinguished Artifact Award).
+- **NVIDIA CUTLASS 3.x 공식 아키텍처 문서**, *"CUTLASS 3.x: Orthogonal, Reusable, and Composable Abstractions for GEMM Kernel Design (CuTe Layout Algebra & Collective Mainloop)"*.
+
+**핵심 수학적 정식화**
+CuTe 계층 레이아웃 $L = (S, D)$는 다중 인덱스 좌표 $c = (c_0, \dots, c_{r-1})$를 내적 $\phi_L(c) = \sum_i c_i d_i$로 선형 오프셋에 사상하며, 모드 병합(`coalesce`), 직교 보완(`complement`), 레이아웃 합성($(A \circ B)(c) = A(B(c))$), 논리 타일링($A \oslash B = A \circ (B, B^*)$)에 닫혀 있습니다. 공유 메모리 뱅크 충돌 회피는 비트-XOR 스위즐 원자로 표현됩니다.
+$$
+\mathrm{Swizzle}(B, M, S)(x) = x \oplus \left(\left(\frac{x}{2^{M+S}} \bmod 2^B\right) \cdot 2^M\right), \quad S \ge B \implies \mathrm{Swizzle}^2 = \mathrm{Id}.
+$$
+프롤로그 전처리(PVT)와 에필로그 후처리(EVT)를 융합하면 레지스터 내에서 $Y = \mathcal{E}(\mathrm{GEMM}(\mathcal{P}_A(A), B), \{\mathrm{Aux}_k\})$를 단일 패스로 평가하여 중간 HBM 왕복을 제거합니다.
+
+**객체별 상세 분석 (`cute.rs` 및 `evt.rs`)**
+- **`QuadrantId`** (`crates/synop-compute/src/cute.rs`): $2\times 2$ 블록 분할을 인덱싱하는 `#[repr(u8)]` 사분면 태그(`Q00 = 0`, `Q01 = 1`, `Q10 = 2`, `Q11 = 3`)입니다.
+- **`CuteQuadrantSlice`** (`crates/synop-compute/src/cute.rs`): 부모 `[parent_rows, parent_cols]` 행렬의 단일 사분면을 가리키는 제로-카피 논리 뷰로, `row_offset`, `col_offset`, `padded_rows`, `padded_cols`, `CuteLayout`, `base_offset()`, `parent_offset(local_r, local_c)` 및 홀수 차원 가드 `needs_padding()`을 제공합니다.
+- **`CuteLayout`** (`crates/synop-compute/src/cute.rs`): 계층적 `(shape, stride)` 좌표 대수 구조체로 `row_major`, `col_major`, `rank`, `size`, `cosize`, `is_contiguous`, `coord_to_offset`, `linear_to_coord`, `linear_to_offset`, `coalesce`, `complement`, `composition`, `logical_divide`, `quadrant_views_2x2`를 제공합니다.
+- **`quadrant_views_2x2`** (`crates/synop-compute/src/cute.rs`): 비어 있지 않은 임의의 2차원 형상에 대해 `[CuteQuadrantSlice; 4]` $2\times 2$ 분할 뷰를 구성합니다.
+- **`SwizzleAtom`** (`crates/synop-compute/src/cute.rs`): `s_shift >= b_bits` 대합 조건을 검증하는 `(b_bits, m_base, s_shift)` XOR 스위즐로, `identity()`, `smem_bank_conflict_free_f16()`(`<3,3,3>`), `smem_bank_conflict_free_fp8()`(`<3,4,3>`), `smem_bank_conflict_free_f32()`(`<3,2,3>`), `apply(offset)`을 제공합니다.
+- **`TiledMmaAtom`** (`crates/synop-compute/src/cute.rs`): 하드웨어 세대별 MMA 타일 서술자(`Sm80Mma16x8x16F16`, `Sm89Fp8Mma16x8x32`, `Sm90Wgmma64x128x16`, `Sm100Tcgen05Mma128x256`, `Sm120BlockScaledFp4Mma`, `CpuAvx2Fma8x8`)와 `tile_mnk()`, `for_gpu_profile(GpuArchProfile)`을 제공합니다.
+- **`MainloopSchedule`** (`crates/synop-compute/src/cute.rs`): 집단 메인루프 파이프라인 정책(`MultiStageCpAsync`, `WarpSpecializedTmaWgmma`, `Tcgen05Tmem`, `BlockScaledMma`, `CpuTiled`)과 통신 전용 워프 옵션을 선택합니다(`for_gpu_profile`, `default_swizzle`).
+- **`MAX_EVT_DEPTH`** (`crates/synop-compute/src/evt.rs`): 비정상적 방문자 트리 재귀를 차단하는 컴파일 타임 깊이 상한(`32`)입니다.
+- **`PrologueVisitor`** (`crates/synop-compute/src/evt.rs`): 조립형 PVT 입력 변환(`Identity`, `RowColPermute`, `ScaleAndBias`, `DequantFp8E4m3ToBf16`, `SubCubicInputSumPrep { linear_weights: [i8; 4] }`)과 `is_identity()`, `validate_and_output_shape(m, k)` 검증을 제공합니다.
+- **`EpilogueNode`** (`crates/synop-compute/src/evt.rs`): 대수적 EVT AST(`AccumLoad`, `AuxLoad`, `RowBiasBroadcast`, `ScalarConst`, `Add`, `Sub`, `Mul`, `LinearComb`, `Relu`, `Gelu`, `Silu`, `SwiGluInterleaved`, `QuantizeFp8E4m3`, `RoundBf16`)와 트리 생성 헬퍼를 제공합니다.
+- **`EvtPlan`** (`crates/synop-compute/src/evt.rs`): 검증된 PVT+EVT 실행 계획으로 `depth`, `has_swiglu_interleaved`, `required_aux_slots`, `eliminated_hbm_roundtrips` 및 CUDA 코드 생성기 `emit_cuda_epilogue_expr`를 노출합니다.
+- **`evt_matmul`** (`crates/synop-compute/src/evt.rs`): CPU와 CUDA NVRTC(`synop_evt_tiled_gemm_f32`) 양쪽에서 임의의 검증된 `PrologueVisitor`·`EpilogueNode` 트리를 단일 패스로 실행하는 통합 융합 GEMM입니다.
+
+---
+
+### 10.2 Strassen–Winograd 대수, 이상치 균형 저정밀 순열 및 SwiGLU 퓨전
+
+**논문 인용**
+- **V. Strassen (1969)**, *"Gaussian Elimination is not Optimal"*, *Numerische Mathematik*, 13(4):354–356.
+- **S. Winograd (1971)**, *"On Multiplication of 2×2 Matrices"*, *Linear Algebra and its Applications*, 4(4):381–388.
+- **A. Jangda (Microsoft Research, 2026)**, **SubCuber**: *"Compiling Strassen-like Matrix Multiplication Algorithms to Fast CUDA Kernels"*, *PACMPL / PLDI 2026*.
+- **A. Jangda (2026)**, **SubCubic-LLM**: *"Faster Inference and Training of Large Language Models using Strassen-like Matrix Multiplication Algorithms"*, `arXiv:2612.40290`.
+
+**핵심 수학적 정식화**
+Winograd의 15-덧셈 변형은 $2\times 2$ 블록 곱셈을 8회에서 7회 부분 GEMM으로 축소하여 점근 복잡도 $O(n^{\log_2 7}) \approx O(n^{2.807})$, Level 1 이론 FLOP 비율 $7/8 = 0.875$, Level 2 비율 $49/64 = 0.765625$를 달성합니다.
+$$
+S_0 = A_{10} + A_{11},\; S_1 = S_0 - A_{00},\; S_2 = A_{00} - A_{10},\; S_3 = A_{01} - S_1, \quad T_0 = B_{01} - B_{00},\; T_1 = B_{11} - T_0,\; T_2 = B_{11} - B_{01},\; T_3 = B_{10} - T_1
+$$
+$$
+M_0 = A_{00}B_{00},\; M_1 = A_{01}B_{10},\; M_2 = S_0 T_0,\; M_3 = S_1 T_1,\; M_4 = S_2 T_2,\; M_5 = S_3 B_{11},\; M_6 = A_{11} T_3
+$$
+$$
+U_1 = M_0 + M_3,\; U_2 = U_1 + M_4,\; U_3 = U_1 + M_2,\quad C_{00} = M_0 + M_1,\; C_{01} = U_3 + M_5,\; C_{10} = U_2 + M_6,\; C_{11} = U_2 + M_2.
+$$
+BF16/FP8/FP4에서 LLM 이상치 채널 증폭을 상쇄하기 위해 직교 순열 행렬로 항등식 $C = P_r^\top (P_r A P_k^\top)(P_k B P_c^\top) P_c$를 유지하며 고에너지 채널을 대향 사분면에 균형 배치하고, 입력합($\mathcal{K}_1$)·EVT 출력합($6\times\mathcal{K}_4$)·열-인터리브 SwiGLU($W_{\text{interleaved}} = [\dots, w_{\text{up}, j}, w_{\text{gate}, j}, \dots]$)를 융합합니다.
+
+**객체별 상세 분석 (`subcubic.rs` 및 `kernels/shaders/subcubic_sw.cu`)**
+- **`SubCubicRecursion`** (`crates/synop-compute/src/subcubic.rs`): 재귀 깊이 열거형(`Cubic`: 부분 GEMM 1회 / $1.0\times$, `SwLevel1`: 7회 / $0.875\times$ / `1×K1 + 6×K4`, `SwLevel2`: 49회 / $0.765625\times$ / `8×K1 + 48×K4`)입니다.
+- **`SubCubicPrecisionMode`** (`crates/synop-compute/src/subcubic.rs`): 정밀도·오차 제어 정책(`Fp32`, `Bf16`, `Fp8E4m3Bf16Out`, `Fp4E2m1Bf16Out`)으로 `preserves_bf16_output()`를 통해 FP8/FP4 부분 GEMM 시에도 출력합 누산을 BF16으로 보존합니다.
+- **`SubCubicConfig`** (`crates/synop-compute/src/subcubic.rs`): 실행 설정(`recursion`, `precision`, `enable_permutation`, `cubic_cutoff_min_dim`, `sw2_min_dim`, `seed`) 및 프리셋(`sw1_f32`, `sw2_f32`, `sw1_bf16`, `sw1_fp8_bf16_out`, `sw1_fp4_bf16_out`)입니다.
+- **`SubCubicPlan`** (`crates/synop-compute/src/subcubic.rs`): 결정론적 실행 계획(`select`, `select_for_profile`)으로 `theoretical_flop_ratio`, `sub_gemm_count`, `k1_count`, `k4_count`, `mainloop_schedule`, `precision`, `enable_permutation`을 반환합니다.
+- **`SubCubicPermutationPlan`** (`crates/synop-compute/src/subcubic.rs`): 행·$K$·열 정/역순열(`identity`, `build_balanced`, SwiGLU 쌍 보존 균형 순열)을 계산하여 사분면 간 동적 범위를 균등화합니다.
+- **`PrecomputedWeightInputSums`** (`crates/synop-compute/src/subcubic.rs`): 고정 추론 가중치의 7개 Winograd 피연산자 `(b00, b10, b11, t0, t1, t2, t3)`와 순열을 사전 계산(`precompute`, `memory_bytes`)해 런타임 가중치 덧셈 트래픽을 제거합니다.
+- **`subcubic_matmul`**, **`subcubic_matmul_with_cached_weights`**, **`pack_swiglu_interleaved_weights`**, **`subcubic_matmul_swiglu_fused`** (`crates/synop-compute/src/subcubic.rs`): CPU와 NVRTC CUDA(`synop_subcubic_k1_input_sums_f32`, `synop_subcubic_w_input_sums_f32`, `synop_subcubic_k4_output_combine_evt_f32`) 기반 Strassen–Winograd GEMM 및 열-인터리브 SwiGLU 융합 커널입니다.
+
+---
+
+### 10.3 SubCubic-LLM TP 통신 중첩 및 4-상태 KV↔$I^W$ 이진 퇴거 메모리 컨트롤러
+
+**논문 인용**
+- **A. Jangda (2026)**, **SubCubic-LLM**, `arXiv:2612.40290` (5–6절: 사분면 의존성 타일 인터리빙 및 동적 KV/$I^W$ 메모리 공동 관리).
+
+**객체별 상세 분석 (`synop-dist::subcubic_comm` 및 `synop-serve::exec::subcubic_kv`)**
+- **`SwSubProductId`**, **`SwOutputQuadrant`**, **`SwOutputDependencyGraph`** (`crates/synop-dist/src/subcubic_comm.rs`): 비트마스크 의존성 DAG(`M0..M6` -> `C00:{M0,M1}`, `C01:{M0,M2,M3,M5}`, `C11:{M0,M2,M3,M4}`, `C10:{M0,M2,M3,M4,M6}`)와 `newly_ready_quadrants`, `validate_topological_order`, `validate_schedule` 검증기입니다.
+- **`TileOpStep`**, **`TileInterleaveStats`**, **`SubCubicTileInterleaver`** (`crates/synop-dist/src/subcubic_comm.rs`): 단순 스케줄(`build_naive_schedule`, 최대 유휴 간격 `2` 웨이브) 대비 인접 2-타일 인터리빙(`build_interleaved_schedule`)으로 최대 유휴 간격을 `<= 1` 웨이브로 압축하고 활성 타일을 최대 2개로 제한합니다.
+- **`CommWarpDescriptor`**, **`CommOverlapTelemetry`**, **`DispatchedQuadrantCollective`**, **`SubCubicCommQueue`**, **`AllRanksQuadrantTiles`**, **`subcubic_tp_allreduce_overlapped_all_ranks`**, **`subcubic_tp_allreduce_overlapped`** (`crates/synop-dist/src/subcubic_comm.rs`): 준비된 출력 사분면을 유한 통신 큐에 적재하고 `NcclCollectiveBackend`에 비동기 `AllReduce`를 중첩 발행합니다.
+- **`DEFAULT_SW1_FLOP_FACTOR`**, **`DEFAULT_SW2_FLOP_FACTOR`**, **`SubCubicKvIwState`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): `#![forbid(unsafe_code)]` 및 `INV-5`(Layer 6 임포트 0건) 하의 정확한 `#[repr(u8)]` 4-상태 동적 메모리 FSM(`LowKtFullIw = 0`, `HighKtFullIw = 1`, `LargeKtPartialIw = 2`, `FreeKtPartialIw = 3`)입니다.
+- **`dyadic_eviction_order`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): BFS 이진 분할 중점 순열(예: `8 -> [4, 2, 6, 1, 3, 5, 7, 0]`)로 CPU로 퇴거된 $I^W$ 그룹 간 GPU 상주 계층 간격을 최대화합니다.
+- **`SubCubicRooflineParams`**, **`CubicFallbackReason`**, **`IwStreamDescriptor`**, **`SubCubicExecutionChoice`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): 결정론적 하드웨어 루프라인 추정기(`rtx_a6000_ada`, `h100_pcie_gen5`, `blackwell_b200`)로 `SubCubicGpuCached`, `SubCubicCpuStreamed`(Prefill), `CubicFallback`(`BelowDimensionThreshold`/`StreamExceedsComputeDecodeCutoff`/`HostBufferUnavailable`)을 판정합니다.
+- **`SubCubicKvControllerConfig`**, **`LayerGroupResidence`**, **`EvictionReceipt`**, **`SubCubicControllerTelemetry`**, **`SubCubicWeightKvController`** (`crates/synop-serve/src/exec/subcubic_kv.rs`): `PagedKvPool` 압박 연동(`on_kv_pool_pressure`, `on_kv_pool_freed`), 이진 퇴거(`evict_next_group`), 역-이진 복원(`restore_next_group`), 계층별 실행 계획(`plan_layer_execution`) 및 유한 64-엔트리 상태 전이 이력을 관리하는 HBM 바이트 보존 컨트롤러입니다.
+
+---
+
 ## 검증 완료 전체 참고문헌표
 
 | 번호 | 저자 및 연도 | 논문 제목 | 학회·학술지 / 식별자 | 핵심 SynOP 크레이트 및 객체 |
@@ -671,3 +754,8 @@ $D$개 ML 프레임워크 간 직접 AST 변환은 $O(D^2)$ 조합 폭발을 초
 | 67 | Yao, Gholami, Keutzer & Mahoney (2020) | *PyHessian: Neural Networks Through the Lens of the Hessian* | IEEE BigData 2020, `arXiv:1912.07145` | `synop-inspect`: `HessianSpectrumProbe`, `HessianSpectrumReport` |
 | 68 | Kornblith, Norouzi, Lee & Hinton (2019) | *Similarity of Neural Network Representations Revisited* | ICML 2019, `arXiv:1905.00414` | `synop-inspect`: `RepresentationSimilarityProbe` (선형 CKA) |
 | 69 | Martin & Mahoney (2021) | *Implicit Self-Regularization in Deep Neural Networks: Evidence from Random Matrix Theory and Implications for Learning* | JMLR 22(165), `arXiv:1810.01075` | `synop-inspect`: `ParamMatrixSpectralAnalyzer` (ESD / Hill $\hat{\alpha}$) |
+| 70 | Strassen (1969) | *Gaussian Elimination is not Optimal* | Numerische Mathematik 13(4):354–356 | `synop-compute`: `SubCubicRecursion`, `subcubic_matmul` |
+| 71 | Winograd (1971) | *On Multiplication of 2×2 Matrices* | Linear Algebra and its Applications 4(4):381–388 | `synop-compute`: 8-입력 / 7-부분곱 / 7-출력 `subcubic.rs` 및 `subcubic_sw.cu` |
+| 72 | Chen, Kerr, Cai, Kosaian, Wu, Ding & Xie (2024) | *EVT: Accelerating Deep Learning Training with Epilogue Visitor Tree* (+ NVIDIA CUTLASS 3.x CuTe) | ASPLOS '24, DOI `10.1145/3620666.3651369` | `synop-compute`: `CuteLayout`, `SwizzleAtom`, `TiledMmaAtom`, `MainloopSchedule`, `PrologueVisitor`, `EpilogueNode`, `EvtPlan`, `evt_matmul` |
+| 73 | Jangda (2026) | *SubCuber: Compiling Strassen-like Matrix Multiplication Algorithms to Fast CUDA Kernels* | PACMPL / PLDI 2026 | `synop-compute`: `SubCubicPlan`, `subcubic_sw.cu` ($\mathcal{K}_1 + 6\times\mathcal{K}_4$ 퓨전) |
+| 74 | Jangda (2026) | *SubCubic-LLM: Faster Inference and Training of Large Language Models using Strassen-like Matrix Multiplication Algorithms* | `arXiv:2612.40290` | `synop-compute`, `synop-dist`, `synop-serve`: `SubCubicPermutationPlan`, `PrecomputedWeightInputSums`, `subcubic_matmul_swiglu_fused`, `SwOutputDependencyGraph`, `SubCubicTileInterleaver`, `SubCubicCommQueue`, `SubCubicWeightKvController`, `dyadic_eviction_order` |

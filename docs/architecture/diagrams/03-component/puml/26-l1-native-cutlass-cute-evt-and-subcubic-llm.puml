@@ -1,0 +1,61 @@
+@startuml
+title SynOP Component 26 — Native CUTLASS 3.x Engine (CuTe + PVT/EVT) & SubCubic-LLM (arXiv:2612.40290) Across L1 / L1.5 / L5 / 7-Lang FFI
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 34
+skinparam ranksep 34
+
+rectangle "IGpuArchProfile (L0 synop-hal)\nSM80 Ampere | SM89 Ada | SM90 Hopper\nSM100 Blackwell DC | SM120 Blackwell WS | CPU" <<interface>> as I_HAL #E2E8F0
+rectangle "INcclCollectiveBackend (L1.5 synop-dist)\nlibnccl.so.2 Runtime dlopen\nAsync AllReduce Quadrant Dispatch" <<interface>> as I_NCCL #DCFCE7
+rectangle "IPagedKvPool (L5 synop-serve)\nPagedKvPool Byte Accounting\nINV-5 Zero Layer-6 Training Imports" <<interface>> as I_KV #FEF3C7
+
+I_HAL -[hidden]right-> I_NCCL
+I_NCCL -[hidden]right-> I_KV
+
+package "L1 synop-compute — Native CUTLASS 3.x Engine & SubCubic-LLM Core (ZERO_EXT)" #FEE2E2 {
+  component "CuTe Layout & Mainloop Algebra (cute.rs)\n• CuteLayout (shape, stride, coalesce, complement, composition, logical_divide)\n• quadrant_views_2x2 -> [CuteQuadrantSlice; 4] (QuadrantId Q00..Q11)\n• SwizzleAtom(B, M, S) (Exact Involution s_shift >= b_bits: <3,3,3>/<3,4,3>/<3,2,3>)\n• TiledMmaAtom (SM80..SM120 / AVX2) & MainloopSchedule (CpAsync / TMA-WGMMA / tcgen05)" as C_CUTE #FFFFFF
+  component "Composable PVT / EVT Engine (evt.rs)\n• PrologueVisitor (Identity / RowColPermute / ScaleAndBias / DequantFp8 / SubCubicInputSumPrep)\n• EpilogueNode AST (MAX_EVT_DEPTH=32: Accum/Aux/RowBias/LinearComb/Relu/Gelu/Silu/SwiGluInterleaved/Fp8/Bf16)\n• EvtPlan (eliminated_hbm_roundtrips, emit_cuda_epilogue_expr)\n• evt_matmul (CPU + NVRTC CUDA parity)" as C_EVT #FFFFFF
+  component "SubCubic-LLM S-W Algebra (subcubic.rs)\n• SubCubicRecursion (Cubic 1.0x / SwLevel1 0.875x 1xK1+6xK4 / SwLevel2 0.765625x 8xK1+48xK4)\n• SubCubicPrecisionMode (Fp32 / Bf16 / Fp8E4m3Bf16Out / Fp4E2m1Bf16Out)\n• SubCubicPermutationPlan (Energy-Balanced Outlier Pairing + SwiGLU Pair Preservation)\n• PrecomputedWeightInputSums (B00, B10, B11, T0..T3) & subcubic_matmul_swiglu_fused" as C_SW #FFFFFF
+  component "NVRTC PTX Shader Suite (subcubic_sw.cu & subcubic_cuda.rs)\n• synop_subcubic_k1_input_sums_f32 (Single-Pass K1 + Perm + Quant)\n• synop_subcubic_w_input_sums_f32 (Frozen Iw Precompute)\n• synop_subcubic_k4_output_combine_evt_f32 (7 Output Sums + SMEM Swizzle + SwiGLU)\n• synop_evt_tiled_gemm_f32 (16x16 Swizzle<2,2,2> + __shfl_xor_sync)" as C_CU #F1F5F9
+  C_CUTE --> C_EVT : "SwizzleAtom &\nTiledMmaAtom"
+  C_EVT --> C_SW : "EvtPlan &\nEpilogueNode"
+  C_SW --> C_CU : "NVRTC PTX\nLaunch"
+  C_CUTE -[hidden]right-> C_EVT
+  C_SW -[hidden]right-> C_CU
+}
+
+package "L1.5 synop-dist — TP Communication Overlap (#![forbid(unsafe_code)])" #DCFCE7 {
+  component "SwOutputDependencyGraph & SubCubicTileInterleaver (subcubic_comm.rs)\n• M0..M6 -> C00:{M0,M1}, C01:{M0,M2,M3,M5}, C11:{M0,M2,M3,M4}, C10:{M0,M2,M3,M4,M6}\n• Adjacent-Tile 7-Wave Interleaving: max_idle_waves_between_emits <= 1 (vs Naive 2)\n• SubCubicCommQueue (CommWarpDescriptor ring) & subcubic_tp_allreduce_overlapped" as C_COMM #FFFFFF
+}
+
+package "L5 synop-serve — Dynamic KV <-> Iw Co-Management (INV-5 Pure Inference)" #E0F2FE {
+  component "SubCubicWeightKvController (exec/subcubic_kv.rs)\n• 4-State FSM: LowKtFullIw <-> HighKtFullIw <-> LargeKtPartialIw <-> FreeKtPartialIw\n• dyadic_eviction_order (BFS Midpoint Perm: 8 -> [4,2,6,1,3,5,7,0]) + Reverse-Dyadic Restore\n• SubCubicRooflineParams (Ada / H100 / B200): Prefill Stream vs Decode Cubic Cut-Off\n• Bounded 64-Entry Transition Ring & Exact HBM Byte Conservation" as C_KV #FFFFFF
+}
+
+package "Interop (synop-ffi) & 7-Language Surface + External SynOP-Serve" #F3E8FF {
+  component "6 Pure C99 Symbols & 2 Fixed-Layout PODs (synop-ffi -> 1,863 / 195)\n• PODs: SynopSubCubicConfig (40B align 8) | SynopSubCubicPlanResult (32B align 8)\n• Symbols: synop_cute_swizzle_offset | synop_evt_matmul | synop_subcubic_select_plan\n  synop_subcubic_matmul | synop_subcubic_matmul_swiglu_fused | synop_subcubic_dyadic_eviction_order\n• 7 Languages: Rust | Python (0 NumPy) | TS (N-API v9) | C99/C++20 | C#/Unity | Java 23 Panama | Go cgo" as C_FFI #FFFFFF
+  component "External SynOP-Serve (INV-5 Isolated)\n• Consumes L1/L1.5/L5 Public APIs Only\n• Amortizes Iw across K Loops (Looped / Mobius)" as C_EXT #FFF7ED
+  C_FFI -[hidden]right-> C_EXT
+}
+
+C_CUTE ..> I_HAL : "for_gpu_profile()"
+C_SW --> C_COMM : "Quadrant Tiles"
+C_COMM ..> I_NCCL : "Async AllReduce"
+C_SW --> C_KV : "PrecomputedWeightInputSums (Iw)"
+C_KV ..> I_KV : "kv_used_bytes_from_pool()"
+
+C_FFI --> C_SW : "5 Compute C99 Symbols"
+C_FFI --> C_KV : "1 Serve C99 Symbol"
+C_EXT ..> C_KV : "INV-5 One-Way Public API"
+
+legend bottom
+  **Component 26 Guarantees (Native CUTLASS 3.x Engine & SubCubic-LLM — arXiv:2612.40290)**
+  • **Zero External Crates (ZERO_EXT)**: All CuTe layout/swizzle algebra, PVT/EVT visitor compilation, Strassen-Winograd fusion, TP interleaving & 4-state KV/Iw FSM are pure Rust + NVRTC CUDA PTX
+  • **Exact Mathematical Invariants**: Swizzle involution (""s_shift >= b_bits""), outlier-balanced orthogonal permutation (""P_r^T (P_r A P_k^T)(P_k B P_c^T) P_c = AB""), BF16 output preservation under FP8/FP4
+  • **Strict INV-5 Isolation**: ""synop-serve::exec::subcubic_kv"" enforces ""#![forbid(unsafe_code)]"" and 0 Layer 6 training imports while exposing full 7-language parity via 6 C99 FFI symbols & 2 PODs
+endlegend
+
+@enduml

@@ -1,7 +1,7 @@
-# 09. Sequence Architecture Specification (70-View Atomic Interaction Protocol Suite)
+# 09. Sequence Architecture Specification (71-View Atomic Interaction Protocol Suite)
 
-> **Status**: **100% Complete (`01`–`70` / 70 Atomic Sequence Views — Parts A–E All Complete; 4 Legacy Views Decomposed)**
-> **UML 위치**: Architecture (6+1) → Deployment (16) → Component (27) → Object (72 Atomic Views, 100% Complete) → **Sequence (70 Atomic Views — 100% Complete)** → Class (218, 100% Complete)
+> **Status**: **100% Complete (`01`–`71` / 71 Atomic Sequence Views — Parts A–E All Complete; 4 Legacy Views Decomposed)**
+> **UML 위치**: Architecture (6+1) → Deployment (16) → Component (28) → Object (73 Atomic Views, 100% Complete) → **Sequence (71 Atomic Views — 100% Complete)** → Class (219, 100% Complete)
 > **Diagram Directory**: `diagrams/05-sequence/{puml,rendered}/`
 
 ---
@@ -21,7 +21,7 @@
 
 ---
 
-## 2. 5-파트 분할 마스터 카탈로그 (`01`–`70`, 72-Object 100% 추적 매핑)
+## 2. 5-파트 분할 마스터 카탈로그 (`01`–`71`, 73-Object 100% 추적 매핑)
 
 ### Part A — Compute Core (`01`–`16`, 16종 · `04-object` `01`–`18` 대응 · Complete ✅)
 
@@ -105,7 +105,7 @@
 | **61** | `ADR-019` GenAI | **L6 `DiffusionFlowWorkflow` (Rectified Flow-Matching + CFG → `step_conditional` → `HalEventToken` 비동기 `EMA` → ODE 샘플링)** ([puml](diagrams/05-sequence/puml/61-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) · [png](diagrams/05-sequence/rendered/61-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) | `63` | `Philox` 노이즈+CFG → `step_conditional` → `par` 다음 배치 컴퓨트 ∥ Stream 1 비동기 `EMA` → `NFE=28` ODE + `19::CKPTM` 저장 | ✅ |
 | **62** | `ADR-019` DLRM | **DLRM `FusedRaggedEmbedding` (3계층 HBM↔Host↔NVMe 캐시 → Zero-Unpooled 융합 갱신 → Table/Col/Row `AllToAll` 중첩)** ([puml](diagrams/05-sequence/puml/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) · [png](diagrams/05-sequence/rendered/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) | `64` | 393k 래그드 조회 → `alt` HBM(94.2%) / Host(5.3%) / NVMe(0.5%) → 융합 풀링+갱신 → `par` 선형 SSA `AllToAll` ∥ 하단 MLP | ✅ |
 
-### Part E — v2.0 Looped Models, Multimodal 6-Domain & Physical AI Protocols (`63`–`70`, 8종 · `04-object` `65`–`72` 대응 · Complete ✅)
+### Part E — v2.0 Looped Models, Multimodal 6-Domain, Physical AI & SubCubic-LLM Protocols (`63`–`71`, 9종 · `04-object` `65`–`73` 대응 · Complete ✅)
 
 | # | 계층 | 원자 시퀀스 프로토콜 | 대응 `04-object` | 핵심 동적 검증 (`par` / `alt` / `critical`) | 상태 |
 | :---: | :--- | :--- | :---: | :--- | :---: |
@@ -117,6 +117,7 @@
 | **68** | L1 · L3 · L5 | **통합 스트리밍/오프라인 ASR (라이브 모드 전환, `Moonshine v2 Ergodic`, `Parakeet-TDT` & `Moshi` CoW 바지인)** ([puml](diagrams/05-sequence/puml/68-streaming-tdt-ergodic-asr-mode-switch-and-cow-barge-in.puml) · [png](diagrams/05-sequence/rendered/68-streaming-tdt-ergodic-asr-mode-switch-and-cow-barge-in.png)) | `66`, `69`, `71` | `critical` $O(W)$ 에르고딕 링 갱신 → `TDT` 듀레이션 스킵 → `alt` 사용자 바지인 감지 시 CoW 즉시 롤백 | ✅ |
 | **69** | L1 · L5 · L6 | **비디오 생성 & 월드모델 (`FramePack` $O(1)$ KV, `Radial`/`SVG2`/`Sage` 어텐션, `Self-Forcing` & `CausVid`)** ([puml](diagrams/05-sequence/puml/69-video-radial-svg2-framepack-rolling-kv-and-causvid-rollout.puml) · [png](diagrams/05-sequence/rendered/69-video-radial-svg2-framepack-rolling-kv-and-causvid-rollout.png)) | `66`, `71`, `72` | `FramePack` $O(1)$ 롤링 압축 → `alt` `Radial`/`SVG2`/`Sage` 어텐션 분기 → `Self-Forcing`/`CausVid` 증류 | ✅ |
 | **70** | L1 · L3 · L5 · L6 | **피지컬 AI 200Hz 듀얼 시스템 RTC 접두 인페인팅, `FAST` 코덱 & L6 `FQL`/`ReinFlow` 갱신** ([puml](diagrams/05-sequence/puml/70-async-dual-system-200hz-rtc-prefix-inpaint-and-fql-reinflow-update.puml) · [png](diagrams/05-sequence/rendered/70-async-dual-system-200hz-rtc-prefix-inpaint-and-fql-reinflow-update.png)) | `66`, `71`, `72` | `par` 저속 S2 VLM 계획 ∥ 200Hz S1 RTC 접두 인페인팅 → `alt` `NaN`/한계 초과 E-Stop vs 안전 액추에이션 + `FQL`/`ReinFlow` | ✅ |
+| **71** | L1 · L1.5 · L5 | **SubCubic-LLM (`arXiv:2612.40290`): $\mathcal{K}_1 + 6\times\mathcal{K}_4$ SwiGLU 퓨전, TP 타일 인터리빙 & 4-상태 KV↔$I^W$ 이진 퇴거** ([puml](diagrams/05-sequence/puml/71-subcubic-k1-k4-swiglu-tile-interleave-and-dyadic-eviction.puml) · [png](diagrams/05-sequence/rendered/71-subcubic-k1-k4-swiglu-tile-interleave-and-dyadic-eviction.png)) | `73` | `alt` Dyadic 퇴거·Prefill 스트리밍 vs Decode Cubic Cut-Off → $\mathcal{K}_1+6\times\mathcal{K}_4$ SwiGLU → `par` 타일 인터리빙(`<=1` 유휴) ∥ TP `AllReduce` | ✅ |
 
 ---
 

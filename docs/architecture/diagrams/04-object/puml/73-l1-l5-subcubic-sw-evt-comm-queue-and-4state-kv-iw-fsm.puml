@@ -1,0 +1,99 @@
+@startuml
+title SynOP Object 73 — L1/L1.5/L5 Native CUTLASS 3.x (CuTe/EVT) & SubCubic-LLM Runtime Snapshot (SW1 K1+6xK4, TP Queue & 4-State KV<->Iw FSM)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L1 synop-compute — Frozen Runtime State at t = prefill_tile 1 (SW-Level 1 + SwiGLU EVT)" #FEE2E2 {
+  object "swz_f16 : SwizzleAtom" as SWZ #FFFFFF {
+    b_bits = 3 | m_base = 3 | s_shift = 3  (s_shift >= b_bits -> exact involution)
+    apply(64) = 72 | apply(72) = 64  (zero shared-memory bank conflicts)
+    mma_atom = TiledMmaAtom::Sm90Wgmma64x128x16  (tile_mnk = (64, 128, 16))
+    schedule = MainloopSchedule::WarpSpecializedTmaWgmma { prod: 1, cons: 2, comm: 1 }
+  }
+
+  object "evt_plan : EvtPlan" as EVT #FFFFFF {
+    prologue_a = PrologueVisitor::RowColPermute { row_perm: [2048], col_perm: [4096] }
+    epilogue = RoundBf16(SwiGluInterleaved(AccumLoad))
+    depth = 3 (<= MAX_EVT_DEPTH = 32) | has_swiglu_interleaved = true
+    eliminated_hbm_roundtrips = 2  (no [M, 2*D_ff] intermediate buffer)
+  }
+
+  object "sw_plan : SubCubicPlan" as PLAN #FFFFFF {
+    dims = (m: 2048, n: 8192, k: 4096) | recursion = SubCubicRecursion::SwLevel1
+    theoretical_flop_ratio = 0.875 (7 / 8) | sub_gemm_count = 7 (M0..M6)
+    fused_kernels = k1_count: 1, k4_count: 6  (1x K1 + 6x K4 via subcubic_sw.cu)
+    precision = SubCubicPrecisionMode::Fp8E4m3Bf16Out (preserves_bf16_output = true)
+    enable_permutation = true  (SubCubicPermutationPlan::build_balanced_swiglu_pairs)
+  }
+
+  object "iw_cache : PrecomputedWeightInputSums" as IW #FFFFFF {
+    weight_dims = (k: 4096, n: 8192) -> half_k = 2048, half_n = 4096
+    stored_operands = [b00, b10, b11, t0, t1, t2, t3] (7 half-quadrant tensors)
+    perm_meta = k_perm[4096], col_perm[8192], inv_col_perm[8192]
+    runtime_weight_sum_traffic = 0 bytes (precomputed once; 1/K amortized in Looped LLM)
+  }
+
+  SWZ -[hidden]right-> EVT
+  PLAN -[hidden]right-> IW
+  SWZ --> PLAN : "default_swizzle &\nmainloop_schedule"
+  EVT --> PLAN : "fused K4 epilogue"
+  IW --> PLAN : "cached B00..T3"
+}
+
+package "L1.5 synop-dist — Adjacent-Tile Interleaving & TP Comm Queue (t = wave 7)" #DCFCE7 {
+  object "interleaver : SubCubicTileInterleaver" as INTL #FFFFFF {
+    num_tiles = 4 | live_tiles_active = [tile_0 (draining), tile_1 (priming)] (max 2 live)
+    wave_cadence = (t-1,M1)->C00 | (t,M0) | (t-1,M5)->C01 | (t,M3) | (t-1,M4)->C11 | (t,M2) | (t-1,M6)->C10
+    stats = max_idle_waves_between_emits: 1 (reduced from naive: 2)
+  }
+
+  object "comm_q : SubCubicCommQueue" as COMMQ #FFFFFF {
+    capacity = 16 | in_flight = 2 | front = CommWarpDescriptor { tile: 0, quad: C01, bytes: 16 MiB }
+    dep_graph = SwOutputDependencyGraph (C00:M0|M1, C01:M0|M2|M3|M5, C11:M0|M2|M3|M4, C10:M0|M2|M3|M4|M6)
+    telemetry = CommOverlapTelemetry { enqueued: 5, drained: 3, overlap_ratio: 0.86 }
+  }
+
+  INTL --> COMMQ : "enqueue_ready_quadrant()\n-> NcclCollectiveBackend"
+  INTL -[hidden]right-> COMMQ
+}
+
+package "L5 synop-serve — 4-State KV <-> Iw Dynamic Memory Controller (t = kv_pressure 82%)" #E0F2FE {
+  object "kv_ctrl : SubCubicWeightKvController" as KVCTRL #FFFFFF {
+    state = SubCubicKvIwState::LargeKtPartialIw (as_u8 = 2, has_evicted_iw = true)
+    config = num_layers: 32, layers_per_group_tg: 4 -> num_groups = 8
+    watermarks = high_kv_watermark_ratio: 0.75 | low_kv_restore_ratio: 0.50
+    dyadic_order = [4, 2, 6, 1, 3, 5, 7, 0]  (groups 4 & 2 evicted to CPU host_buf_id 101, 102)
+    hbm_conservation = kv_used + iw_gpu_bytes + free_headroom == total_gpu_budget_bytes
+  }
+
+  object "roofline : SubCubicRooflineParams & ExecutionChoice" as ROOF #DBEAFE {
+    profile = h100_pcie_gen5()  (989.0 TFLOPS, 3350 GB/s HBM, 64 GB/s PCIe, min_dim = 1024)
+    ridge_point = 295.22 FLOPs/byte | sw1_flop_factor = 0.875 | sw2_flop_factor = 0.765625
+    prefill_plan(group 4, m=2048) = SubCubicCpuStreamed { T_stream <= T_compute (hidden by GPU groups 0..3) }
+    decode_plan(group 4, m=16) = CubicFallback { reason: BelowDimensionThreshold / StreamExceedsComputeDecodeCutoff }
+  }
+
+  KVCTRL --> ROOF : "plan_layer_execution()\nper layer group"
+  KVCTRL -[hidden]right-> ROOF
+}
+
+PLAN --> INTL : "7 sub-products M0..M6"
+IW --> KVCTRL : "group residence tracking\n(GpuCached | EvictedToCpu)"
+
+' Vertical Stacking
+PLAN -[hidden]down-> INTL
+IW -[hidden]down-> COMMQ
+INTL -[hidden]down-> KVCTRL
+COMMQ -[hidden]down-> ROOF
+
+legend bottom
+  **Atomic Snapshot 73 Invariants (L1 synop-compute / L1.5 synop-dist / L5 synop-serve — Zero Unsafe Above HAL)**
+  • **Exact Algebraic & Memory Guarantees**: ""SwizzleAtom<3,3,3>"" is a lossless involution; ""EvtPlan"" eliminates 2 HBM round-trips on SwiGLU; ""SubCubicWeightKvController"" enforces exact HBM byte conservation with bounded 64-entry transition history.
+  • **Maximally Spaced Dyadic Eviction**: Evicting groups ""[4, 2]"" first leaves GPU-resident groups ""[0, 1, 3, 5, 6, 7]"" interleaved between CPU-evicted groups so PCIe H2D streaming overlaps cleanly with Prefill compute.
+  • **Deterministic Decode Safety**: When batch size drops into memory-bound Decode (""T_stream(Iw) > T_compute(S-W)"" or ""min_dim < 1024""), ""plan_layer_execution()"" immediately switches to ""CubicFallback"" with zero PCIe stall.
+endlegend
+
+@enduml

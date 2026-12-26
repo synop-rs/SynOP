@@ -124,22 +124,35 @@ export {
   type CertifyHubOptions,
 } from "./translate.js";
 export type { GrpoLossResult };
-export type {
-  Fp8QuantizedWeightOutput,
-  FusedResidualRmsnormOutput,
-  GatedDeltaProductOutput,
-  GroupInt4PackedOutput,
-  GgufQuantSchemeName,
-  SparseAttnOutput,
-  FastDctActionEncodeOutput,
-  TdtGreedyDecodeResult,
+export {
+  cuteSwizzleOffset,
+  evtMatmul,
+  subcubicSelectPlan,
+  subcubicMatmul,
+  subcubicMatmulSwigluFused,
+  type EvtActivationName,
+  type EvtMatmulOptions,
+  type SubCubicRecursionName,
+  type SubCubicPrecisionModeName,
+  type SubCubicOptions,
+  type SubCubicPlanOptions,
+  type SubCubicPlanInfo,
+  type Fp8QuantizedWeightOutput,
+  type FusedResidualRmsnormOutput,
+  type GatedDeltaProductOutput,
+  type GroupInt4PackedOutput,
+  type GgufQuantSchemeName,
+  type SparseAttnOutput,
+  type FastDctActionEncodeOutput,
+  type TdtGreedyDecodeResult,
 } from "./compute.js";
 export type { DLoopConfidenceMetricName } from "./nn.js";
-export type {
-  DecisionScoreInfo,
-  CalibrationMetricsInfo,
-  EscalationGateResult,
-  RecurrentKvCacheModeName,
+export {
+  subcubicDyadicEvictionOrder,
+  type DecisionScoreInfo,
+  type CalibrationMetricsInfo,
+  type EscalationGateResult,
+  type RecurrentKvCacheModeName,
 } from "./serve.js";
 export type {
   DepthDistillationModeName,

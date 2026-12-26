@@ -1188,6 +1188,63 @@ namespace SynOP.Serve
                 ? SynopResult<nuint>.Ok(slots)
                 : SynopResult<nuint>.FromLastError(st);
         }
+
+        public static unsafe SynopResult<nuint> SubCubicDyadicEvictionOrderInto(
+            nuint numGroups,
+            Span<nuint> outOrder)
+        {
+            nuint outLen = 0;
+            fixed (nuint* pOrder = outOrder)
+            {
+                uint st = NativeMethodsServe.synop_subcubic_dyadic_eviction_order(
+                    numGroups,
+                    outOrder.IsEmpty ? null : pOrder,
+                    (nuint)outOrder.Length,
+                    &outLen
+                );
+                return st == 0u
+                    ? SynopResult<nuint>.Ok(outLen)
+                    : SynopResult<nuint>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<nuint[]> SubCubicDyadicEvictionOrder(nuint numGroups)
+        {
+            if (numGroups == 0)
+            {
+                nuint zeroLen = 0;
+                uint stZero = NativeMethodsServe.synop_subcubic_dyadic_eviction_order(0, null, 0, &zeroLen);
+                return stZero == 0u
+                    ? SynopResult<nuint[]>.Ok(Array.Empty<nuint>())
+                    : SynopResult<nuint[]>.FromLastError(stZero);
+            }
+            if (numGroups > (nuint)int.MaxValue)
+            {
+                return SynopResult<nuint[]>.Err(SynopStatus.ErrInvalidArg, "numGroups exceeds int range");
+            }
+            int cap = checked((int)numGroups);
+            nuint[] order = new nuint[cap];
+            nuint outLen = 0;
+            fixed (nuint* pOrder = order)
+            {
+                uint st = NativeMethodsServe.synop_subcubic_dyadic_eviction_order(
+                    numGroups,
+                    pOrder,
+                    numGroups,
+                    &outLen
+                );
+                if (st != 0u)
+                {
+                    return SynopResult<nuint[]>.FromLastError(st);
+                }
+            }
+            int actual = checked((int)outLen);
+            if (actual != order.Length)
+            {
+                Array.Resize(ref order, actual);
+            }
+            return SynopResult<nuint[]>.Ok(order);
+        }
     }
 
     // ============================================================================

@@ -1390,6 +1390,47 @@ static void test_multimodal_physical_ai_training_primitives() {
     );
 }
 
+static void test_serve_subcubic_dyadic_eviction_order() {
+    size_t raw_buf[8] = {0};
+    size_t raw_len = 0;
+    REQUIRE(
+        synop_subcubic_dyadic_eviction_order(8, raw_buf, 8, nullptr) == SYNOP_ERR_NULL_POINTER
+    );
+    REQUIRE(
+        synop_subcubic_dyadic_eviction_order(8, nullptr, 8, &raw_len) == SYNOP_ERR_NULL_POINTER
+    );
+    REQUIRE(
+        synop_subcubic_dyadic_eviction_order(8, raw_buf, 4, &raw_len) == SYNOP_ERR_INVALID_ARG
+    );
+    REQUIRE(raw_len == 8);
+
+    auto ord0 = synop::serve::subcubic_dyadic_eviction_order(0);
+    REQUIRE(ord0.has_value() && ord0.value().empty());
+
+    auto ord1 = synop::serve::subcubic_dyadic_eviction_order(1);
+    REQUIRE(ord1.has_value() && ord1.value().size() == 1 && ord1.value()[0] == 0);
+
+    auto ord8 = synop::serve::subcubic_dyadic_eviction_order(8);
+    REQUIRE(ord8.has_value() && ord8.value().size() == 8);
+    REQUIRE(ord8.value()[0] == 4);
+    std::array<bool, 8> seen{};
+    for (size_t g : ord8.value()) {
+        REQUIRE(g < 8 && !seen[g]);
+        seen[g] = true;
+    }
+
+    auto ord7 = synop::serve::subcubic_dyadic_eviction_order(7);
+    REQUIRE(ord7.has_value() && ord7.value().size() == 7);
+    REQUIRE(ord7.value()[0] == 3);
+    std::array<bool, 7> seen7{};
+    for (size_t g : ord7.value()) {
+        REQUIRE(g < 7 && !seen7[g]);
+        seen7[g] = true;
+    }
+
+    std::printf("[PASS] synop::serve SubCubic Dyadic Eviction Order\n");
+}
+
 int main() {
     test_model();
     test_serve();
@@ -1399,6 +1440,7 @@ int main() {
     test_serve_calibrated_decision_and_rl_masked_surrogates();
     test_recurrent_kv_and_depth_distillation();
     test_multimodal_physical_ai_training_primitives();
+    test_serve_subcubic_dyadic_eviction_order();
     std::printf("ALL STAGE 4 LAYER 4-6 TESTS PASSED (17/17 CRATES + 20/20 LIVE RL TRAINERS)!\n");
     return 0;
 }

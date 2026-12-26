@@ -88,6 +88,22 @@ public final class NativeCompute {
     public static final int SYNOP_GGUF_SCHEME_Q4_K = 2;
     public static final int SYNOP_GGUF_SCHEME_Q6_K = 3;
 
+    public static final int SYNOP_EVT_ACT_NONE = 0;
+    public static final int SYNOP_EVT_ACT_RELU = 1;
+    public static final int SYNOP_EVT_ACT_GELU = 2;
+    public static final int SYNOP_EVT_ACT_SILU = 3;
+    public static final int SYNOP_EVT_ACT_SWIGLU_INTERLEAVED = 4;
+
+    public static final int SYNOP_SUBCUBIC_RECURSION_AUTO = -1;
+    public static final int SYNOP_SUBCUBIC_RECURSION_CUBIC = 0;
+    public static final int SYNOP_SUBCUBIC_RECURSION_SW1 = 1;
+    public static final int SYNOP_SUBCUBIC_RECURSION_SW2 = 2;
+
+    public static final int SYNOP_SUBCUBIC_PRECISION_FP32 = 0;
+    public static final int SYNOP_SUBCUBIC_PRECISION_BF16 = 1;
+    public static final int SYNOP_SUBCUBIC_PRECISION_FP8_E4M3_BF16_OUT = 2;
+    public static final int SYNOP_SUBCUBIC_PRECISION_FP4_E2M1_BF16_OUT = 3;
+
     // =========================================================================
     // C99 POD Struct Layouts (4/4 verified against SYNOP_STATIC_ASSERT)
     // =========================================================================
@@ -205,6 +221,57 @@ public final class NativeCompute {
             COMPUTE_KERNEL_CATALOG_LAYOUT.varHandle(PathElement.groupElement("typed_tensor_mask_safe_bytes"));
     public static final VarHandle VH_CAT_CACHING_ALLOCATOR_BYTES =
             COMPUTE_KERNEL_CATALOG_LAYOUT.varHandle(PathElement.groupElement("caching_allocator_bytes"));
+
+    /** {@code SynopSubCubicConfig}: 40 bytes, align 8. */
+    public static final StructLayout SUBCUBIC_CONFIG_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_INT.withName("recursion_mode"),
+            ValueLayout.JAVA_INT.withName("precision_mode"),
+            ValueLayout.JAVA_LONG.withName("cubic_cutoff_min_dim"),
+            ValueLayout.JAVA_LONG.withName("sw2_min_dim"),
+            ValueLayout.JAVA_LONG.withName("seed"),
+            ValueLayout.JAVA_BYTE.withName("enable_permutation"),
+            MemoryLayout.paddingLayout(7)
+    );
+
+    public static final VarHandle VH_SC_CFG_RECURSION_MODE =
+            SUBCUBIC_CONFIG_LAYOUT.varHandle(PathElement.groupElement("recursion_mode"));
+    public static final VarHandle VH_SC_CFG_PRECISION_MODE =
+            SUBCUBIC_CONFIG_LAYOUT.varHandle(PathElement.groupElement("precision_mode"));
+    public static final VarHandle VH_SC_CFG_CUBIC_CUTOFF_MIN_DIM =
+            SUBCUBIC_CONFIG_LAYOUT.varHandle(PathElement.groupElement("cubic_cutoff_min_dim"));
+    public static final VarHandle VH_SC_CFG_SW2_MIN_DIM =
+            SUBCUBIC_CONFIG_LAYOUT.varHandle(PathElement.groupElement("sw2_min_dim"));
+    public static final VarHandle VH_SC_CFG_SEED =
+            SUBCUBIC_CONFIG_LAYOUT.varHandle(PathElement.groupElement("seed"));
+    public static final VarHandle VH_SC_CFG_ENABLE_PERMUTATION =
+            SUBCUBIC_CONFIG_LAYOUT.varHandle(PathElement.groupElement("enable_permutation"));
+
+    /** {@code SynopSubCubicPlanResult}: 32 bytes, align 8. */
+    public static final StructLayout SUBCUBIC_PLAN_RESULT_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("theoretical_flop_ratio"),
+            ValueLayout.JAVA_INT.withName("recursion_mode"),
+            ValueLayout.JAVA_INT.withName("sub_gemm_count"),
+            ValueLayout.JAVA_INT.withName("k1_kernel_count"),
+            ValueLayout.JAVA_INT.withName("k4_kernel_count"),
+            ValueLayout.JAVA_INT.withName("precision_mode"),
+            ValueLayout.JAVA_BYTE.withName("preserves_bf16_output"),
+            MemoryLayout.paddingLayout(3)
+    );
+
+    public static final VarHandle VH_SC_PLAN_THEORETICAL_FLOP_RATIO =
+            SUBCUBIC_PLAN_RESULT_LAYOUT.varHandle(PathElement.groupElement("theoretical_flop_ratio"));
+    public static final VarHandle VH_SC_PLAN_RECURSION_MODE =
+            SUBCUBIC_PLAN_RESULT_LAYOUT.varHandle(PathElement.groupElement("recursion_mode"));
+    public static final VarHandle VH_SC_PLAN_SUB_GEMM_COUNT =
+            SUBCUBIC_PLAN_RESULT_LAYOUT.varHandle(PathElement.groupElement("sub_gemm_count"));
+    public static final VarHandle VH_SC_PLAN_K1_KERNEL_COUNT =
+            SUBCUBIC_PLAN_RESULT_LAYOUT.varHandle(PathElement.groupElement("k1_kernel_count"));
+    public static final VarHandle VH_SC_PLAN_K4_KERNEL_COUNT =
+            SUBCUBIC_PLAN_RESULT_LAYOUT.varHandle(PathElement.groupElement("k4_kernel_count"));
+    public static final VarHandle VH_SC_PLAN_PRECISION_MODE =
+            SUBCUBIC_PLAN_RESULT_LAYOUT.varHandle(PathElement.groupElement("precision_mode"));
+    public static final VarHandle VH_SC_PLAN_PRESERVES_BF16_OUTPUT =
+            SUBCUBIC_PLAN_RESULT_LAYOUT.varHandle(PathElement.groupElement("preserves_bf16_output"));
 
     // =========================================================================
     // Reusable FunctionDescriptor Templates
@@ -1704,6 +1771,64 @@ public final class NativeCompute {
                     ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS,
                     ValueLayout.JAVA_FLOAT,
+                    ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 10i. CuTe Swizzle, Composable EVT Matmul & SubCubic-LLM (arXiv:2612.40290) (5 functions)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_CUTE_SWIZZLE_OFFSET = SynopNativeLib.downcall(
+            "synop_cute_swizzle_offset",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_EVT_MATMUL = SynopNativeLib.downcall(
+            "synop_evt_matmul",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_FLOAT,
+                    ValueLayout.JAVA_FLOAT,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_SUBCUBIC_SELECT_PLAN = SynopNativeLib.downcall(
+            "synop_subcubic_select_plan",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_SUBCUBIC_MATMUL = SynopNativeLib.downcall(
+            "synop_subcubic_matmul",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_SUBCUBIC_MATMUL_SWIGLU_FUSED = SynopNativeLib.downcall(
+            "synop_subcubic_matmul_swiglu_fused",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS));
 
     // =========================================================================

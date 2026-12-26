@@ -1194,6 +1194,14 @@ SynopStatus synop_serve_recurrent_kv_effective_slots(
     size_t* out_slots
 );
 
+/* 10. SubCubic-LLM (arXiv:2612.40290) Dyadic Weight Input-Sum Eviction Order */
+SynopStatus synop_subcubic_dyadic_eviction_order(
+    size_t num_groups,
+    size_t* out_order,
+    size_t out_cap,
+    size_t* out_len
+);
+
 #ifdef __cplusplus
 }
 #endif

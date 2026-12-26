@@ -10,6 +10,7 @@ import java.util.Objects;
 import rs.synop.compute.ComputeOps.ActivationOp;
 import rs.synop.compute.ComputeOps.BinaryOp;
 import rs.synop.compute.ComputeOps.CmpOp;
+import rs.synop.compute.ComputeOps.EvtActivationKind;
 import rs.synop.compute.ComputeOps.GgufScheme;
 import rs.synop.compute.ComputeOps.InterpolateMode;
 import rs.synop.compute.ComputeOps.KvCacheMode;
@@ -3065,6 +3066,155 @@ public final class Compute {
                 return SynopResult.fromNativeError(status);
             }
             return SynopResult.ok(TensorBridge.wrap(outActions.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    // =========================================================================
+    // 10i. CuTe Swizzle, Composable EVT Matmul & SubCubic-LLM (arXiv:2612.40290)
+    // =========================================================================
+
+    public static SynopResult<Long> cuteSwizzleOffset(
+            int bBits,
+            int mBase,
+            int sShift,
+            long offset) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outSwizzled = arena.allocate(ValueLayout.JAVA_LONG);
+            int status = (int) NativeCompute.SYNOP_CUTE_SWIZZLE_OFFSET.invokeExact(
+                    bBits, mBase, sShift, offset, outSwizzled);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(outSwizzled.get(ValueLayout.JAVA_LONG, 0L));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> evtMatmul(
+            Tensor a,
+            Tensor b,
+            boolean transposeB,
+            Tensor bias,
+            Tensor residual,
+            float alpha,
+            float beta,
+            EvtActivationKind activation,
+            boolean roundBf16) {
+        Objects.requireNonNull(activation, "activation");
+        return evtMatmul(
+                a, b, transposeB, bias, residual, alpha, beta, activation.code(), roundBf16);
+    }
+
+    public static SynopResult<Tensor> evtMatmul(
+            Tensor a,
+            Tensor b,
+            boolean transposeB,
+            Tensor bias,
+            Tensor residual,
+            float alpha,
+            float beta,
+            int activationKind,
+            boolean roundBf16) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outTensor = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_EVT_MATMUL.invokeExact(
+                    TensorBridge.unwrap(a),
+                    TensorBridge.unwrap(b),
+                    (byte) (transposeB ? 1 : 0),
+                    TensorBridge.unwrap(bias),
+                    TensorBridge.unwrap(residual),
+                    alpha,
+                    beta,
+                    activationKind,
+                    (byte) (roundBf16 ? 1 : 0),
+                    outTensor);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(outTensor.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<SubCubicPlanResult> subCubicSelectPlan(long m, long n, long k) {
+        return subCubicSelectPlan(m, n, k, null);
+    }
+
+    public static SynopResult<SubCubicPlanResult> subCubicSelectPlan(
+            long m,
+            long n,
+            long k,
+            SubCubicConfig config) {
+        if (m < 0L || n < 0L || k < 0L) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "subCubicSelectPlan dimensions must be non-negative");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment cfgSeg = config == null ? MemorySegment.NULL : config.toNative(arena);
+            MemorySegment outPlan = arena.allocate(NativeCompute.SUBCUBIC_PLAN_RESULT_LAYOUT);
+            int status = (int) NativeCompute.SYNOP_SUBCUBIC_SELECT_PLAN.invokeExact(
+                    m, n, k, cfgSeg, outPlan);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(SubCubicPlanResult.fromNative(outPlan));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> subCubicMatmul(Tensor a, Tensor b) {
+        return subCubicMatmul(a, b, null);
+    }
+
+    public static SynopResult<Tensor> subCubicMatmul(Tensor a, Tensor b, SubCubicConfig config) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment cfgSeg = config == null ? MemorySegment.NULL : config.toNative(arena);
+            MemorySegment outTensor = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_SUBCUBIC_MATMUL.invokeExact(
+                    TensorBridge.unwrap(a),
+                    TensorBridge.unwrap(b),
+                    cfgSeg,
+                    outTensor);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(outTensor.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> subCubicMatmulSwiGluFused(
+            Tensor x,
+            Tensor wUp,
+            Tensor wGate) {
+        return subCubicMatmulSwiGluFused(x, wUp, wGate, null);
+    }
+
+    public static SynopResult<Tensor> subCubicMatmulSwiGluFused(
+            Tensor x,
+            Tensor wUp,
+            Tensor wGate,
+            SubCubicConfig config) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment cfgSeg = config == null ? MemorySegment.NULL : config.toNative(arena);
+            MemorySegment outTensor = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_SUBCUBIC_MATMUL_SWIGLU_FUSED.invokeExact(
+                    TensorBridge.unwrap(x),
+                    TensorBridge.unwrap(wUp),
+                    TensorBridge.unwrap(wGate),
+                    cfgSeg,
+                    outTensor);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(outTensor.get(ValueLayout.ADDRESS, 0L)));
         } catch (Throwable t) {
             throw NativeCore.wrapThrowable(t);
         }

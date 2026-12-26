@@ -1,7 +1,7 @@
-# 08. Object Architecture Specification (72-View Atomic Runtime Instance Suite)
+# 08. Object Architecture Specification (73-View Atomic Runtime Instance Suite)
 
-> **Status**: **100% Complete (`01`–`72` / 72 Atomic Views — Waves 1–22 ALL Complete across 22 Crates, 7 Host Languages, 6 Multimodal Domains & 19 ADRs)**
-> **UML 위치**: Architecture (6+1) → Deployment (16) → Component (27) → **Object (72 Atomic Views — `01`–`72` 100% 완료)** → Sequence (70, 100% Complete) → Class (218, 100% Complete)
+> **Status**: **100% Complete (`01`–`73` / 73 Atomic Views — Waves 1–22 ALL Complete across 22 Crates, 7 Host Languages, 6 Multimodal Domains, Native CUTLASS 3.x / SubCubic-LLM & 19 ADRs)**
+> **UML 위치**: Architecture (6+1) → Deployment (16) → Component (28) → **Object (73 Atomic Views — `01`–`73` 100% 완료)** → Sequence (71, 100% Complete) → Class (219, 100% Complete)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -17,7 +17,7 @@
 
 ---
 
-## 2. 전체 72종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`72`)
+## 2. 전체 73종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`73`)
 
 ### 2.1 Complete 64-View Atomic Object Suite — Waves 1–21 (`01`–`64`, 100% Complete)
 
@@ -88,7 +88,7 @@
 | **63** | **L6 `DiffusionFlowWorkflow` (Flow-Matching / DDPM, Batched CFG & Async `EMA` Weights)** | [puml](diagrams/04-object/puml/63-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) | [png](diagrams/04-object/rendered/63-l6-diffusion-flow-workflow-cfg-and-async-ema.png) | `t = diff_step 8192` | `07`–`08` · `19`–`20` | `INV-5` · `ADR-002` · `ADR-019` |
 | **64** | **DLRM `FusedRaggedEmbedding` (3-Tier HBM↔Host↔NVMe Cache & Table/Col/Row `AllToAll`)** | [puml](diagrams/04-object/puml/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) | [png](diagrams/04-object/rendered/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png) | `t = rec_step 2048` | `01b` · `02` · `04`–`05` | `ADR-019` |
 
-### 2.2 Wave 22 — v2.0 Looped, Multimodal 6-Domain, Calibrated Decisions & Frontier RL (`65`–`72`, 100% Complete)
+### 2.2 Wave 22 — v2.0 Looped, Multimodal 6-Domain, Calibrated Decisions, Frontier RL & Native CUTLASS 3.x / SubCubic-LLM (`65`–`73`, 100% Complete)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -100,6 +100,7 @@
 | **70** | **L5 Cross-Loop Acceleration (`CDB`, `LoopFold`, `LoopCache`, `DLoop` & `LoopedTpsRooflineEstimator`)** | [puml](diagrams/04-object/puml/70-l5-cross-loop-cdb-loopfold-loopcache-and-dloop-draft.puml) | [png](diagrams/04-object/rendered/70-l5-cross-loop-cdb-loopfold-loopcache-and-dloop-draft.png) | `t = cdb_iter 8` | `14`–`15::serve` · `07::nn` | `INV-5` · `ADR-002` |
 | **71** | **L5 Multimodal Serving Runtime (`FramePack` Rolling Video KV, `InternVL3.5 DvD`, Unified ASR & 200Hz Dual-System RTC)** | [puml](diagrams/04-object/puml/71-l5-rolling-video-framepack-dvd-asr-and-200hz-rtc-coordinator.puml) | [png](diagrams/04-object/rendered/71-l5-rolling-video-framepack-dvd-asr-and-200hz-rtc-coordinator.png) | `t = rtc_200hz` | `14`–`15::serve` | `INV-5` · `GATE-07` |
 | **72** | **L6 31-Trainer Taxonomy & Frontier Trainers (`RLCD`, `MeanFlow`, `Shortcut/SCFM`, `ReinFlow`, `FQL` & `Cascade RL`)** | [puml](diagrams/04-object/puml/72-l6-calibrated-rlcd-meanflow-scfm-reinflow-fql-and-cascade-rl.puml) | [png](diagrams/04-object/rendered/72-l6-calibrated-rlcd-meanflow-scfm-reinflow-fql-and-cascade-rl.png) | `t = rl_step 128` | `20::framework` · `15::serve` | `INV-5` · `ADR-014` |
+| **73** | **L1/L1.5/L5 Native CUTLASS 3.x (CuTe/EVT) & SubCubic-LLM (`SW1 K1+6×K4`, `SubCubicCommQueue` & 4-State KV↔$I^W$ FSM)** | [puml](diagrams/04-object/puml/73-l1-l5-subcubic-sw-evt-comm-queue-and-4state-kv-iw-fsm.puml) | [png](diagrams/04-object/rendered/73-l1-l5-subcubic-sw-evt-comm-queue-and-4state-kv-iw-fsm.png) | `t = prefill_tile 1` | `04::compute` · `synop-dist` · `14`–`15::serve` | `INV-5` · `GATE-01` · `GATE-03` |
 
 ---
 

@@ -139,6 +139,37 @@ enum class GgufScheme : uint32_t {
     Q6_K = SYNOP_GGUF_SCHEME_Q6_K,
 };
 
+enum class EvtActivationKind : uint32_t {
+    None = SYNOP_EVT_ACT_NONE,
+    Relu = SYNOP_EVT_ACT_RELU,
+    Gelu = SYNOP_EVT_ACT_GELU,
+    Silu = SYNOP_EVT_ACT_SILU,
+    SwiGluInterleaved = SYNOP_EVT_ACT_SWIGLU_INTERLEAVED,
+};
+
+enum class SubCubicRecursionMode : int32_t {
+    Auto = SYNOP_SUBCUBIC_RECURSION_AUTO,
+    Cubic = SYNOP_SUBCUBIC_RECURSION_CUBIC,
+    SwLevel1 = SYNOP_SUBCUBIC_RECURSION_SW1,
+    SwLevel2 = SYNOP_SUBCUBIC_RECURSION_SW2,
+};
+
+enum class SubCubicPrecisionMode : uint32_t {
+    Fp32 = SYNOP_SUBCUBIC_PRECISION_FP32,
+    Bf16 = SYNOP_SUBCUBIC_PRECISION_BF16,
+    Fp8E4m3Bf16Out = SYNOP_SUBCUBIC_PRECISION_FP8_E4M3_BF16_OUT,
+    Fp4E2m1Bf16Out = SYNOP_SUBCUBIC_PRECISION_FP4_E2M1_BF16_OUT,
+};
+
+static_assert(
+    sizeof(SynopSubCubicConfig) == 40 && alignof(SynopSubCubicConfig) == 8,
+    "SynopSubCubicConfig ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopSubCubicPlanResult) == 32 && alignof(SynopSubCubicPlanResult) == 8,
+    "SynopSubCubicPlanResult ABI layout mismatch"
+);
+
 // ============================================================================
 // Structured Multi-Tensor RAII Outputs & POD Views
 // ============================================================================
@@ -3182,6 +3213,111 @@ static_assert(
 ) noexcept {
     SynopTensorHandle* raw = nullptr;
     const SynopStatus st = synop_fast_dct_action_decode(tokens.raw_handle(), scale, &raw);
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+// ============================================================================
+// 10i. CuTe Swizzle, Composable EVT Matmul & SubCubic-LLM (arXiv:2612.40290)
+// ============================================================================
+
+[[nodiscard]] inline SynopSubCubicConfig default_subcubic_config() noexcept {
+    SynopSubCubicConfig cfg{};
+    cfg.recursion_mode = SYNOP_SUBCUBIC_RECURSION_AUTO;
+    cfg.precision_mode = SYNOP_SUBCUBIC_PRECISION_FP32;
+    cfg.cubic_cutoff_min_dim = 256u;
+    cfg.sw2_min_dim = 2048u;
+    cfg.seed = 0x517CC1B727220A95ULL;
+    cfg.enable_permutation = 0u;
+    return cfg;
+}
+
+[[nodiscard]] inline Expected<size_t> cute_swizzle_offset(
+    uint32_t b_bits,
+    uint32_t m_base,
+    uint32_t s_shift,
+    size_t offset
+) noexcept {
+    size_t out = 0u;
+    const SynopStatus st = synop_cute_swizzle_offset(b_bits, m_base, s_shift, offset, &out);
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<Tensor> evt_matmul(
+    const Tensor& a,
+    const Tensor& b,
+    bool transpose_b = false,
+    const Tensor* bias = nullptr,
+    const Tensor* residual = nullptr,
+    float alpha = 1.0f,
+    float beta = 0.0f,
+    EvtActivationKind activation = EvtActivationKind::None,
+    bool round_bf16 = false
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_evt_matmul(
+        a.raw_handle(),
+        b.raw_handle(),
+        static_cast<uint8_t>(transpose_b ? 1u : 0u),
+        bias != nullptr ? bias->raw_handle() : nullptr,
+        residual != nullptr ? residual->raw_handle() : nullptr,
+        alpha,
+        beta,
+        static_cast<uint32_t>(activation),
+        static_cast<uint8_t>(round_bf16 ? 1u : 0u),
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<SynopSubCubicPlanResult> subcubic_select_plan(
+    size_t m,
+    size_t n,
+    size_t k,
+    std::optional<SynopSubCubicConfig> cfg = std::nullopt
+) noexcept {
+    SynopSubCubicPlanResult out{};
+    const SynopSubCubicConfig* cfg_ptr = cfg.has_value() ? &(*cfg) : nullptr;
+    const SynopStatus st = synop_subcubic_select_plan(m, n, k, cfg_ptr, &out);
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<Tensor> subcubic_matmul(
+    const Tensor& a,
+    const Tensor& b,
+    std::optional<SynopSubCubicConfig> cfg = std::nullopt
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopSubCubicConfig* cfg_ptr = cfg.has_value() ? &(*cfg) : nullptr;
+    const SynopStatus st = synop_subcubic_matmul(a.raw_handle(), b.raw_handle(), cfg_ptr, &raw);
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<Tensor> subcubic_matmul_swiglu_fused(
+    const Tensor& x,
+    const Tensor& w_up,
+    const Tensor& w_gate,
+    std::optional<SynopSubCubicConfig> cfg = std::nullopt
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopSubCubicConfig* cfg_ptr = cfg.has_value() ? &(*cfg) : nullptr;
+    const SynopStatus st = synop_subcubic_matmul_swiglu_fused(
+        x.raw_handle(), w_up.raw_handle(), w_gate.raw_handle(), cfg_ptr, &raw
+    );
     if (st != SYNOP_OK) {
         return ErrorInfo::from_last_error(st);
     }

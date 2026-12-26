@@ -11,6 +11,7 @@
 mod attention_catalog;
 mod backward_optim;
 mod core_ops;
+mod cutlass_evt_subcubic;
 mod granular_ops;
 mod losses_rng;
 mod multimodal_frontier;
@@ -527,6 +528,11 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(multimodal_frontier::py_tdt_greedy_decode, &m)?)?;
     m.add_function(wrap_pyfunction!(multimodal_frontier::py_fast_dct_action_encode, &m)?)?;
     m.add_function(wrap_pyfunction!(multimodal_frontier::py_fast_dct_action_decode, &m)?)?;
+    m.add_function(wrap_pyfunction!(cutlass_evt_subcubic::py_cute_swizzle_offset, &m)?)?;
+    m.add_function(wrap_pyfunction!(cutlass_evt_subcubic::py_evt_matmul, &m)?)?;
+    m.add_function(wrap_pyfunction!(cutlass_evt_subcubic::py_subcubic_select_plan, &m)?)?;
+    m.add_function(wrap_pyfunction!(cutlass_evt_subcubic::py_subcubic_matmul, &m)?)?;
+    m.add_function(wrap_pyfunction!(cutlass_evt_subcubic::py_subcubic_matmul_swiglu_fused, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }
