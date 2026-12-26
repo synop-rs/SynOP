@@ -13,3 +13,5 @@ pub mod pipeline;
 pub mod serving_attn;
 pub mod spec_and_lora;
 pub mod telemetry;
+
+pub use disagg::{TcpKvTelemetry, TcpKvTransferBackend, TcpKvTransferServer};

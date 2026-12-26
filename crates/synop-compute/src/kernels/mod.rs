@@ -12,12 +12,18 @@ pub mod cuda_common;
 pub mod dtype_cuda;
 pub mod fft_cuda;
 #[forbid(unsafe_code)]
+pub mod fused_decode_cpu;
+pub mod fused_decode_cuda;
+#[forbid(unsafe_code)]
 pub mod geo_graph_arch_cpu;
 pub mod geo_graph_arch_cuda;
 #[forbid(unsafe_code)]
 pub mod moe_sparse_cpu;
 pub mod moe_sparse_cuda;
 pub mod portable_shaders;
+#[forbid(unsafe_code)]
+pub mod quant_linear_cpu;
+pub mod quant_linear_cuda;
 #[forbid(unsafe_code)]
 pub mod seq_arch_cpu;
 pub mod seq_arch_cuda;

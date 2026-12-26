@@ -85,11 +85,13 @@ pub mod dlm_and_device_ops;
 pub mod domains;
 pub mod dtype_ops;
 pub mod fft_ops;
+pub mod fp8_fused_ops;
 pub mod sparse_ops;
 pub mod flash_attn_port;
 pub mod frontier_ops;
 pub mod kernels;
 pub mod ops;
+pub mod quant_linear_ops;
 pub mod sdpa_plugin;
 pub use kernels::cpu_pool::{get_num_threads, set_num_threads};
 pub mod hybrid_ops;
@@ -138,6 +140,16 @@ pub use dtype_ops::promote_dtypes;
 pub use fft_ops::{
     fft_1d_bwd, fft_1d_tensor, fft_2d_tensor, irfft_1d_bwd, irfft_1d_tensor, irfft_2d_tensor,
     rfft_1d_bwd, rfft_1d_tensor, rfft_2d_tensor,
+};
+pub use fp8_fused_ops::{
+    fp8_scaled_linear, fused_residual_rmsnorm, fused_silu_mul, quantize_weight_to_fp8_e4m3,
+    quantize_weight_to_fp8_e5m2,
+};
+pub use quant_linear_ops::{
+    dequantize_gguf_blocks, pack_gguf_q4_0, pack_gguf_q4_k, pack_gguf_q6_k, pack_gguf_q8_0,
+    pack_group_int4_weights, pack_group_int4_weights_symmetric, quantized_linear_gguf,
+    quantized_linear_group_int4, repack_awq_k_major_to_n_major, repack_gptq_col_packed_to_n_major,
+    repack_group_int4_to_canonical, GgufQuantFormat, GroupInt4Layout,
 };
 pub use sdpa_plugin::{SdpaBackendPlugin, SdpaDispatchQuery, SdpaPluginRegistry};
 pub use sparse_ops::{coo_spmm, csr_spmm};

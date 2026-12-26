@@ -10,15 +10,17 @@
 //! - Static-Shape Batch Bucket Decode Graph Runner (`DecodeGraphBucketRunner` with `[1,2,4,8,16,32]` buckets)
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use synop_compute::{
     absorbed_mla_paged_attention, cascade_merge_lse, flash_attn_dispatch, flash_attn_varlen,
-    i32_tensor_from_slice, paged_attention_splitk, paged_kv_scatter, ComputeContext, DenseTensor,
-    FlashAttnCallDesc, FlashAttnExecReceipt, FlashAttnTileConfig, KvCacheStorageMode,
+    i32_tensor_from_slice, paged_attention_splitk, paged_kv_scatter, ComputeContext, ComputeError,
+    DenseTensor, FlashAttnCallDesc, FlashAttnExecReceipt, FlashAttnTileConfig, KvCacheStorageMode,
     PagedAttentionParams, VarlenFlashAttnParams,
 };
-use synop_hal::{FlashAttentionVersion, GpuArchProfile};
+use synop_hal::{
+    CapturedGraphExec, FlashAttentionVersion, GpuArchProfile, GraphCaptureService, HalError,
+};
 
 use crate::core::sched::{ServeError, ServeResult};
 
@@ -361,12 +363,19 @@ pub struct DecodeBucketStats {
 }
 
 /// Manages static-shape decode batch buckets (`[1, 2, 4, 8, 16, 32, 64]`) so Layer 5 decode loops
-/// eliminate Python/host launch overhead via fixed-size padded batch execution and graph replay
-/// (falling back seamlessly to eager execution on CPU or uncaptured batches).
+/// eliminate host launch overhead via fixed-size padded batch execution and real hardware graph
+/// capture/replay (`GraphCaptureService` + `CapturedGraphExec`), falling back cleanly to eager
+/// execution on CPU or uncaptured batches.
 pub struct DecodeGraphBucketRunner {
     buckets: Vec<usize>,
     stats: Mutex<BTreeMap<usize, DecodeBucketStats>>,
+    graphs: Mutex<BTreeMap<usize, Box<dyn CapturedGraphExec>>>,
 }
+
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<DecodeGraphBucketRunner>();
+};
 
 impl Default for DecodeGraphBucketRunner {
     fn default() -> Self {
@@ -386,6 +395,7 @@ impl Default for DecodeGraphBucketRunner {
         Self {
             buckets,
             stats: Mutex::new(map),
+            graphs: Mutex::new(BTreeMap::new()),
         }
     }
 }
@@ -414,6 +424,7 @@ impl DecodeGraphBucketRunner {
         Ok(Self {
             buckets,
             stats: Mutex::new(map),
+            graphs: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -422,7 +433,7 @@ impl DecodeGraphBucketRunner {
         self.buckets.iter().copied().find(|&b| b >= actual_batch)
     }
 
-    /// Marks a bucket as captured (e.g. after L0 `IGraphCapture` warmup pass).
+    /// Marks a bucket as captured (e.g. after an external L0 `GraphCaptureService` warmup pass).
     pub fn mark_captured(&self, bucket: usize) -> ServeResult<()> {
         let mut g = self.stats.lock().unwrap_or_else(|e| e.into_inner());
         let st = g.get_mut(&bucket).ok_or(ServeError::InvalidConfig {
@@ -430,6 +441,142 @@ impl DecodeGraphBucketRunner {
         })?;
         st.captured = true;
         Ok(())
+    }
+
+    /// Captures `record_fn` into a live [`CapturedGraphExec`] handle for `bucket` when `ctx`
+    /// provides a [`GraphCaptureService`] (CUDA Graph / HIP Graph / Metal CB / OOT service).
+    ///
+    /// When no capture service is available (e.g. CPU devices), executes `record_fn()` eagerly
+    /// and returns `Ok(false)` without falsely marking the bucket as captured.
+    pub fn capture_bucket<F>(
+        &self,
+        ctx: &ComputeContext,
+        bucket: usize,
+        mut record_fn: F,
+    ) -> ServeResult<bool>
+    where
+        F: FnMut() -> ServeResult<()>,
+    {
+        {
+            let g = self.stats.lock().unwrap_or_else(|e| e.into_inner());
+            if !g.contains_key(&bucket) {
+                return Err(ServeError::InvalidConfig {
+                    reason: "unknown decode graph bucket",
+                });
+            }
+        }
+
+        let graph_svc: Option<Arc<dyn GraphCaptureService>> = ctx
+            .graph_capture_service()
+            .cloned()
+            .or_else(|| {
+                ctx.service::<Arc<dyn GraphCaptureService>>()
+                    .map(|slot| Arc::clone(slot.as_ref()))
+            });
+
+        let Some(svc) = graph_svc else {
+            record_fn()?;
+            if let Some(st) = self
+                .stats
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&bucket)
+            {
+                st.eager_fallback_count += 1;
+            }
+            return Ok(false);
+        };
+
+        let mut captured_err: Option<ServeError> = None;
+        let capture_res = svc.capture_stream(ctx.stream().as_ref(), &mut || {
+            if let Err(err) = record_fn() {
+                let message = err.to_string().into_boxed_str();
+                captured_err = Some(err);
+                return Err(HalError::DriverBackendError {
+                    device: ctx.device_handle(),
+                    backend: "DecodeGraphBucketRunner::capture_bucket",
+                    raw_code: -1,
+                    message,
+                });
+            }
+            Ok(())
+        });
+        if let Some(err) = captured_err {
+            return Err(err);
+        }
+        let exec = capture_res.map_err(|hal_err| ServeError::Compute(ComputeError::Hal(hal_err)))?;
+
+        {
+            let mut graphs = self.graphs.lock().unwrap_or_else(|e| e.into_inner());
+            graphs.insert(bucket, exec);
+        }
+        if let Some(st) = self
+            .stats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&bucket)
+        {
+            st.captured = true;
+        }
+        Ok(true)
+    }
+
+    /// Replays a live captured graph for `bucket` directly onto `ctx.stream()`, incrementing
+    /// `replay_count` and returning `Ok(true)`. Returns `Ok(false)` if no live graph is captured.
+    pub fn replay_bucket(&self, ctx: &ComputeContext, bucket: usize) -> ServeResult<bool> {
+        let replayed = {
+            let graphs = self.graphs.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(exec) = graphs.get(&bucket) {
+                exec.launch_on(ctx.stream().as_ref())
+                    .map_err(|hal_err| ServeError::Compute(ComputeError::Hal(hal_err)))?;
+                true
+            } else {
+                false
+            }
+        };
+        if replayed {
+            if let Some(st) = self
+                .stats
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&bucket)
+            {
+                st.replay_count += 1;
+            }
+        }
+        Ok(replayed)
+    }
+
+    /// Returns `true` iff a live hardware [`CapturedGraphExec`] handle is currently stored for `bucket`.
+    pub fn has_live_graph(&self, bucket: usize) -> bool {
+        self.graphs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&bucket)
+    }
+
+    /// Drops all live captured graphs (out-of-lock) and resets every bucket's `captured` flag to `false`
+    /// (required whenever KV pool slabs or model weights relocate).
+    pub fn invalidate_all_graphs(&self) {
+        let old_graphs: BTreeMap<usize, Box<dyn CapturedGraphExec>> = {
+            let mut graphs = self.graphs.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *graphs)
+        };
+        drop(old_graphs);
+        let mut stats = self.stats.lock().unwrap_or_else(|e| e.into_inner());
+        for st in stats.values_mut() {
+            st.captured = false;
+        }
+    }
+
+    /// Returns the cumulative replay count across all static decode graph buckets.
+    pub fn total_graph_replays(&self) -> u64 {
+        self.stats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(|s| s.replay_count)
+            .sum()
     }
 
     /// Executes `f(effective_batch)` using the smallest captured static bucket (padding metadata
@@ -472,6 +619,11 @@ impl DecodeGraphBucketRunner {
     }
 
     pub fn snapshot_stats(&self) -> Vec<DecodeBucketStats> {
-        self.stats.lock().unwrap_or_else(|e| e.into_inner()).values().copied().collect()
+        self.stats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .copied()
+            .collect()
     }
 }

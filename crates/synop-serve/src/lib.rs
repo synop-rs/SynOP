@@ -53,8 +53,8 @@ pub use crate::exec::compiled_step::{CompiledServingRunner, ServingPdCoordinator
 pub use crate::exec::disagg::{
     CoalescedPageRun, DisaggConfig, DisaggError, DisaggRole, DisaggregatedKvTransferPort,
     IDisaggregatedKvTransfer, InFlightKvTransfer, InProcessKvTransferBackend,
-    KvLayerTransferRequest, KvTransferBackend, KvTransportKind, PeerAbortReport,
-    VerifiedRemoteSlabGrant,
+    KvLayerTransferRequest, KvTransferBackend, KvTransportKind, PeerAbortReport, TcpKvTelemetry,
+    TcpKvTransferBackend, TcpKvTransferServer, VerifiedRemoteSlabGrant,
 };
 pub use crate::exec::gov_and_transport::{
     AdmissionGovernanceController, InMemoryFrameTransport, ServingEngine, ServingTransportPort,
