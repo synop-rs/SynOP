@@ -1,0 +1,79 @@
+@startuml SynOP_Sequence_69_Video_Radial_Svg2_FramePack_Rolling_Kv_And_CausVid_Rollout
+title SynOP Sequence 69 — Video Generation & World-Model Pipeline (FramePack O(1) KV, L1 Radial/SVG2/Sage Attention, Self-Forcing & CausVid, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L5 RollingVideoKvCache &\nFramePackContextCompressor" as FPK #F3E8FF
+participant "L1 Sparse Video Attention\n(Radial / SVG2 / Sage CUDA)" as ATTN #DBEAFE
+participant "L6 SelfForcingVideoTrainer\n(Autoregressive Rollout)" as SF #DCFCE7
+participant "L6 CausVidWorldDistillTrainer\n(Bidirectional -> Causal)" as CVID #FEF3C7
+participant "Score Critic &\nWeightSyncPort" as CRIT #E2E8F0
+
+== Phase 1: O(1) FramePack Rolling Video KV Management & Diffusion Forcing Noise Tracking ==
+
+activate FPK
+FPK -> FPK : push_frame(frame_idx, noise_level_t, features)\n[Pin num_sink_frames (1x) + retain recent_window_frames (1x)]
+FPK -> FPK : FramePackContextCompressor::pack_middle_frames(middle_candidates, middle_budget)\nApply hierarchical average_pool_features with compression_strides = [2, 4, 8]
+note right of FPK
+  Enforces active_context_tokens <= max_total_context_tokens
+  in O(1) per push even beyond 10,000+ frames.
+end note
+
+alt Diffusion Forcing In-Place Denoising (t_f: 0.8 -> 0.0)
+  FPK -> FPK : update_frame_noise(frame_idx, new_noise_t, denoised_features) -> rebuild_active_slots()
+else Interactive World-Model Branching Rollback
+  FPK -> FPK : rewind_to_frame(branch_frame_idx)\n[Retains sink/non_sink <= branch_frame_idx & restores exact active context]
+end
+FPK -> ATTN : Supply bounded chronological VideoFrameSlot[] KV context
+deactivate FPK
+
+== Phase 2: L1 Fused CUDA NVRTC Sparse & Quantized Video Attention ==
+
+activate ATTN
+alt Long-Horizon 3D (T, S) Spatiotemporal Attention (Radial O(N log N))
+  ATTN -> ATTN : radial_spatiotemporal_attn(ctx, Q, K, V, frames, spatial_tokens, base_band_width, causal_temporal)\n-> synop_radial_spatiotemporal_attn: band(dt) = (base >> floor_log2(dt+1)).max(1)
+else Semantic Block-Sparse Video Attention (SVG2)
+  ATTN -> ATTN : svg2_semantic_block_sparse_attn(ctx, Q, K, V, num_clusters, top_k_clusters, kmeans_iters, causal)\n-> synop_svg2_kmeans_cluster -> synop_svg2_block_sparse_attn (centroid routing + scatter-back)
+else Outlier-Smoothed Per-Block INT8 Attention (Sage)
+  ATTN -> ATTN : sage_smooth_quant_attn(ctx, Q, K, V, block_size, causal)\n-> synop_sage_k_mean -> synop_sage_quant_blocks -> synop_sage_smooth_quant_attn
+end
+ATTN --> SF : Video Latent Frame Chunks + active_density Telemetry
+deactivate ATTN
+
+== Phase 3: L6 Self-Forcing Autoregressive Rollout & CausVid Bidirectional-to-Causal Distillation ==
+
+activate SF
+loop For Each Causal Chunk c_idx in 0..K (SelfForcingVideoItem)
+  SF -> SF : build_causal_cond(prompt_conditioning, prev_generated_chunk)\nchunk_clean = generator.generate() -> chunk_noisy = renoise(chunk_clean, eps, t_c)
+end
+
+SF -> CRIT : update_fake_score() [fake_score_steps_per_gen_step via fake_score_denoising_loss]
+activate CRIT
+CRIT --> SF : Real & Fake Score Predictions -> dmd_score_matching_grad() + boundary_continuity_weight
+deactivate CRIT
+SF -> SF : apply_generator_step() [Truncated grad_horizon_chunks] -> video_temporal_consistency_loss()
+deactivate SF
+
+activate CVID
+CVID -> CRIT : step_world_distill(student_scores, teacher_scores, fake_critic_scores, ActionGuidanceScores, frame_weights)
+activate CRIT
+CRIT --> CVID : Per-frame DMD shift (s_fake - s_teacher) / norm_f + teacher action delta
+deactivate CRIT
+CVID -> CVID : Compute frame-weighted DMD + action-guidance consistency (gamma_a)\n-> CausVidStepOutput { d_student_score, d_student_uncond_score }
+CVID -> CRIT : WeightSyncPort::sync_weights(generation, &params) -> Emit TrainEvent::WeightSync
+deactivate CVID
+
+legend bottom
+  **Sequence 69 Invariants (L1 Sparse Video Attention / L5 RollingVideoKvCache / L6 SelfForcingVideoTrainer & CausVidWorldDistillTrainer)**
+  • **Strict O(1) Bounded Video Context**: **RollingVideoKvCache** pins **num_sink_frames** + **recent_window_frames** at 1×, hierarchically average-pools middle tiers (**[2, 4, 8]**), tracks per-frame **noise_level_t**, and supports atomic **rewind_to_frame()**.
+  • **Fused CUDA NVRTC Frontier Attention**: **radial_spatiotemporal_attn**, **svg2_semantic_block_sparse_attn**, and **sage_smooth_quant_attn** execute natively via **multimodal_frontier.cu** with full GQA and causal temporal masking support.
+  • **Exposure-Bias-Free World Distillation**: **SelfForcingVideoTrainer** conditions each chunk on student-rolled predecessors + cross-chunk seam continuity, while **CausVidWorldDistillTrainer** distills bidirectional video teachers into causal action-conditioned world models.
+endlegend
+
+@enduml

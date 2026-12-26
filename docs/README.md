@@ -43,6 +43,18 @@ Regenerate all developer site pages and zero-drift AI artifacts directly from so
 | [Concept — Looped Models & DLoop Acceleration](concepts/looped-models-and-dloop-acceleration.md) | CUDA L2 Pinning (`StreamL2PinGuard`), `gated_deltaproduct_recurrence` / `adaln_rmsnorm` / `adaptive_delta_state_update`, NAVER DLoop (`DLoopSpeculativeDrafter<D>`), `RecurrentKvCacheMode::{PerLoop, LastLoop}`, CDB / LoopFold / LoopCache, `DepthDistillationTrainer` & Dory 2.0 | `synop-hal`, `synop-compute`, `synop-nn`, `synop-serve::exec::cross_loop`, `synop-framework::distill` |
 | [Concept — Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](concepts/multimodal-looped-diffusion-and-physical-ai.md) | 6-domain framework: Diffusion (`MeanFlow`, `Shortcut/SCFM`, `GRPO-Guard`, `TaylorSeer`, `Sage`), Looped Diffusion (`LoopedDiTBlock`, `DualLoopStateCarry`, `LatentCycleShift`), `Intern-S2-Mobius` (`SharedMemoryFfnPool`, `ViR`/`HiCo`/`DvD`/`CascadeRL`), Streaming ASR (`TDT`, `Ergodic`, `DelayedStreams`, `-WER`), Video/World (`Radial`, `SVG2`, `FramePack`, `CausVid`), Physical AI (`FAST DCT`, `RTC`, `AsyncDualSystemCoordinator`, `V-JEPA 2`, `ReinFlow`, `FQL`) | `synop-hal`, `synop-compute`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-serve`, `synop-framework` |
 
+### Research Paper-to-Object Encyclopedia (`311` Unique Papers · `360` Volume Citations · `2,044` Live Rust Symbols)
+
+| Volume | Scope & Verified Research Coverage | Primary Crates & Boundaries |
+| :--- | :--- | :--- |
+| [**Master Catalog — Research Paper & Implementation Object Encyclopedia**](concepts/papers-research-catalog.md) ([KO](i18n/ko/concepts/papers-research-catalog.md)) | Clickable 6-volume directory, Layer-by-Layer (`Foundation` → `L0`–`L6` → `Interop 7 Languages` → External `SynOP-Serve`) quick lookup matrix & vertical genealogy map (**311 unique verified papers**, **2,044 live Rust symbols**) | All 22 SynOP crates + 7 languages + external `SynOP-Serve` |
+| [Vol. 1 — Attention, Sequence Mixing, Long-Context KV Compression & Sparse/Quantized Compute](concepts/papers-attention-kv-and-sequence-mixing.md) ([KO](i18n/ko/concepts/papers-attention-kv-and-sequence-mixing.md)) | **66** verified papers → **250+** cataloged objects: FlashAttention 1–4, MLA/GQA/RoPE/YaRN, NSA/DSA/Sage/Radial/SVG2, Paged/Radix/StreamingLLM/SnapKV/Quest/TurboQuant/QJL, Mamba 1–2/DeltaNet/GDN/DeltaProduct/RWKV-7/TTT/Titans, mHC/Raon-mHC/Engram/H-Net, MoE & `SE(3)` IPA | `synop-compute`, `synop-nn`, `synop-serve`, `SynOP-Serve` |
+| [Vol. 2 — Looped Transformers, Intern-S2-Mobius, Dory 2.0, Discrete Diffusion LMs & Self-Speculative Serving](concepts/papers-looped-models-mobius-and-speculative.md) ([KO](i18n/ko/concepts/papers-looped-models-mobius-and-speculative.md)) | **35** verified papers & hardware specs → **116** verbatim objects: CUDA L2 pinning, ACT/Huginn/Ouro/Dory 2.0, Householder DeltaProduct, AdaLN-RMSNorm, `Intern-S2-Mobius`, Looped-DiT, MDLM/LLaDA/BD3-LM/TiDAR, Medusa/EAGLE 1–3/DFlash/DSpark/NAVER DLoop, CDB/LoopFold/LoopCache & Elastic Depth Distillation | `synop-hal`, `synop-compute`, `synop-nn`, `synop-serve`, `synop-framework::distill`, `SynOP-Serve` |
+| [Vol. 3 — Image Diffusion, Flow Matching, Video Generation, Vision/3D & Interactive World Models](concepts/papers-diffusion-flow-video-and-world-models.md) ([KO](i18n/ko/concepts/papers-diffusion-flow-video-and-world-models.md)) | **65** verified papers: Flow Matching, MeanFlow/SCFM/sCM/DMD2, TeaCache/TaylorSeer, ReFL/Diffusion-DPO/Flow-GRPO/GRPO-Guard, DiT/MMDiT/Wan/Radial/SVG2, Diffusion Forcing/CausVid/Self-Forcing/FramePack, InternVL3.5 (ViR/DvD/Cascade RL), InternVideo2.5/3 (HiCo), V-JEPA 2-AC/DreamerV3 & 3DGS/Instant-NGP | `synop-compute`, `synop-nn`, `synop-vision`, `synop-3d`, `synop-serve`, `synop-framework`, `SynOP-Serve` |
+| [Vol. 4 — Speech Recognition (ASR), Streaming Duplex Audio & Physical AI / Robotics VLA & WAM](concepts/papers-speech-audio-and-physical-ai-vla.md) ([KO](i18n/ko/concepts/papers-speech-audio-and-physical-ai-vla.md)) | **59** verified papers: GLA/FGLA, CTC/RNN-T/Conformer/Parakeet-TDT, Moonshine v2 Ergodic & Offline-Streaming Consistency, RVQ/FSQ/Moshi Delayed Streams & CoW Barge-In, $\pi_0/\pi_{0.5}$/Helix/FAST DCT/RTC/200 Hz Dual-System VLA, V-JEPA 2 WAM, ReinFlow & Flow Q-Learning (FQL) | `synop-compute`, `synop-audio`, `synop-nn`, `synop-serve`, `synop-framework`, `synop-ffi`, `SynOP-Serve` |
+| [Vol. 5 — Universal RL (All 31 Live Trainers), Preference Alignment, Knowledge/Depth Distillation & RLCD](concepts/papers-rl-alignment-distillation-and-rlcd.md) ([KO](i18n/ko/concepts/papers-rl-alignment-distillation-and-rlcd.md)) | **66** verified references across all **31** live Layer-6 trainers (`supervised::` 1 + `alignment::` 4 + `distill::` 11 + `rl::` 15), GAE/GRPO/DAPO/CISPO/GSPO/Schulman KL kernels, and closed-loop Layer 5–6 Calibrated Decisions & RLCD | `synop-serve::exec::decision`, `synop-framework`, `synop-ffi` |
+| [Vol. 6 — Core Numerics, Low-Bit Quantization, Autograd/JIT, Optimizers, FSDP2, Scientific/GNN/SNN & Diagnostics](concepts/papers-numerics-quant-distributed-and-domains.md) ([KO](i18n/ko/concepts/papers-numerics-quant-distributed-and-domains.md)) | **69** verified papers → **440+** substrate objects: IEEE-754 SoftFloat, 26 quant codecs (MXFP4/NVFP4/NF4/AWQ/GPTQ/BitNet/HQQ/GGUF), Philox4x32, Riemannian manifolds/linalg (HMT SVD, Hutch++, Lanczos, GMRES), dual AD & SSA JIT, 13 optimizers (Muon/AdamW/Lion/L-BFGS), FSDP2/HSDP, GNN/SNN/FNO/PINN, `JacobianLens`/CKA/SQNR & Hub Transpiler | `synop-dtype`, `synop-math`, `synop-tensor`, `synop-graph`, `synop-dist`, `synop-nn`, `synop-inspect`, `synop-io`, `synop-translate` |
+
 ### Per-Language Manuals & Runnable Examples (All 7 Zero-Dependency Host Languages)
 
 | Language | Zero-Dep Guarantee | Runnable Example(s) | Platform Manual (KO / EN) | Architecture Spec |
@@ -57,13 +69,16 @@ Regenerate all developer site pages and zero-drift AI artifacts directly from so
 
 ### Architecture & UML Reference (`docs/architecture/`)
 
-For formal system invariants (`INV-1`..`INV-9`), Architecture Decision Records (`ADR-001`..`ADR-019`), CI governance gates (`GATE-01`..`GATE-10`), and **372 PlantUML diagrams** across Architecture, Deployment, Component, Object, Sequence, and Class views:
+For formal system invariants (`INV-1`..`INV-9`), Architecture Decision Records (`ADR-001`..`ADR-019`), CI governance gates (`GATE-01`..`GATE-10`), and **409 PlantUML sources / 410 rendered PNG diagrams** across Architecture (`6+1`), Deployment (`16`), Component (`27`), Object (`72`), Sequence (`70`), and Class (`218` views · `2,000` concrete types):
 
 - [Architecture Documentation Index](architecture/README.md)
 - [00 — System Constitution & ADRs](architecture/00-constitution.md)
-- [05 — Deployment Architecture (13 Views)](architecture/05-deployment-architecture.md)
-- [06 — Component Architecture (22 Views)](architecture/06-component-architecture.md)
+- [05 — Deployment Architecture (16 Views)](architecture/05-deployment-architecture.md)
+- [06 — Component Architecture (27 Views)](architecture/06-component-architecture.md)
 - [07 — Cross-Platform OS PAL (13-Row Matrix)](architecture/07-cross-platform-pal.md)
+- [08 — Object Architecture (72 Atomic Views)](architecture/08-object-architecture.md)
+- [09 — Sequence Architecture (70 Atomic Views)](architecture/09-sequence-architecture.md)
+- [10 — Class Architecture (218 Atomic Views · 2,000 Types)](architecture/10-class-architecture.md)
 - [11 — C# / Unity IL2CPP Interop Blueprint](architecture/11-csharp-unity-interop.md)
 - [12 — Java / Kotlin / Android / iOS Interop Blueprint](architecture/12-java-kotlin-mobile-interop.md)
 - [13 — Go 1.22+ cgo Interop Blueprint](architecture/13-go-cgo-interop.md)
@@ -154,4 +169,5 @@ flowchart TD
 - **Building System-1 calibrated classifiers, escalators, or RLCD trainers?** Read [Calibrated System-1 Decisions & RLCD](concepts/calibrated-decisions-and-rlcd.md).
 - **Accelerating looped transformers, Dory 2.0, NAVER DLoop speculation, or Elastic Depth Distillation?** Read [Looped Models & DLoop Acceleration](concepts/looped-models-and-dloop-acceleration.md).
 - **Building Multimodal, Looped Diffusion, Intern-S2-Mobius, Streaming ASR, Video/World Models, or 200 Hz Physical AI VLA systems?** Read [Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](concepts/multimodal-looped-diffusion-and-physical-ai.md).
+- **Tracing primary ML/AI research papers directly to verified Rust structs, kernels & trainers?** Start with the [**6-Volume Research Paper-to-Object Encyclopedia (311 Unique Papers · 2,044 Live Symbols)**](concepts/papers-research-catalog.md).
 - **Embedding SynOP in C++, Unreal Engine 5, Unity, Android, iOS, Go, or TypeScript?** Read [08 — Polyglot Interop & Game/Mobile Engines](guides/08-polyglot-interop-and-engines.md).

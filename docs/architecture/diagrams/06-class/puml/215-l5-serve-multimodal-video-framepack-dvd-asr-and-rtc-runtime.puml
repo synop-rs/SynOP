@@ -1,0 +1,193 @@
+@startuml
+title SynOP Class 215 — crates/synop-serve/src/exec/multimodal_runtime.rs (RollingVideoKvCache, FramePack, TeaCache/TaylorSeer, DvD Prefill, Async Dual-System RTC & Unified ASR Controller)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/exec/multimodal_runtime.rs — L5 Multimodal Video, Diffusion Cache, DvD Vision-Prefill, Physical AI RTC & Unified ASR Runtime" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): FramePack Video Context Compression + RollingVideoKvCache + DiffusionStepCacheRuntime
+  class FramePackContextCompressor <<rust, struct, Clone, Hierarchical Average-Pooling Compressor>> #CCFBF1;line:0D9488 {
+    -config: FramePackConfig
+    .. FramePackConfig: num_sink_frames, recent_window_frames, ..
+    ..   compression_strides: Vec<usize>, max_total_context_tokens, tokens_per_frame ..
+    --
+    +{static} new(config: FramePackConfig): ServeResult<Self>
+    +config(&self): &FramePackConfig
+    +compress_frame(&self, raw: &VideoFrameSlot,\n    compression_level: usize): ServeResult<VideoFrameSlot>
+    +pack_middle_frames(&self, middle_frames: &[VideoFrameSlot],\n    middle_budget: usize): ServeResult<Vec<VideoFrameSlot>>
+  }
+
+  class RollingVideoKvCache <<rust, struct, Clone, O(1)-Budget Video KV + Diffusion Forcing + Rewind>> #CCFBF1;line:0D9488 {
+    -compressor: FramePackContextCompressor
+    -sink_history: Vec<VideoFrameSlot>  [1x pinned anchor frames]
+    -non_sink_history: Vec<VideoFrameSlot>
+    -active_slots: Vec<VideoFrameSlot>  [sink + FramePack middle + 1x recent]
+    -last_frame_idx: Option<usize>
+    --
+    +{static} new(config: FramePackConfig): ServeResult<Self>
+    +config(&self): &FramePackConfig | +active_slots(&self): &[VideoFrameSlot]
+    +push_frame(&mut self, frame_idx: usize, noise_level_t: f32,\n    features: Vec<f32>): ServeResult<()>
+    +update_frame_noise(&mut self, frame_idx: usize, noise_level_t: f32,\n    features: Vec<f32>): ServeResult<()>
+    +rewind_to_frame(&mut self, frame_idx: usize): ServeResult<()>
+    +context_summary(&self): RollingVideoContextStats
+  }
+
+  class DiffusionStepCacheRuntime <<rust, struct, Clone, Unified TeaCache + TaylorSeer Runtime>> #E0E7FF;line:4F46E5 {
+    -policy: DiffusionCachePolicy  [TeaCache{l1_drift_threshold, rescale_poly[4]} |\n      TaylorSeer{order 1..=3, compute_interval, max_extrapolation_steps}]
+    -snapshots: VecDeque<FeatureSnapshot>
+    -feature_dim: Option<usize> | -accumulated_drift: f64
+    -total_steps, computed_steps, skipped_steps: usize
+    --
+    +{static} new(policy: DiffusionCachePolicy): ServeResult<Self>
+    +policy(&self): DiffusionCachePolicy | +reset(&mut self)
+    +should_compute_step(&mut self, step_idx: usize,\n    timestep_embed_delta_l1: f32): bool
+    +record_computed_features(&mut self, step_idx: usize,\n    features: &[f32]): ServeResult<()>
+    +predict_or_get_features(&self, step_idx: usize): ServeResult<Vec<f32>>
+    +telemetry(&self): DiffusionCacheTelemetry
+  }
+
+  ' Row 2 (3): DecoupledVisionPrefillPipeline + ActionSafetySpec/RtcChunkConfig + AsyncDualSystemCoordinator
+  class DecoupledVisionPrefillPipeline <<rust, struct, Clone + Default, InternVL3.5 DvD Async Queue>> #CCFBF1;line:0D9488 {
+    +{static} DEFAULT_CACHE_CAPACITY: usize = 1024
+    -max_cache_entries: usize
+    -vision_cache: HashMap<u64, CachedVisionEmbedding>  [modality_hash -> Arc<Vec<f32>>]
+    -cache_order: VecDeque<u64>  [FIFO eviction]
+    -ready_queue: VecDeque<VisionEncodeTicket>
+    -vision_cache_hits, unique_vision_encodes: usize
+    -total_raw_patches, total_routed_tokens: usize
+    --
+    +{static} new(): Self | +{static} with_cache_capacity(max: usize): ServeResult<Self>
+    +contains_cached_modality(&self, modality_hash: u64): bool
+    +submit_cached_for_request(&mut self, req_id: u64, modality_hash: u64): ServeResult<bool>
+    +submit_vision_encoded(&mut self, ticket: VisionEncodeTicket): ServeResult<bool>
+    +pop_ready_for_prefill(&mut self, max_tokens_budget: usize): Vec<VisionEncodeTicket>
+    +pending_count(&self): usize | +telemetry(&self): DvDTelemetry
+  }
+
+  class "ActionSafetySpec / RtcChunkConfig" as SafetyRtcSpec <<rust, structs, Copy + PartialEq, Physical AI Safety & RTC Envelope>> #FEE2E2;line:DC2626 {
+    .. ActionSafetySpec (Hard Real-Time Safety Envelope) ..
+    +action_dim: usize  [> 0]
+    +max_abs_action: f32  [finite > 0]
+    +max_delta_per_tick: f32  [velocity/jerk clamp; finite > 0]
+    +emergency_stop: bool  [immediate 0.0 action override]
+    +validate(&self): ServeResult<()>
+    .. RtcChunkConfig (Asynchronous Prefix Stitching) ..
+    +chunk_horizon: usize | +committed_prefix_len: usize
+    +inference_delay_steps: usize | +soft_mask_decay: f32
+    +validate(&self): ServeResult<()>
+  }
+
+  class AsyncDualSystemCoordinator <<rust, struct, Clone, System-2 (7-9Hz) + System-1 (50-200Hz) RTC>> #CCFBF1;line:0D9488 {
+    +{static} DEFAULT_STALE_DAMPING: f32 = 0.85
+    -safety: ActionSafetySpec | -rtc_config: RtcChunkConfig
+    -nominal_tick_ms, max_stale_ms: f64 | -stale_damping_factor: f32
+    -latest_plan: Option<System2LatentPlan>
+    -active_chunk: Vec<Vec<f32>> | -chunk_cursor: usize
+    -last_emitted_action: Vec<f32> | -last_tick_ms: Option<f64>
+    -total_ticks, system2_plans_published, system1_chunks_stitched: u64
+    -stale_plan_ticks, safety_clamp_events, emergency_stop_ticks: u64
+    --
+    +{static} new(safety: ActionSafetySpec, rtc_config: RtcChunkConfig,\n    nominal_tick_ms: f64, max_stale_ms: f64): ServeResult<Self>
+    +with_stale_damping(mut self, factor: f32): ServeResult<Self>
+    +set_emergency_stop(&mut self, enabled: bool) | +safety_spec(&self): ActionSafetySpec
+    +publish_system2_plan(&mut self, plan: System2LatentPlan): ServeResult<()>
+    +submit_system1_chunk(&mut self, plan_epoch: u64,\n    raw_chunk: &[Vec<f32>], now_ms: f64): ServeResult<()>
+    +control_tick(&mut self, now_ms: f64): ServeResult<DualSystemTickOutput>
+    +telemetry(&self): DualSystemTelemetry
+  }
+
+  ' Row 3 (2): UnifiedAsrStreamController + AsrStreamSession / Mode / VAD
+  class UnifiedAsrStreamController <<rust, struct, Clone, Multi-Session Offline/Streaming ASR Manager>> #CCFBF1;line:0D9488 {
+    -default_mode: AsrExecutionMode
+    -default_vad_energy_threshold: f32
+    -sessions: BTreeMap<u64, AsrStreamSession>
+    --
+    +{static} new(default_mode: AsrExecutionMode,\n    default_vad_energy_threshold: f32): ServeResult<Self>
+    +open_session(&mut self, session_id: u64): ServeResult<&mut AsrStreamSession>
+    +open_session_with_mode(&mut self, session_id: u64, mode: AsrExecutionMode,\n    vad_energy_threshold: f32): ServeResult<&mut AsrStreamSession>
+    +session(&self, session_id: u64) | +session_mut(&mut self, session_id: u64)
+    +close_session(&mut self, session_id: u64): ServeResult<AsrStreamSession>
+    +set_mode(&mut self, session_id: u64, mode: AsrExecutionMode): ServeResult<()>
+    +push_acoustic_frames(&mut self, session_id: u64,\n    frames: &[Vec<f32>]): ServeResult<AsrFramePushReport>
+    +commit_tdt_step(&mut self, session_id: u64, token_id: u32,\n    duration_skip: usize): ServeResult<usize>
+    +snapshot_cursor(&mut self, session_id: u64): ServeResult<u64>
+    +rollback_barge_in(&mut self, session_id: u64, snapshot_id: u64): ServeResult<()>
+    +telemetry(&self): AsrControllerTelemetry
+  }
+
+  class "AsrStreamSession / AsrExecutionMode / AsrVadState" as AsrSessionData <<rust, struct + enums, Ergodic Window + TDT Cursor + CoW Barge-In>> #DBEAFE;line:2563EB {
+    .. AsrExecutionMode: OfflineFullContext | StreamingLowLatency{chunk_ms, right_lookahead_frames, ergodic_window_frames} ..
+    .. AsrVadState: Silence | SpeechActive | EndpointDetected ..
+    -session_id: u64 | -mode: AsrExecutionMode
+    -vad_energy_threshold: f32 | -vad_hangover_frames: usize | -vad_state: AsrVadState
+    -frame_buffer: VecDeque<AcousticFrame>  [<= ergodic_window_frames in Streaming]
+    -total_frames_ingested, frame_cursor, tdt_steps, total_duration_skipped: usize
+    -emitted_tokens: Vec<TdtEmittedToken>
+    -snapshots: BTreeMap<u64, AsrCursorSnapshot>  [Arc<Vec<AcousticFrame>> CoW]
+    --
+    +set_mode(&mut self, new_mode: AsrExecutionMode): ServeResult<()>
+    +push_acoustic_frames(&mut self, frames: &[Vec<f32>]): ServeResult<AsrFramePushReport>
+    +commit_tdt_step(&mut self, token_id: u32, duration_skip: usize): ServeResult<usize>
+    +commit_tdt_blank(&mut self, duration_skip: usize): ServeResult<usize>
+    +snapshot_cursor(&mut self): u64 | +rollback_barge_in(&mut self, snapshot_id: u64): ServeResult<()>
+    +mean_tdt_duration_skip(&self): f64
+  }
+}
+
+class "L3 Multimodal Vision & Audio Blocks (212)\n212::VisualResolutionRouter (ViR -> VisionEncodeTicket)\n212::TdtTransducerHead & ErgodicSlidingWindowEncoder" as EXT_L3_212 <<external, synop-vision / synop-audio 212>> #F8FAFC;line:64748B
+class "L3 Looped-DiT, RTC & TaylorSeer (209)\n209::RtcChunkStitcher (exponential soft-mask prefix inpaint)\n209::TaylorSeerForecaster (order 1..=3 Newton divided-diff)" as EXT_L3_209 <<external, synop-nn 209>> #F8FAFC;line:64748B
+class "L5 Core Serving Errors\nServeResult<T> | ServeError::{InvalidConfig, SnapshotNotFound}" as EXT_SERVE_ERR <<external, synop-serve::core::sched>> #F8FAFC;line:64748B
+
+' Grid Locks
+FramePackContextCompressor -[hidden]right-> RollingVideoKvCache
+RollingVideoKvCache -[hidden]right-> DiffusionStepCacheRuntime
+
+DecoupledVisionPrefillPipeline -[hidden]right-> SafetyRtcSpec
+SafetyRtcSpec -[hidden]right-> AsyncDualSystemCoordinator
+
+UnifiedAsrStreamController -[hidden]right-> AsrSessionData
+
+FramePackContextCompressor -[hidden]down-> DecoupledVisionPrefillPipeline
+RollingVideoKvCache -[hidden]down-> SafetyRtcSpec
+DiffusionStepCacheRuntime -[hidden]down-> AsyncDualSystemCoordinator
+
+DecoupledVisionPrefillPipeline -[hidden]down-> UnifiedAsrStreamController
+SafetyRtcSpec -[hidden]down-> AsrSessionData
+
+' Internal Collaborations
+RollingVideoKvCache *-left- FramePackContextCompressor : "compressor\n(FramePack middle packing)"
+AsyncDualSystemCoordinator *-left- SafetyRtcSpec : "enforces ActionSafetySpec\n& RtcChunkConfig"
+UnifiedAsrStreamController *-right- AsrSessionData : "manages BTreeMap\n<u64, AsrStreamSession>"
+
+' External Anchors
+UnifiedAsrStreamController -[hidden]down-> EXT_L3_212
+AsrSessionData -[hidden]down-> EXT_L3_209
+EXT_L3_212 -[hidden]right-> EXT_L3_209
+EXT_L3_209 -[hidden]right-> EXT_SERVE_ERR
+
+DecoupledVisionPrefillPipeline ..> EXT_L3_212 : "receives ViR-routed\nVisionEncodeTicket"
+DiffusionStepCacheRuntime ..> EXT_L3_209 : "shares TaylorSeer\nNewton extrapolation"
+AsyncDualSystemCoordinator ..> EXT_L3_209 : "RTC soft-mask\nprefix stitching"
+UnifiedAsrStreamController ..> EXT_L3_212 : "drives TDT & Ergodic\nstreaming sessions"
+
+legend bottom
+  **Class 215 Invariants (crates/synop-serve/src/exec/multimodal_runtime.rs — L5 Multimodal Video, Vision, Robotics RTC & ASR Serving)**
+  • **O(1) Video Context & Diffusion Step Skipping**: RollingVideoKvCache pins sink + 1x recent frames and compresses middle frames via FramePackContextCompressor to enforce active_context_tokens <= max_total_context_tokens with exact rewind_to_frame; DiffusionStepCacheRuntime unifies TeaCache cubic drift gating and TaylorSeer order 1..=3 forecasting.
+  • **DvD Vision-Prefill & Real-Time Robotics Safety**: DecoupledVisionPrefillPipeline deduplicates vision embeddings by modality_hash and packs LLM prefill budgets without head-of-line blocking; AsyncDualSystemCoordinator stitches System-1 chunks over System-2 plans under hard ActionSafetySpec clamping, stale-plan damping, and e-stop.
+  • **Single-Checkpoint Unified ASR & CoW Barge-In**: UnifiedAsrStreamController manages live OfflineFullContext <-> StreamingLowLatency switching, spectral RMS VAD endpointing, TDT duration-skip cursors, and Arc-backed Copy-on-Write barge-in rollback.
+endlegend
+
+@enduml

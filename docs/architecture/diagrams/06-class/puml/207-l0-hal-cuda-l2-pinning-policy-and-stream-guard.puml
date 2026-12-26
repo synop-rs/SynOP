@@ -1,0 +1,171 @@
+@startuml
+title SynOP Class 207 — crates/synop-hal/src/{core/{types,device},accel/cuda/driver/{backend,ffi_vtable}}.rs (Hardware L2 Cache Persistence Pinning Policy, RAII StreamL2PinGuard & CUDA 11+ Driver ABI)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-hal — Hardware-Agnostic L2 Persistence Policy, RAII Stream Guard & CUDA 11+ Driver Backend" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Hardware-Agnostic Core L2 Policy & Capability Value Types (core/types.rs)
+  class L2CacheCapabilities <<rust, struct, Copy + Eq + Default, core/types.rs>> #DBEAFE;line:2563EB {
+    +l2_cache_bytes: usize  [CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE = 38]
+    +max_persisting_l2_bytes: usize  [attr 108; 0 if unsupported]
+    +max_access_policy_window_bytes: usize  [attr 109; 0 if unsupported]
+    +supports_l2_pinning: bool  [vtable && max_persist > 0 && max_win > 0]
+    --
+    +{static} const unsupported_with_l2(l2_bytes: usize): Self
+  }
+
+  enum L2AccessProperty <<rust, enum, #[repr(i32)], EXACT 4B, Copy + Default, core/types.rs>> #F3E8FF;line:7C3AED {
+    Normal = 0  [#[default] CU_ACCESS_PROPERTY_NORMAL]
+    Streaming = 1  [CU_ACCESS_PROPERTY_STREAMING]
+    Persisting = 2  [CU_ACCESS_PROPERTY_PERSISTING]
+  }
+
+  class L2AccessPolicyWindow <<rust, struct, Copy + PartialEq, L2 Pin Policy Window, core/types.rs>> #DBEAFE;line:2563EB {
+    +base_ptr: u64  [device VA; 0 when disabled]
+    +num_bytes: usize  [0 clears/resets active stream window]
+    +hit_ratio: f32  [finite in 0.0..=1.0]
+    +hit_prop: L2AccessProperty  [hit segment policy]
+    +miss_prop: L2AccessProperty  [must be Normal or Streaming]
+    --
+    +{static} persisting(base_ptr: u64, num_bytes: usize, hit_ratio: f32): HalResult<Self>
+    +  [sets Persisting / Streaming; rejects null ptr & non-finite/OOB hit_ratio]
+    +{static} const disabled(): Self  [num_bytes=0, Normal/Normal CUDA reset spec]
+    +validate(&self): HalResult<()>  [rejects Persisting miss_prop & invalid ptr/ratio]
+    +const is_disabled(&self): bool
+  }
+
+  ' Row 2 (2): HardwareDevice L2 Trait Surface & RAII StreamL2PinGuard (core/device.rs)
+  interface HardwareDevice <<rust, trait, Send + Sync, L2 Persistence Extension, core/device.rs>> #FEF3C7;line:D97706 {
+    +l2_cache_capabilities(&self): L2CacheCapabilities  [default: unsupported_with_l2]
+    +set_persisting_l2_cache_size(&self, bytes: usize): HalResult<usize>
+    +reset_persisting_l2_cache(&self): HalResult<()>
+    +set_stream_l2_access_window(&self, stream: &dyn ExecutionStream,\n    window: &L2AccessPolicyWindow): HalResult<()>
+    +clear_stream_l2_access_window(&self, stream: &dyn ExecutionStream): HalResult<()>
+    +  [default: delegates to set_stream_l2_access_window(stream, &disabled())]
+  }
+
+  class "StreamL2PinGuard<'a>" as StreamL2PinGuard <<rust, struct, RAII Guard, impl Drop + Debug, core/device.rs>> #FEE2E2;line:DC2626 {
+    -device: &'a dyn HardwareDevice
+    -stream: &'a dyn ExecutionStream
+    -window: L2AccessPolicyWindow
+    -active: bool  [idempotent Drop disarm flag]
+    --
+    +{static} pin(device: &'a dyn HardwareDevice, stream: &'a dyn ExecutionStream,\n    window: L2AccessPolicyWindow): HalResult<Self>
+    +const window(&self): L2AccessPolicyWindow
+    +const is_active(&self): bool
+    +release(mut self): HalResult<()>  [disarms Drop & propagates clear error]
+    .. impl Drop ..
+    +drop(&mut self)  [if active: active=false; clear_stream_l2_access_window]
+  }
+
+  ' Row 3 (3): CUDA Concrete Implementation & C ABI Driver VTable (accel/cuda/driver/)
+  class CudaDevice <<rust, struct, impl HardwareDevice, accel/cuda/driver/backend.rs>> #CCFBF1;line:0D9488 {
+    -handle: DeviceHandle | -cu_device: i32 | -sm_arch: u32
+    -capabilities: DeviceCapabilitiesTable
+    -l2_caps: L2CacheCapabilities  [probed in open_ordinal() via attrs 38/108/109]
+    -default_stream: Arc<CudaStream>
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>
+    -is_shutdown: AtomicBool | -fork_epoch: ForkEpochStamp
+    --
+    +l2_cache_capabilities(&self): L2CacheCapabilities
+    +set_persisting_l2_cache_size(&self, bytes: usize): HalResult<usize>
+    +  [clamps bytes.min(max_persisting_l2_bytes); cuCtxSetLimit(0x06, clamped)]
+    +reset_persisting_l2_cache(&self): HalResult<()>
+    +  [invokes cuCtxResetPersistingL2Cache() on bound primary_ctx]
+    +set_stream_l2_access_window(&self, stream: &dyn ExecutionStream,\n    window: &L2AccessPolicyWindow): HalResult<()>
+    +  [validates window & num_bytes <= max_access_policy_window_bytes;\n   marshals 64B CuStreamAttrValue -> cuStreamSetAttribute(stream, 1, &attr)]
+  }
+
+  class CudaDriverApiVTable <<rust, struct, Dynamic dlsym Table, accel/cuda/driver/ffi_vtable.rs>> #FEF9C3;line:CA8A04 {
+    ~cu_ctx_set_limit: Option<CuCtxSetLimitFn>  [(c_int, usize) -> c_int]
+    ~cu_ctx_reset_persisting_l2_cache: Option<CuCtxResetPersistingL2CacheFn>  [() -> c_int]
+    ~cu_stream_set_attribute: Option<CuStreamSetAttributeFn>
+    ~  [(usize, c_int, *const CuStreamAttrValue) -> c_int; _ptsz fallback]
+    +{static} CU_LIMIT_PERSISTING_L2_CACHE_SIZE: c_int = 0x06
+    +{static} CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW: c_int = 1
+    +{static} CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE: i32 = 108
+    +{static} CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE: i32 = 109
+    --
+    ~const supports_l2_persistence_api(&self): bool
+    +check_rc(&self, rc: i32, op: &'static str): Result<(), CudaError>
+  }
+
+  class "CuAccessPolicyWindow / CuStreamAttrValue" as CuL2Abi <<c99, #[repr(C)] struct + 64B union, Compile-Time Offset Proofs, ffi_vtable.rs>> #FEF9C3;line:CA8A04 {
+    .. CuAccessPolicyWindow (#[repr(C)], <= 64B) ..
+    ~base_ptr: *mut c_void  [@0]
+    ~num_bytes: usize  [@ptr_size]
+    ~hit_ratio: f32  [@ptr_size + usize_size]
+    ~hit_prop: c_int  [@ptr_size + usize_size + 4]
+    ~miss_prop: c_int  [@ptr_size + usize_size + 8]
+    .. CuStreamAttrValue (#[repr(C)] union, EXACT 64B) ..
+    ~pad: [u8; 64]  [zero-initialized trailing padding]
+    ~access_policy_window: CuAccessPolicyWindow
+    --
+    ~{static} from_access_policy_window(window: &L2AccessPolicyWindow): Self
+  }
+}
+
+class "L0 HAL Core Contracts (051..054)\nDeviceHandle | ExecutionStream | DeviceBuffer\nHalResult<T> | HalError::{NullPointer, InvalidArgument, UnsupportedCapability}" as EXT_HAL_CORE <<external, synop-hal::core>> #F8FAFC;line:64748B
+class "L5 Looped L2 Residency Planner (213)\n213::GpuL2HardwareProfile::from_hal_capabilities(&L2CacheCapabilities)\n213::LoopedL2Plan::try_pin_buffer(&ComputeContext, &dyn DeviceBuffer)\n  returns Option<StreamL2PinGuard<'a>> (RAII)" as EXT_L5_CROSS_LOOP <<external, synop-serve::exec::cross_loop 213>> #F8FAFC;line:64748B
+class "CUDA 11+ Driver Shared Library\nlibcuda.so.1 / nvcuda.dll (0 compile-time CUDA linkage)\ncuCtxSetLimit | cuCtxResetPersistingL2Cache | cuStreamSetAttribute" as EXT_LIBCUDA <<external, runtime dlsym>> #F8FAFC;line:64748B
+
+' Grid Locks
+L2CacheCapabilities -[hidden]right-> L2AccessProperty
+L2AccessProperty -[hidden]right-> L2AccessPolicyWindow
+
+HardwareDevice -[hidden]right-> StreamL2PinGuard
+
+CudaDevice -[hidden]right-> CudaDriverApiVTable
+CudaDriverApiVTable -[hidden]right-> CuL2Abi
+
+L2CacheCapabilities -[hidden]down-> HardwareDevice
+L2AccessPolicyWindow -[hidden]down-> StreamL2PinGuard
+HardwareDevice -[hidden]down-> CudaDevice
+StreamL2PinGuard -[hidden]down-> CudaDriverApiVTable
+
+' Internal Collaborations
+L2AccessPolicyWindow *-left- L2AccessProperty : "hit_prop /\nmiss_prop"
+HardwareDevice .up.> L2CacheCapabilities : "returns"
+HardwareDevice .up.> L2AccessPolicyWindow : "binds / clears"
+StreamL2PinGuard o-left- HardwareDevice : "borrows &'a\n& clears on Drop"
+StreamL2PinGuard *-up- L2AccessPolicyWindow : "pins window"
+CudaDevice .up.|> HardwareDevice : "implements L2 API"
+CudaDevice *-up- L2CacheCapabilities : "l2_caps"
+CudaDevice *-right- CudaDriverApiVTable : "vtable"
+CudaDevice .right.> CuL2Abi : "marshals 64B\nCuStreamAttrValue"
+CudaDriverApiVTable .right.> CuL2Abi : "passes *const\nCuStreamAttrValue"
+
+' External Anchors
+CudaDevice -[hidden]down-> EXT_HAL_CORE
+CudaDriverApiVTable -[hidden]down-> EXT_L5_CROSS_LOOP
+CuL2Abi -[hidden]down-> EXT_LIBCUDA
+EXT_HAL_CORE -[hidden]right-> EXT_L5_CROSS_LOOP
+EXT_L5_CROSS_LOOP -[hidden]right-> EXT_LIBCUDA
+
+HardwareDevice ..> EXT_HAL_CORE : "uses ExecutionStream\n& HalResult"
+StreamL2PinGuard <.. EXT_L5_CROSS_LOOP : "acquired by\nLoopedL2Plan::try_pin_buffer"
+CudaDriverApiVTable ..> EXT_LIBCUDA : "optional dlsym\n(graceful fallback)"
+
+legend bottom
+  **Class 207 Invariants (crates/synop-hal — Hardware L2 Persistence Policy, RAII Stream Guard & CUDA 11+ Driver ABI)**
+  • **Hardware-Agnostic Policy Contract**: L2CacheCapabilities probes total L2, max persisting set-aside, and max access-policy window; L2AccessPolicyWindow + #[repr(i32)] L2AccessProperty (4B) enforce finite hit_ratio in [0, 1], non-null base_ptr, and miss_prop != Persisting before driver submission.
+  • **Zero-Leak RAII Pinning**: StreamL2PinGuard<'a> pins an L2AccessPolicyWindow onto an ExecutionStream and guarantees automatic reset (num_bytes = 0, Normal/Normal) on Drop or explicit release(self), disarming double-clear via active: bool.
+  • **Verified Zero-Linkage CUDA 11+ ABI**: CudaDriverApiVTable resolves cuCtxSetLimit, cuCtxResetPersistingL2Cache, and cuStreamSetAttribute (_ptsz fallback) dynamically via dlsym; compile-time const assertions prove CuStreamAttrValue == 64B and exact field offsets of CuAccessPolicyWindow.
+endlegend
+
+@enduml

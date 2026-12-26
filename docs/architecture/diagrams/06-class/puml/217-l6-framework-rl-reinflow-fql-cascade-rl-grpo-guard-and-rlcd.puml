@@ -1,0 +1,199 @@
+@startuml
+title SynOP Class 217 — crates/synop-framework/src/rl/ (ReinFlow, Flow Q-Learning, Cascade-RL, GRPO-Guard, Flow-GRPO, AudioLM-GRPO & Calibrated Decision RLCD)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/rl — Robotics Flow RL, Cascade-RL, Multimodal GRPO & Calibrated Decision Objectives (RLCD)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Robotics Flow RL (ReinFlow + FQL) & Two-Stage Cascade-RL
+  class ReinFlowTrainer <<rust, struct, trainers/robotics/reinflow.rs, ODE->SDE Flow PPO/GRPO>> #CCFBF1;line:0D9488 {
+    -cfg: ReinFlowConfig  [clip_low, clip_high, entropy_coef, kl_beta,\n      kl_estimator: KlEstimator, min/max_log_sigma, use_dr_grpo]
+    -callbacks: CallbackChain
+    -total_steps, total_trajectories: usize
+    -mean_loss, mean_entropy, mean_clip_fraction, mean_approx_kl, last_total_loss: f64
+    --
+    +{static} new(cfg: ReinFlowConfig): FrameworkResult<Self>
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +step_trajectory(&mut self, mu: &[&[f64]], log_sigma: &[&[f64]],\n    next_actions: &[&[f64]], old_log_prob: f64, advantage: f64,\n    ref_log_prob: Option<f64>): FrameworkResult<ReinFlowStepOutput>
+    +step_group(&mut self, trajectories: &[ReinFlowTrajectoryInput<'_>])\n    : FrameworkResult<ReinFlowGroupReport>
+    +config(&self) | +total_steps(&self) | +reset_telemetry(&mut self)
+  }
+
+  class FlowQlearningTrainer <<rust, struct, trainers/robotics/flow_qlearning.rs, 0-BPTT 3-Term FQL>> #CCFBF1;line:0D9488 {
+    -cfg: FlowQlearningConfig  [gamma, alpha_distill, bc_weight, critic_weight, actor_weight]
+    -callbacks: CallbackChain
+    -total_steps: usize
+    -mean_bc_loss, mean_critic_loss, mean_actor_loss: f64
+    -mean_distill_mse, mean_q_value, last_total_loss: f64
+    --
+    +{static} new(cfg: FlowQlearningConfig): FrameworkResult<Self>
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +step_fql(&mut self, input: &FqlStepInput<'_>): FrameworkResult<FqlStepOutput>
+    +  [Flow BC + Bellman TD Critic + 1-Step Distilled Actor (-q_1step + alpha*MSE)]
+    +step_fql_batch(&mut self, batch: &[FqlStepInput<'_>]): FrameworkResult<FqlBatchReport>
+    +config(&self) | +total_steps(&self) | +reset_telemetry(&mut self)
+  }
+
+  class CascadeRlOrchestrator <<rust, struct, trainers/llm/cascade_rl.rs, Stage 1 DPO -> Stage 2 GRPO>> #CCFBF1;line:0D9488 {
+    -cfg: CascadeRlConfig  [dpo_beta, dpo_loss_kind, min/max_offline_steps,\n      target_margin, transition_policy: Either|Both, total_kl_budget,\n      offline_kl_budget_fraction, online_kl_beta_{initial,max}, clip_{low,high}]
+    -callbacks: CallbackChain
+    -stage: CascadeRlStage  [OfflinePreference | OnlineGrpo]
+    -offline_steps, online_steps: usize
+    -offline_kl_spent, online_kl_spent, active_online_kl_beta: f64
+    -handoff: Option<CascadeKlHandoff>
+    --
+    +{static} new(cfg: CascadeRlConfig): FrameworkResult<Self>
+    +stage(&self): CascadeRlStage | +handoff(&self): Option<&#38;CascadeKlHandoff>
+    +telemetry(&self): CascadeRlTelemetry
+    +force_transition_to_online(&mut self): FrameworkResult<CascadeKlHandoff>
+    +step_offline_preference(&mut self, policy_chosen_logp, policy_rejected_logp,\n    ref_chosen_logp, ref_rejected_logp): FrameworkResult<CascadeOfflineStepOutput>
+    +step_online_grpo(&mut self, group_ids, rewards, new_log_probs, old_log_probs,\n    ref_log_probs, loss_masks): FrameworkResult<CascadeOnlineStepOutput>
+  }
+
+  ' Row 2 (3): GRPO-Guard, FlowGrpoTrainer & AudioLmGrpoTrainer
+  class GrpoGuardConfig <<rust, struct, trainers/diffusion/flow_grpo.rs, Cross-Group Ratio Variance Guard>> #FEF9C3;line:CA8A04 {
+    +target_std: f64  [default 0.2]
+    +variance_eps: f64  [default 1e-8]
+    +eps_low: f64  [default 0.2]
+    +eps_high: f64  [default 0.28]
+    +center_log_ratios: bool  [default false]
+    +always_normalize: bool  [default false]
+    --
+    +with_target_std(mut self, target_std: f64): Self
+    +with_clip_bounds(mut self, eps_low: f64, eps_high: f64): Self
+    +with_center_log_ratios(mut self, center: bool): Self
+    +with_always_normalize(mut self, always: bool): Self
+    +validate(&self): FrameworkResult<()>
+    .. Free Function ..
+    +{static} grpo_guard_regulated_ratio(group_log_ratios: &[f64],\n    cfg: &GrpoGuardConfig): FrameworkResult<GrpoGuardRatioOutput>
+  }
+
+  class "FlowGrpoTrainer<P: PolicyBackend>" as FlowGrpoTrainer <<rust, struct, trainers/diffusion/flow_grpo.rs, DDPO / Flow-GRPO / DanceGRPO>> #DBEAFE;line:2563EB {
+    -config: FlowGrpoConfig  [train, group_size, ppo_epochs, clip_{low,high},\n      kl_beta, kl_estimator, advantage_kind, video_early_step_boost]
+    -grpo_guard: Option<GrpoGuardConfig>
+    -policy: P | -rollout: Arc<dyn RolloutBackend>
+    -reward_fn: Arc<dyn RewardFn>
+    -ref_policy: Option<Arc<dyn ReferencePolicy>>
+    -weight_sync: Option<Arc<dyn WeightSyncPort>>
+    -callbacks: CallbackChain | -step: usize
+    --
+    +{static} new(config: FlowGrpoConfig, policy: P,\n    rollout: Arc<dyn RolloutBackend>, reward_fn: Arc<dyn RewardFn>): FrameworkResult<Self>
+    +with_grpo_guard(mut self, guard: GrpoGuardConfig): FrameworkResult<Self>
+    +with_ref_policy(mut self, rp) | +with_weight_sync(mut self, port)
+    +with_callback(mut self, cb) | +policy(&self): &P
+    +train_step(&mut self, prompts: &[RolloutPrompt]): FrameworkResult<StepSummary>
+  }
+
+  class "AudioLmGrpoTrainer<P: PolicyBackend>" as AudioLmGrpoTrainer <<rust, struct, trainers/audio_lm/audio_grpo.rs, Multi-Codebook RVQ + Duplex Align>> #DBEAFE;line:2563EB {
+    -config: AudioLmGrpoConfig  [train, group_size, ppo_epochs, clip_{low,high},\n      kl_beta, kl_estimator, advantage_kind, text_weight, codebook_weights: Vec<f64>,\n      alignment_penalty_weight, min/max_frames_per_tok]
+    -policy: P | -rollout: Arc<dyn RolloutBackend>
+    -reward_fn: Arc<dyn RewardFn>
+    -ref_policy: Option<Arc<dyn ReferencePolicy>>
+    -weight_sync: Option<Arc<dyn WeightSyncPort>>
+    -callbacks: CallbackChain | -step: usize
+    --
+    +{static} new(config, policy, rollout, reward_fn): FrameworkResult<Self>
+    +with_ref_policy(mut self, rp) | +with_weight_sync(mut self, port)
+    +with_callback(mut self, cb) | +policy(&self): &P
+    +train_step(&mut self, prompts: &[RolloutPrompt]): FrameworkResult<StepSummary>
+    .. Free Function ..
+    +{static} negative_wer_reward(reference_words: &[&str], hypothesis_words: &[&str]): f64
+  }
+
+  ' Row 3 (3): Calibrated Decision RL (RLCD) — ProperScoringRule, TreeListwiseMarginLoss, CalibratedDecisionObjective
+  enum ProperScoringRule <<rust, enum, calibrated_decision.rs, Strictly Proper Calibration Rules>> #F3E8FF;line:7C3AED {
+    LogScore  [-sum_k q_k log p_k]
+    BrierScore  [#[default] sum_k (p_k - q_k)^2]
+    SphericalScore  [1 - <q, p> / ||p||_2]
+    CalibratedHybrid { log_weight, brier_weight, spherical_weight,\n      margin_weight, margin: f64 }
+    --
+    +validate(&self): FrameworkResult<()>
+  }
+
+  class TreeListwiseMarginLoss <<rust, struct, calibrated_decision.rs, C^inf Softplus Margin>> #E0E7FF;line:4F46E5 {
+    +margin: f64  [>= 0; u_y - logsumexp_{k != y}(u_k) >= margin]
+    --
+    +{static} new(margin: f64): FrameworkResult<Self>
+    +loss_and_grad(&self, scaled_logits: &[f64],\n    target_class: usize): FrameworkResult<(f64, Vec<f64>)>
+    +soft_loss_and_grad(&self, scaled_logits: &[f64],\n    target_probs: &[f64]): FrameworkResult<(f64, Vec<f64>)>
+  }
+
+  class CalibratedDecisionObjective <<rust, struct, calibrated_decision.rs, Tree-Factorized RLCD>> #E0E7FF;line:4F46E5 {
+    +rule: ProperScoringRule
+    +temperature: f64  [tau > 0]
+    +kl_coef: f64  [beta_kl >= 0 on KL(p_theta || p_ref)]
+    +ece_bins: usize  [equal-width ECE/MCE bins]
+    --
+    +{static} new(rule: ProperScoringRule): Self
+    +with_temperature(mut self, t: f64) | +with_kl_coef(mut self, kl: f64)
+    +with_ece_bins(mut self, bins: usize) | +validate(&self): FrameworkResult<()>
+    .. Free Functions (DecisionTarget::Hard(usize) | Soft(&[f64])) ..
+    +{static} calibrated_decision_loss(...) | +{static} tree_factorized_calibrated_loss(...)
+    +{static} tree_factorized_calibrated_soft_loss(...) | +{static} tree_path_calibrated_step(...)
+    +{static} rlcd_reward_from_outcome(probs, target_class, rule): f64
+    +{static} evaluate_calibrated_batch(...) | +{static} evaluate_calibrated_soft_batch(...)
+  }
+}
+
+class "Open RL SPIs & Loss Kernels (182)\nPolicyBackend | RolloutBackend | RewardFn | ReferencePolicy | WeightSyncPort\ndpo_loss | grpo_loss_masked | KlEstimator::{K1,K2,K3} | GrpoAdvantageKind" as EXT_SPI_182 <<external, synop-framework::rl 182>> #F8FAFC;line:64748B
+class "L5 Calibrated Decision Serving Runtime (214)\n214::CandidateSuffixTrie | 214::TemperatureScaler\n214::EscalationPolicy | 214::DecisionRuntime" as EXT_L5_214 <<external, synop-serve::exec::decision 214>> #F8FAFC;line:64748B
+class "C99 FFI & Go Multimodal RL Bridge (218)\nsynop_grpo_guard_regulated_ratio | synop_negative_wer_reward\nsynop_reinflow_step_loss | synop_fql_step (80B..32B PODs)" as EXT_FFI_218 <<external, synop-ffi 218>> #F8FAFC;line:64748B
+
+' Grid Locks
+ReinFlowTrainer -[hidden]right-> FlowQlearningTrainer
+FlowQlearningTrainer -[hidden]right-> CascadeRlOrchestrator
+
+GrpoGuardConfig -[hidden]right-> FlowGrpoTrainer
+FlowGrpoTrainer -[hidden]right-> AudioLmGrpoTrainer
+
+ProperScoringRule -[hidden]right-> TreeListwiseMarginLoss
+TreeListwiseMarginLoss -[hidden]right-> CalibratedDecisionObjective
+
+ReinFlowTrainer -[hidden]down-> GrpoGuardConfig
+FlowQlearningTrainer -[hidden]down-> FlowGrpoTrainer
+CascadeRlOrchestrator -[hidden]down-> AudioLmGrpoTrainer
+
+GrpoGuardConfig -[hidden]down-> ProperScoringRule
+FlowGrpoTrainer -[hidden]down-> TreeListwiseMarginLoss
+AudioLmGrpoTrainer -[hidden]down-> CalibratedDecisionObjective
+
+' Internal Collaborations
+FlowGrpoTrainer o-left- GrpoGuardConfig : "optional\ngrpo_guard"
+CalibratedDecisionObjective *-left- ProperScoringRule : "rule"
+CalibratedDecisionObjective .left.> TreeListwiseMarginLoss : "used inside\nCalibratedHybrid"
+
+' External Anchors
+ProperScoringRule -[hidden]down-> EXT_SPI_182
+TreeListwiseMarginLoss -[hidden]down-> EXT_L5_214
+CalibratedDecisionObjective -[hidden]down-> EXT_FFI_218
+EXT_SPI_182 -[hidden]right-> EXT_L5_214
+EXT_L5_214 -[hidden]right-> EXT_FFI_218
+
+FlowGrpoTrainer ..> EXT_SPI_182 : "PolicyBackend +\nRollout / Reward / Ref"
+AudioLmGrpoTrainer ..> EXT_SPI_182 : "RVQ + Duplex GRPO"
+CascadeRlOrchestrator ..> EXT_SPI_182 : "dpo_loss ->\ngrpo_loss_masked"
+CalibratedDecisionObjective ..> EXT_L5_214 : "trains policies served by\nCandidateSuffixTrie"
+ReinFlowTrainer <.. EXT_FFI_218 : "synop_reinflow_step_loss"
+FlowQlearningTrainer <.. EXT_FFI_218 : "synop_fql_step"
+
+legend bottom
+  **Class 217 Invariants (crates/synop-framework/src/rl/ — Robotics Flow RL, Cascade-RL, GRPO-Guard & Calibrated Decision RLCD)**
+  • **Exact Robotics Flow RL (Zero ODE BPTT)**: ReinFlowTrainer converts deterministic ODE trajectories into tractable diagonal-Gaussian SDE steps with exact analytical d_mu / d_log_sigma; FlowQlearningTrainer optimizes Flow BC + Bellman TD Critic + 1-step distilled actor without backpropagating through multi-step ODE integration.
+  • **KL-Budgeted Cascade-RL & Variance-Regulated GRPO**: CascadeRlOrchestrator enforces a shared total_kl_budget across Stage 1 Offline DPO and Stage 2 Online GRPO via CascadeKlHandoff; GrpoGuardConfig normalizes noisy cross-group log-ratio variance before asymmetric clipping [1 - eps_low, 1 + eps_high]; AudioLmGrpoTrainer adds per-RVQ-codebook weights, duplex alignment penalty, and exact Levenshtein negative_wer_reward.
+  • **Strictly Proper Tree-Factorized RLCD**: CalibratedDecisionObjective pairs ProperScoringRule (Log / Brier / Spherical / CalibratedHybrid) with TreeListwiseMarginLoss and KL anchoring, propagating exact per-edge gradients dL/dz_e across CandidateSuffixTrie paths.
+endlegend
+
+@enduml

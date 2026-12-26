@@ -1,0 +1,72 @@
+@startuml
+title SynOP Architecture 06 — External SynOP-Serve (237 Models / 129 LLMs) & Strict INV-5 One-Way Firewall
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam componentStyle rectangle
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 36
+skinparam ranksep 38
+
+package "External Repository: /SynOP-Serve (crate: synop-llm-serve, bin: synop-serve)" as EXT #FFF7ED {
+
+  package "1. Universal Serving Control Plane & OpenAI Transport" #FFFFFF {
+    component "UniversalLlmEngine & ModelRegistry\n(Shared Trifecta KV Execution Runtime\nPrefix Cache + Host KV Offload +\nLoopDraftDLoop + CDB + LoopCache)" as U_ENG
+    component "OpenAiServerHandle & ServerTokenizer\n(Zero-Dep HTTP/1.1 + Real SSE Streaming\nHfTokenizerJson + ByteFallbackTokenizer)" as HTTP
+    component "ClosedLoopController & ToolRegistry\n(6 Tool Formats: Hermes / Qwen / Llama3 /\nDeepSeek / Mistral / OpenAiJson\nClosedLoopBranchGuard + HybridRagIndex)" as AGENT
+    HTTP --> U_ENG
+    AGENT --> U_ENG
+  }
+
+  package "2. 10-Domain HuggingFace Model Catalog (237 model_types Total)" #FEF3C7 {
+    component "LLM Catalog (129 model_types / 8 Families)\n• standard_decoder (40): Llama, Qwen2/3, Gemma2/3, Mistral, Phi3/4, GPT2...\n• moe_decoder (15): Mixtral, Qwen3-MoE, Llama4, DeepSeek, GLM4.5...\n• deepseek_mla (7): DeepSeek-V2/V3/R1, Kimi-K2/K2.5, MiniCPM3\n• hybrid_sequence (11): Qwen3.5, Jamba1.5, Zamba2, Nemotron-H...\n• pure_recurrent (8): Mamba/Mamba2, RWKV6/7, GLA, RetNet, DeltaNet\n• looped_decoder (11): Dory 2.0, Intern-S2-Mobius, Inkling, Ouro, Huginn\n• frontier_composite (23): DeepSeek-V4/4.1, Kimi-K3, Qwen4, MiniMax-M4, Raon\n• diffusion_adaptive (14): LLaDA, Dream, TiDAR, DiffusionGemma, HNet, Titans" as CAT_LLM
+    component "9 Multimodal, Embodied & RAG Domains (108 model_types)\n• MLLM (20): UniversalMllmEngine (InternVL3.5, Qwen3-VL, Qwen3-Omni...)\n• ImageGen (11): UniversalImageGenEngine (LoopedDiT, Flux, SD3, SDXL...)\n• VideoGen (13): UniversalVideoGenEngine (Wan2.2, FramePack, CausVid...)\n• AudioGen (13): UniversalAudioGenEngine (F5-TTS, MusicGen, CosyVoice...)\n• AudioStream (11): AudioStreamEngine (Parakeet-TDT, Moonshine v2, Moshi...)\n• VLA (14): UniversalVlaEngine (Pi0.5-FAST-RTC, GR00T-N1, Helix, InternVLA...)\n• WorldModel (11): UniversalWorldModelEngine (V-JEPA2-AC, Cosmos, Genie2...)\n• RAG Embedder (11) + Reranker (4): HfDenseEmbedder & HfCrossEncoderReranker" as CAT_MM
+  }
+
+  package "3. Post-Training & Live Serving RL Bridge (src/rl_bridge/)" #FCE7F3 {
+    component "DualGpuOnPolicyCoordinator | UniversalOnPolicyRlEngine\nRlcdAllLayerTrainer (All-28-Layer Backbone LoRA RLCD)\nRoboticsOnlineRlEngine | MultiRobotMappoEngine | UnifiedRuntimeHub Providers" as RL_BR
+  }
+
+  U_ENG --> CAT_LLM
+  U_ENG --> CAT_MM
+  RL_BR --> U_ENG
+}
+
+rectangle "[ STRICT INV-5 ARCHITECTURAL FIREWALL (CI GATE-01 ENFORCED) ]\nALLOWED (Downward Only): SynOP-Serve Cargo.toml -> 11 Public SynOP Core Crates\nFORBIDDEN (0 Reverse Edges): Core SynOP NEVER imports SynOP-Serve, HTTP servers, or HF model catalogs\nFORBIDDEN (L5 Purity): L5 synop-serve NEVER imports L6 synop-framework or any training/optimizer state" as WALL #FEE2E2
+
+package "Model-Agnostic SynOP Core Repository: /SynOP (20 Core Crates ZERO_EXT)" as CORE #E0F2FE {
+  component "L6: synop-framework (ZERO_EXT)\n31 Live Trainers (15 RL / 11 Distill / 4 Align / 1 SFT)\nUnifiedHubRolloutBackend / WeightSyncPort / RLCD" as C_L6 #DBEAFE
+  component "L5: synop-serve (ZERO_EXT — Pure Inference)\nComposableKvCache / MlaLatentKvCache / RecurrentStatePool\nCrossLoop / CDB / LoopFold / LoopCache / DecisionRuntime\nRollingVideoKvCache / DvD / UnifiedAsr / AsyncDualSystem" as C_L5 #E0F2FE
+  component "L4: synop-model (ZERO_EXT)\nNetRegistry / ArchitectureRegistry / AdapterBank\nStateBank / ModalityRouter / ActionSafetyBounds" as C_L4 #DCFCE7
+  component "L3: synop-nn | synop-vision | synop-audio\nLoopedDiT / Mobius / DLoop / ViR / HiCo / V-JEPA2\nTdtTransducerHead / Ergodic / DelayedStreams / RtcChunkStitcher" as C_L3 #ECFCCB
+  component "L0–L2: synop-dtype | synop-hal | synop-compute | synop-dist | synop-io\nCUDA L2 Pinning (StreamL2PinGuard) | FP8 / GGUF / GDP / AdaLN\nRadial / SVG2 / Sage / TDT / FAST Kernels | NCCL Collectives | Safetensors" as C_L02 #F1F5F9
+
+  C_L6 --> C_L5
+  C_L5 --> C_L4
+  C_L4 --> C_L3
+  C_L3 --> C_L02
+}
+
+' Allowed One-Way Dependencies Across Firewall
+U_ENG --> WALL
+CAT_LLM --> WALL
+CAT_MM --> WALL
+RL_BR --> WALL
+
+WALL --> C_L6 : "rl_bridge ->\n31 Live Trainers"
+WALL --> C_L5 : "Engines ->\nKV / CDB / Multimodal Runtimes"
+WALL --> C_L4 : "Registry ->\nAdapterBank / StateBank"
+WALL --> C_L3 : "Model Layers ->\nLooped / Vision / Audio Primitives"
+WALL --> C_L02 : "Kernels & PAL ->\nL2 Pinning / FP8 / NCCL / IO"
+
+' Explicitly Documented Forbidden Edges
+C_L5 -[dotted,#DC2626]up-> WALL : "X FORBIDDEN: 0 Core -> SynOP-Serve\n& 0 L5 -> L6 Imports (INV-5)"
+
+legend bottom
+  **INV-5 Separation Contract (Model-Agnostic Core vs. External Serving Platform)**
+  • **SynOP Core (""../SynOP/crates/*"")**: Ships **0** concrete HF checkpoint catalogs, **0** HTTP/SSE transport servers, **0** third-party Rust crates across all 20 core crates (**ZERO_EXT**)
+  • **External SynOP-Serve (""synop-llm-serve"")**: Consumes 11 SynOP core crates via standard Cargo path dependencies to deliver 237 production models (129 LLMs + 108 multimodal/embodied/RAG)
+  • **L5/L6 Firewall**: ""synop-serve/Cargo.toml"" has **zero** dependency on ""synop-framework""; training bridges (""rl_bridge"") compose L5 + L6 cleanly outside L5
+endlegend
+
+@enduml

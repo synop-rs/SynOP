@@ -1,121 +1,113 @@
-@startuml SynOP_Full_Layer_Architecture
-title SynOP — Full Layered Architecture & Strict Acyclic DAG (v1.4, 21 Workspace Crates: 17 Core + synop + xtask + node + ffi)
+@startuml
+title SynOP — Full Layered Architecture & Strict Acyclic DAG (v1.6, 22 Workspace Crates: 20 Core ZERO_EXT + synop + synop-node)
 
 skinparam shadowing false
 skinparam roundcorner 8
 skinparam componentStyle rectangle
-skinparam linetype polyline
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 35
+skinparam ranksep 32
 
-package "Interop Axis 2: Compiler-Level Cross-Language ABI (Pure C99 cdylib / JIT / IR Builder)" as FFI_PKG #F3E8FF {
-  component "synop-ffi & synop-node (100% 17-Crate 1,496/1,496 + 141 RL Polyglot Parity)\n(Pure C99 libsynop_ffi [cdylib + staticlib]: 1,722 C99 == C++20 == C# Wrappers | 172 PODs | 20/20 Live RL Trainers | 1032B Copy TLS PanicFirewall\nPython PyO3 + maturin [33-DType tolist()] | TypeScript @synop-rs/synop [Node-API v9 + Symbol.dispose]\nC99/C++20 [synop_c.h / synop.hpp -fno-exceptions -fno-rtti + 0B TypedTensor<S> + 20/20 Callback RL Trainers]\nC# / Unity [netstandard2.1 + .NET 8.0 | __Internal staticlib + IL2CPP MonoPInvokeCallback + Zero-GC Span/NativeArray] | Java Panama FFM)" as FFI
+package "External Serving Platform (Separate Repo — Strict INV-5 One-Way Boundary)" as EXT_PKG #FFF7ED {
+  component "External SynOP-Serve (synop-llm-serve — 237 Domain Models / 129 LLMs across 10 Domains)\nUniversalLlmEngine + ModelRegistry | 8 LLM Families: Standard(40) / MoE(15) / MLA(7) / Hybrid(11) / Recurrent(8) / Looped(11: Dory 2.0, Intern-S2-Mobius) / Frontier(23) / DLM(14)\n9 Multimodal & RAG Engines: MLLM(20) | ImageGen(11) | VideoGen(13) | AudioGen(13) | AudioStream(11) | VLA(14) | WorldModel(11) | RAG Embed(11) & Rerank(4)\nOpenAI HTTP/1.1+SSE Server | ClosedLoopController (6 Tool Formats) | rl_bridge (DualGpuOnPolicyCoordinator / RlcdAllLayerTrainer / RoboticsOnlineRlEngine)" as EXT_SERVE
 }
 
-package "Layer 6: Thin Composable Framework & Universal RL (Zero External Crates — INV-5)" as L6 #DBEAFE {
-  component "synop-framework (synop::framework & synop::rl)\n(Thin Core: TrainConfig / Callback SPI / CheckpointPort SPI / GradAccum & L2 Clip\n10 Open Service SPIs: PolicyBackend | RolloutBackend | RewardFn+CompositeReward | ReferencePolicy | TeacherPolicy\n  GeneratorBackend | ScoreCriticBackend | WorldModelBackend | WeightSyncPort | Env/VecEnv & Uniform/PER ReplayBuffer\nL4/L5 Adapters: LocalServeRollout [169::ServingEngine] | HotSwapWeightSync [169::WeightHotSwapCoordinator] | LoraDisableRef [159::AdapterBank]\n7 Trainer Families: LLM/TRL [SFT/RM/DPO/IPO/cDPO/SimPO/KTO/ORPO/GRPO/Dr.GRPO/RLOO/PPO]\n  Distill [OPD/GKD (4x Div + OPD+RLVR) | DMD/DMD2 (2-TS + GAN) | sCM (TrigFlow)]\n  Diffusion/Flow [Flow-GRPO/DDPO/Diffusion-DPO/ReFL] | Video-Native [Video-GRPO (DiffusionForcing+Flicker) | CausVid/Self-Forcing]\n  Audio LM RVQ [AudioLm-GRPO/DPO/OPD (S2S + Text->Audio Cross-Modal)] | Control & World [EnvPPO/SAC/Double-DQN/DreamerV3 + CQL/IQL])" as FW
+package "Interop Axis 2: Compiler-Level Cross-Language ABI & 7-Language Polyglot Parity (2 Crates + Root Facade)" as FFI_PKG #F3E8FF {
+  component "synop-ffi (ZERO_EXT) | synop-node (Node-API v9) | synop (Facade, opt pyo3)\n1,857 Pure C99 Symbols | 193 Fixed-Layout PODs (STATIC_ASSERT) | 1032B Copy dlclose-Safe TLS PanicFirewall\n7 Host Languages: Rust (22 Crates) | Python (PyO3 + maturin, 0 NumPy, 33-DType tolist(), DLPack v1.3)\nTypeScript (@synop-rs/synop, Node-API v9, Symbol.dispose, 0 npm deps) | C99/C++20/UE5 (synop_c.h / synop.hpp, -fno-exceptions -fno-rtti)\nC#/.NET 8/Unity (netstandard2.1 + net8.0, IL2CPP __Internal staticlib, Zero-GC Span<T>) | Java 23 Panama FFM / KMP / Android JNI AAR / iOS cinterop\nGo 1.22+ cgo (go/synop, 0 ext Go modules, 220 Go / 116 C99 symbols, runtime.LockOSThread TLS Guard, io.Closer + KeepAlive)" as FFI
 }
 
-package "Layer 5: Pure Inference Serving Engine (Zero Training Logic — INV-5, 0 Hardcoded DeviceKind)" as L5 #E0F2FE {
-  component "synop-serve\n(Universal ServingPipeline SPI [AR/Enc/Flow/DiscreteDiffusion (LLaDA/TiDAR/DiffusionGemma)/World/Control 10-500Hz]\nPagedAttn+SplitK [F32/INT8/FP8 KV] | Varlen FlashAttn | Cascade 2-Stage LSE | Absorbed MLA Paged | OffloadedSparseKvPrefetcher [4KB FP8 D2D]\nContinuousBatchScheduler | PagedKvPool + PageLeaseGuard | 4-Tuple PrefixRadixCache | PagedStatePool + L2 CsrMatrix\n53-bit Philox4x32 + BitPackedWord GrammarFSM + HF Warpers [NoRepeatNGram/Typical/Eta/Epsilon] | SpecDraftStrategy [MTP/DFlash/DSpark/TiDAR] + MultiLoRA)" as SERVE
+package "Layer 6: Thin Composable Framework & Universal RL (synop-framework — ZERO_EXT, INV-5)" as L6 #DBEAFE {
+  component "synop-framework (31 Live Trainers — Strict 4-Way Taxonomy, #![forbid(unsafe_code)])\nCore & Runtime SPIs: TrainConfig | Callback / DomainGuardCallback | CheckpointPort | UnifiedHubRolloutBackend | LocalServeRollout | HotSwapWeightSync | WeightSyncResharder\n[15 rl:: Trainers] LLM(4): GrpoTrainer / AgenticGrpoTrainer / PpoTrainer / CascadeRlOrchestrator | Diff(1): FlowGrpoTrainer (+ GrpoGuardConfig)\n  Video(1): VideoGrpoTrainer | Audio(1): AudioLmGrpoTrainer (+ negative_wer_reward) | Control(3): EnvPpoTrainer / SacTrainer / DqnTrainer\n  MARL(1): MappoTrainer | Robotics(3): RoboticsChunkPpoTrainer / ReinFlowTrainer / FlowQlearningTrainer | World(1): DreamerTrainer | + RLCD (CalibratedDecisionObjective)\n[11 distill:: Trainers] OpdTrainer | DepthDistillationTrainer | DmdTrainer | ScmTrainer | MeanFlowTrainer | ShortcutScfmTrainer\n  AudioLmOpdTrainer | OfflineStreamingConsistencyTrainer | SelfForcingVideoTrainer | CausVidWorldDistillTrainer | ReflTrainer\n[4 alignment:: Trainers] DpoTrainer (DPO/IPO/cDPO/SimPO/KTO/ORPO) | RewardTrainer | DiffusionDpoTrainer | AudioLmDpoTrainer  |  [1 supervised::] SftTrainer" as FW
 }
 
-package "Interop Axis 1: ML Compiler IR & Binary Format Translator" as TR_PKG #FEF3C7 {
-  component "synop-translate\n(DialectVerifier / IrVersionUpgrader / Zero-Pickle .pt2\nATen-FX / JAX-StableHLO / ONNX\nSafetensors & GGUF mmap / DLPack v1.3 + DlPackQuantPair)" as TR
+package "Layer 5: Pure Inference Serving Engine (synop-serve — ZERO_EXT, INV-5 Zero Training)" as L5 #E0F2FE {
+  component "synop-serve (Model-Agnostic Serving Primitives — 0 Layer 6 Imports, 0 Model Catalogs)\nComposable KV & State: ComposableKvCache (Paged/Flash/Sink/Cascade x F32/INT8/FP8/TQ2-4 x SnapKV/FastKV x DuoAttention)\n  MlaLatentKvCache | RecurrentStatePool | RecurrentKvCacheMode (PerLoop / LastLoop)\nLooped & Depth Serving: LoopedL2ResidencyPlanner | CrossLoopBatchScheduler | DynamicHaltingCompactor\n  ContinuousDepthBatcher (CDB) | LoopFoldPlanner | LoopCacheCycleBatcher | LoopedTpsRooflineEstimator\nCalibrated Decisions: DecisionRuntime | CandidateSuffixTrie | DecisionPrimitive (Binary/Choice/Ordinal) | TemperatureScaler | EscalationPolicy | GrammarBitmaskFsm\nMultimodal & Embodied Runtimes: RollingVideoKvCache + FramePackContextCompressor | DiffusionStepCacheRuntime (TeaCache / TaylorSeer)\n  DecoupledVisionPrefillPipeline (DvD) | UnifiedAsrStreamController + AsrStreamSession (VAD / Barge-In) | AsyncDualSystemCoordinator (S2 VLM <-> S1 200Hz RTC + ActionSafetySpec)" as SERVE
 }
 
-package "Layer 4: Model Organization & Runtime State (Open SPIs + Zero-Downcast Interop)" as L4 #DCFCE7 {
-  component "synop-model\n(Open ModelExecutor SPI + BoundModelRuntime | Multi-Port Kahn DAG [PortEdgeBinding, NetRole 1..28+Custom]\nPure-Rust RFC8259 JSON | Open ModelArchitectureRecipe SPI + ArchitectureRegistry [31 Built-in Recipes / 95+ Types:\n  LLM/MLA/Hybrid/Looped/HNet/VLM/DiT/World/VLA/DLM(LLaDA/TiDAR/DiffGemma) + SNN(Spikformer/AELIF)/GNN-GPS/FNO2D/Conformer/RNN-T/ConvNeXt/3DGS/InstantNGP/TTT]\nStandalone Domain-Native DAGs (no spurious LM_HEAD on 3DGS/NeRF/RNN-T) | PhiloxKey Weight Init | Multilingual TokenizerBackend SPI\nOpen RuntimeStatePayload SPI | GATE-07 | AdapterBank [swap_base_weights / ScopedAdapterOverlay / ParamTransformOp] | ModalityRouter)" as MODEL
+package "Interop Axis 1: Central Hub ML Compiler IR & Format Translator (ZERO_EXT)" as TR_PKG #FEF3C7 {
+  component "synop-translate (Central Hub Transpiler & Hybrid Source Rewriter)\nCanonical IR + DialectVerifier + IrVersionUpgrader | 20 HF Families Ingestion\nWeaveAll 7 Targets (SynOP Rust/Py, PyTorch, HF, JAX Linen/NNX/Pure)\nWeightAlgebra Plan & Remap | Equivalence Oracle | Zero-Pickle .pt2 / Safetensors / GGUF / ONNX" as TR
 }
 
-package "Layer 3: Neural Computation & General Introspection (Unified L0/L1/L2 Interop)" as L3 #ECFCCB {
-  component "synop-nn & synop-math\n(Connections SPI [Standard/HC/mHC(Sinkhorn & Raon Helmert-Radial)/GatedResidual/AttnRes] | Engram | SparseAttn | UniversalAttn | UniversalMoe\nSNN Full-Stack [PLIF/ALIF/AELIF(AdEx)/Izhikevich/BitPackedSpikeLinear/Eprop/STDP/Spikformer] | GNN 7x [GATv2/SAGE/GIN/MPNN/R-GCN/GraphGPS]\nVision (timm/torchvision) [ConvNeXt/Swin W-SW-MSA/ViT/MBConv/SE/FPN/LayerScale/Mixup-CutMix] | Audio (torchaudio) [MFCC+ΔΔ/SpecAug/GriffinLim/Resample/MuLaw/Conformer/RNN-T/RVQ/FSQ]\n3D & SciML [3DGS Scene/Instant-NGP HashGrid NeRF/FNO2D/PointNet++/TTT-Linear] | Unified join_param_path & ParamOverlay SPI\nAutograd Tape [All 6 Special-Domain VJPs: AELIF/SpectralConv2d/RNN-T/HashGrid/3DGS/NeRF] | Optimizers [Muon (cuBLAS NS) / L-BFGS / AdamW / Lion])" as NN
-  component "synop-inspect\n(ActiveSessionRegistry / Early HES & CuspyBuffers / RCU DWARF\nFLAG_ALLOW_EXPLICIT_DEQUANT -> L1 dequantize() | PreSync-PostSync GradTap / MTA ReduceOp::Max\nN-Shadow SQNR [with_custom_quants -> CustomQuant] / 08::RematCostProfile DIP / Plugin VTable)" as INSP
+package "Layer 4: Model Organization & Runtime State (synop-model — ZERO_EXT)" as L4 #DCFCE7 {
+  component "synop-model (3-Way Split: Topology / Weights / Non-Training State, #![forbid(unsafe_code)])\nNetRegistry + ModelConfig + ModelInstance + PathRegistry | ModelExecutor SPI + BoundModelRuntime | CompiledModelGraph\nArchitectureRegistry (35+ Recipes: CausalGqa / DeepSeekMla / DeepSeekV4 / Qwen4 / KimiK3 / MiniMaxM4 / Raon / Looped / HNet / LLaDA / TiDAR / DiffGemma / VLM / DiT / World / PhysicalVla / SNN / GNN / 3DGS)\nWeightBank + ShardedWeightManifest + Safetensors/GGUF | StateBank (4 Non-Training Slots) | PrecisionMapManager (GATE-07) | AdapterBank (0B Swap) | ModalityRouter + ModalityHash + ActionSafetyBounds" as MODEL
 }
 
-package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep, Zero Hardcoded CUDA Branches)" as L2 #FFEDD5 {
-  component "synop-tensor\n(InlineShapeStrides <=5D / QuantLayoutDescriptor / TensorMeta <=128B\nOpen LinalgBackend SPI + LinalgBackendRegistry | Open SparseSpatialBackend SPI\nDevice-Resident CsrMatrix/CscMatrix/BsrMatrix + GPU scatter_reduce(4x)/scatter_softmax_gpu + ball_query/FPS\nL1 ServiceMap 1x-Cached CudaSolverHandle [FP32+FP64] | Batched Cholesky/Solve/SVD/Eigh | Pade[13/13] expm | matrix_sqrt_spd | cuBLAS Newton-Schulz)" as TENSOR
+package "Layer 3: Neural Computation, Multimodal Domains & Introspection (5 Crates — ZERO_EXT)" as L3 #ECFCCB {
+  component "synop-nn (Looped, Mobius, Multimodal & Frontier Core)\nLoopedDiTBlock | FlowMapConditioner | DualLoopStateCarry | LatentCycleShiftSchedule\nSharedMemoryFfnPool | MobiusBackwardResidual | MobiusAttentionReasoner | MobiusDecoupledBlock\nDLoopSpeculativeDrafter | LoopedTransformerBlock | RtcChunkStitcher | TaylorSeerForecaster\nConnections (HC/mHC Sinkhorn+Helmert/AttnRes) | UniversalAttn | UniversalMoe | Engram | SNN | GNN" as NN
+  component "synop-vision | synop-audio | synop-3d\n[vision] VisualResolutionRouter (ViR) | HierarchicalVideoCompressor (HiCo)\n  Vjepa3dPredictorBlock | ConvNeXt / Swin / ViT\n[audio] TdtTransducerHead | ErgodicSlidingWindowEncoder\n  DelayedStreamsCodecAdapter | Conformer / RNN-T / RVQ / FSQ\n[3d] 3DGS | Instant-NGP HashGrid NeRF | PointNet++" as DOMAINS
+  component "synop-inspect\nActiveSessionRegistry | RCU DWARF\nPreSync/PostSync GradTap | N-Shadow SQNR\nRematCostProfile DIP | StepBoundaryMarker" as INSP
+  DOMAINS --> NN
 }
 
-package "Layer 1: All-Processor Virtualization & Multi-GPU Collectives (Zero Hardcoded Device Branches)" as L1 #FEE2E2 {
-  component "synop-compute & synop-graph\n(Type-Level Safety: 4B Lock-Free DeviceNumericStatus | 0B Phantom TypedTensor<Finite/MaskSafe/Unverified> | VerifiedGrads<'a>\nComputeContext Open ServiceMap | Unified get_or_compile_source | FlashAttn [FA1..FA4, SM120 Fa2Sm120BlockScaled 945 GFLOP/s] + ExternalFlashAttnPort SPI\nNative GPU Fused Low-Bit GEMM [16x16 SMEM Tiled FP8 E4M3/E5M2 460-500 GFLOP/s + 4-bit NVFP4/MXFP4/NF4/HQQ]\nSpecial-Domain NVRTC Kernels (12x): SpikeMatMul/LIF_Ex/AELIF/FNO2D/AssocScan/TTT/RNN-T/RoIAlign2D/GridSample2D/3DGS/HashGrid + torchaudio/NMS/GIoU/NeRF\nUnified RNG [Generator/GeneratorArg/f64 Gumbel-Max/multinomial] | Phase J1-J4 JIT [x86_64 AVX2 W^X + 8-Target Codegen (PTX 8.7 sm_120) + TieredJit SYNPAOT3])" as COMPUTE
-  component "synop-dist\n(Async CollectiveBackend SPI: NcclCollectiveBackend [libnccl.so.2 ncclCommSplit/Send/Recv/FP8 + SYNOP_NCCL_PATH] + InProcess\nCommStreamPool + CommWorkHandle [HalEventToken Zero-Host-Stall Overlap] | Coalesced AllGather/ReduceScatter | AllToAll | Ring P2P\nN-D DeviceMesh [init_device_mesh / submesh / flatten] | Per-Param DTensor [Shard/Replicate/Partial + Uneven Auto-Pad + redistribute]\nFSDP2 / 2D HSDP fully_shard | MagiSparseCpEngine [Zero-Pad Eq.27/MaskClip/2-3 Stage] | LatentMoEAllToAllDispatcher [4x EP] | TP/SP, CP, PP-1F1B)" as DIST
+package "Layer 2: Standalone Matrix, Linalg & Zero-Copy I/O (2 Crates — ZERO_EXT)" as L2 #FFEDD5 {
+  component "synop-tensor\nInlineShapeStrides <=5D | TensorMeta <=128B\nLinalgBackend SPI + CudaSolverHandle (Cholesky/SVD/Eigh/expm/Newton-Schulz)\nSparseSpatialBackend (CsrMatrix/CscMatrix/BsrMatrix, scatter_reduce, ball_query/FPS)" as TENSOR
+  component "synop-io\nZero-Copy Safetensors / GGUF mmap\nStreaming Shard Reader & Checksum Guard\nZero-External-Crate Binary Format Codecs" as IO
+}
+
+package "Layer 1: Compute Kernels, Collectives, Lazy Graph & Autograd Math (4 Crates — ZERO_EXT)" as L1 #FEE2E2 {
+  component "synop-compute & synop-graph\nType-Level Safety: 4B DeviceNumericStatus | 0B TypedTensor<Finite/MaskSafe/Unverified> | VerifiedGrads\nMultimodal & Frontier Kernels (CPU+CUDA): radial_spatiotemporal_attn | svg2_semantic_block_sparse_attn\n  sage_smooth_quant_attn | tdt_transducer_forward_loss | tdt_greedy_decode | fast_dct_action_encode/decode\nHybrid & Low-Bit Kernels: gated_deltaproduct_recurrence (GDP) | adaln_rmsnorm | adaptive_delta_state_update\n  fp8_scaled_linear | fused_residual_rmsnorm | fused_silu_mul | GGUF Q4_K/Q8_0 & Group-INT4 | FlashAttn FA1..FA4 (SM120)" as COMPUTE
+  component "synop-dist & synop-math\n[dist] NcclCollectiveBackend (libnccl.so.2 FP8/Send/Recv) | CommWorkHandle\n  N-D DeviceMesh | DTensor | FSDP2/HSDP | MagiSparseCpEngine | LatentMoE EP\n[math] Autograd Tape & SplitVjpBundle | Dual Forward AD | Implicit/ODE Adjoint\n  Optimizers: Muon (cuBLAS NS) / AdamW / L-BFGS / Lion | FFT/Spectral" as DIST
   DIST --> COMPUTE
 }
 
-package "Layer 0: Independent Physical Processors & 13-Row OS PAL" as L0 #F1F5F9 {
-  component "synop-hal\n(Physical NULL Exclusion: DeviceAddr(NonZeroU64) + DeviceBacking::{Empty, Allocated} | HalError::NullPointer\nGpuArchProfile [SM70..SM121: Hopper 90a wgmma | Blackwell DC 100a/103a tcgen05+TMEM | BW WS 120a/121a mma.sync+NVFP4]\nCUDA Driver: cuFuncSetAttribute (>48 KiB Dynamic SMEM Opt-In, Gemma-3 D=256 64 KiB Verified on SM120) | NvrtcTargetResolver (CUDA 12.8)\nCpuDevice W^X JIT: WxCodeBuffer [mmap RW -> mprotect RX] | CpuCompiledKernel | Parallel-CPU SyncBarrier & SVE-RVV VLA\nCUDA / ROCm / Metal / Vulkan / TPU / NPU / OOT | DeviceRegistry + IVmm / IGraphCapture / IRdmaTransportBackend | 13-Row PAL [Csprng / os_page_size])" as HAL
+package "Layer 0: Physical Processors, CUDA L2 Pinning & 13-Row OS PAL (synop-hal — ZERO_EXT)" as L0 #F1F5F9 {
+  component "synop-hal (Hardware Abstraction Layer — Zero Vendor SDK Link)\nPhysical NULL Exclusion: DeviceAddr(NonZeroU64) + HalError::NullPointer | GpuArchProfile (SM70..SM121)\nCUDA L2 Persistence Pinning: L2CacheCapabilities | L2AccessPolicyWindow | L2AccessProperty | StreamL2PinGuard (CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW + CU_LIMIT_PERSISTING_L2_CACHE_SIZE)\nCUDA / ROCm / Metal / Vulkan / TPU / NPU / Parallel-CPU W^X JIT (WxCodeBuffer) | IRdmaTransportBackend | IGraphCapture | 13-Row OS PAL (0 #[cfg(target_os)] Outside PAL)" as HAL
 }
 
-package "Foundation Layer (no_std, 12-Crate Workspace Base)" as FND #E2E8F0 {
-  component "synop-dtype\n(Domain Scalars: FiniteF32/F64 | PositiveF32 | NonNegativeF32 | UnitIntervalF32 | LogProbF32 | #![forbid(unsafe_code)]\n33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n8B StorageFormat [Dense | BlockQuantized(26x) | CustomQuant(0x8000+) | PackedSubByte | BitPacked1] | CustomQuantRegistry\nL0 Counter PRNG SSOT: Philox4x32 + RngDomain(13x) + PhiloxRng [53-bit f64 open/unit | Lemire Unbiased Bounded Int | Fisher-Yates])" as DTYPE
-  component "synop-opschema\n(define_opset! SSOT | 63 Const Core Ops [incl. AELIF/STFT/FNO2D/MFCC/GriffinLim/RNN-T/RoIAlign2D/3DGS/HashGrid/NeRF] | O(1) LUT 0.64ns\nOpFlags(u64) + FP32_COORD_REQUIRED Compile-Time Guard | OpDomainTag::oot() | 5-Axis Numeric Safety | Feature Pruning)" as OPSCHEMA
+package "Foundation Layer & SSOT Codegen (3 Crates — no_std Base, ZERO_EXT)" as FND #E2E8F0 {
+  component "synop-dtype (no_std, #![forbid(unsafe_code)])\nDomain Scalars (FiniteF32/F64, PositiveF32, UnitIntervalF32, LogProbF32)\n33x ScalarDType (9x FP8, F128, C32/C256) | 8B StorageFormat (26x BlockQuant + CustomQuant)\nL0 Counter PRNG SSOT: Philox4x32 + 13x RngDomain" as DTYPE
+  component "synop-opschema (no_std) & synop-xtask\ndefine_opset! SSOT | 63 Const Core Ops | O(1) LUT\nOpFlags(u64) + FP32_COORD_REQUIRED Guard | 5-Axis Safety\nsynop-xtask: Single-AST 7-Language ABI & Header Codegen" as OPSCHEMA
   OPSCHEMA --> DTYPE
 }
+
+' Vertical Layer Spine (keeps diagram crisp & strictly within bounds)
+EXT_SERVE ..> FW : "INV-5 One-Way Public API Only"
+EXT_SERVE ..> SERVE
+EXT_SERVE -[hidden]down-> FFI
 
 FFI ..> FW : "<<optional feature: framework>>\n(0 L6 symbols in core libsynop)"
 FFI --> SERVE
 FFI --> TR
-FFI --> MODEL
-FFI --> INSP
-FFI --> NN
-FFI --> TENSOR
-FFI --> COMPUTE
-FFI --> OPSCHEMA
-FFI ..> HAL : "IPalJit / IPalDynamicLib / IPalMappedFile"
+FFI -[hidden]down-> FW
 
 FW --> SERVE
 FW --> MODEL
 FW --> INSP
-FW --> TR
-FW --> NN : "SplitVjpBundle (I/W)"
-FW --> COMPUTE : "PinnedStagingRing / DeviceMesh"
-FW ..> HAL : "ICollectiveControl / CorePartition::Io / SharedMemIpc"
+FW --> DIST
 
 SERVE --> MODEL
 SERVE --> INSP
-SERVE --> COMPUTE
-SERVE ..> HAL : "IRdmaTransportBackend"
+SERVE --> NN
+SERVE -[hidden]right-> TR
 
-TR --> MODEL
-TR --> NN
-TR --> TENSOR
-TR --> COMPUTE
-TR --> OPSCHEMA
-TR --> DTYPE
-TR ..> HAL : "IPalMappedFile"
+TR --> INSP
+TR --> DIST
 
+MODEL --> DOMAINS
 MODEL --> NN
 MODEL --> INSP
-MODEL --> TENSOR
-MODEL --> DTYPE
+MODEL --> IO
 
-INSP --> NN
 INSP --> TENSOR
-INSP --> COMPUTE
+INSP --> DIST
 INSP --> HAL
-INSP --> DTYPE
 
 NN --> TENSOR
-NN --> COMPUTE
-NN --> OPSCHEMA
-NN --> DTYPE
-NN ..> HAL : "IPalJit / IPalDynamicLib"
+NN --> IO
+NN --> DIST
 
 TENSOR --> COMPUTE
-TENSOR --> OPSCHEMA
-TENSOR --> DTYPE
-
+IO --> COMPUTE
 COMPUTE --> HAL
 COMPUTE --> OPSCHEMA
-COMPUTE --> DTYPE
-
+HAL --> OPSCHEMA
 HAL --> DTYPE
 
-note bottom of FND
-  Strict Unidirectional Acyclic DAG (Zero Cycles — CI GATE-01):
-  - Solid (-->): Direct static Cargo rlib dependency (0 .init_array / #[ctor])
-  - Dashed (..>): Non-compute OS PAL / P2P RDMA / CollectiveControl facade (INV-2)
-    or <<optional feature: framework>> gate (0 L6 symbols in core libsynop, INV-5)
-end note
+legend bottom
+  **Workspace Totals (v1.6 — Verified CI GATE-01 Zero Cycles)**:
+  • **22 Workspace Crates**: 20 Core Crates strictly **ZERO_EXT** (0 third-party Rust crates) + ""synop"" root facade (optional ""pyo3"") + ""synop-node"" (""napi"" v9)
+  • **Solid Arrows**: Direct static Cargo rlib dependency in strict unidirectional DAG | **Dashed Arrows**: optional ""framework"" feature gate or external **INV-5** boundary
+  • **INV-5 Enforcement**: L5 ""synop-serve"" has **0 Layer 6 imports** and **0 model-specific catalogs**; external **SynOP-Serve** (237 models / 129 LLMs) depends one-way on SynOP core
+endlegend
 
 @enduml

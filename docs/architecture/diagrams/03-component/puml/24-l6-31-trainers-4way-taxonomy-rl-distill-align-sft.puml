@@ -1,0 +1,72 @@
+@startuml
+title SynOP Component 24 — synop-framework (L6): 31 Live Trainers in Strict 4-Way Taxonomy (15 RL / 11 Distill / 4 Align / 1 SFT) (v1.6)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 34
+skinparam ranksep 32
+
+rectangle "IOpenServiceSPIs (rl/spi.rs)\nPolicyBackend | RolloutBackend | RewardFn+CompositeReward | ReferencePolicy\nTeacherPolicy | GeneratorBackend | ScoreCriticBackend | WorldModelBackend\nEnv/VecEnv | MultiAgentEnv/ActorCritic | ActionChunkEnv/Policy/Imaginer | ReplayBuffer" <<interface>> as I_SPI #FFFFFF
+rectangle "IL45RuntimeBridges (runtime/)\nUnifiedHubRolloutBackend | UnifiedHubRefPolicy | UnifiedHubWeightSync\nSynopPolicyWeightBus | LocalServeRollout | HotSwapWeightSync\nLoraDisableRef (0B Base) | WeightSyncResharder (synop-dist)" <<interface>> as I_BR #E0F2FE
+
+I_SPI -[hidden]right-> I_BR
+
+package "synop-framework (Layer 6 — 31 Live Trainers, ZERO_EXT, #![forbid(unsafe_code)], INV-5 Sole Training Owner)" #DBEAFE {
+
+  package "1. Pure Reinforcement Learning (rl:: — 15 Live Trainers + RLCD Calibrated Decisions)" #DCFCE7 {
+    component "LLM On-Policy & Cascade RL (rl::trainers::llm — 4)\n• GrpoTrainer (GRPO / Dr.GRPO / RLOO)\n• AgenticGrpoTrainer (Multi-Turn Tool RL)\n• PpoTrainer (RLHF GAE + KL Penalty)\n• CascadeRlOrchestrator (Offline->Online KL Handoff)" as RL_LLM
+    component "Generative & Multimodal RL (3)\n• [diffusion] FlowGrpoTrainer\n  (+ GrpoGuardConfig / grpo_guard_regulated_ratio)\n• [video] VideoGrpoTrainer (DiffusionForcing + Flicker)\n• [audio_lm] AudioLmGrpoTrainer (+ negative_wer_reward)" as RL_MM
+    component "Robotics VLA Action-Chunk & Flow RL (rl::trainers::robotics — 3)\n• RoboticsChunkPpoTrainer (ActionChunkEnv + Safe Clamp)\n• ReinFlowTrainer (reinflow_step_loss + Gaussian Noise)\n• FlowQlearningTrainer (FQL: flow_bc_interpolant + fql_step)" as RL_ROB
+    component "Control, MARL & World RL (5) + RLCD\n• [control] EnvPpoTrainer | SacTrainer | DqnTrainer\n• [multi_agent] MappoTrainer (CTDE Multi-Agent)\n• [world] DreamerTrainer (Latent Imagination)\n• [calibrated_decision] CalibratedDecisionObjective /\n  rlcd_reward_from_outcome / TreeListwiseMarginLoss" as RL_CTL
+    RL_LLM -[hidden]right-> RL_MM
+    RL_ROB -[hidden]right-> RL_CTL
+    RL_LLM -[hidden]down-> RL_ROB
+    RL_MM -[hidden]down-> RL_CTL
+  }
+
+  package "2. Distillation & Direct Differentiable Reward (distill:: — 11 Live Trainers, Strictly Non-RL)" #FEF3C7 {
+    component "LLM & Elastic Depth Distillation (2)\n• OpdTrainer (Forward/Reverse-KL, JSD, Skew-KL + Hybrid OPD+RLVR)\n• DepthDistillationTrainer (depth_ladder_schedule Elastic Depth)" as DS_LLM
+    component "Diffusion & Flow-Map Distillation (4)\n• DmdTrainer (DMD/DMD2 2-TS Fake Score + GAN + ODE Anchor)\n• ScmTrainer (sCM / TrigFlow Continuous-Time Consistency)\n• MeanFlowTrainer (mean_flow_step [r, t] Average Velocity)\n• ShortcutScfmTrainer (shortcut_scfm_step Self-Consistency)" as DS_FLOW
+    component "Video, World, Audio & Direct Reward (5)\n• SelfForcingVideoTrainer (Autoregressive Chunk Video)\n• CausVidWorldDistillTrainer (CausVid / Vid2World)\n• AudioLmOpdTrainer (S2S & Cross-Modal Text->Audio)\n• OfflineStreamingConsistencyTrainer (ASR Frame/Seq Parity)\n• ReflTrainer (ReFL / DRaFT DifferentiableReward)" as DS_MM
+    DS_LLM -[hidden]right-> DS_FLOW
+    DS_FLOW -[hidden]right-> DS_MM
+  }
+
+  package "3. Offline Preference Alignment (alignment:: — 4 Live Trainers, Non-RL)" #FCE7F3 {
+    component "Preference & Reward Trainers (4)\n• DpoTrainer (PreferenceAlgorithm: DPO / IPO / cDPO / SimPO / KTO / ORPO)\n• RewardTrainer (Bradley-Terry Preference Reward Model)\n• DiffusionDpoTrainer (Diffusion-DPO)\n• AudioLmDpoTrainer (Joint Text + RVQ Audio-LM DPO)" as AL_ALL
+  }
+
+  package "4. Supervised Fine-Tuning (supervised:: — 1 Live Trainer, Non-RL)" #F3E8FF {
+    component "Supervised SFT (1)\n• SftTrainer (sft_masked_ce_loss +\n  SftSample Completion-Masked CE)" as SFT_ALL
+  }
+
+  package "Shared Thin Core (core/)" #F1F5F9 {
+    component "TrainConfig | GradAccumController | clip_grad_norm_l2 | ensure_finite_* Guards\nCallback / CallbackChain / HistoryCallback / DiagnosticsCallback / DomainGuardCallback | CheckpointPort / InMemoryCheckpointStore" as FW_CORE
+  }
+
+  ' Stacked 3-Tier Vertical Layout: (1: RL) -> (2: Distill) -> (3: Align | 4: SFT) -> Shared Thin Core
+  RL_ROB -[hidden]down-> DS_LLM
+  RL_CTL -[hidden]down-> DS_FLOW
+  DS_LLM -[hidden]down-> AL_ALL
+  DS_MM -[hidden]down-> SFT_ALL
+  AL_ALL -[hidden]right-> SFT_ALL
+  AL_ALL --> FW_CORE
+  SFT_ALL --> FW_CORE
+  DS_FLOW ..> FW_CORE
+  RL_CTL ..> FW_CORE
+}
+
+' Connect SPIs & Bridges below Shared Thin Core
+FW_CORE ..> I_SPI : "Open Trait Contracts\n(Zero Hardcoded Models)"
+FW_CORE ..> I_BR : "L4/L5 Serving Rollout &\nZero-Downtime Weight Sync"
+
+legend bottom
+  **Strict 4-Way Post-Training Taxonomy Verification (Total = 15 + 11 + 4 + 1 = 31 Live Trainers)**
+  • **Pure Separation**: RL (""rl::"" 15), Distillation & Direct Differentiable Reward (""distill::"" 11), Offline Preference Alignment (""alignment::"" 4), and SFT (""supervised::"" 1) never conflate objectives
+  • **Zero External Crates & Unsafe-Free**: ""synop-framework"" is ""#![forbid(unsafe_code)]"" and strictly **ZERO_EXT**, isolating all training orchestration in L6 (0 L6 symbols in core ""libsynop"" unless ""feature = framework"")
+  • **Exact FFI Surface**: **20** core RL/post-training trainers + RLCD + Depth Distillation + masked surrogates are callable live across C99, C++20, Python, TypeScript, C#/Unity, Java 23 Panama, and Go 1.22+
+endlegend
+
+@enduml

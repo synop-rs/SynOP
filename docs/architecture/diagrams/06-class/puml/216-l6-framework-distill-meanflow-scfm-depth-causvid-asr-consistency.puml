@@ -1,0 +1,177 @@
+@startuml
+title SynOP Class 216 — crates/synop-framework/src/distill/*.rs (8 Distillation Trainers: MeanFlow, Shortcut/SCFM, Depth, CausVid, ASR Consistency, OPD, DMD2 & sCM)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/distill — 8 Exact Analytical & Thin-SPI L6 Distillation Trainers" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): MeanFlowTrainer, ShortcutScfmTrainer, DepthDistillationTrainer
+  class MeanFlowTrainer <<rust, struct, mean_flow.rs, 1-NFE Average-Velocity JVP Distillation>> #CCFBF1;line:0D9488 {
+    -cfg: MeanFlowConfig  [adaptive_p, adaptive_c, jvp_clip_norm]
+    -callbacks: CallbackChain
+    -total_steps: usize
+    -mean_loss, one_step_nfe_residual: f64
+    -last_loss, last_one_step_nfe_residual: f64
+    --
+    +{static} new(cfg: MeanFlowConfig): FrameworkResult<Self>
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +step_mean_flow(&mut self, u_pred: &[f64], v_t: &[f64],\n    jvp_du_dt: &[f64], r: f64, t: f64): FrameworkResult<MeanFlowStepOutput>
+    +  [u_tgt = v_t - (t - r) * jvp; adaptive w = 1 / (||err||^2 + c)^p]
+    +config(&self) | +total_steps(&self) | +mean_loss(&self)
+    +one_step_nfe_residual(&self) | +reset_telemetry(&mut self)
+  }
+
+  class ShortcutScfmTrainer <<rust, struct, shortcut_scfm.rs, Self-Consistent 2d Velocity + SCFM>> #CCFBF1;line:0D9488 {
+    -cfg: ShortcutScfmConfig  [sc_weight, fm_weight, cumulative_weight]
+    -callbacks: CallbackChain
+    -total_steps: usize
+    -mean_total_loss, mean_sc_loss, mean_fm_loss, mean_cumulative_loss: f64
+    -last_total_loss: f64
+    --
+    +{static} new(cfg: ShortcutScfmConfig): FrameworkResult<Self>
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +step_shortcut(&mut self, s_2d: &[f64], s_1: &[f64], s_2: &[f64],\n    t: f64, step_size_d: f64, fm_anchor: Option<(&[f64], &[f64])>,\n    cumulative_target: Option<&#38;[f64]>): FrameworkResult<ShortcutScfmStepOutput>
+    +  [s_target = 0.5*(s_1 + s_2); optional FM anchor & SCFM cumulative term]
+    +config(&self) | +total_steps(&self) | +mean_total_loss(&self) | +reset_telemetry(&mut self)
+  }
+
+  class DepthDistillationTrainer <<rust, struct, depth_distillation.rs, Multi-Loop Ladder / TopTeacher>> #CCFBF1;line:0D9488 {
+    -cfg: DepthDistillationConfig  [max_loops >= 2, temperature, mode: Ladder | TopTeacher,\n      divergence: OpdDivergenceKind, kl_weight, ce_weight, anchor_kl_weight]
+    -schedule: Vec<(usize, usize)>  [depth_ladder_schedule()]
+    -callbacks: CallbackChain | -total_steps: usize
+    -per_depth_mean_kl: Vec<f64> | -per_depth_mean_accept_prob: Vec<f64>
+    -last_total_loss: f64
+    --
+    +{static} new(cfg: DepthDistillationConfig): FrameworkResult<Self>
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +step_multi_depth(&mut self, depth_logits: &[&[f64]],\n    anchor_top_logits: Option<&#38;[f64]>, target_token: Option<usize>)\n    : FrameworkResult<DepthDistillationBatchReport>
+    +  [computes T^2 divergence + exact loop_draft self_spec_accept_prob]
+    +schedule(&self) | +per_depth_mean_kl(&self) | +per_depth_mean_accept_prob(&self)
+  }
+
+  ' Row 2 (2): CausVidWorldDistillTrainer & OfflineStreamingConsistencyTrainer
+  class CausVidWorldDistillTrainer <<rust, struct, causvid.rs, Bidirectional -> Causal Video/World DMD>> #CCFBF1;line:0D9488 {
+    -cfg: CausVidConfig  [score_matching_weight, dmd_weight, normalize_dmd,\n      action_guidance_weight, action_guidance_scale, frame_weight_decay]
+    -callbacks: CallbackChain
+    -total_steps, total_frames: usize
+    -mean_total_loss, mean_score_loss, mean_action_guidance_loss, last_total_loss: f64
+    --
+    +{static} new(cfg: CausVidConfig): FrameworkResult<Self>
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +step_world_distill(&mut self, student_scores: &[&[f64]],\n    teacher_scores: &[&[f64]], fake_critic_scores: Option<&#38;[&[f64]]>,\n    action_guidance: Option<ActionGuidanceScores<'_>>,\n    frame_weights: Option<&#38;[f64]>): FrameworkResult<CausVidStepOutput>
+    +config(&self) | +total_steps(&self) | +total_frames(&self) | +reset_telemetry(&mut self)
+  }
+
+  class OfflineStreamingConsistencyTrainer <<rust, struct, asr_consistency.rs, Offline -> Streaming ASR>> #CCFBF1;line:0D9488 {
+    -cfg: AsrConsistencyConfig  [temperature, divergence: OpdDivergenceKind,\n      distill_weight, ce_weight, streaming_chunk_ms, blank_token_id]
+    -callbacks: CallbackChain
+    -total_steps, total_active_frames: usize
+    -mean_loss, mean_distill_loss, mean_ce_loss, mean_top1_agreement, last_total_loss: f64
+    --
+    +{static} new(cfg: AsrConsistencyConfig): FrameworkResult<Self>
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +step_sequence(&mut self, streaming_logits: &[&[f64]], offline_logits: &[&[f64]],\n    target_tokens: Option<&#38;[Option<usize>]>, frame_mask: Option<&#38;[bool]>)\n    : FrameworkResult<AsrConsistencyStepOutput>
+    +step_frame(&mut self, streaming_logits: &[f64], offline_logits: &[f64],\n    target_token: Option<usize>): FrameworkResult<AsrConsistencyStepOutput>
+    +mean_top1_agreement(&self): f64 | +reset_telemetry(&mut self)
+  }
+
+  ' Row 3 (3): Thin-SPI Policy / Generator Distillation Trainers (OPD, DMD2, sCM)
+  class "OpdTrainer<P: PolicyBackend>" as OpdTrainer <<rust, struct, opd.rs, On-Policy Distillation + Hybrid RLVR>> #DBEAFE;line:2563EB {
+    -config: OpdConfig  [train, group_size, divergence, distill_weight, rl_weight, clip_range]
+    -student: P
+    -rollout: Arc<dyn RolloutBackend>
+    -teacher: Arc<dyn TeacherPolicy>
+    -reward_fn: Option<Arc<dyn RewardFn>>
+    -weight_sync: Option<Arc<dyn WeightSyncPort>>
+    -callbacks: CallbackChain | -step: usize
+    --
+    +{static} new(config: OpdConfig, student: P,\n    rollout: Arc<dyn RolloutBackend>, teacher: Arc<dyn TeacherPolicy>): FrameworkResult<Self>
+    +with_reward_fn(mut self, rf: Arc<dyn RewardFn>): Self
+    +with_weight_sync(mut self, port: Arc<dyn WeightSyncPort>): Self
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +student(&self): &P
+    +train_step(&mut self, prompts: &[RolloutPrompt]): FrameworkResult<StepSummary>
+  }
+
+  class "DmdTrainer<G: GeneratorBackend, S: ScoreCriticBackend>" as DmdTrainer <<rust, struct, dmd.rs, 2-Time-Scale DMD / DMD2 + GAN>> #DBEAFE;line:2563EB {
+    -config: DmdConfig  [train, fake_score_lr, fake_score_steps_per_gen_step,\n      normalize_dmd_grad, gan_weight, regression_anchor_weight]
+    -generator: G
+    -score_critic: S
+    -weight_sync: Option<Arc<dyn WeightSyncPort>>
+    -callbacks: CallbackChain | -step: usize
+    --
+    +{static} new(config: DmdConfig, generator: G,\n    score_critic: S): FrameworkResult<Self>
+    +with_weight_sync(mut self, port: Arc<dyn WeightSyncPort>): Self
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +generator(&self): &G | +score_critic(&self): &S
+    +train_step(&mut self, batch: &[DmdBatchItem]): FrameworkResult<StepSummary>
+  }
+
+  class "ScmTrainer<G: GeneratorBackend>" as ScmTrainer <<rust, struct, scm.rs, Continuous-Time TrigFlow sCM>> #DBEAFE;line:2563EB {
+    -config: ScmConfig  [train, huber_c, tangent_warmup_steps]
+    -generator: G
+    -callbacks: CallbackChain | -step: usize
+    --
+    +{static} new(config: ScmConfig, generator: G): FrameworkResult<Self>
+    +with_callback(mut self, cb: Arc<dyn Callback>): Self
+    +generator(&self): &G
+    +train_step(&mut self, batch: &[ScmBatchItem]): FrameworkResult<StepSummary>
+  }
+}
+
+class "L6 Thin Core & Lifecycle Callbacks\nTrainConfig | FrameworkResult<T> | MetricMap | StepSummary\nCallback | CallbackChain | TrainEvent::StepEnd" as EXT_CORE <<external, synop-framework::core>> #F8FAFC;line:64748B
+class "Open Distillation & RL SPIs (182)\nPolicyBackend | RolloutBackend | TeacherPolicy | RewardFn\nGeneratorBackend | ScoreCriticBackend | WeightSyncPort | OpdDivergenceKind" as EXT_SPI <<external, synop-framework::rl::spi 182>> #F8FAFC;line:64748B
+class "C99 FFI & Go Multimodal Training Bridge (218)\n218::synop_mean_flow_step (64B SynopMeanFlowResult)\n218::synop_shortcut_scfm_step (48B SynopShortcutScfmResult)\nsynop_distill_depth_step (56B SynopDepthDistillationResult)" as EXT_FFI_218 <<external, synop-ffi 218>> #F8FAFC;line:64748B
+
+' Grid Locks
+MeanFlowTrainer -[hidden]right-> ShortcutScfmTrainer
+ShortcutScfmTrainer -[hidden]right-> DepthDistillationTrainer
+
+CausVidWorldDistillTrainer -[hidden]right-> OfflineStreamingConsistencyTrainer
+
+OpdTrainer -[hidden]right-> DmdTrainer
+DmdTrainer -[hidden]right-> ScmTrainer
+
+MeanFlowTrainer -[hidden]down-> CausVidWorldDistillTrainer
+DepthDistillationTrainer -[hidden]down-> OfflineStreamingConsistencyTrainer
+
+CausVidWorldDistillTrainer -[hidden]down-> OpdTrainer
+CausVidWorldDistillTrainer -[hidden]down-> DmdTrainer
+OfflineStreamingConsistencyTrainer -[hidden]down-> ScmTrainer
+
+' External Anchors
+OpdTrainer -[hidden]down-> EXT_CORE
+DmdTrainer -[hidden]down-> EXT_SPI
+ScmTrainer -[hidden]down-> EXT_FFI_218
+EXT_CORE -[hidden]right-> EXT_SPI
+EXT_SPI -[hidden]right-> EXT_FFI_218
+
+MeanFlowTrainer ..> EXT_CORE : "emits MetricMap\nvia CallbackChain"
+OpdTrainer ..> EXT_SPI : "PolicyBackend +\nRollout/Teacher/Reward"
+DmdTrainer ..> EXT_SPI : "GeneratorBackend +\nScoreCriticBackend"
+ScmTrainer ..> EXT_SPI : "GeneratorBackend"
+MeanFlowTrainer <.. EXT_FFI_218 : "C99 & Go bindings"
+ShortcutScfmTrainer <.. EXT_FFI_218 : "C99 & Go bindings"
+DepthDistillationTrainer <.. EXT_FFI_218 : "C99 & Go bindings"
+
+legend bottom
+  **Class 216 Invariants (crates/synop-framework/src/distill/*.rs — 8 Exact L6 Distillation Trainers)**
+  • **Exact Analytical Flow-Map & Depth Objectives**: MeanFlowTrainer computes stop-gradient average-velocity targets u_tgt = v_t - (t-r)*jvp with adaptive p-norm potential; ShortcutScfmTrainer unifies 2d self-consistency, FM anchor, and SCFM cumulative displacement; DepthDistillationTrainer distills Ladder (k <- k+1) or TopTeacher (k <- K_max) depths while reporting exact loop_draft acceptance probabilities.
+  • **Causal Video & Streaming ASR Consistency**: CausVidWorldDistillTrainer distills bidirectional video/world teachers into causal students with optional fake-score DMD shift and action-guidance consistency; OfflineStreamingConsistencyTrainer enforces masked frame-level T^2 divergence + CE between offline and streaming ASR logits.
+  • **Zero-Lock-In Thin-SPI Trainers**: OpdTrainer<P>, DmdTrainer<G, S>, and ScmTrainer<G> remain strictly agnostic to model/serving backends via synop-framework::rl::spi traits and emit uniform StepSummary/MetricMap telemetry through CallbackChain.
+endlegend
+
+@enduml

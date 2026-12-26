@@ -1,0 +1,138 @@
+@startuml
+title SynOP Class 210 — crates/synop-nn/src/looped_diffusion_mobius.rs (Intern-S2-Mobius Knowledge-Reasoning Decoupled Architecture: SharedMemoryFfnPool, MobiusBackwardResidual & MobiusDecoupledBlock)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/looped_diffusion_mobius.rs — Intern-S2-Mobius / Mobius-v0 Knowledge-Reasoning Decoupling (EXACT 6 Concrete Types · #![forbid(unsafe_code)])" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (2): Config & Telemetry Output Value Types
+  class MobiusDecoupledConfig <<rust, struct, Clone + Copy + Debug>> #DBEAFE;line:2563EB {
+    +d_model: usize | +d_ff: usize
+    +n_heads: usize | +n_kv_heads: usize
+    +num_reasoners: usize  [M independent attention reasoners]
+    +num_memory_experts: usize  [experts in single shared FFN pool]
+    +memory_top_k: usize  [active top-k experts per step]
+    +carrier_capacity: usize  [shallow anchor + deep carrier slots]
+    +qk_norm: bool
+    +mask_mode: AttentionMaskMode
+    +pos_encoding: PositionEncodingKind
+    +norm_eps: f32  [default 1e-6]
+    --
+    +{static} standard(d_model: usize, d_ff: usize, n_heads: usize,\n    num_reasoners: usize, num_memory_experts: usize,\n    memory_top_k: usize): Self
+  }
+
+  class MobiusReasoningOutput <<rust, struct, Reasoning Telemetry & Intermediate States>> #DBEAFE;line:2563EB {
+    +hidden: DenseTensor  [final refined [B, S, D]]
+    +loop_states: Vec<DenseTensor>  [snapshot per outer loop 0..num_loops]
+    +expert_routing_history: Vec<Vec<usize>>  [per (loop_idx, reasoner_idx) expert IDs]
+    +carrier_snapshots: Vec<DenseTensor>  [final MobiusBackwardResidual carrier bank]
+  }
+
+  ' Row 2 (2): Hero MobiusDecoupledBlock & Independent Self-Attention Reasoner
+  class MobiusDecoupledBlock <<rust, struct, impl Module, M Reasoners + 1 Arc<SharedMemoryFfnPool> + Backward Carrier>> #CCFBF1;line:0D9488 {
+    +cfg: MobiusDecoupledConfig
+    +reasoners: Vec<MobiusAttentionReasoner>  [M independent attention stages]
+    +shared_memory: Arc<SharedMemoryFfnPool>  [0 parameter duplication across M reasoners & blocks]
+    +backward_residual: MobiusBackwardResidual  [shallow anchor + deep carrier fusion]
+    --
+    +{static} new(ctx: &ComputeContext, cfg: MobiusDecoupledConfig,\n    rng: &mut SplitMix64): ComputeResult<Self>
+    +{static} with_shared_memory(ctx: &ComputeContext, cfg: MobiusDecoupledConfig,\n    shared_memory: Arc<SharedMemoryFfnPool>, rng: &mut SplitMix64): ComputeResult<Self>
+    +shared_memory(&self): &Arc<SharedMemoryFfnPool>
+    +num_reasoners(&self): usize
+    +forward_reasoning(&self, ctx: &ComputeContext, x: &DenseTensor, num_loops: usize,\n    mask: Option<&#38;DenseTensor>, position_ids: Option<&#38;DenseTensor>)\n    : ComputeResult<MobiusReasoningOutput>
+    +forward_reasoning_with_overlay(&self, ctx: &ComputeContext, x: &DenseTensor,\n    num_loops: usize, mask: Option<&#38;DenseTensor>, position_ids: Option<&#38;DenseTensor>,\n    prefix: &str, overlay: &dyn ParamOverlay): ComputeResult<MobiusReasoningOutput>
+  }
+
+  class MobiusAttentionReasoner <<rust, struct, impl Module, Independent Self-Attention Stage>> #CCFBF1;line:0D9488 {
+    +norm: RmsNorm
+    +self_attn: UniversalAttention
+    --
+    +{static} new(ctx: &ComputeContext, attn_cfg: &UniversalAttentionConfig,\n    norm_eps: f32, rng: &mut SplitMix64): ComputeResult<Self>
+    +forward_with_overlay(&self, ctx: &ComputeContext, x: &DenseTensor,\n    mask: Option<&#38;DenseTensor>, position_ids: Option<&#38;DenseTensor>,\n    prefix: &str, overlay: &dyn ParamOverlay): ComputeResult<DenseTensor>
+    +  [x + self_attn(norm(x))]
+  }
+
+  ' Row 3 (2): Shared FFN Knowledge Pool & Gated Indirect Backward Residual Bridge
+  class SharedMemoryFfnPool <<rust, struct, impl Module, Globally Shared Top-k SwiGLU Knowledge Pool>> #FEF3C7;line:D97706 {
+    +d_model: usize | +d_ff: usize
+    +num_experts: usize | +top_k: usize
+    +norm: RmsNorm
+    +router: Linear  [d_model -> num_experts]
+    +expert_bank: SwiGluExpertBank
+    --
+    +{static} new(ctx: &ComputeContext, d_model: usize, d_ff: usize,\n    num_experts: usize, top_k: usize, norm_eps: f32,\n    rng: &mut SplitMix64): ComputeResult<Self>
+    +query_memory(&self, ctx: &ComputeContext,\n    hidden: &DenseTensor): ComputeResult<(DenseTensor, Vec<usize>)>
+    +query_memory_with_overlay(&self, ctx: &ComputeContext,\n    hidden: &DenseTensor, prefix: &str,\n    overlay: &dyn ParamOverlay): ComputeResult<(DenseTensor, Vec<usize>)>
+    +expert_load_histogram(&self, selected_expert_ids: &[usize]): Vec<usize>
+  }
+
+  class MobiusBackwardResidual <<rust, struct, impl Module, Shallow-Anchor + Deep-Carrier Ring Bridge>> #E0E7FF;line:4F46E5 {
+    +d_model: usize | +capacity: usize | +norm_eps: f32
+    +carrier_norm: RmsNorm
+    +query_proj: Linear  [d_model -> d_model]
+    +carrier_proj: Linear  [d_model -> d_model]
+    +bwd_gate_proj: Linear  [2 * d_model -> d_model]
+    -carriers: Vec<DenseTensor>  [slot 0 = pinned shallow anchor; 1..cap = rotating ring]
+    -ring_cursor: usize
+    --
+    +{static} new(ctx: &ComputeContext, d_model: usize, capacity: usize,\n    norm_eps: f32, rng: &mut SplitMix64): ComputeResult<Self>
+    +push_carrier(&mut self, state: DenseTensor): ComputeResult<()>
+    +clear_carriers(&mut self) | +carrier_count(&self): usize | +carriers(&self): &[DenseTensor]
+    +fuse(&self, ctx: &ComputeContext, h_cur: &DenseTensor): ComputeResult<DenseTensor>
+    +step_and_fuse(&mut self, ctx: &ComputeContext, h_cur: &DenseTensor): ComputeResult<DenseTensor>
+    +fuse_with_carriers(&self, ctx: &ComputeContext, h_cur: &DenseTensor,\n    carriers: &[DenseTensor], prefix: &str,\n    overlay: &dyn ParamOverlay): ComputeResult<DenseTensor>
+    +  [h_out = h_cur + sigmoid(W_g[h_cur; mix]) * W_p(softmax(<q, norm(c_i)>/sqrt(D)) c_i)]
+  }
+}
+
+class "L3 MoE & Attention Primitives\nSwiGluExpertBank::forward_grouped_with_overlay\nUniversalAttention::new_gqa | RmsNorm | Linear | Module | ParamOverlay" as EXT_L3_MOE <<external, synop-nn::{moe,universal_attn,layers}>> #F8FAFC;line:64748B
+class "L1 MoE Permutation & Math Kernels\nmoe_topk_permute_fwd | moe_unpermute_combine_fwd\nsynop_math::softmax_slice_f32 | softmax | cat_dim | sum_dim" as EXT_L1_MOE <<external, synop-compute + synop-math>> #F8FAFC;line:64748B
+
+' Grid Locks
+MobiusDecoupledConfig -[hidden]right-> MobiusReasoningOutput
+MobiusDecoupledBlock -[hidden]right-> MobiusAttentionReasoner
+SharedMemoryFfnPool -[hidden]right-> MobiusBackwardResidual
+
+MobiusDecoupledConfig -[hidden]down-> MobiusDecoupledBlock
+MobiusReasoningOutput -[hidden]down-> MobiusAttentionReasoner
+MobiusDecoupledBlock -[hidden]down-> SharedMemoryFfnPool
+MobiusAttentionReasoner -[hidden]down-> MobiusBackwardResidual
+
+' Internal Collaborations
+MobiusDecoupledBlock *-up- MobiusDecoupledConfig : "cfg"
+MobiusDecoupledBlock .up.> MobiusReasoningOutput : "emits from\nforward_reasoning()"
+MobiusDecoupledBlock *-right- MobiusAttentionReasoner : "reasoners [0..M]"
+MobiusDecoupledBlock o-down- SharedMemoryFfnPool : "Arc<SharedMemoryFfnPool>\n(shared across blocks)"
+MobiusDecoupledBlock *-down- MobiusBackwardResidual : "backward_residual"
+
+' External Anchors
+SharedMemoryFfnPool -[hidden]down-> EXT_L3_MOE
+MobiusBackwardResidual -[hidden]down-> EXT_L1_MOE
+EXT_L3_MOE -[hidden]right-> EXT_L1_MOE
+
+SharedMemoryFfnPool ..> EXT_L3_MOE : "delegates grouped FFN\nto SwiGluExpertBank"
+SharedMemoryFfnPool ..> EXT_L1_MOE : "moe_topk_permute_fwd /\nmoe_unpermute_combine_fwd"
+MobiusAttentionReasoner ..> EXT_L3_MOE : "UniversalAttention +\nRmsNorm"
+MobiusBackwardResidual ..> EXT_L1_MOE : "content-addressed\nsoftmax carrier mix"
+
+legend bottom
+  **Class 210 Invariants (crates/synop-nn/src/looped_diffusion_mobius.rs — Intern-S2-Mobius Knowledge-Reasoning Decoupled Architecture)**
+  • **Zero-Duplication Global Knowledge Pool**: MobiusDecoupledBlock::with_shared_memory shares one Arc<SharedMemoryFfnPool> across all M independent MobiusAttentionReasoner stages and across multiple blocks; param_muts() safely mutates shared_memory only under unique Arc ownership (Arc::get_mut).
+  • **Shallow-Anchor + Deep-Carrier Indirect Backward Residual**: MobiusBackwardResidual permanently pins the initial shallow representation at carrier slot 0 (when capacity >= 2) while rotating slots 1..capacity through deeper reasoning states, computing content-addressed softmax mixing and sigmoid-gated residual updates.
+  • **Complete Observability**: forward_reasoning() runs num_loops x M stages (Attention -> Shared FFN -> Backward Carrier Fusion), returning final hidden, per-loop snapshots, per-step expert routing history, and final carrier snapshots.
+endlegend
+
+@enduml

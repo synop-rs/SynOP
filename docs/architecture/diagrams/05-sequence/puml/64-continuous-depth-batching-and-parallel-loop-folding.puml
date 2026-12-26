@@ -1,0 +1,95 @@
+@startuml SynOP_Sequence_64_Continuous_Depth_Batching_And_Parallel_Loop_Folding
+title SynOP Sequence 64 — L5 Continuous Depth Batching (CDB), ACT/Engram Compaction & Parallel Loop Folding (Diagonal Wavefront, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "Waiting Queue\n(PendingDepthToken)" as WAIT #F3E8FF
+participant "L5 ContinuousDepthBatcher\n(CDB max_active_slots)" as CDB #DBEAFE
+participant "L5 DynamicHaltingCompactor\n(ACT + Engram)" as CMP #FEF3C7
+participant "L5 LoopFoldPlanner\n(Diagonal t+k==d)" as FOLD #DCFCE7
+participant "L5 LoopCacheCycleBatcher\n& Shared-Weight GEMM" as GEMM #E2E8F0
+
+== Phase 1: Token Admission & Engram Immediate Deep-Loop Bypass ==
+
+activate WAIT
+WAIT -> CDB : submit_token(PendingDepthToken { seq_id, token_pos, min_loops, target_loops, engram_confidence })
+deactivate WAIT
+activate CDB
+CDB -> CMP : should_engram_bypass(engram_confidence)
+activate CMP
+alt engram_confidence >= engram_skip_threshold
+  CMP --> CDB : Ok(true) -> effective_target = min_loops, engram_bypassed = true
+else Below threshold or None
+  CMP --> CDB : Ok(false) -> effective_target = target_loops
+end
+deactivate CMP
+
+alt active.len() < max_active_slots
+  CDB -> CDB : materialize_entry(current_loop = 0) -> push to active[] (Ok(true))
+else Active Batch Full
+  CDB -> WAIT : push_back to waiting_queue (Ok(false)) [Queued For Loop-Step Refill]
+end
+deactivate CDB
+
+== Phase 2: Loop-Step Granularity CDB Wave, ACT Compaction & Zero-Bubble Slot Refill ==
+
+activate CDB
+CDB -> GEMM : peek_next_wave() -> CrossLoopWave { active_slots, loop_indices=[0,1,2,3], distinct_loop_stages=4 }
+activate GEMM
+GEMM -> GEMM : Execute 1 Unified Shared-Weight GEMM Wave\n[hbm_weight_reads_with_cross_loop = 1 | weight_reuse_factor = 4.0x]
+GEMM --> CDB : step_halt_probs[active.len()]
+deactivate GEMM
+
+CDB -> CMP : step_cdb_wave(step_halt_probs) -> evaluate_slot_step(&mut slot, halt_p)
+activate CMP
+loop For Each Active Entry
+  alt slot.engram_bypassed && current_loop >= target_loops
+    CMP --> CDB : HaltDecision::SkippedByEngram (Emit Completed Token)
+  else current_loop >= min_loops && cum_halt_prob >= halting_threshold
+    CMP --> CDB : HaltDecision::HaltedByAct (Early Exit Completed)
+  else current_loop >= target_loops
+    CMP --> CDB : HaltDecision::HaltedByBudget (Budget Completed)
+  else Still Refining
+    CMP --> CDB : HaltDecision::Continue (Survives at current_loop + 1)
+  end
+end
+deactivate CMP
+
+loop While active.len() < max_active_slots AND waiting_queue non-empty
+  WAIT -> CDB : pop_front() -> materialize_entry(current_loop = 0)
+  CDB -> CDB : refills_performed += 1\nbubbles_avoided += min(max_survivor_remaining_loops, entry.target_loops)
+end
+note right of CDB
+  CdbStepReport emits newly_completed,
+  refilled_slot_ids, step_slot_utilization,
+  and cumulative_weight_reuse_factor.
+end note
+deactivate CDB
+
+== Phase 3: Batch-1 Parallel Loop Folding (t + k == d) & LoopCache Cycle Co-Execution ==
+
+activate FOLD
+FOLD -> FOLD : LoopFoldPlanner::plan(num_tokens=T, num_loops=K, max_fold_width)\nGroup independent pairs (t, k) on diagonal d = t + k
+FOLD -> FOLD : LoopFoldSchedule::verify_causal_ordering()\nProve wave(t-1, k) < wave(t, k) AND wave(t, k-1) < wave(t, k)
+FOLD -> GEMM : Dispatch folded_stages = T + K - 1 Diagonal Waves\n[Reduces Naive T * K Sequential HBM Reads by stage_reduction_factor]
+deactivate FOLD
+
+activate GEMM
+GEMM -> GEMM : LoopCacheCycleBatcher::push_all(Draft & Verify LoopCacheTokenRole)\n-> drain_aligned_batches() grouped by cycle_slot = loop_idx % cycle_period
+GEMM --> CDB : LoopCacheAlignedBatch { shared_hbm_reads=1, saved_passes }
+deactivate GEMM
+
+legend bottom
+  **Sequence 64 Invariants (L5 synop-serve::exec::cross_loop — CDB, LoopFold & LoopCacheCycleBatcher)**
+  • **Zero-Bubble Loop-Step Refill (CDB)**: Unlike iteration-level batching that stalls until the deepest token finishes, **ContinuousDepthBatcher::step_cdb_wave()** compacts out **HaltedByAct** / **SkippedByEngram** tokens and backfills **waiting_queue** at **current_loop = 0** every single loop step.
+  • **Single-Read Heterogeneous GEMM**: Tokens at mixed depths (**loop = 0, 1, 2, 3**) execute together in one **CrossLoopWave**, achieving **weight_reuse_factor = distinct_loop_stages** per HBM weight read.
+  • **Batch-1 Diagonal Folding & Cycle Alignment**: **LoopFoldPlanner** cuts sequential reads from **T * K** to **T + K - 1** with verified causal dependencies, while **LoopCacheCycleBatcher** merges **Draft** + **Verify** tokens on matching **loop_idx % cycle_period** slots.
+endlegend
+
+@enduml

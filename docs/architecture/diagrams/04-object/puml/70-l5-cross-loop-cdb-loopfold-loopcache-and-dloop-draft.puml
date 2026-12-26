@@ -1,0 +1,80 @@
+@startuml SynOP_Object_70_L5_Cross_Loop_Cdb_LoopFold_LoopCache_And_DLoop_Draft
+title SynOP Object 70 — L5 Cross-Loop Acceleration (CDB, LoopFold Diagonal Wavefront, LoopCache Cycle Batching, DLoop & Roofline Estimator, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L5 Dynamic ACT Halting Compaction & Continuous Depth Batching (exec::cross_loop)" #E0F2FE {
+  object "halting_sched : L5 DynamicHaltingCompactor & CrossLoopBatchScheduler" as HSCH #FFFFFF {
+    compactor = halting_threshold | engram_skip_threshold | evaluate_slot_step() -> HaltDecision::{Continue, HaltedByAct, HaltedByBudget, SkippedByEngram}
+    slot_meta = CrossLoopTokenSlot { slot_id, seq_id, token_pos, current_loop, min_loops, target_loops, cum_halt_prob, halted, engram_bypassed }
+    wave = CrossLoopWave { active_slots, loop_indices, distinct_loop_stages, hbm_weight_reads_with_cross_loop=1, weight_reuse_factor }
+    report = CrossLoopCompactionReport { active_before/after, halted_by_act/budget, skipped_by_engram, hbm_read_reduction_fraction }
+  }
+
+  object "cdb_batcher : L5 ContinuousDepthBatcher (Loop-Step Granularity)" as CDB #FFFFFF {
+    buffers = active: Vec<ActiveCdbEntry> (cap=max_active_slots) | waiting_queue: VecDeque<PendingDepthToken>
+    step_op = step_cdb_wave(step_halt_probs) -> CdbStepReport (immediate loop=0 slot refill, zero bubbles)
+    metrics = CdbStats { slot_utilization_ratio, refills_performed, bubbles_avoided, cumulative_weight_reuse_factor }
+  }
+
+  HSCH --> CDB : "shares DynamicHaltingCompactor\n& CrossLoopWave builder"
+  HSCH -[hidden]right-> CDB
+}
+
+package "L5 Parallel Loop Folding (Diagonal Wavefront) & LoopCache Cycle Alignment" #DCFCE7 {
+  object "loop_fold : L5 LoopFoldPlanner & LoopFoldSchedule" as LFOLD #FFFFFF {
+    diagonal = LoopFoldEntry { token_idx: t, loop_idx: k } grouped into LoopFoldWave where t + k == d
+    stage_cut = naive_sequential_stages = T * K -> folded_stages = T + K - 1 (optional max_fold_width chunking)
+    verifier = verify_causal_ordering(): wave(t-1, k) < wave(t, k) AND wave(t, k-1) < wave(t, k)
+  }
+
+  object "loop_cache : L5 LoopCacheCycleBatcher" as LCACHE #FFFFFF {
+    kv_mode = from_recurrent_kv_mode(RecurrentKvCacheMode::{PerLoop(K) | LastLoop(1)}, max_loops)
+    roles = LoopCacheTokenRole::{Draft{seq_id, token_pos, loop_idx} | Verify{seq_id, token_pos, loop_idx}}
+    grouping = drain_aligned_batches() -> Vec<LoopCacheAlignedBatch { cycle_slot=loop%period, shared_hbm_reads=1, saved_passes }>
+  }
+
+  LFOLD -[hidden]right-> LCACHE
+}
+
+package "L3/L5 NAVER DLoop Confidence-Gated Drafting & Closed-Form Roofline Estimator" #FEF9C3 {
+  object "dloop_bridge : L3 DLoopSpeculativeDrafter<D> & L5 FrontierSpeculativeBridge" as DLOOP #FFFFFF {
+    config = DLoopConfig { max_draft_loops=4, max_total_draft_tokens=32, confidence_threshold=-0.5, metric=SumLogProb|MeanLogProb|ProductProb }
+    loop_out = DLoopLoopedProposal { proposal: DraftProposal, stages: Vec<DLoopStageRecord>, stages_executed, saved_target_verifies, stopped_by_confidence_gate }
+    l5_enum = SpecDraftStrategy::{SelfLoopDraft{draft_loops, target_loops, max_draft_tokens} | DLoopConfidenceGated{max_draft_loops, max_total_draft_tokens, log_prob_threshold_milli}}
+    training = run_loop_aware_training_rollout() -> compute_dloop_loop_aware_loss() -> DLoopLoopAwareLossReport
+  }
+
+  object "roofline : L5 LoopedTpsRooflineEstimator" as ROOF #DBEAFE {
+    input = LoopedRooflineInput { hw, ws, batch_size, mean_effective_loops, self_spec_draft_loops, self_spec_verify_len, self_spec_expected_accepted, latent_cot_token_reduction }
+    report = LoopedRooflineReport { naive_hbm_bytes_per_tok, optimized_hbm_bytes_per_tok, hbm_traffic_speedup, estimated_decode_tps, time_to_solution_speedup, l2_plan }
+    dory2_ref = Dory 2.0 4B (1-loop draft + 4-loop verify, 2.5 acc) = 1.75x HBM/decode + 44% CoT cut -> 3.125x TTS
+  }
+
+  DLOOP --> ROOF : "feeds draft_loops, verify_len\n& expected_accepted into roofline"
+  DLOOP -[hidden]right-> ROOF
+}
+
+' Cross-Package S-Flow (Zero Crossing Arrows)
+HSCH --> LFOLD : "batch-1 diagonal folding\nwhen batch width is small"
+CDB --> LCACHE : "aligns co-cycling Draft +\nVerify slots to KV cycle"
+LCACHE --> DLOOP : "co-schedules DLoop stages\nwith target verify pass"
+LFOLD --> DLOOP : "zero-extra-weight self-spec\nwith 1-pass shared GEMM"
+
+' Compact Vertical Stacking (< 3600px Width)
+HSCH -[hidden]down-> LFOLD
+CDB -[hidden]down-> LCACHE
+LFOLD -[hidden]down-> DLOOP
+LCACHE -[hidden]down-> ROOF
+
+legend bottom
+  **Atomic Snapshot 70 Invariants (L5 synop-serve::exec::cross_loop & L3/L5 DLoop Speculative Acceleration)**
+  • **Zero-Bubble Continuous Depth Batching (CDB)**: **ContinuousDepthBatcher** compacts out **HaltedByAct** / **SkippedByEngram** / **HaltedByBudget** tokens every loop step and immediately refills vacated slots from **waiting_queue** at **current_loop = 0** in one shared-weight GEMM wave.
+  • **Causal Diagonal Wavefront & Cycle Alignment**: **LoopFoldPlanner** reduces **T * K** sequential HBM reads to **T + K - 1** waves with proven causal ordering; **LoopCacheCycleBatcher** merges **Draft** + **Verify** tokens sharing **loop_idx % cycle_period** into **1** HBM weight read.
+  • **Zero-Extra-Weight DLoop & Roofline Model**: **DLoopSpeculativeDrafter** chains unverified stages via **DraftProposal::final_hidden** while batch-min confidence **>= threshold**; **LoopedTpsRooflineEstimator** quantifies **1.75x** HBM speedup and **3.125x** Time-to-Solution on Dory 2.0 4B.
+endlegend
+
+@enduml

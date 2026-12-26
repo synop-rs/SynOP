@@ -1,0 +1,54 @@
+@startuml
+title SynOP Deployment 14 — CUDA L2 Persistence Pinning & Looped Inference Hardware Topology (Dory 2.0 & Intern-S2-Mobius)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 38
+skinparam ranksep 34
+
+node "Host CPU Control Plane (synop-serve L5 + synop-hal L0)" <<server>> as HOST #E0F2FE {
+  component "LoopedL2ResidencyPlanner (synop-serve::exec::cross_loop)\nplan(&GpuL2HardwareProfile, &LoopedWorkingSetSpec) -> LoopedL2Plan\nEvaluates l2_fit_ratio, estimated_l2_hit_fraction & persisting_l2_request_bytes" as PLAN
+  component "3-Tier LoopedExecutionStrategy Selector\n1) L2PinnedWholeBlock: Full weight-tied core fits in L2 persisting set-aside\n2) L2PinnedMicroLoop: 1–2 layer micro-loop chunks (L1->L1->L1) pin in L2\n3) HbmBoundCrossLoopAndSelfSpec: L2 overflow -> CDB + LoopFold + DLoop Self-Spec" as STRAT
+  component "Cross-Loop & Depth Batching Control\nCrossLoopBatchScheduler | DynamicHaltingCompactor\nContinuousDepthBatcher (CDB) | LoopFoldPlanner\nLoopCacheCycleBatcher | LoopedTpsRooflineEstimator" as BATCH
+  component "L0 HAL RAII Pinning Bridge (synop-hal::core::device)\nCudaDevice::l2_cache_capabilities() -> L2CacheCapabilities\nset_persisting_l2_cache_size() -> CU_LIMIT_PERSISTING_L2_CACHE_SIZE\nLoopedL2Plan::try_pin_buffer() -> Option<StreamL2PinGuard<'a>>\nL2AccessPolicyWindow(hit=Persisting, miss=Streaming)\nDrop -> clear_stream_l2_access_window(num_bytes=0, Normal)" as HAL_PIN
+
+  PLAN --> STRAT
+  STRAT --> HAL_PIN : "Strategy 1 / 2:\nPin Core Window"
+  STRAT --> BATCH : "Strategy 3:\nAmortize HBM Reads"
+}
+
+node "Physical CUDA GPU (SM80 Ampere / SM90 Hopper / SM100–SM120 Blackwell)" <<device>> as GPU #F1F5F9 {
+
+  package "CUDA Execution Stream (CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW)" as STREAM #DBEAFE {
+    component "SM Compute & Tensor Core Pipelines (Loops k = 1 .. K)\n• Dory 2.0 Core (Dory2Llm): Dory2GatedDeltaProductLayer (gated_deltaproduct_recurrence)\n  + Dory2AdaLn (adaln_rmsnorm) + Dory2StateUpdate (adaptive_delta_state_update) + Dory2Relu2MlpLayer\n• Intern-S2-Mobius (MobiusDecoupledLlm): MobiusAttentionReasoner + MobiusBackwardResidual\n  iterating K passes over shared FFN memory\n• Quantized GEMV: fp8_scaled_linear (uint4 Vec16) | GGUF Q4_K/Q8_0 | Group-INT4" as SM
+  }
+
+  package "On-Chip L2 Cache SRAM (High-BW, Low-Latency — e.g. 32–96 MiB)" as L2 #DCFCE7 {
+    storage "Persisting L2 Set-Aside Partition\n(CU_ACCESS_PROPERTY_PERSISTING — Sealed by StreamL2PinGuard)\n• Dory 2.0 Weight-Tied Core Block (FP8 / INT4 Quantized)\n• Intern-S2-Mobius SharedMemoryFfnPool (Arc<SharedMemoryFfnPool>)\n• Loop 1: Cold Fill from HBM | Loops 2..K: L2 SRAM Resident Hits!" as L2_PIN #BBF7D0
+    storage "Normal / Streaming L2 Partition\n(CU_ACCESS_PROPERTY_STREAMING on Window Miss)\n• Transient Activations, Softmax Tiles & KV Fetches\n• Non-Polluting Eviction Policy Protects Pinned Core Weights" as L2_STR #FFFFFF
+  }
+
+  package "Off-Chip Global Memory (HBM3e / GDDR7 — Capacity Tier)" as HBM #FEE2E2 {
+    database "Pinned Base DeviceBuffer\n(Quantized Core Weights +\nSharedMemoryFfnPool Backing Slab)" as HBM_W
+    database "Recurrent KV & State Storage\n• ComposableKvCache (RecurrentKvCacheMode::LastLoop -> 1x KV VRAM\n  vs PerLoop -> Kx KV VRAM | TQ3/FP8/Paged)\n• RecurrentStatePool (O(1) GDP / DeltaNet Recurrent Matrices)\n• DLoopSpeculativeDrafter Draft/Verify Buffers" as HBM_KV
+  }
+
+  SM --> L2_PIN : "Loops 2..K Weight Reads\n(L2 SRAM Hit — Bypasses HBM!)"
+  SM <--> L2_STR : "Streaming Activations &\nKV / Recurrent State"
+  HBM_W --> L2_PIN : "Loop 1 Cold Load Only\n(Persisting Window)"
+  HBM_KV <--> L2_STR : "Streaming Miss Traffic\n(Zero Eviction of Pinned Slab)"
+}
+
+HAL_PIN --> STREAM : "cuCtxSetLimit(PERSISTING_L2_CACHE_SIZE)\ncuStreamSetAttribute(ACCESS_POLICY_WINDOW)"
+BATCH --> SM : "CrossLoopWave / LoopFoldWave /\nLoopCacheAlignedBatch Dispatch"
+
+legend bottom
+  **Hardware-Grounded L2 Persistence Invariants (L0 synop-hal + L5 synop-serve)**
+  • **Zero Driver Lock-In & Graceful Fallback**: ""LoopedL2Plan::try_pin_buffer"" returns ""None"" cleanly on CPU / unsupported GPUs or ""HbmBoundCrossLoopAndSelfSpec"" plans
+  • **RAII Stream Hygiene**: ""StreamL2PinGuard"" guarantees ""CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW"" is reset to ""(num_bytes = 0, Normal)"" on scope exit or panic unwind
+  • **Dual Bandwidth Relief**: Persisting L2 pinning cuts weight-read HBM traffic across loops ""2..K"", while ""RecurrentKvCacheMode::LastLoop"" pins KV VRAM strictly to the 1-loop baseline
+endlegend
+
+@enduml

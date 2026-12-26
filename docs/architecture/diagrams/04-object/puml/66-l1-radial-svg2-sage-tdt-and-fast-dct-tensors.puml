@@ -1,0 +1,81 @@
+@startuml SynOP_Object_66_L1_Radial_Svg2_Sage_Tdt_And_Fast_Dct_Tensors
+title SynOP Object 66 — L1 Multimodal Frontier Ops (Radial O(N log N), SVG2 K-Means, Sage INT8, TDT Transducer & FAST DCT Codec, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L1 Sparse Spatiotemporal & Semantic Block-Sparse Video Attention (synop_compute)" #E0F2FE {
+  object "radial_op : L1 radial_spatiotemporal_attn" as RAD #FFFFFF {
+    tensors = Q [B, H_q, N=T*S, D] F32 | K,V [B, H_kv, N, D] F32 (H_q % H_kv == 0)
+    mask_rule = dt = |t_q - t_k| | band(dt) = (base_band_width >> floor_log2(dt+1)).max(1)
+    causal_opt = causal_temporal: bool (masks t_k > t_q) | CUDA: synop_radial_spatiotemporal_attn
+    result = (out [B, H_q, N, D] F32, active_density in (0, 1])
+  }
+
+  object "svg2_op : L1 svg2_semantic_block_sparse_attn" as SVG2 #FFFFFF {
+    kmeans_pass = synop_svg2_kmeans_cluster (centroids [B,H_kv,C,D], assign, cluster_offsets, perm)
+    permuted_kv = k_perm, v_perm [B, H_kv, N, D] contiguous cluster blocks (kmeans_iters Lloyd steps)
+    attn_pass = synop_svg2_block_sparse_attn (c_scores, sel_mask U8, top_k_clusters + own cluster)
+    result = (out [B, H_q, N, D] F32 scattered to original order, active_density via active_counts U32)
+  }
+
+  RAD -[hidden]right-> SVG2
+}
+
+package "L1 Outlier-Smoothed INT8 Attention (Sage) & Token-and-Duration Transducer (TDT)" #DCFCE7 {
+  object "sage_op : L1 sage_smooth_quant_attn" as SAGE #FFFFFF {
+    smooth_k = synop_sage_k_mean -> k_mean [B, H_kv, D] F32 (K_smooth = K - k_mean, softmax-invariant)
+    block_q = synop_sage_quant_blocks -> q_i8, k_i8 I8 [-127, 127] | q_scales, k_scales [B, H, ceil(N/B_blk)]
+    fused_dot = synop_sage_smooth_quant_attn (INT8 QK dot + online softmax + FP32 V agg -> out [B,H_q,N,D])
+    params = block_size >= 1 | causal: bool (GQA supported: H_q % H_kv == 0)
+  }
+
+  object "tdt_op : L1 tdt_transducer_forward_loss & tdt_greedy_decode" as TDT #FFFFFF {
+    loss_tensors = token_logits [B,T,U+1,V] F32 | duration_logits [B,T,U+1,D_dur] F32 | targets [B][U_b]
+    loss_out = exact log-space forward NLL f32 (>= 0.0, finite; requires >= 1 duration d > 0)
+    decode_in = token_logits [T, V] | duration_logits [T, D_dur] | durations[D_dur] | blank_id | max_symbols
+    decode_out = (emitted_tokens: Vec<u32>, frame_timestamps: Vec<usize>, frames_skipped: usize)
+  }
+
+  SAGE -[hidden]right-> TDT
+}
+
+package "L1 Orthonormal Spectral Action Codec (FAST DCT) & Unified Backend Dispatch" #FEF9C3 {
+  object "fast_enc : L1 fast_dct_action_encode" as FENC #FFFFFF {
+    input = actions [B, H, A] F32 (horizon H, action_dim A) | scale > 0.0 (finite)
+    kernel = synop_fast_dct_ii (Orthonormal Type-II DCT along horizon axis H)
+    outputs = (tokens_i32 [B, H, A] I32 = round(coeffs * scale), coeffs_f32 [B, H, A] F32)
+  }
+
+  object "fast_dec : L1 fast_dct_action_decode & DomainDispatchMode" as FDEC #DBEAFE {
+    input = tokens [B, H, A] (ScalarDType::I32 quantized | ScalarDType::F32 continuous) | scale > 0.0
+    kernel = synop_fast_idct_iii (Dequant + Type-III IDCT -> reconstructed actions [B, H, A] F32)
+    dispatch = resolve_dispatch_mode(ctx): NativeCuda (multimodal_frontier.cu) | NativeCpu | HostBridged
+  }
+
+  FENC --> FDEC : "tokens_i32 / coeffs_f32\nexact round-trip"
+  FENC -[hidden]right-> FDEC
+}
+
+' Cross-Package Vertical Alignment & Flow
+RAD --> SAGE : "same validated 4D GQA\nQKV [B, H, N, D] contract"
+SVG2 --> TDT : "shared ComputeContext &\nensure_contiguous! guard"
+SAGE --> FENC : "DomainDispatchMode\nNVRTC / CPU parity"
+TDT --> FDEC : "strict finiteness &\nshape checks"
+
+' Compact Vertical Stacking (< 3600px Width)
+RAD -[hidden]down-> SAGE
+SVG2 -[hidden]down-> TDT
+SAGE -[hidden]down-> FENC
+TDT -[hidden]down-> FDEC
+
+legend bottom
+  **Atomic Snapshot 66 Invariants (L1 synop-compute::multimodal_frontier_ops — CPU + Fused CUDA NVRTC)**
+  • **Exact Dense Equivalence Proofs**: **radial_spatiotemporal_attn** (single-frame **base_band_width >= S**) and **svg2_semantic_block_sparse_attn** (**top_k_clusters == num_clusters**) match dense GQA SDPA within **1e-5** while supporting causal masking and returning exact **active_density**.
+  • **Outlier-Smoothed INT8 & Exact TDT DP**: **sage_smooth_quant_attn** subtracts softmax-invariant **k_mean** before per-block symmetric INT8 quantization; **tdt_transducer_forward_loss** / **tdt_greedy_decode** enforce finite logits and **>= 1** positive duration skip.
+  • **Orthonormal FAST Spectral Codec**: **fast_dct_action_encode** (**synop_fast_dct_ii**) and **fast_dct_action_decode** (**synop_fast_idct_iii**) execute identically across **NativeCuda**, **NativeCpu**, and **HostBridged** with exact unquantized **scale=1.0** inversion.
+endlegend
+
+@enduml

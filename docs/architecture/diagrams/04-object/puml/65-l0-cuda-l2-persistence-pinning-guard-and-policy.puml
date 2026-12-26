@@ -1,0 +1,83 @@
+@startuml SynOP_Object_65_L0_Cuda_L2_Persistence_Pinning_Guard_And_Policy
+title SynOP Object 65 — L0 CUDA L2 Cache Persistence Pinning (L2CacheCapabilities, CuStreamAttrValue, StreamL2PinGuard & L5 LoopedL2Plan, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L0 synop_hal Hardware L2 Capabilities & CUDA 11+ C ABI Layout" #E0F2FE {
+  object "l2_caps : L0 synop_hal::L2CacheCapabilities" as CAPS #FFFFFF {
+    l2_cache_bytes = 96 MiB (RTX 6000 Ada) | 126 MiB (Blackwell B200)
+    max_persisting_l2_bytes = 72 MiB (CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE = 108)
+    max_access_policy_window_bytes = 128 MiB (CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE = 109)
+    supports_l2_pinning = true (fallback: unsupported_with_l2(bytes) -> false on CPU/non-CUDA)
+  }
+
+  object "cu_attr : L0 cuda::CuStreamAttrValue (64B C ABI Union)" as CUA #FFFFFF {
+    layout_proof = const assert: size_of::<CuStreamAttrValue>() == 64 | align == ptr_align
+    access_policy_window = CuAccessPolicyWindow { base_ptr, num_bytes, hit_ratio, hit_prop, miss_prop }
+    driver_consts = CU_LIMIT_PERSISTING_L2_CACHE_SIZE(0x06) | CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW(1)
+    prop_map = Normal(0) | Streaming(1) | Persisting(2) via access_property_to_cu()
+  }
+
+  CAPS --> CUA : "validates bounds for\nfrom_access_policy_window()"
+  CAPS -[hidden]right-> CUA
+}
+
+package "L0 Stream-Scoped Policy Window & Zero-Leak RAII Guard" #FEF9C3 {
+  object "l2_win : L0 synop_hal::L2AccessPolicyWindow" as WIN #FFFFFF {
+    base_ptr = 0x7f10_4000_0000 (DeviceBuffer::raw_ptr(), non-null if num_bytes > 0)
+    num_bytes = 64 MiB (<= max_access_policy_window_bytes) | hit_ratio = 1.0 (in [0.0, 1.0])
+    props = hit_prop = L2AccessProperty::Persisting | miss_prop = L2AccessProperty::Streaming
+    reset_ctor = L2AccessPolicyWindow::disabled() { base_ptr=0, num_bytes=0, Normal/Normal }
+  }
+
+  object "pin_guard : L0 synop_hal::StreamL2PinGuard<'a>" as GRD #DCFCE7 {
+    bindings = device: &'a dyn HardwareDevice (CudaDevice) | stream: &'a dyn ExecutionStream
+    state = window: L2AccessPolicyWindow | active = true (disarmed on explicit release())
+    acquire = pin() -> device.set_stream_l2_access_window(stream, &window) -> cuStreamSetAttribute
+    raii_drop = Drop / release() -> clear_stream_l2_access_window(disabled()) [0 Leaked L2 Lines]
+  }
+
+  WIN --> GRD : "validated & bound via\nStreamL2PinGuard::pin()"
+  WIN -[hidden]right-> GRD
+}
+
+package "L5 synop_serve::exec::cross_loop Residency Planner & Strategy Dispatch" #F1F5F9 {
+  object "hw_prof : L5 cross_loop::GpuL2HardwareProfile" as HWP #FFFFFF {
+    presets = h100_sxm(50/38MiB) | rtx_4090(72/54) | rtx_a6000_ada(96/72) | rtx_5090(96/72) | b200(126/96)
+    safe_budget = safe_persisting_l2_budget() = min(max_persisting_l2_bytes, 90% l2_bytes)
+    hal_probe = GpuL2HardwareProfile::from_hal_capabilities(&l2_caps, hbm_bw_gbps, l2_bw_gbps)
+  }
+
+  object "l2_plan : L5 cross_loop::LoopedL2Plan" as PLN #DBEAFE {
+    strategy = L2PinnedWholeBlock | L2PinnedMicroLoop(1..=2 layers) | HbmBoundCrossLoopAndSelfSpec
+    metrics = l2_fit_ratio | estimated_l2_hit_fraction | persisting_l2_request_bytes
+    pin_entry = try_pin_buffer(&ComputeContext, &dyn DeviceBuffer) -> Option<StreamL2PinGuard>
+    driver_seq = set_persisting_l2_cache_size(clamped) -> L2AccessPolicyWindow::persisting() -> pin()
+  }
+
+  HWP --> PLN : "LoopedL2ResidencyPlanner::plan(\n&hw, &LoopedWorkingSetSpec)"
+  HWP -[hidden]right-> PLN
+}
+
+' Cross-Package S-Flow (Zero Crossing Arrows)
+CAPS --> HWP : "populates live L2/window\nlimits via from_hal_capabilities()"
+CUA --> GRD : "submits 64B union via\ncuStreamSetAttribute()"
+PLN --> GRD : "returns Option<StreamL2PinGuard>\nfrom try_pin_buffer()"
+
+' Compact Vertical Stacking (< 3600px Width)
+CAPS -[hidden]down-> WIN
+CUA -[hidden]down-> GRD
+WIN -[hidden]down-> HWP
+GRD -[hidden]down-> PLN
+
+legend bottom
+  **Atomic Snapshot 65 Invariants (L0 synop-hal CUDA L2 Pinning & L5 LoopedL2ResidencyPlanner)**
+  • **Compile-Time C ABI Proof**: **CuStreamAttrValue** is proven **64B** with exact field offsets for **CuAccessPolicyWindow** (**base_ptr**, **num_bytes**, **hit_ratio**, **hit_prop**, **miss_prop**); **miss_prop == Persisting** is rejected by **L2AccessPolicyWindow::validate()**.
+  • **Zero-Leak RAII Unpinning**: **StreamL2PinGuard<'a>** binds **CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW** on **pin()** and unconditionally resets via **L2AccessPolicyWindow::disabled()** (**num_bytes = 0, Normal/Normal**) on **Drop** or **release()**.
+  • **3-Tier L5 Residency Classification**: **LoopedL2ResidencyPlanner::plan()** selects **L2PinnedWholeBlock** (loops 2..K bypass HBM), **L2PinnedMicroLoop** (1–2 layer chunks), or **HbmBoundCrossLoopAndSelfSpec** (clean **None** from **try_pin_buffer()**).
+endlegend
+
+@enduml

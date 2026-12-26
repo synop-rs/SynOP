@@ -1,0 +1,82 @@
+@startuml SynOP_Sequence_68_Streaming_Tdt_Ergodic_Asr_Mode_Switch_And_Cow_Barge_In
+title SynOP Sequence 68 — Unified Streaming/Offline ASR (Live Mode Switch, Moonshine v2 Ergodic Ring, Parakeet-TDT Skip & Moshi CoW Barge-In, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L5 UnifiedAsrStreamController\n& AsrStreamSession" as CTRL #F3E8FF
+participant "L3 ErgodicSlidingWindowEncoder\n(Moonshine v2 KV Ring)" as ERG #DBEAFE
+participant "L3 TdtTransducerHead &\nL1 tdt_greedy_decode" as TDT #DCFCE7
+participant "L3 DelayedStreamsCodecAdapter\n(Moshi / Kyutai DSM)" as DSM #FEF3C7
+participant "CoW Snapshot Store\n(Arc<Vec<AcousticFrame>>)" as COW #E2E8F0
+
+== Phase 1: Single-Checkpoint Offline <-> Streaming Live Switch & Ergodic Ring Encoding ==
+
+activate CTRL
+CTRL -> CTRL : open_session_with_mode(session_id, OfflineFullContext, vad_thresh)\n-> set_mode(StreamingLowLatency { chunk_ms=160, right_lookahead=4, ergodic_window_frames=256 })
+note right of CTRL
+  Single-checkpoint live mode switch:
+  trims frame_buffer <= ergodic_window_frames
+  immediately with zero model reload!
+end note
+
+CTRL -> CTRL : push_acoustic_frames(frames): compute per-frame RMS energy\nUpdate AsrVadState (Silence -> SpeechActive -> EndpointDetected after vad_hangover_frames)
+CTRL -> ERG : forward_streaming_chunk(ctx, chunk [1, C, D], &mut ErgodicEncoderState)
+activate ERG
+ERG -> ERG : RmsNorm -> Q/K/V proj -> 1D rope(qh/kh, rope_theta, offset=prev_seen)\nCausal sliding_window_attn_frames(window_size)
+ERG -> ERG : Truncate & shrink k_ring, v_ring strictly to <= window_size * d_model\nUpdate frames_seen += C -> Post-Attn + SwiGLU FFN [Exact Match vs forward_full_causal]
+ERG --> CTRL : Encoded Acoustic Frames [1, C, D_enc]
+deactivate ERG
+
+== Phase 2: Parakeet-TDT Multi-Frame Skipping & Moshi Delayed-Streams Alignment ==
+
+CTRL -> TDT : greedy_decode_utterance(ctx, enc_frame_out, durations=[0,1,2,3], blank_id, max_symbols)
+activate TDT
+TDT -> TDT : forward_joint: tanh(enc_proj(enc) + pred_proj(init_pred_state))\n-> token_proj(V) & duration_proj(D_dur)
+TDT -> TDT : L1 synop_compute::tdt_greedy_decode(&tok_2d, &dur_2d, durations, blank_id, max_symbols)
+TDT --> CTRL : (emitted_tokens: Vec<u32>, frame_timestamps, frames_skipped)
+deactivate TDT
+
+loop For Each Decoded TDT Step
+  alt Non-Blank Token Emitted
+    CTRL -> CTRL : commit_tdt_step(token_id, duration_skip) -> frame_cursor += duration_skip\nRecord TdtEmittedToken { token_id, start_frame, duration_skip }
+  else Blank Emission (duration_skip >= 1)
+    CTRL -> CTRL : commit_tdt_blank(duration_skip) -> Skip Redundant Acoustic Frames
+  end
+end
+
+CTRL -> DSM : align_streams(audio_rvq [T, K], text_tokens [T]) -> pack_joint_frame_tokens()
+activate DSM
+DSM --> CTRL : AlignedDuplexStreams & [T_aligned, 1+K] Table\n[text_delay_frames + acoustic_delay_frames; Lossless extract_streams() Inverse]
+deactivate DSM
+
+== Phase 3: Atomic Copy-on-Write Barge-In Snapshot & Lossless Rollback ==
+
+CTRL -> COW : snapshot_id = snapshot_cursor() [Before Speculative Full-Duplex Assistant Turn]
+activate COW
+COW -> COW : Store AsrCursorSnapshot { mode, frame_cursor, emitted_token_len,\nvad_state, buffered_frames_cow: Arc<Vec<AcousticFrame>>, tdt_steps }
+COW --> CTRL : snapshot_id
+deactivate COW
+
+critical User Barge-In Detected (AsrVadState::SpeechActive During Assistant Speech)
+  CTRL -> COW : rollback_barge_in(snapshot_id)
+  activate COW
+  COW --> CTRL : Restore exact mode, frame_cursor, emitted_tokens.truncate(len),\nVecDeque::from(buffered_frames_cow), tdt_steps & prune snapshots > snapshot_id
+  deactivate COW
+  CTRL -> CTRL : barge_in_rollbacks += 1\ntelemetry() -> AsrControllerTelemetry { active_sessions, total_barge_in_rollbacks, total_endpoint_events }
+end
+deactivate CTRL
+
+legend bottom
+  **Sequence 68 Invariants (L3 synop-audio::streaming_tdt & L5 UnifiedAsrStreamController / AsrStreamSession)**
+  • **Bounded Ergodic Streaming Parity**: **ErgodicSlidingWindowEncoder** caps **k_ring** / **v_ring** strictly at **window_size * d_model** over unbounded audio while matching offline **forward_full_causal** outputs bit-consistently.
+  • **Multi-Frame TDT Skipping & Full-Duplex DSM**: **TdtTransducerHead** delegates directly to L1 **tdt_greedy_decode** so **commit_tdt_step** / **commit_tdt_blank** skip redundant frames; **DelayedStreamsCodecAdapter** guarantees exact lossless round-trip alignment for RVQ + text streams.
+  • **Atomic CoW Barge-In Rollback**: **snapshot_cursor()** captures **Arc<Vec<AcousticFrame>>** + cursor/VAD/TDT state in **O(1)** clone time, and **rollback_barge_in(snapshot_id)** restores full pre-turn consistency atomically upon interruption.
+endlegend
+
+@enduml

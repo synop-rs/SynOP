@@ -1,0 +1,71 @@
+@startuml
+title SynOP Component 22 — Layer 3: Looped-DiT, Intern-S2-Mobius, DLoop, ViR/HiCo, V-JEPA2 & Streaming Audio TDT (v1.6)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 38
+skinparam ranksep 36
+
+rectangle "IL1MultimodalAndHybridKernels\n(radial / svg2 / sage / tdt / fast_dct /\ngated_deltaproduct / adaln_rmsnorm\nfrom synop-compute L1 — Component 21)" <<interface>> as I_L1 #FEE2E2
+rectangle "IParamOverlaySPI\n(AdapterBank ScopedAdapterOverlay /\n0B Base Copy LoRA from synop-model L4)" <<interface>> as I_OVL #DCFCE7
+rectangle "IAutogradMath\n(Tape / SplitVjpBundle / Dual AD\nfrom synop-math)" <<interface>> as I_MATH #FFEDD5
+
+I_L1 -[hidden]right-> I_OVL
+I_OVL -[hidden]right-> I_MATH
+
+package "Layer 3 Neural Computation & Multimodal Domain Crates (synop-nn | synop-vision | synop-audio — ZERO_EXT)" #ECFCCB {
+
+  package "1. Looped Diffusion, Flow Maps & RTC (synop-nn::looped_diffusion_mobius)" #FFFFFF {
+    component "FlowMapConditioner & TransportFormulation\n• RectifiedFlow | MeanFlow { r_t_ratio }\n• ShortcutFlow { step_size_d }\n• DiffusionForcing { per_frame_t }\n• FlowSdeExploration { sigma_scale }" as N_FM
+    component "LoopedDiTBlock & DualLoopStateCarry\n• LoopedDiTConfig + Weight-Tied AdaLN-Zero Loops\n• DualLoopStateCarry (Denoising Step x Depth Carry)\n• LatentCycleShiftSchedule (Temporal Cycle Shift)" as N_LDIT
+    component "TaylorSeerForecaster & RtcChunkStitcher\n• FeatureCacheForecaster SPI + TaylorSeer (Order 1..3)\n• RtcChunkStitcher: soft_mask_weights() +\n  blend_prefix_inpaint() + build_rtc_training_prefix_mask()" as N_RTC
+    N_FM --> N_LDIT
+    N_LDIT -[hidden]right-> N_RTC
+  }
+
+  package "2. Intern-S2-Mobius Decoupled Reasoning & NAVER DLoop (synop-nn)" #E0F2FE {
+    component "SharedMemoryFfnPool & MobiusDecoupledBlock\n• Arc<SharedMemoryFfnPool> (L2-Pin-Friendly Shared FFN Slab)\n• MobiusBackwardResidual (Cross-Loop Feedback Seam)\n• MobiusAttentionReasoner + MobiusDecoupledConfig\n• forward_reasoning() / forward_reasoning_with_overlay()\n  -> MobiusReasoningOutput" as N_MOB
+    component "LoopedTransformerBlock & DLoopSpeculativeDrafter\n• LoopedTransformerConfig + InputInjectionMode\n• DLoopSpeculativeDrafter<D: SpeculativeDrafter>\n• DLoopConfig + DLoopConfidenceMetric:\n  SumLogProb | MeanLogProb | ProductProb\n• dloop_stage_confidence() -> DLoopLoopedProposal +\n  DLoopLoopAwareLossReport" as N_DLOOP
+    N_MOB -[hidden]right-> N_DLOOP
+  }
+
+  package "3. Dynamic Vision Routing, Video Compression & 3D World Prediction (synop-vision::multimodal_routers)" #FEF3C7 {
+    component "VisualResolutionRouter (ViR)\n• new_with_config() | forward_route()\n  -> VisualRoutingOutput\n• Adaptive High/Low Patch Token Routing" as V_VIR
+    component "HierarchicalVideoCompressor (HiCo)\n• new_with_keyframe_stride() | forward_compress()\n  -> HiCoCompressionStats\n• Keyframe + Temporal Delta Compression" as V_HICO
+    component "Vjepa3dPredictorBlock (V-JEPA2-AC)\n• forward_predict() | forward_predict_at_step()\n• forward_predict_with_overlay()\n• rollout_latent_plan() + mpc_goal_l1_energy()\n  (Zero-Shot Latent Goal MPC)" as V_JEPA
+    V_VIR -[hidden]right-> V_HICO
+    V_HICO -[hidden]right-> V_JEPA
+  }
+
+  package "4. Streaming Audio TDT, Ergodic Ring & Full-Duplex Codecs (synop-audio::streaming_tdt)" #FCE7F3 {
+    component "TdtTransducerHead\n• forward_joint() | compute_loss()\n• greedy_decode_utterance()\n• greedy_decode_with_pred_state()\n• Joint Token + Duration Skip Head" as A_TDT
+    component "ErgodicSlidingWindowEncoder\n• ErgodicEncoderState (Bounded Ring Cache)\n• forward_streaming_chunk() (Constant O(W) RAM)\n• forward_full_causal() (Offline Parity)" as A_ERGO
+    component "DelayedStreamsCodecAdapter\n• AlignedDuplexStreams (Moshi Duplex Shift)\n• align_streams() / extract_streams()\n• pack_joint_frame_tokens() / unpack_joint_frame_tokens()" as A_DUP
+    A_TDT -[hidden]right-> A_ERGO
+    A_ERGO -[hidden]right-> A_DUP
+  }
+
+  N_FM -[hidden]down-> N_MOB
+  N_MOB -[hidden]down-> V_VIR
+  V_VIR -[hidden]down-> A_TDT
+}
+
+' Downward / Peer Dependency Links
+N_LDIT ..> I_L1 : "adaln_rmsnorm &\nSparse Video Attn"
+N_MOB ..> I_OVL : "forward_reasoning_with_overlay\n(ScopedAdapterOverlay)"
+N_MOB ..> I_L1 : "gated_deltaproduct &\nfp8_scaled_linear"
+V_JEPA ..> I_OVL : "forward_predict_with_overlay"
+V_VIR ..> I_L1 : "partial_mrope & FlashAttn"
+A_TDT ..> I_L1 : "tdt_transducer_forward_loss &\ntdt_greedy_decode"
+N_FM ..> I_MATH : "Autograd Tape &\nVJP Recording"
+
+legend bottom
+  **Layer 3 Model-Agnostic Primitives Contract (synop-nn, synop-vision, synop-audio)**
+  • **Zero Serving or Training Lock-In**: L3 blocks expose pure functional/stateless forward & overlay hooks consumed identically by L4 ""synop-model"", L5 ""synop-serve"", L6 ""synop-framework"", and External **SynOP-Serve**
+  • **Hardware-Sympathetic Weight Sharing**: ""SharedMemoryFfnPool"" (""Arc"") and ""LoopedDiTBlock"" keep recurrent parameters contiguous so L0 ""StreamL2PinGuard"" pins them cleanly inside GPU L2 SRAM
+  • **Unified Streaming & Offline Parity**: ""ErgodicSlidingWindowEncoder"" supports both ""forward_full_causal"" and bounded ""forward_streaming_chunk"" over the same weights
+endlegend
+
+@enduml

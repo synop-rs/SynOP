@@ -1,0 +1,82 @@
+@startuml SynOP_Object_67_L3_Intern_S2_Mobius_Shared_Ffn_Pool_And_Backward_Residual
+title SynOP Object 67 — L3 Intern-S2-Mobius Knowledge-Reasoning Decoupled Block (M Reasoners, SharedMemoryFfnPool & MobiusBackwardResidual, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3 MobiusDecoupledBlock & M Independent Self-Attention Reasoners (synop_nn)" #E0F2FE {
+  object "mobius_blk : L3 synop_nn::MobiusDecoupledBlock" as MBLK #FFFFFF {
+    cfg = MobiusDecoupledConfig { d_model, d_ff, n_heads, n_kv_heads, num_reasoners=M, num_memory_experts=E, memory_top_k=k, carrier_capacity }
+    reasoners = Vec<MobiusAttentionReasoner> (len = M independent Self-Attention stages)
+    shared_memory = Arc<SharedMemoryFfnPool> (ONE global FFN pool, 0B duplication via with_shared_memory())
+    backward_residual = MobiusBackwardResidual (shallow-and-deep carrier bridge)
+  }
+
+  object "reasoner_m : L3 synop_nn::MobiusAttentionReasoner [0..M-1]" as RSN #FFFFFF {
+    norm = RmsNorm(d_model, norm_eps) | self_attn = UniversalAttention (GQA, qk_norm, mask_mode, pos_encoding)
+    forward = forward_with_overlay(ctx, x[B,S,D], mask, position_ids, "reasoners.{r_idx}", overlay)
+    output = h_attn = add(ctx, x, &attn) [Feeds global SharedMemoryFfnPool]
+  }
+
+  MBLK --> RSN : "iterates r_idx in 0..M\nper outer reasoning loop"
+  MBLK -[hidden]right-> RSN
+}
+
+package "Globally Shared Knowledge Memory Repository (SharedMemoryFfnPool)" #DCFCE7 {
+  object "mem_pool : L3 synop_nn::SharedMemoryFfnPool" as POOL #FFFFFF {
+    weights = norm: RmsNorm | router: Linear(d_model -> num_experts) | expert_bank: SwiGluExpertBank (E experts)
+    routing = synop_math::softmax_slice_f32 -> top_k select & re-normalize -> packed_src_tokens, packed_weights, group_ends
+    kernels = moe_topk_permute_fwd(x_norm, src_t) -> forward_grouped_with_overlay() -> moe_unpermute_combine_fwd()
+    entry = query_memory_with_overlay(ctx, &h, "shared_memory", overlay) -> (mem_out [B,S,D], selected_expert_ids)
+  }
+
+  object "mem_hist : SharedMemoryFfnPool Routing & Load Telemetry" as HIST #FFFFFF {
+    expert_ids = Vec<usize> (len = n_tokens * top_k, token-major in 0..num_experts)
+    load_fn = expert_load_histogram(&selected_expert_ids) -> Vec<usize> [num_experts]
+    param_sharing = Arc::strong_count >= 1 (multi-block knowledge reuse without duplicating SwiGluExpertBank)
+  }
+
+  POOL --> HIST : "records selected_expert_ids\n& load histogram"
+  POOL -[hidden]right-> HIST
+}
+
+package "Gated Indirect Backward Residual Bridge & MobiusReasoningOutput" #FEF9C3 {
+  object "bwd_res : L3 synop_nn::MobiusBackwardResidual" as BWD #FFFFFF {
+    params = carrier_norm: RmsNorm | query_proj, carrier_proj: Linear(D->D) | bwd_gate_proj: Linear(2D->D)
+    bank = carriers: Vec<DenseTensor> (slot 0 = pinned shallow anchor x; slots 1..cap rotate via ring_cursor)
+    mix_attn = carrier_mix = sum_i softmax(<query_proj(h), carrier_norm(c_i)> / sqrt(D)) * c_i
+    fusion = h_out = h_cur + sigmoid(bwd_gate_proj([h_cur; carrier_mix])) * carrier_proj(carrier_mix)
+  }
+
+  object "mobius_out : L3 synop_nn::MobiusReasoningOutput" as MOUT #DBEAFE {
+    hidden = Final Refined Latent State [B, S, D]
+    loop_states = Vec<DenseTensor> (len = num_loops outer cycle snapshots)
+    expert_routing_history = Vec<Vec<usize>> (len = num_loops * M reasoner queries)
+    carrier_snapshots = Vec<DenseTensor> (final compact bank <= carrier_capacity)
+  }
+
+  BWD --> MOUT : "pushes updated carrier &\nemits final MobiusReasoningOutput"
+  BWD -[hidden]right-> MOUT
+}
+
+' Cross-Package S-Flow (Zero Crossing Arrows)
+RSN --> POOL : "queries shared knowledge:\nh = h + mem_out"
+POOL --> BWD : "fuses shallow anchor +\ndeep carriers via fuse_with_carriers()"
+HIST --> MOUT : "aggregates expert_routing_history\nacross num_loops * M"
+
+' Compact Vertical Stacking (< 3600px Width)
+MBLK -[hidden]down-> POOL
+RSN -[hidden]down-> HIST
+POOL -[hidden]down-> BWD
+HIST -[hidden]down-> MOUT
+
+legend bottom
+  **Atomic Snapshot 67 Invariants (L3 synop-nn::looped_diffusion_mobius — Intern-S2-Mobius Knowledge-Reasoning Decoupling)**
+  • **Zero-Duplication Global FFN Memory**: **M** independent **MobiusAttentionReasoner** stages (and peer blocks via **with_shared_memory()**) share ONE **Arc<SharedMemoryFfnPool>** backed by **SwiGluExpertBank** and L1 **moe_topk_permute_fwd** / **moe_unpermute_combine_fwd**.
+  • **Anchored Shallow-and-Deep Carrier Bank**: **MobiusBackwardResidual** permanently preserves the initial shallow input anchor **x** at **slot 0** (when **capacity >= 2**) while rotating recent deeper states across slots **1..capacity-1** via **ring_cursor**.
+  • **Content-Addressed Indirect Backward Residual**: Softmax attention over **carriers** computes **carrier_mix**, injected through bounded sigmoid gating **h + sigmoid(W_g[h; mix]) * W_p(mix)** with full **ParamOverlay** support.
+endlegend
+
+@enduml

@@ -1,0 +1,71 @@
+@startuml
+title SynOP Deployment 15 — Asynchronous Dual-System 200Hz Robotics VLA Topology (S2 VLM <-> S1 RTC + Safety + Watchdog + E-Stop)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 36
+skinparam ranksep 34
+
+node "Node 1: System 2 (S2) Deliberative VLM & World-Model GPU Server (2–10 Hz)" <<server>> as S2_NODE #DBEAFE {
+  component "UniversalMllmEngine / UniversalVlaEngine (External SynOP-Serve)\nVision-Language Task Reasoning & Goal Conditioning\nVisualResolutionRouter (ViR) + HierarchicalVideoCompressor (HiCo)" as S2_VLM
+  component "DecoupledVisionPrefillPipeline (DvD — synop-serve)\nAsync VisionEncodeTicket Queue + BLAKE2b ModalityHash Cache" as S2_DVD
+  component "UniversalWorldModelEngine (Optional MPC Lookahead)\nVjepa3dPredictorBlock::rollout_latent_plan + mpc_goal_l1_energy" as S2_WM
+  component "Action Grammar & FAST Codec (L1/L5)\ncompile_action_chunk_fsm (GrammarBitmaskFsm)\nfast_dct_action_encode (DCT-II Action Compression)" as S2_CODEC
+  S2_DVD --> S2_VLM
+  S2_WM --> S2_VLM
+  S2_VLM --> S2_CODEC
+}
+
+cloud "Low-Latency Async Plan Bus (IPC / gRPC / Shared Memory Ring)\nCarries Timestamped System2LatentPlan { plan_epoch, issued_ms, latent_goal }" as BUS #FEF3C7
+
+node "Node 2: System 1 (S1) Real-Time 200Hz Edge / Robot Controller (5.0 ms Nominal Tick)" <<device>> as S1_NODE #DCFCE7 {
+  component "Fast Flow / Diffusion Action Expert (20–50 Hz Chunk Gen)\nGenerates Action Chunks Conditioned on Latest System2LatentPlan\n+ L1 fast_dct_action_decode (DCT-II -> Continuous Joint Space)" as S1_ACT
+  component "RtcChunkStitcher (synop-nn::looped_diffusion_mobius)\nRtcChunkConfig { chunk_horizon, committed_prefix_len,\n  inference_delay_steps, soft_mask_decay }\n• Bit-Exact Committed Prefix Preservation (0..committed_prefix_len)\n• Exponential Soft-Mask Transition Inpainting (blend_prefix_inpaint)" as S1_RTC
+  component "AsyncDualSystemCoordinator (synop-serve::exec::multimodal_runtime)\n• publish_system2_plan(System2LatentPlan)\n• submit_system1_chunk(chunk, plan_epoch)\n• control_tick(now_ms) -> DualSystemTickOutput\n• DualSystemTelemetry (max_tick_jitter_ms, rtc_prefix_steps_preserved)" as S1_COORD
+
+  package "Deterministic Safety, Watchdog & Fail-Safe Gate (Runs Every 5.0 ms Tick)" #FEE2E2 {
+    component "ActionSafetySpec (L5) & ActionSafetyBounds (L4)\n• Position/Torque Clamp: |a_i| <= max_abs_action\n• Velocity/Jerk Clamp: |a_i - prev_i| <= max_delta_per_tick\n• Tracks safety_clamp_events" as SAFE_CLAMP
+    component "Stale-Plan Watchdog\n• Checks (now_ms - plan.issued_ms) > max_stale_ms\n• Applies Monotonic stale_damping_factor Decay\n• Prevents Runaway Actions During S2 Network Stall" as WDOG
+    component "Immediate Emergency-Stop (E-Stop)\n• set_emergency_stop(true) / safety.emergency_stop\n• Hard-Zeroes Output Immediately (Overrides S2 & S1)\n• Records emergency_stop_ticks" as ESTOP
+  }
+
+  S1_ACT --> S1_RTC : "Raw Action Chunk"
+  S1_RTC --> S1_COORD : "Stitched Seamless Chunk\n(submit_system1_chunk)"
+  S1_COORD --> WDOG : "1. Check Plan Freshness"
+  WDOG --> SAFE_CLAMP : "2. Clamp Magnitude & Delta"
+  SAFE_CLAMP --> ESTOP : "3. Final E-Stop Interlock"
+}
+
+node "Node 3: Physical Robot Hardware & Sensor Rig (EtherCAT / CAN-FD 200 Hz)" <<device>> as ROBOT #F1F5F9 {
+  artifact "Multi-Camera RGB-D & Wrist Cameras\n(30–60 Hz Visual Observations)" as CAM
+  artifact "Joint Encoders, F/T Sensors & Hardware E-Stop Switch\n(200 Hz Proprioception + Physical Interlock)" as SENS
+  artifact "Servo / Torque Actuators\n(Consumes Bounded DualSystemTickOutput @ 200 Hz)" as ACT
+}
+
+node "Node 4 (Optional): Online VLA RL & LoRA Hot-Swap Trainer (L6 synop-framework)" <<server>> as RL_NODE #F3E8FF {
+  component "RoboticsOnlineRlEngine / MultiRobotMappoEngine\nRoboticsChunkPpoTrainer | ReinFlowTrainer | FlowQlearningTrainer (FQL)\nZero-Downtime LoRA Push via AdapterBank + HotSwapWeightSync" as RL_ENG
+}
+
+CAM --> S2_DVD : "RGB-D Frames (30–60 Hz)"
+SENS --> S1_ACT : "Proprioception (200 Hz)"
+SENS --> ESTOP : "Physical E-Stop Signal"
+
+S2_CODEC --> BUS : "Async S2 Plans (2–10 Hz)"
+BUS --> S1_COORD : "publish_system2_plan()"
+S1_COORD ..> S1_ACT : "latest_plan()"
+
+ESTOP --> ACT : "Safe Bounded DualSystemTickOutput\n(200 Hz / 5.0 ms Deterministic Tick)"
+
+S1_COORD ..> RL_NODE : "Rollout Trajectories &\nDualSystemTelemetry"
+RL_ENG ..> S1_ACT : "Hot-Swap LoRA Adapter\n(0B Base Weight Copy)"
+
+legend bottom
+  **Deterministic Real-Time Safety Guarantees (L3 RtcChunkStitcher + L4 ActionSafetyBounds + L5 AsyncDualSystemCoordinator)**
+  • **Decoupled Latency Isolation**: Slow S2 VLM reasoning (100–500 ms) never stalls the 200 Hz (5.0 ms) S1 control loop; S1 runs continuously off cached ""System2LatentPlan""
+  • **Zero-Discontinuity Chunk Handoff**: ""RtcChunkStitcher"" locks already-executing prefix actions bit-exact while exponentially blending incoming chunks across the inference delay window
+  • **Defense-in-Depth Fail-Safe**: Every single 5 ms ""control_tick"" enforces Stale-Plan Watchdog damping -> ""ActionSafetySpec"" magnitude & delta/jerk clamps -> Immediate E-Stop override
+endlegend
+
+@enduml

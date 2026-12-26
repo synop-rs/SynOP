@@ -1,7 +1,7 @@
-# 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
+# 10. Class Architecture Specification (11-Part · 218-View Implementation-Ready Rust/C99/7-Language Type Blueprint)
 
-> **Status**: **206 / 206 Complete (100% — Parts 1–10 `001`–`206` 100% Complete & Visually Verified · 1,872 Concrete Types · Full Core Workspace L0–L6 + `synop` Facade + Interop-1 `synop-translate` + Interop-2 `synop-ffi` Core + 4-Language & WASM32/WebGPU Bindings 100% Complete · Legacy 0/2 Retired)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — `206 / 206` 100% Complete · 레거시 0건)**
+> **Status**: **218 / 218 Complete (100% — Parts 1–11 `001`–`218` 100% Complete & Visually Verified · 2,000 Concrete Types · Full Core Workspace L0–L6 + `synop` Facade + Interop-1 `synop-translate` + Interop-2 `synop-ffi` Core + 7-Language & WASM32/WebGPU Bindings + v2.0 Looped/Multimodal/Physical AI/RLCD/Go `cgo` 100% Complete · Legacy 0/2 Retired)**
+> **UML 위치**: Architecture (6+1) → Deployment (16) → Component (27) → Object (72, 100% Complete) → Sequence (70, 100% Complete) → **Class (218 Atomic Source-Module Views — `218 / 218` 100% Complete · `2,000` Concrete Types · 레거시 0건)**
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
@@ -53,7 +53,7 @@
 
 ---
 
-## 3. 10-파트 206종 원자 클래스 마스터 카탈로그 (`001`–`206`)
+## 3. 11-파트 218종 원자 클래스 마스터 카탈로그 (`001`–`218`)
 
 ### 파트별 진행 현황 요약
 
@@ -68,8 +68,9 @@
 | **Part 7** | L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}`) | `122`–`141` | 20 | 188 | ✅ `20/20` 완료 (100%) |
 | **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | ✅ `13/13` 완료 (100%, L3 완결 · 레거시 0건) |
 | **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 271 | ✅ `32/32` 완료 (100%, L0–L6+Facade 완결) |
-| **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 170 | ✅ `20/20` 완료 (100%, 전체 206장 완결) |
-| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,872** | **✅ `206/206` 완료 (100% Complete · 레거시 0건)** |
+| **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 170 | ✅ `20/20` 완료 (100%) |
+| **Part 11** | v2.0 Looped · Multimodal 6-Domain · Calibrated RLCD · 31-Trainer · Go `cgo` | `207`–`218` | 12 | 128 | ✅ `12/12` 완료 (100%, 전체 218장 완결) |
+| **합계** | **22 Workspace Crates + 7 Host Bindings + `xtask`** | **`001`–`218`** | **218** | **2,000** | **✅ `218/218` 완료 (100% Complete · 레거시 0건)** |
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 
@@ -326,6 +327,23 @@
 | **204** | [`204-binding-node-napi-memory`](diagrams/06-class/puml/204-binding-node-napi-memory.puml) ([PNG](diagrams/06-class/rendered/204-binding-node-napi-memory.png)) | `bindings/synop-node/src/*.rs` | 7 | ✅ 완료 |
 | **205** | [`205-binding-node-ts-builder`](diagrams/06-class/puml/205-binding-node-ts-builder.puml) ([PNG](diagrams/06-class/rendered/205-binding-node-ts-builder.png)) | `bindings/synop-node/{ts/*.ts,swc-plugin/*.rs}` | 7 | ✅ 완료 |
 | **206** | [`206-binding-web-wasm-webgpu`](diagrams/06-class/puml/206-binding-web-wasm-webgpu.puml) ([PNG](diagrams/06-class/rendered/206-binding-web-wasm-webgpu.png)) | `bindings/synop-web/{src/*.rs,ts/*.ts}` | 8 | ✅ 완료 |
+
+### Part 11 — v2.0 Looped, Multimodal 6-Domain, Calibrated Decisions, 31-Trainer Taxonomy & Go `cgo` (`207`–`218`, 12장 · 128타입 — ✅ 100% Complete, 전체 218/218 · 2,000 Concrete Types 완결)
+
+| # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
+| :---: | :--- | :--- | :---: | :---: |
+| **207** | [`207-l0-hal-cuda-l2-pinning-policy-and-stream-guard`](diagrams/06-class/puml/207-l0-hal-cuda-l2-pinning-policy-and-stream-guard.puml) ([PNG](diagrams/06-class/rendered/207-l0-hal-cuda-l2-pinning-policy-and-stream-guard.png)) | `crates/synop-hal/src/{core/{types,device},accel/cuda/driver/{backend,ffi_vtable}}.rs` | 11 | ✅ 완료 |
+| **208** | [`208-l1-compute-gdp-adaln-radial-svg2-sage-tdt-fast`](diagrams/06-class/puml/208-l1-compute-gdp-adaln-radial-svg2-sage-tdt-fast.puml) ([PNG](diagrams/06-class/rendered/208-l1-compute-gdp-adaln-radial-svg2-sage-tdt-fast.png)) | `crates/synop-compute/src/{hybrid_ops,multimodal_frontier_ops}.rs` | 9 | ✅ 완료 |
+| **209** | [`209-l3-nn-looped-dit-flowmap-dual-loop-cycle-shift-taylorseer`](diagrams/06-class/puml/209-l3-nn-looped-dit-flowmap-dual-loop-cycle-shift-taylorseer.puml) ([PNG](diagrams/06-class/rendered/209-l3-nn-looped-dit-flowmap-dual-loop-cycle-shift-taylorseer.png)) | `crates/synop-nn/src/looped_diffusion_mobius.rs` | 12 | ✅ 완료 |
+| **210** | [`210-l3-nn-intern-s2-mobius-shared-ffn-and-backward-residual`](diagrams/06-class/puml/210-l3-nn-intern-s2-mobius-shared-ffn-and-backward-residual.puml) ([PNG](diagrams/06-class/rendered/210-l3-nn-intern-s2-mobius-shared-ffn-and-backward-residual.png)) | `crates/synop-nn/src/looped_diffusion_mobius.rs` | 8 | ✅ 완료 |
+| **211** | [`211-l3-nn-dloop-speculative-drafter-and-confidence-gate`](diagrams/06-class/puml/211-l3-nn-dloop-speculative-drafter-and-confidence-gate.puml) ([PNG](diagrams/06-class/rendered/211-l3-nn-dloop-speculative-drafter-and-confidence-gate.png)) | `crates/synop-nn/src/speculative_draft.rs` | 12 | ✅ 완료 |
+| **212** | [`212-l3-vision-vir-hico-vjepa2-and-audio-tdt-ergodic-delayed`](diagrams/06-class/puml/212-l3-vision-vir-hico-vjepa2-and-audio-tdt-ergodic-delayed.puml) ([PNG](diagrams/06-class/rendered/212-l3-vision-vir-hico-vjepa2-and-audio-tdt-ergodic-delayed.png)) | `crates/synop-vision/src/multimodal_routers.rs` & `crates/synop-audio/src/streaming_tdt.rs` | 12 | ✅ 완료 |
+| **213** | [`213-l5-serve-cross-loop-cdb-loopfold-loopcache-and-l2-planner`](diagrams/06-class/puml/213-l5-serve-cross-loop-cdb-loopfold-loopcache-and-l2-planner.puml) ([PNG](diagrams/06-class/rendered/213-l5-serve-cross-loop-cdb-loopfold-loopcache-and-l2-planner.png)) | `crates/synop-serve/src/exec/{cross_loop,composable_kv/spec}.rs` | 11 | ✅ 완료 |
+| **214** | [`214-l5-serve-calibrated-decision-trie-scaler-and-escalation`](diagrams/06-class/puml/214-l5-serve-calibrated-decision-trie-scaler-and-escalation.puml) ([PNG](diagrams/06-class/rendered/214-l5-serve-calibrated-decision-trie-scaler-and-escalation.png)) | `crates/synop-serve/src/exec/decision.rs` | 11 | ✅ 완료 |
+| **215** | [`215-l5-serve-multimodal-video-framepack-dvd-asr-and-rtc-runtime`](diagrams/06-class/puml/215-l5-serve-multimodal-video-framepack-dvd-asr-and-rtc-runtime.puml) ([PNG](diagrams/06-class/rendered/215-l5-serve-multimodal-video-framepack-dvd-asr-and-rtc-runtime.png)) | `crates/synop-serve/src/exec/multimodal_runtime.rs` | 11 | ✅ 완료 |
+| **216** | [`216-l6-framework-distill-meanflow-scfm-depth-causvid-asr-consistency`](diagrams/06-class/puml/216-l6-framework-distill-meanflow-scfm-depth-causvid-asr-consistency.puml) ([PNG](diagrams/06-class/rendered/216-l6-framework-distill-meanflow-scfm-depth-causvid-asr-consistency.png)) | `crates/synop-framework/src/distill/*.rs` | 11 | ✅ 완료 |
+| **217** | [`217-l6-framework-rl-reinflow-fql-cascade-rl-grpo-guard-and-rlcd`](diagrams/06-class/puml/217-l6-framework-rl-reinflow-fql-cascade-rl-grpo-guard-and-rlcd.puml) ([PNG](diagrams/06-class/rendered/217-l6-framework-rl-reinflow-fql-cascade-rl-grpo-guard-and-rlcd.png)) | `crates/synop-framework/src/rl/` | 12 | ✅ 완료 |
+| **218** | [`218-binding-go-cgo-and-multimodal-frontier-c99-pods`](diagrams/06-class/puml/218-binding-go-cgo-and-multimodal-frontier-c99-pods.puml) ([PNG](diagrams/06-class/rendered/218-binding-go-cgo-and-multimodal-frontier-c99-pods.png)) | `go/synop/*.go` & `crates/synop-ffi/src/{rl/types,compute/multimodal_frontier,nn/looped_diffusion,rl/multimodal_training}.rs` | 8 | ✅ 완료 |
 
 ---
 

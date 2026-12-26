@@ -1,0 +1,66 @@
+@startuml
+title SynOP Component 23 — synop-serve (L5): CrossLoop, CDB, LoopFold, LoopCache, Calibrated Decisions & Multimodal Runtimes (v1.6)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 34
+skinparam ranksep 34
+
+rectangle "IL0StreamL2Pinning\n(L2CacheCapabilities / L2AccessPolicyWindow /\nStreamL2PinGuard from synop-hal L0)" <<interface>> as I_L0 #F1F5F9
+rectangle "IL4ModelAndSafety\n(BoundModelRuntime / ActionSafetyBounds /\n32B BLAKE2b ModalityHash from synop-model L4)" <<interface>> as I_L4 #DCFCE7
+rectangle "IL3MultimodalPrimitives\n(LoopedDiT / Mobius / DLoop / ViR / HiCo /\nTDT / Ergodic / RtcChunkStitcher — Component 22)" <<interface>> as I_L3 #ECFCCB
+
+I_L0 -[hidden]right-> I_L4
+I_L4 -[hidden]right-> I_L3
+
+package "synop-serve::exec (Layer 5 — Pure Inference Serving Engine, INV-5: 0 Layer 6 Imports & 0 Training Logic)" #E0F2FE {
+
+  package "1. Looped Execution, L2 Pinning, CDB, LoopFold & LoopCache (exec::cross_loop + composable_kv)" #FFFFFF {
+    component "LoopedL2ResidencyPlanner & Roofline\n• GpuL2HardwareProfile::from_hal_capabilities()\n• LoopedWorkingSetSpec -> LoopedL2Plan\n• LoopedExecutionStrategy:\n  L2PinnedWholeBlock | L2PinnedMicroLoop |\n  HbmBoundCrossLoopAndSelfSpec\n• try_pin_buffer() -> Option<StreamL2PinGuard>\n• LoopedTpsRooflineEstimator::estimate()" as S_L2
+    component "CrossLoopBatchScheduler & CDB\n• DynamicHaltingCompactor (HaltDecision +\n  should_engram_bypass + compact_active_slot_ids)\n• CrossLoopBatchScheduler (CrossLoopWave)\n• ContinuousDepthBatcher (CDB):\n  submit_token(PendingDepthToken) ->\n  step_cdb_wave() -> CdbStepReport / CdbStats" as S_CDB
+    component "LoopFold, LoopCache & Composable KV\n• LoopFoldPlanner::plan() -> LoopFoldSchedule\n  (verify_causal_ordering + LoopFoldWave)\n• LoopCacheCycleBatcher (LoopCacheTokenRole ->\n  LoopCacheAlignedBatch, from_recurrent_kv_mode)\n• ComposableKvCache (RecurrentKvCacheMode:\n  PerLoop vs LastLoop | TQ2-4/FP8/INT8/F32)\n• MlaLatentKvCache | RecurrentStatePool" as S_FOLD
+    S_L2 --> S_CDB : "HBM-Bound\nFallback"
+    S_CDB --> S_FOLD : "Aligned Waves\n& LastLoop KV"
+  }
+
+  package "2. Calibrated System-1 Decisions & Escalation Router (exec::decision)" #FEF9C3 {
+    component "CandidateSuffixTrie & DecisionRuntime\n• TrieNode + CandidateScoreVector\n  (Encode-Once Multi-Question Shared Prefix)\n• DecisionPrimitive -> DecisionOutput:\n  BinaryDecision | ChoiceDecision | OrdinalScoreDecision\n• evaluate_from_candidate_log_scores()\n• DecisionEvalReport" as S_DEC
+    component "Calibration & System-1 -> System-2 Escalation\n• TemperatureScaler (Newton Fitting)\n• compute_calibration_metrics() -> CalibrationMetrics\n  (ECE / Brier / NLL Proper Scoring)\n• EscalationPolicy -> EscalationDecision\n  + EscalationReason (REFLEX Gate)\n• DecisionGateTelemetrySnapshot" as S_ESC
+    S_DEC --> S_ESC
+  }
+
+  package "3. Multimodal Streaming & Embodied Real-Time Runtimes (exec::multimodal_runtime)" #DCFCE7 {
+    component "RollingVideoKvCache & FramePack\n• FramePackConfig (num_sink_frames 1x +\n  compression_strides [2,4,8] + recent_window)\n• FramePackContextCompressor\n• push_frame / update_frame_noise / rewind_to_frame\n• RollingVideoContextStats" as M_VID
+    component "DiffusionStepCacheRuntime & DvD\n• DiffusionCachePolicy::{TeaCache, TaylorSeer}\n  should_compute_step() -> predict_or_get_features()\n• DecoupledVisionPrefillPipeline (DvD):\n  submit_vision_encoded(VisionEncodeTicket) ->\n  pop_ready_for_prefill(max_tokens_budget)" as M_DVD
+    component "UnifiedAsrStreamController (Duplex ASR)\n• AsrStreamSession + AsrExecutionMode:\n  OfflineFullContext <-> StreamingLowLatency\n• AsrVadState (Silence / SpeechActive / EndpointDetected)\n• commit_tdt_step() -> TdtEmittedToken\n• snapshot_cursor() / rollback_barge_in() (CoW)" as M_ASR
+    component "AsyncDualSystemCoordinator (200Hz VLA)\n• publish_system2_plan(System2LatentPlan)\n• submit_system1_chunk(chunk, epoch)\n• control_tick(now_ms) -> DualSystemTickOutput\n• ActionSafetySpec + RtcChunkConfig +\n  Stale-Plan Watchdog + set_emergency_stop()" as M_VLA
+    M_VID -[hidden]right-> M_DVD
+    M_ASR -[hidden]right-> M_VLA
+    M_VID -[hidden]down-> M_ASR
+    M_DVD -[hidden]down-> M_VLA
+  }
+
+  S_L2 -[hidden]right-> S_DEC
+  S_FOLD -[hidden]down-> M_VID
+  S_ESC -[hidden]down-> M_DVD
+}
+
+' Downward Interface Dependencies
+S_L2 ..> I_L0 : "try_pin_buffer ->\nStreamL2PinGuard"
+S_FOLD ..> I_L3 : "DLoop / Mobius /\nLoopedDiT Execution"
+S_DEC ..> I_L4 : "BoundModelRuntime\nLogit Extraction"
+M_DVD ..> I_L4 : "32B ModalityHash\nDeduplication"
+M_VLA ..> I_L4 : "ActionSafetyBounds\nEnvelope Validation"
+M_VLA ..> I_L3 : "RtcChunkStitcher"
+M_ASR ..> I_L3 : "TdtTransducerHead &\nErgodicSlidingWindowEncoder"
+
+legend bottom
+  **Layer 5 Pure Serving Invariants (synop-serve — ZERO_EXT & INV-5)**
+  • **Strict INV-5 Purity**: ""synop-serve/Cargo.toml"" contains **0** dependencies on L6 ""synop-framework"", **0** optimizer/gradient state, and **0** concrete HuggingFace model catalogs
+  • **Unified Loop Acceleration**: Combines L0 hardware L2 pinning (""LoopedL2ResidencyPlanner""), depth batching (""ContinuousDepthBatcher""), causal folding (""LoopFoldPlanner""), and ""LastLoop"" KV reuse
+  • **Deterministic Multimodal Real-Time Bounds**: Hard token budgets (""FramePackConfig"" / ""DvD""), O(1) CoW barge-in rollback (""UnifiedAsrStreamController""), and 200Hz safety clamps (""AsyncDualSystemCoordinator"")
+endlegend
+
+@enduml

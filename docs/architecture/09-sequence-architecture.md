@@ -1,7 +1,7 @@
-# 09. Sequence Architecture Specification (62-View Atomic Interaction Protocol Suite)
+# 09. Sequence Architecture Specification (70-View Atomic Interaction Protocol Suite)
 
-> **Status**: **100% Complete (`01`–`62` / 62 Atomic Sequence Views — Parts A–D All Complete; 4 Legacy Views Decomposed)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64 Atomic Views, 100% Complete) → **Sequence (62 Atomic Views — 100% Complete)** → Class (206, 100% Complete)
+> **Status**: **100% Complete (`01`–`70` / 70 Atomic Sequence Views — Parts A–E All Complete; 4 Legacy Views Decomposed)**
+> **UML 위치**: Architecture (6+1) → Deployment (16) → Component (27) → Object (72 Atomic Views, 100% Complete) → **Sequence (70 Atomic Views — 100% Complete)** → Class (218, 100% Complete)
 > **Diagram Directory**: `diagrams/05-sequence/{puml,rendered}/`
 
 ---
@@ -21,7 +21,7 @@
 
 ---
 
-## 2. 4-파트 분할 마스터 카탈로그 (`01`–`62`, 64-Object 100% 추적 매핑)
+## 2. 5-파트 분할 마스터 카탈로그 (`01`–`70`, 72-Object 100% 추적 매핑)
 
 ### Part A — Compute Core (`01`–`16`, 16종 · `04-object` `01`–`18` 대응 · Complete ✅)
 
@@ -104,6 +104,19 @@
 | **60** | `ADR-019` SciAI | **`ImplicitAndOdeAdjoint` 3-모드 (Anderson DEQ IFT `GMRES` · $O(1)$ 역방향 Adjoint ODE · 무-브레이크 $k$-차 PINN)** ([puml](diagrams/05-sequence/puml/60-implicit-ode-adjoint-deq-continuous-and-kth-pinn.puml) · [png](diagrams/05-sequence/rendered/60-implicit-ode-adjoint-deq-continuous-and-kth-pinn.png)) | `62` | `08::IDiffOracle` → `alt` Anderson DEQ + `06::GMRES` / RK45 + 역방향 Adjoint ODE / 컴파일 `JVP(VJP)` $k$-차 PINN | ✅ |
 | **61** | `ADR-019` GenAI | **L6 `DiffusionFlowWorkflow` (Rectified Flow-Matching + CFG → `step_conditional` → `HalEventToken` 비동기 `EMA` → ODE 샘플링)** ([puml](diagrams/05-sequence/puml/61-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) · [png](diagrams/05-sequence/rendered/61-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) | `63` | `Philox` 노이즈+CFG → `step_conditional` → `par` 다음 배치 컴퓨트 ∥ Stream 1 비동기 `EMA` → `NFE=28` ODE + `19::CKPTM` 저장 | ✅ |
 | **62** | `ADR-019` DLRM | **DLRM `FusedRaggedEmbedding` (3계층 HBM↔Host↔NVMe 캐시 → Zero-Unpooled 융합 갱신 → Table/Col/Row `AllToAll` 중첩)** ([puml](diagrams/05-sequence/puml/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) · [png](diagrams/05-sequence/rendered/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) | `64` | 393k 래그드 조회 → `alt` HBM(94.2%) / Host(5.3%) / NVMe(0.5%) → 융합 풀링+갱신 → `par` 선형 SSA `AllToAll` ∥ 하단 MLP | ✅ |
+
+### Part E — v2.0 Looped Models, Multimodal 6-Domain & Physical AI Protocols (`63`–`70`, 8종 · `04-object` `65`–`72` 대응 · Complete ✅)
+
+| # | 계층 | 원자 시퀀스 프로토콜 | 대응 `04-object` | 핵심 동적 검증 (`par` / `alt` / `critical`) | 상태 |
+| :---: | :--- | :--- | :---: | :--- | :---: |
+| **63** | L0 · L3 · L5 | **CUDA L2 영속성 피닝 & `Dory 2.0` / `DLoop` 신뢰도 게이트 자가 추측 디코딩** ([puml](diagrams/05-sequence/puml/63-cuda-l2-pinning-and-dory2-dloop-self-speculative-decode.puml) · [png](diagrams/05-sequence/rendered/63-cuda-l2-pinning-and-dory2-dloop-self-speculative-decode.png)) | `65`, `70` | `critical` `StreamL2PinGuard` RAII 피닝 → `alt` 신뢰도 게이트 통과 vs 거절 `rewind_layer_sequence` | ✅ |
+| **64** | L5 `synop-serve` | **Continuous Depth Batching (`CDB`), ACT/Engram 압축 & Parallel `LoopFold` 대각 웨이브프론트** ([puml](diagrams/05-sequence/puml/64-continuous-depth-batching-and-parallel-loop-folding.puml) · [png](diagrams/05-sequence/rendered/64-continuous-depth-batching-and-parallel-loop-folding.png)) | `70` | `alt` ACT/Engram 조기 정지 슬롯 압축 → `LoopFold` 대각선 웨이브프론트 배치 실행 | ✅ |
+| **65** | L3 `synop-nn` | **`Intern-S2-Mobius` 지식-추론 분리 (`SharedMemoryFfnPool` & 간접 역방향 잔차)** ([puml](diagrams/05-sequence/puml/65-intern-s2-mobius-shared-memory-ffn-and-indirect-backward-residual.puml) · [png](diagrams/05-sequence/rendered/65-intern-s2-mobius-shared-memory-ffn-and-indirect-backward-residual.png)) | `67` | $M$ 어텐션 리즈너 → 전역 `SharedMemoryFfnPool` 공유 조회 → `MobiusBackwardResidual` 간접 결합 | ✅ |
+| **66** | L3 · L5 | **`Looped-DiT` Dual-Loop Carry, Seamless Cycle Shift & L5 `TeaCache`/`TaylorSeer` 스텝 스킵** ([puml](diagrams/05-sequence/puml/66-looped-dit-dual-loop-carry-and-taylorseer-teacache-skip.puml) · [png](diagrams/05-sequence/rendered/66-looped-dit-dual-loop-carry-and-taylorseer-teacache-skip.png)) | `68` | `DualLoopStateCarry` + `LatentCycleShiftSchedule` → `alt` `TeaCache`/`TaylorSeer` 외삽 스킵 vs 풀 스텝 | ✅ |
+| **67** | L3 · L5 | **`InternVL3.5 ViR` 적응 라우팅, `InternVideo 2.5/3 HiCo` 압축 & `DvD` 비동기 비전-프리필** ([puml](diagrams/05-sequence/puml/67-internvl35-vir-dvd-prefill-and-internvideo-hico-compression.puml) · [png](diagrams/05-sequence/rendered/67-internvl35-vir-dvd-prefill-and-internvideo-hico-compression.png)) | `69`, `71` | `ViR` 패치 해상도 라우팅 + `HiCo` 시공간 압축 → `alt` `DvD` 비동기 비전 인코드 티켓 프리필 중첩 | ✅ |
+| **68** | L1 · L3 · L5 | **통합 스트리밍/오프라인 ASR (라이브 모드 전환, `Moonshine v2 Ergodic`, `Parakeet-TDT` & `Moshi` CoW 바지인)** ([puml](diagrams/05-sequence/puml/68-streaming-tdt-ergodic-asr-mode-switch-and-cow-barge-in.puml) · [png](diagrams/05-sequence/rendered/68-streaming-tdt-ergodic-asr-mode-switch-and-cow-barge-in.png)) | `66`, `69`, `71` | `critical` $O(W)$ 에르고딕 링 갱신 → `TDT` 듀레이션 스킵 → `alt` 사용자 바지인 감지 시 CoW 즉시 롤백 | ✅ |
+| **69** | L1 · L5 · L6 | **비디오 생성 & 월드모델 (`FramePack` $O(1)$ KV, `Radial`/`SVG2`/`Sage` 어텐션, `Self-Forcing` & `CausVid`)** ([puml](diagrams/05-sequence/puml/69-video-radial-svg2-framepack-rolling-kv-and-causvid-rollout.puml) · [png](diagrams/05-sequence/rendered/69-video-radial-svg2-framepack-rolling-kv-and-causvid-rollout.png)) | `66`, `71`, `72` | `FramePack` $O(1)$ 롤링 압축 → `alt` `Radial`/`SVG2`/`Sage` 어텐션 분기 → `Self-Forcing`/`CausVid` 증류 | ✅ |
+| **70** | L1 · L3 · L5 · L6 | **피지컬 AI 200Hz 듀얼 시스템 RTC 접두 인페인팅, `FAST` 코덱 & L6 `FQL`/`ReinFlow` 갱신** ([puml](diagrams/05-sequence/puml/70-async-dual-system-200hz-rtc-prefix-inpaint-and-fql-reinflow-update.puml) · [png](diagrams/05-sequence/rendered/70-async-dual-system-200hz-rtc-prefix-inpaint-and-fql-reinflow-update.png)) | `66`, `71`, `72` | `par` 저속 S2 VLM 계획 ∥ 200Hz S1 RTC 접두 인페인팅 → `alt` `NaN`/한계 초과 E-Stop vs 안전 액추에이션 + `FQL`/`ReinFlow` | ✅ |
 
 ---
 

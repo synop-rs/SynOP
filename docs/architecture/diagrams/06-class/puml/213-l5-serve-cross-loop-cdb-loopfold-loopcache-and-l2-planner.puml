@@ -1,0 +1,170 @@
+@startuml
+title SynOP Class 213 — crates/synop-serve/src/exec/{cross_loop,composable_kv/spec}.rs (Looped L2 Residency, Cross-Loop Batching, CDB, LoopFold, LoopCache & Roofline Estimator)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/exec/{cross_loop,composable_kv/spec}.rs — Hardware-Aware Looped Transformer TPS Acceleration (#![forbid(unsafe_code)])" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): L2 Residency Planner + Hardware/Plan Specs + RecurrentKvCacheMode
+  class LoopedL2ResidencyPlanner <<rust, unit struct, Deterministic L2 SRAM Planner>> #CCFBF1;line:0D9488 {
+    .. Classifies whole-block L2, 1-2 layer micro-loop L2, or HBM-bound fallback ..
+    --
+    +{static} plan(hw: &GpuL2HardwareProfile,\n    ws: &LoopedWorkingSetSpec): ServeResult<LoopedL2Plan>
+  }
+
+  class "GpuL2HardwareProfile / LoopedWorkingSetSpec / LoopedL2Plan" as L2Specs <<rust, structs + enum, L2 Residency Contracts>> #DBEAFE;line:2563EB {
+    .. GpuL2HardwareProfile (h100_sxm | rtx_4090 | rtx_5090 | rtx_a6000_ada | blackwell_b200) ..
+    +l2_bytes, max_persisting_l2_bytes, max_window_bytes: usize
+    +hbm_bandwidth_gbps, l2_bandwidth_gbps: f64
+    +{static} from_hal_capabilities(caps: &L2CacheCapabilities, hbm, l2): Option<Self>
+    +safe_persisting_l2_budget(&self): usize  [min(max_persist, 90% L2)]
+    .. LoopedWorkingSetSpec & LoopedExecutionStrategy ..
+    +core_layers, active_experts_per_loop, max_loops: usize | +bits_per_weight: f64
+    +strategy: L2PinnedWholeBlock | L2PinnedMicroLoop | HbmBoundCrossLoopAndSelfSpec
+    .. LoopedL2Plan ..
+    +try_pin_buffer<'a>(&self, ctx: &'a ComputeContext,\n    buffer: &dyn DeviceBuffer): Option<StreamL2PinGuard<'a>>
+  }
+
+  enum RecurrentKvCacheMode <<rust, enum, Copy + Default + Hash, composable_kv/spec.rs>> #F3E8FF;line:7C3AED {
+    PerLoop  [#[default] O(K) independent KV slots per loop]
+    LastLoop  [1 shared KV slot overwritten per loop; 1-loop VRAM]
+    --
+    +{static} from_str_name(name: &str): ServeResult<Self>
+    +const as_str(self): &'static str
+    +const effective_loop_slots(self, max_loops: usize): usize
+  }
+
+  ' Row 2 (3): CrossLoopBatchScheduler + ContinuousDepthBatcher + DynamicHaltingCompactor
+  class CrossLoopBatchScheduler <<rust, struct, Unified Multi-Loop GEMM Wave Scheduler>> #CCFBF1;line:0D9488 {
+    -compactor: DynamicHaltingCompactor
+    -slots: Vec<TrackedSlot>
+    -waves_executed: usize
+    -total_naive_hbm_weight_reads, total_actual_hbm_weight_reads: usize
+    -halted_by_act_total, halted_by_budget_total, skipped_by_engram_total: usize
+    --
+    +{static} new(halting_threshold: f32, engram_skip_threshold: f32): ServeResult<Self>
+    +enqueue_token(&mut self, seq_id: u64, token_pos: u32, min_loops: usize,\n    target_loops: usize, engram_confidence: Option<f32>): ServeResult<usize>
+    +enqueue_token_at_loop(&mut self, ..., initial_loop: usize, ...): ServeResult<usize>
+    +next_cross_loop_wave(&self): Option<CrossLoopWave>
+    +step_wave_and_compact(&mut self, wave_slot_ids: &[usize],\n    step_halt_probs: &[f32]): ServeResult<CrossLoopCompactionReport>
+    +take_completed_slots(&mut self): Vec<CrossLoopTokenSlot>
+    +active_slots(&self): Vec<CrossLoopTokenSlot>
+    +telemetry_summary(&self): CrossLoopSchedulerStats
+  }
+
+  class ContinuousDepthBatcher <<rust, struct, Loop-Step Granularity Zero-Bubble Refill>> #CCFBF1;line:0D9488 {
+    -max_active_slots: usize
+    -compactor: DynamicHaltingCompactor
+    -active: Vec<ActiveCdbEntry>
+    -waiting_queue: VecDeque<PendingDepthToken>
+    -next_slot_id, total_loop_steps, total_active_slot_steps: usize
+    -completed_tokens, refills_performed, bubbles_avoided: usize
+    -total_naive_hbm_reads, total_actual_hbm_reads: usize
+    --
+    +{static} new(max_active_slots: usize, halting_threshold: f32,\n    engram_skip_threshold: f32): ServeResult<Self>
+    +submit_token(&mut self, token: PendingDepthToken): ServeResult<bool>
+    +peek_next_wave(&self): Option<CrossLoopWave>
+    +step_cdb_wave(&mut self, step_halt_probs: &[f32]): ServeResult<CdbStepReport>
+    +  [compacts halted slots & immediately refills from waiting_queue at loop=0]
+    +is_idle(&self): bool | +active_slots(&self): Vec<CrossLoopTokenSlot>
+    +stats(&self): CdbStats
+  }
+
+  class "DynamicHaltingCompactor / HaltDecision" as Compactor <<rust, struct + enum, ACT & Engram Bypass Engine>> #FEF9C3;line:CA8A04 {
+    -halting_threshold: f32  [(0, 1]]
+    -engram_skip_threshold: f32  [(0, 1]]
+    .. HaltDecision: Continue | HaltedByAct | HaltedByBudget | SkippedByEngram ..
+    --
+    +{static} new(halting_threshold: f32, engram_skip_threshold: f32): ServeResult<Self>
+    +should_engram_bypass(&self, engram_confidence: Option<f32>): ServeResult<bool>
+    +evaluate_slot_step(&self, slot: &mut CrossLoopTokenSlot,\n    step_halt_prob: f32): ServeResult<HaltDecision>
+    +{static} compact_active_slot_ids(slots: &[CrossLoopTokenSlot]): Vec<usize>
+  }
+
+  ' Row 3 (3): LoopFoldPlanner | LoopCacheCycleBatcher | LoopedTpsRooflineEstimator
+  class LoopFoldPlanner <<rust, unit struct, Causal Diagonal Wavefront Folding>> #E0E7FF;line:4F46E5 {
+    .. Emits LoopFoldSchedule { total_tokens, num_loops, naive_sequential_stages (T*K), ..
+    ..   folded_stages (T+K-1), stage_reduction_factor, waves: Vec<LoopFoldWave> } ..
+    .. LoopFoldSchedule::verify_causal_ordering(&self): ServeResult<()> ..
+    --
+    +{static} plan(num_tokens: usize, num_loops: usize,\n    max_fold_width: Option<usize>): ServeResult<LoopFoldSchedule>
+    +  [groups independent (token_idx, loop_idx) pairs along diagonal t + k == d]
+  }
+
+  class LoopCacheCycleBatcher <<rust, struct, Draft + Verify Co-Cycling KV Batcher>> #CCFBF1;line:0D9488 {
+    -cycle_period: usize  [1 for LastLoop, K for PerLoop, or modular]
+    -pending: Vec<LoopCacheTokenRole>  [Draft{seq,pos,loop} | Verify{seq,pos,loop}]
+    --
+    +{static} new(cycle_period: usize): ServeResult<Self>
+    +{static} from_recurrent_kv_mode(mode: RecurrentKvCacheMode,\n    max_loops: usize): ServeResult<Self>
+    +const cycle_period(&self): usize
+    +{static} nearest_matching_cycle(loop_idx: usize, cycle_period: usize): ServeResult<usize>
+    +push(&mut self, item: LoopCacheTokenRole) | +push_all<I>(&mut self, items: I)
+    +pending_len(&self): usize
+    +build_aligned_batches(&self): Vec<LoopCacheAlignedBatch>
+    +drain_aligned_batches(&mut self): Vec<LoopCacheAlignedBatch>
+  }
+
+  class LoopedTpsRooflineEstimator <<rust, unit struct, Closed-Form 4-Pillar Roofline Model>> #E0E7FF;line:4F46E5 {
+    .. Input: LoopedRooflineInput { hw, ws, batch_size, mean_effective_loops, ..
+    ..   self_spec_{draft_loops,verify_len,expected_accepted}, latent_cot_token_reduction } ..
+    .. Output: LoopedRooflineReport { naive/optimized_hbm_bytes_per_tok, ..
+    ..   hbm_traffic_speedup, estimated_decode_tps, time_to_solution_speedup, l2_plan } ..
+    --
+    +{static} estimate(input: &LoopedRooflineInput): ServeResult<LoopedRooflineReport>
+  }
+}
+
+class "L0 HAL CUDA L2 Persistence Pinning (207)\n207::L2CacheCapabilities | 207::L2AccessPolicyWindow::persisting()\n207::StreamL2PinGuard<'a>::pin() | HardwareDevice::set_persisting_l2_cache_size()" as EXT_HAL_207 <<external, synop-hal 207>> #F8FAFC;line:64748B
+class "L5 Core Serving Errors & Scheduler\nServeResult<T> | ServeError::InvalidConfig\nComputeContext::{device, stream}" as EXT_SERVE_CORE <<external, synop-serve::core + synop-compute>> #F8FAFC;line:64748B
+
+' Grid Locks & Clean Non-Crossing Collaborations (Zero Top-Arc in Smetana)
+LoopedL2ResidencyPlanner .right.> L2Specs : "produces\nLoopedL2Plan"
+L2Specs -[hidden]right-> RecurrentKvCacheMode
+
+CrossLoopBatchScheduler *-right- Compactor : "compactor"
+Compactor -right-* ContinuousDepthBatcher : "compactor"
+
+LoopFoldPlanner -[hidden]right-> LoopCacheCycleBatcher
+LoopCacheCycleBatcher -[hidden]right-> LoopedTpsRooflineEstimator
+
+LoopedL2ResidencyPlanner -[hidden]down-> CrossLoopBatchScheduler
+L2Specs -[hidden]down-> Compactor
+RecurrentKvCacheMode -[hidden]down-> ContinuousDepthBatcher
+
+CrossLoopBatchScheduler -[hidden]down-> LoopFoldPlanner
+Compactor -[hidden]down-> LoopCacheCycleBatcher
+ContinuousDepthBatcher -[hidden]down-> LoopedTpsRooflineEstimator
+
+LoopCacheCycleBatcher .up.> RecurrentKvCacheMode : "from_recurrent_kv_mode()\nsets cycle_period"
+LoopedTpsRooflineEstimator .up.> LoopedL2ResidencyPlanner : "invokes plan()\nfor L2 hit ratio"
+
+' External Anchors
+LoopFoldPlanner -[hidden]down-> EXT_HAL_207
+LoopedTpsRooflineEstimator -[hidden]down-> EXT_SERVE_CORE
+EXT_HAL_207 -[hidden]right-> EXT_SERVE_CORE
+
+L2Specs ..> EXT_HAL_207 : "probes L2CacheCapabilities &\nacquires StreamL2PinGuard<'a>"
+CrossLoopBatchScheduler ..> EXT_SERVE_CORE : "returns ServeResult"
+
+legend bottom
+  **Class 213 Invariants (crates/synop-serve/src/exec/{cross_loop,composable_kv/spec}.rs — Looped Transformer TPS Acceleration)**
+  • **L2 Residency & Safe Pinning**: LoopedL2ResidencyPlanner enforces a 90% L2 headroom cap (min(max_persisting_l2_bytes, 0.9 * l2_bytes)) across whole-block pinning, 1-2 layer micro-loop pinning, and HBM-bound self-speculative fallback; LoopedL2Plan::try_pin_buffer bridges directly to 207::StreamL2PinGuard<'a>.
+  • **Zero-Bubble Cross-Loop & Continuous Depth Batching**: CrossLoopBatchScheduler and ContinuousDepthBatcher fuse tokens at heterogeneous loop indices into 1 shared-weight HBM GEMM wave, compact ACT-halted and Engram-bypassed slots, and immediately refill vacated slots at loop = 0.
+  • **Diagonal Folding & Cycle-Aligned KV Co-Execution**: LoopFoldPlanner compresses T * K sequential weight reads down to T + K - 1 causal wavefronts (proven by verify_causal_ordering); LoopCacheCycleBatcher aligns Draft + Verify passes by loop_idx % cycle_period derived from RecurrentKvCacheMode.
+endlegend
+
+@enduml

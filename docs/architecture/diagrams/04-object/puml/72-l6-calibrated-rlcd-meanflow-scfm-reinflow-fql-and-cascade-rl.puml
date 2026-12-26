@@ -1,0 +1,82 @@
+@startuml SynOP_Object_72_L6_Calibrated_Rlcd_MeanFlow_Scfm_ReinFlow_Fql_And_Cascade_Rl
+title SynOP Object 72 — L6 31-Trainer Taxonomy & Frontier Trainers (RLCD, MeanFlow, Shortcut/SCFM, ReinFlow, FQL & Cascade RL, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L6 synop_framework 31-Trainer Taxonomy & Calibrated Decision RL (RLCD)" #E0F2FE {
+  object "catalog_31 : L6 synop_framework (31 Composable Trainers, 0 External Crates)" as CAT #FFFFFF {
+    supervised_1 = SftTrainer
+    alignment_4 = DpoTrainer | RewardTrainer | DiffusionDpoTrainer | AudioLmDpoTrainer
+    distill_11 = Opd | DepthDistillation | Dmd | Scm | MeanFlow | ShortcutScfm | AudioLmOpd | OfflineStreamingConsistency | SelfForcingVideo | CausVidWorldDistill | Refl
+    rl_15 = Grpo | AgenticGrpo | Ppo | CascadeRlOrchestrator | FlowGrpo | VideoGrpo | AudioLmGrpo | EnvPpo | Sac | Dqn | Mappo | RoboticsChunkPpo | ReinFlow | FlowQlearning | Dreamer
+  }
+
+  object "rlcd_obj : L6 calibrated_decision::CalibratedDecisionObjective (RLCD)" as RLCD #FFFFFF {
+    rule = ProperScoringRule::{LogScore | BrierScore | SphericalScore | CalibratedHybrid{log/brier/sph/margin_w, margin}}
+    params = temperature: f64 | kl_coef: f64 (KL(p_theta || p_ref)) | ece_bins: usize | TreeListwiseMarginLoss
+    tree_step = tree_path_calibrated_step(edge_lp, ref_lp, candidate_paths, DecisionTarget::{Hard|Soft}) -> CalibratedDecisionStepOutput
+    l5_pair = L5 exec::decision::DecisionRuntime { CandidateSuffixTrie, DecisionPrimitive, TemperatureScaler, EscalationPolicy }
+  }
+
+  CAT --> RLCD : "strictly proper scoring\n& tree-factorized grads"
+  CAT -[hidden]right-> RLCD
+}
+
+package "L6 Flow-Map, Video World-Model & Elastic/ASR Distillation (crate::distill)" #DCFCE7 {
+  object "mean_scfm : L6 MeanFlowTrainer & ShortcutScfmTrainer" as MSCFM #FFFFFF {
+    meanflow = MeanFlowConfig { adaptive_p=1.0, adaptive_c=1e-3, jvp_clip_norm } | u_tgt = v_t - (t-r)*jvp_du_dt
+    mf_out = step_mean_flow() -> MeanFlowStepOutput { adaptive_weight, one_step_nfe_residual, d_u_pred }
+    scfm = ShortcutScfmConfig { sc_weight=1.0, fm_weight=0.25, cumulative_weight=0.1 } | s_tgt = 0.5*(s_1+s_2) + L_cum(4d^2)
+    scfm_out = step_shortcut() -> ShortcutScfmStepOutput { sc_loss, fm_loss, cumulative_loss, d_s_2d, d_s_base }
+  }
+
+  object "video_asr_dist : L6 CausVidWorldDistillTrainer, SelfForcingVideo & Depth/ASR" as VDIST #FFFFFF {
+    causvid = CausVidConfig { score_matching_weight, dmd_weight, normalize_dmd, action_guidance_weight, frame_weight_decay } -> step_world_distill()
+    self_forcing = SelfForcingVideoTrainer<G, S> { fake_score_lr, boundary_continuity_weight, grad_horizon_chunks } -> train_step()
+    elastic_asr = DepthDistillationTrainer (Ladder/TopTeacher) | OfflineStreamingConsistencyTrainer (OpdDivergenceKind)
+  }
+
+  MSCFM -[hidden]right-> VDIST
+}
+
+package "L6 Robotics Flow RL (ReinFlow & FQL) & Two-Stage Cascade RL (crate::rl)" #FEF9C3 {
+  object "robo_rl : L6 ReinFlowTrainer & FlowQlearningTrainer (crate::rl::trainers::robotics)" as ROBO #FFFFFF {
+    reinflow = ReinFlowConfig { clip_low/high, entropy_coef, kl_beta, KlEstimator::K3, min/max_log_sigma, use_dr_grpo }
+    rf_api = step_trajectory() / step_group(ReinFlowTrajectoryInput) -> ReinFlowStepOutput { d_mu, d_log_sigma }
+    fql = FlowQlearningConfig { gamma=0.99, alpha_distill=10.0, bc/critic/actor_weight } [Zero Flow ODE BPTT!]
+    fql_api = step_fql() / step_fql_batch(FqlStepInput) -> FqlStepOutput { bc_loss, critic_loss, actor_loss, d_v_pred, d_q_pred, d_a_1step }
+  }
+
+  object "cascade_rl : L6 CascadeRlOrchestrator (InternVL3.5 Two-Stage Cascade RL)" as CASC #DBEAFE {
+    stages = CascadeRlStage::{OfflinePreference(dpo_loss: Sigmoid|Ipo|Cdpo|SimPo) -> OnlineGrpo(grpo_loss_masked)}
+    policy = CascadeTransitionPolicy::{Either|Both} (min_offline_steps, max_offline_steps, target_margin, offline_kl_budget_fraction)
+    handoff = CascadeKlHandoff { offline_kl_spent, online_kl_budget_allocated, initial_online_kl_beta } (adaptive beta scaling)
+    telemetry = CascadeRlTelemetry { stage, remaining_total_kl_budget, active_online_kl_beta, mean_offline_margin, mean_online_reward }
+  }
+
+  ROBO -[hidden]right-> CASC
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+CAT --> MSCFM : "pure non-RL distillation\nunder crate::distill"
+RLCD --> VDIST : "shared CallbackChain &\nensure_finite_metrics"
+MSCFM --> ROBO : "flow-matching policies\nrefined via ReinFlow / FQL"
+VDIST --> CASC : "multimodal / VLM checkpoints\naligned via Cascade RL"
+
+' Compact Vertical Stacking (< 3600px Width)
+CAT -[hidden]down-> MSCFM
+RLCD -[hidden]down-> VDIST
+MSCFM -[hidden]down-> ROBO
+VDIST -[hidden]down-> CASC
+
+legend bottom
+  **Atomic Snapshot 72 Invariants (L6 synop-framework — 31 Trainers, Pure Rust, Zero External Crates, INV-5 Isolated)**
+  • **Strict Module Taxonomy (31 Trainers)**: Clean separation across **supervised** (1), **alignment** (4), **distill** (11 — including **MeanFlow**, **ShortcutScfm**, **CausVid**, **SelfForcing**, **DepthDistillation**, **OfflineStreamingConsistency**), and pure **rl** (15 — including **ReinFlow**, **FlowQlearning**, **CascadeRlOrchestrator**).
+  • **Exact Analytical Gradients & Calibrated RLCD**: **tree_path_calibrated_step** backpropagates exact **dL/dz_e** over prefix-free tries (root shared edges get exact **0.0**); **MeanFlow**, **Shortcut/SCFM**, **ReinFlow**, and **FQL** emit finite-difference-verified analytical gradients with zero ODE BPTT in **FQL**.
+  • **Explicit KL Budget Handoff in Cascade RL**: **CascadeRlOrchestrator** transfers remaining KL budget via **CascadeKlHandoff** from Stage 1 (**dpo_loss**) to Stage 2 (**grpo_loss_masked**) and dynamically tightens **active_online_kl_beta** as remaining budget drops below 50%.
+endlegend
+
+@enduml

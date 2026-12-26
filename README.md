@@ -28,7 +28,7 @@
 > - **Interactive Docs Portal**: `python3 scripts/build_docs.py --verify` → open [docs/site/index.html](docs/site/index.html) (with `Ctrl+K` search, 7-language tabs, and interactive 1,857-symbol C99 FFI / API Explorer; auto-deployed via [.github/workflows/docs.yml](.github/workflows/docs.yml))
 > - **Offline Single-File Handbook (PDF-Ready)**: [docs/dist/SynOP-Handbook.html](docs/dist/SynOP-Handbook.html)
 > - **AI-Readable Standard Files**: [llms.txt](llms.txt) · [llms-full.txt](llms-full.txt) · [synop-api-catalog.json](docs/dist/synop-api-catalog.json) · [synop-rag-chunks.jsonl](./docs/dist/synop-rag-chunks.jsonl)
-> - **Markdown Manual & Concept Guides**: [docs/README.md](docs/README.md) · [Calibrated Decisions & RLCD](docs/concepts/calibrated-decisions-and-rlcd.md) · [Looped Models & DLoop Acceleration](docs/concepts/looped-models-and-dloop-acceleration.md) · [Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](docs/concepts/multimodal-looped-diffusion-and-physical-ai.md)
+> - **Markdown Manual, Concept Guides & 6-Volume Research Encyclopedia**: [docs/README.md](docs/README.md) · [**Research Paper-to-Object Encyclopedia (311 Unique Papers · 6 Volumes · 2,044 Live Symbols)**](docs/concepts/papers-research-catalog.md) · [Calibrated Decisions & RLCD](docs/concepts/calibrated-decisions-and-rlcd.md) · [Looped Models & DLoop Acceleration](docs/concepts/looped-models-and-dloop-acceleration.md) · [Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](docs/concepts/multimodal-looped-diffusion-and-physical-ai.md)
 
 ---
 
@@ -229,6 +229,16 @@ SynOP verifies **7 consecutive NVIDIA GPU generations** plus continuous 3-OS CI 
 - [Concept — Looped Models & DLoop Acceleration](docs/concepts/looped-models-and-dloop-acceleration.md)
 - [Concept — Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](docs/concepts/multimodal-looped-diffusion-and-physical-ai.md)
 
+### 6-Volume Research Paper-to-Object Encyclopedia (`311` Unique Papers · `360` Volume Citations · `2,044` Verified Live Rust Symbols)
+
+- [**Master Catalog — Research Paper & Implementation Object Encyclopedia**](docs/concepts/papers-research-catalog.md) ([한국어 마스터 카탈로그](docs/i18n/ko/concepts/papers-research-catalog.md))
+  - [Vol. 1 — Attention, Sequence Mixing, Long-Context KV Compression & Sparse/Quantized Compute](docs/concepts/papers-attention-kv-and-sequence-mixing.md) (`66` papers)
+  - [Vol. 2 — Looped Transformers, Intern-S2-Mobius, Dory 2.0, Discrete Diffusion LMs & Self-Speculative Serving](docs/concepts/papers-looped-models-mobius-and-speculative.md) (`35` papers & specs)
+  - [Vol. 3 — Image Diffusion, Flow Matching, Video Generation, Vision/3D & Interactive World Models](docs/concepts/papers-diffusion-flow-video-and-world-models.md) (`65` papers)
+  - [Vol. 4 — Speech Recognition (ASR), Streaming Duplex Audio & Physical AI / Robotics VLA & WAM](docs/concepts/papers-speech-audio-and-physical-ai-vla.md) (`59` papers)
+  - [Vol. 5 — Universal RL (All 31 Live Trainers), Preference Alignment, Knowledge/Depth Distillation & RLCD](docs/concepts/papers-rl-alignment-distillation-and-rlcd.md) (`66` papers)
+  - [Vol. 6 — Core Numerics, Low-Bit Quantization, Autograd/JIT, Optimizers, Distributed FSDP2, Scientific/GNN/SNN & Diagnostics](docs/concepts/papers-numerics-quant-distributed-and-domains.md) (`69` papers)
+
 ### Per-Language Manuals & Runnable Examples (All 7 Zero-Dependency Host Languages)
 
 | Language | Zero-Dep Guarantee | Runnable Example(s) | Platform Manual (KO / EN) | Architecture Spec |
@@ -241,13 +251,16 @@ SynOP verifies **7 consecutive NVIDIA GPU generations** plus continuous 3-OS CI 
 | **Java 23 / Kotlin (KMP)** | 0 runtime JARs (Panama FFM) | [examples/java/SynopQuickstart.java](examples/java/SynopQuickstart.java) | [Java 23 / Kotlin (KO)](docs/i18n/ko/tutorials/platforms/java-and-kotlin.md) · [08 Interop (EN)](docs/guides/08-polyglot-interop-and-engines.md) | [12-java-kotlin-mobile-interop.md](docs/architecture/12-java-kotlin-mobile-interop.md) |
 | **Go 1.22+ (cgo)** | 0 external Go modules (`go.mod`) | [go/examples/quickstart/main.go](go/examples/quickstart/main.go) | [Go 1.22+ (KO)](docs/i18n/ko/tutorials/platforms/go.md) · [08 Interop (EN)](docs/guides/08-polyglot-interop-and-engines.md) | [13-go-cgo-interop.md](docs/architecture/13-go-cgo-interop.md) |
 
-### Formal UML Architecture Specs ([docs/architecture/README.md](docs/architecture/README.md))
+### Formal UML Architecture Specs ([docs/architecture/README.md](docs/architecture/README.md) — `409` `.puml` / `410` Rendered PNG Diagrams)
 
 - [00-constitution.md](docs/architecture/00-constitution.md) — Core invariants (`INV-1`..`INV-9`), ADRs (`ADR-001`..`ADR-019`), and CI gates (`GATE-01`..`GATE-10`)
 - [03-model-serve-translate.md](docs/architecture/03-model-serve-translate.md) — L4/L5 serving and FFI ABI
-- [05-deployment-architecture.md](docs/architecture/05-deployment-architecture.md) — Multi-hardware & multi-language deployment topologies (13 views)
-- [06-component-architecture.md](docs/architecture/06-component-architecture.md) — Component boundaries (22 views)
+- [05-deployment-architecture.md](docs/architecture/05-deployment-architecture.md) — Multi-hardware, Looped L2, 200Hz Robotics & Streaming ASR deployment topologies (16 views)
+- [06-component-architecture.md](docs/architecture/06-component-architecture.md) — Component boundaries across all 22 crates, 6 multimodal domains, 31 trainers & 7-language FFI (27 views)
 - [07-cross-platform-pal.md](docs/architecture/07-cross-platform-pal.md) — 13-row OS PAL firewall
+- [08-object-architecture.md](docs/architecture/08-object-architecture.md) — Atomic runtime instance snapshots (72 views)
+- [09-sequence-architecture.md](docs/architecture/09-sequence-architecture.md) — Atomic interaction protocols (70 views)
+- [10-class-architecture.md](docs/architecture/10-class-architecture.md) — Implementation-ready atomic source-module class blueprints (218 views · 2,000 concrete types)
 - [11-csharp-unity-interop.md](docs/architecture/11-csharp-unity-interop.md) — C# & Unity IL2CPP / UPM blueprint
 - [12-java-kotlin-mobile-interop.md](docs/architecture/12-java-kotlin-mobile-interop.md) — Java 23 Panama FFM, KMP, Android AAR & iOS `cinterop` blueprint
 - [13-go-cgo-interop.md](docs/architecture/13-go-cgo-interop.md) — Go 1.22+ cgo binding, TLS error pinning & `io.Closer` RAII blueprint

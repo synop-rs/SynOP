@@ -1,0 +1,72 @@
+@startuml SynOP_Sequence_65_Intern_S2_Mobius_Shared_Memory_Ffn_And_Indirect_Backward_Residual
+title SynOP Sequence 65 — L3 Intern-S2-Mobius Decoupled Reasoning (M Attention Reasoners, Global SharedMemoryFfnPool & Indirect Backward Residual, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L3 MobiusDecoupledBlock\n(num_loops, M Reasoners)" as MOB #F3E8FF
+participant "L3 MobiusAttentionReasoner\n(reasoners[0..M-1])" as RSN #DBEAFE
+participant "L3 SharedMemoryFfnPool\n(Arc<SwiGluExpertBank>)" as POOL #DCFCE7
+participant "L1 MoE Kernels\n(Permute / Grouped / Combine)" as MOE #FEF3C7
+participant "L3 MobiusBackwardResidual\n(Carrier Ring Bank)" as BWD #E2E8F0
+
+== Phase 1: Shallow Anchor Seeding & Independent Self-Attention Reasoning ==
+
+activate MOB
+MOB -> BWD : MobiusBackwardResidual::push_into_bank(&mut carriers, x.clone())\n[Pins Shallow Input Anchor x Permanently at Slot 0; ring_cursor = 1]
+activate BWD
+BWD --> MOB : carriers[0] = x_anchor (Preserved Across All Deeper Loops)
+deactivate BWD
+
+loop Outer Reasoning Cycle: loop_idx in 0..num_loops
+  loop Inner Reasoner Stage: r_idx in 0..M (Independent Attention Weights)
+    MOB -> RSN : reasoners[r_idx].forward_with_overlay(\nctx, &h, mask, position_ids, "reasoners.{r_idx}", overlay)
+    activate RSN
+    RSN -> RSN : RmsNorm(h) -> UniversalAttention (GQA, qk_norm)\n-> h_attn = add(ctx, &h, &attn)
+    RSN --> MOB : h = h_attn [B, S, D]
+    deactivate RSN
+
+== Phase 2: Globally Shared FFN Knowledge Repository Query (Zero Duplication) ==
+
+    MOB -> POOL : shared_memory.query_memory_with_overlay(\nctx, &h, "shared_memory", overlay)
+    activate POOL
+    POOL -> POOL : x_norm = norm(h_2d)\nlogits = router(x_norm) -> softmax_slice_f32 -> top_k select & re-normalize
+    POOL -> MOE : moe_topk_permute_fwd(ctx, &x_norm, &src_t)
+    activate MOE
+    MOE -> MOE : expert_bank.forward_grouped_with_overlay(ctx, &permuted, &group_ends)\n-> moe_unpermute_combine_fwd(ctx, &expert_out, &src_t, &w_t, n_tok)
+    MOE --> POOL : mem_out [B, S, D]
+    deactivate MOE
+    POOL --> MOB : (mem_out, selected_expert_ids [n_tok * top_k])
+    deactivate POOL
+
+    MOB -> MOB : h = add(ctx, &h, &mem_out)\nexpert_routing_history.push(selected_expert_ids)
+
+== Phase 3: Gated Indirect Backward Residual Fusion & Carrier Ring Update ==
+
+    MOB -> BWD : backward_residual.fuse_with_carriers(\nctx, &h, &carriers, "backward_residual", overlay)
+    activate BWD
+    BWD -> BWD : q = query_proj(h_2d)\nscores_i = sum_dim(q * carrier_norm(c_i)) / sqrt(D) -> softmax -> carrier_mix
+    BWD -> BWD : proj = carrier_proj(carrier_mix)\ngate_bwd = sigmoid(bwd_gate_proj([h_2d; carrier_mix]))\nh_out = h_2d + gate_bwd * proj
+    BWD -> BWD : push_into_bank(h_out.clone())\n[Rotates Deep Slots 1..capacity-1 via ring_cursor; Slot 0 Untouched!]
+    BWD --> MOB : h = h_out [B, S, D]
+    deactivate BWD
+  end
+  MOB -> MOB : loop_states.push(h.clone())
+end
+
+MOB --> MOB : Return MobiusReasoningOutput {\nhidden, loop_states, expert_routing_history, carrier_snapshots }
+deactivate MOB
+
+legend bottom
+  **Sequence 65 Invariants (L3 synop-nn::looped_diffusion_mobius — Intern-S2-Mobius Knowledge-Reasoning Decoupling)**
+  • **Knowledge-Reasoning Separation**: **M** independent **MobiusAttentionReasoner** stages maintain specialized self-attention parameters while querying ONE **Arc<SharedMemoryFfnPool>** (**0B** duplicate SwiGLU expert weights across reasoners or peer blocks via **with_shared_memory()**).
+  • **Device-Resident Top-k Memory Access**: **SharedMemoryFfnPool** routes via **L1 moe_topk_permute_fwd** -> **SwiGluExpertBank::forward_grouped_with_overlay** -> **moe_unpermute_combine_fwd** and logs **expert_routing_history** / **expert_load_histogram()**.
+  • **Shallow-Anchored Indirect Backward Residual**: **MobiusBackwardResidual** retains shallow anchor **x** at **slot 0** and fuses attended shallow+deep carriers via bounded sigmoid gating **h + sigmoid(W_g[h; mix]) * W_p(mix)** with full **ParamOverlay** compatibility.
+endlegend
+
+@enduml

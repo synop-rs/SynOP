@@ -1,0 +1,193 @@
+@startuml
+title SynOP Class 212 — crates/synop-vision/src/multimodal_routers.rs & crates/synop-audio/src/streaming_tdt.rs (ViR, HiCo, V-JEPA 2-AC, Parakeet-TDT, Moonshine v2 Ergodic & Moshi DSM)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-vision/src/multimodal_routers.rs — L3 Vision/Video Adaptive Routers & 3D World Predictor" #EFF6FF;line:1D4ED8 {
+
+  class VisualResolutionRouter <<rust, struct, impl Module, InternVL3.5 ViR>> #CCFBF1;line:0D9488 {
+    +d_model: usize | +merge_stride: usize  [>= 2; default 2]
+    +high_res_ratio: f32  [in [0, 1]]
+    +variance_weight: f32  [>= 0; default 1.0]
+    +router_gate: Linear  [d_model -> 1]
+    --
+    +{static} new(ctx: &ComputeContext, d_model: usize,\n    high_res_ratio: f32, rng: &mut SplitMix64): ComputeResult<Self>
+    +{static} new_with_config(ctx: &ComputeContext, d_model: usize,\n    merge_stride: usize, high_res_ratio: f32,\n    variance_weight: f32, rng: &mut SplitMix64): ComputeResult<Self>
+    +forward_route(&self, ctx: &ComputeContext,\n    patch_grid: &DenseTensor): ComputeResult<VisualRoutingOutput>
+    +  (input [B,H,W,D] -> top-k_high groups 1x, rest 1 mean token)
+  }
+
+  class VisualRoutingOutput <<rust, struct, ViR Routed Output>> #DBEAFE;line:2563EB {
+    +tokens: DenseTensor  (shape [B, S_routed, D])
+    +group_high_res_flags: Vec<bool>  (len B * G_h * G_w)
+    +raw_token_count: usize  (H * W)
+    +routed_token_count: usize  (S_routed)
+    +compression_ratio: f32  (raw / routed)
+  }
+
+  class HierarchicalVideoCompressor <<rust, struct, impl Module, InternVideo 2.5/3 HiCo>> #CCFBF1;line:0D9488 {
+    +d_model: usize
+    +temporal_keyframe_stride: usize
+    +keyframe_spatial_stride: usize
+    +temporal_stride: usize | +spatial_stride: usize
+    +keyframe_tier_emb: DenseTensor  (shape [d_model])
+    +context_tier_emb: DenseTensor  (shape [d_model])
+    +out_norm: RmsNorm | +out_proj: Linear
+    --
+    +{static} new(ctx, d_model, temporal_keyframe_stride,\n    temporal_stride, spatial_stride, rng): ComputeResult<Self>
+    +{static} new_with_keyframe_stride(...): ComputeResult<Self>
+    +forward_compress(&self, ctx: &ComputeContext,\n    video_grid: &DenseTensor): ComputeResult<(DenseTensor, HiCoCompressionStats)>
+    +  [5D [B,T,H,W,D] -> [B, S_compressed, D] + tier emb + RmsNorm residual]
+  }
+
+  class HiCoCompressionStats <<rust, struct, Copy + PartialEq>> #DBEAFE;line:2563EB {
+    +raw_tokens: usize  [T * H * W]
+    +compressed_tokens: usize  [S_compressed]
+    +keyframe_tokens: usize
+    +non_keyframe_tokens: usize
+    +keyframe_count: usize
+    +compression_ratio: f32
+  }
+
+  class Vjepa3dPredictorBlock <<rust, struct, impl Module, Meta V-JEPA 2 / V-JEPA 2-AC>> #CCFBF1;line:0D9488 {
+    +d_model: usize | +action_dim: usize
+    +num_heads: usize | +d_ff: usize
+    +rope_theta: f32 | +causal: bool
+    +action_proj: Linear | +action_gate: Linear  [action -> SiLU -> gate]
+    +norm1: RmsNorm | +q_proj, k_proj, v_proj, o_proj: Linear
+    +norm2: RmsNorm | +gate_proj, up_proj, down_proj: Linear
+    --
+    +{static} new(ctx, d_model, action_dim, num_heads, d_ff, rng): ComputeResult<Self>
+    +{static} new_with_config(ctx, d_model, action_dim, num_heads,\n    d_ff, rope_theta, causal, rng): ComputeResult<Self>
+    +forward_predict(&self, ctx, context_latent, action): ComputeResult<DenseTensor>
+    +forward_predict_at_step(&self, ctx, context_latent, action,\n    step_offset: usize, grid_hw: Option<(usize, usize)>): ComputeResult<DenseTensor>
+    +forward_predict_with_overlay(...): ComputeResult<DenseTensor>
+    +rollout_latent_plan(&self, ctx, init_latent,\n    action_seq: &DenseTensor): ComputeResult<Vec<DenseTensor>>
+    +mpc_goal_l1_energy(&self, ctx, init_latent, goal_latent,\n    action_seq: &DenseTensor): ComputeResult<f32>
+  }
+}
+
+package "crates/synop-audio/src/streaming_tdt.rs — L3 Streaming Speech & Full-Duplex Audio Primitives" #F0FDF4;line:15803D {
+
+  class TdtTransducerHead <<rust, struct, impl Module, NVIDIA Parakeet-TDT>> #CCFBF1;line:0D9488 {
+    +enc_dim: usize | +pred_dim: usize | +joint_dim: usize
+    +vocab_size: usize | +num_durations: usize
+    +enc_proj: Linear | +pred_proj: Linear
+    +token_proj: Linear | +duration_proj: Linear
+    +init_pred_state: DenseTensor  (shape [1, 1, D_pred])
+    --
+    +{static} new(ctx, enc_dim, pred_dim, joint_dim,\n    vocab_size, num_durations, rng): ComputeResult<Self>
+    +forward_joint(&self, ctx, enc_out, pred_out)\n    : ComputeResult<(DenseTensor, DenseTensor)>
+    +compute_loss(&self, ctx, enc_out, pred_out, targets,\n    input_lengths, durations, blank_id): ComputeResult<f32>
+    +greedy_decode_utterance(&self, ctx, enc_frame_out,\n    durations, blank_id, max_symbols_per_step)\n    : ComputeResult<(Vec<u32>, Vec<usize>, usize)>
+    +greedy_decode_with_pred_state(...): ComputeResult<(Vec<u32>, Vec<usize>, usize)>
+  }
+
+  class ErgodicSlidingWindowEncoder <<rust, struct, impl Module, Moonshine v2 Bounded KV>> #CCFBF1;line:0D9488 {
+    +d_model: usize | +num_heads: usize | +d_ff: usize
+    +window_size: usize | +rope_theta: f32
+    +norm1: RmsNorm | +q_proj, k_proj, v_proj, o_proj: Linear
+    +norm2: RmsNorm | +gate_proj, up_proj, down_proj: Linear
+    --
+    +{static} new(ctx, d_model, num_heads, d_ff,\n    window_size, rng): ComputeResult<Self>
+    +{static} new_with_rope_theta(...): ComputeResult<Self>
+    +forward_streaming_chunk(&self, ctx, chunk: &DenseTensor,\n    state: &mut ErgodicEncoderState): ComputeResult<DenseTensor>
+    +forward_full_causal(&self, ctx, full: &DenseTensor): ComputeResult<DenseTensor>
+  }
+
+  class ErgodicEncoderState <<rust, struct, Clone + Default + PartialEq, O(W * D) Ring>> #DBEAFE;line:2563EB {
+    +k_ring: Vec<f32>  [<= window_size * d_model]
+    +v_ring: Vec<f32>  [<= window_size * d_model]
+    +frames_seen: usize
+    --
+    +{static} new(): Self
+    +cached_frames(&self, d_model: usize): usize
+  }
+
+  class DelayedStreamsCodecAdapter <<rust, struct, Copy + Eq, Moshi / Kyutai STT DSM>> #FEF9C3;line:CA8A04 {
+    +num_codebooks: usize  [>= 1]
+    +text_delay_frames: usize
+    +acoustic_delay_frames: usize  [codebooks 1..K skew]
+    +text_pad_id: u32 | +audio_pad_id: u32
+    --
+    +{static} new(num_codebooks, text_delay_frames, text_pad_id, audio_pad_id): ComputeResult<Self>
+    +{static} new_with_acoustic_delay(...): ComputeResult<Self>
+    +max_delay(&self): usize
+    +align_streams(&self, audio_tokens: &[u32], text_tokens: &[u32]): ComputeResult<AlignedDuplexStreams>
+    +extract_streams(&self, aligned: &AlignedDuplexStreams): ComputeResult<(Vec<u32>, Vec<u32>)>
+    +extract_from_slices(&self, aligned_audio: &[u32], aligned_text: &[u32]): ComputeResult<(Vec<u32>, Vec<u32>)>
+    +align_tensors(&self, ctx, audio_tokens, text_tokens): ComputeResult<(DenseTensor, DenseTensor)>
+    +extract_tensors(&self, ctx, aligned_audio, aligned_text): ComputeResult<(DenseTensor, DenseTensor)>
+    +pack_joint_frame_tokens(&self, aligned: &AlignedDuplexStreams): ComputeResult<Vec<u32>>
+    +unpack_joint_frame_tokens(&self, packed: &[u32]): ComputeResult<(Vec<u32>, Vec<u32>)>
+  }
+
+  class AlignedDuplexStreams <<rust, struct, Clone + Eq, Lossless Duplex Bundle>> #DBEAFE;line:2563EB {
+    +audio_tokens: Vec<u32>  (shape [aligned_frames, num_codebooks])
+    +text_tokens: Vec<u32>  (shape [aligned_frames])
+    +original_frames: usize  [T]
+    +aligned_frames: usize  [T + max_delay]
+    +num_codebooks: usize
+    +text_delay_frames: usize
+    +acoustic_delay_frames: usize
+  }
+}
+
+class "L1 Compute Frontier & RoPE Kernels (208)\n208::tdt_transducer_forward_loss | 208::tdt_greedy_decode\npartial_mrope (3D-RoPE T/H/W) | rope (1D) | sdpa | swiglu" as EXT_L1_208 <<external, synop-compute 208>> #F8FAFC;line:64748B
+class "L3 Base Layers & L5 Multimodal Runtime (215)\nsynop-nn::{Linear, RmsNorm, Module, ParamOverlay}\n215::DecoupledVisionPrefillPipeline (ViR) & 215::UnifiedAsrStreamController (TDT/Ergodic)" as EXT_L3_L5 <<external, synop-nn + synop-serve 215>> #F8FAFC;line:64748B
+
+' Grid Locks inside Vision package
+VisualResolutionRouter -[hidden]right-> HierarchicalVideoCompressor
+HierarchicalVideoCompressor -[hidden]right-> Vjepa3dPredictorBlock
+VisualRoutingOutput -[hidden]right-> HiCoCompressionStats
+VisualResolutionRouter -[hidden]down-> VisualRoutingOutput
+HierarchicalVideoCompressor -[hidden]down-> HiCoCompressionStats
+
+' Grid Locks inside Audio package
+TdtTransducerHead -[hidden]right-> ErgodicSlidingWindowEncoder
+ErgodicSlidingWindowEncoder -[hidden]right-> DelayedStreamsCodecAdapter
+ErgodicEncoderState -[hidden]right-> AlignedDuplexStreams
+ErgodicSlidingWindowEncoder -[hidden]down-> ErgodicEncoderState
+DelayedStreamsCodecAdapter -[hidden]down-> AlignedDuplexStreams
+
+' Stack Vision package above Audio package cleanly
+VisualRoutingOutput -[hidden]down-> TdtTransducerHead
+HiCoCompressionStats -[hidden]down-> ErgodicSlidingWindowEncoder
+
+' Internal Collaborations
+VisualResolutionRouter .down.> VisualRoutingOutput : "forward_route()"
+HierarchicalVideoCompressor .down.> HiCoCompressionStats : "forward_compress()"
+ErgodicSlidingWindowEncoder .down.> ErgodicEncoderState : "updates bounded\nO(W*D) KV ring"
+DelayedStreamsCodecAdapter .down.> AlignedDuplexStreams : "align_streams() /\nextract_streams()"
+
+' External Anchors
+ErgodicEncoderState -[hidden]down-> EXT_L1_208
+AlignedDuplexStreams -[hidden]down-> EXT_L3_L5
+EXT_L1_208 -[hidden]right-> EXT_L3_L5
+
+Vjepa3dPredictorBlock ..> EXT_L1_208 : "partial_mrope (3D-RoPE)\n+ sdpa + swiglu"
+TdtTransducerHead ..> EXT_L1_208 : "delegates NLL & decode\nto L1 TDT kernels"
+ErgodicSlidingWindowEncoder ..> EXT_L1_208 : "1D rope(prev_seen)\n+ swiglu"
+VisualResolutionRouter ..> EXT_L3_L5 : "feeds DvD\nVisionEncodeTicket"
+
+legend bottom
+  **Class 212 Invariants (crates/synop-vision/src/multimodal_routers.rs & crates/synop-audio/src/streaming_tdt.rs — 10 Multimodal L3 Types)**
+  • **Adaptive Vision & Video Compression**: VisualResolutionRouter (ViR) combines learned router_gate + local spatial variance to keep top-high_res_ratio groups at 1x resolution; HierarchicalVideoCompressor (HiCo) preserves keyframes while spatiotemporally pooling inter-keyframe clips with learned tier embeddings.
+  • **Action-Conditioned 3D World Model**: Vjepa3dPredictorBlock conditions spatiotemporal latents on continuous actions via action_proj -> SiLU -> action_gate, applies 3D-RoPE (partial_mrope), and supports autoregressive rollout_latent_plan + mpc_goal_l1_energy scoring.
+  • **Streaming & Full-Duplex Speech Parity**: TdtTransducerHead delegates directly to L1 tdt_transducer_forward_loss and tdt_greedy_decode; ErgodicSlidingWindowEncoder maintains strictly bounded O(window_size * d_model) KV ring parity with offline causal encoding; DelayedStreamsCodecAdapter provides bit-exact round-trip RVQ+text stream alignment.
+endlegend
+
+@enduml

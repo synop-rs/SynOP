@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-26T09:38:23Z",
+  "generated_utc": "2026-12-26T10:23:40Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
   "available_locales": [
@@ -24,7 +24,7 @@
     "translate_hf_families": 20,
     "translate_rewrite_ops": 58,
     "architecture_specs": 14,
-    "rendered_uml_diagrams": 372,
+    "rendered_uml_diagrams": 410,
     "docs_languages": 6,
     "host_languages": [
       "Rust",
@@ -48,7 +48,7 @@
       "go": 220
     },
     "dedicated_spec_pages": 321,
-    "concept_primers": 17,
+    "concept_primers": 24,
     "pod_schemas_extracted": 193
   },
   "crates": [
@@ -11865,12 +11865,12 @@
     },
     {
       "file": "05-deployment-architecture.md",
-      "title": "05. Deployment Architecture Specification (13-View Detailed UML Deployment Suite)",
+      "title": "05. Deployment Architecture Specification (16-View Detailed UML Deployment Suite)",
       "path": "docs/architecture/05-deployment-architecture.md"
     },
     {
       "file": "06-component-architecture.md",
-      "title": "06. Component Architecture Specification (22-View Detailed UML2 Component Suite)",
+      "title": "06. Component Architecture Specification (27-View Detailed UML2 Component Suite)",
       "path": "docs/architecture/06-component-architecture.md"
     },
     {
@@ -11880,17 +11880,17 @@
     },
     {
       "file": "08-object-architecture.md",
-      "title": "08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)",
+      "title": "08. Object Architecture Specification (72-View Atomic Runtime Instance Suite)",
       "path": "docs/architecture/08-object-architecture.md"
     },
     {
       "file": "09-sequence-architecture.md",
-      "title": "09. Sequence Architecture Specification (62-View Atomic Interaction Protocol Suite)",
+      "title": "09. Sequence Architecture Specification (70-View Atomic Interaction Protocol Suite)",
       "path": "docs/architecture/09-sequence-architecture.md"
     },
     {
       "file": "10-class-architecture.md",
-      "title": "10. Class Architecture Specification (10-Part \u00b7 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)",
+      "title": "10. Class Architecture Specification (11-Part \u00b7 218-View Implementation-Ready Rust/C99/7-Language Type Blueprint)",
       "path": "docs/architecture/10-class-architecture.md"
     },
     {

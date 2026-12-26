@@ -1,0 +1,159 @@
+@startuml
+title SynOP Class 211 — crates/synop-nn/src/speculative_draft.rs (DLoopSpeculativeDrafter, SpeculativeDrafter SPI, DraftProposal, Confidence Gate & Loop-Aware Loss)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/speculative_draft.rs — Pillar 5 Speculative Drafting SPI & NAVER AI Lab DLoop Wrapper (0 Extra Parameters)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Core SPI Traits & Data Contracts
+  interface SpeculativeDrafter <<rust, trait, Send + Sync, Dyn-Compatible L3/L5 SPI>> #FEF3C7;line:D97706 {
+    +drafter_name(&self): &'static str
+    +drafter_kind(&self): DrafterKind
+    +vocab_size(&self): usize
+    +d_model(&self): usize
+    +max_draft_tokens(&self): usize
+    +propose_draft(&self, ctx: &ComputeContext,\n    draft_ctx: &DraftContext,\n    scheduler: &dyn VerificationLengthScheduler,\n    prefix: &str, overlay: &dyn ParamOverlay)\n    : ComputeResult<DraftProposal>
+  }
+
+  class DraftProposal <<rust, struct, Clone, Per-Stage / Accumulated Draft Output>> #DBEAFE;line:2563EB {
+    +kind: DrafterKind  [MtpChain | DFlashBlockDiffusion | DSparkConfidence]
+    +draft_tokens: Vec<Vec<u32>>  (shape [B][K] proposed token IDs)
+    +draft_probs: Vec<Vec<f32>>  (shape [B][K] q(x_k) for lossless rejection)
+    +step_confidences: Vec<Vec<f32>>  (shape [B][K] calibrated c_k in [0, 1])
+    +drafter_forward_passes: usize  (1 for DFlash block diffusion)
+    +draft_logits: Option<DenseTensor>  (shape [B, K, V] for training/KL)
+    +final_hidden: Option<DenseTensor>  (shape [B, D] unverified h_tilde chained into DLoop)
+  }
+
+  class DraftContext <<rust, struct, Clone, Target Anchor Context>> #DBEAFE;line:2563EB {
+    +last_hidden: DenseTensor  (shape [B, D] anchor or chained h_tilde)
+    +anchor_tokens: Vec<u32>  (shape [B] last accepted or drafted tokens)
+    +target_layer_contexts: Vec<DenseTensor>  (shape [L_sel][B, S_ctx, D] preserved across stages)
+  }
+
+  ' Row 2 (3): Hero DLoop Wrapper, Config & Confidence Metric
+  class "DLoopSpeculativeDrafter<D: SpeculativeDrafter>" as DLoopDrafter <<rust, struct, Higher-Order Wrapper, impl SpeculativeDrafter, 0 Extra Weights>> #CCFBF1;line:0D9488 {
+    +inner: D  [wraps ANY MTP / DFlash / DSpark drafter]
+    +config: DLoopConfig
+    --
+    +{static} new(inner: D, config: DLoopConfig): ComputeResult<Self>
+    +propose_looped_draft(&self, ctx: &ComputeContext,\n    draft_ctx: &DraftContext,\n    scheduler: &dyn VerificationLengthScheduler,\n    prefix: &str, overlay: &dyn ParamOverlay)\n    : ComputeResult<DLoopLoopedProposal>
+    +run_loop_aware_training_rollout(&self, ctx: &ComputeContext,\n    initial_ctx: &DraftContext, target_sequences: &[Vec<u32>],\n    num_stages: usize, scheduler: &dyn VerificationLengthScheduler,\n    prefix: &str, overlay: &dyn ParamOverlay)\n    : ComputeResult<DLoopLoopAwareLossReport>
+    .. impl SpeculativeDrafter ..
+    +drafter_name(&self): &'static str = "dloop_speculative_drafter"
+    +max_draft_tokens(&self): usize  [config.max_total_draft_tokens]
+    +propose_draft(...): ComputeResult<DraftProposal>  [maps looped.proposal]
+  }
+
+  class DLoopConfig <<rust, struct, Clone + PartialEq + Default>> #DBEAFE;line:2563EB {
+    +max_draft_loops: usize  [default 4; >= 1]
+    +max_total_draft_tokens: usize  [default 32; >= 1]
+    +confidence_threshold: f32  [default -0.5 for SumLogProb]
+    +metric: DLoopConfidenceMetric  [default SumLogProb]
+    +loop_aware_stage_weights: Vec<f32>  [empty => uniform 1.0]
+    --
+    +validate(&self): ComputeResult<()>
+    +effective_stage_weights(&self, num_stages: usize): Vec<f32>
+  }
+
+  enum DLoopConfidenceMetric <<rust, enum, Copy + Eq + Hash + Default>> #F3E8FF;line:7C3AED {
+    SumLogProb  [#[default] sum_i ln(max(q_i, 1e-7)) <= 0]
+    MeanLogProb  [(1/K_s) * sum_i ln(max(q_i, 1e-7))]
+    ProductProb  [prod_i clamp(q_i, 0, 1) in [0, 1]]
+  }
+
+  ' Row 3 (3): Confidence & Loop-Aware Loss Free Functions, Looped Telemetry & Loss Report
+  class "DLoopConfidenceAndLossFns (speculative_draft.rs)" as DLoopFns <<rust, module, Pure Guarded f64-Accumulated Math>> #E0E7FF;line:4F46E5 {
+    +{static} dloop_stage_confidence(\n    probs: &[f32], metric: DLoopConfidenceMetric): ComputeResult<f32>
+    +  [rejects empty, non-finite, or negative probs; clamps eps = 1e-7]
+    --
+    +{static} compute_dloop_loop_aware_loss(\n    ctx: &ComputeContext,\n    stage_logits: &[&DenseTensor],\n    stage_targets: &[&[u32]],\n    stage_weights: &[f32]): ComputeResult<DLoopLoopAwareLossReport>
+    +  [exact f64 log-sum-exp CE over [B,K_s,V] or [N_s,V] per stage;\n   computes normalized weighted_total_loss & per_stage_mean_confidence]
+  }
+
+  class "DLoopLoopedProposal / DLoopStageRecord" as DLoopReport <<rust, struct, Multi-Stage Inference Telemetry>> #DBEAFE;line:2563EB {
+    .. DLoopLoopedProposal ..
+    +proposal: DraftProposal  [accumulated [B][sum K_s]]
+    +stages: Vec<DLoopStageRecord>
+    +stages_executed: usize  [>= 1]
+    +saved_target_verifies: usize  [stages_executed - 1]
+    +stopped_by_confidence_gate: bool
+    .. DLoopStageRecord (Copy + PartialEq) ..
+    +stage_index: usize | +tokens_proposed: usize
+    +confidence_score: f32  [batch-minimum synchronized c_s]
+    +continued_loop: bool
+  }
+
+  class DLoopLoopAwareLossReport <<rust, struct, Clone + PartialEq, Multi-Stage Training Telemetry>> #DBEAFE;line:2563EB {
+    +per_stage_ce_loss: Vec<f32>  [mean CE per stage 0..stages_trained]
+    +weighted_total_loss: f32  [(sum_s w_s * L_s) / (sum_s w_s)]
+    +per_stage_mean_confidence: Vec<f32>  [mean max_v softmax(z)_v]
+    +stages_trained: usize
+  }
+}
+
+class "VerificationLengthScheduler SPI (speculative_draft.rs)\nVerificationLengthScheduler: Send + Sync\nStaticVerificationScheduler { draft_len }\nHardwareAwareConfidenceScheduler { min_len, max_len, target_base_latency,\n  target_per_token_latency, draft_per_token_latency, survival_stop_threshold }" as EXT_SCHED <<external, synop-nn::speculative_draft>> #F8FAFC;line:64748B
+class "Concrete Inner SpeculativeDrafter Impls (speculative_draft.rs)\nMtpModuleChain (DeepSeek-V3 / Raon sequential MTP)\nDFlashBlockDiffusionDrafter (1-pass non-causal + Target Multi-Layer KV Inject)\nDSparkConfidenceDrafter (semi-AR gated RNN + calibrated confidence head)" as EXT_IMPLS <<external, synop-nn::speculative_draft>> #F8FAFC;line:64748B
+class "L1 Compute Kernels\ndlm_token_confidence_fwd | cat_dim | slice_dim\nblock_diffusion_attn_fwd | concat_last_dim_2d_fwd" as EXT_L1 <<external, synop-compute>> #F8FAFC;line:64748B
+
+' Grid Locks
+SpeculativeDrafter -[hidden]right-> DraftProposal
+DraftProposal -[hidden]right-> DraftContext
+
+DLoopDrafter -[hidden]right-> DLoopConfig
+DLoopConfig -[hidden]right-> DLoopConfidenceMetric
+
+DLoopFns -[hidden]right-> DLoopReport
+DLoopReport -[hidden]right-> DLoopLoopAwareLossReport
+
+SpeculativeDrafter -[hidden]down-> DLoopDrafter
+DraftProposal -[hidden]down-> DLoopConfig
+DraftContext -[hidden]down-> DLoopConfidenceMetric
+
+DLoopDrafter -[hidden]down-> DLoopFns
+DLoopConfig -[hidden]down-> DLoopReport
+DLoopConfidenceMetric -[hidden]down-> DLoopLoopAwareLossReport
+
+' Internal Collaborations
+SpeculativeDrafter .right.> DraftProposal : "returns"
+SpeculativeDrafter .right.> DraftContext : "reads anchor &\nKV contexts"
+DLoopDrafter .up.|> SpeculativeDrafter : "implements &\nwraps inner: D"
+DLoopDrafter *-right- DLoopConfig : "config"
+DLoopConfig *-right- DLoopConfidenceMetric : "metric"
+DLoopDrafter .down.> DLoopFns : "gates stages via dloop_stage_confidence\n& trains via compute_dloop_loop_aware_loss"
+DLoopDrafter .down.> DLoopReport : "returns from\npropose_looped_draft()"
+DLoopFns .right.> DLoopLoopAwareLossReport : "produces"
+DLoopReport *-up- DraftProposal : "accumulated\nproposal"
+
+' External Anchors
+DLoopFns -[hidden]down-> EXT_SCHED
+DLoopReport -[hidden]down-> EXT_IMPLS
+DLoopLoopAwareLossReport -[hidden]down-> EXT_L1
+EXT_SCHED -[hidden]right-> EXT_IMPLS
+EXT_IMPLS -[hidden]right-> EXT_L1
+
+DLoopDrafter ..> EXT_SCHED : "passes scheduler\nto inner stages"
+EXT_IMPLS .up.|> SpeculativeDrafter : "wrapped as D\nby DLoop"
+DLoopDrafter ..> EXT_L1 : "concat_logits_dim1\n& slice_dim"
+
+legend bottom
+  **Class 211 Invariants (crates/synop-nn/src/speculative_draft.rs — DLoop Looped Speculative Decoding & Confidence Gate)**
+  • **Zero-Extra-Parameter Higher-Order Composition**: DLoopSpeculativeDrafter<D: SpeculativeDrafter> wraps any MTP, DFlash, or DSpark drafter without adding parameters; each stage chains DraftProposal::final_hidden (h_tilde [B, D]) and last drafted tokens into cur_ctx while preserving verified target_layer_contexts.
+  • **Batch-Synchronized Confidence Gate**: Every stage computes min_b dloop_stage_confidence(probs_b, metric) across batch items and halts when min_conf < confidence_threshold, max_draft_loops is reached, max_total_draft_tokens is hit, or final_hidden is None — tracking saved_target_verifies = stages_executed - 1.
+  • **Loop-Aware Multi-Stage Training**: run_loop_aware_training_rollout bypasses inference early stopping to force self-hidden chaining across num_stages and evaluates exact f64 log-sum-exp cross-entropy + top-1 confidence via compute_dloop_loop_aware_loss.
+endlegend
+
+@enduml

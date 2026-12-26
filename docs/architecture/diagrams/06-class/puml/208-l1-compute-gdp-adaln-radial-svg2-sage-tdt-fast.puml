@@ -1,0 +1,132 @@
+@startuml
+title SynOP Class 208 — crates/synop-compute/src/{hybrid_ops,multimodal_frontier_ops}.rs (10 Layer 1 Primitives: Gated DeltaProduct, AdaLN-RMSNorm, Adaptive-Delta, Radial, SVG2, SageAttention, TDT & FAST DCT)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute — Layer 1 Model-Agnostic Hybrid Recurrence & Multimodal Frontier Compute Primitives (CPU + Fused CUDA NVRTC)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (2): Hybrid Linear-RNN / Looped-DiT Ops (hybrid_ops.rs) + Three-Way Backend Dispatcher
+  class "HybridOps (hybrid_ops.rs)" as HybridOps <<rust, module, 3 Public Fused F32 Ops, CPU + CUDA NVRTC>> #E0E7FF;line:4F46E5 {
+    .. Gated DeltaProduct (Householder-Product Linear RNN, prefill S>=1 & O(1) decode S==1) ..
+    +{static} gated_deltaproduct_recurrence(\n    ctx: &ComputeContext, q: &DenseTensor, k: &DenseTensor, v: &DenseTensor,\n    a: &DenseTensor, b: &DenseTensor, a_log: &DenseTensor, dt_bias: &DenseTensor,\n    allow_neg_eigval: bool, state: &mut DenseTensor): ComputeResult<DenseTensor>
+    +  [q:[B,S,H_k,D_k], k:[B,S,n_h,H_k,D_k], v:[B,S,n_h,H_v,D_v], state:[B,H_v,D_k,D_v] -> [B,S,H_v,D_v]]
+    .. Loop-Conditioned AdaLN-RMSNorm (Fused Norm + Affine Scale/Shift) ..
+    +{static} adaln_rmsnorm(\n    ctx: &ComputeContext, x: &DenseTensor, weight: &DenseTensor,\n    scale: &DenseTensor, shift: &DenseTensor, eps: f32): ComputeResult<DenseTensor>
+    +  [y = (x * rsqrt(mean(x^2,-1)+eps) * weight) * (1 + scale) + shift; broadcastable scale/shift]
+    .. Adaptive-Delta Gated State Update ..
+    +{static} adaptive_delta_state_update(\n    ctx: &ComputeContext, state: &DenseTensor, proposal: &DenseTensor,\n    gate_logits: &DenseTensor, base_alpha_raw: &DenseTensor): ComputeResult<DenseTensor>
+    +  [out = state + sigmoid(gate_logits) * softplus(base_alpha_raw) * (proposal - state)]
+  }
+
+  enum DomainDispatchMode <<rust, enum, Unified 3-Way Device Router, backend.rs>> #FEF3C7;line:D97706 {
+    NativeCuda  [launches fused NVRTC PTX kernels directly on GPU]
+    NativeCpu  [invokes SIMD/parallel Rust reference kernels on CPU]
+    HostBridged  [transparent D2H -> shared_cpu_bridge_ctx -> H2D fallback]
+    --
+    +{static} resolve_dispatch_mode(ctx: &ComputeContext): ComputeResult<DomainDispatchMode>
+  }
+
+  ' Row 2 (2): Sparse Video & Quantized Attention Frontier Ops (multimodal_frontier_ops.rs)
+  class "SparseAndQuantAttnOps (multimodal_frontier_ops.rs)" as SparseAttnOps <<rust, module, 3 Attention Frontier Ops, GQA H % H_kv == 0>> #CCFBF1;line:0D9488 {
+    .. Hierarchical O(N log N) Radial Spatiotemporal Sparse Attention ..
+    +{static} radial_spatiotemporal_attn(\n    ctx: &ComputeContext, q: &DenseTensor, k: &DenseTensor, v: &DenseTensor,\n    frames: usize, spatial_tokens: usize, base_band_width: usize,\n    causal_temporal: bool): ComputeResult<(DenseTensor, f32)>
+    +  [band(dt) = (base_band_width >> floor_log2(dt+1)).max(1); returns (out [B,H,N,D], active_density)]
+    .. Deterministic Semantic K-Means + Centroid-Routed Block-Sparse Attention (SVG2) ..
+    +{static} svg2_semantic_block_sparse_attn(\n    ctx: &ComputeContext, q: &DenseTensor, k: &DenseTensor, v: &DenseTensor,\n    num_clusters: usize, top_k_clusters: usize, kmeans_iters: usize,\n    causal: bool): ComputeResult<(DenseTensor, f32)>
+    +  [Lloyd k-means permute -> centroid top-k + self-cluster -> scatter-back; returns (out, density)]
+    .. Outlier-Smoothed Per-Block Symmetric INT8 Quantized Attention (SageAttention) ..
+    +{static} sage_smooth_quant_attn(\n    ctx: &ComputeContext, q: &DenseTensor, k: &DenseTensor, v: &DenseTensor,\n    block_size: usize, causal: bool): ComputeResult<DenseTensor>
+    +  [channel-mean K smoothing + per-block INT8 [-127,127] QK^T + online softmax + FP32 V]
+  }
+
+  class "TdtTransducerOps (multimodal_frontier_ops.rs)" as TdtOps <<rust, module, 2 Log-Space TDT Speech Ops, Exact Duration Skipping>> #DBEAFE;line:2563EB {
+    .. Exact Log-Space Token-and-Duration Transducer Forward NLL Loss ..
+    +{static} tdt_transducer_forward_loss(\n    ctx: &ComputeContext, token_logits: &DenseTensor, duration_logits: &DenseTensor,\n    targets: &[Vec<u32>], input_lengths: &[usize],\n    durations: &[usize], blank_id: u32): ComputeResult<f32>
+    +  [token_logits:[B,T,U+1,V], duration_logits:[B,T,U+1,D_dur] -> finite batch-mean NLL >= 0]
+    .. Single-Utterance Frame-Skipping TDT Greedy Decoder ..
+    +{static} tdt_greedy_decode(\n    ctx: &ComputeContext, token_logits: &DenseTensor, duration_logits: &DenseTensor,\n    durations: &[usize], blank_id: u32,\n    max_symbols_per_step: usize): ComputeResult<(Vec<u32>, Vec<usize>, usize)>
+    +  [2D [T,V] & [T,D_dur] -> (emitted_tokens, frame_timestamps, frames_skipped)]
+  }
+
+  ' Row 3 (2): Spectral Action Codec (FAST DCT) + Kernel Implementations
+  class "FastDctActionCodecOps (multimodal_frontier_ops.rs)" as FastDctOps <<rust, module, 2 Orthonormal Spectral Action Codec Ops, [B, H, A]>> #DBEAFE;line:2563EB {
+    .. Orthonormal Type-II DCT Action-Chunk Encoder ..
+    +{static} fast_dct_action_encode(\n    ctx: &ComputeContext, actions: &DenseTensor,\n    scale: f32): ComputeResult<(DenseTensor, DenseTensor)>
+    +  [actions:[B,H,A] F32 -> (quantized_tokens_i32: I32, exact_coeffs_f32: F32)]
+    +  [tokens_i32 = round(coeffs_f32 * scale); requires finite scale > 0]
+    .. Dequantization + Orthonormal Type-III IDCT Action-Chunk Decoder ..
+    +{static} fast_dct_action_decode(\n    ctx: &ComputeContext, tokens: &DenseTensor,\n    scale: f32): ComputeResult<DenseTensor>
+    +  [accepts I32 quantized bins OR F32 continuous coeffs -> reconstructed [B,H,A] F32]
+  }
+
+  class "Dual-Backend Kernel Libraries" as KernelBackends <<rust, kernels, Bit-Consistent CPU & Fused CUDA NVRTC>> #FEF9C3;line:CA8A04 {
+    .. crates/synop-compute/src/kernels/hybrid_ops_{cuda,cpu}.rs ..
+    ~cuda_gated_deltaproduct_recurrence | cpu_gated_deltaproduct_recurrence
+    ~cuda_adaln_rmsnorm | cpu_adaln_rmsnorm
+    ~cuda_adaptive_delta_state_update | cpu_adaptive_delta_state_update
+    .. crates/synop-compute/src/kernels/multimodal_frontier_{cuda,cpu}.rs ..
+    ~cuda_radial_spatiotemporal_attn | cpu_radial_spatiotemporal_attn
+    ~cuda_svg2_semantic_block_sparse_attn | cpu_svg2_semantic_block_sparse_attn
+    ~cuda_sage_smooth_quant_attn | cpu_sage_smooth_quant_attn
+    ~cpu_tdt_transducer_forward_loss_slice | cpu_tdt_greedy_decode_slice
+    ~cuda_fast_dct_action_encode | cpu_fast_dct_action_encode
+    ~cuda_fast_dct_action_decode | cpu_fast_dct_action_decode
+  }
+}
+
+class "L1 Tensor & Execution Context\nComputeContext | DenseTensor | ScalarDType::{F32, I32}\nComputeResult<T> | ComputeError::InvalidArgument" as EXT_TENSOR <<external, synop-compute::tensor>> #F8FAFC;line:64748B
+class "L3 Neural & Multimodal Consumers (209 / 212)\n209::LoopedDiTBlock -> adaln_rmsnorm\n212::TdtTransducerHead -> tdt_transducer_forward_loss & tdt_greedy_decode" as EXT_L3_CONSUMERS <<external, synop-nn 209 / synop-audio 212>> #F8FAFC;line:64748B
+class "C99 FFI & Go cgo Bindings (218)\n7 extern &#34;C&#34; symbols in synop-ffi::compute::multimodal_frontier\nGo wrappers in go/synop/multimodal_frontier.go" as EXT_FFI_218 <<external, synop-ffi & go/synop 218>> #F8FAFC;line:64748B
+
+' Grid Locks
+HybridOps -[hidden]right-> DomainDispatchMode
+SparseAttnOps -[hidden]right-> TdtOps
+FastDctOps -[hidden]right-> KernelBackends
+
+HybridOps -[hidden]down-> SparseAttnOps
+DomainDispatchMode -[hidden]down-> TdtOps
+SparseAttnOps -[hidden]down-> FastDctOps
+TdtOps -[hidden]down-> KernelBackends
+
+' Internal Collaborations
+HybridOps .right.> DomainDispatchMode : "dispatches via"
+SparseAttnOps .up.> DomainDispatchMode : "dispatches via"
+FastDctOps .up.> DomainDispatchMode : "dispatches via"
+HybridOps .down.> KernelBackends : "invokes hcuda / hcpu"
+SparseAttnOps .down.> KernelBackends : "invokes mfcuda / mfcpu"
+TdtOps .down.> KernelBackends : "invokes mfcpu\nlog-space DP / greedy"
+FastDctOps .right.> KernelBackends : "invokes mfcuda / mfcpu"
+
+' External Anchors
+FastDctOps -[hidden]down-> EXT_TENSOR
+KernelBackends -[hidden]down-> EXT_L3_CONSUMERS
+EXT_TENSOR -[hidden]right-> EXT_L3_CONSUMERS
+EXT_L3_CONSUMERS -[hidden]right-> EXT_FFI_218
+
+HybridOps ..> EXT_TENSOR : "validates F32 shapes\n& mutability"
+EXT_L3_CONSUMERS .up.> HybridOps : "adaln_rmsnorm"
+EXT_L3_CONSUMERS .up.> TdtOps : "TDT loss & decode"
+EXT_FFI_218 .up.> SparseAttnOps : "wraps 3 attn ops"
+EXT_FFI_218 .up.> FastDctOps : "wraps FAST DCT"
+
+legend bottom
+  **Class 208 Invariants (crates/synop-compute — 10 Model-Agnostic Layer 1 Hybrid & Multimodal Frontier Primitives)**
+  • **Strict Input Validation & Zero-UB Contiguity**: Every op enforces contiguous dense F32 (or I32/F32 for fast_dct_action_decode), exact rank/GQA (H % H_kv == 0) invariants, finite scales/logits, and immutable-state rejection on in-place state tensors.
+  • **Unified 3-Way Dispatch**: NativeCuda (fused NVRTC PTX kernels), NativeCpu (exact Rust reference kernels), and HostBridged (transparent CPU bridge for non-CUDA accelerators) deliver cross-backend numerical parity.
+  • **Exact Frontier Semantics**: Gated DeltaProduct applies n_h Householder updates per token; SVG2 matches exact dense SDPA when top_k_clusters == num_clusters; TDT forward loss runs exact log-space dynamic programming; FAST DCT-II/IDCT-III provides lossless continuous round-trip at scale = 1.0.
+endlegend
+
+@enduml

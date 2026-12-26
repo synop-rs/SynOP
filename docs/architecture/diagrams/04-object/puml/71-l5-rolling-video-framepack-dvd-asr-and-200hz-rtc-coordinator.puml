@@ -1,0 +1,82 @@
+@startuml SynOP_Object_71_L5_Rolling_Video_FramePack_DvD_Asr_And_200Hz_Rtc_Coordinator
+title SynOP Object 71 — L5 Multimodal Serving Runtime (FramePack Rolling Video KV, InternVL3.5 DvD, Unified ASR & 200Hz Dual-System RTC, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L5 O(1) Rolling Video KV Cache (FramePack) & Decoupled Vision-Prefill (DvD)" #E0F2FE {
+  object "video_kv : L5 RollingVideoKvCache & FramePackContextCompressor" as VKV #FFFFFF {
+    config = FramePackConfig { num_sink_frames, recent_window_frames, compression_strides=[2,4,8], max_total_context_tokens, tokens_per_frame }
+    slots = sink_history (1x) + packed_middle (avg-pooled tiers) + recent (1x) | VideoFrameSlot { frame_idx, noise_level_t, compression_level, token_count }
+    ops = push_frame() | update_frame_noise() (Diffusion Forcing t_f) | rewind_to_frame() (exact world-model rollback)
+    stats = RollingVideoContextStats { total_frames_seen, active_frames_stored, active_context_tokens, compression_ratio, mean_active_noise_t }
+  }
+
+  object "dvd_pipe : L5 DecoupledVisionPrefillPipeline (InternVL3.5 DvD)" as DVD #FFFFFF {
+    dedup_cache = vision_cache: HashMap<u64, CachedVisionEmbedding> (modality_hash key, cap=1024, FIFO cache_order)
+    ticket = VisionEncodeTicket { req_id, modality_hash, raw_patch_count, routed_token_count, resolution_compression_ratio, embeddings }
+    scheduling = submit_cached_for_request() [0 ViT FLOPs] | submit_vision_encoded() | pop_ready_for_prefill(max_tokens_budget) [HoL-Free]
+    telemetry = DvDTelemetry { vision_cache_hits, unique_vision_encodes, vision_token_reduction_ratio, pending_prefill_tickets }
+  }
+
+  VKV -[hidden]right-> DVD
+}
+
+package "L5 Unified Streaming / Offline ASR Controller & CoW Barge-In Session" #DCFCE7 {
+  object "asr_ctrl : L5 UnifiedAsrStreamController" as ASRCTRL #FFFFFF {
+    config = default_mode: AsrExecutionMode | default_vad_energy_threshold | sessions: BTreeMap<u64, AsrStreamSession>
+    mode_enum = AsrExecutionMode::{OfflineFullContext | StreamingLowLatency{chunk_ms, right_lookahead_frames, ergodic_window_frames}}
+    lifecycle = open_session() | set_mode() [Single-Checkpoint Live Switch] | push_acoustic_frames() | rollback_barge_in()
+    telemetry = AsrControllerTelemetry { active_sessions, total_buffered_frames, total_emitted_tokens, total_barge_in_rollbacks, total_endpoint_events }
+  }
+
+  object "asr_sess : L5 AsrStreamSession (Parakeet-TDT / Moonshine v2 / Moshi)" as ASRSESS #FFFFFF {
+    vad_ring = vad_state: AsrVadState::{Silence|SpeechActive|EndpointDetected} | frame_buffer: VecDeque<AcousticFrame> (<= ergodic_window)
+    tdt_cursor = frame_cursor | emitted_tokens: Vec<TdtEmittedToken { token_id, start_frame, duration_skip }> | commit_tdt_step/blank()
+    cow_barge = snapshots: BTreeMap<u64, AsrCursorSnapshot { buffered_frames_cow: Arc<Vec<AcousticFrame>>, frame_cursor, emitted_token_len }>
+  }
+
+  ASRCTRL --> ASRSESS : "manages per-stream mode,\nTDT cursor & CoW snapshots"
+  ASRCTRL -[hidden]right-> ASRSESS
+}
+
+package "L5 200Hz Physical AI Dual-System Coordinator & L3 Real-Time Chunking (RTC)" #FEF9C3 {
+  object "dual_sys : L5 AsyncDualSystemCoordinator (S2 7-9Hz + S1 200Hz)" as DSYS #FFFFFF {
+    safety = ActionSafetySpec { action_dim, max_abs_action, max_delta_per_tick, emergency_stop }
+    rtc_cfg = RtcChunkConfig { chunk_horizon, committed_prefix_len, inference_delay_steps, soft_mask_decay }
+    apis = publish_system2_plan(System2LatentPlan) | submit_system1_chunk(epoch, raw_chunk, now_ms) | control_tick(now_ms)
+    watchdog = plan_age_ms > max_stale_ms -> stale_damping_factor=0.85 | set_emergency_stop(true) -> zero action
+  }
+
+  object "rtc_out : L3 RtcChunkStitcher & DualSystemTickOutput / Telemetry" as RTC #DBEAFE {
+    l3_stitch = RtcChunkStitcher::{soft_mask_weights(), blend_prefix_inpaint(), build_rtc_training_prefix_mask()}
+    tick_out = DualSystemTickOutput { action, active_plan_epoch, plan_age_ms, stale_plan_fallback, emergency_stopped, clamped_by_safety, tick_jitter_ms }
+    telemetry = DualSystemTelemetry { total_ticks, system2_plans_published, system1_chunks_stitched, rtc_prefix_steps_preserved, rtc_transition_steps_blended, max_tick_jitter_ms }
+  }
+
+  DSYS --> RTC : "stitches chunks & emits\n200Hz clamped actions"
+  DSYS -[hidden]right-> RTC
+}
+
+' Cross-Package Architectural Boundaries (INV-5 Pure Inference)
+VKV --> ASRCTRL : "pure L5 runtime (INV-5:\n0B training / 0 L6 imports)"
+DVD --> ASRSESS : "async decoupled prefill &\nstreaming ingestion"
+ASRCTRL --> DSYS : "shared ServeResult /\nforbid(unsafe_code) contract"
+ASRSESS --> RTC : "bounded O(1) memory &\natomic rollback guarantees"
+
+' Compact Vertical Stacking (< 3600px Width)
+VKV -[hidden]down-> ASRCTRL
+DVD -[hidden]down-> ASRSESS
+ASRCTRL -[hidden]down-> DSYS
+ASRSESS -[hidden]down-> RTC
+
+legend bottom
+  **Atomic Snapshot 71 Invariants (L5 synop-serve::exec::multimodal_runtime — Pure Inference, INV-5, #![forbid(unsafe_code)])**
+  • **O(1) Video KV & HoL-Free DvD Prefill**: **RollingVideoKvCache** bounds active tokens strictly to **<= max_total_context_tokens** with pinned sinks, hierarchical FramePack middle tiers, per-frame **noise_level_t**, and exact **rewind_to_frame()**; **DecoupledVisionPrefillPipeline** deduplicates by **modality_hash** and packs budgets without HoL blocking.
+  • **Single-Checkpoint Unified ASR & CoW Barge-In**: **AsrStreamSession** switches live between **OfflineFullContext** and **StreamingLowLatency** (trimming to **ergodic_window_frames**), advances **frame_cursor** via TDT **duration_skip**, and rolls back atomically via **Arc<Vec<AcousticFrame>>** CoW snapshots.
+  • **200Hz Dual-System Safety & RTC Stitching**: **AsyncDualSystemCoordinator** preserves **0..committed_prefix_len** bit-identically, blends **inference_delay_steps** via **exp(-lambda * k)**, clamps magnitude/jerk per tick, damps stale plans (**0.85**), and supports instant e-stop.
+endlegend
+
+@enduml

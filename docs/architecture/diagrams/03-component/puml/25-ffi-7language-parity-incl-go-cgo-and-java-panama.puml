@@ -1,0 +1,68 @@
+@startuml
+title SynOP Component 25 — 7-Language FFI Parity: Pure C99 ABI (1,857 Symbols / 193 PODs), Java 23 Panama FFM & Go 1.22+ cgo (v1.6)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 34
+skinparam ranksep 34
+
+rectangle "IOpSchemaSSOT (synop-opschema + synop-xtask)\ncargo xtask codegen --check\nSingle-AST 7-Language ABI & Header Synchronization" <<interface>> as I_SSOT #E2E8F0
+rectangle "ICoreRust20ZeroExt (L0–L6 + synop-translate)\n20 ZERO_EXT Core Crates | 31 Live Trainers\nAll 15 Multimodal/Physical-AI Ops | Central Hub Transpiler" <<interface>> as I_CORE #DCFCE7
+
+I_SSOT -[hidden]right-> I_CORE
+
+package "Pure C99 ABI Backbone (crates/synop-ffi — libsynop_ffi cdylib + staticlib, ZERO_EXT)" #F3E8FF {
+  component "PanicFirewall (firewall.rs)\n• catch_unwind Across Every extern C Entry\n• 1032B Copy dlclose-Safe TLS ErrorSlot\n• SynopStatus + synop_last_error_utf8()\n• NonNull Physical NULL Pointer Rejection" as FFI_FW
+  component "1,857 Pure C99 Symbols & 193 Fixed-Layout PODs\n• 18 Modules: foundation / hal / compute / dist / graph / tensor / io / nn /\n  vision / audio / three_d / inspect / diagnostics / model / serve / translate\n• Optional feature = framework: framework / rl / rl_trainers (20 Live Callback RL)\n• All 15 Multimodal/Physical-AI Ops + GDP/AdaLN/DLoop/LastLoop KV/RLCD" as FFI_SYM
+  component "Safety & Ownership ABI Guard\n• TypedTensor<Finite / MaskSafe / Unverified>\n• 4B DeviceNumericStatus Latch & VerifiedGrads\n• synop_string_free() Cross-Allocator Guard\n• 0 Python.h / 0 V8 C++ / 0 msvcp140.dll" as FFI_SAFE
+  FFI_FW -[hidden]right-> FFI_SYM
+  FFI_SYM -[hidden]right-> FFI_SAFE
+}
+
+package "7 Host Language Frontends (100% Shared Native Core — Zero Foreign Runtime Bloat)" #E0F2FE {
+
+  package "Row 1: Native Rust, C99/C++20/UE5, Python & TypeScript" #FFFFFF {
+    component "1. Rust Native (Host #1)\n• synop Facade + 21 Workspace Crates\n• Direct Zero-Cost Rust API\n• 31/31 Live Trainers & #![forbid(unsafe_code)]" as L_RS #F1F5F9
+    component "2. Python (Host #2 — 0 NumPy)\n• src/python/ + python/synop/\n• PyO3 0.23 + maturin (PEP 703 No-GIL)\n• 33-DType tolist() + DLPack v1.3\n• 20 RL Trainers + Translate Hub + AST Rewriter" as L_PY #E0E7FF
+    component "3. TypeScript / JS (Host #3 — 0 npm)\n• crates/synop-node/ + ts/src/ (@synop-rs/synop)\n• Pure C Node-API v9 (napi-rs)\n• TC39 Symbol.dispose + Float32Array\n• 20 RL + 22 Translate Hub + Opt wasm32" as L_TS #FCE7F3
+    component "4. C99 / C++20 / UE5 (Host #4 — 0 Ext Libs)\n• cpp/include/synop/synop_c*.h & synop.hpp\n• 1,857 C99 == C++20 RAII (-fno-exceptions -fno-rtti)\n• 193 STATIC_ASSERT PODs + UE 5.3+ Plugin" as L_CPP #DCFCE7
+    L_RS -[hidden]right-> L_PY
+    L_PY -[hidden]right-> L_TS
+    L_TS -[hidden]right-> L_CPP
+  }
+
+  package "Row 2: C#/Unity, Java 23 Panama FFM/KMP/Mobile & Go 1.22+ cgo" #FEF9C3 {
+    component "5. C# / .NET 8 / Unity (Host #5 — 0 NuGet)\n• csharp/src/SynOP/ + unity/ com.synop.runtime UPM\n• netstandard2.1 + .NET 8.0 (P/Invoke + LibraryImport)\n• Unsafe.SizeOf 193 POD Locks + Zero-GC Span<T>\n• IL2CPP __Internal staticlib + [MonoPInvokeCallback]\n• 20 Live IL2CPP AOT RL Trainers + SynopVecEnvBehaviour" as L_CS #E0F2FE
+    component "6. Java 23 Panama FFM / KMP / Android / iOS (Host #6 — 0 Maven Deps)\n• jvm/synop-java: JDK 23 Linker.downcallHandle & upcallStub\n  MemorySegment Arena + StructLayout 193 POD Locks + 20 RL Trainers\n• jvm/synop-jni & synop-android: ART Java 17 C99 JNI (74/74)\n  DirectByteBuffer + JavaVM GlobalRef SyncVecEnv + AAR jniLibs\n• jvm/synop-kmp (commonMain) + ios/ cinterop SynOPFFI.xcframework" as L_JV #FEF3C7
+    component "7. Go 1.22+ cgo (Host #7 — 0 External Go Modules)\n• module github.com/synop-rs/SynOP/go (go/synop/)\n• 220 Exported Go Symbols -> 116 Verified C99 Symbols\n  (cgo / errors / tensor / safety / compute / multimodal_frontier / serve / rl / translate)\n• checkFFI: runtime.LockOSThread() / defer UnlockOSThread() TLS Guard\n• io.Closer (defer Close()) + runtime.SetFinalizer + runtime.KeepAlive\n• unsafe.Sizeof POD Locks + takeOwnedCString (synop_string_free)" as L_GO #FCE7F3
+    L_CS -[hidden]right-> L_JV
+    L_JV -[hidden]right-> L_GO
+  }
+
+  L_RS -[hidden]down-> L_CS
+}
+
+' Wire 7 languages down to C99 ABI / Core
+L_RS --> I_CORE : "Direct Static rlib"
+L_PY --> I_CORE : "PyO3 Direct rlib"
+L_TS --> I_CORE : "synop-node N-API v9"
+
+L_CPP --> FFI_SYM : "Direct C99 / C++20"
+L_CS --> FFI_SYM : "P/Invoke / __Internal .a"
+L_JV --> FFI_SYM : "Panama FFM / JNI / cinterop"
+L_GO --> FFI_SYM : "cgo + LockOSThread\n(#include synop_c.h)"
+
+FFI_SYM --> I_CORE : "100% Shared Core\n(0 Duplicated ML Math)"
+FFI_SYM ..> I_SSOT : "generated/include/synop_abi.h"
+FFI_FW ..> I_SSOT : "CI ABI & POD Size Lock"
+
+legend bottom
+  **7-Language Polyglot Parity & Safety Matrix (v1.6 Verified)**
+  • **C99 ABI Sharing**: C99/C++20/UE5, C#/.NET 8/Unity, Java 23 Panama FFM/KMP/Android/iOS, and Go 1.22+ ""cgo"" all link the exact same ""libsynop_ffi"" (**1,857** C99 symbols, **193** PODs)
+  • **Compile-Time & Test-Time POD Locks**: C99/C++20 ""SYNOP_STATIC_ASSERT"", C# ""Unsafe.SizeOf"", Java 23 Panama ""StructLayout"", and Go ""unsafe.Sizeof"" lock binary struct layouts across platforms
+  • **Go Goroutine TLS Safety**: ""go/synop"" pins the calling goroutine via ""runtime.LockOSThread()"" around every C99 call so ""synop_last_error_utf8"" always reads the exact thread-local ""ErrorSlot""
+endlegend
+
+@enduml

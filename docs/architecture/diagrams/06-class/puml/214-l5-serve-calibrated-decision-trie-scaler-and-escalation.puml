@@ -1,0 +1,187 @@
+@startuml
+title SynOP Class 214 — crates/synop-serve/src/exec/decision.rs (CandidateSuffixTrie, DecisionPrimitive, TemperatureScaler, EscalationPolicy, DecisionOutput, DecisionRuntime & Telemetry)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/exec/decision.rs — Model-Agnostic Calibrated System-1 Decision Runtime & System-2 Escalation Gate" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): CandidateSuffixTrie, TrieNode + CandidateScoreVector, DecisionPrimitive
+  class CandidateSuffixTrie <<rust, struct, Arena Prefix-Free Token Trie>> #CCFBF1;line:0D9488 {
+    -nodes: Vec<TrieNode>  [nodes[0] = root; parent_idx < child_idx]
+    -candidate_leaf_nodes: Vec<usize>  [1:1 mutually exclusive leaves]
+    -effective_candidates: Vec<Vec<u32>>
+    -max_depth: usize
+    -eos_disambiguation_token: Option<u32>
+    --
+    +{static} from_candidates(candidates: &[Vec<u32>]): ServeResult<Self>
+    +{static} from_candidates_with_eos(candidates: &[Vec<u32>],\n    eos_token_id: u32): ServeResult<Self>
+    +nodes(&self): &[TrieNode] | +num_candidates(&self): usize | +num_nodes(&self): usize
+    +max_depth(&self): usize | +is_single_token_all(&self): bool  [0-extra-step fast path]
+    +unique_prefix_paths(&self): Vec<Vec<u32>> | +internal_prefix_nodes(&self): Vec<(usize, Vec<u32>)>
+    +score_single_token_logits(&self, logits: &[f32],\n    temperature: f64): ServeResult<CandidateScoreVector>
+    +score_trie_log_probs(&self, node_log_probs: &dyn Fn(usize, u32) -> f64,\n    temperature: f64): ServeResult<CandidateScoreVector>
+  }
+
+  class "TrieNode / CandidateScoreVector" as TrieData <<rust, structs, Arena Node & Calibrated Score Vector>> #DBEAFE;line:2563EB {
+    .. TrieNode ..
+    +token_id: Option<u32> | +parent: Option<usize> | +depth: usize
+    +children: Vec<(u32, usize)> | +terminal_candidate: Option<usize>
+    .. CandidateScoreVector ..
+    +probabilities: Vec<f64> | +log_probabilities: Vec<f64>
+    +raw_log_likelihoods: Vec<f64>
+    +best_index: usize | +confidence: f64 | +margin: f64
+    +entropy: f64 | +normalized_entropy: f64 | +temperature: f64
+  }
+
+  enum DecisionPrimitive <<rust, enum, Strongly Typed System-1 Decision Schema>> #F3E8FF;line:7C3AED {
+    Binary { positive_label, negative_label: String,\n    positive_tokens, negative_tokens: Vec<u32> }
+    Choice { labels: Vec<String>, candidate_tokens: Vec<Vec<u32>> }
+    OrdinalScore { levels: Vec<f64>, labels: Vec<String>,\n    candidate_tokens: Vec<Vec<u32>> }
+    --
+    +validate(&self): ServeResult<()>
+    +num_candidates(&self): usize
+    +candidate_token_sequences(&self): Vec<Vec<u32>>
+    +build_trie(&self): ServeResult<CandidateSuffixTrie>
+    +build_trie_with_eos(&self, eos_token_id: u32): ServeResult<CandidateSuffixTrie>
+  }
+
+  ' Row 2 (3): DecisionOutput (Outcome Variants), TemperatureScaler + CalibrationMetrics, EscalationPolicy
+  enum DecisionOutput <<rust, enum, Typed Decision Outcome (Binary / Choice / Ordinal)>> #F3E8FF;line:7C3AED {
+    Binary(BinaryDecision)  [p_positive, p_negative, verdict, chosen_label]
+    Choice(ChoiceDecision)  [best_index, best_label, probabilities]
+    OrdinalScore(OrdinalScoreDecision)  [expected_score, score_variance, score_std, best_level]
+    --
+    +confidence(&self): f64 | +margin(&self): f64
+    +entropy(&self): f64 | +normalized_entropy(&self): f64
+    +probabilities(&self): &[f64] | +ordinal_std(&self): Option<f64>
+    .. Free Function ..
+    +{static} evaluate_from_candidate_log_scores(primitive: &DecisionPrimitive,\n    raw_log_scores: &[f64], temperature: f64): ServeResult<DecisionOutput>
+  }
+
+  class TemperatureScaler <<rust, struct, Copy + Default, Damped Newton-Raphson Calibrator>> #E0E7FF;line:4F46E5 {
+    +temperature: f64  [default 1.0; T = exp(u) > 0]
+    --
+    +{static} new(temperature: f64): ServeResult<Self>
+    ~{static} nll_and_derivatives(logits_batch: &[Vec<f64>],\n    targets: &[usize], u: f64): (f64, f64, f64, f64)
+    +{static} fit_from_logits(logits_batch: &[Vec<f64>],\n    targets: &[usize], max_iters: usize): ServeResult<Self>
+    +  [analytical 1st/2nd deriv + Fisher fallback + Armijo backtracking]
+    +apply(&self, raw_logits: &[f64]): Vec<f64>
+    +apply_batch(&self, logits_batch: &[Vec<f64>]): Vec<Vec<f64>>
+    .. CalibrationMetrics & compute_calibration_metrics(probs, targets, num_bins) ..
+    +sample_count: usize | +accuracy, mean_confidence, ece, mce, brier_score, nll: f64
+  }
+
+  class EscalationPolicy <<rust, struct, Copy + Default, System-1 -> System-2 Gate>> #FEF3C7;line:D97706 {
+    +min_confidence: f64  [default 0.70]
+    +min_margin: f64  [default 0.15]
+    +max_normalized_entropy: f64  [default 0.65]
+    +max_ordinal_std: Option<f64>  [default None]
+    --
+    +validate(&self): ServeResult<()>
+    +evaluate(&self, decision: &DecisionOutput): EscalationDecision
+  }
+
+  ' Row 3 (3): EscalationDecision + Reasons, DecisionRuntime Facade, DecisionEvalReport + Atomic Audit Telemetry
+  enum "EscalationDecision / EscalationReason" as EscalationVerdict <<rust, enums, Gate Outcome & Diagnostic Reasons>> #FEE2E2;line:DC2626 {
+    .. EscalationDecision ..
+    FastAccept { confidence: f64, margin: f64, normalized_entropy: f64 }
+    EscalateSystem2 { reasons: Vec<EscalationReason>, confidence: f64,\n    margin: f64, normalized_entropy: f64 }
+    .. EscalationReason ..
+    LowConfidence { observed, threshold } | NarrowMargin { observed, threshold }
+    HighEntropy { observed, threshold } | HighOrdinalDispersion { observed_std, threshold_std }
+    --
+    +is_fast_accept(&self): bool | +is_escalated(&self): bool
+    +reasons(&self): &[EscalationReason]
+  }
+
+  class DecisionRuntime <<rust, struct, Default, Integrated Layer 5 Decision Facade>> #CCFBF1;line:0D9488 {
+    -scaler: TemperatureScaler
+    -policy: EscalationPolicy
+    -telemetry: DecisionGateTelemetry
+    --
+    +{static} new(scaler: TemperatureScaler,\n    policy: EscalationPolicy): ServeResult<Self>
+    +scaler(&self): TemperatureScaler | +set_scaler(&mut self, scaler): ServeResult<()>
+    +policy(&self): EscalationPolicy | +set_policy(&mut self, policy): ServeResult<()>
+    +telemetry(&self): &DecisionGateTelemetry
+    +evaluate_single_token(&self, primitive: &DecisionPrimitive,\n    trie: &CandidateSuffixTrie, logits: &[f32]): ServeResult<DecisionEvalReport>
+    +evaluate_trie(&self, primitive: &DecisionPrimitive, trie: &CandidateSuffixTrie,\n    node_log_probs: &dyn Fn(usize, u32) -> f64): ServeResult<DecisionEvalReport>
+    +evaluate_log_scores(&self, primitive: &DecisionPrimitive,\n    raw_log_scores: &[f64]): ServeResult<DecisionEvalReport>
+  }
+
+  class "DecisionEvalReport / DecisionGateTelemetry" as AuditTelemetry <<rust, structs, Decision Audit Artifact & Lock-Free Atomic Counters>> #DBEAFE;line:2563EB {
+    .. DecisionEvalReport (End-to-End Evaluation Artifact) ..
+    +output: DecisionOutput
+    +escalation: EscalationDecision
+    +temperature: f64
+    .. DecisionGateTelemetry (Lock-Free AtomicU64 Audit Counters) ..
+    -total_decisions: AtomicU64 | -fast_accepted: AtomicU64 | -escalated: AtomicU64
+    --
+    +record(&self, decision: &EscalationDecision) | +reset(&self)
+    +total_decisions(&self): u64 | +fast_accepted(&self): u64 | +escalated(&self): u64
+    +fast_accept_rate(&self): f64 | +escalation_rate(&self): f64
+    +snapshot(&self): DecisionGateTelemetrySnapshot
+  }
+}
+
+class "L6 Calibrated Decision RL Training (217)\n217::CalibratedDecisionObjective | 217::ProperScoringRule\n217::TreeListwiseMarginLoss | tree_path_calibrated_step()" as EXT_L6_RLCD <<external, synop-framework::rl::calibrated_decision 217>> #F8FAFC;line:64748B
+class "C99 FFI & Go Serving Bridge (218)\nsynop-ffi::serve::decision (synop_decision_*)\nGo wrappers in go/synop/serve.go" as EXT_FFI_DECISION <<external, synop-ffi + go/synop>> #F8FAFC;line:64748B
+
+' Grid Locks
+CandidateSuffixTrie -[hidden]right-> TrieData
+TrieData -[hidden]right-> DecisionPrimitive
+
+DecisionOutput -[hidden]right-> TemperatureScaler
+TemperatureScaler -[hidden]right-> EscalationPolicy
+
+EscalationVerdict -[hidden]right-> DecisionRuntime
+DecisionRuntime -[hidden]right-> AuditTelemetry
+
+CandidateSuffixTrie -[hidden]down-> DecisionOutput
+TrieData -[hidden]down-> TemperatureScaler
+DecisionPrimitive -[hidden]down-> EscalationPolicy
+
+DecisionOutput -[hidden]down-> EscalationVerdict
+TemperatureScaler -[hidden]down-> DecisionRuntime
+EscalationPolicy -[hidden]down-> AuditTelemetry
+
+' Internal Collaborations
+CandidateSuffixTrie *-right- TrieData : "arena nodes &\nCandidateScoreVector"
+DecisionPrimitive .left.> CandidateSuffixTrie : "build_trie() /\nbuild_trie_with_eos()"
+DecisionPrimitive .down.> DecisionOutput : "projects scored\ncandidates into"
+EscalationPolicy .left.> DecisionOutput : "evaluates confidence,\nmargin, entropy, std"
+EscalationPolicy .down.> EscalationVerdict : "emits"
+DecisionRuntime *-up- TemperatureScaler : "scaler"
+DecisionRuntime *-up- EscalationPolicy : "policy"
+DecisionRuntime *-right- AuditTelemetry : "telemetry &\nemits DecisionEvalReport"
+DecisionRuntime .up.> CandidateSuffixTrie : "scores single-token\nor multi-token trie"
+AuditTelemetry *-left- EscalationVerdict : "records &\naudits"
+
+' External Anchors
+EscalationVerdict -[hidden]down-> EXT_L6_RLCD
+AuditTelemetry -[hidden]down-> EXT_FFI_DECISION
+EXT_L6_RLCD -[hidden]right-> EXT_FFI_DECISION
+
+TemperatureScaler <.. EXT_L6_RLCD : "aligned calibration\nECE / MCE / Brier / NLL"
+DecisionRuntime <.. EXT_FFI_DECISION : "exported across\nC99 & Go bindings"
+
+legend bottom
+  **Class 214 Invariants (crates/synop-serve/src/exec/decision.rs — Calibrated Decision Trie, Scaler, Escalation & Audit Telemetry)**
+  • **Exact Prefix-Free Trie Factoring**: CandidateSuffixTrie guarantees every candidate occupies a mutually exclusive leaf (using optional EOS disambiguation for strict prefixes), scores single-token sets in 0 extra decode steps, and evaluates each shared multi-token trie edge at most once in f64 log-sum-exp precision.
+  • **Analytical Damped Newton Temperature Scaling**: TemperatureScaler::fit_from_logits minimizes exact batch NLL over u = ln(T) using closed-form 1st/2nd derivatives, positive-definite Fisher curvature fallback, and Armijo backtracking line search; compute_calibration_metrics reports ECE, MCE, multi-class Brier, and NLL.
+  • **Confidence-Bounded System-1 -> System-2 Escalation & Lock-Free Audit**: EscalationPolicy checks confidence, top-1/top-2 margin, normalized entropy, and optional ordinal dispersion; DecisionRuntime emits DecisionEvalReport and updates lock-free AtomicU64 counters in DecisionGateTelemetry.
+endlegend
+
+@enduml

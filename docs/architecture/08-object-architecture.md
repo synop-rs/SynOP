@@ -1,7 +1,7 @@
-# 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
+# 08. Object Architecture Specification (72-View Atomic Runtime Instance Suite)
 
-> **Status**: **100% Complete (`01`–`64` / 64 Atomic Views — Waves 1–21 ALL Complete across 12 Crates, 4 Host Languages & 19 ADRs)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — `01`–`64` 100% 완료)** → Sequence (62, 100% Complete) → Class (206, 100% Complete)
+> **Status**: **100% Complete (`01`–`72` / 72 Atomic Views — Waves 1–22 ALL Complete across 22 Crates, 7 Host Languages, 6 Multimodal Domains & 19 ADRs)**
+> **UML 위치**: Architecture (6+1) → Deployment (16) → Component (27) → **Object (72 Atomic Views — `01`–`72` 100% 완료)** → Sequence (70, 100% Complete) → Class (218, 100% Complete)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -17,7 +17,7 @@
 
 ---
 
-## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
+## 2. 전체 72종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`72`)
 
 ### 2.1 Complete 64-View Atomic Object Suite — Waves 1–21 (`01`–`64`, 100% Complete)
 
@@ -87,6 +87,19 @@
 | **62** | **`ImplicitAndOdeAdjoint` (Fixed-Point IFT/DEQ, $O(1)$ Continuous Adjoint ODE & $k$-th Order PINN)** | [puml](diagrams/04-object/puml/62-implicit-ode-adjoint-deq-continuous-and-kth-pinn.puml) | [png](diagrams/04-object/rendered/62-implicit-ode-adjoint-deq-continuous-and-kth-pinn.png) | `t = ode 1.0->0.0` | `06` · `08`–`09` · `20` | `ADR-019` |
 | **63** | **L6 `DiffusionFlowWorkflow` (Flow-Matching / DDPM, Batched CFG & Async `EMA` Weights)** | [puml](diagrams/04-object/puml/63-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) | [png](diagrams/04-object/rendered/63-l6-diffusion-flow-workflow-cfg-and-async-ema.png) | `t = diff_step 8192` | `07`–`08` · `19`–`20` | `INV-5` · `ADR-002` · `ADR-019` |
 | **64** | **DLRM `FusedRaggedEmbedding` (3-Tier HBM↔Host↔NVMe Cache & Table/Col/Row `AllToAll`)** | [puml](diagrams/04-object/puml/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) | [png](diagrams/04-object/rendered/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png) | `t = rec_step 2048` | `01b` · `02` · `04`–`05` | `ADR-019` |
+
+### 2.2 Wave 22 — v2.0 Looped, Multimodal 6-Domain, Calibrated Decisions & Frontier RL (`65`–`72`, 100% Complete)
+
+| # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
+| :---: | :--- | :---: | :---: | :--- | :--- | :--- |
+| **65** | **L0 CUDA L2 Cache Persistence Pinning (`L2CacheCapabilities`, `CuStreamAttrValue`, `StreamL2PinGuard` & `LoopedL2Plan`)** | [puml](diagrams/04-object/puml/65-l0-cuda-l2-persistence-pinning-guard-and-policy.puml) | [png](diagrams/04-object/rendered/65-l0-cuda-l2-persistence-pinning-guard-and-policy.png) | `t = l2_pin 1` | `03::hal::cuda` · `15::serve` | `ADR-009` · `INV-1` · `GATE-03` |
+| **66** | **L1 Multimodal Frontier Ops (`Radial O(N log N)`, `SVG2 K-Means`, `Sage INT8`, `TDT Transducer` & `FAST DCT`)** | [puml](diagrams/04-object/puml/66-l1-radial-svg2-sage-tdt-and-fast-dct-tensors.puml) | [png](diagrams/04-object/rendered/66-l1-radial-svg2-sage-tdt-and-fast-dct-tensors.png) | `t = mm_op 12` | `04::compute` | `INV-3` · `ADR-008` · `GATE-07` |
+| **67** | **L3 `Intern-S2-Mobius` Knowledge-Reasoning Decoupled Block (`SharedMemoryFfnPool` & `MobiusBackwardResidual`)** | [puml](diagrams/04-object/puml/67-l3-intern-s2-mobius-shared-ffn-pool-and-backward-residual.puml) | [png](diagrams/04-object/rendered/67-l3-intern-s2-mobius-shared-ffn-pool-and-backward-residual.png) | `t = loop_r 3` | `07::nn` | `INV-5` · `ADR-006` |
+| **68** | **L3 `Looped-DiT` (`FlowMapConditioner`, `DualLoopStateCarry`, `LatentCycleShiftSchedule` & `TaylorSeer`)** | [puml](diagrams/04-object/puml/68-l3-looped-dit-dual-loop-carry-cycle-shift-and-taylorseer.puml) | [png](diagrams/04-object/rendered/68-l3-looped-dit-dual-loop-carry-cycle-shift-and-taylorseer.png) | `t = flow_step 4` | `07::nn` | `INV-5` · `ADR-019` |
+| **69** | **L3 Multimodal Vision & Audio (`InternVL3.5 ViR`, `HiCo`, `V-JEPA 2-AC`, `Parakeet-TDT`, `Moonshine Ergodic` & `Moshi DSM`)** | [puml](diagrams/04-object/puml/69-l3-vision-vir-hico-vjepa2-and-audio-tdt-ergodic-delayed.puml) | [png](diagrams/04-object/rendered/69-l3-vision-vir-hico-vjepa2-and-audio-tdt-ergodic-delayed.png) | `t = stream_t 64` | `synop-vision` · `synop-audio` | `INV-5` · `ADR-018` |
+| **70** | **L5 Cross-Loop Acceleration (`CDB`, `LoopFold`, `LoopCache`, `DLoop` & `LoopedTpsRooflineEstimator`)** | [puml](diagrams/04-object/puml/70-l5-cross-loop-cdb-loopfold-loopcache-and-dloop-draft.puml) | [png](diagrams/04-object/rendered/70-l5-cross-loop-cdb-loopfold-loopcache-and-dloop-draft.png) | `t = cdb_iter 8` | `14`–`15::serve` · `07::nn` | `INV-5` · `ADR-002` |
+| **71** | **L5 Multimodal Serving Runtime (`FramePack` Rolling Video KV, `InternVL3.5 DvD`, Unified ASR & 200Hz Dual-System RTC)** | [puml](diagrams/04-object/puml/71-l5-rolling-video-framepack-dvd-asr-and-200hz-rtc-coordinator.puml) | [png](diagrams/04-object/rendered/71-l5-rolling-video-framepack-dvd-asr-and-200hz-rtc-coordinator.png) | `t = rtc_200hz` | `14`–`15::serve` | `INV-5` · `GATE-07` |
+| **72** | **L6 31-Trainer Taxonomy & Frontier Trainers (`RLCD`, `MeanFlow`, `Shortcut/SCFM`, `ReinFlow`, `FQL` & `Cascade RL`)** | [puml](diagrams/04-object/puml/72-l6-calibrated-rlcd-meanflow-scfm-reinflow-fql-and-cascade-rl.puml) | [png](diagrams/04-object/rendered/72-l6-calibrated-rlcd-meanflow-scfm-reinflow-fql-and-cascade-rl.png) | `t = rl_step 128` | `20::framework` · `15::serve` | `INV-5` · `ADR-014` |
 
 ---
 

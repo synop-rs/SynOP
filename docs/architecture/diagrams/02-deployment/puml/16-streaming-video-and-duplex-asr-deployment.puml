@@ -1,0 +1,61 @@
+@startuml
+title SynOP Deployment 16 — Streaming Video (InternVL3.5 DvD + FramePack) & Full-Duplex Streaming ASR (TDT + Ergodic + Barge-In)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 34
+skinparam ranksep 34
+
+package "Topology A: Streaming Video VLM & Causal Video Generation (InternVL3.5 DvD + FramePack / RollingVideoKvCache)" as VID_TOP #E0F2FE {
+
+  node "Vision Pre-Encoder Pool (DvD Worker Nodes — Compute-Bound ViT)" <<device>> as V_ENC #DCFCE7 {
+    component "VisualResolutionRouter (ViR — synop-vision)\nDynamic Patch Resolution Routing (VisualRoutingOutput)" as VIR
+    component "HierarchicalVideoCompressor (HiCo — synop-vision)\nKeyframe Stride + Temporal Delta Compression (HiCoCompressionStats)" as HICO
+    component "DecoupledVisionPrefillPipeline (DvD — synop-serve)\n• submit_vision_encoded(VisionEncodeTicket)\n• BLAKE2b ModalityHash Prefix Deduplication Cache\n• pop_ready_for_prefill(max_tokens_budget) + DvDTelemetry" as DVD
+    VIR --> HICO
+    HICO --> DVD
+  }
+
+  node "Streaming Video LLM / Causal Video DiT Serving Nodes" <<device>> as V_LLM #DBEAFE {
+    component "RollingVideoKvCache & FramePackContextCompressor (synop-serve)\nFramePackConfig: Pinned num_sink_frames (1x) +\n  Hierarchical Compressed Middle [2, 4, 8] + recent_window_frames (1x)\n• push_frame() | update_frame_noise() | rewind_to_frame()\n• Bounded RollingVideoContextStats (Constant Active Token Budget)" as FPACK
+    component "L1 Sparse Video Attention & L3 Cycle Shift\n• radial_spatiotemporal_attn (O(N log N) Spatiotemporal Bands)\n• svg2_semantic_block_sparse_attn | sage_smooth_quant_attn\n• LatentCycleShiftSchedule (synop-nn)" as V_ATTN
+    component "DiffusionStepCacheRuntime (synop-serve)\n• DiffusionCachePolicy::TeaCache (Cubic L1 Drift Threshold)\n• DiffusionCachePolicy::TaylorSeer (Order 1..3 Newton Extrapolation)\n• should_compute_step() -> predict_or_get_features()" as DCACHE
+    FPACK --> V_ATTN
+    V_ATTN --> DCACHE
+  }
+
+  DVD --> FPACK : "Token-Budgeted VisionEncodeTicket\n(Decoupled Vision->LLM Prefill)"
+}
+
+package "Topology B: Full-Duplex Streaming ASR & Speech Codec Serving (Parakeet-TDT / Moonshine v2 / Moshi)" as ASR_TOP #FEF3C7 {
+
+  node "Audio Ingress & Ergodic Front-End Node (Low-Latency Edge / GPU)" <<device>> as A_FE #ECFCCB {
+    component "Acoustic Stream & Duplex Codec Adapter (synop-audio)\n• AcousticFrame { frame_idx, features, rms_energy, is_speech }\n• DelayedStreamsCodecAdapter (Moshi Full-Duplex Text <-> Audio Alignment:\n  align_streams / extract_streams / pack_joint_frame_tokens)" as D_ADAPT
+    component "ErgodicSlidingWindowEncoder (synop-audio)\n• ErgodicEncoderState (Bounded Ring-Buffer Cache)\n• forward_streaming_chunk() vs forward_full_causal()\n• Constant O(W) Memory for Infinite-Duration Streams" as ERGO
+    D_ADAPT --> ERGO
+  }
+
+  node "Unified Streaming ASR & CoW Barge-In Control Node (synop-serve)" <<device>> as A_CTRL #FCE7F3 {
+    component "UnifiedAsrStreamController & AsrStreamSession\n• Single-Checkpoint Live AsrExecutionMode Switch:\n  OfflineFullContext <-> StreamingLowLatency { chunk_ms, lookahead, ergodic_window }\n• Multi-Session Isolation (open_session / push_acoustic_frames / telemetry)" as U_ASR
+    component "Spectral RMS VAD & TDT Frame-Skipping Decoder\n• AsrVadState FSM: Silence -> SpeechActive -> EndpointDetected\n• TdtTransducerHead (L3) + tdt_greedy_decode (L1)\n• commit_tdt_step() -> TdtEmittedToken { token_id, start_frame, duration_skip }" as TDT
+    component "Atomic CoW Barge-In Rollback Engine\n• snapshot_cursor() -> snapshot_id (Before TTS Reply Emission)\n• User Interruption Detected (VAD SpeechActive during Output)\n• rollback_barge_in(session_id, snapshot_id): O(1) Cursor & KV Rewind" as BARGE
+    U_ASR --> TDT
+    U_ASR --> BARGE
+  }
+
+  ERGO --> U_ASR : "Bounded Acoustic Chunk Features\n(push_acoustic_frames)"
+}
+
+' Stack Topology A above Topology B for balanced width
+VID_TOP -[hidden]down-> ASR_TOP
+
+legend bottom
+  **Bounded-Memory Streaming & Zero-Leak Interruption Guarantees (L1 + L3 + L5)**
+  • **DvD Vision-LLM Decoupling**: ""DecoupledVisionPrefillPipeline"" prevents heavy ViT frame encoding from stalling LLM decode iterations while deduplicating repeated frames by 32B BLAKE2b ""ModalityHash""
+  • **Infinite Video Horizon**: ""RollingVideoKvCache"" + ""FramePackContextCompressor"" preserve anchor sink frames (1x) and recent frames (1x) while hierarchically compressing middle frames under a hard token ceiling
+  • **Single-Checkpoint Offline <-> Streaming ASR**: ""UnifiedAsrStreamController"" pairs ""ErgodicSlidingWindowEncoder"" + TDT duration-skipping with atomic ""snapshot_cursor"" / ""rollback_barge_in"" for instant duplex barge-in
+endlegend
+
+@enduml

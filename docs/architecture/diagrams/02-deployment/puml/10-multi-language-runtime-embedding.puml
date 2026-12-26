@@ -1,82 +1,96 @@
-@startuml SynOP_Deploy_10_Multi_Language_Runtime_Embedding
-title SynOP Deployment 10 — Compiler-Level 5-Language Runtime (Python / JVM / C++20 / TypeScript / C# & Unity) (v1.4)
+@startuml
+title SynOP Deployment 10 — Compiler-Level 7-Language Runtime Embedding (Rust / Python / Java 23+KMP / C++20+UE5 / TS / C#+Unity / Go 1.22+ cgo) (v1.6)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 32
+skinparam ranksep 34
 
-node "Process A: Python ML Runtime (CPython 3.11-3.14t, PEP 703 Free-Threaded)" <<executionEnvironment>> as P_PY #E0E7FF {
-  component "Python Frontend (@synop.jit PythonAstControlFlowRewriter\nFail-Fast Standard ast | Explicit ~__enter~__/~__exit~__ ThreadId RAII\nReadOnlyTensorView | PyTorch / JAX / NumPy Interop)" as PY_USR
-  storage "Zero-Copy Shared Memory & Lifetime Guard\n(DLPack v1.3 + DLPackExchangeAPI 5-Slot Priority\nPEP 3118 PyBuffer Lock | PINNED_IMMUTABLE Latch\nArrow C Data Interface + HalEventToken Sync)" as PY_MEM
-  artifact "synop.cpython-*.so (PyO3 #[pymodule(gil_used = false)])\n- Bounded Singleton Immortalization & Py_IsInitialized() Guard\n- O(1) C-ABI synop_ir_emit_op & In-Memory JIT extern C FnPtrs\n- Loads Standalone AOT SynopModelContainer (.so / .dll / .dylib)\n- Core DSO: 0 L6 Symbols (L6 via <<optional feature: framework>>)" as PY_SO
-  component "SynOP Native Core & JIT/AOT Compiler\n(12-Crate Static rlib Monolith: L0..L5 + synop-translate\nL6 synop-framework Isolated via <<optional feature: framework>>)" as PY_CORE
-
-  PY_USR --> PY_SO : "PythonAstControlFlowRewriter\n-> C-ABI SSA IR"
-  PY_USR <--> PY_MEM
-  PY_SO <--> PY_MEM : "Zero-Copy Ptr & PyBuffer"
-  PY_SO --> PY_CORE : "py.allow_threads() Handle Release\n+ Direct JIT/AOT FnPtr"
-}
-
-node "Process B: JVM (JDK 22+ Panama) & Mobile (Android ART JNI / iOS KMP cinterop)" <<executionEnvironment>> as P_JVM #FEF3C7 {
-  component "Java 22+ / Kotlin Multiplatform Frontend\n(commonMain: @JvmInline Domain Scalars + SynopResult<T> + 20/20 RL\nAndroid: Bitmap/AudioRecord/Camera2 | iOS: UIImage/AVAudio/ARKit)" as JV_USR
-  artifact "synop-java (Panama FFM) | synop-android (JNI AAR) | SynOPFFI.xcframework (iOS)\n(Desktop: Linker.downcallHandle/upcallStub | Android: DirectByteBuffer JNI\niOS: Kotlin/Native cinterop synop_c.h + StableRef + Swift Package.swift)" as JV_JAR
-  storage "Zero-Copy Native Buffers & Callback Bridges\n(JVM: MemorySegment Arena | Android: GetDirectBufferAddress + GlobalRef\niOS: usePinned CPointer + staticCFunction + StableRef)" as JV_ARENA
-  artifact "libsynop_ffi (1,722 Pure C99 Symbols | 172 PODs | 20/20 RL Trainers)\n- cdylib (.so/.dylib/.dll + Android jniLibs) + staticlib (.a for iOS XCFramework)\n- 1032B Copy TLS PanicFirewall | 0 Duplicated ML Logic" as JV_SO
-  component "SynOP Native Core & Universal RL\n(17-Crate Static rlib Monolith | 100% 1,496/1,496 + 141 RL Parity)" as JV_CORE
-
-  JV_USR --> JV_JAR
-  JV_JAR <--> JV_ARENA
-  JV_JAR --> JV_SO : "Panama FFM (JVM) / JNI (Android)\n/ cinterop staticlib (iOS)"
-  JV_SO <--> JV_ARENA : "Zero-Copy Ptr &\nCallback Lifecycle Guard"
-  JV_SO --> JV_CORE
-}
-
-node "Process C: Native C / C++20 Runtime" <<executionEnvironment>> as P_CPP #DCFCE7 {
-  component "C / C++20 Application\n(1,722 C99 Symbols == 1,722 C++20 RAII Wrappers | -fno-rtti -fno-exceptions\n8B Tensor + 0B TypedTensor<Finite/MaskSafe> + Domain Scalars + 20/20 Callback RL Trainers)" as CP_USR
-  storage "64B/128B-Aligned C Heap / Custom Allocator\n(256B repr(C) SynopTensorDesc + 24B SynopScalar\nExternalDeleterLifecycleGuard HalEventToken + DeferredFreeQueue)" as CP_MEM
-  artifact "libsynop.dll / .so / .dylib (Pure ucrt / SRWLOCK — 0 msvcp140)\n+ Standalone AOT SynopModelContainer & synop_plugin_init\n+ Pure C99 synop.h (<=512 Ordinals, 0 Python.h, 0 L6 Symbols)\n+ In-Memory JIT extern C FnPtr" as CP_LIB
-  component "SynOP Native Core & JIT Machine Code\n(L0..L5 Static rlib Monolith | <<optional feature: framework>>)" as CP_CORE
-
-  CP_USR --> CP_LIB : "Direct Native Call / Link\n(Zero JSON / Zero RPC)"
-  CP_USR <--> CP_MEM
-  CP_LIB <--> CP_MEM : "Zero-Copy Descriptor &\nLifecycle Guard"
-  CP_LIB --> CP_CORE
-}
-
-node "Process D: TypeScript / JS Runtime (Node.js 20+ / Bun / Deno — N-API v9 + Opt Browser wasm32/WebGPU)" <<executionEnvironment>> as P_TS #F3E8FF {
-  component "TypeScript / JS Frontend (TsTypedIrBuilder)\n(Typed Tensor<DType, Shape> SSA IR + using Symbol.dispose / asyncDispose RAII\nOpt Build-Time TS AST/SWC Transformer | Forbids FinalizationRegistry/eval/JSON)" as TS_USR
-  storage "ArrayBuffer / SharedArrayBuffer Zero-Copy & Lifecycle Fence\n(Float32/Float16/BigInt64/Uint8Array <-> 256B SynopTensorDesc + Arrow JS\nnapi_ref JS_BUFFER_PINNED in ExternalDeleterLifecycleGuard + HalEventToken\n+ env_alive Shutdown Guard | PINNED_IMMUTABLE Latch on Export)" as TS_MEM
-  artifact "@synop-rs/synop (.node Pure C Node-API v9 via napi-rs)\n- 0 V8 C++ ABI / 0 node-gyp / 0 msvcp140.dll / 0 L6 Symbols\n- Offloads to 02::IsolatedWorkStealingPool + tsfn Promise\n- O(1) synop_ir_emit_op + JIT FnPtr + AOT SynopModelContainer" as TS_NODE
-  component "SynOP Native Core & JIT Machine Code\n(L0..L5 Static rlib Monolith | 0 L6 Symbols in Core DSO)" as TS_CORE
-  package "Browser / Edge Sandbox (Opt)" as TS_WEB_PKG #FFF7ED {
-    component "WasmWebGpuEdgeAdapter (@synop-rs/synop-web)\n(wasm32 + WebGPU/WGSL + WASM SIMD128\nInference-Only no_std Core: synop-dtype + ops-core\n0 L6 Training / 0 OS PAL / 0 .dll-.so)" as TS_WASM
+package "Top Tier: Managed ML, JVM/Mobile & Native C++20 Host Runtimes" #FFFFFF {
+  node "Process A (Host #2): Python ML Runtime (CPython 3.11–3.14t, PEP 703, 0 NumPy)" <<executionEnvironment>> as P_PY #E0E7FF {
+    component "Python Frontend (python/synop/, 0 NumPy)\n@synop.jit PythonAstControlFlowRewriter | 33-DType tolist()\n15 Multimodal Ops + 20 Callback RL + Diagnostics + Translate Hub" as PY_USR
+    storage "Zero-Copy Memory & Lifetime Guard\nDLPack v1.3 Exchange API | PEP 3118 PyBuffer\nPINNED_IMMUTABLE Latch | Arrow C + HalEventToken" as PY_MEM
+    artifact "synop._core.cpython-*.so (PyO3 0.23 + maturin)\nAttribute: pymodule(gil_used = false) | py.allow_threads()\nExplicit ~__enter~__/~__exit~__ RAII | Opt L6 feature" as PY_SO
+    PY_USR --> PY_SO
+    PY_USR <--> PY_MEM
+    PY_SO <--> PY_MEM
   }
 
-  TS_USR --> TS_NODE : "TsTypedIrBuilder\n-> C-ABI SSA IR"
-  TS_USR <--> TS_MEM
-  TS_NODE <--> TS_MEM : "napi_create_external_arraybuffer\n& JS_BUFFER_PINNED Fence"
-  TS_NODE --> TS_CORE : "IsolatedWorkStealingPool\n+ tsfn Promise (0 Loop Block)"
-  TS_USR ..> TS_WASM : "Opt Browser\nEdge Target"
+  node "Process B (Host #3): Java 23 Panama FFM, KMP & Mobile (Android JNI / iOS cinterop)" <<executionEnvironment>> as P_JVM #FEF3C7 {
+    component "Java 23 / Kotlin Multiplatform Frontend (jvm/, ios/)\ncommonMain: @JvmInline Domain Scalars + SynopResult<T> + 20 RL\nAndroid ART Java 17 (74/74 JNI + DirectByteBuffer) | iOS Swift SPM" as JV_USR
+    storage "Off-Heap Arenas & Native Callback Bridges\nJDK 23 MemorySegment Arena + StructLayout 193 POD Locks\nLinker.downcallHandle / upcallStub | Android GlobalRef | iOS StableRef" as JV_ARENA
+    artifact "synop-java (0 Maven Deps) | synop-android AAR | SynOPFFI.xcframework\nLinks 1,857 Pure C99 Symbols + 193 PODs via libsynop_ffi (.so/.a)" as JV_JAR
+    JV_USR --> JV_JAR
+    JV_USR <--> JV_ARENA
+    JV_JAR <--> JV_ARENA
+  }
+
+  node "Process C (Host #4): Native C99 / C++20 & Unreal Engine 5 (cpp/, unreal/)" <<executionEnvironment>> as P_CPP #DCFCE7 {
+    component "C99 / C++20 / UE 5.3+ Application (0 External C/C++ Libs)\n1,857 C99 == C++20 RAII | -fno-rtti -fno-exceptions Expected<T>\n8B Tensor + 0B TypedTensor<Finite/MaskSafe> + 20 Callback RL" as CP_USR
+    storage "64B/128B-Aligned C Heap & Lifecycle Guard\n256B repr(C) SynopTensorDesc | 193 STATIC_ASSERT PODs\nExternalDeleterLifecycleGuard + DeferredFreeQueue" as CP_MEM
+    artifact "Pure ISO C99 Headers (cpp/include/synop/synop_c*.h + synop.hpp)\nDirect Link libsynop_ffi + Standalone AOT SynopModelContainer" as CP_LIB
+    CP_USR --> CP_LIB
+    CP_USR <--> CP_MEM
+    CP_LIB <--> CP_MEM
+  }
+
+  P_PY -[hidden]right-> P_JVM
+  P_JVM -[hidden]right-> P_CPP
 }
 
-node "Process E: C# (.NET Standard 2.1 / .NET 8+) & Unity Engine (Mono / IL2CPP AOT)" <<executionEnvironment>> as P_CS #E0F2FE {
-  component "C# / Unity Application (SynOP + com.synop.runtime UPM)\n(Zero-GC readonly struct Domain Scalars & SynopResult<T> | TypedTensor<TState>\nUnity NativeArray<T> / Texture2D / AudioClip / Vector3-Quaternion / SynopVecEnvBehaviour)" as CS_USR
-  storage "Zero-GC Span<T> / NativeArray<T> & IL2CPP AOT Callback Bridge\n(fixed Span<float> Pinning | [AOT.MonoPInvokeCallback] / [UnmanagedCallersOnly]\nGCHandle IntPtr userData + SynopRlDropFn Lifecycle Guard — Zero Closure Marshaling)" as CS_MEM
-  artifact "libsynop_ffi (.dll/.so/.dylib cdylib | iOS/WebGL __Internal .a staticlib)\n- Exact 1,722 Pure C99 Symbols Shared with C++20 & C# (172 PODs, 20/20 Live RL Trainers)\n- 1032B Copy TLS PanicFirewall | [StructLayout(Sequential)] Blittable PODs" as CS_LIB
-  component "SynOP Native Core & Universal RL\n(17-Crate Static rlib Monolith | 100% 1,496/1,496 + 141 RL Parity)" as CS_CORE
-
-  CS_USR --> CS_LIB : "P/Invoke (netstandard2.1)\n/ LibraryImport (.NET 8+)"
-  CS_USR <--> CS_MEM
-  CS_LIB <--> CS_MEM : "Pinned Span / NativeArray &\nStatic AOT Trampolines"
-  CS_LIB --> CS_CORE
+node "Host #1: Native Rust Core & Pure C99 ABI Monolith (22 Workspace Crates: 20 ZERO_EXT + synop + synop-node)" <<executionEnvironment>> as P_RS #F1F5F9 {
+  artifact "libsynop_ffi (.so / .dylib / .dll cdylib + .a staticlib — ZERO_EXT)\n• 1,857 Pure C99 Symbols | 193 Fixed-Layout PODs (STATIC_ASSERT) | 20 Live C99/Callback RL Trainers\n• 1032B Copy dlclose-Safe TLS PanicFirewall | 0 msvcp140 / 0 Python.h / 0 V8 C++ Headers\n• Core L0–L6 Static rlib Monolith: 31 Live Trainers (15 RL / 11 Distill / 4 Align / 1 SFT) | All 15 Multimodal/Physical-AI Ops | Central Hub Transpiler" as RS_CORE
 }
 
-P_PY -[hidden]down-> P_CPP
-P_JVM -[hidden]down-> P_TS
-P_CPP -[hidden]down-> P_CS
-PY_MEM -[hidden]down-> CP_USR
-JV_ARENA -[hidden]down-> TS_USR
-CP_CORE -[hidden]down-> CS_USR
+package "Bottom Tier: Node-API TypeScript, C#/Unity IL2CPP & Go 1.22+ cgo Host Runtimes" #FFFFFF {
+  node "Process D (Host #5): TypeScript / JS (Node 20+ / Bun / Deno — N-API v9 + Opt wasm32)" <<executionEnvironment>> as P_TS #F3E8FF {
+    artifact "synop_node.node (crates/synop-node, Pure C Node-API v9 via napi-rs)\n0 V8 C++ ABI / 0 node-gyp | IsolatedWorkStealingPool + tsfn Promise\nOpt @synop-rs/synop-web (wasm32 + WebGPU/WGSL Inference-Only)" as TS_NODE
+    storage "ArrayBuffer Zero-Copy & GC Fence\nFloat32/16Array / BigInt64Array <-> 256B SynopTensorDesc\nnapi_ref JS_BUFFER_PINNED + HalEventToken + env_alive Guard" as TS_MEM
+    component "TypeScript Frontend (@synop-rs/synop, ts/, 0 Runtime npm Deps)\nTyped Tensor<DType, Shape> + using [Symbol.dispose] RAII\n15 Multimodal Ops + 20 RL Trainers + 22 Translate Hub Symbols" as TS_USR
+    TS_USR -up-> TS_NODE
+    TS_USR <--> TS_MEM
+    TS_NODE <--> TS_MEM
+  }
+
+  node "Process E (Host #6): C# (.NET Standard 2.1 / .NET 8+) & Unity Engine (Mono / IL2CPP)" <<executionEnvironment>> as P_CS #E0F2FE {
+    artifact "SynOP.NET P/Invoke & LibraryImport (.NET 8)\nLinks libsynop_ffi (.dll/.so/.dylib cdylib | iOS/WebGL ~__Internal .a)" as CS_LIB
+    storage "Zero-GC Span<T> & IL2CPP AOT Trampolines\nfixed Span<float> Pinning | Unsafe.SizeOf 193 POD Locks\n[AOT.MonoPInvokeCallback] / [UnmanagedCallersOnly] + GCHandle DropFn" as CS_MEM
+    component "C# / Unity Application (csharp/, unity/ com.synop.runtime UPM, 0 NuGet)\nZero-GC readonly struct Domain Scalars + SynopResult<T> + TypedTensor<TState>\nUnity NativeArray<T> / Texture2D / AudioClip / SynopVecEnvBehaviour" as CS_USR
+    CS_USR -up-> CS_LIB
+    CS_USR <--> CS_MEM
+    CS_LIB <--> CS_MEM
+  }
+
+  node "Process F (Host #7): Go 1.22+ Server / CLI / Control Plane (go/synop/, cgo)" <<executionEnvironment>> as P_GO #FCE7F3 {
+    artifact "cgo Bridge (include synop/synop_c.h + generated/include/synop_abi.h)\nDirect Dynamic Link libsynop_ffi (-Wl,-rpath) | 0 Go Pointers Across cgo\nunsafe.Sizeof POD Layout Locks + takeOwnedCString (synop_string_free)" as GO_LIB
+    storage "cgo Goroutine-Safe TLS & RAII Lifecycle Guard\ncheckFFI: runtime.LockOSThread() / defer UnlockOSThread() -> synop_last_error_utf8\nDeterministic io.Closer (defer Close()) + runtime.SetFinalizer + runtime.KeepAlive" as GO_MEM
+    component "Go 1.22+ Application (github.com/synop-rs/SynOP/go — 0 External Go Modules)\n220 Exported Go Symbols -> 116 Verified C99 Symbols | FiniteTensor / MaskSafeTensor\nQuant/FP8 + GDP/AdaLN + 15 Multimodal Ops + DLoop/LastLoop KV + RLCD + Translate Hub" as GO_USR
+    GO_USR -up-> GO_LIB
+    GO_USR <--> GO_MEM
+    GO_LIB <--> GO_MEM
+  }
+
+  P_TS -[hidden]right-> P_CS
+  P_CS -[hidden]right-> P_GO
+}
+
+' Top 3 host languages connect DOWN to the single Rust core monolith
+PY_SO -down-> RS_CORE : "PyO3 Direct rlib\n(Zero-Copy DLPack)"
+JV_JAR -down-> RS_CORE : "Panama FFM / JNI /\ncinterop staticlib"
+CP_LIB -down-> RS_CORE : "Direct C99 ABI\n(0 JSON / 0 RPC)"
+
+' Bottom 3 host languages connect UP to the single Rust core monolith
+TS_NODE -up-> RS_CORE : "Node-API v9\n(crates/synop-node)"
+CS_LIB -up-> RS_CORE : "P/Invoke / IL2CPP\n~__Internal staticlib"
+GO_LIB -up-> RS_CORE : "cgo + LockOSThread\nTLS PanicFirewall"
+
+legend bottom
+  **7-Language Zero-Dependency Runtime Embedding Guarantee (v1.6)**
+  • **Single Source of Truth**: All 7 host languages execute the exact same Rust L0–L6 core (20 **ZERO_EXT** crates) — zero duplicated ML math in Python, Java, C++, TS, C#, or Go
+  • **Zero Foreign Runtime Bloat**: 0 NumPy (Python), 0 runtime npm (TS), 0 external C/C++ libs (C++20/UE5), 0 NuGet (C#/Unity), 0 Maven runtime JARs (Java 23 Panama), 0 external Go modules (""go.mod"")
+  • **Unified Safety & TLS Firewall**: 1032B ""Copy"" TLS ""PanicFirewall"" + ""runtime.LockOSThread()"" (Go) / ""MemorySegment Arena"" (Java 23) / ""Symbol.dispose"" (TS) / ""GCHandle"" (IL2CPP)
+endlegend
 
 @enduml

@@ -1,0 +1,75 @@
+@startuml SynOP_Sequence_67_InternVL35_Vir_DvD_Prefill_And_InternVideo_HiCo_Compression
+title SynOP Sequence 67 — InternVL3.5 ViR Adaptive Routing, InternVideo 2.5/3 HiCo Compression & DvD Async Vision-Prefill Pipeline (v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "Vision GPU Worker\n(Patch / Video Grid)" as VGPU #F3E8FF
+participant "L3 VisualResolutionRouter\n(InternVL3.5 ViR)" as VIR #DBEAFE
+participant "L3 HierarchicalVideoCompressor\n(InternVideo 2.5/3 HiCo)" as HICO #DCFCE7
+participant "L5 DecoupledVisionPrefillPipeline\n(InternVL3.5 DvD Cache/Queue)" as DVD #FEF3C7
+participant "LLM Prefill Engine\n(Budgeted Token Batch)" as PREFILL #E2E8F0
+
+== Phase 1: Modality-Hash Deduplication Fast Path (Zero-ViT Cache Hit) ==
+
+activate DVD
+PREFILL -> DVD : submit_cached_for_request(req_id, modality_hash)
+alt vision_cache.contains_key(&modality_hash) (Cache Hit — 0 ViT Compute!)
+  DVD -> DVD : vision_cache_hits += 1\nClone Arc<Vec<f32>> into VisionEncodeTicket -> ready_queue.push_back()
+  DVD --> PREFILL : Ok(true) [Bypassed Vision GPU Completely]
+else Cache Miss (Fresh Media Input)
+  DVD --> VGPU : Ok(false) -> Dispatch Raw Media to Decoupled Vision GPU Pool
+end
+deactivate DVD
+
+== Phase 2: Adaptive Visual Routing (ViR) & Hierarchical Spatiotemporal Compression (HiCo) ==
+
+activate VGPU
+alt High-Resolution Image Patch Grid [B, H, W, D] (InternVL3.5 ViR)
+  VGPU -> VIR : VisualResolutionRouter::forward_route(ctx, &patch_grid)
+  activate VIR
+  VIR -> VIR : Partition into merge_stride x merge_stride (2x2) groups\nCompute group_means & local spatial group_vars
+  VIR -> VIR : Batched GEMM: gate_logits = router_gate(group_means)\nscore = gate_logits + variance_weight * group_vars -> sort top k_high groups
+  VIR -> VIR : Keep top k_high groups at 1x (merge_stride^2 tokens)\nMean-pool smooth background groups -> 1 token each
+  VIR --> VGPU : VisualRoutingOutput { tokens [B,S_routed,D], group_high_res_flags, compression_ratio }
+  deactivate VIR
+
+else Long-Horizon Video Patch Grid [B, T, H, W, D] (InternVideo 2.5/3 HiCo)
+  VGPU -> HICO : HierarchicalVideoCompressor::forward_compress(ctx, &video_grid)
+  activate HICO
+  HICO -> HICO : Build chronological segment plan:\nKeyframe tier (t % temporal_keyframe_stride == 0) at keyframe_spatial_stride + keyframe_tier_emb
+  HICO -> HICO : Context tier (inter-keyframe clips): pool across (temporal_stride, spatial_stride)\n+ context_tier_emb -> out_norm(RmsNorm) -> residual add(out_proj(normed))
+  HICO --> VGPU : (out_3d [B, S_compressed, D], HiCoCompressionStats { keyframe/non_keyframe_tokens, compression_ratio })
+  deactivate HICO
+end
+
+== Phase 3: Asynchronous DvD Queue Submission & Head-of-Line-Free LLM Prefill Packing ==
+
+VGPU -> DVD : submit_vision_encoded(VisionEncodeTicket {\nreq_id, modality_hash, raw_patch_count, routed_token_count, embeddings })
+deactivate VGPU
+activate DVD
+DVD -> DVD : If vision_cache.len() >= max_cache_entries (1024): FIFO evict via cache_order\nStore CachedVisionEmbedding(Arc<Vec<f32>>) & push ticket to ready_queue
+DVD --> VGPU : Ok(false) [unique_vision_encodes += 1]
+
+PREFILL -> DVD : pop_ready_for_prefill(max_tokens_budget)
+activate PREFILL
+DVD -> DVD : Scan ready_queue FIFO: select every ticket where routed_token_count <= remaining_budget\nDefer oversized head tickets without blocking smaller fitting tickets (HoL-Free!)
+DVD --> PREFILL : Vec<VisionEncodeTicket> (sum routed_token_count <= max_tokens_budget)\n+ DvDTelemetry { vision_cache_hits, vision_token_reduction_ratio, pending_prefill_tickets }
+deactivate DVD
+
+PREFILL -> PREFILL : Execute LLM Prefill Over Compacted Vision + Text Sequence
+deactivate PREFILL
+
+legend bottom
+  **Sequence 67 Invariants (L3 VisualResolutionRouter / HierarchicalVideoCompressor & L5 DecoupledVisionPrefillPipeline)**
+  • **Zero-Redundant ViT Deduplication**: **DecoupledVisionPrefillPipeline** caches canonical **Arc<Vec<f32>>** embeddings by **modality_hash** (bounded FIFO capacity **1024**), serving repeat multi-turn/multi-request images with **0** Vision GPU FLOPs.
+  • **Adaptive Vision & Video Token Reduction**: **VisualResolutionRouter** preserves fine spatial details in top-**high_res_ratio** complex 2×2 groups; **HierarchicalVideoCompressor** keeps keyframes crisp while pooling inter-keyframe clips with learned tier embeddings.
+  • **Head-of-Line-Free Prefill Packing**: **pop_ready_for_prefill(max_tokens_budget)** skips oversized head tickets into a deferred queue while packing fitting ready tickets in FIFO order, preventing Vision/LLM pipeline bubbles.
+endlegend
+
+@enduml

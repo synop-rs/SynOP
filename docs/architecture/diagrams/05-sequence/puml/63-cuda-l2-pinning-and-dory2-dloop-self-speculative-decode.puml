@@ -1,0 +1,90 @@
+@startuml SynOP_Sequence_63_Cuda_L2_Pinning_And_Dory2_DLoop_Self_Speculative_Decode
+title SynOP Sequence 63 — L0 CUDA L2 Persistence Pinning & Dory 2.0 / DLoop Confidence-Gated Self-Speculative Decode (v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L5 LoopedL2ResidencyPlanner\n& RooflineEstimator" as PLAN #F3E8FF
+participant "L0 CudaDevice &\nStreamL2PinGuard<'a>" as HAL #FEF3C7
+participant "L3 LoopedTransformerBlock\n(SelfLoopDraft / Dory-2)" as LOOP #DBEAFE
+participant "L3 DLoopSpeculativeDrafter\n& FrontierSpeculativeBridge" as DLOOP #DCFCE7
+participant "L5 ComposableKvCache &\nLoopCacheCycleBatcher" as KV #E2E8F0
+
+== Phase 1: L0 Hardware L2 Probe, Strategy Classification & RAII CUDA L2 Pinning ==
+
+activate PLAN
+PLAN -> HAL : device.l2_cache_capabilities()\n[CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE(108) / WINDOW(109)]
+activate HAL
+HAL --> PLAN : L2CacheCapabilities { l2_cache_bytes, max_persisting_l2_bytes, supports_l2_pinning }
+deactivate HAL
+
+PLAN -> PLAN : GpuL2HardwareProfile::from_hal_capabilities() -> safe_persisting_l2_budget()\nLoopedL2ResidencyPlanner::plan(&hw, &LoopedWorkingSetSpec)
+
+alt Working Set Fits Persisting L2 (L2PinnedWholeBlock or L2PinnedMicroLoop 1..=2 Layers)
+  PLAN -> HAL : try_pin_buffer(&ctx, &weight_buf)\n-> set_persisting_l2_cache_size(clamped) [cuCtxSetLimit(0x06)]
+  activate HAL
+  HAL -> HAL : L2AccessPolicyWindow::persisting(base_ptr, num_bytes, hit_ratio)\n-> StreamL2PinGuard::pin() [cuStreamSetAttribute(ACCESS_POLICY_WINDOW, 64B union)]
+  HAL --> PLAN : Some(StreamL2PinGuard<'a>) [Loops 2..K Served Directly From L2 SRAM]
+  deactivate HAL
+else L2 Overflow > 30x BF16 / > 8x NVFP4 (HbmBoundCrossLoopAndSelfSpec — e.g. Dory 2.0 4B)
+  PLAN -> PLAN : try_pin_buffer() -> None\nSelects SpecDraftStrategy::SelfLoopDraft(draft_loops=1, target_loops=4) + DLoop
+end
+deactivate PLAN
+
+== Phase 2: NAVER DLoop Confidence-Gated Multi-Stage Self-Speculative Drafting ==
+
+activate DLOOP
+DLOOP -> DLOOP : propose_looped_draft(ctx, &DraftContext, scheduler, prefix, overlay)\n[DLoopConfig: max_draft_loops=4, max_total_draft_tokens=32, threshold=-0.5]
+
+loop stage_idx in 0..max_draft_loops (Zero Extra Parameters — Self-Hidden Chaining)
+  DLOOP -> LOOP : inner.propose_draft(ctx, &cur_ctx, ...) [1-Loop Cheap Draft Pass]
+  activate LOOP
+  LOOP --> DLOOP : DraftProposal { draft_tokens, draft_probs, final_hidden (h_tilde), draft_logits }
+  deactivate LOOP
+  DLOOP -> DLOOP : min_conf = min_b dloop_stage_confidence(&probs_row[..take_k], SumLogProb)
+
+  alt min_conf >= confidence_threshold (-0.5) AND under loop/token caps
+    DLOOP -> DLOOP : cur_ctx.last_hidden = final_hidden; cur_ctx.anchor_tokens = last_drafted\nRecord DLoopStageRecord { continued_loop=true } [saved_target_verifies += 1]
+  else min_conf < confidence_threshold OR cap reached
+    DLOOP -> DLOOP : Record DLoopStageRecord { continued_loop=false }\nstopped_by_confidence_gate = true -> break
+  end
+end
+
+DLOOP -> KV : FrontierSpeculativeBridge::draft_candidates_with_overlay()\n-> SpecTreeCandidate[] + DLoopLoopedProposal
+deactivate DLOOP
+
+== Phase 3: Cycle-Aligned Parallel 4-Loop Target Verification, Lossless Rewind & RAII Unpin ==
+
+activate KV
+KV -> KV : LoopCacheCycleBatcher::from_recurrent_kv_mode(LastLoop | PerLoop, K=4)\n-> drain_aligned_batches() [1 HBM Weight Read Across Co-Cycling Draft + Verify]
+KV -> LOOP : parallel_verify(candidate_tokens, target_loops=4, RecurrentKvCacheMode)
+activate LOOP
+LOOP --> KV : Target Logits -> Philox4x32 Lossless Rejection Sampling (Accept 1 + E[A] Bonus)
+deactivate LOOP
+
+alt Rejected Draft Suffix OR Intermediate LastLoop Recurrent State
+  KV -> KV : ComposableKvCache::rewind_layer_sequence(&ctx, seq_id, layer_idx, rewind_pos)\n& restore PagedStatePool CoW snapshot
+end
+deactivate KV
+
+critical RAII Scope Exit (StreamL2PinGuard::drop / release)
+  PLAN -> HAL : StreamL2PinGuard::release() / Drop
+  activate HAL
+  HAL -> HAL : clear_stream_l2_access_window(L2AccessPolicyWindow::disabled())\n[num_bytes=0, Normal/Normal — 0 Leaked Persisting L2 Lines]
+  HAL --> PLAN : HalResult::Ok(()) [Dory 2.0 Roofline: 1.75x HBM/Decode, 3.125x TTS w/ 44% CoT Cut]
+  deactivate HAL
+end
+
+legend bottom
+  **Sequence 63 Invariants (L0 CUDA L2 Pinning / L3 DLoopSpeculativeDrafter / L5 LoopedL2ResidencyPlanner & ComposableKvCache)**
+  • **Exact Hardware-Gated L2 Residency**: **LoopedL2ResidencyPlanner::plan()** pins whole/micro-loop blocks via **cuCtxSetLimit(0x06)** + **cuStreamSetAttribute(64B CuStreamAttrValue)** when fitting safe L2 budget, and falls back cleanly to **HbmBoundCrossLoopAndSelfSpec** when overflowing (e.g., Dory 2.0 4B BF16/NVFP4).
+  • **Zero-Extra-Weight DLoop Chaining**: **DLoopSpeculativeDrafter** chains consecutive unverified stages via **DraftProposal::final_hidden** whenever batch-min **dloop_stage_confidence** >= **confidence_threshold**, eliminating intermediate target verifies (**saved_target_verifies**).
+  • **Lossless Rewind & Zero-Leak Guard**: **ComposableKvCache::rewind_layer_sequence()** restores rejected or intermediate **LastLoop** KV atomically, while **StreamL2PinGuard** guarantees stream L2 reset via **L2AccessPolicyWindow::disabled()** on drop.
+endlegend
+
+@enduml

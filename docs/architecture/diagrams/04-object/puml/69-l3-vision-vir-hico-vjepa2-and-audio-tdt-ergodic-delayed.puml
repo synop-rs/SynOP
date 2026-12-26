@@ -1,0 +1,80 @@
+@startuml SynOP_Object_69_L3_Vision_Vir_Hico_Vjepa2_And_Audio_Tdt_Ergodic_Delayed
+title SynOP Object 69 — L3 Multimodal Vision & Audio (InternVL3.5 ViR, InternVideo HiCo, V-JEPA 2-AC, Parakeet-TDT, Moonshine Ergodic & Moshi DSM, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3 synop_vision::multimodal_routers — Adaptive Vision & Video Token Compression" #E0F2FE {
+  object "vir_router : L3 VisualResolutionRouter (InternVL3.5 ViR)" as VIR #FFFFFF {
+    config = d_model | merge_stride=2 (2x2 groups) | high_res_ratio in [0,1] | variance_weight=1.0
+    scoring = score = router_gate(group_means) + variance_weight * group_vars [1 batched GEMM]
+    routing = top k_high groups -> 1x (merge_stride^2 tokens) | smooth groups -> 1 mean-pooled token
+    output = VisualRoutingOutput { tokens [B, S_routed, D], group_high_res_flags, raw/routed counts, compression_ratio }
+  }
+
+  object "hico_comp : L3 HierarchicalVideoCompressor (InternVideo 2.5/3)" as HICO #FFFFFF {
+    strides = temporal_keyframe_stride | keyframe_spatial_stride | temporal_stride | spatial_stride
+    tiers = Keyframe (t%kf==0, +keyframe_tier_emb) | Inter-Keyframe Context (+context_tier_emb)
+    projection = pooled [B, S_comp, D] -> out_norm(RmsNorm) -> residual add(out_proj(normed))
+    stats = HiCoCompressionStats { raw_tokens, compressed_tokens, keyframe_tokens, non_keyframe_tokens, keyframe_count, compression_ratio }
+  }
+
+  VIR -[hidden]right-> HICO
+}
+
+package "L3 synop_vision::Vjepa3dPredictorBlock — Action-Conditioned 3D World Predictor (V-JEPA 2-AC)" #F3E8FF {
+  object "vjepa2_blk : L3 Vjepa3dPredictorBlock (impl PortModule)" as VJBLK #FFFFFF {
+    action_cond = action [B, action_dim] -> action_proj -> SiLU -> action_gate -> broadcast Add onto context_latent [B,T_ctx,D]
+    rope_3d = build_pos_thw [3, B, T_ctx] -> partial_mrope(q, k, pos_thw, [t_sec, hw_sec, hw_sec], rope_theta)
+    backbone = norm1 -> q/k/v/o_proj + sdpa(causal) -> norm2 -> SwiGLU (gate_proj, up_proj, down_proj)
+    ports = input_ports = [PORT_LATENT, PORT_ACTION] | output_ports = [PORT_LATENT, PORT_OUTPUT]
+  }
+
+  object "vjepa2_mpc : V-JEPA 2-AC Autoregressive Latent Rollout & MPC Energy" as VJMPC #FFFFFF {
+    rollout = rollout_latent_plan(ctx, init_latent [B,T_ctx,D], action_seq [B,H_plan,action_dim]) -> Vec<DenseTensor>[H_plan]
+    energy = mpc_goal_l1_energy(ctx, init_latent, goal_latent, action_seq) -> mean L1 terminal latent error f32
+    overlay = forward_predict_with_overlay(..., step_offset, grid_hw, prefix, &dyn ParamOverlay)
+  }
+
+  VJBLK --> VJMPC : "unrolls H_plan steps &\nscores L1 goal energy"
+  VJBLK -[hidden]right-> VJMPC
+}
+
+package "L3 synop_audio::streaming_tdt — Parakeet-TDT, Moonshine v2 Ergodic & Moshi DSM" #DCFCE7 {
+  object "tdt_head : L3 TdtTransducerHead (NVIDIA Parakeet-TDT)" as TDT #FFFFFF {
+    joint_net = tanh(enc_proj(enc[B,T,D_enc]) + pred_proj(pred[B,U+1,D_pred])) -> token_proj(V) + duration_proj(D_dur)
+    state_and_loss = init_pred_state [1, 1, D_pred] | compute_loss() -> L1 tdt_transducer_forward_loss
+    decode = greedy_decode_utterance() / greedy_decode_with_pred_state() -> L1 tdt_greedy_decode
+  }
+
+  object "ergodic_dsm : L3 ErgodicSlidingWindowEncoder & DelayedStreamsCodecAdapter" as EDSM #FFFFFF {
+    ergodic = window_size + 1D rope + SwiGLU | ErgodicEncoderState { k_ring, v_ring <= window_size*D, frames_seen }
+    parity = forward_streaming_chunk([1,C,D], &mut state) matches forward_full_causal([B,T,D])
+    dsm = DelayedStreamsCodecAdapter { num_codebooks=K, text_delay_frames, acoustic_delay_frames, text_pad_id, audio_pad_id }
+    duplex = align_streams/extract_streams -> AlignedDuplexStreams | pack_joint_frame_tokens [T_aligned, 1+K]
+  }
+
+  TDT -[hidden]right-> EDSM
+}
+
+' Cross-Package Alignment & Multimodal Dataflow
+VIR --> VJBLK : "routed visual tokens\n[B, S_routed, D]"
+HICO --> VJMPC : "compressed video context\n[B, S_comp, D]"
+EDSM --> TDT : "bounded ergodic encoder\nframes [1, C, D_enc]"
+
+' Compact Vertical Stacking (< 3600px Width)
+VIR -[hidden]down-> VJBLK
+HICO -[hidden]down-> VJMPC
+VJBLK -[hidden]down-> TDT
+VJMPC -[hidden]down-> EDSM
+
+legend bottom
+  **Atomic Snapshot 69 Invariants (L3 synop-vision::multimodal_routers & synop-audio::streaming_tdt)**
+  • **Adaptive Visual/Video Compression**: **VisualResolutionRouter** preserves top-**high_res_ratio** complex 2×2 patch groups at 1× while mean-pooling backgrounds; **HierarchicalVideoCompressor** keeps keyframes fine-grained and pools inter-keyframe clips with learned tier embeddings.
+  • **Action-Conditioned 3D World Model**: **Vjepa3dPredictorBlock** injects continuous actions, applies **partial_mrope** 3D-RoPE across **(T, H, W)**, and scores candidate plans via **rollout_latent_plan()** + **mpc_goal_l1_energy()**.
+  • **Bounded Streaming Speech & Full-Duplex Audio**: **ErgodicSlidingWindowEncoder** caps KV ring buffers strictly at **window_size * d_model** matching offline causal encoding; **TdtTransducerHead** delegates directly to L1 TDT ops; **DelayedStreamsCodecAdapter** guarantees lossless round-trip RVQ+text alignment.
+endlegend
+
+@enduml

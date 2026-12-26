@@ -1,0 +1,79 @@
+@startuml SynOP_Sequence_70_Async_Dual_System_200Hz_Rtc_Prefix_Inpaint_And_Fql_ReinFlow_Update
+title SynOP Sequence 70 — Physical AI 200Hz Dual-System RTC Prefix-Inpainting, FAST Codec & L6 FQL / ReinFlow Robotics Updates (v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "System 2 VLM/VLN & V-JEPA 2\n(7-9 Hz Latent Planner)" as SYS2 #F3E8FF
+participant "L5 AsyncDualSystemCoordinator\n& L3 RtcChunkStitcher (200Hz)" as RTC #DBEAFE
+participant "L1 FAST DCT Action Codec\n& ActionSafetySpec" as SAFE #FEF3C7
+participant "L6 FlowQlearningTrainer\n(FQL 3-Term, 0 ODE BPTT)" as FQL #DCFCE7
+participant "L6 ReinFlowTrainer\n(Gaussian SDE PPO/GRPO)" as RFL #E2E8F0
+
+== Phase 1: Asynchronous System 2 Goal Planning (7-9 Hz) & FAST Spectral Action Codec ==
+
+activate SYS2
+SYS2 -> SYS2 : Vjepa3dPredictorBlock::rollout_latent_plan(init_latent, action_seq)\n-> mpc_goal_l1_energy() selects minimum-energy semantic subgoal
+SYS2 -> RTC : publish_system2_plan(System2LatentPlan { epoch, issued_at_ms, latent_goal, subtask_tag })
+deactivate SYS2
+
+activate SAFE
+SAFE -> SAFE : L1 fast_dct_action_encode(ctx, actions [B, H, A], scale) [synop_fast_dct_ii]\n-> (tokens_i32, coeffs_f32) -> fast_dct_action_decode() [synop_fast_idct_iii]
+SAFE -> RTC : Raw System 1 Flow/Diffusion Action Chunk [chunk_horizon][action_dim]
+deactivate SAFE
+
+== Phase 2: 200Hz Real-Time Chunking (RTC) Prefix-Inpaint Stitching & Safety Watchdog ==
+
+activate RTC
+RTC -> RTC : submit_system1_chunk(plan_epoch, raw_chunk, now_ms)\n[RtcChunkStitcher::blend_prefix_inpaint against unexecuted prev_remaining]
+note right of RTC
+  0..committed_prefix_len: bit-identical copy of prev_remaining[k]
+  prefix..prefix+delay: exp(-soft_mask_decay * k) smooth blend
+  suffix: adopt fresh trajectory + clamp_action_step()
+end note
+
+loop High-Frequency System 1 Control Loop (nominal_tick_ms = 5.0 ms -> 200 Hz)
+  RTC -> SAFE : control_tick(now_ms) -> Enforce ActionSafetySpec
+  activate SAFE
+  alt safety.emergency_stop == true
+    SAFE --> RTC : Zero Action [0.0; action_dim] (emergency_stopped=true, clamped_by_safety=true)
+  else plan_age_ms > max_stale_ms (Stale Plan Watchdog)
+    SAFE --> RTC : Damped Velocity: last_emitted * stale_damping_factor (0.85)\n+ clamp_action_step(max_delta_per_tick, max_abs_action)
+  else Nominal Fresh Plan
+    SAFE --> RTC : Safe Clamped active_chunk[chunk_cursor++] + tick_jitter_ms
+  end
+  deactivate SAFE
+  RTC -> RTC : Emit DualSystemTickOutput & update DualSystemTelemetry
+end
+deactivate RTC
+
+== Phase 3: L6 Robotics Flow RL Updates (Zero-BPTT FQL & Gaussian SDE ReinFlow) ==
+
+par Offline / Online Flow Q-Learning (FlowQlearningTrainer::step_fql_batch — 0 Flow ODE BPTT!)
+  activate FQL
+  FQL -> FQL : 1. Flow BC: L_bc = (1/D)*||v_pred - (a1_data - a0_noise)||^2 -> d_v_pred\n2. Critic TD: L_q = (q_pred - (r + gamma*(1-d)*next_target_q))^2 -> d_q_pred
+  FQL -> FQL : 3. 1-Step Distilled Actor: L_pi1 = -q_1step + alpha_distill*||a_1step - a_flow_sg||^2\n-> Exact d_a_1step = actor_w * (-d_q_da + alpha_distill*(2/D)*(a_1step - a_flow_sg))
+  FQL --> RTC : FqlBatchReport { mean_bc/critic/actor_loss, mean_distill_mse, mean_q_1step }
+  deactivate FQL
+
+else Online SDE Exploration Policy Update (ReinFlowTrainer::step_group — PPO / GRPO)
+  activate RFL
+  RFL -> RFL : Convert K-step Flow ODE to Gaussian SDE (mu[k], log_sigma[k])\nreinflow_gaussian_log_prob() -> GrpoGroupNormalizer (Standard / Dr.GRPO)
+  RFL -> RFL : reinflow_step_loss(): -min(r*A, clip(r)*A) - entropy_coef*H(pi) + kl_beta*KL(K3)\n-> Exact Analytical Gradients (d_mu[k][d], d_log_sigma[k][d])
+  RFL --> RTC : ReinFlowGroupReport { advantages, mean_total_loss, mean_entropy, clip_fraction }
+  deactivate RFL
+end
+
+legend bottom
+  **Sequence 70 Invariants (L1 FAST DCT / L3 RtcChunkStitcher / L5 AsyncDualSystemCoordinator / L6 FlowQlearningTrainer & ReinFlowTrainer)**
+  • **Bit-Exact RTC Prefix Preservation & 200Hz Safety**: **AsyncDualSystemCoordinator** preserves **0..committed_prefix_len** bit-identically, blends **inference_delay_steps** via **exp(-lambda * k)**, clamps per-tick magnitude/jerk, damps stale plans (**0.85**), and zeros outputs instantly on **emergency_stop**.
+  • **Zero-BPTT 3-Term FQL**: **FlowQlearningTrainer** trains a 1-step actor anchored to stop-gradient multi-step flow ODE actions (**a_flow_sg**) with exact **d_a_1step** — completely eliminating unstable BPTT through ODE steps.
+  • **Tractable Gaussian SDE Flow RL**: **ReinFlowTrainer** injects bounded learnable **log_sigma** across **K** denoising steps for exact trajectory log-probs, joint entropy **H(pi)**, and PPO/GRPO updates with finite-difference-verified **(d_mu, d_log_sigma)**.
+endlegend
+
+@enduml

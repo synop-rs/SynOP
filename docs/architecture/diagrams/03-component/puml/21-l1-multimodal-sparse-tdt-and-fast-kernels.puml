@@ -1,0 +1,65 @@
+@startuml
+title SynOP Component 21 — synop-compute (L1): Multimodal Sparse Attention, TDT Audio, FAST Robotics & Hybrid/FP8 Kernels (v1.6)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 42
+skinparam ranksep 38
+
+rectangle "IHalDeviceAndL2\n(DeviceAddr(NonZeroU64) / CudaDevice /\nStreamL2PinGuard / NvrtcTargetResolver\nfrom synop-hal L0)" <<interface>> as I_HAL #F1F5F9
+rectangle "IOpSchemaSpec\n(63 Const Core Ops / OpFlags(u64) /\nFP32_COORD_REQUIRED Guard\nfrom synop-opschema)" <<interface>> as I_OP #E2E8F0
+rectangle "ITypedSafetyCore\n(0B TypedTensor<Finite/MaskSafe/Unverified> /\n4B Lock-Free DeviceNumericStatus /\nVerifiedGrads from synop-compute)" <<interface>> as I_SAFE #FFFFFF
+
+I_HAL -[hidden]right-> I_OP
+I_OP -[hidden]right-> I_SAFE
+
+package "synop-compute (Layer 1 — Zero External Crates, CPU + CUDA Parity, 0 Hardcoded DeviceKind)" #FEE2E2 {
+
+  package "1. Video & Spatiotemporal Sparse Attention Kernels (multimodal_frontier_ops.rs)" #FFFFFF {
+    component "Radial Spatiotemporal Attention\n• radial_spatiotemporal_attn()\n• radial_band_for_dt() / radial_spatiotemporal_density()\n• Dispatch: cpu_radial_spatiotemporal_attn |\n  cuda_radial_spatiotemporal_attn (NVRTC)\n• O(N log N) Decaying Temporal Band Mask" as K_RAD
+    component "SVG2 Semantic Block-Sparse Attention\n• svg2_semantic_block_sparse_attn()\n• Dispatch: cpu_svg2_semantic_block_sparse_attn |\n  cuda_svg2_semantic_block_sparse_attn\n• Semantic Centroid Clustering + Block Mask" as K_SVG2
+    component "SageAttention Smooth-Quant Attention\n• sage_smooth_quant_attn()\n• Dispatch: cpu_sage_smooth_quant_attn |\n  cuda_sage_smooth_quant_attn\n• Per-Channel Q/K Smoothing + Low-Bit Score" as K_SAGE
+    K_RAD -[hidden]right-> K_SVG2
+    K_SVG2 -[hidden]right-> K_SAGE
+  }
+
+  package "2. Streaming Audio TDT & Robotics FAST Action Codec Kernels (multimodal_frontier_ops.rs)" #FEF9C3 {
+    component "Token-and-Duration Transducer (TDT) Kernels\n• tdt_transducer_forward_loss() ->\n  cpu_tdt_transducer_forward_loss_slice (Log-Semiring Lattice)\n• tdt_greedy_decode() ->\n  cpu_tdt_greedy_decode_slice (Duration Frame-Skipping)" as K_TDT
+    component "FAST Orthonormal DCT-II Action Codec\n• fast_dct_action_encode() ->\n  cpu_fast_dct_action_encode | cuda_fast_dct_action_encode\n• fast_dct_action_decode() ->\n  cpu_fast_dct_action_decode | cuda_fast_dct_action_decode\n• Continuous Joint Chunks <-> Quantized Spectral Tokens" as K_FAST
+    K_TDT -[hidden]right-> K_FAST
+  }
+
+  package "3. Hybrid Sequence, Looped-Core GDP & AdaLN Kernels (hybrid_ops.rs)" #DCFCE7 {
+    component "Gated DeltaProduct & DeltaNet Recurrence\n• gated_deltaproduct_recurrence() (Householder Multi-Step GDP — Dory 2.0)\n• gated_deltanet_recurrence() (O(1) State Update)\n• adaptive_delta_state_update() (Loop-Conditioned State Seam)" as K_GDP
+    component "Looped Normalization & Hybrid Pre-Ops\n• adaln_rmsnorm() (Zero-Centered AdaLN for Looped-DiT & Dory 2.0)\n• rmsnorm_zero_centered() | rmsnorm_gated()\n• partial_mrope() | causal_conv1d_silu() | embedding_gather_f32()" as K_ADALN
+    K_GDP -[hidden]right-> K_ADALN
+  }
+
+  package "4. Native Low-Bit Quantized Linear & Fused Decode Micro-Ops (fp8_fused_ops.rs & quant_linear_ops)" #E0F2FE {
+    component "Native FP8 & Fused Decode Micro-Ops\n• quantize_weight_to_fp8_e4m3() | quantize_weight_to_fp8_e5m2()\n• fp8_scaled_linear() (cpu_fp8_scaled_linear | cuda_fp8_scaled_linear uint4 Vec16)\n• fused_residual_rmsnorm() | fused_silu_mul() (CPU + CUDA)" as K_FP8
+    component "Zero-Expansion GGUF & Group-INT4 GEMM/GEMV\n• pack_gguf_q4_0 / pack_gguf_q4_k / pack_gguf_q6_k / pack_gguf_q8_0\n• cpu/cuda_quantized_linear_gguf() | dequantize_gguf_blocks()\n• cpu/cuda_quantized_linear_group_int4() (TILE_M=8 Register-Tiled, 0B Spills)" as K_GGUF
+    K_FP8 -[hidden]right-> K_GGUF
+  }
+
+  K_RAD -[hidden]down-> K_TDT
+  K_TDT -[hidden]down-> K_GDP
+  K_GDP -[hidden]down-> K_FP8
+}
+
+' Downward interface links
+K_RAD ..> I_HAL : "NVRTC Launch &\nDeviceBuffer"
+K_TDT ..> I_SAFE : "Finite Validation &\n4B Status Latch"
+K_GDP ..> I_OP : "OpFlags & Dtype\nDispatch Rules"
+K_FP8 ..> I_HAL : "SM80..SM120\nTensor Core / PTX"
+K_FAST ..> I_SAFE : "Zero NaN/Inf\nAction Bounds"
+
+legend bottom
+  **Layer 1 Kernel Invariants (synop-compute — ZERO_EXT)**
+  • **Exact CPU + CUDA Parity**: Every sparse attention, FAST DCT-II, GDP/AdaLN, FP8, and GGUF/Group-INT4 kernel dispatches cleanly through ""ComputeContext"" without hardcoded device branches
+  • **Type-Level Numeric Safety**: All kernels validate shape/domain invariants and latch non-finite anomalies into the 4B lock-free ""DeviceNumericStatus"" without host "".item()"" sync stalls
+  • **Zero-Expansion Low-Bit**: ""fp8_scaled_linear"", ""quantized_linear_gguf"", and ""quantized_linear_group_int4"" compute directly over packed blocks with 0B PTX spills on SM120
+endlegend
+
+@enduml

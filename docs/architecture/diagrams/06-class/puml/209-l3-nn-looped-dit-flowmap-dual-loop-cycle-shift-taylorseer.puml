@@ -1,0 +1,182 @@
+@startuml
+title SynOP Class 209 — crates/synop-nn/src/looped_diffusion_mobius.rs (Looped-DiT, Flow-Map Conditioning, Dual-Loop Carry, Latent Cycle Shift, RTC Stitcher & TaylorSeer Forecaster)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/looped_diffusion_mobius.rs — Looped Diffusion, Flow-Maps, RTC & Feature Forecasting (#![forbid(unsafe_code)])" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): TransportFormulation -> FlowMapConditioner -> LoopedDiTConfig
+  enum TransportFormulation <<rust, enum, Clone + Debug + PartialEq>> #F3E8FF;line:7C3AED {
+    RectifiedFlow  [x_t = (1 - t) x_0 + t eps]
+    MeanFlow { r_t_ratio: f32 }  [0 <= r <= t <= 1]
+    ShortcutFlow { step_size_d: f32 }  [d > 0]
+    DiffusionForcing { per_frame_t: Vec<f32> }  [per-frame t in [0,1]]
+    FlowSdeExploration { sigma_scale: f32 }  [sigma_scale >= 0]
+    --
+    +validate(&self): ComputeResult<()>
+    +validate_conditioning_pair(&self, t: &[f32], r_or_d: &[f32]): ComputeResult<()>
+  }
+
+  class FlowMapConditioner <<rust, struct, impl Module, Dual Fourier + MLP>> #CCFBF1;line:0D9488 {
+    +freq_dim: usize  [even > 0 per scalar channel]
+    +cond_dim: usize  [> 0]
+    +max_period: f32  [default 10_000.0]
+    +fc1: Linear  [2 * freq_dim -> cond_dim]
+    +fc2: Linear  [cond_dim -> cond_dim]
+    --
+    +{static} new(ctx: &ComputeContext, freq_dim: usize, cond_dim: usize,\n    rng: &mut SplitMix64): ComputeResult<Self>
+    +{static} derive_secondary_channel(t: &[f32],\n    formulation: &TransportFormulation): ComputeResult<Vec<f32>>
+    +forward(&self, ctx: &ComputeContext, t: &[f32], r_or_d: &[f32],\n    formulation: &TransportFormulation): ComputeResult<DenseTensor>
+    +forward_with_overlay(&self, ctx: &ComputeContext, t: &[f32], r_or_d: &[f32],\n    formulation: &TransportFormulation, prefix: &str,\n    overlay: &dyn ParamOverlay): ComputeResult<DenseTensor>
+  }
+
+  class LoopedDiTConfig <<rust, struct, Clone + Copy + Debug>> #DBEAFE;line:2563EB {
+    +d_model: usize | +d_cond: usize
+    +n_heads: usize | +n_kv_heads: usize | +d_ff: usize
+    +use_swiglu: bool  [true=SwiGLU, false=GELU]
+    +qk_norm: bool
+    +mask_mode: AttentionMaskMode
+    +pos_encoding: PositionEncodingKind
+    +norm_eps: f32  [default 1e-6]
+    --
+    +{static} standard(d_model: usize, d_cond: usize,\n    n_heads: usize, d_ff: usize): Self
+  }
+
+  ' Row 2 (3): LoopedDiTBlock (Hero) | DualLoopStateCarry | LatentCycleShiftSchedule
+  class LoopedDiTBlock <<rust, struct, impl Module, Shared-Weight K-Loop DiT + Self-Modulating Attn>> #CCFBF1;line:0D9488 {
+    +cfg: LoopedDiTConfig
+    +norm1_weight: DenseTensor  (shape [d_model] for adaln_rmsnorm)
+    +norm2_weight: DenseTensor  (shape [d_model] for adaln_rmsnorm)
+    +ada_ln_proj: Linear  [d_cond -> 6 * d_model]
+    +self_attn: UniversalAttention
+    +self_mod_gate: Linear  [sigmoid(W_sm(h_mod1)) * attn_out]
+    +mlp_gate: Option<Linear> | +mlp_up: Linear | +mlp_down: Linear
+    --
+    +{static} new(ctx: &ComputeContext, cfg: LoopedDiTConfig,\n    rng: &mut SplitMix64): ComputeResult<Self>
+    +zero_init_adaln(&mut self, ctx: &ComputeContext): ComputeResult<()>
+    +forward_single_loop_with_overlay(&self, ctx: &ComputeContext,\n    hidden: &DenseTensor, cond: &DenseTensor, mask: Option<&#38;DenseTensor>,\n    position_ids: Option<&#38;DenseTensor>, prefix: &str,\n    overlay: &dyn ParamOverlay): ComputeResult<DenseTensor>
+    +forward_looped(&self, ctx: &ComputeContext, x: &DenseTensor,\n    cond_per_loop: &[DenseTensor], collect_deep_supervision: bool)\n    : ComputeResult<(DenseTensor, Vec<DenseTensor>)>
+    +forward_looped_with_overlay(...): ComputeResult<(DenseTensor, Vec<DenseTensor>)>
+  }
+
+  class DualLoopStateCarry <<rust, struct, impl Module, Bounded Horizontal (t) & Vertical (k) Carry>> #CCFBF1;line:0D9488 {
+    +d_model: usize | +norm_eps: f32
+    +cur_norm: RmsNorm
+    +horiz_norm: RmsNorm  [outer denoising step t]
+    +vert_norm: RmsNorm  [inner depth loop k]
+    +horiz_gate_proj: Linear  [2 * d_model -> d_model]
+    +vert_gate_proj: Linear  [2 * d_model -> d_model]
+    --
+    +{static} new(ctx: &ComputeContext, d_model: usize, norm_eps: f32,\n    rng: &mut SplitMix64): ComputeResult<Self>
+    +carry_step(&self, ctx: &ComputeContext, h_cur: &DenseTensor,\n    h_prev_step_opt: Option<&#38;DenseTensor>,\n    h_prev_loop_opt: Option<&#38;DenseTensor>): ComputeResult<DenseTensor>
+    +carry_step_with_overlay(&self, ctx: &ComputeContext, h_cur: &DenseTensor,\n    h_prev_step_opt: Option<&#38;DenseTensor>,\n    h_prev_loop_opt: Option<&#38;DenseTensor>,\n    prefix: &str, overlay: &dyn ParamOverlay): ComputeResult<DenseTensor>
+  }
+
+  class LatentCycleShiftSchedule <<rust, struct, Copy + Eq, Seamless Looping Video [B,F,S,D]>> #DBEAFE;line:2563EB {
+    +num_frames: usize  [> 0]
+    +stride: usize
+    --
+    +{static} new(num_frames: usize, stride: usize): ComputeResult<Self>
+    +{static} step_shift_offset(step_idx: usize, num_frames: usize, stride: usize): usize
+    +{static} shift_frames(ctx: &ComputeContext, video_latent: &DenseTensor,\n    shift_offset: usize): ComputeResult<DenseTensor>
+    +{static} unshift_frames(ctx: &ComputeContext, shifted: &DenseTensor,\n    shift_offset: usize): ComputeResult<DenseTensor>
+    +offset_at(&self, step_idx: usize): usize
+    +shift_at_step(&self, ctx: &ComputeContext, video_latent: &DenseTensor,\n    step_idx: usize): ComputeResult<DenseTensor>
+    +unshift_at_step(&self, ctx: &ComputeContext, shifted: &DenseTensor,\n    step_idx: usize): ComputeResult<DenseTensor>
+  }
+
+  ' Row 3 (3): RtcChunkStitcher | FeatureCacheForecaster Trait | TaylorSeerForecaster
+  class RtcChunkStitcher <<rust, unit struct, Copy + Default, Physical Intelligence RTC>> #DBEAFE;line:2563EB {
+    .. Stateless Bit-Exact Prefix-Preserving Action Stitcher ..
+    --
+    +{static} soft_mask_weights(horizon: usize, committed_prefix_len: usize,\n    delay_steps: usize, soft_mask_decay: f32): ComputeResult<Vec<f32>>
+    +{static} blend_prefix_inpaint(prev_chunk: &[f32], proposed_chunk: &[f32],\n    horizon: usize, action_dim: usize, committed_prefix_len: usize,\n    delay_steps: usize, soft_mask_decay: f32): ComputeResult<Vec<f32>>
+    +{static} build_rtc_training_prefix_mask(horizon: usize,\n    simulated_delay: usize): Vec<f32>
+  }
+
+  interface FeatureCacheForecaster <<rust, trait, Send + Sync, Dyn-Compatible L3 SPI>> #FEF3C7;line:D97706 {
+    +name(&self): &'static str
+    +order(&self): usize
+    +len(&self): usize
+    +is_empty(&self): bool
+    +reset(&mut self)
+    +observe(&mut self, t: f32, feature: DenseTensor): ComputeResult<()>
+    +forecast(&self, ctx: &ComputeContext, target_t: f32): ComputeResult<DenseTensor>
+  }
+
+  class TaylorSeerForecaster <<rust, struct, impl FeatureCacheForecaster, Newton Divided-Diff 1..=3>> #E0E7FF;line:4F46E5 {
+    -order: usize  [1..=3]
+    -history: Vec<(f32, DenseTensor)>  [capped to order + 1 distinct nodes]
+    -expected_shape: Option<Vec<usize>>
+    --
+    +{static} new(order: usize): ComputeResult<Self>
+    +newton_weights(&self, target_t: f32): ComputeResult<Vec<f64>>
+    .. impl FeatureCacheForecaster ..
+    +name(&self): &'static str = "taylor_seer_forecaster"
+    +order(&self): usize | +len(&self): usize | +reset(&mut self)
+    +observe(&mut self, t: f32, feature: DenseTensor): ComputeResult<()>
+    +forecast(&self, ctx: &ComputeContext, target_t: f32): ComputeResult<DenseTensor>
+  }
+}
+
+class "L1 Compute Kernels (208)\n208::adaln_rmsnorm | roll | slice_dim | swiglu\nactivation | binary_broadcast | add | mul" as EXT_L1_208 <<external, synop-compute 208>> #F8FAFC;line:64748B
+class "L3 Base Building Blocks\nModule | ParamOverlay | NoopParamOverlay\nLinear | RmsNorm | UniversalAttention | gated_residual" as EXT_L3_BASE <<external, synop-nn::{layers,module,universal_attn}>> #F8FAFC;line:64748B
+class "C99 FFI & L5 Consumers (215 / 218)\n218::synop_rtc_blend_prefix_inpaint | synop_latent_cycle_shift_frames\n215::DiffusionStepCacheRuntime & AsyncDualSystemCoordinator" as EXT_FFI_SERVE <<external, synop-ffi 218 / synop-serve 215>> #F8FAFC;line:64748B
+
+' Grid Locks
+TransportFormulation -[hidden]right-> FlowMapConditioner
+FlowMapConditioner -[hidden]right-> LoopedDiTConfig
+
+LoopedDiTBlock -[hidden]right-> DualLoopStateCarry
+DualLoopStateCarry -[hidden]right-> LatentCycleShiftSchedule
+
+RtcChunkStitcher -[hidden]right-> FeatureCacheForecaster
+FeatureCacheForecaster -[hidden]right-> TaylorSeerForecaster
+
+TransportFormulation -[hidden]down-> LoopedDiTBlock
+FlowMapConditioner -[hidden]down-> DualLoopStateCarry
+LoopedDiTConfig -[hidden]down-> LatentCycleShiftSchedule
+
+LoopedDiTBlock -[hidden]down-> RtcChunkStitcher
+DualLoopStateCarry -[hidden]down-> FeatureCacheForecaster
+LatentCycleShiftSchedule -[hidden]down-> TaylorSeerForecaster
+
+' Internal Collaborations
+FlowMapConditioner .left.> TransportFormulation : "validates &\nderives r_or_d"
+LoopedDiTBlock *-up- LoopedDiTConfig : "cfg"
+LoopedDiTBlock .up.> FlowMapConditioner : "consumes\ncond_per_loop"
+TaylorSeerForecaster .left.|> FeatureCacheForecaster : "implements"
+
+' External Anchors
+RtcChunkStitcher -[hidden]down-> EXT_L1_208
+FeatureCacheForecaster -[hidden]down-> EXT_L3_BASE
+TaylorSeerForecaster -[hidden]down-> EXT_FFI_SERVE
+EXT_L1_208 -[hidden]right-> EXT_L3_BASE
+EXT_L3_BASE -[hidden]right-> EXT_FFI_SERVE
+
+LoopedDiTBlock ..> EXT_L1_208 : "fused adaln_rmsnorm\n& swiglu"
+LatentCycleShiftSchedule ..> EXT_L1_208 : "exact roll(dim=1)"
+LoopedDiTBlock ..> EXT_L3_BASE : "Module + ParamOverlay\n+ UniversalAttention"
+RtcChunkStitcher <.. EXT_FFI_SERVE : "exported via C99 FFI\n& Go cgo"
+
+legend bottom
+  **Class 209 Invariants (crates/synop-nn/src/looped_diffusion_mobius.rs — Looped Diffusion, Flow-Maps, RTC & TaylorSeer)**
+  • **Unified Transport Conditioning**: FlowMapConditioner encodes (t, r_or_d) via dual sinusoidal Fourier embeddings + Linear -> SiLU -> Linear across all 5 TransportFormulation variants with strict domain validation.
+  • **Loop-Collapse Prevention & Bounded State Carry**: LoopedDiTBlock combines fused L1 adaln_rmsnorm with Self-Modulating Attention (sigmoid(W_sm(h_mod1)) * attn_out) and optional K-step deep supervision; DualLoopStateCarry performs convex sigmoid interpolation on both outer (t) and inner (k) axes.
+  • **Bit-Exact Reversibility & Exact Polynomial Forecasting**: LatentCycleShiftSchedule guarantees bit-identical unshift(shift(x, k), k) == x; RtcChunkStitcher preserves committed prefix steps bit-identically; TaylorSeerForecaster evaluates exact f64 Newton divided-difference weights for order 1..=3.
+endlegend
+
+@enduml

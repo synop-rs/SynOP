@@ -1,0 +1,76 @@
+@startuml SynOP_Sequence_66_Looped_DiT_Dual_Loop_Carry_And_TaylorSeer_TeaCache_Skip
+title SynOP Sequence 66 — L3 Looped-DiT Dual-Loop Carry, Seamless Cycle Shift & L5 TeaCache / TaylorSeer Step Skipping (v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L3 FlowMapConditioner &\nLatentCycleShiftSchedule" as COND #F3E8FF
+participant "L5 DiffusionStepCacheRuntime\n(TeaCache / TaylorSeer)" as CACHE #FEF3C7
+participant "L3 DualLoopStateCarry\n(Horiz t & Vert k Gates)" as CARRY #DCFCE7
+participant "L3 LoopedDiTBlock\n(AdaLN + Self-Mod Attn)" as DIT #DBEAFE
+participant "L3 TaylorSeerForecaster\n(Order 1..=3 Newton DD)" as TSF #E2E8F0
+
+== Phase 1: Flow-Map Conditioning, Cyclic Frame Shift & Cache Step-Skip Gate ==
+
+activate COND
+COND -> COND : FlowMapConditioner::forward(ctx, t, r_or_d, &TransportFormulation)\n[RectifiedFlow | MeanFlow(r<=t) | ShortcutFlow(d>0) | DiffusionForcing | FlowSde]
+COND -> COND : LatentCycleShiftSchedule::shift_at_step(ctx, video_latent [B,F,S,D], step_idx)\n-> roll(x, -offset, dim=1) [Eliminates Video Loop Seam Artifacts]
+COND -> CACHE : should_compute_step(step_idx, timestep_embed_delta_l1)
+deactivate COND
+activate CACHE
+
+== Phase 2: Exact Looped-DiT + Dual-Loop Carry (Miss) vs TeaCache / TaylorSeer Forecast (Hit) ==
+
+alt must_compute == true (Warmup <= order OR Cubic Drift >= l1_drift_threshold OR delta >= compute_interval)
+  CACHE --> DIT : Cache Miss -> Run Exact Weight-Tied LoopedDiTBlock (K Inner Loops)
+  deactivate CACHE
+  activate DIT
+
+  loop Inner Depth Loop k in 0..K (Shared Weights, Optional collect_deep_supervision)
+    DIT -> CARRY : carry_step_with_overlay(ctx, h_cur, h_prev_step_opt, h_prev_loop_opt)
+    activate CARRY
+    CARRY -> CARRY : Horizontal Axis (Step t): acc + sigmoid(horiz_gate_proj([norm(acc); norm(prev_t)]))*(prev_t - acc)\nVertical Axis (Loop k): acc + sigmoid(vert_gate_proj([norm(acc); norm(prev_k)]))*(prev_k - acc)
+    CARRY --> DIT : Bounded Convex-Hull Carried Latent h_in [B, S, D]
+    deactivate CARRY
+
+    DIT -> DIT : ada_ln_proj(SiLU(cond_k)) -> 6 chunks [shift/scale/gate_msa, shift/scale/gate_mlp]\nh_mod1 = adaln_rmsnorm(h_in, norm1_weight, scale_msa, shift_msa)
+    DIT -> DIT : attn_mod = self_attn(h_mod1) * sigmoid(self_mod_gate(h_mod1)) [Anti-Collapse Gate]\nh = gated_residual(h_in, tanh(gate_msa), attn_mod) -> adaln_rmsnorm -> SwiGLU/GELU FFN
+  end
+
+  DIT -> CACHE : record_computed_features(step_idx, &feat) [Resets accumulated_drift = 0.0]
+  DIT -> TSF : TaylorSeerForecaster::observe(t, feat) [Retains Newest <= order + 1 Abscissae]
+  deactivate DIT
+
+else must_compute == false (Zero-Training Step Skip — 0 DiT Compute!)
+  alt DiffusionCachePolicy::TeaCache { l1_drift_threshold, rescale_poly[4] }
+    CACHE -> CACHE : accumulated_drift += |c0 + x*(c1 + x*(c2 + x*c3))| < threshold\npredict_or_get_features(step_idx) -> Reuse Last Exact Residual Snapshot
+  else DiffusionCachePolicy::TaylorSeer { order in 1..=3, compute_interval, max_extrapolation_steps }
+    CACHE -> TSF : newton_weights(target_t) -> Exact f64 Newton Divided-Difference Table + Horner Eval
+    activate TSF
+    TSF --> CACHE : forecast(ctx, target_t) = sum_i w_i * F(t_i) [Device-Resident Mul + Add]
+    deactivate TSF
+  end
+  CACHE --> COND : Forecasted / Cached Denoising Features [Skipped DiT Forward Pass]
+  deactivate CACHE
+end
+
+== Phase 3: Bit-Identical Cyclic Unshift, Deep Supervision & Speedup Telemetry ==
+
+activate COND
+COND -> COND : LatentCycleShiftSchedule::unshift_at_step(ctx, shifted_out, step_idx)\n-> roll(shifted_out, +offset, dim=1) [Bit-Identical: unshift(shift(x,k),k) == x]
+COND -> CACHE : telemetry() -> DiffusionCacheTelemetry { total_steps, computed_steps, skipped_steps, speedup_factor }
+deactivate COND
+
+legend bottom
+  **Sequence 66 Invariants (L3 LoopedDiTBlock / DualLoopStateCarry / LatentCycleShiftSchedule / TaylorSeerForecaster & L5 DiffusionStepCacheRuntime)**
+  • **Anti-Collapse Looped-DiT & Convex Carry**: **LoopedDiTBlock** guards every loop with **sigmoid(self_mod_gate(h_mod1))**; **DualLoopStateCarry** blends outer step **t** and inner loop **k** inside the strict convex hull **[min, max]** with fixed-point invariance.
+  • **Bit-Exact Video Loop Shifting**: **LatentCycleShiftSchedule** cyclically shifts **[B, F, S, D]** along **dim=1** across steps and restores every element bit-for-bit on **unshift_at_step()**.
+  • **Exact Order 1–3 Feature Extrapolation**: **DiffusionStepCacheRuntime** unifies **TeaCache** (Horner cubic drift gating) and **TaylorSeer** (**f64** Newton backward divided differences), skipping DiT forward passes with zero retraining.
+endlegend
+
+@enduml

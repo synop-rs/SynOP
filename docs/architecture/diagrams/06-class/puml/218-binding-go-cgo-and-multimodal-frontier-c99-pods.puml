@@ -1,0 +1,152 @@
+@startuml
+title SynOP Class 218 — go/synop/*.go & crates/synop-ffi/src/{rl/types,compute/multimodal_frontier,nn/looped_diffusion,rl/multimodal_training}.rs (Go 1.22+ cgo Package, 8 Fixed-Layout C99 PODs & 15 extern "C" Symbols)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "go/synop (Go 1.22+ cgo Binding Package · github.com/synop-rs/SynOP/go · #include synop/synop_c.h · Zero Go Pointers Cross cgo)" #EFF6FF;line:1D4ED8 {
+
+  class "Go Core cgo, RAII Tensor & Safety (cgo.go / errors.go / tensor.go / safety.go)" as GoCore <<go 1.22+, cgo, runtime.LockOSThread + SetFinalizer>> #DBEAFE;line:2563EB {
+    .. RAII Handles (impl io.Closer + runtime.SetFinalizer) ..
+    +Tensor { -ptr: *C.SynopTensorHandle }  [NewTensorFrom{Float32,Float64,Int64,Int32}, Close()]
+    +FiniteTensor  [NewFiniteTensorFromFloat32, VerifyFinite, AddFinite]
+    +MaskSafeTensor  [CausalMaskF32, ApplyAdditiveMask, SoftmaxMaskSafe, LogSoftmaxMaskSafe]
+    .. PanicFirewall Error Bridge (errors.go) ..
+    +Status (int32): StatusOK | StatusNullPointer | StatusInvalidArg | StatusNonFinite
+    +  | StatusOutOfDomain | StatusCompute | StatusRL | StatusPanic
+    +Error { Status: Status, Message: string }  [Error(), StatusCode(), Is(target)]
+    -checkFFI(fn func() C.SynopStatus): error  [runtime.LockOSThread -> synop_last_error_utf8]
+    .. Metadata (cgo.go) & Domain Suites (compute.go / serve.go / rl.go / translate.go) ..
+    +Version(), ABIVersion(), CoreOpCount(), TargetBackends()
+    +PpoClipLossMasked, CispoLossMasked, GspoLossMasked, DpoLoss, DepthDistillationStep
+    +CertifyModelHub, TranspileHFConfig, WeaveAll, BuildWeightPlan
+  }
+
+  class "Go Multimodal Frontier Surface (multimodal_frontier.go)" as GoMultimodal <<go 1.22+, cgo, 15 Idiomatic Go Wrappers + 8 POD Size Witnesses>> #CCFBF1;line:0D9488 {
+    .. L1 Compute Wrappers (7) ..
+    +RadialSpatiotemporalAttn(q, k, v, frames, spatialTokens, baseBandWidth, causal)
+    +Svg2SemanticBlockSparseAttn(q, k, v, numClusters, topK, kmeansIters, causal)
+    +SageSmoothQuantAttn(q, k, v, blockSize, causal)
+    +TdtTransducerForwardLoss(tokLogits, durLogits, targets, inputLens, durations, blankID)
+    +TdtGreedyDecode(...) -> (TdtGreedyDecodeResult, error)
+    +FastDctActionEncode(actions, scale, includeCoeffs) | +FastDctActionDecode(tokens, scale)
+    .. L3 NN Wrappers (2) ..
+    +RtcBlendPrefixInpaint(prev, proposed, horizon, actionDim, prefixLen, delay, decay)
+    +LatentCycleShiftFrames(videoLatent, shiftOffset, inverse)
+    .. L6 Distill / RL Wrappers (6) + Go Structs & Defaults ..
+    +MeanFlowStep(...) -> (MeanFlowResult, error)
+    +ShortcutScfmStep(...) -> (ShortcutScfmResult, error)
+    +GrpoGuardRegulatedRatio(logRatios, *GrpoGuardConfig) -> (GrpoGuardResult, error)
+    +NegativeWerReward(refWords, hypWords []string) -> (float64, error)  [C-heap allocCStringArray]
+    +ReinFlowStepLoss(..., *ReinFlowConfig) -> (ReinFlowResult, error)  [KLKind: KLK1|KLK2|KLK3]
+    +FqlStep(..., *FqlConfig) -> (FqlResult, error)
+    ~multimodalFrontierCPodSizes(): [8]uintptr  [verifies 64, 48, 40, 32, 56, 64, 40, 64]
+  }
+}
+
+package "crates/synop-ffi — 8 Fixed-Layout C99 PODs (align(8), !needs_drop) & 15 New extern &#34;C&#34; FFI Symbols" #FFFBEB;line:D97706 {
+
+  class "4 Flow-Map & GRPO-Guard C99 PODs (rl/types.rs)" as PodsA <<c99, #[repr(C)], pod, align(8), Compile-Time size_of Proofs>> #FEF9C3;line:CA8A04 {
+    .. 1. SynopMeanFlowResult — EXACT 64B (8 x f64) ..
+    +r, t, interval_span, adaptive_weight: f64
+    +mse_loss, loss, effective_potential_loss, one_step_nfe_residual: f64
+    .. 2. SynopShortcutScfmResult — EXACT 48B (6 x f64) ..
+    +t, step_size_d, sc_loss, fm_loss, cumulative_loss, total_loss: f64
+    .. 3. SynopGrpoGuardConfig — EXACT 40B ..
+    +target_std, variance_eps, eps_low, eps_high: f64
+    +center_log_ratios: u8 | +always_normalize: u8 | +_pad0: [u8; 6]
+    .. 4. SynopGrpoGuardResult — EXACT 32B (4 x f64) ..
+    +raw_mean, raw_std, normalization_scale, clip_fraction: f64
+  }
+
+  class "4 Robotics Flow RL C99 PODs (rl/types.rs)" as PodsB <<c99, #[repr(C)], pod, align(8), Compile-Time size_of Proofs>> #FEF9C3;line:CA8A04 {
+    .. 5. SynopReinFlowConfig — EXACT 56B ..
+    +clip_low, clip_high, entropy_coef, kl_beta, min_log_sigma, max_log_sigma: f64
+    +kl_kind: u32 | +use_dr_grpo: u8 | +_pad0: [u8; 3]
+    .. 6. SynopReinFlowResult — EXACT 64B ..
+    +total_log_prob, importance_ratio, policy_loss, entropy: f64
+    +kl_loss, approx_kl, total_loss: f64 | +clipped: u8 | +_pad0: [u8; 7]
+    .. 7. SynopFqlConfig — EXACT 40B (5 x f64) ..
+    +gamma, alpha_distill, bc_weight, critic_weight, actor_weight: f64
+    .. 8. SynopFqlResult — EXACT 64B (8 x f64) ..
+    +bc_loss, td_target, td_error, critic_loss: f64
+    +distill_mse, actor_loss, total_loss, d_q_pred: f64
+  }
+
+  class "L1 Compute & L3 NN extern &#34;C&#34; Symbols (9 Symbols)" as FfiSymbolsL1L3 <<extern "C", #[no_mangle], PanicFirewall ffi_guard>> #E0E7FF;line:4F46E5 {
+    .. compute/multimodal_frontier.rs (7 Symbols -> 208) ..
+    +synop_radial_spatiotemporal_attn(q, k, v, frames, spatial, band, causal, out, out_dens): SynopStatus
+    +synop_svg2_semantic_block_sparse_attn(q, k, v, clusters, top_k, iters, causal, out, out_dens): SynopStatus
+    +synop_sage_smooth_quant_attn(q, k, v, block_size, causal, out): SynopStatus
+    +synop_tdt_transducer_forward_loss(tok, dur, targets_flat, len, tgt_lens, in_lens, B, durs, n_dur, blank, out_loss): SynopStatus
+    +synop_tdt_greedy_decode(tok, dur, durs, n_dur, blank, max_sym, out_toks, out_ts, cap, out_len, out_skip): SynopStatus
+    +synop_fast_dct_action_encode(actions, scale, out_tokens_i32, out_coeffs_or_null): SynopStatus
+    +synop_fast_dct_action_decode(tokens, scale, out_actions): SynopStatus
+    .. nn/looped_diffusion.rs (2 Symbols -> 209) ..
+    +synop_rtc_blend_prefix_inpaint(prev, prop, H, A, prefix, delay, decay, out, cap): SynopStatus
+    +synop_latent_cycle_shift_frames(video_latent, shift_offset, inverse, out): SynopStatus
+  }
+
+  class "L6 Multimodal Distill & RL extern &#34;C&#34; Symbols (6 Symbols)" as FfiSymbolsL6 <<extern "C", #[no_mangle], PanicFirewall ffi_guard>> #E0E7FF;line:4F46E5 {
+    .. rl/multimodal_training.rs (6 Symbols -> 216 / 217) ..
+    +synop_mean_flow_step(u_pred, v_t, jvp, dim, r, t, p, c, has_clip, clip,\n    out_u_tgt, out_d_u, out_result: *mut SynopMeanFlowResult): SynopStatus
+    +synop_shortcut_scfm_step(s_2d, s_1, s_2, dim, t, d, fm_base, fm_true, cum_tgt,\n    w_sc, w_fm, w_cum, out_s_tgt, out_d_2d, out_d_base,\n    out_result: *mut SynopShortcutScfmResult): SynopStatus
+    +synop_grpo_guard_regulated_ratio(log_ratios, group_size, cfg: *const SynopGrpoGuardConfig,\n    out_norm, out_unclip, out_reg, out_result: *mut SynopGrpoGuardResult): SynopStatus
+    +synop_negative_wer_reward(ref_words, ref_cnt, hyp_words, hyp_cnt, out_reward): SynopStatus
+    +synop_reinflow_step_loss(mu, log_sig, next_act, steps, dim, old_lp, adv, has_ref, ref_lp,\n    cfg: *const SynopReinFlowConfig, out_lp, out_d_mu, out_d_sig,\n    out_result: *mut SynopReinFlowResult): SynopStatus
+    +synop_fql_step(v_pred, a0, a1, a_1step, a_flow_sg, d_q_da, dim, q_pred, reward, done,\n    next_q, q_1step, cfg: *const SynopFqlConfig, out_d_v, out_d_a1,\n    out_result: *mut SynopFqlResult): SynopStatus
+  }
+}
+
+class "7-Language Unified C99 ABI Consumers (198..206)\n1. Rust native crates (207..217)   2. C99 / C++20 (202..203: synop_c.h)\n3. Python ctypes/PEP-703 (198..199)  4. Java 22+ Panama FFM (200..201)\n5. Node.js/TypeScript N-API (204..205)  6. Web WASM/WebGPU (206)  7. Go 1.22+ cgo (218)" as EXT_7LANG <<external, 7-language abi ecosystem>> #F8FAFC;line:64748B
+class "Rust Core Implementations (208 / 209 / 216 / 217)\n208::multimodal_frontier_ops | 209::{RtcChunkStitcher, LatentCycleShiftSchedule}\n216::{mean_flow_step, shortcut_scfm_step}\n217::{grpo_guard_regulated_ratio, negative_wer_reward, reinflow_step_loss, fql_step}" as EXT_RUST_CORE <<external, synop-{compute,nn,framework}>> #F8FAFC;line:64748B
+
+' Grid Locks
+GoCore -[hidden]right-> GoMultimodal
+PodsA -[hidden]right-> PodsB
+FfiSymbolsL1L3 -[hidden]right-> FfiSymbolsL6
+
+GoCore -[hidden]down-> PodsA
+GoMultimodal -[hidden]down-> PodsB
+PodsA -[hidden]down-> FfiSymbolsL1L3
+PodsB -[hidden]down-> FfiSymbolsL6
+
+' Internal Collaborations
+GoMultimodal .left.> GoCore : "uses Tensor, checkFFI()\n& PanicFirewall Error"
+GoMultimodal .down.> PodsA : "marshals 64B/48B/40B/32B\nC99 POD structs"
+GoMultimodal .down.> PodsB : "marshals 56B/64B/40B/64B\nC99 POD structs"
+GoMultimodal .down.> FfiSymbolsL1L3 : "cgo calls 9 L1/L3\nextern &#34;C&#34; symbols"
+GoMultimodal .down.> FfiSymbolsL6 : "cgo calls 6 L6\nextern &#34;C&#34; symbols"
+FfiSymbolsL6 .up.> PodsA : "reads/writes Config\n& Result PODs"
+FfiSymbolsL6 .up.> PodsB : "reads/writes Config\n& Result PODs"
+
+' External Anchors
+FfiSymbolsL1L3 -[hidden]down-> EXT_7LANG
+FfiSymbolsL6 -[hidden]down-> EXT_RUST_CORE
+EXT_7LANG -[hidden]right-> EXT_RUST_CORE
+
+EXT_7LANG .up.> PodsA : "1:1 byte-offset parity\nacross all 7 languages"
+EXT_7LANG .up.> PodsB : "1:1 byte-offset parity\nacross all 7 languages"
+FfiSymbolsL1L3 ..> EXT_RUST_CORE : "delegates inside\nffi_guard()"
+FfiSymbolsL6 ..> EXT_RUST_CORE : "delegates inside\nffi_guard()"
+
+legend bottom
+  **Class 218 Invariants (go/synop/*.go & crates/synop-ffi — Go 1.22+ cgo Binding, 8 Fixed-Layout C99 PODs & 15 New extern "C" Symbols)**
+  • **GC-Safe & Thread-Pinned Go 1.22+ cgo**: checkFFI() calls runtime.LockOSThread() so C.synop_* invocation and TLS synop_last_error_utf8() execute on the exact same OS thread; Tensor implements io.Closer with runtime.SetFinalizer; allocCStringArray copies strings to C-heap so zero Go pointers cross cgo.
+  • **8 Verified Fixed-Layout C99 POD Structs (0B Implicit Padding)**: Compile-time Rust assertions AND Go multimodalFrontierCPodSizes() jointly lock exact byte sizes & 8-byte alignment: SynopMeanFlowResult(64B), SynopShortcutScfmResult(48B), SynopGrpoGuardConfig(40B), SynopGrpoGuardResult(32B), SynopReinFlowConfig(56B), SynopReinFlowResult(64B), SynopFqlConfig(40B), SynopFqlResult(64B).
+  • **15 New PanicFirewall-Guarded extern "C" Symbols**: 7 L1 Compute (Radial, SVG2, SageAttention, TDT loss/decode, FAST DCT encode/decode) + 2 L3 NN (RTC prefix blend, Latent Cycle Shift) + 6 L6 Distill/RL (MeanFlow, Shortcut/SCFM, GRPO-Guard, Negative-WER, ReinFlow, FQL), shared verbatim across all 7 language bindings.
+endlegend
+
+@enduml

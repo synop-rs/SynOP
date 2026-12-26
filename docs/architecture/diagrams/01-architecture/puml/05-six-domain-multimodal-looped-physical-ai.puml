@@ -1,0 +1,131 @@
+@startuml
+title SynOP Architecture 05 — 6-Domain Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI Stack (L0–L6 + External SynOP-Serve)
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam componentStyle rectangle
+skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 24
+skinparam ranksep 34
+
+package "External SynOP-Serve (INV-5 Isolated — 237 Domain Models)" as EXT #FFF7ED {
+  component "D1: Dory2Llm &\nMobiusDecoupledLlm\n(11 Looped LLMs)" as E1
+  component "D2: UniversalImageGenEngine\n(11 ImageGen Models:\nLoopedDiT / Flux / SD3)" as E2
+  component "D3: UniversalVideoGenEngine &\nUniversalWorldModelEngine\n(13 Video + 11 World)" as E3
+  component "D4: UniversalMllmEngine\n(20 MLLMs:\nInternVL3.5 / Qwen3-VL)" as E4
+  component "D5: AudioStreamEngine &\nUniversalAudioGenEngine\n(11 Stream + 13 Gen)" as E5
+  component "D6: UniversalVlaEngine &\nRoboticsOnlineRlEngine\n(14 VLAs + RlcdAllLayerTrainer)" as E6
+  E1 -[hidden]right-> E2
+  E2 -[hidden]right-> E3
+  E3 -[hidden]right-> E4
+  E4 -[hidden]right-> E5
+  E5 -[hidden]right-> E6
+}
+
+package "Layer 6: synop-framework (31 Live Trainers — ZERO_EXT)" as L6 #DBEAFE {
+  component "DepthDistillationTrainer\nCascadeRlOrchestrator\nGrpoTrainer / PpoTrainer" as F1
+  component "MeanFlowTrainer\nShortcutScfmTrainer\nDmdTrainer / ScmTrainer\nFlowGrpoTrainer + GrpoGuardConfig" as F2
+  component "VideoGrpoTrainer\nSelfForcingVideoTrainer\nCausVidWorldDistillTrainer\nDreamerTrainer" as F3
+  component "GrpoTrainer / AgenticGrpoTrainer\nDpoTrainer / RewardTrainer\nOpdTrainer / SftTrainer" as F4
+  component "OfflineStreamingConsistencyTrainer\nAudioLmGrpoTrainer (+ negative_wer_reward)\nAudioLmDpoTrainer / AudioLmOpdTrainer" as F5
+  component "RoboticsChunkPpoTrainer\nReinFlowTrainer / FlowQlearningTrainer\nMappoTrainer / CalibratedDecisionObjective" as F6
+  F1 -[hidden]right-> F2
+  F2 -[hidden]right-> F3
+  F3 -[hidden]right-> F4
+  F4 -[hidden]right-> F5
+  F5 -[hidden]right-> F6
+}
+
+package "Layer 5: synop-serve (Pure Serving & Streaming Runtimes — INV-5 Zero Training)" as L5 #E0F2FE {
+  component "LoopedL2ResidencyPlanner\nCrossLoopBatchScheduler\nContinuousDepthBatcher (CDB)\nLoopFoldPlanner / LoopCacheCycleBatcher\nRecurrentKvCacheMode::LastLoop" as S1
+  component "DiffusionStepCacheRuntime\n(TeaCache Cubic L1 Drift +\nTaylorSeer Order 1..3 Forecast)" as S2
+  component "RollingVideoKvCache\nFramePackContextCompressor\n(Sink + Hierarchical [2,4,8] + Recent)\nDiffusionStepCacheRuntime" as S3
+  component "DecoupledVisionPrefillPipeline (DvD)\nVisionEncodeTicket Queue\nBLAKE2b ModalityHash Cache" as S4
+  component "UnifiedAsrStreamController\nAsrStreamSession\n(Offline<->Streaming + RMS VAD +\nTDT Skip Cursor + CoW Barge-In)" as S5
+  component "AsyncDualSystemCoordinator\n(S2 VLM <-> S1 200Hz RTC +\nActionSafetySpec + Watchdog + E-Stop)\nDecisionRuntime + EscalationPolicy" as S6
+  S1 -[hidden]right-> S2
+  S2 -[hidden]right-> S3
+  S3 -[hidden]right-> S4
+  S4 -[hidden]right-> S5
+  S5 -[hidden]right-> S6
+}
+
+package "Layer 4: synop-model (Topology, Recipes, Adapters & Safety Bounds)" as L4 #DCFCE7 {
+  component "ArchitectureRegistry (LoopedTransformerRecipe | DiffusionFlowDiTRecipe | WorldModelRecipe | MultimodalVlmRecipe | RnntConformerAsrRecipe | PhysicalVlaRecipe)\nNetRegistry | AdapterBank (0B LoRA Hot-Swap) | ModalityRouter + 32B BLAKE2b ModalityHash | ActionSafetyBounds | StateBank (4 Non-Training Slots)" as M_ALL
+}
+
+package "Layer 3: synop-nn / synop-vision / synop-audio (Model-Agnostic Primitives)" as L3 #ECFCCB {
+  component "synop-nn:\nLoopedTransformerBlock\nSharedMemoryFfnPool\nMobiusBackwardResidual\nMobiusDecoupledBlock\nDLoopSpeculativeDrafter" as N1
+  component "synop-nn:\nFlowMapConditioner\n(MeanFlow / Shortcut)\nLoopedDiTBlock\nDualLoopStateCarry\nTaylorSeerForecaster" as N2
+  component "synop-nn + synop-vision:\nLatentCycleShiftSchedule\nVjepa3dPredictorBlock\n(rollout_latent_plan +\nmpc_goal_l1_energy)" as N3
+  component "synop-vision:\nVisualResolutionRouter (ViR)\nHierarchicalVideoCompressor\n(HiCo Keyframe/Delta)" as N4
+  component "synop-audio:\nTdtTransducerHead\nErgodicSlidingWindowEncoder\nDelayedStreamsCodecAdapter" as N5
+  component "synop-nn:\nRtcChunkStitcher\n(soft_mask_weights +\nblend_prefix_inpaint)" as N6
+  N1 -[hidden]right-> N2
+  N2 -[hidden]right-> N3
+  N3 -[hidden]right-> N4
+  N4 -[hidden]right-> N5
+  N5 -[hidden]right-> N6
+}
+
+package "Layer 1: synop-compute (CPU + CUDA Multimodal, Sparse, Hybrid & Low-Bit Kernels)" as L1 #FEE2E2 {
+  component "Hybrid & Quant Kernels:\ngated_deltaproduct_recurrence (GDP)\nadaln_rmsnorm | adaptive_delta_state_update\nfp8_scaled_linear | GGUF / Group-INT4" as K1
+  component "Video & Sparse Attn Kernels:\nradial_spatiotemporal_attn\nsvg2_semantic_block_sparse_attn\nsage_smooth_quant_attn | partial_mrope" as K2
+  component "Audio TDT & Robotics FAST:\ntdt_transducer_forward_loss\ntdt_greedy_decode\nfast_dct_action_encode / decode" as K3
+  K1 -[hidden]right-> K2
+  K2 -[hidden]right-> K3
+}
+
+package "Layer 0: synop-hal (Hardware Abstraction & CUDA L2 Persistence Pinning)" as L0 #F1F5F9 {
+  component "GpuArchProfile (SM70..SM121) | CUDA Driver (CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW + CU_LIMIT_PERSISTING_L2_CACHE_SIZE)\nL2CacheCapabilities | L2AccessPolicyWindow | StreamL2PinGuard (RAII Pin/Reset) | 13-Row OS PAL | IRdmaTransportBackend" as H0
+}
+
+' Domain 1..6 vertical flows
+E1 ..> F1
+F1 --> S1
+S1 --> M_ALL
+M_ALL --> N1
+N1 --> K1
+K1 --> H0
+S1 ..> H0 : "LoopedL2Plan::try_pin_buffer\n-> StreamL2PinGuard"
+
+E2 ..> F2
+F2 --> S2
+S2 --> M_ALL
+M_ALL --> N2
+N2 --> K1
+
+E3 ..> F3
+F3 --> S3
+S3 --> M_ALL
+M_ALL --> N3
+N3 --> K2
+K2 --> H0
+
+E4 ..> F4
+F4 --> S4
+S4 --> M_ALL
+M_ALL --> N4
+N4 --> K2
+
+E5 ..> F5
+F5 --> S5
+S5 --> M_ALL
+M_ALL --> N5
+N5 --> K3
+K3 --> H0
+
+E6 ..> F6
+F6 --> S6
+S6 --> M_ALL
+M_ALL --> N6
+N6 --> K3
+
+legend bottom
+  **End-to-End 6-Domain Architecture Invariants (v1.6)**
+  • **Vertical Cohesion, Horizontal Isolation**: Every domain composes strictly downward (External SynOP-Serve -> L6/L5 -> L4 -> L3 -> L1 -> L0) with 0 upward leaks
+  • **All 15 New Multimodal/Physical-AI Ops**: Exposed uniformly in Rust and across the 7-language polyglot FFI surface (""synop-ffi"" 1,857 C99 symbols, Python, TS, C++, C#, Java 23, Go 1.22+)
+  • **Hardware-Aware Acceleration**: L0 ""StreamL2PinGuard"" pins looped core weights (Dory 2.0, ""SharedMemoryFfnPool"") inside GPU L2 SRAM while L1 sparse/TDT/FAST kernels run on both CPU and CUDA
+endlegend
+
+@enduml

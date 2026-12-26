@@ -1,0 +1,82 @@
+@startuml SynOP_Object_68_L3_Looped_DiT_Dual_Loop_Carry_Cycle_Shift_And_TaylorSeer
+title SynOP Object 68 — L3 Looped-DiT (FlowMapConditioner, Self-Modulating Attention, DualLoopStateCarry, LatentCycleShiftSchedule & TaylorSeer, v2.0)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3 Unified Flow Conditioning & Weight-Tied LoopedDiTBlock (synop_nn)" #E0F2FE {
+  object "flow_cond : L3 synop_nn::FlowMapConditioner" as FCOND #FFFFFF {
+    formulation = TransportFormulation::{RectifiedFlow | MeanFlow{r_t_ratio} | ShortcutFlow{step_size_d} | DiffusionForcing{per_frame_t} | FlowSdeExploration{sigma_scale}}
+    fourier_mlp = dual sinusoidal [B, 2*freq_dim] (max_period=10_000) -> fc1 -> SiLU -> fc2 -> [B, cond_dim]
+    invariants = validate_conditioning_pair(t, r_or_d): MeanFlow 0<=r<=t<=1 | Shortcut d>0 | SDE sigma>=0
+  }
+
+  object "looped_dit : L3 synop_nn::LoopedDiTBlock" as LDIT #FFFFFF {
+    adaln = norm1_weight, norm2_weight [D] | ada_ln_proj(d_cond -> 6*D) -> L1 adaln_rmsnorm (zero_init_adaln())
+    self_mod_attn = self_attn: UniversalAttention * sigmoid(self_mod_gate(h_mod1)) [Prevents Loop Collapse]
+    ffn = SwiGLU (mlp_gate, mlp_up, mlp_down) or GELU | tanh(gate_msa/mlp) via gated_residual()
+    loop_api = forward_looped(ctx, x, cond_per_loop[K], collect_deep_supervision) -> (final_h, intermediates)
+  }
+
+  FCOND --> LDIT : "supplies per-loop cond_k [B, d_cond]\nfor K shared-weight iterations"
+  FCOND -[hidden]right-> LDIT
+}
+
+package "L3 Dual-Axis Latent State Carry & Seamless Looping Video Shift" #DCFCE7 {
+  object "dual_carry : L3 synop_nn::DualLoopStateCarry" as DCARRY #FFFFFF {
+    params = cur_norm, horiz_norm, vert_norm (RmsNorm) | horiz_gate_proj, vert_gate_proj: Linear(2D -> D)
+    horiz_axis = Outer Denoising Timestep Carry (h_prev_step_opt: Option<&DenseTensor>)
+    vert_axis = Inner Recurrent Depth Loop Carry (h_prev_loop_opt: Option<&DenseTensor>)
+    convex_blend = acc + sigmoid(W[norm(acc); norm(prev)]) * (prev - acc) [Convex-Hull Bounded & Fixed-Point]
+  }
+
+  object "cycle_shift : L3 synop_nn::LatentCycleShiftSchedule" as CSHIFT #FFFFFF {
+    config = num_frames: usize | stride: usize | offset_at(step_idx) = (step_idx * stride) % num_frames
+    shift_op = shift_frames(ctx, video_latent [B,F,S,D], k) -> synop_compute::roll(x, -k, dim=1)
+    unshift_op = unshift_frames(ctx, shifted [B,F,S,D], k) -> synop_compute::roll(shifted, +k, dim=1)
+    roundtrip = bit-identical unshift(shift(x, k), k) == x (eliminates video loop start/end seams)
+  }
+
+  DCARRY -[hidden]right-> CSHIFT
+}
+
+package "Zero-Training Feature Forecasting (L3 TaylorSeerForecaster & L5 DiffusionStepCacheRuntime)" #FEF9C3 {
+  object "taylor_l3 : L3 synop_nn::TaylorSeerForecaster" as TS3 #FFFFFF {
+    trait_spi = impl FeatureCacheForecaster (dyn-compatible: name, order, len, reset, observe, forecast)
+    history = order in 1..=3 | history: Vec<(f32, DenseTensor)> (max order+1 distinct abscissae)
+    weights = newton_weights(target_t) -> Vec<f64> (exact f64 Newton divided-difference + Horner eval)
+    device_eval = forecast(ctx, target_t) = sum_i w_i * F(t_i) via device-resident Mul + Add
+  }
+
+  object "diff_cache : L5 multimodal_runtime::DiffusionStepCacheRuntime" as DCACHE #DBEAFE {
+    policy = DiffusionCachePolicy::{TeaCache{l1_drift_threshold, rescale_poly[4]} | TaylorSeer{order, compute_interval, max_extrapolation_steps}}
+    gate_api = should_compute_step(step_idx, delta_l1) | record_computed_features() | predict_or_get_features()
+    telemetry = DiffusionCacheTelemetry { total_steps, computed_steps, skipped_steps, speedup_factor }
+  }
+
+  TS3 --> DCACHE : "exact Newton DD order 1..=3\naligned with L5 step-skip gate"
+  TS3 -[hidden]right-> DCACHE
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+FCOND --> DCARRY : "provides timestep t &\nloop k carry schedule"
+LDIT --> CSHIFT : "denoises circularly shifted\n[B, F, S, D] video latents"
+LDIT --> TS3 : "records exact intermediate\nfeatures via observe(t, feat)"
+CSHIFT --> DCACHE : "tracks per-step drift &\nskip schedule"
+
+' Compact Vertical Stacking (< 3600px Width)
+FCOND -[hidden]down-> DCARRY
+LDIT -[hidden]down-> CSHIFT
+DCARRY -[hidden]down-> TS3
+CSHIFT -[hidden]down-> DCACHE
+
+legend bottom
+  **Atomic Snapshot 68 Invariants (L3 synop-nn::looped_diffusion_mobius & L5 DiffusionStepCacheRuntime)**
+  • **Self-Modulating Looped-DiT**: **LoopedDiTBlock** multiplies **UniversalAttention** output by **sigmoid(self_mod_gate(h_mod1))** after fused **adaln_rmsnorm** to prevent cross-loop feature collapse while supporting **K**-step deep supervision and **zero_init_adaln()** identity start.
+  • **Bounded Dual-Loop Carry & Bit-Exact Cycle Shift**: **DualLoopStateCarry** performs convex sigmoid interpolation across both outer step **t** and inner loop **k**; **LatentCycleShiftSchedule** shifts **[B, F, S, D]** via **roll(-k/+k, 1)** with bit-identical round-trip.
+  • **Zero-Training Step Skipping**: **TaylorSeerForecaster** (L3) and **DiffusionStepCacheRuntime** (L5 TeaCache cubic drift + TaylorSeer order 1–3) extrapolate skipped DiT steps using exact **f64** Newton divided differences.
+endlegend
+
+@enduml
